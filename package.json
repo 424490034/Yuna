@@ -669,6 +669,19 @@
     "logLevel": "quiet"
   },
   "pnpm": {
+    "supportedArchitectures": {
+      "os": [
+        "current",
+        "win32"
+      ],
+      "cpu": [
+        "current",
+        "x64"
+      ],
+      "libc": [
+        "current"
+      ]
+    },
     "onlyBuiltDependencies": [
       "@matrix-org/matrix-sdk-crypto-nodejs",
       "@parcel/watcher",
