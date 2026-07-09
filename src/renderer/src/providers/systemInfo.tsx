@@ -1,11 +1,10 @@
-import React, { useContext, ReactNode, useMemo, useEffect } from 'react';
+import React, { useContext, ReactNode, useMemo } from 'react';
 import { DarkColor, WhiteColor } from '../styles/Color';
 import { useGetCpuInfo } from '../apis/computer/cpu';
 import { useGetGpuInfo } from '../apis/computer/gpu';
 import { useGetMemoryInfo } from '../apis/computer/memory';
 import { useDesktopLnk } from '../apis/desktop';
 import { DesktopLnkQueryResponse } from '../../../main/utils/nodeServer/server/desktopLnk/query';
-import { useHolidays } from '../apis/fileTools';
 import { useGetNetworkInfo } from '../apis/computer/network';
 import { SystemInformationNetwork } from '../consts/componter/network';
 
@@ -59,8 +58,6 @@ const SystemInfoConfigConfigContext = React.createContext(
 export const SystemInfoConfigProvider = ({
   children,
 }: GlobalConfigProviderProps) => {
-  const [, fetchHolidays] = useHolidays();
-
   const [
     {
       data: desktopInfo = {} as DesktopLnkQueryResponse,
@@ -105,25 +102,6 @@ export const SystemInfoConfigProvider = ({
     return undefined;
   }, [memory]);
 
-  useEffect(() => {
-    fetchHolidays().then(({ data }) => {
-      const holidays = data.data;
-      holidays.nextHolidays.forEach((holiday) =>
-        // eslint-disable-next-line no-console
-        console.log(
-          `节日: ${holiday.name}, 开始日期: ${holiday.startDate}, 结束日期: ${holiday.endDate}, 放假天数: ${holiday.totalDays} 天, 还有 ${holiday.daysLeft} 天, 剩余工作日: ${holiday.workdaysLeft} 天`,
-        ),
-      );
-
-      if (holidays.closestWeekend) {
-        // eslint-disable-next-line no-console
-        console.log(
-          `最近的周末是 ${holidays.closestWeekend.day}, 日期: ${holidays.closestWeekend.date}, 还有 ${holidays.closestWeekend.daysLeft} 天, 距离下一个周末还剩 ${holidays.closestWeekend.workdaysLeft} 个工作日`,
-        );
-      }
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   return (
     <SystemInfoConfigConfigContext.Provider
       value={{
