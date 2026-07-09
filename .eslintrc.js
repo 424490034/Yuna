@@ -1,5 +1,6 @@
 module.exports = {
   "root": true,
+  "ignorePatterns": ["ci/"],
   "env": {
     "browser": true,
     "es2021": true,
@@ -69,7 +70,6 @@ module.exports = {
         'postcss.config.js',
         'demo/**/*.{ts,tsx}',
         'stubs/**/*.js',
-        'ci/src/**/*.ts',
       ],
       parserOptions: {
         project: null,
