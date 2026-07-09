@@ -1,0 +1,692 @@
+import knex, { Knex } from 'knex';
+import path from 'path';
+import { DATABASE_PATH } from '../../config/folderAssets';
+import { StoreStorageKey } from '../../consts';
+import { PageTypeProps } from '../nodeServer/types';
+import { isDevelopment } from '../../config/config';
+
+const dbBaseName = isDevelopment ? 'dev_database.sqlite' : 'database.sqlite';
+
+type KnexCloseProps = {
+  onOk?: () => void;
+  onError?: () => void;
+};
+
+export type KnexCreateProps = {
+  name: StoreStorageKey | string;
+  callback: (table: knex.Knex.CreateTableBuilder) => void;
+  columns?: ColumnDefinition[];
+  // info 需要删除的列名列表（仅对已存在的表生效，列不存在时自动跳过）
+  dropColumns?: string[];
+};
+
+export type KnexInsertProps<T> = {
+  data: T | T[];
+  name: StoreStorageKey | string;
+};
+
+export type KnexQueryProps = PageTypeProps & {
+  name: StoreStorageKey | string;
+  select?: string[] | string;
+  where?: (string | number | boolean | number[])[];
+  andWhere?: (string | number | boolean | number[])[][];
+  join?: ([string, string, string] | [string, () => void])[];
+  leftJoin?: ([string, string, string] | [string, () => void])[];
+  orderBy?: string[];
+};
+
+export type KnexQueryReturn<T> = PageTypeProps & {
+  total: number;
+  list: T[];
+};
+
+export type KnexUpdateProps<T> = {
+  name: StoreStorageKey | string;
+  data: T;
+  id?: number | string;
+  where?: (string | number | boolean)[];
+};
+
+export type KnexDeleteProps = {
+  name: StoreStorageKey | string;
+  id?: number;
+  where?: (string | number | boolean)[];
+  andWhere?: (string | number | boolean | number[])[][];
+};
+
+export type KnexTransactionHandler<T> = (trx: Knex.Transaction) => Promise<T>;
+
+type ColumnDefinition = {
+  name: StoreStorageKey | string;
+  definition: (table: Knex.TableBuilder) => void;
+  columnName: string;
+  type?: string; // 可选，用于比较列的类型
+  length?: number; // 可选，用于比较字符串类型的长度
+  nullable?: boolean; // 是否允许为 NULL
+};
+
+type AddColumnsVerify = {
+  name: StoreStorageKey | string;
+  columns: ColumnDefinition[];
+};
+
+type UpdateColumnsProps = {
+  name: StoreStorageKey | string;
+  column: ColumnDefinition;
+};
+
+export type GetByIdQueryProps = {
+  name: StoreStorageKey | string;
+  id?: number | string;
+  join?: ([string, string, string] | [string, () => void])[];
+  leftJoin?: ([string, string, string] | [string, () => void])[];
+  where?: (string | number | boolean)[];
+  select?: string[] | string;
+};
+
+export type IncrementOrDecrementProps = {
+  whereBetween?: (string | (string | number)[])[];
+  name: StoreStorageKey | string;
+  sort: (string | number)[];
+};
+
+export type MaxQueryProps = {
+  name: StoreStorageKey | string;
+  max: string;
+  maxKey: string;
+};
+
+export type MinQueryProps = {
+  name: StoreStorageKey | string;
+  min: string;
+  minKey: string;
+};
+
+class DatabaseService {
+  private db: Knex | null = null;
+  private functions: Array<() => void> = []; // 用来存储注册的函数
+  private logicsFunctions: Array<() => void> = [];
+
+  // info 注册函数
+  register(fn: () => void): void {
+    this.functions.push(fn);
+  }
+
+  isConnected(): boolean {
+    return this.db !== null;
+  }
+
+  // info 批量调用所有已注册的函数
+  async invokeAll() {
+    for (let index = 0; index < this.functions.length; index++) {
+      const func = this.functions[index];
+      await func();
+    }
+
+    this.logicsFunctions.forEach((fn) => fn());
+  }
+
+  // info 注册函数
+  logicsRegister(fn: () => void): void {
+    this.logicsFunctions.push(fn);
+  }
+
+  // info 批量调用所有已注册的函数
+  logicsInvokeAll(): void {
+    this.logicsFunctions.forEach((fn) => fn());
+  }
+
+  // 连接数据库
+  async connect(dbPath = dbBaseName, callback?: () => void): Promise<void> {
+    if (!this.db) {
+      this.db = await knex({
+        client: 'better-sqlite3',
+        connection: {
+          filename: path.join(DATABASE_PATH, dbPath),
+        },
+        useNullAsDefault: true, // SQLite 特性
+      });
+      await this.invokeAll();
+      // 如果需要使用 better-sqlite3 的连接
+      this.db.raw('PRAGMA foreign_keys = ON;');
+      callback?.();
+      // this.createTable();
+    }
+  }
+
+  // 关闭数据库连接
+  close({ onOk, onError }: KnexCloseProps = {}): void {
+    if (this.db) {
+      this.db
+        .destroy()
+        .then(() => {
+          onOk?.();
+        })
+        .catch(() => {
+          onError?.();
+        });
+      this.db = null;
+    }
+  }
+
+  // info 检查列是否需要更新，比较类型、长度、是否允许 NULL 等
+  private checkColumnNeedsUpdate(
+    column: ColumnDefinition,
+    columnInfo: knex.Knex.ColumnInfo,
+  ): boolean {
+    // info 检查类型
+    const typeMismatch = column.type && columnInfo.type !== column.type;
+
+    // info 检查长度 (仅针对 string 类型)
+    const lengthMismatch =
+      column.length && columnInfo.maxLength !== column.length;
+
+    // info 检查是否允许 NULL
+    const nullableMismatch = column.nullable !== (columnInfo.nullable === true);
+
+    // info 任何一个不匹配都需要更新
+    return typeMismatch || lengthMismatch || nullableMismatch;
+  }
+  // info 检查表中已有的列是否与传入的列定义一致，不一致则更新列
+  // note SQLite 不支持 ALTER TABLE MODIFY COLUMN，列已存在时只能跳过
+  private async updateColumns({
+    name,
+    column,
+  }: UpdateColumnsProps): Promise<void> {
+    if (!this.db) {
+      return;
+    }
+
+    // info 列已存在则跳过，避免 duplicate column name 错误
+    const hasColumn = await this.db.schema.hasColumn(name, column.columnName);
+    if (hasColumn) {
+      return;
+    }
+
+    await this.db.schema.alterTable(name, (table) => {
+      column.definition(table);
+    });
+  }
+
+  // info 删除表中已存在的列（列不存在时自动跳过）
+  // note 依赖 SQLite 3.35.0+ 的 ALTER TABLE DROP COLUMN 能力
+  private async dropColumnsIfExists({
+    name,
+    columns,
+  }: {
+    name: StoreStorageKey | string;
+    columns: string[];
+  }): Promise<void> {
+    if (!this.db) {
+      return;
+    }
+
+    // info 检查表是否存在
+    const tableExists = await this.db.schema.hasTable(name);
+    if (!tableExists) {
+      return;
+    }
+
+    // info 逐列检查并删除，列不存在时跳过
+    for (const columnName of columns) {
+      const hasColumn = await this.db.schema.hasColumn(name, columnName);
+
+      if (hasColumn) {
+        await this.db.schema.alterTable(name, (table) => {
+          table.dropColumn(columnName);
+        });
+      }
+    }
+  }
+  // info 额外表头检查
+  private async addColumnsIfNotExists({
+    name,
+    columns,
+  }: AddColumnsVerify): Promise<void> {
+    if (!this.db) {
+      return;
+    }
+    // info 检查表是否存在
+    const tableExists = await this.db.schema.hasTable(name);
+    if (!tableExists) {
+      return;
+    }
+
+    // info 遍历列定义并添加不存在的列
+    for (const column of columns) {
+      const hasColumn = await this.db.schema.hasColumn(name, column.columnName);
+
+      if (!hasColumn) {
+        await this.db.schema.alterTable(name, (table) => {
+          column.definition(table);
+        });
+      } else {
+        const columnInfo = await this.db(name).columnInfo(column.columnName);
+
+        const needsUpdate = this.checkColumnNeedsUpdate(column, columnInfo);
+
+        if (needsUpdate) {
+          await this.updateColumns({
+            name,
+            column,
+          });
+        }
+      }
+    }
+  }
+
+  // info 检查表是否存在
+  public async isHaveTable(name: StoreStorageKey | string): Promise<boolean> {
+    if (!this.db) {
+      return false;
+    }
+
+    const tableExists = await this.db.schema.hasTable(name);
+
+    return tableExists;
+  }
+
+  // info 创建表
+  public async create({
+    name,
+    callback,
+    columns,
+    dropColumns,
+  }: KnexCreateProps): Promise<void> {
+    if (!this.db) {
+      await this.connect('database.sqlite', async () => {
+        await this.create({
+          name,
+          callback,
+          columns,
+          dropColumns,
+        });
+      });
+
+      return;
+    }
+
+    const isHaveTable = await this.isHaveTable(name);
+    // info 表不存在则创建表
+    if (!isHaveTable) {
+      await this.db?.schema.createTable(name, callback);
+    } else {
+      // info 表已存在则检查是否需要新增字段
+      if (columns?.length) {
+        await this.addColumnsIfNotExists({
+          name,
+          columns,
+        });
+      }
+
+      // info 表已存在则检查是否需要删除字段
+      if (dropColumns?.length) {
+        await this.dropColumnsIfExists({
+          name,
+          columns: dropColumns,
+        });
+      }
+    }
+  }
+
+  // info 执行数据库事务
+  public async transaction<T>(handler: KnexTransactionHandler<T>): Promise<T> {
+    if (!this.db) {
+      throw new Error('数据库连接未初始化，无法执行事务');
+    }
+
+    return await this.db.transaction(handler);
+  }
+
+  // 插入用户
+  public async insertSql<T>({
+    data,
+    name,
+  }: KnexInsertProps<T>): Promise<number[] | number | undefined> {
+    if (!this.db) {
+      throw new Error(`数据库连接未初始化，无法执行插入操作到表: ${name}`);
+    }
+
+    // info 检查数据是否为空数组，避免生成空查询
+    if (Array.isArray(data) && data.length === 0) {
+      return [];
+    }
+
+    const id = await this.db(name).insert(data);
+
+    if (Array.isArray(data)) {
+      return id;
+    }
+    return id[0];
+  }
+
+  private async getTotal({
+    name,
+    select = '*',
+    where,
+    andWhere,
+    join,
+    leftJoin,
+    orderBy,
+  }: KnexQueryProps): Promise<number> {
+    if (!this.db) {
+      throw 'not have database';
+    }
+
+    let total;
+    const db = this.db(name);
+
+    if (join && Array.isArray(join)) {
+      join.map((item) => {
+        db.join(...(item as [string, string, string]));
+      });
+    }
+    if (leftJoin && Array.isArray(leftJoin)) {
+      leftJoin.map((item) => {
+        db.leftJoin(...(item as [string, string, string]));
+      });
+    }
+    if (select && Array.isArray(select)) {
+      db.select(...select);
+    } else {
+      db.select(select);
+    }
+    if (orderBy) {
+      db.orderBy(...(orderBy as [string, string, string]));
+    }
+    if (where || andWhere) {
+      total =
+        ((
+          await db
+            .modify((queryBuilder) => {
+              if (where) {
+                queryBuilder.andWhere(
+                  ...(where as [string, string | number | boolean]),
+                );
+              }
+              if (andWhere !== undefined) {
+                andWhere.map((res) => {
+                  queryBuilder.andWhere(
+                    ...(res as [string, string | number | boolean]),
+                  );
+                });
+              }
+            })
+            .count({ count: '*' })
+        )?.[0]?.count as number) || 0;
+    } else {
+      total =
+        (((await db.count({ count: '*' })) as [{ count: number }])?.[0]
+          ?.count as number) || 0;
+    }
+
+    return total;
+  }
+
+  // info 查询列表
+  public async getSql<T>(props: KnexQueryProps): Promise<KnexQueryReturn<T>> {
+    const {
+      name,
+      select = '*',
+      where,
+      andWhere,
+      page = 1,
+      pageSize = 20,
+      join,
+      leftJoin,
+      orderBy,
+    } = props;
+    if (!this.db) {
+      throw 'not have database';
+    }
+    const offset = (+page - 1) * +pageSize;
+
+    let users;
+    const db = this.db(name);
+
+    if (join && Array.isArray(join)) {
+      join.map((item) => {
+        db.join(...(item as [string, string, string]));
+      });
+    }
+    if (leftJoin && Array.isArray(leftJoin)) {
+      leftJoin.map((item) => {
+        db.leftJoin(...(item as [string, string, string]));
+      });
+    }
+    if (select && Array.isArray(select)) {
+      db.select(...select);
+    } else {
+      db.select(select);
+    }
+    if (orderBy) {
+      db.orderBy(...(orderBy as [string, string, string]));
+    }
+    if (where || andWhere) {
+      users = await db
+        .modify((queryBuilder) => {
+          if (where) {
+            queryBuilder.andWhere(
+              ...(where as [string, string | number | boolean]),
+            );
+          }
+          if (andWhere !== undefined) {
+            andWhere.map((res) => {
+              queryBuilder.andWhere(
+                ...(res as [string, string | number | boolean]),
+              );
+            });
+          }
+        })
+        .limit(+pageSize)
+        .offset(offset);
+    } else {
+      users = await db.limit(+pageSize).offset(offset);
+    }
+    const total = await this.getTotal(props);
+
+    return {
+      total,
+      list: users as unknown as T[],
+      page,
+      pageSize,
+    };
+  }
+  // 根据 ID 查询指定数据
+  public async getById<T>({
+    name,
+    id,
+    join,
+    leftJoin,
+    where,
+    select = '*',
+  }: GetByIdQueryProps): Promise<T | undefined> {
+    if (!this.db) {
+      return;
+    }
+
+    const db = this.db(name);
+    if (join && Array.isArray(join)) {
+      join.map((item) => {
+        db.join(...(item as [string, string, string]));
+      });
+    }
+    if (leftJoin && Array.isArray(leftJoin)) {
+      leftJoin.map((item) => {
+        db.leftJoin(...(item as [string, string, string]));
+      });
+    }
+    if (select && Array.isArray(select)) {
+      db.select(...select);
+    } else {
+      db.select(select);
+    }
+    const result = await db
+      .modify((queryBuilder) => {
+        if (where) {
+          queryBuilder.andWhere(
+            ...(where as [string, string | number | boolean]),
+          );
+        } else {
+          if (id) queryBuilder.andWhere({ id });
+        }
+      })
+      .first(); // 返回第一条匹配的数据
+
+    return result;
+  }
+  // 更新用户
+  public async updateSql<T>({
+    id,
+    name,
+    data,
+    where,
+  }: KnexUpdateProps<T>): Promise<boolean> {
+    if (!this.db) {
+      throw new Error(`数据库连接未初始化，无法执行更新操作到表: ${name}`);
+    }
+
+    const result = await this.db(name)
+      .modify((queryBuilder) => {
+        if (where) {
+          queryBuilder.andWhere(
+            ...(where as [string, string | number | boolean]),
+          );
+        } else {
+          if (id) queryBuilder.andWhere({ id });
+        }
+      })
+      .update(data);
+
+    return result !== undefined;
+  }
+
+  // 删除用户
+  public async deleteSql({
+    id,
+    name,
+    where,
+    andWhere,
+  }: KnexDeleteProps): Promise<boolean> {
+    const result = await this.db?.(name)
+      .modify((queryBuilder) => {
+        if (where) {
+          queryBuilder.andWhere(
+            ...(where as [string, string | number | boolean]),
+          );
+          if (andWhere !== undefined) {
+            andWhere.map((res) => {
+              queryBuilder.andWhere(
+                ...(res as [string, string | number | boolean]),
+              );
+            });
+          }
+        } else {
+          if (id) queryBuilder.andWhere({ id });
+        }
+      })
+      .del();
+
+    return result !== undefined;
+  }
+  // info 排序用函数 - 中间的排序值向前移动
+  public async decrement({
+    name,
+    whereBetween,
+    sort = [],
+  }: IncrementOrDecrementProps) {
+    if (!this.db) {
+      return;
+    }
+
+    const db = this.db(name);
+
+    if (whereBetween) {
+      db.whereBetween(...(whereBetween as [string, readonly [string, string]]));
+    }
+
+    return await db.decrement(...(sort as [string, number]));
+  }
+
+  // info 排序用函数 - 中间的排序值向后移动
+  public async increment({
+    name,
+    whereBetween,
+    sort = [],
+  }: IncrementOrDecrementProps) {
+    if (!this.db) {
+      return;
+    }
+
+    const db = this.db(name);
+
+    if (whereBetween) {
+      db.whereBetween(...(whereBetween as [string, readonly [string, string]]));
+    }
+
+    return await db.increment(...(sort as [string, number]));
+  }
+
+  // info 获取指定字段最大值
+  public async maxSql({ name, max, maxKey }: MaxQueryProps) {
+    if (!this.db) {
+      return;
+    }
+
+    const db = this.db(name);
+
+    const result = await db.max(max);
+    return result[0][maxKey] || 0; // 如果没有数据则返回 0
+  }
+
+  // info 获取指定字段最大值
+  public async minSql({ name, min, minKey }: MinQueryProps) {
+    if (!this.db) {
+      return;
+    }
+
+    const db = this.db(name);
+
+    const result = await db.min(min);
+    return result[0][minKey] || 0; // 如果没有数据则返回 0
+  }
+
+  // info 清空表
+  public async truncateSql(name: StoreStorageKey | string) {
+    return await this?.db?.(name).truncate();
+  }
+}
+
+// 示例用法
+// (async () => {
+//   const dbService = new DatabaseService();
+
+//   // 连接数据库并创建表
+//   dbService.connect();
+//   await dbService.createTable();
+
+//   // 插入数据
+//   const userId = await dbService.insertUser({
+//     name: 'John Doe',
+//     email: 'john@example.com',
+//   });
+
+//   // 查询所有用户
+//   const users = await dbService.getUsers();
+//   console.log('All users:', users);
+
+//   // 更新用户
+//   if (userId) {
+//     await dbService.updateUser(userId, { email: 'john.doe@example.com' });
+//   }
+
+//   // 删除用户
+//   if (userId) {
+//     await dbService.deleteUser(userId);
+//   }
+
+//   // 关闭数据库
+//   dbService.close();
+// })();
+
+export const KnexDatabase = new DatabaseService();

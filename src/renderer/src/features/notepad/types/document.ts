@@ -1,0 +1,50 @@
+/**
+ * 文档类型枚举
+ */
+export type DocumentType = 'txt' | 'markdown' | 'work';
+
+/**
+ * 记事本文档标签页
+ */
+export interface NotepadTab {
+  /** 标签页唯一标识 */
+  id: string;
+
+  /** 文档标题 */
+  title: string;
+
+  /** 文档类型 */
+  type: DocumentType;
+
+  /** 文档内容 */
+  content: string;
+
+  /** 已保存的文件路径 */
+  filePath?: string;
+
+  /** 是否有未保存修改 */
+  isDirty: boolean;
+
+  /** 是否激活 */
+  isActive: boolean;
+
+  /** 创建时间戳 */
+  createdAt: number;
+}
+
+/**
+ * 创建标签页参数
+ */
+export interface CreateTabParams {
+  /** 文档类型 */
+  type?: DocumentType;
+
+  /** 文档标题 */
+  title?: string;
+
+  /** 初始内容 */
+  content?: string;
+
+  /** 文件路径 */
+  filePath?: string;
+}

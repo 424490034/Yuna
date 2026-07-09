@@ -1,0 +1,100 @@
+// info 工具调用代理（主进程侧）
+// info 接收 worker 发来的 callTool 消息，在主进程执行后回传结果
+// info 关键职责：
+//   1. 工具查找（getByName）
+//   2. 命名空间检查（拒绝 meta 递归调用）
+//   3. 审批门禁检查（needsApproval → 拒绝）
+//   4. 工具执行 + 错误捕获
+
+import type { Worker } from 'worker_threads';
+import type { Tool } from 'ai';
+import type { ToolCallProxyOptions, ToolExecContext } from './types';
+import type { WorkerToMainMessage } from './types';
+import { getToolRegistry } from '../../index';
+import { isToolApprovalGated } from '../../isApprovalGated';
+import { aiLogger } from '../../../../../logger';
+
+// info 工具调用代理 — 主进程执行 worker 请求的工具调用
+export class ToolCallProxy {
+  // info 工具注册表（默认使用全局单例）
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private readonly registry: any;
+
+  constructor(options?: ToolCallProxyOptions) {
+    this.registry = options?.registry ?? getToolRegistry();
+  }
+
+  // info 处理 worker 的 callTool 消息
+  // info 流程：查找 → meta 检查 → 审批检查 → 执行 → 回传结果/错误
+  async handleCallTool(
+    message: Extract<WorkerToMainMessage, { type: 'callTool' }>,
+    worker: Worker,
+    ctx: ToolExecContext,
+  ): Promise<void> {
+    const { requestId, name, params } = message;
+
+    try {
+      const entry = this.registry.getByName(name);
+      if (!entry) {
+        throw new Error(`Tool not found: ${name}`);
+      }
+
+      // info 禁止递归调用 meta-tools（防 tool_exec(tool_exec) 死循环）
+      if (entry.namespace === 'meta') {
+        throw new Error('禁止在 tool_exec 沙箱中调用 meta-tools');
+      }
+
+      // info 审批门禁检查（异步版 — 支持 Tool.needsApproval 函数）
+      // info 需审批的工具在沙箱中拒绝（worker 无法等待用户审批）
+      // info 用 isToolApprovalGated 替换同步版 isApprovalGated，让 tool_exec 路径也支持异步 needsApproval 检查
+      // info 同步版仅检查策略快照；异步版优先检查 Tool.needsApproval（含函数），未定义时回退策略快照
+      const needsApproval = await isToolApprovalGated(
+        entry.tool as Tool,
+        {
+          toolName: name,
+          input: params,
+          toolCallId: `${ctx.parentToolCallId}::exec::${requestId}`,
+          // info 传原值（可能 undefined），由 isToolApprovalGated 内部统一 `?? []` 兜底
+          // info 与 toolInvoke.ts:73 风格一致，避免双重兜底
+          messages: ctx.parentMessages,
+        },
+      );
+      if (needsApproval) {
+        throw new Error(
+          `Tool ${name} requires user approval; call it directly instead of via tool_exec.`,
+        );
+      }
+
+      // info 执行工具
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const toolAny = entry.tool as any;
+      if (typeof toolAny?.execute !== 'function') {
+        throw new Error(`Tool ${name} has no execute function`);
+      }
+
+      const result = await toolAny.execute(params ?? {}, {
+        toolCallId: `${ctx.parentToolCallId}::exec::${requestId}`,
+        abortSignal: ctx.parentAbortSignal,
+        messages: ctx.parentMessages ?? [],
+      });
+
+      worker.postMessage({
+        type: 'toolResult',
+        requestId,
+        result,
+      });
+
+      aiLogger.info(`[tool_exec] 子工具调用成功: ${name}`);
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      worker.postMessage({
+        type: 'toolError',
+        requestId,
+        error: errorMsg,
+      });
+      aiLogger.warn(
+        `[tool_exec] 子工具调用失败: ${name}, error=${errorMsg}`,
+      );
+    }
+  }
+}

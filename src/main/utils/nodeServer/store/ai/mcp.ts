@@ -1,0 +1,343 @@
+// info MCP Server 配置 SQLite 持久层
+// info 参照 SkillManagerStoreClass 模式，继承 ListModel
+import { StoreStorageKey } from '../../../../consts';
+import { ListModel } from '../listModel';
+import type { BuiltinSeedRow } from '../../../aiRuntime/mcp/builtins/types';
+// info 复用 types.ts 的统一定义,消除双份定义(TD-L4-009)
+export type {
+  McpServerConfig,
+  McpTransportType,
+  CreateMcpServerParams,
+  UpdateMcpServerParams,
+  McpServerInstallSource,
+} from '../../../aiRuntime/mcp/types';
+import type {
+  McpServerConfig,
+  McpTransportType,
+  CreateMcpServerParams,
+} from '../../../aiRuntime/mcp/types';
+
+// info MCP Server 配置记录（持久化行）
+interface McpServerRow {
+  // info 自增主键
+  id: number;
+  // info 唯一标识（uuid v4 或内置确定性 id）
+  serverId: string;
+  // info 用户可读名称
+  name: string;
+  // info 传输类型
+  transport: McpTransportType;
+  // info stdio 专用：可执行命令
+  command: string | null;
+  // info stdio 专用：命令参数（JSON 文本）
+  args: string | null;
+  // info stdio 专用：环境变量（JSON 文本）
+  env: string | null;
+  // info sse/streamableHttp 专用：基础 URL
+  baseUrl: string | null;
+  // info sse/streamableHttp 专用：请求头（JSON 文本）
+  headers: string | null;
+  // info 启动时自动连接
+  autoStart: number;
+  // info 自动批准工具白名单（JSON 文本）
+  autoApproveTools: string | null;
+  // info 启用状态
+  isActive: number;
+  // info 是否共享给 OpenClaw
+  shareWithOpenclaw: number;
+  // info 连接超时（毫秒）
+  timeout: number | null;
+  // info 是否为内置 server（0/1）
+  isBuiltin: number;
+  // info 内置 server 稳定标识
+  builtinId: string | null;
+  // info server 来源(builtin/manual/imported/unknown)
+  source: string | null;
+  // info 创建时间戳
+  createTime: number;
+  // info 更新时间戳
+  updateTime: number;
+}
+
+// info MCP Server 存储类
+class McpServerStoreClass extends ListModel {
+  // info 主表 key
+  modelKey = StoreStorageKey.McpServerStore;
+
+  constructor() {
+    super();
+    this.registerSqlCreate(async () => {
+      await this.init();
+      const seedRows = await loadBuiltinSeedRows();
+      await this.ensureBuiltinServers(seedRows);
+    });
+  }
+
+  // info 初始化建表(含 isBuiltin/builtinId 列,老库经 columns 自动迁移)
+  private async init(): Promise<void> {
+    await this.create({
+      name: this.modelKey,
+      callback: (table) => {
+        table.increments('id').primary();
+        table.string('serverId').notNullable().unique();
+        table.string('name').notNullable();
+        table.string('transport').notNullable().defaultTo('stdio');
+        table.string('command').nullable();
+        table.text('args').nullable();
+        table.text('env').nullable();
+        table.string('baseUrl').nullable();
+        table.text('headers').nullable();
+        table.integer('autoStart').notNullable().defaultTo(0);
+        table.text('autoApproveTools').nullable();
+        table.integer('isActive').notNullable().defaultTo(1);
+        table.integer('shareWithOpenclaw').notNullable().defaultTo(1);
+        table.integer('timeout').nullable();
+        table.integer('isBuiltin').notNullable().defaultTo(0);
+        table.string('builtinId').nullable();
+        table.string('source').nullable();
+        table.integer('createTime').nullable();
+        table.integer('updateTime').nullable();
+      },
+      // info 老库迁移:表已存在时自动补 isBuiltin/builtinId/source 列
+      columns: [
+        {
+          name: this.modelKey,
+          columnName: 'isBuiltin',
+          type: 'integer',
+          definition: (table) => {
+            table.integer('isBuiltin').notNullable().defaultTo(0);
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'builtinId',
+          type: 'string',
+          definition: (table) => {
+            table.string('builtinId').nullable();
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'source',
+          type: 'string',
+          definition: (table) => {
+            table.string('source').nullable();
+          },
+        },
+      ],
+    });
+  }
+
+  // info 行 → 前端配置对象
+  private rowToConfig(row: McpServerRow): McpServerConfig {
+    return {
+      id: row.serverId,
+      name: row.name,
+      transport: row.transport,
+      command: row.command || undefined,
+      args: row.args ? safeJsonParse<string[]>(row.args) : undefined,
+      env: row.env ? safeJsonParse<Record<string, string>>(row.env) : undefined,
+      baseUrl: row.baseUrl || undefined,
+      headers: row.headers ? safeJsonParse<Record<string, string>>(row.headers) : undefined,
+      autoStart: row.autoStart === 1,
+      autoApproveTools: row.autoApproveTools ? safeJsonParse<string[]>(row.autoApproveTools) : [],
+      isActive: row.isActive === 1,
+      shareWithOpenclaw: row.shareWithOpenclaw === 1,
+      timeout: row.timeout || undefined,
+      isBuiltin: row.isBuiltin === 1,
+      builtinId: row.builtinId || undefined,
+      source: (row.source || undefined) as import('../../../aiRuntime/mcp/types').McpServerInstallSource | undefined,
+      createdAt: row.createTime,
+      updatedAt: row.updateTime,
+    };
+  }
+
+  // info 获取所有 server 配置
+  async getAll(): Promise<McpServerConfig[]> {
+    const result = await this.querySql<McpServerRow>({
+      name: this.modelKey,
+      orderBy: ['createTime', 'asc'],
+      page: 1,
+      pageSize: 10000,
+    });
+    return result.list.map((row) => this.rowToConfig(row));
+  }
+
+  // info 获取单个 server 配置
+  async getById(serverId: string): Promise<McpServerConfig | null> {
+    const result = await this.querySql<McpServerRow>({
+      name: this.modelKey,
+      where: ['serverId', serverId],
+      page: 1,
+      pageSize: 1,
+    });
+    if (result.list.length === 0) return null;
+    return this.rowToConfig(result.list[0]);
+  }
+
+  // info 创建 server 配置
+  async createConfig(params: CreateMcpServerParams): Promise<McpServerConfig> {
+    const now = +new Date();
+    // info 普通 server 使用随机 id
+    const serverId = this.getId();
+    const data = {
+      serverId,
+      name: params.name,
+      transport: params.transport,
+      command: params.command || null,
+      args: params.args ? JSON.stringify(params.args) : null,
+      env: params.env ? JSON.stringify(params.env) : null,
+      baseUrl: params.baseUrl || null,
+      headers: params.headers ? JSON.stringify(params.headers) : null,
+      autoStart: params.autoStart ? 1 : 0,
+      autoApproveTools: params.autoApproveTools.length > 0 ? JSON.stringify(params.autoApproveTools) : null,
+      isActive: params.isActive !== false ? 1 : 0,
+      shareWithOpenclaw: params.shareWithOpenclaw !== false ? 1 : 0,
+      timeout: params.timeout || null,
+      isBuiltin: params.isBuiltin ? 1 : 0,
+      builtinId: params.builtinId || null,
+      source: params.source || null,
+      createTime: now,
+      updateTime: now,
+    };
+
+    await this.insertSql({ name: this.modelKey, data });
+
+    return {
+      ...params,
+      id: serverId,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  // info 更新 server 配置
+  async updateConfig(serverId: string, patch: Partial<CreateMcpServerParams>): Promise<void> {
+    // info 内置 server 纵深防御：禁止修改核心字段
+    const existing = await this.getById(serverId);
+    if (existing?.isBuiltin) {
+      throw new Error('内置 server 不可修改');
+    }
+
+    const now = +new Date();
+    const data: Record<string, unknown> = { updateTime: now };
+
+    if (patch.name !== undefined) data.name = patch.name;
+    if (patch.transport !== undefined) data.transport = patch.transport;
+    if (patch.command !== undefined) data.command = patch.command || null;
+    if (patch.args !== undefined) data.args = patch.args.length > 0 ? JSON.stringify(patch.args) : null;
+    if (patch.env !== undefined) data.env = patch.env && Object.keys(patch.env).length > 0 ? JSON.stringify(patch.env) : null;
+    if (patch.baseUrl !== undefined) data.baseUrl = patch.baseUrl || null;
+    if (patch.headers !== undefined) data.headers = patch.headers && Object.keys(patch.headers).length > 0 ? JSON.stringify(patch.headers) : null;
+    if (patch.autoStart !== undefined) data.autoStart = patch.autoStart ? 1 : 0;
+    if (patch.autoApproveTools !== undefined) data.autoApproveTools = patch.autoApproveTools.length > 0 ? JSON.stringify(patch.autoApproveTools) : null;
+    if (patch.isActive !== undefined) data.isActive = patch.isActive ? 1 : 0;
+    if (patch.shareWithOpenclaw !== undefined) data.shareWithOpenclaw = patch.shareWithOpenclaw ? 1 : 0;
+    if (patch.timeout !== undefined) data.timeout = patch.timeout || null;
+
+    await this.updateSql({
+      name: this.modelKey,
+      where: ['serverId', serverId],
+      data,
+    });
+  }
+
+  // info 删除 server 配置
+  async deleteConfig(serverId: string): Promise<void> {
+    // info 内置 server 纵深防御：禁止删除
+    const existing = await this.getById(serverId);
+    if (existing?.isBuiltin) {
+      throw new Error('内置 server 不可删除');
+    }
+
+    await this.deleteSql({
+      name: this.modelKey,
+      where: ['serverId', serverId],
+    });
+  }
+
+  // info 幂等写入内置 server 配置（参照 roleModel.ensureBuiltinTemplates）
+  // info 仅当 builtinId 不存在时插入，使用确定性 serverId，保证 seed 幂等
+  async ensureBuiltinServers(defs: BuiltinSeedRow[]): Promise<string[]> {
+    const existing = await this.getAll();
+    const existingBuiltinIds = new Set(
+      existing.filter((s) => s.isBuiltin).map((s) => s.builtinId),
+    );
+    const added: string[] = [];
+    const now = +new Date();
+
+    for (const def of defs) {
+      if (existingBuiltinIds.has(def.builtinId)) {
+        continue;
+      }
+
+      const data = {
+        serverId: def.serverId,
+        name: def.name,
+        transport: 'inMemory' as McpTransportType,
+        command: null,
+        args: null,
+        env: null,
+        baseUrl: null,
+        headers: null,
+        // info 内置 server 恒自动连接
+        autoStart: 1,
+        autoApproveTools: def.autoApproveTools.length > 0 ? JSON.stringify(def.autoApproveTools) : null,
+        isActive: 1,
+        shareWithOpenclaw: 1,
+        timeout: null,
+        isBuiltin: 1,
+        builtinId: def.builtinId,
+        source: 'builtin',
+        createTime: now,
+        updateTime: now,
+      };
+
+      try {
+        await this.insertSql({ name: this.modelKey, data });
+        added.push(def.builtinId);
+      } catch (err) {
+        // info 唯一约束冲突(serverId 重复)忽略,保证启动幂等不阻塞
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/unique|constraint|duplicate|SQLITE_CONSTRAINT/i.test(msg)) {
+          continue;
+        }
+        // info 其他错误(磁盘满/表锁等)记录但不阻塞启动
+        // eslint-disable-next-line no-console
+        console.error(`[McpServerStore] 内置 server 插入失败 ${def.builtinId}: ${msg}`);
+      }
+    }
+
+    return added;
+  }
+}
+
+// info 安全 JSON 解析
+function safeJsonParse<T>(raw: string): T {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return [] as unknown as T;
+  }
+}
+
+// info 内置 server seed 数据（纯数据,从 seed.ts 导入,零工厂依赖）
+// info seed.ts 不引入 server 工厂,避免 store 初始化阶段加载 turndown/undici 等重依赖
+const BUILTIN_SEED_ROWS: BuiltinSeedRow[] = [];
+
+// info 加载内置 seed（延迟加载，避免模块初始化循环）
+async function loadBuiltinSeedRows(): Promise<BuiltinSeedRow[]> {
+  if (BUILTIN_SEED_ROWS.length > 0) {
+    return BUILTIN_SEED_ROWS;
+  }
+  try {
+    const { BUILTIN_SEED } = await import('../../../aiRuntime/mcp/builtins/seed');
+    BUILTIN_SEED_ROWS.push(...BUILTIN_SEED);
+  } catch {
+    // info 加载失败不阻塞
+  }
+  return BUILTIN_SEED_ROWS;
+}
+
+// info 全局单例
+export const McpServerStore = new McpServerStoreClass();

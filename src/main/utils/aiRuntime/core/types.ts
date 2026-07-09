@@ -1,0 +1,212 @@
+import type { ModelMessage, ToolSet, TextPart, ImagePart, FilePart, PrepareStepFunction, StopCondition, TelemetrySettings } from 'ai';
+import type { AnyAgentTool } from '../../ai/tools/_shared/toolTypes';
+import type { AiRuntimeProviderCompatContext } from '../compat/providerCompatTypes';
+import type { HooksRunner } from '../../aiHelper/aiRuntime/core/hooks';
+import type { AccumulatedUsage } from './usageObserver';
+
+// info 用户消息内容类型（支持多模态：文本 + 图片 + 文件）
+export type UserMessageContent = string | Array<TextPart | ImagePart | FilePart>;
+
+// info 模型能力描述（用于运行时参数验证和工具 defer 决策）
+export interface ModelCapabilities {
+  // info 上下文窗口大小（token 数）
+  contextWindow: number;
+  // info 是否支持原生 function calling
+  supportsTools: boolean;
+  // info 是否支持 reasoning/thinking
+  supportsReasoning: boolean;
+  // info 是否支持视觉输入
+  supportsVision: boolean;
+  // info 允许的温度范围 [min, max]
+  temperatureRange?: [number, number];
+  // info 是否支持 topP 参数
+  supportsTopP?: boolean;
+  // info 是否支持 topK 参数
+  supportsTopK?: boolean;
+  // info 最大输出 token 数（默认取 contextWindow 的合理比例）
+  maxOutputTokens?: number;
+}
+
+// info AI 运行时配置（从 OpenClaw Provider 配置层解析）
+export interface AIAssistantRuntimeConfig {
+  // info Provider 运行时 key（如 'openai'、'anthropic'、'custom-xxxxxxxx'）
+  providerKey: string;
+  // info 账户 ID
+  accountId: string;
+  // info 模型 ID
+  modelId: string;
+  // info 模型引用（格式：`${providerKey}/${modelId}`）
+  modelRef: string;
+  // info API Base URL
+  baseUrl: string;
+  // info API Key
+  apiKey: string;
+  // info L6: 多 API Key 池（可选）— 启用后 429/配额超限时自动轮转
+  // info 优先于 apiKey 使用；若为空则降级到单 Key 模式
+  apiKeys?: string[];
+  // info API 协议
+  apiProtocol:
+    | 'openai-completions'
+    | 'openai-responses'
+    | 'anthropic-messages'
+    | 'google-gemini';
+  // info Provider 厂商 ID（如 'zai'、'openai'、'deepseek'），用于兼容性检测
+  vendorId: string;
+  // info 自定义请求头
+  headers?: Record<string, string>;
+  // info Provider 兼容上下文
+  compatContext?: AiRuntimeProviderCompatContext;
+  // info 模型能力（用于参数验证和工具 defer）
+  capabilities?: ModelCapabilities;
+}
+
+// info D4: 延迟工具清单条目 — 用于系统提示词注入
+// info 当 applyDeferExposition 将部分工具延迟曝光时，收集这些工具的摘要信息
+// info assembleSystemPrompt 检测到非空清单时，将其注入系统提示词，告知模型可用 tool_search 发现这些工具
+export interface DeferredToolEntry {
+  // info 工具唯一名称
+  name: string;
+  // info 工具命名空间（builtin / web / kb / custom / mcp:*）
+  namespace: string;
+  // info 工具描述，显示给 AI 模型
+  description: string;
+  // info 延迟曝光策略（always / auto）
+  defer: string;
+}
+
+// info 流式对话参数
+export interface AiRuntimeStreamParams {
+  // info 系统提示词
+  systemPrompt: string;
+  // info 用户消息（支持多模态内容：文本 + 图片 + 文件）
+  userMessage: UserMessageContent;
+  // info 历史消息（可选）
+  contextMessages?: ModelMessage[];
+  // info 工具集
+  tools: ToolSet;
+  // info 原始工具定义，供 provider compat 层做 schema 归一化
+  rawTools?: AnyAgentTool[];
+  // info 最大 Agent 步数（默认 10，Edge 场景 stepCountIs(5)）
+  maxSteps?: number;
+  // info 中止信号
+  abortSignal?: AbortSignal;
+  // info 温度参数（0-2，默认取 Provider 默认值）
+  temperature?: number;
+  // info Top-P 采样参数（0-1，默认取 Provider 默认值）
+  topP?: number;
+  // info 最大输出 Token 数（默认取 Provider 默认值）
+  maxTokens?: number;
+  // info 推理力度（仅 o-series/reasoning 模型有效：'none' | 'low' | 'medium' | 'high' | 'xhigh'）
+  reasoningEffort?: string;
+  // info 运行时配置覆盖（按请求指定账户，跳过全局配置解析）
+  runtimeConfigOverride?: AIAssistantRuntimeConfig;
+
+  // info Agent 生命周期钩子（F14 新增，由 HooksCollector 收集后传入）
+  hooks?: HooksRunner;
+
+  // info N16: 最大工具调用次数（启用后追加基于工具调用次数的 stopWhen 条件）
+  maxToolCalls?: number;
+  // info N16: 停止序列（模型生成到这些字符串时停止）
+  stopSequences?: string[];
+  // info N18: 当前请求激活的工具子集（按名称过滤 ToolSet，不影响 ToolRegistry 注册）
+  activeTools?: string[];
+  // info D4: 延迟曝光工具清单 — applyDeferExposition 产生的延迟工具摘要
+  // info 非空时 assembleSystemPrompt 注入清单到系统提示词，告知模型用 tool_search 发现这些工具
+  // info 为空表示无延迟工具或未启用延迟曝光，不注入清单（避免浪费 token）
+  deferredToolEntries?: DeferredToolEntry[];
+  // info F37 Edge 重构：外部注入的 prepareStep（Edge 用于每步自动感知 + 强制 toolChoice=宏工具）
+  // info 终端不传 → undefined → buildAgentSettings 不设置 prepareStep（行为不变）
+  // info 与 hooks.getPrepareStep() 串联：外部 prepareStep 优先，原 hooks 作为兜底
+  prepareStep?: PrepareStepFunction<ToolSet>;
+  // info F37 Edge 重构：自定义 stopWhen 条件（Edge 用于检测 done 动作终止 loop）
+  // info 终端不传 → 无额外条件（行为不变，仅 stepCountIs + hasNoToolCalls）
+  // info TD3: 类型收窄 any[] → StopCondition<ToolSet>[]（与 AI SDK stopWhen 签名一致）
+  customStopWhen?: StopCondition<ToolSet>[];
+  // info N17: 请求级上下文（requestId/topicId 等，注入工具调用 options）
+  requestContext?: Record<string, unknown>;
+
+  // info P0-F: 每步 Token 用量回调 — 累加 step.usage 后触发，用于实时推流
+  // info 调用方（如 TerminalAiAgent）传入 (usage) => streamManager.broadcastChunk(...)
+  // info 注：未提供回调时 AiRuntimeCore 内部仅做累加日志，不推送
+  onTokenUsage?: (usage: AccumulatedUsage) => void;
+
+  // info P0-I: 模型 API 调用失败时的最大重试次数
+  // info 利用 AI SDK v6 内置的 maxRetries 机制（HTTP 429/5xx 自动指数退避重试）
+  // info 未设置时默认 10 次（由 buildAgentSettings 接管默认值）
+  maxRetries?: number;
+
+  // info P0-OTel: OTel telemetry 配置（dev-only 启用，由 AiRuntimeCore.streamChat 注入）
+  // info 未提供时禁用 tracing（AI SDK 行为不变）
+  telemetry?: TelemetrySettings;
+}
+
+// info 流式对话结果
+export interface AiRuntimeStreamResult {
+  // info 生成文本
+  text: string;
+  // info 工具调用记录
+  toolCalls: AiRuntimeToolCallRecord[];
+  // info 完成原因
+  finishReason: 'stop' | 'length' | 'tool-calls' | 'error' | 'unknown';
+}
+
+// info 工具调用记录
+export interface AiRuntimeToolCallRecord {
+  // info 工具名称
+  toolName: string;
+  // info 调用参数
+  args: Record<string, unknown>;
+  // info 返回结果
+  result?: Record<string, unknown>;
+  // info 调用时间戳
+  timestamp: number;
+}
+
+// info OpenClaw Skill 解析结果
+export interface OpenClawSkill {
+  // info Skill 唯一标识
+  slug: string;
+  // info Skill 显示名称
+  name: string;
+  // info Skill 描述
+  description: string;
+  // info 注入 systemPrompt 的片段
+  systemPromptFragment: string;
+  // info 是否启用
+  enabled: boolean;
+  // info 来源：bundled = 内置，installed = 已安装，managed = OpenClaw 托管
+  source: 'bundled' | 'installed' | 'managed';
+  // info 文件内容 SHA-256 校验和，用于增量更新检测
+  checksum: string;
+}
+
+// info AiRuntimeCore 运行时错误
+export class AiRuntimeError extends Error {
+  // info 错误码
+  code: string;
+  // info 调试详情
+  detail?: string;
+  // info 是否可重试（用于流恢复决策）
+  retryable: boolean;
+  // info HTTP 状态码
+  statusCode?: number;
+  // info 服务器建议重试等待时间（ms）
+  retryAfterMs?: number;
+
+  constructor(
+    code: string,
+    message: string,
+    detail?: string,
+    retryable = false,
+    statusCode?: number,
+    retryAfterMs?: number,
+  ) {
+    super(message);
+    this.name = 'AiRuntimeError';
+    this.code = code;
+    this.detail = detail;
+    this.retryable = retryable;
+    this.statusCode = statusCode;
+    this.retryAfterMs = retryAfterMs;
+  }
+}

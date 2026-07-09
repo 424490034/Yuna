@@ -1,0 +1,57 @@
+# 第三方资源声明 (Third-Party Notices)
+
+本项目（猿平台 / yuan-platform）使用或分发了以下第三方资源。所有商标归其各自所有者所有，本项目仅出于功能性或描述性目的使用。
+
+---
+
+## 1. 基于的上游项目
+
+### Electron React Boilerplate
+- 来源: https://github.com/electron-react-boilerplate/electron-react-boilerplate
+- 协议: MIT
+
+### win11React (桌面模拟)
+- 来源: https://github.com/blueedgetechno/win11React
+- 协议: MIT (参考上游声明)
+- 说明: 本项目的桌面模拟（src/renderer/src/components/containers/applications）派生自该项目，部分 UI 资源与数据结构沿用了上游实现。
+
+---
+
+## 2. 第三方可执行文件
+
+### ltc.exe (LrcToCaptions)
+- 来源: https://github.com/Hami-Lemon/LrcToSrt
+- 用途: 将 LRC 歌词文件转换为 ASS / SRT 字幕文件（Go 编写）
+- 协议: **原仓库未声明明确的开源 License**（截至打包时，仓库根目录无 LICENSE 文件）
+- ⚠️ 风险提示: 该二进制由原作者源码编译，原仓库未附带 License。严格意义上，无 License 的代码默认保留全部版权。使用与再分发前，建议联系原作者 (Hami-Lemon) 确认许可，或改为从其 GitHub Releases 按需下载。
+- 本地文档: `src/main/utils/ltc/readme.md`（原项目 README 副本）
+
+---
+
+## 3. 商标资源声明
+
+以下资源仅用于桌面 UI 模拟与功能展示，相关名称与图标为各自公司的商标，本项目与这些公司无任何关联、赞助或背书关系：
+
+| 资源 | 位置 | 商标所有者 | 用途 |
+|------|------|-----------|------|
+| netflix.png | public/img/store/apps/ | Netflix, Inc. | Store 推荐位占位图标 |
+| office.png | public/img/store/apps/ | Microsoft Corporation | Store 推荐位占位图标 |
+| Spotify 应用模拟 | src/renderer/.../applications/ | Spotify AB | 桌面应用模拟（已移除品牌字体，改用系统字体） |
+
+> 如权利方认为上述资源的使用不当，请联系项目维护者移除。
+
+---
+
+## 4. 第三方内嵌脚本
+
+### page-controller-iife.js (AI Motion 模块)
+- 来源: https://github.com/gaomeng1900/ai-motion
+- 作者: Simon <gaomeng1900@gmail.com>
+- 协议: MIT
+- 位置: resources/page-controller-iife.js
+
+---
+
+## 5. 其他开源依赖
+
+本项目通过 npm/pnpm 引入的所有依赖包的版权与许可信息，以各包自身声明的 LICENSE 为准。

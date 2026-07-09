@@ -1,0 +1,220 @@
+import React, { useCallback, useMemo, useState } from 'react';
+import { useDebouncedCallback } from 'use-debounce';
+import { PlusCircleOutlined, SyncOutlined } from '@ant-design/icons';
+import { useProjectList } from '../../../../../../apis/project';
+import { Spinner } from '../../../../../../../../components/Spinner';
+import styled from 'styled-components';
+import { BasicsCard } from './components/BasicsCard';
+import { Col, Pagination, PaginationProps, Row, Tooltip } from 'antd';
+import { getTimeOfDay } from '../../../../../../../../utils/time';
+import { FontSize } from '../../../../../../../../styles/FontSize';
+import { Color } from '../../../../../../../../styles/Color';
+import { ControlConfigCard } from '../../../../../../components/ControlConfig';
+import { useProjectControl } from '../../../../../../apis/control';
+import { useProjectTabConfigContext } from '../../../../../../providers/useTabConfig';
+import { OverviewTabKeys, ProjectTabKeys } from '../../../../../../consts/tab';
+import { Input } from '../../../../../../../../components/Form';
+import { Empty } from 'antd/lib';
+
+const { Search } = Input;
+
+export const ProjectListCard = () => {
+  const { updateProjectTabKey } = useProjectTabConfigContext();
+
+  const [{ data: controlData }, refreshControl] = useProjectControl();
+
+  const [{ data, loading }, refetch] = useProjectList();
+
+  const [filterName, setFilterName] = useState<string>('');
+
+  const projectLists = useMemo(() => {
+    if (data?.list) {
+      return data?.list;
+    }
+    return [];
+  }, [data?.list]);
+
+  const timeStr = useMemo(() => {
+    return getTimeOfDay();
+  }, []);
+
+  const handleRefreshControl = useCallback(() => {
+    refreshControl();
+  }, [refreshControl]);
+
+  const handleToCreateProject = useCallback(() => {
+    updateProjectTabKey(ProjectTabKeys.Overview, {
+      overviewTabKey: OverviewTabKeys.CreateProject,
+    });
+  }, [updateProjectTabKey]);
+
+  const onShowSizeChange: PaginationProps['onChange'] = (page, pageSize) => {
+    refetch({
+      data: {
+        page,
+        pageSize,
+        name: filterName ? filterName : undefined,
+      },
+    });
+  };
+
+  const handleNameFilter = useDebouncedCallback(
+    (name: string) => {
+      refetch({
+        data: {
+          page: 1,
+          pageSize: data?.pageSize || 20,
+          name,
+        },
+      });
+    },
+    300,
+    {
+      leading: false,
+      trailing: true,
+    },
+  );
+
+  return (
+    <Wrapper className="win11Scroll">
+      <TitleWrapper>
+        <Title>{timeStr}好,今天也是元气满满的一天呢!</Title>
+        <TitleAction>
+          <Search
+            value={filterName}
+            onPressEnter={() => {
+              handleNameFilter(filterName);
+            }}
+            onChange={(e) => {
+              setFilterName(e.target.value);
+            }}
+            allowClear
+            placeholder="按名称搜索"
+            onSearch={() => {
+              handleNameFilter(filterName);
+            }}
+            enterButton
+            loading={loading}
+            onClear={() => {
+              setFilterName('');
+              handleNameFilter('');
+            }}
+          />
+          <Tooltip title="刷新">
+            <SyncOutlined
+              className="action"
+              spin={loading}
+              onClick={() => refetch()}
+            />
+          </Tooltip>
+          <Tooltip title="新增项目">
+            <PlusCircleOutlined
+              className="action"
+              onClick={handleToCreateProject}
+            />
+          </Tooltip>
+          <ControlConfigCard onRefreshControl={handleRefreshControl} />
+        </TitleAction>
+      </TitleWrapper>
+      <Spinner
+        loading={loading}
+        style={{
+          flex: 1,
+        }}
+      >
+        <StyledRow gutter={16}>
+          {projectLists.length > 0 ? (
+            projectLists.map((item) => {
+              return (
+                <Col
+                  xs={{ flex: '100%' }}
+                  sm={{ flex: '50%' }}
+                  md={{ flex: '40%' }}
+                  lg={{ flex: '20%' }}
+                  xl={{ flex: '10%' }}
+                  key={item.id}
+                  style={{
+                    marginBottom: 12,
+                  }}
+                >
+                  <BasicsCard
+                    projectModel={item}
+                    controlData={controlData}
+                    onRefreshPage={refetch}
+                  />
+                </Col>
+              );
+            })
+          ) : (
+            <EmptyWrapper>
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="暂无项目数据"
+              />
+            </EmptyWrapper>
+          )}
+        </StyledRow>
+        {!!data?.page && !!data?.pageSize ? (
+          <Pagination
+            showSizeChanger
+            align="end"
+            onChange={onShowSizeChange}
+            current={+data.page}
+            total={data.total}
+            pageSize={+data.pageSize}
+            showTotal={(total) => `共 ${total} 条`}
+          />
+        ) : (
+          <></>
+        )}
+      </Spinner>
+    </Wrapper>
+  );
+};
+
+const Wrapper = styled.div`
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  padding: 24px;
+  position: relative;
+`;
+
+const TitleWrapper = styled.div`
+  height: 30px;
+  margin-bottom: 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+`;
+
+const Title = styled.div`
+  font-size: ${FontSize.XXLarge};
+  font-weight: bold;
+  color: ${Color.TextColor};
+`;
+
+const TitleAction = styled.div`
+  font-size: ${FontSize.XLarge};
+  display: flex;
+  align-items: center;
+  gap: 10px;
+
+  & .action {
+    cursor: pointer;
+  }
+`;
+
+const StyledRow = styled(Row)`
+  position: relative;
+
+  z-index: 5;
+`;
+
+const EmptyWrapper = styled.div`
+  width: 100%;
+  height: 300px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+`;

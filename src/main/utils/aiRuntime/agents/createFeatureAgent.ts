@@ -1,0 +1,738 @@
+// info 通用 FeatureAgent 工厂 — 所有 Feature（Edge/Desktop/Wallpaper/App/Terminal）的统一 Agent 实现
+// info 核心流式对话逻辑（mid-stream break + 审批等待 + sessionManager）在此处统一
+// info 各 Feature 通过 FeatureAgentConfig 注入差异化的 prompt / tools / userMessage builder
+
+import type { ModelMessage, PrepareStepFunction, ToolSet } from 'ai';
+import type { FeatureAgent, FeatureAgentConfig } from './shared/featureAgent';
+import { AiRuntimeCore, getAiRuntimeCore } from '../core/AiRuntimeCore';
+import { getSqliteBackend } from '../core/session';
+import { createToolAdapter } from '../core/toolAdapter';
+import type { AnyAgentTool } from '../../ai/tools/_shared/toolTypes';
+import type { OpenClawSkill } from '../core/types';
+import type { TerminalChatParams } from './terminal/types';
+import type { EdgeChatSseEvent } from './edge/types';
+import { assembleSystemPrompt } from '../core/promptAssembler';
+import { prepareRuntime } from '../core/prepareRuntime';
+import { adaptChatStream } from '../core/chatStreamAdapter';
+import { AsyncQueue } from '../core/stream/AsyncQueue';
+import { runWithToolExecStreamContext } from '../../ai/utils/interaction';
+import { resolveRuntimeConfigForAccount } from '../core/resolveAIAssistantRuntimeConfig';
+import { createSpawnSubagentTool } from '../../../ai/tools/builtins/SpawnSubagentTool';
+import { aiLogger } from '../../logger';
+import type { PersistentMessage } from '../core/session/types';
+import {
+  buildAgentChatHooks,
+  createAssistantScope,
+} from '../../aiHelper/aiRuntime/core/hooks';
+import { getStreamManager } from '../core/stream';
+import type { ChatChunk } from '../core/stream';
+import { SessionManager, type SessionMeta } from '../core/sessionManager';
+import {
+  trimMessagesByTokens,
+  decideCompression,
+} from '../core/contextCompressor';
+import {
+  maybeRenameFromSummary,
+  clearNamingRecord,
+  clearAllNamingRecords,
+} from '../core/sessionNamingService';
+
+// ─── 默认值 ───
+
+const DEFAULT_MAX_STEPS = 5;
+const DEFAULT_SESSION_MAX = 50;
+const DEFAULT_SESSION_TURNS = 50;
+const DEFAULT_SESSION_TTL = 60 * 60 * 1000; // 1小时
+
+// info SqliteBackend 单例已迁移至 session/index.ts（getSqliteBackend）
+// info A10: 供 main.ts boot 时 reconcile 使用，避免重复定义单例
+
+// ─── 通用 FeatureAgent 创建工厂 ───
+
+// info 创建 FeatureAgent — 所有 Feature 共用此工厂
+// info 核心 chat() 流式对话逻辑在此统一实现
+export function createFeatureAgent(
+  config: FeatureAgentConfig,
+  core?: AiRuntimeCore,
+): FeatureAgent {
+  const runtimeCore = core ?? getAiRuntimeCore();
+  const {
+    featureType,
+    maxSteps = DEFAULT_MAX_STEPS,
+    buildSystemPrompt,
+    getTools: getFeatureTools,
+    buildUserMessage,
+    getAvailableSkills: getFeatureSkills,
+    sessionConfig,
+    prepareStepHook,
+    customStopWhenHook,
+    subagentAccess,
+  } = config;
+
+  // info 会话管理器，按 conversationId 隔离（注入 SQLite 持久化后端 + featureType）
+  const sessionManager = new SessionManager(
+    {
+      maxSessions: sessionConfig?.maxSessions ?? DEFAULT_SESSION_MAX,
+      maxTurns: sessionConfig?.maxTurns ?? DEFAULT_SESSION_TURNS,
+      ttlMs: sessionConfig?.ttlMs ?? DEFAULT_SESSION_TTL,
+    },
+    getSqliteBackend(),
+    featureType,
+  );
+
+  return {
+    featureType,
+
+    // info 获取系统提示词（统一组装：personality → basePrompt → skills → 子智能体调度）
+    async getSystemPrompt(params?: Record<string, unknown>): Promise<string> {
+      const basePrompt = await buildSystemPrompt(params);
+
+      // info 统一组装（personality 最高优先级 → basePrompt → skills → subagent，不含 memory）
+      return assembleSystemPrompt({
+        basePrompt,
+        featureType,
+        injectMemory: false,
+        subagentAccess,
+      });
+    },
+
+    // info 获取工具集（支持按工作模式过滤，F38 注入 spawn_subagent 工具）
+    getTools(mode?: string): AnyAgentTool[] {
+      const baseTools = getFeatureTools(undefined, mode);
+
+      // info F38 若配置了 subagentAccess 且 baseTools 不含 spawn_subagent，追加该工具
+      if (
+        subagentAccess &&
+        !baseTools.some((t) => t.name === 'spawn_subagent')
+      ) {
+        try {
+          const callableSubagents = subagentAccess.resolveCallableSubagents();
+          if (callableSubagents.length > 0) {
+            const spawnTool = createSpawnSubagentTool({
+              callerAgentType: subagentAccess.callerAgentType,
+              resourceId: 'default-user',
+              conversationId: 'default',
+              modelRef: null,
+            });
+            return [...baseTools, spawnTool];
+          }
+        } catch (err) {
+          aiLogger.warn(
+            `[TerminalAiAgent] 子智能体工具注入失败: ${String(err)}`,
+          );
+        }
+      }
+
+      return baseTools;
+    },
+
+    // info 按名称查找工具 — 审批通过后主动执行工具时使用
+    // info 透传 featureKey/mode 以保证过滤逻辑与 chat() 内部一致
+    findTool(
+      name: string,
+      featureKey?: string,
+      mode?: string,
+    ): AnyAgentTool | undefined {
+      const tools = getFeatureTools(featureKey, mode);
+      return tools.find((t) => t.name === name);
+    },
+
+    // info 获取可用 Skills（默认从 skillLoader 加载，Agent 可覆盖）
+    async getAvailableSkills(): Promise<OpenClawSkill[]> {
+      if (getFeatureSkills) {
+        return getFeatureSkills();
+      }
+      try {
+        // info 默认加载所有已启用的 Skills
+        const { allSkills } = await prepareRuntime();
+        return allSkills;
+      } catch (err) {
+        aiLogger.warn(
+          `[TerminalAiAgent] getAvailableSkills 加载失败: ${String(err)}`,
+        );
+        return [];
+      }
+    },
+
+    // info 流式对话 — 核心实现
+    // info 重构：ALS 包裹对话流程（工具 execute 时 ToolExecStreamContext 保持，emit 可广播进度）
+    // info async generator 的 yield 会破坏 ALS store 边界，故对话体 push 到 AsyncQueue，chat generator yield* 消费
+    async *chat(params: TerminalChatParams): AsyncIterable<EdgeChatSseEvent> {
+      const startTime = Date.now();
+      const conversationId = params.conversationId ?? 'default';
+
+      // info F15: StreamManager 旁路广播
+      const streamManager = getStreamManager();
+      streamManager.createExecution(conversationId, 'default');
+      streamManager.updateStatus(conversationId, 'streaming');
+
+      // info AsyncQueue：ALS.run 内 push 事件，generator yield* 消费（保持流式）
+      const queue = new AsyncQueue<EdgeChatSseEvent>();
+
+      // info ALS 包裹整个对话流程（含 streamChat + 消费），工具 execute 时 ToolExecStreamContext 保持
+      // info 工具 emit（FFmpeg/Pandoc 进度）经 StreamManager 旁路广播（与 token-usage 同模式）
+      void runWithToolExecStreamContext(
+        { streamManager, topicId: conversationId, executionId: 'default' },
+        async () => {
+          // info 流式 assistant 消息 ID（先创建空记录，流结束后更新内容）
+          let streamingAssistantMessageId: string | undefined;
+          // info 已累积的部分回复（catch 中回写）
+          let partialAssistantContent = '';
+          try {
+            // info 提取工作模式（默认 resident）
+            const mode = params.mode ?? 'resident';
+
+            // info 统一组装系统提示词（personality → basePrompt → skills → memory）
+            const basePrompt = await buildSystemPrompt({
+              cwd: params.cwd,
+              terminalTitle: params.terminalTitle,
+              mode,
+            } as Record<string, unknown>);
+
+            let systemPrompt = await assembleSystemPrompt({
+              basePrompt,
+              featureType,
+              userMessage: params.message ?? '',
+              injectMemory: true,
+            });
+
+            // info 准备工具集（透传 mode 以条件注入 CLI 管理工具）
+            const featureKey = params.terminalKey;
+            const rawTools = getFeatureTools(featureKey, mode);
+            const tools = createToolAdapter(rawTools);
+
+            // info 统一从后端 DB 读取历史消息（单一权威源，不再信任前端注入的 history）
+            // info 多模态附件上下文由 DB 中 user 消息的 parts 字段保留，getMessages 返回纯文本时附件丢失为已知限制
+            const contextMessages =
+              await sessionManager.getMessages(conversationId);
+
+            // info 如果指定了 modelId，按请求解析账户运行时配置
+            const runtimeConfigOverride = params.modelId
+              ? await resolveRuntimeConfigForAccount(params.modelId)
+              : undefined;
+
+            // info 所选模型必须能解析到 provider 账户，禁止回退到废弃的 legacy 字段（AICONTROLSTORE.modelId / aiHelperUrl）
+            // info 否则会用废弃字段拼出 model/endpoint 错配（如 deepseek-v3.2 发到 bigmodel coding），触发无关 HTTP 400
+            if (params.modelId && !runtimeConfigOverride) {
+              throw new Error(
+                `无法解析模型「${params.modelId}」的 provider 账户（可能未在 openclaw.json 启用、或缺少 API Key），请在「模型」中检查该模型配置`,
+              );
+            }
+
+            // info 构建本轮用户消息（Feature 特定的上下文拼接）
+            const userMessage = buildUserMessage(params);
+            // info [调试] 打印用户消息入参摘要（含附件路径信息）
+            if (Array.isArray(userMessage)) {
+              const partSummary = userMessage.map((p) => {
+                const unknownPart = p as unknown as Record<string, unknown>;
+                if (unknownPart.type === 'text')
+                  return `text(${String(unknownPart.text ?? '').slice(0, 60)}...)`;
+                if (unknownPart.type === 'image')
+                  return `image(mime=${String(unknownPart.mimeType ?? '')}, src=${String(unknownPart.image ?? '').slice(0, 60)}...)`;
+                if (unknownPart.type === 'file')
+                  return `file(mime=${String(unknownPart.mimeType ?? '')}, data=${String(unknownPart.data ?? '').slice(0, 60)}...)`;
+                return `${String(unknownPart.type ?? '')}(...)`;
+              });
+              aiLogger.info(
+                `[${featureType}] 用户消息多模态 parts=${partSummary.length}: ${partSummary.join(' | ')}`,
+              );
+            } else {
+              const preview = userMessage.slice(0, 120);
+              aiLogger.info(
+                `[${featureType}] 用户消息文本: "${preview}${userMessage.length > 120 ? '...' : ''}"`,
+              );
+            }
+
+            // info P0-H: 上下文压缩 — 在发送请求前自动裁剪超出 token 限制的历史消息
+            const compressionContextWindow =
+              runtimeConfigOverride?.capabilities?.contextWindow ??
+              (await runtimeCore.resolveRuntimeConfig()).capabilities
+                ?.contextWindow ??
+              32_000;
+
+            // info 方案 B：Token 级裁剪 — 保留最近消息，丢弃超出窗口的旧消息
+            let finalContextMessages =
+              contextMessages.length > 0 ? contextMessages : undefined;
+            if (finalContextMessages && finalContextMessages.length > 0) {
+              const decision = decideCompression(
+                finalContextMessages,
+                systemPrompt,
+                typeof userMessage === 'string' ? userMessage : '',
+                {
+                  contextWindow: compressionContextWindow,
+                  minKeepPairs: 3,
+                },
+              );
+
+              aiLogger.info(
+                `[${featureType}] 上下文压缩评估: ` +
+                  `contextWindow=${compressionContextWindow}, ` +
+                  `adaptiveRatio=${decision.adaptiveRatio}, ` +
+                  `estimatedTokens=${decision.currentTokens}, ` +
+                  `triggerTokens=${decision.trimTargetTokens}, ` +
+                  `shouldTrim=${decision.shouldTrim}, ` +
+                  `conversationId=${conversationId}`,
+              );
+
+              if (decision.shouldTrim) {
+                const trimResult = trimMessagesByTokens(
+                  finalContextMessages,
+                  decision.trimTargetTokens,
+                  3,
+                );
+
+                if (trimResult.trimmedCount > 0) {
+                  aiLogger.info(
+                    `[${featureType}] 上下文已裁剪: ` +
+                      `${finalContextMessages.length} → ${trimResult.messages.length} 条, ` +
+                      `trimmed=${trimResult.trimmedCount}, ` +
+                      `tokens=${trimResult.estimatedTokens}/${decision.trimTargetTokens}`,
+                  );
+                  finalContextMessages = trimResult.messages;
+                }
+              }
+            }
+
+            // info 记忆自动保存提示（参考 openclaw 的 pre-compaction memory flush）
+            // info 当消息数量接近 compact 阈值时，提示 agent 主动保存重要上下文到记忆
+            const flushThreshold =
+              (sessionConfig?.maxTurns ?? DEFAULT_SESSION_TURNS) * 2;
+            const flushWarnThreshold = Math.floor(flushThreshold * 0.8);
+            if (
+              finalContextMessages &&
+              finalContextMessages.length >= flushWarnThreshold
+            ) {
+              systemPrompt +=
+                '\n\n## 记忆保存提示\n当前对话即将被压缩，请检查本轮对话中是否有值得长期保留的内容（用户偏好、项目事实、重要决策等），如有请调用 memory__save 工具保存。';
+              aiLogger.info(
+                `[${featureType}] 记忆 flush 提示已注入: messages=${finalContextMessages.length}, warnThreshold=${flushWarnThreshold}`,
+              );
+            }
+
+            // info F14: 构建 Agent hooks（实时 Token 推送队列）
+            const pendingTokenEvents: EdgeChatSseEvent[] = [];
+            const scope = createAssistantScope(featureType);
+            const { runner, tokenObserver } = buildAgentChatHooks(scope, {
+              onTokenUsage: (usage) => {
+                const tokenEvent: EdgeChatSseEvent = {
+                  type: 'token-usage',
+                  inputTokens: usage.inputTokens,
+                  outputTokens: usage.outputTokens,
+                  cachedTokens: usage.cachedTokens,
+                  reasoningTokens: usage.reasoningTokens,
+                  totalTokens: usage.totalTokens,
+                };
+                streamManager.broadcastChunk(conversationId, 'default', {
+                  topicId: conversationId,
+                  executionId: 'default',
+                  chunk: tokenEvent as ChatChunk,
+                });
+                pendingTokenEvents.push(tokenEvent);
+              },
+            });
+
+            // info 请求级 maxSteps 覆盖（未指定则使用 Agent 配置默认值）
+            const effectiveMaxSteps =
+              ((params as unknown as Record<string, unknown>).maxSteps as
+                | number
+                | undefined) ?? maxSteps;
+
+            // info F37：prepareStepHook 解析（终端不提供 → undefined → 行为不变）
+            let edgePrepareStep: PrepareStepFunction<ToolSet> | undefined;
+            if (prepareStepHook) {
+              try {
+                edgePrepareStep = await prepareStepHook(
+                  params as unknown as Record<string, unknown>,
+                );
+              } catch (err) {
+                aiLogger.warn(
+                  `[${featureType}] prepareStepHook 解析失败，降级为无 prepareStep: ${err instanceof Error ? err.message : String(err)}`,
+                );
+              }
+            }
+
+            // info 调用 AiRuntimeCore 进行流式对话
+            const { streamResult, collectResult } =
+              await runtimeCore.streamChat({
+                systemPrompt,
+                userMessage,
+                tools,
+                rawTools,
+                maxSteps: effectiveMaxSteps,
+                abortSignal: params.signal,
+                temperature: params.temperature,
+                maxTokens: params.maxTokens,
+                reasoningEffort: params.reasoningEffort,
+                contextMessages:
+                  finalContextMessages && finalContextMessages.length > 0
+                    ? finalContextMessages
+                    : undefined,
+                runtimeConfigOverride: runtimeConfigOverride ?? undefined,
+                hooks: runner,
+                requestContext: { conversationId },
+                prepareStep: edgePrepareStep,
+                customStopWhen: customStopWhenHook?.(),
+              });
+
+            // info 追加用户消息到会话历史
+            await sessionManager.appendMessage(conversationId, {
+              role: 'user',
+              content: userMessage,
+            });
+
+            // info 流开始前创建空 assistant 记录（status=pending），确保无论流如何结束 DB 中都有占位
+            streamingAssistantMessageId = await sessionManager.appendMessage(
+              conversationId,
+              { role: 'assistant', content: '' },
+              'pending',
+            );
+            aiLogger.info(
+              `[${featureType}] 创建空 assistant 记录: conversationId=${conversationId}, messageId=${streamingAssistantMessageId ?? 'undefined'}`,
+            );
+
+            // info 收集助手的完整回复文本
+            const textAcc = { text: '' };
+            // info P0: 跟踪本轮是否有工具调用，用于空回复检测
+            let hasToolCall = false;
+
+            // info 消费流式输出（yield → queue.push，保持流式 + ALS context）
+            // info 审批等待在外层 SSE 处理器（runFeatureChatStream）的 while 循环中实现
+            let tokenUsageEmitted = false;
+            for await (const event of adaptChatStream(
+              streamResult,
+              { signal: params.signal },
+              textAcc,
+            )) {
+              // info 排空实时 Token 事件队列 — 在 done/error 之前推送
+              while (pendingTokenEvents.length > 0) {
+                const tokenEvent = pendingTokenEvents.shift()!;
+                streamManager.broadcastChunk(conversationId, 'default', {
+                  topicId: conversationId,
+                  executionId: 'default',
+                  chunk: tokenEvent as ChatChunk,
+                });
+                queue.push(tokenEvent);
+                tokenUsageEmitted = true;
+              }
+
+              streamManager.broadcastChunk(conversationId, 'default', {
+                topicId: conversationId,
+                executionId: 'default',
+                chunk: event as ChatChunk,
+              });
+              queue.push(event);
+
+              if (event.type === 'tool-call') {
+                hasToolCall = true;
+              }
+
+              if (event.type === 'tool-approval-request') {
+                aiLogger.info(
+                  `[${featureType}] 审批请求（SDK 已结束本步）: toolName=${event.toolName}`,
+                );
+              }
+
+              if (event.type === 'done' || event.type === 'error') {
+                break;
+              }
+            }
+            // info 排空流结束后的残余 Token 事件
+            while (pendingTokenEvents.length > 0) {
+              const tokenEvent = pendingTokenEvents.shift()!;
+              queue.push(tokenEvent);
+              tokenUsageEmitted = true;
+            }
+
+            const fullResponse = textAcc.text;
+            partialAssistantContent = fullResponse;
+
+            // info 收集最终结果
+            const result = await collectResult();
+            // info 兜底：如 onStepFinish 未触发任何 Token 回调，在此推送最终用量
+            if (!tokenUsageEmitted) {
+              const usage = tokenObserver.getCumulative();
+              if (usage.totalTokens > 0) {
+                const tokenEvent: EdgeChatSseEvent = {
+                  type: 'token-usage',
+                  inputTokens: usage.inputTokens,
+                  outputTokens: usage.outputTokens,
+                  cachedTokens: usage.cachedTokens,
+                  reasoningTokens: usage.reasoningTokens,
+                  totalTokens: usage.totalTokens,
+                };
+                streamManager.broadcastChunk(conversationId, 'default', {
+                  topicId: conversationId,
+                  executionId: 'default',
+                  chunk: tokenEvent as ChatChunk,
+                });
+                queue.push(tokenEvent);
+              }
+            }
+
+            // info 回填 assistant 完整回复（覆盖流开始前创建的空记录）
+            // info 区分终止原因：用户手动停止 → aborted，异常报错 → error（catch 块），正常完成 → complete
+            if (streamingAssistantMessageId) {
+              const finalStatus =
+                params.signal?.aborted
+                  ? 'aborted'
+                  : fullResponse || hasToolCall
+                    ? 'complete'
+                    : 'error';
+              aiLogger.info(
+                `[${featureType}] 回填 assistant: messageId=${streamingAssistantMessageId}, content.length=${(fullResponse ?? '').length}, status=${finalStatus}`,
+              );
+              await sessionManager.updateMessageContent(
+                streamingAssistantMessageId,
+                fullResponse || '',
+                finalStatus,
+              );
+            } else {
+              aiLogger.warn(
+                `[${featureType}] streamingAssistantMessageId 为空，无法回填 assistant 消息`,
+              );
+            }
+
+            // info 非阻塞触发 AI 自动命名
+            maybeRenameFromSummary({
+              conversationId,
+              sessionManager,
+              featureType,
+              modelId: params.modelId,
+            }).catch((err) =>
+              aiLogger.warn(
+                `[${featureType}] 自动命名异常: ${err instanceof Error ? err.message : String(err)}`,
+              ),
+            );
+
+            // info 方案 A：异步触发对话摘要压缩（compact）
+            const compactThreshold =
+              (sessionConfig?.maxTurns ?? DEFAULT_SESSION_TURNS) * 2;
+            const currentMessages =
+              await sessionManager.getMessages(conversationId);
+            if (currentMessages && currentMessages.length >= compactThreshold) {
+              aiLogger.info(
+                `[${featureType}] 触发异步 compact: messages=${currentMessages.length}, ` +
+                  `threshold=${compactThreshold}, conversationId=${conversationId}`,
+              );
+              sessionManager
+                .compact(
+                  conversationId,
+                  async (messages: ModelMessage[]): Promise<string> => {
+                    try {
+                      const config = await runtimeCore.resolveRuntimeConfig();
+                      const compactResult = await runtimeCore.generate({
+                        systemPrompt:
+                          '你是一个对话摘要助手。请将以下对话历史压缩为简洁的摘要，保留关键决策、问题和结论。使用中文输出，不超过 500 字。',
+                        userMessage: `请摘要以下对话历史：\n\n${messages
+                          .map((m) => {
+                            const content =
+                              typeof m.content === 'string'
+                                ? m.content
+                                : JSON.stringify(m.content);
+                            const roleLabel =
+                              m.role === 'user' ? '用户' : '助手';
+                            return `[${roleLabel}]: ${content}`;
+                          })
+                          .join('\n\n')}`,
+                        tools: {},
+                        maxSteps: 1,
+                        runtimeConfigOverride: config,
+                      });
+                      return compactResult.text || '[摘要生成失败]';
+                    } catch (err) {
+                      aiLogger.warn(
+                        `[${featureType}] compact summarizer 失败: ${err instanceof Error ? err.message : String(err)}`,
+                      );
+                      return `[对话历史摘要 — 自动生成失败]`;
+                    }
+                  },
+                  2,
+                )
+                .then((result) => {
+                  if (result) {
+                    aiLogger.info(
+                      `[${featureType}] compact 完成: compacted=${result.compactedCount}, ` +
+                        `summaryLength=${result.summaryLength}, conversationId=${conversationId}`,
+                    );
+                  }
+                })
+                .catch((err) => {
+                  aiLogger.warn(
+                    `[${featureType}] compact 异步失败: ${err instanceof Error ? err.message : String(err)}`,
+                  );
+                });
+            }
+
+            // info P0: 空回复检测 — 无文本且无工具调用时视为 Provider 限流/服务繁忙
+            // info 发 error 事件而非 done，让前端展示明确错误而非口袋模糊提示
+            if (!fullResponse && !hasToolCall) {
+              aiLogger.warn(
+                `[${featureType}] AI 返回为空（无文本、无工具调用），视为 Provider 异常`,
+              );
+              queue.push({
+                type: 'error',
+                message: 'AI 返回内容为空，可能为限流或服务繁忙，请稍后重试',
+                code: 'AI_EMPTY_RESPONSE',
+              });
+              streamManager.broadcastError(conversationId, {
+                topicId: conversationId,
+                executionId: 'default',
+                error: new Error('AI_EMPTY_RESPONSE'),
+              });
+              // info 同步更新 DB 中 assistant 消息状态为 error/aborted
+              if (streamingAssistantMessageId) {
+                void sessionManager.updateMessageContent(
+                  streamingAssistantMessageId,
+                  '',
+                  params.signal?.aborted ? 'aborted' : 'error',
+                );
+              }
+            } else {
+              queue.push({
+                type: 'done',
+                finishReason: result.finishReason,
+              });
+
+              streamManager.broadcastDone(conversationId, {
+                topicId: conversationId,
+                executionId: 'default',
+                finalMessage: { role: 'assistant', content: fullResponse },
+              });
+            }
+
+            const elapsed = Date.now() - startTime;
+            aiLogger.info(
+              `[${featureType}] 对话完成: conversationId=${conversationId}, elapsed=${elapsed}ms, finishReason=${result.finishReason}`,
+            );
+          } catch (error) {
+            // info 流异常中断时回写已累积的部分内容
+            if (streamingAssistantMessageId) {
+              sessionManager
+                .updateMessageContent(
+                  streamingAssistantMessageId,
+                  partialAssistantContent,
+                  'error',
+                )
+                .catch(() => {});
+            }
+
+            streamManager.broadcastError(conversationId, {
+              topicId: conversationId,
+              executionId: 'default',
+              error: error instanceof Error ? error : new Error(String(error)),
+            });
+            const elapsed = Date.now() - startTime;
+            aiLogger.error(
+              `[${featureType}] 对话失败: elapsed=${elapsed}ms, error=${String(error)}`,
+            );
+
+            queue.push({
+              type: 'error',
+              message: error instanceof Error ? error.message : String(error),
+              code: 'AI_CHAT_FAILED',
+            });
+          } finally {
+            // info 对话流程结束（正常/异常），关闭队列让 chat generator 退出 yield*
+            queue.close();
+          }
+        },
+      );
+
+      // info chat generator 消费队列，yield 给外层（保持流式）
+      yield* queue;
+    },
+
+    // info 会话管理
+    async listSessions(): Promise<SessionMeta[]> {
+      return await sessionManager.listSessions();
+    },
+
+    async getSession(conversationId: string): Promise<ModelMessage[] | null> {
+      const messages = await sessionManager.getMessages(conversationId);
+      return messages.length > 0 ? messages : null;
+    },
+
+    async clearSession(conversationId: string): Promise<void> {
+      await sessionManager.clearSession(conversationId);
+      // info 清理自动命名记录（允许后续同 ID 会话重新命名）
+      clearNamingRecord(conversationId);
+      // info 调用 Feature 特定的会话清理钩子
+      config.onClearSession?.(conversationId);
+    },
+
+    async clearAllSessions(): Promise<void> {
+      await sessionManager.clearAll();
+      // info 清除所有命名记录（允许后续同 ID 会话重新命名）
+      clearAllNamingRecords();
+      // info 调用 Feature 特定的全部会话清理钩子
+      config.onClearAllSessions?.();
+    },
+
+    // info 新建会话 — 参考 cherry-studio TopicService.create 模式
+    // info id 由 SqliteBackend.createTopic 内部生成并随完整 Topic 返回，前端直接使用返回值的 id
+    // info 保证前端持有的会话 id 与 SQLite 持久化的 id 一致，避免列表刷新后 id 不匹配
+    // info 错误处理：抛错冒泡由上层 ensureActiveSession 的 try/catch 处理（参考 cherry-studio TopicService.create）
+    async createSession(title?: string): Promise<SessionMeta> {
+      const now = Date.now();
+      const topic = await getSqliteBackend().createTopic({
+        assistantId: 'default',
+        featureType,
+        title: title || undefined,
+        status: 'active',
+        permissions: {
+          canView: true,
+          canEdit: true,
+          canDelete: true,
+          canExport: false,
+        },
+        orderKey: String(now),
+      });
+      return {
+        id: topic.id,
+        title: topic.title ?? '',
+        createdAt: topic.createdAt,
+        lastActiveAt: topic.updatedAt,
+        messageCount: 0,
+        isNameManuallyEdited: topic.isNameManuallyEdited ?? false,
+      };
+    },
+
+    async renameSession(conversationId: string, title: string): Promise<void> {
+      await sessionManager.renameSession(conversationId, title);
+    },
+
+    async getSessionMeta(conversationId: string): Promise<SessionMeta | null> {
+      return await sessionManager.getSessionMeta(conversationId);
+    },
+
+    async appendMessage(
+      conversationId: string,
+      message: ModelMessage,
+      status?: string,
+    ): Promise<string | undefined> {
+      return await sessionManager.appendMessage(conversationId, message, status as PersistentMessage['status']);
+    },
+
+    async updateMessageContent(
+      messageId: string,
+      content: string,
+      status?: string,
+    ): Promise<void> {
+      await sessionManager.updateMessageContent(messageId, content, status as PersistentMessage['status']);
+    },
+
+    async triggerAutoNaming(
+      conversationId: string,
+      modelId?: string,
+    ): Promise<void> {
+      await maybeRenameFromSummary({
+        conversationId,
+        sessionManager,
+        featureType,
+        modelId,
+      });
+    },
+
+    // info 移除 ensureAllLoaded：无内存缓存，listSessions 直读 SQLite
+  };
+}

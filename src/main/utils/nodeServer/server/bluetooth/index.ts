@@ -1,0 +1,9 @@
+export { default as bluetoothScan } from './scan';
+export { default as bluetoothConnect } from './connect';
+export { default as bluetoothDisconnect } from './disconnect';
+export { default as bluetoothInfo } from './info';
+export { default as bluetoothConnected } from './connected';
+export { default as bluetoothWatcherStart } from './watcherStart';
+export { default as bluetoothWatcherStop } from './watcherStop';
+export { default as bluetoothEnabledStatus } from './enabled';
+export { default as bluetoothSetEnabledSrv } from './setEnabled';

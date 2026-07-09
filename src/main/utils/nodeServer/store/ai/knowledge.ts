@@ -1,0 +1,433 @@
+import { StoreStorageKey } from '../../../../consts';
+import { ListModel } from '../listModel';
+import {
+  AIKnowledgeModel,
+  AIKnowledgeItem,
+  AIKnowledgeChunk,
+} from '../../types/ai/knowledgeType';
+import type {
+  KnowledgeSearchMode,
+  KnowledgeStatus,
+} from '../../types/ai/knowledgeType';
+
+// info 知识库新建时的 RAG 默认值
+const RAG_DEFAULTS = {
+  chunkSize: 1024,
+  chunkOverlap: 200,
+  threshold: 0.5,
+  documentCount: 10,
+  searchMode: 'hybrid' as const,
+  hybridAlpha: 0.7,
+  status: 'completed' as const,
+};
+
+// info 创建知识库的入参类型（RAG 字段可选，由存储层填充默认值）
+export type CreateKnowledgeData = {
+  name: string;
+  description?: string;
+  rootPath: string;
+  chunkSize?: number;
+  chunkOverlap?: number;
+  embeddingModelId?: string;
+  dimensions?: number;
+  rerankModelId?: string;
+  threshold?: number;
+  documentCount?: number;
+  searchMode?: KnowledgeSearchMode;
+  hybridAlpha?: number;
+  status?: KnowledgeStatus;
+  error?: string;
+};
+
+class AIKnowledgeStoreClass extends ListModel {
+  modelKey = StoreStorageKey.AIKnowledgeStore;
+
+  constructor() {
+    super();
+    this.registerSqlCreate(async () => {
+      await this.init();
+    });
+  }
+
+  async init() {
+    // info 知识库主表创建/迁移
+    await this.create({
+      name: this.modelKey,
+      callback: (table) => {
+        table.increments('id').primary();
+        table.string('name').nullable();
+        table.string('description').nullable();
+        table.string('rootPath').notNullable();
+        table.integer('createTime').nullable();
+        table.integer('updateTime').nullable();
+
+        // info RAG 分块配置
+        table.integer('chunkSize').notNullable().defaultTo(1024);
+        table.integer('chunkOverlap').notNullable().defaultTo(200);
+
+        // info RAG 嵌入配置
+        table.string('embeddingModelId').nullable();
+        table.integer('dimensions').nullable();
+
+        // info RAG 检索配置
+        table.string('rerankModelId').nullable();
+        table.float('threshold').notNullable().defaultTo(0.5);
+        table.integer('documentCount').notNullable().defaultTo(10);
+        table.string('searchMode').notNullable().defaultTo('hybrid');
+        table.float('hybridAlpha').notNullable().defaultTo(0.7);
+
+        // info 知识库状态
+        table.string('status').notNullable().defaultTo('completed');
+        table.string('error').nullable();
+      },
+      // info 存量数据库迁移：补齐 RAG 字段
+      columns: [
+        {
+          name: this.modelKey,
+          columnName: 'chunkSize',
+          type: 'integer',
+          definition: (table) => {
+            table.integer('chunkSize').notNullable().defaultTo(1024);
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'chunkOverlap',
+          type: 'integer',
+          definition: (table) => {
+            table.integer('chunkOverlap').notNullable().defaultTo(200);
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'embeddingModelId',
+          type: 'string',
+          definition: (table) => {
+            table.string('embeddingModelId').nullable();
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'dimensions',
+          type: 'integer',
+          definition: (table) => {
+            table.integer('dimensions').nullable();
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'rerankModelId',
+          type: 'string',
+          definition: (table) => {
+            table.string('rerankModelId').nullable();
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'threshold',
+          type: 'float',
+          definition: (table) => {
+            table.float('threshold').notNullable().defaultTo(0.5);
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'documentCount',
+          type: 'integer',
+          definition: (table) => {
+            table.integer('documentCount').notNullable().defaultTo(10);
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'searchMode',
+          type: 'string',
+          definition: (table) => {
+            table.string('searchMode').notNullable().defaultTo('hybrid');
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'hybridAlpha',
+          type: 'float',
+          definition: (table) => {
+            table.float('hybridAlpha').notNullable().defaultTo(0.7);
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'status',
+          type: 'string',
+          definition: (table) => {
+            table.string('status').notNullable().defaultTo('completed');
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'error',
+          type: 'string',
+          definition: (table) => {
+            table.string('error').nullable();
+          },
+        },
+      ],
+      // info 存量数据库迁移：清理旧目录索引机制遗留的字段
+      dropColumns: ['menuPath', 'menuUpdate'],
+    });
+
+    // info 知识项表创建
+    await this.create({
+      name: StoreStorageKey.AIKnowledgeItemStore,
+      callback: (table) => {
+        table.string('id').primary();
+        table.integer('baseId').notNullable();
+        table.string('type').notNullable();
+        table.string('path').notNullable();
+        table.string('name').notNullable();
+        table.string('status').notNullable().defaultTo('idle');
+        table.string('error').nullable();
+        table.integer('chunkCount').notNullable().defaultTo(0);
+        table.integer('createdAt').notNullable();
+        table.integer('updatedAt').notNullable();
+        table.index(['baseId'], 'idx_knowledge_item_base_id');
+        table.index(['status'], 'idx_knowledge_item_status');
+      },
+    });
+
+    // info 知识块表创建
+    await this.create({
+      name: StoreStorageKey.AIKnowledgeChunkStore,
+      callback: (table) => {
+        table.string('id').primary();
+        table.string('itemId').notNullable();
+        table.text('content').notNullable();
+        table.integer('tokenCount').notNullable().defaultTo(0);
+        table.integer('chunkIndex').notNullable();
+        table.text('metadata').notNullable();
+        table.binary('vector').nullable();
+        table.index(['itemId'], 'idx_knowledge_chunk_item_id');
+        table.index(['itemId', 'chunkIndex'], 'idx_knowledge_chunk_item_chunk');
+      },
+    });
+  }
+
+  // info 创建知识库
+  public async createKnowledge(data: CreateKnowledgeData) {
+    const createTime = +new Date();
+    const insertData = {
+      ...RAG_DEFAULTS,
+      ...data,
+      createTime,
+      updateTime: createTime,
+    };
+
+    const result = await this.insertSql({
+      name: this.modelKey,
+      data: insertData,
+    });
+
+    const id = Array.isArray(result) ? result[0] : result;
+
+    return { ...insertData, id: id as number };
+  }
+
+  // info 更新知识库
+  public async updateKnowledge(id: number, data: Partial<AIKnowledgeModel>) {
+    const updateTime = +new Date();
+    await this.updateSql({
+      name: this.modelKey,
+      id,
+      data: {
+        ...data,
+        updateTime,
+      },
+    });
+  }
+
+  // info 删除知识库
+  public async deleteKnowledge(id: number) {
+    // info 级联删除关联的知识项和知识块
+    const items = await this.getItemsByBaseId(id);
+    for (const item of items) {
+      await this.deleteChunksByItemId(item.id);
+    }
+    await this.deleteSql({
+      name: StoreStorageKey.AIKnowledgeItemStore,
+      where: ['baseId', '=', id],
+    });
+
+    await this.deleteSql({
+      name: this.modelKey,
+      id,
+    });
+  }
+
+  // info 获取知识库列表
+  public async getKnowledgeList(
+    page: number = 1,
+    pageSize: number = 20,
+    name?: string,
+  ) {
+    const where = name ? ['name', 'like', `%${name}%`] : undefined;
+
+    const result = await this.querySql<AIKnowledgeModel>({
+      name: this.modelKey,
+      orderBy: ['updateTime', 'desc'],
+      page,
+      pageSize,
+      where,
+    });
+    return result;
+  }
+
+  // info 获取单个知识库详情
+  public async getKnowledgeDetail(id: number) {
+    return await this.getSqlById<AIKnowledgeModel>({
+      name: this.modelKey,
+      id,
+    });
+  }
+
+  // info 创建知识项
+  public async createItem(
+    data: Omit<AIKnowledgeItem, 'id'>,
+  ): Promise<AIKnowledgeItem> {
+    const item: AIKnowledgeItem = {
+      ...data,
+      id: this.getId(),
+    };
+    await this.insertSql({
+      name: StoreStorageKey.AIKnowledgeItemStore,
+      data: item,
+    });
+    return item;
+  }
+
+  // info 批量创建知识项
+  public async createItems(
+    items: Omit<AIKnowledgeItem, 'id'>[],
+  ): Promise<AIKnowledgeItem[]> {
+    const withIds = items.map((item) => ({
+      ...item,
+      id: this.getId(),
+    }));
+    if (withIds.length > 0) {
+      await this.insertSql({
+        name: StoreStorageKey.AIKnowledgeItemStore,
+        data: withIds,
+      });
+    }
+    return withIds;
+  }
+
+  // info 更新知识项
+  public async updateItem(id: string, data: Partial<AIKnowledgeItem>) {
+    await this.updateSql({
+      name: StoreStorageKey.AIKnowledgeItemStore,
+      where: ['id', '=', id],
+      data: {
+        ...data,
+        updatedAt: +new Date(),
+      },
+    });
+  }
+
+  // info 删除知识项及其关联的块
+  public async deleteItem(id: string) {
+    await this.deleteChunksByItemId(id);
+    await this.deleteSql({
+      name: StoreStorageKey.AIKnowledgeItemStore,
+      where: ['id', '=', id],
+    });
+  }
+
+  // info 根据知识库 ID 获取知识项列表
+  public async getItemsByBaseId(baseId: number): Promise<AIKnowledgeItem[]> {
+    const result = await this.querySql<AIKnowledgeItem>({
+      name: StoreStorageKey.AIKnowledgeItemStore,
+      where: ['baseId', '=', baseId],
+      page: 1,
+      pageSize: 10000,
+    });
+    return result.list;
+  }
+
+  // info 获取单个知识项
+  public async getItemById(id: string): Promise<AIKnowledgeItem | undefined> {
+    const result = await this.querySql<AIKnowledgeItem>({
+      name: StoreStorageKey.AIKnowledgeItemStore,
+      where: ['id', '=', id],
+      page: 1,
+      pageSize: 1,
+    });
+    return result.list[0];
+  }
+
+  // info 批量创建知识块
+  public async createChunks(
+    chunks: Omit<AIKnowledgeChunk, 'id'>[],
+  ): Promise<AIKnowledgeChunk[]> {
+    const withIds = chunks.map((chunk) => ({
+      ...chunk,
+      id: this.getId(),
+    }));
+    if (withIds.length > 0) {
+      await this.insertSql({
+        name: StoreStorageKey.AIKnowledgeChunkStore,
+        data: withIds,
+      });
+    }
+    return withIds;
+  }
+
+  // info 根据知识项 ID 删除知识块
+  public async deleteChunksByItemId(itemId: string) {
+    await this.deleteSql({
+      name: StoreStorageKey.AIKnowledgeChunkStore,
+      where: ['itemId', '=', itemId],
+    });
+  }
+
+  // info 根据知识项 ID 获取知识块列表
+  public async getChunksByItemId(itemId: string): Promise<AIKnowledgeChunk[]> {
+    const result = await this.querySql<AIKnowledgeChunk>({
+      name: StoreStorageKey.AIKnowledgeChunkStore,
+      where: ['itemId', '=', itemId],
+      orderBy: ['chunkIndex', 'asc'],
+      page: 1,
+      pageSize: 10000,
+    });
+    return result.list;
+  }
+
+  // info 根据知识库 ID 获取所有知识块（用于向量搜索）
+  public async getAllChunksByBaseId(
+    baseId: number,
+  ): Promise<AIKnowledgeChunk[]> {
+    const chunkTable = StoreStorageKey.AIKnowledgeChunkStore;
+    const itemTable = StoreStorageKey.AIKnowledgeItemStore;
+
+    const result = await this.querySql<AIKnowledgeChunk>({
+      name: chunkTable,
+      select: [`${chunkTable}.*`],
+      join: [[itemTable, `${chunkTable}.itemId`, `${itemTable}.id`]],
+      andWhere: [[`${itemTable}.baseId`, '=', baseId]],
+      page: 1,
+      pageSize: 100000,
+    });
+    return result.list;
+  }
+
+  // info 获取单个知识块
+  public async getChunkById(id: string): Promise<AIKnowledgeChunk | undefined> {
+    const result = await this.querySql<AIKnowledgeChunk>({
+      name: StoreStorageKey.AIKnowledgeChunkStore,
+      where: ['id', '=', id],
+      page: 1,
+      pageSize: 1,
+    });
+    return result.list[0];
+  }
+}
+
+export const AIKnowledgeStore = new AIKnowledgeStoreClass();

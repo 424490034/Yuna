@@ -1,0 +1,945 @@
+import { motion, useAnimation, AnimatePresence } from 'framer-motion';
+import { useContextMenu, useDesktop, useDockMetrics } from '../../providers';
+import React, {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { useResizeDetector } from 'react-resize-detector';
+import styled from 'styled-components';
+import {
+  DesktopLnkQueryResponse,
+  useDesktopLnk,
+  useDesktopTrashFile,
+} from '../../../../../../apis/desktop';
+import { AppIcon } from './AppIcon';
+import {
+  DockInitMenuNames,
+  DockInitMenuOptions,
+  DockItem,
+  DockPosition,
+  DockRunningState,
+  IconSize,
+  SystemDockType,
+  isHorizontalDockPosition,
+} from '../../consts/dock';
+import {
+  MacContextMenuConfigs,
+  MacContextMenuData,
+  MacContextMenuKeys,
+} from '../../consts/contextMenu';
+import { MacContextActionKeys } from '../../consts/contextMenu/contextMenuKeys';
+import { ReactSortable } from 'react-sortablejs';
+import { DockSeparator } from './DockSeparator';
+import { KKOrbSection } from './KKOrbSection';
+import { DockOverflowTrigger } from './DockOverflowTrigger';
+import { DockOverflowPanel } from './DockOverflowPanel';
+import { DockMeasureContent } from './DockMeasureContent';
+import { DOCK_SAFE_HORIZONTAL_PADDING } from './consts';
+import { useDockOverflowSplit } from './hooks/useDockOverflowSplit';
+import {
+  LAUNCHPAD_APP_DRAG_MIME,
+  parseLaunchpadDragPayload,
+} from '../../utils/launchpadDragPayload';
+
+// info 顶部Dock最小留白
+const DOCK_TOP_MARGIN = 10;
+
+// info Dock双击打开防抖间隔
+const DOCK_OPEN_DEBOUNCE_MS = 600;
+
+type DockButtonProps = {
+  // info 快捷栏项数据
+  item: DockItem;
+  // info 打开回调
+  onOpen: (filePath?: string, rect?: DOMRect) => void;
+  // info 右键菜单Key
+  menuKey: string;
+  // info 图标尺寸
+  size: IconSize;
+  // info 是否支持文件拖放
+  enableFileDrop: boolean;
+  // info 运行状态
+  runningState?: DockRunningState;
+  // info 移入回收站回调
+  onTrashFiles: (paths: string[]) => Promise<void>;
+};
+
+// info 快捷栏按钮组件
+const DockButton: React.FC<DockButtonProps> = ({
+  item,
+  onOpen,
+  menuKey,
+  size,
+  enableFileDrop,
+  runningState = DockRunningState.NotRunning,
+  onTrashFiles,
+}) => {
+  const controls = useAnimation();
+  const lastOpenTimeRef = useRef(0);
+  const isRecycleBin = item.app.id === DockInitMenuNames.Garbage;
+
+  // info 双击处理（弹跳动画 + 启动应用）
+  const handleDoubleClick = useCallback(
+    (e: React.MouseEvent) => {
+      const now = Date.now();
+
+      if (now - lastOpenTimeRef.current < DOCK_OPEN_DEBOUNCE_MS) {
+        return;
+      }
+
+      lastOpenTimeRef.current = now;
+      const rect = e.currentTarget.getBoundingClientRect();
+      controls.start({
+        scale: [1, 1.3, 0.9, 1.1, 1],
+        y: [0, -15, 0, -5, 0],
+        transition: {
+          duration: 0.6,
+          times: [0, 0.2, 0.4, 0.8, 1],
+          ease: 'easeOut',
+        },
+      });
+      onOpen(undefined, rect);
+    },
+    [controls, onOpen],
+  );
+
+  // info 拖拽经过处理
+  const handleDragOver = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  }, []);
+
+  // info 文件拖放处理
+  const handleDrop = useCallback(
+    async (e: React.DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      const files = Array.from(e.dataTransfer.files);
+      if (files.length === 0) return;
+
+      if (isRecycleBin) {
+        const filePaths = files
+          .map((file) => window.electron.utils.onQueryFilePath(file))
+          .filter((filePath) => Boolean(filePath));
+
+        if (filePaths.length > 0) {
+          await onTrashFiles(filePaths);
+        }
+
+        return;
+      }
+
+      const file = files[0];
+      const filePath = window.electron.utils.onQueryFilePath(file);
+      if (filePath) {
+        onOpen(filePath);
+      }
+    },
+    [isRecycleBin, onOpen, onTrashFiles],
+  );
+
+  return (
+    <DockButtonWrapper
+      id={item.app.id}
+      whileHover={{ scale: 1.2, y: -8 }}
+      animate={controls}
+      onDoubleClick={handleDoubleClick}
+      onDragOver={enableFileDrop ? handleDragOver : undefined}
+      onDrop={enableFileDrop ? handleDrop : undefined}
+      data-menu={menuKey}
+      data-lnk-path={String(item.app.id)}
+      data-icon-path={item.app.icon}
+    >
+      <AppIcon app={item.app} size={size} runningState={runningState} />
+    </DockButtonWrapper>
+  );
+};
+
+type EnhancedDockProps = {
+  // info 快捷栏距离底部的距离
+  bottom: number;
+};
+
+export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
+  const [{ data: desktopLnkData }, refreshDesktopLnk] = useDesktopLnk(true);
+  const { width, height, ref } = useResizeDetector();
+  const {
+    width: dockAreaWidth,
+    height: dockAreaHeight,
+    ref: dockAreaRef,
+  } = useResizeDetector();
+  const {
+    width: fullDockWidth,
+    height: fullDockHeight,
+    ref: fullDockMeasureRef,
+  } = useResizeDetector();
+  const {
+    width: fixedDockWidth,
+    height: fixedDockHeight,
+    ref: fixedDockMeasureRef,
+  } = useResizeDetector();
+  const { dockPosition, safeArea, setDockMetrics } = useDockMetrics();
+  const overflowAreaRef = useRef<HTMLDivElement>(null);
+  const [overflowExpanded, setOverflowExpanded] = useState(false);
+  const [isLaunchpadDragOver, setIsLaunchpadDragOver] = useState(false);
+  const dockBottom = bottom + 12;
+
+  // info dock位置切换动画：生效位置延迟更新，收缩完成后才切换到新位置
+  const [effectiveDockPosition, setEffectiveDockPosition] =
+    useState(dockPosition);
+  // info 顶部Dock位置：保留最小留白并避开菜单栏
+  const dockTop = useMemo(() => {
+    if (effectiveDockPosition !== DockPosition.Top) {
+      return safeArea.top;
+    }
+
+    return Math.max(DOCK_TOP_MARGIN, safeArea.top - (height ?? 0));
+  }, [effectiveDockPosition, height, safeArea.top]);
+  // info 上一次dock位置引用，用于检测位置变化
+  const prevDockPositionRef = useRef(dockPosition);
+  // info dock内容缩放动画控制器
+  const dockTransitionControls = useAnimation();
+  // info 是否正在进行位置切换动画
+  const [isDockPositionTransitioning, setIsDockPositionTransitioning] =
+    useState(false);
+
+  const isVerticalDock = !isHorizontalDockPosition(effectiveDockPosition);
+  const {
+    dockItems,
+    quickDockItems,
+    temporaryDockItems,
+    dockRunningState,
+    launchApp,
+    reorderQuickApps,
+    openInternalApp,
+    addQuickDockItem,
+    kkOrbEnabled,
+  } = useDesktop();
+  const {
+    iconSize,
+    showAt,
+    macOSKKOrbFixedPositionEnabled,
+    macOSKKOrbPosition,
+    setMacOSKKOrbPosition,
+  } = useContextMenu();
+  const [, trashFilesRequest] = useDesktopTrashFile();
+
+  const desktopLnkPaths = useMemo(() => {
+    const resp = desktopLnkData as DesktopLnkQueryResponse | undefined;
+
+    return new Set((resp?.lnkFiles ?? []).map((file) => file.lnkPath));
+  }, [desktopLnkData]);
+
+  const queryDesktopLnkPaths = useCallback(async () => {
+    if (desktopLnkData) {
+      return desktopLnkPaths;
+    }
+
+    const { data } = await refreshDesktopLnk();
+
+    return new Set((data?.lnkFiles ?? []).map((file) => file.lnkPath));
+  }, [desktopLnkData, desktopLnkPaths, refreshDesktopLnk]);
+
+  // info 移动拖拽文件到系统回收站
+  const handleTrashFiles = useCallback(
+    async (paths: string[]) => {
+      await trashFilesRequest({ data: { paths } });
+    },
+    [trashFilesRequest],
+  );
+
+  // info 内置应用右键菜单处理
+  const handleSystemDockContextMenu = useCallback(
+    (e: React.MouseEvent, item: DockItem) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const menuKey = MacContextMenuKeys.SystemDock;
+      const dataset = {
+        lnkPath: String(item.app.id),
+        iconPath: item.app.icon,
+      };
+      const processedItems = MacContextMenuData[menuKey].map((it) => ({
+        ...it,
+        params: { ...it.params, ...dataset },
+      }));
+
+      showAt(
+        { x: e.clientX, y: e.clientY, button: 'right', dataset },
+        processedItems,
+        MacContextMenuConfigs[menuKey],
+      );
+    },
+    [showAt],
+  );
+
+  // info 快捷应用右键菜单处理（绕过ReactSortable事件冒泡阻断）
+  const handleQuickDockContextMenu = useCallback(
+    (e: React.MouseEvent, item: DockItem) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const menuKey = MacContextMenuKeys.Dock;
+      const srcItems = MacContextMenuData[menuKey];
+      const dataset = {
+        lnkPath: String(item.app.id),
+        iconPath: item.app.icon,
+      };
+      // info 将dataset合并到每个菜单项的params中
+      void queryDesktopLnkPaths().then((paths) => {
+        const processedItems = srcItems
+          .filter(
+            (it) =>
+              it.action !== MacContextActionKeys.OpenExplorerPath ||
+              paths.has(String(item.app.id)),
+          )
+          .map((it) => ({
+            ...it,
+            params: { ...it.params, ...dataset },
+          }));
+        showAt(
+          { x: e.clientX, y: e.clientY, button: 'right', dataset },
+          processedItems,
+          MacContextMenuConfigs[menuKey],
+        );
+      });
+    },
+    [queryDesktopLnkPaths, showAt],
+  );
+
+  // info Launchpad应用拖拽进入处理
+  const handleLaunchpadDragEnter = useCallback((event: React.DragEvent) => {
+    if (!event.dataTransfer.types.includes(LAUNCHPAD_APP_DRAG_MIME)) return;
+
+    setIsLaunchpadDragOver(true);
+  }, []);
+
+  // info Launchpad应用拖拽离开处理
+  const handleLaunchpadDragLeave = useCallback((event: React.DragEvent) => {
+    if (!event.dataTransfer.types.includes(LAUNCHPAD_APP_DRAG_MIME)) return;
+    if (event.currentTarget.contains(event.relatedTarget as Node | null))
+      return;
+
+    setIsLaunchpadDragOver(false);
+  }, []);
+
+  // info Launchpad应用拖拽经过处理
+  const handleLaunchpadDragOver = useCallback((event: React.DragEvent) => {
+    if (!event.dataTransfer.types.includes(LAUNCHPAD_APP_DRAG_MIME)) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'copy';
+  }, []);
+
+  // info Launchpad应用投放处理
+  const handleLaunchpadDrop = useCallback(
+    (event: React.DragEvent) => {
+      if (!event.dataTransfer.types.includes(LAUNCHPAD_APP_DRAG_MIME)) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      const rawPayload = event.dataTransfer.getData(LAUNCHPAD_APP_DRAG_MIME);
+      const payload = parseLaunchpadDragPayload({ rawPayload });
+
+      if (!payload) {
+        setIsLaunchpadDragOver(false);
+        return;
+      }
+
+      const isKnownDockOption = DockInitMenuOptions.some(
+        (dockOption) => dockOption.id === payload.app.id,
+      );
+      const alreadyPinned = quickDockItems.some(
+        (item) => item.app.id === payload.app.id,
+      );
+
+      setIsLaunchpadDragOver(false);
+
+      if (alreadyPinned) return;
+
+      if (payload.source === 'desktop') {
+        void queryDesktopLnkPaths().then((paths) => {
+          if (!paths.has(payload.app.id)) return;
+          addQuickDockItem(payload.app);
+        });
+        return;
+      }
+
+      if (!isKnownDockOption) return;
+      addQuickDockItem(payload.app);
+    },
+    [addQuickDockItem, quickDockItems, queryDesktopLnkPaths],
+  );
+
+  // info 内置应用列表（乐享壁纸等）
+  const yuanDockItems = useMemo(() => {
+    return dockItems.filter((item) => item.type === SystemDockType.YuanApp);
+  }, [dockItems]);
+
+  // info 当前Dock主轴安全展示尺寸
+  const safeDockMainSize = useMemo(() => {
+    const baseSize = isVerticalDock
+      ? (dockAreaHeight ?? window.innerHeight)
+      : (dockAreaWidth ?? window.innerWidth);
+
+    return Math.max(0, baseSize - DOCK_SAFE_HORIZONTAL_PADDING);
+  }, [dockAreaHeight, dockAreaWidth, isVerticalDock]);
+
+  // info 完整Dock主轴测量尺寸
+  const fullDockMainSize = isVerticalDock ? fullDockHeight : fullDockWidth;
+
+  // info 固定Dock主轴测量尺寸
+  const fixedDockMainSize = isVerticalDock ? fixedDockHeight : fixedDockWidth;
+
+  const {
+    visibleQuickDockItems,
+    collapsedQuickDockItems,
+    visibleTemporaryDockItems,
+    collapsedTemporaryDockItems,
+    hasCollapsedItems,
+  } = useDockOverflowSplit({
+    quickDockItems,
+    temporaryDockItems,
+    iconSize,
+    dockPosition: effectiveDockPosition,
+    safeDockMainSize,
+    fullDockMainSize,
+    fixedDockMainSize,
+  });
+
+  // info dock位置切换动画：检测dockPosition变化，执行收缩→切换→扩展序列
+  useEffect(() => {
+    if (prevDockPositionRef.current === dockPosition) return;
+
+    const animatePositionTransition = async () => {
+      setIsDockPositionTransitioning(true);
+
+      // 阶段1：从外到内收缩至中心点
+      await dockTransitionControls.start({
+        scale: 0,
+        transition: { duration: 0.25, ease: [0.4, 0, 1, 1] },
+      });
+
+      // 阶段2：收缩完成，切换到新位置
+      setEffectiveDockPosition(dockPosition);
+      prevDockPositionRef.current = dockPosition;
+
+      // 阶段3：从中心点向内到外扩展
+      await dockTransitionControls.start({
+        scale: 1,
+        transition: { duration: 0.3, ease: [0, 0, 0.2, 1] },
+      });
+
+      setIsDockPositionTransitioning(false);
+    };
+
+    void animatePositionTransition();
+  }, [dockPosition, dockTransitionControls]);
+
+  // info 是否存在可收纳应用区域
+  const hasOverflowArea =
+    visibleQuickDockItems.length > 0 ||
+    visibleTemporaryDockItems.length > 0 ||
+    hasCollapsedItems;
+
+  // info 收纳应用数量
+  const collapsedDockItemCount =
+    collapsedQuickDockItems.length + collapsedTemporaryDockItems.length;
+
+  // info 切换收纳浮框展开状态
+  const handleToggleOverflowExpanded = useCallback(() => {
+    setOverflowExpanded((prev) => !prev);
+  }, []);
+
+  // info 仅允许可见快捷应用排序，收纳中的快捷应用保持原顺序追加在后
+  const handleVisibleQuickReorder = useCallback(
+    (newList: DockItem[]) => {
+      const newApps = [
+        ...newList.map((item) => item.app),
+        ...collapsedQuickDockItems.map((item) => item.app),
+      ];
+
+      reorderQuickApps(newApps);
+    },
+    [collapsedQuickDockItems, reorderQuickApps],
+  );
+
+  useEffect(() => {
+    if (!hasCollapsedItems) {
+      setOverflowExpanded(false);
+    }
+  }, [hasCollapsedItems]);
+
+  useEffect(() => {
+    const handleDocumentMouseDown = (event: MouseEvent) => {
+      const target = event.target;
+
+      if (!(target instanceof Node)) return;
+
+      if (overflowAreaRef.current?.contains(target)) return;
+
+      setOverflowExpanded(false);
+    };
+
+    if (!overflowExpanded) return undefined;
+
+    document.addEventListener('mousedown', handleDocumentMouseDown);
+
+    return () => {
+      document.removeEventListener('mousedown', handleDocumentMouseDown);
+    };
+  }, [overflowExpanded]);
+
+  useEffect(() => {
+    setDockMetrics({
+      width,
+      height,
+      bottom: dockBottom,
+      dockPosition,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [width, height, dockBottom, dockPosition]);
+
+  return (
+    <DockViewport ref={dockAreaRef}>
+      <DockHiddenMeasure ref={fullDockMeasureRef} $dockPosition={dockPosition}>
+        <DockMeasureContent
+          yuanDockCount={yuanDockItems.length}
+          quickDockCount={quickDockItems.length}
+          temporaryDockCount={temporaryDockItems.length}
+          iconSize={iconSize}
+          kkOrbEnabled={kkOrbEnabled}
+          mode="full"
+          dockPosition={dockPosition}
+        />
+      </DockHiddenMeasure>
+
+      <DockHiddenMeasure ref={fixedDockMeasureRef} $dockPosition={dockPosition}>
+        <DockMeasureContent
+          yuanDockCount={yuanDockItems.length}
+          quickDockCount={0}
+          temporaryDockCount={0}
+          iconSize={iconSize}
+          kkOrbEnabled={kkOrbEnabled}
+          mode="fixed-with-trigger"
+          dockPosition={dockPosition}
+        />
+      </DockHiddenMeasure>
+
+      <DockContainer
+        initial={{
+          x:
+            effectiveDockPosition === DockPosition.Left
+              ? -100
+              : effectiveDockPosition === DockPosition.Right
+                ? 100
+                : 0,
+          y:
+            effectiveDockPosition === DockPosition.Bottom
+              ? 100
+              : effectiveDockPosition === DockPosition.Top
+                ? -100
+                : 0,
+          opacity: 0,
+        }}
+        animate={{ x: 0, y: 0, opacity: 1 }}
+        transition={{ duration: 0.8, ease: 'easeOut' }}
+        $bottom={dockBottom}
+        $topInset={dockTop}
+        $dockPosition={effectiveDockPosition}
+        $launchpadDragOver={isLaunchpadDragOver}
+        ref={ref}
+        onDragEnter={handleLaunchpadDragEnter}
+        onDragLeave={handleLaunchpadDragLeave}
+        onDragOver={handleLaunchpadDragOver}
+        onDrop={handleLaunchpadDrop}
+      >
+        <DockPositionTransition
+          animate={dockTransitionControls}
+          $overflow={isDockPositionTransitioning ? 'hidden' : 'visible'}
+        >
+          <DockBackgroundWrapper>
+            {/* info 快捷栏玻璃态背景 */}
+            <DockGlassBackground />
+            {/* info 反射效果 */}
+            <DockReflection />
+
+            {/* info 快捷栏内容区域 */}
+            <DockContent $dockPosition={effectiveDockPosition}>
+              {/* info YuanApp内置应用 */}
+              <AnimatePresence mode="popLayout">
+                {yuanDockItems.map((item) => (
+                  <motion.div
+                    key={item.id}
+                    layout
+                    initial={{ opacity: 0, scale: 0.8 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.8 }}
+                    transition={{ duration: 0.3, ease: [0.32, 0.72, 0, 1] }}
+                    onContextMenu={(e) => handleSystemDockContextMenu(e, item)}
+                  >
+                    <DockButton
+                      item={item}
+                      enableFileDrop={false}
+                      onOpen={(_filePath, rect) => {
+                        // info Edge浏览器使用独立Electron窗口打开
+                        if (item.id === DockInitMenuNames.EdgeBrowser) {
+                          launchApp(item.id);
+                          return;
+                        }
+
+                        openInternalApp(item, rect);
+                      }}
+                      menuKey={MacContextMenuKeys.SystemDock}
+                      size={iconSize}
+                      runningState={dockRunningState(item.id)}
+                      onTrashFiles={handleTrashFiles}
+                    />
+                  </motion.div>
+                ))}
+              </AnimatePresence>
+
+              {/* info 分隔符 + 可见快捷应用 + 可见临时应用 + 溢出收纳入口 */}
+              {(hasOverflowArea || kkOrbEnabled) && (
+                <DockSeparator dockPosition={effectiveDockPosition} />
+              )}
+
+              {hasOverflowArea && (
+                <OverflowArea
+                  ref={overflowAreaRef}
+                  layout
+                  $dockPosition={effectiveDockPosition}
+                  transition={{ duration: 0.3, ease: [0.32, 0.72, 0, 1] }}
+                >
+                  {visibleQuickDockItems.length > 0 && (
+                    <Suspense fallback={null}>
+                      <ReactSortable
+                        list={visibleQuickDockItems}
+                        setList={(newState) =>
+                          handleVisibleQuickReorder(newState as DockItem[])
+                        }
+                        animation={300}
+                        ghostClass="sortable-ghost"
+                        className={
+                          isVerticalDock
+                            ? 'flex flex-col items-center space-y-2'
+                            : 'flex items-end space-x-2'
+                        }
+                        forceFallback={true}
+                        fallbackTolerance={3}
+                      >
+                        {visibleQuickDockItems.map((item) => (
+                          <div
+                            key={item.id}
+                            onContextMenu={(e) =>
+                              handleQuickDockContextMenu(e, item)
+                            }
+                          >
+                            <DockButton
+                              item={item}
+                              enableFileDrop={true}
+                              onOpen={(filePath) =>
+                                launchApp(item.app.id, filePath)
+                              }
+                              menuKey={MacContextMenuKeys.Dock}
+                              size={iconSize}
+                              runningState={dockRunningState(item.id)}
+                              onTrashFiles={handleTrashFiles}
+                            />
+                          </div>
+                        ))}
+                      </ReactSortable>
+                    </Suspense>
+                  )}
+
+                  {/* info 可见临时运行应用 */}
+                  <AnimatePresence mode="popLayout">
+                    {visibleTemporaryDockItems.map((item) => (
+                      <motion.div
+                        key={item.id}
+                        layout
+                        initial={{ opacity: 0, scale: 0.8 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.8 }}
+                        transition={{ duration: 0.3, ease: [0.32, 0.72, 0, 1] }}
+                      >
+                        <DockButton
+                          item={item}
+                          enableFileDrop={true}
+                          onOpen={(filePath) =>
+                            launchApp(item.app.id, filePath)
+                          }
+                          menuKey={MacContextMenuKeys.Dock}
+                          size={iconSize}
+                          runningState={dockRunningState(item.id)}
+                          onTrashFiles={handleTrashFiles}
+                        />
+                      </motion.div>
+                    ))}
+                  </AnimatePresence>
+
+                  {hasCollapsedItems && (
+                    <OverflowTriggerWrap $dockPosition={effectiveDockPosition}>
+                      <DockOverflowTrigger
+                        iconSize={iconSize}
+                        dockPosition={effectiveDockPosition}
+                        expanded={overflowExpanded}
+                        onClick={handleToggleOverflowExpanded}
+                        count={collapsedDockItemCount}
+                      />
+
+                      <DockOverflowPanel
+                        open={overflowExpanded}
+                        dockPosition={effectiveDockPosition}
+                      >
+                        {collapsedQuickDockItems.map((item) => (
+                          <div
+                            key={item.id}
+                            onContextMenu={(e) =>
+                              handleQuickDockContextMenu(e, item)
+                            }
+                          >
+                            <DockButton
+                              item={item}
+                              enableFileDrop={true}
+                              onOpen={(filePath) =>
+                                launchApp(item.app.id, filePath)
+                              }
+                              menuKey={MacContextMenuKeys.Dock}
+                              size={iconSize}
+                              runningState={dockRunningState(item.id)}
+                              onTrashFiles={handleTrashFiles}
+                            />
+                          </div>
+                        ))}
+
+                        {collapsedTemporaryDockItems.map((item) => (
+                          <DockButton
+                            key={item.id}
+                            item={item}
+                            enableFileDrop={true}
+                            onOpen={(filePath) =>
+                              launchApp(item.app.id, filePath)
+                            }
+                            menuKey={MacContextMenuKeys.Dock}
+                            size={iconSize}
+                            runningState={dockRunningState(item.id)}
+                            onTrashFiles={handleTrashFiles}
+                          />
+                        ))}
+                      </DockOverflowPanel>
+                    </OverflowTriggerWrap>
+                  )}
+                </OverflowArea>
+              )}
+
+              {/* info KK流体球（始终在末尾渲染，仅此一处） */}
+              <KKOrbSection
+                enabled={kkOrbEnabled}
+                fixedPosition={macOSKKOrbFixedPositionEnabled}
+                position={macOSKKOrbPosition}
+                setPosition={setMacOSKKOrbPosition}
+                iconSize={iconSize}
+                dockPosition={effectiveDockPosition}
+              />
+            </DockContent>
+          </DockBackgroundWrapper>
+        </DockPositionTransition>
+      </DockContainer>
+    </DockViewport>
+  );
+};
+
+
+// info 快捷栏容器（绝对定位底部居中）
+const DockContainer = styled(motion.div)<{
+  $bottom: number;
+  $topInset: number;
+  $dockPosition: DockPosition;
+  $launchpadDragOver: boolean;
+}>`
+  position: absolute;
+  z-index: 50;
+  display: flex;
+  justify-content: center;
+  pointer-events: auto;
+  ${(p) => {
+    if (p.$dockPosition === DockPosition.Left) {
+      return `
+        left: 12px;
+        top: ${p.$topInset}px;
+        bottom: 0;
+        align-items: center;
+      `;
+    }
+
+    if (p.$dockPosition === DockPosition.Right) {
+      return `
+        right: 12px;
+        top: ${p.$topInset}px;
+        bottom: 0;
+        align-items: center;
+      `;
+    }
+
+    if (p.$dockPosition === DockPosition.Top) {
+      return `
+        left: 0;
+        right: 0;
+        top: ${p.$topInset}px;
+      `;
+    }
+
+    return `
+      left: 0;
+      right: 0;
+      bottom: ${p.$bottom}px;
+    `;
+  }}
+
+  & > div {
+    outline: ${(p) =>
+      p.$launchpadDragOver
+        ? '2px solid rgba(255, 255, 255, 0.58)'
+        : '0 solid transparent'};
+    outline-offset: ${(p) => (p.$launchpadDragOver ? '8px' : '0')};
+    border-radius: 30px;
+    transition:
+      outline-color 0.18s ease,
+      outline-offset 0.18s ease;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    & > div {
+      transition: none;
+    }
+  }
+`;
+
+// info 快捷栏背景包裹层
+const DockBackgroundWrapper = styled.div`
+  position: relative;
+`;
+
+// info Dock位置切换动画容器（收缩→切换→扩展）
+const DockPositionTransition = styled(motion.div)<{
+  $overflow: 'hidden' | 'visible';
+}>`
+  overflow: ${(p) => p.$overflow};
+  border-radius: 24px;
+  transform-origin: center center;
+`;
+
+// info 快捷栏玻璃态背景
+const DockGlassBackground = styled.div`
+  position: absolute;
+  inset: 0;
+  backdrop-filter: blur(40px);
+  -webkit-backdrop-filter: blur(40px);
+  border-radius: 24px;
+  border: 1px solid var(--theme-glass-border);
+  box-shadow: 0 20px 60px var(--theme-shadow);
+  background-color: var(--theme-glass-bg);
+`;
+
+// info 快捷栏反射渐变效果
+const DockReflection = styled.div`
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    transparent,
+    rgba(255, 255, 255, 0.05),
+    rgba(255, 255, 255, 0.1)
+  );
+  border-radius: 24px;
+  pointer-events: none;
+`;
+
+// info 快捷栏内容区域
+const DockContent = styled.div<{ $dockPosition: DockPosition }>`
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 16px;
+  gap: 8px;
+
+  ${(p) =>
+    !isHorizontalDockPosition(p.$dockPosition)
+      ? `
+    flex-direction: column;
+    padding: 16px 12px;
+  `
+      : ''}
+`;
+
+// info 快捷栏按钮外层
+const DockButtonWrapper = styled(motion.div)`
+  position: relative;
+  cursor: pointer;
+`;
+
+// info Dock视口测量容器
+const DockViewport = styled.div`
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: 0;
+  pointer-events: none;
+`;
+
+// info Dock隐藏测量容器
+const DockHiddenMeasure = styled.div<{ $dockPosition: DockPosition }>`
+  position: fixed;
+  left: 0;
+  bottom: -9999px;
+  width: max-content;
+  visibility: hidden;
+  pointer-events: none;
+
+  ${(p) =>
+    !isHorizontalDockPosition(p.$dockPosition)
+      ? `
+    display: inline-flex;
+  `
+      : ''}
+`;
+
+// info 可收纳应用区域
+const OverflowArea = styled(motion.div)<{ $dockPosition: DockPosition }>`
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: auto;
+
+  ${(p) =>
+    !isHorizontalDockPosition(p.$dockPosition)
+      ? `
+    flex-direction: column;
+    align-items: center;
+  `
+      : ''}
+`;
+
+// info 收纳入口包裹层
+const OverflowTriggerWrap = styled.div<{ $dockPosition: DockPosition }>`
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+
+  ${(p) =>
+    !isHorizontalDockPosition(p.$dockPosition)
+      ? `
+    flex-direction: column;
+    align-items: center;
+  `
+      : ''}
+`;

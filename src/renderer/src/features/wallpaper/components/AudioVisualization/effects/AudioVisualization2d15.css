@@ -1,0 +1,140 @@
+#wallpaper-wrapper * {
+  box-sizing: border-box;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ripple-ring {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.6;
+    border-width: 4px;
+  }
+  100% {
+    transform: scale(1.4);
+    opacity: 0;
+    border-width: 0px;
+  }
+}
+
+#wallpaper-wrapper .DiscRipple {
+  position: absolute;
+  inset: 3.5%;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+#wallpaper-wrapper .DiscStage.playing .DiscRipple::before,
+#wallpaper-wrapper .DiscStage.playing .DiscRipple::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 4px solid rgba(255, 255, 255, 0.6);
+  opacity: 0;
+  animation: ripple-ring 2.5s cubic-bezier(0.25, 0.46, 0.45, 0.94) infinite;
+}
+
+#wallpaper-wrapper .DiscStage.playing .DiscRipple::after {
+  animation-delay: 1.25s;
+}
+
+#wallpaper-wrapper .DiscStage.playing .DiscImg {
+  border-radius: 50%;
+}
+
+#wallpaper-wrapper .DiscStage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  --disc-size: 840px;
+}
+
+#wallpaper-wrapper .DiscArea {
+  width: var(--disc-size);
+  height: var(--disc-size);
+  display: grid;
+  place-items: center;
+  position: relative;
+}
+
+#wallpaper-wrapper .DiscRotator {
+  width: 98%;
+  height: 98%;
+  position: relative;
+  display: grid;
+  place-items: center;
+  animation: spin 8.6s linear infinite;
+  animation-play-state: paused;
+}
+
+#wallpaper-wrapper .DiscStage.playing .DiscRotator {
+  animation-play-state: running;
+}
+
+#wallpaper-wrapper .DiscBg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+
+#wallpaper-wrapper .DiscImg {
+  width: 93%;
+  height: 93%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+  transition: all 0.3s ease;
+}
+
+#wallpaper-wrapper .CoverRing {
+  position: absolute;
+  width: 60%;
+  height: 60%;
+  border-radius: 999px;
+  padding: 2px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+#wallpaper-wrapper .CoverRing img {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+}
+
+#wallpaper-wrapper .DiscNeedle {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: calc(var(--disc-size) * 0.32);
+  height: calc(var(--disc-size) * 0.32 * 1.8);
+  transform-origin: 12% 13%;
+  transition: transform 500ms ease;
+  z-index: 5;
+  pointer-events: none;
+  user-select: none;
+  transform: translateX(calc(-50% + (var(--disc-size) * 0.14)))
+    translateY(calc(-1 * (var(--disc-size) * 0.32 * 1.8) * 0.55)) rotate(-25deg);
+}
+
+#wallpaper-wrapper .DiscStage.playing .DiscNeedle {
+  transform: translateX(calc(-50% + (var(--disc-size) * 0.14)))
+    translateY(calc(-1 * (var(--disc-size) * 0.32 * 1.8) * 0.55)) rotate(0deg);
+}

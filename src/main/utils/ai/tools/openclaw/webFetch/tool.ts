@@ -1,0 +1,826 @@
+import * as z from 'zod';
+import type { AnyAgentTool } from '../../_shared/toolTypes';
+import { dynamicLogCreate } from '../../../../logger';
+
+const aiToolLogger = dynamicLogCreate('ai-tool');
+import {
+  extractReadableContent,
+  extractBasicHtmlContent,
+  htmlToMarkdown,
+  markdownToText,
+  truncateText,
+  type ExtractMode,
+} from '../utils/webFetchUtils';
+import {
+  DEFAULT_CACHE_TTL_MINUTES,
+  DEFAULT_TIMEOUT_SECONDS,
+  normalizeCacheKey,
+  readCache,
+  readResponseText,
+  resolveCacheTtlMs,
+  withTimeout,
+  writeCache,
+  type CacheEntry,
+} from '../utils/webShared';
+import { fetchWithSsrFGuard, SsrFBlockedError } from '../utils/fetchGuard';
+import { wrapExternalContent, wrapWebContent } from '../utils/externalContent';
+import { retryAsync, createCircuitBreaker } from '../../../infra';
+
+// Inline normalizeSecretInput since we don't want to depend on v2/config/env-vars heavily if it changes.
+function normalizeSecretInput(value: unknown): string {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  return value.trim();
+}
+
+const EXTRACT_MODES = ['markdown', 'text'] as const;
+
+const DEFAULT_FETCH_MAX_CHARS = 50_000;
+const DEFAULT_FETCH_MAX_RESPONSE_BYTES = 2_000_000;
+const FETCH_MAX_RESPONSE_BYTES_MIN = 32_000;
+const FETCH_MAX_RESPONSE_BYTES_MAX = 10_000_000;
+const DEFAULT_FETCH_MAX_REDIRECTS = 3;
+const DEFAULT_ERROR_MAX_CHARS = 4_000;
+const DEFAULT_ERROR_MAX_BYTES = 64_000;
+const DEFAULT_FIRECRAWL_BASE_URL = 'https://api.firecrawl.dev';
+const DEFAULT_FIRECRAWL_MAX_AGE_MS = 172_800_000;
+const DEFAULT_FETCH_USER_AGENT =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7_2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
+
+const FETCH_CACHE = new Map<string, CacheEntry<Record<string, unknown>>>();
+
+/**
+ * 全局熔断器实例，用于保护外部 URL 请求
+ * 配置：失败阈值 5 次，成功阈值 3 次，重置超时 60 秒
+ */
+const WEB_FETCH_CIRCUIT_BREAKER = createCircuitBreaker({
+  failureThreshold: 5,
+  successThreshold: 3,
+  resetTimeout: 60000,
+});
+
+export const webFetchSchema = z.object({
+  url: z.string().describe('HTTP or HTTPS URL to fetch.'),
+  extractMode: z.enum(EXTRACT_MODES).describe('Extraction mode ("markdown" or "text"). Default: "markdown"').optional(),
+  maxChars: z.number().describe('Maximum characters to return (truncates when exceeded).').optional(),
+  timeoutSeconds: z.number().describe('Timeout in seconds. Default: 30').optional(),
+  maxRedirects: z.number().describe('Maximum redirects to follow. Default: 3').optional(),
+  maxResponseBytes: z.number().describe('Maximum response bytes to read. Default: 2,000,000').optional(),
+  cacheTtlMinutes: z.number().describe('Cache TTL in minutes. Default: 15 (0 disables cache)').optional(),
+  readability: z.boolean().describe('Whether to use Readability extraction for HTML. Default: true').optional(),
+  userAgent: z.string().describe('Override User-Agent header').optional(),
+  firecrawl: z
+    .object({
+      enabled: z.boolean().optional(),
+      apiKey: z.string().optional(),
+      baseUrl: z.string().optional(),
+      onlyMainContent: z.boolean().optional(),
+      maxAgeMs: z.number().optional(),
+      proxy: z.enum(['auto', 'basic', 'stealth']).optional(),
+      storeInCache: z.boolean().optional(),
+      timeoutSeconds: z.number().optional(),
+    })
+    .describe('Optional Firecrawl settings (defaults to env FIRECRAWL_API_KEY)')
+    .optional(),
+});
+
+// info WebFetch 工具参数类型
+export type WebFetchParams = z.infer<typeof webFetchSchema>;
+
+// info WebFetch 工具：从 URL 获取并提取可读内容
+export const webFetchTool: AnyAgentTool<WebFetchParams> = {
+  name: 'webFetch',
+  description:
+    'Fetch and extract readable content from a URL (HTML → markdown/text). Use for lightweight page access without browser automation.',
+  parameters: webFetchSchema,
+  execute: async (params: WebFetchParams) => {
+    const {
+      url,
+      extractMode = 'markdown',
+      maxChars,
+      timeoutSeconds,
+      maxRedirects,
+      maxResponseBytes,
+      cacheTtlMinutes,
+      readability,
+      userAgent,
+      firecrawl,
+    } = params;
+    // Configuration from Env
+    const firecrawlApiKey = normalizeSecretInput(process.env.FIRECRAWL_API_KEY);
+    const firecrawlBaseUrl =
+      process.env.FIRECRAWL_BASE_URL || DEFAULT_FIRECRAWL_BASE_URL;
+    const firecrawlEnabled =
+      typeof firecrawl?.enabled === 'boolean'
+        ? firecrawl.enabled
+        : Boolean(firecrawl?.apiKey?.trim() || firecrawlApiKey);
+    const resolvedFirecrawlApiKey =
+      normalizeSecretInput(firecrawl?.apiKey) || firecrawlApiKey;
+    const resolvedFirecrawlBaseUrl =
+      typeof firecrawl?.baseUrl === 'string' && firecrawl.baseUrl.trim()
+        ? firecrawl.baseUrl.trim()
+        : firecrawlBaseUrl;
+
+    // Hardcoded defaults for now, could be configurable later
+    const resolvedMaxResponseBytes =
+      typeof maxResponseBytes === 'number' && Number.isFinite(maxResponseBytes)
+        ? Math.min(
+            FETCH_MAX_RESPONSE_BYTES_MAX,
+            Math.max(
+              FETCH_MAX_RESPONSE_BYTES_MIN,
+              Math.floor(maxResponseBytes),
+            ),
+          )
+        : DEFAULT_FETCH_MAX_RESPONSE_BYTES;
+    const resolvedMaxRedirects =
+      typeof maxRedirects === 'number' && Number.isFinite(maxRedirects)
+        ? Math.max(0, Math.floor(maxRedirects))
+        : DEFAULT_FETCH_MAX_REDIRECTS;
+    const resolvedTimeoutSeconds =
+      typeof timeoutSeconds === 'number' && Number.isFinite(timeoutSeconds)
+        ? Math.max(1, Math.floor(timeoutSeconds))
+        : DEFAULT_TIMEOUT_SECONDS;
+    const cacheTtlMs = resolveCacheTtlMs(
+      cacheTtlMinutes,
+      DEFAULT_CACHE_TTL_MINUTES,
+    );
+    const resolvedUserAgent =
+      typeof userAgent === 'string' && userAgent.trim()
+        ? userAgent.trim()
+        : DEFAULT_FETCH_USER_AGENT;
+    const readabilityEnabled =
+      typeof readability === 'boolean' ? readability : true;
+
+    const result = await runWebFetch({
+      url,
+      extractMode,
+      maxChars: resolveMaxChars(
+        maxChars,
+        DEFAULT_FETCH_MAX_CHARS,
+        DEFAULT_FETCH_MAX_CHARS,
+      ), // Cap at default max for safety
+      maxResponseBytes: resolvedMaxResponseBytes,
+      maxRedirects: resolvedMaxRedirects,
+      timeoutSeconds: resolvedTimeoutSeconds,
+      cacheTtlMs,
+      userAgent: resolvedUserAgent,
+      readabilityEnabled,
+      firecrawlEnabled,
+      firecrawlApiKey: resolvedFirecrawlApiKey,
+      firecrawlBaseUrl: resolvedFirecrawlBaseUrl,
+      firecrawlOnlyMainContent:
+        typeof firecrawl?.onlyMainContent === 'boolean'
+          ? firecrawl.onlyMainContent
+          : true,
+      firecrawlMaxAgeMs:
+        typeof firecrawl?.maxAgeMs === 'number' &&
+        Number.isFinite(firecrawl.maxAgeMs)
+          ? Math.max(0, Math.floor(firecrawl.maxAgeMs))
+          : DEFAULT_FIRECRAWL_MAX_AGE_MS,
+      firecrawlProxy: (firecrawl?.proxy ?? 'auto') as
+        | 'auto'
+        | 'basic'
+        | 'stealth',
+      firecrawlStoreInCache:
+        typeof firecrawl?.storeInCache === 'boolean'
+          ? firecrawl.storeInCache
+          : true,
+      firecrawlTimeoutSeconds:
+        typeof firecrawl?.timeoutSeconds === 'number' &&
+        Number.isFinite(firecrawl.timeoutSeconds)
+          ? Math.max(1, Math.floor(firecrawl.timeoutSeconds))
+          : resolvedTimeoutSeconds,
+    });
+
+    return result;
+  },
+};
+
+// info Firecrawl 运行时参数类型
+type FirecrawlRuntimeParams = {
+  firecrawlEnabled: boolean;
+  firecrawlApiKey?: string;
+  firecrawlBaseUrl: string;
+  firecrawlOnlyMainContent: boolean;
+  firecrawlMaxAgeMs: number;
+  firecrawlProxy: 'auto' | 'basic' | 'stealth';
+  firecrawlStoreInCache: boolean;
+  firecrawlTimeoutSeconds: number;
+};
+
+type WebFetchRuntimeParams = FirecrawlRuntimeParams & {
+  url: string;
+  extractMode: ExtractMode;
+  maxChars: number;
+  maxResponseBytes: number;
+  maxRedirects: number;
+  timeoutSeconds: number;
+  cacheTtlMs: number;
+  userAgent: string;
+  readabilityEnabled: boolean;
+};
+
+function resolveMaxChars(
+  value: unknown,
+  fallback: number,
+  cap: number,
+): number {
+  const parsed =
+    typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+  const clamped = Math.max(100, Math.floor(parsed));
+  return Math.min(clamped, cap);
+}
+
+function looksLikeHtml(value: string): boolean {
+  const trimmed = value.trimStart();
+  if (!trimmed) {
+    return false;
+  }
+  const head = trimmed.slice(0, 256).toLowerCase();
+  return head.startsWith('<!doctype html') || head.startsWith('<html');
+}
+
+function formatWebFetchErrorDetail(params: {
+  detail: string;
+  contentType?: string | null;
+  maxChars: number;
+}): string {
+  const { detail, contentType, maxChars } = params;
+  if (!detail) {
+    return '';
+  }
+  let text = detail;
+  const contentTypeLower = contentType?.toLowerCase();
+  if (contentTypeLower?.includes('text/html') || looksLikeHtml(detail)) {
+    const rendered = htmlToMarkdown(detail);
+    const withTitle = rendered.title
+      ? `${rendered.title}\n${rendered.text}`
+      : rendered.text;
+    text = markdownToText(withTitle);
+  }
+  const truncated = truncateText(text.trim(), maxChars);
+  return truncated.text;
+}
+
+function redactUrlForDebugLog(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.pathname && parsed.pathname !== '/'
+      ? `${parsed.origin}/...`
+      : parsed.origin;
+  } catch {
+    return '[invalid-url]';
+  }
+}
+
+const WEB_FETCH_WRAPPER_WITH_WARNING_OVERHEAD = wrapWebContent(
+  '',
+  'web_fetch',
+).length;
+const WEB_FETCH_WRAPPER_NO_WARNING_OVERHEAD = wrapExternalContent('', {
+  source: 'web_fetch',
+  includeWarning: false,
+}).length;
+
+function wrapWebFetchContent(
+  value: string,
+  maxChars: number,
+): {
+  text: string;
+  truncated: boolean;
+  rawLength: number;
+  wrappedLength: number;
+} {
+  if (maxChars <= 0) {
+    return { text: '', truncated: true, rawLength: 0, wrappedLength: 0 };
+  }
+  const includeWarning = maxChars >= WEB_FETCH_WRAPPER_WITH_WARNING_OVERHEAD;
+  const wrapperOverhead = includeWarning
+    ? WEB_FETCH_WRAPPER_WITH_WARNING_OVERHEAD
+    : WEB_FETCH_WRAPPER_NO_WARNING_OVERHEAD;
+  if (wrapperOverhead > maxChars) {
+    const minimal = includeWarning
+      ? wrapWebContent('', 'web_fetch')
+      : wrapExternalContent('', { source: 'web_fetch', includeWarning: false });
+    const truncatedWrapper = truncateText(minimal, maxChars);
+    return {
+      text: truncatedWrapper.text,
+      truncated: true,
+      rawLength: 0,
+      wrappedLength: truncatedWrapper.text.length,
+    };
+  }
+  const maxInner = Math.max(0, maxChars - wrapperOverhead);
+  let truncated = truncateText(value, maxInner);
+  let wrappedText = includeWarning
+    ? wrapWebContent(truncated.text, 'web_fetch')
+    : wrapExternalContent(truncated.text, {
+        source: 'web_fetch',
+        includeWarning: false,
+      });
+
+  if (wrappedText.length > maxChars) {
+    const excess = wrappedText.length - maxChars;
+    const adjustedMaxInner = Math.max(0, maxInner - excess);
+    truncated = truncateText(value, adjustedMaxInner);
+    wrappedText = includeWarning
+      ? wrapWebContent(truncated.text, 'web_fetch')
+      : wrapExternalContent(truncated.text, {
+          source: 'web_fetch',
+          includeWarning: false,
+        });
+  }
+
+  return {
+    text: wrappedText,
+    truncated: truncated.truncated,
+    rawLength: truncated.text.length,
+    wrappedLength: wrappedText.length,
+  };
+}
+
+function wrapWebFetchField(value: string | undefined): string | undefined {
+  if (!value) {
+    return value;
+  }
+  return wrapExternalContent(value, {
+    source: 'web_fetch',
+    includeWarning: false,
+  });
+}
+
+function buildFirecrawlWebFetchPayload(params: {
+  firecrawl: Awaited<ReturnType<typeof fetchFirecrawlContent>>;
+  rawUrl: string;
+  finalUrlFallback: string;
+  statusFallback: number;
+  extractMode: ExtractMode;
+  maxChars: number;
+  tookMs: number;
+}): Record<string, unknown> {
+  const wrapped = wrapWebFetchContent(params.firecrawl.text, params.maxChars);
+  const wrappedTitle = params.firecrawl.title
+    ? wrapWebFetchField(params.firecrawl.title)
+    : undefined;
+  return {
+    url: params.rawUrl, // Keep raw for tool chaining
+    finalUrl: params.firecrawl.finalUrl || params.finalUrlFallback, // Keep raw
+    status: params.firecrawl.status ?? params.statusFallback,
+    contentType: 'text/markdown', // Protocol metadata, don't wrap
+    title: wrappedTitle,
+    extractMode: params.extractMode,
+    extractor: 'firecrawl',
+    externalContent: {
+      untrusted: true,
+      source: 'web_fetch',
+      wrapped: true,
+    },
+    truncated: wrapped.truncated,
+    length: wrapped.wrappedLength,
+    rawLength: wrapped.rawLength, // Actual content length, not wrapped
+    wrappedLength: wrapped.wrappedLength,
+    fetchedAt: new Date().toISOString(),
+    tookMs: params.tookMs,
+    text: wrapped.text,
+    warning: wrapWebFetchField(params.firecrawl.warning),
+  };
+}
+
+function normalizeContentType(
+  value: string | null | undefined,
+): string | undefined {
+  if (!value) {
+    return undefined;
+  }
+  const [raw] = value.split(';');
+  const trimmed = raw?.trim();
+  return trimmed || undefined;
+}
+
+function resolveFirecrawlEndpoint(baseUrl: string): string {
+  const trimmed = baseUrl.trim();
+  if (!trimmed) {
+    return `${DEFAULT_FIRECRAWL_BASE_URL}/v2/scrape`;
+  }
+  try {
+    const url = new URL(trimmed);
+    if (url.pathname && url.pathname !== '/') {
+      return url.toString();
+    }
+    url.pathname = '/v2/scrape';
+    return url.toString();
+  } catch {
+    return `${DEFAULT_FIRECRAWL_BASE_URL}/v2/scrape`;
+  }
+}
+
+export async function fetchFirecrawlContent(params: {
+  url: string;
+  extractMode: ExtractMode;
+  apiKey: string;
+  baseUrl: string;
+  onlyMainContent: boolean;
+  maxAgeMs: number;
+  proxy: 'auto' | 'basic' | 'stealth';
+  storeInCache: boolean;
+  timeoutSeconds: number;
+}): Promise<{
+  text: string;
+  title?: string;
+  finalUrl?: string;
+  status?: number;
+  warning?: string;
+}> {
+  const endpoint = resolveFirecrawlEndpoint(params.baseUrl);
+  const body: Record<string, unknown> = {
+    url: params.url,
+    formats: ['markdown'],
+    onlyMainContent: params.onlyMainContent,
+    timeout: params.timeoutSeconds * 1000,
+    maxAge: params.maxAgeMs,
+    proxy: params.proxy,
+    storeInCache: params.storeInCache,
+  };
+
+  // 使用熔断器保护 Firecrawl API 调用
+  return WEB_FETCH_CIRCUIT_BREAKER.execute(async () => {
+    // 使用重试机制，最多 3 次重试，指数退避策略
+    return retryAsync(
+      async () => {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${params.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(body),
+          signal: withTimeout(undefined, params.timeoutSeconds * 1000),
+        });
+
+        const payload = (await res.json()) as {
+          success?: boolean;
+          data?: {
+            markdown?: string;
+            content?: string;
+            metadata?: {
+              title?: string;
+              sourceURL?: string;
+              statusCode?: number;
+            };
+          };
+          warning?: string;
+          error?: string;
+        };
+
+        if (!res.ok || payload?.success === false) {
+          const detail = payload?.error ?? '';
+          throw new Error(
+            `Firecrawl fetch failed (${res.status}): ${wrapWebContent(detail || res.statusText, 'web_fetch')}`.trim(),
+          );
+        }
+
+        const data = payload?.data ?? {};
+        const rawText =
+          typeof data.markdown === 'string'
+            ? data.markdown
+            : typeof data.content === 'string'
+              ? data.content
+              : '';
+        const text =
+          params.extractMode === 'text' ? markdownToText(rawText) : rawText;
+        return {
+          text,
+          title: data.metadata?.title,
+          finalUrl: data.metadata?.sourceURL,
+          status: data.metadata?.statusCode,
+          warning: payload?.warning,
+        };
+      },
+      {
+        attempts: 3,
+        minDelayMs: 500,
+        maxDelayMs: 10000,
+        jitter: 0.1,
+        onRetry: (info) => {
+          aiToolLogger.debug(
+            `[web-fetch] Firecrawl retry attempt ${info.attempt}/${info.maxAttempts} after ${info.delayMs}ms, error: ${info.err instanceof Error ? info.err.message : String(info.err)}`,
+          );
+        },
+      },
+    );
+  });
+}
+
+function toFirecrawlContentParams(
+  params: FirecrawlRuntimeParams & { url: string; extractMode: ExtractMode },
+): Parameters<typeof fetchFirecrawlContent>[0] | null {
+  if (!params.firecrawlEnabled || !params.firecrawlApiKey) {
+    return null;
+  }
+  return {
+    url: params.url,
+    extractMode: params.extractMode,
+    apiKey: params.firecrawlApiKey,
+    baseUrl: params.firecrawlBaseUrl,
+    onlyMainContent: params.firecrawlOnlyMainContent,
+    maxAgeMs: params.firecrawlMaxAgeMs,
+    proxy: params.firecrawlProxy,
+    storeInCache: params.firecrawlStoreInCache,
+    timeoutSeconds: params.firecrawlTimeoutSeconds,
+  };
+}
+
+async function maybeFetchFirecrawlWebFetchPayload(
+  params: WebFetchRuntimeParams & {
+    urlToFetch: string;
+    finalUrlFallback: string;
+    statusFallback: number;
+    cacheKey: string;
+    tookMs: number;
+  },
+): Promise<Record<string, unknown> | null> {
+  const firecrawlParams = toFirecrawlContentParams({
+    ...params,
+    url: params.urlToFetch,
+    extractMode: params.extractMode,
+  });
+  if (!firecrawlParams) {
+    return null;
+  }
+
+  const firecrawl = await fetchFirecrawlContent(firecrawlParams);
+  const payload = buildFirecrawlWebFetchPayload({
+    firecrawl,
+    rawUrl: params.url,
+    finalUrlFallback: params.finalUrlFallback,
+    statusFallback: params.statusFallback,
+    extractMode: params.extractMode,
+    maxChars: params.maxChars,
+    tookMs: params.tookMs,
+  });
+  writeCache(FETCH_CACHE, params.cacheKey, payload, params.cacheTtlMs);
+  return payload;
+}
+
+async function runWebFetch(
+  params: WebFetchRuntimeParams,
+): Promise<Record<string, unknown>> {
+  const cacheKey = normalizeCacheKey(
+    `fetch:${params.url}:${params.extractMode}:${params.maxChars}`,
+  );
+  const cached = readCache(FETCH_CACHE, cacheKey);
+  if (cached) {
+    return { ...cached.value, cached: true };
+  }
+
+  // 预处理 URL：自动添加 https:// 前缀（如果缺少协议）
+  let normalizedUrl = params.url.trim();
+  if (
+    !normalizedUrl.toLowerCase().startsWith('http://') &&
+    !normalizedUrl.toLowerCase().startsWith('https://')
+  ) {
+    normalizedUrl = `https://${normalizedUrl}`;
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(normalizedUrl);
+  } catch {
+    throw new Error(
+      `Invalid URL: ${params.url}. URL must be a valid HTTP or HTTPS URL.`,
+    );
+  }
+  if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+    throw new Error(
+      `Invalid URL protocol: ${parsedUrl.protocol}. URL must be HTTP or HTTPS.`,
+    );
+  }
+
+  // 使用规范化后的 URL
+  const urlToFetch = parsedUrl.toString();
+
+  const start = Date.now();
+  let res: Response;
+  let release: (() => Promise<void>) | null = null;
+  let finalUrl = urlToFetch;
+
+  // 使用熔断器保护外部 URL 请求
+  try {
+    const result = await WEB_FETCH_CIRCUIT_BREAKER.execute(async () => {
+      // 使用重试机制，最多 3 次重试，指数退避策略
+      return retryAsync(
+        async () => {
+          const fetchResult = await fetchWithSsrFGuard({
+            url: urlToFetch,
+            maxRedirects: params.maxRedirects,
+            timeoutMs: params.timeoutSeconds * 1000,
+            init: {
+              headers: {
+                Accept: 'text/markdown, text/html;q=0.9, */*;q=0.1',
+                'User-Agent': params.userAgent,
+                'Accept-Language': 'en-US,en;q=0.9',
+              },
+            },
+          });
+          return fetchResult;
+        },
+        {
+          attempts: 3,
+          minDelayMs: 500,
+          maxDelayMs: 10000,
+          jitter: 0.1,
+          onRetry: (info) => {
+            aiToolLogger.debug(
+              `[web-fetch] Retry attempt ${info.attempt}/${info.maxAttempts} after ${info.delayMs}ms for ${redactUrlForDebugLog(urlToFetch)}, error: ${info.err instanceof Error ? info.err.message : String(info.err)}`,
+            );
+          },
+        },
+      );
+    });
+    res = result.response;
+    finalUrl = result.finalUrl;
+    release = result.release;
+
+    // Cloudflare Markdown for Agents — log token budget hint when present
+    const markdownTokens = res.headers.get('x-markdown-tokens');
+    if (markdownTokens) {
+      aiToolLogger.debug(
+        `[web-fetch] x-markdown-tokens: ${markdownTokens} (${redactUrlForDebugLog(finalUrl)})`,
+      );
+    }
+  } catch (error) {
+    if (error instanceof SsrFBlockedError) {
+      throw error;
+    }
+    // 熔断器打开时记录日志
+    if (error instanceof Error && error.message === 'Circuit breaker is open') {
+      aiToolLogger.warn(
+        `[web-fetch] Circuit breaker is open for ${redactUrlForDebugLog(params.url)}`,
+      );
+    }
+    const payload = await maybeFetchFirecrawlWebFetchPayload({
+      ...params,
+      urlToFetch: finalUrl,
+      finalUrlFallback: finalUrl,
+      statusFallback: 200,
+      cacheKey,
+      tookMs: Date.now() - start,
+    });
+    if (payload) {
+      return payload;
+    }
+    throw error;
+  }
+
+  try {
+    if (!res.ok) {
+      const payload = await maybeFetchFirecrawlWebFetchPayload({
+        ...params,
+        urlToFetch: params.url,
+        finalUrlFallback: finalUrl,
+        statusFallback: res.status,
+        cacheKey,
+        tookMs: Date.now() - start,
+      });
+      if (payload) {
+        return payload;
+      }
+      const rawDetailResult = await readResponseText(res, {
+        maxBytes: DEFAULT_ERROR_MAX_BYTES,
+      });
+      const rawDetail = rawDetailResult.text;
+      const detail = formatWebFetchErrorDetail({
+        detail: rawDetail,
+        contentType: res.headers.get('content-type'),
+        maxChars: DEFAULT_ERROR_MAX_CHARS,
+      });
+      const wrappedDetail = wrapWebFetchContent(
+        detail || res.statusText,
+        DEFAULT_ERROR_MAX_CHARS,
+      );
+      throw new Error(
+        `Web fetch failed (${res.status}): ${wrappedDetail.text}`,
+      );
+    }
+
+    const contentType =
+      res.headers.get('content-type') ?? 'application/octet-stream';
+    const normalizedContentType =
+      normalizeContentType(contentType) ?? 'application/octet-stream';
+    const bodyResult = await readResponseText(res, {
+      maxBytes: params.maxResponseBytes,
+    });
+    const body = bodyResult.text;
+    const responseTruncatedWarning = bodyResult.truncated
+      ? `Response body truncated after ${params.maxResponseBytes} bytes.`
+      : undefined;
+
+    let title: string | undefined;
+    let extractor = 'raw';
+    let text = body;
+    if (contentType.includes('text/markdown')) {
+      // Cloudflare Markdown for Agents: server returned pre-rendered markdown
+      extractor = 'cf-markdown';
+      if (params.extractMode === 'text') {
+        text = markdownToText(body);
+      }
+    } else if (contentType.includes('text/html')) {
+      if (params.readabilityEnabled) {
+        const readable = await extractReadableContent({
+          html: body,
+          url: finalUrl,
+          extractMode: params.extractMode,
+        });
+        if (readable?.text) {
+          text = readable.text;
+          title = readable.title;
+          extractor = 'readability';
+        } else {
+          const firecrawl = await tryFirecrawlFallback({
+            ...params,
+            url: finalUrl,
+          });
+          if (firecrawl) {
+            text = firecrawl.text;
+            title = firecrawl.title;
+            extractor = 'firecrawl';
+          } else {
+            const basic = await extractBasicHtmlContent({
+              html: body,
+              extractMode: params.extractMode,
+            });
+            if (basic?.text) {
+              text = basic.text;
+              title = basic.title;
+              extractor = 'raw-html';
+            } else {
+              throw new Error(
+                'Web fetch extraction failed: Readability, Firecrawl, and basic HTML cleanup returned no content.',
+              );
+            }
+          }
+        }
+      } else {
+        throw new Error(
+          'Web fetch extraction failed: Readability disabled and Firecrawl unavailable.',
+        );
+      }
+    } else if (contentType.includes('application/json')) {
+      try {
+        text = JSON.stringify(JSON.parse(body), null, 2);
+        extractor = 'json';
+      } catch {
+        text = body;
+        extractor = 'raw';
+      }
+    }
+
+    const wrapped = wrapWebFetchContent(text, params.maxChars);
+    const wrappedTitle = title ? wrapWebFetchField(title) : undefined;
+    const wrappedWarning = wrapWebFetchField(responseTruncatedWarning);
+    const payload = {
+      url: params.url, // Keep raw for tool chaining
+      finalUrl, // Keep raw
+      status: res.status,
+      contentType: normalizedContentType, // Protocol metadata, don't wrap
+      title: wrappedTitle,
+      extractMode: params.extractMode,
+      extractor,
+      externalContent: {
+        untrusted: true,
+        source: 'web_fetch',
+        wrapped: true,
+      },
+      truncated: wrapped.truncated,
+      length: wrapped.wrappedLength,
+      rawLength: wrapped.rawLength, // Actual content length, not wrapped
+      wrappedLength: wrapped.wrappedLength,
+      fetchedAt: new Date().toISOString(),
+      tookMs: Date.now() - start,
+      text: wrapped.text,
+      warning: wrappedWarning,
+    };
+    writeCache(FETCH_CACHE, cacheKey, payload, params.cacheTtlMs);
+    return payload;
+  } finally {
+    if (release) {
+      await release();
+    }
+  }
+}
+
+async function tryFirecrawlFallback(
+  params: FirecrawlRuntimeParams & { url: string; extractMode: ExtractMode },
+): Promise<{ text: string; title?: string } | null> {
+  const firecrawlParams = toFirecrawlContentParams(params);
+  if (!firecrawlParams) {
+    return null;
+  }
+  try {
+    const firecrawl = await fetchFirecrawlContent(firecrawlParams);
+    return { text: firecrawl.text, title: firecrawl.title };
+  } catch {
+    return null;
+  }
+}

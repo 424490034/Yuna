@@ -1,0 +1,59 @@
+# openspec/
+
+OpenSpec 规范变更工作区。当前活跃变更：
+
+| 变更 | 描述 | 状态 |
+|------|------|------|
+| F41-edge-ai-engine-autopilot | Edge AI 引擎替换为 AutoPilot（混合迁移方案） | 📋 待评审门控 |
+| F39-edge-webview-debug | Edge WebView 调试与外部浏览器控制（纯 MCP 架构） | 📋 待评审门控 |
+
+## 目录结构
+
+```
+openspec/
+├── README.md                     # 本文件（索引）
+├── changes/                      # 活跃变更工作区
+│   └── {变更名}/
+│       ├── .change.yaml          # 变更工作流状态（轻量状态机）
+│       ├── proposal.md           # 产品需求提案
+│       ├── design.md             # 架构设计文档
+│       ├── tasks.md              # 完成进度（任务拆解 + 里程碑）
+│       ├── tech-debt.md          # 技术债（可选）
+│       └── specs/                # 详细规格
+│           ├── interface.md      # 接口设计文档
+│           ├── testing.md        # 测试用例文档
+│           └── ui-design.md      # 页面与动效设计文档
+├── archive/                      # 已归档变更快照（只读）
+│   └── {变更名}/v{N}/            # 版本快照
+└── _knowledge/                   # 知识库（由 docs:knowledge 生成）
+    ├── index.md                  # 全局索引
+    └── {变更名}.md               # 单条知识条目
+```
+
+## 工作流命令
+
+| 命令 | 用途 |
+|------|------|
+| `pnpm run docs:status` | 查询活跃变更（含治理模式标注） |
+| `pnpm run docs:lint` | 校验文档完整性（阻断 error） |
+| `pnpm run docs:lint --report` | 健康度体检（含评分 + 孤儿检测） |
+| `pnpm run docs:dashboard` | 全局完成度统计 |
+| `pnpm run docs:archive <变更名>` | 归档已完成变更（自动快照） |
+| `pnpm run docs:archive --list` | 查看可归档变更 |
+| `pnpm run docs:knowledge` | 从归档变更提取知识到 `_knowledge/` |
+
+## 变更生命周期
+
+```
+proposing → designing → awaiting-review → developing → verifying → done → archived
+```
+
+**治理模式**决定阶段流转方式（见 AGENTS.md 角色、门控与约束规则 → 四、治理模式）：
+
+| 模式 | 说明 | 默认推荐 |
+|------|------|---------|
+| **auto** | 全自动流转，仅 CI 门控，跳过人工评审 | low 复杂度 |
+| **hybrid** | 关键节点人工确认，其余自动 | medium 复杂度 |
+| **manual** | 完整五角色评审门控 | high 复杂度 |
+
+每个变更维护 `.change.yaml` 状态文件记录当前阶段和治理模式，支持断点恢复。

@@ -1,0 +1,70 @@
+{
+  "files.associations": {
+    ".eslintrc": "jsonc",
+    ".prettierrc": "jsonc",
+    ".eslintignore": "ignore"
+  },
+
+  "eslint.validate": [
+    "javascript",
+    "javascriptreact",
+    "html",
+    "typescriptreact"
+  ],
+
+  "javascript.validate.enable": false,
+  "javascript.format.enable": false,
+  "typescript.format.enable": false,
+
+  "search.exclude": {
+    ".git": true,
+    ".eslintcache": true,
+    ".erb/dll": true,
+    "release/{build,app/dist}": true,
+    "node_modules": true,
+    "npm-debug.log.*": true,
+    "test/**/__snapshots__": true,
+    "package-lock.json": true,
+    "*.{css,sass,scss}.d.ts": true
+  },
+  "cSpell.words": [
+    "Bilibili",
+    "bottomone",
+    "conrsz",
+    "cstm",
+    "edgrsz",
+    "FFPROBE",
+    "gids",
+    "hdws",
+    "HKCU",
+    "HKLM",
+    "leftone",
+    "loadsh",
+    "Metalink",
+    "mnmz",
+    "Motrix",
+    "msfiles",
+    "mxmz",
+    "notrans",
+    "Popconfirm",
+    "resizecont",
+    "rightone",
+    "thumbar",
+    "timemark",
+    "topone",
+    "trae",
+    "upnp",
+    "wdws",
+    "wlan",
+    "wnapp"
+  ],
+  // 控制相关文件嵌套展示
+  "explorer.fileNesting.enabled": true,
+  "explorer.fileNesting.expand": false,
+  "explorer.fileNesting.patterns": {
+    "*.ts": "$(capture).test.ts, $(capture).test.tsx",
+    "*.tsx": "$(capture).test.ts, $(capture).test.tsx",
+    "*.env": "$(capture).env.*",
+    "package.json": ".npmrc,package-lock.json,CODE_OF_CONDUCT.md,.editorconfig,pnpm-lock.yaml,yarn.lock,LICENSE,README*,CHANGELOG*,CNAME,.gitattributes,.eslintrc-auto-import.json,.gitignore,prettier.config.js,stylelint.config.js,commitlint.config.js,.stylelintignore,.prettierignore,.gitpod.yml,.eslintrc.js,.eslintignore"
+  }
+}

@@ -1,0 +1,168 @@
+// info Skills 文件操作层
+// info 对齐 cherry-studio SkillInstaller：拷贝/备份恢复/SHA-256/安全删除
+
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as crypto from 'node:crypto';
+import { execSync } from 'node:child_process';
+import { aiLogger } from '../../logger';
+
+// info Skills 存储根目录
+export const SKILLS_STORAGE_DIR = path.join(
+  process.env.HOME || process.env.USERPROFILE || '~',
+  '.openclaw',
+  'skills',
+);
+
+// info 文件夹名校验：最大长度、禁止空字节和路径分隔符
+export function sanitizeFolderName(name: string): string {
+  const safe = name
+    .replace(/[/\\]/g, '_')
+    .replace(/\0/g, '')
+    .replace(/[^a-zA-Z0-9_.-]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '');
+  return safe.slice(0, 80);
+}
+
+export class SkillInstaller {
+  // info 安装：拷贝源目录到目标路径，带备份回滚
+  async install(sourceDir: string, destPath: string): Promise<void> {
+    if (path.resolve(sourceDir) === path.resolve(destPath)) return;
+
+    const backupPath = `${destPath}.bak`;
+    let hasBackup = false;
+
+    try {
+      if (fs.existsSync(destPath)) {
+        await this.safeRemove(backupPath);
+        fs.renameSync(destPath, backupPath);
+        hasBackup = true;
+        aiLogger.info(`[SkillInstaller] 已备份现有目录: ${backupPath}`);
+      }
+
+      await this.copyRecursive(sourceDir, destPath);
+      aiLogger.info(`[SkillInstaller] 已安装到: ${destPath}`);
+
+      if (hasBackup) {
+        await this.safeRemove(backupPath);
+      }
+    } catch (error) {
+      if (hasBackup) {
+        await this.safeRemove(destPath);
+        try { fs.renameSync(backupPath, destPath); } catch { /* info 回滚失败，忽略 */ }
+      }
+      throw error;
+    }
+  }
+
+  // info 卸载：删除目录（ENOENT 时静默忽略）
+  async uninstall(skillPath: string): Promise<void> {
+    try {
+      await fs.promises.rm(skillPath, { recursive: true, force: true });
+      aiLogger.info(`[SkillInstaller] 已删除: ${skillPath}`);
+    } catch (error) {
+      const nodeError = error as NodeJS.ErrnoException;
+      if (nodeError.code !== 'ENOENT') throw error;
+    }
+  }
+
+  // info 计算 SKILL.md 的 SHA-256 哈希
+  async computeContentHash(skillDir: string): Promise<string> {
+    const skillMdPath = this.findSkillMd(skillDir);
+    if (!skillMdPath) throw new Error(`SKILL.md not found in ${skillDir}`);
+    const content = await fs.promises.readFile(skillMdPath, 'utf-8');
+    return crypto.createHash('sha256').update(content).digest('hex');
+  }
+
+  // info 查找 SKILL.md（不区分大小写）
+  findSkillMd(skillDir: string): string | null {
+    for (const name of ['SKILL.md', 'skill.md', 'Skill.md']) {
+      const p = path.join(skillDir, name);
+      if (fs.existsSync(p)) return p;
+    }
+    return null;
+  }
+
+  // info git clone（浅克隆）
+  async gitClone(repoUrl: string, destDir: string): Promise<void> {
+    const gitCmd = this.findGit() ?? 'git';
+    try {
+      // info 解析默认分支
+      const branch = await this.resolveDefaultBranch(gitCmd, repoUrl);
+      if (branch) {
+        execSync(
+          `${gitCmd} clone --depth 1 --branch ${branch} -- "${repoUrl}" "${destDir}"`,
+          { stdio: 'pipe', timeout: 120_000 },
+        );
+        return;
+      }
+    } catch {
+      // info 回退：无分支指定
+    }
+    execSync(
+      `${gitCmd} clone --depth 1 -- "${repoUrl}" "${destDir}"`,
+      { stdio: 'pipe', timeout: 120_000 },
+    );
+  }
+
+  // info 递归拷贝目录
+  private async copyRecursive(src: string, dest: string): Promise<void> {
+    await fs.promises.mkdir(dest, { recursive: true });
+    const entries = await fs.promises.readdir(src, { withFileTypes: true });
+    for (const entry of entries) {
+      const srcPath = path.join(src, entry.name);
+      const destPath = path.join(dest, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === '.git' || entry.name === 'node_modules') continue;
+        await this.copyRecursive(srcPath, destPath);
+      } else if (entry.isFile()) {
+        await fs.promises.copyFile(srcPath, destPath);
+      }
+    }
+  }
+
+  // info 安全删除
+  private async safeRemove(target: string): Promise<void> {
+    try {
+      await fs.promises.rm(target, { recursive: true, force: true });
+    } catch (error) {
+      aiLogger.error(`[SkillInstaller] 删除失败: ${target}`, error);
+    }
+  }
+
+  // info 查找 git 可执行文件
+  private findGit(): string | null {
+    const envPath = process.env.PATH || '';
+    for (const dir of envPath.split(path.delimiter)) {
+      const gitPath = path.join(dir, process.platform === 'win32' ? 'git.exe' : 'git');
+      if (fs.existsSync(gitPath)) return gitPath;
+    }
+    // info Windows 常见位置
+    const winPaths = [
+      'C:\\Program Files\\Git\\bin\\git.exe',
+      'C:\\Program Files (x86)\\Git\\bin\\git.exe',
+    ];
+    for (const p of winPaths) {
+      if (fs.existsSync(p)) return p;
+    }
+    return null;
+  }
+
+  // info 解析仓库默认分支
+  private async resolveDefaultBranch(git: string, repoUrl: string): Promise<string | null> {
+    try {
+      const output = execSync(
+        `${git} ls-remote --symref -- "${repoUrl}" HEAD`,
+        { stdio: 'pipe', timeout: 30_000, encoding: 'utf-8' },
+      );
+      const match = output.match(/ref: refs\/heads\/([^\s]+)/);
+      return match?.[1] ?? null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+// info 全局单例
+export const skillInstaller = new SkillInstaller();

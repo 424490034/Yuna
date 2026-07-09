@@ -1,0 +1,992 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import EventEmitter from 'node:events';
+import ConfigManager, { SystemConfig, UserConfig } from './core/ConfigManager';
+import Context, { ContextType } from './core/Context';
+import Engine from './core/Engine';
+import { dialog } from 'electron';
+import { aria2Logger, debugLogger } from '../logger';
+import EngineClient, {
+  Aria2AppConfig,
+  SavePreferenceConfig,
+} from './core/EngineClient';
+import UPnPManager from './configs/UPnPManager';
+import { isEmpty } from 'lodash';
+import EnergyManager from './core/EnergyManager';
+import ProtocolManager from './core/ProtocolManager';
+import SystemProxyDetector from './core/SystemProxyDetector';
+import {
+  fetchBtTrackerFromSource,
+  convertTrackerDataToComma,
+  reduceTrackerString,
+} from './utils/tracker';
+import { AUTO_SYNC_TRACKER_INTERVAL, PROXY_SCOPES } from './shared/constants';
+
+// 错误类型定义
+type ErrorType = {
+  message: string;
+};
+
+/**
+ * Aria2应用程序主类 - 代码入口点
+ *
+ * 这是整个Aria2下载管理系统的核心入口，负责协调和管理Aria2下载引擎的完整生命周期。
+ * 该类采用模块化设计，将不同的功能职责分离到各个管理器中：
+ *
+ * 核心功能模块：
+ * 1. 配置管理 - 管理系统和用户配置，支持运行时动态更新
+ * 2. 引擎管理 - 启动/停止Aria2进程，处理生命周期事件
+ * 3. 网络管理 - UPnP端口映射，使外部网络能够访问BT/DHT服务
+ * 4. 电源管理 - 防止系统休眠，确保下载任务持续运行
+ * 5. 协议管理 - 处理自定义协议（如磁力链接、种子文件等）
+ * 6. 客户端通信 - 通过RPC与Aria2引擎进行通信
+ *
+ * 初始化流程：
+ * 1. 建立应用上下文 → 2. 加载配置 → 3. 初始化UPnP → 4. 启动引擎 → 5. 建立RPC连接 → 6. 启动辅助服务
+ *
+ * 事件监听机制：
+ * - 配置变更自动响应（端口变更、UPnP开关等）
+ * - 优雅关闭处理（清理资源、取消端口映射）
+ *
+ * 使用方式：
+ * 作为单例模式导出，整个应用生命周期内只有一个实例
+ * 通过Aria2Application.init()启动，Aria2Application.quit()关闭
+ */
+class Aria2ApplicationClass {
+  /** 应用上下文管理器 */
+  context: Context | undefined;
+  /** 配置管理器，负责系统和用户配置 */
+  configManager: ConfigManager | undefined;
+  /** 配置变更监听器集合 */
+  configListeners: { [name: string]: () => EventEmitter } = {};
+  /** Aria2下载引擎实例 */
+  engine: Engine | undefined;
+  /** 引擎客户端，用于与Aria2进程通信 */
+  engineClient: EngineClient | undefined;
+  /** UPnP端口映射管理器 */
+  upnp: UPnPManager | undefined;
+  /** 电源管理器，防止系统休眠 */
+  energyManager: EnergyManager | undefined;
+  /** 协议管理器，处理自定义协议 */
+  protocolManager: ProtocolManager | undefined;
+  /** Tracker自动同步定时器 */
+  trackerSyncTimer: NodeJS.Timeout | undefined;
+  /** 系统代理检测器 */
+  proxyDetector: SystemProxyDetector | undefined;
+  /** 系统代理监控定时器 */
+  proxyMonitorTimer: NodeJS.Timeout | undefined;
+  /** RPC客户端是否可用 */
+  engineClientReady = false;
+
+  constructor() {}
+
+  /**
+   * 初始化Aria2应用程序 - 主入口方法
+   *
+   * 这是整个Aria2应用的启动入口，按照严格的顺序初始化各个核心组件。
+   * 每个组件的初始化都依赖于前一个组件的成功建立，确保系统状态的一致性。
+   *
+   * 初始化顺序设计原理：
+   * 1. 上下文(Context) - 建立应用运行环境的基础信息
+   * 2. 配置管理器(ConfigManager) - 加载系统和用户配置，为后续组件提供配置支持
+   * 3. UPnP管理器(UPnPManager) - 初始化网络端口映射服务，需要在引擎启动前完成
+   * 4. 引擎(Engine) - 启动Aria2核心进程，这是整个系统的核心
+   * 5. 引擎客户端(EngineClient) - 延迟建立RPC连接，确保引擎完全启动
+   * 6. 电源管理器(EnergyManager) - 防止系统休眠，确保下载任务持续进行
+   * 7. 协议管理器(ProtocolManager) - 注册自定义协议处理器，处理磁力链接等
+   *
+   * 注意：引擎客户端延迟2秒初始化是为了确保Aria2进程完全启动并监听RPC端口，
+   * 避免因连接过早而导致的连接失败问题。
+   */
+  async init() {
+    // 步骤1：建立应用上下文 - 创建运行时环境
+    this.initContext();
+
+    // 步骤2：初始化配置管理 - 加载所有配置数据
+    this.initConfigManager();
+
+    // 步骤2.5：在引擎启动前同步Tracker，确保bt-tracker参数生效
+    await this.syncTrackersAndUpdateConfig();
+
+    // 步骤2.6：在引擎启动前自动检测系统代理，确保all-proxy参数生效
+    await this.autoDetectAndApplyProxy();
+
+    // 步骤2.7：监听代理相关配置变更，实现即时响应
+    this.watchProxyConfigChange();
+
+    // 步骤3：初始化网络服务 - 设置UPnP端口映射
+    this.initUPnPManager();
+
+    // 步骤4：启动核心引擎 - 启动Aria2下载进程
+    this.startEngine();
+
+    // 步骤5：建立RPC连接 - 等待引擎RPC就绪
+    void this.initEngineClientWhenReady().then((ready) => {
+      if (!ready) {
+        return;
+      }
+      // 引擎客户端建立后，开启Tracker自动同步（若开启了自动刷新）
+      this.startTrackerAutoSync();
+      // 引擎客户端建立后，开启系统代理动态监控
+      this.startProxyMonitor();
+    });
+
+    // 步骤6：启动电源管理 - 防止系统休眠
+    this.initEnergyManager();
+
+    // 步骤7：注册协议处理 - 处理自定义下载协议
+    this.initProtocolManager();
+  }
+
+  /**
+   * 初始化协议管理器
+   * 从用户配置中获取协议设置并创建协议管理器实例
+   */
+  initProtocolManager() {
+    const protocols = this.configManager?.getUserConfig('protocols', {
+      magnet: true,
+      thunder: false,
+    }) as Record<string, boolean>;
+    this.protocolManager = new ProtocolManager({
+      protocols,
+    });
+  }
+
+  /**
+   * 初始化电源管理器
+   * 创建电源管理器实例，用于防止系统休眠
+   */
+  initEnergyManager() {
+    this.energyManager = new EnergyManager();
+  }
+
+  /**
+   * 监听UPnP端口变更事件
+   * 当监听端口或DHT端口发生变化时，自动更新UPnP端口映射
+   */
+  watchUPnPPortsChange() {
+    if (!this.configManager) {
+      return;
+    }
+
+    const { systemConfig } = this.configManager;
+    // 需要监听的端口配置键
+    const watchKeys = ['listen-port', 'dht-listen-port'];
+
+    watchKeys.forEach((key) => {
+      this.configListeners[key] = (systemConfig as any).onDidChange(
+        key as keyof SystemConfig,
+        async (newValue: unknown, oldValue: unknown) => {
+          aria2Logger.info(
+            '[Yuan-Aria2] detected port change event:',
+            key,
+            newValue,
+            oldValue,
+          );
+          // 检查是否启用了UPnP
+          const enable = this.configManager?.getUserConfig('enable-upnp');
+          if (!enable) {
+            return;
+          }
+
+          // 先取消旧端口映射，再添加新端口映射
+          const promises = [
+            this.upnp?.unmap(oldValue as any),
+            this.upnp?.map(newValue as any),
+          ];
+          try {
+            await Promise.allSettled(promises);
+          } catch (e) {
+            aria2Logger.info(
+              '[Yuan-Aria2] change UPnP port mapping failed:',
+              e,
+            );
+          }
+        },
+      );
+    });
+  }
+
+  /**
+   * 停止UPnP端口映射
+   * 取消当前所有已映射的端口（BT端口和DHT端口）
+   */
+  async stopUPnPMapping() {
+    if (!this.configManager) {
+      return;
+    }
+
+    // 获取当前配置的端口
+    const btPort = Number(this.configManager.getSystemConfig('listen-port'));
+    const dhtPort = Number(this.configManager.getSystemConfig('dht-listen-port'));
+
+    // 并行取消端口映射
+    const promises = [this.upnp?.unmap(btPort), this.upnp?.unmap(dhtPort)];
+    try {
+      await Promise.allSettled(promises);
+    } catch (e) {
+      aria2Logger.warn('[Yuan-Aria2] stop UPnP mapping fail', e);
+    }
+  }
+
+  /**
+   * 监听UPnP启用状态变更事件
+   * 当用户启用或禁用UPnP时，相应地启动或停止端口映射
+   */
+  watchUPnPEnabledChange() {
+    if (!this.configManager) {
+      return;
+    }
+
+    const { userConfig } = this.configManager;
+    const key = 'enable-upnp';
+    this.configListeners[key] = (userConfig as any).onDidChange(
+      key,
+      async (newValue: boolean | undefined, oldValue: boolean | undefined) => {
+        aria2Logger.info(
+          '[Yuan-Aria2] detected enable-upnp value change event:',
+          newValue,
+          oldValue,
+        );
+        if (newValue) {
+          // 启用UPnP时开始端口映射
+          this.startUPnPMapping();
+        } else {
+          // 禁用UPnP时停止端口映射并关闭客户端
+          await this.stopUPnPMapping();
+          this.upnp?.closeClient();
+        }
+      },
+    );
+  }
+
+  /**
+   * 启动UPnP端口映射
+   * 为BT端口和DHT端口创建UPnP映射，使外部网络可以访问
+   */
+  async startUPnPMapping() {
+    // 获取需要映射的端口
+    const btPort = Number(this.configManager?.getSystemConfig('listen-port'));
+    const dhtPort = Number(
+      this.configManager?.getSystemConfig('dht-listen-port'),
+    );
+    debugLogger.info(btPort, dhtPort);
+
+    // 并行创建端口映射
+    const promises = [this.upnp?.map(btPort), this.upnp?.map(dhtPort)];
+    try {
+      await Promise.allSettled(promises);
+    } catch (e) {
+      aria2Logger.warn(
+        '[Yuan-Aria2] start UPnP mapping fail',
+        (e as ErrorType).message,
+      );
+    }
+  }
+
+  /**
+   * 初始化UPnP管理器
+   * 创建UPnP管理器实例，设置监听器，并根据配置启动端口映射
+   */
+  initUPnPManager() {
+    // 创建UPnP管理器实例
+    this.upnp = new UPnPManager();
+
+    // 设置UPnP启用状态变更监听
+    this.watchUPnPEnabledChange();
+
+    // 设置端口变更监听
+    this.watchUPnPPortsChange();
+
+    // 如果用户启用了UPnP，则立即开始端口映射
+    const enabled = this.configManager?.getUserConfig('enable-upnp');
+    if (!enabled) {
+      return;
+    }
+
+    this.startUPnPMapping();
+  }
+
+  /**
+   * 初始化引擎客户端
+   * 创建与Aria2引擎通信的RPC客户端，用于发送命令和获取状态
+   */
+  async initEngineClient() {
+    if (!this.configManager) {
+      return;
+    }
+
+    // 获取RPC连接配置
+    const port = this.configManager.getSystemConfig('rpc-listen-port');
+    const secret = this.configManager.getSystemConfig('rpc-secret');
+
+    // 创建引擎客户端实例
+    this.engineClient = new EngineClient({
+      port,
+      secret,
+    });
+    this.engineClientReady = false;
+  }
+
+  /**
+   * 等待指定时间
+   * @param ms 等待毫秒数
+   */
+  wait(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    });
+  }
+
+  /**
+   * 检查RPC客户端是否可用
+   */
+  async checkEngineClientReady(): Promise<boolean> {
+    if (!this.engineClient) {
+      return false;
+    }
+
+    try {
+      await this.engineClient.getVersion();
+      this.engineClientReady = true;
+      return true;
+    } catch (err) {
+      this.engineClientReady = false;
+      aria2Logger.warn(
+        '[Yuan-Aria2] engine client health check failed:',
+        (err as { message?: string }).message,
+      );
+      return false;
+    }
+  }
+
+  /**
+   * 初始化RPC客户端并等待其可用
+   */
+  async initEngineClientWhenReady(): Promise<boolean> {
+    await this.initEngineClient();
+
+    for (let i = 0; i < 10; i += 1) {
+      const ready = await this.checkEngineClientReady();
+      if (ready) {
+        return true;
+      }
+      await this.wait(500);
+    }
+
+    aria2Logger.warn('[Yuan-Aria2] engine client is not ready after retries');
+    return false;
+  }
+
+  /**
+   * 清理RPC客户端状态
+   */
+  clearEngineClient() {
+    this.engineClient = undefined;
+    this.engineClientReady = false;
+  }
+
+  /**
+   * 初始化应用上下文
+   * 创建应用运行时上下文管理器
+   */
+  initContext() {
+    this.context = new Context();
+  }
+
+  /**
+   * 初始化配置管理器
+   * 创建配置管理器实例并重置配置监听器
+   */
+  initConfigManager() {
+    this.configListeners = {};
+    this.configManager = new ConfigManager();
+  }
+
+  /**
+   * 启动Aria2引擎
+   * 使用当前配置创建并启动Aria2下载引擎进程
+   * 如果启动失败，会显示错误对话框并退出应用
+   */
+  startEngine() {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const self = this;
+    if (!this.configManager) {
+      return;
+    }
+    try {
+      // 使用系统配置和用户配置创建引擎实例
+      this.engine = new Engine({
+        systemConfig: this.configManager.getSystemConfig() as SystemConfig,
+        userConfig: this.configManager.getUserConfig() as UserConfig,
+      });
+      // 启动引擎进程
+      this.engine.start();
+    } catch (err) {
+      // 启动失败时显示错误对话框
+      const { message } = err as ErrorType;
+      dialog
+        .showMessageBox({
+          type: 'error',
+          title: '系统错误',
+          message: `应用启动失败: ${message}`,
+        })
+        .then(() => {
+          // 延迟退出应用
+          setTimeout(() => {
+            self.quit();
+          }, 100);
+        });
+    }
+  }
+
+  /**
+   * 停止Aria2引擎
+   * 通过RPC客户端发送关闭命令，然后停止引擎进程
+   */
+  async stopEngine() {
+    aria2Logger.info('[Yuan-Aria2] stopEngine===>');
+    const currentProcess = this.engine?.instance;
+    const waitForClose = currentProcess
+      ? new Promise<void>((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) {
+              return;
+            }
+            done = true;
+            resolve();
+          };
+          currentProcess.once('close', finish);
+          currentProcess.once('exit', finish);
+          setTimeout(finish, 2000);
+        })
+      : Promise.resolve();
+    try {
+      // 通过RPC客户端强制关闭Aria2进程
+      await this.engineClient?.shutdown({ force: true });
+      this.engine?.stop();
+      await waitForClose;
+    } catch (err) {
+      aria2Logger.warn(
+        '[Yuan-Aria2] shutdown engine fail: ',
+        (err as ErrorType).message,
+      );
+      this.engine?.stop();
+      await waitForClose;
+    } finally {
+      this.clearEngineClient();
+      // 关闭Tracker自动同步
+      this.stopTrackerAutoSync();
+      // 关闭系统代理监控
+      this.stopProxyMonitor();
+    }
+  }
+
+  /**
+   * 关闭UPnP管理器
+   * 如果启用了UPnP，先停止端口映射，然后关闭UPnP客户端
+   */
+  async shutdownUPnPManager() {
+    const enable = this.configManager?.getUserConfig('enable-upnp');
+    if (enable) {
+      // 停止所有端口映射
+      await this.stopUPnPMapping();
+    }
+
+    // 关闭UPnP客户端
+    this.upnp?.closeClient();
+  }
+
+  /**
+   * 停止应用程序
+   * 并行停止引擎和UPnP管理器
+   * @returns Promise数组，用于后续的Promise.allSettled处理
+   */
+  stop() {
+    try {
+      // 并行停止引擎和UPnP管理器
+      const promises = [this.stopEngine(), this.shutdownUPnPManager()];
+
+      return promises;
+    } catch (err: unknown) {
+      aria2Logger.warn('[Yuan-Aria2] stop error: ', (err as ErrorType).message);
+      return [];
+    }
+  }
+
+  /**
+   * 等待所有停止操作完成
+   * 使用Promise.allSettled确保所有停止操作都能完成，即使某些操作失败
+   */
+  async stopAllSettled() {
+    await Promise.allSettled(this.stop());
+  }
+
+  /**
+   * 退出应用程序
+   * 等待所有组件完全停止后退出
+   */
+  async quit() {
+    await this.stopAllSettled();
+  }
+
+  /**
+   * 检查引擎是否正在运行
+   * @returns 引擎是否正在运行
+   */
+  isRunning(): boolean {
+    const instance = this.engine?.instance;
+    if (!instance || !instance.pid) {
+      return false;
+    }
+
+    return this.engine?.isRunning(instance.pid) ?? false;
+  }
+
+  /**
+   * 获取引擎进程ID
+   * @returns 引擎进程ID，如果引擎未运行则返回undefined
+   */
+  getPid(): number | undefined {
+    return this.engine?.instance?.pid;
+  }
+
+  /**
+   * 获取引擎RPC端口
+   * @returns 引擎RPC端口，如果配置管理器未初始化则返回undefined
+   */
+  getPort(): number | undefined {
+    return this.configManager?.getSystemConfig(
+      'rpc-listen-port',
+    ) as unknown as number;
+  }
+
+  /**
+   * 重启引擎
+   * 先停止当前引擎，然后重新启动
+   */
+  async restartEngine(): Promise<void> {
+    await this.stopEngine();
+    // 等待一段时间确保引擎完全停止
+    await this.wait(1000);
+    this.startEngine();
+    const ready = await this.initEngineClientWhenReady();
+    if (ready) {
+      // 引擎重启后恢复系统代理监控
+      this.startProxyMonitor();
+    }
+  }
+
+  /**
+   * 强制关闭引擎
+   * 直接终止引擎进程，不通过RPC
+   */
+  forceShutdownEngine(): void {
+    this.engine?.stop();
+  }
+
+  // ==================== 以下为与渲染进程通信的接口方法 ====================
+
+  /**
+   * 从本地存储加载配置
+   * 合并系统配置、用户配置和上下文信息，返回完整的应用配置
+   * @returns 完整的Aria2应用配置对象
+   */
+  loadConfigFromNativeStore() {
+    const systemConfig = this.configManager?.getSystemConfig() as SystemConfig;
+    const userConfig = this.configManager?.getUserConfig() as UserConfig;
+    const context = this.context?.get() as ContextType;
+
+    // 合并所有配置信息
+    const result = {
+      ...systemConfig,
+      ...userConfig,
+      ...context,
+    };
+    return result as Aria2AppConfig;
+  }
+
+  /**
+   * 保存用户偏好设置
+   * 接收来自渲染进程的配置更新，分别处理系统配置和用户配置
+   * @param config 包含系统配置和用户配置的偏好设置对象
+   */
+  async savePreference(config: SavePreferenceConfig): Promise<void> {
+    aria2Logger.info('[Yuan-Aria2] save preference:', config);
+    const { system, user } = config as SavePreferenceConfig;
+
+    // 处理系统配置更新
+    if (!isEmpty(system)) {
+      aria2Logger.info('[Yuan-Aria2] main save system config: ', system);
+      // 保存到配置管理器
+      this.configManager?.setSystemConfig<SystemConfig>(system as SystemConfig);
+      // 通过RPC客户端更新Aria2引擎的全局选项
+      try {
+        await this.engineClient?.changeGlobalOption(system);
+      } catch (err: unknown) {
+        aria2Logger.warn(
+          '[Yuan-Aria2] runtime update system config failed:',
+          (err as { message?: string }).message,
+        );
+      }
+    }
+
+    // 处理用户配置更新
+    if (!isEmpty(user)) {
+      aria2Logger.info('[Yuan-Aria2] main save user config: ', user);
+      this.configManager?.setUserConfig(user);
+    }
+  }
+
+  /**
+   * 启动Tracker自动同步
+   * 根据用户配置的开关与间隔，定期抓取并更新bt-tracker
+   */
+  startTrackerAutoSync() {
+    if (!this.configManager) {
+      return;
+    }
+    const enabled = this.configManager.getUserConfig(
+      'auto-sync-tracker',
+      true,
+    ) as boolean;
+    if (!enabled) {
+      return;
+    }
+    // 避免重复启动
+    if (this.trackerSyncTimer) {
+      clearInterval(this.trackerSyncTimer);
+    }
+    this.trackerSyncTimer = setInterval(() => {
+      this.syncTrackersAndUpdateConfig().catch((err: unknown) => {
+        aria2Logger.warn(
+          '[Yuan-Aria2] auto sync trackers failed:',
+          (err as { message?: string }).message,
+        );
+      });
+    }, AUTO_SYNC_TRACKER_INTERVAL);
+  }
+
+  /**
+   * 停止Tracker自动同步
+   */
+  stopTrackerAutoSync() {
+    if (this.trackerSyncTimer) {
+      clearInterval(this.trackerSyncTimer);
+      this.trackerSyncTimer = undefined;
+    }
+  }
+
+  /**
+   * 抓取Tracker并更新系统配置与引擎全局选项
+   * 在引擎启动前调用确保参数生效；运行时调用则通过RPC更新全局选项
+   */
+  async syncTrackersAndUpdateConfig(): Promise<void> {
+    if (!this.configManager) {
+      return;
+    }
+
+    // 从用户配置读取tracker源与代理配置
+    const sources = this.configManager.getUserConfig(
+      'tracker-source',
+      [],
+    ) as string[];
+    const proxy = this.configManager.getUserConfig('proxy', {
+      enable: false,
+      server: '',
+      bypass: '',
+      scope: [],
+    }) as { enable: boolean; server: string; bypass: string; scope: string[] };
+
+    if (sources.length === 0) {
+      return;
+    }
+
+    // 抓取各源文本，拆分为逐行的tracker地址列表
+    const texts = await fetchBtTrackerFromSource(sources, proxy);
+    const trackerList = texts
+      .filter((text: unknown): text is string => typeof text === 'string')
+      .flatMap((text: string) => text.split(/\r?\n/g))
+      .map((item: string) => item.trim())
+      .filter((item: string) => item.length > 0);
+
+    if (trackerList.length === 0) {
+      return;
+    }
+
+    // 转换为逗号分隔并截断至最大长度，避免Windows命令行过长
+    const trackerStr = convertTrackerDataToComma(trackerList);
+    const reduced = reduceTrackerString(trackerStr);
+
+    // 写入系统配置，确保引擎启动参数包含最新tracker
+    this.configManager.setSystemConfig('bt-tracker', reduced);
+    this.configManager.setUserConfig('last-sync-tracker-time', Date.now());
+
+    // 运行时更新引擎全局选项（如果客户端已建立）
+    try {
+      await this.engineClient?.changeGlobalOption({ 'bt-tracker': reduced });
+    } catch (err) {
+      // 忽略运行时更新失败，仅保证系统配置已写入
+      aria2Logger.warn(
+        '[Yuan-Aria2] runtime update bt-tracker failed:',
+        (err as { message?: string }).message,
+      );
+    }
+  }
+
+  // ==================== 系统代理自动检测与监控 ====================
+
+  /**
+   * 监听代理相关配置变更事件
+   * 当用户修改auto-detect-proxy或proxy配置时即时响应：
+   * - 启用/禁用自动检测时，立即启动/停止代理监控
+   * - 启用/禁用手动代理时，立即切换代理来源并更新引擎
+   * 遵循项目已有的UPnP配置监听模式
+   */
+  watchProxyConfigChange() {
+    if (!this.configManager) {
+      return;
+    }
+
+    const { userConfig } = this.configManager;
+
+    // 监听 auto-detect-proxy 开关变更
+    const autoDetectKey = 'auto-detect-proxy';
+    this.configListeners[autoDetectKey] = (userConfig as any).onDidChange(
+      autoDetectKey,
+      async (newValue: boolean | undefined) => {
+        aria2Logger.info(
+          '[Yuan-Aria2] detected auto-detect-proxy change:',
+          newValue,
+        );
+        if (newValue) {
+          // 用户开启了自动检测，立即执行一次检测并启动监控
+          await this.autoDetectAndApplyProxy();
+          this.startProxyMonitor();
+        } else {
+          // 用户关闭了自动检测，停止监控并清除自动检测到的代理
+          this.stopProxyMonitor();
+          this.configManager?.setSystemConfig('all-proxy', '');
+          try {
+            await this.engineClient?.changeGlobalOption({ 'all-proxy': '' });
+          } catch (err) {
+            aria2Logger.warn(
+              '[Yuan-Aria2] clear auto-detected proxy failed:',
+              (err as { message?: string }).message,
+            );
+          }
+        }
+      },
+    );
+
+    // 监听 proxy.enable 变更（手动代理开关）
+    const proxyEnableKey = 'proxy';
+    this.configListeners[proxyEnableKey] = (userConfig as any).onDidChange(
+      proxyEnableKey,
+      async (newValue: unknown) => {
+        const proxyConfig = newValue as {
+          enable?: boolean;
+          server?: string;
+        } | undefined;
+        aria2Logger.info(
+          '[Yuan-Aria2] detected proxy config change:',
+          proxyConfig,
+        );
+        if (proxyConfig?.enable && proxyConfig?.server) {
+          // 用户启用了手动代理，停止自动检测监控
+          this.stopProxyMonitor();
+        } else if (
+          !proxyConfig?.enable &&
+          this.configManager?.getUserConfig('auto-detect-proxy', true)
+        ) {
+          // 用户关闭了手动代理且自动检测开启，恢复自动检测监控
+          await this.autoDetectAndApplyProxy();
+          this.startProxyMonitor();
+        }
+      },
+    );
+  }
+
+  /**
+   * 自动检测系统代理并应用到Aria2配置
+   * 仅在用户未手动配置代理且开启了自动检测时生效
+   * 检测结果直接写入系统配置的all-proxy字段，引擎启动时会读取该配置
+   */
+  async autoDetectAndApplyProxy(): Promise<void> {
+    if (!this.configManager) {
+      return;
+    }
+
+    // 读取用户代理配置，判断是否手动启用了代理
+    const proxy = this.configManager.getUserConfig('proxy', {
+      enable: false,
+      server: '',
+      bypass: '',
+      scope: [],
+    }) as { enable: boolean; server: string; bypass: string; scope: string[] };
+
+    // 如果用户已手动配置代理、设置了服务器地址且scope包含下载，则跳过自动检测
+    // 此条件与ConfigManager.fixSystemConfig()中的代理判断保持一致
+    if (
+      proxy.enable &&
+      proxy.server &&
+      proxy.scope.includes(PROXY_SCOPES.DOWNLOAD)
+    ) {
+      aria2Logger.info(
+        '[Yuan-Aria2] user manual proxy is enabled, skip auto-detect',
+      );
+      return;
+    }
+
+    // 检查是否开启了自动检测系统代理
+    const autoDetect = this.configManager.getUserConfig(
+      'auto-detect-proxy',
+      true,
+    ) as boolean;
+    if (!autoDetect) {
+      return;
+    }
+
+    // 初始化代理检测器并执行检测
+    if (!this.proxyDetector) {
+      this.proxyDetector = new SystemProxyDetector();
+    }
+
+    const proxyInfo = await this.proxyDetector.detect();
+    if (!proxyInfo) {
+      aria2Logger.info(
+        '[Yuan-Aria2] no system proxy detected, clear all-proxy',
+      );
+      this.configManager.setSystemConfig('all-proxy', '');
+      return;
+    }
+
+    aria2Logger.info(
+      '[Yuan-Aria2] auto-detected system proxy:',
+      proxyInfo.proxyUrl,
+    );
+    this.configManager.setSystemConfig('all-proxy', proxyInfo.proxyUrl);
+  }
+
+  /**
+   * 启动系统代理动态监控
+   * 定期检测系统代理变化，当代理发生变化时自动更新Aria2引擎配置
+   * 仅在用户未手动配置代理且开启了自动检测时运行
+   */
+  startProxyMonitor(): void {
+    if (!this.configManager) {
+      return;
+    }
+
+    // 如果用户手动配置了代理，不需要监控
+    const proxy = this.configManager.getUserConfig('proxy', {
+      enable: false,
+      server: '',
+    }) as { enable: boolean; server: string };
+    if (proxy.enable && proxy.server) {
+      return;
+    }
+
+    // 如果未开启自动检测，不需要监控
+    const autoDetect = this.configManager.getUserConfig(
+      'auto-detect-proxy',
+      true,
+    ) as boolean;
+    if (!autoDetect) {
+      return;
+    }
+
+    // 初始化代理检测器
+    if (!this.proxyDetector) {
+      this.proxyDetector = new SystemProxyDetector();
+    }
+
+    // 避免重复启动
+    if (this.proxyMonitorTimer) {
+      clearInterval(this.proxyMonitorTimer);
+    }
+
+    const interval = this.proxyDetector.getCheckInterval();
+    this.proxyMonitorTimer = setInterval(() => {
+      this.checkAndUpdateProxy().catch((err: unknown) => {
+        aria2Logger.warn(
+          '[Yuan-Aria2] proxy monitor check failed:',
+          (err as { message?: string }).message,
+        );
+      });
+    }, interval);
+
+    aria2Logger.info('[Yuan-Aria2] system proxy monitor started');
+  }
+
+  /**
+   * 停止系统代理动态监控
+   * 清除定时器并释放资源
+   */
+  stopProxyMonitor(): void {
+    if (this.proxyMonitorTimer) {
+      clearInterval(this.proxyMonitorTimer);
+      this.proxyMonitorTimer = undefined;
+      aria2Logger.info('[Yuan-Aria2] system proxy monitor stopped');
+    }
+  }
+
+  /**
+   * 执行一次代理检测并更新Aria2配置
+   * 检测到代理变化时，更新系统配置并通过RPC动态更新引擎全局选项
+   * 支持代理的开启、关闭和切换场景
+   */
+  private async checkAndUpdateProxy(): Promise<void> {
+    if (!this.proxyDetector || !this.configManager) {
+      return;
+    }
+
+    // 再次检查用户是否切换到了手动代理模式
+    const proxy = this.configManager.getUserConfig('proxy', {
+      enable: false,
+      server: '',
+    }) as { enable: boolean; server: string };
+    if (proxy.enable && proxy.server) {
+      this.stopProxyMonitor();
+      return;
+    }
+
+    const proxyInfo = await this.proxyDetector.detect();
+    const currentProxyUrl = proxyInfo?.proxyUrl || null;
+
+    // 检查代理是否发生变化
+    if (!this.proxyDetector.hasProxyChanged(currentProxyUrl)) {
+      return;
+    }
+
+    aria2Logger.info(
+      '[Yuan-Aria2] system proxy changed:',
+      this.proxyDetector.getLastProxyUrl(),
+      '→',
+      currentProxyUrl,
+    );
+
+    // 更新系统配置
+    const newProxyUrl = currentProxyUrl || '';
+    this.configManager.setSystemConfig('all-proxy', newProxyUrl);
+
+    // 通过RPC动态更新Aria2引擎的全局代理选项
+    try {
+      await this.engineClient?.changeGlobalOption({
+        'all-proxy': newProxyUrl,
+      });
+      aria2Logger.info(
+        '[Yuan-Aria2] aria2 engine proxy updated to:',
+        newProxyUrl || '(no proxy)',
+      );
+    } catch (err) {
+      aria2Logger.warn(
+        '[Yuan-Aria2] failed to update engine proxy:',
+        (err as { message?: string }).message,
+      );
+    }
+  }
+}
+
+// 导出Aria2应用程序单例实例
+export const Aria2Application = new Aria2ApplicationClass();

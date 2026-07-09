@@ -1,0 +1,359 @@
+// BubbleContent — 消息气泡内容渲染组件
+// 集成 Think + ThoughtChain（思考过程/工具调用）和 SafeMarkdown（富文本渲染，含 L8 降级保护）
+import React, { useCallback, useMemo, useState } from 'react';
+// 思考链组件
+import { Think, ThoughtChain } from '@ant-design/x';
+// L8: SafeMarkdown 错误边界包装（降级纯文本，避免渲染崩溃）
+import { SafeMarkdown } from '../Markdown/SafeMarkdown';
+// 数学公式插件
+import Latex from '@ant-design/x-markdown/plugins/Latex';
+// KaTeX 样式
+import 'katex/dist/katex.min.css';
+// 样式组件
+import styled from 'styled-components';
+// Ant Design 图标
+import { DownOutlined, RightOutlined } from '@ant-design/icons';
+// 颜色常量
+import { Color } from '../../../../../styles/Color';
+// AIChat Markdown 自定义组件（CodeHighlighter/ECharts/Mermaid）
+import { markdownComponents } from '../../utils/markdownComponents';
+// 主题上下文
+import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
+// 主题枚举
+import { Theme } from '../../../../../consts/theme';
+// 消息 parts 类型
+import type {
+  YuanMessagePart,
+  ToolResultPart,
+  FilePart,
+} from '../../types/parts';
+// 思考链构建工具
+import { buildThoughtChainItemsFromParts } from '../utils/messageThoughtChain';
+// 文本内容提取工具
+import { extractTextContent } from '../utils/messageExtractors';
+// 子智能体输出卡片
+import { SubagentBlock, parseSubagentPart } from './SubagentBlock';
+import type { SubagentBlockProps } from './SubagentBlock';
+// 文件附件卡片（所有 Agent 底层共享组件）
+import { FileCard } from './FileCard';
+import type { SubagentPart } from '../../types/parts';
+
+// info 从 parts 中提取子智能体数据（tool-result JSON 或独立 SubagentPart 类型）
+function extractSubagentBlocks(parts: YuanMessagePart[]): SubagentBlockProps[] {
+  const blocks: SubagentBlockProps[] = [];
+  for (const p of parts) {
+    if (p.type === 'tool-result') {
+      const tr = p as ToolResultPart;
+      const subagent = parseSubagentPart(tr.result);
+      if (subagent) {
+        blocks.push(subagent);
+      }
+    }
+    if (p.type === 'subagent') {
+      const sp = p as SubagentPart;
+      blocks.push({
+        agentId: sp.agentId,
+        agentName: sp.agentName,
+        task: sp.task,
+        status: sp.status,
+        error: sp.error,
+        parts: sp.parts,
+      });
+    }
+  }
+  return blocks;
+}
+
+/** 思考链头部工具栏 */
+const ThinkHeaderToolbar = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  margin-right: 8px;
+`;
+
+/** 展开/收起按钮 */
+const ExpandButton = styled.button`
+  background: transparent;
+  border: none;
+  color: ${Color.TextSecondary};
+  cursor: pointer;
+  font-size: 12px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.2s ease;
+
+  &:hover {
+    background: ${Color.TextHoverColor};
+    color: ${Color.TextPrimary};
+  }
+`;
+
+/** Token 用量展示行 — 小字、独立一行、灰色 */
+const TokenUsageRow = styled.div`
+  margin-top: 8px;
+  font-size: 11px;
+  color: ${Color.TextSecondary};
+  line-height: 1.5;
+  user-select: none;
+  opacity: 0.7;
+`;
+
+/** Token 数值标签 */
+const TokenLabel = styled.span`
+  margin-right: 10px;
+`;
+
+/** 空消息占位提示 — 无文本/思考/工具/文件时显示轻量提示 */
+const EmptyMessageHint = styled.div`
+  font-size: 12px;
+  color: ${Color.TextSecondary};
+  opacity: 0.6;
+  font-style: italic;
+`;
+
+/** XMarkdown 配置：支持数学公式渲染 */
+const markdownConfig = { extensions: Latex() };
+
+/** BubbleContent Props */
+interface BubbleContentProps {
+  /** 消息 parts 数组 */
+  parts: YuanMessagePart[];
+  /** 消息文本回退内容 */
+  content: string;
+  /** 是否正在流式输出 */
+  isStreaming: boolean;
+  /** 消息角色 */
+  role: 'user' | 'assistant';
+  /** 消息 ID，用于判断是否为最后一条（仅最新一条显示 loading） */
+  messageId?: string;
+  /** 最后一条 assistant 消息的 ID */
+  lastAssistantId?: string | null;
+  /** Token 用量信息（仅在 assistant 消息且有数据时展示） */
+  tokenUsage?: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+  };
+}
+
+/** BubbleContent 组件 — 消息气泡内容渲染 */
+export const BubbleContent: React.FC<BubbleContentProps> = ({
+  parts,
+  content,
+  isStreaming,
+  role,
+  messageId: _messageId,
+  lastAssistantId: _lastAssistantId,
+  tokenUsage,
+}) => {
+  // info 获取当前主题
+  const { theme } = useUserThemeContext();
+  // 是否暗色主题
+  const isDark = theme === Theme.Dark;
+  // 思考过程展开状态
+  const [thinkingExpanded, setThinkingExpanded] = useState(false);
+  // ThoughtChain 节点展开状态
+  const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
+
+  // 提取文本内容 — 复用共享 extractTextContent（过滤空白 part）
+  const textContent = useMemo(
+    () => extractTextContent(parts, content),
+    [parts, content],
+  );
+
+  // 提取文件 parts
+  const fileParts = useMemo(
+    () => parts.filter((p): p is FilePart => p.type === 'file'),
+    [parts],
+  );
+
+  // 构建 ThoughtChain 节点（仅 assistant 消息）
+  const thoughtChainItems = useMemo(
+    () =>
+      role === 'assistant'
+        ? buildThoughtChainItemsFromParts(parts, isStreaming)
+        : [],
+    [parts, isStreaming, role],
+  );
+
+  // 是否显示思考过程
+  const shouldShowThinking = thoughtChainItems.length > 0;
+
+  // 判断是否全部展开
+  const isAllExpanded = useMemo(() => {
+    const collapsibleKeys = thoughtChainItems
+      .filter((item) => item.collapsible !== false)
+      .map((item) => item.key || '');
+    return (
+      collapsibleKeys.length > 0 &&
+      collapsibleKeys.every((key) => expandedKeys.includes(key))
+    );
+  }, [thoughtChainItems, expandedKeys]);
+
+  // 处理思考过程展开/收起
+  const handleThinkingExpand = useCallback((expanded: boolean) => {
+    setThinkingExpanded(expanded);
+  }, []);
+
+  // 处理 ThoughtChain 节点展开/收起
+  const handleThoughtChainExpand = useCallback((keys: string[]) => {
+    setExpandedKeys(keys);
+  }, []);
+
+  // 全部展开
+  const handleExpandAll = useCallback(() => {
+    const allKeys = thoughtChainItems
+      .filter((item) => item.collapsible !== false)
+      .map((item) => item.key || '');
+    setExpandedKeys(allKeys);
+  }, [thoughtChainItems]);
+
+  // 全部收起
+  const handleCollapseAll = useCallback(() => {
+    setExpandedKeys([]);
+  }, []);
+
+  // 流式输出配置 — 长文本关闭打字机动画以减少闪烁
+  const streamingConfig = useMemo(
+    () => ({ hasNextChunk: isStreaming, enableAnimation: textContent.length < 2000 }),
+    [isStreaming, textContent.length],
+  );
+
+  // F38 子智能体输出块
+  const subagentBlocks = useMemo(
+    () => extractSubagentBlocks(parts),
+    [parts],
+  );
+
+  return (
+    <>
+      {/* 思考过程区域 — 仅 assistant 消息且存在 reasoning/tool parts 时渲染 */}
+      {shouldShowThinking && (
+        <Think
+          title={
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                width: '100%',
+              }}
+            >
+              <span>思考过程{thoughtChainItems.length > 8 ? `（共 ${thoughtChainItems.length} 步）` : ''}</span>
+              {thoughtChainItems.length > 1 && (
+                <ThinkHeaderToolbar>
+                  <ExpandButton
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (isAllExpanded) {
+                        handleCollapseAll();
+                      } else {
+                        handleExpandAll();
+                      }
+                    }}
+                  >
+                    {isAllExpanded ? (
+                      <>
+                        <DownOutlined style={{ fontSize: 10 }} />
+                        全部收起
+                      </>
+                    ) : (
+                      <>
+                        <RightOutlined style={{ fontSize: 10 }} />
+                        全部展开
+                      </>
+                    )}
+                  </ExpandButton>
+                </ThinkHeaderToolbar>
+              )}
+            </div>
+          }
+          loading={isStreaming}
+          blink={isStreaming}
+          expanded={thinkingExpanded}
+          onExpand={handleThinkingExpand}
+          styles={{
+            root: {
+              background: Color.BackgroundSecondary,
+              border: `1px solid ${Color.BorderPrimary}`,
+              borderRadius: 8,
+              padding: 12,
+              fontSize: 12,
+              color: Color.TextSecondary,
+              maxWidth: '100%',
+              overflow: 'auto',
+            },
+          }}
+        >
+          <ThoughtChain
+            items={thoughtChainItems}
+            line="dashed"
+            expandedKeys={expandedKeys}
+            onExpand={handleThoughtChainExpand}
+          />
+        </Think>
+      )}
+
+      {/* 子智能体输出卡片 — 从 tool-result JSON 解析 */}
+      {subagentBlocks.length > 0 && (
+        <div style={{ marginBottom: 8 }}>
+          {subagentBlocks.map((block, idx) => (
+            <SubagentBlock
+              key={`${block.agentId}-${idx}`}
+              agentId={block.agentId}
+              agentName={block.agentName}
+              task={block.task}
+              status={block.status}
+              error={block.error}
+              parts={block.parts}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Markdown 文本内容 */}
+      {textContent ? (
+        <SafeMarkdown
+          paragraphTag="div"
+          config={markdownConfig}
+          streaming={streamingConfig}
+          openLinksInNewTab
+          components={markdownComponents}
+          className={isDark ? 'x-markdown-light' : 'x-markdown-dark'}
+        >
+          {textContent}
+        </SafeMarkdown>
+      ) : (
+        /* 空消息占位 — 无文本/思考/工具/文件/错误/引用时才显示，避免误判 */
+        !shouldShowThinking &&
+        subagentBlocks.length === 0 &&
+        fileParts.length === 0 &&
+        !parts.some((p) => p.type === 'error' || p.type === 'citation') && (
+          <EmptyMessageHint>（无内容）</EmptyMessageHint>
+        )
+      )}
+
+      {/* 文件附件区域 — 使用共享 FileCard 组件（所有 Agent 底层展示能力） */}
+      {fileParts.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {fileParts.map((part) => (
+            <FileCard key={part.id} part={part} />
+          ))}
+        </div>
+      )}
+
+      {/* Token 用量展示 — 仅 assistant 消息且有 token 数据时在末尾小字展示 */}
+      {role === 'assistant' && tokenUsage && tokenUsage.totalTokens > 0 && (
+        <TokenUsageRow>
+          <TokenLabel>↑ {tokenUsage.inputTokens.toLocaleString()}</TokenLabel>
+          <TokenLabel>↓ {tokenUsage.outputTokens.toLocaleString()}</TokenLabel>
+          <TokenLabel>Σ {tokenUsage.totalTokens.toLocaleString()}</TokenLabel>
+        </TokenUsageRow>
+      )}
+    </>
+  );
+};

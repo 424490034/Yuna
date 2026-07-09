@@ -1,0 +1,47 @@
+#!/usr/bin/env sh
+. "$(dirname -- "$0")/_/husky.sh"
+
+# 提交前强制执行本地校验（双平台门控）
+# rules:check 检查规范源唯一性
+# docs:lint 检查文档完整性（基线豁免已启用）
+
+# 确保 PATH 包含 pnpm 所在目录
+export PATH="$HOME/.npm-global/bin:$HOME/AppData/Local/pnpm:$PATH:/usr/local/bin"
+
+echo "[pre-commit] 执行规范源校验..."
+pnpm run rules:check
+RULES_EXIT=$?
+if [ $RULES_EXIT -ne 0 ]; then
+  echo "[pre-commit] 规范源校验未通过，提交已阻止。请修复后重新提交。"
+  exit $RULES_EXIT
+fi
+
+echo "[pre-commit] 执行文档完整性校验..."
+pnpm run docs:lint
+DOCS_EXIT=$?
+if [ $DOCS_EXIT -ne 0 ]; then
+  echo "[pre-commit] 文档完整性校验未通过（存在新增 error），提交已阻止。请修复后重新提交。"
+  echo "[pre-commit] 提示：存量问题已登记在 .docs-baseline.json，仅阻断新增 error。"
+  exit $DOCS_EXIT
+fi
+
+# ESLint 检查（与 CI 的 pnpm run lint 对齐，全量扫描）
+echo "[pre-commit] 执行 ESLint 检查..."
+pnpm run lint
+LINT_EXIT=$?
+if [ $LINT_EXIT -ne 0 ]; then
+  echo "[pre-commit] ESLint 检查未通过，提交已阻止。请修复后重新提交。"
+  echo "[pre-commit] 提示：可执行 pnpm run lint:fix 自动修复部分问题。"
+  exit $LINT_EXIT
+fi
+
+# TypeScript 类型检查（与 CI 的 pnpm exec tsc 对齐）
+echo "[pre-commit] 执行 TypeScript 类型检查..."
+pnpm run typecheck
+TS_EXIT=$?
+if [ $TS_EXIT -ne 0 ]; then
+  echo "[pre-commit] 类型检查未通过，提交已阻止。请修复后重新提交。"
+  exit $TS_EXIT
+fi
+
+echo "[pre-commit] 校验通过，继续提交。"

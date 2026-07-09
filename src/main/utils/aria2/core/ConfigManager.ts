@@ -1,0 +1,437 @@
+import { app } from 'electron';
+import is from 'electron-is';
+import Store from 'electron-store';
+
+import {
+  getConfigBasePath,
+  getDhtPath,
+  getMaxConnectionPerServer,
+  getUserDownloadsPath,
+} from '../utils/index';
+import {
+  APP_RUN_MODE,
+  APP_THEME,
+  EMPTY_STRING,
+  ENGINE_RPC_PORT,
+  IP_VERSION,
+  LOGIN_SETTING_OPTIONS,
+  NGOSANG_TRACKERS_BEST_IP_URL_CDN,
+  NGOSANG_TRACKERS_BEST_URL_CDN,
+  XIU2_TRACKERS_BEST_URL_CDN,
+  XIU2_TRACKERS_HTTP_URL_CDN,
+  PROXY_SCOPES,
+  PROXY_SCOPE_OPTIONS,
+} from '../shared/constants';
+import { CHROME_UA } from '../configs/ua';
+import { separateConfig } from '../utils';
+import { reduceTrackerString } from '../utils/tracker';
+
+/**
+ * Aria2系统配置类型定义
+ * 包含所有直接传递给Aria2引擎的配置项，这些配置会影响下载行为和网络设置
+ */
+export type SystemConfig = {
+  /** 全局代理服务器地址 */
+  'all-proxy': string;
+  /** 是否允许覆盖已存在的文件 */
+  'allow-overwrite': boolean;
+  /** 自动文件重命名，避免文件名冲突 */
+  'auto-file-renaming': boolean;
+  /** BT排除的tracker列表 */
+  'bt-exclude-tracker': string;
+  /** 强制BT加密 */
+  'bt-force-encryption': boolean;
+  /** 加载已保存的BT元数据 */
+  'bt-load-saved-metadata': boolean;
+  /** 保存BT元数据到文件 */
+  'bt-save-metadata': boolean;
+  /** BT tracker服务器列表 */
+  'bt-tracker': string;
+  /** 是否继续未完成的下载 */
+  continue: boolean;
+  /** DHT IPv4文件路径 */
+  'dht-file-path': string;
+  /** DHT IPv6文件路径 */
+  'dht-file-path6': string;
+  /** DHT监听端口 */
+  'dht-listen-port': number;
+  /** 下载目录 */
+  dir: string;
+  /** 启用DHT IPv6 */
+  'enable-dht6': boolean;
+  /** 跟随Metalink文件 */
+  'follow-metalink': boolean;
+  /** 跟随种子文件 */
+  'follow-torrent': boolean;
+  /** BT监听端口 */
+  'listen-port': number;
+  /** 最大并发下载数 */
+  'max-concurrent-downloads': number;
+  /** 每个服务器的最大连接数 */
+  'max-connection-per-server': number;
+  /** 单个任务最大下载速度限制(KB/s) */
+  'max-download-limit': number;
+  /** 全局最大下载速度限制(KB/s) */
+  'max-overall-download-limit': number;
+  /** 全局最大上传速度限制(KB/s) */
+  'max-overall-upload-limit': number;
+  /** 不使用代理的地址列表 */
+  'no-proxy': string;
+  /** 暂停元数据下载 */
+  'pause-metadata': boolean;
+  /** 启动时暂停所有任务 */
+  pause: boolean;
+  /** RPC监听端口 */
+  'rpc-listen-port': number;
+  /** RPC访问密钥 */
+  'rpc-secret': string;
+  /** 种子分享率，达到后停止上传 */
+  'seed-ratio': number;
+  /** 种子分享时间(分钟)，达到后停止上传 */
+  'seed-time': number;
+  /** 单个文件的分片数量 */
+  split: number;
+  /** HTTP用户代理字符串 */
+  'user-agent': string;
+};
+
+/**
+ * 用户配置类型定义
+ * 包含应用程序界面、行为和用户偏好相关的配置项
+ */
+export type UserConfig = {
+  /** 自动检查更新 */
+  'auto-check-update': boolean;
+  /** 自动检测系统代理（支持v2rayN等工具） */
+  'auto-detect-proxy': boolean;
+  /** 自动隐藏窗口 */
+  'auto-hide-window': boolean;
+  /** 自动同步tracker列表 */
+  'auto-sync-tracker': boolean;
+  /** 启用UPnP端口映射 */
+  'enable-upnp': boolean;
+  /** 引擎每个服务器的最大连接数 */
+  'engine-max-connection-per-server': number;
+  /** 收藏的目录列表 */
+  'favorite-directories': [];
+  /** 隐藏应用菜单栏 */
+  'hide-app-menu': boolean;
+  /** 历史目录列表 */
+  'history-directories': [];
+  /** 保持做种状态 */
+  'keep-seeding': boolean;
+  /** 保持窗口状态 */
+  'keep-window-state': boolean;
+  /** 上次检查更新的时间戳 */
+  'last-check-update-time': 0;
+  /** 上次同步tracker的时间戳 */
+  'last-sync-tracker-time': 0;
+  /** 应用语言设置 */
+  locale: string;
+  /** 日志级别 */
+  'log-level': 'warn';
+  /** 新任务时显示下载页面 */
+  'new-task-show-downloading': boolean;
+  /** 删除任务前不显示确认对话框 */
+  'no-confirm-before-delete-task': boolean;
+  /** 开机自启动 */
+  'open-at-login': boolean;
+  /** 支持的协议配置 */
+  protocols: { magnet: boolean; thunder: boolean };
+  /** 代理配置 */
+  proxy: {
+    /** 是否启用代理 */
+    enable: boolean;
+    /** 代理服务器地址 */
+    server: string;
+    /** 代理绕过地址列表 */
+    bypass: string;
+    /** 代理作用域 */
+    scope: string[];
+  };
+  /** 应用启动时恢复所有任务 */
+  'resume-all-when-app-launched': boolean;
+  /** 运行模式 */
+  'run-mode': number;
+  /** 显示进度条 */
+  'show-progress-bar': boolean;
+  /** 任务通知 */
+  'task-notification': boolean;
+  /** 应用主题 */
+  theme: string;
+  /** tracker源地址列表 */
+  'tracker-source': string[];
+  /** 托盘图标主题 */
+  'tray-theme': string;
+  /** 托盘显示速度计 */
+  'tray-speedometer': boolean;
+  /** 更新通道 */
+  'update-channel': 'latest';
+  /** 窗口状态信息 */
+  'window-state': Record<string, unknown>;
+};
+
+/**
+ * 配置管理器
+ * 负责管理Aria2的系统配置和用户配置，使用electron-store进行持久化存储
+ * 系统配置直接影响Aria2引擎行为，用户配置影响应用界面和用户体验
+ */
+export default class ConfigManager {
+  /** 系统配置存储实例 */
+  systemConfig: Store<SystemConfig>;
+  /** 用户配置存储实例 */
+  userConfig: Store<UserConfig>;
+
+  constructor() {
+    this.systemConfig = {} as Store<SystemConfig>;
+    this.userConfig = {} as Store<UserConfig>;
+
+    this.init();
+  }
+
+  /**
+   * 初始化配置管理器
+   * 按顺序初始化用户配置和系统配置
+   */
+  init() {
+    this.initUserConfig();
+    this.initSystemConfig();
+  }
+
+  /**
+   * 初始化系统配置
+   * Aria2配置优先级: system.json > built-in aria2.conf
+   * 参考: https://aria2.github.io/manual/en/html/aria2c.html
+   */
+  initSystemConfig() {
+    // 创建系统配置存储实例，使用默认配置值
+    this.systemConfig = new Store<SystemConfig>({
+      name: 'yuan-system', // 配置文件名
+      cwd: getConfigBasePath(), // 配置文件存储目录
+      /* eslint-disable quote-props */
+      defaults: {
+        'all-proxy': EMPTY_STRING, // 全局代理
+        'allow-overwrite': false, // 不允许覆盖文件
+        'auto-file-renaming': true, // 自动重命名文件
+        'bt-exclude-tracker': EMPTY_STRING, // BT排除tracker
+        'bt-force-encryption': false, // 不强制BT加密
+        'bt-load-saved-metadata': true, // 加载保存的元数据
+        'bt-save-metadata': true, // 保存元数据
+        'bt-tracker': EMPTY_STRING, // BT tracker列表
+        continue: true, // 继续下载
+        'dht-file-path': getDhtPath(IP_VERSION.V4), // DHT IPv4文件路径
+        'dht-file-path6': getDhtPath(IP_VERSION.V6), // DHT IPv6文件路径
+        'dht-listen-port': 26701, // DHT监听端口
+        dir: getUserDownloadsPath(), // 默认下载目录
+        'enable-dht6': true, // 启用DHT IPv6
+        'follow-metalink': true, // 跟随Metalink
+        'follow-torrent': true, // 跟随种子文件
+        'listen-port': 21301, // BT监听端口
+        'max-concurrent-downloads': 5, // 最大并发下载数
+        'max-connection-per-server': getMaxConnectionPerServer(), // 每服务器最大连接数
+        'max-download-limit': 0, // 单任务下载限速(0=无限制)
+        'max-overall-download-limit': 0, // 全局下载限速(0=无限制)
+        'max-overall-upload-limit': 0, // 全局上传限速(0=无限制)
+        'no-proxy': EMPTY_STRING, // 不使用代理的地址
+        'pause-metadata': false, // 不暂停元数据下载
+        pause: true, // 启动时暂停任务
+        'rpc-listen-port': ENGINE_RPC_PORT, // RPC监听端口
+        'rpc-secret': EMPTY_STRING, // RPC访问密钥
+        'seed-ratio': 2, // 种子分享率
+        'seed-time': 2880, // 种子分享时间(48小时)
+        split: getMaxConnectionPerServer(), // 文件分片数
+        'user-agent': CHROME_UA, // HTTP用户代理
+      },
+      /* eslint-enable quote-props */
+    });
+    // 修复和验证系统配置
+    this.fixSystemConfig();
+  }
+
+  /**
+   * 初始化用户配置
+   * 设置用户界面和行为相关的配置项
+   */
+  initUserConfig() {
+    // 创建用户配置存储实例，使用默认配置值
+    this.userConfig = new Store<UserConfig>({
+      name: 'yuan-user', // 配置文件名
+      cwd: getConfigBasePath(), // 配置文件存储目录
+      // Schema need electron-store upgrade to 3.x.x,
+      // but it will cause the application build to fail.
+      // schema: {
+      //   theme: {
+      //     type: 'string',
+      //     enum: ['auto', 'light', 'dark']
+      //   }
+      // },
+      /* eslint-disable quote-props */
+      defaults: {
+        'auto-check-update': is.macOS(), // 自动检查更新(macOS默认开启)
+        'auto-detect-proxy': true, // 自动检测系统代理（默认开启）
+        'auto-hide-window': false, // 不自动隐藏窗口
+        'auto-sync-tracker': true, // 自动同步tracker列表
+        'enable-upnp': true, // 启用UPnP端口映射
+        'engine-max-connection-per-server': getMaxConnectionPerServer(), // 引擎每服务器最大连接数
+        'favorite-directories': [], // 收藏目录列表
+        'hide-app-menu': is.windows() || is.linux(), // 隐藏应用菜单(Windows/Linux默认隐藏)
+        'history-directories': [], // 历史目录列表
+        'keep-seeding': false, // 不保持做种状态
+        'keep-window-state': false, // 不保持窗口状态
+        'last-check-update-time': 0, // 上次检查更新时间戳
+        'last-sync-tracker-time': 0, // 上次同步tracker时间戳
+        locale: app.getLocale(), // 应用语言(系统默认)
+        'log-level': 'warn', // 日志级别
+        'new-task-show-downloading': true, // 新任务时显示下载页面
+        'no-confirm-before-delete-task': false, // 删除任务前显示确认对话框
+        'open-at-login': false, // 不开机自启动
+        protocols: { magnet: true, thunder: false }, // 支持的协议(磁力链接默认开启)
+        proxy: {
+          enable: false, // 不启用代理
+          server: EMPTY_STRING, // 代理服务器地址
+          bypass: EMPTY_STRING, // 代理绕过地址列表
+          scope: PROXY_SCOPE_OPTIONS, // 代理作用域
+        },
+        'resume-all-when-app-launched': false, // 启动时不恢复所有任务
+        'run-mode': APP_RUN_MODE.STANDARD, // 标准运行模式
+        'show-progress-bar': true, // 显示进度条
+        'task-notification': true, // 启用任务通知
+        theme: APP_THEME.AUTO, // 自动主题
+        'tracker-source': [
+          NGOSANG_TRACKERS_BEST_IP_URL_CDN, // 主要tracker源（IP列表）
+          NGOSANG_TRACKERS_BEST_URL_CDN, // 备用tracker源
+          XIU2_TRACKERS_HTTP_URL_CDN, // HTTP-only（适合受限网络）
+          XIU2_TRACKERS_BEST_URL_CDN, // 其他高质量源
+        ],
+        'tray-theme': APP_THEME.AUTO, // 托盘图标自动主题
+        'tray-speedometer': is.macOS(), // 托盘速度计(macOS默认开启)
+        'update-channel': 'latest', // 最新更新通道
+        'window-state': {}, // 窗口状态信息
+      },
+      /* eslint-enable quote-props */
+    });
+    // 修复和验证用户配置
+    this.fixUserConfig();
+  }
+
+  /**
+   * 修复系统配置
+   * 清理无效配置项，应用代理设置，修复Windows长命令行问题
+   */
+  fixSystemConfig() {
+    // 移除aria2c无法识别的配置选项
+    const { others } = separateConfig(this.systemConfig.store);
+    if (others && Object.keys(others).length > 0) {
+      Object.keys(others).forEach((key) => {
+        this.systemConfig.delete(key as keyof SystemConfig);
+      });
+    }
+
+    // 应用用户代理配置到系统配置
+    const proxy = this.getUserConfig('proxy', { enable: false }) as {
+      enable: boolean;
+      server: string;
+      bypass: string;
+      scope: string[];
+    };
+    const { enable, server, bypass, scope = [] } = proxy;
+    if (enable && server && scope.includes(PROXY_SCOPES.DOWNLOAD)) {
+      this.setSystemConfig('all-proxy', server);
+      this.setSystemConfig('no-proxy', bypass);
+    }
+
+    // 修复Windows下spawn ENAMETOOLONG错误
+    // 通过减少tracker字符串长度来避免命令行参数过长
+    const tracker = reduceTrackerString(
+      this.systemConfig.get('bt-tracker') as string,
+    );
+    this.setSystemConfig('bt-tracker', tracker);
+  }
+
+  /**
+   * 修复用户配置
+   * 同步开机自启动状态，确保tracker源配置完整
+   */
+  fixUserConfig() {
+    // 修复开机自启动配置值
+    // 当用户通过系统启动管理删除自启动项时，同步配置状态
+    const openAtLogin = app.getLoginItemSettings(
+      LOGIN_SETTING_OPTIONS,
+    ).openAtLogin;
+    if (this.getUserConfig('open-at-login') !== openAtLogin) {
+      this.setUserConfig('open-at-login', openAtLogin);
+    }
+
+    // 确保tracker源配置不为空
+    // 如果用户清空了tracker源，恢复默认配置
+    if ((this.getUserConfig('tracker-source') as string[]).length === 0) {
+      this.setUserConfig('tracker-source', [
+        NGOSANG_TRACKERS_BEST_IP_URL_CDN,
+        NGOSANG_TRACKERS_BEST_URL_CDN,
+        XIU2_TRACKERS_HTTP_URL_CDN,
+        XIU2_TRACKERS_BEST_URL_CDN,
+      ]);
+    }
+  }
+
+  /**
+   * 获取系统配置
+   * @param key 配置键名，不传则返回所有配置
+   * @param defaultValue 默认值
+   * @returns 配置值或所有配置对象
+   */
+  getSystemConfig(key?: string, defaultValue?: string) {
+    if (typeof key === 'undefined' && typeof defaultValue === 'undefined') {
+      return this.systemConfig.store;
+    }
+
+    return this.systemConfig.get(key as string, defaultValue);
+  }
+
+  /**
+   * 获取用户配置
+   * @param key 配置键名，不传则返回所有配置
+   * @param defaultValue 默认值
+   * @returns 配置值或所有配置对象
+   */
+  getUserConfig<T>(key?: string, defaultValue?: T) {
+    if (typeof key === 'undefined' && typeof defaultValue === 'undefined') {
+      return this.userConfig.store;
+    }
+
+    return this.userConfig.get(key as string, defaultValue);
+  }
+
+  /**
+   * 获取应用语言设置
+   * @returns 语言代码
+   */
+  getLocale() {
+    return this.getUserConfig('locale') || app.getLocale();
+  }
+
+  /**
+   * 设置系统配置
+   * @param args 配置参数，支持单个键值对或配置对象
+   */
+  setSystemConfig<T>(...args: [string, T] | [Partial<T>]) {
+    this.systemConfig.set(...(args as [string, T]));
+  }
+
+  /**
+   * 设置用户配置
+   * @param args 配置参数，支持单个键值对或配置对象
+   */
+  setUserConfig<T>(...args: [string, T] | [Partial<T>]) {
+    this.userConfig.set(...(args as [string, T]));
+  }
+
+  /**
+   * 重置所有配置
+   * 清空系统配置和用户配置，恢复默认值
+   */
+  reset() {
+    this.systemConfig.clear();
+    this.userConfig.clear();
+  }
+}

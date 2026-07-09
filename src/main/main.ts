@@ -1,0 +1,758 @@
+/* eslint-disable no-console */
+/* eslint-disable @typescript-eslint/no-var-requires */
+/**
+ * 猿平台 - Yuan Platform
+ *
+ * 版权所有 (c) 2024 xuli
+ *
+ * https://github.com/424490034
+ *
+ * 本软件受中华人民共和国著作权法保护。
+ * 未经授权，任何单位和个人不得复制、发行、表演、放映、广播、
+ * 汇编、通过信息网络向公众传播本软件。
+ *
+ */
+import path from 'path';
+import {
+  app,
+  BrowserWindow,
+  globalShortcut,
+  shell,
+  powerMonitor,
+  screen,
+  session,
+  dialog,
+} from 'electron';
+import { initializeWebViewListener } from './utils/webview';
+// info 启动时即初始化 EdgeIpcBridge 单例，注册 edge:register-session 等控制通道 handler
+// info 否则渲染进程在 AI 工具执行前 invoke('edge:register-session') 会因 handler 未注册而失败
+import { getEdgeIpcBridge } from './utils/aiRuntime/agents/edge/edgeIpcBridge';
+import ffmpeg from 'fluent-ffmpeg';
+import Store from 'electron-store';
+import log from 'electron-log';
+import MenuBuilder from './menu';
+import { createAppUpdater } from './utils/openclaw/updater';
+import { resolveHtmlPath } from './util';
+import {
+  appPath,
+  isDevelopment,
+  main,
+  MERGE_CONFIG_TOOL_FFPROBE_PATH,
+} from './config/config';
+import { openServe } from './utils/nodeServer';
+import { registerIpcRendererEvent } from './ipcRenderer';
+import { ipcMainHandle } from './ipcRenderer/ipcMain';
+import { IpcMainKey } from './consts';
+import {
+  destroyTray,
+  handleRegisterTray,
+  refreshTrayRegister,
+} from './utils/tray';
+import { FormatControlModel } from './utils/nodeServer/store/video/format/formatControl';
+import { ElectronControlModel } from './utils/nodeServer/store/electron/control';
+import isAbsolute from 'is-absolute';
+import { systemArgvHandout } from './utils/fileType';
+import { WindowRoute } from './config/window';
+import { ElectronControlKey } from './utils/nodeServer/types/electron/control';
+import {
+  closeWallpaper,
+  openDesktopWindow,
+  autoAdjustWindow,
+  initGameModeCheck,
+  stopGameModeCheck,
+  pauseWallpaper,
+  resumeWallpaper,
+  checkExplorerCrash,
+  forceRecovery,
+} from './utils/desktopWindow';
+import { createProgramFolder } from './utils/programData';
+import {
+  cleanCacheFolder,
+  cleanExpiredLogs,
+  deleteFolderRecursive,
+} from './utils/node/utils';
+import { EXE_ICON_CACHE_PATH, LOG_PATH } from './config/folderAssets';
+// info observability — 统一走顶层 barrel 引用（TD-002）
+import {
+  TraceStorageService,
+  LocalTraceWindowSink,
+  observabilitySinks,
+  getNodeTraceService,
+} from './utils/aiRuntime/observability';
+import { KnexDatabase } from './utils/sqlite3/knex';
+import { DesktopTrayLnk } from './utils/nodeServer/store/desktopLnk/trayLnk';
+import { StoreCacheManager } from './utils/nodeServer/utils/cacheStore';
+import { ncmDecode } from './utils/ncmDecode';
+import { VideoInfoCacheModel } from './utils/nodeServer/store/video/info/videoInfoCache';
+import { getFfmpegPath } from './utils/node/ffmpeg';
+import { processErrorListen } from './utils/logger';
+import { Aria2Application } from './utils/aria2/Aria2Application';
+import { initShotScreen } from './utils/routerWin/screenshot/win';
+import { ClipboardManager } from './utils/clipboard/ClipboardManager';
+import {
+  flushQuickStartPending,
+  handleQuickStartArgv,
+  initQuickStart,
+} from './utils/quickStart';
+import { getGatewayManager } from './utils/nodeServer/server/openclaw/instance';
+// info TD1+A10: 启动时崩溃恢复 — 通过 StreamManager 调用 SqliteBackend 清理 pending 消息
+// info 原 F17 用 MemoryBackend 是失效代码（内存实例重启后为空），改用 SqliteBackend 真正持久化层
+import { getSqliteBackend } from './utils/aiRuntime/core/session';
+import { getStreamManager } from './utils/aiRuntime/core/stream';
+// info 持久化记忆服务单例（接入 before-quit 关闭 SQLite 连接，对齐 KnexDatabase.close 基线）
+import { MemoryService } from './utils/aiRuntime/core/memory/MemoryService';
+import {
+  deploySkillsAndStartGateway,
+} from './utils/openclaw/utils/startup';
+import { warmupNetworkOptimization } from './utils/openclaw/utils/uv-env';
+import {
+  createMainWindowFocusState,
+  requestSecondInstanceFocus,
+  consumeMainWindowReady,
+  createSignalQuitHandler,
+} from './utils/openclaw/main';
+import { mainGlobalShortcut } from './utils/mainGlobalShortcut';
+
+(process as unknown as NodeJS.Process).env.ELECTRON_DISABLE_SECURITY_WARNINGS =
+  'true';
+app.commandLine.appendSwitch('force-color-profile', 'srgb');
+
+// 生产环境与开发环境使用不同的 AppUserModelId，避免 Windows 任务栏混叠
+// 生产: org.erb.yuanplatform → 关联安装路径的 yuan.exe
+// 开发: org.erb.yuanplatform.dev → 关联 node_modules 下的 electron.exe
+app.setAppUserModelId(
+  app.isPackaged
+    ? 'org.erb.yuanplatform'
+    : 'org.erb.yuanplatform.dev',
+);
+
+/**
+ * 处理证书错误继续访问确认
+ */
+app.on(
+  'certificate-error',
+  (event, _webContents, url, error, certificate, callback, isMainFrame) => {
+    event.preventDefault();
+
+    if (isMainFrame === false) {
+      callback(false);
+      return;
+    }
+
+    const result = dialog.showMessageBoxSync({
+      type: 'warning',
+      title: '证书错误',
+      message: '此网站的证书无效',
+      detail: `${url}\n\n错误：${error}\n证书颁发给：${certificate.subjectName}\n\n继续访问可能存在安全风险。`,
+      buttons: ['返回安全页面', '继续访问'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+
+    callback(result === 1);
+  },
+);
+
+const { ffmpegPath } = getFfmpegPath();
+
+ffmpeg.setFfmpegPath(ffmpegPath);
+ffmpeg.setFfprobePath(MERGE_CONFIG_TOOL_FFPROBE_PATH);
+
+// info preload文件路径
+// info preload 为注入通信函数 保证双向通信
+// Vite 会将代码分包到 dist-electron/main/chunks/，导致 __dirname 层级不稳定
+// 使用 appPath（开发=项目根目录，生产=app.asar根目录）来可靠定位 preload
+export const PreloadPath = path.join(
+  appPath,
+  'dist-electron',
+  'preload',
+  'preload.js',
+);
+
+// info wallpaper路径
+export const WallpaperPath = resolveHtmlPath(
+  'index.html',
+  WindowRoute.WallpaperRoute,
+);
+
+// info 截图路径
+export const ScreenshotsPath = resolveHtmlPath(
+  'index.html',
+  WindowRoute.ScreenshotsRoute,
+);
+
+// info 录屏路径
+export const RecorderFullPath = resolveHtmlPath(
+  'index.html',
+  WindowRoute.RecorderFullRoute,
+);
+
+// info KK 桌面助手路径
+export const KKDesktopPath = resolveHtmlPath(
+  'index.html',
+  WindowRoute.KKDesktopRoute,
+);
+
+// info Edge 浏览器窗口路径
+export const EdgeBrowserPath = resolveHtmlPath(
+  'index.html',
+  WindowRoute.EdgeBrowserRoute,
+);
+
+// info 终端集成窗口路径
+export const TerminalIntegrationPath = resolveHtmlPath(
+  'index.html',
+  WindowRoute.TerminalIntegrationRoute,
+);
+
+export const getAssetPath = (...paths: string[]): string => {
+  const RESOURCES_PATH = app.isPackaged
+    ? path.join((process as unknown as NodeJS.Process).resourcesPath, 'assets')
+    : path.join(appPath, 'assets');
+
+  return path.join(RESOURCES_PATH, ...paths);
+};
+
+// 请求单实例锁
+const gotTheLock = app.requestSingleInstanceLock();
+
+if (!gotTheLock) {
+  // 如果无法获取锁，则退出应用程序
+  app.quit();
+} else {
+  initQuickStart();
+  // 创建主窗口
+  app.on('ready', () => {
+    processErrorListen();
+    // info 网络优化预热（非阻塞），提前缓存 Google 204 探测结果，避免 Gateway 启动时等待 2 秒超时
+    void warmupNetworkOptimization();
+    // info 初始化 WebView 监听器，必须在 app ready 之后调用，避免 session.defaultSession 不可用
+    initializeWebViewListener();
+    // info 预初始化 EdgeIpcBridge 单例，触发控制通道 handler 注册（register/unregister/navigation/destroy）
+    // info 确保渲染进程 invoke('edge:register-session') 时 handler 已就绪
+    getEdgeIpcBridge();
+    createWindow();
+  });
+}
+
+// 静态资源路径
+export const RESOURCES_PATH = app.isPackaged
+  ? path.join((process as unknown as NodeJS.Process).resourcesPath, 'assets')
+  : path.join(appPath, 'assets');
+
+let mainWindow: BrowserWindow | null = null;
+
+// info 后端服务是否已就绪（主进程内部状态）
+// info 渲染进程通过 invoke 查询此状态，规避 backend:ready 推送早于渲染进程注册监听而丢失的竞态
+let isBackendReady = false;
+
+// info 注册后端就绪状态查询处理器（主进程加载即注册，确保渲染进程任意时刻 invoke 均可得到结果）
+ipcMainHandle(IpcMainKey.BackendIsReady, () => isBackendReady);
+
+// 主窗口焦点状态，用于处理第二个实例启动时的窗口聚焦
+const mainWindowFocusState = createMainWindowFocusState();
+
+// 信号退出处理器，用于处理 SIGINT/SIGTERM 信号
+const requestQuitOnSignal = createSignalQuitHandler({
+  logInfo: (message) => log.info(message),
+  requestQuit: () => app.quit(),
+});
+
+// 注册信号处理器
+process.once('SIGINT', () => requestQuitOnSignal('SIGINT'));
+process.once('SIGTERM', () => requestQuitOnSignal('SIGTERM'));
+
+// info 全局兜底：网络代理中断（ECONNRESET/EPIPE等）不应导致主进程崩溃
+process.on('uncaughtException', (err) => {
+  const code = (err as NodeJS.ErrnoException).code;
+  if (code === 'ECONNRESET' || code === 'EPIPE' || code === 'ECONNABORTED') {
+    return; // info 静默忽略网络中断
+  }
+  console.error('uncaughtException:', err);
+});
+
+if ((process as unknown as NodeJS.Process).env.NODE_ENV === 'production') {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const sourceMapSupport = require('source-map-support');
+  sourceMapSupport.install();
+}
+
+const isDebug =
+  (process as unknown as NodeJS.Process).env.NODE_ENV === 'development' ||
+  (process as unknown as NodeJS.Process).env.DEBUG_PROD === 'true';
+
+if (isDebug) {
+  import('electron-debug').then((mod) => {
+    const debug = (mod as unknown as { default: () => void }).default;
+    debug();
+  });
+}
+
+const createWindow = async () => {
+  if (isDebug) {
+    try {
+      const reactDevtoolsPath = (process as unknown as NodeJS.Process).env
+        .REACT_DEVTOOLS_PATH as string | undefined;
+      if (reactDevtoolsPath) {
+        await session.defaultSession.extensions.loadExtension(
+          reactDevtoolsPath,
+        );
+      }
+    } catch (e) {
+      console.log(e);
+    }
+  }
+
+  const getAssetResourcePath = (...paths: string[]): string => {
+    return path.join(RESOURCES_PATH, ...paths);
+  };
+
+  // Windows 使用 ico 格式图标，其他平台使用 png 格式
+  const appIconPath = process.platform === 'win32'
+    ? getAssetResourcePath('icon.ico')
+    : getAssetResourcePath('icon.png');
+
+  mainWindow = new BrowserWindow({
+    show: false,
+    icon: appIconPath,
+    ...main,
+    webPreferences: {
+      ...main.webPreferences,
+      preload: PreloadPath,
+    },
+  });
+
+  // info 先注册 ready-to-show 事件，再 loadURL，确保能捕获到事件
+  mainWindow.once('ready-to-show', async () => {
+    if (!mainWindow) {
+      throw new Error('"mainWindow" is not defined');
+    }
+
+    // 消费主窗口就绪动作，决定是显示还是聚焦
+    const readyAction = consumeMainWindowReady(mainWindowFocusState);
+
+    const argv = (process as unknown as NodeJS.Process).argv.slice(1);
+
+    // 如果命令行参数包含文件路径，则发送到主窗口
+    if (argv.length > 1) {
+      const fileFilter = argv.filter((item) => {
+        return isAbsolute(item) && item.indexOf('猿平台') === -1;
+      });
+      if (fileFilter.length > 0) {
+        const systemFileType = await systemArgvHandout(
+          fileFilter[fileFilter.length - 1],
+          argv,
+        );
+        if (
+          (process as unknown as NodeJS.Process).env.NODE_ENV !== 'development'
+        ) {
+          mainWindow.webContents.send(IpcMainKey.FileOpened, [
+            systemFileType,
+            argv,
+          ]);
+        }
+      }
+    }
+
+    await flushQuickStartPending(mainWindow);
+    await handleQuickStartArgv(
+      (process as unknown as NodeJS.Process).argv,
+      mainWindow,
+    );
+
+    // 根据 readyAction 决定窗口显示行为
+    if (readyAction === 'focus') {
+      // 有待处理的第二个实例聚焦请求，直接显示并聚焦
+      if (mainWindow.isMinimized()) {
+        mainWindow.restore();
+      }
+      mainWindow.show();
+      mainWindow.focus();
+      log.info('[main] 主窗口就绪，执行延迟的第二个实例聚焦');
+    } else if ((process as unknown as NodeJS.Process).env.START_MINIMIZED) {
+      mainWindow.minimize();
+    } else {
+      if (
+        (process as unknown as NodeJS.Process).argv.indexOf('--openAsHidden') <
+        0
+      ) {
+        if (main.webPreferences.devTools && isDevelopment) {
+          mainWindow.webContents.openDevTools();
+        }
+        mainWindow.show();
+      } else {
+        mainWindow.hide();
+      }
+    }
+
+    // info 检查是否默认开启桌面窗口
+    initGameModeCheck(true);
+
+    // info 启动 Explorer 崩溃监控
+    startExplorerCrashMonitor();
+
+    refreshTrayRegister();
+
+    if (!isDevelopment) initShotScreen();
+
+    // info 应用每次启动 清理缓存数据
+    StoreCacheManager.cleanUpExpiredCache();
+
+    // info 清理7天前日志文件
+    cleanExpiredLogs();
+
+    // info 预安装技能部署 + Gateway 自动启动（技能部署必须在 Gateway 启动前完成）
+    deploySkillsAndStartGateway(mainWindow);
+
+
+  });
+
+  // info 立即加载页面（先显示开机动画，后台再初始化后端服务）
+  mainWindow.loadURL(resolveHtmlPath('index.html'));
+
+  // info 后台初始化：创建程序目录 + DB + Express（保持顺序，DB 建表后 Express 才能用）
+  await createProgramFolder();
+
+  // info P0-OTel: 初始化 OTel tracer（dev-only 激活）
+  // info 主进程启动时注册 LocalTraceWindowSink + 初始化 NodeTraceService
+  // info 非开发环境时 NodeTraceService.init 内部自动跳过，不阻断启动
+  try {
+    const traceRootDir = path.join(LOG_PATH, 'aiTrace');
+    const traceStorageService = new TraceStorageService(traceRootDir);
+    const localTraceWindowSink = new LocalTraceWindowSink(traceStorageService);
+    observabilitySinks.register(localTraceWindowSink);
+    const nodeTraceService = getNodeTraceService(traceStorageService);
+    await nodeTraceService.init();
+  } catch (err) {
+    log.warn('[main] OTel tracer 初始化失败（非阻断）:', err instanceof Error ? err.message : String(err));
+  }
+
+  DesktopTrayLnk.init();
+  await KnexDatabase.connect();
+  const closeExpress = await openServe(mainWindow);
+
+  // info F17+A10+TD1: 启动时崩溃恢复 — 清理 zombie pending 消息
+  // info 通过 StreamManager.reconcileStalePendingMessages 统一入口调用 SqliteBackend
+  // info 原 F17 用 MemoryBackend 是失效代码（内存实例重启后为空），实际查不到任何 pending
+  // info 原 A10 在 app.whenReady().then() 中存在竞态（可能在 KnexDatabase.connect 完成前执行）
+  // info 现位置在 await KnexDatabase.connect() + await openServe() 之后，DB 已就绪，时序安全
+  try {
+    await getStreamManager().reconcileStalePendingMessages(getSqliteBackend());
+  } catch (err) {
+    log.warn(
+      '[CrashRecovery] 崩溃恢复跳过:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+
+  // info 注册 IPC 处理器（在发 backend:ready 前完成）
+  registerIpcRendererEvent(mainWindow);
+
+  // info 标记后端已就绪，并通知渲染进程（渲染进程收到后关闭开机动画，显示真实界面）
+  isBackendReady = true;
+  mainWindow.webContents.send(IpcMainKey.BackendReady);
+
+  // info 进行注册快捷键
+  mainGlobalShortcut(mainWindow);
+
+  if (!isDevelopment) Aria2Application.init();
+  ClipboardManager.getInstance();
+
+  await handleRegisterTray({
+    mainWindow: mainWindow as BrowserWindow,
+    assetsPath: RESOURCES_PATH,
+    isBasics: true,
+  });
+
+  mainWindow.on('closed', () => {
+    // info 清除指定缓存数据
+    FormatControlModel.clearFormatControl();
+    if (closeExpress) closeExpress();
+
+    // info 清理缓存文件夹下的所有文件
+    cleanCacheFolder();
+
+    mainWindow = null;
+  });
+
+  const menuBuilder = new MenuBuilder(mainWindow);
+  menuBuilder.buildMenu();
+
+  // Open urls in the user's browser
+  mainWindow.webContents.setWindowOpenHandler((data) => {
+    shell.openExternal(data.url);
+    return { action: 'deny' };
+  });
+
+  // Remove this if your app does not use auto updates
+  // eslint-disable-next-line
+  const updater = createAppUpdater();
+  updater.setMainWindow(mainWindow);
+
+  Store.initRenderer();
+
+  // remote.enable(mainWindow.webContents);
+};
+
+// 监听应用退出前
+app.on('before-quit', async (event) => {
+  event.preventDefault();
+
+  try {
+    log.info('[shutdown] 停止性能检查');
+    stopGameModeCheck();
+
+    log.info('[shutdown] 停止 Explorer 崩溃监控');
+    stopExplorerCrashMonitor();
+
+    log.info('[shutdown] 清理缓存');
+    deleteFolderRecursive(EXE_ICON_CACHE_PATH);
+
+    log.info('[shutdown] 断开数据库连接');
+    await KnexDatabase.close();
+
+    // info 关闭持久化记忆服务的 SQLite 连接（FTS5 索引库，独立于 KnexDatabase）
+    // info 单独 try-catch 避免影响后续关闭流程
+    try {
+      log.info('[shutdown] 关闭 MemoryService SQLite 连接');
+      MemoryService.close();
+    } catch (memoryErr) {
+      log.error(`[shutdown] 关闭 MemoryService 出错: ${memoryErr}`);
+    }
+
+    if (!isDevelopment) {
+      log.info('[shutdown] 优雅关闭 Aria2');
+      await Aria2Application.quit();
+    }
+
+    // info F15: 优雅停止 StreamManager（等待所有活跃流完成）
+    try {
+      log.info('[shutdown] 停止 StreamManager');
+      const { getStreamManager } = await import('./utils/aiRuntime/core/stream');
+      await getStreamManager().onStop();
+    } catch (streamErr) {
+      log.error(`[shutdown] 停止 StreamManager 出错: ${streamErr}`);
+    }
+
+    // info P0-OTel: 停止 OTel tracer（flush 未写入的 span）
+    // info 顶部已静态 import getNodeTraceService，此处直接调用工厂函数返回缓存的实例
+    try {
+      log.info('[shutdown] 停止 OTel tracer');
+      await getNodeTraceService().shutdown();
+    } catch (traceErr) {
+      log.error(`[shutdown] 停止 OTel tracer 出错: ${traceErr}`);
+    }
+
+    // info 关闭 MCP 服务(断开所有连接 + 关闭内置 server)
+    try {
+      log.info('[shutdown] 关闭 MCP 服务');
+      const { shutdownMcpService } = await import('./utils/aiRuntime/mcp/McpService');
+      await shutdownMcpService();
+      const { BuiltinMcpRegistry } = await import('./utils/aiRuntime/mcp/builtins/registry');
+      await BuiltinMcpRegistry.shutdown();
+    } catch (mcpErr) {
+      log.error(`[shutdown] 关闭 MCP 出错: ${mcpErr}`);
+    }
+
+    // info L7: 释放 tool_exec worker（防止僵尸子进程）
+    try {
+      log.info('[shutdown] 释放 tool_exec worker');
+      const { disposeToolExecRuntime } = await import(
+        './utils/aiRuntime/core/tools/meta/toolExec'
+      );
+      await disposeToolExecRuntime();
+    } catch (toolExecErr) {
+      log.error(`[shutdown] 释放 tool_exec worker 出错: ${toolExecErr}`);
+    }
+
+    // info 停止 OpenClaw Gateway
+    try {
+      log.info('[shutdown] 停止 OpenClaw Gateway');
+      const gatewayManager = getGatewayManager();
+      const status = gatewayManager.getStatus();
+      if (status.state !== 'stopped') {
+        await gatewayManager.stop();
+      }
+    } catch (gatewayErr) {
+      log.error(`[shutdown] 停止 Gateway 出错: ${gatewayErr}`);
+    }
+
+    if (app.isReady()) {
+      globalShortcut.unregisterAll();
+      log.info('[shutdown] 快捷键已注销');
+    }
+  } catch (err) {
+    log.error(`[shutdown] 关闭过程中出错: ${err}`);
+  }
+
+  app.removeAllListeners('before-quit');
+  app.quit();
+});
+
+app.on('window-all-closed', () => {
+  // Respect the OSX convention of having the application in memory even
+  // after all windows have been closed
+  if ((process as unknown as NodeJS.Process).platform !== 'darwin') {
+    destroyTray();
+    VideoInfoCacheModel.clearAllTimeoutData();
+    app.quit();
+  }
+});
+
+app
+  .whenReady()
+  .then(async () => {
+    // info TD1: 崩溃恢复已统一在 createWindow() 中的 F17+A10+TD1 块处理
+    // info 位置：await KnexDatabase.connect() + openServe() 之后，DB 已就绪时序安全
+    // info 此处不再重复调用，避免双重 reconcile 与潜在竞态
+    // info Q2: 移除注释掉的 createWindow() 死代码（实际在 app.on('ready') 中调用）
+
+    app.on('activate', () => {
+      // On macOS it's common to re-create a window in the app when the
+      // dock icon is clicked and there are no other windows open.
+      if (mainWindow === null) createWindow();
+    });
+
+    // 显示器变化事件防抖处理
+    let displayChangeTimeout: NodeJS.Timeout | null = null;
+    const handleDisplayChange = (eventType: string) => {
+      console.log(`检测到${eventType}`);
+
+      // 清除之前的定时器
+      if (displayChangeTimeout) {
+        clearTimeout(displayChangeTimeout);
+      }
+
+      // 设置新的定时器，延迟500ms执行，避免频繁触发
+      displayChangeTimeout = setTimeout(() => {
+        autoAdjustWindow();
+        displayChangeTimeout = null;
+      }, 500);
+    };
+
+    // 监听显示器变化事件
+    screen.on('display-added', () => handleDisplayChange('新显示器添加'));
+    screen.on('display-removed', () => handleDisplayChange('显示器移除'));
+    screen.on('display-metrics-changed', () =>
+      handleDisplayChange('显示器配置变化'),
+    );
+  })
+  .catch(console.log);
+
+// 在主进程中监听文件打开事件
+app.on('second-instance', async (_, argv) => {
+  log.info('[second-instance] 检测到第二个实例启动，聚焦到现有窗口');
+
+  // 请求第二个实例聚焦
+  const focusRequest = requestSecondInstanceFocus(
+    mainWindowFocusState,
+    Boolean(mainWindow && !mainWindow.isDestroyed()),
+  );
+
+  if (focusRequest === 'focus-now') {
+    // 立即聚焦窗口
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) {
+        mainWindow.restore();
+      }
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  } else {
+    log.debug('[second-instance] 主窗口尚未就绪，延迟聚焦直到 ready-to-show');
+  }
+
+  mainWindow?.webContents.send(IpcMainKey.FileOpened, ['=======>', argv]);
+  await handleQuickStartArgv(argv, mainWindow);
+  // 如果有文件路径，则发送到主窗口
+  if (argv.length > 1 && mainWindow) {
+    const fileFilter = argv.filter(
+      (item) => isAbsolute(item) && item.indexOf('猿平台') === -1,
+    );
+    if (fileFilter.length > 0) {
+      const systemFileType = await systemArgvHandout(
+        fileFilter[fileFilter.length - 1],
+        argv,
+      );
+
+      if (systemFileType) {
+        if (systemFileType && systemFileType.path.indexOf('.ncm') !== -1) {
+          ncmDecode(systemFileType.path);
+        } else {
+          if (!mainWindow?.isVisible()) {
+            mainWindow.show();
+          }
+
+          mainWindow.webContents.send(IpcMainKey.FileOpened, [
+            systemFileType,
+            argv,
+          ]);
+        }
+      }
+    }
+  }
+});
+
+// info WebView 监听器初始化已移至 app.on('ready') 中，确保 session.defaultSession 可用
+
+let lockScreenWallpaper = false;
+
+// info 监听系统会话锁定 (Win + L)
+powerMonitor.on('lock-screen', () => {
+  // info 检查是否默认开启桌面窗口
+  const isOpenVideoWallPaper = ElectronControlModel.query(
+    ElectronControlKey.IsOpenVideoWallPaper,
+  );
+  if (isOpenVideoWallPaper) {
+    // info 系统锁屏时默认关闭
+    lockScreenWallpaper = true;
+    // info 优先使用暂停，保持窗口状态
+    if (!pauseWallpaper()) {
+      closeWallpaper();
+    }
+    log.info('[Wallpaper] 锁屏：壁纸已暂停');
+  }
+});
+
+// info 监听系统会话解锁
+powerMonitor.on('unlock-screen', () => {
+  if (lockScreenWallpaper) {
+    lockScreenWallpaper = false;
+    // info 优先使用恢复
+    if (!resumeWallpaper()) {
+      openDesktopWindow();
+    }
+    log.info('[Wallpaper] 解锁：壁纸已恢复');
+  }
+});
+
+// info Explorer 崩溃监控
+let explorerCrashCheckInterval: NodeJS.Timeout | null = null;
+
+// info 启动 Explorer 崩溃监控
+const startExplorerCrashMonitor = () => {
+  if (explorerCrashCheckInterval) return;
+
+  explorerCrashCheckInterval = setInterval(() => {
+    const isOpenVideoWallPaper = ElectronControlModel.query(
+      ElectronControlKey.IsOpenVideoWallPaper,
+    );
+    if (!isOpenVideoWallPaper) return;
+
+    if (checkExplorerCrash()) {
+      log.info('[Wallpaper] 检测到 Explorer 崩溃，正在恢复壁纸...');
+      forceRecovery();
+    }
+  }, 3000); // 3秒检查一次
+
+  log.info('[Wallpaper] Explorer 崩溃监控已启动');
+};
+
+// info 停止 Explorer 崩溃监控
+const stopExplorerCrashMonitor = () => {
+  if (explorerCrashCheckInterval) {
+    clearInterval(explorerCrashCheckInterval);
+    explorerCrashCheckInterval = null;
+    log.info('[Wallpaper] Explorer 崩溃监控已停止');
+  }
+};

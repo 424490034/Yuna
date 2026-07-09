@@ -1,0 +1,537 @@
+import type { ModelMessage } from 'ai';
+import { aiLogger } from '../../logger';
+import type { PersistenceBackend } from './session/PersistenceBackend';
+import type { SessionMeta, Session, PersistentMessage } from './session/types';
+
+// info 重新导出 SessionMeta 和 Session 类型（向后兼容）
+export type { SessionMeta, Session };
+
+// info 会话管理器配置
+interface SessionManagerConfig {
+  // info 最大保留会话数
+  maxSessions?: number;
+  // info 会话最大保留轮数（每轮 = user + assistant）
+  maxTurns?: number;
+  // info 会话过期时间（毫秒），默认 30 分钟
+  ttlMs?: number;
+}
+
+// info 默认配置
+const DEFAULT_CONFIG: Required<SessionManagerConfig> = {
+  maxSessions: 50,
+  maxTurns: 20,
+  ttlMs: 30 * 60 * 1000,
+};
+
+// info 会话管理器（无内存缓存版）
+// info 所有方法直读直写 SQLite（PersistenceBackend），移除内存 Map 以避免缓存不一致
+// info 保留 compact（对话摘要压缩）、树形历史、崩溃恢复等功能
+export class SessionManager {
+  // info 配置
+  private config: Required<SessionManagerConfig>;
+  // info 持久化后端（SQLite）
+  private backend: PersistenceBackend | null = null;
+  // info Feature 类型
+  private featureType: string;
+
+  constructor(
+    config?: SessionManagerConfig,
+    backend?: PersistenceBackend,
+    featureType?: string,
+  ) {
+    this.config = { ...DEFAULT_CONFIG, ...config };
+    this.backend = backend ?? null;
+    this.featureType = featureType ?? 'unknown';
+
+    // info 崩溃恢复（reconcileStalePendingMessages）已统一由 main.ts boot 序列
+    // info 通过 StreamManager.reconcileStalePendingMessages(getSqliteBackend()) 调用
+    // info TD1: 移除构造函数中的重复 reconcile，避免每个 FeatureAgent 创建时重复执行
+  }
+
+  // info 获取或创建会话，直读 SQLite，不存在则返回空 Session
+  async getOrCreate(conversationId: string): Promise<Session> {
+    if (!this.backend) {
+      return this.emptySession(conversationId);
+    }
+
+    const topic = await this.backend.getTopic(conversationId);
+    if (!topic) {
+      return this.emptySession(conversationId);
+    }
+
+    const messages = await this.backend.listMessages(conversationId);
+    return {
+      meta: {
+        id: topic.id,
+        title: topic.title ?? '',
+        createdAt: topic.createdAt,
+        lastActiveAt: topic.updatedAt,
+        messageCount: messages.length,
+        isNameManuallyEdited: topic.isNameManuallyEdited ?? false,
+      },
+      messages: messages.map((m) => ({
+        role: m.role,
+        content: m.content,
+      })) as ModelMessage[],
+    };
+  }
+
+  // info 获取会话消息历史，直读 SQLite
+  // info 严格校验 featureType：杜绝跨 Agent 串台（不同 Feature 的 conversationId 必须匹配各自 featureType）
+  async getMessages(conversationId: string): Promise<ModelMessage[]> {
+    if (!this.backend) return [];
+
+    // info 校验 conversationId 归属当前 featureType，不匹配则返回空（不中断对话）
+    const topic = await this.backend.getTopic(conversationId);
+    if (!topic || topic.featureType !== this.featureType) {
+      aiLogger.warn(
+        `[SessionManager] getMessages featureType 不匹配: 请求=${this.featureType}, 实际=${topic?.featureType ?? 'null'}, conversationId=${conversationId}`,
+      );
+      return [];
+    }
+
+    const messages = await this.backend.listMessages(conversationId);
+    return messages.map((m) => ({
+      role: m.role,
+      content: m.content,
+    })) as ModelMessage[];
+  }
+
+  // info 追加消息到会话，直接写入 SQLite，返回消息 ID
+  async appendMessage(
+    conversationId: string,
+    message: ModelMessage,
+    status?: PersistentMessage['status'],
+  ): Promise<string | undefined> {
+    if (!this.backend) return undefined;
+
+    const content =
+      typeof message.content === 'string'
+        ? message.content
+        : JSON.stringify(message.content);
+
+    // info 确保 Topic 存在
+    const existingTopic = await this.backend.getTopic(conversationId);
+    // info 严格校验 featureType：已存在的 Topic 必须归属当前 Feature，杜绝跨 Agent 写入污染
+    if (existingTopic && existingTopic.featureType !== this.featureType) {
+      aiLogger.error(
+        `[SessionManager] appendMessage 拒绝跨 featureType 写入: 请求=${this.featureType}, 实际=${existingTopic.featureType}, conversationId=${conversationId}`,
+      );
+      return undefined;
+    }
+    if (!existingTopic) {
+      // info 首次用户消息作为即时占位标题
+      const title =
+        message.role === 'user' ? content.slice(0, 40) : undefined;
+      await this.backend.createTopic({
+        assistantId: 'default',
+        featureType: this.featureType,
+        title,
+        status: 'active',
+        permissions: {
+          canView: true,
+          canEdit: true,
+          canDelete: true,
+          canExport: false,
+        },
+        orderKey: String(Date.now()),
+      });
+    } else {
+      // info 首次用户消息作为占位标题（手动重命名过的会话跳过，默认占位标题如"新会话"也会被替换）
+      if (
+        message.role === 'user' &&
+        !existingTopic.isNameManuallyEdited
+      ) {
+        // info 默认标题集合（会话创建时的占位值，需要被首条消息内容替换）
+        const DEFAULT_TITLES = ['新会话', '壁纸新会话'];
+        const isDefaultTitle = !existingTopic.title || DEFAULT_TITLES.includes(existingTopic.title);
+        if (isDefaultTitle) {
+          await this.backend.updateTopic(conversationId, {
+            title: content.slice(0, 20),
+          });
+        }
+      }
+      // info 更新 orderKey 保持最近活跃排序
+      await this.backend.updateTopic(conversationId, {
+        orderKey: String(Date.now()),
+      });
+    }
+
+    // info 写入消息
+    const created = await this.backend.createMessage({
+      topicId: conversationId,
+      role: message.role as PersistentMessage['role'],
+      content,
+      status: status ?? 'complete',
+    });
+    aiLogger.info(
+      `[SessionManager] appendMessage: role=${message.role}, conversationId=${conversationId}, id=${created.id}, status=${status ?? 'complete'}`,
+    );
+    return created.id;
+  }
+
+  // info 更新消息内容（流式完成后回填完整回复）
+  async updateMessageContent(
+    messageId: string,
+    content: string,
+    status?: PersistentMessage['status'],
+  ): Promise<void> {
+    if (!this.backend) return;
+    aiLogger.info(
+      `[SessionManager] updateMessageContent: id=${messageId}, content.length=${content.length}, status=${status ?? 'complete'}`,
+    );
+    const patch: Partial<Pick<PersistentMessage, 'content' | 'status'>> = { content };
+    if (status) patch.status = status;
+    await this.backend.updateMessage(messageId, patch);
+  }
+
+  // info 清除指定会话（软删）
+  async clearSession(conversationId: string): Promise<void> {
+    if (this.backend) {
+      await this.backend
+        .updateTopic(conversationId, { status: 'deleted' })
+        .catch((err) => {
+          aiLogger.warn(
+            `[SessionManager] 软删 Topic 失败: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+    }
+    aiLogger.info(`[SessionManager] 清除会话: ${conversationId}`);
+  }
+
+  // info 获取所有会话元数据列表，直读 SQLite
+  async listSessions(): Promise<SessionMeta[]> {
+    if (!this.backend) return [];
+    const topics = await this.backend.listTopics(this.featureType);
+    if (topics.length === 0) return [];
+
+    const metas = await Promise.all(
+      topics.map(async (topic) => {
+        const count = await this.backend!.listMessages(topic.id).then(
+          (msgs) => msgs.length,
+          () => 0,
+        );
+        return {
+          id: topic.id,
+          title: topic.title ?? '',
+          createdAt: topic.createdAt,
+          lastActiveAt: topic.updatedAt,
+          messageCount: count,
+          isNameManuallyEdited: topic.isNameManuallyEdited ?? false,
+        } as SessionMeta;
+      }),
+    );
+
+    return metas.sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+  }
+
+  // info 获取指定会话元数据，直读 SQLite
+  async getSessionMeta(conversationId: string): Promise<SessionMeta | null> {
+    if (!this.backend) return null;
+    const topic = await this.backend.getTopic(conversationId);
+    if (!topic) return null;
+    const messages = await this.backend.listMessages(conversationId);
+    return {
+      id: topic.id,
+      title: topic.title ?? '',
+      createdAt: topic.createdAt,
+      lastActiveAt: topic.updatedAt,
+      messageCount: messages.length,
+      isNameManuallyEdited: topic.isNameManuallyEdited ?? false,
+    };
+  }
+
+  // info 更新会话标题（自动命名用，不改变 isNameManuallyEdited 标志）
+  async updateTitle(conversationId: string, title: string): Promise<void> {
+    if (!this.backend) return;
+    await this.backend.updateTopic(conversationId, { title });
+  }
+
+  // info 手动重命名会话（置 isNameManuallyEdited 锁定，防止后续 AI 自动命名覆盖用户命名）
+  async renameSession(conversationId: string, title: string): Promise<void> {
+    if (!this.backend) return;
+    await this.backend.updateTopic(conversationId, {
+      title,
+      isNameManuallyEdited: true,
+    });
+  }
+
+  // info 清除所有会话
+  async clearAll(): Promise<void> {
+    if (!this.backend) return;
+    const topics = await this.backend.listTopics(this.featureType);
+    for (const topic of topics) {
+      await this.backend
+        .updateTopic(topic.id, { status: 'deleted' })
+        .catch(() => {});
+    }
+    aiLogger.info('[SessionManager] 所有会话已清除');
+  }
+
+  // info M4: 对话压缩 — 用 summarizer 将旧消息合并为单条 summary 消息
+  // info summarizer 由调用方注入（避免 SessionManager 直接依赖 AiRuntimeCore）
+  // info keepRecentPairs: 保留最近 N 轮原始消息，仅压缩更早的历史
+  // info 压缩后消息结构：[summary(assistant), ...recentMessages]
+  async compact(
+    conversationId: string,
+    summarizer: (messages: ModelMessage[]) => Promise<string>,
+    keepRecentPairs: number = 2,
+  ): Promise<{ compactedCount: number; summaryLength: number } | undefined> {
+    const messages = await this.getMessages(conversationId);
+    if (messages.length === 0) return undefined;
+
+    const totalMessages = messages.length;
+    // info 至少需要 keepRecentPairs*2 + 2 条消息才值得压缩
+    const minToCompact = keepRecentPairs * 2 + 2;
+    if (totalMessages < minToCompact) {
+      aiLogger.info(
+        `[SessionManager] compact 跳过：消息数过少 (${totalMessages} < ${minToCompact})`,
+      );
+      return undefined;
+    }
+
+    // info 切分为待压缩段 + 保留段
+    const keepCount = keepRecentPairs * 2;
+    const toCompact = messages.slice(0, totalMessages - keepCount);
+    const toKeep = messages.slice(totalMessages - keepCount);
+
+    try {
+      const summary = await summarizer(toCompact);
+      const summaryMessage: ModelMessage = {
+        role: 'assistant',
+        content: `[对话历史摘要]\n${summary}`,
+      };
+
+      // info 先写 summary 消息，再写保留消息
+      if (this.backend) {
+        const topic = await this.backend.getTopic(conversationId);
+        if (topic) {
+          // info 物理删除旧消息
+          await this.backend
+            .deleteTopic(conversationId)
+            .catch(() => {});
+          // info 重新创建 Topic（保留元数据）
+          await this.backend.createTopic({
+            assistantId: topic.assistantId,
+            featureType: topic.featureType,
+            title: topic.title,
+            isNameManuallyEdited: topic.isNameManuallyEdited,
+            status: topic.status,
+            permissions: topic.permissions,
+            orderKey: String(Date.now()),
+          });
+          // info 写入压缩后的消息
+          for (const msg of [summaryMessage, ...toKeep]) {
+            const content = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
+            await this.backend.createMessage({
+              topicId: conversationId,
+              role: msg.role as PersistentMessage['role'],
+              content,
+              status: 'complete',
+            });
+          }
+        }
+      }
+
+      aiLogger.info(
+        `[SessionManager] 会话已压缩: id=${conversationId}, ` +
+          `compacted=${toCompact.length} → 1, kept=${toKeep.length}`,
+      );
+
+      return {
+        compactedCount: toCompact.length,
+        summaryLength: summary.length,
+      };
+    } catch (err) {
+      aiLogger.warn(
+        `[SessionManager] compact 失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+      return undefined;
+    }
+  }
+
+  // info M5: 树形历史 — 追加带 parentId/siblingsGroupId 的消息
+  async appendMessageWithTree(
+    conversationId: string,
+    message: ModelMessage,
+    treeMeta?: { parentId?: string; siblingsGroupId?: string },
+  ): Promise<string> {
+    // info 先写入消息到 SQLite（复用 appendMessage 逻辑）
+    await this.appendMessage(conversationId, message);
+
+    // info 生成 messageId 用于树形关系
+    const messageId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+    // info 缓存树形元数据
+    if (treeMeta?.parentId || treeMeta?.siblingsGroupId) {
+      treeShapeIndex.set(messageId, {
+        conversationId,
+        parentId: treeMeta.parentId,
+        siblingsGroupId: treeMeta.siblingsGroupId,
+      });
+    }
+
+    return messageId;
+  }
+
+  // info M5: 按 parentId 锚点收集从根到该节点的路径（树形历史展开）
+  // info 注意：内存层 treeShapeIndex 仅缓存调用方传入的元数据，完整树形路径请用 collectTreePathFromBackend
+  async collectTreePath(
+    conversationId: string,
+    anchorMessageId: string,
+  ): Promise<ModelMessage[]> {
+    const messages = await this.getMessages(conversationId);
+    if (messages.length === 0) return [];
+
+    // info 从 treeShapeIndex 构建子→父映射
+    const childToParent = new Map<string, string>();
+    for (const [msgId, meta] of treeShapeIndex) {
+      if (meta.conversationId === conversationId && meta.parentId) {
+        childToParent.set(msgId, meta.parentId);
+      }
+    }
+
+    // info 从 anchor 向上回溯到根
+    const path: string[] = [anchorMessageId];
+    let current = anchorMessageId;
+    while (childToParent.has(current)) {
+      const parent = childToParent.get(current)!;
+      path.unshift(parent);
+      current = parent;
+    }
+
+    // info fallback：取末尾 N 条消息
+    const pathLen = Math.min(path.length, messages.length);
+    return messages.slice(-pathLen);
+  }
+
+  // info M5: 从 backend 按树形结构精确回溯路径（依赖 parentId 字段）
+  // info 与内存版 collectTreePath 区别：本方法走持久化层，支持分支
+  async collectTreePathFromBackend(
+    conversationId: string,
+    anchorMessageId: string,
+  ): Promise<ModelMessage[]> {
+    if (!this.backend) return [];
+    const allMessages = await this.backend.listMessages(conversationId);
+    if (allMessages.length === 0) return [];
+
+    // info 构建 id → message 映射
+    const byId = new Map(allMessages.map((m) => [m.id, m]));
+    if (!byId.has(anchorMessageId)) return [];
+
+    // info 从 anchor 向上回溯
+    const path: PersistentMessage[] = [];
+    let current: PersistentMessage | undefined = byId.get(anchorMessageId);
+    while (current) {
+      path.unshift(current);
+      current = current.parentId ? byId.get(current.parentId) : undefined;
+    }
+
+    return path.map((m) => ({
+      role: m.role,
+      content: m.content,
+    })) as ModelMessage[];
+  }
+
+  // info M7: 崩溃后热恢复 — 从 backend 恢复到指定锚点消息
+  async hydrateResumeToken(
+    conversationId: string,
+    resumeToken: string,
+  ): Promise<Session | undefined> {
+    if (!this.backend) {
+      aiLogger.warn('[SessionManager] hydrateResumeToken 跳过：无 backend');
+      return undefined;
+    }
+
+    // info resumeToken 格式：`topicId:lastMessageId`，标识恢复锚点
+    const [topicId, lastMessageId] = resumeToken.split(':');
+    if (topicId !== conversationId) {
+      aiLogger.warn(
+        `[SessionManager] resumeToken topicId 不匹配: ${topicId} vs ${conversationId}`,
+      );
+      return undefined;
+    }
+
+    // info 从 SQLite 读取会话
+    const topic = await this.backend.getTopic(conversationId);
+    if (!topic) return undefined;
+
+    const allMessages = await this.backend.listMessages(conversationId);
+
+    // info 截断到 lastMessageId（如果存在）
+    let truncatedMessages = allMessages;
+    if (lastMessageId) {
+      const idx = allMessages.findIndex((m) => m.id === lastMessageId);
+      if (idx >= 0) {
+        truncatedMessages = allMessages.slice(0, idx + 1);
+      }
+    }
+
+    return {
+      meta: {
+        id: topic.id,
+        title: topic.title ?? '',
+        createdAt: topic.createdAt,
+        lastActiveAt: topic.updatedAt,
+        messageCount: truncatedMessages.length,
+        isNameManuallyEdited: topic.isNameManuallyEdited ?? false,
+      },
+      messages: truncatedMessages.map((m) => ({
+        role: m.role,
+        content: m.content,
+      })) as ModelMessage[],
+    };
+  }
+
+  // info M7: 生成 resumeToken（持久化最后一条消息 ID，崩溃后用于恢复）
+  async generateResumeToken(conversationId: string): Promise<string | undefined> {
+    if (!this.backend) return undefined;
+    const messages = await this.backend.listMessages(conversationId);
+    if (messages.length === 0) return undefined;
+    const lastMessage = messages[messages.length - 1];
+    return `${conversationId}:${lastMessage.id}`;
+  }
+
+  // info TD1: reconcileStalePendingMessages 已移除（dead code）
+  // info 崩溃恢复统一由 main.ts 在 boot 序列中调用 StreamManager.reconcileStalePendingMessages(getSqliteBackend())
+  // info SessionManager 不再承担 reconcile 职责，避免每个 FeatureAgent 创建时重复执行
+
+  // info 获取持久化后端
+  getBackend(): PersistenceBackend | null {
+    return this.backend;
+  }
+
+  // info 设置持久化后端
+  setBackend(backend: PersistenceBackend): void {
+    this.backend = backend;
+  }
+
+  // info 获取会话总数
+  async size(): Promise<number> {
+    if (!this.backend) return 0;
+    const topics = await this.backend.listTopics(this.featureType);
+    return topics.length;
+  }
+
+  // info 创建空 Session 对象（用于 Topic 不存在时的返回值）
+  private emptySession(conversationId: string): Session {
+    return {
+      meta: {
+        id: conversationId,
+        title: '',
+        createdAt: Date.now(),
+        lastActiveAt: Date.now(),
+        messageCount: 0,
+        isNameManuallyEdited: false,
+      },
+      messages: [],
+    };
+  }
+}
+
+// info M5: 内存级树形元数据索引（messageId → 树结构信息）
+// info 完整实现应存入 backend.parentId/siblingsGroupId，此处仅做内存层
+const treeShapeIndex = new Map<
+  string,
+  { conversationId: string; parentId?: string; siblingsGroupId?: string }
+>();

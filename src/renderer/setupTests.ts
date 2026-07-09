@@ -1,0 +1,19 @@
+// jest-dom adds custom jest matchers for asserting on DOM nodes.
+// allows you to do things like:
+// expect(element).toHaveTextContent(/react/i)
+// learn more: https://github.com/testing-library/jest-dom
+import '@testing-library/jest-dom';
+import { mockMatchMedia } from './src/tests/matchMedia.mock';
+
+/* axios-hooks mock（仅 jsdom 环境有意义，但 jest.mock 注册本身不报错） */
+jest.mock('axios-hooks', () => ({
+  __esModule: true,
+  default: () => [{}, jest.fn()],
+}));
+
+/* 仅在 jsdom 环境下执行 matchMedia polyfill（主进程 node 环境无 window） */
+beforeEach(() => {
+  if (typeof window !== 'undefined') {
+    mockMatchMedia();
+  }
+});

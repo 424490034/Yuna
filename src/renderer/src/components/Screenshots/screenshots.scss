@@ -1,0 +1,13 @@
+@use "./var" as var;
+
+.screenshots {
+	position: relative;
+	transform: translateZ(0);
+	cursor: crosshair;
+	font-family: var.$font-family;
+	&,
+	* {
+		box-sizing: border-box;
+		user-select: none;
+	}
+}

@@ -1,0 +1,244 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { Channels } from '../main/preload';
+import { StoreStorageKey } from './src/consts/storage';
+import { VideoGetInitCoverInWorkerProps } from '../main/utils/node/workers/screenshot_worker';
+
+export type RemoteMainInterface = {
+  app: Electron.App;
+  autoUpdater: Electron.AutoUpdater;
+  BrowserView: typeof Electron.BrowserView;
+  BrowserWindow: typeof Electron.BrowserWindow;
+  clipboard: Electron.Clipboard;
+  contentTracing: Electron.ContentTracing;
+  crashReporter: Electron.CrashReporter;
+  desktopCapturer: Electron.DesktopCapturer;
+  dialog: Electron.Dialog;
+  globalShortcut: Electron.GlobalShortcut;
+  inAppPurchase: Electron.InAppPurchase;
+  ipcMain: Electron.IpcMain;
+  Menu: typeof Electron.Menu;
+  MenuItem: typeof Electron.MenuItem;
+  MessageChannelMain: typeof Electron.MessageChannelMain;
+  nativeImage: typeof Electron.NativeImage;
+  nativeTheme: Electron.NativeTheme;
+  net: Electron.Net;
+  netLog: Electron.NetLog;
+  Notification: typeof Electron.Notification;
+  powerMonitor: Electron.PowerMonitor;
+  powerSaveBlocker: Electron.PowerSaveBlocker;
+  protocol: Electron.Protocol;
+  safeStorage: Electron.SafeStorage;
+  screen: Electron.Screen;
+  session: typeof Electron.Session;
+  ShareMenu: typeof Electron.ShareMenu;
+  shell: Electron.Shell;
+  systemPreferences: Electron.SystemPreferences;
+  TouchBar: typeof Electron.TouchBar;
+  Tray: typeof Electron.Tray;
+  webContents: typeof Electron.WebContents;
+  webFrameMain: typeof Electron.WebFrameMain;
+  getCurrentWebContents(): Electron.WebContents;
+  getCurrentWindow(): Electron.BrowserWindow;
+  getGlobal(name: string): void;
+  process: NodeJS.Process;
+  require: NodeJS.Require;
+};
+
+export type ElectronStore = {
+  get: <T>(storeKey: StoreStorageKey | string) => T;
+  set: <T>(storeKey: StoreStorageKey | string, data: T) => void;
+  delete: (storeKey: StoreStorageKey | string) => undefined;
+  has: (storeKey: StoreStorageKey | string) => boolean;
+};
+
+export type AIKKSafeEventChannel =
+  | 'aikk-message'
+  | 'aikk-status-change'
+  | 'aikk-mood-change'
+  | 'aikk-model-changed'
+  | 'aikk-diagnostic-updated'
+  | 'aikk-desktop-command'
+  | 'aikk-recording-session-change';
+
+export interface EdgeWindowBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type EdgeWindowApi = {
+  openWindow: () => Promise<void>;
+  minimizeCurrentWindow: () => Promise<void>;
+  toggleMaximizeCurrentWindow: () => Promise<boolean>;
+  closeCurrentWindow: () => Promise<void>;
+  isCurrentWindowMaximized: () => Promise<boolean>;
+  getCurrentWindowBounds: () => Promise<EdgeWindowBounds | null>;
+  setCurrentWindowBounds: (bounds: EdgeWindowBounds) => Promise<void>;
+};
+
+export type TerminalIntegrationWindowBounds = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type TerminalIntegrationOpenWindowParams = {
+  projectId?: number;
+  projectName?: string;
+  path?: string;
+  sessionId?: string;
+  order?: string;
+  title?: string;
+  autoExec?: boolean;
+};
+
+export type TerminalSessionStatus = 'running' | 'exited';
+
+export type TerminalSessionCreateParams = {
+  sessionId?: string;
+  cwd?: string;
+  cols?: number;
+  rows?: number;
+};
+
+export type TerminalSessionSnapshot = {
+  sessionId: string;
+  pid: number;
+  cwd: string;
+  status: TerminalSessionStatus;
+  output: string;
+  exitCode?: number;
+  signal?: number;
+};
+
+export type TerminalSessionOutputEvent = {
+  sessionId: string;
+  data: string;
+};
+
+export type TerminalSessionExitEvent = {
+  sessionId: string;
+  exitCode: number;
+  signal?: number;
+};
+
+export type TerminalIntegrationWindowApi = {
+  openWindow: (
+    params?: TerminalIntegrationOpenWindowParams,
+  ) => Promise<void>;
+  minimizeCurrentWindow: () => Promise<void>;
+  toggleMaximizeCurrentWindow: () => Promise<boolean>;
+  closeCurrentWindow: () => Promise<void>;
+  isCurrentWindowMaximized: () => Promise<boolean>;
+  getCurrentWindowBounds: () => Promise<TerminalIntegrationWindowBounds | null>;
+  setCurrentWindowBounds: (
+    bounds: TerminalIntegrationWindowBounds,
+  ) => Promise<void>;
+  createSession: (
+    params?: TerminalSessionCreateParams,
+  ) => Promise<TerminalSessionSnapshot>;
+  attachSession: (sessionId: string) => Promise<TerminalSessionSnapshot | null>;
+  detachSession: (sessionId: string) => Promise<void>;
+  writeSession: (sessionId: string, data: string) => Promise<boolean>;
+  resizeSession: (
+    sessionId: string,
+    cols: number,
+    rows: number,
+  ) => Promise<boolean>;
+  closeSession: (sessionId: string) => Promise<boolean>;
+  onOpenPaneRequested: (
+    func: (payload: TerminalIntegrationOpenWindowParams) => void,
+  ) => (() => void) | undefined;
+  onSessionOutput: (
+    func: (payload: TerminalSessionOutputEvent) => void,
+  ) => (() => void) | undefined;
+  onSessionExit: (
+    func: (payload: TerminalSessionExitEvent) => void,
+  ) => (() => void) | undefined;
+};
+
+export type AIKKSafeEventApi = {
+  onEvent: (
+    channel: AIKKSafeEventChannel,
+    func: (payload: unknown) => void,
+  ) => (() => void) | undefined;
+};
+
+declare global {
+  interface Window {
+    showSaveFilePicker: any;
+    Prism: any;
+    android: {
+      onClose?: () => void;
+    };
+    electron: {
+      screenshot: {
+        thumbnail: (data: VideoGetInitCoverInWorkerProps) => void;
+      };
+      debug: {
+        debug: (...args: unknown[]) => void;
+        info: (...args: unknown[]) => void;
+        warn: (...args: unknown[]) => void;
+        error: (...args: unknown[]) => void;
+      };
+      pathDispose: {
+        dirname: (filePath: string) => string;
+        extname: (filePath: string) => string;
+        basename: (filePath: string) => string;
+      };
+      store: ElectronStore;
+      // remote: RemoteMainInterface;
+      ipcRenderer: {
+        sendMessage<T = void>(channel: Channels, args?: unknown[]): T;
+        invokeMessage: (channel: Channels, args?: unknown[]) => Promise<any>;
+        on<T>(
+          channel: Channels,
+          func: (...args: T[]) => void,
+        ): (() => void) | undefined;
+        once(channel: Channels, func: (...args: unknown[]) => void): void;
+        off(channel: Channels, func: (...args: unknown[]) => void): void;
+      };
+      aiKK: AIKKSafeEventApi;
+      edge: EdgeWindowApi;
+      terminalIntegration: TerminalIntegrationWindowApi;
+      desktopApp: {
+        openRecycleBin: () => void;
+        openMyComputer: () => void;
+        openControlPanel: () => void;
+        openNetwork: () => void;
+        openUserProfiles: () => void;
+        openSettings: () => void;
+        openFileExplorer: () => void;
+        openInBrowser: (url: string, silent?: boolean) => Promise<void>;
+        trashFile: (filePath: string) => Promise<void>;
+      };
+      clipboard: {
+        getLatestText: () => string | undefined;
+        writeText: (text: string) => void;
+      };
+      utils: {
+        onQueryFilePath: (file: File) => string;
+      };
+      openExternal: (url: string) => Promise<void>;
+      platform: string;
+      /** info 综合管理页面浏览器环境桩标记（仅 manage 页面注入） */
+      isManageStub?: true;
+    };
+    onstart: NodeJS.Timeout | undefined;
+    BatteryManager: any;
+    dycalendar: any;
+    terminalHandle: Record<
+      string,
+      {
+        terminalCopy: (() => string) | undefined;
+        terminalPaste:
+          | ((command: string, autoexec?: boolean) => void)
+          | undefined;
+      }
+    >;
+  }
+}
+
+export {};

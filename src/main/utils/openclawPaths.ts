@@ -1,0 +1,197 @@
+/**
+ * Path Utilities
+ * Cross-platform path resolution helpers for OpenClaw integration
+ */
+import { createRequire } from 'node:module';
+import { join } from 'path';
+import { homedir } from 'os';
+import { existsSync, mkdirSync, readFileSync, realpathSync } from 'fs';
+
+const require = createRequire(import.meta.url);
+
+type ElectronAppLike = Pick<
+  typeof import('electron').app,
+  'isPackaged' | 'getPath' | 'getAppPath'
+>;
+
+function getElectronApp(): ElectronAppLike {
+  if (process.versions?.electron) {
+    return (require('electron') as typeof import('electron')).app;
+  }
+
+  const fallbackUserData =
+    process.env.YUAN_PLATFORM_USER_DATA_DIR?.trim() ||
+    join(homedir(), '.yuan-platform');
+  const fallbackAppPath = process.cwd();
+  const fallbackApp: ElectronAppLike = {
+    isPackaged: false,
+    getPath: (name) => {
+      if (name === 'userData') return fallbackUserData;
+      return fallbackUserData;
+    },
+    getAppPath: () => fallbackAppPath,
+  };
+  return fallbackApp;
+}
+
+/**
+ * Expand ~ to home directory
+ */
+export function expandPath(path: string): string {
+  if (path.startsWith('~')) {
+    return path.replace('~', homedir());
+  }
+  return path;
+}
+
+/**
+ * Get OpenClaw config directory
+ */
+export function getOpenClawConfigDir(): string {
+  return join(homedir(), '.openclaw');
+}
+
+/**
+ * Get OpenClaw skills directory
+ */
+export function getOpenClawSkillsDir(): string {
+  return join(getOpenClawConfigDir(), 'skills');
+}
+
+/**
+ * Get YuanPlatform config directory
+ */
+export function getYuanPlatformConfigDir(): string {
+  return join(homedir(), '.yuan-platform');
+}
+
+/**
+ * Get logs directory
+ */
+export function getLogsDir(): string {
+  return join(getElectronApp().getPath('userData'), 'logs');
+}
+
+/**
+ * Get data directory
+ */
+export function getDataDir(): string {
+  return getElectronApp().getPath('userData');
+}
+
+/**
+ * Ensure directory exists
+ */
+export function ensureDir(dir: string): void {
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true });
+  }
+}
+
+/**
+ * Get resources directory (for bundled assets)
+ */
+export function getResourcesDir(): string {
+  if (getElectronApp().isPackaged) {
+    return join(process.resourcesPath, 'resources');
+  }
+  return join(getElectronApp().getAppPath(), 'resources');
+}
+
+/**
+ * Get preload script path
+ */
+export function getPreloadPath(): string {
+  return join(__dirname, '../preload/index.js');
+}
+
+/**
+ * Get OpenClaw package directory
+ * - Production (packaged): from resources/openclaw (copied by electron-builder extraResources)
+ * - Development: from node_modules/openclaw
+ */
+export function getOpenClawDir(): string {
+  if (getElectronApp().isPackaged) {
+    return join(process.resourcesPath, 'openclaw');
+  }
+  // Development: use node_modules/openclaw from project root
+  return join(getElectronApp().getAppPath(), 'node_modules/openclaw');
+}
+
+/**
+ * Get OpenClaw package directory resolved to a real path.
+ * Useful when consumers need deterministic module resolution under pnpm symlinks.
+ */
+export function getOpenClawResolvedDir(): string {
+  const dir = getOpenClawDir();
+  if (!existsSync(dir)) {
+    return dir;
+  }
+  try {
+    return realpathSync(dir);
+  } catch {
+    return dir;
+  }
+}
+
+/**
+ * Get OpenClaw entry script path (openclaw.mjs)
+ */
+export function getOpenClawEntryPath(): string {
+  return join(getOpenClawDir(), 'openclaw.mjs');
+}
+
+/**
+ * Check if OpenClaw package exists
+ */
+export function isOpenClawPresent(): boolean {
+  const dir = getOpenClawDir();
+  const pkgJsonPath = join(dir, 'package.json');
+  return existsSync(dir) && existsSync(pkgJsonPath);
+}
+
+/**
+ * Check if OpenClaw is built (has dist folder)
+ * For the npm package, this should always be true since npm publishes the built dist.
+ */
+export function isOpenClawBuilt(): boolean {
+  const dir = getOpenClawDir();
+  const distDir = join(dir, 'dist');
+  return existsSync(distDir);
+}
+
+/**
+ * Get OpenClaw status for environment check
+ */
+export interface OpenClawStatus {
+  packageExists: boolean;
+  isBuilt: boolean;
+  entryPath: string;
+  dir: string;
+  version?: string;
+}
+
+export function getOpenClawStatus(): OpenClawStatus {
+  const dir = getOpenClawDir();
+  let version: string | undefined;
+
+  try {
+    const pkgPath = join(dir, 'package.json');
+    if (existsSync(pkgPath)) {
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'));
+      version = pkg.version;
+    }
+  } catch {
+    // Ignore version read errors
+  }
+
+  const status: OpenClawStatus = {
+    packageExists: isOpenClawPresent(),
+    isBuilt: isOpenClawBuilt(),
+    entryPath: getOpenClawEntryPath(),
+    dir,
+    version,
+  };
+
+  return status;
+}

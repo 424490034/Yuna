@@ -1,0 +1,472 @@
+// info V2ChatContent — 新架构编排组件（精简版，接口兼容旧 AiChatPanelProps）
+// info 对标 cherry-studio V2ChatContent，将 F18-F30 全部成果整合为单一入口
+// info 外部 Props 与旧 AiChatPanelProps 兼容，内部使用 Messages + Inputbar + Context 体系
+
+import { useCallback, useMemo } from 'react';
+import styled from 'styled-components';
+import { Messages } from '../Messages';
+import { Inputbar } from '../Messages/Inputbar';
+import {
+  PartsProvider,
+  RefreshProvider,
+  SiblingsProvider,
+  V2ChatOverridesProvider,
+  ToolApprovalProvider,
+  ChatContextProvider,
+  TranslationOverlaySetterProvider,
+  useTranslationOverlay,
+} from '../context';
+import { useTopicMessages } from '../hooks/useTopicMessages';
+import { useV2RenderingPipeline } from '../hooks/useV2RenderingPipeline';
+import { useV2ChatOverrides } from '../hooks/useV2ChatOverrides';
+import { useTopicMessagesCache } from '../hooks/useTopicMessagesCache';
+import type { YuanUIMessage } from '../types/message';
+import type { YuanMessagePart, FilePart } from '../types/parts';
+import type { SendMessagePayload } from '../Messages/Inputbar';
+import type { AiChatPanelConfig } from '../AiChatPanel/types';
+// info AiChatMessage 统一从 useAiChat 导入（避免同名类型冲突）
+import type { AiChatMessage } from '../hooks/useAiChat';
+// info 复用项目已有的本地路径转 file:// URL 工具（含 encodeURI 编码，安全处理中文/特殊字符文件名）
+import { filePathToFileUrl } from '../../AIMedia/utils/fileUrl';
+
+// info V2ChatContent Props（兼容旧 AiChatPanelProps）
+export interface V2ChatContentProps {
+  // info 旧 AiChatPanel 配置（提取所需字段）
+  config: AiChatPanelConfig;
+  // info 消息列表（旧 ChatMessage 格式）
+  messages: AiChatMessage[];
+  // info 是否流式中
+  isStreaming: boolean;
+  // info 对话错误
+  error: string | null;
+  // info 发送消息
+  onSendMessage: (message: string, modelId?: string, capabilities?: Record<string, unknown>) => void;
+  // info 停止生成
+  onStopGeneration: () => void;
+  // info 删除消息回调（终端 AI 等无 SWR 场景使用，优先于 SWR delete）
+  onDeleteMessage?: (messageId: string) => void;
+  // info V2 话题 ID（用于 SWR 加载历史，不传则自动生成）
+  topicId?: string;
+  // info 消息 DB 端点（用于 SWR 加载历史消息）。终端 AI 等本地状态管理场景应设为 null 跳过 DB 加载
+  messagesEndpoint?: string | null;
+}
+
+// info V2ChatContent 内部布局（背景由外层 wrapper 控制）
+// info 强制深色主题：覆盖 CSS 变量为深色值，确保抽屉内组件不受外层浅色主题影响
+const V2Layout = styled.div`
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: #1a1a1a;
+  color: #ffffff;
+
+  /* info 深色主题 CSS 变量覆盖 */
+  --text-primary: #ffffff;
+  --text-color: #ffffff;
+  --background-secondary: #2d2d2d;
+  --layout-background: #1a1a1a;
+`;
+
+// info 消息区域（flex-1 填满剩余空间，overflow-y: auto 确保滚动容器高度正确计算）
+const MessageArea = styled.div`
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+`;
+
+// info 输入区域（固定在底部）
+const InputArea = styled.div`
+  flex-shrink: 0;
+  background: #1a1a1a;
+`;
+
+// info 错误提示横幅（限流/服务端错误时展示，显眼且可关闭性质的视觉）
+const ErrorBanner = styled.div`
+  padding: 10px 16px;
+  background: rgba(255, 77, 79, 0.85);
+  color: #fff;
+  font-size: 13px;
+  text-align: center;
+  font-weight: 600;
+  border-radius: 4px;
+  margin: 8px 12px;
+`;
+
+/**
+ * V2ChatContent — 新架构编排组件。
+ *
+ * 将 F18(类型) + F19(传输) + F20(Hooks) + F21(组件) + F22(Context) +
+ * F27(Messages增强) + F28(ToolApproval+多选) + F29(渲染管线) + F30(翻译覆盖) 整合为
+ * 一个与旧 AiChatPanel 接口完全兼容的替换组件。
+ *
+ * 使用方式：
+ *   // 旧方式
+ *   <AiChatPanel config={config} messages={messages} ... />
+ *
+ *   // 新方式（一行替换）
+ *   <V2ChatContent config={config} messages={messages} ... />
+ */
+// info V2 模式开关（默认 true，可通过环境变量 USE_V2_CHAT=false 关闭回退到旧组件）
+// info 打包后 renderer 无 process 对象（nodeIntegration=false），需兼容：process 不存在时仍默认启用 V2
+const USE_V2_CHAT = typeof process === 'undefined' || process.env?.['USE_V2_CHAT'] !== 'false';
+
+export function V2ChatContent(props: V2ChatContentProps): JSX.Element {
+  const { config, messages: oldMessages, isStreaming, error, onSendMessage, onStopGeneration, topicId, messagesEndpoint, onDeleteMessage } = props;
+
+  // info 话题 ID（默认从 config 提取或使用时间戳占位符，用 useMemo 稳定引用）
+  const topic = useMemo(() => topicId ?? `chat-${Date.now()}`, [topicId]);
+
+  // info V2 模式未启用 → 回退
+  if (!USE_V2_CHAT) {
+    return <>{/* info V2 关闭时由调用方自行渲染旧组件 */}</>;
+  }
+
+  return (
+    <ToolApprovalProvider>
+      <ChatContextProvider>
+        <TranslationOverlaySetterProvider>
+          <V2ChatContentInner
+            topic={topic}
+            config={config}
+            oldMessages={oldMessages}
+            isStreaming={isStreaming}
+            error={error}
+            onSendMessage={onSendMessage}
+            onStopGeneration={onStopGeneration}
+            messagesEndpoint={messagesEndpoint}
+            onDeleteMessage={onDeleteMessage}
+          />
+        </TranslationOverlaySetterProvider>
+      </ChatContextProvider>
+    </ToolApprovalProvider>
+  );
+}
+
+// info 内部组件 Props
+interface V2ChatContentInnerProps {
+  topic: string;
+  config: AiChatPanelConfig;
+  oldMessages: AiChatMessage[];
+  isStreaming: boolean;
+  error: string | null;
+  onSendMessage: (message: string, modelId?: string, capabilities?: Record<string, unknown>) => void;
+  onStopGeneration: () => void;
+  // info 消息 DB 端点，null 表示跳过 SWR（终端 AI 等纯本地状态场景）
+  messagesEndpoint?: string | null;
+  // info 删除消息回调（无 SWR 场景使用）
+  onDeleteMessage?: (messageId: string) => void;
+}
+
+/**
+ * V2ChatContentInner — 消费所有 Context 的内部渲染组件。
+ *
+ * 必须在 ToolApprovalProvider / ChatContextProvider / TranslationOverlaySetterProvider 内部使用。
+ */
+function V2ChatContentInner({
+  topic,
+  config,
+  oldMessages,
+  isStreaming,
+  error,
+  onSendMessage,
+  onStopGeneration,
+  messagesEndpoint,
+  onDeleteMessage,
+}: V2ChatContentInnerProps): JSX.Element {
+
+  // info 查找最后一条 assistant 消息 ID，仅将其标记为 pending（避免所有旧消息隐藏）
+  const lastAssistantId = useMemo(() => {
+    const aiMsgs = oldMessages.filter((m) => m.role === 'assistant');
+    return aiMsgs.length > 0 ? aiMsgs[aiMsgs.length - 1].id : null;
+  }, [oldMessages]);
+
+  // info 将旧 AiChatMessage 数组转换为 YuanUIMessage 数组
+  // info 包含 thinking 字段的 assistant 消息会生成 reasoning part（用于思考链渲染）
+  const yuanMessages = useMemo<YuanUIMessage[]>(
+    () =>
+      oldMessages.map((m) => {
+        const thinking = (m as { thinking?: string }).thinking;
+        const tokenUsage = (m as { tokenUsage?: { inputTokens: number; outputTokens: number; cachedTokens: number; reasoningTokens: number; totalTokens: number } }).tokenUsage;
+        // info 构建 parts：reasoning（如有）+ 工具调用/结果（结构化）+ text
+        const toolParts = (m as { toolParts?: YuanMessagePart[] }).toolParts;
+        const parts: YuanMessagePart[] = [];
+        if (thinking) {
+          parts.push({
+            type: 'reasoning' as const,
+            text: thinking,
+            id: `${m.id}-reasoning`,
+            timestamp: m.timestamp,
+          });
+        }
+        // info 结构化工具调用/结果 → ThoughtChain 独立节点（替代旧的 thinking 内文本段）
+        if (toolParts && toolParts.length > 0) {
+          parts.push(...toolParts);
+        }
+        // info 用户消息附件 → FilePart（对标 cherry-studio，历史消息附件展示）
+        // info 兼容 FileUIPart（data base64 + path 本地路径）和 AttachedFileInfo（path 必填）
+        if (m.role === 'user' && m.files && m.files.length > 0) {
+          m.files.forEach((f) => {
+            // info 优先 base64 data（剪贴板粘贴），否则本地路径转 file:// URL
+            const fileData = (f as { data?: string }).data;
+            const fileUrl = fileData || (f.path ? filePathToFileUrl(f.path) : '');
+            if (!fileUrl) return;
+            parts.push({
+              type: 'file' as const,
+              url: fileUrl,
+              mediaType: f.type || 'application/octet-stream',
+              filename: f.name,
+              id: f.uid || `${m.id}-file-${parts.length}`,
+              timestamp: m.timestamp,
+            } as FilePart);
+          });
+        }
+        parts.push({
+          type: 'text' as const,
+          text: m.content,
+          id: `${m.id}-text`,
+          timestamp: m.timestamp,
+        });
+        // info 最后一条 assistant 消息：有内容 → success，无内容 → pending（loading 骨架）
+        const isLastAssistant = m.role === 'assistant' && m.id === lastAssistantId;
+        const hasContent = m.content && m.content.length > 0;
+        return {
+          id: m.id,
+          role: m.role,
+          content: m.content,
+          parts: parts as YuanUIMessage['parts'],
+          metadata: {
+            status: isStreaming && isLastAssistant && !hasContent
+              ? ('pending' as const)
+              : ('success' as const),
+            // info 透传 Token 用量到 metadata，供消息底部展示
+            ...(tokenUsage ? {
+              totalTokens: tokenUsage.totalTokens,
+              promptTokens: tokenUsage.inputTokens,
+              completionTokens: tokenUsage.outputTokens,
+            } : {}),
+          },
+          createdAt: m.timestamp,
+          updatedAt: m.timestamp,
+        };
+      }),
+    [oldMessages, isStreaming, lastAssistantId],
+  );
+
+  // info 判断是否启用 DB 消息加载（终端 AI 等纯本地状态管理场景禁用）
+  const useDbMessages = messagesEndpoint !== null;
+  const dbEndpoint = messagesEndpoint ?? '/api/ai/edge/messages';
+
+  // info 使用 useTopicMessages 获取 SWR 分页消息列表（仅 DB 模式启用）
+  const {
+    uiMessages: loadedMessages,
+    siblingsMap: _siblingsMap,
+    refresh: _swrRefresh,
+    loadOlder: _swrLoadOlder,
+    hasOlder: _swrHasOlder,
+    addOptimisticMessage,
+    mutate,
+  } = useTopicMessages(topic, dbEndpoint, !useDbMessages);
+
+  // info DB 禁用时提供空实现（useMemo 稳定引用，避免下游 useMemo 无效重复计算）
+  const loadedMessagesFinal = useMemo(() => useDbMessages ? loadedMessages : ([] as YuanUIMessage[]), [useDbMessages, loadedMessages]);
+  const refresh = useDbMessages ? _swrRefresh : (async () => [] as YuanUIMessage[]);
+  const loadOlder = useDbMessages ? _swrLoadOlder : (() => {});
+  const hasOlder = useDbMessages ? _swrHasOlder : false;
+
+  // info chat overrides 由 useV2ChatOverrides 构建，通过 V2ChatOverridesProvider 向下传递
+
+  // info 构建消息缓存工具集
+  const topicMessagesCache = useTopicMessagesCache({ topicId: topic, mutate });
+
+  // info 获取翻译覆盖层（读侧）
+  const translationOverlay = useTranslationOverlay();
+  const translationMap = translationOverlay?.translationMap;
+
+  // info 选择最优渲染消息：DB 优先，DB 禁用时直接用 props 消息
+  const displayMessages = useMemo<YuanUIMessage[]>(
+    () => {
+      if (!useDbMessages) return yuanMessages;
+      return loadedMessagesFinal.length > 0 ? loadedMessagesFinal : yuanMessages;
+    },
+    [loadedMessagesFinal, yuanMessages, useDbMessages],
+  );
+
+  // info 流式执行 overlay（消息 ID → 实时 parts）
+  // info F29: 使用 useExecutionOverlay 管理流式 overlay
+  // info Phase 2 — 完整 ExecutionStreamCollector 填充前使用空 overlay
+  const streamingOverlay = useMemo<Record<string, YuanMessagePart[]>>(() => ({}), []);
+
+  // info 使用 V2 渲染管线合并 DB parts + 流式 overlay + 翻译覆盖层
+  const { mergedPartsMap } = useV2RenderingPipeline({
+    uiMessages: displayMessages,
+    streamingOverlay,
+    topicId: topic,
+    selectedModelId: config.sender.selectedModelId,
+    translationMap,
+  });
+
+  // info 构造流式状态映射（用于 PartsProvider 的 isStreaming 感知）
+  const isStreamingMap = useMemo<Record<string, boolean>>(
+    () => (isStreaming ? { [topic]: true } : {}),
+    [isStreaming, topic],
+  );
+
+  // info 构建 V2 Chat 操作覆盖器（regenerate / resend / delete / pause / refresh）
+  const { overrides } = useV2ChatOverrides({
+    uiMessages: displayMessages,
+    onSendMessage,
+    onStopGeneration,
+    refresh,
+    topicMessagesCache,
+    localDeleteMessage: onDeleteMessage,
+  });
+
+  // info 发送消息处理 — 适配 SendMessagePayload（文本 + 附件 + 能力标记）
+  const handleSendMessage = useCallback(
+    async (payload: SendMessagePayload) => {
+      const { text, files, webSearch, thinking } = payload;
+
+      // info 乐观追加用户消息到 SWR 缓存
+      const optimisticId = `opt-${Date.now()}`;
+      const optimisticParts: YuanMessagePart[] = [
+        { type: 'text', text, id: `${optimisticId}-text`, timestamp: Date.now() },
+      ];
+      // info 附加大图 FilePart，供 BubbleContent 的 FileCard 即时展示
+      // info 优先 base64 data（剪贴板粘贴），否则本地路径转 file:// URL（文件选择器选中）
+      if (files?.length) {
+        files.forEach((f) => {
+          const fileUrl = f.data || (f.path ? filePathToFileUrl(f.path) : '');
+          if (!fileUrl) return;
+          optimisticParts.push({
+            type: 'file',
+            url: fileUrl,
+            mediaType: f.type,
+            filename: f.name,
+            id: f.uid || `${optimisticId}-file-${optimisticParts.length}`,
+            timestamp: Date.now(),
+          } as FilePart);
+        });
+      }
+      const optimisticMsg: YuanUIMessage = {
+        id: optimisticId,
+        role: 'user',
+        content: text,
+        parts: optimisticParts,
+        metadata: { status: 'success' },
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      await addOptimisticMessage(optimisticMsg);
+
+      // info F29: capabilityBody 透传（webSearch / thinking / files）
+      // info 始终传递 selectedModelId，确保后端正确解析模型和对应 Provider
+      if (webSearch || thinking || (files && files.length > 0)) {
+        const capabilities: Record<string, unknown> = {};
+        if (webSearch) capabilities.webSearch = true;
+        if (thinking) capabilities.thinking = true;
+        if (files && files.length > 0) capabilities.files = files;
+        // info 通过 body 传递能力标记，而非嵌入 modelId（避免污染模型 ID 匹配）
+        onSendMessage(text, config.sender.selectedModelId, capabilities);
+      } else {
+        onSendMessage(text, config.sender.selectedModelId);
+      }
+    },
+    [onSendMessage, addOptimisticMessage, config.sender.selectedModelId],
+  );
+
+  // info 判断当前模型是否支持 reasoning（通过模型名称识别）
+  // info selectedModelId 格式为 "accountId/modelId"，需提取纯模型名进行关键词匹配
+  const isReasoningModel = useMemo(() => {
+    const raw = config.sender.selectedModelId?.toLowerCase() || '';
+    const slashIdx = raw.lastIndexOf('/');
+    const pureModelName = slashIdx >= 0 ? raw.slice(slashIdx + 1) : raw;
+    const reasoningKeywords = ['reasoning', 'deepseek-r1', 'o1', 'o3', 'thinking', 'think'];
+    return reasoningKeywords.some((kw) => pureModelName.includes(kw));
+  }, [config.sender.selectedModelId]);
+
+  // info 模型切换适配器
+  const handleModelChange = useCallback(
+    (modelId: string) => {
+      const { onModelChange } = config.sender;
+      if (onModelChange) {
+        onModelChange(modelId);
+      }
+    },
+    [config.sender],
+  );
+
+  // info 模型数据（从菜单项 key 中解析 providerId，用于 Inputbar 回退构建图标）
+  const models = useMemo(
+    () =>
+      config.sender.modelMenuItems?.map((item) => {
+        const key = String((item as { key?: string }).key ?? '');
+        // info 从 "accountId/modelId" 格式中解析 accountId 作为 providerId
+        const slashIdx = key.indexOf('/');
+        const providerId = slashIdx > 0 ? key.slice(0, slashIdx) : '';
+        return {
+          id: key,
+          name: String((item as { label?: string }).label ?? ''),
+          providerId,
+        };
+      }) ?? [],
+    [config.sender.modelMenuItems],
+  );
+
+  // info V2 模式已在 V2ChatContent 外层判断，这里始终渲染 V2
+
+  return (
+    <SiblingsProvider uiMessages={displayMessages}>
+      <PartsProvider partsMap={mergedPartsMap} isStreaming={isStreamingMap}>
+        <RefreshProvider onRefresh={refresh}>
+          <V2ChatOverridesProvider value={overrides}>
+            <V2Layout>
+              {/* info 错误信息横幅 */}
+              {error && <ErrorBanner>{error}</ErrorBanner>}
+              {/* info 外部注入的额外错误信息 */}
+              {config.extraErrors}
+
+              {/* info 额外内容（上下文卡片、摘要等） */}
+              {config.extraChatAreaContent}
+
+              {/* info 消息列表区域 */}
+              <MessageArea>
+                <Messages
+                  topicId={topic}
+                  messages={displayMessages}
+                  isStreaming={isStreaming}
+                  loadOlder={loadOlder}
+                  hasOlder={hasOlder}
+                />
+              </MessageArea>
+
+              {/* info 输入栏（固定在底部） */}
+              <InputArea>
+                {/* info 上下文区域（选定元素标签、整页上下文等） */}
+                {config.sender?.contextArea}
+                <Inputbar
+                  topicId={topic}
+                  onSubmit={handleSendMessage}
+                  onStop={onStopGeneration}
+                  isGenerating={isStreaming}
+                  placeholder="输入消息…"
+                  models={models}
+                  menuItems={config.sender.modelMenuItems}
+                  selectedModelId={config.sender.selectedModelId}
+                  onModelChange={handleModelChange}
+                  isReasoningModel={isReasoningModel}
+                  isVisionModel={config.sender.isVisionModel}
+                  quickActions={config.sender?.quickActions}
+                  extraFooter={config.sender?.extraFooter}
+                  aboveSender={config.sender?.aboveSender}
+                  senderPrefix={config.sender?.senderPrefix}
+                />
+              </InputArea>
+            </V2Layout>
+          </V2ChatOverridesProvider>
+        </RefreshProvider>
+      </PartsProvider>
+    </SiblingsProvider>
+  );
+}

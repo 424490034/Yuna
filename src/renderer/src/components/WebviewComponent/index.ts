@@ -1,0 +1,1 @@
+export { WebviewComponent, type WebviewComponentRef } from './WebviewComponent';

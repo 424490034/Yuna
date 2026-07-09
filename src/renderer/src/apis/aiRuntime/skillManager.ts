@@ -1,0 +1,108 @@
+// info Skills 管理器前端 API hooks
+// info 使用 useRequest 与 nodeServe 通信
+
+import { useRequest } from '../../hooks/useRequest';
+import { NodeIPCServerUrl } from '../../consts/request';
+import type {
+  SkillManagerListResponse,
+  SetInheritRequest,
+  SetSkillEnabledRequest,
+} from '../../../../main/utils/aiRuntime/skills/types';
+
+// info Skill 管理器列表项类型（与后端 SkillManagerSkill 对齐）
+export type SkillItem = {
+  slug: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  source: 'bundled' | 'installed' | 'managed';
+  isBundled: boolean;
+  icon?: string;
+  version?: string;
+  author?: string;
+  installedAt?: number;
+  hasUpdate?: boolean;
+  installMethod?: 'zip' | 'git';
+  checksum: string;
+};
+
+// info 获取 Skills 管理器列表（含分区 + 继承开关状态）
+// info manual: false 自动加载
+export const useSkillManagerList = () =>
+  useRequest<{
+    data: SkillManagerListResponse;
+  }>(
+    {
+      url: NodeIPCServerUrl.SkillManagerList,
+      method: 'post',
+    },
+    { manual: false },
+  );
+
+// info 设置继承开关（手动触发）
+export const useSkillManagerSetInherit = () =>
+  useRequest<
+    { data: { ok: boolean } },
+    SetInheritRequest
+  >(
+    {
+      url: NodeIPCServerUrl.SkillManagerSetInherit,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// info 设置单个 Skill 本地启用/禁用（手动触发）
+export const useSkillManagerSetSkillEnabled = () =>
+  useRequest<
+    { data: { ok: boolean } },
+    SetSkillEnabledRequest
+  >(
+    {
+      url: NodeIPCServerUrl.SkillManagerSetSkillEnabled,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// info 市场搜索结果项(与后端 MarketSkill 对齐,兼容 MarketplaceSkill 字段)
+export type MarketSkill = {
+  slug: string;
+  name: string;
+  description: string;
+  version: string;
+  author?: string;
+  // info 来源(clawhub/claude-plugins/skills.sh),用于安装时路由
+  source: 'clawhub' | 'claude-plugins' | 'skills.sh';
+  // info 安装标识(clawhub:slug; claude-plugins/skills.sh:owner/repo[/path])
+  installIdentifier: string;
+  // info 兼容 MarketplaceSkill 的展示字段(三源不一定都有)
+  downloads?: number;
+  stars?: number;
+};
+
+// info 市场三源并发搜索(手动触发)
+export const useSkillManagerSearch = () =>
+  useRequest<{ data: { success: boolean; results: MarketSkill[]; error?: string } }, { query: string }>(
+    {
+      url: NodeIPCServerUrl.SkillManagerSearch,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// info 安装来源类型(与后端 SkillService InstallSource 对齐)
+export type SkillInstallSource = 'clawhub' | 'claude-plugins' | 'skills.sh' | 'zip' | 'directory';
+
+// info 安装技能(手动触发,走 SkillService.install)
+export const useSkillManagerInstall = () =>
+  useRequest<
+    { data: { success: boolean; error?: string; skill?: SkillItem } },
+    { source: SkillInstallSource; identifier: string; folderName?: string }
+  >(
+    {
+      url: NodeIPCServerUrl.SkillManagerInstall,
+      method: 'post',
+    },
+    { manual: true },
+  );

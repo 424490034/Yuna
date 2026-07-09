@@ -1,0 +1,58 @@
+name: Publish
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  publish:
+    permissions:
+      contents: write
+
+    runs-on: ${{ matrix.os }}
+
+    # GITHUB_TOKEN 在 job 级别设置，确保所有步骤（含 install 阶段的
+    # @vscode/ripgrep postinstall）都能认证 GitHub API，避免 403 rate limit
+    # NODE_OPTIONS 设置 V8 堆内存上限，避免 build 在大型项目下 OOM
+    # PUBLISH=always 传递给 package-timer.mjs，控制 electron-builder 发布到 GitHub Releases
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      NODE_OPTIONS: '--max-old-space-size=8192'
+      PUBLISH: 'always'
+
+    strategy:
+      matrix:
+        os: [windows-latest]
+
+    steps:
+      - name: Checkout git repo
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies and build native modules
+        run: |
+          pnpm run install:all
+
+      - name: Update preinstalled skills cache
+        run: |
+          pnpm run skills:update
+
+      - name: Download bundled binaries (uv / node / ffmpeg / ffprobe / ncmdump-go)
+        run: |
+          pnpm run download:binaries
+
+      - name: Build and publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pnpm run package

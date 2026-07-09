@@ -1,0 +1,170 @@
+import { createAnthropic } from '@ai-sdk/anthropic';
+import { createGoogleGenerativeAI } from '@ai-sdk/google';
+import { createOpenAI } from '@ai-sdk/openai';
+import type { LanguageModelV3, EmbeddingModelV2, EmbeddingModelV3 } from '@ai-sdk/provider';
+import type { AIAssistantRuntimeConfig } from './types';
+import { createNativeLanguageModel } from './nativeLanguageModel';
+import type { NativeModelTraceContext } from './nativeLanguageModel';
+import { createOpenAIResponsesLanguageModel } from './nativeResponsesLanguageModel';
+import { aiLogger } from '../../logger';
+import { createProviderCompatContext } from '../compat/providerCompatRegistry';
+import { getProviderBackendConfig } from '../../openclaw/shared/providers/registry';
+
+// info 厂商默认 baseUrl（当 ProviderDefinition 无配置时作为回退）
+const VENDOR_DEFAULT_BASE_URLS: Record<string, string> = {
+  openai: 'https://api.openai.com/v1',
+  anthropic: 'https://api.anthropic.com/v1',
+  google: 'https://generativelanguage.googleapis.com/v1beta',
+  deepseek: 'https://api.deepseek.com/v1',
+  zhipu: 'https://open.bigmodel.cn/api/paas/v4',
+  zai: 'https://open.bigmodel.cn/api/paas/v4',
+  moonshot: 'https://api.moonshot.cn/v1',
+  siliconflow: 'https://api.siliconflow.cn/v1',
+  ark: 'https://ark.cn-beijing.volces.com/api/v3',
+  openrouter: 'https://openrouter.ai/api/v1',
+  minimax: 'https://api.minimax.chat/v1',
+  ollama: 'http://localhost:11434/v1',
+  custom: 'https://api.openai.com/v1',
+};
+
+// info 端点回退链：用户配置 → ProviderDefinition → 厂商默认 → 通用 OpenAI
+function resolveBaseUrlWithFallback(
+  baseUrl: string | undefined,
+  vendorId: string,
+): string {
+  // info 1. 用户配置的端点（已从账户设置中解析）
+  if (baseUrl) return baseUrl;
+
+  // info 2. ProviderDefinition 的后端配置
+  const backendConfig = getProviderBackendConfig(vendorId);
+  if (backendConfig?.baseUrl) return backendConfig.baseUrl;
+
+  // info 3. 厂商已知默认端点
+  const vendorDefault = VENDOR_DEFAULT_BASE_URLS[vendorId];
+  if (vendorDefault) return vendorDefault;
+
+  // info 4. 通用 OpenAI 兼容端点
+  return 'https://api.openai.com/v1';
+}
+
+// info EmbeddingModel 联合类型
+type AnyEmbeddingModel = EmbeddingModelV2<string> | EmbeddingModelV3;
+
+// info 根据 apiProtocol 创建对应的 LanguageModelV3 实例
+// info 策略：专用包优先（如智谱→zhipu-ai-provider），找不到则降级到 OpenAI 兼容包
+// info traceContext 可选 — 当提供时，native model 路径会包装 fetch 生成 http.request span
+// info Anthropic/Google SDK 路径暂不支持 traceContext（依赖 SDK 内部 fetch 实现）
+export function createLanguageModel(
+  config: AIAssistantRuntimeConfig,
+  traceContext?: NativeModelTraceContext,
+): LanguageModelV3 {
+  const { apiProtocol, apiKey, baseUrl, modelId, headers, vendorId } = config;
+  const compatContext =
+    config.compatContext ?? createProviderCompatContext(config);
+
+  switch (apiProtocol) {
+    case 'anthropic-messages': {
+      const anthropic = createAnthropic({
+        apiKey,
+        baseURL: baseUrl || undefined,
+        headers,
+      });
+      return anthropic(modelId) as unknown as LanguageModelV3;
+    }
+
+    case 'google-gemini': {
+      const google = createGoogleGenerativeAI({
+        apiKey,
+        baseURL: baseUrl || undefined,
+        headers,
+      });
+      return google(modelId) as unknown as LanguageModelV3;
+    }
+
+    case 'openai-responses': {
+      const resolvedBaseUrl = resolveBaseUrlWithFallback(baseUrl, vendorId);
+
+      aiLogger.info(
+        `[AiRuntimeCore] 使用 OpenAI Responses provider: vendor=${vendorId || 'openai'}, model=${modelId}, baseUrl=${resolvedBaseUrl}`,
+      );
+
+      return createOpenAIResponsesLanguageModel({
+        modelId,
+        apiKey,
+        baseUrl: resolvedBaseUrl,
+        headers,
+        provider: vendorId || 'openai',
+        traceContext,
+      });
+    }
+
+    case 'openai-completions':
+    default: {
+      if (apiProtocol !== 'openai-completions') {
+        aiLogger.warn(
+          `[AiRuntimeCore] 不支持的协议 "${apiProtocol}"，降级为原生 chat/completions 模式`,
+        );
+      }
+
+      const resolvedBaseUrl = resolveBaseUrlWithFallback(baseUrl, vendorId);
+
+      aiLogger.info(
+        `[AiRuntimeCore] 使用原生 chat/completions provider: vendor=${vendorId || 'openai'}, model=${modelId}, baseUrl=${resolvedBaseUrl}`,
+      );
+
+      return createNativeLanguageModel({
+        modelId,
+        apiKey,
+        baseUrl: resolvedBaseUrl,
+        headers,
+        provider: vendorId || 'openai-compatible',
+        compatContext,
+        capabilities: config.capabilities,
+        traceContext,
+      });
+    }
+  }
+}
+
+// info 根据 apiProtocol 创建对应的 EmbeddingModel 实例
+// info 用于知识库向量搜索等场景，生成文本的向量嵌入
+export function createEmbeddingModel(
+  config: AIAssistantRuntimeConfig,
+): AnyEmbeddingModel {
+  const { apiProtocol, apiKey, baseUrl, modelId, headers } = config;
+
+  switch (apiProtocol) {
+    // info Google Gemini 原生的 text-embedding 接口
+    case 'google-gemini': {
+      const google = createGoogleGenerativeAI({
+        apiKey,
+        baseURL: baseUrl || undefined,
+        headers,
+      });
+      return google.textEmbeddingModel(modelId) as EmbeddingModelV3;
+    }
+
+    // info Anthropic / OpenAI Responses 不支持原生 embedding，降级到 OpenAI 兼容模式
+    // info 所有非 openai-completions 的协议都统一走 OpenAI embedding
+    case 'anthropic-messages':
+    // falls through
+    case 'openai-responses':
+    // falls through
+    case 'openai-completions':
+    default: {
+      if (apiProtocol !== 'openai-completions') {
+        aiLogger.warn(
+          `[modelFactory] 协议 "${apiProtocol}" 不支持原生 embedding，降级为 OpenAI 兼容 embedding`,
+        );
+      }
+
+      // info 使用 @ai-sdk/openai 创建 embedding 模型
+      const openai = createOpenAI({
+        apiKey,
+        baseURL: baseUrl || undefined,
+        headers,
+      });
+      return openai.embedding(modelId) as unknown as EmbeddingModelV2<string>;
+    }
+  }
+}

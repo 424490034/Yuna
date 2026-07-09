@@ -1,0 +1,57 @@
+name: Test
+
+on:
+  pull_request:
+    branches:
+      - main
+      - 'iteration/**'
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+
+    # GITHUB_TOKEN 在 job 级别设置，确保所有步骤（含 install 阶段的
+    # @vscode/ripgrep postinstall）都能认证 GitHub API，避免 403 rate limit
+    # NODE_OPTIONS 设置 V8 堆内存上限，避免 ESLint/tsc 在大型项目下 OOM
+    # （CI 容器环境下 CLI 标志 --max-old-space-size 可能被忽略，NODE_OPTIONS 更可靠）
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      NODE_OPTIONS: '--max-old-space-size=8192'
+
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Run lint
+        run: pnpm run lint
+
+      - name: Run type check
+        run: pnpm exec tsc
+
+      - name: Run tests with coverage
+        run: pnpm run test:coverage
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report-${{ matrix.os }}
+          path: coverage/
+          retention-days: 14

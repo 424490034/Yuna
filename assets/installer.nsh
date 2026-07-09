@@ -1,0 +1,672 @@
+!include "LogicLib.nsh"
+
+!ifndef nsProcess::FindProcess
+  !include "nsProcess.nsh"
+!endif
+
+!ifndef BUILD_UNINSTALLER
+Var /GLOBAL yuanRollbackDir
+Var /GLOBAL yuanLegacyCurrentUserDir
+Var /GLOBAL yuanLegacyMachineDir
+!endif
+
+!macro yuanCheckProductInstallDir FUNCTION_NAME
+Function ${FUNCTION_NAME}
+    Exch $R5
+    StrCpy $R4 0
+
+    ${if} $R5 == ""
+        Goto _yuan_check_product_done
+    ${endIf}
+
+    IfFileExists "$R5\yuan.exe" 0 _yuan_check_product_done
+    IfFileExists "$R5\resources\app.asar" 0 _yuan_check_product_done
+    IfFileExists "$R5\resources\assets\icon.ico" 0 _yuan_check_product_done
+        StrCpy $R4 1
+
+    _yuan_check_product_done:
+        Pop $R5
+FunctionEnd
+!macroend
+
+!ifndef BUILD_UNINSTALLER
+!insertmacro yuanCheckProductInstallDir YuanCheckProductInstallDir
+!else
+!insertmacro yuanCheckProductInstallDir un.YuanCheckProductInstallDir
+!endif
+
+!macro customHeader
+    ShowInstDetails show
+    ShowUninstDetails show
+!macroend
+
+!ifndef BUILD_UNINSTALLER
+Function YuanMoveLegacyInstallDir
+    Exch $R6
+
+    ${if} $R6 == ""
+        Goto _yuan_legacy_move_done
+    ${endIf}
+    GetFullPathName $R7 "$R6\."
+    GetFullPathName $R3 "$INSTDIR\."
+    ${if} $R7 == $R3
+        DetailPrint "Skipping legacy path because it matches the current install directory: $R6"
+        Goto _yuan_legacy_move_done
+    ${endIf}
+
+    Push $R6
+    Call YuanCheckProductInstallDir
+    ${if} $R4 != 1
+        DetailPrint "Skipping legacy path that is not a Yuan installation: $R6"
+        Goto _yuan_legacy_move_done
+    ${endIf}
+
+    IfFileExists "$R6\" 0 _yuan_legacy_move_done
+        DetailPrint "Moving previous Yuan installation at $R6 out of the way..."
+        SetOutPath $TEMP
+        nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-CimInstance -ClassName Win32_Process | Where-Object { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith('$R6', [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+        Pop $0
+        Pop $1
+        Sleep 1000
+        StrCpy $R8 0
+
+    _yuan_legacy_find_free_stale:
+        IfFileExists "$R6._stale_$R8\" 0 _yuan_legacy_found_free_stale
+        IntOp $R8 $R8 + 1
+        Goto _yuan_legacy_find_free_stale
+
+    _yuan_legacy_found_free_stale:
+        ClearErrors
+        Rename "$R6" "$R6._stale_$R8"
+        IfErrors 0 _yuan_legacy_stale_moved
+            DetailPrint "Waiting for file locks at $R6 to clear..."
+            nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-CimInstance -ClassName Win32_Process | Where-Object { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith('$R6', [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+            Pop $0
+            Pop $1
+            Sleep 2000
+            ClearErrors
+            Rename "$R6" "$R6._stale_$R8"
+            IfErrors 0 _yuan_legacy_stale_moved
+            DetailPrint "Removing previous Yuan installation at $R6..."
+            nsExec::ExecToStack 'cmd.exe /c rd /s /q "$R6"'
+            Pop $0
+            Pop $1
+            Goto _yuan_legacy_move_done
+    _yuan_legacy_stale_moved:
+        ExecShell "" "cmd.exe" `/c ping -n 61 127.0.0.1 >nul & rd /s /q "$R6._stale_$R8"` SW_HIDE
+
+    _yuan_legacy_move_done:
+        ClearErrors
+        Pop $R6
+FunctionEnd
+
+!macro yuanMoveLegacyInstallDir ROOT_KEY
+    ReadRegStr $R6 ${ROOT_KEY} "${INSTALL_REGISTRY_KEY}" InstallLocation
+    Push $R6
+    Call YuanMoveLegacyInstallDir
+!macroend
+!endif
+
+!macro customCheckAppRunning
+    SetDetailsPrint both
+    DetailPrint "Preparing installation..."
+    DetailPrint "Extracting Yuan runtime files. This can take a few minutes on slower disks or while antivirus scanning is active."
+
+    ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0
+
+    ${if} $R0 == 0
+        ${if} ${isUpdated}
+            DetailPrint `Waiting for "${PRODUCT_NAME}" to finish shutting down...`
+            Sleep 8000
+            ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0
+            ${if} $R0 != 0
+                nsExec::ExecToStack 'taskkill /F /IM openclaw-gateway.exe'
+                Pop $0
+                Pop $1
+                Goto done_killing
+            ${endIf}
+        ${endIf}
+        ${if} ${isUpdated}
+        ${else}
+            MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" /SD IDOK IDOK doStopProcess
+            Quit
+        ${endIf}
+
+        doStopProcess:
+        DetailPrint `Closing running "${PRODUCT_NAME}"...`
+
+        nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-CimInstance -ClassName Win32_Process | Where-Object { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith('$INSTDIR', [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+        Pop $0
+        Pop $1
+
+        ${if} $0 != 0
+            nsExec::ExecToStack 'taskkill /F /T /IM "${APP_EXECUTABLE_FILENAME}"'
+            Pop $0
+            Pop $1
+        ${endIf}
+
+        nsExec::ExecToStack 'taskkill /F /IM openclaw-gateway.exe'
+        Pop $0
+        Pop $1
+
+        Sleep 5000
+        DetailPrint "Processes terminated. Continuing installation..."
+
+        done_killing:
+            ${nsProcess::Unload}
+    ${endIf}
+
+    nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-CimInstance -ClassName Win32_Process | Where-Object { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith('$INSTDIR', [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+    Pop $0
+    Pop $1
+
+    nsExec::ExecToStack 'taskkill /F /T /IM "${APP_EXECUTABLE_FILENAME}"'
+    Pop $0
+    Pop $1
+    nsExec::ExecToStack 'taskkill /F /IM openclaw-gateway.exe'
+    Pop $0
+    Pop $1
+
+    Sleep 2000
+
+    StrCpy $R7 0
+    _yuan_verify_closed:
+        nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "if (Get-CimInstance -ClassName Win32_Process | Where-Object { $$_.Name -ieq '${APP_EXECUTABLE_FILENAME}' }) { exit 0 } else { exit 1 }"`
+        Pop $R0
+        Pop $R1
+        ${if} $R0 != 0
+            nsExec::ExecToStack 'cmd.exe /c tasklist /FI "IMAGENAME eq ${APP_EXECUTABLE_FILENAME}" | find /I "${APP_EXECUTABLE_FILENAME}" >nul'
+            Pop $R0
+            Pop $R1
+        ${endIf}
+        ${if} $R0 == 0
+            IntOp $R7 $R7 + 1
+            DetailPrint `Waiting for "${PRODUCT_NAME}" to close (attempt $R7)...`
+            nsExec::ExecToStack 'taskkill /F /T /IM "${APP_EXECUTABLE_FILENAME}"'
+            Pop $0
+            Pop $1
+            nsExec::ExecToStack `cmd.exe /c wmic process where "name='${APP_EXECUTABLE_FILENAME}'" call terminate`
+            Pop $0
+            Pop $1
+            Sleep 2000
+            ${if} $R7 < 5
+                Goto _yuan_verify_closed
+            ${endIf}
+            MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${PRODUCT_NAME} is still running and cannot be replaced safely. Please close ${PRODUCT_NAME} and retry installation." /SD IDCANCEL IDRETRY _yuan_verify_closed
+            SetErrorLevel 2
+            Quit
+        ${endIf}
+
+    !ifndef BUILD_UNINSTALLER
+        StrCpy $yuanRollbackDir ""
+        ReadRegStr $yuanLegacyCurrentUserDir HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
+        ReadRegStr $yuanLegacyMachineDir HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
+        SetOutPath $TEMP
+
+        IfFileExists "$INSTDIR\" 0 _instdir_clean
+            Push $INSTDIR
+            Call YuanCheckProductInstallDir
+            ${if} $R4 != 1
+                DetailPrint "Existing install directory is not a Yuan installation; aborting to avoid replacing unrelated files."
+                MessageBox MB_OK|MB_ICONEXCLAMATION "The selected installation directory is not a ${PRODUCT_NAME} installation. Please choose an empty directory or the existing ${PRODUCT_NAME} directory." /SD IDOK
+                SetErrorLevel 2
+                Quit
+            ${endIf}
+            DetailPrint "Moving previous installation out of the way..."
+            StrCpy $R8 0
+        _find_free_stale:
+            IfFileExists "$INSTDIR._stale_$R8\" 0 _found_free_stale
+            IntOp $R8 $R8 + 1
+            Goto _find_free_stale
+
+        _found_free_stale:
+            ClearErrors
+            Rename "$INSTDIR" "$INSTDIR._stale_$R8"
+            IfErrors 0 _stale_moved
+                DetailPrint "Waiting for file locks to clear, then removing old files..."
+                nsExec::ExecToStack 'taskkill /F /T /IM "${APP_EXECUTABLE_FILENAME}"'
+                Pop $0
+                Pop $1
+                nsExec::ExecToStack 'taskkill /F /IM openclaw-gateway.exe'
+                Pop $0
+                Pop $1
+                Sleep 3000
+                nsExec::ExecToStack 'cmd.exe /c rd /s /q "$INSTDIR"'
+                Pop $0
+                Pop $1
+                Sleep 2000
+                RMDir "$INSTDIR"
+                IfFileExists "$INSTDIR\" 0 _recreate_clean_instdir
+                    DetailPrint "Failed to remove previous installation directory; aborting to avoid leaving the old version installed."
+                    MessageBox MB_OK|MB_ICONEXCLAMATION "Unable to replace the previous ${PRODUCT_NAME} installation because files are still locked. Please close ${PRODUCT_NAME} and retry installation." /SD IDOK
+                    SetErrorLevel 2
+                    Quit
+                _recreate_clean_instdir:
+                CreateDirectory "$INSTDIR"
+                Goto _instdir_clean
+        _stale_moved:
+            StrCpy $yuanRollbackDir "$INSTDIR._stale_$R8"
+            CreateDirectory "$INSTDIR"
+        _instdir_clean:
+
+        IfFileExists "$INSTDIR\resources\openclaw\skills\" 0 _openclaw_skills_clean
+            DetailPrint "Removing stale bundled OpenClaw skills from previous install..."
+            RMDir /r "$INSTDIR\resources\openclaw\skills"
+            IfFileExists "$INSTDIR\resources\openclaw\skills\" 0 _openclaw_skills_clean
+                nsExec::ExecToStack 'cmd.exe /c rd /s /q "$INSTDIR\resources\openclaw\skills"'
+                Pop $0
+                Pop $1
+        _openclaw_skills_clean:
+    !endif
+!macroend
+
+!macro customUnInstallCheck
+    ${if} $R0 != 0
+        DetailPrint "Old uninstaller exited with code $R0. Continuing with overwrite install..."
+    ${endIf}
+    ClearErrors
+!macroend
+
+!macro customUnInstallCheckCurrentUser
+    ${if} $R0 != 0
+        DetailPrint "Old uninstaller (current user) exited with code $R0. Continuing..."
+    ${endIf}
+    ClearErrors
+!macroend
+
+!macro customInstall
+    DetailPrint "Core files extracted. Finalizing system integration..."
+    ; 文件夹专属====子菜单子菜单项 - 通过项目管理创建
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\a项目管理创建" "" "通过项目管理创建"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\a项目管理创建" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\a项目管理创建\command" "" '"$INSTDIR\yuan.exe" "create_project" "%1"'
+
+    ; 文件夹专属====子菜单项 - 音视频和图片查看
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\b音视频和图片查看" "" "音视频和图片查看"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\b音视频和图片查看" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\b音视频和图片查看\command" "" '"$INSTDIR\yuan.exe" "look_imageAndVideo" "%1"'
+
+    ; 文件夹专属====子菜单项 - 软件终端打开
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\c软件终端打开" "" "软件命令终端打开"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\c软件终端打开" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\c软件终端打开\command" "" '"$INSTDIR\yuan.exe" "open_terminal" "%1"'
+
+    ; 文件夹专属====子菜单项 - 软件终端打开
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\d图片压缩" "" "压缩所有图片"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\d图片压缩" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\d图片压缩\command" "" '"$INSTDIR\yuan.exe" "folder_compress_image" "%1"'
+
+    ; 文件夹专属====子菜单项 - 软件终端打开
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e图片转码webp" "" "图片批量转换为WebP"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e图片转码webp" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e图片转码webp\command" "" '"$INSTDIR\yuan.exe" "folder_format_image_to_webp" "%1"'
+
+    ; 文件夹专属====子菜单项 - 软件终端打开
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\f图片合成pdf" "" "所有图片合成为pdf"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\f图片合成pdf" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\f图片合成pdf\command" "" '"$INSTDIR\yuan.exe" "folder_compound_image_to_pdf" "%1"'
+
+    ; 文件夹专属====子菜单项 - 局域网共享
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e局域网共享" "" "局域网共享"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e局域网共享" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e局域网共享\command" "" '"$INSTDIR\yuan.exe" "share_folder_to_serve" "%1"'
+
+    ; 音频专属====子菜单项 - 查看
+    WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\a查看" "" "查看"
+    WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\a查看" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\a查看" "Position" "Top"
+    WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\a查看\command" "" '"$INSTDIR\yuan.exe" "look_imageAndVideo" "%1"'
+
+    ; 音频专属====子菜单项 - 格式转码
+    WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\b格式转码" "" "格式转码"
+    WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\b格式转码" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\b格式转码\command" "" '"$INSTDIR\yuan.exe" "format_video" "%1"'
+
+    ; pdf专属====子菜单项 - 查看
+    WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\a查看" "" "查看"
+    WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\a查看" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\a查看" "Position" "Top"
+    WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\a查看\command" "" '"$INSTDIR\yuan.exe" "look_pdf_file" "%1"'
+
+    ; pdf专属====子菜单项 - 文件压缩
+    WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\bpdf压缩" "" "文件压缩"
+    WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\bpdf压缩" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\bpdf压缩\command" "" '"$INSTDIR\yuan.exe" "compress_pdf" "%1"'
+
+    ; 图像专属====子菜单项 - 查看
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\a查看图片" "" "查看图片"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\a查看图片" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\a查看图片" "Position" "Top"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\a查看图片\command" "" '"$INSTDIR\yuan.exe" "look_imageAndVideo" "%1"'
+
+    ; 图像专属====子菜单项 - 压缩图片
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\b压缩图片" "" "压缩图片"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\b压缩图片" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\b压缩图片\command" "" '"$INSTDIR\yuan.exe" "compress_image" "%1"'
+
+    ; 图像专属====子菜单项 - 转码为png
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\c转码为png" "" "转码为png"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\c转码为png" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\c转码为png\command" "" '"$INSTDIR\yuan.exe" "format_image_to_png" "%1"'
+
+    ; 图像专属====子菜单项 - 转码为jpeg
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\d转码为jpeg" "" "转码为jpeg"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\d转码为jpeg" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\d转码为jpeg\command" "" '"$INSTDIR\yuan.exe" "format_image_to_jpeg" "%1"'
+
+    ; 图像专属====子菜单项 - 转码为webp;
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\e转码为webp" "" "转码为webp"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\e转码为webp" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\e转码为webp\command" "" '"$INSTDIR\yuan.exe" "format_image_to_webp" "%1"'
+
+    ; 图像专属====子菜单项 - 转码为gif;
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\f转码为gif" "" "转码为gif"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\f转码为gif" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\f转码为gif\command" "" '"$INSTDIR\yuan.exe" "format_image_to_gif" "%1"'
+
+    ; 文件夹
+    WriteRegStr HKCR "Directory\shell\猿平台" "" "通过 猿平台 打开"
+    WriteRegStr HKCR "Directory\shell\猿平台" "MUIVerb" "猿平台"
+    WriteRegStr HKCR "Directory\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "Directory\shell\猿平台" "SubCommands" ""
+    WriteRegStr HKCR "Directory\shell\猿平台" "ExtendedSubCommandsKey" "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}"
+
+    ; 打开方式菜单
+    WriteRegStr HKCR "Applications\yuan.exe\shell\open\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
+    WriteRegStr HKCR "Applications\yuan.exe\DefaultIcon" "" "$INSTDIR\yuan.exe"
+
+    ; 添加对特定文件类型的支持
+    ; ncm为默认操作方式注册
+    WriteRegStr HKCR ".ncm" "" "ncm_file"
+    WriteRegStr HKCR "ncm_file\shell\猿平台" "" "解密到当前文件夹"
+    WriteRegStr HKCR "ncm_file\shell\猿平台\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
+    WriteRegStr HKCR "ncm_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+
+    ; 文件类型 .pdf
+    WriteRegStr HKCR "SystemFileAssociations\.pdf\shell\猿平台" "" "通过 猿平台 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.pdf\shell\猿平台" "MUIVerb" "猿平台"
+    WriteRegStr HKCR "SystemFileAssociations\.pdf\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "SystemFileAssociations\.pdf\shell\猿平台" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.pdf\shell\猿平台" "ExtendedSubCommandsKey" "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}"
+
+    ; 文件类型 .flv
+    ; flv格式
+    WriteRegStr HKCR "SystemFileAssociations\.flv\shell\猿平台" "" "通过 猿平台 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.flv\shell\猿平台" "MUIVerb" "猿平台"
+    WriteRegStr HKCR "SystemFileAssociations\.flv\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "SystemFileAssociations\.flv\shell\猿平台" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.flv\shell\猿平台" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
+
+    ; 文件类型 .mp4
+    ; mp4格式
+    WriteRegStr HKCR "SystemFileAssociations\.mp4\shell\猿平台" "" "通过 猿平台 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.mp4\shell\猿平台" "MUIVerb" "猿平台"
+    WriteRegStr HKCR "SystemFileAssociations\.mp4\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "SystemFileAssociations\.mp4\shell\猿平台" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.mp4\shell\猿平台" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
+
+    ; mkv格式
+    WriteRegStr HKCR "SystemFileAssociations\.mkv\shell\猿平台" "" "通过 猿平台 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.mkv\shell\猿平台" "MUIVerb" "猿平台"
+    WriteRegStr HKCR "SystemFileAssociations\.mkv\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "SystemFileAssociations\.mkv\shell\猿平台" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.mkv\shell\猿平台" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
+
+    ; m3u8格式
+    WriteRegStr HKCR "SystemFileAssociations\.m3u8\shell\猿平台" "" "通过 猿平台 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.m3u8\shell\猿平台" "MUIVerb" "猿平台"
+    WriteRegStr HKCR "SystemFileAssociations\.m3u8\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "SystemFileAssociations\.m3u8\shell\猿平台" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.m3u8\shell\猿平台" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
+
+    ; avi格式
+    WriteRegStr HKCR "SystemFileAssociations\.avi\shell\猿平台" "" "通过 猿平台 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.avi\shell\猿平台" "MUIVerb" "猿平台"
+    WriteRegStr HKCR "SystemFileAssociations\.avi\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "SystemFileAssociations\.avi\shell\猿平台" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.avi\shell\猿平台" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
+
+    ; mp3格式
+    WriteRegStr HKCR "SystemFileAssociations\.mp3\shell\猿平台" "" "通过 猿平台 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.mp3\shell\猿平台" "MUIVerb" "猿平台"
+    WriteRegStr HKCR "SystemFileAssociations\.mp3\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "SystemFileAssociations\.mp3\shell\猿平台" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.mp3\shell\猿平台" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
+
+    ; wmv格式
+    WriteRegStr HKCR "SystemFileAssociations\.wmv\shell\猿平台" "" "通过 猿平台 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.wmv\shell\猿平台" "MUIVerb" "猿平台"
+    WriteRegStr HKCR "SystemFileAssociations\.wmv\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "SystemFileAssociations\.wmv\shell\猿平台" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.wmv\shell\猿平台" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
+
+    ; flac格式
+    WriteRegStr HKCR "SystemFileAssociations\.flac\shell\猿平台" "" "通过 猿平台 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.flac\shell\猿平台" "MUIVerb" "猿平台"
+    WriteRegStr HKCR "SystemFileAssociations\.flac\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "SystemFileAssociations\.flac\shell\猿平台" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.flac\shell\猿平台" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
+
+    ; jpg格式
+    WriteRegStr HKCR "SystemFileAssociations\.jpg\shell\猿平台" "" "通过 猿平台 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.jpg\shell\猿平台" "MUIVerb" "猿平台"
+    WriteRegStr HKCR "SystemFileAssociations\.jpg\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "SystemFileAssociations\.jpg\shell\猿平台" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.jpg\shell\猿平台" "ExtendedSubCommandsKey" "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
+
+    ; jpeg格式
+    WriteRegStr HKCR "SystemFileAssociations\.jpeg\shell\猿平台" "" "通过 猿平台 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.jpeg\shell\猿平台" "MUIVerb" "猿平台"
+    WriteRegStr HKCR "SystemFileAssociations\.jpeg\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "SystemFileAssociations\.jpeg\shell\猿平台" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.jpeg\shell\猿平台" "ExtendedSubCommandsKey" "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
+
+    ; png格式
+    WriteRegStr HKCR "SystemFileAssociations\.png\shell\猿平台" "" "通过 猿平台 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.png\shell\猿平台" "MUIVerb" "猿平台"
+    WriteRegStr HKCR "SystemFileAssociations\.png\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "SystemFileAssociations\.png\shell\猿平台" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.png\shell\猿平台" "ExtendedSubCommandsKey" "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
+
+    ; gif格式
+    WriteRegStr HKCR "SystemFileAssociations\.gif\shell\猿平台" "" "通过 猿平台 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.gif\shell\猿平台" "MUIVerb" "猿平台"
+    WriteRegStr HKCR "SystemFileAssociations\.gif\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "SystemFileAssociations\.gif\shell\猿平台" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.gif\shell\猿平台" "ExtendedSubCommandsKey" "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
+
+    ; webp格式
+    WriteRegStr HKCR "SystemFileAssociations\.webp\shell\猿平台" "" "通过 猿平台 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.webp\shell\猿平台" "MUIVerb" "猿平台"
+    WriteRegStr HKCR "SystemFileAssociations\.webp\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "SystemFileAssociations\.webp\shell\猿平台" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.webp\shell\猿平台" "ExtendedSubCommandsKey" "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
+
+
+    ;WriteRegStr HKCR ".svg" "" "svg_file"
+    ;WriteRegStr HKCR "svg_file\shell\猿平台" "" "通过 猿平台 打开"
+    ;WriteRegStr HKCR "svg_file\shell\猿平台\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
+    ;WriteRegStr HKCR "svg_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+
+    ; 获取安装目录
+    SetOutPath "$INSTDIR"
+
+    ; 在 HKCU 中添加注册表项
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{3003502f-78af-46fc-b73f-481ab7ae1179}" "" "猿平台"
+    WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{3003502f-78af-46fc-b73f-481ab7ae1179}" "HiddenByDefault" 1
+
+    ; 设置 GUID 显示图标和路径
+    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "" "猿平台"
+    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\DefaultIcon" "" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "LocalizedString" "猿平台"          ; 设置描述
+    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "TileInfo" "prop:System.ItemAuthors"          ; 设置描述
+    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "System.ItemAuthors" "双击运行猿平台"          ; 设置描述
+    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "InfoTip" "双击运行猿平台"          ; 设置描述
+    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\InProcServer32" "" "$SYSDIR\shell32.dll"
+    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\Shell\Open\Command" "" '"$INSTDIR\yuan.exe"'
+    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\Shell\Delete" "" "请在应用中移除"
+
+    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "" "猿平台"
+    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\DefaultIcon" "" "$INSTDIR\resources\assets\icon.ico"
+    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "LocalizedString" "猿平台"          ; 设置描述
+    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "TileInfo" "prop:System.ItemAuthors"          ; 设置描述
+    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "System.ItemAuthors" "双击运行猿平台"          ; 设置描述
+    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "InfoTip" "双击运行猿平台"          ; 设置描述
+    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\InProcServer32" "" "$SYSDIR\shell32.dll"
+    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\Shell\Open\Command" "" '"$INSTDIR\yuan.exe"'
+    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\Shell\Delete" "" "请在应用中移除"
+
+    DetailPrint "Moving stale Yuan installations from previous install scopes..."
+    Push $yuanLegacyCurrentUserDir
+    Call YuanMoveLegacyInstallDir
+    Push $yuanLegacyMachineDir
+    Call YuanMoveLegacyInstallDir
+
+    ${if} $yuanRollbackDir != ""
+        ExecShell "" "cmd.exe" `/c ping -n 61 127.0.0.1 >nul & rd /s /q "$yuanRollbackDir"` SW_HIDE
+    ${endIf}
+
+    DetailPrint "Clearing stale Yuan registry entries from the opposite install scope..."
+    ${if} $installMode == "all"
+        DeleteRegKey HKCU "${UNINSTALL_REGISTRY_KEY}"
+        DeleteRegKey HKCU "${INSTALL_REGISTRY_KEY}"
+        !ifdef UNINSTALL_REGISTRY_KEY_2
+            DeleteRegKey HKCU "${UNINSTALL_REGISTRY_KEY_2}"
+        !endif
+    ${else}
+        DeleteRegKey HKLM "${UNINSTALL_REGISTRY_KEY}"
+        DeleteRegKey HKLM "${INSTALL_REGISTRY_KEY}"
+        !ifdef UNINSTALL_REGISTRY_KEY_2
+            DeleteRegKey HKLM "${UNINSTALL_REGISTRY_KEY_2}"
+        !endif
+    ${endIf}
+    ClearErrors
+
+    ; 刷新资源管理器缓存，应用右键和关联变化
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0x0000, i 0, i 0)'
+!macroend
+
+!macro customUnInstall
+    ; 删除通用文件类型支持
+    DeleteRegKey HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\a项目管理创建"
+    DeleteRegKey HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\b音视频和图片查看"
+    DeleteRegKey HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\c软件终端打开"
+    DeleteRegKey HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\d图片压缩"
+    DeleteRegKey HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e图片转码webp"
+    DeleteRegKey HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\f图片合成pdf"
+    DeleteRegKey HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell"
+    DeleteRegKey HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}"
+
+    ; 删除pdf类文件类型支持
+    DeleteRegKey HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\a查看"
+    DeleteRegKey HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\bpdf压缩"
+    DeleteRegKey HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell"
+    DeleteRegKey HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}"
+
+    ; 删除音频类文件类型支持
+    DeleteRegKey HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\a查看"
+    DeleteRegKey HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\b格式转码"
+    DeleteRegKey HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell"
+    DeleteRegKey HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
+
+    ; 删除图像类文件类型支持
+    DeleteRegKey HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\a查看"
+    DeleteRegKey HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\b压缩图片"
+    DeleteRegKey HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\c转码为png"
+    DeleteRegKey HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\d转码为jpeg"
+    DeleteRegKey HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\e转码为webp"
+    DeleteRegKey HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\f转码为gif"
+    DeleteRegKey HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell"
+    DeleteRegKey HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
+
+    ; 删除文件夹支持（与安装阶段对应）
+    DeleteRegKey HKCR "Directory\shell\猿平台"
+
+    ; 删除打开方式支持
+    DeleteRegKey HKCR "Applications\yuan.exe"
+
+    ; 删除特定文件类型支持
+
+    ; pdf格式移除
+    DeleteRegKey HKCR "SystemFileAssociations\.pdf\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.pdf\shell"
+
+    ; flv格式移除
+    DeleteRegKey HKCR "SystemFileAssociations\.flv\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.flv\shell"
+
+    ; mp4格式移除
+    DeleteRegKey HKCR "SystemFileAssociations\.mp4\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.mp4\shell"
+
+    ; mkv格式移除
+    DeleteRegKey HKCR "SystemFileAssociations\.mkv\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.mkv\shell"
+
+    ; ncm格式
+    DeleteRegKey HKCR ".ncm"
+    DeleteRegKey HKCR "ncm_file\shell\猿平台"
+    DeleteRegKey HKCR "ncm_file"
+
+    ; m3u8格式
+    DeleteRegKey HKCR "SystemFileAssociations\.m3u8\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.m3u8\shell"
+
+    ; avi格式
+    DeleteRegKey HKCR "SystemFileAssociations\.avi\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.avi\shell"
+
+    ; mp3格式
+    DeleteRegKey HKCR "SystemFileAssociations\.mp3\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.mp3\shell"
+
+    ; wmv格式
+    DeleteRegKey HKCR "SystemFileAssociations\.wmv\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.wmv\shell"
+
+    ; flac格式
+    DeleteRegKey HKCR "SystemFileAssociations\.flac\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.flac\shell"
+
+    ; jpg格式
+    DeleteRegKey HKCR "SystemFileAssociations\.jpg\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.jpg\shell"
+
+    ; jpeg格式
+    DeleteRegKey HKCR "SystemFileAssociations\.jpeg\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.jpeg\shell"
+
+    ; png格式
+    DeleteRegKey HKCR "SystemFileAssociations\.png\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.png\shell"
+
+    ; gif格式
+    DeleteRegKey HKCR "SystemFileAssociations\.gif\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.gif\shell"
+
+    ;DeleteRegKey HKCR ".svg"
+    ;DeleteRegKey HKCR "svg_file\shell\猿平台"
+    ;DeleteRegKey HKCR "svg_file"
+
+    ; webp格式
+    DeleteRegKey HKCR "SystemFileAssociations\.webp\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.webp\shell"
+
+    ; 删除安装目录
+    Push $INSTDIR
+    Call un.YuanCheckProductInstallDir
+    ${if} $R4 == 1
+        RMDir /r "$INSTDIR"
+    ${else}
+        DetailPrint "Skipping uninstall directory removal because it is not a Yuan installation: $INSTDIR"
+    ${endIf}
+
+    ; 删除 HKCU 中的注册表项
+    DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{3003502f-78af-46fc-b73f-481ab7ae1179}"
+    DeleteRegKey HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}"
+    ; DeleteRegKey HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}"
+    ; DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "猿平台"
+
+    ; 刷新资源管理器缓存，应用右键和关联变化
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0x0000, i 0, i 0)'
+!macroend

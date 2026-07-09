@@ -1,0 +1,21 @@
+export enum SettingMenuType {
+  // info 系统应用快捷方式映射
+  ShortcutInlineApp = 'shortcutInlineApp',
+  ShortcutApp = 'shortcutApp',
+  TileIconPack = 'tileIconPack',
+  TileImageIcon = 'tileImageIcon',
+  TileApp = 'tileApp',
+  Tile = 'tile',
+  SysTop = 'sysTop',
+  TilSquare = 'tile square',
+  TileThinBlue = 'tile thin-blue',
+  Spacer = 'spacer',
+  NetTop = 'netTop',
+  PersonaliseTop = 'personaliseTop',
+  AccountsTop = 'accountsTop',
+  SubHeading = 'subHeading',
+  LangSwitcher = 'langSwitcher',
+  TimeTop = 'timeTop',
+  UpdateTop = 'updateTop',
+  CustomComp = 'customComp',
+}

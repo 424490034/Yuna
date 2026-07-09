@@ -1,0 +1,35 @@
+name: Docs & Rules Lint
+
+on:
+  workflow_dispatch:
+
+jobs:
+  rules-check:
+    name: 规范源防复发校验
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: 规范源校验（禁止 IDE 私有目录重复规则）
+        run: node scripts/check-rules.mjs
+
+  docs-lint:
+    name: 文档完整性校验
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: 文档完整性校验（基线文档 + 子任务进度 + 技术债命名）
+        run: node scripts/docs-lint.mjs

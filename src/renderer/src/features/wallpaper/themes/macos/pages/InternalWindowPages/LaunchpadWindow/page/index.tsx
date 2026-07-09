@@ -1,0 +1,321 @@
+import {
+  MouseEvent,
+  UIEvent,
+  WheelEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import styled from 'styled-components';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { MacContextActionKeys } from '../../../../consts/contextMenu/contextMenuKeys';
+import {
+  MacContextMenuConfigs,
+  MacContextMenuData,
+  MacContextMenuKeys,
+} from '../../../../consts/contextMenu';
+import { LaunchpadViewModeOptions } from '../../../../consts/contextMenu/launchpad';
+import {
+  MacMenuItem,
+  useContextMenu,
+  useWindowViewMode,
+} from '../../../../providers';
+import { FontSize } from '../../../../../../../../styles/FontSize';
+import { useLaunchpadApps } from './hooks/useLaunchpadApps';
+import { useLaunchpadCapacity } from './hooks/useLaunchpadCapacity';
+import { useLaunchpadDrag } from './hooks/useLaunchpadDrag';
+import { useLaunchpadLauncher } from './hooks/useLaunchpadLauncher';
+import { LaunchpadEmpty } from './components/LaunchpadEmpty';
+import { LaunchpadGrid } from './components/LaunchpadGrid';
+import { LaunchpadPagination } from './components/LaunchpadPagination';
+import { LaunchpadAppItem } from './types';
+import { getLaunchpadPages } from './utils/pagination';
+import { InternalWindowSurface } from '../../components/InternalWindowSurface';
+
+const SCROLL_EDGE_THRESHOLD = 12;
+const PAGE_WHEEL_THRESHOLD = 42;
+const PAGE_SWITCH_COOLDOWN = 420;
+
+export const LaunchpadWindowPage = () => {
+  const shouldReduceMotion = useReducedMotion();
+  const gridViewportRef = useRef<HTMLDivElement>(null);
+  const lastPageSwitchTimeRef = useRef(0);
+  const [pageIndex, setPageIndex] = useState(0);
+  const { showAt } = useContextMenu();
+  const { desktopAppViewMode } = useWindowViewMode();
+  const { apps, isLoading } = useLaunchpadApps();
+  const { openLaunchpadApp } = useLaunchpadLauncher();
+  const { handleDragStart } = useLaunchpadDrag();
+  const capacity = useLaunchpadCapacity({
+    viewportRef: gridViewportRef,
+    viewMode: desktopAppViewMode,
+  });
+
+  const pages = useMemo(() => {
+    return getLaunchpadPages({ apps, pageSize: capacity });
+  }, [apps, capacity]);
+
+  const hasResult = apps.length > 0;
+
+  const safePageIndex = useMemo(() => {
+    return Math.min(pageIndex, Math.max(pages.length - 1, 0));
+  }, [pageIndex, pages.length]);
+
+  const currentApps = useMemo(() => {
+    return pages[safePageIndex] ?? [];
+  }, [pages, safePageIndex]);
+
+  // info 桌面应用查看方式菜单
+  const viewModeMenu = useMemo<MacMenuItem>(() => {
+    return {
+      label: '查看方式',
+      children: LaunchpadViewModeOptions.map((option) => ({
+        label: option.label,
+        action: MacContextActionKeys.LaunchpadViewModeChange,
+        payload: option.value,
+        checked: desktopAppViewMode === option.value,
+      })),
+    };
+  }, [desktopAppViewMode]);
+
+  const handleOpen = useCallback(
+    (params: { app: LaunchpadAppItem }) => {
+      openLaunchpadApp(params);
+    },
+    [openLaunchpadApp],
+  );
+
+  const handleContextMenu = useCallback(
+    (params: {
+      event: MouseEvent<HTMLButtonElement>;
+      app: LaunchpadAppItem;
+    }) => {
+      params.event.preventDefault();
+      params.event.stopPropagation();
+
+      showAt(
+        {
+          x: params.event.clientX,
+          y: params.event.clientY,
+          button: 'right',
+          dataset: {
+            appId: params.app.id,
+            appName: params.app.name,
+            launchValue: params.app.launchValue,
+            desktopLnkPath: params.app.desktopLnkPath ?? '',
+            iconPath: params.app.iconPath,
+            dockType: params.app.dockType,
+            source: params.app.source,
+            isPinnedToDock: String(params.app.isPinnedToDock),
+          },
+        },
+        (
+          [
+            ...MacContextMenuData[MacContextMenuKeys.LaunchpadApp],
+            { label: '', type: 'hr' },
+            viewModeMenu,
+          ] as MacMenuItem[]
+        )
+          .filter((menuItem) => {
+            if (
+              menuItem.action === MacContextActionKeys.LaunchpadAppAddToDock
+            ) {
+              return !params.app.isPinnedToDock;
+            }
+
+            if (
+              menuItem.action ===
+              MacContextActionKeys.LaunchpadAppRemoveFromDock
+            ) {
+              return params.app.isPinnedToDock;
+            }
+
+            if (menuItem.action === MacContextActionKeys.OpenExplorerPath) {
+              return (
+                params.app.source === 'desktop' &&
+                Boolean(params.app.desktopLnkPath)
+              );
+            }
+
+            return true;
+          })
+          .map((menuItem) => ({
+            ...menuItem,
+            params: {
+              ...menuItem.params,
+              appId: params.app.id,
+              appName: params.app.name,
+              launchValue: params.app.launchValue,
+              desktopLnkPath: params.app.desktopLnkPath ?? '',
+              iconPath: params.app.iconPath,
+              dockType: params.app.dockType,
+              source: params.app.source,
+              isPinnedToDock: params.app.isPinnedToDock,
+            },
+          })),
+        MacContextMenuConfigs[MacContextMenuKeys.LaunchpadApp],
+      );
+    },
+    [showAt, viewModeMenu],
+  );
+
+  /** 切换页面，滚动复位统一由 useEffect 负责 */
+  const handlePageChange = useCallback((nextPage: number) => {
+    setPageIndex(nextPage);
+  }, []);
+
+  const switchPageByScroll = useCallback(
+    (direction: 'next' | 'prev') => {
+      const now = Date.now();
+
+      if (now - lastPageSwitchTimeRef.current < PAGE_SWITCH_COOLDOWN) return;
+
+      const nextPage =
+        direction === 'next'
+          ? Math.min(safePageIndex + 1, pages.length - 1)
+          : Math.max(safePageIndex - 1, 0);
+
+      if (nextPage === safePageIndex) return;
+
+      lastPageSwitchTimeRef.current = now;
+      setPageIndex(nextPage);
+    },
+    [pages.length, safePageIndex],
+  );
+
+  const handleGridWheel = useCallback(
+    (event: WheelEvent<HTMLDivElement>) => {
+      const viewport = event.currentTarget;
+      const isScrollDown = event.deltaY > PAGE_WHEEL_THRESHOLD;
+      const isScrollUp = event.deltaY < -PAGE_WHEEL_THRESHOLD;
+      const isAtBottom =
+        viewport.scrollTop + viewport.clientHeight >=
+        viewport.scrollHeight - SCROLL_EDGE_THRESHOLD;
+      const isAtTop = viewport.scrollTop <= SCROLL_EDGE_THRESHOLD;
+
+      if (isScrollDown && isAtBottom) {
+        event.preventDefault();
+        switchPageByScroll('next');
+        return;
+      }
+
+      if (isScrollUp && isAtTop) {
+        event.preventDefault();
+        switchPageByScroll('prev');
+      }
+    },
+    [switchPageByScroll],
+  );
+
+  const handleGridScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
+    event.stopPropagation();
+  }, []);
+
+  // info 页面切换后滚动到顶部
+  useEffect(() => {
+    const viewport = gridViewportRef.current;
+    if (!viewport) return;
+
+    viewport.scrollTo({
+      top: 0,
+      behavior: shouldReduceMotion ? 'auto' : 'smooth',
+    });
+  }, [safePageIndex, shouldReduceMotion]);
+
+  return (
+    <LaunchpadShell variant="launchpad">
+      <ContentWrap>
+        <GridViewport
+          ref={gridViewportRef}
+          onWheel={handleGridWheel}
+          onScroll={handleGridScroll}
+        >
+          <AnimatePresence mode="wait">
+            {isLoading ? (
+              <StatusText key="loading">正在加载应用</StatusText>
+            ) : hasResult ? (
+              <motion.div
+                key={safePageIndex}
+                initial={
+                  shouldReduceMotion
+                    ? { opacity: 1 }
+                    : { opacity: 0, scale: 0.985 }
+                }
+                animate={{ opacity: 1, scale: 1 }}
+                exit={
+                  shouldReduceMotion
+                    ? { opacity: 1 }
+                    : { opacity: 0, scale: 0.985 }
+                }
+                transition={{ duration: shouldReduceMotion ? 0 : 0.16 }}
+              >
+                <LaunchpadGrid
+                  apps={currentApps}
+                  viewMode={desktopAppViewMode}
+                  onOpen={handleOpen}
+                  onContextMenu={handleContextMenu}
+                  onDragStart={handleDragStart}
+                />
+              </motion.div>
+            ) : (
+              <LaunchpadEmpty key="empty" />
+            )}
+          </AnimatePresence>
+        </GridViewport>
+
+        <LaunchpadPagination
+          pageCount={pages.length}
+          currentPage={safePageIndex}
+          onPageChange={handlePageChange}
+        />
+      </ContentWrap>
+    </LaunchpadShell>
+  );
+};
+
+const LaunchpadShell = styled(InternalWindowSurface)`
+  color: var(--theme-window-text-primary);
+`;
+
+const ContentWrap = styled.div`
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 28px 42px 26px;
+  background: linear-gradient(
+    135deg,
+    var(--theme-window-surface-soft),
+    transparent
+  );
+  border: 1px solid var(--theme-window-border);
+  border-top-color: var(--theme-window-highlight);
+  box-shadow:
+    inset 0 1px 0 var(--theme-window-highlight),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+`;
+
+const GridViewport = styled.div`
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  display: block;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 22px 0 28px;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+`;
+
+const StatusText = styled.div`
+  color: var(--theme-window-text-secondary);
+  font-size: ${FontSize.Medium};
+`;

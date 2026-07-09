@@ -1,0 +1,140 @@
+/**
+ * 设置状态管理 Store
+ * 纯内存状态管理，不包含持久化
+ * 所有数据通过 apis/settings.ts hooks 从后端 API 获取
+ */
+import { create } from 'zustand';
+
+type Theme = 'light' | 'dark' | 'system';
+
+/* 设置状态接口 */
+interface SettingsState {
+  /* 设置加载状态 */
+  settingsLoading: boolean;
+  /* 主题 */
+  theme: Theme;
+  /* 网关自动启动 */
+  gatewayAutoStart: boolean;
+  /* 网关端口 */
+  gatewayPort: number;
+  /* 代理启用 */
+  proxyEnabled: boolean;
+  /* 代理服务器 */
+  proxyServer: string;
+  /* HTTP 代理服务器 */
+  proxyHttpServer: string;
+  /* HTTPS 代理服务器 */
+  proxyHttpsServer: string;
+  /* 全局代理服务器 */
+  proxyAllServer: string;
+  /* 代理绕过规则 */
+  proxyBypassRules: string;
+  /* 侧边栏折叠 */
+  sidebarCollapsed: boolean;
+  /* 开发者模式 */
+  devModeUnlocked: boolean;
+  /* 设置完成标记 */
+  setupComplete: boolean;
+  /* 设置加载状态 */
+  setSettingsLoading: (loading: boolean) => void;
+  /* 从后端加载设置 */
+  loadSettings: (settings: Partial<SettingsState>) => void;
+  /* 设置主题 */
+  setTheme: (theme: Theme) => void;
+  /* 设置网关自动启动 */
+  setGatewayAutoStart: (value: boolean) => void;
+  /* 设置网关端口 */
+  setGatewayPort: (port: number) => void;
+  /* 设置代理启用 */
+  setProxyEnabled: (value: boolean) => void;
+  /* 设置代理服务器 */
+  setProxyServer: (value: string) => void;
+  /* 设置 HTTP 代理 */
+  setProxyHttpServer: (value: string) => void;
+  /* 设置 HTTPS 代理 */
+  setProxyHttpsServer: (value: string) => void;
+  /* 设置全局代理 */
+  setProxyAllServer: (value: string) => void;
+  /* 设置代理绕过规则 */
+  setProxyBypassRules: (value: string) => void;
+  /* 设置侧边栏折叠 */
+  setSidebarCollapsed: (value: boolean) => void;
+  /* 设置开发者模式 */
+  setDevModeUnlocked: (value: boolean) => void;
+  /* 标记设置完成 */
+  markSetupComplete: () => void;
+  /* 重置设置 */
+  resetSettings: () => void;
+}
+
+/* 获取当前环境的 Gateway 默认端口 */
+const getDefaultGatewayPort = (): number => {
+  const env = (process.env.NODE_ENV ?? 'production').toLowerCase();
+  return env === 'development' ? 15789 : 18789;
+};
+
+/* 默认设置值 */
+const defaultSettings = {
+  settingsLoading: true,
+  theme: 'system' as Theme,
+  gatewayAutoStart: false,
+  gatewayPort: getDefaultGatewayPort(),
+  proxyEnabled: false,
+  proxyServer: '',
+  proxyHttpServer: '',
+  proxyHttpsServer: '',
+  proxyAllServer: '',
+  proxyBypassRules: '<local>;localhost;127.0.0.1;::1',
+  sidebarCollapsed: false,
+  devModeUnlocked: false,
+  setupComplete: false,
+};
+
+export const useSettingsStore = create<SettingsState>()((set) => ({
+  ...defaultSettings,
+
+  /* 设置加载状态 */
+  setSettingsLoading: (settingsLoading) => {
+    set({ settingsLoading });
+  },
+
+  /* 从后端加载设置 */
+  loadSettings: (settings) => {
+    set((state) => ({
+      ...state,
+      ...settings,
+      settingsLoading: false,
+    }));
+  },
+
+  /* 设置主题 */
+  setTheme: (theme) => {
+    set({ theme });
+  },
+
+  /* 设置网关自动启动 */
+  setGatewayAutoStart: (gatewayAutoStart) => {
+    set({ gatewayAutoStart });
+  },
+
+  /* 设置网关端口 */
+  setGatewayPort: (gatewayPort) => {
+    set({ gatewayPort });
+  },
+
+  setProxyEnabled: (proxyEnabled) => set({ proxyEnabled }),
+  setProxyServer: (proxyServer) => set({ proxyServer }),
+  setProxyHttpServer: (proxyHttpServer) => set({ proxyHttpServer }),
+  setProxyHttpsServer: (proxyHttpsServer) => set({ proxyHttpsServer }),
+  setProxyAllServer: (proxyAllServer) => set({ proxyAllServer }),
+  setProxyBypassRules: (proxyBypassRules) => set({ proxyBypassRules }),
+  setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
+
+  /* 设置开发者模式 */
+  setDevModeUnlocked: (devModeUnlocked) => {
+    set({ devModeUnlocked });
+  },
+
+  markSetupComplete: () => set({ setupComplete: true }),
+  resetSettings: () => set(defaultSettings),
+}));

@@ -1,0 +1,16 @@
+export const VideoDesktopColor = {
+  background: '#151c2d',
+  PopoverHoverBackground: 'rgba(255, 255, 255, 0.1)',
+  backgroundOpacity: 'rgba(0,0,0,0.5)',
+  ActionBorder: 'rgba(255, 255, 255, 0.1)',
+  TitleColor: '#ffffff',
+  IconColor: '#ffffff',
+  DisabledColor: 'rgba(0, 0, 0, 0.25)',
+  LocalBorder: 'rgba(78, 155, 195, 0.3)',
+  ErrorColor: '#ff4d4f',
+  borderDisabled: '#e9e9e9',
+  borderHover: '#ffffff',
+  IconPrimary: '#91caff',
+  Success: '#52c41a',
+  Transparent: 'transparent',
+} as const;

@@ -1,0 +1,111 @@
+import { BaseWebSearchProvider } from '../base/BaseProvider';
+import type {
+  WebSearchProvider,
+  WebSearchResponse,
+  WebSearchResult,
+  WebSearchExecutionConfig,
+  WebSearchCapability,
+  WebSearchCheckProviderResponse,
+} from '../../../../_shared/webSearchTypes';
+import { extractReadableContent } from '../../../utils/webFetchUtils';
+
+/**
+ * Fetch Provider - 使用 linkedom + Readability 本地解析网页
+ * 通过 HTTP 请求获取网页内容，使用 linkedom + Readability 提取正文，
+ * 最后转换为 Markdown 格式
+ */
+export class FetchProvider extends BaseWebSearchProvider {
+  constructor(provider: WebSearchProvider) {
+    super(provider);
+  }
+
+  /**
+   * 抓取 URL 内容
+   * @param input - 目标 URL
+   * @param config - 搜索执行配置
+   * @param httpOptions - HTTP 请求选项
+   * @returns 搜索响应
+   */
+  async fetchUrls(input: string, config: WebSearchExecutionConfig, httpOptions?: RequestInit): Promise<WebSearchResponse> {
+    this.log('info', `fetchUrls: url="${input}"`);
+
+    try {
+      const result = await this.fetchAndParseUrl(input, httpOptions);
+      return {
+        providerId: this.providerConfig.id,
+        capability: 'fetchUrls',
+        inputs: [input],
+        results: [result],
+      };
+    } catch (error) {
+      this.log('error', `fetchUrls failed for ${input}: ${error instanceof Error ? error.message : String(error)}`);
+      throw error;
+    }
+  }
+
+  /**
+   * 验证连接
+   * @param _capability - 需要检查的能力
+   * @returns 验证结果（Fetch Provider 不需要 API Key，始终有效）
+   */
+  async checkProvider(_capability: WebSearchCapability): Promise<WebSearchCheckProviderResponse> {
+    return { valid: true };
+  }
+
+  /**
+   * 抓取并解析单个 URL
+   * 流程：规范化 URL → HTTP 请求 → linkedom + Readability 提取正文 → 转 Markdown
+   * @param url - 目标 URL
+   * @param httpOptions - HTTP 请求选项
+   * @returns 解析结果
+   */
+  private async fetchAndParseUrl(url: string, httpOptions?: RequestInit): Promise<WebSearchResult> {
+    // 1. 规范化 URL
+    let normalizedUrl = url.trim();
+    if (!normalizedUrl.startsWith('http://') && !normalizedUrl.startsWith('https://')) {
+      normalizedUrl = 'https://' + normalizedUrl;
+    }
+
+    // 2. HTTP 请求
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
+
+    try {
+      const response = await fetch(normalizedUrl, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+        },
+        signal: controller.signal,
+        ...httpOptions,
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error: ${response.status} ${response.statusText}`);
+      }
+
+      const html = await response.text();
+
+      // 3. linkedom + Readability 提取正文
+      const extracted = await extractReadableContent({
+        html,
+        url: normalizedUrl,
+        extractMode: 'markdown',
+      });
+
+      if (!extracted) {
+        throw new Error('无法解析网页内容');
+      }
+
+      return {
+        title: extracted.title || normalizedUrl,
+        url: normalizedUrl,
+        content: extracted.text,
+        sourceInput: url,
+      };
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+}

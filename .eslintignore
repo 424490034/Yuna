@@ -1,0 +1,53 @@
+# Logs
+logs
+*.log
+
+# Runtime data
+pids
+*.pid
+*.seed
+
+# Coverage directory used by tools like istanbul
+coverage
+.eslintcache
+
+# Dependency directory
+# https://www.npmjs.org/doc/misc/npm-faq.html#should-i-check-my-node_modules-folder-into-git
+node_modules
+
+# OSX
+.DS_Store
+
+release/app/dist
+release/build
+.erb/dll
+
+.idea
+npm-debug.log.*
+*.css.d.ts
+*.sass.d.ts
+*.scss.d.ts
+
+# Build output
+dist
+dist-electron
+build
+release
+
+# Config files
+tailwind.config.js
+postcss.config.js
+vite.config.ts
+typings.d.ts
+
+# Vendored/generated browser assets
+public/prism.js
+public/prism.min.js
+public/react-pwa.js
+src/renderer/src/components/audioPlayer/lib/**
+resources/page-controller-iife.js
+resources/autopilot-v2-web-rpc.js
+
+# eslint ignores hidden directories by default:
+# https://github.com/eslint/eslint/issues/8429
+!.erb

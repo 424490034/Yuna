@@ -1,0 +1,131 @@
+// info 内置 MCP Server 全局设置
+// info 通过 electron-store 持久化,记录 filesystem 允许目录等参数
+// info 参照 featureSettings.ts 模式
+
+import os from 'node:os';
+import path from 'node:path';
+import { z } from 'zod';
+import { store } from '../../../nodeServer/store/basicsModel';
+import { StoreStorageKey } from '../../../../consts';
+
+// info filesystem 内置 server 设置
+export interface FilesystemBuiltinSettings {
+  // info 允许访问的根目录列表(空数组使用默认值)
+  allowedRoots: string[];
+}
+
+// info fetch 内置 server 设置
+export interface FetchBuiltinSettings {
+  // info 请求超时(毫秒)
+  timeoutMs: number;
+  // info 最大内容长度(字节)
+  maxContentLength: number;
+}
+
+// info memory 内置 server 设置
+export interface MemoryBuiltinSettings {
+  // info 知识图谱文件路径(空使用默认值)
+  graphFilePath: string;
+}
+
+// info 内置 server 全局设置
+export interface BuiltinMcpSettings {
+  // info 文件系统设置
+  filesystem: FilesystemBuiltinSettings;
+  // info 网页抓取设置
+  fetch: FetchBuiltinSettings;
+  // info 记忆设置
+  memory: MemoryBuiltinSettings;
+}
+
+// info 默认设置
+export function defaultBuiltinMcpSettings(): BuiltinMcpSettings {
+  return {
+    filesystem: {
+      // info 暂不限制:允许家目录(覆盖 C:\Users\用户名\) + 项目根目录驱动
+      allowedRoots: [os.homedir(), path.parse(process.cwd()).root],
+    },
+    fetch: {
+      timeoutMs: 30000,
+      maxContentLength: 1024 * 1024 * 5,
+    },
+    memory: {
+      graphFilePath: '',
+    },
+  };
+}
+
+// info patch 校验 schema(防止脏字段污染持久层)
+const builtinSettingsPatchSchema = z
+  .object({
+    filesystem: z.object({ allowedRoots: z.array(z.string()) }).optional(),
+    fetch: z
+      .object({
+        timeoutMs: z.number().int().min(5000).max(120000),
+        maxContentLength: z.number().int().min(1024),
+      })
+      .optional(),
+    memory: z.object({ graphFilePath: z.string() }).optional(),
+  })
+  .strict();
+
+// info 深度合并部分 patch 到当前设置(structuredClone 保证深拷贝)
+function mergeSettings(
+  current: BuiltinMcpSettings,
+  patch: Partial<BuiltinMcpSettings>,
+): BuiltinMcpSettings {
+  const merged: BuiltinMcpSettings = structuredClone(current);
+  if (patch.filesystem) {
+    Object.assign(merged.filesystem, patch.filesystem);
+  }
+  if (patch.fetch) {
+    Object.assign(merged.fetch, patch.fetch);
+  }
+  if (patch.memory) {
+    Object.assign(merged.memory, patch.memory);
+  }
+  return merged;
+}
+
+// info 获取内置 server 全局设置(读取持久化数据时做 schema 校验,防污染)
+export function getBuiltinMcpSettings(): BuiltinMcpSettings {
+  try {
+    const saved = store.get<Record<string, unknown>>(StoreStorageKey.McpBuiltinSettingsStore);
+    if (saved && typeof saved === 'object') {
+      // info 校验持久化数据结构,非法字段被丢弃
+      const parsed = builtinSettingsPatchSchema.safeParse(saved);
+      const validPatch = parsed.success ? (parsed.data as Partial<BuiltinMcpSettings>) : {};
+      const defaults = defaultBuiltinMcpSettings();
+      return mergeSettings(defaults, validPatch);
+    }
+  } catch {
+    // info 读取失败使用默认值
+  }
+  return defaultBuiltinMcpSettings();
+}
+
+// info 保存内置 server 全局设置
+function saveBuiltinMcpSettings(settings: BuiltinMcpSettings): void {
+  store.set(StoreStorageKey.McpBuiltinSettingsStore, settings);
+}
+
+// info 更新内置 server 全局设置(部分 patch,先 schema 校验)
+export function updateBuiltinMcpSettings(patch: Record<string, unknown>): BuiltinMcpSettings {
+  const parsed = builtinSettingsPatchSchema.safeParse(patch);
+  if (!parsed.success) {
+    const message = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+    throw new Error(`内置设置参数非法: ${message}`);
+  }
+  const current = getBuiltinMcpSettings();
+  const merged = mergeSettings(current, parsed.data as Partial<BuiltinMcpSettings>);
+  saveBuiltinMcpSettings(merged);
+  return merged;
+}
+
+// info 重置为默认设置
+export function resetBuiltinMcpSettings(): BuiltinMcpSettings {
+  const defaults = defaultBuiltinMcpSettings();
+  saveBuiltinMcpSettings(defaults);
+  return defaults;
+}
+

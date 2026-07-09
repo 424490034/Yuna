@@ -1,0 +1,332 @@
+// info MCP 管理器核心业务服务
+// info 编排 CRUD + 真实 MCP 连接 / 工具发现 / 健康检查
+
+import { McpServerStore } from '../../nodeServer/store/ai/mcp';
+import { McpClientRuntime } from './McpClientRuntime';
+import {
+  registerMcpTools,
+  unregisterMcpTools,
+  syncMcpToolsToRegistry,
+} from './McpToolAdapter';
+import type {
+  McpServerConfig,
+  CreateMcpServerParams,
+  UpdateMcpServerParams,
+  McpListResponse,
+  McpServerRuntimeInfo,
+} from './types';
+import { aiLogger } from '../../logger';
+
+// info 获取所有 server（配置 + 运行时状态）
+export async function getMcpList(): Promise<McpListResponse> {
+  const servers = await McpServerStore.getAll();
+  const runtimes = McpClientRuntime.getAllRuntimeInfos();
+  return { servers, runtimes };
+}
+
+// info 添加 server
+export async function addMcpServer(
+  params: CreateMcpServerParams,
+): Promise<McpServerConfig> {
+  return McpServerStore.createConfig(params);
+}
+
+// info 更新 server
+export async function updateMcpServer(
+  serverId: string,
+  patch: UpdateMcpServerParams,
+): Promise<void> {
+  // info 内置 server 纵深防御：禁止修改
+  const config = await McpServerStore.getById(serverId);
+  if (config?.isBuiltin) {
+    throw new Error('内置 server 不可修改');
+  }
+
+  // info 如果已连接，先断开再更新配置
+  const runtimeInfo = McpClientRuntime.getRuntimeInfo(serverId);
+  if (runtimeInfo.status === 'connected' || runtimeInfo.status === 'connecting') {
+    await McpClientRuntime.disconnect(serverId);
+    await unregisterMcpTools(serverId);
+  }
+
+  await McpServerStore.updateConfig(serverId, patch);
+}
+
+// info 删除 server
+export async function removeMcpServer(serverId: string): Promise<void> {
+  // info 内置 server 纵深防御：禁止删除
+  const config = await McpServerStore.getById(serverId);
+  if (config?.isBuiltin) {
+    throw new Error('内置 server 不可删除');
+  }
+
+  await McpClientRuntime.disconnect(serverId);
+  await unregisterMcpTools(serverId);
+  await McpServerStore.deleteConfig(serverId);
+}
+
+// info 连接 server
+export async function connectMcpServer(
+  serverId: string,
+): Promise<McpServerRuntimeInfo> {
+  // info 内置 server 纵深防御：禁止手动连接（内置恒连，由启动流程管理）
+  const config = await McpServerStore.getById(serverId);
+  if (config?.isBuiltin) {
+    const info = McpClientRuntime.getRuntimeInfo(serverId);
+    aiLogger.warn(`[McpService] 内置 server ${serverId} 不可手动连接`);
+    return info;
+  }
+
+  const result = await McpClientRuntime.connect(serverId);
+
+  // info 连接成功后注册工具到 ToolRegistry
+  if (result.status === 'connected') {
+    try {
+      await registerMcpTools(serverId);
+      result.toolCount = McpClientRuntime.getTools(serverId).length;
+    } catch (err) {
+      aiLogger.error(`[McpService] 注册工具失败: ${String(err)}`);
+    }
+  }
+
+  return result;
+}
+
+// info 启动期专用:连接所有内置 server
+// info 内置 server 的 inMemory transport 一次性消费,需在 createAll 后用 connectBuiltin 消费并注册工具
+export async function connectBuiltinServers(): Promise<void> {
+  // info 工具列表变更回调注册一次即可(避免每次连接重复覆盖)
+  // info 采用 pull-based reconcile 替代原 unregister+register 单 server 模式
+  // info reconcile 覆盖 tools/list_changed、transient 失败保护、server uninstall 全场景
+  McpClientRuntime.setOnToolListChanged(async () => {
+    try {
+      await syncMcpToolsToRegistry();
+    } catch {
+      // info 静默处理，等下一轮 reconcile
+    }
+  });
+
+  const servers = await McpServerStore.getAll();
+  const builtinServers = servers.filter((s) => s.isBuiltin);
+  for (const server of builtinServers) {
+    try {
+      const result = await McpClientRuntime.connectBuiltin(server.id);
+      if (result.status === 'connected') {
+        await registerMcpTools(server.id);
+        aiLogger.info(
+          `[McpService] 内置 server ${server.name} 已连接,注册 ${McpClientRuntime.getTools(server.id).length} 个工具`,
+        );
+      } else {
+        aiLogger.error(`[McpService] 内置 server ${server.name} 连接失败: ${result.error || '未知错误'}`);
+      }
+    } catch (err) {
+      aiLogger.error(`[McpService] 内置 server ${server.name} 连接异常: ${String(err)}`);
+    }
+  }
+}
+
+// info 断开 server
+export async function disconnectMcpServer(serverId: string): Promise<void> {
+  // info 内置 server 纵深防御：禁止断开（内置恒连）
+  const config = await McpServerStore.getById(serverId);
+  if (config?.isBuiltin) {
+    aiLogger.warn(`[McpService] 内置 server ${serverId} 不可断开`);
+    return;
+  }
+
+  await unregisterMcpTools(serverId);
+  await McpClientRuntime.disconnect(serverId);
+}
+
+// info 重启 server(断开→重连→注册工具,内置 server 不允许重启)
+export async function restartMcpServer(serverId: string): Promise<McpServerRuntimeInfo> {
+  const config = await McpServerStore.getById(serverId);
+  if (config?.isBuiltin) {
+    throw new Error('内置 server 不可手动重启');
+  }
+
+  await unregisterMcpTools(serverId);
+  await McpClientRuntime.disconnect(serverId);
+  const result = await McpClientRuntime.connect(serverId);
+  if (result.status === 'connected') {
+    try {
+      await registerMcpTools(serverId);
+      result.toolCount = McpClientRuntime.getTools(serverId).length;
+    } catch (err) {
+      aiLogger.error(`[McpService] 重启后注册工具失败: ${String(err)}`);
+    }
+  }
+  return result;
+}
+
+// info pull-based reconcile 入口：同步 MCP 工具到 ToolRegistry
+// info 用于 tools/list_changed 通知、管理后台手动刷新等场景
+// info 相比 register/unregister 单 server 模式，reconcile 覆盖 server uninstall
+// info 和 transient 失败保护（断连的 server 旧工具不被误删）
+export async function refreshMcpToolRegistry(): Promise<void> {
+  await syncMcpToolsToRegistry();
+}
+
+// info 通用重试连接(同时支持内置 server 与用户 server)
+// info 内置 server 会重建 inMemory transport 并重新连接,用户 server 断开后重连
+export async function retryMcpServer(serverId: string): Promise<McpServerRuntimeInfo> {
+  const config = await McpServerStore.getById(serverId);
+  if (!config) return { serverId, status: 'error', error: '配置不存在' };
+
+  if (config.isBuiltin) {
+    // info 内置 server:重建 inMemory transport + 重新连接 + 注册工具
+    const { BuiltinMcpRegistry } = await import('./builtins/registry');
+    await unregisterMcpTools(serverId);
+    if (McpClientRuntime.getRuntimeInfo(serverId).status === 'connected') {
+      await McpClientRuntime.disconnect(serverId);
+    }
+    await BuiltinMcpRegistry.recreate(config.builtinId!);
+    const result = await McpClientRuntime.connectBuiltin(serverId);
+    if (result.status === 'connected') {
+      try {
+        await registerMcpTools(serverId);
+        result.toolCount = McpClientRuntime.getTools(serverId).length;
+      } catch (err) {
+        aiLogger.error(`[McpService] 内置 server 重连后注册工具失败: ${String(err)}`);
+      }
+    }
+    return result;
+  }
+
+  // info 用户 server:断开后重连
+  await unregisterMcpTools(serverId);
+  await McpClientRuntime.disconnect(serverId);
+  const result = await McpClientRuntime.connect(serverId);
+  if (result.status === 'connected') {
+    try {
+      await registerMcpTools(serverId);
+      result.toolCount = McpClientRuntime.getTools(serverId).length;
+    } catch (err) {
+      aiLogger.error(`[McpService] server 重连后注册工具失败: ${String(err)}`);
+    }
+  }
+  return result;
+}
+
+// info 获取运行时状态
+export function getMcpRuntimeInfo(
+  serverId: string,
+): McpServerRuntimeInfo {
+  return McpClientRuntime.getRuntimeInfo(serverId);
+}
+
+// info 列出工具(从运行时缓存读,无实时请求)
+export async function listMcpTools(
+  serverId: string,
+): Promise<import('./types').McpTool[]> {
+  return McpClientRuntime.getTools(serverId);
+}
+
+// info 列出资源
+export async function listMcpResources(
+  serverId: string,
+): Promise<import('./types').McpResource[]> {
+  return McpClientRuntime.listDiscoveredResources(serverId);
+}
+
+// info 读取资源
+export async function readMcpResource(
+  serverId: string,
+  uri: string,
+): Promise<import('./types').McpResourceContent> {
+  return McpClientRuntime.readResource(serverId, uri);
+}
+
+// info 列出提示模板
+export async function listMcpPrompts(
+  serverId: string,
+): Promise<import('./types').McpPrompt[]> {
+  return McpClientRuntime.listDiscoveredPrompts(serverId);
+}
+
+// info 获取提示模板内容
+export async function getMcpPrompt(
+  serverId: string,
+  name: string,
+  args?: Record<string, string>,
+): Promise<import('./types').McpPromptContent> {
+  return McpClientRuntime.getPrompt(serverId, name, args);
+}
+
+// info 中止工具调用
+export async function abortMcpToolCall(callId: string): Promise<void> {
+  await McpClientRuntime.abortTool(callId);
+}
+
+// info 获取 Server 日志
+export async function getMcpServerLogs(
+  serverId: string,
+): Promise<import('./types').McpServerLogEntry[]> {
+  return McpClientRuntime.getServerLogs(serverId);
+}
+
+// info MCP 重连定时器
+let reconnectTimer: ReturnType<typeof setInterval> | null = null;
+
+// info 连接所有 autoStart server
+// info 失败的重试由 startReconnectLoop 的定时器处理
+async function connectAllAutoStart(): Promise<void> {
+  const servers = await McpServerStore.getAll();
+  for (const server of servers) {
+    if (server.autoStart) {
+      try {
+        const info = McpClientRuntime.getRuntimeInfo(server.id);
+        if (info.status === 'disconnected' || info.status === 'error') {
+          await connectMcpServer(server.id);
+        }
+      } catch {
+        // 启动失败不阻塞
+      }
+    }
+  }
+}
+
+// info 关闭所有连接
+export async function shutdownMcpService(): Promise<void> {
+  if (reconnectTimer) {
+    clearInterval(reconnectTimer);
+    reconnectTimer = null;
+  }
+  await McpClientRuntime.shutdown();
+}
+
+// info 初始化（应用启动时调用）
+// info 1. 连接所有 autoStart=true 的 server
+// info 2. 启动 10s 定时器自动重连失败的 autoStart server
+export async function initMcpService(): Promise<void> {
+  // info 首次连接
+  await connectAllAutoStart();
+
+  // info 启动动态重连定时器（每 10s 检查并重连）
+  if (reconnectTimer) {
+    clearInterval(reconnectTimer);
+  }
+  reconnectTimer = setInterval(async () => {
+    try {
+      const servers = await McpServerStore.getAll();
+      const autoStartServers = servers.filter((s) => s.autoStart);
+      for (const server of autoStartServers) {
+        // info 内置 server 跳过重连（inMemory transport 一次性，重连必失败）
+        if (server.isBuiltin) {
+          continue;
+        }
+        const info = McpClientRuntime.getRuntimeInfo(server.id);
+        if (info.status === 'disconnected' || info.status === 'error') {
+          aiLogger.info(`[McpService] 自动重连 ${server.name}...`);
+          try {
+            await connectMcpServer(server.id);
+          } catch {
+            // 重连失败等下一轮
+          }
+        }
+      }
+    } catch {
+      // 读取配置出错不崩溃
+    }
+  }, 10_000);
+}

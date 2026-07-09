@@ -1,0 +1,189 @@
+import type { PersistenceBackend } from './PersistenceBackend';
+import type { Topic, TopicStatus, PersistentMessage } from './types';
+import { aiLogger } from '../../../logger';
+
+// info 基于内存 Map 的 PersistenceBackend 默认实现
+// info 方案C 阶段使用，方案B 阶段七替换为 SqliteBackend
+export class MemoryBackend implements PersistenceBackend {
+  // info Topic 存储 Map
+  private topics: Map<string, Topic> = new Map();
+  // info 消息存储 Map
+  private messages: Map<string, PersistentMessage> = new Map();
+  // info 上次清理时间戳
+  private lastCleanup: number = Date.now();
+  // info TTL 清理间隔（1 小时）
+  private static readonly CLEANUP_INTERVAL_MS = 3600_000;
+  // info 已删除 Topic 保留天数（7 天）
+  private static readonly DELETED_TOPIC_TTL_DAYS = 7;
+  // info 附件目录前缀
+  private attachmentsDir?: string;
+
+  constructor(attachmentsDir?: string) {
+    this.attachmentsDir = attachmentsDir;
+  }
+
+  // info 生成唯一 ID
+  private generateId(): string {
+    return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+
+  // info 创建 Topic
+  async createTopic(topic: Omit<Topic, 'id' | 'createdAt' | 'updatedAt'>): Promise<Topic> {
+    this.cleanup();
+    const id = this.generateId();
+    const now = Date.now();
+    const newTopic: Topic = { ...topic, id, createdAt: now, updatedAt: now };
+    this.topics.set(id, newTopic);
+    aiLogger.info(`[MemoryBackend] Topic 创建: id=${id}, featureType=${topic.featureType}`);
+    return newTopic;
+  }
+
+  // info 获取 Topic
+  async getTopic(topicId: string): Promise<Topic | null> {
+    this.cleanup();
+    return this.topics.get(topicId) ?? null;
+  }
+
+  // info 列出 Topic
+  async listTopics(featureType: string, filter?: { status?: TopicStatus }): Promise<Topic[]> {
+    this.cleanup();
+    let result = [...this.topics.values()].filter(
+      (t) => t.featureType === featureType,
+    );
+
+    if (filter?.status) {
+      result = result.filter((t) => t.status === filter.status);
+    }
+
+    // info 按 orderKey 降序排列（最新活跃在前）
+    result.sort((a, b) => Number(b.orderKey) - Number(a.orderKey));
+
+    return result;
+  }
+
+  // info 更新 Topic
+  async updateTopic(
+    topicId: string,
+    patch: Partial<Pick<Topic, 'title' | 'status' | 'orderKey' | 'isNameManuallyEdited'>>,
+  ): Promise<void> {
+    const topic = this.topics.get(topicId);
+    if (!topic) {
+      aiLogger.warn(`[MemoryBackend] Topic 不存在: id=${topicId}`);
+      return;
+    }
+
+    Object.assign(topic, patch, { updatedAt: Date.now() });
+  }
+
+  // info 删除 Topic
+  async deleteTopic(topicId: string): Promise<void> {
+    this.topics.delete(topicId);
+    // info 清理关联消息
+    for (const [msgId, msg] of this.messages) {
+      if (msg.topicId === topicId) {
+        this.messages.delete(msgId);
+      }
+    }
+    aiLogger.info(`[MemoryBackend] Topic 已删除: id=${topicId}`);
+  }
+
+  // info 创建消息
+  async createMessage(msg: Omit<PersistentMessage, 'id' | 'createdAt'>): Promise<PersistentMessage> {
+    const id = this.generateId();
+    const now = Date.now();
+    const newMsg: PersistentMessage = { ...msg, id, createdAt: now };
+    this.messages.set(id, newMsg);
+    return newMsg;
+  }
+
+  // info 更新消息
+  async updateMessage(
+    messageId: string,
+    patch: Partial<Pick<PersistentMessage, 'content' | 'status' | 'parts' | 'tokenUsage' | 'firstTokenAt' | 'completedAt'>>,
+  ): Promise<void> {
+    const msg = this.messages.get(messageId);
+    if (!msg) {
+      aiLogger.warn(`[MemoryBackend] 消息不存在: id=${messageId}`);
+      return;
+    }
+
+    Object.assign(msg, patch);
+  }
+
+  // info 获取消息
+  async getMessage(messageId: string): Promise<PersistentMessage | null> {
+    return this.messages.get(messageId) ?? null;
+  }
+
+  // info 列出消息
+  async listMessages(
+    topicId: string,
+    filter?: { parentId?: string },
+  ): Promise<PersistentMessage[]> {
+    let result = [...this.messages.values()].filter(
+      (m) => m.topicId === topicId,
+    );
+
+    if (filter?.parentId) {
+      result = result.filter((m) => m.parentId === filter.parentId);
+    }
+
+    // info 按创建时间升序排列
+    result.sort((a, b) => a.createdAt - b.createdAt);
+
+    return result;
+  }
+
+  // info 查找所有 pending 消息
+  async findPendingMessages(): Promise<string[]> {
+    return [...this.messages.values()]
+      .filter((m) => m.status === 'pending')
+      .map((m) => m.id);
+  }
+
+  // info 标记消息为 error
+  async markMessagesError(messageIds: string[]): Promise<void> {
+    let count = 0;
+    for (const id of messageIds) {
+      const msg = this.messages.get(id);
+      if (msg) {
+        msg.status = 'error';
+        count++;
+      }
+    }
+    if (count > 0) {
+      aiLogger.info(`[MemoryBackend] 崩溃恢复: ${count} 条 pending 消息已标记为 error`);
+    }
+  }
+
+  // info TTL 清理：移除 7 天前的已删除 Topic 及关联消息
+  private cleanup(): void {
+    const now = Date.now();
+    if (now - this.lastCleanup < MemoryBackend.CLEANUP_INTERVAL_MS) {
+      return;
+    }
+    this.lastCleanup = now;
+
+    const cutoff = now - MemoryBackend.DELETED_TOPIC_TTL_DAYS * 24 * 3600_000;
+    const toDelete: string[] = [];
+
+    for (const [id, topic] of this.topics) {
+      if (topic.status === 'deleted' && topic.updatedAt < cutoff) {
+        toDelete.push(id);
+      }
+    }
+
+    for (const id of toDelete) {
+      this.topics.delete(id);
+      for (const [msgId, msg] of this.messages) {
+        if (msg.topicId === id) {
+          this.messages.delete(msgId);
+        }
+      }
+    }
+
+    if (toDelete.length > 0) {
+      aiLogger.info(`[MemoryBackend] TTL 清理: ${toDelete.length} 个过期 Topic 已移除`);
+    }
+  }
+}

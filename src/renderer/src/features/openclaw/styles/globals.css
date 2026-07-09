@@ -1,0 +1,641 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /*
+   * 柔和渐变+光效设计系统
+   * 由 antd Design Token 动态设置，参见 OpenClawThemeProvider.tsx 中的 TokenSync 组件
+   * 这里定义初始值，实际值由 antd 主题系统控制
+   */
+  :root {
+    color-scheme: light;
+
+    /* === 基础色 === */
+    --background: 220 20% 98%;
+    --foreground: 220 15% 15%;
+    --card: 0 0% 100%;
+    --card-foreground: 220 15% 15%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 220 15% 15%;
+
+    /* === 主色系 === */
+    --primary: 217 91% 59%;
+    --primary-light: 217 85% 75%;
+    --primary-soft: 217 90% 90%;
+    --primary-foreground: 0 0% 100%;
+
+    /* === 辅助色 === */
+    --secondary: 220 15% 94%;
+    --secondary-foreground: 220 15% 30%;
+    --muted: 220 15% 92%;
+    --muted-foreground: 220 10% 40%;
+    --accent: 217 60% 95%;
+    --accent-foreground: 217 91% 40%;
+
+    /* === 状态色 === */
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 142 71% 45%;
+    --warning: 38 92% 50%;
+
+    /* === 边框与输入 === */
+    --border: 220 15% 80%;
+    --input: 220 15% 88%;
+    --ring: 217 91% 59%;
+    --radius: 0.75rem;
+
+    /* === 渐变色系统 === */
+    --gradient-start: 217 85% 75%;
+    --gradient-end: 217 100% 96%;
+    --gradient-accent: 258 80% 70%;
+    --gradient-primary: linear-gradient(135deg, hsl(var(--gradient-start)) 0%, hsl(var(--primary)) 100%);
+    --gradient-surface: linear-gradient(180deg, hsl(var(--background)) 0%, hsl(var(--muted) / 0.5) 100%);
+    --gradient-card: linear-gradient(145deg, hsl(var(--card)) 0%, hsl(var(--muted) / 0.2) 100%);
+    --gradient-glow: radial-gradient(ellipse at center, hsl(var(--primary) / 0.12) 0%, transparent 70%);
+
+    /* === Glow 效果 === */
+    --glow-primary: 0 0 20px hsl(var(--primary) / 0.35);
+    --glow-primary-lg: 0 0 40px hsl(var(--primary) / 0.25);
+    --glow-primary-sm: 0 0 12px hsl(var(--primary) / 0.3);
+    --glow-accent: 0 0 30px hsl(var(--gradient-accent) / 0.3);
+    --shadow-primary: 0 4px 24px -4px hsl(var(--primary) / 0.2);
+    --shadow-hover: 0 8px 32px -4px hsl(var(--primary) / 0.3);
+    --shadow-glow: 0 0 40px -8px hsl(var(--primary) / 0.35);
+
+    /* === 玻璃效果 === */
+    --glass-bg: hsl(var(--background) / 0.7);
+    --glass-border: hsl(var(--border) / 0.6);
+    --glass-blur: blur(16px);
+    --glass-shadow: 0 4px 30px -8px hsl(var(--primary) / 0.15);
+
+    /* === 光晕装饰 === */
+    --glow-decorative-1: radial-gradient(ellipse at 0% 0%, hsl(var(--gradient-start) / 0.25) 0%, transparent 50%);
+    --glow-decorative-2: radial-gradient(ellipse at 100% 100%, hsl(var(--gradient-accent) / 0.15) 0%, transparent 50%);
+
+    /* === 图表颜色 - 固定值不随主题变化 === */
+    --sky-500: 199 89% 48%;
+    --violet-500: 258 90% 66%;
+    --amber-500: 38 92% 50%;
+    --green-500: 142 71% 45%;
+
+    /* === 动效缓动曲线 === */
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-elastic: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+    --ease-bounce: cubic-bezier(0.68, -0.55, 0.265, 1.55);
+
+    /* === 动效时间 === */
+    --duration-fast: 0.15s;
+    --duration-normal: 0.25s;
+    --duration-slow: 0.4s;
+  }
+
+  /*
+   * 深色模式 - 使用 html.dark 选择器确保高优先级
+   * 即使 TokenSync 未生效，这些值也会生效
+   */
+  html.dark,
+  html[class~="dark"] {
+    color-scheme: dark;
+
+    /* === 基础色 === */
+    --background: 220 15% 6%;
+    --foreground: 220 15% 95%;
+    --card: 220 15% 10%;
+    --card-foreground: 220 15% 95%;
+    --popover: 220 15% 15%;
+    --popover-foreground: 220 15% 95%;
+
+    /* === 主色系 - 更亮的蓝色 === */
+    --primary: 217 91% 65%;
+    --primary-light: 217 85% 75%;
+    --primary-soft: 217 55% 28%;
+    --primary-foreground: 220 15% 20%;
+
+    /* === 辅助色 === */
+    --secondary: 220 15% 15%;
+    --secondary-foreground: 220 15% 85%;
+    --muted: 220 15% 18%;
+    --muted-foreground: 220 10% 70%;
+    --accent: 217 40% 18%;
+    --accent-foreground: 217 85% 80%;
+
+    /* === 状态色 - 深色模式下提升对比度满足 WCAG AA === */
+    --destructive: 0 72% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 142 68% 60%;
+    --warning: 38 92% 60%;
+
+    /* === 边框与输入 === */
+    --border: 220 15% 30%;
+    --input: 220 15% 22%;
+    --ring: 217 91% 60%;
+    --radius: 0.75rem;
+
+    /* === 渐变色系统 - 深色模式使用主色作为亮色锚点 === */
+    --gradient-start: 217 70% 50%;
+    --gradient-end: 217 55% 18%;
+    --gradient-accent: 258 80% 60%;
+    --gradient-primary: linear-gradient(135deg, hsl(var(--primary)) 0%, hsl(var(--gradient-end)) 100%);
+    --gradient-surface: linear-gradient(180deg, hsl(var(--background)) 0%, hsl(var(--muted) / 0.5) 100%);
+    --gradient-card: linear-gradient(145deg, hsl(var(--card)) 0%, hsl(var(--muted) / 0.3) 100%);
+    --gradient-glow: radial-gradient(ellipse at center, hsl(var(--primary) / 0.15) 0%, transparent 70%);
+
+    /* === Glow 效果 - 深色模式降低强度避免刺眼 === */
+    --glow-primary: 0 0 18px hsl(var(--primary) / 0.4);
+    --glow-primary-lg: 0 0 32px hsl(var(--primary) / 0.3);
+    --glow-primary-sm: 0 0 10px hsl(var(--primary) / 0.35);
+    --glow-accent: 0 0 28px hsl(var(--gradient-accent) / 0.35);
+    --shadow-primary: 0 4px 24px -4px hsl(var(--primary) / 0.25);
+    --shadow-hover: 0 8px 32px -4px hsl(var(--primary) / 0.35);
+    --shadow-glow: 0 0 40px -8px hsl(var(--primary) / 0.35);
+
+    /* === 玻璃效果 === */
+    --glass-bg: hsl(var(--background) / 0.75);
+    --glass-border: hsl(var(--border) / 0.5);
+    --glass-blur: blur(20px);
+    --glass-shadow: 0 4px 30px -8px hsl(var(--primary) / 0.2);
+
+    /* === 光晕装饰 === */
+    --glow-decorative-1: radial-gradient(ellipse at 0% 0%, hsl(var(--gradient-start) / 0.2) 0%, transparent 50%);
+    --glow-decorative-2: radial-gradient(ellipse at 100% 100%, hsl(var(--gradient-accent) / 0.15) 0%, transparent 50%);
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+
+  /* 选中文字颜色 */
+  ::selection {
+    background: hsl(var(--primary) / 0.3);
+    color: hsl(var(--foreground));
+  }
+
+  /* 深色模式选中文字 */
+  html.dark ::selection {
+    background: hsl(var(--primary) / 0.4);
+    color: hsl(var(--foreground));
+  }
+
+  /* 按钮悬停效果 */
+  html.dark .ant-btn:hover,
+  html.dark button:hover {
+    background-color: hsl(var(--accent)) !important;
+  }
+
+  /* 输入框悬停 */
+  html.dark input:hover,
+  html.dark textarea:hover {
+    border-color: hsl(var(--border));
+  }
+
+  /* 卡片悬停 */
+  html.dark .ant-card:hover,
+  html.dark [class*="Card"]:hover {
+    border-color: hsl(var(--border));
+  }
+
+  /* 主要按钮文字确保白色 */
+  html.dark .bg-primary,
+  html.dark [class*="bg-primary"] {
+    color: hsl(var(--primary-foreground)) !important;
+  }
+
+  /* 次要按钮文字颜色 */
+  html.dark .bg-secondary,
+  html.dark [class*="bg-secondary"] {
+    color: hsl(var(--secondary-foreground)) !important;
+  }
+
+  /* 文字颜色辅助类确保深色模式下可见 */
+  html.dark .text-primary-foreground {
+    color: hsl(var(--primary-foreground)) !important;
+  }
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  @apply bg-transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply bg-border rounded-full;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-muted-foreground/30;
+}
+
+/* macOS traffic light spacing */
+.drag-region {
+  -webkit-app-region: drag;
+}
+
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Smooth transitions */
+.transition-theme {
+  @apply transition-colors duration-200;
+}
+
+/* Focus ring */
+.focus-ring {
+  @apply focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2;
+}
+
+/* Prose styling for markdown */
+.prose {
+  line-height: 1.6;
+}
+
+.prose p {
+  margin-bottom: 0.75em;
+}
+
+.prose p:last-child {
+  margin-bottom: 0;
+}
+
+/* 列表：无序用圆点、有序用数字，marker 与正文前景色一致 */
+.prose ul,
+.prose ol {
+  list-style: disc outside;
+  margin-top: 0.5em;
+  margin-bottom: 0.5em;
+  padding-left: 1.5em;
+}
+
+/* 有序列表覆盖为数字符号 */
+.prose ol {
+  list-style: decimal;
+}
+
+/* 列表 marker 颜色跟随前景色 */
+.prose li::marker {
+  color: hsl(var(--foreground));
+}
+
+.prose li {
+  margin-bottom: 0.25em;
+}
+
+/* 标题层级：字号递减、行高与边距逐级收紧 */
+.prose h1 {
+  font-size: 1.875rem;
+  line-height: 1.25;
+  margin: 1rem 0 0.6rem;
+}
+
+.prose h2 {
+  font-size: 1.5rem;
+  line-height: 1.3;
+  margin: 0.9rem 0 0.5rem;
+}
+
+.prose h3 {
+  font-size: 1.25rem;
+  line-height: 1.35;
+  margin: 0.8rem 0 0.45rem;
+}
+
+.prose h4 {
+  font-size: 1.125rem;
+  line-height: 1.4;
+  margin: 0.7rem 0 0.4rem;
+}
+
+.prose h5,
+.prose h6 {
+  font-size: 1rem;
+  line-height: 1.45;
+  margin: 0.6rem 0 0.35rem;
+}
+
+.prose pre {
+  margin-top: 0.5em;
+  margin-bottom: 0.5em;
+}
+
+.prose blockquote {
+  border-left: 3px solid hsl(var(--border));
+  padding-left: 1em;
+  margin: 0.5em 0;
+  color: hsl(var(--muted-foreground));
+}
+
+.prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.5em 0;
+}
+
+.prose th,
+.prose td {
+  border: 1px solid hsl(var(--border));
+  padding: 0.5em;
+  text-align: left;
+}
+
+.prose th {
+  background: hsl(var(--muted));
+}
+
+/* ========================================
+   柔和渐变+光效 动效关键帧
+   ======================================== */
+
+/* 打字指示器动画 */
+@keyframes bounce {
+  0%, 60%, 100% {
+    transform: translateY(0);
+  }
+  30% {
+    transform: translateY(-4px);
+  }
+}
+
+/* Glow 脉冲动画 */
+@keyframes glow-pulse {
+  0%, 100% {
+    box-shadow: 0 0 15px hsl(var(--primary) / 0.3);
+  }
+  50% {
+    box-shadow: 0 0 25px hsl(var(--primary) / 0.5);
+  }
+}
+
+/* 浮动动画 */
+@keyframes floating {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+/* 微光闪烁动画 */
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+/* 渐变流动动画 */
+@keyframes gradient-shift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+/* 缩放进入动画 */
+@keyframes scale-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* 滑入动画（从左） */
+@keyframes slide-in-left {
+  0% {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* 滑入动画（从上） */
+@keyframes slide-in-top {
+  0% {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 淡入动画 */
+@keyframes fade-in {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+/* 脉冲动画 */
+@keyframes pulse-glow {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.6;
+  }
+}
+
+/* 旋转动画 */
+@keyframes spin-slow {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+/* 涟漪扩散动画 */
+@keyframes ripple {
+  0% {
+    transform: scale(0);
+    opacity: 0.6;
+  }
+  100% {
+    transform: scale(2.5);
+    opacity: 0;
+  }
+}
+
+/* 弹性进入动画 */
+@keyframes bounce-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  50% {
+    transform: scale(1.05);
+  }
+  70% {
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* ========================================
+   公共动效类
+   ======================================== */
+
+/* Glow 脉冲 */
+.animate-glow-pulse {
+  animation: glow-pulse 2s ease-in-out infinite;
+}
+
+/* 浮动 */
+.animate-floating {
+  animation: floating 3s ease-in-out infinite;
+}
+
+/* 微光效果（需配合渐变背景） */
+.animate-shimmer {
+  background: linear-gradient(
+    90deg,
+    hsl(var(--primary) / 0.1) 0%,
+    hsl(var(--primary) / 0.2) 50%,
+    hsl(var(--primary) / 0.1) 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 2s linear infinite;
+}
+
+/* 渐变流动 */
+.animate-gradient {
+  background-size: 200% 200%;
+  animation: gradient-shift 4s ease infinite;
+}
+
+/* 缩放进入 */
+.animate-scale-in {
+  animation: scale-in 0.3s var(--ease-out) forwards;
+}
+
+/* 滑入（从左） */
+.animate-slide-in-left {
+  animation: slide-in-left 0.35s var(--ease-out) forwards;
+}
+
+/* 滑入（从上） */
+.animate-slide-in-top {
+  animation: slide-in-top 0.35s var(--ease-out) forwards;
+}
+
+/* 淡入 */
+.animate-fade-in {
+  animation: fade-in 0.3s var(--ease-out) forwards;
+}
+
+/* 脉冲 */
+.animate-pulse-glow {
+  animation: pulse-glow 1.5s ease-in-out infinite;
+}
+
+/* 旋转 */
+.animate-spin-slow {
+  animation: spin-slow 3s linear infinite;
+}
+
+/* 弹性进入 */
+.animate-bounce-in {
+  animation: bounce-in 0.5s var(--ease-bounce) forwards;
+}
+
+/* 涟漪效果（需配合 overflow-hidden） */
+.animate-ripple::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: hsl(var(--primary) / 0.3);
+  animation: ripple 0.6s ease-out forwards;
+  pointer-events: none;
+}
+
+/* 状态点脉冲 */
+.status-pulse {
+  position: relative;
+}
+
+.status-pulse::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  background: inherit;
+  animation: pulse-glow 1.5s ease-in-out infinite;
+  z-index: -1;
+}
+
+/* ========================================
+   渐变背景装饰
+   ======================================== */
+
+.gradient-bg {
+  background: var(--gradient-surface);
+}
+
+.gradient-card {
+  background: var(--gradient-card);
+}
+
+.gradient-glow {
+  background: var(--gradient-glow);
+}
+
+/* 光晕装饰层 */
+.glow-decorative {
+  position: fixed;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.glow-decorative-top-left {
+  top: 0;
+  left: 0;
+  width: 50%;
+  height: 50%;
+  background: var(--glow-decorative-1);
+}
+
+.glow-decorative-bottom-right {
+  bottom: 0;
+  right: 0;
+  width: 50%;
+  height: 50%;
+  background: var(--glow-decorative-2);
+}

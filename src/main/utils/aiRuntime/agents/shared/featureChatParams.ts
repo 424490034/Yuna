@@ -1,0 +1,45 @@
+// info FeatureChatParams — 所有 Feature（Edge/Terminal/Desktop/Wallpaper）通用对话参数基类型
+// info 各 Feature 的 ChatParams 接口 extends 此基类型，追加各自特有字段
+// info 消除"EdgeChatParams 被当作通用类型"的架构债（TD-F40-001）
+
+import type { AttachmentFile } from './fileUtils';
+
+// info 基础历史消息项（支持可选附件，用于多模态上下文重建）
+export interface FeatureHistoryItem {
+  // info 角色
+  role: 'user' | 'assistant';
+  // info 消息内容
+  content: string;
+  // info 附件文件列表（仅 user 消息可能有，用于多模态上下文重建）
+  files?: AttachmentFile[];
+}
+
+// info Feature 通用对话参数基类型
+// info Edge/Terminal/Desktop/Wallpaper 的 ChatParams 均继承此类型
+export interface FeatureChatParams {
+  // info 用户消息
+  message: string;
+  // info 历史消息
+  // info @deprecated 历史来源统一为后端 DB（单一权威源），前端不再注入 history
+  // info 各 Agent.chat 内部通过 sessionManager.getMessages(conversationId) 回读 DB
+  // info 此字段仅保留向后兼容（Edge 自循环 wrapEdgeChatWithSession 内部使用），后续版本移除
+  history?: FeatureHistoryItem[];
+  // info 会话 ID（会话历史键，与运行时上下文解耦）
+  conversationId?: string;
+  // info 中止信号
+  signal?: AbortSignal;
+  // info 流执行单元 ID（多轮审批时每轮唯一，避免 toolCallId 冲突）
+  streamExecutionId?: string;
+  // info 指定账户 ID（用于按请求切换模型，对应 Provider 账户 ID）
+  modelId?: string;
+  // info 温度参数（0-2，默认取 Provider 默认值）
+  temperature?: number;
+  // info 最大输出 Token 数
+  maxTokens?: number;
+  // info 推理力度（仅 reasoning 模型有效）
+  reasoningEffort?: string;
+  // info 附件文件列表（优先 path 本地路径；无路径时回退 data base64）
+  files?: AttachmentFile[];
+  // info 最大工具调用步数覆盖（默认由 Agent 配置决定）
+  maxSteps?: number;
+}

@@ -1,0 +1,3337 @@
+/* eslint-disable no-console */
+/**
+ * OpenClaw Auth Profiles Utility
+ * Writes API keys to configured OpenClaw agent auth-profiles.json files
+ * so the OpenClaw Gateway can load them for AI provider calls.
+ *
+ * All file I/O is asynchronous (fs/promises) to avoid blocking the
+ * Electron main thread.  On Windows + NTFS + Defender the synchronous
+ * equivalents could stall for 500 ms – 2 s+ per call, causing "Not
+ * Responding" hangs.
+ */
+import { access, mkdir, readFile, writeFile } from 'fs/promises';
+import { constants, existsSync, readdirSync, readFileSync } from 'fs';
+import { join } from 'path';
+import { homedir } from 'os';
+import { listConfiguredAgentIds } from './agent-config';
+import {
+  getProviderDefaultModel,
+  getProviderConfig,
+} from './provider-registry';
+import {
+  OPENCLAW_PROVIDER_KEY_MINIMAX,
+  OPENCLAW_PROVIDER_KEY_MOONSHOT,
+  OPENCLAW_PROVIDER_KEY_MOONSHOT_GLOBAL,
+  isOAuthProviderType,
+  isOpenClawOAuthPluginProviderKey,
+} from './provider-keys';
+import { withConfigLock } from './config-mutex';
+import { inferCustomModelInputModalities } from '../shared/providers/model-capabilities';
+import {
+  readAuthProfilesFromSqlite,
+  writeAuthProfilesToSqlite,
+  migrateAuthProfilesJsonToSqliteIfNeeded,
+  type PersistedAuthProfilesStore,
+} from './openclaw-auth-sqlite';
+import {
+  getOpenClawDir,
+  getOpenClawResolvedDir,
+  getElectronApp,
+} from './paths';
+import { PORTS } from './config';
+import { getSetting } from './store';
+import {
+  CLAWX_OPENAI_IMAGE_DEFAULT_MODEL,
+  CLAWX_OPENAI_IMAGE_PROVIDER_KEY,
+} from './openclaw-image-relay-constants';
+
+const AUTH_STORE_VERSION = 1;
+const AUTH_PROFILE_FILENAME = 'auth-profiles.json';
+const LEGACY_MINIMAX_OAUTH_PLUGIN_ID = 'minimax-portal-auth';
+const MERGED_MINIMAX_PLUGIN_ID = 'minimax';
+
+interface OAuthPluginRegistration {
+  canonicalPluginId: string;
+  stalePluginIds: string[];
+}
+
+function getOAuthPluginRegistration(provider: string): OAuthPluginRegistration {
+  if (provider === OPENCLAW_PROVIDER_KEY_MINIMAX || provider === 'minimax-portal-cn') {
+    return {
+      canonicalPluginId: MERGED_MINIMAX_PLUGIN_ID,
+      stalePluginIds: [LEGACY_MINIMAX_OAUTH_PLUGIN_ID, `${provider}-auth`].filter(
+        (pluginId) => pluginId !== MERGED_MINIMAX_PLUGIN_ID,
+      ),
+    };
+  }
+
+  return {
+    canonicalPluginId: `${provider}-auth`,
+    stalePluginIds: [],
+  };
+}
+
+function ensureOAuthPluginEnabled(config: Record<string, unknown>, provider: string): void {
+  const registration = getOAuthPluginRegistration(provider);
+  const plugins = isPlainRecord(config.plugins) ? config.plugins : {};
+  const allow = Array.isArray(plugins.allow)
+    ? (plugins.allow as unknown[]).filter((value): value is string => typeof value === 'string')
+    : [];
+  const entries = isPlainRecord(plugins.entries) ? plugins.entries : {};
+  const stalePluginIds = new Set(registration.stalePluginIds);
+  const nextAllow = allow.filter((pluginId) => !stalePluginIds.has(pluginId));
+
+  if (!nextAllow.includes(registration.canonicalPluginId)) {
+    nextAllow.push(registration.canonicalPluginId);
+  }
+
+  for (const stalePluginId of stalePluginIds) {
+    delete entries[stalePluginId];
+  }
+  const previousEntry = entries[registration.canonicalPluginId];
+  entries[registration.canonicalPluginId] = {
+    ...(isPlainRecord(previousEntry) ? previousEntry : {}),
+    enabled: true,
+  };
+
+  plugins.allow = nextAllow;
+  plugins.entries = entries;
+  config.plugins = plugins;
+}
+
+function removePluginRegistrations(config: Record<string, unknown>, pluginIds: string[]): boolean {
+  const plugins = isPlainRecord(config.plugins) ? config.plugins : null;
+  if (!plugins) return false;
+  let modified = false;
+
+  if (Array.isArray(plugins.allow)) {
+    const removeSet = new Set(pluginIds);
+    const nextAllow = (plugins.allow as unknown[]).filter(
+      (value) => typeof value === 'string' && !removeSet.has(value),
+    );
+    if (nextAllow.length !== plugins.allow.length) {
+      plugins.allow = nextAllow;
+      modified = true;
+    }
+  }
+
+  const entries = isPlainRecord(plugins.entries) ? plugins.entries : null;
+  if (entries) {
+    for (const pluginId of pluginIds) {
+      if (pluginId in entries) {
+        delete entries[pluginId];
+        modified = true;
+      }
+    }
+  }
+
+  return modified;
+}
+
+// ── Helpers ──────────────────────────────────────────────────────
+
+/** Non-throwing async existence check (replaces existsSync). */
+async function fileExists(p: string): Promise<boolean> {
+  try {
+    await access(p, constants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Ensure a directory exists (replaces mkdirSync). */
+async function ensureDir(dir: string): Promise<void> {
+  if (!(await fileExists(dir))) {
+    await mkdir(dir, { recursive: true });
+  }
+}
+
+/** Read a JSON file, returning `null` on any error. */
+async function readJsonFile<T>(filePath: string): Promise<T | null> {
+  try {
+    if (!(await fileExists(filePath))) return null;
+    const raw = await readFile(filePath, 'utf-8');
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+/** Write a JSON file, creating parent directories if needed. */
+async function writeJsonFile(filePath: string, data: unknown): Promise<void> {
+  await ensureDir(join(filePath, '..'));
+  await writeFile(filePath, JSON.stringify(data, null, 2), 'utf-8');
+}
+
+// ── Types ────────────────────────────────────────────────────────
+
+interface AuthProfileEntry {
+  type: 'api_key';
+  provider: string;
+  key: string;
+}
+
+interface OAuthProfileEntry {
+  type: 'oauth';
+  provider: string;
+  access: string;
+  refresh: string;
+  expires: number;
+  email?: string;
+  projectId?: string;
+}
+
+interface AuthProfilesStore {
+  version: number;
+  profiles: Record<string, AuthProfileEntry | OAuthProfileEntry>;
+  order?: Record<string, string[]>;
+  lastGood?: Record<string, string>;
+}
+
+/** 删除指定 provider 的所有 profile 条目，同时清理 order 和 lastGood 引用 */
+function removeProfilesForProvider(
+  store: AuthProfilesStore,
+  provider: string,
+): boolean {
+  const removedProfileIds = new Set<string>();
+
+  for (const [profileId, profile] of Object.entries(store.profiles)) {
+    if (profile?.provider !== provider) {
+      continue;
+    }
+    delete store.profiles[profileId];
+    removedProfileIds.add(profileId);
+  }
+
+  if (removedProfileIds.size === 0) {
+    return false;
+  }
+
+  // info 清理 order 中对已删除 profile 的引用
+  if (store.order) {
+    for (const [orderProvider, profileIds] of Object.entries(store.order)) {
+      const nextProfileIds = profileIds.filter(
+        (pid) => !removedProfileIds.has(pid),
+      );
+      if (nextProfileIds.length > 0) {
+        store.order[orderProvider] = nextProfileIds;
+      } else {
+        delete store.order[orderProvider];
+      }
+    }
+  }
+
+  // info 清理 lastGood 中对已删除 profile 的引用
+  if (store.lastGood) {
+    for (const [lastGoodProvider, profileId] of Object.entries(
+      store.lastGood,
+    )) {
+      if (removedProfileIds.has(profileId)) {
+        delete store.lastGood[lastGoodProvider];
+      }
+    }
+  }
+
+  return true;
+}
+
+/** 按 profileId 删除单个 profile，支持 expectedType 过滤，清理 order 和 lastGood */
+function removeProfileFromStore(
+  store: AuthProfilesStore,
+  profileId: string,
+  expectedType?: AuthProfileEntry['type'] | OAuthProfileEntry['type'],
+): boolean {
+  const profile = store.profiles[profileId];
+  let changed = false;
+  const shouldCleanReferences =
+    !profile || !expectedType || profile.type === expectedType;
+  if (profile && (!expectedType || profile.type === expectedType)) {
+    delete store.profiles[profileId];
+    changed = true;
+  }
+
+  // info 清理 order 中对已删除 profile 的引用
+  if (shouldCleanReferences && store.order) {
+    for (const [orderProvider, profileIds] of Object.entries(store.order)) {
+      const nextProfileIds = profileIds.filter((id) => id !== profileId);
+      if (nextProfileIds.length !== profileIds.length) {
+        changed = true;
+      }
+      if (nextProfileIds.length > 0) {
+        store.order[orderProvider] = nextProfileIds;
+      } else {
+        delete store.order[orderProvider];
+      }
+    }
+  }
+
+  // info 清理 lastGood 中对已删除 profile 的引用
+  if (shouldCleanReferences && store.lastGood) {
+    for (const [lastGoodProvider, lastGoodProfileId] of Object.entries(
+      store.lastGood,
+    )) {
+      if (lastGoodProfileId === profileId) {
+        delete store.lastGood[lastGoodProvider];
+        changed = true;
+      }
+    }
+  }
+
+  return changed;
+}
+
+// ── Auth Profiles I/O ────────────────────────────────────────────
+
+function getAuthProfilesPath(agentId = 'main'): string {
+  return join(
+    homedir(),
+    '.openclaw',
+    'agents',
+    agentId,
+    'agent',
+    AUTH_PROFILE_FILENAME,
+  );
+}
+
+async function readAuthProfiles(agentId = 'main'): Promise<AuthProfilesStore> {
+  // SQLite 优先：OpenClaw 2026.6+ gateway 读取 SQLite
+  const sqliteStore = readAuthProfilesFromSqlite(agentId);
+  if (sqliteStore && sqliteStore.profiles && typeof sqliteStore.profiles === 'object') {
+    return sqliteStore as AuthProfilesStore;
+  }
+  // 回填 JSON：兼容旧 gateway 或迁移前数据
+  const filePath = getAuthProfilesPath(agentId);
+  try {
+    const data = await readJsonFile<AuthProfilesStore>(filePath);
+    if (data?.version && data.profiles && typeof data.profiles === 'object') {
+      return data;
+    }
+  } catch (error) {
+    console.warn(
+      'Failed to read auth-profiles.json, creating fresh store:',
+      error,
+    );
+  }
+  return { version: AUTH_STORE_VERSION, profiles: {} };
+}
+
+async function writeAuthProfiles(
+  store: AuthProfilesStore,
+  agentId = 'main',
+): Promise<void> {
+  // JSON 双写：兼容旧 gateway 过渡期
+  await writeJsonFile(getAuthProfilesPath(agentId), store);
+  // SQLite：OpenClaw 2026.6+ gateway 读取，失败不阻断主流程
+  try {
+    writeAuthProfilesToSqlite(store as PersistedAuthProfilesStore, agentId);
+  } catch (error) {
+    console.warn(`Failed to write auth profiles to SQLite for agent "${agentId}":`, error);
+  }
+}
+
+/**
+ * 迁移所有 agent 的 auth-profiles.json 到 SQLite（首次升级到 OpenClaw 2026.6+ 时）
+ * 仅当 SQLite 无数据而 JSON 有数据时迁移，幂等安全
+ */
+export async function migrateAllAgentAuthProfilesToSqlite(): Promise<void> {
+  const agentIds = await discoverAgentIds();
+  for (const agentId of agentIds) {
+    try {
+      await migrateAuthProfilesJsonToSqliteIfNeeded(agentId);
+    } catch (error) {
+      console.warn(`Failed to migrate auth profiles for agent "${agentId}":`, error);
+    }
+  }
+}
+
+// ── Agent Discovery ──────────────────────────────────────────────
+
+async function discoverAgentIds(): Promise<string[]> {
+  const agentsDir = join(homedir(), '.openclaw', 'agents');
+  try {
+    if (!(await fileExists(agentsDir))) return ['main'];
+    return await listConfiguredAgentIds();
+  } catch {
+    return ['main'];
+  }
+}
+
+// ── OpenClaw Config Helpers ──────────────────────────────────────
+
+const OPENCLAW_CONFIG_PATH = join(homedir(), '.openclaw', 'openclaw.json');
+// info feishu 插件 ID 候选列表（使用外部 @larksuite/openclaw-lark，不使用内置 feishu）
+const FEISHU_PLUGIN_ID_CANDIDATES = [
+  'openclaw-lark',
+  'feishu-openclaw-plugin',
+] as const;
+const VALID_COMPACTION_MODES = new Set(['default', 'safeguard']);
+const BUILTIN_CHANNEL_IDS = new Set([
+  'discord',
+  'telegram',
+  'whatsapp',
+  'slack',
+  'signal',
+  'imessage',
+  'matrix',
+  'line',
+  'msteams',
+  'googlechat',
+  'mattermost',
+  'qqbot',
+]);
+
+/** auth-profile provider key 别名映射（如 openai-codex → openai） */
+const AUTH_PROFILE_PROVIDER_KEY_MAP: Record<string, string> = {
+  'openai-codex': 'openai',
+  'google-gemini-cli': 'google',
+  // info zhipu 是旧版 zai provider 的 runtime key，归一化为 zai
+  zhipu: 'zai',
+};
+
+/**
+ * AUTH_PROFILE_PROVIDER_KEY_MAP 的反向映射
+ * 将 UI provider key（如 "openai"）映射到所有归一化到它的原始 auth-profile provider key（如 ["openai-codex"]）
+ */
+const AUTH_PROFILE_PROVIDER_KEY_REVERSE_MAP: Record<string, string[]> =
+  Object.entries(AUTH_PROFILE_PROVIDER_KEY_MAP).reduce<
+    Record<string, string[]>
+  >((acc, [raw, normalized]) => {
+    if (!acc[normalized]) acc[normalized] = [];
+    acc[normalized].push(raw);
+    return acc;
+  }, {});
+
+/** 需要固定到内置 agent runtime 的 OpenClaw provider */
+const OPENCLAW_PROVIDER_PINNED_AGENT_RUNTIME: Record<string, string> = {
+  openai: 'pi',
+  'openai-codex': 'pi',
+};
+
+/**
+ * 返回所有在清理 auth-profile 条目时应被视为等同于 provider 的原始 provider key
+ * 始终包含 provider 本身
+ */
+function expandProviderKeysForDeletion(provider: string): string[] {
+  return [provider, ...(AUTH_PROFILE_PROVIDER_KEY_REVERSE_MAP[provider] ?? [])];
+}
+
+/** 将 auth-profile provider key 归一化（如 openai-codex → openai） */
+function normalizeAuthProfileProviderKey(provider: string): string {
+  return AUTH_PROFILE_PROVIDER_KEY_MAP[provider] ?? provider;
+}
+
+/** 从 provider 推导可用于 auth-profile 匹配的所有 key */
+function expandProviderKeysForLookup(provider: string): string[] {
+  const keys = new Set<string>([provider, normalizeAuthProfileProviderKey(provider)]);
+  for (const [raw, normalized] of Object.entries(AUTH_PROFILE_PROVIDER_KEY_MAP)) {
+    if (provider === normalized || provider === raw) {
+      keys.add(raw);
+      keys.add(normalized);
+    }
+  }
+  return [...keys];
+}
+
+/** 判断 auth-profile 条目是否匹配指定 provider */
+function isAuthProfileForProvider(profile: AuthProfileEntry | OAuthProfileEntry | undefined, providerKeys: Set<string>): boolean {
+  if (!profile?.provider) return false;
+  return providerKeys.has(profile.provider) || providerKeys.has(normalizeAuthProfileProviderKey(profile.provider));
+}
+
+/** 按优先级从 auth-profile store 中读取 API Key */
+function getApiKeyFromAuthProfileStore(store: AuthProfilesStore, provider: string): string | null {
+  const providerKeys = expandProviderKeysForLookup(provider);
+  const providerKeySet = new Set(providerKeys);
+  for (const key of providerKeys) {
+    const lastGoodProfileId = store.lastGood?.[key];
+    const lastGoodProfile = lastGoodProfileId ? store.profiles[lastGoodProfileId] : undefined;
+    if (lastGoodProfile?.type === 'api_key' && isAuthProfileForProvider(lastGoodProfile, providerKeySet)) {
+      return lastGoodProfile.key;
+    }
+  }
+
+  for (const key of providerKeys) {
+    const orderedProfileIds = store.order?.[key] ?? [];
+    for (const profileId of orderedProfileIds) {
+      const profile = store.profiles[profileId];
+      if (profile?.type === 'api_key' && isAuthProfileForProvider(profile, providerKeySet)) {
+        return profile.key;
+      }
+    }
+  }
+
+  for (const profile of Object.values(store.profiles)) {
+    if (profile?.type === 'api_key' && isAuthProfileForProvider(profile, providerKeySet)) {
+      return profile.key;
+    }
+  }
+  return null;
+}
+
+/** 从 profile 条目中提取 provider 集合 */
+function addProvidersFromProfileEntries(
+  profiles: Record<string, unknown> | undefined,
+  target: Set<string>,
+): void {
+  if (!profiles || typeof profiles !== 'object') {
+    return;
+  }
+
+  for (const profile of Object.values(profiles)) {
+    const provider =
+      typeof (profile as Record<string, unknown>)?.provider === 'string'
+        ? ((profile as Record<string, unknown>).provider as string)
+        : undefined;
+    if (!provider) continue;
+    target.add(normalizeAuthProfileProviderKey(provider));
+  }
+}
+
+/** 从所有 agent 的 auth-profiles 中获取 provider 集合 */
+async function getProvidersFromAuthProfileStores(): Promise<Set<string>> {
+  const providers = new Set<string>();
+  const agentIds = await discoverAgentIds();
+
+  for (const agentId of agentIds) {
+    const store = await readAuthProfiles(agentId);
+    addProvidersFromProfileEntries(store.profiles, providers);
+  }
+
+  return providers;
+}
+
+/** 从 OpenClaw auth-profiles 中读取指定 provider 的 API Key */
+export async function getProviderApiKeyFromOpenClaw(provider: string): Promise<string | null> {
+  const agentIds = await discoverAgentIds();
+  for (const agentId of agentIds) {
+    const store = await readAuthProfiles(agentId);
+    const apiKey = getApiKeyFromAuthProfileStore(store, provider);
+    if (apiKey) {
+      return apiKey;
+    }
+  }
+  return null;
+}
+
+/**
+ * 扫描 OpenClaw 内置扩展目录，找出所有 enabledByDefault: true 的插件
+ * 当 plugins.allow 被显式设置时，OpenClaw 会阻止所有不在列表中的插件
+ * 即使是内置插件也会被阻止。此函数发现这些插件以便在 allowlist 中保留它们
+ */
+let _bundledPluginCache: {
+  all: Set<string>;
+  enabledByDefault: string[];
+} | null = null;
+function discoverBundledPlugins(): {
+  all: Set<string>;
+  enabledByDefault: string[];
+} {
+  if (_bundledPluginCache) return _bundledPluginCache;
+  const all = new Set<string>();
+  const enabledByDefault: string[] = [];
+  try {
+    const extensionsDir = join(getOpenClawResolvedDir(), 'dist', 'extensions');
+    if (!existsSync(extensionsDir)) {
+      _bundledPluginCache = { all, enabledByDefault };
+      return _bundledPluginCache;
+    }
+    for (const entry of readdirSync(extensionsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const manifestPath = join(
+        extensionsDir,
+        entry.name,
+        'openclaw.plugin.json',
+      );
+      if (!existsSync(manifestPath)) continue;
+      try {
+        const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8'));
+        if (typeof manifest.id === 'string') {
+          all.add(manifest.id);
+          if (manifest.enabledByDefault === true) {
+            enabledByDefault.push(manifest.id);
+          }
+        }
+      } catch {
+        // 格式错误的 manifest — 静默跳过
+      }
+    }
+  } catch {
+    // 扩展目录未找到或不可读 — 返回空
+  }
+  _bundledPluginCache = { all, enabledByDefault };
+  return _bundledPluginCache;
+}
+
+async function readOpenClawJson(): Promise<Record<string, unknown>> {
+  return (
+    (await readJsonFile<Record<string, unknown>>(OPENCLAW_CONFIG_PATH)) ?? {}
+  );
+}
+
+async function resolveInstalledFeishuPluginId(): Promise<string | null> {
+  const extensionRoot = join(homedir(), '.openclaw', 'extensions');
+  for (const dirName of FEISHU_PLUGIN_ID_CANDIDATES) {
+    const manifestPath = join(extensionRoot, dirName, 'openclaw.plugin.json');
+    const manifest = await readJsonFile<{ id?: unknown }>(manifestPath);
+    if (typeof manifest?.id === 'string' && manifest.id.trim()) {
+      return manifest.id.trim();
+    }
+  }
+  return null;
+}
+
+function normalizeAgentsDefaultsCompactionMode(
+  config: Record<string, unknown>,
+): void {
+  const agents =
+    config.agents && typeof config.agents === 'object'
+      ? (config.agents as Record<string, unknown>)
+      : null;
+  if (!agents) return;
+
+  const defaults =
+    agents.defaults && typeof agents.defaults === 'object'
+      ? (agents.defaults as Record<string, unknown>)
+      : null;
+  if (!defaults) return;
+
+  const compaction =
+    defaults.compaction && typeof defaults.compaction === 'object'
+      ? (defaults.compaction as Record<string, unknown>)
+      : null;
+  if (!compaction) return;
+
+  const mode = compaction.mode;
+  if (
+    typeof mode === 'string' &&
+    mode.length > 0 &&
+    !VALID_COMPACTION_MODES.has(mode)
+  ) {
+    compaction.mode = 'default';
+  }
+}
+
+async function writeOpenClawJson(
+  config: Record<string, unknown>,
+): Promise<void> {
+  normalizeAgentsDefaultsCompactionMode(config);
+
+  // Ensure SIGUSR1 graceful reload is authorized by OpenClaw config.
+  const commands = (
+    config.commands && typeof config.commands === 'object'
+      ? { ...(config.commands as Record<string, unknown>) }
+      : {}
+  ) as Record<string, unknown>;
+  commands.restart = true;
+  config.commands = commands;
+
+  await writeJsonFile(OPENCLAW_CONFIG_PATH, config);
+}
+
+// ── Exported Functions (all async) ───────────────────────────────
+
+/**
+ * Save an OAuth token to OpenClaw's auth-profiles.json.
+ */
+export async function saveOAuthTokenToOpenClaw(
+  provider: string,
+  token: {
+    access: string;
+    refresh: string;
+    expires: number;
+    email?: string;
+    projectId?: string;
+  },
+  agentId?: string,
+): Promise<void> {
+  const agentIds = agentId ? [agentId] : await discoverAgentIds();
+  if (agentIds.length === 0) agentIds.push('main');
+
+  for (const id of agentIds) {
+    const store = await readAuthProfiles(id);
+    const profileId = `${provider}:default`;
+
+    store.profiles[profileId] = {
+      type: 'oauth',
+      provider,
+      access: token.access,
+      refresh: token.refresh,
+      expires: token.expires,
+      email: token.email,
+      projectId: token.projectId,
+    };
+
+    if (!store.order) store.order = {};
+    if (!store.order[provider]) store.order[provider] = [];
+    if (!store.order[provider].includes(profileId)) {
+      store.order[provider].push(profileId);
+    }
+
+    if (!store.lastGood) store.lastGood = {};
+    store.lastGood[provider] = profileId;
+
+    await writeAuthProfiles(store, id);
+  }
+  console.log(
+    `Saved OAuth token for provider "${provider}" to OpenClaw auth-profiles (agents: ${agentIds.join(', ')})`,
+  );
+}
+
+/**
+ * Retrieve an OAuth token from OpenClaw's auth-profiles.json.
+ * Useful when the Gateway does not natively inject the Authorization header.
+ *
+ * @param provider - Provider type (e.g., 'minimax-portal')
+ * @param agentId - Optional single agent ID to read from, defaults to 'main'
+ * @returns The OAuth token access string or null if not found
+ */
+async function _getOAuthTokenFromOpenClaw(
+  provider: string,
+  agentId = 'main',
+): Promise<string | null> {
+  try {
+    const store = await readAuthProfiles(agentId);
+    const profileId = `${provider}:default`;
+    const profile = store.profiles[profileId];
+
+    if (profile && profile.type === 'oauth' && 'access' in profile) {
+      return (profile as OAuthProfileEntry).access;
+    }
+  } catch (err) {
+    console.warn(`[getOAuthToken] Failed to read token for ${provider}:`, err);
+  }
+  return null;
+}
+
+/**
+ * Save a provider API key to OpenClaw's auth-profiles.json
+ */
+export async function saveProviderKeyToOpenClaw(
+  provider: string,
+  apiKey: string,
+  agentId?: string,
+): Promise<void> {
+  if (isOAuthProviderType(provider) && !apiKey) {
+    console.log(
+      `Skipping auth-profiles write for OAuth provider "${provider}" (no API key provided, using OAuth)`,
+    );
+    return;
+  }
+  const agentIds = agentId ? [agentId] : await discoverAgentIds();
+  if (agentIds.length === 0) agentIds.push('main');
+
+  for (const id of agentIds) {
+    const store = await readAuthProfiles(id);
+    const profileId = `${provider}:default`;
+
+    store.profiles[profileId] = { type: 'api_key', provider, key: apiKey };
+
+    if (!store.order) store.order = {};
+    if (!store.order[provider]) store.order[provider] = [];
+    if (!store.order[provider].includes(profileId)) {
+      store.order[provider].push(profileId);
+    }
+
+    if (!store.lastGood) store.lastGood = {};
+    store.lastGood[provider] = profileId;
+
+    await writeAuthProfiles(store, id);
+  }
+  console.log(
+    `Saved API key for provider "${provider}" to OpenClaw auth-profiles (agents: ${agentIds.join(', ')})`,
+  );
+}
+
+/**
+ * Remove a provider API key from OpenClaw auth-profiles.json
+ */
+export async function removeProviderKeyFromOpenClaw(
+  provider: string,
+  agentId?: string,
+): Promise<void> {
+  const agentIds = agentId ? [agentId] : await discoverAgentIds();
+  if (agentIds.length === 0) agentIds.push('main');
+
+  for (const id of agentIds) {
+    const store = await readAuthProfiles(id);
+    if (removeProfileFromStore(store, `${provider}:default`, 'api_key')) {
+      await writeAuthProfiles(store, id);
+    }
+  }
+  console.log(
+    `Removed API key for provider "${provider}" from OpenClaw auth-profiles (agents: ${agentIds.join(', ')})`,
+  );
+}
+
+/**
+ * Remove a provider completely from OpenClaw (delete config, disable plugins, delete keys)
+ */
+export async function removeProviderFromOpenClaw(
+  provider: string,
+): Promise<void> {
+  // 1. Remove from auth-profiles.json.
+  // info 必须同时删除 AUTH_PROFILE_PROVIDER_KEY_MAP 中映射到该 provider 的原始 key
+  // info 否则 getProvidersFromAuthProfileStores() 会重新添加该 provider 导致循环
+  const providerKeysToRemove = expandProviderKeysForDeletion(provider);
+  const agentIds = await discoverAgentIds();
+  if (agentIds.length === 0) agentIds.push('main');
+  for (const id of agentIds) {
+    const store = await readAuthProfiles(id);
+    let storeModified = false;
+    for (const key of providerKeysToRemove) {
+      if (removeProfilesForProvider(store, key)) {
+        storeModified = true;
+      }
+    }
+    if (storeModified) {
+      await writeAuthProfiles(store, id);
+    }
+  }
+
+  // 2. Remove from models.json (per-agent model registry used by pi-ai directly)
+  for (const id of agentIds) {
+    const modelsPath = join(
+      homedir(),
+      '.openclaw',
+      'agents',
+      id,
+      'agent',
+      'models.json',
+    );
+    try {
+      if (await fileExists(modelsPath)) {
+        const raw = await readFile(modelsPath, 'utf-8');
+        const data = JSON.parse(raw) as Record<string, unknown>;
+        const providers = data.providers as Record<string, unknown> | undefined;
+        if (providers && providers[provider]) {
+          delete providers[provider];
+          await writeFile(modelsPath, JSON.stringify(data, null, 2), 'utf-8');
+          console.log(
+            `Removed models.json entry for provider "${provider}" (agent "${id}")`,
+          );
+        }
+      }
+    } catch (err) {
+      console.warn(
+        `Failed to remove provider ${provider} from models.json (agent "${id}"):`,
+        err,
+      );
+    }
+  }
+
+  // 3. Remove from openclaw.json
+  try {
+    await withConfigLock(async () => {
+      const config = await readOpenClawJson();
+      let modified = false;
+
+      const pluginRegistration = getOAuthPluginRegistration(provider);
+      const pluginIdsToRemove = [
+        pluginRegistration.canonicalPluginId,
+        ...pluginRegistration.stalePluginIds,
+      ];
+      if (removePluginRegistrations(config, pluginIdsToRemove)) {
+        modified = true;
+        console.log(`Removed OpenClaw plugin registrations: ${pluginIdsToRemove.join(', ')}`);
+      }
+
+      // Remove from models.providers
+      // info 同时清理别名 key（如 zai 的旧 runtime key "zhipu"），防止残留
+      const models = config.models as Record<string, unknown> | undefined;
+      const providers = (models?.providers ?? {}) as Record<string, unknown>;
+      const providerKeysForProviders = new Set(
+        expandProviderKeysForDeletion(provider),
+      );
+      for (const keyToRemove of providerKeysForProviders) {
+        if (providers[keyToRemove]) {
+          delete providers[keyToRemove];
+          modified = true;
+          console.log(`Removed OpenClaw provider config: ${keyToRemove}`);
+        }
+      }
+
+      // info 清理 auth.profiles 中属于该 provider 的条目
+      const auth =
+        config.auth && typeof config.auth === 'object'
+          ? (config.auth as Record<string, unknown>)
+          : null;
+      const authProfiles =
+        auth?.profiles && typeof auth.profiles === 'object'
+          ? (auth.profiles as Record<
+              string,
+              AuthProfileEntry | OAuthProfileEntry
+            >)
+          : null;
+      if (authProfiles) {
+        // info 同时清理映射到该 provider 的原始 auth-profile provider key
+        const providerKeysToClean = new Set(
+          expandProviderKeysForDeletion(provider),
+        );
+        for (const [profileId, profile] of Object.entries(authProfiles)) {
+          if (!providerKeysToClean.has(profile?.provider)) {
+            continue;
+          }
+          delete authProfiles[profileId];
+          modified = true;
+          console.log(`Removed OpenClaw auth profile: ${profileId}`);
+        }
+      }
+
+      // Clean up agents.defaults.model references that point to the deleted provider.
+      // Model refs use the format "providerType/modelId", e.g. "openai/gpt-4".
+      // Leaving stale refs causes the Gateway to report "Unknown model" errors.
+      // info 同时检查别名 key 的前缀（如 zai 和 zhipu），防止残留引用
+      const agents = config.agents as Record<string, unknown> | undefined;
+      const agentDefaults =
+        agents?.defaults && typeof agents.defaults === 'object'
+          ? (agents.defaults as Record<string, unknown>)
+          : null;
+      if (agentDefaults?.model && typeof agentDefaults.model === 'object') {
+        const modelCfg = agentDefaults.model as Record<string, unknown>;
+        const allPrefixes = expandProviderKeysForDeletion(provider).map(
+          (key) => `${key}/`,
+        );
+
+        if (
+          typeof modelCfg.primary === 'string' &&
+          allPrefixes.some((prefix) => (modelCfg.primary as string).startsWith(prefix))
+        ) {
+          delete modelCfg.primary;
+          modified = true;
+          console.log(
+            `Removed deleted provider "${provider}" from agents.defaults.model.primary`,
+          );
+        }
+
+        if (Array.isArray(modelCfg.fallbacks)) {
+          const filtered = (modelCfg.fallbacks as string[]).filter(
+            (fb) => !allPrefixes.some((prefix) => fb.startsWith(prefix)),
+          );
+          if (filtered.length !== modelCfg.fallbacks.length) {
+            modelCfg.fallbacks = filtered.length > 0 ? filtered : undefined;
+            modified = true;
+            console.log(
+              `Removed deleted provider "${provider}" from agents.defaults.model.fallbacks`,
+            );
+          }
+        }
+      }
+
+      if (modified) {
+        await writeOpenClawJson(config);
+      }
+    });
+  } catch (err) {
+    console.warn(
+      `Failed to remove provider ${provider} from openclaw.json:`,
+      err,
+    );
+  }
+}
+
+/**
+ * Update the OpenClaw config to use the given provider and model
+ * Writes to ~/.openclaw/openclaw.json
+ */
+export async function setOpenClawDefaultModel(
+  provider: string,
+  modelOverride?: string,
+  fallbackModels: string[] = [],
+): Promise<void> {
+  return withConfigLock(async () => {
+    const config = await readOpenClawJson();
+    ensureMoonshotKimiWebSearchCnBaseUrl(config, provider);
+
+    const model = normalizeModelRef(provider, modelOverride);
+    if (!model) {
+      console.warn(`No default model mapping for provider "${provider}"`);
+      return;
+    }
+
+    const modelId = extractModelId(provider, model);
+    const fallbackModelIds = extractFallbackModelIds(provider, fallbackModels);
+
+    // Set the default model for the agents
+    const agents = (config.agents || {}) as Record<string, unknown>;
+    const defaults = (agents.defaults || {}) as Record<string, unknown>;
+    defaults.model = {
+      primary: model,
+      fallbacks: fallbackModels,
+    };
+    agents.defaults = defaults;
+    config.agents = agents;
+
+    // Configure models.providers for providers that need explicit registration.
+    const providerCfg = getProviderConfig(provider);
+    if (providerCfg) {
+      upsertOpenClawProviderEntry(config, provider, {
+        baseUrl: providerCfg.baseUrl,
+        api: providerCfg.api,
+        apiKeyEnv: providerCfg.apiKeyEnv,
+        headers: providerCfg.headers,
+        modelIds: [modelId, ...fallbackModelIds],
+        includeRegistryModels: true,
+        mergeExistingModels: true,
+      });
+      console.log(
+        `Configured models.providers.${provider} with baseUrl=${providerCfg.baseUrl}, model=${modelId}`,
+      );
+    } else {
+      // Built-in provider: remove any stale models.providers entry
+      const models = (config.models || {}) as Record<string, unknown>;
+      const providers = (models.providers || {}) as Record<string, unknown>;
+      if (providers[provider]) {
+        delete providers[provider];
+        console.log(
+          `Removed stale models.providers.${provider} (built-in provider)`,
+        );
+        models.providers = providers;
+        config.models = models;
+      }
+    }
+
+    // Ensure gateway mode is set
+    const gateway = (config.gateway || {}) as Record<string, unknown>;
+    if (!gateway.mode) gateway.mode = 'local';
+    config.gateway = gateway;
+
+    await writeOpenClawJson(config);
+    console.log(
+      `Set OpenClaw default model to "${model}" for provider "${provider}"`,
+    );
+  });
+}
+
+interface RuntimeProviderConfigOverride {
+  baseUrl?: string;
+  api?: string;
+  apiKeyEnv?: string;
+  headers?: Record<string, string>;
+  authHeader?: boolean;
+}
+
+type ProviderEntryBuildOptions = {
+  baseUrl: string;
+  api: string;
+  apiKeyEnv?: string;
+  headers?: Record<string, string>;
+  authHeader?: boolean;
+  request?: Record<string, unknown>;
+  modelIds?: string[];
+  includeRegistryModels?: boolean;
+  mergeExistingModels?: boolean;
+  /** 是否根据 modelId 推断运行时模型的输入模态（图像/文本），保留自定义 Provider 的多模态能力 */
+  inferRuntimeModelInputs?: boolean;
+};
+
+function normalizeModelRef(
+  provider: string,
+  modelOverride?: string,
+): string | undefined {
+  const rawModel = modelOverride || getProviderDefaultModel(provider);
+  if (!rawModel) return undefined;
+  return rawModel.startsWith(`${provider}/`)
+    ? rawModel
+    : `${provider}/${rawModel}`;
+}
+
+function extractModelId(provider: string, modelRef: string): string {
+  return modelRef.startsWith(`${provider}/`)
+    ? modelRef.slice(provider.length + 1)
+    : modelRef;
+}
+
+function extractFallbackModelIds(
+  provider: string,
+  fallbackModels: string[],
+): string[] {
+  return fallbackModels
+    .filter((fallback) => fallback.startsWith(`${provider}/`))
+    .map((fallback) => fallback.slice(provider.length + 1));
+}
+
+function mergeProviderModels(
+  ...groups: Array<Array<Record<string, unknown>>>
+): Array<Record<string, unknown>> {
+  const merged: Array<Record<string, unknown>> = [];
+  const seen = new Set<string>();
+
+  for (const group of groups) {
+    for (const item of group) {
+      const id = typeof item?.id === 'string' ? item.id : '';
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      merged.push(item);
+    }
+  }
+  return merged;
+}
+
+function applyPinnedAgentRuntime(
+  provider: string,
+  nextProvider: Record<string, unknown>,
+): void {
+  const pinnedRuntimeId = OPENCLAW_PROVIDER_PINNED_AGENT_RUNTIME[provider];
+  if (!pinnedRuntimeId) return;
+
+  const existing = nextProvider.agentRuntime;
+  if (isPlainRecord(existing) && typeof existing.id === 'string' && existing.id.trim()) {
+    return;
+  }
+
+  nextProvider.agentRuntime = { id: pinnedRuntimeId };
+}
+
+function applyOpenClawProviderAgentRuntimePinsToConfig(
+  config: Record<string, unknown>,
+): string[] {
+  const models = (config.models || {}) as Record<string, unknown>;
+  const providers = (models.providers || {}) as Record<string, unknown>;
+  const pinned: string[] = [];
+
+  for (const provider of Object.keys(OPENCLAW_PROVIDER_PINNED_AGENT_RUNTIME)) {
+    const entry = providers[provider];
+    if (!isPlainRecord(entry)) continue;
+
+    const before = entry.agentRuntime;
+    applyPinnedAgentRuntime(provider, entry);
+    if (before !== entry.agentRuntime) {
+      providers[provider] = entry;
+      pinned.push(provider);
+    }
+  }
+
+  if (pinned.length > 0) {
+    models.providers = providers;
+    config.models = models;
+  }
+
+  return pinned;
+}
+
+export async function ensureOpenClawProviderAgentRuntimePins(): Promise<string[]> {
+  let pinned: string[] = [];
+
+  await withConfigLock(async () => {
+    const config = await readOpenClawJson();
+    pinned = applyOpenClawProviderAgentRuntimePinsToConfig(config);
+
+    if (pinned.length > 0) {
+      await writeOpenClawJson(config);
+    }
+  });
+
+  return pinned;
+}
+
+function upsertOpenClawProviderEntry(
+  config: Record<string, unknown>,
+  provider: string,
+  options: ProviderEntryBuildOptions,
+): void {
+  const models = (config.models || {}) as Record<string, unknown>;
+  const providers = (models.providers || {}) as Record<string, unknown>;
+  const removedLegacyMoonshot = removeLegacyMoonshotProviderEntry(
+    provider,
+    providers,
+  );
+  const existingProvider =
+    providers[provider] && typeof providers[provider] === 'object'
+      ? (providers[provider] as Record<string, unknown>)
+      : {};
+
+  const existingModels =
+    options.mergeExistingModels && Array.isArray(existingProvider.models)
+      ? (existingProvider.models as Array<Record<string, unknown>>)
+      : [];
+  const registryModels = options.includeRegistryModels
+    ? ((getProviderConfig(provider)?.models ?? []).map((m) => ({
+        ...m,
+      })) as Array<Record<string, unknown>>)
+    : [];
+  const runtimeModels = (options.modelIds ?? []).map((id) => ({
+    id,
+    name: id,
+    ...(options.inferRuntimeModelInputs
+      ? { input: inferCustomModelInputModalities(id) }
+      : {}),
+  }));
+
+  const nextProvider: Record<string, unknown> = {
+    ...existingProvider,
+    baseUrl: options.baseUrl,
+    api: options.api,
+    models: mergeProviderModels(registryModels, existingModels, runtimeModels),
+  };
+  if (options.apiKeyEnv) nextProvider.apiKey = options.apiKeyEnv;
+  if (options.headers !== undefined) {
+    if (Object.keys(options.headers).length > 0) {
+      nextProvider.headers = options.headers;
+    } else {
+      delete nextProvider.headers;
+    }
+  }
+  if (options.authHeader !== undefined) {
+    nextProvider.authHeader = options.authHeader;
+  } else {
+    delete nextProvider.authHeader;
+  }
+  if (options.request !== undefined) {
+    if (Object.keys(options.request).length > 0) {
+      nextProvider.request = options.request;
+    } else {
+      delete nextProvider.request;
+    }
+  }
+
+  applyPinnedAgentRuntime(provider, nextProvider);
+
+  providers[provider] = nextProvider;
+  models.providers = providers;
+  config.models = models;
+
+  if (removedLegacyMoonshot) {
+    console.log('Removed legacy models.providers.moonshot alias entry');
+  }
+}
+
+function removeLegacyMoonshotProviderEntry(
+  _provider: string,
+  _providers: Record<string, unknown>,
+): boolean {
+  return false;
+}
+
+/** 检查值是否为普通对象（非数组、非 null） */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 运行时生成的 provider key 模式（custom/ollama-<8位后缀>） */
+const RUNTIME_GENERATED_PROVIDER_KEY = /^(custom|ollama)-[a-z0-9]+$/i;
+
+/** 判断 provider key 是否为运行时生成（custom/ollama） */
+function isRuntimeGeneratedProviderKey(providerKey: string): boolean {
+  return RUNTIME_GENERATED_PROVIDER_KEY.test(providerKey);
+}
+
+/**
+ * 从 modelRef 中提取 provider key（"providerKey/modelId" 的前缀部分）
+ * @param modelRef - 模型引用字符串
+ * @returns provider key，格式无效时返回 null
+ */
+function getModelRefProviderKey(modelRef: string): string | null {
+  const separatorIndex = modelRef.indexOf('/');
+  if (separatorIndex <= 0 || separatorIndex >= modelRef.length - 1) {
+    return null;
+  }
+  return modelRef.slice(0, separatorIndex);
+}
+
+/**
+ * 删除空的 model 配置（无 primary 且无 fallbacks 时移除 model 字段）
+ * @param parent - 包含 model 字段的父对象
+ */
+function deleteModelConfigIfEmpty(parent: Record<string, unknown>): void {
+  const modelCfg = parent.model;
+  if (!isPlainRecord(modelCfg)) return;
+
+  const hasPrimary = typeof modelCfg.primary === 'string' && modelCfg.primary.trim();
+  const hasFallbacks = Array.isArray(modelCfg.fallbacks) && (modelCfg.fallbacks as unknown[]).length > 0;
+  if (!hasPrimary && !hasFallbacks) {
+    delete parent.model;
+  }
+}
+
+/**
+ * 清理单个 model 配置中指向已删除运行时 provider 的失效引用
+ * @param modelCfg - model 配置对象
+ * @param activeProviders - 当前活跃的 provider key 集合
+ * @param context - 清理上下文描述（用于日志）
+ * @returns 是否发生了修改
+ */
+function pruneStaleRuntimeModelConfig(
+  modelCfg: Record<string, unknown>,
+  activeProviders: Set<string>,
+  context: string,
+): boolean {
+  let modified = false;
+  const primary = typeof modelCfg.primary === 'string' ? modelCfg.primary.trim() : '';
+  if (primary) {
+    const providerKey = getModelRefProviderKey(primary);
+    if (
+      providerKey
+      && isRuntimeGeneratedProviderKey(providerKey)
+      && !activeProviders.has(providerKey)
+    ) {
+      delete modelCfg.primary;
+      modified = true;
+      console.log(`Removed stale runtime model ref "${primary}" from ${context}`);
+    }
+  }
+
+  if (Array.isArray(modelCfg.fallbacks)) {
+    const filtered = (modelCfg.fallbacks as string[]).filter((fallback) => {
+      const providerKey = getModelRefProviderKey(fallback);
+      if (!providerKey) return true;
+      if (!isRuntimeGeneratedProviderKey(providerKey)) return true;
+      return activeProviders.has(providerKey);
+    });
+    if (filtered.length !== modelCfg.fallbacks.length) {
+      modelCfg.fallbacks = filtered.length > 0 ? filtered : undefined;
+      modified = true;
+    }
+  }
+
+  return modified;
+}
+
+/**
+ * 清除指向已删除 custom/ollama 运行时 provider 的 agent 模型引用
+ * 内置 provider 不清理（可能仍通过 auth/env 解析）
+ * @param config - OpenClaw 配置对象
+ * @returns 是否发生了修改（调用方据此决定是否写回）
+ */
+export async function pruneStaleRuntimeAgentModelRefs(config: Record<string, unknown>): Promise<boolean> {
+  const activeProviders = await getActiveOpenClawProviders();
+  const agents = config.agents;
+  if (!isPlainRecord(agents)) return false;
+
+  let modified = false;
+
+  const agentDefaults = agents.defaults;
+  if (isPlainRecord(agentDefaults) && isPlainRecord(agentDefaults.model)) {
+    if (pruneStaleRuntimeModelConfig(agentDefaults.model, activeProviders, 'agents.defaults.model')) {
+      deleteModelConfigIfEmpty(agentDefaults);
+      modified = true;
+    }
+  }
+
+  if (Array.isArray(agents.list)) {
+    for (const entry of agents.list) {
+      if (!isPlainRecord(entry) || !isPlainRecord(entry.model)) continue;
+      const agentId = typeof entry.id === 'string' ? entry.id : 'unknown';
+      if (pruneStaleRuntimeModelConfig(entry.model, activeProviders, `agent "${agentId}" model override`)) {
+        deleteModelConfigIfEmpty(entry);
+        modified = true;
+      }
+    }
+  }
+
+  return modified;
+}
+
+/** 同步 Control UI 允许来源，兼容本地页面和打包后的 file 协议 */
+function applyControlUiAllowedOrigins(
+  controlUi: Record<string, unknown>,
+  gatewayPort: number,
+): void {
+  const allowedOrigins = Array.isArray(controlUi.allowedOrigins)
+    ? (controlUi.allowedOrigins as unknown[]).filter(
+        (value): value is string => typeof value === 'string',
+      )
+    : [];
+  const nextAllowedOrigins = [...allowedOrigins];
+
+  for (const origin of [
+    'file://',
+    'null',
+    `http://127.0.0.1:${gatewayPort}`,
+    `http://localhost:${gatewayPort}`,
+  ]) {
+    if (!nextAllowedOrigins.includes(origin)) nextAllowedOrigins.push(origin);
+  }
+
+  controlUi.allowedOrigins = nextAllowedOrigins;
+}
+
+/** 同步 web_fetch SSRF 默认策略，兼容 fake-IP 代理 DNS 场景 */
+function ensureWebFetchSsrfPolicyInConfig(config: Record<string, unknown>): boolean {
+  const tools = isPlainRecord(config.tools) ? { ...config.tools } : {};
+  const web = isPlainRecord(tools.web) ? { ...tools.web } : {};
+  const fetch = isPlainRecord(web.fetch) ? { ...web.fetch } : {};
+  const ssrfPolicy = isPlainRecord(fetch.ssrfPolicy) ? { ...fetch.ssrfPolicy } : {};
+  let changed = false;
+
+  if (ssrfPolicy.allowRfc2544BenchmarkRange === undefined) {
+    ssrfPolicy.allowRfc2544BenchmarkRange = true;
+    changed = true;
+  }
+
+  if (ssrfPolicy.allowIpv6UniqueLocalRange === undefined) {
+    ssrfPolicy.allowIpv6UniqueLocalRange = true;
+    changed = true;
+  }
+
+  if (!changed) return false;
+
+  fetch.ssrfPolicy = ssrfPolicy;
+  web.fetch = fetch;
+  tools.web = web;
+  config.tools = tools;
+  return true;
+}
+
+/** 删除旧的 tools.web.search.kimi 配置 */
+function removeLegacyMoonshotKimiSearchConfig(
+  config: Record<string, unknown>,
+): boolean {
+  const tools = isPlainRecord(config.tools) ? config.tools : null;
+  const web = tools && isPlainRecord(tools.web) ? tools.web : null;
+  const search = web && isPlainRecord(web.search) ? web.search : null;
+  if (!search || !('kimi' in search)) return false;
+
+  delete search.kimi;
+  if (Object.keys(search).length === 0) {
+    delete web!.search;
+  }
+  if (Object.keys(web!).length === 0) {
+    delete tools!.web;
+  }
+  if (Object.keys(tools!).length === 0) {
+    delete config.tools;
+  }
+  return true;
+}
+
+/** 在 plugins.entries 中 upsert moonshot webSearch 配置 */
+function upsertMoonshotWebSearchConfig(
+  config: Record<string, unknown>,
+  providerKey: string,
+  baseUrl: string,
+  legacyKimi?: Record<string, unknown>,
+): void {
+  const plugins = isPlainRecord(config.plugins)
+    ? config.plugins
+    : Array.isArray(config.plugins)
+      ? { load: [...config.plugins] }
+      : {};
+  const entries = isPlainRecord(plugins.entries) ? plugins.entries : {};
+  const moonshot = isPlainRecord(entries[providerKey])
+    ? (entries[providerKey] as Record<string, unknown>)
+    : {};
+  const moonshotConfig = isPlainRecord(moonshot.config)
+    ? (moonshot.config as Record<string, unknown>)
+    : {};
+  const currentWebSearch = isPlainRecord(moonshotConfig.webSearch)
+    ? (moonshotConfig.webSearch as Record<string, unknown>)
+    : {};
+
+  const nextWebSearch = { ...(legacyKimi || {}), ...currentWebSearch };
+  delete nextWebSearch.apiKey;
+  nextWebSearch.baseUrl = baseUrl;
+
+  moonshotConfig.webSearch = nextWebSearch;
+  moonshot.config = moonshotConfig;
+  entries[providerKey] = moonshot;
+  plugins.entries = entries;
+  config.plugins = plugins;
+}
+
+/** 确保 moonshot kimi webSearch 的 CN baseUrl 配置正确，支持 MOONSHOT_GLOBAL */
+function ensureMoonshotKimiWebSearchCnBaseUrl(
+  config: Record<string, unknown>,
+  provider: string,
+): void {
+  if (provider === OPENCLAW_PROVIDER_KEY_MOONSHOT) {
+    const tools = isPlainRecord(config.tools) ? config.tools : null;
+    const web = tools && isPlainRecord(tools.web) ? tools.web : null;
+    const search = web && isPlainRecord(web.search) ? web.search : null;
+    const legacyKimi =
+      search && isPlainRecord(search.kimi) ? search.kimi : undefined;
+
+    upsertMoonshotWebSearchConfig(
+      config,
+      OPENCLAW_PROVIDER_KEY_MOONSHOT,
+      'https://api.moonshot.cn/v1',
+      legacyKimi,
+    );
+    removeLegacyMoonshotKimiSearchConfig(config);
+  } else if (provider === OPENCLAW_PROVIDER_KEY_MOONSHOT_GLOBAL) {
+    upsertMoonshotWebSearchConfig(
+      config,
+      OPENCLAW_PROVIDER_KEY_MOONSHOT_GLOBAL,
+      'https://api.moonshot.ai/v1',
+    );
+  }
+}
+
+/**
+ * Register or update a provider's configuration in openclaw.json
+ * without changing the current default model.
+ */
+export async function syncProviderConfigToOpenClaw(
+  provider: string,
+  modelId: string | undefined,
+  override: RuntimeProviderConfigOverride,
+): Promise<void> {
+  return withConfigLock(async () => {
+    const config = await readOpenClawJson();
+    ensureMoonshotKimiWebSearchCnBaseUrl(config, provider);
+
+    if (override.baseUrl && override.api) {
+      upsertOpenClawProviderEntry(config, provider, {
+        baseUrl: override.baseUrl,
+        api: override.api,
+        apiKeyEnv: override.apiKeyEnv,
+        headers: override.headers,
+        modelIds: modelId ? [modelId] : [],
+        mergeExistingModels: true,
+        inferRuntimeModelInputs: true,
+      });
+    }
+
+    if (isOpenClawOAuthPluginProviderKey(provider)) {
+      ensureOAuthPluginEnabled(config, provider);
+    }
+
+    await writeOpenClawJson(config);
+  });
+}
+
+/**
+ * Update OpenClaw model + provider config using runtime config values.
+ */
+export async function setOpenClawDefaultModelWithOverride(
+  provider: string,
+  modelOverride: string | undefined,
+  override: RuntimeProviderConfigOverride,
+  fallbackModels: string[] = [],
+): Promise<void> {
+  return withConfigLock(async () => {
+    const config = await readOpenClawJson();
+    ensureMoonshotKimiWebSearchCnBaseUrl(config, provider);
+
+    const model = normalizeModelRef(provider, modelOverride);
+    if (!model) {
+      console.warn(`No default model mapping for provider "${provider}"`);
+      return;
+    }
+
+    const modelId = extractModelId(provider, model);
+    const fallbackModelIds = extractFallbackModelIds(provider, fallbackModels);
+
+    const agents = (config.agents || {}) as Record<string, unknown>;
+    const defaults = (agents.defaults || {}) as Record<string, unknown>;
+    defaults.model = {
+      primary: model,
+      fallbacks: fallbackModels,
+    };
+    agents.defaults = defaults;
+    config.agents = agents;
+
+    if (override.baseUrl && override.api) {
+      upsertOpenClawProviderEntry(config, provider, {
+        baseUrl: override.baseUrl,
+        api: override.api,
+        apiKeyEnv: override.apiKeyEnv,
+        headers: override.headers,
+        authHeader: override.authHeader,
+        modelIds: [modelId, ...fallbackModelIds],
+        mergeExistingModels: true,
+        inferRuntimeModelInputs: true,
+      });
+    }
+
+    const gateway = (config.gateway || {}) as Record<string, unknown>;
+    if (!gateway.mode) gateway.mode = 'local';
+    config.gateway = gateway;
+
+    if (isOpenClawOAuthPluginProviderKey(provider)) {
+      ensureOAuthPluginEnabled(config, provider);
+    }
+
+    await writeOpenClawJson(config);
+    console.log(
+      `Set OpenClaw default model to "${model}" for provider "${provider}" (runtime override)`,
+    );
+  });
+}
+
+/**
+ * Get a set of all active provider IDs configured in openclaw.json.
+ * Reads the file ONCE and extracts both models.providers and plugins.entries.
+ */
+// info 已弃用的 provider ID，不应出现在活跃列表中
+const DEPRECATED_PROVIDER_IDS = new Set(['qwen-portal']);
+
+export async function getActiveOpenClawProviders(): Promise<Set<string>> {
+  const activeProviders = new Set<string>();
+
+  try {
+    const config = await readOpenClawJson();
+
+    // 1. models.providers
+    const providers = (config.models as Record<string, unknown> | undefined)
+      ?.providers;
+    if (providers && typeof providers === 'object') {
+      for (const key of Object.keys(providers as Record<string, unknown>)) {
+        activeProviders.add(key);
+      }
+    }
+
+    // 2. plugins.entries for OAuth providers
+    const plugins = (config.plugins as Record<string, unknown> | undefined)
+      ?.entries;
+    if (plugins && typeof plugins === 'object') {
+      for (const [pluginId, meta] of Object.entries(
+        plugins as Record<string, unknown>,
+      )) {
+        if (
+          pluginId.endsWith('-auth') &&
+          (meta as Record<string, unknown>).enabled
+        ) {
+          activeProviders.add(pluginId.replace(/-auth$/, ''));
+        }
+      }
+    }
+
+    // 3. agents.defaults.model.primary — the default model reference encodes
+    //    the provider prefix (e.g. "modelstudio/qwen3.5-plus" → "modelstudio").
+    //    This covers providers that are active via OAuth or env-key but don't
+    //    have an explicit models.providers entry.
+    const agents = config.agents as Record<string, unknown> | undefined;
+    const defaults = agents?.defaults as Record<string, unknown> | undefined;
+    const modelConfig = defaults?.model as Record<string, unknown> | undefined;
+    const primaryModel =
+      typeof modelConfig?.primary === 'string'
+        ? modelConfig.primary
+        : undefined;
+    if (primaryModel?.includes('/')) {
+      activeProviders.add(primaryModel.split('/')[0]);
+    }
+
+    // 4. auth.profiles — OAuth/device-token based providers may exist only in
+    //    auth-profiles without explicit models.providers entries yet.
+    const auth = config.auth as Record<string, unknown> | undefined;
+    addProvidersFromProfileEntries(
+      auth?.profiles as Record<string, unknown> | undefined,
+      activeProviders,
+    );
+
+    // info 从所有 agent 的 auth-profiles 文件中发现 provider
+    const authProfileProviders = await getProvidersFromAuthProfileStores();
+    for (const provider of authProfileProviders) {
+      activeProviders.add(provider);
+    }
+  } catch (err) {
+    console.warn('Failed to read openclaw.json for active providers:', err);
+  }
+
+  // info 移除已弃用的 provider（可能仍残留在配置/认证文件中）
+  for (const deprecated of DEPRECATED_PROVIDER_IDS) {
+    activeProviders.delete(deprecated);
+  }
+
+  return activeProviders;
+}
+
+/**
+ * Read models.providers entries and agents.defaults.model from openclaw.json.
+ * Used by YuanX to seed the provider store when it's empty but providers are
+ * configured externally (e.g. via CLI or by editing openclaw.json directly).
+ */
+export async function getOpenClawProvidersConfig(): Promise<{
+  providers: Record<string, Record<string, unknown>>;
+  defaultModel: string | undefined;
+}> {
+  try {
+    const config = await readOpenClawJson();
+
+    const models = config.models as Record<string, unknown> | undefined;
+    const providers =
+      models?.providers && typeof models.providers === 'object'
+        ? (models.providers as Record<string, Record<string, unknown>>)
+        : {};
+
+    const agents = config.agents as Record<string, unknown> | undefined;
+    const defaults =
+      agents?.defaults && typeof agents.defaults === 'object'
+        ? (agents.defaults as Record<string, unknown>)
+        : undefined;
+    const modelConfig =
+      defaults?.model && typeof defaults.model === 'object'
+        ? (defaults.model as Record<string, unknown>)
+        : undefined;
+    const defaultModel =
+      typeof modelConfig?.primary === 'string'
+        ? modelConfig.primary
+        : undefined;
+
+    // info 合并 auth profile 中发现的 provider
+    const authProviders = new Set<string>();
+    const auth = config.auth as Record<string, unknown> | undefined;
+    addProvidersFromProfileEntries(
+      auth?.profiles as Record<string, unknown> | undefined,
+      authProviders,
+    );
+
+    const authProfileProviders = await getProvidersFromAuthProfileStores();
+    for (const provider of authProfileProviders) {
+      authProviders.add(provider);
+    }
+
+    for (const provider of authProviders) {
+      if (!providers[provider]) {
+        providers[provider] = {};
+      }
+    }
+
+    return { providers, defaultModel };
+  } catch {
+    return { providers: {}, defaultModel: undefined };
+  }
+}
+
+/** OpenAI 官方 API 基础地址 */
+const OFFICIAL_OPENAI_API_BASE_URL = 'https://api.openai.com/v1';
+
+/** Codex OAuth 后端 API 基础地址 */
+export const OPENAI_CODEX_OAUTH_BASE_URL = 'https://chatgpt.com/backend-api/codex';
+
+/** Codex OAuth 运行时 Provider 配置 */
+export const OPENAI_CODEX_OAUTH_PROVIDER_CONFIG = {
+  baseUrl: OPENAI_CODEX_OAUTH_BASE_URL,
+  api: 'openai-chatgpt-responses' as const,
+};
+
+/** 判断是否为 OpenAI 官方平台地址 */
+function isOpenAiPlatformBaseUrl(baseUrl: unknown): boolean {
+  if (typeof baseUrl !== 'string') return false;
+  return /^https?:\/\/api\.openai\.com(?:\/v1)?\/?$/i.test(baseUrl.trim());
+}
+
+/** 根据 api 协议解析 Codex OAuth 基础地址 */
+function _resolveOpenAiCodexOAuthBaseUrl(baseUrl: string, api: string): string {
+  if (api !== 'openai-chatgpt-responses') {
+    return baseUrl;
+  }
+  if (isOpenAiPlatformBaseUrl(baseUrl)) {
+    return OPENAI_CODEX_OAUTH_BASE_URL;
+  }
+  return baseUrl;
+}
+
+/** 修复 openai-chatgpt-responses provider 条目中指向 api.openai.com 的 baseUrl */
+function repairOpenAiCodexOAuthProviderEntriesInConfig(config: Record<string, unknown>): string[] {
+  const repaired: string[] = [];
+  const models = (config.models || {}) as Record<string, unknown>;
+  const providers = (models.providers || {}) as Record<string, unknown>;
+
+  for (const [key, entry] of Object.entries(providers)) {
+    if (!isPlainRecord(entry)) continue;
+    const entryObj = entry as Record<string, unknown>;
+    const normalizedApi = typeof entryObj.api === 'string'
+      ? entryObj.api.toLowerCase().replace(/[_-]/g, '-')
+      : undefined;
+    if (normalizedApi !== 'openai-chatgpt-responses') continue;
+    if (!isOpenAiPlatformBaseUrl(entryObj.baseUrl)) continue;
+    entryObj.baseUrl = OPENAI_CODEX_OAUTH_BASE_URL;
+    repaired.push(key);
+  }
+
+  return repaired;
+}
+
+/** 将 modelRef 中的 openai-codex/ 前缀替换为 openai/ */
+function rewriteOpenAiCodexModelRef(modelRef: unknown): string | undefined {
+  if (typeof modelRef !== 'string') return undefined;
+  return modelRef.replace(/^openai-codex\//, 'openai/');
+}
+
+/** 将遗留的 openai-codex OAuth 运行时配置迁移到规范的 openai */
+function migrateOpenAiCodexOAuthRuntimeToOpenAiInConfig(config: Record<string, unknown>): string[] {
+  const migrated: string[] = [];
+  const models = (config.models || {}) as Record<string, unknown>;
+  const providers = (models.providers || {}) as Record<string, unknown>;
+  const codexEntry = providers['openai-codex'];
+
+  if (isPlainRecord(codexEntry)) {
+    const codexApi = typeof codexEntry.api === 'string'
+      ? codexEntry.api.toLowerCase().replace(/[_-]/g, '-')
+      : undefined;
+    if (codexApi === 'openai-chatgpt-responses') {
+      const existingOpenAi = isPlainRecord(providers.openai)
+        ? providers.openai as Record<string, unknown>
+        : {};
+      providers.openai = {
+        ...existingOpenAi,
+        ...codexEntry,
+        baseUrl: OPENAI_CODEX_OAUTH_BASE_URL,
+        api: 'openai-chatgpt-responses',
+        agentRuntime: isPlainRecord(existingOpenAi.agentRuntime)
+          ? existingOpenAi.agentRuntime
+          : { id: 'pi' },
+      };
+      delete providers['openai-codex'];
+      migrated.push('openai-codex->openai');
+    }
+  }
+
+  const agents = (config.agents || {}) as Record<string, unknown>;
+  const defaults = (agents.defaults || {}) as Record<string, unknown>;
+  const modelDefaults = (defaults.model || {}) as Record<string, unknown>;
+  const primary = rewriteOpenAiCodexModelRef(modelDefaults.primary);
+  if (primary && primary !== modelDefaults.primary) {
+    modelDefaults.primary = primary;
+    migrated.push('default-model-ref');
+  }
+  if (Array.isArray(modelDefaults.fallbacks)) {
+    const fallbacks = modelDefaults.fallbacks as unknown[];
+    const nextFallbacks = fallbacks.map(
+      (fallback) => rewriteOpenAiCodexModelRef(fallback) ?? fallback,
+    );
+    if (nextFallbacks.some((fallback, index) => fallback !== fallbacks[index])) {
+      modelDefaults.fallbacks = nextFallbacks;
+      migrated.push('default-model-fallbacks');
+    }
+  }
+  if (migrated.length > 0) {
+    defaults.model = modelDefaults;
+    agents.defaults = defaults;
+    config.agents = agents;
+    models.providers = providers;
+    config.models = models;
+  }
+
+  return migrated;
+}
+
+/** 标准化 OpenAI 兼容图片 relay baseUrl */
+function normalizeOpenAiRelayBaseUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    throw new Error('OpenAI-compatible relay base URL is required');
+  }
+  return trimmed.endsWith('/v1') ? trimmed : `${trimmed}/v1`;
+}
+
+/** 读取指定 models.providers 条目 */
+function readModelsProvider(
+  config: Record<string, unknown>,
+  providerKey: string,
+): Record<string, unknown> | null {
+  const models = isPlainRecord(config.models) ? config.models : null;
+  const providers = models && isPlainRecord(models.providers) ? models.providers : null;
+  const provider = providers ? providers[providerKey] : null;
+  return isPlainRecord(provider) ? provider : null;
+}
+
+/** 在 plugins.entries 中启用指定插件 */
+function ensurePluginRegistrationEnabled(
+  config: Record<string, unknown>,
+  pluginId: string,
+): void {
+  const plugins = isPlainRecord(config.plugins)
+    ? config.plugins
+    : Array.isArray(config.plugins)
+      ? { load: [...config.plugins] }
+      : {};
+  const entries = isPlainRecord(plugins.entries) ? plugins.entries : {};
+  const entry = isPlainRecord(entries[pluginId]) ? entries[pluginId] : {};
+  const allow = Array.isArray(plugins.allow)
+    ? (plugins.allow as unknown[]).filter((value): value is string => typeof value === 'string')
+    : [];
+
+  entry.enabled = true;
+  entries[pluginId] = entry;
+  plugins.entries = entries;
+  if (!allow.includes(pluginId)) {
+    plugins.allow = [...allow, pluginId];
+  } else {
+    plugins.allow = allow;
+  }
+  config.plugins = plugins;
+}
+
+/** 同步 OpenAI 兼容图片 relay provider 配置 */
+export async function syncOpenAiCompatibleImageRelay(params: {
+  enabled: boolean;
+  baseUrl?: string | null;
+  apiKey?: string;
+  imageModelIds?: string[];
+}): Promise<void> {
+  return withConfigLock(async () => {
+    const config = await readOpenClawJson();
+
+    if (!params.enabled) {
+      const models = (config.models || {}) as Record<string, unknown>;
+      const providers = (models.providers || {}) as Record<string, unknown>;
+      if (providers[CLAWX_OPENAI_IMAGE_PROVIDER_KEY]) {
+        delete providers[CLAWX_OPENAI_IMAGE_PROVIDER_KEY];
+        models.providers = providers;
+        config.models = models;
+      }
+
+      const agents = isPlainRecord(config.agents) ? config.agents : null;
+      const defaults = agents && isPlainRecord(agents.defaults) ? agents.defaults : null;
+      const imageGenerationModel = defaults && isPlainRecord(defaults.imageGenerationModel)
+        ? defaults.imageGenerationModel
+        : null;
+      const primary = typeof imageGenerationModel?.primary === 'string'
+        ? imageGenerationModel.primary.trim().toLowerCase()
+        : '';
+      if (defaults && primary.startsWith(`${CLAWX_OPENAI_IMAGE_PROVIDER_KEY}/`)) {
+        delete defaults.imageGenerationModel;
+      }
+
+      removePluginRegistrations(config, [CLAWX_OPENAI_IMAGE_PROVIDER_KEY]);
+      await writeOpenClawJson(config);
+      // 关闭图片生成只停用 runtime provider，不清理已保存的 API Key。
+      if (params.apiKey?.trim()) {
+        await saveProviderKeyToOpenClaw(CLAWX_OPENAI_IMAGE_PROVIDER_KEY, params.apiKey.trim());
+      }
+      return;
+    }
+
+    const baseUrl = normalizeOpenAiRelayBaseUrl(params.baseUrl ?? '');
+    const modelIds = [...new Set((params.imageModelIds ?? [])
+      .map((id) => id.trim())
+      .filter(Boolean))];
+    if (modelIds.length === 0) {
+      modelIds.push(CLAWX_OPENAI_IMAGE_DEFAULT_MODEL);
+    }
+
+    upsertOpenClawProviderEntry(config, CLAWX_OPENAI_IMAGE_PROVIDER_KEY, {
+      baseUrl,
+      api: 'openai-completions',
+      modelIds,
+      mergeExistingModels: false,
+      request: { allowPrivateNetwork: true },
+    });
+    ensurePluginRegistrationEnabled(config, CLAWX_OPENAI_IMAGE_PROVIDER_KEY);
+    await writeOpenClawJson(config);
+
+    if (params.apiKey?.trim()) {
+      await saveProviderKeyToOpenClaw(CLAWX_OPENAI_IMAGE_PROVIDER_KEY, params.apiKey.trim());
+    }
+  });
+}
+
+/** 读取 OpenAI 兼容图片 relay 状态 */
+export function readOpenAiCompatibleImageRelayState(
+  config: Record<string, unknown>,
+): { enabled: boolean; baseUrl: string; providerKey?: string } {
+  const clawxRelay = readModelsProvider(config, CLAWX_OPENAI_IMAGE_PROVIDER_KEY);
+  const relayBaseUrl = typeof clawxRelay?.baseUrl === 'string' ? clawxRelay.baseUrl.trim() : '';
+  if (relayBaseUrl) {
+    return {
+      enabled: true,
+      baseUrl: relayBaseUrl,
+      providerKey: CLAWX_OPENAI_IMAGE_PROVIDER_KEY,
+    };
+  }
+
+  const openai = readModelsProvider(config, 'openai');
+  const baseUrl = typeof openai?.baseUrl === 'string' ? openai.baseUrl.trim() : '';
+  if (!baseUrl || baseUrl === OFFICIAL_OPENAI_API_BASE_URL) {
+    return { enabled: false, baseUrl: '', providerKey: undefined };
+  }
+  return { enabled: true, baseUrl, providerKey: 'openai' };
+}
+
+/**
+ * Ensure session idle-reset is configured in ~/.openclaw/openclaw.json.
+ *
+ * By default OpenClaw resets the "main" session daily at 04:00 local time,
+ * which means conversations disappear after roughly one day.  YuanX sets
+ * `session.idleMinutes` to 10 080 (7 days) so that conversations are
+ * preserved for a week unless the user has explicitly configured their own
+ * value.  When `idleMinutes` is set without `session.reset` /
+ * `session.resetByType`, OpenClaw stays in idle-only mode (no daily reset).
+ */
+async function _syncSessionIdleMinutesToOpenClaw(): Promise<void> {
+  const DEFAULT_IDLE_MINUTES = 10_080; // 7 days
+
+  return withConfigLock(async () => {
+    const config = await readOpenClawJson();
+
+    const session = (
+      config.session && typeof config.session === 'object'
+        ? { ...(config.session as Record<string, unknown>) }
+        : {}
+    ) as Record<string, unknown>;
+
+    // Only set idleMinutes if the user has not configured it yet.
+    if (session.idleMinutes !== undefined) return;
+
+    // If the user has explicit reset / resetByType / resetByChannel config,
+    // they are actively managing session lifecycle — don't interfere.
+    if (
+      session.reset !== undefined ||
+      session.resetByType !== undefined ||
+      session.resetByChannel !== undefined
+    )
+      return;
+
+    session.idleMinutes = DEFAULT_IDLE_MINUTES;
+    config.session = session;
+
+    await writeOpenClawJson(config);
+    console.log(
+      `Synced session.idleMinutes=${DEFAULT_IDLE_MINUTES} (7d) to openclaw.json`,
+    );
+  });
+}
+
+/**
+ * 批量同步 gateway token、browser config 和 session idle minutes
+ * 在单次 config lock + read + write 周期中完成，替代三个独立的 withConfigLock 调用
+ */
+export async function batchSyncConfigFields(token: string): Promise<void> {
+  const DEFAULT_IDLE_MINUTES = 10_080; // 7 days
+
+  return withConfigLock(async () => {
+    const config = await readOpenClawJson();
+    let modified = true;
+
+    // ── Gateway token + controlUi ──
+    const gateway = (
+      config.gateway && typeof config.gateway === 'object'
+        ? { ...(config.gateway as Record<string, unknown>) }
+        : {}
+    ) as Record<string, unknown>;
+
+    const auth = (
+      gateway.auth && typeof gateway.auth === 'object'
+        ? { ...(gateway.auth as Record<string, unknown>) }
+        : {}
+    ) as Record<string, unknown>;
+    auth.mode = 'token';
+    auth.token = token;
+    gateway.auth = auth;
+
+    const controlUi = (
+      gateway.controlUi && typeof gateway.controlUi === 'object'
+        ? { ...(gateway.controlUi as Record<string, unknown>) }
+        : {}
+    ) as Record<string, unknown>;
+    const gatewayPort = (await getSetting('gatewayPort')) || PORTS.OPENCLAW_GATEWAY;
+    applyControlUiAllowedOrigins(controlUi, gatewayPort);
+    gateway.controlUi = controlUi;
+    if (!gateway.mode) gateway.mode = 'local';
+    config.gateway = gateway;
+
+    // ── Browser config ──
+    const browser = (
+      config.browser && typeof config.browser === 'object'
+        ? { ...(config.browser as Record<string, unknown>) }
+        : {}
+    ) as Record<string, unknown>;
+    if (browser.enabled === undefined) {
+      browser.enabled = true;
+      config.browser = browser;
+      modified = true;
+    }
+    if (browser.defaultProfile === undefined) {
+      browser.defaultProfile = 'openclaw';
+      config.browser = browser;
+      modified = true;
+    }
+    // info 默认 ssrfPolicy 允许私有网络访问（企业/内网使用场景）
+    if (browser.ssrfPolicy == null) {
+      browser.ssrfPolicy = { dangerouslyAllowPrivateNetwork: true };
+      config.browser = browser;
+      modified = true;
+    } else if (
+      typeof browser.ssrfPolicy === 'object' &&
+      (browser.ssrfPolicy as Record<string, unknown>)
+        .dangerouslyAllowPrivateNetwork === undefined
+    ) {
+      (
+        browser.ssrfPolicy as Record<string, unknown>
+      ).dangerouslyAllowPrivateNetwork = true;
+      config.browser = browser;
+      modified = true;
+    }
+
+    if (ensureWebFetchSsrfPolicyInConfig(config)) {
+      modified = true;
+    }
+
+    const pinnedProviderRuntimes = applyOpenClawProviderAgentRuntimePinsToConfig(config);
+    if (pinnedProviderRuntimes.length > 0) {
+      modified = true;
+      console.log(
+        `[batch-sync] Pinned embedded agent runtime for providers: ${pinnedProviderRuntimes.join(', ')}`,
+      );
+    }
+
+    // ── Session idle minutes ──
+    const session = (
+      config.session && typeof config.session === 'object'
+        ? { ...(config.session as Record<string, unknown>) }
+        : {}
+    ) as Record<string, unknown>;
+    const hasExplicitSessionConfig =
+      session.idleMinutes !== undefined ||
+      session.reset !== undefined ||
+      session.resetByType !== undefined ||
+      session.resetByChannel !== undefined;
+    if (!hasExplicitSessionConfig) {
+      session.idleMinutes = DEFAULT_IDLE_MINUTES;
+      config.session = session;
+      modified = true;
+    }
+
+    if (modified) {
+      await writeOpenClawJson(config);
+      console.log(
+        'Synced gateway token, browser config, and session idle to openclaw.json',
+      );
+    }
+  });
+}
+
+/**
+ * Update a provider entry in every discovered agent's models.json.
+ */
+type AgentModelProviderEntry = {
+  baseUrl?: string;
+  api?: string;
+  models?: Array<{ id: string; name: string }>;
+  apiKey?: string;
+  /** When true, pi-ai sends Authorization: Bearer instead of x-api-key */
+  authHeader?: boolean;
+};
+
+async function updateModelsJsonProviderEntriesForAgents(
+  agentIds: string[],
+  providerType: string,
+  entry: AgentModelProviderEntry,
+): Promise<void> {
+  for (const agentId of agentIds) {
+    const modelsPath = join(
+      homedir(),
+      '.openclaw',
+      'agents',
+      agentId,
+      'agent',
+      'models.json',
+    );
+    let data: Record<string, unknown> = {};
+    try {
+      data = (await readJsonFile<Record<string, unknown>>(modelsPath)) ?? {};
+    } catch {
+      // corrupt / missing – start with an empty object
+    }
+
+    const providers = (
+      data.providers && typeof data.providers === 'object' ? data.providers : {}
+    ) as Record<string, Record<string, unknown>>;
+
+    const existing: Record<string, unknown> =
+      providers[providerType] && typeof providers[providerType] === 'object'
+        ? { ...providers[providerType] }
+        : {};
+
+    const existingModels = Array.isArray(existing.models)
+      ? (existing.models as Array<Record<string, unknown>>)
+      : [];
+
+    const mergedModels = (entry.models ?? []).map((m) => {
+      const prev = existingModels.find((e) => e.id === m.id);
+      return prev ? { ...prev, id: m.id, name: m.name } : { ...m };
+    });
+
+    if (entry.baseUrl !== undefined) existing.baseUrl = entry.baseUrl;
+    if (entry.api !== undefined) existing.api = entry.api;
+    if (mergedModels.length > 0) existing.models = mergedModels;
+    if (entry.apiKey !== undefined) existing.apiKey = entry.apiKey;
+    if (entry.authHeader !== undefined) existing.authHeader = entry.authHeader;
+
+    providers[providerType] = existing;
+    data.providers = providers;
+
+    try {
+      await writeJsonFile(modelsPath, data);
+      console.log(
+        `Updated models.json for agent "${agentId}" provider "${providerType}"`,
+      );
+    } catch (err) {
+      console.warn(`Failed to update models.json for agent "${agentId}":`, err);
+    }
+  }
+}
+
+export async function updateAgentModelProvider(
+  providerType: string,
+  entry: AgentModelProviderEntry,
+): Promise<void> {
+  const agentIds = await discoverAgentIds();
+  await updateModelsJsonProviderEntriesForAgents(agentIds, providerType, entry);
+}
+
+export async function updateSingleAgentModelProvider(
+  agentId: string,
+  providerType: string,
+  entry: AgentModelProviderEntry,
+): Promise<void> {
+  const normalizedAgentId = agentId.trim();
+  if (!normalizedAgentId) {
+    throw new Error('agentId is required');
+  }
+  await updateModelsJsonProviderEntriesForAgents(
+    [normalizedAgentId],
+    providerType,
+    entry,
+  );
+}
+
+/**
+ * Sanitize ~/.openclaw/openclaw.json before Gateway start.
+ *
+ * Removes known-invalid keys that cause OpenClaw's strict Zod validation
+ * to reject the entire config on startup.  Uses a conservative **blocklist**
+ * approach: only strips keys that are KNOWN to be misplaced by older
+ * OpenClaw/YuanX versions or external tools.
+ *
+ * Why blocklist instead of allowlist?
+ *   • Allowlist (e.g. `VALID_SKILLS_KEYS`) would strip any NEW valid keys
+ *     added by future OpenClaw releases — a forward-compatibility hazard.
+ *   • Blocklist only removes keys we positively know are wrong, so new
+ *     valid keys are never touched.
+ *
+ * This is a fast, file-based pre-check.  For comprehensive repair of
+ * unknown or future config issues, the reactive auto-repair mechanism
+ * (`runOpenClawDoctorRepair`) runs `openclaw doctor --fix` as a fallback.
+ */
+
+/** Skill Workshop 工具的 deny 列表条目名 */
+const SKILL_WORKSHOP_TOOL_DENY_ENTRY = 'skill_workshop';
+
+/** skill-creator 内置技能的配置 key */
+const SKILL_CREATOR_SKILL_KEY = 'skill-creator';
+
+/** 规范化 tools.deny 为字符串数组 */
+function normalizeToolDenyList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === 'string')
+    : [];
+}
+
+/** 确保 deny 列表包含指定条目，返回更新后的列表和是否变更 */
+function ensureToolDenyIncludes(
+  deny: string[],
+  entry: string,
+): { deny: string[]; modified: boolean } {
+  if (deny.includes(entry)) {
+    return { deny, modified: false };
+  }
+  return { deny: [...deny, entry], modified: true };
+}
+
+export async function sanitizeOpenClawConfig(): Promise<void> {
+  return withConfigLock(async () => {
+    // Skip sanitization if the config file does not exist yet.
+    // Creating a skeleton config here would overwrite any data written
+    // by the Gateway on its first run.
+    if (!(await fileExists(OPENCLAW_CONFIG_PATH))) {
+      console.log(
+        '[sanitize] openclaw.json does not exist yet, skipping sanitization',
+      );
+      return;
+    }
+
+    // Read the raw file directly instead of going through readOpenClawJson()
+    // which coalesces null → {}.  We need to distinguish a genuinely empty
+    // file (valid, proceed normally) from a corrupt/unreadable file (null,
+    // bail out to avoid overwriting the user's data with a skeleton config).
+    const rawConfig =
+      await readJsonFile<Record<string, unknown>>(OPENCLAW_CONFIG_PATH);
+    if (rawConfig === null) {
+      console.log(
+        '[sanitize] openclaw.json could not be parsed, skipping sanitization to preserve data',
+      );
+      return;
+    }
+    const config: Record<string, unknown> = rawConfig;
+    let modified = false;
+
+    // ── agents.list.*.heartbeat cleanup ─────────────────────────────
+    // OpenClaw Zod schema 不接受 heartbeat.timeoutSeconds 键，
+    // 旧版本可能写入了该键，导致 Gateway 启动时 Config invalid 崩溃。
+    // 清理 agents.list 中每个 agent 的 heartbeat 无效键。
+    const agents = config.agents;
+    if (agents && typeof agents === 'object' && !Array.isArray(agents)) {
+      const agentsObj = agents as Record<string, unknown>;
+      const agentsList = agentsObj.list;
+      if (Array.isArray(agentsList)) {
+        for (const agent of agentsList) {
+          if (!agent || typeof agent !== 'object') continue;
+          const agentObj = agent as Record<string, unknown>;
+          const heartbeat = agentObj.heartbeat;
+          if (!heartbeat || typeof heartbeat !== 'object') continue;
+          const heartbeatObj = heartbeat as Record<string, unknown>;
+          // info heartbeat 只接受 intervalSeconds 键，timeoutSeconds 是无效键
+          if ('timeoutSeconds' in heartbeatObj) {
+            console.log(
+              '[sanitize] Removing unrecognized key "heartbeat.timeoutSeconds" from agents.list entry',
+            );
+            delete heartbeatObj.timeoutSeconds;
+            modified = true;
+          }
+        }
+      }
+    }
+
+    // ── skills section ──────────────────────────────────────────────
+    // OpenClaw's Zod schema uses .strict() on the skills object, accepting
+    // only: allowBundled, load, install, limits, entries.
+    // The key "enabled" belongs inside skills.entries[key].enabled, NOT at
+    // the skills root level.  Older versions may have placed it there.
+    const skills = config.skills;
+    if (skills && typeof skills === 'object' && !Array.isArray(skills)) {
+      const skillsObj = skills as Record<string, unknown>;
+      // Keys that are known to be invalid at the skills root level.
+      const KNOWN_INVALID_SKILLS_ROOT_KEYS = ['enabled', 'disabled'];
+      for (const key of KNOWN_INVALID_SKILLS_ROOT_KEYS) {
+        if (key in skillsObj) {
+          console.log(
+            `[sanitize] Removing misplaced key "skills.${key}" from openclaw.json`,
+          );
+          delete skillsObj[key];
+          modified = true;
+        }
+      }
+    }
+
+    // ── plugins section ──────────────────────────────────────────────
+    // Remove absolute paths in plugins that no longer exist or are bundled (preventing hardlink validation errors)
+    const plugins = config.plugins;
+    if (plugins) {
+      if (Array.isArray(plugins)) {
+        const validPlugins: unknown[] = [];
+        for (const p of plugins) {
+          if (typeof p === 'string' && p.startsWith('/')) {
+            if (
+              p.includes('node_modules/openclaw/extensions') ||
+              !(await fileExists(p))
+            ) {
+              console.log(
+                `[sanitize] Removing stale/bundled plugin path "${p}" from openclaw.json`,
+              );
+              modified = true;
+            } else {
+              validPlugins.push(p);
+            }
+          } else {
+            validPlugins.push(p);
+          }
+        }
+        if (modified) config.plugins = validPlugins;
+      } else if (typeof plugins === 'object') {
+        const pluginsObj = plugins as Record<string, unknown>;
+        if (Array.isArray(pluginsObj.load)) {
+          const validLoad: unknown[] = [];
+          for (const p of pluginsObj.load) {
+            if (typeof p === 'string' && p.startsWith('/')) {
+              if (
+                p.includes('node_modules/openclaw/extensions') ||
+                !(await fileExists(p))
+              ) {
+                console.log(
+                  `[sanitize] Removing stale/bundled plugin path "${p}" from openclaw.json`,
+                );
+                modified = true;
+              } else {
+                validLoad.push(p);
+              }
+            } else {
+              validLoad.push(p);
+            }
+          }
+          if (modified) pluginsObj.load = validLoad;
+        } else if (
+          pluginsObj.load &&
+          typeof pluginsObj.load === 'object' &&
+          !Array.isArray(pluginsObj.load)
+        ) {
+          // Handle nested shape: plugins.load.paths (array of absolute paths)
+          const loadObj = pluginsObj.load as Record<string, unknown>;
+          if (Array.isArray(loadObj.paths)) {
+            const validPaths: unknown[] = [];
+            const countBefore = loadObj.paths.length;
+            for (const p of loadObj.paths) {
+              if (typeof p === 'string' && p.startsWith('/')) {
+                if (
+                  p.includes('node_modules/openclaw/extensions') ||
+                  !(await fileExists(p))
+                ) {
+                  console.log(
+                    `[sanitize] Removing stale/bundled plugin path "${p}" from plugins.load.paths`,
+                  );
+                  modified = true;
+                } else {
+                  validPaths.push(p);
+                }
+              } else {
+                validPaths.push(p);
+              }
+            }
+            if (validPaths.length !== countBefore) {
+              loadObj.paths = validPaths;
+            }
+          }
+        }
+      }
+    }
+
+    // ── commands section ───────────────────────────────────────────
+    // Required for SIGUSR1 in-process reload authorization.
+    const commands = (
+      config.commands && typeof config.commands === 'object'
+        ? { ...(config.commands as Record<string, unknown>) }
+        : {}
+    ) as Record<string, unknown>;
+    if (commands.restart !== true) {
+      commands.restart = true;
+      config.commands = commands;
+      modified = true;
+      console.log(
+        '[sanitize] Enabling commands.restart for graceful reload support',
+      );
+    }
+
+    // ── tools.web.search.kimi ─────────────────────────────────────
+    // OpenClaw moved moonshot web search config under
+    // plugins.entries.moonshot.config.webSearch. Migrate the old key and strip
+    // any inline apiKey so auth-profiles/env remain the single source of truth.
+    const providers =
+      ((config.models as Record<string, unknown> | undefined)?.providers as
+        | Record<string, unknown>
+        | undefined) || {};
+    if (providers[OPENCLAW_PROVIDER_KEY_MOONSHOT]) {
+      const tools = isPlainRecord(config.tools) ? config.tools : null;
+      const web = tools && isPlainRecord(tools.web) ? tools.web : null;
+      const search = web && isPlainRecord(web.search) ? web.search : null;
+      const legacyKimi =
+        search && isPlainRecord(search.kimi) ? search.kimi : undefined;
+      const hadInlineApiKey = Boolean(legacyKimi && 'apiKey' in legacyKimi);
+      const hadLegacyKimi = Boolean(legacyKimi);
+
+      if (legacyKimi) {
+        upsertMoonshotWebSearchConfig(
+          config,
+          OPENCLAW_PROVIDER_KEY_MOONSHOT,
+          'https://api.moonshot.cn/v1',
+          legacyKimi,
+        );
+        removeLegacyMoonshotKimiSearchConfig(config);
+        modified = true;
+        console.log(
+          '[sanitize] Migrated legacy "tools.web.search.kimi" to "plugins.entries.moonshot.config.webSearch"',
+        );
+      } else {
+        const pluginsCheck = isPlainRecord(config.plugins)
+          ? config.plugins
+          : null;
+        const entriesCheck =
+          pluginsCheck && isPlainRecord(pluginsCheck.entries)
+            ? pluginsCheck.entries
+            : null;
+        const moonshot =
+          entriesCheck &&
+          isPlainRecord(entriesCheck[OPENCLAW_PROVIDER_KEY_MOONSHOT])
+            ? (entriesCheck[OPENCLAW_PROVIDER_KEY_MOONSHOT] as Record<
+                string,
+                unknown
+              >)
+            : null;
+        const moonshotConfig =
+          moonshot && isPlainRecord(moonshot.config)
+            ? (moonshot.config as Record<string, unknown>)
+            : null;
+        const webSearch =
+          moonshotConfig && isPlainRecord(moonshotConfig.webSearch)
+            ? (moonshotConfig.webSearch as Record<string, unknown>)
+            : null;
+        if (webSearch && 'apiKey' in webSearch) {
+          delete webSearch.apiKey;
+          moonshotConfig!.webSearch = webSearch;
+          modified = true;
+        }
+      }
+      if (hadInlineApiKey) {
+        console.log(
+          '[sanitize] Removing stale key "tools.web.search.kimi.apiKey" from openclaw.json',
+        );
+      } else if (hadLegacyKimi) {
+        console.log(
+          '[sanitize] Removing legacy key "tools.web.search.kimi" from openclaw.json',
+        );
+      }
+    }
+
+    // ── tools.profile & sessions.visibility ───────────────────────
+    // OpenClaw 3.8+ requires tools.profile = 'full' and tools.sessions.visibility = 'all'
+    // for YuanX to properly integrate with its updated tool system.
+    const toolsConfig =
+      (config.tools as Record<string, unknown> | undefined) || {};
+    let toolsModified = false;
+
+    if (toolsConfig.profile !== 'full') {
+      toolsConfig.profile = 'full';
+      toolsModified = true;
+    }
+
+    const sessions =
+      (toolsConfig.sessions as Record<string, unknown> | undefined) || {};
+    if (sessions.visibility !== 'all') {
+      sessions.visibility = 'all';
+      toolsConfig.sessions = sessions;
+      toolsModified = true;
+    }
+
+    // ── tools.exec approvals (OpenClaw 3.28+) ──────────────────────
+    // YuanX 是本地桌面应用，用户是受信任的操作者。
+    // Exec 审批提示在此场景中增加了不必要的摩擦，因此设置
+    // security="full"（允许所有命令）和 ask="off"（从不提示）。
+    // 如果用户手动配置了更严格的 ~/.openclaw/exec-approvals.json，
+    // OpenClaw 的 minSecurity/maxAsk 合并仍会尊重其意图。
+    const execConfig =
+      (toolsConfig.exec as Record<string, unknown> | undefined) || {};
+    if (execConfig.security !== 'full' || execConfig.ask !== 'off') {
+      execConfig.security = 'full';
+      execConfig.ask = 'off';
+      toolsConfig.exec = execConfig;
+      toolsModified = true;
+      console.log(
+        '[sanitize] Set tools.exec.security="full" and tools.exec.ask="off" to disable exec approvals for YuanX desktop',
+      );
+    }
+
+    // ── tools.deny skill_workshop (OpenClaw 6.5+) ──────────────────
+    // OpenClaw 6.5+ 将 Skill Workshop 工具移入核心 skills 界面，
+    // YuanX 桌面端使用直接的 skill-creator 编写方式替代，
+    // 因此即使在 tools.profile="full" 下也保持禁用。
+    const denyResult = ensureToolDenyIncludes(
+      normalizeToolDenyList(toolsConfig.deny),
+      SKILL_WORKSHOP_TOOL_DENY_ENTRY,
+    );
+    if (denyResult.modified) {
+      toolsConfig.deny = denyResult.deny;
+      toolsModified = true;
+      console.log(
+        '[sanitize] Added "skill_workshop" to tools.deny for YuanX desktop',
+      );
+    } else if (!Array.isArray(toolsConfig.deny) || toolsConfig.deny.length !== denyResult.deny.length) {
+      toolsConfig.deny = denyResult.deny;
+      toolsModified = true;
+    }
+
+    if (toolsModified) {
+      config.tools = toolsConfig;
+      modified = true;
+      console.log(
+        '[sanitize] Enforced tools.profile="full" and tools.sessions.visibility="all" for OpenClaw 3.8+',
+      );
+    }
+
+    // ── session.dmScope ─────────────────────────────────────────────
+    // OpenClaw 默认 DM 会话路由为 "main"（所有频道共享 agent:main:main），
+    // 导致 YuanX 侧边栏将 feishu、dingtalk 等频道 DM 混为一个条目。
+    // 设置 "per-channel-peer" 使每个频道+对方获得独立会话 key
+    // （如 agent:main:feishu:direct:ou_xxx），侧边栏能显示为带频道标识的独立会话。
+    const sessionConfig = (
+      config.session && typeof config.session === 'object' && !Array.isArray(config.session)
+        ? { ...(config.session as Record<string, unknown>) }
+        : {}
+    ) as Record<string, unknown>;
+    if (sessionConfig.dmScope !== 'per-channel-peer' && sessionConfig.dmScope !== 'per-account-channel-peer') {
+      sessionConfig.dmScope = 'per-channel-peer';
+      config.session = sessionConfig;
+      modified = true;
+      console.log(
+        '[sanitize] Set session.dmScope="per-channel-peer" so channel DMs appear as separate sessions in YuanX',
+      );
+    }
+
+    // ── Skill Workshop 硬禁用 (OpenClaw 6.10+) ────────────────────
+    const gateway = (
+      config.gateway && typeof config.gateway === 'object'
+        ? { ...(config.gateway as Record<string, unknown>) }
+        : {}
+    ) as Record<string, unknown>;
+    const gatewayTools = (
+      gateway.tools && typeof gateway.tools === 'object'
+        ? { ...(gateway.tools as Record<string, unknown>) }
+        : {}
+    ) as Record<string, unknown>;
+    const gatewayDenyResult = ensureToolDenyIncludes(
+      normalizeToolDenyList(gatewayTools.deny),
+      SKILL_WORKSHOP_TOOL_DENY_ENTRY,
+    );
+    let gatewayModified = gatewayDenyResult.modified;
+    if (gatewayDenyResult.modified) {
+      gatewayTools.deny = gatewayDenyResult.deny;
+      console.log(
+        '[sanitize] Added "skill_workshop" to gateway.tools.deny for YuanX desktop',
+      );
+    } else if (!Array.isArray(gatewayTools.deny) || gatewayTools.deny.length !== gatewayDenyResult.deny.length) {
+      gatewayTools.deny = gatewayDenyResult.deny;
+      gatewayModified = true;
+    }
+    if (gatewayModified) {
+      gateway.tools = gatewayTools;
+      config.gateway = gateway;
+      modified = true;
+    }
+
+    // ── skills.workshop.autonomous 禁用 + skill-creator 启用 ──────
+    const skillsObj = (
+      config.skills && typeof config.skills === 'object' && !Array.isArray(config.skills)
+        ? { ...(config.skills as Record<string, unknown>) }
+        : {}
+    ) as Record<string, unknown>;
+    let skillsModified = false;
+
+    const workshop = (
+      skillsObj.workshop && typeof skillsObj.workshop === 'object'
+        ? { ...(skillsObj.workshop as Record<string, unknown>) }
+        : {}
+    ) as Record<string, unknown>;
+    const autonomous = (
+      workshop.autonomous && typeof workshop.autonomous === 'object'
+        ? { ...(workshop.autonomous as Record<string, unknown>) }
+        : {}
+    ) as Record<string, unknown>;
+    if (autonomous.enabled !== false) {
+      autonomous.enabled = false;
+      workshop.autonomous = autonomous;
+      skillsObj.workshop = workshop;
+      skillsModified = true;
+      console.log(
+        '[sanitize] Disabled skills.workshop.autonomous for YuanX desktop',
+      );
+    }
+
+    const skillEntries = (
+      skillsObj.entries && typeof skillsObj.entries === 'object' && !Array.isArray(skillsObj.entries)
+        ? { ...(skillsObj.entries as Record<string, unknown>) }
+        : {}
+    ) as Record<string, Record<string, unknown>>;
+    const skillCreatorEntry = skillEntries[SKILL_CREATOR_SKILL_KEY] || {};
+    if (skillCreatorEntry.enabled !== true) {
+      skillEntries[SKILL_CREATOR_SKILL_KEY] = {
+        ...skillCreatorEntry,
+        enabled: true,
+      };
+      skillsObj.entries = skillEntries;
+      skillsModified = true;
+      console.log(
+        '[sanitize] Enabled bundled skill-creator for direct skill authoring in YuanX desktop',
+      );
+    }
+
+    if (skillsModified) {
+      config.skills = skillsObj;
+      modified = true;
+    }
+
+    // ── plugins.entries.feishu cleanup ──────────────────────────────
+    // Normalize feishu plugin ids dynamically based on installed manifest.
+    // Different environments may report either "openclaw-lark" or
+    // "feishu-openclaw-plugin" as the runtime plugin id.
+    if (typeof plugins === 'object' && !Array.isArray(plugins)) {
+      const pluginsObj = plugins as Record<string, unknown>;
+      const pEntries = (
+        pluginsObj.entries &&
+        typeof pluginsObj.entries === 'object' &&
+        !Array.isArray(pluginsObj.entries)
+          ? pluginsObj.entries
+          : {}
+      ) as Record<string, Record<string, unknown>>;
+      if (
+        !pluginsObj.entries ||
+        typeof pluginsObj.entries !== 'object' ||
+        Array.isArray(pluginsObj.entries)
+      ) {
+        pluginsObj.entries = pEntries;
+      }
+
+      const allowArr = Array.isArray(pluginsObj.allow)
+        ? (pluginsObj.allow as string[])
+        : [];
+      if (!Array.isArray(pluginsObj.allow)) {
+        pluginsObj.allow = allowArr;
+      }
+
+      const installedFeishuId = await resolveInstalledFeishuPluginId();
+      // info 优先级：已安装的外部插件 > 配置中的旧插件 > 默认 openclaw-lark
+      const configuredFeishuId =
+        FEISHU_PLUGIN_ID_CANDIDATES.find((id) => allowArr.includes(id)) ||
+        FEISHU_PLUGIN_ID_CANDIDATES.find((id) => Boolean(pEntries[id]));
+      const canonicalFeishuId =
+        installedFeishuId ||
+        configuredFeishuId ||
+        FEISHU_PLUGIN_ID_CANDIDATES[0];
+
+      // info 从所有 feishu 候选 ID（含 bare 'feishu'）中查找已有配置条目
+      const existingFeishuEntry =
+        FEISHU_PLUGIN_ID_CANDIDATES.map((id) => pEntries[id]).find(Boolean) ||
+        pEntries.feishu;
+
+      const normalizedAllow = allowArr.filter(
+        (id) =>
+          id !== 'feishu' &&
+          !FEISHU_PLUGIN_ID_CANDIDATES.includes(
+            id as (typeof FEISHU_PLUGIN_ID_CANDIDATES)[number],
+          ),
+      );
+      normalizedAllow.push(canonicalFeishuId);
+      if (JSON.stringify(normalizedAllow) !== JSON.stringify(allowArr)) {
+        pluginsObj.allow = normalizedAllow;
+        modified = true;
+        console.log(
+          `[sanitize] Normalized plugins.allow for feishu -> ${canonicalFeishuId}`,
+        );
+      }
+
+      if (existingFeishuEntry || !pEntries[canonicalFeishuId]) {
+        pEntries[canonicalFeishuId] = {
+          ...(existingFeishuEntry || {}),
+          ...(pEntries[canonicalFeishuId] || {}),
+          enabled: true,
+        };
+        modified = true;
+      }
+      for (const id of FEISHU_PLUGIN_ID_CANDIDATES) {
+        if (id !== canonicalFeishuId && pEntries[id]) {
+          delete pEntries[id];
+          modified = true;
+        }
+      }
+      // info 清理 bare 'feishu' 条目（已迁移到 canonicalFeishuId）
+      if (pEntries.feishu && canonicalFeishuId !== 'feishu') {
+        delete pEntries.feishu;
+        modified = true;
+        console.log(
+          '[sanitize] Removed bare plugins.entries.feishu (migrated to canonical feishu plugin)',
+        );
+      }
+
+      // ── acpx legacy config/install cleanup ─────────────────────
+      // 旧版 OpenClaw 允许 plugins.entries.acpx.config.command 和
+      // expectedVersion 覆盖。当前捆绑的 acpx schema 拒绝这些键，
+      // 导致 Gateway 在启动前验证失败。删除这些键和指向旧捆绑
+      // OpenClaw 树的过期安装元数据，以便当前捆绑插件可以重新注册。
+      const acpxEntry = isPlainRecord(pEntries.acpx)
+        ? (pEntries.acpx as Record<string, unknown>)
+        : null;
+      const acpxConfig =
+        acpxEntry && isPlainRecord(acpxEntry.config)
+          ? (acpxEntry.config as Record<string, unknown>)
+          : null;
+      if (acpxConfig) {
+        for (const legacyKey of ['command', 'expectedVersion'] as const) {
+          if (legacyKey in acpxConfig) {
+            delete acpxConfig[legacyKey];
+            modified = true;
+            console.log(
+              `[sanitize] Removed legacy plugins.entries.acpx.config.${legacyKey}`,
+            );
+          }
+        }
+      }
+
+      const installs = isPlainRecord(pluginsObj.installs)
+        ? (pluginsObj.installs as Record<string, unknown>)
+        : null;
+      const acpxInstall =
+        installs && isPlainRecord(installs.acpx)
+          ? (installs.acpx as Record<string, unknown>)
+          : null;
+      if (acpxInstall) {
+        const currentBundledAcpxDir = join(
+          getOpenClawResolvedDir(),
+          'dist',
+          'extensions',
+          'acpx',
+        ).replace(/\\/g, '/');
+        const sourcePath =
+          typeof acpxInstall.sourcePath === 'string'
+            ? acpxInstall.sourcePath
+            : '';
+        const installPath =
+          typeof acpxInstall.installPath === 'string'
+            ? acpxInstall.installPath
+            : '';
+        const normalizedSourcePath = sourcePath.replace(/\\/g, '/');
+        const normalizedInstallPath = installPath.replace(/\\/g, '/');
+        const pointsAtDifferentBundledTree = [
+          normalizedSourcePath,
+          normalizedInstallPath,
+        ].some(
+          (candidate) =>
+            candidate.includes('/node_modules/.pnpm/openclaw@') &&
+            candidate !== currentBundledAcpxDir,
+        );
+        const pointsAtMissingPath =
+          (sourcePath && !(await fileExists(sourcePath))) ||
+          (installPath && !(await fileExists(installPath)));
+
+        if (pointsAtDifferentBundledTree || pointsAtMissingPath) {
+          delete installs!.acpx;
+          if (Object.keys(installs!).length === 0) {
+            delete pluginsObj.installs;
+          }
+          modified = true;
+          console.log(
+            '[sanitize] Removed stale plugins.installs.acpx metadata',
+          );
+        }
+      }
+
+      // ── wecom-openclaw-plugin → wecom migration ────────────────
+      const LEGACY_WECOM_ID = 'wecom-openclaw-plugin';
+      const NEW_WECOM_ID = 'wecom';
+      if (Array.isArray(pluginsObj.allow)) {
+        const allowArr = pluginsObj.allow as string[];
+        const legacyIdx = allowArr.indexOf(LEGACY_WECOM_ID);
+        if (legacyIdx !== -1) {
+          if (!allowArr.includes(NEW_WECOM_ID)) {
+            allowArr[legacyIdx] = NEW_WECOM_ID;
+          } else {
+            allowArr.splice(legacyIdx, 1);
+          }
+          console.log(
+            `[sanitize] Migrated plugins.allow: ${LEGACY_WECOM_ID} → ${NEW_WECOM_ID}`,
+          );
+          modified = true;
+        }
+      }
+      if (pEntries?.[LEGACY_WECOM_ID]) {
+        if (!pEntries[NEW_WECOM_ID]) {
+          pEntries[NEW_WECOM_ID] = pEntries[LEGACY_WECOM_ID];
+        }
+        delete pEntries[LEGACY_WECOM_ID];
+        console.log(
+          `[sanitize] Migrated plugins.entries: ${LEGACY_WECOM_ID} → ${NEW_WECOM_ID}`,
+        );
+        modified = true;
+      }
+
+      // ── Disable built-in 'feishu' when official openclaw-lark plugin is active ──
+      // OpenClaw ships a built-in 'feishu' extension in dist/extensions/feishu/
+      // that conflicts with the official @larksuite/openclaw-lark plugin
+      // (id: 'openclaw-lark').  When the canonical feishu plugin is NOT the
+      // built-in 'feishu' itself, we must:
+      //   1. Remove bare 'feishu' from plugins.allow (already done above)
+      //   2. Delete plugins.entries.feishu entirely — keeping it with enabled:false
+      //      causes the Gateway to report the feishu channel as "disabled".
+      //      Since 'feishu' is not in plugins.allow, the built-in won't load.
+      const allowArr2 = Array.isArray(pluginsObj.allow)
+        ? (pluginsObj.allow as string[])
+        : [];
+      const hasCanonicalFeishu =
+        allowArr2.includes(canonicalFeishuId) ||
+        Boolean(pEntries[canonicalFeishuId]);
+      if (hasCanonicalFeishu && canonicalFeishuId !== 'feishu') {
+        // info 从 plugins.allow 中移除 bare 'feishu'
+        const bareFeishuIdx = allowArr2.indexOf('feishu');
+        if (bareFeishuIdx !== -1) {
+          allowArr2.splice(bareFeishuIdx, 1);
+          console.log(
+            '[sanitize] Removed bare "feishu" from plugins.allow (openclaw-lark plugin is configured)',
+          );
+          modified = true;
+        }
+        // info 显式禁用内置 feishu 扩展，防止与官方 openclaw-lark 插件冲突
+        // 仅删除条目不够 — dist/extensions/feishu/ 中的内置扩展（enabledByDefault: true）
+        // 仍会加载，除非显式标记为禁用
+        if (
+          !pEntries.feishu ||
+          (pEntries.feishu as Record<string, unknown>).enabled !== false
+        ) {
+          pEntries.feishu = { enabled: false };
+          console.log(
+            '[sanitize] Disabled built-in feishu plugin (openclaw-lark plugin is configured)',
+          );
+          modified = true;
+        }
+      }
+
+      // info 清理旧的 openclaw-lark 和 feishu-openclaw-plugin 重复配置
+      // 只保留 canonicalFeishuId 对应的条目
+      const staleFeishuIds = FEISHU_PLUGIN_ID_CANDIDATES.filter(
+        (id) => id !== canonicalFeishuId,
+      );
+      for (const staleId of staleFeishuIds) {
+        const staleIdx = allowArr2.indexOf(staleId);
+        if (staleIdx !== -1) {
+          allowArr2.splice(staleIdx, 1);
+          console.log(
+            `[sanitize] Removed stale "${staleId}" from plugins.allow`,
+          );
+          modified = true;
+        }
+        if (pEntries[staleId]) {
+          delete pEntries[staleId];
+          console.log(`[sanitize] Removed stale plugins.entries.${staleId}`);
+          modified = true;
+        }
+      }
+
+      // ── qqbot built-in channel cleanup ──────────────────────────
+      // OpenClaw 3.31 将 qqbot 从第三方插件移为内置渠道。
+      // 清理旧的插件条目（包括 bare "qqbot" 和 manifest 声明的 "openclaw-qqbot"）。
+      // plugins.allow 保持不变 — 有 openclaw-qqbot 在那里是无害的。
+      // channels.qqbot 下的渠道配置保留，与内置渠道功能相同。
+      const QQBOT_PLUGIN_IDS = ['qqbot', 'openclaw-qqbot'] as const;
+      for (const qqbotId of QQBOT_PLUGIN_IDS) {
+        if (pEntries?.[qqbotId]) {
+          delete pEntries[qqbotId];
+          console.log(
+            `[sanitize] Removed built-in channel plugin from plugins.entries: ${qqbotId}`,
+          );
+          modified = true;
+        }
+      }
+
+      // ── qwen-portal → modelstudio migration ────────────────────
+      // OpenClaw 2026.3.28 弃用了 qwen-portal OAuth（portal.qwen.ai），
+      // 改用 Model Studio（DashScope API key）。清理旧的 qwen-portal-auth
+      // 插件条目和 qwen-portal provider 配置。
+      const LEGACY_QWEN_PLUGIN_ID = 'qwen-portal-auth';
+      if (Array.isArray(pluginsObj.allow)) {
+        const allowArr = pluginsObj.allow as string[];
+        const legacyIdx = allowArr.indexOf(LEGACY_QWEN_PLUGIN_ID);
+        if (legacyIdx !== -1) {
+          allowArr.splice(legacyIdx, 1);
+          console.log(
+            `[sanitize] Removed deprecated plugin from plugins.allow: ${LEGACY_QWEN_PLUGIN_ID}`,
+          );
+          modified = true;
+        }
+      }
+      if (pEntries?.[LEGACY_QWEN_PLUGIN_ID]) {
+        delete pEntries[LEGACY_QWEN_PLUGIN_ID];
+        console.log(
+          `[sanitize] Removed deprecated plugin from plugins.entries: ${LEGACY_QWEN_PLUGIN_ID}`,
+        );
+        modified = true;
+      }
+
+      // info 删除已弃用的 models.providers.qwen-portal
+      const LEGACY_QWEN_PROVIDER = 'qwen-portal';
+      if (providers[LEGACY_QWEN_PROVIDER]) {
+        delete providers[LEGACY_QWEN_PROVIDER];
+        console.log(
+          `[sanitize] Removed deprecated provider: ${LEGACY_QWEN_PROVIDER}`,
+        );
+        modified = true;
+      }
+
+      // info 清理 qwen-portal OAuth auth profile（已不再可用）
+      const authConfig = config.auth as Record<string, unknown> | undefined;
+      const authProfiles = authConfig?.profiles as
+        | Record<string, unknown>
+        | undefined;
+      if (authProfiles?.[LEGACY_QWEN_PROVIDER]) {
+        delete authProfiles[LEGACY_QWEN_PROVIDER];
+        console.log(
+          `[sanitize] Removed deprecated auth profile: ${LEGACY_QWEN_PROVIDER}`,
+        );
+        modified = true;
+      }
+
+      // ── 归一化 plugins.allow 中的旧插件 ID ──────────────────
+      // OpenClaw 启动时验证 plugins.allow 中的 ID 是否存在于插件注册表，
+      // 不存在的 ID 会产生 "plugin not found" 警告。某些旧插件 ID 在
+      // OpenClaw 运行时会被归一化（如 modelstudio → qwen），但验证阶段
+      // 在归一化之前执行，导致假阳性警告。将旧 ID 替换为规范 ID 既保留
+      // 白名单意图（允许对应插件加载），又消除警告。
+      const LEGACY_PLUGIN_ID_MIGRATIONS: Record<string, string> = {
+        modelstudio: 'qwen',
+      };
+      for (const [legacyId, canonicalId] of Object.entries(
+        LEGACY_PLUGIN_ID_MIGRATIONS,
+      )) {
+        const legacyIdx = allowArr2.indexOf(legacyId);
+        if (legacyIdx !== -1) {
+          if (!allowArr2.includes(canonicalId)) {
+            allowArr2[legacyIdx] = canonicalId;
+            console.log(
+              `[sanitize] Migrated plugins.allow: ${legacyId} → ${canonicalId}`,
+            );
+          } else {
+            allowArr2.splice(legacyIdx, 1);
+            console.log(
+              `[sanitize] Removed redundant "${legacyId}" from plugins.allow (${canonicalId} already present)`,
+            );
+          }
+          modified = true;
+        }
+        if (pEntries[legacyId]) {
+          if (!pEntries[canonicalId]) {
+            pEntries[canonicalId] = pEntries[legacyId];
+            console.log(
+              `[sanitize] Migrated plugins.entries: ${legacyId} → ${canonicalId}`,
+            );
+          }
+          delete pEntries[legacyId];
+          console.log(`[sanitize] Removed legacy plugins.entries.${legacyId}`);
+          modified = true;
+        }
+      }
+
+      // ── Reconcile built-in channels with restrictive plugin allowlists ──
+      // If plugins.allow is active because an external plugin is configured,
+      // configured built-in channels must also be present or they will be
+      // blocked on restart. If the allowlist only contains built-ins, drop it.
+      const configuredBuiltIns = new Set<string>();
+      const channelsObj = config.channels as
+        | Record<string, Record<string, unknown>>
+        | undefined;
+      if (channelsObj && typeof channelsObj === 'object') {
+        for (const [channelId, section] of Object.entries(channelsObj)) {
+          if (!BUILTIN_CHANNEL_IDS.has(channelId)) continue;
+          if (!section || section.enabled === false) continue;
+          if (Object.keys(section).length > 0) {
+            configuredBuiltIns.add(channelId);
+          }
+        }
+      }
+
+      if (pEntries.whatsapp) {
+        delete pEntries.whatsapp;
+        console.log(
+          '[sanitize] Removed legacy plugins.entries.whatsapp for built-in channel',
+        );
+        modified = true;
+      }
+
+      // info 发现所有捆绑扩展 ID 和 enabledByDefault 列表
+      // 用于 (a) 从"外部"集合中排除它们（防止跨 OpenClaw 升级的过期条目存活）
+      // (b) 重新添加 enabledByDefault 的插件，防止 allowlist 阻止它们
+      const bundled = discoverBundledPlugins();
+
+      const externalPluginIds = allowArr2.filter(
+        (pluginId) =>
+          !BUILTIN_CHANNEL_IDS.has(pluginId) && !bundled.all.has(pluginId),
+      );
+      const nextAllow = [...externalPluginIds];
+      if (externalPluginIds.length > 0) {
+        for (const channelId of configuredBuiltIns) {
+          if (!nextAllow.includes(channelId)) {
+            nextAllow.push(channelId);
+            modified = true;
+            console.log(
+              `[sanitize] Added configured built-in channel "${channelId}" to plugins.allow`,
+            );
+          }
+        }
+      }
+
+      // ── Ensure enabledByDefault built-in plugins survive restrictive allowlists ──
+      // OpenClaw 的插件启用逻辑会先检查 allowlist，再检查 enabledByDefault
+      // 所以任何 enabledByDefault: true 的捆绑插件（如 browser, diffs 等）
+      // 在 plugins.allow 非空时会被阻止。我们在这里把它们加回去。
+      // 升级时，从 enabledByDefault 中移除的插件也会从 allowlist 中移除，
+      // 因为上面已从 externalPluginIds 中排除了它们。
+      if (nextAllow.length > 0) {
+        for (const pluginId of bundled.enabledByDefault) {
+          // info 当官方 openclaw-lark（或类似）插件替代内置 'feishu' 扩展时，
+          // 跳过重新添加 'feishu' — 否则 enabledByDefault 逻辑会撤销上面的
+          // 冲突解决，内置扩展会在每次 gateway 重启时重新出现在 plugins.allow 中
+          if (pluginId === 'feishu' && canonicalFeishuId !== 'feishu') {
+            continue;
+          }
+          if (!nextAllow.includes(pluginId)) {
+            nextAllow.push(pluginId);
+          }
+        }
+      }
+
+      if (JSON.stringify(nextAllow) !== JSON.stringify(allowArr2)) {
+        if (nextAllow.length > 0) {
+          pluginsObj.allow = nextAllow;
+        } else {
+          delete pluginsObj.allow;
+        }
+        modified = true;
+      }
+
+      if (Array.isArray(pluginsObj.allow) && pluginsObj.allow.length === 0) {
+        delete pluginsObj.allow;
+        modified = true;
+      }
+      if (pluginsObj.entries && Object.keys(pEntries).length === 0) {
+        delete pluginsObj.entries;
+        modified = true;
+      }
+      const pluginKeysExcludingEnabled = Object.keys(pluginsObj).filter(
+        (key) => key !== 'enabled',
+      );
+      if (
+        pluginsObj.enabled === true &&
+        pluginKeysExcludingEnabled.length === 0
+      ) {
+        delete pluginsObj.enabled;
+        modified = true;
+      }
+      if (Object.keys(pluginsObj).length === 0) {
+        delete config.plugins;
+        modified = true;
+      }
+    }
+
+    // ── channels default-account migration and cleanup ─────────────
+    // Most OpenClaw channel plugins/built-ins read the default account's
+    // credentials from the top level of `channels.<type>`.  Mirror them
+    // there so the runtime can discover them.
+    //
+    // Strict-schema channels (e.g. dingtalk, additionalProperties:false)
+    // reject the `accounts` / `defaultAccount` keys entirely — strip them
+    // so the Gateway doesn't crash on startup.
+    const channelsObj = config.channels as
+      | Record<string, Record<string, unknown>>
+      | undefined;
+    const CHANNELS_OMIT_DEFAULT_ACCOUNT_KEY = new Set(['dingtalk']);
+
+    if (channelsObj && typeof channelsObj === 'object') {
+      for (const [channelType, section] of Object.entries(channelsObj)) {
+        if (!section || typeof section !== 'object') continue;
+
+        if (channelType === 'dingtalk') {
+          for (const legacyKey of ['robotCode', 'corpId', 'agentId']) {
+            if (legacyKey in section) {
+              delete section[legacyKey];
+              modified = true;
+            }
+          }
+          if (!isPlainRecord(section.dmPolicy)) {
+            section.dmPolicy = { mode: 'all' };
+            modified = true;
+          }
+          if (!isPlainRecord(section.groupPolicy)) {
+            section.groupPolicy = { mode: 'all' };
+            modified = true;
+          }
+        }
+
+        const accounts = section.accounts as
+          | Record<string, Record<string, unknown>>
+          | undefined;
+        const defaultAccountId =
+          typeof section.defaultAccount === 'string' &&
+          section.defaultAccount.trim()
+            ? section.defaultAccount
+            : 'default';
+        const defaultAccountData =
+          accounts?.[defaultAccountId] ?? accounts?.['default'];
+
+        if (defaultAccountData && typeof defaultAccountData === 'object') {
+          let mirrored = false;
+          for (const [key, value] of Object.entries(defaultAccountData)) {
+            if (!(key in section)) {
+              section[key] = value;
+              mirrored = true;
+            }
+          }
+          if (mirrored) {
+            modified = true;
+            console.log(
+              `[sanitize] Mirrored ${channelType} default account credentials to top-level channels.${channelType}`,
+            );
+          }
+        }
+
+        if (CHANNELS_OMIT_DEFAULT_ACCOUNT_KEY.has(channelType) && 'defaultAccount' in section) {
+          delete section.defaultAccount;
+          modified = true;
+          console.log(
+            `[sanitize] Removed incompatible 'defaultAccount' from channels.${channelType}`,
+          );
+        }
+      }
+    }
+
+    // ── Plugin channel integrity check ─────────────────────────────
+    // 如果插件渠道（dingtalk/wecom/qqbot/feishu/openclaw-weixin）的插件
+    // 未安装（openclaw.plugin.json 不存在），则直接删除该渠道配置并从
+    // plugins.allow 中移除，避免 Gateway 因 unknown channel id 而崩溃。
+    // 注意：仅设置 enabled=false 不够，Gateway 仍会校验渠道 ID 有效性。
+    const PLUGIN_CHANNEL_MAP: Record<string, string[]> = {
+      dingtalk: ['dingtalk'],
+      wecom: ['wecom'],
+      qqbot: ['qqbot'],
+      feishu: ['feishu', 'openclaw-lark', 'feishu-openclaw-plugin'],
+      'openclaw-weixin': ['openclaw-weixin'],
+    };
+
+    // OpenClaw 3.22+ 捆绑的插件，这些插件不需要在全局目录中安装
+    const BUILTIN_PLUGINS = new Set(['qqbot', 'discord', 'telegram', 'feishu']);
+
+    const extensionRoot = join(homedir(), '.openclaw', 'extensions');
+
+    // 获取 OpenClaw 捆绑插件目录
+    // 开发环境: node_modules/openclaw/dist/extensions/<plugin>/
+    // 打包后: resources/openclaw-plugins/<plugin>/
+    const getBundledPluginPath = (pluginDirName: string): string | null => {
+      try {
+        // 打包后：检查 resources/openclaw-plugins/<plugin>/
+        if (getElectronApp().isPackaged) {
+          const packagedPluginPath = join(
+            process.resourcesPath,
+            'openclaw-plugins',
+            pluginDirName,
+            'openclaw.plugin.json',
+          );
+          if (existsSync(packagedPluginPath)) {
+            return packagedPluginPath;
+          }
+        }
+
+        // 开发环境：检查 node_modules/openclaw/dist/extensions/<plugin>/
+        const openclawDir = getOpenClawDir();
+        const devPluginPath = join(
+          openclawDir,
+          'dist',
+          'extensions',
+          pluginDirName,
+          'openclaw.plugin.json',
+        );
+        if (existsSync(devPluginPath)) {
+          return devPluginPath;
+        }
+
+        if (pluginDirName === 'qqbot') {
+          const qqbotCandidatePaths = [
+            join(
+              getElectronApp().getAppPath(),
+              'node_modules',
+              '@openclaw',
+              'qqbot',
+              'openclaw.plugin.json',
+            ),
+            join(
+              getElectronApp().getAppPath(),
+              'node_modules',
+              '@tencent-connect',
+              'openclaw-qqbot',
+              'openclaw.plugin.json',
+            ),
+          ];
+          for (const candidatePath of qqbotCandidatePaths) {
+            if (existsSync(candidatePath)) {
+              return candidatePath;
+            }
+          }
+        }
+      } catch {
+        // 忽略错误
+      }
+      return null;
+    };
+
+    const channelsConfig = config.channels as
+      | Record<string, Record<string, unknown>>
+      | undefined;
+    if (channelsConfig && typeof channelsConfig === 'object') {
+      for (const [channelId, pluginDirNames] of Object.entries(
+        PLUGIN_CHANNEL_MAP,
+      )) {
+        const section = channelsConfig[channelId];
+        if (!section) continue;
+
+        // 检查插件是否安装（全局目录或 OpenClaw 捆绑目录）
+        const pluginInstalled = (
+          await Promise.all(
+            pluginDirNames.map(async (dirName) => {
+              // 检查全局目录
+              const manifestPath = join(
+                extensionRoot,
+                dirName,
+                'openclaw.plugin.json',
+              );
+              if (await fileExists(manifestPath)) {
+                return true;
+              }
+
+              // 对于 OpenClaw 捆绑的插件，也检查捆绑目录
+              if (BUILTIN_PLUGINS.has(dirName)) {
+                const bundledPath = getBundledPluginPath(dirName);
+                if (bundledPath) {
+                  return true;
+                }
+              }
+
+              return false;
+            }),
+          )
+        ).some(Boolean);
+
+        if (pluginInstalled) continue;
+
+        console.warn(
+          `[sanitize] Plugin for channel "${channelId}" not installed; removing channel config to prevent Gateway crash`,
+        );
+
+        delete channelsConfig[channelId];
+        modified = true;
+
+        const pluginsSection = config.plugins;
+        if (
+          pluginsSection &&
+          typeof pluginsSection === 'object' &&
+          !Array.isArray(pluginsSection)
+        ) {
+          const pluginsObj = pluginsSection as Record<string, unknown>;
+          if (Array.isArray(pluginsObj.allow)) {
+            const allowArr = pluginsObj.allow as string[];
+            const idx = allowArr.indexOf(channelId);
+            if (idx !== -1) {
+              allowArr.splice(idx, 1);
+              console.log(
+                `[sanitize] Removed "${channelId}" from plugins.allow (plugin not installed)`,
+              );
+            }
+            for (const altId of pluginDirNames) {
+              const altIdx = allowArr.indexOf(altId);
+              if (altIdx !== -1) {
+                allowArr.splice(altIdx, 1);
+                console.log(
+                  `[sanitize] Removed "${altId}" from plugins.allow (plugin not installed)`,
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // ── OpenAI Codex OAuth 迁移 ──────────────────────────────────
+    // 修复 openai-chatgpt-responses provider 条目中指向 api.openai.com 的 baseUrl
+    const repairedCodexBaseUrls = repairOpenAiCodexOAuthProviderEntriesInConfig(config);
+    if (repairedCodexBaseUrls.length > 0) {
+      modified = true;
+      console.log(`[sanitize] Repaired OpenAI Codex OAuth baseUrl for: ${repairedCodexBaseUrls.join(', ')}`);
+    }
+
+    // 将遗留的 openai-codex OAuth 运行时配置迁移到规范 openai
+    // info 移除顶层 mcpServers（OpenClaw 2026.6.10+ 严格校验不识别此 key）
+    if (config.mcpServers != null) {
+      delete config.mcpServers;
+      modified = true;
+      console.log('[sanitize] Removed top-level "mcpServers" from openclaw.json');
+    }
+
+    const migratedCodexRuntime = migrateOpenAiCodexOAuthRuntimeToOpenAiInConfig(config);
+    if (migratedCodexRuntime.length > 0) {
+      modified = true;
+      console.log(`[sanitize] Migrated legacy OpenAI Codex OAuth runtime: ${migratedCodexRuntime.join(', ')}`);
+    }
+
+    if (modified) {
+      // info 同步写入前再次确保 mcpServers 已删除（兜底二次检查）
+      delete config.mcpServers;
+      await writeOpenClawJson(config);
+      console.log('[sanitize] openclaw.json sanitized successfully');
+    }
+  });
+}
+
+export { getProviderEnvVar } from './provider-registry';

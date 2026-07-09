@@ -1,0 +1,35 @@
+// info Provider 模块统一入口
+// info 导出扩展注册、配置构建、端点解析、ID 映射、验证工具和自定义 Provider
+
+export { initializeProviderExtensions, coreExtensions, appExtensions } from './extensions';
+export { buildProviderConfig } from './config';
+export type { ProviderConfig } from './config';
+export { resolveEndpoint } from './endpoint';
+export type { ResolvedEndpoint } from './endpoint';
+export { resolveAiSdkProviderId } from './aiSdkProviderId';
+export type { AiSdkProviderId } from './aiSdkProviderId';
+export { safeParseSchema, providerConfigSchema, streamChatParamsSchema } from './validation/safeParse';
+
+// info 自定义 Provider 导出
+export {
+  createSiliconProvider,
+  createZhipuProvider,
+  createDashScopeProvider,
+  createPpioProvider,
+  createModelscopeProvider,
+  createAihubmixProvider,
+  createNewApiProvider,
+  createDmxapiProvider,
+  createOvmsProvider,
+} from './custom';
+export type {
+  SiliconProviderSettings,
+  ZhipuProviderSettings,
+  DashScopeProviderSettings,
+  PpioProviderSettings,
+  ModelscopeProviderSettings,
+  AihubmixProviderSettings,
+  NewApiProviderSettings,
+  DmxapiProviderSettings,
+  OvmsProviderSettings,
+} from './custom';

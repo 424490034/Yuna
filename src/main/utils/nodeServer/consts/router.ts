@@ -1,0 +1,1004 @@
+// todo 带/socket/为socket专属路由 会自动注册
+export enum NodeIPCServerUrl {
+  Message = '/message',
+  ListenToResponder = '/listen/to/responder',
+
+  // info 系统全局配置接口
+  SystemGlobalQuery = '/system/global/query',
+  // info 开启/关闭桌面应用快捷键注册
+  SystemGlobalUpdateAppShortcut = '/system/global/update/appShortcut',
+  // info 开启/关闭 OTel 链路追踪（生产构建也可启用）
+  SystemGlobalUpdateTrace = '/system/global/update/trace',
+  // info 查询指定 topic/trace 下的所有 span 数据（供 renderer trace viewer 轮询展示）
+  SystemGlobalGetTraceData = '/system/global/get/trace/data',
+  // info 清空本地 trace 数据（内存 + 磁盘文件）
+  SystemGlobalCleanTraceData = '/system/global/clean/trace/data',
+
+  // info AI配置相关接口
+  AIControlQuery = '/ai/control/query',
+  AIControlEdit = '/ai/control/edit',
+
+  // info OpenClaw配置相关接口
+  OpenClawControlQuery = '/ai/openclawControl/query',
+  OpenClawControlEdit = '/ai/openclawControl/edit',
+
+  // info AI对话相关接口
+  AIAudioTTS = '/ai/audio/tts',
+  AIAudioSTT = '/ai/audio/stt',
+  AIAudioEnhancePrompt = '/ai/audio/enhancePrompt',
+
+  // info AI图片生成接口
+  AIImageEnhancePrompt = '/ai/image/enhancePrompt',
+  AIImageOpenAIGenerate = '/ai/image/openai/generate',
+  AIImageMidjourneyImagine = '/ai/image/midjourney/imagine',
+  AIImageMidjourneyAction = '/ai/image/midjourney/action',
+  AIImageMidjourneyBlend = '/ai/image/midjourney/blend',
+  AIImageMidjourneyDescribe = '/ai/image/midjourney/describe',
+  AIImageMidjourneyGetTask = '/ai/image/midjourney/getTask',
+  AIImageFluxGenerate = '/ai/image/flux/generate',
+  AIImageFluxGetTask = '/ai/image/flux/getTask',
+  AIImageSeedreamGenerate = '/ai/image/seedream/generate',
+  AIImageSeedreamGetTask = '/ai/image/seedream/getTask',
+
+  // info AI视频生成接口
+  AIVideoEnhancePrompt = '/ai/video/enhancePrompt',
+  AIVideoSoraGenerate = '/ai/video/sora/generate',
+  AIVideoKlingText2Video = '/ai/video/kling/text2video',
+  AIVideoKlingImage2Video = '/ai/video/kling/image2video',
+  AIVideoKlingGetTask = '/ai/video/kling/getTask',
+  AIVideoVeoGenerate = '/ai/video/veo/generate',
+  AIVideoVeoGetTask = '/ai/video/veo/getTask',
+  AIVideoSeedanceGenerate = '/ai/video/seedance/generate',
+  AIVideoSeedanceGetTask = '/ai/video/seedance/getTask',
+
+  // info AI音乐生成接口
+  AIMusicSunoGenerateMusic = '/ai/music/suno/generateMusic',
+  AIMusicSunoGenerateLyrics = '/ai/music/suno/generateLyrics',
+  AIMusicSunoUploadAudio = '/ai/music/suno/uploadAudio',
+  AIMusicSunoConcatMusic = '/ai/music/suno/concatMusic',
+  AIMusicSunoGetTask = '/ai/music/suno/getTask',
+  AIMusicSunoGetFeed = '/ai/music/suno/getFeed',
+  AIMusicSunoFetchTasks = '/ai/music/suno/fetchTasks',
+
+  // info AI 通用会话管理（featureType 区分 Edge/Terminal/Desktop/Wallpaper）
+  AISessionsList = '/ai/sessions/list',
+  AISessionsGet = '/ai/sessions/get',
+  AISessionsCreate = '/ai/sessions/create',
+  AISessionsRename = '/ai/sessions/rename',
+  AISessionsClear = '/ai/sessions/clear',
+  AISessionsClearAll = '/ai/sessions/clearAll',
+
+  // info AI媒体模块 - 图片（会话/消息/任务/激活会话）
+  AIMediaImageActiveKeyGet = '/ai/media/image/activeKey/get',
+  AIMediaImageActiveKeySet = '/ai/media/image/activeKey/set',
+  AIMediaImageConversationCreate = '/ai/media/image/conversation/create',
+  AIMediaImageConversationList = '/ai/media/image/conversation/list',
+  AIMediaImageConversationDetail = '/ai/media/image/conversation/detail',
+  AIMediaImageConversationEdit = '/ai/media/image/conversation/edit',
+  AIMediaImageConversationDel = '/ai/media/image/conversation/del',
+  AIMediaImageMessageCreate = '/ai/media/image/message/create',
+  AIMediaImageMessageList = '/ai/media/image/message/list',
+  AIMediaImageMessageDel = '/ai/media/image/message/del',
+  AIMediaImageTaskCreate = '/ai/media/image/task/create',
+  AIMediaImageTaskList = '/ai/media/image/task/list',
+  AIMediaImageTaskDel = '/ai/media/image/task/del',
+
+  // info AI媒体模块 - 视频（会话/消息/任务/激活会话）
+  AIMediaVideoActiveKeyGet = '/ai/media/video/activeKey/get',
+  AIMediaVideoActiveKeySet = '/ai/media/video/activeKey/set',
+  AIMediaVideoConversationCreate = '/ai/media/video/conversation/create',
+  AIMediaVideoConversationList = '/ai/media/video/conversation/list',
+  AIMediaVideoConversationDetail = '/ai/media/video/conversation/detail',
+  AIMediaVideoConversationEdit = '/ai/media/video/conversation/edit',
+  AIMediaVideoConversationDel = '/ai/media/video/conversation/del',
+  AIMediaVideoMessageCreate = '/ai/media/video/message/create',
+  AIMediaVideoMessageList = '/ai/media/video/message/list',
+  AIMediaVideoMessageDel = '/ai/media/video/message/del',
+  AIMediaVideoTaskCreate = '/ai/media/video/task/create',
+  AIMediaVideoTaskList = '/ai/media/video/task/list',
+  AIMediaVideoTaskDel = '/ai/media/video/task/del',
+
+  // info AI媒体模块 - 音乐（会话/消息/任务/激活会话）
+  AIMediaMusicActiveKeyGet = '/ai/media/music/activeKey/get',
+  AIMediaMusicActiveKeySet = '/ai/media/music/activeKey/set',
+  AIMediaMusicConversationCreate = '/ai/media/music/conversation/create',
+  AIMediaMusicConversationList = '/ai/media/music/conversation/list',
+  AIMediaMusicConversationDetail = '/ai/media/music/conversation/detail',
+  AIMediaMusicConversationEdit = '/ai/media/music/conversation/edit',
+  AIMediaMusicConversationDel = '/ai/media/music/conversation/del',
+  AIMediaMusicMessageCreate = '/ai/media/music/message/create',
+  AIMediaMusicMessageList = '/ai/media/music/message/list',
+  AIMediaMusicMessageDel = '/ai/media/music/message/del',
+  AIMediaMusicTaskCreate = '/ai/media/music/task/create',
+  AIMediaMusicTaskList = '/ai/media/music/task/list',
+  AIMediaMusicTaskDel = '/ai/media/music/task/del',
+
+  // info AI知识库相关接口
+  AIKnowledgeCreate = '/ai/knowledge/create',
+  AIKnowledgeList = '/ai/knowledge/list',
+  AIKnowledgeDetail = '/ai/knowledge/detail',
+  AIKnowledgeEdit = '/ai/knowledge/edit',
+  AIKnowledgeDel = '/ai/knowledge/del',
+  AIKnowledgeItemList = '/ai/knowledge/item/list',
+  AIKnowledgeChunkList = '/ai/knowledge/chunk/list',
+  AIKnowledgeReindex = '/ai/knowledge/reindex',
+  AIKnowledgeItemStats = '/ai/knowledge/item/stats',
+
+  // info AI aiKK 人格系统相关接口
+  AIKKConfigGet = '/ai/aiKK/config/get',
+  AIKKConfigSet = '/ai/aiKK/config/set',
+  AIKKConfigReset = '/ai/aiKK/config/reset',
+  AIKKPersonalityOptions = '/ai/aiKK/personality/options',
+  AIKKPersonalityTemplate = '/ai/aiKK/personality/template',
+  AIKKFilesGenerate = '/ai/aiKK/files/generate',
+  AIKKFilesExisting = '/ai/aiKK/files/existing',
+  AIKKDeployCheck = '/ai/aiKK/deploy/check',
+  AIKKDeployExecute = '/ai/aiKK/deploy/execute',
+  // info AI aiKK 对话相关接口
+  AIKKChatSend = '/ai/aiKK/chat/send',
+  AIKKChatHistory = '/ai/aiKK/chat/history',
+  AIKKChatReset = '/ai/aiKK/chat/reset',
+  // info AI aiKK 宠物状态相关接口
+  AIKKPetStatus = '/ai/aiKK/pet/status',
+  // info AI aiKK 通信测试相关接口
+  AIKKCommunicationTest = '/ai/aiKK/communication/test',
+  // info AI aiKK 诊断相关接口
+  AIKKDiagnosticStatus = '/ai/aiKK/diagnostic/status',
+  AIKKEventsRecent = '/ai/aiKK/events/recent',
+  AIKKNotifyStatus = '/ai/aiKK/notify/status',
+  AIKKNotifyReceive = '/ai/aiKK/notify/receive',
+  // info AI aiKK 桌面窗口相关接口
+  AIKKDesktopStatus = '/ai/aiKK/desktop/status',
+  AIKKDesktopOpen = '/ai/aiKK/desktop/open',
+  AIKKDesktopShow = '/ai/aiKK/desktop/show',
+  AIKKDesktopHide = '/ai/aiKK/desktop/hide',
+  AIKKDesktopClose = '/ai/aiKK/desktop/close',
+  AIKKDesktopBoundsSet = '/ai/aiKK/desktop/bounds/set',
+  // info AI aiKK 录音互斥相关接口
+  AIKKRecordingSessionAcquire = '/ai/aiKK/recording/session/acquire',
+  AIKKRecordingSessionRelease = '/ai/aiKK/recording/session/release',
+  AIKKRecordingSessionStatus = '/ai/aiKK/recording/session/status',
+  AIKKRecordingSessionRenew = '/ai/aiKK/recording/session/renew',
+  // info AI aiKK 语音相关接口
+  AIKKVoiceSpeak = '/ai/aiKK/voice/speak',
+  AIKKVoiceToggle = '/ai/aiKK/voice/toggle',
+  AIKKVoiceEngineSet = '/ai/aiKK/voice/engine/set',
+  AIKKVoiceCheck = '/ai/aiKK/voice/check',
+  AIKKVoiceConfigGet = '/ai/aiKK/voice/config/get',
+  AIKKVoiceConfigSet = '/ai/aiKK/voice/config/set',
+  // info AI aiKK 语音缓存相关接口
+  AIKKVoiceCacheGenerate = '/ai/aiKK/voice/cache/generate',
+  AIKKVoiceCacheList = '/ai/aiKK/voice/cache/list',
+  AIKKVoiceCacheClear = '/ai/aiKK/voice/cache/clear',
+  AIKKVoiceCachePhrases = '/ai/aiKK/voice/cache/phrases',
+  // info AI aiKK 模型相关接口
+  AIKKModelCurrent = '/ai/aiKK/model/current',
+  AIKKModelSwitch = '/ai/aiKK/model/switch',
+  AIKKModelNext = '/ai/aiKK/model/next',
+  AIKKModelList = '/ai/aiKK/model/list',
+  // info AI aiKK 截图相关接口
+  AIKKScreenshot = '/ai/aiKK/screenshot',
+
+  // info 视频剪辑合成接口
+  VideoClipAudioLoopToVideo = '/video/clip/audio/loop/to/video',
+  VideoClipToMergeAudio = '/video/clip/to/merge/audio',
+  VideoClipImageToVideo = '/video/clip/image/to/video',
+  VideoClipImagesToVideo = '/video/clip/images/to/video',
+  VideoClipAudiosToAudio = '/video/clip/audios/to/audio',
+  VideoClipImageAndDynamicAudioMerge = '/video/clip/images/and/dynamic/audio/merge',
+  VideoClipVideoAndDynamicAudioMerge = '/video/clip/video/and/dynamic/audio/merge',
+
+  // info 系统工具接口
+  FileToolFileScan = '/file/tool/fileScan',
+  FileToolImageFormat = '/file/tool/imageFormat',
+  FileToolFolderVerify = '/file/tool/folder/verify',
+  FileToolImageCompress = '/file/tool/image/compress',
+  FileToolVideoInfoTake = '/file/tool/video/infoTake',
+  FileToolBatchVideoInfoTake = '/file/tool/batch/video/infoTake',
+
+  // info 系统硬件模块信息
+  ComputerBasicsConfig = '/computer/basicsInfo',
+  CpuInfo = '/computer/cpu/info',
+  GpuInfo = '/computer/gpu/info',
+  NetworkInfo = '/computer/network/info',
+  MemoryInfo = '/computer/memory/info',
+  BatteryInfo = '/computer/battery/info',
+  SystemInfo = '/computer/system/info',
+  SystemFolderPaths = '/computer/system/folder/paths',
+
+  // info 系统模块 - 扫描模块
+  SystemScanYuanPlatformStart = '/system/scan/yuan-platform/start',
+  SystemScanYuanPlatformStop = '/system/scan/yuan-platform/stop',
+  SystemScanYuanPlatformInfo = '/system/scan/yuan-platform/info',
+
+  // info 系统模块 快捷键模块
+  SystemShortcutAppAdd = '/system/shortcut/app/add',
+  SystemShortcutAppEdit = '/system/shortcut/app/edit',
+  SystemShortcutAppQuery = '/system/shortcut/app/query',
+  SystemShortcutAppDel = '/system/shortcut/app/del',
+  SystemShortcutAppDetail = '/system/shortcut/app/detail',
+
+  // info 系统模块 声音模块
+  SystemVolumeUpdate = '/computer/loudness/update',
+  SystemVolumeBasics = '/computer/loudness/query',
+  SystemVolumeMute = '/computer/loudness/mute',
+
+  // info 系统模块 电源模块
+  SystemPowerUpdate = '/computer/power/update',
+  SystemPowerQuery = '/computer/power/query',
+
+  // info 系统模块 显示器模块
+  SystemMonitorUpdate = '/computer/monitor/update',
+  SystemMonitorQuery = '/computer/monitor/query',
+
+  // info 系统模块 麦克风模块
+  SystemMicrophoneUpdate = '/computer/microphone/update',
+  SystemMicrophoneQuery = '/computer/microphone/query',
+
+  // info 系统右键菜单 - 功能模块
+  ContextMenuOpenCmd = '/contextMenu/basicsOrder/openCmd',
+  ContextMenuOpenExplorer = '/contextMenu/basicsOrder/openExplorer',
+  ContextMenuOpenPowerShell = '/contextMenu/basicsOrder/openPowerShell',
+  ContextMenuOpenVscode = '/contextMenu/basicsOrder/openVscode',
+  ContextMenuOpenWeChat = '/contextMenu/basicsOrder/openWeChat',
+  ContextMenuOpenIdea = '/contextMenu/basicsOrder/openIdea',
+  ContextMenuOpenAndroidStudio = '/contextMenu/basicsOrder/openAndroidStudio',
+  ContextMenuQueryProjectOrderOptions = '/contextMenu/project/queryOrderOptions',
+  ContextMenuOpenProjectOrder = '/contextMenu/project/openProjectOrder',
+  // info 系统右键菜单 - 桌面调用功能模块
+  ContextMenuOpenDesktopApp = '/contextMenu/project/openDesktopApp',
+  ContextMenuOpenDesktopExplorer = '/contextMenu/project/openDesktopExplorer',
+
+  // info 项目管理全局配置相关接口地址
+  ProjectControlQuery = '/project/control/query',
+  ProjectControlEdit = '/project/control/edit',
+
+  // info 项目管理相关接口地址
+  ProjectNewBasicsInfoGet = '/project/newBasicsInfo/stat/info',
+  ProjectLocalBasicsInfoGet = '/project/newBasicsInfo/stat/localInfo',
+  CreateProject = '/project/newBasicsInfo/create',
+  EditProject = '/project/newBasicsInfo/edit',
+  ProjectTop = '/project/newBasicsInfo/top',
+  DelProject = '/project/newBasicsInfo/del',
+  BasicsProjectStat = '/project/statistics/stat',
+  ProjectList = '/project/newBasicsInfo/query',
+  ProjectOrderOptions = '/project/newBasicsInfo/queryOrderOptions',
+  ProjectPackage = '/project/newBasicsInfo/queryPackage',
+  EditProjectQuickStartConfig = '/project/newBasicsInfo/editQuickStartConfig',
+  ProjectDetail = '/project/newBasicsInfo/detail',
+  // info 项目管理相关git接口地址
+  ProjectGitCommitDiffQuery = '/project/newBasicsInfo/git/commitDiffQuery',
+  ProjectGitBasicsQuery = '/project/newBasicsInfo/git/basicsQuery',
+  ProjectGitFileQuery = '/project/newBasicsInfo/git/fileQuery',
+  ProjectGitFileCodeQuery = '/project/newBasicsInfo/git/codeQuery',
+  ProjectGitCommitsQuery = '/project/newBasicsInfo/git/commitsQuery',
+  ProjectGitCommitsStat = '/project/newBasicsInfo/git/commitsStat',
+
+  // info 项目内置指令相关接口逻辑
+  ProjectOpenCmd = '/project/basicsOrder/openCmd',
+  ProjectOpenExplorer = '/project/basicsOrder/openExplorer',
+  ProjectOpenPowerShell = '/project/basicsOrder/openPowerShell',
+  ProjectOpenVscode = '/project/basicsOrder/openVscode',
+  ProjectOpenTrae = '/project/basicsOrder/openTrae',
+  ProjectOpenCursor = '/project/basicsOrder/openCursor',
+  ProjectOpenWeChat = '/project/basicsOrder/openWeChat',
+  ProjectOpenIdea = '/project/basicsOrder/openIdea',
+  ProjectOpenAndroidStudio = '/project/basicsOrder/openAndroidStudio',
+
+  // info 视频转码模块 - 视频转码配置相关
+  VideoConfigQuery = '/video/task/config/query',
+  VideoConfigEdit = '/video/task/config/add',
+
+  // info DLNA 上传配置相关
+  DLNAUploadConfigQuery = '/dlna/upload/config/query',
+  DLNAUploadConfigEdit = '/dlna/upload/config/edit',
+  // info DLNA 手机遥控器 - 查询连接码
+  DLNARemoteQueryConnectionCode = '/dlna/remote/connection-code/query',
+  // info DLNA 手机遥控器 - 编辑连接码
+  DLNARemoteEditConnectionCode = '/dlna/remote/connection-code/edit',
+  // info DLNA 手机遥控器 - 重置连接码
+  DLNARemoteRegenerateConnectionCode = '/dlna/remote/connection-code/regenerate',
+  // info DLNA 手机遥控器 - 创建会话
+  DLNARemoteCreateSession = '/dlna/remote/session/create',
+  // info DLNA 手机遥控器 - 编辑远程配置
+  DLNARemoteEditConfig = '/dlna/remote/config/edit',
+  // info DLNA 手机遥控器 - 查询远程配置
+  DLNARemoteQueryConfig = '/dlna/remote/config/query',
+
+  // info 视频转码模块 - 视频转码列表相关
+  VideoTaskAdd = '/video/task/add',
+  VideoTaskQuery = '/video/task/query',
+  VideoTaskEdit = '/video/task/edit',
+  VideoTaskDel = '/video/task/del',
+
+  // info 视频转码模块 - 视频转码进度相关
+  VideoFormatStart = '/video/format/start',
+  VideoFormatQuery = '/video/format/query',
+  VideoFormatProgress = '/socket/video/format/progress',
+
+  // info 视频拼装模块（视频+音频+字幕）
+  VideoComposeConfigQuery = '/video/compose/config/query',
+  VideoComposeConfigEdit = '/video/compose/config/edit',
+  VideoComposeTaskAdd = '/video/compose/task/add',
+  VideoComposeTaskQuery = '/video/compose/task/query',
+  VideoComposeTaskEdit = '/video/compose/task/edit',
+  VideoComposeTaskDel = '/video/compose/task/del',
+  VideoComposeStart = '/video/compose/start',
+  VideoComposeProgressQuery = '/video/compose/progress/query',
+  VideoComposeProgress = '/socket/video/compose/progress',
+
+  // info 乐享壁纸模块
+  WallpaperQuery = '/wallpaper/query',
+  WallpaperStartup = '/wallpaper/startup',
+  // info 壁纸 AI 接口
+  WallpaperAIChat = '/wallpaper/ai/chat',
+  WallpaperAISkills = '/wallpaper/ai/skills',
+  WallpaperAIRecommend = '/wallpaper/ai/recommend',
+  WallpaperAIStyleMatch = '/wallpaper/ai/styleMatch',
+  WallpaperAIKeywords = '/wallpaper/ai/keywords',
+  VideoScreenshot = '/VideoScreenshot/get',
+  VideoBatchScreenshot = '/VideoScreenshot/batch/get',
+
+  // info 截图相关接口
+  ScreenshotCapture = '/screenshot/capture',
+  ScreenshotSave = '/screenshot/save',
+  ScreenshotCancel = '/screenshot/cancel',
+  ScreenshotGetDisplays = '/screenshot/displays',
+  ScreenshotWindows = '/screenshot/windows',
+
+  // info 全屏录制相关接口
+  RecorderFullOpen = '/recorder/full/open',
+  RecorderFullClose = '/recorder/full/close',
+  RecorderFullShow = '/recorder/full/show',
+  RecorderFullHide = '/recorder/full/hide',
+  RecorderFullDownloadVideo = '/recorder/full/download/video',
+  // 获取桌面捕获源（主显示器）
+  RecorderFullGetDesktopSource = '/recorder/full/get/desktop/source',
+
+  // info 乐享壁纸模块 - 列表增删改查
+  DesktopWallpaperAdd = '/desktop/wallpaper/add',
+  DesktopWallpaperBatchAdd = '/desktop/wallpaper/batch/add',
+  DesktopWallpaperDel = '/desktop/wallpaper/del',
+  DesktopWallpaperEdit = '/desktop/wallpaper/edit',
+  DesktopWallpaperQuery = '/desktop/wallpaper/query',
+  DesktopWallpaperDetail = '/desktop/wallpaper/detail',
+  // info 乐享壁纸模块 - 配置器
+  DesktopPlayControlQuery = '/desktop/play/control/query',
+  DesktopPlayControlEdit = '/desktop/play/control/edit',
+  // info 乐享壁纸模块 - 壁纸窗口通信
+  // DesktopWallpaperBackVideo = '/desktop/wallpaper/back/video',
+  DesktopWallpaperFastForwardVideo = '/desktop/wallpaper/fastForward',
+  DesktopWallpaperLastVideo = '/desktop/wallpaper/last/video',
+  DesktopWallpaperNextVideo = '/desktop/wallpaper/next/video',
+  DesktopWallpaperEditControl = '/desktop/wallpaper/edit/control',
+  DesktopWallpaperPlayVideo = '/desktop/wallpaper/play/video',
+  DesktopWallpaperAssignPlayVideo = '/desktop/wallpaper/assign/play/video',
+  DesktopWallpaperOpenOrClose = '/desktop/wallpaper/openOrClose',
+  DesktopWallpaperEditAssignVolume = '/desktop/wallpaper/edit/assign/volume',
+  DesktopWallpaperEditPlayerList = '/desktop/wallpaper/edit/playerList',
+  // info 乐享壁纸模块 - 视频播放列表组
+  DesktopWallpaperPlayListAdd = '/desktop/wallpaper/playList/add',
+  DesktopWallpaperPlayListEdit = '/desktop/wallpaper/playList/edit',
+  DesktopWallpaperPlayListDel = '/desktop/wallpaper/playList/del',
+  DesktopWallpaperPlayListQuery = '/desktop/wallpaper/playList/query',
+  DesktopWallpaperPlayListDelAssignVideo = '/desktop/wallpaper/playList/del/assign/video',
+  DesktopWallpaperPlayListBindAssignVideo = '/desktop/wallpaper/playList/bind/assign/video',
+
+  // info 乐享壁纸模块 - 壁纸窗口附加配置
+  DesktopWallpaperAttachConfigQuery = '/desktop/wallpaper/attachConfig/query',
+  DesktopWallpaperAttachConfigEdit = '/desktop/wallpaper/attachConfig/edit',
+  DesktopWallpaperAttachConfigDiagnostic = '/desktop/wallpaper/attachConfig/diagnostic',
+  DesktopWallpaperAttachConfigRebuildWindow = '/desktop/wallpaper/attachConfig/rebuildWindow',
+  DesktopWallpaperWindowsVersionQuery = '/desktop/wallpaper/attachConfig/windowsVersion',
+
+  // info 系统快捷打开模块
+  SystemFileQuickAdd = '/systemFile/quickAdd',
+  SystemFileQuickQuery = '/systemFile/quickQuery',
+
+  // info PowerShell模块
+  PowerShellStart = '/powerShell/start',
+  PowerShellStop = '/powerShell/stop',
+  PowerShellNext = '/powerShell/next',
+  PowerShellPrev = '/powerShell/prev',
+  PowerShellGoto = '/powerShell/goto',
+  PowerShellGetCurrent = '/powerShell/getCurrent',
+
+  // info 桌面管理 AI 接口
+  DesktopAIChat = '/desktop/ai/chat',
+  DesktopAISkills = '/desktop/ai/skills',
+  DesktopAIOrganize = '/desktop/ai/organize',
+  DesktopAIClassify = '/desktop/ai/classify',
+  DesktopAIWallpaperSuggest = '/desktop/ai/wallpaperSuggest',
+
+  // info App 通用助手 AI 接口
+  AppAIChat = '/app/ai/chat',
+  // info 系统桌面模块
+  DesktopLnk = '/desktop/lnk',
+  DesktopControlPanel = '/desktop/controlPanel',
+  DesktopFileExplorer = '/desktop/fileExplorer',
+  DesktopMyComputer = '/desktop/myComputer',
+  DesktopNetwork = '/desktop/network',
+  DesktopRecycleBin = '/desktop/recycleBin',
+  DesktopTrashFile = '/desktop/trashFile',
+  DesktopSetting = '/desktop/setting',
+  DesktopDownloads = '/desktop/downloads',
+  DesktopOpenFile = '/desktop/openFile',
+  CommonFilesRootPath = '/common/files/root-path',
+  CommonFilesList = '/common/files/list',
+  CommonFilesOpen = '/common/files/open',
+  CommonFilesDelete = '/common/files/delete',
+  CommonFilesDownload = '/common/files/download',
+  CommonFilesUpload = '/common/files/upload',
+  CommonFilesDrop = '/common/files/drop',
+  CommonFilesPasteClipboard = '/common/files/paste-clipboard',
+
+  // info 蓝牙/WLAN 设备持续监听（socket 专属）
+  BluetoothWatcherStart = '/socket/bluetooth/watcher/start',
+  BluetoothWatcherStop = '/socket/bluetooth/watcher/stop',
+  WlanWatcherStart = '/socket/wlan/watcher/start',
+  WlanWatcherStop = '/socket/wlan/watcher/stop',
+
+  // info 局域网共享文件模块
+  ShareFolderAdd = '/share/folder/add',
+  ShareFolderDel = '/share/folder/del',
+  ShareFolderList = '/share/folder/list',
+  ShareFolderEdit = '/share/folder/edit',
+  ShareFolderInfo = '/share/folder/info',
+  ShareFolderEditStatus = '/share/folder/edit/status',
+  ShareFolderStartAllTask = '/share/folder/start/all/task',
+  ShareFolderStopAllTask = '/share/folder/stop/all/task',
+  ShareFolderClearAllTask = '/share/folder/clear/all/task',
+  ShareFolderEditExtendJsonStatus = '/share/folder/edit/extend/json/status',
+  ShareFolderEditAutoStartStatus = '/share/folder/edit/auto/start/status',
+  ShareFolderEditFolderListenStatus = '/share/folder/edit/folder/listen/status',
+
+  // info Aria2下载管理模块
+  // 应用管理接口
+  Aria2InitApp = '/aria2/app/init',
+  Aria2QuitApp = '/aria2/app/quit',
+  Aria2LoadConfig = '/aria2/app/load/config',
+  Aria2SavePreference = '/aria2/app/save/preference',
+
+  // 任务管理接口 - 添加任务
+  Aria2AddUriTask = '/aria2/task/add/uri',
+  Aria2AddTorrentTask = '/aria2/task/add/torrent',
+  Aria2AddMetalinkTask = '/aria2/task/add/metalink',
+
+  // 任务管理接口 - 任务控制
+  Aria2PauseTask = '/aria2/task/pause',
+  Aria2ResumeTask = '/aria2/task/resume',
+  Aria2RestartTask = '/aria2/task/restart',
+  Aria2RemoveTask = '/aria2/task/remove',
+  Aria2ForcePauseTask = '/aria2/task/force/pause',
+  Aria2ForceRemoveTask = '/aria2/task/force/remove',
+  Aria2BatchPauseTask = '/aria2/task/batch/pause',
+  Aria2BatchResumeTask = '/aria2/task/batch/resume',
+  Aria2BatchRemoveTask = '/aria2/task/batch/remove',
+  Aria2PauseAllTask = '/aria2/task/pause/all',
+  Aria2ResumeAllTask = '/aria2/task/resume/all',
+  Aria2ForcePauseAllTask = '/aria2/task/force/pause/all',
+
+  // 任务管理接口 - 任务查询
+  Aria2GetTaskStatus = '/aria2/task/status',
+  Aria2GetActiveTaskList = '/aria2/task/active/list',
+  Aria2GetWaitingTaskList = '/aria2/task/waiting/list',
+  Aria2GetStoppedTaskList = '/aria2/task/stopped/list',
+  Aria2GetTaskFiles = '/aria2/task/files',
+  Aria2GetTaskUris = '/aria2/task/uris',
+  Aria2GetTaskOptions = '/aria2/task/options',
+  Aria2GetTaskPeers = '/aria2/task/peers',
+  Aria2GetTaskServers = '/aria2/task/servers',
+  Aria2ChangeTaskPosition = '/aria2/task/position/change',
+  Aria2ChangeTaskUri = '/aria2/task/uri/change',
+  Aria2ChangeTaskOptions = '/aria2/task/options/change',
+  Aria2PurgeTaskResult = '/aria2/task/result/purge',
+  Aria2RemoveTaskResult = '/aria2/task/result/remove',
+
+  // 配置管理接口
+  Aria2GetGlobalOptions = '/aria2/config/global/options',
+  Aria2ChangeGlobalOptions = '/aria2/config/global/options/change',
+  Aria2GetGlobalStats = '/aria2/stats/global',
+  Aria2SaveSession = '/aria2/session/save',
+  Aria2ShutdownEngine = '/aria2/engine/shutdown',
+  Aria2ForceShutdownEngine = '/aria2/engine/shutdown/force',
+  Aria2GetVersion = '/aria2/version',
+  Aria2GetSessionInfo = '/aria2/session/info',
+  Aria2Multicall = '/aria2/multicall',
+
+  // 引擎控制接口
+  Aria2GetEngineStatus = '/aria2/engine/status',
+  Aria2StartEngine = '/aria2/engine/start',
+  Aria2StopEngine = '/aria2/engine/stop',
+  Aria2RestartEngine = '/aria2/engine/restart',
+
+  // info LTC歌词转换工具相关接口
+  LTCCallTool = '/ltc/call/tool',
+  LTCGetVersion = '/ltc/get/version',
+  LTCGetHelp = '/ltc/get/help',
+  LTCConfigQuery = '/ltc/config/query',
+  LTCConfigEdit = '/ltc/config/edit',
+
+  // info NowPlaying 媒体控制相关接口
+  NowPlayingGet = '/nowPlaying/get',
+  NowPlayingPause = '/nowPlaying/pause',
+  NowPlayingResume = '/nowPlaying/resume',
+  NowPlayingToggle = '/nowPlaying/toggle',
+  NowPlayingNext = '/nowPlaying/next',
+  NowPlayingPrevious = '/nowPlaying/previous',
+
+  // info 蓝牙模块
+  BluetoothScan = '/bluetooth/scan',
+  BluetoothConnect = '/bluetooth/connect',
+  BluetoothDisconnect = '/bluetooth/disconnect',
+  BluetoothDeviceInfo = '/bluetooth/device/info',
+  BluetoothConnected = '/bluetooth/connected',
+  BluetoothEnabled = '/bluetooth/enabled',
+  BluetoothSetEnabled = '/bluetooth/set/enabled',
+  // info WLAN 模块
+  WlanScan = '/wlan/scan',
+  WlanConnect = '/wlan/connect',
+  WlanDisconnect = '/wlan/disconnect',
+  WlanNetworkInfo = '/wlan/network/info',
+  WlanConnected = '/wlan/connected',
+  WlanEnabled = '/wlan/enabled',
+  WlanSetEnabled = '/wlan/set/enabled',
+  // 判断当前网络连接类型（无线/有线）
+  WlanConnectionType = '/wlan/connection/type',
+  // info DLNA 媒体投屏相关接口
+  DLNADiscoverDevices = '/dlna/discover/devices',
+  DLNACastMedia = '/dlna/cast/media',
+  DLNAControlPlayback = '/dlna/control/playback',
+  DLNAGetPlaybackStatus = '/dlna/playback/status',
+  DLNAGetDevices = '/dlna/devices',
+  DLNADeviceStatus = '/dlna/device/status',
+  DLNAGetServerIP = '/dlna/server/ip',
+  DLNASetVolume = '/dlna/volume/set',
+  DLNAGetVolume = '/dlna/volume/get',
+  DLNAAdjustVolume = '/dlna/volume/adjust',
+  // 播放列表与队列管理
+  DLNACastPlaylist = '/dlna/cast/playlist',
+  DLNAPlaylistNext = '/dlna/playlist/next',
+  DLNAPlaylistPrev = '/dlna/playlist/prev',
+  // 媒体URL解析
+  DLNAResolveMediaUrls = '/dlna/resolve/mediaurls',
+  // 播放列表状态查询
+  DLNAGetPlaylistStatus = '/dlna/playlist/status',
+  // 视频集管理
+  VideoCollectionAdd = '/video/collection/add',
+  VideoCollectionEdit = '/video/collection/edit',
+  VideoCollectionDel = '/video/collection/del',
+  VideoCollectionQuery = '/video/collection/query',
+  VideoCollectionDetail = '/video/collection/detail',
+  VideoCollectionBindAssignVideo = '/video/collection/bind/assign/video',
+  VideoCollectionDelAssignVideo = '/video/collection/del/assign/video',
+  VideoCollectionEditAssignVideo = '/video/collection/edit/assign/video',
+  // info 任务栏模块
+  TaskbarInfo = '/taskbar/info',
+  TaskbarSetAutoHide = '/taskbar/set/autoHide',
+
+  // info 性能监控模块
+  PerformanceCpu = '/performance/cpu',
+  PerformanceMemory = '/performance/memory',
+  PerformanceNetwork = '/performance/network',
+  PerformanceDisk = '/performance/disk',
+  PerformanceGpu = '/performance/gpu',
+
+  // info 剪贴板相关接口
+  ClipboardHistory = '/clipboard/history',
+  ClipboardReplay = '/clipboard/replay',
+  ClipboardWriteFiles = '/clipboard/write/files',
+  ClipboardWriteImage = '/clipboard/write/image',
+
+  // ! OpenClaw 模块接口
+  // info Gateway 管理
+  OpenClawGatewayStart = '/openclaw/gateway/start',
+  OpenClawGatewayStop = '/openclaw/gateway/stop',
+  OpenClawGatewayStatus = '/openclaw/gateway/status',
+  OpenClawGatewayRestart = '/openclaw/gateway/restart',
+  OpenClawGatewayInfo = '/openclaw/gateway/info',
+  OpenClawGatewayHealth = '/openclaw/gateway/health',
+  OpenClawGatewayControlUI = '/openclaw/gateway/control-ui',
+
+  // info Agent 管理
+  OpenClawAgentsList = '/openclaw/agents/list',
+  OpenClawAgentsDetail = '/openclaw/agents/detail',
+  OpenClawAgentsCreate = '/openclaw/agents/create',
+  OpenClawAgentsEdit = '/openclaw/agents/edit',
+  OpenClawAgentsDel = '/openclaw/agents/del',
+  OpenClawAgentsBindChannel = '/openclaw/agents/bindChannel',
+  OpenClawAgentsUnbindChannel = '/openclaw/agents/unbindChannel',
+  OpenClawAgentsToolsCatalog = '/openclaw/agents/toolsCatalog',
+
+  // info Channel 管理
+  OpenClawChannelsList = '/openclaw/channels/list',
+  OpenClawChannelsDetail = '/openclaw/channels/detail',
+  OpenClawChannelsCreate = '/openclaw/channels/create',
+  OpenClawChannelsEdit = '/openclaw/channels/edit',
+  OpenClawChannelsDel = '/openclaw/channels/del',
+  OpenClawChannelsConnect = '/openclaw/channels/connect',
+  OpenClawChannelsDisconnect = '/openclaw/channels/disconnect',
+  OpenClawChannelsStatus = '/openclaw/channels/status',
+  OpenClawChannelsForm = '/openclaw/channels/form',
+  OpenClawChannelsQrCode = '/openclaw/channels/qrcode',
+
+  // info Session 管理
+  OpenClawSessionsList = '/openclaw/sessions/list',
+  OpenClawSessionsDetail = '/openclaw/sessions/detail',
+  OpenClawSessionsHistory = '/openclaw/sessions/history',
+  OpenClawSessionsDel = '/openclaw/sessions/del',
+  OpenClawSessionsPatch = '/openclaw/sessions/patch',
+
+  // info Models 模型目录
+  OpenClawModelsList = '/openclaw/models/list',
+  OpenClawModelsCatalog = '/openclaw/models/catalog',
+
+  // info 图片生成管理
+  OpenClawImageGenerationConfig = '/openclaw/image-generation/config',
+  OpenClawImageGenerationSave = '/openclaw/image-generation/save',
+  OpenClawImageGenerationStatus = '/openclaw/image-generation/status',
+  OpenClawImageGenerationProviders = '/openclaw/image-generation/providers',
+  OpenClawImageGenerationTest = '/openclaw/image-generation/test',
+
+  // info Skill 管理
+  OpenClawSkillsList = '/openclaw/skills/list',
+  OpenClawSkillsSearch = '/openclaw/skills/search',
+  OpenClawSkillsInstall = '/openclaw/skills/install',
+  OpenClawSkillsUninstall = '/openclaw/skills/uninstall',
+  OpenClawSkillsUpdate = '/openclaw/skills/update',
+  OpenClawSkillsConfig = '/openclaw/skills/config',
+  OpenClawSkillsQuickAccess = '/openclaw/skills/quick-access',
+  OpenClawSkillsOpenReadme = '/openclaw/skills/openReadme',
+  OpenClawSkillsOpenPath = '/openclaw/skills/openPath',
+
+  // info Provider 管理
+  OpenClawProvidersList = '/openclaw/providers/list',
+  OpenClawProvidersDetail = '/openclaw/providers/detail',
+  OpenClawProvidersValidate = '/openclaw/providers/validate',
+  OpenClawProvidersUpsert = '/openclaw/providers/upsert',
+  OpenClawProvidersDel = '/openclaw/providers/del',
+  OpenClawProvidersVendors = '/openclaw/providers/vendors',
+  OpenClawProvidersOAuth = '/openclaw/providers/oauth',
+
+  // info Settings 管理
+  OpenClawSettingsQuery = '/openclaw/settings/query',
+  OpenClawSettingsEdit = '/openclaw/settings/edit',
+  OpenClawSettingsReset = '/openclaw/settings/reset',
+
+  // info Cron 管理
+  OpenClawCronList = '/openclaw/cron/list',
+  OpenClawCronCreate = '/openclaw/cron/create',
+  OpenClawCronUpdate = '/openclaw/cron/update',
+  OpenClawCronDel = '/openclaw/cron/del',
+  OpenClawCronToggle = '/openclaw/cron/toggle',
+  OpenClawCronTrigger = '/openclaw/cron/trigger',
+  OpenClawCronHistory = '/openclaw/cron/history',
+
+  // info File 管理
+  OpenClawFilesStagePaths = '/openclaw/files/stagePaths',
+  OpenClawFilesStageBuffer = '/openclaw/files/stageBuffer',
+  OpenClawFilesThumbnails = '/openclaw/files/thumbnails',
+  OpenClawFilesSaveImage = '/openclaw/files/saveImage',
+
+  // info Diagnostics
+  OpenClawDiagnosticsSnapshot = '/openclaw/diagnostics/snapshot',
+
+  // info Usage & Logs
+  OpenClawUsageStats = '/openclaw/usage/stats',
+  OpenClawLogsQuery = '/openclaw/logs/query',
+  OpenClawLogsDir = '/openclaw/logs/dir',
+  OpenClawLogsFiles = '/openclaw/logs/files',
+
+  // info Chat
+  OpenClawChatSend = '/openclaw/chat/send',
+  OpenClawChatSendWithMedia = '/openclaw/chat/sendWithMedia',
+
+  // info App 工具接口
+  OpenClawAppGatewayInfo = '/openclaw/app/gateway-info',
+  OpenClawAppDoctor = '/openclaw/app/doctor',
+
+  // info Provider 账户管理
+  OpenClawProviderAccountsDefault = '/openclaw/provider-accounts/default',
+  OpenClawProviderAccounts = '/openclaw/provider-accounts',
+  OpenClawProviderSnapshot = '/openclaw/provider-accounts/snapshot',
+
+  // info Channel 扩展接口
+  OpenClawChannelsTargets = '/openclaw/channels/targets',
+  OpenClawChannelsAccounts = '/openclaw/channels/accounts',
+  OpenClawChannelsCancel = '/openclaw/channels/cancel',
+  OpenClawChannelsCredentialsValidate = '/openclaw/channels/credentials/validate',
+  OpenClawChannelsStart = '/openclaw/channels/start',
+  OpenClawChannelsConfig = '/openclaw/channels/config',
+  OpenClawChannelsClearBinding = '/openclaw/channels/clearBinding',
+  OpenClawChannelsBinding = '/openclaw/channels/binding',
+
+  // info Usage 扩展接口
+  OpenClawUsageRecentTokenHistory = '/openclaw/usage/recent-token-history',
+
+  // info 设备管理接口
+  OpenClawDevicesList = '/openclaw/devices/list',
+  OpenClawDevicesApprove = '/openclaw/devices/approve',
+  OpenClawDevicesReject = '/openclaw/devices/reject',
+  OpenClawDevicesExecSecurity = '/openclaw/devices/exec-security',
+
+  // info 子智能体监控接口
+  OpenClawSubagentsList = '/openclaw/subagents/list',
+  OpenClawSubagentsDetail = '/openclaw/subagents/detail',
+  OpenClawSubagentsStats = '/openclaw/subagents/stats',
+  OpenClawSubagentsTerminate = '/openclaw/subagents/terminate',
+  OpenClawSubagentsTerminateAll = '/openclaw/subagents/terminate-all',
+  OpenClawSubagentsGraph = '/openclaw/subagents/graph',
+  OpenClawSubagentsSteer = '/openclaw/subagents/steer',
+
+  // info 消息路由绑定接口
+  OpenClawBindingsList = '/openclaw/bindings/list',
+  OpenClawBindingsDetail = '/openclaw/bindings/detail',
+  OpenClawBindingsCreate = '/openclaw/bindings/create',
+  OpenClawBindingsEdit = '/openclaw/bindings/edit',
+  OpenClawBindingsDel = '/openclaw/bindings/del',
+  OpenClawBindingsToggle = '/openclaw/bindings/toggle',
+  OpenClawBindingsGraph = '/openclaw/bindings/graph',
+  OpenClawBindingsTest = '/openclaw/bindings/test',
+  OpenClawBindingsStats = '/openclaw/bindings/stats',
+  OpenClawBindingsChannels = '/openclaw/bindings/channels',
+  OpenClawBindingsPriorities = '/openclaw/bindings/priorities',
+
+  // info 梦境系统接口
+  OpenClawDreamingStatus = '/openclaw/dreaming/status',
+  OpenClawDreamingDiary = '/openclaw/dreaming/diary',
+  OpenClawDreamingToggle = '/openclaw/dreaming/toggle',
+  OpenClawDreamingAction = '/openclaw/dreaming/action',
+
+  // info macOS壁纸设置模块
+  MacOSWallpaperSettingsQuery = '/wallpaper/macos-settings/query',
+  MacOSWallpaperSettingsUpdate = '/wallpaper/macos-settings/update',
+  MacOSWallpaperSettingsReset = '/wallpaper/macos-settings/reset',
+  MacOSWallpaperSettingsSyncToggle = '/wallpaper/macos-settings/sync/toggle',
+  MacOSQuickDockQuery = '/wallpaper/macos-quick-dock/query',
+  MacOSQuickDockAdd = '/wallpaper/macos-quick-dock/add',
+  MacOSQuickDockRemove = '/wallpaper/macos-quick-dock/remove',
+  MacOSQuickDockReorder = '/wallpaper/macos-quick-dock/reorder',
+
+  // info 录音模块
+  WallpaperRecordingConfigQuery = '/wallpaper/recording/config/query',
+  WallpaperRecordingConfigUpdate = '/wallpaper/recording/config/update',
+  WallpaperRecordingHistoryQuery = '/wallpaper/recording/history/query',
+  WallpaperRecordingHistoryCreate = '/wallpaper/recording/history/create',
+  WallpaperRecordingHistoryDelete = '/wallpaper/recording/history/delete',
+  // info Edge书签相关接口
+  EdgeBookmarksQuery = '/edge/bookmarks/query',
+  EdgeBookmarksSave = '/edge/bookmarks/save',
+  EdgeBookmarksFolderCreate = '/edge/bookmarks/folder/create',
+  EdgeBookmarksFolderUpdate = '/edge/bookmarks/folder/update',
+  EdgeBookmarksDelete = '/edge/bookmarks/delete',
+  EdgeBookmarksReorder = '/edge/bookmarks/reorder',
+  EdgeBookmarksImport = '/edge/bookmarks/import',
+  // info Edge历史记录相关接口
+  EdgeHistoryQuery = '/edge/history/query',
+  EdgeHistoryRecord = '/edge/history/record',
+  EdgeHistoryDelete = '/edge/history/delete',
+  EdgeHistoryClear = '/edge/history/clear',
+  // info Edge Electron设置相关接口
+  EdgeElectronSettingsQuery = '/edge/electron/settings/query',
+  EdgeElectronSettingsUpdate = '/edge/electron/settings/update',
+  EdgeElectronSettingsReset = '/edge/electron/settings/reset',
+  // info Edge Favicon缓存相关接口
+  EdgeFaviconQuery = '/edge/favicon/query',
+  EdgeFaviconQueryBatch = '/edge/favicon/queryBatch',
+  EdgeFaviconRefresh = '/edge/favicon/refresh',
+  EdgeFaviconBatchRefresh = '/edge/favicon/batchRefresh',
+  EdgeFaviconCancelBatch = '/edge/favicon/cancelBatch',
+  EdgeFaviconCleanup = '/edge/favicon/cleanup',
+  EdgeFaviconStats = '/edge/favicon/stats',
+  EdgeSearchSuggest = '/edge/search/suggest',
+  // info Edge AI 相关接口
+  EdgeAIChat = '/edge/ai/chat',
+  EdgeAIChatStream = '/edge/ai/chat/stream',
+  EdgeAIChatAbort = '/edge/ai/chat/abort',
+  // info TD6: 流诊断与跨窗口重连端点（与 chat/* 风格对齐）
+  EdgeAIChatStreamInspect = '/edge/ai/chat/inspect',
+  EdgeAIChatStreamAttach = '/edge/ai/chat/attach',
+  EdgeAIIntent = '/edge/ai/intent',
+  EdgeAIBookmarkMeta = '/edge/ai/bookmarkMeta',
+  EdgeAISkills = '/edge/ai/skills',
+  EdgeAISessionsList = '/edge/ai/sessions/list',
+  EdgeAISessionsGet = '/edge/ai/sessions/get',
+  EdgeAISessionsClear = '/edge/ai/sessions/clear',
+  EdgeAISessionsClearAll = '/edge/ai/sessions/clearAll',
+  EdgeAISessionsMeta = '/edge/ai/sessions/meta',
+  EdgeAISessionsCreate = '/edge/ai/sessions/create',
+  EdgeAISessionsRename = '/edge/ai/sessions/rename',
+  // info Edge AI 消息操作接口
+  EdgeAIMessagesDelete = '/edge/ai/messages/delete',
+  EdgeAIMessagesEdit = '/edge/ai/messages/edit',
+  EdgeAIMessagesClear = '/edge/ai/messages/clear',
+
+  // info 终端 AI 相关接口
+  TerminalAIChat = '/terminal/ai/chat',
+  TerminalAISkills = '/terminal/ai/skills',
+  TerminalAISessionsList = '/terminal/ai/sessions/list',
+  TerminalAISessionsGet = '/terminal/ai/sessions/get',
+  TerminalAISessionsClear = '/terminal/ai/sessions/clear',
+  TerminalAISessionsClearAll = '/terminal/ai/sessions/clearAll',
+  TerminalAISessionsCreate = '/terminal/ai/sessions/create',
+  TerminalAISessionsRename = '/terminal/ai/sessions/rename',
+
+  // info AI消息路由
+  // info 群聊房间管理
+  OpenClawGroupChatRoomCreate = '/openclaw/groupchat/room/create',
+  OpenClawGroupChatRoomList = '/openclaw/groupchat/room/list',
+  OpenClawGroupChatRoomDetail = '/openclaw/groupchat/room/detail',
+  OpenClawGroupChatRoomUpdate = '/openclaw/groupchat/room/update',
+  OpenClawGroupChatRoomDelete = '/openclaw/groupchat/room/delete',
+  OpenClawGroupChatRoomPause = '/openclaw/groupchat/room/pause',
+  OpenClawGroupChatRoomResume = '/openclaw/groupchat/room/resume',
+  // info 群聊成员管理
+  OpenClawGroupChatMemberList = '/openclaw/groupchat/member/list',
+  OpenClawGroupChatMemberAdd = '/openclaw/groupchat/member/add',
+  OpenClawGroupChatMemberRemove = '/openclaw/groupchat/member/remove',
+  OpenClawGroupChatMemberChangeRole = '/openclaw/groupchat/member/change-role',
+  OpenClawGroupChatMemberSetAdmin = '/openclaw/groupchat/member/set-admin',
+  OpenClawGroupChatMemberUpdateConfig = '/openclaw/groupchat/member/update-config',
+  OpenClawGroupChatMemberStatuses = '/openclaw/groupchat/member/statuses',
+  OpenClawGroupChatMemberMute = '/openclaw/groupchat/member/mute',
+  // info 角色管理接口
+  OpenClawGroupChatRoleCreate = '/openclaw/groupchat/role/create',
+  OpenClawGroupChatRoleBatchCreate = '/openclaw/groupchat/role/batch-create',
+  OpenClawGroupChatRoleList = '/openclaw/groupchat/role/list',
+  OpenClawGroupChatRoleUpdate = '/openclaw/groupchat/role/update',
+  OpenClawGroupChatRoleDelete = '/openclaw/groupchat/role/delete',
+  OpenClawGroupChatRoleTemplateList = '/openclaw/groupchat/role/template/list',
+  // info Agent绑定接口
+  OpenClawGroupChatAgentBind = '/openclaw/groupchat/agent/bind',
+  OpenClawGroupChatAgentUnbind = '/openclaw/groupchat/agent/unbind',
+  OpenClawGroupChatAgentBindingList = '/openclaw/groupchat/agent/binding/list',
+  OpenClawGroupChatAgentBindingUpdate = '/openclaw/groupchat/agent/binding/update',
+
+  // info 群聊消息接口
+  OpenClawGroupChatMessageSend = '/openclaw/groupchat/message/send',
+  OpenClawGroupChatMessageHistory = '/openclaw/groupchat/message/history',
+  OpenClawGroupChatMessageSearch = '/openclaw/groupchat/message/search',
+
+  // info 公司管理接口
+  OpenClawGroupChatCompanyCreate = '/openclaw/groupchat/company/create',
+  OpenClawGroupChatCompanyList = '/openclaw/groupchat/company/list',
+  OpenClawGroupChatCompanyDetail = '/openclaw/groupchat/company/detail',
+  OpenClawGroupChatCompanyUpdate = '/openclaw/groupchat/company/update',
+  OpenClawGroupChatCompanyDelete = '/openclaw/groupchat/company/delete',
+  OpenClawGroupChatCompanyTemplateList = '/openclaw/groupchat/company/template/list',
+  OpenClawGroupChatCompanyInitEnvironment = '/openclaw/groupchat/company/init-environment',
+
+  // info 任务管理接口
+  OpenClawGroupChatTaskPublish = '/openclaw/groupchat/task/publish',
+  OpenClawGroupChatTaskList = '/openclaw/groupchat/task/list',
+  OpenClawGroupChatTaskDetail = '/openclaw/groupchat/task/detail',
+  OpenClawGroupChatTaskConfirmDecomposition = '/openclaw/groupchat/task/confirm/decomposition',
+  OpenClawGroupChatTaskCancel = '/openclaw/groupchat/task/cancel',
+  OpenClawGroupChatSubTaskUpdateStatus = '/openclaw/groupchat/subtask/update/status',
+  OpenClawGroupChatMentionForceResponse = '/openclaw/groupchat/mention/force-response',
+  OpenClawGroupChatMentionEvents = '/openclaw/groupchat/mention/events',
+  OpenClawGroupChatMentionMarkRead = '/openclaw/groupchat/mention/mark-read',
+  OpenClawGroupChatMentionUnreadCount = '/openclaw/groupchat/mention/unread-count',
+  OpenClawGroupChatOrchestrationStart = '/openclaw/groupchat/orchestration/start',
+  OpenClawGroupChatOrchestrationStatus = '/openclaw/groupchat/orchestration/status',
+  OpenClawGroupChatOrchestrationRetry = '/openclaw/groupchat/orchestration/retry',
+  OpenClawGroupChatOrchestrationSkip = '/openclaw/groupchat/orchestration/skip',
+  OpenClawGroupChatOrchestrationCancel = '/openclaw/groupchat/orchestration/cancel',
+  OpenClawGroupChatOrchestrationManualTrigger = '/openclaw/groupchat/orchestration/manual-trigger',
+  OpenClawGroupChatOrchestrationInjectContext = '/openclaw/groupchat/orchestration/inject-context',
+  OpenClawGroupChatOrchestrationReplan = '/openclaw/groupchat/orchestration/replan',
+  OpenClawGroupChatOrchestrationRemoveNode = '/openclaw/groupchat/orchestration/remove-node',
+  OpenClawGroupChatOrchestrationAddDependency = '/openclaw/groupchat/orchestration/add-dependency',
+  OpenClawGroupChatOrchestrationRemoveDependency = '/openclaw/groupchat/orchestration/remove-dependency',
+  OpenClawGroupChatOrchestrationContextBySlidingWindow = '/openclaw/groupchat/orchestration/context/sliding-window',
+  OpenClawGroupChatOrchestrationContextByTokenBudget = '/openclaw/groupchat/orchestration/context/token-budget',
+  OpenClawGroupChatOrchestrationContextBySummary = '/openclaw/groupchat/orchestration/context/summary',
+  OpenClawGroupChatOrchestrationDelegateTask = '/openclaw/groupchat/orchestration/delegate-task',
+  OpenClawGroupChatOrchestrationHandoff = '/openclaw/groupchat/orchestration/handoff',
+  OpenClawGroupChatOrchestrationSnapshotSave = '/openclaw/groupchat/orchestration/snapshot/save',
+  OpenClawGroupChatOrchestrationSnapshotLatest = '/openclaw/groupchat/orchestration/snapshot/latest',
+  OpenClawGroupChatOrchestrationSnapshotList = '/openclaw/groupchat/orchestration/snapshot/list',
+  OpenClawGroupChatOrchestrationSnapshotRestore = '/openclaw/groupchat/orchestration/snapshot/restore',
+  OpenClawGroupChatSummaryTrigger = '/openclaw/groupchat/summary/trigger',
+  OpenClawGroupChatSummaryArchitectStart = '/openclaw/groupchat/summary/architect-start',
+  OpenClawGroupChatSummaryPmStart = '/openclaw/groupchat/summary/pm-start',
+  OpenClawGroupChatSummaryAccept = '/openclaw/groupchat/summary/accept',
+  OpenClawGroupChatSummaryRevision = '/openclaw/groupchat/summary/revision',
+  OpenClawGroupChatSummaryStatus = '/openclaw/groupchat/summary/status',
+  OpenClawGroupChatWorkflowRecordArchive = '/openclaw/groupchat/workflow-record/archive',
+  OpenClawGroupChatWorkflowRecordList = '/openclaw/groupchat/workflow-record/list',
+  OpenClawGroupChatWorkflowRecordLatest = '/openclaw/groupchat/workflow-record/latest',
+  OpenClawGroupChatStrategyList = '/openclaw/groupchat/strategy/list',
+  OpenClawGroupChatStrategyCurrent = '/openclaw/groupchat/strategy/current',
+  OpenClawGroupChatStrategySwitch = '/openclaw/groupchat/strategy/switch',
+  OpenClawGroupChatStrategyPreview = '/openclaw/groupchat/strategy/preview',
+  OpenClawGroupChatStrategyHistory = '/openclaw/groupchat/strategy/history',
+
+  // info Agent仓库批量导入接口
+  OpenClawGroupChatRepoScan = '/openclaw/groupchat/repo/scan',
+
+  // info Skills 管理器
+  SkillManagerList = '/skill-manager/list',
+  SkillManagerSetInherit = '/skill-manager/set-inherit',
+  SkillManagerSetSkillEnabled = '/skill-manager/set-skill-enabled',
+  SkillManagerInstall = '/skill-manager/install',
+  SkillManagerUninstall = '/skill-manager/uninstall',
+  SkillManagerListFiles = '/skill-manager/list-files',
+  SkillManagerReadFile = '/skill-manager/read-file',
+  SkillManagerCheckUpdate = '/skill-manager/check-update',
+  SkillManagerToggle = '/skill-manager/toggle',
+  SkillManagerRefreshHash = '/skill-manager/refresh-hash',
+  SkillManagerSearch = '/skill-manager/search',
+
+  // info MCP 管理器
+  McpListServers = '/mcp/list-servers',
+  McpAddServer = '/mcp/add-server',
+  McpUpdateServer = '/mcp/update-server',
+  McpRemoveServer = '/mcp/remove-server',
+  McpConnect = '/mcp/connect',
+  McpDisconnect = '/mcp/disconnect',
+  McpImportConfig = '/mcp/import-config',
+  McpListTools = '/mcp/list-tools',
+  McpListResources = '/mcp/list-resources',
+  McpReadResource = '/mcp/read-resource',
+  McpListPrompts = '/mcp/list-prompts',
+  McpGetPrompt = '/mcp/get-prompt',
+  McpGetServerLogs = '/mcp/get-server-logs',
+  McpAbortTool = '/mcp/abort-tool',
+  McpBuiltinListSettings = '/mcp/builtin-list-settings',
+  McpBuiltinUpdateSetting = '/mcp/builtin-update-setting',
+  McpRetry = '/mcp/retry',
+  McpRestart = '/mcp/restart',
+  McpNpmSearch = '/mcp/npm-search',
+
+  // info Feature 设置
+  FeatureListSettings = '/ai/feature/list-settings',
+  FeatureUpdateSetting = '/ai/feature/update-setting',
+  FeatureSetDisableAll = '/ai/feature/set-disable-all',
+  FeatureResetSettings = '/ai/feature/reset-settings',
+
+  // info 渠道管理
+  ChannelsList = '/ai/channels/list',
+  ChannelsAccounts = '/ai/channels/accounts',
+  ChannelsConfig = '/ai/channels/config',
+  ChannelsDelete = '/ai/channels/delete',
+  ChannelsForm = '/ai/channels/form',
+  ChannelsBinding = '/ai/channels/binding',
+  ChannelsClearBinding = '/ai/channels/clear-binding',
+  ChannelsSessions = '/ai/channels/sessions',
+  ChannelsTypes = '/ai/channels/types',
+
+  // info API 网关管理
+  GatewayApiKeyList = '/ai/gateway/api-key/list',
+  GatewayApiKeyCreate = '/ai/gateway/api-key/create',
+  GatewayApiKeyRevoke = '/ai/gateway/api-key/revoke',
+  GatewayModelAliasList = '/ai/gateway/model-alias/list',
+  GatewayModelAliasUpsert = '/ai/gateway/model-alias/upsert',
+  GatewayModelAliasDelete = '/ai/gateway/model-alias/delete',
+  GatewayUsageQuery = '/ai/gateway/usage/query',
+
+  // info F38 子智能体管理
+  SubagentList = '/ai/subagent/list',
+  SubagentCreate = '/ai/subagent/create',
+  SubagentUpdate = '/ai/subagent/update',
+  SubagentDelete = '/ai/subagent/delete',
+  SubagentToggleBuiltin = '/ai/subagent/toggleBuiltin',
+  // info 智能生成子智能体配置（AI 根据描述生成表单字段）
+  SubagentGenerate = '/ai/subagent/generate',
+  // info 获取可用工具列表（供 AgentFormModal 工具白名单选择）
+  SubagentAvailableTools = '/ai/subagent/available-tools',
+}
+
+export enum RequestRequestEnum {
+  Get = 'GET',
+  Post = 'POST',
+  Put = 'PUT',
+  Delete = 'DELETE',
+  Patch = 'PATCH',
+  Options = 'OPTIONS',
+  Head = 'HEAD',
+}
+
+export enum SourceEnum {
+  Socket = 'SOCKET',
+  Request = 'REQUEST',
+}

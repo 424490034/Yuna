@@ -1,0 +1,68 @@
+# Logs
+*.log
+dist
+# Runtime data
+pids
+*.pid
+*.seed
+
+# Coverage directory used by tools like istanbul
+coverage
+.eslintcache
+
+# Dependency directory
+# https://www.npmjs.org/doc/misc/npm-faq.html#should-i-check-my-node_modules-folder-into-git
+node_modules
+
+# OSX
+.DS_Store
+
+release/app/dist
+release/build
+release/build-bf
+src/build
+.idea
+npm-debug.log.*
+*.css.d.ts
+*.sass.d.ts
+*.scss.d.ts
+.yarn
+
+# 第三方二进制与个人资源
+assets/ffprobe.exe
+assets/tts/*
+assets/video.exe
+assets/ncmdump-go.exe
+src/main/utils/aiHelper/v2/utils/messageDedupulation.ts
+build/openclaw
+build/.openclaw-bundle-cache.json
+build/openclaw-plugins
+build/preinstalled-skills
+build/.preinstalled-skills-cache
+dist-electron
+resources/bin
+
+# 环境变量与密钥（防止误提交）
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.cer
+*.cert
+
+# 调试与运行时输出
+output.txt
+scripts/aihelper/*.txt
+
+# 构建缓存
+*.tsbuildinfo
+
+# IDE 个人配置（不入仓库）
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
+
+# Windows
+Thumbs.db
+desktop.ini

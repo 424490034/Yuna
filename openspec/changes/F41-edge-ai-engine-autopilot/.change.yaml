@@ -1,0 +1,12 @@
+# 变更工作流状态（由脚本自动维护，支持断点恢复）
+# 合法 phase：proposing / designing / awaiting-review / developing / verifying / done
+# 治理模式：auto=全自动（仅 CI 门控，跳过人工评审） | hybrid=混合（关键节点人工确认，其余自动） | manual=人工评审（完整五角色门控 + 评审签字）
+# 评审门禁：standard=标准评审（必须审查人通过 + 无阻塞评论） | strict=严格评审（2+ 审查人通过 + 所有建议闭环 + 覆盖率达标） | security=安全评审（standard + 安全检查清单） | architecture=架构评审（standard + 架构检查清单）
+# 最后更新：2026-07-08
+phase: awaiting-review
+governance: manual
+complexity: medium
+review_profile: architecture
+updated_at: 2026-07-08
+verified: false
+archived: false

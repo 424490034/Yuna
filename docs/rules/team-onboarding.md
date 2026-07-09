@@ -1,0 +1,129 @@
+# 团队协作指南与双平台托管
+
+> 本文件来源于 AGENTS.md 的「规范治理与文档治理规则 → 七、双平台托管策略」与「八、团队协作指南」章节。本章属于**操作手册**，非编码规范，新人 onboarding 与推送配置时参考。
+
+## 一、双平台托管策略（GitHub + Gitee）
+
+本项目同时托管于 GitHub 与 Gitee，采用镜像推送策略，但 CI 门控严格程度不同。
+
+### 1.1 远程仓库配置
+
+- `gitee` → `https://gitee.com/xl424490034/yuan-platform.git`（国内访问）
+- `github` → `https://github.com/424490034/yuan-platform.git`（CI 主平台）
+- `all` → 上述两者的聚合 push url（一次 push 两边都推）
+
+### 1.2 推送规范
+
+- 日常推送：`git push all`（同时推送 GitHub 与 Gitee）
+- 单平台推送：`git push github` / `git push gitee`
+- Tag 推送：`git push all --tags`
+
+### 1.3 CI 门控差异（Gitee 放宽、GitHub 严格）
+
+| 门控机制                           | GitHub（严格）             | Gitee（放宽）     |
+| ---------------------------------- | -------------------------- | ----------------- |
+| `.github/workflows/docs-lint.yml`  | ✅ 自动执行，阻断不通过 PR | ❌ 不读取，不执行 |
+| `.github/workflows/test.yml`       | ✅ 自动执行                | ❌ 不执行         |
+| `.github/PULL_REQUEST_TEMPLATE.md` | ✅ 自动填充 PR 描述        | ❌ 不读取         |
+| `.github/ISSUE_TEMPLATE/*.md`      | ✅ Issue 模板可用          | ❌ 不读取         |
+| 分支保护 + 状态检查                | ✅ 必须通过 docs-lint/test | ❌ 无强制         |
+
+**约束**：
+
+- **GitHub 为 CI 强制平台**：所有 PR 必须通过 `docs-lint` 与 `test` 状态检查方可合并
+- **Gitee 由 Husky 本地强制**：通过 `.husky/pre-commit` 在提交前自动执行 `rules:check` + `docs:lint`，未通过则阻止提交
+- `.github/` 目录配置在 Gitee 虽不生效，但保留不删除（便于平台切换与未来 GitHub 优先策略）
+
+## 二、团队协作指南
+
+团队成员 clone 仓库后，执行一条命令完成全部初始化：
+
+```bash
+# 一键初始化（环境检查 + 依赖安装 + 远程配置 + Husky 启用）
+pnpm run setup
+```
+
+`setup` 脚本会自动完成：
+
+1. 检查 Node.js（>= v24.13.0）与 pnpm（>= 10.28.2）版本
+2. 执行 `pnpm run install:all` 安装依赖（含 native 模块编译）
+3. 执行 `pnpm run download:binaries` 下载运行时二进制（uv / node / ffmpeg / ffprobe / ncmdump-go）
+4. 交互式配置 `gitee` / `github` / `all` 三个远程（提供默认值，回车即可）
+5. 启用 Husky git hooks（提交前自动校验）
+6. 安装 git push 智能拦截（可选）
+
+### 2.1 环境要求
+
+| 工具    | 版本要求    | 说明                                       |
+| ------- | ----------- | ------------------------------------------ |
+| Node.js | `>=24.13.0` | 见 `.nvmrc`，使用 `nvm use` 自动切换       |
+| pnpm    | `>=10.28.2` | 见 `package.json` 的 `packageManager` 字段 |
+
+### 2.2 Git 代理配置（按需，推送 GitHub 时自动处理）
+
+国内访问 GitHub 需走代理，使用智能推送脚本（`pnpm push`）会自动处理代理设置与重置，无需手动操作。
+
+如需手动管理代理：
+
+```bash
+pnpm run proxy:set              # 设置代理（默认端口 10808）
+pnpm run proxy:set -- --port 7890  # 自定义端口
+pnpm run proxy:reset            # 重置代理
+pnpm run proxy:status           # 查看代理状态
+```
+
+### 2.3 本地提交门控（Husky）
+
+项目通过 Husky 在 `.husky/pre-commit` 中强制执行本地校验：
+
+- **rules:check**：检查规范源唯一性（`.trae/rules/`、`.claude/rules/`、`.cursor/rules/`、`.opencode/rules/` 无重复规则）
+- **docs:lint**：检查文档完整性（阻断 error）
+
+任一校验未通过，git commit 会被阻止。这是**双平台通用的本地门控**，确保无论推送到 GitHub 还是 Gitee，代码质量都有保障。
+
+> 如果需要紧急跳过（不建议），可使用 `git commit --no-verify`，但 PR 评审时会被拦截。
+
+### 2.4 智能推送（推荐）
+
+```bash
+pnpm push                 # 智能推送（默认推 all，两边都推）
+pnpm push github          # 推 GitHub（自动设置/重置代理）
+pnpm push gitee           # 推 Gitee（无需代理）
+pnpm push github main     # 推 GitHub 的 main 分支
+pnpm push github --port 7890  # 自定义代理端口
+pnpm push --tags          # 推送标签
+```
+
+> 💡 `pnpm push` 推 GitHub 时会自动：设置代理 → 推送 → 重置代理（无论成功失败都重置），无需手动操作。
+
+### 2.5 git push 自动拦截（可选）
+
+安装后 `git push` 会自动转为 `pnpm push`，无需改变使用习惯：
+
+```bash
+pnpm run setup:alias      # 安装（会询问确认）
+pnpm run setup:unalias    # 卸载
+```
+
+安装后效果（需重启终端）：
+
+- `git push` → 自动转为 `pnpm push`（**仅在本项目内生效**，其他项目不受影响）
+- `git push github` → 自动代理推送 GitHub
+- `git commit` / `git pull` 等其他命令不受影响
+- 可通过 `git.exe push` 或 `command git push` 绕过（紧急情况）
+
+> 🔒 **隔离保障**：拦截函数通过双重校验确保仅在本项目内生效：
+>
+> 1. 必须在 git 仓库内（`git rev-parse --show-toplevel`）
+> 2. 仓库根目录必须存在 `scripts/smart-push.mjs`（本项目特征文件）
+>
+> 其他项目即使有 `package.json` 且含 `push` 字段也不会被拦截。
+
+### 2.6 手动推送（兼容方式）
+
+```bash
+git push all              # 两边都推
+git push github           # 仅推 GitHub
+git push gitee            # 仅推 Gitee
+git push all --tags       # 推送标签
+```

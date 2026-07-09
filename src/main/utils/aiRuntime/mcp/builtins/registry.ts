@@ -1,0 +1,125 @@
+// info 内置 MCP Server 注册表
+// info 负责进程内 server 实例的生命周期:启动时预创建、连接 transport、按 builtinId 注入 client transport
+
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { aiLogger } from '../../../logger';
+import type { BuiltinServerDef } from './types';
+import { BUILTIN_SERVER_DEFS } from './defaults';
+
+// info 单个内置 server 的运行时条目
+interface BuiltinRegistryEntry {
+  // info 内置定义
+  def: BuiltinServerDef;
+  // info 已连接的 McpServer 实例
+  server: import('@modelcontextprotocol/sdk/server/mcp.js').McpServer;
+  // info client 侧 transport(供 MCP Client 连接)
+  clientTransport: Transport;
+}
+
+// info 内置 server 注册表单例
+class BuiltinMcpRegistryClass {
+  // info builtinId → 运行时条目
+  private entries = new Map<string, BuiltinRegistryEntry>();
+  // info 是否已完成 createAll
+  private initialized = false;
+
+  // info 启动时创建并连接所有内置 server
+  async createAll(): Promise<void> {
+    if (this.initialized) {
+      return;
+    }
+
+    for (const def of BUILTIN_SERVER_DEFS) {
+      try {
+        // info 工厂构造 McpServer 实例(已注册工具)
+        const server = await def.factory();
+
+        // info 创建一对链接的 in-memory transport
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+
+        // info server 端连接 transport,开始监听消息
+        await server.connect(serverTransport);
+
+        this.entries.set(def.builtinId, { def, server, clientTransport });
+        aiLogger.info(`[BuiltinMcpRegistry] 内置 server 已就绪: ${def.name}`);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        aiLogger.error(`[BuiltinMcpRegistry] 创建内置 server 失败 ${def.name}: ${message}`);
+      }
+    }
+
+    this.initialized = true;
+    aiLogger.info(`[BuiltinMcpRegistry] 共就绪 ${this.entries.size} 个内置 server`);
+  }
+
+  // info 判断是否为已知内置 builtinId
+  has(builtinId: string): boolean {
+    return this.entries.has(builtinId);
+  }
+
+  // info 获取 client 侧 transport(供 createTransport inMemory 分支注入)
+  getClientTransport(builtinId: string): Transport {
+    const entry = this.entries.get(builtinId);
+    if (!entry) {
+      throw new Error(`未找到内置 server: ${builtinId}`);
+    }
+    return entry.clientTransport;
+  }
+
+  // info 重建单个内置 server(关闭旧实例→重新 factory→createLinkedPair→server.connect)
+  // info 用于 reconnection 场景(inMemory transport 一次性消费后,需重建才能再次连接)
+  async recreate(builtinId: string): Promise<void> {
+    const oldEntry = this.entries.get(builtinId);
+    if (!oldEntry) {
+      // info 重建不存在的 server(如 createAll 时失败的)转向 createAll 兜底
+      if (!this.initialized) {
+        await this.createAll();
+      }
+      return;
+    }
+
+    try {
+      await oldEntry.server.close();
+    } catch (err) {
+      aiLogger.warn(`[BuiltinMcpRegistry] 关闭 ${builtinId} 出错,继续重建: ${String(err)}`);
+    }
+    this.entries.delete(builtinId);
+
+    try {
+      const server = await oldEntry.def.factory();
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      await server.connect(serverTransport);
+      this.entries.set(builtinId, { def: oldEntry.def, server, clientTransport });
+      aiLogger.info(`[BuiltinMcpRegistry] 内置 server 已重建: ${builtinId}`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      aiLogger.error(`[BuiltinMcpRegistry] 重建 ${builtinId} 失败: ${message}`);
+      throw err;
+    }
+  }
+
+  // info 关闭所有内置 server
+  async shutdown(): Promise<void> {
+    for (const [builtinId, entry] of this.entries) {
+      try {
+        await entry.server.close();
+        aiLogger.info(`[BuiltinMcpRegistry] 已关闭内置 server: ${builtinId}`);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        aiLogger.warn(`[BuiltinMcpRegistry] 关闭 ${builtinId} 出错: ${message}`);
+      }
+    }
+    this.entries.clear();
+    this.initialized = false;
+  }
+}
+
+// info 全局单例
+export const BuiltinMcpRegistry = new BuiltinMcpRegistryClass();
+
+// info 初始化入口(应用启动时调用,必须早于 initMcpService)
+export async function initBuiltinMcpServers(): Promise<void> {
+  await BuiltinMcpRegistry.createAll();
+}
+

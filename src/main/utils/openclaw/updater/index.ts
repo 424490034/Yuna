@@ -1,0 +1,215 @@
+/**
+ * 应用自动更新模块
+ * 封装 electron-updater，提供完整的更新检查、下载、安装功能
+ * 参考 YuanX 项目 electron/main/updater.ts 实现
+ */
+import { autoUpdater } from 'electron-updater';
+import { BrowserWindow, app } from 'electron';
+import log from 'electron-log';
+
+/** 更新状态类型 */
+type UpdaterStatus = 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error';
+
+/** 更新状态信息接口 */
+export interface UpdaterStatusInfo {
+  status: UpdaterStatus;
+  info?: Record<string, unknown>;
+  progress?: Record<string, unknown>;
+  error?: string;
+}
+
+export class AppUpdater {
+  /** 主窗口引用，用于向渲染进程推送状态 */
+  private _mainWindow: BrowserWindow | null = null;
+
+  /** 当前更新状态 */
+  private _status: UpdaterStatusInfo = { status: 'idle' };
+
+  /** 自动安装倒计时定时器 */
+  private _autoInstallTimer: ReturnType<typeof setInterval> | null = null;
+
+  /** 自动安装倒计时剩余秒数 */
+  private _autoInstallCountdown = 0;
+
+  /** 自动安装倒计时延迟（秒） */
+  private static readonly AUTO_INSTALL_DELAY_SECONDS = 5;
+
+  constructor() {
+    log.transports.file.level = 'info';
+    autoUpdater.logger = log;
+
+    /* 默认不自动下载，退出时自动安装 */
+    autoUpdater.autoDownload = false;
+    autoUpdater.autoInstallOnAppQuit = true;
+
+    this._setupListeners();
+  }
+
+  /** 设置主窗口引用 */
+  setMainWindow(window: BrowserWindow): void {
+    this._mainWindow = window;
+  }
+
+  /** 获取当前更新状态 */
+  getStatus(): UpdaterStatusInfo {
+    return this._status;
+  }
+
+  /** 获取当前应用版本号 */
+  getCurrentVersion(): string {
+    return app.getVersion();
+  }
+
+  /** 注册 autoUpdater 事件监听器 */
+  private _setupListeners(): void {
+    /* 正在检查更新 */
+    autoUpdater.on('checking-for-update', () => {
+      this._updateStatus({ status: 'checking' });
+    });
+
+    /* 发现可用更新 */
+    autoUpdater.on('update-available', (info) => {
+      this._updateStatus({ status: 'available', info: info as unknown as Record<string, unknown> });
+    });
+
+    /* 没有可用更新 */
+    autoUpdater.on('update-not-available', (info) => {
+      this._updateStatus({ status: 'not-available', info: info as unknown as Record<string, unknown> });
+    });
+
+    /* 下载进度 */
+    autoUpdater.on('download-progress', (progress) => {
+      this._updateStatus({ status: 'downloading', progress: progress as unknown as Record<string, unknown> });
+    });
+
+    /* 更新下载完成 */
+    autoUpdater.on('update-downloaded', () => {
+      this._updateStatus({ status: 'downloaded' });
+
+      /* 如果开启了自动下载，启动自动安装倒计时 */
+      if (autoUpdater.autoDownload) {
+        this._startAutoInstallCountdown();
+      }
+    });
+
+    /* 更新错误 */
+    autoUpdater.on('error', (error: Error) => {
+      this._updateStatus({ status: 'error', error: error.message });
+    });
+  }
+
+  /** 更新状态并推送到渲染进程 */
+  private _updateStatus(newStatus: Partial<UpdaterStatusInfo>): void {
+    this._status = {
+      status: newStatus.status ?? this._status.status,
+      info: newStatus.info,
+      progress: newStatus.progress,
+      error: newStatus.error,
+    };
+    this._sendToRenderer('update:status-changed', this._status);
+  }
+
+  /** 向渲染进程发送事件 */
+  private _sendToRenderer(channel: string, data: unknown): void {
+    if (this._mainWindow && !this._mainWindow.isDestroyed()) {
+      this._mainWindow.webContents.send(channel, data);
+    }
+  }
+
+  /** 检查更新 */
+  async checkForUpdates(): Promise<unknown> {
+    try {
+      const result = await autoUpdater.checkForUpdates();
+
+      /* 开发模式下 autoUpdater 静默返回 null */
+      if (result == null) {
+        this._updateStatus({
+          status: 'error',
+          error: 'Update check skipped (dev mode – app is not packaged)',
+        });
+        return null;
+      }
+
+      /* 安全兜底：如果事件未触发，强制设置最终状态 */
+      if (this._status.status === 'checking' || this._status.status === 'idle') {
+        this._updateStatus({ status: 'not-available' });
+      }
+
+      return result.updateInfo || null;
+    } catch (error) {
+      this._updateStatus({ status: 'error', error: (error as Error).message || String(error) });
+      throw error;
+    }
+  }
+
+  /** 下载更新 */
+  async downloadUpdate(): Promise<void> {
+    try {
+      await autoUpdater.downloadUpdate();
+    } catch (error) {
+      this._updateStatus({ status: 'error', error: (error as Error).message || String(error) });
+      throw error;
+    }
+  }
+
+  /** 安装更新并重启 */
+  quitAndInstall(): void {
+    log.info('[AppUpdater] quitAndInstall called');
+    autoUpdater.quitAndInstall();
+  }
+
+  /** 启动自动安装倒计时 */
+  private _startAutoInstallCountdown(): void {
+    this._clearAutoInstallTimer();
+    this._autoInstallCountdown = AppUpdater.AUTO_INSTALL_DELAY_SECONDS;
+    this._sendToRenderer('update:auto-install-countdown', { seconds: this._autoInstallCountdown });
+
+    this._autoInstallTimer = setInterval(() => {
+      this._autoInstallCountdown--;
+      this._sendToRenderer('update:auto-install-countdown', { seconds: this._autoInstallCountdown });
+
+      if (this._autoInstallCountdown <= 0) {
+        this._clearAutoInstallTimer();
+        this.quitAndInstall();
+      }
+    }, 1000);
+  }
+
+  /** 取消自动安装倒计时 */
+  cancelAutoInstall(): void {
+    this._clearAutoInstallTimer();
+    this._sendToRenderer('update:auto-install-countdown', { seconds: -1, cancelled: true });
+  }
+
+  /** 清除自动安装定时器 */
+  private _clearAutoInstallTimer(): void {
+    if (this._autoInstallTimer) {
+      clearInterval(this._autoInstallTimer);
+      this._autoInstallTimer = null;
+    }
+  }
+
+  /** 设置更新频道 */
+  setChannel(channel: 'stable' | 'beta' | 'dev'): void {
+    autoUpdater.channel = channel;
+  }
+
+  /** 设置是否自动下载更新 */
+  setAutoDownload(enable: boolean): void {
+    autoUpdater.autoDownload = enable;
+  }
+}
+
+/** 全局 AppUpdater 实例 */
+let appUpdaterInstance: AppUpdater | null = null;
+
+/** 获取全局 AppUpdater 实例 */
+export function getAppUpdater(): AppUpdater | null {
+  return appUpdaterInstance;
+}
+
+/** 创建并保存全局 AppUpdater 实例 */
+export function createAppUpdater(): AppUpdater {
+  appUpdaterInstance = new AppUpdater();
+  return appUpdaterInstance;
+}

@@ -1,0 +1,57 @@
+// info 内置 MCP Server 纯数据 seed
+// info 独立文件,零依赖(不引入 server 工厂),供持久层 ensureBuiltinServers
+// info 与 defaults.ts 的 BUILTIN_SERVER_DEFS 保持一致,二者由 buildServerId 统一
+
+import type { BuiltinSeedRow } from './types';
+
+// info 内置 server 确定性 serverId 生成(非 uuid,便于 seed 幂等去重)
+export function buildServerId(name: string): string {
+  return `builtin.${name}`;
+}
+
+// info memory 默认自动批准工具(本地知识图谱,全工具)
+const MEMORY_AUTO_APPROVE_TOOLS = [
+  'create_entities',
+  'create_relations',
+  'add_observations',
+  'delete_entities',
+  'delete_observations',
+  'delete_relations',
+  'read_graph',
+  'search_nodes',
+  'open_nodes',
+];
+
+// info 内置 seed 数据(纯数据,与 BUILTIN_SERVER_DEFS 字段保持一致)
+// info 新增内置 server 时,此处与 defaults.ts 的 BUILTIN_SERVER_DEFS 同步追加
+export const BUILTIN_SEED: BuiltinSeedRow[] = [
+  {
+    builtinId: 'builtin.sequentialthinking',
+    serverId: buildServerId('sequentialthinking'),
+    name: 'sequentialthinking',
+    displayName: '思维链',
+    autoApproveTools: ['sequentialthinking'],
+  },
+  {
+    builtinId: 'builtin.fetch',
+    serverId: buildServerId('fetch'),
+    name: 'fetch',
+    displayName: '网页抓取',
+    autoApproveTools: [],
+  },
+  {
+    builtinId: 'builtin.memory',
+    serverId: buildServerId('memory'),
+    name: 'memory',
+    displayName: '记忆',
+    autoApproveTools: MEMORY_AUTO_APPROVE_TOOLS,
+  },
+  {
+    builtinId: 'builtin.filesystem',
+    serverId: buildServerId('filesystem'),
+    name: 'filesystem',
+    displayName: '文件系统',
+    autoApproveTools: ['read', 'ls', 'glob', 'grep'],
+  },
+];
+

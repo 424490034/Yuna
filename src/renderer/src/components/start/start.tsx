@@ -1,0 +1,572 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { useSelector, useDispatch } from 'react-redux';
+import { Icon, Image } from '../General';
+import { AllReducers } from '../../reducers';
+import styled from 'styled-components';
+import { IpcMainKey } from '../../consts/ipcRenderer';
+import useStartMenu from '../../hooks/useStartMenu';
+import { useOpenDeskApp } from '../../apis/contextMenu/desktopApp';
+import { AllApps } from '../../utils/afApps';
+
+/** 开始菜单应用列表项类型（含系统应用和空位） */
+type StartAppItem = AllApps & {
+  /** 系统应用标识 */
+  type?: string;
+  /** 空位标识 */
+  empty?: boolean;
+};
+
+/** useStartMenu 返回值类型 */
+interface StartMenuResult {
+  /** 是否隐藏 */
+  hide: boolean;
+  /** 是否显示菜单 */
+  menu: boolean;
+  /** 是否显示所有应用 */
+  showAll: boolean;
+  /** 是否显示字母索引 */
+  alpha: boolean;
+  /** 是否显示电源控制 */
+  pwctrl: boolean;
+  /** 当前字母 */
+  curAlpha: string;
+  /** 快速搜索列表 */
+  qksrch: (string | number | null)[][];
+  /** 固定应用列表 */
+  pnApps: StartAppItem[];
+  /** 推荐应用列表 */
+  rcApps: StartAppItem[];
+  /** 分类后的所有应用（按字母分组） */
+  contApps: StartAppItem[][];
+  /** 所有应用列表 */
+  allApps: StartAppItem[];
+}
+
+export const StartMenu = () => {
+  const [, openSystemAppFetch] = useOpenDeskApp();
+  const { align } = useSelector((state: AllReducers) => state.taskbar);
+  /** 开始菜单状态 */
+  const start: StartMenuResult = useStartMenu();
+
+  /** 搜索关键词 */
+  const [query, setQuery] = useState<string>('');
+  /** 最佳匹配应用 */
+  const [match, setMatch] = useState<StartAppItem>({
+    name: '',
+    icon: '',
+    type: '',
+  });
+
+  const dispatch = useDispatch();
+
+  /** 点击事件派发处理 */
+  const clickDispatch = useCallback(
+    (event: React.MouseEvent<Element>) => {
+      const target = event.currentTarget as HTMLElement;
+      const action = {
+        type: target.dataset.action,
+        payload: target.dataset.payload,
+      };
+      if (target.dataset.type === 'systemApp') {
+        if (action.type) {
+          dispatch({
+            type: 'STARTHID',
+          });
+          openSystemAppFetch({
+            data: {
+              lnkPath: action.type,
+            },
+          });
+        }
+        return;
+      }
+      if (action.type) {
+        dispatch(action);
+      }
+
+      if (
+        action.type &&
+        (action.payload == 'full' || action.type == 'EDGELINK')
+      ) {
+        dispatch({
+          type: 'STARTHID',
+        });
+      }
+
+      if (action.type == 'STARTALPHA') {
+        const targetEl = document.getElementById('char' + action.payload);
+        if (targetEl && targetEl.parentNode instanceof HTMLElement) {
+          targetEl.parentNode.scrollTop = targetEl.offsetTop;
+        } else {
+          const charA = document.getElementById('charA');
+          if (charA && charA.parentNode instanceof HTMLElement) {
+            charA.parentNode.scrollTop = 0;
+          }
+        }
+      }
+    },
+    [dispatch, openSystemAppFetch],
+  );
+
+  /** 搜索匹配逻辑 */
+  useEffect(() => {
+    if (query.length) {
+      for (let i = 0; i < start.allApps.length; i++) {
+        if (start.allApps[i].name.toLowerCase().includes(query.toLowerCase())) {
+          setMatch(start.allApps[i]);
+          break;
+        }
+      }
+    }
+  }, [query, start.allApps]);
+
+  /** 用户信息 */
+  const { name: userName, icon: userIcon } = useSelector(
+    (state: AllReducers) => state.setting.person ?? {},
+  );
+
+  /** 最小化主窗口 */
+  const handleClickMinWindow = useCallback(() => {
+    dispatch({
+      type: 'STARTHID',
+    });
+    setTimeout(() => {
+      window.electron.ipcRenderer.sendMessage(IpcMainKey.MinMainWindow);
+    }, 500);
+  }, [dispatch]);
+
+  /** 关闭主窗口 */
+  const handleClickCloseWindow = useCallback(() => {
+    window.electron.ipcRenderer.sendMessage(IpcMainKey.ExitMainWindow);
+  }, []);
+
+  return (
+    <Wrapper
+      className="startMenu dpShad"
+      data-hide={start.hide}
+      data-align={align}
+    >
+      {start.menu ? (
+        <>
+          <div className="stmenu" data-allapps={start.showAll}>
+            <div className="menuUp">
+              <div className="pinnedApps">
+                <div className="stAcbar">
+                  <div className="gpname">已固定</div>
+                  <div
+                    className="gpbtn prtclk"
+                    onClick={clickDispatch}
+                    data-action="STARTALL"
+                  >
+                    <div>所有应用</div>
+                    <Icon fafa="faChevronRight" width={8} />
+                  </div>
+                </div>
+                <div className="pnApps">
+                  {start.pnApps.map((app: StartAppItem, i: number) => {
+                    return app.empty ? (
+                      <div key={i} className="pnApp pnEmpty"></div>
+                    ) : (
+                      <div
+                        key={i}
+                        className="prtclk pnApp"
+                        data-value={app.action != null}
+                        onClick={clickDispatch}
+                        data-action={app.action}
+                        data-payload={app.payload || 'full'}
+                      >
+                        <Icon className="pnIcon" src={app.icon} width={32} />
+                        <div className="appName">{app.name}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="recApps win11Scroll">
+                <div className="stAcbar">
+                  <div className="gpname">推荐的项目</div>
+                  <div className="gpbtn none">
+                    <div>更多</div>
+                    <Icon fafa="faChevronRight" width={8} />
+                  </div>
+                </div>
+                <div className="reApps">
+                  {start.rcApps
+                    .slice(0, 6)
+                    .map((app: StartAppItem, i: number) => {
+                      return app.name ? (
+                        <div
+                          key={i}
+                          className="rnApp cursor-pointer"
+                          data-value={app.action != null}
+                          onClick={clickDispatch}
+                          data-action={app.action}
+                          data-payload={app.payload || 'full'}
+                        >
+                          <Icon
+                            className="pnIcon cursor-default"
+                            src={app.icon}
+                            width={32}
+                          />
+                          <div
+                            className="acInfo"
+                            data-action={app.action}
+                            data-payload={app.payload || 'full'}
+                          >
+                            <div
+                              className="appName"
+                              data-action={app.action}
+                              data-payload={app.payload || 'full'}
+                            >
+                              {app.name}
+                            </div>
+                            <div
+                              className="timeUsed"
+                              data-action={app.action}
+                              data-payload={app.payload || 'full'}
+                            >
+                              {app.lastUsed}
+                            </div>
+                          </div>
+                        </div>
+                      ) : null;
+                    })}
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="allCont" data-allapps={start.showAll}>
+            <div className="appCont">
+              <div className="stAcbar">
+                <div className="gpname">所有应用</div>
+                <div
+                  className="gpbtn prtclk"
+                  onClick={clickDispatch}
+                  data-action="STARTALL"
+                >
+                  <Icon className="chevLeft" fafa="faChevronLeft" width={8} />
+                  <div>返回</div>
+                </div>
+              </div>
+              <div className="allApps win11Scroll" data-alpha={start.alpha}>
+                {start.contApps.map((ldx: StartAppItem[], i: number) => {
+                  if (ldx.length == 0) return null;
+
+                  /** 当前字母分组的应用列表 */
+                  const tpApps: React.ReactNode[] = [];
+                  tpApps.push(
+                    <div
+                      key={i}
+                      className="allApp prtclk"
+                      data-action="STARTALPHA"
+                      onClick={clickDispatch}
+                      id={`char${i == 0 ? '#' : String.fromCharCode(i + 64)}`}
+                    >
+                      <div className="ltName">
+                        {i == 0 ? '#' : String.fromCharCode(i + 64)}
+                      </div>
+                    </div>,
+                  );
+
+                  ldx.forEach((app: StartAppItem, index: number) => {
+                    tpApps.push(
+                      <div
+                        key={app.name + index}
+                        className="allApp prtclk"
+                        onClick={clickDispatch}
+                        data-action={app.action}
+                        data-type={app.type}
+                        data-payload={app.payload || 'full'}
+                      >
+                        {app.type === 'systemApp' && app.icon !== 'home' ? (
+                          <img className="pnIcon" src={app.icon} width={24} />
+                        ) : (
+                          <Icon className="pnIcon" src={app.icon} width={24} />
+                        )}
+                        <div className="appName">{app.name}</div>
+                      </div>,
+                    );
+                  });
+
+                  return tpApps;
+                })}
+              </div>
+              <div className="alphaBox" data-alpha={start.alpha}>
+                <div className="alphaCont">
+                  <div className="dullApp allApp">
+                    <div className="ltName">&</div>
+                  </div>
+                  {start.contApps.map((ldx: StartAppItem[], i: number) => {
+                    return (
+                      <div
+                        key={i}
+                        className={
+                          ldx.length == 0 ? 'dullApp allApp' : 'allApp prtclk'
+                        }
+                        data-action="STARTALPHA"
+                        onClick={ldx.length == 0 ? undefined : clickDispatch}
+                        data-payload={
+                          i == 0 ? '#' : String.fromCharCode(i + 64)
+                        }
+                      >
+                        <div className="ltName">
+                          {i == 0 ? '#' : String.fromCharCode(i + 64)}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="menuBar">
+            <div className="profile handcr">
+              {userIcon ? (
+                <Image
+                  className="rounded-full overflow-hidden"
+                  src={userIcon}
+                  w={200}
+                  ext
+                />
+              ) : (
+                <Icon src="blueProf" ui rounded width={26} click="EXTERNAL" />
+              )}
+
+              <div className="usName">{userName}</div>
+            </div>
+            <div className="relative powerMenu">
+              <div className="powerCont" data-vis={start.pwctrl}>
+                <div
+                  className="flex prtclk items-center gap-2"
+                  onClick={handleClickMinWindow}
+                >
+                  <svg
+                    viewBox="0 0 1024 1024"
+                    version="1.1"
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="18"
+                    height="18"
+                  >
+                    <path d="M128 448h768v128H128z"></path>
+                  </svg>
+                  <span>最小化</span>
+                </div>
+                <div
+                  className="flex prtclk items-center gap-2"
+                  onClick={clickDispatch}
+                  data-action="WALLALOCK"
+                >
+                  <svg
+                    width="18"
+                    height="18"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path
+                      d="M12 2a4 4 0 0 1 4 4v2h1.75A2.25 2.25 0 0 1 20 10.25v9.5A2.25 2.25 0 0 1 17.75 22H6.25A2.25 2.25 0 0 1 4 19.75v-9.5A2.25 2.25 0 0 1 6.25 8H8V6a4 4 0 0 1 4-4Zm5.75 7.5H6.25a.75.75 0 0 0-.75.75v9.5c0 .414.336.75.75.75h11.5a.75.75 0 0 0 .75-.75v-9.5a.75.75 0 0 0-.75-.75Zm-5.75 4a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm0-10A2.5 2.5 0 0 0 9.5 6v2h5V6A2.5 2.5 0 0 0 12 3.5Z"
+                      fill="currentColor"
+                    />
+                  </svg>
+                  <span>锁定</span>
+                </div>
+                <div
+                  className="flex prtclk items-center gap-2"
+                  onClick={handleClickCloseWindow}
+                  data-action="WALLSHUTDN"
+                >
+                  <svg
+                    width="18"
+                    height="18"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path
+                      d="M8.204 4.82a.75.75 0 0 1 .634 1.36A7.51 7.51 0 0 0 4.5 12.991c0 4.148 3.358 7.51 7.499 7.51s7.499-3.362 7.499-7.51a7.51 7.51 0 0 0-4.323-6.804.75.75 0 1 1 .637-1.358 9.01 9.01 0 0 1 5.186 8.162c0 4.976-4.029 9.01-9 9.01C7.029 22 3 17.966 3 12.99a9.01 9.01 0 0 1 5.204-8.17ZM12 2.496a.75.75 0 0 1 .743.648l.007.102v7.5a.75.75 0 0 1-1.493.102l-.007-.102v-7.5a.75.75 0 0 1 .75-.75Z"
+                      fill="currentColor"
+                    />
+                  </svg>
+                  <span>关机</span>
+                </div>
+                <div
+                  className="flex prtclk items-center gap-2"
+                  onClick={clickDispatch}
+                  data-action="WALLRESTART"
+                >
+                  <svg
+                    width="18"
+                    height="18"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path
+                      d="M12 4.5a7.5 7.5 0 1 1-7.419 6.392c.067-.454-.265-.892-.724-.892a.749.749 0 0 0-.752.623A9 9 0 1 0 6 5.292V4.25a.75.75 0 0 0-1.5 0v3c0 .414.336.75.75.75h3a.75.75 0 0 0 0-1.5H6.9a7.473 7.473 0 0 1 5.1-2Z"
+                      fill="currentColor"
+                    />
+                  </svg>
+                  <span>重启</span>
+                </div>
+              </div>
+              <svg
+                width="20"
+                height="20"
+                fill="none"
+                viewBox="0 0 24 24"
+                xmlns="http://www.w3.org/2000/svg"
+                onClick={clickDispatch}
+                data-action="STARTPWC"
+              >
+                <path
+                  d="M8.204 4.82a.75.75 0 0 1 .634 1.36A7.51 7.51 0 0 0 4.5 12.991c0 4.148 3.358 7.51 7.499 7.51s7.499-3.362 7.499-7.51a7.51 7.51 0 0 0-4.323-6.804.75.75 0 1 1 .637-1.358 9.01 9.01 0 0 1 5.186 8.162c0 4.976-4.029 9.01-9 9.01C7.029 22 3 17.966 3 12.99a9.01 9.01 0 0 1 5.204-8.17ZM12 2.496a.75.75 0 0 1 .743.648l.007.102v7.5a.75.75 0 0 1-1.493.102l-.007-.102v-7.5a.75.75 0 0 1 .75-.75Z"
+                  fill="currentColor"
+                />
+              </svg>
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="searchMenu">
+          <div className="searchBar">
+            <Icon className="searchIcon" src="search" width={16} />
+            <input
+              type="text"
+              onChange={(event) => {
+                setQuery(event.target.value.trim());
+              }}
+              defaultValue={query}
+              placeholder="搜索应用、设置和文档"
+              autoFocus
+            />
+          </div>
+          <div className="flex py-4 px-1 text-xs" />
+          <div className="shResult w-full flex justify-between">
+            <div
+              className="leftSide flex-col px-1"
+              data-width={query.length != 0}
+            >
+              <div className="text-sm font-semibold mb-4">
+                {query.length ? '最佳匹配' : 'Top 应用'}
+              </div>
+              {query.length ? (
+                <div className="textResult h-16">
+                  <div className="smatch flex my-2 p-3 rounded">
+                    {match.type === 'systemApp' && match.icon !== 'home' ? (
+                      <img
+                        src={match.icon}
+                        style={{
+                          width: '24px',
+                          height: '24px',
+                        }}
+                      />
+                    ) : (
+                      <Icon src={match.icon} width={24} />
+                    )}
+                    <div className="matchInfo flex-col px-2">
+                      <div className="font-semibold text-xs">{match.name}</div>
+                      <div className="text-xss">应用</div>
+                    </div>
+                  </div>
+                  <div
+                    className="smatch flex my-2 p-3 rounded handcr prtclk"
+                    onClick={clickDispatch}
+                    data-action="EDGELINK"
+                    data-payload={query}
+                  >
+                    <Icon className="blueicon" src="search" ui width={20} />
+                    <div className="matchInfo flex-col px-2">
+                      <div className="font-semibold text-xs">搜索引擎</div>
+                      <div className="text-xss">{match.name}</div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="topApps flex w-full justify-between">
+                    {start.rcApps
+                      .slice(1, 7)
+                      .map((app: StartAppItem, i: number) => {
+                        return (
+                          <div
+                            key={i}
+                            className="topApp pt-6 py-4 ltShad prtclk"
+                            onClick={clickDispatch}
+                            data-action={app.action}
+                            data-type={app.type}
+                            data-payload={app.payload || 'full'}
+                          >
+                            {app.type === 'systemApp' && app.icon !== 'home' ? (
+                              <img src={app.icon} width={30} />
+                            ) : (
+                              <Icon src={app.icon} width={30} />
+                            )}
+                            <div className="text-xs mt-2">{app.name}</div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                  <div className="text-sm font-semibold mt-8">快速检索</div>
+                  <div className="quickSearches mt-2">
+                    {start.qksrch.map(
+                      (srch: (string | number | null)[], i: number) => {
+                        return (
+                          <div
+                            key={i}
+                            className="qksrch flex items-center p-3 my-1 handcr prtclk"
+                            onClick={clickDispatch}
+                            data-action="EDGELINK"
+                            data-payload={String(srch[2] ?? '')}
+                          >
+                            <Icon
+                              fafa={String(srch[0] ?? '')}
+                              reg={!!srch[1]}
+                            />
+                            <div className="ml-4 text-sm">{srch[2]}</div>
+                          </div>
+                        );
+                      },
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+            {query.length ? (
+              <div className="w-2/3 rightSide rounded">
+                {match.type === 'systemApp' && match.icon !== 'home' ? (
+                  <img
+                    src={match.icon}
+                    className="mt-6"
+                    style={{
+                      width: '64px',
+                      height: '64px',
+                    }}
+                  />
+                ) : (
+                  <Icon className="mt-6" src={match.icon} width={64} />
+                )}
+                <div className="">{match.name}</div>
+                <div className="text-xss mt-2">应用</div>
+                <div className="hline mt-8"></div>
+                <div
+                  className="openlink w-4/5 flex prtclk handcr pt-3"
+                  onClick={clickDispatch}
+                  data-action={match.action}
+                  data-type={match.type}
+                  data-payload={match.payload ? match.payload : 'full'}
+                >
+                  <Icon className="blueicon" src="link" ui width={16} />
+                  <div className="text-xss ml-3">打开</div>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      )}
+    </Wrapper>
+  );
+};
+
+const Wrapper = styled.div`
+  --prefix: START;
+`;

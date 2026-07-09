@@ -1,0 +1,338 @@
+/* eslint-disable no-console */
+/**
+ * @file electron对外提供的服务接口
+ */
+import { BrowserWindow } from 'electron';
+import path from 'path';
+import http from 'http';
+import express from 'express';
+import cookieParser from 'cookie-parser';
+import logger from 'morgan';
+import windowClass from './mainWindow';
+import { createSocketIo } from './io';
+import { registerRouter } from './utils/registerRouter';
+import { checkPort } from '../checkPort';
+import { Server } from 'net';
+import { StoreStorageKey } from '../../consts';
+import { store } from './store/basicsModel';
+import ipaddr from 'ipaddr.js';
+import { registerPublicRouter } from './utils/registerPublicRouter';
+import { registerPageRouter } from './utils/registerPageRouter';
+import { appPath, isDevelopment } from '../../config/config';
+import { registerManageRoutes } from './shareHtml';
+import { isSharedFolderRoute } from './utils/staticResourceHost';
+import ShareFolderStartAllTaskFunc from './server/shareFolder/taskList/startAllTask';
+
+let isStartServer = false;
+
+// info 内网访问检查中间件
+const localNetworkCheck = (
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction,
+) => {
+  try {
+    const clientIP = (req.socket.remoteAddress || '').trim();
+
+    if (!ipaddr.isValid(clientIP)) {
+      return res.status(400).json({
+        code: 400,
+        message: 'Invalid IP address',
+      });
+    }
+
+    const parsedIP = ipaddr.parse(clientIP);
+    const kind = parsedIP.kind();
+
+    // 处理 IPv4-mapped IPv6 地址 (::ffff:x.x.x.x)
+    if (kind === 'ipv6' && (parsedIP as ipaddr.IPv6).isIPv4MappedAddress()) {
+      const v4 = (parsedIP as ipaddr.IPv6).toIPv4Address();
+      const range = v4.range();
+      if (range === 'private' || range === 'loopback') {
+        return next();
+      }
+    } else {
+      const range = parsedIP.range();
+      // 允许：IPv4 私有/环回；IPv6 环回/唯一本地(uniqueLocal)/链路本地(linkLocal)
+      if (
+        range === 'private' ||
+        range === 'loopback' ||
+        range === 'uniqueLocal' ||
+        range === 'linkLocal'
+      ) {
+        return next();
+      }
+    }
+
+    // 外网访问返回403
+    res.status(403).json({
+      code: 403,
+      message: '回环ip限制',
+    });
+  } catch {
+    res.status(400).json({
+      code: 400,
+      message: 'Invalid IP address',
+    });
+  }
+};
+
+// 尝试启动服务器的函数
+const startServer = async (serverHttp: Server, port: number): Promise<void> => {
+  const isAvailable = await checkPort(port);
+
+  if (isAvailable) {
+    serverHttp.listen(port, () => console.log(`open serve ${port}!`));
+    store.set(StoreStorageKey.LocalServePort, port);
+  } else {
+    console.log(`Port ${port} is already in use, trying port ${port + 1}`);
+    await startServer(serverHttp, port + 1); // 递归尝试下一个端口
+  }
+};
+
+export async function openServe(mainWindow: BrowserWindow) {
+  if (mainWindow) {
+    windowClass.setMainWindow(mainWindow);
+  }
+
+  const app = express();
+
+  app.set('trust proxy', false);
+
+  windowClass.setExpressApp(app);
+
+  // 应用启动时立即注册所有已开启的共享文件夹路由
+  // 不 await，避免阻塞服务器启动
+  ShareFolderStartAllTaskFunc().catch((err) => {
+    console.error('共享文件夹路由初始化失败:', err);
+  });
+
+  app.set('views', path.join(__dirname, 'views'));
+
+  app.set('view engine', 'pug');
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  app.use(
+    (
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction,
+    ) => {
+      res.set('Access-Control-Allow-Origin', '*');
+      res.set(
+        'Access-Control-Allow-Headers',
+        [
+          'Content-Type',
+          'X-Requested-With',
+          'x-dlna-remote-token',
+          'token',
+          'x-pagination-page',
+          'x-pagination-size',
+          'x-pagination-total',
+          'x-verify-sms-code',
+          'x-verify-sms-phone',
+          'x-verify-captcha-code',
+          'x-verify-captcha-id',
+          'x-verify-sms-type',
+        ].join(','),
+      );
+      res.set('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+
+      if (req.method === 'OPTIONS') {
+        res.sendStatus(204);
+        return;
+      }
+
+      next();
+    },
+  );
+
+  app.use(logger('dev'));
+
+  // 设置请求体大小限制，解决 "request entity too large" 错误
+  app.use(express.json({ limit: '50mb' }));
+
+  app.use(express.urlencoded({ extended: false, limit: '50mb' }));
+
+  app.use(cookieParser());
+
+  app.use(express.static(path.join(__dirname, 'public')));
+
+  if (!isDevelopment) {
+    app.use(express.static(path.join(appPath, 'dist-electron', 'renderer')));
+  }
+
+  // 开发环境：将非 API 请求代理到 Vite Dev Server（零依赖）
+  if (isDevelopment) {
+    app.use(
+      (
+        req: express.Request,
+        res: express.Response,
+        next: express.NextFunction,
+      ) => {
+        // 保留 API 路由、共享文件夹路由和静态资源路由，其余全部代理到 Vite
+        const isApiRoute =
+          /^\/(api|public-api|dlna-remote|manage-api|page)/.test(req.path) ||
+          isSharedFolderRoute(req.path);
+
+        if (isApiRoute) {
+          return next();
+        }
+
+        // info manage 页面代理到 Vite，重写为 manage.html 让 Vite 注入 React HMR preamble
+        const proxyPath = req.path === '/manage' ? '/manage.html' : req.url;
+
+        const options = {
+          hostname: '127.0.0.1',
+          port: 3000,
+          path: proxyPath,
+          method: req.method,
+          headers: { ...req.headers, host: '127.0.0.1:3000' },
+        };
+
+        const proxyReq = http.request(options, (proxyRes) => {
+          res.writeHead(proxyRes.statusCode ?? 200, proxyRes.headers);
+          proxyRes.pipe(res);
+        });
+
+        // info 客户端或上游连接中断时静默处理，避免 ECONNRESET 导致主进程崩溃
+        proxyReq.on('error', () => {
+          if (!res.headersSent) {
+            res
+              .status(502)
+              .send('Vite Dev Server 未启动，请先执行 pnpm run start');
+          } else {
+            res.destroy();
+          }
+        });
+
+        // info 客户端提前断开时终止上游请求
+        res.on('error', () => proxyReq.destroy());
+        req.on('error', () => proxyReq.destroy());
+
+        req.pipe(proxyReq);
+      },
+    );
+  }
+
+  app.use(localNetworkCheck, registerPageRouter(express.Router()));
+
+  app.use('/api', localNetworkCheck, registerRouter(express.Router()));
+
+  app.use(
+    '/public-api',
+    localNetworkCheck,
+    registerPublicRouter(express.Router()),
+  );
+
+  // info 综合管理对外访问页面 — 免鉴权路由组（不挂 localNetworkCheck）
+  registerManageRoutes(app);
+
+  const serverHttp = await createSocketIo(app, mainWindow);
+
+  // info 开发环境：代理 Vite HMR WebSocket 连接到 Vite Dev Server
+  if (isDevelopment) {
+    serverHttp.on('upgrade', (req, socket, _head) => {
+      const options = {
+        hostname: '127.0.0.1',
+        port: 3000,
+        path: req.url,
+        method: 'GET',
+        headers: { ...req.headers, host: '127.0.0.1:3000' },
+      };
+
+      const proxyReq = http.request(options);
+      proxyReq.on('error', () => socket.destroy());
+      proxyReq.on('upgrade', (proxyRes, proxySocket, proxyHead) => {
+        socket.write(
+          `HTTP/1.1 101 Switching Protocols\r\n` +
+            `Upgrade: websocket\r\n` +
+            `Connection: Upgrade\r\n` +
+            `Sec-WebSocket-Accept: ${proxyRes.headers['sec-websocket-accept']}\r\n` +
+            (proxyRes.headers['sec-websocket-extensions']
+              ? `Sec-WebSocket-Extensions: ${proxyRes.headers['sec-websocket-extensions']}\r\n`
+              : '') +
+            `\r\n`,
+        );
+        proxySocket.pipe(socket);
+        socket.pipe(proxySocket);
+        if (proxyHead.length > 0) socket.write(proxyHead);
+        // info 任意一端 socket 出错时销毁对端，避免 ECONNRESET 未捕获崩溃
+        proxySocket.on('error', () => socket.destroy());
+        socket.on('error', () => proxySocket.destroy());
+      });
+      proxyReq.end();
+    });
+  }
+
+  try {
+    if (!isStartServer) {
+      isStartServer = true;
+      const host =
+        (process as unknown as NodeJS.Process).env.NODE_ENV === 'development'
+          ? 13114
+          : 14520;
+      startServer(serverHttp, host);
+    } else {
+      console.log('express error >>>>>>>>>>>>>');
+    }
+  } catch (e) {
+    console.log('express error >>>>>>>>>>>>>', e);
+  }
+
+  // info MCP 初始化：先预创建内置 server 并连接,再连接所有 autoStart=true 的用户 server
+  try {
+    const { initBuiltinMcpServers } =
+      await import('../aiRuntime/mcp/builtins/registry');
+    await initBuiltinMcpServers();
+    // info 内置 server 创建后立即用一次性 Client 连接,注册工具到 ToolRegistry
+    const { connectBuiltinServers } =
+      await import('../aiRuntime/mcp/McpService');
+    await connectBuiltinServers();
+  } catch (e) {
+    console.error('[McpInit] 内置 server 初始化失败:', (e as Error).message);
+  }
+
+  try {
+    const { initMcpService } = await import('../aiRuntime/mcp/McpService');
+    initMcpService().catch((err: Error) =>
+      console.error('[McpInit] MCP 初始化失败:', err.message),
+    );
+  } catch {
+    // info McpService 未就绪时不阻塞启动
+  }
+
+  // info 启动时同步 shareWithOpenclaw 的 MCP server 到 OpenClaw
+  try {
+    const { syncMcpServersToOpenClaw } = await import('./server/ai/mcp');
+    await syncMcpServersToOpenClaw();
+  } catch {
+    // info OpenClaw 同步失败不阻塞
+  }
+
+  // info 渠道管理初始化
+  try {
+    const { channelAdapterRegistry } = await import('./server/channels');
+    await channelAdapterRegistry.init();
+    console.log('[ChannelInit] 渠道管理初始化完成');
+  } catch (e) {
+    console.error('[ChannelInit] 渠道管理初始化失败:', (e as Error).message);
+  }
+
+  // info API 网关初始化
+  try {
+    const { apiKeyManager } = await import('./server/gateway/ApiKeyManager');
+    apiKeyManager.init();
+    console.log('[GatewayInit] ApiKeyManager 初始化完成');
+
+    const { modelAliasResolver } =
+      await import('./server/gateway/ModelAliasResolver');
+    modelAliasResolver.init();
+    console.log('[GatewayInit] ModelAliasResolver 初始化完成');
+  } catch (e) {
+    console.error('[GatewayInit] API 网关初始化失败:', (e as Error).message);
+  }
+
+  return () => {
+    app.removeAllListeners();
+  };
+}

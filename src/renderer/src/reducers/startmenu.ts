@@ -1,0 +1,93 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { pinnedApps, recentApps, AllApps } from '../utils/afApps';
+
+export type StartMenuState = {
+  pnApps: AllApps[];
+  rcApps: AllApps[];
+  contApps?: AllApps[];
+  allApps?: AllApps[];
+  hide: boolean;
+  menu: boolean;
+  showAll: boolean;
+  alpha: boolean;
+  pwctrl: boolean;
+  curAlpha: string;
+  qksrch: (string | number | null)[][];
+};
+
+const defState: StartMenuState = {
+  pnApps: pinnedApps,
+  rcApps: recentApps,
+  hide: true,
+  menu: false,
+  showAll: false,
+  alpha: false,
+  pwctrl: false,
+  curAlpha: 'A',
+  qksrch: [
+    ['faClock', 1, '历史上的今天'],
+    ['faChartLine', null, '今天的市场'],
+    ['faFilm', null, '新电影'],
+    ['faNewspaper', 1, '头条新闻'],
+  ],
+};
+
+const menuReducer = (state = defState, action: any) => {
+  switch (action.type) {
+    case 'STARTSHW':
+      return {
+        ...state,
+        menu: true,
+        hide: false,
+        pwctrl: false,
+      };
+    case 'STARTHID':
+      return {
+        ...state,
+        hide: true,
+        showAll: false,
+        pwctrl: false,
+      };
+    case 'STARTOGG':
+      return {
+        ...state,
+        hide: !(state.hide || !state.menu),
+        menu: true,
+        alpha: false,
+        curAlpha: 'A',
+        pwctrl: false,
+        showAll: state.menu && state.showAll ? true : null,
+      };
+    case 'STARTALL':
+      return {
+        ...state,
+        showAll: !state.showAll,
+        alpha: false,
+        pwctrl: false,
+        curAlpha: 'A',
+      };
+    case 'STARTALPHA':
+      return {
+        ...state,
+        alpha: !state.alpha,
+        pwctrl: false,
+        curAlpha: action.payload || 'A',
+      };
+    case 'STARTSRC':
+      return {
+        ...state,
+        hide: !(state.hide || state.menu),
+        menu: false,
+        pwctrl: false,
+      };
+    case 'STARTPWC':
+      return {
+        ...state,
+        pwctrl: true,
+      };
+    default:
+      return state;
+  }
+};
+
+export default menuReducer;

@@ -1,0 +1,202 @@
+/**
+ * 规范源防复发校验脚本
+ *
+ * 校验目标：
+ *   1. 禁止在 IDE 私有规则目录（.trae/rules/、.claude/rules/、.cursor/rules/、.opencode/rules/）
+ *      重新新增与 docs/rules/ 重复的项目流程规则文件
+ *   2. 仅允许 IDE 命令行为定义文件存在（白名单：trae-plan.md、trae-spec.md、README.md）
+ *   3. .opencode/AGENTS.md 是 OpenCode 平台原生约定，不在本脚本监控范围
+ *   4. 校验 docs/rules/ 下核心流程规则文件存在（防止误删导致规范源缺失）
+ *
+ * 规范源架构（拆分后）：
+ *   - AGENTS.md：核心编码规范（始终加载）
+ *   - docs/rules/*.md：流程规范（按需引用）
+ *   - IDE 私有目录：仅命令行为定义，必须引用回 docs/rules/
+ *
+ * 用法：
+ *   pnpm run rules:check
+ *
+ * 退出码：0 通过，1 失败
+ */
+
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/* 当前文件所在目录 */
+const __dirname = fileURLToPath(new URL('.', import.meta.url));
+/* 项目根目录 */
+const ROOT = resolve(__dirname, '..');
+
+/* 受监控的 IDE 私有规则目录（多平台中立覆盖） */
+const RULES_DIRS = ['.trae/rules', '.claude/rules', '.cursor/rules', '.opencode/rules'];
+
+/* 白名单：允许在 IDE 私有规则目录中存在的文件名（小写匹配） */
+const ALLOWED_FILES = new Set(['readme.md', 'trae-plan.md', 'trae-spec.md', '.gitkeep']);
+
+/* docs/rules/ 下文件的一级标题（出现即视为重复规则，用于检测 IDE 目录是否复制了流程规则） */
+const DUPLICATE_MARKERS = [
+  '# 需求管理与评审规则',
+  '# 角色门控与治理模式',
+  '# 迭代管理规则',
+  '# 开发流程规则',
+  '# 分支管理规则',
+  '# 代码评审与验收规则',
+  '# 规范治理与文档治理规则',
+  '# 团队协作指南与双平台托管',
+];
+
+/* docs/rules/ 下必须存在的核心流程规则文件（防止误删导致规范源缺失） */
+const DOCS_RULES_REQUIRED = [
+  'README.md',
+  'requirements.md',
+  'governance.md',
+  'iteration.md',
+  'development.md',
+  'branch.md',
+  'review-acceptance.md',
+  'doc-governance.md',
+  'team-onboarding.md',
+];
+
+/* AGENTS.md 中必须保留的核心章节标题（防止误删导致编码规范缺失） */
+const AGENTS_CORE_SECTIONS = [
+  '## Coding Style',
+  '## Never 规则',
+  '## 流程规范索引',
+];
+
+/**
+ * 安全读取目录内容，目录不存在返回空数组
+ * @param {string} dir - 目录绝对路径
+ * @returns {Promise<string[]>} 文件名数组
+ */
+async function safeReadDir(dir) {
+  if (!existsSync(dir)) return [];
+  try {
+    const stats = await stat(dir);
+    if (!stats.isDirectory()) return [];
+    return await readdir(dir);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 检查文件内容是否包含与 docs/rules/ 重复的规则标记
+ * @param {string} filePath - 文件绝对路径
+ * @returns {Promise<string[]>} 命中的重复标记列表
+ */
+async function checkDuplicateContent(filePath) {
+  try {
+    const content = await readFile(filePath, 'utf8');
+    return DUPLICATE_MARKERS.filter((marker) => content.includes(marker));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 校验 docs/rules/ 下核心流程规则文件是否齐全
+ * @returns {Promise<string[]>} 缺失的文件名列表
+ */
+async function checkDocsRulesIntegrity() {
+  const docsRulesDir = join(ROOT, 'docs', 'rules');
+  const missing = [];
+  for (const file of DOCS_RULES_REQUIRED) {
+    const absPath = join(docsRulesDir, file);
+    if (!existsSync(absPath)) {
+      missing.push(`docs/rules/${file}`);
+    }
+  }
+  return missing;
+}
+
+/**
+ * 校验 AGENTS.md 保留的核心章节是否齐全
+ * @returns {Promise<string[]>} 缺失的核心章节标题列表
+ */
+async function checkAgentsCoreSections() {
+  const agentsPath = join(ROOT, 'AGENTS.md');
+  try {
+    const content = await readFile(agentsPath, 'utf8');
+    return AGENTS_CORE_SECTIONS.filter((section) => !content.includes(section));
+  } catch {
+    return AGENTS_CORE_SECTIONS;
+  }
+}
+
+/**
+ * 主校验流程
+ * @returns {Promise<{passed: boolean, violations: Array}>} 校验结果
+ */
+async function main() {
+  const violations = [];
+
+  for (const relDir of RULES_DIRS) {
+    const absDir = join(ROOT, relDir);
+    const files = await safeReadDir(absDir);
+
+    for (const file of files) {
+      const lowerName = file.toLowerCase();
+      const absPath = join(absDir, file);
+
+      /* 跳过目录与子目录 */
+      const stats = await stat(absPath).catch(() => null);
+      if (!stats || stats.isDirectory()) continue;
+
+      /* 白名单放行 */
+      if (ALLOWED_FILES.has(lowerName)) {
+        continue;
+      }
+
+      /* 非白名单文件：进一步检查内容是否与 docs/rules/ 重复 */
+      const dupMarkers = await checkDuplicateContent(absPath);
+      violations.push({
+        file: `${relDir}/${file}`,
+        reason: dupMarkers.length > 0 ? `包含重复规则标记: ${dupMarkers.join(', ')}` : '非白名单文件',
+      });
+    }
+  }
+
+  /* 校验 docs/rules/ 核心流程规则文件齐全 */
+  const missingRules = await checkDocsRulesIntegrity();
+  for (const missing of missingRules) {
+    violations.push({
+      file: missing,
+      reason: '核心流程规则文件缺失（规范源不完整）',
+    });
+  }
+
+  /* 校验 AGENTS.md 核心章节齐全 */
+  const missingSections = await checkAgentsCoreSections();
+  if (missingSections.length > 0) {
+    violations.push({
+      file: 'AGENTS.md',
+      reason: `核心章节缺失: ${missingSections.join(', ')}`,
+    });
+  }
+
+  /* 输出结果 */
+  if (violations.length === 0) {
+    console.log('\x1b[32m[rules:check] 通过：规范源完整，未发现重复规则文件。\x1b[0m');
+    return { passed: true, violations };
+  }
+
+  console.error('\x1b[31m[rules:check] 失败：发现以下问题：\x1b[0m');
+  for (const v of violations) {
+    console.error(`  - ${v.file}  ← ${v.reason}`);
+  }
+  console.error('');
+  console.error('修复建议：');
+  console.error('  - IDE 私有目录仅允许命令行为定义（trae-plan.md / trae-spec.md），流程规则统一维护在 docs/rules/');
+  console.error('  - docs/rules/ 下核心文件缺失时，从 Git 历史恢复或重新创建')
+  console.error('  - AGENTS.md 必须保留 Coding Style、Never 规则、流程规范索引三个核心章节');
+  return { passed: false, violations };
+}
+
+const result = await main();
+if (!result.passed) {
+  process.exit(1);
+}

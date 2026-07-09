@@ -1,0 +1,245 @@
+#!/usr/bin/env node
+
+/**
+ * package-timer.mjs
+ *
+ * 打包计时脚本：
+ *   阶段 1：清理构建目录（串行）
+ *   阶段 2：Vite 构建 + OpenClaw 打包 + 预装技能打包（并行）
+ *   阶段 3：预打包处理（串行）
+ *   阶段 4：Electron Builder 打包（串行）
+ *
+ * 用法：
+ *   node scripts/package-timer.mjs                  完整打包
+ *   node scripts/package-timer.mjs --test           测试打包（跳过 OpenClaw 与预装技能打包）
+ *   node scripts/package-timer.mjs --force-bundle   强制重新打包 OpenClaw（跳过缓存）
+ */
+
+import { spawn, spawnSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// 当前脚本所在目录与项目根目录
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(__dirname, '..');
+
+// 是否为测试模式（跳过 OpenClaw 与预装技能打包）
+const isTestMode = process.argv.includes('--test');
+
+// 是否强制重新打包 OpenClaw（跳过缓存）
+const forceBundle = process.argv.includes('--force-bundle');
+
+// 发布策略：读取 PUBLISH 环境变量，默认 never（本地不发布）
+// CI 环境设置 PUBLISH=always 触发自动发布到 GitHub Releases
+const publishTarget = process.env.PUBLISH || 'never';
+
+/**
+ * 将毫秒数格式化为可读的中文耗时字符串
+ * 小于 1 秒显示毫秒，小于 1 分钟显示秒（带一位小数），否则显示时分秒
+ */
+function formatDuration(ms) {
+  if (ms < 1000) {
+    return `${Math.round(ms)} 毫秒`;
+  }
+
+  const totalSeconds = ms / 1000;
+
+  // 小于 1 分钟，展示秒（保留一位小数）
+  if (totalSeconds < 60) {
+    return `${totalSeconds.toFixed(1)} 秒`;
+  }
+
+  const totalSecondsInt = Math.floor(totalSeconds);
+  const hours = Math.floor(totalSecondsInt / 3600);
+  const minutes = Math.floor((totalSecondsInt % 3600) / 60);
+  const seconds = totalSecondsInt % 60;
+
+  // 超过 1 小时，展示时分秒
+  if (hours > 0) {
+    return `${hours} 小时 ${minutes} 分 ${seconds} 秒`;
+  }
+
+  // 1~59 分钟，展示分秒
+  return `${minutes} 分 ${seconds} 秒`;
+}
+
+/**
+ * 串行执行单个命令（同步），返回耗时记录
+ */
+function runSerial(name, cmd) {
+  console.log(`▶️  ${name} ...`);
+  const start = Date.now();
+  const result = spawnSync(cmd, {
+    cwd: ROOT,
+    stdio: 'inherit',
+    shell: true,
+  });
+  const cost = Date.now() - start;
+
+  if (result.status !== 0) {
+    console.log('');
+    console.error(`❌ ${name} 失败（退出码 ${result.status}），耗时 ${formatDuration(cost)}`);
+    console.error('💥 打包中断');
+    process.exit(result.status || 1);
+  }
+
+  console.log(`✅ ${name} 完成，耗时 ${formatDuration(cost)}`);
+  console.log('');
+
+  return { name, cost };
+}
+
+/**
+ * 并行执行多个命令，每个命令的输出按行添加前缀标识
+ * @param {Array<{name: string, cmd: string}>} tasks - 并行任务列表
+ * @returns {Promise<Array<{name: string, cost: number}>>} 各任务耗时记录
+ */
+async function runParallel(tasks) {
+  const labels = tasks.map((t) => t.name).join(' | ');
+  console.log(`⏳ 并行执行: ${labels} ...`);
+  console.log('');
+
+  const promises = tasks.map((task) => {
+    return new Promise((resolve, reject) => {
+      const child = spawn(task.cmd, {
+        cwd: ROOT,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        shell: true,
+      });
+
+      // 前缀标识，用于区分并行任务的输出
+      const prefix = `  [${task.name}] `;
+
+      // 行缓冲区，确保按行输出而非按 chunk
+      let stdoutBuf = '';
+      let stderrBuf = '';
+
+      child.stdout?.on('data', (data) => {
+        stdoutBuf += data.toString();
+        const lines = stdoutBuf.split('\n');
+        // 最后一段可能不完整，保留在缓冲区
+        stdoutBuf = lines.pop() || '';
+        for (const line of lines) {
+          if (line.trim()) {
+            process.stdout.write(prefix + line + '\n');
+          }
+        }
+      });
+
+      child.stderr?.on('data', (data) => {
+        stderrBuf += data.toString();
+        const lines = stderrBuf.split('\n');
+        stderrBuf = lines.pop() || '';
+        for (const line of lines) {
+          if (line.trim()) {
+            process.stderr.write(prefix + line + '\n');
+          }
+        }
+      });
+
+      child.on('close', (code) => {
+        // 刷新缓冲区中剩余的不完整行
+        if (stdoutBuf.trim()) {
+          process.stdout.write(prefix + stdoutBuf + '\n');
+        }
+        if (stderrBuf.trim()) {
+          process.stderr.write(prefix + stderrBuf + '\n');
+        }
+
+        const cost = Date.now() - (task._start || Date.now());
+        if (code === 0) {
+          console.log(`✅ ${task.name} 完成，耗时 ${formatDuration(cost)}`);
+          resolve({ name: task.name, cost });
+        } else {
+          console.error(`❌ ${task.name} 失败（退出码 ${code}），耗时 ${formatDuration(cost)}`);
+          reject(new Error(`${task.name} 失败（退出码 ${code}）`));
+        }
+      });
+
+      child.on('error', (err) => {
+        reject(new Error(`${task.name} 启动失败: ${err.message}`));
+      });
+    });
+  });
+
+  const results = await Promise.all(promises);
+  console.log('');
+  return results;
+}
+
+// ── 主流程 ────────────────────────────────────────────────────────────────────
+
+console.log('');
+console.log(`🚀 开始打包（猿平台）${isTestMode ? ' [测试模式]' : ''}`);
+console.log('========================================');
+console.log('');
+
+const records = [];
+
+// 记录整体开始时间
+const startedAt = Date.now();
+
+try {
+  // 阶段 1：清理构建目录（串行，必须先完成）
+  records.push(runSerial('清理构建目录', 'pnpm exec rimraf release/build'));
+
+  // 阶段 2：并行执行独立构建任务
+  // Vite 构建、OpenClaw 打包、预装技能打包输出到不同目录，互不依赖
+  const parallelTasks = [
+    { name: 'Vite 构建', cmd: 'pnpm run build' },
+  ];
+
+  // 完整打包模式才需要 OpenClaw 与预装技能
+  if (!isTestMode) {
+    const openclawCmd = forceBundle
+      ? 'node scripts/bundle-openclaw.mjs --force-bundle'
+      : 'node scripts/bundle-openclaw.mjs';
+
+    parallelTasks.push(
+      { name: '打包 OpenClaw', cmd: openclawCmd },
+      { name: '打包预装技能', cmd: 'node scripts/bundle-preinstalled-skills.mjs' },
+    );
+  }
+
+  // 为并行任务设置起始时间
+  const parallelStartTime = Date.now();
+  for (const task of parallelTasks) {
+    task._start = parallelStartTime;
+  }
+
+  const parallelResults = await runParallel(parallelTasks);
+  records.push(...parallelResults);
+
+  // 阶段 3：预打包处理（串行，依赖前面所有构建产物）
+  records.push(runSerial('预打包处理', 'pnpm run prepackage'));
+
+  // 阶段 4：Electron Builder 打包（串行）
+  // PUBLISH 环境变量控制发布行为：本地默认 never，CI 设 PUBLISH=always 自动发布
+  records.push(runSerial(`Electron Builder 打包 (publish=${publishTarget})`, `pnpm exec electron-builder build --publish ${publishTarget}`));
+} catch (err) {
+  const elapsed = Date.now() - startedAt;
+  console.error('💥 打包中断');
+  console.error(`   原因: ${err.message}`);
+  console.error(`   已耗时: ${formatDuration(elapsed)}`);
+  process.exit(1);
+}
+
+// ── 汇总输出 ──────────────────────────────────────────────────────────────────
+
+const totalCost = Date.now() - startedAt;
+
+console.log('========================================');
+console.log(`📊 打包完成，总耗时：${formatDuration(totalCost)}`);
+console.log('');
+console.log('各阶段耗时明细：');
+
+// 计算名称最大宽度用于对齐
+const nameWidth = Math.max(...records.map((r) => r.name.length));
+
+records.forEach((r, i) => {
+  const idx = `${i + 1}.`;
+  console.log(`  ${idx.padEnd(4)} ${r.name.padEnd(nameWidth)}  ${formatDuration(r.cost)}`);
+});
+
+console.log('========================================');
+console.log('');
