@@ -376,6 +376,26 @@ function setupPulse() {
   }
 
   console.log('\x1b[32m✅ Pulse CLI 已全局安装（可用 pulse --help）\x1b[0m');
+
+  /* 执行 pulse init（默认走国内镜像加速） */
+  console.log('\n初始化 Pulse 工作流...\n');
+  result = spawnSync('pulse init . --yes --overwrite', {
+    shell: true,
+    stdio: 'inherit',
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      PULSE_NPM_REGISTRY: 'https://registry.npmmirror.com',
+    },
+  });
+  if (result.status !== 0) {
+    console.error('\x1b[33m⚠️  Pulse 初始化未完全成功，可稍后手动执行:\x1b[0m');
+    console.error('   $env:PULSE_NPM_REGISTRY="https://registry.npmmirror.com"');
+    console.error('   pulse init . --yes --overwrite');
+  } else {
+    console.log('\x1b[32m✅ Pulse 工作流初始化完成\x1b[0m');
+  }
+
   return true;
 }
 
