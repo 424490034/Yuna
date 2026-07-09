@@ -69,6 +69,7 @@ module.exports = {
         'postcss.config.js',
         'demo/**/*.{ts,tsx}',
         'stubs/**/*.js',
+        'ci/src/**/*.ts',
       ],
       parserOptions: {
         project: null,

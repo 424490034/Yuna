@@ -1,4 +1,4 @@
-# F39 Edge WebView 调试与外部浏览器控制 — 页面与动效设计文档
+﻿# 01 Edge WebView 调试与外部浏览器控制 — 页面与动效设计文档
 
 ## 文档信息
 
@@ -7,11 +7,11 @@
 | 文档版本 | v1.0 |
 | 创建日期 | 2026-06-22 |
 | 状态 | 草案 |
-| 关联文档 | F39-产品需求文档 / F39-架构设计文档 / 上级: 04-页面与动效设计文档 |
+| 关联文档 | 01-产品需求文档 / 01-架构设计文档 / 上级: 04-页面与动效设计文档 |
 
 ## 一、本次涉及的 UI 变更
 
-F39 以**后端能力**为主，不涉及大的 UI 重构。UI 变更仅以下 3 处：
+01 以**后端能力**为主，不涉及大的 UI 重构。UI 变更仅以下 3 处：
 
 ### 1.1 MCP Manager 新增「Edge 调试」内置 Server
 
@@ -86,7 +86,7 @@ Edge AI 面板的 Agent 工具列表新增 7 个 `page_*` 调试工具，位于�
 **原有工具列表**（F7/F8）：
 `page_perceive` / `page_click` / `page_type` / `page_scroll` / `page_select` / `page_hover` / `page_press` / `page_extract_text` / `page_get_element_detail` / `page_screenshot`
 
-**新增工具列表**（F39）：
+**新增工具列表**（01）：
 `page_list_network_requests` / `page_get_network_request` / `page_list_console_messages` / `page_evaluate` / `page_get_performance_metrics` / `page_emulate_device` / `page_query_selector` / **`page_analyze_load`**
 
 **MCP 合并工具**（轨道 B）：

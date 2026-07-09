@@ -142,9 +142,11 @@ pnpm run typecheck       # TypeScript 类型检查
 pnpm run test:coverage   # 测试 + 覆盖率门控（CI 强制）
 ```
 
+**Pulse 阶段 guard 检查**：在 build 或 verify 阶段退出前，须执行 `pulse-guard <name> <phase> --apply` 确认 ALL CHECKS PASSED，否则不允许进入下一阶段。
+
 检查不通过不允许提交或进入下一阶段。
 
-## 八、轻量变更路径（借鉴 Superpowers / impetus）
+## 八、轻量变更路径（Superpowers 路径 + 项目扩展）
 
 并非所有变更都需要走完整的设计→评审→验收门控。根据变更影响面，提供三种轻量路径，**仅适用于以下场景，超出范围必须走完整流程**：
 

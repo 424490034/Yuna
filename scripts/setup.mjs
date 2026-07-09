@@ -10,6 +10,8 @@
  *   4. 配置远程仓库（gitee / github / all）
  *   5. 启用 Husky git hooks
  *   6. 安装 git push 智能拦截（可选）
+ *   7. 初始化 Pulse 引擎（拉取远程仓库 + 编译安装）
+ *   8. 验证 Pulse CLI 已全局可用（降级兜底）
  *
  * 用法：
  *   pnpm run setup
@@ -250,6 +252,134 @@ function setupHusky() {
 }
 
 /**
+ * 初始化 ci/ Pulse 引擎 — 子模块拉取 + 编译安装
+ *
+ * 覆盖场景：
+ *   - 有 .gitmodules 且 ci/ 已注册：git submodule update（拉取最新）
+ *   - 有 .gitmodules 但 ci/ 未拉取：git submodule update --init（克隆）
+ *   - 无 .gitmodules（非子模块项目）：直接 clone 远程仓库
+ *   然后执行 pnpm install → build → npm link
+ *
+ * @returns {boolean} 是否成功
+ */
+function initSubmodules() {
+  const ciDir = join(ROOT, 'ci');
+  const REMOTE_URL = 'https://gitee.com/xl424490034/pulse.git';
+
+  /* === 获取/更新源代码 === */
+  if (existsSync(join(ROOT, '.gitmodules'))) {
+    /* 有 .gitmodules → 使用标准子模块命令 */
+    const isInitialized = existsSync(join(ciDir, '.git'));
+    if (isInitialized) {
+      console.log('ci/ 子模块已注册，拉取最新代码...\n');
+      const result = spawnSync('git submodule update --remote --depth 1', {
+        shell: true, stdio: 'inherit', cwd: ROOT,
+      });
+      if (result.status !== 0) {
+        console.error('\x1b[33m⚠️  ci/ 拉取失败，继续使用本地代码\x1b[0m');
+      }
+    } else {
+      console.log('ci/ 子模块未初始化，从远程克隆...\n');
+      const result = spawnSync('git submodule update --init --depth 1', {
+        shell: true, stdio: 'inherit', cwd: ROOT,
+      });
+      if (result.status !== 0) {
+        console.error('\x1b[31m❌ ci/ 子模块初始化失败，请手动执行:\n' +
+          '   git submodule update --init --depth 1\x1b[0m');
+        return false;
+      }
+      console.log('\x1b[32m✅ ci/ 子模块已克隆\x1b[0m');
+    }
+  } else {
+    /* 无 .gitmodules → 直接 clone（非子模块项目使用） */
+    if (existsSync(ciDir)) {
+      console.log('ci/ 目录已存在，跳过克隆');
+    } else {
+      console.log('克隆 Pulse 引擎...\n');
+      const result = spawnSync(`git clone --depth 1 ${REMOTE_URL} ci`, {
+        shell: true, stdio: 'inherit', cwd: ROOT,
+      });
+      if (result.status !== 0) {
+        console.error('\x1b[31m❌ ci/ 克隆失败，请检查网络或手动执行:\n' +
+          `   git clone --depth 1 ${REMOTE_URL} ci\x1b[0m`);
+        return false;
+      }
+      console.log('\x1b[32m✅ ci/ 已克隆\x1b[0m');
+    }
+  }
+
+  /* === 安装依赖 + 编译 + npm link === */
+  console.log('\n安装 Pulse 依赖...\n');
+  let result = spawnSync('pnpm install', { shell: true, stdio: 'inherit', cwd: ciDir });
+  if (result.status !== 0) {
+    console.error('\x1b[31m❌ Pulse 依赖安装失败\x1b[0m');
+    return false;
+  }
+
+  console.log('\n编译 Pulse TypeScript...\n');
+  result = spawnSync('pnpm run build', { shell: true, stdio: 'inherit', cwd: ciDir });
+  if (result.status !== 0) {
+    console.error('\x1b[31m❌ Pulse 编译失败（请检查 ci/src/ 下 TypeScript 代码）\x1b[0m');
+    return false;
+  }
+
+  console.log('\n注册全局 pulse 命令（npm link）...\n');
+  result = spawnSync('npm link', { shell: true, stdio: 'inherit', cwd: ciDir });
+  if (result.status !== 0) {
+    console.error('\x1b[31m❌ npm link 失败，请手动执行: cd ci && npm link\x1b[0m');
+    return false;
+  }
+
+  console.log('\x1b[32m✅ ci/ 已就绪，Pulse CLI 全局可用（pulse --help）\x1b[0m');
+  return true;
+}
+
+/**
+ * 验证 Pulse CLI 已可用（降级兜底）
+ *
+ * 注：编译 + npm link 已在 initSubmodules 中完成，此函数仅作为
+ * 步骤 7 跳过时的二次确认。若 pulse 尚未注册，则在此执行编译和 link。
+ *
+ * @returns {boolean} 是否成功
+ */
+function setupPulse() {
+  /* 尝试检查 pulse 是否已全局注册 */
+  try {
+    const pulseVer = execSync('pulse --version', {
+      encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
+    }).trim();
+    console.log(`\x1b[32m✅ Pulse CLI 已验证（${pulseVer}）\x1b[0m`);
+    return true;
+  } catch {
+    /* pulse 未注册 → 降级处理 */
+  }
+
+  const ciDir = join(ROOT, 'ci');
+  if (!existsSync(ciDir)) {
+    console.log('\x1b[33m⚠️  ci/ 目录不存在，跳过 Pulse CLI 安装\x1b[0m');
+    return true;
+  }
+
+  console.log('\x1b[33m⚠️  Pulse 未在步骤 7 中安装，在此降级处理...\x1b[0m');
+  console.log('编译 Pulse TypeScript...\n');
+  let result = spawnSync('pnpm run build', { shell: true, stdio: 'inherit', cwd: ciDir });
+  if (result.status !== 0) {
+    console.error('\x1b[31m❌ Pulse 编译失败\x1b[0m');
+    return false;
+  }
+
+  console.log('\n注册全局 pulse 命令（npm link）...\n');
+  result = spawnSync('npm link', { shell: true, stdio: 'inherit', cwd: ciDir });
+  if (result.status !== 0) {
+    console.error('\x1b[31m❌ npm link 失败，请手动执行: cd ci && npm link\x1b[0m');
+    return false;
+  }
+
+  console.log('\x1b[32m✅ Pulse CLI 已全局安装（可用 pulse --help）\x1b[0m');
+  return true;
+}
+
+/**
  * 主流程
  */
 async function main() {
@@ -258,7 +388,7 @@ async function main() {
   console.log('║   OpenSpec + Superpowers + SDD 工作流    ║');
   console.log('╚══════════════════════════════════════════╝\x1b[0m');
 
-  const TOTAL = 6;
+  const TOTAL = 8;
   let success = true;
 
   /* 步骤 1：环境检查 */
@@ -303,6 +433,16 @@ async function main() {
     }
   }
 
+  /* 步骤 7：初始化 Pulse 引擎（拉取远程仓库 + 编译安装） */
+  if (success && !step(7, TOTAL, '初始化 Pulse 引擎（拉取远程仓库 + 编译安装）', initSubmodules)) {
+    success = false;
+  }
+
+  /* 步骤 8：验证 Pulse CLI 已全局可用（降级兜底） */
+  if (success && !step(8, TOTAL, '验证 Pulse CLI 已全局可用（降级兜底）', setupPulse)) {
+    success = false;
+  }
+
   /* 输出结果 */
   console.log('');
   if (success) {
@@ -310,6 +450,7 @@ async function main() {
     console.log('║   ✅ 初始化完成！                         ║');
     console.log('╚══════════════════════════════════════════╝x1b[0m\n');
     console.log('\x1b[37m常用命令：\x1b[0m');
+    console.log('  pulse --help            # Pulse 工作流 CLI');
     console.log('  pnpm run start          # 启动开发服务器');
     console.log('  pnpm push               # 智能推送（自动代理）');
     console.log('  pnpm push github        # 推送 GitHub（自动代理）');

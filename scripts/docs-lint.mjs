@@ -1,6 +1,9 @@
 /**
  * 文档完整性校验脚本（支持变更识别）
  *
+ * Pulse CI 集成：项目专属的文档校验工具，与 Pulse CLI 互补。
+ * 读取 openspec/changes/ 目录结构进行校验，不依赖 .pulse.yaml。
+ *
  * 校验目标：
  *   1. 每个 openspec/changes/{变更名}/ 至少存在基线文档 proposal.md、design.md
  *   2. 每个变更目录必须存在 tasks.md（必备文档，缺失即 error）
@@ -197,7 +200,7 @@ async function main() {
     console.log('');
   }
 
-  /* 健康度报告（仅 --report 模式输出，借鉴 impetus doctor） */
+  /* 健康度报告（仅 --report 模式输出，借鉴 Pulse doctor 理念） */
   if (REPORT_ONLY) {
     console.log('\x1b[36m━━━ 健康度报告 ━━━\x1b[0m\n');
 

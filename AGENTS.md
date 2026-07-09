@@ -134,6 +134,63 @@ src/
 
 ---
 
+## Pulse 工作流集成
+
+> Pulse 是项目规范引擎，基于 OpenSpec + Superpowers 双星工作流，提供阶段感知 guard、状态管理、子任务派发、变更归档等全流程支持。引擎源码位于 [`ci/`](./ci/)，CLI `pulse` 已通过 `npm link` 全局注册，终端直接使用。
+
+### 可用命令
+
+#### Skill 命令（Trae / Claude Code 对话中调用）
+
+| 命令              | 作用                                          | 适用阶段 |
+| ----------------- | --------------------------------------------- | -------- |
+| `/pulse`          | 自动检测活跃变更并派发到对应子技能            | 所有阶段 |
+| `/pulse-open`     | 新建变更（proposal → design → tasks）         | open     |
+| `/pulse-design`   | 技术设计（brainstorming → Design Doc）        | design   |
+| `/pulse-build`    | 编码实现（plan → TDD → code）                 | build    |
+| `/pulse-verify`   | 验证与分支处理                                | verify   |
+| `/pulse-archive`  | 归档变更                                      | archive  |
+| `/pulse-hotfix`   | 线上 Bug 紧急修复（跳过 brainstorming）       | 快捷路径 |
+| `/pulse-tweak`    | 文案/样式小改动（跳过 brainstorming 和 plan） | 快捷路径 |
+| `/pulse-solution` | 纯技术方案输出（不涉及编码）                  | 快捷路径 |
+| `/pulse-review`   | 审查门禁运行目录创建                          | 审查     |
+
+#### CLI 命令（终端直接调用 `pulse <command>`）
+
+| 命令 | 作用 |
+|------|------|
+| `pulse init .` | 初始化/重新安装 Pulse 工作流 |
+| `pulse status` | 查看所有活跃变更及其阶段状态 |
+| `pulse doctor` | 诊断 Pulse 安装健康状况 |
+| `pulse update` | 更新 Pulse 技能文件至最新版本 |
+| `pulse uninstall` | 卸载 Pulse 技能、规则、hooks |
+| `pulse review <name>` | 创建变更审查门禁运行目录 |
+| `pulse knowledge` | 导出已归档的 Pulse 知识 |
+
+### 阶段防漂移
+
+[`.trae/rules/pulse-phase-guard.md`](.trae/rules/pulse-phase-guard.md) 每轮注入，防止长上下文时遗忘 Pulse 流程状态：
+
+| 阶段      | 允许                                       | 禁止           |
+| --------- | ------------------------------------------ | -------------- |
+| `open`    | 创建 proposal/design/tasks，运行 guard     | 写源代码       |
+| `design`  | brainstorming，创建 Design Doc，运行 guard | 写源代码       |
+| `build`   | 写源代码、测试、执行计划                   | 跳过用户确认点 |
+| `verify`  | 验证、branch handling                      | 跳过失败处理   |
+| `archive` | 确认归档、运行归档脚本                     | 写源代码       |
+
+### 脚本工具
+
+Pulse 提供 Shell 脚本辅助状态管理（位于 `.trae/skills/pulse/scripts/`）：
+
+- `pulse-guard <name> <phase> --apply` — 阶段退出校验
+- `pulse-state check <name> <phase> --recover` — 上下文压缩恢复
+- `pulse-handoff <name> <phase> --write` — 阶段交接摘要
+
+> 此阶段的关键操作必须通过以上脚本执行，禁止手工编辑 .pulse.yaml。
+
+---
+
 ## 流程规范索引
 
 > 以上为本文件保留的**核心编码规范**（始终加载）。以下流程类规则已拆分到 [`docs/rules/`](./docs/rules/README.md) 目录，按需引用，避免上下文臃肿。
@@ -146,7 +203,7 @@ src/
 | 开发流程   | [docs/rules/development.md](./docs/rules/development.md)             | 子任务启动开发、TDD 编码、判定轻量变更 hotfix/tweak/solution |
 | 分支管理   | [docs/rules/branch.md](./docs/rules/branch.md)                       | 创建分支、PR 合并、文档快照                                  |
 | 评审与验收 | [docs/rules/review-acceptance.md](./docs/rules/review-acceptance.md) | 提交 PR、代码审查、功能验收、登记技术债、DoD                 |
-| 文档治理   | [docs/rules/doc-governance.md](./docs/rules/doc-governance.md)       | CI 校验、文档完整性检查、归档/状态查询命令、.change.yaml     |
+| 文档治理   | [docs/rules/doc-governance.md](./docs/rules/doc-governance.md)       | CI 校验、文档完整性检查、归档/状态查询命令、.pulse.yaml     |
 | 团队协作   | [docs/rules/team-onboarding.md](./docs/rules/team-onboarding.md)     | 新人 onboarding、双平台推送配置、Husky 门控                  |
 | 文档模板   | [docs/rules/templates/](./docs/rules/templates/)                     | 新建变更文档时复制使用（proposal/tasks/tech-debt 等）        |
 

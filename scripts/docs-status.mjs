@@ -1,7 +1,9 @@
 /**
- * 活跃变更状态查询脚本（借鉴 OpenSpec `openspec list` + impetus `impetus status`）
+ * 活跃变更状态查询脚本（借鉴 OpenSpec `openspec list` + Pulse `pulse status`）
  *
- * 优先读取 `.change.yaml` 状态文件（支持断点恢复），不存在时降级到 tasks.md 推断。
+ * Pulse CI 集成：与 `pulse status` 互补，提供项目专属的 governance 标注、
+ * 设计文档完整性检查、tasks.md 降级推断等增强信息。
+ * 优先读取 `.pulse.yaml` 状态文件（支持断点恢复），不存在时降级到 tasks.md 推断。
  *
  * 与 docs:dashboard 的区别：
  *   - dashboard：全局完成度统计（含已完成，按完成率排序，宏观视图）
@@ -98,7 +100,7 @@ async function getMissingDesignDocs(changeDir) {
 }
 
 /**
- * 从 tasks.md 内容推断阶段（降级路径，无 .change.yaml 时使用）
+ * 从 tasks.md 内容推断阶段（降级路径，无 .pulse.yaml 时使用）
  * @param {string} changeDir - 变更目录绝对路径
  * @param {string} tasksContent - tasks.md 内容
  * @returns {Promise<{stage: string, nextAction: string, detail: string}>}
@@ -141,7 +143,7 @@ async function inferStageFromTasks(changeDir, tasksContent) {
       };
     }
     return {
-      stage: 'awaiting-review',
+      stage: 'review',
       nextAction: '提交用户评审门控，通过后开始开发',
       detail: '设计文档齐全，待评审门控',
     };
@@ -153,7 +155,7 @@ async function inferStageFromTasks(changeDir, tasksContent) {
     const taskMatch = tasksContent.match(/🔄[^\n|]*?\|?\s*([^\n|]+)/);
     const currentTask = taskMatch ? taskMatch[1].trim() : '';
     return {
-      stage: 'developing',
+      stage: 'build',
       nextAction: currentTask ? `继续开发：${currentTask}` : '继续按任务清单开发',
       detail: '开发中',
     };
@@ -179,7 +181,7 @@ async function inferStageFromTasks(changeDir, tasksContent) {
 }
 
 /**
- * 从 .change.yaml 读取阶段（优先路径）
+ * 从 .pulse.yaml 读取阶段（优先路径）
  * @param {string} changeDir - 变更目录绝对路径
  * @param {string} tasksContent - tasks.md 内容（用于补充上下文）
  * @returns {Promise<{stage: string, nextAction: string, detail: string} | null>}
@@ -190,43 +192,43 @@ async function inferStageFromYaml(changeDir, tasksContent) {
 
   /* yaml 阶段到展示阶段的映射 */
   const phaseMap = {
-    proposing: {
-      stage: 'designing',
+    open: {
+      stage: 'open',
       nextAction: '撰写 proposal.md（产品需求提案）',
       detail: '提案中',
     },
-    designing: async () => {
+    design: async () => {
       const missing = await getMissingDesignDocs(changeDir);
       if (missing.length > 0) {
         return {
-          stage: 'designing',
+          stage: 'design',
           nextAction: `补充设计文档：${missing.join('、')}`,
           detail: `设计中（缺 ${missing.length}/${DESIGN_DOCS.length} 份）`,
         };
       }
       return {
-        stage: 'designing',
-        nextAction: '设计文档已齐全，可推进到 awaiting-review',
+        stage: 'design',
+        nextAction: '设计文档已齐全，可推进到 review 阶段',
         detail: '设计中（文档齐全）',
       };
     },
-    'awaiting-review': {
-      stage: 'awaiting-review',
+    review: {
+      stage: 'review',
       nextAction: '提交用户评审门控，通过后开始开发',
       detail: '待评审门控',
     },
-    developing: () => {
+    build: () => {
       /* 尝试从 tasks.md 提取当前任务 */
       const taskMatch = tasksContent.match(/🔄[^\n|]*?\|?\s*([^\n|]+)/);
       const currentTask = taskMatch ? taskMatch[1].trim() : '';
       return {
-        stage: 'developing',
+        stage: 'build',
         nextAction: currentTask ? `继续开发：${currentTask}` : '继续按 tasks.md 开发',
         detail: '开发中',
       };
     },
-    verifying: {
-      stage: 'verifying',
+    verify: {
+      stage: 'verify',
       nextAction: '执行功能验收 + 集成验收，通过后标记 verified: true',
       detail: '验证中',
     },
@@ -307,11 +309,11 @@ async function main() {
   /* 按阶段分组 */
   const groups = {
     blocked: { label: '⛔ 阻塞', items: [], color: '\x1b[31m' },
-    developing: { label: '🔄 开发中', items: [], color: '\x1b[32m' },
-    verifying: { label: '🔬 验证中', items: [], color: '\x1b[36m' },
-    'awaiting-review': { label: '🕐 待评审门控', items: [], color: '\x1b[33m' },
+    build: { label: '🔄 开发中', items: [], color: '\x1b[32m' },
+    verify: { label: '🔬 验证中', items: [], color: '\x1b[36m' },
+    review: { label: '🕐 待评审门控', items: [], color: '\x1b[33m' },
     'design-review': { label: '📝 设计待补全', items: [], color: '\x1b[33m' },
-    designing: { label: '📐 设计中', items: [], color: '\x1b[34m' },
+    design: { label: '📐 设计中', items: [], color: '\x1b[34m' },
     done: { label: '✅ 已完成（待归档）', items: [], color: '\x1b[35m' },
     unknown: { label: '❓ 状态不明', items: [], color: '\x1b[37m' },
   };
@@ -322,7 +324,7 @@ async function main() {
   }
 
   /* 输出各组 */
-  const groupOrder = ['blocked', 'developing', 'verifying', 'awaiting-review', 'design-review', 'designing', 'done', 'unknown'];
+  const groupOrder = ['blocked', 'build', 'verify', 'review', 'design-review', 'design', 'done', 'unknown'];
   for (const key of groupOrder) {
     const g = groups[key];
     if (g.items.length === 0) continue;
@@ -330,7 +332,7 @@ async function main() {
     console.log(`\n${g.color}${g.label}（${g.items.length}）\x1b[0m`);
     console.log('-'.repeat(100));
     for (const item of g.items) {
-      const sourceTag = item.source === 'yaml' ? '\x1b[2m[.change.yaml]\x1b[0m' : '\x1b[2m[tasks.md]\x1b[0m';
+      const sourceTag = item.source === 'yaml' ? '\x1b[2m[.pulse.yaml]\x1b[0m' : '\x1b[2m[tasks.md]\x1b[0m';
       const governanceTag = item.govTag ? ` \x1b[2m${item.govTag}\x1b[0m` : '';
       console.log(`  changes/${item.name}  ${sourceTag}${governanceTag}`);
       console.log(`    状态：${item.detail}`);
@@ -343,11 +345,11 @@ async function main() {
   const yamlCount = allActives.filter((a) => a.source === 'yaml').length;
   console.log(
     `\n汇总：活跃变更 ${allActives.length} 个` +
-      `（阻塞 ${groups.blocked.items.length} | 开发中 ${groups.developing.items.length} | ` +
-      `验证中 ${groups.verifying.items.length} | 待评审 ${groups['awaiting-review'].items.length} | ` +
-      `设计中 ${groups.designing.items.length + groups['design-review'].items.length} | ` +
+      `（阻塞 ${groups.blocked.items.length} | 开发中 ${groups.build.items.length} | ` +
+      `验证中 ${groups.verify.items.length} | 待评审 ${groups.review.items.length} | ` +
+      `设计中 ${groups.design.items.length + groups['design-review'].items.length} | ` +
       `待归档 ${groups.done.items.length}）\n` +
-      `数据源：.change.yaml ${yamlCount}/${allActives.length}，其余降级到 tasks.md 推断\n`,
+      `数据源：.pulse.yaml ${yamlCount}/${allActives.length}，其余降级到 tasks.md 推断\n`,
   );
 }
 

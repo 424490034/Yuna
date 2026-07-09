@@ -1,6 +1,9 @@
 /**
  * Spec Delta 机器可读解析脚本（吸收 OpenSpec spec delta 机制）
  *
+ * Pulse CI 集成：项目专属的 delta 解析工具，供归档同步和 PR 评审使用，
+ * 不直接依赖 Pulse 引擎，但输出被 docs:archive 归档流程消费。
+ *
  * 从变更目录的 proposal.md 和 tasks.md 中解析 ADDED/MODIFIED/REMOVED 三态增量，
  * 输出为结构化 JSON 或人可读格式，供归档同步、PR 评审和自动化脚本调用。
  *

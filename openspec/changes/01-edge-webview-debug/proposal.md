@@ -1,4 +1,4 @@
-# F39 Edge WebView 调试与外部浏览器控制 — 产品需求文档
+﻿# 01 Edge WebView 调试与外部浏览器控制 — 产品需求文档
 
 ## 文档信息
 
@@ -46,7 +46,7 @@ Edge AI Agent 目前只具备**页面操作能力**（`page_click`/`page_type`/`
 |------|------|
 | **[chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp)** | 轨道 B 直接集成，轨道 A 参考 CDP 命令模式 |
 | **Electron `webContents.debugger`** | 轨道 A 底层基础设施 |
-| **F9-CDP页面增强** | 参考（`--remote-debugging-port` WebSocket 方案，与 F39 技术路线不同） |
+| **F9-CDP页面增强** | 参考（`--remote-debugging-port` WebSocket 方案，与 01 技术路线不同） |
 
 ## 二、用户故事
 
@@ -207,4 +207,4 @@ Edge AI Agent 目前只具备**页面操作能力**（`page_click`/`page_type`/`
 - **遗留问题**：
   - [ ] L1. `listTools()` 返回的 MCP 工具需携带 `serverId`，供 dispatch 层识别工具来源。实现时确认 `McpTool → AnyAgentTool` 包装路径保留 `serverId`。— 负责人：开发者
   - [ ] L2. `page_evaluate` 的安全审批（dangerous flag）在 MCP 工具中不直接支持，需在 dispatch 层或 MCP 调用前加审批拦截。— 负责人：架构师
-  - [ ] L3. chrome-devtools-mcp 与 F39 MCP 工具名前缀不同（`lighthouse_audit` vs `page_list_network_requests`），无命名冲突，但系统提示词需加入区分指引。— 负责人：开发者
+  - [ ] L3. chrome-devtools-mcp 与 01 MCP 工具名前缀不同（`lighthouse_audit` vs `page_list_network_requests`），无命名冲突，但系统提示词需加入区分指引。— 负责人：开发者

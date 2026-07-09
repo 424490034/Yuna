@@ -1,4 +1,4 @@
-# F39 Edge WebView 调试与外部浏览器控制 — 架构设计文档
+﻿# 01 Edge WebView 调试与外部浏览器控制 — 架构设计文档
 
 ## 文档信息
 
@@ -63,10 +63,10 @@
 
 | 子系统 | 关系 |
 |--------|------|
-| **F7/F8 页面操作**（`page_click`/`page_type`/`page_screenshot`） | 不变，仍走 EdgeIpcBridge IPC。F39 不碰。 |
-| **F9 CDP 页面增强**（`--remote-debugging-port` WebSocket） | 技术路线不同。F9 走 WebSocket CDP，F39 走 `webContents.debugger`。互补关系。 |
-| **F16 内置 MCP 体系** | F39 的 MCP Server 作为 builtin 注册，复用已有注册/生命周期管理 |
-| **F38 子智能体系统** | 子智能体可调用 F39 的调试工具（通过 MCP 路径） |
+| **F7/F8 页面操作**（`page_click`/`page_type`/`page_screenshot`） | 不变，仍走 EdgeIpcBridge IPC。01 不碰。 |
+| **F9 CDP 页面增强**（`--remote-debugging-port` WebSocket） | 技术路线不同。F9 走 WebSocket CDP，01 走 `webContents.debugger`。互补关系。 |
+| **F16 内置 MCP 体系** | 01 的 MCP Server 作为 builtin 注册，复用已有注册/生命周期管理 |
+| **F38 子智能体系统** | 子智能体可调用 01 的调试工具（通过 MCP 路径） |
 
 ## 二、目标目录结构
 
@@ -480,7 +480,7 @@ export interface AnyAgentTool {
 
 ### 3.7 轨道 B：外部 Chrome 深控
 
-外部 Chrome 控制通过 **chrome-devtools-mcp** 实现（标准 MCP Server，不是 F39 内置）。用户通过 MCP 市场搜索 `chrome-devtools-mcp` 一键安装，或手动添加为 stdio Server。
+外部 Chrome 控制通过 **chrome-devtools-mcp** 实现（标准 MCP Server，不是 01 内置）。用户通过 MCP 市场搜索 `chrome-devtools-mcp` 一键安装，或手动添加为 stdio Server。
 
 ```
 Edge Agent → TOOL_DISPATCH
@@ -510,7 +510,7 @@ registerTool({
 ```
 
 与轨道 A 同属 MCP 体系，区别在于：
-- **轨道 A**：F39 内置 builtin MCP Server，inMemory transport，`webContents.debugger` 直连，无需额外 Chrome
+- **轨道 A**：01 内置 builtin MCP Server，inMemory transport，`webContents.debugger` 直连，无需额外 Chrome
 - **轨道 B**：外部 MCP Server，stdio transport，启动 chrome-devtools-mcp 子进程，需要用户安装 Chrome
 
 ### 3.8 McpManager 定制化配置（v2.0 新增）
@@ -668,7 +668,7 @@ page_analyze_load 被调用
 
 ### 6.2 轨道 B 生命周期
 
-轨道 B 的 chrome-devtools-mcp 不是 F39 的内置 Server。用户通过 **MCP 市场**搜索 `chrome-devtools-mcp` 一键安装，或手动添加为 stdio MCP Server。安装后，其工具通过 `listTools()` 自动合并到 Agent。
+轨道 B 的 chrome-devtools-mcp 不是 01 的内置 Server。用户通过 **MCP 市场**搜索 `chrome-devtools-mcp` 一键安装，或手动添加为 stdio MCP Server。安装后，其工具通过 `listTools()` 自动合并到 Agent。
 
 ```
 1. 安装: MCP 市场搜索 chrome-devtools-mcp → 一键安装

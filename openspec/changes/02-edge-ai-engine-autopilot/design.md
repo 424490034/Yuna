@@ -1,4 +1,4 @@
-# F41-Edge AI引擎替换为AutoPilot — 架构设计文档
+﻿# 02-Edge AI引擎替换为AutoPilot — 架构设计文档
 
 ## 文档信息
 
@@ -8,7 +8,7 @@
 | 创建日期 | 2026-06-20 |
 | 最后更新 | 2026-07-06 |
 | 状态 | 草案（修订版） |
-| 关联文档 | 产品需求文档 / 接口设计文档 / F39-架构设计文档 |
+| 关联文档 | 产品需求文档 / 接口设计文档 / 01-架构设计文档 |
 
 ## 一、v1.0 架构偏差修正说明
 
@@ -721,7 +721,7 @@ import {
 | 分支 | 命名 | 基分支 | 说明 |
 |------|------|--------|------|
 | 迭代分支 | `iteration/ai-runtime-refactor` | `main` | 迭代主分支 |
-| 功能分支 | `iteration/ai-runtime-refactor/feat/F41-EdgeAI替换为AutoPilot` | `iteration/ai-runtime-refactor` | 本子任务专用分支 |
+| 功能分支 | `iteration/ai-runtime-refactor/feat/02-EdgeAI替换为AutoPilot` | `iteration/ai-runtime-refactor` | 本子任务专用分支 |
 
 ### 10.2 工作目录规划
 
@@ -732,10 +732,10 @@ import {
 
 AutoPilot 的 RPC IIFE 构建产物 `dist-iife/autopilot-v2-web-rpc.js` 复制到 yuan-platform 仓库的 `resources/` 目录下，随仓库版本管理。
 
-## 十一、与 F39 的关系
+## 十一、与 01 的关系
 
-F39（WebView 调试与外部浏览器控制）依赖 `edgePageAgent.ts` 的 `TOOL_DISPATCH` 架构。由于 v2.0 **保留** edgePageAgent.ts 循环，F39 的设计方案**无需修改**即可适配：
+01（WebView 调试与外部浏览器控制）依赖 `edgePageAgent.ts` 的 `TOOL_DISPATCH` 架构。由于 v2.0 **保留** edgePageAgent.ts 循环，01 的设计方案**无需修改**即可适配：
 
-- F39 的 `registerExtraEdgeTool()` + `_serverId` 注入机制不受影响
-- F39 的 `initDispatch()` 检测 `_serverId` 逻辑不受影响
-- F39 开发顺序：F41 先行（替换 DOM 操作层），F39 后续（新增 DevTools 调试层）
+- 01 的 `registerExtraEdgeTool()` + `_serverId` 注入机制不受影响
+- 01 的 `initDispatch()` 检测 `_serverId` 逻辑不受影响
+- 01 开发顺序：02 先行（替换 DOM 操作层），01 后续（新增 DevTools 调试层）
