@@ -46,7 +46,7 @@ export function hasModelAttribute(node: TraceNode): boolean {
   return Boolean(a['cs.model_id'] || a['ai.model.id'] || a['gen_ai.request.model']);
 }
 
-/** 模型行 — yuan-platform 简化版，仅显示模型名（无 ModelAvatar 头像） */
+/** 模型行 — 简化版，仅显示模型名（无 ModelAvatar 头像） */
 export function modelRow(node: TraceNode, t: Translate): SpanDetailRow | undefined {
   const model = resolveSpanModel(node);
   if (!model) return undefined;

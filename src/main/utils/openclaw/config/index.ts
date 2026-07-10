@@ -27,7 +27,7 @@ export const APP_PATHS = {
   /** OpenClaw 配置目录 */
   OPENCLAW_CONFIG: '~/.openclaw',
 
-  /** yuan-platform 配置目录 */
+  /** 配置目录 */
   YUAN_CONFIG: '~/.yuan-platform',
 } as const;
 

@@ -248,6 +248,9 @@ export enum IpcMainKey {
   OpenClawCliSessionOutput = 'openclaw-cli-session-output',
   /** CLI 会话退出事件 */
   OpenClawCliSessionExit = 'openclaw-cli-session-exit',
+
+  /** 显示保存文件对话框 */
+  ShowSaveDialog = 'show-save-dialog',
 }
 
 export enum StoreStorageKey {

@@ -162,6 +162,6 @@ export default defineConfig({
   },
 
   define: {
-    'process.type': '"renderer"',
+    'globalThis.process.type': '"renderer"',
   },
 });

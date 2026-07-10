@@ -65,6 +65,7 @@ src/
 - Select 组件使用 options 的写法
 - 表单组件提交表单尽可能使用 onFinish，Modal 组件如果仅嵌套 Form，则默认使用 Form 的 shouldShowFooter 对应操作按钮
 - 涉及表单代码生成，应使用 antd Form 表单来进行设计，涉及字段监听可以使用 Form.useWatch
+- **Modal 挂载规则：所有 `Modal.confirm` 及自定义 Modal 组件必须设置 `getContainer` 挂载到当前窗口容器内（`document.getElementById(containerId)`），禁止挂载到 `document.body`，避免被其他窗口遮挡**
 
 **请求封装**
 
@@ -73,15 +74,19 @@ src/
 **进程通信**
 
 - 渲染线程禁止使用 require，主进程尽可能避免使用 require
-- 渲染进程与主进程通信优先采用 nodeServer(api)方式，如果需要长期响应可采用 ipc 通信或者 nodeServer 下的 websocket 方式
+- **核心规则：渲染进程与主进程通信优先采用 nodeServer（Express API）方式，仅当 nodeServer 不适用时才回退到 Electron IPC。** 文件读写、配置查询、系统调用等场景统一走 nodeServer 路由。
+- nodeServer 的 handler 定义在 `src/main/utils/nodeServer/server/` 下，通过 `NodeIPCServerUrl` 枚举 + `LogicStrategyPattern` 注册
+- 渲染侧通过 `useRequest` hook（`src/renderer/src/hooks/useRequest.ts`）调用 nodeServer 接口，指定 `url: NodeIPCServerUrl.XXX` 和 `method: 'post'`
 - nodeServer/router 的 api 声明，默认声明 POST 接口，如需 get 需在 `nodeServer\router\index.ts` 指向声明
 - 除指定外，nodeServe 下的接口统一采用 post 通信
+- 适合 IPC 的场景（nodeServer 不适用）：需要长期响应的流式推送、WebSocket、Electron 原生对话框（`dialog.showMessageBox` 等需要 `BrowserWindow` 句柄的操作）
 
 **代码组织**
 
 - 页面生成代码应尽可能组件化，避免臃肿组件，每个文件最大不超过 250 行代码
 - 生成代码遵循单一职责原则
 - `src\renderer` 下的页面代码应尽可能组件化，每个文件对应一个组件，在当前页面文件夹下组件放到 components 文件夹下，hook 放到 hooks 文件夹下，类型放到 types 文件夹下，方法放到 utils 文件夹下，没有则创建
+- **Feature 根页面文件（`features/<name>/index.tsx`）仅做组装：读取状态 + 包裹 Provider + 渲染 Content 组件。所有业务逻辑（状态管理、事件处理、快捷键等）提取到独立的 `Content` 组件（如 `NotepadContent`、`OpenClawContent`）中，根页面不包含任何页面逻辑代码**
 - 为保证代码简洁，tsx 和 ts 文件内部代码，每个函数和变量都要添加注释，注释要中文，注释要详细，注释要简洁，注释要在代码前一行，代码结束后需进行添加换行
 - 代码结束后应换行，增加阅读性
 - .cpp 文件不能有中文注释

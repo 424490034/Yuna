@@ -2,7 +2,7 @@
 // info 同步自 cherry-studio src/shared/utils/model.ts（子集）
 // info 提供 A2/A3/A4/A6 所需的模型类型推断与能力判定
 // info 适配差异：
-// info   - cherry-studio 基于完整 Model schema 字段判定，yuan-platform 基于 model.id 字符串匹配
+// info   - cherry-studio 基于完整 Model schema 字段判定，基于 model.id 字符串匹配
 // info   - 保留与 cherry-studio 一致的函数签名与语义
 // info   - 谓词函数接受 modelId 字符串或 model 对象，灵活适配两种调用方式
 

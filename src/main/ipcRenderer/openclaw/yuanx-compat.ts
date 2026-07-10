@@ -4,7 +4,7 @@
  * renderer's api-client.ts and host-api.ts modules.
  *
  * YuanX uses channel names like "gateway:status", "settings:get", etc.
- * while the original yuan-platform uses "openclaw-gateway-status".
+ * while the original version uses "openclaw-gateway-status".
  * This module bridges the gap so the renderer works without modification.
  */
 import { ipcMain, BrowserWindow, app } from 'electron';

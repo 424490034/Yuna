@@ -15,7 +15,7 @@ if [ "$(uname)" = "Darwin" ]; then
   # macOS: <App>.app/Contents/Resources/cli/openclaw
   # SCRIPT_DIR = .../Contents/Resources/cli
   CONTENTS_DIR="$(dirname "$(dirname "$SCRIPT_DIR")")"
-  ELECTRON="$CONTENTS_DIR/MacOS/猿平台"
+  ELECTRON="$CONTENTS_DIR/MacOS/Yuna"
   CLI="$CONTENTS_DIR/Resources/openclaw/openclaw.mjs"
 else
   # Linux: /opt/yuan/resources/cli/openclaw

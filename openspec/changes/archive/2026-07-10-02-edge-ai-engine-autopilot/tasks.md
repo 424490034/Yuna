@@ -1,4 +1,4 @@
-﻿# 02-Edge AI引擎替换为AutoPilot — 完成进度
+# 02-Edge AI引擎替换为AutoPilot — 完成进度
 
 ## 一、子任务信息
 
@@ -37,7 +37,7 @@
 | 02-T05 | `tsdown.config.ts` 新增 IIFE 构建目标 | 📋 待开始 | format:iife / name:AutoPilotRpc / 依赖全内联 |
 | 02-T06 | 构建并验证 `autopilot-v2-web-rpc.js` | 📋 待开始 | 产物 < 100KB gzip，window.__ap_rpc__ 就绪 |
 
-### 阶段二：主进程桥接层（M2）— yuan-platform
+### 阶段二：主进程桥接层（M2）
 
 | 任务ID | 任务 | 状态 | 说明 |
 |--------|------|------|------|
@@ -149,7 +149,7 @@ M5（联调验收）：
   - **自写**：`web/rpc/action-dispatch.ts`（复刻 dom-tool 14 种 action，剔除 typebox/ToolDefinition）+ `web/rpc/index.ts`（window.__ap_rpc__ 8 方法）+ `web/rpc-iife-entry.ts`
   - **构建**：`scripts/bundle-autopilot-iife.mjs`（esbuild IIFE），产物 `resources/autopilot-v2-web-rpc.js` = 39.8KB / gzip 13.0KB（远低于 100KB 目标）
   - **验收**：构建成功（21ms）+ 体积达标 + 8 个 RPC 方法（generateSnapshot/executeDomAction/getPageInfo/resetRefStore/getRefStoreInfo/getElementByRef/waitForSelector/destroy）全部就绪
-  - **设计文档偏差**（待 M2 后同步修订）：架构文档第四章/接口文档假设「AutoPilot 仓库新增 rpc/ + agentpage npm import」，实际为「yuan-platform 内复制源码自维护」。functionally equivalent，文档需对齐集成方式描述
+  - **设计文档偏差**（待 M2 后同步修订）：架构文档第四章/接口文档假设「AutoPilot 仓库新增 rpc/ + agentpage npm import」，实际为「项目内复制源码自维护」。functionally equivalent，文档需对齐集成方式描述
 - 2026-07-06：**M2（主进程桥接层）完成** ✅
   - **autoPilotBridge.ts**（~370 行）：class AutoPilotBridge 单例，方法接受 `webContentsId:number`（对齐 edgePageAgent 现状调用风格 `wc.id`）；实现 injectIIFE（含存活校验+导航重注入+waitForRpcReady）/ generateSnapshot / executeTool（含 withTimeout 超时控制）/ executeNavigate（goto→loadURL，back/forward 双兼容 navigationHistory+goBack）/ refreshAgent（resetRefStore）/ highlightElement / clearHighlights / destroy；导出 `isDangerousAction` + 单例 `autoPilotBridge`
   - **autopilotHelpers.ts**：detectSnapshotChange（fingerprint 比对 + 变化时算 diff）+ isIneffectiveClick，import autopilot-src/core/shared/helpers 纯函数

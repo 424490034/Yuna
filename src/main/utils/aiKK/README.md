@@ -1085,6 +1085,6 @@ export function useAiKK() {
 ## 十一、参考资源
 
 - kkclaw 源码: `d:\code\kkclaw\setup-wizard.js`
-- aiHelper 架构: `d:\code\me\yuan-platform\src\main\utils\aiHelper\v2\`
+- aiHelper 架构: `src\main\utils\aiHelper\v2\`
 - 性格模板参考: kkclaw `_getSoulTemplate()` 方法
 - 语音规则参考: kkclaw `_getAgentVoiceRules()` 方法

@@ -404,7 +404,7 @@ function setupPulse() {
  */
 async function main() {
   console.log('\x1b[36m╔══════════════════════════════════════════╗');
-  console.log('║   猿平台 - 项目环境一键初始化           ║');
+  console.log('║   Yuna - 项目环境一键初始化           ║');
   console.log('║   OpenSpec + Superpowers + SDD 工作流    ║');
   console.log('╚══════════════════════════════════════════╝\x1b[0m');
 

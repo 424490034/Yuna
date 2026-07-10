@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react';
 import type { TraceNode } from '../../types/traceNode';
 
-/** Translate 函数类型 — yuan-platform 用中文硬编码，无需 i18n */
+/** Translate 函数类型 — 用中文硬编码，无需 i18n */
 export type Translate = (key: string) => string;
 
 /** 简单的中文翻译表 — 替代 react-i18next */

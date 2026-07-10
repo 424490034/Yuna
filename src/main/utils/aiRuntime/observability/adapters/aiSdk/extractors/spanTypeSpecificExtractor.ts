@@ -1,7 +1,7 @@
 // info spanTypeSpecificExtractor — 提取 span 类型特定的额外数据 + 模型名
 // info 按 operationId 分类提取（LLM/provider/toolCall 各自的特有字段）
 // info 对齐 cherry-studio adapters/aiSdk/aiSdkSpanAdapter.ts
-// info 差异：全部 any 替换为 unknown + 精确类型断言（yuan-platform 禁止 any）
+// info 差异：全部 any 替换为 unknown + 精确类型断言（禁止 any）
 // info 从 aiSdkSpanAdapter.ts 拆分而来，行为与原 extractSpanTypeSpecificData/extractModelFromAttributes 静态方法完全一致
 
 import { parseAttributeValue } from './inputsOutputsExtractor';

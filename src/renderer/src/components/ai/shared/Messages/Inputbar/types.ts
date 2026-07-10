@@ -1,6 +1,6 @@
 /**
  * Inputbar 相关类型定义。
- * 对齐 cherry-studio SendMessagePayload，yuan-platform 简化版。
+ * 对齐 cherry-studio SendMessagePayload，简化版。
  */
 
 // info 文件 UI Part（对齐 YuanMessagePart 的 file 类型）

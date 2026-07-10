@@ -1,7 +1,7 @@
 // info Trace 主入口 — 轮询拉取 spans 数据，构建树形结构并展示
 // info 对齐 cherry-studio TracePage.tsx
 // info 差异：
-// info   - 用 useGetTraceData hook 替代 window.api.trace.getData（适配 yuan-platform nodeServer）
+// info   - 用 useGetTraceData hook 替代 window.api.trace.getData（适配 nodeServer）
 // info   - 用 styled-components 替换 tailwind className
 // info S3 修复：轮询逻辑拆分到 hooks/useTracePolling.ts，纯函数拆分到 utils/traceTreeBuilder.ts
 import React, { useCallback, useEffect, useState } from 'react';

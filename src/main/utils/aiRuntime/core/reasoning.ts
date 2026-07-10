@@ -5,7 +5,7 @@
 // info
 // info 适配差异：
 // info   - cherry-studio 覆盖 Bedrock/OpenRouter/nvidia/silicon/dashscope/together/cerebras/poe 等 provider 特殊路径
-// info   - yuan-platform 聚焦 OpenAI/Anthropic/Gemini/xAI/Ollama/Qwen/DeepSeek 核心 provider
+// info   - 聚焦 OpenAI/Anthropic/Gemini/xAI/Ollama/Qwen/DeepSeek 核心 provider
 // info   - ZAI 路径已由 compat/providerStreamCompat.ts:wrapZaiRequestBody 处理
 // info   - Qwen /think 后缀已由 qwenThinkingFeature.ts 处理
 // info   - OpenRouter [REDACTED] 清理已由 openrouterReasoningFeature.ts 处理

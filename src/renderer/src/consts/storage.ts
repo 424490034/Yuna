@@ -18,4 +18,7 @@ export enum StorageKey {
   MacOSKKOrbEnabled = 'MACOS_KK_ORB_ENABLED',
   MacOSKKOrbVoiceEnabled = 'MACOS_KK_ORB_VOICE_ENABLED',
   MacOSKKOrbVoiceEngine = 'MACOS_KK_ORB_VOICE_ENGINE',
+
+  /** 记事本编辑器主题 */
+  NotepadTheme = 'NOTEPAD_EDITOR_THEME',
 }

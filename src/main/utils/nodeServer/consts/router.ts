@@ -986,6 +986,10 @@ export enum NodeIPCServerUrl {
   SubagentGenerate = '/ai/subagent/generate',
   // info 获取可用工具列表（供 AgentFormModal 工具白名单选择）
   SubagentAvailableTools = '/ai/subagent/available-tools',
+
+  // info Notepad 编辑器 - 文件读写
+  NotepadReadFile = '/notepad/read-file',
+  NotepadWriteFile = '/notepad/write-file',
 }
 
 export enum RequestRequestEnum {

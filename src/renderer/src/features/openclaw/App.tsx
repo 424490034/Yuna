@@ -1,6 +1,6 @@
 /**
  * OpenClaw App Component
- * Adapted from YuanX's App.tsx for yuan-platform embedding
+ * Adapted from YuanX's App.tsx for embedding
  */
 import { Component, useEffect, useState, useRef } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';

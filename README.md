@@ -1,6 +1,6 @@
 <div align="center">
 
-# 猿平台 (Yuan Platform)
+# Yuna
 
 一个融合 Windows 11 风格桌面体验与 AI Agent 智能体平台的跨平台桌面应用。
 
@@ -16,7 +16,7 @@
 
 ## 简介
 
-猿平台基于 **Electron + React + TypeScript** 构建，将现代化桌面环境与强大的 AI Agent 平台深度融合。它集 AI 对话与内容生成、文件管理、DLNA 投屏、下载管理、项目管理等功能于一体，是一个综合生产力工具。
+Yuna基于 **Electron + React + TypeScript** 构建，将现代化桌面环境与强大的 AI Agent 平台深度融合。它集 AI 对话与内容生成、文件管理、DLNA 投屏、下载管理、项目管理等功能于一体，是一个综合生产力工具。
 
 ## 功能演示
 

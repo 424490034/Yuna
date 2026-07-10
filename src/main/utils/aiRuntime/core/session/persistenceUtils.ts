@@ -1,7 +1,7 @@
 // info persistenceUtils — 持久化工具函数集
 // info 第四轮同步 A8：对齐 cherry-studio PersistenceBackend.ts 工具函数
-// info 适配差异：yuan-platform MessagePart 仅含 text/file 类型，无 reasoning/tool 状态部分
-// info 因此跳过 finalizeInterruptedParts（yuan-platform 无 stateful parts 可终结）
+// info 适配差异：MessagePart 仅含 text/file 类型，无 reasoning/tool 状态部分
+// info 因此跳过 finalizeInterruptedParts（无 stateful parts 可终结）
 // info 保留 dropEmptyContentParts + statsFromTerminal（实际集成到 PersistenceListener）
 
 import type { MessagePart } from './types';
@@ -36,8 +36,8 @@ export function dropEmptyContentParts(parts: MessagePart[]): MessagePart[] {
 
 // info statsFromTerminal — 从计时信息和 Token 用量组合持久化补丁
 // info 对齐 cherry-studio statsFromTerminal：投影 token 计数 + 时间度量
-// info 适配差异：yuan-platform 直接将字段映射到 PersistentMessage（tokenUsage/firstTokenAt/completedAt）
-// info cherry-studio 投影到独立 MessageStats 类型，yuan-platform 无此独立类型
+// info 适配差异：直接将字段映射到 PersistentMessage（tokenUsage/firstTokenAt/completedAt）
+// info cherry-studio 投影到独立 MessageStats 类型，无此独立类型
 // info tokenUsage 为 null/undefined 时跳过（流式过程中可能未收到 token-usage chunk）
 export function statsFromTerminal(
   timings: { startedAt: number; firstTokenAt?: number; completedAt?: number },

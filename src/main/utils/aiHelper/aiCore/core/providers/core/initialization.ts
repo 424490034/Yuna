@@ -139,9 +139,7 @@ const OpenAICompatibleExtension = ProviderExtension.create({
   }
 } as const satisfies ProviderExtensionConfig<Record<string, unknown>, 'openai-compatible'>)
 
-/**
- * CherryIn Extension (yuan-platform 内部 Provider)
- */
+/** CherryIn Extension (内部 Provider) */
 const CherryInExtension = ProviderExtension.create({
   name: 'cherryin',
   supportsImageGeneration: true,

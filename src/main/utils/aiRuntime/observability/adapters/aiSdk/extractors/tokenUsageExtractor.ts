@@ -1,7 +1,7 @@
 // info tokenUsageExtractor — 从 AI SDK attributes 提取 token usage
 // info 读取 AI SDK v6 keys + legacy 别名 + gen_ai.usage.* 语义规范 + embeddings 单值
 // info 对齐 cherry-studio adapters/aiSdk/aiSdkSpanAdapter.ts
-// info 差异：全部 any 替换为 unknown + 精确类型断言（yuan-platform 禁止 any）
+// info 差异：全部 any 替换为 unknown + 精确类型断言（禁止 any）
 // info 从 aiSdkSpanAdapter.ts 拆分而来，行为与原 extractTokenUsage 静态方法完全一致
 
 import type { TokenUsage } from '../../../traceCore/types/config';

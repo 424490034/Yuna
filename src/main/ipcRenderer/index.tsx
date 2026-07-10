@@ -664,6 +664,33 @@ export function registerIpcRendererEvent(mainWindow: BrowserWindow) {
   registerAIToolApprovalHandler();
   registerOpenClawIpc(mainWindow);
 
+  // info Notepad 编辑器 - 保存文件对话框
+  ipcMainHandle(
+    IpcMainKey.ShowSaveDialog,
+    async (
+      _,
+      options?: Electron.SaveDialogOptions & { defaultPath?: string },
+    ) => {
+      try {
+        const result = await dialog.showSaveDialog(mainWindow, {
+          title: '保存文件',
+          defaultPath: options?.defaultPath,
+          filters: options?.filters ?? [
+            { name: '文本文件', extensions: ['txt'] },
+            { name: 'Markdown', extensions: ['md', 'markdown'] },
+            { name: '所有文件', extensions: ['*'] },
+          ],
+        });
+        if (result.canceled) {
+          return { success: false, canceled: true };
+        }
+        return { success: true, filePath: result.filePath! };
+      } catch (err) {
+        return { success: false, error: (err as Error).message };
+      }
+    },
+  );
+
   // info 日志相关 IPC 处理
   ipcMainOn(IpcMainKey.LoggerDebug, (_, ...args: unknown[]) => {
     debugLogger.debug(...args);

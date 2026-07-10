@@ -23,7 +23,7 @@ type StoreApi = {
 };
 
 export const store = new Store<Record<string, unknown>>({
-  projectName: '猿平台',
+  projectName: 'Yuna',
 } as Options<Record<string, unknown>>) as unknown as StoreApi;
 
 export class BasicsModel {

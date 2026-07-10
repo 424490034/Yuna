@@ -1,7 +1,7 @@
 /* eslint-disable no-console */
 /* eslint-disable @typescript-eslint/no-var-requires */
 /**
- * 猿平台 - Yuan Platform
+ * Yuna
  *
  * 版权所有 (c) 2024 xuli
  *
@@ -336,7 +336,7 @@ const createWindow = async () => {
     // 如果命令行参数包含文件路径，则发送到主窗口
     if (argv.length > 1) {
       const fileFilter = argv.filter((item) => {
-        return isAbsolute(item) && item.indexOf('猿平台') === -1;
+        return isAbsolute(item) && item.indexOf('Yuna') === -1;
       });
       if (fileFilter.length > 0) {
         const systemFileType = await systemArgvHandout(
@@ -667,7 +667,7 @@ app.on('second-instance', async (_, argv) => {
   // 如果有文件路径，则发送到主窗口
   if (argv.length > 1 && mainWindow) {
     const fileFilter = argv.filter(
-      (item) => isAbsolute(item) && item.indexOf('猿平台') === -1,
+      (item) => isAbsolute(item) && item.indexOf('Yuna') === -1,
     );
     if (fileFilter.length > 0) {
       const systemFileType = await systemArgvHandout(

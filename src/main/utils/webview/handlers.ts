@@ -19,7 +19,7 @@ export function parseWebViewType(userAgent: string): WebViewType | null {
   }
 
   // 兼容旧版本：仅有 YuanPlatform 标识
-  if (userAgent.includes('猿平台') || userAgent.includes('YuanPlatform')) {
+  if (userAgent.includes('Yuna') || userAgent.includes('YuanPlatform')) {
     return WebViewType.GENERAL;
   }
 

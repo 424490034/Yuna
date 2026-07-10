@@ -170,7 +170,7 @@ async function runParallel(tasks) {
 // ── 主流程 ────────────────────────────────────────────────────────────────────
 
 console.log('');
-console.log(`🚀 开始打包（猿平台）${isTestMode ? ' [测试模式]' : ''}`);
+console.log(`🚀 开始打包（Yuna）${isTestMode ? ' [测试模式]' : ''}`);
 console.log('========================================');
 console.log('');
 

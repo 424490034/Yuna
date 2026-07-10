@@ -167,7 +167,7 @@ async function exeCacheCopyAndGetIcon(lnkPath: string): Promise<CopyReturn> {
 
   const imagePath = `${EXE_ICON_PATH}\\${hashedName}.png`;
   const invalid =
-    !iconSourcePath || isLikelyGarbage(iconSourcePath) || baseName === '猿平台';
+    !iconSourcePath || isLikelyGarbage(iconSourcePath) || baseName === 'Yuna';
 
   return new Promise((resolve, reject) => {
     if (invalid) {

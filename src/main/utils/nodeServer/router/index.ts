@@ -118,6 +118,9 @@ import { groupChatStrategyRoutes } from './openclaw/groupChat/strategy';
 // info 群聊仓库扫描 - 子路由
 import { groupChatRepoRoutes } from './openclaw/groupChat/repo';
 
+// info Notepad 编辑器 - 子路由
+import NotepadRouter from './notepad/basics';
+
 export type InfoResponse = {
   status?: string;
   message?: string;
@@ -541,6 +544,8 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...groupChatStrategyRoutes,
   // info 群聊仓库扫描 - 子路由
   ...groupChatRepoRoutes,
+  // info Notepad 编辑器 - 子路由
+  ...NotepadRouter,
   [NodeIPCServerUrl.Message]: MessageFunc,
 };
 

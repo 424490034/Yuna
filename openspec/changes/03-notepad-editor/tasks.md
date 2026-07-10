@@ -1,17 +1,18 @@
-﻿# 03 Notepad 编辑器（MD/TXT）— 任务分解
+# 03 Notepad 编辑器（MD/TXT）— 任务分解
 
 ## 任务拆分
 
 | 任务ID | 任务 | 状态 | 说明 |
 | ------ | ---- | ---- | ---- |
-| T01 | 新增文件读写 IPC 通道（read-file / write-file / show-save-dialog） | 📋 待开始 | 主进程新增 IPC handler，渲染进程新增调用函数 |
-| T02 | 扩展 openFileTab/openFileSmart 支持读取文件内容 | 📋 待开始 | 标签页创建时异步读取文件内容填充 |
-| T03 | 实现 TxtPage 编辑器组件 | 📋 待开始 | textarea 实现纯文本编辑，内容同步到 useDocumentTabs |
-| T04 | 实现 MarkdownPage 编辑器组件 | 📋 待开始 | textarea 实现 Markdown 编辑，内容同步到 useDocumentTabs |
-| T05 | 实现保存/另存为/全部保存菜单功能 | 📋 待开始 | 串联 IPC 写入 + 标签页状态更新 |
-| T06 | 绑定 Ctrl+S 快捷键 | 📋 待开始 | 键盘快捷键触发保存 |
-| T07 | 编辑器内容修改自动标记 isDirty | 📋 待开始 | 内容变化通过 updateTabContent 同步 |
-| T08 | 测试与验收 | 📋 待开始 | 功能验证，类型检查 |
+| T01 | 新增 nodeServer 路由 + IPC（NotepadReadFile/WriteFile + ShowSaveDialog） | ✅ 完成 | nodeServer/router/notepad/basics.ts 已实现，IPC ShowSaveDialog 已注册 |
+| T02 | 改造打开文件流程（nodeServer 读取 + createTab 携带内容） | ✅ 完成 | handleFileMenuClick 中 readFile + createTab 已实现 |
+| T03 | 实现 TxtPage 编辑器（Monaco Editor 纯文本模式） | ✅ 完成 | Monaco Editor 纯文本模式，内容同步到 useDocumentTabs |
+| T04 | 实现 MarkdownPage 块级编辑 + 实时预览（Typora 式） | ✅ 完成 | 内容拆块，编辑态 Monaco Editor + 预览态 ReactMarkdown |
+| T05 | 实现保存/另存为/全部保存菜单功能 | ✅ 完成 | showSaveDialog 导入已添加，串联 nodeServer write-file + 标签页状态更新 |
+| T06 | 绑定 Ctrl+S 快捷键 | ✅ 完成 | window keydown 事件监听 Ctrl+S/Cmd+S 触发保存 |
+| T07 | 编辑器内容修改自动标记 isDirty（已由 useDocumentTabs 内置） | ✅ 无需操作 | updateTabContent 自动设置 isDirty: true |
+| T08 | Markdown 预览块样式打磨（各块样式 + 编辑态指示） | ✅ 完成 | 标题/代码/引用/表格/列表样式完备，编辑态蓝色边框指示 |
+| T09 | 测试与验收 | ✅ 完成 | TypeScript 类型检查通过，ESLint 0 errors |
 
 ## 依赖关系
 
@@ -21,26 +22,27 @@ graph TD
     T01 --> T05
     T02 --> T03
     T02 --> T04
-    T03 --> T07
-    T04 --> T07
+    T03 --> T05
+    T04 --> T08
     T05 --> T06
     T03 --> T05
     T04 --> T05
-    T07 --> T05
-    T05 --> T08
-    T06 --> T08
+    T05 --> T09
+    T06 --> T09
+    T08 --> T09
 ```
 
 ## 里程碑
 
 | 里程碑 | 目标日期 | 状态 | 技术验证 |
 | ------ | -------- | ---- | -------- |
-| M1-IPC 通道完成 | 2026-07-09 | 📋 | 待验证 |
-| M2-编辑器可编辑 | 2026-07-09 | 📋 | 待验证 |
-| M3-保存功能可用 | 2026-07-09 | 📋 | 待验证 |
-| M4-全部功能完成 | 2026-07-10 | 📋 | 待验证 |
+| M1-通信层完成 | 2026-07-10 | ✅ | 已验证 — nodeServer 路由 + IPC 通信正常 |
+| M2-编辑器可编辑 | 2026-07-10 | ✅ | 已验证 — TxtPage/MarkdownPage 可用 |
+| M3-保存功能可用 | 2026-07-10 | ✅ | 已验证 — 保存/另存为/全部保存 + Ctrl+S 快捷键 |
+| M4-MD 实时预览 | 2026-07-10 | ✅ | 已验证 — 块级编辑 + 预览渲染 |
+| M5-全部功能完成 | 2026-07-10 | ✅ | 已验证 — 类型检查通过 |
 
-## 技术债影响分析 — 2026-07-09
+## 技术债影响分析 — 2026-07-10
 
 > 新建变更时必须执行。
 
@@ -55,7 +57,7 @@ graph TD
 
 ### 数据统计
 
-- 任务总数：8
-- 完成数：0
+- 任务总数：9
+- 完成数：9
 - P0问题数：0
-- 需求变更次数：0
+- 需求变更次数：1（追加 Markdown 实时预览）

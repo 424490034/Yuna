@@ -5,7 +5,7 @@
 // info
 // info 适配差异：
 // info   - cherry-studio 使用完整 Model/Provider schema 类型
-// info   - yuan-platform 使用 Record<string, unknown> + modelPredicates 推断
+// info   - 使用 Record<string, unknown> + modelPredicates 推断
 
 import type { ModelLike, ProviderLike } from './modelPredicates';
 import {

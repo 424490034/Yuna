@@ -1,4 +1,4 @@
-﻿# 02-Edge AI引擎替换为AutoPilot — 架构设计文档
+# 02-Edge AI引擎替换为AutoPilot — 架构设计文档
 
 ## 文档信息
 
@@ -18,9 +18,9 @@
 |---|---|---|---|
 | 1 | IIFE 全局对象名为 `window.__AUTOPILOT__` | 实际为 `window.__autopilot`（小写），且仅暴露调试函数 | 新增 RPC 暴露层 `window.__ap_rpc__`，与调试接口分离 |
 | 2 | 存在 `window.__AUTOPILOT__.executeTool(name, args)` 公开 RPC 方法 | 不存在。工具执行是 WebAgent 内部闭环（`registry.dispatch()`） | 在 IIFE 构建时新增 `createAutoPilotRpc()` 模块暴露 RPC |
-| 3 | 用 AutoPilot 的 `createAIClient()` 替代 yuan-platform 的 AI Client | AutoPilot 的 AIClient 是 fetch-based 简单封装，无 provider compat / reasoningEffort | **保留** yuan-platform 的 Vercel AI SDK + provider compat 体系 |
+| 3 | 用 AutoPilot 的 `createAIClient()` 替代项目的 AI Client | AutoPilot 的 AIClient 是 fetch-based 简单封装，无 provider compat / reasoningEffort | **保留**项目的 Vercel AI SDK + provider compat 体系 |
 | 4 | 主进程运行 `executeAgentLoop`，通过 `snapshotFn` 跨进程取快照 | `generateSnapshot()` 需要 `document.body` + `RefStore`（浏览器对象），主进程无法直接调用 | 主进程通过 `executeJavaScript` 调用浏览器侧 RPC 生成快照 |
-| 5 | `executeAgentLoop` 在主进程运行，工具通过桥接层 RPC 执行 | AutoPilot 工具直接操作 DOM，设计为浏览器内运行 | **保留** yuan-platform 的 `edgePageAgent.ts` 循环，仅替换 DOM 操作层 |
+| 5 | `executeAgentLoop` 在主进程运行，工具通过桥接层 RPC 执行 | AutoPilot 工具直接操作 DOM，设计为浏览器内运行 | **保留** 项目的 `edgePageAgent.ts` 循环，仅替换 DOM 操作层 |
 | 6 | "放弃多 Tab 并行" 指完全单 Tab | 用户澄清：AI 抽屉单例，模型操作当前选中 Tab；observeAll 多 Tab 感知保留为只读 | 保留 observeAll 只读感知，操作限定当前选中 Tab |
 
 **核心结论**：AutoPilot v2 是「浏览器内自闭环 Agent」（`WebAgent` 类全权运行在浏览器内），并非 v1.0 假设的「主进程库 + 浏览器 RPC」。因此 v2.0 采用**保留现有循环 + 移植 AutoPilot DOM 操作层**的混合方案，而非整体替换。
@@ -160,7 +160,7 @@
 | 决策 | 理由 |
 |------|------|
 | **保留 edgePageAgent.ts 循环** | 保留 Vercel AI SDK / provider compat / reasoningEffort / per-model patch / 多 Tab 感知 / F36 审批 / 技能系统 |
-| **不使用 executeAgentLoop** | AutoPilot 的 engine 需要 AIClient 接口（fetch-based），与 yuan-platform 的 Vercel AI SDK 不兼容；整体替换会丢失 provider 适配 |
+| **不使用 executeAgentLoop** | AutoPilot 的 engine 需要 AIClient 接口（fetch-based），与项目的 Vercel AI SDK 不兼容；整体替换会丢失 provider 适配 |
 | **新增 RPC 暴露层** | AutoPilot v2 无公开 RPC 入口，需在 IIFE 构建时新增 `rpc/index.ts` 模块，将内部能力暴露为主进程可调用的函数 |
 | **core 纯函数直接 import** | `computeSnapshotFingerprint` / `computeSnapshotDiff` / `evaluateAssertions` 是纯函数，可从 npm 包直接 import 到主进程 |
 | **保留 observeAll 多 Tab 只读** | 用户澄清：多 Tab 指模型感知多个 Tab 的页面信息（只读），操作限定当前选中 Tab |
@@ -538,7 +538,7 @@ if (action.name === 'assert') {
 }
 ```
 
-> **注意**：断言系统使用独立的 `createAIClient`（AutoPilot 自带），与主循环的 Vercel AI SDK 隔离。这需要额外配置一个 AI Provider（可复用 yuan-platform 的 runtime config）。
+> **注意**：断言系统使用独立的 `createAIClient`（AutoPilot 自带），与主循环的 Vercel AI SDK 隔离。这需要额外配置一个 AI Provider（可复用项目的 runtime config）。
 
 ### 5.4 工具审批集成
 
@@ -682,7 +682,7 @@ private async highlightElement(wc: WebContents, hashId: string, dangerous: boole
 |------|------|
 | AutoPilot 源码目录 | `d:\code\AutoPilot-master`（需 fork，新增 rpc/ 目录） |
 | RPC IIFE 构建 | `tsdown src-v2/web/rpc-iife-entry.ts --format iife --name AutoPilotRpc --outDir dist-iife` |
-| 产物 | `dist-iife/autopilot-v2-web-rpc.js` → 复制到 yuan-platform `resources/` |
+| 产物 | `dist-iife/autopilot-v2-web-rpc.js` → 复制到项目 `resources/` |
 | 依赖内联 | 所有依赖（含 typebox）不 external |
 | npm 包引用 | `agentpage` 包从 npm 安装，主进程直接 import core 纯函数 |
 
@@ -696,11 +696,11 @@ import {
   evaluateAssertions,
 } from 'agentpage';
 
-// 不 import 的部分（与 yuan-platform 架构不兼容）：
+// 不 import 的部分（与项目架构不兼容）：
 // ❌ executeAgentLoop  — 需要 AIClient 接口，与 Vercel AI SDK 冲突
-// ❌ createAIClient    — 无 provider compat，使用 yuan-platform 的替代
+// ❌ createAIClient    — 无 provider compat，使用项目的替代
 // ❌ WebAgent          — 浏览器内运行，主进程不可用
-// ❌ ToolRegistry      — 与 yuan-platform 的 toolAdapter 体系不同
+// ❌ ToolRegistry      — 与项目的 toolAdapter 体系不同
 ```
 
 ## 九、风险与缓解
@@ -730,7 +730,7 @@ import {
 | `d:\code\me\yuan-platform` | 主项目 | 项目主仓库 |
 | `d:\code\AutoPilot-master` | AutoPilot 源码（新增 rpc/ 目录） | Fork（需 push 到独立远端） |
 
-AutoPilot 的 RPC IIFE 构建产物 `dist-iife/autopilot-v2-web-rpc.js` 复制到 yuan-platform 仓库的 `resources/` 目录下，随仓库版本管理。
+AutoPilot 的 RPC IIFE 构建产物 `dist-iife/autopilot-v2-web-rpc.js` 复制到项目仓库的 `resources/` 目录下，随仓库版本管理。
 
 ## 十一、与 01 的关系
 

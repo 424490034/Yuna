@@ -201,7 +201,7 @@ export const handleRegisterTray = async ({
       ...windowConfig,
     ] as Array<Electron.MenuItemConstructorOptions | Electron.MenuItem>);
 
-    tray.setToolTip('猿平台');
+    tray.setToolTip('Yuna');
     tray.setContextMenu(contextMenu);
     Menu.setApplicationMenu(contextMenu);
 
@@ -226,7 +226,7 @@ export const handleRegisterTray = async ({
     openGameMode,
     ...windowConfig,
   ] as Array<Electron.MenuItemConstructorOptions | Electron.MenuItem>);
-  tray.setToolTip('猿平台');
+  tray.setToolTip('Yuna');
   tray.setContextMenu(contextMenu);
   Menu.setApplicationMenu(contextMenu);
 

@@ -103,7 +103,7 @@ export async function flushQuickStartPending(
 /**
  * 处理 argv 中携带的外部下载链接
  *
- * Windows 下：浏览器点击 magnet 链接弹出“打开猿平台”后，系统会以 argv 形式把 magnet 传入。
+ * Windows 下：浏览器点击 magnet 链接弹出"打开 Yuna"后，系统会以 argv 形式把 magnet 传入。
  */
 export async function handleQuickStartArgv(
   argv: string[],

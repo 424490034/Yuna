@@ -1,4 +1,4 @@
-﻿# 02-Edge AI引擎替换为AutoPilot — 产品需求文档
+# 02-Edge AI引擎替换为AutoPilot — 产品需求文档
 
 | 属性 | 值 |
 |------|-----|
@@ -7,7 +7,7 @@
 | 状态 | 草案（修订版） |
 | 关联文档 | 架构设计文档 / 接口设计文档 / 01-产品需求文档 |
 
-> ⚠️ **v1.0 偏差说明**：v1.0 假设"整体替换 Agent 循环 + DOM 操作层"，但 AutoPilot v2 实际源码是「浏览器内自闭环 Agent」（`WebAgent` 类全权运行在浏览器内），其 `executeAgentLoop` 需要 fetch-based `AIClient` 接口，与 yuan-platform 的 Vercel AI SDK + provider compat 体系不兼容。因此 v2.0 改为**保留现有循环 + 移植 AutoPilot DOM 操作层**的混合方案。详见架构设计文档第一章。
+> ⚠️ **v1.0 偏差说明**：v1.0 假设"整体替换 Agent 循环 + DOM 操作层"，但 AutoPilot v2 实际源码是「浏览器内自闭环 Agent」（`WebAgent` 类全权运行在浏览器内），其 `executeAgentLoop` 需要 fetch-based `AIClient` 接口，与项目的 Vercel AI SDK + provider compat 体系不兼容。因此 v2.0 改为**保留现有循环 + 移植 AutoPilot DOM 操作层**的混合方案。详见架构设计文档第一章。
 
 ## 一、背景与目标
 
@@ -32,8 +32,8 @@
 1. **移植** AutoPilot 的 DOM 操作层（16 种 Playwright 级别动作）作为新的页面操作引擎
 2. **新增** AutoPilot 的快照引擎（generateSnapshot + RefStore + hashID），替代简陋的 page-agent 快照
 3. **新增** 快照指纹变化检测（computeSnapshotFingerprint / computeSnapshotDiff）
-4. **保留** yuan-platform 的 Agent 循环（edgePageAgent.ts 的 observe→think→act），不替换为 executeAgentLoop
-5. **保留** yuan-platform 特色功能：Vercel AI SDK + provider compat、技能系统、工具审批（F36）、多 Tab 只读感知、子智能体（F38）
+4. **保留项目的 Agent 循环（edgePageAgent.ts 的 observe→think→act），不替换为 executeAgentLoop
+5. **保留项目特色功能：Vercel AI SDK + provider compat、技能系统、工具审批（F36）、多 Tab 只读感知、子智能体（F38）
 6. **可选** 接入 AutoPilot 断言验证系统（首期不接入，后续按需启用）
 
 ### 1.3 参考项目

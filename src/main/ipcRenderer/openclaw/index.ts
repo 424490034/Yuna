@@ -16,7 +16,7 @@ import { initCliTerminalIpc } from './cli-terminal';
 import { initOpenClawFilePreviewIpc } from './file-preview';
 
 export function registerOpenClawIpc(mainWindow: BrowserWindow) {
-  // yuan-platform 原有 IPC handlers (via Express server routes)
+  // 原有 IPC handlers (via Express server routes)
   initOpenClawGatewayIpc();
   initOpenClawAgentsIpc();
   initOpenClawChannelsIpc();

@@ -1,5 +1,5 @@
 // info IpcWebContentsListener — 将 StreamManager 的 chunk/done/error 事件通过 IPC 推送到渲染进程
-// info 参考 cherry-studio 的 WebContentsListener 模式，适配 yuan-platform nodeServer 架构
+// info 参考 cherry-studio 的 WebContentsListener 模式，适配 nodeServer 架构
 // info F72: 内置 ChatChunk → AI SDK UIMessageChunk 格式转换
 // info 确保发送到渲染进程的 chunk 符合 AI SDK useChat 期望的 text-start→text-delta→text-end 协议
 

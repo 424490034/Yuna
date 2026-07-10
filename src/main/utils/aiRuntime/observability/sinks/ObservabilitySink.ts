@@ -1,6 +1,6 @@
 // info ObservabilitySink — 可观测性 sink 接口定义
 // info 对齐 cherry-studio sinks/ObservabilitySink.ts
-// info 差异：移除 writeRawOtlpPayload / writeSpanEvent（Claude Code OTLP 路径专用，yuan-platform 无此集成）
+// info 差异：移除 writeRawOtlpPayload / writeSpanEvent（Claude Code OTLP 路径专用，无此集成）
 // info 清理孤儿：保留 3 个被实际使用的方法
 
 import type { ReadableSpan } from '@opentelemetry/sdk-trace-base';

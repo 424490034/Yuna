@@ -6,7 +6,7 @@
 // info
 // info 适配差异：
 // info   - cherry-studio 依赖 @shared/types/error 和 @shared/types/serializable
-// info   - yuan-platform 自包含定义 SerializedError 和 Serializable 类型
+// info   - 自包含定义 SerializedError 和 Serializable 类型
 // info   - 与现有 errors.ts 的 sanitizeErrorForClient 互补：
 // info     errors.ts 侧重 AppError/FailoverError 业务错误分类
 // info     serializeError 侧重 AI SDK 结构化字段提取

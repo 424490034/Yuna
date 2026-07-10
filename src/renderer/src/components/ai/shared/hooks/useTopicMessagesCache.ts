@@ -9,7 +9,7 @@
  *   5. deleteMessageTrigger / patchMessageTrigger / clearTopicTrigger — API 调用
  *
  * 与 cherry-studio 的关键差异：
- *   - yuan-platform 无 BranchMessage / siblingsGroup，直接使用 YuanUIMessage[]
+ *   - 无 BranchMessage / siblingsGroup，直接使用 YuanUIMessage[]
  *   - API 调用使用 fetch 直接请求 nodeServer，而非 DataApi useMutation
  *   - 分页结构使用 page.messages 而非 page.items
  */

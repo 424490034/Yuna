@@ -1,4 +1,4 @@
-﻿# 02-Edge AI引擎替换为AutoPilot — 接口设计文档
+# 02-Edge AI引擎替换为AutoPilot — 接口设计文档
 
 ## 文档信息
 
@@ -19,7 +19,7 @@
 | 1 | `window.__AUTOPILOT__.executeTool(name, args)` | `window.__ap_rpc__.executeDomAction(action, params)` |
 | 2 | `window.__AUTOPILOT__.generateSnapshot()` | `window.__ap_rpc__.generateSnapshot(options)` |
 | 3 | `AutoPilotBridge.registerTools(registry, wc)` | 移除（保留 Vercel AI SDK `tool()` 体系） |
-| 4 | `import { createAIClient } from 'agentpage'` | 移除（保留 yuan-platform provider compat） |
+| 4 | `import { createAIClient } from 'agentpage'` | 移除（保留项目 provider compat） |
 | 5 | `import { executeAgentLoop } from 'agentpage'` | 移除（保留 edgePageAgent 自循环） |
 | 6 | `autoPilotStreamAdapter.ts` | 移除（不再需要 callback → AsyncIterable） |
 | 7 | `BridgeToolDef.schema: TSchema`（typebox） | 移除（改用 Zod schema，保留现有体系） |
@@ -552,7 +552,7 @@ async function waitForSelector(
 
 ## 四、agentpage npm 包接口（主进程直接 import）
 
-> 仅 import core 层纯函数，不 import engine/web 层（与 yuan-platform 架构不兼容）。
+> 仅 import core 层纯函数，不 import engine/web 层（与项目架构不兼容）。
 
 ### 4.1 可 import 的纯函数
 
@@ -639,13 +639,13 @@ async function evaluateAssertions(
 
 > ⚠️ **断言系统使用注意**：
 > - 断言的 `createAIClient` 是 AutoPilot 自带的 fetch-based 封装，无 provider compat
-> - 需要额外配置一个 AI Provider（可复用 yuan-platform 的 runtime config）
+> - 需要额外配置一个 AI Provider（可复用项目的 runtime config）
 > - 首期不接入，后续按需启用
 
 ### 4.3 禁止 import 的接口
 
 ```typescript
-// ❌ 禁止 import（与 yuan-platform 架构不兼容）
+// ❌ 禁止 import（与项目架构不兼容）
 import { executeAgentLoop } from 'agentpage';  // 需要 AIClient，与 Vercel AI SDK 冲突
 import { createAIClient } from 'agentpage';    // 无 provider compat
 import { WebAgent } from 'agentpage';          // 浏览器内运行，主进程不可用

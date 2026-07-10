@@ -66,14 +66,14 @@ export function getOpenClawSkillsDir(): string {
 
 /**
  * Get YuanX config directory（YuanX 配置路径）
- * yuan-platform 使用 ~/.yuanx 作为配置目录
+ * 使用 ~/.yuanx 作为配置目录
  */
 export function getYuanXConfigDir(): string {
   return join(homedir(), '.yuanx');
 }
 
 /**
- * Get yuan-platform config directory
+ * Get config directory
  */
 export function getYuanConfigDir(): string {
   return join(homedir(), '.yuan-platform');

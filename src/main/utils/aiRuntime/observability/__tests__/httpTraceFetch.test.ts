@@ -5,7 +5,7 @@
 // info 同步自 cherry-studio src/main/ai/observability/__tests__/httpTraceFetch.test.ts
 // info 适配差异：
 // info   - vitest API → jest API (vi.fn → jest.fn, vi.waitFor → 异步轮询)
-// info   - import 路径适配 yuan-platform
+// info   - import 路径适配
 // info   - mock logger 模块（logger.ts 加载 electron-log 有副作用）
 
 // info mock logger — 避免加载真实 logger.ts（依赖 electron/electron-log/electron-is）

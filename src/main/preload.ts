@@ -104,7 +104,7 @@ export type StoreApi = {
 } & Store;
 
 const store = new Store<Record<StoreStorageKey, unknown>>({
-  projectName: '猿平台',
+  projectName: 'Yuna',
 } as Options<Record<StoreStorageKey, unknown>>) as unknown as StoreApi;
 
 contextBridge.exposeInMainWorld('electron', {

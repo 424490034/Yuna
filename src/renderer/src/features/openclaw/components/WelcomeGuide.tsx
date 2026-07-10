@@ -323,7 +323,7 @@ export function WelcomeGuide({ onComplete, onStartSetup }: WelcomeGuideProps) {
                 animate={ANIMATION_CONFIG.title.animate}
                 transition={ANIMATION_CONFIG.title.transition}
               >
-                <Title>欢迎使用猿平台 Claw</Title>
+                <Title>欢迎使用 Yuna Claw</Title>
               </motion.div>
 
               {/* 描述 */}
@@ -333,7 +333,7 @@ export function WelcomeGuide({ onComplete, onStartSetup }: WelcomeGuideProps) {
                 transition={ANIMATION_CONFIG.description.transition}
               >
                 <Description>
-                  猿平台 Claw 是一个强大的 AI 聚合桌面应用
+                  Yuna Claw 是一个强大的 AI 聚合桌面应用
                 </Description>
               </motion.div>
             </CardHeaderWrapper>

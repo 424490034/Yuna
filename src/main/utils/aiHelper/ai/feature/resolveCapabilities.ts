@@ -6,7 +6,7 @@
 // info
 // info 适配差异：
 // info   - cherry-studio 依赖 @application PreferenceService + extensionRegistry 构建 webSearchPluginConfig
-// info   - yuan-platform 有独立 web search 工具实现（tools/openclaw/web/），不需要 provider 原生 web search
+// info   - 有独立 web search 工具实现（tools/openclaw/web/），不需要 provider 原生 web search
 // info   - 因此 webSearchPluginConfig 字段保留但未构建（undefined）
 
 import type { ModelCapabilities } from './scope';
@@ -79,7 +79,7 @@ export function resolveCapabilities(ctx: CapabilityContext): ModelCapabilities {
     enableGenerateImage,
     isSupportedToolUse,
     streamOutput,
-    // info webSearchPluginConfig 未构建（yuan-platform 有独立 web search 工具实现）
+    // info webSearchPluginConfig 未构建（有独立 web search 工具实现）
     webSearchPluginConfig: undefined,
   };
 }

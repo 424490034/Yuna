@@ -26,6 +26,11 @@ export const NOTEPAD_MENUS: NotepadMenuItem[] = [
 ];
 
 /**
+ * 视窗菜单项标识
+ */
+export type ViewMenuKey = 'theme-light-card' | 'theme-dark' | 'theme-warm';
+
+/**
  * 文件菜单项标识
  */
 export type FileMenuKey =
