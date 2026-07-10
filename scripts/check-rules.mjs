@@ -52,7 +52,7 @@ function isGitignored(absPath) {
 const RULES_DIRS = ['.trae/rules', '.claude/rules', '.cursor/rules', '.opencode/rules'];
 
 /* 白名单：允许在 IDE 私有规则目录中存在的文件名（小写匹配） */
-const ALLOWED_FILES = new Set(['readme.md', 'trae-plan.md', 'trae-spec.md', '.gitkeep']);
+const ALLOWED_FILES = new Set(['readme.md', 'trae-plan.md', 'trae-spec.md', 'idea-phase-guard.md', 'idea-phase-guard.mdc', '.gitkeep']);
 
 /* docs/rules/ 下文件的一级标题（出现即视为重复规则，用于检测 IDE 目录是否复制了流程规则） */
 const DUPLICATE_MARKERS = [
