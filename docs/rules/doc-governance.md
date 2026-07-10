@@ -66,7 +66,7 @@
 ## 六、Pulse 互补工具集（docs:* 系列）
 
 > 以下 `docs:*` 系列脚本是项目专属的上层工具，底层读取 `.pulse.yaml` 状态文件，与 Pulse CLI 互补：
-> **Pulse CLI**（`pulse status/review/knowledge`）管理通用工作流底层状态，而 **`docs:*`** 提供项目专属的报告、校验与归档能力。
+> **Pulse CLI**（`idea status/review/knowledge`）管理通用工作流底层状态，而 **`docs:*`** 提供项目专属的报告、校验与归档能力。
 > 两者共用同一 `.pulse.yaml` 数据源，职责分工清晰。
 
 ### 六·1、变更完成度可视化（P2）

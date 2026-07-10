@@ -377,9 +377,9 @@ function setupPulse() {
 
   console.log('\x1b[32m✅ Pulse CLI 已全局安装（可用 pulse --help）\x1b[0m');
 
-  /* 执行 pulse init（默认走国内镜像加速） */
-  console.log('\n初始化 Pulse 工作流...\n');
-  result = spawnSync('pulse init . --yes --overwrite', {
+  /* 执行 idea init（默认走国内镜像加速） */
+  console.log('初始化 Pulse 工作流（idea init）...\n');
+  result = spawnSync('idea init . --yes --overwrite', {
     shell: true,
     stdio: 'inherit',
     cwd: ROOT,

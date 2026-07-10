@@ -159,13 +159,13 @@ src/
 
 | 命令 | 作用 |
 |------|------|
-| `pulse init .` | 初始化/重新安装 Pulse 工作流 |
-| `pulse status` | 查看所有活跃变更及其阶段状态 |
-| `pulse doctor` | 诊断 Pulse 安装健康状况 |
-| `pulse update` | 更新 Pulse 技能文件至最新版本 |
-| `pulse uninstall` | 卸载 Pulse 技能、规则、hooks |
-| `pulse review <name>` | 创建变更审查门禁运行目录 |
-| `pulse knowledge` | 导出已归档的 Pulse 知识 |
+| `idea init .` | 初始化/重新安装 Pulse 工作流 |
+| `idea status` | 查看所有活跃变更及其阶段状态 |
+| `idea doctor` | 诊断 Pulse 安装健康状况 |
+| `idea update` | 更新 Pulse 技能文件至最新版本 |
+| `idea uninstall` | 卸载 Pulse 技能、规则、hooks |
+| `idea review <name>` | 创建变更审查门禁运行目录 |
+| `idea knowledge` | 导出已归档的 Pulse 知识 |
 
 ### 阶段防漂移
 
