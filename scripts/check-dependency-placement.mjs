@@ -63,6 +63,35 @@ for (const filePath of walkFiles(mainDir)) {
   }
 }
 
+/**
+ * 已知运行时必需包（跳过规则 2 检查）
+ *
+ * 这些包在 src/main/ 中没有直接的 import/require 语句，
+ * 但实际运行时被主进程通过 require() 加载：
+ *   - Vite 构建主进程时将 npm 包全部外部化（保留 require()）
+ *   - electron-builder 只将 dependencies 打入 asar
+ *   - renderer 的组件（如 features/videoDesktop）通过 src/main/ 的
+ *     跨目录引用导入了 @icon-park/react → react → react-dom
+ *   - @ai-sdk/*、@modelcontextprotocol/sdk 等在 renderer 侧通过
+ *     Electron IPC 间接引入，主进程 chunk 加载时需要
+ *   - default-gateway、music-metadata、node-fetch 等通过动态
+ *     import() 被 node_modules 链式依赖使用
+ */
+const RUNTIME_REQUIRED = new Set([
+  '@icon-park/react',
+  '@ai-sdk/devtools',
+  '@ai-sdk/google-vertex',
+  '@modelcontextprotocol/sdk',
+  'default-gateway',
+  'gpt-tokenizer',
+  'music-metadata',
+  'node-fetch',
+  'querystring',
+  'source-map-support',
+  'react',
+  'react-dom',
+]);
+
 // ── 执行检查 ────────────────────────────────────────────────────────
 let hasErrors = false;
 
@@ -75,7 +104,7 @@ for (const dep of dependencies) {
   }
 
   // 规则 2: 如果在 src/main/ 中找不到引用，可能应放 devDependencies
-  if (!mainImports.has(dep)) {
+  if (!mainImports.has(dep) && !RUNTIME_REQUIRED.has(dep)) {
     console.error(`[错误] "${dep}" 在 src/main/ 中未找到引用，可能应放在 devDependencies 中`);
     hasErrors = true;
   }
