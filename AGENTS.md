@@ -134,9 +134,9 @@ src/
 
 ---
 
-## Pulse 工作流集成
+## Idea 工作流集成
 
-> Pulse 是项目规范引擎，基于 OpenSpec + Superpowers 双星工作流，提供阶段感知 guard、状态管理、子任务派发、变更归档等全流程支持。引擎源码位于 [`ci/`](./ci/)，CLI `pulse` 已通过 `npm link` 全局注册，终端直接使用。
+> Idea 是项目规范引擎，基于 OpenSpec + Superpowers 双星工作流，提供阶段感知 guard、状态管理、子任务派发、变更归档等全流程支持。引擎源码位于 [`ci/`](./ci/)，CLI `idea` 已通过 `npm link` 全局注册，终端直接使用。
 
 ### 可用命令
 
@@ -144,32 +144,32 @@ src/
 
 | 命令              | 作用                                          | 适用阶段 |
 | ----------------- | --------------------------------------------- | -------- |
-| `/pulse`          | 自动检测活跃变更并派发到对应子技能            | 所有阶段 |
-| `/pulse-open`     | 新建变更（proposal → design → tasks）         | open     |
-| `/pulse-design`   | 技术设计（brainstorming → Design Doc）        | design   |
-| `/pulse-build`    | 编码实现（plan → TDD → code）                 | build    |
-| `/pulse-verify`   | 验证与分支处理                                | verify   |
-| `/pulse-archive`  | 归档变更                                      | archive  |
-| `/pulse-hotfix`   | 线上 Bug 紧急修复（跳过 brainstorming）       | 快捷路径 |
-| `/pulse-tweak`    | 文案/样式小改动（跳过 brainstorming 和 plan） | 快捷路径 |
-| `/pulse-solution` | 纯技术方案输出（不涉及编码）                  | 快捷路径 |
-| `/pulse-review`   | 审查门禁运行目录创建                          | 审查     |
+| `/idea`           | 自动检测活跃变更并派发到对应子技能            | 所有阶段 |
+| `/idea-open`      | 新建变更（proposal → design → tasks）         | open     |
+| `/idea-design`    | 技术设计（brainstorming → Design Doc）        | design   |
+| `/idea-build`     | 编码实现（plan → TDD → code）                 | build    |
+| `/idea-verify`    | 验证与分支处理                                | verify   |
+| `/idea-archive`   | 归档变更                                      | archive  |
+| `/idea-hotfix`    | 线上 Bug 紧急修复（跳过 brainstorming）       | 快捷路径 |
+| `/idea-tweak`     | 文案/样式小改动（跳过 brainstorming 和 plan） | 快捷路径 |
+| `/idea-solution`  | 纯技术方案输出（不涉及编码）                  | 快捷路径 |
+| `/idea-review`    | 审查门禁运行目录创建                          | 审查     |
 
-#### CLI 命令（终端直接调用 `pulse <command>`）
+#### CLI 命令（终端直接调用 `idea <command>`）
 
 | 命令 | 作用 |
 |------|------|
-| `idea init .` | 初始化/重新安装 Pulse 工作流 |
+| `idea init .` | 初始化/重新安装 Idea 工作流 |
 | `idea status` | 查看所有活跃变更及其阶段状态 |
-| `idea doctor` | 诊断 Pulse 安装健康状况 |
-| `idea update` | 更新 Pulse 技能文件至最新版本 |
-| `idea uninstall` | 卸载 Pulse 技能、规则、hooks |
+| `idea doctor` | 诊断 Idea 安装健康状况 |
+| `idea update` | 更新 Idea 技能文件至最新版本 |
+| `idea uninstall` | 卸载 Idea 技能、规则、hooks |
 | `idea review <name>` | 创建变更审查门禁运行目录 |
-| `idea knowledge` | 导出已归档的 Pulse 知识 |
+| `idea knowledge` | 导出已归档的 Idea 知识 |
 
 ### 阶段防漂移
 
-[`.trae/rules/pulse-phase-guard.md`](.trae/rules/pulse-phase-guard.md) 每轮注入，防止长上下文时遗忘 Pulse 流程状态：
+[`.trae/rules/idea-phase-guard.md`](.trae/rules/idea-phase-guard.md) 每轮注入，防止长上下文时遗忘 Idea 流程状态：
 
 | 阶段      | 允许                                       | 禁止           |
 | --------- | ------------------------------------------ | -------------- |
@@ -181,11 +181,11 @@ src/
 
 ### 脚本工具
 
-Pulse 提供 Shell 脚本辅助状态管理（位于 `.trae/skills/pulse/scripts/`）：
+Idea 提供 Shell 脚本辅助状态管理（位于 `.trae/skills/idea/scripts/`）：
 
-- `pulse-guard <name> <phase> --apply` — 阶段退出校验
-- `pulse-state check <name> <phase> --recover` — 上下文压缩恢复
-- `pulse-handoff <name> <phase> --write` — 阶段交接摘要
+- `idea-guard <name> <phase> --apply` — 阶段退出校验
+- `idea-state check <name> <phase> --recover` — 上下文压缩恢复
+- `idea-handoff <name> <phase> --write` — 阶段交接摘要
 
 > 此阶段的关键操作必须通过以上脚本执行，禁止手工编辑 .pulse.yaml。
 

@@ -1,5 +1,5 @@
 /**
- * 变更归档自动化脚本（借鉴 Pulse `pulse-archive.sh`）
+ * 变更归档自动化脚本（借鉴 Pulse `idea-archive.sh`）
  *
  * Pulse CI 集成：项目专属的归档工具，与 Pulse skill 互补。
  * 底层通过 change-state.mjs 读写 .pulse.yaml 状态，不依赖 Pulse CLI。

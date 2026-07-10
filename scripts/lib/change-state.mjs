@@ -1,8 +1,8 @@
 /**
  * 变更状态文件（.pulse.yaml）读写工具
  *
- * Pulse 状态文件，Pulse CLI 的 `pulse-state` 脚本与项目 `docs:*` 脚本共用此数据源。
- * 字段集基于 Pulse 原生 .pulse.yaml 扩展 governance/complexity/updated_at 三个项目字段。
+ * 变更状态文件（.pulse.yaml），`idea-state` 脚本与项目 `docs:*` 脚本共用此数据源。
+ * 字段集基于 .pulse.yaml 扩展 governance/complexity/updated_at 三个项目字段。
  *
  * 扩展字段说明：
  *   governance     - 治理模式（auto/hybrid/manual），控制是否走人工评审门控

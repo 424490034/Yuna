@@ -1,7 +1,7 @@
 /**
- * 知识沉淀导出脚本（借鉴 Pulse `pulse knowledge`）
+ * 知识沉淀导出脚本（借鉴 Pulse `idea knowledge`）
  *
- * Pulse CI 集成：与 `pulse knowledge` 互补。`pulse knowledge` 输出到 Obsidian vault，
+ * Pulse CI 集成：与 `idea knowledge` 互补。`idea knowledge` 输出到 Obsidian vault，
  * 本脚本输出到项目内 `openspec/_knowledge/`，两者数据源相同但目标不同。
  *
  * 从已归档变更中提取决策记录与经验教训，汇总到 `openspec/_knowledge/` 知识库：

@@ -63,10 +63,10 @@
    - 无引用、无 `tasks.md` 的变更目录视为孤儿文档
    - 孤儿文档季度清理时归档，需在 `tasks.md` 中登记
 
-## 六、Pulse 互补工具集（docs:* 系列）
+## 六、Idea 互补工具集（docs:* 系列）
 
-> 以下 `docs:*` 系列脚本是项目专属的上层工具，底层读取 `.pulse.yaml` 状态文件，与 Pulse CLI 互补：
-> **Pulse CLI**（`idea status/review/knowledge`）管理通用工作流底层状态，而 **`docs:*`** 提供项目专属的报告、校验与归档能力。
+> 以下 `docs:*` 系列脚本是项目专属的上层工具，底层读取 `.pulse.yaml` 状态文件，与 Idea CLI 互补：
+> **Idea CLI**（`idea status/review/knowledge`）管理通用工作流底层状态，而 **`docs:*`** 提供项目专属的报告、校验与归档能力。
 > 两者共用同一 `.pulse.yaml` 数据源，职责分工清晰。
 
 ### 六·1、变更完成度可视化（P2）
@@ -76,7 +76,7 @@
 - 统计维度：变更总数、已完成、开发中、待开始、阻塞、技术债数量
 - 不修改任何文件，仅输出报告，供回顾与排期参考
 
-## 六·2、活跃变更状态查询（与 Pulse status 互补）
+## 六·2、活跃变更状态查询（与 Idea status 互补）
 
 - 命令：`pnpm run docs:status`
 - 产出：只看活跃变更（排除已完成），按阶段分组输出「下一步该做什么」
@@ -84,7 +84,7 @@
 - 分组维度：⛔ 阻塞 → 🔄 开发中 → 🔬 验证中 → 🕐 待评审门控 → 📝 设计待补全 → 📐 设计中 → ✅ 待归档 → ❓ 状态不明
 - **数据源优先级**：`.pulse.yaml` > `tasks.md` 推断。有 yaml 的条目标注 `[.pulse.yaml]`，否则降级到 `[tasks.md]`
 
-## 六·3、文档健康度报告（与 Pulse doctor 互补）
+## 六·3、文档健康度报告（与 Idea doctor 互补）
 
 - 命令：`pnpm run docs:lint -- --report`
 - 产出：在文档完整性校验基础上追加健康度评分（0-100）+ 孤儿文档检测
@@ -93,29 +93,29 @@
 
 ## 六·4、变更工作流状态文件（.pulse.yaml）
 
-Pulse 原生状态文件位于每个变更目录下，统一管理阶段流转与项目自定义字段。
+Idea 原生状态文件位于每个变更目录下，统一管理阶段流转与项目自定义字段。
 
 **文件位置**：`openspec/changes/{变更名}/.pulse.yaml`
 
-**Pulse 原生字段**（由 ci/ 引擎定义，参考 `.trae/skills/pulse/reference/pulse-yaml-fields.md`）：
+**Idea 原生字段**（由 ci/ 引擎定义，参考 `.trae/skills/idea/reference/idea-yaml-fields.md`）：
 
-| 字段              | 类型    | 说明                                                    |
-| ----------------- | ------- | ------------------------------------------------------- |
-| `workflow`        | enum    | 工作流类型：full / hotfix / tweak / solution            |
-| `phase`           | enum    | 生命周期阶段：open / design / review / build / verify / done |
-| `created_at`      | date    | 创建日期（YYYY-MM-DD）                                  |
-| `verified`        | boolean | 是否已通过功能验收                                      |
-| `verified_at`     | date    | 验收通过时间戳                                          |
-| `archived`        | boolean | 是否已归档                                              |
+| 字段          | 类型    | 说明                                                         |
+| ------------- | ------- | ------------------------------------------------------------ |
+| `workflow`    | enum    | 工作流类型：full / hotfix / tweak / solution                 |
+| `phase`       | enum    | 生命周期阶段：open / design / review / build / verify / done |
+| `created_at`  | date    | 创建日期（YYYY-MM-DD）                                       |
+| `verified`    | boolean | 是否已通过功能验收                                           |
+| `verified_at` | date    | 验收通过时间戳                                               |
+| `archived`    | boolean | 是否已归档                                                   |
 
-**项目扩展字段**（脚本 `docs:*` 系列独有，追加在 Pulse 原生字段之上）：
+**项目扩展字段**（脚本 `docs:*` 系列独有，追加在 Idea 原生字段之上）：
 
-| 字段             | 类型 | 说明                                                                               |
-| ---------------- | ---- | ---------------------------------------------------------------------------------- |
-| `governance`     | enum | 治理模式：auto / hybrid / manual（定义见 [governance.md](./governance.md) 第四节） |
-| `complexity`     | enum | 复杂度：low / medium / high                                                        |
+| 字段             | 类型 | 说明                                                                                                                      |
+| ---------------- | ---- | ------------------------------------------------------------------------------------------------------------------------- |
+| `governance`     | enum | 治理模式：auto / hybrid / manual（定义见 [governance.md](./governance.md) 第四节）                                        |
+| `complexity`     | enum | 复杂度：low / medium / high                                                                                               |
 | `review_profile` | enum | 审查门禁 profile：standard / strict / security / architecture（见 [review-acceptance.md](./review-acceptance.md) 第五节） |
-| `updated_at`     | date | 最后更新日期（YYYY-MM-DD，由脚本自动维护）                                         |
+| `updated_at`     | date | 最后更新日期（YYYY-MM-DD，由脚本自动维护）                                                                                |
 
 **阶段流转规则**：
 
@@ -127,7 +127,7 @@ open → design → review → build → verify → done → archived
 - `done` → 归档要求 `verified: true`
 - 文件不存在时，`docs:status` 降级到 `tasks.md` 推断（向后兼容）
 
-## 六·5、归档自动化（与 Pulse archive 互补）
+## 六·5、归档自动化（与 Idea archive 互补）
 
 - 命令：`pnpm run docs:archive <变更名>` 或 `pnpm run docs:archive --all`
 - 预览：`pnpm run docs:archive <变更名> --dry-run`
@@ -136,7 +136,7 @@ open → design → review → build → verify → done → archived
 - 归档动作：创建 `openspec/archive/{变更名}/v{N}/` 快照 → 复制基线文档 + specs/ → 更新 `archived: true`
 - 快照版本自增：基于 `archive/{变更名}/` 下已有版本数 +1
 
-## 六·6、知识沉淀导出（与 Pulse knowledge 互补）
+## 六·6、知识沉淀导出（与 Idea knowledge 互补）
 
 - 命令：`pnpm run docs:knowledge`
 - 预览：`pnpm run docs:knowledge --dry-run`

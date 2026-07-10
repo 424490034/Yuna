@@ -16,7 +16,7 @@
 | [team-onboarding.md](./team-onboarding.md) | 团队协作操作手册（双平台托管 GitHub+Gitee、setup 脚本、代理配置、智能推送） | 新人 onboarding、推送配置、Husky 门控 |
 | [templates/](./templates/) | 独立模板目录（proposal、tasks、tech-debt、acceptance-sign、change-record） | 新建变更文档时复制使用 |
 
-> **Pulse 集成**：Pulse 阶段防漂移规则位于 [`.trae/rules/pulse-phase-guard.md`](../../.trae/rules/pulse-phase-guard.md)，所有阶段开发需遵守其阶段操作限制。Pulse 脚本工具位于 `.trae/skills/pulse/scripts/`。
+> **Idea 集成**：Idea 阶段防漂移规则位于 [`.trae/rules/idea-phase-guard.md`](../../.trae/rules/idea-phase-guard.md)，所有阶段开发需遵守其阶段操作限制。Idea 脚本工具位于 `.trae/skills/idea/scripts/`。
 
 ## 与 AGENTS.md 的关系
 

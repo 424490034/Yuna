@@ -1,7 +1,7 @@
 /**
- * 活跃变更状态查询脚本（借鉴 OpenSpec `openspec list` + Pulse `pulse status`）
+ * 活跃变更状态查询脚本（借鉴 OpenSpec `openspec list` + Pulse `idea status`）
  *
- * Pulse CI 集成：与 `pulse status` 互补，提供项目专属的 governance 标注、
+ * Pulse CI 集成：与 `idea status` 互补，提供项目专属的 governance 标注、
  * 设计文档完整性检查、tasks.md 降级推断等增强信息。
  * 优先读取 `.pulse.yaml` 状态文件（支持断点恢复），不存在时降级到 tasks.md 推断。
  *

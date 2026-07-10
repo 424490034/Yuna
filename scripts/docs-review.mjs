@@ -1,7 +1,7 @@
 /**
  * Review 门禁 profile 脚本（吸收 Pulse `review_profile` 能力）
  *
- * Pulse CI 集成：与 `pulse review <name>` 互补。`pulse review` 创建审查骨架，
+ * Pulse CI 集成：与 `idea review <name>` 互补。`idea review` 创建审查骨架，
  * 本脚本基于 .pulse.yaml 的 review_profile 输出完整审查清单。
  *
  * 根据变更的 review_profile 输出对应的评审检查清单，供 PR 评审时使用。

@@ -142,7 +142,7 @@ pnpm run typecheck       # TypeScript 类型检查
 pnpm run test:coverage   # 测试 + 覆盖率门控（CI 强制）
 ```
 
-**Pulse 阶段 guard 检查**：在 build 或 verify 阶段退出前，须执行 `pulse-guard <name> <phase> --apply` 确认 ALL CHECKS PASSED，否则不允许进入下一阶段。
+**Idea 阶段 guard 检查**：在 build 或 verify 阶段退出前，须执行 `idea-guard <name> <phase> --apply` 确认 ALL CHECKS PASSED，否则不允许进入下一阶段。
 
 检查不通过不允许提交或进入下一阶段。
 

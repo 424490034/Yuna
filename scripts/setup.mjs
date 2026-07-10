@@ -323,14 +323,14 @@ function initSubmodules() {
     return false;
   }
 
-  console.log('\n注册全局 pulse 命令（npm link）...\n');
+  console.log('\n注册全局 idea 命令（npm link）...\n');
   result = spawnSync('npm link', { shell: true, stdio: 'inherit', cwd: ciDir });
   if (result.status !== 0) {
     console.error('\x1b[31m❌ npm link 失败，请手动执行: cd ci && npm link\x1b[0m');
     return false;
   }
 
-  console.log('\x1b[32m✅ ci/ 已就绪，Pulse CLI 全局可用（pulse --help）\x1b[0m');
+  console.log('\x1b[32m✅ ci/ 已就绪，Pulse CLI 全局可用（idea --help）\x1b[0m');
   return true;
 }
 
@@ -338,20 +338,20 @@ function initSubmodules() {
  * 验证 Pulse CLI 已可用（降级兜底）
  *
  * 注：编译 + npm link 已在 initSubmodules 中完成，此函数仅作为
- * 步骤 7 跳过时的二次确认。若 pulse 尚未注册，则在此执行编译和 link。
+ * 步骤 7 跳过时的二次确认。若 idea 尚未注册，则在此执行编译和 link。
  *
  * @returns {boolean} 是否成功
  */
 function setupPulse() {
-  /* 尝试检查 pulse 是否已全局注册 */
+  /* 尝试检查 idea 是否已全局注册 */
   try {
-    const pulseVer = execSync('pulse --version', {
+    const pulseVer = execSync('idea --version', {
       encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
     }).trim();
     console.log(`\x1b[32m✅ Pulse CLI 已验证（${pulseVer}）\x1b[0m`);
     return true;
   } catch {
-    /* pulse 未注册 → 降级处理 */
+    /* idea 未注册 → 降级处理 */
   }
 
   const ciDir = join(ROOT, 'ci');
@@ -368,14 +368,14 @@ function setupPulse() {
     return false;
   }
 
-  console.log('\n注册全局 pulse 命令（npm link）...\n');
+  console.log('\n注册全局 idea 命令（npm link）...\n');
   result = spawnSync('npm link', { shell: true, stdio: 'inherit', cwd: ciDir });
   if (result.status !== 0) {
     console.error('\x1b[31m❌ npm link 失败，请手动执行: cd ci && npm link\x1b[0m');
     return false;
   }
 
-  console.log('\x1b[32m✅ Pulse CLI 已全局安装（可用 pulse --help）\x1b[0m');
+  console.log('\x1b[32m✅ Pulse CLI 已全局安装（可用 idea --help）\x1b[0m');
 
   /* 执行 idea init（默认走国内镜像加速） */
   console.log('初始化 Pulse 工作流（idea init）...\n');
@@ -391,7 +391,7 @@ function setupPulse() {
   if (result.status !== 0) {
     console.error('\x1b[33m⚠️  Pulse 初始化未完全成功，可稍后手动执行:\x1b[0m');
     console.error('   $env:PULSE_NPM_REGISTRY="https://registry.npmmirror.com"');
-    console.error('   pulse init . --yes --overwrite');
+    console.error('   idea init . --yes --overwrite');
   } else {
     console.log('\x1b[32m✅ Pulse 工作流初始化完成\x1b[0m');
   }
@@ -470,7 +470,7 @@ async function main() {
     console.log('║   ✅ 初始化完成！                         ║');
     console.log('╚══════════════════════════════════════════╝x1b[0m\n');
     console.log('\x1b[37m常用命令：\x1b[0m');
-    console.log('  pulse --help            # Pulse 工作流 CLI');
+    console.log('  idea --help            # Pulse 工作流 CLI');
     console.log('  pnpm run start          # 启动开发服务器');
     console.log('  pnpm push               # 智能推送（自动代理）');
     console.log('  pnpm push github        # 推送 GitHub（自动代理）');
