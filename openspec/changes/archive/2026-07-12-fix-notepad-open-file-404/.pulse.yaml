@@ -1,5 +1,5 @@
 workflow: hotfix
-phase: verify
+phase: archive
 issue_id: null
 issue_type: bug
 context_compression: beta
@@ -18,9 +18,9 @@ solution_status: active
 base_ref: a474d0b197558c8e40e830e4720d91a4cfcde69c
 design_doc: null
 plan: null
-verify_result: pending
-verification_report: null
-branch_status: pending
+verify_result: pass
+verification_report: docs/superpowers/reports/2026-07-12-fix-notepad-open-file-404-verify.md
+branch_status: handled
 created_at: 2026-07-12
-verified_at: null
-archived: false
+verified_at: 2026-07-12
+archived: true

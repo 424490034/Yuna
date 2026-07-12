@@ -2,8 +2,7 @@
 @tailwind utilities;
 
 *::selection {
-  background-color: Highlight;
-  color: HighlightText;
+  background: initial;
 }
 
 body {

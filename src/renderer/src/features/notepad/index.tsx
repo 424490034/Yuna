@@ -10,6 +10,8 @@ import styled from 'styled-components';
 import { AllReducers } from '../../reducers';
 import { WindowWrapperConfigProvider } from '../../providers/windowWrapperConfig';
 import { NotepadContent } from './NotepadContent';
+import { XProvider } from '@ant-design/x';
+import { ConfigProvider, theme } from 'antd';
 
 /** 记事本应用窗口 */
 export const Notepad = (): React.ReactElement => {
@@ -31,9 +33,13 @@ export const Notepad = (): React.ReactElement => {
       id={containerId}
     >
       {!wnapp.hide && (
-        <WindowWrapperConfigProvider id={containerId}>
-          <NotepadContent />
-        </WindowWrapperConfigProvider>
+        <ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}>
+          <XProvider theme={{ algorithm: theme.darkAlgorithm }}>
+            <WindowWrapperConfigProvider id={containerId}>
+              <NotepadContent />
+            </WindowWrapperConfigProvider>
+          </XProvider>
+        </ConfigProvider>
       )}
     </Wrapper>
   );

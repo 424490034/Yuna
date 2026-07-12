@@ -28,6 +28,8 @@ interface TerminalPaneProps {
   isAiActive?: boolean;
   // info AI 按钮点击回调
   onAiToggle?: () => void;
+  // info 会话退出后重启回调（3s 延迟自动触发）
+  onRestartRequest?: () => void;
 }
 
 // 终端 Pane
@@ -46,6 +48,7 @@ export const TerminalPane = memo<TerminalPaneProps>(({
   showAiButton = false,
   isAiActive = false,
   onAiToggle,
+  onRestartRequest,
 }) => {
   // Pane 内容区域尺寸
   const { width, height, ref } = useResizeDetector();
@@ -145,6 +148,7 @@ export const TerminalPane = memo<TerminalPaneProps>(({
           contentHeight={height || contentHeight}
           onSessionReady={handleSessionReady}
           onTerminalReady={onTerminalReady ? handleTerminalReady : undefined}
+          onRestartRequest={onRestartRequest}
         />
       </PaneContent>
     </PaneWrapper>

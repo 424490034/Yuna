@@ -478,6 +478,36 @@ export const TerminalIntegrationPage = () => {
     [unregisterTerminal, activeAiPaneId],
   );
 
+  // 处理终端会话重启（3s 延迟自动触发）
+  const handleRestartPane = useCallback(
+    (paneId: string) => {
+      // 关闭旧会话
+      const targetPane = panes.find((pane) => pane.id === paneId);
+
+      if (targetPane?.sessionId) {
+        void window.electron.terminalIntegration.closeSession(
+          targetPane.sessionId,
+        );
+      }
+
+      // 重置 pane 状态（清空 sessionId，递增 sessionVersion 触发 TerminalSessionView 重挂）
+      setPanes((prevPanes) =>
+        prevPanes.map((pane) => {
+          if (pane.id !== paneId) {
+            return pane;
+          }
+
+          return {
+            ...pane,
+            sessionId: undefined,
+            sessionVersion: (pane.sessionVersion || 0) + 1,
+          };
+        }),
+      );
+    },
+    [panes],
+  );
+
   // 处理 Grid 布局变更
   const handleGridLayoutChange = useCallback((layout: RGL.Layout[]) => {
     setGridLayout(layout);
@@ -555,6 +585,8 @@ export const TerminalIntegrationPage = () => {
                   onTerminalReady={handleTerminalReady}
                   // info Tab 模式 AI 按钮由 TitleBar 管理，TerminalPane 不显示
                   showAiButton={false}
+                  // info Tab 模式仅一个 Pane 可见，使用 activePaneId
+                  onRestartRequest={() => handleRestartPane(activePaneId)}
                 />
               ) : (
                 <TerminalGridLayout
@@ -576,6 +608,8 @@ export const TerminalIntegrationPage = () => {
                   showAiButton
                   isAiActiveForPane={isAiActiveForPane}
                   onAiToggleForPane={handlePaneAiToggle}
+                  // info Grid 模式每窗格独立重启，传递 paneId 由 GridLayout 注入
+                  onRestartRequest={handleRestartPane}
                 />
               )}
             </TerminalContent>

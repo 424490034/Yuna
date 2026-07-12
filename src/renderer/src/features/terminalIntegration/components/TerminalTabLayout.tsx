@@ -30,6 +30,8 @@ interface TerminalTabLayoutProps {
   isAiActive?: boolean;
   // info AI 按钮点击回调
   onAiToggle?: () => void;
+  // info 会话退出后重启回调（3s 延迟自动触发）
+  onRestartRequest?: () => void;
 }
 
 // 终端 Tab 布局
@@ -50,6 +52,7 @@ export const TerminalTabLayout = memo<TerminalTabLayoutProps>(({
   showAiButton = false,
   isAiActive = false,
   onAiToggle,
+  onRestartRequest,
 }) => {
   // 当前激活 Pane
   const activePane = useMemo(() => {
@@ -87,6 +90,7 @@ export const TerminalTabLayout = memo<TerminalTabLayoutProps>(({
             showAiButton={showAiButton}
             isAiActive={isAiActive}
             onAiToggle={onAiToggle}
+            onRestartRequest={onRestartRequest}
           />
         </TabPaneContent>
       </TerminalPaneContextMenu>
