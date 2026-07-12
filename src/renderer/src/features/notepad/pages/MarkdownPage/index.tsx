@@ -285,11 +285,10 @@ const EditorContentArea = styled.div`
     }
 
     /* 选中态 — 使用系统默认选中色，避免被全局 *::selection 覆盖 */
-    ::selection {
-      background: Highlight;
-    }
-    ::selection:window-inactive {
-      background: Highlight;
+    &::selection,
+    & *::selection {
+      background-color: Highlight !important;
+      color: HighlightText !important;
     }
   }
 `;
