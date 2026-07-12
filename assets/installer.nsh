@@ -482,6 +482,18 @@ FunctionEnd
     WriteRegStr HKCR "SystemFileAssociations\.webp\shell\Yuna" "SubCommands" ""
     WriteRegStr HKCR "SystemFileAssociations\.webp\shell\Yuna" "ExtendedSubCommandsKey" "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
 
+    ; 文件类型 .txt（通过记事本打开）
+    WriteRegStr HKCR "SystemFileAssociations\.txt\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.txt\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "SystemFileAssociations\.txt\shell\Yuna" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "SystemFileAssociations\.txt\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
+
+    ; 文件类型 .md（通过记事本打开）
+    WriteRegStr HKCR "SystemFileAssociations\.md\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.md\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "SystemFileAssociations\.md\shell\Yuna" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "SystemFileAssociations\.md\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
+
 
     ;WriteRegStr HKCR ".svg" "" "svg_file"
     ;WriteRegStr HKCR "svg_file\shell\Yuna" "" "通过 Yuna 打开"
@@ -648,6 +660,52 @@ FunctionEnd
     ; webp格式
     DeleteRegKey HKCR "SystemFileAssociations\.webp\shell\Yuna"
     DeleteRegKey HKCR "SystemFileAssociations\.webp\shell"
+
+    ; txt格式移除
+    DeleteRegKey HKCR "SystemFileAssociations\.txt\shell\Yuna"
+    DeleteRegKey HKCR "SystemFileAssociations\.txt\shell"
+
+    ; md格式移除
+    DeleteRegKey HKCR "SystemFileAssociations\.md\shell\Yuna"
+    DeleteRegKey HKCR "SystemFileAssociations\.md\shell"
+
+    ; 清理旧版 installer2.nsh 注册的注册表项（旧版使用 *\shell 直接注册和 Yuna_Extended 方式）
+    DeleteRegKey HKCR "Yuna_Extended"
+    DeleteRegKey HKCR "*\shell\Yuna"
+
+    ; 清理旧版直接 ProgID 方式注册的文件类型（已在当前版改用 SystemFileAssociations）
+    DeleteRegKey HKCR ".flv"
+    DeleteRegKey HKCR "flv_file"
+    DeleteRegKey HKCR ".mp4"
+    DeleteRegKey HKCR "mp4_file"
+    DeleteRegKey HKCR ".mkv"
+    DeleteRegKey HKCR "mkv_file"
+    DeleteRegKey HKCR ".ncm"
+    DeleteRegKey HKCR "ncm_file"
+    DeleteRegKey HKCR ".ogv"
+    DeleteRegKey HKCR "ogv_file"
+    DeleteRegKey HKCR ".m3u8"
+    DeleteRegKey HKCR "m3u8_file"
+    DeleteRegKey HKCR ".avi"
+    DeleteRegKey HKCR "avi_file"
+    DeleteRegKey HKCR ".mp3"
+    DeleteRegKey HKCR "mp3_file"
+    DeleteRegKey HKCR ".wmv"
+    DeleteRegKey HKCR "wmv_file"
+    DeleteRegKey HKCR ".flav"
+    DeleteRegKey HKCR "flav_file"
+    DeleteRegKey HKCR ".jpg"
+    DeleteRegKey HKCR "jpg_file"
+    DeleteRegKey HKCR ".png"
+    DeleteRegKey HKCR "png_file"
+    DeleteRegKey HKCR ".gif"
+    DeleteRegKey HKCR "gif_file"
+    DeleteRegKey HKCR ".bmp"
+    DeleteRegKey HKCR "bmp_file"
+    DeleteRegKey HKCR ".svg"
+    DeleteRegKey HKCR "svg_file"
+    DeleteRegKey HKCR ".webp"
+    DeleteRegKey HKCR "webp_file"
 
     ; 删除安装目录
     Push $INSTDIR
