@@ -395,7 +395,7 @@ export const MarkdownPage = memo<NotepadPageProps>(function MarkdownPage({
         editor.commands.setContent(content);
       }
     }
-  }, [editor]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [editor, content]);
 
   /** 组件卸载时清理定时器 */
   useEffect(() => {

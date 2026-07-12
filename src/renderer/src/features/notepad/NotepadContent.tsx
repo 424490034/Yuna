@@ -322,6 +322,7 @@ export const NotepadContent = (): React.ReactElement => {
         <div className="restWindow h-full flex-grow">
           {ActivePage && activeTab ? (
             <ActivePage
+              key={activeTab.id}
               docType={activeTab.type}
               tabId={activeTab.id}
               content={activeTab.content}
