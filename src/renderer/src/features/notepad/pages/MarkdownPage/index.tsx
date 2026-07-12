@@ -284,9 +284,12 @@ const EditorContentArea = styled.div`
       }
     }
 
-    /* 选中态 */
+    /* 选中态 — 使用系统默认选中色，避免被全局 *::selection 覆盖 */
     ::selection {
-      background: ${(props) => props.theme.editActiveBorder}33;
+      background: Highlight;
+    }
+    ::selection:window-inactive {
+      background: Highlight;
     }
   }
 `;
