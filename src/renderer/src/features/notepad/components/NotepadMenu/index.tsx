@@ -4,7 +4,7 @@ import { Dropdown, type MenuProps } from 'antd';
 import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
-import { NOTEPAD_MENUS, FILE_MENU_ITEMS, FileMenuKey } from '../../consts/menu';
+import { NOTEPAD_MENUS, FILE_MENU_ITEMS, EDIT_MENU_ITEMS, FileMenuKey, EditMenuKey } from '../../consts/menu';
 import { useNotepadTheme } from '../../context/NotepadThemeProvider';
 import { THEME_LABEL_MAP, NotepadThemeName } from '../../consts/editorThemes';
 
@@ -14,6 +14,8 @@ import { THEME_LABEL_MAP, NotepadThemeName } from '../../consts/editorThemes';
 interface NotepadMenuProps {
   /** 文件菜单项点击回调 */
   onFileMenuClick: (key: FileMenuKey) => void;
+  /** 编辑菜单项点击回调 */
+  onEditMenuClick: (key: EditMenuKey) => void;
 }
 
 /**
@@ -44,13 +46,6 @@ const MenuButton = styled.div`
     background-color: ${Color.EdgeWhiteAlpha10};
   }
 `;
-
-/**
- * 占位菜单内容
- */
-const PLACEHOLDER_ITEMS: MenuProps['items'] = [
-  { key: 'placeholder', label: '暂未实现', disabled: true },
-];
 
 /**
  * 将 FileMenuItemConfig 递归转换为 antd MenuProps['items']
@@ -84,13 +79,19 @@ const buildAntdMenuItems = (
  * 记事本顶部菜单栏组件
  * 文件菜单含完整功能（含新建子菜单），视窗菜单提供主题切换
  */
-export const NotepadMenu = ({ onFileMenuClick }: NotepadMenuProps) => {
+export const NotepadMenu = ({ onFileMenuClick, onEditMenuClick }: NotepadMenuProps) => {
   /** 主题上下文 */
   const { themeName, setThemeName } = useNotepadTheme();
 
   /** 构建文件菜单项（递归支持子菜单） */
   const fileMenuItems = useMemo<MenuProps['items']>(
     () => buildAntdMenuItems(FILE_MENU_ITEMS),
+    [],
+  );
+
+  /** 构建编辑菜单项 */
+  const editMenuItems = useMemo<MenuProps['items']>(
+    () => buildAntdMenuItems(EDIT_MENU_ITEMS),
     [],
   );
 
@@ -113,6 +114,14 @@ export const NotepadMenu = ({ onFileMenuClick }: NotepadMenuProps) => {
     [setThemeName],
   );
 
+  /** 处理编辑菜单点击 */
+  const handleEditMenuClick = useCallback(
+    (info: { key: string }) => {
+      onEditMenuClick(info.key as EditMenuKey);
+    },
+    [onEditMenuClick],
+  );
+
   /** 文件菜单配置 */
   const fileMenuConfig: MenuProps = {
     items: fileMenuItems,
@@ -121,7 +130,8 @@ export const NotepadMenu = ({ onFileMenuClick }: NotepadMenuProps) => {
 
   /** 编辑菜单配置 */
   const editMenuConfig: MenuProps = {
-    items: PLACEHOLDER_ITEMS,
+    items: editMenuItems,
+    onClick: handleEditMenuClick,
   };
 
   /** 主题列表 */

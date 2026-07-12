@@ -30,9 +30,11 @@ export const Notepad = (): React.ReactElement => {
       data-hide={wnapp.hide}
       id={containerId}
     >
-      <WindowWrapperConfigProvider id={containerId}>
-        <NotepadContent />
-      </WindowWrapperConfigProvider>
+      {!wnapp.hide && (
+        <WindowWrapperConfigProvider id={containerId}>
+          <NotepadContent />
+        </WindowWrapperConfigProvider>
+      )}
     </Wrapper>
   );
 };

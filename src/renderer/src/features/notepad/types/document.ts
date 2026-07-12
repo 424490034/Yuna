@@ -48,3 +48,14 @@ export interface CreateTabParams {
   /** 文件路径 */
   filePath?: string;
 }
+
+/**
+ * 编辑器命令接口
+ * 用于 NotepadContent 通过 ref 调用页面组件的编辑器命令
+ */
+export interface EditorCommands {
+  /** 撤销 */
+  undo: () => void;
+  /** 重做 */
+  redo: () => void;
+}

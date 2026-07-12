@@ -305,6 +305,7 @@ export const MarkdownPage = memo<NotepadPageProps>(function MarkdownPage({
   tabId,
   content,
   onContentChange,
+  editorRef,
 }) {
   /** 保存定时器 ref */
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -390,14 +391,27 @@ export const MarkdownPage = memo<NotepadPageProps>(function MarkdownPage({
     [editor],
   );
 
-  /** 初始加载时将 content 设置到编辑器 */
+  /** 初始加载时将 content 设置到编辑器，并注册编辑器命令到 ref */
   useEffect(() => {
     if (editor && content) {
       if (editor.isEmpty) {
         editor.commands.setContent(content);
       }
     }
-  }, [editor, content]);
+    /** 注册编辑器命令到 ref，供父组件（NotepadContent）调用 */
+    if (editor && editorRef) {
+      editorRef.current = {
+        undo: () => editor.chain().focus().undo().run(),
+        redo: () => editor.chain().focus().redo().run(),
+      };
+    }
+    /** 组件卸载时清除 ref */
+    return () => {
+      if (editorRef) {
+        editorRef.current = null;
+      }
+    };
+  }, [editor, content, editorRef]);
 
   /** 组件卸载时清理定时器 */
   useEffect(() => {

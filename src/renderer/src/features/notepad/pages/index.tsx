@@ -1,7 +1,7 @@
 import { MarkdownPage } from './MarkdownPage';
 import { WorkPage } from './WorkPage';
-import { DocumentType } from '../types/document';
-import type { FC } from 'react';
+import { DocumentType, EditorCommands } from '../types/document';
+import type { FC, MutableRefObject } from 'react';
 
 /**
  * 页面组件通用 Props
@@ -11,6 +11,8 @@ export interface NotepadPageProps {
   tabId: string;
   content: string;
   onContentChange: (tabId: string, content: string) => void;
+  /** 编辑器命令 ref，供 NotepadContent 调用编辑器操作 */
+  editorRef: MutableRefObject<EditorCommands | null>;
 }
 
 /**

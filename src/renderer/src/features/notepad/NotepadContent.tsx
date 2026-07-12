@@ -5,7 +5,7 @@
  * Markdown 语法检测、快捷键绑定等所有页面逻辑。
  * 由 Notepad 组件在 Provider 内部渲染。
  */
-import React, { useCallback, useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { message, Modal } from 'antd';
 import styled from 'styled-components';
@@ -17,8 +17,9 @@ import { NotepadChrome } from './components/NotepadChrome';
 import { NotepadMenu } from './components/NotepadMenu';
 import { NotepadThemeProvider } from './context/NotepadThemeProvider';
 import { useDocumentTabs } from './hooks/useDocumentTabs';
-import { FileMenuKey, NEW_MENU_TO_DOC_TYPE } from './consts/menu';
+import { FileMenuKey, EditMenuKey, NEW_MENU_TO_DOC_TYPE } from './consts/menu';
 import { DocTypePageMap } from './pages';
+import type { EditorCommands } from './types/document';
 
 /**
  * 检测文本内容是否包含 Markdown 语法
@@ -56,6 +57,9 @@ export const NotepadContent = (): React.ReactElement => {
 
   /** 窗口容器 ID */
   const containerId = wnapp.icon + 'App';
+
+  /** 编辑器命令 ref，由当前激活的页面组件注册 */
+  const editorRef = useRef<EditorCommands | null>(null);
 
   /** 标签页管理 */
   const {
@@ -280,17 +284,92 @@ export const NotepadContent = (): React.ReactElement => {
     [createTab, closeTab, activeTab, activeTabId, tabs, markTabSaved, containerId, dispatch, wnapp.action, readFileReq, writeFileReq, openFileSmart],
   );
 
-  /** 绑定 Ctrl+S（或 Cmd+S）快捷键触发保存 */
+  /** 处理编辑菜单点击 */
+  const handleEditMenuClick = useCallback(
+    (key: EditMenuKey) => {
+      switch (key) {
+        case 'undo':
+          editorRef.current?.undo();
+          break;
+        case 'redo':
+          editorRef.current?.redo();
+          break;
+        case 'cut':
+          document.execCommand('cut');
+          break;
+        case 'copy':
+          document.execCommand('copy');
+          break;
+        case 'paste':
+          document.execCommand('paste');
+          break;
+        case 'select-all':
+          document.execCommand('selectAll');
+          break;
+        case 'find':
+          /** 查找功能暂未实现 */
+          break;
+      }
+    },
+    [],
+  );
+
+  /** 保存快捷键（Ctrl+S / Cmd+S） */
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+      /** 窗口隐藏时不处理快捷键 */
+      if (wnapp.hide) return;
+
+      const isCtrl = e.ctrlKey || e.metaKey;
+
+      /** Ctrl+S 保存 */
+      if (isCtrl && e.key === 's') {
         e.preventDefault();
         handleFileMenuClick('save');
+        return;
+      }
+
+      /** 编辑快捷键 */
+      if (isCtrl) {
+        switch (e.key) {
+          case 'z':
+            e.preventDefault();
+            if (e.shiftKey) {
+              editorRef.current?.redo();
+            } else {
+              editorRef.current?.undo();
+            }
+            break;
+          case 'y':
+            e.preventDefault();
+            editorRef.current?.redo();
+            break;
+          case 'x':
+            e.preventDefault();
+            document.execCommand('cut');
+            break;
+          case 'c':
+            e.preventDefault();
+            document.execCommand('copy');
+            break;
+          case 'v':
+            e.preventDefault();
+            document.execCommand('paste');
+            break;
+          case 'a':
+            e.preventDefault();
+            document.execCommand('selectAll');
+            break;
+          case 'f':
+            e.preventDefault();
+            /** 查找功能暂未实现 */
+            break;
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleFileMenuClick]);
+  }, [handleFileMenuClick, wnapp.hide]);
 
   /**
    * 根据 activeTab 的 type 获取对应的页面组件
@@ -313,7 +392,7 @@ export const NotepadContent = (): React.ReactElement => {
         onCreateTab={createTab}
       />
       <MenuBarRow>
-        <NotepadMenu onFileMenuClick={handleFileMenuClick} />
+        <NotepadMenu onFileMenuClick={handleFileMenuClick} onEditMenuClick={handleEditMenuClick} />
       </MenuBarRow>
       <div className="windowScreen flex flex-col" data-dock="true">
         <div className="restWindow h-full flex-grow">
@@ -324,6 +403,7 @@ export const NotepadContent = (): React.ReactElement => {
               tabId={activeTab.id}
               content={activeTab.content}
               onContentChange={updateTabContent}
+              editorRef={editorRef}
             />
           ) : (
             <EmptyContent />
