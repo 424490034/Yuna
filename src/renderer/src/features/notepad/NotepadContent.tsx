@@ -19,7 +19,6 @@ import { NotepadThemeProvider } from './context/NotepadThemeProvider';
 import { useDocumentTabs } from './hooks/useDocumentTabs';
 import { FileMenuKey, NEW_MENU_TO_DOC_TYPE } from './consts/menu';
 import { DocTypePageMap } from './pages';
-import { getFileName, inferDocTypeFromExt } from './utils/fileUtils';
 
 /**
  * 检测文本内容是否包含 Markdown 语法
@@ -125,9 +124,7 @@ export const NotepadContent = (): React.ReactElement => {
               const res = await readFileReq({ data: { filePath } });
               const data = res.data;
               if (data.success) {
-                const title = getFileName(filePath);
-                const type = inferDocTypeFromExt(filePath);
-                createTab({ title, type, filePath, content: data.content });
+                openFileSmart(filePath, data.content);
               } else {
                 message.error(`读取文件失败: ${data.error}`);
               }
@@ -280,7 +277,7 @@ export const NotepadContent = (): React.ReactElement => {
           break;
       }
     },
-    [createTab, closeTab, activeTab, activeTabId, tabs, markTabSaved, containerId, dispatch, wnapp.action, readFileReq, writeFileReq],
+    [createTab, closeTab, activeTab, activeTabId, tabs, markTabSaved, containerId, dispatch, wnapp.action, readFileReq, writeFileReq, openFileSmart],
   );
 
   /** 绑定 Ctrl+S（或 Cmd+S）快捷键触发保存 */
