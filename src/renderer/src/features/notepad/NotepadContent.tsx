@@ -12,7 +12,7 @@ import styled from 'styled-components';
 import { AllReducers } from '../../reducers';
 import { Color } from '../../styles/Color';
 import { openSeleteFile, showSaveDialog } from '../../utils/ipcRenderer';
-import { readFile, writeFile } from './apis/file';
+import { useReadFile, useWriteFile } from './apis/file';
 import { NotepadChrome } from './components/NotepadChrome';
 import { NotepadMenu } from './components/NotepadMenu';
 import { NotepadThemeProvider } from './context/NotepadThemeProvider';
@@ -71,6 +71,10 @@ export const NotepadContent = (): React.ReactElement => {
     openFileSmart,
   } = useDocumentTabs();
 
+  /** 文件读写 hooks（manual 模式，由 handleFileMenuClick 触发） */
+  const [, readFileReq] = useReadFile();
+  const [, writeFileReq] = useWriteFile();
+
   /** 启动时创建首个标签页 */
   useEffect(() => {
     if (tabs.length === 0 && !wnapp.hide) {
@@ -118,7 +122,7 @@ export const NotepadContent = (): React.ReactElement => {
 
           if (filePath) {
             try {
-              const res = await readFile(filePath);
+              const res = await readFileReq({ data: { filePath } });
               const data = res.data;
               if (data.success) {
                 const title = getFileName(filePath);
@@ -138,7 +142,7 @@ export const NotepadContent = (): React.ReactElement => {
           if (!activeTab) break;
           try {
             if (activeTab.filePath) {
-              const res = await writeFile(activeTab.filePath, activeTab.content);
+              const res = await writeFileReq({ data: { filePath: activeTab.filePath, content: activeTab.content } });
               const result = res.data as { success: boolean; error?: string };
               if (result.success) {
                 markTabSaved(activeTab.id);
@@ -181,7 +185,7 @@ export const NotepadContent = (): React.ReactElement => {
                 ],
               });
               if (dialogResult.success && dialogResult.filePath) {
-                const res = await writeFile(dialogResult.filePath, activeTab.content);
+                const res = await writeFileReq({ data: { filePath: dialogResult.filePath, content: activeTab.content } });
                 const result = res.data as { success: boolean; error?: string };
                 if (result.success) {
                   markTabSaved(activeTab.id, dialogResult.filePath);
@@ -208,7 +212,7 @@ export const NotepadContent = (): React.ReactElement => {
               ],
             });
             if (dialogResult.success && dialogResult.filePath) {
-              const res = await writeFile(dialogResult.filePath, activeTab.content);
+              const res = await writeFileReq({ data: { filePath: dialogResult.filePath, content: activeTab.content } });
               const result = res.data as { success: boolean; error?: string };
               if (result.success) {
                 markTabSaved(activeTab.id, dialogResult.filePath);
@@ -227,7 +231,7 @@ export const NotepadContent = (): React.ReactElement => {
           for (const tab of dirtyTabs) {
             try {
               if (tab.filePath) {
-                const res = await writeFile(tab.filePath, tab.content);
+                const res = await writeFileReq({ data: { filePath: tab.filePath, content: tab.content } });
                 const result = res.data as { success: boolean; error?: string };
                 if (result.success) {
                   markTabSaved(tab.id);
@@ -239,7 +243,7 @@ export const NotepadContent = (): React.ReactElement => {
                   defaultPath: tab.title,
                 });
                 if (dialogResult.success && dialogResult.filePath) {
-                  const res = await writeFile(dialogResult.filePath, tab.content);
+                  const res = await writeFileReq({ data: { filePath: dialogResult.filePath, content: tab.content } });
                   const result = res.data as {
                     success: boolean;
                     error?: string;
@@ -276,7 +280,7 @@ export const NotepadContent = (): React.ReactElement => {
           break;
       }
     },
-    [createTab, closeTab, activeTab, activeTabId, tabs, markTabSaved, containerId, dispatch, wnapp.action],
+    [createTab, closeTab, activeTab, activeTabId, tabs, markTabSaved, containerId, dispatch, wnapp.action, readFileReq, writeFileReq],
   );
 
   /** 绑定 Ctrl+S（或 Cmd+S）快捷键触发保存 */
