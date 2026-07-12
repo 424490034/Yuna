@@ -681,6 +681,24 @@ FunctionEnd
     DeleteRegKey HKCR "Directory\shell\猿平台"
     DeleteRegKey HKCR "*\shell\猿平台"
 
+    ; 清理旧版命名"猿平台"的 SystemFileAssociations 注册残留
+    DeleteRegKey HKCR "SystemFileAssociations\.pdf\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.flv\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.mp4\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.mkv\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.m3u8\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.avi\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.mp3\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.wmv\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.flac\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.jpg\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.jpeg\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.png\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.gif\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.webp\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.txt\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.md\shell\猿平台"
+
     ; 清理旧版直接 ProgID 方式注册的文件类型（已在当前版改用 SystemFileAssociations）
     DeleteRegKey HKCR ".flv"
     DeleteRegKey HKCR "flv_file"
