@@ -371,6 +371,10 @@ FunctionEnd
     WriteRegStr HKCR "Directory\shell\Yuna" "SubCommands" ""
     WriteRegStr HKCR "Directory\shell\Yuna" "ExtendedSubCommandsKey" "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}"
 
+    ; 清理旧版命名"猿平台"的注册表残留
+    DeleteRegKey HKCR "Directory\shell\猿平台"
+    DeleteRegKey HKCR "*\shell\猿平台"
+
     ; 打开方式菜单
     WriteRegStr HKCR "Applications\yuan.exe\shell\open\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
     WriteRegStr HKCR "Applications\yuan.exe\DefaultIcon" "" "$INSTDIR\yuan.exe"
@@ -672,6 +676,10 @@ FunctionEnd
     ; 清理旧版 installer2.nsh 注册的注册表项（旧版使用 *\shell 直接注册和 Yuna_Extended 方式）
     DeleteRegKey HKCR "Yuna_Extended"
     DeleteRegKey HKCR "*\shell\Yuna"
+
+    ; 清理旧版命名"猿平台"的注册表残留
+    DeleteRegKey HKCR "Directory\shell\猿平台"
+    DeleteRegKey HKCR "*\shell\猿平台"
 
     ; 清理旧版直接 ProgID 方式注册的文件类型（已在当前版改用 SystemFileAssociations）
     DeleteRegKey HKCR ".flv"
