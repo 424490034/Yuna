@@ -91,7 +91,19 @@ export const NotepadContent = (): React.ReactElement => {
     const filePath = wnapp.params?.filePath;
 
     if (typeof filePath === 'string' && filePath) {
-      openFileSmart(filePath);
+      (async () => {
+        try {
+          const res = await readFileReq({ data: { filePath } });
+          const data = res.data;
+          if (data.success) {
+            openFileSmart(filePath, data.content);
+          } else {
+            openFileSmart(filePath);
+          }
+        } catch {
+          openFileSmart(filePath);
+        }
+      })();
       dispatch({ type: wnapp.action, payload: 'restParams' });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
