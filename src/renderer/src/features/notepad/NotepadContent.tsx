@@ -9,11 +9,10 @@ import React, { useCallback, useEffect, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { message, Modal } from 'antd';
 import styled from 'styled-components';
-import axios from 'axios';
 import { AllReducers } from '../../reducers';
 import { Color } from '../../styles/Color';
 import { openSeleteFile, showSaveDialog } from '../../utils/ipcRenderer';
-import { NodeIPCServerUrl } from '../../consts/request';
+import { readFile, writeFile } from './apis/file';
 import { NotepadChrome } from './components/NotepadChrome';
 import { NotepadMenu } from './components/NotepadMenu';
 import { NotepadThemeProvider } from './context/NotepadThemeProvider';
@@ -119,15 +118,9 @@ export const NotepadContent = (): React.ReactElement => {
 
           if (filePath) {
             try {
-              const res = await axios.post(NodeIPCServerUrl.NotepadReadFile, {
-                filePath,
-              });
-              const data = res.data as {
-                success: boolean;
-                content?: string;
-                error?: string;
-              };
-              if (data.success && data.content !== undefined) {
+              const res = await readFile(filePath);
+              const data = res.data;
+              if (data.success) {
                 const title = getFileName(filePath);
                 const type = inferDocTypeFromExt(filePath);
                 createTab({ title, type, filePath, content: data.content });
@@ -145,10 +138,7 @@ export const NotepadContent = (): React.ReactElement => {
           if (!activeTab) break;
           try {
             if (activeTab.filePath) {
-              const res = await axios.post(NodeIPCServerUrl.NotepadWriteFile, {
-                filePath: activeTab.filePath,
-                content: activeTab.content,
-              });
+              const res = await writeFile(activeTab.filePath, activeTab.content);
               const result = res.data as { success: boolean; error?: string };
               if (result.success) {
                 markTabSaved(activeTab.id);
@@ -191,13 +181,7 @@ export const NotepadContent = (): React.ReactElement => {
                 ],
               });
               if (dialogResult.success && dialogResult.filePath) {
-                const res = await axios.post(
-                  NodeIPCServerUrl.NotepadWriteFile,
-                  {
-                    filePath: dialogResult.filePath,
-                    content: activeTab.content,
-                  },
-                );
+                const res = await writeFile(dialogResult.filePath, activeTab.content);
                 const result = res.data as { success: boolean; error?: string };
                 if (result.success) {
                   markTabSaved(activeTab.id, dialogResult.filePath);
@@ -224,10 +208,7 @@ export const NotepadContent = (): React.ReactElement => {
               ],
             });
             if (dialogResult.success && dialogResult.filePath) {
-              const res = await axios.post(NodeIPCServerUrl.NotepadWriteFile, {
-                filePath: dialogResult.filePath,
-                content: activeTab.content,
-              });
+              const res = await writeFile(dialogResult.filePath, activeTab.content);
               const result = res.data as { success: boolean; error?: string };
               if (result.success) {
                 markTabSaved(activeTab.id, dialogResult.filePath);
@@ -246,13 +227,7 @@ export const NotepadContent = (): React.ReactElement => {
           for (const tab of dirtyTabs) {
             try {
               if (tab.filePath) {
-                const res = await axios.post(
-                  NodeIPCServerUrl.NotepadWriteFile,
-                  {
-                    filePath: tab.filePath,
-                    content: tab.content,
-                  },
-                );
+                const res = await writeFile(tab.filePath, tab.content);
                 const result = res.data as { success: boolean; error?: string };
                 if (result.success) {
                   markTabSaved(tab.id);
@@ -264,13 +239,7 @@ export const NotepadContent = (): React.ReactElement => {
                   defaultPath: tab.title,
                 });
                 if (dialogResult.success && dialogResult.filePath) {
-                  const res = await axios.post(
-                    NodeIPCServerUrl.NotepadWriteFile,
-                    {
-                      filePath: dialogResult.filePath,
-                      content: tab.content,
-                    },
-                  );
+                  const res = await writeFile(dialogResult.filePath, tab.content);
                   const result = res.data as {
                     success: boolean;
                     error?: string;
