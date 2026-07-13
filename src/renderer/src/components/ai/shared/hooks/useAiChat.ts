@@ -55,6 +55,12 @@ export interface AiChatSseEvent {
   cachedTokens?: number;
   reasoningTokens?: number;
   totalTokens?: number;
+  // info compact 事件状态（compact chunk 时）
+  compactStatus?: 'start' | 'complete' | 'error';
+  // info 摘要的消息数（compact complete 时）
+  summarizedMessageCount?: number;
+  // info 摘要预览（compact complete 时）
+  summaryPreview?: string;
 }
 
 // info 待审批工具
@@ -132,6 +138,8 @@ interface AiChatSession {
   messages: AiChatMessage[];
   isStreaming: boolean;
   chatError: string | null;
+  // info compact 通知（上下文摘要压缩提示）
+  compactNotice?: string;
   abortController: AbortController | null;
   messageIdCounter: number;
   assistantIdCounter: number;
@@ -483,6 +491,15 @@ export function useAiChat<TParams = Record<string, unknown>>(
                     '模型暂时无回复（账户限流或服务繁忙），请稍后重试';
                 }
                 return;
+              case 'compact': {
+                // info 上下文摘要压缩事件 — 更新状态供 UI 展示
+                if (event.compactStatus === 'complete' && event.summarizedMessageCount) {
+                  cur.compactNotice = `上下文已压缩（${event.summarizedMessageCount} 条消息 → 摘要）`;
+                } else if (event.compactStatus === 'error') {
+                  cur.compactNotice = '上下文压缩失败，已降级为裁剪模式';
+                }
+                break;
+              }
               case 'error':
                 cur.chatError = event.message ?? null;
                 break;

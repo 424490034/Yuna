@@ -7,6 +7,9 @@ import { createMemorySearchToolEntry } from './MemorySearchTool';
 import { createMemoryListToolEntry } from './MemoryListTool';
 import { createMemoryDeleteToolEntry } from './MemoryDeleteTool';
 import { createSkillManageToolEntry } from './SkillManageTool';
+import { createKbSearchToolEntry } from './KnowledgeSearchTool';
+import { createKbReadToolEntry } from './KnowledgeReadTool';
+import { createKbManageToolEntry } from './KnowledgeManageTool';
 
 // info 注册全部内置工具到 ToolRegistry
 // info 在 AiRuntimeCore 初始化时调用
@@ -23,4 +26,8 @@ export function registerBuiltinTools(reg: ToolRegistry): void {
   reg.register(createMemoryDeleteToolEntry());
   // info AI 自主管理技能(搜索/安装/卸载/启停)
   reg.register(createSkillManageToolEntry());
+  // info 知识库工具（搜索/读取/管理）
+  reg.register(createKbSearchToolEntry());
+  reg.register(createKbReadToolEntry());
+  reg.register(createKbManageToolEntry());
 }

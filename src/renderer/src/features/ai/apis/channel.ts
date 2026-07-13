@@ -167,3 +167,56 @@ export const useChannelTypes = () =>
     url: NodeIPCServerUrl.ChannelsTypes,
     method: 'get',
   }, { manual: true });
+
+/* 渠道连接参数 */
+export type ChannelConnectParams = {
+  /* 渠道类型 */
+  channelType: string;
+  /* 账号 ID */
+  accountId: string;
+};
+
+/* 渠道连接响应 */
+export type ChannelConnectResponse = {
+  success: boolean;
+  error?: string;
+};
+
+/* Agent 摘要信息 */
+export type AgentSummary = {
+  /* Agent ID */
+  id: string;
+  /* Agent 名称 */
+  name: string;
+  /* 是否默认 Agent */
+  isDefault: boolean;
+};
+
+/* Agent 列表响应 */
+export type AgentListResponse = {
+  success: boolean;
+  agents: AgentSummary[];
+  defaultAgentId: string;
+  error?: string;
+};
+
+/* 连接渠道（启动适配器）（手动触发） */
+export const useChannelConnect = () =>
+  useRequest<ChannelConnectResponse, ChannelConnectParams>({
+    url: NodeIPCServerUrl.ChannelsConnect,
+    method: 'post',
+  }, { manual: true });
+
+/* 断开渠道（停止适配器）（手动触发） */
+export const useChannelDisconnect = () =>
+  useRequest<ChannelConnectResponse, ChannelConnectParams>({
+    url: NodeIPCServerUrl.ChannelsDisconnect,
+    method: 'post',
+  }, { manual: true });
+
+/* 获取 Agent 列表（手动触发） */
+export const useAgentList = () =>
+  useRequest<AgentListResponse>({
+    url: NodeIPCServerUrl.OpenClawAgentsList,
+    method: 'get',
+  }, { manual: true });

@@ -966,6 +966,10 @@ export enum NodeIPCServerUrl {
   ChannelsClearBinding = '/ai/channels/clear-binding',
   ChannelsSessions = '/ai/channels/sessions',
   ChannelsTypes = '/ai/channels/types',
+  // info 渠道连接（启动适配器）
+  ChannelsConnect = '/ai/channels/connect',
+  // info 渠道断开（停止适配器）
+  ChannelsDisconnect = '/ai/channels/disconnect',
 
   // info API 网关管理
   GatewayApiKeyList = '/ai/gateway/api-key/list',

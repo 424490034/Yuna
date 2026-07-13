@@ -3,13 +3,15 @@
  * 管理 AI 多渠道接入配置（Discord/Telegram/飞书/微信）
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Button, Form, Input, Switch, Spin, message } from 'antd';
+import { Button, Form, Input, Select, Switch, Spin, message } from 'antd';
 import { Modal } from '../../../../components/Modal';
 import {
   PlusOutlined,
   DeleteOutlined,
   ReloadOutlined,
   ExclamationCircleOutlined,
+  LinkOutlined,
+  DisconnectOutlined,
 } from '@ant-design/icons';
 import { Color } from '../../../../styles/Color';
 import {
@@ -20,8 +22,12 @@ import {
   useChannelClearBinding,
   useChannelTypes,
   useChannelForm,
+  useChannelConnect,
+  useChannelDisconnect,
+  useAgentList,
   type ChannelAccountGroup,
   type ChannelTypeInfo,
+  type AgentSummary,
 } from '../../apis/channel';
 import {
   PageContainer,
@@ -48,7 +54,6 @@ import {
   AccountError,
   AccountActions,
   BindLabel,
-  SelectBox,
   SupportedGrid,
   SupportedCard,
   SupportedIcon,
@@ -110,6 +115,9 @@ export function Channels() {
   const [, fetchChannelClearBinding] = useChannelClearBinding();
   const [, fetchChannelTypes] = useChannelTypes();
   const [, fetchChannelForm] = useChannelForm();
+  const [, fetchChannelConnect] = useChannelConnect();
+  const [, fetchChannelDisconnect] = useChannelDisconnect();
+  const [, fetchAgentList] = useAgentList();
 
   /* 保存 fetch 函数引用 */
   const fetchChannelListRef = useRef(fetchChannelList);
@@ -119,6 +127,9 @@ export function Channels() {
   const fetchChannelClearBindingRef = useRef(fetchChannelClearBinding);
   const fetchChannelTypesRef = useRef(fetchChannelTypes);
   const fetchChannelFormRef = useRef(fetchChannelForm);
+  const fetchChannelConnectRef = useRef(fetchChannelConnect);
+  const fetchChannelDisconnectRef = useRef(fetchChannelDisconnect);
+  const fetchAgentListRef = useRef(fetchAgentList);
 
   fetchChannelListRef.current = fetchChannelList;
   fetchChannelConfigRef.current = fetchChannelConfig;
@@ -127,6 +138,9 @@ export function Channels() {
   fetchChannelClearBindingRef.current = fetchChannelClearBinding;
   fetchChannelTypesRef.current = fetchChannelTypes;
   fetchChannelFormRef.current = fetchChannelForm;
+  fetchChannelConnectRef.current = fetchChannelConnect;
+  fetchChannelDisconnectRef.current = fetchChannelDisconnect;
+  fetchAgentListRef.current = fetchAgentList;
 
   /* 加载状态 */
   const [loading, setLoading] = useState(true);
@@ -134,6 +148,8 @@ export function Channels() {
   const [channelGroups, setChannelGroups] = useState<ChannelAccountGroup[]>([]);
   /* 渠道类型列表 */
   const [channelTypes, setChannelTypes] = useState<ChannelTypeInfo[]>([]);
+  /* Agent 列表 */
+  const [agents, setAgents] = useState<AgentSummary[]>([]);
   /* 配置弹窗状态 */
   const [showConfigModal, setShowConfigModal] = useState(false);
   /* 选中的渠道类型 */
@@ -151,12 +167,15 @@ export function Channels() {
   const fetchPageData = useCallback(async () => {
     setLoading(true);
     try {
-      const [listRes, typesRes] = await Promise.all([
+      const [listRes, typesRes, agentsRes] = await Promise.all([
         fetchChannelListRef.current() as Promise<{
           data: { success: boolean; channels: ChannelAccountGroup[]; error?: string };
         }>,
         fetchChannelTypesRef.current() as Promise<{
           data: { success: boolean; types: ChannelTypeInfo[] };
+        }>,
+        fetchAgentListRef.current() as Promise<{
+          data: { success: boolean; agents: AgentSummary[] };
         }>,
       ]);
 
@@ -169,6 +188,11 @@ export function Channels() {
 
       if (typesData.success) {
         setChannelTypes(typesData.types || []);
+      }
+
+      const agentsData = agentsRes.data;
+      if (agentsData.success) {
+        setAgents(agentsData.agents || []);
       }
     } catch {
       message.error('加载渠道数据失败');
@@ -222,6 +246,18 @@ export function Channels() {
       return map[status] || status;
     },
     [],
+  );
+
+  /* Agent 下拉选项 */
+  const agentOptions = useMemo(
+    () => [
+      { value: '', label: '未分配' },
+      ...agents.map((agent) => ({
+        value: agent.id,
+        label: agent.isDefault ? `${agent.name}（默认）` : agent.name,
+      })),
+    ],
+    [agents],
   );
 
   /* 打开新增配置弹窗 */
@@ -349,6 +385,48 @@ export function Channels() {
     [fetchPageData],
   );
 
+  /* 连接渠道 */
+  const handleConnectChannel = useCallback(
+    async (channelType: string, accountId: string) => {
+      try {
+        const res = await fetchChannelConnectRef.current({
+          data: { channelType, accountId },
+        });
+        const connectData = res.data as { success: boolean; error?: string };
+        if (connectData.success) {
+          message.success('渠道已连接');
+          void fetchPageData();
+        } else {
+          message.error(connectData.error || '连接失败');
+        }
+      } catch {
+        message.error('连接失败');
+      }
+    },
+    [fetchPageData],
+  );
+
+  /* 断开渠道 */
+  const handleDisconnectChannel = useCallback(
+    async (channelType: string, accountId: string) => {
+      try {
+        const res = await fetchChannelDisconnectRef.current({
+          data: { channelType, accountId },
+        });
+        const disconnectData = res.data as { success: boolean; error?: string };
+        if (disconnectData.success) {
+          message.success('渠道已断开');
+          void fetchPageData();
+        } else {
+          message.error(disconnectData.error || '断开失败');
+        }
+      } catch {
+        message.error('断开失败');
+      }
+    },
+    [fetchPageData],
+  );
+
   /* 获取渠道图标 */
   const getChannelIcon = useCallback((type: string): string => {
     return CHANNEL_ICONS[type] || '💬';
@@ -447,18 +525,46 @@ export function Channels() {
                         </AccountInfo>
                         <AccountActions>
                           <BindLabel>绑定 Agent</BindLabel>
-                          <SelectBox
+                          <Select
+                            size="small"
                             value={account.agentId || ''}
-                            onChange={(e) => {
+                            options={agentOptions}
+                            onChange={(value) => {
                               void handleBindAgent(
                                 group.channelType,
                                 account.accountId,
-                                e.target.value,
+                                value,
                               );
                             }}
-                          >
-                            <option value="">未分配</option>
-                          </SelectBox>
+                          />
+                          {account.status === 'connected' ? (
+                            <Button
+                              size="small"
+                              icon={<DisconnectOutlined />}
+                              onClick={() => {
+                                void handleDisconnectChannel(
+                                  group.channelType,
+                                  account.accountId,
+                                );
+                              }}
+                            >
+                              断开
+                            </Button>
+                          ) : (
+                            <Button
+                              size="small"
+                              type="primary"
+                              icon={<LinkOutlined />}
+                              onClick={() => {
+                                void handleConnectChannel(
+                                  group.channelType,
+                                  account.accountId,
+                                );
+                              }}
+                            >
+                              连接
+                            </Button>
+                          )}
                           <Button
                             size="small"
                             onClick={() => {

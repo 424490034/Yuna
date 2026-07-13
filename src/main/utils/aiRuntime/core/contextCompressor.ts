@@ -1,4 +1,5 @@
-import type { ModelMessage } from 'ai';
+import { generateText, type ModelMessage } from 'ai';
+import type { LanguageModelV3 } from '@ai-sdk/provider';
 import { aiLogger } from '../../logger';
 
 // ─── Token 估算 ───
@@ -324,6 +325,8 @@ export function getAdaptiveTriggerRatio(contextWindow: number): number {
 
 // info 压缩决策结果
 export interface CompressionDecision {
+  // info 是否需要摘要压缩（compact）
+  shouldCompact: boolean;
   // info 是否需要裁剪
   shouldTrim: boolean;
   // info 裁剪后的 token 上限
@@ -332,13 +335,20 @@ export interface CompressionDecision {
   currentTokens: number;
   // info 实际使用的 triggerRatio（自适应推算结果）
   adaptiveRatio: number;
+  // info 需要摘要压缩的消息范围
+  compactRange?: {
+    startIndex: number;
+    endIndex: number;
+  };
+  // info 模型上下文窗口大小
+  contextWindow: number;
 }
 
 // info 根据上下文窗口和当前消息量决定压缩策略
 // info 策略：
-// info   1. 先估算 token，若未超阈值则无需处理
-// info   2. 若超阈值 → 触发 token 裁剪（trimMessagesByTokens）
-// info 备注：compact（对话摘要压缩）功能未实现，预留接口供后续扩展
+// info   1. 先估算 token，若未超 compact 阈值（50%）则无需摘要压缩
+// info   2. 若超 compact 阈值 → 触发摘要压缩（compactMessages）
+// info   3. 若超 trim 阈值（adaptiveRatio）→ 触发 token 裁剪（trimMessagesByTokens）
 export function decideCompression(
   messages: ModelMessage[],
   systemPrompt: string,
@@ -356,10 +366,106 @@ export function decideCompression(
   );
   const triggerTokens = Math.floor(cfg.contextWindow * adaptiveRatio);
 
+  // info compact 触发阈值：contextWindow 的 50%（比 trim 更早触发）
+  const compactThreshold = Math.floor(cfg.contextWindow * 0.5);
+  const shouldCompact = currentTokens > compactThreshold && messages.length > 6;
+
+  // info compact 范围：摘要最早的 60% 消息（保留最近 40% 原文）
+  let compactRange: { startIndex: number; endIndex: number } | undefined;
+  if (shouldCompact) {
+    const keepRecentCount = Math.max(4, Math.ceil(messages.length * 0.4));
+    const compactEndIndex = messages.length - keepRecentCount - 1;
+    if (compactEndIndex >= 1) {
+      compactRange = { startIndex: 0, endIndex: compactEndIndex };
+    }
+  }
+
   return {
+    shouldCompact: shouldCompact && compactRange !== undefined,
     shouldTrim: currentTokens > triggerTokens,
     trimTargetTokens: triggerTokens,
     currentTokens,
     adaptiveRatio,
+    compactRange,
+    contextWindow: cfg.contextWindow,
   };
+}
+
+// ─── 上下文摘要压缩（compact） ───
+
+// info 摘要系统提示词 — 指导模型生成对话摘要
+const SUMMARY_SYSTEM_PROMPT = `你是一个对话摘要助手。请将给定的对话历史总结为简洁但信息完整的摘要。
+要求：
+1. 保留所有关键事实、决策、用户意图
+2. 保留所有工具调用的重要结果
+3. 用简洁的叙述格式，不要用对话格式
+4. 摘要长度不超过 1000 字
+5. 如果对话中有代码或技术细节，保留关键部分`;
+
+// info 构建 summary prompt — 将旧消息序列化为文本输入
+function buildSummaryPrompt(messages: ModelMessage[]): string {
+  const lines: string[] = ['请总结以下对话历史：\n'];
+
+  for (const msg of messages) {
+    const role = msg.role;
+    let content = '';
+
+    if (typeof msg.content === 'string') {
+      content = msg.content;
+    } else if (Array.isArray(msg.content)) {
+      content = msg.content
+        .map((part) => {
+          if (typeof part === 'string') return part;
+          if (part && typeof part === 'object' && 'type' in part) {
+            const p = part as { type: string; text?: string };
+            if (p.type === 'text' && p.text) return p.text;
+          }
+          return '';
+        })
+        .join(' ');
+    }
+
+    lines.push(`[${role}]: ${content}`);
+  }
+
+  return lines.join('\n');
+}
+
+// info 摘要压缩消息 — 将旧消息范围压缩为单条摘要消息
+// info 使用模型生成对话摘要，替换原始消息
+export async function compactMessages(
+  messages: ModelMessage[],
+  range: { startIndex: number; endIndex: number },
+  model: LanguageModelV3,
+): Promise<ModelMessage> {
+  // info 提取需要摘要的旧消息
+  const oldMessages = messages.slice(range.startIndex, range.endIndex + 1);
+
+  // info 构建 summary prompt
+  const summaryPrompt = buildSummaryPrompt(oldMessages);
+
+  // info 调用模型生成摘要（非流式）
+  const result = await generateText({
+    model,
+    system: SUMMARY_SYSTEM_PROMPT,
+    prompt: summaryPrompt,
+    maxOutputTokens: 2000,
+  });
+
+  // info 返回摘要消息
+  return {
+    role: 'system',
+    content: `[对话摘要]\n${result.text}`,
+  } as ModelMessage;
+}
+
+// info 执行摘要压缩 — 替换旧消息为摘要，保留最近消息
+export function applyCompaction(
+  messages: ModelMessage[],
+  range: { startIndex: number; endIndex: number },
+  summaryMessage: ModelMessage,
+): ModelMessage[] {
+  // info 用摘要消息替换 [0..endIndex] 范围，保留 (endIndex..end] 消息
+  const recentMessages = messages.slice(range.endIndex + 1);
+  return [summaryMessage, ...recentMessages];
 }
