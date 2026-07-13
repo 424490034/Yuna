@@ -1,24 +1,20 @@
 /**
  * Plugin 模块统一导出
- * 参考 cherry-studio @cherrystudio/ai-core/src/core/plugins/index.ts
+ *  @cherrystudio/ai-core/src/core/plugins/index.ts
  */
 
 // 核心类型 - 使用 export type 导出纯类型
-export type {
-  AiPlugin,
-  AiRequestContext,
-  AiRequestMetadata
-} from './types'
+export type { AiPlugin, AiRequestContext, AiRequestMetadata } from './types';
 
 // 插件管理器
-export { PluginManager } from './manager'
+export { PluginManager } from './manager';
 
 // ============================================================================
 // 工具函数
 // ============================================================================
 
-import type { ProviderId } from '../providers/types'
-import type { AiPlugin, AiRequestContext } from './types'
+import type { ProviderId } from '../providers/types';
+import type { AiPlugin, AiRequestContext } from './types';
 
 /**
  * 创建 AI 请求上下文
@@ -31,9 +27,12 @@ import type { AiPlugin, AiRequestContext } from './types'
 export function createContext<TParams = unknown, TResult = unknown>(
   providerId: ProviderId,
   model: string | unknown,
-  originalParams: TParams
+  originalParams: TParams,
 ): AiRequestContext<TParams, TResult> {
-  const modelIdForRequest = typeof model === 'string' ? model : (model as { modelId?: string })?.modelId || 'unknown'
+  const modelIdForRequest =
+    typeof model === 'string'
+      ? model
+      : (model as { modelId?: string })?.modelId || 'unknown';
 
   return {
     providerId,
@@ -50,8 +49,8 @@ export function createContext<TParams = unknown, TResult = unknown>(
     extensions: new Map(),
     middlewares: [],
     // 占位递归调用函数，实际使用时会被 PluginEngine 替换
-    recursiveCall: () => Promise.resolve(null as unknown as TResult)
-  }
+    recursiveCall: () => Promise.resolve(null as unknown as TResult),
+  };
 }
 
 /**
@@ -67,10 +66,16 @@ export function createContext<TParams = unknown, TResult = unknown>(
  * })
  * ```
  */
-export function definePlugin<TParams, TResult>(plugin: AiPlugin<TParams, TResult>): AiPlugin<TParams, TResult>
-export function definePlugin(plugin: AiPlugin): AiPlugin
+export function definePlugin<TParams, TResult>(
+  plugin: AiPlugin<TParams, TResult>,
+): AiPlugin<TParams, TResult>;
+export function definePlugin(plugin: AiPlugin): AiPlugin;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function definePlugin<T extends (...args: any[]) => AiPlugin>(pluginFactory: T): T
-export function definePlugin(plugin: AiPlugin | ((...args: unknown[]) => AiPlugin)) {
-  return plugin
+export function definePlugin<T extends (...args: any[]) => AiPlugin>(
+  pluginFactory: T,
+): T;
+export function definePlugin(
+  plugin: AiPlugin | ((...args: unknown[]) => AiPlugin),
+) {
+  return plugin;
 }

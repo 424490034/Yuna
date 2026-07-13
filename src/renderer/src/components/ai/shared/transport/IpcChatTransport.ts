@@ -1,6 +1,6 @@
 // info IpcChatTransport — ChatTransport 实现（基于 nodeServer + IPC 事件）
 // info 实现 ai 包的 ChatTransport 接口，通过 nodeServer POST 发起流 + IPC 事件接收 chunk
-// info 参考 cherry-studio 的 IpcChatTransport，适配 nodeServer + preload IPC 架构
+// info  的 IpcChatTransport，适配 nodeServer + preload IPC 架构
 
 import type { ChatTransport, UIMessage, UIMessageChunk } from 'ai';
 import axios from 'axios';
@@ -73,8 +73,7 @@ export class IpcChatTransport implements ChatTransport<UIMessage> {
           message: messageContent,
           conversationId: chatId,
           modelId: (body as Record<string, unknown> | undefined)?.modelId as
-            | string
-            | undefined,
+            string | undefined,
           ...(body as Record<string, unknown> | undefined),
         },
         { signal: controller.signal },

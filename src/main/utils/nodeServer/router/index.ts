@@ -80,6 +80,8 @@ import AppAIRouter from './app/ai';
 
 // info Skills 管理器 - 子路由
 import SkillManagerRouter from './ai/skillManager';
+// info Prompt 管理器 - 子路由
+import PromptRouter from './ai/prompt';
 // info MCP 管理器 - 子路由
 import McpRouter from './ai/mcp';
 // info Feature 设置 - 子路由
@@ -515,6 +517,7 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...TerminalAIRouter,
   ...TerminalAISessionsRouter,
   ...SkillManagerRouter,
+  ...PromptRouter,
   ...McpRouter,
   ...FeatureRouter,
   ...ChannelsRouter,

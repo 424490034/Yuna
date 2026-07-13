@@ -290,6 +290,8 @@ export enum StoreStorageKey {
   SkillStore = 'SKILL_STORE',
   // info Skills 安装器 - Agent 技能关联表
   SkillAgentStore = 'SKILL_AGENT_STORE',
+  // info Prompt 管理器 - 主表
+  PromptStore = 'PROMPT_STORE',
 
   // info MCP 服务器配置
   McpServerStore = 'MCP_SERVER_STORE',

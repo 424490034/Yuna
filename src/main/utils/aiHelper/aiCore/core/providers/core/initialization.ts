@@ -1,13 +1,13 @@
 /**
  * 核心 Extension 定义和自动注册
- * 参考 cherry-studio @cherrystudio/ai-core/src/core/providers/core/initialization.ts
+ *  @cherrystudio/ai-core/src/core/providers/core/initialization.ts
  *
  * 定义 9 个核心 Extension 的配置（框架），具体实现在 F12 完成
  */
 
-import { ProviderExtension } from './ProviderExtension'
-import { extensionRegistry } from './ExtensionRegistry'
-import type { ProviderExtensionConfig, ProviderVariant } from '../types'
+import { ProviderExtension } from './ProviderExtension';
+import { extensionRegistry } from './ExtensionRegistry';
+import type { ProviderExtensionConfig, ProviderVariant } from '../types';
 
 // ============================================================================
 // 核心 Extension 定义（框架占位，F12 填充具体 Provider 实现）
@@ -24,16 +24,19 @@ const OpenAIExtension = ProviderExtension.create({
   supportsImageGeneration: true,
   // TODO: F12 替换为 createOpenAI 的实际实现
   create: () => {
-    throw new Error('F12: OpenAI provider create not yet implemented')
+    throw new Error('F12: OpenAI provider create not yet implemented');
   },
   variants: [
     {
       suffix: 'chat',
-      name: 'OpenAI Chat'
+      name: 'OpenAI Chat',
       // TODO: F12 添加 resolveModel: (provider, modelId) => provider.chat(modelId)
-    } satisfies ProviderVariant
-  ] as const
-} as const satisfies ProviderExtensionConfig<Record<string, unknown>, 'openai'>)
+    } satisfies ProviderVariant,
+  ] as const,
+} as const satisfies ProviderExtensionConfig<
+  Record<string, unknown>,
+  'openai'
+>);
 
 /**
  * Anthropic Extension
@@ -44,9 +47,12 @@ const AnthropicExtension = ProviderExtension.create({
   supportsImageGeneration: false,
   // TODO: F12 替换为 createAnthropic 的实际实现
   create: () => {
-    throw new Error('F12: Anthropic provider create not yet implemented')
-  }
-} as const satisfies ProviderExtensionConfig<Record<string, unknown>, 'anthropic'>)
+    throw new Error('F12: Anthropic provider create not yet implemented');
+  },
+} as const satisfies ProviderExtensionConfig<
+  Record<string, unknown>,
+  'anthropic'
+>);
 
 /**
  * Azure Extension
@@ -58,16 +64,16 @@ const AzureExtension = ProviderExtension.create({
   supportsImageGeneration: true,
   // TODO: F12 替换为 createAzure 的实际实现
   create: () => {
-    throw new Error('F12: Azure provider create not yet implemented')
+    throw new Error('F12: Azure provider create not yet implemented');
   },
   variants: [
     {
       suffix: 'responses',
-      name: 'Azure OpenAI Responses'
+      name: 'Azure OpenAI Responses',
       // TODO: F12 添加 transform: (_provider, settings) => createAzure(settings)
-    } satisfies ProviderVariant
-  ] as const
-} as const satisfies ProviderExtensionConfig<Record<string, unknown>, 'azure'>)
+    } satisfies ProviderVariant,
+  ] as const,
+} as const satisfies ProviderExtensionConfig<Record<string, unknown>, 'azure'>);
 
 /**
  * Google (Gemini) Extension
@@ -78,9 +84,12 @@ const GoogleExtension = ProviderExtension.create({
   supportsImageGeneration: true,
   // TODO: F12 替换为 createGoogleGenerativeAI 的实际实现
   create: () => {
-    throw new Error('F12: Google provider create not yet implemented')
-  }
-} as const satisfies ProviderExtensionConfig<Record<string, unknown>, 'google'>)
+    throw new Error('F12: Google provider create not yet implemented');
+  },
+} as const satisfies ProviderExtensionConfig<
+  Record<string, unknown>,
+  'google'
+>);
 
 /**
  * xAI (Grok) Extension
@@ -91,16 +100,16 @@ const XaiExtension = ProviderExtension.create({
   supportsImageGeneration: true,
   // TODO: F12 替换为 createXai 的实际实现
   create: () => {
-    throw new Error('F12: xAI provider create not yet implemented')
+    throw new Error('F12: xAI provider create not yet implemented');
   },
   variants: [
     {
       suffix: 'responses',
-      name: 'xAI Responses'
+      name: 'xAI Responses',
       // TODO: F12 添加 resolveModel: (provider, modelId) => provider.responses(modelId)
-    } satisfies ProviderVariant
-  ] as const
-} as const satisfies ProviderExtensionConfig<Record<string, unknown>, 'xai'>)
+    } satisfies ProviderVariant,
+  ] as const,
+} as const satisfies ProviderExtensionConfig<Record<string, unknown>, 'xai'>);
 
 /**
  * DeepSeek Extension
@@ -110,9 +119,12 @@ const DeepSeekExtension = ProviderExtension.create({
   supportsImageGeneration: false,
   // TODO: F12 替换为 createDeepSeek 的实际实现
   create: () => {
-    throw new Error('F12: DeepSeek provider create not yet implemented')
-  }
-} as const satisfies ProviderExtensionConfig<Record<string, unknown>, 'deepseek'>)
+    throw new Error('F12: DeepSeek provider create not yet implemented');
+  },
+} as const satisfies ProviderExtensionConfig<
+  Record<string, unknown>,
+  'deepseek'
+>);
 
 /**
  * OpenRouter Extension
@@ -122,9 +134,12 @@ const OpenRouterExtension = ProviderExtension.create({
   supportsImageGeneration: true,
   // TODO: F12 替换为 createOpenRouter 的实际实现
   create: () => {
-    throw new Error('F12: OpenRouter provider create not yet implemented')
-  }
-} as const satisfies ProviderExtensionConfig<Record<string, unknown>, 'openrouter'>)
+    throw new Error('F12: OpenRouter provider create not yet implemented');
+  },
+} as const satisfies ProviderExtensionConfig<
+  Record<string, unknown>,
+  'openrouter'
+>);
 
 /**
  * OpenAI Compatible Extension
@@ -135,9 +150,14 @@ const OpenAICompatibleExtension = ProviderExtension.create({
   supportsImageGeneration: true,
   // TODO: F12 替换为 createOpenAICompatible 的实际实现
   create: () => {
-    throw new Error('F12: OpenAI Compatible provider create not yet implemented')
-  }
-} as const satisfies ProviderExtensionConfig<Record<string, unknown>, 'openai-compatible'>)
+    throw new Error(
+      'F12: OpenAI Compatible provider create not yet implemented',
+    );
+  },
+} as const satisfies ProviderExtensionConfig<
+  Record<string, unknown>,
+  'openai-compatible'
+>);
 
 /** CherryIn Extension (内部 Provider) */
 const CherryInExtension = ProviderExtension.create({
@@ -145,16 +165,19 @@ const CherryInExtension = ProviderExtension.create({
   supportsImageGeneration: true,
   // TODO: F12 替换为 createCherryIn 的实际实现
   create: () => {
-    throw new Error('F12: CherryIn provider create not yet implemented')
+    throw new Error('F12: CherryIn provider create not yet implemented');
   },
   variants: [
     {
       suffix: 'chat',
-      name: 'CherryIn Chat'
+      name: 'CherryIn Chat',
       // TODO: F12 添加 transform 实现
-    } satisfies ProviderVariant
-  ] as const
-} as const satisfies ProviderExtensionConfig<Record<string, unknown>, 'cherryin'>)
+    } satisfies ProviderVariant,
+  ] as const,
+} as const satisfies ProviderExtensionConfig<
+  Record<string, unknown>,
+  'cherryin'
+>);
 
 // ============================================================================
 // 核心 Extension 列表
@@ -173,15 +196,15 @@ export const coreExtensions = [
   DeepSeekExtension,
   OpenRouterExtension,
   OpenAICompatibleExtension,
-  CherryInExtension
-] as const
+  CherryInExtension,
+] as const;
 
 // ============================================================================
 // 自动注册（模块加载时执行）
 // ============================================================================
 
 // register() 是幂等操作 — HMR/重复导入安全
-extensionRegistry.registerAll(coreExtensions)
+extensionRegistry.registerAll(coreExtensions);
 
 // ============================================================================
 // 辅助函数
@@ -194,5 +217,5 @@ extensionRegistry.registerAll(coreExtensions)
  * @returns 是否已注册
  */
 export function hasProviderConfig(providerId: string): boolean {
-  return extensionRegistry.has(providerId)
+  return extensionRegistry.has(providerId);
 }

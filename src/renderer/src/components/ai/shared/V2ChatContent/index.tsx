@@ -463,6 +463,7 @@ function V2ChatContentInner({
                   extraFooter={config.sender?.extraFooter}
                   aboveSender={config.sender?.aboveSender}
                   senderPrefix={config.sender?.senderPrefix}
+                  enableOcr
                 />
               </InputArea>
             </V2Layout>

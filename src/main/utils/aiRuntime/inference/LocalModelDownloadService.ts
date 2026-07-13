@@ -1,0 +1,101 @@
+// 下载进度 / 终端状态负载
+export interface LocalModelDownloadProgress {
+  status: string
+  percent: number
+  loaded?: number
+  total?: number
+  file?: string
+}
+
+// 本地模型下载/可用性状态
+export type LocalModelStatus = 'not_downloaded' | 'downloading' | 'ready' | 'error' | 'unsupported'
+
+// 本地模型种类
+export type LocalModelKind = 'embedding' | 'ocr'
+
+/**
+ * 本地模型下载抽象基类
+ * 提供下载/取消状态机、状态查询、进度回调、取消机制。
+ * 子类负责模型特定的就绪检测、实际下载工作、移除和失败后清理。
+ * 跨重启无状态 — 数据源是磁盘文件而非内存。
+ */
+export abstract class LocalModelDownloadService {
+  protected downloading = false
+  protected abortController: AbortController | null = null
+  // 当前活跃下载；并发调用者等待同一 Promise
+  private inFlight: Promise<void> | null = null
+
+  // 标记进度广播和错误日志；选择对应的渲染端下载卡片
+  protected abstract readonly kind: LocalModelKind
+
+  // 模型文件是否完整存在于磁盘
+  protected abstract isReady(): boolean
+
+  // 下载模型；成功后必须广播 terminal `ready`
+  protected abstract performDownload(signal: AbortSignal): Promise<void>
+
+  // 从磁盘删除模型
+  abstract remove(): Promise<{ removed: boolean }>
+
+  // 下载失败后的尽力清理（如删除部分文件）
+  protected cleanupAfterError(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  // 安全的失败清理包装
+  private async safeCleanupAfterError(): Promise<void> {
+    try {
+      await this.cleanupAfterError()
+    } catch (cleanupError) {
+      // eslint-disable-next-line no-console
+      console.warn(`local ${this.kind} model cleanup after error failed`, cleanupError)
+    }
+  }
+
+  getStatus(): LocalModelStatus {
+    // Intel Mac 不支持 onnxruntime-node
+    if (process.platform === 'darwin' && process.arch === 'x64') return 'unsupported'
+    if (this.downloading) return 'downloading'
+    return this.isReady() ? 'ready' : 'not_downloaded'
+  }
+
+  async download(): Promise<void> {
+    if (process.platform === 'darwin' && process.arch === 'x64') {
+      throw new Error(`Local ${this.kind} model download is not supported on Intel Mac (darwin x64).`)
+    }
+    // 合并并发调用者
+    if (this.inFlight) return this.inFlight
+    this.downloading = true
+    this.abortController = new AbortController()
+    const { signal } = this.abortController
+    this.inFlight = (async () => {
+      try {
+        await this.performDownload(signal)
+      } catch (error) {
+        if (signal.aborted) {
+          await this.safeCleanupAfterError()
+          throw error
+        }
+        // eslint-disable-next-line no-console
+        console.error(`local ${this.kind} model download failed`, error)
+        await this.safeCleanupAfterError()
+        this.onProgress({ status: 'error', percent: 0 })
+        throw error
+      } finally {
+        this.downloading = false
+        this.abortController = null
+        this.inFlight = null
+      }
+    })()
+    return this.inFlight
+  }
+
+  cancel(): void {
+    this.abortController?.abort(new Error('download cancelled'))
+  }
+
+  // 进度回调，子类可覆盖以对接 nodeServer 轮询机制
+  protected onProgress(_payload: LocalModelDownloadProgress): void {
+    // 默认空实现，子类可覆盖
+  }
+}

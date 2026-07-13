@@ -1,5 +1,5 @@
 // info 模拟流式 Feature
-// info 参考 cherry-studio src/main/ai/runtime/aiSdk/params/features/simulateStreaming.ts
+// info  src/main/ai/runtime/aiSdk/params/features/simulateStreaming.ts
 // info 将非流式响应转换为流式格式（使用 AI SDK 内置 simulateStreamingMiddleware）
 
 import type { AiPlugin } from '../../aiCore/core/plugins/types';
@@ -20,7 +20,7 @@ function createSimulateStreamingPlugin(): AiPlugin {
       const middlewares = (ctx.middlewares as unknown[]) || [];
       middlewares.push(simulateStreamingMiddleware());
       ctx.middlewares = middlewares;
-    }
+    },
   };
 }
 
@@ -28,5 +28,5 @@ function createSimulateStreamingPlugin(): AiPlugin {
 export const simulateStreamingFeature: RequestFeature = {
   name: 'simulate-streaming',
   applies: (scope) => scope.capabilities?.streamOutput === false,
-  contributeModelAdapters: () => [createSimulateStreamingPlugin()]
+  contributeModelAdapters: () => [createSimulateStreamingPlugin()],
 };

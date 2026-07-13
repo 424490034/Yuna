@@ -32,6 +32,12 @@ class BuiltinMcpRegistryClass {
 
     for (const def of BUILTIN_SERVER_DEFS) {
       try {
+        // info 非 inMemory 类型的不在进程内创建，由 MCP Client 运行时连接
+        if (def.transport !== 'inMemory' || !def.factory) {
+          aiLogger.info(`[BuiltinMcpRegistry] 跳过进程内创建(非 inMemory): ${def.name}`);
+          continue;
+        }
+
         // info 工厂构造 McpServer 实例(已注册工具)
         const server = await def.factory();
 
@@ -87,6 +93,10 @@ class BuiltinMcpRegistryClass {
     this.entries.delete(builtinId);
 
     try {
+      if (!oldEntry.def.factory) {
+        aiLogger.warn(`[BuiltinMcpRegistry] ${builtinId} 没有 factory,跳过重建`);
+        return;
+      }
       const server = await oldEntry.def.factory();
       const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
       await server.connect(serverTransport);

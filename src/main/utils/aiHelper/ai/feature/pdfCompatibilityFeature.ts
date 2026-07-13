@@ -1,5 +1,5 @@
 // info PDF 兼容 Feature
-// info 参考 cherry-studio src/main/ai/runtime/aiSdk/params/features/pdfCompatibility.ts
+// info  src/main/ai/runtime/aiSdk/params/features/pdfCompatibility.ts
 // info 将 PDF FilePart 转换为 TextPart，供不支持原生 PDF 的 Provider 使用
 // info 在 anthropicCache 之前运行，确保缓存估算看到提取后的文本
 
@@ -16,11 +16,13 @@ const PDF_NATIVE_PROVIDER_IDS: ReadonlySet<string> = new Set([
   'azure-responses',
   'google-vertex',
   'bedrock',
-  'anthropic-vertex'
+  'anthropic-vertex',
 ]);
 
 // info 已知不接受 PDF file part 的 Provider
-const PDF_FORCE_TEXT_EXTRACTION_PROVIDER_IDS: ReadonlySet<string> = new Set(['qiniu']);
+const PDF_FORCE_TEXT_EXTRACTION_PROVIDER_IDS: ReadonlySet<string> = new Set([
+  'qiniu',
+]);
 
 // info 判断是否为 PDF FilePart
 function isPdfFilePart(part: Record<string, unknown>): boolean {
@@ -28,17 +30,24 @@ function isPdfFilePart(part: Record<string, unknown>): boolean {
 }
 
 // info 判断是否支持原生 PDF
-function supportsNativePdf(provider: Record<string, unknown>, aiSdkProviderId: string): boolean {
+function supportsNativePdf(
+  provider: Record<string, unknown>,
+  aiSdkProviderId: string,
+): boolean {
   const providerId = provider?.id as string | undefined;
 
   // info 强制文本提取的白名单
-  if (providerId && PDF_FORCE_TEXT_EXTRACTION_PROVIDER_IDS.has(providerId)) return false;
+  if (providerId && PDF_FORCE_TEXT_EXTRACTION_PROVIDER_IDS.has(providerId))
+    return false;
 
   return PDF_NATIVE_PROVIDER_IDS.has(aiSdkProviderId);
 }
 
 // info 创建 PDF 兼容插件
-function createPdfCompatibilityPlugin(provider: Record<string, unknown>, aiSdkProviderId: string): AiPlugin {
+function createPdfCompatibilityPlugin(
+  provider: Record<string, unknown>,
+  aiSdkProviderId: string,
+): AiPlugin {
   const nativePdf = supportsNativePdf(provider, aiSdkProviderId);
 
   return {
@@ -88,7 +97,7 @@ function createPdfCompatibilityPlugin(provider: Record<string, unknown>, aiSdkPr
       }
 
       return { ...p, prompt: messages };
-    }
+    },
   } as AiPlugin;
 }
 
@@ -114,6 +123,6 @@ function extractTextFromPdfBuffer(data: unknown): string {
 export const pdfCompatibilityFeature: RequestFeature = {
   name: 'pdf-compatibility',
   contributeModelAdapters: (scope) => [
-    createPdfCompatibilityPlugin(scope.provider, scope.aiSdkProviderId)
-  ]
+    createPdfCompatibilityPlugin(scope.provider, scope.aiSdkProviderId),
+  ],
 };

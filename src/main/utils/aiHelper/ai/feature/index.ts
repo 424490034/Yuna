@@ -1,5 +1,5 @@
 // info Feature 插件列表注册
-// info 参考 cherry-studio src/main/ai/runtime/aiSdk/params/features/index.ts INTERNAL_FEATURES
+// info  src/main/ai/runtime/aiSdk/params/features/index.ts INTERNAL_FEATURES
 // info 按顺序排列 — 顺序很重要（reasoningExtraction 必须在 simulateStreaming 之前等）
 
 import type { RequestFeature } from './RequestFeature';
@@ -43,5 +43,5 @@ export const INTERNAL_FEATURES: readonly RequestFeature[] = [
   qwenThinkingFeature,
   skipGeminiThoughtSignatureFeature,
   providerWebSearchFeature,
-  providerUrlContextFeature
+  providerUrlContextFeature,
 ];

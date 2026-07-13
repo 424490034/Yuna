@@ -8,6 +8,9 @@ import {
 } from '../../../aiRuntime/core/resolveAIAssistantRuntimeConfig';
 import { aiLogger } from '../../../logger';
 
+// info 本地 Embedding provider 标识
+const LOCAL_EMBEDDING_PROVIDER_KEY = 'local-embedding';
+
 // info EmbeddingModel 联合类型
 type AnyEmbeddingModel = EmbeddingModelV2<string> | EmbeddingModelV3;
 
@@ -15,6 +18,7 @@ type AnyEmbeddingModel = EmbeddingModelV2<string> | EmbeddingModelV3;
 class EmbeddingServiceClass {
   // info 根据 embeddingModelId 和配置生成文本嵌入向量
   // info embeddingModelId 格式: "providerKey/modelId"，如 "openai/text-embedding-3-small"
+  // info 本地 Embedding 格式: "local-embedding/qwen3-embedding-0.6b-onnx"
   async generateEmbedding(
     embeddingModelId: string,
     text: string,
@@ -30,6 +34,12 @@ class EmbeddingServiceClass {
       }
 
       const providerKey = embeddingModelId.slice(0, sepIndex);
+
+      // info 本地 Embedding 路由
+      if (providerKey === LOCAL_EMBEDDING_PROVIDER_KEY) {
+        return this.generateLocalEmbedding(text);
+      }
+
       const modelId = embeddingModelId.slice(sepIndex + 1);
 
       // info 查找 provider 账户配置
@@ -66,6 +76,18 @@ class EmbeddingServiceClass {
       aiLogger.error(
         `[EmbeddingService] 生成嵌入向量失败: ${String(error)}`,
       );
+      return null;
+    }
+  }
+
+  // info 使用本地模型生成嵌入向量
+  private async generateLocalEmbedding(text: string): Promise<number[] | null> {
+    try {
+      const { embedTexts } = await import('../../../aiRuntime/inference/localEmbeddingProvider');
+      const results = await embedTexts([text]);
+      return results[0] ?? null;
+    } catch (error) {
+      aiLogger.error(`[EmbeddingService] 本地嵌入生成失败: ${String(error)}`);
       return null;
     }
   }

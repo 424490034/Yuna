@@ -28,6 +28,26 @@ export interface MemoryBuiltinSettings {
   graphFilePath: string;
 }
 
+// info Brave Search 设置
+export interface BraveSearchBuiltinSettings {
+  // info Brave Search API Key
+  apiKey: string;
+}
+
+// info Dify Knowledge 设置
+export interface DifyKnowledgeBuiltinSettings {
+  // info Dify API Key
+  apiKey: string;
+  // info Dify API 地址
+  apiHost: string;
+}
+
+// info DiDi MCP 设置
+export interface DiDiMcpBuiltinSettings {
+  // info 滴滴出行 API Key
+  apiKey: string;
+}
+
 // info 内置 server 全局设置
 export interface BuiltinMcpSettings {
   // info 文件系统设置
@@ -36,6 +56,12 @@ export interface BuiltinMcpSettings {
   fetch: FetchBuiltinSettings;
   // info 记忆设置
   memory: MemoryBuiltinSettings;
+  // info Brave 搜索设置
+  braveSearch: BraveSearchBuiltinSettings;
+  // info Dify 知识库设置
+  difyKnowledge: DifyKnowledgeBuiltinSettings;
+  // info 滴滴出行设置
+  didiMcp: DiDiMcpBuiltinSettings;
 }
 
 // info 默认设置
@@ -52,6 +78,16 @@ export function defaultBuiltinMcpSettings(): BuiltinMcpSettings {
     memory: {
       graphFilePath: '',
     },
+    braveSearch: {
+      apiKey: '',
+    },
+    difyKnowledge: {
+      apiKey: '',
+      apiHost: '',
+    },
+    didiMcp: {
+      apiKey: '',
+    },
   };
 }
 
@@ -66,6 +102,9 @@ const builtinSettingsPatchSchema = z
       })
       .optional(),
     memory: z.object({ graphFilePath: z.string() }).optional(),
+    braveSearch: z.object({ apiKey: z.string() }).optional(),
+    difyKnowledge: z.object({ apiKey: z.string(), apiHost: z.string() }).optional(),
+    didiMcp: z.object({ apiKey: z.string() }).optional(),
   })
   .strict();
 
@@ -83,6 +122,15 @@ function mergeSettings(
   }
   if (patch.memory) {
     Object.assign(merged.memory, patch.memory);
+  }
+  if (patch.braveSearch) {
+    Object.assign(merged.braveSearch, patch.braveSearch);
+  }
+  if (patch.difyKnowledge) {
+    Object.assign(merged.difyKnowledge, patch.difyKnowledge);
+  }
+  if (patch.didiMcp) {
+    Object.assign(merged.didiMcp, patch.didiMcp);
   }
   return merged;
 }

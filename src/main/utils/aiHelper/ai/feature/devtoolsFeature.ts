@@ -1,5 +1,5 @@
 // info AI SDK DevTools Feature
-// info 参考 cherry-studio src/main/ai/runtime/aiSdk/params/features/devtools.ts
+// info  src/main/ai/runtime/aiSdk/params/features/devtools.ts
 // info 开发模式下注入 devToolsMiddleware，将请求数据写入本地 store
 // info 仅开发模式启用，生产环境不激活
 
@@ -27,7 +27,7 @@ function createDevToolsPlugin(): AiPlugin {
       }
 
       ctx.middlewares = middlewares;
-    }
+    },
   };
 }
 
@@ -47,5 +47,5 @@ export const devtoolsFeature: RequestFeature = {
       return false;
     }
   },
-  contributeModelAdapters: () => [createDevToolsPlugin()]
+  contributeModelAdapters: () => [createDevToolsPlugin()],
 };

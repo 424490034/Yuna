@@ -1,5 +1,5 @@
 // info HooksRunner — 多 AgentLoopHooks 合并 + 顺序执行 + 异常隔离
-// info 参考 cherry-studio src/main/ai/runtime/aiSdk/params/composeHooks.ts
+// info  src/main/ai/runtime/aiSdk/params/composeHooks.ts
 // info 将多个 Partial<AgentLoopHooks> 合并为一个调度器，错误隔离（单个失败不影响其他）
 
 import { aiLogger } from '../../../../logger';
@@ -8,14 +8,19 @@ import type {
   AgentLoopHooks,
   ErrorContext,
   ToolExecutionStartEvent,
-  ToolExecutionEndEvent
+  ToolExecutionEndEvent,
 } from '../../../ai/feature/types';
 
 // info 日志前缀 — electron-log 不支持 withContext，使用直接调用
 const LOG_PREFIX = '[HooksRunner]';
 
 // info void 类型钩子的键名
-type VoidHookKey = 'onStart' | 'onStepFinish' | 'onToolExecutionStart' | 'onToolExecutionEnd' | 'onFinish';
+type VoidHookKey =
+  | 'onStart'
+  | 'onStepFinish'
+  | 'onToolExecutionStart'
+  | 'onToolExecutionEnd'
+  | 'onFinish';
 
 // info HooksRunner 类
 // info 构造时传入多个 Partial<AgentLoopHooks>，内部合并为单一调度逻辑
@@ -34,7 +39,10 @@ export class HooksRunner {
       try {
         await this.merged.onStart();
       } catch (err) {
-        aiLogger.warn(`${LOG_PREFIX} onStart hook threw; continuing`, err as Error);
+        aiLogger.warn(
+          `${LOG_PREFIX} onStart hook threw; continuing`,
+          err as Error,
+        );
       }
     }
   }
@@ -45,12 +53,17 @@ export class HooksRunner {
   }
 
   // info 执行 onStepFinish 链
-  async runOnStepFinish(step: Parameters<NonNullable<AgentLoopHooks['onStepFinish']>>[0]): Promise<void> {
+  async runOnStepFinish(
+    step: Parameters<NonNullable<AgentLoopHooks['onStepFinish']>>[0],
+  ): Promise<void> {
     if (this.merged.onStepFinish) {
       try {
         await this.merged.onStepFinish(step);
       } catch (err) {
-        aiLogger.warn(`${LOG_PREFIX} onStepFinish hook threw; continuing`, err as Error);
+        aiLogger.warn(
+          `${LOG_PREFIX} onStepFinish hook threw; continuing`,
+          err as Error,
+        );
       }
     }
   }
@@ -61,7 +74,10 @@ export class HooksRunner {
       try {
         await this.merged.onToolExecutionStart(event);
       } catch (err) {
-        aiLogger.warn(`${LOG_PREFIX} onToolExecutionStart hook threw; continuing`, err as Error);
+        aiLogger.warn(
+          `${LOG_PREFIX} onToolExecutionStart hook threw; continuing`,
+          err as Error,
+        );
       }
     }
   }
@@ -72,7 +88,10 @@ export class HooksRunner {
       try {
         await this.merged.onToolExecutionEnd(event);
       } catch (err) {
-        aiLogger.warn(`${LOG_PREFIX} onToolExecutionEnd hook threw; continuing`, err as Error);
+        aiLogger.warn(
+          `${LOG_PREFIX} onToolExecutionEnd hook threw; continuing`,
+          err as Error,
+        );
       }
     }
   }
@@ -83,7 +102,10 @@ export class HooksRunner {
       try {
         await this.merged.onFinish();
       } catch (err) {
-        aiLogger.warn(`${LOG_PREFIX} onFinish hook threw; continuing`, err as Error);
+        aiLogger.warn(
+          `${LOG_PREFIX} onFinish hook threw; continuing`,
+          err as Error,
+        );
       }
     }
   }
@@ -95,7 +117,10 @@ export class HooksRunner {
       try {
         return await this.merged.onError(ctx);
       } catch (err) {
-        aiLogger.warn(`${LOG_PREFIX} onError hook threw; defaulting to abort`, err as Error);
+        aiLogger.warn(
+          `${LOG_PREFIX} onError hook threw; defaulting to abort`,
+          err as Error,
+        );
         return 'abort';
       }
     }
@@ -105,8 +130,10 @@ export class HooksRunner {
   // ──────────────── private ────────────────
 
   // info 合并多个 Partial<AgentLoopHooks> 为单一 AgentLoopHooks
-  // info 逻辑参考 cherry-studio composeHooks
-  private compose(parts: ReadonlyArray<Partial<AgentLoopHooks>>): AgentLoopHooks {
+  // info 逻辑 composeHooks
+  private compose(
+    parts: ReadonlyArray<Partial<AgentLoopHooks>>,
+  ): AgentLoopHooks {
     if (parts.length === 0) return {};
     if (parts.length === 1) return parts[0] as AgentLoopHooks;
 
@@ -117,14 +144,14 @@ export class HooksRunner {
       onToolExecutionEnd: this.chainVoid(parts, 'onToolExecutionEnd'),
       onFinish: this.chainVoid(parts, 'onFinish'),
       onError: this.chainOnError(parts),
-      prepareStep: this.chainPrepareStep(parts)
+      prepareStep: this.chainPrepareStep(parts),
     };
   }
 
   // info 串联 void 类型钩子 — 提取所有非空函数，合并为顺序调用链
   private chainVoid<K extends VoidHookKey>(
     parts: ReadonlyArray<Partial<AgentLoopHooks>>,
-    key: K
+    key: K,
   ): AgentLoopHooks[K] | undefined {
     type Fn = NonNullable<AgentLoopHooks[K]>;
     const fns = parts.map((p) => p[key]).filter((f): f is Fn => Boolean(f));
@@ -136,7 +163,10 @@ export class HooksRunner {
         try {
           await (fn as (...a: Parameters<Fn>) => unknown)(...args);
         } catch (err) {
-          aiLogger.warn(`${LOG_PREFIX} composed ${key} hook threw; continuing chain`, err as Error);
+          aiLogger.warn(
+            `${LOG_PREFIX} composed ${key} hook threw; continuing chain`,
+            err as Error,
+          );
         }
       }
     };
@@ -144,10 +174,12 @@ export class HooksRunner {
   }
 
   // info 串联 onError 钩子 — 所有处理器都会被调用，任一 'retry' 则 retry
-  private chainOnError(parts: ReadonlyArray<Partial<AgentLoopHooks>>): AgentLoopHooks['onError'] | undefined {
-    const fns = parts.map((p) => p.onError).filter(
-      (f): f is NonNullable<AgentLoopHooks['onError']> => Boolean(f)
-    );
+  private chainOnError(
+    parts: ReadonlyArray<Partial<AgentLoopHooks>>,
+  ): AgentLoopHooks['onError'] | undefined {
+    const fns = parts
+      .map((p) => p.onError)
+      .filter((f): f is NonNullable<AgentLoopHooks['onError']> => Boolean(f));
     if (fns.length === 0) return undefined;
     if (fns.length === 1) return fns[0];
 
@@ -158,7 +190,10 @@ export class HooksRunner {
           const r = await fn(ctx);
           if (r === 'retry') action = 'retry';
         } catch (err) {
-          aiLogger.warn(`${LOG_PREFIX} composed onError hook threw; continuing chain`, err as Error);
+          aiLogger.warn(
+            `${LOG_PREFIX} composed onError hook threw; continuing chain`,
+            err as Error,
+          );
         }
       }
       return action;
@@ -167,10 +202,14 @@ export class HooksRunner {
 
   // info 串联 prepareStep 钩子
   // info messages 在线程间传递，其余字段 shallow-merge（last-wins）
-  private chainPrepareStep(parts: ReadonlyArray<Partial<AgentLoopHooks>>): AgentLoopHooks['prepareStep'] | undefined {
-    const fns = parts.map((p) => p.prepareStep).filter(
-      (f): f is NonNullable<AgentLoopHooks['prepareStep']> => Boolean(f)
-    );
+  private chainPrepareStep(
+    parts: ReadonlyArray<Partial<AgentLoopHooks>>,
+  ): AgentLoopHooks['prepareStep'] | undefined {
+    const fns = parts
+      .map((p) => p.prepareStep)
+      .filter((f): f is NonNullable<AgentLoopHooks['prepareStep']> =>
+        Boolean(f),
+      );
     if (fns.length === 0) return undefined;
     if (fns.length === 1) return fns[0];
 
@@ -186,7 +225,9 @@ export class HooksRunner {
           }
         }
       }
-      return merged as Awaited<ReturnType<NonNullable<AgentLoopHooks['prepareStep']>>>;
+      return merged as Awaited<
+        ReturnType<NonNullable<AgentLoopHooks['prepareStep']>>
+      >;
     };
   }
 }

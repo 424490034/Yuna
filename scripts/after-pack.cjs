@@ -187,7 +187,7 @@ const PLATFORM_ALIASES = {
 // Compound arch suffixes (e.g. "x64-msvc", "arm64-gnu", "arm64-metal") are OK —
 //   strip the suffix after the first dash to get the base arch.
 const PLATFORM_NATIVE_SCOPES = {
-  '@napi-rs': /^canvas-(darwin|linux|win32)-(x64|arm64)/,
+  '@napi-rs': /^(?:canvas|system-ocr)-(darwin|linux|win32)-(x64|arm64)/,
   '@img': /^sharp(?:-libvips)?-(darwin|linux(?:musl)?|win32)-(x64|arm64|arm|ppc64|riscv64|s390x)/,
   '@mariozechner': /^clipboard-(darwin|linux|win32)-(x64|arm64|universal)/,
   '@snazzah': /^davey-(darwin|linux|android|freebsd|win32|wasm32)-(x64|arm64|arm|ia32|arm64-gnu|arm64-musl|x64-gnu|x64-musl|x64-msvc|arm64-msvc|ia32-msvc|arm-eabi|arm-gnueabihf|wasi)/,

@@ -338,7 +338,7 @@ export interface ToolExecutionHooks {
 }
 
 // info 为 ToolSet 中每个工具的 execute 包装 onToolExecutionStart / onToolExecutionEnd 钩子
-// info 参考 cherry-studio src/main/ai/runtime/aiSdk/loop/internal.ts:wrapToolsWithExecutionHooks
+// info  src/main/ai/runtime/aiSdk/loop/internal.ts:wrapToolsWithExecutionHooks
 // info 若无钩子注册则直接返回原 ToolSet（零开销），错误在 end 钩子之后重新抛出
 // info 调用链：AiRuntimeCore.streamChat → createAgent → buildAgentSettings → 本函数
 // info 经 messageBuilder.ts:148 实际接入主流程，工具耗时/失败可通过 hooks 观测

@@ -1,5 +1,5 @@
 // info Feature 类型定义 — Agent 循环钩子 + Token 统计类型
-// info 参考 cherry-studio src/main/ai/runtime/aiSdk/loop/index.ts
+// info  src/main/ai/runtime/aiSdk/loop/index.ts
 // info F14 升级：从 5 钩子扩展到 7 钩子（onStart, prepareStep, onStepFinish, onToolExecutionStart, onToolExecutionEnd, onFinish, onError）
 
 import type { PrepareStepFunction, StepResult, ToolSet } from 'ai';
@@ -26,7 +26,9 @@ export type ToolExecutionEndEvent = ToolExecutionStartEvent & {
   // info 工具 execute 的挂钟耗时（毫秒）
   durationMs: number;
   // info 工具输出或错误
-  toolOutput: { type: 'tool-result'; output: unknown } | { type: 'tool-error'; error: unknown };
+  toolOutput:
+    | { type: 'tool-result'; output: unknown }
+    | { type: 'tool-error'; error: unknown };
 };
 
 // info Token 使用统计
@@ -57,7 +59,9 @@ export interface AgentLoopHooks {
   onStepFinish?: (step: StepResult<ToolSet>) => Promise<void> | void;
 
   // info 工具执行开始回调
-  onToolExecutionStart?: (event: ToolExecutionStartEvent) => Promise<void> | void;
+  onToolExecutionStart?: (
+    event: ToolExecutionStartEvent,
+  ) => Promise<void> | void;
 
   // info 工具执行结束回调 — durationMs 不含钩子延迟
   onToolExecutionEnd?: (event: ToolExecutionEndEvent) => Promise<void> | void;
@@ -66,5 +70,7 @@ export interface AgentLoopHooks {
   onFinish?: () => Promise<void> | void;
 
   // info 错误处理 — 返回 'retry' 重试、'abort' 终止，默认 'abort'
-  onError?: (ctx: ErrorContext) => Promise<'retry' | 'abort'> | 'retry' | 'abort';
+  onError?: (
+    ctx: ErrorContext,
+  ) => Promise<'retry' | 'abort'> | 'retry' | 'abort';
 }

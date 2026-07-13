@@ -1,6 +1,6 @@
 /**
  * 运行时执行器
- * 参考 cherry-studio @cherrystudio/ai-core/src/core/runtime/executor.ts
+ *  @cherrystudio/ai-core/src/core/runtime/executor.ts
  *
  * 核心职责：
  * 1. 封装 AI API 调用（streamText, generateText, generateImage, embedMany, rerank）
@@ -8,11 +8,11 @@
  * 3. 提供创建和配置的统一入口
  */
 
-import type { PlainObject } from '../types'
-import type { AiPlugin } from '../plugins/types'
-import { definePlugin } from '../plugins'
-import { PluginEngine } from './pluginEngine'
-import { type StreamTextParams, type GenerateTextParams } from './types'
+import type { PlainObject } from '../types';
+import type { AiPlugin } from '../plugins/types';
+import { definePlugin } from '../plugins';
+import { PluginEngine } from './pluginEngine';
+import { type StreamTextParams, type GenerateTextParams } from './types';
 
 /**
  * 运行时执行器
@@ -23,30 +23,33 @@ import { type StreamTextParams, type GenerateTextParams } from './types'
  */
 export class RuntimeExecutor<
   TSettingsMap extends PlainObject = PlainObject,
-  T extends string = string
+  T extends string = string,
 > {
   /** 插件引擎 */
-  public readonly pluginEngine: PluginEngine<T>
+  public readonly pluginEngine: PluginEngine<T>;
   /** 运行时配置 */
   private readonly config: {
-    providerId: T
-    provider: unknown
-    providerSettings: TSettingsMap[T & keyof TSettingsMap]
-    plugins?: AiPlugin[]
-  }
+    providerId: T;
+    provider: unknown;
+    providerSettings: TSettingsMap[T & keyof TSettingsMap];
+    plugins?: AiPlugin[];
+  };
 
   /**
    * @param config - 运行时配置
    */
   constructor(config: {
-    providerId: T
-    provider: unknown
-    providerSettings: TSettingsMap[T & keyof TSettingsMap]
-    plugins?: AiPlugin[]
+    providerId: T;
+    provider: unknown;
+    providerSettings: TSettingsMap[T & keyof TSettingsMap];
+    plugins?: AiPlugin[];
   }) {
-    this.config = config
+    this.config = config;
     // 创建插件引擎
-    this.pluginEngine = new PluginEngine(config.providerId, config.plugins || [])
+    this.pluginEngine = new PluginEngine(
+      config.providerId,
+      config.plugins || [],
+    );
   }
 
   /**
@@ -61,9 +64,9 @@ export class RuntimeExecutor<
       resolveModel: async (modelId: string) => {
         // TODO: F12 实现真实的模型解析逻辑
         // 仅负责解析 modelId -> model 对象，middleware 由 pluginEngine 统一应用
-        return await this.resolveModel(modelId)
-      }
-    })
+        return await this.resolveModel(modelId);
+      },
+    });
   }
 
   /**
@@ -76,9 +79,9 @@ export class RuntimeExecutor<
 
       resolveModel: async (modelId: string) => {
         // TODO: F12 实现真实的图像模型解析逻辑
-        return await this.resolveImageModel(modelId)
-      }
-    })
+        return await this.resolveImageModel(modelId);
+      },
+    });
   }
 
   /**
@@ -90,8 +93,8 @@ export class RuntimeExecutor<
       configureContext: async () => {
         // Placeholder for future context configuration
         // 后续可在此处注入 baseProvider 等
-      }
-    })
+      },
+    });
   }
 
   // ============================================================================
@@ -105,13 +108,16 @@ export class RuntimeExecutor<
    * @returns 流式文本生成结果
    */
   async streamText(params: StreamTextParams): Promise<unknown> {
-    const { model } = params
+    const { model } = params;
 
     // 根据 model 类型决定插件配置
     if (typeof model === 'string') {
-      this.pluginEngine.usePlugins([this.createResolveModelPlugin(), this.createConfigureContextPlugin()])
+      this.pluginEngine.usePlugins([
+        this.createResolveModelPlugin(),
+        this.createConfigureContextPlugin(),
+      ]);
     } else {
-      this.pluginEngine.usePlugins([this.createConfigureContextPlugin()])
+      this.pluginEngine.usePlugins([this.createConfigureContextPlugin()]);
     }
 
     return this.pluginEngine.executeStreamWithPlugins(
@@ -119,13 +125,13 @@ export class RuntimeExecutor<
       params,
       (resolvedModel, transformedParams) => {
         // TODO: F12 替换为实际的 AI SDK streamText 调用
-        void resolvedModel
-        void transformedParams
+        void resolvedModel;
+        void transformedParams;
         throw new Error(
-          `F12: streamText not yet implemented for provider '${this.config.providerId}'`
-        )
-      }
-    )
+          `F12: streamText not yet implemented for provider '${this.config.providerId}'`,
+        );
+      },
+    );
   }
 
   /**
@@ -135,13 +141,16 @@ export class RuntimeExecutor<
    * @returns 文本生成结果
    */
   async generateText(params: GenerateTextParams): Promise<unknown> {
-    const { model } = params
+    const { model } = params;
 
     // 根据 model 类型决定插件配置
     if (typeof model === 'string') {
-      this.pluginEngine.usePlugins([this.createResolveModelPlugin(), this.createConfigureContextPlugin()])
+      this.pluginEngine.usePlugins([
+        this.createResolveModelPlugin(),
+        this.createConfigureContextPlugin(),
+      ]);
     } else {
-      this.pluginEngine.usePlugins([this.createConfigureContextPlugin()])
+      this.pluginEngine.usePlugins([this.createConfigureContextPlugin()]);
     }
 
     return this.pluginEngine.executeWithPlugins(
@@ -149,13 +158,13 @@ export class RuntimeExecutor<
       params,
       (resolvedModel, transformedParams) => {
         // TODO: F12 替换为实际的 AI SDK generateText 调用
-        void resolvedModel
-        void transformedParams
+        void resolvedModel;
+        void transformedParams;
         throw new Error(
-          `F12: generateText not yet implemented for provider '${this.config.providerId}'`
-        )
-      }
-    )
+          `F12: generateText not yet implemented for provider '${this.config.providerId}'`,
+        );
+      },
+    );
   }
 
   /**
@@ -164,14 +173,19 @@ export class RuntimeExecutor<
    * @param params - 图像生成参数
    * @returns 图像生成结果
    */
-  async generateImage(params: Record<string, unknown> & { model: string | unknown }): Promise<unknown> {
-    const { model } = params
+  async generateImage(
+    params: Record<string, unknown> & { model: string | unknown },
+  ): Promise<unknown> {
+    const { model } = params;
 
     // 根据 model 类型决定插件配置
     if (typeof model === 'string') {
-      this.pluginEngine.usePlugins([this.createResolveImageModelPlugin(), this.createConfigureContextPlugin()])
+      this.pluginEngine.usePlugins([
+        this.createResolveImageModelPlugin(),
+        this.createConfigureContextPlugin(),
+      ]);
     } else {
-      this.pluginEngine.usePlugins([this.createConfigureContextPlugin()])
+      this.pluginEngine.usePlugins([this.createConfigureContextPlugin()]);
     }
 
     return this.pluginEngine.executeImageWithPlugins(
@@ -179,13 +193,13 @@ export class RuntimeExecutor<
       params,
       (resolvedModel, transformedParams) => {
         // TODO: F12 替换为实际的 AI SDK generateImage 调用
-        void resolvedModel
-        void transformedParams
+        void resolvedModel;
+        void transformedParams;
         throw new Error(
-          `F12: generateImage not yet implemented for provider '${this.config.providerId}'`
-        )
-      }
-    )
+          `F12: generateImage not yet implemented for provider '${this.config.providerId}'`,
+        );
+      },
+    );
   }
 
   /**
@@ -194,12 +208,14 @@ export class RuntimeExecutor<
    * @param params - 嵌入参数
    * @returns 嵌入结果
    */
-  async embedMany(params: Record<string, unknown> & { model: string | unknown }): Promise<unknown> {
+  async embedMany(
+    params: Record<string, unknown> & { model: string | unknown },
+  ): Promise<unknown> {
     // TODO: F12 替换为实际的 AI SDK embedMany 调用
-    void params
+    void params;
     throw new Error(
-      `F12: embedMany not yet implemented for provider '${this.config.providerId}'`
-    )
+      `F12: embedMany not yet implemented for provider '${this.config.providerId}'`,
+    );
   }
 
   /**
@@ -208,11 +224,13 @@ export class RuntimeExecutor<
    * @param params - 重排序参数
    * @returns 重排序结果
    */
-  async rerank(_params: Record<string, unknown> & { model: string | unknown }): Promise<unknown> {
+  async rerank(
+    _params: Record<string, unknown> & { model: string | unknown },
+  ): Promise<unknown> {
     // TODO: F12 替换为实际的 AI SDK rerank 调用
     throw new Error(
-      `F12: rerank not yet implemented for provider '${this.config.providerId}'`
-    )
+      `F12: rerank not yet implemented for provider '${this.config.providerId}'`,
+    );
   }
 
   // ============================================================================
@@ -225,7 +243,9 @@ export class RuntimeExecutor<
   private async resolveModel(modelId: string): Promise<unknown> {
     // TODO: F12 实现真实的模型解析
     // 对于有 modelResolver 的配置使用 resolver，否则通过 registry.languageModel()
-    throw new Error(`F12: resolveModel not yet implemented for modelId '${modelId}'`)
+    throw new Error(
+      `F12: resolveModel not yet implemented for modelId '${modelId}'`,
+    );
   }
 
   /**
@@ -233,7 +253,9 @@ export class RuntimeExecutor<
    */
   private async resolveImageModel(modelId: string): Promise<unknown> {
     // TODO: F12 实现真实的图像模型解析
-    throw new Error(`F12: resolveImageModel not yet implemented for modelId '${modelId}'`)
+    throw new Error(
+      `F12: resolveImageModel not yet implemented for modelId '${modelId}'`,
+    );
   }
 
   // ============================================================================
@@ -251,18 +273,18 @@ export class RuntimeExecutor<
    */
   static create<
     TSettingsMap extends PlainObject = PlainObject,
-    T extends string = string
+    T extends string = string,
   >(
     providerId: T,
     provider: unknown,
     options: TSettingsMap[T & keyof TSettingsMap],
-    plugins?: AiPlugin[]
+    plugins?: AiPlugin[],
   ): RuntimeExecutor<TSettingsMap, T> {
     return new RuntimeExecutor<TSettingsMap, T>({
       providerId,
       provider,
       providerSettings: options,
-      plugins
-    })
+      plugins,
+    });
   }
 }

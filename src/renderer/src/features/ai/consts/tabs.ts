@@ -5,12 +5,15 @@ export enum AiKeys {
   Console = 'CONSOLE',
   ImageMax = 'IMAGE_MAX',
   SkillManager = 'SKILL_MANAGER',
+  PromptManager = 'PROMPT_MANAGER',
   McpManager = 'MCP_MANAGER',
   AgentManager = 'AGENT_MANAGER',
   FeatureSettings = 'FEATURE_SETTINGS',
   Channels = 'CHANNELS',
   Gateway = 'GATEWAY',
   TraceSettings = 'TRACE_SETTINGS',
+  LocalModel = 'LOCAL_MODEL',
+  FileProcessor = 'FILE_PROCESSOR',
 }
 
 export const AiTabDict = {
@@ -19,12 +22,15 @@ export const AiTabDict = {
   [AiKeys.KnowledgeBase]: '知识库',
   [AiKeys.ImageMax]: '超分辨率',
   [AiKeys.SkillManager]: 'Skills',
+  [AiKeys.PromptManager]: 'Prompts',
   [AiKeys.McpManager]: 'MCP',
   [AiKeys.AgentManager]: '智能体',
   [AiKeys.FeatureSettings]: 'Features',
   [AiKeys.Channels]: '渠道',
   [AiKeys.Gateway]: '网关',
   [AiKeys.TraceSettings]: '链路追踪',
+  [AiKeys.LocalModel]: '本地模型',
+  [AiKeys.FileProcessor]: '文件处理器',
 };
 
 // info 主侧边栏菜单项（业务功能）
@@ -54,6 +60,10 @@ export const AiSettingTabOptions = [
     value: AiKeys.SkillManager,
   },
   {
+    label: AiTabDict[AiKeys.PromptManager],
+    value: AiKeys.PromptManager,
+  },
+  {
     label: AiTabDict[AiKeys.McpManager],
     value: AiKeys.McpManager,
   },
@@ -76,6 +86,14 @@ export const AiSettingTabOptions = [
   {
     label: AiTabDict[AiKeys.TraceSettings],
     value: AiKeys.TraceSettings,
+  },
+  {
+    label: AiTabDict[AiKeys.LocalModel],
+    value: AiKeys.LocalModel,
+  },
+  {
+    label: AiTabDict[AiKeys.FileProcessor],
+    value: AiKeys.FileProcessor,
   },
 ];
 

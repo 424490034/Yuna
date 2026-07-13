@@ -1,5 +1,5 @@
 // info P0-D: 结构化 finalMessage 累加器
-// info 参考 cherry-studio pipeStreamLoop 的 finalMessage 模式：
+// info  pipeStreamLoop 的 finalMessage 模式：
 // info 在流消费过程中维护一个完整 assistant 消息快照（text + tool-call + reasoning + error）
 // info 错误/中止时把已累积的内容 fold 进 finalMessage，避免丢失部分输出
 // info 不引入 stream.tee 双消费，单消费者即可满足当前需求
@@ -60,14 +60,15 @@ export class FinalMessageAccumulator {
   setToolResult(toolName: string, result: unknown, toolCallId?: string): void {
     let targetIdx = -1;
     if (toolCallId) {
-      targetIdx = this.toolCalls.findIndex(
-        (c) => c.toolCallId === toolCallId,
-      );
+      targetIdx = this.toolCalls.findIndex((c) => c.toolCallId === toolCallId);
     }
     if (targetIdx < 0) {
       // info 反向查找最近一个同名且无 result 的调用
       for (let i = this.toolCalls.length - 1; i >= 0; i--) {
-        if (this.toolCalls[i].toolName === toolName && this.toolCalls[i].result === undefined) {
+        if (
+          this.toolCalls[i].toolName === toolName &&
+          this.toolCalls[i].result === undefined
+        ) {
           targetIdx = i;
           break;
         }

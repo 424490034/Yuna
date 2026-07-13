@@ -1,6 +1,6 @@
 /**
  * Plugin 管理器
- * 参考 cherry-studio @cherrystudio/ai-core/src/core/plugins/manager.ts
+ *  @cherrystudio/ai-core/src/core/plugins/manager.ts
  *
  * 核心职责：
  * 1. 管理插件列表，按 enforce 优先级排序（pre -> normal -> post）
@@ -8,32 +8,32 @@
  * 3. 提供插件统计信息
  */
 
-import type { AiPlugin, AiRequestContext } from './types'
+import type { AiPlugin, AiRequestContext } from './types';
 
 /**
  * 插件统计信息
  */
 interface PluginStats {
   /** 插件总数 */
-  total: number
+  total: number;
   /** 按 enforce 阶段分类 */
   byPhase: {
-    pre: number
-    normal: number
-    post: number
-  }
+    pre: number;
+    normal: number;
+    post: number;
+  };
   /** 按钩子类型分类 */
   byHook: {
-    resolveModel: number
-    loadTemplate: number
-    configureContext: number
-    transformParams: number
-    transformResult: number
-    onRequestStart: number
-    onRequestEnd: number
-    onError: number
-    transformStream: number
-  }
+    resolveModel: number;
+    loadTemplate: number;
+    configureContext: number;
+    transformParams: number;
+    transformResult: number;
+    onRequestStart: number;
+    onRequestEnd: number;
+    onError: number;
+    transformStream: number;
+  };
 }
 
 /**
@@ -45,21 +45,21 @@ interface PluginStats {
  */
 export class PluginManager<TParams = unknown, TResult = unknown> {
   /** 插件列表（已排序） */
-  private plugins: AiPlugin<TParams, TResult>[] = []
+  private plugins: AiPlugin<TParams, TResult>[] = [];
 
   /**
    * @param plugins - 初始插件列表
    */
   constructor(plugins: AiPlugin<TParams, TResult>[] = []) {
-    this.plugins = this.sortPlugins(plugins)
+    this.plugins = this.sortPlugins(plugins);
   }
 
   /**
    * 添加插件
    */
   use(plugin: AiPlugin<TParams, TResult>): this {
-    this.plugins = this.sortPlugins([...this.plugins, plugin])
-    return this
+    this.plugins = this.sortPlugins([...this.plugins, plugin]);
+    return this;
   }
 
   /**
@@ -68,29 +68,31 @@ export class PluginManager<TParams = unknown, TResult = unknown> {
    * @param pluginName - 插件名称
    */
   remove(pluginName: string): this {
-    this.plugins = this.plugins.filter((p) => p.name !== pluginName)
-    return this
+    this.plugins = this.plugins.filter((p) => p.name !== pluginName);
+    return this;
   }
 
   /**
    * 插件排序：pre -> normal -> post
    */
-  private sortPlugins(plugins: AiPlugin<TParams, TResult>[]): AiPlugin<TParams, TResult>[] {
-    const pre: AiPlugin<TParams, TResult>[] = []
-    const normal: AiPlugin<TParams, TResult>[] = []
-    const post: AiPlugin<TParams, TResult>[] = []
+  private sortPlugins(
+    plugins: AiPlugin<TParams, TResult>[],
+  ): AiPlugin<TParams, TResult>[] {
+    const pre: AiPlugin<TParams, TResult>[] = [];
+    const normal: AiPlugin<TParams, TResult>[] = [];
+    const post: AiPlugin<TParams, TResult>[] = [];
 
     for (const plugin of plugins) {
       if (plugin.enforce === 'pre') {
-        pre.push(plugin)
+        pre.push(plugin);
       } else if (plugin.enforce === 'post') {
-        post.push(plugin)
+        post.push(plugin);
       } else {
-        normal.push(plugin)
+        normal.push(plugin);
       }
     }
 
-    return [...pre, ...normal, ...post]
+    return [...pre, ...normal, ...post];
   }
 
   /**
@@ -105,19 +107,19 @@ export class PluginManager<TParams = unknown, TResult = unknown> {
   async executeFirst<T>(
     hookName: 'resolveModel' | 'loadTemplate',
     arg: unknown,
-    context: AiRequestContext<TParams, TResult>
+    context: AiRequestContext<TParams, TResult>,
   ): Promise<T | null> {
     for (const plugin of this.plugins) {
-      const hook = plugin[hookName]
+      const hook = plugin[hookName];
       if (hook) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const result = await (hook as any)(arg, context)
+        const result = await (hook as any)(arg, context);
         if (result !== null && result !== undefined) {
-          return result as T
+          return result as T;
         }
       }
     }
-    return null
+    return null;
   }
 
   /**
@@ -130,19 +132,19 @@ export class PluginManager<TParams = unknown, TResult = unknown> {
    */
   async executeTransformParams(
     initialValue: TParams,
-    context: AiRequestContext<TParams, TResult>
+    context: AiRequestContext<TParams, TResult>,
   ): Promise<TParams> {
-    let result = initialValue
+    let result = initialValue;
 
     for (const plugin of this.plugins) {
       if (plugin.transformParams) {
-        const partial = await plugin.transformParams(result, context)
+        const partial = await plugin.transformParams(result, context);
         // 合并 Partial 到现有参数
-        result = { ...result, ...partial }
+        result = { ...result, ...partial };
       }
     }
 
-    return result
+    return result;
   }
 
   /**
@@ -155,18 +157,18 @@ export class PluginManager<TParams = unknown, TResult = unknown> {
    */
   async executeTransformResult(
     initialValue: TResult,
-    context: AiRequestContext<TParams, TResult>
+    context: AiRequestContext<TParams, TResult>,
   ): Promise<TResult> {
-    let result = initialValue
+    let result = initialValue;
 
     for (const plugin of this.plugins) {
       if (plugin.transformResult) {
-        const transformed = await plugin.transformResult(result, context)
-        result = transformed
+        const transformed = await plugin.transformResult(result, context);
+        result = transformed;
       }
     }
 
-    return result
+    return result;
   }
 
   /**
@@ -174,10 +176,12 @@ export class PluginManager<TParams = unknown, TResult = unknown> {
    *
    * @param context - AI 请求上下文
    */
-  async executeConfigureContext(context: AiRequestContext<TParams, TResult>): Promise<void> {
+  async executeConfigureContext(
+    context: AiRequestContext<TParams, TResult>,
+  ): Promise<void> {
     for (const plugin of this.plugins) {
       if (plugin.configureContext) {
-        await plugin.configureContext(context)
+        await plugin.configureContext(context);
       }
     }
   }
@@ -194,26 +198,29 @@ export class PluginManager<TParams = unknown, TResult = unknown> {
     hookName: 'onRequestStart' | 'onRequestEnd' | 'onError',
     context: AiRequestContext<TParams, TResult>,
     result?: TResult,
-    error?: Error
+    error?: Error,
   ): Promise<void> {
     const promises = this.plugins
       .map((plugin) => {
-        const hook = plugin[hookName]
-        if (!hook) return null
+        const hook = plugin[hookName];
+        if (!hook) return null;
 
         if (hookName === 'onError' && error !== undefined) {
-          return (hook as NonNullable<typeof plugin.onError>)(error, context)
+          return (hook as NonNullable<typeof plugin.onError>)(error, context);
         } else if (hookName === 'onRequestEnd' && result !== undefined) {
-          return (hook as NonNullable<typeof plugin.onRequestEnd>)(context, result)
+          return (hook as NonNullable<typeof plugin.onRequestEnd>)(
+            context,
+            result,
+          );
         } else if (hookName === 'onRequestStart') {
-          return (hook as NonNullable<typeof plugin.onRequestStart>)(context)
+          return (hook as NonNullable<typeof plugin.onRequestStart>)(context);
         }
-        return null
+        return null;
       })
-      .filter((p): p is Promise<void> => p !== null)
+      .filter((p): p is Promise<void> => p !== null);
 
     // 使用 Promise.all 让插件错误能够正确传播
-    await Promise.all(promises)
+    await Promise.all(promises);
   }
 
   /**
@@ -225,18 +232,18 @@ export class PluginManager<TParams = unknown, TResult = unknown> {
    */
   collectStreamTransforms(
     params: TParams,
-    context: AiRequestContext<TParams, TResult>
+    context: AiRequestContext<TParams, TResult>,
   ): unknown[] {
     return this.plugins
       .filter((plugin) => plugin.transformStream)
-      .map((plugin) => plugin.transformStream?.(params, context))
+      .map((plugin) => plugin.transformStream?.(params, context));
   }
 
   /**
    * 获取所有插件信息
    */
   getPlugins(): AiPlugin<TParams, TResult>[] {
-    return [...this.plugins]
+    return [...this.plugins];
   }
 
   /**
@@ -255,28 +262,28 @@ export class PluginManager<TParams = unknown, TResult = unknown> {
         onRequestStart: 0,
         onRequestEnd: 0,
         onError: 0,
-        transformStream: 0
-      }
-    }
+        transformStream: 0,
+      },
+    };
 
     for (const plugin of this.plugins) {
       // 统计 enforce 类型
-      if (plugin.enforce === 'pre') stats.byPhase.pre++
-      else if (plugin.enforce === 'post') stats.byPhase.post++
-      else stats.byPhase.normal++
+      if (plugin.enforce === 'pre') stats.byPhase.pre++;
+      else if (plugin.enforce === 'post') stats.byPhase.post++;
+      else stats.byPhase.normal++;
 
       // 统计钩子数量
-      if (plugin.resolveModel) stats.byHook.resolveModel++
-      if (plugin.loadTemplate) stats.byHook.loadTemplate++
-      if (plugin.configureContext) stats.byHook.configureContext++
-      if (plugin.transformParams) stats.byHook.transformParams++
-      if (plugin.transformResult) stats.byHook.transformResult++
-      if (plugin.onRequestStart) stats.byHook.onRequestStart++
-      if (plugin.onRequestEnd) stats.byHook.onRequestEnd++
-      if (plugin.onError) stats.byHook.onError++
-      if (plugin.transformStream) stats.byHook.transformStream++
+      if (plugin.resolveModel) stats.byHook.resolveModel++;
+      if (plugin.loadTemplate) stats.byHook.loadTemplate++;
+      if (plugin.configureContext) stats.byHook.configureContext++;
+      if (plugin.transformParams) stats.byHook.transformParams++;
+      if (plugin.transformResult) stats.byHook.transformResult++;
+      if (plugin.onRequestStart) stats.byHook.onRequestStart++;
+      if (plugin.onRequestEnd) stats.byHook.onRequestEnd++;
+      if (plugin.onError) stats.byHook.onError++;
+      if (plugin.transformStream) stats.byHook.transformStream++;
     }
 
-    return stats
+    return stats;
   }
 }

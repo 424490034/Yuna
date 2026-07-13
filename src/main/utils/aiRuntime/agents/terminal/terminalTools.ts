@@ -1,13 +1,12 @@
 import { z } from 'zod';
 import type { AnyAgentTool } from '../../../ai/tools/_shared/toolTypes';
-import { getBaseTools } from '../shared/baseTools';
 import { getTerminalIpcBridge } from './terminalIpcBridge';
 import { aiLogger } from '../../../logger';
 import { checkCliInstalled } from '../../../ai/tools/basics/checkCliInstalled';
 import { installCli } from '../../../ai/tools/basics/installCli';
 
 // info 终端工具集 — 提供 readTerminalOutput 和 writeCommand 两个核心工具
-// info 同时合并共享基础工具库，使终端 Agent 也具备完整的系统能力
+// info 基础工具集（文件操作等）通过 ToolRegistry 中的 legacy.* 命名空间按需发现
 
 // info readTerminalOutput 工具参数 — 无参数
 const readTerminalOutputSchema = z.object({}).describe('无参数');
@@ -156,50 +155,25 @@ function createWriteCommand(terminalKey: string): AnyAgentTool {
   };
 }
 
-// info 非 resident 模式下需排除的工具（这些文件/代码操作应由 CLI 代理完成）
-const CLI_MODE_EXCLUDED_TOOLS = new Set([
-  'readFile',
-  'writeFile',
-  'appendFile',
-  'deletePath',
-  'createDirectories',
-  'listDirectory',
-  'checkPathExists',
-  'movePath',
-  'copyPath',
-  'searchInFiles',
-  'searchInFilesRg',
-  'executeCommand',
-  'openCmd',
-  'openPowerShell',
-]);
-
-// info 获取终端 AI 工具集（基础工具 + 终端专有工具）
-// info 如果未提供 terminalKey，返回基础工具 + 占位终端工具（仅用于 FeatureAgent.getTools() 验证）
-// info mode 参数用于按工作模式条件注入/排除工具（claude/opencode 模式需 CLI 管理工具，排除文件操作工具）
+// info 获取终端 AI 工具集（终端专有工具）
+// info 如果未提供 terminalKey，返回占位终端工具（仅用于 FeatureAgent.getTools() 验证）
+// info mode 参数用于按工作模式条件注入工具（claude/opencode 模式需 CLI 管理工具）
 export function getTerminalAiTools(
   terminalKey?: string,
   mode?: 'resident' | 'claude' | 'opencode',
 ): AnyAgentTool[] {
-  const baseTools = getBaseTools();
   const terminalSpecificTools: AnyAgentTool[] = [
     createReadTerminalOutput(terminalKey || '__placeholder__'),
     createWriteCommand(terminalKey || '__placeholder__'),
   ];
 
-  // info 非 resident 模式：排除应由 CLI 代理的文件/代码操作工具，注入 CLI 管理工具
+  // info 非 resident 模式：额外注入 CLI 管理工具
   if (mode && mode !== 'resident') {
     terminalSpecificTools.push(
       checkCliInstalled as AnyAgentTool,
       installCli as AnyAgentTool,
     );
-
-    const filteredBaseTools = baseTools.filter(
-      (tool) => !CLI_MODE_EXCLUDED_TOOLS.has(tool.name),
-    );
-
-    return [...filteredBaseTools, ...terminalSpecificTools];
   }
 
-  return [...baseTools, ...terminalSpecificTools];
+  return terminalSpecificTools;
 }

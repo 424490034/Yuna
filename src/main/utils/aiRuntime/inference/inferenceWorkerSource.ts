@@ -1,0 +1,160 @@
+import { l2normalize } from './pooling'
+
+// 推理 Worker 源码
+// 以 eval'd worker_threads 源码字符串形式运行
+// 遵循与 cherry-studio 一致的协议格式
+
+export const inferenceWorkerSource = `
+const { parentPort } = require('node:worker_threads')
+
+let cacheDir = null
+let appPath = null
+let transformers = null
+let ppu = null
+const pipelines = new Map()
+const paddleServices = new Map()
+
+const l2normalize = ${l2normalize.toString()}
+
+function getTransformers() {
+  if (!transformers) {
+    const { createRequire } = require('node:module')
+    const projectRequire = createRequire((appPath || process.cwd()) + '/')
+    transformers = projectRequire('@huggingface/transformers')
+  }
+  return transformers
+}
+
+async function getPpu() {
+  if (!ppu) {
+    const { createRequire } = require('node:module')
+    const { pathToFileURL } = require('node:url')
+    const projectRequire = createRequire((appPath || process.cwd()) + '/')
+    const entry = projectRequire.resolve('ppu-paddle-ocr')
+    ppu = await import(pathToFileURL(entry).href)
+  }
+  return ppu
+}
+
+function pipelineKey(repo, dtype, source) {
+  return repo + '|' + dtype + '|' + source.remoteHost
+}
+
+function getPipeline(id, repo, dtype, source, withProgress) {
+  const key = pipelineKey(repo, dtype, source)
+  let promise = pipelines.get(key)
+  if (!promise) {
+    promise = (async () => {
+      const { pipeline, env } = getTransformers()
+      env.allowRemoteModels = true
+      if (cacheDir) env.cacheDir = cacheDir
+      env.remoteHost = source.remoteHost
+      env.remotePathTemplate = source.remotePathTemplate
+      const options = { dtype, device: 'cpu', revision: source.revision }
+      if (withProgress) {
+        options.progress_callback = (p) => {
+          parentPort.postMessage({
+            type: 'progress',
+            id,
+            status: p.status,
+            file: p.file,
+            loaded: p.loaded,
+            total: p.total,
+            progress: p.progress
+          })
+        }
+      }
+      return pipeline('feature-extraction', repo, options)
+    })()
+    pipelines.set(key, promise)
+    promise.catch(() => pipelines.delete(key))
+  }
+  return promise
+}
+
+async function handleEmbed(msg) {
+  const extractor = await getPipeline(msg.id, msg.modelRepo, msg.dtype, msg.source, false)
+  const vectors = []
+  for (const text of msg.texts) {
+    const output = await extractor(text, { pooling: 'none', normalize: false })
+    const seq = output.dims[1]
+    const tokens = output.tolist()[0]
+    vectors.push(l2normalize(tokens[seq - 1]))
+  }
+  parentPort.postMessage({ type: 'result', id: msg.id, embeddings: vectors })
+}
+
+async function handleLoad(msg) {
+  await getPipeline(msg.id, msg.modelRepo, msg.dtype, msg.source, true)
+  parentPort.postMessage({ type: 'result', id: msg.id, embeddings: null })
+}
+
+async function handleCountTokens(msg) {
+  const extractor = await getPipeline(msg.id, msg.modelRepo, msg.dtype, msg.source, false)
+  const tokenCounts = msg.texts.map((text) => extractor.tokenizer.encode(text, { add_special_tokens: true }).length)
+  parentPort.postMessage({ type: 'result', id: msg.id, tokenCounts })
+}
+
+function ocrKey(paths) {
+  return paths.detection + '|' + paths.recognition + '|' + paths.charactersDictionary
+}
+
+function getPaddleService(modelPaths) {
+  const key = ocrKey(modelPaths)
+  let promise = paddleServices.get(key)
+  if (!promise) {
+    promise = (async () => {
+      const { PaddleOcrService } = await getPpu()
+      const service = new PaddleOcrService({
+        model: {
+          detection: modelPaths.detection,
+          recognition: modelPaths.recognition,
+          charactersDictionary: modelPaths.charactersDictionary
+        },
+        session: { executionProviders: ['cpu'] }
+      })
+      await service.initialize()
+      return service
+    })()
+    paddleServices.set(key, promise)
+    promise.catch(() => paddleServices.delete(key))
+  }
+  return promise
+}
+
+async function handleOcr(msg) {
+  const fs = require('node:fs')
+  const service = await getPaddleService(msg.modelPaths)
+  const buffer = fs.readFileSync(msg.imagePath)
+  const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
+  const result = await service.recognize(arrayBuffer)
+  parentPort.postMessage({ type: 'result', id: msg.id, text: result.text })
+}
+
+parentPort.on('message', (msg) => {
+  if (!msg || typeof msg !== 'object') return
+  if (msg.type === 'init') {
+    cacheDir = msg.cacheDir
+    appPath = msg.appPath
+    if (msg.onnxRuntimeBindingPath) process.env.YUAN_ONNXRUNTIME_BINDING_PATH = msg.onnxRuntimeBindingPath
+    return
+  }
+  const run =
+    msg.type === 'embedding.embed'
+      ? handleEmbed
+      : msg.type === 'embedding.load'
+        ? handleLoad
+        : msg.type === 'embedding.countTokens'
+          ? handleCountTokens
+          : msg.type === 'ocr.recognize'
+            ? handleOcr
+            : null
+  if (!run) {
+    parentPort.postMessage({ type: 'error', id: msg.id, message: 'unknown message type: ' + msg.type })
+    return
+  }
+  run(msg).catch((err) => {
+    parentPort.postMessage({ type: 'error', id: msg.id, message: err && err.message ? err.message : String(err) })
+  })
+})
+`

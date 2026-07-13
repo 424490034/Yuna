@@ -1,6 +1,6 @@
 ## Why
 
-aiRuntime 模块大量逻辑参考 cherry-studio 实现，但存在多处功能缺口。本变更为**第一批高优先级补全**，聚焦：RAG 知识库搜索工具未接入 aiRuntime、上下文压缩仅有 token 裁剪无摘要压缩、Channels 渠道系统架构搭建完成但全链路断路。后续 Steer、Slash 命令、本地推理 Worker、Agent 自治工具将在独立 change 中实施。
+aiRuntime 模块大量逻辑 实现，但存在多处功能缺口。本变更为**第一批高优先级补全**，聚焦：RAG 知识库搜索工具未接入 aiRuntime、上下文压缩仅有 token 裁剪无摘要压缩、Channels 渠道系统架构搭建完成但全链路断路。后续 Steer、Slash 命令、本地推理 Worker、Agent 自治工具将在独立 change 中实施。
 
 ## What Changes
 

@@ -63,7 +63,10 @@ import AIMusicSunoGetTaskFunc from '../../server/ai/music/suno/getTask';
 import AIMusicSunoGetFeedFunc from '../../server/ai/music/suno/getFeed';
 import AIMusicSunoFetchTasksFunc from '../../server/ai/music/suno/fetchTasks';
 
-import SubagentRouter from './subagent';
+import AISubagentRouter from './subagent';
+
+import * as LocalModelFunc from '../../server/ai/localModel';
+import * as FileProcessingFunc from '../../server/ai/fileProcessing';
 import { NodeIPCServerUrl } from '../../consts/router';
 
 export default {
@@ -231,5 +234,19 @@ export default {
   // aiKK 截图
   [NodeIPCServerUrl.AIKKScreenshot]: AIKKFunc.screenshot,
   // F38 子智能体管理
-  ...SubagentRouter,
+  ...AISubagentRouter,
+
+  // 本地模型管理
+  [NodeIPCServerUrl.LocalModelStatus]: LocalModelFunc.status,
+  [NodeIPCServerUrl.LocalModelDownload]: LocalModelFunc.download,
+  [NodeIPCServerUrl.LocalModelCancel]: LocalModelFunc.cancel,
+  [NodeIPCServerUrl.LocalModelRemove]: LocalModelFunc.remove,
+
+  // 文件处理器配置
+  [NodeIPCServerUrl.FileProcessorList]: FileProcessingFunc.list,
+  [NodeIPCServerUrl.FileProcessorConfig]: FileProcessingFunc.config,
+  [NodeIPCServerUrl.FileProcessorSetDefault]: FileProcessingFunc.setDefault,
+
+  // OCR 执行
+  [NodeIPCServerUrl.OcrProcess]: FileProcessingFunc.ocrProcess,
 };

@@ -53,5 +53,40 @@ export const BUILTIN_SEED: BuiltinSeedRow[] = [
     displayName: '文件系统',
     autoApproveTools: ['read', 'ls', 'glob', 'grep'],
   },
+  {
+    builtinId: 'builtin.skills',
+    serverId: buildServerId('skills'),
+    name: 'skills',
+    displayName: '技能管理',
+    autoApproveTools: ['skills'],
+  },
+  {
+    builtinId: 'builtin.python',
+    serverId: buildServerId('python'),
+    name: 'python',
+    displayName: 'Python 执行',
+    autoApproveTools: [],
+  },
+  {
+    builtinId: 'builtin.brave-search',
+    serverId: buildServerId('brave-search'),
+    name: 'brave-search',
+    displayName: 'Brave 搜索',
+    autoApproveTools: ['brave_web_search', 'brave_local_search'],
+  },
+  {
+    builtinId: 'builtin.dify-knowledge',
+    serverId: buildServerId('dify-knowledge'),
+    name: 'dify-knowledge',
+    displayName: 'Dify 知识库',
+    autoApproveTools: [],
+  },
+  {
+    builtinId: 'builtin.didi-mcp',
+    serverId: buildServerId('didi-mcp'),
+    name: 'didi-mcp',
+    displayName: '滴滴出行',
+    autoApproveTools: [],
+  },
 ];
 

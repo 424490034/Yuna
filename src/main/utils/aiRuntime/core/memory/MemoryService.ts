@@ -116,7 +116,7 @@ class MemoryServiceClass {
     `);
 
     // info 创建 FTS5 全文索引表（trigram tokenizer，中文友好）
-    // info 参考 cherry-studio 的 search_text_fts 设计
+    // info  的 search_text_fts 设计
     db.exec(`
       CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
         id UNINDEXED,
@@ -452,23 +452,31 @@ ${input.body}
         // info 改为匹配任何 ## 标题，对齐 compactMemoryForBudget 的块解析逻辑
         const afterSection = existing.slice(sectionStart);
         const nextHeadingMatch = afterSection.match(/\n## /);
-        const sectionEnd = nextHeadingMatch && nextHeadingMatch.index !== undefined
-          ? sectionStart + nextHeadingMatch.index
-          : existing.length;
+        const sectionEnd =
+          nextHeadingMatch && nextHeadingMatch.index !== undefined
+            ? sectionStart + nextHeadingMatch.index
+            : existing.length;
         const before = existing.slice(0, sectionEnd);
         const after = existing.slice(sectionEnd);
         // info 在段落末尾插入新条目（处理末尾换行）
-        const beforeTrimmed = before.endsWith('\n') ? before.slice(0, -1) : before;
+        const beforeTrimmed = before.endsWith('\n')
+          ? before.slice(0, -1)
+          : before;
         newContent = `${beforeTrimmed}\n${line}\n${after && !after.startsWith('\n') ? '\n' : ''}${after}`;
       } else {
         // info 无今日段落：在文件末尾追加新段落
-        const existingTrimmed = existing.endsWith('\n') ? existing : `${existing}\n`;
+        const existingTrimmed = existing.endsWith('\n')
+          ? existing
+          : `${existing}\n`;
         newContent = `${existingTrimmed}\n${todayHeading}\n${line}\n`;
       }
     }
 
     // info 预算压缩：超限时按日期 FIFO 淘汰最旧的自动段落
-    const compacted = this.compactMemoryForBudget(newContent, MEMORY_FILE_MAX_CHARS);
+    const compacted = this.compactMemoryForBudget(
+      newContent,
+      MEMORY_FILE_MAX_CHARS,
+    );
 
     this.atomicWriteFile(file, compacted);
   }

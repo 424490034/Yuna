@@ -1,12 +1,12 @@
 /**
  * Plugin 类型定义
- * 参考 cherry-studio @cherrystudio/ai-core/src/core/plugins/types.ts
+ *  @cherrystudio/ai-core/src/core/plugins/types.ts
  *
  * 定义 AI 请求的插件接口，支持 First/Sequential/Parallel/Stream 四种钩子模式
  */
 
-import type { PlainObject } from '../types'
-import type { ProviderId } from '../providers/types'
+import type { PlainObject } from '../types';
+import type { ProviderId } from '../providers/types';
 
 // ============================================================================
 // 请求元数据
@@ -18,25 +18,27 @@ import type { ProviderId } from '../providers/types'
  */
 export interface AiRequestMetadata {
   /** 话题 ID */
-  topicId?: string
+  topicId?: string;
   /** 调用类型 */
-  callType?: string
+  callType?: string;
   /** 是否启用推理 */
-  enableReasoning?: boolean
+  enableReasoning?: boolean;
   /** 是否启用网络搜索 */
-  enableWebSearch?: boolean
+  enableWebSearch?: boolean;
   /** 是否启用图像生成 */
-  enableGenerateImage?: boolean
+  enableGenerateImage?: boolean;
   /** 是否支持工具调用 */
-  isSupportedToolUse?: boolean
+  isSupportedToolUse?: boolean;
   /** 自定义元数据 */
-  custom?: PlainObject
+  custom?: PlainObject;
 }
 
 /**
  * 递归调用函数类型
  */
-type RecursiveCallFn<TParams = unknown, TResult = unknown> = (newParams: Partial<TParams>) => Promise<TResult>
+type RecursiveCallFn<TParams = unknown, TResult = unknown> = (
+  newParams: Partial<TParams>,
+) => Promise<TResult>;
 
 // ============================================================================
 // AI 请求上下文
@@ -51,39 +53,39 @@ type RecursiveCallFn<TParams = unknown, TResult = unknown> = (newParams: Partial
  */
 export interface AiRequestContext<TParams = unknown, TResult = unknown> {
   /** Provider 唯一标识 */
-  providerId: ProviderId
+  providerId: ProviderId;
   /** 已解析的模型实例 */
   // TODO: F12 替换为 LanguageModelV3
-  model: unknown
+  model: unknown;
   /** 原始请求参数 */
-  originalParams: TParams
+  originalParams: TParams;
   /** 请求元数据 */
-  metadata: AiRequestMetadata
+  metadata: AiRequestMetadata;
   /** 请求开始时间戳（毫秒） */
-  startTime: number
+  startTime: number;
   /** 请求唯一 ID */
-  requestId: string
+  requestId: string;
   /** 递归调用函数 */
-  recursiveCall: RecursiveCallFn<TParams, TResult>
+  recursiveCall: RecursiveCallFn<TParams, TResult>;
   /** 是否为递归调用 */
-  isRecursiveCall: boolean
+  isRecursiveCall: boolean;
 
   /** 当前递归深度 */
-  recursiveDepth: number
+  recursiveDepth: number;
   /** 最大递归深度限制，默认 10 */
-  maxRecursiveDepth: number
+  maxRecursiveDepth: number;
 
   /** MCP 工具集 */
-  mcpTools?: PlainObject
+  mcpTools?: PlainObject;
 
   /** 扩展数据 */
-  extensions: Map<string, unknown>
+  extensions: Map<string, unknown>;
 
   /** 语言模型中间件 */
-  middlewares?: unknown[]
+  middlewares?: unknown[];
 
   /** 向后兼容：允许插件动态添加属性 */
-  [key: string]: unknown
+  [key: string]: unknown;
 }
 
 // ============================================================================
@@ -105,9 +107,9 @@ export interface AiRequestContext<TParams = unknown, TResult = unknown> {
  */
 export interface AiPlugin<TParams = unknown, TResult = unknown> {
   /** 插件名称（唯一标识） */
-  name: string
+  name: string;
   /** 执行优先级：pre（前置）| post（后置）| 默认（普通） */
-  enforce?: 'pre' | 'post'
+  enforce?: 'pre' | 'post';
 
   // === First 钩子 - 只执行第一个返回有效值的插件 ===
 
@@ -117,8 +119,8 @@ export interface AiPlugin<TParams = unknown, TResult = unknown> {
    */
   resolveModel?: (
     modelId: string,
-    context: AiRequestContext<TParams, TResult>
-  ) => Promise<unknown | null> | unknown | null
+    context: AiRequestContext<TParams, TResult>,
+  ) => Promise<unknown | null> | unknown | null;
 
   /**
    * 加载模板：按名称加载模板内容
@@ -126,15 +128,17 @@ export interface AiPlugin<TParams = unknown, TResult = unknown> {
    */
   loadTemplate?: (
     templateName: string,
-    context: AiRequestContext<TParams, TResult>
-  ) => unknown | null | Promise<unknown | null>
+    context: AiRequestContext<TParams, TResult>,
+  ) => unknown | null | Promise<unknown | null>;
 
   // === Sequential 钩子 - 链式执行，支持数据转换 ===
 
   /**
    * 配置上下文：在请求开始前配置上下文属性
    */
-  configureContext?: (context: AiRequestContext<TParams, TResult>) => void | Promise<void>
+  configureContext?: (
+    context: AiRequestContext<TParams, TResult>,
+  ) => void | Promise<void>;
 
   /**
    * 转换请求参数：链式修改请求参数
@@ -142,30 +146,41 @@ export interface AiPlugin<TParams = unknown, TResult = unknown> {
    */
   transformParams?: (
     params: TParams,
-    context: AiRequestContext<TParams, TResult>
-  ) => Partial<TParams> | Promise<Partial<TParams>>
+    context: AiRequestContext<TParams, TResult>,
+  ) => Partial<TParams> | Promise<Partial<TParams>>;
 
   /**
    * 转换结果：链式修改返回结果
    */
-  transformResult?: (result: TResult, context: AiRequestContext<TParams, TResult>) => TResult | Promise<TResult>
+  transformResult?: (
+    result: TResult,
+    context: AiRequestContext<TParams, TResult>,
+  ) => TResult | Promise<TResult>;
 
   // === Parallel 钩子 - 并行执行，用于副作用 ===
 
   /**
    * 请求开始回调
    */
-  onRequestStart?: (context: AiRequestContext<TParams, TResult>) => void | Promise<void>
+  onRequestStart?: (
+    context: AiRequestContext<TParams, TResult>,
+  ) => void | Promise<void>;
 
   /**
    * 请求完成回调
    */
-  onRequestEnd?: (context: AiRequestContext<TParams, TResult>, result: TResult) => void | Promise<void>
+  onRequestEnd?: (
+    context: AiRequestContext<TParams, TResult>,
+    result: TResult,
+  ) => void | Promise<void>;
 
   /**
    * 请求错误回调
    */
-  onError?: (error: Error, context: AiRequestContext<TParams, TResult>) => void | Promise<void>
+  onError?: (
+    error: Error,
+    context: AiRequestContext<TParams, TResult>,
+  ) => void | Promise<void>;
 
   // === Stream 钩子 - 流处理 ===
 
@@ -174,6 +189,6 @@ export interface AiPlugin<TParams = unknown, TResult = unknown> {
    */
   transformStream?: (
     params: TParams,
-    context: AiRequestContext<TParams, TResult>
-  ) => unknown // TODO: F12 替换为具体 TransformStream 类型
+    context: AiRequestContext<TParams, TResult>,
+  ) => unknown; // TODO: F12 替换为具体 TransformStream 类型
 }

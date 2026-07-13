@@ -2,11 +2,11 @@
  * Runtime 模块导出
  * 提供运行时执行器的入口和便捷工厂函数
  *
- * 参考 cherry-studio @cherrystudio/ai-core/src/core/runtime/index.ts
+ *  @cherrystudio/ai-core/src/core/runtime/index.ts
  */
 
 // 主要的运行时执行器
-export { RuntimeExecutor } from './executor'
+export { RuntimeExecutor } from './executor';
 
 // 导出类型
 export type {
@@ -20,26 +20,26 @@ export type {
   RerankResult,
   RuntimeConfig,
   StreamTextParams,
-  StreamTextResult
-} from './types'
+  StreamTextResult,
+} from './types';
 
 // 导出错误
 export {
   ImageGenerationError,
   ImageModelResolutionError,
   ModelNotSupportedError,
-  RuntimeInitializationError
-} from './errors'
+  RuntimeInitializationError,
+} from './errors';
 
 // ============================================================================
 // 便捷工厂函数
 // ============================================================================
 
-import type { PlainObject } from '../types'
-import type { AiPlugin } from '../plugins/types'
-import { extensionRegistry } from '../providers'
-import { RuntimeExecutor } from './executor'
-import type { GenerateTextParams, StreamTextParams } from './types'
+import type { PlainObject } from '../types';
+import type { AiPlugin } from '../plugins/types';
+import { extensionRegistry } from '../providers';
+import { RuntimeExecutor } from './executor';
+import type { GenerateTextParams, StreamTextParams } from './types';
 
 /**
  * 创建运行时执行器
@@ -52,20 +52,28 @@ import type { GenerateTextParams, StreamTextParams } from './types'
  */
 export async function createExecutor<
   TSettingsMap extends PlainObject = PlainObject,
-  T extends string = string
+  T extends string = string,
 >(
   providerId: T,
   options: TSettingsMap[T & keyof TSettingsMap],
-  plugins?: AiPlugin[]
+  plugins?: AiPlugin[],
 ): Promise<RuntimeExecutor<TSettingsMap, T>> {
   if (!extensionRegistry.has(providerId)) {
-    throw new Error(`Provider extension "${providerId}" not registered`)
+    throw new Error(`Provider extension "${providerId}" not registered`);
   }
 
   // 创建 Provider 实例
-  const provider = await extensionRegistry.createProvider(providerId, (options as PlainObject) || {})
+  const provider = await extensionRegistry.createProvider(
+    providerId,
+    (options as PlainObject) || {},
+  );
 
-  return RuntimeExecutor.create<TSettingsMap, T>(providerId, provider, options, plugins)
+  return RuntimeExecutor.create<TSettingsMap, T>(
+    providerId,
+    provider,
+    options,
+    plugins,
+  );
 }
 
 /**
@@ -79,15 +87,19 @@ export async function createExecutor<
  */
 export async function streamText<
   TSettingsMap extends PlainObject = PlainObject,
-  T extends string = string
+  T extends string = string,
 >(
   providerId: T,
   options: TSettingsMap[T & keyof TSettingsMap],
   params: StreamTextParams,
-  plugins?: AiPlugin[]
+  plugins?: AiPlugin[],
 ): Promise<unknown> {
-  const executor = await createExecutor<TSettingsMap, T>(providerId, options, plugins)
-  return executor.streamText(params)
+  const executor = await createExecutor<TSettingsMap, T>(
+    providerId,
+    options,
+    plugins,
+  );
+  return executor.streamText(params);
 }
 
 /**
@@ -101,15 +113,19 @@ export async function streamText<
  */
 export async function generateText<
   TSettingsMap extends PlainObject = PlainObject,
-  T extends string = string
+  T extends string = string,
 >(
   providerId: T,
   options: TSettingsMap[T & keyof TSettingsMap],
   params: GenerateTextParams,
-  plugins?: AiPlugin[]
+  plugins?: AiPlugin[],
 ): Promise<unknown> {
-  const executor = await createExecutor<TSettingsMap, T>(providerId, options, plugins)
-  return executor.generateText(params)
+  const executor = await createExecutor<TSettingsMap, T>(
+    providerId,
+    options,
+    plugins,
+  );
+  return executor.generateText(params);
 }
 
 /**
@@ -123,15 +139,19 @@ export async function generateText<
  */
 export async function generateImage<
   TSettingsMap extends PlainObject = PlainObject,
-  T extends string = string
+  T extends string = string,
 >(
   providerId: T,
   options: TSettingsMap[T & keyof TSettingsMap],
   params: Record<string, unknown> & { model: string | unknown },
-  plugins?: AiPlugin[]
+  plugins?: AiPlugin[],
 ): Promise<unknown> {
-  const executor = await createExecutor<TSettingsMap, T>(providerId, options, plugins)
-  return executor.generateImage(params)
+  const executor = await createExecutor<TSettingsMap, T>(
+    providerId,
+    options,
+    plugins,
+  );
+  return executor.generateImage(params);
 }
 
 /**
@@ -145,15 +165,19 @@ export async function generateImage<
  */
 export async function embedMany<
   TSettingsMap extends PlainObject = PlainObject,
-  T extends string = string
+  T extends string = string,
 >(
   providerId: T,
   options: TSettingsMap[T & keyof TSettingsMap],
   params: Record<string, unknown> & { model: string | unknown },
-  plugins?: AiPlugin[]
+  plugins?: AiPlugin[],
 ): Promise<unknown> {
-  const executor = await createExecutor<TSettingsMap, T>(providerId, options, plugins)
-  return executor.embedMany(params)
+  const executor = await createExecutor<TSettingsMap, T>(
+    providerId,
+    options,
+    plugins,
+  );
+  return executor.embedMany(params);
 }
 
 /**
@@ -167,17 +191,21 @@ export async function embedMany<
  */
 export async function rerank<
   TSettingsMap extends PlainObject = PlainObject,
-  T extends string = string
+  T extends string = string,
 >(
   providerId: T,
   options: TSettingsMap[T & keyof TSettingsMap],
   params: Record<string, unknown> & { model: string | unknown },
-  plugins?: AiPlugin[]
+  plugins?: AiPlugin[],
 ): Promise<unknown> {
-  const executor = await createExecutor<TSettingsMap, T>(providerId, options, plugins)
-  return executor.rerank(params)
+  const executor = await createExecutor<TSettingsMap, T>(
+    providerId,
+    options,
+    plugins,
+  );
+  return executor.rerank(params);
 }
 
 // === Agent ===
-export { createAgent } from '../agents'
-export type { CreateAgentOptions } from '../agents'
+export { createAgent } from '../agents';
+export type { CreateAgentOptions } from '../agents';

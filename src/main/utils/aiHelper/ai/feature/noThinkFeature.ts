@@ -1,5 +1,5 @@
 // info noThink Feature
-// info 参考 cherry-studio src/main/ai/runtime/aiSdk/params/features/noThink.ts
+// info  src/main/ai/runtime/aiSdk/params/features/noThink.ts
 // info 为 OVMS 后端自动追加 /no_think 后缀到用户消息末尾
 // info 当存在 MCP 工具且 Provider 为 OVMS 时激活
 
@@ -28,25 +28,32 @@ function createNoThinkPlugin(): AiPlugin {
           const lastContent = content[content.length - 1];
 
           // info 最后一个内容是 text 类型时追加后缀
-          if (lastContent && lastContent.type === 'text' && typeof lastContent.text === 'string') {
+          if (
+            lastContent &&
+            lastContent.type === 'text' &&
+            typeof lastContent.text === 'string'
+          ) {
             // info 避免重复追加
             if (!(lastContent.text as string).endsWith('/no_think')) {
               return {
                 ...message,
                 content: [
                   ...content.slice(0, -1),
-                  { ...lastContent, text: (lastContent.text as string) + ' /no_think' }
-                ]
+                  {
+                    ...lastContent,
+                    text: (lastContent.text as string) + ' /no_think',
+                  },
+                ],
               };
             }
           }
 
           return message;
-        }
+        },
       );
 
       return { ...p, prompt: messages };
-    }
+    },
   } as AiPlugin;
 }
 
@@ -54,8 +61,11 @@ function createNoThinkPlugin(): AiPlugin {
 export const noThinkFeature: RequestFeature = {
   name: 'no-think',
   applies: (scope) => {
-    const providerId = scope.sdkConfig?.providerId ?? (scope.provider?.id as string | undefined) ?? '';
+    const providerId =
+      scope.sdkConfig?.providerId ??
+      (scope.provider?.id as string | undefined) ??
+      '';
     return providerId === 'ovms' && scope.mcpToolIds.size > 0;
   },
-  contributeModelAdapters: () => [createNoThinkPlugin()]
+  contributeModelAdapters: () => [createNoThinkPlugin()],
 };

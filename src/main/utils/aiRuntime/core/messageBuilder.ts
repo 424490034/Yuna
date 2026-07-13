@@ -66,7 +66,9 @@ function assembleSystemPrompt(
   // info 告知模型有哪些工具被延迟曝光，可用 tool_search 发现、tool_invoke 调用
   // info 对齐 cherry-studio assembleSystemPrompt：避免无延迟工具时浪费 token
   if (params.deferredToolEntries && params.deferredToolEntries.length > 0) {
-    const deferredPrompt = getDeferredToolsSystemPrompt(params.deferredToolEntries);
+    const deferredPrompt = getDeferredToolsSystemPrompt(
+      params.deferredToolEntries,
+    );
     if (deferredPrompt) {
       result = `${result}\n\n${deferredPrompt}`;
     }
@@ -131,7 +133,10 @@ function sanitizeContextMessages(messages: ModelMessage[]): ModelMessage[] {
       });
       // info 若过滤后 part 为空，跳过整条消息
       if (filteredParts.length === 0) continue;
-      result.push({ ...msg, content: filteredParts as unknown } as ModelMessage);
+      result.push({
+        ...msg,
+        content: filteredParts as unknown,
+      } as ModelMessage);
     } else {
       result.push(msg);
     }
@@ -142,7 +147,9 @@ function sanitizeContextMessages(messages: ModelMessage[]): ModelMessage[] {
 
 // info 根据参数构建消息列表
 // info P0-C: 异步入口 — 多模态 part 中的本地文件路径需读取为 data URL 内联
-export async function buildMessages(params: AiRuntimeStreamParams): Promise<ModelMessage[]> {
+export async function buildMessages(
+  params: AiRuntimeStreamParams,
+): Promise<ModelMessage[]> {
   const messages: ModelMessage[] = [];
 
   if (params.contextMessages && params.contextMessages.length > 0) {
@@ -152,7 +159,9 @@ export async function buildMessages(params: AiRuntimeStreamParams): Promise<Mode
 
   // info P0-C: 把 userMessage 中的本地文件 part 内联为 data URL
   const normalizedUserContent = normalizeUserContent(params.userMessage);
-  const resolvedUserContent = await resolveLocalFileParts(normalizedUserContent);
+  const resolvedUserContent = await resolveLocalFileParts(
+    normalizedUserContent,
+  );
 
   messages.push({
     role: 'user',
@@ -164,7 +173,9 @@ export async function buildMessages(params: AiRuntimeStreamParams): Promise<Mode
 }
 
 // info P0-C: 对所有数组 content 的消息做本地文件内联（内部辅助）
-async function resolveMessageFileParts(messages: ModelMessage[]): Promise<ModelMessage[]> {
+async function resolveMessageFileParts(
+  messages: ModelMessage[],
+): Promise<ModelMessage[]> {
   const result: ModelMessage[] = [];
   for (const msg of messages) {
     if (Array.isArray(msg.content)) {
@@ -186,7 +197,9 @@ export function buildSystemPrompt(params: AiRuntimeStreamParams): string {
 // info 默认：stepCountIs(maxSteps) + hasNoToolCalls()
 // info 可选：maxToolCalls 工具调用次数上限 + customStopWhen（Edge 等场景注入额外停止条件）
 // info TD3: 类型收窄 any[] → StopCondition<ToolSet>[]，消除 any 用法
-function buildStopWhenConditions(params: AiRuntimeStreamParams): StopCondition<ToolSet>[] {
+function buildStopWhenConditions(
+  params: AiRuntimeStreamParams,
+): StopCondition<ToolSet>[] {
   const conditions: StopCondition<ToolSet>[] = [
     stepCountIs(params.maxSteps ?? DEFAULT_MAX_STEPS),
     hasNoToolCalls(),
@@ -249,9 +262,12 @@ export function buildAgentSettings(
   hooks?: HooksRunner,
 ): ToolLoopAgentSettings<never, ToolSet, never> {
   // info F14: 为所有工具的 execute 包装 onToolExecutionStart/End 钩子
-  // info 参考 cherry-studio Agent.ts:63 — wrapToolsWithExecutionHooks(params.tools, hooks)
+  // info  Agent.ts:63 — wrapToolsWithExecutionHooks(params.tools, hooks)
   const wrappedTools = hooks
-    ? wrapToolsWithExecutionHooks(params.tools as Record<string, unknown>, hooks)
+    ? wrapToolsWithExecutionHooks(
+        params.tools as Record<string, unknown>,
+        hooks,
+      )
     : params.tools;
 
   // info N18: 按 activeTools 过滤工具子集（始终保留 meta-tools）
@@ -279,8 +295,7 @@ export function buildAgentSettings(
     // info W-1 修复：与 requestContext.ts:20 的空对象判定保持一致
     // info   requestContext.ts 用 Object.keys().length === 0 跳过 AsyncLocalStorage 注入
     // info   此处用同条件跳过 experimental_context 注入，避免两通道在空对象场景下行为分叉
-    ...(params.requestContext &&
-    Object.keys(params.requestContext).length > 0
+    ...(params.requestContext && Object.keys(params.requestContext).length > 0
       ? { experimental_context: params.requestContext }
       : {}),
   };
@@ -314,7 +329,8 @@ export function buildAgentSettings(
         if (hooksResult) {
           merged = { ...merged, ...hooksResult };
         }
-        return merged as Awaited<ReturnType<typeof hooksPrepareStep>> | undefined;
+        return merged as
+          Awaited<ReturnType<typeof hooksPrepareStep>> | undefined;
       };
     } else if (externalPrepareStep) {
       settings.prepareStep = externalPrepareStep;

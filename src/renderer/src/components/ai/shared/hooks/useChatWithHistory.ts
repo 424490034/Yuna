@@ -1,6 +1,6 @@
 // info useChatWithHistory — 使用 ai SDK Chat + useChat 实现流式对话
 // info 基于 IpcChatTransport (nodeServer + IPC 事件)，替换旧的 useStreamChat (POST + 模拟流式)
-// info 参考 cherry-studio 的 useChatWithHistory 架构
+// info  的 useChatWithHistory 架构
 // info F73: per-chatId 状态隔离 — 每个标签页/终端独立 Chat 实例，切换不丢消息、后台流不中断
 
 import { useEffect, useMemo, useCallback } from 'react';
@@ -96,11 +96,14 @@ export function useChatWithHistory(
   // info 映射 ChatHistoryMessage[] → UIMessage[]
   const uiMessages = useMemo<UIMessage[]>(
     () =>
-      initialMessages.map((m) => ({
-        id: m.id,
-        role: m.role,
-        parts: [{ type: 'text' as const, text: m.content }],
-      } as UIMessage)),
+      initialMessages.map(
+        (m) =>
+          ({
+            id: m.id,
+            role: m.role,
+            parts: [{ type: 'text' as const, text: m.content }],
+          }) as UIMessage,
+      ),
     [initialMessages],
   );
 
@@ -124,10 +127,16 @@ export function useChatWithHistory(
   const chatMessages = useMemo<ChatHistoryMessage[]>(
     () =>
       aiMessages.map((m: UIMessage) => {
-        const messageText = m.parts
-          ?.filter((p: { type: string; text?: string }): p is { type: 'text'; text: string } => p.type === 'text')
-          .map((p: { type: 'text'; text: string }) => p.text)
-          .join('') ?? '';
+        const messageText =
+          m.parts
+            ?.filter(
+              (p: {
+                type: string;
+                text?: string;
+              }): p is { type: 'text'; text: string } => p.type === 'text',
+            )
+            .map((p: { type: 'text'; text: string }) => p.text)
+            .join('') ?? '';
         return {
           id: m.id,
           role: m.role as 'user' | 'assistant',

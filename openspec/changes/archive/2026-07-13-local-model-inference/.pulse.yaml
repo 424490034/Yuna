@@ -1,10 +1,10 @@
-workflow: full
+﻿workflow: full
 phase: build
 issue_id: null
 issue_type: story
 context_compression: beta
-build_mode: null
-build_pause: plan-ready
+build_mode: executing-plans
+build_pause: null
 subagent_dispatch: null
 tdd_mode: null
 isolation: branch

@@ -1,5 +1,5 @@
 // info Qwen 思考模式 Feature
-// info 参考 cherry-studio src/main/ai/runtime/aiSdk/params/features/qwenThinking.ts
+// info  src/main/ai/runtime/aiSdk/params/features/qwenThinking.ts
 // info 为不支持 enable_thinking 参数的 Qwen 模型通过 /think 后缀控制思考模式
 
 import type { AiPlugin } from '../../aiCore/core/plugins/types';
@@ -24,7 +24,8 @@ function createQwenThinkingPlugin(enableThinking: boolean): AiPlugin {
       const messages = (p.prompt as Array<Record<string, unknown>>).map(
         (message: Record<string, unknown>) => {
           // info 仅处理用户消息
-          if (message.role !== 'user' || !Array.isArray(message.content)) return message;
+          if (message.role !== 'user' || !Array.isArray(message.content))
+            return message;
 
           const content = message.content as Array<Record<string, unknown>>;
           const newContent = content.map((part: Record<string, unknown>) => {
@@ -36,25 +37,34 @@ function createQwenThinkingPlugin(enableThinking: boolean): AiPlugin {
               }
               // info 已有相反后缀的消息替换
               if (text.endsWith(oppositeSuffix)) {
-                return { ...part, text: text.slice(0, -oppositeSuffix.length) + suffix };
+                return {
+                  ...part,
+                  text: text.slice(0, -oppositeSuffix.length) + suffix,
+                };
               }
             }
             return part;
           });
 
           return { ...message, content: newContent };
-        }
+        },
       );
 
       return { ...p, prompt: messages };
-    }
+    },
   } as AiPlugin;
 }
 
 // info 判断模型是否为支持思考 token 的 Qwen 模型
 function isSupportedThinkingTokenQwenModel(modelId: string): boolean {
   const lower = modelId.toLowerCase();
-  return lower.includes('qwen') && !lower.includes('qwen3.5') && !lower.includes('qwen3-7') && !lower.includes('qwen3-8') && !lower.includes('qwen3-9');
+  return (
+    lower.includes('qwen') &&
+    !lower.includes('qwen3.5') &&
+    !lower.includes('qwen3-7') &&
+    !lower.includes('qwen3-8') &&
+    !lower.includes('qwen3-9')
+  );
 }
 
 // info Qwen 思考 Feature
@@ -77,5 +87,5 @@ export const qwenThinkingFeature: RequestFeature = {
     const enableThinking = settings?.reasoning_effort !== undefined;
 
     return [createQwenThinkingPlugin(enableThinking)];
-  }
+  },
 };

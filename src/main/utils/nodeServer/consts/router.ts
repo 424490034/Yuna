@@ -929,6 +929,13 @@ export enum NodeIPCServerUrl {
   SkillManagerRefreshHash = '/skill-manager/refresh-hash',
   SkillManagerSearch = '/skill-manager/search',
 
+  // info Prompt 管理
+  PromptList = '/prompt/list',
+  PromptDetail = '/prompt/detail',
+  PromptCreate = '/prompt/create',
+  PromptUpdate = '/prompt/update',
+  PromptDelete = '/prompt/delete',
+
   // info MCP 管理器
   McpListServers = '/mcp/list-servers',
   McpAddServer = '/mcp/add-server',
@@ -994,6 +1001,20 @@ export enum NodeIPCServerUrl {
   // info Notepad 编辑器 - 文件读写
   NotepadReadFile = '/notepad/read-file',
   NotepadWriteFile = '/notepad/write-file',
+
+  // info 本地模型管理
+  LocalModelStatus = '/ai/local-model/status',
+  LocalModelDownload = '/ai/local-model/download',
+  LocalModelCancel = '/ai/local-model/cancel',
+  LocalModelRemove = '/ai/local-model/remove',
+
+  // info 文件处理器配置
+  FileProcessorList = '/ai/file-processor/list',
+  FileProcessorConfig = '/ai/file-processor/config',
+  FileProcessorSetDefault = '/ai/file-processor/set-default',
+
+  // info OCR 执行
+  OcrProcess = '/ai/ocr/process',
 }
 
 export enum RequestRequestEnum {

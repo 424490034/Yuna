@@ -18,6 +18,7 @@ import {
 } from '../../consts/knowledgeForm';
 import { Collapse, InputNumber, Radio, Slider } from 'antd';
 import styled from 'styled-components';
+import LocalEmbeddingDownloadButton from './LocalEmbeddingDownloadButton';
 
 // info 可滚动表单内容区域（最大高度400px，超出滚动）
 const ScrollableFormBody = styled.div`
@@ -69,6 +70,17 @@ export const KnowledgeOperateForm = ({
       refresh();
     },
     [createKnowledge, editKnowledge, editingItem, onClose, refresh, success],
+  );
+
+  // 本地 embedding 下载完成后自动选择
+  const handleLocalEmbeddingSelected = useCallback(
+    (modelId: string, dimensions: number) => {
+      form.setFieldsValue({
+        [KnowledgeOperateFormKeys.EmbeddingModelId]: modelId,
+        [KnowledgeOperateFormKeys.Dimensions]: dimensions,
+      });
+    },
+    [form],
   );
 
   const initialValues = useMemo<KnowledgeOperateFormValues | undefined>(() => {
@@ -209,7 +221,12 @@ export const KnowledgeOperateForm = ({
                     name={KnowledgeOperateFormKeys.EmbeddingModelId}
                     tooltip="选择支持 embedding 的模型，格式 providerKey/modelId。不选则仅使用关键词搜索"
                   >
-                    <Input placeholder="例: openai/text-embedding-3-small" />
+                    <Input
+                      placeholder="例: openai/text-embedding-3-small"
+                      suffix={
+                        <LocalEmbeddingDownloadButton onSelected={handleLocalEmbeddingSelected} />
+                      }
+                    />
                   </Form.Item>
 
                   {/* info 向量维度输入 */}

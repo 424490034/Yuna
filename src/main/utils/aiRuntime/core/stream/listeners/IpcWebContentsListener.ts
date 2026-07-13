@@ -1,5 +1,5 @@
 // info IpcWebContentsListener — 将 StreamManager 的 chunk/done/error 事件通过 IPC 推送到渲染进程
-// info 参考 cherry-studio 的 WebContentsListener 模式，适配 nodeServer 架构
+// info  的 WebContentsListener 模式，适配 nodeServer 架构
 // info F72: 内置 ChatChunk → AI SDK UIMessageChunk 格式转换
 // info 确保发送到渲染进程的 chunk 符合 AI SDK useChat 期望的 text-start→text-delta→text-end 协议
 
@@ -300,7 +300,7 @@ export class IpcWebContentsListener implements StreamListener {
   }
 
   // info P1-A: 终止时为所有未完成的工具调用补发 tool-output-error
-  // info 参考 cherry-studio finalizeInterruptedParts — 防止 UI 永远显示 "loading"
+  // info  finalizeInterruptedParts — 防止 UI 永远显示 "loading"
   // info 在 onPaused / onError 之前调用，确保渲染端 tool UI 进入终止状态
   private finalizeInterruptedTools(topicId: string, reason: string): void {
     if (this.textState.pendingTools.size === 0) return;
@@ -452,7 +452,10 @@ export class IpcWebContentsListener implements StreamListener {
         // info 保存最近 toolCallId，用于 tool-approval-request 对齐
         this.textState.lastToolCallId = toolId;
         // info P1-A: 记入 pending 等待 tool-result 配对
-        this.textState.pendingTools.set(toolId, { toolCallId: toolId, toolName: chunk.toolName });
+        this.textState.pendingTools.set(toolId, {
+          toolCallId: toolId,
+          toolName: chunk.toolName,
+        });
         result.push({
           type: 'tool-input-start',
           toolCallId: toolId,
@@ -478,7 +481,8 @@ export class IpcWebContentsListener implements StreamListener {
           }
         }
         // info 若无匹配（孤儿 tool-result），退回旧逻辑生成新 ID（兼容性兜底）
-        const toolId = matchedId ?? `tool-${++this.textState.toolCounter}-${chunk.toolName}`;
+        const toolId =
+          matchedId ?? `tool-${++this.textState.toolCounter}-${chunk.toolName}`;
         if (matchedId) {
           this.textState.pendingTools.delete(matchedId);
         }

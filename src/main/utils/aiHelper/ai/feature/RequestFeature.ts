@@ -1,5 +1,5 @@
 // info Feature 接口定义
-// info 参考 cherry-studio src/main/ai/runtime/aiSdk/params/feature.ts
+// info  src/main/ai/runtime/aiSdk/params/feature.ts
 // info 声明式插件：每个 Feature 独立可测试，按 Provider 差异注入适配逻辑
 // info 第四轮同步：新增 contributeStopConditions（A7），与 cherry-studio 接口对齐
 

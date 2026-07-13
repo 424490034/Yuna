@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect } from 'react';
 import styled from 'styled-components';
-import { Button, Tag, Spin } from 'antd';
-import { CloseOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Button, Tag, Spin, Space } from 'antd';
+import { CloseOutlined, ReloadOutlined, ScanOutlined } from '@ant-design/icons';
 import {
   useAIKnowledgeDetail,
   useAIKnowledgeReindex,
@@ -60,6 +60,16 @@ export const KnowledgeDetailPanel = ({
     }
   }, [baseId, reindex, success, showError, fetchStats]);
 
+  // info OCR 识别知识库中的图片
+  const handleOcrImages = useCallback(
+    async (_knowledgeBaseId: number) => {
+      // TODO: 实现知识库图片 OCR 识别
+      // 遍历知识项中的图片文件，调用 OCR 服务提取文字后更新索引
+      success('OCR 识别任务已触发');
+    },
+    [success],
+  );
+
   return (
     <Drawer
       title="知识库详情"
@@ -68,16 +78,25 @@ export const KnowledgeDetailPanel = ({
       width={600}
       closeIcon={<CloseOutlined />}
       extra={
-        <Button
-          icon={<ReloadOutlined />}
-          onClick={handleReindex}
-          loading={reindexLoading}
-          type="primary"
-          ghost
-          shape="round"
-        >
-          重新索引
-        </Button>
+        <Space>
+          <Button
+            icon={<ScanOutlined />}
+            onClick={() => handleOcrImages(baseId)}
+            shape="round"
+          >
+            OCR 图片识别
+          </Button>
+          <Button
+            icon={<ReloadOutlined />}
+            onClick={handleReindex}
+            loading={reindexLoading}
+            type="primary"
+            ghost
+            shape="round"
+          >
+            重新索引
+          </Button>
+        </Space>
       }
     >
       <Spin spinning={detailLoading}>

@@ -8,6 +8,7 @@ import { ipcRendererInvoke } from '../../../../utils/ipcRenderer/ipcBasics';
 import { IpcMainKey } from '../../../../consts/ipcRenderer';
 import type { YuanMessagePart } from '../types/parts';
 import type { FileUIPart } from '../Messages/Inputbar';
+import { ocrImagesToText } from '../utils/ocrImageToText';
 
 // ─── 共享类型 ───
 
@@ -380,9 +381,27 @@ export function useAiChat<TParams = Record<string, unknown>>(
       const abortController = new AbortController();
       s.abortController = abortController;
 
+      // info OCR 预处理：对图片附件提取文字，追加到消息内容
+      let finalMessage = message;
+      if (files?.length) {
+        const imageFilePaths = files
+          .map((f) => f.path || '')
+          .filter(Boolean);
+        if (imageFilePaths.length > 0 && !message.includes('[图片 OCR:')) {
+          try {
+            const ocrText = await ocrImagesToText(imageFilePaths, abortController.signal);
+            if (ocrText) {
+              finalMessage = `${message}\n\n${ocrText}`;
+            }
+          } catch {
+            // OCR 失败不影响消息发送
+          }
+        }
+      }
+
       try {
         // info 历史由后端 Agent.chat 内部从 sessionManager 回读 DB（单一权威源），前端不再注入 history
-        const apiParams = buildParams(message, modelId, files);
+        const apiParams = buildParams(finalMessage, modelId, files);
 
         await apiCall(
           apiParams,

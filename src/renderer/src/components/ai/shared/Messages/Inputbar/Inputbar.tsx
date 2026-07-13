@@ -26,6 +26,7 @@ import type { SendMessagePayload, FileUIPart, ModelInfo } from './types';
 import { getModelIconPath } from '../../../../../features/openclaw/lib/model-icons';
 import McpConnectionBadge from './McpConnectionBadge';
 import { FileSupportTags } from './FileSupportTags';
+import { useOcrPreprocess } from './useOcrPreprocess';
 
 // info Sender 实例引用类型
 type SenderRef = GetRef<typeof Sender>;
@@ -92,6 +93,8 @@ export interface InputbarProps {
   senderPrefix?: ReactNode;
   // info 预构建模型菜单项（带 provider 图标），优先于 models 使用
   menuItems?: NonNullable<MenuProps['items']>;
+  // info 是否启用 OCR 预处理（发送图片前自动提取文字）
+  enableOcr?: boolean;
 }
 
 // info 预设快捷短语列表
@@ -192,6 +195,7 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     aboveSender,
     senderPrefix,
     menuItems,
+    enableOcr = false,
   } = props;
 
   // info 输入文本状态
@@ -214,6 +218,9 @@ export function Inputbar(props: InputbarProps): JSX.Element {
 
   // info Attachments 引用（用于粘贴文件时程序化添加）
   const attachmentsRef = useRef<AttachmentsRef>(null);
+
+  // info OCR 预处理
+  const { preprocessWithOcr } = useOcrPreprocess();
 
   // info 输入栏根节点引用（用于修复 antdx #1873 空格拦截）
   const barRef = useRef<HTMLDivElement>(null);
@@ -249,9 +256,19 @@ export function Inputbar(props: InputbarProps): JSX.Element {
       const fileParts =
         files.length > 0 ? await convertToFileUIParts(files) : [];
 
+      // info OCR 预处理：对图片附件提取文字
+      let ocrText = '';
+      if (enableOcr && fileParts.length > 0) {
+        try {
+          ocrText = await preprocessWithOcr(fileParts);
+        } catch {
+          // OCR 失败不影响消息发送
+        }
+      }
+
       // info 组装发送负载
       const payload: SendMessagePayload = {
-        text: trimmed,
+        text: ocrText ? `${trimmed}\n\n${ocrText}` : trimmed,
         files: fileParts.length > 0 ? fileParts : undefined,
         webSearch: webSearchEnabled || undefined,
         thinking: thinkingEnabled || undefined,
@@ -270,6 +287,8 @@ export function Inputbar(props: InputbarProps): JSX.Element {
       webSearchEnabled,
       thinkingEnabled,
       onSubmit,
+      enableOcr,
+      preprocessWithOcr,
     ],
   );
 

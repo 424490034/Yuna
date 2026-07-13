@@ -11,8 +11,10 @@ export type {
 // info 导入内部使用的模块
 import { ToolRegistry } from './ToolRegistry';
 import { registerBuiltinTools } from './builtins/index';
+import { registerLegacyTools } from './registerLegacyTools';
 export { ToolRegistry } from './ToolRegistry';
 export { registerBuiltinTools } from './builtins/index';
+export { registerLegacyTools } from './registerLegacyTools';
 
 export {
   createWebSearchToolEntry,
@@ -196,6 +198,8 @@ export function getToolRegistry(): ToolRegistry {
     toolRegistryInstance = new ToolRegistry();
     // info 注册内置工具
     registerBuiltinTools(toolRegistryInstance);
+    // info 注册旧工具（defer: always，通过 meta-tools 按需发现）
+    registerLegacyTools(toolRegistryInstance);
     // info 触发 policySnapshot 初始化（注入到 toolAdapter 的 globalPolicySnapshot）
     getPolicySnapshot();
     // info 触发 approvalRegistry 初始化（注入到 IPC handler 的 dispatch 路径）

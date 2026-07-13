@@ -61,6 +61,14 @@ interface BuiltinSettingsFormValues {
   fetchMaxContentKB: number;
   // info memory 图谱文件路径
   memoryGraphFilePath: string;
+  // info Brave Search API Key
+  braveSearchApiKey: string;
+  // info Dify API Key
+  difyKnowledgeApiKey: string;
+  // info Dify API 地址
+  difyKnowledgeApiHost: string;
+  // info 滴滴出行 API Key
+  didiMcpApiKey: string;
 }
 
 // info 组件 Props
@@ -72,7 +80,10 @@ interface BuiltinSettingsModalProps {
 }
 
 // info 内置 server 全局设置弹窗
-export const BuiltinSettingsModal: React.FC<BuiltinSettingsModalProps> = ({ open, onClose }) => {
+export const BuiltinSettingsModal: React.FC<BuiltinSettingsModalProps> = ({
+  open,
+  onClose,
+}) => {
   const [form] = Form.useForm<BuiltinSettingsFormValues>();
   const [settingsResult, settingsRefresh] = useMcpBuiltinSettings();
   const [updateResult, updateSetting] = useMcpUpdateBuiltinSetting();
@@ -86,6 +97,9 @@ export const BuiltinSettingsModal: React.FC<BuiltinSettingsModalProps> = ({ open
           filesystem?: { allowedRoots?: string[] };
           fetch?: { timeoutMs?: number; maxContentLength?: number };
           memory?: { graphFilePath?: string };
+          braveSearch?: { apiKey?: string };
+          difyKnowledge?: { apiKey?: string; apiHost?: string };
+          didiMcp?: { apiKey?: string };
         }
       | undefined;
     return data;
@@ -97,41 +111,67 @@ export const BuiltinSettingsModal: React.FC<BuiltinSettingsModalProps> = ({ open
       form.setFieldsValue({
         filesystemRoots: (settings.filesystem?.allowedRoots || []).join('\n'),
         fetchTimeoutMs: settings.fetch?.timeoutMs ?? 30000,
-        fetchMaxContentKB: Math.floor((settings.fetch?.maxContentLength ?? 5242880) / 1024),
+        fetchMaxContentKB: Math.floor(
+          (settings.fetch?.maxContentLength ?? 5242880) / 1024,
+        ),
         memoryGraphFilePath: settings.memory?.graphFilePath ?? '',
+        braveSearchApiKey: settings.braveSearch?.apiKey ?? '',
+        difyKnowledgeApiKey: settings.difyKnowledge?.apiKey ?? '',
+        difyKnowledgeApiHost: settings.difyKnowledge?.apiHost ?? '',
+        didiMcpApiKey: settings.didiMcp?.apiKey ?? '',
       });
     }
   }, [open, settings, form]);
 
   // info 提交保存
-  const handleFinish = useCallback(async (values: BuiltinSettingsFormValues) => {
-    const roots = values.filesystemRoots
-      .split('\n')
-      .map((r) => r.trim())
-      .filter(Boolean);
-    await updateSetting({
-      data: {
-        patch: {
-          filesystem: { allowedRoots: roots },
-          fetch: {
-            timeoutMs: values.fetchTimeoutMs,
-            maxContentLength: values.fetchMaxContentKB * 1024,
+  const handleFinish = useCallback(
+    async (values: BuiltinSettingsFormValues) => {
+      const roots = values.filesystemRoots
+        .split('\n')
+        .map((r) => r.trim())
+        .filter(Boolean);
+      await updateSetting({
+        data: {
+          patch: {
+            filesystem: { allowedRoots: roots },
+            fetch: {
+              timeoutMs: values.fetchTimeoutMs,
+              maxContentLength: values.fetchMaxContentKB * 1024,
+            },
+            memory: { graphFilePath: values.memoryGraphFilePath.trim() },
+            braveSearch: { apiKey: values.braveSearchApiKey.trim() },
+            difyKnowledge: {
+              apiKey: values.difyKnowledgeApiKey.trim(),
+              apiHost: values.difyKnowledgeApiHost.trim(),
+            },
+            didiMcp: { apiKey: values.didiMcpApiKey.trim() },
           },
-          memory: { graphFilePath: values.memoryGraphFilePath.trim() },
         },
-      },
-    });
-    message.success('设置已保存,重启应用后生效');
-    settingsRefresh();
-    onClose();
-  }, [updateSetting, settingsRefresh, onClose]);
+      });
+      message.success('设置已保存,重启应用后生效');
+      settingsRefresh();
+      onClose();
+    },
+    [updateSetting, settingsRefresh, onClose],
+  );
 
   return (
-    <Modal title="内置 MCP 设置" open={open} onCancel={onClose} footer={false} width={560}>
+    <Modal
+      title="内置 MCP 设置"
+      open={open}
+      onCancel={onClose}
+      footer={false}
+      width={560}
+    >
       <ContentWrapper>
         <HintText>
-          内置 server(filesystem / fetch / memory / sequentialthinking)开箱即用,不可删除。
-          以下参数修改后<Tag color="orange" style={{ margin: '0 4px' }}>需重启生效</Tag>。
+          内置 server(filesystem / fetch / memory / sequentialthinking /
+          python)开箱即用,不可删除。 brave-search / dify-knowledge / didi-mcp
+          需配置 API Key 才会启动。 以下参数修改后
+          <Tag color="orange" style={{ margin: '0 4px' }}>
+            需重启生效
+          </Tag>
+          。
         </HintText>
         <Form form={form} layout="vertical" onFinish={handleFinish}>
           <ScrollableFormBody>
@@ -148,10 +188,20 @@ export const BuiltinSettingsModal: React.FC<BuiltinSettingsModalProps> = ({ open
 
             <SectionTitle>网页抓取 (fetch)</SectionTitle>
             <Form.Item name="fetchTimeoutMs" label="请求超时(毫秒)">
-              <InputNumber min={5000} max={120000} step={1000} style={{ width: '100%' }} />
+              <InputNumber
+                min={5000}
+                max={120000}
+                step={1000}
+                style={{ width: '100%' }}
+              />
             </Form.Item>
             <Form.Item name="fetchMaxContentKB" label="最大内容长度(KB)">
-              <InputNumber min={100} max={51200} step={100} style={{ width: '100%' }} />
+              <InputNumber
+                min={100}
+                max={51200}
+                step={100}
+                style={{ width: '100%' }}
+              />
             </Form.Item>
 
             <Divider />
@@ -163,6 +213,58 @@ export const BuiltinSettingsModal: React.FC<BuiltinSettingsModalProps> = ({ open
               tooltip="空则使用默认路径(程序数据目录)"
             >
               <Input placeholder="留空使用默认路径" />
+            </Form.Item>
+
+            <Divider />
+
+            <SectionTitle>Brave 搜索 (brave-search)</SectionTitle>
+            <HintText>
+              需要 <Tag color="blue">BRAVE_API_KEY</Tag>，未配置时该 server
+              不会启动。
+            </HintText>
+            <Form.Item
+              name="braveSearchApiKey"
+              label="Brave Search API Key"
+              tooltip="https://brave.com/search/api/"
+            >
+              <Input.Password placeholder="输入 Brave Search API Key" />
+            </Form.Item>
+
+            <Divider />
+
+            <SectionTitle>Dify 知识库 (dify-knowledge)</SectionTitle>
+            <HintText>
+              需要 <Tag color="blue">DIFY_KEY</Tag> + Dify API 地址，未配置时该
+              server 不会启动。
+            </HintText>
+            <Form.Item
+              name="difyKnowledgeApiKey"
+              label="Dify API Key"
+              tooltip="Dify 应用设置 → API 访问 → API Secret"
+            >
+              <Input.Password placeholder="输入 Dify API Key" />
+            </Form.Item>
+            <Form.Item
+              name="difyKnowledgeApiHost"
+              label="Dify API 地址"
+              tooltip="官方云: https://api.dify.ai/v1，自部署: http://your-host/v1"
+            >
+              <Input placeholder="https://api.dify.ai/v1" />
+            </Form.Item>
+
+            <Divider />
+
+            <SectionTitle>滴滴出行 (didi-mcp)</SectionTitle>
+            <HintText>
+              需要 <Tag color="blue">DIDI_API_KEY</Tag>，未配置时该 server
+              不会启动。仅中国大陆可用。
+            </HintText>
+            <Form.Item
+              name="didiMcpApiKey"
+              label="滴滴出行 API Key"
+              tooltip="https://mcp.didichuxing.com"
+            >
+              <Input.Password placeholder="输入滴滴出行 API Key" />
             </Form.Item>
           </ScrollableFormBody>
 
@@ -177,4 +279,3 @@ export const BuiltinSettingsModal: React.FC<BuiltinSettingsModalProps> = ({ open
     </Modal>
   );
 };
-

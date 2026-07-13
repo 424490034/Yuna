@@ -8,6 +8,11 @@ import { createSequentialThinkingServer } from './sequentialthinking';
 import { createFetchServer } from './fetch';
 import { createMemoryServer } from './memory';
 import { createFilesystemServer } from './filesystem';
+import { createSkillsServer } from './skills';
+import { createPythonServer } from './python/index';
+import { createBraveSearchServer } from './braveSearch/index';
+import { createDifyKnowledgeServer } from './difyKnowledge/index';
+import { createDiDiMcpServer } from './didiMcp/index';
 import { getBuiltinMcpSettings } from './builtinSettings';
 
 // info filesystem 默认允许目录(用户主目录下的 Documents,可由全局设置覆盖)
@@ -79,5 +84,73 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
       return createFilesystemServer({ allowedRoots: roots });
     },
   },
+  {
+    builtinId: 'builtin.skills',
+    name: 'skills',
+    displayName: '技能管理',
+    description: '搜索、安装、卸载、创建和管理 AI 技能(Skills)',
+    transport: 'inMemory',
+    autoStart: true,
+    // info 技能管理工具安全,全部自动批准
+    defaultAutoApproveTools: ['skills'],
+    factory: async () => createSkillsServer(),
+  },
+  {
+    builtinId: 'builtin.python',
+    name: 'python',
+    displayName: 'Python 执行',
+    description: '在系统 Python 3 环境中执行 Python 代码',
+    transport: 'inMemory',
+    autoStart: true,
+    defaultAutoApproveTools: [],
+    factory: async () => createPythonServer(),
+  },
+  {
+    builtinId: 'builtin.brave-search',
+    name: 'brave-search',
+    displayName: 'Brave 搜索',
+    description: '通过 Brave Search API 进行网页搜索和本地搜索，需要 BRAVE_API_KEY',
+    transport: 'inMemory',
+    autoStart: true,
+    defaultAutoApproveTools: ['brave_web_search', 'brave_local_search'],
+    defaultEnv: { BRAVE_API_KEY: '' },
+    factory: async () => {
+      const settings = getBuiltinMcpSettings();
+      const key = settings.braveSearch?.apiKey ?? '';
+      return createBraveSearchServer({ BRAVE_API_KEY: key });
+    },
+  },
+  {
+    builtinId: 'builtin.dify-knowledge',
+    name: 'dify-knowledge',
+    displayName: 'Dify 知识库',
+    description: '连接 Dify 知识库进行知识检索和搜索，需要 DIFY_KEY 和 DIFY_API_HOST',
+    transport: 'inMemory',
+    autoStart: false,
+    defaultAutoApproveTools: [],
+    defaultEnv: { DIFY_KEY: '', DIFY_API_HOST: '' },
+    factory: async () => {
+      const settings = getBuiltinMcpSettings();
+      const config = settings.difyKnowledge;
+      return createDifyKnowledgeServer({ DIFY_KEY: config?.apiKey ?? '', DIFY_API_HOST: config?.apiHost ?? '' });
+    },
+  },
+  {
+    builtinId: 'builtin.didi-mcp',
+    name: 'didi-mcp',
+    displayName: '滴滴出行',
+    description: '地图搜索、价格预估、订单管理、司机跟踪等出行服务（仅中国大陆）',
+    transport: 'inMemory',
+    autoStart: false,
+    defaultAutoApproveTools: [],
+    defaultEnv: { DIDI_API_KEY: '' },
+    factory: async () => {
+      const settings = getBuiltinMcpSettings();
+      const key = settings.didiMcp?.apiKey ?? '';
+      return createDiDiMcpServer({ DIDI_API_KEY: key });
+    },
+  },
 ];
+
+export { defaultFilesystemRoots, MEMORY_AUTO_APPROVE_TOOLS };
 

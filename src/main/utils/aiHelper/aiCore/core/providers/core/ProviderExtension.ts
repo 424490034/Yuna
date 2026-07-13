@@ -1,6 +1,6 @@
 /**
  * Provider Extension 类
- * 参考 cherry-studio @cherrystudio/ai-core/src/core/providers/core/ProviderExtension.ts
+ *  @cherrystudio/ai-core/src/core/providers/core/ProviderExtension.ts
  *
  * 核心职责：
  * 1. 定义 Provider 的统一接口
@@ -9,14 +9,18 @@
  * 4. 支持链式配置
  */
 
-import { mergeDeep } from '../../utils'
-import type { PlainObject } from '../../types'
-import type { ProviderCreatorFunction, ProviderExtensionConfig, ProviderVariant } from '../types'
+import { mergeDeep } from '../../utils';
+import type { PlainObject } from '../../types';
+import type {
+  ProviderCreatorFunction,
+  ProviderExtensionConfig,
+  ProviderVariant,
+} from '../types';
 
 /**
  * Provider Extension 实例缓存最大容量
  */
-const MAX_CACHE_SIZE = 10
+const MAX_CACHE_SIZE = 10;
 
 /**
  * Provider Extension 类
@@ -26,23 +30,24 @@ const MAX_CACHE_SIZE = 10
  */
 export class ProviderExtension<
   TSettings = Record<string, unknown>,
-  TConfig extends ProviderExtensionConfig<TSettings, string> = ProviderExtensionConfig<TSettings, string>
+  TConfig extends ProviderExtensionConfig<TSettings, string> =
+    ProviderExtensionConfig<TSettings, string>,
 > {
   /** Provider 实例缓存 - 按 settings hash 存储，LRU 自动清理 */
-  private instances: Map<string, unknown>
+  private instances: Map<string, unknown>;
 
   /** In-flight promise map - 防止并发创建相同 settings 的 provider */
-  private pendingCreations: Map<string, Promise<unknown>> = new Map()
+  private pendingCreations: Map<string, Promise<unknown>> = new Map();
 
   /** 实例创建顺序队列 - 用于 LRU 驱逐 */
-  private instanceOrder: string[] = []
+  private instanceOrder: string[] = [];
 
   constructor(public readonly config: TConfig) {
     if (!config.name) {
-      throw new Error('ProviderExtension: name is required')
+      throw new Error('ProviderExtension: name is required');
     }
 
-    this.instances = new Map<string, unknown>()
+    this.instances = new Map<string, unknown>();
   }
 
   /**
@@ -50,17 +55,17 @@ export class ProviderExtension<
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   static create<const TConfig extends ProviderExtensionConfig<any, string>>(
-    config: TConfig | (() => TConfig)
+    config: TConfig | (() => TConfig),
   ): ProviderExtension<Record<string, unknown>, TConfig> {
-    const resolvedConfig = typeof config === 'function' ? config() : config
-    return new ProviderExtension(resolvedConfig)
+    const resolvedConfig = typeof config === 'function' ? config() : config;
+    return new ProviderExtension(resolvedConfig);
   }
 
   /**
    * Options getter - 只读配置
    */
   get options(): Readonly<Partial<TSettings>> {
-    return Object.freeze({ ...this.config.defaultOptions })
+    return Object.freeze({ ...this.config.defaultOptions });
   }
 
   /**
@@ -69,25 +74,27 @@ export class ProviderExtension<
   private computeHash(settings?: TSettings, variantSuffix?: string): string {
     const baseKey = (() => {
       if (settings === undefined || settings === null) {
-        return 'default'
+        return 'default';
       }
 
       // 按 key 排序后 JSON 序列化，保证稳定性
-      const sortedKeys = Object.keys(settings as Record<string, unknown>).sort()
-      const sorted: Record<string, unknown> = {}
+      const sortedKeys = Object.keys(
+        settings as Record<string, unknown>,
+      ).sort();
+      const sorted: Record<string, unknown> = {};
       for (const key of sortedKeys) {
-        sorted[key] = (settings as Record<string, unknown>)[key]
+        sorted[key] = (settings as Record<string, unknown>)[key];
       }
 
       try {
-        return JSON.stringify(sorted)
+        return JSON.stringify(sorted);
       } catch {
         // 如果 JSON.stringify 失败（如 BigInt），使用安全回退
-        return `settings:${sortedKeys.join(',')}:${Date.now()}`
+        return `settings:${sortedKeys.join(',')}:${Date.now()}`;
       }
-    })()
+    })();
 
-    return variantSuffix ? `${baseKey}:${variantSuffix}` : baseKey
+    return variantSuffix ? `${baseKey}:${variantSuffix}` : baseKey;
   }
 
   /**
@@ -95,9 +102,9 @@ export class ProviderExtension<
    */
   private evictLRU(): void {
     while (this.instanceOrder.length > MAX_CACHE_SIZE) {
-      const oldestKey = this.instanceOrder.shift()
+      const oldestKey = this.instanceOrder.shift();
       if (oldestKey) {
-        this.instances.delete(oldestKey)
+        this.instances.delete(oldestKey);
       }
     }
   }
@@ -106,11 +113,11 @@ export class ProviderExtension<
    * 记录缓存访问 - 将条目移到 LRU 队列末尾
    */
   private touchCache(key: string): void {
-    const index = this.instanceOrder.indexOf(key)
+    const index = this.instanceOrder.indexOf(key);
     if (index !== -1) {
-      this.instanceOrder.splice(index, 1)
+      this.instanceOrder.splice(index, 1);
     }
-    this.instanceOrder.push(key)
+    this.instanceOrder.push(key);
   }
 
   /**
@@ -122,47 +129,57 @@ export class ProviderExtension<
    * @param variantSuffix - 变体后缀
    * @returns Provider 实例
    */
-  async createProvider(settings?: TSettings, variantSuffix?: string): Promise<unknown> {
+  async createProvider(
+    settings?: TSettings,
+    variantSuffix?: string,
+  ): Promise<unknown> {
     // 验证变体存在
     if (variantSuffix) {
-      const variant = this.getVariant(variantSuffix)
+      const variant = this.getVariant(variantSuffix);
       if (!variant) {
-        const availableVariants = this.config.variants?.map((v: ProviderVariant) => v.suffix).join(', ') || 'none'
+        const availableVariants =
+          this.config.variants
+            ?.map((v: ProviderVariant) => v.suffix)
+            .join(', ') || 'none';
         throw new Error(
-          `ProviderExtension "${this.config.name}": variant "${variantSuffix}" not found. Available variants: ${availableVariants}`
-        )
+          `ProviderExtension "${this.config.name}": variant "${variantSuffix}" not found. Available variants: ${availableVariants}`,
+        );
       }
     }
 
     // 合并默认选项和传入设置
     const mergedSettings = mergeDeep(
       (this.config.defaultOptions || {}) as PlainObject,
-      (settings || {}) as PlainObject
-    ) as unknown as TSettings
+      (settings || {}) as PlainObject,
+    ) as unknown as TSettings;
 
-    const hash = this.computeHash(mergedSettings, variantSuffix)
+    const hash = this.computeHash(mergedSettings, variantSuffix);
 
     // 检查缓存
-    const cachedInstance = this.instances.get(hash)
+    const cachedInstance = this.instances.get(hash);
     if (cachedInstance) {
-      this.touchCache(hash)
-      return cachedInstance
+      this.touchCache(hash);
+      return cachedInstance;
     }
 
     // 检查是否有进行中的创建
-    const pending = this.pendingCreations.get(hash)
+    const pending = this.pendingCreations.get(hash);
     if (pending) {
-      return pending
+      return pending;
     }
 
     // 创建新实例
-    const creationPromise = this.doCreateProvider(mergedSettings, variantSuffix, hash)
-    this.pendingCreations.set(hash, creationPromise)
+    const creationPromise = this.doCreateProvider(
+      mergedSettings,
+      variantSuffix,
+      hash,
+    );
+    this.pendingCreations.set(hash, creationPromise);
 
     try {
-      return await creationPromise
+      return await creationPromise;
     } finally {
-      this.pendingCreations.delete(hash)
+      this.pendingCreations.delete(hash);
     }
   }
 
@@ -172,62 +189,77 @@ export class ProviderExtension<
   private async doCreateProvider(
     mergedSettings: TSettings,
     variantSuffix: string | undefined,
-    hash: string
+    hash: string,
   ): Promise<unknown> {
-    let baseProvider: unknown
+    let baseProvider: unknown;
 
     // 创建基础 Provider
     if (this.config.create) {
-      baseProvider = await Promise.resolve(this.config.create(mergedSettings))
+      baseProvider = await Promise.resolve(this.config.create(mergedSettings));
     } else if (this.config.import && this.config.creatorFunctionName) {
-      const module = await this.config.import()
-      const creatorFn = module[this.config.creatorFunctionName]
+      const module = await this.config.import();
+      const creatorFn = module[this.config.creatorFunctionName];
 
       if (!creatorFn || typeof creatorFn !== 'function') {
         throw new Error(
-          `ProviderExtension "${this.config.name}": creatorFunctionName "${this.config.creatorFunctionName}" not found in imported module`
-        )
+          `ProviderExtension "${this.config.name}": creatorFunctionName "${this.config.creatorFunctionName}" not found in imported module`,
+        );
       }
 
       baseProvider = await Promise.resolve(
-        (creatorFn as ProviderCreatorFunction<TSettings>)(mergedSettings)
-      )
+        (creatorFn as ProviderCreatorFunction<TSettings>)(mergedSettings),
+      );
     } else {
       throw new Error(
-        `ProviderExtension "${this.config.name}": cannot create provider, invalid configuration`
-      )
+        `ProviderExtension "${this.config.name}": cannot create provider, invalid configuration`,
+      );
     }
 
     // 处理变体
-    let finalProvider: unknown
+    let finalProvider: unknown;
     if (variantSuffix) {
-      const variant = this.getVariant(variantSuffix)
-      if (variant && (variant as { transform?: (base: unknown, settings: TSettings) => unknown }).transform) {
+      const variant = this.getVariant(variantSuffix);
+      if (
+        variant &&
+        (
+          variant as {
+            transform?: (base: unknown, settings: TSettings) => unknown;
+          }
+        ).transform
+      ) {
         // 缓存基础 provider
-        const baseHash = this.computeHash(mergedSettings)
+        const baseHash = this.computeHash(mergedSettings);
         if (!this.instances.has(baseHash)) {
-          this.instances.set(baseHash, baseProvider)
-          this.instanceOrder.push(baseHash)
-          this.evictLRU()
+          this.instances.set(baseHash, baseProvider);
+          this.instanceOrder.push(baseHash);
+          this.evictLRU();
         }
         // 应用变体转换
-        const variantWithTransform = variant as unknown as { transform: (base: unknown, settings: Record<string, unknown>) => unknown }
+        const variantWithTransform = variant as unknown as {
+          transform: (
+            base: unknown,
+            settings: Record<string, unknown>,
+          ) => unknown;
+        };
         finalProvider = await Promise.resolve(
-          variantWithTransform.transform(baseProvider, mergedSettings as Record<string, unknown>)
-        )
+          variantWithTransform.transform(
+            baseProvider,
+            mergedSettings as Record<string, unknown>,
+          ),
+        );
       } else {
-        finalProvider = baseProvider
+        finalProvider = baseProvider;
       }
     } else {
-      finalProvider = baseProvider
+      finalProvider = baseProvider;
     }
 
     // 存入缓存
-    this.instances.set(hash, finalProvider)
-    this.instanceOrder.push(hash)
-    this.evictLRU()
+    this.instances.set(hash, finalProvider);
+    this.instanceOrder.push(hash);
+    this.evictLRU();
 
-    return finalProvider
+    return finalProvider;
   }
 
   /**
@@ -242,47 +274,49 @@ export class ProviderExtension<
       ...this.config,
       defaultOptions: mergeDeep(
         (this.config.defaultOptions || {}) as PlainObject,
-        (settings as PlainObject) || {}
-      ) as Partial<TSettings>
-    })
+        (settings as PlainObject) || {},
+      ) as Partial<TSettings>,
+    });
   }
 
   /**
    * 获取所有 provider IDs（包含变体和别名）
    */
   getProviderIds(): string[] {
-    const ids = [this.config.name, ...(this.config.aliases || [])]
+    const ids = [this.config.name, ...(this.config.aliases || [])];
 
     if (this.config.variants) {
       for (const variant of this.config.variants) {
-        ids.push(`${this.config.name}-${variant.suffix}`)
+        ids.push(`${this.config.name}-${variant.suffix}`);
       }
     }
 
-    return ids
+    return ids;
   }
 
   /**
    * 检查给定 ID 是否属于此 Extension
    */
   hasProviderId(id: string): boolean {
-    return this.getProviderIds().includes(id)
+    return this.getProviderIds().includes(id);
   }
 
   /**
    * 获取变体配置
    */
   getVariant(suffix: string): ProviderVariant | undefined {
-    return this.config.variants?.find((v: ProviderVariant) => v.suffix === suffix)
+    return this.config.variants?.find(
+      (v: ProviderVariant) => v.suffix === suffix,
+    );
   }
 
   /**
    * 清除所有缓存的 Provider 实例
    */
   clearCache(): void {
-    this.instances.clear()
-    this.pendingCreations.clear()
-    this.instanceOrder = []
+    this.instances.clear();
+    this.pendingCreations.clear();
+    this.instanceOrder = [];
   }
 
   /**
@@ -292,13 +326,13 @@ export class ProviderExtension<
   getCachedProvider(): unknown | undefined {
     // 优先找非变体实例
     for (const [key, value] of this.instances) {
-      if (!key.includes(':')) return value
+      if (!key.includes(':')) return value;
     }
     // 回退到任意实例
     for (const [, value] of this.instances) {
-      return value
+      return value;
     }
-    return undefined
+    return undefined;
   }
 
   /**
@@ -306,10 +340,14 @@ export class ProviderExtension<
    */
   getCacheStats(): { size: number } {
     return {
-      size: this.instances.size
-    }
+      size: this.instances.size,
+    };
   }
 }
 
 // 类型重导出，避免循环引用
-export type { ProviderCreatorFunction, ProviderExtensionConfig, ProviderModule } from '../types'
+export type {
+  ProviderCreatorFunction,
+  ProviderExtensionConfig,
+  ProviderModule,
+} from '../types';
