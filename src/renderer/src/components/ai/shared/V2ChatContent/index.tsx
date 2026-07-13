@@ -217,6 +217,7 @@ function V2ChatContentInner({
               url: fileUrl,
               mediaType: f.type || 'application/octet-stream',
               filename: f.name,
+              path: f.path,
               id: f.uid || `${m.id}-file-${parts.length}`,
               timestamp: m.timestamp,
             } as FilePart);
@@ -344,6 +345,7 @@ function V2ChatContentInner({
             url: fileUrl,
             mediaType: f.type,
             filename: f.name,
+            path: f.path,
             id: f.uid || `${optimisticId}-file-${optimisticParts.length}`,
             timestamp: Date.now(),
           } as FilePart);

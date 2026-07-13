@@ -338,10 +338,11 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
       )}
 
       {/* 文件附件区域 — 使用共享 FileCard 组件（所有 Agent 底层展示能力） */}
+      {/* info 用户消息以文件信息卡片展示（图标+名称+路径），assistant 消息以缩略图预览展示 */}
       {fileParts.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {fileParts.map((part) => (
-            <FileCard key={part.id} part={part} />
+            <FileCard key={part.id} part={part} variant={role === 'user' ? 'info' : 'thumbnail'} />
           ))}
         </div>
       )}

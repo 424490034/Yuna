@@ -87,6 +87,8 @@ export interface FilePart extends BasePart {
   mediaType: string;
   // info 文件名
   filename?: string;
+  // info 原始本地路径（用户消息文件卡片展示用，可选）
+  path?: string;
 }
 
 // info 引用/来源块
