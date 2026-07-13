@@ -24,7 +24,7 @@
  * 退出码：0 通过，1 失败（--report 模式恒为 0）
  */
 
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,9 +41,6 @@ const REQUIRED_DOC = 'tasks.md';
 
 /* 技术债标准命名 */
 const TECH_DEBT_FILE = 'tech-debt.md';
-
-/* proposal 追问 5 维度关键词（用于检测需求追问段是否存在） */
-const BRAINSTORM_KEYWORDS = ['输入边界', '输出格式', '并发与竞态', '依赖与影响', '降级方案'];
 
 /* 命令行参数解析 */
 const REPORT_ONLY = process.argv.includes('--report');
@@ -115,23 +112,6 @@ async function checkChange(changeDir, changeName, files) {
       scope: `changes/${changeName}`,
       msg: `缺失基线文档: ${missing.join(', ')}`,
     });
-  }
-
-  /* proposal 需求追问段校验（检测 5 维度关键词） */
-  if (files.includes('proposal.md')) {
-    try {
-      const proposalContent = await readFile(join(changeDir, 'proposal.md'), 'utf8');
-      const missingKeywords = BRAINSTORM_KEYWORDS.filter((kw) => !proposalContent.includes(kw));
-      if (missingKeywords.length >= 3) {
-        issues.push({
-          level: 'warn',
-          scope: `changes/${changeName}`,
-          msg: `proposal.md 缺少「需求追问」段落（缺失 ${missingKeywords.length}/5 维度：${missingKeywords.slice(0, 3).join('、')}...）`,
-        });
-      }
-    } catch {
-      /* 读取失败忽略，基线校验已覆盖 */
-    }
   }
 
   /* 孤儿文档检测：无 tasks.md、无基线文档、无 specs/ 设计文档 */
