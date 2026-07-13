@@ -1,4 +1,4 @@
-workflow: full
+﻿workflow: full
 phase: archive
 issue_id: null
 issue_type: story
@@ -23,6 +23,6 @@ verification_report: docs/superpowers/reports/2026-07-13-ai-runtime-feature-comp
 branch_status: handled
 created_at: 2026-07-13
 verified_at: 2026-07-13
-archived: false
+archived: true
 handoff_context: openspec/changes/ai-runtime-feature-completion/.pulse/handoff/spec-context.json
 handoff_hash: 659790a25a2f5b67932c60a5ab262bc9975bafaf98e003bdfedf96a1bde2988a
