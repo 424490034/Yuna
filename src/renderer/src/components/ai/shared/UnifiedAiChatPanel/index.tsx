@@ -4,6 +4,7 @@
 
 import { useMemo, type ReactNode } from 'react';
 import { V2ChatContent } from '../V2ChatContent';
+import { XProviderWrapper } from '../providers/XProviderWrapper';
 import type { AiChatPanelConfig } from '../AiChatPanel/types';
 import type { UseAiChatResult } from '../hooks/useAiChat';
 import { AskUserQuestionCard } from './AskUserQuestionCard';
@@ -196,9 +197,10 @@ export function UnifiedAiChatPanel(props: UnifiedAiChatPanelProps): JSX.Element 
   );
 
   return (
-    <PanelWrapper>
-      {/* info 标题栏：带会话管理能力时用完整 ConversationToolbar，否则用简化版（标题 + 关闭） */}
-      {conversationSessions ? (
+    <XProviderWrapper>
+      <PanelWrapper>
+        {/* info 标题栏：带会话管理能力时用完整 ConversationToolbar，否则用简化版（标题 + 关闭） */}
+        {conversationSessions ? (
         <ConversationToolbar
           title={conversationSessions.activeTitle || title || ''}
           sessions={conversationSessions.list}
@@ -248,6 +250,7 @@ export function UnifiedAiChatPanel(props: UnifiedAiChatPanelProps): JSX.Element 
         messagesEndpoint={null}
         onDeleteMessage={deleteMessage}
       />
-    </PanelWrapper>
+      </PanelWrapper>
+    </XProviderWrapper>
   );
 }
