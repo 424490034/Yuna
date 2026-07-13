@@ -1,4 +1,4 @@
-﻿workflow: full
+workflow: full
 phase: verify
 issue_id: null
 issue_type: story
