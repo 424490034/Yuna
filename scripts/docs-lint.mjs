@@ -153,8 +153,8 @@ async function main() {
   for (const dir of allDirs) {
     const changeDir = join(DOCS_DIR, dir);
     if (!(await isDirectory(changeDir))) continue;
-    /* 跳过下划线前缀与点前缀目录 */
-    if (dir.startsWith('_') || dir.startsWith('.')) continue;
+    /* 跳过下划线前缀、点前缀目录和归档容器目录 */
+    if (dir.startsWith('_') || dir.startsWith('.') || dir === 'archive') continue;
 
     const files = await safeReadDir(changeDir);
     await checkChange(changeDir, dir, files);
