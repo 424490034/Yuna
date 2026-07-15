@@ -3,7 +3,7 @@
 import { useCallback, useMemo } from 'react';
 import { useUpdateGlobalTrace } from '../../../../../apis/systemGlobal/trace';
 import { useSystemGlobalQuery } from '../../../../../apis/aiRuntime/traceSettings';
-import type { ElectronControlType } from '../../../../../../../main/utils/nodeServer/types/electron/control';
+
 
 // info Trace 设置 Hook
 // info 返回当前 trace 启用状态、加载状态、切换函数

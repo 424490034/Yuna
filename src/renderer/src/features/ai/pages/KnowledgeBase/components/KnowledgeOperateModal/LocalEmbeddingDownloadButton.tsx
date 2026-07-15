@@ -9,8 +9,6 @@ import {
   LoadingOutlined,
   CheckCircleOutlined,
 } from '@ant-design/icons';
-import { useRequest } from '../../../../../../hooks/useRequest';
-import { NodeIPCServerUrl } from '../../../../../../consts/request';
 import {
   LOCAL_EMBEDDING_UNIQUE_MODEL_ID,
   LOCAL_EMBEDDING_DIMENSIONS,

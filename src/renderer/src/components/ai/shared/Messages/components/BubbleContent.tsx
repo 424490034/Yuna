@@ -26,6 +26,10 @@ import type {
   YuanMessagePart,
   ToolResultPart,
   FilePart,
+  SubagentPart,
+  ErrorPart,
+  CitationPart,
+  DataTranslationPart,
 } from '../../types/parts';
 // 思考链构建工具
 import { buildThoughtChainItemsFromParts } from '../utils/messageThoughtChain';
@@ -36,7 +40,14 @@ import { SubagentBlock, parseSubagentPart } from './SubagentBlock';
 import type { SubagentBlockProps } from './SubagentBlock';
 // 文件附件卡片（所有 Agent 底层共享组件）
 import { FileCard } from './FileCard';
-import type { SubagentPart } from '../../types/parts';
+// 错误块渲染器
+import { ErrorBlock } from './ErrorBlock/ErrorBlock';
+// 引用来源展示组件
+import { Sources } from './ToolRenderers/Sources';
+// Token 指标展示组件
+import { TokenMetrics } from './TokenMetrics/TokenMetrics';
+// 翻译块渲染器
+import { TranslationBlock } from './TranslationBlock/TranslationBlock';
 
 // info 从 parts 中提取子智能体数据（tool-result JSON 或独立 SubagentPart 类型）
 function extractSubagentBlocks(parts: YuanMessagePart[]): SubagentBlockProps[] {
@@ -91,21 +102,6 @@ const ExpandButton = styled.button`
     background: ${Color.TextHoverColor};
     color: ${Color.TextPrimary};
   }
-`;
-
-/** Token 用量展示行 — 小字、独立一行、灰色 */
-const TokenUsageRow = styled.div`
-  margin-top: 8px;
-  font-size: 11px;
-  color: ${Color.TextSecondary};
-  line-height: 1.5;
-  user-select: none;
-  opacity: 0.7;
-`;
-
-/** Token 数值标签 */
-const TokenLabel = styled.span`
-  margin-right: 10px;
 `;
 
 /** 空消息占位提示 — 无文本/思考/工具/文件时显示轻量提示 */
@@ -169,6 +165,24 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
   // 提取文件 parts
   const fileParts = useMemo(
     () => parts.filter((p): p is FilePart => p.type === 'file'),
+    [parts],
+  );
+
+  // 提取错误 parts
+  const errorParts = useMemo(
+    () => parts.filter((p): p is ErrorPart => p.type === 'error'),
+    [parts],
+  );
+
+  // info 提取引用/来源 parts
+  const citationParts = useMemo(
+    () => parts.filter((p): p is CitationPart => p.type === 'citation'),
+    [parts],
+  );
+
+  // info 提取翻译 parts — 翻译结果块
+  const translationParts = useMemo(
+    () => parts.filter((p): p is DataTranslationPart => p.type === 'data-translation'),
     [parts],
   );
 
@@ -332,12 +346,22 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
         !shouldShowThinking &&
         subagentBlocks.length === 0 &&
         fileParts.length === 0 &&
+        translationParts.length === 0 &&
         !parts.some((p) => p.type === 'error' || p.type === 'citation') && (
           <EmptyMessageHint>（无内容）</EmptyMessageHint>
         )
       )}
 
-      {/* 文件附件区域 — 使用共享 FileCard 组件（所有 Agent 底层展示能力） */}
+      {/* 翻译块渲染区域 - 每个翻译 part 渲染为译文/原文切换卡片 */}
+      {translationParts.length > 0 && (
+        <>
+          {translationParts.map((part) => (
+            <TranslationBlock key={part.id} part={part} />
+          ))}
+        </>
+      )}
+
+      {/* 文件附件区域 - 使用共享 FileCard 组件（所有 Agent 底层展示能力） */}
       {/* info 用户消息以文件信息卡片展示（图标+名称+路径），assistant 消息以缩略图预览展示 */}
       {fileParts.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -347,13 +371,23 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
         </div>
       )}
 
-      {/* Token 用量展示 — 仅 assistant 消息且有 token 数据时在末尾小字展示 */}
+      {/* 引用来源区域 - 渲染 CitationPart 列表 */}
+      {citationParts.length > 0 && (
+        <Sources citations={citationParts} />
+      )}
+
+      {/* 错误块渲染区域 - 每个 error part 渲染为友好错误卡片 */}
+      {errorParts.length > 0 && (
+        <>
+          {errorParts.map((part) => (
+            <ErrorBlock key={part.id} part={part} />
+          ))}
+        </>
+      )}
+
+      {/* Token 指标展示 — 仅 assistant 消息且有 token 数据时在末尾展示 */}
       {role === 'assistant' && tokenUsage && tokenUsage.totalTokens > 0 && (
-        <TokenUsageRow>
-          <TokenLabel>↑ {tokenUsage.inputTokens.toLocaleString()}</TokenLabel>
-          <TokenLabel>↓ {tokenUsage.outputTokens.toLocaleString()}</TokenLabel>
-          <TokenLabel>Σ {tokenUsage.totalTokens.toLocaleString()}</TokenLabel>
-        </TokenUsageRow>
+        <TokenMetrics tokenUsage={tokenUsage} />
       )}
     </>
   );

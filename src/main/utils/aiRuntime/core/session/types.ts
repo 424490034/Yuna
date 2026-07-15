@@ -80,10 +80,59 @@ export interface MessageFilePart {
   fileName?: string;
 }
 
-// info 消息内容部分（文本或文件）
-export type MessagePart =
+// info 持久化消息 part 联合类型 — 主进程本地定义，与渲染端 YuanMessagePart 结构兼容
+// info 覆盖 8 种 part 类型：text/reasoning/tool-call/tool-result/error/file/citation/subagent
+// info 额外覆盖 data-translation（消除类型逃逸）
+// info 注意：禁止从渲染端 import 类型（跨进程依赖），此类型为主进程权威源
+export type PersistentMessagePart =
+  // info 文本块
   | { type: 'text'; text: string }
-  | MessageFilePart;
+  // info 推理/思考块
+  | { type: 'reasoning'; text: string; collapsed?: boolean; duration?: number }
+  // info 工具调用块
+  | {
+      type: 'tool-call';
+      toolCallId: string;
+      toolName: string;
+      args: Record<string, unknown>;
+      approvalState?: 'approval-requested' | 'approval-responded';
+      approvalId?: string;
+    }
+  // info 工具结果块
+  | {
+      type: 'tool-result';
+      toolCallId: string;
+      toolName: string;
+      result: string;
+      isError?: boolean;
+    }
+  // info 错误块
+  | { type: 'error'; message: string; code?: string; retryable?: boolean }
+  // info 文件块（向后兼容 MessageFilePart）
+  | MessageFilePart
+  // info 引用/来源块
+  | { type: 'citation'; title: string; url?: string; content?: string }
+  // info 子智能体输出块
+  | {
+      type: 'subagent';
+      agentId: string;
+      agentName: string;
+      task: string;
+      status: 'running' | 'completed' | 'failed';
+      parts: Record<string, unknown>[];
+      error?: string;
+    }
+  // info 数据翻译块
+  | {
+      type: 'data-translation';
+      sourceText: string;
+      translatedText: string;
+      targetLanguage: string;
+      sourceLanguage?: string;
+    };
+
+// info 消息内容部分（向后兼容别名，等同于 PersistentMessagePart）
+export type MessagePart = PersistentMessagePart;
 
 // info 持久化消息
 export interface PersistentMessage {
@@ -100,9 +149,11 @@ export interface PersistentMessage {
   // info 消息内容（文本）
   content: string;
   // info 消息附件（图片/文件）
-  parts?: MessagePart[];
+  parts?: PersistentMessagePart[];
   // info 消息状态
   status: MessageStatus;
+  // info 消息 schema 版本（用于迁移：旧消息无此字段 → 生成单一 TextPart）
+  schemaVersion?: number;
   // info 创建时间戳
   createdAt: number;
   // info Token 用量统计
