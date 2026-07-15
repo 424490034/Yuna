@@ -55,13 +55,14 @@ export interface V2ChatContentProps {
 
 // info V2ChatContent 内部布局 — 跟随主题动态切换深浅色
 // info 通过 CSS 变量 + useUserThemeContext 实现，避免硬编码深色背景导致割裂
+// info 参考 cherry-studio 设计系统：--color-background → --cs-background 语义层
 const V2Layout = styled.div`
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  background: var(--ai-bg);
-  color: var(--ai-fg);
+  background: var(--background);
+  color: var(--foreground);
 `;
 
 // info 消息区域（flex-1 填满剩余空间，overflow-y: auto 确保滚动容器高度正确计算）
@@ -72,10 +73,10 @@ const MessageArea = styled.div`
   min-height: 0;
 `;
 
-// info 输入区域（固定在底部，theme-aware 背景色）
+// info 输入区域（固定在底部，theme-aware 背景色，参考 cherry-studio bg-card 语义）
 const InputArea = styled.div`
   flex-shrink: 0;
-  background: var(--ai-surface);
+  background: var(--card);
 `;
 
 // info 错误提示横幅（限流/服务端错误时展示，显眼且可关闭性质的视觉）
@@ -414,14 +415,57 @@ function V2ChatContentInner({
 
   // info V2 模式已在 V2ChatContent 外层判断，这里始终渲染 V2
 
-  // info 获取当前主题，设置 CSS 变量实现深浅色切换
+  // info 获取当前主题，设置完整 CSS 变量集使 Color.ts 引用正确解析
+  // info 参考 cherry-studio 设计系统：
+  //   - 浅色: --cs-background: #fff, --cs-foreground: 90% black, --cs-border: 10% black
+  //   - 深色: --cs-background: oklch(0.209/0.55), --cs-foreground: 90% white, --cs-border: 10% white
   const { theme } = useUserThemeContext();
   const isDark = theme === Theme.Dark;
   const cssVars = useMemo<Record<string, string>>(
     () => ({
-      '--ai-bg': isDark ? '#1e1e1e' : '#f7f8fd',
-      '--ai-fg': isDark ? '#e0e0e0' : '#3f4349',
-      '--ai-surface': isDark ? '#2a2a2a' : '#ffffff',
+      // info 基础色 (Color.Background, Color.TextPrimary, Color.White)
+      '--background': isDark ? 'hsl(220 15% 6%)' : 'hsl(220 20% 98%)',
+      '--foreground': isDark ? 'hsl(220 15% 95%)' : 'hsl(220 15% 15%)',
+      '--card': isDark ? 'hsl(220 15% 10%)' : 'hsl(0 0% 100%)',
+      '--white': isDark ? '#ffffff' : '#ffffff',
+
+      // info 文本色 (Color.TextPrimary, Color.TextDesc, Color.TextSecondary, Color.TextColor)
+      '--text-primary': isDark ? 'hsl(220 15% 95%)' : 'hsl(220 15% 15%)',
+      '--text-desc': isDark ? 'hsl(220 10% 70%)' : 'hsl(220 10% 40%)',
+      '--text-secondary': isDark ? 'hsl(220 15% 85%)' : 'hsl(220 15% 30%)',
+      '--text-color': isDark ? 'hsl(220 15% 95%)' : 'hsl(220 15% 15%)',
+      '--text-dark-gray': isDark ? 'hsl(220 10% 70%)' : 'hsl(220 10% 40%)',
+      '--text-gray': isDark ? 'hsl(220 10% 70%)' : 'hsl(220 10% 40%)',
+
+      // info 主色系 (Color.Primary, Color.PrimaryLight, Color.PrimaryAlpha, Color.TextOnPrimary)
+      '--primary': isDark ? 'hsl(217 91% 65%)' : 'hsl(217 91% 59%)',
+      '--primary-light': isDark ? 'hsla(217 91% 65% / 0.15)' : 'hsla(217 91% 59% / 0.1)',
+      '--primary-alpha': isDark ? 'hsla(217 91% 65% / 0.7)' : 'hsla(217 91% 59% / 0.7)',
+      '--text-on-primary': '#ffffff',
+      '--text-primary-icon': isDark ? 'hsl(217 91% 65%)' : 'hsl(217 91% 59%)',
+
+      // info 边框色 (Color.BorderColor, Color.BorderColorTwo)
+      '--border-color': isDark ? 'hsl(220 15% 30%)' : 'hsl(220 15% 80%)',
+      '--border-color-two': isDark ? 'hsl(220 15% 30%)' : 'hsl(220 15% 80%)',
+
+      // info 背景层级 (Color.BackgroundSecondary, Color.LayoutBackground)
+      '--background-secondary': isDark ? 'hsl(220 15% 15%)' : 'hsl(220 15% 94%)',
+      '--layout-background': isDark ? 'hsl(220 15% 6%)' : 'hsl(220 20% 98%)',
+
+      // info 状态色 (Color.Error)
+      '--error': isDark ? 'hsl(0 72% 60%)' : 'hsl(0 84% 60%)',
+
+      // info Edge 面板色 (Color.EdgePanelBackground)
+      '--edge-panel-background': isDark ? '#2d3139' : '#f0f2f5',
+
+      // info 透明色阶 — 浅色用黑色, 深色用白色 (Color.EdgeWhiteAlpha*)
+      '--edge-white-alpha-82': isDark ? 'rgba(255,255,255,0.82)' : 'rgba(0,0,0,0.82)',
+      '--edge-white-alpha-55': isDark ? 'rgba(255,255,255,0.55)' : 'rgba(0,0,0,0.55)',
+      '--edge-white-alpha-45': isDark ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.45)',
+      '--edge-white-alpha-20': isDark ? 'rgba(255,255,255,0.20)' : 'rgba(0,0,0,0.20)',
+      '--edge-white-alpha-10': isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.10)',
+      '--edge-white-alpha-08': isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)',
+      '--edge-white-alpha-06': isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)',
     }),
     [isDark],
   );
