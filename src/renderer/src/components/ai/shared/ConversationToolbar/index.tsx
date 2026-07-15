@@ -4,7 +4,9 @@
 
 import { useMemo, type JSX } from 'react';
 import { Popover } from 'antd';
-import { HistoryOutlined, PlusOutlined, CloseOutlined } from '@ant-design/icons';
+import { HistoryOutlined, PlusOutlined, CloseOutlined, MoonOutlined, SunOutlined } from '@ant-design/icons';
+import { useUserThemeContext } from '../../../../providers/userThemeConfig';
+import { Theme } from '../../../../consts/theme';
 import {
   ToolbarHeader,
   ToolbarTitle,
@@ -54,6 +56,10 @@ export function ConversationToolbar(props: ConversationToolbarProps): JSX.Elemen
     onClose,
   } = props;
 
+  // info 主题切换
+  const { theme, updateTheme } = useUserThemeContext();
+  const isDark = theme === Theme.Dark;
+
   // info 历史会话 popover 内容
   const popoverContent = useMemo(
     () => (
@@ -77,6 +83,16 @@ export function ConversationToolbar(props: ConversationToolbarProps): JSX.Elemen
 
       {/* info 右侧操作按钮组 */}
       <ToolbarActions>
+        {/* info 主题切换按钮 — 浅色/深色 */}
+        <IconButton
+          type="button"
+          aria-label={isDark ? '切换到浅色模式' : '切换到深色模式'}
+          title={isDark ? '浅色模式' : '深色模式'}
+          onClick={updateTheme}
+        >
+          {isDark ? <SunOutlined /> : <MoonOutlined />}
+        </IconButton>
+
         {/* info 历史会话（Popover） */}
         <Popover
           content={popoverContent}
