@@ -11,6 +11,18 @@ import {
   ApiOutlined,
   ThunderboltOutlined,
   ToolOutlined,
+  FileAddOutlined,
+  BookOutlined,
+  FolderOpenOutlined,
+  PlusCircleOutlined,
+  InfoCircleOutlined,
+  UnorderedListOutlined,
+  StopOutlined,
+  SyncOutlined,
+  CloseCircleOutlined,
+  DatabaseOutlined,
+  FileSearchOutlined,
+  SendOutlined,
 } from '@ant-design/icons';
 
 // info 工具名 -> 图标组件的映射表
@@ -31,6 +43,30 @@ const ICON_MAP: Record<string, React.ReactNode> = {
   websearch: <GlobalOutlined />,
   // info Skill 调用工具
   skill: <ThunderboltOutlined />,
+  // info Bash 输出工具
+  bash_output: <CodeOutlined />,
+  // info 多文件编辑工具
+  multi_edit: <FileAddOutlined />,
+  // info 笔记本编辑工具
+  notebook_edit: <BookOutlined />,
+  // info Glob 文件搜索工具
+  glob: <FolderOpenOutlined />,
+  // info 工具搜索
+  tool_search: <ToolOutlined />,
+  // info 任务相关工具
+  task_create: <PlusCircleOutlined />,
+  task_get: <InfoCircleOutlined />,
+  task_list: <UnorderedListOutlined />,
+  task_output: <CodeOutlined />,
+  task_stop: <StopOutlined />,
+  task_update: <SyncOutlined />,
+  // info 退出计划模式
+  exit_plan_mode: <CloseCircleOutlined />,
+  // info MCP 资源工具
+  list_mcp_resources: <DatabaseOutlined />,
+  read_mcp_resource: <FileSearchOutlined />,
+  // info 发送消息工具
+  send_message: <SendOutlined />,
 };
 
 // info 获取工具图标 - 按工具名匹配，支持 mcp_ 前缀通配

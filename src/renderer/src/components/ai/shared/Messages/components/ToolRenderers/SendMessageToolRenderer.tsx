@@ -1,0 +1,150 @@
+// info 发送消息渲染器 - 显示消息内容 + 发送状态
+
+import React, { useMemo } from 'react';
+import { SendOutlined } from '@ant-design/icons';
+import type { ToolRendererProps } from './ToolRenderer.types';
+import {
+  RendererContainer,
+  ToolTitleRow,
+  ResultContainer,
+  ResultPreview,
+  ErrorResult,
+  StatusIndicator,
+} from './ToolRenderer.styles';
+import styled from 'styled-components';
+import { FontSize } from '../../../../../../styles/FontSize';
+import { FontWeight } from '../../../../../../styles/FontWeight';
+
+// info 消息内容容器
+const MessageContent = styled.div`
+  padding: 8px;
+  background: var(--background-secondary);
+  border-radius: 8px;
+  border: 0.5px solid var(--border-color);
+  margin-top: 8px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: ${FontSize.XSmall};
+  color: var(--text-primary);
+  line-height: 1.6;
+`;
+
+// info 发送状态标签
+const SendStatusTag = styled.span<{ $status: string }>`
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: ${FontSize.XSmall};
+  font-weight: ${FontWeight.Medium};
+  background: ${(props) => {
+    switch (props.$status) {
+      case 'sent':
+      case 'success':
+        return 'rgba(82, 196, 26, 0.1)';
+      case 'sending':
+        return 'var(--primary-light)';
+      case 'failed':
+        return 'rgba(255, 77, 79, 0.1)';
+      default:
+        return 'var(--background-secondary)';
+    }
+  }};
+  color: ${(props) => {
+    switch (props.$status) {
+      case 'sent':
+      case 'success':
+        return '#52c41a';
+      case 'failed':
+        return 'var(--error)';
+      default:
+        return 'var(--text-primary)';
+    }
+  }};
+`;
+
+// info 收件人信息行
+const RecipientRow = styled.div`
+  font-size: ${FontSize.XSmall};
+  color: var(--text-secondary);
+  margin-top: 4px;
+`;
+
+// info 发送消息渲染器组件
+export const SendMessageToolRenderer: React.FC<ToolRendererProps> = ({
+  toolCall,
+  toolResult,
+  isStreaming,
+}) => {
+  // info 解析参数（稳定引用，避免 useMemo 依赖变化）
+  const args = useMemo(() => toolCall.args || {}, [toolCall.args]);
+
+  // info 消息内容
+  const message = useMemo(() => {
+    return (args.message as string) || (args.content as string) || (args.text as string) || '';
+  }, [args]);
+
+  // info 收件人/目标
+  const recipient = useMemo(() => {
+    return (args.recipient as string) || (args.to as string) || (args.channel as string) || '';
+  }, [args]);
+
+  // info 发送状态
+  const sendStatus = useMemo(() => {
+    if (isStreaming) return 'sending';
+    if (toolResult?.isError) return 'failed';
+    if (toolResult?.result) return 'sent';
+    return 'pending';
+  }, [isStreaming, toolResult]);
+
+  // info 是否为错误
+  const isError = useMemo(() => {
+    return Boolean(toolResult?.isError);
+  }, [toolResult?.isError]);
+
+  // info 状态中文标签
+  const statusLabel = useMemo(() => {
+    switch (sendStatus) {
+      case 'sending':
+        return '发送中…';
+      case 'sent':
+        return '已发送';
+      case 'failed':
+        return '发送失败';
+      default:
+        return '待发送';
+    }
+  }, [sendStatus]);
+
+  return (
+    <RendererContainer>
+      {/* 标题行 */}
+      <ToolTitleRow>
+        <SendOutlined />
+        <span>发送消息</span>
+        <SendStatusTag $status={sendStatus}>{statusLabel}</SendStatusTag>
+        <StatusIndicator $isError={isError} />
+      </ToolTitleRow>
+
+      {/* 收件人 */}
+      {recipient && (
+        <RecipientRow>
+          发送至: {recipient}
+        </RecipientRow>
+      )}
+
+      {/* 消息内容 */}
+      {message && <MessageContent>{message}</MessageContent>}
+
+      {/* 发送结果 */}
+      {toolResult?.result && (
+        <ResultContainer>
+          {isError ? (
+            <ErrorResult>{toolResult.result}</ErrorResult>
+          ) : (
+            <ResultPreview>{toolResult.result}</ResultPreview>
+          )}
+        </ResultContainer>
+      )}
+    </RendererContainer>
+  );
+};

@@ -1,5 +1,4 @@
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 
 export const PanelWrapper = styled.div`
@@ -7,7 +6,7 @@ export const PanelWrapper = styled.div`
   flex-direction: column;
   height: 100%;
   overflow: hidden;
-  background: #1a1a1a;
+  background: var(--background);
 `;
 
 export const PanelHeader = styled.div`
@@ -36,7 +35,7 @@ export const ApprovalItem = styled.div`
 
 export const ApprovalToolName = styled.span`
   font-size: ${FontSize.Small};
-  color: ${Color.EdgeWhiteAlpha82};
+  color: var(--text-primary);
   strong {
     color: #faad14;
   }

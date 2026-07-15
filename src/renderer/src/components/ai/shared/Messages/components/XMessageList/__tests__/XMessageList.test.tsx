@@ -80,7 +80,7 @@ describe('XMessageList', () => {
     // info 验证 MessageVirtualList 仅收到非 system 消息（1 条）
     const vlistCall = (MessageVirtualList as jest.Mock).mock.calls[0][0];
     expect(vlistCall.items).toHaveLength(1);
-    expect(vlistCall.items[0].id).toBe('msg-user-1');
+    expect(vlistCall.items[0].message.id).toBe('msg-user-1');
   });
 
   // info 测试 4: 传入 messages 后 items 正确映射
@@ -98,8 +98,8 @@ describe('XMessageList', () => {
     // info 验证 MessageVirtualList 收到正确的 items
     const vlistCall = (MessageVirtualList as jest.Mock).mock.calls[0][0];
     expect(vlistCall.items).toHaveLength(2);
-    expect(vlistCall.items[0].id).toBe('msg-user-1');
-    expect(vlistCall.items[1].id).toBe('msg-ai-1');
+    expect(vlistCall.items[0].message.id).toBe('msg-user-1');
+    expect(vlistCall.items[1].message.id).toBe('msg-ai-1');
   });
 
   // info 测试 5: isStreaming 为 true 时 preserveScrollAnchor 为 true
@@ -232,7 +232,7 @@ describe('XMessageList', () => {
 
     // info 验证 items 按 createdAt 升序排列
     const vlistCall = (MessageVirtualList as jest.Mock).mock.calls[0][0];
-    expect(vlistCall.items[0].id).toBe('msg-user-1');
-    expect(vlistCall.items[1].id).toBe('msg-ai-1');
+    expect(vlistCall.items[0].message.id).toBe('msg-user-1');
+    expect(vlistCall.items[1].message.id).toBe('msg-ai-1');
   });
 });

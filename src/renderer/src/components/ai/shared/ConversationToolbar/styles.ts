@@ -1,25 +1,25 @@
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 
-// info 标题栏容器
+// info 标题栏容器 — 参考 cherry-studio 顶部栏样式
+// info 使用 card 背景 + 底部细边框
 export const ToolbarHeader = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
-  background-color: ${Color.EdgePanelBackground};
-  border-bottom: 1px solid ${Color.EdgeWhiteAlpha08};
+  padding: 10px 16px;
+  background: var(--card);
+  border-bottom: 0.5px solid var(--border-color);
   flex-shrink: 0;
-  min-height: 52px;
+  min-height: 48px;
 `;
 
 // info 标题文字
 export const ToolbarTitle = styled.span`
   font-size: ${FontSize.Large};
   font-weight: ${FontWeight.Medium};
-  color: ${Color.EdgeWhiteAlpha82};
+  color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -36,7 +36,7 @@ export const ToolbarActions = styled.div`
   flex-shrink: 0;
 `;
 
-// info 通用图标按钮
+// info 通用图标按钮 — 参考 cherry-studio 幽灵按钮样式
 export const IconButton = styled.button`
   display: inline-flex;
   align-items: center;
@@ -46,13 +46,14 @@ export const IconButton = styled.button`
   border-radius: 6px;
   border: none;
   background-color: transparent;
-  color: ${Color.EdgeWhiteAlpha55};
+  color: var(--text-secondary);
   cursor: pointer;
   font-size: ${FontSize.Large};
+  transition: background-color 0.15s ease, color 0.15s ease;
 
   &:hover {
-    background-color: ${Color.EdgeWhiteAlpha10};
-    color: ${Color.EdgeWhiteAlpha82};
+    background-color: var(--edge-white-alpha-10);
+    color: var(--text-primary);
   }
 `;
 
@@ -85,7 +86,7 @@ export const SessionList = styled.div`
     width: 4px;
   }
   &::-webkit-scrollbar-thumb {
-    background-color: ${Color.EdgeWhiteAlpha10};
+    background-color: var(--edge-white-alpha-10);
     border-radius: 2px;
   }
 `;
@@ -98,13 +99,13 @@ export const SessionItem = styled.div<{ $active?: boolean }>`
   border-radius: 6px;
   cursor: pointer;
   background-color: ${({ $active }) =>
-    $active ? Color.EdgeWhiteAlpha10 : 'transparent'};
-  color: ${Color.EdgeWhiteAlpha82};
+    $active ? 'var(--edge-white-alpha-10)' : 'transparent'};
+  color: var(--text-primary);
   transition: background-color 150ms ease;
   gap: 8px;
 
   &:hover {
-    background-color: ${Color.EdgeWhiteAlpha10};
+    background-color: var(--edge-white-alpha-10);
   }
 `;
 
@@ -119,7 +120,7 @@ export const SessionItemContent = styled.div`
 export const SessionItemTitle = styled.div`
   font-size: ${FontSize.Small};
   font-weight: ${FontWeight.Medium};
-  color: ${Color.EdgeWhiteAlpha82};
+  color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -128,7 +129,7 @@ export const SessionItemTitle = styled.div`
 // info 会话元信息（时间 + 消息数）
 export const SessionItemMeta = styled.div`
   font-size: ${FontSize.Small};
-  color: ${Color.EdgeWhiteAlpha45};
+  color: var(--text-secondary);
   margin-top: 2px;
 `;
 
@@ -147,7 +148,7 @@ export const SessionItemActions = styled.div`
 export const EmptyHint = styled.div`
   padding: 24px 16px;
   text-align: center;
-  color: ${Color.EdgeWhiteAlpha45};
+  color: var(--text-secondary);
   font-size: ${FontSize.Small};
 `;
 
@@ -155,6 +156,6 @@ export const EmptyHint = styled.div`
 export const LoadingHint = styled.div`
   padding: 16px;
   text-align: center;
-  color: ${Color.EdgeWhiteAlpha45};
+  color: var(--text-secondary);
   font-size: ${FontSize.Small};
 `;

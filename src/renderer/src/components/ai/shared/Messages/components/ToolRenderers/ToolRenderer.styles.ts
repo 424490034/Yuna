@@ -1,7 +1,6 @@
 // info 工具渲染器共享样式组件
 
 import styled from 'styled-components';
-import { Color } from '../../../../../../styles/Color';
 import { FontSize } from '../../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../../styles/FontWeight';
 
@@ -9,7 +8,7 @@ import { FontWeight } from '../../../../../../styles/FontWeight';
 export const RendererContainer = styled.div`
   font-size: ${FontSize.Small};
   line-height: 1.6;
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
 `;
 
 // info 工具标题行
@@ -30,7 +29,7 @@ export const ParamsTable = styled.table`
 
 // info 参数表格行
 export const ParamsRow = styled.tr`
-  border-bottom: 1px solid ${Color.BorderPrimary};
+  border-bottom: 0.5px solid var(--border-color);
 
   &:last-child {
     border-bottom: none;
@@ -40,7 +39,7 @@ export const ParamsRow = styled.tr`
 // info 参数 key 列
 export const ParamKey = styled.td`
   padding: 4px 8px;
-  color: ${Color.Primary};
+  color: var(--primary);
   font-weight: ${FontWeight.Medium};
   white-space: nowrap;
   width: 120px;
@@ -50,7 +49,7 @@ export const ParamKey = styled.td`
 // info 参数 value 列
 export const ParamValue = styled.td`
   padding: 4px 8px;
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
   word-break: break-all;
   font-family: 'Consolas', 'Monaco', monospace;
   font-size: ${FontSize.XSmall};
@@ -60,9 +59,9 @@ export const ParamValue = styled.td`
 export const ResultContainer = styled.div`
   margin-top: 8px;
   padding: 8px;
-  background: ${Color.BackgroundSecondary};
-  border-radius: 4px;
-  border: 1px solid ${Color.BorderPrimary};
+  background: var(--background-secondary);
+  border-radius: 8px;
+  border: 0.5px solid var(--border-color);
 `;
 
 // info 结果预览文本
@@ -72,7 +71,7 @@ export const ResultPreview = styled.pre`
   word-break: break-all;
   font-family: 'Consolas', 'Monaco', monospace;
   font-size: ${FontSize.XSmall};
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
   max-height: 300px;
   overflow-y: auto;
 `;
@@ -84,7 +83,7 @@ export const ErrorResult = styled.pre`
   word-break: break-all;
   font-family: 'Consolas', 'Monaco', monospace;
   font-size: ${FontSize.XSmall};
-  color: ${Color.Error};
+  color: var(--error);
 `;
 
 // info 文件路径行
@@ -93,7 +92,7 @@ export const FilePathRow = styled.div`
   align-items: center;
   gap: 4px;
   margin-bottom: 8px;
-  color: ${Color.Primary};
+  color: var(--primary);
   font-family: 'Consolas', 'Monaco', monospace;
   font-size: ${FontSize.XSmall};
   cursor: pointer;
@@ -105,9 +104,9 @@ export const FilePathRow = styled.div`
 
 // info 代码块容器
 export const CodeBlockContainer = styled.div`
-  background: ${Color.BackgroundSecondary};
-  border-radius: 4px;
-  border: 1px solid ${Color.BorderPrimary};
+  background: var(--background-secondary);
+  border-radius: 8px;
+  border: 0.5px solid var(--border-color);
   padding: 8px;
   overflow-x: auto;
 `;
@@ -122,9 +121,9 @@ export const SearchResultList = styled.div`
 // info 搜索结果项
 export const SearchResultItem = styled.div`
   padding: 8px;
-  background: ${Color.BackgroundSecondary};
-  border-radius: 4px;
-  border: 1px solid ${Color.BorderPrimary};
+  background: var(--background-secondary);
+  border-radius: 8px;
+  border: 0.5px solid var(--border-color);
 `;
 
 // info 搜索结果标题
@@ -137,14 +136,14 @@ export const SearchResultTitle = styled.div`
 
 // info 搜索结果编号
 export const SearchResultNumber = styled.span`
-  color: ${Color.Primary};
+  color: var(--primary);
   font-weight: ${FontWeight.SemiBold};
   font-size: ${FontSize.XSmall};
 `;
 
 // info 搜索结果链接
 export const SearchResultLink = styled.a`
-  color: ${Color.Primary};
+  color: var(--primary);
   text-decoration: none;
   font-size: ${FontSize.Small};
 
@@ -155,7 +154,7 @@ export const SearchResultLink = styled.a`
 
 // info 搜索结果摘要
 export const SearchResultSnippet = styled.div`
-  color: ${Color.TextSecondary};
+  color: var(--text-secondary);
   font-size: ${FontSize.XSmall};
   line-height: 1.5;
   overflow: hidden;
@@ -169,7 +168,7 @@ export const SearchResultSnippet = styled.div`
 export const ExpandButton = styled.button`
   background: transparent;
   border: none;
-  color: ${Color.Primary};
+  color: var(--primary);
   cursor: pointer;
   font-size: ${FontSize.XSmall};
   padding: 2px 4px;
@@ -184,14 +183,14 @@ export const ExpandButton = styled.button`
 export const CommandPreview = styled.pre`
   margin: 0 0 8px 0;
   padding: 8px;
-  background: ${Color.BackgroundSecondary};
-  border-radius: 4px;
-  border: 1px solid ${Color.BorderPrimary};
+  background: var(--background-secondary);
+  border-radius: 8px;
+  border: 0.5px solid var(--border-color);
   white-space: pre-wrap;
   word-break: break-all;
   font-family: 'Consolas', 'Monaco', monospace;
   font-size: ${FontSize.XSmall};
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
 `;
 
 // info 状态指示器
@@ -200,13 +199,13 @@ export const StatusIndicator = styled.span<{ $isError: boolean }>`
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: ${(props) => (props.$isError ? Color.Error : Color.Success)};
+  background: ${(props) => (props.$isError ? 'var(--error)' : '#52c41a')};
   flex-shrink: 0;
 `;
 
 // info Diff 行 - 新增
 export const DiffAddLine = styled.div`
-  color: ${Color.Success};
+  color: #52c41a;
   font-family: 'Consolas', 'Monaco', monospace;
   font-size: ${FontSize.XSmall};
   white-space: pre-wrap;
@@ -215,7 +214,7 @@ export const DiffAddLine = styled.div`
 
 // info Diff 行 - 删除
 export const DiffRemoveLine = styled.div`
-  color: ${Color.Error};
+  color: var(--error);
   font-family: 'Consolas', 'Monaco', monospace;
   font-size: ${FontSize.XSmall};
   white-space: pre-wrap;
@@ -224,7 +223,7 @@ export const DiffRemoveLine = styled.div`
 
 // info Diff 行 - 普通上下文行
 export const DiffContextLine = styled.div`
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
   font-family: 'Consolas', 'Monaco', monospace;
   font-size: ${FontSize.XSmall};
   white-space: pre-wrap;

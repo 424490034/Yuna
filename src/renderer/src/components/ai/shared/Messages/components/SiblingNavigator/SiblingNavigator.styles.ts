@@ -1,7 +1,5 @@
 // info SiblingNavigator 样式定义 - styled-components 样式组件
 import styled from 'styled-components';
-// 颜色常量
-import { Color } from '../../../../../../styles/Color';
 // 字体大小常量
 import { FontSize } from '../../../../../../styles/FontSize';
 
@@ -11,7 +9,7 @@ export const NavigatorContainer = styled.nav`
   align-items: center;
   gap: 2px;
   font-size: ${FontSize.XSmall};
-  color: ${Color.TextSecondary};
+  color: var(--text-secondary);
   user-select: none;
 `;
 
@@ -21,21 +19,21 @@ export const NavButton = styled.button<{ disabled?: boolean }>`
   align-items: center;
   justify-content: center;
   border: none;
-  background: ${Color.Transparent};
+  background: transparent;
   cursor: ${(props) => (props.disabled ? 'default' : 'pointer')};
-  color: ${(props) => (props.disabled ? Color.DisableColor : Color.TextSecondary)};
+  color: ${(props) => (props.disabled ? 'var(--text-desc)' : 'var(--text-secondary)')};
   padding: 0 2px;
   font-size: ${FontSize.XSmall};
   line-height: 1;
 
   &:hover {
-    color: ${(props) => (props.disabled ? Color.DisableColor : Color.Primary)};
+    color: ${(props) => (props.disabled ? 'var(--text-desc)' : 'var(--primary)')};
   }
 `;
 
 // info 位置标签 - 显示当前/总数
 export const PositionLabel = styled.span`
-  color: ${Color.TextSecondary};
+  color: var(--text-secondary);
   font-size: ${FontSize.XSmall};
   min-width: 28px;
   text-align: center;
@@ -47,14 +45,14 @@ export const NewBranchButton = styled.button`
   align-items: center;
   justify-content: center;
   border: none;
-  background: ${Color.Transparent};
+  background: transparent;
   cursor: pointer;
-  color: ${Color.TextSecondary};
+  color: var(--text-secondary);
   padding: 0 2px;
   font-size: ${FontSize.XSmall};
   line-height: 1;
 
   &:hover {
-    color: ${Color.Primary};
+    color: var(--primary);
   }
 `;

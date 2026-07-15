@@ -5,6 +5,7 @@ import type { YuanUIMessage } from '../../../../types/message';
 import type { MessagesPlaceholderConfig } from '../../../types';
 
 // info Mock MessageVirtualList - 渲染为简单 div，透传 items 和关键 props
+// info items 类型为 VirtualListItem[]（{ type: 'single'; message } | { type: 'group'; messages; groupId }）
 jest.mock('../../../../virtualList/MessageVirtualList', () => ({
   MessageVirtualList: jest.fn(
     ({
@@ -13,10 +14,10 @@ jest.mock('../../../../virtualList/MessageVirtualList', () => ({
       getItemKey,
       renderItem,
     }: {
-      items: Array<{ id: string }>;
+      items: Array<{ type: string; message?: { id: string }; groupId?: string }>;
       preserveScrollAnchor?: boolean;
-      getItemKey?: (item: { id: string }, index: number) => string;
-      renderItem?: (item: { id: string }, index: number) => React.ReactNode;
+      getItemKey?: (item: unknown, index: number) => string;
+      renderItem?: (item: unknown, index: number) => React.ReactNode;
     }) =>
       React.createElement(
         'div',
@@ -29,8 +30,8 @@ jest.mock('../../../../virtualList/MessageVirtualList', () => ({
           React.createElement(
             'div',
             {
-              key: getItemKey?.(item, index) ?? item.id,
-              'data-testid': `mock-vlist-item-${item.id}`,
+              key: getItemKey?.(item, index) ?? String(index),
+              'data-testid': `mock-vlist-item-${item.type === 'single' ? item.message?.id : item.groupId}`,
             },
             renderItem?.(item, index) ?? null,
           ),

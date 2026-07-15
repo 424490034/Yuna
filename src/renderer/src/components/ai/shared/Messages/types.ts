@@ -5,6 +5,8 @@ import type { YuanMessagePart } from '../types/parts';
 import type { PromptGroupConfig } from '../AiChatPanel/types';
 // info XWelcome 点击事件信息类型
 import type { PromptItemClickInfo } from './components/XWelcome/XWelcome.types';
+// info XBubble 自定义操作项类型
+import type { XBubbleExtraAction } from './components/XBubble/XBubble.types';
 
 // info 空状态欢迎页配置
 export interface MessagesPlaceholderConfig {
@@ -34,6 +36,45 @@ export interface MessagesProps {
   placeholder?: MessagesPlaceholderConfig;
   // info 点击 prompt 项时的回调（发送文本）
   onPromptClick?: (text: string) => void;
+  // info 外部自定义操作项
+  extraActions?: XBubbleExtraAction[];
+  // info 复制回调
+  onCopy?: (message: YuanUIMessage) => void;
+  // info 重新生成回调
+  onRegenerate?: (message: YuanUIMessage) => void;
+  // info 翻译回调
+  onTranslate?: (message: YuanUIMessage) => void;
+  // info 编辑回调
+  onEdit?: (message: YuanUIMessage) => void;
+  // info 删除回调
+  onDelete?: (message: YuanUIMessage) => void;
+  // info 自定义操作项回调
+  onCustomAction?: (actionKey: string, message: YuanUIMessage) => void;
+  // info 编辑保存回调
+  onSaveEdit?: (messageId: string, content: string) => Promise<void>;
+  // info 编辑保存并重发回调
+  onResendEdit?: (messageId: string, content: string) => Promise<void>;
+  // ========== Task 1: XBubbleFooter 增强 ==========
+  onExport?: (message: YuanUIMessage) => void;
+  onLike?: (message: YuanUIMessage) => void;
+  onSplit?: (message: YuanUIMessage) => void;
+  onPause?: (message: YuanUIMessage) => void;
+  onModelSelect?: (message: YuanUIMessage) => void;
+  // ========== Task 2: MultiSelectActionBar 增强 ==========
+  onSaveSelected?: () => void;
+  onCopySelected?: () => void;
+  // ========== Task 4: MessageListLoading 骨架屏 ==========
+  isLoading?: boolean;
+  // ========== Task 8: MessageAnchorLine 锚点线 ==========
+  activeAnchorId?: string | null;
+  onAnchorNavigate?: (messageId: string) => void;
+  // ========== Task 9: CompactionAnchorBlock 压缩锚点 ==========
+  compactionAnchorLabel?: string;
+  // ========== Task 10: MessageNavigation 浮动导航 ==========
+  showMessageNavigation?: boolean;
+  onNavScrollToTop?: () => void;
+  onNavScrollToBottom?: () => void;
+  onNavNavigate?: (messageId: string) => void;
 }
 
 // info 单条消息 Props

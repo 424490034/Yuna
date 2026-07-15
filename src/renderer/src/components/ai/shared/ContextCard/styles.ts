@@ -1,15 +1,14 @@
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 
-// info 上下文卡片容器
+// info 上下文卡片容器 — 参考 cherry-studio card 样式
 export const CardWrapper = styled.div`
   display: flex;
   align-items: flex-start;
   gap: 10px;
   padding: 10px 12px;
-  background-color: ${Color.BackgroundSecondary};
-  border: 1px solid ${Color.BorderColorTwo};
+  background: var(--background-secondary);
+  border: 0.5px solid var(--border-color);
   border-radius: 8px;
   margin-bottom: 8px;
 `;
@@ -31,7 +30,7 @@ export const CardContent = styled.div`
   flex: 1;
   min-width: 0;
   font-size: ${FontSize.Small};
-  color: ${Color.TextSecondary};
+  color: var(--text-secondary);
   line-height: 1.5;
   word-break: break-all;
 `;

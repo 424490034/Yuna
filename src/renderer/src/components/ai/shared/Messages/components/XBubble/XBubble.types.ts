@@ -38,4 +38,16 @@ export interface XBubbleProps {
   onNewBranch?: (message: YuanUIMessage) => void;
   // info 自定义操作项点击回调 — 透传给 XBubbleFooter，点击非内置操作时触发
   onCustomAction?: (actionKey: string, message: YuanUIMessage) => void;
+  // info 导出回调
+  onExport?: (message: YuanUIMessage) => void;
+  // info 有用/无用回调
+  onLike?: (message: YuanUIMessage) => void;
+  // info 分割回调
+  onSplit?: (message: YuanUIMessage) => void;
+  // info 暂停回调
+  onPause?: (message: YuanUIMessage) => void;
+  // info 模型选择回调
+  onModelSelect?: (message: YuanUIMessage) => void;
+  // info 是否已点赞（用于切换有用/无用图标）
+  liked?: boolean;
 }

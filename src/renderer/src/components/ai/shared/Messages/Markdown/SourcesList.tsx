@@ -2,7 +2,6 @@
 // info 处理 ```sources 代码块，将 JSON 数组格式的引用来源渲染为卡片列表
 import React, { useMemo } from 'react';
 import styled from 'styled-components';
-import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 
 // info SourcesList Props
@@ -34,13 +33,13 @@ const SourcesContainer = styled.div`
 // info 单条来源卡片
 const SourceCard = styled.div`
   padding: 8px 12px;
-  background: ${Color.BackgroundSecondary};
-  border: 1px solid ${Color.BorderColor};
-  border-radius: 8px;
+  background: var(--background-secondary);
+  border: 0.5px solid var(--border-color);
+  border-radius: 10px;
   transition: border-color 0.2s ease;
 
   &:hover {
-    border-color: ${Color.Primary};
+    border-color: var(--primary);
   }
 `;
 
@@ -49,7 +48,7 @@ const SourceTitle = styled.a`
   display: block;
   font-size: ${FontSize.Medium};
   font-weight: 600;
-  color: ${Color.Primary};
+  color: var(--primary);
   text-decoration: none;
   margin-bottom: 4px;
   line-height: 1.4;
@@ -62,7 +61,7 @@ const SourceTitle = styled.a`
 // info 内容摘要
 const SourceContent = styled.div`
   font-size: ${FontSize.Small};
-  color: ${Color.TextSecondary};
+  color: var(--text-secondary);
   line-height: 1.6;
   display: -webkit-box;
   -webkit-line-clamp: 3;
@@ -78,8 +77,8 @@ const SourceIndex = styled.span`
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: ${Color.Primary};
-  color: ${Color.White};
+  background: var(--primary);
+  color: #fff;
   font-size: 10px;
   font-weight: 600;
   margin-right: 8px;
@@ -97,30 +96,31 @@ const TitleRow = styled.div`
 const LoadingPlaceholder = styled.div`
   margin: 8px 0;
   padding: 20px;
-  background: ${Color.BackgroundSecondary};
-  border: 1px solid ${Color.BorderColor};
-  border-radius: 8px;
+  background: var(--background-secondary);
+  border: 0.5px solid var(--border-color);
+  border-radius: 10px;
   text-align: center;
   font-size: ${FontSize.Small};
-  color: ${Color.TextDesc};
+  color: var(--text-desc);
 `;
 
 // info 解析错误提示
 const ErrorMessage = styled.div`
   margin: 8px 0;
   padding: 8px 12px;
-  background: ${Color.BackgroundSecondary};
-  border: 1px solid ${Color.Error};
-  border-radius: 8px;
+  background: var(--background-secondary);
+  border: 0.5px solid var(--error);
+  border-left: 3px solid var(--error);
+  border-radius: 10px;
   font-size: ${FontSize.Small};
-  color: ${Color.Error};
+  color: var(--error);
   white-space: pre-wrap;
 `;
 
 // info 来源数标签
 const SourceCount = styled.div`
   font-size: ${FontSize.XSmall};
-  color: ${Color.TextDesc};
+  color: var(--text-desc);
   margin-bottom: 2px;
   padding-left: 2px;
 `;
@@ -190,7 +190,7 @@ export function SourcesList(props: SourcesListProps): JSX.Element | null {
                 {source.title}
               </SourceTitle>
             ) : (
-              <SourceTitle as="span" style={{ cursor: 'default', color: Color.TextPrimary }}>
+              <SourceTitle as="span" style={{ cursor: 'default', color: 'var(--text-primary)' }}>
                 {source.title}
               </SourceTitle>
             )}

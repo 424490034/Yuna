@@ -1,7 +1,6 @@
 // info Sources 组件样式 - 引用/来源展示
 
 import styled from 'styled-components';
-import { Color } from '../../../../../../styles/Color';
 import { FontSize } from '../../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../../styles/FontWeight';
 
@@ -20,7 +19,7 @@ export const SourcesHeader = styled.div`
   gap: 4px;
   font-size: ${FontSize.Small};
   font-weight: ${FontWeight.SemiBold};
-  color: ${Color.TextSecondary};
+  color: var(--text-secondary);
 `;
 
 // info 引用来源列表
@@ -36,14 +35,14 @@ export const SourceItem = styled.div`
   align-items: flex-start;
   gap: 6px;
   padding: 6px 8px;
-  background: ${Color.BackgroundSecondary};
-  border-radius: 4px;
-  border: 1px solid ${Color.BorderPrimary};
+  background: var(--background-secondary);
+  border-radius: 8px;
+  border: 0.5px solid var(--border-color);
 `;
 
 // info 引用编号
 export const SourceNumber = styled.span`
-  color: ${Color.Primary};
+  color: var(--primary);
   font-weight: ${FontWeight.SemiBold};
   font-size: ${FontSize.XSmall};
   flex-shrink: 0;
@@ -61,7 +60,7 @@ export const SourceContent = styled.div`
 
 // info 引用标题链接
 export const SourceLink = styled.a`
-  color: ${Color.Primary};
+  color: var(--primary);
   text-decoration: none;
   font-size: ${FontSize.Small};
   word-break: break-all;
@@ -73,14 +72,14 @@ export const SourceLink = styled.a`
 
 // info 引用标题文本（无 URL 时）
 export const SourceTitle = styled.span`
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
   font-size: ${FontSize.Small};
   word-break: break-all;
 `;
 
 // info 引用摘要
 export const SourceSnippet = styled.span`
-  color: ${Color.TextSecondary};
+  color: var(--text-secondary);
   font-size: ${FontSize.XSmall};
   line-height: 1.4;
   overflow: hidden;

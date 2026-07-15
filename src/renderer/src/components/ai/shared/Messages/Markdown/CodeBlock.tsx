@@ -2,7 +2,6 @@
 import React, { useCallback, useState, useRef, useMemo, useEffect } from 'react';
 import styled from 'styled-components';
 import { CodeHighlighter } from '@ant-design/x';
-import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 
 // info 组件 Props
@@ -19,28 +18,28 @@ const HeaderContainer = styled.div`
   align-items: center;
   justify-content: space-between;
   padding: 6px 12px;
-  background: ${Color.EdgeWhiteAlpha10};
+  background: var(--edge-white-alpha-10);
 `;
 
 // info 代码块语言标签
 const LanguageLabel = styled.span`
   font-size: ${FontSize.XSmall};
-  color: ${Color.TextDesc};
+  color: var(--text-desc);
 `;
 
 // info 复制按钮
 const StyledCopyButton = styled.button`
   background: transparent;
   border: none;
-  color: ${Color.TextDesc};
+  color: var(--text-desc);
   cursor: pointer;
   font-size: ${FontSize.Small};
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: 6px;
 
   &:hover {
-    color: ${Color.TextOnPrimary};
-    background: ${Color.EdgeWhiteAlpha20};
+    color: var(--text-primary);
+    background: var(--edge-white-alpha-20);
   }
 `;
 

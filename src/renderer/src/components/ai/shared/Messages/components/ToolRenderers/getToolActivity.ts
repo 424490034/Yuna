@@ -51,6 +51,73 @@ export function getToolActivity(
       return `Skill: ${skillName}`;
     }
 
+    case 'bash_output': {
+      return '终端输出';
+    }
+
+    case 'multi_edit': {
+      return '多文件编辑';
+    }
+
+    case 'notebook_edit': {
+      return '笔记本编辑';
+    }
+
+    case 'glob': {
+      const pattern = (args.pattern as string) || '';
+      return `搜索文件: ${pattern}`;
+    }
+
+    case 'tool_search': {
+      const query = (args.query as string) || '';
+      return `搜索工具: ${query}`;
+    }
+
+    case 'task_create': {
+      const name = (args.name as string) || (args.taskName as string) || '';
+      return `创建任务: ${name}`;
+    }
+
+    case 'task_get': {
+      const taskId = (args.taskId as string) || (args.task_id as string) || '';
+      return `获取任务: ${taskId}`;
+    }
+
+    case 'task_list': {
+      return '列出任务';
+    }
+
+    case 'task_output': {
+      const taskId = (args.taskId as string) || (args.task_id as string) || '';
+      return `任务输出: ${taskId}`;
+    }
+
+    case 'task_stop': {
+      const taskId = (args.taskId as string) || (args.task_id as string) || '';
+      return `停止任务: ${taskId}`;
+    }
+
+    case 'task_update': {
+      const taskId = (args.taskId as string) || (args.task_id as string) || '';
+      return `更新任务: ${taskId}`;
+    }
+
+    case 'exit_plan_mode': {
+      return '退出计划模式';
+    }
+
+    case 'list_mcp_resources': {
+      return '列出 MCP 资源';
+    }
+
+    case 'read_mcp_resource': {
+      return '读取 MCP 资源';
+    }
+
+    case 'send_message': {
+      return '发送消息';
+    }
+
     default: {
       // info MCP 工具前缀匹配
       if (lowerName.startsWith('mcp_')) {

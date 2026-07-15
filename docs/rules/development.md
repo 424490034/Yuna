@@ -12,6 +12,36 @@
 - [ ] 技术验证点已通过，无阻塞风险
 - [ ] 已扫描所有历史变更的 `tech-debt.md`，无影响本期开发的遗留技术债
 
+## 一·2、Task 拆分原则（防未集成规则）
+
+> 本规则解决"功能已实现但未集成到业务组件"的问题。实现与集成必须在同一个 Task 内完成。
+
+### 核心原则
+
+**一个 Task 的交付标准 = 代码已实现 + 已被实际业务组件引用使用。** 缺少任一项，Task 不算完成。
+
+### 执行规则
+
+1. **禁止将"实现 A"和"集成 A"拆成两个独立 Task**
+   - 示例：`T01-实现 XBubbleFooter 增强` + `T02-集成 XBubbleFooter 到消息列表` → 违反规则
+   - 正确做法：`T01-实现并集成 XBubbleFooter 增强到消息列表`
+
+2. **Task 验收标准必须包含集成验证**
+   - 每个新增组件/功能的 Task 验收标准中，增加一条：
+     ```markdown
+     - [ ] 组件/功能已被实际业务组件引用（grep 确认 import 证据）
+     - [ ] 输出：`XComponent` 被 `YComponent` 在 `Z.tsx` 中 import
+     ```
+
+3. **Task 粒度控制**
+   - 如果一个 Task 因为"要先实现 10 个组件再统一集成"而变得太大 → 说明 Task 粒度太大，需要拆分
+   - 正确拆分方式：每个 Task 包含"1 个组件实现 + 立即集成到业务组件"，而不是"N 个组件实现 + 最后统一集成"
+
+4. **例外情况**
+   - 工具函数/类型定义等**非 UI 组件**不强制要求集成验证（但必须有调用方）
+   - 纯基础设施（如新的 hook、service 层方法）有测试覆盖即可，不要求业务组件引用
+   - 公共组件库的原子组件（如 Button、Input）在组件库内独立交付，不要求外部业务引用
+
 ## 二、变更开发流程
 
 按角色与职责执行：
@@ -141,6 +171,26 @@ pnpm run lint            # ESLint 检查
 pnpm run typecheck       # TypeScript 类型检查
 pnpm run test:coverage   # 测试 + 覆盖率门控（CI 强制）
 ```
+
+**集成完整性检查**：新增组件/功能时，使用 `idea check-integration` 命令自动检查组件是否被业务组件引用：
+
+```bash
+# 检查当前所有活跃变更
+idea check-integration
+
+# 检查指定变更
+idea check-integration --change refactor-ai-ui-antd-x
+
+# 仅检查指定组件名
+idea check-integration --names XBubbleFooter,MessageListLoading
+
+# JSON 输出
+idea check-integration --json
+```
+
+> 此命令扫描变更 `tasks.md` 中的组件名，在 `src/renderer/src/` 下搜索 import 引用。引用数为 0 的组件标记为 **未集成（🔴）**，exit code 1。
+>
+> 此检查仅适用于**新增的 UI 组件/功能**，不适用于工具函数、类型定义、样式文件等辅助模块。
 
 **Idea 阶段 guard 检查**：在 build 或 verify 阶段退出前，须执行 `idea-guard <name> <phase> --apply` 确认 ALL CHECKS PASSED，否则不允许进入下一阶段。
 

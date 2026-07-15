@@ -112,14 +112,20 @@ const PRESET_PHRASES: string[] = [
 // info 最大输入长度
 const MAX_LENGTH = 2000;
 
-// info 输入栏外层容器
+// info 输入栏外层容器 — 参考 cherry-studio inputbar-container 样式
+// info bg-card / rounded-[20px] / border-[0.5px] border-border / shadow
 const BarContainer = styled.div`
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 10px 12px;
   flex-shrink: 0;
-  background: #1a1a1a;
+  background: var(--card);
+  border: 0.5px solid var(--border-color);
+  border-radius: 20px;
+  box-shadow: 0 1px 5px rgba(15, 23, 42, 0.05);
+  margin: 0 12px 12px;
+  transition: box-shadow 0.2s ease;
 `;
 
 // info 字符计数

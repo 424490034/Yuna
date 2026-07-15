@@ -5,7 +5,7 @@ import { Actions } from '@ant-design/x';
 // Actions 组件 Props 类型（用于派生 ActionType）
 import type { ActionsProps } from '@ant-design/x';
 // Ant Design 图标
-import { CopyOutlined, DeleteOutlined, EditOutlined, ReloadOutlined, TranslationOutlined } from '@ant-design/icons';
+import { CopyOutlined, DeleteOutlined, EditOutlined, ReloadOutlined, TranslationOutlined, SaveOutlined, LikeOutlined, DislikeOutlined, ScissorOutlined, PauseCircleOutlined, SwapOutlined } from '@ant-design/icons';
 // 消息类型
 import type { YuanUIMessage } from '../../../types/message';
 // info 自定义操作项类型
@@ -44,6 +44,18 @@ interface XBubbleFooterProps {
   onNewBranch?: (message: YuanUIMessage) => void;
   // info 自定义操作项点击回调 — 当点击的 key 不属于内置操作时触发
   onCustomAction?: (actionKey: string, message: YuanUIMessage) => void;
+  // info 导出回调
+  onExport?: (message: YuanUIMessage) => void;
+  // info 有用/无用回调
+  onLike?: (message: YuanUIMessage) => void;
+  // info 分割回调
+  onSplit?: (message: YuanUIMessage) => void;
+  // info 暂停回调
+  onPause?: (message: YuanUIMessage) => void;
+  // info 模型选择回调
+  onModelSelect?: (message: YuanUIMessage) => void;
+  // info 是否已点赞（用于切换有用/无用图标）
+  liked?: boolean;
 }
 
 // info XBubbleFooter 组件 — 渲染操作按钮列表
@@ -57,6 +69,12 @@ export const XBubbleFooter: React.FC<XBubbleFooterProps> = ({
   onDelete,
   onNewBranch,
   onCustomAction,
+  onExport,
+  onLike,
+  onSplit,
+  onPause,
+  onModelSelect,
+  liked,
 }) => {
   // info 构建操作项列表 — 根据角色区分可用操作
   const items = useMemo<ActionType[]>(() => {
@@ -69,7 +87,7 @@ export const XBubbleFooter: React.FC<XBubbleFooterProps> = ({
       label: '复制',
     });
 
-    // info assistant 特有操作 — 翻译 + 重新生成
+    // info assistant 特有操作 — 翻译 + 重新生成 + 导出 + 有用/无用 + 分割 + 暂停 + 模型选择
     if (message.role === 'assistant') {
       actionItems.push({
         key: 'translate',
@@ -80,6 +98,31 @@ export const XBubbleFooter: React.FC<XBubbleFooterProps> = ({
         key: 'regenerate',
         icon: <ReloadOutlined />,
         label: '重新生成',
+      });
+      actionItems.push({
+        key: 'export',
+        icon: <SaveOutlined />,
+        label: '导出',
+      });
+      actionItems.push({
+        key: 'like',
+        icon: liked ? <LikeOutlined /> : <DislikeOutlined />,
+        label: liked ? '有用' : '无用',
+      });
+      actionItems.push({
+        key: 'split',
+        icon: <ScissorOutlined />,
+        label: '分割',
+      });
+      actionItems.push({
+        key: 'pause',
+        icon: <PauseCircleOutlined />,
+        label: '暂停',
+      });
+      actionItems.push({
+        key: 'model-select',
+        icon: <SwapOutlined />,
+        label: '模型选择',
       });
     }
 
@@ -113,7 +156,7 @@ export const XBubbleFooter: React.FC<XBubbleFooterProps> = ({
     }
 
     return actionItems;
-  }, [message.role, extraActions]);
+  }, [message.role, extraActions, liked]);
 
   // info 处理操作按钮点击 — 根据 key 路由到对应回调
   const handleClick = useCallback(
@@ -136,13 +179,28 @@ export const XBubbleFooter: React.FC<XBubbleFooterProps> = ({
         case 'delete':
           onDelete?.(message);
           break;
+        case 'export':
+          onExport?.(message);
+          break;
+        case 'like':
+          onLike?.(message);
+          break;
+        case 'split':
+          onSplit?.(message);
+          break;
+        case 'pause':
+          onPause?.(message);
+          break;
+        case 'model-select':
+          onModelSelect?.(message);
+          break;
         default:
           // info 非内置 key — 路由到自定义操作回调
           onCustomAction?.(info.key, message);
           break;
       }
     },
-    [message, onCopy, onTranslate, onRegenerate, onEdit, onDelete, onCustomAction],
+    [message, onCopy, onTranslate, onRegenerate, onEdit, onDelete, onCustomAction, onExport, onLike, onSplit, onPause, onModelSelect],
   );
 
   return (

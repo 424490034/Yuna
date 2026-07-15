@@ -1,7 +1,6 @@
 // info XPlaceholderBlock 样式定义 - 使用 styled-components 实现占位块和 shimmer 骨架屏动画
 
 import styled, { keyframes } from 'styled-components';
-import { Color } from '../../../../../../styles/Color';
 import { FontSize } from '../../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../../styles/FontWeight';
 
@@ -38,27 +37,27 @@ export const StatusIcon = styled.span`
   align-items: center;
   justify-content: center;
   font-size: ${FontSize.Medium};
-  color: ${Color.Primary};
+  color: var(--primary);
 `;
 
 /** 状态标签文本 */
 export const StatusLabel = styled.span`
   font-size: ${FontSize.Small};
   font-weight: ${FontWeight.Medium};
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
 `;
 
 /** 计时器文本 */
 export const Timer = styled.span`
   font-size: ${FontSize.Small};
-  color: ${Color.TextSecondary};
+  color: var(--text-secondary);
   margin-left: 4px;
 `;
 
 /** 状态描述文本 */
 export const StatusDescription = styled.div`
   font-size: ${FontSize.Small};
-  color: ${Color.TextSecondary};
+  color: var(--text-secondary);
   line-height: 1.5;
 `;
 
@@ -77,9 +76,9 @@ export const ShimmerBar = styled.div<{ $width: string }>`
   border-radius: 4px;
   background: linear-gradient(
     90deg,
-    ${Color.BackgroundSecondary} 25%,
-    ${Color.BorderPrimary} 50%,
-    ${Color.BackgroundSecondary} 75%
+    var(--background-secondary) 25%,
+    var(--border-color) 50%,
+    var(--background-secondary) 75%
   );
   background-size: 200% 100%;
   animation: ${shimmerAnimation} 1.5s infinite linear;

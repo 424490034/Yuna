@@ -7,7 +7,6 @@ import type { GetProp } from 'antd';
 import { Attachments } from '@ant-design/x';
 import { Button, Flex, Tag, Tooltip, Typography } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
-import { Color } from '../../../../../styles/Color';
 import {
   buildSupportGroups,
   classifyFileKind,
@@ -70,8 +69,8 @@ export const FileSupportTags: React.FC<FileSupportTagsProps> = ({
                 width: '100%',
                 padding: '10px 12px',
                 borderRadius: 10,
-                border: `1px solid ${Color.BorderPrimary}`,
-                background: Color.BackgroundSecondary,
+                border: '0.5px solid var(--border-color)',
+                background: 'var(--background-secondary)',
               }}
             >
               <Typography.Text

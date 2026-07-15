@@ -3,7 +3,6 @@ import React, { useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import styled from 'styled-components';
-import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { CodeBlock } from './CodeBlock';
 import { Link } from './Link';
@@ -18,7 +17,7 @@ export interface MarkdownProps {
 // info Markdown 内容容器
 const MarkdownContainer = styled.div`
   font-size: ${FontSize.Medium};
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
   line-height: 1.7;
   word-break: break-word;
 `;
@@ -26,7 +25,7 @@ const MarkdownContainer = styled.div`
 // info 段落样式
 const StyledParagraph = styled.p`
   font-size: ${FontSize.Medium};
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
   line-height: 1.7;
   margin: 0 0 8px 0;
 
@@ -39,7 +38,7 @@ const StyledParagraph = styled.p`
 const H1 = styled.h1`
   font-size: ${FontSize.XXXLarge};
   font-weight: 700;
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
   margin: 16px 0 8px 0;
   line-height: 1.4;
 
@@ -52,7 +51,7 @@ const H1 = styled.h1`
 const H2 = styled.h2`
   font-size: ${FontSize.XXLarge};
   font-weight: 700;
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
   margin: 14px 0 6px 0;
   line-height: 1.4;
 `;
@@ -61,7 +60,7 @@ const H2 = styled.h2`
 const H3 = styled.h3`
   font-size: ${FontSize.XLarge};
   font-weight: 600;
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
   margin: 12px 0 6px 0;
   line-height: 1.4;
 `;
@@ -70,11 +69,11 @@ const H3 = styled.h3`
 const InlineCode = styled.code`
   font-family: 'Cascadia Code', 'Fira Code', 'Courier New', Courier, monospace;
   font-size: ${FontSize.Small};
-  background: ${Color.BackgroundSecondary};
-  color: ${Color.TextDarkGray};
+  background: var(--background-secondary);
+  color: var(--text-primary);
   padding: 2px 6px;
-  border-radius: 4px;
-  border: 1px solid ${Color.BorderColor};
+  border-radius: 6px;
+  border: 0.5px solid var(--border-color);
 `;
 
 // info 无序列表样式
@@ -94,7 +93,7 @@ const OrderedList = styled.ol`
 // info 列表项样式
 const ListItem = styled.li`
   font-size: ${FontSize.Medium};
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
   margin-bottom: 2px;
 `;
 
@@ -102,9 +101,9 @@ const ListItem = styled.li`
 const Blockquote = styled.blockquote`
   margin: 8px 0;
   padding: 8px 14px;
-  border-left: 3px solid ${Color.Primary};
-  background: ${Color.BackgroundBlue};
-  border-radius: 0 6px 6px 0;
+  border-left: 3px solid var(--primary);
+  background: var(--background-secondary);
+  border-radius: 0 8px 8px 0;
 
   & p {
     margin: 0;
@@ -121,26 +120,26 @@ const Table = styled.table`
 
 // info 表头单元格样式
 const TableHeader = styled.th`
-  border: 1px solid ${Color.BorderColor};
+  border: 0.5px solid var(--border-color);
   padding: 8px 12px;
   text-align: left;
-  background: ${Color.BackgroundSecondary};
+  background: var(--background-secondary);
   font-weight: 600;
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
 `;
 
 // info 表格数据单元格样式
 const TableCell = styled.td`
-  border: 1px solid ${Color.BorderColor};
+  border: 0.5px solid var(--border-color);
   padding: 8px 12px;
   text-align: left;
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
 `;
 
 // info 分隔线样式
 const HorizontalRule = styled.hr`
   border: none;
-  border-top: 1px solid ${Color.BorderColor};
+  border-top: 0.5px solid var(--border-color);
   margin: 12px 0;
 `;
 

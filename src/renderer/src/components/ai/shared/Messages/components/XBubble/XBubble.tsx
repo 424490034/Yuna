@@ -28,6 +28,13 @@ export const XBubble: React.FC<XBubbleProps> = ({
   onDelete,
   onNewBranch,
   onCustomAction,
+  // Task 1: XBubbleFooter 增强回调
+  onExport,
+  onLike,
+  onSplit,
+  onPause,
+  onModelSelect,
+  liked,
 }) => {
   // info 是否为用户消息
   const isUser = message.role === 'user';
@@ -39,6 +46,12 @@ export const XBubble: React.FC<XBubbleProps> = ({
   // info BubbleContent role — system 当作 assistant 处理，避免不安全类型断言
   const bubbleContentRole: 'user' | 'assistant' = isUser ? 'user' : 'assistant';
 
+  // info 提取 @mention 标签列表
+  const mentionedModels = useMemo(
+    () => message.metadata?.mentionedModels ?? [],
+    [message.metadata],
+  );
+
   // info contentRender - 委托给 BubbleContent 组件渲染消息内容，用 MessageErrorBoundary 包裹捕获渲染异常
   const contentRender = useCallback(
     () => {
@@ -49,11 +62,14 @@ export const XBubble: React.FC<XBubbleProps> = ({
             content={message.content}
             isStreaming={isStreaming}
             role={bubbleContentRole}
+            mentionedModels={mentionedModels}
+            // Task 7: 传递 pending 态（文件附件骨架屏）
+            isPending={message.metadata?.status === 'pending'}
           />
         </MessageErrorBoundary>
       );
     },
-    [message.parts, message.content, bubbleContentRole, isStreaming],
+    [message.parts, message.content, bubbleContentRole, isStreaming, mentionedModels, message.metadata?.status],
   );
 
   // info header — 仅 assistant 消息显示头部（模型名 + 时间戳 + Token）
@@ -76,9 +92,16 @@ export const XBubble: React.FC<XBubbleProps> = ({
         onDelete={onDelete}
         onNewBranch={onNewBranch}
         onCustomAction={onCustomAction}
+        // Task 1: 传递 XBubbleFooter 增强回调
+        onExport={onExport}
+        onLike={onLike}
+        onSplit={onSplit}
+        onPause={onPause}
+        onModelSelect={onModelSelect}
+        liked={liked}
       />
     );
-  }, [isUser, isLastAssistant, message, extraActions, onCopy, onRegenerate, onTranslate, onEdit, onDelete, onNewBranch, onCustomAction]);
+  }, [isUser, isLastAssistant, message, extraActions, onCopy, onRegenerate, onTranslate, onEdit, onDelete, onNewBranch, onCustomAction, onExport, onLike, onSplit, onPause, onModelSelect, liked]);
 
   // info aria-label 生成 - 用户/助手消息区分
   const ariaLabel = isUser ? '用户消息' : 'AI 助手消息';

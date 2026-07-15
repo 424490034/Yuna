@@ -5,7 +5,6 @@ import React, { Component } from 'react';
 import XMarkdown from '@ant-design/x-markdown';
 import Latex from '@ant-design/x-markdown/plugins/Latex';
 import styled from 'styled-components';
-import { Color } from '../../../../../styles/Color';
 
 // info XMarkdown 默认配置：支持数学公式渲染
 const DEFAULT_MARKDOWN_CONFIG = { extensions: Latex() };
@@ -14,15 +13,15 @@ const DEFAULT_MARKDOWN_CONFIG = { extensions: Latex() };
 const FallbackContainer = styled.pre`
   margin: 0;
   padding: 8px 12px;
-  background: ${Color.BackgroundSecondary};
-  color: ${Color.TextPrimary};
+  background: var(--background-secondary);
+  color: var(--text-primary);
   font-family: 'Cascadia Code', 'Fira Code', 'Courier New', monospace;
   font-size: 13px;
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
-  border-radius: 6px;
-  border: 1px solid ${Color.BorderColor};
+  border-radius: 8px;
+  border: 0.5px solid var(--border-color);
 `;
 
 // info 错误边界状态

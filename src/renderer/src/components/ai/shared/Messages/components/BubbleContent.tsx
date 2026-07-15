@@ -11,11 +11,11 @@ import Latex from '@ant-design/x-markdown/plugins/Latex';
 import 'katex/dist/katex.min.css';
 // 样式组件
 import styled from 'styled-components';
+// 字体大小
+import { FontSize } from '../../../../../styles/FontSize';
 // Ant Design 图标
 import { DownOutlined, RightOutlined } from '@ant-design/icons';
-// 颜色常量
-import { Color } from '../../../../../styles/Color';
-// AIChat Markdown 自定义组件（CodeHighlighter/ECharts/Mermaid）
+// 主题上下文
 import { markdownComponents } from '../../utils/markdownComponents';
 // 主题上下文
 import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
@@ -48,6 +48,12 @@ import { Sources } from './ToolRenderers/Sources';
 import { TokenMetrics } from './TokenMetrics/TokenMetrics';
 // 翻译块渲染器
 import { TranslationBlock } from './TranslationBlock/TranslationBlock';
+// 超长消息折叠组件
+import { CompactBlock } from './CompactBlock/CompactBlock';
+// info 消息大纲组件 — 长消息目录导航
+import { MessageOutline } from './MessageOutline/MessageOutline';
+// Task 5: MessagePartsRenderer 分组布局
+import { MessagePartsRenderer } from './MessagePartsRenderer/MessagePartsRenderer';
 
 // info 从 parts 中提取子智能体数据（tool-result JSON 或独立 SubagentPart 类型）
 function extractSubagentBlocks(parts: YuanMessagePart[]): SubagentBlockProps[] {
@@ -88,28 +94,48 @@ const ThinkHeaderToolbar = styled.div`
 const ExpandButton = styled.button`
   background: transparent;
   border: none;
-  color: ${Color.TextSecondary};
+  color: var(--text-secondary);
   cursor: pointer;
   font-size: 12px;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: 6px;
   display: flex;
   align-items: center;
   gap: 4px;
   transition: all 0.2s ease;
 
   &:hover {
-    background: ${Color.TextHoverColor};
-    color: ${Color.TextPrimary};
+    background: var(--edge-white-alpha-10);
+    color: var(--text-primary);
   }
 `;
 
 /** 空消息占位提示 — 无文本/思考/工具/文件时显示轻量提示 */
 const EmptyMessageHint = styled.div`
   font-size: 12px;
-  color: ${Color.TextSecondary};
+  color: var(--text-secondary);
   opacity: 0.6;
   font-style: italic;
+`;
+
+/** @mention 标签容器 */
+const MentionTags = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+`;
+
+/** @mention 单个标签 */
+const MentionTag = styled.span`
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--primary-light);
+  color: var(--primary);
+  font-size: ${FontSize.Small};
+  border: 0.5px solid var(--primary-alpha);
 `;
 
 /** XMarkdown 配置：支持数学公式渲染 */
@@ -129,12 +155,16 @@ interface BubbleContentProps {
   messageId?: string;
   /** 最后一条 assistant 消息的 ID */
   lastAssistantId?: string | null;
+  /** @提及的模型 ID 列表 */
+  mentionedModels?: string[];
   /** Token 用量信息（仅在 assistant 消息且有数据时展示） */
   tokenUsage?: {
     inputTokens: number;
     outputTokens: number;
     totalTokens: number;
   };
+  /** Task 7: 是否 pending 态（文件附件显示骨架屏） */
+  isPending?: boolean;
 }
 
 /** BubbleContent 组件 — 消息气泡内容渲染 */
@@ -145,7 +175,10 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
   role,
   messageId: _messageId,
   lastAssistantId: _lastAssistantId,
+  mentionedModels,
   tokenUsage,
+  // Task 7: pending 态（文件附件骨架屏）
+  isPending,
 }) => {
   // info 获取当前主题
   const { theme } = useUserThemeContext();
@@ -292,12 +325,12 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
           onExpand={handleThinkingExpand}
           styles={{
             root: {
-              background: Color.BackgroundSecondary,
-              border: `1px solid ${Color.BorderPrimary}`,
-              borderRadius: 8,
+              background: 'var(--background-secondary)',
+              border: '0.5px solid var(--border-color)',
+              borderRadius: 10,
               padding: 12,
               fontSize: 12,
-              color: Color.TextSecondary,
+              color: 'var(--text-secondary)',
               maxWidth: '100%',
               overflow: 'auto',
             },
@@ -329,18 +362,36 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
         </div>
       )}
 
-      {/* Markdown 文本内容 */}
+      {/* @mention 标签 — 在内容顶部渲染 */}
+      {mentionedModels && mentionedModels.length > 0 && (
+        <MentionTags>
+          {mentionedModels.map((model) => (
+            <MentionTag key={model}>@{model}</MentionTag>
+          ))}
+        </MentionTags>
+      )}
+
+      {/* Markdown 文本内容 — 含大纲 + 超长折叠 */}
       {textContent ? (
-        <SafeMarkdown
-          paragraphTag="div"
-          config={markdownConfig}
-          streaming={streamingConfig}
-          openLinksInNewTab
-          components={markdownComponents}
-          className={isDark ? 'x-markdown-light' : 'x-markdown-dark'}
-        >
-          {textContent}
-        </SafeMarkdown>
+        <div style={{ display: 'flex', gap: 12, position: 'relative' }}>
+          {/* 消息大纲导航 */}
+          <MessageOutline text={textContent} />
+          {/* 文本内容区域 */}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <CompactBlock text={textContent} maxLength={2000} truncateLength={500}>
+              <SafeMarkdown
+                paragraphTag="div"
+                config={markdownConfig}
+                streaming={streamingConfig}
+                openLinksInNewTab
+                components={markdownComponents}
+                className={isDark ? 'x-markdown-light' : 'x-markdown-dark'}
+              >
+                {textContent}
+              </SafeMarkdown>
+            </CompactBlock>
+          </div>
+        </div>
       ) : (
         /* 空消息占位 — 无文本/思考/工具/文件/错误/引用时才显示，避免误判 */
         !shouldShowThinking &&
@@ -366,9 +417,14 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
       {fileParts.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {fileParts.map((part) => (
-            <FileCard key={part.id} part={part} variant={role === 'user' ? 'info' : 'thumbnail'} />
+            <FileCard key={part.id} part={part} variant={role === 'user' ? 'info' : 'thumbnail'} isPending={isPending} />
           ))}
         </div>
+      )}
+
+      {/* Task 5: MessagePartsRenderer 分组布局 — 渲染工具调用/结果分组 */}
+      {role === 'assistant' && parts.length > 0 && (
+        <MessagePartsRenderer parts={parts} isStreaming={isStreaming} messageId={_messageId ?? ''} />
       )}
 
       {/* 引用来源区域 - 渲染 CitationPart 列表 */}

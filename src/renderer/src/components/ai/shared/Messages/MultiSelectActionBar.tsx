@@ -7,20 +7,23 @@
 
 import React, { useCallback } from 'react';
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
+import { SaveOutlined, CopyOutlined } from '@ant-design/icons';
 
-// info 操作栏容器 — 固定在底部
+// info 操作栏容器 — 固定在底部，圆角药丸风格
 const ActionBarContainer = styled.div`
   position: sticky;
   bottom: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 16px;
-  background: ${Color.LayoutBackground};
-  border-top: 1px solid ${Color.BorderColor};
+  padding: 8px 12px;
+  margin: 0 12px 12px;
+  background: var(--card);
+  border: 0.5px solid var(--border-color);
+  border-radius: 99px;
+  box-shadow: 0 1px 5px rgba(15, 23, 42, 0.08);
   z-index: 10;
 `;
 
@@ -28,7 +31,8 @@ const ActionBarContainer = styled.div`
 const SelectedCountText = styled.span`
   font-size: ${FontSize.Medium};
   font-weight: ${FontWeight.Medium};
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
+  padding-left: 8px;
 `;
 
 // info 按钮行
@@ -40,10 +44,10 @@ const ButtonRow = styled.div`
 // info 操作按钮基础样式
 const ActionButton = styled.button<{ isDanger?: boolean }>`
   padding: 6px 16px;
-  border: 1px solid ${({ isDanger }) => (isDanger ? Color.Error : Color.BorderColor)};
-  border-radius: 6px;
-  background: ${({ isDanger }) => (isDanger ? Color.Error : 'transparent')};
-  color: ${({ isDanger }) => (isDanger ? '#fff' : Color.TextSecondary)};
+  border: 0.5px solid ${({ isDanger }) => (isDanger ? 'var(--error)' : 'var(--border-color)')};
+  border-radius: 99px;
+  background: ${({ isDanger }) => (isDanger ? 'var(--error)' : 'transparent')};
+  color: ${({ isDanger }) => (isDanger ? '#fff' : 'var(--text-secondary)')};
   font-size: ${FontSize.Small};
   font-weight: ${FontWeight.Regular};
   cursor: pointer;
@@ -71,6 +75,10 @@ interface MultiSelectActionBarProps {
   onDelete: () => void;
   // info 取消回调
   onCancel: () => void;
+  // info 保存选中回调（可选）
+  onSaveSelected?: () => void;
+  // info 复制选中回调（可选）
+  onCopySelected?: () => void;
 }
 
 /**
@@ -80,6 +88,8 @@ export function MultiSelectActionBar({
   selectedCount,
   onDelete,
   onCancel,
+  onSaveSelected,
+  onCopySelected,
 }: MultiSelectActionBarProps): JSX.Element {
   // info 删除处理
   const handleDelete = useCallback(() => {
@@ -91,6 +101,16 @@ export function MultiSelectActionBar({
     <ActionBarContainer>
       <SelectedCountText>已选 {selectedCount} 条</SelectedCountText>
       <ButtonRow>
+        {onSaveSelected && (
+          <ActionButton onClick={onSaveSelected} disabled={selectedCount === 0}>
+            <SaveOutlined /> 保存选中
+          </ActionButton>
+        )}
+        {onCopySelected && (
+          <ActionButton onClick={onCopySelected} disabled={selectedCount === 0}>
+            <CopyOutlined /> 复制选中
+          </ActionButton>
+        )}
         <ActionButton isDanger onClick={handleDelete} disabled={selectedCount === 0}>
           删除选中
         </ActionButton>

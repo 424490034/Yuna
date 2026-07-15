@@ -1,6 +1,5 @@
 // info XMessageList 样式定义 — 消息虚拟列表组件的 styled-components
 import styled from 'styled-components';
-import { Color } from '../../../../../../styles/Color';
 
 // info 根容器 — flex 列布局
 export const XMessageListRoot = styled.div`
@@ -9,7 +8,7 @@ export const XMessageListRoot = styled.div`
   flex-direction: column;
   flex: 1;
   overflow: hidden;
-  background: ${Color.Background};
+  background: var(--background);
 `;
 
 // info 多选行容器 - Checkbox + 消息内容水平排列
@@ -31,4 +30,3 @@ export const MultiSelectContent = styled.div`
   flex: 1;
   min-width: 0;
 `;
-

@@ -1,7 +1,6 @@
 import { memo, useState, useCallback, useEffect } from 'react';
 import { Think } from '@ant-design/x';
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 
 // info ThinkBlock Props
@@ -15,7 +14,7 @@ export interface ThinkBlockProps {
 // info 思考内容容器
 const ThinkContent = styled.div`
   font-size: ${FontSize.XSmall};
-  color: ${Color.EdgeWhiteAlpha82};
+  color: var(--text-secondary);
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
@@ -29,7 +28,7 @@ const ThinkContent = styled.div`
     background: transparent;
   }
   &::-webkit-scrollbar-thumb {
-    background: ${Color.EdgeWhiteAlpha20};
+    background: var(--edge-white-alpha-20);
     border-radius: 2px;
   }
 `;
@@ -64,12 +63,12 @@ export const ThinkBlock = memo(function ThinkBlock(
       onExpand={handleExpand}
       styles={{
         root: {
-          background: Color.EdgeWhiteAlpha06,
-          border: `1px solid ${Color.EdgeWhiteAlpha08}`,
-          borderRadius: 8,
+          background: 'var(--background-secondary)',
+          border: '0.5px solid var(--border-color)',
+          borderRadius: 10,
           padding: 8,
           fontSize: FontSize.XSmall,
-          color: Color.EdgeWhiteAlpha55,
+          color: 'var(--text-secondary)',
           maxWidth: '100%',
         },
       }}

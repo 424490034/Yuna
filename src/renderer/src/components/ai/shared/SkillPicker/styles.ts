@@ -1,5 +1,4 @@
 import styled, { css } from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 
@@ -22,7 +21,7 @@ export const SkillCardWrapper = styled.div<{ $selected: boolean }>`
   align-items: center;
   gap: 4px;
   padding: 12px 8px;
-  border-radius: 8px;
+  border-radius: 10px;
   cursor: pointer;
   transition: border-color 200ms ease, background-color 200ms ease, box-shadow 200ms ease;
   user-select: none;
@@ -30,17 +29,16 @@ export const SkillCardWrapper = styled.div<{ $selected: boolean }>`
   ${({ $selected }) =>
     $selected
       ? css`
-          border: 2px solid ${Color.Primary};
-          background-color: ${Color.PrimaryLight};
-          box-shadow: 0 0 0 1px ${Color.PrimaryAlpha};
+          border: 1px solid var(--primary);
+          background-color: var(--primary-light);
         `
       : css`
-          border: 1px solid ${Color.BorderColor};
-          background-color: transparent;
+          border: 0.5px solid var(--border-color);
+          background-color: var(--card);
 
           &:hover {
-            background-color: ${Color.BackgroundSecondary};
-            border-color: ${Color.TextDesc};
+            background-color: var(--background-secondary);
+            border-color: var(--text-desc);
           }
         `}
 `;
@@ -54,7 +52,7 @@ export const SkillIcon = styled.span`
 // info Skill 名称
 export const SkillName = styled.span`
   font-size: ${FontSize.Small};
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
   font-weight: ${FontWeight.Medium};
   text-align: center;
 `;
@@ -62,7 +60,7 @@ export const SkillName = styled.span`
 // info Skill 描述
 export const SkillDesc = styled.span`
   font-size: ${FontSize.XSmall};
-  color: ${Color.TextSecondary};
+  color: var(--text-secondary);
   text-align: center;
   line-height: 1.3;
 `;
@@ -72,7 +70,7 @@ export const EmptyText = styled.div`
   text-align: center;
   padding: 16px 8px;
   font-size: ${FontSize.Small};
-  color: ${Color.TextDesc};
+  color: var(--text-desc);
 `;
 
 // info 错误态
@@ -83,16 +81,16 @@ export const ErrorWrapper = styled.div`
   gap: 8px;
   padding: 16px 8px;
   font-size: ${FontSize.Small};
-  color: ${Color.Error};
+  color: var(--error);
 `;
 
 // info 重试按钮
 export const RetryButton = styled.span`
-  color: ${Color.Primary};
+  color: var(--primary);
   cursor: pointer;
   text-decoration: underline;
 
   &:hover {
-    color: ${Color.TextPrimaryIcon};
+    color: var(--text-primary);
   }
 `;

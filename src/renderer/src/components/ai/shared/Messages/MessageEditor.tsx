@@ -8,7 +8,6 @@
 import { useState, useCallback } from 'react';
 import { Input, Button } from 'antd';
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import type { YuanUIMessage } from '../types/message';
 
@@ -30,9 +29,9 @@ const EditorContainer = styled.div`
   flex-direction: column;
   gap: 8px;
   padding: 8px;
-  border: 1px solid ${Color.Primary};
-  border-radius: 8px;
-  background-color: ${Color.BackgroundSecondary};
+  border: 0.5px solid var(--primary);
+  border-radius: 10px;
+  background: var(--background-secondary);
 `;
 
 // info 按钮行

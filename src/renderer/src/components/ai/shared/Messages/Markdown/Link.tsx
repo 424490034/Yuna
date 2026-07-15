@@ -1,7 +1,6 @@
 // info Link — 可点击链接组件，蓝色外观，新窗口打开
 import React from 'react';
 import styled from 'styled-components';
-import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 
 // info 组件 Props
@@ -15,7 +14,7 @@ export interface LinkProps {
 // info 蓝色链接样式
 const StyledLink = styled.a`
   font-size: ${FontSize.Medium};
-  color: ${Color.Primary};
+  color: var(--primary);
   text-decoration: none;
   cursor: pointer;
 
@@ -24,7 +23,7 @@ const StyledLink = styled.a`
   }
 
   &:visited {
-    color: ${Color.Primary};
+    color: var(--primary);
   }
 `;
 

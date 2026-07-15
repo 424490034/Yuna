@@ -1,5 +1,4 @@
 import styled, { css, keyframes } from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 
 // info 红点脉冲动画
@@ -9,7 +8,7 @@ const badgePulse = keyframes`
   100% { transform: scale(1); }
 `;
 
-// info 按钮容器
+// info 按钮容器 — 参考 cherry-studio 幽灵按钮样式
 export const ButtonWrapper = styled.button<{ $active: boolean }>`
   display: inline-flex;
   align-items: center;
@@ -25,17 +24,17 @@ export const ButtonWrapper = styled.button<{ $active: boolean }>`
   ${({ $active }) =>
     $active
       ? css`
-          background-color: ${Color.PrimaryLight};
-          color: ${Color.Primary};
-          box-shadow: 0 0 0 1px ${Color.PrimaryAlpha};
+          background-color: var(--primary-light);
+          color: var(--primary);
+          box-shadow: 0 0 0 1px var(--primary-alpha);
         `
       : css`
           background-color: transparent;
-          color: ${Color.TextSecondary};
+          color: var(--text-secondary);
 
           &:hover {
-            background-color: ${Color.EdgeWhiteAlpha10};
-            color: ${Color.TextPrimary};
+            background-color: var(--edge-white-alpha-10);
+            color: var(--text-primary);
           }
         `}
 `;
@@ -55,6 +54,6 @@ export const Badge = styled.span`
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background-color: ${Color.Error};
+  background-color: var(--error);
   animation: ${badgePulse} 2s ease-in-out infinite;
 `;

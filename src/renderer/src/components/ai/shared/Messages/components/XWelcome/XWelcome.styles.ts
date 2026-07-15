@@ -1,7 +1,5 @@
 // info XWelcome 样式定义 — styled-components 样式组件
 import styled from 'styled-components';
-// 颜色常量
-import { Color } from '../../../../../../styles/Color';
 // 字体大小常量
 import { FontSize } from '../../../../../../styles/FontSize';
 // 字重常量
@@ -19,7 +17,7 @@ export const WelcomeWrapper = styled.div`
   padding: 32px 24px;
   overflow-y: auto;
   font-size: ${FontSize.Medium};
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
 `;
 
 // info Welcome 区域 — 限制最大宽度，居中对齐

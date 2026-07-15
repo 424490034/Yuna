@@ -21,6 +21,36 @@ const Messages: React.FC<MessagesProps> = ({
   topicId,
   placeholder,
   onPromptClick,
+  extraActions,
+  onCopy,
+  onRegenerate,
+  onTranslate,
+  onEdit,
+  onDelete,
+  onCustomAction,
+  onSaveEdit,
+  onResendEdit,
+  // Task 1: XBubbleFooter 增强
+  onExport,
+  onLike,
+  onSplit,
+  onPause,
+  onModelSelect,
+  // Task 2: MultiSelectActionBar 增强
+  onSaveSelected,
+  onCopySelected,
+  // Task 4: MessageListLoading 骨架屏
+  isLoading,
+  // Task 8: MessageAnchorLine 锚点线
+  activeAnchorId,
+  onAnchorNavigate,
+  // Task 9: CompactionAnchorBlock 压缩锚点
+  compactionAnchorLabel,
+  // Task 10: MessageNavigation 浮动导航
+  showMessageNavigation,
+  onNavScrollToTop,
+  onNavScrollToBottom,
+  onNavNavigate,
 }) => {
   // info V2 聊天写侧操作句柄
   const overrides = useV2Chat();
@@ -28,7 +58,7 @@ const Messages: React.FC<MessagesProps> = ({
   const translationSetter = useTranslationOverlaySetter();
 
   // info 编辑保存回调
-  const onSaveEdit = useCallback(
+  const onSaveEditCallback = useCallback(
     async (id: string, content: string) => {
       await overrides?.editMessage(id, content);
     },
@@ -36,7 +66,7 @@ const Messages: React.FC<MessagesProps> = ({
   );
 
   // info 编辑保存并重发回调
-  const onResendEdit = useCallback(
+  const onResendEditCallback = useCallback(
     async (id: string, content: string) => {
       await overrides?.editMessage(id, content);
       await overrides?.resend(id);
@@ -45,7 +75,7 @@ const Messages: React.FC<MessagesProps> = ({
   );
 
   // info 重新生成回调
-  const onRegenerate = useCallback(
+  const onRegenerateCallback = useCallback(
     (msg: YuanUIMessage) => {
       overrides?.regenerate(msg.id);
     },
@@ -53,7 +83,7 @@ const Messages: React.FC<MessagesProps> = ({
   );
 
   // info 翻译回调
-  const onTranslate = useCallback(
+  const onTranslateCallback = useCallback(
     (msg: YuanUIMessage) => {
       if (!msg.content || !translationSetter) return;
       translationSetter.setTranslationOverlay(msg.id, {
@@ -66,7 +96,7 @@ const Messages: React.FC<MessagesProps> = ({
   );
 
   // info 删除回调
-  const onDelete = useCallback(
+  const onDeleteCallback = useCallback(
     (msg: YuanUIMessage) => {
       overrides?.deleteMessage(msg.id);
     },
@@ -82,15 +112,39 @@ const Messages: React.FC<MessagesProps> = ({
       hasOlder={hasOlder}
       placeholder={placeholder}
       onPromptClick={onPromptClick}
-      onRegenerate={onRegenerate}
-      onTranslate={onTranslate}
-      onDelete={onDelete}
-      onSaveEdit={onSaveEdit}
-      onResendEdit={onResendEdit}
+      extraActions={extraActions}
+      onCopy={onCopy}
+      onRegenerate={onRegenerate ?? onRegenerateCallback}
+      onTranslate={onTranslate ?? onTranslateCallback}
+      onEdit={onEdit}
+      onDelete={onDelete ?? onDeleteCallback}
+      onCustomAction={onCustomAction}
+      onSaveEdit={onSaveEdit ?? onSaveEditCallback}
+      onResendEdit={onResendEdit ?? onResendEditCallback}
+      // Task 1: XBubbleFooter 增强
+      onExport={onExport}
+      onLike={onLike}
+      onSplit={onSplit}
+      onPause={onPause}
+      onModelSelect={onModelSelect}
+      // Task 2: MultiSelectActionBar 增强
+      onSaveSelected={onSaveSelected}
+      onCopySelected={onCopySelected}
+      // Task 4: MessageListLoading 骨架屏
+      isLoading={isLoading}
+      // Task 8: MessageAnchorLine 锚点线
+      activeAnchorId={activeAnchorId}
+      onAnchorNavigate={onAnchorNavigate}
+      // Task 9: CompactionAnchorBlock 压缩锚点
+      compactionAnchorLabel={compactionAnchorLabel}
+      // Task 10: MessageNavigation 浮动导航
+      showMessageNavigation={showMessageNavigation}
+      onNavScrollToTop={onNavScrollToTop}
+      onNavScrollToBottom={onNavScrollToBottom}
+      onNavNavigate={onNavNavigate}
     />
   );
 };
 
 export { Messages };
 export default Messages;
-

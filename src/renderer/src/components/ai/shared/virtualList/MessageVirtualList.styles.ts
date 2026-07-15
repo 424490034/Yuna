@@ -5,8 +5,6 @@
 
 import styled from 'styled-components';
 
-import { Color } from '../../../../styles/Color';
-
 /** 虚拟列表根容器 */
 export const VirtualListRoot = styled.div`
   position: relative;
@@ -58,13 +56,11 @@ export const ScrollToBottomBtn = styled.button`
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  border: 1px solid ${Color.BorderColor};
-  background-color: rgba(255, 255, 255, 0.95);
-  color: ${Color.TextPrimary};
+  border: 0.5px solid var(--border-color);
+  background-color: var(--card);
+  color: var(--text-primary);
   cursor: pointer;
-  box-shadow:
-    0 10px 24px rgba(15, 23, 42, 0.14),
-    0 3px 8px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 1px 5px rgba(15, 23, 42, 0.08);
   backdrop-filter: blur(4px);
   transition:
     background-color 0.2s ease-out,
@@ -72,8 +68,9 @@ export const ScrollToBottomBtn = styled.button`
     box-shadow 0.2s ease-out;
 
   &:hover {
-    background-color: ${Color.White};
-    color: ${Color.TextPrimary};
+    background-color: var(--card);
+    color: var(--text-primary);
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
   }
 
   & svg {

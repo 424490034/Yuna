@@ -5,16 +5,15 @@ import styled from 'styled-components';
 import { Think, ThoughtChain } from '@ant-design/x';
 import type { ThoughtChainItemType } from '@ant-design/x';
 import { RobotOutlined, CheckCircleFilled, CloseCircleFilled, LoadingOutlined } from '@ant-design/icons';
-import { Color } from '../../../../../styles/Color';
 import { SafeMarkdown } from '../Markdown/SafeMarkdown';
 import { buildThoughtChainItemsFromParts } from '../utils/messageThoughtChain';
 import type { YuanMessagePart, SubagentPart } from '../../types/parts';
 
 // info 子智能体卡片容器
 const Card = styled.div`
-  border: 1px solid ${Color.BorderPrimary};
-  border-radius: 8px;
-  background: ${Color.BackgroundSecondary};
+  border: 0.5px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--background-secondary);
   margin: 8px 0;
   overflow: hidden;
 `;
@@ -25,11 +24,11 @@ const CardHeader = styled.div`
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
-  background: rgba(44, 104, 255, 0.06);
-  border-bottom: 1px solid ${Color.BorderPrimary};
+  background: var(--primary-light);
+  border-bottom: 0.5px solid var(--border-color);
   font-size: 13px;
   font-weight: 600;
-  color: ${Color.TextColor};
+  color: var(--text-primary);
 `;
 
 // info 卡片体
@@ -40,16 +39,16 @@ const CardBody = styled.div`
 // info 任务描述
 const TaskDesc = styled.div`
   font-size: 12px;
-  color: ${Color.TextSecondary};
+  color: var(--text-secondary);
   padding: 6px 12px;
-  border-bottom: 1px solid ${Color.BorderPrimary};
+  border-bottom: 0.5px solid var(--border-color);
 `;
 
 // info 文本内容
 const TextContent = styled.div`
   padding: 8px 0;
   font-size: 14px;
-  color: ${Color.TextColor};
+  color: var(--text-primary);
   line-height: 1.6;
 `;
 
@@ -153,9 +152,9 @@ export const SubagentBlock: React.FC<SubagentBlockProps> = ({
   return (
     <Card>
       <CardHeader>
-        <RobotOutlined style={{ fontSize: 16, color: Color.Primary }} />
+        <RobotOutlined style={{ fontSize: 16, color: 'var(--primary)' }} />
         <span>{agentName}</span>
-        <span style={{ fontSize: 11, color: Color.TextSecondary, fontWeight: 400 }}>
+        <span style={{ fontSize: 11, color: 'var(--text-secondary)', fontWeight: 400 }}>
           {agentId}
         </span>
         {statusEl}
@@ -171,12 +170,12 @@ export const SubagentBlock: React.FC<SubagentBlockProps> = ({
             defaultExpanded={status === 'running'}
             styles={{
               root: {
-                background: Color.BackgroundSecondary,
-                border: `1px solid ${Color.BorderPrimary}`,
-                borderRadius: 6,
+                background: 'var(--background-secondary)',
+                border: '0.5px solid var(--border-color)',
+                borderRadius: 8,
                 padding: 8,
                 fontSize: 12,
-                color: Color.TextSecondary,
+                color: 'var(--text-secondary)',
                 maxWidth: '100%',
                 overflow: 'auto',
               },

@@ -7,6 +7,14 @@ import { BashToolRenderer } from './BashToolRenderer';
 import { FileToolRenderer } from './FileToolRenderer';
 import { SearchToolRenderer } from './SearchToolRenderer';
 import { SkillToolRenderer } from './SkillToolRenderer';
+import { BashOutputToolRenderer } from './BashOutputToolRenderer';
+import { MultiEditToolRenderer } from './MultiEditToolRenderer';
+import { NotebookEditToolRenderer } from './NotebookEditToolRenderer';
+import { GlobToolRenderer } from './GlobToolRenderer';
+import { TaskToolRenderer } from './TaskToolRenderer';
+import { ExitPlanModeToolRenderer } from './ExitPlanModeToolRenderer';
+import { McpResourceToolRenderer } from './McpResourceToolRenderer';
+import { SendMessageToolRenderer } from './SendMessageToolRenderer';
 
 // info 渲染器注册表
 const registry = new Map<string, React.FC<ToolRendererProps>>();
@@ -45,6 +53,7 @@ export function getRegisteredToolNames(): string[] {
 
 // info 初始化注册内置渲染器
 function initBuiltinRenderers(): void {
+  // info 基础工具
   registerToolRenderer('bash', BashToolRenderer);
   registerToolRenderer('read', FileToolRenderer);
   registerToolRenderer('write', FileToolRenderer);
@@ -54,6 +63,40 @@ function initBuiltinRenderers(): void {
   registerToolRenderer('web_search', SearchToolRenderer);
   registerToolRenderer('websearch', SearchToolRenderer);
   registerToolRenderer('skill', SkillToolRenderer);
+
+  // info Bash 输出工具
+  registerToolRenderer('bash_output', BashOutputToolRenderer);
+
+  // info 多文件编辑工具
+  registerToolRenderer('multi_edit', MultiEditToolRenderer);
+
+  // info 笔记本编辑工具
+  registerToolRenderer('notebook_edit', NotebookEditToolRenderer);
+
+  // info Glob 文件搜索工具
+  registerToolRenderer('glob', GlobToolRenderer);
+
+  // info 工具搜索（复用 SearchToolRenderer）
+  registerToolRenderer('tool_search', SearchToolRenderer);
+
+  // info 任务相关工具（统一使用 TaskToolRenderer）
+  registerToolRenderer('task_create', TaskToolRenderer);
+  registerToolRenderer('task_get', TaskToolRenderer);
+  registerToolRenderer('task_list', TaskToolRenderer);
+  registerToolRenderer('task_output', TaskToolRenderer);
+  registerToolRenderer('task_stop', TaskToolRenderer);
+  registerToolRenderer('task_update', TaskToolRenderer);
+
+  // info 退出计划模式
+  registerToolRenderer('exit_plan_mode', ExitPlanModeToolRenderer);
+
+  // info MCP 资源操作工具
+  registerToolRenderer('list_mcp_resources', McpResourceToolRenderer);
+  registerToolRenderer('read_mcp_resource', McpResourceToolRenderer);
+
+  // info 发送消息工具
+  registerToolRenderer('send_message', SendMessageToolRenderer);
+
   // info MCP 工具通配注册
   registerToolRenderer('mcp_*', McpToolRenderer);
 }

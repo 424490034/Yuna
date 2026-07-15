@@ -4,7 +4,6 @@ import { useMemo } from 'react';
 import styled from 'styled-components';
 import { Mermaid } from '@ant-design/x';
 import type { MermaidConfig } from 'mermaid';
-import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 
 // info MermaidBlock Props
@@ -19,12 +18,12 @@ interface MermaidBlockProps {
 const LoadingPlaceholder = styled.div`
   margin: 8px 0;
   padding: 20px;
-  background: ${Color.BackgroundSecondary};
-  border: 1px solid ${Color.BorderColor};
-  border-radius: 8px;
+  background: var(--background-secondary);
+  border: 0.5px solid var(--border-color);
+  border-radius: 10px;
   text-align: center;
   font-size: ${FontSize.Small};
-  color: ${Color.TextDesc};
+  color: var(--text-desc);
 `;
 
 // info Mermaid 配置（securityLevel: 'loose' 允许点击事件等交互）

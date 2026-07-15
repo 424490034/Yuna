@@ -1,5 +1,4 @@
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 
 export const CardWrapper = styled.div`
@@ -17,13 +16,13 @@ export const CardHeader = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  .title { font-size: ${FontSize.Medium}; font-weight: 600; color: ${Color.TextPrimary}; }
-  .progress { font-size: ${FontSize.Small}; color: ${Color.TextDesc}; }
+  .title { font-size: ${FontSize.Medium}; font-weight: 600; color: var(--text-primary); }
+  .progress { font-size: ${FontSize.Small}; color: var(--text-desc); }
 `;
 
 export const QuestionText = styled.div`
   font-size: ${FontSize.Medium};
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
   line-height: 1.6;
 `;
 
@@ -42,8 +41,8 @@ export const OptionItem = styled.div<{ $selected: boolean }>`
   cursor: pointer; transition: all 0.15s ease;
   &:hover { border-color: #1677ff; background: rgba(22,119,255,0.08); }
   .text { flex: 1; min-width: 0; }
-  .label { font-size: ${FontSize.Medium}; color: ${Color.TextPrimary}; }
-  .desc { font-size: ${FontSize.Small}; color: ${Color.TextDesc}; margin-top: 2px; }
+  .label { font-size: ${FontSize.Medium}; color: var(--text-primary); }
+  .desc { font-size: ${FontSize.Small}; color: var(--text-desc); margin-top: 2px; }
 `;
 
 export const Navigation = styled.div`

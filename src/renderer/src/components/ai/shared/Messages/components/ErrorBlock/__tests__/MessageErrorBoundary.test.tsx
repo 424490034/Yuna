@@ -31,7 +31,7 @@ describe('MessageErrorBoundary', () => {
     expect(screen.getByTestId('normal-child')).toBeInTheDocument();
   });
 
-  // info 测试 2: 子组件抛出错误时显示错误卡片
+  // info 测试 2: 子组件抛出错误时显示错误卡片（BlockErrorFallback 渲染错误消息）
   it('子组件抛出错误时显示错误卡片', () => {
     // info 抑制 console.error 输出
     const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -40,7 +40,7 @@ describe('MessageErrorBoundary', () => {
         <ThrowChild message="渲染崩溃了" />
       </MessageErrorBoundary>,
     );
-    expect(screen.getByText('渲染异常')).toBeInTheDocument();
+    // info BlockErrorFallback 显示 error.message 作为错误文本
     expect(screen.getByText('渲染崩溃了')).toBeInTheDocument();
     expect(screen.queryByTestId('normal-child')).not.toBeInTheDocument();
     spy.mockRestore();
@@ -55,15 +55,15 @@ describe('MessageErrorBoundary', () => {
         <ToggleContainer shouldThrow={true} />
       </MessageErrorBoundary>,
     );
-    // info 错误状态
-    expect(screen.getByText('渲染异常')).toBeInTheDocument();
+    // info 错误状态 — BlockErrorFallback 显示 error.message
+    expect(screen.getByText('子组件崩溃')).toBeInTheDocument();
     // info 先切换为不抛错的子组件（防止重试后立即再次崩溃）
     rerender(
       <MessageErrorBoundary onRetry={onRetry}>
         <ToggleContainer shouldThrow={false} />
       </MessageErrorBoundary>,
     );
-    // info 点击重试（antd 中文加空格"重 试"）
+    // info 点击重试
     act(() => {
       fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
     });
@@ -73,7 +73,7 @@ describe('MessageErrorBoundary', () => {
     spy.mockRestore();
   });
 
-  // info 测试 4: 无 error.message 时显示默认消息
+  // info 测试 4: 无 error.message 时显示默认消息（BlockErrorFallback 回退为"渲染异常"）
   it('无 error.message 时显示默认消息', () => {
     const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
     render(
@@ -81,7 +81,8 @@ describe('MessageErrorBoundary', () => {
         <ThrowChild message="" />
       </MessageErrorBoundary>,
     );
-    expect(screen.getByText('消息渲染失败')).toBeInTheDocument();
+    // info BlockErrorFallback 在 error.message 为空时回退显示 "渲染异常"
+    expect(screen.getByText('渲染异常')).toBeInTheDocument();
     spy.mockRestore();
   });
 });

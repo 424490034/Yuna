@@ -1,7 +1,6 @@
 // info 对话导航组件 — 用于在消息列表顶部快速加载更早的历史消息
 import React, { useCallback } from 'react';
 import styled, { keyframes } from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 
@@ -33,22 +32,23 @@ const NavigationContainer = styled.div`
   padding: 12px 16px;
 `;
 
-// info 加载按钮
+// info 加载按钮 — 参考 cherry-studio ghost button 样式
 const LoadButton = styled.button`
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 6px 16px;
-  border: 1px solid ${Color.BorderColor};
+  border: 0.5px solid var(--border-color);
   border-radius: 16px;
-  background: ${Color.White};
-  color: ${Color.TextSecondary};
+  background: var(--card);
+  color: var(--text-secondary);
   font-size: ${FontSize.Small};
   cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
 
   &:hover {
-    background: ${Color.BackgroundSecondary};
-    color: ${Color.TextPrimary};
+    background: var(--background-secondary);
+    color: var(--text-primary);
   }
 `;
 
@@ -57,8 +57,8 @@ const SpinnerIcon = styled.span`
   display: inline-block;
   width: 14px;
   height: 14px;
-  border: 2px solid ${Color.BorderColor};
-  border-top-color: ${Color.Primary};
+  border: 2px solid var(--border-color);
+  border-top-color: var(--primary);
   border-radius: 50%;
   animation: ${spin} 0.8s linear infinite;
 `;
@@ -67,7 +67,7 @@ const SpinnerIcon = styled.span`
 const EndText = styled.span`
   font-size: ${FontSize.XSmall};
   font-weight: ${FontWeight.Regular};
-  color: ${Color.TextDesc};
+  color: var(--text-desc);
 `;
 
 // info ChatNavigation 组件 — 顶部导航，支持"加载更多"和"已到最早"两种状态
@@ -78,28 +78,35 @@ const ChatNavigation: React.FC<ChatNavigationProps> = ({
 }) => {
   // info 点击加载更多（useCallback 稳定引用）
   const handleLoadOlder = useCallback(() => {
-    if (!isLoading) {
+    if (!isLoading && onLoadOlder) {
       onLoadOlder();
     }
   }, [isLoading, onLoadOlder]);
 
+  // info 加载中 → 显示加载指示器
+  if (isLoading) {
+    return (
+      <NavigationContainer>
+        <SpinnerIcon />
+      </NavigationContainer>
+    );
+  }
+
+  // info 有更多消息 → 显示加载按钮
+  if (hasOlder) {
+    return (
+      <NavigationContainer>
+        <LoadButton onClick={handleLoadOlder}>
+          <span>加载更多消息</span>
+        </LoadButton>
+      </NavigationContainer>
+    );
+  }
+
+  // info 已无更多消息 → 显示提示
   return (
     <NavigationContainer>
-      {/* 加载中状态：显示旋转图标 + 加载中文案 */}
-      {isLoading && (
-        <>
-          <SpinnerIcon aria-label="加载中" />
-          <EndText>加载中...</EndText>
-        </>
-      )}
-
-      {/* 有更多旧消息且未加载中：显示加载按钮 */}
-      {hasOlder && !isLoading && (
-        <LoadButton onClick={handleLoadOlder}>加载更多</LoadButton>
-      )}
-
-      {/* 没有更多旧消息且未加载中：显示已到最早提示 */}
-      {!hasOlder && !isLoading && <EndText>— 已到最早消息 —</EndText>}
+      <EndText>- 已到最早消息 -</EndText>
     </NavigationContainer>
   );
 };

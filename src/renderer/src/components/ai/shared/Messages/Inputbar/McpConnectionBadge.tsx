@@ -5,7 +5,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Tooltip, message } from 'antd';
 import styled from 'styled-components';
-import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import {
   useMcpList,
@@ -41,7 +40,7 @@ const BadgeButton = styled.button`
 // info 重连中文本
 const LoadingText = styled.span`
   font-size: ${FontSize.XSmall};
-  color: ${Color.TextDesc};
+  color: var(--text-desc);
   margin-left: 4px;
 `;
 

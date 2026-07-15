@@ -1,6 +1,8 @@
 # {变更名} 完成进度（tasks）
 
 > 本模板为 tasks.md 基线文档骨架，内容规范见 [../iteration.md](../iteration.md)。复制到 `openspec/changes/{变更名}/tasks.md` 后填充。
+>
+> **Task 拆分原则**：实现与集成必须在同一个 Task 内完成。禁止将"实现 A"和"集成 A"拆成两个独立 Task。详见 [../development.md](../development.md) 的「一·2、Task 拆分原则（防未集成规则）」。
 
 ## 任务拆分
 

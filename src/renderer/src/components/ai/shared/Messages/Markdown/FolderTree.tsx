@@ -2,7 +2,6 @@
 // info 处理 ```folder 代码块，将 JSON 格式的目录树渲染为可展开的树形组件
 import React, { useState, useCallback, useMemo } from 'react';
 import styled from 'styled-components';
-import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 
 // info FolderTree Props
@@ -64,9 +63,9 @@ function parseTree(content: string): TreeNode | TreeNode[] | null {
 const TreeContainer = styled.div`
   margin: 8px 0;
   padding: 8px 0;
-  background: ${Color.BackgroundSecondary};
-  border: 1px solid ${Color.BorderColor};
-  border-radius: 8px;
+  background: var(--background-secondary);
+  border: 0.5px solid var(--border-color);
+  border-radius: 10px;
   font-size: ${FontSize.Small};
   font-family: 'Cascadia Code', 'Fira Code', 'Courier New', monospace;
   overflow-x: auto;
@@ -81,11 +80,11 @@ const TreeNodeRow = styled.div<{ depth: number }>`
   cursor: default;
   user-select: none;
   white-space: nowrap;
-  color: ${Color.TextPrimary};
+  color: var(--text-primary);
   min-height: 24px;
 
   &:hover {
-    background: ${Color.PrimaryLight};
+    background: var(--primary-light);
   }
 `;
 
@@ -97,7 +96,7 @@ const ExpandIcon = styled.span`
   width: 16px;
   margin-right: 4px;
   font-size: 10px;
-  color: ${Color.TextSecondary};
+  color: var(--text-secondary);
   cursor: pointer;
   flex-shrink: 0;
 `;
@@ -119,7 +118,7 @@ const FileSize = styled.span`
   margin-left: auto;
   padding-left: 12px;
   font-size: ${FontSize.XSmall};
-  color: ${Color.TextDesc};
+  color: var(--text-desc);
   flex-shrink: 0;
 `;
 
@@ -127,23 +126,24 @@ const FileSize = styled.span`
 const LoadingPlaceholder = styled.div`
   margin: 8px 0;
   padding: 20px;
-  background: ${Color.BackgroundSecondary};
-  border: 1px solid ${Color.BorderColor};
-  border-radius: 8px;
+  background: var(--background-secondary);
+  border: 0.5px solid var(--border-color);
+  border-radius: 10px;
   text-align: center;
   font-size: ${FontSize.Small};
-  color: ${Color.TextDesc};
+  color: var(--text-desc);
 `;
 
 // info 解析错误提示
 const ErrorMessage = styled.div`
   margin: 8px 0;
   padding: 8px 12px;
-  background: ${Color.BackgroundSecondary};
-  border: 1px solid ${Color.Error};
-  border-radius: 8px;
+  background: var(--background-secondary);
+  border: 0.5px solid var(--error);
+  border-left: 3px solid var(--error);
+  border-radius: 10px;
   font-size: ${FontSize.Small};
-  color: ${Color.Error};
+  color: var(--error);
   white-space: pre-wrap;
 `;
 

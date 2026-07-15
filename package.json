@@ -129,7 +129,7 @@
     "setupFilesAfterEnv": [
       "<rootDir>/src/renderer/setupTests.ts"
     ],
-    "testEnvironment": "jsdom",
+    "testEnvironment": "./.erb/scripts/jest-custom-environment.cjs",
     "testEnvironmentOptions": {
       "url": "http://localhost/"
     },

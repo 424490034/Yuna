@@ -2,7 +2,6 @@ import { memo, useCallback } from 'react';
 import { ThunderboltOutlined, ToolOutlined } from '@ant-design/icons';
 import { Tooltip } from 'antd';
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 
 // info AiDisplayToggle Props
 export interface AiDisplayToggleProps {
@@ -20,29 +19,30 @@ export interface AiDisplayToggleProps {
 const ToggleBtn = styled.button<{ $active: boolean }>`
   width: 28px;
   height: 28px;
-  border: none;
-  border-radius: 6px;
+  border: 0.5px solid var(--border-color);
+  border-radius: 8px;
   padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   font-size: 14px;
-  transition: background-color 0.2s ease, color 0.2s ease;
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
 
   ${({ $active }) =>
     $active
       ? `
-    background-color: ${Color.PrimaryLight};
-    color: ${Color.Primary};
-    box-shadow: 0 0 0 1px ${Color.PrimaryAlpha};
+    background-color: var(--primary-light);
+    color: var(--primary);
+    border-color: var(--primary-alpha);
   `
       : `
     background-color: transparent;
-    color: ${Color.EdgeWhiteAlpha55};
+    color: var(--text-secondary);
     &:hover {
-      background-color: ${Color.EdgeWhiteAlpha10};
-      color: ${Color.EdgeWhiteAlpha82};
+      background-color: var(--edge-white-alpha-10);
+      color: var(--text-primary);
+      border-color: var(--text-desc);
     }
   `}
 `;

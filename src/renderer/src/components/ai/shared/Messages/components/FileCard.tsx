@@ -6,7 +6,6 @@ import { useState } from 'react';
 import { FileOutlined } from '@ant-design/icons';
 import { Image, Spin } from 'antd';
 import styled from 'styled-components';
-import { Color } from '../../../../../styles/Color';
 import type { FilePart } from '../../types/parts';
 
 // ─── Props ───
@@ -16,6 +15,8 @@ export interface FileCardProps {
   part: FilePart;
   /** 展示模式：thumbnail=缩略图预览（assistant 默认），info=文件信息卡片（user 默认） */
   variant?: 'thumbnail' | 'info';
+  /** 骨架屏模式：为 true 时显示占位 skeleton，用于 ImageBlock pending 态 */
+  isPending?: boolean;
 }
 
 // ─── 样式 ───
@@ -24,9 +25,9 @@ export interface FileCardProps {
 const CardWrapper = styled.div`
   display: inline-flex;
   align-items: center;
-  border-radius: 8px;
-  border: 1px solid ${Color.BorderPrimary};
-  background: ${Color.BackgroundSecondary};
+  border-radius: 10px;
+  border: 0.5px solid var(--border-color);
+  background: var(--card);
   overflow: hidden;
   max-width: 100%;
 `;
@@ -48,7 +49,7 @@ const LoadingMask = styled.div`
   display: flex;
   align-items: center;
   justify-content: center;
-  background: ${Color.BackgroundSecondary};
+  background: var(--background-secondary);
   z-index: 1;
 `;
 
@@ -59,7 +60,7 @@ const FileInfo = styled.div`
   gap: 2px;
   padding: 8px 12px;
   font-size: 12px;
-  color: ${Color.TextSecondary};
+  color: var(--text-secondary);
   line-height: 1.4;
   min-width: 0;
 `;
@@ -89,12 +90,33 @@ const MediaTypeTag = styled.span`
 /** 文件路径（灰色小字，省略号截断） */
 const FilePath = styled.span`
   font-size: 11px;
-  color: ${Color.TextSecondary};
+  color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 200px;
   opacity: 0.7;
+`;
+
+// ─── 骨架屏占位 ───
+
+/** 骨架屏占位块 — 使用 CSS 变量 + pulse 动画，用于 ImageBlock pending 态 */
+const SkeletonPlaceholder = styled.div`
+  width: 200px;
+  height: 200px;
+  border-radius: 8px;
+  background: var(--background-secondary);
+  animation: skeleton-pulse 1.5s ease-in-out infinite;
+
+  @keyframes skeleton-pulse {
+    0%,
+    100% {
+      opacity: 0.4;
+    }
+    50% {
+      opacity: 0.8;
+    }
+  }
 `;
 
 // ─── 图片文件卡片 ───
@@ -155,7 +177,12 @@ function FileInfoCard({ part }: FileCardProps) {
 // ─── 主组件 ───
 
 /** FileCard — 文件附件卡片，按 variant 和 mediaType 分流渲染 */
-export function FileCard({ part, variant = 'thumbnail' }: FileCardProps): JSX.Element {
+export function FileCard({ part, variant = 'thumbnail', isPending }: FileCardProps): JSX.Element {
+  // info pending 态：渲染骨架屏占位
+  if (isPending) {
+    return <SkeletonPlaceholder />;
+  }
+
   // info info 模式：所有文件统一以文件信息卡片展示（不渲染图片内容）
   if (variant === 'info') {
     return <FileInfoCard part={part} />;

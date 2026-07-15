@@ -46,6 +46,17 @@ export interface MessageItemRendererProps {
   onCancelEdit?: () => void;
   // info 切换选择回调
   onToggleSelection: (id: string) => void;
+  // ========== Task 1: XBubbleFooter 增强 ==========
+  // info 导出回调
+  onExport?: (message: YuanUIMessage) => void;
+  // info 有用/无用回调
+  onLike?: (message: YuanUIMessage) => void;
+  // info 分割回调
+  onSplit?: (message: YuanUIMessage) => void;
+  // info 暂停回调
+  onPause?: (message: YuanUIMessage) => void;
+  // info 模型选择回调
+  onModelSelect?: (message: YuanUIMessage) => void;
 }
 
 /**
@@ -71,6 +82,12 @@ export const MessageItemRenderer: React.FC<MessageItemRendererProps> = ({
   onResendEdit,
   onCancelEdit,
   onToggleSelection,
+  // Task 1: XBubbleFooter 增强回调
+  onExport,
+  onLike,
+  onSplit,
+  onPause,
+  onModelSelect,
 }) => {
   // info 编辑模式渲染 MessageEditor
   if (message.id === editingId) {
@@ -103,6 +120,12 @@ export const MessageItemRenderer: React.FC<MessageItemRendererProps> = ({
       onEdit={onEdit}
       onDelete={onDelete}
       onCustomAction={onCustomAction}
+      // Task 1: 传递 XBubbleFooter 增强回调
+      onExport={onExport}
+      onLike={onLike}
+      onSplit={onSplit}
+      onPause={onPause}
+      onModelSelect={onModelSelect}
     />
   );
 

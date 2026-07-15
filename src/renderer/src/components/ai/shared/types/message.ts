@@ -49,6 +49,8 @@ export interface YuanUIMessageMetadata {
   siblingsGroupId?: number;
   // info 模型 ID
   modelId?: string;
+  // info @提及的模型 ID 列表（用户消息）
+  mentionedModels?: string[];
   // info 模型快照
   modelSnapshot?: ModelSnapshot;
   // info 消息状态

@@ -1,6 +1,5 @@
 // info Messages 共享样式组件 — 消息列表、气泡、间距等基础布局
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 
@@ -11,16 +10,18 @@ export const MessagesContainer = styled.div`
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 16px 0;
+  padding: 10px 0;
 `;
 
 // info 消息气泡基础样式
-export const MessageBubble = styled.div<{ role: 'user' | 'assistant' | 'system' }>`
+export const MessageBubble = styled.div<{
+  role: 'user' | 'assistant' | 'system';
+}>`
   display: flex;
   flex-direction: column;
   max-width: 85%;
-  padding: 12px 16px;
-  border-radius: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
   font-size: ${FontSize.Medium};
   line-height: 1.6;
 
@@ -28,14 +29,15 @@ export const MessageBubble = styled.div<{ role: 'user' | 'assistant' | 'system' 
     role === 'user'
       ? `
     align-self: flex-end;
-    background: ${Color.Primary};
-    color: ${Color.TextOnPrimary};
+    background: var(--primary);
+    color: #fff;
     border-bottom-right-radius: 4px;
   `
       : `
     align-self: flex-start;
-    background: ${Color.Background};
-    color: ${Color.TextPrimary};
+    background: var(--card);
+    color: var(--text-primary);
+    border: 0.5px solid var(--border-color);
     border-bottom-left-radius: 4px;
   `}
 `;
@@ -60,22 +62,22 @@ export const HeaderContainer = styled.div`
 export const RoleLabel = styled.span`
   font-size: ${FontSize.Small};
   font-weight: ${FontWeight.Medium};
-  color: ${Color.TextSecondary};
+  color: var(--text-secondary);
 `;
 
 // info 时间标签
 export const TimeLabel = styled.span`
   font-size: ${FontSize.XSmall};
-  color: ${Color.TextDesc};
+  color: var(--text-desc);
 `;
 
 // info 模型标签
 export const ModelBadge = styled.span`
   font-size: ${FontSize.XSmall};
-  color: ${Color.Primary};
-  background: ${Color.PrimaryLight};
-  padding: 2px 6px;
-  border-radius: 4px;
+  color: var(--primary);
+  background: var(--primary-light);
+  padding: 2px 8px;
+  border-radius: 6px;
 `;
 
 // info 操作菜单容器
@@ -96,9 +98,10 @@ export const MenubarContainer = styled.div`
 export const CodeBlockContainer = styled.div`
   position: relative;
   margin: 8px 0;
-  border-radius: 8px;
+  border-radius: 10px;
   overflow: hidden;
-  background: ${Color.TextColor};
+  background: var(--text-color);
+  border: 0.5px solid var(--border-color);
 `;
 
 // info 代码块头部（语言 + 复制按钮）
@@ -113,39 +116,39 @@ export const CodeBlockHeader = styled.div`
 // info 代码块语言标签
 export const CodeLanguage = styled.span`
   font-size: ${FontSize.XSmall};
-  color: ${Color.TextDesc};
+  color: var(--text-desc);
 `;
 
 // info 复制按钮
 export const CopyButton = styled.button`
   background: transparent;
   border: none;
-  color: ${Color.TextDesc};
+  color: var(--text-desc);
   cursor: pointer;
   font-size: ${FontSize.Small};
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: 6px;
 
   &:hover {
-    color: ${Color.TextOnPrimary};
+    color: var(--text-primary);
     background: rgba(255, 255, 255, 0.2);
   }
 `;
 
 // info 工具调用卡片容器
 export const ToolCard = styled.div`
-  margin: 6px 0;
+  margin: 8px 0;
   padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid ${Color.BorderColor};
-  background: ${Color.BackgroundSecondary};
+  border: 0.5px solid var(--border-color);
+  background: var(--background-secondary);
 `;
 
 // info 工具名称标签
 export const ToolName = styled.span`
   font-size: ${FontSize.Small};
   font-weight: ${FontWeight.Medium};
-  color: ${Color.TextDarkGray};
+  color: var(--text-primary);
 `;
 
 // info 引用列表容器
@@ -159,11 +162,11 @@ export const CitationsContainer = styled.div`
 // info 引用项
 export const CitationItem = styled.a`
   font-size: ${FontSize.XSmall};
-  color: ${Color.Primary};
+  color: var(--primary);
   text-decoration: none;
   padding: 2px 8px;
-  border-radius: 4px;
-  background: ${Color.PrimaryLight};
+  border-radius: 6px;
+  background: var(--primary-light);
 
   &:hover {
     text-decoration: underline;
@@ -191,16 +194,16 @@ export const ScrollToBottomButton = styled.button`
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  border: 1px solid ${Color.BorderColor};
-  background: ${Color.White};
+  border: 0.5px solid var(--border-color);
+  background: var(--card);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 1px 5px rgba(15, 23, 42, 0.08);
 
   &:hover {
-    background: ${Color.BackgroundSecondary};
+    background: var(--background-secondary);
   }
 `;
 
@@ -214,7 +217,7 @@ export const PromptContainer = styled.div`
 // info 系统提示文本
 export const PromptText = styled.div`
   font-size: ${FontSize.Small};
-  color: ${Color.TextDesc};
+  color: var(--text-desc);
   text-align: center;
   max-width: 70%;
 `;
