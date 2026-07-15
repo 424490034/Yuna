@@ -54,8 +54,8 @@ jest.mock('../BubbleContent', () => ({
 import { XBubbleFooter } from '../XBubble/XBubbleFooter';
 import { XBubble } from '../XBubble/XBubble';
 import { ConversationToolbar } from '../../../ConversationToolbar';
-import { AiFloatingButton } from '../../../AiFloatingButton';
 import { AiDisplayToggle } from '../../../AiDisplayToggle';
+import { AiFloatingButton } from '../../../AiFloatingButton';
 import { AskUserQuestionCard } from '../../../UnifiedAiChatPanel/AskUserQuestionCard';
 import type { YuanUIMessage } from '../../../types/message';
 

@@ -50,16 +50,6 @@ export interface MessageProps {
   onScrollIntoView?: () => void;
 }
 
-// info 消息分组 Props
-export interface MessageGroupProps {
-  // info 同组消息列表
-  messages: YuanUIMessage[];
-  // info 兄弟组映射（messageId → 同组兄弟消息 ID 列表）
-  siblingsMap: Record<string, string[]>;
-  // info 分组索引
-  groupIndex: number;
-}
-
 // info 消息头部 Props
 export interface MessageHeaderProps {
   // info 消息角色

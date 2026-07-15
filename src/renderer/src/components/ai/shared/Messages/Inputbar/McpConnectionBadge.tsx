@@ -12,10 +12,10 @@ import {
   useMcpRetry,
 } from '../../../../../apis/aiRuntime/mcp';
 
-// info 徽章按钮容器
+// info 徽章按钮容器 — 使用琥珀色（warning 色系）替代红色，避免警示感过强
 const BadgeButton = styled.button`
-  background: rgba(255, 77, 79, 0.1);
-  border: 1px solid ${Color.Error};
+  background: rgba(250, 173, 20, 0.1);
+  border: 1px solid rgba(250, 173, 20, 0.45);
   border-radius: 6px;
   padding: 0 6px;
   cursor: pointer;
@@ -24,13 +24,13 @@ const BadgeButton = styled.button`
   gap: 3px;
   height: 22px;
   font-size: ${FontSize.XSmall};
-  color: ${Color.Error};
+  color: #d48806;
   white-space: nowrap;
   line-height: 22px;
   transition: all 0.2s;
 
   &:hover {
-    background: rgba(255, 77, 79, 0.2);
+    background: rgba(250, 173, 20, 0.2);
   }
 
   &:active {

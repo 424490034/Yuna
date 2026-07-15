@@ -361,11 +361,11 @@ function addInvertToMenuIcon(item: NonNullable<MenuProps['items']>[number]): typ
       const iconPath = getModelIconPath(m.providerId);
       return {
         key: m.id,
-        label: <span style={{ color: '#fff' }}>{m.name}</span>,
+        label: <span>{m.name}</span>,
         icon: iconPath ? (
-          <img src={iconPath} alt="" style={{ width: 18, height: 18, filter: 'invert(1)' }} />
+          <img src={iconPath} alt="" style={{ width: 18, height: 18 }} />
         ) : (
-          <AntDesignOutlined style={{ color: 'rgba(255,255,255,0.85)' }} />
+          <AntDesignOutlined />
         ),
       };
     }) ?? [];
@@ -453,7 +453,7 @@ function addInvertToMenuIcon(item: NonNullable<MenuProps['items']>[number]): typ
                   selectedKeys: selectedModelId ? [selectedModelId] : [],
                   onClick: handleModelMenuClick,
                   items: dropdownMenuItems,
-                  style: { maxHeight: 300, overflow: 'auto', background: '#1f1f1f' },
+                  style: { maxHeight: 300, overflow: 'auto' },
                 }}
                 trigger={['click']}
               >

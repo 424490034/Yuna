@@ -1,6 +1,6 @@
 // info 流式参数增量解析 - 使用 partial-json 解析不完整的 JSON 字符串
 
-import { parse as parsePartialJson } from 'partial-json';
+import { parse } from 'partial-json';
 
 // info 降级方案 - 简单 try-catch JSON.parse
 function fallbackParse(rawArgs: string): Record<string, unknown> | null {
@@ -25,7 +25,7 @@ export function parseStreamingArgs(
 
   // info 尝试使用 partial-json 解析不完整的 JSON
   try {
-    const parsed = parsePartialJson(rawArgs);
+    const parsed = parse(rawArgs);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       return parsed as Record<string, unknown>;
     }

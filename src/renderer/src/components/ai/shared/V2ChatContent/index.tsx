@@ -4,6 +4,8 @@
 
 import { useCallback, useMemo } from 'react';
 import styled from 'styled-components';
+import { Theme } from '../../../../consts/theme';
+import { useUserThemeContext } from '../../../../providers/userThemeConfig';
 import { Messages } from '../Messages';
 import { Inputbar } from '../Messages/Inputbar';
 import {
@@ -51,21 +53,15 @@ export interface V2ChatContentProps {
   messagesEndpoint?: string | null;
 }
 
-// info V2ChatContent 内部布局（背景由外层 wrapper 控制）
-// info 强制深色主题：覆盖 CSS 变量为深色值，确保抽屉内组件不受外层浅色主题影响
+// info V2ChatContent 内部布局 — 跟随主题动态切换深浅色
+// info 通过 CSS 变量 + useUserThemeContext 实现，避免硬编码深色背景导致割裂
 const V2Layout = styled.div`
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  background: #1a1a1a;
-  color: #ffffff;
-
-  /* info 深色主题 CSS 变量覆盖 */
-  --text-primary: #ffffff;
-  --text-color: #ffffff;
-  --background-secondary: #2d2d2d;
-  --layout-background: #1a1a1a;
+  background: var(--ai-bg);
+  color: var(--ai-fg);
 `;
 
 // info 消息区域（flex-1 填满剩余空间，overflow-y: auto 确保滚动容器高度正确计算）
@@ -76,10 +72,10 @@ const MessageArea = styled.div`
   min-height: 0;
 `;
 
-// info 输入区域（固定在底部）
+// info 输入区域（固定在底部，theme-aware 背景色）
 const InputArea = styled.div`
   flex-shrink: 0;
-  background: #1a1a1a;
+  background: var(--ai-surface);
 `;
 
 // info 错误提示横幅（限流/服务端错误时展示，显眼且可关闭性质的视觉）
@@ -418,12 +414,24 @@ function V2ChatContentInner({
 
   // info V2 模式已在 V2ChatContent 外层判断，这里始终渲染 V2
 
+  // info 获取当前主题，设置 CSS 变量实现深浅色切换
+  const { theme } = useUserThemeContext();
+  const isDark = theme === Theme.Dark;
+  const cssVars = useMemo<Record<string, string>>(
+    () => ({
+      '--ai-bg': isDark ? '#1e1e1e' : '#f7f8fd',
+      '--ai-fg': isDark ? '#e0e0e0' : '#3f4349',
+      '--ai-surface': isDark ? '#2a2a2a' : '#ffffff',
+    }),
+    [isDark],
+  );
+
   return (
     <SiblingsProvider uiMessages={displayMessages}>
       <PartsProvider partsMap={mergedPartsMap} isStreaming={isStreamingMap}>
         <RefreshProvider onRefresh={refresh}>
           <V2ChatOverridesProvider value={overrides}>
-            <V2Layout>
+            <V2Layout style={cssVars as React.CSSProperties}>
               {/* info 错误信息横幅 */}
               {error && <ErrorBanner>{error}</ErrorBanner>}
               {/* info 外部注入的额外错误信息 */}
