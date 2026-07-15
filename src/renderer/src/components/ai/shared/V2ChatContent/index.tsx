@@ -440,6 +440,13 @@ function V2ChatContentInner({
                   isStreaming={isStreaming}
                   loadOlder={loadOlder}
                   hasOlder={hasOlder}
+                  placeholder={{
+                    welcomeTitle: config.placeholder.welcomeTitle,
+                    welcomeDescription: config.placeholder.welcomeDescription,
+                    promptGroups: config.placeholder.promptGroups,
+                    extractPromptText: config.placeholder.extractPromptText,
+                  }}
+                  onPromptClick={(text) => onSendMessage(text, config.sender.selectedModelId)}
                 />
               </MessageArea>
 

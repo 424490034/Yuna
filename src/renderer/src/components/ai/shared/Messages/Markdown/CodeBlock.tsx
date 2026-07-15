@@ -1,9 +1,9 @@
-// info CodeBlock — 代码块高亮展示组件，支持复制功能
-import React, { useCallback, useState, useRef } from 'react';
+// info CodeBlock - 代码块高亮展示组件，使用 @ant-design/x CodeHighlighter 支持语法高亮和复制
+import React, { useCallback, useState, useRef, useMemo, useEffect } from 'react';
 import styled from 'styled-components';
+import { CodeHighlighter } from '@ant-design/x';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
-import { CodeBlockContainer, CodeBlockHeader, CodeLanguage, CopyButton } from '../shared';
 
 // info 组件 Props
 export interface CodeBlockProps {
@@ -13,30 +13,41 @@ export interface CodeBlockProps {
   code: string;
 }
 
-// info 代码内容区域（使用 pre/code 实现基础高亮）
-const CodeContent = styled.pre`
-  margin: 0;
-  padding: 12px 16px;
-  font-size: ${FontSize.Small};
-  font-family: 'Cascadia Code', 'Fira Code', 'Courier New', Courier, monospace;
-  color: ${Color.TextOnPrimary};
-  background: ${Color.TextColor};
-  line-height: 1.6;
-  overflow-x: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
-  tab-size: 2;
+// info 代码块头部容器（语言标签 + 复制按钮）
+const HeaderContainer = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: ${Color.EdgeWhiteAlpha10};
+`;
 
-  & code {
-    font-family: inherit;
-    font-size: inherit;
+// info 代码块语言标签
+const LanguageLabel = styled.span`
+  font-size: ${FontSize.XSmall};
+  color: ${Color.TextDesc};
+`;
+
+// info 复制按钮
+const StyledCopyButton = styled.button`
+  background: transparent;
+  border: none;
+  color: ${Color.TextDesc};
+  cursor: pointer;
+  font-size: ${FontSize.Small};
+  padding: 2px 6px;
+  border-radius: 4px;
+
+  &:hover {
+    color: ${Color.TextOnPrimary};
+    background: ${Color.EdgeWhiteAlpha20};
   }
 `;
 
 // info 复制状态提示文本的过渡时间（毫秒）
 const COPY_RESET_DELAY = 2000;
 
-// info CodeBlock 组件 — 代码块高亮展示
+// info CodeBlock 组件 - 代码块高亮展示
 export function CodeBlock(props: CodeBlockProps): JSX.Element {
   const { language, code } = props;
 
@@ -45,6 +56,15 @@ export function CodeBlock(props: CodeBlockProps): JSX.Element {
 
   // info 定时器引用，用于恢复复制按钮文字
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // info 组件卸载时清除定时器，避免内存泄漏
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
   // info 复制代码到剪贴板
   const handleCopy = useCallback(() => {
@@ -70,25 +90,29 @@ export function CodeBlock(props: CodeBlockProps): JSX.Element {
           setCopyText('复制');
           timerRef.current = null;
         }, COPY_RESET_DELAY);
-      }
+      },
     );
   }, [code]);
 
   // info 显示的语言名称（未指定时显示 "plaintext"）
-  const displayLanguage = language && language.length > 0 ? language : 'plaintext';
+  const displayLanguage = useMemo(
+    () => (language && language.length > 0 ? language : 'plaintext'),
+    [language],
+  );
+
+  // info CodeHighlighter 头部渲染函数（语言标签 + 复制按钮）
+  const renderHeader = useCallback((): React.ReactNode => {
+    return (
+      <HeaderContainer>
+        <LanguageLabel>{displayLanguage}</LanguageLabel>
+        <StyledCopyButton onClick={handleCopy}>{copyText}</StyledCopyButton>
+      </HeaderContainer>
+    );
+  }, [displayLanguage, handleCopy, copyText]);
 
   return (
-    <CodeBlockContainer>
-      {/* info 代码块头部：语言标签 + 复制按钮 */}
-      <CodeBlockHeader>
-        <CodeLanguage>{displayLanguage}</CodeLanguage>
-        <CopyButton onClick={handleCopy}>{copyText}</CopyButton>
-      </CodeBlockHeader>
-
-      {/* info 代码内容区域 */}
-      <CodeContent>
-        <code>{code}</code>
-      </CodeContent>
-    </CodeBlockContainer>
+    <CodeHighlighter lang={displayLanguage} header={renderHeader}>
+      {code}
+    </CodeHighlighter>
   );
 }

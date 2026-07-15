@@ -54,6 +54,8 @@ interface MessageRow {
   firstTokenAt: number | null;
   // info 完成时间（可空）
   completedAt: number | null;
+  // info 消息 schema 版本（旧表默认 1，用于迁移判断）
+  schemaVersion: number | null;
 }
 
 // info 表名常量（使用字符串表名，避免改动 StoreStorageKey 枚举）
@@ -136,9 +138,25 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
           table.text('tokenUsage').nullable();
           table.integer('firstTokenAt').nullable();
           table.integer('completedAt').nullable();
+          table.integer('schemaVersion').nullable().defaultTo(1);
         },
         // info 列迁移声明：后续新增列时在此 columns 数组追加声明，旧表自动补齐，避免 "no column named xxx"
-        columns: [],
+        columns: [
+          {
+            // info 迁移用表名标识（与表名一致）
+            name: MESSAGE_TABLE,
+            // info schema 版本列
+            columnName: 'schemaVersion',
+            // info 列类型用于与既有列比对
+            type: 'integer',
+            // info 允许为空
+            nullable: true,
+            // info 列定义：旧表补列时的实际建列语句
+            definition: (table) => {
+              table.integer('schemaVersion').nullable().defaultTo(1);
+            },
+          },
+        ],
       });
     } catch (err) {
       // info 同 Topic 表：迁移失败不吞错，不标记 tablesEnsured，下次重试
@@ -188,6 +206,7 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
       tokenUsage: row.tokenUsage ? JSON.parse(row.tokenUsage) : undefined,
       firstTokenAt: row.firstTokenAt ?? undefined,
       completedAt: row.completedAt ?? undefined,
+      schemaVersion: row.schemaVersion ?? undefined,
     };
   }
 
@@ -295,18 +314,19 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
       tokenUsage: msg.tokenUsage ? JSON.stringify(msg.tokenUsage) : null,
       firstTokenAt: msg.firstTokenAt ?? null,
       completedAt: msg.completedAt ?? null,
+      schemaVersion: msg.schemaVersion ?? null,
     };
     await this.insertSql<MessageRow>({ name: MESSAGE_TABLE, data: row });
     return this.rowToMessage(row);
   }
 
-  // info 更新消息（content/status/parts/tokenUsage/firstTokenAt/completedAt）
+  // info 更新消息（content/status/parts/tokenUsage/firstTokenAt/completedAt/schemaVersion）
   async updateMessage(
     messageId: string,
     patch: Partial<
       Pick<
         PersistentMessage,
-        'content' | 'status' | 'parts' | 'tokenUsage' | 'firstTokenAt' | 'completedAt'
+        'content' | 'status' | 'parts' | 'tokenUsage' | 'firstTokenAt' | 'completedAt' | 'schemaVersion'
       >
     >,
   ): Promise<void> {
@@ -318,6 +338,7 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
     if (patch.tokenUsage !== undefined) data.tokenUsage = JSON.stringify(patch.tokenUsage);
     if (patch.firstTokenAt !== undefined) data.firstTokenAt = patch.firstTokenAt;
     if (patch.completedAt !== undefined) data.completedAt = patch.completedAt;
+    if (patch.schemaVersion !== undefined) data.schemaVersion = patch.schemaVersion;
     await this.updateSql<Partial<MessageRow>>({ name: MESSAGE_TABLE, id: messageId, data });
   }
 

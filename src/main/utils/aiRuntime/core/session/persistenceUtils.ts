@@ -4,7 +4,7 @@
 // info 因此跳过 finalizeInterruptedParts（无 stateful parts 可终结）
 // info 保留 dropEmptyContentParts + statsFromTerminal（实际集成到 PersistenceListener）
 
-import type { MessagePart } from './types';
+import type { PersistentMessagePart } from './types';
 import type { TokenUsage } from '../../../aiHelper/ai/feature/types';
 
 // info 终态状态：success / paused / error
@@ -26,7 +26,7 @@ export interface StatsPatch {
 // info AI SDK 累加器可能在步边界留下空文本部分，持久化会产生幽灵区块（零高度但占布局间距）
 // info 仅过滤 text 类型（trim 后为空），保留 file 类型附件
 // info 返回原数组引用当无过滤时（保持稳定 identity，匹配 cherry-studio 行为）
-export function dropEmptyContentParts(parts: MessagePart[]): MessagePart[] {
+export function dropEmptyContentParts(parts: PersistentMessagePart[]): PersistentMessagePart[] {
   const filtered = parts.filter((part) => {
     if (part.type !== 'text') return true;
     return part.text.trim().length > 0;

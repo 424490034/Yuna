@@ -6,7 +6,6 @@ import {
   useFeatureUpdate,
   useFeatureSetDisableAll,
   useFeatureReset,
-  type FeatureConfigItem,
 } from '../../../../../apis/aiRuntime/featureSettings';
 
 // info Feature 配置 Hook

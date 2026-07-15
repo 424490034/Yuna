@@ -13,6 +13,7 @@ import type { AnyAgentTool } from '../../../ai/tools/_shared/toolTypes';
 import type { FeatureChatParams } from './featureChatParams';
 import type { EdgeChatSseEvent } from '../edge/types';
 import type { SessionMeta } from '../../core/sessionManager';
+import type { PersistentMessage } from '../../core/session/types';
 import type { SubagentConfig } from '../subagents/types';
 import type { FeatureAgentType } from '../../core/agentLifecycle';
 import type { TerminalChatParams } from '../terminal/types';
@@ -47,6 +48,8 @@ export interface FeatureAgent {
   listSessions(): Promise<SessionMeta[]>;
   // info 会话管理：获取指定会话消息历史
   getSession(conversationId: string): Promise<ModelMessage[] | null>;
+  // info 会话管理：获取指定会话完整 PersistentMessage 列表（含 parts/id/metadata）
+  getSessionMessages(conversationId: string): Promise<PersistentMessage[] | null>;
   // info 会话管理：清除指定会话
   clearSession(conversationId: string): Promise<void>;
   // info 会话管理：清除所有会话

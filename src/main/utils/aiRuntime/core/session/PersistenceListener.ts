@@ -1,6 +1,7 @@
 import type { PersistenceBackend } from './PersistenceBackend';
 import type { StreamListener, ListenerKind, StreamChunkPayload, StreamDonePayload, StreamErrorPayload } from '../stream/types';
 import type { TokenUsage } from '../../../aiHelper/ai/feature/types';
+import type { PersistentMessagePart } from './types';
 import { statsFromTerminal } from './persistenceUtils';
 import { aiLogger } from '../../../logger';
 
@@ -43,6 +44,12 @@ export class PersistenceListener implements StreamListener {
 
   // info 累积的文本内容
   private accumulatedContent = '';
+
+  // info 累积的推理/思考内容（think chunk → reasoning part）
+  private accumulatedReasoning = '';
+
+  // info 结构化 parts 累积器（tool-call/tool-result/error 按到达顺序存储）
+  private structuredParts: PersistentMessagePart[] = [];
 
   // info A8: 累积的 Token 用量（从 token-usage chunk 捕获）
   // info 流过程中可能收到多次 token-usage chunk（多步累加），保留最新值
@@ -114,6 +121,10 @@ export class PersistenceListener implements StreamListener {
 
     this.messageId = msg.id;
     this.accumulatedContent = '';
+    // info 重置推理内容累积器
+    this.accumulatedReasoning = '';
+    // info 重置结构化 parts 累积器
+    this.structuredParts = [];
     // info A8: 重置 Token 用量累积器
     this.accumulatedTokenUsage = null;
     // info M8: 记录起始时间，重置计时
@@ -124,7 +135,7 @@ export class PersistenceListener implements StreamListener {
     return msg.id;
   }
 
-  // info StreamListener.onChunk — 累积文本内容 + 捕获 Token 用量
+  // info StreamListener.onChunk — 累积文本内容 + 捕获 Token 用量 + 捕获结构化 parts
   onChunk(payload: StreamChunkPayload): void {
     if (payload.chunk.type === 'text-delta') {
       // info M8: 首个 text-delta 记录 firstTokenAt
@@ -142,6 +153,34 @@ export class PersistenceListener implements StreamListener {
         reasoningTokens: payload.chunk.reasoningTokens,
         totalTokens: payload.chunk.totalTokens,
       };
+    } else if (payload.chunk.type === 'think') {
+      // info 捕获推理/思考内容，累积到 reasoning 累积器
+      this.accumulatedReasoning += payload.chunk.content;
+    } else if (payload.chunk.type === 'tool-call') {
+      // info 捕获工具调用，立即创建 tool-call part
+      this.structuredParts.push({
+        type: 'tool-call',
+        toolCallId: `${payload.chunk.toolName}-${this.timings.chunkCount}`,
+        toolName: payload.chunk.toolName,
+        args: payload.chunk.args,
+      });
+    } else if (payload.chunk.type === 'tool-result') {
+      // info 捕获工具结果，立即创建 tool-result part
+      this.structuredParts.push({
+        type: 'tool-result',
+        toolCallId: `${payload.chunk.toolName}-result-${this.timings.chunkCount}`,
+        toolName: payload.chunk.toolName,
+        result: typeof payload.chunk.result === 'string'
+          ? payload.chunk.result
+          : JSON.stringify(payload.chunk.result),
+      });
+    } else if (payload.chunk.type === 'error') {
+      // info 捕获错误 chunk，立即创建 error part
+      this.structuredParts.push({
+        type: 'error',
+        message: payload.chunk.message,
+        code: payload.chunk.code,
+      });
     }
     this.timings.chunkCount++;
 
@@ -183,6 +222,7 @@ export class PersistenceListener implements StreamListener {
       await this.backend.updateMessage(this.messageId, {
         content: finalContent,
         status: 'complete',
+        parts: this.buildParts(),
         ...statsPatch,
       });
 
@@ -222,6 +262,7 @@ export class PersistenceListener implements StreamListener {
       await this.backend.updateMessage(this.messageId, {
         content: this.accumulatedContent,
         status: 'aborted',
+        parts: this.buildParts(),
         ...statsPatch,
       });
       // info P1-B: await 后校验
@@ -254,6 +295,7 @@ export class PersistenceListener implements StreamListener {
       await this.backend.updateMessage(this.messageId, {
         content: this.accumulatedContent,
         status: 'error',
+        parts: this.buildParts(),
         ...statsPatch,
       });
       // info P1-B: await 后校验
@@ -305,6 +347,33 @@ export class PersistenceListener implements StreamListener {
   // info 获取当前累积内容
   getAccumulatedContent(): string {
     return this.accumulatedContent;
+  }
+
+  // info 构建最终 parts 数组 — 从累积的 reasoning + content + structured parts 组装
+  // info 顺序：reasoning（如有）→ text（如有）→ structured parts（tool-call/tool-result/error）
+  private buildParts(): PersistentMessagePart[] | undefined {
+    const parts: PersistentMessagePart[] = [];
+
+    // info 推理/思考 part（如有累积内容）
+    if (this.accumulatedReasoning) {
+      parts.push({
+        type: 'reasoning',
+        text: this.accumulatedReasoning,
+      });
+    }
+
+    // info 文本 part（如有累积内容）
+    if (this.accumulatedContent) {
+      parts.push({
+        type: 'text',
+        text: this.accumulatedContent,
+      });
+    }
+
+    // info 结构化 parts（tool-call/tool-result/error，按到达顺序）
+    parts.push(...this.structuredParts);
+
+    return parts.length > 0 ? parts : undefined;
   }
 
   // info 获取当前消息 ID

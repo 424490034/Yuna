@@ -8,8 +8,6 @@ import { DownloadOutlined, DeleteOutlined, CloseCircleOutlined, CloudDownloadOut
 import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
-import { useRequest } from '../../../../hooks/useRequest';
-import { NodeIPCServerUrl } from '../../../../consts/request';
 import {
   useLocalModelStatus,
   useLocalModelDownload,

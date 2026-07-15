@@ -6,6 +6,7 @@ export type {
   TopicStatus,
   TopicPermissions,
   PersistentMessage,
+  PersistentMessagePart,
   MessageStatus,
   MessagePart,
   MessageFilePart,

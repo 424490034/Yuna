@@ -650,6 +650,12 @@ export function createFeatureAgent(
       return messages.length > 0 ? messages : null;
     },
 
+    // info 获取完整 PersistentMessage 列表（含 parts/id/metadata），用于前端历史消息加载
+    async getSessionMessages(conversationId: string): Promise<PersistentMessage[] | null> {
+      const messages = await sessionManager.getMessagesFull(conversationId);
+      return messages.length > 0 ? messages : null;
+    },
+
     async clearSession(conversationId: string): Promise<void> {
       await sessionManager.clearSession(conversationId);
       // info 清理自动命名记录（允许后续同 ID 会话重新命名）
