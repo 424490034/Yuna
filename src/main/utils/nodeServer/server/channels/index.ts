@@ -4,6 +4,8 @@ import { channelMessageDeduplicator } from './ChannelMessageDeduplicator';
 import type { ChannelConfig } from './types';
 import { CHANNEL_TYPES, CHANNEL_NAMES, CHANNEL_META } from './types';
 import { aiLogger } from '../../../logger';
+// info 消息处理器（批处理 + 命令检测 + 会话管理）
+import { channelMessageHandler } from './ChannelMessageHandler';
 
 // info 重新导出供外部使用
 export { channelAdapterRegistry } from './ChannelAdapterRegistry';
@@ -182,15 +184,59 @@ export const channelWebhookHandler = async (params: {
       return { success: false, error: '渠道未配置' };
     }
 
-    // info 使用第一个启用的适配器
+    // info 使用第一个启用的配置
     const config = configs.find((c) => c.enabled);
     if (!config) {
       return { success: false, error: '渠道未启用' };
     }
 
+    // info 查找已启动的适配器实例
+    const key = `${params.channelType}:${config.accountId}`;
+    const entry = channelAdapterRegistry.getAdapterEntry(key);
+
+    if (entry) {
+      // info 使用适配器解析原始 webhook 数据
+      const parsed = await entry.adapter.parseInbound(params.rawBody);
+      if (parsed) {
+        // info 调用消息处理器（批处理 + 命令检测 + 会话管理 + 入站路由）
+        await channelMessageHandler.handleIncoming(entry.adapter, parsed);
+      }
+    }
+
     return { success: true };
   } catch (e) {
     aiLogger.error('渠道 webhook 处理失败', e);
+    return { success: false, error: String(e) };
+  }
+};
+
+// info 渠道连接（启动适配器）
+export const channelConnect = async (params: {
+  data: { channelType: string; accountId: string };
+}): Promise<{ success: boolean; error?: string }> => {
+  try {
+    const configs = await channelAdapterRegistry.getChannelConfigs(params.data.channelType);
+    const config = configs.find((c) => c.accountId === params.data.accountId);
+    if (!config) {
+      return { success: false, error: '未找到渠道配置' };
+    }
+    await channelAdapterRegistry.startChannel(config);
+    return { success: true };
+  } catch (e) {
+    aiLogger.error('渠道连接失败', e);
+    return { success: false, error: String(e) };
+  }
+};
+
+// info 渠道断开（停止适配器）
+export const channelDisconnect = async (params: {
+  data: { channelType: string; accountId: string };
+}): Promise<{ success: boolean; error?: string }> => {
+  try {
+    await channelAdapterRegistry.stopChannel(params.data.channelType, params.data.accountId);
+    return { success: true };
+  } catch (e) {
+    aiLogger.error('渠道断开失败', e);
     return { success: false, error: String(e) };
   }
 };

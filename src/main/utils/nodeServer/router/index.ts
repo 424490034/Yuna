@@ -80,6 +80,8 @@ import AppAIRouter from './app/ai';
 
 // info Skills 管理器 - 子路由
 import SkillManagerRouter from './ai/skillManager';
+// info Prompt 管理器 - 子路由
+import PromptRouter from './ai/prompt';
 // info MCP 管理器 - 子路由
 import McpRouter from './ai/mcp';
 // info Feature 设置 - 子路由
@@ -117,6 +119,9 @@ import { groupChatSummaryRoutes } from './openclaw/groupChat/summary';
 import { groupChatStrategyRoutes } from './openclaw/groupChat/strategy';
 // info 群聊仓库扫描 - 子路由
 import { groupChatRepoRoutes } from './openclaw/groupChat/repo';
+
+// info Notepad 编辑器 - 子路由
+import NotepadRouter from './notepad/basics';
 
 export type InfoResponse = {
   status?: string;
@@ -512,6 +517,7 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...TerminalAIRouter,
   ...TerminalAISessionsRouter,
   ...SkillManagerRouter,
+  ...PromptRouter,
   ...McpRouter,
   ...FeatureRouter,
   ...ChannelsRouter,
@@ -541,6 +547,8 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...groupChatStrategyRoutes,
   // info 群聊仓库扫描 - 子路由
   ...groupChatRepoRoutes,
+  // info Notepad 编辑器 - 子路由
+  ...NotepadRouter,
   [NodeIPCServerUrl.Message]: MessageFunc,
 };
 

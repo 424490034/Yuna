@@ -1,6 +1,6 @@
 // info FileCard — 文件附件卡片，所有 Agent 底层共享组件
-// info 图片文件：使用浏览器原生标签 + antd Image/Spin + loading 状态实现图片加载与预览
-// info 非图片文件：图标 + 文件名卡片展示
+// info variant='thumbnail'（默认）：图片走缩略图预览，非图片走图标卡片
+// info variant='info'：所有文件统一以图标+文件名+路径卡片展示（用户消息场景，不渲染图片内容）
 
 import { useState } from 'react';
 import { FileOutlined } from '@ant-design/icons';
@@ -12,8 +12,10 @@ import type { FilePart } from '../../types/parts';
 // ─── Props ───
 
 export interface FileCardProps {
-  /** 文件 part（含 data URL / mediaType / filename） */
+  /** 文件 part（含 data URL / mediaType / filename / path） */
   part: FilePart;
+  /** 展示模式：thumbnail=缩略图预览（assistant 默认），info=文件信息卡片（user 默认） */
+  variant?: 'thumbnail' | 'info';
 }
 
 // ─── 样式 ───
@@ -50,15 +52,23 @@ const LoadingMask = styled.div`
   z-index: 1;
 `;
 
-/** 非图片文件信息容器 */
+/** 文件信息容器（图标 + 文件名 + 路径） */
 const FileInfo = styled.div`
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 2px;
   padding: 8px 12px;
   font-size: 12px;
   color: ${Color.TextSecondary};
   line-height: 1.4;
+  min-width: 0;
+`;
+
+/** 文件名行（图标 + 名称 + MIME 标签） */
+const FileNameRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
 `;
 
 /** 文件名称（省略号截断） */
@@ -74,6 +84,17 @@ const MediaTypeTag = styled.span`
   flex-shrink: 0;
   font-size: 11px;
   opacity: 0.6;
+`;
+
+/** 文件路径（灰色小字，省略号截断） */
+const FilePath = styled.span`
+  font-size: 11px;
+  color: ${Color.TextSecondary};
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 200px;
+  opacity: 0.7;
 `;
 
 // ─── 图片文件卡片 ───
@@ -112,16 +133,20 @@ function ImageFileCard({ part }: FileCardProps) {
   );
 }
 
-// ─── 非图片文件卡片 ───
+// ─── 文件信息卡片（info 模式） ───
 
-/** 非图片文件展示：图标 + 文件名 + MIME 类型 */
-function NonImageFileCard({ part }: FileCardProps) {
+/** 文件信息卡片：图标 + 文件名 + 路径（不渲染图片内容，用于用户消息场景） */
+function FileInfoCard({ part }: FileCardProps) {
   return (
     <CardWrapper>
       <FileInfo>
-        <FileOutlined style={{ fontSize: 16, flexShrink: 0 }} />
-        <FileName title={part.filename}>{part.filename || '未知文件'}</FileName>
-        <MediaTypeTag>{part.mediaType}</MediaTypeTag>
+        <FileNameRow>
+          <FileOutlined style={{ fontSize: 16, flexShrink: 0 }} />
+          <FileName title={part.filename}>{part.filename || '未知文件'}</FileName>
+          <MediaTypeTag>{part.mediaType}</MediaTypeTag>
+        </FileNameRow>
+        {/* info 有路径时展示本地路径 */}
+        {part.path && <FilePath title={part.path}>{part.path}</FilePath>}
       </FileInfo>
     </CardWrapper>
   );
@@ -129,12 +154,17 @@ function NonImageFileCard({ part }: FileCardProps) {
 
 // ─── 主组件 ───
 
-/** FileCard — 文件附件卡片，按 mediaType 自动分流图片/非图片渲染 */
-export function FileCard({ part }: FileCardProps): JSX.Element {
-  const isImage = part.mediaType.startsWith('image/');
+/** FileCard — 文件附件卡片，按 variant 和 mediaType 分流渲染 */
+export function FileCard({ part, variant = 'thumbnail' }: FileCardProps): JSX.Element {
+  // info info 模式：所有文件统一以文件信息卡片展示（不渲染图片内容）
+  if (variant === 'info') {
+    return <FileInfoCard part={part} />;
+  }
 
+  // info thumbnail 模式：图片走缩略图预览，非图片走文件信息卡片
+  const isImage = part.mediaType.startsWith('image/');
   if (isImage) {
     return <ImageFileCard part={part} />;
   }
-  return <NonImageFileCard part={part} />;
+  return <FileInfoCard part={part} />;
 }

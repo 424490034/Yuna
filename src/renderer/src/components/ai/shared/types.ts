@@ -405,16 +405,6 @@ export interface ToolCallRecord {
 // info 工具调用状态
 export type ToolCallStatus = 'pending' | 'running' | 'done' | 'error';
 
-// info 工具调用状态（用于 ToolExecIndicator）
-export interface ToolCallState {
-  // info 工具名称
-  toolName: string;
-  // info 执行状态
-  status: ToolCallStatus;
-  // info 错误信息
-  errorMessage?: string;
-}
-
 // info Skill 信息
 export interface SkillInfo {
   // info Skill 唯一标识
@@ -439,22 +429,6 @@ export interface SessionMeta {
   lastActiveAt: number;
   // info 消息数量
   messageCount: number;
-}
-
-// info 流式对话状态
-export interface StreamChatState {
-  // info 消息列表
-  messages: ChatMessage[];
-  // info 是否流式输出中
-  isStreaming: boolean;
-  // info 是否加载中
-  isLoading: boolean;
-  // info 错误信息
-  error: string | null;
-  // info 已选 Skills
-  selectedSkills: string[];
-  // info 工具调用映射
-  toolCalls: Map<string, ToolCallState>;
 }
 
 // info Feature 标识（与 UnifiedAiChatPanel/index.tsx 对齐）

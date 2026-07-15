@@ -58,7 +58,7 @@
   ├─ AI 评估复杂度（基于文件数/影响范围/依赖变更/架构影响）
   ├─ 推荐治理模式（low→auto, medium→hybrid, high→manual）
   ├─ 用户确认或自定义
-  └─ 写入 .change.yaml 的 governance 字段
+  └─ 写入 .pulse.yaml 的 governance 字段
 ```
 
 ### 4.2 复杂度评估标准
@@ -103,7 +103,7 @@ pnpm run docs:status
 
 输出中每行变更标注 `[auto]` / `[hybrid]` / `[manual]` 标识。
 
-**模式切换（变更期间）：** 修改 `.change.yaml` 的 governance 字段即可（`.change.yaml` 字段定义见 [doc-governance.md](./doc-governance.md) 的「变更工作流状态文件」章节）：
+**模式切换（变更期间）：** 修改 `.pulse.yaml` 的 governance 字段即可（`.pulse.yaml` 字段定义见 [doc-governance.md](./doc-governance.md) 的「变更工作流状态文件」章节）：
 
 ```yaml
 governance: manual # auto → hybrid → manual 可任意切换

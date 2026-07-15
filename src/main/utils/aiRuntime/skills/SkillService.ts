@@ -59,6 +59,16 @@ class SkillServiceClass {
     return SkillStore.getBySkillId(skillId);
   }
 
+  // info 按文件夹名获取
+  async getByFolderName(folderName: string): Promise<InstalledSkill | null> {
+    return SkillStore.getByFolderName(folderName);
+  }
+
+  // info 获取技能目录绝对路径
+  getSkillDirectory(folderName: string): string {
+    return getSkillPath(folderName);
+  }
+
   // info 安装技能
   async install(options: SkillInstallOptions): Promise<InstalledSkill> {
     const { source, identifier } = options;

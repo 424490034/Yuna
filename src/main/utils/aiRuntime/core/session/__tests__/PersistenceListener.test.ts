@@ -217,3 +217,134 @@ describe('PersistenceListener 生命周期', () => {
     expect(listener.isAlive()).toBe(false);
   });
 });
+
+// info AC-07: 结构化 parts 捕获与持久化
+describe('PersistenceListener 结构化 parts 捕获', () => {
+  // info 辅助：构造 think chunk
+  function makeThinkChunk(content: string, topicId: string = 't-1'): StreamChunkPayload {
+    return {
+      topicId,
+      executionId: 'exec-1',
+      chunk: { type: 'think', content },
+    };
+  }
+
+  // info 辅助：构造 tool-call chunk
+  function makeToolCallChunk(
+    toolName: string,
+    args: Record<string, unknown>,
+    topicId: string = 't-1',
+  ): StreamChunkPayload {
+    return {
+      topicId,
+      executionId: 'exec-1',
+      chunk: { type: 'tool-call', toolName, args },
+    };
+  }
+
+  // info 辅助：构造 tool-result chunk
+  function makeToolResultChunk(
+    toolName: string,
+    result: unknown,
+    topicId: string = 't-1',
+  ): StreamChunkPayload {
+    return {
+      topicId,
+      executionId: 'exec-1',
+      chunk: { type: 'tool-result', toolName, result },
+    };
+  }
+
+  // info 测试用例: think chunk 被捕获为 reasoning part
+  it('think chunk 应被捕获为 reasoning part', async () => {
+    const { backend, topicId } = await setupBackend();
+    const listener = new PersistenceListener(backend);
+
+    const msgId = await listener.createPlaceholder(topicId);
+    listener.onChunk(makeThinkChunk('Let me think...', topicId));
+    listener.onChunk(makeChunk('Answer', topicId));
+    await listener.onDone(makeDone('Answer', topicId));
+
+    const msg = await backend.getMessage(msgId);
+    expect(msg?.parts).toBeDefined();
+    expect(msg?.parts?.length).toBeGreaterThanOrEqual(2);
+    // info 第一个 part 应为 reasoning
+    const reasoningPart = msg?.parts?.find((p) => p.type === 'reasoning');
+    expect(reasoningPart).toBeDefined();
+    expect(reasoningPart?.type === 'reasoning' && reasoningPart.text).toBe('Let me think...');
+  });
+
+  // info 测试用例: tool-call chunk 被捕获为 tool-call part
+  it('tool-call chunk 应被捕获为 tool-call part', async () => {
+    const { backend, topicId } = await setupBackend();
+    const listener = new PersistenceListener(backend);
+
+    const msgId = await listener.createPlaceholder(topicId);
+    listener.onChunk(makeToolCallChunk('search', { query: 'test' }, topicId));
+    listener.onChunk(makeChunk('Result', topicId));
+    await listener.onDone(makeDone('Result', topicId));
+
+    const msg = await backend.getMessage(msgId);
+    const toolCallPart = msg?.parts?.find((p) => p.type === 'tool-call');
+    expect(toolCallPart).toBeDefined();
+    expect(toolCallPart?.type === 'tool-call' && toolCallPart.toolName).toBe('search');
+  });
+
+  // info 测试用例: tool-result chunk 被捕获为 tool-result part
+  it('tool-result chunk 应被捕获为 tool-result part', async () => {
+    const { backend, topicId } = await setupBackend();
+    const listener = new PersistenceListener(backend);
+
+    const msgId = await listener.createPlaceholder(topicId);
+    listener.onChunk(makeToolResultChunk('search', 'found it', topicId));
+    listener.onChunk(makeChunk('Done', topicId));
+    await listener.onDone(makeDone('Done', topicId));
+
+    const msg = await backend.getMessage(msgId);
+    const toolResultPart = msg?.parts?.find((p) => p.type === 'tool-result');
+    expect(toolResultPart).toBeDefined();
+    expect(toolResultPart?.type === 'tool-result' && toolResultPart.toolName).toBe('search');
+  });
+
+  // info 测试用例: onDone 将完整 parts 写入 backend
+  it('onDone 应将完整 parts 写入 backend', async () => {
+    const { backend, topicId } = await setupBackend();
+    const listener = new PersistenceListener(backend);
+
+    const msgId = await listener.createPlaceholder(topicId);
+    // info 模拟一个完整的流：thinking → text → tool-call → tool-result → text
+    listener.onChunk(makeThinkChunk('Thinking...', topicId));
+    listener.onChunk(makeChunk('Let me search.', topicId));
+    listener.onChunk(makeToolCallChunk('search', { q: 'test' }, topicId));
+    listener.onChunk(makeToolResultChunk('search', 'result data', topicId));
+    listener.onChunk(makeChunk('Based on the search...', topicId));
+    await listener.onDone(makeDone('Based on the search...', topicId));
+
+    const msg = await backend.getMessage(msgId);
+    expect(msg?.parts).toBeDefined();
+    // info 4 parts: reasoning + text(accumulated) + tool-call + tool-result
+    expect(msg?.parts?.length).toBeGreaterThanOrEqual(4);
+    // info 验证 part 类型顺序
+    const types = msg?.parts?.map((p) => p.type);
+    expect(types).toContain('reasoning');
+    expect(types).toContain('text');
+    expect(types).toContain('tool-call');
+    expect(types).toContain('tool-result');
+  });
+
+  // info 测试用例: onPaused 将已累积的 parts 写入 backend
+  it('onPaused 应将已累积的 parts 写入 backend', async () => {
+    const { backend, topicId } = await setupBackend();
+    const listener = new PersistenceListener(backend);
+
+    const msgId = await listener.createPlaceholder(topicId);
+    listener.onChunk(makeThinkChunk('Partial thinking...', topicId));
+    listener.onChunk(makeChunk('Partial...', topicId));
+    await listener.onPaused(makeDone('Partial...', topicId));
+
+    const msg = await backend.getMessage(msgId);
+    expect(msg?.parts).toBeDefined();
+    expect(msg?.parts?.length).toBeGreaterThanOrEqual(2);
+    expect(msg?.parts?.some((p) => p.type === 'reasoning')).toBe(true);
+  });
+});

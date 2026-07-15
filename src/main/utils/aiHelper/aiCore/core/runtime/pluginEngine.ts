@@ -1,6 +1,6 @@
 /**
  * Feature 插件引擎
- * 参考 cherry-studio @cherrystudio/ai-core/src/core/runtime/pluginEngine.ts
+ *  @cherrystudio/ai-core/src/core/runtime/pluginEngine.ts
  *
  * 核心职责：
  * 1. 管理插件集合
@@ -9,9 +9,9 @@
  * 4. 支持流式和非流式两种执行路径
  */
 
-import { ModelResolutionError, RecursiveDepthError } from '../errors'
-import type { AiPlugin, AiRequestContext } from '../plugins/types'
-import { PluginManager, createContext } from '../plugins'
+import { ModelResolutionError, RecursiveDepthError } from '../errors';
+import type { AiPlugin, AiRequestContext } from '../plugins/types';
+import { PluginManager, createContext } from '../plugins';
 
 /**
  * 插件增强的 AI 运行时引擎
@@ -19,7 +19,7 @@ import { PluginManager, createContext } from '../plugins'
  */
 export class PluginEngine<T extends string = string> {
   /** 基础插件存储 */
-  private basePlugins: AiPlugin[] = []
+  private basePlugins: AiPlugin[] = [];
 
   /**
    * @param providerId - Provider 唯一标识
@@ -27,25 +27,25 @@ export class PluginEngine<T extends string = string> {
    */
   constructor(
     private readonly providerId: T,
-    plugins: AiPlugin[] = []
+    plugins: AiPlugin[] = [],
   ) {
-    this.basePlugins = plugins
+    this.basePlugins = plugins;
   }
 
   /**
    * 添加单个插件
    */
   use(plugin: AiPlugin): this {
-    this.basePlugins.push(plugin)
-    return this
+    this.basePlugins.push(plugin);
+    return this;
   }
 
   /**
    * 批量添加插件
    */
   usePlugins(plugins: AiPlugin[]): this {
-    this.basePlugins.push(...plugins)
-    return this
+    this.basePlugins.push(...plugins);
+    return this;
   }
 
   /**
@@ -54,23 +54,23 @@ export class PluginEngine<T extends string = string> {
    * @param pluginName - 插件名称
    */
   removePlugin(pluginName: string): this {
-    this.basePlugins = this.basePlugins.filter((p) => p.name !== pluginName)
-    return this
+    this.basePlugins = this.basePlugins.filter((p) => p.name !== pluginName);
+    return this;
   }
 
   /**
    * 获取插件统计
    */
   getPluginStats() {
-    const tempManager = new PluginManager(this.basePlugins)
-    return tempManager.getStats()
+    const tempManager = new PluginManager(this.basePlugins);
+    return tempManager.getStats();
   }
 
   /**
    * 获取所有插件
    */
   getPlugins(): AiPlugin[] {
-    return [...this.basePlugins]
+    return [...this.basePlugins];
   }
 
   /**
@@ -82,19 +82,23 @@ export class PluginEngine<T extends string = string> {
    * @returns 解析后的模型实例
    */
   async resolveModel(modelId: string): Promise<unknown> {
-    const context = createContext(this.providerId, modelId, {})
-    const manager = new PluginManager(this.basePlugins)
+    const context = createContext(this.providerId, modelId, {});
+    const manager = new PluginManager(this.basePlugins);
 
     // 1. configureContext - 收集 middlewares 等
-    await manager.executeConfigureContext(context)
+    await manager.executeConfigureContext(context);
 
     // 2. resolveModel - 字符串 -> 模型实例
-    const resolved = await manager.executeFirst<unknown>('resolveModel', modelId, context)
+    const resolved = await manager.executeFirst<unknown>(
+      'resolveModel',
+      modelId,
+      context,
+    );
     if (!resolved) {
-      throw new ModelResolutionError(modelId, this.providerId)
+      throw new ModelResolutionError(modelId, this.providerId);
     }
 
-    return resolved
+    return resolved;
   }
 
   /**
@@ -111,89 +115,109 @@ export class PluginEngine<T extends string = string> {
     methodName: string,
     params: TParams,
     executor: (model: unknown, transformedParams: TParams) => TResult,
-    context?: AiRequestContext<TParams, TResult>
+    context?: AiRequestContext<TParams, TResult>,
   ): Promise<TResult> {
     // 统一处理模型解析
-    let resolvedModel: unknown | undefined
-    let modelId: string
-    const { model } = params
+    let resolvedModel: unknown | undefined;
+    let modelId: string;
+    const { model } = params;
 
     if (typeof model === 'string') {
-      modelId = model
+      modelId = model;
     } else {
-      resolvedModel = model
-      modelId = (model as { modelId?: string }).modelId ?? 'unknown'
+      resolvedModel = model;
+      modelId = (model as { modelId?: string }).modelId ?? 'unknown';
     }
 
     // 创建类型安全的 context
-    const ctx = context ?? createContext<TParams, TResult>(this.providerId, model, params)
+    const ctx =
+      context ??
+      createContext<TParams, TResult>(this.providerId, model, params);
 
     // 创建类型化的 manager
-    const manager = new PluginManager<TParams, TResult>(this.basePlugins as AiPlugin<TParams, TResult>[])
+    const manager = new PluginManager<TParams, TResult>(
+      this.basePlugins as AiPlugin<TParams, TResult>[],
+    );
 
     // 递归调用函数（增加深度限制）
-    ctx.recursiveCall = async <R = TResult>(newParams: Partial<TParams>): Promise<R> => {
+    ctx.recursiveCall = async <R = TResult>(
+      newParams: Partial<TParams>,
+    ): Promise<R> => {
       if (ctx.recursiveDepth >= ctx.maxRecursiveDepth) {
-        throw new RecursiveDepthError(ctx.requestId, ctx.recursiveDepth, ctx.maxRecursiveDepth)
+        throw new RecursiveDepthError(
+          ctx.requestId,
+          ctx.recursiveDepth,
+          ctx.maxRecursiveDepth,
+        );
       }
 
-      const previousDepth = ctx.recursiveDepth
-      const wasRecursive = ctx.isRecursiveCall
+      const previousDepth = ctx.recursiveDepth;
+      const wasRecursive = ctx.isRecursiveCall;
 
       try {
-        ctx.recursiveDepth = previousDepth + 1
-        ctx.isRecursiveCall = true
+        ctx.recursiveDepth = previousDepth + 1;
+        ctx.isRecursiveCall = true;
 
         return (await this.executeWithPlugins(
           methodName,
           { ...params, ...newParams } as TParams,
           executor,
-          ctx
-        )) as unknown as R
+          ctx,
+        )) as unknown as R;
       } finally {
         // finally 确保状态恢复
-        ctx.recursiveDepth = previousDepth
-        ctx.isRecursiveCall = wasRecursive
+        ctx.recursiveDepth = previousDepth;
+        ctx.isRecursiveCall = wasRecursive;
       }
-    }
+    };
 
     try {
       // 0. 配置上下文
-      await manager.executeConfigureContext(ctx)
+      await manager.executeConfigureContext(ctx);
 
       // 1. 触发请求开始事件
-      await manager.executeParallel('onRequestStart', ctx)
+      await manager.executeParallel('onRequestStart', ctx);
 
       // 2. 解析模型（如果是字符串）
       if (typeof model === 'string') {
-        const resolved = await manager.executeFirst<unknown>('resolveModel', modelId, ctx)
+        const resolved = await manager.executeFirst<unknown>(
+          'resolveModel',
+          modelId,
+          ctx,
+        );
         if (!resolved) {
-          throw new ModelResolutionError(modelId, this.providerId)
+          throw new ModelResolutionError(modelId, this.providerId);
         }
-        resolvedModel = resolved
+        resolvedModel = resolved;
       }
 
       if (!resolvedModel) {
-        throw new ModelResolutionError(modelId, this.providerId)
+        throw new ModelResolutionError(modelId, this.providerId);
       }
 
       // 3. 转换请求参数
-      const transformedParams = await manager.executeTransformParams(params, ctx)
+      const transformedParams = await manager.executeTransformParams(
+        params,
+        ctx,
+      );
 
       // 4. 执行具体的 API 调用
-      const result = await executor(resolvedModel, transformedParams)
+      const result = await executor(resolvedModel, transformedParams);
 
       // 5. 转换结果
-      const transformedResult = await manager.executeTransformResult(result, ctx)
+      const transformedResult = await manager.executeTransformResult(
+        result,
+        ctx,
+      );
 
       // 6. 触发完成事件
-      await manager.executeParallel('onRequestEnd', ctx, transformedResult)
+      await manager.executeParallel('onRequestEnd', ctx, transformedResult);
 
-      return transformedResult
+      return transformedResult;
     } catch (error) {
       // 7. 触发错误事件
-      await manager.executeParallel('onError', ctx, undefined, error as Error)
-      throw error
+      await manager.executeParallel('onError', ctx, undefined, error as Error);
+      throw error;
     }
   }
 
@@ -207,98 +231,132 @@ export class PluginEngine<T extends string = string> {
    * @param context - 可选的请求上下文
    * @returns 流式结果
    */
-  async executeStreamWithPlugins<TParams extends Record<string, unknown>, TResult>(
+  async executeStreamWithPlugins<
+    TParams extends Record<string, unknown>,
+    TResult,
+  >(
     methodName: string,
     params: TParams,
-    executor: (model: unknown, transformedParams: TParams, streamTransforms: unknown[]) => TResult,
-    context?: AiRequestContext<TParams, TResult>
+    executor: (
+      model: unknown,
+      transformedParams: TParams,
+      streamTransforms: unknown[],
+    ) => TResult,
+    context?: AiRequestContext<TParams, TResult>,
   ): Promise<TResult> {
     // 统一处理模型解析
-    let resolvedModel: unknown | undefined
-    let modelId: string
-    const { model } = params
+    let resolvedModel: unknown | undefined;
+    let modelId: string;
+    const { model } = params;
 
     if (typeof model === 'string') {
-      modelId = model
+      modelId = model;
     } else {
-      resolvedModel = model
-      modelId = (model as { modelId?: string }).modelId ?? 'unknown'
+      resolvedModel = model;
+      modelId = (model as { modelId?: string }).modelId ?? 'unknown';
     }
 
     // 创建类型安全的 context
-    const ctx = context ?? createContext<TParams, TResult>(this.providerId, model, params)
+    const ctx =
+      context ??
+      createContext<TParams, TResult>(this.providerId, model, params);
 
     // 创建类型化的 manager
-    const manager = new PluginManager<TParams, TResult>(this.basePlugins as AiPlugin<TParams, TResult>[])
+    const manager = new PluginManager<TParams, TResult>(
+      this.basePlugins as AiPlugin<TParams, TResult>[],
+    );
 
     // 递归调用函数（增加深度限制）
-    ctx.recursiveCall = async <R = TResult>(newParams: Partial<TParams>): Promise<R> => {
+    ctx.recursiveCall = async <R = TResult>(
+      newParams: Partial<TParams>,
+    ): Promise<R> => {
       if (ctx.recursiveDepth >= ctx.maxRecursiveDepth) {
-        throw new RecursiveDepthError(ctx.requestId, ctx.recursiveDepth, ctx.maxRecursiveDepth)
+        throw new RecursiveDepthError(
+          ctx.requestId,
+          ctx.recursiveDepth,
+          ctx.maxRecursiveDepth,
+        );
       }
 
-      const previousDepth = ctx.recursiveDepth
-      const wasRecursive = ctx.isRecursiveCall
+      const previousDepth = ctx.recursiveDepth;
+      const wasRecursive = ctx.isRecursiveCall;
 
       try {
-        ctx.recursiveDepth = previousDepth + 1
-        ctx.isRecursiveCall = true
+        ctx.recursiveDepth = previousDepth + 1;
+        ctx.isRecursiveCall = true;
 
         return (await this.executeStreamWithPlugins(
           methodName,
           { ...params, ...newParams } as TParams,
           executor,
-          ctx
-        )) as unknown as R
+          ctx,
+        )) as unknown as R;
       } finally {
         // finally 确保状态恢复
-        ctx.recursiveDepth = previousDepth
-        ctx.isRecursiveCall = wasRecursive
+        ctx.recursiveDepth = previousDepth;
+        ctx.isRecursiveCall = wasRecursive;
       }
-    }
+    };
 
     try {
       // 0. 配置上下文
-      await manager.executeConfigureContext(ctx)
+      await manager.executeConfigureContext(ctx);
 
       // 1. 触发请求开始事件
-      await manager.executeParallel('onRequestStart', ctx)
+      await manager.executeParallel('onRequestStart', ctx);
 
       // 2. 解析模型（如果是字符串）
       if (typeof model === 'string') {
-        const resolved = await manager.executeFirst<unknown>('resolveModel', modelId, ctx)
+        const resolved = await manager.executeFirst<unknown>(
+          'resolveModel',
+          modelId,
+          ctx,
+        );
         if (!resolved) {
-          throw new ModelResolutionError(modelId, this.providerId)
+          throw new ModelResolutionError(modelId, this.providerId);
         }
-        resolvedModel = resolved
+        resolvedModel = resolved;
         // 更新 context.model 为已解析的实例
-        ctx.model = resolvedModel
+        ctx.model = resolvedModel;
       }
 
       if (!resolvedModel) {
-        throw new ModelResolutionError(modelId, this.providerId)
+        throw new ModelResolutionError(modelId, this.providerId);
       }
 
       // 3. 转换请求参数
-      const transformedParams = await manager.executeTransformParams(params, ctx)
+      const transformedParams = await manager.executeTransformParams(
+        params,
+        ctx,
+      );
 
       // 4. 收集流转换器
-      const streamTransforms = manager.collectStreamTransforms(transformedParams, ctx)
+      const streamTransforms = manager.collectStreamTransforms(
+        transformedParams,
+        ctx,
+      );
 
       // 5. 执行流式 API 调用
-      const result = executor(resolvedModel, transformedParams, streamTransforms)
+      const result = executor(
+        resolvedModel,
+        transformedParams,
+        streamTransforms,
+      );
 
       // 6. 转换结果
-      const transformedResult = await manager.executeTransformResult(result, ctx)
+      const transformedResult = await manager.executeTransformResult(
+        result,
+        ctx,
+      );
 
       // 7. 触发完成事件
-      await manager.executeParallel('onRequestEnd', ctx, transformedResult)
+      await manager.executeParallel('onRequestEnd', ctx, transformedResult);
 
-      return transformedResult
+      return transformedResult;
     } catch (error) {
       // 8. 触发错误事件
-      await manager.executeParallel('onError', ctx, undefined, error as Error)
-      throw error
+      await manager.executeParallel('onError', ctx, undefined, error as Error);
+      throw error;
     }
   }
 
@@ -312,93 +370,116 @@ export class PluginEngine<T extends string = string> {
    * @param context - 可选的请求上下文
    * @returns 图像生成结果
    */
-  async executeImageWithPlugins<TParams extends Record<string, unknown>, TResult>(
+  async executeImageWithPlugins<
+    TParams extends Record<string, unknown>,
+    TResult,
+  >(
     methodName: string,
     params: TParams,
     executor: (model: unknown, transformedParams: TParams) => TResult,
-    context?: AiRequestContext<TParams, TResult>
+    context?: AiRequestContext<TParams, TResult>,
   ): Promise<TResult> {
     // 统一处理模型解析
-    let resolvedModel: unknown | undefined
-    let modelId: string
-    const { model } = params
+    let resolvedModel: unknown | undefined;
+    let modelId: string;
+    const { model } = params;
 
     if (typeof model === 'string') {
-      modelId = model
+      modelId = model;
     } else {
-      resolvedModel = model
-      modelId = (model as { modelId?: string }).modelId ?? 'unknown'
+      resolvedModel = model;
+      modelId = (model as { modelId?: string }).modelId ?? 'unknown';
     }
 
     // 创建类型安全的 context
-    const ctx = context ?? createContext<TParams, TResult>(this.providerId, model, params)
+    const ctx =
+      context ??
+      createContext<TParams, TResult>(this.providerId, model, params);
 
     // 创建类型化的 manager
-    const manager = new PluginManager<TParams, TResult>(this.basePlugins as AiPlugin<TParams, TResult>[])
+    const manager = new PluginManager<TParams, TResult>(
+      this.basePlugins as AiPlugin<TParams, TResult>[],
+    );
 
     // 递归调用函数（增加深度限制）
-    ctx.recursiveCall = async <R = TResult>(newParams: Partial<TParams>): Promise<R> => {
+    ctx.recursiveCall = async <R = TResult>(
+      newParams: Partial<TParams>,
+    ): Promise<R> => {
       if (ctx.recursiveDepth >= ctx.maxRecursiveDepth) {
-        throw new RecursiveDepthError(ctx.requestId, ctx.recursiveDepth, ctx.maxRecursiveDepth)
+        throw new RecursiveDepthError(
+          ctx.requestId,
+          ctx.recursiveDepth,
+          ctx.maxRecursiveDepth,
+        );
       }
 
-      const previousDepth = ctx.recursiveDepth
-      const wasRecursive = ctx.isRecursiveCall
+      const previousDepth = ctx.recursiveDepth;
+      const wasRecursive = ctx.isRecursiveCall;
 
       try {
-        ctx.recursiveDepth = previousDepth + 1
-        ctx.isRecursiveCall = true
+        ctx.recursiveDepth = previousDepth + 1;
+        ctx.isRecursiveCall = true;
 
         return (await this.executeImageWithPlugins(
           methodName,
           { ...params, ...newParams } as TParams,
           executor,
-          ctx
-        )) as unknown as R
+          ctx,
+        )) as unknown as R;
       } finally {
         // finally 确保状态恢复
-        ctx.recursiveDepth = previousDepth
-        ctx.isRecursiveCall = wasRecursive
+        ctx.recursiveDepth = previousDepth;
+        ctx.isRecursiveCall = wasRecursive;
       }
-    }
+    };
 
     try {
       // 0. 配置上下文
-      await manager.executeConfigureContext(ctx)
+      await manager.executeConfigureContext(ctx);
 
       // 1. 触发请求开始事件
-      await manager.executeParallel('onRequestStart', ctx)
+      await manager.executeParallel('onRequestStart', ctx);
 
       // 2. 解析模型（如果是字符串）
       if (typeof model === 'string') {
-        const resolved = await manager.executeFirst<unknown>('resolveModel', modelId, ctx)
+        const resolved = await manager.executeFirst<unknown>(
+          'resolveModel',
+          modelId,
+          ctx,
+        );
         if (!resolved) {
-          throw new ModelResolutionError(modelId, this.providerId)
+          throw new ModelResolutionError(modelId, this.providerId);
         }
-        resolvedModel = resolved
+        resolvedModel = resolved;
       }
 
       if (!resolvedModel) {
-        throw new ModelResolutionError(modelId, this.providerId)
+        throw new ModelResolutionError(modelId, this.providerId);
       }
 
       // 3. 转换请求参数
-      const transformedParams = await manager.executeTransformParams(params, ctx)
+      const transformedParams = await manager.executeTransformParams(
+        params,
+        ctx,
+      );
 
       // 4. 执行图像生成
-      const result = await executor(resolvedModel, transformedParams)
+      const result = await executor(resolvedModel, transformedParams);
 
       // 5. 转换结果
-      const transformedResult = await manager.executeTransformResult(result, ctx)
+      const transformedResult = await manager.executeTransformResult(
+        result,
+        ctx,
+      );
 
       // 6. 触发完成事件
-      await manager.executeParallel('onRequestEnd', ctx, transformedResult)
+      await manager.executeParallel('onRequestEnd', ctx, transformedResult);
 
-      return transformedResult
+      return transformedResult;
     } catch (error) {
       // 7. 触发错误事件
-      await manager.executeParallel('onError', ctx, undefined, error as Error)
-      throw error
+      await manager.executeParallel('onError', ctx, undefined, error as Error);
+      throw error;
     }
   }
 }

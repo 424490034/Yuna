@@ -1,6 +1,6 @@
 /**
  * aiCore 统一错误系统
- * 参考 cherry-studio @cherrystudio/ai-core/src/core/errors/index.ts
+ *  @cherrystudio/ai-core/src/core/errors/index.ts
  * 提供结构化错误信息，包含错误码、上下文和因果链追踪
  */
 
@@ -13,13 +13,13 @@ export const ErrorCodes = {
   PARAMETER_VALIDATION_FAILED: 'PARAMETER_VALIDATION_FAILED',
   PLUGIN_EXECUTION_FAILED: 'PLUGIN_EXECUTION_FAILED',
   PROVIDER_CONFIG_ERROR: 'PROVIDER_CONFIG_ERROR',
-  TEMPLATE_LOAD_FAILED: 'TEMPLATE_LOAD_FAILED'
-} as const
+  TEMPLATE_LOAD_FAILED: 'TEMPLATE_LOAD_FAILED',
+} as const;
 
 /**
  * 错误码类型
  */
-export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes]
+export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
 
 /**
  * aiCore 基础错误类
@@ -36,14 +36,14 @@ export class AiCoreError extends Error {
     public readonly code: string,
     message: string,
     public readonly context?: Record<string, unknown>,
-    public readonly cause?: Error
+    public readonly cause?: Error,
   ) {
-    super(message)
-    this.name = 'AiCoreError'
+    super(message);
+    this.name = 'AiCoreError';
 
     // 如果存在原因，将原因堆栈追加到当前堆栈
     if (cause) {
-      this.stack = `${this.stack}\nCaused by: ${cause.stack}`
+      this.stack = `${this.stack}\nCaused by: ${cause.stack}`;
     }
   }
 
@@ -59,10 +59,10 @@ export class AiCoreError extends Error {
       cause: this.cause
         ? {
             name: this.cause.name,
-            message: this.cause.message
+            message: this.cause.message,
           }
-        : undefined
-    }
+        : undefined,
+    };
   }
 }
 
@@ -78,10 +78,10 @@ export class RecursiveDepthError extends AiCoreError {
       {
         requestId,
         currentDepth,
-        maxDepth
-      }
-    )
-    this.name = 'RecursiveDepthError'
+        maxDepth,
+      },
+    );
+    this.name = 'RecursiveDepthError';
   }
 }
 
@@ -95,9 +95,9 @@ export class ModelResolutionError extends AiCoreError {
       ErrorCodes.MODEL_RESOLUTION_FAILED,
       `Failed to resolve model: ${modelId}`,
       { modelId, providerId },
-      cause
-    )
-    this.name = 'ModelResolutionError'
+      cause,
+    );
+    this.name = 'ModelResolutionError';
   }
 }
 
@@ -113,10 +113,10 @@ export class ParameterValidationError extends AiCoreError {
       {
         paramName,
         reason,
-        value
-      }
-    )
-    this.name = 'ParameterValidationError'
+        value,
+      },
+    );
+    this.name = 'ParameterValidationError';
   }
 }
 
@@ -131,11 +131,11 @@ export class PluginExecutionError extends AiCoreError {
       `Plugin '${pluginName}' failed in hook '${hookName}'`,
       {
         pluginName,
-        hookName
+        hookName,
       },
-      cause
-    )
-    this.name = 'PluginExecutionError'
+      cause,
+    );
+    this.name = 'PluginExecutionError';
   }
 }
 
@@ -150,10 +150,10 @@ export class ProviderConfigError extends AiCoreError {
       `Provider '${providerId}' configuration error: ${reason}`,
       {
         providerId,
-        reason
-      }
-    )
-    this.name = 'ProviderConfigError'
+        reason,
+      },
+    );
+    this.name = 'ProviderConfigError';
   }
 }
 
@@ -167,8 +167,8 @@ export class TemplateLoadError extends AiCoreError {
       ErrorCodes.TEMPLATE_LOAD_FAILED,
       `Failed to load template: ${templateName}`,
       { templateName },
-      cause
-    )
-    this.name = 'TemplateLoadError'
+      cause,
+    );
+    this.name = 'TemplateLoadError';
   }
 }

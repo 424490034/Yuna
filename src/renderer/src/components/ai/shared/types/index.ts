@@ -20,6 +20,8 @@ export type {
   ErrorPart,
   FilePart,
   CitationPart,
+  SubagentPart,
+  DataTranslationPart,
   YuanMessagePart,
 } from './parts';
 
@@ -38,6 +40,7 @@ export type {
 export {
   toYuanUIMessage,
   fromYuanUIMessage,
+  persistentMessageToYuanUIMessage,
 } from './compat';
 
 // info F36 审批类型

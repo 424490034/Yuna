@@ -46,7 +46,7 @@ export const MediaChatPlaceholder: React.FC<MediaChatPlaceholderProps> = ({
         style={{ width: '100%' }}
         variant="borderless"
         icon={<img src={LogoImg} alt="logo" width={60} height={60} />}
-        title="欢迎使用猿平台 X"
+        title="欢迎使用 Yuna X"
         description={`开始你的${kindTitle}会话`}
       />
       <PromptsWrapper>

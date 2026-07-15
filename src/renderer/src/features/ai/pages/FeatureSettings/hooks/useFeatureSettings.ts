@@ -1,49 +1,19 @@
 // info Feature 配置 Hook
 // info 通过 nodeServe API 读写 Feature 开关
 import { useCallback, useMemo } from 'react';
-import { useRequest } from '../../../../../hooks/useRequest';
-import { NodeIPCServerUrl } from '../../../../../consts/request';
-
-// info Feature 配置项
-export interface FeatureConfigItem {
-  name: string;
-  displayName: string;
-  description: string;
-  enabled: boolean;
-  defaultEnabled: boolean;
-}
-
-// info 列表响应
-interface ListSettingsResponse {
-  data: {
-    disableAll: boolean;
-    features: FeatureConfigItem[];
-  };
-}
-
-// info 通用操作响应
-interface ActionResponse {
-  data: { ok: boolean };
-}
+import {
+  useFeatureList,
+  useFeatureUpdate,
+  useFeatureSetDisableAll,
+  useFeatureReset,
+} from '../../../../../apis/aiRuntime/featureSettings';
 
 // info Feature 配置 Hook
 export function useFeatureSettings() {
-  const [listResult, listFetch] = useRequest<ListSettingsResponse>(
-    { url: NodeIPCServerUrl.FeatureListSettings, method: 'post' },
-    { manual: false },
-  );
-  const [, updateFetch] = useRequest<ActionResponse, { name: string; enabled: boolean }>(
-    { url: NodeIPCServerUrl.FeatureUpdateSetting, method: 'post' },
-    { manual: true },
-  );
-  const [, setDisableAllFetch] = useRequest<ActionResponse, { disableAll: boolean }>(
-    { url: NodeIPCServerUrl.FeatureSetDisableAll, method: 'post' },
-    { manual: true },
-  );
-  const [, resetFetch] = useRequest<ActionResponse>(
-    { url: NodeIPCServerUrl.FeatureResetSettings, method: 'post' },
-    { manual: true },
-  );
+  const [listResult, listFetch] = useFeatureList();
+  const [, updateFetch] = useFeatureUpdate();
+  const [, setDisableAllFetch] = useFeatureSetDisableAll();
+  const [, resetFetch] = useFeatureReset();
 
   const data = listResult?.data?.data;
   const features = useMemo(() => data?.features ?? [], [data]);

@@ -1,0 +1,25 @@
+# Pulse 工作流状态（由脚本自动维护，支持断点恢复）
+
+workflow: full
+phase: build
+issue_id: null
+issue_type: story
+design_doc: docs/superpowers/specs/2026-07-10-build-dependency-optimization-design.md
+plan: null
+base_ref: null
+build_mode: null
+isolation: branch
+verify_mode: null
+verify_strategy: null
+review_profile: standard
+verify_result: pending
+verification_report: null
+branch_status: pending
+
+created_at: 2026-07-10
+updated_at: 2026-07-10
+verified_at: null
+archived: false
+context_compression: beta
+handoff_context: openspec/changes/build-dependency-optimization/.pulse/handoff/spec-context.json
+handoff_hash: 7977ef095ed4688b778fd4a553a0b8bc2c8ba9d48254dff928a5d27cd3e66d5b

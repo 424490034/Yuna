@@ -12,6 +12,7 @@ import {
   EyeOutlined,
   DatabaseOutlined,
   ReloadOutlined,
+  SettingOutlined,
 } from '@ant-design/icons';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
@@ -166,6 +167,10 @@ interface McpServerCardProps {
   onShowDetail: (server: McpServerConfig) => void;
   // info 重启 server(断开→重连,仅用户 server)
   onRestart?: (serverId: string) => void;
+  // info 是否需要 API Key 配置（内置 server 专用）
+  needsConfig?: boolean;
+  // info 打开配置弹窗回调
+  onConfig?: (builtinId: string) => void;
 }
 
 // info 传输类型图标映射
@@ -184,6 +189,8 @@ export const McpServerCard: React.FC<McpServerCardProps> = ({
   onToggleConnect,
   onShowDetail,
   onRestart,
+  needsConfig,
+  onConfig,
 }) => {
   // info 内置 server 标识(不可启停/删除/编辑)
   const isBuiltin = Boolean(server.isBuiltin);
@@ -208,6 +215,11 @@ export const McpServerCard: React.FC<McpServerCardProps> = ({
     () => onToggleConnect(server.id, status),
     [server.id, status, onToggleConnect],
   );
+  const handleConfig = useCallback(() => {
+    if (onConfig && server.builtinId) {
+      onConfig(server.builtinId);
+    }
+  }, [onConfig, server.builtinId]);
 
   return (
     <CardWrapper>
@@ -219,6 +231,11 @@ export const McpServerCard: React.FC<McpServerCardProps> = ({
           <NameRow>
             <ServerName>{server.name}</ServerName>
             {isBuiltin && <BuiltinBadge />}
+            {needsConfig && (
+              <Tag color="error" style={{ margin: 0, fontSize: 10 }}>
+                需配置
+              </Tag>
+            )}
             <TransportTag>{server.transport}</TransportTag>
             <StatusBadge $status={status}>{statusLabel}</StatusBadge>
             {isConnected && runtime?.toolCount !== undefined && (
@@ -291,6 +308,13 @@ export const McpServerCard: React.FC<McpServerCardProps> = ({
             onClick={handleShowDetail}
           />
         </Tooltip>
+        {needsConfig && (
+          <Tooltip title="配置 API Key">
+            <Button size="small" icon={<SettingOutlined />} onClick={handleConfig}>
+              配置
+            </Button>
+          </Tooltip>
+        )}
         <Tooltip title={isBuiltin ? '内置 server 不可编辑' : '编辑'}>
           <Button
             size="small"

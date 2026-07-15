@@ -359,6 +359,15 @@ export const openFile = (path: string): Promise<string> =>
 export const openFileDialog = (path: string): Promise<string> =>
   ipcRendererInvoke<string, string>(IpcMainKey.OpenFileDialog, path);
 
+/**
+ * 显示保存文件对话框
+ * @param options - 保存对话框选项
+ */
+export const showSaveDialog = (
+  options?: { defaultPath?: string; filters?: { name: string; extensions: string[] }[] },
+): Promise<{ success: boolean; filePath?: string; canceled?: boolean; error?: string }> =>
+  ipcRendererInvoke(IpcMainKey.ShowSaveDialog, options);
+
 export const subscribeAIHelperV2Events = (
   params: AIHelperV2SubscribeParams,
   onEvent: (payload: AIHelperV2EventPayload) => void,

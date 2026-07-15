@@ -278,240 +278,271 @@ FunctionEnd
     DetailPrint "Core files extracted. Finalizing system integration..."
     ; 文件夹专属====子菜单子菜单项 - 通过项目管理创建
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\a项目管理创建" "" "通过项目管理创建"
-    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\a项目管理创建" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\a项目管理创建" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\a项目管理创建\command" "" '"$INSTDIR\yuan.exe" "create_project" "%1"'
 
     ; 文件夹专属====子菜单项 - 音视频和图片查看
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\b音视频和图片查看" "" "音视频和图片查看"
-    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\b音视频和图片查看" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\b音视频和图片查看" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\b音视频和图片查看\command" "" '"$INSTDIR\yuan.exe" "look_imageAndVideo" "%1"'
 
     ; 文件夹专属====子菜单项 - 软件终端打开
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\c软件终端打开" "" "软件命令终端打开"
-    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\c软件终端打开" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\c软件终端打开" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\c软件终端打开\command" "" '"$INSTDIR\yuan.exe" "open_terminal" "%1"'
 
     ; 文件夹专属====子菜单项 - 软件终端打开
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\d图片压缩" "" "压缩所有图片"
-    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\d图片压缩" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\d图片压缩" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\d图片压缩\command" "" '"$INSTDIR\yuan.exe" "folder_compress_image" "%1"'
 
     ; 文件夹专属====子菜单项 - 软件终端打开
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e图片转码webp" "" "图片批量转换为WebP"
-    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e图片转码webp" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e图片转码webp" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e图片转码webp\command" "" '"$INSTDIR\yuan.exe" "folder_format_image_to_webp" "%1"'
 
     ; 文件夹专属====子菜单项 - 软件终端打开
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\f图片合成pdf" "" "所有图片合成为pdf"
-    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\f图片合成pdf" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\f图片合成pdf" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\f图片合成pdf\command" "" '"$INSTDIR\yuan.exe" "folder_compound_image_to_pdf" "%1"'
 
     ; 文件夹专属====子菜单项 - 局域网共享
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e局域网共享" "" "局域网共享"
-    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e局域网共享" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e局域网共享" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e局域网共享\command" "" '"$INSTDIR\yuan.exe" "share_folder_to_serve" "%1"'
 
     ; 音频专属====子菜单项 - 查看
     WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\a查看" "" "查看"
-    WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\a查看" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\a查看" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\a查看" "Position" "Top"
     WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\a查看\command" "" '"$INSTDIR\yuan.exe" "look_imageAndVideo" "%1"'
 
     ; 音频专属====子菜单项 - 格式转码
     WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\b格式转码" "" "格式转码"
-    WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\b格式转码" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\b格式转码" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\b格式转码\command" "" '"$INSTDIR\yuan.exe" "format_video" "%1"'
 
     ; pdf专属====子菜单项 - 查看
     WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\a查看" "" "查看"
-    WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\a查看" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\a查看" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\a查看" "Position" "Top"
     WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\a查看\command" "" '"$INSTDIR\yuan.exe" "look_pdf_file" "%1"'
 
     ; pdf专属====子菜单项 - 文件压缩
     WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\bpdf压缩" "" "文件压缩"
-    WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\bpdf压缩" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\bpdf压缩" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\bpdf压缩\command" "" '"$INSTDIR\yuan.exe" "compress_pdf" "%1"'
 
     ; 图像专属====子菜单项 - 查看
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\a查看图片" "" "查看图片"
-    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\a查看图片" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\a查看图片" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\a查看图片" "Position" "Top"
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\a查看图片\command" "" '"$INSTDIR\yuan.exe" "look_imageAndVideo" "%1"'
 
     ; 图像专属====子菜单项 - 压缩图片
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\b压缩图片" "" "压缩图片"
-    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\b压缩图片" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\b压缩图片" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\b压缩图片\command" "" '"$INSTDIR\yuan.exe" "compress_image" "%1"'
 
     ; 图像专属====子菜单项 - 转码为png
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\c转码为png" "" "转码为png"
-    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\c转码为png" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\c转码为png" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\c转码为png\command" "" '"$INSTDIR\yuan.exe" "format_image_to_png" "%1"'
 
     ; 图像专属====子菜单项 - 转码为jpeg
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\d转码为jpeg" "" "转码为jpeg"
-    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\d转码为jpeg" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\d转码为jpeg" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\d转码为jpeg\command" "" '"$INSTDIR\yuan.exe" "format_image_to_jpeg" "%1"'
 
     ; 图像专属====子菜单项 - 转码为webp;
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\e转码为webp" "" "转码为webp"
-    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\e转码为webp" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\e转码为webp" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\e转码为webp\command" "" '"$INSTDIR\yuan.exe" "format_image_to_webp" "%1"'
 
     ; 图像专属====子菜单项 - 转码为gif;
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\f转码为gif" "" "转码为gif"
-    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\f转码为gif" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\f转码为gif" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\f转码为gif\command" "" '"$INSTDIR\yuan.exe" "format_image_to_gif" "%1"'
 
     ; 文件夹
-    WriteRegStr HKCR "Directory\shell\猿平台" "" "通过 猿平台 打开"
-    WriteRegStr HKCR "Directory\shell\猿平台" "MUIVerb" "猿平台"
-    WriteRegStr HKCR "Directory\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "Directory\shell\猿平台" "SubCommands" ""
-    WriteRegStr HKCR "Directory\shell\猿平台" "ExtendedSubCommandsKey" "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}"
+    WriteRegStr HKCR "Directory\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "Directory\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "Directory\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "Directory\shell\Yuna" "SubCommands" ""
+    WriteRegStr HKCR "Directory\shell\Yuna" "ExtendedSubCommandsKey" "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}"
+
+    ; 清理旧版命名"猿平台"的注册表残留
+    DeleteRegKey HKCR "Directory\shell\猿平台"
+    DeleteRegKey HKCR "*\shell\猿平台"
+
+    ; 清理旧版命名"猿平台"的 SystemFileAssociations 注册残留
+    DeleteRegKey HKCR "SystemFileAssociations\.pdf\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.flv\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.mp4\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.mkv\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.m3u8\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.avi\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.mp3\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.wmv\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.flac\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.jpg\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.jpeg\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.png\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.gif\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.webp\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.txt\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.md\shell\猿平台"
 
     ; 打开方式菜单
     WriteRegStr HKCR "Applications\yuan.exe\shell\open\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "Applications\yuan.exe\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "Applications\yuan.exe\DefaultIcon" "" "$INSTDIR\resources\assets\icon.ico"
 
     ; 添加对特定文件类型的支持
     ; ncm为默认操作方式注册
     WriteRegStr HKCR ".ncm" "" "ncm_file"
-    WriteRegStr HKCR "ncm_file\shell\猿平台" "" "解密到当前文件夹"
-    WriteRegStr HKCR "ncm_file\shell\猿平台\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "ncm_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "ncm_file\shell\Yuna" "" "解密到当前文件夹"
+    WriteRegStr HKCR "ncm_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
+    WriteRegStr HKCR "ncm_file\DefaultIcon" "" "$INSTDIR\resources\assets\icon.ico"
 
     ; 文件类型 .pdf
-    WriteRegStr HKCR "SystemFileAssociations\.pdf\shell\猿平台" "" "通过 猿平台 打开"
-    WriteRegStr HKCR "SystemFileAssociations\.pdf\shell\猿平台" "MUIVerb" "猿平台"
-    WriteRegStr HKCR "SystemFileAssociations\.pdf\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "SystemFileAssociations\.pdf\shell\猿平台" "SubCommands" ""
-    WriteRegStr HKCR "SystemFileAssociations\.pdf\shell\猿平台" "ExtendedSubCommandsKey" "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}"
+    WriteRegStr HKCR "SystemFileAssociations\.pdf\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.pdf\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "SystemFileAssociations\.pdf\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "SystemFileAssociations\.pdf\shell\Yuna" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.pdf\shell\Yuna" "ExtendedSubCommandsKey" "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}"
 
     ; 文件类型 .flv
     ; flv格式
-    WriteRegStr HKCR "SystemFileAssociations\.flv\shell\猿平台" "" "通过 猿平台 打开"
-    WriteRegStr HKCR "SystemFileAssociations\.flv\shell\猿平台" "MUIVerb" "猿平台"
-    WriteRegStr HKCR "SystemFileAssociations\.flv\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "SystemFileAssociations\.flv\shell\猿平台" "SubCommands" ""
-    WriteRegStr HKCR "SystemFileAssociations\.flv\shell\猿平台" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
+    WriteRegStr HKCR "SystemFileAssociations\.flv\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.flv\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "SystemFileAssociations\.flv\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "SystemFileAssociations\.flv\shell\Yuna" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.flv\shell\Yuna" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
 
     ; 文件类型 .mp4
     ; mp4格式
-    WriteRegStr HKCR "SystemFileAssociations\.mp4\shell\猿平台" "" "通过 猿平台 打开"
-    WriteRegStr HKCR "SystemFileAssociations\.mp4\shell\猿平台" "MUIVerb" "猿平台"
-    WriteRegStr HKCR "SystemFileAssociations\.mp4\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "SystemFileAssociations\.mp4\shell\猿平台" "SubCommands" ""
-    WriteRegStr HKCR "SystemFileAssociations\.mp4\shell\猿平台" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
+    WriteRegStr HKCR "SystemFileAssociations\.mp4\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.mp4\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "SystemFileAssociations\.mp4\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "SystemFileAssociations\.mp4\shell\Yuna" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.mp4\shell\Yuna" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
 
     ; mkv格式
-    WriteRegStr HKCR "SystemFileAssociations\.mkv\shell\猿平台" "" "通过 猿平台 打开"
-    WriteRegStr HKCR "SystemFileAssociations\.mkv\shell\猿平台" "MUIVerb" "猿平台"
-    WriteRegStr HKCR "SystemFileAssociations\.mkv\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "SystemFileAssociations\.mkv\shell\猿平台" "SubCommands" ""
-    WriteRegStr HKCR "SystemFileAssociations\.mkv\shell\猿平台" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
+    WriteRegStr HKCR "SystemFileAssociations\.mkv\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.mkv\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "SystemFileAssociations\.mkv\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "SystemFileAssociations\.mkv\shell\Yuna" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.mkv\shell\Yuna" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
 
     ; m3u8格式
-    WriteRegStr HKCR "SystemFileAssociations\.m3u8\shell\猿平台" "" "通过 猿平台 打开"
-    WriteRegStr HKCR "SystemFileAssociations\.m3u8\shell\猿平台" "MUIVerb" "猿平台"
-    WriteRegStr HKCR "SystemFileAssociations\.m3u8\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "SystemFileAssociations\.m3u8\shell\猿平台" "SubCommands" ""
-    WriteRegStr HKCR "SystemFileAssociations\.m3u8\shell\猿平台" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
+    WriteRegStr HKCR "SystemFileAssociations\.m3u8\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.m3u8\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "SystemFileAssociations\.m3u8\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "SystemFileAssociations\.m3u8\shell\Yuna" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.m3u8\shell\Yuna" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
 
     ; avi格式
-    WriteRegStr HKCR "SystemFileAssociations\.avi\shell\猿平台" "" "通过 猿平台 打开"
-    WriteRegStr HKCR "SystemFileAssociations\.avi\shell\猿平台" "MUIVerb" "猿平台"
-    WriteRegStr HKCR "SystemFileAssociations\.avi\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "SystemFileAssociations\.avi\shell\猿平台" "SubCommands" ""
-    WriteRegStr HKCR "SystemFileAssociations\.avi\shell\猿平台" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
+    WriteRegStr HKCR "SystemFileAssociations\.avi\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.avi\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "SystemFileAssociations\.avi\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "SystemFileAssociations\.avi\shell\Yuna" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.avi\shell\Yuna" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
 
     ; mp3格式
-    WriteRegStr HKCR "SystemFileAssociations\.mp3\shell\猿平台" "" "通过 猿平台 打开"
-    WriteRegStr HKCR "SystemFileAssociations\.mp3\shell\猿平台" "MUIVerb" "猿平台"
-    WriteRegStr HKCR "SystemFileAssociations\.mp3\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "SystemFileAssociations\.mp3\shell\猿平台" "SubCommands" ""
-    WriteRegStr HKCR "SystemFileAssociations\.mp3\shell\猿平台" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
+    WriteRegStr HKCR "SystemFileAssociations\.mp3\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.mp3\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "SystemFileAssociations\.mp3\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "SystemFileAssociations\.mp3\shell\Yuna" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.mp3\shell\Yuna" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
 
     ; wmv格式
-    WriteRegStr HKCR "SystemFileAssociations\.wmv\shell\猿平台" "" "通过 猿平台 打开"
-    WriteRegStr HKCR "SystemFileAssociations\.wmv\shell\猿平台" "MUIVerb" "猿平台"
-    WriteRegStr HKCR "SystemFileAssociations\.wmv\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "SystemFileAssociations\.wmv\shell\猿平台" "SubCommands" ""
-    WriteRegStr HKCR "SystemFileAssociations\.wmv\shell\猿平台" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
+    WriteRegStr HKCR "SystemFileAssociations\.wmv\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.wmv\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "SystemFileAssociations\.wmv\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "SystemFileAssociations\.wmv\shell\Yuna" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.wmv\shell\Yuna" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
 
     ; flac格式
-    WriteRegStr HKCR "SystemFileAssociations\.flac\shell\猿平台" "" "通过 猿平台 打开"
-    WriteRegStr HKCR "SystemFileAssociations\.flac\shell\猿平台" "MUIVerb" "猿平台"
-    WriteRegStr HKCR "SystemFileAssociations\.flac\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "SystemFileAssociations\.flac\shell\猿平台" "SubCommands" ""
-    WriteRegStr HKCR "SystemFileAssociations\.flac\shell\猿平台" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
+    WriteRegStr HKCR "SystemFileAssociations\.flac\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.flac\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "SystemFileAssociations\.flac\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "SystemFileAssociations\.flac\shell\Yuna" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.flac\shell\Yuna" "ExtendedSubCommandsKey" "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}"
 
     ; jpg格式
-    WriteRegStr HKCR "SystemFileAssociations\.jpg\shell\猿平台" "" "通过 猿平台 打开"
-    WriteRegStr HKCR "SystemFileAssociations\.jpg\shell\猿平台" "MUIVerb" "猿平台"
-    WriteRegStr HKCR "SystemFileAssociations\.jpg\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "SystemFileAssociations\.jpg\shell\猿平台" "SubCommands" ""
-    WriteRegStr HKCR "SystemFileAssociations\.jpg\shell\猿平台" "ExtendedSubCommandsKey" "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
+    WriteRegStr HKCR "SystemFileAssociations\.jpg\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.jpg\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "SystemFileAssociations\.jpg\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "SystemFileAssociations\.jpg\shell\Yuna" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.jpg\shell\Yuna" "ExtendedSubCommandsKey" "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
 
     ; jpeg格式
-    WriteRegStr HKCR "SystemFileAssociations\.jpeg\shell\猿平台" "" "通过 猿平台 打开"
-    WriteRegStr HKCR "SystemFileAssociations\.jpeg\shell\猿平台" "MUIVerb" "猿平台"
-    WriteRegStr HKCR "SystemFileAssociations\.jpeg\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "SystemFileAssociations\.jpeg\shell\猿平台" "SubCommands" ""
-    WriteRegStr HKCR "SystemFileAssociations\.jpeg\shell\猿平台" "ExtendedSubCommandsKey" "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
+    WriteRegStr HKCR "SystemFileAssociations\.jpeg\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.jpeg\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "SystemFileAssociations\.jpeg\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "SystemFileAssociations\.jpeg\shell\Yuna" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.jpeg\shell\Yuna" "ExtendedSubCommandsKey" "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
 
     ; png格式
-    WriteRegStr HKCR "SystemFileAssociations\.png\shell\猿平台" "" "通过 猿平台 打开"
-    WriteRegStr HKCR "SystemFileAssociations\.png\shell\猿平台" "MUIVerb" "猿平台"
-    WriteRegStr HKCR "SystemFileAssociations\.png\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "SystemFileAssociations\.png\shell\猿平台" "SubCommands" ""
-    WriteRegStr HKCR "SystemFileAssociations\.png\shell\猿平台" "ExtendedSubCommandsKey" "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
+    WriteRegStr HKCR "SystemFileAssociations\.png\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.png\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "SystemFileAssociations\.png\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "SystemFileAssociations\.png\shell\Yuna" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.png\shell\Yuna" "ExtendedSubCommandsKey" "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
 
     ; gif格式
-    WriteRegStr HKCR "SystemFileAssociations\.gif\shell\猿平台" "" "通过 猿平台 打开"
-    WriteRegStr HKCR "SystemFileAssociations\.gif\shell\猿平台" "MUIVerb" "猿平台"
-    WriteRegStr HKCR "SystemFileAssociations\.gif\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "SystemFileAssociations\.gif\shell\猿平台" "SubCommands" ""
-    WriteRegStr HKCR "SystemFileAssociations\.gif\shell\猿平台" "ExtendedSubCommandsKey" "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
+    WriteRegStr HKCR "SystemFileAssociations\.gif\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.gif\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "SystemFileAssociations\.gif\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "SystemFileAssociations\.gif\shell\Yuna" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.gif\shell\Yuna" "ExtendedSubCommandsKey" "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
 
     ; webp格式
-    WriteRegStr HKCR "SystemFileAssociations\.webp\shell\猿平台" "" "通过 猿平台 打开"
-    WriteRegStr HKCR "SystemFileAssociations\.webp\shell\猿平台" "MUIVerb" "猿平台"
-    WriteRegStr HKCR "SystemFileAssociations\.webp\shell\猿平台" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "SystemFileAssociations\.webp\shell\猿平台" "SubCommands" ""
-    WriteRegStr HKCR "SystemFileAssociations\.webp\shell\猿平台" "ExtendedSubCommandsKey" "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
+    WriteRegStr HKCR "SystemFileAssociations\.webp\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.webp\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "SystemFileAssociations\.webp\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "SystemFileAssociations\.webp\shell\Yuna" "SubCommands" ""
+    WriteRegStr HKCR "SystemFileAssociations\.webp\shell\Yuna" "ExtendedSubCommandsKey" "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
+
+    ; 文件类型 .txt（通过记事本打开）
+    WriteRegStr HKCR "SystemFileAssociations\.txt\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.txt\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "SystemFileAssociations\.txt\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "SystemFileAssociations\.txt\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
+
+    ; 文件类型 .md（通过记事本打开）
+    WriteRegStr HKCR "SystemFileAssociations\.md\shell\Yuna" "" "通过 Yuna 打开"
+    WriteRegStr HKCR "SystemFileAssociations\.md\shell\Yuna" "MUIVerb" "Yuna"
+    WriteRegStr HKCR "SystemFileAssociations\.md\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "SystemFileAssociations\.md\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
 
 
     ;WriteRegStr HKCR ".svg" "" "svg_file"
-    ;WriteRegStr HKCR "svg_file\shell\猿平台" "" "通过 猿平台 打开"
-    ;WriteRegStr HKCR "svg_file\shell\猿平台\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
+    ;WriteRegStr HKCR "svg_file\shell\Yuna" "" "通过 Yuna 打开"
+    ;WriteRegStr HKCR "svg_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
     ;WriteRegStr HKCR "svg_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
 
     ; 获取安装目录
     SetOutPath "$INSTDIR"
 
     ; 在 HKCU 中添加注册表项
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{3003502f-78af-46fc-b73f-481ab7ae1179}" "" "猿平台"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{3003502f-78af-46fc-b73f-481ab7ae1179}" "" "Yuna"
     WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{3003502f-78af-46fc-b73f-481ab7ae1179}" "HiddenByDefault" 1
 
     ; 设置 GUID 显示图标和路径
-    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "" "猿平台"
+    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "" "Yuna"
     WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\DefaultIcon" "" "$INSTDIR\resources\assets\icon.ico"
-    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "LocalizedString" "猿平台"          ; 设置描述
+    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "LocalizedString" "Yuna"          ; 设置描述
     WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "TileInfo" "prop:System.ItemAuthors"          ; 设置描述
-    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "System.ItemAuthors" "双击运行猿平台"          ; 设置描述
-    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "InfoTip" "双击运行猿平台"          ; 设置描述
-    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\InProcServer32" "" "$SYSDIR\shell32.dll"
-    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\Shell\Open\Command" "" '"$INSTDIR\yuan.exe"'
-    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\Shell\Delete" "" "请在应用中移除"
+    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "System.ItemAuthors" "双击运行Yuna"          ; 设置描述
+    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "InfoTip" "双击运行Yuna"          ; 设置描述
 
-    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "" "猿平台"
+    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "" "Yuna"
     ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\DefaultIcon" "" "$INSTDIR\resources\assets\icon.ico"
-    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "LocalizedString" "猿平台"          ; 设置描述
+    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "LocalizedString" "Yuna"          ; 设置描述
     ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "TileInfo" "prop:System.ItemAuthors"          ; 设置描述
-    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "System.ItemAuthors" "双击运行猿平台"          ; 设置描述
-    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "InfoTip" "双击运行猿平台"          ; 设置描述
+    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "System.ItemAuthors" "双击运行Yuna"          ; 设置描述
+    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "InfoTip" "双击运行Yuna"          ; 设置描述
     ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\InProcServer32" "" "$SYSDIR\shell32.dll"
     ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\Shell\Open\Command" "" '"$INSTDIR\yuan.exe"'
     ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\Shell\Delete" "" "请在应用中移除"
@@ -580,7 +611,7 @@ FunctionEnd
     DeleteRegKey HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}"
 
     ; 删除文件夹支持（与安装阶段对应）
-    DeleteRegKey HKCR "Directory\shell\猿平台"
+    DeleteRegKey HKCR "Directory\shell\Yuna"
 
     ; 删除打开方式支持
     DeleteRegKey HKCR "Applications\yuan.exe"
@@ -588,69 +619,137 @@ FunctionEnd
     ; 删除特定文件类型支持
 
     ; pdf格式移除
-    DeleteRegKey HKCR "SystemFileAssociations\.pdf\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.pdf\shell\Yuna"
     DeleteRegKey HKCR "SystemFileAssociations\.pdf\shell"
 
     ; flv格式移除
-    DeleteRegKey HKCR "SystemFileAssociations\.flv\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.flv\shell\Yuna"
     DeleteRegKey HKCR "SystemFileAssociations\.flv\shell"
 
     ; mp4格式移除
-    DeleteRegKey HKCR "SystemFileAssociations\.mp4\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.mp4\shell\Yuna"
     DeleteRegKey HKCR "SystemFileAssociations\.mp4\shell"
 
     ; mkv格式移除
-    DeleteRegKey HKCR "SystemFileAssociations\.mkv\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.mkv\shell\Yuna"
     DeleteRegKey HKCR "SystemFileAssociations\.mkv\shell"
 
     ; ncm格式
     DeleteRegKey HKCR ".ncm"
-    DeleteRegKey HKCR "ncm_file\shell\猿平台"
+    DeleteRegKey HKCR "ncm_file\shell\Yuna"
     DeleteRegKey HKCR "ncm_file"
 
     ; m3u8格式
-    DeleteRegKey HKCR "SystemFileAssociations\.m3u8\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.m3u8\shell\Yuna"
     DeleteRegKey HKCR "SystemFileAssociations\.m3u8\shell"
 
     ; avi格式
-    DeleteRegKey HKCR "SystemFileAssociations\.avi\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.avi\shell\Yuna"
     DeleteRegKey HKCR "SystemFileAssociations\.avi\shell"
 
     ; mp3格式
-    DeleteRegKey HKCR "SystemFileAssociations\.mp3\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.mp3\shell\Yuna"
     DeleteRegKey HKCR "SystemFileAssociations\.mp3\shell"
 
     ; wmv格式
-    DeleteRegKey HKCR "SystemFileAssociations\.wmv\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.wmv\shell\Yuna"
     DeleteRegKey HKCR "SystemFileAssociations\.wmv\shell"
 
     ; flac格式
-    DeleteRegKey HKCR "SystemFileAssociations\.flac\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.flac\shell\Yuna"
     DeleteRegKey HKCR "SystemFileAssociations\.flac\shell"
 
     ; jpg格式
-    DeleteRegKey HKCR "SystemFileAssociations\.jpg\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.jpg\shell\Yuna"
     DeleteRegKey HKCR "SystemFileAssociations\.jpg\shell"
 
     ; jpeg格式
-    DeleteRegKey HKCR "SystemFileAssociations\.jpeg\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.jpeg\shell\Yuna"
     DeleteRegKey HKCR "SystemFileAssociations\.jpeg\shell"
 
     ; png格式
-    DeleteRegKey HKCR "SystemFileAssociations\.png\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.png\shell\Yuna"
     DeleteRegKey HKCR "SystemFileAssociations\.png\shell"
 
     ; gif格式
-    DeleteRegKey HKCR "SystemFileAssociations\.gif\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.gif\shell\Yuna"
     DeleteRegKey HKCR "SystemFileAssociations\.gif\shell"
 
     ;DeleteRegKey HKCR ".svg"
-    ;DeleteRegKey HKCR "svg_file\shell\猿平台"
+    ;DeleteRegKey HKCR "svg_file\shell\Yuna"
     ;DeleteRegKey HKCR "svg_file"
 
     ; webp格式
-    DeleteRegKey HKCR "SystemFileAssociations\.webp\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.webp\shell\Yuna"
     DeleteRegKey HKCR "SystemFileAssociations\.webp\shell"
+
+    ; txt格式移除
+    DeleteRegKey HKCR "SystemFileAssociations\.txt\shell\Yuna"
+    DeleteRegKey HKCR "SystemFileAssociations\.txt\shell"
+
+    ; md格式移除
+    DeleteRegKey HKCR "SystemFileAssociations\.md\shell\Yuna"
+    DeleteRegKey HKCR "SystemFileAssociations\.md\shell"
+
+    ; 清理旧版 installer2.nsh 注册的注册表项（旧版使用 *\shell 直接注册和 Yuna_Extended 方式）
+    DeleteRegKey HKCR "Yuna_Extended"
+    DeleteRegKey HKCR "*\shell\Yuna"
+
+    ; 清理旧版命名"猿平台"的注册表残留
+    DeleteRegKey HKCR "Directory\shell\猿平台"
+    DeleteRegKey HKCR "*\shell\猿平台"
+
+    ; 清理旧版命名"猿平台"的 SystemFileAssociations 注册残留
+    DeleteRegKey HKCR "SystemFileAssociations\.pdf\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.flv\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.mp4\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.mkv\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.m3u8\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.avi\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.mp3\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.wmv\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.flac\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.jpg\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.jpeg\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.png\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.gif\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.webp\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.txt\shell\猿平台"
+    DeleteRegKey HKCR "SystemFileAssociations\.md\shell\猿平台"
+
+    ; 清理旧版直接 ProgID 方式注册的文件类型（已在当前版改用 SystemFileAssociations）
+    DeleteRegKey HKCR ".flv"
+    DeleteRegKey HKCR "flv_file"
+    DeleteRegKey HKCR ".mp4"
+    DeleteRegKey HKCR "mp4_file"
+    DeleteRegKey HKCR ".mkv"
+    DeleteRegKey HKCR "mkv_file"
+    DeleteRegKey HKCR ".ncm"
+    DeleteRegKey HKCR "ncm_file"
+    DeleteRegKey HKCR ".ogv"
+    DeleteRegKey HKCR "ogv_file"
+    DeleteRegKey HKCR ".m3u8"
+    DeleteRegKey HKCR "m3u8_file"
+    DeleteRegKey HKCR ".avi"
+    DeleteRegKey HKCR "avi_file"
+    DeleteRegKey HKCR ".mp3"
+    DeleteRegKey HKCR "mp3_file"
+    DeleteRegKey HKCR ".wmv"
+    DeleteRegKey HKCR "wmv_file"
+    DeleteRegKey HKCR ".flav"
+    DeleteRegKey HKCR "flav_file"
+    DeleteRegKey HKCR ".jpg"
+    DeleteRegKey HKCR "jpg_file"
+    DeleteRegKey HKCR ".png"
+    DeleteRegKey HKCR "png_file"
+    DeleteRegKey HKCR ".gif"
+    DeleteRegKey HKCR "gif_file"
+    DeleteRegKey HKCR ".bmp"
+    DeleteRegKey HKCR "bmp_file"
+    DeleteRegKey HKCR ".svg"
+    DeleteRegKey HKCR "svg_file"
+    DeleteRegKey HKCR ".webp"
+    DeleteRegKey HKCR "webp_file"
 
     ; 删除安装目录
     Push $INSTDIR
@@ -665,7 +764,7 @@ FunctionEnd
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{3003502f-78af-46fc-b73f-481ab7ae1179}"
     DeleteRegKey HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}"
     ; DeleteRegKey HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}"
-    ; DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "猿平台"
+    ; DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Yuna"
 
     ; 刷新资源管理器缓存，应用右键和关联变化
     System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0x0000, i 0, i 0)'

@@ -12,6 +12,7 @@ import { McpServerFormModal } from './components/McpServerFormModal';
 import { ImportConfigModal } from './components/ImportConfigModal';
 import { McpServerDetailDrawer } from './components/McpServerDetailDrawer';
 import { BuiltinSettingsModal } from './components/BuiltinSettingsModal';
+import { BuiltinConfigDialog } from './components/BuiltinConfigDialog';
 import { McpMarketModal } from './components/McpMarketModal';
 import {
   useMcpList,
@@ -139,6 +140,14 @@ type McpEditMode =
   | { type: 'add' }
   | { type: 'edit'; server: McpServerConfig };
 
+// info 需要 API Key 配置的内置 server builtinId 列表
+const BUILTIN_NEEDS_CONFIG = new Set([
+  'builtin.brave-search',
+  'builtin.dify-knowledge',
+  'builtin.didi-mcp',
+  'builtin.memory',
+]);
+
 // info MCP 管理器主页面组件
 export const McpManagerPage: React.FC = () => {
   // info API hooks
@@ -156,6 +165,11 @@ export const McpManagerPage: React.FC = () => {
   const [importModalOpen, setImportModalOpen] = useState(false);
   // info 内置设置弹窗
   const [builtinSettingsOpen, setBuiltinSettingsOpen] = useState(false);
+  // info 内置 server 独立配置弹窗
+  const [configDialogState, setConfigDialogState] = useState<{ open: boolean; builtinId: string }>({
+    open: false,
+    builtinId: '',
+  });
   // info 市场弹窗
   const [marketOpen, setMarketOpen] = useState(false);
   // info 详情抽屉
@@ -186,6 +200,16 @@ export const McpManagerPage: React.FC = () => {
   // info 打开内置 server 设置弹窗
   const handleOpenBuiltinSettings = useCallback(() => {
     setBuiltinSettingsOpen(true);
+  }, []);
+
+  // info 打开内置 server 独立配置弹窗
+  const handleOpenConfig = useCallback((builtinId: string) => {
+    setConfigDialogState({ open: true, builtinId });
+  }, []);
+
+  // info 关闭内置 server 配置弹窗
+  const handleCloseConfig = useCallback(() => {
+    setConfigDialogState((prev) => ({ ...prev, open: false }));
   }, []);
 
   // info 打开市场弹窗
@@ -347,6 +371,8 @@ export const McpManagerPage: React.FC = () => {
               onToggleConnect={handleToggleConnect}
               onShowDetail={handleShowDetail}
               onRestart={handleRestart}
+              needsConfig={server.isBuiltin && server.builtinId ? BUILTIN_NEEDS_CONFIG.has(server.builtinId) : false}
+              onConfig={handleOpenConfig}
             />
           ))}
         </ServerList>
@@ -371,6 +397,14 @@ export const McpManagerPage: React.FC = () => {
       <BuiltinSettingsModal
         open={builtinSettingsOpen}
         onClose={() => setBuiltinSettingsOpen(false)}
+      />
+
+      {/* 内置 server 独立配置弹窗 */}
+      <BuiltinConfigDialog
+        open={configDialogState.open}
+        builtinId={configDialogState.builtinId}
+        onClose={handleCloseConfig}
+        onSaved={handleRefresh}
       />
 
       {/* MCP 市场弹窗 */}

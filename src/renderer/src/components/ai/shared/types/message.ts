@@ -19,6 +19,10 @@ export interface MessageStats {
   reasoningTokens?: number;
   // info 总耗时（ms）
   durationMs?: number;
+  // info 首 token 时间（ms）
+  ttftMs?: number;
+  // info 估算成本（美元）
+  estimatedCost?: number;
   // info 工具调用次数
   toolCallCount?: number;
 }

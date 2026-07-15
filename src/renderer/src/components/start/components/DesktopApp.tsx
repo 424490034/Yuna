@@ -130,7 +130,7 @@ export const DesktopApp: React.FC = () => {
   const winDesktopApps = useMemo(() => {
     if (Array.isArray(desktopInfo.lnkFiles)) {
       return desktopInfo.lnkFiles.map((item) => {
-        if (item.name === '猿平台') {
+        if (item.name === 'Yuna') {
           return {
             icon: 'now_logo',
             name: item.name,

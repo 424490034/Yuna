@@ -1,6 +1,6 @@
 // info useExecutionOverlay — 流式覆盖层 hook，基于 ai 包的 readUIMessageStream
 // info 每个活跃执行启动独立的 readUIMessageStream 读取器，流结束后触发 onFinish
-// info 使用 readUIMessageStream<UIMessage>，边界处通过 as 断言桥接 yuan-platform 类型差异
+// info 使用 readUIMessageStream<UIMessage>，边界处通过 as 断言桥接类型差异
 // info TODO(F23): 统一为基于 ai UIMessage 的类型体系后移除 as 断言
 
 import { readUIMessageStream } from 'ai';
@@ -109,7 +109,7 @@ function emptyMessage(id: string): YuanUIMessage {
  * - 流结束后触发 onFinish，由调用方负责持久化
  *
  * 与 cherry-studio 的 useExecutionOverlay 对齐核心模式。
- * yuan-platform 的 YuanUIMessage 在传入 SDK 时通过 as 断言转换。
+ * YuanUIMessage 在传入 SDK 时通过 as 断言转换。
  */
 export function useExecutionOverlay(
   topicId: string,

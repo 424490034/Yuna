@@ -4,6 +4,8 @@ import { AIKnowledgeStore } from '../../../nodeServer/store/ai/knowledge';
 import type { AIKnowledgeModel } from '../../../nodeServer/types/ai/knowledgeType';
 import { chunkText } from './TextChunker';
 import { EmbeddingService } from './EmbeddingService';
+import { refineLocalEmbeddingChunks } from './localEmbeddingTokenLimit';
+import { LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '../../../../../shared/localEmbeddingConstants';
 import { aiLogger } from '../../../logger';
 
 // info 重新索引单个知识项（文件）
@@ -48,10 +50,18 @@ export async function reindexItem(
       return;
     }
 
+    // info 步骤2.5：本地 Embedding Token 限制精炼
+    // info 使用本地模型时，通过 Worker tokenizer 精炼 chunk 使其不超 token 上限
+    const isLocalEmbedding =
+      base.embeddingModelId === LOCAL_EMBEDDING_UNIQUE_MODEL_ID;
+    const finalChunks = isLocalEmbedding
+      ? await refineLocalEmbeddingChunks(base, content, chunks)
+      : chunks;
+
     // info 步骤3：更新状态为 embedding
     await AIKnowledgeStore.updateItem(itemId, {
       status: 'embedding',
-      chunkCount: chunks.length,
+      chunkCount: finalChunks.length,
     });
 
     // info 步骤4：生成嵌入向量（如果配置了 embedding 模型）
@@ -66,7 +76,7 @@ export async function reindexItem(
     if (hasEmbedding) {
       try {
         // info 逐块生成嵌入（避免单次请求过大）
-        for (const chunk of chunks) {
+        for (const chunk of finalChunks) {
           const embedding = await EmbeddingService.generateEmbedding(
             base.embeddingModelId!,
             chunk.content,
@@ -74,15 +84,13 @@ export async function reindexItem(
           embeddings.push(embedding ?? []);
         }
       } catch (embedErr) {
-        aiLogger.warn(
-          `[ReindexService] 嵌入生成部分失败: ${String(embedErr)}`,
-        );
+        aiLogger.warn(`[ReindexService] 嵌入生成部分失败: ${String(embedErr)}`);
         // info 嵌入失败不阻塞分块存储，向量字段为空
       }
     }
 
     // info 步骤6：存储分块
-    const chunkRecords = chunks.map((chunk, index) => ({
+    const chunkRecords = finalChunks.map((chunk, index) => ({
       itemId,
       content: chunk.content,
       tokenCount: chunk.tokenCount,
@@ -105,7 +113,7 @@ export async function reindexItem(
     // info 步骤7：更新知识项状态为完成
     await AIKnowledgeStore.updateItem(itemId, {
       status: 'completed',
-      chunkCount: chunks.length,
+      chunkCount: finalChunks.length,
       error: undefined,
     });
   } catch (error) {

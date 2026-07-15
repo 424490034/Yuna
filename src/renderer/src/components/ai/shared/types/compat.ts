@@ -1,8 +1,98 @@
-// info 兼容映射 — ChatMessage ↔ YuanUIMessage 双向转换
+// info 兼容映射 — ChatMessage ↔ YuanUIMessage 双向转换 + PersistentMessage → YuanUIMessage
 
 import type { ChatMessage, ToolCallRecord } from '../types';
-import type { YuanUIMessage } from './message';
-import type { TextPart, ReasoningPart, ToolCallPart } from './parts';
+import type { YuanUIMessage, MessageStatus } from './message';
+import type { TextPart, ReasoningPart, ToolCallPart, YuanMessagePart } from './parts';
+
+// info PersistentMessage 响应结构（来自 sessions.ts getSession API）
+// info 与主进程 PersistentMessagePart 结构兼容，但为避免跨进程 import 在此本地声明
+interface PersistentMessageResponse {
+  // info 消息 ID
+  id: string;
+  // info 角色
+  role: string;
+  // info 文本内容
+  content: string;
+  // info 结构化 parts（与 YuanMessagePart 结构兼容）
+  parts?: YuanMessagePart[];
+  // info 创建时间戳
+  createdAt: number;
+  // info 消息状态（complete/error/aborted/pending）
+  status: string;
+  // info Token 用量
+  tokenUsage?: {
+    inputTokens: number;
+    outputTokens: number;
+    cachedTokens: number;
+    reasoningTokens: number;
+    totalTokens: number;
+  };
+}
+
+// info 将 PersistentMessage 状态映射到 YuanUIMessage 状态
+function mapStatus(status: string): MessageStatus {
+  switch (status) {
+    case 'complete':
+      return 'success';
+    case 'error':
+      return 'error';
+    case 'aborted':
+      return 'paused';
+    case 'pending':
+      return 'pending';
+    default:
+      return 'success';
+  }
+}
+
+// info PersistentMessage → YuanUIMessage（主进程历史消息 → 前端统一消息抽象）
+// info 保留数据库真实 ID、结构化 parts、createdAt、status、tokenUsage
+// info 无 parts 时从 content 生成单一 TextPart（向后兼容旧消息）
+export function persistentMessageToYuanUIMessage(
+  msg: PersistentMessageResponse,
+): YuanUIMessage {
+  // info 构建 parts：优先使用数据库中的结构化 parts，无则从 content 生成
+  let parts: YuanMessagePart[];
+
+  if (msg.parts && msg.parts.length > 0) {
+    // info 数据库已有结构化 parts，直接使用（补全 BasePart 必填字段）
+    parts = msg.parts.map((p, i) => ({
+      ...p,
+      id: p.id ?? `${msg.id}-part-${i}`,
+      timestamp: p.timestamp ?? msg.createdAt,
+    }));
+  } else {
+    // info 旧格式消息无 parts，从 content 生成单一 TextPart
+    parts = [
+      {
+        id: `${msg.id}-text`,
+        type: 'text' as const,
+        timestamp: msg.createdAt,
+        text: msg.content,
+      },
+    ];
+  }
+
+  // info 映射角色（tool/system 降级为 assistant 以兼容前端展示）
+  const role = msg.role === 'user' ? 'user' : 'assistant';
+
+  return {
+    id: msg.id,
+    role,
+    content: msg.content,
+    parts,
+    metadata: {
+      status: mapStatus(msg.status),
+      createdAt: String(msg.createdAt),
+      updatedAt: String(msg.createdAt),
+      totalTokens: msg.tokenUsage?.totalTokens,
+      promptTokens: msg.tokenUsage?.inputTokens,
+      completionTokens: msg.tokenUsage?.outputTokens,
+    },
+    createdAt: msg.createdAt,
+    updatedAt: msg.createdAt,
+  };
+}
 
 // info 旧 ChatMessage → 新 YuanUIMessage（渐进迁移正向映射）
 export function toYuanUIMessage(old: ChatMessage): YuanUIMessage {

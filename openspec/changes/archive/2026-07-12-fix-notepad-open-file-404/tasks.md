@@ -1,0 +1,6 @@
+- [x] 创建 proposal.md — 问题描述 + 根因分析 + 修复目标
+- [x] 创建 design.md — 修复方案
+- [x] 创建 `apis/file.ts` 封装文件读写 API，使用 `axiosInstance`
+- [x] 替换 `NotepadContent.tsx` 中所有 `axios.post()` 为 `readFile()` / `writeFile()`
+- [x] 运行 TypeScript 类型检查确认无报错
+- [x] 运行 ESLint 检查确认无报错

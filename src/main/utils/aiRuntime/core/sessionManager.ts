@@ -97,11 +97,31 @@ export class SessionManager {
     })) as ModelMessage[];
   }
 
+  // info 获取完整 PersistentMessage 列表（含 parts/id/metadata/createdAt）
+  // info 用于前端历史消息加载，保留结构化 parts 和真实 ID
+  // info 严格校验 featureType，与 getMessages 一致
+  async getMessagesFull(conversationId: string): Promise<PersistentMessage[]> {
+    if (!this.backend) return [];
+
+    // info 校验 conversationId 归属当前 featureType
+    const topic = await this.backend.getTopic(conversationId);
+    if (!topic || topic.featureType !== this.featureType) {
+      aiLogger.warn(
+        `[SessionManager] getMessagesFull featureType 不匹配: 请求=${this.featureType}, 实际=${topic?.featureType ?? 'null'}, conversationId=${conversationId}`,
+      );
+      return [];
+    }
+
+    return await this.backend.listMessages(conversationId);
+  }
+
   // info 追加消息到会话，直接写入 SQLite，返回消息 ID
+  // info options 可选参数用于传递 parentId/siblingsGroupId（分支树/多模型持久化）
   async appendMessage(
     conversationId: string,
     message: ModelMessage,
     status?: PersistentMessage['status'],
+    options?: { parentId?: string; siblingsGroupId?: string },
   ): Promise<string | undefined> {
     if (!this.backend) return undefined;
 
@@ -157,12 +177,14 @@ export class SessionManager {
       });
     }
 
-    // info 写入消息
+    // info 写入消息（含 parentId/siblingsGroupId 用于分支树/多模型持久化）
     const created = await this.backend.createMessage({
       topicId: conversationId,
       role: message.role as PersistentMessage['role'],
       content,
       status: status ?? 'complete',
+      parentId: options?.parentId,
+      siblingsGroupId: options?.siblingsGroupId,
     });
     aiLogger.info(
       `[SessionManager] appendMessage: role=${message.role}, conversationId=${conversationId}, id=${created.id}, status=${status ?? 'complete'}`,
@@ -351,58 +373,30 @@ export class SessionManager {
   }
 
   // info M5: 树形历史 — 追加带 parentId/siblingsGroupId 的消息
+  // info parentId/siblingsGroupId 直接写入 backend 持久化，不再依赖内存 Map
   async appendMessageWithTree(
     conversationId: string,
     message: ModelMessage,
     treeMeta?: { parentId?: string; siblingsGroupId?: string },
   ): Promise<string> {
-    // info 先写入消息到 SQLite（复用 appendMessage 逻辑）
-    await this.appendMessage(conversationId, message);
+    // info 通过 appendMessage 将 parentId/siblingsGroupId 直接持久化到 backend
+    const messageId = await this.appendMessage(
+      conversationId,
+      message,
+      undefined,
+      treeMeta,
+    );
 
-    // info 生成 messageId 用于树形关系
-    const messageId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
-    // info 缓存树形元数据
-    if (treeMeta?.parentId || treeMeta?.siblingsGroupId) {
-      treeShapeIndex.set(messageId, {
-        conversationId,
-        parentId: treeMeta.parentId,
-        siblingsGroupId: treeMeta.siblingsGroupId,
-      });
-    }
-
-    return messageId;
+    return messageId ?? '';
   }
 
   // info M5: 按 parentId 锚点收集从根到该节点的路径（树形历史展开）
-  // info 注意：内存层 treeShapeIndex 仅缓存调用方传入的元数据，完整树形路径请用 collectTreePathFromBackend
+  // info @deprecated 已委托给 collectTreePathFromBackend，不再依赖内存 treeShapeIndex
   async collectTreePath(
     conversationId: string,
     anchorMessageId: string,
   ): Promise<ModelMessage[]> {
-    const messages = await this.getMessages(conversationId);
-    if (messages.length === 0) return [];
-
-    // info 从 treeShapeIndex 构建子→父映射
-    const childToParent = new Map<string, string>();
-    for (const [msgId, meta] of treeShapeIndex) {
-      if (meta.conversationId === conversationId && meta.parentId) {
-        childToParent.set(msgId, meta.parentId);
-      }
-    }
-
-    // info 从 anchor 向上回溯到根
-    const path: string[] = [anchorMessageId];
-    let current = anchorMessageId;
-    while (childToParent.has(current)) {
-      const parent = childToParent.get(current)!;
-      path.unshift(parent);
-      current = parent;
-    }
-
-    // info fallback：取末尾 N 条消息
-    const pathLen = Math.min(path.length, messages.length);
-    return messages.slice(-pathLen);
+    return this.collectTreePathFromBackend(conversationId, anchorMessageId);
   }
 
   // info M5: 从 backend 按树形结构精确回溯路径（依赖 parentId 字段）
@@ -528,10 +522,3 @@ export class SessionManager {
     };
   }
 }
-
-// info M5: 内存级树形元数据索引（messageId → 树结构信息）
-// info 完整实现应存入 backend.parentId/siblingsGroupId，此处仅做内存层
-const treeShapeIndex = new Map<
-  string,
-  { conversationId: string; parentId?: string; siblingsGroupId?: string }
->();

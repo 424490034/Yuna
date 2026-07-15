@@ -4,10 +4,8 @@ export type {
   MessageRole,
   ToolCallRecord,
   ToolCallStatus,
-  ToolCallState,
   SkillInfo,
   SessionMeta,
-  StreamChatState,
   FeatureType,
   FeatureAiPanelProps,
 } from './types';
@@ -37,7 +35,6 @@ export { AiPanelLayout } from './AiPanelLayout';
 export { AiFloatingButton } from './AiFloatingButton';
 
 // info 辅助组件
-export { ToolExecIndicator } from './ToolExecIndicator';
 export { ContextCard } from './ContextCard';
 export { AiDisplayToggle } from './AiDisplayToggle';
 export { ThinkBlock } from './ThinkBlock';

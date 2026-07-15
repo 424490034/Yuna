@@ -11,9 +11,14 @@ import type { HooksRunner } from '../../aiHelper/aiRuntime/core/hooks';
 import {
   decideCompression,
   trimMessagesByTokens,
+  compactMessages,
+  applyCompaction,
 } from '../core/contextCompressor';
 // info 统一提示词组装器（personality → basePrompt → skills → memory）
 import { assembleSystemPrompt } from '../core/promptAssembler';
+// info compact 流式广播 + 模型创建
+import { getStreamManager } from '../core/stream';
+import { createLanguageModel } from '../core/modelFactory';
 
 // info SystemAiAgent 单例类
 // info 保持与旧版 AIChat 兼容的契约，内部使用 AiRuntimeCore
@@ -50,6 +55,7 @@ export class SystemAiAgent {
     runtimeConfigOverride?: Awaited<
       ReturnType<AiRuntimeCore['resolveRuntimeConfig']>
     >,
+    topicId?: string,
   ): Promise<ModelMessage[] | undefined> {
     if (!contextMessages || contextMessages.length === 0) {
       return contextMessages;
@@ -71,12 +77,104 @@ export class SystemAiAgent {
       },
     );
 
+    // info compact 摘要压缩：先于 trim 触发，用模型摘要替代旧消息
+    if (decision.shouldCompact && decision.compactRange) {
+      try {
+        // info 广播 compact-start
+        if (topicId) {
+          const streamManager = getStreamManager();
+          await streamManager.broadcastCompactEvent(
+            topicId,
+            'default',
+            'start',
+            {
+              summarizedMessageCount:
+                decision.compactRange.endIndex -
+                decision.compactRange.startIndex +
+                1,
+            },
+          );
+        }
+
+        // info 创建模型实例用于摘要生成
+        const config =
+          runtimeConfigOverride ?? (await this.core.resolveRuntimeConfig());
+        const summaryModel = createLanguageModel(config);
+
+        // info 执行摘要
+        const summaryMessage = await compactMessages(
+          contextMessages,
+          decision.compactRange,
+          summaryModel,
+        );
+
+        // info 替换旧消息
+        contextMessages = applyCompaction(
+          contextMessages,
+          decision.compactRange,
+          summaryMessage,
+        );
+
+        // info 广播 compact-complete
+        if (topicId) {
+          const streamManager = getStreamManager();
+          await streamManager.broadcastCompactEvent(
+            topicId,
+            'default',
+            'complete',
+            {
+              summarizedMessageCount:
+                decision.compactRange.endIndex -
+                decision.compactRange.startIndex +
+                1,
+              summaryPreview:
+                typeof summaryMessage.content === 'string'
+                  ? summaryMessage.content.slice(0, 200)
+                  : undefined,
+            },
+          );
+        }
+
+        aiLogger.info(
+          `[SystemAiAgent] 上下文已压缩: ${decision.compactRange.endIndex + 1} 条消息 → 摘要`,
+        );
+
+        // info compact 后重新评估是否仍需 trim
+        const reEvaluated = decideCompression(
+          contextMessages,
+          systemPrompt ?? '',
+          userMessage ?? '',
+          { contextWindow },
+        );
+        if (!reEvaluated.shouldTrim) {
+          return contextMessages;
+        }
+      } catch (err) {
+        aiLogger.warn(
+          `[SystemAiAgent] compact 失败，降级为 trim: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        // info 广播 compact-error
+        if (topicId) {
+          const streamManager = getStreamManager();
+          await streamManager.broadcastCompactEvent(
+            topicId,
+            'default',
+            'error',
+            {
+              error: err instanceof Error ? err.message : String(err),
+            },
+          );
+        }
+      }
+    }
+
     aiLogger.info(
       `[SystemAiAgent] 上下文压缩评估: ` +
         `contextWindow=${contextWindow}, ` +
         `adaptiveRatio=${decision.adaptiveRatio}, ` +
         `estimatedTokens=${decision.currentTokens}, ` +
         `triggerTokens=${decision.trimTargetTokens}, ` +
+        `shouldCompact=${decision.shouldCompact}, ` +
         `shouldTrim=${decision.shouldTrim}`,
     );
 
@@ -123,11 +221,13 @@ export class SystemAiAgent {
     collectResult: () => Promise<AiRuntimeStreamResult>;
   }> {
     // info P0-H: 发送前自动压缩超出上下文窗口的历史消息
+    // info compact: 超过 50% 上下文窗口时先做摘要压缩，再评估是否需要 trim
     const finalContextMessages = await this.maybeTrimContext(
       contextMessages,
       systemPrompt,
       userMessage,
       runtimeConfigOverride,
+      undefined,
     );
 
     // info 统一组装系统提示词（personality → basePrompt → skills → memory）

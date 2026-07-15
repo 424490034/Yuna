@@ -51,6 +51,8 @@ interface TerminalGridLayoutProps {
   isAiActiveForPane?: (paneId: string) => boolean;
   // info AI 按钮点击回调（接收 paneId）
   onAiToggleForPane?: (paneId: string) => void;
+  // info 会话退出后重启回调（3s 延迟自动触发，接收 paneId 由 Grid 布局注入）
+  onRestartRequest?: (paneId: string) => void;
 }
 
 // 终端 Grid 布局
@@ -72,6 +74,7 @@ export const TerminalGridLayout = memo<TerminalGridLayoutProps>(({
   showAiButton = false,
   isAiActiveForPane,
   onAiToggleForPane,
+  onRestartRequest,
 }) => {
   // Grid 行高
   const rowHeight = useMemo(() => {
@@ -155,6 +158,7 @@ export const TerminalGridLayout = memo<TerminalGridLayoutProps>(({
                   showAiButton={showAiButton}
                   isAiActive={isAiActiveForPane?.(pane.id) ?? false}
                   onAiToggle={onAiToggleForPane ? () => onAiToggleForPane(pane.id) : undefined}
+                  onRestartRequest={onRestartRequest ? () => onRestartRequest(pane.id) : undefined}
                 />
               </GridItemContent>
             </TerminalPaneContextMenu>

@@ -1,0 +1,3 @@
+[submodule "ci"]
+	path = ci
+	url = https://gitee.com/xl424490034/pulse.git

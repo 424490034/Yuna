@@ -65,6 +65,7 @@ src/
 - Select 组件使用 options 的写法
 - 表单组件提交表单尽可能使用 onFinish，Modal 组件如果仅嵌套 Form，则默认使用 Form 的 shouldShowFooter 对应操作按钮
 - 涉及表单代码生成，应使用 antd Form 表单来进行设计，涉及字段监听可以使用 Form.useWatch
+- **Modal 挂载规则：所有 `Modal.confirm` 及自定义 Modal 组件必须设置 `getContainer` 挂载到当前窗口容器内（`document.getElementById(containerId)`），禁止挂载到 `document.body`，避免被其他窗口遮挡**
 
 **请求封装**
 
@@ -73,15 +74,19 @@ src/
 **进程通信**
 
 - 渲染线程禁止使用 require，主进程尽可能避免使用 require
-- 渲染进程与主进程通信优先采用 nodeServer(api)方式，如果需要长期响应可采用 ipc 通信或者 nodeServer 下的 websocket 方式
+- **核心规则：渲染进程与主进程通信优先采用 nodeServer（Express API）方式，仅当 nodeServer 不适用时才回退到 Electron IPC。** 文件读写、配置查询、系统调用等场景统一走 nodeServer 路由。
+- nodeServer 的 handler 定义在 `src/main/utils/nodeServer/server/` 下，通过 `NodeIPCServerUrl` 枚举 + `LogicStrategyPattern` 注册
+- 渲染侧通过 `useRequest` hook（`src/renderer/src/hooks/useRequest.ts`）调用 nodeServer 接口，指定 `url: NodeIPCServerUrl.XXX` 和 `method: 'post'`
 - nodeServer/router 的 api 声明，默认声明 POST 接口，如需 get 需在 `nodeServer\router\index.ts` 指向声明
 - 除指定外，nodeServe 下的接口统一采用 post 通信
+- 适合 IPC 的场景（nodeServer 不适用）：需要长期响应的流式推送、WebSocket、Electron 原生对话框（`dialog.showMessageBox` 等需要 `BrowserWindow` 句柄的操作）
 
 **代码组织**
 
 - 页面生成代码应尽可能组件化，避免臃肿组件，每个文件最大不超过 250 行代码
 - 生成代码遵循单一职责原则
 - `src\renderer` 下的页面代码应尽可能组件化，每个文件对应一个组件，在当前页面文件夹下组件放到 components 文件夹下，hook 放到 hooks 文件夹下，类型放到 types 文件夹下，方法放到 utils 文件夹下，没有则创建
+- **Feature 根页面文件（`features/<name>/index.tsx`）仅做组装：读取状态 + 包裹 Provider + 渲染 Content 组件。所有业务逻辑（状态管理、事件处理、快捷键等）提取到独立的 `Content` 组件（如 `NotepadContent`、`OpenClawContent`）中，根页面不包含任何页面逻辑代码**
 - 为保证代码简洁，tsx 和 ts 文件内部代码，每个函数和变量都要添加注释，注释要中文，注释要详细，注释要简洁，注释要在代码前一行，代码结束后需进行添加换行
 - 代码结束后应换行，增加阅读性
 - .cpp 文件不能有中文注释
@@ -116,7 +121,7 @@ src/
 - 称呼用户为 Sir
 - 每次任务完成都需要组织智能体进行验收操作
 - 运行指令需要确认当前运行指令能够正常退出，防止卡住输出
-- commit 完成后立即执行 `git push all` 推送，无需等待用户指示
+- commit 完成后，仅 `main` 和 `vite` 分支自动执行 `git push all` 推送；功能开发分支不自动推送
 - 问题修复，禁止进行补丁式修复，尽可能从全面的角度进行解决
 - 除特殊情况外，禁止使用 eslint 注释关闭 eslint 校验
 - 只要用户提出总结方案，那就先分析、总结原因、提出多种方案和衍生方案、考虑多种解法，由用户决定后再进行代码修改
@@ -134,6 +139,63 @@ src/
 
 ---
 
+## Idea 工作流集成
+
+> Idea 是项目规范引擎，基于 OpenSpec + Superpowers 双星工作流，提供阶段感知 guard、状态管理、子任务派发、变更归档等全流程支持。引擎源码位于 [`ci/`](./ci/)，CLI `idea` 已通过 `npm link` 全局注册，终端直接使用。
+
+### 可用命令
+
+#### Skill 命令（Trae / Claude Code 对话中调用）
+
+| 命令              | 作用                                          | 适用阶段 |
+| ----------------- | --------------------------------------------- | -------- |
+| `/idea`           | 自动检测活跃变更并派发到对应子技能            | 所有阶段 |
+| `/idea-open`      | 新建变更（proposal → design → tasks）         | open     |
+| `/idea-design`    | 技术设计（brainstorming → Design Doc）        | design   |
+| `/idea-build`     | 编码实现（plan → TDD → code）                 | build    |
+| `/idea-verify`    | 验证与分支处理                                | verify   |
+| `/idea-archive`   | 归档变更                                      | archive  |
+| `/idea-hotfix`    | 线上 Bug 紧急修复（跳过 brainstorming）       | 快捷路径 |
+| `/idea-tweak`     | 文案/样式小改动（跳过 brainstorming 和 plan） | 快捷路径 |
+| `/idea-solution`  | 纯技术方案输出（不涉及编码）                  | 快捷路径 |
+| `/idea-review`    | 审查门禁运行目录创建                          | 审查     |
+
+#### CLI 命令（终端直接调用 `idea <command>`）
+
+| 命令 | 作用 |
+|------|------|
+| `idea init .` | 初始化/重新安装 Idea 工作流 |
+| `idea status` | 查看所有活跃变更及其阶段状态 |
+| `idea doctor` | 诊断 Idea 安装健康状况 |
+| `idea update` | 更新 Idea 技能文件至最新版本 |
+| `idea uninstall` | 卸载 Idea 技能、规则、hooks |
+| `idea review <name>` | 创建变更审查门禁运行目录 |
+| `idea knowledge` | 导出已归档的 Idea 知识 |
+
+### 阶段防漂移
+
+[`.trae/rules/idea-phase-guard.md`](.trae/rules/idea-phase-guard.md) 每轮注入，防止长上下文时遗忘 Idea 流程状态：
+
+| 阶段      | 允许                                       | 禁止           |
+| --------- | ------------------------------------------ | -------------- |
+| `open`    | 创建 proposal/design/tasks，运行 guard     | 写源代码       |
+| `design`  | brainstorming，创建 Design Doc，运行 guard | 写源代码       |
+| `build`   | 写源代码、测试、执行计划                   | 跳过用户确认点 |
+| `verify`  | 验证、branch handling                      | 跳过失败处理   |
+| `archive` | 确认归档、运行归档脚本                     | 写源代码       |
+
+### 脚本工具
+
+Idea 提供 Shell 脚本辅助状态管理（位于 `.trae/skills/idea/scripts/`）：
+
+- `idea-guard <name> <phase> --apply` — 阶段退出校验
+- `idea-state check <name> <phase> --recover` — 上下文压缩恢复
+- `idea-handoff <name> <phase> --write` — 阶段交接摘要
+
+> 此阶段的关键操作必须通过以上脚本执行，禁止手工编辑 .pulse.yaml。
+
+---
+
 ## 流程规范索引
 
 > 以上为本文件保留的**核心编码规范**（始终加载）。以下流程类规则已拆分到 [`docs/rules/`](./docs/rules/README.md) 目录，按需引用，避免上下文臃肿。
@@ -146,7 +208,7 @@ src/
 | 开发流程   | [docs/rules/development.md](./docs/rules/development.md)             | 子任务启动开发、TDD 编码、判定轻量变更 hotfix/tweak/solution |
 | 分支管理   | [docs/rules/branch.md](./docs/rules/branch.md)                       | 创建分支、PR 合并、文档快照                                  |
 | 评审与验收 | [docs/rules/review-acceptance.md](./docs/rules/review-acceptance.md) | 提交 PR、代码审查、功能验收、登记技术债、DoD                 |
-| 文档治理   | [docs/rules/doc-governance.md](./docs/rules/doc-governance.md)       | CI 校验、文档完整性检查、归档/状态查询命令、.change.yaml     |
+| 文档治理   | [docs/rules/doc-governance.md](./docs/rules/doc-governance.md)       | CI 校验、文档完整性检查、归档/状态查询命令、.pulse.yaml     |
 | 团队协作   | [docs/rules/team-onboarding.md](./docs/rules/team-onboarding.md)     | 新人 onboarding、双平台推送配置、Husky 门控                  |
 | 文档模板   | [docs/rules/templates/](./docs/rules/templates/)                     | 新建变更文档时复制使用（proposal/tasks/tech-debt 等）        |
 

@@ -1,7 +1,13 @@
 import type { ChannelAdapter, ChannelConfig, ChannelAdapterRegistryEntry, ChannelAccountInfo, ChannelAccountGroup, ChannelListResponse, InboundMessage } from './types';
+// info 渠道适配器实现
+import { DiscordAdapter } from './discord/DiscordAdapter';
+import { TelegramAdapter } from './telegram/TelegramAdapter';
+import { FeishuAdapter } from './feishu/FeishuAdapter';
+import { WechatAdapter } from './wechat/WechatAdapter';
 import { channelSessionMapper } from './ChannelSessionMapper';
 import { store } from '../../store/basicsModel';
 import { StoreStorageKey } from '../../../../consts';
+import { aiLogger } from '../../../logger';
 
 // info 入站消息处理器类型
 type InboundHandler = (message: InboundMessage) => Promise<void>;
@@ -185,9 +191,113 @@ class ChannelAdapterRegistry {
     };
   }
 
+  // info 获取适配器注册表项（供 webhook handler 查找实例）
+  getAdapterEntry(key: string): ChannelAdapterRegistryEntry | undefined {
+    return this.adapters.get(key);
+  }
+
   // info 初始化：加载持久化配置
   async init(): Promise<void> {
     await channelSessionMapper.init();
+
+    // info 注册四个渠道适配器工厂
+    this.registerAdapterFactory('discord', () => new DiscordAdapter());
+    this.registerAdapterFactory('telegram', () => new TelegramAdapter());
+    this.registerAdapterFactory('feishu', () => new FeishuAdapter());
+    this.registerAdapterFactory('wechat', () => new WechatAdapter());
+
+    // info 设置入站处理器 — 将渠道消息路由到 aiRuntime
+    this.setInboundHandler(async (message) => {
+      try {
+        // info 提取文本内容
+        const text = message.parts
+          .filter((p) => p.type === 'text')
+          .map((p) => p.text)
+          .join('\n');
+
+        if (!text.trim()) {
+          return;
+        }
+
+        // info 解析或创建会话
+        await channelSessionMapper.resolve(
+          message.channelType,
+          message.externalChatId,
+        );
+
+        // info 查找适配器实例用于发送回复
+        const key = this.entryKey(message.channelType, message.externalChatId);
+        const entry = this.adapters.get(key);
+        if (!entry) {
+          aiLogger.warn(`[ChannelRegistry] 入站消息无适配器: ${key}`);
+          return;
+        }
+
+        // info 动态导入 aiRuntime（避免循环依赖）
+        const { SystemAiAgent } = await import('../../../aiRuntime/agents/SystemAiAgent');
+        const agent = SystemAiAgent.getInstance();
+
+        // info 调用 streamChat（无工具、无上下文消息）
+        const { streamResult, collectResult } = await agent.streamChat(
+          '你是一个通过消息渠道接入的 AI 助手。请简洁地回答用户问题。',
+          text,
+          {} as never,
+        );
+
+        // info 使用 OutboundChunkCollector 进行流式输出
+        const { outboundChunkCollector } = await import('./OutboundChunkCollector');
+
+        // info 启动流式会话（发送初始空消息）
+        const initialContent = entry.adapter.capabilities.supportsMarkdown
+          ? { type: 'markdown' as const, text: '' }
+          : { type: 'text' as const, text: '' };
+
+        await outboundChunkCollector.startStream(
+          entry.adapter,
+          message.externalChatId,
+          initialContent,
+        );
+
+        // info 消费 AI 流式输出
+        const fullStream = streamResult.fullStream;
+        for await (const part of fullStream) {
+          if (part.type === 'text-delta') {
+            outboundChunkCollector.addChunk(
+              message.channelType,
+              message.externalChatId,
+              { type: 'text-delta', textDelta: part.text },
+            );
+          }
+        }
+
+        // info 完成流式收集并发送最终消息
+        await outboundChunkCollector.finishStream(
+          message.channelType,
+          message.externalChatId,
+        );
+
+        // info 确保流式结果收集完成（释放内部资源）
+        void collectResult();
+      } catch (err) {
+        aiLogger.error('[ChannelRegistry] 入站消息处理失败:', err);
+
+        // info 流式失败时降级为非流式发送错误提示
+        try {
+          const key = this.entryKey(message.channelType, message.externalChatId);
+          const entry = this.adapters.get(key);
+          if (entry) {
+            await entry.adapter.send({
+              channelType: message.channelType,
+              externalChatId: message.externalChatId,
+              content: { type: 'text', text: '抱歉，处理消息时出错了，请稍后重试。' },
+              isStreaming: false,
+            });
+          }
+        } catch {
+          // info 发送错误提示也失败时，静默处理
+        }
+      }
+    });
 
     const stored = store.get<Record<string, ChannelConfig[]>>(CHANNEL_CONFIGS_KEY);
     if (stored) {

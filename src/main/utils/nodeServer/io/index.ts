@@ -9,7 +9,7 @@ import { registerSocket } from '../utils/registerSocket';
 import { StoreApi } from '../../../preload';
 
 export const store = new Store<Record<StoreStorageKey, unknown>>({
-  projectName: '猿平台',
+  projectName: 'Yuna',
 } as Options<Record<StoreStorageKey, unknown>>) as unknown as StoreApi;
 
 // info Socket.IO 实例(全局单例,在 createSocketIo 完成后赋值)

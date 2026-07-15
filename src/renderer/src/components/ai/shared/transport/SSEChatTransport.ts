@@ -1,6 +1,6 @@
 // info SSEChatTransport — ChatTransport 实现（基于 nodeServer SSE）
 // info 实现 ai 包的 ChatTransport 接口，通过 fetch + ReadableStream 接收 SSE 事件流
-// info 使用 ChatTransport<UIMessage> 作为泛型参数，边界处通过 as 断言桥接 yuan-platform 类型差异
+// info 使用 ChatTransport<UIMessage> 作为泛型参数，边界处通过 as 断言桥接类型差异
 // info TODO(F23): 统一为基于 ai UIMessage 的类型体系后移除 as 断言
 
 import type { ChatTransport, UIMessage, UIMessageChunk } from 'ai';
@@ -26,7 +26,7 @@ interface SSETransportConfig {
  * 通过 fetch POST 到 nodeServer SSE 端点，将 Response.body 解析为
  * UIMessageChunk 流，支持 abort 中断和 reconnectToStream 重连。
  *
- * 使用 ChatTransport<UIMessage> 作为泛型参数。yuan-platform 的 YuanUIMessage
+ * 使用 ChatTransport<UIMessage> 作为泛型参数。YuanUIMessage
  * 在边界处通过 as 断言转换，确保 ai SDK 内部类型检查仍然生效。
  */
 export class SSEChatTransport implements ChatTransport<UIMessage> {

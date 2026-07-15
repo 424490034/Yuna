@@ -19,6 +19,8 @@ import {
   Api,
   AppStore,
   BookOpen,
+  LaptopComputer,
+  FileCode,
   Magic,
   MessageSearch,
   People,
@@ -99,12 +101,15 @@ const IconMap: Record<
   [AiKeys.Console]: MessageSearch,
   [AiKeys.ImageMax]: AddPicture,
   [AiKeys.SkillManager]: Magic,
+  [AiKeys.PromptManager]: FileCode,
   [AiKeys.McpManager]: Api,
   [AiKeys.AgentManager]: People,
   [AiKeys.FeatureSettings]: AppStore,
   [AiKeys.Channels]: Robot,
   [AiKeys.Gateway]: Security,
   [AiKeys.TraceSettings]: Setting,
+  [AiKeys.LocalModel]: LaptopComputer,
+  [AiKeys.FileProcessor]: FileCode,
 };
 
 interface SidebarMenuProps {

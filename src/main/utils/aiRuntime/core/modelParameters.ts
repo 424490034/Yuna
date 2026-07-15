@@ -7,7 +7,7 @@
 // info
 // info 适配差异：
 // info   - cherry-studio 使用完整 Assistant/Model/Provider schema 类型 + DEFAULT_ASSISTANT_SETTINGS
-// info   - yuan-platform 使用 Record<string, unknown> + 本地默认值常量
+// info   - 使用 Record<string, unknown> + 本地默认值常量
 // info   - 被 modelParamsFeature.ts 消费，在 Feature 链中注入正确参数
 
 import type { ModelLike, ProviderLike } from './modelPredicates';

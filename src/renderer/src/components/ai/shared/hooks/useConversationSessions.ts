@@ -17,6 +17,24 @@ import type { AiChatMessage } from './useAiChat';
 import { removeSessionStore, removeSessionStoresByFeature } from './useAiChat';
 import type { FeatureType } from '../types';
 
+// info 历史消息响应项（来自 sessions.ts getSession，含完整 id/parts/createdAt）
+interface SessionMessageResponse {
+  // info 消息 ID（数据库真实 ID）
+  id: string;
+  // info 角色
+  role: string;
+  // info 文本内容
+  content: string;
+  // info 结构化 parts
+  parts?: unknown;
+  // info 创建时间戳
+  createdAt: number;
+  // info 消息状态
+  status: string;
+  // info Token 用量
+  tokenUsage?: unknown;
+}
+
 // info 会话列表项（轻量元数据）
 export interface ConversationSessionItem {
   id: string;
@@ -130,13 +148,13 @@ export function useConversationSessions(
           .current(featureType, firstId)
           .then((result) => {
             if (cancelled) return;
-            const rawMessages: Array<{ role: string; content: string }> =
-              result?.data?.data?.messages ?? [];
-            const aiMessages: AiChatMessage[] = rawMessages.map((m, i) => ({
-              id: `hist-${firstId}-${i}`,
+            const rawMessages = (result?.data?.data?.messages ?? []) as SessionMessageResponse[];
+            // info 使用数据库真实 ID，废弃 hist-${id}-${i} 模板生成
+            const aiMessages: AiChatMessage[] = rawMessages.map((m) => ({
+              id: m.id,
               role: m.role as 'user' | 'assistant',
               content: m.content,
-              timestamp: 0,
+              timestamp: m.createdAt ?? 0,
             }));
             // info 预加载历史到目标会话内存槽位，再切换 activeSessionId
             chatRef.current.loadMessagesForSession(firstId, aiMessages);
@@ -213,15 +231,14 @@ export function useConversationSessions(
 
       // info 从主进程拉历史消息
       const result = await getSession(featureType, id);
-      const rawMessages: Array<{ role: string; content: string }> =
-        result?.data?.data?.messages ?? [];
+      const rawMessages = (result?.data?.data?.messages ?? []) as SessionMessageResponse[];
 
-      // info 转换为 AiChatMessage 格式（富字段如 thinking/tokenUsage 仅当前轮次有，历史消息简化）
-      const aiMessages: AiChatMessage[] = rawMessages.map((m, i) => ({
-        id: `hist-${id}-${i}`,
+      // info 转换为 AiChatMessage 格式，使用数据库真实 ID（废弃 hist-${id}-${i} 模板）
+      const aiMessages: AiChatMessage[] = rawMessages.map((m) => ({
+        id: m.id,
         role: m.role as 'user' | 'assistant',
         content: m.content,
-        timestamp: 0,
+        timestamp: m.createdAt ?? 0,
       }));
 
       // info 预加载历史到目标会话内存槽位，再切换 activeSessionId

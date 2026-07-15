@@ -437,7 +437,7 @@ export const ShortcutInlineCard = ({ menu }: ShortcutCardProps) => {
               }}
             >
               <p>联动自启动</p>
-              <p className="tile_desc">当猿平台软件启动时,会联动启动该软件</p>
+              <p className="tile_desc">当 Yuna 软件启动时,会联动启动该软件</p>
             </div>
             <ShortInputWrapper>
               <Switch

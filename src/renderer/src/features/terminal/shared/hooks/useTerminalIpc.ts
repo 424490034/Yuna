@@ -92,7 +92,7 @@ export function useTerminalIpc(onWriteCommand?: (command: string) => void): UseT
 
   // info 监听主进程 IPC 请求
   useEffect(() => {
-    // info 处理主进程的终端 AI 操作请求（yuan-platform 的 on 回调仅接收 data，无 event 参数）
+    // info 处理主进程的终端 AI 操作请求（on 回调仅接收 data，无 event 参数）
     const handleAiRequest = (request: TerminalAiIpcRequest) => {
       const { requestId, type, terminalKey, command } = request;
 

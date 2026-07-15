@@ -1,5 +1,5 @@
 // info 推理提取 Feature
-// info 参考 cherry-studio src/main/ai/runtime/aiSdk/params/features/reasoningExtraction.ts
+// info  src/main/ai/runtime/aiSdk/params/features/reasoningExtraction.ts
 // info 从文本通道中提取 <think> 标签内的推理内容到 reasoning-delta 块
 // info 使用 AI SDK 内置 extractReasoningMiddleware
 
@@ -15,7 +15,7 @@ const INLINE_REASONING_PROVIDER_IDS: ReadonlySet<string> = new Set([
   'openai-chat',
   'openai-compatible',
   'azure',
-  'azure-responses'
+  'azure-responses',
 ]);
 
 // info 创建推理提取插件
@@ -30,7 +30,7 @@ function createReasoningExtractionPlugin(tagName: string): AiPlugin {
       const middlewares = (ctx.middlewares as unknown[]) || [];
       middlewares.push(extractReasoningMiddleware({ tagName }));
       ctx.middlewares = middlewares;
-    }
+    },
   };
 }
 
@@ -46,6 +46,8 @@ export const reasoningExtractionFeature: RequestFeature = {
   name: 'reasoning-extraction',
   applies: (scope) => INLINE_REASONING_PROVIDER_IDS.has(scope.aiSdkProviderId),
   contributeModelAdapters: (scope) => [
-    createReasoningExtractionPlugin(getReasoningTagName((scope.model?.id as string) ?? ''))
-  ]
+    createReasoningExtractionPlugin(
+      getReasoningTagName((scope.model?.id as string) ?? ''),
+    ),
+  ],
 };

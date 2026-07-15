@@ -63,6 +63,28 @@ scripts/aihelper/*.txt
 .claude/settings.local.json
 .claude/scheduled_tasks.lock
 
+# Pulse 工作流引擎自动生成的技能与索引（CI 管理，不入仓库）
+.claude/skills/
+.claude/commands/
+.cursor/skills/
+.cursor/commands/
+.opencode/skills/
+.opencode/commands/
+.agents/skills/
+.agent/
+# .trae 下的 skills 为 CI 生成，rules 除 trae-plan/trae-spec 外为 CI 生成
+.trae/skills/
+.trae/rules/pulse-phase-guard.md
+.claude/rules/pulse-phase-guard.md
+.cursor/rules/pulse-phase-guard.mdc
+.opencode/rules/
+.pulse/
+.codegraph/
+docs/remark/
+docs/superpowers/
+skills-lock.json
+*.change.yaml
+
 # Windows
 Thumbs.db
 desktop.ini

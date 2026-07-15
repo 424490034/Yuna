@@ -1,45 +1,66 @@
-import React, { memo } from 'react';
+/**
+ * TxtPage - 纯文本编辑器页面
+ *
+ * 使用 Monaco Editor 提供纯文本编辑功能，
+ * 支持语法高亮、行号、自动换行等完整编辑体验。
+ */
+import React, { memo, useCallback } from 'react';
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
-import { FontSize } from '../../../../styles/FontSize';
-import { DocumentType } from '../../types/document';
+import MonacoEditor from 'react-monaco-editor';
+import type { NotepadPageProps } from '../index';
 
 /**
- * TxtPage 组件属性
+ * 加载 Monaco Worker 配置。
+ * 通过 side-effect import 确保自托管 Worker 线程（editor/json/ts/css/html）正确初始化，
+ * 避免 Monaco Editor 回退到 CDN 加载模式。
  */
-interface TxtPageProps {
-  /** 文档类型 */
-  docType: DocumentType;
-}
+import '../../../openclaw/lib/monaco/loader';
 
 /**
- * 占位页面容器
+ * 编辑器容器。
+ * 占满父容器全部宽高，隐藏溢出，确保编辑器区域不产生额外滚动。
  */
-const PlaceholderWrapper = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: center;
+const EditorContainer = styled.div`
   width: 100%;
   height: 100%;
-  background-color: ${Color.White};
+  overflow: hidden;
 `;
 
 /**
- * 占位提示文本
+ * TxtPage 组件。
+ *
+ * 接收 `NotepadPageProps`，使用 Monaco Editor 以 `plaintext` 语言模式渲染内容。
+ * 内容变更时通过 `onContentChange` 回调同步到上层状态管理。
  */
-const PlaceholderText = styled.span`
-  font-size: ${FontSize.Medium};
-  color: ${Color.TextGray};
-`;
+export const TxtPage = memo<NotepadPageProps>(({ tabId, content, onContentChange }) => {
+  /**
+   * 编辑器内容变更回调。
+   * 将 Monaco Editor 的最新内容同步到上层，触发状态更新。
+   */
+  const handleChange = useCallback(
+    (newValue: string) => {
+      onContentChange(tabId, newValue);
+    },
+    [onContentChange, tabId],
+  );
 
-/**
- * 纯文本编辑器页面（占位）
- * 后续实现 txt 文件的编辑器
- */
-export const TxtPage = memo<TxtPageProps>(({ docType }) => (
-  <PlaceholderWrapper>
-    <PlaceholderText>{docType.toUpperCase()} 编辑器（待实现）</PlaceholderText>
-  </PlaceholderWrapper>
-));
+  return (
+    <EditorContainer>
+      <MonacoEditor
+        language="plaintext"
+        theme="vs-dark"
+        value={content}
+        onChange={handleChange}
+        options={{
+          readOnly: false,
+          minimap: { enabled: false },
+          wordWrap: 'on',
+          automaticLayout: true,
+          scrollBeyondLastLine: false,
+        }}
+      />
+    </EditorContainer>
+  );
+});
 
 TxtPage.displayName = 'TxtPage';

@@ -1,28 +1,26 @@
 /**
- * 变更状态文件（.change.yaml）读写工具
+ * 变更状态文件（.pulse.yaml）读写工具
  *
- * 轻量状态文件，借鉴 impetus `.impetus.yaml`，用于支持断点恢复和自动化阶段流转。
- * 与 impetus 的 23 字段状态机相比，本项目精简为 7 个核心字段：
- *   phase          - 当前阶段（proposing/designing/awaiting-review/developing/verifying/done）
+ * 变更状态文件（.pulse.yaml），`idea-state` 脚本与项目 `docs:*` 脚本共用此数据源。
+ * 字段集基于 .pulse.yaml 扩展 governance/complexity/updated_at 三个项目字段。
+ *
+ * 扩展字段说明：
  *   governance     - 治理模式（auto/hybrid/manual），控制是否走人工评审门控
  *   complexity     - 任务复杂度（low/medium/high），影响 governance 推荐
- *   review_profile - 评审门禁档位（standard/strict/security/architecture），控制 PR 评审检查项
  *   updated_at     - 最后更新日期（YYYY-MM-DD）
- *   verified       - 是否已通过功能验收
- *   archived       - 是否已归档（归档后从活跃列表移除）
  *
  * 治理模式说明：
  *   auto   - 全自动流转，CI 门控仅覆盖 lint/typecheck/test/docs:lint，跳过人工评审
  *   hybrid - 关键节点人工确认（design→dev, dev→verify），其余自动
  *   manual - 完整五角色评审门控（当前默认模式，用于高风险变更）
  *
- * 评审门禁说明（借鉴 impetus review_profile）：
+ * 评审门禁说明（借鉴 Pulse review_profile）：
  *   standard    - 标准评审（必须审查人通过 + 无阻塞评论）
  *   strict      - 严格评审（2+ 审查人通过 + 所有建议闭环 + 覆盖率达标）
  *   security    - 安全评审（standard + 安全检查清单）
  *   architecture - 架构评审（standard + 架构检查清单）
  *
- * 状态文件位于每个变更目录下：openspec/changes/{变更名}/.change.yaml
+ * 状态文件位于每个变更目录下：openspec/changes/{变更名}/.pulse.yaml
  */
 
 import { readFile, writeFile } from 'node:fs/promises';
@@ -30,17 +28,17 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse, stringify } from 'yaml';
 
-/* 状态文件名 */
-const STATE_FILE = '.change.yaml';
+/* 状态文件名（Pulse 原生文件名） */
+const STATE_FILE = '.pulse.yaml';
 
-/* 合法阶段枚举（按生命周期顺序） */
+/* 合法阶段枚举（按生命周期顺序，Pulse 原生阶段 + 项目扩展 review/done） */
 export const VALID_PHASES = [
-  'proposing',        // 提案中（proposal.md 撰写阶段）
-  'designing',        // 设计中（design.md / specs/ 撰写阶段）
-  'awaiting-review',  // 待评审门控（设计文档齐全，等待用户评审）
-  'developing',       // 开发中（按 tasks.md 执行）
-  'verifying',        // 验证中（功能验收/集成验收）
-  'done',             // 已完成（验收通过，未归档）
+  'open',             // 提案中（对应原 proposing）
+  'design',           // 设计中（对应原 designing）
+  'review',           // 待评审门控（对应原 awaiting-review）
+  'build',            // 开发中（对应原 developing）
+  'verify',           // 验证中（对应原 verifying）
+  'done',             // 已完成，待归档
 ];
 
 /* 合法治理模式枚举 */
@@ -68,7 +66,7 @@ export const REVIEW_PROFILE_LABELS = {
 };
 
 /* 默认值 */
-export const DEFAULT_PHASE = 'proposing';
+export const DEFAULT_PHASE = 'open';
 export const DEFAULT_GOVERNANCE = 'auto';
 export const DEFAULT_COMPLEXITY = 'medium';
 export const DEFAULT_REVIEW_PROFILE = 'standard';

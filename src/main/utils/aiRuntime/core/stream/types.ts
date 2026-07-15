@@ -18,7 +18,8 @@ export type ChatChunk =
   | { type: 'tool-exec-log'; toolName: string; level: string; message: string }
   | { type: 'tool-exec-end'; toolName: string; status: string; message?: string }
   | { type: 'done'; finishReason: string }
-  | { type: 'error'; message: string; code: string };
+  | { type: 'error'; message: string; code: string }
+  | { type: 'compact'; status: 'start' | 'complete' | 'error'; summarizedMessageCount?: number; summaryPreview?: string; error?: string };
 
 // info 流 chunk 广播载荷
 export interface StreamChunkPayload {

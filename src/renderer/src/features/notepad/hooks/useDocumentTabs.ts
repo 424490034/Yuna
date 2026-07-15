@@ -135,9 +135,10 @@ export const useDocumentTabs = () => {
    * 智能打开文件
    * 如果只有一个占位标签页(无内容/无文件路径/未修改)，则复用该标签页
    * 否则创建新标签页
+   * @param content - 可选的文件内容，传入时一并填充
    */
   const openFileSmart = useCallback(
-    (filePath: string): string => {
+    (filePath: string, content?: string): string => {
       const title = getFileName(filePath);
       const type = inferDocTypeFromExt(filePath);
 
@@ -153,14 +154,14 @@ export const useDocumentTabs = () => {
         setTabs((prev) =>
           prev.map((tab) =>
             tab.id === placeholderId
-              ? { ...tab, title, type, filePath, isDirty: false }
+              ? { ...tab, title, type, filePath, content: content ?? tab.content, isDirty: false }
               : tab,
           ),
         );
         return placeholderId;
       }
 
-      return createTab({ title, type, filePath });
+      return createTab({ title, type, filePath, content });
     },
     [tabs, createTab],
   );

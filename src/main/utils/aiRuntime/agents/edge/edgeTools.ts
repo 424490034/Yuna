@@ -1,8 +1,8 @@
 import type { AnyAgentTool } from '../../../ai/tools/_shared/toolTypes';
-import { getBaseTools } from '../shared/baseTools';
 import { pageActionTools } from './edgePageTools';
 
 // info F41: Edge AI 场景专有工具（页面操作工具），webSearchTool/webFetchTool 已按 AC-2a 确认暂不暴露
+// info 基础工具集通过 ToolRegistry 中的 legacy.* 命名空间按需发现
 const edgeSpecificTools: AnyAgentTool[] = [
   // info F41: AutoPilot DOM 工具集（selector/#hashID 体系，替代 page-agent elementIndex）
   ...pageActionTools,
@@ -18,7 +18,7 @@ export function registerExtraEdgeTool(tool: AnyAgentTool): void {
   }
 }
 
-// info 获取 Edge AI 场景工具集（基础工具 + 专有工具 + F38 额外工具）
+// info 获取 Edge AI 场景工具集（专有工具 + F38 额外工具）
 export function getEdgeAiTools(): AnyAgentTool[] {
-  return [...getBaseTools(), ...edgeSpecificTools, ...extraEdgeTools];
+  return [...edgeSpecificTools, ...extraEdgeTools];
 }

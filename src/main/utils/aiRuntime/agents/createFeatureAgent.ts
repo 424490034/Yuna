@@ -334,8 +334,7 @@ export function createFeatureAgent(
             // info 请求级 maxSteps 覆盖（未指定则使用 Agent 配置默认值）
             const effectiveMaxSteps =
               ((params as unknown as Record<string, unknown>).maxSteps as
-                | number
-                | undefined) ?? maxSteps;
+                number | undefined) ?? maxSteps;
 
             // info F37：prepareStepHook 解析（终端不提供 → undefined → 行为不变）
             let edgePrepareStep: PrepareStepFunction<ToolSet> | undefined;
@@ -472,12 +471,11 @@ export function createFeatureAgent(
             // info 回填 assistant 完整回复（覆盖流开始前创建的空记录）
             // info 区分终止原因：用户手动停止 → aborted，异常报错 → error（catch 块），正常完成 → complete
             if (streamingAssistantMessageId) {
-              const finalStatus =
-                params.signal?.aborted
-                  ? 'aborted'
-                  : fullResponse || hasToolCall
-                    ? 'complete'
-                    : 'error';
+              const finalStatus = params.signal?.aborted
+                ? 'aborted'
+                : fullResponse || hasToolCall
+                  ? 'complete'
+                  : 'error';
               aiLogger.info(
                 `[${featureType}] 回填 assistant: messageId=${streamingAssistantMessageId}, content.length=${(fullResponse ?? '').length}, status=${finalStatus}`,
               );
@@ -652,6 +650,12 @@ export function createFeatureAgent(
       return messages.length > 0 ? messages : null;
     },
 
+    // info 获取完整 PersistentMessage 列表（含 parts/id/metadata），用于前端历史消息加载
+    async getSessionMessages(conversationId: string): Promise<PersistentMessage[] | null> {
+      const messages = await sessionManager.getMessagesFull(conversationId);
+      return messages.length > 0 ? messages : null;
+    },
+
     async clearSession(conversationId: string): Promise<void> {
       await sessionManager.clearSession(conversationId);
       // info 清理自动命名记录（允许后续同 ID 会话重新命名）
@@ -668,10 +672,10 @@ export function createFeatureAgent(
       config.onClearAllSessions?.();
     },
 
-    // info 新建会话 — 参考 cherry-studio TopicService.create 模式
+    // info 新建会话 —  TopicService.create 模式
     // info id 由 SqliteBackend.createTopic 内部生成并随完整 Topic 返回，前端直接使用返回值的 id
     // info 保证前端持有的会话 id 与 SQLite 持久化的 id 一致，避免列表刷新后 id 不匹配
-    // info 错误处理：抛错冒泡由上层 ensureActiveSession 的 try/catch 处理（参考 cherry-studio TopicService.create）
+    // info 错误处理：抛错冒泡由上层 ensureActiveSession 的 try/catch 处理（ TopicService.create）
     async createSession(title?: string): Promise<SessionMeta> {
       const now = Date.now();
       const topic = await getSqliteBackend().createTopic({
@@ -710,7 +714,11 @@ export function createFeatureAgent(
       message: ModelMessage,
       status?: string,
     ): Promise<string | undefined> {
-      return await sessionManager.appendMessage(conversationId, message, status as PersistentMessage['status']);
+      return await sessionManager.appendMessage(
+        conversationId,
+        message,
+        status as PersistentMessage['status'],
+      );
     },
 
     async updateMessageContent(
@@ -718,7 +726,11 @@ export function createFeatureAgent(
       content: string,
       status?: string,
     ): Promise<void> {
-      await sessionManager.updateMessageContent(messageId, content, status as PersistentMessage['status']);
+      await sessionManager.updateMessageContent(
+        messageId,
+        content,
+        status as PersistentMessage['status'],
+      );
     },
 
     async triggerAutoNaming(

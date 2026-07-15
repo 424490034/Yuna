@@ -18,6 +18,7 @@ import {
 } from '../../consts/knowledgeForm';
 import { Collapse, InputNumber, Radio, Slider } from 'antd';
 import styled from 'styled-components';
+import LocalEmbeddingDownloadButton from './LocalEmbeddingDownloadButton';
 
 // info 可滚动表单内容区域（最大高度400px，超出滚动）
 const ScrollableFormBody = styled.div`
@@ -69,6 +70,17 @@ export const KnowledgeOperateForm = ({
       refresh();
     },
     [createKnowledge, editKnowledge, editingItem, onClose, refresh, success],
+  );
+
+  // 本地 embedding 下载完成后自动选择
+  const handleLocalEmbeddingSelected = useCallback(
+    (modelId: string, dimensions: number) => {
+      form.setFieldsValue({
+        [KnowledgeOperateFormKeys.EmbeddingModelId]: modelId,
+        [KnowledgeOperateFormKeys.Dimensions]: dimensions,
+      });
+    },
+    [form],
   );
 
   const initialValues = useMemo<KnowledgeOperateFormValues | undefined>(() => {
@@ -201,6 +213,44 @@ export const KnowledgeOperateForm = ({
                       style={{ width: '100%' }}
                       addonAfter="tokens"
                     />
+                  </Form.Item>
+
+                  {/* info 嵌入模型选择 */}
+                  <Form.Item
+                    label={KnowledgeOperateFormDict[KnowledgeOperateFormKeys.EmbeddingModelId]}
+                    name={KnowledgeOperateFormKeys.EmbeddingModelId}
+                    tooltip="选择支持 embedding 的模型，格式 providerKey/modelId。不选则仅使用关键词搜索"
+                  >
+                    <Input
+                      placeholder="例: openai/text-embedding-3-small"
+                      suffix={
+                        <LocalEmbeddingDownloadButton onSelected={handleLocalEmbeddingSelected} />
+                      }
+                    />
+                  </Form.Item>
+
+                  {/* info 向量维度输入 */}
+                  <Form.Item
+                    label={KnowledgeOperateFormDict[KnowledgeOperateFormKeys.Dimensions]}
+                    name={KnowledgeOperateFormKeys.Dimensions}
+                    tooltip="向量维度，需与所选 embedding 模型一致。常见值：384/768/1024/1536"
+                  >
+                    <InputNumber
+                      min={256}
+                      max={4096}
+                      step={128}
+                      style={{ width: '100%' }}
+                      placeholder="自动"
+                    />
+                  </Form.Item>
+
+                  {/* info 重排序模型选择 */}
+                  <Form.Item
+                    label={KnowledgeOperateFormDict[KnowledgeOperateFormKeys.RerankModelId]}
+                    name={KnowledgeOperateFormKeys.RerankModelId}
+                    tooltip="可选，选择支持 rerank 的模型以提升搜索精度"
+                  >
+                    <Input placeholder="例: cohere/rerank-english-v2.0" />
                   </Form.Item>
 
                   {/* info 搜索设置 */}

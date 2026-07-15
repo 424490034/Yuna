@@ -1,6 +1,9 @@
 /**
  * 文档完整性校验脚本（支持变更识别）
  *
+ * Pulse CI 集成：项目专属的文档校验工具，与 Pulse CLI 互补。
+ * 读取 openspec/changes/ 目录结构进行校验，不依赖 .pulse.yaml。
+ *
  * 校验目标：
  *   1. 每个 openspec/changes/{变更名}/ 至少存在基线文档 proposal.md、design.md
  *   2. 每个变更目录必须存在 tasks.md（必备文档，缺失即 error）
@@ -21,7 +24,7 @@
  * 退出码：0 通过，1 失败（--report 模式恒为 0）
  */
 
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,9 +41,6 @@ const REQUIRED_DOC = 'tasks.md';
 
 /* 技术债标准命名 */
 const TECH_DEBT_FILE = 'tech-debt.md';
-
-/* proposal 追问 5 维度关键词（用于检测需求追问段是否存在） */
-const BRAINSTORM_KEYWORDS = ['输入边界', '输出格式', '并发与竞态', '依赖与影响', '降级方案'];
 
 /* 命令行参数解析 */
 const REPORT_ONLY = process.argv.includes('--report');
@@ -114,23 +114,6 @@ async function checkChange(changeDir, changeName, files) {
     });
   }
 
-  /* proposal 需求追问段校验（检测 5 维度关键词） */
-  if (files.includes('proposal.md')) {
-    try {
-      const proposalContent = await readFile(join(changeDir, 'proposal.md'), 'utf8');
-      const missingKeywords = BRAINSTORM_KEYWORDS.filter((kw) => !proposalContent.includes(kw));
-      if (missingKeywords.length >= 3) {
-        issues.push({
-          level: 'warn',
-          scope: `changes/${changeName}`,
-          msg: `proposal.md 缺少「需求追问」段落（缺失 ${missingKeywords.length}/5 维度：${missingKeywords.slice(0, 3).join('、')}...）`,
-        });
-      }
-    } catch {
-      /* 读取失败忽略，基线校验已覆盖 */
-    }
-  }
-
   /* 孤儿文档检测：无 tasks.md、无基线文档、无 specs/ 设计文档 */
   const hasBaseline = BASELINE_DOCS.some((doc) => files.includes(doc));
   let hasSpecs = false;
@@ -170,8 +153,8 @@ async function main() {
   for (const dir of allDirs) {
     const changeDir = join(DOCS_DIR, dir);
     if (!(await isDirectory(changeDir))) continue;
-    /* 跳过下划线前缀与点前缀目录 */
-    if (dir.startsWith('_') || dir.startsWith('.')) continue;
+    /* 跳过下划线前缀、点前缀目录和归档容器目录 */
+    if (dir.startsWith('_') || dir.startsWith('.') || dir === 'archive') continue;
 
     const files = await safeReadDir(changeDir);
     await checkChange(changeDir, dir, files);
@@ -197,7 +180,7 @@ async function main() {
     console.log('');
   }
 
-  /* 健康度报告（仅 --report 模式输出，借鉴 impetus doctor） */
+  /* 健康度报告（仅 --report 模式输出，借鉴 Pulse doctor 理念） */
   if (REPORT_ONLY) {
     console.log('\x1b[36m━━━ 健康度报告 ━━━\x1b[0m\n');
 

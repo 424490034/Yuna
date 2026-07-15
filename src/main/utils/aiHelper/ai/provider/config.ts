@@ -1,5 +1,5 @@
 // info 配置构建器
-// info 适配 yuan-platform 的 AIAssistantRuntimeConfig，构建 AI SDK 所需的 ProviderConfig
+// info 适配 AIAssistantRuntimeConfig，构建 AI SDK 所需的 ProviderConfig
 
 import type { AIAssistantRuntimeConfig } from '../../../aiRuntime/core/types';
 import type { ResolvedEndpoint } from './endpoint';
@@ -15,8 +15,8 @@ export interface ProviderConfig {
   endpoint: ResolvedEndpoint;
 }
 
-// info 从 yuan-platform AIAssistantRuntimeConfig 构建 ProviderConfig
-// info 与 cherry-studio 的 providerToAiSdkConfig 对应，但输入是 yuan-platform 自有配置格式
+// info 从 AIAssistantRuntimeConfig 构建 ProviderConfig
+// info 与 cherry-studio 的 providerToAiSdkConfig 对应，但输入是自有配置格式
 export function buildProviderConfig(config: AIAssistantRuntimeConfig): ProviderConfig {
   const endpoint = resolveEndpoint(config);
 

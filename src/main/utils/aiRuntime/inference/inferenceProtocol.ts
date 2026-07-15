@@ -1,0 +1,112 @@
+// Worker 推理协议 — 进程无关的消息协议
+// 目前使用 worker_threads，协议使用结构化克隆安全的值
+// 未来迁移到 Electron utilityProcess 时协议不变
+
+// 模型源：transformers.js 从何处获取 ONNX 权重
+export interface InferenceModelSource {
+  remoteHost: string
+  remotePathTemplate: string
+  revision: string
+}
+
+// main → worker 消息
+
+// 初始化消息
+export interface InferenceInitMessage {
+  type: 'init'
+  cacheDir: string
+  appPath: string
+  onnxRuntimeBindingPath: string
+}
+
+// 加载 Embedding 管线
+export interface EmbeddingLoadMessage {
+  type: 'embedding.load'
+  id: string
+  modelRepo: string
+  dtype: string
+  source: InferenceModelSource
+}
+
+// Embedding 文本
+export interface EmbeddingEmbedMessage {
+  type: 'embedding.embed'
+  id: string
+  modelRepo: string
+  dtype: string
+  source: InferenceModelSource
+  texts: string[]
+}
+
+// Token 计数
+export interface EmbeddingCountTokensMessage {
+  type: 'embedding.countTokens'
+  id: string
+  modelRepo: string
+  dtype: string
+  source: InferenceModelSource
+  texts: string[]
+}
+
+// OCR 模型路径
+export interface OcrModelPaths {
+  detection: string
+  recognition: string
+  charactersDictionary: string
+}
+
+// OCR 识别
+export interface OcrRecognizeMessage {
+  type: 'ocr.recognize'
+  id: string
+  modelPaths: OcrModelPaths
+  imagePath: string
+}
+
+export type InferenceRequest =
+  | EmbeddingLoadMessage
+  | EmbeddingEmbedMessage
+  | EmbeddingCountTokensMessage
+  | OcrRecognizeMessage
+
+// worker → main 消息
+
+// 进度
+export interface InferenceProgressMessage {
+  type: 'progress'
+  id: string
+  status: string
+  file?: string
+  loaded?: number
+  total?: number
+  progress?: number
+}
+
+// 日志
+export interface InferenceLogMessage {
+  type: 'log'
+  level: 'info' | 'warn' | 'error'
+  message: string
+}
+
+// 结果
+export interface InferenceResultMessage {
+  type: 'result'
+  id: string
+  embeddings?: number[][] | null
+  text?: string | null
+  tokenCounts?: number[] | null
+}
+
+// 错误
+export interface InferenceErrorMessage {
+  type: 'error'
+  id: string
+  message: string
+}
+
+export type InferenceResponse =
+  | InferenceProgressMessage
+  | InferenceLogMessage
+  | InferenceResultMessage
+  | InferenceErrorMessage

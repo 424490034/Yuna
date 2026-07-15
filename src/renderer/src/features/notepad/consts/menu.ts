@@ -26,6 +26,11 @@ export const NOTEPAD_MENUS: NotepadMenuItem[] = [
 ];
 
 /**
+ * 视窗菜单项标识
+ */
+export type ViewMenuKey = 'theme-light-card' | 'theme-dark' | 'theme-warm';
+
+/**
  * 文件菜单项标识
  */
 export type FileMenuKey =
@@ -39,6 +44,12 @@ export type FileMenuKey =
   | 'save-all'
   | 'close-tab'
   | 'exit';
+
+/**
+ * 编辑菜单项标识
+ */
+export type EditMenuKey =
+  'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'select-all' | 'find';
 
 /**
  * 文件菜单项配置
@@ -82,6 +93,22 @@ export const FILE_MENU_ITEMS: FileMenuItemConfig[] = [
   { key: 'separator-2', label: '', isSeparator: true },
   { key: 'close-tab', label: '关闭选项卡' },
   { key: 'exit', label: '退出' },
+];
+
+/**
+ * 编辑菜单项列表
+ */
+export const EDIT_MENU_ITEMS: FileMenuItemConfig[] = [
+  { key: 'undo', label: '撤销' },
+  { key: 'redo', label: '重做' },
+  { key: 'separator-1', label: '', isSeparator: true },
+  { key: 'cut', label: '剪切' },
+  { key: 'copy', label: '复制' },
+  { key: 'paste', label: '粘贴' },
+  { key: 'separator-2', label: '', isSeparator: true },
+  { key: 'select-all', label: '全选' },
+  { key: 'separator-3', label: '', isSeparator: true },
+  { key: 'find', label: '查找...' },
 ];
 
 /**

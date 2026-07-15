@@ -3,7 +3,7 @@
 // info 对齐 cherry-studio sinks/ObservabilitySinkRegistry.ts
 // info 差异：
 // info   - 不自动注册 localTraceWindowSink（阶段6 由主进程手动注册）
-// info   - 移除 writeRawOtlpPayload / writeSpanEvent（Claude Code OTLP 路径专用，yuan-platform 无此集成）
+// info   - 移除 writeRawOtlpPayload / writeSpanEvent（Claude Code OTLP 路径专用，无此集成）
 // info   - ObservabilitySink 接口分离到独立文件 ObservabilitySink.ts（与 cherry-studio 保持一致）
 
 import { aiLogger } from '../../../logger';

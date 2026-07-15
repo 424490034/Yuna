@@ -1,5 +1,5 @@
 // info 请求作用域类型定义
-// info 参考 cherry-studio src/main/ai/runtime/aiSdk/params/scope.ts
+// info  src/main/ai/runtime/aiSdk/params/scope.ts
 // info 每个请求构建一次，贯穿 Feature 门控和贡献收集
 
 import type { EndpointType } from '../provider/endpoint';

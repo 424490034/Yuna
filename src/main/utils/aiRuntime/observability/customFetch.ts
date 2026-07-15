@@ -12,7 +12,7 @@
 // info
 // info 适配差异：
 // info   - cherry-studio 直接 import { net } from 'electron'
-// info   - yuan-platform 使用动态 import 避免非 Electron 环境（测试）报错
+// info   - 使用动态 import 避免非 Electron 环境（测试）报错
 // info   - 非 Electron 环境回退到 globalThis.fetch
 
 import type { FetchFunction } from '@ai-sdk/provider-utils';

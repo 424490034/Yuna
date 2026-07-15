@@ -1,5 +1,5 @@
 // info OpenRouter 推理内容清理 Feature
-// info 参考 cherry-studio src/main/ai/runtime/aiSdk/params/features/openrouterReasoning.ts
+// info  src/main/ai/runtime/aiSdk/params/features/openrouterReasoning.ts
 // info 移除 OpenRouter 推理内容中的 [REDACTED] 块
 // info 仅在 OpenRouter Provider 时激活
 
@@ -26,15 +26,25 @@ function createOpenrouterReasoningPlugin(): AiPlugin {
         specificationVersion: 'v3',
 
         // info 非流式包装：移除 reasoning 内容中的 [REDACTED]
-        wrapGenerate: async ({ doGenerate }: { doGenerate: () => Promise<Record<string, unknown>> }) => {
+        wrapGenerate: async ({
+          doGenerate,
+        }: {
+          doGenerate: () => Promise<Record<string, unknown>>;
+        }) => {
           const { content, ...rest } = await doGenerate();
           if (!Array.isArray(content)) return { content, ...rest };
 
-          const modifiedContent = (content as Array<Record<string, unknown>>).map((part) => {
-            if (part.type === 'reasoning' && typeof part.text === 'string' && (part.text as string).includes(REDACTED_BLOCK)) {
+          const modifiedContent = (
+            content as Array<Record<string, unknown>>
+          ).map((part) => {
+            if (
+              part.type === 'reasoning' &&
+              typeof part.text === 'string' &&
+              (part.text as string).includes(REDACTED_BLOCK)
+            ) {
               return {
                 ...part,
-                text: (part.text as string).replace(REDACTED_BLOCK, '')
+                text: (part.text as string).replace(REDACTED_BLOCK, ''),
               };
             }
             return part;
@@ -43,31 +53,44 @@ function createOpenrouterReasoningPlugin(): AiPlugin {
         },
 
         // info 流式包装：对流 chunk 做 [REDACTED] 移除
-        wrapStream: async ({ doStream }: { doStream: () => Promise<Record<string, unknown>> }) => {
+        wrapStream: async ({
+          doStream,
+        }: {
+          doStream: () => Promise<Record<string, unknown>>;
+        }) => {
           const { stream, ...rest } = await doStream();
           if (!stream) return { stream, ...rest };
 
           const filtered = (stream as ReadableStream).pipeThrough(
             new TransformStream({
-              transform(chunk: Record<string, unknown>, controller: TransformStreamDefaultController<Record<string, unknown>>) {
-                if (chunk.type === 'reasoning-delta' && typeof chunk.delta === 'string' && (chunk.delta as string).includes(REDACTED_BLOCK)) {
+              transform(
+                chunk: Record<string, unknown>,
+                controller: TransformStreamDefaultController<
+                  Record<string, unknown>
+                >,
+              ) {
+                if (
+                  chunk.type === 'reasoning-delta' &&
+                  typeof chunk.delta === 'string' &&
+                  (chunk.delta as string).includes(REDACTED_BLOCK)
+                ) {
                   controller.enqueue({
                     ...chunk,
-                    delta: (chunk.delta as string).replace(REDACTED_BLOCK, '')
+                    delta: (chunk.delta as string).replace(REDACTED_BLOCK, ''),
                   });
                 } else {
                   controller.enqueue(chunk);
                 }
-              }
-            })
+              },
+            }),
           );
           return { stream: filtered, ...rest };
-        }
+        },
       };
 
       middlewares.push(openrouterReasoningMiddleware);
       ctx.middlewares = middlewares;
-    }
+    },
   };
 }
 
@@ -75,5 +98,5 @@ function createOpenrouterReasoningPlugin(): AiPlugin {
 export const openrouterReasoningFeature: RequestFeature = {
   name: 'openrouter-reasoning',
   applies: (scope) => scope.sdkConfig?.providerId === 'openrouter',
-  contributeModelAdapters: () => [createOpenrouterReasoningPlugin()]
+  contributeModelAdapters: () => [createOpenrouterReasoningPlugin()],
 };

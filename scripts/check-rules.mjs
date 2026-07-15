@@ -23,17 +23,36 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execSync } from 'node:child_process';
 
 /* 当前文件所在目录 */
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 /* 项目根目录 */
 const ROOT = resolve(__dirname, '..');
 
+/**
+ * 检查文件是否被 .gitignore 忽略（仅在 git 仓库中生效）
+ * @param {string} absPath - 文件绝对路径
+ * @returns {boolean} 是否被忽略
+ */
+function isGitignored(absPath) {
+  try {
+    const relPath = absPath.startsWith(ROOT) ? absPath.slice(ROOT.length + 1) : absPath;
+    const result = execSync(`git check-ignore "${relPath}"`, {
+      cwd: ROOT, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
+    }).trim();
+    return result.length > 0;
+  } catch {
+    /* git check-ignore 非零退出 = 未被忽略 */
+    return false;
+  }
+}
+
 /* 受监控的 IDE 私有规则目录（多平台中立覆盖） */
 const RULES_DIRS = ['.trae/rules', '.claude/rules', '.cursor/rules', '.opencode/rules'];
 
 /* 白名单：允许在 IDE 私有规则目录中存在的文件名（小写匹配） */
-const ALLOWED_FILES = new Set(['readme.md', 'trae-plan.md', 'trae-spec.md', '.gitkeep']);
+const ALLOWED_FILES = new Set(['readme.md', 'trae-plan.md', 'trae-spec.md', 'idea-phase-guard.md', 'idea-phase-guard.mdc', '.gitkeep']);
 
 /* docs/rules/ 下文件的一级标题（出现即视为重复规则，用于检测 IDE 目录是否复制了流程规则） */
 const DUPLICATE_MARKERS = [
@@ -145,6 +164,9 @@ async function main() {
       /* 跳过目录与子目录 */
       const stats = await stat(absPath).catch(() => null);
       if (!stats || stats.isDirectory()) continue;
+
+      /* 跳过被 .gitignore 忽略的文件 */
+      if (isGitignored(absPath)) continue;
 
       /* 白名单放行 */
       if (ALLOWED_FILES.has(lowerName)) {

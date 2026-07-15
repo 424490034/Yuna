@@ -217,6 +217,7 @@ function V2ChatContentInner({
               url: fileUrl,
               mediaType: f.type || 'application/octet-stream',
               filename: f.name,
+              path: f.path,
               id: f.uid || `${m.id}-file-${parts.length}`,
               timestamp: m.timestamp,
             } as FilePart);
@@ -344,6 +345,7 @@ function V2ChatContentInner({
             url: fileUrl,
             mediaType: f.type,
             filename: f.name,
+            path: f.path,
             id: f.uid || `${optimisticId}-file-${optimisticParts.length}`,
             timestamp: Date.now(),
           } as FilePart);
@@ -438,6 +440,13 @@ function V2ChatContentInner({
                   isStreaming={isStreaming}
                   loadOlder={loadOlder}
                   hasOlder={hasOlder}
+                  placeholder={{
+                    welcomeTitle: config.placeholder.welcomeTitle,
+                    welcomeDescription: config.placeholder.welcomeDescription,
+                    promptGroups: config.placeholder.promptGroups,
+                    extractPromptText: config.placeholder.extractPromptText,
+                  }}
+                  onPromptClick={(text) => onSendMessage(text, config.sender.selectedModelId)}
                 />
               </MessageArea>
 
@@ -461,6 +470,7 @@ function V2ChatContentInner({
                   extraFooter={config.sender?.extraFooter}
                   aboveSender={config.sender?.aboveSender}
                   senderPrefix={config.sender?.senderPrefix}
+                  enableOcr
                 />
               </InputArea>
             </V2Layout>

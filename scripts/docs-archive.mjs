@@ -1,14 +1,17 @@
 /**
- * 变更归档自动化脚本（借鉴 impetus `impetus-archive.sh`）
+ * 变更归档自动化脚本（借鉴 Pulse `idea-archive.sh`）
+ *
+ * Pulse CI 集成：项目专属的归档工具，与 Pulse skill 互补。
+ * 底层通过 change-state.mjs 读写 .pulse.yaml 状态，不依赖 Pulse CLI。
  *
  * 归档流程（原子操作）：
- *   1. 校验变更存在 + 读取 .change.yaml 状态
+ *   1. 校验变更存在 + 读取 .pulse.yaml 状态
  *   2. 校验 phase=done 且 verified=true（归档前置条件）
  *   3. 解析 Spec Delta（调用 docs-delta 的解析逻辑）
  *   4. 将 delta 写入归档快照的 delta.json（供后续同步基线使用）
  *   5. 创建 openspec/archive/{变更名}/v{N}/ 快照目录（N 自增）
  *   6. 复制基线文档 + tasks.md + tech-debt.md + specs/ + delta.json 到快照
- *   7. 更新原变更目录的 .change.yaml 的 archived: true
+ *   7. 更新原变更目录的 .pulse.yaml 的 archived: true
  *   8. 输出归档报告
  *
  * 用法：
@@ -153,7 +156,7 @@ async function archiveChange(changeName) {
   /* 2. 读取状态文件 */
   const state = await readChangeState(changeDir);
   if (!state) {
-    return { ok: false, error: `缺少 .change.yaml，无法判断归档条件` };
+    return { ok: false, error: `缺少 .pulse.yaml，无法判断归档条件` };
   }
 
   /* 3. 幂等性检查：已归档则跳过 */

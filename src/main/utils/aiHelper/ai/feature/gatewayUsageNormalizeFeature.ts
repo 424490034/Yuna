@@ -1,5 +1,5 @@
 // info Gateway 用量归一化 Feature
-// info 参考 cherry-studio src/main/ai/runtime/aiSdk/params/features/gatewayUsageNormalize.ts
+// info  src/main/ai/runtime/aiSdk/params/features/gatewayUsageNormalize.ts
 // info 将 Gateway 的扁平用量结构归一化为 AI SDK V3 嵌套格式
 // info 仅在 gateway Provider 时激活
 
@@ -31,13 +31,13 @@ function normalizeUsage(flat: FlatGatewayUsage): Record<string, unknown> {
       total: flat.inputTokens,
       noCache: undefined,
       cacheRead: flat.cachedInputTokens,
-      cacheWrite: undefined
+      cacheWrite: undefined,
     },
     outputTokens: {
       total: flat.outputTokens,
       text: undefined,
-      reasoning: flat.reasoningTokens
-    }
+      reasoning: flat.reasoningTokens,
+    },
   };
 }
 
@@ -57,28 +57,40 @@ function createGatewayUsageNormalizePlugin(): AiPlugin {
         specificationVersion: 'v3',
 
         // info 流式包装：对流 finish chunk 中的用量做归一化
-        wrapStream: async ({ doStream }: { doStream: () => Promise<Record<string, unknown>> }) => {
+        wrapStream: async ({
+          doStream,
+        }: {
+          doStream: () => Promise<Record<string, unknown>>;
+        }) => {
           const { stream, ...rest } = await doStream();
           if (!stream) return { stream, ...rest };
 
           const normalized = (stream as ReadableStream).pipeThrough(
             new TransformStream({
-              transform(chunk: Record<string, unknown>, controller: TransformStreamDefaultController<Record<string, unknown>>) {
+              transform(
+                chunk: Record<string, unknown>,
+                controller: TransformStreamDefaultController<
+                  Record<string, unknown>
+                >,
+              ) {
                 if (chunk.type === 'finish' && isFlatUsage(chunk.usage)) {
-                  controller.enqueue({ ...chunk, usage: normalizeUsage(chunk.usage) });
+                  controller.enqueue({
+                    ...chunk,
+                    usage: normalizeUsage(chunk.usage),
+                  });
                   return;
                 }
                 controller.enqueue(chunk);
-              }
-            })
+              },
+            }),
           );
           return { stream: normalized, ...rest };
-        }
+        },
       };
 
       middlewares.push(gatewayUsageNormalizeMiddleware);
       ctx.middlewares = middlewares;
-    }
+    },
   };
 }
 
@@ -86,5 +98,5 @@ function createGatewayUsageNormalizePlugin(): AiPlugin {
 export const gatewayUsageNormalizeFeature: RequestFeature = {
   name: 'gateway-usage-normalize',
   applies: (scope) => scope.sdkConfig?.providerId === 'gateway',
-  contributeModelAdapters: () => [createGatewayUsageNormalizePlugin()]
+  contributeModelAdapters: () => [createGatewayUsageNormalizePlugin()],
 };

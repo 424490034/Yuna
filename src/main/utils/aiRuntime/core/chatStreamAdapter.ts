@@ -79,7 +79,11 @@ async function* withIdleTimeout<T>(
       let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
       // info 赛车：iterator.next / 空闲超时 / abortSignal 三者竞速
-      const racers: [Promise<IteratorResult<T>>, Promise<never>, Promise<never>?] = [
+      const racers: [
+        Promise<IteratorResult<T>>,
+        Promise<never>,
+        Promise<never>?,
+      ] = [
         iterator.next(),
         new Promise<never>((_, reject) => {
           const timer = setTimeout(() => {
@@ -105,7 +109,9 @@ async function* withIdleTimeout<T>(
       }
 
       try {
-        const result = await Promise.race(racers.filter(Boolean) as Promise<IteratorResult<T>>[]);
+        const result = await Promise.race(
+          racers.filter(Boolean) as Promise<IteratorResult<T>>[],
+        );
         if (result.done) break;
         yield result.value;
       } catch (err) {
@@ -117,7 +123,11 @@ async function* withIdleTimeout<T>(
     }
   } finally {
     if (iterator.return) {
-      try { await iterator.return(); } catch { /* 忽略清理错误 */ }
+      try {
+        await iterator.return();
+      } catch {
+        /* 忽略清理错误 */
+      }
     }
   }
 }
@@ -133,94 +143,97 @@ export async function* adaptChatStream(
 ): AsyncIterable<EdgeChatSseEvent> {
   // info 空闲超时保护：防止 Provider 连接僵死导致流永远挂起
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
-  const source = idleTimeoutMs > 0
-    ? withIdleTimeout(streamResult.fullStream, idleTimeoutMs, options.signal)
-    : streamResult.fullStream;
+  const source =
+    idleTimeoutMs > 0
+      ? withIdleTimeout(streamResult.fullStream, idleTimeoutMs, options.signal)
+      : streamResult.fullStream;
 
   try {
     for await (const part of source) {
-    if (options.signal?.aborted) {
-      yield { type: 'error', message: '请求已取消', code: 'ABORTED' };
-      break;
-    }
-
-    if (part.type === 'text-delta') {
-      const text = readDeltaText(part);
-      if (text) {
-        textAcc.text += text;
-        accumulator?.appendText(text);
-        yield { type: 'text-delta', content: text };
+      if (options.signal?.aborted) {
+        yield { type: 'error', message: '请求已取消', code: 'ABORTED' };
+        break;
       }
-      continue;
-    }
 
-    if (part.type === 'reasoning-delta') {
-      const text = readDeltaText(part);
-      if (text) {
-        accumulator?.appendReasoning(text);
-        yield { type: 'think', content: text };
+      if (part.type === 'text-delta') {
+        const text = readDeltaText(part);
+        if (text) {
+          textAcc.text += text;
+          accumulator?.appendText(text);
+          yield { type: 'text-delta', content: text };
+        }
+        continue;
       }
-      continue;
-    }
 
-    if (part.type === 'tool-call') {
-      const args = readToolArgs(part.input);
-      // info P0-D: 累加器记录 tool-call（含 toolCallId 供后续 tool-result 关联）
-      accumulator?.addToolCall({
-        toolName: part.toolName,
-        args,
-        toolCallId: (part as unknown as { toolCallId?: string }).toolCallId,
-      });
-      yield {
-        type: 'tool-call',
-        toolName: part.toolName,
-        args,
-      };
-      continue;
-    }
+      if (part.type === 'reasoning-delta') {
+        const text = readDeltaText(part);
+        if (text) {
+          accumulator?.appendReasoning(text);
+          yield { type: 'think', content: text };
+        }
+        continue;
+      }
 
-    if (part.type === 'tool-result') {
-      const result = part.output ?? (part as unknown as Record<string, unknown>).result;
-      // info P0-D: 累加器关联 tool-result（按 toolCallId 或 toolName）
-      accumulator?.setToolResult(
-        part.toolName,
-        result,
-        (part as unknown as { toolCallId?: string }).toolCallId,
-      );
-      yield {
-        type: 'tool-result',
-        toolName: part.toolName,
-        result,
-      };
-      continue;
-    }
+      if (part.type === 'tool-call') {
+        const args = readToolArgs(part.input);
+        // info P0-D: 累加器记录 tool-call（含 toolCallId 供后续 tool-result 关联）
+        accumulator?.addToolCall({
+          toolName: part.toolName,
+          args,
+          toolCallId: (part as unknown as { toolCallId?: string }).toolCallId,
+        });
+        yield {
+          type: 'tool-call',
+          toolName: part.toolName,
+          args,
+        };
+        continue;
+      }
 
-    // info AI SDK v6: tool-approval-request 事件 — 转发给 streaming 消费者处理审批等待
-    if (part.type === 'tool-approval-request') {
-      const approvalPart = part as unknown as Record<string, unknown>;
-      const toolCall = approvalPart.toolCall as Record<string, unknown> | undefined;
-      yield {
-        type: 'tool-approval-request',
-        approvalId: String(approvalPart.approvalId ?? ''),
-        toolCallId: String(approvalPart.toolCallId ?? ''),
-        // info AI SDK v6: toolName 在 toolCall.toolName，不在顶层
-        toolName: String(toolCall?.toolName ?? approvalPart.toolName ?? ''),
-        providerMetadata: { args: readToolArgs(toolCall?.input) },
-      };
-      continue;
-    }
+      if (part.type === 'tool-result') {
+        const result =
+          part.output ?? (part as unknown as Record<string, unknown>).result;
+        // info P0-D: 累加器关联 tool-result（按 toolCallId 或 toolName）
+        accumulator?.setToolResult(
+          part.toolName,
+          result,
+          (part as unknown as { toolCallId?: string }).toolCallId,
+        );
+        yield {
+          type: 'tool-result',
+          toolName: part.toolName,
+          result,
+        };
+        continue;
+      }
 
-    // info provider 流错误（如 HTTP 4xx/5xx）— 必须识别并终止
-    // info parseSseStream 在非 2xx 时 yield {type:'error'} 但不抛错；若此处不处理，error part 会被静默忽略，
-    // info 导致下游收不到 error 事件、前端 loading 不停且看不到真实报错（参考 cherry-studio Agent.ts settleWriter 强制终止范式）
-    if (part.type === 'error') {
-      const err = (part as { error?: unknown }).error;
-      const msg = err instanceof Error ? err.message : String(err);
-      accumulator?.setError(msg);
-      yield { type: 'error', message: msg, code: 'PROVIDER_ERROR' };
-      return;
+      // info AI SDK v6: tool-approval-request 事件 — 转发给 streaming 消费者处理审批等待
+      if (part.type === 'tool-approval-request') {
+        const approvalPart = part as unknown as Record<string, unknown>;
+        const toolCall = approvalPart.toolCall as
+          Record<string, unknown> | undefined;
+        yield {
+          type: 'tool-approval-request',
+          approvalId: String(approvalPart.approvalId ?? ''),
+          toolCallId: String(approvalPart.toolCallId ?? ''),
+          // info AI SDK v6: toolName 在 toolCall.toolName，不在顶层
+          toolName: String(toolCall?.toolName ?? approvalPart.toolName ?? ''),
+          providerMetadata: { args: readToolArgs(toolCall?.input) },
+        };
+        continue;
+      }
+
+      // info provider 流错误（如 HTTP 4xx/5xx）— 必须识别并终止
+      // info parseSseStream 在非 2xx 时 yield {type:'error'} 但不抛错；若此处不处理，error part 会被静默忽略，
+      // info 导致下游收不到 error 事件、前端 loading 不停且看不到真实报错（ Agent.ts settleWriter 强制终止范式）
+      if (part.type === 'error') {
+        const err = (part as { error?: unknown }).error;
+        const msg = err instanceof Error ? err.message : String(err);
+        accumulator?.setError(msg);
+        yield { type: 'error', message: msg, code: 'PROVIDER_ERROR' };
+        return;
+      }
     }
-  }
   } catch (err) {
     if (err instanceof Error && err.message.includes('idle timeout')) {
       aiLogger.warn(`[chatStreamAdapter] ${err.message}`);

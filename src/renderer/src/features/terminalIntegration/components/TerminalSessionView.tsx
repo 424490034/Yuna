@@ -30,6 +30,8 @@ interface TerminalSessionViewProps {
   onSessionReady?: (sessionId: string) => void;
   // info AI 终端就绪回调
   onTerminalReady?: (handle: TerminalReadyHandle) => void;
+  // info 会话退出后请求重启（3s 延迟自动触发，无参调用，由父组件注入 paneId）
+  onRestartRequest?: () => void;
 }
 
 // 终端基础配置
@@ -91,6 +93,7 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
     sessionVersion,
     onSessionReady,
     onTerminalReady,
+    onRestartRequest,
   }) => {
     // 终端容器引用
     const containerRef = useRef<HTMLDivElement | null>(null);
@@ -122,6 +125,9 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
     // 网页链接插件引用
     const webLinksAddonRef = useRef<WebLinksAddon | null>(null);
 
+    // info 重启定时器引用
+    const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
     // 当前会话 ID 引用
     const currentSessionIdRef = useRef<string | null>(null);
 
@@ -149,6 +155,10 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
     // info 终端就绪回调引用
     const onTerminalReadyRef = useRef(onTerminalReady);
     onTerminalReadyRef.current = onTerminalReady;
+
+    // info 重启请求回调引用
+    const onRestartRequestRef = useRef(onRestartRequest);
+    onRestartRequestRef.current = onRestartRequest;
 
     if (sessionVersionRef.current !== sessionVersion) {
       initialSessionIdRef.current = sessionId;
@@ -402,11 +412,27 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
             }
 
             terminal.write(`\r\n[进程已退出，退出码：${payload.exitCode}]\r\n`);
+            // info 清空会话引用，阻止 onData 继续发送输入到已失效的会话
+            currentSessionIdRef.current = null;
+            // info 重置输入锁定，防止 AI 锁定未解锁导致终端永久卡死
+            inputLockedRef.current = false;
+
+            // info 10s 后自动重启终端（由父组件创建新会话）
+            restartTimerRef.current = setTimeout(() => {
+              onRestartRequestRef.current?.();
+            }, 10000);
           },
         );
 
       return () => {
         isActive = false;
+
+        // info 清理重启定时器（组件卸载时取消 3s 自动重启）
+        if (restartTimerRef.current !== null) {
+          clearTimeout(restartTimerRef.current);
+          restartTimerRef.current = null;
+        }
+
         const currentSessionId = currentSessionIdRef.current;
 
         if (currentSessionId) {

@@ -14,7 +14,7 @@ openspec/
 ├── README.md                     # 本文件（索引）
 ├── changes/                      # 活跃变更工作区
 │   └── {变更名}/
-│       ├── .change.yaml          # 变更工作流状态（轻量状态机）
+│       ├── .pulse.yaml          # 变更工作流状态（Pulse 原生 + 项目扩展字段）
 │       ├── proposal.md           # 产品需求提案
 │       ├── design.md             # 架构设计文档
 │       ├── tasks.md              # 完成进度（任务拆解 + 里程碑）
@@ -32,20 +32,20 @@ openspec/
 
 ## 工作流命令
 
-| 命令 | 用途 |
-|------|------|
-| `pnpm run docs:status` | 查询活跃变更（含治理模式标注） |
-| `pnpm run docs:lint` | 校验文档完整性（阻断 error） |
-| `pnpm run docs:lint --report` | 健康度体检（含评分 + 孤儿检测） |
-| `pnpm run docs:dashboard` | 全局完成度统计 |
-| `pnpm run docs:archive <变更名>` | 归档已完成变更（自动快照） |
-| `pnpm run docs:archive --list` | 查看可归档变更 |
-| `pnpm run docs:knowledge` | 从归档变更提取知识到 `_knowledge/` |
+| 命令 | 用途 | Pulse CLI 等价 |
+|------|------|----------------|
+| `pnpm run docs:status` | 查询活跃变更（含治理模式标注） | `pulse status`（简化版，无 governance/design 检查） |
+| `pnpm run docs:lint` | 校验文档完整性（阻断 error） | — |
+| `pnpm run docs:lint --report` | 健康度体检（含评分 + 孤儿检测） | — |
+| `pnpm run docs:dashboard` | 全局完成度统计 | — |
+| `pnpm run docs:archive <变更名>` | 归档已完成变更（自动快照） | — |
+| `pnpm run docs:archive --list` | 查看可归档变更 | — |
+| `pnpm run docs:knowledge` | 从归档变更提取知识到 `_knowledge/` | `pulse knowledge`（输出到 Obsidian vault） |
 
 ## 变更生命周期
 
 ```
-proposing → designing → awaiting-review → developing → verifying → done → archived
+open → design → review → build → verify → done → archived
 ```
 
 **治理模式**决定阶段流转方式（见 AGENTS.md 角色、门控与约束规则 → 四、治理模式）：
@@ -56,4 +56,4 @@ proposing → designing → awaiting-review → developing → verifying → don
 | **hybrid** | 关键节点人工确认，其余自动 | medium 复杂度 |
 | **manual** | 完整五角色评审门控 | high 复杂度 |
 
-每个变更维护 `.change.yaml` 状态文件记录当前阶段和治理模式，支持断点恢复。
+每个变更维护 `.pulse.yaml` 状态文件记录当前阶段和治理模式，支持断点恢复。

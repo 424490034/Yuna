@@ -87,6 +87,8 @@ export interface FilePart extends BasePart {
   mediaType: string;
   // info 文件名
   filename?: string;
+  // info 原始本地路径（用户消息文件卡片展示用，可选）
+  path?: string;
 }
 
 // info 引用/来源块
@@ -119,6 +121,20 @@ export interface SubagentPart extends BasePart {
   error?: string;
 }
 
+// info 数据翻译块 — 翻译结果的源文本/译文/目标语言
+export interface DataTranslationPart extends BasePart {
+  // info 判别属性
+  type: 'data-translation';
+  // info 源文本
+  sourceText: string;
+  // info 翻译后的文本
+  translatedText: string;
+  // info 目标语言
+  targetLanguage: string;
+  // info 源语言（可选，自动检测时可能缺失）
+  sourceLanguage?: string;
+}
+
 // info YuanMessagePart 联合类型 — 所有消息块的联合
 export type YuanMessagePart =
   | TextPart
@@ -128,4 +144,5 @@ export type YuanMessagePart =
   | ErrorPart
   | FilePart
   | CitationPart
-  | SubagentPart;
+  | SubagentPart
+  | DataTranslationPart;

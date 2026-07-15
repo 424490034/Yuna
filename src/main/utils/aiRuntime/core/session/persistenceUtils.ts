@@ -1,10 +1,10 @@
 // info persistenceUtils — 持久化工具函数集
 // info 第四轮同步 A8：对齐 cherry-studio PersistenceBackend.ts 工具函数
-// info 适配差异：yuan-platform MessagePart 仅含 text/file 类型，无 reasoning/tool 状态部分
-// info 因此跳过 finalizeInterruptedParts（yuan-platform 无 stateful parts 可终结）
+// info 适配差异：MessagePart 仅含 text/file 类型，无 reasoning/tool 状态部分
+// info 因此跳过 finalizeInterruptedParts（无 stateful parts 可终结）
 // info 保留 dropEmptyContentParts + statsFromTerminal（实际集成到 PersistenceListener）
 
-import type { MessagePart } from './types';
+import type { PersistentMessagePart } from './types';
 import type { TokenUsage } from '../../../aiHelper/ai/feature/types';
 
 // info 终态状态：success / paused / error
@@ -26,7 +26,7 @@ export interface StatsPatch {
 // info AI SDK 累加器可能在步边界留下空文本部分，持久化会产生幽灵区块（零高度但占布局间距）
 // info 仅过滤 text 类型（trim 后为空），保留 file 类型附件
 // info 返回原数组引用当无过滤时（保持稳定 identity，匹配 cherry-studio 行为）
-export function dropEmptyContentParts(parts: MessagePart[]): MessagePart[] {
+export function dropEmptyContentParts(parts: PersistentMessagePart[]): PersistentMessagePart[] {
   const filtered = parts.filter((part) => {
     if (part.type !== 'text') return true;
     return part.text.trim().length > 0;
@@ -36,8 +36,8 @@ export function dropEmptyContentParts(parts: MessagePart[]): MessagePart[] {
 
 // info statsFromTerminal — 从计时信息和 Token 用量组合持久化补丁
 // info 对齐 cherry-studio statsFromTerminal：投影 token 计数 + 时间度量
-// info 适配差异：yuan-platform 直接将字段映射到 PersistentMessage（tokenUsage/firstTokenAt/completedAt）
-// info cherry-studio 投影到独立 MessageStats 类型，yuan-platform 无此独立类型
+// info 适配差异：直接将字段映射到 PersistentMessage（tokenUsage/firstTokenAt/completedAt）
+// info cherry-studio 投影到独立 MessageStats 类型，无此独立类型
 // info tokenUsage 为 null/undefined 时跳过（流式过程中可能未收到 token-usage chunk）
 export function statsFromTerminal(
   timings: { startedAt: number; firstTokenAt?: number; completedAt?: number },

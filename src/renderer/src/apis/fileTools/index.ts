@@ -21,23 +21,6 @@ import {
 import { NodeIPCServerUrl } from '../../consts/request';
 import { usePageRequest } from '../../hooks/usePageRequest';
 import { useRequest } from '../../hooks/useRequest';
-import {
-  FileToolChineseHolidaysRequest,
-  FileToolChineseHolidaysResponse,
-} from '../../types/chineseHolidays';
-
-// info 节假日获取（开源版本需自行部署后端服务，接口约定见 types/chineseHolidays）
-export const useHolidays = () =>
-  useRequest<FileToolChineseHolidaysResponse, FileToolChineseHolidaysRequest>(
-    {
-      url: '/api/chineseHolidays',
-      method: 'post',
-    },
-    {
-      manual: true,
-    }
-  );
-
 // info 文件夹指定后缀扫描
 export const useFileScan = () =>
   useRequest<FileScanResponse, FileScanRequest>(
@@ -47,7 +30,7 @@ export const useFileScan = () =>
     },
     {
       manual: true,
-    }
+    },
   );
 
 // info 检查文件是否存在或为文件|文件夹
@@ -59,7 +42,7 @@ export const useFileFolderVerify = () =>
     },
     {
       manual: true,
-    }
+    },
   );
 
 // info 图片转换
@@ -71,7 +54,7 @@ export const useFileImageFormat = () =>
     },
     {
       manual: true,
-    }
+    },
   );
 
 // info 指定单个视频/音频/图片详情获取
@@ -83,7 +66,7 @@ export const useAssignVideoInfoTake = () =>
     },
     {
       manual: true,
-    }
+    },
   );
 
 // info 批量获得视频/音频/图片详情获取
@@ -95,5 +78,5 @@ export const useBatchVideoInfoTake = () =>
     },
     {
       manual: true,
-    }
+    },
   );

@@ -1,6 +1,22 @@
 // info Messages 组件共享类型定义
 import type { YuanUIMessage } from '../types/message';
 import type { YuanMessagePart } from '../types/parts';
+// info Prompt 组配置类型（复用 AiChatPanel 定义）
+import type { PromptGroupConfig } from '../AiChatPanel/types';
+// info XWelcome 点击事件信息类型
+import type { PromptItemClickInfo } from './components/XWelcome/XWelcome.types';
+
+// info 空状态欢迎页配置
+export interface MessagesPlaceholderConfig {
+  // info 欢迎标题
+  welcomeTitle: string;
+  // info 欢迎描述
+  welcomeDescription: string;
+  // info Prompt 组列表
+  promptGroups: PromptGroupConfig[];
+  // info 从 Prompt 项点击事件中提取发送文本
+  extractPromptText: (info: PromptItemClickInfo) => string | undefined;
+}
 
 // info 消息列表 Props
 export interface MessagesProps {
@@ -14,6 +30,10 @@ export interface MessagesProps {
   loadOlder: () => void;
   // info 是否有更多旧消息
   hasOlder: boolean;
+  // info 空状态欢迎页配置（可选，传入后消息为空时渲染欢迎页）
+  placeholder?: MessagesPlaceholderConfig;
+  // info 点击 prompt 项时的回调（发送文本）
+  onPromptClick?: (text: string) => void;
 }
 
 // info 单条消息 Props

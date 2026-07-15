@@ -8,6 +8,7 @@ import { ipcRendererInvoke } from '../../../../utils/ipcRenderer/ipcBasics';
 import { IpcMainKey } from '../../../../consts/ipcRenderer';
 import type { YuanMessagePart } from '../types/parts';
 import type { FileUIPart } from '../Messages/Inputbar';
+import { ocrImagesToText } from '../utils/ocrImageToText';
 
 // ─── 共享类型 ───
 
@@ -55,6 +56,12 @@ export interface AiChatSseEvent {
   cachedTokens?: number;
   reasoningTokens?: number;
   totalTokens?: number;
+  // info compact 事件状态（compact chunk 时）
+  compactStatus?: 'start' | 'complete' | 'error';
+  // info 摘要的消息数（compact complete 时）
+  summarizedMessageCount?: number;
+  // info 摘要预览（compact complete 时）
+  summaryPreview?: string;
 }
 
 // info 待审批工具
@@ -132,6 +139,8 @@ interface AiChatSession {
   messages: AiChatMessage[];
   isStreaming: boolean;
   chatError: string | null;
+  // info compact 通知（上下文摘要压缩提示）
+  compactNotice?: string;
   abortController: AbortController | null;
   messageIdCounter: number;
   assistantIdCounter: number;
@@ -372,9 +381,27 @@ export function useAiChat<TParams = Record<string, unknown>>(
       const abortController = new AbortController();
       s.abortController = abortController;
 
+      // info OCR 预处理：对图片附件提取文字，追加到消息内容
+      let finalMessage = message;
+      if (files?.length) {
+        const imageFilePaths = files
+          .map((f) => f.path || '')
+          .filter(Boolean);
+        if (imageFilePaths.length > 0 && !message.includes('[图片 OCR:')) {
+          try {
+            const ocrText = await ocrImagesToText(imageFilePaths, abortController.signal);
+            if (ocrText) {
+              finalMessage = `${message}\n\n${ocrText}`;
+            }
+          } catch {
+            // OCR 失败不影响消息发送
+          }
+        }
+      }
+
       try {
         // info 历史由后端 Agent.chat 内部从 sessionManager 回读 DB（单一权威源），前端不再注入 history
-        const apiParams = buildParams(message, modelId, files);
+        const apiParams = buildParams(finalMessage, modelId, files);
 
         await apiCall(
           apiParams,
@@ -483,6 +510,15 @@ export function useAiChat<TParams = Record<string, unknown>>(
                     '模型暂时无回复（账户限流或服务繁忙），请稍后重试';
                 }
                 return;
+              case 'compact': {
+                // info 上下文摘要压缩事件 — 更新状态供 UI 展示
+                if (event.compactStatus === 'complete' && event.summarizedMessageCount) {
+                  cur.compactNotice = `上下文已压缩（${event.summarizedMessageCount} 条消息 → 摘要）`;
+                } else if (event.compactStatus === 'error') {
+                  cur.compactNotice = '上下文压缩失败，已降级为裁剪模式';
+                }
+                break;
+              }
               case 'error':
                 cur.chatError = event.message ?? null;
                 break;

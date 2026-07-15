@@ -20,6 +20,7 @@ import { createAihubmixProvider } from '../custom/aihubmix';
 import { createNewApiProvider } from '../custom/newapi';
 import { createDmxapiProvider } from '../custom/dmxapi';
 import { createOvmsProvider } from '../custom/ovms';
+import { createLocalEmbeddingProvider } from '../custom/localEmbedding/localEmbeddingProvider';
 
 // info 是否已初始化标志
 let _initialized = false;
@@ -82,6 +83,12 @@ const OvmsExtension = ProviderExtension.create({
   create: createOvmsProvider as (s?: unknown) => ProviderV3,
 } satisfies ProviderExtensionConfig);
 
+// info 本地 Embedding Extension（仅 embedding 能力，无 HTTP 端点）
+const LocalEmbeddingExtension = ProviderExtension.create({
+  name: 'local-embedding',
+  create: createLocalEmbeddingProvider as (s?: unknown) => ProviderV3,
+} satisfies ProviderExtensionConfig);
+
 // info 应用级扩展列表（自定义 Provider）
 export const appExtensions = [
   SiliconExtension,
@@ -93,6 +100,7 @@ export const appExtensions = [
   NewApiExtension,
   DmxapiExtension,
   OvmsExtension,
+  LocalEmbeddingExtension,
 ] as const;
 
 // info 初始化所有 Provider Extension

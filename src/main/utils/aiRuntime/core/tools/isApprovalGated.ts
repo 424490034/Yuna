@@ -57,7 +57,7 @@ export function isApprovalGated(
 
 // info 异步审批门禁 — 检查 Tool.needsApproval（对齐 cherry-studio）
 // info 优先检查 tool.needsApproval：undefined→回退全局策略快照（fail-closed），boolean→原值，function→调用（抛错时 fail-closed 返回 true）
-// info 注意：cherry-studio 在 undefined 时直接返回 false（放行），yuan-platform 此处有意分叉为 fail-closed
+// info 注意：cherry-studio 在 undefined 时直接返回 false（放行），此处有意分叉为 fail-closed
 // info fail-closed 原则：坏策略绝不静默自动运行
 export interface ToolApprovalContext {
   // info 工具注册名（用于策略快照查找，W-2 修复：取代 description 兜底）

@@ -52,10 +52,28 @@ export async function listSessions(
   return { data: { sessions } };
 }
 
-// info 获取会话详情（含消息历史）
+// info 会话消息响应项（含完整 parts/id/metadata）
+export interface AISessionMessageResponse {
+  // info 消息 ID
+  id: string;
+  // info 角色
+  role: string;
+  // info 文本内容
+  content: string;
+  // info 结构化 parts（JSON 可序列化）
+  parts?: unknown;
+  // info 创建时间戳
+  createdAt: number;
+  // info 消息状态
+  status: string;
+  // info Token 用量
+  tokenUsage?: unknown;
+}
+
+// info 获取会话详情（含完整消息历史）
 export async function getSession(
   requestData: LogicFuncProps<
-    { meta: SessionMeta | null; messages: Array<{ role: string; content: string }> | null },
+    { meta: SessionMeta | null; messages: AISessionMessageResponse[] | null },
     AISessionsRequestBody
   >,
 ) {
@@ -65,7 +83,7 @@ export async function getSession(
   }
   const agent = getAgent(featureType);
   const meta = await agent.getSessionMeta(conversationId);
-  const messages = await agent.getSession(conversationId);
+  const messages = await agent.getSessionMessages(conversationId);
   const messageCount = messages?.length ?? 0;
   const assistantCount = messages?.filter((m) => m.role === 'assistant').length ?? 0;
   aiLogger.info(
@@ -76,8 +94,13 @@ export async function getSession(
       meta,
       messages: messages
         ? messages.map((m) => ({
+            id: m.id,
             role: m.role,
-            content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+            content: m.content,
+            parts: m.parts,
+            createdAt: m.createdAt,
+            status: m.status,
+            tokenUsage: m.tokenUsage,
           }))
         : null,
     },

@@ -10,6 +10,8 @@ import {
   channelClearBinding,
   channelSessions,
   channelTypes,
+  channelConnect,
+  channelDisconnect,
 } from '../../server/channels';
 
 export default {
@@ -22,4 +24,6 @@ export default {
   [NodeIPCServerUrl.ChannelsClearBinding]: channelClearBinding,
   [NodeIPCServerUrl.ChannelsSessions]: channelSessions,
   [NodeIPCServerUrl.ChannelsTypes]: channelTypes,
+  [NodeIPCServerUrl.ChannelsConnect]: channelConnect,
+  [NodeIPCServerUrl.ChannelsDisconnect]: channelDisconnect,
 };

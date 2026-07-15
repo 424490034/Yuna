@@ -1,7 +1,7 @@
 // info fileProcessor — 多模态消息的文件 part 预处理
 // info P0-C: 把 file:// 和本地路径形式的 ImagePart/FilePart 读出字节内联为 data URL
 // info 避免 AI SDK convertToModelMessages 原样把 file:// 发给 Provider 导致 400
-// info 参考 cherry-studio messages/fileProcessor.ts
+// info  messages/fileProcessor.ts
 
 import { readFile } from 'fs/promises';
 import { existsSync, statSync } from 'fs';
@@ -97,7 +97,9 @@ async function readAsDataUrl(
 
 // info 拆分 data URL（data:<mediaType>[;base64],<base64>）为纯 base64 与 mediaType
 // info 与 AI SDK 内部 splitDataUrl 语义一致：以首个逗号分隔
-function splitDataUrl(dataUrl: string): { base64: string; mediaType: string } | null {
+function splitDataUrl(
+  dataUrl: string,
+): { base64: string; mediaType: string } | null {
   const commaIdx = dataUrl.indexOf(',');
   if (commaIdx < 0) return null;
   const header = dataUrl.slice(0, commaIdx);
@@ -125,7 +127,9 @@ function normalizeDataUrlToBase64(
 }
 
 // info 处理单个 image part — 本地路径内联为 data URL，data URL 再归一化为纯 base64
-async function processImagePart(part: ImageLikePart): Promise<ImageLikePart | null> {
+async function processImagePart(
+  part: ImageLikePart,
+): Promise<ImageLikePart | null> {
   let image = part.image;
   let mimeType = part.mimeType;
 
@@ -147,7 +151,9 @@ async function processImagePart(part: ImageLikePart): Promise<ImageLikePart | nu
 }
 
 // info 处理单个 file part — 本地路径内联为 data URL，data URL 再归一化为纯 base64
-async function processFilePart(part: FileLikePart): Promise<FileLikePart | null> {
+async function processFilePart(
+  part: FileLikePart,
+): Promise<FileLikePart | null> {
   let data = part.data;
   let mimeType = part.mimeType;
 
@@ -205,9 +211,9 @@ export async function resolveLocalFileParts(
 
 // info 顶层入口：处理 ModelMessage 数组中所有消息的 content
 // info 仅处理数组形式的 content（多模态），string content 直接透传
-export async function resolveMessagePartsInMessages<T extends { content: unknown }>(
-  messages: T[],
-): Promise<T[]> {
+export async function resolveMessagePartsInMessages<
+  T extends { content: unknown },
+>(messages: T[]): Promise<T[]> {
   const result: T[] = [];
   for (const msg of messages) {
     if (Array.isArray(msg.content)) {

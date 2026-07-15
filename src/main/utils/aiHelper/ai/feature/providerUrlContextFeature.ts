@@ -1,5 +1,5 @@
 // info Provider 原生 URL 上下文 Feature
-// info 参考 cherry-studio src/main/ai/runtime/aiSdk/params/features/providerUrlContext.ts
+// info  src/main/ai/runtime/aiSdk/params/features/providerUrlContext.ts
 // info 注入 Provider 原生 URL 上下文插件（Gemini URL context）
 // info 仅在 enableUrlContext 能力启用时激活
 
@@ -17,7 +17,7 @@ function createProviderUrlContextPlugin(): AiPlugin {
     configureContext: (context) => {
       const ctx = context as Record<string, unknown>;
       ctx.enableProviderUrlContext = true;
-    }
+    },
   };
 }
 
@@ -25,5 +25,5 @@ function createProviderUrlContextPlugin(): AiPlugin {
 export const providerUrlContextFeature: RequestFeature = {
   name: 'provider-url-context',
   applies: (scope) => Boolean(scope.capabilities?.enableUrlContext),
-  contributeModelAdapters: () => [createProviderUrlContextPlugin()]
+  contributeModelAdapters: () => [createProviderUrlContextPlugin()],
 };

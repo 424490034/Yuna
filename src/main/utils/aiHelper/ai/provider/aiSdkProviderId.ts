@@ -1,5 +1,5 @@
 // info AI SDK Provider ID 类型
-// info 将 yuan-platform 的 apiProtocol 映射到 AI SDK Provider ID
+// info 将 apiProtocol 映射到 AI SDK Provider ID
 // info 支持变体后缀（如 'openai-chat'、'azure-responses'）
 
 // info AI SDK Provider ID 字符串类型
@@ -9,7 +9,7 @@ export type AiSdkProviderId = string;
 export type AppProviderId = string;
 
 // info apiProtocol → 基础 Provider ID 映射
-// info 将 yuan-platform 的 API 协议字符串解析为 AI SDK Provider 标识符
+// info 将 API 协议字符串解析为 AI SDK Provider 标识符
 // info vendorId 可选，用于自定义 Provider 映射（如 zhipu → provider extension 的 'zhipu'）
 export function resolveAiSdkProviderId(apiProtocol: string, vendorId?: string): string {
   // info 自定义 Provider 优先按 vendorId 映射

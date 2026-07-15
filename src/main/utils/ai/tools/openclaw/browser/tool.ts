@@ -1498,7 +1498,7 @@ browser({ action: "cookiesSet", targetId: "xxx", cookie: { name: "token", value:
           action,
           unsupported: true,
           error:
-            '当前 yuan-platform 的本地实现仅支持 target=host；如需 target=node/sandbox 请接入 OpenClaw gateway/browser proxy。',
+            '当前本地实现仅支持 target=host；如需 target=node/sandbox 请接入 OpenClaw gateway/browser proxy。',
         };
       }
       if ((args.profile ?? '').trim().toLowerCase() === 'chrome') {
@@ -1507,7 +1507,7 @@ browser({ action: "cookiesSet", targetId: "xxx", cookie: { name: "token", value:
           action,
           unsupported: true,
           error:
-            '当前 yuan-platform 的本地实现不支持 profile=chrome（接管用户 Chrome 扩展/标签页）。',
+            '当前本地实现不支持 profile=chrome（接管用户 Chrome 扩展/标签页）。',
         };
       }
     }
@@ -1549,7 +1549,7 @@ browser({ action: "cookiesSet", targetId: "xxx", cookie: { name: "token", value:
             id: 'chrome',
             supported: false,
             reason:
-              '当前 yuan-platform 的本地实现不支持接管用户 Chrome 扩展/标签页；请使用 openclaw profile（隔离会话）。',
+              '当前本地实现不支持接管用户 Chrome 扩展/标签页；请使用 openclaw profile（隔离会话）。',
           },
         ],
       };

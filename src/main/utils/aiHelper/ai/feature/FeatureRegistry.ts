@@ -1,5 +1,5 @@
 // info Feature 注册表
-// info 参考 cherry-studio src/main/ai/runtime/aiSdk/params/features/index.ts INTERNAL_FEATURES
+// info  src/main/ai/runtime/aiSdk/params/features/index.ts INTERNAL_FEATURES
 // info 管理 Feature 列表，支持注册和应用筛选
 
 import type { RequestFeature } from './RequestFeature';

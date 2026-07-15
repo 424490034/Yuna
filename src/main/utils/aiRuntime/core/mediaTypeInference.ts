@@ -1,6 +1,6 @@
 // info mediaType 统一推断表
 // info 从文件路径/URL 推断 mime 类型，覆盖常见文本/图片/音视频/PDF/文档
-// info 参考 cherry-studio messages/fileProcessor.ts 的 EXT_TO_MEDIA_TYPE
+// info  messages/fileProcessor.ts 的 EXT_TO_MEDIA_TYPE
 
 // info 扩展名 → mime 映射表（小写键）
 const EXT_TO_MEDIA_TYPE: Record<string, string> = {

@@ -1,5 +1,5 @@
 // info usageObserver — per-step Token 用量累加器
-// info 参考 cherry-studio attachUsageObserver：
+// info  attachUsageObserver：
 // info result.totalUsage 在部分 Provider 不可靠（finish chunk 缺失），改为按 step.usage 累加
 // info 字段映射：inputTokens→promptTokens, outputTokens→completionTokens, reasoningTokens→thoughtsTokens
 
@@ -45,14 +45,14 @@ export function mergeUsage(
 // info 从 AI SDK StepResult.usage 提取并归一化
 // info 兼容 inputTokens/promptTokens、outputTokens/completionTokens 双字段命名
 // info 兼容 inputTokenDetails.cacheReadTokens（cache 命中）、outputTokenDetails.reasoningTokens
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function extractStepUsage(step: { usage?: LanguageModelUsage | any }): AccumulatedUsage | null {
+export function extractStepUsage(step: {
+  usage?: LanguageModelUsage & Record<string, unknown>;
+}): AccumulatedUsage | null {
   const usage = step?.usage;
   if (!usage) return null;
 
   // info 兼容字段命名差异（AI SDK v4/v5 vs Provider 自定义）
-  const inputTokens =
-    Number(usage.inputTokens ?? usage.promptTokens ?? 0) || 0;
+  const inputTokens = Number(usage.inputTokens ?? usage.promptTokens ?? 0) || 0;
   const outputTokens =
     Number(usage.outputTokens ?? usage.completionTokens ?? 0) || 0;
   // info totalTokens 缺失时按 input+output 推算
@@ -61,20 +61,19 @@ export function extractStepUsage(step: { usage?: LanguageModelUsage | any }): Ac
 
   // info 缓存 token（Anthropic/OpenAI cache_read_input_tokens / cacheReadTokens）
   const inputDetails = usage.inputTokenDetails ?? usage.promptTokensDetails;
-  const cachedTokens = Number(
-    inputDetails?.cacheReadTokens ??
-      usage.cacheReadInputTokens ??
-      usage.cachedTokens ??
-      0,
-  ) || 0;
+  const cachedTokens =
+    Number(
+      inputDetails?.cacheReadTokens ??
+        usage.cacheReadInputTokens ??
+        usage.cachedTokens ??
+        0,
+    ) || 0;
 
   // info 推理 token（OpenAI o-series reasoning_tokens）
-  const outputDetails = usage.outputTokenDetails ?? usage.completionTokensDetails;
-  const reasoningTokens = Number(
-    outputDetails?.reasoningTokens ??
-      usage.reasoningTokens ??
-      0,
-  ) || 0;
+  const outputDetails =
+    usage.outputTokenDetails ?? usage.completionTokensDetails;
+  const reasoningTokens =
+    Number(outputDetails?.reasoningTokens ?? usage.reasoningTokens ?? 0) || 0;
 
   return {
     inputTokens,

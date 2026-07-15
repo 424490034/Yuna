@@ -1,5 +1,6 @@
 module.exports = {
   "root": true,
+  "ignorePatterns": ["ci/"],
   "env": {
     "browser": true,
     "es2021": true,

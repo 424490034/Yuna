@@ -1,6 +1,6 @@
 /**
  * aiCore 主入口文件
- * 参考 cherry-studio @cherrystudio/ai-core/src/index.ts
+ *  @cherrystudio/ai-core/src/index.ts
  *
  * 导出全部公共 API：
  * - 运行时：createAgent, createExecutor, streamText, generateText, generateImage, embedMany, rerank
@@ -22,15 +22,15 @@ export {
   generateImage,
   generateText,
   rerank,
-  streamText
-} from './core/runtime'
+  streamText,
+} from './core/runtime';
 
 // ============================================================================
 // 插件系统
 // ============================================================================
 
-export { definePlugin, PluginManager, createContext } from './core/plugins'
-export { PluginEngine } from './core/runtime/pluginEngine'
+export { definePlugin, PluginManager, createContext } from './core/plugins';
+export { PluginEngine } from './core/runtime/pluginEngine';
 
 // ============================================================================
 // Provider 系统
@@ -39,8 +39,8 @@ export { PluginEngine } from './core/runtime/pluginEngine'
 export {
   ProviderExtension,
   ExtensionRegistry,
-  extensionRegistry
-} from './core/providers'
+  extensionRegistry,
+} from './core/providers';
 
 // ============================================================================
 // 模型工具
@@ -51,8 +51,8 @@ export {
   isV2Model,
   isV3Model,
   normalizeModelId,
-  parseModelRef
-} from './core/models'
+  parseModelRef,
+} from './core/models';
 
 // ============================================================================
 // 错误系统
@@ -66,21 +66,28 @@ export {
   PluginExecutionError,
   ProviderConfigError,
   RecursiveDepthError,
-  TemplateLoadError
-} from './core/errors'
+  TemplateLoadError,
+} from './core/errors';
 
 export {
   ImageGenerationError,
   ImageModelResolutionError,
   ModelNotSupportedError,
-  RuntimeInitializationError
-} from './core/runtime/errors'
+  RuntimeInitializationError,
+} from './core/runtime/errors';
 
 // ============================================================================
 // 工具函数
 // ============================================================================
 
-export { delay, generateRequestId, hashArray, hashObject, mergeDeep, safeJsonParse } from './core/utils'
+export {
+  delay,
+  generateRequestId,
+  hashArray,
+  hashObject,
+  mergeDeep,
+  safeJsonParse,
+} from './core/utils';
 
 // ============================================================================
 // 类型导出（使用 export type）
@@ -106,5 +113,5 @@ export type {
   ToolCapability,
   ToolFactory,
   ToolFactoryMap,
-  ToolFactoryPatch
-} from './types'
+  ToolFactoryPatch,
+} from './types';

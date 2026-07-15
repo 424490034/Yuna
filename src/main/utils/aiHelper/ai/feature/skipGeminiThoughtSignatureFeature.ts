@@ -1,5 +1,5 @@
 // info Skip Gemini 思考签名 Feature
-// info 参考 cherry-studio src/main/ai/runtime/aiSdk/params/features/skipGeminiThoughtSignature.ts
+// info  src/main/ai/runtime/aiSdk/params/features/skipGeminiThoughtSignature.ts
 // info 为 Gemini 模型的 tool-call part 注入 thought_signature
 // info Gemini OpenAI-compatible API 需要 thought_signature 验证
 
@@ -26,62 +26,78 @@ function createSkipGeminiThoughtSignaturePlugin(): AiPlugin {
         specificationVersion: 'v3',
 
         // info 转换参数：为 tool-call part 注入 thought_signature
-        transformParams: async ({ params }: { params: Record<string, unknown> }) => {
+        transformParams: async ({
+          params,
+        }: {
+          params: Record<string, unknown>;
+        }) => {
           const transformedParams = { ...params };
 
-          if (transformedParams.prompt && Array.isArray(transformedParams.prompt)) {
-            transformedParams.prompt = (transformedParams.prompt as Array<Record<string, unknown>>).map(
-              (message: Record<string, unknown>) => {
-                // info 仅处理 assistant 消息
-                if (message.role !== 'assistant' || !Array.isArray(message.content)) return message;
+          if (
+            transformedParams.prompt &&
+            Array.isArray(transformedParams.prompt)
+          ) {
+            transformedParams.prompt = (
+              transformedParams.prompt as Array<Record<string, unknown>>
+            ).map((message: Record<string, unknown>) => {
+              // info 仅处理 assistant 消息
+              if (
+                message.role !== 'assistant' ||
+                !Array.isArray(message.content)
+              )
+                return message;
 
-                return {
-                  ...message,
-                  content: (message.content as Array<Record<string, unknown>>).map(
-                    (part: Record<string, unknown>) => {
-                      // info 仅注入 tool-call part
-                      if (part.type !== 'tool-call') return part;
+              return {
+                ...message,
+                content: (
+                  message.content as Array<Record<string, unknown>>
+                ).map((part: Record<string, unknown>) => {
+                  // info 仅注入 tool-call part
+                  if (part.type !== 'tool-call') return part;
 
-                      return {
-                        ...part,
-                        providerOptions: {
-                          ...(part.providerOptions as Record<string, unknown> ?? {}),
-                          openaiCompatible: {
-                            ...(((part.providerOptions as Record<string, unknown>)?.openaiCompatible) as Record<string, unknown> ?? {}),
-                            extra_content: {
-                              google: {
-                                thought_signature: MAGIC_STRING
-                              }
-                            }
-                          }
-                        }
-                      };
-                    }
-                  )
-                };
-              }
-            );
+                  return {
+                    ...part,
+                    providerOptions: {
+                      ...((part.providerOptions as Record<string, unknown>) ??
+                        {}),
+                      openaiCompatible: {
+                        ...(((part.providerOptions as Record<string, unknown>)
+                          ?.openaiCompatible as Record<string, unknown>) ?? {}),
+                        extra_content: {
+                          google: {
+                            thought_signature: MAGIC_STRING,
+                          },
+                        },
+                      },
+                    },
+                  };
+                }),
+              };
+            });
           }
 
           return transformedParams;
-        }
+        },
       };
 
       middlewares.push(skipGeminiThoughtSignatureMiddleware);
       ctx.middlewares = middlewares;
-    }
+    },
   };
 }
 
 // info 判断是否为 Gemini 3 模型
 function isGemini3Model(modelId: string): boolean {
   const lower = modelId.toLowerCase();
-  return lower.includes('gemini') && (lower.includes('3') || lower.includes('gemini-3'));
+  return (
+    lower.includes('gemini') &&
+    (lower.includes('3') || lower.includes('gemini-3'))
+  );
 }
 
 // info Skip Gemini 思考签名 Feature
 export const skipGeminiThoughtSignatureFeature: RequestFeature = {
   name: 'skip-gemini-thought-signature',
   applies: (scope) => isGemini3Model((scope.model?.id as string) ?? ''),
-  contributeModelAdapters: () => [createSkipGeminiThoughtSignaturePlugin()]
+  contributeModelAdapters: () => [createSkipGeminiThoughtSignaturePlugin()],
 };

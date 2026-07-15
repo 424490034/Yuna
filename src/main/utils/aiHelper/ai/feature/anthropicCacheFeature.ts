@@ -1,5 +1,5 @@
 // info Anthropic 缓存控制 Feature
-// info 参考 cherry-studio src/main/ai/runtime/aiSdk/params/features/anthropicCache.ts
+// info  src/main/ai/runtime/aiSdk/params/features/anthropicCache.ts
 // info 为 Anthropic 消息添加 providerOptions.anthropic.cacheControl 标记
 // info 启用前缀 KV 缓存重用，支持缓存系统消息和最后 N 条消息
 
@@ -10,7 +10,7 @@ import type { RequestFeature } from './RequestFeature';
 
 // info 缓存 Provider Options 常量
 const CACHE_PROVIDER_OPTIONS = {
-  anthropic: { cacheControl: { type: 'ephemeral' } }
+  anthropic: { cacheControl: { type: 'ephemeral' } },
 };
 
 // info 估算消息内容 token 数（简化版：按字符数估算）
@@ -31,7 +31,9 @@ function estimateContentTokens(content: unknown): number {
 }
 
 // info 创建 Anthropic 缓存插件
-function createAnthropicCachePlugin(provider: Record<string, unknown>): AiPlugin {
+function createAnthropicCachePlugin(
+  provider: Record<string, unknown>,
+): AiPlugin {
   return {
     name: 'anthropic-cache',
     enforce: 'pre',
@@ -40,14 +42,18 @@ function createAnthropicCachePlugin(provider: Record<string, unknown>): AiPlugin
     transformParams: (params: unknown, _context: unknown): unknown => {
       const p = params as Record<string, unknown>;
       const settings = (provider?.settings as Record<string, unknown>) ?? {};
-      const cacheControl = settings?.cacheControl as Record<string, unknown> | undefined;
+      const cacheControl = settings?.cacheControl as
+        Record<string, unknown> | undefined;
 
       if (!cacheControl?.enabled || !cacheControl?.tokenThreshold) return p;
       if (!Array.isArray(p.prompt) || p.prompt.length === 0) return p;
 
       const tokenThreshold = cacheControl.tokenThreshold as number;
-      const cacheSystemMessage = Boolean(cacheControl.cacheSystemMessage ?? true);
-      const cacheLastNMessages = (cacheControl.cacheLastNMessages as number) ?? 0;
+      const cacheSystemMessage = Boolean(
+        cacheControl.cacheSystemMessage ?? true,
+      );
+      const cacheLastNMessages =
+        (cacheControl.cacheLastNMessages as number) ?? 0;
 
       const messages = [...(p.prompt as Array<Record<string, unknown>>)];
       let cachedCount = 0;
@@ -56,7 +62,10 @@ function createAnthropicCachePlugin(provider: Record<string, unknown>): AiPlugin
       if (cacheSystemMessage) {
         for (let i = 0; i < messages.length; i++) {
           const msg = messages[i];
-          if (msg.role === 'system' && estimateContentTokens(msg.content) >= tokenThreshold) {
+          if (
+            msg.role === 'system' &&
+            estimateContentTokens(msg.content) >= tokenThreshold
+          ) {
             messages[i] = { ...msg, providerOptions: CACHE_PROVIDER_OPTIONS };
             break;
           }
@@ -72,9 +81,14 @@ function createAnthropicCachePlugin(provider: Record<string, unknown>): AiPlugin
           cumsumTokens.push(tokenSum);
         }
 
-        for (let i = messages.length - 1; i >= 0 && cachedCount < cacheLastNMessages; i--) {
+        for (
+          let i = messages.length - 1;
+          i >= 0 && cachedCount < cacheLastNMessages;
+          i--
+        ) {
           const msg = messages[i];
-          if (msg.role === 'system' || cumsumTokens[i] < Number(tokenThreshold)) continue;
+          if (msg.role === 'system' || cumsumTokens[i] < Number(tokenThreshold))
+            continue;
           const content = msg.content as Array<Record<string, unknown>>;
           if (!Array.isArray(content) || content.length === 0) continue;
 
@@ -82,7 +96,7 @@ function createAnthropicCachePlugin(provider: Record<string, unknown>): AiPlugin
           const lastIndex = newContent.length - 1;
           newContent[lastIndex] = {
             ...newContent[lastIndex],
-            providerOptions: CACHE_PROVIDER_OPTIONS
+            providerOptions: CACHE_PROVIDER_OPTIONS,
           };
           messages[i] = { ...msg, content: newContent };
           cachedCount++;
@@ -90,7 +104,7 @@ function createAnthropicCachePlugin(provider: Record<string, unknown>): AiPlugin
       }
 
       return { ...p, prompt: messages };
-    }
+    },
   } as AiPlugin;
 }
 
@@ -99,10 +113,13 @@ export const anthropicCacheFeature: RequestFeature = {
   name: 'anthropic-cache',
   applies: (scope) => {
     if (scope.endpointType !== ENDPOINT_TYPE.ANTHROPIC_MESSAGES) return false;
-    const settings = scope.provider?.cacheControl as Record<string, unknown> | undefined;
+    const settings = scope.provider?.cacheControl as
+      Record<string, unknown> | undefined;
     if (!settings || !settings.enabled) return false;
     const tokenThreshold = settings.tokenThreshold as number | undefined;
     return Boolean(tokenThreshold);
   },
-  contributeModelAdapters: (scope) => [createAnthropicCachePlugin(scope.provider)]
+  contributeModelAdapters: (scope) => [
+    createAnthropicCachePlugin(scope.provider),
+  ],
 };

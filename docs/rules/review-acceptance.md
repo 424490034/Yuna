@@ -91,7 +91,7 @@
 - 至少1名必须审查人已通过
 - 所有审查人提出的 🟡 建议已有结论（修复或说明理由不修复）
 
-> **Review 门禁 Profile**：变更的 `.change.yaml` 中 `review_profile` 字段控制评审检查项：
+> **Review 门禁 Profile**：变更的 `.pulse.yaml` 中 `review_profile` 字段控制评审检查项：
 >
 > - `standard`（默认）：上述基本标准
 > - `strict`：额外要求 2+ 审查人通过 + 覆盖率达标 + 所有建议已闭环

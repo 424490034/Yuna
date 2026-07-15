@@ -1,5 +1,5 @@
 export enum SettingsMenuKeys {
-  // info 应用快捷方式-猿平台自带快捷方式
+  // info 应用快捷方式-Yuna 自带快捷方式
   YuanPlatformShortcut = 'YUAN_PLATFORM_SHORTCUT',
   // info 应用快捷方式-系统桌面应用快捷方式
   DesktopAppShortcut = 'DESKTOP_APP_SHORTCUT',

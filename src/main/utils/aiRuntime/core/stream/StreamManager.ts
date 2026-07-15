@@ -365,6 +365,43 @@ export class StreamManager {
     this.cleanupDeadListeners(topicId);
   }
 
+  // info 广播 compact 事件 — 上下文摘要压缩开始/完成/失败时通知监听器
+  async broadcastCompactEvent(
+    topicId: string,
+    executionId: string,
+    status: 'start' | 'complete' | 'error',
+    details?: { summarizedMessageCount?: number; summaryPreview?: string; error?: string },
+  ): Promise<void> {
+    const stream = this.activeStreams.get(topicId);
+    if (!stream) return;
+
+    // info 构造 compact chunk
+    const payload: StreamChunkPayload = {
+      topicId,
+      executionId,
+      chunk: {
+        type: 'compact',
+        status,
+        ...details,
+      },
+    };
+
+    // info 写入缓冲区
+    const execution = stream.executions.get(executionId);
+    if (execution) {
+      execution.buffer.push(payload);
+    }
+
+    // info 扇出到所有 Listener
+    const dispatches: Promise<void>[] = [];
+    for (const [, listener] of stream.listeners) {
+      dispatches.push(this.safeDispatch(listener, 'onChunk', payload).catch(() => {}));
+    }
+    await Promise.allSettled(dispatches);
+
+    this.cleanupDeadListeners(topicId);
+  }
+
   // info 恢复流 — 审批通过后将 awaiting-approval 状态切换回 streaming
   // info 缓冲策略：不清空缓冲区，保留已有 chunks 供 late-attach 重放
   // info 后续 broadcastChunk 继续追加到同一执行单元的缓冲区

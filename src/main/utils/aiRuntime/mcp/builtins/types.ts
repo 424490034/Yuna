@@ -6,7 +6,12 @@ export type BuiltinId =
   | 'builtin.filesystem'
   | 'builtin.sequentialthinking'
   | 'builtin.fetch'
-  | 'builtin.memory';
+  | 'builtin.memory'
+  | 'builtin.skills'
+  | 'builtin.python'
+  | 'builtin.brave-search'
+  | 'builtin.dify-knowledge'
+  | 'builtin.didi-mcp';
 
 // info 内置 server 工厂契约:从全局设置读取参数并构造 McpServer 实例
 export interface BuiltinServerDef {
@@ -18,14 +23,22 @@ export interface BuiltinServerDef {
   displayName: string;
   // info 描述
   description: string;
-  // info 传输类型固定为进程内
-  transport: 'inMemory';
-  // info 内置恒自动连接
-  autoStart: true;
+  // info 传输类型
+  transport: 'inMemory' | 'streamableHttp' | 'stdio';
+  // info 内置恒自动连接(仅 inMemory 类型有效)
+  autoStart: boolean;
   // info 默认自动批准工具白名单(读操作,seed 时写入配置行)
   defaultAutoApproveTools: string[];
-  // info 工厂:构造并返回 McpServer 实例(已注册工具)
-  factory: () => Promise<import('@modelcontextprotocol/sdk/server/mcp.js').McpServer>;
+  // info 工厂:构造并返回 McpServer 实例(仅 inMemory 类型需要)
+  factory?: () => Promise<import('@modelcontextprotocol/sdk/server/mcp.js').McpServer>;
+  // info streamableHttp URL(仅 streamableHttp 类型需要)
+  url?: string;
+  // info stdio 命令(仅 stdio 类型需要)
+  command?: string;
+  // info stdio 参数(仅 stdio 类型需要)
+  args?: string[];
+  // info 默认环境变量
+  defaultEnv?: Record<string, string>;
 }
 
 // info 内置 seed 数据(纯数据,供持久层 seed,不含 factory,避免循环依赖)
@@ -38,7 +51,15 @@ export interface BuiltinSeedRow {
   name: string;
   // info 中文展示名
   displayName: string;
+  // info 传输类型
+  transport?: 'inMemory' | 'streamableHttp' | 'stdio';
   // info 自动批准工具白名单
   autoApproveTools: string[];
+  // info streamableHttp URL(非 inMemory 类型时使用)
+  baseUrl?: string;
+  // info stdio 命令(stdio 类型时使用)
+  command?: string;
+  // info stdio 参数
+  args?: string[];
 }
 

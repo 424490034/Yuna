@@ -24,7 +24,7 @@ export enum YuanShortcut {
 
 export const YuanShortcutDict = {
   [YuanShortcut.YuanPlatform]: {
-    name: '猿平台',
+    name: 'Yuna',
     desc: '软件唤醒/后台、全屏',
     icon: '',
   },

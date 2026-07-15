@@ -24,8 +24,12 @@ export interface AttachmentFile {
 // info                      path 会被读为 base64 内联
 // info   false       — Edge：自循环每步重发消息，内联图片会按步燃烧 image token；
 // info                      path-only 附件改走文本清单，模型按需用工具读取
+// info includeImagePath：图片路径是否也写入文本清单（非多模态模型丢弃 ImagePart 后仍可感知图片路径）
+// info   true（默认）— 所有图片路径写入清单，非多模态模型可据此调用工具按路径操作
+// info   false       — 仅无可用源的图片进清单（旧行为，不推荐）
 export interface AttachmentOptions {
   allowPath?: boolean;
+  includeImagePath?: boolean;
 }
 
 // info 取图片附件可用的内联源（data 优先，allowPath 时回退 path）；非图片或无可用源返回 undefined
@@ -58,15 +62,26 @@ export function filesToImageParts(
   return parts;
 }
 
-// info 构建附件清单文本段（列出未内联为图片的附件：非图片文件 + 无可用 data/path 的图片）
-// info 返回 '' 表示无遗留附件；调用方须与 filesToImageParts 传入相同的 allowPath
+// info 构建附件清单文本段（列出附件信息含本地路径）
+// info includeImagePath=true（默认）时图片也进清单，确保非多模态模型能感知图片路径
+// info 返回 '' 表示无附件；调用方须与 filesToImageParts 传入相同的 allowPath
 export function buildAttachmentManifest(
   files?: AttachmentFile[],
   opts?: AttachmentOptions,
 ): string {
   if (!files?.length) return '';
   const allowPath = opts?.allowPath ?? true;
-  const leftovers = files.filter((f) => !inlinableImageSource(f, allowPath));
+  const includeImagePath = opts?.includeImagePath ?? true;
+
+  // info 筛选需要进清单的文件
+  const leftovers = files.filter((f) => {
+    // info 非图片文件始终进清单
+    if (!f.type.startsWith('image/')) return true;
+    // info 图片文件：includeImagePath=true 时进清单；否则按原逻辑（无可用源的才进）
+    if (includeImagePath) return true;
+    return !inlinableImageSource(f, allowPath);
+  });
+
   if (leftovers.length === 0) return '';
   return (
     '\n\n【用户附件】\n' +

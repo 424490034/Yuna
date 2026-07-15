@@ -3,7 +3,7 @@
 // info 适配差异：
 // info   - logger: @logger → ../logger (aiLogger)
 // info   - KB 常量: @shared/utils/constants → 本地定义
-// info   - TRACER_NAME: ./constants (yuan-platform 已有)
+// info   - TRACER_NAME: ./constants (已有)
 // info   - 其他 @ai-sdk/provider-utils / @opentelemetry/api 依赖路径相同
 //
 // info 功能：包装 fetch 函数，为每个 HTTP 请求生成 http.request span
@@ -60,7 +60,7 @@ const SENSITIVE_QUERY_KEYS = new Set([
 export interface HttpTraceOptions {
   topicId?: string;
   modelName?: string;
-  /** Injectable for tests; defaults to the shared yuan-platform tracer. */
+  /** Injectable for tests; defaults to the shared tracer. */
   tracer?: Tracer;
   /** Per-body capture cap; defaults to {@link MAX_BODY_BYTES}. */
   maxBodyBytes?: number;
