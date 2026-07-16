@@ -22,4 +22,6 @@ export interface MessageOutlineProps {
   maxItems?: number;
   /** 是否自动展开 */
   defaultExpanded?: boolean;
+  /** 是否可见（浮动卡片模式，默认收起） */
+  visible?: boolean;
 }

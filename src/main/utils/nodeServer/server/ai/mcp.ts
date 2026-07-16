@@ -8,6 +8,7 @@ import {
   disconnectMcpServer,
   retryMcpServer,
   restartMcpServer,
+  trustMcpServer,
   listMcpTools,
   listMcpResources,
   readMcpResource,
@@ -228,6 +229,16 @@ export async function mcpRestartHandler({
   return { data: info };
 }
 
+// info 信任 MCP server（stdio 安全门控确认后调用，设置 isTrusted=true 并自动连接）
+export async function mcpTrustServerHandler({
+  requestBody,
+}: {
+  requestBody: { body: { serverId: string } };
+}): Promise<{ data: unknown }> {
+  const info = await trustMcpServer(requestBody.body.serverId);
+  return { data: info };
+}
+
 // info npm MCP 搜索(使用内置 Node.js 原生 fetch 查 npm 注册表,免 CORS)
 export async function mcpNpmSearchHandler({
   requestBody,
@@ -322,6 +333,10 @@ export async function mcpImportConfigHandler({
           env: entry.env || {},
           autoStart: false,
           autoApproveTools: [],
+          disabledTools: [],
+          disabledAutoApproveTools: [],
+          isTrusted: false,
+          sortOrder: 0,
           isActive: true,
           shareWithOpenclaw: true,
           timeout: 30000,
@@ -339,6 +354,10 @@ export async function mcpImportConfigHandler({
           env: entry.env || {},
           autoStart: false,
           autoApproveTools: [],
+          disabledTools: [],
+          disabledAutoApproveTools: [],
+          isTrusted: false,
+          sortOrder: 0,
           isActive: true,
           shareWithOpenclaw: true,
           timeout: 30000,

@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { AllReducers } from '../../reducers';
 import styled from 'styled-components';
+import { ConfigProvider, theme as antdTheme } from 'antd';
 import { XProvider } from '@ant-design/x';
-import { ConfigProvider, theme } from 'antd';
+import { useUserThemeContext } from '../../providers/userThemeConfig';
+import { Theme } from '../../consts/theme';
 import {
   EDGE_ELECTRON_DEFAULT_SETTINGS,
   EdgeElectronSettingsDTO,
@@ -27,6 +29,10 @@ import type { EdgeWebViewRef } from './components/EdgeWebView';
  */
 export const EdgePage = () => {
   const wnapp = useSelector((state: AllReducers) => state.apps.edge);
+
+  // info 主题切换
+  const { theme: userTheme } = useUserThemeContext();
+  const algorithm = userTheme === Theme.Dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm;
 
   /** 当前页面键 */
   const [pageKey, setPageKey] = useState<EdgeElectronPageKey>(
@@ -294,13 +300,13 @@ export const EdgePage = () => {
       id={containerId}
     >
       <ConfigProvider
-        theme={{ algorithm: theme.darkAlgorithm }}
+        theme={{ algorithm }}
         // getPopupContainer={(node) => {
         //   if (node) return node.parentNode as HTMLElement;
         //   return document.body;
         // }}
       >
-        <XProvider theme={{ algorithm: theme.darkAlgorithm }}>
+        <XProvider theme={{ algorithm }}>
           {!wnapp.hide ? (
             <>
               <WindowChrome

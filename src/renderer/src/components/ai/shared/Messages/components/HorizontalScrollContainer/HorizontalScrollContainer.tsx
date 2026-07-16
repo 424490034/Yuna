@@ -67,9 +67,9 @@ const Container = styled.div`
 `;
 
 /** HorizontalScrollContainer 组件 */
-export const HorizontalScrollContainer: React.FC<HorizontalScrollContainerProps> = ({
-  children,
-}) => {
+export const HorizontalScrollContainer: React.FC<
+  HorizontalScrollContainerProps
+> = ({ children }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScroll, setCanScroll] = useState(false);
   const [isScrolledToEnd, setIsScrolledToEnd] = useState(true);
@@ -81,7 +81,8 @@ export const HorizontalScrollContainer: React.FC<HorizontalScrollContainerProps>
     const canScrollValue = el.scrollWidth > el.clientWidth;
     setCanScroll(canScrollValue);
     if (canScrollValue) {
-      const isAtEnd = Math.abs(el.scrollLeft + el.clientWidth - el.scrollWidth) <= 1;
+      const isAtEnd =
+        Math.abs(el.scrollLeft + el.clientWidth - el.scrollWidth) <= 1;
       setIsScrolledToEnd(isAtEnd);
     } else {
       setIsScrolledToEnd(true);
@@ -99,18 +100,36 @@ export const HorizontalScrollContainer: React.FC<HorizontalScrollContainerProps>
       checkScrollability();
     };
 
-    const resizeObserver = new ResizeObserver(checkScrollability);
+    // info 延迟到 rAF + setTimeout 执行，避免同步布局写入触发 ResizeObserver loop
+    let rafId = 0;
+    let timeoutId = 0;
+    const handleResize = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        if (timeoutId) clearTimeout(timeoutId);
+        timeoutId = window.setTimeout(() => {
+          timeoutId = 0;
+          checkScrollability();
+        }, 0);
+      });
+    };
+
+    const resizeObserver = new ResizeObserver(handleResize);
     resizeObserver.observe(el);
 
     el.addEventListener('scroll', handleScroll);
-    window.addEventListener('resize', checkScrollability);
+    window.addEventListener('resize', handleResize);
 
     return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      if (timeoutId) clearTimeout(timeoutId);
       resizeObserver.disconnect();
       el.removeEventListener('scroll', handleScroll);
-      window.removeEventListener('resize', checkScrollability);
+      window.removeEventListener('resize', handleResize);
     };
-  }, [checkScrollability]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /** 点击滚动按钮向右滚动 200px */
   const handleScrollRight = useCallback((e: React.MouseEvent) => {
@@ -120,9 +139,7 @@ export const HorizontalScrollContainer: React.FC<HorizontalScrollContainerProps>
 
   return (
     <Container>
-      <ScrollContainer ref={scrollRef}>
-        {children}
-      </ScrollContainer>
+      <ScrollContainer ref={scrollRef}>{children}</ScrollContainer>
       {canScroll && !isScrolledToEnd && (
         <ScrollButton onClick={handleScrollRight}>
           <RightOutlined style={{ fontSize: 12 }} />

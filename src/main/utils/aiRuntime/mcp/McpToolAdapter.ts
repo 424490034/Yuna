@@ -165,7 +165,11 @@ export async function registerMcpTools(serverId: string): Promise<string[]> {
   const registry = getToolRegistry();
   const registeredNames: string[] = [];
 
-  for (const mcpTool of tools) {
+  // info 工具级管理：跳过被禁用的工具
+  const disabledSet = new Set(config.disabledTools || []);
+  const activeTools = tools.filter((t) => !disabledSet.has(t.name));
+
+  for (const mcpTool of activeTools) {
     const entry = buildMcpToolEntry(config, mcpTool);
     try {
       registry.register(entry);

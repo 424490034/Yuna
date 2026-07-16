@@ -37,17 +37,7 @@ export interface XMessageListProps {
   onSaveEdit?: (messageId: string, content: string) => Promise<void>;
   // info 编辑保存并重发回调
   onResendEdit?: (messageId: string, content: string) => Promise<void>;
-  // ========== Task 1: XBubbleFooter 增强 ==========
-  // info 导出回调 — 导出消息到文件
-  onExport?: (message: YuanUIMessage) => void;
-  // info 有用/无用回调 — 点赞/取消点赞
-  onLike?: (message: YuanUIMessage) => void;
-  // info 分割回调 — 分割消息
-  onSplit?: (message: YuanUIMessage) => void;
-  // info 暂停回调 — 停止当前生成
-  onPause?: (message: YuanUIMessage) => void;
-  // info 模型选择回调 — 切换模型
-  onModelSelect?: (message: YuanUIMessage) => void;
+  // info 操作回调通过 XBubbleFooterActionContext 传递，不再通过 props 层层传递
   // ========== Task 2: MultiSelectActionBar 增强 ==========
   // info 保存选中消息回调
   onSaveSelected?: () => void;

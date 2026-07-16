@@ -17,8 +17,22 @@ import { Radius } from '../../../../../styles/Radius';
 // 间距 token
 import { Spacing } from '../../../../../styles/Spacing';
 
-// info XMarkdown 默认配置：支持数学公式渲染
-const DEFAULT_MARKDOWN_CONFIG = { extensions: Latex() };
+// info XMarkdown 默认配置：支持数学公式渲染 + 标题 ID 注入
+// info 标题 ID 用于 MessageOutline 目录导航（document.getElementById 匹配）
+const DEFAULT_MARKDOWN_CONFIG = {
+  extensions: Latex(),
+  renderer: {
+    // info 为 h1-h6 注入 ID：heading-{title-slug}，匹配 MessageOutline 生成的 anchorId
+    heading({ tokens, depth }: { tokens: Array<{ text?: string }>; depth: number }) {
+      const text = tokens.map((t: { text?: string }) => t.text || '').join('');
+      const id = `heading-${text
+        .toLowerCase()
+        .replace(/[^a-z0-9\u4e00-\u9fa5\s-]/g, '')
+        .replace(/\s+/g, '-')}`;
+      return `<h${depth} id="${id}">${text}</h${depth}>\n`;
+    },
+  },
+};
 
 // info 降级纯文本容器 — 保持等宽字体不丢失格式
 const FallbackContainer = styled.pre`
@@ -52,7 +66,7 @@ export interface SafeMarkdownProps {
   // info 是否流式输出（透传到 XMarkdown）
   streaming?: { hasNextChunk: boolean; enableAnimation: boolean };
   // info Markdown 配置（透传到 XMarkdown）
-  config?: typeof DEFAULT_MARKDOWN_CONFIG;
+  config?: Partial<typeof DEFAULT_MARKDOWN_CONFIG>;
   // info 自定义组件映射（透传到 XMarkdown）
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   components?: Record<string, any>;
@@ -124,7 +138,7 @@ class SafeMarkdownInner extends Component<SafeMarkdownProps, SafeMarkdownState> 
     return (
       <XMarkdown
         paragraphTag={paragraphTag}
-        config={config ?? DEFAULT_MARKDOWN_CONFIG}
+        config={(config ?? DEFAULT_MARKDOWN_CONFIG) as React.ComponentProps<typeof XMarkdown>['config']}
         streaming={streaming}
         openLinksInNewTab={openLinksInNewTab}
         components={components}

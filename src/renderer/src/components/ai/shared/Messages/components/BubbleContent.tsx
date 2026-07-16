@@ -8,7 +8,7 @@ import Latex from '@ant-design/x-markdown/plugins/Latex';
 // KaTeX 样式
 import 'katex/dist/katex.min.css';
 // 样式组件
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
 // 字体大小
 import { FontSize } from '../../../../../styles/FontSize';
 // 圆角 token
@@ -41,8 +41,8 @@ import { TokenMetrics } from './TokenMetrics/TokenMetrics';
 import { TranslationBlock } from './TranslationBlock/TranslationBlock';
 // 超长消息折叠组件
 import { CompactBlock } from './CompactBlock/CompactBlock';
-// 消息大纲组件 — 长消息目录导航
-import { MessageOutline } from './MessageOutline/MessageOutline';
+// 占位块组件 - 流式输出无内容时显示骨架屏
+import { XPlaceholderBlock } from './XPlaceholderBlock/XPlaceholderBlock';
 // Markdown 组件映射
 import { markdownComponents } from '../../utils/markdownComponents';
 
@@ -74,17 +74,20 @@ const MentionTag = styled.span`
   border: 1px solid var(--primary-alpha);
 `;
 
-/** Markdown 文本区域 — 大纲 + 内容水平排列 */
-const TextContentRow = styled.div`
-  display: flex;
-  gap: ${Spacing.MD};
-  position: relative;
-`;
-
-/** 文本内容列 */
-const TextContentCol = styled.div`
+/** Markdown 文本区域 — 用户消息强制白色文字，避免深色模式 XMarkdown 主题覆盖气泡蓝色背景 */
+const TextContentCol = styled.div<{ $isUser?: boolean }>`
   flex: 1;
   min-width: 0;
+  ${({ $isUser }) =>
+    $isUser
+      ? css`
+          color: #ffffff;
+          /* 强制覆盖 XMarkdown 主题对文字颜色的设置，确保蓝色气泡内始终白色文字 */
+          p, span, li, h1, h2, h3, h4, h5, h6, div, blockquote, pre, code, em, strong, a {
+            color: #ffffff;
+          }
+        `
+      : ''}
 `;
 
 /** 文件附件区域 */
@@ -123,6 +126,8 @@ interface BubbleContentProps {
   isPending?: boolean;
   /** 消息创建时间戳（用于 Process 组计时） */
   createdAt?: number;
+  /** 是否显示骨架屏占位块（流式无内容时在内容区渲染） */
+  showPlaceholder?: boolean;
 }
 
 /** BubbleContent 组件 — 消息气泡内容渲染（Process/Result 双区架构） */
@@ -137,6 +142,7 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
   tokenUsage,
   isPending,
   createdAt,
+  showPlaceholder,
 }) => {
   // Process/Result 双区投影 — 将 parts 分为 Process 组和 Result 组
   const { processEntries, resultEntries } = useMemo(
@@ -216,15 +222,11 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
         </MentionTags>
       )}
 
-      {/* Markdown 文本内容 — 含大纲 + 超长折叠（主题 class 由 SafeMarkdown 自动注入） */}
+      {/* Markdown 文本内容 — 含超长折叠（主题 class 由 SafeMarkdown 自动注入） */}
       {textContent ? (
-        <TextContentRow>
-          {/* 消息大纲导航 */}
-          <MessageOutline text={textContent} />
-          {/* 文本内容区域 */}
-          <TextContentCol>
-            <CompactBlock text={textContent} maxLength={2000} truncateLength={500}>
-              <SafeMarkdown
+        <TextContentCol $isUser={role === 'user'}>
+          <CompactBlock text={textContent} maxLength={2000} truncateLength={500}>
+            <SafeMarkdown
                 paragraphTag="div"
                 config={markdownConfig}
                 streaming={streamingConfig}
@@ -235,11 +237,13 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
               </SafeMarkdown>
             </CompactBlock>
           </TextContentCol>
-        </TextContentRow>
-      ) : (
-        /* 空消息占位 */
-        showEmptyHint && <EmptyMessageHint>（无内容）</EmptyMessageHint>
+        ) : (
+        /* 空消息占位 — 流式无内容时显示骨架屏，否则显示空消息提示 */
+        showEmptyHint && !showPlaceholder && <EmptyMessageHint>（无内容）</EmptyMessageHint>
       )}
+
+      {/* 骨架屏占位块 — 流式输出最后一条 assistant 无内容时在内容区渲染 */}
+      {showPlaceholder && !textContent && <XPlaceholderBlock status="connecting" />}
 
       {/* 翻译块渲染区域 */}
       {translationParts.length > 0 && (

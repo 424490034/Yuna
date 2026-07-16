@@ -70,6 +70,7 @@ export const Content = ({ action }: ContentProps) => {
 const Wrapper = styled(WinContentWrapper)`
   position: relative;
   z-index: 10;
+  height: 100%;
 `;
 
 const BodyWrapper = styled.div`

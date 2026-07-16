@@ -1,6 +1,7 @@
 // info XMessageList - 消息虚拟列表组件
 // info 基于 MessageVirtualList 封装，替换 Bubble.List，支持虚拟滚动、流式平滑和多选模式
 // info 支持通过 siblingsGroupId 将多条消息分组为多模型并排对比布局
+// info 操作回调通过 XBubbleFooterActionContext 传递，不再通过 props 层层传递
 import React, { useCallback, useMemo, useState } from 'react';
 import { MessageVirtualList } from '../../../virtualList/MessageVirtualList';
 import { XWelcome } from '../XWelcome/XWelcome';
@@ -10,8 +11,6 @@ import { MultiSelectActionBar } from '../../MultiSelectActionBar';
 import { useChatContext } from '../../../context';
 import { useSiblings } from '../../../context/SiblingsContext';
 import { useStreamingText } from './useStreamingText';
-// 占位块组件 - 流式输出无内容时显示骨架屏
-import { XPlaceholderBlock } from '../XPlaceholderBlock/XPlaceholderBlock';
 // 占位状态自动转换 hook
 import { usePlaceholderStatus } from '../XPlaceholderBlock/usePlaceholderStatus';
 import { MessageItemRenderer } from './MessageItemRenderer';
@@ -24,6 +23,8 @@ import { MessageAnchorLine } from '../MessageAnchorLine/MessageAnchorLine';
 import { MessageNavigation } from '../MessageNavigation/MessageNavigation';
 // Task 9: 上下文压缩锚点分隔线
 import { CompactionAnchorBlock } from '../CompactionAnchorBlock/CompactionAnchorBlock';
+// info 操作回调 Context — 嵌套 Provider 用于注入 onEdit（编辑模式本地状态）
+import { XBubbleFooterActionProvider, useXBubbleFooterActions } from '../XBubble/XBubbleFooterActionContext';
 import type { XMessageListProps } from './XMessageList.types';
 import type { YuanUIMessage } from '../../../types/message';
 import * as S from './XMessageList.styles';
@@ -54,12 +55,6 @@ export const XMessageList: React.FC<XMessageListProps> = ({
   onCustomAction,
   onSaveEdit,
   onResendEdit,
-  // ========== Task 1: XBubbleFooter 增强 ==========
-  onExport,
-  onLike,
-  onSplit,
-  onPause,
-  onModelSelect,
   // ========== Task 2: MultiSelectActionBar 增强 ==========
   onSaveSelected,
   onCopySelected,
@@ -193,6 +188,22 @@ export const XMessageList: React.FC<XMessageListProps> = ({
   // info 取消编辑
   const handleCancelEdit = useCallback(() => setEditingId(null), []);
 
+  // info 从父级 Context 获取基础操作回调（regenerate / delete / translate 等）
+  const parentFooterActions = useXBubbleFooterActions();
+
+  // info 构建嵌套的 XBubbleFooterActions — 合并父级回调 + 本地 onEdit
+  const mergedFooterActions = useMemo(
+    () => ({
+      ...parentFooterActions,
+      // info 编辑按钮进入编辑模式 — 由 XMessageList 本地状态管理
+      onEdit: (msg: YuanUIMessage) => {
+        setEditingId(msg.id);
+        onEdit?.(msg);
+      },
+    }),
+    [parentFooterActions, onEdit],
+  );
+
   // info 切换消息选中状态
   const handleToggleSelection = useCallback(
     (id: string) => chatCtx?.toggleMessageSelection(id),
@@ -238,8 +249,31 @@ export const XMessageList: React.FC<XMessageListProps> = ({
   );
 
   // info 渲染单个虚拟列表项 - 单条消息或消息组
+  // info 操作回调通过 XBubbleFooterActionContext 传递，不再通过 props 传递
   const renderItem = useCallback(
     (item: VirtualListItem) => {
+      // info 渲染消息项（单条或组内消息），使用嵌套 Provider 注入 onEdit
+      const renderMessageItem = (msg: YuanUIMessage, isLast: boolean) => (
+        <XBubbleFooterActionProvider actions={mergedFooterActions}>
+          <MessageItemRenderer
+            message={msg}
+            isStreaming={isStreaming && msg.id === lastAssistantId}
+            isLastAssistant={isLast}
+            editingId={editingId}
+            isMultiSelect={isMultiSelect}
+            selectedIds={selectedIds}
+            smoothedContent={smoothedContent}
+            extraActions={extraActions}
+            onSaveEdit={handleSaveEdit}
+            onResendEdit={handleResendEdit}
+            onCancelEdit={handleCancelEdit}
+            onToggleSelection={handleToggleSelection}
+            // info 流式输出无内容时在气泡内容区显示骨架屏
+            showPlaceholder={!!placeholderStatus}
+          />
+        </XBubbleFooterActionProvider>
+      );
+
       if (item.type === 'group') {
         return (
           <MessageGroup
@@ -249,66 +283,14 @@ export const XMessageList: React.FC<XMessageListProps> = ({
             onSelectMessage={handleSelectMessage}
             isStreaming={isStreaming}
             isMultiSelectMode={isMultiSelect}
-            renderMessage={(msg, _isActive) => (
-              <MessageItemRenderer
-                message={msg}
-                isStreaming={isStreaming && msg.id === lastAssistantId}
-                isLastAssistant={msg.id === lastAssistantId}
-                editingId={editingId}
-                isMultiSelect={isMultiSelect}
-                selectedIds={selectedIds}
-                smoothedContent={smoothedContent}
-                extraActions={extraActions}
-                onCopy={onCopy}
-                onRegenerate={onRegenerate}
-                onTranslate={onTranslate}
-                onEdit={handleEdit}
-                onDelete={onDelete}
-                onCustomAction={onCustomAction}
-                onSaveEdit={handleSaveEdit}
-                onResendEdit={handleResendEdit}
-                onCancelEdit={handleCancelEdit}
-                onToggleSelection={handleToggleSelection}
-                // Task 1: 传递 XBubbleFooter 增强回调
-                onExport={onExport}
-                onLike={onLike}
-                onSplit={onSplit}
-                onPause={onPause}
-                onModelSelect={onModelSelect}
-              />
-            )}
+            renderMessage={(msg, _isActive) =>
+              renderMessageItem(msg, msg.id === lastAssistantId)
+            }
           />
         );
       }
 
-      return (
-        <MessageItemRenderer
-          message={item.message}
-          isStreaming={isStreaming}
-          isLastAssistant={item.message.id === lastAssistantId}
-          editingId={editingId}
-          isMultiSelect={isMultiSelect}
-          selectedIds={selectedIds}
-          smoothedContent={smoothedContent}
-          extraActions={extraActions}
-          onCopy={onCopy}
-          onRegenerate={onRegenerate}
-          onTranslate={onTranslate}
-          onEdit={handleEdit}
-          onDelete={onDelete}
-          onCustomAction={onCustomAction}
-          onSaveEdit={handleSaveEdit}
-          onResendEdit={handleResendEdit}
-          onCancelEdit={handleCancelEdit}
-          onToggleSelection={handleToggleSelection}
-          // Task 1: 传递 XBubbleFooter 增强回调
-          onExport={onExport}
-          onLike={onLike}
-          onSplit={onSplit}
-          onPause={onPause}
-          onModelSelect={onModelSelect}
-        />
-      );
+      return renderMessageItem(item.message, item.message.id === lastAssistantId);
     },
     [
       editingId,
@@ -319,23 +301,13 @@ export const XMessageList: React.FC<XMessageListProps> = ({
       selectedIds,
       extraActions,
       activeMessageId,
-      onCopy,
-      onRegenerate,
-      onTranslate,
-      onDelete,
-      onCustomAction,
-      handleEdit,
       handleSaveEdit,
       handleResendEdit,
       handleCancelEdit,
       handleToggleSelection,
       handleSelectMessage,
-      // Task 1 依赖
-      onExport,
-      onLike,
-      onSplit,
-      onPause,
-      onModelSelect,
+      mergedFooterActions,
+      placeholderStatus,
     ],
   );
 
@@ -399,8 +371,6 @@ export const XMessageList: React.FC<XMessageListProps> = ({
             onReachTop={loadOlder}
             hasMoreTop={hasOlder}
           />
-          {/* 流式占位块 — 最后一条 assistant 消息无内容时显示骨架屏 */}
-          {placeholderStatus && <XPlaceholderBlock status={placeholderStatus} />}
           {/* Task 8: 消息锚点线 — 右侧悬浮锚点 */}
           <MessageAnchorLine
             messageIds={messageIds}

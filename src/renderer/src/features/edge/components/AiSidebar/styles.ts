@@ -1,5 +1,4 @@
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 
 // info 侧栏根容器（暗色主题）
@@ -8,7 +7,7 @@ export const SidebarWrapper = styled.div`
   flex-direction: column;
   height: 100%;
   overflow: hidden;
-  background-color: ${Color.EdgePanelBackground};
+  background-color: var(--edge-panel-background);
 
   .edge-sender {
     width: 100%;
@@ -22,7 +21,7 @@ export const ChatArea = styled.div`
   padding: 16px;
   display: flex;
   flex-direction: column;
-  background-color: ${Color.EdgePanelBackground};
+  background-color: var(--edge-panel-background);
 
   &::-webkit-scrollbar {
     width: 6px;
@@ -31,11 +30,11 @@ export const ChatArea = styled.div`
     background: transparent;
   }
   &::-webkit-scrollbar-thumb {
-    background: ${Color.EdgeWhiteAlpha15};
+    background: var(--edge-white-alpha-15);
     border-radius: 3px;
   }
   &::-webkit-scrollbar-thumb:hover {
-    background: ${Color.EdgeWhiteAlpha30};
+    background: var(--edge-white-alpha-30);
   }
 `;
 
@@ -43,23 +42,23 @@ export const ChatArea = styled.div`
 export const SenderRow = styled.div`
   flex-shrink: 0;
   padding: 8px 12px 12px;
-  background-color: ${Color.EdgePanelBackground};
-  border-top: 1px solid ${Color.EdgeWhiteAlpha08};
+  background-color: var(--edge-panel-background);
+  border-top: 1px solid var(--edge-white-alpha-08);
 `;
 
 // info 上下文信息行
 export const ContextRow = styled.div`
   padding: 12px 16px;
   flex-shrink: 0;
-  background-color: ${Color.EdgePanelBackground};
-  border-bottom: 1px solid ${Color.EdgeWhiteAlpha08};
+  background-color: var(--edge-panel-background);
+  border-bottom: 1px solid var(--edge-white-alpha-08);
 `;
 
 // info Skill 选择行
 export const SkillRow = styled.div`
   padding: 8px 16px;
   flex-shrink: 0;
-  background-color: ${Color.EdgePanelBackground};
+  background-color: var(--edge-panel-background);
 `;
 
 // info 分隔线
@@ -68,14 +67,14 @@ export const Divider = styled.hr`
   height: 1px;
   margin: 0;
   border: none;
-  background-color: ${Color.EdgeWhiteAlpha08};
+  background-color: var(--edge-white-alpha-08);
   flex-shrink: 0;
 `;
 
 // info Sender 按钮图标样式
 export const IconStyle: React.CSSProperties = {
   fontSize: 16,
-  color: Color.EdgeWhiteAlpha82,
+  color: 'var(--edge-white-alpha-82)',
 };
 
 // info 已选元素标签容器
@@ -94,8 +93,8 @@ export const SelectedElementTag = styled.div`
   max-width: 100%;
   padding: 4px 8px;
   border-radius: 999px;
-  background-color: ${Color.Success};
-  color: ${Color.White};
+  background-color: var(--success);
+  color: var(--white);
   font-size: ${FontSize.XSmall};
   line-height: 1.3;
 `;
@@ -114,7 +113,7 @@ export const SelectedElementClearButton = styled.button`
   flex-shrink: 0;
   border: none;
   padding: 0;
-  color: ${Color.White};
+  color: var(--white);
   background: transparent;
   cursor: pointer;
   font-size: ${FontSize.XSmall};
@@ -145,7 +144,7 @@ export const FaviconImg = styled.img`
 // info EdgeContextInfo 标题
 export const TitleText = styled.span`
   font-size: ${FontSize.Small};
-  color: ${Color.EdgeWhiteAlpha82};
+  color: var(--edge-white-alpha-82);
   line-height: 1.4;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -158,7 +157,7 @@ export const TitleText = styled.span`
 // info EdgeContextInfo URL
 export const UrlText = styled.span`
   font-size: ${FontSize.XSmall};
-  color: ${Color.EdgeWhiteAlpha55};
+  color: var(--edge-white-alpha-55);
   line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
@@ -168,16 +167,16 @@ export const UrlText = styled.span`
 // info EdgeContextInfo 空态文本
 export const EmptyText = styled.span`
   font-size: ${FontSize.Small};
-  color: ${Color.EdgeWhiteAlpha45};
+  color: var(--edge-white-alpha-45);
 `;
 
 // info 错误提示
 export const ErrorHint = styled.div`
   padding: 8px 16px;
   font-size: ${FontSize.Small};
-  color: ${Color.Error};
+  color: var(--error);
   text-align: center;
-  background-color: ${Color.EdgeWhiteAlpha06};
+  background-color: var(--edge-white-alpha-06);
   border-radius: 6px;
   margin: 0 16px 8px;
 `;

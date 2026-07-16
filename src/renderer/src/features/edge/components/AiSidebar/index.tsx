@@ -10,7 +10,7 @@ import {
   type FeatureSlots,
 } from '../../../../components/ai/shared/UnifiedAiChatPanel';
 import type { UseAiChatResult } from '../../../../components/ai/shared/hooks/useAiChat';
-import { Color } from '../../../../styles/Color';
+
 import {
   SidebarWrapper,
   SelectedElementRow,
@@ -179,7 +179,7 @@ export function AiSidebar(props: AiSidebarProps): JSX.Element {
           { items: [EDGE_QUICK_ACTIONS], subItemBackground: 'transparent' },
           {
             items: [EDGE_FEATURE_GUIDE],
-            subItemBackground: Color.EdgeWhiteAlpha06,
+            subItemBackground: 'var(--edge-white-alpha-06)',
           },
         ]}
         modelMenuItems={modelMenuItems}

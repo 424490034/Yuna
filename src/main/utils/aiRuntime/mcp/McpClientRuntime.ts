@@ -43,6 +43,7 @@ interface ManagedServer {
   resources: McpResource[];
   prompts: McpPrompt[];
   lastError: string | null;
+  version: string | null;
 }
 
 const RECONNECT_DELAYS = [1, 2, 4, 8, 16];
@@ -72,6 +73,8 @@ class McpClientRuntimeClass {
       status: managed.status,
       toolCount: managed.tools.length,
       error: managed.lastError || undefined,
+      version: managed.version || undefined,
+      tools: managed.tools,
     };
   }
 
@@ -132,6 +135,7 @@ class McpClientRuntimeClass {
         resources: [],
         prompts: [],
         lastError: null,
+        version: null,
       };
       this.servers.set(serverId, managed);
     } else {
@@ -142,10 +146,28 @@ class McpClientRuntimeClass {
     // info 普通 server 已有 client 时先断开重连
     if (managed.client) {
       if (config.isBuiltin) {
-        return { serverId: config.id, status: managed.status, toolCount: managed.tools.length };
+        return {
+          serverId: config.id,
+          status: managed.status,
+          toolCount: managed.tools.length,
+          version: managed.version || undefined,
+          tools: managed.tools,
+        };
       }
       await this.disconnect(serverId);
     }
+
+    // info Server 信任机制：stdio server 未信任时不启动子进程
+    if (config.transport === 'stdio' && !config.isTrusted && !config.isBuiltin) {
+      managed.status = 'pending-trust';
+      managed.lastError = '等待用户确认信任';
+      return {
+        serverId: config.id,
+        status: 'pending-trust',
+        error: '等待用户确认信任',
+      };
+    }
+
     return this.doConnect(managed, skipHealthCheck);
   }
 
@@ -268,9 +290,9 @@ class McpClientRuntimeClass {
       // info 连接前挂载通知处理器
       this.setupNotificationHandlers(client, config.id);
 
-      // info 带超时的连接（默认 30s，从 config 读取）
+      // info 带超时的连接（至少 120s，npx 下载包可能较慢）
       // info 若为 SSE/HTTP 且连接失败携带 auth 错误，触发 OAuth 授权流程
-      const timeoutMs = config.timeout || 30_000;
+      const timeoutMs = Math.max(config.timeout || 120_000, 120_000);
       try {
         await Promise.race([
           client.connect(transport),
@@ -306,6 +328,14 @@ class McpClientRuntimeClass {
         serverId: config.id,
         serverName: config.name,
       }));
+
+      // info 获取 server 版本号
+      try {
+        const serverInfo = client.getServerVersion();
+        managed.version = serverInfo?.version || null;
+      } catch {
+        managed.version = null;
+      }
 
       // info 发现资源
       managed.resources = await this.listDiscoveredResources(config.id);
@@ -409,6 +439,14 @@ class McpClientRuntimeClass {
   ): Promise<McpCallToolResponse> {
     const managed = this.servers.get(serverId);
     if (!managed || !managed.client) throw new Error(`MCP server ${serverId} 未连接`);
+
+    // info 工具级管理：检查该工具是否被禁用
+    if (managed.config.disabledTools?.includes(toolName)) {
+      return {
+        content: [{ type: 'text', text: `工具 "${toolName}" 已被禁用` }],
+        isError: true,
+      };
+    }
 
     const ctrl = new AbortController();
     const toolCallId = callId || `call_${Date.now()}`;
@@ -585,6 +623,16 @@ class McpClientRuntimeClass {
       managed.reconnectTimer = null;
       await this.doConnect(managed);
     }, delay);
+  }
+
+  // info 信任 server 并自动连接
+  async trustServer(serverId: string): Promise<McpServerRuntimeInfo> {
+    await McpServerStore.updateConfig(serverId, { isTrusted: true });
+    const managed = this.servers.get(serverId);
+    if (managed) {
+      managed.config.isTrusted = true;
+    }
+    return this.connect(serverId);
   }
 
   async shutdown(): Promise<void> {

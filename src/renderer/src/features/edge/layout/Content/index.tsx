@@ -1,6 +1,5 @@
 import React, { memo, useCallback, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { AiPanelLayout } from '../../../../components/ai/shared';
 import type { CapturedElement } from '../../components/AiSidebar/types';
 import { useWebViewControl } from '../../hooks/useWebViewControl';
@@ -83,7 +82,7 @@ const ContentWrapper = styled.div`
   flex-direction: column;
   flex: 1;
   overflow: hidden;
-  background-color: ${Color.BackgroundPrimary};
+  background-color: var(--background-primary);
   position: relative;
 `;
 

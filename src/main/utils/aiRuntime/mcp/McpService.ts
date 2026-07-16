@@ -208,6 +208,19 @@ export async function retryMcpServer(serverId: string): Promise<McpServerRuntime
   return result;
 }
 
+// info 信任 server（stdio 安全门控确认后调用）
+export async function trustMcpServer(serverId: string): Promise<McpServerRuntimeInfo> {
+  const result = await McpClientRuntime.trustServer(serverId);
+  if (result.status === 'connected') {
+    try {
+      await registerMcpTools(serverId);
+    } catch (err) {
+      aiLogger.error(`[McpService] 信任后注册工具失败: ${String(err)}`);
+    }
+  }
+  return result;
+}
+
 // info 获取运行时状态
 export function getMcpRuntimeInfo(
   serverId: string,

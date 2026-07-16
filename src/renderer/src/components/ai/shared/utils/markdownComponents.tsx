@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unused-vars */
 // info Markdown 自定义渲染组件映射
 // info 供 SafeMarkdown / XMarkdown 的 components prop 使用
 // info code 组件按 lang 分发：mermaid → MermaidBlock / folder → FolderTree / sources → SourcesList
@@ -40,12 +41,14 @@ export const markdownComponents = {
     className,
     children,
     streamStatus,
+    block,
     ...props
   }: {
     inline?: boolean;
     className?: string;
     children?: React.ReactNode;
     streamStatus?: 'loading' | 'done';
+    block?: boolean;
   }) => {
     // info 从 className 中提取语言标识（格式：language-javascript）
     const match = /language-(\w+)/.exec(className ?? '');
@@ -86,16 +89,37 @@ export const markdownComponents = {
       </CodeHighlighter>
     );
   },
-  // info 标题元素（默认渲染）
-  h1: ({ children, ...props }: { children?: React.ReactNode }) => (
-    <h1 {...props}>{children}</h1>
-  ),
-  h2: ({ children, ...props }: { children?: React.ReactNode }) => (
-    <h2 {...props}>{children}</h2>
-  ),
-  h3: ({ children, ...props }: { children?: React.ReactNode }) => (
-    <h3 {...props}>{children}</h3>
-  ),
+  // info 标题元素 — 过滤掉 markdown 解析器注入的非 DOM 属性
+  h1: ({
+    children,
+    streamStatus,
+    domNode,
+    ...props
+  }: {
+    children?: React.ReactNode;
+    streamStatus?: string;
+    domNode?: unknown;
+  }) => <h1 {...props}>{children}</h1>,
+  h2: ({
+    children,
+    streamStatus,
+    domNode,
+    ...props
+  }: {
+    children?: React.ReactNode;
+    streamStatus?: string;
+    domNode?: unknown;
+  }) => <h2 {...props}>{children}</h2>,
+  h3: ({
+    children,
+    streamStatus,
+    domNode,
+    ...props
+  }: {
+    children?: React.ReactNode;
+    streamStatus?: string;
+    domNode?: unknown;
+  }) => <h3 {...props}>{children}</h3>,
   // info 链接（新窗口打开）
   a: Link,
 };

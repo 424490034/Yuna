@@ -1,7 +1,7 @@
 // info MCP Server 详情抽屉
 // info 展示连接状态、工具列表、资源列表、提示模板、运行日志
 import React, { useCallback, useEffect, useState } from 'react';
-import { Tag, Empty, Button, Tabs } from 'antd';
+import { Tag, Empty, Button, Tabs, Descriptions, Card, Typography, message } from 'antd';
 import {
   ToolOutlined,
   FileOutlined,
@@ -19,8 +19,10 @@ import {
   useMcpListResources,
   useMcpListPrompts,
   useMcpGetServerLogs,
+  useMcpUpdateServer,
 } from '../../../../../apis/aiRuntime/mcp';
 import type { McpServerConfig, McpServerRuntimeInfo } from '../../../../../../../main/utils/aiRuntime/mcp/types';
+import { McpToolTable } from './McpToolTable';
 
 // info 容器
 const Wrapper = styled.div`
@@ -29,40 +31,30 @@ const Wrapper = styled.div`
   gap: 16px;
 `;
 
-// info 信息行
-const InfoRow = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: ${FontSize.Medium};
-  color: ${Color.TextColor};
-`;
+// info 资源/提示模板卡片项
+const CardItem = styled.div`
+  padding: 8px 0;
+  border-bottom: 1px solid ${Color.BorderColorTwo};
 
-// info 工具项
-const ToolItem = styled.div`
-  padding: 10px 14px;
-  border-radius: 8px;
-  border: 1px solid ${Color.BorderColorTwo};
-  background: ${Color.BackgroundPrimary};
-  transition: all 0.2s;
-
-  &:hover {
-    border-color: ${Color.Primary};
+  &:last-child {
+    border-bottom: none;
   }
 `;
 
-const ToolName = styled.div`
+const CardItemName = styled(Typography.Text)`
   font-weight: ${FontWeight.Medium};
   color: ${Color.TextColor};
   font-size: ${FontSize.Medium};
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 `;
 
-const ToolDesc = styled.div`
+const CardItemDesc = styled(Typography.Text)`
   font-size: ${FontSize.Small};
   color: ${Color.TextSecondary};
+  display: block;
 `;
 
+// info 日志行
 const LogLine = styled.div`
   font-family: 'Monaco', 'Menlo', monospace;
   font-size: 11px;
@@ -114,6 +106,8 @@ export const McpServerDetailDrawer: React.FC<McpServerDetailDrawerProps> = ({
   const [listResourcesResult, listResourcesFetch] = useMcpListResources();
   const [listPromptsResult, listPromptsFetch] = useMcpListPrompts();
   const [getServerLogsResult, getServerLogsFetch] = useMcpGetServerLogs();
+  // info 更新 server 配置(用于工具开关持久化)
+  const [, updateServer] = useMcpUpdateServer();
   const [activeTab, setActiveTab] = useState('tools');
 
   const serverId = server?.id;
@@ -137,24 +131,100 @@ export const McpServerDetailDrawer: React.FC<McpServerDetailDrawerProps> = ({
   const prompts = listPromptsResult?.data?.data?.prompts || [];
   const logs = getServerLogsResult?.data?.data?.logs || [];
 
+  // info 从 server 配置读取工具开关状态
+  const disabledTools = server?.disabledTools ?? [];
+  const disabledAutoApproveTools = server?.disabledAutoApproveTools ?? [];
+
+  // info 切换工具启用状态
+  const handleToggleDisabled = useCallback(
+    async (toolName: string, disabled: boolean) => {
+      if (!serverId || !server) return;
+      // info 计算新的禁用列表
+      const nextDisabled = disabled
+        ? Array.from(new Set([...disabledTools, toolName]))
+        : disabledTools.filter((n) => n !== toolName);
+      try {
+        await updateServer({
+          data: { serverId, patch: { disabledTools: nextDisabled } },
+        });
+      } catch (err) {
+        message.error(
+          `更新工具状态失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    },
+    [serverId, server, disabledTools, updateServer],
+  );
+
+  // info 切换工具自动批准状态
+  const handleToggleAutoApprove = useCallback(
+    async (toolName: string, disabled: boolean) => {
+      if (!serverId || !server) return;
+      // info 计算新的禁用列表
+      const nextDisabled = disabled
+        ? Array.from(new Set([...disabledAutoApproveTools, toolName]))
+        : disabledAutoApproveTools.filter((n) => n !== toolName);
+      try {
+        await updateServer({
+          data: { serverId, patch: { disabledAutoApproveTools: nextDisabled } },
+        });
+      } catch (err) {
+        message.error(
+          `更新自动批准状态失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    },
+    [serverId, server, disabledAutoApproveTools, updateServer],
+  );
+
+  // info 工具 Tab 内容
+  const renderToolsTab = () => {
+    if (tools.length === 0) {
+      return <Empty description="无工具" />;
+    }
+    return (
+      <McpToolTable
+        serverId={serverId ?? ''}
+        tools={tools}
+        disabledTools={disabledTools}
+        disabledAutoApproveTools={disabledAutoApproveTools}
+        onToggleDisabled={handleToggleDisabled}
+        onToggleAutoApprove={handleToggleAutoApprove}
+      />
+    );
+  };
+
+  // info 渲染资源/提示模板列表项
+  const renderResourceOrPrompt = (items: Array<{ uri?: string; name: string; description?: string; mimeType?: string; arguments?: Array<{ name: string }> }>, isPrompt = false) => {
+    return (
+      <Card size="small" style={{ background: 'transparent' }}>
+        {items.map((item) => (
+          <CardItem key={isPrompt ? item.name : item.uri || item.name}>
+            <CardItemName strong>{item.name}</CardItemName>
+            {item.description && <CardItemDesc type="secondary">{item.description}</CardItemDesc>}
+            <div style={{ marginTop: 4, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              {!isPrompt && item.mimeType && (
+                <Tag style={{ fontSize: 10, margin: 0 }}>{item.mimeType}</Tag>
+              )}
+              {isPrompt && item.arguments && item.arguments.length > 0 && (
+                item.arguments.map((a) => (
+                  <Tag key={a.name} style={{ fontSize: 10, margin: 0 }}>{a.name}</Tag>
+                ))
+              )}
+            </div>
+          </CardItem>
+        ))}
+      </Card>
+    );
+  };
+
   const tabItems = [
     {
       key: 'tools',
       label: (
         <span><ToolOutlined /> 工具 ({tools.length})</span>
       ),
-      children: tools.length === 0 ? (
-        <Empty description="无工具" />
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {tools.map((t) => (
-            <ToolItem key={t.name}>
-              <ToolName>{t.name}</ToolName>
-              {t.description && <ToolDesc>{t.description}</ToolDesc>}
-            </ToolItem>
-          ))}
-        </div>
-      ),
+      children: renderToolsTab(),
     },
     {
       key: 'resources',
@@ -164,15 +234,7 @@ export const McpServerDetailDrawer: React.FC<McpServerDetailDrawerProps> = ({
       children: resources.length === 0 ? (
         <Empty description="无资源" />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {resources.map((r: { uri: string; name?: string; description?: string; mimeType?: string }) => (
-            <ToolItem key={r.uri}>
-              <ToolName>{r.name || r.uri}</ToolName>
-              {r.description && <ToolDesc>{r.description}</ToolDesc>}
-              <Tag style={{ marginTop: 4, fontSize: 10 }}>{r.mimeType || 'unknown'}</Tag>
-            </ToolItem>
-          ))}
-        </div>
+        renderResourceOrPrompt(resources as Array<{ uri?: string; name: string; description?: string; mimeType?: string }>)
       ),
     },
     {
@@ -183,21 +245,7 @@ export const McpServerDetailDrawer: React.FC<McpServerDetailDrawerProps> = ({
       children: prompts.length === 0 ? (
         <Empty description="无提示模板" />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {prompts.map((p: { name: string; description?: string; arguments?: Array<{ name: string }> }) => (
-            <ToolItem key={p.name}>
-              <ToolName>{p.name}</ToolName>
-              {p.description && <ToolDesc>{p.description}</ToolDesc>}
-              {p.arguments && p.arguments.length > 0 && (
-                <div style={{ marginTop: 4, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                  {p.arguments.map((a) => (
-                    <Tag key={a.name} style={{ fontSize: 10 }}>{a.name}</Tag>
-                  ))}
-                </div>
-              )}
-            </ToolItem>
-          ))}
-        </div>
+        renderResourceOrPrompt(prompts as Array<{ name: string; description?: string; arguments?: Array<{ name: string }> }>, true)
       ),
     },
     {
@@ -228,7 +276,7 @@ export const McpServerDetailDrawer: React.FC<McpServerDetailDrawerProps> = ({
       title={server ? server.name : 'Server 详情'}
       open={open}
       onClose={onClose}
-      width={520}
+      width={560}
       extra={
         <Button size="small" icon={<ReloadOutlined />} onClick={loadData}>
           刷新
@@ -236,15 +284,55 @@ export const McpServerDetailDrawer: React.FC<McpServerDetailDrawerProps> = ({
       }
     >
       <Wrapper>
+        {/* info 使用 Descriptions 展示 Server 基本信息 */}
         {server && (
-          <InfoRow>
-            <Tag>{server.transport}</Tag>
-            <span>{server.command || server.baseUrl}</span>
-          </InfoRow>
+          <Descriptions
+            size="small"
+            column={1}
+            bordered
+            style={{ marginBottom: 0 }}
+          >
+            <Descriptions.Item label="传输类型">
+              <Tag>{server.transport}</Tag>
+            </Descriptions.Item>
+            <Descriptions.Item label="地址">
+              <Typography.Text copyable style={{ fontSize: FontSize.Small }}>
+                {server.command || server.baseUrl || server.builtinId || '--'}
+              </Typography.Text>
+            </Descriptions.Item>
+            {server.args && server.args.length > 0 && (
+              <Descriptions.Item label="参数">
+                <Typography.Text style={{ fontSize: FontSize.Small }}>
+                  {server.args.join(' ')}
+                </Typography.Text>
+              </Descriptions.Item>
+            )}
+            {runtime?.version && (
+              <Descriptions.Item label="版本">
+                <Tag color="blue">v{runtime.version}</Tag>
+              </Descriptions.Item>
+            )}
+            {runtime?.status && (
+              <Descriptions.Item label="状态">
+                <Tag color={runtime.status === 'connected' ? 'success' : runtime.status === 'error' ? 'error' : 'default'}>
+                  {runtime.status}
+                </Tag>
+              </Descriptions.Item>
+            )}
+            {runtime?.toolCount !== undefined && (
+              <Descriptions.Item label="工具数">
+                {runtime.toolCount}
+              </Descriptions.Item>
+            )}
+          </Descriptions>
         )}
+        {/* info 运行时错误 */}
         {runtime && runtime.error && (
-          <div style={{ color: Color.Error, fontSize: FontSize.Small }}>{runtime.error}</div>
+          <Typography.Text type="danger" style={{ fontSize: FontSize.Small }}>
+            {runtime.error}
+          </Typography.Text>
         )}
+        {/* info Tab 切换 */}
         <Tabs activeKey={activeTab} onChange={setActiveTab} items={tabItems} />
       </Wrapper>
     </Drawer>

@@ -1,18 +1,20 @@
-// info MessageOutline 样式 — 消息大纲/目录导航样式
+// info MessageOutline 样式 — 消息大纲/目录导航样式（浮动卡片模式）
 
 import styled from 'styled-components';
 import { FontSize } from '../../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../../styles/FontWeight';
+import { Radius } from '../../../../../../styles/Radius';
 
-/** 大纲容器 */
-export const OutlineContainer = styled.div`
-  position: sticky;
-  top: 0;
-  max-height: 100%;
-  overflow-y: auto;
+/** 大纲容器 — 浮动卡片，粘性定位在气泡右侧 */
+export const OutlineContainer = styled.div<{ $visible: boolean }>`
+  min-width: 160px;
+  max-width: 240px;
   padding: 8px 0;
-  border-left: 2px solid var(--border-color);
-  margin-left: 8px;
+  background: var(--card);
+  border: 1px solid var(--border-color);
+  border-radius: ${Radius.Medium};
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  display: ${({ $visible }) => ($visible ? 'block' : 'none')};
 `;
 
 /** 大纲标题 */

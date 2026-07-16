@@ -87,6 +87,7 @@ export const MessageOutline: React.FC<MessageOutlineProps> = ({
   text,
   onNavigate,
   maxItems = DEFAULT_MAX_ITEMS,
+  visible = false,
 }) => {
   // info 提取标题
   const outlineItems = useMemo(() => {
@@ -95,7 +96,10 @@ export const MessageOutline: React.FC<MessageOutlineProps> = ({
   }, [text, maxItems]);
 
   // info 锚点 ID 列表
-  const anchorIds = useMemo(() => outlineItems.map((item) => item.anchorId), [outlineItems]);
+  const anchorIds = useMemo(
+    () => outlineItems.map((item) => item.anchorId),
+    [outlineItems],
+  );
 
   // info 当前活跃标题
   const activeHeading = useActiveHeading(anchorIds);
@@ -118,7 +122,7 @@ export const MessageOutline: React.FC<MessageOutlineProps> = ({
   }
 
   return (
-    <S.OutlineContainer>
+    <S.OutlineContainer $visible={visible}>
       <S.OutlineTitle>目录</S.OutlineTitle>
       <S.OutlineList>
         {outlineItems.map((item) => (

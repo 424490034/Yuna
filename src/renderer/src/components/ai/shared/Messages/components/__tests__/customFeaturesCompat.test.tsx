@@ -53,6 +53,7 @@ jest.mock('../BubbleContent', () => ({
 // info 导入被测组件
 import { XBubbleFooter } from '../XBubble/XBubbleFooter';
 import { XBubble } from '../XBubble/XBubble';
+import { XBubbleFooterActionProvider } from '../XBubble/XBubbleFooterActionContext';
 import { ConversationToolbar } from '../../../ConversationToolbar';
 import { AiDisplayToggle } from '../../../AiDisplayToggle';
 import { AiFloatingButton } from '../../../AiFloatingButton';
@@ -100,11 +101,12 @@ describe('12.2 extraActions 路由', () => {
   it('XBubbleFooter 点击自定义 action 调用 onCustomAction', () => {
     const onCustomAction = jest.fn();
     render(
-      <XBubbleFooter
-        message={mockUserMessage}
-        extraActions={[{ key: 'share', label: '分享' }]}
-        onCustomAction={onCustomAction}
-      />,
+      <XBubbleFooterActionProvider actions={{ onCustomAction }}>
+        <XBubbleFooter
+          message={mockUserMessage}
+          extraActions={[{ key: 'share', label: '分享' }]}
+        />
+      </XBubbleFooterActionProvider>,
     );
     // info 点击自定义操作按钮
     fireEvent.click(screen.getByTestId('action-share'));
@@ -116,12 +118,13 @@ describe('12.2 extraActions 路由', () => {
   it('XBubble 透传 onCustomAction 到 footer', () => {
     const onCustomAction = jest.fn();
     render(
-      <XBubble
-        message={mockUserMessage}
-        isStreaming={false}
-        extraActions={[{ key: 'bookmark', label: '收藏' }]}
-        onCustomAction={onCustomAction}
-      />,
+      <XBubbleFooterActionProvider actions={{ onCustomAction }}>
+        <XBubble
+          message={mockUserMessage}
+          isStreaming={false}
+          extraActions={[{ key: 'bookmark', label: '收藏' }]}
+        />
+      </XBubbleFooterActionProvider>,
     );
     // info 点击自定义操作按钮
     fireEvent.click(screen.getByTestId('action-bookmark'));
@@ -134,11 +137,11 @@ describe('12.2 extraActions 路由', () => {
     const onCustomAction = jest.fn();
     const onCopy = jest.fn();
     render(
-      <XBubbleFooter
-        message={mockUserMessage}
-        onCopy={onCopy}
-        onCustomAction={onCustomAction}
-      />,
+      <XBubbleFooterActionProvider actions={{ onCopy, onCustomAction }}>
+        <XBubbleFooter
+          message={mockUserMessage}
+        />
+      </XBubbleFooterActionProvider>,
     );
     // info 点击内置复制按钮
     fireEvent.click(screen.getByTestId('action-copy'));

@@ -2,6 +2,8 @@
 pulse_change: refactor-ai-ui-antd-x
 role: technical-design
 canonical_spec: openspec
+archived-with: archive/2026-07-16-refactor-ai-ui-antd-x
+status: archived
 ---
 
 # Design: AI 对话 UI @ant-design/x 重构

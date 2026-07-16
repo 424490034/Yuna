@@ -1,4 +1,5 @@
 // info XBubble 类型定义 — 消息气泡组件 Props 和辅助类型
+// info 操作回调通过 XBubbleFooterActionContext 传递，不再通过 props
 import type { ReactNode } from 'react';
 import type { YuanUIMessage } from '../../../types/message';
 
@@ -15,6 +16,7 @@ export interface XBubbleExtraAction {
 }
 
 // info XBubble 组件 Props
+// info 所有操作回调通过 XBubbleFooterActionContext 获取，不在此处定义
 export interface XBubbleProps {
   // info 消息数据
   message: YuanUIMessage;
@@ -24,30 +26,8 @@ export interface XBubbleProps {
   isLastAssistant?: boolean;
   // info 外部自定义操作项注入到 footer
   extraActions?: XBubbleExtraAction[];
-  // info 复制回调
-  onCopy?: (message: YuanUIMessage) => void;
-  // info 重新生成回调
-  onRegenerate?: (message: YuanUIMessage) => void;
-  // info 翻译回调
-  onTranslate?: (message: YuanUIMessage) => void;
-  // info 编辑回调
-  onEdit?: (message: YuanUIMessage) => void;
-  // info 删除回调
-  onDelete?: (message: YuanUIMessage) => void;
-  // info 新建分支回调（透传给 SiblingNavigator）
+  // info 新建分支回调（透传给 SiblingNavigator）— 保持 prop 传递，非通用操作回调
   onNewBranch?: (message: YuanUIMessage) => void;
-  // info 自定义操作项点击回调 — 透传给 XBubbleFooter，点击非内置操作时触发
-  onCustomAction?: (actionKey: string, message: YuanUIMessage) => void;
-  // info 导出回调
-  onExport?: (message: YuanUIMessage) => void;
-  // info 有用/无用回调
-  onLike?: (message: YuanUIMessage) => void;
-  // info 分割回调
-  onSplit?: (message: YuanUIMessage) => void;
-  // info 暂停回调
-  onPause?: (message: YuanUIMessage) => void;
-  // info 模型选择回调
-  onModelSelect?: (message: YuanUIMessage) => void;
-  // info 是否已点赞（用于切换有用/无用图标）
-  liked?: boolean;
+  // info 是否显示骨架屏占位块（流式无内容时在 BubbleContent 内部渲染）
+  showPlaceholder?: boolean;
 }

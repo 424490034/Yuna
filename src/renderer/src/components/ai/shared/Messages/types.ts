@@ -54,12 +54,6 @@ export interface MessagesProps {
   onSaveEdit?: (messageId: string, content: string) => Promise<void>;
   // info 编辑保存并重发回调
   onResendEdit?: (messageId: string, content: string) => Promise<void>;
-  // ========== Task 1: XBubbleFooter 增强 ==========
-  onExport?: (message: YuanUIMessage) => void;
-  onLike?: (message: YuanUIMessage) => void;
-  onSplit?: (message: YuanUIMessage) => void;
-  onPause?: (message: YuanUIMessage) => void;
-  onModelSelect?: (message: YuanUIMessage) => void;
   // ========== Task 2: MultiSelectActionBar 增强 ==========
   onSaveSelected?: () => void;
   onCopySelected?: () => void;
@@ -183,4 +177,9 @@ export interface CitationsListProps {
 // info 分组条目类型
 export type GroupedPartEntry =
   | { kind: 'single'; part: YuanMessagePart; index: number }
-  | { kind: 'group'; type: string; parts: YuanMessagePart[]; startIndex: number };
+  | {
+      kind: 'group';
+      type: string;
+      parts: YuanMessagePart[];
+      startIndex: number;
+    };

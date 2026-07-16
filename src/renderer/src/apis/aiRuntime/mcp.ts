@@ -176,6 +176,16 @@ export const useMcpRetry = () =>
     { manual: true },
   );
 
+// info 信任 server（stdio 安全门控确认后调用）
+export const useMcpTrustServer = () =>
+  useRequest<{ data: McpServerRuntimeInfo }, { serverId: string }>(
+    {
+      url: NodeIPCServerUrl.McpTrustServer,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
 // info 内置 server 全局设置类型(与主进程 builtinSettings 对齐)
 type BuiltinMcpSettingsPatch = Record<string, unknown>;
 

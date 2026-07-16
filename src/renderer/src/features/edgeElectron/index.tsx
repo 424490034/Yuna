@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ConfigProvider, theme as antdTheme } from 'antd';
 import { XProvider } from '@ant-design/x';
-import { ConfigProvider, theme } from 'antd';
+import { useUserThemeContext } from '../../providers/userThemeConfig';
+import { Theme } from '../../consts/theme';
 import styled from 'styled-components';
 import {
   EDGE_ELECTRON_DEFAULT_SETTINGS,
@@ -12,7 +14,6 @@ import {
 } from '../../apis/edge/settings';
 import { Content } from '../edge/layout';
 import { useTabManager } from '../edge/hooks/useTabManager';
-import { Color } from '../../styles/Color';
 import { ElectronResizeHandles } from './components/ElectronResizeHandles';
 import { ElectronSettingsPage } from './components/ElectronSettingsPage';
 import { ElectronTitleBar } from './components/ElectronTitleBar';
@@ -25,6 +26,10 @@ import type { EdgeWebViewRef } from '../edge/components/EdgeWebView';
 
 /** Edge Electron 浏览器页面 */
 export const EdgeElectronPage = () => {
+  // info 主题切换
+  const { theme: userTheme } = useUserThemeContext();
+  const algorithm = userTheme === Theme.Dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm;
+
   /** 窗口是否最大化 */
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -208,8 +213,8 @@ export const EdgeElectronPage = () => {
   const currentPage = useMemo(() => {
     return {
       [EdgeElectronPageKey.Browser]: (
-        <ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}>
-          <XProvider theme={{ algorithm: theme.darkAlgorithm }}>
+        <ConfigProvider theme={{ algorithm }}>
+          <XProvider theme={{ algorithm }}>
             <Content
               tabs={tabs}
               activeTabId={activeTabId}
@@ -286,6 +291,7 @@ export const EdgeElectronPage = () => {
     tabs,
     updateTab,
     conversationSessions,
+    algorithm,
   ]);
 
   /** 初始化最大化状态 */
@@ -321,5 +327,5 @@ const ElectronEdgeWrapper = styled.div`
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background-color: ${Color.BackgroundPrimary};
+  background-color: var(--background-primary);
 `;

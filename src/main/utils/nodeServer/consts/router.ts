@@ -955,6 +955,7 @@ export enum NodeIPCServerUrl {
   McpBuiltinUpdateSetting = '/mcp/builtin-update-setting',
   McpRetry = '/mcp/retry',
   McpRestart = '/mcp/restart',
+  McpTrustServer = '/mcp/trust-server',
   McpNpmSearch = '/mcp/npm-search',
 
   // info Feature 设置

@@ -28,6 +28,14 @@ export interface McpServerConfig {
   autoStart: boolean;
   // info 自动批准工具
   autoApproveTools: string[];
+  // info 被禁用的工具名列表（工具级管理）
+  disabledTools: string[];
+  // info 被禁用自动批准的工具名列表
+  disabledAutoApproveTools: string[];
+  // info 是否已信任（stdio Server 安全门控，首次启动需确认）
+  isTrusted: boolean;
+  // info 排序权重（数字越小越靠前，默认 0）
+  sortOrder: number;
   // info 启用状态
   isActive: boolean;
   // info 共享给 OpenClaw
@@ -62,7 +70,8 @@ export type McpServerRuntimeState =
   | 'connected'
   | 'reconnecting'
   | 'crashed'
-  | 'error';
+  | 'error'
+  | 'pending-trust';
 
 // info 运行时状态信息
 export interface McpServerRuntimeInfo {
@@ -74,6 +83,10 @@ export interface McpServerRuntimeInfo {
   toolCount?: number;
   // info 错误信息
   error?: string;
+  // info Server 版本号（connected 时有效）
+  version?: string;
+  // info 完整工具列表（含 inputSchema，connected 时有效）
+  tools?: McpTool[];
 }
 
 // info MCP 列表 API 响应

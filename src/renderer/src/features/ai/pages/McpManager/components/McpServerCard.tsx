@@ -1,6 +1,6 @@
 // info MCP Server 卡片组件
-import React, { useCallback } from 'react';
-import { Button, Tag, Tooltip, Popconfirm } from 'antd';
+import React, { useCallback, useState } from 'react';
+import { Card, Badge, Tag, Tooltip, Popconfirm, Button, Typography, Space, message } from 'antd';
 import {
   EditOutlined,
   DeleteOutlined,
@@ -13,47 +13,20 @@ import {
   DatabaseOutlined,
   ReloadOutlined,
   SettingOutlined,
+  SafetyCertificateOutlined,
 } from '@ant-design/icons';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
-import { FontWeight } from '../../../../../styles/FontWeight';
 import type {
   McpServerConfig,
   McpServerRuntimeInfo,
 } from '../../../../../../../main/utils/aiRuntime/mcp/types';
+import { useMcpTrustServer } from '../../../../../apis/aiRuntime/mcp';
 import { BuiltinBadge } from './BuiltinBadge';
+import { TrustConfirmModal } from './TrustConfirmModal';
 
-// info 卡片容器
-const CardWrapper = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  border-radius: 12px;
-  border: 1px solid ${Color.BorderColorTwo};
-  background: rgba(255, 255, 255, 0.6);
-  backdrop-filter: blur(10px);
-  transition: all 0.2s ease;
-  gap: 16px;
-
-  &:hover {
-    border-color: ${Color.BorderPrimary};
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-  }
-`;
-
-// info 左侧信息
-const InfoSection = styled.div`
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  flex: 1;
-  overflow: hidden;
-  min-width: 0;
-`;
-
-// info 图标
+// info 卡片图标
 const ServerIcon = styled.div<{ $connected: boolean }>`
   width: 40px;
   height: 40px;
@@ -85,23 +58,7 @@ const NameRow = styled.div`
   display: flex;
   align-items: center;
   gap: 8px;
-`;
-
-// info 名称
-const ServerName = styled.span`
-  font-size: ${FontSize.Large};
-  font-weight: ${FontWeight.Medium};
-  color: ${Color.TextColor};
-`;
-
-// info 传输类型标签
-const TransportTag = styled.span`
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 10px;
-  background: ${Color.BackgroundPrimary};
-  color: ${Color.TextSecondary};
-  border: 1px solid ${Color.BorderColorTwo};
+  flex-wrap: wrap;
 `;
 
 // info 详情行
@@ -116,35 +73,45 @@ const DetailRow = styled.div`
   text-overflow: ellipsis;
 `;
 
-// info 状态标签
-const StatusBadge = styled.span<{ $status: string }>`
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 10px;
-  font-size: 11px;
-  font-weight: ${FontWeight.Medium};
-  color: ${(props) =>
-    props.$status === 'connected'
-      ? Color.Success
-      : props.$status === 'connecting' || props.$status === 'reconnecting'
-        ? Color.Warning
-        : Color.TextDesc};
-  background: ${(props) =>
-    props.$status === 'connected'
-      ? 'rgba(82,196,26,0.1)'
-      : props.$status === 'connecting' || props.$status === 'reconnecting'
-        ? 'rgba(250,173,20,0.1)'
-        : Color.BackgroundPrimary};
-`;
-
-// info 右侧操作
-const ActionsSection = styled.div`
+// info 操作栏容器 — 靠右对齐
+const ActionBar = styled.div`
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
+  justify-content: flex-end;
+  padding: 4px 12px;
+`;
+
+// info 卡片样式覆盖
+const StyledCard = styled(Card)<{ $connected: boolean }>`
+  border-radius: 12px;
+  border: 1px solid ${(props) => (props.$connected ? Color.BorderPrimary : Color.BorderColorTwo)};
+  transition: all 0.2s ease;
+
+  &:hover {
+    border-color: ${Color.BorderPrimary};
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+  }
+
+  .ant-card-body {
+    padding: 16px 20px;
+  }
+
+  .ant-card-actions {
+    border-radius: 0 0 12px 12px;
+    background: transparent;
+
+    li {
+      text-align: right;
+    }
+  }
+`;
+
+// info 信任按钮（黄色警示）
+const TrustButton = styled(Button)`
+  &.ant-btn-primary {
+    background-color: ${Color.Warning};
+    border-color: ${Color.Warning};
+  }
 `;
 
 // info 状态文本映射
@@ -155,12 +122,26 @@ const STATUS_LABELS: Record<string, string> = {
   reconnecting: '重连中',
   crashed: '已崩溃',
   error: '配置错误',
+  'pending-trust': '待信任',
+};
+
+// info 状态对应的 Badge 类型
+const STATUS_BADGE_MAP: Record<string, 'success' | 'warning' | 'error' | 'default' | 'processing'> = {
+  connected: 'success',
+  connecting: 'warning',
+  reconnecting: 'warning',
+  disconnected: 'default',
+  error: 'error',
+  crashed: 'error',
+  'pending-trust': 'processing',
 };
 
 // info 组件 Props
 interface McpServerCardProps {
   server: McpServerConfig;
   runtime?: McpServerRuntimeInfo;
+  // info 当前正在连接的 serverId（控制按钮 loading 状态）
+  connectingServerId?: string | null;
   onEdit: (server: McpServerConfig) => void;
   onDelete: (serverId: string) => void;
   onToggleConnect: (serverId: string, currentStatus: string) => void;
@@ -184,6 +165,7 @@ const TRANSPORT_ICONS: Record<string, React.ReactNode> = {
 export const McpServerCard: React.FC<McpServerCardProps> = ({
   server,
   runtime,
+  connectingServerId,
   onEdit,
   onDelete,
   onToggleConnect,
@@ -192,11 +174,21 @@ export const McpServerCard: React.FC<McpServerCardProps> = ({
   needsConfig,
   onConfig,
 }) => {
+  // info 信任弹窗状态
+  const [trustModalOpen, setTrustModalOpen] = useState(false);
+  // info 信任确认加载中
+  const [trustLoading, setTrustLoading] = useState(false);
+  // info 信任 server hook
+  const [, trustServer] = useMcpTrustServer();
+
   // info 内置 server 标识(不可启停/删除/编辑)
   const isBuiltin = Boolean(server.isBuiltin);
   const status = runtime?.status ?? 'disconnected';
   const isConnected = status === 'connected';
+  const isPendingTrust = status === 'pending-trust';
+  const isConnecting = status === 'connecting' || connectingServerId === server.id;
   const statusLabel = STATUS_LABELS[status] || status;
+  const badgeStatus = STATUS_BADGE_MAP[status] || 'default';
 
   const handleEdit = useCallback(() => onEdit(server), [server, onEdit]);
   const handleDelete = useCallback(
@@ -221,134 +213,216 @@ export const McpServerCard: React.FC<McpServerCardProps> = ({
     }
   }, [onConfig, server.builtinId]);
 
-  return (
-    <CardWrapper>
-      <InfoSection>
-        <ServerIcon $connected={isConnected}>
-          {TRANSPORT_ICONS[server.transport] || <ApiOutlined />}
-        </ServerIcon>
-        <TextSection>
-          <NameRow>
-            <ServerName>{server.name}</ServerName>
-            {isBuiltin && <BuiltinBadge />}
-            {needsConfig && (
-              <Tag color="error" style={{ margin: 0, fontSize: 10 }}>
-                需配置
-              </Tag>
-            )}
-            <TransportTag>{server.transport}</TransportTag>
-            <StatusBadge $status={status}>{statusLabel}</StatusBadge>
-            {isConnected && runtime?.toolCount !== undefined && (
-              <span style={{ fontSize: 11, color: Color.TextDesc }}>
-                {runtime.toolCount} 个工具
-              </span>
-            )}
-          </NameRow>
-          <DetailRow>
-            {server.transport === 'stdio' ? (
-              <span>
-                {server.command} {server.args?.join(' ')}
-              </span>
-            ) : server.transport === 'inMemory' ? (
-              <span>{server.builtinId || '进程内内置 server'}</span>
-            ) : (
-              <span>{server.baseUrl}</span>
-            )}
-          </DetailRow>
-          <DetailRow>
-            {server.autoStart && (
-              <Tag color="green" style={{ margin: 0, fontSize: 10 }}>
-                自动连接
-              </Tag>
-            )}
-            {server.source === 'imported' && (
-              <Tag color="purple" style={{ margin: 0, fontSize: 10 }}>
-                已导入
-              </Tag>
-            )}
-            {server.source === 'market' && (
-              <Tag color="cyan" style={{ margin: 0, fontSize: 10 }}>
-                市场
-              </Tag>
-            )}
-            {server.shareWithOpenclaw && (
-              <Tag color="blue" style={{ margin: 0, fontSize: 10 }}>
-                OpenClaw 共享
-              </Tag>
-            )}
-          </DetailRow>
-        </TextSection>
-      </InfoSection>
+  // info 打开信任确认弹窗
+  const handleOpenTrust = useCallback(() => {
+    setTrustModalOpen(true);
+  }, []);
 
-      <ActionsSection>
-        <Tooltip
-          title={
-            isBuiltin
-              ? '内置 server 不可手动启停'
-              : isConnected
-                ? '断开'
-                : '连接'
-          }
-        >
-          <Button
-            size="small"
-            type={isConnected ? 'default' : 'primary'}
-            icon={isConnected ? <DisconnectOutlined /> : <LinkOutlined />}
-            onClick={handleToggle}
-            danger={isConnected}
-            disabled={isBuiltin || status === 'connecting'}
-          >
-            {isConnected ? '断开' : '连接'}
-          </Button>
-        </Tooltip>
-        <Tooltip title="详情">
-          <Button
-            size="small"
-            icon={<EyeOutlined />}
-            onClick={handleShowDetail}
-          />
-        </Tooltip>
-        {needsConfig && (
-          <Tooltip title="配置 API Key">
-            <Button size="small" icon={<SettingOutlined />} onClick={handleConfig}>
-              配置
-            </Button>
-          </Tooltip>
-        )}
-        <Tooltip title={isBuiltin ? '内置 server 不可编辑' : '编辑'}>
-          <Button
-            size="small"
-            icon={<EditOutlined />}
-            onClick={handleEdit}
-            disabled={isBuiltin}
-          />
-        </Tooltip>
-        <Tooltip title={isBuiltin ? '内置 server 不可重启' : '重启'}>
-          <Button
-            size="small"
-            icon={<ReloadOutlined />}
-            onClick={handleRestart}
-            disabled={isBuiltin}
-          />
-        </Tooltip>
-        <Popconfirm
-          title="确认删除"
-          description={`确定要删除 ${server.name} 吗？`}
-          onConfirm={handleDelete}
-          okText="确认"
-          cancelText="取消"
-          disabled={isBuiltin}
-        >
-          <Tooltip title={isBuiltin ? '内置 server 不可删除' : '删除'}>
-            <Button
-              size="small"
-              danger
-              icon={<DeleteOutlined />}
-              disabled={isBuiltin}
-            />
-          </Tooltip>
-        </Popconfirm>
-      </ActionsSection>
-    </CardWrapper>
+  // info 取消信任
+  const handleCancelTrust = useCallback(() => {
+    setTrustModalOpen(false);
+  }, []);
+
+  // info 确认信任 server
+  const handleConfirmTrust = useCallback(async () => {
+    setTrustLoading(true);
+    try {
+      const resp = await trustServer({ data: { serverId: server.id } });
+      const info = resp?.data?.data;
+      if (info?.status === 'connected') {
+        setTrustModalOpen(false);
+        message.success('已信任并连接成功');
+      } else if (info?.status === 'pending-trust') {
+        message.info('信任已确认，等待连接...');
+      } else if (info?.status === 'error') {
+        message.error(info.error || '信任失败，请检查配置');
+      } else {
+        setTrustModalOpen(false);
+        message.success('已信任');
+      }
+    } catch (err) {
+      message.error(
+        `信任失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setTrustLoading(false);
+    }
+  }, [server.id, trustServer]);
+
+  // info 传输类型标签颜色
+  const transportTagColor =
+    server.transport === 'stdio'
+      ? 'default'
+      : server.transport === 'sse'
+        ? 'blue'
+        : server.transport === 'streamableHttp'
+          ? 'purple'
+          : 'green';
+
+  return (
+    <>
+      <StyledCard
+        $connected={isConnected}
+        size="small"
+        actions={[
+          <ActionBar key="actions">
+            <Space size={4} wrap>
+              <Tooltip
+                title={
+                  isBuiltin
+                    ? '内置 server 不可手动启停'
+                    : isConnected
+                      ? '断开'
+                      : '连接'
+                }
+              >
+                <Button
+                  size="small"
+                  type={isConnected ? 'default' : 'primary'}
+                  icon={isConnected ? <DisconnectOutlined /> : <LinkOutlined />}
+                  onClick={handleToggle}
+                  danger={isConnected}
+                  loading={isConnecting}
+                  disabled={isBuiltin || isConnecting || isPendingTrust}
+                >
+                  {isConnected ? '断开' : '连接'}
+                </Button>
+              </Tooltip>
+              {/* info 待信任状态:显示信任按钮(黄色警示) */}
+              {isPendingTrust && (
+                <Tooltip title="此 Server 需要确认信任后才能启动">
+                  <TrustButton
+                    size="small"
+                    type="primary"
+                    icon={<SafetyCertificateOutlined />}
+                    onClick={handleOpenTrust}
+                  >
+                    信任
+                  </TrustButton>
+                </Tooltip>
+              )}
+              <Tooltip title="详情">
+                <Button
+                  size="small"
+                  icon={<EyeOutlined />}
+                  onClick={handleShowDetail}
+                />
+              </Tooltip>
+              {needsConfig && (
+                <Tooltip title="配置 API Key">
+                  <Button size="small" icon={<SettingOutlined />} onClick={handleConfig}>
+                    配置
+                  </Button>
+                </Tooltip>
+              )}
+              <Tooltip title={isBuiltin ? '内置 server 不可编辑' : '编辑'}>
+                <Button
+                  size="small"
+                  icon={<EditOutlined />}
+                  onClick={handleEdit}
+                  disabled={isBuiltin}
+                />
+              </Tooltip>
+              <Tooltip title={isBuiltin ? '内置 server 不可重启' : '重启'}>
+                <Button
+                  size="small"
+                  icon={<ReloadOutlined />}
+                  onClick={handleRestart}
+                  disabled={isBuiltin}
+                />
+              </Tooltip>
+              <Popconfirm
+                title="确认删除"
+                description={`确定要删除 ${server.name} 吗？`}
+                onConfirm={handleDelete}
+                okText="确认"
+                cancelText="取消"
+                disabled={isBuiltin}
+              >
+                <Tooltip title={isBuiltin ? '内置 server 不可删除' : '删除'}>
+                  <Button
+                    size="small"
+                    danger
+                    icon={<DeleteOutlined />}
+                    disabled={isBuiltin}
+                  />
+                </Tooltip>
+              </Popconfirm>
+            </Space>
+          </ActionBar>,
+        ]}
+      >
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+          <ServerIcon $connected={isConnected}>
+            {TRANSPORT_ICONS[server.transport] || <ApiOutlined />}
+          </ServerIcon>
+          <TextSection>
+            <NameRow>
+              <Typography.Text strong style={{ fontSize: FontSize.Large }}>
+                {server.name}
+              </Typography.Text>
+              {isBuiltin && <BuiltinBadge />}
+              {needsConfig && (
+                <Tag color="error" style={{ margin: 0, fontSize: 10 }}>
+                  需配置
+                </Tag>
+              )}
+              <Tag color={transportTagColor} style={{ margin: 0, fontSize: 10, lineHeight: '18px' }}>
+                {server.transport}
+              </Tag>
+              <Badge status={badgeStatus} text={statusLabel} />
+              {isConnected && runtime?.toolCount !== undefined && (
+                <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                  {runtime.toolCount} 个工具
+                </Typography.Text>
+              )}
+            </NameRow>
+            <DetailRow>
+              {server.transport === 'stdio' ? (
+                <span>
+                  {server.command} {server.args?.join(' ')}
+                </span>
+              ) : server.transport === 'inMemory' ? (
+                <span>{server.builtinId || '进程内内置 server'}</span>
+              ) : (
+                <span>{server.baseUrl}</span>
+              )}
+            </DetailRow>
+            <DetailRow>
+              {server.autoStart && (
+                <Tag color="green" style={{ margin: 0, fontSize: 10 }}>
+                  自动连接
+                </Tag>
+              )}
+              {server.source === 'imported' && (
+                <Tag color="purple" style={{ margin: 0, fontSize: 10 }}>
+                  已导入
+                </Tag>
+              )}
+              {server.source === 'market' && (
+                <Tag color="cyan" style={{ margin: 0, fontSize: 10 }}>
+                  市场
+                </Tag>
+              )}
+              {server.shareWithOpenclaw && (
+                <Tag color="blue" style={{ margin: 0, fontSize: 10 }}>
+                  OpenClaw 共享
+                </Tag>
+              )}
+            </DetailRow>
+          </TextSection>
+        </div>
+      </StyledCard>
+      {/* info 信任确认弹窗 */}
+      <TrustConfirmModal
+        open={trustModalOpen}
+        serverName={server.name}
+        command={server.command ?? ''}
+        args={server.args ?? []}
+        loading={trustLoading}
+        onConfirm={handleConfirmTrust}
+        onCancel={handleCancelTrust}
+      />
+    </>
   );
 };

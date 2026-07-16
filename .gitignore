@@ -82,6 +82,7 @@ scripts/aihelper/*.txt
 .codegraph/
 docs/remark/
 docs/superpowers/
+.superpowers/
 skills-lock.json
 *.change.yaml
 

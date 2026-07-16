@@ -66,6 +66,11 @@ src/
 - 表单组件提交表单尽可能使用 onFinish，Modal 组件如果仅嵌套 Form，则默认使用 Form 的 shouldShowFooter 对应操作按钮
 - 涉及表单代码生成，应使用 antd Form 表单来进行设计，涉及字段监听可以使用 Form.useWatch
 - **Modal 挂载规则：所有 `Modal.confirm` 及自定义 Modal 组件必须设置 `getContainer` 挂载到当前窗口容器内（`document.getElementById(containerId)`），禁止挂载到 `document.body`，避免被其他窗口遮挡**
+- **Loading 强制规则：所有与后端通信的按钮、表单提交、操作触发的元素，必须在请求期间强制添加 `loading` 状态**
+  - 按钮使用 `Button` 组件的 `loading` prop：`<Button loading={isLoading} onClick={handleSubmit}>`
+  - 自定义触发元素（Dropdown、Menu.Item、Icon 等）需要手动管理 loading 状态并禁用点击
+  - 表单提交按钮在 `onFinish` 执行期间必须处于 loading 状态，防止重复提交
+  - 本质要求：**任何发起后端请求的交互元素，在请求完成前必须让用户感知到"操作正在执行"**，避免用户重复点击导致请求风暴
 
 **请求封装**
 

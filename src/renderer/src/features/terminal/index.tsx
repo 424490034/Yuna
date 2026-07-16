@@ -24,11 +24,17 @@ import { fetchTerminalAiStream } from '../../apis/aiRuntime/terminal';
 import type { TerminalChatRequest } from './shared/types/terminalAi';
 import { useTerminalConversationSessions } from './shared/components/TerminalAiDrawer/hooks/useTerminalConversationSessions';
 import { useTerminalIpc } from './shared/hooks/useTerminalIpc';
-import { ConfigProvider, theme } from 'antd';
+import { ConfigProvider, theme as antdTheme } from 'antd';
 import { XProvider } from '@ant-design/x';
+import { useUserThemeContext } from '../../providers/userThemeConfig';
+import { Theme } from '../../consts/theme';
 
 export const WnTerminal = () => {
   const [moreVisible, setMoreVisible] = useState(false);
+
+  // info 主题切换
+  const { theme: userTheme } = useUserThemeContext();
+  const algorithm = userTheme === Theme.Dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm;
 
   // info 终端内容区域尺寸监听 — 必须挂在 WinContentWrapper 上（不是根容器）
   // info 原因：AI 抽屉打开时根容器宽度不变，但 WinContentWrapper 因 flex 布局被抽屉挤压而变窄
@@ -168,8 +174,8 @@ export const WnTerminal = () => {
   }, [wnapp.hide, wnapp.z]);
 
   return (
-    <ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}>
-      <XProvider theme={{ algorithm: theme.darkAlgorithm }}>
+    <ConfigProvider theme={{ algorithm }}>
+      <XProvider theme={{ algorithm }}>
         <div
           className="wnterm floatTab dpShad relative"
           data-size={wnapp.size}

@@ -127,6 +127,10 @@ export const McpServerFormModal: React.FC<McpServerFormModalProps> = ({
             .map((t) => t.trim())
             .filter(Boolean)
         : [],
+      disabledTools: [],
+      disabledAutoApproveTools: [],
+      isTrusted: false,
+      sortOrder: 0,
       isActive: values.isActive,
       shareWithOpenclaw: values.shareWithOpenclaw,
       timeout: values.timeout,

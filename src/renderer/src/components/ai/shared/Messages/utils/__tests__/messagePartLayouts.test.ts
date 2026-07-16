@@ -7,7 +7,7 @@ import {
   extractToolCallParts,
   extractSubagentParts
 } from '../messagePartLayouts';
-import type { YuanMessagePart } from '../../types/parts';
+import type { YuanMessagePart } from '../../../types/parts';
 
 // 构造文本 part — Result 区
 const makeTextPart = (): YuanMessagePart => ({

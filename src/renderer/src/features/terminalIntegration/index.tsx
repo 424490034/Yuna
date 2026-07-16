@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RGL from 'react-grid-layout';
-import { ConfigProvider, theme } from 'antd';
+import { ConfigProvider, theme as antdTheme } from 'antd';
 import { XProvider } from '@ant-design/x';
+import { useUserThemeContext } from '../../providers/userThemeConfig';
+import { Theme } from '../../consts/theme';
 import styled from 'styled-components';
-import { Color } from '../../styles/Color';
 import { useResizeDetector } from 'react-resize-detector';
 import { TerminalIntegrationResizeHandles } from './components/TerminalIntegrationResizeHandles';
 import { TerminalIntegrationTitleBar } from './components/TerminalIntegrationTitleBar';
@@ -35,6 +36,10 @@ import { useTerminalIpc } from '../terminal/shared/hooks/useTerminalIpc';
 import type { TerminalReadyHandle } from '../../components/Terminal';
 
 export const TerminalIntegrationPage = () => {
+  // 主题切换
+  const { theme: userTheme } = useUserThemeContext();
+  const algorithm = userTheme === Theme.Dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm;
+
   // 窗口是否最大化
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -564,8 +569,8 @@ export const TerminalIntegrationPage = () => {
         aiPanelVisible={layoutMode === 'tab' ? aiDrawerVisible : undefined}
         onAiPanelToggle={layoutMode === 'tab' ? handleTabAiToggle : undefined}
       />
-      <ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}>
-        <XProvider theme={{ algorithm: theme.darkAlgorithm }}>
+      <ConfigProvider theme={{ algorithm }}>
+        <XProvider theme={{ algorithm }}>
           <ContentRow>
             <TerminalContent ref={ref}>
               {layoutMode === 'tab' ? (
@@ -640,7 +645,7 @@ const TerminalIntegrationWrapper = styled.div`
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background-color: ${Color.BackgroundPrimary};
+  background-color: var(--background-primary);
 `;
 
 // info 内容行（终端 + AI 抽屉）

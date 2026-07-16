@@ -1,6 +1,7 @@
 // info V2ChatContent — 新架构编排组件（精简版，接口兼容旧 AiChatPanelProps）
 // info 对标 cherry-studio V2ChatContent，将 F18-F30 全部成果整合为单一入口
 // info 外部 Props 与旧 AiChatPanelProps 兼容，内部使用 Messages + Inputbar + Context 体系
+// info 操作回调通过 XBubbleFooterActionContext 传递，在 V2ChatContent 层将 V2ChatOverrides 映射为 XBubbleFooterActions
 
 import { useCallback, useMemo } from 'react';
 import styled from 'styled-components';
@@ -28,6 +29,9 @@ import type { AiChatPanelConfig } from '../AiChatPanel/types';
 import type { AiChatMessage } from '../hooks/useAiChat';
 // info 复用项目已有的本地路径转 file:// URL 工具（含 encodeURI 编码，安全处理中文/特殊字符文件名）
 import { filePathToFileUrl } from '../../AIMedia/utils/fileUrl';
+// info XBubbleFooter 操作回调 Context — 解耦操作回调与 props 传递
+import { XBubbleFooterActionProvider } from '../Messages/components/XBubble/XBubbleFooterActionContext';
+import type { XBubbleFooterActions } from '../Messages/components/XBubble/XBubbleFooterActionContext';
 
 // info V2ChatContent Props（兼容旧 AiChatPanelProps）
 export interface V2ChatContentProps {
@@ -319,6 +323,32 @@ function V2ChatContentInner({
     localDeleteMessage: onDeleteMessage,
   });
 
+  // info 构建 XBubbleFooterActions — 将 V2ChatOverrides 映射为 XBubbleFooter 操作回调
+  // info 通过 XBubbleFooterActionProvider 向下传递，避免 props 层层传递
+  const footerActions = useMemo<XBubbleFooterActions>(
+    () => ({
+      // info 复制 — 由 XBubbleFooter 内联实现（navigator.clipboard），此处仅作为日志/统计钩子
+      onCopy: () => {},
+      // info 重新生成 — 映射到 V2ChatOverrides.regenerate
+      onRegenerate: (msg: YuanUIMessage) => {
+        overrides.regenerate(msg.id);
+      },
+      // info 编辑 — 进入编辑模式由 XMessageList 本地状态管理，此处为 fallback
+      onEdit: (msg: YuanUIMessage) => {
+        console.warn('[V2ChatContent] edit 进入编辑模式由 XMessageList 本地管理', msg.id);
+      },
+      // info 删除 — 映射到 V2ChatOverrides.deleteMessage
+      onDelete: (msg: YuanUIMessage) => {
+        overrides.deleteMessage(msg.id);
+      },
+      // info 暂停 — 映射到 V2ChatOverrides.pause
+      onPause: () => {
+        overrides.pause();
+      },
+    }),
+    [overrides],
+  );
+
   // info 发送消息处理 — 适配 SendMessagePayload（文本 + 附件 + 能力标记）
   const handleSendMessage = useCallback(
     async (payload: SendMessagePayload) => {
@@ -427,22 +457,24 @@ function V2ChatContentInner({
               {/* info 额外内容（上下文卡片、摘要等） */}
               {config.extraChatAreaContent}
 
-              {/* info 消息列表区域 */}
+              {/* info 消息列表区域 — 包裹 XBubbleFooterActionProvider 提供操作回调 */}
               <MessageArea>
-                <Messages
-                  topicId={topic}
-                  messages={displayMessages}
-                  isStreaming={isStreaming}
-                  loadOlder={loadOlder}
-                  hasOlder={hasOlder}
-                  placeholder={{
-                    welcomeTitle: config.placeholder.welcomeTitle,
-                    welcomeDescription: config.placeholder.welcomeDescription,
-                    promptGroups: config.placeholder.promptGroups,
-                    extractPromptText: config.placeholder.extractPromptText,
-                  }}
-                  onPromptClick={(text) => onSendMessage(text, config.sender.selectedModelId)}
-                />
+                <XBubbleFooterActionProvider actions={footerActions}>
+                  <Messages
+                    topicId={topic}
+                    messages={displayMessages}
+                    isStreaming={isStreaming}
+                    loadOlder={loadOlder}
+                    hasOlder={hasOlder}
+                    placeholder={{
+                      welcomeTitle: config.placeholder.welcomeTitle,
+                      welcomeDescription: config.placeholder.welcomeDescription,
+                      promptGroups: config.placeholder.promptGroups,
+                      extractPromptText: config.placeholder.extractPromptText,
+                    }}
+                    onPromptClick={(text) => onSendMessage(text, config.sender.selectedModelId)}
+                  />
+                </XBubbleFooterActionProvider>
               </MessageArea>
 
               {/* info 输入栏（固定在底部） */}

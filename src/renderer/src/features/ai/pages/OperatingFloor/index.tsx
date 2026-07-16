@@ -3,8 +3,6 @@ import styled from 'styled-components';
 import { UnifiedAiChatPanel } from '../../../../components/ai/shared/UnifiedAiChatPanel';
 import { useAppAiPanel } from './hooks/useAppAiPanel';
 import { useModelSelection } from '../../../openclaw/hooks/useModelSelection';
-import { ConfigProvider, theme } from 'antd';
-import { XProvider } from '@ant-design/x';
 
 const Container = styled.div`
   height: 100%;
@@ -32,21 +30,17 @@ export const OperatingFloor = () => {
   );
 
   return (
-    <ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}>
-      <XProvider theme={{ algorithm: theme.darkAlgorithm }}>
-        <Container>
-          <UnifiedAiChatPanel
-            featureType="app"
-            chat={chat}
-            conversationSessions={conversationSessions}
-            customSendMessage={handleSendMessage}
-            modelMenuItems={modelMenuItems}
-            selectedModelId={selectedModelId}
-            onModelChange={handleModelChange}
-            isVisionModel={isVisionModel}
-          />
-        </Container>
-      </XProvider>
-    </ConfigProvider>
+    <Container>
+      <UnifiedAiChatPanel
+        featureType="app"
+        chat={chat}
+        conversationSessions={conversationSessions}
+        customSendMessage={handleSendMessage}
+        modelMenuItems={modelMenuItems}
+        selectedModelId={selectedModelId}
+        onModelChange={handleModelChange}
+        isVisionModel={isVisionModel}
+      />
+    </Container>
   );
 };

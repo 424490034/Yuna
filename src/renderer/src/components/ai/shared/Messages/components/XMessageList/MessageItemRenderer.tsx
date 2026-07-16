@@ -1,5 +1,6 @@
 // info MessageItemRenderer - 单条消息渲染组件
 // info 从 XMessageList 提取，负责编辑模式、多选模式和正常模式的渲染分支
+// info 操作回调通过 XBubbleFooterActionContext 传递，不再通过 props 层层传递
 import React from 'react';
 import { Checkbox } from 'antd';
 import { XBubble } from '../XBubble/XBubble';
@@ -9,6 +10,7 @@ import type { YuanUIMessage } from '../../../types/message';
 import * as S from './XMessageList.styles';
 
 // info MessageItemRenderer Props 定义
+// info 仅保留数据 props 和编辑相关回调，操作回调通过 XBubbleFooterActionContext 获取
 export interface MessageItemRendererProps {
   // info 消息数据
   message: YuanUIMessage;
@@ -26,18 +28,6 @@ export interface MessageItemRendererProps {
   smoothedContent: string;
   // info 外部自定义操作项
   extraActions?: XBubbleExtraAction[];
-  // info 复制回调
-  onCopy?: (message: YuanUIMessage) => void;
-  // info 重新生成回调
-  onRegenerate?: (message: YuanUIMessage) => void;
-  // info 翻译回调
-  onTranslate?: (message: YuanUIMessage) => void;
-  // info 编辑回调
-  onEdit?: (message: YuanUIMessage) => void;
-  // info 删除回调
-  onDelete?: (message: YuanUIMessage) => void;
-  // info 自定义操作项点击回调 — 透传到 XBubble
-  onCustomAction?: (actionKey: string, message: YuanUIMessage) => void;
   // info 编辑保存回调
   onSaveEdit?: (messageId: string, content: string) => Promise<void>;
   // info 编辑保存并重发回调
@@ -46,17 +36,8 @@ export interface MessageItemRendererProps {
   onCancelEdit?: () => void;
   // info 切换选择回调
   onToggleSelection: (id: string) => void;
-  // ========== Task 1: XBubbleFooter 增强 ==========
-  // info 导出回调
-  onExport?: (message: YuanUIMessage) => void;
-  // info 有用/无用回调
-  onLike?: (message: YuanUIMessage) => void;
-  // info 分割回调
-  onSplit?: (message: YuanUIMessage) => void;
-  // info 暂停回调
-  onPause?: (message: YuanUIMessage) => void;
-  // info 模型选择回调
-  onModelSelect?: (message: YuanUIMessage) => void;
+  // info 是否显示骨架屏占位块（流式无内容时在气泡内容区渲染）
+  showPlaceholder?: boolean;
 }
 
 /**
@@ -72,22 +53,11 @@ export const MessageItemRenderer: React.FC<MessageItemRendererProps> = ({
   selectedIds,
   smoothedContent,
   extraActions,
-  onCopy,
-  onRegenerate,
-  onTranslate,
-  onEdit,
-  onDelete,
-  onCustomAction,
   onSaveEdit,
   onResendEdit,
   onCancelEdit,
   onToggleSelection,
-  // Task 1: XBubbleFooter 增强回调
-  onExport,
-  onLike,
-  onSplit,
-  onPause,
-  onModelSelect,
+  showPlaceholder,
 }) => {
   // info 编辑模式渲染 MessageEditor
   if (message.id === editingId) {
@@ -107,25 +77,14 @@ export const MessageItemRenderer: React.FC<MessageItemRendererProps> = ({
       ? { ...message, content: smoothedContent }
       : message;
 
-  // info 构建 XBubble 元素
+  // info 构建 XBubble 元素 — 操作回调通过 Context 获取，不再通过 props 传递
   const bubble = (
     <XBubble
       message={messageForBubble}
       isStreaming={isLastAssistant && isStreaming}
       isLastAssistant={isLastAssistant}
       extraActions={extraActions}
-      onCopy={onCopy}
-      onRegenerate={onRegenerate}
-      onTranslate={onTranslate}
-      onEdit={onEdit}
-      onDelete={onDelete}
-      onCustomAction={onCustomAction}
-      // Task 1: 传递 XBubbleFooter 增强回调
-      onExport={onExport}
-      onLike={onLike}
-      onSplit={onSplit}
-      onPause={onPause}
-      onModelSelect={onModelSelect}
+      showPlaceholder={showPlaceholder}
     />
   );
 

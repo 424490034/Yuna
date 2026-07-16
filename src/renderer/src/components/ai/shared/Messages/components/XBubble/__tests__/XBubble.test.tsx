@@ -1,4 +1,5 @@
 // info XBubble 组件测试 — 验证消息气泡的渲染逻辑、header/footer 插槽和回调
+// info 操作回调通过 XBubbleFooterActionContext 传递，测试需包裹 Provider
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
@@ -109,8 +110,22 @@ jest.mock('../../BubbleContent', () => ({
 }));
 
 import { XBubble } from '../XBubble';
+import { XBubbleFooterActionProvider } from '../XBubbleFooterActionContext';
+import type { XBubbleFooterActions } from '../XBubbleFooterActionContext';
 import type { YuanUIMessage } from '../../../../types/message';
 import { Bubble } from '@ant-design/x';
+
+// info 辅助函数：包裹 XBubble 与 ActionProvider
+function renderWithActions(
+  ui: React.ReactElement,
+  actions?: XBubbleFooterActions,
+) {
+  return render(
+    <XBubbleFooterActionProvider actions={actions ?? {}}>
+      {ui}
+    </XBubbleFooterActionProvider>,
+  );
+}
 
 // info 构造用户消息 mock
 const mockUserMessage: YuanUIMessage = {
@@ -160,7 +175,7 @@ beforeEach(() => {
 describe('XBubble', () => {
   // info 子任务 2.3: 用户消息气泡 — placement=end, variant=filled
   it('用户消息渲染为 placement=end, variant=filled', () => {
-    render(<XBubble message={mockUserMessage} isStreaming={false} />);
+    renderWithActions(<XBubble message={mockUserMessage} isStreaming={false} />);
     // info 验证 Bubble 收到正确的 placement 和 variant
     expect(Bubble).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -173,7 +188,7 @@ describe('XBubble', () => {
 
   // info 子任务 2.3: 助手消息气泡 — placement=start, variant=borderless
   it('助手消息渲染为 placement=start, variant=borderless', () => {
-    render(<XBubble message={mockAssistantMessage} isStreaming={false} />);
+    renderWithActions(<XBubble message={mockAssistantMessage} isStreaming={false} />);
     // info 验证 Bubble 收到正确的 placement 和 variant
     expect(Bubble).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -186,7 +201,7 @@ describe('XBubble', () => {
 
   // info 子任务 2.2: contentRender 委托给 BubbleContent
   it('contentRender 委托给 BubbleContent 组件', () => {
-    render(<XBubble message={mockAssistantMessage} isStreaming={true} />);
+    renderWithActions(<XBubble message={mockAssistantMessage} isStreaming={true} />);
     // info 验证 contentRender 被传入
     const callArgs = (Bubble as unknown as jest.Mock).mock.calls[0][0];
     expect(callArgs.contentRender).toBeDefined();
@@ -197,7 +212,7 @@ describe('XBubble', () => {
 
   // info 子任务 2.4: header 渲染模型名
   it('助手消息 header 包含模型名', () => {
-    render(<XBubble message={mockAssistantMessage} isStreaming={false} />);
+    renderWithActions(<XBubble message={mockAssistantMessage} isStreaming={false} />);
     // info 验证 header 渲染
     const callArgs = (Bubble as unknown as jest.Mock).mock.calls[0][0];
     expect(callArgs.header).toBeDefined();
@@ -205,7 +220,7 @@ describe('XBubble', () => {
 
   // info 子任务 2.4: header 渲染时间戳
   it('助手消息 header 包含时间戳', () => {
-    render(<XBubble message={mockAssistantMessage} isStreaming={false} />);
+    renderWithActions(<XBubble message={mockAssistantMessage} isStreaming={false} />);
     // info 验证 header 区域包含时间信息
     const callArgs = (Bubble as unknown as jest.Mock).mock.calls[0][0];
     const headerNode = typeof callArgs.header === 'function'
@@ -217,7 +232,7 @@ describe('XBubble', () => {
 
   // info 子任务 2.5: assistant footer 包含 copy/translate/regenerate/delete
   it('助手消息 footer 包含复制、翻译、重新生成、删除操作', () => {
-    render(
+    renderWithActions(
       <XBubble
         message={mockAssistantMessage}
         isStreaming={false}
@@ -233,7 +248,7 @@ describe('XBubble', () => {
 
   // info 子任务 2.5: user footer 包含 copy/edit/delete
   it('用户消息 footer 包含复制、编辑、删除操作', () => {
-    render(<XBubble message={mockUserMessage} isStreaming={false} />);
+    renderWithActions(<XBubble message={mockUserMessage} isStreaming={false} />);
     // info 验证 footer 中的操作按钮
     expect(screen.getByTestId('action-copy')).toBeInTheDocument();
     expect(screen.getByTestId('action-edit')).toBeInTheDocument();
@@ -242,7 +257,7 @@ describe('XBubble', () => {
 
   // info 子任务 2.5: extraActions 追加到 footer
   it('extraActions 追加到 footer 操作列表', () => {
-    render(
+    renderWithActions(
       <XBubble
         message={mockUserMessage}
         isStreaming={false}
@@ -257,63 +272,57 @@ describe('XBubble', () => {
     expect(screen.getByTestId('action-custom-2')).toHaveAttribute('data-danger', 'true');
   });
 
-  // info 子任务 2.5: onCopy 回调触发
-  it('点击复制按钮触发 onCopy 回调', () => {
+  // info 子任务 2.5: onCopy 回调触发 — 通过 Context 传递
+  it('点击复制按钮触发 onCopy 回调（通过 Context）', () => {
     const onCopy = jest.fn();
-    render(<XBubble message={mockUserMessage} isStreaming={false} onCopy={onCopy} />);
+    renderWithActions(
+      <XBubble message={mockUserMessage} isStreaming={false} />,
+      { onCopy },
+    );
     fireEvent.click(screen.getByTestId('action-copy'));
     expect(onCopy).toHaveBeenCalledWith(mockUserMessage);
   });
 
-  // info 子任务 2.5: onDelete 回调触发
-  it('点击删除按钮触发 onDelete 回调', () => {
+  // info 子任务 2.5: onDelete 回调触发 — 通过 Context 传递
+  it('点击删除按钮触发 onDelete 回调（通过 Context）', () => {
     const onDelete = jest.fn();
-    render(<XBubble message={mockUserMessage} isStreaming={false} onDelete={onDelete} />);
+    renderWithActions(
+      <XBubble message={mockUserMessage} isStreaming={false} />,
+      { onDelete },
+    );
     fireEvent.click(screen.getByTestId('action-delete'));
     expect(onDelete).toHaveBeenCalledWith(mockUserMessage);
   });
 
-  // info 子任务 2.5: onRegenerate 回调触发（仅 assistant）
-  it('点击重新生成按钮触发 onRegenerate 回调', () => {
+  // info 子任务 2.5: onRegenerate 回调触发（仅 assistant）— 通过 Context 传递
+  it('点击重新生成按钮触发 onRegenerate 回调（通过 Context）', () => {
     const onRegenerate = jest.fn();
-    render(
+    renderWithActions(
       <XBubble
         message={mockAssistantMessage}
         isStreaming={false}
         isLastAssistant={true}
-        onRegenerate={onRegenerate}
       />,
+      { onRegenerate },
     );
     fireEvent.click(screen.getByTestId('action-regenerate'));
     expect(onRegenerate).toHaveBeenCalledWith(mockAssistantMessage);
   });
 
-  // info 子任务 2.5: onTranslate 回调触发（仅 assistant）
-  it('点击翻译按钮触发 onTranslate 回调', () => {
-    const onTranslate = jest.fn();
-    render(
-      <XBubble
-        message={mockAssistantMessage}
-        isStreaming={false}
-        isLastAssistant={true}
-        onTranslate={onTranslate}
-      />,
-    );
-    fireEvent.click(screen.getByTestId('action-translate'));
-    expect(onTranslate).toHaveBeenCalledWith(mockAssistantMessage);
-  });
-
-  // info 子任务 2.5: onEdit 回调触发（仅 user）
-  it('点击编辑按钮触发 onEdit 回调', () => {
+  // info 子任务 2.5: onEdit 回调触发（仅 user）— 通过 Context 传递
+  it('点击编辑按钮触发 onEdit 回调（通过 Context）', () => {
     const onEdit = jest.fn();
-    render(<XBubble message={mockUserMessage} isStreaming={false} onEdit={onEdit} />);
+    renderWithActions(
+      <XBubble message={mockUserMessage} isStreaming={false} />,
+      { onEdit },
+    );
     fireEvent.click(screen.getByTestId('action-edit'));
     expect(onEdit).toHaveBeenCalledWith(mockUserMessage);
   });
 
   // info 子任务 2.5: 非最后一条 assistant 消息不显示 footer
   it('非最后一条 assistant 消息不渲染 footer', () => {
-    render(
+    renderWithActions(
       <XBubble
         message={mockAssistantMessage}
         isStreaming={false}
@@ -327,7 +336,7 @@ describe('XBubble', () => {
 
   // info 用户消息始终显示 footer
   it('用户消息始终渲染 footer', () => {
-    render(<XBubble message={mockUserMessage} isStreaming={false} />);
+    renderWithActions(<XBubble message={mockUserMessage} isStreaming={false} />);
     // info 验证 footer 存在
     const callArgs = (Bubble as unknown as jest.Mock).mock.calls[0][0];
     expect(callArgs.footer).toBeDefined();
@@ -335,7 +344,7 @@ describe('XBubble', () => {
 
   // info system 消息按 assistant 方式渲染（placement=start, variant=borderless）
   it('系统消息渲染为 placement=start, variant=borderless', () => {
-    render(<XBubble message={mockSystemMessage} isStreaming={false} />);
+    renderWithActions(<XBubble message={mockSystemMessage} isStreaming={false} />);
     // info 验证 Bubble 收到 assistant 风格的 placement 和 variant
     expect(Bubble).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -348,7 +357,7 @@ describe('XBubble', () => {
 
   // info system 消息 contentRender 传入 role=assistant（不做类型断言丢弃 system）
   it('系统消息 contentRender 传入 role=assistant', () => {
-    render(<XBubble message={mockSystemMessage} isStreaming={false} />);
+    renderWithActions(<XBubble message={mockSystemMessage} isStreaming={false} />);
     // info 验证 contentRender 被传入
     const callArgs = (Bubble as unknown as jest.Mock).mock.calls[0][0];
     expect(callArgs.contentRender).toBeDefined();

@@ -2,11 +2,27 @@
 // info 管理 MCP Server 配置：添加、编辑、删除、连接/断开
 import React, { useState, useCallback, useMemo } from 'react';
 import styled from 'styled-components';
-import { Button, Empty, message, Switch, Tooltip } from 'antd';
-import { PlusOutlined, ReloadOutlined, QuestionCircleOutlined, ImportOutlined, SettingOutlined, ShoppingCartOutlined } from '@ant-design/icons';
-import { Color } from '../../../../styles/Color';
+import {
+  Button,
+  Empty,
+  message,
+  Switch,
+  Tooltip,
+  Tabs,
+  Typography,
+  Space,
+  Alert,
+  Input,
+} from 'antd';
+import {
+  PlusOutlined,
+  ReloadOutlined,
+  QuestionCircleOutlined,
+  ImportOutlined,
+  SettingOutlined,
+  ShoppingCartOutlined,
+} from '@ant-design/icons';
 import { FontSize } from '../../../../styles/FontSize';
-import { FontWeight } from '../../../../styles/FontWeight';
 import { McpServerCard } from './components/McpServerCard';
 import { McpServerFormModal } from './components/McpServerFormModal';
 import { ImportConfigModal } from './components/ImportConfigModal';
@@ -14,6 +30,8 @@ import { McpServerDetailDrawer } from './components/McpServerDetailDrawer';
 import { BuiltinSettingsModal } from './components/BuiltinSettingsModal';
 import { BuiltinConfigDialog } from './components/BuiltinConfigDialog';
 import { McpMarketModal } from './components/McpMarketModal';
+import { FilterBar } from './components/FilterBar';
+import type { FilterOption } from './components/FilterBar';
 import {
   useMcpList,
   useMcpAddServer,
@@ -54,74 +72,12 @@ const TitleSection = styled.div`
   flex-direction: column;
   gap: 4px;
 `;
-
-// info 主标题
-const Title = styled.h1`
-  font-size: ${FontSize.XXXXLarge};
-  font-weight: ${FontWeight.Bold};
-  color: ${Color.TextColor};
-  margin: 0;
-  line-height: 1.3;
-`;
-
-// info 副标题
-const Subtitle = styled.p`
-  font-size: ${FontSize.Medium};
-  color: ${Color.TextSecondary};
-  margin: 0;
-`;
-
-// info 操作区
-const Actions = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 10px;
-`;
-
-// info OpenClaw 共享开关卡片
-const ShareCard = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 32px;
-  margin: 0 32px;
-  border-radius: 12px;
-  border: 1px solid ${Color.BorderColorTwo};
-  background: rgba(255, 255, 255, 0.5);
-  backdrop-filter: blur(10px);
-  flex-shrink: 0;
-`;
-
-// info 共享信息
-const ShareInfo = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-`;
-
-// info 共享标签
-const ShareLabel = styled.span`
-  font-size: ${FontSize.Medium};
-  font-weight: ${FontWeight.Medium};
-  color: ${Color.TextColor};
-`;
-
-// info 共享描述
-const ShareDesc = styled.span`
-  font-size: ${FontSize.XSmall};
-  color: ${Color.TextDesc};
-  margin-left: 4px;
-`;
-
 // info 服务器列表
 const ServerList = styled.div`
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 16px 32px 24px;
   flex: 1;
-  overflow-y: auto;
-  min-height: 0;
 `;
 
 // info 空状态容器
@@ -132,6 +88,60 @@ const EmptyWrapper = styled.div`
   justify-content: center;
   padding: 60px 32px;
   flex: 1;
+`;
+
+// info 搜索过滤栏容器
+const SearchFilterBar = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 32px;
+  flex-shrink: 0;
+`;
+
+// info 搜索框 — 允许更宽
+const StyledSearch = styled(Input.Search)`
+  max-width: 360px;
+`;
+
+// info 过滤栏内置容器
+const FilterGroup = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+`;
+
+// info 共享提示容器
+const ShareAlertContainer = styled.div`
+  padding: 0 32px 4px;
+  flex-shrink: 0;
+  margin-bottom: 12px;
+`;
+
+// info Tabs 容器 — 确保内容区域可滚动
+const TabsWrapper = styled.div`
+  padding: 0 32px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+
+  .ant-tabs {
+    height: 100%;
+  }
+
+  .ant-tabs-body-holder {
+    overflow: auto;
+  }
+
+  .ant-tabs-content {
+    height: 100%;
+  }
+
+  .ant-tabs-tabpane {
+    height: 100%;
+    overflow-y: auto;
+  }
 `;
 
 // info MCP Server 编辑模式
@@ -166,14 +176,23 @@ export const McpManagerPage: React.FC = () => {
   // info 内置设置弹窗
   const [builtinSettingsOpen, setBuiltinSettingsOpen] = useState(false);
   // info 内置 server 独立配置弹窗
-  const [configDialogState, setConfigDialogState] = useState<{ open: boolean; builtinId: string }>({
+  const [configDialogState, setConfigDialogState] = useState<{
+    open: boolean;
+    builtinId: string;
+  }>({
     open: false,
     builtinId: '',
   });
   // info 市场弹窗
   const [marketOpen, setMarketOpen] = useState(false);
+  // info 当前正在连接的 serverId（用于控制按钮 loading 状态）
+  const [connectingServerId, setConnectingServerId] = useState<string | null>(
+    null,
+  );
   // info 详情抽屉
-  const [detailServer, setDetailServer] = useState<McpServerConfig | null>(null);
+  const [detailServer, setDetailServer] = useState<McpServerConfig | null>(
+    null,
+  );
 
   // info 提取数据
   const data = listResult?.data?.data;
@@ -278,8 +297,26 @@ export const McpManagerPage: React.FC = () => {
         await disconnectServer({ data: { serverId } });
         message.info('已断开');
       } else {
-        await connectServer({ data: { serverId } });
-        message.success('已连接');
+        setConnectingServerId(serverId);
+        try {
+          const resp = await connectServer({ data: { serverId } });
+          const info = resp?.data?.data;
+          if (info?.status === 'pending-trust') {
+            message.info('请先确认信任后再连接');
+          } else if (info?.status === 'connected') {
+            message.success('已连接');
+          } else if (info?.status === 'error') {
+            message.error(info.error || '连接失败，请检查配置');
+          } else {
+            message.info(`连接状态: ${info?.status || '未知'}`);
+          }
+        } catch (err) {
+          message.error(
+            `连接失败: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        } finally {
+          setConnectingServerId(null);
+        }
       }
       listRefresh();
     },
@@ -294,7 +331,9 @@ export const McpManagerPage: React.FC = () => {
         message.success('重启成功');
         listRefresh();
       } catch (err) {
-        message.error(`重启失败: ${err instanceof Error ? err.message : String(err)}`);
+        message.error(
+          `重启失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
     },
     [restartServer, listRefresh],
@@ -305,19 +344,160 @@ export const McpManagerPage: React.FC = () => {
     listRefresh();
   }, [listRefresh]);
 
+  // info 搜索与过滤
+  const [searchKeyword, setSearchKeyword] = useState('');
+  const [filterValues, setFilterValues] = useState<
+    Record<string, string | undefined>
+  >({});
+
+  // info 过滤选项
+  const filterOptions: FilterOption[] = useMemo(
+    () => [
+      {
+        key: 'status',
+        label: '状态',
+        options: [
+          { value: 'connected', label: '已连接' },
+          { value: 'disconnected', label: '未连接' },
+          { value: 'error', label: '错误' },
+          { value: 'pending-trust', label: '待信任' },
+        ],
+      },
+      {
+        key: 'transport',
+        label: '传输',
+        options: [
+          { value: 'stdio', label: 'STDIO' },
+          { value: 'sse', label: 'SSE' },
+          { value: 'streamableHttp', label: 'Streamable HTTP' },
+          { value: 'inMemory', label: 'InMemory' },
+        ],
+      },
+    ],
+    [],
+  );
+
+  const handleFilterChange = useCallback(
+    (key: string, value: string | undefined) => {
+      setFilterValues((prev) => ({ ...prev, [key]: value }));
+    },
+    [],
+  );
+
+  // info 过滤后的 server 列表
+  const filteredServers = useMemo(() => {
+    let result = servers;
+
+    // info 搜索过滤
+    const keyword = searchKeyword.trim().toLowerCase();
+    if (keyword) {
+      result = result.filter(
+        (s) =>
+          s.name.toLowerCase().includes(keyword) ||
+          s.id.toLowerCase().includes(keyword),
+      );
+    }
+
+    // info 状态过滤
+    const statusFilter = filterValues.status;
+    if (statusFilter) {
+      result = result.filter((s) => {
+        const runtime = runtimes[s.id];
+        return runtime?.status === statusFilter;
+      });
+    }
+
+    // info 传输类型过滤
+    const transportFilter = filterValues.transport;
+    if (transportFilter) {
+      result = result.filter((s) => s.transport === transportFilter);
+    }
+
+    return result;
+  }, [servers, searchKeyword, filterValues, runtimes]);
+
+  // info 分离用户 server 和内置 server
+  const userServers = useMemo(
+    () => filteredServers.filter((s) => !s.isBuiltin),
+    [filteredServers],
+  );
+  const builtinServers = useMemo(
+    () => filteredServers.filter((s) => s.isBuiltin),
+    [filteredServers],
+  );
+
+  // info 渲染 server 列表
+  const renderServerList = useCallback(
+    (serverList: McpServerConfig[]) => {
+      if (serverList.length === 0) {
+        return (
+          <EmptyWrapper>
+            <Empty description="无匹配 Server" />
+          </EmptyWrapper>
+        );
+      }
+      return (
+        <ServerList>
+          {serverList.map((server) => (
+            <McpServerCard
+              key={server.id}
+              server={server}
+              runtime={runtimes[server.id]}
+              connectingServerId={connectingServerId}
+              onEdit={handleEdit}
+              onDelete={handleDelete}
+              onToggleConnect={handleToggleConnect}
+              onShowDetail={handleShowDetail}
+              onRestart={handleRestart}
+              needsConfig={
+                server.isBuiltin && server.builtinId
+                  ? BUILTIN_NEEDS_CONFIG.has(server.builtinId)
+                  : false
+              }
+              onConfig={handleOpenConfig}
+            />
+          ))}
+        </ServerList>
+      );
+    },
+    [
+      runtimes,
+      connectingServerId,
+      handleEdit,
+      handleDelete,
+      handleToggleConnect,
+      handleShowDetail,
+      handleRestart,
+      handleOpenConfig,
+    ],
+  );
+
   return (
     <Wrapper>
       {/* 页面头部 */}
       <Header>
         <TitleSection>
-          <Title>MCP</Title>
-          <Subtitle>管理 Model Context Protocol 服务器</Subtitle>
+          <Typography.Title level={4} style={{ margin: 0 }}>
+            MCP
+          </Typography.Title>
+          <Typography.Text
+            type="secondary"
+            style={{ fontSize: FontSize.Medium }}
+          >
+            管理 Model Context Protocol 服务器
+          </Typography.Text>
         </TitleSection>
-        <Actions>
-          <Button icon={<ReloadOutlined spin={loading} />} onClick={handleRefresh}>
+        <Space wrap>
+          <Button
+            icon={<ReloadOutlined spin={loading} />}
+            onClick={handleRefresh}
+          >
             刷新
           </Button>
-          <Button icon={<SettingOutlined />} onClick={handleOpenBuiltinSettings}>
+          <Button
+            icon={<SettingOutlined />}
+            onClick={handleOpenBuiltinSettings}
+          >
             内置设置
           </Button>
           <Button icon={<ImportOutlined />} onClick={handleOpenImport}>
@@ -329,54 +509,66 @@ export const McpManagerPage: React.FC = () => {
           <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
             添加 Server
           </Button>
-        </Actions>
+        </Space>
       </Header>
 
       {/* OpenClaw 共享提示 */}
-      <ShareCard>
-        <ShareInfo>
-          <ShareLabel>
-            🔗 共享给 OpenClaw
-            <Tooltip title="开启后 MCP 工具将对 OpenClaw 可见">
-              <QuestionCircleOutlined
-                style={{ marginLeft: 6, fontSize: 14, color: Color.TextDesc, cursor: 'help' }}
-              />
-            </Tooltip>
-          </ShareLabel>
-          <ShareDesc>
-            通过 MCP 绑定的工具默认共享给 OpenClaw 使用
-          </ShareDesc>
-        </ShareInfo>
-        <Switch defaultChecked disabled />
-      </ShareCard>
+      <ShareAlertContainer>
+        <Alert
+          type="info"
+          showIcon
+          closable={false}
+          banner
+          message={
+            <Space size={4}>
+              <span>共享给 OpenClaw</span>
+              <Tooltip title="开启后 MCP 工具将对 OpenClaw 可见">
+                <QuestionCircleOutlined
+                  style={{ cursor: 'help', fontSize: 13 }}
+                />
+              </Tooltip>
+              <Switch defaultChecked disabled size="small" />
+            </Space>
+          }
+          style={{ margin: 0, padding: '4px 12px' }}
+        />
+      </ShareAlertContainer>
 
-      {/* 服务器列表 */}
-      {loading ? (
-        <EmptyWrapper>
-          <Empty description="加载中..." />
-        </EmptyWrapper>
-      ) : servers.length === 0 ? (
-        <EmptyWrapper>
-          <Empty description="暂无 MCP Server，点击「添加 Server」开始配置" />
-        </EmptyWrapper>
-      ) : (
-        <ServerList>
-          {servers.map((server) => (
-            <McpServerCard
-              key={server.id}
-              server={server}
-              runtime={runtimes[server.id]}
-              onEdit={handleEdit}
-              onDelete={handleDelete}
-              onToggleConnect={handleToggleConnect}
-              onShowDetail={handleShowDetail}
-              onRestart={handleRestart}
-              needsConfig={server.isBuiltin && server.builtinId ? BUILTIN_NEEDS_CONFIG.has(server.builtinId) : false}
-              onConfig={handleOpenConfig}
-            />
-          ))}
-        </ServerList>
-      )}
+      {/* 搜索与过滤 */}
+      <SearchFilterBar>
+        <StyledSearch
+          allowClear
+          placeholder="搜索 Server 名称或 ID..."
+          value={searchKeyword}
+          onChange={(e) => setSearchKeyword(e.target.value)}
+          onSearch={(val) => setSearchKeyword(val)}
+        />
+        <FilterGroup>
+          <FilterBar
+            filters={filterOptions}
+            values={filterValues}
+            onChange={handleFilterChange}
+          />
+        </FilterGroup>
+      </SearchFilterBar>
+
+      {/* Tab 分区：用户 Server / 内置 Server */}
+      <TabsWrapper>
+        <Tabs
+          items={[
+            {
+              key: 'user',
+              label: `用户 Server (${userServers.length})`,
+              children: renderServerList(userServers),
+            },
+            {
+              key: 'builtin',
+              label: `内置 Server (${builtinServers.length})`,
+              children: renderServerList(builtinServers),
+            },
+          ]}
+        />
+      </TabsWrapper>
 
       {/* 详情抽屉 */}
       <McpServerDetailDrawer

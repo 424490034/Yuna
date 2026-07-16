@@ -37,16 +37,47 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState
+  useState,
 } from 'react';
 import type { VListHandle } from 'virtua';
 
-import { getEffectiveScrollSize, getRealBottom, isMoreThanOneViewportFromBottom } from './scrollGeometry';
+import {
+  getEffectiveScrollSize,
+  getRealBottom,
+  isMoreThanOneViewportFromBottom,
+} from './scrollGeometry';
 import { useAtBottomTracker } from './useAtBottomTracker';
 import { useAutoStickToBottom } from './useAutoStickToBottom';
 import { useScrollAnchor } from './useScrollAnchor';
 import { useScrollPositionMemory } from './useScrollPositionMemory';
 import { useSmoothScrollAnimation } from './useSmoothScrollAnimation';
+
+// ---- 全局 ResizeObserver 补丁: 避免 virtua 内部 ResizeObserver 触发 loop 警告 ----
+// virtua 的 Virtualizer 内部使用 ResizeObserver 测量列表项尺寸。
+// 当消息气泡内容变化(流式输出)时,尺寸变化触发 ResizeObserver 回调,
+// 进而触发 re-render 导致另一轮尺寸变化,浏览器检测到循环后抛出
+// "ResizeObserver loop completed with undelivered notifications" 警告。
+// 此补丁将所有 ResizeObserver 回调推迟到 rAF + setTimeout 执行,
+// 打破同步布局写入链,消除该警告。此警告无害,但会干扰开发者体验。
+(() => {
+  if (typeof ResizeObserver === 'undefined' || typeof window === 'undefined')
+    return;
+  const OriginalRO = window.ResizeObserver;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (window as any).ResizeObserver = class PatchedResizeObserver extends (
+    OriginalRO
+  ) {
+    constructor(callback: ResizeObserverCallback) {
+      super((entries: ResizeObserverEntry[], observer: ResizeObserver) => {
+        requestAnimationFrame(() => {
+          window.setTimeout(() => {
+            callback(entries, observer);
+          }, 0);
+        });
+      });
+    }
+  };
+})();
 
 /** 消息虚拟列表的命令式句柄 */
 export interface MessageVirtualListHandle {
@@ -128,7 +159,7 @@ interface FreezeAnchor {
 export interface ChatVirtualizerRuntime<T> {
   /** 滚动容器 ref */
   scrollerRef: RefObject<HTMLDivElement | null>;
-  /** 内容容器 ref(ResizeObserver 观察) */
+  /** 内容容器 ref */
   contentRef: RefObject<HTMLDivElement | null>;
   /** 冻结时临时底部间隙的 ref */
   freezeSpacerRef: RefObject<HTMLDivElement | null>;
@@ -195,7 +226,7 @@ export function useChatVirtualizerRuntime<T>({
   topicId,
   bottomPadding,
   preserveScrollAnchor = false,
-  keepMountedKeys = []
+  keepMountedKeys = [],
 }: ChatVirtualizerRuntimeOptions<T>): ChatVirtualizerRuntime<T> {
   /** 滚动容器 ref */
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -208,7 +239,8 @@ export function useChatVirtualizerRuntime<T>({
   /** 平滑滚动控制器 */
   const smoothScroll = useSmoothScrollAnimation(scrollerRef);
   /** 滚动到底部按钮可见性状态 */
-  const [isScrollToBottomButtonVisible, setIsScrollToBottomButtonVisible] = useState(false);
+  const [isScrollToBottomButtonVisible, setIsScrollToBottomButtonVisible] =
+    useState(false);
   /** 按钮可见性 ref(避免频繁 setState) */
   const isScrollToBottomButtonVisibleRef = useRef(false);
 
@@ -289,28 +321,38 @@ export function useChatVirtualizerRuntime<T>({
     contentRef,
     vlistHandleRef,
     smoothScroll,
-    startMargin: topPadding
+    startMargin: topPadding,
   });
   /** 底部跟随内边距 ref */
   const bottomFollowInsetRef = useRef(0);
-  bottomFollowInsetRef.current = anchor.spacerHeight + freezeSpacerHeightRef.current;
+  bottomFollowInsetRef.current =
+    anchor.spacerHeight + freezeSpacerHeightRef.current;
   /** 设置冻结间隔高度 */
   const setFreezeSpacerHeight = useCallback(
     (height: number) => {
       const next = Math.max(0, height);
-      if (Math.abs(next - freezeSpacerHeightRef.current) <= FREEZE_REASSERT_TOLERANCE_PX) return;
+      if (
+        Math.abs(next - freezeSpacerHeightRef.current) <=
+        FREEZE_REASSERT_TOLERANCE_PX
+      )
+        return;
       freezeSpacerHeightRef.current = next;
       bottomFollowInsetRef.current = anchor.spacerHeight + next;
       if (freezeSpacerRef.current) {
         freezeSpacerRef.current.style.height = `${next}px`;
       }
     },
-    [anchor.spacerHeight]
+    [anchor.spacerHeight],
   );
   /** 获取自然(不含冻结间隔)滚动高度 */
   const getNaturalScrollHeight = useCallback(() => {
     const el = scrollerRef.current;
-    return el ? Math.max(el.clientHeight, el.scrollHeight - freezeSpacerHeightRef.current) : 0;
+    return el
+      ? Math.max(
+          el.clientHeight,
+          el.scrollHeight - freezeSpacerHeightRef.current,
+        )
+      : 0;
   }, []);
   /** 维持冻结滚动范围 */
   const maintainFreezeScrollRange = useCallback(
@@ -322,9 +364,11 @@ export function useChatVirtualizerRuntime<T>({
       // 待处理的增长在进入 DOM 前不提供范围;提前计入会留下一帧让浏览器
       // 在间隔提交前钳制 scrollTop
       const pendingRangeLoss = Math.min(0, pendingAnchorSpacerDelta);
-      setFreezeSpacerHeight(Math.max(0, baseline - (naturalHeight + pendingRangeLoss)));
+      setFreezeSpacerHeight(
+        Math.max(0, baseline - (naturalHeight + pendingRangeLoss)),
+      );
     },
-    [getNaturalScrollHeight, setFreezeSpacerHeight]
+    [getNaturalScrollHeight, setFreezeSpacerHeight],
   );
   /** 清除冻结状态 */
   const clearFreeze = useCallback(() => {
@@ -339,10 +383,13 @@ export function useChatVirtualizerRuntime<T>({
       scrollDriverRef.current === 'user' ||
       anchor.isPinned() ||
       (preserveScrollAnchorRef.current && !turnHandedOffRef.current),
-    [anchor]
+    [anchor],
   );
   /** 获取底部跟随内边距 */
-  const getBottomFollowInset = useCallback(() => bottomFollowInsetRef.current, []);
+  const getBottomFollowInset = useCallback(
+    () => bottomFollowInsetRef.current,
+    [],
+  );
   /** 自动贴底控制器 */
   const autoStick = useAutoStickToBottom({
     scrollerRef,
@@ -350,14 +397,16 @@ export function useChatVirtualizerRuntime<T>({
     smoothScroll,
     isAtBottom: atBottom.isAtBottom,
     isLocked: isBottomFollowSuppressed,
-    markStuck: atBottom.notifyProgrammaticStick
+    markStuck: atBottom.notifyProgrammaticStick,
   });
 
   /** 更新滚动到底部按钮可见性 */
   const updateScrollToBottomButtonVisibility = useCallback(() => {
     const el = scrollerRef.current;
     const nextVisible =
-      el && !smoothScroll.isAnimating() ? isMoreThanOneViewportFromBottom(el, bottomFollowInsetRef.current) : false;
+      el && !smoothScroll.isAnimating()
+        ? isMoreThanOneViewportFromBottom(el, bottomFollowInsetRef.current)
+        : false;
     if (isScrollToBottomButtonVisibleRef.current === nextVisible) return;
     isScrollToBottomButtonVisibleRef.current = nextVisible;
     setIsScrollToBottomButtonVisible(nextVisible);
@@ -373,22 +422,35 @@ export function useChatVirtualizerRuntime<T>({
   // ---- 用户持有的视口冻结 --------------------------------------
 
   /** 解析语义锚点 */
-  const resolveSemanticAnchor = useCallback((preferredAnchor?: Element | null) => {
-    const scroller = scrollerRef.current;
-    if (!scroller) return null;
-    let candidate = preferredAnchor;
-    if (!candidate) {
-      const rect = scroller.getBoundingClientRect();
-      candidate = scroller.ownerDocument.elementFromPoint?.(rect.left + rect.width / 2, rect.top + 1) ?? null;
-    }
-    const htmlCandidate = candidate instanceof HTMLElement ? candidate : candidate?.parentElement;
-    if (!htmlCandidate || !scroller.contains(htmlCandidate)) return null;
-    const itemElement = htmlCandidate.closest<HTMLElement>('[data-message-key]');
-    const itemKey = itemElement?.dataset.messageKey;
-    if (!itemElement || !itemKey) return null;
-    const semanticElement = htmlCandidate.closest<HTMLElement>(FREEZE_SEMANTIC_ANCHOR_SELECTOR) ?? htmlCandidate;
-    return itemElement.contains(semanticElement) ? { element: semanticElement, itemKey } : null;
-  }, []);
+  const resolveSemanticAnchor = useCallback(
+    (preferredAnchor?: Element | null) => {
+      const scroller = scrollerRef.current;
+      if (!scroller) return null;
+      let candidate = preferredAnchor;
+      if (!candidate) {
+        const rect = scroller.getBoundingClientRect();
+        candidate =
+          scroller.ownerDocument.elementFromPoint?.(
+            rect.left + rect.width / 2,
+            rect.top + 1,
+          ) ?? null;
+      }
+      const htmlCandidate =
+        candidate instanceof HTMLElement ? candidate : candidate?.parentElement;
+      if (!htmlCandidate || !scroller.contains(htmlCandidate)) return null;
+      const itemElement =
+        htmlCandidate.closest<HTMLElement>('[data-message-key]');
+      const itemKey = itemElement?.dataset.messageKey;
+      if (!itemElement || !itemKey) return null;
+      const semanticElement =
+        htmlCandidate.closest<HTMLElement>(FREEZE_SEMANTIC_ANCHOR_SELECTOR) ??
+        htmlCandidate;
+      return itemElement.contains(semanticElement)
+        ? { element: semanticElement, itemKey }
+        : null;
+    },
+    [],
+  );
 
   // 捕获稳定的项标识加上可选的可见 DOM 元素。
   // virtua 的 findItemIndex 期望原始的滚动相对偏移并在内部应用 startMargin,
@@ -401,8 +463,13 @@ export function useChatVirtualizerRuntime<T>({
       if (!el || !handle) return;
       const semantic = resolveSemanticAnchor(preferredAnchor);
       const visibleIndex = handle.findItemIndex(el.scrollTop);
-      const fallbackIndex = Math.min(Math.max(visibleIndex, 0), itemsRef.current.length - 1);
-      const semanticIndex = semantic ? findDataIndexByKey(semantic.itemKey) : -1;
+      const fallbackIndex = Math.min(
+        Math.max(visibleIndex, 0),
+        itemsRef.current.length - 1,
+      );
+      const semanticIndex = semantic
+        ? findDataIndexByKey(semantic.itemKey)
+        : -1;
       const itemIndex = semanticIndex >= 0 ? semanticIndex : fallbackIndex;
       const itemKey = getDataKeyAtIndex(itemIndex);
       if (!itemKey) {
@@ -413,16 +480,29 @@ export function useChatVirtualizerRuntime<T>({
       const element = semantic?.element ?? null;
       freezeAnchorRef.current = {
         itemKey,
-        offsetInItem: el.scrollTop - (Math.max(0, topPadding) + handle.getItemOffset(itemIndex)),
+        offsetInItem:
+          el.scrollTop -
+          (Math.max(0, topPadding) + handle.getItemOffset(itemIndex)),
         element,
-        elementViewportTop: element ? element.getBoundingClientRect().top - scrollerTop : null
+        elementViewportTop: element
+          ? element.getBoundingClientRect().top - scrollerTop
+          : null,
       };
       if (extendScrollRange) {
         const naturalHeight = getNaturalScrollHeight();
-        freezeBaselineScrollHeightRef.current = Math.max(freezeBaselineScrollHeightRef.current ?? 0, naturalHeight);
+        freezeBaselineScrollHeightRef.current = Math.max(
+          freezeBaselineScrollHeightRef.current ?? 0,
+          naturalHeight,
+        );
       }
     },
-    [findDataIndexByKey, getDataKeyAtIndex, getNaturalScrollHeight, resolveSemanticAnchor, topPadding]
+    [
+      findDataIndexByKey,
+      getDataKeyAtIndex,
+      getNaturalScrollHeight,
+      resolveSemanticAnchor,
+      topPadding,
+    ],
   );
 
   // 首先重新断言语义元素,使一个大虚拟项内的重排被覆盖。
@@ -435,7 +515,12 @@ export function useChatVirtualizerRuntime<T>({
     const content = contentRef.current;
     const handle = vlistHandleRef.current;
     if (!frozen || !el || !handle) return;
-    if (anchor.isPinned() || smoothScroll.isAnimating() || userScrollGestureRef.current) return;
+    if (
+      anchor.isPinned() ||
+      smoothScroll.isAnimating() ||
+      userScrollGestureRef.current
+    )
+      return;
 
     const itemIndex = findDataIndexByKey(frozen.itemKey);
     if (itemIndex < 0) {
@@ -443,7 +528,9 @@ export function useChatVirtualizerRuntime<T>({
       return;
     }
 
-    const elementItemKey = frozen.element?.closest<HTMLElement>('[data-message-key]')?.dataset.messageKey;
+    const elementItemKey =
+      frozen.element?.closest<HTMLElement>('[data-message-key]')?.dataset
+        .messageKey;
     if (
       frozen.element &&
       frozen.elementViewportTop != null &&
@@ -451,7 +538,9 @@ export function useChatVirtualizerRuntime<T>({
       content?.contains(frozen.element) &&
       elementItemKey === frozen.itemKey
     ) {
-      const currentTop = frozen.element.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      const currentTop =
+        frozen.element.getBoundingClientRect().top -
+        el.getBoundingClientRect().top;
       const drift = currentTop - frozen.elementViewportTop;
       if (Math.abs(drift) > FREEZE_REASSERT_TOLERANCE_PX) {
         el.scrollTop += drift;
@@ -459,7 +548,10 @@ export function useChatVirtualizerRuntime<T>({
       return;
     }
 
-    const target = Math.max(0, topPadding) + handle.getItemOffset(itemIndex) + frozen.offsetInItem;
+    const target =
+      Math.max(0, topPadding) +
+      handle.getItemOffset(itemIndex) +
+      frozen.offsetInItem;
     if (Math.abs(el.scrollTop - target) > FREEZE_REASSERT_TOLERANCE_PX) {
       el.scrollTop = target;
     }
@@ -486,14 +578,8 @@ export function useChatVirtualizerRuntime<T>({
       captureFreezeAnchor(preferredAnchor, wasUserDriven);
       updateScrollToBottomButtonVisibility();
     },
-    [
-      atBottom,
-      captureFreezeAnchor,
-      getNaturalScrollHeight,
-      setFreezeSpacerHeight,
-      smoothScroll,
-      updateScrollToBottomButtonVisibility
-    ]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [atBottom, smoothScroll],
   );
 
   /** 交还给运行时 */
@@ -513,14 +599,20 @@ export function useChatVirtualizerRuntime<T>({
     const shouldRecoverAfterLayout =
       atBottom.isAtBottom() ||
       (requestedScroller !== null &&
-        Math.abs(getRealBottom(requestedScroller, bottomFollowInsetRef.current) - requestedScroller.scrollTop) <=
-          FREEZE_REASSERT_TOLERANCE_PX);
+        Math.abs(
+          getRealBottom(requestedScroller, bottomFollowInsetRef.current) -
+            requestedScroller.scrollTop,
+        ) <= FREEZE_REASSERT_TOLERANCE_PX);
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         const el = scrollerRef.current;
         if (!el || scrollDriverRef.current !== 'user') return;
         if (!shouldRecoverAfterLayout) return;
-        if (preserveScrollAnchorRef.current && anchor.spacerHeight > FREEZE_REASSERT_TOLERANCE_PX) return;
+        if (
+          preserveScrollAnchorRef.current &&
+          anchor.spacerHeight > FREEZE_REASSERT_TOLERANCE_PX
+        )
+          return;
         const realBottom = getRealBottom(el, bottomFollowInsetRef.current);
         // 冻结间隙可在折叠收缩后将 scrollTop 保持在自然内容边缘之下。
         // 那仍然代表实时底部;只有真正在其上方的视口必须保留用户所有权
@@ -533,7 +625,12 @@ export function useChatVirtualizerRuntime<T>({
         hideScrollToBottomButton();
       });
     });
-  }, [anchor.spacerHeight, atBottom, handBackToRuntime, hideScrollToBottomButton]);
+  }, [
+    anchor.spacerHeight,
+    atBottom,
+    handBackToRuntime,
+    hideScrollToBottomButton,
+  ]);
 
   /** 贴到有效底部 */
   const stickToEffectiveBottom = useCallback(() => {
@@ -548,7 +645,10 @@ export function useChatVirtualizerRuntime<T>({
   // ---- 包装数据项以包含锚点间隔 --------------------------------
 
   /** 数据 key 数组 */
-  const dataKeys = useMemo(() => items.map((value, i) => getItemKey(value, i)), [items, getItemKey]);
+  const dataKeys = useMemo(
+    () => items.map((value, i) => getItemKey(value, i)),
+    [items, getItemKey],
+  );
   /** 上一次的数据 key 数组 ref */
   const previousDataKeysRef = useRef<string[]>([]);
   /** 上一次的数据 key 数组 */
@@ -570,25 +670,43 @@ export function useChatVirtualizerRuntime<T>({
       kind: 'data',
       key: dataKeys[i],
       value,
-      originalIndex: i
+      originalIndex: i,
     }));
     if (anchor.spacerHeight > 0) {
-      base.push({ kind: 'spacer', key: '__anchor_spacer__', height: anchor.spacerHeight });
+      base.push({
+        kind: 'spacer',
+        key: '__anchor_spacer__',
+        height: anchor.spacerHeight,
+      });
     }
     return base;
   }, [items, dataKeys, anchor.spacerHeight]);
 
   /** 包装项的 getItemKey */
-  const wrappedGetItemKey = useCallback((item: WrappedItem<T>) => (item.kind === 'spacer' ? item.key : item.key), []);
+  const wrappedGetItemKey = useCallback(
+    (item: WrappedItem<T>) => (item.kind === 'spacer' ? item.key : item.key),
+    [],
+  );
 
   /** 包装项的渲染函数 */
   const wrappedRenderItem = useCallback((item: WrappedItem<T>) => {
     if (item.kind === 'spacer') {
-      return <div key={item.key} aria-hidden="true" style={{ height: item.height, width: '100%' }} />;
+      return (
+        <div
+          key={item.key}
+          aria-hidden="true"
+          style={{ height: item.height, width: '100%' }}
+        />
+      );
     }
     // 标记 data-message-index 以便 selectionchange 监听器能将文本选择映射回数据索引
     return (
-      <div key={item.key} data-message-index={item.originalIndex} data-message-key={item.key} style={{ width: '100%' }}>
+      <div
+        key={item.key}
+        data-message-index={item.originalIndex}
+        data-message-key={item.key}
+        style={{ width: '100%' }}
+      >
         {renderItemRef.current(item.value, item.originalIndex)}
       </div>
     );
@@ -609,7 +727,7 @@ export function useChatVirtualizerRuntime<T>({
     notifyProgrammaticStick: atBottom.notifyProgrammaticStick,
     suppressBottomFollow: isBottomFollowSuppressed,
     releaseAnchor: anchor.release,
-    isAnimating: smoothScroll.isAnimating
+    isAnimating: smoothScroll.isAnimating,
   });
 
   // ---- ResizeObserver: 分发到锚点 + 自动贴底 --------------------
@@ -621,83 +739,100 @@ export function useChatVirtualizerRuntime<T>({
     if (!content || typeof ResizeObserver === 'undefined') return;
     // 延迟到 rAF 执行，避免同步布局写入触发 ResizeObserver loop
     let rafId = 0;
+    let timeoutId = 0;
     const observer = new ResizeObserver(() => {
       if (rafId) cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(() => {
         rafId = 0;
-      let userDrives = scrollDriverRef.current === 'user';
-      if (userDrives) {
-        // 在锚点重新断言 scrollTop 之前从当前已提交的 DOM 恢复范围。
-        // 折叠收缩可能已让浏览器钳制它而更大的 React 间隔仍在等待
-        maintainFreezeScrollRange();
-      }
-      const wasBottomFollowSuppressed = isBottomFollowSuppressed();
-      const wasPinned = anchor.isPinned();
-      // 锚点优先:它可能调整间隔高度。自动贴底之后读取 scrollHeight,
-      // 所以任何钉驱动的布局变化都会反映
-      const nextAnchorSpacerHeight = anchor.onContentSizeChange();
-      const pendingAnchorSpacerDelta = nextAnchorSpacerHeight - anchor.spacerHeight;
-      const pinReleasedByContent = wasPinned && !anchor.isPinned();
-      if (!userDrives && !anchor.isPinned() && anchor.spacerHeight > 0 && nextAnchorSpacerHeight === 0) {
-        // 运行时跟随完全消耗了释放的间隔预算。密封该预算使后来的内容收缩
-        // 无法复活空白范围
-        anchor.release();
-      }
-      if (userDrives) {
-        // 用户持有视口时钉释放:在钉离开的位置重新捕获冻结,
-        // 而非将轮次交给底部跟随
-        if (pinReleasedByContent) captureFreezeAnchor();
-      } else {
-        // 钉因回复超出其下方空间(溢出视口)而释放。将轮次交给底部跟随:
-        // 丢弃 preserve 抑制并吸附到实时底部,使流式现在贴到底部
-        // 而非冻结用户消息在顶部
-        if (pinReleasedByContent && preserveScrollAnchorRef.current) {
-          turnHandedOffRef.current = true;
-        }
-        if (wasBottomFollowSuppressed || isBottomFollowSuppressed()) {
-          atBottom.reset();
-        }
-      }
-      const shouldResumeFollowOnThisGrowth =
-        userDrives &&
-        resumeFollowAfterSpacerRef.current &&
-        preserveScrollAnchorRef.current &&
-        !anchor.isPinned() &&
-        anchor.spacerHeight <= FREEZE_REASSERT_TOLERANCE_PX &&
-        nextAnchorSpacerHeight <= FREEZE_REASSERT_TOLERANCE_PX;
-      if (shouldResumeFollowOnThisGrowth) {
-        // 上一次布局传递在视口保持冻结时消耗了最后的准备间隔。
-        // 这次新的内容增长现在可以在自动贴底运行前转移所有权,
-        // 因此正常的平滑跟随恢复而没有中间的即时跳转
-        anchor.release();
-        turnHandedOffRef.current = true;
-        handBackToRuntime();
-        userDrives = false;
-      }
-      // 用户驱动时锁定(写入方面是空操作),但保持其滚动尺寸簿记最新
-      // 以便运行时接管时使用
-      autoStick.onContentSizeChange();
-      if (userDrives) {
-        // 用户驱动时的唯一写入者:将冻结视口保持在刚调整大小的内容上
-        // (流式增长、块切换、编辑器/视口变化、异步渲染)
-        maintainFreezeScrollRange(pendingAnchorSpacerDelta);
-        reassertFreeze();
-      } else {
-        if (pinReleasedByContent && preserveScrollAnchorRef.current) {
-          stickToEffectiveBottom();
-        }
-        // 喂给底部追踪器使其状态机保持最新
-        const el = scrollerRef.current;
-        if (el && !wasBottomFollowSuppressed && !isBottomFollowSuppressed() && !smoothScroll.isAnimating()) {
-          const viewportSize = el.clientHeight;
-          atBottom.notifySizeChange({
-            offset: el.scrollTop,
-            scrollSize: getEffectiveScrollSize(el, anchor.spacerHeight),
-            viewportSize
-          });
-        }
-      }
-      updateScrollToBottomButtonVisibility();
+        if (timeoutId) clearTimeout(timeoutId);
+        // 延迟到新 macrotask，让浏览器完成本轮 ResizeObserver 投递
+        timeoutId = window.setTimeout(() => {
+          timeoutId = 0;
+          let userDrives = scrollDriverRef.current === 'user';
+          if (userDrives) {
+            // 在锚点重新断言 scrollTop 之前从当前已提交的 DOM 恢复范围。
+            // 折叠收缩可能已让浏览器钳制它而更大的 React 间隔仍在等待
+            maintainFreezeScrollRange();
+          }
+          const wasBottomFollowSuppressed = isBottomFollowSuppressed();
+          const wasPinned = anchor.isPinned();
+          // 锚点优先:它可能调整间隔高度。自动贴底之后读取 scrollHeight,
+          // 所以任何钉驱动的布局变化都会反映
+          const nextAnchorSpacerHeight = anchor.onContentSizeChange();
+          const pendingAnchorSpacerDelta =
+            nextAnchorSpacerHeight - anchor.spacerHeight;
+          const pinReleasedByContent = wasPinned && !anchor.isPinned();
+          if (
+            !userDrives &&
+            !anchor.isPinned() &&
+            anchor.spacerHeight > 0 &&
+            nextAnchorSpacerHeight === 0
+          ) {
+            // 运行时跟随完全消耗了释放的间隔预算。密封该预算使后来的内容收缩
+            // 无法复活空白范围
+            anchor.release();
+          }
+          if (userDrives) {
+            // 用户持有视口时钉释放:在钉离开的位置重新捕获冻结,
+            // 而非将轮次交给底部跟随
+            if (pinReleasedByContent) captureFreezeAnchor();
+          } else {
+            // 钉因回复超出其下方空间(溢出视口)而释放。将轮次交给底部跟随:
+            // 丢弃 preserve 抑制并吸附到实时底部,使流式现在贴到底部
+            // 而非冻结用户消息在顶部
+            if (pinReleasedByContent && preserveScrollAnchorRef.current) {
+              turnHandedOffRef.current = true;
+            }
+            if (wasBottomFollowSuppressed || isBottomFollowSuppressed()) {
+              atBottom.reset();
+            }
+          }
+          const shouldResumeFollowOnThisGrowth =
+            userDrives &&
+            resumeFollowAfterSpacerRef.current &&
+            preserveScrollAnchorRef.current &&
+            !anchor.isPinned() &&
+            anchor.spacerHeight <= FREEZE_REASSERT_TOLERANCE_PX &&
+            nextAnchorSpacerHeight <= FREEZE_REASSERT_TOLERANCE_PX;
+          if (shouldResumeFollowOnThisGrowth) {
+            // 上一次布局传递在视口保持冻结时消耗了最后的准备间隔。
+            // 这次新的内容增长现在可以在自动贴底运行前转移所有权,
+            // 因此正常的平滑跟随恢复而没有中间的即时跳转
+            anchor.release();
+            turnHandedOffRef.current = true;
+            handBackToRuntime();
+            userDrives = false;
+          }
+          // 用户驱动时锁定(写入方面是空操作),但保持其滚动尺寸簿记最新
+          // 以便运行时接管时使用
+          autoStick.onContentSizeChange();
+          if (userDrives) {
+            // 用户驱动时的唯一写入者:将冻结视口保持在刚调整大小的内容上
+            // (流式增长、块切换、编辑器/视口变化、异步渲染)
+            maintainFreezeScrollRange(pendingAnchorSpacerDelta);
+            reassertFreeze();
+          } else {
+            if (pinReleasedByContent && preserveScrollAnchorRef.current) {
+              stickToEffectiveBottom();
+            }
+            // 喂给底部追踪器使其状态机保持最新
+            const el = scrollerRef.current;
+            if (
+              el &&
+              !wasBottomFollowSuppressed &&
+              !isBottomFollowSuppressed() &&
+              !smoothScroll.isAnimating()
+            ) {
+              const viewportSize = el.clientHeight;
+              atBottom.notifySizeChange({
+                offset: el.scrollTop,
+                scrollSize: getEffectiveScrollSize(el, anchor.spacerHeight),
+                viewportSize,
+              });
+            }
+          }
+          updateScrollToBottomButtonVisibility();
+        }, 0);
       });
     });
     observer.observe(content);
@@ -706,6 +841,7 @@ export function useChatVirtualizerRuntime<T>({
     if (scroller) observer.observe(scroller);
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
+      if (timeoutId) clearTimeout(timeoutId);
       observer.disconnect();
     };
   }, [
@@ -719,7 +855,7 @@ export function useChatVirtualizerRuntime<T>({
     reassertFreeze,
     smoothScroll,
     stickToEffectiveBottom,
-    updateScrollToBottomButtonVisibility
+    updateScrollToBottomButtonVisibility,
   ]);
 
   // ---- 响应 preserve-anchor 锁的边沿 -----------------------------
@@ -784,8 +920,10 @@ export function useChatVirtualizerRuntime<T>({
       const deferredResume = resumeFollowAfterSpacerRef.current;
       const isAtRealBottom =
         currentScroller !== null &&
-        Math.abs(getRealBottom(currentScroller, bottomFollowInsetRef.current) - currentScroller.scrollTop) <=
-          FREEZE_REASSERT_TOLERANCE_PX;
+        Math.abs(
+          getRealBottom(currentScroller, bottomFollowInsetRef.current) -
+            currentScroller.scrollTop,
+        ) <= FREEZE_REASSERT_TOLERANCE_PX;
       if (atBottom.isAtBottom() && (!deferredResume || isAtRealBottom)) {
         anchorRef.current.release({ clearSpacer: true });
         handBackToRuntimeRef.current();
@@ -795,7 +933,9 @@ export function useChatVirtualizerRuntime<T>({
       if (userDrives) maintainFreezeScrollRangeRef.current();
       const nextAnchorSpacerHeight = anchorRef.current.onContentSizeChange();
       if (userDrives) {
-        maintainFreezeScrollRangeRef.current(nextAnchorSpacerHeight - anchorRef.current.spacerHeight);
+        maintainFreezeScrollRangeRef.current(
+          nextAnchorSpacerHeight - anchorRef.current.spacerHeight,
+        );
         reassertFreezeRef.current();
       }
     });
@@ -838,7 +978,14 @@ export function useChatVirtualizerRuntime<T>({
     // 无论之前是否携带了接管
     turnHandedOffRef.current = false;
     handBackToRuntime();
-  }, [anchor, atBottom, findDataIndexByKey, handBackToRuntime, scrollToTopKey, smoothScroll]);
+  }, [
+    anchor,
+    atBottom,
+    findDataIndexByKey,
+    handBackToRuntime,
+    scrollToTopKey,
+    smoothScroll,
+  ]);
 
   // 在上方钉 effect 读取先前渲染的值之后同步"轮次是否已在流式"标记。
   // 每次提交运行使下一次新用户消息提交看到它到达时流式是否在进行
@@ -863,7 +1010,8 @@ export function useChatVirtualizerRuntime<T>({
   const onWheel = useCallback(
     (event: WheelEvent) => {
       markUserInput();
-      const dir: 'up' | 'down' | 'none' = event.deltaY < 0 ? 'up' : event.deltaY > 0 ? 'down' : 'none';
+      const dir: 'up' | 'down' | 'none' =
+        event.deltaY < 0 ? 'up' : event.deltaY > 0 ? 'down' : 'none';
       lastUserInputDirectionRef.current = dir;
       if (readNavigationActiveRef.current && dir !== 'none') {
         takeUserControl();
@@ -877,7 +1025,7 @@ export function useChatVirtualizerRuntime<T>({
         lastWheelDirRef.current = 'none';
       }, SCROLL_WHEEL_DEBOUNCE_MS);
     },
-    [markUserInput, smoothScroll, takeUserControl]
+    [markUserInput, smoothScroll, takeUserControl],
   );
 
   /** onReachTop ref */
@@ -895,7 +1043,7 @@ export function useChatVirtualizerRuntime<T>({
         onReachTopRef.current?.();
       }
     },
-    [hasMoreTop, topReachOverscanItems]
+    [hasMoreTop, topReachOverscanItems],
   );
 
   /** 滚动事件处理 */
@@ -909,10 +1057,14 @@ export function useChatVirtualizerRuntime<T>({
     // 没有前置输入
     const recentInputDirection = lastUserInputDirectionRef.current;
     const inputDirectionMatchesScroll =
-      recentInputDirection === 'none' || delta === 0 || (recentInputDirection === 'up' ? delta < 0 : delta > 0);
+      recentInputDirection === 'none' ||
+      delta === 0 ||
+      (recentInputDirection === 'up' ? delta < 0 : delta > 0);
     const hasRecentUserScrollIntent =
-      performance.now() - lastUserInputAtRef.current < USER_SCROLL_INPUT_WINDOW_MS && inputDirectionMatchesScroll;
-    const isUserInitiated = userScrollGestureRef.current || hasRecentUserScrollIntent;
+      performance.now() - lastUserInputAtRef.current <
+        USER_SCROLL_INPUT_WINDOW_MS && inputDirectionMatchesScroll;
+    const isUserInitiated =
+      userScrollGestureRef.current || hasRecentUserScrollIntent;
     // 程序化底部跟随在视口仍在追赶时发出滚动事件。忽略正向进度、亚阈值抖动,
     // 以及任何非用户滚动:virtua 的重测量补偿在流式中将 scrollTop 向后移动数十像素,
     // 在其上取消跟随会使流式上下抖动。只有真正的向上用户手势接管
@@ -943,7 +1095,13 @@ export function useChatVirtualizerRuntime<T>({
     anchor.onUserScroll(offset, isUserInitiated);
     const wheelDir = lastWheelDirRef.current;
     const direction: 'up' | 'down' | 'none' =
-      wheelDir !== 'none' ? wheelDir : delta < 0 ? 'up' : delta > 0 ? 'down' : 'none';
+      wheelDir !== 'none'
+        ? wheelDir
+        : delta < 0
+          ? 'up'
+          : delta > 0
+            ? 'down'
+            : 'none';
     lastScrollOffsetRef.current = offset;
     if (scrollDriverRef.current === 'user') {
       if (isUserInitiated) {
@@ -953,17 +1111,33 @@ export function useChatVirtualizerRuntime<T>({
         // 语义 DOM 锚点在 scrollend 时捕获一次,避免在每个滚动事件上
         // 读取 elementFromPoint/layout
         const naturalHeight = getNaturalScrollHeight();
-        freezeBaselineScrollHeightRef.current = Math.max(freezeBaselineScrollHeightRef.current ?? 0, naturalHeight);
-        atBottom.notifyScroll({ offset, scrollSize, viewportSize, direction, userInitiated: true });
+        freezeBaselineScrollHeightRef.current = Math.max(
+          freezeBaselineScrollHeightRef.current ?? 0,
+          naturalHeight,
+        );
+        atBottom.notifyScroll({
+          offset,
+          scrollSize,
+          viewportSize,
+          direction,
+          userInitiated: true,
+        });
         // 释放的顶钉间隔仍让用户在真实内容边缘下方移动。穿过该有效底部阈值
         // 绝不能交还控制权:在那里回收间隔会钳制 scrollTop 并将用户消息
         // 掉到视口底部。显式滚动到底部是在跟随恢复前清除临时范围的安全路径
-        const hasTemporaryBottomRange = bottomFollowInsetRef.current > FREEZE_REASSERT_TOLERANCE_PX;
-        const hasReleasedAnchorRange = anchor.spacerHeight > FREEZE_REASSERT_TOLERANCE_PX;
+        const hasTemporaryBottomRange =
+          bottomFollowInsetRef.current > FREEZE_REASSERT_TOLERANCE_PX;
+        const hasReleasedAnchorRange =
+          anchor.spacerHeight > FREEZE_REASSERT_TOLERANCE_PX;
         const canReclaimTemporaryRange = !preserveScrollAnchorRef.current;
-        if (atBottom.isAtBottom() && (!hasTemporaryBottomRange || canReclaimTemporaryRange)) {
+        if (
+          atBottom.isAtBottom() &&
+          (!hasTemporaryBottomRange || canReclaimTemporaryRange)
+        ) {
           turnHandedOffRef.current = true;
-          anchor.release(hasTemporaryBottomRange ? { clearSpacer: true } : undefined);
+          anchor.release(
+            hasTemporaryBottomRange ? { clearSpacer: true } : undefined,
+          );
           handBackToRuntime();
           if (hasTemporaryBottomRange) stickToEffectiveBottom();
         } else if (atBottom.isAtBottom() && hasTemporaryBottomRange) {
@@ -1004,7 +1178,13 @@ export function useChatVirtualizerRuntime<T>({
       } else if (isBottomFollowSuppressed()) {
         atBottom.reset();
       } else {
-        atBottom.notifyScroll({ offset, scrollSize, viewportSize, direction, userInitiated: isUserInitiated });
+        atBottom.notifyScroll({
+          offset,
+          scrollSize,
+          viewportSize,
+          direction,
+          userInitiated: isUserInitiated,
+        });
         if (isUserInitiated && direction !== 'none' && !atBottom.isAtBottom()) {
           userScrollGestureRef.current = true;
           takeUserControl();
@@ -1027,7 +1207,7 @@ export function useChatVirtualizerRuntime<T>({
     smoothScroll,
     stickToEffectiveBottom,
     takeUserControl,
-    updateScrollToBottomButtonVisibility
+    updateScrollToBottomButtonVisibility,
   ]);
 
   /** 滚动结束处理 */
@@ -1041,7 +1221,10 @@ export function useChatVirtualizerRuntime<T>({
     saveScrollPosition(true);
   }, [captureFreezeAnchor, saveScrollPosition]);
   /** 滚动容器事件处理器集合 */
-  const scrollerProps = useMemo(() => ({ onWheel, onScroll, onScrollEnd }), [onScroll, onScrollEnd, onWheel]);
+  const scrollerProps = useMemo(
+    () => ({ onWheel, onScroll, onScrollEnd }),
+    [onScroll, onScrollEnd, onWheel],
+  );
 
   // ---- 选择存活的 keepMounted ----------------------------------
 
@@ -1051,7 +1234,8 @@ export function useChatVirtualizerRuntime<T>({
   /** 监听 selectionchange 以保持选中项挂载 */
   useEffect(() => {
     const handler = (): void => {
-      const sel = typeof document !== 'undefined' ? document.getSelection() : null;
+      const sel =
+        typeof document !== 'undefined' ? document.getSelection() : null;
       if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
         setSelectionIndex(null);
         return;
@@ -1061,9 +1245,12 @@ export function useChatVirtualizerRuntime<T>({
         setSelectionIndex(null);
         return;
       }
-      const baseEl = anchorNode instanceof Element ? anchorNode : anchorNode.parentElement;
+      const baseEl =
+        anchorNode instanceof Element ? anchorNode : anchorNode.parentElement;
       const indexed = baseEl?.closest('[data-message-index]');
-      const idx = indexed ? Number(indexed.getAttribute('data-message-index')) : NaN;
+      const idx = indexed
+        ? Number(indexed.getAttribute('data-message-index'))
+        : NaN;
       setSelectionIndex(Number.isFinite(idx) ? idx : null);
     };
     document.addEventListener('selectionchange', handler);
@@ -1075,7 +1262,9 @@ export function useChatVirtualizerRuntime<T>({
     const indices = new Set<number>();
     if (selectionIndex != null) indices.add(selectionIndex);
     for (const key of keepMountedKeys) {
-      const index = items.findIndex((item, itemIndex) => getItemKey(item, itemIndex) === key);
+      const index = items.findIndex(
+        (item, itemIndex) => getItemKey(item, itemIndex) === key,
+      );
       if (index >= 0) indices.add(index);
     }
     return [...indices];
@@ -1088,7 +1277,7 @@ export function useChatVirtualizerRuntime<T>({
     (
       getTarget: (scroller: HTMLElement) => number,
       behavior: ScrollBehavior,
-      getPreferredAnchor?: () => Element | null
+      getPreferredAnchor?: () => Element | null,
     ) => {
       const el = scrollerRef.current;
       if (!el) return;
@@ -1103,7 +1292,10 @@ export function useChatVirtualizerRuntime<T>({
       const resolveTarget = () => {
         const current = scrollerRef.current;
         if (!current) return 0;
-        return Math.min(getRealBottom(current, bottomFollowInsetRef.current), Math.max(0, getTarget(current)));
+        return Math.min(
+          getRealBottom(current, bottomFollowInsetRef.current),
+          Math.max(0, getTarget(current)),
+        );
       };
       const finish = () => {
         if (!readNavigationActiveRef.current) return;
@@ -1119,7 +1311,7 @@ export function useChatVirtualizerRuntime<T>({
         takeUserControl(getPreferredAnchor?.() ?? null);
       }
     },
-    [anchor, atBottom, handBackToRuntime, smoothScroll, takeUserControl]
+    [anchor, atBottom, handBackToRuntime, smoothScroll, takeUserControl],
   );
 
   /** 滚动到底部 */
@@ -1139,7 +1331,9 @@ export function useChatVirtualizerRuntime<T>({
       if (behavior === 'smooth') {
         smoothScroll.scrollTo(() => {
           const current = scrollerRef.current;
-          return current ? getRealBottom(current, bottomFollowInsetRef.current) : 0;
+          return current
+            ? getRealBottom(current, bottomFollowInsetRef.current)
+            : 0;
         });
       } else {
         smoothScroll.cancel();
@@ -1148,7 +1342,13 @@ export function useChatVirtualizerRuntime<T>({
       atBottom.notifyProgrammaticStick();
       hideScrollToBottomButton();
     },
-    [anchor, atBottom, handBackToRuntime, hideScrollToBottomButton, smoothScroll]
+    [
+      anchor,
+      atBottom,
+      handBackToRuntime,
+      hideScrollToBottomButton,
+      smoothScroll,
+    ],
   );
 
   /** 滚动到顶部 */
@@ -1156,7 +1356,7 @@ export function useChatVirtualizerRuntime<T>({
     (behavior: ScrollBehavior = 'instant') => {
       navigateForReading(() => 0, behavior);
     },
-    [navigateForReading]
+    [navigateForReading],
   );
 
   /** 暴露命令式 API */
@@ -1174,31 +1374,50 @@ export function useChatVirtualizerRuntime<T>({
             if (!handle || idx < 0) return scroller.scrollTop;
             const start = Math.max(0, topPadding) + handle.getItemOffset(idx);
             const size = handle.getItemSize(idx);
-            if (align === 'center') return start - (scroller.clientHeight - size) / 2;
+            if (align === 'center')
+              return start - (scroller.clientHeight - size) / 2;
             if (align === 'end') return start + size - scroller.clientHeight;
             return start;
           },
           'smooth',
           () => {
-            const elements = contentRef.current?.querySelectorAll<HTMLElement>('[data-message-key]') ?? [];
-            return Array.from(elements).find((element) => element.dataset.messageKey === key) ?? null;
-          }
+            const elements =
+              contentRef.current?.querySelectorAll<HTMLElement>(
+                '[data-message-key]',
+              ) ?? [];
+            return (
+              Array.from(elements).find(
+                (element) => element.dataset.messageKey === key,
+              ) ?? null
+            );
+          },
         );
       },
       scrollToElement: (element) => {
         navigateForReading(
           (scroller) => {
             if (!element.isConnected) return scroller.scrollTop;
-            return scroller.scrollTop + element.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+            return (
+              scroller.scrollTop +
+              element.getBoundingClientRect().top -
+              scroller.getBoundingClientRect().top
+            );
           },
           'smooth',
-          () => (element.isConnected ? element : null)
+          () => (element.isConnected ? element : null),
         );
       },
       isAtBottom: atBottom.isAtBottom,
-      getScrollElement: () => scrollerRef.current
+      getScrollElement: () => scrollerRef.current,
     }),
-    [atBottom.isAtBottom, findDataIndexByKey, navigateForReading, scrollToBottom, scrollToTop, topPadding]
+    [
+      atBottom.isAtBottom,
+      findDataIndexByKey,
+      navigateForReading,
+      scrollToBottom,
+      scrollToTop,
+      topPadding,
+    ],
   );
 
   return {
@@ -1208,7 +1427,8 @@ export function useChatVirtualizerRuntime<T>({
     vlistHandleRef,
     wrappedItems,
     wrappedGetItemKey,
-    wrappedRenderItem: wrappedRenderItem as ChatVirtualizerRuntime<T>['wrappedRenderItem'],
+    wrappedRenderItem:
+      wrappedRenderItem as ChatVirtualizerRuntime<T>['wrappedRenderItem'],
     shift,
     keepMounted,
     scrollerProps,
@@ -1216,7 +1436,7 @@ export function useChatVirtualizerRuntime<T>({
     takeUserControl,
     releaseUserControlIfAtBottomAfterLayout,
     scrollToBottom,
-    markUserInput
+    markUserInput,
   };
 }
 

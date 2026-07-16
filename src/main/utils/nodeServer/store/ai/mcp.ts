@@ -41,6 +41,14 @@ interface McpServerRow {
   autoStart: number;
   // info 自动批准工具白名单（JSON 文本）
   autoApproveTools: string | null;
+  // info 被禁用的工具名列表（JSON 文本）
+  disabledTools: string | null;
+  // info 被禁用自动批准的工具名列表（JSON 文本）
+  disabledAutoApproveTools: string | null;
+  // info 是否已信任（stdio Server 安全门控）
+  isTrusted: number;
+  // info 排序权重
+  sortOrder: number;
   // info 启用状态
   isActive: number;
   // info 是否共享给 OpenClaw
@@ -89,6 +97,10 @@ class McpServerStoreClass extends ListModel {
         table.text('headers').nullable();
         table.integer('autoStart').notNullable().defaultTo(0);
         table.text('autoApproveTools').nullable();
+        table.text('disabledTools').nullable();
+        table.text('disabledAutoApproveTools').nullable();
+        table.integer('isTrusted').notNullable().defaultTo(0);
+        table.integer('sortOrder').notNullable().defaultTo(0);
         table.integer('isActive').notNullable().defaultTo(1);
         table.integer('shareWithOpenclaw').notNullable().defaultTo(1);
         table.integer('timeout').nullable();
@@ -124,6 +136,38 @@ class McpServerStoreClass extends ListModel {
             table.string('source').nullable();
           },
         },
+        {
+          name: this.modelKey,
+          columnName: 'disabledTools',
+          type: 'text',
+          definition: (table) => {
+            table.text('disabledTools').nullable();
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'disabledAutoApproveTools',
+          type: 'text',
+          definition: (table) => {
+            table.text('disabledAutoApproveTools').nullable();
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'isTrusted',
+          type: 'integer',
+          definition: (table) => {
+            table.integer('isTrusted').notNullable().defaultTo(0);
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'sortOrder',
+          type: 'integer',
+          definition: (table) => {
+            table.integer('sortOrder').notNullable().defaultTo(0);
+          },
+        },
       ],
     });
   }
@@ -141,6 +185,10 @@ class McpServerStoreClass extends ListModel {
       headers: row.headers ? safeJsonParse<Record<string, string>>(row.headers) : undefined,
       autoStart: row.autoStart === 1,
       autoApproveTools: row.autoApproveTools ? safeJsonParse<string[]>(row.autoApproveTools) : [],
+      disabledTools: row.disabledTools ? safeJsonParse<string[]>(row.disabledTools) : [],
+      disabledAutoApproveTools: row.disabledAutoApproveTools ? safeJsonParse<string[]>(row.disabledAutoApproveTools) : [],
+      isTrusted: row.isTrusted === 1,
+      sortOrder: row.sortOrder ?? 0,
       isActive: row.isActive === 1,
       shareWithOpenclaw: row.shareWithOpenclaw === 1,
       timeout: row.timeout || undefined,
@@ -191,6 +239,10 @@ class McpServerStoreClass extends ListModel {
       headers: params.headers ? JSON.stringify(params.headers) : null,
       autoStart: params.autoStart ? 1 : 0,
       autoApproveTools: params.autoApproveTools.length > 0 ? JSON.stringify(params.autoApproveTools) : null,
+      disabledTools: params.disabledTools && params.disabledTools.length > 0 ? JSON.stringify(params.disabledTools) : null,
+      disabledAutoApproveTools: params.disabledAutoApproveTools && params.disabledAutoApproveTools.length > 0 ? JSON.stringify(params.disabledAutoApproveTools) : null,
+      isTrusted: params.isTrusted ? 1 : 0,
+      sortOrder: params.sortOrder ?? 0,
       isActive: params.isActive !== false ? 1 : 0,
       shareWithOpenclaw: params.shareWithOpenclaw !== false ? 1 : 0,
       timeout: params.timeout || null,
@@ -231,6 +283,10 @@ class McpServerStoreClass extends ListModel {
     if (patch.headers !== undefined) data.headers = patch.headers && Object.keys(patch.headers).length > 0 ? JSON.stringify(patch.headers) : null;
     if (patch.autoStart !== undefined) data.autoStart = patch.autoStart ? 1 : 0;
     if (patch.autoApproveTools !== undefined) data.autoApproveTools = patch.autoApproveTools.length > 0 ? JSON.stringify(patch.autoApproveTools) : null;
+    if (patch.disabledTools !== undefined) data.disabledTools = patch.disabledTools.length > 0 ? JSON.stringify(patch.disabledTools) : null;
+    if (patch.disabledAutoApproveTools !== undefined) data.disabledAutoApproveTools = patch.disabledAutoApproveTools.length > 0 ? JSON.stringify(patch.disabledAutoApproveTools) : null;
+    if (patch.isTrusted !== undefined) data.isTrusted = patch.isTrusted ? 1 : 0;
+    if (patch.sortOrder !== undefined) data.sortOrder = patch.sortOrder;
     if (patch.isActive !== undefined) data.isActive = patch.isActive ? 1 : 0;
     if (patch.shareWithOpenclaw !== undefined) data.shareWithOpenclaw = patch.shareWithOpenclaw ? 1 : 0;
     if (patch.timeout !== undefined) data.timeout = patch.timeout || null;
@@ -283,6 +339,10 @@ class McpServerStoreClass extends ListModel {
         // info 内置 server 恒自动连接
         autoStart: 1,
         autoApproveTools: def.autoApproveTools.length > 0 ? JSON.stringify(def.autoApproveTools) : null,
+        disabledTools: null,
+        disabledAutoApproveTools: null,
+        isTrusted: 1, // info 内置 server 默认信任
+        sortOrder: 0,
         isActive: 1,
         shareWithOpenclaw: 1,
         timeout: null,

@@ -1,4 +1,5 @@
 // info 消息列表主容器 — 使用 XMessageList（基于 MessageVirtualList）渲染消息列表
+// info 操作回调通过 XBubbleFooterActionContext 传递，不再通过 props 层层传递
 import React, { useCallback } from 'react';
 // 消息列表 Props 类型
 import type { MessagesProps } from './types';
@@ -30,12 +31,6 @@ const Messages: React.FC<MessagesProps> = ({
   onCustomAction,
   onSaveEdit,
   onResendEdit,
-  // Task 1: XBubbleFooter 增强
-  onExport,
-  onLike,
-  onSplit,
-  onPause,
-  onModelSelect,
   // Task 2: MultiSelectActionBar 增强
   onSaveSelected,
   onCopySelected,
@@ -121,12 +116,6 @@ const Messages: React.FC<MessagesProps> = ({
       onCustomAction={onCustomAction}
       onSaveEdit={onSaveEdit ?? onSaveEditCallback}
       onResendEdit={onResendEdit ?? onResendEditCallback}
-      // Task 1: XBubbleFooter 增强
-      onExport={onExport}
-      onLike={onLike}
-      onSplit={onSplit}
-      onPause={onPause}
-      onModelSelect={onModelSelect}
       // Task 2: MultiSelectActionBar 增强
       onSaveSelected={onSaveSelected}
       onCopySelected={onCopySelected}
