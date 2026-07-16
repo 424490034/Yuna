@@ -47,10 +47,14 @@ const mainImports = new Set();
 
 for (const filePath of walkFiles(mainDir)) {
   let content = readFileSync(filePath, 'utf-8');
-  // 去除模板字面量，避免误匹配
-  content = content.replace(/`[\s\S]*?`/g, '');
+  // 去除不包含 projectRequire 的模板字面量，避免误匹配
+  // 保留含 projectRequire 的模板字面量（如 inferenceWorkerSource.ts、TesseractService.ts 中的 Worker 源码）
+  content = content.replace(/`[\s\S]*?`/g, (match) => {
+    if (/\bprojectRequire\b/.test(match)) return match;
+    return '';
+  });
 
-  const importRegex = /(?:from|require)\s*['"]([^'"]+)['"]/g;
+  const importRegex = /(?:from|require|projectRequire(?:\.resolve)?|import)\s*\(?\s*['"]([^'"]+)['"]/g;
   let match;
   while ((match = importRegex.exec(content)) !== null) {
     const specifier = match[1];

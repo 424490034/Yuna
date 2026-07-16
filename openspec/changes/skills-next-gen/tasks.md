@@ -1,70 +1,59 @@
 # skills-next-gen 完成进度（tasks）
 
 > **Task 拆分原则**：实现与集成必须在同一个 Task 内完成。禁止将"实现 A"和"集成 A"拆成两个独立 Task。
+>
+> **重要说明**：本 tasks.md 基于 2026-07-16 最新代码重新评估。MCP 后端运行时（McpService/McpClientRuntime/McpToolAdapter/ToolRegistry/AiRuntimeCore）、持久化层（McpServerStore）、nodeServer 路由（21 条）、前端 McpManager 页面（完整 620 行）等核心能力均已实现，仅剩 6 项 UI 层面的精准补齐。
 
 ## 任务拆分
 
-### 阶段 1: MCP 运行时基础设施
+### 阶段 1: UI 导航整合
 
 | 任务ID | 任务 | 状态 | 说明 |
 | ------ | ---- | ---- | ---- |
-| T01 | MCP SDK 集成 + 类型定义 | 📋 待开始 | 安装 `@modelcontextprotocol/sdk`；定义 McpServer/McpTool/McpConnection 等核心类型；配置 tsconfig |
-| T02 | McpServerStore 持久化层 | 📋 待开始 | 实现 MCP 服务器配置的 SQLite 存储(McpServerStore + McpAgentStore)；在 StoreStorageKey 枚举中注册；支持 CRUD + 排序 |
-| T03 | McpRuntimeService 核心 | 📋 待开始 | 实现 MCP 连接管理(Client Map + 防并发)；支持 stdio/SSE/StreamableHTTP/InMemory 四种传输；通知监听(ToolListChanged 等)；中止控制(AbortController) |
-| T04 | nodeServer 路由 + Handler | 📋 待开始 | 新增 NodeIPCServerUrl.Mcp* 枚举；注册路由(router/ai/mcpServer.ts)；实现 10+ handler(list/create/update/delete/toggle/restart/check-connection)；前端 API 封装 |
+| T01 | SkillManager + McpManager 导航互通 | 📋 待开始 | 在 SkillManager 页面顶部增加"MCP 工具"快捷入口卡片；在 McpManager 页面顶部增加"Skills 文档"快捷入口卡片；优化侧边栏导航分组（将两个 Tab 归入同一组） |
+| T02 | Skills/MCP 互通提示 | 📋 待开始 | 在 SkillManager 已安装列表中对"使用 MCP 工具"的 Skill 增加 MCP 标签和跳转链接；在 McpManager 中展示关联的 SKILL.md 文档 |
 
-### 阶段 2: 工具执行层
+### 阶段 2: Agent MCP 模式选择
 
 | 任务ID | 任务 | 状态 | 说明 |
 | ------ | ---- | ---- | ---- |
-| T05 | ToolRegistry 统一工具注册器 | 📋 待开始 | 实现 ToolRegistry 单例(register/getTools/callTool/syncMcpTools)；工具命名规范(mcp__server__tool)；工具可见性过滤 |
-| T06 | MCP 工具适配器 + AI SDK 集成 | 📋 待开始 | 将 MCP tool schema 转换为 AI SDK Tool；syncMcpToolsToRegistry 实现；工具执行链路(callTool → McpRuntimeService) |
-| T07 | promptAssembler 工具注册集成 | 📋 待开始 | 修改 promptAssembler，将 ToolRegistry 工具注册到 LLM 的 tools 参数；保持与 SKILL.md 文档注入共存 |
-| T08 | 工具调用链路 + 审批门控 | 📋 待开始 | 实现 tool_call 处理流程；needsApproval 检查 + 用户确认 UI；超时中止 + 错误处理 |
+| T03 | Subagent 增加 mcpMode 字段 | 📋 待开始 | 后端 SubagentConfig/CreateCustomSubagentParams 增加 `mcpMode?: 'auto' \| 'manual' \| 'disabled'`；前端 AgentFormModal 增加 MCP 模式选择器；prepareRuntime 根据 mcpMode 决定 MCP 工具可见性 |
 
-### 阶段 3: UI 重构
+### 阶段 3: MCP 管理体验增强
 
 | 任务ID | 任务 | 状态 | 说明 |
 | ------ | ---- | ---- | ---- |
-| T09 | SkillManager 页面架构重构 | 📋 待开始 | 重构 index.tsx 为左侧导航 + 右侧内容区；导航分组: Skills / MCP 服务器 / 发现；保留现有 Skills Tab 兼容 |
-| T10 | MCP 服务器列表视图 | 📋 待开始 | McpServerList 组件：拖拽排序(Sortable)；状态指示(连接中/已连接/错误)；搜索 + 过滤；空状态；卡片(McpServerCard) |
-| T11 | MCP 服务器详情页(Tab 布局) | 📋 待开始 | McpServerDetail 组件：SegmentedControl Tab 切换；settings(配置表单) / tools(工具表) / prompts / resources / logs(日志) |
-| T12 | MCP 工具管理表格 | 📋 待开始 | McpToolTable 组件：工具列表(DataTable 风格)；单独开关；审批设置(needsApproval)；工具描述/schema 预览 |
-| T13 | MCP 服务器添加/编辑表单 | 📋 待开始 | 表单组件：按类型动态渲染(stdio: command+args+env / sse: url+headers / http: url+headers)；表单校验；保存/取消 |
+| T04 | 拖拽排序 | 📋 待开始 | 后端 McpServerStore 已存 `sortOrder` 字段，需新增 `updateSortOrder` API；前端 McpManager 页面增加拖拽排序（使用 `@dnd-kit` 或 antd 内置拖拽）；列表渲染按 `sortOrder` 排序 |
+| T05 | 详情抽屉新增 Description Tab | 📋 待开始 | McpServerDetailDrawer 增加第 5 个 Tab "Description"；展示 MCP Server 的描述信息（从配置的 `description` 字段或运行时 `getVersion()` 获取）；支持 Markdown 渲染 |
 
-### 阶段 4: 高级功能
+### 阶段 4: Skills 体验增强
 
 | 任务ID | 任务 | 状态 | 说明 |
 | ------ | ---- | ---- | ---- |
-| T14 | McpCatalogService 缓存策略 | 📋 待开始 | 实现 Cache-Only 读取；单次航班去重(warmToolsCache)；启动预热(prewarmActiveServerTools, 并发3)；onToolsCacheUpdated 事件 |
-| T15 | 信任机制 | 📋 待开始 | useMcpServerTrust Hook；首次启用时信任确认弹窗；trustedAt 时间戳记录；untrusted 服务器不自动连接 |
-| T16 | 延迟工具系统 | 📋 待开始 | tool_search(搜索可用工具) + tool_inspect(查看 schema) meta 工具；defer 策略(auto/always/never)；减少 prompt 体积 |
-| T17 | 内置 MCP 服务器 | 📋 待开始 | 实现 2+ 内置 InMemory MCP 服务器：filesystem(文件读写) + memory(记忆存储)；createInMemoryMcpServer 工厂函数 |
+| T06 | 导入弹窗支持拖拽 | 📋 待开始 | ImportConfigModal（或新建 ImportSkillModal）增加拖拽区域（Dropzone），支持拖拽 ZIP/目录到弹窗进行安装；参考 SkillService.install 的 zip/directory 源 |
+| T07 | 核心服务测试覆盖 | 📋 待开始 | 为 SkillManagerService、SkillService、SkillInstaller、skillLoader 编写单元测试；覆盖安装/卸载/列表/偏好/继承开关等核心路径 |
 
-### 阶段 5: 集成与测试
+### 阶段 5: 高级包导入
 
 | 任务ID | 任务 | 状态 | 说明 |
 | ------ | ---- | ---- | ---- |
-| T18 | Agent-MCP 关联扩展 | 📋 待开始 | 扩展 Agent 配置支持 MCP 服务器关联；McpAgentStore 实现；Agent 编辑界面增加 MCP 选择器；prepareRuntime 预连接 Agent 的 MCP |
-| T19 | McpRuntimeService 通知与日志 | 📋 待开始 | 实现日志收集(stdout/stderr)；McpServerLogEntry 类型；日志 Tab 数据源；Server log 事件推送到渲染进程 |
-| T20 | 端到端集成 + 回归测试 | 📋 待开始 | 全链路测试(添加→连接→工具调用→结果)；现有 SKILL.md 功能回归；SkillManager 旧功能兼容验证；性能测试(多 MCP 并发) |
+| T08 | DXT/MCPB 包导入 | 📋 待开始 | 后端新增 `mcpImportPackage` handler（ZIP 上传 → 解压 → 解析 manifest.json → 创建 MCP 配置）；前端 ImportConfigModal 增加文件上传区域（支持 .dxt/.mcpb 格式）；安装 npminstall 等依赖 |
 
 ## 里程碑
 
 | 里程碑 | 目标日期 | 状态 | 技术验证 |
 | ------ | -------- | ---- | -------- |
-| M1-MCP 运行时可用 | 待定 | 📋 | T01-T04 完成，能连接 stdio MCP 服务器并 listTools |
-| M2-工具调用闭环 | 待定 | 📋 | T05-T08 完成，LLM 能通过 function calling 调用 MCP 工具 |
-| M3-UI 管理完整 | 待定 | 📋 | T09-T13 完成，用户可通过 UI 完整管理 MCP 生命周期 |
-| M4-高级功能就绪 | 待定 | 📋 | T14-T17 完成，缓存/信任/延迟工具/内置服务器 |
-| M5-全量对齐完成 | 待定 | 📋 | T18-T20 完成，端到端验证通过，现有功能回归 |
+| M1-导航整合 | 待定 | 📋 | T01-T02 完成，SkillManager 和 McpManager 页面间可一键跳转 |
+| M2-模式选择 | 待定 | 📋 | T03 完成，Agent 编辑页可配置 MCP 模式，运行时按模式过滤 |
+| M3-体验增强 | 待定 | 📋 | T04-T05 完成，拖拽排序和 Description Tab 可用 |
+| M4-Skills 补强 | 待定 | 📋 | T06-T07 完成，拖拽导入和核心服务测试 |
+| M5-包导入 | 待定 | 📋 | T08 完成，支持 .dxt/.mcpb 包上传导入 |
 
 ## 技术债影响分析 — 2026-07-16
 
-- **已扫描技术债**：2
+- **已扫描技术债**：1
 - **影响本期开发的**：
-  - [ ] TD-001 SkillManager 双链路(SkillManager + OpenClaw Skills)架构冗余 — 处理方式：纳入开发，MCP 模块统一走 SkillManager 链路，逐步收敛 OpenClaw Skills
-  - [ ] TD-002 promptAssembler 注入链路较长(personality → basePrompt → pythonEnv → skills → memory) — 处理方式：纳入开发，新增 tools 注册环节，不重构现有链路
+  - [ ] TD-001 SkillManager 双链路(SkillManager + OpenClaw Skills)架构冗余 — 处理方式：本期不涉及，保留现有架构，仅在 UI 层面做导航整合
 - **无影响的技术债**：0（当前模块无其他已知技术债）
 - **结论**：可启动，技术债在开发过程中顺带处理
 
