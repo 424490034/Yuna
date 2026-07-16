@@ -14,13 +14,15 @@ import {
 import styled from 'styled-components';
 import { FontSize } from '../../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../../styles/FontWeight';
+// info 圆角设计 token
+import { Radius } from '../../../../../../styles/Radius';
 
 // info 消息内容容器
 const MessageContent = styled.div`
   padding: 8px;
   background: var(--background-secondary);
-  border-radius: 8px;
-  border: 0.5px solid var(--border-color);
+  border-radius: ${Radius.Medium};
+  border: 1px solid var(--border-color);
   margin-top: 8px;
   white-space: pre-wrap;
   word-break: break-all;
@@ -33,18 +35,18 @@ const MessageContent = styled.div`
 const SendStatusTag = styled.span<{ $status: string }>`
   display: inline-block;
   padding: 2px 8px;
-  border-radius: 4px;
+  border-radius: ${Radius.Small};
   font-size: ${FontSize.XSmall};
   font-weight: ${FontWeight.Medium};
   background: ${(props) => {
     switch (props.$status) {
       case 'sent':
       case 'success':
-        return 'rgba(82, 196, 26, 0.1)';
+        return 'color-mix(in srgb, var(--success) 10%, transparent)';
       case 'sending':
         return 'var(--primary-light)';
       case 'failed':
-        return 'rgba(255, 77, 79, 0.1)';
+        return 'color-mix(in srgb, var(--error) 10%, transparent)';
       default:
         return 'var(--background-secondary)';
     }
@@ -53,7 +55,7 @@ const SendStatusTag = styled.span<{ $status: string }>`
     switch (props.$status) {
       case 'sent':
       case 'success':
-        return '#52c41a';
+        return 'var(--success)';
       case 'failed':
         return 'var(--error)';
       default:

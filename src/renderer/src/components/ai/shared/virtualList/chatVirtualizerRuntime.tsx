@@ -619,7 +619,12 @@ export function useChatVirtualizerRuntime<T>({
     const content = contentRef.current;
     const scroller = scrollerRef.current;
     if (!content || typeof ResizeObserver === 'undefined') return;
+    // 延迟到 rAF 执行，避免同步布局写入触发 ResizeObserver loop
+    let rafId = 0;
     const observer = new ResizeObserver(() => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
       let userDrives = scrollDriverRef.current === 'user';
       if (userDrives) {
         // 在锚点重新断言 scrollTop 之前从当前已提交的 DOM 恢复范围。
@@ -693,12 +698,16 @@ export function useChatVirtualizerRuntime<T>({
         }
       }
       updateScrollToBottomButtonVisibility();
+      });
     });
     observer.observe(content);
     // 也观察滚动容器 - 编辑器可展开(长粘贴)并在不改变内容高度的情况下
     // 收缩视口。没有这个,间隔会保持为旧视口尺寸并变成消息下方的幻影滚动空间
     if (scroller) observer.observe(scroller);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, [
     anchor,
     atBottom,

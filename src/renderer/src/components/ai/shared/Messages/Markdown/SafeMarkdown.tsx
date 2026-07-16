@@ -1,10 +1,21 @@
 // info SafeMarkdown — XMarkdown 的错误边界包装
 // info L8: 当 Markdown 渲染失败（不闭合代码块、异常 latex、非法语法）时降级为 <pre> 纯文本
 // info 避免单条消息渲染失败导致整个 BubbleContent 崩溃
+// info 主题 class 自动选择：根据当前用户主题自动注入 x-markdown-light/dark，消除调用方反转风险
 import React, { Component } from 'react';
 import XMarkdown from '@ant-design/x-markdown';
 import Latex from '@ant-design/x-markdown/plugins/Latex';
 import styled from 'styled-components';
+// 主题上下文
+import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
+// 主题枚举
+import { Theme } from '../../../../../consts/theme';
+// 等宽字体 token
+import { FontFamily } from '../../../../../styles/FontFamily';
+// 圆角 token
+import { Radius } from '../../../../../styles/Radius';
+// 间距 token
+import { Spacing } from '../../../../../styles/Spacing';
 
 // info XMarkdown 默认配置：支持数学公式渲染
 const DEFAULT_MARKDOWN_CONFIG = { extensions: Latex() };
@@ -12,16 +23,16 @@ const DEFAULT_MARKDOWN_CONFIG = { extensions: Latex() };
 // info 降级纯文本容器 — 保持等宽字体不丢失格式
 const FallbackContainer = styled.pre`
   margin: 0;
-  padding: 8px 12px;
+  padding: ${Spacing.SM} ${Spacing.MD};
   background: var(--background-secondary);
   color: var(--text-primary);
-  font-family: 'Cascadia Code', 'Fira Code', 'Courier New', monospace;
+  font-family: ${FontFamily.Mono};
   font-size: 13px;
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
-  border-radius: 8px;
-  border: 0.5px solid var(--border-color);
+  border-radius: ${Radius.Medium};
+  border: 1px solid var(--border-color);
 `;
 
 // info 错误边界状态
@@ -45,7 +56,7 @@ export interface SafeMarkdownProps {
   // info 自定义组件映射（透传到 XMarkdown）
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   components?: Record<string, any>;
-  // info className（透传到 XMarkdown）
+  // info 额外 className（与自动主题 class 合并）
   className?: string;
   // info 是否在新标签打开链接（透传到 XMarkdown）
   openLinksInNewTab?: boolean;
@@ -54,8 +65,8 @@ export interface SafeMarkdownProps {
   paragraphTag?: any;
 }
 
-// info SafeMarkdown 错误边界类
-export class SafeMarkdown extends Component<SafeMarkdownProps, SafeMarkdownState> {
+// info SafeMarkdown 错误边界类（内部组件，不直接导出）
+class SafeMarkdownInner extends Component<SafeMarkdownProps, SafeMarkdownState> {
   constructor(props: SafeMarkdownProps) {
     super(props);
     this.state = {
@@ -123,4 +134,21 @@ export class SafeMarkdown extends Component<SafeMarkdownProps, SafeMarkdownState
       </XMarkdown>
     );
   }
+}
+
+/**
+ * SafeMarkdown 导出组件 — 自动注入主题 class 的函数式包装器
+ * 根据当前用户主题自动选择 x-markdown-light / x-markdown-dark，消除调用方手动传入导致反转的风险
+ */
+export function SafeMarkdown(props: SafeMarkdownProps): JSX.Element {
+  // 获取当前用户主题
+  const { theme } = useUserThemeContext();
+  // 自动选择 Markdown 主题 class — 深色主题用 dark，浅色主题用 light
+  const themeClass = theme === Theme.Dark ? 'x-markdown-dark' : 'x-markdown-light';
+  // 合并主题 class 与外部传入的额外 class
+  const mergedClassName = props.className
+    ? `${themeClass} ${props.className}`
+    : themeClass;
+
+  return <SafeMarkdownInner {...props} className={mergedClassName} />;
 }

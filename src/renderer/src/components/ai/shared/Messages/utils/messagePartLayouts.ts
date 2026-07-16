@@ -1,0 +1,118 @@
+import type { YuanMessagePart } from '../../types/parts';
+
+/** Part 分类类别 — 判断归属 Process 区还是 Result 区 */
+export type PartCategory = 'process' | 'result';
+
+/** 投影结果 — Process 组和 Result 组 */
+export interface ProjectedParts {
+  /** Process parts — 归入折叠组（reasoning + tool-call + tool-result + subagent） */
+  processEntries: YuanMessagePart[];
+  /** Result parts — 始终展示（text + data-translation + file + error + citation） */
+  resultEntries: YuanMessagePart[];
+}
+
+/**
+ * 检测是否为 AskUserQuestion 工具调用
+ * AskUserQuestion 需用户交互，归入 Result 区始终展示
+ * @param part - tool-call part
+ * @returns 是否 AskUserQuestion
+ */
+function isAskUserQuestionTool(part: YuanMessagePart): boolean {
+  if (part.type !== 'tool-call') return false;
+  return part.toolName === 'askUserQuestion';
+}
+
+/**
+ * 分类单个 part — 判断归属 Process 区还是 Result 区
+ * Process 区：reasoning（思维链）、tool-call（工具调用/MCP/Skills）、tool-result、subagent（子智能体）
+ * Result 区：text（最终文本）、data-translation（翻译）、file（文件附件）、error（错误）、citation（引用来源）
+ * 特殊处理：AskUserQuestion 工具虽为 tool-call，但需用户交互，归入 Result 区
+ * @param part - 消息 part
+ * @returns Part 类别
+ */
+export function classifyPart(part: YuanMessagePart): PartCategory {
+  switch (part.type) {
+    // Process 区 — 过程内容
+    case 'reasoning':
+    case 'tool-call':
+    case 'tool-result':
+    case 'subagent':
+      // AskUserQuestion 特殊处理 — 归入 Result 区
+      if (part.type === 'tool-call' && isAskUserQuestionTool(part)) {
+        return 'result';
+      }
+      return 'process';
+
+    // Result 区 — 最终产出
+    case 'text':
+    case 'data-translation':
+    case 'file':
+    case 'error':
+    case 'citation':
+      return 'result';
+
+    default:
+      return 'result';
+  }
+}
+
+/**
+ * 投影 parts 数组 — 分为 Process 组和 Result 组
+ * Process 组内容归入折叠组（思考过程+工具调用），Result 组内容始终展示在折叠组下方
+ * @param parts - 消息 parts 数组
+ * @param isActive - 是否流式中（保留参数用于未来 active/completed 差异化投影）
+ * @returns 分区后的 parts
+ */
+export function projectParts(
+  parts: YuanMessagePart[],
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  _isActive: boolean
+): ProjectedParts {
+  const processEntries: YuanMessagePart[] = [];
+  const resultEntries: YuanMessagePart[] = [];
+
+  for (const part of parts) {
+    const category = classifyPart(part);
+    if (category === 'process') {
+      processEntries.push(part);
+    } else {
+      resultEntries.push(part);
+    }
+  }
+
+  return { processEntries, resultEntries };
+}
+
+/**
+ * 从 Process parts 中提取 reasoning parts（思维链）
+ * @param processEntries - Process 区 parts
+ * @returns reasoning parts
+ */
+export function extractReasoningParts(
+  processEntries: YuanMessagePart[]
+): YuanMessagePart[] {
+  return processEntries.filter((p) => p.type === 'reasoning');
+}
+
+/**
+ * 从 Process parts 中提取 tool-call parts（工具调用）
+ * 排除 AskUserQuestion（已归入 Result 区）
+ * @param processEntries - Process 区 parts
+ * @returns tool-call parts
+ */
+export function extractToolCallParts(
+  processEntries: YuanMessagePart[]
+): YuanMessagePart[] {
+  return processEntries.filter((p) => p.type === 'tool-call');
+}
+
+/**
+ * 从 Process parts 中提取 subagent parts（子智能体）
+ * @param processEntries - Process 区 parts
+ * @returns subagent parts
+ */
+export function extractSubagentParts(
+  processEntries: YuanMessagePart[]
+): YuanMessagePart[] {
+  return processEntries.filter((p) => p.type === 'subagent');
+}

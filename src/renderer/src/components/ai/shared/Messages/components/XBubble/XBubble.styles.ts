@@ -47,3 +47,22 @@ export const FooterContainer = styled.div`
   gap: 4px;
   margin-top: 4px;
 `;
+
+// info 底部 Actions 容器 — hover 显隐控制（最后一条 assistant 消息始终可见）
+// info $alwaysVisible 为 true 时强制常显（用于最后一条 assistant 消息）
+export const FooterActions = styled.div<{ $alwaysVisible: boolean }>`
+  flex: 1;
+  min-width: 0;
+  opacity: ${({ $alwaysVisible }) => ($alwaysVisible ? 1 : 0)};
+  transition: opacity 0.2s;
+
+  /* info 消息区域 hover 时显示 Actions */
+  .ant-bubble:hover & {
+    opacity: 1;
+  }
+
+  /* info 键盘聚焦时保持可见（无障碍 — 避免聚焦元素不可见） */
+  &:focus-within {
+    opacity: 1;
+  }
+`;

@@ -3,6 +3,8 @@
 import React, { useMemo } from 'react';
 import styled from 'styled-components';
 import { FontSize } from '../../../../../styles/FontSize';
+// info 圆角设计 token
+import { Radius } from '../../../../../styles/Radius';
 
 // info SourcesList Props
 interface SourcesListProps {
@@ -34,8 +36,8 @@ const SourcesContainer = styled.div`
 const SourceCard = styled.div`
   padding: 8px 12px;
   background: var(--background-secondary);
-  border: 0.5px solid var(--border-color);
-  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  border-radius: ${Radius.Large};
   transition: border-color 0.2s ease;
 
   &:hover {
@@ -78,7 +80,7 @@ const SourceIndex = styled.span`
   height: 18px;
   border-radius: 50%;
   background: var(--primary);
-  color: #fff;
+  color: var(--text-on-primary);
   font-size: 10px;
   font-weight: 600;
   margin-right: 8px;
@@ -97,8 +99,8 @@ const LoadingPlaceholder = styled.div`
   margin: 8px 0;
   padding: 20px;
   background: var(--background-secondary);
-  border: 0.5px solid var(--border-color);
-  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  border-radius: ${Radius.Large};
   text-align: center;
   font-size: ${FontSize.Small};
   color: var(--text-desc);
@@ -109,9 +111,9 @@ const ErrorMessage = styled.div`
   margin: 8px 0;
   padding: 8px 12px;
   background: var(--background-secondary);
-  border: 0.5px solid var(--error);
+  border: 1px solid var(--error);
   border-left: 3px solid var(--error);
-  border-radius: 10px;
+  border-radius: ${Radius.Large};
   font-size: ${FontSize.Small};
   color: var(--error);
   white-space: pre-wrap;

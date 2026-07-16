@@ -65,6 +65,7 @@ export const XBubble: React.FC<XBubbleProps> = ({
             mentionedModels={mentionedModels}
             // Task 7: 传递 pending 态（文件附件骨架屏）
             isPending={message.metadata?.status === 'pending'}
+            createdAt={message.createdAt}
           />
         </MessageErrorBoundary>
       );
@@ -84,6 +85,7 @@ export const XBubble: React.FC<XBubbleProps> = ({
     return (
       <XBubbleFooter
         message={message}
+        isLastAssistant={isLastAssistant}
         extraActions={extraActions}
         onCopy={onCopy}
         onRegenerate={onRegenerate}

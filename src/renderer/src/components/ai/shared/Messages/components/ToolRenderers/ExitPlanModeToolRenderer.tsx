@@ -13,13 +13,15 @@ import {
 import styled from 'styled-components';
 import { FontSize } from '../../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../../styles/FontWeight';
+// info 圆角设计 token
+import { Radius } from '../../../../../../styles/Radius';
 
 // info 计划摘要容器
 const SummaryContainer = styled.div`
   padding: 8px;
   background: var(--background-secondary);
-  border-radius: 8px;
-  border: 0.5px solid var(--border-color);
+  border-radius: ${Radius.Medium};
+  border: 1px solid var(--border-color);
   margin-bottom: 8px;
 `;
 
@@ -51,10 +53,10 @@ const ConclusionContainer = styled.div<{ $result: string }>`
     switch (props.$result) {
       case 'success':
       case 'approved':
-        return 'rgba(82, 196, 26, 0.1)';
+        return 'color-mix(in srgb, var(--success) 10%, transparent)';
       case 'cancelled':
       case 'rejected':
-        return 'rgba(255, 77, 79, 0.1)';
+        return 'color-mix(in srgb, var(--error) 10%, transparent)';
       default:
         return 'var(--background-secondary)';
     }
@@ -63,7 +65,7 @@ const ConclusionContainer = styled.div<{ $result: string }>`
     switch (props.$result) {
       case 'success':
       case 'approved':
-        return '#52c41a';
+        return 'var(--success)';
       case 'cancelled':
       case 'rejected':
         return 'var(--error)';
@@ -76,10 +78,10 @@ const ConclusionContainer = styled.div<{ $result: string }>`
       switch (props.$result) {
         case 'success':
         case 'approved':
-          return 'rgba(82, 196, 26, 0.3)';
+          return 'color-mix(in srgb, var(--success) 30%, transparent)';
         case 'cancelled':
         case 'rejected':
-          return 'rgba(255, 77, 79, 0.3)';
+          return 'color-mix(in srgb, var(--error) 30%, transparent)';
         default:
           return 'var(--border-color)';
       }
@@ -178,6 +180,6 @@ const StatusIndicatorStyled = styled.span<{ $isError: boolean }>`
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: ${(props) => (props.$isError ? 'var(--error)' : '#52c41a')};
+  background: ${(props) => (props.$isError ? 'var(--error)' : 'var(--success)')};
   flex-shrink: 0;
 `;

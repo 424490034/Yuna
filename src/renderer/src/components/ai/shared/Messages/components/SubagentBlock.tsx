@@ -2,6 +2,8 @@
 // info 解析 spawn_subagent 工具返回的 JSON（含 subagentPart 字段），渲染为可折叠卡片
 import React, { useMemo } from 'react';
 import styled from 'styled-components';
+// info 圆角设计 token
+import { Radius } from '../../../../../styles/Radius';
 import { Think, ThoughtChain } from '@ant-design/x';
 import type { ThoughtChainItemType } from '@ant-design/x';
 import { RobotOutlined, CheckCircleFilled, CloseCircleFilled, LoadingOutlined } from '@ant-design/icons';
@@ -11,8 +13,8 @@ import type { YuanMessagePart, SubagentPart } from '../../types/parts';
 
 // info 子智能体卡片容器
 const Card = styled.div`
-  border: 0.5px solid var(--border-color);
-  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  border-radius: ${Radius.Large};
   background: var(--background-secondary);
   margin: 8px 0;
   overflow: hidden;
@@ -25,7 +27,7 @@ const CardHeader = styled.div`
   gap: 8px;
   padding: 10px 12px;
   background: var(--primary-light);
-  border-bottom: 0.5px solid var(--border-color);
+  border-bottom: 1px solid var(--border-color);
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
@@ -41,7 +43,7 @@ const TaskDesc = styled.div`
   font-size: 12px;
   color: var(--text-secondary);
   padding: 6px 12px;
-  border-bottom: 0.5px solid var(--border-color);
+  border-bottom: 1px solid var(--border-color);
 `;
 
 // info 文本内容
@@ -60,6 +62,18 @@ const StatusTag = styled.span`
   align-items: center;
   gap: 4px;
 `;
+
+// info Think 组件根样式常量（提取自内联 styles，使用设计 token 避免硬编码）
+const thinkRootStyle: React.CSSProperties = {
+  background: 'var(--background-secondary)',
+  border: '1px solid var(--border-color)',
+  borderRadius: Radius.Medium,
+  padding: 8,
+  fontSize: 12,
+  color: 'var(--text-secondary)',
+  maxWidth: '100%',
+  overflow: 'auto',
+};
 
 // info SubagentBlock Props
 export interface SubagentBlockProps {
@@ -118,12 +132,12 @@ export const SubagentBlock: React.FC<SubagentBlockProps> = ({
   const statusEl = useMemo(() => {
     switch (status) {
       case 'completed':
-        return <StatusTag style={{ color: '#52c41a' }}><CheckCircleFilled /> 已完成</StatusTag>;
+        return <StatusTag style={{ color: 'var(--success)' }}><CheckCircleFilled /> 已完成</StatusTag>;
       case 'failed':
-        return <StatusTag style={{ color: '#ff4d4f' }}><CloseCircleFilled /> 失败</StatusTag>;
+        return <StatusTag style={{ color: 'var(--error)' }}><CloseCircleFilled /> 失败</StatusTag>;
       case 'running':
       default:
-        return <StatusTag style={{ color: '#1890ff' }}><LoadingOutlined /> 运行中</StatusTag>;
+        return <StatusTag style={{ color: 'var(--primary)' }}><LoadingOutlined /> 运行中</StatusTag>;
     }
   }, [status]);
 
@@ -169,16 +183,7 @@ export const SubagentBlock: React.FC<SubagentBlockProps> = ({
             blink={isStreaming}
             defaultExpanded={status === 'running'}
             styles={{
-              root: {
-                background: 'var(--background-secondary)',
-                border: '0.5px solid var(--border-color)',
-                borderRadius: 8,
-                padding: 8,
-                fontSize: 12,
-                color: 'var(--text-secondary)',
-                maxWidth: '100%',
-                overflow: 'auto',
-              },
+              root: thinkRootStyle,
             }}
           >
             <ThoughtChain
@@ -190,14 +195,14 @@ export const SubagentBlock: React.FC<SubagentBlockProps> = ({
         {/* 文本内容 */}
         {textContent && (
           <TextContent>
-            <SafeMarkdown openLinksInNewTab className="x-markdown-dark">
+            <SafeMarkdown openLinksInNewTab>
               {textContent}
             </SafeMarkdown>
           </TextContent>
         )}
         {/* 错误信息 */}
         {status === 'failed' && error && (
-          <TextContent style={{ color: '#ff4d4f' }}>错误：{error}</TextContent>
+          <TextContent style={{ color: 'var(--error)' }}>错误：{error}</TextContent>
         )}
       </CardBody>
     </Card>

@@ -3,6 +3,10 @@
 import styled from 'styled-components';
 import { FontSize } from '../../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../../styles/FontWeight';
+// info 圆角设计 token
+import { Radius } from '../../../../../../styles/Radius';
+// info 字体族设计 token
+import { FontFamily } from '../../../../../../styles/FontFamily';
 
 // info 渲染器根容器
 export const RendererContainer = styled.div`
@@ -29,7 +33,7 @@ export const ParamsTable = styled.table`
 
 // info 参数表格行
 export const ParamsRow = styled.tr`
-  border-bottom: 0.5px solid var(--border-color);
+  border-bottom: 1px solid var(--border-color);
 
   &:last-child {
     border-bottom: none;
@@ -51,7 +55,7 @@ export const ParamValue = styled.td`
   padding: 4px 8px;
   color: var(--text-primary);
   word-break: break-all;
-  font-family: 'Consolas', 'Monaco', monospace;
+  font-family: ${FontFamily.Mono};
   font-size: ${FontSize.XSmall};
 `;
 
@@ -60,8 +64,8 @@ export const ResultContainer = styled.div`
   margin-top: 8px;
   padding: 8px;
   background: var(--background-secondary);
-  border-radius: 8px;
-  border: 0.5px solid var(--border-color);
+  border-radius: ${Radius.Medium};
+  border: 1px solid var(--border-color);
 `;
 
 // info 结果预览文本
@@ -69,7 +73,7 @@ export const ResultPreview = styled.pre`
   margin: 0;
   white-space: pre-wrap;
   word-break: break-all;
-  font-family: 'Consolas', 'Monaco', monospace;
+  font-family: ${FontFamily.Mono};
   font-size: ${FontSize.XSmall};
   color: var(--text-primary);
   max-height: 300px;
@@ -81,7 +85,7 @@ export const ErrorResult = styled.pre`
   margin: 0;
   white-space: pre-wrap;
   word-break: break-all;
-  font-family: 'Consolas', 'Monaco', monospace;
+  font-family: ${FontFamily.Mono};
   font-size: ${FontSize.XSmall};
   color: var(--error);
 `;
@@ -93,7 +97,7 @@ export const FilePathRow = styled.div`
   gap: 4px;
   margin-bottom: 8px;
   color: var(--primary);
-  font-family: 'Consolas', 'Monaco', monospace;
+  font-family: ${FontFamily.Mono};
   font-size: ${FontSize.XSmall};
   cursor: pointer;
 
@@ -105,8 +109,8 @@ export const FilePathRow = styled.div`
 // info 代码块容器
 export const CodeBlockContainer = styled.div`
   background: var(--background-secondary);
-  border-radius: 8px;
-  border: 0.5px solid var(--border-color);
+  border-radius: ${Radius.Medium};
+  border: 1px solid var(--border-color);
   padding: 8px;
   overflow-x: auto;
 `;
@@ -122,8 +126,8 @@ export const SearchResultList = styled.div`
 export const SearchResultItem = styled.div`
   padding: 8px;
   background: var(--background-secondary);
-  border-radius: 8px;
-  border: 0.5px solid var(--border-color);
+  border-radius: ${Radius.Medium};
+  border: 1px solid var(--border-color);
 `;
 
 // info 搜索结果标题
@@ -184,11 +188,11 @@ export const CommandPreview = styled.pre`
   margin: 0 0 8px 0;
   padding: 8px;
   background: var(--background-secondary);
-  border-radius: 8px;
-  border: 0.5px solid var(--border-color);
+  border-radius: ${Radius.Medium};
+  border: 1px solid var(--border-color);
   white-space: pre-wrap;
   word-break: break-all;
-  font-family: 'Consolas', 'Monaco', monospace;
+  font-family: ${FontFamily.Mono};
   font-size: ${FontSize.XSmall};
   color: var(--text-primary);
 `;
@@ -199,14 +203,14 @@ export const StatusIndicator = styled.span<{ $isError: boolean }>`
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: ${(props) => (props.$isError ? 'var(--error)' : '#52c41a')};
+  background: ${(props) => (props.$isError ? 'var(--error)' : 'var(--success)')};
   flex-shrink: 0;
 `;
 
 // info Diff 行 - 新增
 export const DiffAddLine = styled.div`
-  color: #52c41a;
-  font-family: 'Consolas', 'Monaco', monospace;
+  color: var(--success);
+  font-family: ${FontFamily.Mono};
   font-size: ${FontSize.XSmall};
   white-space: pre-wrap;
   word-break: break-all;
@@ -215,7 +219,7 @@ export const DiffAddLine = styled.div`
 // info Diff 行 - 删除
 export const DiffRemoveLine = styled.div`
   color: var(--error);
-  font-family: 'Consolas', 'Monaco', monospace;
+  font-family: ${FontFamily.Mono};
   font-size: ${FontSize.XSmall};
   white-space: pre-wrap;
   word-break: break-all;
@@ -224,7 +228,7 @@ export const DiffRemoveLine = styled.div`
 // info Diff 行 - 普通上下文行
 export const DiffContextLine = styled.div`
   color: var(--text-primary);
-  font-family: 'Consolas', 'Monaco', monospace;
+  font-family: ${FontFamily.Mono};
   font-size: ${FontSize.XSmall};
   white-space: pre-wrap;
   word-break: break-all;

@@ -224,14 +224,24 @@ export function useScrollViewportMaxHeight(
 
     updateMaxHeight();
 
-    // 使用 ResizeObserver 监听尺寸变化
+    // 使用 ResizeObserver 监听尺寸变化，延迟到 rAF 避免同步布局写入触发 loop
     if (typeof ResizeObserver !== 'undefined') {
-      const observer = new ResizeObserver(updateMaxHeight);
+      let rafId = 0;
+      const observer = new ResizeObserver(() => {
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          updateMaxHeight();
+        });
+      });
       const scrollContainer = scrollContainerRef?.current;
       const trigger = triggerRef.current;
       if (scrollContainer) observer.observe(scrollContainer);
       if (trigger) observer.observe(trigger);
-      return () => observer.disconnect();
+      return () => {
+        if (rafId) cancelAnimationFrame(rafId);
+        observer.disconnect();
+      };
     }
 
     // 回退到 resize 事件

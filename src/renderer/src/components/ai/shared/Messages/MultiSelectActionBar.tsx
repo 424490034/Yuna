@@ -47,7 +47,7 @@ const ActionButton = styled.button<{ isDanger?: boolean }>`
   border: 0.5px solid ${({ isDanger }) => (isDanger ? 'var(--error)' : 'var(--border-color)')};
   border-radius: 99px;
   background: ${({ isDanger }) => (isDanger ? 'var(--error)' : 'transparent')};
-  color: ${({ isDanger }) => (isDanger ? '#fff' : 'var(--text-secondary)')};
+  color: ${({ isDanger }) => (isDanger ? 'var(--text-on-primary)' : 'var(--text-secondary)')};
   font-size: ${FontSize.Small};
   font-weight: ${FontWeight.Regular};
   cursor: pointer;

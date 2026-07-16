@@ -39,7 +39,7 @@ const TaskStatusTag = styled.span<{ $status?: string }>`
         return 'var(--primary)';
       case 'completed':
       case 'success':
-        return '#52c41a';
+        return 'var(--success)';
       case 'failed':
       case 'error':
         return 'var(--error)';
@@ -54,7 +54,7 @@ const TaskStatusTag = styled.span<{ $status?: string }>`
       case 'success':
       case 'failed':
       case 'error':
-        return '#fff';
+        return 'var(--text-on-primary)';
       default:
         return 'var(--text-primary)';
     }

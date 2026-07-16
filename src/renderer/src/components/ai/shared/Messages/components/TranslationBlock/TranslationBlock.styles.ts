@@ -4,11 +4,13 @@ import styled from 'styled-components';
 import { FontSize } from '../../../../../../styles/FontSize';
 // 字重常量
 import { FontWeight } from '../../../../../../styles/FontWeight';
+// info 圆角设计 token
+import { Radius } from '../../../../../../styles/Radius';
 
 /** 翻译块容器 - 卡片样式 */
 export const TranslationContainer = styled.div`
-  border: 0.5px solid var(--border-color);
-  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  border-radius: ${Radius.Large};
   padding: 12px 16px;
   margin: 8px 0;
   background: var(--background-secondary);
@@ -59,11 +61,11 @@ export const ToggleGroup = styled.div`
 export const ToggleButton = styled.button<{ $isActive: boolean }>`
   border: none;
   background: ${(props) => (props.$isActive ? 'var(--primary)' : 'transparent')};
-  color: ${(props) => (props.$isActive ? '#fff' : 'var(--text-secondary)')};
+  color: ${(props) => (props.$isActive ? 'var(--text-on-primary)' : 'var(--text-secondary)')};
   font-size: ${FontSize.XSmall};
   font-weight: ${FontWeight.Medium};
   padding: 2px 10px;
-  border-radius: 6px;
+  border-radius: ${Radius.Small};
   cursor: pointer;
   transition: all 0.2s ease;
 

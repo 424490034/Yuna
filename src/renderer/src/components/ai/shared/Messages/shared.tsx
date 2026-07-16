@@ -30,7 +30,7 @@ export const MessageBubble = styled.div<{
       ? `
     align-self: flex-end;
     background: var(--primary);
-    color: #fff;
+    color: var(--text-on-primary);
     border-bottom-right-radius: 4px;
   `
       : `

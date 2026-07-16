@@ -12,8 +12,10 @@ import type { YuanUIMessage } from '../../../types/message';
 import type { XBubbleExtraAction } from './XBubble.types';
 // 兄弟消息导航器组件
 import { SiblingNavigator } from '../SiblingNavigator/SiblingNavigator';
+// 横向滚动容器 — Actions 按钮溢出处理
+import { HorizontalScrollContainer } from '../HorizontalScrollContainer';
 // 样式组件
-import { FooterContainer } from './XBubble.styles';
+import { FooterContainer, FooterActions } from './XBubble.styles';
 
 // info 从 ActionsProps 派生操作项类型
 type ActionType = ActionsProps['items'][number];
@@ -28,6 +30,8 @@ interface ActionClickInfo {
 interface XBubbleFooterProps {
   // info 消息数据
   message: YuanUIMessage;
+  // info 是否为最后一条 assistant 消息（控制 Actions 是否常显）
+  isLastAssistant?: boolean;
   // info 外部自定义操作项
   extraActions?: XBubbleExtraAction[];
   // info 复制回调
@@ -61,6 +65,7 @@ interface XBubbleFooterProps {
 // info XBubbleFooter 组件 — 渲染操作按钮列表
 export const XBubbleFooter: React.FC<XBubbleFooterProps> = ({
   message,
+  isLastAssistant = false,
   extraActions,
   onCopy,
   onRegenerate,
@@ -207,7 +212,12 @@ export const XBubbleFooter: React.FC<XBubbleFooterProps> = ({
     <FooterContainer>
       {/* info 兄弟消息导航器（仅当消息有兄弟时渲染） */}
       <SiblingNavigator message={message} onNewBranch={onNewBranch} />
-      <Actions items={items} onClick={handleClick} />
+      {/* info Actions 操作按钮组 — hover 显隐 + 横向滚动溢出处理 */}
+      <FooterActions $alwaysVisible={isLastAssistant}>
+        <HorizontalScrollContainer>
+          <Actions items={items} onClick={handleClick} />
+        </HorizontalScrollContainer>
+      </FooterActions>
     </FooterContainer>
   );
 };

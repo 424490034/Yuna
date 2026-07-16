@@ -27,6 +27,8 @@ import { getModelIconPath } from '../../../../../features/openclaw/lib/model-ico
 import McpConnectionBadge from './McpConnectionBadge';
 import { FileSupportTags } from './FileSupportTags';
 import { useOcrPreprocess } from './useOcrPreprocess';
+import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
+import { Theme } from '../../../../../consts/theme';
 
 // info Sender 实例引用类型
 type SenderRef = GetRef<typeof Sender>;
@@ -123,7 +125,8 @@ const BarContainer = styled.div`
   background: var(--card);
   border: 0.5px solid var(--border-color);
   border-radius: 20px;
-  box-shadow: 0 1px 5px rgba(15, 23, 42, 0.05);
+  /* info 通用阴影色：globals.css 未定义 --shadow-color，使用标准黑色低透明度 */
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.05);
   margin: 0 12px 12px;
   transition: box-shadow 0.2s ease;
 `;
@@ -131,9 +134,14 @@ const BarContainer = styled.div`
 // info 字符计数
 const CharCount = styled.span<{ $isOverLimit: boolean }>`
   font-size: 12px;
-  color: ${(props) => (props.$isOverLimit ? '#ff4d4f' : '#bfbfbf')};
+  color: ${(props) => (props.$isOverLimit ? 'var(--error)' : 'var(--text-secondary)')};
   line-height: 1;
   white-space: nowrap;
+`;
+
+// info 上传文件标题文字（主色背景上的前景白色文字）
+const UploadTitle = styled.span`
+  color: var(--text-on-primary);
 `;
 
 // info 将 File 对象读取为 base64 data URL
@@ -203,6 +211,10 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     menuItems,
     enableOcr = false,
   } = props;
+
+  // info 获取当前主题（用于图标 invert 滤镜条件判断）
+  const { theme } = useUserThemeContext();
+  const isDark = theme === Theme.Dark;
 
   // info 输入文本状态
   const [value, setValue] = useState('');
@@ -339,43 +351,53 @@ export function Inputbar(props: InputbarProps): JSX.Element {
   );
 
   // info 处理菜单项，给 img 图标添加 invert(1) 确保暗色主题可见
-function addInvertToMenuIcon(item: NonNullable<MenuProps['items']>[number]): typeof item {
-  if (!item || typeof item !== 'object' || !('icon' in item)) return item;
-  const node = item as unknown as Record<string, unknown>;
-  const icon = node.icon;
-  if (!icon || typeof icon !== 'object') return item;
-  const el = icon as Record<string, unknown>;
-  if (el.type !== 'img') return item;
-  const existingProps = (el.props as unknown as Record<string, unknown>) || {};
-  const existingStyle = (existingProps.style as unknown as Record<string, unknown>) || {};
-  node.icon = {
-    ...el,
-    props: { ...existingProps, style: { ...existingStyle, filter: 'invert(1)' } },
-  };
-  return item;
-}
+  function addInvertToMenuIcon(
+    item: NonNullable<MenuProps['items']>[number],
+    isDark: boolean,
+  ): typeof item {
+    if (!item || typeof item !== 'object' || !('icon' in item)) return item;
+    const node = item as unknown as Record<string, unknown>;
+    const icon = node.icon;
+    if (!icon || typeof icon !== 'object') return item;
+    const el = icon as Record<string, unknown>;
+    if (el.type !== 'img') return item;
+    const existingProps =
+      (el.props as unknown as Record<string, unknown>) || {};
+    const existingStyle =
+      (existingProps.style as unknown as Record<string, unknown>) || {};
+    node.icon = {
+      ...el,
+      props: {
+        ...existingProps,
+        style: { ...existingStyle, filter: isDark ? 'invert(1)' : 'none' },
+      },
+    };
+    return item;
+  }
 
-// info 模型下拉菜单项（预构建，带 provider 图标），优先于 models 使用
+  // info 模型下拉菜单项（预构建，带 provider 图标），优先于 models 使用
   const dropdownMenuItems: MenuProps['items'] = useMemo(() => {
     // info 如果传入了预构建菜单项，直接用（含图标，追加 invert 滤镜）
     if (menuItems && menuItems.length > 0) {
-      return menuItems.map(addInvertToMenuIcon);
+      return menuItems.map((item) => addInvertToMenuIcon(item, isDark));
     }
 
     // info 否则从 models 构建
-    return models?.map((m) => {
-      const iconPath = getModelIconPath(m.providerId);
-      return {
-        key: m.id,
-        label: <span>{m.name}</span>,
-        icon: iconPath ? (
-          <img src={iconPath} alt="" style={{ width: 18, height: 18 }} />
-        ) : (
-          <AntDesignOutlined />
-        ),
-      };
-    }) ?? [];
-  }, [models, menuItems]);
+    return (
+      models?.map((m) => {
+        const iconPath = getModelIconPath(m.providerId);
+        return {
+          key: m.id,
+          label: <span>{m.name}</span>,
+          icon: iconPath ? (
+            <img src={iconPath} alt="" style={{ width: 18, height: 18 }} />
+          ) : (
+            <AntDesignOutlined />
+          ),
+        };
+      }) ?? []
+    );
+  }, [models, menuItems, isDark]);
 
   // info 模型选择回调
   const handleModelMenuClick = useCallback<NonNullable<MenuProps['onClick']>>(
@@ -395,7 +417,13 @@ function addInvertToMenuIcon(item: NonNullable<MenuProps['items']>[number]): typ
   const selectedModelIcon = useMemo(() => {
     // info 优先从预构建菜单项取图标（已有正确 provider 图标）
     if (menuItems && selectedModelId) {
-      const found = menuItems.find((m) => m && typeof m === 'object' && 'key' in m && (m as unknown as Record<string, unknown>).key === selectedModelId);
+      const found = menuItems.find(
+        (m) =>
+          m &&
+          typeof m === 'object' &&
+          'key' in m &&
+          (m as unknown as Record<string, unknown>).key === selectedModelId,
+      );
       if (found && typeof found === 'object' && 'icon' in found) {
         const icon = (found as unknown as Record<string, unknown>).icon;
         if (icon) return icon as JSX.Element;
@@ -406,15 +434,25 @@ function addInvertToMenuIcon(item: NonNullable<MenuProps['items']>[number]): typ
     if (!currentModel) return <AntDesignOutlined />;
     const iconPath = getModelIconPath(currentModel.providerId);
     if (iconPath) {
-      return <img src={iconPath} alt="" style={{ width: 18, height: 18, filter: 'invert(1)' }} />;
+      return (
+        <img
+          src={iconPath}
+          alt=""
+          style={{
+            width: 18,
+            height: 18,
+            filter: isDark ? 'invert(1)' : 'none',
+          }}
+        />
+      );
     }
     return <AntDesignOutlined />;
-  }, [models, selectedModelId, menuItems]);
+  }, [models, selectedModelId, menuItems, isDark]);
 
   // info 附件区域（Sender.Header 包裹 Attachments，点击附件按钮展开/收起）
   const sendHeader = (
     <Sender.Header
-      title={<span style={{ color: 'rgba(255,255,255,0.85)' }}>上传文件</span>}
+      title={<UploadTitle>上传文件</UploadTitle>}
       styles={{ content: { padding: 0 } }}
       open={attachmentsOpen}
       onOpenChange={setAttachmentsOpen}
@@ -555,10 +593,12 @@ function addInvertToMenuIcon(item: NonNullable<MenuProps['items']>[number]): typ
       {files.length > 0 && (
         <FileSupportTags
           files={files}
-          onInsertText={(text) => setValue((prev) => {
-            const sep = prev.length > 0 && !prev.endsWith('\n') ? '\n' : '';
-            return (prev + sep + text).slice(0, MAX_LENGTH);
-          })}
+          onInsertText={(text) =>
+            setValue((prev) => {
+              const sep = prev.length > 0 && !prev.endsWith('\n') ? '\n' : '';
+              return (prev + sep + text).slice(0, MAX_LENGTH);
+            })
+          }
           onRemoveFile={handleRemoveFile}
         />
       )}
