@@ -140,6 +140,7 @@ export class SubagentRegistry {
       whenToCall: params.whenToCall,
       tools: params.tools,
       mcpServers: params.mcpServers,
+      mcpMode: params.mcpMode,
       modelRef: params.modelRef ?? null,
       memory: params.memory,
       allowedCallers: params.allowedCallers,

@@ -19,8 +19,11 @@ import {
   mcpRestartHandler,
   mcpTrustServerHandler,
   mcpNpmSearchHandler,
+  mcpGetDescriptionHandler,
+  mcpUploadPackageHandler,
   mcpBuiltinListSettingsHandler,
   mcpBuiltinUpdateSettingHandler,
+  mcpReorderServersHandler,
 } from '../../server/ai/mcp';
 
 export default {
@@ -42,6 +45,9 @@ export default {
   [NodeIPCServerUrl.McpRestart]: mcpRestartHandler,
   [NodeIPCServerUrl.McpTrustServer]: mcpTrustServerHandler,
   [NodeIPCServerUrl.McpNpmSearch]: mcpNpmSearchHandler,
+  [NodeIPCServerUrl.McpGetDescription]: mcpGetDescriptionHandler,
+  [NodeIPCServerUrl.McpUploadPackage]: mcpUploadPackageHandler,
   [NodeIPCServerUrl.McpBuiltinListSettings]: mcpBuiltinListSettingsHandler,
   [NodeIPCServerUrl.McpBuiltinUpdateSetting]: mcpBuiltinUpdateSettingHandler,
+  [NodeIPCServerUrl.McpReorderServers]: mcpReorderServersHandler,
 };

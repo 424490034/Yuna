@@ -65,7 +65,7 @@ export async function buildMastraAgent(config: SubagentConfig): Promise<Agent> {
         return {};
       }
       const callerAgentTools = getCallerAgentTools(callerFeatureType);
-      const adapted = adaptAgentToolsToMastra(callerAgentTools, config.tools, config.mcpServers);
+      const adapted = adaptAgentToolsToMastra(callerAgentTools, config.tools, config.mcpServers, config.mcpMode);
 
       // info 注入记忆沉淀工具（跨会话长期记忆读写，所有子智能体可用）
       const registry = getToolRegistry();

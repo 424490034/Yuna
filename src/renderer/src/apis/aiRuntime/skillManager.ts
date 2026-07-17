@@ -106,3 +106,89 @@ export const useSkillManagerInstall = () =>
     },
     { manual: true },
   );
+
+// info 卸载技能(手动触发)
+export const useSkillManagerUninstall = () =>
+  useRequest<
+    { data: { success: boolean; error?: string } },
+    { skillId: string }
+  >(
+    {
+      url: NodeIPCServerUrl.SkillManagerUninstall,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// info 技能文件树节点类型
+export type SkillFileNode = {
+  name: string;
+  path: string;
+  isDirectory: boolean;
+  children?: SkillFileNode[];
+};
+
+// info 列出技能文件树(手动触发)
+export const useSkillManagerListFiles = () =>
+  useRequest<
+    { data: { files: SkillFileNode[] } },
+    { skillId: string }
+  >(
+    {
+      url: NodeIPCServerUrl.SkillManagerListFiles,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// info 读取技能文件内容(手动触发)
+export const useSkillManagerReadFile = () =>
+  useRequest<
+    { data: { content: string } },
+    { skillId: string; filename: string }
+  >(
+    {
+      url: NodeIPCServerUrl.SkillManagerReadFile,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// info 检查技能更新(手动触发)
+export const useSkillManagerCheckUpdate = () =>
+  useRequest<
+    { data: { hasUpdate: boolean; currentHash?: string; newHash?: string } },
+    { skillId: string }
+  >(
+    {
+      url: NodeIPCServerUrl.SkillManagerCheckUpdate,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// info 切换技能 per-agent 启用状态(手动触发)
+export const useSkillManagerToggle = () =>
+  useRequest<
+    { data: { skill: unknown } },
+    { skillId: string; agentId: string; enabled: boolean }
+  >(
+    {
+      url: NodeIPCServerUrl.SkillManagerToggle,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// info 刷新技能内容哈希(手动触发)
+export const useSkillManagerRefreshHash = () =>
+  useRequest<
+    { data: { contentHash: string } },
+    { skillId: string }
+  >(
+    {
+      url: NodeIPCServerUrl.SkillManagerRefreshHash,
+      method: 'post',
+    },
+    { manual: true },
+  );

@@ -18,6 +18,9 @@ export interface SubagentMemoryConfig {
   semanticRecall?: boolean;
 }
 
+// info MCP 模式：auto=自动(默认)，manual=手动选择，disabled=禁用
+export type McpMode = 'auto' | 'manual' | 'disabled';
+
 // info 子智能体统一配置接口
 // info 预置与自定义共用，tools/modelRef/allowedCallers 字段语义见架构设计文档
 export interface SubagentConfig {
@@ -35,6 +38,8 @@ export interface SubagentConfig {
   tools: string[];
   // info MCP 服务器白名单（继承主 Agent MCP 工具后过滤，空=继承全部 MCP 工具）
   mcpServers?: string[];
+  // info MCP 模式（auto=自动包含全部/按白名单过滤，manual=仅白名单，disabled=禁用全部）
+  mcpMode?: McpMode;
   // info 模型引用（null = 运行时继承主 Agent 当前模型）
   modelRef: string | null;
   // info 记忆配置（可选，默认全开）
@@ -71,6 +76,8 @@ export interface CreateCustomSubagentParams {
   tools: string[];
   // info MCP 服务器白名单
   mcpServers?: string[];
+  // info MCP 模式（auto=自动，manual=手动选择，disabled=禁用）
+  mcpMode?: McpMode;
   // info 模型引用（null = 继承主 Agent）
   modelRef?: string | null;
   // info 调用权限（空=全部可调）

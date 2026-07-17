@@ -14,6 +14,7 @@ import {
   ReloadOutlined,
   SettingOutlined,
   SafetyCertificateOutlined,
+  DragOutlined,
 } from '@ant-design/icons';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
@@ -111,6 +112,27 @@ const TrustButton = styled(Button)`
   &.ant-btn-primary {
     background-color: ${Color.Warning};
     border-color: ${Color.Warning};
+  }
+`;
+
+// info 拖拽手柄
+const DragHandle = styled.span`
+  cursor: grab;
+  color: ${Color.TextDesc};
+  font-size: 16px;
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  margin-right: 4px;
+  flex-shrink: 0;
+  user-select: none;
+
+  &:active {
+    cursor: grabbing;
+  }
+
+  &:hover {
+    color: ${Color.TextColor};
   }
 `;
 
@@ -353,6 +375,9 @@ export const McpServerCard: React.FC<McpServerCardProps> = ({
         ]}
       >
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+          <DragHandle className="mcp-card-drag-handle">
+            <DragOutlined />
+          </DragHandle>
           <ServerIcon $connected={isConnected}>
             {TRANSPORT_ICONS[server.transport] || <ApiOutlined />}
           </ServerIcon>

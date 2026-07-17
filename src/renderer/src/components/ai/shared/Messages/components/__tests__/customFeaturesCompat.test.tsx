@@ -71,6 +71,25 @@ const mockUserMessage: YuanUIMessage = {
   updatedAt: 1700000000000,
 };
 
+// info ResizeObserver polyfill — HorizontalScrollContainer（XBubble / XBubbleFooter 依赖）需要此 API
+// info jsdom 环境不提供 ResizeObserver，必须注入空实现避免 ReferenceError
+beforeAll(() => {
+  if (typeof window !== 'undefined' && !window.ResizeObserver) {
+    window.ResizeObserver = class ResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  }
+  // info HorizontalScrollContainer 还用到 requestAnimationFrame，jsdom 默认无 rAF
+  if (typeof window !== 'undefined' && !window.requestAnimationFrame) {
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) =>
+      setTimeout(() => cb(Date.now()), 0)) as typeof window.requestAnimationFrame;
+    window.cancelAnimationFrame = ((handle: number) =>
+      clearTimeout(handle)) as typeof window.cancelAnimationFrame;
+  }
+});
+
 // info 每个测试前清除 mock 调用记录
 beforeEach(() => {
   jest.clearAllMocks();

@@ -19,7 +19,9 @@ jest.mock('../../../nodeServer/store/ai/skillStore', () => ({
   SkillStore: {
     getAll: jest.fn().mockResolvedValue([]),
     getBySkillId: jest.fn().mockResolvedValue(null),
-    create: jest.fn(),
+    getByFolderName: jest.fn().mockResolvedValue(null),
+    insert: jest.fn().mockResolvedValue(undefined),
+    update: jest.fn().mockResolvedValue(undefined),
     deleteBySkillId: jest.fn(),
   },
   SkillAgentStore: {
@@ -37,11 +39,26 @@ jest.mock('../SkillMetadataParser', () => ({
   }),
 }));
 
+// info mock SkillInstaller
+jest.mock('../SkillInstaller', () => {
+  const actual = jest.requireActual('../SkillInstaller');
+  return {
+    ...actual,
+    skillInstaller: {
+      install: jest.fn().mockResolvedValue(undefined),
+      uninstall: jest.fn().mockResolvedValue(undefined),
+      findSkillMd: jest.fn().mockReturnValue('/tmp/skill-dir/SKILL.md'),
+      computeContentHash: jest.fn().mockResolvedValue('fakehash123'),
+    },
+  };
+});
+
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { sanitizeFolderName } from '../SkillInstaller';
-import { findSkillDir, extractZipWithUnzip } from '../SkillService';
+import { findSkillDir, extractZipWithUnzip, SkillService } from '../SkillService';
+import { SkillStore, SkillAgentStore } from '../../../nodeServer/store/ai/skillStore';
 
 // info 临时目录辅助
 function makeTempDir(prefix: string): string {
@@ -116,5 +133,134 @@ describe('extractZipWithUnzip 安全防护', () => {
     await expect(
       extractZipWithUnzip(path.join(tmpDest, 'nonexistent.zip'), tmpDest),
     ).rejects.toThrow();
+  });
+});
+
+describe('SkillService - 核心业务方法', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  describe('list', () => {
+    it('返回所有已安装技能', async () => {
+      const mockSkills = [{ id: 'skill-1', name: 'Test Skill' }];
+      (SkillStore.getAll as jest.Mock).mockResolvedValue(mockSkills);
+      const result = await SkillService.list();
+      expect(result).toEqual(mockSkills);
+      expect(SkillStore.getAll).toHaveBeenCalled();
+    });
+  });
+
+  describe('uninstall', () => {
+    it('卸载已安装的技能', async () => {
+      (SkillStore.getBySkillId as jest.Mock).mockResolvedValue({
+        skillId: 'test-skill',
+        folderName: 'test-skill',
+        name: 'Test Skill',
+      });
+      await SkillService.uninstall('test-skill');
+      expect(SkillStore.deleteBySkillId).toHaveBeenCalledWith('test-skill');
+    });
+
+    it('技能不存在时抛错', async () => {
+      (SkillStore.getBySkillId as jest.Mock).mockResolvedValue(null);
+      await expect(SkillService.uninstall('nonexistent')).rejects.toThrow('Skill not found');
+    });
+  });
+
+  describe('toggle', () => {
+    it('切换技能启用状态', async () => {
+      (SkillStore.getBySkillId as jest.Mock).mockResolvedValue({
+        skillId: 'test-skill',
+        name: 'Test Skill',
+        isEnabled: false,
+      });
+      const result = await SkillService.toggle({
+        skillId: 'test-skill',
+        agentId: 'agent-1',
+        enabled: true,
+      });
+      expect(result?.isEnabled).toBe(true);
+      expect(SkillAgentStore.upsert).toHaveBeenCalledWith('agent-1', 'test-skill', true);
+    });
+
+    it('技能不存在时返回 null', async () => {
+      (SkillStore.getBySkillId as jest.Mock).mockResolvedValue(null);
+      const result = await SkillService.toggle({
+        skillId: 'nonexistent',
+        agentId: 'agent-1',
+        enabled: false,
+      });
+      expect(result).toBeNull();
+    });
+  });
+
+  describe('readFile', () => {
+    it('读取合法路径文件', async () => {
+      (SkillStore.getBySkillId as jest.Mock).mockResolvedValue({
+        skillId: 'test-skill',
+        folderName: 'test-skill',
+      });
+      // info 模拟 fs.readFile 返回内容
+      const readFileSpy = jest.spyOn(fs.promises, 'readFile').mockResolvedValue('file content' as any);
+      const result = await SkillService.readFile('test-skill', 'SKILL.md');
+      expect(result).toBe('file content');
+      readFileSpy.mockRestore();
+    });
+
+    it('路径遍历攻击应返回 null', async () => {
+      (SkillStore.getBySkillId as jest.Mock).mockResolvedValue({
+        skillId: 'test-skill',
+        folderName: 'test-skill',
+      });
+      const result = await SkillService.readFile('test-skill', '../../../etc/passwd');
+      expect(result).toBeNull();
+    });
+
+    it('技能不存在时返回 null', async () => {
+      (SkillStore.getBySkillId as jest.Mock).mockResolvedValue(null);
+      const result = await SkillService.readFile('nonexistent', 'SKILL.md');
+      expect(result).toBeNull();
+    });
+  });
+
+  describe('install', () => {
+    let tmpDir: string;
+
+    beforeEach(() => {
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-install-'));
+    });
+
+    afterEach(() => {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    it('从目录安装成功', async () => {
+      // info 创建含 SKILL.md 的临时目录
+      const skillDir = path.join(tmpDir, 'my-skill');
+      fs.mkdirSync(skillDir);
+      fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: My Skill\n---\nBody');
+
+      (SkillStore.getBySkillId as jest.Mock).mockResolvedValue(null);
+      (SkillStore.getByFolderName as jest.Mock).mockResolvedValue(null);
+
+      const result = await SkillService.install({
+        source: 'directory',
+        identifier: skillDir,
+      });
+
+      expect(result).toBeDefined();
+      expect(result.name).toBe('test-skill');
+      expect(SkillStore.insert).toHaveBeenCalled();
+    });
+
+    it('目录不存在时抛错', async () => {
+      await expect(
+        SkillService.install({
+          source: 'directory',
+          identifier: path.join(tmpDir, 'nonexistent'),
+        }),
+      ).rejects.toThrow('Directory not found');
+    });
   });
 });

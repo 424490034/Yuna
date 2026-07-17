@@ -1,4 +1,8 @@
 // info MCP 管理器 API handler
+import fs from 'fs';
+import path from 'path';
+import os from 'os';
+import yauzl from 'yauzl';
 import {
   getMcpList,
   addMcpServer,
@@ -283,6 +287,33 @@ export async function mcpNpmSearchHandler({
   }
 }
 
+// info 获取 MCP 包描述（从 npm 注册表获取 README）
+export async function mcpGetDescriptionHandler({
+  requestBody,
+}: {
+  requestBody: { body: { packageName: string } };
+}): Promise<{ data: unknown }> {
+  const { packageName } = requestBody.body;
+  if (!packageName?.trim()) {
+    return { data: { description: '' } };
+  }
+
+  try {
+    // info 从 npm registry 获取最新版本元数据（含 README）
+    const url = `https://registry.npmjs.org/${encodeURIComponent(packageName)}/latest`;
+    const res = await fetch(url);
+    if (!res.ok) {
+      throw new Error(`npm API 返回 ${res.status}`);
+    }
+    const data = await res.json() as { readme?: string; description?: string; name?: string };
+    const description = data.readme || data.description || '暂无描述';
+    return { data: { description } };
+  } catch (err) {
+    aiLogger.error(`[McpHandler] 获取包描述失败: ${String(err)}`);
+    return { data: { description: '', error: String(err) } };
+  }
+}
+
 // info 获取内置 server 全局设置
 export async function mcpBuiltinListSettingsHandler(): Promise<{ data: unknown }> {
   const settings = getBuiltinMcpSettings();
@@ -377,4 +408,236 @@ export async function mcpImportConfigHandler({
 
   void syncMcpServersToOpenClaw();
   return { data: { results } };
+}
+
+// info 包类型定义（DXT/MCPB 通用格式）
+interface McpPackageManifest {
+  name: string;
+  display_name?: string;
+  version: string;
+  description?: string;
+  long_description?: string;
+  icon?: string;
+  server: {
+    type: string;
+    entry_point: string;
+    mcp_config: {
+      command: string;
+      args: string[];
+      env?: Record<string, string>;
+      platform_overrides?: Record<string, {
+        command?: string;
+        args?: string[];
+        env?: Record<string, string>;
+      }>;
+    };
+  };
+  tools?: Array<{ name: string; description: string }>;
+  keywords?: string[];
+  license?: string;
+  compatibility?: {
+    claude_desktop?: string;
+    platforms?: string[];
+  };
+}
+
+// info 定义 MCP 包存储根目录
+const MCP_PACKAGES_DIR = path.join(os.homedir(), '.yuan-platform', 'mcp-packages');
+
+// info 确保包目录存在
+function ensureMcpPackagesDir(): void {
+  if (!fs.existsSync(MCP_PACKAGES_DIR)) {
+    fs.mkdirSync(MCP_PACKAGES_DIR, { recursive: true });
+  }
+}
+
+// info 使用 yauzl 异步提取 ZIP 缓冲区到目标目录
+function extractZipBuffer(buffer: Buffer, destDir: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    yauzl.fromBuffer(buffer, { lazyEntries: true, decodeStrings: true }, (err, zipfile) => {
+      if (err) return reject(err);
+      if (!zipfile) return reject(new Error('无法打开 ZIP 文件'));
+
+      zipfile.readEntry();
+      zipfile.on('entry', (entry: yauzl.Entry) => {
+        // info 防止 zip-slip 路径穿越
+        const resolvedPath = path.resolve(destDir, entry.fileName);
+        if (!resolvedPath.startsWith(path.resolve(destDir))) {
+          zipfile.close();
+          return reject(new Error(`路径穿越检测: ${entry.fileName}`));
+        }
+
+        if (/\/$/.test(entry.fileName)) {
+          // info 目录项
+          fs.mkdirSync(resolvedPath, { recursive: true });
+          zipfile.readEntry();
+        } else {
+          // info 文件项
+          fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
+          zipfile.openReadStream(entry, (openErr, readStream) => {
+            if (openErr) {
+              zipfile.close();
+              return reject(openErr);
+            }
+            const writeStream = fs.createWriteStream(resolvedPath);
+            readStream.on('end', () => {
+              writeStream.close();
+              zipfile.readEntry();
+            });
+            readStream.on('error', (streamErr) => {
+              zipfile.close();
+              reject(streamErr);
+            });
+            readStream.pipe(writeStream);
+          });
+        }
+      });
+      zipfile.on('end', () => resolve());
+      zipfile.on('error', (zipErr) => reject(zipErr));
+    });
+  });
+}
+
+// info 导入 MCP 包（.dxt/.mcpb 格式的 ZIP 包）
+export async function mcpUploadPackageHandler({
+  requestBody,
+}: {
+  requestBody: { body: { fileName: string; fileData: string } };
+}): Promise<{ data: unknown }> {
+  const { fileName, fileData } = requestBody.body;
+
+  if (!fileName?.trim() || !fileData) {
+    return { data: { success: false, error: '缺少文件名或文件数据' } };
+  }
+
+  // info 校验文件扩展名
+  const ext = path.extname(fileName).toLowerCase();
+  if (ext !== '.dxt' && ext !== '.mcpb') {
+    return { data: { success: false, error: '不支持的文件格式，仅支持 .dxt 和 .mcpb' } };
+  }
+
+  const packageFormat = ext === '.mcpb' ? 'MCPB' : 'DXT';
+
+  try {
+    // info 解码 base64 数据
+    const buffer = Buffer.from(fileData, 'base64');
+    if (buffer.byteLength === 0) {
+      return { data: { success: false, error: '文件数据为空' } };
+    }
+
+    // info 写入临时文件（yauzl 需要从文件或 buffer 读取，我们用 fromBuffer）
+    ensureMcpPackagesDir();
+
+    // info 提取到临时目录
+    const tempDir = path.join(MCP_PACKAGES_DIR, `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    fs.mkdirSync(tempDir, { recursive: true });
+
+    try {
+      await extractZipBuffer(buffer, tempDir);
+
+      // info 读取并解析 manifest.json
+      const manifestPath = path.join(tempDir, 'manifest.json');
+      if (!fs.existsSync(manifestPath)) {
+        throw new Error('ZIP 包中缺少 manifest.json');
+      }
+
+      const manifestContent = fs.readFileSync(manifestPath, 'utf-8');
+      const manifest = JSON.parse(manifestContent) as McpPackageManifest;
+
+      // info 验证必填字段
+      if (!manifest.name) throw new Error('manifest 缺少 name 字段');
+      if (!manifest.version) throw new Error('manifest 缺少 version 字段');
+      if (!manifest.server?.mcp_config?.command) throw new Error('manifest 缺少 server.mcp_config.command 字段');
+      if (!Array.isArray(manifest.server.mcp_config.args)) throw new Error('manifest 缺少 server.mcp_config.args 数组');
+
+      // info 应用平台覆盖
+      const platform = process.platform;
+      let resolvedCommand = manifest.server.mcp_config.command;
+      let resolvedArgs = [...manifest.server.mcp_config.args];
+      let resolvedEnv = manifest.server.mcp_config.env ? { ...manifest.server.mcp_config.env } : {};
+
+      if (manifest.server.mcp_config.platform_overrides?.[platform]) {
+        const override = manifest.server.mcp_config.platform_overrides[platform];
+        if (override.command) resolvedCommand = override.command;
+        if (override.args) resolvedArgs = [...override.args];
+        if (override.env) resolvedEnv = { ...resolvedEnv, ...override.env };
+      }
+
+      // info 变量替换：${__dirname} → 包目录
+      const resolveVars = (val: string): string =>
+        val.replace(/\$\{__dirname\}/g, tempDir)
+          .replace(/\$\{HOME\}/g, os.homedir());
+
+      resolvedCommand = resolveVars(resolvedCommand);
+      resolvedArgs = resolvedArgs.map(resolveVars);
+
+      // info 创建 MCP server 配置
+      const serverName = manifest.display_name || manifest.name;
+      const params: CreateMcpServerParams = {
+        name: serverName,
+        transport: 'stdio',
+        command: resolvedCommand,
+        args: resolvedArgs,
+        env: Object.keys(resolvedEnv).length > 0
+          ? Object.fromEntries(
+              Object.entries(resolvedEnv).map(([k, v]) => [k, resolveVars(v)]),
+            )
+          : {},
+        autoStart: false,
+        autoApproveTools: [],
+        disabledTools: [],
+        disabledAutoApproveTools: [],
+        isTrusted: false,
+        sortOrder: 0,
+        isActive: true,
+        shareWithOpenclaw: true,
+        timeout: 30000,
+        source: 'imported',
+      };
+
+      const config = await addMcpServer(params);
+      void syncMcpServersToOpenClaw();
+
+      aiLogger.info(`[McpHandler] ${packageFormat} 包导入成功: ${serverName} (${manifest.version})`);
+
+      return {
+        data: {
+          success: true,
+          serverId: config.id,
+          name: serverName,
+          version: manifest.version,
+          description: manifest.description || '',
+          extractDir: tempDir,
+        },
+      };
+    } catch (extractErr) {
+      // info 清理临时目录
+      try {
+        if (fs.existsSync(tempDir)) {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        }
+      } catch { /* 清理失败不阻塞 */ }
+      throw extractErr;
+    }
+  } catch (err) {
+    const errorMsg = err instanceof Error ? err.message : String(err);
+    aiLogger.error(`[McpHandler] ${packageFormat} 包导入失败: ${errorMsg}`);
+    return { data: { success: false, error: errorMsg } };
+  }
+}
+
+// info 重新排序 MCP server
+export async function mcpReorderServersHandler({
+  requestBody,
+}: {
+  requestBody: { body: { orderedIds: string[] } };
+}): Promise<{ data: unknown }> {
+  const { orderedIds } = requestBody.body;
+  if (!orderedIds || !Array.isArray(orderedIds) || orderedIds.length === 0) {
+    return { data: { ok: false, error: 'orderedIds 不能为空' } };
+  }
+
+  const { McpServerStore } = await import('../../store/ai/mcp');
+  await McpServerStore.reorderServers(orderedIds);
+  return { data: { ok: true } };
 }

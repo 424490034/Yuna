@@ -1,6 +1,6 @@
 // info MCP Server 详情抽屉
-// info 展示连接状态、工具列表、资源列表、提示模板、运行日志
-import React, { useCallback, useEffect, useState } from 'react';
+// info 展示连接状态、工具列表、资源列表、提示模板、运行日志、描述信息
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Tag, Empty, Button, Tabs, Descriptions, Card, Typography, message } from 'antd';
 import {
   ToolOutlined,
@@ -8,9 +8,11 @@ import {
   ThunderboltOutlined,
   FileSearchOutlined,
   ReloadOutlined,
+  ReadOutlined,
 } from '@ant-design/icons';
 import styled from 'styled-components';
 import { Drawer } from '../../../../../components/Drawer';
+import { Markdown } from '../../../../../components/ai/shared/Messages/Markdown/Markdown';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../styles/FontWeight';
@@ -20,6 +22,7 @@ import {
   useMcpListPrompts,
   useMcpGetServerLogs,
   useMcpUpdateServer,
+  useMcpGetDescription,
 } from '../../../../../apis/aiRuntime/mcp';
 import type { McpServerConfig, McpServerRuntimeInfo } from '../../../../../../../main/utils/aiRuntime/mcp/types';
 import { McpToolTable } from './McpToolTable';
@@ -106,11 +109,37 @@ export const McpServerDetailDrawer: React.FC<McpServerDetailDrawerProps> = ({
   const [listResourcesResult, listResourcesFetch] = useMcpListResources();
   const [listPromptsResult, listPromptsFetch] = useMcpListPrompts();
   const [getServerLogsResult, getServerLogsFetch] = useMcpGetServerLogs();
+  const [getDescriptionResult, getDescriptionFetch] = useMcpGetDescription();
   // info 更新 server 配置(用于工具开关持久化)
   const [, updateServer] = useMcpUpdateServer();
   const [activeTab, setActiveTab] = useState('tools');
 
   const serverId = server?.id;
+
+  // info 从 server 配置中提取 npm 包名（用于获取描述）
+  const npmPackageName = useMemo(() => {
+    // info 如果 command 是 npx/bunx，args 中包含包名
+    const cmd = server?.command?.toLowerCase();
+    if (cmd === 'npx' || cmd === 'bunx') {
+      const args = server?.args ?? [];
+      // info 跳过 -y, --yes, -p, --package 等选项后的参数
+      let skipNext = false;
+      for (const arg of args) {
+        if (skipNext) { skipNext = false; continue; }
+        if (arg === '-y' || arg === '--yes') continue;
+        if (arg === '-p' || arg === '--package') { skipNext = true; continue; }
+        // info 跳过以 - 开头的选项
+        if (arg.startsWith('-')) continue;
+        // info 第一个非选项参数即为包名
+        return arg;
+      }
+    }
+    // info 对于内置 server，使用 builtinId 作为搜索键
+    if (server?.builtinId) {
+      return server.builtinId;
+    }
+    return '';
+  }, [server]);
 
   // info 加载数据
   const loadData = useCallback(() => {
@@ -121,15 +150,31 @@ export const McpServerDetailDrawer: React.FC<McpServerDetailDrawerProps> = ({
     getServerLogsFetch({ data: { serverId } });
   }, [serverId, listToolsFetch, listResourcesFetch, listPromptsFetch, getServerLogsFetch]);
 
+  // info 加载描述信息（仅在 Description Tab 激活时）
+  const loadDescription = useCallback(() => {
+    if (!npmPackageName) return;
+    getDescriptionFetch({ data: { packageName: npmPackageName } });
+  }, [npmPackageName, getDescriptionFetch]);
+
   useEffect(() => {
     if (open && serverId) loadData();
   }, [open, serverId, loadData]);
+
+  // info 当切换到 Description Tab 时加载描述
+  useEffect(() => {
+    if (activeTab === 'description' && npmPackageName) {
+      loadDescription();
+    }
+  }, [activeTab, npmPackageName, loadDescription]);
 
   // info 从 IPC 获取工具/资源/提示/日志
   const tools = listToolsResult?.data?.data?.tools || [];
   const resources = listResourcesResult?.data?.data?.resources || [];
   const prompts = listPromptsResult?.data?.data?.prompts || [];
   const logs = getServerLogsResult?.data?.data?.logs || [];
+  // info 描述信息
+  const description = getDescriptionResult?.data?.data?.description || '';
+  const descriptionLoading = getDescriptionResult?.loading ?? false;
 
   // info 从 server 配置读取工具开关状态
   const disabledTools = server?.disabledTools ?? [];
@@ -269,6 +314,23 @@ export const McpServerDetailDrawer: React.FC<McpServerDetailDrawerProps> = ({
         </div>
       ),
     },
+    ...(npmPackageName
+      ? [
+          {
+            key: 'description',
+            label: (
+              <span><ReadOutlined /> 描述</span>
+            ),
+            children: descriptionLoading ? (
+              <Typography.Text type="secondary">加载中...</Typography.Text>
+            ) : description ? (
+              <Markdown content={description} />
+            ) : (
+              <Empty description="暂无描述" />
+            ),
+          },
+        ]
+      : []),
   ];
 
   return (

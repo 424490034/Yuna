@@ -1,181 +1,194 @@
-// info Skill 详情弹窗组件
-// info 展示 Skill 的完整信息和安装按钮
-import React, { useCallback } from 'react';
-import { Button, Divider } from 'antd';
-import {
-  DownloadOutlined,
-  CheckCircleOutlined,
-  UserOutlined,
-  LoadingOutlined,
-} from '@ant-design/icons';
-import { Modal } from '../../../../../components/Modal';
+// info Skill 详情弹窗 — 展示文件树和文件内容
+import React, { useState, useCallback, useEffect, useMemo } from 'react';
+import { Modal, Tree, Spin, Empty, Typography, message } from 'antd';
+import type { DataNode } from 'antd/es/tree';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
-import { FontWeight } from '../../../../../styles/FontWeight';
-import type { MarketSkill } from '../../../../../apis/aiRuntime/skillManager';
+import {
+  useSkillManagerListFiles,
+  useSkillManagerReadFile,
+  type SkillFileNode,
+} from '../../../../../apis/aiRuntime/skillManager';
+import type { SkillItem } from '../../../../../apis/aiRuntime/skillManager';
 
-// info 内容容器
-const ContentWrapper = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  max-height: 400px;
-  overflow-y: auto;
-  padding-right: 4px;
+// info 文件内容预览区
+const FileContentSection = styled.div`
+  margin-top: 16px;
+  border-top: 1px solid ${Color.BorderColorTwo};
+  padding-top: 16px;
 `;
 
-// info 头部信息
-const HeaderSection = styled.div`
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-`;
-
-// info Skill 大图标
-const SkillIconLarge = styled.div`
-  width: 64px;
-  height: 64px;
-  border-radius: 16px;
-  background: ${Color.BackgroundPrimary};
-  border: 1px solid ${Color.BorderColorTwo};
+// info 文件名标题
+const FileNameTitle = styled.div`
+  font-size: ${FontSize.Medium};
+  font-weight: 500;
+  color: ${Color.TextColor};
+  margin-bottom: 8px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  font-size: 36px;
-  flex-shrink: 0;
+  gap: 8px;
 `;
 
-// info 头部文字
-const HeaderText = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  flex: 1;
-`;
-
-// info 名称
-const SkillNameLarge = styled.h2`
-  font-size: ${FontSize.XXLarge};
-  font-weight: ${FontWeight.Bold};
-  color: ${Color.TextColor};
+// info 文件内容预览框
+const CodePreview = styled.pre`
+  max-height: 400px;
+  overflow: auto;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.04);
+  border: 1px solid ${Color.BorderColorTwo};
+  font-size: ${FontSize.XSmall};
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
   margin: 0;
 `;
 
-// info 作者行
-const AuthorLine = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: ${FontSize.Medium};
-  color: ${Color.TextSecondary};
-`;
-
-// info 统计区
-const StatsRow = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  font-size: ${FontSize.Medium};
-  color: ${Color.TextSecondary};
-`;
-
-// info 描述区
-const DescriptionSection = styled.div`
-  font-size: ${FontSize.Medium};
-  color: ${Color.TextSecondary};
-  line-height: 1.6;
-`;
-
-// info 章节标题
-const SectionTitle = styled.h4`
-  font-size: ${FontSize.Large};
-  font-weight: ${FontWeight.Medium};
-  color: ${Color.TextColor};
-  margin: 0 0 8px;
-`;
-
-// info 底部操作
-const FooterActions = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  padding-top: 12px;
-  border-top: 1px solid ${Color.BorderColorTwo};
-`;
-
-// info Props
+// info SkillDetailModal 组件 Props
 interface SkillDetailModalProps {
-  skill: MarketSkill;
-  installed: boolean;
-  installing: boolean;
   open: boolean;
+  skill: SkillItem;
   onClose: () => void;
-  onInstall: (skill: MarketSkill) => void;
 }
 
+// info 将 SkillFileNode 转换为 antd Tree DataNode
+function buildTreeData(nodes: SkillFileNode[]): DataNode[] {
+  return nodes.map((node) => ({
+    key: node.path,
+    title: node.name,
+    isLeaf: !node.isDirectory,
+    children: node.children
+      ? buildTreeData(node.children)
+      : undefined,
+  }));
+}
+
+// info Skill 详情弹窗组件
 export const SkillDetailModal: React.FC<SkillDetailModalProps> = ({
-  skill,
-  installed,
-  installing,
   open,
+  skill,
   onClose,
-  onInstall,
 }) => {
-  const handleInstall = useCallback(() => {
-    onInstall(skill);
-  }, [skill, onInstall]);
+  // info 文件树数据
+  const [filesResult, filesFetch] = useSkillManagerListFiles();
+  // info 文件内容
+  const [, readFileFetch] = useSkillManagerReadFile();
+
+  // info 当前选中的文件路径
+  const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  // info 当前文件内容
+  const [fileContent, setFileContent] = useState<string>('');
+  // info 文件加载状态
+  const [fileLoading, setFileLoading] = useState(false);
+
+  // info 弹窗打开时加载文件树
+  useEffect(() => {
+    if (open && skill.slug) {
+      filesFetch({ data: { skillId: skill.slug } });
+    }
+    // info 重置状态
+    if (!open) {
+      setSelectedFile(null);
+      setFileContent('');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, skill.slug]);
+
+  // info 文件树数据
+  const treeData = useMemo(() => {
+    const files = filesResult?.data?.data?.files;
+    if (!files || !Array.isArray(files)) {
+      return [];
+    }
+    return buildTreeData(files);
+  }, [filesResult]);
+
+  // info 点击文件节点
+  const handleSelect = useCallback(
+    async (keys: React.Key[]) => {
+      if (keys.length === 0) {
+        return;
+      }
+
+      const filePath = String(keys[0]);
+      setSelectedFile(filePath);
+      setFileLoading(true);
+      setFileContent('');
+
+      try {
+        const res = await readFileFetch({
+          data: { skillId: skill.slug, filename: filePath },
+        });
+        const content = res?.data?.data?.content;
+        if (content) {
+          setFileContent(content);
+        } else {
+          setFileContent('（空文件或二进制文件）');
+        }
+      } catch {
+        setFileContent('读取失败');
+      } finally {
+        setFileLoading(false);
+      }
+    },
+    [readFileFetch, skill.slug],
+  );
+
+  // info 文件名提取（从完整路径中取文件名）
+  const selectedFileName = useMemo(() => {
+    if (!selectedFile) {
+      return '';
+    }
+    const parts = selectedFile.split('/');
+    return parts[parts.length - 1] || selectedFile;
+  }, [selectedFile]);
 
   return (
-    <Modal title={null} open={open} onCancel={onClose} footer={false} width={560}>
-      <ContentWrapper>
-        <HeaderSection>
-          <SkillIconLarge>🧩</SkillIconLarge>
-          <HeaderText>
-            <SkillNameLarge>{skill.name}</SkillNameLarge>
-            <AuthorLine>
-              <UserOutlined style={{ fontSize: 14 }} />
-              <span>{skill.author || '未知'}</span>
-            </AuthorLine>
-          </HeaderText>
-        </HeaderSection>
-
-        <StatsRow>
-          {skill.version && <span>版本: {skill.version}</span>}
-          {skill.downloads !== undefined && (
-            <span>📥 {skill.downloads.toLocaleString()} 下载</span>
-          )}
-          {skill.stars !== undefined && (
-            <span>⭐ {skill.stars.toLocaleString()}</span>
-          )}
-        </StatsRow>
-
-        <Divider style={{ margin: 0 }} />
-
-        <div>
-          <SectionTitle>关于</SectionTitle>
-          <DescriptionSection>{skill.description || '暂无描述'}</DescriptionSection>
+    <Modal
+      title={`${skill.name} — 文件详情`}
+      open={open}
+      onCancel={onClose}
+      footer={null}
+      width={720}
+      destroyOnClose
+    >
+      {/* 文件树 */}
+      {filesResult?.loading ? (
+        <div style={{ textAlign: 'center', padding: '40px 0' }}>
+          <Spin tip="加载文件列表..." />
         </div>
+      ) : treeData.length === 0 ? (
+        <Empty description="无文件" />
+      ) : (
+        <Tree
+          treeData={treeData}
+          onSelect={handleSelect}
+          defaultExpandAll
+          showLine
+          height={300}
+        />
+      )}
 
-        <FooterActions>
-          {installed ? (
-            <Button disabled icon={<CheckCircleOutlined />} size="middle">
-              已安装
-            </Button>
+      {/* 文件内容预览 */}
+      {selectedFile && (
+        <FileContentSection>
+          <FileNameTitle>
+            <span>📄 {selectedFileName}</span>
+          </FileNameTitle>
+          {fileLoading ? (
+            <div style={{ textAlign: 'center', padding: '20px 0' }}>
+              <Spin size="small" />
+            </div>
           ) : (
-            <Button
-              type="primary"
-              icon={installing ? <LoadingOutlined /> : <DownloadOutlined />}
-              onClick={handleInstall}
-              loading={installing}
-              size="middle"
-            >
-              {installing ? '安装中...' : '安装'}
-            </Button>
+            <CodePreview>
+              <Typography.Text>{fileContent}</Typography.Text>
+            </CodePreview>
           )}
-        </FooterActions>
-      </ContentWrapper>
+        </FileContentSection>
+      )}
     </Modal>
   );
 };
+
+export default SkillDetailModal;

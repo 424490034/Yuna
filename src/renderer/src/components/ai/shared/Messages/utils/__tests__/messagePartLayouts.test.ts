@@ -1,5 +1,4 @@
 // Part 投影系统分类规则单元测试 — 覆盖所有 YuanMessagePart 类型的分区逻辑
-import { describe, it, expect } from 'vitest';
 import {
   classifyPart,
   projectParts,

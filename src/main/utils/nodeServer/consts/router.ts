@@ -957,6 +957,9 @@ export enum NodeIPCServerUrl {
   McpRestart = '/mcp/restart',
   McpTrustServer = '/mcp/trust-server',
   McpNpmSearch = '/mcp/npm-search',
+  McpGetDescription = '/mcp/get-description',
+  McpUploadPackage = '/mcp/upload-package',
+  McpReorderServers = '/mcp/reorder-servers',
 
   // info Feature 设置
   FeatureListSettings = '/ai/feature/list-settings',

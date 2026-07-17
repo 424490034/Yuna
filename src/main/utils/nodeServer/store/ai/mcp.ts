@@ -204,7 +204,7 @@ class McpServerStoreClass extends ListModel {
   async getAll(): Promise<McpServerConfig[]> {
     const result = await this.querySql<McpServerRow>({
       name: this.modelKey,
-      orderBy: ['createTime', 'asc'],
+      orderBy: ['sortOrder', 'asc'],
       page: 1,
       pageSize: 10000,
     });
@@ -369,6 +369,18 @@ class McpServerStoreClass extends ListModel {
     }
 
     return added;
+  }
+
+  // info 批量更新排序（基于有序 ID 列表，按顺序分配 sortOrder）
+  async reorderServers(orderedIds: string[]): Promise<void> {
+    const now = +new Date();
+    for (let i = 0; i < orderedIds.length; i++) {
+      await this.updateSql({
+        name: this.modelKey,
+        where: ['serverId', orderedIds[i]],
+        data: { sortOrder: i, updateTime: now },
+      });
+    }
   }
 }
 

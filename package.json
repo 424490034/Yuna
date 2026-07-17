@@ -137,7 +137,9 @@
       "dist",
       "dist-electron",
       "nodeServer/server/.+/test\\.ts$",
-      "startup-recovery\\.test\\.ts$"
+      "ci/superpowers/",
+      "build/",
+      "release/"
     ],
     "transform": {
       "\\.(ts|tsx|js|jsx)$": [

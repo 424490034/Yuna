@@ -101,9 +101,7 @@ export const DesktopApp: React.FC = () => {
         const bnm = b.name;
         const anml = anm.length;
         const bnml = bnm.length;
-        return anm[(bnml * 13) % anm.length] > bnm[(anml * 17) % bnml]
-          ? 1
-          : -1;
+        return anm[(bnml * 13) % anm.length] > bnm[(anml * 17) % bnml] ? 1 : -1;
       });
     }
 
@@ -130,17 +128,6 @@ export const DesktopApp: React.FC = () => {
   const winDesktopApps = useMemo(() => {
     if (Array.isArray(desktopInfo.lnkFiles)) {
       return desktopInfo.lnkFiles.map((item) => {
-        if (item.name === 'Yuna') {
-          return {
-            icon: 'now_logo',
-            name: item.name,
-            type: 'winApp',
-            action: item.lnkPath,
-            payload: WinAppMenuActionType.OpenWinApp,
-            isLocalImg: false,
-            path: item.lnkPath,
-          };
-        }
         return {
           icon: item.iconPath?.replaceAll('\\', '/') || 'home',
           name: item.name,
@@ -155,9 +142,12 @@ export const DesktopApp: React.FC = () => {
     return [] as WinApp[];
   }, [desktopInfo.lnkFiles]);
 
-  const handleImgError = useCallback((event: React.SyntheticEvent<HTMLImageElement>) => {
-    event.currentTarget.src = '/img/icon/now_logo';
-  }, []);
+  const handleImgError = useCallback(
+    (event: React.SyntheticEvent<HTMLImageElement>) => {
+      event.currentTarget.src = '/img/icon/now_logo';
+    },
+    [],
+  );
 
   const handleWinAppDispatch = useDebouncedCallback(
     (app: WinApp) => {
@@ -269,4 +259,3 @@ export const DesktopApp: React.FC = () => {
 };
 
 export default DesktopApp;
-

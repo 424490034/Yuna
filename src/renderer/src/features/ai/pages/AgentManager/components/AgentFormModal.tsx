@@ -1,6 +1,6 @@
 // info 智能体新增/编辑表单弹窗 — 对齐 agent.md 第 12 章字段
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
-import { Form, Input, Select, Switch, Checkbox, Button, Divider } from 'antd';
+import { Form, Input, Select, Switch, Checkbox, Button, Divider, Radio } from 'antd';
 import { ThunderboltOutlined } from '@ant-design/icons';
 import { Modal } from '../../../../../components/Modal';
 import { SmartGenerateModal } from './SmartGenerateModal';
@@ -101,6 +101,7 @@ export const AgentFormModal: React.FC<AgentFormModalProps> = ({
           whenToCall: editAgent.whenToCall,
           tools: editAgent.tools,
           mcpServers: editAgent.mcpServers || [],
+          mcpMode: editAgent.mcpMode || 'auto',
           modelRef: editAgent.modelRef || '',
           allowedCallers: editAgent.allowedCallers || [],
           workingMemory: editAgent.memory?.workingMemory ?? true,
@@ -112,6 +113,7 @@ export const AgentFormModal: React.FC<AgentFormModalProps> = ({
         form.setFieldsValue({
           tools: [],  // info 空 = 继承主 Agent 全部工具
           allowedCallers: [],
+          mcpMode: 'auto',
           workingMemory: true,
           observationalMemory: true,
           semanticRecall: false,
@@ -140,6 +142,7 @@ export const AgentFormModal: React.FC<AgentFormModalProps> = ({
       whenToCall: values.whenToCall as string,
       tools: (values.tools as string[]) || [],
       mcpServers: (values.mcpServers as string[])?.length ? (values.mcpServers as string[]) : undefined,
+      mcpMode: (values.mcpMode as CreateCustomSubagentParams['mcpMode']) || 'auto',
       modelRef: (values.modelRef as string) || null,
       allowedCallers: (values.allowedCallers as string[])?.length ? (values.allowedCallers as string[] as FeatureAgentType[]) : undefined,
       memory: {
@@ -241,6 +244,14 @@ export const AgentFormModal: React.FC<AgentFormModalProps> = ({
               </Hint>
             </Form.Item>
 
+            <Form.Item name="mcpMode" label="MCP 模式">
+              <Radio.Group>
+                <Radio value="auto">自动 — 继承全部 MCP 工具</Radio>
+                <Radio value="manual">手动 — 仅开放白名单内的 MCP 工具</Radio>
+                <Radio value="disabled">禁用 — 不开放任何 MCP 工具</Radio>
+              </Radio.Group>
+            </Form.Item>
+
             <Form.Item name="mcpServers" label="MCP 服务器（选填）">
               <Select
                 mode="multiple"
@@ -249,8 +260,8 @@ export const AgentFormModal: React.FC<AgentFormModalProps> = ({
                 loading={mcpLoading}
                 notFoundContent="暂无 MCP 服务器"
               />
-              <Hint>仅开放指定 MCP server 的工具给子智能体（空 = 继承全部）</Hint>
             </Form.Item>
+            <Hint>仅开放指定 MCP server 的工具给子智能体（空 = 继承全部）</Hint>
 
             <Divider style={{ margin: '12px 0' }} />
 

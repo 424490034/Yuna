@@ -167,6 +167,25 @@ const mockSystemMessage: YuanUIMessage = {
   updatedAt: 1700000002000,
 };
 
+// info ResizeObserver polyfill — HorizontalScrollContainer（XBubbleFooter 依赖）需要此 API
+// info jsdom 环境不提供 ResizeObserver，必须注入空实现避免 ReferenceError
+beforeAll(() => {
+  if (typeof window !== 'undefined' && !window.ResizeObserver) {
+    window.ResizeObserver = class ResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  }
+  // info HorizontalScrollContainer 还用到 requestAnimationFrame，jsdom 默认无 rAF
+  if (typeof window !== 'undefined' && !window.requestAnimationFrame) {
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) =>
+      setTimeout(() => cb(Date.now()), 0)) as typeof window.requestAnimationFrame;
+    window.cancelAnimationFrame = ((handle: number) =>
+      clearTimeout(handle)) as typeof window.cancelAnimationFrame;
+  }
+});
+
 // info 每个测试前清除 mock 调用记录
 beforeEach(() => {
   jest.clearAllMocks();
@@ -186,14 +205,14 @@ describe('XBubble', () => {
     );
   });
 
-  // info 子任务 2.3: 助手消息气泡 — placement=start, variant=borderless
-  it('助手消息渲染为 placement=start, variant=borderless', () => {
+  // info 子任务 2.3: 助手消息气泡 — placement=start, variant=outlined
+  it('助手消息渲染为 placement=start, variant=outlined', () => {
     renderWithActions(<XBubble message={mockAssistantMessage} isStreaming={false} />);
     // info 验证 Bubble 收到正确的 placement 和 variant
     expect(Bubble).toHaveBeenCalledWith(
       expect.objectContaining({
         placement: 'start',
-        variant: 'borderless',
+        variant: 'outlined',
       }),
       expect.anything(),
     );
@@ -230,8 +249,9 @@ describe('XBubble', () => {
     expect(headerNode).toBeDefined();
   });
 
-  // info 子任务 2.5: assistant footer 包含 copy/translate/regenerate/delete
-  it('助手消息 footer 包含复制、翻译、重新生成、删除操作', () => {
+  // info 子任务 2.5: assistant footer 包含 copy/regenerate/pause/delete
+  // info 实现中 assistant 操作为：复制、重新生成、暂停、删除（无翻译按钮）
+  it('助手消息 footer 包含复制、重新生成、暂停、删除操作', () => {
     renderWithActions(
       <XBubble
         message={mockAssistantMessage}
@@ -241,8 +261,8 @@ describe('XBubble', () => {
     );
     // info 验证 footer 中的操作按钮
     expect(screen.getByTestId('action-copy')).toBeInTheDocument();
-    expect(screen.getByTestId('action-translate')).toBeInTheDocument();
     expect(screen.getByTestId('action-regenerate')).toBeInTheDocument();
+    expect(screen.getByTestId('action-pause')).toBeInTheDocument();
     expect(screen.getByTestId('action-delete')).toBeInTheDocument();
   });
 
@@ -342,14 +362,14 @@ describe('XBubble', () => {
     expect(callArgs.footer).toBeDefined();
   });
 
-  // info system 消息按 assistant 方式渲染（placement=start, variant=borderless）
-  it('系统消息渲染为 placement=start, variant=borderless', () => {
+  // info system 消息按 assistant 方式渲染（placement=start, variant=outlined）
+  it('系统消息渲染为 placement=start, variant=outlined', () => {
     renderWithActions(<XBubble message={mockSystemMessage} isStreaming={false} />);
     // info 验证 Bubble 收到 assistant 风格的 placement 和 variant
     expect(Bubble).toHaveBeenCalledWith(
       expect.objectContaining({
         placement: 'start',
-        variant: 'borderless',
+        variant: 'outlined',
       }),
       expect.anything(),
     );

@@ -94,6 +94,12 @@ import {
   handleQuickStartArgv,
   initQuickStart,
 } from './utils/quickStart';
+// info MCP 协议安装处理
+import {
+  flushPendingMcpUrls,
+  handleMcpArgv,
+  initMcpProtocolHandler,
+} from './utils/aiRuntime/mcp/mcpProtocolHandler';
 import { getGatewayManager } from './utils/nodeServer/server/openclaw/instance';
 // info TD1+A10: 启动时崩溃恢复 — 通过 StreamManager 调用 SqliteBackend 清理 pending 消息
 // info 原 F17 用 MemoryBackend 是失效代码（内存实例重启后为空），改用 SqliteBackend 真正持久化层
@@ -221,6 +227,8 @@ if (!gotTheLock) {
   app.quit();
 } else {
   initQuickStart();
+  // info 初始化 MCP 协议安装监听
+  initMcpProtocolHandler();
   // 创建主窗口
   app.on('ready', () => {
     processErrorListen();
@@ -355,6 +363,8 @@ const createWindow = async () => {
     }
 
     await flushQuickStartPending(mainWindow);
+    // info 刷新缓存的 MCP 协议安装链接
+    await flushPendingMcpUrls(mainWindow);
     await handleQuickStartArgv(
       (process as unknown as NodeJS.Process).argv,
       mainWindow,
@@ -664,6 +674,8 @@ app.on('second-instance', async (_, argv) => {
 
   mainWindow?.webContents.send(IpcMainKey.FileOpened, ['=======>', argv]);
   await handleQuickStartArgv(argv, mainWindow);
+  // info 处理 second-instance 中可能的 MCP 协议安装链接
+  await handleMcpArgv(argv, mainWindow);
   // 如果有文件路径，则发送到主窗口
   if (argv.length > 1 && mainWindow) {
     const fileFilter = argv.filter(

@@ -14,7 +14,12 @@ import { FontSize } from '../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../styles/FontWeight';
 import { InstalledSkillCard } from './InstalledSkillCard';
 import { SkillConfigModal } from './SkillConfigModal';
-import { useSkillUninstall } from '../../../../openclaw/apis/skill';
+import { SkillDetailModal } from './SkillDetailModal';
+import {
+  useSkillManagerUninstall,
+  useSkillManagerCheckUpdate,
+  useSkillManagerRefreshHash,
+} from '../../../../../apis/aiRuntime/skillManager';
 import type { InstalledFilter } from '../types';
 import type { SkillItem } from '../../../../../apis/aiRuntime/skillManager';
 
@@ -198,21 +203,38 @@ export const SkillInstalledView: React.FC<SkillInstalledViewProps> = ({
   // info 配置弹窗
   const [configSkill, setConfigSkill] = useState<SkillItem | null>(null);
 
-  // info 卸载 API
-  const [, uninstallFetch] = useSkillUninstall();
+  // info 详情弹窗（文件树 + readFile）
+  const [detailSkill, setDetailSkill] = useState<SkillItem | null>(null);
+
+  // info 卸载 API（使用 SkillManager 统一接口）
+  const [, uninstallFetch] = useSkillManagerUninstall();
+  // info 检查更新 API
+  const [, checkUpdateFetch] = useSkillManagerCheckUpdate();
+  // info 刷新哈希 API
+  const [, refreshHashFetch] = useSkillManagerRefreshHash();
 
   // info 配置
   const handleConfig = useCallback((skill: SkillItem) => {
     setConfigSkill(skill);
   }, []);
 
-  // info 卸载
+  // info 查看详情
+  const handleDetail = useCallback((skill: SkillItem) => {
+    setDetailSkill(skill);
+  }, []);
+
+  // info 卸载（使用 slug 作为 skillId）
   const handleUninstall = useCallback(
     async (slug: string) => {
       try {
-        await uninstallFetch({ data: { slug } });
-        message.success('卸载成功');
-        onRefresh();
+        const res = await uninstallFetch({ data: { skillId: slug } });
+        const body = res?.data?.data;
+        if (body?.success) {
+          message.success('卸载成功');
+          onRefresh();
+        } else {
+          message.error(`卸载失败: ${body?.error ?? '未知错误'}`);
+        }
       } catch (err) {
         message.error(`卸载失败: ${String(err)}`);
       }
@@ -220,10 +242,26 @@ export const SkillInstalledView: React.FC<SkillInstalledViewProps> = ({
     [uninstallFetch, onRefresh],
   );
 
-  // info 更新（暂提示）
-  const handleUpdate = useCallback((skill: SkillItem) => {
-    message.info(`更新功能即将上线: ${skill.name}`);
-  }, []);
+  // info 检查更新并刷新哈希
+  const handleUpdate = useCallback(
+    async (skill: SkillItem) => {
+      try {
+        const res = await checkUpdateFetch({ data: { skillId: skill.slug } });
+        const body = res?.data?.data;
+        if (body?.hasUpdate) {
+          // info 有更新：刷新哈希以同步本地状态
+          await refreshHashFetch({ data: { skillId: skill.slug } });
+          message.success(`${skill.name} 已更新到最新`);
+          onRefresh();
+        } else {
+          message.info(`${skill.name} 已是最新版本`);
+        }
+      } catch (err) {
+        message.error(`检查更新失败: ${String(err)}`);
+      }
+    },
+    [checkUpdateFetch, refreshHashFetch, onRefresh],
+  );
 
   // info 打开目录
   const handleOpenFolder = useCallback(async () => {
@@ -348,6 +386,7 @@ export const SkillInstalledView: React.FC<SkillInstalledViewProps> = ({
                   onUpdate={handleUpdate}
                   onOpenFolder={handleOpenFolder}
                   onConfig={handleConfig}
+                  onDetail={handleDetail}
                 />
               ))}
             </CardList>
@@ -391,6 +430,7 @@ export const SkillInstalledView: React.FC<SkillInstalledViewProps> = ({
                   onUpdate={handleUpdate}
                   onOpenFolder={handleOpenFolder}
                   onConfig={handleConfig}
+                  onDetail={handleDetail}
                 />
               ))}
             </CardList>
@@ -405,6 +445,15 @@ export const SkillInstalledView: React.FC<SkillInstalledViewProps> = ({
           skill={configSkill}
           onClose={() => setConfigSkill(null)}
           onSaved={onRefresh}
+        />
+      )}
+
+      {/* 详情弹窗（文件树 + 文件内容查看） */}
+      {detailSkill && (
+        <SkillDetailModal
+          open={!!detailSkill}
+          skill={detailSkill}
+          onClose={() => setDetailSkill(null)}
         />
       )}
     </ViewWrapper>

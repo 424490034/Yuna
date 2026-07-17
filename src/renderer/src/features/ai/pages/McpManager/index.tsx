@@ -1,6 +1,7 @@
 // info MCP 管理器主页面
 // info 管理 MCP Server 配置：添加、编辑、删除、连接/断开
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
+import { ReactSortable } from 'react-sortablejs';
 import styled from 'styled-components';
 import {
   Button,
@@ -40,11 +41,13 @@ import {
   useMcpConnect,
   useMcpDisconnect,
   useMcpRestart,
+  useMcpReorderServers,
 } from '../../../../apis/aiRuntime/mcp';
 import type {
   McpServerConfig,
   CreateMcpServerParams,
 } from '../../../../../../main/utils/aiRuntime/mcp/types';
+import type { ItemInterface } from 'react-sortablejs';
 
 // info 主容器
 const Wrapper = styled.div`
@@ -158,8 +161,19 @@ const BUILTIN_NEEDS_CONFIG = new Set([
   'builtin.memory',
 ]);
 
+// info 协议安装 Props（由 ToolsManager 传入）
+type McpManagerPageProps = {
+  /** 协议安装预填充的 server 配置列表 */
+  protocolServers?: Array<Record<string, unknown>> | null;
+  /** 协议安装数据被消费后的回调 */
+  onProtocolConsumed?: () => void;
+};
+
 // info MCP 管理器主页面组件
-export const McpManagerPage: React.FC = () => {
+export const McpManagerPage: React.FC<McpManagerPageProps> = ({
+  protocolServers,
+  onProtocolConsumed,
+}) => {
   // info API hooks
   const [listResult, listRefresh] = useMcpList();
   const [, addServer] = useMcpAddServer();
@@ -193,6 +207,108 @@ export const McpManagerPage: React.FC = () => {
   const [detailServer, setDetailServer] = useState<McpServerConfig | null>(
     null,
   );
+
+  // info 处理协议安装预填充的 server 配置
+  // info 收到 protocolServers 后逐个调用 addServer API 添加
+  useEffect(() => {
+    if (!protocolServers || protocolServers.length === 0) {
+      return;
+    }
+
+    let cancelled = false;
+
+    const installProtocolServers = async () => {
+      let successCount = 0;
+      let failCount = 0;
+
+      for (const raw of protocolServers) {
+        if (cancelled) {
+          break;
+        }
+
+        try {
+          // info 从协议数据提取 server 名称
+          const name = String(raw.name ?? 'imported-server');
+
+          // info 判断传输类型并构建参数
+          const hasCommand = Boolean(raw.command);
+          const hasBaseUrl = Boolean(raw.baseUrl || raw.url);
+
+          const params: CreateMcpServerParams = {
+            name,
+            transport: (raw.transport as CreateMcpServerParams['transport']) ??
+              (hasCommand ? 'stdio' : hasBaseUrl ? 'streamableHttp' : 'stdio'),
+            command: raw.command ? String(raw.command) : undefined,
+            args: Array.isArray(raw.args)
+              ? raw.args.map(String)
+              : undefined,
+            env:
+              raw.env && typeof raw.env === 'object'
+                ? Object.entries(raw.env).reduce<Record<string, string>>(
+                    (acc, [k, v]) => {
+                      acc[k] = String(v);
+                      return acc;
+                    },
+                    {},
+                  )
+                : undefined,
+            baseUrl: raw.baseUrl
+              ? String(raw.baseUrl)
+              : raw.url
+                ? String(raw.url)
+                : undefined,
+            headers:
+              raw.headers && typeof raw.headers === 'object'
+                ? Object.entries(raw.headers).reduce<Record<string, string>>(
+                    (acc, [k, v]) => {
+                      acc[k] = String(v);
+                      return acc;
+                    },
+                    {},
+                  )
+                : undefined,
+            autoStart: false,
+            autoApproveTools: [],
+            disabledTools: [],
+            disabledAutoApproveTools: [],
+            isTrusted: false,
+            sortOrder: 0,
+            isActive: false,
+            shareWithOpenclaw: false,
+            source: 'protocol',
+          };
+
+          await addServer({ data: params });
+          successCount++;
+        } catch (err) {
+          failCount++;
+          // info 记录失败但不中断后续安装
+          console.warn('[McpManager] 协议安装失败:', err);
+        }
+      }
+
+      if (!cancelled) {
+        if (successCount > 0) {
+          message.success(`协议安装完成: ${successCount} 个成功`);
+        }
+        if (failCount > 0) {
+          message.error(`${failCount} 个安装失败`);
+        }
+        // info 刷新列表
+        listRefresh();
+        // info 通知父组件已消费
+        onProtocolConsumed?.();
+      }
+    };
+
+    void installProtocolServers();
+
+    return () => {
+      cancelled = true;
+    };
+    // info protocolServers 是触发源,addServer/listRefresh/onProtocolConsumed 为稳定引用
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [protocolServers]);
 
   // info 提取数据
   const data = listResult?.data?.data;
@@ -326,17 +442,37 @@ export const McpManagerPage: React.FC = () => {
   // info 重启 server
   const handleRestart = useCallback(
     async (serverId: string) => {
+      setConnectingServerId(serverId);
       try {
         await restartServer({ data: { serverId } });
         message.success('重启成功');
         listRefresh();
       } catch (err) {
-        message.error(
-          `重启失败: ${err instanceof Error ? err.message : String(err)}`,
-        );
+        message.error(`重启失败: ${String(err)}`);
+      } finally {
+        setConnectingServerId(null);
       }
     },
     [restartServer, listRefresh],
+  );
+
+  // info 拖拽排序
+  const [, reorderServers] = useMcpReorderServers();
+  const [reorderLoading, setReorderLoading] = useState(false);
+  const handleReorder = useCallback(
+    async (newList: McpServerConfig[]) => {
+      const orderedIds = newList.map((s) => s.id);
+      setReorderLoading(true);
+      try {
+        await reorderServers({ data: { orderedIds } });
+      } catch (err) {
+        message.error(`排序失败: ${String(err)}`);
+        listRefresh(); // info 失败时刷新恢复原始顺序
+      } finally {
+        setReorderLoading(false);
+      }
+    },
+    [reorderServers, listRefresh],
   );
 
   // info 刷新
@@ -428,7 +564,7 @@ export const McpManagerPage: React.FC = () => {
 
   // info 渲染 server 列表
   const renderServerList = useCallback(
-    (serverList: McpServerConfig[]) => {
+    (serverList: McpServerConfig[], draggable = false) => {
       if (serverList.length === 0) {
         return (
           <EmptyWrapper>
@@ -436,29 +572,44 @@ export const McpManagerPage: React.FC = () => {
           </EmptyWrapper>
         );
       }
-      return (
-        <ServerList>
-          {serverList.map((server) => (
-            <McpServerCard
-              key={server.id}
-              server={server}
-              runtime={runtimes[server.id]}
-              connectingServerId={connectingServerId}
-              onEdit={handleEdit}
-              onDelete={handleDelete}
-              onToggleConnect={handleToggleConnect}
-              onShowDetail={handleShowDetail}
-              onRestart={handleRestart}
-              needsConfig={
-                server.isBuiltin && server.builtinId
-                  ? BUILTIN_NEEDS_CONFIG.has(server.builtinId)
-                  : false
-              }
-              onConfig={handleOpenConfig}
-            />
-          ))}
-        </ServerList>
-      );
+      const cards = serverList.map((server) => (
+        <McpServerCard
+          key={server.id}
+          server={server}
+          runtime={runtimes[server.id]}
+          connectingServerId={connectingServerId}
+          onEdit={handleEdit}
+          onDelete={handleDelete}
+          onToggleConnect={handleToggleConnect}
+          onShowDetail={handleShowDetail}
+          onRestart={handleRestart}
+          needsConfig={
+            server.isBuiltin && server.builtinId
+              ? BUILTIN_NEEDS_CONFIG.has(server.builtinId)
+              : false
+          }
+          onConfig={handleOpenConfig}
+        />
+      ));
+
+      if (draggable) {
+        return (
+          <ReactSortable
+            list={serverList as unknown as ItemInterface[]}
+            setList={(newList) => {
+              handleReorder(newList as McpServerConfig[]);
+            }}
+            animation={200}
+            handle=".mcp-card-drag-handle"
+            ghostClass="mcp-card-ghost"
+            disabled={reorderLoading}
+          >
+            {cards}
+          </ReactSortable>
+        );
+      }
+
+      return <ServerList>{cards}</ServerList>;
     },
     [
       runtimes,
@@ -469,6 +620,8 @@ export const McpManagerPage: React.FC = () => {
       handleShowDetail,
       handleRestart,
       handleOpenConfig,
+      handleReorder,
+      reorderLoading,
     ],
   );
 
@@ -559,7 +712,7 @@ export const McpManagerPage: React.FC = () => {
             {
               key: 'user',
               label: `用户 Server (${userServers.length})`,
-              children: renderServerList(userServers),
+              children: renderServerList(userServers, true),
             },
             {
               key: 'builtin',

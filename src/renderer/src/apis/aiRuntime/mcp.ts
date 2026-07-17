@@ -166,6 +166,39 @@ export const useMcpNpmSearch = () =>
     { manual: true },
   );
 
+// info 获取 MCP 包描述（从 npm 注册表获取 README）
+export const useMcpGetDescription = () =>
+  useRequest<{ data: { description: string } }, { packageName: string }>(
+    {
+      url: NodeIPCServerUrl.McpGetDescription,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// info 上传并导入 MCP 包（.dxt/.mcpb 格式）
+export const useMcpUploadPackage = () =>
+  useRequest<
+    { data: { success: boolean; serverId?: string; name?: string; version?: string; description?: string; error?: string } },
+    { fileName: string; fileData: string }
+  >(
+    {
+      url: NodeIPCServerUrl.McpUploadPackage,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// info 重新排序 MCP server
+export const useMcpReorderServers = () =>
+  useRequest<{ data: { ok: boolean } }, { orderedIds: string[] }>(
+    {
+      url: NodeIPCServerUrl.McpReorderServers,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
 // info 重试连接(内置 server 重建 transport+重新连接)
 export const useMcpRetry = () =>
   useRequest<{ data: McpServerRuntimeInfo }, { serverId: string }>(

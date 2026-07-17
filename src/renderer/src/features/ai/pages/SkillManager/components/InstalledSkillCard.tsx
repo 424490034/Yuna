@@ -8,6 +8,7 @@ import {
   FolderOpenOutlined,
   ExclamationCircleOutlined,
   SettingOutlined,
+  EyeOutlined,
 } from '@ant-design/icons';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
@@ -181,6 +182,8 @@ interface InstalledSkillCardProps {
   onUpdate: (skill: SkillItem) => void;
   // info 打开目录回调
   onOpenFolder: (skill: SkillItem) => void;
+  // info 查看详情回调（文件树 + 文件内容）
+  onDetail: (skill: SkillItem) => void;
 }
 
 // info 已安装 Skill 卡片组件
@@ -191,6 +194,7 @@ export const InstalledSkillCard: React.FC<InstalledSkillCardProps> = ({
   onUpdate,
   onOpenFolder,
   onConfig,
+  onDetail,
 }) => {
   // info 切换启用状态
   const handleToggle = useCallback(
@@ -219,6 +223,11 @@ export const InstalledSkillCard: React.FC<InstalledSkillCardProps> = ({
   const handleConfig = useCallback(() => {
     onConfig(skill);
   }, [skill, onConfig]);
+
+  // info 查看详情
+  const handleDetail = useCallback(() => {
+    onDetail(skill);
+  }, [skill, onDetail]);
 
   // info 是否为 YuanX 预装（不可切换/不可配置/不可卸载）
   const isLocked = skill.source === 'managed';
@@ -296,6 +305,16 @@ export const InstalledSkillCard: React.FC<InstalledSkillCardProps> = ({
             </Button>
           </Tooltip>
         )}
+
+        {/* 查看详情 */}
+        <Tooltip title="查看详情（文件列表）">
+          <Button
+            size="small"
+            type="link"
+            icon={<EyeOutlined />}
+            onClick={handleDetail}
+          />
+        </Tooltip>
 
         {/* 打开目录 */}
         <Tooltip title="打开 Skill 目录">

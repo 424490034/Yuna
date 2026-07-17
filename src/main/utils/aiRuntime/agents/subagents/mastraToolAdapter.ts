@@ -1,7 +1,6 @@
 // info 工具继承适配器 — 主 Agent 工具池（AnyAgentTool[]）→ Mastra tool
 // info 子智能体工具运行时继承自调用它的主 Agent 工具池（含 base + 特定 + MCP 适配工具）
-// info 支持工具名白名单 + MCP server 白名单裁剪
-// info 非从全局 ToolRegistry 取工具（后者仅 9 个内置/meta 工具）
+// info 支持工具名白名单 + MCP server 白名单 + MCP 模式裁剪
 
 import { createTool } from '@mastra/core/tools';
 import type { PublicSchema } from '@mastra/schema-compat/schema';
@@ -9,6 +8,7 @@ import { z } from 'zod';
 import type { AnyAgentTool } from '../../../ai/tools/_shared/toolTypes';
 import { resolveToolInputSchema } from '../../../ai/tools/_shared/schemaResolver';
 import { aiLogger } from '../../../logger';
+import type { McpMode } from './types';
 
 // info Mastra tool 类型别名
 type MastraTool = ReturnType<typeof createTool>;
@@ -57,10 +57,12 @@ function toMastraTool(tool: AnyAgentTool): MastraTool {
 // info @param callerAgentTools 主 Agent 的工具池（callerAgent.getTools() / getCallerAgentTools()）
 // info @param whitelist 工具名白名单（SubagentConfig.tools，空=继承全部）
 // info @param mcpWhitelist MCP server 白名单（SubagentConfig.mcpServers，空=继承全部 MCP 工具）
+// info @param mcpMode MCP 模式（auto=自动，manual=仅白名单，disabled=禁用全部）
 export function adaptAgentToolsToMastra(
   callerAgentTools: AnyAgentTool[],
   whitelist?: string[],
   mcpWhitelist?: string[],
+  mcpMode?: McpMode,
 ): Record<string, MastraTool> {
   let filtered = callerAgentTools;
 
@@ -73,26 +75,48 @@ export function adaptAgentToolsToMastra(
   // info 硬禁止子→子：排除 spawn_subagent（无论白名单如何，子智能体不可调子智能体）
   filtered = filtered.filter((tool) => tool.name !== 'spawn_subagent');
 
-  // info MCP server 白名单过滤（空 = 继承全部 MCP 工具）
-  // info 非 MCP 工具始终保留，MCP 工具按白名单过滤
+  // info MCP 模式 disabled：排除全部 MCP 工具
+  if (mcpMode === 'disabled') {
+    const beforeCount = filtered.length;
+    filtered = filtered.filter((tool) => extractMcpServerFromToolName(tool.name) === null);
+    aiLogger.info(
+      `[mastraToolAdapter] mcpMode=disabled: 排除 ${beforeCount - filtered.length} 个 MCP 工具`,
+    );
+    return toMastraTools(filtered);
+  }
+
+  // info MCP 模式 manual：仅保留白名单内的 MCP 工具，空白名单 = 不包含任何 MCP 工具
+  if (mcpMode === 'manual') {
+    const mcpSet = mcpWhitelist && mcpWhitelist.length > 0 ? new Set(mcpWhitelist) : new Set<string>();
+    const beforeCount = filtered.length;
+    filtered = filtered.filter((tool) => {
+      const mcpServer = extractMcpServerFromToolName(tool.name);
+      // info 非 MCP 工具保留；MCP 工具仅在白名单中才保留
+      return mcpServer === null || mcpSet.has(mcpServer);
+    });
+    aiLogger.info(
+      `[mastraToolAdapter] mcpMode=manual: 过滤后 ${filtered.length}/${beforeCount} 个工具`,
+    );
+    return toMastraTools(filtered);
+  }
+
+  // info MCP 模式 auto（默认）：MCP server 白名单过滤（空 = 继承全部 MCP 工具）
   if (mcpWhitelist && mcpWhitelist.length > 0) {
     const mcpSet = new Set(mcpWhitelist);
     filtered = filtered.filter((tool) => {
       const mcpServer = extractMcpServerFromToolName(tool.name);
-      // info 非 MCP 工具（mcpServer=null）保留；MCP 工具按白名单
       return mcpServer === null || mcpSet.has(mcpServer);
     });
   }
 
-  // info AnyAgentTool → Mastra createTool 适配
+  return toMastraTools(filtered);
+}
+
+// info AnyAgentTool[] → Record<string, MastraTool> 转换
+function toMastraTools(tools: AnyAgentTool[]): Record<string, MastraTool> {
   const result: Record<string, MastraTool> = {};
-  for (const tool of filtered) {
+  for (const tool of tools) {
     result[tool.name] = toMastraTool(tool);
   }
-
-  aiLogger.info(
-    `[mastraToolAdapter] 工具继承适配: 输入 ${callerAgentTools.length} 个，输出 ${Object.keys(result).length} 个`,
-  );
-
   return result;
 }

@@ -1,5 +1,5 @@
 // info 智能体管理页前端类型
-import type { CreateCustomSubagentParams } from '../../../../../../main/utils/aiRuntime/agents/subagents/types';
+import type { CreateCustomSubagentParams, McpMode } from '../../../../../../main/utils/aiRuntime/agents/subagents/types';
 
 // info 新增/编辑表单值类型（与后端 CreateCustomSubagentParams 对齐）
 export interface AgentFormValues {
@@ -17,6 +17,8 @@ export interface AgentFormValues {
   tools: string[];
   // info MCP 服务器白名单
   mcpServers: string[];
+  // info MCP 模式（auto=自动，manual=手动选择，disabled=禁用）
+  mcpMode: McpMode;
   // info 模型引用
   modelRef: string | null;
   // info 记忆配置
@@ -34,6 +36,7 @@ export function formValuesToParams(values: AgentFormValues): CreateCustomSubagen
     whenToCall: values.whenToCall,
     tools: values.tools,
     mcpServers: values.mcpServers,
+    mcpMode: values.mcpMode,
     modelRef: values.modelRef,
     allowedCallers: values.allowedCallers as CreateCustomSubagentParams['allowedCallers'],
     memory: {
