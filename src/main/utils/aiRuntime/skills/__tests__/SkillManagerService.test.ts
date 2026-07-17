@@ -43,6 +43,7 @@ import {
 import { SkillManagerStore } from '../../../nodeServer/store/ai/skillManager';
 import { loadOpenClawSkills } from '../../core/skillLoader';
 import { ClawHubService } from '../../../openclaw/gateway/clawhub';
+import type { ClawHubInstalledSkillResult } from '../../../openclaw/gateway/clawhub';
 import type { OpenClawSkill } from '../../core/types';
 
 // info 辅助：创建 mock skill
@@ -74,10 +75,10 @@ describe('SkillManagerService', () => {
 
       const mockClawHub = new ClawHubService() as jest.Mocked<ClawHubService>;
       mockClawHub.listInstalled.mockResolvedValue([
-        { slug: 'skill-a', name: 'Skill A' },
-        { slug: 'skill-b', name: 'Skill B' },
-        { slug: 'skill-c', name: 'Skill C' },
-      ] as any);
+        { slug: 'skill-a', version: '1.0.0' },
+        { slug: 'skill-b', version: '1.0.0' },
+        { slug: 'skill-c', version: '1.0.0' },
+      ] as ClawHubInstalledSkillResult[]);
 
       (SkillManagerStore.getAllPreferences as jest.Mock).mockResolvedValue([
         { slug: 'skill-a', enabled: false },
@@ -124,8 +125,8 @@ describe('SkillManagerService', () => {
 
       const mockClawHub = new ClawHubService() as jest.Mocked<ClawHubService>;
       mockClawHub.listInstalled.mockResolvedValue([
-        { slug: 'skill-a' }, { slug: 'skill-b' }, { slug: 'skill-c' },
-      ] as any);
+        { slug: 'skill-a', version: '1.0.0' }, { slug: 'skill-b', version: '1.0.0' }, { slug: 'skill-c', version: '1.0.0' },
+      ] as ClawHubInstalledSkillResult[]);
 
       (SkillManagerStore.getAllPreferences as jest.Mock).mockResolvedValue([]);
       (SkillManagerStore.getInherit as jest.Mock).mockResolvedValue(false);

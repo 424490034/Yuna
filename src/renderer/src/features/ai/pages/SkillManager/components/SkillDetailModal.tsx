@@ -1,6 +1,6 @@
 // info Skill 详情弹窗 — 展示文件树和文件内容
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
-import { Modal, Tree, Spin, Empty, Typography, message } from 'antd';
+import { Modal, Tree, Spin, Empty, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';

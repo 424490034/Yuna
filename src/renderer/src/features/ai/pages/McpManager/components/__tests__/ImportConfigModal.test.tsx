@@ -1,6 +1,6 @@
 // info ImportConfigModal 测试 — 验证包导入 Tab
 import React from 'react';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
 // info ResizeObserver polyfill（antd Tabs 依赖）
@@ -10,7 +10,7 @@ beforeEach(() => {
       observe() {}
       unobserve() {}
       disconnect() {}
-    } as any;
+    } as unknown as typeof ResizeObserver;
   }
 });
 

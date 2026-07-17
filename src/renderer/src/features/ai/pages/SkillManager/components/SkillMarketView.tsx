@@ -11,7 +11,7 @@ import { SkillDetailModal } from './SkillDetailModal';
 import { useSkillInstall } from '../../../../openclaw/apis/skill';
 import { useSkillManagerInstall } from '../../../../../apis/aiRuntime/skillManager';
 import { useInstalledSkills } from '../hooks/useInstalledSkills';
-import type { MarketSkill } from '../../../../../apis/aiRuntime/skillManager';
+import type { MarketSkill, SkillItem } from '../../../../../apis/aiRuntime/skillManager';
 
 // info 页面容器
 const ViewWrapper = styled.div`
@@ -205,12 +205,9 @@ export const SkillMarketView: React.FC<SkillMarketViewProps> = ({
       {/* 详情弹窗 */}
       {detailSkill && (
         <SkillDetailModal
-          skill={detailSkill}
-          installed={installedSlugs.has(detailSkill.slug)}
-          installing={installingSet.has(detailSkill.slug)}
+          skill={detailSkill as unknown as SkillItem}
           open={!!detailSkill}
           onClose={handleCloseDetail}
-          onInstall={handleInstall}
         />
       )}
     </ViewWrapper>

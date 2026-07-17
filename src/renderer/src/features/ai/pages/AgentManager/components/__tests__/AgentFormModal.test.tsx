@@ -10,16 +10,17 @@ beforeEach(() => {
       observe() {}
       unobserve() {}
       disconnect() {}
-    } as any;
+    } as unknown as typeof ResizeObserver;
   }
 });
 
 // info MessageChannel polyfill（antd Form 依赖 @rc-component/form 使用 MessageChannel）
-if (typeof globalThis.MessageChannel === 'undefined') {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const { MessageChannel } = require('node:worker_threads');
-  globalThis.MessageChannel = MessageChannel;
-}
+beforeAll(async () => {
+  if (typeof globalThis.MessageChannel === 'undefined') {
+    const { MessageChannel } = await import('node:worker_threads');
+    globalThis.MessageChannel = MessageChannel as unknown as typeof globalThis.MessageChannel;
+  }
+});
 
 // info Mock API hooks
 jest.mock('../../../../../../apis/aiRuntime/subagent', () => ({
@@ -109,7 +110,7 @@ describe('AgentFormModal - MCP Mode Selector', () => {
     render(
       <AgentFormModal
         open={true}
-        editAgent={editAgent as any}
+        editAgent={editAgent}
         onClose={jest.fn()}
         onSubmit={jest.fn()}
       />,

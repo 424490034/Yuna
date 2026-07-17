@@ -47,12 +47,12 @@ export const XMessageList: React.FC<XMessageListProps> = ({
   placeholder,
   onPromptClick,
   extraActions,
-  onCopy,
-  onRegenerate,
-  onTranslate,
+  onCopy: _onCopy,
+  onRegenerate: _onRegenerate,
+  onTranslate: _onTranslate,
   onEdit,
   onDelete,
-  onCustomAction,
+  onCustomAction: _onCustomAction,
   onSaveEdit,
   onResendEdit,
   // ========== Task 2: MultiSelectActionBar 增强 ==========
@@ -157,15 +157,6 @@ export const XMessageList: React.FC<XMessageListProps> = ({
     const users = items.filter((m) => m.role === 'user');
     return users.length > 0 ? users[users.length - 1].id : undefined;
   }, [items]);
-
-  // info 编辑点击回调
-  const handleEdit = useCallback(
-    (msg: YuanUIMessage) => {
-      setEditingId(msg.id);
-      onEdit?.(msg);
-    },
-    [onEdit],
-  );
 
   // info 编辑保存回调
   const handleSaveEdit = useCallback(

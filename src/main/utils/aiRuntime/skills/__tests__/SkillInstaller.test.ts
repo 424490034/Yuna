@@ -77,8 +77,6 @@ describe('SkillInstaller', () => {
       fs.writeFileSync(path.join(destDir, 'original.txt'), 'original data');
 
       // info 模拟安装失败：删除源目录
-      const srcPath = path.join(srcDir, 'SKILL.md');
-      const stat = fs.statSync(srcPath);
       jest.spyOn(fs.promises, 'copyFile').mockRejectedValue(new Error('Copy failed'));
 
       await expect(installer.install(srcDir, destDir)).rejects.toThrow('Copy failed');

@@ -1,6 +1,6 @@
 // info ToolsManager 页面测试 — 验证 Skills 和 MCP Tab 切换
 import React from 'react';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
 // info ResizeObserver polyfill（antd Tabs 依赖）
@@ -10,7 +10,7 @@ beforeEach(() => {
       observe() {}
       unobserve() {}
       disconnect() {}
-    } as any;
+    } as unknown as typeof ResizeObserver;
   }
 });
 
@@ -26,10 +26,19 @@ jest.mock('../../McpManager', () => ({
   McpManagerPage: (_props: unknown) => <div data-testid="mcp-manager-page">{mockMcpManagerContent}</div>,
 }));
 
+// 定义窗口扩展类型，避免使用 any
+interface WindowWithElectron {
+  electron: {
+    ipcRenderer: {
+      on: jest.Mock;
+    };
+  };
+}
+
 // info Mock electron ipcRenderer（协议安装事件监听）
 beforeEach(() => {
   if (typeof window !== 'undefined') {
-    (window as any).electron = {
+    (window as unknown as WindowWithElectron).electron = {
       ipcRenderer: {
         on: jest.fn(() => jest.fn()),
       },
