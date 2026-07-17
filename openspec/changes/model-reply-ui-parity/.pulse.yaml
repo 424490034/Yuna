@@ -1,5 +1,5 @@
 ﻿workflow: full
-phase: build
+phase: verify
 issue_id: null
 issue_type: story
 context_compression: beta
@@ -18,9 +18,9 @@ solution_status: active
 base_ref: 52e41731b655c59e390391ff8801f821eab6baad
 design_doc: docs/superpowers/specs/2026-07-16-model-reply-ui-parity-design.md
 plan: docs/superpowers/plans/2026-07-16-model-reply-ui-parity.md
-verify_result: pending
-verification_report: null
-branch_status: pending
+verify_result: pass
+verification_report: docs/superpowers/reports/2026-07-17-model-reply-ui-parity-verify.md
+branch_status: handled
 created_at: 2026-07-16
 verified_at: null
 archived: false

@@ -2,6 +2,8 @@
 pulse_change: skills-next-gen
 role: technical-design
 canonical_spec: openspec
+archived-with: 2026-07-17-skills-next-gen
+status: final
 ---
 
 # skills-next-gen — 架构设计（design）
