@@ -202,7 +202,7 @@ describe('SkillService - 核心业务方法', () => {
         folderName: 'test-skill',
       });
       // info 模拟 fs.readFile 返回内容
-      const readFileSpy = jest.spyOn(fs.promises, 'readFile').mockResolvedValue('file content' as unknown as Buffer);
+      const readFileSpy = jest.spyOn(fs.promises, 'readFile').mockResolvedValue('file content' as string);
       const result = await SkillService.readFile('test-skill', 'SKILL.md');
       expect(result).toBe('file content');
       readFileSpy.mockRestore();
