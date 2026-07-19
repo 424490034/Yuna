@@ -678,6 +678,8 @@ export enum NodeIPCServerUrl {
   OpenClawFilesStageBuffer = '/openclaw/files/stageBuffer',
   OpenClawFilesThumbnails = '/openclaw/files/thumbnails',
   OpenClawFilesSaveImage = '/openclaw/files/saveImage',
+  OpenClawFilesResolveAttachment = '/openclaw/files/resolveAttachment',
+  OpenClawFilesOpenAttachment = '/openclaw/files/openAttachment',
 
   // info Diagnostics
   OpenClawDiagnosticsSnapshot = '/openclaw/diagnostics/snapshot',

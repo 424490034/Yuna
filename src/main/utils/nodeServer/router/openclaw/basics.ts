@@ -77,6 +77,8 @@ import OpenClawFilesStagePathsFunc from '../../server/openclaw/files/stagePaths'
 import OpenClawFilesStageBufferFunc from '../../server/openclaw/files/stageBuffer';
 import OpenClawFilesThumbnailsFunc from '../../server/openclaw/files/thumbnails';
 import OpenClawFilesSaveImageFunc from '../../server/openclaw/files/saveImage';
+import OpenClawFilesResolveAttachmentFunc from '../../server/openclaw/files/resolveAttachment';
+import OpenClawFilesOpenAttachmentFunc from '../../server/openclaw/files/openAttachment';
 
 import OpenClawDiagnosticsSnapshotFunc from '../../server/openclaw/diagnostics/snapshot';
 
@@ -234,6 +236,8 @@ export default {
   [NodeIPCServerUrl.OpenClawFilesStageBuffer]: OpenClawFilesStageBufferFunc,
   [NodeIPCServerUrl.OpenClawFilesThumbnails]: OpenClawFilesThumbnailsFunc,
   [NodeIPCServerUrl.OpenClawFilesSaveImage]: OpenClawFilesSaveImageFunc,
+  [NodeIPCServerUrl.OpenClawFilesResolveAttachment]: OpenClawFilesResolveAttachmentFunc,
+  [NodeIPCServerUrl.OpenClawFilesOpenAttachment]: OpenClawFilesOpenAttachmentFunc,
 
   // Diagnostics
   [NodeIPCServerUrl.OpenClawDiagnosticsSnapshot]:

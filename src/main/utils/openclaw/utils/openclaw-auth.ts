@@ -40,6 +40,7 @@ import {
 } from './paths';
 import { PORTS } from './config';
 import { getSetting } from './store';
+import { ensureMemorySearchDisabledDefault } from './openclaw-memory-search';
 import {
   CLAWX_OPENAI_IMAGE_DEFAULT_MODEL,
   CLAWX_OPENAI_IMAGE_PROVIDER_KEY,
@@ -3405,6 +3406,12 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
     if (migratedCodexRuntime.length > 0) {
       modified = true;
       console.log(`[sanitize] Migrated legacy OpenAI Codex OAuth runtime: ${migratedCodexRuntime.join(', ')}`);
+    }
+
+    // info 确保 memorySearch 默认关闭，避免无 OpenAI key 时触发 doctor 错误
+    if (ensureMemorySearchDisabledDefault(config)) {
+      modified = true;
+      console.log('[sanitize] Seeded agents.defaults.memorySearch = { enabled: false }');
     }
 
     if (modified) {

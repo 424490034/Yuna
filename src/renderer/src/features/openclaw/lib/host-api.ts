@@ -15,33 +15,17 @@ import type {
   AttachmentReadError,
   AttachmentRemoteRef,
   AttachmentSourceRef,
-  FileListDirResult,
-  FileListTreePayload,
-  FileListTreeResult,
-  FilePathPayload,
-  FilePreviewError,
-  FileReadBinaryPayload,
-  FileWriteTextPayload,
   MediaThumbnailEntry,
   MediaThumbnailResult,
   OpenAttachmentResult,
   ReadAttachmentBinaryPayload,
   ReadAttachmentBinaryResult,
   ReadAttachmentTextResult,
-  ReadBinaryFileResult,
-  ReadTextFileResult,
   ResolveAttachmentPayload,
   ResolveAttachmentResult,
   SaveImagePayload,
   SessionHistoryPayload,
   SessionHistoryResult,
-  StageBufferPayload,
-  StagedFileResult,
-  StagePathsPayload,
-  StatFileResult,
-  WorkspaceContextInput,
-  WorkspaceFileRef,
-  WriteTextFileResult,
 } from '../../../../../main/utils/openclaw/shared/host-api/contract';
 
 // Re-export the types so consumers can import them from host-api as in ClawX.
@@ -307,7 +291,7 @@ export function getHostApiBase(): string {
  *   - sessions.history → POST `/openclaw/sessions/history`
  *   - media.thumbnails / media.saveImage → POST `/openclaw/files/thumbnails|saveImage`
  *   - diagnostics.recordAcpTrace → not yet wired (throws HostApiNotImplementedError)
- *   - files.resolveAttachment / openAttachment → not yet wired (throws HostApiNotImplementedError)
+ *   - files.resolveAttachment / openAttachment → POST `/openclaw/files/resolveAttachment|openAttachment`
  *
  * The not-yet-wired methods make the gap explicit so that compilation succeeds
  * and any runtime call surfaces a precise error rather than a silent failure.
@@ -391,64 +375,13 @@ export const hostApi = {
     },
   },
   files: {
-    stagePaths: (_payload: StagePathsPayload): Promise<StagedFileResult[]> => {
-      notImplemented('files', 'stagePaths');
-    },
-    stageBuffer: (_payload: StageBufferPayload): Promise<StagedFileResult> => {
-      notImplemented('files', 'stageBuffer');
-    },
-    readText: (_payload: FilePathPayload): Promise<ReadTextFileResult> => {
-      notImplemented('files', 'readText');
-    },
-    readBinary: (
-      _payload: FileReadBinaryPayload,
-    ): Promise<ReadBinaryFileResult> => {
-      notImplemented('files', 'readBinary');
-    },
-    writeText: (
-      _payload: FileWriteTextPayload,
-    ): Promise<WriteTextFileResult> => {
-      notImplemented('files', 'writeText');
-    },
-    stat: (_payload: FilePathPayload): Promise<StatFileResult> => {
-      notImplemented('files', 'stat');
-    },
-    listDir: (_payload: FilePathPayload): Promise<FileListDirResult> => {
-      notImplemented('files', 'listDir');
-    },
-    listTree: (_payload: FileListTreePayload): Promise<FileListTreeResult> => {
-      notImplemented('files', 'listTree');
-    },
-    resolveWorkspaceContext: (
-      _input: WorkspaceContextInput,
-    ): Promise<{
-      ok: boolean;
-      workspaceRoot?: string;
-      executionCwd?: string;
-      error?: FilePreviewError;
-    }> => {
-      notImplemented('files', 'resolveWorkspaceContext');
-    },
-    readWorkspaceText: (
-      _ref: WorkspaceFileRef,
-    ): Promise<ReadTextFileResult> => {
-      notImplemented('files', 'readWorkspaceText');
-    },
-    readWorkspaceBinary: (
-      _input: WorkspaceFileRef & { maxBytes?: number },
-    ): Promise<ReadBinaryFileResult> => {
-      notImplemented('files', 'readWorkspaceBinary');
-    },
-    statWorkspaceFile: (_ref: WorkspaceFileRef): Promise<StatFileResult> => {
-      notImplemented('files', 'statWorkspaceFile');
-    },
     resolveAttachment: (
-      _input: ResolveAttachmentPayload,
-    ): Promise<ResolveAttachmentResult> => {
-      // Backend service exists at main/utils/openclaw/services/attachment-access.ts
-      // but no IPC bridge or HTTP route is exposed yet.
-      notImplemented('files', 'resolveAttachment');
-    },
+      input: ResolveAttachmentPayload,
+    ): Promise<ResolveAttachmentResult> =>
+      postIpcHttp<ResolveAttachmentResult>(
+        '/openclaw/files/resolveAttachment',
+        input,
+      ),
     readAttachmentText: (
       _ref: AttachmentFileRef,
     ): Promise<ReadAttachmentTextResult> => {
@@ -459,11 +392,8 @@ export const hostApi = {
     ): Promise<ReadAttachmentBinaryResult> => {
       notImplemented('files', 'readAttachmentBinary');
     },
-    openAttachment: (
-      _ref: AttachmentSourceRef,
-    ): Promise<OpenAttachmentResult> => {
-      notImplemented('files', 'openAttachment');
-    },
+    openAttachment: (ref: AttachmentSourceRef): Promise<OpenAttachmentResult> =>
+      postIpcHttp<OpenAttachmentResult>('/openclaw/files/openAttachment', ref),
   },
 };
 

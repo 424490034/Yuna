@@ -7,12 +7,19 @@ import { GatewayClient } from '../../../openclaw/gateway/client';
 import { ClawHubService } from '../../../openclaw/gateway/clawhub';
 import { AcpChatService } from '../../../openclaw/services/acp/acp-chat-service';
 import { AcpSessionAccessRegistry } from '../../../openclaw/services/acp/acp-session-access-registry';
+import {
+  StagedAttachmentRegistry,
+  createAttachmentAccess,
+  type AttachmentAccess,
+} from '../../../openclaw/services/attachment-access';
 
 let managerInstance: GatewayManager | null = null;
 let clientInstance: GatewayClient | null = null;
 let clawHubInstance: ClawHubService | null = null;
 let acpChatServiceInstance: AcpChatService | null = null;
 let accessRegistryInstance: AcpSessionAccessRegistry | null = null;
+let stagedAttachmentRegistryInstance: StagedAttachmentRegistry | null = null;
+let attachmentAccessInstance: AttachmentAccess | null = null;
 
 /** 获取全局 GatewayManager 单例 */
 export function getGatewayManager(): GatewayManager {
@@ -44,6 +51,25 @@ export function getAcpSessionAccessRegistry(): AcpSessionAccessRegistry {
     accessRegistryInstance = new AcpSessionAccessRegistry();
   }
   return accessRegistryInstance;
+}
+
+/** 获取全局 StagedAttachmentRegistry 单例 */
+export function getStagedAttachmentRegistry(): StagedAttachmentRegistry {
+  if (!stagedAttachmentRegistryInstance) {
+    stagedAttachmentRegistryInstance = new StagedAttachmentRegistry();
+  }
+  return stagedAttachmentRegistryInstance;
+}
+
+/** 获取全局 AttachmentAccess 单例 */
+export function getAttachmentAccess(): AttachmentAccess {
+  if (!attachmentAccessInstance) {
+    attachmentAccessInstance = createAttachmentAccess({
+      sessionAccessRegistry: getAcpSessionAccessRegistry(),
+      stagedAttachments: getStagedAttachmentRegistry(),
+    });
+  }
+  return attachmentAccessInstance;
 }
 
 /** 安全执行 Gateway RPC 调用，统一错误处理格式 */
