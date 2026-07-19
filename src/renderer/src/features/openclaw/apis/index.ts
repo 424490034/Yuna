@@ -1,6 +1,7 @@
 export * from './gateway';
 export * from './provider';
 export * from './agent';
+export * from './acp';
 export * from './channel';
 export * from './settings';
 export * from './dreaming';

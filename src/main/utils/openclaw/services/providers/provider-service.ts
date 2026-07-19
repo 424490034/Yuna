@@ -277,7 +277,14 @@ export class ProviderService {
       const isBuiltin = (BUILTIN_PROVIDER_TYPES as readonly string[]).includes(
         key,
       );
-      const vendorId = isBuiltin ? key : 'custom';
+      let vendorId = isBuiltin ? key : 'custom';
+
+      // info OpenClaw 仅保存单个 `zai` key；根据 baseUrl 区分 CN / Global UI vendor
+      if (key === 'zai') {
+        const baseUrl =
+          typeof entry.baseUrl === 'string' ? entry.baseUrl.toLowerCase() : '';
+        vendorId = baseUrl.includes('api.z.ai') ? 'zai-global' : 'zai';
+      }
 
       // Skip if an account with this vendorId already exists (e.g. user already
       // created "openrouter-uuid" via UI — no need to import bare "openrouter").

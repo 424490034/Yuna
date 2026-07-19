@@ -81,6 +81,10 @@ export interface ChatSession {
   hasActiveRun?: boolean;
   /** 最后投递消息到该会话的频道来源（如 webchat、feishu、discord） */
   channel?: string;
+  /** OpenClaw ACP session cwd, mirrored for display and routing. OpenClaw is the source of truth. */
+  workspacePath?: string;
+  /** Renderer-local placeholder created by New Chat before ACP has created the backing session. */
+  createdLocally?: boolean;
 }
 
 /* 模型目录项 */
@@ -170,7 +174,9 @@ export interface ChatState {
   // Actions
   loadSessions: () => Promise<void>;
   switchSession: (key: string) => void;
+  selectAcpSession: (key: string) => void;
   newSession: () => void;
+  acknowledgeAcpSessionCreated: (key: string, workspacePath?: string) => void;
   deleteSession: (key: string) => Promise<void>;
   renameSession: (key: string, label: string) => Promise<void>;
   cleanupEmptySession: () => void;

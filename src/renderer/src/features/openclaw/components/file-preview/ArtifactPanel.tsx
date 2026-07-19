@@ -1,6 +1,6 @@
 /**
  * Artifact 右侧分栏面板
- * 展示 AI 生成文件的预览、源码和变更对比
+ * 展示 AI 生成文件的预览、源码、变更对比以及 Workspace 浏览器和变更记录
  */
 import { useCallback, useMemo } from 'react';
 import {
@@ -9,12 +9,19 @@ import {
   CodeOutlined,
   EyeOutlined,
   SwapOutlined,
+  FolderOutlined,
+  EditOutlined,
 } from '@ant-design/icons';
 import styled from 'styled-components';
 import { Drawer } from '../../../../components/Drawer';
 import { useArtifactPanelStore } from '../../stores/artifact-panel';
 import type { ArtifactTab } from '../../stores/artifact-panel';
 import { FilePreviewBody } from './FilePreviewBody';
+import { WorkspaceBrowserBody } from './WorkspaceBrowserBody';
+import { WORKSPACE_BROWSER_ENABLED } from './workspace-browser-config';
+import { AcpSessionChangesView } from './AcpSessionChangesView';
+import type { AcpSessionFileGroup } from '../../lib/acp/openclaw-file-activities';
+import type { AgentSummary } from '../../types/agent';
 
 /* 面板内容容器 */
 const PanelInner = styled.div`
@@ -122,6 +129,32 @@ const ContentArea = styled.div`
   padding: 0.75rem;
 `;
 
+/* 空状态提示 */
+const EmptyState = styled.div`
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  gap: 0.5rem;
+  padding: 0 1.5rem;
+  text-align: center;
+`;
+
+const EmptyTitle = styled.p`
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: hsl(var(--foreground));
+  margin: 0;
+`;
+
+const EmptyHint = styled.p`
+  font-size: 0.75rem;
+  color: hsl(var(--muted-foreground));
+  margin: 0;
+  max-width: 20rem;
+`;
+
 /* 判断是否有 diff 内容可展示 */
 function hasDiffContent(
   focusedFile: {
@@ -138,11 +171,31 @@ function hasDiffContent(
   return false;
 }
 
+/* ArtifactPanel 组件属性 */
+export interface ArtifactPanelProps {
+  fileGroups?: AcpSessionFileGroup[];
+  uniqueFileCount?: number;
+  agent?: AgentSummary | null;
+  workspacePath?: string | null;
+  workspaceLabel?: string;
+  runStartedAt?: number | null;
+  refreshSignal?: number;
+}
+
 /* Artifact 面板组件 */
-export function ArtifactPanel() {
+export function ArtifactPanel({
+  fileGroups,
+  uniqueFileCount,
+  agent: _agent,
+  workspacePath,
+  workspaceLabel: _workspaceLabel,
+  runStartedAt: _runStartedAt,
+  refreshSignal: _refreshSignal,
+}: ArtifactPanelProps) {
   const open = useArtifactPanelStore((s) => s.open);
   const tab = useArtifactPanelStore((s) => s.tab);
   const focusedFile = useArtifactPanelStore((s) => s.focusedFile);
+  const focusedChange = useArtifactPanelStore((s) => s.focusedChange);
   const widthPct = useArtifactPanelStore((s) => s.widthPct);
   const closePanel = useArtifactPanelStore((s) => s.closePanel);
   const setTab = useArtifactPanelStore((s) => s.setTab);
@@ -153,6 +206,8 @@ export function ArtifactPanel() {
     [setTab],
   );
   const canShowDiff = useMemo(() => hasDiffContent(focusedFile), [focusedFile]);
+  const requestedTab = !WORKSPACE_BROWSER_ENABLED && tab === 'browser' ? 'changes' : tab;
+  const visibleTab = requestedTab;
 
   if (!open || !focusedFile) return null;
 
@@ -192,6 +247,20 @@ export function ArtifactPanel() {
         </CloseButton>
       </PanelHeader>
       <TabBar role="tablist" aria-label="文件预览标签页">
+        {WORKSPACE_BROWSER_ENABLED && (
+          <TabButton
+            type="button"
+            role="tab"
+            id="artifact-tab-browser"
+            aria-selected={visibleTab === 'browser'}
+            aria-controls="artifact-panel-content"
+            $active={visibleTab === 'browser'}
+            onClick={() => handleTabChange('browser')}
+          >
+            <FolderOutlined aria-hidden="true" style={{ fontSize: 12 }} />
+            Workspace
+          </TabButton>
+        )}
         <TabButton
           type="button"
           role="tab"
@@ -230,15 +299,58 @@ export function ArtifactPanel() {
             变更
           </TabButton>
         )}
+        <TabButton
+          type="button"
+          role="tab"
+          id="artifact-tab-changes-session"
+          aria-selected={tab === 'changes'}
+          aria-controls="artifact-panel-content"
+          $active={tab === 'changes'}
+          onClick={() => handleTabChange('changes')}
+        >
+          <EditOutlined aria-hidden="true" style={{ fontSize: 12 }} />
+          修改记录
+        </TabButton>
       </TabBar>
       <ContentArea
         id="artifact-panel-content"
         role="tabpanel"
         aria-labelledby={`artifact-tab-${tab}`}
       >
-        <FilePreviewBody file={focusedFile} tab={tab} canShowDiff={canShowDiff} />
+        {WORKSPACE_BROWSER_ENABLED && workspacePath && (
+          visibleTab === 'browser' ? (
+            <WorkspaceBrowserBody
+              rootPath={workspacePath}
+            />
+          ) : null
+        )}
+        {tab === 'preview' && (
+          focusedFile ? (
+            <FilePreviewBody file={focusedFile} tab="preview" canShowDiff={false} />
+          ) : (
+            <EmptyState>
+              <EmptyTitle>未选择文件</EmptyTitle>
+              <EmptyHint>点击对话中的文件卡片以选择文件进行预览</EmptyHint>
+            </EmptyState>
+          )
+        )}
+        {tab === 'source' && focusedFile && (
+          <FilePreviewBody file={focusedFile} tab="source" canShowDiff={false} />
+        )}
+        {tab === 'changes' && canShowDiff && focusedFile && (
+          <FilePreviewBody file={focusedFile} tab="changes" canShowDiff={true} />
+        )}
+        {tab === 'changes' && !canShowDiff && fileGroups && (
+          <AcpSessionChangesView
+            fileGroups={fileGroups}
+            uniqueFileCount={uniqueFileCount ?? 0}
+            focus={focusedChange ?? undefined}
+          />
+        )}
       </ContentArea>
       </PanelInner>
     </Drawer>
   );
 }
+
+export default ArtifactPanel;

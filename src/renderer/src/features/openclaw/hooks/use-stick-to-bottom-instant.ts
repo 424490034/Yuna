@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useStickToBottom } from 'use-stick-to-bottom';
 
 /**
@@ -22,9 +22,11 @@ export function useStickToBottomInstant(resetKey?: string, active = false) {
   const { scrollRef, contentRef, escapedFromLock } = result;
 
   // 将最新状态保存在 ref 中，避免 ResizeObserver 回调在每次渲染时重建
+  // 使用 useLayoutEffect 确保在 ResizeObserver 回调读取 ref 之前完成同步更新，
+  // 避免 paint 后才生效导致首帧 scroll 计算使用过期值（fix chat follow-up auto-scroll, PR #1177）
   const activeRef = useRef(active);
   const escapedRef = useRef(escapedFromLock);
-  useEffect(() => {
+  useLayoutEffect(() => {
     activeRef.current = active;
     escapedRef.current = escapedFromLock;
   }, [active, escapedFromLock]);

@@ -65,6 +65,11 @@ const inputClasses =
 const labelClasses = 'text-[14px] text-foreground/80 font-bold';
 type CodePlanMode = 'apikey' | 'codeplan';
 
+// info OpenClaw runtime 仅保留单个 `zai` key，Z.AI CN/Global 互斥；UI 层需要拦截
+function isZaiProviderType(type: string | undefined): boolean {
+  return type === 'zai' || type === 'zai-global';
+}
+
 function normalizeFallbackProviderIds(ids?: string[]): string[] {
   return Array.from(new Set((ids ?? []).filter(Boolean)));
 }
@@ -964,7 +969,7 @@ function ProviderCard({
                   </div>
                   {codePlanMode === 'codeplan' && (
                     <p className="text-[12px] text-muted-foreground">
-                      使用预设的coding plan配置
+                      使用预设的 coding plan 配置（{codePlanPreset.baseUrl} / {codePlanPreset.modelId}）
                     </p>
                   )}
                 </div>
@@ -1552,6 +1557,13 @@ function AddProviderDialog({
       return;
     }
 
+    const hasZai =
+      existingVendorIds.has('zai') || existingVendorIds.has('zai-global');
+    if (isZaiProviderType(selectedType) && hasZai) {
+      error('Z.AI 提供商已存在');
+      return;
+    }
+
     setOauthFlowing(true);
     setOauthData(null);
     setManualCodeInput('');
@@ -1620,6 +1632,11 @@ function AddProviderDialog({
     )
       return false;
 
+    // info Z.AI CN/Global 都映射到 OpenClaw runtime key `zai`，UI 层互斥
+    const hasZai =
+      existingVendorIds.has('zai') || existingVendorIds.has('zai-global');
+    if (isZaiProviderType(type.id) && hasZai) return false;
+
     const vendor = vendorMap.get(type.id);
     if (!vendor) {
       return !existingVendorIds.has(type.id) || type.id === 'custom';
@@ -1639,6 +1656,13 @@ function AddProviderDialog({
       hasMinimax
     ) {
       error('MiniMax 提供商已存在');
+      return;
+    }
+
+    const hasZai =
+      existingVendorIds.has('zai') || existingVendorIds.has('zai-global');
+    if (isZaiProviderType(selectedType) && hasZai) {
+      error('Z.AI 提供商已存在');
       return;
     }
 
@@ -2072,7 +2096,7 @@ function AddProviderDialog({
                 </div>
                 {codePlanMode === 'codeplan' && (
                   <p className="text-[12px] text-muted-foreground">
-                    使用预设的coding plan配置
+                    使用预设的 coding plan 配置（{codePlanPreset.baseUrl} / {codePlanPreset.modelId}）
                   </p>
                 )}
               </div>

@@ -5,10 +5,14 @@
 import { GatewayManager } from '../../../openclaw/gateway/manager';
 import { GatewayClient } from '../../../openclaw/gateway/client';
 import { ClawHubService } from '../../../openclaw/gateway/clawhub';
+import { AcpChatService } from '../../../openclaw/services/acp/acp-chat-service';
+import { AcpSessionAccessRegistry } from '../../../openclaw/services/acp/acp-session-access-registry';
 
 let managerInstance: GatewayManager | null = null;
 let clientInstance: GatewayClient | null = null;
 let clawHubInstance: ClawHubService | null = null;
+let acpChatServiceInstance: AcpChatService | null = null;
+let accessRegistryInstance: AcpSessionAccessRegistry | null = null;
 
 /** 获取全局 GatewayManager 单例 */
 export function getGatewayManager(): GatewayManager {
@@ -34,11 +38,52 @@ export function getClawHubService(): ClawHubService {
   return clawHubInstance;
 }
 
+/** 获取全局 AcpSessionAccessRegistry 单例 */
+export function getAcpSessionAccessRegistry(): AcpSessionAccessRegistry {
+  if (!accessRegistryInstance) {
+    accessRegistryInstance = new AcpSessionAccessRegistry();
+  }
+  return accessRegistryInstance;
+}
+
 /** 安全执行 Gateway RPC 调用，统一错误处理格式 */
-export async function safeRpc<T>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
+export async function safeRpc<T>(
+  method: string,
+  params?: unknown,
+  timeoutMs?: number,
+): Promise<T> {
   const manager = getGatewayManager();
   if (!manager.isConnected()) {
     throw new Error('Gateway 未连接');
   }
   return manager.rpc<T>(method, params, timeoutMs);
+}
+
+/** 获取全局 AcpChatService 单例 */
+export function getAcpChatService(): AcpChatService {
+  if (!acpChatServiceInstance) {
+    acpChatServiceInstance = new AcpChatService(
+      undefined as unknown as {
+        webContents: Pick<Electron.BrowserWindow['webContents'], 'send'>;
+      },
+      getAcpSessionAccessRegistry(),
+    );
+  }
+  return acpChatServiceInstance;
+}
+
+/** 设置 AcpChatService 的 mainWindow 引用（nodeServer 初始化时调用） */
+export function setAcpChatServiceMainWindow(mainWindow: {
+  webContents: Pick<Electron.BrowserWindow['webContents'], 'send'>;
+}): void {
+  if (acpChatServiceInstance) {
+    acpChatServiceInstance.setMainWindow(mainWindow);
+  }
+}
+
+/** 初始化 AcpChatService 与 nodeServer 生命周期绑定 */
+export function initAcpChatService(acpService: AcpChatService): void {
+  acpChatServiceInstance = acpService;
+  // 注册 nodeServer 关闭 hook
+  process.on('beforeExit', () => acpService.dispose());
 }

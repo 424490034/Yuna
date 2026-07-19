@@ -21,6 +21,7 @@ import {
   FileOutlined,
   LoadingOutlined,
   AimOutlined,
+  FolderOpenOutlined,
 } from '@ant-design/icons';
 import { Textarea } from '../../components/ui/textarea';
 import { SkillPicker } from './components/SkillPicker';
@@ -32,6 +33,7 @@ import { useChatStore } from '../../stores/chat';
 import { rendererExtensionRegistry } from '../../extensions';
 import type { AgentSummary } from '../../types/agent';
 import { collectDroppedFiles } from './utils/collect-dropped-files';
+import { DEFAULT_WORKSPACE_CWD } from '../../lib/workspace-context';
 import {
   InputContainer,
   InputWrapper,
@@ -65,6 +67,9 @@ import {
   SlashMenuItem,
   SlashCommandName,
   SlashCommandDesc,
+  WorkspaceButton,
+  WorkspaceDropdown,
+  WorkspaceMenuButton,
 } from './ChatInputStyles';
 
 /* 文件附件类型 */
@@ -98,6 +103,10 @@ interface ChatInputProps {
   disabled?: boolean;
   sending?: boolean;
   isEmpty?: boolean;
+  workspaceLabel?: string;
+  workspacePath?: string;
+  workspaceReadOnly?: boolean;
+  onSelectWorkspace?: (path: string) => void;
 }
 
 /* 格式化文件大小 */
@@ -173,6 +182,10 @@ export function ChatInput({
   disabled = false,
   sending = false,
   isEmpty = false,
+  workspaceLabel,
+  workspacePath,
+  workspaceReadOnly = false,
+  onSelectWorkspace,
 }: ChatInputProps) {
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<FileAttachment[]>([]);
@@ -181,10 +194,12 @@ export function ChatInput({
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [slashMenuOpen, setSlashMenuOpen] = useState(false);
+  const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const [slashFilter, setSlashFilter] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const slashMenuRef = useRef<HTMLDivElement>(null);
+  const workspaceMenuRef = useRef<HTMLDivElement>(null);
   const isComposingRef = useRef(false);
   const gatewayStatus = useGatewayStore((s) => s.status);
   const agents = useAgentsStore((s) => s.agents);
@@ -237,6 +252,7 @@ export function ChatInput({
   }, [agents, currentAgentId, targetAgentId]);
 
   const showAgentPicker = mentionableAgents.length > 0;
+  const workspaceSelectorDisabled = workspaceReadOnly || disabled || sending || !onSelectWorkspace;
 
   /* Slash 命令列表 */
   const slashCommands: SlashCommand[] = useMemo(
@@ -310,17 +326,21 @@ export function ChatInput({
 
   /* 点击外部关闭选择器 */
   useEffect(() => {
-    if (!pickerOpen) return;
+    if (!pickerOpen && !workspaceMenuOpen) return;
     const handlePointerDown = (event: MouseEvent) => {
-      if (!pickerRef.current?.contains(event.target as Node)) {
+      const target = event.target as Node;
+      const insideAgentPicker = pickerRef.current?.contains(target);
+      const insideWorkspaceMenu = workspaceMenuRef.current?.contains(target);
+      if (!insideAgentPicker && !insideWorkspaceMenu) {
         setPickerOpen(false);
+        setWorkspaceMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handlePointerDown);
     return () => {
       document.removeEventListener('mousedown', handlePointerDown);
     };
-  }, [pickerOpen]);
+  }, [pickerOpen, workspaceMenuOpen]);
 
   /* 点击外部关闭 Slash 命令菜单 */
   useEffect(() => {
@@ -673,6 +693,47 @@ export function ChatInput({
     [stageBufferFiles, stagePathFiles],
   );
 
+  /* 关闭 workspace 菜单当禁用时 */
+  useEffect(() => {
+    if (workspaceSelectorDisabled) {
+      setWorkspaceMenuOpen(false);
+    }
+  }, [workspaceSelectorDisabled]);
+
+  /* workspace 按钮点击 */
+  const handleWorkspaceButtonClick = useCallback(() => {
+    if (workspaceSelectorDisabled) return;
+    setPickerOpen(false);
+    setSlashMenuOpen(false);
+    setWorkspaceMenuOpen((open) => !open);
+  }, [workspaceSelectorDisabled]);
+
+  /* 选择默认工作区 */
+  const handleSelectDefaultWorkspace = useCallback(() => {
+    if (workspaceSelectorDisabled || !onSelectWorkspace) return;
+    onSelectWorkspace(DEFAULT_WORKSPACE_CWD);
+    setWorkspaceMenuOpen(false);
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  }, [onSelectWorkspace, workspaceSelectorDisabled]);
+
+  /* 选择其他工作区 */
+  const handleChooseOtherWorkspace = useCallback(async () => {
+    if (workspaceSelectorDisabled || !onSelectWorkspace) return;
+    setWorkspaceMenuOpen(false);
+    try {
+      const result = (await invokeIpc('dialog:open', {
+        title: '选择工作区目录',
+        properties: ['openDirectory', 'createDirectory'],
+      })) as { canceled: boolean; filePaths?: string[] };
+      const selected = result.filePaths?.[0]?.trim();
+      if (!result.canceled && selected) onSelectWorkspace(selected);
+    } catch (err) {
+      console.error('[ChatInput] 选择工作区失败:', err);
+    } finally {
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    }
+  }, [onSelectWorkspace, workspaceSelectorDisabled]);
+
   return (
     <InputContainer
       $isEmpty={isEmpty}
@@ -836,15 +897,65 @@ export function ChatInput({
       </InputWrapper>
 
       <StatusBar>
-        <StatusIndicator>
-          <StatusDot $running={gatewayStatus.state === 'running'} />
-          <span>
-            网关状态:{' '}
-            {gatewayStatus.state === 'running'
-              ? `已连接 (端口 ${gatewayStatus.port}${gatewayStatus.pid ? ` | pid: ${gatewayStatus.pid}` : ''})`
-              : gatewayStatus.state}
-          </span>
-        </StatusIndicator>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.5rem',
+            minWidth: 0,
+            flex: 1,
+          }}
+        >
+          {workspaceLabel && workspacePath && (
+            <div
+              ref={workspaceMenuRef}
+              style={{ position: 'relative', minWidth: 0, flexShrink: 0 }}
+            >
+              <WorkspaceButton
+                type="button"
+                $active={workspaceMenuOpen}
+                $disabled={workspaceSelectorDisabled}
+                disabled={workspaceSelectorDisabled}
+                onClick={handleWorkspaceButtonClick}
+                title={workspacePath}
+              >
+                <FolderOpenOutlined style={{ fontSize: 11 }} />
+                <span>{workspaceLabel}</span>
+              </WorkspaceButton>
+              {workspaceMenuOpen && !workspaceSelectorDisabled && (
+                <WorkspaceDropdown>
+                  <WorkspaceMenuButton
+                    type="button"
+                    onClick={handleSelectDefaultWorkspace}
+                  >
+                    <FolderOpenOutlined
+                      style={{ fontSize: 14, color: 'hsl(var(--muted-foreground))' }}
+                    />
+                    <span>默认工作区</span>
+                  </WorkspaceMenuButton>
+                  <WorkspaceMenuButton
+                    type="button"
+                    onClick={handleChooseOtherWorkspace}
+                  >
+                    <FolderOpenOutlined
+                      style={{ fontSize: 14, color: 'hsl(var(--muted-foreground))' }}
+                    />
+                    <span>选择其他工作区</span>
+                  </WorkspaceMenuButton>
+                </WorkspaceDropdown>
+              )}
+            </div>
+          )}
+          <StatusIndicator>
+            <StatusDot $running={gatewayStatus.state === 'running'} />
+            <span>
+              网关状态:{' '}
+              {gatewayStatus.state === 'running'
+                ? `已连接 (端口 ${gatewayStatus.port}${gatewayStatus.pid ? ` | pid: ${gatewayStatus.pid}` : ''})`
+                : gatewayStatus.state}
+            </span>
+          </StatusIndicator>
+        </div>
         {hasFailedAttachments && (
           <button
             style={{
@@ -854,6 +965,7 @@ export function ChatInput({
               fontSize: '11px',
               color: 'hsl(var(--primary))',
               cursor: 'pointer',
+              flexShrink: 0,
             }}
             onClick={() => {
               setAttachments((prev) =>

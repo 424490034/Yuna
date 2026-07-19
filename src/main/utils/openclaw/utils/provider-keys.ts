@@ -10,6 +10,9 @@ export const OPENCLAW_PROVIDER_KEY_MOONSHOT = 'moonshot';
 /** Moonshot 全球版 provider 的 openclaw.json key */
 export const OPENCLAW_PROVIDER_KEY_MOONSHOT_GLOBAL = 'moonshot-global';
 
+/** OpenClaw 内置 Z.AI runtime provider id（CN 与 Global 共用此 key，参见 docs.openclaw.ai/providers/zai） */
+export const OPENCLAW_PROVIDER_KEY_ZAI = 'zai';
+
 /** 支持 OAuth 的 provider 类型列表（qwen-portal 已废弃，移除） */
 const OAUTH_PROVIDER_TYPES = [
   'minimax-portal',
@@ -32,6 +35,8 @@ const OPENCLAW_OAUTH_PLUGIN_PROVIDER_KEY_SET = new Set<string>(
 /** provider key 别名映射，用于将区域变体映射到统一 key */
 const PROVIDER_KEY_ALIASES: Record<string, string> = {
   'minimax-portal-cn': OPENCLAW_PROVIDER_KEY_MINIMAX,
+  // OpenClaw Z.AI provider key is always `zai` (Global UI vendor aliases here).
+  'zai-global': OPENCLAW_PROVIDER_KEY_ZAI,
 };
 
 /**
@@ -73,6 +78,11 @@ export function getAliasSourceTypes(openClawKey: string): string[] {
 /** 判断是否为 OAuth provider 类型 */
 export function isOAuthProviderType(type: string): boolean {
   return OAUTH_PROVIDER_TYPE_SET.has(type);
+}
+
+/** 判断是否为 Z.AI provider 类型（含区域别名 zai-global） */
+export function isZaiProviderType(type: string): boolean {
+  return type === OPENCLAW_PROVIDER_KEY_ZAI || type === 'zai-global';
 }
 
 /** 判断是否为 OpenClaw OAuth 插件 provider key */

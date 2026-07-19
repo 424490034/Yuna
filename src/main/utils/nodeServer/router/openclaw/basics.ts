@@ -136,6 +136,12 @@ import OpenClawDreamingDiaryFunc from '../../server/openclaw/dreaming/diary';
 import OpenClawDreamingToggleFunc from '../../server/openclaw/dreaming/toggle';
 import OpenClawDreamingActionFunc from '../../server/openclaw/dreaming/action';
 
+// ACP 路由
+import OpenClawAcpLoadSessionFunc from '../../server/openclaw/acp/loadSession';
+import OpenClawAcpSendPromptFunc from '../../server/openclaw/acp/sendPrompt';
+import OpenClawAcpCancelSessionFunc from '../../server/openclaw/acp/cancelSession';
+import OpenClawAcpRespondPermissionFunc from '../../server/openclaw/acp/respondPermission';
+
 export default {
   // Gateway
   [NodeIPCServerUrl.OpenClawGatewayStart]: OpenClawGatewayStartFunc,
@@ -303,4 +309,10 @@ export default {
   [NodeIPCServerUrl.OpenClawDreamingDiary]: OpenClawDreamingDiaryFunc,
   [NodeIPCServerUrl.OpenClawDreamingToggle]: OpenClawDreamingToggleFunc,
   [NodeIPCServerUrl.OpenClawDreamingAction]: OpenClawDreamingActionFunc,
+
+  // ACP 聊天运行时
+  [NodeIPCServerUrl.ACPLoadSession]: OpenClawAcpLoadSessionFunc,
+  [NodeIPCServerUrl.ACPSendPrompt]: OpenClawAcpSendPromptFunc,
+  [NodeIPCServerUrl.ACPCancelSession]: OpenClawAcpCancelSessionFunc,
+  [NodeIPCServerUrl.ACPRespondPermission]: OpenClawAcpRespondPermissionFunc,
 };

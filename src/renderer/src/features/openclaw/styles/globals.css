@@ -298,6 +298,73 @@
   margin-bottom: 0.25em;
 }
 
+/* ACP 思考动画 - 从 ClawX v0.5.0 同步（thinking-dot-pulse） */
+@media (prefers-reduced-motion: reduce) {
+  .clawx-chat-thinking-dot-pulse-dot,
+  .clawx-chat-thinking-dot-pulse-inner::before,
+  .clawx-chat-thinking-dot-pulse-inner::after {
+    animation: none !important;
+    transform: scale(1) !important;
+  }
+}
+
+.clawx-chat-thinking-dot-pulse {
+  --uib-size: 28px;
+  --uib-color: hsl(var(--primary));
+  --uib-speed: 1.3s;
+  --uib-dot-size: calc(var(--uib-size) * 0.24);
+  align-items: center;
+  display: inline-flex;
+  flex-shrink: 0;
+  height: var(--uib-dot-size);
+  justify-content: center;
+  width: var(--uib-size);
+}
+
+.clawx-chat-thinking-dot-pulse-inner {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  height: 100%;
+  position: relative;
+  width: 100%;
+}
+
+.clawx-chat-thinking-dot-pulse-dot,
+.clawx-chat-thinking-dot-pulse-inner::before,
+.clawx-chat-thinking-dot-pulse-inner::after {
+  background-color: var(--uib-color);
+  border-radius: 50%;
+  content: '';
+  display: block;
+  height: var(--uib-dot-size);
+  transform: scale(0);
+  transition: background-color 0.3s ease;
+  width: var(--uib-dot-size);
+}
+
+.clawx-chat-thinking-dot-pulse-inner::before {
+  animation: clawx-chat-thinking-dot-pulse var(--uib-speed) ease-in-out calc(var(--uib-speed) * -0.375) infinite;
+}
+
+.clawx-chat-thinking-dot-pulse-dot {
+  animation: clawx-chat-thinking-dot-pulse var(--uib-speed) ease-in-out calc(var(--uib-speed) * -0.25) infinite both;
+}
+
+.clawx-chat-thinking-dot-pulse-inner::after {
+  animation: clawx-chat-thinking-dot-pulse var(--uib-speed) ease-in-out calc(var(--uib-speed) * -0.125) infinite;
+}
+
+@keyframes clawx-chat-thinking-dot-pulse {
+  0%,
+  100% {
+    transform: scale(0);
+  }
+  50% {
+    transform: scale(1);
+  }
+}
+
 /* 标题层级：字号递减、行高与边距逐级收紧 */
 .prose h1 {
   font-size: 1.875rem;

@@ -33,6 +33,10 @@ interface SettingsState {
   sidebarCollapsed: boolean;
   /* 开发者模式 */
   devModeUnlocked: boolean;
+  /* Workspace 标签（按规范化路径记录用户自定义显示名） */
+  workspaceLabels: Record<string, string>;
+  /* 当前聊天工作区路径 */
+  chatWorkspacePath: string | undefined;
   /* 设置完成标记 */
   setupComplete: boolean;
   /* 设置加载状态 */
@@ -61,6 +65,10 @@ interface SettingsState {
   setSidebarCollapsed: (value: boolean) => void;
   /* 设置开发者模式 */
   setDevModeUnlocked: (value: boolean) => void;
+  /* 设置 workspace 标签（持久化由后端处理） */
+  setWorkspaceLabel: (workspacePath: string, label: string) => void;
+  /* 设置当前聊天工作区路径 */
+  setChatWorkspacePath: (path: string | undefined) => void;
   /* 标记设置完成 */
   markSetupComplete: () => void;
   /* 重置设置 */
@@ -87,6 +95,8 @@ const defaultSettings = {
   proxyBypassRules: '<local>;localhost;127.0.0.1;::1',
   sidebarCollapsed: false,
   devModeUnlocked: false,
+  workspaceLabels: {},
+  chatWorkspacePath: undefined,
   setupComplete: false,
 };
 
@@ -133,6 +143,22 @@ export const useSettingsStore = create<SettingsState>()((set) => ({
   /* 设置开发者模式 */
   setDevModeUnlocked: (devModeUnlocked) => {
     set({ devModeUnlocked });
+  },
+
+  setWorkspaceLabel: (workspacePath, label) => {
+    const normalizedPath = workspacePath.trim();
+    const normalizedLabel = label.trim();
+    if (!normalizedPath || !normalizedLabel) return;
+    set((state) => ({
+      workspaceLabels: {
+        ...state.workspaceLabels,
+        [normalizedPath]: normalizedLabel,
+      },
+    }));
+  },
+
+  setChatWorkspacePath: (chatWorkspacePath) => {
+    set({ chatWorkspacePath });
   },
 
   markSetupComplete: () => set({ setupComplete: true }),

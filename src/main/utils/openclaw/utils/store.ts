@@ -38,6 +38,9 @@ export interface AppSettings {
   sidebarCollapsed: boolean;
   devModeUnlocked: boolean;
 
+  // info 工作区标签（按工作区路径存储用户自定义标签）
+  workspaceLabels: Record<string, string>;
+
   // info 引导设置完成标记
   setupComplete: boolean;
 
@@ -71,6 +74,9 @@ function createDefaultSettings(): AppSettings {
     // info UI 状态
     sidebarCollapsed: false,
     devModeUnlocked: false,
+
+    // info 工作区标签
+    workspaceLabels: {},
 
     // info 引导设置完成标记
     setupComplete: false,

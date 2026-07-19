@@ -5,7 +5,7 @@
  */
 import { join } from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
-import { getOpenClawConfigDir } from '../../../../openclaw/utils/paths';
+import { resolveOpenClawStateDir } from '../../../../openclaw/utils/paths';
 import { getGatewayManager } from '../instance';
 import type { LogicFuncProps } from '../../../router';
 
@@ -52,7 +52,7 @@ function getSessionsJsonPath(sessionKey: string): string | null {
   /* 会话标识第二段为 agentId */
   const parts = sessionKey.split(':');
   if (parts.length < 3) return null;
-  return join(getOpenClawConfigDir(), 'agents', parts[1], 'sessions', 'sessions.json');
+  return join(resolveOpenClawStateDir(), 'agents', parts[1], 'sessions', 'sessions.json');
 }
 
 /* 为对象会话项写入标签 */

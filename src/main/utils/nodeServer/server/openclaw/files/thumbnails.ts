@@ -4,10 +4,14 @@ import { join } from 'node:path';
 import { stat } from 'node:fs/promises';
 import { readFile } from 'node:fs/promises';
 import type { LogicFuncProps } from '../../../router';
+import type { AttachmentSourceRef } from '../../../../openclaw/shared/host-api/contract';
+import { resolveOutgoingMediaAttachment } from '../../../../openclaw/services/attachment-access';
 
 type ThumbnailRequestItem = {
   filePath?: string;
   gatewayUrl?: string;
+  attachmentFileRef?: unknown;
+  key?: unknown;
   mimeType: string;
 };
 
@@ -60,27 +64,36 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
   }
   const results: Record<string, { preview: string | null; fileSize: number }> = {};
   for (const item of paths) {
-    const { filePath, gatewayUrl, mimeType } = item as ThumbnailRequestItem;
-    const key = filePath || gatewayUrl;
+    const { filePath, gatewayUrl, attachmentFileRef, key: itemKey, mimeType } = item as ThumbnailRequestItem;
+    const key = itemKey || filePath || gatewayUrl || null;
     if (!key) continue;
     try {
-      const resolved = filePath
-        ? { path: filePath, mimeType }
-        : gatewayUrl
-          ? await resolveOutgoingMediaUrl(gatewayUrl)
-          : null;
+      let resolved: { path: string; mimeType: string } | null = null;
+
+      if (filePath && typeof filePath === 'string') {
+        resolved = { path: filePath, mimeType: typeof mimeType === 'string' ? mimeType : 'application/octet-stream' };
+      } else if (attachmentFileRef && typeof attachmentFileRef === 'object') {
+        const ref = attachmentFileRef as AttachmentSourceRef;
+        const attachment = await resolveOutgoingMediaAttachment(ref);
+        if (attachment) {
+          resolved = { path: attachment.path, mimeType: attachment.mimeType || (typeof mimeType === 'string' ? mimeType : 'application/octet-stream') };
+        }
+      } else if (gatewayUrl && typeof gatewayUrl === 'string') {
+        resolved = await resolveOutgoingMediaUrl(gatewayUrl);
+      }
+
       if (!resolved) {
-        results[key] = { preview: null, fileSize: 0 };
+        results[String(key)] = { preview: null, fileSize: 0 };
         continue;
       }
       const s = await stat(resolved.path);
-      const resolvedMimeType = resolved.mimeType || mimeType;
+      const resolvedMimeType = resolved.mimeType || (typeof mimeType === 'string' ? mimeType : 'application/octet-stream');
       const preview = resolvedMimeType?.startsWith('image/')
         ? await generateImagePreview(resolved.path, resolvedMimeType)
         : null;
-      results[key] = { preview, fileSize: s.size };
+      results[String(key)] = { preview, fileSize: s.size };
     } catch {
-      results[key] = { preview: null, fileSize: 0 };
+      results[String(key)] = { preview: null, fileSize: 0 };
     }
   }
   return results;

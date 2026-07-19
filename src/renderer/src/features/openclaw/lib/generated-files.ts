@@ -24,6 +24,8 @@ export type GeneratedFileBaseline =
 
 /* 文本文档扩展名集合（支持行内预览） */
 const TEXT_DOCUMENT_EXTS = new Set(['.md', '.markdown', '.txt', '.rst', '.adoc']);
+const PDF_PREVIEW_EXTS = new Set(['.pdf']);
+const SHEET_PREVIEW_EXTS = new Set(['.xlsx', '.xls']);
 
 /* 富文档预览扩展名集合（PDF/Excel 需专用查看器） */
 const RICH_DOCUMENT_EXTS = new Set(['.pdf', '.xlsx', '.xls']);
@@ -115,6 +117,35 @@ export function classifyFileExt(ext: string): FileContentType {
   if (DOCUMENT_EXTS.has(lower)) return 'document';
   if (CODE_EXTS.has(lower)) return 'code';
   return 'other';
+}
+
+export function supportsInlineDocumentPreview(ext: string): boolean {
+  const lower = ext.toLowerCase();
+  return (
+    TEXT_DOCUMENT_EXTS.has(lower)
+    || PDF_PREVIEW_EXTS.has(lower)
+    || SHEET_PREVIEW_EXTS.has(lower)
+  );
+}
+
+export function supportsRichDocumentPreview(ext: string): boolean {
+  const lower = ext.toLowerCase();
+  return PDF_PREVIEW_EXTS.has(lower) || SHEET_PREVIEW_EXTS.has(lower);
+}
+
+export function isHtmlPreviewExt(ext: string | null | undefined): boolean {
+  if (!ext) return false;
+  return ext.toLowerCase() === '.html' || ext.toLowerCase() === '.htm';
+}
+
+export function isPdfPreviewExt(ext: string | null | undefined): boolean {
+  if (!ext) return false;
+  return PDF_PREVIEW_EXTS.has(ext.toLowerCase());
+}
+
+export function isSheetPreviewExt(ext: string | null | undefined): boolean {
+  if (!ext) return false;
+  return SHEET_PREVIEW_EXTS.has(ext.toLowerCase());
 }
 
 /* 提取路径中的文件名 */

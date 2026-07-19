@@ -1,4 +1,10 @@
 import type { ChatSession } from '../../stores/chat';
+import {
+  DEFAULT_WORKSPACE_CWD,
+  getSessionWorkspaceForGrouping,
+  getWorkspaceDisplayLabel,
+  isDefaultWorkspacePath,
+} from '../../lib/workspace-context';
 
 /** 一天毫秒数 */
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -54,4 +60,74 @@ export function getSessionActivityMs(
   }
 
   return getSessionCreatedAtMsFromKey(session.key) ?? 0;
+}
+
+/* ── Workspace 分组 ───────────────────────────────────────────── */
+
+export type WorkspaceSessionEntry<TSession> = {
+  session: TSession;
+  activityMs: number;
+};
+
+export type WorkspaceSessionGroup<TSession> = {
+  workspacePath: string;
+  label: string;
+  sessions: Array<WorkspaceSessionEntry<TSession>>;
+};
+
+function getCanonicalWorkspacePathForGrouping(
+  session: ChatSession,
+  globalWorkspace?: string | null,
+): string {
+  const workspacePath = getSessionWorkspaceForGrouping(session, globalWorkspace);
+  return isDefaultWorkspacePath(workspacePath) ? DEFAULT_WORKSPACE_CWD : workspacePath;
+}
+
+function compareWorkspaceGroups<TSession>(
+  left: WorkspaceSessionGroup<TSession>,
+  right: WorkspaceSessionGroup<TSession>,
+): number {
+  const leftDefault = isDefaultWorkspacePath(left.workspacePath);
+  const rightDefault = isDefaultWorkspacePath(right.workspacePath);
+  if (leftDefault && !rightDefault) return -1;
+  if (!leftDefault && rightDefault) return 1;
+
+  const byLabel = left.label.localeCompare(right.label, 'zh-CN', { numeric: true, sensitivity: 'base' });
+  if (byLabel !== 0) return byLabel;
+  return left.workspacePath.localeCompare(right.workspacePath, 'zh-CN', { numeric: true, sensitivity: 'base' });
+}
+
+export function groupSessionsByWorkspace<TSession extends ChatSession>(
+  sessions: readonly TSession[],
+  sessionLastActivity: Record<string, number>,
+  defaultWorkspaceLabel: string,
+  globalWorkspace?: string | null,
+  workspaceLabels: Record<string, string> = {},
+): Array<WorkspaceSessionGroup<TSession>> {
+  const groupByWorkspace = new Map<string, WorkspaceSessionGroup<TSession>>();
+
+  for (const session of sessions) {
+    const workspacePath = getCanonicalWorkspacePathForGrouping(session, globalWorkspace);
+    let group = groupByWorkspace.get(workspacePath);
+    if (!group) {
+      group = {
+        workspacePath,
+        label: getWorkspaceDisplayLabel(workspacePath, defaultWorkspaceLabel, workspaceLabels),
+        sessions: [],
+      };
+      groupByWorkspace.set(workspacePath, group);
+    }
+
+    group.sessions.push({
+      session,
+      activityMs: getSessionActivityMs(session, sessionLastActivity),
+    });
+  }
+
+  return Array.from(groupByWorkspace.values())
+    .map((group) => ({
+      ...group,
+      sessions: [...group.sessions].sort((left, right) => right.activityMs - left.activityMs),
+    }))
+    .sort(compareWorkspaceGroups);
 }

@@ -1,5 +1,6 @@
 const _PROVIDER_TYPES = [
   'zai',
+  'zai-global',
   'zhipu',
   'minimax-portal-cn',
   'moonshot',
@@ -18,6 +19,7 @@ const _PROVIDER_TYPES = [
 
 export const BUILTIN_PROVIDER_TYPES = [
   'zai',
+  'zai-global',
   'zhipu',
   'minimax-portal-cn',
   'moonshot',

@@ -1616,6 +1616,24 @@ export const useChatStore = create<ChatState>((set, get) => ({
     get().loadHistory();
   },
 
+  /** 选择 ACP 会话（由 ACP store 管理，此处仅记录 sessionKey） */
+  selectAcpSession: (key: string) => {
+    set({ currentSessionKey: key });
+  },
+
+  /** 确认 ACP 会话已创建，清除 createdLocally 标记 */
+  acknowledgeAcpSessionCreated: (key: string, workspacePath?: string) => {
+    set((s) => {
+      const sessions = s.sessions.map((session) => {
+        if (session.key === key) {
+          return { ...session, createdLocally: false, workspacePath: workspacePath ?? session.workspacePath };
+        }
+        return session;
+      });
+      return { sessions };
+    });
+  },
+
   // ── Delete session ──
 
   deleteSession: async (key: string) => {

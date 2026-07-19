@@ -17,3 +17,19 @@ export function buildPreviewTarget(filePath: string): FilePreviewTarget {
     contentType: classifyFileExt(ext),
   };
 }
+
+/** 从 WorkspaceRoot + relative path 构建 FilePreviewTarget */
+export function buildWorkspacePreviewTarget(input: {
+  workspaceRoot: string;
+  relativePath: string;
+}): FilePreviewTarget {
+  const filePath = `${input.workspaceRoot}/${input.relativePath}`;
+  return buildPreviewTarget(filePath);
+}
+
+/** 从 AttachmentRenderPart 构建 FilePreviewTarget */
+export function buildAttachmentPreviewTarget(part: {
+  reference: { uri: string; name: string };
+}): FilePreviewTarget {
+  return buildPreviewTarget(part.reference.uri);
+}

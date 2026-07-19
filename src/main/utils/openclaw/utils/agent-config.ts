@@ -843,7 +843,27 @@ export async function updateAgentConfig(params: AgentConfigUpdateParams): Promis
         if (!isValidModelRef(normalizedModelRef)) {
           throw new Error('modelRef must be in "provider/model" format');
         }
-        nextEntry.model = { primary: normalizedModelRef };
+        // 合并到现有的 model 块：直接覆盖会丢弃用户手工配置的字段（如 fallbacks）。
+        const existingModel = entries[index].model;
+        const nextModel: AgentModelConfig = existingModel && typeof existingModel === 'object'
+          ? { ...existingModel, primary: normalizedModelRef }
+          : { primary: normalizedModelRef };
+        // OpenClaw runtime 会把缺少 fallbacks 字段的 per-agent model 块视为
+        // 空的 fallback 覆盖，从而完全抑制 agents.defaults.model.fallbacks。
+        // 这里继承默认链，确保切换模型时不会悄悄禁用 failover。
+        if (!Array.isArray(nextModel.fallbacks)) {
+          const defaultsModel = agentsConfig.defaults?.model;
+          const defaultFallbacks = defaultsModel && typeof defaultsModel === 'object'
+            ? (defaultsModel as AgentModelConfig).fallbacks
+            : undefined;
+          if (Array.isArray(defaultFallbacks)) {
+            const inherited = defaultFallbacks.filter((ref): ref is string => typeof ref === 'string' && ref.trim().length > 0);
+            if (inherited.length > 0) {
+              nextModel.fallbacks = inherited;
+            }
+          }
+        }
+        nextEntry.model = nextModel;
       }
     }
 

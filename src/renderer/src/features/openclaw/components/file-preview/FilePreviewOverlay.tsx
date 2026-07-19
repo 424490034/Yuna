@@ -3,7 +3,12 @@
  * 使用 Sheet 组件包装 FilePreviewBody，在侧滑面板中展示文件内容
  */
 import styled from 'styled-components';
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../../components/ui/sheet';
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+} from '../../components/ui/sheet';
 import { FileOutlined } from '@ant-design/icons';
 import { Color } from '../../../../styles/Color';
 import { FilePreviewBody } from './FilePreviewBody';
@@ -45,13 +50,19 @@ function adaptToStoreTarget(file: FilePreviewTarget): StoreFilePreviewTarget {
     ext: file.ext,
     mimeType: file.mimeType,
     contentType: file.contentType,
-    action: file.action === 'edited' ? 'modified' : file.action,
+    action: file.action,
     fullContent: file.fullContent,
+    edits: file.edits,
+    baseline: file.baseline,
   };
 }
 
 /* 文件预览浮层组件 */
-export function FilePreviewOverlay({ open, onOpenChange, file }: FilePreviewOverlayProps) {
+export function FilePreviewOverlay({
+  open,
+  onOpenChange,
+  file,
+}: FilePreviewOverlayProps) {
   /* 适配类型 */
   const adaptedFile = adaptToStoreTarget(file);
 
@@ -61,13 +72,20 @@ export function FilePreviewOverlay({ open, onOpenChange, file }: FilePreviewOver
         <SheetHeader>
           <SheetTitle>
             <OverlayHeader>
-              <FileOutlined aria-hidden="true" style={{ fontSize: 14, color: Color.TextSecondary }} />
+              <FileOutlined
+                aria-hidden="true"
+                style={{ fontSize: 14, color: Color.TextSecondary }}
+              />
               <span>{file.fileName}</span>
             </OverlayHeader>
           </SheetTitle>
         </SheetHeader>
         <OverlayContent>
-          <FilePreviewBody file={adaptedFile} tab="preview" canShowDiff={false} />
+          <FilePreviewBody
+            file={adaptedFile}
+            tab="preview"
+            canShowDiff={false}
+          />
         </OverlayContent>
       </SheetContent>
     </Sheet>

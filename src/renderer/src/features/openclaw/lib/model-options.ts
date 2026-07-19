@@ -60,6 +60,22 @@ export function splitModelRef(modelRef: string | null | undefined): { providerKe
 }
 
 /**
+ * 去除 modelId 的 runtime provider 前缀（如 "zai/glm-5.2" → "glm-5.2"）
+ * 对齐 ClawX v0.5.0 同名 helper，便于后续 model-options 同步保持一致行为
+ * @param modelId - 原始 modelId（可能携带 provider 前缀）
+ * @param runtimeProviderKey - 运行时 provider key（用于判断前缀）
+ * @returns 去除前缀后的 modelId
+ */
+export function normalizeModelIdForRuntimeProvider(
+  modelId: string | null | undefined,
+  runtimeProviderKey: string,
+): string {
+  const value = (modelId || '').trim();
+  const prefix = `${runtimeProviderKey}/`;
+  return value.startsWith(prefix) ? value.slice(prefix.length) : value;
+}
+
+/**
  * 检查 Provider 账户是否已配置有效凭证
  * @param account - Provider 账户信息
  * @param statusById - 账户 ID 到凭证状态的映射
@@ -113,11 +129,27 @@ export function buildRuntimeProviderOptions(
     if (!runtimeProviderKey || deduped.has(runtimeProviderKey)) continue;
     const vendor = vendorMap.get(account.vendorId);
     const label = `${account.label} (${vendor?.name || account.vendorId})`;
+    // info OAuth 浏览器模式仅返回选中模型（对齐 ClawX v0.5.0 buildConfiguredModelOptions）
+    if (account.authMode === 'oauth_browser') {
+      const oauthModelId = normalizeModelIdForRuntimeProvider(
+        account.model,
+        runtimeProviderKey,
+      );
+      if (oauthModelId) {
+        deduped.set(runtimeProviderKey, {
+          runtimeProviderKey,
+          accountId: account.id,
+          label,
+          modelIdPlaceholder: vendor?.modelIdPlaceholder,
+          configuredModelId: oauthModelId,
+          customModels: account.metadata?.customModels,
+        });
+      }
+      continue;
+    }
     // info 优先使用 account.model，为空时回退到 customModels 的第一个
     const configuredModelId = account.model
-      ? (account.model.startsWith(`${runtimeProviderKey}/`)
-        ? account.model.slice(runtimeProviderKey.length + 1)
-        : account.model)
+      ? normalizeModelIdForRuntimeProvider(account.model, runtimeProviderKey)
       : account.metadata?.customModels?.[0];
 
     deduped.set(runtimeProviderKey, {

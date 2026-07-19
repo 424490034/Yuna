@@ -1,6 +1,77 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { invokeIpc } from './api-client';
 import { normalizeAppError } from './error-model';
+import type {
+  AcpChatCancelPayload,
+  AcpChatLoadPayload,
+  AcpChatPromptPayload,
+  AcpChatRespondPermissionPayload,
+  AcpChatOperationResult,
+} from '../../../../../main/utils/openclaw/shared/acp-chat/types';
+import type {
+  AcpTraceRecordPayload,
+  AcpTraceSnapshot,
+  AttachmentAccessError,
+  AttachmentFileRef,
+  AttachmentReadError,
+  AttachmentRemoteRef,
+  AttachmentSourceRef,
+  FileListDirResult,
+  FileListTreePayload,
+  FileListTreeResult,
+  FilePathPayload,
+  FilePreviewError,
+  FileReadBinaryPayload,
+  FileWriteTextPayload,
+  MediaThumbnailEntry,
+  MediaThumbnailResult,
+  OpenAttachmentResult,
+  ReadAttachmentBinaryPayload,
+  ReadAttachmentBinaryResult,
+  ReadAttachmentTextResult,
+  ReadBinaryFileResult,
+  ReadTextFileResult,
+  ResolveAttachmentPayload,
+  ResolveAttachmentResult,
+  SaveImagePayload,
+  SessionHistoryPayload,
+  SessionHistoryResult,
+  StageBufferPayload,
+  StagedFileResult,
+  StagePathsPayload,
+  StatFileResult,
+  WorkspaceContextInput,
+  WorkspaceFileRef,
+  WriteTextFileResult,
+} from '../../../../../main/utils/openclaw/shared/host-api/contract';
+
+// Re-export the types so consumers can import them from host-api as in ClawX.
+export type {
+  AcpChatCancelPayload,
+  AcpChatLoadPayload,
+  AcpChatPromptPayload,
+  AcpChatOperationResult,
+  AcpChatRespondPermissionPayload,
+};
+export type {
+  AcpTraceRecordPayload,
+  AcpTraceSnapshot,
+  AttachmentAccessError,
+  AttachmentFileRef,
+  AttachmentReadError,
+  AttachmentRemoteRef,
+  AttachmentSourceRef,
+  MediaThumbnailEntry,
+  MediaThumbnailResult,
+  OpenAttachmentResult,
+  ReadAttachmentBinaryPayload,
+  ReadAttachmentBinaryResult,
+  ReadAttachmentTextResult,
+  ResolveAttachmentPayload,
+  ResolveAttachmentResult,
+  SaveImagePayload,
+  SessionHistoryPayload,
+  SessionHistoryResult,
+};
 
 const HOST_API_PORT = 3210;
 const HOST_API_BASE = `http://127.0.0.1:${HOST_API_PORT}`;
@@ -218,3 +289,182 @@ export function createHostEventSource(path = '/api/events'): EventSource {
 export function getHostApiBase(): string {
   return HOST_API_BASE;
 }
+
+/*
+ * Structured `hostApi` adapter.
+ *
+ * ClawX exposes a `hostApi` object whose methods dispatch through a structured
+ * `host:invoke` IPC bridge into in-process Electron services. yuan-platform has
+ * no equivalent bridge — instead the renderer talks to the node IPC HTTP server
+ * via axios (`axiosInstance`) and to the OpenClaw gateway via `hostApiFetch`.
+ *
+ * This adapter mirrors the subset of `hostApi` consumed by the openclaw feature
+ * (notably `stores/acp-chat-session.ts`, `lib/acp/transcript-supplement.ts`,
+ * `pages/Chat/AcpAttachmentPart.tsx`, `pages/Chat/AcpImagePart.tsx`).
+ *
+ * Each method is routed through the most appropriate yuan transport:
+ *   - ACP chat ops → POST `/openclaw/acp/*` (NodeIPCServerUrl.ACPLoadSession & co.)
+ *   - sessions.history → POST `/openclaw/sessions/history`
+ *   - media.thumbnails / media.saveImage → POST `/openclaw/files/thumbnails|saveImage`
+ *   - diagnostics.recordAcpTrace → not yet wired (throws HostApiNotImplementedError)
+ *   - files.resolveAttachment / openAttachment → not yet wired (throws HostApiNotImplementedError)
+ *
+ * The not-yet-wired methods make the gap explicit so that compilation succeeds
+ * and any runtime call surfaces a precise error rather than a silent failure.
+ */
+
+export class HostApiNotImplementedError extends Error {
+  readonly module: string;
+  readonly action: string;
+  constructor(module: string, action: string) {
+    super(`hostApi.${module}.${action} is not wired to a yuan backend yet`);
+    this.name = 'HostApiNotImplementedError';
+    this.module = module;
+    this.action = action;
+  }
+}
+
+async function loadAxios(): Promise<
+  typeof import('../../../../setupAxios').axiosInstance
+> {
+  // Lazy import to avoid a circular dependency at module evaluation time.
+  const mod = await import('../../../../setupAxios');
+  return mod.axiosInstance;
+}
+
+async function postIpcHttp<T>(url: string, body: unknown): Promise<T> {
+  const axios = await loadAxios();
+  const response = await axios.post<T>(url, body as Record<string, unknown>);
+  return response.data;
+}
+
+function notImplemented<M extends string, A extends string>(
+  module: M,
+  action: A,
+): never {
+  throw new HostApiNotImplementedError(module, action);
+}
+
+export const hostApi = {
+  chat: {
+    loadAcpSession: (
+      input: AcpChatLoadPayload,
+    ): Promise<AcpChatOperationResult> =>
+      postIpcHttp<AcpChatOperationResult>('/openclaw/acp/load', input),
+    sendAcpPrompt: (
+      input: AcpChatPromptPayload,
+    ): Promise<AcpChatOperationResult> =>
+      postIpcHttp<AcpChatOperationResult>('/openclaw/acp/prompt', input),
+    cancelAcpSession: (
+      input: AcpChatCancelPayload,
+    ): Promise<AcpChatOperationResult> =>
+      postIpcHttp<AcpChatOperationResult>('/openclaw/acp/cancel', input),
+    respondAcpPermission: (
+      input: AcpChatRespondPermissionPayload,
+    ): Promise<AcpChatOperationResult> =>
+      postIpcHttp<AcpChatOperationResult>('/openclaw/acp/permission', input),
+  },
+  sessions: {
+    history: (input: SessionHistoryPayload): Promise<SessionHistoryResult> =>
+      postIpcHttp<SessionHistoryResult>('/openclaw/sessions/history', input),
+  },
+  media: {
+    thumbnails: (input: {
+      paths: MediaThumbnailEntry[];
+    }): Promise<MediaThumbnailResult> =>
+      postIpcHttp<MediaThumbnailResult>('/openclaw/files/thumbnails', input),
+    saveImage: (
+      input: SaveImagePayload,
+    ): Promise<{ ok: boolean; path?: string; error?: string }> =>
+      postIpcHttp<{ ok: boolean; path?: string; error?: string }>(
+        '/openclaw/files/saveImage',
+        input,
+      ),
+  },
+  diagnostics: {
+    recordAcpTrace: (_input: AcpTraceRecordPayload): Promise<void> => {
+      // No yuan IPC endpoint yet — surface a typed error if invoked.
+      notImplemented('diagnostics', 'recordAcpTrace');
+    },
+    acpTrace: (): Promise<AcpTraceSnapshot> => {
+      notImplemented('diagnostics', 'acpTrace');
+    },
+  },
+  files: {
+    stagePaths: (_payload: StagePathsPayload): Promise<StagedFileResult[]> => {
+      notImplemented('files', 'stagePaths');
+    },
+    stageBuffer: (_payload: StageBufferPayload): Promise<StagedFileResult> => {
+      notImplemented('files', 'stageBuffer');
+    },
+    readText: (_payload: FilePathPayload): Promise<ReadTextFileResult> => {
+      notImplemented('files', 'readText');
+    },
+    readBinary: (
+      _payload: FileReadBinaryPayload,
+    ): Promise<ReadBinaryFileResult> => {
+      notImplemented('files', 'readBinary');
+    },
+    writeText: (
+      _payload: FileWriteTextPayload,
+    ): Promise<WriteTextFileResult> => {
+      notImplemented('files', 'writeText');
+    },
+    stat: (_payload: FilePathPayload): Promise<StatFileResult> => {
+      notImplemented('files', 'stat');
+    },
+    listDir: (_payload: FilePathPayload): Promise<FileListDirResult> => {
+      notImplemented('files', 'listDir');
+    },
+    listTree: (_payload: FileListTreePayload): Promise<FileListTreeResult> => {
+      notImplemented('files', 'listTree');
+    },
+    resolveWorkspaceContext: (
+      _input: WorkspaceContextInput,
+    ): Promise<{
+      ok: boolean;
+      workspaceRoot?: string;
+      executionCwd?: string;
+      error?: FilePreviewError;
+    }> => {
+      notImplemented('files', 'resolveWorkspaceContext');
+    },
+    readWorkspaceText: (
+      _ref: WorkspaceFileRef,
+    ): Promise<ReadTextFileResult> => {
+      notImplemented('files', 'readWorkspaceText');
+    },
+    readWorkspaceBinary: (
+      _input: WorkspaceFileRef & { maxBytes?: number },
+    ): Promise<ReadBinaryFileResult> => {
+      notImplemented('files', 'readWorkspaceBinary');
+    },
+    statWorkspaceFile: (_ref: WorkspaceFileRef): Promise<StatFileResult> => {
+      notImplemented('files', 'statWorkspaceFile');
+    },
+    resolveAttachment: (
+      _input: ResolveAttachmentPayload,
+    ): Promise<ResolveAttachmentResult> => {
+      // Backend service exists at main/utils/openclaw/services/attachment-access.ts
+      // but no IPC bridge or HTTP route is exposed yet.
+      notImplemented('files', 'resolveAttachment');
+    },
+    readAttachmentText: (
+      _ref: AttachmentFileRef,
+    ): Promise<ReadAttachmentTextResult> => {
+      notImplemented('files', 'readAttachmentText');
+    },
+    readAttachmentBinary: (
+      _input: ReadAttachmentBinaryPayload,
+    ): Promise<ReadAttachmentBinaryResult> => {
+      notImplemented('files', 'readAttachmentBinary');
+    },
+    openAttachment: (
+      _ref: AttachmentSourceRef,
+    ): Promise<OpenAttachmentResult> => {
+      notImplemented('files', 'openAttachment');
+    },
+  },
+};
+
+export type HostApi = typeof hostApi;

@@ -14,9 +14,9 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn, type ForkOptions } from 'node:child_process';
 import { homedir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { delimiter, join, dirname } from 'node:path';
 import { getOpenClawDir, getOpenClawEntryPath } from './paths';
 import { logger } from './logger';
 import { UPDATE_USER_PATH_SCRIPT_PATH } from '../../../config/config';
@@ -141,6 +141,111 @@ export function getOpenClawCliCommand(): string {
   return `node ${quoteForPosix(entryPath)}`;
 }
 
+// ── Embedded spawn/fork spec ────────────────────────────────────────────────
+
+export type OpenClawCliSpawnSpec = {
+  command: string;
+  args: string[];
+  env?: NodeJS.ProcessEnv;
+  shell?: boolean;
+};
+
+type OpenClawEmbeddedForkOptions = ForkOptions & { windowsHide?: boolean };
+
+export type OpenClawEmbeddedForkSpec = {
+  modulePath: string;
+  args: string[];
+  options: OpenClawEmbeddedForkOptions;
+};
+
+function fileExists(path: string): boolean {
+  return existsSync(path);
+}
+
+function getExecutableFromPath(command: string): string | null {
+  const pathEnv = process.env.PATH || '';
+  for (const dir of pathEnv.split(delimiter)) {
+    if (!dir) continue;
+    const candidate = join(dir, command);
+    if (fileExists(candidate)) return candidate;
+  }
+  return null;
+}
+
+function getDevNodeExecPath(): string | null {
+  const nodeCommand = process.platform === 'win32' ? 'node.exe' : 'node';
+  return getExecutableFromPath(nodeCommand);
+}
+
+/**
+ * 解析嵌入式启动 OpenClaw 时使用的可执行文件路径。
+ *
+ * - 开发模式：从 PATH 解析独立的 node 可执行文件；纯 Node 环境回退到 process.execPath。
+ * - 打包模式 + Windows：优先使用打包的 node.exe。
+ * - 打包模式 + macOS：使用 ClawX Helper（ELECTRON_RUN_AS_NODE=1）。
+ * - 其他：回退到当前进程的可执行文件（Electron 需要 ELECTRON_RUN_AS_NODE=1）。
+ */
+function getOpenClawEmbeddedExecPath(): { execPath: string; electronRunAsNode: boolean } {
+  if (!app.isPackaged) {
+    const nodeExecPath = getDevNodeExecPath();
+    if (nodeExecPath) return { execPath: nodeExecPath, electronRunAsNode: false };
+    if (process.versions?.electron) {
+      throw new Error('Node executable not found on PATH for embedded OpenClaw launch');
+    }
+  }
+
+  if (app.isPackaged && process.platform === 'win32') {
+    const bundledNode = getPackagedWindowsNodePath();
+    if (bundledNode) return { execPath: bundledNode, electronRunAsNode: false };
+  }
+
+  if (app.isPackaged && process.platform === 'darwin') {
+    const helperPath = getPackagedMacOSHelperPath();
+    if (!helperPath) {
+      throw new Error('YuanPlatform Helper executable not found for embedded OpenClaw launch');
+    }
+    return { execPath: helperPath, electronRunAsNode: true };
+  }
+
+  return { execPath: process.execPath, electronRunAsNode: Boolean(process.versions?.electron) };
+}
+
+/**
+ * 构造嵌入式启动 OpenClaw（child_process.fork）所需的参数。
+ *
+ * 用于 ACP 等需要在主进程内 fork 一个 OpenClaw 子会话的场景。
+ * 自动设置 OPENCLAW_NO_RESPAWN / OPENCLAW_EMBEDDED_IN / OPENCLAW_EXEC_SHELL_SNAPSHOT
+ * 等环境变量，并根据 execPath 决定是否启用 ELECTRON_RUN_AS_NODE。
+ */
+export function getOpenClawEmbeddedForkSpec(args: string[] = []): OpenClawEmbeddedForkSpec {
+  const { execPath, electronRunAsNode } = getOpenClawEmbeddedExecPath();
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    OPENCLAW_NO_RESPAWN: '1',
+    OPENCLAW_EMBEDDED_IN: 'YuanPlatform',
+    OPENCLAW_EXEC_SHELL_SNAPSHOT: '0',
+  };
+
+  if (electronRunAsNode) {
+    env.ELECTRON_RUN_AS_NODE = '1';
+  } else {
+    delete env.ELECTRON_RUN_AS_NODE;
+  }
+
+  return {
+    modulePath: getOpenClawEntryPath(),
+    args,
+    options: {
+      cwd: getOpenClawDir(),
+      env,
+      execPath,
+      execArgv: [],
+      stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
+      windowsHide: true,
+    },
+  };
+}
+
 // ── Shim-based CLI install (方案 C) ─────────────────────────────────────────
 
 /* shim 目录：~/.openclaw/bin */
@@ -243,6 +348,21 @@ function getWindowsPowerShellPath(): string {
     'v1.0',
     'powershell.exe',
   );
+}
+
+/* 获取打包模式下 macOS Helper 可执行文件路径（用于以 ELECTRON_RUN_AS_NODE 方式启动 OpenClaw） */
+function getPackagedMacOSHelperPath(): string | null {
+  if (process.platform !== 'darwin' || !app.isPackaged) return null;
+  const appName = app.getName();
+  const helperName = `${appName} Helper`;
+  const helperPath = join(
+    dirname(process.execPath),
+    '../Frameworks',
+    `${helperName}.app`,
+    'Contents/MacOS',
+    helperName,
+  );
+  return existsSync(helperPath) ? helperPath : null;
 }
 
 /* 调用 update-user-path.ps1 脚本的安全封装（同步等待完成，确保 WM_SETTINGCHANGE 广播生效） */
@@ -649,18 +769,8 @@ export async function autoInstallCliIfNeeded(
 
 /* 获取用于 CLI 执行的 Node 可执行文件路径 */
 function getNodeExecForCli(): string {
-  if (process.platform === 'darwin' && app.isPackaged) {
-    const appName = app.getName();
-    const helperName = `${appName} Helper`;
-    const helperPath = join(
-      dirname(process.execPath),
-      '../Frameworks',
-      `${helperName}.app`,
-      'Contents/MacOS',
-      helperName,
-    );
-    if (existsSync(helperPath)) return helperPath;
-  }
+  const helperPath = getPackagedMacOSHelperPath();
+  if (helperPath) return helperPath;
   return process.execPath;
 }
 

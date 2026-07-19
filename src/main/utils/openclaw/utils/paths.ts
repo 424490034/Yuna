@@ -3,7 +3,7 @@
  * Cross-platform path resolution helpers
  */
 import { createRequire } from 'node:module';
-import { join } from 'path';
+import { dirname, join, resolve } from 'path';
 import { homedir } from 'os';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'fs';
 
@@ -55,6 +55,31 @@ export function expandPath(path: string): string {
  */
 export function getOpenClawConfigDir(): string {
   return join(homedir(), '.openclaw');
+}
+
+/**
+ * 解析 OpenClaw 状态目录（受 OPENCLAW_STATE_DIR 环境变量覆盖）。
+ * 默认为 ~/.openclaw。
+ */
+export function resolveOpenClawStateDir(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.OPENCLAW_STATE_DIR?.trim();
+  return resolve(expandPath(configured || join(homedir(), '.openclaw')));
+}
+
+/**
+ * 解析 OpenClaw 主配置文件路径（受 OPENCLAW_CONFIG_PATH 环境变量覆盖）。
+ * 默认为 <stateDir>/openclaw.json。
+ */
+export function resolveOpenClawConfigPath(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.OPENCLAW_CONFIG_PATH?.trim();
+  return resolve(expandPath(configured || join(resolveOpenClawStateDir(env), 'openclaw.json')));
+}
+
+/**
+ * 解析 OpenClaw 配置文件所在目录（即 resolveOpenClawConfigPath 的 dirname）。
+ */
+export function resolveOpenClawConfigDir(env: NodeJS.ProcessEnv = process.env): string {
+  return dirname(resolveOpenClawConfigPath(env));
 }
 
 /**

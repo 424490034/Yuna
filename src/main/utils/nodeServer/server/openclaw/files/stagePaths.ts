@@ -1,9 +1,10 @@
 import { nativeImage } from 'electron';
 import { copyFile, mkdir, stat, readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { homedir } from 'node:os';
 import crypto from 'node:crypto';
 import type { LogicFuncProps } from '../../../router';
+import { resolveClawXStagingDir } from '../../../../openclaw/services/attachment-access';
+import { resolveOpenClawStateDir } from '../../../../openclaw/utils/paths';
 
 /** 目录 MIME 类型 */
 const DIRECTORY_MIME_TYPE = 'application/x-directory';
@@ -45,7 +46,7 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
   if (!Array.isArray(filePaths)) {
     return { success: false, error: '缺少 filePaths 参数' };
   }
-  const outboundDir = join(homedir(), '.openclaw', 'media', 'outbound');
+  const outboundDir = resolveClawXStagingDir(resolveOpenClawStateDir());
   await mkdir(outboundDir, { recursive: true });
   const results = [];
   for (const filePath of filePaths) {

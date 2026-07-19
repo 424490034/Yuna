@@ -3,7 +3,7 @@
  * OpenClaw 模块的导航侧边栏
  * 使用 styled-components 和 antd Design Token
  */
-import { useMemo, useCallback, useRef, useState, useEffect } from 'react';
+import { useMemo, useCallback, useRef, useState } from 'react';
 import {
   CheckOutlined,
   DeleteOutlined,
@@ -58,11 +58,9 @@ import { useAgentsStore } from '../../stores/agents';
 import { useSettingsEdit } from '../../apis/settings';
 import { CHANNEL_NAMES } from '../../types/channel';
 import { useMessage } from '../../../../hooks/useMessage';
-import {
-  getSessionActivityMs,
-  getSessionBucket,
-  type SessionBucketKey,
-} from './session-buckets';
+import { shouldIncludeSessionInSidebarList } from '../../stores/chat/session-key-utils';
+import { groupSessionsByWorkspace } from './session-buckets';
+import { isDefaultWorkspacePath } from '../../lib/workspace-context';
 
 /* Sidebar 组件属性 */
 interface SidebarProps {
@@ -78,21 +76,9 @@ interface NavItem {
   icon: React.ReactNode;
 }
 
-/* 分桶展开默认值 */
-const DEFAULT_EXPANDED_SESSION_BUCKETS: Record<SessionBucketKey, boolean> = {
-  today: true,
-  withinWeek: true,
-  withinMonth: false,
-  older: false,
-};
-
-/* 会话分桶文案 */
-const SESSION_BUCKET_LABELS: Record<SessionBucketKey, string> = {
-  today: '今天',
-  withinWeek: '一周内',
-  withinMonth: '一月内',
-  older: '更早',
-};
+/* 初始工作区会话显示数量 */
+const INITIAL_WORKSPACE_SESSION_LIMIT = 5;
+const WORKSPACE_SESSION_LIMIT_INCREMENT = 5;
 
 /* 从会话 key 获取 Agent ID */
 function getAgentIdFromSessionKey(sessionKey: string): string {
@@ -104,7 +90,10 @@ function getAgentIdFromSessionKey(sessionKey: string): string {
 /* 获取会话的频道显示名（排除 webchat 桌面端默认频道） */
 function getSessionChannelName(session: ChatSession): string | null {
   if (!session.channel || session.channel === 'webchat') return null;
-  return CHANNEL_NAMES[session.channel as keyof typeof CHANNEL_NAMES] ?? session.channel;
+  return (
+    CHANNEL_NAMES[session.channel as keyof typeof CHANNEL_NAMES] ??
+    session.channel
+  );
 }
 
 /* 获取会话显示名称 */
@@ -130,6 +119,16 @@ export function Sidebar({
   /* 开发者模式状态 */
   const devModeUnlocked = useSettingsStore((state) => state.devModeUnlocked);
   const sessions = useChatStore((state) => state.sessions);
+  /**
+   * 侧边栏实际展示的会话列表（PR #1162）
+   * 隐藏通过"新建会话"在 renderer 端创建的占位会话（createdLocally=true），
+   * 直到首条消息触发后端 ACP 会话创建并清除该标记。
+   */
+  const sidebarSessions = useMemo(
+    () =>
+      sessions.filter((session) => shouldIncludeSessionInSidebarList(session)),
+    [sessions],
+  );
   const currentSessionKey = useChatStore((state) => state.currentSessionKey);
   const sessionLabels = useChatStore((state) => state.sessionLabels);
   const sessionLastActivity = useChatStore(
@@ -145,14 +144,19 @@ export function Sidebar({
 
   const { setSidebarCollapsed } = useSettingsStore();
 
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const [expandedSessionBuckets, setExpandedSessionBuckets] = useState<
-    Record<SessionBucketKey, boolean>
-  >(() => ({ ...DEFAULT_EXPANDED_SESSION_BUCKETS }));
   const [editingSessionKey, setEditingSessionKey] = useState<string | null>(
     null,
   );
   const [editingLabel, setEditingLabel] = useState('');
+  const [editingWorkspacePath, setEditingWorkspacePath] = useState<
+    string | null
+  >(null);
+  const [editingWorkspaceLabel, setEditingWorkspaceLabel] = useState('');
+  const [collapsedWorkspaceGroups, setCollapsedWorkspaceGroups] = useState<
+    Record<string, boolean>
+  >({});
+  const [workspaceVisibleSessionCounts, setWorkspaceVisibleSessionCounts] =
+    useState<Record<string, number>>({});
 
   /* 设置编辑 hook */
   const [, settingsEditFetch] = useSettingsEdit();
@@ -168,13 +172,7 @@ export function Sidebar({
       .catch(() => {});
   }, [collapsed, setSidebarCollapsed]);
 
-  /* 定时刷新历史分桶 */
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 60 * 1000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const workspaceLabels = useSettingsStore((state) => state.workspaceLabels);
 
   /* Agent 名称映射 */
   const agentNameById = useMemo(
@@ -183,52 +181,72 @@ export function Sidebar({
     [agents],
   );
 
-  /* 会话历史分桶 */
-  const sessionBuckets = useMemo(() => {
-    const buckets: Array<{
-      key: SessionBucketKey;
-      label: string;
-      sessions: ChatSession[];
-    }> = [
-      { key: 'today', label: SESSION_BUCKET_LABELS.today, sessions: [] },
-      {
-        key: 'withinWeek',
-        label: SESSION_BUCKET_LABELS.withinWeek,
-        sessions: [],
-      },
-      {
-        key: 'withinMonth',
-        label: SESSION_BUCKET_LABELS.withinMonth,
-        sessions: [],
-      },
-      { key: 'older', label: SESSION_BUCKET_LABELS.older, sessions: [] },
-    ];
-    const bucketMap = Object.fromEntries(
-      buckets.map((bucket) => [bucket.key, bucket]),
-    ) as Record<SessionBucketKey, (typeof buckets)[number]>;
+  /* 会话工作区分组 */
+  const workspaceSessionGroups = useMemo(
+    () =>
+      groupSessionsByWorkspace(
+        sidebarSessions,
+        sessionLastActivity,
+        '默认工作区',
+        undefined,
+        workspaceLabels,
+      ),
+    [sidebarSessions, sessionLastActivity, workspaceLabels],
+  );
 
-    sessions
-      .map((session) => ({
-        session,
-        activityMs: getSessionActivityMs(session, sessionLastActivity),
-      }))
-      .sort((a, b) => b.activityMs - a.activityMs)
-      .forEach(({ session, activityMs }) => {
-        bucketMap[getSessionBucket(activityMs, nowMs)].sessions.push(session);
-      });
+  /* 切换工作区分组展开状态 */
+  const toggleWorkspaceGroup = useCallback((workspacePath: string) => {
+    setCollapsedWorkspaceGroups((current) => ({
+      ...current,
+      [workspacePath]: !(current[workspacePath] ?? false),
+    }));
+  }, []);
 
-    return buckets;
-  }, [nowMs, sessionLastActivity, sessions]);
+  /* 加载更多工作区会话 */
+  const loadMoreWorkspaceSessions = useCallback((workspacePath: string) => {
+    setWorkspaceVisibleSessionCounts((current) => ({
+      ...current,
+      [workspacePath]:
+        (current[workspacePath] ?? INITIAL_WORKSPACE_SESSION_LIMIT) +
+        WORKSPACE_SESSION_LIMIT_INCREMENT,
+    }));
+  }, []);
 
-  /* 切换历史分桶展开状态 */
-  const handleToggleSessionBucket = useCallback(
-    (bucketKey: SessionBucketKey) => {
-      setExpandedSessionBuckets((current) => ({
-        ...current,
-        [bucketKey]: !current[bucketKey],
-      }));
+  /* 开始重命名工作区 */
+  const handleStartWorkspaceRename = useCallback(
+    (workspacePath: string, currentLabel: string) => {
+      setEditingWorkspacePath(workspacePath);
+      setEditingWorkspaceLabel(currentLabel);
     },
     [],
+  );
+
+  /* 提交工作区重命名 */
+  const handleWorkspaceRenameSubmit = useCallback(() => {
+    if (editingWorkspacePath && editingWorkspaceLabel.trim()) {
+      useSettingsStore
+        .getState()
+        .setWorkspaceLabel(editingWorkspacePath, editingWorkspaceLabel.trim());
+    }
+    setEditingWorkspacePath(null);
+  }, [editingWorkspacePath, editingWorkspaceLabel]);
+
+  /* 取消工作区重命名 */
+  const handleWorkspaceRenameCancel = useCallback(() => {
+    setEditingWorkspacePath(null);
+  }, []);
+
+  /* 工作区重命名键盘事件 */
+  const handleWorkspaceRenameKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        handleWorkspaceRenameSubmit();
+      } else if (event.key === 'Escape') {
+        handleWorkspaceRenameCancel();
+      }
+    },
+    [handleWorkspaceRenameCancel, handleWorkspaceRenameSubmit],
   );
 
   /* 新建对话并进入 Chat */
@@ -449,136 +467,265 @@ export function Sidebar({
       {!collapsed && (
         <HistorySection aria-label="历史消息">
           <HistoryHeader>历史消息</HistoryHeader>
-          {sessions.length === 0 ? (
+          {sidebarSessions.length === 0 ? (
             <HistoryEmptyText>暂无历史对话</HistoryEmptyText>
           ) : (
-            sessionBuckets.map((bucket) => {
-              const expanded = expandedSessionBuckets[bucket.key] ?? false;
-              if (bucket.sessions.length === 0) return null;
+            workspaceSessionGroups.map((workspaceGroup) => {
+              const workspacePath = workspaceGroup.workspacePath;
+              const collapsed =
+                collapsedWorkspaceGroups[workspacePath] ?? false;
+              const visibleCount =
+                workspaceVisibleSessionCounts[workspacePath] ??
+                INITIAL_WORKSPACE_SESSION_LIMIT;
+              const visibleSessions = workspaceGroup.sessions.slice(
+                0,
+                visibleCount,
+              );
+              const hiddenCount = Math.max(
+                0,
+                workspaceGroup.sessions.length - visibleSessions.length,
+              );
+              const loadMoreCount = Math.min(
+                WORKSPACE_SESSION_LIMIT_INCREMENT,
+                hiddenCount,
+              );
 
               return (
-                <HistoryBucket key={bucket.key}>
-                  <HistoryBucketButton
-                    onClick={() => handleToggleSessionBucket(bucket.key)}
-                    aria-expanded={expanded}
-                  >
-                    <HistoryBucketIcon $expanded={expanded}>
-                      <RightOutlined style={{ fontSize: 10 }} />
-                    </HistoryBucketIcon>
-                    <span>{bucket.label}</span>
-                  </HistoryBucketButton>
-                  {expanded && (
+                <HistoryBucket key={workspacePath}>
+                  {/* 工作区重命名模式 */}
+                  {editingWorkspacePath === workspacePath ? (
+                    <HistoryEditRow>
+                      <HistoryEditInput
+                        autoFocus
+                        aria-label="工作区名称"
+                        value={editingWorkspaceLabel}
+                        onChange={(event) =>
+                          setEditingWorkspaceLabel(event.target.value)
+                        }
+                        onKeyDown={handleWorkspaceRenameKeyDown}
+                        onBlur={() => handleWorkspaceRenameSubmit()}
+                        maxLength={50}
+                      />
+                      <HistoryActionButton
+                        title="保存"
+                        aria-label="保存工作区名称"
+                        onMouseDown={(event) => {
+                          event.preventDefault();
+                          handleWorkspaceRenameSubmit();
+                        }}
+                      >
+                        <CheckOutlined style={{ fontSize: 12 }} />
+                      </HistoryActionButton>
+                      <HistoryActionButton
+                        title="取消"
+                        aria-label="取消重命名"
+                        onMouseDown={(event) => {
+                          event.preventDefault();
+                          handleWorkspaceRenameCancel();
+                        }}
+                      >
+                        <CloseOutlined style={{ fontSize: 12 }} />
+                      </HistoryActionButton>
+                    </HistoryEditRow>
+                  ) : (
+                    <HistoryBucketButton
+                      onClick={() => toggleWorkspaceGroup(workspacePath)}
+                      aria-expanded={!collapsed}
+                      title={workspacePath}
+                    >
+                      <HistoryBucketIcon $expanded={!collapsed}>
+                        <RightOutlined style={{ fontSize: 10 }} />
+                      </HistoryBucketIcon>
+                      <span
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {workspaceGroup.label}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 500,
+                          color: 'hsl(var(--muted-foreground) / 0.6)',
+                          marginLeft: 'auto',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {workspaceGroup.sessions.length}
+                      </span>
+                      {!isDefaultWorkspacePath(workspacePath) && (
+                        <HistoryActionButton
+                          title="重命名工作区"
+                          aria-label={`重命名工作区 ${workspaceGroup.label}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handleStartWorkspaceRename(
+                              workspacePath,
+                              workspaceGroup.label,
+                            );
+                          }}
+                          style={{
+                            position: 'static',
+                            opacity: 1,
+                            pointerEvents: 'auto',
+                          }}
+                        >
+                          <EditOutlined style={{ fontSize: 10 }} />
+                        </HistoryActionButton>
+                      )}
+                    </HistoryBucketButton>
+                  )}
+                  {!collapsed && (
                     <HistoryList>
-                      {bucket.sessions.map((session) => {
-                        const agentId = getAgentIdFromSessionKey(session.key);
-                        const agentName = agentNameById[agentId] || agentId;
-                        const channelName = getSessionChannelName(session);
-                        const sessionLabel = getHistorySessionLabel(
-                          session,
-                          sessionLabels,
-                        );
-                        const editing = editingSessionKey === session.key;
-                        const active =
-                          activeTab === 'chat' &&
-                          currentSessionKey === session.key;
+                      {visibleSessions.map(
+                        ({ session: s, activityMs: _activityMs }) => {
+                          const agentId = getAgentIdFromSessionKey(s.key);
+                          const agentName = agentNameById[agentId] || agentId;
+                          const channelName = getSessionChannelName(s);
+                          const sessionLabel = getHistorySessionLabel(
+                            s,
+                            sessionLabels,
+                          );
+                          const editing = editingSessionKey === s.key;
+                          const active =
+                            activeTab === 'chat' && currentSessionKey === s.key;
 
-                        return (
-                          <HistoryItemRow key={session.key}>
-                            {editing ? (
-                              <HistoryEditRow>
-                                <HistoryEditInput
-                                  autoFocus
-                                  aria-label="会话名称"
-                                  value={editingLabel}
-                                  onChange={(event) =>
-                                    setEditingLabel(event.target.value)
-                                  }
-                                  onKeyDown={handleRenameKeyDown}
-                                  onBlur={() => void handleSubmitRename()}
-                                  maxLength={50}
-                                />
-                                <HistoryActionButton
-                                  title="保存"
-                                  aria-label="保存会话名称"
-                                  onMouseDown={(event) => {
-                                    event.preventDefault();
-                                    void handleSubmitRename();
-                                  }}
-                                >
-                                  <CheckOutlined style={{ fontSize: 12 }} />
-                                </HistoryActionButton>
-                                <HistoryActionButton
-                                  title="取消"
-                                  aria-label="取消重命名"
-                                  onMouseDown={(event) => {
-                                    event.preventDefault();
-                                    handleCancelRename();
-                                  }}
-                                >
-                                  <CloseOutlined style={{ fontSize: 12 }} />
-                                </HistoryActionButton>
-                              </HistoryEditRow>
-                            ) : (
-                              <>
-                                <HistoryItemButton
-                                  $active={active}
-                                  onClick={() =>
-                                    handleSwitchHistorySession(session.key)
-                                  }
-                                  onDoubleClick={() =>
-                                    handleStartRename(session)
-                                  }
-                                  aria-current={active ? 'page' : undefined}
-                                >
-                                  <HistoryItemMeta>
-                                    <HistoryAgentBadge>
-                                      {agentName}
-                                    </HistoryAgentBadge>
-                                    {channelName && (
-                                      <HistoryChannelBadge title={channelName}>
-                                        {channelName}
-                                      </HistoryChannelBadge>
+                          return (
+                            <HistoryItemRow key={s.key}>
+                              {editing ? (
+                                <HistoryEditRow>
+                                  <HistoryEditInput
+                                    autoFocus
+                                    aria-label="会话名称"
+                                    value={editingLabel}
+                                    onChange={(event) =>
+                                      setEditingLabel(event.target.value)
+                                    }
+                                    onKeyDown={handleRenameKeyDown}
+                                    onBlur={() => void handleSubmitRename()}
+                                    maxLength={50}
+                                  />
+                                  <HistoryActionButton
+                                    title="保存"
+                                    aria-label="保存会话名称"
+                                    onMouseDown={(event) => {
+                                      event.preventDefault();
+                                      void handleSubmitRename();
+                                    }}
+                                  >
+                                    <CheckOutlined style={{ fontSize: 12 }} />
+                                  </HistoryActionButton>
+                                  <HistoryActionButton
+                                    title="取消"
+                                    aria-label="取消重命名"
+                                    onMouseDown={(event) => {
+                                      event.preventDefault();
+                                      handleCancelRename();
+                                    }}
+                                  >
+                                    <CloseOutlined style={{ fontSize: 12 }} />
+                                  </HistoryActionButton>
+                                </HistoryEditRow>
+                              ) : (
+                                <>
+                                  <HistoryItemButton
+                                    $active={active}
+                                    onClick={() =>
+                                      handleSwitchHistorySession(s.key)
+                                    }
+                                    onDoubleClick={() => handleStartRename(s)}
+                                    aria-current={active ? 'page' : undefined}
+                                  >
+                                    <HistoryItemMeta>
+                                      <HistoryAgentBadge>
+                                        {agentName}
+                                      </HistoryAgentBadge>
+                                      {channelName && (
+                                        <HistoryChannelBadge
+                                          title={channelName}
+                                        >
+                                          {channelName}
+                                        </HistoryChannelBadge>
+                                      )}
+                                      <HistoryItemTitle>
+                                        {sessionLabel}
+                                      </HistoryItemTitle>
+                                    </HistoryItemMeta>
+                                    {s.lastMessagePreview && (
+                                      <HistoryItemPreview>
+                                        {s.lastMessagePreview}
+                                      </HistoryItemPreview>
                                     )}
-                                    <HistoryItemTitle>
-                                      {sessionLabel}
-                                    </HistoryItemTitle>
-                                  </HistoryItemMeta>
-                                  {session.lastMessagePreview && (
-                                    <HistoryItemPreview>
-                                      {session.lastMessagePreview}
-                                    </HistoryItemPreview>
-                                  )}
-                                </HistoryItemButton>
-                                <HistoryItemActions>
-                                  <HistoryActionButton
-                                    title="重命名"
-                                    aria-label={`重命名 ${sessionLabel}`}
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      handleStartRename(session);
-                                    }}
-                                  >
-                                    <EditOutlined style={{ fontSize: 12 }} />
-                                  </HistoryActionButton>
-                                  <HistoryActionButton
-                                    title="删除"
-                                    aria-label={`删除 ${sessionLabel}`}
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      handleDeleteHistorySession(
-                                        session,
-                                        sessionLabel,
-                                      );
-                                    }}
-                                  >
-                                    <DeleteOutlined style={{ fontSize: 12 }} />
-                                  </HistoryActionButton>
-                                </HistoryItemActions>
-                              </>
-                            )}
-                          </HistoryItemRow>
-                        );
-                      })}
+                                  </HistoryItemButton>
+                                  <HistoryItemActions>
+                                    <HistoryActionButton
+                                      title="重命名"
+                                      aria-label={`重命名 ${sessionLabel}`}
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        handleStartRename(s);
+                                      }}
+                                    >
+                                      <EditOutlined style={{ fontSize: 12 }} />
+                                    </HistoryActionButton>
+                                    <HistoryActionButton
+                                      title="删除"
+                                      aria-label={`删除 ${sessionLabel}`}
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        handleDeleteHistorySession(
+                                          s,
+                                          sessionLabel,
+                                        );
+                                      }}
+                                    >
+                                      <DeleteOutlined
+                                        style={{ fontSize: 12 }}
+                                      />
+                                    </HistoryActionButton>
+                                  </HistoryItemActions>
+                                </>
+                              )}
+                            </HistoryItemRow>
+                          );
+                        },
+                      )}
+                      {hiddenCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            loadMoreWorkspaceSessions(workspacePath)
+                          }
+                          style={{
+                            marginLeft: '0.5rem',
+                            padding: '0.25rem 0.5rem',
+                            borderRadius: '0.375rem',
+                            border: 'none',
+                            background: 'transparent',
+                            color: 'hsl(var(--muted-foreground))',
+                            fontSize: '11px',
+                            fontWeight: 500,
+                            cursor: 'pointer',
+                            transition:
+                              'color var(--duration-normal) var(--ease-out)',
+                          }}
+                          onMouseEnter={(e) => {
+                            e.currentTarget.style.color =
+                              'hsl(var(--foreground))';
+                          }}
+                          onMouseLeave={(e) => {
+                            e.currentTarget.style.color =
+                              'hsl(var(--muted-foreground))';
+                          }}
+                        >
+                          显示更多 ({loadMoreCount})
+                        </button>
+                      )}
                     </HistoryList>
                   )}
                 </HistoryBucket>

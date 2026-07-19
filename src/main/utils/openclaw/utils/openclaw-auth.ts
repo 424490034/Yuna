@@ -366,6 +366,8 @@ const FEISHU_PLUGIN_ID_CANDIDATES = [
   'feishu-openclaw-plugin',
 ] as const;
 const VALID_COMPACTION_MODES = new Set(['default', 'safeguard']);
+/** Matches OpenClaw's 200k+ context-window recommendation (see backfillCompactionReserveTokensFloor). */
+const DEFAULT_COMPACTION_RESERVE_TOKENS_FLOOR = 50_000;
 const BUILTIN_CHANNEL_IDS = new Set([
   'discord',
   'telegram',
@@ -610,6 +612,73 @@ function normalizeAgentsDefaultsCompactionMode(
   ) {
     compaction.mode = 'default';
   }
+}
+
+/**
+ * Seed agents.defaults.compaction when ClawX / yuan-platform has not yet
+ * written one. Mirrors ClawX PR #1154: safeguard mode + a 50k
+ * reserveTokensFloor that matches OpenClaw's 200k+ context-window
+ * recommendation.
+ *
+ * Returns true when the config was modified.
+ */
+function ensureCompactionSafeguardDefault(
+  config: Record<string, unknown>,
+): boolean {
+  const agents =
+    config.agents && typeof config.agents === 'object'
+      ? (config.agents as Record<string, unknown>)
+      : null;
+  if (!agents) return false;
+
+  const defaults =
+    agents.defaults && typeof agents.defaults === 'object'
+      ? (agents.defaults as Record<string, unknown>)
+      : null;
+  if (!defaults || defaults.compaction !== undefined) return false;
+
+  defaults.compaction = {
+    mode: 'safeguard',
+    reserveTokensFloor: DEFAULT_COMPACTION_RESERVE_TOKENS_FLOOR,
+  };
+  agents.defaults = defaults;
+  config.agents = agents;
+  return true;
+}
+
+/**
+ * Backfill `reserveTokensFloor` on compaction configs that were seeded
+ * without one. OpenClaw's built-in default (20k) is too low once
+ * contextWindow backfill activates safeguard compaction on 200k+ models.
+ *
+ * Returns true when the config was modified.
+ */
+function backfillCompactionReserveTokensFloor(
+  config: Record<string, unknown>,
+): boolean {
+  const agents =
+    config.agents && typeof config.agents === 'object'
+      ? (config.agents as Record<string, unknown>)
+      : null;
+  if (!agents) return false;
+
+  const defaults =
+    agents.defaults && typeof agents.defaults === 'object'
+      ? (agents.defaults as Record<string, unknown>)
+      : null;
+  if (!defaults) return false;
+
+  const compaction =
+    defaults.compaction && typeof defaults.compaction === 'object'
+      ? (defaults.compaction as Record<string, unknown>)
+      : null;
+  if (!compaction || compaction.reserveTokensFloor !== undefined) return false;
+
+  compaction.reserveTokensFloor = DEFAULT_COMPACTION_RESERVE_TOKENS_FLOOR;
+  defaults.compaction = compaction;
+  agents.defaults = defaults;
+  config.agents = agents;
+  return true;
 }
 
 async function writeOpenClawJson(
@@ -2073,6 +2142,19 @@ export async function batchSyncConfigFields(token: string): Promise<void> {
       session.idleMinutes = DEFAULT_IDLE_MINUTES;
       config.session = session;
       modified = true;
+    }
+
+    // ── Compaction safeguard default + reserveTokensFloor backfill (PR #1154) ──
+    if (ensureCompactionSafeguardDefault(config)) {
+      modified = true;
+      console.log(
+        `[batch-sync] Seeded agents.defaults.compaction.mode=safeguard reserveTokensFloor=${DEFAULT_COMPACTION_RESERVE_TOKENS_FLOOR}`,
+      );
+    } else if (backfillCompactionReserveTokensFloor(config)) {
+      modified = true;
+      console.log(
+        `[batch-sync] Backfilled agents.defaults.compaction.reserveTokensFloor=${DEFAULT_COMPACTION_RESERVE_TOKENS_FLOOR}`,
+      );
     }
 
     if (modified) {

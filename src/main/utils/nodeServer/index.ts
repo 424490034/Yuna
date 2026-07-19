@@ -9,6 +9,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import logger from 'morgan';
 import windowClass from './mainWindow';
+import { setAcpChatServiceMainWindow } from './server/openclaw/instance';
 import { createSocketIo } from './io';
 import { registerRouter } from './utils/registerRouter';
 import { checkPort } from '../checkPort';
@@ -93,6 +94,7 @@ const startServer = async (serverHttp: Server, port: number): Promise<void> => {
 export async function openServe(mainWindow: BrowserWindow) {
   if (mainWindow) {
     windowClass.setMainWindow(mainWindow);
+    setAcpChatServiceMainWindow(mainWindow);
   }
 
   const app = express();

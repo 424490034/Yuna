@@ -609,7 +609,8 @@ function MessageBubble({
             components={{
               code({ className, children, ...props }) {
                 const match = /language-(\w+)/.exec(className || '');
-                const isInline = !match && !className;
+                const isInline =
+                  !match && !className && !String(children).includes('\n');
                 if (isInline) {
                   return (
                     <code

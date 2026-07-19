@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { readFile, writeFile, access, rename, rm } from 'node:fs/promises';
-import { getOpenClawConfigDir } from '../../../../openclaw/utils/paths';
+import { resolveOpenClawStateDir } from '../../../../openclaw/utils/paths';
 import type { LogicFuncProps } from '../../../router';
 
 /** 删除会话（本地文件系统操作，与 YuanX 一致） */
@@ -15,7 +15,7 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
       return { success: false, error: `sessionKey 部分不足: ${sessionKey}` };
     }
     const agentId = parts[1];
-    const sessionsDir = join(getOpenClawConfigDir(), 'agents', agentId, 'sessions');
+    const sessionsDir = join(resolveOpenClawStateDir(), 'agents', agentId, 'sessions');
     const sessionsJsonPath = join(sessionsDir, 'sessions.json');
     const raw = await readFile(sessionsJsonPath, 'utf8');
     const sessionsJson = JSON.parse(raw) as Record<string, unknown>;

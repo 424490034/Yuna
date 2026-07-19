@@ -19,7 +19,13 @@ export interface FilePreviewTarget {
 }
 
 /* 面板标签页类型 */
-export type ArtifactTab = 'preview' | 'source' | 'changes';
+export type ArtifactTab = 'preview' | 'source' | 'changes' | 'browser';
+
+/* 变更焦点（用于 Changes 标签页滚动到指定文件） */
+export interface ChangeFocus {
+  relativePath: string;
+  turnId?: string;
+}
 
 /* Artifact 面板状态接口 */
 interface ArtifactPanelState {
@@ -29,6 +35,8 @@ interface ArtifactPanelState {
   tab: ArtifactTab;
   /* 当前聚焦的文件 */
   focusedFile: FilePreviewTarget | null;
+  /* 当前聚焦的变更（Changes 标签页） */
+  focusedChange: ChangeFocus | null;
   /* 面板宽度百分比 */
   widthPct: number;
   /* 所有生成文件列表（当前会话） */
@@ -37,6 +45,10 @@ interface ArtifactPanelState {
   openChanges: (file: FilePreviewTarget) => void;
   /* 打开面板并预览指定文件 */
   openPreview: (file: FilePreviewTarget) => void;
+  /* 打开面板并聚焦到浏览器标签 */
+  openBrowser: () => void;
+  /* 设置变更焦点 */
+  setFocusedChange: (focus: ChangeFocus | null) => void;
   /* 关闭面板 */
   closePanel: () => void;
   /* 切换标签页 */
@@ -93,11 +105,14 @@ export const useArtifactPanelStore = create<ArtifactPanelState>((set) => ({
   open: false,
   tab: 'preview',
   focusedFile: null,
+  focusedChange: null,
   widthPct: loadWidthPct(),
   files: [],
   openChanges: (file: FilePreviewTarget) => set({ open: true, focusedFile: file, tab: 'changes' }),
   openPreview: (file: FilePreviewTarget) => set({ open: true, focusedFile: file, tab: 'preview' }),
-  closePanel: () => set({ open: false, focusedFile: null }),
+  openBrowser: () => set({ open: true, tab: 'browser' }),
+  setFocusedChange: (focus: ChangeFocus | null) => set({ focusedChange: focus }),
+  closePanel: () => set({ open: false, focusedFile: null, focusedChange: null }),
   setTab: (tab: ArtifactTab) => set({ tab }),
   setWidthPct: (pct: number) => {
     const clamped = Math.min(MAX_WIDTH_PCT, Math.max(MIN_WIDTH_PCT, pct));
@@ -105,5 +120,5 @@ export const useArtifactPanelStore = create<ArtifactPanelState>((set) => ({
     set({ widthPct: clamped });
   },
   setFiles: (files: GeneratedFile[]) => set({ files }),
-  reset: () => set({ open: false, tab: 'preview', focusedFile: null, files: [] }),
+  reset: () => set({ open: false, tab: 'preview', focusedFile: null, focusedChange: null, files: [] }),
 }));

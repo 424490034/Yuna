@@ -1,9 +1,10 @@
 import { nativeImage } from 'electron';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { homedir } from 'node:os';
 import crypto from 'node:crypto';
 import type { LogicFuncProps } from '../../../router';
+import { resolveClawXStagingDir } from '../../../../openclaw/services/attachment-access';
+import { resolveOpenClawStateDir } from '../../../../openclaw/utils/paths';
 
 /** MIME 类型到扩展名反向映射 */
 const MIME_EXT_MAP: Record<string, string> = {
@@ -41,7 +42,7 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
   if (typeof base64 !== 'string' || typeof fileName !== 'string') {
     return { success: false, error: '缺少 base64 或 fileName 参数' };
   }
-  const outboundDir = join(homedir(), '.openclaw', 'media', 'outbound');
+  const outboundDir = resolveClawXStagingDir(resolveOpenClawStateDir());
   await mkdir(outboundDir, { recursive: true });
   const id = crypto.randomUUID();
   const ext = extname(fileName) || mimeToExt(mimeType as string);

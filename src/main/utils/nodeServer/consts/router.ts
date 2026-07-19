@@ -692,6 +692,12 @@ export enum NodeIPCServerUrl {
   OpenClawChatSend = '/openclaw/chat/send',
   OpenClawChatSendWithMedia = '/openclaw/chat/sendWithMedia',
 
+  // info ACP 聊天运行时
+  ACPLoadSession = '/openclaw/acp/load',
+  ACPSendPrompt = '/openclaw/acp/prompt',
+  ACPCancelSession = '/openclaw/acp/cancel',
+  ACPRespondPermission = '/openclaw/acp/permission',
+
   // info App 工具接口
   OpenClawAppGatewayInfo = '/openclaw/app/gateway-info',
   OpenClawAppDoctor = '/openclaw/app/doctor',

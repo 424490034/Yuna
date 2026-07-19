@@ -13,6 +13,7 @@ import {
 import { useChatStore, type RawMessage } from '../../stores/chat';
 import { useGatewayStore } from '../../stores/gateway';
 import { useAgentsStore } from '../../stores/agents';
+import { useSettingsStore } from '../../stores/settings';
 import { useAgentList } from '../../apis/agent';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { ChatMessage } from './ChatMessage';
@@ -39,8 +40,7 @@ import {
 } from './task-visualization';
 import { useStickToBottomInstant } from '../../hooks/use-stick-to-bottom-instant';
 import { useMinLoading } from '../../hooks/use-min-loading';
-import {
-  ChatContainer,
+import { ChatContainer,
   ChatLayoutRow,
   MessagesContainer,
   MessagesContent,
@@ -66,6 +66,10 @@ import {
   ScrollToBottomButton,
   ScreenReaderOnly,
 } from './styles';
+import { resolveEffectiveWorkspace, getWorkspaceDisplayLabel } from '../../lib/workspace-context';
+import { ensureAcpChatSubscriptions, useAcpChatSessionStore } from '../../stores/acp-chat-session';
+import { AcpTimeline } from './AcpTimeline';
+import { AcpErrorBanner } from './AcpErrorBanner';
 
 /* 消息渲染上限 */
 const CHAT_RENDER_LIMIT = 1000;
@@ -143,6 +147,8 @@ const imageGenerationPendingStartStore = new Map<string, number>();
 
 /* 主聊天组件 */
 export function Chat() {
+  ensureAcpChatSubscriptions();
+
   const gatewayStatus = useGatewayStore((s) => s.status);
   const isGatewayRunning = gatewayStatus.state === 'running';
 
@@ -171,7 +177,40 @@ export function Chat() {
   const setLoading = useAgentsStore((s) => s.setLoading);
   const setError = useAgentsStore((s) => s.setError);
   const cleanupEmptySession = useChatStore((s) => s.cleanupEmptySession);
+  const sessions = useChatStore((s) => s.sessions);
   const agents = useAgentsStore((s) => s.agents);
+  const workspaceLabels = useSettingsStore((s) => s.workspaceLabels);
+  const chatWorkspacePath = useSettingsStore((s) => s.chatWorkspacePath);
+  const setChatWorkspacePath = useSettingsStore((s) => s.setChatWorkspacePath);
+
+  /* ACP 状态 */
+  const acpTimeline = useAcpChatSessionStore((s) => s.timeline);
+  const acpLoading = useAcpChatSessionStore((s) => s.loading);
+  const acpSending = useAcpChatSessionStore((s) => s.sending);
+  const acpCancelling = useAcpChatSessionStore((s) => s.cancelling);
+  const acpError = useAcpChatSessionStore((s) => s.error);
+  const acpActiveSessionKey = useAcpChatSessionStore((s) => s.activeSessionKey);
+  const _acpWorkspaceRoot = useAcpChatSessionStore((s) => s.workspaceRoot);
+  const _acpCwd = useAcpChatSessionStore((s) => s.cwd);
+  const acpGeneration = useAcpChatSessionStore((s) => s.generation);
+  const sendAcpPrompt = useAcpChatSessionStore((s) => s.sendPrompt);
+  const cancelAcp = useAcpChatSessionStore((s) => s.cancel);
+  const clearAcpError = useAcpChatSessionStore((s) => s.clearError);
+
+  /* 判断当前是否为 ACP 会话 */
+  const isAcpSession = acpActiveSessionKey === currentSessionKey && acpTimeline.sessionId === currentSessionKey;
+
+  /* 工作区解析 */
+  const currentSession = useMemo(
+    () => (sessions ?? []).find((s) => s.key === currentSessionKey) ?? null,
+    [currentSessionKey, sessions],
+  );
+  const effectiveWorkspace = useMemo(
+    () => resolveEffectiveWorkspace({ session: currentSession, globalWorkspace: chatWorkspacePath }),
+    [chatWorkspacePath, currentSession],
+  );
+  const cwd = effectiveWorkspace.cwd;
+  const workspaceLabel = getWorkspaceDisplayLabel(cwd, '默认工作区', workspaceLabels);
 
   /* 获取 Agent 列表数据 */
   const [
@@ -806,6 +845,20 @@ export function Chat() {
         <MessagesContent ref={contentRef}>
           {isEmpty ? (
             <WelcomeScreen />
+          ) : isAcpSession ? (
+            <>
+              {/* ACP 时间线渲染 */}
+              {acpError && (
+                <AcpErrorBanner message={acpError} onDismiss={clearAcpError} />
+              )}
+              {acpLoading ? (
+                <LoadingBox>
+                  <LoadingSpinner size="md" />
+                </LoadingBox>
+              ) : (
+                <AcpTimeline snapshot={acpTimeline} />
+              )}
+            </>
           ) : (
             <>
               {/* 历史分页 */}
@@ -992,11 +1045,21 @@ export function Chat() {
       )}
 
       <ChatInput
-        onSend={(params) => sendMessage(params)}
-        onStop={abortRun}
-        disabled={!isGatewayRunning}
-        sending={inputRunActive}
+        onSend={(params) => {
+          if (isAcpSession) {
+            sendAcpPrompt({ sessionKey: currentSessionKey, generation: acpGeneration, cwd, message: params.text });
+          } else {
+            sendMessage(params);
+          }
+        }}
+        onStop={isAcpSession ? cancelAcp : abortRun}
+        disabled={isAcpSession ? (acpLoading || acpCancelling || !cwd) : !isGatewayRunning}
+        sending={isAcpSession ? (acpSending || acpCancelling) : inputRunActive}
         isEmpty={isEmpty}
+        workspaceLabel={workspaceLabel}
+        workspacePath={cwd}
+        workspaceReadOnly={effectiveWorkspace.readOnly}
+        onSelectWorkspace={setChatWorkspacePath}
       />
 
       {/* 最小加载遮罩 */}

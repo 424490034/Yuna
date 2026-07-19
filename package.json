@@ -199,6 +199,7 @@
     "onnxruntime-node": "1.24.3"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "~0.17.0",
     "@ai-sdk/amazon-bedrock": "^4.0.114",
     "@ai-sdk/anthropic": "^3.0.81",
     "@ai-sdk/azure": "^3.0.71",
@@ -454,6 +455,7 @@
     "loadsh": "^0.0.4",
     "lru-cache": "^11.2.7",
     "lunar-typescript": "^1.7.9",
+    "lucide-react": "^1.25.0",
     "marked": "^17.0.3",
     "mathjs": "^11.8.0",
     "mermaid": "^11.12.3",
@@ -506,6 +508,7 @@
     "sass": "^1.67.0",
     "silk-wasm": "^3.7.1",
     "socket.io-client": "^4.6.1",
+    "sonner": "^2.0.7",
     "sortablejs": "^1.15.1",
     "store": "^2.0.12",
     "styled-components": "^5.3.6",
