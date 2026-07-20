@@ -157,7 +157,6 @@ const ReportArtifactsRendererComponent: React.FC<ReportArtifactsRendererProps> =
   title,
   content,
   contentType = 'text',
-  _isStreaming,
 }) => {
   // info 展开状态
   const [expanded, setExpanded] = useState(false);

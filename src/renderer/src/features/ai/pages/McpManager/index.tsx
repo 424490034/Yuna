@@ -328,7 +328,7 @@ export const McpManagerPage: React.FC<McpManagerPageProps> = ({
   const data = listResult?.data?.data;
   // info servers 用 useMemo 稳定引用,避免作为 useCallback 依赖时频繁变化
   const servers = useMemo(() => data?.servers ?? [], [data]);
-  const runtimes = data?.runtimes ?? {};
+  const runtimes = useMemo(() => data?.runtimes ?? {}, [data?.runtimes]);
   const loading = !listResult || (listResult.loading ?? false);
 
   // info 添加
