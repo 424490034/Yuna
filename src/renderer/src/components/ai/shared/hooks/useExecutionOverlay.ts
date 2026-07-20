@@ -56,6 +56,32 @@ interface ReaderHandle {
   unregister: () => void;
 }
 
+/**
+ * 共享已稳定的 part 引用 — 保持已完成且内容相同的 part 引用一致，
+ * 避免 React 因流式更新产生不必要重渲染。
+ * @param oldParts - 上一轮 parts
+ * @param newParts - 当前轮 parts
+ * @returns 稳定引用后的 parts 数组（新数组实例）
+ */
+export function shareSettledPartReferences(
+  oldParts: YuanMessagePart[],
+  newParts: YuanMessagePart[],
+): YuanMessagePart[] {
+  const oldMap = new Map(oldParts.map((p) => [p.id, p]));
+  return newParts.map((newPart) => {
+    const oldPart = oldMap.get(newPart.id);
+    if (
+      oldPart &&
+      (newPart as unknown as Record<string, unknown>).state === 'done' &&
+      (oldPart as unknown as Record<string, unknown>).state === 'done' &&
+      JSON.stringify(oldPart) === JSON.stringify(newPart)
+    ) {
+      return oldPart;
+    }
+    return newPart;
+  });
+}
+
 // info 从 uiMessages 中选取种子消息
 function pickSeed(
   uiMessages: YuanUIMessage[],
@@ -129,10 +155,13 @@ export function useExecutionOverlay(
   const transportRef = useRef(transport);
   transportRef.current = transport;
   const readersRef = useRef<Map<string, ReaderHandle>>(new Map());
+  // info 上一轮 parts 缓存 — 用于 shareSettledPartReferences 引用稳定化
+  const prevPartsRef = useRef<Record<string, YuanMessagePart[]>>({});
 
   // info 话题切换 → 清理所有读取器并重置状态
   useEffect(() => {
     setSnapshots({});
+    prevPartsRef.current = {};
     // info 复制 ref 值到局部变量，避免 cleanup 中 ref 值已变化
     const readers = readersRef.current;
     return () => {
@@ -155,6 +184,8 @@ export function useExecutionOverlay(
       handle.cancel();
       handle.unregister();
       readers.delete(executionId);
+      // info 清理 prevParts 缓存
+      delete prevPartsRef.current[executionId];
     }
 
     // info 为每个新活跃执行创建读取器
@@ -214,9 +245,14 @@ export function useExecutionOverlay(
             if (cancelled) break;
             // info as 断言：snapshot 还原为 YuanUIMessage 类型
             last = snapshot as unknown as YuanUIMessage;
+            const rawParts = (snapshot as unknown as YuanUIMessage).parts as YuanMessagePart[];
+            const prevParts = prevPartsRef.current[executionId] || [];
+            // info 对已完成且内容不变的 part 保持引用一致性，减少 React 重渲染
+            const stabilizedParts = shareSettledPartReferences(prevParts, rawParts);
+            prevPartsRef.current[executionId] = stabilizedParts;
             setSnapshots((prev) => ({
               ...prev,
-              [executionId]: snapshot as unknown as YuanUIMessage,
+              [executionId]: { ...(snapshot as unknown as YuanUIMessage), parts: stabilizedParts },
             }));
           }
 

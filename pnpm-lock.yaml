@@ -210,9 +210,6 @@ importers:
       loudness:
         specifier: ^0.4.2
         version: 0.4.2
-      lucide-react:
-        specifier: ^1.25.0
-        version: 1.25.0(react@18.3.1)
       morgan:
         specifier: ^1.10.0
         version: 1.11.0
@@ -261,9 +258,6 @@ importers:
       socket.io:
         specifier: ^4.6.1
         version: 4.8.3
-      sonner:
-        specifier: ^2.0.7
-        version: 2.0.7(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       source-map-support:
         specifier: ^0.5.21
         version: 0.5.21
@@ -778,6 +772,9 @@ importers:
       lru-cache:
         specifier: ^11.2.7
         version: 11.5.1
+      lucide-react:
+        specifier: ^1.25.0
+        version: 1.25.0(react@18.3.1)
       lunar-typescript:
         specifier: ^1.7.9
         version: 1.8.6
@@ -937,6 +934,9 @@ importers:
       socket.io-client:
         specifier: ^4.6.1
         version: 4.8.3
+      sonner:
+        specifier: ^2.0.7
+        version: 2.0.7(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       sortablejs:
         specifier: ^1.15.1
         version: 1.15.7
@@ -9049,8 +9049,8 @@ packages:
     resolution: {integrity: sha512-+bT2uH4E5LGE7h/n3evcS/sQlJXCpIp6ym8OWJ5eV6+67Dsql/LaaT7qJBAt2rzfoa/5QBGBhxDix1dMt2kQKQ==}
     engines: {node: '>= 0.8.0'}
 
-  libsignal@https://codeload.github.com/whiskeysockets/libsignal-node/tar.gz/bcea72df9ec34d9d9140ab30619cf479c7c144c7:
-    resolution: {tarball: https://codeload.github.com/whiskeysockets/libsignal-node/tar.gz/bcea72df9ec34d9d9140ab30619cf479c7c144c7}
+  libsignal@git+ssh://git@github.com/whiskeysockets/libsignal-node.git#bcea72df9ec34d9d9140ab30619cf479c7c144c7:
+    resolution: {commit: bcea72df9ec34d9d9140ab30619cf479c7c144c7, repo: git+ssh://git@github.com/whiskeysockets/libsignal-node.git, type: git}
     version: 6.0.0
 
   libsql@0.5.29:
@@ -17741,7 +17741,7 @@ snapshots:
       '@cacheable/node-cache': 1.7.6
       '@hapi/boom': 9.1.4
       async-mutex: 0.5.0
-      libsignal: https://codeload.github.com/whiskeysockets/libsignal-node/tar.gz/bcea72df9ec34d9d9140ab30619cf479c7c144c7
+      libsignal: git+ssh://git@github.com/whiskeysockets/libsignal-node.git#bcea72df9ec34d9d9140ab30619cf479c7c144c7
       lru-cache: 11.5.1
       music-metadata: 11.13.0
       p-queue: 9.3.1
@@ -22161,7 +22161,7 @@ snapshots:
       prelude-ls: 1.2.1
       type-check: 0.4.0
 
-  libsignal@https://codeload.github.com/whiskeysockets/libsignal-node/tar.gz/bcea72df9ec34d9d9140ab30619cf479c7c144c7:
+  libsignal@git+ssh://git@github.com/whiskeysockets/libsignal-node.git#bcea72df9ec34d9d9140ab30619cf479c7c144c7:
     dependencies:
       curve25519-js: 0.0.4
       protobufjs: 7.6.5

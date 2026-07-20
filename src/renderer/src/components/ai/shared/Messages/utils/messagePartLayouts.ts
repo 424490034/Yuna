@@ -37,6 +37,7 @@ export function classifyPart(part: YuanMessagePart): PartCategory {
     case 'tool-call':
     case 'tool-result':
     case 'subagent':
+    case 'data-agent-task-event':
       // AskUserQuestion 特殊处理 — 归入 Result 区
       if (part.type === 'tool-call' && isAskUserQuestionTool(part)) {
         return 'result';
@@ -115,4 +116,50 @@ export function extractSubagentParts(
   processEntries: YuanMessagePart[]
 ): YuanMessagePart[] {
   return processEntries.filter((p) => p.type === 'subagent');
+}
+
+/**
+ * 判断 part 是否为实质性回答内容 — 用于定位已完成消息的锚点
+ * 实质性回答：非空 text 或 data-translation
+ * @param part - 消息 part
+ * @returns 是否为实质性回答
+ */
+export function isSubstantiveAnswerPart(part: YuanMessagePart): boolean {
+  if (part.type === 'text' && part.text.trim().length > 0) return true;
+  if (part.type === 'data-translation' && part.translatedText?.trim().length > 0) return true;
+  return false;
+}
+
+/**
+ * 从右向左查找第一个满足条件的元素索引
+ * @param array - 数组
+ * @param predicate - 判定函数
+ * @returns 索引，未找到返回 -1
+ */
+function findLastIndex<T>(array: T[], predicate: (item: T) => boolean): number {
+  for (let i = array.length - 1; i >= 0; i--) {
+    if (predicate(array[i])) return i;
+  }
+  return -1;
+}
+
+/**
+ * 已完成消息的分区算法 — 以最后一个实质性回答内容为锚点，
+ * 锚点之前为 Process 区（思维链+工具调用），锚点之后为 Result 区（最终产出）
+ * 无锚点时回退到 projectParts 逻辑
+ * @param parts - 已完成消息的 parts 数组
+ * @returns 分区后的 Process 和 Result parts
+ */
+export function projectCompletedMessageParts(
+  parts: YuanMessagePart[]
+): ProjectedParts {
+  if (parts.length === 0) return { processEntries: [], resultEntries: [] };
+
+  const anchorIndex = findLastIndex(parts, isSubstantiveAnswerPart);
+  if (anchorIndex === -1) return projectParts(parts, false);
+
+  return {
+    processEntries: parts.slice(0, anchorIndex),
+    resultEntries: parts.slice(anchorIndex),
+  };
 }

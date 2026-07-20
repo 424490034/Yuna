@@ -16,7 +16,7 @@ import { AgentExecutionTimeline } from '../AgentExecutionTimeline';
 import { parseSubagentPart } from '../subagentShared';
 import type { SubagentBlockProps } from '../subagentShared';
 // 消息 parts 类型
-import type { YuanMessagePart, ToolResultPart, SubagentPart } from '../../../types/parts';
+import type { YuanMessagePart, ToolResultPart, SubagentPart, DataAgentTaskEventPart } from '../../../types/parts';
 // 设计 token
 import { Radius } from '../../../../../../styles/Radius';
 import { Spacing } from '../../../../../../styles/Spacing';
@@ -49,7 +49,7 @@ const ProcessWrapper = styled.div`
 
 /**
  * 从 Process entries 中提取子智能体数据
- * 包括独立 SubagentPart 和 tool-result JSON 中解析的子智能体
+ * 包括独立 SubagentPart、DataAgentTaskEventPart 和 tool-result JSON 中解析的子智能体
  */
 function extractSubagentBlocks(entries: YuanMessagePart[]): SubagentBlockProps[] {
   const blocks: SubagentBlockProps[] = [];
@@ -62,7 +62,7 @@ function extractSubagentBlocks(entries: YuanMessagePart[]): SubagentBlockProps[]
         blocks.push(subagent);
       }
     }
-    // 独立 SubagentPart
+    // 独立 SubagentPart（旧格式）
     if (p.type === 'subagent') {
       const sp = p as SubagentPart;
       blocks.push({
@@ -72,6 +72,18 @@ function extractSubagentBlocks(entries: YuanMessagePart[]): SubagentBlockProps[]
         status: sp.status,
         error: sp.error,
         parts: sp.parts,
+      });
+    }
+    // 独立 DataAgentTaskEventPart（新格式）
+    if (p.type === 'data-agent-task-event') {
+      const dp = p as DataAgentTaskEventPart;
+      blocks.push({
+        agentId: dp.data.agentId,
+        agentName: dp.data.agentName,
+        task: dp.data.task,
+        status: dp.data.status === 'error' ? 'failed' : dp.data.status,
+        error: dp.data.error,
+        parts: dp.data.parts,
       });
     }
   }

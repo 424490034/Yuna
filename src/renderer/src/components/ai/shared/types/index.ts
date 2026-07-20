@@ -21,8 +21,17 @@ export type {
   FilePart,
   CitationPart,
   SubagentPart,
+  DataAgentTaskEventPart,
+  AgentTaskEventPartData,
   DataTranslationPart,
   YuanMessagePart,
+} from './parts';
+
+// info Part 工具函数
+export {
+  isSubagentPart,
+  toAgentTaskEventPart,
+  fromAgentTaskEventPart,
 } from './parts';
 
 // info 传输层类型

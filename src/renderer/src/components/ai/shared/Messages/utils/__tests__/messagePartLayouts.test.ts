@@ -4,7 +4,9 @@ import {
   projectParts,
   extractReasoningParts,
   extractToolCallParts,
-  extractSubagentParts
+  extractSubagentParts,
+  isSubstantiveAnswerPart,
+  projectCompletedMessageParts
 } from '../messagePartLayouts';
 import type { YuanMessagePart } from '../../../types/parts';
 
@@ -283,5 +285,50 @@ describe('extractSubagentParts', () => {
 
   it('空数组返回空数组', () => {
     expect(extractSubagentParts([])).toEqual([]);
+  });
+});
+
+describe('isSubstantiveAnswerPart', () => {
+  it('非空 text part 应返回 true', () => {
+    expect(isSubstantiveAnswerPart({ type: 'text', text: 'hello' } as unknown as YuanMessagePart)).toBe(true);
+  });
+
+  it('空 text part 应返回 false', () => {
+    expect(isSubstantiveAnswerPart({ type: 'text', text: '' } as unknown as YuanMessagePart)).toBe(false);
+  });
+
+  it('tool-call part 应返回 false', () => {
+    expect(isSubstantiveAnswerPart({ type: 'tool-call' } as unknown as YuanMessagePart)).toBe(false);
+  });
+
+  it('reasoning part 应返回 false', () => {
+    expect(isSubstantiveAnswerPart({ type: 'reasoning' } as unknown as YuanMessagePart)).toBe(false);
+  });
+});
+
+describe('projectCompletedMessageParts', () => {
+  it('应找到锚点并正确分区', () => {
+    const parts = [
+      { type: 'reasoning', reasoning: 'thinking' } as unknown as YuanMessagePart,
+      { type: 'text', text: 'answer' } as unknown as YuanMessagePart,
+    ];
+    const result = projectCompletedMessageParts(parts);
+    expect(result.processEntries).toHaveLength(1);
+    expect(result.resultEntries).toHaveLength(1);
+  });
+
+  it('无锚点时回退到 projectParts', () => {
+    const parts = [
+      { type: 'tool-call' } as unknown as YuanMessagePart,
+      { type: 'reasoning', reasoning: 'thinking' } as unknown as YuanMessagePart,
+    ];
+    const result = projectCompletedMessageParts(parts);
+    expect(result.processEntries.length).toBeGreaterThan(0);
+  });
+
+  it('应处理空数组', () => {
+    const result = projectCompletedMessageParts([]);
+    expect(result.processEntries).toEqual([]);
+    expect(result.resultEntries).toEqual([]);
   });
 });

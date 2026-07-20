@@ -121,6 +121,71 @@ export interface SubagentPart extends BasePart {
   error?: string;
 }
 
+// info 标准化 AgentTaskEventPart 数据 — 对齐 cherry-studio 的 DataAgentTaskEventPart 格式
+export interface AgentTaskEventPartData {
+  // info 子智能体标识
+  agentId: string;
+  // info 子智能体显示名称
+  agentName: string;
+  // info 子任务描述
+  task: string;
+  // info 执行状态
+  status: 'running' | 'completed' | 'error';
+  // info 子智能体的输出 parts
+  parts: Record<string, unknown>[];
+  // info 错误信息
+  error?: string;
+  // info 输出内容
+  output?: string;
+  // info token 用量
+  tokenUsage?: { input: number; output: number };
+}
+
+// info 标准化 AgentTaskEventPart — 新格式，数据嵌套在 data 字段中
+export interface DataAgentTaskEventPart extends BasePart {
+  // info 判别属性
+  type: 'data-agent-task-event';
+  // info 标准化数据载荷
+  data: AgentTaskEventPartData;
+}
+
+// info 检测 part 是否为子智能体类型（兼容旧格式 subagent 和新格式 data-agent-task-event）
+export function isSubagentPart(part: Record<string, unknown>): boolean {
+  return part?.type === 'subagent' || part?.type === 'data-agent-task-event';
+}
+
+// info 将旧格式 subagent part 转换为新格式 data-agent-task-event
+export function toAgentTaskEventPart(old: SubagentPart): DataAgentTaskEventPart {
+  return {
+    id: old.id,
+    type: 'data-agent-task-event',
+    timestamp: old.timestamp,
+    data: {
+      agentId: old.agentId,
+      agentName: old.agentName,
+      task: old.task,
+      status: old.status === 'failed' ? 'error' : old.status,
+      parts: old.parts || [],
+      error: old.error,
+    },
+  };
+}
+
+// info 将新格式 data-agent-task-event 转换为旧格式 subagent part
+export function fromAgentTaskEventPart(newPart: DataAgentTaskEventPart): SubagentPart {
+  return {
+    id: newPart.id,
+    type: 'subagent',
+    timestamp: newPart.timestamp,
+    agentId: newPart.data.agentId,
+    agentName: newPart.data.agentName,
+    task: newPart.data.task,
+    status: newPart.data.status === 'error' ? 'failed' : newPart.data.status,
+    parts: newPart.data.parts || [],
+    error: newPart.data.error,
+  };
+}
+
 // info 数据翻译块 — 翻译结果的源文本/译文/目标语言
 export interface DataTranslationPart extends BasePart {
   // info 判别属性
@@ -145,4 +210,5 @@ export type YuanMessagePart =
   | FilePart
   | CitationPart
   | SubagentPart
+  | DataAgentTaskEventPart
   | DataTranslationPart;

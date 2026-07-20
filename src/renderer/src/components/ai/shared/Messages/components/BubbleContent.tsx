@@ -24,7 +24,7 @@ import type {
   DataTranslationPart,
 } from '../../types/parts';
 // Part 投影系统 — Process/Result 双区分区
-import { projectParts } from '../utils/messagePartLayouts';
+import { projectParts, projectCompletedMessageParts } from '../utils/messagePartLayouts';
 // 文本内容提取工具
 import { extractTextContent } from '../utils/messageExtractors';
 // Process 折叠组组件
@@ -144,11 +144,13 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
   createdAt,
   showPlaceholder,
 }) => {
-  // Process/Result 双区投影 — 将 parts 分为 Process 组和 Result 组
-  const { processEntries, resultEntries } = useMemo(
-    () => projectParts(parts, isStreaming),
-    [parts, isStreaming],
-  );
+  // Process/Result 双区投影 — 流式消息使用 projectParts，已完成消息使用 projectCompletedMessageParts
+  const { processEntries, resultEntries } = useMemo(() => {
+    if (isStreaming) {
+      return projectParts(parts, isStreaming);
+    }
+    return projectCompletedMessageParts(parts);
+  }, [parts, isStreaming]);
 
   // 提取文本内容 — 从 Result parts 中提取
   const textContent = useMemo(

@@ -15,6 +15,8 @@ import {
   AdaptedWebFetchToolRenderer,
   AdaptedGrepToolRenderer,
 } from '../AgentExecutionTimelineAdapters';
+import { AgentToolRenderer } from '../AgentToolRenderer';
+import { AskUserQuestionRenderer } from '../AskUserQuestionRenderer';
 
 describe('toolRendererRegistry', () => {
   it('bash 工具已注册', () => {
@@ -69,6 +71,16 @@ describe('toolRendererRegistry', () => {
     expect(names).toContain('write');
     expect(names).toContain('web_fetch');
     expect(names).toContain('mcp_*');
+    expect(names).toContain('agent');
+    expect(names).toContain('ask_user_question');
+  });
+
+  it('agent 工具已注册', () => {
+    expect(getToolRenderer('agent')).toBe(AgentToolRenderer);
+  });
+
+  it('ask_user_question 工具已注册', () => {
+    expect(getToolRenderer('ask_user_question')).toBe(AskUserQuestionRenderer);
   });
 
   it('registerToolRenderer 可注册自定义渲染器', () => {

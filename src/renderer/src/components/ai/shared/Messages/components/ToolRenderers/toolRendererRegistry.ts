@@ -23,6 +23,9 @@ import {
   AdaptedWebFetchToolRenderer,
   AdaptedGrepToolRenderer,
 } from './AgentExecutionTimelineAdapters';
+// info 新增 Agent 和 AskUserQuestion 渲染器
+import { AgentToolRenderer } from './AgentToolRenderer';
+import { AskUserQuestionRenderer } from './AskUserQuestionRenderer';
 
 // info 渲染器注册表
 const registry = new Map<string, React.FC<ToolRendererProps>>();
@@ -109,6 +112,10 @@ function initBuiltinRenderers(): void {
 
   // info 发送消息工具
   registerToolRenderer('send_message', SendMessageToolRenderer);
+
+  // info Agent 和 AskUserQuestion 工具
+  registerToolRenderer('agent', AgentToolRenderer);
+  registerToolRenderer('ask_user_question', AskUserQuestionRenderer);
 
   // info MCP 工具通配注册
   registerToolRenderer('mcp_*', McpToolRenderer);
