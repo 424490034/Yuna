@@ -26,7 +26,8 @@ import {
 import { Button, Space } from 'antd';
 import { CheckOutlined, CloseOutlined } from '@ant-design/icons';
 import type { FileUIPart } from '../Messages/Inputbar/types';
-import { useUserThemeContext } from '../../../../providers/userThemeConfig';
+import { useAiSharedThemeContext } from '../providers/AiSharedThemeProvider';
+import { AiSharedThemeProvider } from '../providers/AiSharedThemeProvider';
 import { Theme } from '../../../../consts/theme';
 import type { CSSProperties } from 'react';
 
@@ -75,7 +76,7 @@ export interface UnifiedAiChatPanelProps {
 
 // ─── 组件 ───
 
-export function UnifiedAiChatPanel(props: UnifiedAiChatPanelProps): JSX.Element {
+function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
   const {
     featureType,
     featureSlots,
@@ -112,8 +113,8 @@ export function UnifiedAiChatPanel(props: UnifiedAiChatPanelProps): JSX.Element 
   // info 发送处理：优先用注入的 customSendMessage（首问自动建会），否则回退 chat.sendMessage
   const handleSend = customSendMessage ?? sendMessage;
 
-  // info 获取当前主题，计算 CSS 变量集（提升到 PanelWrapper 层，使 ConversationToolbar 和 V2ChatContent 共享）
-  const { theme } = useUserThemeContext();
+  // info 获取当前 AI shared 局部主题，计算 CSS 变量集（提升到 PanelWrapper 层，使 ConversationToolbar 和 V2ChatContent 共享）
+  const { theme } = useAiSharedThemeContext();
   const isDark = theme === Theme.Dark;
   const cssVars = useMemo<Record<string, string>>(
     () => ({
@@ -307,5 +308,14 @@ export function UnifiedAiChatPanel(props: UnifiedAiChatPanelProps): JSX.Element 
       />
       </PanelWrapper>
     </XProviderWrapper>
+  );
+}
+
+// info UnifiedAiChatPanel 对外入口：为每个面板实例提供独立的 AI shared 局部主题
+export function UnifiedAiChatPanel(props: UnifiedAiChatPanelProps): JSX.Element {
+  return (
+    <AiSharedThemeProvider>
+      <UnifiedAiChatPanelInner {...props} />
+    </AiSharedThemeProvider>
   );
 }

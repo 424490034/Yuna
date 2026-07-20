@@ -19,7 +19,7 @@ import {
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
-import { FloatingCard } from '../../ToolsManager/components/FloatingCard';
+import { FloatingCard } from '../../../components/FloatingCard';
 import type {
   McpServerConfig,
   McpServerRuntimeInfo,
@@ -279,7 +279,7 @@ export const McpServerCard: React.FC<McpServerCardProps> = ({
 
   return (
     <>
-      <FloatingCard>
+      <FloatingCard style={{marginBottom:12}}>
         <StyledCard
           $connected={isConnected}
           size="small"

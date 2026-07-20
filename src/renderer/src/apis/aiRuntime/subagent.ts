@@ -123,7 +123,7 @@ export function useSubagentUpdateBuiltin() {
   const [, run] = useRequest<AgentConfig, { agentId: string; patch: Partial<AgentConfig> }>({
     url: NodeIPCServerUrl.SubagentUpdateBuiltin,
     method: 'post',
-  });
+  }, { manual: true });
 
   return useCallback(
     async (agentId: string, patch: Partial<AgentConfig>): Promise<AgentConfig> => {

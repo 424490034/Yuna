@@ -14,7 +14,7 @@ import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../styles/FontWeight';
-import { FloatingCard } from '../../ToolsManager/components/FloatingCard';
+import { FloatingCard } from '../../../components/FloatingCard';
 import type { SkillItem } from '../../../../../apis/aiRuntime/skillManager';
 
 // info 浮动卡片容器（行式布局）
@@ -231,7 +231,7 @@ export const InstalledSkillCard: React.FC<InstalledSkillCardProps> = ({
   const sourceTag = getSourceTagMeta(skill.source);
 
   return (
-    <CardWrapper>
+    <CardWrapper style={{ marginBottom: 12 }}>
       {/* 左侧信息 */}
       <InfoSection>
         <SkillIcon>{skill.icon || '🧩'}</SkillIcon>

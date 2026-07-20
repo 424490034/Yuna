@@ -7,6 +7,8 @@ export enum AiKeys {
   ToolsManager = 'TOOLS_MANAGER',
   PromptManager = 'PROMPT_MANAGER',
   AgentManager = 'AGENT_MANAGER',
+  SkillManager = 'SKILL_MANAGER',
+  McpManager = 'MCP_MANAGER',
   FeatureSettings = 'FEATURE_SETTINGS',
   Channels = 'CHANNELS',
   Gateway = 'GATEWAY',
@@ -23,6 +25,8 @@ export const AiTabDict = {
   [AiKeys.ToolsManager]: '工具管理',
   [AiKeys.PromptManager]: 'Prompts',
   [AiKeys.AgentManager]: '智能体',
+  [AiKeys.SkillManager]: 'Skills',
+  [AiKeys.McpManager]: 'MCP',
   [AiKeys.FeatureSettings]: 'Features',
   [AiKeys.Channels]: '渠道',
   [AiKeys.Gateway]: '网关',
@@ -54,16 +58,20 @@ export const AiTabOptions = [
 // info 设置 Popover 内的菜单项（配置/管理类功能，点击后切换主内容区）
 export const AiSettingTabOptions = [
   {
-    label: AiTabDict[AiKeys.ToolsManager],
-    value: AiKeys.ToolsManager,
-  },
-  {
     label: AiTabDict[AiKeys.PromptManager],
     value: AiKeys.PromptManager,
   },
   {
     label: AiTabDict[AiKeys.AgentManager],
     value: AiKeys.AgentManager,
+  },
+  {
+    label: AiTabDict[AiKeys.SkillManager],
+    value: AiKeys.SkillManager,
+  },
+  {
+    label: AiTabDict[AiKeys.McpManager],
+    value: AiKeys.McpManager,
   },
   {
     label: AiTabDict[AiKeys.FeatureSettings],

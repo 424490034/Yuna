@@ -23,15 +23,15 @@ jest.mock('antd', () => ({
   },
 }));
 
-// info Mock useUserThemeContext — 默认浅色主题
-const mockUseUserThemeContext = jest.fn(() => ({
+// info Mock useAiSharedThemeContext — 默认浅色主题
+const mockUseAiSharedThemeContext = jest.fn(() => ({
   theme: 'white',
   themeClassName: 'theme-white',
   updateTheme: jest.fn(),
 }));
 
-jest.mock('../../../../../providers/userThemeConfig', () => ({
-  useUserThemeContext: () => mockUseUserThemeContext(),
+jest.mock('../AiSharedThemeProvider', () => ({
+  useAiSharedThemeContext: () => mockUseAiSharedThemeContext(),
 }));
 
 // info 在 mock 声明后导入被测组件
@@ -43,7 +43,7 @@ describe('测试 XProviderWrapper 组件', () => {
   beforeEach(() => {
     mockXProvider.mockClear();
     mockConfigProvider.mockClear();
-    mockUseUserThemeContext.mockReturnValue({
+    mockUseAiSharedThemeContext.mockReturnValue({
       theme: 'white',
       themeClassName: 'theme-white',
       updateTheme: jest.fn(),
@@ -99,7 +99,7 @@ describe('测试 XProviderWrapper 组件', () => {
 
   // info 验证深色主题使用 darkAlgorithm
   it('深色主题使用 darkAlgorithm', () => {
-    mockUseUserThemeContext.mockReturnValue({
+    mockUseAiSharedThemeContext.mockReturnValue({
       theme: 'dark',
       themeClassName: 'theme-dark',
       updateTheme: jest.fn(),

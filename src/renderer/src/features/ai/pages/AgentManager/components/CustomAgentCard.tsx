@@ -6,24 +6,27 @@ import { EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import type { SubagentConfig } from '../../../../../../../main/utils/aiRuntime/agents/subagents/types';
+import { FloatingCard } from '../../../components/FloatingCard';
 
-const Card = styled.div`
+// info 浮动卡片容器（行式布局）
+const Card = styled(FloatingCard)`
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 16px 20px;
   border-radius: 12px;
-  border: 1px solid ${Color.BorderColorTwo};
-  background: rgba(255, 255, 255, 0.5);
-  transition: all 0.2s;
+  cursor: pointer;
+  margin-bottom: 12px;
 `;
 
+// info 左侧信息区
 const Info = styled.div`
   display: flex;
   align-items: center;
   gap: 12px;
 `;
 
+// info Agent 图标
 const Avatar = styled.span`
   font-size: 28px;
   line-height: 1;
@@ -36,23 +39,27 @@ const Avatar = styled.span`
   background: ${Color.PrimaryLight};
 `;
 
+// info 元信息区
 const Meta = styled.div`
   display: flex;
   flex-direction: column;
   gap: 2px;
 `;
 
+// info Agent 名称
 const AgentName = styled.span`
   font-size: ${FontSize.Medium};
   font-weight: 600;
   color: ${Color.TextColor};
 `;
 
+// info Agent ID
 const AgentId = styled.span`
   font-size: ${FontSize.XSmall};
   color: ${Color.TextSecondary};
 `;
 
+// info 信息行
 const InfoRow = styled.div`
   display: flex;
   align-items: center;
@@ -60,36 +67,53 @@ const InfoRow = styled.div`
   margin-top: 4px;
 `;
 
+// info 描述
 const Desc = styled.span`
   font-size: ${FontSize.XSmall};
   color: ${Color.TextDesc};
 `;
 
+// info 操作区
 const Actions = styled.div`
   display: flex;
   align-items: center;
   gap: 8px;
 `;
 
+// info 自定义子智能体卡片 Props
 interface CustomAgentCardProps {
+  // info Agent 数据
   agent: SubagentConfig;
+  // info 编辑回调
   onEdit: (agent: SubagentConfig) => void;
+  // info 删除回调
   onDelete: (agentId: string) => Promise<void>;
+  // info 查看详情回调
   onShowDetail: (agent: SubagentConfig) => void;
 }
 
+// info 自定义子智能体卡片
 export const CustomAgentCard: React.FC<CustomAgentCardProps> = ({
   agent,
   onEdit,
   onDelete,
   onShowDetail,
 }) => {
+  // info 点击编辑
   const handleEdit = useCallback(() => onEdit(agent), [agent, onEdit]);
-  const handleDelete = useCallback(() => onDelete(agent.id), [agent.id, onDelete]);
-  const handleShowDetail = useCallback(() => onShowDetail(agent), [agent, onShowDetail]);
+  // info 点击删除
+  const handleDelete = useCallback(
+    () => onDelete(agent.id),
+    [agent.id, onDelete],
+  );
+  // info 点击查看详情
+  const handleShowDetail = useCallback(
+    () => onShowDetail(agent),
+    [agent, onShowDetail],
+  );
 
   return (
-    <Card>
+    <Card style={{ marginBottom: 12 }}>
       <Info>
         <Avatar>{agent.avatar || '🤖'}</Avatar>
         <Meta>
@@ -97,23 +121,40 @@ export const CustomAgentCard: React.FC<CustomAgentCardProps> = ({
           <AgentId>{agent.id}</AgentId>
           <Desc>{agent.whenToCall}</Desc>
           <InfoRow>
-            <span style={{ color: Color.TextSecondary, fontSize: FontSize.XSmall }}>
+            <span
+              style={{ color: Color.TextSecondary, fontSize: FontSize.XSmall }}
+            >
               禁用工具：{agent.disabledTools.length} 个
             </span>
             {agent.callableAsSubagent && (
-              <Tag color="blue" style={{ fontSize: 11, lineHeight: '18px' }}>子</Tag>
+              <Tag color="blue" style={{ fontSize: 11, lineHeight: '18px' }}>
+                子
+              </Tag>
             )}
             {agent.apiCallable && (
-              <Tag color="green" style={{ fontSize: 11, lineHeight: '18px' }}>API</Tag>
+              <Tag color="green" style={{ fontSize: 11, lineHeight: '18px' }}>
+                API
+              </Tag>
             )}
           </InfoRow>
         </Meta>
       </Info>
       <Actions>
-        <Button size="small" type="link" onClick={handleShowDetail}>详情</Button>
-        <Button size="small" icon={<EditOutlined />} onClick={handleEdit}>编辑</Button>
-        <Popconfirm title="确认删除？" onConfirm={handleDelete} okText="删除" cancelText="取消">
-          <Button size="small" danger icon={<DeleteOutlined />}>删除</Button>
+        <Button size="small" type="link" onClick={handleShowDetail}>
+          详情
+        </Button>
+        <Button size="small" icon={<EditOutlined />} onClick={handleEdit}>
+          编辑
+        </Button>
+        <Popconfirm
+          title="确认删除？"
+          onConfirm={handleDelete}
+          okText="删除"
+          cancelText="取消"
+        >
+          <Button size="small" danger icon={<DeleteOutlined />}>
+            删除
+          </Button>
         </Popconfirm>
       </Actions>
     </Card>

@@ -1,5 +1,5 @@
 // info XProviderWrapper — 使用 @ant-design/x 的 XProvider + antd ConfigProvider 包裹子组件
-// info 根据 useUserThemeContext 动态切换 darkAlgorithm / defaultAlgorithm，保证 AI 对话 UI 适配深色/浅色主题
+// info 根据 useAiSharedThemeContext 动态切换 darkAlgorithm / defaultAlgorithm，保证 AI 对话 UI 适配深色/浅色主题
 // info 参考实现：features/wallpaper/themes/macos/index.tsx MacOSThemeWrapper
 
 import { useMemo } from 'react';
@@ -8,7 +8,7 @@ import { ConfigProvider, theme as antdTheme } from 'antd';
 import type { ThemeConfig } from 'antd';
 import type { ReactNode } from 'react';
 import { Theme } from '../../../../consts/theme';
-import { useUserThemeContext } from '../../../../providers/userThemeConfig';
+import { useAiSharedThemeContext } from './AiSharedThemeProvider';
 
 // info 组件 Props 定义
 export interface XProviderWrapperProps {
@@ -18,7 +18,7 @@ export interface XProviderWrapperProps {
 
 // info XProviderWrapper 组件：根据当前主题动态注入 algorithm + token
 export const XProviderWrapper: React.FC<XProviderWrapperProps> = ({ children }) => {
-  const { theme } = useUserThemeContext();
+  const { theme } = useAiSharedThemeContext();
 
   // info 根据主题选择 antd 算法（深色用 darkAlgorithm，浅色用 defaultAlgorithm）
   const algorithm = useMemo(

@@ -7,18 +7,16 @@ import {
   Button,
   Empty,
   message,
-  Switch,
   Tooltip,
   Tabs,
   Typography,
   Space,
-  Alert,
   Input,
 } from 'antd';
 import {
   PlusOutlined,
   ReloadOutlined,
-  QuestionCircleOutlined,
+  ShareAltOutlined,
   ImportOutlined,
   SettingOutlined,
   ShoppingCartOutlined,
@@ -32,8 +30,8 @@ import { BuiltinSettingsModal } from './components/BuiltinSettingsModal';
 import { BuiltinConfigDialog } from './components/BuiltinConfigDialog';
 import { McpMarketModal } from './components/McpMarketModal';
 import { FilterBar } from './components/FilterBar';
-import { GlassCard } from '../ToolsManager/components/GlassCard';
-import { AnimatedList } from '../ToolsManager/components/AnimatedList';
+import { GlassCard } from '../../components/GlassCard';
+import { AnimatedList } from '../../components/AnimatedList';
 import type { FilterOption } from './components/FilterBar';
 import {
   useMcpList,
@@ -65,9 +63,9 @@ const Wrapper = styled.div`
 // info 页面头部（玻璃态卡片包裹）
 const Header = styled(GlassCard)`
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  padding: 24px 32px 16px;
+  padding: 16px 32px;
   margin: 16px 32px 0;
   border-radius: 16px;
   flex-shrink: 0;
@@ -121,14 +119,6 @@ const FilterGroup = styled.div`
   margin-left: auto;
 `;
 
-// info 共享提示容器（玻璃态卡片包裹）
-const ShareAlertContainer = styled(GlassCard)`
-  padding: 8px 32px;
-  margin: 12px 32px 0;
-  border-radius: 12px;
-  flex-shrink: 0;
-`;
-
 // info Tabs 容器 — 确保内容区域可滚动
 const TabsWrapper = styled.div`
   padding: 0 32px;
@@ -154,13 +144,6 @@ const TabsWrapper = styled.div`
   }
 `;
 
-// info 透明背景 Alert，用于玻璃态容器内
-const GlassAlert = styled(Alert)`
-  background: transparent;
-  border: none;
-  padding: 4px 12px;
-`;
-
 // info MCP Server 编辑模式
 type McpEditMode =
   | { type: 'closed' }
@@ -175,19 +158,12 @@ const BUILTIN_NEEDS_CONFIG = new Set([
   'builtin.memory',
 ]);
 
-// info 协议安装 Props（由 ToolsManager 传入）
-type McpManagerPageProps = {
-  /** 协议安装预填充的 server 配置列表 */
-  protocolServers?: Array<Record<string, unknown>> | null;
-  /** 协议安装数据被消费后的回调 */
-  onProtocolConsumed?: () => void;
-};
-
 // info MCP 管理器主页面组件
-export const McpManagerPage: React.FC<McpManagerPageProps> = ({
-  protocolServers,
-  onProtocolConsumed,
-}) => {
+export const McpManagerPage: React.FC = () => {
+  // info 协议安装预填充的 server 配置列表（由主进程 mcp:// URL 触发）
+  const [protocolServers, setProtocolServers] = useState<
+    Array<Record<string, unknown>> | null
+  >(null);
   // info API hooks
   const [listResult, listRefresh] = useMcpList();
   const [, addServer] = useMcpAddServer();
@@ -310,8 +286,8 @@ export const McpManagerPage: React.FC<McpManagerPageProps> = ({
         }
         // info 刷新列表
         listRefresh();
-        // info 通知父组件已消费
-        onProtocolConsumed?.();
+        // info 清空协议安装数据，避免重复安装
+        setProtocolServers(null);
       }
     };
 
@@ -320,9 +296,30 @@ export const McpManagerPage: React.FC<McpManagerPageProps> = ({
     return () => {
       cancelled = true;
     };
-    // info protocolServers 是触发源,addServer/listRefresh/onProtocolConsumed 为稳定引用
+    // info protocolServers 是触发源,addServer/listRefresh 为稳定引用
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [protocolServers]);
+
+  // info 监听 MCP 协议安装事件（由主进程 mcpProtocolHandler 推送）
+  useEffect(() => {
+    const unsubscribe = window.electron.ipcRenderer.on(
+      'mcp:protocol-install',
+      (servers: unknown) => {
+        if (Array.isArray(servers) && servers.length > 0) {
+          setProtocolServers(servers as Array<Record<string, unknown>>);
+          message.info(
+            `检测到 MCP 协议安装链接，共 ${servers.length} 个服务器`,
+          );
+        }
+      },
+    );
+
+    return () => {
+      if (typeof unsubscribe === 'function') {
+        unsubscribe();
+      }
+    };
+  }, []);
 
   // info 提取数据
   const data = listResult?.data?.data;
@@ -661,6 +658,12 @@ export const McpManagerPage: React.FC<McpManagerPageProps> = ({
           </Typography.Text>
         </TitleSection>
         <Space wrap>
+          <Tooltip title="MCP 工具默认共享给 OpenClaw 使用">
+            <Button
+              type="text"
+              icon={<ShareAltOutlined />}
+            />
+          </Tooltip>
           <Button
             icon={<ReloadOutlined spin={loading} />}
             onClick={handleRefresh}
@@ -684,27 +687,6 @@ export const McpManagerPage: React.FC<McpManagerPageProps> = ({
           </Button>
         </Space>
       </Header>
-
-      {/* OpenClaw 共享提示 */}
-      <ShareAlertContainer disableHover>
-        <GlassAlert
-          type="info"
-          showIcon
-          closable={false}
-          banner
-          message={
-            <Space size={4}>
-              <span>共享给 OpenClaw</span>
-              <Tooltip title="开启后 MCP 工具将对 OpenClaw 可见">
-                <QuestionCircleOutlined
-                  style={{ cursor: 'help', fontSize: 13 }}
-                />
-              </Tooltip>
-              <Switch defaultChecked disabled size="small" />
-            </Space>
-          }
-        />
-      </ShareAlertContainer>
 
       {/* 搜索与过滤 */}
       <SearchFilterBar disableHover>

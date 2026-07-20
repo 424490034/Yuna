@@ -6,13 +6,27 @@ import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
-import { useSubagentList, useSubagentCreate, useSubagentUpdate, useSubagentUpdateBuiltin, useSubagentRemove } from '../../../../apis/aiRuntime/subagent';
-import type { SubagentConfig, AgentConfig, CreateCustomSubagentParams, UpdateCustomSubagentParams } from '../../../../../../main/utils/aiRuntime/agents/subagents/types';
+import {
+  useSubagentList,
+  useSubagentCreate,
+  useSubagentUpdate,
+  useSubagentUpdateBuiltin,
+  useSubagentRemove,
+} from '../../../../apis/aiRuntime/subagent';
+import type {
+  SubagentConfig,
+  AgentConfig,
+  CreateCustomSubagentParams,
+  UpdateCustomSubagentParams,
+} from '../../../../../../main/utils/aiRuntime/agents/subagents/types';
 import { BuiltinAgentCard } from './components/BuiltinAgentCard';
 import { CustomAgentCard } from './components/CustomAgentCard';
 import { AgentFormModal } from './components/AgentFormModal';
 import { AgentDetailDrawer } from './components/AgentDetailDrawer';
+import { GlassCard } from '../../components/GlassCard';
+import { AnimatedList } from '../../components/AnimatedList';
 
+// info 主容器
 const Wrapper = styled.div`
   display: flex;
   flex-direction: column;
@@ -23,20 +37,25 @@ const Wrapper = styled.div`
   overflow: hidden;
 `;
 
-const Header = styled.div`
+// info 页面头部（玻璃态卡片包裹）
+const Header = styled(GlassCard)`
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  padding: 24px 32px 16px;
+  padding: 16px 32px;
+  margin: 16px 32px 12px;
+  border-radius: 16px;
   flex-shrink: 0;
 `;
 
+// info 标题区
 const TitleSection = styled.div`
   display: flex;
   flex-direction: column;
   gap: 4px;
 `;
 
+// info 主标题
 const Title = styled.h1`
   font-size: ${FontSize.XXXXLarge};
   font-weight: ${FontWeight.Bold};
@@ -45,18 +64,21 @@ const Title = styled.h1`
   line-height: 1.3;
 `;
 
+// info 副标题
 const Subtitle = styled.p`
   font-size: ${FontSize.Medium};
   color: ${Color.TextSecondary};
   margin: 0;
 `;
 
+// info 操作区
 const Actions = styled.div`
   display: flex;
   align-items: center;
   gap: 10px;
 `;
 
+// info 搜索框
 const StyledSearch = styled(Input.Search)`
   max-width: 360px;
   margin: 0 32px 12px;
@@ -84,6 +106,7 @@ const TabsWrapper = styled.div`
   }
 `;
 
+// info 卡片列表容器
 const CardList = styled.div`
   display: flex;
   flex-direction: column;
@@ -91,6 +114,7 @@ const CardList = styled.div`
   padding-bottom: 24px;
 `;
 
+// info 空状态容器
 const EmptyWrapper = styled.div`
   display: flex;
   flex-direction: column;
@@ -100,6 +124,7 @@ const EmptyWrapper = styled.div`
   flex: 1;
 `;
 
+// info 内置 Agent 提示
 const BuiltinHint = styled.p`
   font-size: ${FontSize.XSmall};
   color: ${Color.TextSecondary};
@@ -112,17 +137,25 @@ type AgentEditMode =
   | { type: 'add' }
   | { type: 'edit'; agent: SubagentConfig };
 
+// info 智能体管理页组件
 export const AgentManagerPage: React.FC = () => {
+  // info Agent 列表相关 hook
   const [listResult, listRefresh] = useSubagentList();
   const [, createAgent] = useSubagentCreate();
   const [, updateAgent] = useSubagentUpdate();
   const updateBuiltinAgent = useSubagentUpdateBuiltin();
   const [, removeAgent] = useSubagentRemove();
+
+  // info 编辑/新增弹窗状态
   const [editMode, setEditMode] = useState<AgentEditMode>({ type: 'closed' });
+  // info 详情抽屉状态
   const [detailAgent, setDetailAgent] = useState<SubagentConfig | null>(null);
+  // info 搜索关键词
   const [searchKeyword, setSearchKeyword] = useState('');
+  // info 当前激活 Tab
   const [activeTab, setActiveTab] = useState('user');
 
+  // info 列表数据
   const data = listResult?.data;
   const agents = useMemo(() => data?.agents ?? [], [data]);
   const loading = !listResult || (listResult.loading ?? false);
@@ -139,99 +172,108 @@ export const AgentManagerPage: React.FC = () => {
   }, [agents, searchKeyword]);
 
   // info 按 source 区分内置和用户
-  const builtinAgents = useMemo(() => filteredAgents.filter((a) => a.source === 'builtin'), [filteredAgents]);
-  const customAgents = useMemo(() => filteredAgents.filter((a) => a.source === 'custom'), [filteredAgents]);
+  const builtinAgents = useMemo(
+    () => filteredAgents.filter((a) => a.source === 'builtin'),
+    [filteredAgents],
+  );
+  const customAgents = useMemo(
+    () => filteredAgents.filter((a) => a.source === 'custom'),
+    [filteredAgents],
+  );
 
-  const handleRefresh = useCallback(() => { listRefresh(); }, [listRefresh]);
+  // info 刷新列表
+  const handleRefresh = useCallback(() => {
+    listRefresh();
+  }, [listRefresh]);
 
-  const handleAdd = useCallback(() => { setEditMode({ type: 'add' }); }, []);
+  // info 打开新增弹窗
+  const handleAdd = useCallback(() => {
+    setEditMode({ type: 'add' });
+  }, []);
 
+  // info 查看详情
   const handleShowDetail = useCallback((agent: SubagentConfig) => {
     setDetailAgent(agent);
   }, []);
 
+  // info 打开编辑弹窗
   const handleEdit = useCallback((agent: SubagentConfig) => {
     setEditMode({ type: 'edit', agent });
   }, []);
 
-  const handleCloseModal = useCallback(() => { setEditMode({ type: 'closed' }); }, []);
-
-  const handleSubmit = useCallback(async (values: CreateCustomSubagentParams, agentId?: string) => {
-    if (agentId) {
-      // info 内置 Agent 使用专用更新端点
-      if (agentId.startsWith('builtin:')) {
-        await updateBuiltinAgent(agentId, values as unknown as Partial<AgentConfig>);
-      } else {
-        await updateAgent({ data: { agentId, patch: values as unknown as UpdateCustomSubagentParams['patch'] } });
-      }
-      message.success('更新成功');
-    } else {
-      await createAgent({ data: values });
-      message.success('添加成功');
-    }
-    listRefresh();
+  // info 关闭弹窗
+  const handleCloseModal = useCallback(() => {
     setEditMode({ type: 'closed' });
-  }, [createAgent, updateAgent, updateBuiltinAgent, listRefresh]);
+  }, []);
 
-  const handleDelete = useCallback(async (agentId: string) => {
-    await removeAgent({ data: { agentId } });
-    message.success('已删除');
-    listRefresh();
-  }, [removeAgent, listRefresh]);
+  // info 提交表单
+  const handleSubmit = useCallback(
+    async (values: CreateCustomSubagentParams, agentId?: string) => {
+      if (agentId) {
+        // info 内置 Agent 使用专用更新端点
+        if (agentId.startsWith('builtin:')) {
+          await updateBuiltinAgent(
+            agentId,
+            values as unknown as Partial<AgentConfig>,
+          );
+        } else {
+          await updateAgent({
+            data: {
+              agentId,
+              patch: values as unknown as UpdateCustomSubagentParams['patch'],
+            },
+          });
+        }
+        message.success('更新成功');
+      } else {
+        await createAgent({ data: values });
+        message.success('添加成功');
+      }
+      listRefresh();
+      setEditMode({ type: 'closed' });
+    },
+    [createAgent, updateAgent, updateBuiltinAgent, listRefresh],
+  );
+
+  // info 删除 Agent
+  const handleDelete = useCallback(
+    async (agentId: string) => {
+      await removeAgent({ data: { agentId } });
+      message.success('已删除');
+      listRefresh();
+    },
+    [removeAgent, listRefresh],
+  );
 
   // info 根据当前激活 Tab 显示不同的 tabBarExtraContent
   const tabBarExtra = useMemo(() => {
     if (activeTab === 'user') {
-      return <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>添加</Button>;
+      return (
+        <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+          添加
+        </Button>
+      );
     }
     return null;
   }, [activeTab, handleAdd]);
 
-  // info 渲染 Agent 列表
-  const renderAgentList = useCallback((agentList: SubagentConfig[], isBuiltin: boolean) => {
-    if (agentList.length === 0) {
-      return (
-        <EmptyWrapper>
-          <Empty description={isBuiltin ? '暂无内置 Agent' : '暂无用户 Agent，点击「添加」创建'} />
-        </EmptyWrapper>
-      );
-    }
-    return (
-      <>
-        {isBuiltin && <BuiltinHint>支持编辑但不可删除</BuiltinHint>}
-        <CardList>
-          {agentList.map((agent) =>
-            isBuiltin ? (
-              <BuiltinAgentCard
-                key={agent.id}
-                agent={agent}
-                onEdit={handleEdit}
-                onShowDetail={handleShowDetail}
-              />
-            ) : (
-              <CustomAgentCard
-                key={agent.id}
-                agent={agent}
-                onEdit={handleEdit}
-                onDelete={handleDelete}
-                onShowDetail={handleShowDetail}
-              />
-            ),
-          )}
-        </CardList>
-      </>
-    );
-  }, [handleShowDetail, handleEdit, handleDelete]);
-
   return (
     <Wrapper>
-      <Header>
+      {/* 页面头部 */}
+      <Header disableHover>
         <TitleSection>
           <Title>智能体</Title>
-          <Subtitle>管理子智能体，主 Agent 可通过 spawn_subagent 工具调用</Subtitle>
+          <Subtitle>
+            管理子智能体，主 Agent 可通过 spawn_subagent 工具调用
+          </Subtitle>
         </TitleSection>
         <Actions>
-          <Button icon={<ReloadOutlined spin={loading} />} onClick={handleRefresh}>刷新</Button>
+          <Button
+            icon={<ReloadOutlined spin={loading} />}
+            onClick={handleRefresh}
+          >
+            刷新
+          </Button>
         </Actions>
       </Header>
 
@@ -252,12 +294,54 @@ export const AgentManagerPage: React.FC = () => {
             {
               key: 'user',
               label: `用户 Agent (${customAgents.length})`,
-              children: renderAgentList(customAgents, false),
+              children:
+                customAgents.length === 0 ? (
+                  <EmptyWrapper>
+                    <Empty description="暂无用户 Agent，点击「添加」创建" />
+                  </EmptyWrapper>
+                ) : (
+                  <CardList>
+                    <AnimatedList
+                      items={customAgents}
+                      keyExtractor={(item) => item.id}
+                      renderItem={(agent) => (
+                        <CustomAgentCard
+                          agent={agent}
+                          onEdit={handleEdit}
+                          onDelete={handleDelete}
+                          onShowDetail={handleShowDetail}
+                        />
+                      )}
+                    />
+                  </CardList>
+                ),
             },
             {
               key: 'builtin',
               label: `内置 Agent (${builtinAgents.length})`,
-              children: renderAgentList(builtinAgents, true),
+              children:
+                builtinAgents.length === 0 ? (
+                  <EmptyWrapper>
+                    <Empty description="暂无内置 Agent" />
+                  </EmptyWrapper>
+                ) : (
+                  <>
+                    <BuiltinHint>支持编辑但不可删除</BuiltinHint>
+                    <CardList>
+                      <AnimatedList
+                        items={builtinAgents}
+                        keyExtractor={(item) => item.id}
+                        renderItem={(agent) => (
+                          <BuiltinAgentCard
+                            agent={agent}
+                            onEdit={handleEdit}
+                            onShowDetail={handleShowDetail}
+                          />
+                        )}
+                      />
+                    </CardList>
+                  </>
+                ),
             },
           ]}
         />

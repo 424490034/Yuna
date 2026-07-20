@@ -27,7 +27,7 @@ import { getModelIconPath } from '../../../../../features/openclaw/lib/model-ico
 import McpConnectionBadge from './McpConnectionBadge';
 import { FileSupportTags } from './FileSupportTags';
 import { useOcrPreprocess } from './useOcrPreprocess';
-import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
+import { useAiSharedThemeContext } from '../../providers/AiSharedThemeProvider';
 import { Theme } from '../../../../../consts/theme';
 
 // info Sender 实例引用类型
@@ -213,7 +213,7 @@ export function Inputbar(props: InputbarProps): JSX.Element {
   } = props;
 
   // info 获取当前主题（用于图标 invert 滤镜条件判断）
-  const { theme } = useUserThemeContext();
+  const { theme } = useAiSharedThemeContext();
   const isDark = theme === Theme.Dark;
 
   // info 输入文本状态

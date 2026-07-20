@@ -5,7 +5,7 @@
 import { useMemo, type JSX } from 'react';
 import { Popover } from 'antd';
 import { HistoryOutlined, PlusOutlined, CloseOutlined, MoonOutlined, SunOutlined } from '@ant-design/icons';
-import { useUserThemeContext } from '../../../../providers/userThemeConfig';
+import { useAiSharedThemeContext } from '../providers/AiSharedThemeProvider';
 import { Theme } from '../../../../consts/theme';
 import {
   ToolbarHeader,
@@ -57,7 +57,7 @@ export function ConversationToolbar(props: ConversationToolbarProps): JSX.Elemen
   } = props;
 
   // info 主题切换
-  const { theme, updateTheme } = useUserThemeContext();
+  const { theme, updateTheme } = useAiSharedThemeContext();
   const isDark = theme === Theme.Dark;
 
   // info 历史会话 popover 内容

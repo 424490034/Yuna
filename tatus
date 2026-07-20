@@ -1,5 +1,0 @@
-[33maf57abc[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mvite[m[33m, [m[1;31mall/vite[m[33m)[m fix(test): 修复SkillService测试中fs.readFile的mock类型
-[33m7b06f0b[m chore: 将活跃的变更任务归档到历史目录
-[33m777cf57[m feat(agent-system): 创建 Agent 系统重写变更 + 归档 skills-next-gen 变更
-[33mb3246ad[m feat(skills-mcp): Skills + MCP 统一管理体验增强
-[33m0bbe8d1[m fix(scripts): 修复 check-dependency-placement.mjs 模板字面量误报

@@ -12,7 +12,7 @@ import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../styles/FontWeight';
-import { FloatingCard } from '../../ToolsManager/components/FloatingCard';
+import { FloatingCard } from '../../../components/FloatingCard';
 import type { MarketSkill } from '../../../../../apis/aiRuntime/skillManager';
 
 // info 浮动卡片容器
@@ -141,7 +141,7 @@ export const SkillCard: React.FC<SkillCardProps> = ({
   );
 
   return (
-    <CardWrapper onClick={handleClick}>
+    <CardWrapper onClick={handleClick} style={{ marginBottom: 12 }}>
       {/* 头部 */}
       <CardHeader>
         <SkillIcon>🧩</SkillIcon>

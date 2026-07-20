@@ -15,7 +15,7 @@ import { FontWeight } from '../../../../../styles/FontWeight';
 import { InstalledSkillCard } from './InstalledSkillCard';
 import { SkillConfigModal } from './SkillConfigModal';
 import { SkillDetailModal } from './SkillDetailModal';
-import { AnimatedList } from '../../ToolsManager/components/AnimatedList';
+import { AnimatedList } from '../../../components/AnimatedList';
 import {
   useSkillManagerUninstall,
   useSkillManagerCheckUpdate,

@@ -56,7 +56,7 @@ export interface V2ChatContentProps {
 }
 
 // info V2ChatContent 内部布局 — 跟随主题动态切换深浅色
-// info 通过 CSS 变量 + useUserThemeContext 实现，避免硬编码深色背景导致割裂
+// info 通过 CSS 变量 + useAiSharedThemeContext 实现，避免硬编码深色背景导致割裂
 // info 参考 cherry-studio 设计系统：--color-background → --cs-background 语义层
 const V2Layout = styled.div`
   display: flex;

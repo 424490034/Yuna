@@ -7,8 +7,7 @@ import XMarkdown from '@ant-design/x-markdown';
 import Latex from '@ant-design/x-markdown/plugins/Latex';
 import styled from 'styled-components';
 // 主题上下文
-import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
-// 主题枚举
+import { useAiSharedThemeContext } from '../../providers/AiSharedThemeProvider';
 import { Theme } from '../../../../../consts/theme';
 // 等宽字体 token
 import { FontFamily } from '../../../../../styles/FontFamily';
@@ -155,8 +154,8 @@ class SafeMarkdownInner extends Component<SafeMarkdownProps, SafeMarkdownState> 
  * 根据当前用户主题自动选择 x-markdown-light / x-markdown-dark，消除调用方手动传入导致反转的风险
  */
 export function SafeMarkdown(props: SafeMarkdownProps): JSX.Element {
-  // 获取当前用户主题
-  const { theme } = useUserThemeContext();
+  // 获取当前 AI shared 局部主题
+  const { theme } = useAiSharedThemeContext();
   // 自动选择 Markdown 主题 class — 深色主题用 dark，浅色主题用 light
   const themeClass = theme === Theme.Dark ? 'x-markdown-dark' : 'x-markdown-light';
   // 合并主题 class 与外部传入的额外 class

@@ -17,6 +17,7 @@ import {
 import {
   AddPicture,
   Api,
+  ApiApp,
   AppStore,
   BookOpen,
   LaptopComputer,
@@ -102,6 +103,8 @@ const IconMap: Record<
   [AiKeys.ToolsManager]: Api,
   [AiKeys.PromptManager]: FileCode,
   [AiKeys.AgentManager]: People,
+  [AiKeys.SkillManager]: ApiApp,
+  [AiKeys.McpManager]: Api,
   [AiKeys.FeatureSettings]: AppStore,
   [AiKeys.Channels]: Robot,
   [AiKeys.Gateway]: Security,

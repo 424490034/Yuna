@@ -493,6 +493,19 @@ export function createDesktopWindow({
   });
 }
 
+// info 安全关闭所有壁纸窗口（强制销毁，确保全部关闭）
+function safeCloseWindows(windows: BrowserWindow[]): void {
+  windows.forEach((item) => {
+    if (item && !item.isDestroyed()) {
+      try {
+        item.destroy();
+      } catch {
+        // 窗口可能已被系统关闭，忽略错误
+      }
+    }
+  });
+}
+
 // info 关闭壁纸窗口
 export function closeWallpaper(callback?: () => void) {
   // info 递增取消令牌，使正在执行的 openDesktopWindow 失效
@@ -533,12 +546,21 @@ export function closeWallpaper(callback?: () => void) {
   setWallpaperWindows([]);
   callback?.();
 
-  // info 安全关闭所有壁纸窗口，避免窗口已被系统关闭导致的错误
-  cacheList.forEach((item) => {
-    if (item && !item.isDestroyed()) {
-      item.close();
-    }
-  });
+  // info 强制销毁所有壁纸窗口
+  safeCloseWindows(cacheList);
+
+  // info 兜底：延迟再次检查并销毁未关闭的窗口
+  setTimeout(() => {
+    cacheList.forEach((item) => {
+      if (item && !item.isDestroyed()) {
+        try {
+          item.destroy();
+        } catch {
+          // 忽略
+        }
+      }
+    });
+  }, 500);
 }
 
 // info 游戏模式时暂时隐藏壁纸窗口用于节约性能
@@ -546,7 +568,7 @@ export function hideWallpaperWindowByMonitor(displayIndex?: number): void {
   if (typeof displayIndex === 'number') {
     const win = WallpaperWindows[displayIndex];
     if (win && !win.isDestroyed()) {
-      win.close();
+      win.destroy();
     }
     WallpaperWindows[displayIndex] = undefined as unknown as BrowserWindow;
     const anyAlive = WallpaperWindows.some((w) => w && !w.isDestroyed());
@@ -564,11 +586,7 @@ export function hideWallpaperWindowByMonitor(displayIndex?: number): void {
   VideoPlayOrPause(DesktopPlayKeys.Pause);
   const cacheList = [...WallpaperWindows];
   setWallpaperWindows([]);
-  cacheList.forEach((item) => {
-    if (item && !item.isDestroyed()) {
-      item.close();
-    }
-  });
+  safeCloseWindows(cacheList);
 }
 
 // info 用户启动应用进行检查是否需要打开壁纸窗口
@@ -696,7 +714,7 @@ async function tryReuseWallpaperWindows(): Promise<boolean> {
 
   WallpaperWindows.slice(displays.length).forEach((item) => {
     if (item && !item.isDestroyed()) {
-      item.close();
+      item.destroy();
     }
   });
 

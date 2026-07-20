@@ -5,24 +5,26 @@ import { Button, Tag } from 'antd';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import type { SubagentConfig } from '../../../../../../../main/utils/aiRuntime/agents/subagents/types';
+import { FloatingCard } from '../../../components/FloatingCard';
 
-const Card = styled.div`
+// info 浮动卡片容器（行式布局）
+const Card = styled(FloatingCard)`
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 16px 20px;
   border-radius: 12px;
-  border: 1px solid ${Color.BorderColorTwo};
-  background: rgba(255, 255, 255, 0.5);
-  transition: all 0.2s;
+  cursor: pointer;
 `;
 
+// info 左侧信息区
 const Info = styled.div`
   display: flex;
   align-items: center;
   gap: 12px;
 `;
 
+// info Agent 图标
 const Avatar = styled.span`
   font-size: 28px;
   line-height: 1;
@@ -35,23 +37,27 @@ const Avatar = styled.span`
   background: ${Color.PrimaryLight};
 `;
 
+// info 元信息区
 const Meta = styled.div`
   display: flex;
   flex-direction: column;
   gap: 2px;
 `;
 
+// info Agent 名称
 const AgentName = styled.span`
   font-size: ${FontSize.Medium};
   font-weight: 600;
   color: ${Color.TextColor};
 `;
 
+// info Agent ID
 const AgentId = styled.span`
   font-size: ${FontSize.XSmall};
   color: ${Color.TextSecondary};
 `;
 
+// info 信息行
 const InfoRow = styled.div`
   display: flex;
   align-items: center;
@@ -59,6 +65,7 @@ const InfoRow = styled.div`
   margin-top: 4px;
 `;
 
+// info 描述
 const Desc = styled.span`
   font-size: ${FontSize.XSmall};
   color: ${Color.TextDesc};
@@ -68,28 +75,39 @@ const Desc = styled.span`
   max-width: 400px;
 `;
 
+// info 操作区
 const Actions = styled.div`
   display: flex;
   align-items: center;
   gap: 12px;
 `;
 
+// info 预置子智能体卡片 Props
 interface BuiltinAgentCardProps {
+  // info Agent 数据
   agent: SubagentConfig;
+  // info 编辑回调
   onEdit: (agent: SubagentConfig) => void;
+  // info 查看详情回调
   onShowDetail: (agent: SubagentConfig) => void;
 }
 
+// info 预置子智能体卡片
 export const BuiltinAgentCard: React.FC<BuiltinAgentCardProps> = ({
   agent,
   onEdit,
   onShowDetail,
 }) => {
+  // info 点击编辑
   const handleEdit = useCallback(() => onEdit(agent), [agent, onEdit]);
-  const handleShowDetail = useCallback(() => onShowDetail(agent), [agent, onShowDetail]);
+  // info 点击查看详情
+  const handleShowDetail = useCallback(
+    () => onShowDetail(agent),
+    [agent, onShowDetail],
+  );
 
   return (
-    <Card>
+    <Card style={{ marginBottom: 12 }}>
       <Info>
         <Avatar>{agent.avatar || '🤖'}</Avatar>
         <Meta>
@@ -98,17 +116,25 @@ export const BuiltinAgentCard: React.FC<BuiltinAgentCardProps> = ({
           <Desc title={agent.whenToCall}>{agent.whenToCall}</Desc>
           <InfoRow>
             {agent.callableAsSubagent && (
-              <Tag color="blue" style={{ fontSize: 11, lineHeight: '18px' }}>子</Tag>
+              <Tag color="blue" style={{ fontSize: 11, lineHeight: '18px' }}>
+                子
+              </Tag>
             )}
-            <span style={{ color: Color.TextSecondary, fontSize: FontSize.XSmall }}>
+            <span
+              style={{ color: Color.TextSecondary, fontSize: FontSize.XSmall }}
+            >
               禁用工具：{agent.disabledTools.length} 个
             </span>
           </InfoRow>
         </Meta>
       </Info>
       <Actions>
-        <Button size="small" type="link" onClick={handleShowDetail}>详情</Button>
-        <Button size="small" onClick={handleEdit}>编辑</Button>
+        <Button size="small" type="link" onClick={handleShowDetail}>
+          详情
+        </Button>
+        <Button size="small" onClick={handleEdit}>
+          编辑
+        </Button>
       </Actions>
     </Card>
   );

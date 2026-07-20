@@ -8,11 +8,13 @@ import { FontSize } from '../../../../../styles/FontSize';
 import { SkillSearchBar } from './SkillSearchBar';
 import { SkillCard } from './SkillCard';
 import { SkillDetailModal } from './SkillDetailModal';
-import { AnimatedList } from '../../ToolsManager/components/AnimatedList';
 import { useSkillInstall } from '../../../../openclaw/apis/skill';
 import { useSkillManagerInstall } from '../../../../../apis/aiRuntime/skillManager';
 import { useInstalledSkills } from '../hooks/useInstalledSkills';
-import type { MarketSkill, SkillItem } from '../../../../../apis/aiRuntime/skillManager';
+import type {
+  MarketSkill,
+  SkillItem,
+} from '../../../../../apis/aiRuntime/skillManager';
 
 // info 页面容器
 const ViewWrapper = styled.div`
@@ -85,7 +87,9 @@ export const SkillMarketView: React.FC<SkillMarketViewProps> = ({
   // info 已安装列表（用于判断是否已安装）
   const installedHook = useInstalledSkills();
   const installedSlugs = new Set(
-    [...installedHook.bundledSkills, ...installedHook.customSkills].map((s) => s.slug),
+    [...installedHook.bundledSkills, ...installedHook.customSkills].map(
+      (s) => s.slug,
+    ),
   );
 
   // info 安装中状态
@@ -132,7 +136,9 @@ export const SkillMarketView: React.FC<SkillMarketViewProps> = ({
             data: { source: skill.source, identifier: skill.installIdentifier },
           });
           // info handler 返回 { data: { success, error?, skill? } }
-          const resp = (result.data as { data?: { success?: boolean; error?: string } })?.data || {};
+          const resp =
+            (result.data as { data?: { success?: boolean; error?: string } })
+              ?.data || {};
           if (!resp.success) {
             throw new Error(resp.error || '安装失败');
           }
@@ -141,7 +147,9 @@ export const SkillMarketView: React.FC<SkillMarketViewProps> = ({
         // info 刷新已安装列表
         installedHook.refresh();
       } catch (err) {
-        message.error(`安装失败: ${err instanceof Error ? err.message : String(err)}`);
+        message.error(
+          `安装失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
       } finally {
         setInstallingSet((prev) => {
           const next = new Set(prev);
@@ -190,18 +198,16 @@ export const SkillMarketView: React.FC<SkillMarketViewProps> = ({
         </EmptyWrapper>
       ) : (
         <CardGrid>
-          <AnimatedList className="skill-market-animated-list">
-            {skills.map((skill) => (
-              <SkillCard
-                key={skill.slug}
-                skill={skill}
-                installed={installedSlugs.has(skill.slug)}
-                installing={installingSet.has(skill.slug)}
-                onShowDetail={handleShowDetail}
-                onInstall={handleInstall}
-              />
-            ))}
-          </AnimatedList>
+          {skills.map((skill) => (
+            <SkillCard
+              key={skill.slug}
+              skill={skill}
+              installed={installedSlugs.has(skill.slug)}
+              installing={installingSet.has(skill.slug)}
+              onShowDetail={handleShowDetail}
+              onInstall={handleInstall}
+            />
+          ))}
         </CardGrid>
       )}
 

@@ -10,6 +10,7 @@ import React, {
   ReactNode,
   useEffect,
   useCallback,
+  useRef,
 } from 'react';
 import { ConfigProvider, theme } from 'antd';
 import { useSettingsStore } from '../stores/settings';
@@ -126,11 +127,15 @@ const rgbToHsl = (
  * 内部组件：同步 antd Token 到 CSS 变量
  * 柔和渐变+光效设计系统
  */
-const TokenSync: React.FC<{ children: ReactNode }> = ({ children }) => {
+const TokenSync: React.FC<{
+  children: ReactNode;
+  containerRef: React.RefObject<HTMLDivElement | null>;
+}> = ({ children, containerRef }) => {
   const { token } = theme.useToken();
 
   useEffect(() => {
-    const root = document.documentElement;
+    const root = containerRef.current;
+    if (!root) return;
 
     /* 将 antd 颜色转换为 HSL 并设置到 CSS 变量 */
     const setColorVar = (varName: string, color: string) => {
@@ -223,11 +228,7 @@ const TokenSync: React.FC<{ children: ReactNode }> = ({ children }) => {
     /* 光晕装饰 */
     root.style.setProperty('--glow-decorative-1', `radial-gradient(ellipse at 0% 0%, hsl(${gradientStart} / 0.25) 0%, transparent 50%)`);
     root.style.setProperty('--glow-decorative-2', `radial-gradient(ellipse at 100% 100%, hsl(${gradientAccent} / 0.15) 0%, transparent 50%)`);
-
-    /* 设置 body 背景色和文字颜色 */
-    document.body.style.backgroundColor = token.colorBgBase;
-    document.body.style.color = token.colorTextBase;
-  }, [token]);
+  }, [token, containerRef]);
 
   return <>{children}</>;
 };
@@ -239,6 +240,7 @@ const TokenSync: React.FC<{ children: ReactNode }> = ({ children }) => {
 export const OpenClawThemeProvider: React.FC<OpenClawThemeProviderProps> = ({
   children,
 }) => {
+  const containerRef = useRef<HTMLDivElement>(null);
   const themeMode = useSettingsStore((state) => state.theme);
   const setTheme = useSettingsStore((state) => state.setTheme);
 
@@ -306,27 +308,33 @@ export const OpenClawThemeProvider: React.FC<OpenClawThemeProviderProps> = ({
 
   return (
     <OpenClawThemeContext.Provider value={contextValue}>
-      <ConfigProvider
-        theme={{
-          algorithm,
-          token: {
-            colorBgBase: isDark ? '#0a0a0a' : '#ffffff',
-            colorTextBase: isDark ? '#fafafa' : '#1e293b',
-            colorText: isDark ? '#e5e5e5' : '#1e293b',
-            colorTextSecondary: isDark ? '#a3a3a3' : '#64748b',
-            colorTextDescription: isDark ? '#a3a3a3' : '#64748b',
-            colorBgContainer: isDark ? '#171717' : '#ffffff',
-            colorBgElevated: isDark ? '#262626' : '#ffffff',
-            colorBgLayout: isDark ? '#0a0a0a' : '#f8fafc',
-            colorBorder: isDark ? '#525252' : '#e2e8f0',
-            colorBgTextHover: isDark
-              ? 'rgba(255, 255, 255, 0.08)'
-              : 'rgba(0, 0, 0, 0.04)',
-          },
-        }}
+      <div
+        ref={containerRef}
+        id="openclawApp"
+        style={{ height: '100%', display: 'flex', flexDirection: 'column' }}
       >
-        <TokenSync>{children}</TokenSync>
-      </ConfigProvider>
+        <ConfigProvider
+          theme={{
+            algorithm,
+            token: {
+              colorBgBase: isDark ? '#0a0a0a' : '#ffffff',
+              colorTextBase: isDark ? '#fafafa' : '#1e293b',
+              colorText: isDark ? '#e5e5e5' : '#1e293b',
+              colorTextSecondary: isDark ? '#a3a3a3' : '#64748b',
+              colorTextDescription: isDark ? '#a3a3a3' : '#64748b',
+              colorBgContainer: isDark ? '#171717' : '#ffffff',
+              colorBgElevated: isDark ? '#262626' : '#ffffff',
+              colorBgLayout: isDark ? '#0a0a0a' : '#f8fafc',
+              colorBorder: isDark ? '#525252' : '#e2e8f0',
+              colorBgTextHover: isDark
+                ? 'rgba(255, 255, 255, 0.08)'
+                : 'rgba(0, 0, 0, 0.04)',
+            },
+          }}
+        >
+          <TokenSync containerRef={containerRef}>{children}</TokenSync>
+        </ConfigProvider>
+      </div>
     </OpenClawThemeContext.Provider>
   );
 };

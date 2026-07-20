@@ -3,7 +3,7 @@
 import React, { useState, useCallback } from 'react';
 import styled from 'styled-components';
 import { Button, Switch, Tooltip, message } from 'antd';
-import { PlusOutlined, QuestionCircleOutlined } from '@ant-design/icons';
+import { PlusOutlined } from '@ant-design/icons';
 import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
@@ -12,7 +12,7 @@ import { SkillInstalledView } from './components/SkillInstalledView';
 import { InstallFromUrlModal } from './components/InstallFromUrlModal';
 import { useSkillMarket } from './hooks/useSkillMarket';
 import { useInstalledSkills } from './hooks/useInstalledSkills';
-import { GlassCard } from '../ToolsManager/components/GlassCard';
+import { GlassCard } from '../../components/GlassCard';
 import type { SkillViewTab } from './types';
 
 // info 主容器
@@ -29,11 +29,10 @@ const Wrapper = styled.div`
 // info 页面头部（玻璃态卡片包裹）
 const Header = styled(GlassCard)`
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  padding: 24px 32px 16px;
-  margin: 0 32px;
-  margin-top: 16px;
+  padding: 16px 32px;
+  margin: 16px 32px 0;
   border-radius: 16px;
   flex-shrink: 0;
 `;
@@ -68,36 +67,17 @@ const Actions = styled.div`
   gap: 10px;
 `;
 
-// info 继承开关卡片（玻璃态卡片包裹）
-const InheritCard = styled(GlassCard)`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 32px;
-  margin: 12px 32px 0;
-  border-radius: 12px;
-  flex-shrink: 0;
-`;
-
-// info 继承开关左侧信息
-const InheritInfo = styled.div`
+// info 继承开关控制区（Header 右侧）
+const InheritControl = styled.div`
   display: flex;
   align-items: center;
   gap: 8px;
 `;
 
-// info 继承开关标签
-const InheritLabel = styled.span`
-  font-size: ${FontSize.Medium};
-  font-weight: ${FontWeight.Medium};
-  color: ${Color.TextColor};
-`;
-
-// info 继承开关描述
-const InheritDesc = styled.span`
-  font-size: ${FontSize.XSmall};
-  color: ${Color.TextDesc};
-  margin-left: 4px;
+// info 继承状态文本
+const InheritStatus = styled.span`
+  font-size: ${FontSize.Small};
+  color: ${Color.TextSecondary};
 `;
 
 // info 内部 Tab 切换栏（玻璃态卡片包裹）
@@ -118,8 +98,7 @@ const TabItem = styled.button<{ $active: boolean }>`
   font-size: ${FontSize.Large};
   font-weight: ${(props) =>
     props.$active ? FontWeight.Medium : FontWeight.Regular};
-  color: ${(props) =>
-    props.$active ? Color.Primary : Color.TextSecondary};
+  color: ${(props) => (props.$active ? Color.Primary : Color.TextSecondary)};
   background: none;
   border: none;
   border-bottom: 2px solid
@@ -178,7 +157,11 @@ export const SkillManagerPage: React.FC = () => {
       setInheritLoading(true);
       try {
         await installedHook.toggleInherit(checked);
-        message.success(checked ? '已启用 OpenClaw 内置 Skills' : '已关闭 OpenClaw 内置 Skills');
+        message.success(
+          checked
+            ? '已启用 OpenClaw 内置 Skills'
+            : '已关闭 OpenClaw 内置 Skills',
+        );
       } catch {
         message.error('操作失败');
       } finally {
@@ -197,6 +180,20 @@ export const SkillManagerPage: React.FC = () => {
           <Subtitle>发现和安装 AI 能力扩展</Subtitle>
         </TitleSection>
         <Actions>
+          <Tooltip title="关闭后将不再加载 OpenClaw 内置 skills，仅显示自定义安装的 skills">
+            <InheritControl>
+              <InheritStatus>
+                {installedHook.inheritOpenclaw
+                  ? '已继承内置技能'
+                  : '未继承内置技能'}
+              </InheritStatus>
+              <Switch
+                checked={installedHook.inheritOpenclaw}
+                onChange={handleToggleInherit}
+                loading={inheritLoading}
+              />
+            </InheritControl>
+          </Tooltip>
           <Button
             icon={<PlusOutlined />}
             onClick={handleOpenInstallUrl}
@@ -206,30 +203,6 @@ export const SkillManagerPage: React.FC = () => {
           </Button>
         </Actions>
       </Header>
-
-      {/* 继承开关 */}
-      <InheritCard disableHover>
-        <InheritInfo>
-          <InheritLabel>
-            🔗 继承 OpenClaw 内置 Skills
-            <Tooltip title="关闭后将不再加载 OpenClaw 内置 skills，仅显示自定义安装的 skills">
-              <QuestionCircleOutlined
-                style={{ marginLeft: 6, fontSize: 14, color: Color.TextDesc, cursor: 'help' }}
-              />
-            </Tooltip>
-          </InheritLabel>
-          <InheritDesc>
-            {installedHook.inheritOpenclaw
-              ? '当前正在使用内置 + 自定义 Skills'
-              : '仅使用自定义 Skills，内置 Skills 已暂停'}
-          </InheritDesc>
-        </InheritInfo>
-        <Switch
-          checked={installedHook.inheritOpenclaw}
-          onChange={handleToggleInherit}
-          loading={inheritLoading}
-        />
-      </InheritCard>
 
       {/* 内部 Tab 切换 */}
       <TabBar disableHover>
