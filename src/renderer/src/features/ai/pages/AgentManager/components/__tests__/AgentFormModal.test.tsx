@@ -1,4 +1,4 @@
-// info AgentFormModal 测试 — 验证 MCP 模式选择器
+// info AgentFormModal 测试 — 验证 4-Tab 布局和基础字段渲染
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
@@ -31,6 +31,11 @@ jest.mock('../../../../../../apis/aiRuntime/mcp', () => ({
   useMcpList: () => [{ data: { data: { servers: [] } }, loading: false }],
 }));
 
+// info Mock 模型目录 API
+jest.mock('../../../../../openclaw/apis/model', () => ({
+  useModelsCatalog: () => [{ data: { result: [] }, loading: false }, jest.fn()],
+}));
+
 // info Mock SmartGenerateModal
 jest.mock('../SmartGenerateModal', () => ({
   SmartGenerateModal: ({ open }: { open: boolean }) =>
@@ -49,12 +54,12 @@ jest.mock('../../../../../../components/Modal', () => ({
 
 import { AgentFormModal } from '../AgentFormModal';
 
-describe('AgentFormModal - MCP Mode Selector', () => {
+describe('AgentFormModal - 4-Tab Layout', () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
 
-  it('新增模式默认显示 auto 选中', () => {
+  it('新增模式默认渲染 4 个 Tab', () => {
     render(
       <AgentFormModal
         open={true}
@@ -62,24 +67,44 @@ describe('AgentFormModal - MCP Mode Selector', () => {
         onSubmit={jest.fn()}
       />,
     );
-    // info 验证 MCP 模式选项存在
-    expect(screen.getByText('MCP 模式')).toBeInTheDocument();
-    expect(screen.getByText('自动 — 继承全部 MCP 工具')).toBeInTheDocument();
-    expect(screen.getByText('手动 — 仅开放白名单内的 MCP 工具')).toBeInTheDocument();
-    expect(screen.getByText('禁用 — 不开放任何 MCP 工具')).toBeInTheDocument();
+
+    // info 验证 4 个 Tab 标签存在
+    expect(screen.getByText('基础信息')).toBeInTheDocument();
+    expect(screen.getByText('提示词')).toBeInTheDocument();
+    expect(screen.getByText('工具')).toBeInTheDocument();
+    expect(screen.getByText('高级')).toBeInTheDocument();
   });
 
-  it('编辑模式回显已保存的 mcpMode 值', () => {
+  it('基础信息 Tab 包含名称/英文标识/能力标志', () => {
+    render(
+      <AgentFormModal
+        open={true}
+        onClose={jest.fn()}
+        onSubmit={jest.fn()}
+      />,
+    );
+
+    // info 基础信息 Tab 中的字段
+    expect(screen.getByText('名称')).toBeInTheDocument();
+    expect(screen.getByText('英文标识名称')).toBeInTheDocument();
+    expect(screen.getByText('可调子智能体')).toBeInTheDocument();
+  });
+
+  it('编辑模式渲染保存的值', () => {
     const editAgent = {
       id: 'custom:test-agent',
       name: 'Test Agent',
       source: 'custom' as const,
+      avatar: '🤖',
       systemPrompt: 'You are a test agent.',
       whenToCall: 'When testing',
-      tools: ['test_tool'],
-      mcpServers: ['server1'],
-      mcpMode: 'manual' as const,
+      disabledTools: ['test_tool'],
+      mcps: ['server1'],
       modelRef: null,
+      permissionMode: 'default' as const,
+      callableAsSubagent: true,
+      apiCallable: false,
+      heartbeatEnabled: false,
     };
 
     render(
@@ -91,37 +116,11 @@ describe('AgentFormModal - MCP Mode Selector', () => {
       />,
     );
 
-    // info 验证 manual 模式的 Radio 被选中
-    const manualRadio = screen.getByDisplayValue('manual');
-    expect(manualRadio).toBeChecked();
+    // info 验证 callableAsSubagent 开关渲染
+    expect(screen.getByText('可调子智能体')).toBeInTheDocument();
   });
 
-  it('编辑模式默认 mcpMode 为 auto（当旧数据无 mcpMode 字段时）', () => {
-    const editAgent = {
-      id: 'custom:test-agent',
-      name: 'Test Agent',
-      source: 'custom' as const,
-      systemPrompt: 'You are a test agent.',
-      whenToCall: 'When testing',
-      tools: ['test_tool'],
-      modelRef: null,
-    };
-
-    render(
-      <AgentFormModal
-        open={true}
-        editAgent={editAgent}
-        onClose={jest.fn()}
-        onSubmit={jest.fn()}
-      />,
-    );
-
-    // info 验证 auto 模式被选中（无 mcpMode 字段时默认 auto）
-    const autoRadio = screen.getByDisplayValue('auto');
-    expect(autoRadio).toBeChecked();
-  });
-
-  it('disabled 模式 Radio 可正常选中', () => {
+  it('工具 Tab 包含禁用工具 Select 和 MCP 服务 Select', () => {
     render(
       <AgentFormModal
         open={true}
@@ -130,13 +129,45 @@ describe('AgentFormModal - MCP Mode Selector', () => {
       />,
     );
 
-    // info 选中 disabled 模式
-    const disabledRadio = screen.getByDisplayValue('disabled');
-    fireEvent.click(disabledRadio);
-    expect(disabledRadio).toBeChecked();
+    // info 点击工具 Tab
+    fireEvent.click(screen.getByText('工具'));
 
-    // info 确认 auto 不再选中
-    const autoRadio = screen.getByDisplayValue('auto');
-    expect(autoRadio).not.toBeChecked();
+    // info 验证禁用工具字段存在
+    expect(screen.getByText('禁用工具（选填）')).toBeInTheDocument();
+    expect(screen.getByText('MCP 服务器（选填）')).toBeInTheDocument();
+  });
+
+  it('高级 Tab 包含环境变量和最大轮次', () => {
+    render(
+      <AgentFormModal
+        open={true}
+        onClose={jest.fn()}
+        onSubmit={jest.fn()}
+      />,
+    );
+
+    // info 点击高级 Tab
+    fireEvent.click(screen.getByText('高级'));
+
+    // info 验证高级字段存在
+    expect(screen.getByText('环境变量')).toBeInTheDocument();
+    expect(screen.getByText('最大对话轮次（选填）')).toBeInTheDocument();
+  });
+
+  it('提示词 Tab 包含系统提示词和何时调用', () => {
+    render(
+      <AgentFormModal
+        open={true}
+        onClose={jest.fn()}
+        onSubmit={jest.fn()}
+      />,
+    );
+
+    // info 点击提示词 Tab
+    fireEvent.click(screen.getByText('提示词'));
+
+    // info 验证提示词字段存在
+    expect(screen.getByText('系统提示词（选填）')).toBeInTheDocument();
+    expect(screen.getByText('何时调用')).toBeInTheDocument();
   });
 });

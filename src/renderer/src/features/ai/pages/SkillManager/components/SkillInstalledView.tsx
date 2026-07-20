@@ -15,6 +15,7 @@ import { FontWeight } from '../../../../../styles/FontWeight';
 import { InstalledSkillCard } from './InstalledSkillCard';
 import { SkillConfigModal } from './SkillConfigModal';
 import { SkillDetailModal } from './SkillDetailModal';
+import { AnimatedList } from '../../ToolsManager/components/AnimatedList';
 import {
   useSkillManagerUninstall,
   useSkillManagerCheckUpdate,
@@ -377,18 +378,20 @@ export const SkillInstalledView: React.FC<SkillInstalledViewProps> = ({
             </EmptyWrapper>
           ) : (
             <CardList>
-              {bundledSkills.map((skill) => (
-                <InstalledSkillCard
-                  key={skill.slug}
-                  skill={skill}
-                  onToggle={handleToggle}
-                  onUninstall={handleUninstall}
-                  onUpdate={handleUpdate}
-                  onOpenFolder={handleOpenFolder}
-                  onConfig={handleConfig}
-                  onDetail={handleDetail}
-                />
-              ))}
+              <AnimatedList className="skill-installed-animated-list">
+                {bundledSkills.map((skill) => (
+                  <InstalledSkillCard
+                    key={skill.slug}
+                    skill={skill}
+                    onToggle={handleToggle}
+                    onUninstall={handleUninstall}
+                    onUpdate={handleUpdate}
+                    onOpenFolder={handleOpenFolder}
+                    onConfig={handleConfig}
+                    onDetail={handleDetail}
+                  />
+                ))}
+              </AnimatedList>
             </CardList>
           )}
 
@@ -421,18 +424,20 @@ export const SkillInstalledView: React.FC<SkillInstalledViewProps> = ({
             </EmptyWrapper>
           ) : (
             <CardList>
-              {filteredCustomSkills.map((skill) => (
-                <InstalledSkillCard
-                  key={skill.slug}
-                  skill={skill}
-                  onToggle={handleToggle}
-                  onUninstall={handleUninstall}
-                  onUpdate={handleUpdate}
-                  onOpenFolder={handleOpenFolder}
-                  onConfig={handleConfig}
-                  onDetail={handleDetail}
-                />
-              ))}
+              <AnimatedList className="skill-custom-animated-list">
+                {filteredCustomSkills.map((skill) => (
+                  <InstalledSkillCard
+                    key={skill.slug}
+                    skill={skill}
+                    onToggle={handleToggle}
+                    onUninstall={handleUninstall}
+                    onUpdate={handleUpdate}
+                    onOpenFolder={handleOpenFolder}
+                    onConfig={handleConfig}
+                    onDetail={handleDetail}
+                  />
+                ))}
+              </AnimatedList>
             </CardList>
           )}
         </>

@@ -9,6 +9,7 @@ import type { FeatureAgentType } from '../../core/agentLifecycle';
 import type { SubagentConfig } from './types';
 import { resolveMastraModel } from './mastraModelResolver';
 import { aiLogger } from '../../../logger';
+import { publishStreamEvent } from '../../../nodeServer/server/ai/subagent/streamEvents';
 
 // info 子智能体运行时选项
 export interface SubagentRunOptions {
@@ -24,6 +25,10 @@ export interface SubagentRunOptions {
   inheritedModel: string | null;
   // info 调用方主 Agent 类型（DynamicArgument 解析必需）
   callerAgentType: FeatureAgentType;
+  // info 有效禁用工具黑名单（父 Agent + 子 Agent 自身合并去重）
+  disabledTools?: string[];
+  // info SSE 流标识，非空时实时推送 streamEvent 到前端
+  subagentPartId?: string;
   // info 取消信号
   signal?: AbortSignal;
 }
@@ -77,7 +82,7 @@ function translateChunkToPart(chunk: ChunkType): Record<string, unknown> | null 
 // info 执行子智能体，收集全部输出并返回
 // info 不实时冒泡 streamEvent（当前无 SSE 写入通道），完成后一次性返回所有 parts
 export async function runSubagent(options: SubagentRunOptions): Promise<SubagentRunResult> {
-  const { agent, config, task, memory, inheritedModel, callerAgentType, signal } = options;
+  const { agent, config, task, memory, inheritedModel, callerAgentType, disabledTools, subagentPartId, signal } = options;
   let aggregatedText = '';
   const parts: SubagentRunResult['parts'] = [];
   let failed = false;
@@ -89,6 +94,9 @@ export async function runSubagent(options: SubagentRunOptions): Promise<Subagent
     requestContext.set('callerAgentType', callerAgentType);
     if (inheritedModel) {
       requestContext.set('modelRef', inheritedModel);
+    }
+    if (disabledTools && disabledTools.length > 0) {
+      requestContext.set('disabledTools', disabledTools);
     }
     const streamOptions: Record<string, unknown> = {
       memory,
@@ -127,6 +135,24 @@ export async function runSubagent(options: SubagentRunOptions): Promise<Subagent
           failed = true;
           errorMsg = String(value.payload?.message ?? '');
         }
+        // info 实时推送 streamEvent 到前端（跳过无 payload 的 chunk 类型）
+        if (subagentPartId && 'payload' in value) {
+          publishStreamEvent(subagentPartId, {
+            type: value.type,
+            agentId: config.id,
+            agentName: config.name,
+            payload: value.payload,
+          });
+        }
+      }
+      // info fullStream 消费完毕，推送完成事件
+      if (subagentPartId) {
+        publishStreamEvent(subagentPartId, {
+          type: 'subagent-complete',
+          agentId: config.id,
+          agentName: config.name,
+          payload: { aggregatedText },
+        });
       }
     } else {
       // info 无 fullStream 时，用 text Promise 兜底

@@ -53,18 +53,30 @@ function toMastraTool(tool: AnyAgentTool): MastraTool {
   });
 }
 
-// info 将主 Agent 工具池适配为 Mastra tool，支持白名单裁剪
+// info 将主 Agent 工具池适配为 Mastra tool，支持白名单/黑名单裁剪
 // info @param callerAgentTools 主 Agent 的工具池（callerAgent.getTools() / getCallerAgentTools()）
-// info @param whitelist 工具名白名单（SubagentConfig.tools，空=继承全部）
-// info @param mcpWhitelist MCP server 白名单（SubagentConfig.mcpServers，空=继承全部 MCP 工具）
+// info @param whitelist 工具名白名单（空=继承全部）
+// info @param disabledTools 工具名黑名单（优先于白名单，命中即排除）
+// info @param mcpWhitelist MCP server 白名单（空=继承全部 MCP 工具）
 // info @param mcpMode MCP 模式（auto=自动，manual=仅白名单，disabled=禁用全部）
 export function adaptAgentToolsToMastra(
   callerAgentTools: AnyAgentTool[],
   whitelist?: string[],
+  disabledTools?: string[],
   mcpWhitelist?: string[],
   mcpMode?: McpMode,
 ): Record<string, MastraTool> {
   let filtered = callerAgentTools;
+
+  // info 工具名黑名单裁剪（优先，命中即排除）
+  if (disabledTools && disabledTools.length > 0) {
+    const excludeSet = new Set(disabledTools);
+    const beforeCount = filtered.length;
+    filtered = filtered.filter((tool) => !excludeSet.has(tool.name));
+    aiLogger.info(
+      `[mastraToolAdapter] disabledTools: 排除 ${beforeCount - filtered.length} 个工具`,
+    );
+  }
 
   // info 工具名白名单裁剪（空 = 继承全部）
   if (whitelist && whitelist.length > 0) {

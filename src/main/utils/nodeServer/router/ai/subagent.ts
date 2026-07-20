@@ -7,6 +7,8 @@ import SubagentDeleteHandler from '../../server/ai/subagent/delete';
 import SubagentToggleBuiltinHandler from '../../server/ai/subagent/toggleBuiltin';
 import SubagentGenerateHandler from '../../server/ai/subagent/generate';
 import SubagentAvailableToolsHandler from '../../server/ai/subagent/availableTools';
+import SubagentStreamEventsHandler from '../../server/ai/subagent/streamEvents';
+import SubagentUpdateBuiltinHandler from '../../server/ai/subagent/updateBuiltin';
 
 export default {
   [NodeIPCServerUrl.SubagentList]: SubagentListHandler,
@@ -16,4 +18,6 @@ export default {
   [NodeIPCServerUrl.SubagentToggleBuiltin]: SubagentToggleBuiltinHandler,
   [NodeIPCServerUrl.SubagentGenerate]: SubagentGenerateHandler,
   [NodeIPCServerUrl.SubagentAvailableTools]: SubagentAvailableToolsHandler,
+  [NodeIPCServerUrl.SubagentStreamEvents]: SubagentStreamEventsHandler,
+  [NodeIPCServerUrl.SubagentUpdateBuiltin]: SubagentUpdateBuiltinHandler,
 };

@@ -12,8 +12,9 @@ import styled from 'styled-components';
 // 思考链构建工具 — 复用现有基础设施
 import { buildThoughtChainItemsFromParts } from '../../utils/messageThoughtChain';
 // 子智能体输出卡片
-import { SubagentBlock, parseSubagentPart } from '../SubagentBlock';
-import type { SubagentBlockProps } from '../SubagentBlock';
+import { AgentExecutionTimeline } from '../AgentExecutionTimeline';
+import { parseSubagentPart } from '../subagentShared';
+import type { SubagentBlockProps } from '../subagentShared';
 // 消息 parts 类型
 import type { YuanMessagePart, ToolResultPart, SubagentPart } from '../../../types/parts';
 // 设计 token
@@ -25,7 +26,6 @@ import {
   ProcessHeaderToolbar,
   ProcessExpandButton,
   ProcessTitle,
-  SubagentContainer,
 } from './MessageProcessGroup.styles';
 // 工具调用组折叠组件
 import { ToolBlockGroup } from '../ToolBlockGroup';
@@ -261,21 +261,9 @@ export const MessageProcessGroup: React.FC<MessageProcessGroupProps> = ({
           },
         }}
       >
-        {/* 子智能体输出卡片 — 在 ThoughtChain 之前渲染 */}
+        {/* 子智能体执行时间线 — 使用 AgentExecutionTimeline 替代旧 SubagentBlock */}
         {subagentBlocks.length > 0 && (
-          <SubagentContainer>
-            {subagentBlocks.map((block, idx) => (
-              <SubagentBlock
-                key={`${block.agentId}-${idx}`}
-                agentId={block.agentId}
-                agentName={block.agentName}
-                task={block.task}
-                status={block.status}
-                error={block.error}
-                parts={block.parts}
-              />
-            ))}
-          </SubagentContainer>
+          <AgentExecutionTimeline agents={subagentBlocks} />
         )}
 
         {/* ToolBlockGroup — 工具调用组独立折叠 */}

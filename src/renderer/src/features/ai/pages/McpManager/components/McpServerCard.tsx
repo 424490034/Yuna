@@ -19,6 +19,7 @@ import {
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
+import { FloatingCard } from '../../ToolsManager/components/FloatingCard';
 import type {
   McpServerConfig,
   McpServerRuntimeInfo,
@@ -82,16 +83,11 @@ const ActionBar = styled.div`
   padding: 4px 12px;
 `;
 
-// info 卡片样式覆盖
+// info 卡片样式覆盖（背景与边框由外层 FloatingCard 提供）
 const StyledCard = styled(Card)<{ $connected: boolean }>`
+  background: transparent;
+  border: none;
   border-radius: 12px;
-  border: 1px solid ${(props) => (props.$connected ? Color.BorderPrimary : Color.BorderColorTwo)};
-  transition: all 0.2s ease;
-
-  &:hover {
-    border-color: ${Color.BorderPrimary};
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-  }
 
   .ant-card-body {
     padding: 16px 20px;
@@ -283,161 +279,163 @@ export const McpServerCard: React.FC<McpServerCardProps> = ({
 
   return (
     <>
-      <StyledCard
-        $connected={isConnected}
-        size="small"
-        actions={[
-          <ActionBar key="actions">
-            <Space size={4} wrap>
-              <Tooltip
-                title={
-                  isBuiltin
-                    ? '内置 server 不可手动启停'
-                    : isConnected
-                      ? '断开'
-                      : '连接'
-                }
-              >
-                <Button
-                  size="small"
-                  type={isConnected ? 'default' : 'primary'}
-                  icon={isConnected ? <DisconnectOutlined /> : <LinkOutlined />}
-                  onClick={handleToggle}
-                  danger={isConnected}
-                  loading={isConnecting}
-                  disabled={isBuiltin || isConnecting || isPendingTrust}
+      <FloatingCard>
+        <StyledCard
+          $connected={isConnected}
+          size="small"
+          actions={[
+            <ActionBar key="actions">
+              <Space size={4} wrap>
+                <Tooltip
+                  title={
+                    isBuiltin
+                      ? '内置 server 不可手动启停'
+                      : isConnected
+                        ? '断开'
+                        : '连接'
+                  }
                 >
-                  {isConnected ? '断开' : '连接'}
-                </Button>
-              </Tooltip>
-              {/* info 待信任状态:显示信任按钮(黄色警示) */}
-              {isPendingTrust && (
-                <Tooltip title="此 Server 需要确认信任后才能启动">
-                  <TrustButton
-                    size="small"
-                    type="primary"
-                    icon={<SafetyCertificateOutlined />}
-                    onClick={handleOpenTrust}
-                  >
-                    信任
-                  </TrustButton>
-                </Tooltip>
-              )}
-              <Tooltip title="详情">
-                <Button
-                  size="small"
-                  icon={<EyeOutlined />}
-                  onClick={handleShowDetail}
-                />
-              </Tooltip>
-              {needsConfig && (
-                <Tooltip title="配置 API Key">
-                  <Button size="small" icon={<SettingOutlined />} onClick={handleConfig}>
-                    配置
-                  </Button>
-                </Tooltip>
-              )}
-              <Tooltip title={isBuiltin ? '内置 server 不可编辑' : '编辑'}>
-                <Button
-                  size="small"
-                  icon={<EditOutlined />}
-                  onClick={handleEdit}
-                  disabled={isBuiltin}
-                />
-              </Tooltip>
-              <Tooltip title={isBuiltin ? '内置 server 不可重启' : '重启'}>
-                <Button
-                  size="small"
-                  icon={<ReloadOutlined />}
-                  onClick={handleRestart}
-                  disabled={isBuiltin}
-                />
-              </Tooltip>
-              <Popconfirm
-                title="确认删除"
-                description={`确定要删除 ${server.name} 吗？`}
-                onConfirm={handleDelete}
-                okText="确认"
-                cancelText="取消"
-                disabled={isBuiltin}
-              >
-                <Tooltip title={isBuiltin ? '内置 server 不可删除' : '删除'}>
                   <Button
                     size="small"
-                    danger
-                    icon={<DeleteOutlined />}
+                    type={isConnected ? 'default' : 'primary'}
+                    icon={isConnected ? <DisconnectOutlined /> : <LinkOutlined />}
+                    onClick={handleToggle}
+                    danger={isConnected}
+                    loading={isConnecting}
+                    disabled={isBuiltin || isConnecting || isPendingTrust}
+                  >
+                    {isConnected ? '断开' : '连接'}
+                  </Button>
+                </Tooltip>
+                {/* info 待信任状态:显示信任按钮(黄色警示) */}
+                {isPendingTrust && (
+                  <Tooltip title="此 Server 需要确认信任后才能启动">
+                    <TrustButton
+                      size="small"
+                      type="primary"
+                      icon={<SafetyCertificateOutlined />}
+                      onClick={handleOpenTrust}
+                    >
+                      信任
+                    </TrustButton>
+                  </Tooltip>
+                )}
+                <Tooltip title="详情">
+                  <Button
+                    size="small"
+                    icon={<EyeOutlined />}
+                    onClick={handleShowDetail}
+                  />
+                </Tooltip>
+                {needsConfig && (
+                  <Tooltip title="配置 API Key">
+                    <Button size="small" icon={<SettingOutlined />} onClick={handleConfig}>
+                      配置
+                    </Button>
+                  </Tooltip>
+                )}
+                <Tooltip title={isBuiltin ? '内置 server 不可编辑' : '编辑'}>
+                  <Button
+                    size="small"
+                    icon={<EditOutlined />}
+                    onClick={handleEdit}
                     disabled={isBuiltin}
                   />
                 </Tooltip>
-              </Popconfirm>
-            </Space>
-          </ActionBar>,
-        ]}
-      >
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-          <DragHandle className="mcp-card-drag-handle">
-            <DragOutlined />
-          </DragHandle>
-          <ServerIcon $connected={isConnected}>
-            {TRANSPORT_ICONS[server.transport] || <ApiOutlined />}
-          </ServerIcon>
-          <TextSection>
-            <NameRow>
-              <Typography.Text strong style={{ fontSize: FontSize.Large }}>
-                {server.name}
-              </Typography.Text>
-              {isBuiltin && <BuiltinBadge />}
-              {needsConfig && (
-                <Tag color="error" style={{ margin: 0, fontSize: 10 }}>
-                  需配置
-                </Tag>
-              )}
-              <Tag color={transportTagColor} style={{ margin: 0, fontSize: 10, lineHeight: '18px' }}>
-                {server.transport}
-              </Tag>
-              <Badge status={badgeStatus} text={statusLabel} />
-              {isConnected && runtime?.toolCount !== undefined && (
-                <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                  {runtime.toolCount} 个工具
+                <Tooltip title={isBuiltin ? '内置 server 不可重启' : '重启'}>
+                  <Button
+                    size="small"
+                    icon={<ReloadOutlined />}
+                    onClick={handleRestart}
+                    disabled={isBuiltin}
+                  />
+                </Tooltip>
+                <Popconfirm
+                  title="确认删除"
+                  description={`确定要删除 ${server.name} 吗？`}
+                  onConfirm={handleDelete}
+                  okText="确认"
+                  cancelText="取消"
+                  disabled={isBuiltin}
+                >
+                  <Tooltip title={isBuiltin ? '内置 server 不可删除' : '删除'}>
+                    <Button
+                      size="small"
+                      danger
+                      icon={<DeleteOutlined />}
+                      disabled={isBuiltin}
+                    />
+                  </Tooltip>
+                </Popconfirm>
+              </Space>
+            </ActionBar>,
+          ]}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+            <DragHandle className="mcp-card-drag-handle">
+              <DragOutlined />
+            </DragHandle>
+            <ServerIcon $connected={isConnected}>
+              {TRANSPORT_ICONS[server.transport] || <ApiOutlined />}
+            </ServerIcon>
+            <TextSection>
+              <NameRow>
+                <Typography.Text strong style={{ fontSize: FontSize.Large }}>
+                  {server.name}
                 </Typography.Text>
-              )}
-            </NameRow>
-            <DetailRow>
-              {server.transport === 'stdio' ? (
-                <span>
-                  {server.command} {server.args?.join(' ')}
-                </span>
-              ) : server.transport === 'inMemory' ? (
-                <span>{server.builtinId || '进程内内置 server'}</span>
-              ) : (
-                <span>{server.baseUrl}</span>
-              )}
-            </DetailRow>
-            <DetailRow>
-              {server.autoStart && (
-                <Tag color="green" style={{ margin: 0, fontSize: 10 }}>
-                  自动连接
+                {isBuiltin && <BuiltinBadge />}
+                {needsConfig && (
+                  <Tag color="error" style={{ margin: 0, fontSize: 10 }}>
+                    需配置
+                  </Tag>
+                )}
+                <Tag color={transportTagColor} style={{ margin: 0, fontSize: 10, lineHeight: '18px' }}>
+                  {server.transport}
                 </Tag>
-              )}
-              {server.source === 'imported' && (
-                <Tag color="purple" style={{ margin: 0, fontSize: 10 }}>
-                  已导入
-                </Tag>
-              )}
-              {server.source === 'market' && (
-                <Tag color="cyan" style={{ margin: 0, fontSize: 10 }}>
-                  市场
-                </Tag>
-              )}
-              {server.shareWithOpenclaw && (
-                <Tag color="blue" style={{ margin: 0, fontSize: 10 }}>
-                  OpenClaw 共享
-                </Tag>
-              )}
-            </DetailRow>
-          </TextSection>
-        </div>
-      </StyledCard>
+                <Badge status={badgeStatus} text={statusLabel} />
+                {isConnected && runtime?.toolCount !== undefined && (
+                  <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                    {runtime.toolCount} 个工具
+                  </Typography.Text>
+                )}
+              </NameRow>
+              <DetailRow>
+                {server.transport === 'stdio' ? (
+                  <span>
+                    {server.command} {server.args?.join(' ')}
+                  </span>
+                ) : server.transport === 'inMemory' ? (
+                  <span>{server.builtinId || '进程内内置 server'}</span>
+                ) : (
+                  <span>{server.baseUrl}</span>
+                )}
+              </DetailRow>
+              <DetailRow>
+                {server.autoStart && (
+                  <Tag color="green" style={{ margin: 0, fontSize: 10 }}>
+                    自动连接
+                  </Tag>
+                )}
+                {server.source === 'imported' && (
+                  <Tag color="purple" style={{ margin: 0, fontSize: 10 }}>
+                    已导入
+                  </Tag>
+                )}
+                {server.source === 'market' && (
+                  <Tag color="cyan" style={{ margin: 0, fontSize: 10 }}>
+                    市场
+                  </Tag>
+                )}
+                {server.shareWithOpenclaw && (
+                  <Tag color="blue" style={{ margin: 0, fontSize: 10 }}>
+                    OpenClaw 共享
+                  </Tag>
+                )}
+              </DetailRow>
+            </TextSection>
+          </div>
+        </StyledCard>
+      </FloatingCard>
       {/* info 信任确认弹窗 */}
       <TrustConfirmModal
         open={trustModalOpen}

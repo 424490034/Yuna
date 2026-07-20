@@ -42,30 +42,24 @@ export const AgentDetailDrawer: React.FC<AgentDetailDrawerProps> = ({
         <Descriptions.Item label="模型">
           {agent.modelRef || '继承主 Agent'}
         </Descriptions.Item>
-        <Descriptions.Item label="工具白名单">
-          {agent.tools.length > 0 ? (
-            agent.tools.map((t) => <Tag key={t}>{t}</Tag>)
+        <Descriptions.Item label="禁用工具黑名单">
+          {agent.disabledTools.length > 0 ? (
+            agent.disabledTools.map((t) => <Tag key={t}>{t}</Tag>)
           ) : (
-            <span style={{ color: '#999' }}>继承全部</span>
+            <span style={{ color: '#999' }}>无限制</span>
           )}
         </Descriptions.Item>
-        <Descriptions.Item label="MCP 服务器">
-          {agent.mcpServers?.length ? (
-            agent.mcpServers.map((s) => <Tag key={s}>{s}</Tag>)
+        <Descriptions.Item label="MCP 工具列表">
+          {agent.mcps?.length ? (
+            agent.mcps.map((s) => <Tag key={s}>{s}</Tag>)
           ) : (
-            <span style={{ color: '#999' }}>继承全部</span>
+            <span style={{ color: '#999' }}>无</span>
           )}
         </Descriptions.Item>
-        <Descriptions.Item label="调用权限">
-          {agent.allowedCallers?.length ? (
-            agent.allowedCallers.map((c) => (
-              <Tag key={c} color="blue">
-                {c}
-              </Tag>
-            ))
-          ) : (
-            <Tag color="green">全部主 Agent</Tag>
-          )}
+        <Descriptions.Item label="可调用">
+          <Tag color={agent.callableAsSubagent ? 'blue' : 'default'}>
+            {agent.callableAsSubagent ? '是' : '否'}
+          </Tag>
         </Descriptions.Item>
       </Descriptions>
     </Drawer>

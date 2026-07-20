@@ -4,7 +4,6 @@ import type React from 'react';
 import type { ToolRendererProps } from './ToolRenderer.types';
 import { McpToolRenderer } from './McpToolRenderer';
 import { BashToolRenderer } from './BashToolRenderer';
-import { FileToolRenderer } from './FileToolRenderer';
 import { SearchToolRenderer } from './SearchToolRenderer';
 import { SkillToolRenderer } from './SkillToolRenderer';
 import { BashOutputToolRenderer } from './BashOutputToolRenderer';
@@ -15,6 +14,15 @@ import { TaskToolRenderer } from './TaskToolRenderer';
 import { ExitPlanModeToolRenderer } from './ExitPlanModeToolRenderer';
 import { McpResourceToolRenderer } from './McpResourceToolRenderer';
 import { SendMessageToolRenderer } from './SendMessageToolRenderer';
+// info AgentExecutionTimeline 适配器 — 更丰富的视觉渲染
+import {
+  AdaptedReadToolRenderer,
+  AdaptedWriteToolRenderer,
+  AdaptedEditToolRenderer,
+  AdaptedWebSearchToolRenderer,
+  AdaptedWebFetchToolRenderer,
+  AdaptedGrepToolRenderer,
+} from './AgentExecutionTimelineAdapters';
 
 // info 渲染器注册表
 const registry = new Map<string, React.FC<ToolRendererProps>>();
@@ -55,14 +63,19 @@ export function getRegisteredToolNames(): string[] {
 function initBuiltinRenderers(): void {
   // info 基础工具
   registerToolRenderer('bash', BashToolRenderer);
-  registerToolRenderer('read', FileToolRenderer);
-  registerToolRenderer('write', FileToolRenderer);
-  registerToolRenderer('edit', FileToolRenderer);
-  registerToolRenderer('grep', SearchToolRenderer);
-  registerToolRenderer('search', SearchToolRenderer);
-  registerToolRenderer('web_search', SearchToolRenderer);
-  registerToolRenderer('websearch', SearchToolRenderer);
   registerToolRenderer('skill', SkillToolRenderer);
+
+  // info 文件操作工具 — 使用 AgentExecutionTimeline 的专用渲染器
+  registerToolRenderer('read', AdaptedReadToolRenderer);
+  registerToolRenderer('write', AdaptedWriteToolRenderer);
+  registerToolRenderer('edit', AdaptedEditToolRenderer);
+
+  // info 搜索工具
+  registerToolRenderer('grep', AdaptedGrepToolRenderer);
+  registerToolRenderer('search', SearchToolRenderer);
+  registerToolRenderer('web_search', AdaptedWebSearchToolRenderer);
+  registerToolRenderer('websearch', AdaptedWebSearchToolRenderer);
+  registerToolRenderer('web_fetch', AdaptedWebFetchToolRenderer);
 
   // info Bash 输出工具
   registerToolRenderer('bash_output', BashOutputToolRenderer);

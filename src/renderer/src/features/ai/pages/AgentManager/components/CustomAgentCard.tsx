@@ -2,7 +2,7 @@
 import React, { useCallback } from 'react';
 import styled from 'styled-components';
 import { Button, Popconfirm, Tag } from 'antd';
-import { EditOutlined, DeleteOutlined, RobotOutlined } from '@ant-design/icons';
+import { EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import type { SubagentConfig } from '../../../../../../../main/utils/aiRuntime/agents/subagents/types';
@@ -22,6 +22,18 @@ const Info = styled.div`
   display: flex;
   align-items: center;
   gap: 12px;
+`;
+
+const Avatar = styled.span`
+  font-size: 28px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: ${Color.PrimaryLight};
 `;
 
 const Meta = styled.div`
@@ -76,26 +88,24 @@ export const CustomAgentCard: React.FC<CustomAgentCardProps> = ({
   const handleDelete = useCallback(() => onDelete(agent.id), [agent.id, onDelete]);
   const handleShowDetail = useCallback(() => onShowDetail(agent), [agent, onShowDetail]);
 
-  // info 调用权限标签文案
-  const permissionLabel = agent.allowedCallers?.length
-    ? agent.allowedCallers.join(', ')
-    : '全部';
-
   return (
     <Card>
       <Info>
-        <RobotOutlined style={{ fontSize: 24, color: Color.Primary }} />
+        <Avatar>{agent.avatar || '🤖'}</Avatar>
         <Meta>
           <AgentName>{agent.name}</AgentName>
           <AgentId>{agent.id}</AgentId>
           <Desc>{agent.whenToCall}</Desc>
           <InfoRow>
             <span style={{ color: Color.TextSecondary, fontSize: FontSize.XSmall }}>
-              工具：{agent.tools.length} 个
+              禁用工具：{agent.disabledTools.length} 个
             </span>
-            <Tag color="blue" style={{ fontSize: 11, lineHeight: '18px' }}>
-              可调：{permissionLabel}
-            </Tag>
+            {agent.callableAsSubagent && (
+              <Tag color="blue" style={{ fontSize: 11, lineHeight: '18px' }}>子</Tag>
+            )}
+            {agent.apiCallable && (
+              <Tag color="green" style={{ fontSize: 11, lineHeight: '18px' }}>API</Tag>
+            )}
           </InfoRow>
         </Meta>
       </Info>

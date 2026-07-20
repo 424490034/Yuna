@@ -15,6 +15,7 @@ import {
   buildAttachmentManifest,
   assembleMultimodalContent,
 } from './shared/fileUtils';
+import { getSubagentRegistry } from './subagents/SubagentRegistry';
 
 // info 构建壁纸用户消息（支持文件附件：图片转 ImagePart + 所有文件路径写入文本清单）
 function buildWallpaperUserMessage(params: FeatureChatParams): UserMessageContent {
@@ -41,6 +42,11 @@ const wallpaperConfig: FeatureAgentConfig = {
   getTools: () => getWallpaperAiTools(),
   buildUserMessage: buildWallpaperUserMessage,
   sessionConfig: DEFAULT_SESSION_CONFIG,
+  // info F38 子智能体调用上下文（wallpaper 主 Agent 可调用的子智能体）
+  subagentAccess: {
+    callerAgentType: 'wallpaper',
+    resolveCallableSubagents: () => getSubagentRegistry().resolveCallableSubagents(),
+  },
 };
 
 // info 创建 WallpaperAiAgent

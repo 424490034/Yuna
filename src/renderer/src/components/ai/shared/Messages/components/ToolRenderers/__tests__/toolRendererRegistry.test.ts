@@ -6,29 +6,43 @@ import {
 } from '../toolRendererRegistry';
 import { McpToolRenderer } from '../McpToolRenderer';
 import { BashToolRenderer } from '../BashToolRenderer';
-import { FileToolRenderer } from '../FileToolRenderer';
-import { SearchToolRenderer } from '../SearchToolRenderer';
 import { SkillToolRenderer } from '../SkillToolRenderer';
+import {
+  AdaptedReadToolRenderer,
+  AdaptedWriteToolRenderer,
+  AdaptedEditToolRenderer,
+  AdaptedWebSearchToolRenderer,
+  AdaptedWebFetchToolRenderer,
+  AdaptedGrepToolRenderer,
+} from '../AgentExecutionTimelineAdapters';
 
 describe('toolRendererRegistry', () => {
   it('bash 工具已注册', () => {
     expect(getToolRenderer('bash')).toBe(BashToolRenderer);
   });
 
-  it('read 工具已注册', () => {
-    expect(getToolRenderer('read')).toBe(FileToolRenderer);
+  it('read 工具已注册（使用 AdaptedReadToolRenderer）', () => {
+    expect(getToolRenderer('read')).toBe(AdaptedReadToolRenderer);
   });
 
-  it('write 工具已注册', () => {
-    expect(getToolRenderer('write')).toBe(FileToolRenderer);
+  it('write 工具已注册（使用 AdaptedWriteToolRenderer）', () => {
+    expect(getToolRenderer('write')).toBe(AdaptedWriteToolRenderer);
   });
 
-  it('edit 工具已注册', () => {
-    expect(getToolRenderer('edit')).toBe(FileToolRenderer);
+  it('edit 工具已注册（使用 AdaptedEditToolRenderer）', () => {
+    expect(getToolRenderer('edit')).toBe(AdaptedEditToolRenderer);
   });
 
-  it('web_search 工具已注册', () => {
-    expect(getToolRenderer('web_search')).toBe(SearchToolRenderer);
+  it('web_search 工具已注册（使用 AdaptedWebSearchToolRenderer）', () => {
+    expect(getToolRenderer('web_search')).toBe(AdaptedWebSearchToolRenderer);
+  });
+
+  it('web_fetch 工具已注册', () => {
+    expect(getToolRenderer('web_fetch')).toBe(AdaptedWebFetchToolRenderer);
+  });
+
+  it('grep 工具已注册（使用 AdaptedGrepToolRenderer）', () => {
+    expect(getToolRenderer('grep')).toBe(AdaptedGrepToolRenderer);
   });
 
   it('skill 工具已注册', () => {
@@ -45,7 +59,7 @@ describe('toolRendererRegistry', () => {
 
   it('工具名大小写不敏感', () => {
     expect(getToolRenderer('BASH')).toBe(BashToolRenderer);
-    expect(getToolRenderer('Read')).toBe(FileToolRenderer);
+    expect(getToolRenderer('READ')).toBe(AdaptedReadToolRenderer);
   });
 
   it('getRegisteredToolNames 返回已注册工具名列表', () => {
@@ -53,6 +67,7 @@ describe('toolRendererRegistry', () => {
     expect(names).toContain('bash');
     expect(names).toContain('read');
     expect(names).toContain('write');
+    expect(names).toContain('web_fetch');
     expect(names).toContain('mcp_*');
   });
 

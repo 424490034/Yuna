@@ -1001,6 +1001,10 @@ export enum NodeIPCServerUrl {
   SubagentGenerate = '/ai/subagent/generate',
   // info 获取可用工具列表（供 AgentFormModal 工具白名单选择）
   SubagentAvailableTools = '/ai/subagent/available-tools',
+  // info SSE 流式事件端点（实时推送子 Agent streamEvent）
+  SubagentStreamEvents = '/ai/subagent/stream-events',
+  // info 更新预置子智能体配置（builtinOverride 覆盖层）
+  SubagentUpdateBuiltin = '/ai/subagent/updateBuiltin',
 
   // info Notepad 编辑器 - 文件读写
   NotepadReadFile = '/notepad/read-file',

@@ -1,11 +1,12 @@
 // info 子智能体管理前端 API hooks
+import { useCallback } from 'react';
 import { useRequest } from '../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../consts/request';
 import type {
   SubagentListResponse,
-  CreateCustomSubagentParams,
-  UpdateCustomSubagentParams,
-  SubagentConfig,
+  CreateCustomAgentParams,
+  UpdateCustomAgentParams,
+  AgentConfig,
 } from '../../../../main/utils/aiRuntime/agents/subagents/types';
 
 // info 列出全部子智能体（自动拉取）
@@ -20,7 +21,7 @@ export const useSubagentList = () =>
 
 // info 创建自定义子智能体（手动触发）
 export const useSubagentCreate = () =>
-  useRequest<{ data: { agent: SubagentConfig } }, CreateCustomSubagentParams>(
+  useRequest<{ data: { agent: AgentConfig } }, CreateCustomAgentParams>(
     {
       url: NodeIPCServerUrl.SubagentCreate,
       method: 'post',
@@ -31,8 +32,8 @@ export const useSubagentCreate = () =>
 // info 更新自定义子智能体
 export const useSubagentUpdate = () =>
   useRequest<
-    { data: { agent: SubagentConfig } },
-    UpdateCustomSubagentParams
+    { data: { agent: AgentConfig } },
+    UpdateCustomAgentParams
   >(
     {
       url: NodeIPCServerUrl.SubagentUpdate,
@@ -116,3 +117,19 @@ export const useSubagentAvailableTools = () =>
     },
     { manual: false },
   );
+
+// info 更新预置子智能体配置（builtinOverride 覆盖层）
+export function useSubagentUpdateBuiltin() {
+  const [, run] = useRequest<AgentConfig, { agentId: string; patch: Partial<AgentConfig> }>({
+    url: NodeIPCServerUrl.SubagentUpdateBuiltin,
+    method: 'post',
+  });
+
+  return useCallback(
+    async (agentId: string, patch: Partial<AgentConfig>): Promise<AgentConfig> => {
+      const result = await run({ data: { agentId, patch } });
+      return result.data;
+    },
+    [run],
+  );
+}

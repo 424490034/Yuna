@@ -32,6 +32,8 @@ import { BuiltinSettingsModal } from './components/BuiltinSettingsModal';
 import { BuiltinConfigDialog } from './components/BuiltinConfigDialog';
 import { McpMarketModal } from './components/McpMarketModal';
 import { FilterBar } from './components/FilterBar';
+import { GlassCard } from '../ToolsManager/components/GlassCard';
+import { AnimatedList } from '../ToolsManager/components/AnimatedList';
 import type { FilterOption } from './components/FilterBar';
 import {
   useMcpList,
@@ -60,12 +62,14 @@ const Wrapper = styled.div`
   overflow: hidden;
 `;
 
-// info 页面头部
-const Header = styled.div`
+// info 页面头部（玻璃态卡片包裹）
+const Header = styled(GlassCard)`
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   padding: 24px 32px 16px;
+  margin: 16px 32px 0;
+  border-radius: 16px;
   flex-shrink: 0;
 `;
 
@@ -93,12 +97,14 @@ const EmptyWrapper = styled.div`
   flex: 1;
 `;
 
-// info 搜索过滤栏容器
-const SearchFilterBar = styled.div`
+// info 搜索过滤栏容器（玻璃态卡片包裹）
+const SearchFilterBar = styled(GlassCard)`
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 32px;
+  padding: 12px 32px;
+  margin: 12px 32px 0;
+  border-radius: 12px;
   flex-shrink: 0;
 `;
 
@@ -115,11 +121,12 @@ const FilterGroup = styled.div`
   margin-left: auto;
 `;
 
-// info 共享提示容器
-const ShareAlertContainer = styled.div`
-  padding: 0 32px 4px;
+// info 共享提示容器（玻璃态卡片包裹）
+const ShareAlertContainer = styled(GlassCard)`
+  padding: 8px 32px;
+  margin: 12px 32px 0;
+  border-radius: 12px;
   flex-shrink: 0;
-  margin-bottom: 12px;
 `;
 
 // info Tabs 容器 — 确保内容区域可滚动
@@ -145,6 +152,13 @@ const TabsWrapper = styled.div`
     height: 100%;
     overflow-y: auto;
   }
+`;
+
+// info 透明背景 Alert，用于玻璃态容器内
+const GlassAlert = styled(Alert)`
+  background: transparent;
+  border: none;
+  padding: 4px 12px;
 `;
 
 // info MCP Server 编辑模式
@@ -609,7 +623,13 @@ export const McpManagerPage: React.FC<McpManagerPageProps> = ({
         );
       }
 
-      return <ServerList>{cards}</ServerList>;
+      return (
+        <ServerList>
+          <AnimatedList className="mcp-server-animated-list">
+            {cards}
+          </AnimatedList>
+        </ServerList>
+      );
     },
     [
       runtimes,
@@ -628,7 +648,7 @@ export const McpManagerPage: React.FC<McpManagerPageProps> = ({
   return (
     <Wrapper>
       {/* 页面头部 */}
-      <Header>
+      <Header disableHover>
         <TitleSection>
           <Typography.Title level={4} style={{ margin: 0 }}>
             MCP
@@ -666,8 +686,8 @@ export const McpManagerPage: React.FC<McpManagerPageProps> = ({
       </Header>
 
       {/* OpenClaw 共享提示 */}
-      <ShareAlertContainer>
-        <Alert
+      <ShareAlertContainer disableHover>
+        <GlassAlert
           type="info"
           showIcon
           closable={false}
@@ -683,12 +703,11 @@ export const McpManagerPage: React.FC<McpManagerPageProps> = ({
               <Switch defaultChecked disabled size="small" />
             </Space>
           }
-          style={{ margin: 0, padding: '4px 12px' }}
         />
       </ShareAlertContainer>
 
       {/* 搜索与过滤 */}
-      <SearchFilterBar>
+      <SearchFilterBar disableHover>
         <StyledSearch
           allowClear
           placeholder="搜索 Server 名称或 ID..."
