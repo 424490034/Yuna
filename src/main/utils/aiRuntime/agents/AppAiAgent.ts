@@ -63,7 +63,7 @@ const appConfig: FeatureAgentConfig = {
   sessionConfig: DEFAULT_SESSION_CONFIG,
   subagentAccess: {
     callerAgentType: 'app',
-    resolveCallableSubagents: () => getSubagentRegistry().resolveCallableSubagents('app'),
+    resolveCallableSubagents: () => getSubagentRegistry().resolveCallableSubagents(),
   },
 };
 

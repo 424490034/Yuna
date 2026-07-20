@@ -22,6 +22,26 @@ import { createLanguageModel } from '../core/modelFactory';
 
 // info SystemAiAgent 单例类
 // info 保持与旧版 AIChat 兼容的契约，内部使用 AiRuntimeCore
+import { createSpawnSubagentTool } from '../../../ai/tools/builtins/SpawnSubagentTool';
+
+// info 注入 spawn_subagent 元工具到工具列表（避免重复注入）
+function injectSpawnSubagentTool(
+  rawTools?: Parameters<typeof createToolAdapter>[0],
+): Parameters<typeof createToolAdapter>[0] {
+  const tools = rawTools ?? [];
+  if (!tools.some((t) => t.name === 'spawn_subagent')) {
+    return [
+      ...tools,
+      createSpawnSubagentTool({
+        callerAgentType: 'system',
+        resourceId: 'default-user',
+        conversationId: 'default',
+        modelRef: null,
+      }),
+    ];
+  }
+  return tools;
+}
 export class SystemAiAgent {
   private static instance: SystemAiAgent | null = null;
 
@@ -237,13 +257,16 @@ export class SystemAiAgent {
       userMessage,
     });
 
+    // info F38: 注入 spawn_subagent 元工具，使主 Agent 能够调用子智能体
+    const enhancedRawTools = injectSpawnSubagentTool(rawTools);
+
     aiLogger.info('[SystemAiAgent] 开始流式对话');
 
     return this.core.streamChat({
       systemPrompt: enhancedSystemPrompt,
       userMessage,
       tools,
-      rawTools,
+      rawTools: enhancedRawTools,
       abortSignal: signal,
       contextMessages: finalContextMessages,
       runtimeConfigOverride,

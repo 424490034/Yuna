@@ -8,6 +8,7 @@ import { FontSize } from '../../../../../styles/FontSize';
 import { SkillSearchBar } from './SkillSearchBar';
 import { SkillCard } from './SkillCard';
 import { SkillDetailModal } from './SkillDetailModal';
+import { AnimatedList } from '../../ToolsManager/components/AnimatedList';
 import { useSkillInstall } from '../../../../openclaw/apis/skill';
 import { useSkillManagerInstall } from '../../../../../apis/aiRuntime/skillManager';
 import { useInstalledSkills } from '../hooks/useInstalledSkills';
@@ -189,16 +190,18 @@ export const SkillMarketView: React.FC<SkillMarketViewProps> = ({
         </EmptyWrapper>
       ) : (
         <CardGrid>
-          {skills.map((skill) => (
-            <SkillCard
-              key={skill.slug}
-              skill={skill}
-              installed={installedSlugs.has(skill.slug)}
-              installing={installingSet.has(skill.slug)}
-              onShowDetail={handleShowDetail}
-              onInstall={handleInstall}
-            />
-          ))}
+          <AnimatedList className="skill-market-animated-list">
+            {skills.map((skill) => (
+              <SkillCard
+                key={skill.slug}
+                skill={skill}
+                installed={installedSlugs.has(skill.slug)}
+                installing={installingSet.has(skill.slug)}
+                onShowDetail={handleShowDetail}
+                onInstall={handleInstall}
+              />
+            ))}
+          </AnimatedList>
         </CardGrid>
       )}
 

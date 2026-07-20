@@ -39,8 +39,3 @@ export const ProcessTitle = styled.div`
   align-items: center;
   width: 100%;
 `;
-
-/** 子智能体输出容器 */
-export const SubagentContainer = styled.div`
-  margin-bottom: ${Spacing.SM};
-`;

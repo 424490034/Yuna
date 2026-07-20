@@ -20,6 +20,8 @@ export interface SpawnSubagentToolOptions {
   conversationId: string;
   // info 主 Agent 当前模型引用（子智能体继承用）
   modelRef?: string | null;
+  // info 父 Agent 的禁用工具黑名单（子智能体继承用）
+  disabledTools?: string[];
 }
 
 // info 创建 spawn_subagent 元工具
@@ -54,15 +56,37 @@ export function createSpawnSubagentTool(options: SpawnSubagentToolOptions): AnyA
       }
 
       try {
-        // info 1. 权限校验
+        // info 1. 权限校验 — 使用 callableAsSubagent 字段
         const registry = getSubagentRegistry();
         await registry.load();  // info 确保已从磁盘加载
-        if (!registry.canCall(callerAgentType, agentId)) {
-          aiLogger.warn(`[spawn_subagent] 权限拒绝: ${callerAgentType} 无权调用 ${agentId}`);
+
+        const targetConfig = registry.getById(agentId);
+        if (!targetConfig) {
+          return JSON.stringify({ status: 'failed', error: '子智能体不存在' });
+        }
+
+        // info callableAsSubagent 未显式设置（undefined）时视为可调用
+        if (targetConfig.callableAsSubagent === false) {
+          aiLogger.warn(`[spawn_subagent] 权限拒绝: ${agentId} 未启用 callableAsSubagent`);
           return JSON.stringify({ status: 'failed', error: '无权调用该子智能体' });
         }
 
-        // info 2. 确保 Mastra 已初始化，获取子智能体
+        // info 预置子智能体额外检查全局禁用状态
+        if (targetConfig.source === 'builtin') {
+          const builtinStates = registry.getBuiltinStates();
+          if (!builtinStates[agentId]) {
+            aiLogger.warn(`[spawn_subagent] 权限拒绝: 预置子智能体 ${agentId} 已被禁用`);
+            return JSON.stringify({ status: 'failed', error: '无权调用该子智能体' });
+          }
+        }
+
+        // info 2. 计算有效禁用工具黑名单（父 Agent + 子 Agent 自身）
+        const parentDisabledTools = options.disabledTools ?? [];
+        const effectiveDisabledTools = [
+          ...new Set([...parentDisabledTools, ...(targetConfig.disabledTools ?? [])]),
+        ];
+
+        // info 3. 确保 Mastra 已初始化，获取子智能体
         await ensureMastra();
         const mastra = getMastra();
         const subAgent = mastra.getAgentById(agentId);
@@ -70,9 +94,6 @@ export function createSpawnSubagentTool(options: SpawnSubagentToolOptions): AnyA
         if (!subAgent) {
           return JSON.stringify({ status: 'failed', error: '子智能体不存在' });
         }
-
-        // info 3. 获取子智能体配置（用于 SubagentPart 中的名称）
-        const config = registry.getById(agentId);
 
         // info 4. 生成唯一 partId（前端 SubagentPart 路由标识）
         const partId = randomUUID();
@@ -82,7 +103,7 @@ export function createSpawnSubagentTool(options: SpawnSubagentToolOptions): AnyA
           agent: subAgent,
           config: {
             id: agentId,
-            name: config?.name ?? agentId,
+            name: targetConfig.name ?? agentId,
           },
           task,
           memory: {
@@ -90,15 +111,16 @@ export function createSpawnSubagentTool(options: SpawnSubagentToolOptions): AnyA
             // info 每次 delegation 独立 thread（记忆隔离）
             thread: `${agentId}:${partId}`,
           },
-          inheritedModel: config?.modelRef ?? modelRef ?? null,
+          inheritedModel: targetConfig.modelRef ?? modelRef ?? null,
           callerAgentType,
+          disabledTools: effectiveDisabledTools,
         });
 
         // info 6. 构建 SubagentPart JSON（前端渲染层解析）
         const subagentPart = {
           type: 'subagent',
           agentId,
-          agentName: config?.name ?? agentId,
+          agentName: targetConfig.name ?? agentId,
           task,
           status: result.status,
           parts: result.parts,

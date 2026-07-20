@@ -63,7 +63,7 @@ export function createEdgeAiAgent(): FeatureAgent {
     // info F38 子智能体调用上下文（edge 主 Agent 可调用的子智能体）
     subagentAccess: {
       callerAgentType: 'edge',
-      resolveCallableSubagents: () => getSubagentRegistry().resolveCallableSubagents('edge'),
+      resolveCallableSubagents: () => getSubagentRegistry().resolveCallableSubagents(),
     },
   };
 

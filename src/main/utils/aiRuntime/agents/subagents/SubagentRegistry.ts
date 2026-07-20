@@ -3,13 +3,13 @@
 // info 提供权限过滤的可调用清单（供主 Agent 提示词注入 + spawn_subagent 校验）
 
 import { randomUUID } from 'crypto';
-import type { FeatureAgentType } from '../../core/agentLifecycle';
 import type {
-  SubagentConfig,
-  CreateCustomSubagentParams,
-  UpdateCustomSubagentParams,
+  AgentConfig,
+  CreateCustomAgentParams,
+  UpdateCustomAgentParams,
 } from './types';
 import { BUILTIN_SUBAGENTS } from './builtinRegistry';
+import { getMergedConfig, loadOverrides } from './builtinOverride';
 import {
   loadCustomAgents,
   saveCustomAgents,
@@ -24,7 +24,7 @@ const SLUG_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 // info 子智能体注册中心
 export class SubagentRegistry {
   // info 自定义子智能体配置（内存缓存，持久化到 customAgents.json）
-  private customAgents: Map<string, SubagentConfig> = new Map();
+  private customAgents: Map<string, AgentConfig> = new Map();
 
   // info 预置子智能体禁用状态（持久化到 subagentSettings.json）
   private builtinDisabled: Set<string> = new Set();
@@ -40,6 +40,7 @@ export class SubagentRegistry {
     const [customAgents, builtinDisabled] = await Promise.all([
       loadCustomAgents(),
       loadBuiltinDisabled(),
+      loadOverrides(),
     ]);
     this.customAgents.clear();
     for (const agent of customAgents) {
@@ -53,7 +54,7 @@ export class SubagentRegistry {
   }
 
   // info 列出全部子智能体（预置在前 + 自定义在后）
-  listAll(): SubagentConfig[] {
+  listAll(): AgentConfig[] {
     return [...BUILTIN_SUBAGENTS, ...Array.from(this.customAgents.values())];
   }
 
@@ -66,23 +67,23 @@ export class SubagentRegistry {
     return states;
   }
 
-  // info 解析指定主 Agent 可调用的子智能体清单
-  // info 预置：enabled 的全部返回（不受 allowedCallers 限制）
-  // info 自定义：allowedCallers 为空或包含 callerAgentType 才返回
-  resolveCallableSubagents(callerAgentType: FeatureAgentType): SubagentConfig[] {
-    const result: SubagentConfig[] = [];
+  // info 解析可调用的子智能体清单（基于 callableAsSubagent 过滤）
+  // info 预置：从 builtinOverride 获取合并配置，未禁用且 callableAsSubagent !== false 的返回
+  // info 自定义：callableAsSubagent !== false 的返回
+  resolveCallableSubagents(): AgentConfig[] {
+    const result: AgentConfig[] = [];
 
-    // info 预置：未禁用的全部可调
+    // info 预置：从 builtinOverride 获取合并配置，未禁用且 callableAsSubagent !== false 的返回
     for (const builtin of BUILTIN_SUBAGENTS) {
-      if (!this.builtinDisabled.has(builtin.id)) {
-        result.push(builtin);
+      const merged = getMergedConfig(builtin.id) ?? builtin;
+      if (merged.callableAsSubagent !== false && !this.builtinDisabled.has(builtin.id)) {
+        result.push(merged);
       }
     }
 
-    // info 自定义：allowedCallers 为空（全部可调）或包含 caller
-    for (const agent of this.customAgents.values()) {
-      const allowed = agent.allowedCallers;
-      if (!allowed || allowed.length === 0 || allowed.includes(callerAgentType)) {
+    // info 自定义：callableAsSubagent !== false 的返回
+    for (const agent of Array.from(this.customAgents.values())) {
+      if (agent.callableAsSubagent !== false) {
         result.push(agent);
       }
     }
@@ -90,36 +91,36 @@ export class SubagentRegistry {
     return result;
   }
 
-  // info 按 ID 获取单个子智能体配置
-  getById(agentId: string): SubagentConfig | null {
-    // info 预置
+  // info 按 ID 获取单个子智能体配置（预置合并 builtinOverride 覆盖层）
+  getById(agentId: string): AgentConfig | null {
+    // info 先查自定义
+    const custom = this.customAgents.get(agentId);
+    if (custom) return custom;
+    // info 再查预置（合并覆盖层）
     const builtin = BUILTIN_SUBAGENTS.find((a) => a.id === agentId);
-    if (builtin) {
-      return builtin;
-    }
-    // info 自定义
-    return this.customAgents.get(agentId) ?? null;
+    if (!builtin) return null;
+    return getMergedConfig(agentId) ?? builtin;
   }
 
-  // info 校验调用权限（spawn_subagent 执行前置校验）
-  canCall(callerAgentType: FeatureAgentType, agentId: string): boolean {
+  // info 校验调用权限（基于 callableAsSubagent + 禁用状态）
+  canCall(agentId: string): boolean {
     const agent = this.getById(agentId);
     if (!agent) {
       return false;
     }
 
-    // info 预置：未禁用即可调
+    // info 预置：未禁用且 callableAsSubagent 不为 false
     if (agent.source === 'builtin') {
-      return !this.builtinDisabled.has(agentId);
+      const merged = getMergedConfig(agentId) ?? agent;
+      return merged.callableAsSubagent !== false && !this.builtinDisabled.has(agentId);
     }
 
-    // info 自定义：allowedCallers 为空（全部可调）或包含 caller
-    const allowed = agent.allowedCallers;
-    return !allowed || allowed.length === 0 || allowed.includes(callerAgentType);
+    // info 自定义：callableAsSubagent 不为 false
+    return agent.callableAsSubagent !== false;
   }
 
   // info 创建自定义子智能体（slug 去重 + 格式校验）
-  async createCustom(params: CreateCustomSubagentParams): Promise<SubagentConfig> {
+  async create(params: CreateCustomAgentParams): Promise<AgentConfig> {
     await this.load();
 
     // info 字段校验
@@ -132,18 +133,27 @@ export class SubagentRegistry {
     }
 
     const now = Date.now();
-    const agent: SubagentConfig = {
+    const agent: AgentConfig = {
       id,
       name: params.name,
       source: 'custom',
+      avatar: params.avatar ?? '🤖',
+      description: params.description,
       systemPrompt: params.systemPrompt,
       whenToCall: params.whenToCall,
-      tools: params.tools,
-      mcpServers: params.mcpServers,
-      mcpMode: params.mcpMode,
       modelRef: params.modelRef ?? null,
+      planModelRef: params.planModelRef ?? null,
+      smallModelRef: params.smallModelRef ?? null,
+      permissionMode: params.permissionMode ?? 'default',
+      callableAsSubagent: params.callableAsSubagent ?? true,
+      apiCallable: params.apiCallable ?? false,
+      heartbeatEnabled: params.heartbeatEnabled ?? false,
+      heartbeatInterval: params.heartbeatInterval,
       memory: params.memory,
-      allowedCallers: params.allowedCallers,
+      disabledTools: params.disabledTools ?? [],
+      mcps: params.mcps ?? [],
+      envVars: params.envVars,
+      maxTurns: params.maxTurns,
       createdAt: now,
       updatedAt: now,
     };
@@ -155,7 +165,7 @@ export class SubagentRegistry {
   }
 
   // info 更新自定义子智能体（slug 不可改）
-  async updateCustom(params: UpdateCustomSubagentParams): Promise<SubagentConfig> {
+  async update(params: UpdateCustomAgentParams): Promise<AgentConfig> {
     await this.load();
 
     const { agentId, patch } = params;
@@ -168,7 +178,7 @@ export class SubagentRegistry {
     }
 
     // info 合并更新（id/source/createdAt 不可改）
-    const updated: SubagentConfig = {
+    const updated: AgentConfig = {
       ...existing,
       ...patch,
       id: existing.id,
@@ -217,7 +227,7 @@ export class SubagentRegistry {
   }
 
   // info 创建参数校验
-  private validateCreateParams(params: CreateCustomSubagentParams): void {
+  private validateCreateParams(params: CreateCustomAgentParams): void {
     if (!params.name?.trim()) {
       throw new Error('名称不能为空');
     }
@@ -230,8 +240,8 @@ export class SubagentRegistry {
     if (!params.whenToCall?.trim()) {
       throw new Error('何时调用不能为空');
     }
-    if (!params.tools || params.tools.length === 0) {
-      throw new Error('工具白名单不能为空');
+    if (!params.systemPrompt?.trim()) {
+      throw new Error('系统提示词不能为空');
     }
   }
 

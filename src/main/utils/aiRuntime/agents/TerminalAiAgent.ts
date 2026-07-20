@@ -70,7 +70,7 @@ const terminalConfig: FeatureAgentConfig = {
   subagentAccess: {
     callerAgentType: 'terminal',
     resolveCallableSubagents: () =>
-      getSubagentRegistry().resolveCallableSubagents('terminal'),
+      getSubagentRegistry().resolveCallableSubagents(),
   },
 };
 

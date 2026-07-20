@@ -1,13 +1,12 @@
-// info 预置子智能体卡片 — 查看详情 + 启用/禁用 Switch
+// info 预置子智能体卡片 — 查看详情 + 编辑
 import React, { useCallback } from 'react';
 import styled from 'styled-components';
-import { Button, Switch } from 'antd';
-import { RobotOutlined } from '@ant-design/icons';
+import { Button, Tag } from 'antd';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import type { SubagentConfig } from '../../../../../../../main/utils/aiRuntime/agents/subagents/types';
 
-const Card = styled.div<{ $disabled?: boolean }>`
+const Card = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -15,7 +14,6 @@ const Card = styled.div<{ $disabled?: boolean }>`
   border-radius: 12px;
   border: 1px solid ${Color.BorderColorTwo};
   background: rgba(255, 255, 255, 0.5);
-  opacity: ${(props) => (props.$disabled ? 0.5 : 1)};
   transition: all 0.2s;
 `;
 
@@ -23,6 +21,18 @@ const Info = styled.div`
   display: flex;
   align-items: center;
   gap: 12px;
+`;
+
+const Avatar = styled.span`
+  font-size: 28px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: ${Color.PrimaryLight};
 `;
 
 const Meta = styled.div`
@@ -42,6 +52,13 @@ const AgentId = styled.span`
   color: ${Color.TextSecondary};
 `;
 
+const InfoRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+`;
+
 const Desc = styled.span`
   font-size: ${FontSize.XSmall};
   color: ${Color.TextDesc};
@@ -59,49 +76,39 @@ const Actions = styled.div`
 
 interface BuiltinAgentCardProps {
   agent: SubagentConfig;
-  enabled: boolean;
-  onToggle: (agentId: string, enabled: boolean) => Promise<void>;
+  onEdit: (agent: SubagentConfig) => void;
   onShowDetail: (agent: SubagentConfig) => void;
 }
 
 export const BuiltinAgentCard: React.FC<BuiltinAgentCardProps> = ({
   agent,
-  enabled,
-  onToggle,
+  onEdit,
   onShowDetail,
 }) => {
-  const handleToggle = useCallback(
-    (checked: boolean) => {
-      onToggle(agent.id, checked);
-    },
-    [agent.id, onToggle],
-  );
-
-  const handleShowDetail = useCallback(() => {
-    onShowDetail(agent);
-  }, [agent, onShowDetail]);
+  const handleEdit = useCallback(() => onEdit(agent), [agent, onEdit]);
+  const handleShowDetail = useCallback(() => onShowDetail(agent), [agent, onShowDetail]);
 
   return (
-    <Card $disabled={!enabled}>
+    <Card>
       <Info>
-        <RobotOutlined style={{ fontSize: 24, color: Color.Primary }} />
+        <Avatar>{agent.avatar || '🤖'}</Avatar>
         <Meta>
           <AgentName>{agent.name}</AgentName>
           <AgentId>{agent.id}</AgentId>
           <Desc title={agent.whenToCall}>{agent.whenToCall}</Desc>
+          <InfoRow>
+            {agent.callableAsSubagent && (
+              <Tag color="blue" style={{ fontSize: 11, lineHeight: '18px' }}>子</Tag>
+            )}
+            <span style={{ color: Color.TextSecondary, fontSize: FontSize.XSmall }}>
+              禁用工具：{agent.disabledTools.length} 个
+            </span>
+          </InfoRow>
         </Meta>
       </Info>
       <Actions>
-        <span style={{ color: Color.TextSecondary, fontSize: FontSize.XSmall }}>
-          工具：{agent.tools.length} 个
-        </span>
         <Button size="small" type="link" onClick={handleShowDetail}>详情</Button>
-        <Switch
-          checked={enabled}
-          onChange={handleToggle}
-          checkedChildren="启用"
-          unCheckedChildren="禁用"
-        />
+        <Button size="small" onClick={handleEdit}>编辑</Button>
       </Actions>
     </Card>
   );

@@ -14,25 +14,17 @@ import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../styles/FontWeight';
+import { FloatingCard } from '../../ToolsManager/components/FloatingCard';
 import type { SkillItem } from '../../../../../apis/aiRuntime/skillManager';
 
-// info 卡片容器（行式布局）
-const CardWrapper = styled.div`
+// info 浮动卡片容器（行式布局）
+const CardWrapper = styled(FloatingCard)`
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 16px 20px;
   border-radius: 12px;
-  border: 1px solid ${Color.BorderColorTwo};
-  background: rgba(255, 255, 255, 0.6);
-  backdrop-filter: blur(10px);
-  transition: all 0.2s ease;
   gap: 16px;
-
-  &:hover {
-    border-color: ${Color.BorderPrimary};
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-  }
 `;
 
 // info 左侧信息区

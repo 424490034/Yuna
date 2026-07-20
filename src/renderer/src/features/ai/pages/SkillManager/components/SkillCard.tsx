@@ -12,26 +12,17 @@ import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../styles/FontWeight';
+import { FloatingCard } from '../../ToolsManager/components/FloatingCard';
 import type { MarketSkill } from '../../../../../apis/aiRuntime/skillManager';
 
-// info 卡片容器
-const CardWrapper = styled.div`
+// info 浮动卡片容器
+const CardWrapper = styled(FloatingCard)`
   display: flex;
   flex-direction: column;
   padding: 20px;
   border-radius: 16px;
-  border: 1px solid ${Color.BorderColorTwo};
-  background: rgba(255, 255, 255, 0.6);
-  backdrop-filter: blur(10px);
   cursor: pointer;
-  transition: all 0.2s ease;
   gap: 12px;
-
-  &:hover {
-    border-color: ${Color.Primary};
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
-    transform: translateY(-2px);
-  }
 `;
 
 // info 卡片头部（图标 + 名称区）

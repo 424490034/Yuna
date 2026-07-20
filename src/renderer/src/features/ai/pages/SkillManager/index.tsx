@@ -12,6 +12,7 @@ import { SkillInstalledView } from './components/SkillInstalledView';
 import { InstallFromUrlModal } from './components/InstallFromUrlModal';
 import { useSkillMarket } from './hooks/useSkillMarket';
 import { useInstalledSkills } from './hooks/useInstalledSkills';
+import { GlassCard } from '../ToolsManager/components/GlassCard';
 import type { SkillViewTab } from './types';
 
 // info 主容器
@@ -25,12 +26,15 @@ const Wrapper = styled.div`
   overflow: hidden;
 `;
 
-// info 页面头部
-const Header = styled.div`
+// info 页面头部（玻璃态卡片包裹）
+const Header = styled(GlassCard)`
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   padding: 24px 32px 16px;
+  margin: 0 32px;
+  margin-top: 16px;
+  border-radius: 16px;
   flex-shrink: 0;
 `;
 
@@ -64,17 +68,14 @@ const Actions = styled.div`
   gap: 10px;
 `;
 
-// info 继承开关卡片
-const InheritCard = styled.div`
+// info 继承开关卡片（玻璃态卡片包裹）
+const InheritCard = styled(GlassCard)`
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 12px 32px;
-  margin: 0 32px;
+  margin: 12px 32px 0;
   border-radius: 12px;
-  border: 1px solid ${Color.BorderColorTwo};
-  background: rgba(255, 255, 255, 0.5);
-  backdrop-filter: blur(10px);
   flex-shrink: 0;
 `;
 
@@ -99,14 +100,15 @@ const InheritDesc = styled.span`
   margin-left: 4px;
 `;
 
-// info 内部 Tab 切换栏
-const TabBar = styled.div`
+// info 内部 Tab 切换栏（玻璃态卡片包裹）
+const TabBar = styled(GlassCard)`
   display: flex;
   align-items: center;
   gap: 0;
   padding: 0 32px;
-  margin-top: 12px;
+  margin: 12px 32px 0;
   border-bottom: 1px solid ${Color.BorderColor};
+  border-radius: 16px 16px 0 0;
   flex-shrink: 0;
 `;
 
@@ -189,7 +191,7 @@ export const SkillManagerPage: React.FC = () => {
   return (
     <Wrapper>
       {/* 页面头部 */}
-      <Header>
+      <Header disableHover>
         <TitleSection>
           <Title>Skills</Title>
           <Subtitle>发现和安装 AI 能力扩展</Subtitle>
@@ -206,7 +208,7 @@ export const SkillManagerPage: React.FC = () => {
       </Header>
 
       {/* 继承开关 */}
-      <InheritCard>
+      <InheritCard disableHover>
         <InheritInfo>
           <InheritLabel>
             🔗 继承 OpenClaw 内置 Skills
@@ -230,7 +232,7 @@ export const SkillManagerPage: React.FC = () => {
       </InheritCard>
 
       {/* 内部 Tab 切换 */}
-      <TabBar>
+      <TabBar disableHover>
         <TabItem
           $active={activeTab === 'installed'}
           onClick={() => handleTabChange('installed')}

@@ -63,7 +63,7 @@ describe('adaptAgentToolsToMastra - mcpMode', () => {
   ];
 
   it('mcpMode=auto + 空白名单 应包含全部 MCP 工具', () => {
-    const result = adaptAgentToolsToMastra(baseTools, undefined, undefined, 'auto');
+    const result = adaptAgentToolsToMastra(baseTools, undefined, undefined, undefined, 'auto');
     expect(Object.keys(result)).toEqual([
       'read_file',
       'write_file',
@@ -74,7 +74,7 @@ describe('adaptAgentToolsToMastra - mcpMode', () => {
   });
 
   it('mcpMode=auto + mcpWhitelist 应仅包含白名单内的 MCP 工具', () => {
-    const result = adaptAgentToolsToMastra(baseTools, undefined, ['server-a'], 'auto');
+    const result = adaptAgentToolsToMastra(baseTools, undefined, undefined, ['server-a'], 'auto');
     expect(Object.keys(result)).toEqual([
       'read_file',
       'write_file',
@@ -84,7 +84,7 @@ describe('adaptAgentToolsToMastra - mcpMode', () => {
   });
 
   it('mcpMode=manual + 空白名单 应排除全部 MCP 工具', () => {
-    const result = adaptAgentToolsToMastra(baseTools, undefined, [], 'manual');
+    const result = adaptAgentToolsToMastra(baseTools, undefined, undefined, [], 'manual');
     expect(Object.keys(result)).toEqual([
       'read_file',
       'write_file',
@@ -92,7 +92,7 @@ describe('adaptAgentToolsToMastra - mcpMode', () => {
   });
 
   it('mcpMode=manual + 白名单 应仅包含白名单内的 MCP 工具', () => {
-    const result = adaptAgentToolsToMastra(baseTools, undefined, ['server-b'], 'manual');
+    const result = adaptAgentToolsToMastra(baseTools, undefined, undefined, ['server-b'], 'manual');
     expect(Object.keys(result)).toEqual([
       'read_file',
       'write_file',
@@ -101,7 +101,7 @@ describe('adaptAgentToolsToMastra - mcpMode', () => {
   });
 
   it('mcpMode=disabled 应排除全部 MCP 工具', () => {
-    const result = adaptAgentToolsToMastra(baseTools, undefined, ['server-a', 'server-b'], 'disabled');
+    const result = adaptAgentToolsToMastra(baseTools, undefined, undefined, ['server-a', 'server-b'], 'disabled');
     expect(Object.keys(result)).toEqual([
       'read_file',
       'write_file',
@@ -109,7 +109,7 @@ describe('adaptAgentToolsToMastra - mcpMode', () => {
   });
 
   it('mcpMode=undefined（向后兼容）应等同于 auto', () => {
-    const result = adaptAgentToolsToMastra(baseTools, undefined, undefined, undefined);
+    const result = adaptAgentToolsToMastra(baseTools, undefined, undefined, undefined, undefined);
     expect(Object.keys(result)).toEqual([
       'read_file',
       'write_file',
@@ -120,7 +120,7 @@ describe('adaptAgentToolsToMastra - mcpMode', () => {
   });
 
   it('mcpMode=undefined + mcpWhitelist 应仍按白名单过滤', () => {
-    const result = adaptAgentToolsToMastra(baseTools, undefined, ['server-a'], undefined);
+    const result = adaptAgentToolsToMastra(baseTools, undefined, undefined, ['server-a'], undefined);
     expect(Object.keys(result)).toEqual([
       'read_file',
       'write_file',
@@ -133,6 +133,7 @@ describe('adaptAgentToolsToMastra - mcpMode', () => {
     const result = adaptAgentToolsToMastra(
       baseTools,
       ['read_file', 'mcp__server-a__search'],
+      undefined,
       undefined,
       'auto',
     );
@@ -148,12 +149,12 @@ describe('adaptAgentToolsToMastra - mcpMode', () => {
       ...baseTools,
       createRegularTool('spawn_subagent'),
     ];
-    const result = adaptAgentToolsToMastra(toolsWithSpawn, undefined, undefined, 'auto');
+    const result = adaptAgentToolsToMastra(toolsWithSpawn, undefined, undefined, undefined, 'auto');
     expect(result['spawn_subagent']).toBeUndefined();
   });
 
   it('mcpMode=manual + 白名单含不存在的 server 应排除所有 MCP 工具', () => {
-    const result = adaptAgentToolsToMastra(baseTools, undefined, ['nonexistent-server'], 'manual');
+    const result = adaptAgentToolsToMastra(baseTools, undefined, undefined, ['nonexistent-server'], 'manual');
     expect(Object.keys(result)).toEqual([
       'read_file',
       'write_file',

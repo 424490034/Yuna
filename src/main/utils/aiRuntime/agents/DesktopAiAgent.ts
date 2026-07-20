@@ -7,6 +7,7 @@ import { createSingleton } from './shared/singleton';
 import { DEFAULT_SESSION_CONFIG } from './shared/featureAgent';
 import { buildDesktopSystemPrompt } from './desktop/desktopPrompt';
 import { getDesktopAiTools } from './desktop/desktopTools';
+import { getSubagentRegistry } from './subagents/SubagentRegistry';
 
 // info Desktop FeatureAgent 配置
 const desktopConfig: FeatureAgentConfig = {
@@ -16,6 +17,11 @@ const desktopConfig: FeatureAgentConfig = {
   getTools: () => getDesktopAiTools(),
   buildUserMessage: (params) => params.message,
   sessionConfig: DEFAULT_SESSION_CONFIG,
+  // info F38 子智能体调用上下文（desktop 主 Agent 可调用的子智能体）
+  subagentAccess: {
+    callerAgentType: 'desktop',
+    resolveCallableSubagents: () => getSubagentRegistry().resolveCallableSubagents(),
+  },
 };
 
 // info 创建 DesktopAiAgent

@@ -1,8 +1,6 @@
 // info 子智能体统一类型定义
 // info 预置（builtin）+ 用户自定义（custom）共用此类型，差异通过 source 字段区分
 
-import type { FeatureAgentType } from '../../core/agentLifecycle';
-
 // info 子智能体来源类型
 export type SubagentSource = 'builtin' | 'custom';
 
@@ -18,36 +16,66 @@ export interface SubagentMemoryConfig {
   semanticRecall?: boolean;
 }
 
+// info 权限模式
+export type PermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan';
+
+/** @deprecated 使用 PermissionMode */
 // info MCP 模式：auto=自动(默认)，manual=手动选择，disabled=禁用
 export type McpMode = 'auto' | 'manual' | 'disabled';
 
-// info 子智能体统一配置接口
-// info 预置与自定义共用，tools/modelRef/allowedCallers 字段语义见架构设计文档
-export interface SubagentConfig {
+// info Agent 统一配置接口
+// info 预置与自定义共用，包含 22 个字段，涵盖 Basic / Prompt / Tools / Advanced 四个 Tab
+export interface AgentConfig {
   // info 唯一标识（builtin:xxx / custom:xxx）
   id: string;
   // info 显示名称
   name: string;
   // info 来源
   source: SubagentSource;
+
+  // Basic Tab
+  // info 头像（默认 '🤖'）
+  avatar: string;
+  // info 描述（可选）
+  description?: string;
   // info 系统提示词
   systemPrompt: string;
-  // info 何时调用（供主 Agent 判断调用时机，Mastra Agent 的 description）
-  whenToCall: string;
-  // info 工具白名单（继承主 Agent 工具池后裁剪，空=继承全部）
-  tools: string[];
-  // info MCP 服务器白名单（继承主 Agent MCP 工具后过滤，空=继承全部 MCP 工具）
-  mcpServers?: string[];
-  // info MCP 模式（auto=自动包含全部/按白名单过滤，manual=仅白名单，disabled=禁用全部）
-  mcpMode?: McpMode;
   // info 模型引用（null = 运行时继承主 Agent 当前模型）
   modelRef: string | null;
+  // info 规划模型引用（null = 不启用规划模式）
+  planModelRef?: string | null;
+  // info 小模型引用（null = 不启用小模型加速）
+  smallModelRef?: string | null;
+  // info 权限模式
+  permissionMode: PermissionMode;
+  // info 是否可作为子智能体被调用（替代 allowedCallers），默认 true
+  callableAsSubagent: boolean;
+  // info 是否可通过 API 调用，默认 false
+  apiCallable: boolean;
+  // info 是否启用心跳检测，默认 false
+  heartbeatEnabled: boolean;
+  // info 心跳检测间隔（秒）
+  heartbeatInterval?: number;
+
+  // Prompt Tab
+  // info 何时调用（供主 Agent 判断调用时机，Mastra Agent 的 description）
+  whenToCall: string;
   // info 记忆配置（可选，默认全开）
   memory?: SubagentMemoryConfig;
 
-  // info ── 以下字段仅 custom 来源有效 ──
-  // info 调用权限：允许调用本子智能体的主 Agent 列表（空=全部主 Agent 可调）
-  allowedCallers?: FeatureAgentType[];
+  // Tools Tab
+  // info 禁用工具黑名单（空 = 不限制），默认 []
+  disabledTools: string[];
+  // info MCP 工具列表（替代 mcpServers + mcpMode），默认 []
+  mcps: string[];
+
+  // Advanced Tab
+  // info 环境变量
+  envVars?: Record<string, string>;
+  // info 最大对话轮次
+  maxTurns?: number;
+
+  // 元数据
   // info 创建时间戳
   createdAt?: number;
   // info 更新时间戳
@@ -62,36 +90,54 @@ export interface BuiltinSubagentState {
   enabled: boolean;
 }
 
-// info 创建自定义子智能体参数
-export interface CreateCustomSubagentParams {
+// info 创建自定义 Agent 参数
+export interface CreateCustomAgentParams {
   // info 显示名称（≤20）
   name: string;
-  // info 系统提示词（≤10000）
-  systemPrompt: string;
   // info 英文标识（≤50，运行时加 custom: 前缀）
   slug: string;
+  // info 头像（默认 '🤖'）
+  avatar?: string;
+  // info 描述（可选）
+  description?: string;
+  // info 系统提示词（≤10000）
+  systemPrompt: string;
   // info 何时调用（≤5000）
   whenToCall: string;
-  // info 工具白名单
-  tools: string[];
-  // info MCP 服务器白名单
-  mcpServers?: string[];
-  // info MCP 模式（auto=自动，manual=手动选择，disabled=禁用）
-  mcpMode?: McpMode;
   // info 模型引用（null = 继承主 Agent）
   modelRef?: string | null;
-  // info 调用权限（空=全部可调）
-  allowedCallers?: FeatureAgentType[];
+  // info 规划模型引用
+  planModelRef?: string | null;
+  // info 小模型引用
+  smallModelRef?: string | null;
+  // info 权限模式（默认 'default'）
+  permissionMode?: PermissionMode;
+  // info 是否可作为子智能体被调用（默认 true）
+  callableAsSubagent?: boolean;
+  // info 是否可通过 API 调用（默认 false）
+  apiCallable?: boolean;
+  // info 是否启用心跳检测（默认 false）
+  heartbeatEnabled?: boolean;
+  // info 心跳检测间隔（秒）
+  heartbeatInterval?: number;
+  // info 禁用工具黑名单（默认 []）
+  disabledTools?: string[];
+  // info MCP 工具列表（默认 []）
+  mcps?: string[];
+  // info 环境变量
+  envVars?: Record<string, string>;
+  // info 最大对话轮次
+  maxTurns?: number;
   // info 记忆配置
   memory?: SubagentMemoryConfig;
 }
 
-// info 更新自定义子智能体参数
-export interface UpdateCustomSubagentParams {
-  // info 子智能体 ID（custom:xxx）
+// info 更新自定义 Agent 参数
+export interface UpdateCustomAgentParams {
+  // info Agent ID（custom:xxx）
   agentId: string;
   // info 更新字段（部分更新，slug 不可改）
-  patch: Partial<Omit<SubagentConfig, 'id' | 'source' | 'createdAt'>>;
+  patch: Partial<Omit<AgentConfig, 'id' | 'source' | 'createdAt'>>;
 }
 
 // info 列出全部子智能体响应
@@ -119,3 +165,14 @@ export interface SpawnSubagentResult {
   // info 错误信息（status=failed 时）
   error?: string;
 }
+
+// ── 向后兼容的类型别名 ──
+
+/** @deprecated 使用 AgentConfig */
+export type SubagentConfig = AgentConfig;
+
+/** @deprecated 使用 CreateCustomAgentParams */
+export type CreateCustomSubagentParams = CreateCustomAgentParams;
+
+/** @deprecated 使用 UpdateCustomAgentParams */
+export type UpdateCustomSubagentParams = UpdateCustomAgentParams;

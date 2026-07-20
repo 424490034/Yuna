@@ -5,6 +5,7 @@ import { Tabs, Typography, message } from 'antd';
 import { SkillManagerPage } from '../SkillManager';
 import { McpManagerPage } from '../McpManager';
 import { FontSize } from '../../../../styles/FontSize';
+import { GlassCard } from './components/GlassCard';
 
 // info 主容器
 const Wrapper = styled.div`
@@ -17,20 +18,24 @@ const Wrapper = styled.div`
   overflow: hidden;
 `;
 
-// info 页面头部
-const Header = styled.div`
+// info 页面头部（玻璃态卡片包裹）
+const Header = styled(GlassCard)`
   display: flex;
   flex-direction: column;
-  padding: 24px 32px 0;
+  padding: 24px 32px 16px;
+  margin: 16px 32px 0;
+  border-radius: 16px;
   flex-shrink: 0;
 `;
 
-// info Tabs 容器
-const TabsContainer = styled.div`
+// info Tabs 容器（玻璃态卡片包裹）
+const TabsContainer = styled(GlassCard)`
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  padding: 0 32px;
+  margin: 12px 32px 16px;
+  padding: 0 16px;
+  border-radius: 16px;
 
   .ant-tabs {
     height: 100%;
@@ -99,7 +104,7 @@ export const ToolsManagerPage: React.FC = () => {
   return (
     <Wrapper>
       {/* 页面头部 */}
-      <Header>
+      <Header disableHover>
         <Typography.Title level={4} style={{ margin: 0 }}>
           工具管理
         </Typography.Title>
@@ -112,7 +117,7 @@ export const ToolsManagerPage: React.FC = () => {
       </Header>
 
       {/* Tab 切换 */}
-      <TabsContainer>
+      <TabsContainer disableHover>
         <Tabs
           activeKey={activeTab}
           onChange={handleTabChange}

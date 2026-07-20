@@ -51,6 +51,12 @@ export const WhiteColor = {
   WinBorderColor: 'var(--dsb-col)',
   TextSecondary: '#747C92',
   WhiteLucency: 'rgba(255,255,255,0.5)',
+  // info 玻璃拟态卡片背景与边框
+  GlassBackground: 'rgba(255, 255, 255, 0.55)',
+  GlassBorder: 'rgba(255, 255, 255, 0.35)',
+  // info 浮动卡片阴影
+  CardShadow: 'rgba(0, 0, 0, 0.06)',
+  CardHoverShadow: 'rgba(0, 0, 0, 0.1)',
   InputBorder: '#F7F8FD',
   WhiteBg: '#FFF',
   GreenOne: '#21c990',
@@ -180,6 +186,12 @@ export const DarkColor: Record<keyof typeof WhiteColor, string> = {
   WinBorderColor: 'var(--dsb-col)',
   TextSecondary: '#747C92',
   WhiteLucency: 'rgba(255,255,255,0.5)',
+  // info 玻璃拟态卡片背景与边框
+  GlassBackground: 'rgba(30, 30, 30, 0.55)',
+  GlassBorder: 'rgba(255, 255, 255, 0.15)',
+  // info 浮动卡片阴影
+  CardShadow: 'rgba(0, 0, 0, 0.06)',
+  CardHoverShadow: 'rgba(0, 0, 0, 0.1)',
   GreenOne: '#21c990',
   Success: '#21c990',
   Warning: '#f9c047',
@@ -307,6 +319,12 @@ export const ThemeColor: Record<keyof typeof WhiteColor, string> = {
   /* 交互色 */
   MenuBackground: 'hsl(var(--card) / 0.5)',
   WhiteLucency: 'hsl(var(--card) / 0.5)',
+  // info 玻璃拟态卡片背景与边框
+  GlassBackground: 'hsl(var(--card) / 0.55)',
+  GlassBorder: 'hsl(var(--border) / 0.5)',
+  // info 浮动卡片阴影
+  CardShadow: 'rgba(0, 0, 0, 0.06)',
+  CardHoverShadow: 'rgba(0, 0, 0, 0.1)',
   DisableColor: 'hsl(var(--foreground) / 0.5)',
   DisableBackground: 'hsl(var(--muted))',
   Transparent: 'transparent',
