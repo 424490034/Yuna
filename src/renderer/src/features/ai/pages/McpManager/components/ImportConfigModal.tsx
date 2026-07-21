@@ -253,16 +253,6 @@ export const ImportConfigModal: React.FC<ImportConfigModalProps> = ({
     }
   }, [selectedFile, uploadPackage, onRefresh, onClose]);
 
-  // info 包上传栏自定义样式
-  const uploadDraggerProps = {
-    name: 'file',
-    multiple: false,
-    accept: '.dxt,.mcpb',
-    showUploadList: false,
-    beforeUpload: handleFileSelect as (file: File) => boolean,
-    disabled: importing,
-  };
-
   // info Tab 配置
   const tabItems = useMemo(
     () => [
@@ -350,7 +340,14 @@ export const ImportConfigModal: React.FC<ImportConfigModalProps> = ({
             </Description>
             <ScrollableBody>
               {/* 拖拽上传区域 */}
-              <Dragger {...uploadDraggerProps}>
+              <Dragger
+                name="file"
+                multiple={false}
+                accept=".dxt,.mcpb"
+                showUploadList={false}
+                beforeUpload={handleFileSelect as (file: File) => boolean}
+                disabled={importing}
+              >
                 <p className="ant-upload-drag-icon">
                   <InboxOutlined />
                 </p>
@@ -390,7 +387,7 @@ export const ImportConfigModal: React.FC<ImportConfigModalProps> = ({
       results,
       selectedFile,
       packageInfo,
-      uploadDraggerProps,
+      handleFileSelect,
     ],
   );
 

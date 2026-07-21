@@ -26,6 +26,20 @@ import AIKnowledgeItemListFunc from '../../server/ai/knowledge/itemList';
 import AIKnowledgeChunkListFunc from '../../server/ai/knowledge/chunkList';
 import AIKnowledgeReindexFunc from '../../server/ai/knowledge/reindex';
 import AIKnowledgeItemStatsFunc from '../../server/ai/knowledge/itemStats';
+import AIKnowledgeItemAddFunc from '../../server/ai/knowledge/itemAdd';
+import AIKnowledgeItemDelFunc from '../../server/ai/knowledge/itemDel';
+import AIKnowledgeRestoreFunc from '../../server/ai/knowledge/restore';
+import AIKnowledgeConflictDetectFunc from '../../server/ai/knowledge/conflictDetect';
+import AIKnowledgeSearchFunc from '../../server/ai/knowledge/search';
+import AIKnowledgeProgressFunc from '../../server/ai/knowledge/progress';
+import AIKnowledgeOcrFunc from '../../server/ai/knowledge/ocr';
+import * as AIKnowledgeGroupFunc from '../../server/ai/knowledge/group';
+
+import AIKnowledgeVectorModelListFunc from '../../server/ai/knowledge/vectorModel/list';
+import AIKnowledgeVectorModelCreateFunc from '../../server/ai/knowledge/vectorModel/create';
+import AIKnowledgeVectorModelEditFunc from '../../server/ai/knowledge/vectorModel/edit';
+import AIKnowledgeVectorModelDelFunc from '../../server/ai/knowledge/vectorModel/del';
+import AIKnowledgeVectorModelTestFunc from '../../server/ai/knowledge/vectorModel/test';
 
 import * as AIKKFunc from '../../server/ai/aiKK';
 
@@ -183,6 +197,24 @@ export default {
   [NodeIPCServerUrl.AIKnowledgeChunkList]: AIKnowledgeChunkListFunc,
   [NodeIPCServerUrl.AIKnowledgeReindex]: AIKnowledgeReindexFunc,
   [NodeIPCServerUrl.AIKnowledgeItemStats]: AIKnowledgeItemStatsFunc,
+  [NodeIPCServerUrl.AIKnowledgeItemAdd]: AIKnowledgeItemAddFunc,
+  [NodeIPCServerUrl.AIKnowledgeItemDel]: AIKnowledgeItemDelFunc,
+  [NodeIPCServerUrl.AIKnowledgeRestore]: AIKnowledgeRestoreFunc,
+  [NodeIPCServerUrl.AIKnowledgeConflictDetect]: AIKnowledgeConflictDetectFunc,
+  [NodeIPCServerUrl.AIKnowledgeSearch]: AIKnowledgeSearchFunc,
+  [NodeIPCServerUrl.AIKnowledgeProgress]: AIKnowledgeProgressFunc,
+  [NodeIPCServerUrl.AIKnowledgeOcr]: AIKnowledgeOcrFunc,
+  [NodeIPCServerUrl.AIKnowledgeGroupCreate]: AIKnowledgeGroupFunc.createGroup,
+  [NodeIPCServerUrl.AIKnowledgeGroupList]: AIKnowledgeGroupFunc.listGroup,
+  [NodeIPCServerUrl.AIKnowledgeGroupRename]: AIKnowledgeGroupFunc.renameGroup,
+  [NodeIPCServerUrl.AIKnowledgeGroupDelete]: AIKnowledgeGroupFunc.deleteGroup,
+
+  // 向量模型配置管理
+  [NodeIPCServerUrl.AIKnowledgeVectorModelList]: AIKnowledgeVectorModelListFunc,
+  [NodeIPCServerUrl.AIKnowledgeVectorModelCreate]: AIKnowledgeVectorModelCreateFunc,
+  [NodeIPCServerUrl.AIKnowledgeVectorModelEdit]: AIKnowledgeVectorModelEditFunc,
+  [NodeIPCServerUrl.AIKnowledgeVectorModelDel]: AIKnowledgeVectorModelDelFunc,
+  [NodeIPCServerUrl.AIKnowledgeVectorModelTest]: AIKnowledgeVectorModelTestFunc,
 
   // aiKK 人格系统
   [NodeIPCServerUrl.AIKKConfigGet]: AIKKFunc.configGet,

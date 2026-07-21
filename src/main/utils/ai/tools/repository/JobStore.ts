@@ -1,0 +1,232 @@
+// info 任务持久化存储
+// info 使用 better-sqlite3 直接操作，独立于主应用 knex 数据库
+// info 数据文件路径：{userData}/knowledge/knowledge.db
+import Database from 'better-sqlite3';
+import path from 'path';
+import fs from 'fs';
+import { app } from 'electron';
+import { randomUUID } from 'crypto';
+import type { Job, JobStatus, JobType } from './JobTypes';
+import { aiLogger } from '../../../logger';
+
+export class JobStore {
+  private db: Database.Database;
+
+  constructor() {
+    const dbDir = path.join(app.getPath('userData'), 'knowledge');
+    fs.mkdirSync(dbDir, { recursive: true });
+    const dbPath = path.join(dbDir, 'knowledge.db');
+    this.db = new Database(dbPath);
+    this.db.pragma('journal_mode = WAL');
+    this.initSchema();
+    aiLogger.info('[JobStore] 任务存储初始化完成');
+  }
+
+  // info 初始化表结构
+  private initSchema(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS knowledge_jobs (
+        id TEXT PRIMARY KEY,
+        type TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        base_id INTEGER NOT NULL,
+        item_id TEXT,
+        idempotency_key TEXT,
+        progress INTEGER NOT NULL DEFAULT 0,
+        error TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        started_at INTEGER,
+        completed_at INTEGER,
+        retry_count INTEGER NOT NULL DEFAULT 0,
+        max_retries INTEGER NOT NULL DEFAULT 3,
+        metadata TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_knowledge_jobs_status ON knowledge_jobs(status);
+      CREATE INDEX IF NOT EXISTS idx_knowledge_jobs_base_id ON knowledge_jobs(base_id);
+      CREATE INDEX IF NOT EXISTS idx_knowledge_jobs_type ON knowledge_jobs(type);
+      CREATE INDEX IF NOT EXISTS idx_knowledge_jobs_idempotency_key ON knowledge_jobs(idempotency_key);
+    `);
+
+    // info 兼容已有数据库：尝试添加 idempotency_key 列（若不存在则静默失败）
+    try {
+      this.db.exec(
+        'ALTER TABLE knowledge_jobs ADD COLUMN idempotency_key TEXT',
+      );
+    } catch {
+      // info 列已存在，忽略
+    }
+  }
+
+  // info 创建任务
+  createJob(
+    type: JobType,
+    baseId: number,
+    itemId?: string,
+    metadata?: Record<string, unknown>,
+    idempotencyKey?: string,
+  ): Job {
+    // info 幂等性检查：如果提供了 idempotencyKey，查找同 key 的任务
+    if (idempotencyKey) {
+      const existingJob = this.getJobByIdempotencyKey(idempotencyKey);
+      if (existingJob) {
+        // info 非终态任务直接返回已有任务，避免重复创建
+        if (
+          existingJob.status !== 'completed' &&
+          existingJob.status !== 'failed' &&
+          existingJob.status !== 'cancelled'
+        ) {
+          aiLogger.info(
+            `[JobStore] 幂等性检查命中：idempotencyKey=${idempotencyKey}，返回已有任务 id=${existingJob.id}`,
+          );
+          return existingJob;
+        }
+        // info 终态任务：允许创建新任务，仍沿用相同的 idempotencyKey
+        aiLogger.info(
+          `[JobStore] 幂等性检查：idempotencyKey=${idempotencyKey} 已有终态任务，允许重新创建`,
+        );
+      }
+    }
+
+    const now = Date.now();
+    const id = randomUUID();
+    const job: Job = {
+      id,
+      type,
+      status: 'pending',
+      baseId,
+      itemId,
+      idempotencyKey,
+      progress: 0,
+      createdAt: now,
+      updatedAt: now,
+      retryCount: 0,
+      maxRetries: 3,
+      metadata,
+    };
+
+    this.db
+      .prepare(
+        `INSERT INTO knowledge_jobs (id, type, status, base_id, item_id, idempotency_key, progress, created_at, updated_at, retry_count, max_retries, metadata)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        job.id,
+        job.type,
+        job.status,
+        job.baseId,
+        job.itemId || null,
+        job.idempotencyKey || null,
+        job.progress,
+        job.createdAt,
+        job.updatedAt,
+        job.retryCount,
+        job.maxRetries,
+        job.metadata ? JSON.stringify(job.metadata) : null,
+      );
+
+    return job;
+  }
+
+  // info 更新任务状态
+  updateJobStatus(
+    id: string,
+    status: JobStatus,
+    extra?: {
+      progress?: number;
+      error?: string;
+      startedAt?: number;
+      completedAt?: number;
+      retryCount?: number;
+    },
+  ): void {
+    const sets: string[] = ['status = ?', 'updated_at = ?'];
+    const params: (string | number | null)[] = [status, Date.now()];
+
+    if (extra?.progress !== undefined) {
+      sets.push('progress = ?');
+      params.push(extra.progress);
+    }
+    if (extra?.error !== undefined) {
+      sets.push('error = ?');
+      params.push(extra.error);
+    }
+    if (extra?.startedAt !== undefined) {
+      sets.push('started_at = ?');
+      params.push(extra.startedAt);
+    }
+    if (extra?.completedAt !== undefined) {
+      sets.push('completed_at = ?');
+      params.push(extra.completedAt);
+    }
+    if (extra?.retryCount !== undefined) {
+      sets.push('retry_count = ?');
+      params.push(extra.retryCount);
+    }
+
+    params.push(id);
+    this.db
+      .prepare(`UPDATE knowledge_jobs SET ${sets.join(', ')} WHERE id = ?`)
+      .run(...params);
+  }
+
+  // info 获取待处理任务
+  getPendingJobs(limit: number = 10): Job[] {
+    return this.db
+      .prepare(
+        'SELECT * FROM knowledge_jobs WHERE status = ? ORDER BY created_at ASC LIMIT ?',
+      )
+      .all('pending', limit) as Job[];
+  }
+
+  // info 获取运行中任务
+  getRunningJobs(): Job[] {
+    return this.db
+      .prepare('SELECT * FROM knowledge_jobs WHERE status = ?')
+      .all('running') as Job[];
+  }
+
+  // info 根据 ID 获取任务
+  getJobById(id: string): Job | undefined {
+    return this.db
+      .prepare('SELECT * FROM knowledge_jobs WHERE id = ?')
+      .get(id) as Job | undefined;
+  }
+
+  // info 根据幂等键获取任务
+  getJobByIdempotencyKey(key: string): Job | undefined {
+    return this.db
+      .prepare(
+        'SELECT * FROM knowledge_jobs WHERE idempotency_key = ? ORDER BY created_at DESC LIMIT 1',
+      )
+      .get(key) as Job | undefined;
+  }
+
+  // info 根据知识库 ID 获取任务列表
+  getJobsByBaseId(baseId: number, limit: number = 50): Job[] {
+    return this.db
+      .prepare(
+        'SELECT * FROM knowledge_jobs WHERE base_id = ? ORDER BY created_at DESC LIMIT ?',
+      )
+      .all(baseId, limit) as Job[];
+  }
+
+  // info 清理旧任务（默认保留7天）
+  cleanupOldJobs(days: number = 7): void {
+    const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+    const result = this.db
+      .prepare('DELETE FROM knowledge_jobs WHERE created_at < ?')
+      .run(cutoff);
+    if (result.changes > 0) {
+      aiLogger.info(`[JobStore] 清理了 ${result.changes} 条旧任务`);
+    }
+  }
+
+  // info 关闭数据库连接
+  close(): void {
+    this.db.close();
+  }
+}
+
+// info 全局单例
+export const jobStore = new JobStore();

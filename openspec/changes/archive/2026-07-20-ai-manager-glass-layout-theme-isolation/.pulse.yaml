@@ -1,5 +1,5 @@
 ﻿workflow: full
-phase: verify
+phase: archive
 issue_id: null
 issue_type: story
 context_compression: beta
@@ -18,12 +18,12 @@ solution_status: active
 base_ref: fb78aef33af9f610bc3a488cbbc1955f3dc68b7a
 design_doc: docs/superpowers/specs/2026-07-20-ai-manager-glass-layout-theme-isolation-design.md
 plan: docs/superpowers/plans/2026-07-20-ai-manager-glass-layout-theme-isolation.md
-verify_result: pending
-verification_report: null
-branch_status: pending
+verify_result: pass
+verification_report: docs/superpowers/reports/2026-07-20-ai-manager-glass-layout-theme-isolation-verify.md
+branch_status: handled
 created_at: 2026-07-20
-verified_at: null
-archived: false
+verified_at: 2026-07-20
+archived: true
 handoff_context: openspec/changes/ai-manager-glass-layout-theme-isolation/.pulse/handoff/spec-context.json
 handoff_hash: d6d451695155bd661428cce572d4a96a189cf1d4f92b6195e9df2b6045763372
 build_command: pnpm run typecheck

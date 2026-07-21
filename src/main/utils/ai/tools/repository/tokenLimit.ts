@@ -40,7 +40,7 @@ export async function refineChunksByTokenLimit(
   const pushChunk = (range: TextRange, index: number) => {
     result.push({
       content: range.text,
-      tokenCount: Math.ceil(range.text.length / 2),
+      estimatedTokens: Math.ceil(range.text.length / 2),
       chunkIndex: index,
     })
   }

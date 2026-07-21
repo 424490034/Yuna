@@ -5,6 +5,8 @@ export enum KnowledgeOperateFormKeys {
   // info RAG 分块配置
   ChunkSize = 'chunkSize',
   ChunkOverlap = 'chunkOverlap',
+  ChunkStrategy = 'chunkStrategy',
+  ChunkSeparator = 'chunkSeparator',
   // info RAG 嵌入配置
   EmbeddingModelId = 'embeddingModelId',
   Dimensions = 'dimensions',
@@ -14,6 +16,8 @@ export enum KnowledgeOperateFormKeys {
   DocumentCount = 'documentCount',
   SearchMode = 'searchMode',
   HybridAlpha = 'hybridAlpha',
+  // info 分组
+  GroupId = 'groupId',
 }
 
 export const KnowledgeOperateFormDict = {
@@ -22,6 +26,8 @@ export const KnowledgeOperateFormDict = {
   [KnowledgeOperateFormKeys.RootPath]: '根目录',
   [KnowledgeOperateFormKeys.ChunkSize]: '分块大小',
   [KnowledgeOperateFormKeys.ChunkOverlap]: '分块重叠',
+  [KnowledgeOperateFormKeys.ChunkStrategy]: '分块策略',
+  [KnowledgeOperateFormKeys.ChunkSeparator]: '分隔符',
   [KnowledgeOperateFormKeys.EmbeddingModelId]: '嵌入模型',
   [KnowledgeOperateFormKeys.Dimensions]: '向量维度',
   [KnowledgeOperateFormKeys.RerankModelId]: '重排序模型',
@@ -29,6 +35,7 @@ export const KnowledgeOperateFormDict = {
   [KnowledgeOperateFormKeys.DocumentCount]: '检索文档数',
   [KnowledgeOperateFormKeys.SearchMode]: '搜索模式',
   [KnowledgeOperateFormKeys.HybridAlpha]: '混合权重',
+  [KnowledgeOperateFormKeys.GroupId]: '所属分组',
 };
 
 export type KnowledgeOperateFormValues = {
@@ -37,6 +44,8 @@ export type KnowledgeOperateFormValues = {
   [KnowledgeOperateFormKeys.RootPath]: string;
   [KnowledgeOperateFormKeys.ChunkSize]?: number;
   [KnowledgeOperateFormKeys.ChunkOverlap]?: number;
+  [KnowledgeOperateFormKeys.ChunkStrategy]?: 'structured' | 'delimiter';
+  [KnowledgeOperateFormKeys.ChunkSeparator]?: string;
   [KnowledgeOperateFormKeys.EmbeddingModelId]?: string;
   [KnowledgeOperateFormKeys.Dimensions]?: number;
   [KnowledgeOperateFormKeys.RerankModelId]?: string;
@@ -44,4 +53,5 @@ export type KnowledgeOperateFormValues = {
   [KnowledgeOperateFormKeys.DocumentCount]?: number;
   [KnowledgeOperateFormKeys.SearchMode]?: 'hybrid' | 'vector' | 'keyword';
   [KnowledgeOperateFormKeys.HybridAlpha]?: number;
+  [KnowledgeOperateFormKeys.GroupId]?: string;
 };

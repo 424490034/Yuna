@@ -1,7 +1,17 @@
 import { createAnthropic } from '@ai-sdk/anthropic';
+import { createCohere } from '@ai-sdk/cohere';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
-import type { LanguageModelV3, EmbeddingModelV2, EmbeddingModelV3 } from '@ai-sdk/provider';
+import type {
+  LanguageModelV3,
+  EmbeddingModelV2,
+  EmbeddingModelV3,
+  RerankingModelV3,
+  RerankingModelV3CallOptions,
+  SharedV3ProviderMetadata,
+  SharedV3Warning,
+  SharedV3Headers,
+} from '@ai-sdk/provider';
 import type { AIAssistantRuntimeConfig } from './types';
 import { createNativeLanguageModel } from './nativeLanguageModel';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
@@ -167,4 +177,113 @@ export function createEmbeddingModel(
       return openai.embedding(modelId) as unknown as EmbeddingModelV2<string>;
     }
   }
+}
+
+// info 通用 OpenAI 兼容 Rerank 模型实现
+// info 发送 POST /rerank 请求，遵循 Jina / Cohere 等厂商的兼容格式
+class OpenAICompatibleRerankingModel implements RerankingModelV3 {
+  readonly specificationVersion = 'v3';
+  readonly modelId: string;
+  readonly provider: string;
+
+  private readonly baseURL: string;
+  private readonly apiKey?: string;
+  private readonly headers?: Record<string, string>;
+
+  constructor(
+    modelId: string,
+    config: {
+      provider: string;
+      baseURL: string;
+      apiKey?: string;
+      headers?: Record<string, string>;
+    },
+  ) {
+    this.modelId = modelId;
+    this.provider = config.provider;
+    this.baseURL = config.baseURL.replace(/\/+$/, '');
+    this.apiKey = config.apiKey;
+    this.headers = config.headers;
+  }
+
+  async doRerank(
+    options: RerankingModelV3CallOptions,
+  ): Promise<{
+    ranking: Array<{ index: number; relevanceScore: number }>;
+    providerMetadata?: SharedV3ProviderMetadata;
+    warnings?: SharedV3Warning[];
+    response?: { id?: string; timestamp?: Date; modelId?: string; headers?: SharedV3Headers; body?: unknown };
+  }> {
+    const { documents, query, topN, abortSignal, headers: extraHeaders } = options;
+
+    const response = await fetch(`${this.baseURL}/rerank`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
+        ...this.headers,
+        ...(extraHeaders as Record<string, string>),
+      },
+      body: JSON.stringify({
+        model: this.modelId,
+        query,
+        documents:
+          documents.type === 'text'
+            ? documents.values
+            : documents.values.map((v) => JSON.stringify(v)),
+        top_n: topN,
+      }),
+      signal: abortSignal,
+    });
+
+    if (!response.ok) {
+      const errorBody = await response.text().catch(() => '');
+      throw new Error(
+        `Rerank API 请求失败: ${response.status} ${response.statusText}${errorBody ? ` - ${errorBody}` : ''}`,
+      );
+    }
+
+    const data = (await response.json()) as {
+      results?: Array<{ index: number; relevance_score: number }>;
+    };
+    const results = data.results ?? [];
+
+    return {
+      ranking: results.map((r) => ({
+        index: r.index,
+        relevanceScore: r.relevance_score,
+      })),
+      response: {
+        headers: Object.fromEntries(response.headers.entries()),
+      },
+    };
+  }
+}
+
+// info 根据配置创建 Rerank 模型实例
+// info 用于知识库精排等场景，对检索结果进行语义相关性重排序
+export function createRerankModel(
+  config: AIAssistantRuntimeConfig,
+): RerankingModelV3 {
+  const { apiKey, baseUrl, modelId, headers, vendorId } = config;
+
+  // info Cohere 专用 rerank（使用官方 SDK）
+  if (vendorId === 'cohere') {
+    const cohere = createCohere({
+      apiKey,
+      baseURL: baseUrl || undefined,
+      headers,
+    });
+    return cohere.rerankingModel(modelId) as unknown as RerankingModelV3;
+  }
+
+  // info 通用 OpenAI 兼容 rerank（Jina / Cohere 兼容模式等）
+  const resolvedBaseUrl = resolveBaseUrlWithFallback(baseUrl, vendorId || 'custom');
+
+  return new OpenAICompatibleRerankingModel(modelId, {
+    provider: `${vendorId || 'openai-compatible'}.rerank`,
+    baseURL: resolvedBaseUrl,
+    apiKey,
+    headers,
+  });
 }

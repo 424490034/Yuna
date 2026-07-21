@@ -60,6 +60,7 @@ const LocalEmbeddingDownloadButton: React.FC<
       .catch(() => {
         // 状态探测是最佳尝试，失败保持默认
       });
+    // info 仅在组件挂载时执行一次，不依赖 queryStatus 引用
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

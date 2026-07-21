@@ -123,6 +123,22 @@ export enum NodeIPCServerUrl {
   AIKnowledgeChunkList = '/ai/knowledge/chunk/list',
   AIKnowledgeReindex = '/ai/knowledge/reindex',
   AIKnowledgeItemStats = '/ai/knowledge/item/stats',
+  AIKnowledgeItemAdd = '/ai/knowledge/item/add',
+  AIKnowledgeGroupCreate = '/ai/knowledge/group/create',
+  AIKnowledgeGroupList = '/ai/knowledge/group/list',
+  AIKnowledgeGroupRename = '/ai/knowledge/group/rename',
+  AIKnowledgeGroupDelete = '/ai/knowledge/group/delete',
+  AIKnowledgeRestore = '/ai/knowledge/restore',
+  AIKnowledgeConflictDetect = '/ai/knowledge/conflict/detect',
+  AIKnowledgeItemDel = '/ai/knowledge/item/del',
+  AIKnowledgeSearch = '/ai/knowledge/search',
+  AIKnowledgeProgress = '/ai/knowledge/progress',
+  // info 向量模型配置管理
+  AIKnowledgeVectorModelList = '/ai/knowledge/vector-model/list',
+  AIKnowledgeVectorModelCreate = '/ai/knowledge/vector-model/create',
+  AIKnowledgeVectorModelEdit = '/ai/knowledge/vector-model/edit',
+  AIKnowledgeVectorModelDel = '/ai/knowledge/vector-model/del',
+  AIKnowledgeVectorModelTest = '/ai/knowledge/vector-model/test',
 
   // info AI aiKK 人格系统相关接口
   AIKKConfigGet = '/ai/aiKK/config/get',
@@ -1031,6 +1047,9 @@ export enum NodeIPCServerUrl {
 
   // info OCR 执行
   OcrProcess = '/ai/ocr/process',
+
+  // info 知识库 OCR 图片识别
+  AIKnowledgeOcr = '/ai/knowledge/ocr',
 }
 
 export enum RequestRequestEnum {

@@ -1,19 +1,37 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import styled from 'styled-components';
-import { Button, Input } from 'antd';
+import { Button, Input, Select } from 'antd';
+import { SettingOutlined } from '@ant-design/icons';
 import { useKnowledgeBaseStoreContext } from '../providers/useKnowledgeBaseStore';
 import { Color } from '../../../../../styles/Color';
+import { useAIKnowledgeRestore } from '../../../../../apis/ai/knowledge';
+import { useMessage } from '../../../../../hooks/useMessage';
+import { Modal } from '../../../../../components/Modal';
 
 const { Search } = Input;
 
 // info 知识库头部组件，提供搜索与新建入口
-export const KnowledgeHeader = () => {
+export const KnowledgeHeader = ({
+  onOpenVectorModelManager,
+}: {
+  onOpenVectorModelManager: () => void;
+}) => {
   const {
     searchName,
     onUpdateSearchName,
     onUpdateEditingItem,
     onUpdateModalOpen,
+    list,
+    refresh,
   } = useKnowledgeBaseStoreContext();
+
+  const [, restoreKnowledge] = useAIKnowledgeRestore();
+  const { success, error: showError } = useMessage('ai-content-wrapper');
+
+  // info 恢复弹窗状态
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [restoreSourceId, setRestoreSourceId] = useState<number | undefined>();
+  const [restoreLoading, setRestoreLoading] = useState(false);
 
   // info 打开新建知识库弹窗
   const handleCreate = useCallback(() => {
@@ -28,6 +46,24 @@ export const KnowledgeHeader = () => {
     },
     [onUpdateSearchName],
   );
+
+  // info 恢复知识库
+  const handleRestore = useCallback(async () => {
+    if (!restoreSourceId) return;
+    setRestoreLoading(true);
+    try {
+      await restoreKnowledge({
+        data: { sourceBaseId: restoreSourceId },
+      });
+      success('知识库恢复成功');
+      setRestoreOpen(false);
+      refresh();
+    } catch (err) {
+      showError(`恢复失败: ${String(err)}`);
+    } finally {
+      setRestoreLoading(false);
+    }
+  }, [restoreSourceId, restoreKnowledge, success, showError, refresh]);
 
   return (
     <HeaderContainer>
@@ -44,6 +80,17 @@ export const KnowledgeHeader = () => {
           }}
           className="mac-search"
         />
+        <Button onClick={() => setRestoreOpen(true)} shape="round" size="large">
+          恢复知识库
+        </Button>
+        <Button
+          onClick={onOpenVectorModelManager}
+          shape="round"
+          size="large"
+          icon={<SettingOutlined />}
+        >
+          向量模型管理
+        </Button>
         <Button
           type="primary"
           onClick={handleCreate}
@@ -53,6 +100,29 @@ export const KnowledgeHeader = () => {
           新建知识库
         </Button>
       </Actions>
+
+      {/* info 恢复知识库弹窗 */}
+      <Modal
+        title="恢复知识库"
+        open={restoreOpen}
+        onOk={handleRestore}
+        onCancel={() => setRestoreOpen(false)}
+        confirmLoading={restoreLoading}
+        okText="恢复"
+        cancelText="取消"
+        getContainer={() => document.getElementById('ai-content-wrapper')!}
+      >
+        <Select
+          value={restoreSourceId}
+          onChange={(val) => setRestoreSourceId(val)}
+          placeholder="选择要恢复的知识库"
+          style={{ width: '100%' }}
+          options={list.map((item) => ({
+            label: item.name,
+            value: item.id,
+          }))}
+        />
+      </Modal>
     </HeaderContainer>
   );
 };

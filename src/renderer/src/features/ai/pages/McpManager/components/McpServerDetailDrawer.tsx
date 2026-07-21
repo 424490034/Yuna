@@ -177,8 +177,8 @@ export const McpServerDetailDrawer: React.FC<McpServerDetailDrawerProps> = ({
   const descriptionLoading = getDescriptionResult?.loading ?? false;
 
   // info 从 server 配置读取工具开关状态
-  const disabledTools = server?.disabledTools ?? [];
-  const disabledAutoApproveTools = server?.disabledAutoApproveTools ?? [];
+  const disabledTools = useMemo(() => server?.disabledTools ?? [], [server?.disabledTools]);
+  const disabledAutoApproveTools = useMemo(() => server?.disabledAutoApproveTools ?? [], [server?.disabledAutoApproveTools]);
 
   // info 切换工具启用状态
   const handleToggleDisabled = useCallback(

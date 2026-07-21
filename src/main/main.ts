@@ -110,6 +110,10 @@ import { MemoryService } from './utils/aiRuntime/core/memory/MemoryService';
 import {
   deploySkillsAndStartGateway,
 } from './utils/openclaw/utils/startup';
+// info 知识库启动恢复 — 将中断的索引项标记为失败
+import { knowledgeStartupRecovery } from './utils/ai/tools/repository/KnowledgeStartupRecovery';
+// info 知识库异步任务队列管理器
+import { jobManager } from './utils/ai/tools/repository/JobManager';
 import { warmupNetworkOptimization } from './utils/openclaw/utils/uv-env';
 import {
   createMainWindowFocusState,
@@ -455,6 +459,28 @@ const createWindow = async () => {
     );
   }
 
+  // info 知识库启动恢复 — 将中断的索引项标记为失败
+  // info 位置在 DB 已就绪后，与 StreamManager 崩溃恢复同级
+  try {
+    await knowledgeStartupRecovery.recover();
+  } catch (err) {
+    log.warn(
+      '[KnowledgeStartupRecovery] 知识库恢复跳过:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+
+  // info 知识库任务队列恢复 — 标记中断的任务并启动处理循环
+  try {
+    await jobManager.recoverJobs();
+    jobManager.startProcessing();
+  } catch (err) {
+    log.warn(
+      '[JobManager] 任务队列恢复跳过:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+
   // info 注册 IPC 处理器（在发 backend:ready 前完成）
   registerIpcRendererEvent(mainWindow);
 
@@ -528,6 +554,14 @@ app.on('before-quit', async (event) => {
       MemoryService.close();
     } catch (memoryErr) {
       log.error(`[shutdown] 关闭 MemoryService 出错: ${memoryErr}`);
+    }
+
+    // info 停止知识库任务队列
+    try {
+      log.info('[shutdown] 停止知识库任务队列');
+      jobManager.stopProcessing();
+    } catch (jobErr) {
+      log.error(`[shutdown] 停止知识库任务队列出错: ${jobErr}`);
     }
 
     if (!isDevelopment) {

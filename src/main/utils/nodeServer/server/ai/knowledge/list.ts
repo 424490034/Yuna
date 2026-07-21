@@ -7,18 +7,23 @@ type AIKnowledgeListProps = LogicFuncProps<
     list: AIKnowledgeModel[];
     total: number;
   },
-  { page?: number; pageSize?: number; name?: string }
+  { page?: number; pageSize?: number; name?: string; groupId?: string }
 >;
 
 // info 获取知识库列表
 export default async function (requestData: AIKnowledgeListProps) {
   const {
     requestBody: {
-      body: { page, pageSize, name },
+      body: { page, pageSize, name, groupId },
     },
   } = requestData;
 
-  const result = await AIKnowledgeStore.getKnowledgeList(page, pageSize, name);
+  const result = await AIKnowledgeStore.getKnowledgeList(
+    page,
+    pageSize,
+    name,
+    groupId,
+  );
 
   return result;
 }

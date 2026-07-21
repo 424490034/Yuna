@@ -47,7 +47,7 @@ export const XBubbleFooterActionProvider: React.FC<XBubbleFooterActionProviderPr
   children,
 }) => {
   // info 使用 useMemo 稳定引用，避免不必要的子组件重渲染
-  const value = useMemo(() => actions, Object.values(actions));
+  const value = useMemo(() => actions, [actions]);
   return (
     <XBubbleFooterActionContext.Provider value={value}>
       {children}

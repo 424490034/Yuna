@@ -283,6 +283,8 @@ export enum StoreStorageKey {
   AIKnowledgeItemStore = 'AI_KNOWLEDGE_ITEM_STORE',
   // info AI知识库 - 知识块表
   AIKnowledgeChunkStore = 'AI_KNOWLEDGE_CHUNK_STORE',
+  // info AI知识库 - 分组表
+  AIKnowledgeGroupStore = 'AI_KNOWLEDGE_GROUP_STORE',
 
   // info Skills 管理器配置
   SkillManagerStore = 'SKILL_MANAGER_STORE',

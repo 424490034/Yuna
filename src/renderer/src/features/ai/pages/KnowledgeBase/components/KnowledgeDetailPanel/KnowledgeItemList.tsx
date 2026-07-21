@@ -1,13 +1,15 @@
 import React, { useCallback, useState } from 'react';
 import styled from 'styled-components';
-import { Tag, Tooltip, Pagination } from 'antd';
-import { FileTextOutlined, FolderOutlined, DownOutlined, RightOutlined } from '@ant-design/icons';
-import { useAIKnowledgeItemList } from '../../../../../../apis/ai/knowledge';
+import { Tag, Tooltip, Pagination, Popconfirm, Button } from 'antd';
+import { FileTextOutlined, FolderOutlined, DownOutlined, RightOutlined, DeleteOutlined, EyeOutlined } from '@ant-design/icons';
+import { useAIKnowledgeItemList, useAIKnowledgeItemDel } from '../../../../../../apis/ai/knowledge';
 import { KnowledgeChunkList } from './KnowledgeChunkList';
+import { FilePreview } from '../FilePreview';
 import { FontSize } from '../../../../../../styles/FontSize';
 import { Color } from '../../../../../../styles/Color';
 import { Empty } from '../../../../../../components/Empty';
 import { Spinner } from '../../../../../../components/Spinner';
+import { useMessage } from '../../../../../../hooks/useMessage';
 
 type KnowledgeItemListProps = {
   baseId: number;
@@ -29,8 +31,29 @@ export const KnowledgeItemList = ({ baseId }: KnowledgeItemListProps) => {
     pageSize: 20,
   });
 
+  const [{ loading: delLoading }, delItem] = useAIKnowledgeItemDel();
+  const { success, error: showError } = useMessage('ai-content-wrapper');
+
   // info 当前展开的知识项 ID
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
+
+  // info 当前预览的知识项 ID
+  const [previewItemId, setPreviewItemId] = useState<string | null>(null);
+
+  // info 当前预览的知识项
+  const [previewItem, setPreviewItem] = useState<{ id: string; name: string; type: string } | null>(null);
+
+  // info 打开预览弹窗
+  const handlePreview = useCallback((item: { id: string; name: string; type: string }) => {
+    setPreviewItem(item);
+    setPreviewItemId(item.id);
+  }, []);
+
+  // info 关闭预览弹窗
+  const handleClosePreview = useCallback(() => {
+    setPreviewItemId(null);
+    setPreviewItem(null);
+  }, []);
 
   const items = data?.list || [];
   const total = Number(data?.total) || 0;
@@ -54,9 +77,26 @@ export const KnowledgeItemList = ({ baseId }: KnowledgeItemListProps) => {
     [baseId, fetch],
   );
 
+  // info 删除知识项
+  const handleDelete = useCallback(
+    async (itemId: string) => {
+      try {
+        await delItem({ data: { id: itemId, baseId } });
+        success('知识项已删除');
+        // info 刷新列表
+        fetch({
+          data: { baseId, page: currentPage, pageSize },
+        });
+      } catch (err) {
+        showError(`删除失败: ${String(err)}`);
+      }
+    },
+    [baseId, delItem, success, showError, fetch, currentPage, pageSize],
+  );
+
   return (
     <ItemListWrapper>
-      <Spinner loading={loading}>
+      <Spinner loading={loading || delLoading}>
         {items.length > 0 ? (
           items.map((item) => (
             <ItemRow key={item.id}>
@@ -91,6 +131,33 @@ export const KnowledgeItemList = ({ baseId }: KnowledgeItemListProps) => {
                       <ErrorTag color="error">错误</ErrorTag>
                     </Tooltip>
                   )}
+                  <PreviewButton
+                    type="text"
+                    size="small"
+                    icon={<EyeOutlined />}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handlePreview({ id: item.id, name: item.name, type: item.type });
+                    }}
+                  />
+                  <Popconfirm
+                    title="确认删除该知识项?"
+                    onConfirm={(e) => {
+                      e?.stopPropagation();
+                      handleDelete(item.id);
+                    }}
+                    onCancel={(e) => e?.stopPropagation()}
+                    okText="删除"
+                    cancelText="取消"
+                    okType="danger"
+                  >
+                    <DeleteButton
+                      type="text"
+                      size="small"
+                      icon={<DeleteOutlined />}
+                      onClick={(e) => e.stopPropagation()}
+                    />
+                  </Popconfirm>
                 </ItemMeta>
               </ItemMain>
               {/* info 展开的分块列表 */}
@@ -117,6 +184,17 @@ export const KnowledgeItemList = ({ baseId }: KnowledgeItemListProps) => {
             showTotal={(t) => `共 ${t} 条`}
           />
         </PaginationWrapper>
+      )}
+
+      {/* info 知识项预览弹窗 */}
+      {previewItem && (
+        <FilePreview
+          itemId={previewItemId!}
+          itemName={previewItem.name}
+          itemType={previewItem.type as 'file' | 'directory' | 'url' | 'note'}
+          open={true}
+          onClose={handleClosePreview}
+        />
       )}
     </ItemListWrapper>
   );
@@ -206,6 +284,28 @@ const ErrorTag = styled(Tag)`
 const ChunkExpandArea = styled.div`
   padding: 0 16px 12px;
   border-top: 1px solid ${Color.BorderColor || 'rgba(0,0,0,0.04)'};
+`;
+
+const DeleteButton = styled(Button)`
+  color: ${Color.TextSecondary};
+  opacity: 0.5;
+  transition: all 0.2s ease;
+
+  &:hover {
+    color: ${Color.Error || '#ff4d4f'} !important;
+    opacity: 1;
+  }
+`;
+
+const PreviewButton = styled(Button)`
+  color: ${Color.TextSecondary};
+  opacity: 0.5;
+  transition: all 0.2s ease;
+
+  &:hover {
+    color: ${Color.Primary} !important;
+    opacity: 1;
+  }
 `;
 
 const PaginationWrapper = styled.div`

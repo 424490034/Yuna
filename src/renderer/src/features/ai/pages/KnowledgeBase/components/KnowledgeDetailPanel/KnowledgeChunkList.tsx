@@ -1,6 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import styled from 'styled-components';
-import { Spin, Tooltip } from 'antd';
+import { Pagination, Spin, Tooltip } from 'antd';
 import { useAIKnowledgeChunkList } from '../../../../../../apis/ai/knowledge';
 import { FontSize } from '../../../../../../styles/FontSize';
 import { Color } from '../../../../../../styles/Color';
@@ -8,19 +8,29 @@ import { Empty } from '../../../../../../components/Empty';
 
 type KnowledgeChunkListProps = {
   itemId: string;
+  pageSize?: number;
 };
 
-export const KnowledgeChunkList = ({ itemId }: KnowledgeChunkListProps) => {
+const DEFAULT_PAGE_SIZE = 10;
+
+export const KnowledgeChunkList = ({ itemId, pageSize = DEFAULT_PAGE_SIZE }: KnowledgeChunkListProps) => {
+  const [page, setPage] = useState(1);
   const [{ data, loading }, fetch] = useAIKnowledgeChunkList();
 
-  // info 打开时加载分块数据
-  useEffect(() => {
+  // info 加载分块数据
+  const fetchData = useCallback(() => {
     fetch({
-      data: { itemId },
+      data: { itemId, page, pageSize },
     });
-  }, [itemId, fetch]);
+  }, [itemId, page, pageSize, fetch]);
 
-  const chunks = data || [];
+  // info 当 itemId 或 page 变化时重新获取数据
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
+  const chunks = data?.chunks || [];
+  const total = data?.total || 0;
 
   if (loading) {
     return (
@@ -49,6 +59,18 @@ export const KnowledgeChunkList = ({ itemId }: KnowledgeChunkListProps) => {
           <ChunkContent>{chunk.content}</ChunkContent>
         </ChunkCard>
       ))}
+      {total > pageSize && (
+        <PaginationWrapper>
+          <Pagination
+            size="small"
+            current={page}
+            total={total}
+            pageSize={pageSize}
+            onChange={(p) => setPage(p)}
+            showTotal={(t) => `${t} 块`}
+          />
+        </PaginationWrapper>
+      )}
     </ChunkListWrapper>
   );
 };
@@ -58,7 +80,7 @@ const ChunkListWrapper = styled.div`
   flex-direction: column;
   gap: 8px;
   padding: 8px 0;
-  max-height: 300px;
+  max-height: 400px;
   overflow-y: auto;
 `;
 
@@ -101,4 +123,10 @@ const ChunkContent = styled.div`
   white-space: pre-wrap;
   max-height: 120px;
   overflow-y: auto;
+`;
+
+const PaginationWrapper = styled.div`
+  display: flex;
+  justify-content: center;
+  padding-top: 8px;
 `;

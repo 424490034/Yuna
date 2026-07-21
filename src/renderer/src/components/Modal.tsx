@@ -1,5 +1,5 @@
 import { Modal as AntModal, ModalProps as AntModalProps } from 'antd';
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import styled from 'styled-components';
 import { Color } from '../styles/Color';
 import { FontWeight } from '../styles/FontWeight';
@@ -8,6 +8,37 @@ import { useWindowWrapperConfigContext } from '../providers/windowWrapperConfig'
 
 export const Modal = ({ title, footer, ...rest }: AntModalProps) => {
   const { containerId } = useWindowWrapperConfigContext();
+  const [maxHeight, setMaxHeight] = useState('calc(100vh - 200px)');
+
+  useEffect(() => {
+    const updateMaxHeight = () => {
+      const container = containerId
+        ? (document.querySelector(`#${containerId}`) as HTMLElement | null)
+        : document.body;
+
+      if (!container) return;
+
+      const viewHeight =
+        container === document.body
+          ? window.innerHeight
+          : container.clientHeight;
+
+      setMaxHeight(`${Math.max(viewHeight - 240, 160)}px`);
+    };
+
+    updateMaxHeight();
+
+    const container = containerId
+      ? (document.querySelector(`#${containerId}`) as HTMLElement | null)
+      : document.body;
+
+    if (!container) return;
+
+    const observer = new ResizeObserver(updateMaxHeight);
+    observer.observe(container);
+
+    return () => observer.disconnect();
+  }, [containerId]);
 
   return (
     <StyledAntModal
@@ -33,13 +64,14 @@ export const Modal = ({ title, footer, ...rest }: AntModalProps) => {
       centered
       {...rest}
     >
-      <Body>{rest.children}</Body>
+      <Body style={{ maxHeight }}>{rest.children}</Body>
     </StyledAntModal>
   );
 };
 
 const Body = styled.div`
   width: 100%;
+  overflow-y: auto;
 `;
 
 const StyledAntModal = styled(AntModal)<{ isFooter?: boolean }>`

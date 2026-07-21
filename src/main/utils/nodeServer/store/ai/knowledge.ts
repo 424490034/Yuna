@@ -8,12 +8,14 @@ import {
 import type {
   KnowledgeSearchMode,
   KnowledgeStatus,
+  ChunkStrategy,
 } from '../../types/ai/knowledgeType';
 
 // info 知识库新建时的 RAG 默认值
 const RAG_DEFAULTS = {
   chunkSize: 1024,
   chunkOverlap: 200,
+  chunkStrategy: 'structured' as const,
   threshold: 0.5,
   documentCount: 10,
   searchMode: 'hybrid' as const,
@@ -28,6 +30,8 @@ export type CreateKnowledgeData = {
   rootPath: string;
   chunkSize?: number;
   chunkOverlap?: number;
+  chunkStrategy?: ChunkStrategy;
+  chunkSeparator?: string;
   embeddingModelId?: string;
   dimensions?: number;
   rerankModelId?: string;
@@ -37,6 +41,7 @@ export type CreateKnowledgeData = {
   hybridAlpha?: number;
   status?: KnowledgeStatus;
   error?: string;
+  groupId?: string;
 };
 
 class AIKnowledgeStoreClass extends ListModel {
@@ -64,6 +69,8 @@ class AIKnowledgeStoreClass extends ListModel {
         // info RAG 分块配置
         table.integer('chunkSize').notNullable().defaultTo(1024);
         table.integer('chunkOverlap').notNullable().defaultTo(200);
+        table.string('chunkStrategy').notNullable().defaultTo('structured');
+        table.string('chunkSeparator').nullable();
 
         // info RAG 嵌入配置
         table.string('embeddingModelId').nullable();
@@ -79,6 +86,7 @@ class AIKnowledgeStoreClass extends ListModel {
         // info 知识库状态
         table.string('status').notNullable().defaultTo('completed');
         table.string('error').nullable();
+        table.string('groupId').nullable();
       },
       // info 存量数据库迁移：补齐 RAG 字段
       columns: [
@@ -170,6 +178,30 @@ class AIKnowledgeStoreClass extends ListModel {
             table.string('error').nullable();
           },
         },
+        {
+          name: this.modelKey,
+          columnName: 'chunkStrategy',
+          type: 'string',
+          definition: (table) => {
+            table.string('chunkStrategy').notNullable().defaultTo('structured');
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'chunkSeparator',
+          type: 'string',
+          definition: (table) => {
+            table.string('chunkSeparator').nullable();
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'groupId',
+          type: 'string',
+          definition: (table) => {
+            table.string('groupId').nullable();
+          },
+        },
       ],
       // info 存量数据库迁移：清理旧目录索引机制遗留的字段
       dropColumns: ['menuPath', 'menuUpdate'],
@@ -186,6 +218,9 @@ class AIKnowledgeStoreClass extends ListModel {
         table.string('name').notNullable();
         table.string('status').notNullable().defaultTo('idle');
         table.string('error').nullable();
+        table.string('errorCode').nullable();
+        table.string('source').notNullable().defaultTo('file');
+        table.text('data').nullable();
         table.integer('chunkCount').notNullable().defaultTo(0);
         table.integer('createdAt').notNullable();
         table.integer('updatedAt').notNullable();
@@ -267,8 +302,17 @@ class AIKnowledgeStoreClass extends ListModel {
     page: number = 1,
     pageSize: number = 20,
     name?: string,
+    groupId?: string,
   ) {
-    const where = name ? ['name', 'like', `%${name}%`] : undefined;
+    const where: (string | number | boolean | number[])[] | undefined = name
+      ? ['name', 'like', `%${name}%`]
+      : undefined;
+
+    // info 当有 groupId 筛选时，使用 andWhere 组合条件
+    const andWhere: (string | number | boolean | number[])[][] | undefined =
+      groupId !== undefined
+        ? [['groupId', '=', groupId]]
+        : undefined;
 
     const result = await this.querySql<AIKnowledgeModel>({
       name: this.modelKey,
@@ -276,6 +320,7 @@ class AIKnowledgeStoreClass extends ListModel {
       page,
       pageSize,
       where,
+      andWhere,
     });
     return result;
   }
@@ -286,6 +331,20 @@ class AIKnowledgeStoreClass extends ListModel {
       name: this.modelKey,
       id,
     });
+  }
+
+  // info 根据分组 ID 查询知识库列表
+  public async getKnowledgeBasesByGroupId(
+    groupId: string,
+  ): Promise<AIKnowledgeModel[]> {
+    const result = await this.querySql<AIKnowledgeModel>({
+      name: this.modelKey,
+      where: ['groupId', '=', groupId],
+      orderBy: ['updateTime', 'desc'],
+      page: 1,
+      pageSize: 1000,
+    });
+    return result.list;
   }
 
   // info 创建知识项
@@ -400,6 +459,22 @@ class AIKnowledgeStoreClass extends ListModel {
     return result.list;
   }
 
+  // info 根据知识项 ID 分页获取知识块列表（后端分页）
+  public async getChunksByItemIdPaginated(
+    itemId: string,
+    page: number = 1,
+    pageSize: number = 10,
+  ) {
+    const result = await this.querySql<AIKnowledgeChunk>({
+      name: StoreStorageKey.AIKnowledgeChunkStore,
+      where: ['itemId', '=', itemId],
+      orderBy: ['chunkIndex', 'asc'],
+      page,
+      pageSize,
+    });
+    return result;
+  }
+
   // info 根据知识库 ID 获取所有知识块（用于向量搜索）
   public async getAllChunksByBaseId(
     baseId: number,
@@ -414,6 +489,30 @@ class AIKnowledgeStoreClass extends ListModel {
       andWhere: [[`${itemTable}.baseId`, '=', baseId]],
       page: 1,
       pageSize: 100000,
+    });
+    return result.list;
+  }
+
+  // info 根据 chunk ID 批量查询知识块（仅查询匹配的 chunk）
+  public async getChunksByUnitIds(unitIds: string[]): Promise<AIKnowledgeChunk[]> {
+    if (unitIds.length === 0) return [];
+    const result = await this.querySql<AIKnowledgeChunk>({
+      name: StoreStorageKey.AIKnowledgeChunkStore,
+      where: ['id', 'in', unitIds] as unknown as (string | number | boolean | number[])[],
+      page: 1,
+      pageSize: 10000,
+    });
+    return result.list;
+  }
+
+  // info 根据 ID 列表批量查询知识项
+  public async getItemsByIds(ids: string[]): Promise<AIKnowledgeItem[]> {
+    if (ids.length === 0) return [];
+    const result = await this.querySql<AIKnowledgeItem>({
+      name: StoreStorageKey.AIKnowledgeItemStore,
+      where: ['id', 'in', ids] as unknown as (string | number | boolean | number[])[],
+      page: 1,
+      pageSize: 10000,
     });
     return result.list;
   }

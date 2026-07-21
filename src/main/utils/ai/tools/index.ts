@@ -27,7 +27,10 @@ import { generateDailyReport } from './project/generateDailyReport';
 import { searchKnowledge } from './repository/searchKnowledge';
 import { listKnowledgeItems } from './repository/listKnowledgeItems';
 import { readKnowledgeItem } from './repository/readKnowledgeItem';
+import { readConcept } from './repository/readConcept';
+import { grepConcept } from './repository/grepConcept';
 import { updateKnowledgeFile } from './repository/updateKnowledgeFile';
+import { manageKnowledgeItem } from './repository/manageKnowledgeItem';
 import { confirmOperation } from './basics/confirmOperation';
 import { deletePath } from './basics/deletePath';
 import { movePath } from './basics/movePath';
@@ -144,7 +147,10 @@ const baseTools = {
   searchKnowledge,
   listKnowledgeItems,
   readKnowledgeItem,
+  readConcept,
+  grepConcept,
   updateKnowledgeFile,
+  manageKnowledgeItem,
   confirmOperation,
   deletePath,
   movePath,

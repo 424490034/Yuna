@@ -196,6 +196,7 @@
     "@napi-rs/system-ocr-linux-x64-gnu": "1.0.2",
     "@napi-rs/system-ocr-win32-arm64-msvc": "1.0.2",
     "@napi-rs/system-ocr-win32-x64-msvc": "1.0.2",
+    "@aiany/sqlite-vec-windows-x64": "0.1.10-alpha.4.aiany.2",
     "onnxruntime-node": "1.24.3"
   },
   "dependencies": {
@@ -219,6 +220,7 @@
     "@ai-sdk/provider-utils": "^4.0.27",
     "@ai-sdk/togetherai": "^2.0.53",
     "@ai-sdk/xai": "^3.0.93",
+    "@aiany/sqlite-vec": "0.1.10-alpha.4.aiany.2",
     "@huggingface/transformers": "^4.2.0",
     "@icon-park/react": "^1.4.2",
     "@larksuiteoapi/node-sdk": "^1.60.0",
@@ -265,6 +267,7 @@
     "linkedom": "^0.18.12",
     "lodash": "^4.17.23",
     "loudness": "^0.4.2",
+    "mammoth": "^1.12.0",
     "morgan": "^1.10.0",
     "multer": "^1.4.5-lts.2",
     "music-metadata": "^10.6.4",
@@ -291,6 +294,7 @@
     "undici": "^7.22.0",
     "uuid": "^9.0.1",
     "ws": "^8.20.0",
+    "xlsx": "^0.18.5",
     "xml2js": "^0.6.2",
     "zod": "^4.1.13"
   },
@@ -454,8 +458,8 @@
     "lint-staged": "^13.0.3",
     "loadsh": "^0.0.4",
     "lru-cache": "^11.2.7",
-    "lunar-typescript": "^1.7.9",
     "lucide-react": "^1.25.0",
+    "lunar-typescript": "^1.7.9",
     "marked": "^17.0.3",
     "mathjs": "^11.8.0",
     "mermaid": "^11.12.3",

@@ -4,12 +4,18 @@ import type {
   AIKnowledgeChunk,
   AIKnowledgeItem,
 } from '../../../nodeServer/types/ai/knowledgeType';
+import type { KnowledgeSearchScoreKind } from '../../../nodeServer/types/ai/knowledgeType';
+import { KnowledgeIndexStore } from './KnowledgeIndexStore';
+import { BM25 } from './BM25';
+import { knowledgeRerankService } from './KnowledgeRerankService';
+import { aiLogger } from '../../../logger';
 
 // info 搜索输出项
 export interface KnowledgeSearchOutputItem {
   chunkId: string;
   content: string;
   score: number;
+  scoreKind: KnowledgeSearchScoreKind;
   rank: number;
   itemName: string;
   itemPath: string;
@@ -63,35 +69,6 @@ function cosineSimilarity(a: number[], b: number[]): number {
   return dot / denominator;
 }
 
-// info 计算关键词匹配分数（基于查询词在内容中的出现频率）
-function keywordMatchScore(content: string, query: string): number {
-  if (!query.trim()) {
-    return 0;
-  }
-
-  const lowerContent = content.toLowerCase();
-  const lowerQuery = query.toLowerCase();
-  const terms = lowerQuery.split(/\s+/).filter((t) => t.length > 0);
-
-  if (terms.length === 0) {
-    return 0;
-  }
-
-  let totalMatches = 0;
-  for (const term of terms) {
-    // info 统计每个词的出现次数
-    let pos = 0;
-    while ((pos = lowerContent.indexOf(term, pos)) !== -1) {
-      totalMatches++;
-      pos += term.length;
-    }
-  }
-
-  // info 归一化：匹配词数 / (内容长度 / 100)，避免长内容天然高分
-  const normalizedContentLength = Math.max(lowerContent.length / 100, 1);
-  return Math.min(totalMatches / normalizedContentLength, 1);
-}
-
 // info RRF (Reciprocal Rank Fusion) 合并两个排序列表
 function rrfMerge(
   vectorResults: SearchResultInternal[],
@@ -126,6 +103,11 @@ function rrfMerge(
   return merged.sort((a, b) => b.score - a.score);
 }
 
+// info 内部搜索过取因子：实际取 topK * OVERFETCH_FACTOR 条用于排序，再截断回 topK
+const OVERFETCH_FACTOR = 5;
+// info 内部搜索候选上限：最多取 CANDIDATE_CAP 条
+const CANDIDATE_CAP = 200;
+
 // info 知识库搜索服务
 class KnowledgeSearchServiceClass {
   // info 根据名称查找知识库（模糊匹配）
@@ -146,50 +128,118 @@ class KnowledgeSearchServiceClass {
     return list.filter((base) => base.status === 'completed');
   }
 
-  // info 向量搜索：基于余弦相似度
-  private async vectorSearch(
+  // info 将 KnowledgeIndexStore 的搜索结果包装为 SearchResultInternal
+  private async enrichIndexResults(
     baseId: number,
-    queryVector: number[],
-    topK: number,
-    threshold: number,
+    indexResults: Array<{ unitId: string; score: number }>,
+    _topK: number,
   ): Promise<SearchResultInternal[]> {
-    const chunks = await AIKnowledgeStore.getAllChunksByBaseId(baseId);
+    if (indexResults.length === 0) return [];
 
-    // info 获取对应的知识项
-    const items = await AIKnowledgeStore.getItemsByBaseId(baseId);
+    const unitIds = indexResults.map((r) => r.unitId);
+    const chunks = await AIKnowledgeStore.getChunksByUnitIds(unitIds);
+    const chunkMap = new Map<string, AIKnowledgeChunk>();
+    for (const chunk of chunks) {
+      chunkMap.set(chunk.id, chunk);
+    }
+
+    // info 只加载匹配 chunk 的知识项，避免全量加载
+    const itemIds = [...new Set(chunks.map((c) => c.itemId).filter(Boolean))];
+    const items = itemIds.length > 0 ? await AIKnowledgeStore.getItemsByIds(itemIds) : [];
     const itemMap = new Map<string, AIKnowledgeItem>();
     for (const item of items) {
       itemMap.set(item.id, item);
     }
 
     const scored: SearchResultInternal[] = [];
-
-    for (const chunk of chunks) {
-      if (!chunk.vector) {
-        continue;
-      }
-
-      try {
-        const vec = bufferToVector(chunk.vector);
-        const similarity = cosineSimilarity(queryVector, vec);
-
-        if (similarity >= threshold) {
-          scored.push({
-            chunk,
-            similarity,
-            keywordScore: 0,
-            item: itemMap.get(chunk.itemId)!,
-          });
-        }
-      } catch {
-        // info 向量解析失败，跳过
-      }
+    for (const ir of indexResults) {
+      const chunk = chunkMap.get(ir.unitId);
+      if (!chunk) continue;
+      scored.push({
+        chunk,
+        similarity: ir.score > 0 ? ir.score : 0,
+        keywordScore: ir.score > 0 ? ir.score : 0,
+        item: itemMap.get(chunk.itemId)!,
+      });
     }
 
-    return scored.sort((a, b) => b.similarity - a.similarity).slice(0, topK);
+    return scored;
   }
 
-  // info 关键词搜索：基于 LIKE 匹配
+  // info 向量搜索：使用 KnowledgeIndexStore.search() 的 vector 模式（余弦相似度）
+  private async vectorSearch(
+    baseId: number,
+    queryVector: number[],
+    topK: number,
+    threshold: number,
+  ): Promise<SearchResultInternal[]> {
+    try {
+      const indexStore = new KnowledgeIndexStore(String(baseId));
+      const indexResults = indexStore.search({
+        query: '',
+        mode: 'vector',
+        topK: topK * 2,
+        queryVector: new Float32Array(queryVector),
+      });
+      indexStore.close();
+
+      const enriched = await this.enrichIndexResults(baseId, indexResults, topK);
+      return enriched
+        .filter((r) => r.similarity >= threshold)
+        .sort((a, b) => b.similarity - a.similarity)
+        .slice(0, topK);
+    } catch {
+      // info 向量索引不可用时回退到全表扫描
+      const chunks = await AIKnowledgeStore.getAllChunksByBaseId(baseId);
+      const items = await AIKnowledgeStore.getItemsByBaseId(baseId);
+      const itemMap = new Map<string, AIKnowledgeItem>();
+      for (const item of items) {
+        itemMap.set(item.id, item);
+      }
+
+      const scored: SearchResultInternal[] = [];
+      for (const chunk of chunks) {
+        if (!chunk.vector) continue;
+        try {
+          const vec = bufferToVector(chunk.vector);
+          const similarity = cosineSimilarity(queryVector, vec);
+          if (similarity >= threshold) {
+            scored.push({
+              chunk,
+              similarity,
+              keywordScore: 0,
+              item: itemMap.get(chunk.itemId)!,
+            });
+          }
+        } catch {
+          // info 向量解析失败，跳过
+        }
+      }
+      return scored.sort((a, b) => b.similarity - a.similarity).slice(0, topK);
+    }
+  }
+
+  // info FTS5 全文搜索：使用 KnowledgeIndexStore.search() 的 bm25 模式（trigram 分词器，支持 CJK）
+  private async fts5Search(
+    baseId: number,
+    query: string,
+    topK: number,
+  ): Promise<SearchResultInternal[]> {
+    try {
+      const indexStore = new KnowledgeIndexStore(String(baseId));
+      const indexResults = indexStore.search({
+        query,
+        mode: 'bm25',
+        topK,
+      });
+      indexStore.close();
+      return this.enrichIndexResults(baseId, indexResults, topK);
+    } catch {
+      return [];
+    }
+  }
+
+  // info 关键词搜索：使用 BM25 排序（FTS5 不可用时的回退）
   private async keywordSearch(
     baseId: number,
     query: string,
@@ -203,30 +253,27 @@ class KnowledgeSearchServiceClass {
       itemMap.set(item.id, item);
     }
 
-    const terms = query.toLowerCase().split(/\s+/).filter((t) => t.length > 0);
+    // info 使用 BM25 计算关键词分数
+    const contents = chunks.map((c) => c.content);
+    const bm25 = new BM25(contents);
+    const scores = bm25.score(query);
 
     const scored: SearchResultInternal[] = [];
-    for (const chunk of chunks) {
-      const content = chunk.content.toLowerCase();
-      // info 至少一个关键词匹配
-      const hasMatch = terms.length === 0 || terms.some((term) => content.includes(term));
-      if (!hasMatch) {
-        continue;
+    for (let i = 0; i < chunks.length; i++) {
+      if (scores[i] > 0) {
+        scored.push({
+          chunk: chunks[i],
+          similarity: 0,
+          keywordScore: scores[i],
+          item: itemMap.get(chunks[i].itemId)!,
+        });
       }
-
-      const score = keywordMatchScore(chunk.content, query);
-      scored.push({
-        chunk,
-        similarity: 0,
-        keywordScore: score,
-        item: itemMap.get(chunk.itemId)!,
-      });
     }
 
     return scored.sort((a, b) => b.keywordScore - a.keywordScore).slice(0, topK);
   }
 
-  // info 混合搜索：RRF 合并向量 + 关键词
+  // info 混合搜索：KnowledgeIndexStore hybrid 模式 + RRF 合并
   private async hybridSearch(
     baseId: number,
     query: string,
@@ -235,24 +282,42 @@ class KnowledgeSearchServiceClass {
     _alpha: number,
     threshold: number,
   ): Promise<SearchResultInternal[]> {
-    // info 并行执行向量和关键词搜索（多取一些用于 RRF 合并）
-    const [vectorResults, keywordResults] = await Promise.all([
-      this.vectorSearch(baseId, queryVector, topK * 2, threshold),
-      this.keywordSearch(baseId, query, topK),
-    ]);
+    // info 尝试使用 KnowledgeIndexStore 的 hybrid 搜索
+    try {
+      const indexStore = new KnowledgeIndexStore(String(baseId));
+      const indexResults = indexStore.search({
+        query,
+        mode: 'hybrid',
+        topK: topK * 2,
+        queryVector: new Float32Array(queryVector),
+        alpha: _alpha,
+      });
+      indexStore.close();
 
-    const merged = rrfMerge(vectorResults, keywordResults).slice(0, topK);
+      const enriched = await this.enrichIndexResults(baseId, indexResults, topK);
+      return enriched
+        .filter((r) => r.keywordScore >= threshold)
+        .slice(0, topK);
+    } catch {
+      // info hybrid 索引不可用时，回退到分别搜索 + RRF 合并
+      const [vectorResults, keywordResults] = await Promise.all([
+        this.vectorSearch(baseId, queryVector, topK * 2, threshold),
+        this.fts5Search(baseId, query, topK).then((r) =>
+          r.length > 0 ? r : this.keywordSearch(baseId, query, topK),
+        ),
+      ]);
 
-    // info 将 RrfMergedResult 转为 SearchResultInternal
-    return merged.map((r) => ({
-      chunk: r.chunk,
-      item: r.item,
-      similarity: 0,
-      keywordScore: r.score,
-    }));
+      const merged = rrfMerge(vectorResults, keywordResults).slice(0, topK);
+      return merged.map((r) => ({
+        chunk: r.chunk,
+        item: r.item,
+        similarity: 0,
+        keywordScore: r.score,
+      }));
+    }
   }
 
-  // info 主搜索入口
+  // info 主搜索入口（增强版：FTS5 + 向量索引 + Rerank + scoreKind）
   public async search(params: {
     query: string;
     knowledgeBaseId: number;
@@ -267,47 +332,170 @@ class KnowledgeSearchServiceClass {
     }
 
     const threshold = base.threshold ?? 0.5;
-    const documentCount = topK;
-    const searchMode = base.searchMode ?? 'hybrid';
+    let searchMode = base.searchMode ?? 'hybrid';
     const alpha = base.hybridAlpha ?? 0.7;
+    // info 内部搜索使用过取 topK，用于 rerank 后截断回原始 topK
+    const internalTopK = Math.min(topK * OVERFETCH_FACTOR, CANDIDATE_CAP);
+
+    // info 校验搜索模式与 queryVector 的匹配性
+    if (searchMode === 'vector' || searchMode === 'hybrid') {
+      if (!queryVector) {
+        aiLogger.warn(`[KnowledgeSearchService] 搜索模式为 ${searchMode} 但无 queryVector，自动降级到 keyword 搜索`);
+        searchMode = 'keyword';
+      }
+    }
 
     let results: SearchResultInternal[] = [];
+    let scoreKind: KnowledgeSearchScoreKind = 'relevance';
 
     if (searchMode === 'hybrid' && queryVector) {
       results = await this.hybridSearch(
         knowledgeBaseId,
         query,
         queryVector,
-        documentCount,
+        internalTopK,
         alpha,
         threshold,
       );
+      scoreKind = 'ranking';
     } else if (searchMode === 'vector' && queryVector) {
-      results = await this.vectorSearch(knowledgeBaseId, queryVector, documentCount, threshold);
+      results = await this.vectorSearch(knowledgeBaseId, queryVector, internalTopK, threshold);
+      scoreKind = 'relevance';
     } else {
-      // info 关键词搜索（未配置向量化时回退）
-      results = await this.keywordSearch(knowledgeBaseId, query, documentCount);
+      // info 默认使用 FTS5 搜索，回退到 BM25
+      results = await this.fts5Search(knowledgeBaseId, query, internalTopK);
+      if (results.length === 0) {
+        results = await this.keywordSearch(knowledgeBaseId, query, internalTopK);
+      }
+      scoreKind = 'ranking';
     }
 
-    // info 转换为输出格式
+    // info 阈值过滤（在 rerank 前，减少内存占用）
+    if (threshold > 0) {
+      results = results.filter((r) => {
+        let s: number;
+        if (searchMode === 'vector') {
+          s = r.similarity;
+        } else {
+          s = r.keywordScore;
+        }
+        return s >= threshold;
+      });
+    }
+
+    // info Rerank 精排（可选）
+    if (base.rerankModelId && results.length > 0) {
+      const rerankInput = results.map((r, i) => ({
+        content: r.chunk.content,
+        index: i,
+      }));
+      const reranked = await knowledgeRerankService.rerank(
+        query,
+        rerankInput,
+        base.rerankModelId,
+      );
+      // info 按 rerank 分数重新排序，截断回原始 topK
+      const rerankedResults = reranked.results
+        .sort((a, b) => b.score - a.score)
+        .map((r) => results[r.index])
+        .slice(0, topK);
+      results = rerankedResults;
+      scoreKind = 'ranking';
+    }
+
+    // info 可见性过滤：只返回 completed 状态且属于当前知识库的项
     const items = await AIKnowledgeStore.getItemsByBaseId(knowledgeBaseId);
     const itemMap = new Map<string, AIKnowledgeItem>();
     for (const item of items) {
       itemMap.set(item.id, item);
     }
 
-    return results.map((r, index) => {
+    // info 过滤：排除缺失的、不属于当前知识库的、未完成的知识项
+    const visibleResults = results.filter((r) => {
+      const item = r.item || itemMap.get(r.chunk.itemId);
+      if (!item) return false;
+      if (item.baseId !== knowledgeBaseId) return false;
+      if (item.status !== 'completed') return false;
+      return true;
+    });
+
+    return visibleResults.map((r, index) => {
       const item = r.item || itemMap.get(r.chunk.itemId);
       return {
         chunkId: r.chunk.id,
         content: r.chunk.content,
         score: r.similarity || r.keywordScore,
+        scoreKind,
         rank: index + 1,
         itemName: item?.name ?? 'unknown',
         itemPath: item?.path ?? 'unknown',
         knowledgeBaseName: base.name,
       };
     });
+  }
+
+  // info 读取概念（知识项）的完整内容，按 relative_path 定位
+  public async readConcept(
+    baseId: number,
+    conceptId: string,
+    offset = 0,
+    limit = 500,
+  ): Promise<{ content: string; totalLines: number; offset: number; limit: number }> {
+    const indexStore = new KnowledgeIndexStore(String(baseId));
+    try {
+      const material = indexStore.getMaterialByRelativePath(conceptId);
+      if (!material) {
+        return { content: '', totalLines: 0, offset: 0, limit: 0 };
+      }
+
+      const fullContent = indexStore.readMaterialContent(material.material_id);
+      const lines = fullContent.split(/\r?\n/);
+      const totalLines = lines.length;
+
+      const start = Math.min(offset, totalLines);
+      const end = Math.min(start + limit, totalLines);
+      let content = lines.slice(start, end).join('\n');
+
+      // info 单页最多 20000 字符
+      if (content.length > 20000) {
+        content = content.substring(0, 20000);
+      }
+
+      return {
+        content,
+        totalLines,
+        offset: start,
+        limit: end - start,
+      };
+    } finally {
+      indexStore.close();
+    }
+  }
+
+  // info 在知识库中按正则搜索概念内容
+  public async grepConcept(
+    baseId: number,
+    pattern: string,
+  ): Promise<{ matches: Array<{ line: string; lineNumber: number; content: string }> }> {
+    const indexStore = new KnowledgeIndexStore(String(baseId));
+    try {
+      // info 获取所有材料的 relative_path
+      const materials = indexStore.getAllMaterials();
+      const allMatches: Array<{ line: string; lineNumber: number; content: string }> = [];
+
+      for (const material of materials) {
+        const matches = indexStore.grepMaterialContent(material.material_id, pattern);
+        for (const m of matches) {
+          allMatches.push(m);
+          if (allMatches.length >= 200) break;
+        }
+        if (allMatches.length >= 200) break;
+      }
+
+      return { matches: allMatches };
+    } finally {
+      indexStore.close();
+    }
   }
 }
 

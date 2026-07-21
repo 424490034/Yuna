@@ -33,6 +33,9 @@ type KnowledgeBaseStore = {
   detailPanelOpen: boolean;
   onOpenDetail: (baseId: number) => void;
   onCloseDetail: () => void;
+  // info 分组筛选
+  selectedGroupId?: string;
+  onSelectGroup: (groupId?: string) => void;
 };
 
 const InitialKnowledgeBaseStore: KnowledgeBaseStore = {
@@ -53,6 +56,8 @@ const InitialKnowledgeBaseStore: KnowledgeBaseStore = {
   detailPanelOpen: false,
   onOpenDetail: () => {},
   onCloseDetail: () => {},
+  selectedGroupId: undefined,
+  onSelectGroup: () => {},
 };
 
 const KnowledgeBaseStoreContext = React.createContext<KnowledgeBaseStore>(
@@ -77,6 +82,9 @@ export const KnowledgeBaseStoreProvider = ({
   const [detailBaseId, setDetailBaseId] = useState<number | undefined>();
   const [detailPanelOpen, setDetailPanelOpen] = useState(false);
 
+  // info 分组筛选状态
+  const [selectedGroupId, setSelectedGroupId] = useState<string | undefined>();
+
   const list = useMemo(() => {
     return data?.list || [];
   }, [data]);
@@ -89,10 +97,11 @@ export const KnowledgeBaseStoreProvider = ({
           page: 1,
           pageSize: pagination.pageSize,
           name: value,
+          groupId: selectedGroupId,
         },
       });
     },
-    [fetch, pagination.pageSize],
+    [fetch, pagination.pageSize, selectedGroupId],
   );
 
   const handlePageChange = useCallback(
@@ -102,10 +111,11 @@ export const KnowledgeBaseStoreProvider = ({
           page,
           pageSize,
           name: searchName,
+          groupId: selectedGroupId,
         },
       });
     },
-    [fetch, searchName],
+    [fetch, searchName, selectedGroupId],
   );
 
   const handleRefresh = useCallback(() => {
@@ -114,9 +124,26 @@ export const KnowledgeBaseStoreProvider = ({
         page: pagination.current || 1,
         pageSize: pagination.pageSize,
         name: searchName,
+        groupId: selectedGroupId,
       },
     });
-  }, [fetch, pagination, searchName]);
+  }, [fetch, pagination, searchName, selectedGroupId]);
+
+  // info 选择分组
+  const handleSelectGroup = useCallback(
+    (groupId?: string) => {
+      setSelectedGroupId(groupId);
+      fetch({
+        data: {
+          page: 1,
+          pageSize: pagination.pageSize,
+          name: searchName,
+          groupId,
+        },
+      });
+    },
+    [fetch, pagination.pageSize, searchName],
+  );
 
   // info 打开详情面板
   const handleOpenDetail = useCallback((baseId: number) => {
@@ -148,6 +175,8 @@ export const KnowledgeBaseStoreProvider = ({
     detailPanelOpen,
     onOpenDetail: handleOpenDetail,
     onCloseDetail: handleCloseDetail,
+    selectedGroupId,
+    onSelectGroup: handleSelectGroup,
   };
 
   return (

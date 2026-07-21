@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Form,
   Input,
@@ -8,7 +8,13 @@ import { FolderSelectInput } from '../../../../../../components/Form/FolderSelec
 import {
   useAIKnowledgeCreate,
   useAIKnowledgeEdit,
+  useAIKnowledgeGroupList,
+  type KnowledgeGroup,
 } from '../../../../../../apis/ai/knowledge';
+import {
+  useAIKnowledgeVectorModelList,
+  type VectorModelConfig,
+} from '../../../../../../apis/ai/vectorModel';
 import { useKnowledgeBaseStoreContext } from '../../providers/useKnowledgeBaseStore';
 import { useMessage } from '../../../../../../hooks/useMessage';
 import {
@@ -16,15 +22,45 @@ import {
   KnowledgeOperateFormKeys,
   KnowledgeOperateFormValues,
 } from '../../consts/knowledgeForm';
-import { Collapse, InputNumber, Radio, Slider } from 'antd';
+import { Collapse, InputNumber, Radio, Select, Slider, Tag } from 'antd';
 import styled from 'styled-components';
 import LocalEmbeddingDownloadButton from './LocalEmbeddingDownloadButton';
+import { Color } from '../../../../../../styles/Color';
+import { FontSize } from '../../../../../../styles/FontSize';
+
+// info 嵌入模型选择模式
+type EmbeddingMode = 'online' | 'local' | 'keyword';
 
 // info 可滚动表单内容区域（最大高度400px，超出滚动）
 const ScrollableFormBody = styled.div`
   max-height: 400px;
   overflow-y: auto;
   padding-right: 4px;
+`;
+
+// info 嵌入模型选择器外壳
+const EmbeddingModeWrapper = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+`;
+
+// info 嵌入模型选择提示
+const EmbeddingModeHint = styled.div`
+  font-size: ${FontSize.Small};
+  color: ${Color.TextSecondary};
+  line-height: 1.5;
+  padding: 4px 0;
+`;
+
+// info 本地模型下载区域
+const LocalModelArea = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: rgba(0, 0, 0, 0.02);
+  border-radius: 6px;
 `;
 
 type KnowledgeOperateFormProps = {
@@ -47,8 +83,48 @@ export const KnowledgeOperateForm = ({
 
   const [form] = Form.useForm<KnowledgeOperateFormValues>();
 
+  // info 分组列表加载
+  const [groups, setGroups] = useState<KnowledgeGroup[]>([]);
+  const [, fetchGroups] = useAIKnowledgeGroupList();
+  useEffect(() => {
+    fetchGroups({ data: undefined }).then((res) => {
+      setGroups(res?.data || []);
+    }).catch(() => {
+      // info 静默失败
+    });
+  }, [fetchGroups]);
+
+  // info 向量模型配置列表加载
+  const [vectorModels, setVectorModels] = useState<VectorModelConfig[]>([]);
+  const [, fetchVectorModels] = useAIKnowledgeVectorModelList();
+  useEffect(() => {
+    fetchVectorModels({ data: undefined }).then((res) => {
+      setVectorModels(res?.data || []);
+    }).catch(() => {
+      // info 静默失败
+    });
+  }, [fetchVectorModels]);
+
+  // info 嵌入模型选择模式（在线/本地/关键词）
+  const [embeddingMode, setEmbeddingMode] = useState<EmbeddingMode>('keyword');
+
+  // info 编辑模式时，根据已有值初始化嵌入模型选择模式
+  useEffect(() => {
+    if (editingItem?.embeddingModelId) {
+      if (editingItem.embeddingModelId.startsWith('local-embedding/')) {
+        setEmbeddingMode('local');
+      } else {
+        setEmbeddingMode('online');
+      }
+    } else {
+      setEmbeddingMode('keyword');
+    }
+  }, [editingItem]);
+
   // info 监听搜索模式，控制 hybridAlpha 显示
   const searchMode = Form.useWatch(KnowledgeOperateFormKeys.SearchMode, form);
+  // info 监听分块策略，控制分隔符输入显示
+  const chunkStrategy = Form.useWatch(KnowledgeOperateFormKeys.ChunkStrategy, form);
 
   const handleFinish = useCallback(
     async (values: KnowledgeOperateFormValues) => {
@@ -72,7 +148,7 @@ export const KnowledgeOperateForm = ({
     [createKnowledge, editKnowledge, editingItem, onClose, refresh, success],
   );
 
-  // 本地 embedding 下载完成后自动选择
+  // info 本地 embedding 下载完成后自动选择
   const handleLocalEmbeddingSelected = useCallback(
     (modelId: string, dimensions: number) => {
       form.setFieldsValue({
@@ -81,6 +157,45 @@ export const KnowledgeOperateForm = ({
       });
     },
     [form],
+  );
+
+  // info 根据用途过滤向量模型列表
+  const embeddingModelOptions = useMemo(() => {
+    return vectorModels
+      .filter((m) => m.purpose === 'embedding' || m.purpose === 'both')
+      .map((m) => ({
+        label: `${m.name} (${m.modelId})`,
+        value: `${m.provider}/${m.modelId}`,
+        dimensions: m.dimensions,
+      }));
+  }, [vectorModels]);
+
+  const rerankModelOptions = useMemo(() => {
+    return vectorModels
+      .filter((m) => m.purpose === 'rerank' || m.purpose === 'both')
+      .map((m) => ({
+        label: `${m.name} (${m.modelId})`,
+        value: `${m.provider}/${m.modelId}`,
+      }));
+  }, [vectorModels]);
+
+  // info 选择嵌入模型时自动填充维度
+  const handleEmbeddingModelChange = useCallback(
+    (value: string | undefined) => {
+      form.setFieldsValue({
+        [KnowledgeOperateFormKeys.EmbeddingModelId]: value,
+        [KnowledgeOperateFormKeys.Dimensions]: undefined,
+      });
+      if (value) {
+        const selected = embeddingModelOptions.find((o) => o.value === value);
+        if (selected?.dimensions) {
+          form.setFieldsValue({
+            [KnowledgeOperateFormKeys.Dimensions]: selected.dimensions,
+          });
+        }
+      }
+    },
+    [form, embeddingModelOptions],
   );
 
   const initialValues = useMemo<KnowledgeOperateFormValues | undefined>(() => {
@@ -93,6 +208,8 @@ export const KnowledgeOperateForm = ({
       [KnowledgeOperateFormKeys.RootPath]: editingItem.rootPath,
       [KnowledgeOperateFormKeys.ChunkSize]: editingItem.chunkSize,
       [KnowledgeOperateFormKeys.ChunkOverlap]: editingItem.chunkOverlap,
+      [KnowledgeOperateFormKeys.ChunkStrategy]: editingItem.chunkStrategy,
+      [KnowledgeOperateFormKeys.ChunkSeparator]: editingItem.chunkSeparator,
       [KnowledgeOperateFormKeys.EmbeddingModelId]: editingItem.embeddingModelId,
       [KnowledgeOperateFormKeys.Dimensions]: editingItem.dimensions,
       [KnowledgeOperateFormKeys.RerankModelId]: editingItem.rerankModelId,
@@ -100,6 +217,7 @@ export const KnowledgeOperateForm = ({
       [KnowledgeOperateFormKeys.DocumentCount]: editingItem.documentCount,
       [KnowledgeOperateFormKeys.SearchMode]: editingItem.searchMode,
       [KnowledgeOperateFormKeys.HybridAlpha]: editingItem.hybridAlpha,
+      [KnowledgeOperateFormKeys.GroupId]: editingItem.groupId,
     };
   }, [editingItem]);
 
@@ -164,6 +282,18 @@ export const KnowledgeOperateForm = ({
           <FolderSelectInput placeholder="请选择知识库所在文件夹(支持txt,markdown类型文件)" />
         </Form.Item>
 
+        {/* info 所属分组 */}
+        <Form.Item
+          label={KnowledgeOperateFormDict[KnowledgeOperateFormKeys.GroupId]}
+          name={KnowledgeOperateFormKeys.GroupId}
+        >
+          <Select
+            allowClear
+            placeholder="选择分组（可选）"
+            options={groups.map((g) => ({ label: g.name, value: g.id }))}
+          />
+        </Form.Item>
+
         {/* info RAG 高级配置折叠区 */}
         <Collapse
           ghost
@@ -215,42 +345,154 @@ export const KnowledgeOperateForm = ({
                     />
                   </Form.Item>
 
+                  {/* info 分块策略 */}
+                  <Form.Item
+                    label={KnowledgeOperateFormDict[KnowledgeOperateFormKeys.ChunkStrategy]}
+                    name={KnowledgeOperateFormKeys.ChunkStrategy}
+                    tooltip="structured：按 Markdown 标题结构分块，保持语义完整性；delimiter：按指定分隔符分块"
+                  >
+                    <Radio.Group>
+                      <Radio.Button value="structured">结构化</Radio.Button>
+                      <Radio.Button value="delimiter">分隔符</Radio.Button>
+                    </Radio.Group>
+                  </Form.Item>
+
+                  {/* info 分隔符输入（仅 delimiter 策略时显示） */}
+                  {chunkStrategy === 'delimiter' && (
+                    <Form.Item
+                      label={KnowledgeOperateFormDict[KnowledgeOperateFormKeys.ChunkSeparator]}
+                      name={KnowledgeOperateFormKeys.ChunkSeparator}
+                      tooltip="自定义分隔符，默认 \\n\\n（段落分隔）"
+                    >
+                      <Input placeholder="\n\n" />
+                    </Form.Item>
+                  )}
+
                   {/* info 嵌入模型选择 */}
                   <Form.Item
                     label={KnowledgeOperateFormDict[KnowledgeOperateFormKeys.EmbeddingModelId]}
-                    name={KnowledgeOperateFormKeys.EmbeddingModelId}
-                    tooltip="选择支持 embedding 的模型，格式 providerKey/modelId。不选则仅使用关键词搜索"
+                    tooltip="选择嵌入模型用于语义搜索。不选则仅使用关键词搜索"
                   >
-                    <Input
-                      placeholder="例: openai/text-embedding-3-small"
-                      suffix={
-                        <LocalEmbeddingDownloadButton onSelected={handleLocalEmbeddingSelected} />
-                      }
-                    />
-                  </Form.Item>
+                    <EmbeddingModeWrapper>
+                      <Radio.Group
+                        value={embeddingMode}
+                        onChange={(e) => {
+                          const mode = e.target.value as EmbeddingMode;
+                          setEmbeddingMode(mode);
+                          // info 切换模式时自动更新表单字段值
+                          if (mode === 'keyword') {
+                            form.setFieldsValue({
+                              [KnowledgeOperateFormKeys.EmbeddingModelId]: undefined,
+                              [KnowledgeOperateFormKeys.Dimensions]: undefined,
+                              [KnowledgeOperateFormKeys.RerankModelId]: undefined,
+                            });
+                          }
+                        }}
+                        optionType="button"
+                        buttonStyle="solid"
+                      >
+                        <Radio.Button value="keyword">
+                          <Tag color="default" style={{ marginRight: 4 }}>🔍</Tag>
+                          关键词搜索
+                        </Radio.Button>
+                        <Radio.Button value="online">
+                          <Tag color="blue" style={{ marginRight: 4 }}>☁️</Tag>
+                          在线模型
+                        </Radio.Button>
+                        <Radio.Button value="local">
+                          <Tag color="green" style={{ marginRight: 4 }}>💻</Tag>
+                          本地模型
+                        </Radio.Button>
+                      </Radio.Group>
 
-                  {/* info 向量维度输入 */}
-                  <Form.Item
-                    label={KnowledgeOperateFormDict[KnowledgeOperateFormKeys.Dimensions]}
-                    name={KnowledgeOperateFormKeys.Dimensions}
-                    tooltip="向量维度，需与所选 embedding 模型一致。常见值：384/768/1024/1536"
-                  >
-                    <InputNumber
-                      min={256}
-                      max={4096}
-                      step={128}
-                      style={{ width: '100%' }}
-                      placeholder="自动"
-                    />
-                  </Form.Item>
+                      {/* info 关键词搜索模式提示 */}
+                      {embeddingMode === 'keyword' && (
+                        <EmbeddingModeHint>
+                          仅使用关键词匹配（BM25 + FTS5 全文搜索），不需要配置嵌入模型和 API 密钥。
+                          适合简单文本搜索场景。
+                        </EmbeddingModeHint>
+                      )}
 
-                  {/* info 重排序模型选择 */}
-                  <Form.Item
-                    label={KnowledgeOperateFormDict[KnowledgeOperateFormKeys.RerankModelId]}
-                    name={KnowledgeOperateFormKeys.RerankModelId}
-                    tooltip="可选，选择支持 rerank 的模型以提升搜索精度"
-                  >
-                    <Input placeholder="例: cohere/rerank-english-v2.0" />
+                      {/* info 在线模型模式 */}
+                      {embeddingMode === 'online' && (
+                        <>
+                          <EmbeddingModeHint>
+                            从已配置的向量模型中选择嵌入模型进行语义搜索。如需添加新模型，请先关闭此窗口，
+                            在知识库页面点击「向量模型管理」进行配置。
+                          </EmbeddingModeHint>
+                          <Form.Item
+                            name={KnowledgeOperateFormKeys.EmbeddingModelId}
+                            rules={[
+                              {
+                                required: true,
+                                message: '请选择在线嵌入模型',
+                              },
+                            ]}
+                          >
+                            <Select
+                              placeholder="选择嵌入模型"
+                              allowClear
+                              showSearch
+                              optionFilterProp="label"
+                              options={embeddingModelOptions}
+                              onChange={handleEmbeddingModelChange}
+                              notFoundContent={
+                                <div style={{ textAlign: 'center', padding: 8 }}>
+                                  暂无 Embedding 模型配置，请先关闭弹窗
+                                  <br />在知识库页面点击「向量模型管理」添加
+                                </div>
+                              }
+                            />
+                          </Form.Item>
+                          <Form.Item
+                            label={KnowledgeOperateFormDict[KnowledgeOperateFormKeys.Dimensions]}
+                            name={KnowledgeOperateFormKeys.Dimensions}
+                            tooltip="向量维度，选择嵌入模型后自动填充，也可手动调整"
+                          >
+                            <InputNumber
+                              min={256}
+                              max={4096}
+                              step={128}
+                              style={{ width: '100%' }}
+                              placeholder="自动"
+                            />
+                          </Form.Item>
+                          <Form.Item
+                            label={KnowledgeOperateFormDict[KnowledgeOperateFormKeys.RerankModelId]}
+                            name={KnowledgeOperateFormKeys.RerankModelId}
+                            tooltip="可选，选择支持 rerank 的模型以提升搜索精度"
+                          >
+                            <Select
+                              placeholder="选择重排序模型（可选）"
+                              allowClear
+                              showSearch
+                              optionFilterProp="label"
+                              options={rerankModelOptions}
+                              notFoundContent={
+                                <div style={{ textAlign: 'center', padding: 8 }}>
+                                  暂无 Rerank 模型配置
+                                </div>
+                              }
+                            />
+                          </Form.Item>
+                        </>
+                      )}
+
+                      {/* info 本地模型模式 */}
+                      {embeddingMode === 'local' && (
+                        <>
+                          <EmbeddingModeHint>
+                            使用本地嵌入模型，无需 API 密钥。首次使用需要下载模型文件。
+                          </EmbeddingModeHint>
+                          <LocalModelArea>
+                            <LocalEmbeddingDownloadButton onSelected={handleLocalEmbeddingSelected} />
+                            <span style={{ fontSize: FontSize.Small, color: Color.TextSecondary }}>
+                              下载完成后自动填充模型 ID 和维度
+                            </span>
+                          </LocalModelArea>
+                        </>
+                      )}
+                    </EmbeddingModeWrapper>
                   </Form.Item>
 
                   {/* info 搜索设置 */}

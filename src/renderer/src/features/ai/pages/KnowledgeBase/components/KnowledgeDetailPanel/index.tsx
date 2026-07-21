@@ -1,17 +1,29 @@
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
-import { Button, Tag, Spin, Space } from 'antd';
-import { CloseOutlined, ReloadOutlined, ScanOutlined } from '@ant-design/icons';
+import { Button, Tag, Spin, Space, Progress } from 'antd';
+import {
+  CloseOutlined,
+  ReloadOutlined,
+  ScanOutlined,
+  PlusOutlined,
+  SettingOutlined,
+} from '@ant-design/icons';
 import {
   useAIKnowledgeDetail,
   useAIKnowledgeReindex,
   useAIKnowledgeItemStats,
+  useAIKnowledgeOcr,
+  useAIKnowledgeProgress,
+  useAIKnowledgeRestore,
 } from '../../../../../../apis/ai/knowledge';
-import { KnowledgeItemList } from './KnowledgeItemList';
 import { useMessage } from '../../../../../../hooks/useMessage';
 import { FontSize } from '../../../../../../styles/FontSize';
 import { Color } from '../../../../../../styles/Color';
 import { Drawer } from '../../../../../../components/Drawer';
+import { KnowledgeItemList } from './KnowledgeItemList';
+import { RecallTestPanel } from '../RecallTestPanel';
+import { ItemAddModal } from '../ItemAddModal';
+import RagConfigPanel from '../RagConfigPanel';
 
 // info 搜索模式中文映射
 const SEARCH_MODE_LABELS: Record<string, string> = {
@@ -41,6 +53,19 @@ export const KnowledgeDetailPanel = ({
   const [{ data: stats, loading: statsLoading }, fetchStats] =
     useAIKnowledgeItemStats(baseId);
 
+  // info 添加知识项弹窗
+  const [addItemModalOpen, setAddItemModalOpen] = useState(false);
+
+  // info RAG 配置弹窗
+  const [ragConfigOpen, setRagConfigOpen] = useState(false);
+
+  // info 知识库恢复 API
+  const [, restore] = useAIKnowledgeRestore();
+
+  // info OCR 识别
+  const [ocrLoading, setOcrLoading] = useState(false);
+  const [{ loading: ocrRequestLoading }, ocr] = useAIKnowledgeOcr();
+
   // info 打开面板时拉取数据和统计
   useEffect(() => {
     if (open && baseId) {
@@ -49,10 +74,38 @@ export const KnowledgeDetailPanel = ({
     }
   }, [open, baseId, fetchDetail, fetchStats]);
 
+  // info 进度轮询：触发重新索引后开始轮询，完成后停止
+  const [progressPolling, setProgressPolling] = useState(false);
+  const { progressList, hasActive } = useAIKnowledgeProgress(
+    baseId,
+    progressPolling && open,
+  );
+
+  // info 当进度完成时停止轮询
+  const prevHasActive = useRef(false);
+  useEffect(() => {
+    if (prevHasActive.current && !hasActive) {
+      setProgressPolling(false);
+      // info 刷新统计
+      fetchStats({ data: { baseId } });
+    }
+    prevHasActive.current = hasActive;
+  }, [hasActive, baseId, fetchStats]);
+
+  // info 当前活跃进度（取第一个）
+  const currentProgress = progressList.find(
+    (p) =>
+      p.progress < 100 && p.status !== 'failed' && p.status !== 'cancelled',
+  );
+
   const handleReindex = useCallback(async () => {
     try {
       await reindex({ data: { baseId } });
       success('已触发重新索引');
+      // info 延迟 500ms 启动进度轮询，避免进度条闪烁
+      setTimeout(() => {
+        setProgressPolling(true);
+      }, 500);
       // info 刷新统计
       fetchStats({ data: { baseId } });
     } catch (_e) {
@@ -61,13 +114,38 @@ export const KnowledgeDetailPanel = ({
   }, [baseId, reindex, success, showError, fetchStats]);
 
   // info OCR 识别知识库中的图片
-  const handleOcrImages = useCallback(
-    async (_knowledgeBaseId: number) => {
-      // TODO: 实现知识库图片 OCR 识别
-      // 遍历知识项中的图片文件，调用 OCR 服务提取文字后更新索引
-      success('OCR 识别任务已触发');
+  const handleOcrImages = useCallback(async () => {
+    setOcrLoading(true);
+    try {
+      const res = await ocr({ data: { baseId } });
+      success(res.data.message || 'OCR 识别任务已触发');
+      // info 刷新统计
+      fetchStats({ data: { baseId } });
+    } catch (_e) {
+      showError('OCR 识别失败');
+    } finally {
+      setOcrLoading(false);
+    }
+  }, [baseId, ocr, success, showError, fetchStats]);
+
+  // info 嵌入模型变更需要重建知识库
+  const handleRestoreBase = useCallback(
+    async (_embeddingModelId: string) => {
+      try {
+        await restore({
+          data: {
+            sourceBaseId: baseId,
+            name: detail?.name ? `${detail.name} (重建)` : undefined,
+          },
+        });
+        success('知识库重建任务已触发，请在列表查看新知识库');
+        setRagConfigOpen(false);
+        onClose();
+      } catch (_e) {
+        showError('知识库重建失败');
+      }
     },
-    [success],
+    [baseId, detail, restore, success, showError, onClose],
   );
 
   return (
@@ -80,8 +158,16 @@ export const KnowledgeDetailPanel = ({
       extra={
         <Space>
           <Button
+            icon={<SettingOutlined />}
+            onClick={() => setRagConfigOpen(true)}
+            shape="round"
+          >
+            RAG 配置
+          </Button>
+          <Button
             icon={<ScanOutlined />}
-            onClick={() => handleOcrImages(baseId)}
+            onClick={handleOcrImages}
+            loading={ocrLoading || ocrRequestLoading}
             shape="round"
           >
             OCR 图片识别
@@ -142,6 +228,28 @@ export const KnowledgeDetailPanel = ({
               </ConfigTags>
             </Section>
 
+            {/* info 索引进度条 */}
+            {currentProgress && (
+              <Section>
+                <SectionTitle>
+                  索引进度
+                  {currentProgress.progress > 0 && (
+                    <ProgressPercent>
+                      {currentProgress.progress}%
+                    </ProgressPercent>
+                  )}
+                </SectionTitle>
+                <Progress
+                  percent={currentProgress.progress}
+                  strokeColor={{
+                    '0%': '#108ee9',
+                    '100%': '#87d068',
+                  }}
+                  format={(percent) => currentProgress.message || `${percent}%`}
+                />
+              </Section>
+            )}
+
             {/* info 知识项统计 */}
             <Section>
               <SectionTitle>
@@ -165,9 +273,56 @@ export const KnowledgeDetailPanel = ({
 
             {/* info 知识项列表 */}
             <Section>
-              <SectionTitle>知识项</SectionTitle>
+              <SectionTitle
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <span>知识项</span>
+                <Button
+                  type="primary"
+                  size="small"
+                  icon={<PlusOutlined />}
+                  shape="round"
+                  onClick={() => setAddItemModalOpen(true)}
+                >
+                  添加
+                </Button>
+              </SectionTitle>
               <KnowledgeItemList baseId={baseId} />
             </Section>
+
+            {/* info 添加知识项弹窗 */}
+            <ItemAddModal
+              baseId={baseId}
+              open={addItemModalOpen}
+              onClose={() => setAddItemModalOpen(false)}
+              onSuccess={() => {
+                setAddItemModalOpen(false);
+                fetchStats({ data: { baseId } });
+              }}
+            />
+
+            {/* info 召回测试 */}
+            <Section>
+              <SectionTitle>召回测试</SectionTitle>
+              <RecallTestPanel baseId={baseId} />
+            </Section>
+
+            {/* info RAG 配置弹窗 */}
+            <RagConfigPanel
+              base={detail}
+              itemCount={stats?.total}
+              open={ragConfigOpen}
+              onClose={() => setRagConfigOpen(false)}
+              onSuccess={() => {
+                fetchDetail({ data: { id: baseId } });
+                fetchStats({ data: { baseId } });
+              }}
+              onRestore={handleRestoreBase}
+            />
           </>
         )}
       </Spin>
@@ -216,4 +371,10 @@ const ConfigTags = styled.div`
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+`;
+
+const ProgressPercent = styled.span`
+  font-size: ${FontSize.Small};
+  color: ${Color.TextSecondary};
+  margin-left: 8px;
 `;
