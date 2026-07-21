@@ -4,9 +4,15 @@
 import { useRequest } from '../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../consts/request';
 
-/** 本地模型状态响应 */
+/** 本地模型状态响应（含进度百分比） */
 interface LocalModelStatusResponse {
   status: string;
+  progress?: number;
+}
+
+/** 删除本地模型响应 */
+interface LocalModelRemoveResponse {
+  removed: boolean;
 }
 
 /** 查询本地模型状态（手动触发） */
@@ -32,7 +38,7 @@ export const useLocalModelCancel = () =>
 
 /** 删除本地模型（手动触发） */
 export const useLocalModelRemove = () =>
-  useRequest<LocalModelStatusResponse, { kind: string }>(
+  useRequest<LocalModelRemoveResponse, { kind: string }>(
     { url: NodeIPCServerUrl.LocalModelRemove, method: 'post' },
     { manual: true },
   );

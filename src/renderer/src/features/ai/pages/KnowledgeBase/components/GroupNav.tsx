@@ -1,7 +1,7 @@
 // info 知识库分组导航组件
 import React, { useCallback, useEffect, useState } from 'react';
 import styled from 'styled-components';
-import { Button, Input, Modal as AntdModal, Spin, Typography } from 'antd';
+import { Button, Dropdown, Input, Modal as AntdModal, Spin, Typography } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import {
   useAIKnowledgeGroupList,
@@ -14,6 +14,7 @@ import { useMessage } from '../../../../../hooks/useMessage';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { Modal } from '../../../../../components/Modal';
+import { useKnowledgeBaseStoreContext } from '../providers/useKnowledgeBaseStore';
 
 const { Text } = Typography;
 
@@ -34,6 +35,10 @@ export const GroupNav = ({
   const [, deleteGroup] = useAIKnowledgeGroupDelete();
 
   const { success, error: showError } = useMessage('ai-content-wrapper');
+
+  // info 从 Store 获取分组列表和新建相关操作
+  const { onSetDefaultGroupId, onUpdateEditingItem, onUpdateModalOpen } =
+    useKnowledgeBaseStoreContext();
 
   const [groups, setGroups] = useState<KnowledgeGroup[]>([]);
   const [loading, setLoading] = useState(false);
@@ -131,6 +136,47 @@ export const GroupNav = ({
     ],
   );
 
+  // info 在指定分组下新建知识库
+  const handleCreateInGroup = useCallback(
+    (groupId: string) => {
+      onSetDefaultGroupId(groupId);
+      onUpdateEditingItem(undefined);
+      onUpdateModalOpen(true);
+    },
+    [onSetDefaultGroupId, onUpdateEditingItem, onUpdateModalOpen],
+  );
+
+  // info 构建分组右键菜单项
+  const getGroupMenuItems = useCallback(
+    (group: KnowledgeGroup) => [
+      {
+        key: 'rename',
+        icon: <EditOutlined />,
+        label: '重命名',
+        onClick: () => {
+          setRenameId(group.id);
+          setRenameName(group.name);
+          setRenameOpen(true);
+        },
+      },
+      {
+        key: 'delete',
+        icon: <DeleteOutlined />,
+        label: '删除分组',
+        danger: true,
+        onClick: () => handleDelete(group.id),
+      },
+      { type: 'divider' as const },
+      {
+        key: 'create',
+        icon: <PlusOutlined />,
+        label: '在此分组新建',
+        onClick: () => handleCreateInGroup(group.id),
+      },
+    ],
+    [handleDelete, handleCreateInGroup],
+  );
+
   return (
     <NavContainer>
       <NavHeader>
@@ -159,35 +205,40 @@ export const GroupNav = ({
           </LoadingWrapper>
         ) : (
           groups.map((group) => (
-            <GroupItem
+            <Dropdown
               key={group.id}
-              $active={selectedGroupId === group.id}
-              onClick={() => onSelectGroup(group.id)}
+              trigger={['contextMenu']}
+              menu={{ items: getGroupMenuItems(group) }}
             >
-              <GroupName>{group.name}</GroupName>
-              <GroupActions>
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<EditOutlined />}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setRenameId(group.id);
-                    setRenameName(group.name);
-                    setRenameOpen(true);
-                  }}
-                />
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<DeleteOutlined />}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleDelete(group.id);
-                  }}
-                />
-              </GroupActions>
-            </GroupItem>
+              <GroupItem
+                $active={selectedGroupId === group.id}
+                onClick={() => onSelectGroup(group.id)}
+              >
+                <GroupName>{group.name}</GroupName>
+                <GroupActions>
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<EditOutlined />}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setRenameId(group.id);
+                      setRenameName(group.name);
+                      setRenameOpen(true);
+                    }}
+                  />
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<DeleteOutlined />}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDelete(group.id);
+                    }}
+                  />
+                </GroupActions>
+              </GroupItem>
+            </Dropdown>
           ))
         )}
       </GroupList>

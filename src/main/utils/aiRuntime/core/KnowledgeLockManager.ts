@@ -1,6 +1,7 @@
 // info 基于 async-mutex 的键控互斥锁管理器（每知识库粒度）
 // info 支持超时机制，通过 async-mutex 的 withTimeout 包装实现
 import { Mutex, withTimeout } from 'async-mutex';
+import type { MutexInterface } from 'async-mutex';
 
 // 默认超时时间（30 秒）
 const DEFAULT_TIMEOUT = 30_000;
@@ -8,8 +9,8 @@ const DEFAULT_TIMEOUT = 30_000;
 export class KnowledgeLockManager {
   private static instance: KnowledgeLockManager;
 
-  // 锁映射：baseId -> Mutex 实例
-  private mutexes = new Map<string | number, Mutex>();
+  // 锁映射：baseId -> MutexInterface 实例（withTimeout 返回 MutexInterface）
+  private mutexes = new Map<string | number, MutexInterface>();
 
   // 私有构造函数，强制使用单例模式
   private constructor() {}
@@ -32,7 +33,7 @@ export class KnowledgeLockManager {
     if (!this.mutexes.has(baseId)) {
       this.mutexes.set(baseId, withTimeout(new Mutex(), DEFAULT_TIMEOUT));
     }
-    const mutex = this.mutexes.get(baseId) as ReturnType<typeof withTimeout>;
+    const mutex = this.mutexes.get(baseId)!;
 
     // 获取锁，超时自动释放
     const release = await mutex.acquire();

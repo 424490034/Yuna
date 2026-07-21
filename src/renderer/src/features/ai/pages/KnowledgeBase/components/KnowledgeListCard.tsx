@@ -2,6 +2,8 @@ import React, { useCallback } from 'react';
 import styled, { keyframes } from 'styled-components';
 import {
   Button,
+  Dropdown,
+  Modal as AntdModal,
   Pagination,
   PaginationProps,
   Popconfirm,
@@ -9,11 +11,12 @@ import {
   Tag,
   Tooltip,
 } from 'antd';
+import { EditOutlined, DeleteOutlined, FolderOutlined } from '@ant-design/icons';
 import { useKnowledgeBaseStoreContext } from '../providers/useKnowledgeBaseStore';
 import { Spinner } from '../../../../../components/Spinner';
 import { Empty } from '../../../../../components/Empty';
 import { AIKnowledgeModel } from '../../../../../apis/ai/knowledge';
-import { useAIKnowledgeDel } from '../../../../../apis/ai/knowledge';
+import { useAIKnowledgeDel, useAIKnowledgeEdit } from '../../../../../apis/ai/knowledge';
 import { useMessage } from '../../../../../hooks/useMessage';
 import { useDebouncedCallback } from 'use-debounce';
 import { FontSize } from '../../../../../styles/FontSize';
@@ -41,9 +44,13 @@ export const KnowledgeListCard = () => {
     onUpdateModalOpen,
     refresh,
     onOpenDetail,
+    groups,
   } = useKnowledgeBaseStoreContext();
 
   const [{ loading: delLoading }, delKnowledge] = useAIKnowledgeDel({
+    id: 0,
+  });
+  const [{ loading: moveLoading }, editKnowledge] = useAIKnowledgeEdit({
     id: 0,
   });
 
@@ -74,6 +81,75 @@ export const KnowledgeListCard = () => {
     },
   );
 
+  // info 移动知识库到指定分组
+  const handleMoveToGroup = useCallback(
+    async (baseId: number, groupId?: string) => {
+      try {
+        await editKnowledge({
+          data: { id: baseId, groupId },
+        });
+        success('移动成功');
+        refresh();
+      } catch (_err) {
+        // info 静默失败
+      }
+    },
+    [editKnowledge, success, refresh],
+  );
+
+  // info 构建知识库卡片右键菜单项
+  const getCardMenuItems = useCallback(
+    (item: AIKnowledgeModel) => {
+      const moveItems = [
+        {
+          key: 'move_none',
+          label: '未分组',
+          icon: <FolderOutlined />,
+          onClick: () => handleMoveToGroup(item.id, undefined),
+        },
+        ...(item.groupId ? [] : [{ type: 'divider' as const }]),
+        ...groups.map((g) => ({
+          key: `move_${g.id}`,
+          label: g.name,
+          icon: <FolderOutlined />,
+          onClick: () => handleMoveToGroup(item.id, g.id),
+        })),
+      ];
+
+      return [
+        {
+          key: 'edit',
+          icon: <EditOutlined />,
+          label: '编辑',
+          onClick: () => handleEdit(item),
+        },
+        {
+          key: 'delete',
+          icon: <DeleteOutlined />,
+          label: '删除',
+          danger: true,
+          onClick: () => {
+            AntdModal.confirm({
+              title: '是否删除当前知识库？',
+              onOk: () => handleDel(item),
+              okText: '删除',
+              cancelText: '取消',
+              okType: 'danger',
+            });
+          },
+        },
+        { type: 'divider' as const },
+        {
+          key: 'move',
+          label: '移动到...',
+          icon: <FolderOutlined />,
+          children: moveItems,
+        },
+      ];
+    },
+    [handleEdit, handleDel, handleMoveToGroup, groups],
+  );
+
   const handlePageChange: PaginationProps['onChange'] = useCallback(
     (pageNum: number, size: number) => {
       onPageChange(pageNum, size);
@@ -96,7 +172,7 @@ export const KnowledgeListCard = () => {
   return (
     <Wrapper>
       <Spinner
-        loading={loading || delLoading}
+        loading={loading || delLoading || moveLoading}
         style={{
           flex: 1,
           overflow: 'hidden',
@@ -105,65 +181,71 @@ export const KnowledgeListCard = () => {
         <ListWrapper className="win11Scroll">
           {list.length > 0 ? (
             list.map((item) => (
-              <Card key={item.id}>
-                <CardHeader>
-                  <CardTitle>
-                    <span>{item.name}</span>
-                  </CardTitle>
-                  <CardActions>
-                    <Button
-                      size="middle"
-                      shape="round"
-                      onClick={() => onOpenDetail(item.id)}
-                    >
-                      查看详情
-                    </Button>
-                    <Button
-                      size="middle"
-                      onClick={() => handleEdit(item)}
-                      shape="round"
-                    >
-                      编辑
-                    </Button>
-                    <Popconfirm
-                      title="是否删除当前知识库？"
-                      onConfirm={() => handleDel(item)}
-                      okText="删除"
-                      cancelText="取消"
-                      okType="danger"
-                    >
-                      <Button size="middle" danger shape="round">
-                        删除
-                      </Button>
-                    </Popconfirm>
-                  </CardActions>
-                </CardHeader>
-                {item.description && <CardDesc>{item.description}</CardDesc>}
-                <CardMeta>
-                  <Space>
-                    根目录：
-                    <Tooltip title={item.rootPath}>
-                      <PathText
-                        onClick={() => handleOpenExplorer(item.rootPath)}
-                        style={{
-                          color: Color.Primary,
-                        }}
+              <Dropdown
+                key={item.id}
+                trigger={['contextMenu']}
+                menu={{ items: getCardMenuItems(item) }}
+              >
+                <Card>
+                  <CardHeader>
+                    <CardTitle>
+                      <span>{item.name}</span>
+                    </CardTitle>
+                    <CardActions>
+                      <Button
+                        size="middle"
+                        shape="round"
+                        onClick={() => onOpenDetail(item.id)}
                       >
-                        {item.rootPath}
-                      </PathText>
-                    </Tooltip>
-                  </Space>
-                  {/* info RAG 配置元数据标签 */}
-                  <RagTags>
-                    <Tag color="blue">分块: {item.chunkSize} / 重叠: {item.chunkOverlap}</Tag>
-                    <Tag color="purple">
-                      搜索: {SEARCH_MODE_LABELS[item.searchMode] || item.searchMode}
-                    </Tag>
-                    <Tag color="green">阈值: {item.threshold}</Tag>
-                    <Tag color="orange">返回: {item.documentCount} 条</Tag>
-                  </RagTags>
-                </CardMeta>
-              </Card>
+                        查看详情
+                      </Button>
+                      <Button
+                        size="middle"
+                        onClick={() => handleEdit(item)}
+                        shape="round"
+                      >
+                        编辑
+                      </Button>
+                      <Popconfirm
+                        title="是否删除当前知识库？"
+                        onConfirm={() => handleDel(item)}
+                        okText="删除"
+                        cancelText="取消"
+                        okType="danger"
+                      >
+                        <Button size="middle" danger shape="round">
+                          删除
+                        </Button>
+                      </Popconfirm>
+                    </CardActions>
+                  </CardHeader>
+                  {item.description && <CardDesc>{item.description}</CardDesc>}
+                  <CardMeta>
+                    <Space>
+                      根目录：
+                      <Tooltip title={item.rootPath}>
+                        <PathText
+                          onClick={() => handleOpenExplorer(item.rootPath)}
+                          style={{
+                            color: Color.Primary,
+                          }}
+                        >
+                          {item.rootPath}
+                        </PathText>
+                      </Tooltip>
+                    </Space>
+                    {/* info RAG 配置元数据标签 */}
+                    <RagTags>
+                      <Tag color="blue">分块: {item.chunkSize} / 重叠: {item.chunkOverlap}</Tag>
+                      <Tag color="purple">
+                        搜索: {SEARCH_MODE_LABELS[item.searchMode] || item.searchMode}
+                      </Tag>
+                      <Tag color="green">阈值: {item.threshold}</Tag>
+                      <Tag color="orange">返回: {item.documentCount} 条</Tag>
+                    </RagTags>
+                  </CardMeta>
+                </Card>
+              </Dropdown>
             ))
           ) : (
             <Empty title="暂无知识库" />

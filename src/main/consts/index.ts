@@ -251,6 +251,10 @@ export enum IpcMainKey {
 
   /** 显示保存文件对话框 */
   ShowSaveDialog = 'show-save-dialog',
+
+  // ! 本地模型下载
+  /** 本地模型下载进度推送（主进程 -> 渲染进程） */
+  LocalModelDownloadProgress = 'local-model-download-progress',
 }
 
 export enum StoreStorageKey {

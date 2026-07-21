@@ -4,12 +4,13 @@ import { useKnowledgeBaseStoreContext } from '../../providers/useKnowledgeBaseSt
 import { KnowledgeOperateForm } from './KnowledgeOperateForm';
 
 export const KnowledgeOperateModal = () => {
-  const { editingItem, modalOpen, onUpdateModalOpen } =
+  const { editingItem, modalOpen, onUpdateModalOpen, onSetDefaultGroupId } =
     useKnowledgeBaseStoreContext();
 
   const handleClose = useCallback(() => {
+    onSetDefaultGroupId(undefined);
     onUpdateModalOpen(false);
-  }, [onUpdateModalOpen]);
+  }, [onUpdateModalOpen, onSetDefaultGroupId]);
 
   const modalTitle = useMemo(() => {
     if (editingItem) {

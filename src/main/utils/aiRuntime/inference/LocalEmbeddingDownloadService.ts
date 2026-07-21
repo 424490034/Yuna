@@ -9,6 +9,9 @@ import { onnxRuntimeBinaryService } from './OnnxRuntimeBinaryService'
 // 日志上下文
 // eslint-disable-next-line no-console
 const log = (msg: string, ...args: unknown[]) => console.log(`[LocalEmbeddingDownloadService] ${msg}`, ...args)
+// 诊断日志（定位 isReady 为 false 的根因）
+// eslint-disable-next-line no-console
+const diag = (msg: string, ...args: unknown[]) => console.log(`[LocalEmbeddingDownloadService:DIAG] ${msg}`, ...args)
 
 // Embedding 模型配置
 const { repo: MODEL_REPO, dtype: MODEL_DTYPE, readyFile: MODEL_FILE } = LOCAL_MODELS.embedding
@@ -53,7 +56,52 @@ class LocalEmbeddingDownloadService extends LocalModelDownloadService {
   }
 
   protected isReady(): boolean {
-    return onnxRuntimeBinaryService.isReady() && containsFile(this.modelDir(), MODEL_FILE)
+    const onnxReady = onnxRuntimeBinaryService.isReady()
+    const modelDirPath = this.modelDir()
+    const hasModelFile = containsFile(modelDirPath, MODEL_FILE)
+
+    // 诊断日志
+    if (!onnxReady || !hasModelFile) {
+      diag('isReady check failed', {
+        onnxReady,
+        hasModelFile,
+        modelDir: modelDirPath,
+        modelsRootDir: this.modelsRootDir(),
+      })
+      // 列出 modelDir 下的目录结构（如果存在）
+      if (fs.existsSync(modelDirPath)) {
+        try {
+          const entries = fs.readdirSync(modelDirPath, { withFileTypes: true })
+          diag('modelDir contents:', entries.map((e) => ({ name: e.name, isDir: e.isDirectory() })))
+          // 递归列出所有子目录的内容
+          for (const entry of entries) {
+            if (entry.isDirectory()) {
+              const subPath = path.join(modelDirPath, entry.name)
+              const subEntries = fs.readdirSync(subPath, { withFileTypes: true })
+              diag(`  ${entry.name}/ contents:`, subEntries.map((e) => e.name))
+            }
+          }
+        } catch (e) {
+          diag('modelDir read error:', String(e))
+        }
+      } else {
+        diag('modelDir does NOT exist at all')
+        // 列出 modelsRootDir（如果存在），看看有哪些目录
+        const rootDir = this.modelsRootDir()
+        if (fs.existsSync(rootDir)) {
+          try {
+            const rootEntries = fs.readdirSync(rootDir, { withFileTypes: true })
+            diag('modelsRootDir contents:', rootEntries.map((e) => ({ name: e.name, isDir: e.isDirectory() })))
+          } catch (e) {
+            diag('modelsRootDir read error:', String(e))
+          }
+        } else {
+          diag('modelsRootDir does NOT exist either')
+        }
+      }
+    }
+
+    return onnxReady && hasModelFile
   }
 
   protected async performDownload(signal: AbortSignal): Promise<void> {
@@ -78,7 +126,6 @@ class LocalEmbeddingDownloadService extends LocalModelDownloadService {
     // 注册到模型表
     const { registerLocalEmbeddingModel } = await import('./localEmbeddingRegistration')
     await registerLocalEmbeddingModel()
-    this.onProgress({ status: 'ready', percent: 100 })
   }
 
   protected override async cleanupAfterError(): Promise<void> {

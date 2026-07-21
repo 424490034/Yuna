@@ -70,7 +70,8 @@ type KnowledgeOperateFormProps = {
 export const KnowledgeOperateForm = ({
   onClose,
 }: KnowledgeOperateFormProps) => {
-  const { editingItem, refresh } = useKnowledgeBaseStoreContext();
+  const { editingItem, refresh, defaultGroupId, onSetDefaultGroupId } =
+    useKnowledgeBaseStoreContext();
 
   const [{ loading: createLoading }, createKnowledge] = useAIKnowledgeCreate(
     {} as KnowledgeOperateFormValues,
@@ -121,6 +122,15 @@ export const KnowledgeOperateForm = ({
     }
   }, [editingItem]);
 
+  // info 新建模式时，如果存在 defaultGroupId，预选分组
+  useEffect(() => {
+    if (!editingItem && defaultGroupId) {
+      form.setFieldsValue({
+        [KnowledgeOperateFormKeys.GroupId]: defaultGroupId,
+      });
+    }
+  }, [defaultGroupId, editingItem, form]);
+
   // info 监听搜索模式，控制 hybridAlpha 显示
   const searchMode = Form.useWatch(KnowledgeOperateFormKeys.SearchMode, form);
   // info 监听分块策略，控制分隔符输入显示
@@ -142,10 +152,19 @@ export const KnowledgeOperateForm = ({
         });
         success('创建成功');
       }
+      onSetDefaultGroupId(undefined);
       onClose();
       refresh();
     },
-    [createKnowledge, editKnowledge, editingItem, onClose, refresh, success],
+    [
+      createKnowledge,
+      editKnowledge,
+      editingItem,
+      onClose,
+      refresh,
+      success,
+      onSetDefaultGroupId,
+    ],
   );
 
   // info 本地 embedding 下载完成后自动选择

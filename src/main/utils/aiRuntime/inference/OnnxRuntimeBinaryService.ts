@@ -73,8 +73,17 @@ class OnnxRuntimeBinaryService {
     const lf = leaf()
     if (!lf) return true // 不支持的平台，返回 true 避免阻塞
     const dir = this.leafDir()
-    return fs.existsSync(path.join(dir, lf.binding))
-      && lf.sharedLibs.every((f) => fs.existsSync(path.join(dir, f)))
+    const bindingExists = fs.existsSync(path.join(dir, lf.binding))
+    const sharedLibsExist = lf.sharedLibs.every((f) => fs.existsSync(path.join(dir, f)))
+    if (!bindingExists || !sharedLibsExist) {
+      // eslint-disable-next-line no-console
+      console.log(`[OnnxRuntimeBinaryService:DIAG] isReady check failed`, {
+        dir,
+        binding: { file: lf.binding, exists: bindingExists },
+        sharedLibs: lf.sharedLibs.map((f) => ({ file: f, exists: fs.existsSync(path.join(dir, f)) })),
+      })
+    }
+    return bindingExists && sharedLibsExist
   }
 
   // 确保二进制就绪，幂等且合并并发调用

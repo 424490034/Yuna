@@ -63,7 +63,6 @@ class LocalOcrDownloadService extends LocalModelDownloadService {
 
     // 第三阶段：下载并解析字典文件
     await this.downloadDictionary(paths.charactersDictionary, signal)
-    this.onProgress({ status: 'ready', percent: 100 })
 
     // 下载完成后提升为默认处理器
     await this.promoteToDefault()

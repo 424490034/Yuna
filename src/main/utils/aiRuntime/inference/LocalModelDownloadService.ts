@@ -1,5 +1,18 @@
+import { BrowserWindow } from 'electron'
+import { IpcMainKey } from '../../../consts'
+
 // 下载进度 / 终端状态负载
 export interface LocalModelDownloadProgress {
+  status: string
+  percent: number
+  loaded?: number
+  total?: number
+  file?: string
+}
+
+// 广播到所有 BrowserWindow 的 IPC 事件负载
+export interface LocalModelDownloadIpcPayload {
+  model: LocalModelKind
   status: string
   percent: number
   loaded?: number
@@ -24,6 +37,9 @@ export abstract class LocalModelDownloadService {
   protected abortController: AbortController | null = null
   // 当前活跃下载；并发调用者等待同一 Promise
   private inFlight: Promise<void> | null = null
+
+  // 当前下载进度百分比（0-100），用于前端轮询
+  private currentProgress = 0
 
   // 标记进度广播和错误日志；选择对应的渲染端下载卡片
   protected abstract readonly kind: LocalModelKind
@@ -56,7 +72,16 @@ export abstract class LocalModelDownloadService {
     // Intel Mac 不支持 onnxruntime-node
     if (process.platform === 'darwin' && process.arch === 'x64') return 'unsupported'
     if (this.downloading) return 'downloading'
-    return this.isReady() ? 'ready' : 'not_downloaded'
+    const ready = this.isReady()
+    // 诊断日志：每次状态查询
+    // eslint-disable-next-line no-console
+    console.log(`[LocalModelDownloadService:DIAG] ${this.kind} getStatus: downloading=${this.downloading}, isReady=${ready}`)
+    return ready ? 'ready' : 'not_downloaded'
+  }
+
+  /** 获取当前下载进度百分比（0-100） */
+  getProgress(): number {
+    return this.currentProgress
   }
 
   async download(): Promise<void> {
@@ -66,11 +91,17 @@ export abstract class LocalModelDownloadService {
     // 合并并发调用者
     if (this.inFlight) return this.inFlight
     this.downloading = true
+    this.currentProgress = 0
     this.abortController = new AbortController()
     const { signal } = this.abortController
     this.inFlight = (async () => {
       try {
         await this.performDownload(signal)
+        // 诊断日志：下载完成后检查文件状态
+        // eslint-disable-next-line no-console
+        console.log(`[LocalModelDownloadService:DIAG] ${this.kind} performDownload succeeded, isReady=${this.isReady()}`)
+        // 下载成功后广播 ready 状态（此时 downloading 仍为 true，但 IPC 事件携带权威状态）
+        this.onProgress({ status: 'ready', percent: 100 })
       } catch (error) {
         if (signal.aborted) {
           await this.safeCleanupAfterError()
@@ -94,8 +125,20 @@ export abstract class LocalModelDownloadService {
     this.abortController?.abort(new Error('download cancelled'))
   }
 
-  // 进度回调，子类可覆盖以对接 nodeServer 轮询机制
-  protected onProgress(_payload: LocalModelDownloadProgress): void {
-    // 默认空实现，子类可覆盖
+  // 进度回调，存储当前进度并广播到所有窗口
+  protected onProgress(payload: LocalModelDownloadProgress): void {
+    this.currentProgress = payload.percent
+    // 通过 IPC 广播实时进度到所有窗口
+    const ipcPayload: LocalModelDownloadIpcPayload = {
+      model: this.kind,
+      status: payload.status,
+      percent: payload.percent,
+      loaded: payload.loaded,
+      total: payload.total,
+      file: payload.file,
+    }
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send(IpcMainKey.LocalModelDownloadProgress, ipcPayload)
+    }
   }
 }
