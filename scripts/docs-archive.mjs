@@ -22,7 +22,7 @@
  * 退出码：0 成功，1 失败
  */
 
-import { readdir, stat, cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readdir, stat, cp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +32,7 @@ import { readChangeState, writeChangeState } from './lib/change-state.mjs';
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 const CHANGES_DIR = join(ROOT, 'openspec', 'changes');
 const ARCHIVE_DIR = join(ROOT, 'openspec', 'archive');
+const WORKSPACES_DIR = join(ROOT, 'openspec', 'workspaces');
 
 /* 需要复制到快照的文件清单 */
 const SNAPSHOT_FILES = ['proposal.md', 'design.md', 'tasks.md', 'tech-debt.md'];
@@ -215,6 +216,13 @@ async function archiveChange(changeName) {
 
   /* 10. 更新原变更目录的 archived 标记 */
   await writeChangeState(changeDir, { archived: true });
+
+  /* 11. 清理 openspec/workspaces/ 下的变更工作目录（残留清理） */
+  const workspaceDir = join(WORKSPACES_DIR, changeName);
+  if (existsSync(workspaceDir)) {
+    await rm(workspaceDir, { recursive: true, force: true });
+    console.log(`  [CLEANUP] 已清理 workspaces/${changeName}`);
+  }
 
   return { ok: true, version, deltaCount };
 }

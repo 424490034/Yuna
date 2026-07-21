@@ -80,6 +80,8 @@ scripts/aihelper/*.txt
 .opencode/rules/
 .pulse/
 .codegraph/
+# 变更工作目录（CI 生成，不入仓库）
+openspec/workspaces/
 docs/remark/
 docs/superpowers/
 .superpowers/

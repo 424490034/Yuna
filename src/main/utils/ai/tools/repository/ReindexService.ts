@@ -12,7 +12,10 @@ import {
 import { refineLocalEmbeddingChunks } from './localEmbeddingTokenLimit';
 import { LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '../../../../../shared/localEmbeddingConstants';
 import { aiLogger } from '../../../logger';
-import { knowledgeLockManager } from './KnowledgeLockManager';
+import { KnowledgeLockManager } from '../../../aiRuntime/core/KnowledgeLockManager';
+
+// info 锁管理器实例
+const knowledgeLockManager = KnowledgeLockManager.getInstance();
 import { fileProcessingService } from './FileProcessingService';
 
 // info 重新索引单个知识项（文件）- 内部实现，不获取锁
@@ -208,12 +211,9 @@ export async function reindexItem(
   filePath: string,
   onProgress?: (progress: number, message: string) => void,
 ): Promise<void> {
-  await knowledgeLockManager.acquire(base.id);
-  try {
-    await reindexItemInternal(base, itemId, filePath, onProgress);
-  } finally {
-    knowledgeLockManager.release(base.id);
-  }
+  await knowledgeLockManager.runExclusive(base.id, () =>
+    reindexItemInternal(base, itemId, filePath, onProgress),
+  );
 }
 
 // info 重新索引知识库下的所有知识项（含锁保护）
@@ -221,8 +221,7 @@ export async function reindexBase(
   baseId: number,
   onProgress?: (progress: number, message: string) => void,
 ): Promise<void> {
-  await knowledgeLockManager.acquire(baseId);
-  try {
+  await knowledgeLockManager.runExclusive(baseId, async () => {
     const base = await AIKnowledgeStore.getKnowledgeDetail(baseId);
     if (!base) {
       throw new Error('知识库不存在');
@@ -273,7 +272,5 @@ export async function reindexBase(
     await Promise.all(workers);
 
     onProgress?.(100, '全量索引完成');
-  } finally {
-    knowledgeLockManager.release(baseId);
-  }
+  });
 }

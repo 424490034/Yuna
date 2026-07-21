@@ -23,6 +23,8 @@ openspec/
 │           ├── interface.md      # 接口设计文档
 │           ├── testing.md        # 测试用例文档
 │           └── ui-design.md      # 页面与动效设计文档
+├── workspaces/                   # 变更工作目录（gitignore，归档时自动清理）
+│   └── {变更名}/                 # 变更开发期间的工作副本（如 git worktree 副本）
 ├── archive/                      # 已归档变更快照（只读）
 │   └── {变更名}/v{N}/            # 版本快照
 └── _knowledge/                   # 知识库（由 docs:knowledge 生成）

@@ -5,6 +5,7 @@ import { aiLogger } from '../../../../logger';
 import { AIKnowledgeStore } from '../../../../nodeServer/store/ai/knowledge';
 import { KnowledgeSearchService } from '../../../../ai/tools/repository/KnowledgeSearchService';
 import { EmbeddingService } from '../../../../ai/tools/repository/EmbeddingService';
+import { KnowledgeLockManager } from '../../KnowledgeLockManager';
 
 // info 搜索结果项类型
 interface KbSearchResultItem {
@@ -55,45 +56,51 @@ export function createKbSearchToolEntry(): ToolEntry {
         try {
           const { knowledgeBaseId, query, documentCount } = input;
 
-          // info 获取知识库详情
-          const base = await AIKnowledgeStore.getKnowledgeDetail(knowledgeBaseId);
-          if (!base) {
-            return JSON.stringify({ error: `未找到ID为 ${knowledgeBaseId} 的知识库` });
-          }
-
-          // info 生成查询向量（向量/混合模式需要）
-          let queryVector: number[] | undefined;
-          const supportsVector = base.searchMode === 'hybrid' || base.searchMode === 'vector';
-
-          if (supportsVector && base.embeddingModelId) {
-            queryVector = (await EmbeddingService.generateEmbedding(
-              base.embeddingModelId,
-              query,
-            )) ?? undefined;
-          }
-
-          // info 调用搜索服务
-          const searchResults = await KnowledgeSearchService.search({
-            query,
+          // info 在 per-base 锁保护下执行搜索，同一知识库的搜索请求串行执行
+          return await KnowledgeLockManager.getInstance().runExclusive(
             knowledgeBaseId,
-            queryVector,
-            topK: documentCount,
-          });
+            async () => {
+              // info 获取知识库详情
+              const base = await AIKnowledgeStore.getKnowledgeDetail(knowledgeBaseId);
+              if (!base) {
+                return JSON.stringify({ error: `未找到ID为 ${knowledgeBaseId} 的知识库` });
+              }
 
-          // info 转换为输出格式
-          const results: KbSearchResultItem[] = searchResults.map((r) => ({
-            title: r.itemName,
-            content: r.content,
-            score: r.score,
-            source: r.itemPath,
-          }));
+              // info 生成查询向量（向量/混合模式需要）
+              let queryVector: number[] | undefined;
+              const supportsVector = base.searchMode === 'hybrid' || base.searchMode === 'vector';
 
-          aiLogger.info(
-            `[kb__search] 搜索成功: kbId=${knowledgeBaseId}, query="${query}", results=${results.length}`,
+              if (supportsVector && base.embeddingModelId) {
+                queryVector = (await EmbeddingService.generateEmbedding(
+                  base.embeddingModelId,
+                  query,
+                )) ?? undefined;
+              }
+
+              // info 调用搜索服务
+              const searchResults = await KnowledgeSearchService.search({
+                query,
+                knowledgeBaseId,
+                queryVector,
+                topK: documentCount,
+              });
+
+              // info 转换为输出格式
+              const results: KbSearchResultItem[] = searchResults.map((r) => ({
+                title: r.itemName,
+                content: r.content,
+                score: r.score,
+                source: r.itemPath,
+              }));
+
+              aiLogger.info(
+                `[kb__search] 搜索成功: kbId=${knowledgeBaseId}, query="${query}", results=${results.length}`,
+              );
+
+              const output: KbSearchSuccessOutput = { results };
+              return JSON.stringify(output);
+            },
           );
-
-          const output: KbSearchSuccessOutput = { results };
-          return JSON.stringify(output);
         } catch (error) {
           const errorMsg = error instanceof Error ? error.message : String(error);
           aiLogger.error(`[kb__search] 搜索失败: ${errorMsg}`);
