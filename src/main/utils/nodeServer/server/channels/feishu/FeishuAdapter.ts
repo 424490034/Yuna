@@ -18,8 +18,8 @@ export class FeishuAdapter extends ChannelAdapter {
   async start(config: ChannelConfig): Promise<void> {
     this.config = config;
     this.client = new lark.Client({
-      appId: config.appId || '',
-      appSecret: config.appSecret || '',
+      appId: config.app_id || '',
+      appSecret: config.app_secret || '',
     });
     this.lastHeartbeat = Date.now();
   }

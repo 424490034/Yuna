@@ -183,11 +183,14 @@ class ChannelAdapterRegistry {
       return null;
     }
     return {
-      token: config.token,
-      appId: config.appId || '',
-      appSecret: config.appSecret || '',
-      verifyToken: config.verifyToken || '',
-      encryptKey: config.encryptKey || '',
+      bot_token: config.bot_token || '',
+      app_id: config.app_id || '',
+      app_secret: config.app_secret || '',
+      verification_token: config.verification_token || '',
+      encrypt_key: config.encrypt_key || '',
+      app_token: config.app_token || '',
+      client_secret: config.client_secret || '',
+      token_path: config.token_path || '',
     };
   }
 

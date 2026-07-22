@@ -96,16 +96,30 @@ export interface ChannelConfig {
   channelType: string;
   // info 账号 ID
   accountId: string;
-  // info Bot Token
-  token: string;
-  // info 应用 ID
-  appId?: string;
-  // info 应用密钥
-  appSecret?: string;
-  // info webhook 验证 token
-  verifyToken?: string;
-  // info 加密密钥
-  encryptKey?: string;
+  // info 渠道名称
+  name: string;
+  // info Discord Bot Token
+  bot_token?: string;
+  // info Discord 允许的频道 ID 列表
+  allowed_channel_ids?: string[];
+  // info Telegram 允许的聊天 ID 列表
+  allowed_chat_ids?: string[];
+  // info 飞书 App ID
+  app_id?: string;
+  // info 飞书 App Secret
+  app_secret?: string;
+  // info 飞书加密密钥
+  encrypt_key?: string;
+  // info 飞书验证令牌
+  verification_token?: string;
+  // info 飞书域名（feishu / lark）
+  domain?: 'feishu' | 'lark';
+  // info 微信 Token 路径
+  token_path?: string;
+  // info QQ App ID
+  client_secret?: string;
+  // info Slack Bot Token
+  app_token?: string;
   // info 绑定的 Agent ID
   agentId?: string;
   // info 是否启用
@@ -298,12 +312,40 @@ export const WECHAT_CAPABILITY: ChannelCapability = {
   streamThrottleMs: 3000,
 };
 
+// info QQ 能力声明
+export const QQ_CAPABILITY: ChannelCapability = {
+  supportsImage: true,
+  supportsImageOutput: true,
+  supportsStreaming: true,
+  maxMessageLength: 4000,
+  supportsMarkdown: true,
+  supportsToolApproval: false,
+  supportsFile: true,
+  rateLimitPerSecond: 20,
+  streamThrottleMs: 1000,
+};
+
+// info Slack 能力声明
+export const SLACK_CAPABILITY: ChannelCapability = {
+  supportsImage: true,
+  supportsImageOutput: true,
+  supportsStreaming: true,
+  maxMessageLength: 4000,
+  supportsMarkdown: true,
+  supportsToolApproval: false,
+  supportsFile: true,
+  rateLimitPerSecond: 5,
+  streamThrottleMs: 1000,
+};
+
 // info 渠道名称映射
 export const CHANNEL_NAMES: Record<string, string> = {
   discord: 'Discord',
   telegram: 'Telegram',
   feishu: '飞书',
   wechat: '微信',
+  qq: 'QQ',
+  slack: 'Slack',
 };
 
 // info 渠道元数据
@@ -312,10 +354,12 @@ export const CHANNEL_META: Record<string, { name: string; description: string; i
   telegram: { name: 'Telegram', description: '通过 Telegram Bot 接入 AI 对话', icon: '✈️' },
   feishu: { name: '飞书', description: '通过飞书机器人接入 AI 对话', icon: '🐦' },
   wechat: { name: '微信', description: '通过微信公众号接入 AI 对话', icon: '💚' },
+  qq: { name: 'QQ', description: '通过 QQ 机器人接入 AI 对话', icon: '💬' },
+  slack: { name: 'Slack', description: '通过 Slack Bot 接入 AI 对话', icon: '💬' },
 };
 
 // info 渠道列表
-export const CHANNEL_TYPES = ['discord', 'telegram', 'feishu', 'wechat'] as const;
+export const CHANNEL_TYPES = ['discord', 'telegram', 'feishu', 'wechat', 'qq', 'slack'] as const;
 export type ChannelType = (typeof CHANNEL_TYPES)[number];
 
 // info 渠道日志级别
@@ -353,50 +397,82 @@ export type SendMessageOptions = {
 
 // info Zod 渠道配置校验
 
-// info 通用渠道配置 schema
-const ChannelConfigBaseSchema = z.object({
-  channelType: z.enum(CHANNEL_TYPES),
+// info Discord 渠道配置 schema
+const DiscordChannelConfigSchema = z.object({
+  channelType: z.literal('discord'),
   accountId: z.string().min(1, '账号 ID 不能为空'),
-  token: z.string().min(1, 'Token 不能为空'),
+  name: z.string().optional(),
+  bot_token: z.string().min(1, 'Bot Token 不能为空'),
+  allowed_channel_ids: z.array(z.string()).default([]),
   agentId: z.string().optional(),
   enabled: z.boolean().default(true),
   custom: z.record(z.string(), z.string()).optional(),
 });
 
-// info Discord 渠道配置 schema
-const DiscordChannelConfigSchema = ChannelConfigBaseSchema.extend({
-  channelType: z.literal('discord'),
-  appId: z.string().optional(),
-  appSecret: z.string().optional(),
-  verifyToken: z.string().optional(),
-  encryptKey: z.string().optional(),
-});
-
 // info Telegram 渠道配置 schema
-const TelegramChannelConfigSchema = ChannelConfigBaseSchema.extend({
+const TelegramChannelConfigSchema = z.object({
   channelType: z.literal('telegram'),
-  appId: z.string().optional(),
-  appSecret: z.string().optional(),
-  verifyToken: z.string().optional(),
-  encryptKey: z.string().optional(),
+  accountId: z.string().min(1, '账号 ID 不能为空'),
+  name: z.string().optional(),
+  bot_token: z.string().min(1, 'Bot Token 不能为空'),
+  allowed_chat_ids: z.array(z.string()).default([]),
+  agentId: z.string().optional(),
+  enabled: z.boolean().default(true),
+  custom: z.record(z.string(), z.string()).optional(),
 });
 
 // info 飞书渠道配置 schema
-const FeishuChannelConfigSchema = ChannelConfigBaseSchema.extend({
+const FeishuChannelConfigSchema = z.object({
   channelType: z.literal('feishu'),
-  appId: z.string().min(1, '飞书 App ID 不能为空'),
-  appSecret: z.string().min(1, '飞书 App Secret 不能为空'),
-  verifyToken: z.string().optional(),
-  encryptKey: z.string().optional(),
+  accountId: z.string().min(1, '账号 ID 不能为空'),
+  name: z.string().optional(),
+  app_id: z.string().min(1, 'App ID 不能为空'),
+  app_secret: z.string().min(1, 'App Secret 不能为空'),
+  encrypt_key: z.string().optional(),
+  verification_token: z.string().optional(),
+  domain: z.enum(['feishu', 'lark']).default('feishu'),
+  allowed_chat_ids: z.array(z.string()).default([]),
+  agentId: z.string().optional(),
+  enabled: z.boolean().default(true),
+  custom: z.record(z.string(), z.string()).optional(),
 });
 
 // info 微信渠道配置 schema
-const WechatChannelConfigSchema = ChannelConfigBaseSchema.extend({
+const WechatChannelConfigSchema = z.object({
   channelType: z.literal('wechat'),
-  appId: z.string().min(1, '微信 App ID 不能为空'),
-  appSecret: z.string().min(1, '微信 App Secret 不能为空'),
-  verifyToken: z.string().optional(),
-  encryptKey: z.string().optional(),
+  accountId: z.string().min(1, '账号 ID 不能为空'),
+  name: z.string().optional(),
+  token_path: z.string().min(1, 'Token 路径不能为空'),
+  allowed_chat_ids: z.array(z.string()).default([]),
+  agentId: z.string().optional(),
+  enabled: z.boolean().default(true),
+  custom: z.record(z.string(), z.string()).optional(),
+});
+
+// info QQ 渠道配置 schema
+const QqChannelConfigSchema = z.object({
+  channelType: z.literal('qq'),
+  accountId: z.string().min(1, '账号 ID 不能为空'),
+  name: z.string().optional(),
+  app_id: z.string().min(1, 'App ID 不能为空'),
+  client_secret: z.string().min(1, 'Client Secret 不能为空'),
+  allowed_chat_ids: z.array(z.string()).default([]),
+  agentId: z.string().optional(),
+  enabled: z.boolean().default(true),
+  custom: z.record(z.string(), z.string()).optional(),
+});
+
+// info Slack 渠道配置 schema
+const SlackChannelConfigSchema = z.object({
+  channelType: z.literal('slack'),
+  accountId: z.string().min(1, '账号 ID 不能为空'),
+  name: z.string().optional(),
+  bot_token: z.string().min(1, 'Bot Token 不能为空'),
+  app_token: z.string().min(1, 'App Token 不能为空'),
+  allowed_channel_ids: z.array(z.string()).default([]),
+  agentId: z.string().optional(),
+  enabled: z.boolean().default(true),
+  custom: z.record(z.string(), z.string()).optional(),
 });
 
 // info 渠道配置 discriminated union 校验
@@ -405,6 +481,8 @@ export const ChannelConfigSchema = z.discriminatedUnion('channelType', [
   TelegramChannelConfigSchema,
   FeishuChannelConfigSchema,
   WechatChannelConfigSchema,
+  QqChannelConfigSchema,
+  SlackChannelConfigSchema,
 ]);
 
 // info 校验渠道配置

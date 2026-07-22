@@ -39,7 +39,7 @@ export class DiscordAdapter extends ChannelAdapter {
       this.lastHeartbeat = Date.now();
     });
 
-    await this.client.login(config.token);
+    await this.client.login(config.bot_token);
     this.lastHeartbeat = Date.now();
   }
 

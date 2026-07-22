@@ -37,8 +37,8 @@ export class WechatAdapter extends ChannelAdapter {
 
   // info 验证微信签名
   verifySignature(timestamp: string, nonce: string, signature: string): boolean {
-    if (!this.config?.token) return false;
-    const arr = [this.config.token, timestamp, nonce].sort();
+    if (!this.config?.verification_token) return false;
+    const arr = [this.config.verification_token, timestamp, nonce].sort();
     const str = arr.join('');
     const hash = createHash('sha1').update(str).digest('hex');
     return hash === signature;
@@ -75,11 +75,11 @@ export class WechatAdapter extends ChannelAdapter {
       return this.accessToken;
     }
 
-    if (!this.config?.appId || !this.config?.appSecret) {
-      throw new Error('微信 appId 或 appSecret 未配置');
+    if (!this.config?.app_id || !this.config?.app_secret) {
+      throw new Error('微信 app_id 或 app_secret 未配置');
     }
 
-    const url = `https://api.weixin.qq.com/cgi-bin/token?grant_type=client_credential&appid=${this.config.appId}&secret=${this.config.appSecret}`;
+    const url = `https://api.weixin.qq.com/cgi-bin/token?grant_type=client_credential&appid=${this.config.app_id}&secret=${this.config.app_secret}`;
     const response = await fetch(url);
     const data = await response.json() as { access_token?: string; expires_in?: number };
 

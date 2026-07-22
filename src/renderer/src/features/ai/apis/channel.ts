@@ -51,11 +51,18 @@ export type ChannelAccountsResponse = {
 export type ChannelConfigParams = {
   channelType: string;
   accountId: string;
-  token: string;
-  appId?: string;
-  appSecret?: string;
-  verifyToken?: string;
-  encryptKey?: string;
+  name?: string;
+  bot_token?: string;
+  app_id?: string;
+  app_secret?: string;
+  client_secret?: string;
+  app_token?: string;
+  token_path?: string;
+  encrypt_key?: string;
+  verification_token?: string;
+  domain?: 'feishu' | 'lark';
+  allowed_chat_ids?: string[];
+  allowed_channel_ids?: string[];
   agentId?: string;
   enabled: boolean;
   custom?: Record<string, string>;
