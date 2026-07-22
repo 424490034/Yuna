@@ -1,6 +1,6 @@
 import type { ToolRegistry } from '../ToolRegistry';
 import { createWebSearchToolEntry, createWebFetchToolEntry } from './WebSearchTool';
-import { createKbListToolEntry } from './KnowledgeListTool';
+import { createKbListToolEntry, createKbTreeToolEntry } from './KnowledgeListTool';
 import { createAskUserQuestionToolEntry } from './AskUserQuestionTool';
 import { createMemorySaveToolEntry } from './MemorySaveTool';
 import { createMemorySearchToolEntry } from './MemorySearchTool';
@@ -22,8 +22,9 @@ export function registerBuiltinTools(reg: ToolRegistry): void {
   reg.register(createMemorySearchToolEntry());
   reg.register(createMemoryListToolEntry());
   reg.register(createMemoryDeleteToolEntry());
-  // info 知识库工具（搜索/读取/管理）
+  // info 知识库工具（搜索/读取/管理/树形结构）
   reg.register(createKbSearchToolEntry());
   reg.register(createKbReadToolEntry());
   reg.register(createKbManageToolEntry());
+  reg.register(createKbTreeToolEntry());
 }

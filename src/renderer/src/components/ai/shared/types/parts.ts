@@ -200,6 +200,30 @@ export interface DataTranslationPart extends BasePart {
   sourceLanguage?: string;
 }
 
+// info 知识引用块 — 知识库搜索结果的引用来源
+export interface KnowledgeRefPart extends BasePart {
+  // info 判别属性
+  type: 'knowledge-ref';
+  // info 知识引用列表
+  references: KnowledgeRefItem[];
+}
+
+// info 知识引用项 — 单个知识库引用来源信息
+export interface KnowledgeRefItem {
+  /** 来源标识（知识库名称） */
+  source: string;
+  /** 文档标题 */
+  title: string;
+  /** 引用的块内容 */
+  chunkContent: string;
+  /** 相关度分数（0-1） */
+  score: number;
+  /** 知识库 ID */
+  baseId: string;
+  /** 知识项 ID */
+  itemId: string;
+}
+
 // info YuanMessagePart 联合类型 — 所有消息块的联合
 export type YuanMessagePart =
   | TextPart
@@ -209,6 +233,7 @@ export type YuanMessagePart =
   | ErrorPart
   | FilePart
   | CitationPart
+  | KnowledgeRefPart
   | SubagentPart
   | DataAgentTaskEventPart
   | DataTranslationPart;

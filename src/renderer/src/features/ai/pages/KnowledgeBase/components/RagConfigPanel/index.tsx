@@ -10,6 +10,7 @@ import EmbeddingSection from './EmbeddingSection';
 import RerankSection from './RerankSection';
 import RetrievalSection from './RetrievalSection';
 import ChunkingSection from './ChunkingSection';
+import FileProcessorSection from './FileProcessorSection';
 import { Modal } from '../../../../../../components/Modal';
 
 // info 嵌入模型变更路由：决定变更后如何保存
@@ -75,6 +76,9 @@ const RagConfigPanel = ({
   );
   const [chunkSize, setChunkSize] = useState(base.chunkSize);
   const [chunkOverlap, setChunkOverlap] = useState(base.chunkOverlap);
+  const [fileProcessorId, setFileProcessorId] = useState(
+    base.fileProcessorId || 'auto',
+  );
 
   // info 类型安全的 setter 包装
   const setSearchMode = useCallback((mode: string) => {
@@ -99,6 +103,7 @@ const RagConfigPanel = ({
     setChunkSeparator(base.chunkSeparator || '');
     setChunkSize(base.chunkSize);
     setChunkOverlap(base.chunkOverlap);
+    setFileProcessorId(base.fileProcessorId || 'auto');
   }, [base, open]);
 
   // info 是否有变更
@@ -113,7 +118,8 @@ const RagConfigPanel = ({
       chunkStrategy !== (base.chunkStrategy || 'structured') ||
       chunkSeparator !== (base.chunkSeparator || '') ||
       chunkSize !== base.chunkSize ||
-      chunkOverlap !== base.chunkOverlap
+      chunkOverlap !== base.chunkOverlap ||
+      fileProcessorId !== (base.fileProcessorId || 'auto')
     );
   }, [
     embeddingModelId,
@@ -126,6 +132,7 @@ const RagConfigPanel = ({
     chunkSeparator,
     chunkSize,
     chunkOverlap,
+    fileProcessorId,
     base,
   ]);
 
@@ -154,6 +161,7 @@ const RagConfigPanel = ({
     setChunkSeparator(base.chunkSeparator || '');
     setChunkSize(base.chunkSize);
     setChunkOverlap(base.chunkOverlap);
+    setFileProcessorId(base.fileProcessorId || 'auto');
   }, [base]);
 
   // info 保存
@@ -174,6 +182,7 @@ const RagConfigPanel = ({
             chunkSeparator: chunkSeparator || undefined,
             chunkSize,
             chunkOverlap,
+            fileProcessorId,
           },
         });
         message.success('RAG 配置已保存');
@@ -211,6 +220,7 @@ const RagConfigPanel = ({
           chunkSeparator: chunkSeparator || undefined,
           chunkSize,
           chunkOverlap,
+          fileProcessorId,
         },
       });
       message.success('RAG 配置已保存');
@@ -230,6 +240,7 @@ const RagConfigPanel = ({
     chunkSeparator,
     chunkSize,
     chunkOverlap,
+    fileProcessorId,
     base.id,
     base.embeddingModelId,
     itemCount,
@@ -330,6 +341,12 @@ const RagConfigPanel = ({
           onChunkSeparatorChange={setChunkSeparator}
           onChunkSizeChange={setChunkSize}
           onChunkOverlapChange={setChunkOverlap}
+        />
+
+        <Divider>文件解析</Divider>
+        <FileProcessorSection
+          fileProcessorId={fileProcessorId}
+          onFileProcessorIdChange={setFileProcessorId}
         />
       </Content>
     </Modal>

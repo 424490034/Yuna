@@ -32,6 +32,18 @@ const SEARCH_MODE_LABELS: Record<string, string> = {
   keyword: '关键词搜索',
 };
 
+// info 文件处理器中文映射
+const FILE_PROCESSOR_LABELS: Record<string, string> = {
+  auto: '自动检测',
+  pdf: 'PDF 解析引擎',
+  docx: 'DOCX 解析引擎',
+  xlsx: 'XLSX 解析引擎',
+  csv: 'CSV 解析引擎',
+  text: '文本解析引擎',
+  html: 'HTML 解析引擎',
+  json: 'JSON 解析引擎',
+};
+
 type KnowledgeDetailPanelProps = {
   baseId: number;
   open: boolean;
@@ -225,6 +237,13 @@ export const KnowledgeDetailPanel = ({
                 )}
                 <Tag color="green">阈值: {detail.threshold}</Tag>
                 <Tag color="orange">返回: {detail.documentCount} 条</Tag>
+                {detail.fileProcessorId && (
+                  <Tag color="cyan">
+                    文件解析:{' '}
+                    {FILE_PROCESSOR_LABELS[detail.fileProcessorId] ||
+                      detail.fileProcessorId}
+                  </Tag>
+                )}
               </ConfigTags>
             </Section>
 
@@ -291,7 +310,7 @@ export const KnowledgeDetailPanel = ({
                   添加
                 </Button>
               </SectionTitle>
-              <KnowledgeItemList baseId={baseId} />
+              <KnowledgeItemList baseId={baseId} progressList={progressList} />
             </Section>
 
             {/* info 添加知识项弹窗 */}

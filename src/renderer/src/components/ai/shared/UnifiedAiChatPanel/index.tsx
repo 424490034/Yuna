@@ -67,11 +67,17 @@ export interface UnifiedAiChatPanelProps {
   // info 会话管理者（可选，注入后启用标题栏 + 历史会话列表 + 新建/切换/删除/重命名）
   conversationSessions?: UseConversationSessions;
   // info 自定义发送处理（可选，用于首问自动建会等场景）；未提供时回退 chat.sendMessage
-  customSendMessage?: (message: string, modelId?: string, files?: FileUIPart[]) => void;
+  customSendMessage?: (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>) => void;
   // info 额外错误提示
   extraErrors?: ReactNode;
   // info 关闭回调
   onClose?: () => void;
+  // info 选中的知识库 ID 列表
+  knowledgeBaseIds?: number[];
+  // info 知识库选项列表（用于知识库选择器展示）
+  knowledgeBaseOptions?: Array<{ id: number; name: string }>;
+  // info 知识库选中变化回调
+  onKnowledgeBaseIdsChange?: (ids: number[]) => void;
 }
 
 // ─── 组件 ───
@@ -94,6 +100,9 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
     customSendMessage,
     extraErrors,
     onClose,
+    knowledgeBaseIds,
+    knowledgeBaseOptions,
+    onKnowledgeBaseIdsChange,
   } = props;
 
   const {
@@ -300,11 +309,14 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
         isStreaming={isStreaming}
         error={chatError}
         onSendMessage={(msg, modelId, capabilities) =>
-  handleSend(msg, modelId, capabilities?.files as FileUIPart[] | undefined)
+  handleSend(msg, modelId, capabilities?.files as FileUIPart[] | undefined, capabilities)
 }
         onStopGeneration={stopGeneration}
         messagesEndpoint={null}
         onDeleteMessage={deleteMessage}
+        knowledgeBaseIds={knowledgeBaseIds}
+        knowledgeBaseOptions={knowledgeBaseOptions}
+        onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
       />
       </PanelWrapper>
     </XProviderWrapper>

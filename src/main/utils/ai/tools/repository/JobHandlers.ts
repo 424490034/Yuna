@@ -4,7 +4,7 @@ import path from 'path';
 import type { Job } from './JobTypes';
 import { reindexBase, reindexItem } from './ReindexService';
 import { AIKnowledgeStore } from '../../../nodeServer/store/ai/knowledge';
-import { KnowledgeIndexStore } from './KnowledgeIndexStore';
+import { knowledgeIndexStoreCache } from './KnowledgeIndexStoreCache';
 import { aiLogger } from '../../../logger';
 import { jobManager } from './JobManager';
 
@@ -75,13 +75,13 @@ export async function handleDeleteItemJob(job: Job): Promise<void> {
 
   // info 清理向量索引
   const baseIdStr = String(job.baseId);
-  const indexStore = new KnowledgeIndexStore(baseIdStr);
+  const indexStore = knowledgeIndexStoreCache.get(baseIdStr);
   try {
     if (chunks.length > 0) {
       await indexStore.deleteByChunkIds(chunks.map((c) => c.id));
     }
   } finally {
-    indexStore.close();
+    // info 无需手动关闭，由 KnowledgeIndexStoreCache 统一管理生命周期
   }
 
   // info 删除知识项及其关联的知识块

@@ -5,7 +5,8 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { AIKnowledgeStore } from '../../../nodeServer/store/ai/knowledge';
 import { jobManager } from './JobManager';
-import { reindexItem } from './ReindexService';
+import { KnowledgePathStorage } from './KnowledgePathStorage';
+import { reindexItem, reindexBase } from './ReindexService';
 import { aiLogger } from '../../../logger';
 
 // info 工作流操作结果
@@ -22,6 +23,7 @@ export interface AddItemInput {
   name: string;
   url?: string;
   noteContent?: string;
+  idempotencyKey?: string;
 }
 
 // info 删除知识项输入
@@ -36,14 +38,32 @@ export interface ReindexItemInput {
   itemId: string;
 }
 
+// info 重新索引整个知识库输入
+export interface ReindexBaseInput {
+  baseId: number;
+  idempotencyKey?: string;
+}
+
 class KnowledgeWorkflowServiceClass {
   // info 添加知识项（URL/笔记）
-  // info 包含：快照创建 → 知识项记录创建 → 任务入队
+  // info 包含：幂等性检查 → 快照创建 → 知识项记录创建 → 任务入队
   // info 任何步骤失败时回滚已创建的资源
   async addItems(input: AddItemInput): Promise<WorkflowResult> {
-    const { baseId, source, name, url, noteContent } = input;
+    const { baseId, source, name, url, noteContent, idempotencyKey } = input;
 
     try {
+      // info 幂等性检查：如果提供了 idempotencyKey，检查是否已处理
+      if (idempotencyKey) {
+        const alreadyProcessed = await AIKnowledgeStore.checkIdempotency(idempotencyKey);
+        if (alreadyProcessed) {
+          aiLogger.info(`[KnowledgeWorkflowService] 幂等性检查命中: idempotencyKey=${idempotencyKey}，跳过重复处理`);
+          return {
+            success: true,
+            data: { idempotencyKey, message: '操作已处理（幂等性跳过）' },
+          };
+        }
+      }
+
       // info 验证知识库存在
       const base = await AIKnowledgeStore.getKnowledgeDetail(baseId);
       if (!base) {
@@ -72,10 +92,12 @@ class KnowledgeWorkflowServiceClass {
         return { success: false, error: `不支持的知识项来源: ${source}` };
       }
 
-      // info 保存快照文件
-      const snapshotPath = path.join(base.rootPath, snapshotFileName);
+      // info 保存快照文件（使用 KnowledgePathStorage 统一管理路径）
+      const storage = new KnowledgePathStorage(path.dirname(base.rootPath));
+      const snapshotDir = storage.getSourceDir(baseId);
+      const snapshotPath = path.join(snapshotDir, snapshotFileName);
       try {
-        fs.mkdirSync(base.rootPath, { recursive: true });
+        fs.mkdirSync(snapshotDir, { recursive: true });
         fs.writeFileSync(snapshotPath, content, 'utf-8');
       } catch (fileErr) {
         return { success: false, error: `快照文件写入失败: ${String(fileErr)}` };
@@ -129,6 +151,13 @@ class KnowledgeWorkflowServiceClass {
           success: true,
           data: { itemId: item.id, name: item.name, warning: '知识项已创建但索引任务入队失败，请手动重新索引' },
         };
+      }
+
+      // info 保存幂等性 key（操作成功时记录）
+      if (idempotencyKey) {
+        await AIKnowledgeStore.saveIdempotency(idempotencyKey).catch(() => {
+          // info 幂等性保存失败不影响主流程
+        });
       }
 
       return {
@@ -197,10 +226,85 @@ class KnowledgeWorkflowServiceClass {
         return { success: false, error: `知识项不存在: itemId=${itemId}` };
       }
 
-      // info 验证源文件存在
+      // info 验证源文件存在（使用 KnowledgePathStorage 统一管理路径）
+      const storage = new KnowledgePathStorage(path.dirname(base.rootPath));
+      const sourceDir = storage.getSourceDir(baseId);
       const fullPath = path.isAbsolute(item.path)
         ? item.path
-        : path.join(base.rootPath, item.path);
+        : path.join(sourceDir, item.path);
+
+      // 兼容旧路径：如果文件不在新 source 目录中，尝试旧根目录
+      if (!fs.existsSync(fullPath)) {
+        const legacyPath = path.join(base.rootPath, item.path);
+        if (!fs.existsSync(legacyPath)) {
+          return {
+            success: false,
+            error: `源文件不存在: ${fullPath}。请先检查文件是否已被移动或删除。`,
+          };
+        }
+        // 使用旧路径
+        reindexItem(base, itemId, legacyPath).catch((err) => {
+          aiLogger.error(`[KnowledgeWorkflowService] 重新索引失败: itemId=${itemId}, error=${String(err)}`);
+        });
+      } else {
+        reindexItem(base, itemId, fullPath).catch((err) => {
+          aiLogger.error(`[KnowledgeWorkflowService] 重新索引失败: itemId=${itemId}, error=${String(err)}`);
+        });
+      }
+
+      return {
+        success: true,
+        data: { itemId, message: '知识项已开始重新索引' },
+      };
+    } catch (error) {
+      return { success: false, error: `重新索引失败: ${String(error)}` };
+    }
+  }
+
+  // info 重新索引单个知识项（同步执行，支持幂等性）
+  // info 包含：幂等性检查 → 源文件验证 → 重新索引 → 幂等性记录
+  async reindexItem(input: ReindexItemInput & { idempotencyKey?: string }): Promise<WorkflowResult> {
+    const { baseId, itemId, idempotencyKey } = input;
+
+    try {
+      // info 幂等性检查：如果提供了 idempotencyKey，检查是否已处理
+      if (idempotencyKey) {
+        const alreadyProcessed = await AIKnowledgeStore.checkIdempotency(idempotencyKey);
+        if (alreadyProcessed) {
+          aiLogger.info(`[KnowledgeWorkflowService] 幂等性检查命中: idempotencyKey=${idempotencyKey}，跳过重复处理`);
+          return {
+            success: true,
+            data: { idempotencyKey, message: '操作已处理（幂等性跳过）' },
+          };
+        }
+      }
+
+      // info 验证知识库存在
+      const base = await AIKnowledgeStore.getKnowledgeDetail(baseId);
+      if (!base) {
+        return { success: false, error: `知识库不存在: baseId=${baseId}` };
+      }
+
+      // info 验证知识项存在
+      const item = await AIKnowledgeStore.getItemById(itemId);
+      if (!item) {
+        return { success: false, error: `知识项不存在: itemId=${itemId}` };
+      }
+
+      // info 验证源文件存在（使用 KnowledgePathStorage 统一管理路径）
+      const storage = new KnowledgePathStorage(path.dirname(base.rootPath));
+      const sourceDir = storage.getSourceDir(baseId);
+      let fullPath = path.isAbsolute(item.path)
+        ? item.path
+        : path.join(sourceDir, item.path);
+
+      // 兼容旧路径：如果文件不在新 source 目录中，尝试旧根目录
+      if (!fs.existsSync(fullPath)) {
+        const legacyPath = path.join(base.rootPath, item.path);
+        if (fs.existsSync(legacyPath)) {
+          fullPath = legacyPath;
+        }
+      }
 
       if (!fs.existsSync(fullPath)) {
         return {
@@ -209,17 +313,59 @@ class KnowledgeWorkflowServiceClass {
         };
       }
 
-      // info 异步触发重新索引
-      reindexItem(base, itemId, fullPath).catch((err) => {
-        aiLogger.error(`[KnowledgeWorkflowService] 重新索引失败: itemId=${itemId}, error=${String(err)}`);
-      });
+      // info 执行重新索引
+      await reindexItem(base, itemId, fullPath);
+
+      // info 保存幂等性 key（操作成功时记录）
+      if (idempotencyKey) {
+        await AIKnowledgeStore.saveIdempotency(idempotencyKey).catch(() => {
+          // info 幂等性保存失败不影响主流程
+        });
+      }
 
       return {
         success: true,
-        data: { itemId, message: '知识项已开始重新索引' },
+        data: { itemId, message: '知识项重新索引完成' },
       };
     } catch (error) {
       return { success: false, error: `重新索引失败: ${String(error)}` };
+    }
+  }
+
+  // info 重新索引整个知识库（同步执行，支持幂等性）
+  // info 包含：幂等性检查 → 全量重新索引 → 幂等性记录
+  async reindexBase(input: ReindexBaseInput): Promise<WorkflowResult> {
+    const { baseId, idempotencyKey } = input;
+
+    try {
+      // info 幂等性检查：如果提供了 idempotencyKey，检查是否已处理
+      if (idempotencyKey) {
+        const alreadyProcessed = await AIKnowledgeStore.checkIdempotency(idempotencyKey);
+        if (alreadyProcessed) {
+          aiLogger.info(`[KnowledgeWorkflowService] 幂等性检查命中: idempotencyKey=${idempotencyKey}，跳过重复处理`);
+          return {
+            success: true,
+            data: { idempotencyKey, message: '操作已处理（幂等性跳过）' },
+          };
+        }
+      }
+
+      // info 执行全量重新索引
+      await reindexBase(baseId);
+
+      // info 保存幂等性 key（操作成功时记录）
+      if (idempotencyKey) {
+        await AIKnowledgeStore.saveIdempotency(idempotencyKey).catch(() => {
+          // info 幂等性保存失败不影响主流程
+        });
+      }
+
+      return {
+        success: true,
+        data: { baseId, message: '知识库全量重新索引完成' },
+      };
+    } catch (error) {
+      return { success: false, error: `全量重新索引失败: ${String(error)}` };
     }
   }
 

@@ -28,6 +28,8 @@ export interface AppChatRequest {
   stream?: boolean;
   // info 附件文件列表（优先 path 本地路径；无路径时回退 data base64，与 FileUIPart 同构）
   files?: Array<{ name: string; type: string; data?: string; path?: string; size: number; uid: string }>;
+  // info 选中的知识库 ID 列表，用于限制搜索工具的知识库范围
+  knowledgeBaseIds?: number[];
 }
 
 // info 通用助手 AI 流式对话（SSE 模式）

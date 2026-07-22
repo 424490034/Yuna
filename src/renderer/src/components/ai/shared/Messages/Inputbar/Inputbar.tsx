@@ -8,6 +8,7 @@ import {
   AntDesignOutlined,
   BulbOutlined,
   CloudUploadOutlined,
+  DatabaseOutlined,
   PaperClipOutlined,
   SearchOutlined,
 } from '@ant-design/icons';
@@ -17,6 +18,9 @@ import {
   Divider,
   Dropdown,
   Flex,
+  Popover,
+  Select,
+  Tag,
   type GetProp,
   type GetRef,
 } from 'antd';
@@ -97,6 +101,12 @@ export interface InputbarProps {
   menuItems?: NonNullable<MenuProps['items']>;
   // info 是否启用 OCR 预处理（发送图片前自动提取文字）
   enableOcr?: boolean;
+  // info 选中的知识库 ID 列表
+  knowledgeBaseIds?: number[];
+  // info 知识库选项列表（用于知识库选择器展示）
+  knowledgeBaseOptions?: Array<{ id: number; name: string }>;
+  // info 知识库选中变化回调
+  onKnowledgeBaseIdsChange?: (ids: number[]) => void;
 }
 
 // info 预设快捷短语列表
@@ -210,6 +220,9 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     senderPrefix,
     menuItems,
     enableOcr = false,
+    knowledgeBaseIds = [],
+    knowledgeBaseOptions = [],
+    onKnowledgeBaseIdsChange,
   } = props;
 
   // info 获取当前主题（用于图标 invert 滤镜条件判断）
@@ -230,6 +243,29 @@ export function Inputbar(props: InputbarProps): JSX.Element {
 
   // info 推理/思考开关状态
   const [thinkingEnabled, setThinkingEnabled] = useState(false);
+
+  // info 知识库选择器弹窗展开状态
+  const [kbSelectorOpen, setKbSelectorOpen] = useState(false);
+
+  // info 当前选中的知识库名称映射（用于标签展示）
+  const selectedKbNames = useMemo(() => {
+    const nameMap = new Map(knowledgeBaseOptions.map((kb) => [kb.id, kb.name]));
+    return knowledgeBaseIds.map((id) => nameMap.get(id) || `ID:${id}`).filter(Boolean);
+  }, [knowledgeBaseIds, knowledgeBaseOptions]);
+
+  // info 知识库选择器选项列表
+  const kbSelectOptions = useMemo(
+    () => knowledgeBaseOptions.map((kb) => ({ label: kb.name, value: kb.id })),
+    [knowledgeBaseOptions],
+  );
+
+  // info 处理知识库选中变化
+  const handleKbSelectChange = useCallback(
+    (ids: number[]) => {
+      onKnowledgeBaseIdsChange?.(ids);
+    },
+    [onKnowledgeBaseIdsChange],
+  );
 
   // info Sender 引用
   const senderRef = useRef<SenderRef>(null);
@@ -290,6 +326,7 @@ export function Inputbar(props: InputbarProps): JSX.Element {
         files: fileParts.length > 0 ? fileParts : undefined,
         webSearch: webSearchEnabled || undefined,
         thinking: thinkingEnabled || undefined,
+        knowledgeBaseIds: knowledgeBaseIds.length > 0 ? knowledgeBaseIds : undefined,
       };
 
       onSubmit(payload);
@@ -304,6 +341,7 @@ export function Inputbar(props: InputbarProps): JSX.Element {
       files,
       webSearchEnabled,
       thinkingEnabled,
+      knowledgeBaseIds,
       onSubmit,
       enableOcr,
       preprocessWithOcr,
@@ -561,6 +599,72 @@ export function Inputbar(props: InputbarProps): JSX.Element {
         </Button>
         {/* info 内置：MCP 连接状态徽章（连接异常时显示） */}
         <McpConnectionBadge />
+        {/* info 内置：知识库选择器（Popover 包裹多选 Select） */}
+        {knowledgeBaseOptions.length > 0 && (
+          <Popover
+            open={kbSelectorOpen}
+            onOpenChange={setKbSelectorOpen}
+            trigger="click"
+            placement="topLeft"
+            arrow={false}
+            content={
+              <div style={{ width: 240, padding: '4px 0' }}>
+                <div
+                  style={{
+                    padding: '0 8px 8px',
+                    fontWeight: 600,
+                    fontSize: 13,
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  选择知识库
+                </div>
+                <Select
+                  mode="multiple"
+                  value={knowledgeBaseIds}
+                  onChange={handleKbSelectChange}
+                  options={kbSelectOptions}
+                  style={{ width: '100%' }}
+                  placeholder="搜索知识库..."
+                  notFoundContent="暂无可用知识库"
+                  maxTagCount={3}
+                  size="small"
+                  autoFocus
+                />
+                {knowledgeBaseIds.length > 0 && (
+                  <div style={{ padding: '8px 8px 0', display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                    {selectedKbNames.map((name) => (
+                      <Tag
+                        key={name}
+                        closable
+                        onClose={() => {
+                          const id = knowledgeBaseOptions.find((kb) => kb.name === name)?.id;
+                          if (id !== undefined) {
+                            handleKbSelectChange(knowledgeBaseIds.filter((n) => n !== id));
+                          }
+                        }}
+                        style={{ margin: 0, fontSize: 11, lineHeight: '18px' }}
+                      >
+                        {name}
+                      </Tag>
+                    ))}
+                  </div>
+                )}
+              </div>
+            }
+          >
+            <Button
+              key="kb-selector-toggle"
+              icon={<DatabaseOutlined />}
+              size="small"
+              type={knowledgeBaseIds.length > 0 ? 'primary' : 'default'}
+              disabled={disabled || isGenerating}
+            >
+              知识库
+              {knowledgeBaseIds.length > 0 && ` (${knowledgeBaseIds.length})`}
+            </Button>
+          </Popover>
+        )}
         {/* info 内置：推理/思考切换（仅 reasoning 模型显示） */}
         {isReasoningModel && (
           <Button
@@ -583,6 +687,12 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     webSearchEnabled,
     thinkingEnabled,
     isReasoningModel,
+    knowledgeBaseIds,
+    knowledgeBaseOptions,
+    kbSelectorOpen,
+    kbSelectOptions,
+    selectedKbNames,
+    handleKbSelectChange,
   ]);
 
   return (

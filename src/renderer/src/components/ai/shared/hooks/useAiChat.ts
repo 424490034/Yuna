@@ -93,6 +93,7 @@ export interface UseAiChatParams<TParams = Record<string, unknown>> {
     message: string,
     modelId?: string,
     files?: FileUIPart[],
+    capabilities?: Record<string, unknown>,
   ) => TParams;
   // info 输入解锁回调（流结束后恢复输入框）
   onUnlockInput?: () => void;
@@ -109,6 +110,7 @@ export interface UseAiChatResult {
     message: string,
     modelId?: string,
     files?: FileUIPart[],
+    capabilities?: Record<string, unknown>,
   ) => void;
   stopGeneration: () => void;
   regenerateLast: () => void;
@@ -339,7 +341,7 @@ export function useAiChat<TParams = Record<string, unknown>>(
 
   // info 发送消息
   const sendMessage = useCallback(
-    async (message: string, modelId?: string, files?: FileUIPart[]) => {
+    async (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>) => {
       // info 使用 getOrCreateSession 确保 store 存在（首问时 setActiveSessionKey 切换到新 key，store 尚未创建）
       const s = getOrCreateSession(storeKeyRef.current, featureType);
       if (!s || s.isStreaming || !message.trim()) return;
@@ -400,8 +402,8 @@ export function useAiChat<TParams = Record<string, unknown>>(
       }
 
       try {
-        // info 历史由后端 Agent.chat 内部从 sessionManager 回读 DB（单一权威源），前端不再注入 history
-        const apiParams = buildParams(finalMessage, modelId, files);
+        // info 构建 API 请求参数，透传 capabilities（含 knowledgeBaseIds 等）
+        const apiParams = buildParams(finalMessage, modelId, files, capabilities);
 
         await apiCall(
           apiParams,

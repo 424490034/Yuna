@@ -28,6 +28,8 @@ const knowledgeSearchItemSchema = z.object({
   itemName: z.string().describe('所属知识条目名称'),
   itemPath: z.string().describe('所属知识条目路径'),
   knowledgeBaseName: z.string().describe('所属知识库名称'),
+  baseId: z.number().describe('知识库 ID'),
+  itemId: z.string().describe('知识项 ID'),
 });
 
 // info D5: 知识库搜索成功输出 Schema — 结果数组（空数组表示成功但无匹配）

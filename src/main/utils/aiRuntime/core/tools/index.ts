@@ -21,7 +21,7 @@ export {
   createWebFetchToolEntry,
 } from './builtins/WebSearchTool';
 
-export { createKbListToolEntry } from './builtins/KnowledgeListTool';
+export { createKbListToolEntry, createKbTreeToolEntry } from './builtins/KnowledgeListTool';
 export { createAskUserQuestionToolEntry } from './builtins/AskUserQuestionTool';
 
 export { shouldDefer } from './exposition/shouldDefer';

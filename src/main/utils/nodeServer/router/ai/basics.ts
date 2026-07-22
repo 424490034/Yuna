@@ -28,10 +28,13 @@ import AIKnowledgeReindexFunc from '../../server/ai/knowledge/reindex';
 import AIKnowledgeItemStatsFunc from '../../server/ai/knowledge/itemStats';
 import AIKnowledgeItemAddFunc from '../../server/ai/knowledge/itemAdd';
 import AIKnowledgeItemDelFunc from '../../server/ai/knowledge/itemDel';
+import AIKnowledgeItemBatchDelFunc from '../../server/ai/knowledge/itemBatchDel';
+import AIKnowledgeItemBatchReindexFunc from '../../server/ai/knowledge/itemBatchReindex';
 import AIKnowledgeRestoreFunc from '../../server/ai/knowledge/restore';
 import AIKnowledgeConflictDetectFunc from '../../server/ai/knowledge/conflictDetect';
 import AIKnowledgeSearchFunc from '../../server/ai/knowledge/search';
 import AIKnowledgeProgressFunc from '../../server/ai/knowledge/progress';
+import AIKnowledgeItemProgressFunc from '../../server/ai/knowledge/itemProgress';
 import AIKnowledgeOcrFunc from '../../server/ai/knowledge/ocr';
 import * as AIKnowledgeGroupFunc from '../../server/ai/knowledge/group';
 
@@ -199,10 +202,13 @@ export default {
   [NodeIPCServerUrl.AIKnowledgeItemStats]: AIKnowledgeItemStatsFunc,
   [NodeIPCServerUrl.AIKnowledgeItemAdd]: AIKnowledgeItemAddFunc,
   [NodeIPCServerUrl.AIKnowledgeItemDel]: AIKnowledgeItemDelFunc,
+  [NodeIPCServerUrl.AIKnowledgeItemBatchDel]: AIKnowledgeItemBatchDelFunc,
+  [NodeIPCServerUrl.AIKnowledgeItemBatchReindex]: AIKnowledgeItemBatchReindexFunc,
   [NodeIPCServerUrl.AIKnowledgeRestore]: AIKnowledgeRestoreFunc,
   [NodeIPCServerUrl.AIKnowledgeConflictDetect]: AIKnowledgeConflictDetectFunc,
   [NodeIPCServerUrl.AIKnowledgeSearch]: AIKnowledgeSearchFunc,
   [NodeIPCServerUrl.AIKnowledgeProgress]: AIKnowledgeProgressFunc,
+  [NodeIPCServerUrl.AIKnowledgeItemProgress]: AIKnowledgeItemProgressFunc,
   [NodeIPCServerUrl.AIKnowledgeOcr]: AIKnowledgeOcrFunc,
   [NodeIPCServerUrl.AIKnowledgeGroupCreate]: AIKnowledgeGroupFunc.createGroup,
   [NodeIPCServerUrl.AIKnowledgeGroupList]: AIKnowledgeGroupFunc.listGroup,

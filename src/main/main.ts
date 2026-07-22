@@ -111,9 +111,13 @@ import {
   deploySkillsAndStartGateway,
 } from './utils/openclaw/utils/startup';
 // info 知识库启动恢复 — 将中断的索引项标记为失败
-import { knowledgeStartupRecovery } from './utils/ai/tools/repository/KnowledgeStartupRecovery';
+import { KnowledgeStartupRecovery } from './utils/aiRuntime/core/KnowledgeStartupRecovery';
 // info 知识库异步任务队列管理器
 import { jobManager } from './utils/ai/tools/repository/JobManager';
+// info 知识库搜索服务（生命周期管理）
+import { KnowledgeSearchService } from './utils/ai/tools/repository/KnowledgeSearchService';
+// info 知识库存储（生命周期管理）
+import { AIKnowledgeStore } from './utils/nodeServer/store/ai/knowledge';
 import { warmupNetworkOptimization } from './utils/openclaw/utils/uv-env';
 import {
   createMainWindowFocusState,
@@ -462,7 +466,12 @@ const createWindow = async () => {
   // info 知识库启动恢复 — 将中断的索引项标记为失败
   // info 位置在 DB 已就绪后，与 StreamManager 崩溃恢复同级
   try {
-    await knowledgeStartupRecovery.recover();
+    const recoveryResult = await KnowledgeStartupRecovery.run();
+    if (recoveryResult.total > 0) {
+      log.info(
+        `[KnowledgeStartupRecovery] 完成: ${recoveryResult.recovered}/${recoveryResult.total} 项已恢复`,
+      );
+    }
   } catch (err) {
     log.warn(
       '[KnowledgeStartupRecovery] 知识库恢复跳过:',
@@ -477,6 +486,16 @@ const createWindow = async () => {
   } catch (err) {
     log.warn(
       '[JobManager] 任务队列恢复跳过:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+
+  // info 知识库服务生命周期初始化
+  try {
+    await KnowledgeSearchService.init();
+  } catch (err) {
+    log.warn(
+      '[KnowledgeSearchService] 初始化跳过:',
       err instanceof Error ? err.message : String(err),
     );
   }
@@ -562,6 +581,21 @@ app.on('before-quit', async (event) => {
       jobManager.stopProcessing();
     } catch (jobErr) {
       log.error(`[shutdown] 停止知识库任务队列出错: ${jobErr}`);
+    }
+
+    // info 销毁知识库服务资源
+    try {
+      log.info('[shutdown] 销毁知识库搜索服务');
+      await KnowledgeSearchService.destroy();
+    } catch (ksErr) {
+      log.error(`[shutdown] 销毁知识库搜索服务出错: ${ksErr}`);
+    }
+
+    try {
+      log.info('[shutdown] 销毁知识库存储');
+      await AIKnowledgeStore.destroy();
+    } catch (akErr) {
+      log.error(`[shutdown] 销毁知识库存储出错: ${akErr}`);
     }
 
     if (!isDevelopment) {

@@ -23,6 +23,8 @@ export type KnexCreateProps = {
 export type KnexInsertProps<T> = {
   data: T | T[];
   name: StoreStorageKey | string;
+  // info 冲突列名：当插入冲突时使用 IGNORE 策略（适用于唯一/主键约束）
+  onConflict?: string;
 };
 
 export type KnexQueryProps = PageTypeProps & {
@@ -342,6 +344,7 @@ class DatabaseService {
   public async insertSql<T>({
     data,
     name,
+    onConflict,
   }: KnexInsertProps<T>): Promise<number[] | number | undefined> {
     if (!this.db) {
       throw new Error(`数据库连接未初始化，无法执行插入操作到表: ${name}`);
@@ -352,7 +355,11 @@ class DatabaseService {
       return [];
     }
 
-    const id = await this.db(name).insert(data);
+    let query = this.db(name).insert(data);
+    if (onConflict) {
+      query = query.onConflict(onConflict).ignore();
+    }
+    const id = await query;
 
     if (Array.isArray(data)) {
       return id;

@@ -33,6 +33,8 @@ export interface SendMessagePayload {
   mentionedModels?: string[];
   // info F38 子智能体切换：指定本轮使用的子智能体标识（undefined = 使用内置主 Agent）
   agentId?: string;
+  // info 选中的知识库 ID 列表，用于限制搜索工具的知识库范围
+  knowledgeBaseIds?: number[];
 }
 
 // info 模型信息

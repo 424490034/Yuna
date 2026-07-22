@@ -5,10 +5,11 @@ import type {
   AIKnowledgeItem,
 } from '../../../nodeServer/types/ai/knowledgeType';
 import type { KnowledgeSearchScoreKind } from '../../../nodeServer/types/ai/knowledgeType';
-import { KnowledgeIndexStore } from './KnowledgeIndexStore';
+import { knowledgeIndexStoreCache } from './KnowledgeIndexStoreCache';
 import { BM25 } from './BM25';
 import { knowledgeRerankService } from './KnowledgeRerankService';
 import { aiLogger } from '../../../logger';
+import type { ILifecycle } from '../../../../../shared/types/lifecycle';
 
 // info 搜索输出项
 export interface KnowledgeSearchOutputItem {
@@ -20,6 +21,10 @@ export interface KnowledgeSearchOutputItem {
   itemName: string;
   itemPath: string;
   knowledgeBaseName: string;
+  /** 知识库 ID */
+  baseId: number;
+  /** 知识项 ID */
+  itemId: string;
 }
 
 // info 搜索结果
@@ -109,7 +114,18 @@ const OVERFETCH_FACTOR = 5;
 const CANDIDATE_CAP = 200;
 
 // info 知识库搜索服务
-class KnowledgeSearchServiceClass {
+class KnowledgeSearchServiceClass implements ILifecycle {
+  // info 生命周期：初始化，预加载索引存储缓存
+  async init(): Promise<void> {
+    aiLogger.info('[KnowledgeSearchService] 初始化完成');
+  }
+
+  // info 生命周期：销毁，清除缓存、关闭所有连接
+  async destroy(): Promise<void> {
+    await knowledgeIndexStoreCache.clear();
+    aiLogger.info('[KnowledgeSearchService] 已销毁');
+  }
+
   // info 根据名称查找知识库（模糊匹配）
   public async findKnowledgeBase(name: string): Promise<AIKnowledgeModel | null> {
     const { list } = await AIKnowledgeStore.getKnowledgeList(1, 1000);
@@ -174,14 +190,13 @@ class KnowledgeSearchServiceClass {
     threshold: number,
   ): Promise<SearchResultInternal[]> {
     try {
-      const indexStore = new KnowledgeIndexStore(String(baseId));
+      const indexStore = knowledgeIndexStoreCache.get(String(baseId));
       const indexResults = indexStore.search({
         query: '',
         mode: 'vector',
         topK: topK * 2,
         queryVector: new Float32Array(queryVector),
       });
-      indexStore.close();
 
       const enriched = await this.enrichIndexResults(baseId, indexResults, topK);
       return enriched
@@ -226,13 +241,12 @@ class KnowledgeSearchServiceClass {
     topK: number,
   ): Promise<SearchResultInternal[]> {
     try {
-      const indexStore = new KnowledgeIndexStore(String(baseId));
+      const indexStore = knowledgeIndexStoreCache.get(String(baseId));
       const indexResults = indexStore.search({
         query,
         mode: 'bm25',
         topK,
       });
-      indexStore.close();
       return this.enrichIndexResults(baseId, indexResults, topK);
     } catch {
       return [];
@@ -284,7 +298,7 @@ class KnowledgeSearchServiceClass {
   ): Promise<SearchResultInternal[]> {
     // info 尝试使用 KnowledgeIndexStore 的 hybrid 搜索
     try {
-      const indexStore = new KnowledgeIndexStore(String(baseId));
+      const indexStore = knowledgeIndexStoreCache.get(String(baseId));
       const indexResults = indexStore.search({
         query,
         mode: 'hybrid',
@@ -292,7 +306,6 @@ class KnowledgeSearchServiceClass {
         queryVector: new Float32Array(queryVector),
         alpha: _alpha,
       });
-      indexStore.close();
 
       const enriched = await this.enrichIndexResults(baseId, indexResults, topK);
       return enriched
@@ -430,6 +443,8 @@ class KnowledgeSearchServiceClass {
         itemName: item?.name ?? 'unknown',
         itemPath: item?.path ?? 'unknown',
         knowledgeBaseName: base.name,
+        baseId: knowledgeBaseId,
+        itemId: item?.id ?? r.chunk.itemId ?? '',
       };
     });
   }
@@ -441,7 +456,7 @@ class KnowledgeSearchServiceClass {
     offset = 0,
     limit = 500,
   ): Promise<{ content: string; totalLines: number; offset: number; limit: number }> {
-    const indexStore = new KnowledgeIndexStore(String(baseId));
+    const indexStore = knowledgeIndexStoreCache.get(String(baseId));
     try {
       const material = indexStore.getMaterialByRelativePath(conceptId);
       if (!material) {
@@ -468,7 +483,7 @@ class KnowledgeSearchServiceClass {
         limit: end - start,
       };
     } finally {
-      indexStore.close();
+      // info 无需手动关闭，由 KnowledgeIndexStoreCache 统一管理生命周期
     }
   }
 
@@ -477,7 +492,7 @@ class KnowledgeSearchServiceClass {
     baseId: number,
     pattern: string,
   ): Promise<{ matches: Array<{ line: string; lineNumber: number; content: string }> }> {
-    const indexStore = new KnowledgeIndexStore(String(baseId));
+    const indexStore = knowledgeIndexStoreCache.get(String(baseId));
     try {
       // info 获取所有材料的 relative_path
       const materials = indexStore.getAllMaterials();
@@ -494,7 +509,7 @@ class KnowledgeSearchServiceClass {
 
       return { matches: allMatches };
     } finally {
-      indexStore.close();
+      // info 无需手动关闭，由 KnowledgeIndexStoreCache 统一管理生命周期
     }
   }
 }

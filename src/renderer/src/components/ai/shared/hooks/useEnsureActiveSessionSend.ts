@@ -24,6 +24,7 @@ export interface UseEnsureActiveSessionSendResult {
     message: string,
     modelId?: string,
     files?: FileUIPart[],
+    capabilities?: Record<string, unknown>,
   ) => Promise<void>;
 }
 
@@ -42,7 +43,7 @@ export function useEnsureActiveSessionSend(
 
   // info 包装发送：首问自动建会（ensureActiveSession 懒创建），同步 ref 后发送
   const handleSendMessage = useCallback(
-    async (message: string, modelId?: string, files?: FileUIPart[]) => {
+    async (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>) => {
       // info 取消息前 20 个字作为会话初始标题（替换后端默认的 "新会话"）
       const initialTitle = message.replace(/\n/g, ' ').trim().slice(0, 20);
       // info 确保有活跃会话（无会话时懒创建，避免首问无会话写入 'default' 污染 DB）
@@ -51,7 +52,7 @@ export function useEnsureActiveSessionSend(
       chatRef.current.setActiveSessionKey(id);
       // info 同步 ref，确保 buildParams 在本轮发送中取到最新会话 ID
       activeSessionIdRef.current = id;
-      chatRef.current.sendMessage(message, modelId, files);
+      chatRef.current.sendMessage(message, modelId, files, capabilities);
     },
     [activeSessionIdRef],
   );

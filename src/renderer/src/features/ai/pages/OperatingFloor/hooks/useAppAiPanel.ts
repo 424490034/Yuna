@@ -24,7 +24,7 @@ export interface UseAppAiPanelResult {
   isStreaming: boolean;
   chat: UseAiChatResult;
   // info 包装后的发送（首问自动建会），供适配层透传给 UnifiedAiChatPanel
-  handleSendMessage: (message: string, modelId?: string, files?: FileUIPart[]) => void;
+  handleSendMessage: (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>) => void;
   chatError: string | null;
 }
 
@@ -44,12 +44,13 @@ export function useAppAiPanel(): UseAppAiPanelResult {
     featureType: 'app',
     sessionKey,
     apiCall: fetchAppAiStream,
-    buildParams: (message: string, modelId?: string, files?: FileUIPart[]) => ({
+    buildParams: (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>) => ({
       message,
       conversationId: activeSessionIdRef.current,
       modelId,
       stream: true,
       ...(files?.length ? { files } : {}),
+      ...(capabilities?.knowledgeBaseIds ? { knowledgeBaseIds: capabilities.knowledgeBaseIds } : {}),
     }),
   });
 

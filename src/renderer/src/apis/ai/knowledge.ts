@@ -228,6 +228,51 @@ export const useAIKnowledgeItemDel = () =>
     { manual: true },
   );
 
+// info 知识项批量删除
+export type AIKnowledgeItemBatchDelRequest = {
+  baseId: number;
+  itemIds: string[];
+};
+
+export type AIKnowledgeItemBatchDelResponse = {
+  successCount: number;
+  failedCount: number;
+  failedIds: string[];
+};
+
+export const useAIKnowledgeItemBatchDel = () =>
+  useRequest<AIKnowledgeItemBatchDelResponse, AIKnowledgeItemBatchDelRequest>(
+    {
+      url: NodeIPCServerUrl.AIKnowledgeItemBatchDel,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// info 知识项批量重新索引
+export type AIKnowledgeItemBatchReindexRequest = {
+  baseId: number;
+  itemIds: string[];
+};
+
+export type AIKnowledgeItemBatchReindexResponse = {
+  successCount: number;
+  failedCount: number;
+  failedIds: string[];
+};
+
+export const useAIKnowledgeItemBatchReindex = () =>
+  useRequest<
+    AIKnowledgeItemBatchReindexResponse,
+    AIKnowledgeItemBatchReindexRequest
+  >(
+    {
+      url: NodeIPCServerUrl.AIKnowledgeItemBatchReindex,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
 // info 知识库分组
 export interface KnowledgeGroup {
   id: string;
@@ -396,6 +441,66 @@ export const useAIKnowledgeProgress = (baseId: number, enabled: boolean) => {
   );
 
   return { progressList, loading, hasActive };
+};
+
+// info 查询单个知识项的嵌入进度
+// info 通过 API 实时获取指定知识项的当前索引进度
+export const useAIKnowledgeItemProgress = (
+  baseId: number,
+  itemId: string,
+  enabled: boolean,
+) => {
+  const [progress, setProgress] = useState<JobProgressData | null>(null);
+  const [loading, setLoading] = useState(false);
+  const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const fetchItemProgress = useCallback(async () => {
+    if (!baseId || !itemId) return;
+    try {
+      setLoading(true);
+      const response = await axios.post(
+        NodeIPCServerUrl.AIKnowledgeItemProgress,
+        { baseId, itemId },
+      );
+      const result = response.data as {
+        code: number;
+        data: JobProgressData | null;
+      };
+      if (result.code === 200) {
+        setProgress(result.data);
+      }
+    } catch (_err) {
+      // info 静默失败
+    } finally {
+      setLoading(false);
+    }
+  }, [baseId, itemId]);
+
+  useEffect(() => {
+    if (!enabled || !baseId || !itemId) {
+      if (pollingRef.current) {
+        clearInterval(pollingRef.current);
+        pollingRef.current = null;
+      }
+      setProgress(null);
+      return;
+    }
+
+    // info 立即执行一次
+    fetchItemProgress();
+
+    // info 每 2 秒轮询一次
+    pollingRef.current = setInterval(fetchItemProgress, 2000);
+
+    return () => {
+      if (pollingRef.current) {
+        clearInterval(pollingRef.current);
+        pollingRef.current = null;
+      }
+    };
+  }, [enabled, baseId, itemId, fetchItemProgress]);
+
+  return { progress, loading };
 };
 
 // info 知识库 OCR 图片识别

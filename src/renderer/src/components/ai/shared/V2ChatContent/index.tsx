@@ -53,6 +53,12 @@ export interface V2ChatContentProps {
   topicId?: string;
   // info 消息 DB 端点（用于 SWR 加载历史消息）。终端 AI 等本地状态管理场景应设为 null 跳过 DB 加载
   messagesEndpoint?: string | null;
+  // info 选中的知识库 ID 列表
+  knowledgeBaseIds?: number[];
+  // info 知识库选项列表（用于知识库选择器展示）
+  knowledgeBaseOptions?: Array<{ id: number; name: string }>;
+  // info 知识库选中变化回调
+  onKnowledgeBaseIdsChange?: (ids: number[]) => void;
 }
 
 // info V2ChatContent 内部布局 — 跟随主题动态切换深浅色
@@ -112,7 +118,7 @@ const ErrorBanner = styled.div`
 const USE_V2_CHAT = typeof process === 'undefined' || process.env?.['USE_V2_CHAT'] !== 'false';
 
 export function V2ChatContent(props: V2ChatContentProps): JSX.Element {
-  const { config, messages: oldMessages, isStreaming, error, onSendMessage, onStopGeneration, topicId, messagesEndpoint, onDeleteMessage } = props;
+  const { config, messages: oldMessages, isStreaming, error, onSendMessage, onStopGeneration, topicId, messagesEndpoint, onDeleteMessage, knowledgeBaseIds, knowledgeBaseOptions, onKnowledgeBaseIdsChange } = props;
 
   // info 话题 ID（默认从 config 提取或使用时间戳占位符，用 useMemo 稳定引用）
   const topic = useMemo(() => topicId ?? `chat-${Date.now()}`, [topicId]);
@@ -136,6 +142,9 @@ export function V2ChatContent(props: V2ChatContentProps): JSX.Element {
             onStopGeneration={onStopGeneration}
             messagesEndpoint={messagesEndpoint}
             onDeleteMessage={onDeleteMessage}
+            knowledgeBaseIds={knowledgeBaseIds}
+            knowledgeBaseOptions={knowledgeBaseOptions}
+            onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
           />
         </TranslationOverlaySetterProvider>
       </ChatContextProvider>
@@ -156,6 +165,12 @@ interface V2ChatContentInnerProps {
   messagesEndpoint?: string | null;
   // info 删除消息回调（无 SWR 场景使用）
   onDeleteMessage?: (messageId: string) => void;
+  // info 选中的知识库 ID 列表
+  knowledgeBaseIds?: number[];
+  // info 知识库选项列表（用于知识库选择器展示）
+  knowledgeBaseOptions?: Array<{ id: number; name: string }>;
+  // info 知识库选中变化回调
+  onKnowledgeBaseIdsChange?: (ids: number[]) => void;
 }
 
 /**
@@ -173,6 +188,9 @@ function V2ChatContentInner({
   onStopGeneration,
   messagesEndpoint,
   onDeleteMessage,
+  knowledgeBaseIds,
+  knowledgeBaseOptions,
+  onKnowledgeBaseIdsChange,
 }: V2ChatContentInnerProps): JSX.Element {
 
   // info 查找最后一条 assistant 消息 ID，仅将其标记为 pending（避免所有旧消息隐藏）
@@ -352,7 +370,7 @@ function V2ChatContentInner({
   // info 发送消息处理 — 适配 SendMessagePayload（文本 + 附件 + 能力标记）
   const handleSendMessage = useCallback(
     async (payload: SendMessagePayload) => {
-      const { text, files, webSearch, thinking } = payload;
+      const { text, files, webSearch, thinking, knowledgeBaseIds } = payload;
 
       // info 乐观追加用户消息到 SWR 缓存
       const optimisticId = `opt-${Date.now()}`;
@@ -387,13 +405,14 @@ function V2ChatContentInner({
       };
       await addOptimisticMessage(optimisticMsg);
 
-      // info F29: capabilityBody 透传（webSearch / thinking / files）
+      // info F29: capabilityBody 透传（webSearch / thinking / files / knowledgeBaseIds）
       // info 始终传递 selectedModelId，确保后端正确解析模型和对应 Provider
-      if (webSearch || thinking || (files && files.length > 0)) {
+      if (webSearch || thinking || (files && files.length > 0) || (knowledgeBaseIds && knowledgeBaseIds.length > 0)) {
         const capabilities: Record<string, unknown> = {};
         if (webSearch) capabilities.webSearch = true;
         if (thinking) capabilities.thinking = true;
         if (files && files.length > 0) capabilities.files = files;
+        if (knowledgeBaseIds && knowledgeBaseIds.length > 0) capabilities.knowledgeBaseIds = knowledgeBaseIds;
         // info 通过 body 传递能力标记，而非嵌入 modelId（避免污染模型 ID 匹配）
         onSendMessage(text, config.sender.selectedModelId, capabilities);
       } else {
@@ -498,6 +517,9 @@ function V2ChatContentInner({
                   aboveSender={config.sender?.aboveSender}
                   senderPrefix={config.sender?.senderPrefix}
                   enableOcr
+                  knowledgeBaseIds={knowledgeBaseIds}
+                  knowledgeBaseOptions={knowledgeBaseOptions}
+                  onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
                 />
               </InputArea>
             </V2Layout>

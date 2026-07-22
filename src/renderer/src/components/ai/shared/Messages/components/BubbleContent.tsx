@@ -22,6 +22,7 @@ import type {
   ErrorPart,
   CitationPart,
   DataTranslationPart,
+  KnowledgeRefPart,
 } from '../../types/parts';
 // Part 投影系统 — Process/Result 双区分区
 import { projectParts, projectCompletedMessageParts } from '../utils/messagePartLayouts';
@@ -35,6 +36,8 @@ import { FileCard } from './FileCard';
 import { ErrorBlock } from './ErrorBlock/ErrorBlock';
 // 引用来源展示组件
 import { Sources } from './ToolRenderers/Sources';
+// 知识引用展示组件
+import { KnowledgeReferenceDisplay } from './KnowledgeReference';
 // Token 指标展示组件
 import { TokenMetrics } from './TokenMetrics/TokenMetrics';
 // 翻译块渲染器
@@ -176,6 +179,12 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
     [resultEntries],
   );
 
+  // 提取知识引用 parts — 从 Result parts 中提取
+  const knowledgeRefParts = useMemo(
+    () => resultEntries.filter((p): p is KnowledgeRefPart => p.type === 'knowledge-ref'),
+    [resultEntries],
+  );
+
   // 提取翻译 parts — 从 Result parts 中提取
   const translationParts = useMemo(
     () => resultEntries.filter((p): p is DataTranslationPart => p.type === 'data-translation'),
@@ -268,6 +277,15 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
       {/* 引用来源区域 */}
       {citationParts.length > 0 && (
         <Sources citations={citationParts} />
+      )}
+
+      {/* 知识引用区域 — 展示知识库搜索结果的引用来源 */}
+      {knowledgeRefParts.length > 0 && (
+        <>
+          {knowledgeRefParts.map((part) => (
+            <KnowledgeReferenceDisplay key={part.id} references={part.references} />
+          ))}
+        </>
       )}
 
       {/* 错误块渲染区域 */}

@@ -40,12 +40,24 @@ export interface KnowledgeIndexRebuildMaterialInput {
 // info 知识库向量索引存储（每个知识库独立 index.sqlite）
 // info 支持 FTS5 全文搜索 + 向量搜索 + 混合搜索
 export class KnowledgeIndexStore {
-  private db: Database.Database;
+  private db: Database.Database | null = null;
   private readonly baseId: string;
-  private readonly searchDriver: VectorSearchDriver;
+  private searchDriver: VectorSearchDriver | null = null;
 
   constructor(baseId: string) {
     this.baseId = baseId;
+    // info 构造函数自动调用 open() 初始化，保持向后兼容
+    this.open();
+  }
+
+  // info 创建/打开 SQLite 数据库连接并初始化 schema
+  // info 在 close() 后调用可重新打开连接
+  open(): void {
+    // info 如果已打开则跳过
+    if (this.db) {
+      return;
+    }
+
     const dbDir = this.getIndexDir();
     // info 确保目录存在
     fs.mkdirSync(dbDir, { recursive: true });
@@ -78,7 +90,7 @@ export class KnowledgeIndexStore {
 
   // info 初始化表结构
   private initSchema(): void {
-    this.db.exec(`
+    this.readyDb.exec(`
       -- info 内容表（去重文本存储）
       CREATE TABLE IF NOT EXISTS content (
         content_hash TEXT PRIMARY KEY,
@@ -155,8 +167,8 @@ export class KnowledgeIndexStore {
   // info 批量删除索引数据（带 yield 预算，防止阻塞主线程）
   async deleteByChunkIds(chunkIds: string[]): Promise<void> {
     if (chunkIds.length === 0) return;
-    const delSearchUnit = this.db.prepare('DELETE FROM search_unit WHERE unit_id = ?');
-    const delSearchText = this.db.prepare('DELETE FROM search_text WHERE target_id = ? AND target_type = ?');
+    const delSearchUnit = this.readyDb.prepare('DELETE FROM search_unit WHERE unit_id = ?');
+    const delSearchText = this.readyDb.prepare('DELETE FROM search_text WHERE target_id = ? AND target_type = ?');
     let index = 0;
 
     while (index < chunkIds.length) {
@@ -177,9 +189,29 @@ export class KnowledgeIndexStore {
     }
   }
 
+  // info 获取数据库实例（含空安全守卫）
+  private get readyDb(): Database.Database {
+    if (!this.db) {
+      throw new Error('KnowledgeIndexStore 未打开，请先调用 open()');
+    }
+    return this.db;
+  }
+
+  // info 获取搜索驱动实例（含空安全守卫）
+  private get readySearchDriver(): VectorSearchDriver {
+    if (!this.searchDriver) {
+      throw new Error('KnowledgeIndexStore 未打开，请先调用 open()');
+    }
+    return this.searchDriver;
+  }
+
   // info 关闭数据库连接
   close(): void {
-    this.db.close();
+    if (this.db) {
+      this.db.close();
+      this.db = null;
+      this.searchDriver = null;
+    }
   }
 
   // info 删除索引文件（用于删除知识库时清理）
@@ -197,7 +229,7 @@ export class KnowledgeIndexStore {
   listExistingEmbeddingHashes(hashes: string[]): string[] {
     if (hashes.length === 0) return [];
     const placeholders = hashes.map(() => '?').join(',');
-    const stmt = this.db.prepare(
+    const stmt = this.readyDb.prepare(
       `SELECT embedding_text_hash FROM embedding WHERE embedding_text_hash IN (${placeholders})`,
     );
     const rows = stmt.all(...hashes) as Array<{ embedding_text_hash: string }>;
@@ -211,19 +243,19 @@ export class KnowledgeIndexStore {
     relativePath: string,
     input: KnowledgeIndexRebuildMaterialInput[],
   ): void {
-    const transaction = this.db.transaction(() => {
+    const transaction = this.readyDb.transaction(() => {
       // info 1. 收集旧 search_unit 的 content_hash 用于后续清理
-      const oldUnits = this.db
+      const oldUnits = this.readyDb
         .prepare('SELECT content_hash FROM search_unit WHERE material_id = ?')
         .all(materialId) as Array<{ content_hash: string }>;
 
       // info 2. 删除旧 search_unit 及其关联的 search_text
-      this.db.prepare('DELETE FROM search_unit WHERE material_id = ?').run(materialId);
-      this.db.prepare('DELETE FROM search_text WHERE target_type = ? AND target_id = ?')
+      this.readyDb.prepare('DELETE FROM search_unit WHERE material_id = ?').run(materialId);
+      this.readyDb.prepare('DELETE FROM search_text WHERE target_type = ? AND target_id = ?')
         .run('unit', materialId);
 
       // info 3. UPSERT material 记录
-      this.db.prepare(`
+      this.readyDb.prepare(`
         INSERT INTO material (material_id, relative_path, current_content_hash, created_at, updated_at)
         VALUES (?, ?, ?, strftime('%s', 'now'), strftime('%s', 'now'))
         ON CONFLICT(material_id) DO UPDATE SET
@@ -238,37 +270,37 @@ export class KnowledgeIndexStore {
         const cHash = this.contentHash(item.content);
 
         // info 4a. 确保 content 去重存在
-        this.db.prepare(
+        this.readyDb.prepare(
           'INSERT OR IGNORE INTO content (content_hash, text) VALUES (?, ?)',
         ).run(cHash, item.content);
 
         // info 4b. 插入 search_unit
-        this.db.prepare(`
+        this.readyDb.prepare(`
           INSERT INTO search_unit (unit_id, material_id, content_hash, unit_index, char_start, char_end)
           VALUES (?, ?, ?, ?, ?, ?)
         `).run(item.chunkId, materialId, cHash, i, 0, item.content.length);
 
         // info 4c. 插入 search_text（FTS 触发器自动同步到 search_text_fts）
         const eHash = item.embedding ? this.contentHash(item.content) : '';
-        this.db.prepare(`
+        this.readyDb.prepare(`
           INSERT INTO search_text (search_text_id, target_type, target_id, kind, text, embedding_text_hash)
           VALUES (?, ?, ?, ?, ?, ?)
         `).run(`${item.chunkId}_body`, 'unit', item.chunkId, 'body', item.content, eHash);
 
         // info 4d. 插入 embedding（如果提供了向量）
         if (item.embedding) {
-          this.searchDriver.insert(eHash, item.embedding);
+          this.readySearchDriver.insert(eHash, item.embedding);
         }
       }
 
       // info 5. 清理旧 content 的孤儿记录
       for (const oldUnit of oldUnits) {
         if (!oldUnit.content_hash) continue;
-        const count = this.db.prepare(
+        const count = this.readyDb.prepare(
           'SELECT COUNT(*) as count FROM search_unit WHERE content_hash = ?',
         ).get(oldUnit.content_hash) as { count: number };
         if (count.count === 0) {
-          this.db.prepare('DELETE FROM content WHERE content_hash = ?').run(oldUnit.content_hash);
+          this.readyDb.prepare('DELETE FROM content WHERE content_hash = ?').run(oldUnit.content_hash);
         }
       }
     });
@@ -309,7 +341,7 @@ export class KnowledgeIndexStore {
         ? [ftsQuery, input.materialId, input.topK]
         : [ftsQuery, input.topK];
 
-      const rows = this.db.prepare(sql).all(...params) as Array<{
+      const rows = this.readyDb.prepare(sql).all(...params) as Array<{
         unit_id: string;
         body: string;
         score: number;
@@ -350,10 +382,10 @@ export class KnowledgeIndexStore {
       ? [likePattern, input.materialId]
       : [likePattern];
 
-    const rows = this.db.prepare(sql).all(...params) as Array<{
-      unit_id: string;
-      body: string;
-    }>;
+    const rows = this.readyDb.prepare(sql).all(...params) as Array<{
+       unit_id: string;
+       body: string;
+     }>;
 
     const maxLen = Math.max(...rows.map(r => r.body.length), 1);
     const queryLower = input.query.toLowerCase();
@@ -373,13 +405,13 @@ export class KnowledgeIndexStore {
   private searchVector(input: KnowledgeIndexSearchInput): KnowledgeIndexSearchOutputItem[] {
     if (!input.queryVector) return [];
 
-    const results = this.searchDriver.search(input.queryVector, input.topK, input.materialId);
+    const results = this.readySearchDriver.search(input.queryVector, input.topK, input.materialId);
     if (results.length === 0) return [];
 
     // info 批量查询 body 文本
     const unitIds = results.map((r) => r.unitId);
     const placeholders = unitIds.map(() => '?').join(',');
-    const bodyRows = this.db
+    const bodyRows = this.readyDb
       .prepare(
         `SELECT st.target_id, st.text
          FROM search_text st
@@ -468,14 +500,14 @@ export class KnowledgeIndexStore {
     const startTime = Date.now();
 
     // info 清理孤儿 embedding（没有被任何 search_text 引用）
-    const orphanEmbeddings = this.db.prepare(`
+    const orphanEmbeddings = this.readyDb.prepare(`
       SELECT e.embedding_text_hash
       FROM embedding e
       LEFT JOIN search_text st ON st.embedding_text_hash = e.embedding_text_hash
       WHERE st.search_text_id IS NULL
     `).all() as Array<{ embedding_text_hash: string }>;
 
-    const delEmbedding = this.db.prepare('DELETE FROM embedding WHERE embedding_text_hash = ?');
+    const delEmbedding = this.readyDb.prepare('DELETE FROM embedding WHERE embedding_text_hash = ?');
     for (const e of orphanEmbeddings) {
       delEmbedding.run(e.embedding_text_hash);
       removedEmbedding++;
@@ -489,14 +521,14 @@ export class KnowledgeIndexStore {
     }
 
     // info 清理孤儿 content（没有被任何 search_unit 引用）
-    const orphanContent = this.db.prepare(`
+    const orphanContent = this.readyDb.prepare(`
       SELECT c.content_hash
       FROM content c
       LEFT JOIN search_unit su ON su.content_hash = c.content_hash
       WHERE su.unit_id IS NULL
     `).all() as Array<{ content_hash: string }>;
 
-    const delContent = this.db.prepare('DELETE FROM content WHERE content_hash = ?');
+    const delContent = this.readyDb.prepare('DELETE FROM content WHERE content_hash = ?');
     for (const c of orphanContent) {
       delContent.run(c.content_hash);
       removedContent++;
@@ -514,7 +546,7 @@ export class KnowledgeIndexStore {
 
   // info 回收空间（VACUUM）
   reclaimSpace(): void {
-    this.db.exec('VACUUM');
+    this.readyDb.exec('VACUUM');
   }
 
   // ---- 概念读取方法（按 relative_path 查询） ----
@@ -525,7 +557,7 @@ export class KnowledgeIndexStore {
     relative_path: string;
     current_content_hash: string | null;
   } | null {
-    const row = this.db
+    const row = this.readyDb
       .prepare(
         'SELECT material_id, relative_path, current_content_hash FROM material WHERE relative_path = ?',
       )
@@ -541,7 +573,7 @@ export class KnowledgeIndexStore {
     relative_path: string;
     current_content_hash: string | null;
   }> {
-    const rows = this.db
+    const rows = this.readyDb
       .prepare('SELECT material_id, relative_path, current_content_hash FROM material')
       .all() as Array<{
       material_id: string;
@@ -553,7 +585,7 @@ export class KnowledgeIndexStore {
 
   // info 读取材料的全部搜索单元内容（按 unit_index 排序拼接）
   readMaterialContent(materialId: string): string {
-    const rows = this.db
+    const rows = this.readyDb
       .prepare(
         `SELECT c.text
          FROM search_unit su

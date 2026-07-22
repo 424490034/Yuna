@@ -5,14 +5,13 @@ import { AIKnowledgeStore } from '../../../nodeServer/store/ai/knowledge';
 import type { AIKnowledgeModel } from '../../../nodeServer/types/ai/knowledgeType';
 import { chunkText } from './TextChunker';
 import { EmbeddingService } from './EmbeddingService';
-import {
-  KnowledgeIndexStore,
-  type KnowledgeIndexRebuildMaterialInput,
-} from './KnowledgeIndexStore';
+import { knowledgeIndexStoreCache } from './KnowledgeIndexStoreCache';
+import { type KnowledgeIndexRebuildMaterialInput } from './KnowledgeIndexStore';
 import { refineLocalEmbeddingChunks } from './localEmbeddingTokenLimit';
 import { LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '../../../../../shared/localEmbeddingConstants';
 import { aiLogger } from '../../../logger';
 import { KnowledgeLockManager } from '../../../aiRuntime/core/KnowledgeLockManager';
+import { KnowledgePathStorage } from './KnowledgePathStorage';
 
 // info 锁管理器实例
 const knowledgeLockManager = KnowledgeLockManager.getInstance();
@@ -27,9 +26,9 @@ async function reindexItemInternal(
   filePath: string,
   onProgress?: (progress: number, message: string) => void,
 ): Promise<void> {
-  // info 创建/获取向量索引存储实例（每个知识库独立 index.sqlite）
+  // info 通过缓存获取向量索引存储实例（每个知识库独立 index.sqlite）
   const baseIdStr = String(base.id);
-  const indexStore = new KnowledgeIndexStore(baseIdStr);
+  const indexStore = knowledgeIndexStoreCache.get(baseIdStr);
 
   try {
     // info 步骤0：更新状态为 preparing（开始准备索引）
@@ -198,8 +197,7 @@ async function reindexItemInternal(
       error: errMsg,
     });
   } finally {
-    // info 关闭索引数据库连接
-    indexStore.close();
+    // info 无需手动关闭，由 KnowledgeIndexStoreCache 统一管理生命周期
   }
 }
 
@@ -245,7 +243,18 @@ export async function reindexBase(
             break;
           }
           const item = activeItems[index];
-          const fullPath = item.path;
+          // 使用 KnowledgePathStorage 解析源文件路径，兼容旧路径
+          const storage = new KnowledgePathStorage(path.dirname(base.rootPath));
+          const sourceDir = storage.getSourceDir(base.id);
+          let fullPath = path.isAbsolute(item.path)
+            ? item.path
+            : path.join(sourceDir, item.path);
+          if (!fs.existsSync(fullPath)) {
+            const legacyPath = path.join(base.rootPath, item.path);
+            if (fs.existsSync(legacyPath)) {
+              fullPath = legacyPath;
+            }
+          }
           try {
             await reindexItemInternal(
               base,

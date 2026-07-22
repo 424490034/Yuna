@@ -20,6 +20,8 @@ export type {
   ErrorPart,
   FilePart,
   CitationPart,
+  KnowledgeRefPart,
+  KnowledgeRefItem,
   SubagentPart,
   DataAgentTaskEventPart,
   AgentTaskEventPartData,

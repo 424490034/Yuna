@@ -36,6 +36,26 @@ export type KnowledgeBaseErrorCode =
 // info 分块策略
 export type ChunkStrategy = 'structured' | 'delimiter';
 
+// info 知识库统一错误码枚举
+export enum KnowledgeErrorCode {
+  MISSING_EMBEDDING_MODEL = 'missing_embedding_model',
+  MISSING_VECTOR_STORE = 'missing_vector_store',
+  INDEXING_INTERRUPTED = 'indexing_interrupted',
+  LOCK_ACQUISITION_TIMEOUT = 'lock_acquisition_timeout',
+  IDEMPOTENCY_CONFLICT = 'idempotency_conflict',
+  ITEM_NOT_FOUND = 'item_not_found',
+  BASE_NOT_FOUND = 'base_not_found',
+  FILE_NOT_FOUND = 'file_not_found',
+  EMBEDDING_FAILED = 'embedding_failed',
+  CHUNKING_FAILED = 'chunking_failed',
+  UNKNOWN_ERROR = 'unknown_error',
+}
+
+// info 知识库错误响应
+export function knowledgeError(code: KnowledgeErrorCode, message: string) {
+  return { success: false, error: { code, message } };
+}
+
 // info 搜索分数语义
 export type KnowledgeSearchScoreKind = 'relevance' | 'ranking';
 
@@ -89,6 +109,9 @@ export interface AIKnowledgeModel {
   documentCount: number; // 返回文档数，默认 10
   searchMode: KnowledgeSearchMode; // 搜索模式，默认 'hybrid'
   hybridAlpha: number; // 混合搜索权重，默认 0.7（0=纯关键词，1=纯向量）
+
+  // info 文件处理器配置
+  fileProcessorId?: string; // 文件解析引擎 ID，为空时使用自动检测
 
   // info 知识库状态
   status: KnowledgeStatus; // 状态

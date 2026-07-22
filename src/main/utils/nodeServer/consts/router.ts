@@ -133,6 +133,7 @@ export enum NodeIPCServerUrl {
   AIKnowledgeItemDel = '/ai/knowledge/item/del',
   AIKnowledgeSearch = '/ai/knowledge/search',
   AIKnowledgeProgress = '/ai/knowledge/progress',
+  AIKnowledgeItemProgress = '/ai/knowledge/progress/item',
   // info 向量模型配置管理
   AIKnowledgeVectorModelList = '/ai/knowledge/vector-model/list',
   AIKnowledgeVectorModelCreate = '/ai/knowledge/vector-model/create',
@@ -1050,6 +1051,12 @@ export enum NodeIPCServerUrl {
 
   // info 知识库 OCR 图片识别
   AIKnowledgeOcr = '/ai/knowledge/ocr',
+
+  // info 知识项批量删除
+  AIKnowledgeItemBatchDel = '/ai/knowledge/item/batchDel',
+
+  // info 知识项批量重新索引
+  AIKnowledgeItemBatchReindex = '/ai/knowledge/item/batchReindex',
 }
 
 export enum RequestRequestEnum {

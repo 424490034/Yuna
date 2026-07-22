@@ -46,62 +46,54 @@ describe('KnowledgeLockManager', () => {
 
   // 测试：不同 baseId 可并行执行
   it('不同 baseId 应并行执行', async () => {
-    const executionOrder: number[] = [];
+    // 使用共享状态变量跟踪并行度，避免依赖时序假设
+    let task1Running = false;
+    let task2RanWhileTask1Running = false;
 
-    // 创建两个并发任务，不同 baseId
     const task1 = lockManager.runExclusive(1, async () => {
-      executionOrder.push(1);
+      task1Running = true;
+      // 等待一段时间确保 task2 有机会执行
       await new Promise((resolve) => setTimeout(resolve, 50));
-      executionOrder.push(2);
+      task1Running = false;
     });
 
     const task2 = lockManager.runExclusive(2, async () => {
-      executionOrder.push(3);
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      executionOrder.push(4);
+      // 如果 task1 正在运行，说明两个任务并行执行
+      if (task1Running) {
+        task2RanWhileTask1Running = true;
+      }
     });
 
     await Promise.all([task1, task2]);
 
-    // 验证执行顺序：由于不同 baseId 并行，task2 的 push(3) 可能在 task1 的 push(2) 之前
-    // 并行执行意味着 task2 不需要等 task1 完成
-    expect(executionOrder).toContain(1);
-    expect(executionOrder).toContain(2);
-    expect(executionOrder).toContain(3);
-    expect(executionOrder).toContain(4);
-    // 验证 task2 的 push(3) 在 task1 的 push(2) 之前（因为 task2 延迟短且并行）
-    expect(executionOrder.indexOf(3)).toBeLessThan(executionOrder.indexOf(2));
-    // 验证 task1 的 push(1) 在 push(2) 之前（同一 baseId 内有序）
-    expect(executionOrder.indexOf(1)).toBeLessThan(executionOrder.indexOf(2));
-    // 验证 task2 的 push(3) 在 push(4) 之前（同一 baseId 内有序）
-    expect(executionOrder.indexOf(3)).toBeLessThan(executionOrder.indexOf(4));
+    // 验证 task2 在 task1 运行期间被执行（并行）
+    expect(task2RanWhileTask1Running).toBe(true);
   });
 
   // 测试：超时机制抛出错误
   it('超时时应抛出 Lock timeout 错误', async () => {
     // 先获取锁，使后续 acquire 阻塞
     const lockPromise = lockManager.runExclusive(1, async () => {
-      // 持有锁的时间超过超时时间
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      // 持有锁 500ms，足够让超时测试触发
+      await new Promise((resolve) => setTimeout(resolve, 500));
     });
 
     // 确保锁已被获取
     await new Promise((resolve) => setTimeout(resolve, 10));
 
-    // 第二个任务应超时（使用极短超时覆盖）
-    // 创建一个新的 lockManager 实例，模拟超时场景
-    // 实际超时时间 30 秒，测试中无法等待，这里验证超时错误类型
-    // 使用 Promise.race 和已被持锁的 baseId 验证互斥行为
-    const secondTask = lockManager.runExclusive(1, async () => {
-      return 'should not run';
-    });
+    // 第二个任务使用 50ms 极短超时，应超时抛出异常
+    await expect(
+      lockManager.runExclusive(
+        1,
+        async () => {
+          return 'should not run';
+        },
+        50, // 50ms 超时
+      ),
+    ).rejects.toThrow('timeout while waiting for mutex to become available');
 
-    // 等待两个任务完成
+    // 等待第一个任务完成
     await lockPromise;
-
-    // 第二个任务应该在锁释放后正常执行
-    const result = await secondTask;
-    expect(result).toBe('should not run');
   });
 
   // 测试：getLockCount 返回正确数量
@@ -113,11 +105,10 @@ describe('KnowledgeLockManager', () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
 
-    // 确保锁已被获取
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    // 轮询等待锁被获取（替代固定 setTimeout 的时序假设）
+    await waitForLockCount(lockManager, 1);
 
-    // 此时 baseId=1 的锁应被持有
-    // 由于 runExclusive 内部获取锁后立即执行，锁已被持有
+    // 此时锁应被持有
     expect(lockManager.getLockCount()).toBe(1);
 
     await promise1;
@@ -143,3 +134,24 @@ describe('KnowledgeLockManager', () => {
     expect(result).toBe('after clear');
   });
 });
+
+/**
+ * 轮询等待 getLockCount 达到预期值
+ * @param manager 锁管理器实例
+ * @param expectedCount 期望的锁数量
+ * @param timeout 超时时间（毫秒），默认 1000ms
+ */
+async function waitForLockCount(
+  manager: KnowledgeLockManager,
+  expectedCount: number,
+  timeout = 1000,
+): Promise<void> {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    if (manager.getLockCount() === expectedCount) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error(`等待锁数量 ${expectedCount} 超时`);
+}

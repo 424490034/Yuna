@@ -10,6 +10,7 @@ import type {
   KnowledgeStatus,
   ChunkStrategy,
 } from '../../types/ai/knowledgeType';
+import type { ILifecycle } from '../../../../../shared/types/lifecycle';
 
 // info 知识库新建时的 RAG 默认值
 const RAG_DEFAULTS = {
@@ -20,6 +21,7 @@ const RAG_DEFAULTS = {
   documentCount: 10,
   searchMode: 'hybrid' as const,
   hybridAlpha: 0.7,
+  fileProcessorId: 'auto' as const,
   status: 'completed' as const,
 };
 
@@ -39,12 +41,13 @@ export type CreateKnowledgeData = {
   documentCount?: number;
   searchMode?: KnowledgeSearchMode;
   hybridAlpha?: number;
+  fileProcessorId?: string;
   status?: KnowledgeStatus;
   error?: string;
   groupId?: string;
 };
 
-class AIKnowledgeStoreClass extends ListModel {
+class AIKnowledgeStoreClass extends ListModel implements ILifecycle {
   modelKey = StoreStorageKey.AIKnowledgeStore;
 
   constructor() {
@@ -52,6 +55,12 @@ class AIKnowledgeStoreClass extends ListModel {
     this.registerSqlCreate(async () => {
       await this.init();
     });
+  }
+
+  // info 生命周期：销毁资源，清理注册的回调
+  async destroy(): Promise<void> {
+    // info AIKnowledgeStore 使用 KnexDatabase 全局连接，由主进程统一管理关闭
+    // info 此处仅清理实例级状态，无需关闭数据库连接
   }
 
   async init() {
@@ -87,6 +96,9 @@ class AIKnowledgeStoreClass extends ListModel {
         table.string('status').notNullable().defaultTo('completed');
         table.string('error').nullable();
         table.string('groupId').nullable();
+
+        // info 文件处理器配置
+        table.string('fileProcessorId').notNullable().defaultTo('auto');
       },
       // info 存量数据库迁移：补齐 RAG 字段
       columns: [
@@ -202,6 +214,14 @@ class AIKnowledgeStoreClass extends ListModel {
             table.string('groupId').nullable();
           },
         },
+        {
+          name: this.modelKey,
+          columnName: 'fileProcessorId',
+          type: 'string',
+          definition: (table) => {
+            table.string('fileProcessorId').notNullable().defaultTo('auto');
+          },
+        },
       ],
       // info 存量数据库迁移：清理旧目录索引机制遗留的字段
       dropColumns: ['menuPath', 'menuUpdate'],
@@ -244,6 +264,9 @@ class AIKnowledgeStoreClass extends ListModel {
         table.index(['itemId', 'chunkIndex'], 'idx_knowledge_chunk_item_chunk');
       },
     });
+
+    // info 幂等性表创建
+    await this.createIdempotencyTable();
   }
 
   // info 创建知识库
@@ -491,6 +514,46 @@ class AIKnowledgeStoreClass extends ListModel {
       pageSize: 100000,
     });
     return result.list;
+  }
+
+  // info 幂等性表创建
+  private async createIdempotencyTable() {
+    await this.create({
+      name: StoreStorageKey.AIKnowledgeIdempotencyStore,
+      callback: (table) => {
+        table.string('key').primary();
+        table.integer('created_at').notNullable();
+        table.integer('expires_at').notNullable();
+      },
+    });
+  }
+
+  // info 检查幂等性 key 是否已处理且未过期
+  // info 返回 true 表示 key 已存在且未过期，false 表示可继续处理
+  public async checkIdempotency(key: string): Promise<boolean> {
+    const result = await this.querySql<{ key: string }>({
+      name: StoreStorageKey.AIKnowledgeIdempotencyStore,
+      where: ['key', '=', key],
+      andWhere: [['expires_at', '>', Date.now()]],
+      page: 1,
+      pageSize: 1,
+    });
+    return result.list.length > 0;
+  }
+
+  // info 保存幂等性 key（默认 1 小时过期）
+  // info 使用 INSERT OR IGNORE 避免并发竞态
+  public async saveIdempotency(key: string, ttlMs = 3600000): Promise<void> {
+    const now = Date.now();
+    await this.insertSql({
+      name: StoreStorageKey.AIKnowledgeIdempotencyStore,
+      onConflict: 'key',
+      data: {
+        key,
+        created_at: now,
+        expires_at: now + ttlMs,
+      },
+    });
   }
 
   // info 根据 chunk ID 批量查询知识块（仅查询匹配的 chunk）
