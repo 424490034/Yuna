@@ -1,5 +1,5 @@
 // info 添加 URL/笔记知识项弹窗（含冲突检测和文件拖拽上传）
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Form, Input, TextArea, Select } from '../../../../../components/Form';
 import {
   useAIKnowledgeItemAdd,
@@ -90,17 +90,20 @@ export const ItemAddModal = ({
   >([]);
 
   // info 允许的文件扩展名列表
-  const ALLOWED_EXTENSIONS = [
-    '.txt',
-    '.md',
-    '.pdf',
-    '.doc',
-    '.docx',
-    '.csv',
-    '.json',
-    '.html',
-    '.xlsx',
-  ];
+  const ALLOWED_EXTENSIONS = useMemo(
+    () => [
+      '.txt',
+      '.md',
+      '.pdf',
+      '.doc',
+      '.docx',
+      '.csv',
+      '.json',
+      '.html',
+      '.xlsx',
+    ],
+    [],
+  );
   // info 最大文件大小限制（10MB）
   const MAX_FILE_SIZE = 10 * 1024 * 1024;
 

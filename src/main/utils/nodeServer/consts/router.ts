@@ -1045,6 +1045,9 @@ export enum NodeIPCServerUrl {
   FileProcessorList = '/ai/file-processor/list',
   FileProcessorConfig = '/ai/file-processor/config',
   FileProcessorSetDefault = '/ai/file-processor/set-default',
+  FileProcessorDocumentToMarkdown = '/ai/file-processor/document-to-markdown',
+  FileProcessorCheckAvailability = '/ai/file-processor/check-availability',
+  FileProcessorListCapabilities = '/ai/file-processor/list-capabilities',
 
   // info OCR 执行
   OcrProcess = '/ai/ocr/process',

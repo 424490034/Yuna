@@ -1,17 +1,18 @@
 // info 文件处理器设置页面
 // info 管理 OCR 处理器的选择、配置和默认处理器设置
-import React, { useState, useCallback } from 'react';
+import React, { useMemo, useCallback } from 'react';
 import styled from 'styled-components';
-import { Button, Card, Space, Input, message, Modal } from 'antd';
+import { Button, Card, Space, Modal } from 'antd';
 import { SettingOutlined, CheckCircleOutlined, AimOutlined } from '@ant-design/icons';
 import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 import { PRESETS_FILE_PROCESSORS } from '../../../../../../shared/fileProcessingPresets';
-import {
-  useFileProcessorSetDefault,
-  useFileProcessorConfig,
-} from '../../../../apis/aiRuntime/fileProcessor';
+import { useFileProcessor } from './hooks/useFileProcessor';
+import { FeatureFilter } from './components/FeatureFilter';
+import { ProcessorCapabilityTag } from './components/ProcessorCapabilityTag';
+import { ApiKeyManager } from './components/ApiKeyManager';
+import { TesseractLanguageConfig } from './components/TesseractLanguageConfig';
 
 const Wrapper = styled.div`
   display: flex;
@@ -96,61 +97,65 @@ const ProcessorDesc = styled.p`
   margin: 8px 0 0;
 `;
 
-// 处理器显示名称映射
-const PROCESSOR_LABELS: Record<string, string> = {
-  system: '系统 OCR',
-  tesseract: 'Tesseract.js',
-  'local-paddleocr': '本地 PaddleOCR',
-  paddleocr: '远程 PaddleOCR API',
-};
-
-// 处理器描述映射
-const PROCESSOR_DESCS: Record<string, string> = {
-  system: '调用操作系统内置 OCR（macOS Vision / Windows WinRT）',
-  tesseract: '开源 OCR 引擎，支持多语言，纯 JS 运行',
-  'local-paddleocr': '本地 PaddleOCR PP-OCRv6 模型，需下载模型权重',
-  paddleocr: '通过 API 调用云端 PaddleOCR 服务',
-};
-
 export const FileProcessorPage: React.FC = () => {
-  const [defaultProcessor, setDefaultProcessor] = useState('system');
-  const [configModal, setConfigModal] = useState<{ open: boolean; processorId: string }>({ open: false, processorId: '' });
-  const [configValue, setConfigValue] = useState('');
+  const {
+    defaultProcessor,
+    activeFeature,
+    configModal,
+    configValue,
+    setConfigValue,
+    filteredProcessors,
+    handleSetDefault,
+    handleOpenConfig,
+    handleSaveConfig,
+    handleCloseConfig,
+    handleFeatureChange,
+  } = useFileProcessor();
 
-  // 设置默认处理器
-  const [, setDefault] = useFileProcessorSetDefault();
-
-  // 更新配置
-  const [, updateConfig] = useFileProcessorConfig();
-
-  // 设置默认
-  const handleSetDefault = useCallback(async (processorId: string) => {
-    await setDefault({ data: { feature: 'image_to_text', processorId } });
-    setDefaultProcessor(processorId);
-    message.success('已设置为默认处理器');
-  }, [setDefault]);
-
-  // 打开配置弹窗
-  const handleOpenConfig = useCallback((processorId: string) => {
-    setConfigValue('');
-    setConfigModal({ open: true, processorId });
-  }, []);
-
-  // 保存配置
-  const handleSaveConfig = useCallback(async () => {
-    let parsedConfig: Record<string, unknown>
+  /** 解析当前配置 JSON */
+  const parsedConfig = useMemo(() => {
     try {
-      parsedConfig = JSON.parse(configValue || '{}')
+      return JSON.parse(configValue || '{}');
     } catch {
-      message.error('配置格式无效，请输入有效的 JSON')
-      return
+      return {};
     }
-    await updateConfig({
-      data: { processorId: configModal.processorId, config: parsedConfig },
-    });
-    setConfigModal({ open: false, processorId: '' });
-    message.success('配置已保存');
-  }, [configModal, configValue, updateConfig]);
+  }, [configValue]);
+
+  /** 当前处理器预设 */
+  const currentProcessor = useMemo(
+    () => PRESETS_FILE_PROCESSORS.find((p) => p.id === configModal.processorId),
+    [configModal.processorId],
+  );
+
+  /** 是否需要 API Key 配置 */
+  const needsApiKey = useMemo(
+    () => currentProcessor?.capabilities.some((c) => c.config?.apiKey) ?? false,
+    [currentProcessor],
+  );
+
+  /** 是否需要语言配置 */
+  const needsLanguages = useMemo(
+    () => currentProcessor?.capabilities.some((c) => c.config?.languages) ?? false,
+    [currentProcessor],
+  );
+
+  /** 处理 API Key 变更 */
+  const handleApiKeysChange = useCallback(
+    (newKeys: string[]) => {
+      const updated = { ...parsedConfig, apiKeys: newKeys };
+      setConfigValue(JSON.stringify(updated, null, 2));
+    },
+    [parsedConfig, setConfigValue],
+  );
+
+  /** 处理语言配置变更 */
+  const handleLanguagesChange = useCallback(
+    (newLanguages: string[]) => {
+      const updated = { ...parsedConfig, languages: newLanguages };
+      setConfigValue(JSON.stringify(updated, null, 2));
+    },
+    [parsedConfig, setConfigValue],
+  );
 
   return (
     <Wrapper>
@@ -162,8 +167,11 @@ export const FileProcessorPage: React.FC = () => {
       </Header>
 
       <ProcessorList>
-        {PRESETS_FILE_PROCESSORS.map((processor) => {
+        <FeatureFilter value={activeFeature} onChange={handleFeatureChange} />
+
+        {filteredProcessors.map((processor) => {
           const isDefault = defaultProcessor === processor.id;
+          const features = processor.capabilities.map((c) => c.feature);
           return (
             <ProcessorCard key={processor.id} $isDefault={isDefault}>
               {isDefault && (
@@ -172,7 +180,12 @@ export const FileProcessorPage: React.FC = () => {
                 </DefaultBadge>
               )}
               <ProcessorHeader>
-                <ProcessorName>{PROCESSOR_LABELS[processor.id] ?? processor.id}</ProcessorName>
+                <Space>
+                  <ProcessorName>{processor.displayName}</ProcessorName>
+                  {features.map((feature) => (
+                    <ProcessorCapabilityTag key={feature} feature={feature} />
+                  ))}
+                </Space>
                 <Space>
                   {!isDefault && (
                     <Button
@@ -186,33 +199,42 @@ export const FileProcessorPage: React.FC = () => {
                   <Button
                     size="small"
                     icon={<SettingOutlined />}
-                    onClick={() => handleOpenConfig(processor.id)}
+                    onClick={() => handleOpenConfig(processor.id, processor.displayName)}
                   >
                     配置
                   </Button>
                 </Space>
               </ProcessorHeader>
-              <ProcessorDesc>{PROCESSOR_DESCS[processor.id] ?? processor.id}</ProcessorDesc>
+              <ProcessorDesc>{processor.description}</ProcessorDesc>
             </ProcessorCard>
           );
         })}
       </ProcessorList>
 
       <Modal
-        title={`配置 ${PROCESSOR_LABELS[configModal.processorId] ?? configModal.processorId}`}
+        title={`配置 ${configModal.processorName}`}
         open={configModal.open}
         onOk={handleSaveConfig}
-        onCancel={() => setConfigModal({ open: false, processorId: '' })}
+        onCancel={handleCloseConfig}
         okText="保存"
         cancelText="取消"
         getContainer={document.getElementById('window-container') ?? document.body}
       >
-        <Input.TextArea
-          rows={4}
-          value={configValue}
-          onChange={(e) => setConfigValue(e.target.value)}
-          placeholder='{"token": "your-api-key", "host": "https://..."}'
-        />
+        {needsApiKey && (
+          <ApiKeyManager
+            keys={Array.isArray(parsedConfig.apiKeys) ? parsedConfig.apiKeys : []}
+            onChange={handleApiKeysChange}
+          />
+        )}
+        {needsLanguages && (
+          <TesseractLanguageConfig
+            value={Array.isArray(parsedConfig.languages) ? parsedConfig.languages : []}
+            onChange={handleLanguagesChange}
+          />
+        )}
+        {!needsApiKey && !needsLanguages && (
+          <p>该处理器无需额外配置</p>
+        )}
       </Modal>
     </Wrapper>
   );

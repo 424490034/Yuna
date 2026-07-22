@@ -17,3 +17,30 @@ export const useFileProcessorConfig = () =>
     { url: NodeIPCServerUrl.FileProcessorConfig, method: 'post' },
     { manual: true },
   );
+
+/** 文档转 Markdown（手动触发） */
+export const useFileProcessorDocumentToMarkdown = () =>
+  useRequest<
+    { markdown: string },
+    { filePath: string; processorId?: string; config?: Record<string, unknown> }
+  >(
+    { url: NodeIPCServerUrl.FileProcessorDocumentToMarkdown, method: 'post' },
+    { manual: true },
+  );
+
+/** 检查处理器可用性（手动触发） */
+export const useFileProcessorCheckAvailability = () =>
+  useRequest<{ available: boolean }, { processorId: string }>(
+    { url: NodeIPCServerUrl.FileProcessorCheckAvailability, method: 'post' },
+    { manual: true },
+  );
+
+/** 获取指定能力的所有可用处理器列表（手动触发） */
+export const useFileProcessorListCapabilities = () =>
+  useRequest<
+    { processors: Array<{ id: string; name: string }> },
+    { feature: string }
+  >(
+    { url: NodeIPCServerUrl.FileProcessorListCapabilities, method: 'post' },
+    { manual: true },
+  );

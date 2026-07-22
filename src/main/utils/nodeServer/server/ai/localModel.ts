@@ -1,5 +1,6 @@
 import { localEmbeddingDownloadService } from '../../../aiRuntime/inference/LocalEmbeddingDownloadService'
 import { localOcrDownloadService } from '../../../aiRuntime/inference/LocalOcrDownloadService'
+import { onnxRuntimeBinaryService } from '../../../aiRuntime/inference/OnnxRuntimeBinaryService'
 
 // 获取本地模型状态（含进度）
 export async function status(requestData: { requestBody: { body: { kind: string } } }) {
@@ -27,6 +28,8 @@ export async function download(requestData: { requestBody: { body: { kind: strin
     localEmbeddingDownloadService.download().catch((error) => {
       // eslint-disable-next-line no-console
       console.error(`[localModel] background embedding download error:`, error)
+      // 下载失败时清理共享 onnxruntime
+      onnxRuntimeBinaryService.removeIfUnused(false).catch(() => {})
     })
     return {
       status: localEmbeddingDownloadService.getStatus(),
@@ -37,6 +40,8 @@ export async function download(requestData: { requestBody: { body: { kind: strin
     localOcrDownloadService.download().catch((error) => {
       // eslint-disable-next-line no-console
       console.error(`[localModel] background ocr download error:`, error)
+      // 下载失败时清理共享 onnxruntime
+      onnxRuntimeBinaryService.removeIfUnused(false).catch(() => {})
     })
     return {
       status: localOcrDownloadService.getStatus(),
@@ -51,6 +56,8 @@ export async function cancel(requestData: { requestBody: { body: { kind: string 
   const { kind } = requestData.requestBody.body
   if (kind === 'embedding') {
     localEmbeddingDownloadService.cancel()
+    // 取消下载时清理共享 onnxruntime
+    onnxRuntimeBinaryService.removeIfUnused(false).catch(() => {})
     return {
       status: localEmbeddingDownloadService.getStatus(),
       progress: localEmbeddingDownloadService.getProgress(),
@@ -58,6 +65,8 @@ export async function cancel(requestData: { requestBody: { body: { kind: string 
   }
   if (kind === 'ocr') {
     localOcrDownloadService.cancel()
+    // 取消下载时清理共享 onnxruntime
+    onnxRuntimeBinaryService.removeIfUnused(false).catch(() => {})
     return {
       status: localOcrDownloadService.getStatus(),
       progress: localOcrDownloadService.getProgress(),
@@ -70,10 +79,22 @@ export async function cancel(requestData: { requestBody: { body: { kind: string 
 export async function remove(requestData: { requestBody: { body: { kind: string } } }) {
   const { kind } = requestData.requestBody.body
   if (kind === 'embedding') {
-    return localEmbeddingDownloadService.remove()
+    const result = await localEmbeddingDownloadService.remove()
+    // 删除模型后清理共享 onnxruntime
+    const ocrStatus = localOcrDownloadService.getStatus()
+    await onnxRuntimeBinaryService.removeIfUnused(
+      ocrStatus === 'ready' || ocrStatus === 'downloading',
+    ).catch(() => {})
+    return result
   }
   if (kind === 'ocr') {
-    return localOcrDownloadService.remove()
+    const result = await localOcrDownloadService.remove()
+    // 删除模型后清理共享 onnxruntime
+    const embeddingStatus = localEmbeddingDownloadService.getStatus()
+    await onnxRuntimeBinaryService.removeIfUnused(
+      embeddingStatus === 'ready' || embeddingStatus === 'downloading',
+    ).catch(() => {})
+    return result
   }
   throw new Error(`Unknown model kind: ${kind}`)
 }

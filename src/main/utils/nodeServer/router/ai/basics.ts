@@ -284,6 +284,9 @@ export default {
   [NodeIPCServerUrl.FileProcessorList]: FileProcessingFunc.list,
   [NodeIPCServerUrl.FileProcessorConfig]: FileProcessingFunc.config,
   [NodeIPCServerUrl.FileProcessorSetDefault]: FileProcessingFunc.setDefault,
+  [NodeIPCServerUrl.FileProcessorDocumentToMarkdown]: FileProcessingFunc.documentToMarkdown,
+  [NodeIPCServerUrl.FileProcessorCheckAvailability]: FileProcessingFunc.checkAvailability,
+  [NodeIPCServerUrl.FileProcessorListCapabilities]: FileProcessingFunc.listCapabilities,
 
   // OCR 执行
   [NodeIPCServerUrl.OcrProcess]: FileProcessingFunc.ocrProcess,
