@@ -1,4 +1,5 @@
 import type { ChannelAdapter, OutboundMessage, OutboundContent, StreamChunk } from './types';
+import { sanitizeChannelOutput } from './security/OutputSanitizer';
 
 // info 出站 chunk 收集器
 // info 处理流式 chunk → 渠道消息的转换
@@ -63,6 +64,12 @@ class OutboundChunkCollector {
       return;
     }
 
+    // info 对文本 chunk 进行脱敏处理
+    if (chunk.type === 'text-delta' && chunk.textDelta) {
+      const sanitized = sanitizeChannelOutput(chunk.textDelta);
+      chunk = { ...chunk, textDelta: sanitized.text };
+    }
+
     stream.chunks.push(chunk);
 
     // info 按 throttle 间隔发送更新
@@ -125,9 +132,12 @@ class OutboundChunkCollector {
       .map((c) => c.textDelta as string)
       .join('');
 
+    // info 对最终文本进行脱敏处理
+    const { text: sanitizedText } = sanitizeChannelOutput(text);
+
     const content: OutboundContent = stream.adapter.capabilities.supportsMarkdown
-      ? { type: 'markdown', text }
-      : { type: 'text', text };
+      ? { type: 'markdown', text: sanitizedText }
+      : { type: 'text', text: sanitizedText };
 
     this.activeStreams.delete(key);
 
@@ -151,9 +161,12 @@ class OutboundChunkCollector {
       .map((c) => c.textDelta as string)
       .join('');
 
+    // info 对合并文本进行脱敏处理
+    const { text: sanitizedText } = sanitizeChannelOutput(text);
+
     const content: OutboundContent = adapter.capabilities.supportsMarkdown
-      ? { type: 'markdown', text }
-      : { type: 'text', text };
+      ? { type: 'markdown', text: sanitizedText }
+      : { type: 'text', text: sanitizedText };
 
     // info 按长度切分
     const maxLength = adapter.capabilities.maxMessageLength;
