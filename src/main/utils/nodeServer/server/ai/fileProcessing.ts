@@ -91,8 +91,8 @@ export async function listJobs(requestData: {
   const { status, feature, processorId } = requestData.requestBody.body
   const { jobManager } = await import('../../../aiRuntime/job/JobManager')
   const jobs = jobManager.listJobs({
-    status: status as any,
-    feature: feature as any,
+    status: status as Array<'pending' | 'running' | 'completed' | 'failed' | 'cancelled'> | undefined,
+    feature: feature as 'image_to_text' | 'document_to_markdown' | undefined,
     processorId,
   })
   return { jobs }

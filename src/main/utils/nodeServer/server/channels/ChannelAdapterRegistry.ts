@@ -1,3 +1,4 @@
+import type { ModelMessage } from 'ai';
 import type {
   ChannelAdapter,
   ChannelConfig,
@@ -7,6 +8,8 @@ import type {
   ChannelListResponse,
   InboundMessage,
 } from './types';
+import type { AnyAgentTool } from '../../../../utils/ai/tools/_shared/toolTypes';
+import type { HooksRunner } from '../../../../utils/aiHelper/aiRuntime/core/hooks';
 // info 渠道适配器实现
 import { DiscordAdapter } from './discord/DiscordAdapter';
 import { TelegramAdapter } from './telegram/TelegramAdapter';
@@ -276,12 +279,9 @@ class ChannelAdapterRegistry {
         // info 查询绑定的 Agent 配置
         const systemPrompt =
           '你是一个通过消息渠道接入的 AI 助手。请简洁地回答用户问题。';
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- agentService 模块尚不存在，待实现后替换为精确类型
-        const tools: any[] = [];
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 会话上下文消息类型待 agentService 实现后确定
-        let contextMessages: any[] | undefined;
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- hooks 类型待 agentService 实现后确定
-        let hooks: any | undefined;
+        const tools: AnyAgentTool[] = [];
+        let contextMessages: ModelMessage[] | undefined;
+        let hooks: HooksRunner | undefined;
 
         if (config.agentId) {
           try {
