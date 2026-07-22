@@ -17,20 +17,18 @@ export class OvOcrService implements FileProcessorHandler {
   }
 
   async imageToText(
-    filePath: string,
+    _filePath: string,
     _options?: Record<string, unknown>,
   ): Promise<OcrResult> {
-    const { InferenceWorkerPool } = await import('./inferenceWorkerSource')
-    const result = await InferenceWorkerPool.exec('ovocr:imageToText', { filePath })
-    return { text: result.text, confidence: result.confidence }
+    // OpenVINO OCR 尚未集成，需配置 OpenVINO 运行时
+    throw new Error('OpenVINO OCR is not yet configured. Please ensure OpenVINO runtime is installed.')
   }
 
   async documentToMarkdown(
-    filePath: string,
+    _filePath: string,
     _options?: Record<string, unknown>,
   ): Promise<MarkdownResult> {
-    const { InferenceWorkerPool } = await import('./inferenceWorkerSource')
-    const result = await InferenceWorkerPool.exec('ovocr:documentToMarkdown', { filePath })
-    return { markdown: result.markdown }
+    // OpenVINO 文档解析尚未集成，需配置 OpenVINO 运行时
+    throw new Error('OpenVINO document parsing is not yet configured. Please ensure OpenVINO runtime is installed.')
   }
 }
