@@ -217,10 +217,7 @@ class ChannelAdapterRegistry {
           .filter((p) => p.type === 'text')
           .map((p) => p.text)
           .join('\n');
-
-        if (!text.trim()) {
-          return;
-        }
+        if (!text.trim()) return;
 
         // info 解析或创建会话
         await channelSessionMapper.resolve(
@@ -228,11 +225,18 @@ class ChannelAdapterRegistry {
           message.externalChatId,
         );
 
-        // info 查找适配器实例用于发送回复
-        const key = this.entryKey(message.channelType, message.externalChatId);
+        // info 查找适配器实例
+        const configs = this.configs.get(message.channelType) || [];
+        const config = configs.find((c) => c.enabled);
+        if (!config) {
+          aiLogger.warn(`[ChannelRegistry] 无可用渠道配置: ${message.channelType}`);
+          return;
+        }
+
+        const key = this.entryKey(message.channelType, config.accountId);
         const entry = this.adapters.get(key);
         if (!entry) {
-          aiLogger.warn(`[ChannelRegistry] 入站消息无适配器: ${key}`);
+          aiLogger.warn(`[ChannelRegistry] 适配器未启动: ${key}`);
           return;
         }
 
@@ -240,17 +244,51 @@ class ChannelAdapterRegistry {
         const { SystemAiAgent } = await import('../../../aiRuntime/agents/SystemAiAgent');
         const agent = SystemAiAgent.getInstance();
 
-        // info 调用 streamChat（无工具、无上下文消息）
+        // info 查询绑定的 Agent 配置
+        let systemPrompt = '你是一个通过消息渠道接入的 AI 助手。请简洁地回答用户问题。';
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- agentService 模块尚不存在，待实现后替换为精确类型
+        let tools: any[] = [];
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 会话上下文消息类型待 agentService 实现后确定
+        let contextMessages: any[] | undefined;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- hooks 类型待 agentService 实现后确定
+        let hooks: any | undefined;
+
+        if (config.agentId) {
+          try {
+            // info 尝试加载 Agent 配置（agentService 可能不存在）
+            const { agentService } = await import('../../services/agentService');
+            const agentConfig = await agentService.getAgentConfig(config.agentId);
+            if (agentConfig?.systemPrompt) {
+              systemPrompt = agentConfig.systemPrompt;
+            }
+            if (agentConfig?.tools) {
+              tools = agentConfig.tools;
+            }
+            // info 构建 hooks（SystemAiAgent 内置 buildHooks 方法）
+            hooks = SystemAiAgent.buildHooks().runner;
+          } catch (err) {
+            aiLogger.warn(`[ChannelRegistry] 加载 Agent 配置失败: ${err}`);
+          }
+        }
+
+        // info 创建工具适配器
+        const toolAdapter = agent.createToolAdapter(tools);
+
+        // info 调用 streamChat（SystemAiAgent 内部已处理 assembleSystemPrompt）
         const { streamResult, collectResult } = await agent.streamChat(
-          '你是一个通过消息渠道接入的 AI 助手。请简洁地回答用户问题。',
+          systemPrompt,
           text,
-          {} as never,
+          toolAdapter,
+          undefined,           // signal
+          contextMessages,     // 历史上下文
+          undefined,           // runtimeConfigOverride
+          tools,               // rawTools
+          hooks,               // hooks
         );
 
         // info 使用 OutboundChunkCollector 进行流式输出
         const { outboundChunkCollector } = await import('./OutboundChunkCollector');
 
-        // info 启动流式会话（发送初始空消息）
         const initialContent = entry.adapter.capabilities.supportsMarkdown
           ? { type: 'markdown' as const, text: '' }
           : { type: 'text' as const, text: '' };
@@ -261,25 +299,22 @@ class ChannelAdapterRegistry {
           initialContent,
         );
 
-        // info 消费 AI 流式输出
         const fullStream = streamResult.fullStream;
         for await (const part of fullStream) {
           if (part.type === 'text-delta') {
             outboundChunkCollector.addChunk(
               message.channelType,
               message.externalChatId,
-              { type: 'text-delta', textDelta: part.text },
+              { type: 'text-delta', textDelta: part.textDelta },
             );
           }
         }
 
-        // info 完成流式收集并发送最终消息
         await outboundChunkCollector.finishStream(
           message.channelType,
           message.externalChatId,
         );
 
-        // info 确保流式结果收集完成（释放内部资源）
         void collectResult();
       } catch (err) {
         aiLogger.error('[ChannelRegistry] 入站消息处理失败:', err);
