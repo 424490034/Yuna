@@ -19,7 +19,10 @@ export class TelegramAdapter extends ChannelAdapter {
   // info 启动 Telegram 适配器，使用 polling 方式
   async start(config: ChannelConfig): Promise<void> {
     this.config = config;
-    this.bot = new Telegraf(config.bot_token!);
+    if (!config.bot_token) {
+      throw new Error('Telegram Bot Token is required');
+    }
+    this.bot = new Telegraf(config.bot_token);
     this.pollingStopped = false;
 
     // info 注册文本消息处理器，解析后通过 emitInbound 触发基类处理器

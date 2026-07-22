@@ -97,7 +97,7 @@ export interface ChannelConfig {
   // info 账号 ID
   accountId: string;
   // info 渠道名称
-  name: string;
+  name?: string;
   // info Discord Bot Token
   bot_token?: string;
   // info Discord 允许的频道 ID 列表
@@ -171,7 +171,10 @@ export abstract class ChannelAdapter {
   // info 发送出站消息
   abstract send(message: OutboundMessage): Promise<ChannelSendResult>;
   // info 更新已发送消息
-  abstract update(internalMessageId: string, content: OutboundContent): Promise<void>;
+  abstract update(
+    internalMessageId: string,
+    content: OutboundContent,
+  ): Promise<void>;
   // info 健康检查
   abstract healthCheck(): Promise<ChannelHealth>;
 
@@ -198,7 +201,10 @@ export abstract class ChannelAdapter {
 
   // info 流式完成回调（子类可覆盖）
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  async onStreamComplete(_chatId: string, _finalText: string): Promise<boolean> {
+  async onStreamComplete(
+    _chatId: string,
+    _finalText: string,
+  ): Promise<boolean> {
     return false;
   }
 
@@ -349,17 +355,47 @@ export const CHANNEL_NAMES: Record<string, string> = {
 };
 
 // info 渠道元数据
-export const CHANNEL_META: Record<string, { name: string; description: string; icon: string }> = {
-  discord: { name: 'Discord', description: '通过 Discord Bot 接入 AI 对话', icon: '💬' },
-  telegram: { name: 'Telegram', description: '通过 Telegram Bot 接入 AI 对话', icon: '✈️' },
-  feishu: { name: '飞书', description: '通过飞书机器人接入 AI 对话', icon: '🐦' },
-  wechat: { name: '微信', description: '通过微信公众号接入 AI 对话', icon: '💚' },
+export const CHANNEL_META: Record<
+  string,
+  { name: string; description: string; icon: string }
+> = {
+  discord: {
+    name: 'Discord',
+    description: '通过 Discord Bot 接入 AI 对话',
+    icon: '💬',
+  },
+  telegram: {
+    name: 'Telegram',
+    description: '通过 Telegram Bot 接入 AI 对话',
+    icon: '✈️',
+  },
+  feishu: {
+    name: '飞书',
+    description: '通过飞书机器人接入 AI 对话',
+    icon: '🐦',
+  },
+  wechat: {
+    name: '微信',
+    description: '通过微信公众号接入 AI 对话',
+    icon: '💚',
+  },
   qq: { name: 'QQ', description: '通过 QQ 机器人接入 AI 对话', icon: '💬' },
-  slack: { name: 'Slack', description: '通过 Slack Bot 接入 AI 对话', icon: '💬' },
+  slack: {
+    name: 'Slack',
+    description: '通过 Slack Bot 接入 AI 对话',
+    icon: '💬',
+  },
 };
 
 // info 渠道列表
-export const CHANNEL_TYPES = ['discord', 'telegram', 'feishu', 'wechat', 'qq', 'slack'] as const;
+export const CHANNEL_TYPES = [
+  'discord',
+  'telegram',
+  'feishu',
+  'wechat',
+  'qq',
+  'slack',
+] as const;
 export type ChannelType = (typeof CHANNEL_TYPES)[number];
 
 // info 渠道日志级别
@@ -489,12 +525,21 @@ export const ChannelConfigSchema = z.discriminatedUnion('channelType', [
 export type ChannelConfigValidated = z.infer<typeof ChannelConfigSchema>;
 
 // info 校验渠道配置并返回结果
-export function validateChannelConfig(config: unknown): { success: true; data: ChannelConfigValidated } | { success: false; error: string } {
+export function validateChannelConfig(
+  config: unknown,
+):
+  | { success: true; data: ChannelConfigValidated }
+  | { success: false; error: string } {
   const result = ChannelConfigSchema.safeParse(config);
   if (result.success) {
     return { success: true, data: result.data };
   }
-  return { success: false, error: result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') };
+  return {
+    success: false,
+    error: result.error.issues
+      .map((i) => `${i.path.join('.')}: ${i.message}`)
+      .join('; '),
+  };
 }
 
 // info 流式 chunk 类型
