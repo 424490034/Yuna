@@ -15,7 +15,6 @@ import {
   AiTabOptions,
 } from '../consts/tabs';
 import {
-  AddPicture,
   Api,
   ApiApp,
   AppStore,
@@ -99,7 +98,6 @@ const IconMap: Record<
   [AiKeys.Media]: VoiceOne,
   [AiKeys.KnowledgeBase]: BookOpen,
   [AiKeys.Console]: MessageSearch,
-  [AiKeys.ImageMax]: AddPicture,
   [AiKeys.ToolsManager]: Api,
   [AiKeys.PromptManager]: FileCode,
   [AiKeys.AgentManager]: People,

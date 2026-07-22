@@ -288,6 +288,15 @@ export default {
   [NodeIPCServerUrl.FileProcessorCheckAvailability]: FileProcessingFunc.checkAvailability,
   [NodeIPCServerUrl.FileProcessorListCapabilities]: FileProcessingFunc.listCapabilities,
 
+  // 文件处理器作业管理
+  [NodeIPCServerUrl.FileProcessorStartJob]: FileProcessingFunc.startJob,
+  [NodeIPCServerUrl.FileProcessorGetJobStatus]: FileProcessingFunc.getJobStatus,
+  [NodeIPCServerUrl.FileProcessorCancelJob]: FileProcessingFunc.cancelJob,
+  [NodeIPCServerUrl.FileProcessorListJobs]: FileProcessingFunc.listJobs,
+
   // OCR 执行
   [NodeIPCServerUrl.OcrProcess]: FileProcessingFunc.ocrProcess,
+
+  // 聊天附件 OCR（带缓存）
+  [NodeIPCServerUrl.OcrProcessChat]: FileProcessingFunc.ocrProcessChat,
 };

@@ -74,7 +74,6 @@ export const FILE_PROCESSOR_PRESET_MAP: Record<FileProcessorId, Omit<FileProcess
     description: '基于 PP-OCRv6 的本地 OCR 引擎',
     capabilities: [
       { feature: 'image_to_text', inputs: ['image'], output: 'text' },
-      { feature: 'document_to_markdown', inputs: ['image', 'pdf'], output: 'markdown' },
     ],
   },
   paddleocr: {
@@ -82,8 +81,8 @@ export const FILE_PROCESSOR_PRESET_MAP: Record<FileProcessorId, Omit<FileProcess
     displayName: '远程 PaddleOCR API',
     description: '通过 API 调用远程 PaddleOCR 服务',
     capabilities: [
-      { feature: 'image_to_text', inputs: ['image'], output: 'text', apiHost: 'https://paddleocr.aistudio-app.com/', modelId: 'PP-OCRv6' },
-      { feature: 'document_to_markdown', inputs: ['image', 'pdf'], output: 'markdown', apiHost: 'https://paddleocr.aistudio-app.com/', modelId: 'PP-OCRv6' },
+      { feature: 'image_to_text', inputs: ['image'], output: 'text', apiHost: 'https://paddleocr.aistudio-app.com/', modelId: 'PP-OCRv6', config: { apiKey: true, apiHost: true, modelId: true } },
+      { feature: 'document_to_markdown', inputs: ['image', 'pdf'], output: 'markdown', apiHost: 'https://paddleocr.aistudio-app.com/', modelId: 'PP-OCRv6', config: { apiKey: true, apiHost: true, modelId: true } },
     ],
   },
   ovocr: {
@@ -92,11 +91,10 @@ export const FILE_PROCESSOR_PRESET_MAP: Record<FileProcessorId, Omit<FileProcess
     description: '基于 OpenVINO 的本地 OCR 推理引擎',
     capabilities: [
       { feature: 'image_to_text', inputs: ['image'], output: 'text' },
-      { feature: 'document_to_markdown', inputs: ['image', 'pdf'], output: 'markdown' },
     ],
   },
   mineru: {
-    type: 'builtin',
+    type: 'api',
     displayName: 'MinerU',
     description: '高性能文档解析引擎，支持 PDF 转 Markdown',
     capabilities: [
@@ -104,7 +102,7 @@ export const FILE_PROCESSOR_PRESET_MAP: Record<FileProcessorId, Omit<FileProcess
     ],
   },
   'open-mineru': {
-    type: 'builtin',
+    type: 'api',
     displayName: 'Open MinerU',
     description: 'MinerU 开源版，轻量文档解析',
     capabilities: [
@@ -122,7 +120,7 @@ export const FILE_PROCESSOR_PRESET_MAP: Record<FileProcessorId, Omit<FileProcess
   mistral: {
     type: 'api',
     displayName: 'Mistral OCR',
-    description: 'Mistral AI 的 OCR API 服务',
+    description: 'Mistral AI 的 OCR API 服务，支持图片文字识别和文档解析',
     capabilities: [
       { feature: 'image_to_text', inputs: ['image'], output: 'text', modelId: 'mistral-ocr-latest', config: { apiKey: true, modelId: true } },
       { feature: 'document_to_markdown', inputs: ['image', 'pdf'], output: 'markdown', modelId: 'mistral-ocr-latest', config: { apiKey: true, modelId: true } },

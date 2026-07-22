@@ -44,3 +44,61 @@ export const useFileProcessorListCapabilities = () =>
     { url: NodeIPCServerUrl.FileProcessorListCapabilities, method: 'post' },
     { manual: true },
   );
+
+/** 启动文件处理作业（手动触发） */
+export const useFileProcessorStartJob = () =>
+  useRequest<
+    { jobId: string },
+    {
+      feature: string;
+      processorId: string;
+      filePath: string;
+      options?: Record<string, unknown>;
+    }
+  >(
+    { url: NodeIPCServerUrl.FileProcessorStartJob, method: 'post' },
+    { manual: true },
+  );
+
+/** 获取作业状态（手动触发） */
+export const useFileProcessorGetJobStatus = () =>
+  useRequest<
+    {
+      job: {
+        id: string;
+        status: string;
+        progress: number;
+        result?: string;
+        error?: string;
+      } | null;
+    },
+    { jobId: string }
+  >(
+    { url: NodeIPCServerUrl.FileProcessorGetJobStatus, method: 'post' },
+    { manual: true },
+  );
+
+/** 取消作业（手动触发） */
+export const useFileProcessorCancelJob = () =>
+  useRequest<{ success: boolean }, { jobId: string }>(
+    { url: NodeIPCServerUrl.FileProcessorCancelJob, method: 'post' },
+    { manual: true },
+  );
+
+/** 查询作业列表（手动触发） */
+export const useFileProcessorListJobs = () =>
+  useRequest<
+    {
+      jobs: Array<{
+        id: string;
+        status: string;
+        progress: number;
+        result?: string;
+        error?: string;
+      }>;
+    },
+    { status?: string[]; feature?: string; processorId?: string }
+  >(
+    { url: NodeIPCServerUrl.FileProcessorListJobs, method: 'post' },
+    { manual: true },
+  );

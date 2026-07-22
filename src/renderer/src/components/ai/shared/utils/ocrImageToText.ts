@@ -35,7 +35,7 @@ export async function ocrImageToText(
   if (!isImageFilePath(filePath)) return ''
 
   try {
-    const response = await fetch(NodeIPCServerUrl.OcrProcess, {
+    const response = await fetch(NodeIPCServerUrl.OcrProcessChat, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ data: { filePath } }),

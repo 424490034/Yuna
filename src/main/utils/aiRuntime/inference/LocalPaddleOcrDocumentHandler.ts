@@ -1,4 +1,4 @@
-import { FileProcessorHandler, OcrResult, MarkdownResult } from './FileProcessorHandler'
+import { FileProcessorHandler, OcrResult, MarkdownResult, ProgressCallback } from './FileProcessorHandler'
 import { FileProcessorFeature } from './FileProcessorHandler'
 
 /**
@@ -9,7 +9,6 @@ export class LocalPaddleOcrDocumentHandler implements FileProcessorHandler {
   readonly id = 'local-paddleocr'
   readonly supportedFeatures: FileProcessorFeature[] = [
     'image_to_text',
-    'document_to_markdown',
   ]
 
   isAvailable(): boolean {
@@ -29,14 +28,11 @@ export class LocalPaddleOcrDocumentHandler implements FileProcessorHandler {
   }
 
   async documentToMarkdown(
-    filePath: string,
+    _filePath: string,
     _options?: Record<string, unknown>,
+    _signal?: AbortSignal,
+    _onProgress?: ProgressCallback,
   ): Promise<MarkdownResult> {
-    // 对文档执行 OCR，然后组装为 Markdown
-    const { ocrInferenceService } = await import('./OcrInferenceService')
-    const { ocrModelPaths } = await import('./ocrModelPaths')
-    const paths = ocrModelPaths()
-    const text = await ocrInferenceService.recognize(paths, filePath)
-    return { markdown: text }
+    throw new Error('Local PaddleOCR does not support document_to_markdown')
   }
 }

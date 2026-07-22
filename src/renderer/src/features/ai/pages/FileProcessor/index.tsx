@@ -3,7 +3,11 @@
 import React, { useMemo, useCallback } from 'react';
 import styled from 'styled-components';
 import { Button, Card, Space, Modal } from 'antd';
-import { SettingOutlined, CheckCircleOutlined, AimOutlined } from '@ant-design/icons';
+import {
+  SettingOutlined,
+  CheckCircleOutlined,
+  AimOutlined,
+} from '@ant-design/icons';
 import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
@@ -13,6 +17,7 @@ import { FeatureFilter } from './components/FeatureFilter';
 import { ProcessorCapabilityTag } from './components/ProcessorCapabilityTag';
 import { ApiKeyManager } from './components/ApiKeyManager';
 import { TesseractLanguageConfig } from './components/TesseractLanguageConfig';
+import PaddleOcrModelSettings from './components/PaddleOcrModelSettings';
 
 const Wrapper = styled.div`
   display: flex;
@@ -61,7 +66,8 @@ const ProcessorList = styled.div`
 
 const ProcessorCard = styled(Card)<{ $isDefault?: boolean }>`
   border-radius: 12px;
-  border: 1px solid ${(props) => (props.$isDefault ? Color.Success : Color.BorderColorTwo)};
+  border: 1px solid
+    ${(props) => (props.$isDefault ? Color.Success : Color.BorderColorTwo)};
   position: relative;
 `;
 
@@ -95,6 +101,13 @@ const ProcessorDesc = styled.p`
   font-size: ${FontSize.Small};
   color: ${Color.TextSecondary};
   margin: 8px 0 0;
+`;
+
+const StatusHint = styled.span<{ $color?: string }>`
+  font-size: ${FontSize.Small};
+  color: ${(props) => props.$color || Color.Success};
+  margin-top: 8px;
+  display: inline-block;
 `;
 
 export const FileProcessorPage: React.FC = () => {
@@ -135,7 +148,8 @@ export const FileProcessorPage: React.FC = () => {
 
   /** 是否需要语言配置 */
   const needsLanguages = useMemo(
-    () => currentProcessor?.capabilities.some((c) => c.config?.languages) ?? false,
+    () =>
+      currentProcessor?.capabilities.some((c) => c.config?.languages) ?? false,
     [currentProcessor],
   );
 
@@ -199,13 +213,27 @@ export const FileProcessorPage: React.FC = () => {
                   <Button
                     size="small"
                     icon={<SettingOutlined />}
-                    onClick={() => handleOpenConfig(processor.id, processor.displayName)}
+                    onClick={() =>
+                      handleOpenConfig(processor.id, processor.displayName)
+                    }
                   >
                     配置
                   </Button>
                 </Space>
               </ProcessorHeader>
               <ProcessorDesc>{processor.description}</ProcessorDesc>
+              {processor.type === 'builtin' && (
+                <StatusHint
+                  $color={processor.id === 'ovocr' ? '#faad14' : undefined}
+                >
+                  {processor.id === 'system' && '系统 OCR 可用，无需额外配置'}
+                  {processor.id === 'local-paddleocr' &&
+                    '本地运行，无需 API 配置'}
+                  {processor.id === 'tesseract' &&
+                    '内置 OCR 引擎，无需 API 配置'}
+                  {processor.id === 'ovocr' && '需配置 OpenVINO 运行时'}
+                </StatusHint>
+              )}
             </ProcessorCard>
           );
         })}
@@ -218,22 +246,50 @@ export const FileProcessorPage: React.FC = () => {
         onCancel={handleCloseConfig}
         okText="保存"
         cancelText="取消"
-        getContainer={document.getElementById('window-container') ?? document.body}
+        getContainer={
+          document.getElementById('window-container') ?? document.body
+        }
       >
         {needsApiKey && (
           <ApiKeyManager
-            keys={Array.isArray(parsedConfig.apiKeys) ? parsedConfig.apiKeys : []}
+            keys={
+              Array.isArray(parsedConfig.apiKeys) ? parsedConfig.apiKeys : []
+            }
             onChange={handleApiKeysChange}
           />
         )}
         {needsLanguages && (
           <TesseractLanguageConfig
-            value={Array.isArray(parsedConfig.languages) ? parsedConfig.languages : []}
+            value={
+              Array.isArray(parsedConfig.languages)
+                ? parsedConfig.languages
+                : []
+            }
             onChange={handleLanguagesChange}
           />
         )}
+        {currentProcessor?.id === 'paddleocr' && (
+          <div style={{ marginTop: 16 }}>
+            <PaddleOcrModelSettings
+              ocrModelId={parsedConfig.ocrModelId}
+              documentModelId={parsedConfig.documentModelId}
+              onOcrModelChange={(value) => {
+                const updated = { ...parsedConfig, ocrModelId: value };
+                setConfigValue(JSON.stringify(updated, null, 2));
+              }}
+              onDocumentModelChange={(value) => {
+                const updated = { ...parsedConfig, documentModelId: value };
+                setConfigValue(JSON.stringify(updated, null, 2));
+              }}
+            />
+          </div>
+        )}
         {!needsApiKey && !needsLanguages && (
-          <p>该处理器无需额外配置</p>
+          <p>
+            {currentProcessor?.type === 'builtin'
+              ? '该处理器为内置引擎，无需额外配置即可使用'
+              : '该处理器无需额外配置，请在下方填写 API Key 等信息'}
+          </p>
         )}
       </Modal>
     </Wrapper>

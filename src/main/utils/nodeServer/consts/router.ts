@@ -1049,8 +1049,17 @@ export enum NodeIPCServerUrl {
   FileProcessorCheckAvailability = '/ai/file-processor/check-availability',
   FileProcessorListCapabilities = '/ai/file-processor/list-capabilities',
 
+  // info 文件处理器作业管理
+  FileProcessorStartJob = '/ai/file-processor/start-job',
+  FileProcessorGetJobStatus = '/ai/file-processor/get-job-status',
+  FileProcessorCancelJob = '/ai/file-processor/cancel-job',
+  FileProcessorListJobs = '/ai/file-processor/list-jobs',
+
   // info OCR 执行
   OcrProcess = '/ai/ocr/process',
+
+  // info 聊天附件 OCR（带缓存）
+  OcrProcessChat = '/ai/ocr/process-chat',
 
   // info 知识库 OCR 图片识别
   AIKnowledgeOcr = '/ai/knowledge/ocr',

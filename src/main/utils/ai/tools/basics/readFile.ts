@@ -7,6 +7,7 @@ import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 import { assertToolFilePathAllowed } from '../_shared/policyBridge';
 import { truncateText } from '../_shared/truncateText';
 import { toolError, toolOk } from '../_shared/toolResult';
+import { ocrImageToText } from '../../../aiRuntime/core/ocrImageToText';
 
 /** 批量读取结果项 */
 type BatchReadResultItem = {
@@ -154,6 +155,26 @@ async function readFileLines(
   return { lines, totalLines, startIndex };
 }
 
+/** 图片文件扩展名集合 */
+const IMAGE_EXTENSIONS = new Set([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.gif',
+  '.bmp',
+  '.webp',
+  '.tiff',
+  '.tif',
+]);
+
+/**
+ * 判断文件路径是否为图片文件
+ */
+function isImageFile(filePath: string): boolean {
+  const ext = filePath.toLowerCase().split('.').pop();
+  return ext ? IMAGE_EXTENSIONS.has(`.${ext}`) : false;
+}
+
 /**
  * 从文件系统中读取指定文件的文本内容工具
  * 支持 UTF-8 编码，支持行号偏移和限制，支持批量读取
@@ -196,6 +217,27 @@ export const readFile: AnyAgentTool<ReadFileParams> = {
               itemPath,
               'read',
             );
+
+            // 图片文件 → OCR 提取文字
+            if (isImageFile(itemPath)) {
+              try {
+                const ocrText = await ocrImageToText(resolvedPath);
+                if (ocrText) {
+                  const truncated = truncateText({ text: ocrText, maxChars: budget });
+                  results.push({
+                    path: itemPath,
+                    ok: true,
+                    content: truncated.text,
+                    truncated: truncated.truncated,
+                    originalLength: truncated.originalLength,
+                  });
+                  continue; // 跳过普通文件读取
+                }
+              } catch {
+                // OCR 失败时降级为普通文本读取
+              }
+            }
+
             const content = await fs.readFile(resolvedPath, 'utf-8');
             const truncated = truncateText({ text: content, maxChars: budget });
             results.push({
@@ -232,6 +274,32 @@ export const readFile: AnyAgentTool<ReadFileParams> = {
 
       // 执行路径安全检查
       const resolvedPath = await assertToolFilePathAllowed(path, 'read');
+
+      // 图片文件 → OCR 提取文字
+      if (isImageFile(path)) {
+        try {
+          const ocrText = await ocrImageToText(resolvedPath);
+          if (ocrText) {
+            const truncated = truncateText({ text: ocrText, maxChars: budget });
+            return toolOk({
+              summary: '已完成图片 OCR 文字识别',
+              details: {
+                path,
+                content: truncated.text,
+                truncated: truncated.truncated,
+                originalLength: truncated.originalLength,
+                keptLength: truncated.keptLength,
+                lines: truncated.text.split('\n').length,
+                totalLines: 1,
+                offset: 1,
+                limit: 1,
+              },
+            });
+          }
+        } catch {
+          // OCR 失败时降级为普通文本读取
+        }
+      }
 
       // 检查是否需要按行读取
       const startLine = offset && offset > 0 ? Math.floor(offset) : 1;

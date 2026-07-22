@@ -1,4 +1,12 @@
-import type { ChannelAdapter, ChannelConfig, ChannelAdapterRegistryEntry, ChannelAccountInfo, ChannelAccountGroup, ChannelListResponse, InboundMessage } from './types';
+import type {
+  ChannelAdapter,
+  ChannelConfig,
+  ChannelAdapterRegistryEntry,
+  ChannelAccountInfo,
+  ChannelAccountGroup,
+  ChannelListResponse,
+  InboundMessage,
+} from './types';
 // info 渠道适配器实现
 import { DiscordAdapter } from './discord/DiscordAdapter';
 import { TelegramAdapter } from './telegram/TelegramAdapter';
@@ -27,10 +35,16 @@ class ChannelAdapterRegistry {
   private inboundHandler: InboundHandler | null = null;
 
   // info 注册适配器工厂
-  private adapterFactories: Map<string, (config: ChannelConfig) => ChannelAdapter> = new Map();
+  private adapterFactories: Map<
+    string,
+    (config: ChannelConfig) => ChannelAdapter
+  > = new Map();
 
   // info 注册适配器工厂
-  registerAdapterFactory(channelType: string, factory: (config: ChannelConfig) => ChannelAdapter): void {
+  registerAdapterFactory(
+    channelType: string,
+    factory: (config: ChannelConfig) => ChannelAdapter,
+  ): void {
     this.adapterFactories.set(channelType, factory);
   }
 
@@ -126,11 +140,17 @@ class ChannelAdapterRegistry {
   }
 
   // info 删除渠道配置
-  async deleteChannelConfig(channelType: string, accountId?: string): Promise<void> {
+  async deleteChannelConfig(
+    channelType: string,
+    accountId?: string,
+  ): Promise<void> {
     if (accountId) {
       // info 删除单个账号
       const existing = this.configs.get(channelType) || [];
-      this.configs.set(channelType, existing.filter((c) => c.accountId !== accountId));
+      this.configs.set(
+        channelType,
+        existing.filter((c) => c.accountId !== accountId),
+      );
       await this.stopChannel(channelType, accountId);
     } else {
       // info 删除整个渠道
@@ -158,9 +178,12 @@ class ChannelAdapterRegistry {
         };
       });
 
-      const overallStatus: ChannelAccountGroup['status'] = accounts.length > 0
-        ? accounts.some((a) => a.status === 'connected') ? 'connected' : 'disconnected'
-        : 'disconnected';
+      const overallStatus: ChannelAccountGroup['status'] =
+        accounts.length > 0
+          ? accounts.some((a) => a.status === 'connected')
+            ? 'connected'
+            : 'disconnected'
+          : 'disconnected';
 
       groups.push({
         channelType,
@@ -176,7 +199,10 @@ class ChannelAdapterRegistry {
   }
 
   // info 获取渠道表单配置
-  getChannelFormConfig(channelType: string, accountId: string): Record<string, string> | null {
+  getChannelFormConfig(
+    channelType: string,
+    accountId: string,
+  ): Record<string, string> | null {
     const configs = this.configs.get(channelType) || [];
     const config = configs.find((c) => c.accountId === accountId);
     if (!config) {
@@ -229,7 +255,9 @@ class ChannelAdapterRegistry {
         const configs = this.configs.get(message.channelType) || [];
         const config = configs.find((c) => c.enabled);
         if (!config) {
-          aiLogger.warn(`[ChannelRegistry] 无可用渠道配置: ${message.channelType}`);
+          aiLogger.warn(
+            `[ChannelRegistry] 无可用渠道配置: ${message.channelType}`,
+          );
           return;
         }
 
@@ -241,13 +269,15 @@ class ChannelAdapterRegistry {
         }
 
         // info 动态导入 aiRuntime（避免循环依赖）
-        const { SystemAiAgent } = await import('../../../aiRuntime/agents/SystemAiAgent');
+        const { SystemAiAgent } =
+          await import('../../../aiRuntime/agents/SystemAiAgent');
         const agent = SystemAiAgent.getInstance();
 
         // info 查询绑定的 Agent 配置
-        let systemPrompt = '你是一个通过消息渠道接入的 AI 助手。请简洁地回答用户问题。';
+        const systemPrompt =
+          '你是一个通过消息渠道接入的 AI 助手。请简洁地回答用户问题。';
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- agentService 模块尚不存在，待实现后替换为精确类型
-        let tools: any[] = [];
+        const tools: any[] = [];
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 会话上下文消息类型待 agentService 实现后确定
         let contextMessages: any[] | undefined;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- hooks 类型待 agentService 实现后确定
@@ -255,17 +285,16 @@ class ChannelAdapterRegistry {
 
         if (config.agentId) {
           try {
-            // info 尝试加载 Agent 配置（agentService 可能不存在）
-            const { agentService } = await import('../../services/agentService');
-            const agentConfig = await agentService.getAgentConfig(config.agentId);
-            if (agentConfig?.systemPrompt) {
-              systemPrompt = agentConfig.systemPrompt;
-            }
-            if (agentConfig?.tools) {
-              tools = agentConfig.tools;
-            }
-            // info 构建 hooks（SystemAiAgent 内置 buildHooks 方法）
-            hooks = SystemAiAgent.buildHooks().runner;
+            // info agentService 模块尚不存在，待实现后启用 Agent 配置加载
+            // 届时恢复以下代码:
+            // const { agentService } = await import('../../services/agentService');
+            // const agentConfig = await agentService.getAgentConfig(config.agentId);
+            // if (agentConfig?.systemPrompt) { systemPrompt = agentConfig.systemPrompt; }
+            // if (agentConfig?.tools) { tools = agentConfig.tools; }
+            // hooks = SystemAiAgent.buildHooks().runner;
+            aiLogger.debug(
+              `[ChannelRegistry] Agent 配置加载暂不可用 (agentService 模块未实现): ${config.agentId}`,
+            );
           } catch (err) {
             aiLogger.warn(`[ChannelRegistry] 加载 Agent 配置失败: ${err}`);
           }
@@ -279,15 +308,16 @@ class ChannelAdapterRegistry {
           systemPrompt,
           text,
           toolAdapter,
-          undefined,           // signal
-          contextMessages,     // 历史上下文
-          undefined,           // runtimeConfigOverride
-          tools,               // rawTools
-          hooks,               // hooks
+          undefined, // signal
+          contextMessages, // 历史上下文
+          undefined, // runtimeConfigOverride
+          tools, // rawTools
+          hooks, // hooks
         );
 
         // info 使用 OutboundChunkCollector 进行流式输出
-        const { outboundChunkCollector } = await import('./OutboundChunkCollector');
+        const { outboundChunkCollector } =
+          await import('./OutboundChunkCollector');
 
         const initialContent = entry.adapter.capabilities.supportsMarkdown
           ? { type: 'markdown' as const, text: '' }
@@ -305,7 +335,7 @@ class ChannelAdapterRegistry {
             outboundChunkCollector.addChunk(
               message.channelType,
               message.externalChatId,
-              { type: 'text-delta', textDelta: part.textDelta },
+              { type: 'text-delta', textDelta: part.text },
             );
           }
         }
@@ -321,13 +351,19 @@ class ChannelAdapterRegistry {
 
         // info 流式失败时降级为非流式发送错误提示
         try {
-          const key = this.entryKey(message.channelType, message.externalChatId);
+          const key = this.entryKey(
+            message.channelType,
+            message.externalChatId,
+          );
           const entry = this.adapters.get(key);
           if (entry) {
             await entry.adapter.send({
               channelType: message.channelType,
               externalChatId: message.externalChatId,
-              content: { type: 'text', text: '抱歉，处理消息时出错了，请稍后重试。' },
+              content: {
+                type: 'text',
+                text: '抱歉，处理消息时出错了，请稍后重试。',
+              },
               isStreaming: false,
             });
           }
@@ -337,9 +373,12 @@ class ChannelAdapterRegistry {
       }
     });
 
-    const stored = store.get<Record<string, ChannelConfig[]>>(CHANNEL_CONFIGS_KEY);
+    const stored =
+      store.get<Record<string, ChannelConfig[]>>(CHANNEL_CONFIGS_KEY);
     if (stored) {
-      for (const [channelType, configs] of Object.entries(stored) as Array<[string, ChannelConfig[]]>) {
+      for (const [channelType, configs] of Object.entries(stored) as Array<
+        [string, ChannelConfig[]]
+      >) {
         this.configs.set(channelType, configs);
 
         // info 启动已启用的渠道

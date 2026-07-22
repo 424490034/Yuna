@@ -2,6 +2,7 @@ import {
   FileProcessorHandler,
   OcrResult,
   MarkdownResult,
+  ProgressCallback,
 } from './FileProcessorHandler';
 import { FileProcessorFeature } from './FileProcessorHandler';
 
@@ -20,6 +21,8 @@ export class MineruService implements FileProcessorHandler {
   async imageToText(
     _filePath: string,
     _options?: Record<string, unknown>,
+    _signal?: AbortSignal,
+    _onProgress?: ProgressCallback,
   ): Promise<OcrResult> {
     throw new Error('MinerU does not support image_to_text');
   }
@@ -27,6 +30,8 @@ export class MineruService implements FileProcessorHandler {
   async documentToMarkdown(
     filePath: string,
     _options?: Record<string, unknown>,
+    signal?: AbortSignal,
+    _onProgress?: ProgressCallback,
   ): Promise<MarkdownResult> {
     const { execFile } = await import('node:child_process');
     const { promisify } = await import('node:util');
@@ -34,6 +39,7 @@ export class MineruService implements FileProcessorHandler {
 
     const { stdout } = await execFileAsync('mineru', [filePath], {
       maxBuffer: 50 * 1024 * 1024, // 50MB
+      signal, // Pass signal for cancellation
     });
 
     return { markdown: stdout };

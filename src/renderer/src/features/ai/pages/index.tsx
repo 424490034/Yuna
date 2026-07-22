@@ -2,7 +2,6 @@ import { AiKeys } from '../consts/tabs';
 import { OperatingFloor } from './OperatingFloor';
 import { KnowledgeBase } from './KnowledgeBase';
 import { AIMedia } from '../../../components/ai/AIMedia';
-import { ImageMaxPage } from './ImageMax';
 import { PromptManagerPage } from './PromptManager';
 import { AgentManagerPage } from './AgentManager';
 import { SkillManagerPage } from './SkillManager';
@@ -18,7 +17,6 @@ export const AiTabPages = {
   [AiKeys.OperatingFloor]: OperatingFloor,
   [AiKeys.Media]: AIMedia,
   [AiKeys.KnowledgeBase]: KnowledgeBase,
-  [AiKeys.ImageMax]: ImageMaxPage,
   [AiKeys.PromptManager]: PromptManagerPage,
   [AiKeys.AgentManager]: AgentManagerPage,
   [AiKeys.SkillManager]: SkillManagerPage,

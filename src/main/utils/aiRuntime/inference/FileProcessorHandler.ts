@@ -13,6 +13,9 @@ export interface MarkdownResult {
 /** 处理器能力类型 */
 export type FileProcessorFeature = 'image_to_text' | 'document_to_markdown'
 
+/** 进度回调 */
+export type ProgressCallback = (progress: number) => void
+
 /** 处理器统一接口 */
 export interface FileProcessorHandler {
   /** 处理器唯一标识 */
@@ -22,7 +25,17 @@ export interface FileProcessorHandler {
   /** 检查当前平台是否可用 */
   isAvailable(): boolean
   /** 图片转文本（OCR） */
-  imageToText(filePath: string, options?: Record<string, unknown>): Promise<OcrResult>
+  imageToText(
+    filePath: string,
+    options?: Record<string, unknown>,
+    signal?: AbortSignal,
+    onProgress?: ProgressCallback,
+  ): Promise<OcrResult>
   /** 文档转 Markdown */
-  documentToMarkdown(filePath: string, options?: Record<string, unknown>): Promise<MarkdownResult>
+  documentToMarkdown(
+    filePath: string,
+    options?: Record<string, unknown>,
+    signal?: AbortSignal,
+    onProgress?: ProgressCallback,
+  ): Promise<MarkdownResult>
 }

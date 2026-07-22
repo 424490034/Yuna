@@ -26,6 +26,14 @@ export async function ocrProcess(requestData: { requestBody: { body: { filePath:
   return fileProcessingService.processImage(filePath)
 }
 
+/** 执行 OCR（带缓存，用于聊天附件流程） */
+export async function ocrProcessChat(requestData: { requestBody: { body: { filePath: string } } }) {
+  const { filePath } = requestData.requestBody.body
+  const { ocrImageToText } = await import('../../../aiRuntime/core/ocrImageToText')
+  const text = await ocrImageToText(filePath)
+  return { text }
+}
+
 // === 新增以下函数 ===
 
 /** 文档转 Markdown */
@@ -40,6 +48,54 @@ export async function checkAvailability(requestData: { requestBody: { body: { pr
   const { processorId } = requestData.requestBody.body
   const { fileProcessorRegistry } = await import('../../../aiRuntime/inference/FileProcessorRegistry')
   return { available: fileProcessorRegistry.isAvailable(processorId) }
+}
+
+/** 启动文件处理作业 */
+export async function startJob(requestData: {
+  requestBody: { body: { feature: string; processorId: string; filePath: string; options?: Record<string, unknown> } }
+}) {
+  const { feature, processorId, filePath, options } = requestData.requestBody.body
+  const jobId = await fileProcessingService.startJob(
+    feature as 'image_to_text' | 'document_to_markdown',
+    processorId,
+    filePath,
+    options,
+  )
+  return { jobId }
+}
+
+/** 获取作业状态 */
+export async function getJobStatus(requestData: {
+  requestBody: { body: { jobId: string } }
+}) {
+  const { jobId } = requestData.requestBody.body
+  const { jobManager } = await import('../../../aiRuntime/job/JobManager')
+  const job = jobManager.getJob(jobId)
+  return job ? { job } : { job: null }
+}
+
+/** 取消作业 */
+export async function cancelJob(requestData: {
+  requestBody: { body: { jobId: string } }
+}) {
+  const { jobId } = requestData.requestBody.body
+  const { jobManager } = await import('../../../aiRuntime/job/JobManager')
+  const success = jobManager.cancel(jobId)
+  return { success }
+}
+
+/** 查询作业列表 */
+export async function listJobs(requestData: {
+  requestBody: { body: { status?: string[]; feature?: string; processorId?: string } }
+}) {
+  const { status, feature, processorId } = requestData.requestBody.body
+  const { jobManager } = await import('../../../aiRuntime/job/JobManager')
+  const jobs = jobManager.listJobs({
+    status: status as any,
+    feature: feature as any,
+    processorId,
+  })
+  return { jobs }
 }
 
 /** 获取指定能力的所有可用处理器 */

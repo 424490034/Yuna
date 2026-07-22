@@ -80,3 +80,17 @@ export async function routeAttachment(
     error: `No available processor for media type: ${mediaType}`,
   }
 }
+
+/** OCR 结果的最大字符数 */
+export const DEFAULT_MAX_OCR_CHARS = 16 * 1024 // 16KB
+
+/**
+ * 截断长文本并添加 read_file 提示
+ */
+export function truncateOcrResult(text: string, filePath: string, maxChars: number = DEFAULT_MAX_OCR_CHARS): string {
+  if (text.length <= maxChars) return text
+  return (
+    text.slice(0, maxChars) +
+    `\n\n[内容已截断，完整内容请使用 read_file 工具读取：${filePath}]`
+  )
+}

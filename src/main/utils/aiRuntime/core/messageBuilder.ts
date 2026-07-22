@@ -9,6 +9,8 @@ import type { AiRuntimeStreamParams } from './types';
 import type { HooksRunner } from '../../aiHelper/aiRuntime/core/hooks';
 import { wrapToolsWithExecutionHooks } from './toolAdapter';
 import { resolveLocalFileParts } from './fileProcessor';
+import { resolveAttachments } from './messageAttachments';
+import type { ModelCapabilities } from './attachmentRouterTypes';
 import { getDeferredToolsSystemPrompt } from './deferredToolsPrompt';
 import { createAiRepair } from './tools/repairToolCall';
 import { META_TOOL_NAMES } from './tools/meta';
@@ -147,6 +149,19 @@ function sanitizeContextMessages(messages: ModelMessage[]): ModelMessage[] {
 
 // info 根据参数构建消息列表
 // info P0-C: 异步入口 — 多模态 part 中的本地文件路径需读取为 data URL 内联
+
+// info 从运行时配置中提取附件路由所需的模型能力
+function extractRouterCapabilities(
+  params: AiRuntimeStreamParams,
+): ModelCapabilities | undefined {
+  const caps = params.runtimeConfigOverride?.capabilities;
+  if (!caps) return undefined;
+  return {
+    supportsImages: caps.supportsVision === true,
+    supportsFiles: caps.supportsVision === true, // 视觉模型通常也支持文件
+  };
+}
+
 export async function buildMessages(
   params: AiRuntimeStreamParams,
 ): Promise<ModelMessage[]> {
@@ -157,10 +172,19 @@ export async function buildMessages(
     messages.push(...sanitizeContextMessages(params.contextMessages));
   }
 
-  // info P0-C: 把 userMessage 中的本地文件 part 内联为 data URL
+  // info P0-C: 归一化 userMessage 为 UserContent
   const normalizedUserContent = normalizeUserContent(params.userMessage);
-  const resolvedUserContent = await resolveLocalFileParts(
+
+  // info 附件路由决策：根据模型能力决定原生发送还是 OCR/文档解析
+  const routerCapabilities = extractRouterCapabilities(params);
+  const routedUserContent = await resolveAttachments(
     normalizedUserContent,
+    routerCapabilities,
+  );
+
+  // info P0-C: 把路由后的本地文件 part 内联为 data URL
+  const resolvedUserContent = await resolveLocalFileParts(
+    routedUserContent,
   );
 
   messages.push({

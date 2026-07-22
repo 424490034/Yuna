@@ -1,4 +1,4 @@
-import { FileProcessorHandler, OcrResult, MarkdownResult } from './FileProcessorHandler'
+import { FileProcessorHandler, OcrResult, MarkdownResult, ProgressCallback } from './FileProcessorHandler'
 import { FileProcessorFeature } from './FileProcessorHandler'
 
 /**
@@ -9,11 +9,10 @@ export class OvOcrService implements FileProcessorHandler {
   readonly id = 'ovocr'
   readonly supportedFeatures: FileProcessorFeature[] = [
     'image_to_text',
-    'document_to_markdown',
   ]
 
   isAvailable(): boolean {
-    return process.platform === 'win32' || process.platform === 'linux'
+    return false
   }
 
   async imageToText(
@@ -27,6 +26,8 @@ export class OvOcrService implements FileProcessorHandler {
   async documentToMarkdown(
     _filePath: string,
     _options?: Record<string, unknown>,
+    _signal?: AbortSignal,
+    _onProgress?: ProgressCallback,
   ): Promise<MarkdownResult> {
     // OpenVINO 文档解析尚未集成，需配置 OpenVINO 运行时
     throw new Error('OpenVINO document parsing is not yet configured. Please ensure OpenVINO runtime is installed.')

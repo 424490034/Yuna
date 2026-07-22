@@ -3,7 +3,6 @@ export enum AiKeys {
   Media = 'MEDIA',
   KnowledgeBase = 'KNOWLEDGE_BASE',
   Console = 'CONSOLE',
-  ImageMax = 'IMAGE_MAX',
   ToolsManager = 'TOOLS_MANAGER',
   PromptManager = 'PROMPT_MANAGER',
   AgentManager = 'AGENT_MANAGER',
@@ -21,7 +20,6 @@ export const AiTabDict = {
   [AiKeys.OperatingFloor]: '操作台',
   [AiKeys.Media]: '媒体生成',
   [AiKeys.KnowledgeBase]: '知识库',
-  [AiKeys.ImageMax]: '超分辨率',
   [AiKeys.ToolsManager]: '工具管理',
   [AiKeys.PromptManager]: 'Prompts',
   [AiKeys.AgentManager]: '智能体',
@@ -44,10 +42,6 @@ export const AiTabOptions = [
   {
     label: AiTabDict[AiKeys.Media],
     value: AiKeys.Media,
-  },
-  {
-    label: AiTabDict[AiKeys.ImageMax],
-    value: AiKeys.ImageMax,
   },
   {
     label: AiTabDict[AiKeys.KnowledgeBase],

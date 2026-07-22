@@ -1,4 +1,4 @@
-import { FileProcessorHandler, OcrResult, MarkdownResult } from './FileProcessorHandler'
+import { FileProcessorHandler, OcrResult, MarkdownResult, ProgressCallback } from './FileProcessorHandler'
 import { FileProcessorFeature } from './FileProcessorHandler'
 
 /**
@@ -16,6 +16,8 @@ export class OpenMineruService implements FileProcessorHandler {
   async imageToText(
     _filePath: string,
     _options?: Record<string, unknown>,
+    _signal?: AbortSignal,
+    _onProgress?: ProgressCallback,
   ): Promise<OcrResult> {
     throw new Error('Open MinerU does not support image_to_text')
   }
