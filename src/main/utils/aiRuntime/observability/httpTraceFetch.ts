@@ -1,5 +1,4 @@
 // info HTTP 请求 trace 包装器
-// info 同步自 cherry-studio src/main/ai/observability/httpTraceFetch.ts
 // info 适配差异：
 // info   - logger: @logger → ../logger (aiLogger)
 // info   - KB 常量: @shared/utils/constants → 本地定义

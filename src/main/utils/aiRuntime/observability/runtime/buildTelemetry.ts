@@ -1,6 +1,5 @@
 // info buildTelemetry — 为 AI SDK 请求构建 telemetry 配置
 // info 运行时偏好启用 — 用户开启 trace + 有 topicId 时才返回 TelemetrySettings
-// info 对齐 cherry-studio runtime/aiSdk/params/buildTelemetry.ts
 // info 差异：
 // info   - 去掉 RequestScope 依赖，直接接收参数对象
 // info   - 用 ElectronControlModel.query(IsTraceEnabled) ?? isDevelopment 替代 app.developer_mode.enabled 判定

@@ -1,6 +1,5 @@
 // info inputsOutputsExtractor — 从 AI SDK attributes 提取 inputs/outputs
 // info 按 span 类型（operationId）精确映射 prompt/messages/toolCall 等到 inputs/outputs
-// info 对齐 cherry-studio adapters/aiSdk/aiSdkSpanAdapter.ts
 // info 差异：全部 any 替换为 unknown + 精确类型断言（禁止 any）
 // info 从 aiSdkSpanAdapter.ts 拆分而来，行为与原 extractInputsOutputs 等静态方法完全一致
 

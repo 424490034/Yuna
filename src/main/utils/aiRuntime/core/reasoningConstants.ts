@@ -1,5 +1,4 @@
-// info 推理努力等级常量与类型
-// info 同步自 cherry-studio src/shared/utils/reasoning.ts
+// info 推理常量定义
 // info 定义 EFFORT_RATIO 表与 ReasoningEffortOption 类型
 // info 被 reasoning.ts / modelParameters.ts / reasoningBudget.ts 共同消费
 

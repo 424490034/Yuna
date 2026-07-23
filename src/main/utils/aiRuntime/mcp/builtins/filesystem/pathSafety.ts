@@ -1,5 +1,5 @@
 // info 文件系统路径安全校验
-// info 移植自 cherry-studio filesystem/types.ts,防止符号链接逃逸与目录穿越
+// info 路径安全检查：防止符号链接逃逸与目录穿越
 
 import { promises as fs } from 'node:fs';
 import os from 'node:os';

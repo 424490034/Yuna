@@ -1,10 +1,9 @@
 // info ObservabilitySinkRegistry — 可观测性 sink 注册中心
 // info 多 sink 注册 + 错误隔离（单个 sink 失败不影响其他）
-// info 对齐 cherry-studio sinks/ObservabilitySinkRegistry.ts
 // info 差异：
 // info   - 不自动注册 localTraceWindowSink（阶段6 由主进程手动注册）
 // info   - 移除 writeRawOtlpPayload / writeSpanEvent（Claude Code OTLP 路径专用，无此集成）
-// info   - ObservabilitySink 接口分离到独立文件 ObservabilitySink.ts（与 cherry-studio 保持一致）
+// info   - ObservabilitySink 接口分离到独立文件 ObservabilitySink.ts
 
 import { aiLogger } from '../../../logger';
 import type { ReadableSpan } from '@opentelemetry/sdk-trace-base';

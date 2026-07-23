@@ -1,6 +1,6 @@
 // info 延迟工具系统提示词生成器
 // info 将延迟曝光的工具清单转为系统提示词片段，告知模型可用 tool_search 发现这些工具
-// info 对齐 cherry-studio getDeferredToolsSystemPrompt — 按 namespace 分组统计，避免逐条列出浪费 token
+// info 按 namespace 分组统计，避免逐条列出浪费 token
 
 import type { DeferredToolEntry } from './types';
 
@@ -20,12 +20,12 @@ export function getDeferredToolsSystemPrompt(
     namespaceCount.set(entry.namespace, count + 1);
   }
 
-  // info 按 namespace 字母序排序，保证输出确定性（对齐 cherry-studio）
+  // info 按 namespace 字母序排序，保证输出确定性
   const sortedNamespaces = [...namespaceCount.entries()].sort((a, b) =>
     a[0].localeCompare(b[0]),
   );
 
-  // info 生成 XML 风格的清单（标签命名对齐 cherry-studio deferredTools.ts）
+  // info 生成 XML 风格的清单
   const lines: string[] = [
     '<deferred-tools>',
     'The following tool namespaces have been deferred to save context.',

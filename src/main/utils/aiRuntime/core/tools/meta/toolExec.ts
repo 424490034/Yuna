@@ -1,6 +1,6 @@
 // info Meta-tool: tool_exec — 在隔离 worker 沙箱中执行 JS 代码编排多个工具调用
 // info 提供 tools.invoke() / parallel() / settle() / console.log() API
-// info 使用 worker_threads 进程级隔离（L7 升级，对齐 cherry-studio 实现）
+// info 使用 worker_threads 进程级隔离
 // info 关键安全机制：
 //   1. worker_thread 独立 V8 实例 + 资源限制（OOM 隔离）
 //   2. require 白名单（fs/net/child_process 拒绝）

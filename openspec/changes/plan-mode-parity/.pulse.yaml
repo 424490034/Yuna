@@ -1,5 +1,5 @@
-workflow: full
-phase: design
+﻿workflow: full
+phase: verify
 issue_id: null
 issue_type: story
 design_doc: null
@@ -7,11 +7,12 @@ solution_doc: null
 solution_version: 1
 solution_status: active
 plan: null
-base_ref: null
-build_mode: null
+base_ref: 248cedc
+build_mode: subagent-driven-development
+subagent_dispatch: confirmed
 build_pause: null
 isolation: branch
-verify_mode: light
+verify_mode: full
 verify_strategy: standard
 review_profile: standard
 verify_result: pending

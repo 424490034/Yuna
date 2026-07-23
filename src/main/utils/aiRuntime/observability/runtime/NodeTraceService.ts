@@ -1,6 +1,5 @@
 // info NodeTraceService — 主进程 OTel tracer 初始化服务
 // info 运行时偏好激活（用户通过设置页开关，生产构建也可启用）
-// info 对齐 cherry-studio runtime/NodeTraceService.ts
 // info 差异：
 // info   - 去掉 DI 装饰器/BaseService/Activatable，改为普通类
 // info   - 用 ElectronControlModel.query(IsTraceEnabled) ?? isDevelopment 替代 app.developer_mode.enabled 判定

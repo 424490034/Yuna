@@ -1,6 +1,5 @@
 // info JSDoc 签名生成器 — 将工具 inputSchema 转换为 JSDoc 函数签名
 // info tool_inspect 返回该签名作为文档；tool_invoke 在拒绝时回传该签名让模型自纠错
-// info 对齐 cherry-studio meta/formatJsDoc.ts
 
 type PropertySchema = Record<string, unknown>;
 

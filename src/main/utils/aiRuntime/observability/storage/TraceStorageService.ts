@@ -1,6 +1,5 @@
 // info TraceStorageService — trace 持久化服务（TraceStore 接口 + NDJSON 持久化 + 历史合并）
 // info dev-only 激活；traceRootDir 由构造参数注入；纯辅助函数已拆分至同目录辅助模块
-// info 对齐 cherry-studio storage/TraceStorageService.ts（去掉 DI/IPC，改为普通类）
 
 import { aiLogger } from '../../../logger';
 import { SpanStatusCode } from '@opentelemetry/api';

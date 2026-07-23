@@ -1,6 +1,5 @@
 // info MCP OAuth 回调服务器
 // info 启动本地 HTTP server 接收 OAuth 授权码回调
-// info 参照 cherry-studio CallBackServer,简化实现
 
 import http from 'node:http';
 import { URL } from 'node:url';

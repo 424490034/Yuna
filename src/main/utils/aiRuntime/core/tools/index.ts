@@ -94,7 +94,7 @@ export function getPolicySnapshot(): ToolPolicySnapshot {
   if (!policySnapshotInstance) {
     policySnapshotInstance = new ToolPolicySnapshot(
       DEFAULT_RULES,
-      'acceptEdits',
+      'plan',
     );
     // info 注入到 toolAdapter 供 needsApproval 回调使用
     setGlobalPolicySnapshot(policySnapshotInstance);

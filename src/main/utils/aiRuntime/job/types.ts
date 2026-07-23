@@ -1,6 +1,5 @@
 /**
  * 作业类型定义
- * 对应 cherry-studio 的 Job 系统，适配 yuan-platform 的简化架构
  */
 
 /** 作业执行模式 */

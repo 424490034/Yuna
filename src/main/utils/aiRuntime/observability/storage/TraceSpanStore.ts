@@ -1,6 +1,5 @@
 // info TraceSpanStore — 内存 span 存储，支持查询/清除/LRU 驱逐
 // info 默认上限 50000 spans，超限时驱逐最老的已结束 trace（in-flight trace 绝不被驱逐）
-// info 对齐 cherry-studio storage/TraceSpanStore.ts
 
 import type { SpanEntity } from '../traceCore/types/config';
 

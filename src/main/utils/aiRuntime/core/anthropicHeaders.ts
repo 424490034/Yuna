@@ -1,11 +1,9 @@
-// info Anthropic beta header 解析工具
-// info 同步自 cherry-studio src/main/ai/utils/anthropicHeaders.ts
+// info Anthropic 请求头构建工具
 // info 按 (assistant, model, provider) 动态计算 anthropic-beta 标志列表
 // info 被 anthropicHeadersFeature 消费，写入 params.headers['anthropic-beta']
 // info
 // info 适配差异：
-// info   - cherry-studio 使用完整 Model/Provider schema 类型
-// info   - 使用 Record<string, unknown> + modelPredicates 推断
+// info   - 使用简化 Model/Provider 类型 + modelPredicates 推断
 
 import type { ModelLike, ProviderLike } from './modelPredicates';
 import {
@@ -31,7 +29,6 @@ export interface AssistantLike {
 }
 
 // info 计算请求应包含的 anthropic-beta 标志名列表
-// info 同步自 cherry-studio addAnthropicHeaders
 // info 返回 string[]，空数组表示无需发送 anthropic-beta header
 export function addAnthropicHeaders(
   assistant: AssistantLike | undefined,

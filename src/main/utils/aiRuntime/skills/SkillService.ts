@@ -1,5 +1,5 @@
 // info Skills 核心业务服务
-// info 对齐 cherry-studio SkillService：安装/卸载/更新/启用/禁用/市场源处理
+// info 安装/卸载/更新/启用/禁用/市场源处理
 
 // info unzip 无类型声明，动态导入时使用 any
 

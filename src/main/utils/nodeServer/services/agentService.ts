@@ -18,6 +18,7 @@ export interface AgentConfig {
   planModel?: string | null;
   smallModel?: string | null;
   mcps?: string[];
+  permissionMode?: string;
   configuration?: Record<string, unknown>;
 }
 
@@ -42,6 +43,7 @@ class AgentService {
         planModel: agent.planModel || undefined,
         smallModel: agent.smallModel || undefined,
         mcps: agent.mcps ?? [],
+        permissionMode: (agent.configuration?.permissionMode as string) || 'plan',
         configuration: agent.configuration,
       };
     } catch (_err) {

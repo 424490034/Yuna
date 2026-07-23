@@ -426,7 +426,7 @@ export class PersistenceListener implements StreamListener {
   }
 
   // info M8: 持久化失败兜底 — 调用 backend.markMessagesError 标记占位符为 error 状态
-  // info A9: 对齐 cherry-studio markTerminalError 链路
+  // info 标记错误链路
   // info 然后调用 failureHandler 回调通知上层（路由到 StreamManager.broadcastTopicError）
   // info 修正 live renderer 状态：避免气泡永远显示成功 + 占位符行永远 pending
   private handlePersistFailure(phase: 'update' | 'checkpoint', error: unknown): void {

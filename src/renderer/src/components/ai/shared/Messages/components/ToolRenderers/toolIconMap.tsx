@@ -20,6 +20,7 @@ import {
   StopOutlined,
   SyncOutlined,
   CloseCircleOutlined,
+  LoginOutlined,
   DatabaseOutlined,
   FileSearchOutlined,
   SendOutlined,
@@ -62,6 +63,8 @@ const ICON_MAP: Record<string, React.ReactNode> = {
   task_update: <SyncOutlined />,
   // info 退出计划模式
   exit_plan_mode: <CloseCircleOutlined />,
+  // info 进入计划模式
+  enter_plan_mode: <LoginOutlined />,
   // info MCP 资源工具
   list_mcp_resources: <DatabaseOutlined />,
   read_mcp_resource: <FileSearchOutlined />,

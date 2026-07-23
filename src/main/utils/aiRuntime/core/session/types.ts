@@ -41,7 +41,7 @@ export interface TopicPermissions {
 }
 
 // info 会话 Topic（持久化单位）
-// info featureType 等价 cherry-studio workspaceId 的角色
+// info featureType 等价 workspaceId 的角色
 export interface Topic {
   // info 唯一标识（UUID）
   id: string;

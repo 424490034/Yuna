@@ -1,6 +1,6 @@
 // info Meta-tool: tool_invoke — 按名称调用注册表中的延迟工具
 // info 模型通过 tool_search 发现工具后，使用本工具按名称调用
-// info 对齐 cherry-studio meta/toolInvoke.ts：Guard A (unseen-schema) + Guard B (validateParams) + toModelOutput 委托
+// info Guard A (unseen-schema) + Guard B (validateParams) + toModelOutput 委托
 //
 // info 两个 Guard 阻止模型盲猜参数 —— 拒绝时都回传工具签名，让模型自纠错重试：
 // info   A. unseen-schema guard — 首次 invoke 未查看过签名的工具时拒绝并回传签名

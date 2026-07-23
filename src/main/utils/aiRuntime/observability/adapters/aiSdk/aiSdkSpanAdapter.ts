@@ -1,7 +1,6 @@
 // info AiSdkSpanAdapter — AI SDK telemetry 数据 → SpanEntity 转换器
 // info 读取 AI SDK span 的内部字段（_attributes/_events 等），提取 token usage/inputs/outputs
 // info AI SDK 层级：ai.xxx 是顶层，ai.xxx.xxx 是子层
-// info 对齐 cherry-studio adapters/aiSdk/aiSdkSpanAdapter.ts
 // info 差异：全部 any 替换为 unknown + 精确类型断言（禁止 any）
 //
 // info Y6 锁定：依赖 AI SDK v6 attribute keys 契约（ai.usage.inputTokens/outputTokens、

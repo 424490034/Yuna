@@ -28,7 +28,7 @@ describe('L6 Feature Integration', () => {
     }
   });
 
-  // info 验证 Feature 顺序与 cherry-studio 一致
+  // info 验证 Feature 顺序与定义一致
   it('feature order should match INTERNAL_FEATURES definition', () => {
     const names = INTERNAL_FEATURES.map((f) => f.name);
     expect(names.indexOf('deepseek-dsml-parser')).toBeLessThan(

@@ -13,7 +13,6 @@ export interface ResolvedProcessorConfig {
 /**
  * 根据功能特性解析默认处理器配置
  * 优先级：用户设置 > 平台默认值 > 兜底第一个可用处理器
- * 对应 cherry-studio 的 resolveProcessorConfigByFeature()
  */
 export async function resolveProcessorConfigByFeature(
   feature: FileProcessorFeature,
@@ -72,7 +71,6 @@ export async function resolveProcessorConfigByFeature(
 
 /**
  * 解析平台默认的 image_to_text 处理器
- * 对应 cherry-studio 的 resolveDefaultImageToTextProcessor()
  * macOS/Windows → system, Linux → tesseract
  */
 export function resolveDefaultImageToTextProcessor(): string {
@@ -81,7 +79,6 @@ export function resolveDefaultImageToTextProcessor(): string {
 
 /**
  * 断言处理器可用且支持指定功能
- * 对应 cherry-studio 的 assertProcessorUsable()
  */
 export function assertProcessorUsable(
   handler: FileProcessorHandler,

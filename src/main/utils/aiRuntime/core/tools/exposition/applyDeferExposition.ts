@@ -4,7 +4,6 @@
 // info   - 至少一个条目延迟时注入 tool_search + tool_inspect + tool_invoke 三件套
 // info     使延迟集仍可被发现 / 查看 / 调用
 // info 返回延迟条目清单供调用方（系统提示词组装、可观测性）内省
-// info 对齐 cherry-studio exposition/applyDeferExposition.ts
 
 import type { ToolSet } from 'ai';
 

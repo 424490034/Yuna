@@ -106,6 +106,10 @@ export function getToolActivity(
       return '退出计划模式';
     }
 
+    case 'enter_plan_mode': {
+      return '进入计划模式';
+    }
+
     case 'list_mcp_resources': {
       return '列出 MCP 资源';
     }

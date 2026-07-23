@@ -1,6 +1,6 @@
 // info Skills 内置 MCP Server
 // info AI Agent 可在对话中自主搜索、安装、创建、卸载技能
-// info 参照 cherry-studio SkillsServer 设计:单工具 + action 参数
+// info 单工具 + action 参数设计
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';

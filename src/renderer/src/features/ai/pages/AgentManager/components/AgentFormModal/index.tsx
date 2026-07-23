@@ -212,7 +212,7 @@ export const AgentFormModal: React.FC<AgentFormModalProps> = ({
       smallModelRef: (values.smallModelRef as string) || null,
       callableAsSubagent: values.callableAsSubagent as boolean,
       apiCallable: (values.apiCallable as boolean) ?? false,
-      permissionMode: (values.permissionMode as PermissionMode) || 'default',
+      permissionMode: (values.permissionMode as PermissionMode) || 'plan',
       heartbeatEnabled: (values.heartbeatEnabled as boolean) ?? false,
       heartbeatInterval: values.heartbeatEnabled ? ((values.heartbeatInterval as number) || 30) : undefined,
       // Prompt

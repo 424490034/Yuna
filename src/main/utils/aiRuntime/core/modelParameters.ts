@@ -1,13 +1,11 @@
 // info 模型参数能力感知处理
-// info 同步自 cherry-studio src/main/ai/utils/modelParameters.ts
 // info 根据 (assistant, model, provider) 能力感知地解析 temperature / topP / maxOutputTokens
 // info 解决：Claude 4.7 拒绝采样参数、Gemini 3 默认采样、reasoning + temperature 互斥、
 // info       isMaxTemperatureOneModel 钳位、isTemperatureTopPMutuallyExclusiveModel 互斥、
 // info       Claude thinking-token 模型的 maxTokens -= budgetTokens 减法
 // info
 // info 适配差异：
-// info   - cherry-studio 使用完整 Assistant/Model/Provider schema 类型 + DEFAULT_ASSISTANT_SETTINGS
-// info   - 使用 Record<string, unknown> + 本地默认值常量
+// info   - 使用简化 Assistant/Model/Provider 类型 + 本地默认值常量
 // info   - 被 modelParamsFeature.ts 消费，在 Feature 链中注入正确参数
 
 import type { ModelLike, ProviderLike } from './modelPredicates';
@@ -30,7 +28,7 @@ import { isDisabledReasoningEffort } from './reasoningConstants';
 // info 默认超时（ms）— 非 flex service tier 模型使用
 const DEFAULT_TIMEOUT = 60 * 1000;
 
-// info 默认 assistant 设置（与 cherry-studio DEFAULT_ASSISTANT_SETTINGS 对齐）
+// info 默认 assistant 设置
 const DEFAULT_ASSISTANT_SETTINGS = {
   enableTemperature: true,
   enableTopP: false,

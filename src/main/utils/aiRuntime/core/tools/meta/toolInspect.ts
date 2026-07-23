@@ -1,7 +1,6 @@
 // info Meta-tool: tool_inspect — 返回工具的 JSDoc 签名（描述 + 参数形状）
 // info 可选步骤 — tool_invoke 在未查看签名的工具上也会返回相同签名
 // info 但先 inspect 可让模型确认参数而无需 guess-and-retry 往返
-// info 对齐 cherry-studio meta/toolInspect.ts
 
 import { type Tool, tool } from 'ai';
 import { z } from 'zod';

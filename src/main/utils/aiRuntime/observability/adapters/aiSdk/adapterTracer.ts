@@ -1,7 +1,6 @@
 // info AdapterTracer — 包装 OTel tracer，使每个 AI SDK span 到达 observability sink
 // info patch 每个 span 的 end() — 结束时通过 AiSdkSpanAdapter 转换并写入 sink
 // info 仅用于 AI SDK telemetry（TD-003 后无手动 root span 路径）
-// info 对齐 cherry-studio adapters/aiSdk/adapterTracer.ts
 // info 差异：any 替换为精确类型（禁止 any）
 //
 // info Y4/Y12 双写路径说明：

@@ -1,5 +1,4 @@
 // info observability 顶层 barrel — 统一导出对外 API
-// info 对齐 cherry-studio observability/index.ts
 // info 差异：
 // info   - 不导出 ClaudeCodeOtlpAdapter / ClaudeCodeTraceContext（无 Claude Code 集成）
 // info   - 不导出 AiTurnTrace / turnSpanAttributes（TD-003 已删除：走 AI SDK 原生 telemetry 路径，手动管理 span 路径冗余）
@@ -13,12 +12,12 @@ export { buildTelemetry } from './runtime/buildTelemetry';
 export type { BuildTelemetryParams } from './runtime/buildTelemetry';
 export { isTracePreferenceEnabled } from './runtime/tracePreference';
 
-// info httpTraceFetch — HTTP 请求 trace 包装器（第三轮同步自 cherry-studio）
+// info httpTraceFetch — HTTP 请求 trace 包装器
 export { createHttpTraceFetch } from './httpTraceFetch';
 export type { HttpTraceOptions } from './httpTraceFetch';
 export { MAX_BODY_BYTES } from './httpTraceFetch';
 
-// info customFetch — Electron net.fetch 包装（第四轮同步自 cherry-studio）
+// info customFetch — Electron net.fetch 包装
 // info AI provider HTTP 调用的底层 fetch，走 Chromium 网络栈复用 session 代理
 export { customFetch } from './customFetch';
 

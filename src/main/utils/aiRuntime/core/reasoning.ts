@@ -1,11 +1,9 @@
 // info 推理参数映射 — reasoning_effort → provider 特定参数
-// info 同步自 cherry-studio src/main/ai/utils/reasoning.ts（精简版，1100+ 行 → 核心 provider 映射）
 // info 按 provider/model 将 reasoning_effort 转换为 provider 真实参数形态
 // info 解决：UI 切换 reasoning_effort 无效（无法转成 provider 真实参数）
 // info
 // info 适配差异：
-// info   - cherry-studio 覆盖 Bedrock/OpenRouter/nvidia/silicon/dashscope/together/cerebras/poe 等 provider 特殊路径
-// info   - 聚焦 OpenAI/Anthropic/Gemini/xAI/Ollama/Qwen/DeepSeek 核心 provider
+// info   - 聚焦 OpenAI/Anthropic/Gemini/xAI/Ollama/Qwen/DeepSeek 核心 provider（精简版）
 // info   - ZAI 路径已由 compat/providerStreamCompat.ts:wrapZaiRequestBody 处理
 // info   - Qwen /think 后缀已由 qwenThinkingFeature.ts 处理
 // info   - OpenRouter [REDACTED] 清理已由 openrouterReasoningFeature.ts 处理
@@ -205,7 +203,6 @@ function isOllamaProvider(provider: ProviderLike): boolean {
 }
 
 // info 获取推理 tag 名 — 用于 extractReasoningMiddleware
-// info 同步自 cherry-studio getReasoningTagName
 export function getReasoningTagName(modelId: string): string | undefined {
   const lower = modelId.toLowerCase();
 
@@ -233,7 +230,6 @@ export function getReasoningTagName(modelId: string): string | undefined {
 }
 
 // info 从 assistant 设置提取自定义参数
-// info 同步自 cherry-studio getCustomParameters
 export function getCustomParameters(assistant: { settings?: Record<string, unknown> } | undefined): Record<string, unknown> {
   const settings = assistant?.settings;
   if (!settings) return {};

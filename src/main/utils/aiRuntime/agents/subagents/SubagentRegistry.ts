@@ -144,7 +144,7 @@ export class SubagentRegistry {
       modelRef: params.modelRef ?? null,
       planModelRef: params.planModelRef ?? null,
       smallModelRef: params.smallModelRef ?? null,
-      permissionMode: params.permissionMode ?? 'default',
+      permissionMode: params.permissionMode ?? 'plan',
       callableAsSubagent: params.callableAsSubagent ?? true,
       apiCallable: params.apiCallable ?? false,
       heartbeatEnabled: params.heartbeatEnabled ?? false,

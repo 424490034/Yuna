@@ -14,7 +14,15 @@ class AgentDataService {
    */
   createAgent(data: Omit<InsertAgentRow, 'id' | 'createdAt' | 'updatedAt'>): AgentRow {
     const db = getDb();
-    const result = db.insert(agentTable).values(data).returning().all();
+    // info 默认启用 Plan 模式
+    const dataWithDefaults = {
+      ...data,
+      configuration: {
+        ...data.configuration,
+        permissionMode: data.configuration?.permissionMode ?? 'plan',
+      },
+    };
+    const result = db.insert(agentTable).values(dataWithDefaults).returning().all();
     if (!result[0]) {
       throw new Error('创建 Agent 失败：数据库插入未返回数据');
     }

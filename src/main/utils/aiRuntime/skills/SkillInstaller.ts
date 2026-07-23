@@ -1,5 +1,5 @@
 // info Skills 文件操作层
-// info 对齐 cherry-studio SkillInstaller：拷贝/备份恢复/SHA-256/安全删除
+// info 拷贝/备份恢复/SHA-256/安全删除
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';

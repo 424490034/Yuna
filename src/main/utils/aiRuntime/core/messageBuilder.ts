@@ -66,7 +66,7 @@ function assembleSystemPrompt(
 
   // info D4: 延迟工具清单注入 — 非空时追加到系统提示词末尾
   // info 告知模型有哪些工具被延迟曝光，可用 tool_search 发现、tool_invoke 调用
-  // info 对齐 cherry-studio assembleSystemPrompt：避免无延迟工具时浪费 token
+  // info 避免无延迟工具时浪费 token
   if (params.deferredToolEntries && params.deferredToolEntries.length > 0) {
     const deferredPrompt = getDeferredToolsSystemPrompt(
       params.deferredToolEntries,
@@ -316,7 +316,7 @@ export function buildAgentSettings(
     // info P1-3: experimental_context — 将 RequestContext 透传到工具 execute options
     // info 工具可通过 options.experimental_context 读取 requestId/conversationId 等请求级变量
     // info 作为 runWithRequestContext(AsyncLocalStorage) 的 SDK 原生补充，两者保持兼容
-    // info 对齐 cherry-studio Agent.ts:94 — experimental_context: opts.context
+    // info experimental_context: opts.context
     // info W-1 修复：与 requestContext.ts:20 的空对象判定保持一致
     // info   requestContext.ts 用 Object.keys().length === 0 跳过 AsyncLocalStorage 注入
     // info   此处用同条件跳过 experimental_context 注入，避免两通道在空对象场景下行为分叉
@@ -327,7 +327,7 @@ export function buildAgentSettings(
 
   // info F14: 传递 hooks 到 Agent settings
   // info F37 Edge 重构：外部 prepareStep（params.prepareStep）与 hooks.getPrepareStep() 串联
-  // info P2-1: 串联语义对齐 cherry-studio composeHooks.chainPrepareStep
+  // info P2-1: 串联语义 composeHooks.chainPrepareStep
   // info   - messages 向前传递：下游 prepareStep 能看到上游对 messages 的修改
   // info   - 其他 key（model/system/toolChoice/...）shallow-merge last-wins
   // info   - 上游返回 undefined / null 时跳过其 messages 透传，仅当有返回值才合并

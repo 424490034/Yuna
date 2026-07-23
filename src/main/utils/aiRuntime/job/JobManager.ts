@@ -3,7 +3,6 @@
  * 管理文件处理作业的生命周期：创建、执行、取消、查询
  * 支持 background（直接执行）和 remote-poll（远程轮询）两种模式
  * 支持进度事件广播（通过 socket.io 和内存监听器）
- * 对应 cherry-studio 的 JobManager 服务
  */
 import {
   Job,

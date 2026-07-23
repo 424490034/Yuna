@@ -2,7 +2,6 @@ import type { ToolEntry, ToolFilter, ToolApplyScope } from './types';
 
 // info 进程级工具注册中心
 // info 单例模式，全局唯一实例，管理所有工具的注册、查询、过滤和选择
-// info 对齐 cherry-studio ToolRegistry 设计
 export class ToolRegistry {
   // info 工具条目存储 Map（key = 工具名称）
   private entries: Map<string, ToolEntry> = new Map();

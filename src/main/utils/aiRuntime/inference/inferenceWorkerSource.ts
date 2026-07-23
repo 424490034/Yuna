@@ -2,7 +2,6 @@ import { l2normalize } from './pooling'
 
 // 推理 Worker 源码
 // 以 eval'd worker_threads 源码字符串形式运行
-// 遵循与 cherry-studio 一致的协议格式
 
 export const inferenceWorkerSource = `
 const { parentPort } = require('node:worker_threads')

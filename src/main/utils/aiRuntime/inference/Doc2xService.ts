@@ -4,7 +4,6 @@ import { FileProcessorFeature } from './FileProcessorHandler'
 /**
  * Doc2X 文档解析服务
  * 通过 API 调用 Doc2X 文档解析服务（异步轮询模式）
- * 对应 cherry-studio remote-poll 模式
  */
 export class Doc2xService implements FileProcessorHandler {
   readonly id = 'doc2x'

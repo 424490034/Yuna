@@ -2,7 +2,6 @@
 // info tool_search / tool_inspect / tool_invoke 三件套作为延迟工具的发现和调用入口
 // info per-request 工厂构造，闭包捕获 allowedNames / inspectedNames（不注册到全局 ToolRegistry）
 // info tool_exec（worker 沙箱）默认不注入 — 是相对渲染进程既有约束的实质权限升级面
-// info 对齐 cherry-studio meta/index.ts
 
 import type { ToolRegistry } from '../ToolRegistry';
 import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from './toolSearch';

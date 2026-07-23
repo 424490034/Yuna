@@ -1,9 +1,7 @@
-// info 模型谓词函数库
-// info 同步自 cherry-studio src/shared/utils/model.ts（子集）
-// info 提供 A2/A3/A4/A6 所需的模型类型推断与能力判定
+// info 模型判定工具函数
+// info 提供模型类型推断与能力判定
 // info 适配差异：
-// info   - cherry-studio 基于完整 Model schema 字段判定，基于 model.id 字符串匹配
-// info   - 保留与 cherry-studio 一致的函数签名与语义
+// info   - 基于 model.id 字符串匹配，而非完整 Model schema 字段
 // info   - 谓词函数接受 modelId 字符串或 model 对象，灵活适配两种调用方式
 
 // info 模型对象的最小契约（避免 any，使用 Record<string, unknown>）
@@ -387,7 +385,6 @@ export function isSupportUrlContextProvider(
 // ──────────────── Token Limit 查找 ────────────────
 
 // info 思考 token 限制表（模型 ID → {min, max}）
-// info 同步自 cherry-studio THINKING_TOKEN_MAP 子集
 const THINKING_TOKEN_MAP: Record<string, { min: number; max: number }> = {
   // info Gemini 系列
   'gemini-2.5-flash': { min: 512, max: 24576 },
@@ -411,7 +408,6 @@ const THINKING_TOKEN_MAP: Record<string, { min: number; max: number }> = {
 };
 
 // info 查找模型的 thinking token 限制
-// info 同步自 cherry-studio findTokenLimit
 export function findTokenLimit(
   modelId: string,
 ): { min: number; max: number } | undefined {

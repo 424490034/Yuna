@@ -2,7 +2,6 @@
  * @jest-environment node
  */
 // info httpTraceFetch 单元测试
-// info 同步自 cherry-studio src/main/ai/observability/__tests__/httpTraceFetch.test.ts
 // info 适配差异：
 // info   - vitest API → jest API (vi.fn → jest.fn, vi.waitFor → 异步轮询)
 // info   - import 路径适配

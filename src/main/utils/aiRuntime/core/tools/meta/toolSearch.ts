@@ -1,7 +1,6 @@
 // info Meta-tool: tool_search — 按命名空间/关键词发现延迟工具
 // info 当工具集被延迟曝光拆分后，模型通过本工具发现 deferred 工具的名称和简述
 // info per-request 构造，闭包捕获延迟名称集合；不注册到长生命周期的 ToolRegistry
-// info 对齐 cherry-studio meta/toolSearch.ts
 
 import { type Tool, tool } from 'ai';
 import { z } from 'zod';

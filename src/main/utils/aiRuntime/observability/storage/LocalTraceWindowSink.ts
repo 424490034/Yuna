@@ -1,6 +1,5 @@
 // info LocalTraceWindowSink — 本地窗口 sink
 // info 将 span 写入 TraceStorageService（内存 + NDJSON 持久化）
-// info 对齐 cherry-studio storage/LocalTraceWindowSink.ts
 // info 差异：去掉 application DI，改为构造注入 TraceStorageService 实例
 // info 清理孤儿：移除 writeSpanEvent（Claude Code OTLP 路径专用，无此集成）
 

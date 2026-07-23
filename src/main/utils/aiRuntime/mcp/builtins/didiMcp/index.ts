@@ -1,4 +1,4 @@
-// info 滴滴出行 MCP Server (同步自 Cherry Studio)
+// info 滴滴出行 MCP Server
 // info 提供地图搜索、价格预估、订单管理、司机跟踪等出行服务
 // info 仅中国大陆可用，需要 DIDI_API_KEY 环境变量
 

@@ -23,6 +23,8 @@ import { createLanguageModel } from '../core/modelFactory';
 // info SystemAiAgent 单例类
 // info 保持与旧版 AIChat 兼容的契约，内部使用 AiRuntimeCore
 import { createSpawnSubagentTool } from '../../../ai/tools/builtins/SpawnSubagentTool';
+import { ClaudeCodeAgent } from '../runtimes/claudeCode/ClaudeCodeAgent';
+import { deriveRouteFacts } from '../runtimes/claudeCode/settingsBuilder';
 
 // info 注入 spawn_subagent 元工具到工具列表（避免重复注入）
 function injectSpawnSubagentTool(
@@ -223,6 +225,7 @@ export class SystemAiAgent {
 
   // info 流式对话
   // info hooks 为可选参数，传入时用于 Feature 贡献 + Token 统计
+  // info permissionMode 为可选参数，'plan' 时路由到 ClaudeCodeAgent
   async streamChat(
     systemPrompt: string,
     userMessage: string,
@@ -234,12 +237,47 @@ export class SystemAiAgent {
     >,
     rawTools?: Parameters<typeof createToolAdapter>[0],
     hooks?: HooksRunner,
+    permissionMode?: string,
   ): Promise<{
     streamResult: Awaited<
       ReturnType<AiRuntimeCore['streamChat']>
     >['streamResult'];
     collectResult: () => Promise<AiRuntimeStreamResult>;
   }> {
+    // info P0-P: Plan 模式路由 — 当 permissionMode === 'plan' 时经由 ClaudeCodeAgent 处理
+    if (permissionMode === 'plan') {
+      const claudeCodeAgent = new ClaudeCodeAgent();
+      const result = await claudeCodeAgent.streamChat({
+        userMessage,
+        systemPrompt,
+        sessionSettings: {
+          cwd: process.cwd(),
+          permissionMode: 'plan',
+          routeFacts: deriveRouteFacts({
+            baseUrl: runtimeConfigOverride?.baseUrl,
+            apiKey: runtimeConfigOverride?.apiKey,
+            model: runtimeConfigOverride?.modelId,
+          }),
+        },
+        override: {
+          model: runtimeConfigOverride?.modelId,
+          baseUrl: runtimeConfigOverride?.baseUrl,
+          apiKey: runtimeConfigOverride?.apiKey,
+        },
+        abortSignal: signal,
+      });
+
+      // info 将 ClaudeCodeChatResult 适配为 SystemAiAgent 的返回类型
+      // info 注意：streamResult 类型不同（ReadableStream vs StreamTextResult），
+      // info 但 Plan 模式调用方通过 collectResult 消费结果，不直接操作 fullStream
+      return result as unknown as {
+        streamResult: Awaited<
+          ReturnType<AiRuntimeCore['streamChat']>
+        >['streamResult'];
+        collectResult: () => Promise<AiRuntimeStreamResult>;
+      };
+    }
+
     // info P0-H: 发送前自动压缩超出上下文窗口的历史消息
     // info compact: 超过 50% 上下文窗口时先做摘要压缩，再评估是否需要 trim
     const finalContextMessages = await this.maybeTrimContext(

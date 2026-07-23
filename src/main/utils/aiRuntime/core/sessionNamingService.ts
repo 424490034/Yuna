@@ -1,4 +1,4 @@
-// info 会话自动命名服务 — 对话结束后用 AI 生成简短标题（参考 Cherry Studio TopicNamingService）
+// info 会话自动命名服务 — 对话结束后用 AI 生成简短标题
 // info 两步走标题策略的第 2 步：即时占位（SessionManager.appendMessage 已处理）+ AI 摘要覆盖（本服务）
 // info 守卫：手动重命名过的会话跳过；每会话仅自动命名一次（进程生命周期内）
 

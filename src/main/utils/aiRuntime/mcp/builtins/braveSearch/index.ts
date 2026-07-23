@@ -1,4 +1,4 @@
-// info Brave Search MCP Server (同步自 Cherry Studio)
+// info Brave Search MCP Server
 // info 提供网页搜索和本地搜索两种工具，需要 BRAVE_API_KEY 环境变量
 
 import { z } from 'zod';

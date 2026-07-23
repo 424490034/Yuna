@@ -385,7 +385,7 @@ export class AiRuntimeCore {
               );
             }
             // info P2-2 / F14: 触发 onFinish 钩子（仅成功路径）
-            // info 对齐 cherry-studio Agent.ts:212：onFinish 是 success-only，
+            // info onFinish 是 success-only，
             // info 仅在 collectResult（stream drain clean）时触发，错误路径走 onError
             if (hooks) {
               await hooks.runOnFinish();
@@ -440,7 +440,7 @@ export class AiRuntimeCore {
         const elapsed = Date.now() - startTime;
 
         // info P2-2 / N5: onError 钩子链 — 通知外部观察者并咨询 retry/abort 决策
-        // info 契约对齐 cherry-studio Agent.ts:155-165 invokeOnError：
+        // info   错误隔离：onError 自身抛错不影响后续分类与上抛
         // info   - 错误隔离：onError 自身抛错不影响后续分类与上抛
         // info   - retry 占位：onError 返回 'retry' 当前不实际触发额外重试
         // info     重试已在 retryAsync.shouldRetry 阶段决策完毕，此处仅作最终通知
@@ -451,7 +451,7 @@ export class AiRuntimeCore {
               error: error instanceof Error ? error : new Error(String(error)),
             });
             // info P2-2: retry 决策当前为占位（重试已由 retryAsync.shouldRetry 决策完毕）
-            // info 对齐 cherry-studio Agent.ts:221 — retry 未实现时 warn 而非 info，避免调用方误判
+            // info retry 未实现时 warn 而非 info，避免调用方误判
             if (action === 'retry') {
               aiLogger.warn(
                 `[AiRuntimeCore] onError 返回 retry，但 retry 占位未实现，重试由 retryAsync.shouldRetry 决策，elapsed=${elapsed}ms`,
@@ -469,7 +469,7 @@ export class AiRuntimeCore {
         }
 
         // info P2-2: onFinish 非终态 — 错误路径不触发 onFinish
-        // info 对齐 cherry-studio Agent.ts:206-212：onFinish 仅在 stream drain clean 时触发
+        // info onFinish 仅在 stream drain clean 时触发
         // info 失败 turn 的分析数据应通过 onStepFinish 累积，不依赖 onFinish
         // info （collectResult 仅在成功路径被调用方执行，故 onFinish 天然不触发于错误路径）
 

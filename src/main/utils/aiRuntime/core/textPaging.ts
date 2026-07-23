@@ -1,5 +1,4 @@
 // info UTF-16 surrogate pair 安全分页工具
-// info 同步自 cherry-studio src/main/ai/utils/textPaging.ts
 // info 避免在代理对中间切分导致乱码
 // info 被 attachmentRouting（eager inline cap）和 fileLookup（read_file 分页）共用
 

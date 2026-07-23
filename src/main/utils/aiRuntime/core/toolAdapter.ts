@@ -23,7 +23,7 @@ export function getGlobalPolicySnapshot(): ToolPolicySnapshot | null {
 }
 
 // info 会话级已审批工具缓存（conversationId → Set<toolName>）
-// info 对齐 cherry-studio ToolApprovalRegistry.dispatch 模式：用户审批一次后，会话内同工具自动放行
+// info 用户审批一次后，会话内同工具自动放行
 // info 防止 continueConversation 触发的下一轮模型重新调用同工具时再次卡审批
 // info forceApproval 工具（如 askUserQuestion）不走此缓存，每次都询问
 const approvedToolsByConversation = new Map<string, Set<string>>();
@@ -261,7 +261,7 @@ function convertToAiTool(toolDef: AnyAgentTool, _conversationId?: string) {
 }
 
 // info 将 AnyAgentTool 数组转换为 Vercel AI SDK 的 ToolSet 格式
-// info 参考 cherry-studio：不再做 provider 级 schema 归一化，直接把 Zod schema 交给 AI SDK
+// info 不再做 provider 级 schema 归一化，直接把 Zod schema 交给 AI SDK
 // info AI SDK 内部会通过 asSchema() 识别 Zod 的 ~standard 属性，并按 provider 做适配
 // info compatContext 参数保留用于兼容现有调用方签名，但不再触发 normalizer
 export function createToolAdapter(

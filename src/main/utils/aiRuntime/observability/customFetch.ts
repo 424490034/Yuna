@@ -1,5 +1,4 @@
 // info AI provider HTTP 调用的底层 fetch 包装
-// info 同步自 cherry-studio src/main/ai/utils/customFetch.ts
 // info 将 Electron net.fetch 包装为 AI SDK FetchFunction
 // info 让 AI 流量走 Chromium 网络 stack，复用 session 代理（PAC/SOCKS/proxy auth）
 // info
@@ -11,7 +10,6 @@
 // info 接收 inner FetchFunction 并委托实际网络调用给此函数
 // info
 // info 适配差异：
-// info   - cherry-studio 直接 import { net } from 'electron'
 // info   - 使用动态 import 避免非 Electron 环境（测试）报错
 // info   - 非 Electron 环境回退到 globalThis.fetch
 

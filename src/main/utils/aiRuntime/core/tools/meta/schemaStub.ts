@@ -1,7 +1,6 @@
 // info meta-tools 共享的 JSDoc 签名构建器
 // info tool_inspect 返回该签名作为文档；tool_invoke 在拒绝消息中回传该签名
 // info 让跳过 inspect（或参数猜错）的模型在一次往返内拿到准确签名
-// info 对齐 cherry-studio meta/schemaStub.ts
 
 import { asSchema } from 'ai';
 

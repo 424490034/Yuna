@@ -92,8 +92,9 @@ src/
 - 生成代码遵循单一职责原则
 - `src\renderer` 下的页面代码应尽可能组件化，每个文件对应一个组件，在当前页面文件夹下组件放到 components 文件夹下，hook 放到 hooks 文件夹下，类型放到 types 文件夹下，方法放到 utils 文件夹下，没有则创建
 - **Feature 根页面文件（`features/<name>/index.tsx`）仅做组装：读取状态 + 包裹 Provider + 渲染 Content 组件。所有业务逻辑（状态管理、事件处理、快捷键等）提取到独立的 `Content` 组件（如 `NotepadContent`、`OpenClawContent`）中，根页面不包含任何页面逻辑代码**
-- 为保证代码简洁，tsx 和 ts 文件内部代码，每个函数和变量都要添加注释，注释要中文，注释要详细，注释要简洁，注释要在代码前一行，代码结束后需进行添加换行
+- 为保证代码简洁，tsx 和 ts 文件内部代码，每个函数和变量都要添加注释，注释要中文，注释要简洁，注释要在代码前一行，代码结束后需进行添加换行
 - 代码结束后应换行，增加阅读性
+- **注释禁止引用其他项目名称，严禁出现"同步自"、"移植自"、"对齐"等涉及来源的表述**
 - .cpp 文件不能有中文注释
 
 **质量检查**
@@ -152,30 +153,30 @@ src/
 
 #### Skill 命令（Trae / Claude Code 对话中调用）
 
-| 命令              | 作用                                          | 适用阶段 |
-| ----------------- | --------------------------------------------- | -------- |
-| `/idea`           | 自动检测活跃变更并派发到对应子技能            | 所有阶段 |
-| `/idea-open`      | 新建变更（proposal → design → tasks）         | open     |
-| `/idea-design`    | 技术设计（brainstorming → Design Doc）        | design   |
-| `/idea-build`     | 编码实现（plan → TDD → code）                 | build    |
-| `/idea-verify`    | 验证与分支处理                                | verify   |
-| `/idea-archive`   | 归档变更                                      | archive  |
-| `/idea-hotfix`    | 线上 Bug 紧急修复（跳过 brainstorming）       | 快捷路径 |
-| `/idea-tweak`     | 文案/样式小改动（跳过 brainstorming 和 plan） | 快捷路径 |
-| `/idea-solution`  | 纯技术方案输出（不涉及编码）                  | 快捷路径 |
-| `/idea-review`    | 审查门禁运行目录创建                          | 审查     |
+| 命令             | 作用                                          | 适用阶段 |
+| ---------------- | --------------------------------------------- | -------- |
+| `/idea`          | 自动检测活跃变更并派发到对应子技能            | 所有阶段 |
+| `/idea-open`     | 新建变更（proposal → design → tasks）         | open     |
+| `/idea-design`   | 技术设计（brainstorming → Design Doc）        | design   |
+| `/idea-build`    | 编码实现（plan → TDD → code）                 | build    |
+| `/idea-verify`   | 验证与分支处理                                | verify   |
+| `/idea-archive`  | 归档变更                                      | archive  |
+| `/idea-hotfix`   | 线上 Bug 紧急修复（跳过 brainstorming）       | 快捷路径 |
+| `/idea-tweak`    | 文案/样式小改动（跳过 brainstorming 和 plan） | 快捷路径 |
+| `/idea-solution` | 纯技术方案输出（不涉及编码）                  | 快捷路径 |
+| `/idea-review`   | 审查门禁运行目录创建                          | 审查     |
 
 #### CLI 命令（终端直接调用 `idea <command>`）
 
-| 命令 | 作用 |
-|------|------|
-| `idea init .` | 初始化/重新安装 Idea 工作流 |
-| `idea status` | 查看所有活跃变更及其阶段状态 |
-| `idea doctor` | 诊断 Idea 安装健康状况 |
-| `idea update` | 更新 Idea 技能文件至最新版本 |
-| `idea uninstall` | 卸载 Idea 技能、规则、hooks |
-| `idea review <name>` | 创建变更审查门禁运行目录 |
-| `idea knowledge` | 导出已归档的 Idea 知识 |
+| 命令                 | 作用                         |
+| -------------------- | ---------------------------- |
+| `idea init .`        | 初始化/重新安装 Idea 工作流  |
+| `idea status`        | 查看所有活跃变更及其阶段状态 |
+| `idea doctor`        | 诊断 Idea 安装健康状况       |
+| `idea update`        | 更新 Idea 技能文件至最新版本 |
+| `idea uninstall`     | 卸载 Idea 技能、规则、hooks  |
+| `idea review <name>` | 创建变更审查门禁运行目录     |
+| `idea knowledge`     | 导出已归档的 Idea 知识       |
 
 ### 阶段防漂移
 
@@ -213,7 +214,7 @@ Idea 提供 Shell 脚本辅助状态管理（位于 `.trae/skills/idea/scripts/`
 | 开发流程   | [docs/rules/development.md](./docs/rules/development.md)             | 子任务启动开发、TDD 编码、判定轻量变更 hotfix/tweak/solution |
 | 分支管理   | [docs/rules/branch.md](./docs/rules/branch.md)                       | 创建分支、PR 合并、文档快照                                  |
 | 评审与验收 | [docs/rules/review-acceptance.md](./docs/rules/review-acceptance.md) | 提交 PR、代码审查、功能验收、登记技术债、DoD                 |
-| 文档治理   | [docs/rules/doc-governance.md](./docs/rules/doc-governance.md)       | CI 校验、文档完整性检查、归档/状态查询命令、.pulse.yaml     |
+| 文档治理   | [docs/rules/doc-governance.md](./docs/rules/doc-governance.md)       | CI 校验、文档完整性检查、归档/状态查询命令、.pulse.yaml      |
 | 团队协作   | [docs/rules/team-onboarding.md](./docs/rules/team-onboarding.md)     | 新人 onboarding、双平台推送配置、Husky 门控                  |
 | 文档模板   | [docs/rules/templates/](./docs/rules/templates/)                     | 新建变更文档时复制使用（proposal/tasks/tech-debt 等）        |
 

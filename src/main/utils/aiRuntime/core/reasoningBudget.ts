@@ -1,5 +1,4 @@
-// info 推理 budget 计算工具
-// info 同步自 cherry-studio src/shared/ai/reasoningBudget.ts
+// info 推理预算计算工具
 // info 根据 effort 等级和模型 token 限制计算 thinking_budget / budgetTokens
 // info 被 reasoning.ts / modelParameters.ts 消费
 
@@ -36,7 +35,6 @@ export interface ThinkingBudgetOptions {
 
 // info 解析 thinking_budget / budgetTokens 值
 // info 根据用户的 effort 设置和模型 token 限制计算
-// info 同步自 cherry-studio getThinkingBudget
 export function getThinkingBudget(
   maxTokens: number | undefined,
   reasoningEffort: string | undefined,
@@ -65,7 +63,6 @@ export function getThinkingBudget(
 }
 
 // info 获取兜底 budget token（当模型不在注册表时）
-// info 同步自 cherry-studio getFallbackBudgetTokens
 export function getFallbackBudgetTokens(
   reasoningEffort: string | undefined,
   maxTokens?: number,

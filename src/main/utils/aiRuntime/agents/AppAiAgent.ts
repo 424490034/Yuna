@@ -24,7 +24,7 @@ function formatBytes(bytes: number): string {
 
 // info 构建通用助手用户消息（附件按模型能力分流）
 // info 同时产出「路径文本清单」+「图片 ImagePart」，由 NativeModel 按 supportsVision 决定去留：
-// info   视觉模型 → 图片内联为 image_url（cherry-studio 逻辑）
+// info   视觉模型 → 图片内联为 image_url
 // info   纯文本模型 → 图片被丢弃，仅保留路径文本（模型据此调用视觉/处理工具按路径读取）
 function buildAppUserMessage(params: TerminalChatParams): UserMessageContent {
   const files = params.files ?? [];

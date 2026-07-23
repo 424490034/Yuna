@@ -1,6 +1,5 @@
 // info spanTagClassifier — 从 operationId 提取精确的 span tag
 // info 按 operationId 精确分类（LLM-GENERATE/LLM-STREAM/PROVIDER-*/TOOL-CALL/IMAGE/EMBEDDING）
-// info 对齐 cherry-studio adapters/aiSdk/aiSdkSpanAdapter.ts
 // info 差异：全部 any 替换为 unknown + 精确类型断言（禁止 any）
 // info 从 aiSdkSpanAdapter.ts 拆分而来，行为与原 extractSpanTag 静态方法完全一致
 

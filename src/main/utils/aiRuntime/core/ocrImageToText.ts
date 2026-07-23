@@ -4,7 +4,6 @@ import { ocrCache } from './ocrCache'
 /**
  * 主进程 OCR 图片转文本
  * 带缓存（30 分钟 TTL），用于聊天附件 OCR 流程
- * 对应 cherry-studio src/main/features/fileProcessing/ocrImageToText.ts
  */
 export async function ocrImageToText(filePath: string): Promise<string> {
   if (!filePath) return ''

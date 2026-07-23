@@ -47,7 +47,7 @@ export function isMcpToolForServer(
 }
 
 // info 将 MCP 工具调用响应转为模型可读的文本摘要
-// info 对齐 cherry-studio mcpResultToTextSummary：非文本 content 转为占位符文本而非丢弃
+// info 非文本 content 转为占位符文本而非丢弃
 // info 图片/资源等已交付给用户的内容用 [Image: ...] / [Resource: ...] 标注，模型据此理解上下文
 // info @param result MCP 工具调用完整响应
 // info @returns 模型可读的文本摘要（多 part 用换行连接）
@@ -115,7 +115,7 @@ function buildMcpToolEntry(
     tool: aiTool<unknown, McpCallToolResponse>({
       description: mcpTool.description || mcpTool.name,
       // info D2: 用 jsonSchema() 显式包装 MCP inputSchema 为 AI SDK Schema
-      // info 对齐 cherry-studio mcpTools.ts:28 — 在源头包装，避免依赖 schemaResolver 的兜底逻辑
+      // info 在源头包装，避免依赖 schemaResolver 的兜底逻辑
       // info jsonSchema() 返回带 schemaSymbol 的包装对象，AI SDK 内部 asSchema() 可直接识别
       inputSchema: jsonSchema(mcpTool.inputSchema),
       execute: async (input) => {
@@ -124,7 +124,7 @@ function buildMcpToolEntry(
           mcpTool.name,
           input,
         );
-        // info P0: MCP 工具返回 isError 时显式抛出错误（对齐 cherry-studio mcpTools.ts 范式）
+        // info P0: MCP 工具返回 isError 时显式抛出错误
         // info 避免错误被静默吞掉导致模型反复调用失败工具或返回空内容
         if (result.isError) {
           // info 提取错误文本（复用现有 content 提取逻辑）
@@ -232,7 +232,6 @@ export interface SyncMcpToolsToRegistryOptions {
 }
 
 // info pull-based reconcile：拉取活跃 server 列表 → 逐 server register → 淘汰失效工具
-// info 对齐 cherry-studio syncMcpToolsToRegistry 设计：
 // info 1. 不订阅事件，每次请求前 reconcile
 // info 2. refreshedNamespaces 防 transient 失败：只有 runtime 状态为 connected 的 namespace 才进 refreshedNamespaces
 // info    若某 server 因网络抖动断连，它的旧工具不被淘汰

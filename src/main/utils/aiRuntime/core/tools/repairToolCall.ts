@@ -2,7 +2,6 @@
 // info 当 AI SDK 抛出 InvalidToolInputError（参数 schema 校验失败）时，
 // info 用同模型 generateText + Output.object 强制模型产出符合 schema 的 JSON
 // info 单次修复不重试，失败返回 null 走原生错误流
-// info 对齐 cherry-studio repair.ts
 
 import {
   generateText,

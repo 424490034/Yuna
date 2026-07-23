@@ -1,4 +1,4 @@
-// info Dify 知识库 MCP Server (同步自 Cherry Studio)
+// info Dify 知识库 MCP Server
 // info 提供知识库列表查询和知识库搜索功能，需要 DIFY_KEY 环境变量和 API 地址
 
 import { z } from 'zod';

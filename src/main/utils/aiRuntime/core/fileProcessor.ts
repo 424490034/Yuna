@@ -113,7 +113,7 @@ function splitDataUrl(
 
 // info 把 data URL 归一化为「纯 base64 + mediaType」
 // info 原因：AI SDK downloadAssets 会把完整 data URL 当作可下载 URL，默认下载器拒绝 data: 协议并抛 DownloadError
-// info 传纯 base64 字符串可让 SDK 走内联路径跳过下载（对齐 cherry-studio 内联 base64 的最终态）
+// info 传纯 base64 字符串可让 SDK 走内联路径跳过下载
 function normalizeDataUrlToBase64(
   value: string,
   fallbackMimeType?: string,

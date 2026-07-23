@@ -131,7 +131,6 @@ class FileProcessingService {
   /**
    * 创建并执行文件处理作业
    * 通过 JobManager 管理作业生命周期，支持取消和进度报告
-   * 对应 cherry-studio 的 startJob()
    */
   async startJob(
     feature: FileProcessorFeature,
