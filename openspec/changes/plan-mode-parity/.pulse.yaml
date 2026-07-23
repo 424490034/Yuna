@@ -1,4 +1,4 @@
-﻿workflow: full
+workflow: full
 phase: verify
 issue_id: null
 issue_type: story
@@ -15,9 +15,9 @@ isolation: branch
 verify_mode: full
 verify_strategy: standard
 review_profile: standard
-verify_result: pending
-verification_report: null
-branch_status: pending
+verify_result: pass
+verification_report: .pulse/review/run-20260723/report.md
+branch_status: ready
 created_at: 2026-07-23
-verified_at: null
+verified_at: 2026-07-23
 archived: false
