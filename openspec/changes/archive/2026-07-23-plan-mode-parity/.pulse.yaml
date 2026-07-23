@@ -1,5 +1,5 @@
-workflow: full
-phase: verify
+﻿workflow: full
+phase: archive
 issue_id: null
 issue_type: story
 design_doc: null
@@ -16,8 +16,8 @@ verify_mode: full
 verify_strategy: standard
 review_profile: standard
 verify_result: pass
-verification_report: .pulse/review/run-20260723/report.md
-branch_status: ready
+verification_report: openspec/changes/plan-mode-parity/.pulse/review/run-20260723/report.md
+branch_status: handled
 created_at: 2026-07-23
 verified_at: 2026-07-23
-archived: false
+archived: true
