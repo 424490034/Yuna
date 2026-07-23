@@ -51,15 +51,21 @@ function extractFilePath(part: {
  * - 模型原生支持图片 → 保持为 ImagePart（后续由 resolveLocalFileParts 转为 data URL）
  * - 模型不支持图片 → OCR 提取文字，替换为 TextPart
  * - 模型不支持文件 → 文档解析，替换为 TextPart
- * - 无法处理 → 移除附件
+ * - 无法处理 → 移除附件（静默降级，不中断请求）
+ *
+ * 支持 AbortSignal 取消：
+ * - 取消信号到达时，未处理的附件返回空结果
+ * - 处理器超时/失败时不抛出异常，静默降级丢弃该附件
  *
  * @param content 用户消息内容（数组格式）
  * @param capabilities 模型能力（来自 attachmentRouterTypes）
+ * @param signal 可选的取消信号
  * @returns 解析后的消息内容
  */
 export async function resolveAttachments(
   content: UserContent,
   capabilities?: ModelCapabilities,
+  signal?: AbortSignal,
 ): Promise<UserContent> {
   // 字符串内容不需要处理
   if (typeof content === 'string') return content;
@@ -68,10 +74,15 @@ export async function resolveAttachments(
     // 降级到默认行为：读取所有文件为 data URL
     return content;
   }
+  // 已取消 — 直接返回空数组（清空所有附件）
+  if (signal?.aborted) return [];
 
   const resolved: UserContentPart[] = [];
 
   for (const part of content) {
+    // 每轮检查取消信号
+    if (signal?.aborted) return [];
+
     // 文本部分保持不变
     if (part.type === 'text') {
       resolved.push(part);
@@ -88,24 +99,30 @@ export async function resolveAttachments(
       continue;
     }
 
-    // 执行路由决策
-    const result = await routeAttachment(
-      fileInfo.filePath,
-      fileInfo.mediaType,
-      capabilities,
-      fileProcessorRegistry,
-    );
+    try {
+      // 执行路由决策（传递 signal）
+      const result = await routeAttachment(
+        fileInfo.filePath,
+        fileInfo.mediaType,
+        capabilities,
+        fileProcessorRegistry,
+        signal,
+      );
 
-    if (result.type === 'native') {
-      // 模型原生支持 → 保持为 ImagePart/FilePart，后续由 resolveLocalFileParts 转为 data URL
-      resolved.push(part);
-    } else if (result.type === 'ocr_text' || result.type === 'markdown') {
-      // OCR 或文档解析 → 替换为文本
-      const text = result.content || '';
-      const truncatedText = truncateOcrResult(text, fileInfo.filePath);
-      resolved.push({ type: 'text', text: truncatedText });
+      if (result.type === 'native') {
+        // 模型原生支持 → 保持为 ImagePart/FilePart，后续由 resolveLocalFileParts 转为 data URL
+        resolved.push(part);
+      } else if (result.type === 'ocr_text' || result.type === 'markdown') {
+        // OCR 或文档解析 → 替换为文本
+        const text = result.content || '';
+        const truncatedText = truncateOcrResult(text, fileInfo.filePath);
+        resolved.push({ type: 'text', text: truncatedText });
+      }
+      // unsupported → 静默跳过该附件（降级丢弃，不中断请求）
+    } catch {
+      // 处理失败 → 静默跳过该附件
+      // 不抛出异常，保证主请求不被单附件失败中断
     }
-    // unsupported → 跳过该附件
   }
 
   return resolved;

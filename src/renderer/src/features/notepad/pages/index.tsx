@@ -13,6 +13,8 @@ export interface NotepadPageProps {
   onContentChange: (tabId: string, content: string) => void;
   /** 编辑器命令 ref，供 NotepadContent 调用编辑器操作 */
   editorRef: MutableRefObject<EditorCommands | null>;
+  /** 查找结果回调，编辑器高亮匹配后通知父组件结果数量 */
+  onSearchResult?: (index: number, count: number) => void;
 }
 
 /**

@@ -50,6 +50,15 @@ export interface CreateTabParams {
 }
 
 /**
+ * 查找选项
+ */
+export interface SearchOptions {
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  regex: boolean;
+}
+
+/**
  * 编辑器命令接口
  * 用于 NotepadContent 通过 ref 调用页面组件的编辑器命令
  */
@@ -58,4 +67,12 @@ export interface EditorCommands {
   undo: () => void;
   /** 重做 */
   redo: () => void;
+  /** 查找下一个匹配项 */
+  findNext: (query: string) => void;
+  /** 查找上一个匹配项 */
+  findPrev: (query: string) => void;
+  /** 关闭查找 */
+  findClose: () => void;
+  /** 设置查找选项 */
+  setSearchOptions: (options: SearchOptions) => void;
 }

@@ -66,6 +66,7 @@ export const WhiteColor = {
   // Browser colors
   BackgroundPrimary: '#ffffff',
   BackgroundSecondary: '#f8f9fa',
+  BackgroundTransparent: 'transparent',
   BorderPrimary: '#e1e5e9',
 
   // info 待办池卡片状态颜色
@@ -199,6 +200,7 @@ export const DarkColor: Record<keyof typeof WhiteColor, string> = {
   // Browser colors
   BackgroundPrimary: '#1a1a1a',
   BackgroundSecondary: '#2d2d2d',
+  BackgroundTransparent: 'transparent',
   BorderPrimary: '#404040',
 
   // info 待办池卡片状态颜色
@@ -274,6 +276,7 @@ export const ThemeColor: Record<keyof typeof WhiteColor, string> = {
   WhiteBg: 'hsl(var(--card))',
   BackgroundPrimary: 'hsl(var(--card))',
   BackgroundSecondary: 'hsl(var(--muted))',
+  BackgroundTransparent: 'transparent',
 
   /* 文本色 */
   TextPrimary: 'hsl(var(--foreground))',

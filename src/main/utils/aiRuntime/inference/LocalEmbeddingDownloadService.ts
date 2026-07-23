@@ -1,17 +1,16 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { app } from 'electron'
 import { LOCAL_MODELS } from './localModelCatalog'
 import { LocalModelDownloadService } from './LocalModelDownloadService'
 import { onnxRuntimeBinaryService } from './OnnxRuntimeBinaryService'
+import { EMBEDDING_MODELS_DIR } from './localModelPaths'
+import { aiLogger } from '../../logger'
 
 // 日志上下文
-// eslint-disable-next-line no-console
-const log = (msg: string, ...args: unknown[]) => console.log(`[LocalEmbeddingDownloadService] ${msg}`, ...args)
+const log = (msg: string, ...args: unknown[]) => aiLogger.info(`[LocalEmbeddingDownloadService] ${msg}`, ...args)
 // 诊断日志（定位 isReady 为 false 的根因）
-// eslint-disable-next-line no-console
-const diag = (msg: string, ...args: unknown[]) => console.log(`[LocalEmbeddingDownloadService:DIAG] ${msg}`, ...args)
+const diag = (msg: string, ...args: unknown[]) => aiLogger.info(`[LocalEmbeddingDownloadService:DIAG] ${msg}`, ...args)
 
 // Embedding 模型配置
 const { repo: MODEL_REPO, dtype: MODEL_DTYPE, readyFile: MODEL_FILE } = LOCAL_MODELS.embedding
@@ -47,7 +46,7 @@ class LocalEmbeddingDownloadService extends LocalModelDownloadService {
 
   // 模型缓存根目录
   private modelsRootDir(): string {
-    return path.join(app.getPath('userData'), 'local-models', 'embedding', 'models')
+    return EMBEDDING_MODELS_DIR
   }
 
   // 模型仓库目录

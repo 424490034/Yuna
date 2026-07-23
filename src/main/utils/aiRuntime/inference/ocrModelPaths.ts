@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 
-import { app } from 'electron'
 import { LOCAL_MODELS } from './localModelCatalog'
+import { OCR_MODELS_DIR } from './localModelPaths'
 
 // OCR 模型文件路径接口
 export interface OcrModelPaths {
@@ -15,7 +15,7 @@ const { weights, dictionary } = LOCAL_MODELS.ocr
 
 // OCR 模型目录
 export function ocrModelDir(): string {
-  return path.join(app.getPath('userData'), 'local-models', 'ocr', 'paddleocr')
+  return OCR_MODELS_DIR
 }
 
 // 获取 OCR 模型文件路径

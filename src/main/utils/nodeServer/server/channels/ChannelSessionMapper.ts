@@ -9,8 +9,14 @@ const SESSION_STORE_KEY = StoreStorageKey.ChannelSessionMapStore;
 // info 渠道会话映射器
 // info 维护 channelType + externalChatId → sessionId 的映射
 class ChannelSessionMapper {
+  // info 最大 Session 数量限制
+  private readonly MAX_SESSIONS = 1000;
+
   // info 内存缓存
   private cache: Map<string, ChannelSession> = new Map();
+
+  // info 并发防护：同一 chat 的并发解析请求合并
+  private pendingResolutions = new Map<string, Promise<string>>();
 
   // info 生成缓存 key
   private cacheKey(channelType: string, externalChatId: string): string {
@@ -40,8 +46,8 @@ class ChannelSessionMapper {
     store.set(SESSION_STORE_KEY, data);
   }
 
-  // info 根据 channelType + externalChatId 获取或创建 sessionId
-  async resolveOrCreate(channelType: string, externalChatId: string): Promise<string> {
+  // info 根据 channelType + externalChatId 获取或创建 sessionId（内部方法，无并发防护）
+  private async _resolveOrCreate(channelType: string, externalChatId: string): Promise<string> {
     const key = this.cacheKey(channelType, externalChatId);
     const existing = this.cache.get(key);
 
@@ -50,6 +56,21 @@ class ChannelSessionMapper {
       existing.lastActiveAt = Date.now();
       this.persist();
       return existing.sessionId;
+    }
+
+    // info 容量检查：超出限制时淘汰最旧 session
+    if (this.cache.size >= this.MAX_SESSIONS) {
+      let oldestKey = '';
+      let oldestTime = Infinity;
+      for (const [k, v] of this.cache) {
+        if (v.lastActiveAt < oldestTime) {
+          oldestTime = v.lastActiveAt;
+          oldestKey = k;
+        }
+      }
+      if (oldestKey) {
+        this.cache.delete(oldestKey);
+      }
     }
 
     // info 创建新会话
@@ -66,9 +87,21 @@ class ChannelSessionMapper {
     return session.sessionId;
   }
 
-  // info resolve 别名（兼容 ChannelMessageHandler）
+  // info resolve 带并发防护：同一 chat 的并发解析请求合并返回同一个 Promise
   async resolve(channelType: string, externalChatId: string): Promise<string> {
-    return this.resolveOrCreate(channelType, externalChatId);
+    const key = this.cacheKey(channelType, externalChatId);
+
+    // info 并发防护：同一 chat 的并发解析请求合并
+    const pending = this.pendingResolutions.get(key);
+    if (pending) return pending;
+
+    const promise = this._resolveOrCreate(channelType, externalChatId);
+    this.pendingResolutions.set(key, promise);
+    try {
+      return await promise;
+    } finally {
+      this.pendingResolutions.delete(key);
+    }
   }
 
   // info 显式重置会话

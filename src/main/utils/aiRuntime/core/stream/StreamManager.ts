@@ -112,7 +112,7 @@ export class StreamManager {
       const snapshot = execution.buffer.getSnapshot();
       if (snapshot.droppedChunks > 0) {
         // info 日志：提示有 chunk 被丢弃
-        console.warn(
+        aiLogger.warn(
           `[StreamManager] late-attach for topic=${topicId} execution=${execution.executionId}: ` +
           `${snapshot.droppedChunks} chunks dropped, ${snapshot.chunks.length} chunks replayed`,
         );
@@ -595,7 +595,7 @@ export class StreamManager {
         await result;
       }
     } catch (err) {
-      console.warn(
+      aiLogger.warn(
         `[StreamManager] Listener "${listener.id}" threw on ${method}:`,
         err instanceof Error ? err.message : String(err),
       );

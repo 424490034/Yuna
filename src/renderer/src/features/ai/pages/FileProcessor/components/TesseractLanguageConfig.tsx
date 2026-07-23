@@ -5,8 +5,8 @@ import { FontSize } from '../../../../../styles/FontSize';
 
 const { Text } = Typography;
 
-/** 按区域分组的语言选项 */
-const LANG_GROUPS = [
+/** 按区域分组的语言选项（支持 OptGroup 嵌套渲染） */
+const LANG_OPTIONS = [
   {
     label: '亚洲',
     options: [
@@ -75,17 +75,8 @@ export const TesseractLanguageConfig: React.FC<
         showSearch
         optionFilterProp="label"
         style={{ width: '100%' }}
-      >
-        {LANG_GROUPS.map((group) => (
-          <Select.OptGroup key={group.label} label={group.label}>
-            {group.options.map((opt) => (
-              <Select.Option key={opt.value} value={opt.value} label={opt.label}>
-                {opt.label}
-              </Select.Option>
-            ))}
-          </Select.OptGroup>
-        ))}
-      </Select>
+        options={LANG_OPTIONS}
+      />
       <Hint>选择需要识别的语言，多选将增加识别时间</Hint>
     </Container>
   );

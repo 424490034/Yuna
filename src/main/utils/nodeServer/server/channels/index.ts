@@ -6,6 +6,11 @@ import { CHANNEL_TYPES, CHANNEL_NAMES, CHANNEL_META } from './types';
 import { aiLogger } from '../../../logger';
 // info 消息处理器（批处理 + 命令检测 + 会话管理）
 import { channelMessageHandler } from './ChannelMessageHandler';
+// info 新数据层服务
+import { agentChannelService } from '../../../../data/services/AgentChannelService';
+import { agentChannelWorkflowService } from '../../../../data/services/AgentChannelWorkflowService';
+import { broadcastToAllWindows } from '../../utils/ipcBroadcast';
+import { channelLogBuffer } from './ChannelLogBuffer';
 
 // info 重新导出供外部使用
 export { channelAdapterRegistry } from './ChannelAdapterRegistry';
@@ -16,31 +21,107 @@ export { channelMessageHandler } from './ChannelMessageHandler';
 export { channelLogBuffer } from './ChannelLogBuffer';
 export { FlushController } from './FlushController';
 export { splitMessage, FILE_EXTENSION_MIME_MAP } from './utils';
-export { wrapExternalContent, sanitizeInvisibleChars, detectSuspiciousPatterns } from './security';
+export {
+  wrapExternalContent,
+  sanitizeInvisibleChars,
+  detectSuspiciousPatterns,
+} from './security';
 
-// info 渠道列表查询
-export const channelList = async (_params: { data: Record<string, unknown> }): Promise<{
+// info 渠道列表查询（优先从 SQLite 读取，合并运行时状态）
+export const channelList = async (_params: {
+  data: Record<string, unknown>;
+}): Promise<{
   success: boolean;
   channels: unknown[];
   error?: string;
 }> => {
   try {
-    const result = await channelAdapterRegistry.getChannelAccounts();
-    return result;
+    const dbChannels = agentChannelService.listChannels();
+    const typeMap = new Map<
+      string,
+      Array<{
+        channelType: string;
+        accountId: string;
+        name: string;
+        agentId?: string;
+        status:
+          'connected' | 'connecting' | 'degraded' | 'disconnected' | 'error';
+        lastError?: string;
+        enabled: boolean;
+      }>
+    >();
+
+    for (const ch of dbChannels) {
+      const config = ch.config as { accountId?: string };
+      const accountId = config?.accountId || ch.id;
+      const key = `${ch.type}:${accountId}`;
+      const entry = channelAdapterRegistry.getAdapterEntry(key);
+
+      const info = {
+        channelType: ch.type,
+        accountId,
+        name: ch.name || accountId,
+        agentId: ch.agentId ?? undefined,
+        status: (entry ? 'connected' : 'disconnected') as
+          'connected' | 'disconnected',
+        enabled: ch.isActive,
+      };
+
+      const existing = typeMap.get(ch.type) || [];
+      existing.push(info);
+      typeMap.set(ch.type, existing);
+    }
+
+    const groups = Array.from(typeMap.entries()).map(
+      ([channelType, accounts]) => {
+        const overallStatus = accounts.some((a) => a.status === 'connected')
+          ? 'connected'
+          : 'disconnected';
+        return { channelType, accounts, status: overallStatus };
+      },
+    );
+
+    return { success: true, channels: groups };
   } catch (e) {
     aiLogger.error('渠道列表查询失败', e);
-    return { success: false, channels: [], error: String(e) };
+    // info 降级到旧 store
+    try {
+      return await channelAdapterRegistry.getChannelAccounts();
+    } catch {
+      return { success: false, channels: [], error: String(e) };
+    }
   }
 };
 
-// info 渠道账号列表
-export const channelAccounts = async (params: { data: { channelType: string } }): Promise<{
+// info 渠道账号列表（优先从 SQLite 读取）
+export const channelAccounts = async (params: {
+  data: { channelType: string };
+}): Promise<{
   success: boolean;
   accounts: unknown[];
   error?: string;
 }> => {
   try {
-    const configs = await channelAdapterRegistry.getChannelConfigs(params.data.channelType);
+    const channelType = params.data.channelType;
+    // info 尝试从 SQLite 读取
+    const dbChannels = agentChannelService.listChannels({ type: channelType });
+    if (dbChannels.length > 0) {
+      return {
+        success: true,
+        accounts: dbChannels.map((c) => {
+          const config = c.config as { accountId?: string };
+          return {
+            channelType: c.type,
+            accountId: config?.accountId || c.id,
+            name: c.name,
+            agentId: c.agentId,
+            enabled: c.isActive,
+          };
+        }),
+      };
+    }
+    // info 降级到旧 store
+    const configs = await channelAdapterRegistry.getChannelConfigs(channelType);
     return {
       success: true,
       accounts: configs.map((c) => ({
@@ -57,43 +138,129 @@ export const channelAccounts = async (params: { data: { channelType: string } })
   }
 };
 
-// info 渠道配置保存
+// info 渠道配置保存（支持 create/update 双模式）
 export const channelConfig = async (params: {
   data: ChannelConfig;
 }): Promise<{ success: boolean; error?: string }> => {
   try {
-    await channelAdapterRegistry.saveChannelConfig(params.data);
+    const config = params.data;
+    // info 查找是否已有相同 accountId 的渠道
+    const existing = agentChannelService.listChannels({
+      type: config.channelType,
+    });
+    const match = existing.find(
+      (c) =>
+        (c.config as { accountId?: string })?.accountId === config.accountId,
+    );
+
+    if (match) {
+      // info 更新已有渠道
+      await agentChannelWorkflowService.updateChannel(match.id, {
+        name: config.name || config.accountId,
+        config: config as unknown as Record<string, unknown>,
+        isActive: config.enabled,
+        agentId: config.agentId ?? null,
+      });
+    } else {
+      // info 创建新渠道
+      await agentChannelWorkflowService.createChannel({
+        type: config.channelType,
+        name: config.name || config.accountId,
+        config: config as unknown as Record<string, unknown>,
+        isActive: config.enabled,
+        agentId: config.agentId,
+      });
+    }
+    // info 广播配置变更
+    broadcastToAllWindows(null, 'channel.config_changed', {
+      channelType: config.channelType,
+      accountId: config.accountId,
+    });
     return { success: true };
   } catch (e) {
     aiLogger.error('渠道配置保存失败', e);
-    return { success: false, error: String(e) };
+    // info 降级到旧 store
+    try {
+      await channelAdapterRegistry.saveChannelConfig(params.data);
+      return { success: true };
+    } catch {
+      return { success: false, error: String(e) };
+    }
   }
 };
 
-// info 渠道删除
+// info 渠道删除（优先从 SQLite 删除，降级到旧 store）
 export const channelDelete = async (params: {
   data: { channelType: string; accountId?: string };
 }): Promise<{ success: boolean; error?: string }> => {
   try {
-    await channelAdapterRegistry.deleteChannelConfig(
-      params.data.channelType,
-      params.data.accountId,
-    );
+    const { channelType, accountId } = params.data;
+    if (accountId) {
+      // info 删除单个账号
+      const existing = agentChannelService.listChannels({ type: channelType });
+      const match = existing.find(
+        (c) => (c.config as { accountId?: string })?.accountId === accountId,
+      );
+      if (match) {
+        await agentChannelWorkflowService.deleteChannel(match.id);
+      }
+    } else {
+      // info 删除整个渠道类型的所有账号
+      const all = agentChannelService.listChannels({ type: channelType });
+      for (const ch of all) {
+        await agentChannelWorkflowService.deleteChannel(ch.id);
+      }
+    }
+    // info 广播配置变更
+    broadcastToAllWindows(null, 'channel.config_changed', {
+      channelType,
+      accountId,
+    });
     return { success: true };
   } catch (e) {
     aiLogger.error('渠道删除失败', e);
-    return { success: false, error: String(e) };
+    // info 降级到旧 store
+    try {
+      await channelAdapterRegistry.deleteChannelConfig(
+        params.data.channelType,
+        params.data.accountId,
+      );
+      return { success: true };
+    } catch {
+      return { success: false, error: String(e) };
+    }
   }
 };
 
-// info 渠道表单配置查询
+// info 渠道表单配置查询（优先从 SQLite 读取）
 export const channelForm = async (params: {
   data: { channelType: string; accountId: string };
-}): Promise<{ success: boolean; values?: Record<string, string>; error?: string }> => {
+}): Promise<{
+  success: boolean;
+  values?: Record<string, string>;
+  error?: string;
+}> => {
   try {
+    const { channelType, accountId } = params.data;
+    // info 尝试从 SQLite 查找
+    const dbChannels = agentChannelService.listChannels({ type: channelType });
+    const dbMatch = dbChannels.find(
+      (c) => (c.config as { accountId?: string })?.accountId === accountId,
+    );
+    if (dbMatch) {
+      const config = dbMatch.config as Record<string, unknown>;
+      const values: Record<string, string> = {};
+      for (const [key, val] of Object.entries(config)) {
+        if (typeof val === 'string' || typeof val === 'boolean') {
+          values[key] = String(val);
+        }
+      }
+      return { success: true, values };
+    }
+    // info 降级到旧 store
     const values = channelAdapterRegistry.getChannelFormConfig(
-      params.data.channelType,
-      params.data.accountId,
+      channelType,
+      accountId,
     );
     return { success: true, values: values || {} };
   } catch (e) {
@@ -102,17 +269,28 @@ export const channelForm = async (params: {
   }
 };
 
-// info 渠道绑定 Agent
+// info 渠道绑定 Agent（更新 SQLite 中的 agentId）
 export const channelBinding = async (params: {
   data: { channelType: string; accountId: string; agentId: string };
 }): Promise<{ success: boolean; error?: string }> => {
   try {
-    const configs = await channelAdapterRegistry.getChannelConfigs(params.data.channelType);
-    const config = configs.find((c) => c.accountId === params.data.accountId);
-    if (config) {
-      config.agentId = params.data.agentId;
-      await channelAdapterRegistry.saveChannelConfig(config);
+    const { channelType, accountId, agentId } = params.data;
+    const existing = agentChannelService.listChannels({ type: channelType });
+    const match = existing.find(
+      (c) => (c.config as { accountId?: string })?.accountId === accountId,
+    );
+    if (match) {
+      agentChannelService.updateChannel(match.id, { agentId });
+    } else {
+      aiLogger.warn(
+        `[channelBinding] 未找到匹配的渠道: ${channelType}/${accountId}`,
+      );
     }
+    // info 广播配置变更
+    broadcastToAllWindows(null, 'channel.config_changed', {
+      channelType,
+      accountId,
+    });
     return { success: true };
   } catch (e) {
     aiLogger.error('渠道绑定失败', e);
@@ -120,17 +298,24 @@ export const channelBinding = async (params: {
   }
 };
 
-// info 渠道清除绑定
+// info 渠道清除绑定（更新 SQLite 中的 agentId 为 null）
 export const channelClearBinding = async (params: {
   data: { channelType: string; accountId: string };
 }): Promise<{ success: boolean; error?: string }> => {
   try {
-    const configs = await channelAdapterRegistry.getChannelConfigs(params.data.channelType);
-    const config = configs.find((c) => c.accountId === params.data.accountId);
-    if (config) {
-      config.agentId = undefined;
-      await channelAdapterRegistry.saveChannelConfig(config);
+    const { channelType, accountId } = params.data;
+    const existing = agentChannelService.listChannels({ type: channelType });
+    const match = existing.find(
+      (c) => (c.config as { accountId?: string })?.accountId === accountId,
+    );
+    if (match) {
+      agentChannelService.updateChannel(match.id, { agentId: null });
     }
+    // info 广播配置变更
+    broadcastToAllWindows(null, 'channel.config_changed', {
+      channelType,
+      accountId,
+    });
     return { success: true };
   } catch (e) {
     aiLogger.error('渠道清除绑定失败', e);
@@ -143,7 +328,9 @@ export const channelSessions = async (params: {
   data: { channelType: string };
 }): Promise<{ success: boolean; sessions: unknown[]; error?: string }> => {
   try {
-    const sessions = channelSessionMapper.listByChannel(params.data.channelType);
+    const sessions = channelSessionMapper.listByChannel(
+      params.data.channelType,
+    );
     return { success: true, sessions };
   } catch (e) {
     aiLogger.error('渠道会话列表查询失败', e);
@@ -173,13 +360,16 @@ export const channelWebhookHandler = async (params: {
 }): Promise<{ success: boolean; reply?: string; error?: string }> => {
   try {
     // info 消息去重
-    const msgId = (params.rawBody as Record<string, unknown>)?.message_id as string;
+    const msgId = (params.rawBody as Record<string, unknown>)
+      ?.message_id as string;
     if (msgId && channelMessageDeduplicator.checkAndMark(msgId)) {
       return { success: true };
     }
 
     // info 查找适配器
-    const configs = await channelAdapterRegistry.getChannelConfigs(params.channelType);
+    const configs = await channelAdapterRegistry.getChannelConfigs(
+      params.channelType,
+    );
     if (configs.length === 0) {
       return { success: false, error: '渠道未配置' };
     }
@@ -210,13 +400,26 @@ export const channelWebhookHandler = async (params: {
   }
 };
 
-// info 渠道连接（启动适配器）
+// info 渠道连接（启动适配器 — 优先从 SQLite 读取配置）
 export const channelConnect = async (params: {
   data: { channelType: string; accountId: string };
 }): Promise<{ success: boolean; error?: string }> => {
   try {
-    const configs = await channelAdapterRegistry.getChannelConfigs(params.data.channelType);
-    const config = configs.find((c) => c.accountId === params.data.accountId);
+    const { channelType, accountId } = params.data;
+    // info 尝试从 SQLite 查找配置
+    const dbChannels = agentChannelService.listChannels({ type: channelType });
+    const dbMatch = dbChannels.find(
+      (c) => (c.config as { accountId?: string })?.accountId === accountId,
+    );
+    if (dbMatch) {
+      const config = dbMatch.config as unknown as ChannelConfig;
+      await channelAdapterRegistry.startChannel(config);
+      // info 广播状态变更由 ChannelAdapterRegistry.startChannel 内部触发
+      return { success: true };
+    }
+    // info 降级到旧 store
+    const configs = await channelAdapterRegistry.getChannelConfigs(channelType);
+    const config = configs.find((c) => c.accountId === accountId);
     if (!config) {
       return { success: false, error: '未找到渠道配置' };
     }
@@ -233,10 +436,39 @@ export const channelDisconnect = async (params: {
   data: { channelType: string; accountId: string };
 }): Promise<{ success: boolean; error?: string }> => {
   try {
-    await channelAdapterRegistry.stopChannel(params.data.channelType, params.data.accountId);
+    await channelAdapterRegistry.stopChannel(
+      params.data.channelType,
+      params.data.accountId,
+    );
     return { success: true };
   } catch (e) {
     aiLogger.error('渠道断开失败', e);
+    return { success: false, error: String(e) };
+  }
+};
+
+// info 渠道日志查询
+export const channelLogs = async (params: {
+  data: { channelType: string; accountId: string };
+}): Promise<{
+  success: boolean;
+  logs?: Array<{ timestamp: number; level: string; message: string }>;
+  error?: string;
+}> => {
+  try {
+    const { channelType, accountId } = params.data;
+    const channelId = `${channelType}:${accountId}`;
+    const entries = channelLogBuffer.get(channelId);
+    return {
+      success: true,
+      logs: entries.map((e: { timestamp: number; level: string; message: string }) => ({
+        timestamp: e.timestamp,
+        level: e.level,
+        message: e.message,
+      })),
+    };
+  } catch (e) {
+    aiLogger.error('渠道日志查询失败', e);
     return { success: false, error: String(e) };
   }
 };

@@ -11,6 +11,7 @@ import logger from 'morgan';
 import windowClass from './mainWindow';
 import { setAcpChatServiceMainWindow } from './server/openclaw/instance';
 import { createSocketIo } from './io';
+import { initJobProgressBridge } from '../aiRuntime/job/jobProgressBridge';
 import { registerRouter } from './utils/registerRouter';
 import { checkPort } from '../checkPort';
 import { Server } from 'net';
@@ -230,6 +231,9 @@ export async function openServe(mainWindow: BrowserWindow) {
   registerManageRoutes(app);
 
   const serverHttp = await createSocketIo(app, mainWindow);
+
+  // info 初始化 JobManager 进度事件广播（socket.io）
+  initJobProgressBridge();
 
   // info 开发环境：代理 Vite HMR WebSocket 连接到 Vite Dev Server
   if (isDevelopment) {

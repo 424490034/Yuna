@@ -12,6 +12,16 @@ import { VectorModelStore } from '../../../nodeServer/store/ai/vectorModel';
 // info 本地 Embedding provider 标识
 const LOCAL_EMBEDDING_PROVIDER_KEY = 'local-embedding';
 
+// info 检查本地 Embedding provider 是否已注册
+async function isLocalEmbeddingRegistered(): Promise<boolean> {
+  try {
+    const { extensionRegistry } = await import('../../../aiHelper/aiCore/core/providers');
+    return extensionRegistry.has(LOCAL_EMBEDDING_PROVIDER_KEY);
+  } catch {
+    return false;
+  }
+}
+
 // info EmbeddingModel 联合类型
 type AnyEmbeddingModel = EmbeddingModelV2<string> | EmbeddingModelV3;
 
@@ -56,8 +66,14 @@ class EmbeddingServiceClass {
 
       const providerKey = embeddingModelId.slice(0, sepIndex);
 
-      // info 本地 Embedding 路由
+      // info 本地 Embedding 路由：仅当 provider 已注册时才路由本地
       if (providerKey === LOCAL_EMBEDDING_PROVIDER_KEY) {
+        if (!(await isLocalEmbeddingRegistered())) {
+          aiLogger.warn(
+            `[EmbeddingService] 本地 Embedding provider 未注册，无法使用 "${embeddingModelId}"`,
+          );
+          return null;
+        }
         return this.generateLocalEmbedding(text);
       }
 

@@ -1006,6 +1006,8 @@ export enum NodeIPCServerUrl {
   ChannelsConnect = '/ai/channels/connect',
   // info 渠道断开（停止适配器）
   ChannelsDisconnect = '/ai/channels/disconnect',
+  // info 渠道日志
+  ChannelsLogs = '/ai/channels/logs',
 
   // info API 网关管理
   GatewayApiKeyList = '/ai/gateway/api-key/list',
@@ -1054,6 +1056,16 @@ export enum NodeIPCServerUrl {
   FileProcessorGetJobStatus = '/ai/file-processor/get-job-status',
   FileProcessorCancelJob = '/ai/file-processor/cancel-job',
   FileProcessorListJobs = '/ai/file-processor/list-jobs',
+
+  // info 文件处理器覆盖层配置
+  FileProcessorGetOverrides = '/ai/file-processor/get-overrides',
+  FileProcessorGetProcessorOverride = '/ai/file-processor/get-processor-override',
+  FileProcessorUpdateProcessorOverride = '/ai/file-processor/update-processor-override',
+  FileProcessorUpdateApiKeys = '/ai/file-processor/update-api-keys',
+  FileProcessorUpdateCapabilityOverride = '/ai/file-processor/update-capability-override',
+  FileProcessorUpdateOptions = '/ai/file-processor/update-options',
+  FileProcessorGetMergedConfig = '/ai/file-processor/get-merged-config',
+  FileProcessorGetAvailableProcessors = '/ai/file-processor/get-available-processors',
 
   // info OCR 执行
   OcrProcess = '/ai/ocr/process',

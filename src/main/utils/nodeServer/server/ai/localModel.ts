@@ -1,6 +1,7 @@
 import { localEmbeddingDownloadService } from '../../../aiRuntime/inference/LocalEmbeddingDownloadService'
 import { localOcrDownloadService } from '../../../aiRuntime/inference/LocalOcrDownloadService'
 import { onnxRuntimeBinaryService } from '../../../aiRuntime/inference/OnnxRuntimeBinaryService'
+import { aiLogger } from '../../../logger'
 
 // 获取本地模型状态（含进度）
 export async function status(requestData: { requestBody: { body: { kind: string } } }) {
@@ -26,9 +27,13 @@ export async function download(requestData: { requestBody: { body: { kind: strin
   if (kind === 'embedding') {
     // 立即返回当前状态，后台继续下载，进度通过 IPC 广播
     localEmbeddingDownloadService.download().catch((error) => {
-      // eslint-disable-next-line no-console
-      console.error(`[localModel] background embedding download error:`, error)
-      // 下载失败时清理共享 onnxruntime
+      // 用户主动取消使用 info 级别记录，避免误报
+      if (error?.message?.includes('cancelled')) {
+        aiLogger.info(`[localModel] embedding download cancelled by user`)
+      } else {
+        aiLogger.error(`[localModel] background embedding download error:`, error)
+      }
+      // 下载失败时清理共享 onnxruntime（取消时也清理）
       onnxRuntimeBinaryService.removeIfUnused(false).catch(() => {})
     })
     return {
@@ -38,9 +43,13 @@ export async function download(requestData: { requestBody: { body: { kind: strin
   }
   if (kind === 'ocr') {
     localOcrDownloadService.download().catch((error) => {
-      // eslint-disable-next-line no-console
-      console.error(`[localModel] background ocr download error:`, error)
-      // 下载失败时清理共享 onnxruntime
+      // 用户主动取消使用 info 级别记录，避免误报
+      if (error?.message?.includes('cancelled')) {
+        aiLogger.info(`[localModel] ocr download cancelled by user`)
+      } else {
+        aiLogger.error(`[localModel] background ocr download error:`, error)
+      }
+      // 下载失败时清理共享 onnxruntime（取消时也清理）
       onnxRuntimeBinaryService.removeIfUnused(false).catch(() => {})
     })
     return {

@@ -1,5 +1,6 @@
 import { BrowserWindow } from 'electron'
 import { IpcMainKey } from '../../../consts'
+import { aiLogger } from '../../logger'
 
 // 下载进度 / 终端状态负载
 export interface LocalModelDownloadProgress {
@@ -63,8 +64,7 @@ export abstract class LocalModelDownloadService {
     try {
       await this.cleanupAfterError()
     } catch (cleanupError) {
-      // eslint-disable-next-line no-console
-      console.warn(`local ${this.kind} model cleanup after error failed`, cleanupError)
+      aiLogger.warn(`local ${this.kind} model cleanup after error failed`, cleanupError)
     }
   }
 
@@ -74,8 +74,7 @@ export abstract class LocalModelDownloadService {
     if (this.downloading) return 'downloading'
     const ready = this.isReady()
     // 诊断日志：每次状态查询
-    // eslint-disable-next-line no-console
-    console.log(`[LocalModelDownloadService:DIAG] ${this.kind} getStatus: downloading=${this.downloading}, isReady=${ready}`)
+    aiLogger.info(`[LocalModelDownloadService:DIAG] ${this.kind} getStatus: downloading=${this.downloading}, isReady=${ready}`)
     return ready ? 'ready' : 'not_downloaded'
   }
 
@@ -98,8 +97,7 @@ export abstract class LocalModelDownloadService {
       try {
         await this.performDownload(signal)
         // 诊断日志：下载完成后检查文件状态
-        // eslint-disable-next-line no-console
-        console.log(`[LocalModelDownloadService:DIAG] ${this.kind} performDownload succeeded, isReady=${this.isReady()}`)
+        aiLogger.info(`[LocalModelDownloadService:DIAG] ${this.kind} performDownload succeeded, isReady=${this.isReady()}`)
         // 下载成功后广播 ready 状态（此时 downloading 仍为 true，但 IPC 事件携带权威状态）
         this.onProgress({ status: 'ready', percent: 100 })
       } catch (error) {
@@ -107,8 +105,7 @@ export abstract class LocalModelDownloadService {
           await this.safeCleanupAfterError()
           throw error
         }
-        // eslint-disable-next-line no-console
-        console.error(`local ${this.kind} model download failed`, error)
+        aiLogger.error(`local ${this.kind} model download failed`, error)
         await this.safeCleanupAfterError()
         this.onProgress({ status: 'error', percent: 0 })
         throw error

@@ -15,7 +15,7 @@ import React, {
   useState,
 } from 'react';
 import styled from 'styled-components';
-import { useEditor, EditorContent } from '@tiptap/react';
+import { useEditor, EditorContent, Extension } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Markdown } from 'tiptap-markdown';
 import { Link } from '@tiptap/extension-link';
@@ -30,6 +30,8 @@ import TableCell from '@tiptap/extension-table-cell';
 import TableHeader from '@tiptap/extension-table-header';
 import ImageExt from '@tiptap/extension-image';
 import type { AnyExtension } from '@tiptap/core';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 import type { NotepadPageProps } from '../index';
@@ -290,6 +292,17 @@ const EditorContentArea = styled.div`
       background-color: Highlight !important;
       color: HighlightText !important;
     }
+
+    /* 查找高亮匹配 */
+    .search-match {
+      background-color: rgba(255, 213, 0, 0.45);
+      border-radius: 2px;
+    }
+
+    /* 查找当前选中的匹配 */
+    .search-match::selection {
+      background-color: rgba(255, 180, 0, 0.6);
+    }
   }
 `;
 
@@ -306,6 +319,7 @@ export const MarkdownPage = memo<NotepadPageProps>(function MarkdownPage({
   content,
   onContentChange,
   editorRef,
+  onSearchResult,
 }) {
   /** 保存定时器 ref */
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -318,40 +332,89 @@ export const MarkdownPage = memo<NotepadPageProps>(function MarkdownPage({
   /** 表格网格弹窗是否显示 */
   const [showTablePopover, setShowTablePopover] = useState(false);
 
+  /** 查找插件 Key */
+  const findPluginKeyRef = useRef(new PluginKey('find'));
+  /** 查找装饰集合 ref */
+  const decorationSetRef = useRef<DecorationSet>(DecorationSet.empty);
+  /** 当前匹配索引 ref */
+  const currentMatchIndexRef = useRef(0);
+  /** 所有匹配位置列表 ref */
+  const matchPositionsRef = useRef<Array<{ from: number; to: number }>>([]);
+  /** 上一次查询字符串 ref，用于判断是否需要重新计算匹配 */
+  const previousQueryRef = useRef('');
+  /** 查找选项 ref */
+  const searchOptionsRef = useRef({ caseSensitive: false, wholeWord: false, regex: false });
+
+  /**
+   * 查找插件 - 渲染搜索结果高亮装饰
+   * 使用 TipTap Extension 包装 ProseMirror Plugin
+   */
+  const findExtension = useMemo(
+    () =>
+      Extension.create({
+        name: 'find',
+        addProseMirrorPlugins() {
+          return [
+            new Plugin({
+              key: findPluginKeyRef.current,
+              state: {
+                init() {
+                  return DecorationSet.empty;
+                },
+                apply(tr, set) {
+                  const meta = tr.getMeta(findPluginKeyRef.current);
+                  if (meta !== undefined) {
+                    return meta as DecorationSet;
+                  }
+                  return set.map(tr.mapping, tr.doc);
+                },
+              },
+              props: {
+                decorations(state) {
+                  return findPluginKeyRef.current.getState(state);
+                },
+              },
+            }),
+          ];
+        },
+      }),
+    [],
+  );
+
   /**
    * 根据文档类型构建 Extensions 列表
    * txt: 基础 WYSIWYG（无 Markdown/Typography/Task）
    * markdown: 完整 Markdown WYSIWYG
    */
   const extensions = useMemo<AnyExtension[]>(() => {
-    if (isMarkdown) {
-      return [
-        StarterKit.configure({ heading: { levels: [1, 2, 3, 4, 5, 6] } }),
-        Markdown.configure({ linkify: true, transformPastedText: true }),
-        Link.configure({ openOnClick: true }),
-        Typography,
-        TaskList,
-        TaskItem.configure({ nested: true }),
-        CharacterCount,
-        Underline,
-        Table.configure({ resizable: true }),
-        TableRow,
-        TableCell,
-        TableHeader,
-        ImageExt.configure({ allowBase64: true }),
-      ];
-    }
-    return [
-      StarterKit.configure({ heading: { levels: [1, 2, 3, 4, 5, 6] } }),
-      Link.configure({ openOnClick: true }),
-      Underline,
-      Table.configure({ resizable: true }),
-      TableRow,
-      TableCell,
-      TableHeader,
-      ImageExt.configure({ allowBase64: true }),
-    ];
-  }, [isMarkdown]);
+    const base = isMarkdown
+      ? [
+          StarterKit.configure({ heading: { levels: [1, 2, 3, 4, 5, 6] } }),
+          Markdown.configure({ linkify: true, transformPastedText: true }),
+          Link.configure({ openOnClick: true }),
+          Typography,
+          TaskList,
+          TaskItem.configure({ nested: true }),
+          CharacterCount,
+          Underline,
+          Table.configure({ resizable: true }),
+          TableRow,
+          TableCell,
+          TableHeader,
+          ImageExt.configure({ allowBase64: true }),
+        ]
+      : [
+          StarterKit.configure({ heading: { levels: [1, 2, 3, 4, 5, 6] } }),
+          Link.configure({ openOnClick: true }),
+          Underline,
+          Table.configure({ resizable: true }),
+          TableRow,
+          TableCell,
+          TableHeader,
+          ImageExt.configure({ allowBase64: true }),
+        ];
+    return [...base, findExtension];
+   }, [isMarkdown, findExtension]);
 
   /** 创建 TipTap 编辑器实例 */
   const editor = useEditor({
@@ -403,6 +466,173 @@ export const MarkdownPage = memo<NotepadPageProps>(function MarkdownPage({
       editorRef.current = {
         undo: () => editor.chain().focus().undo().run(),
         redo: () => editor.chain().focus().redo().run(),
+        /** 设置查找选项 */
+        setSearchOptions: (options) => {
+          searchOptionsRef.current = options;
+          // 选项变化时重置查询缓存，强制重新计算
+          previousQueryRef.current = '';
+        },
+        /** 查找下一个匹配项 */
+        findNext: (query: string) => {
+          if (!query.trim()) {
+            // 清空查询时清除高亮
+            editor.view.dispatch(
+              editor.state.tr.setMeta(findPluginKeyRef.current, DecorationSet.empty),
+            );
+            decorationSetRef.current = DecorationSet.empty;
+            matchPositionsRef.current = [];
+            currentMatchIndexRef.current = 0;
+            previousQueryRef.current = '';
+            onSearchResult?.(-1, -1);
+            return;
+          }
+
+          const doc = editor.state.doc;
+          const opts = searchOptionsRef.current;
+
+          // 查询变化时重新计算所有匹配，否则直接使用已缓存的位置
+          if (query !== previousQueryRef.current) {
+            previousQueryRef.current = query;
+
+            const decorations: Decoration[] = [];
+            const positions: Array<{ from: number; to: number }> = [];
+
+            // 构建正则表达式
+            const escapedQuery = opts.regex
+              ? query
+              : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            let flags = 'g';
+            if (!opts.caseSensitive) {
+              flags += 'i';
+            }
+            try {
+              const regex = new RegExp(escapedQuery, flags);
+
+              doc.descendants((node, pos) => {
+                if (node.isText) {
+                  const text = node.text || '';
+                  let match: RegExpExecArray | null;
+                  while ((match = regex.exec(text)) !== null) {
+                    const from = pos + match.index;
+                    const to = pos + match.index + match[0].length;
+
+                    // 全词匹配：检查边界
+                    if (opts.wholeWord) {
+                      const before = text[match.index - 1];
+                      const after = text[match.index + match[0].length];
+                      if (
+                        (before && /\w/.test(before)) ||
+                        (after && /\w/.test(after))
+                      ) {
+                        continue;
+                      }
+                    }
+
+                    decorations.push(
+                      Decoration.inline(from, to, { class: 'search-match' }),
+                    );
+                    positions.push({ from, to });
+                  }
+                }
+                return true;
+              });
+            } catch {
+              // 正则无效时跳过
+              onSearchResult?.(-1, 0);
+              return;
+            }
+
+            matchPositionsRef.current = positions;
+            currentMatchIndexRef.current = -1;
+
+            // 高亮所有匹配
+            const decoSet =
+              positions.length > 0
+                ? DecorationSet.create(doc, decorations)
+                : DecorationSet.empty;
+            decorationSetRef.current = decoSet;
+            editor.view.dispatch(
+              editor.state.tr.setMeta(findPluginKeyRef.current, decoSet),
+            );
+          }
+
+          if (matchPositionsRef.current.length > 0) {
+            // 计算下一个匹配索引（循环）
+            const nextIndex =
+              currentMatchIndexRef.current < matchPositionsRef.current.length - 1
+                ? currentMatchIndexRef.current + 1
+                : 0;
+            currentMatchIndexRef.current = nextIndex;
+
+            // 导航到当前匹配
+            const { from, to } = matchPositionsRef.current[nextIndex];
+            editor.commands.setTextSelection({ from, to });
+            editor.commands.scrollIntoView();
+
+            onSearchResult?.(nextIndex, matchPositionsRef.current.length);
+          } else {
+            // 无匹配时清除高亮
+            editor.view.dispatch(
+              editor.state.tr.setMeta(findPluginKeyRef.current, DecorationSet.empty),
+            );
+            decorationSetRef.current = DecorationSet.empty;
+            onSearchResult?.(-1, 0);
+          }
+        },
+        /** 查找上一个匹配项 */
+        findPrev: (query: string) => {
+          if (!query.trim() || matchPositionsRef.current.length === 0) {
+            return;
+          }
+
+          // 查询变化时重新计算（复用 findNext 逻辑）
+          if (query !== previousQueryRef.current) {
+            editorRef.current?.findNext(query);
+            // findNext 已经将索引设为 0，这里需要修正为最后一个
+            if (matchPositionsRef.current.length > 0) {
+              currentMatchIndexRef.current = matchPositionsRef.current.length - 1;
+              const { from, to } =
+                matchPositionsRef.current[currentMatchIndexRef.current];
+              editor.commands.setTextSelection({ from, to });
+              editor.commands.scrollIntoView();
+              onSearchResult?.(
+                currentMatchIndexRef.current,
+                matchPositionsRef.current.length,
+              );
+            }
+            return;
+          }
+
+          const positions = matchPositionsRef.current;
+          // 计算上一个匹配索引（循环）
+          const prevIndex =
+            currentMatchIndexRef.current > 0
+              ? currentMatchIndexRef.current - 1
+              : positions.length - 1;
+          currentMatchIndexRef.current = prevIndex;
+
+          // 导航到当前匹配
+          const { from, to } = positions[prevIndex];
+          editor.commands.setTextSelection({ from, to });
+          editor.commands.scrollIntoView();
+
+          onSearchResult?.(prevIndex, positions.length);
+        },
+        /** 关闭查找 */
+        findClose: () => {
+          editor.view.dispatch(
+            editor.state.tr.setMeta(findPluginKeyRef.current, DecorationSet.empty),
+          );
+          decorationSetRef.current = DecorationSet.empty;
+          matchPositionsRef.current = [];
+          currentMatchIndexRef.current = 0;
+          previousQueryRef.current = '';
+          searchOptionsRef.current = {
+            caseSensitive: false,
+            wholeWord: false,
+            regex: false,
+          };
+        },
       };
     }
     /** 组件卸载时清除 ref */
@@ -411,7 +641,7 @@ export const MarkdownPage = memo<NotepadPageProps>(function MarkdownPage({
         editorRef.current = null;
       }
     };
-  }, [editor, content, editorRef]);
+  }, [editor, content, editorRef, onSearchResult]);
 
   /** 组件卸载时清理定时器 */
   useEffect(() => {

@@ -15,10 +15,14 @@ import { DiscordAdapter } from './discord/DiscordAdapter';
 import { TelegramAdapter } from './telegram/TelegramAdapter';
 import { FeishuAdapter } from './feishu/FeishuAdapter';
 import { WechatAdapter } from './wechat/WechatAdapter';
+import { QqAdapter } from './qq/QqAdapter';
+import { SlackAdapter } from './slack/SlackAdapter';
 import { channelSessionMapper } from './ChannelSessionMapper';
+import { CHANNEL_SECURITY_PROMPT } from './constants';
 import { store } from '../../store/basicsModel';
 import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
+import { broadcastToAllWindows } from '../../utils/ipcBroadcast';
 
 // info 入站消息处理器类型
 type InboundHandler = (message: InboundMessage) => Promise<void>;
@@ -83,6 +87,12 @@ class ChannelAdapterRegistry {
       startedAt: Date.now(),
     });
 
+    // info 广播状态变更
+    broadcastToAllWindows(null, 'channel.status_changed', {
+      channelId: `${config.channelType}:${config.accountId}`,
+      connected: true,
+    });
+
     // info 持久化配置
     await this.persistConfigs();
   }
@@ -98,6 +108,12 @@ class ChannelAdapterRegistry {
         // info 停止失败不阻塞
       }
       this.adapters.delete(key);
+
+      // info 广播状态变更
+      broadcastToAllWindows(null, 'channel.status_changed', {
+        channelId: `${channelType}:${accountId}`,
+        connected: false,
+      });
     }
   }
 
@@ -237,19 +253,45 @@ class ChannelAdapterRegistry {
     this.registerAdapterFactory('telegram', () => new TelegramAdapter());
     this.registerAdapterFactory('feishu', () => new FeishuAdapter());
     this.registerAdapterFactory('wechat', () => new WechatAdapter());
+    this.registerAdapterFactory('qq', () => new QqAdapter());
+    this.registerAdapterFactory('slack', () => new SlackAdapter());
 
     // info 设置入站处理器 — 将渠道消息路由到 aiRuntime
     this.setInboundHandler(async (message) => {
+      let sessionId: string | undefined;
+
       try {
         // info 提取文本内容
         const text = message.parts
           .filter((p) => p.type === 'text')
           .map((p) => p.text)
           .join('\n');
-        if (!text.trim()) return;
+
+        // info 处理附件（图片/文件）
+        const imageParts = message.parts.filter((p) => p.type === 'image');
+        const fileParts = message.parts.filter((p) => p.type === 'file');
+
+        // info 如果有附件，在文本中追加引用
+        let textWithAttachments = text;
+        if (imageParts.length > 0) {
+          textWithAttachments += `\n\n[用户发送了 ${imageParts.length} 张图片]`;
+          // info 图片 URL 在 text 中已包含，不再重复
+        }
+        if (fileParts.length > 0) {
+          textWithAttachments += `\n\n[用户发送了 ${fileParts.length} 个文件]`;
+          const fileNames = fileParts
+            .map((f) => {
+              const p = f as { name?: string; url?: string };
+              return p.name || p.url || '未知文件';
+            })
+            .join('\n');
+          textWithAttachments += `\n${fileNames}`;
+        }
+
+        if (!textWithAttachments.trim()) return;
 
         // info 解析或创建会话
-        await channelSessionMapper.resolve(
+        sessionId = await channelSessionMapper.resolve(
           message.channelType,
           message.externalChatId,
         );
@@ -271,44 +313,93 @@ class ChannelAdapterRegistry {
           return;
         }
 
+        // info 将 sessionId 持久化关联到渠道记录
+        try {
+          const { agentChannelService } =
+            await import('../../../../data/services/AgentChannelService');
+          const channels = agentChannelService.listChannels({
+            type: message.channelType,
+          });
+          const channel = channels.find(
+            (c: { config: Record<string, unknown> }) => {
+              return c.config.accountId === config.accountId;
+            },
+          );
+          if (channel) {
+            agentChannelService.updateChannel(channel.id, { sessionId });
+          }
+        } catch (_err) {
+          // info 非关键操作，失败不影响消息处理
+        }
+
         // info 动态导入 aiRuntime（避免循环依赖）
         const { SystemAiAgent } =
           await import('../../../aiRuntime/agents/SystemAiAgent');
         const agent = SystemAiAgent.getInstance();
 
         // info 查询绑定的 Agent 配置
-        const systemPrompt =
+        let systemPrompt =
           '你是一个通过消息渠道接入的 AI 助手。请简洁地回答用户问题。';
-        const tools: AnyAgentTool[] = [];
+
+        // 注入渠道安全策略（作为最强防御层）
+        systemPrompt = `${systemPrompt}\n\n${CHANNEL_SECURITY_PROMPT}`;
+
+        let tools: AnyAgentTool[] = [];
         let contextMessages: ModelMessage[] | undefined;
         let hooks: HooksRunner | undefined;
 
         if (config.agentId) {
           try {
-            // info agentService 模块尚不存在，待实现后启用 Agent 配置加载
-            // 届时恢复以下代码:
-            // const { agentService } = await import('../../services/agentService');
-            // const agentConfig = await agentService.getAgentConfig(config.agentId);
-            // if (agentConfig?.systemPrompt) { systemPrompt = agentConfig.systemPrompt; }
-            // if (agentConfig?.tools) { tools = agentConfig.tools; }
-            // hooks = SystemAiAgent.buildHooks().runner;
+            // info 动态加载 Agent 配置
+            const { agentService } =
+              await import('../../services/agentService');
+            const agentConfig = agentService.getAgentConfig(config.agentId);
+            if (agentConfig?.systemPrompt) {
+              systemPrompt = `${agentConfig.systemPrompt}\n\n${CHANNEL_SECURITY_PROMPT}`;
+            }
+            if (agentConfig?.tools) {
+              tools = agentConfig.tools;
+            }
+            hooks = SystemAiAgent.buildHooks().runner;
             aiLogger.debug(
-              `[ChannelRegistry] Agent 配置加载暂不可用 (agentService 模块未实现): ${config.agentId}`,
+              `[ChannelRegistry] 已加载 Agent 配置: ${config.agentId}`,
             );
           } catch (err) {
             aiLogger.warn(`[ChannelRegistry] 加载 Agent 配置失败: ${err}`);
           }
         }
 
+        // info 确保 Agent 的 MCP 服务器已连接
+        // info 非关键操作，失败不影响主流程
+        if (config.agentId) {
+          try {
+            const { agentService: agSvc } =
+              await import('../../services/agentService');
+            const agentConfig = agSvc.getAgentConfig(config.agentId);
+            if (agentConfig?.mcps && agentConfig.mcps.length > 0) {
+              const { channelMcpService } = await import('./ChannelMcpService');
+              await channelMcpService.prepareForAgent(agentConfig.mcps);
+            }
+          } catch {
+            // info MCP 准备失败不影响消息处理
+          }
+        }
+
         // info 创建工具适配器
         const toolAdapter = agent.createToolAdapter(tools);
+
+        // info 创建 AbortController 并注册会话运行时
+        const { agentSessionRuntimeService } =
+          await import('../../services/agentSessionRuntimeService');
+        const abortController = new AbortController();
+        agentSessionRuntimeService.registerSession(sessionId, abortController);
 
         // info 调用 streamChat（SystemAiAgent 内部已处理 assembleSystemPrompt）
         const { streamResult, collectResult } = await agent.streamChat(
           systemPrompt,
-          text,
+          textWithAttachments,
           toolAdapter,
-          undefined, // signal
+          abortController.signal, // signal
           contextMessages, // 历史上下文
           undefined, // runtimeConfigOverride
           tools, // rawTools
@@ -345,9 +436,20 @@ class ChannelAdapterRegistry {
           message.externalChatId,
         );
 
-        void collectResult();
+        const collected = collectResult();
+        // info 更新会话活跃时间
+        agentSessionRuntimeService.touchSession(sessionId);
+
+        await collected;
       } catch (err) {
         aiLogger.error('[ChannelRegistry] 入站消息处理失败:', err);
+
+        // info 关闭会话运行时
+        if (sessionId) {
+          const { agentSessionRuntimeService } =
+            await import('../../services/agentSessionRuntimeService');
+          agentSessionRuntimeService.closeSession(sessionId);
+        }
 
         // info 流式失败时降级为非流式发送错误提示
         try {

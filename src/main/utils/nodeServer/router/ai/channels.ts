@@ -12,6 +12,7 @@ import {
   channelTypes,
   channelConnect,
   channelDisconnect,
+  channelLogs,
 } from '../../server/channels';
 
 export default {
@@ -26,4 +27,5 @@ export default {
   [NodeIPCServerUrl.ChannelsTypes]: channelTypes,
   [NodeIPCServerUrl.ChannelsConnect]: channelConnect,
   [NodeIPCServerUrl.ChannelsDisconnect]: channelDisconnect,
+  [NodeIPCServerUrl.ChannelsLogs]: channelLogs,
 };

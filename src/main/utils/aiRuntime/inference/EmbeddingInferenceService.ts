@@ -1,9 +1,7 @@
-import path from 'node:path'
-
-import { app } from 'electron'
 import type { InferenceModelSource } from './inferenceProtocol'
 import type { InferenceProgress } from './InferenceServiceBase'
 import { InferenceServiceBase } from './InferenceServiceBase'
+import { EMBEDDING_MODELS_DIR } from './localModelPaths'
 
 /**
  * 本地 Embedding 推理服务
@@ -16,7 +14,7 @@ class EmbeddingInferenceService extends InferenceServiceBase {
 
   // Embedding Worker 缓存 transformers.js 权重到此目录
   protected override workerCacheDir(): string {
-    return path.join(app.getPath('userData'), 'local-models', 'embedding', 'models')
+    return EMBEDDING_MODELS_DIR
   }
 
   // 在主线程外对文本进行 Embedding

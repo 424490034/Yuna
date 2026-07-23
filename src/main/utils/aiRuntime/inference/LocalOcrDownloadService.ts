@@ -8,7 +8,10 @@ import { modelSourceOrder, resolveModelFileUrl } from './modelSource'
 import { isLocalPaddleocrModelDownloaded, ocrModelDir, ocrModelPaths } from './ocrModelPaths'
 import { LocalModelDownloadService } from './LocalModelDownloadService'
 import { onnxRuntimeBinaryService } from './OnnxRuntimeBinaryService'
+import { downloadFetch } from './downloadFetch'
+import { aiLogger } from '../../logger'
 import { parse } from 'yaml'
+import { isInChina } from './regionUtils'
 
 // 解析 inference.yml 提取字符字典
 function dictTextFromInferenceYml(yml: string): string {
@@ -70,6 +73,10 @@ class LocalOcrDownloadService extends LocalModelDownloadService {
 
   protected override async cleanupAfterError(): Promise<void> {
     await this.cleanup()
+    // 检查 embedding 模型是否仍在就绪状态
+    // 如果 embedding 未就绪，则 onnxruntime 二进制无人使用，可以安全删除
+    const { localEmbeddingDownloadService } = await import('./LocalEmbeddingDownloadService')
+    await onnxRuntimeBinaryService.removeIfUnused(localEmbeddingDownloadService.getStatus() === 'ready')
   }
 
   async remove(): Promise<{ removed: boolean }> {
@@ -86,7 +93,7 @@ class LocalOcrDownloadService extends LocalModelDownloadService {
     signal: AbortSignal,
     onProgress: (fraction: number) => void,
   ): Promise<void> {
-    const inChina = Intl.DateTimeFormat().resolvedOptions().timeZone === 'Asia/Shanghai'
+    const inChina = isInChina()
     const urls = modelSourceOrder(inChina).map((id) => resolveModelFileUrl(id, file.repo, file.remoteFile))
     let lastError: unknown
     for (const url of urls) {
@@ -96,8 +103,7 @@ class LocalOcrDownloadService extends LocalModelDownloadService {
       } catch (error) {
         if (signal.aborted) throw error
         lastError = error
-        // eslint-disable-next-line no-console
-        console.warn(`mirror failed for ${file.fileName}, trying next`, { url, error: String(error) })
+        aiLogger.warn(`mirror failed for ${file.fileName}, trying next`, { url, error: String(error) })
       }
     }
     throw lastError instanceof Error ? lastError : new Error(`failed to download ${file.fileName}`)
@@ -111,7 +117,7 @@ class LocalOcrDownloadService extends LocalModelDownloadService {
     let lastError: unknown
     for (const url of urls) {
       try {
-        const response = await fetch(url, { signal })
+        const response = await downloadFetch(url, { signal })
         if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`)
         const yml = await response.text()
         const bytes = Buffer.byteLength(yml, 'utf8')
@@ -124,8 +130,7 @@ class LocalOcrDownloadService extends LocalModelDownloadService {
       } catch (error) {
         if (signal.aborted) throw error
         lastError = error
-        // eslint-disable-next-line no-console
-        console.warn('dictionary mirror failed, trying next', { url, error: String(error) })
+        aiLogger.warn('dictionary mirror failed, trying next', { url, error: String(error) })
       }
     }
     throw lastError instanceof Error ? lastError : new Error('failed to download OCR dictionary')
@@ -139,7 +144,7 @@ class LocalOcrDownloadService extends LocalModelDownloadService {
     signal: AbortSignal,
     onProgress: (fraction: number) => void,
   ): Promise<void> {
-    const response = await fetch(url, { signal })
+    const response = await downloadFetch(url, { signal })
     if (!response.ok || !response.body) throw new Error(`HTTP ${response.status} for ${url}`)
 
     const total = Number(response.headers.get('content-length')) || 0
@@ -173,15 +178,14 @@ class LocalOcrDownloadService extends LocalModelDownloadService {
   private async promoteToDefault(): Promise<void> {
     const { AIFileProcessorStore } = await import('../../nodeServer/store/ai/fileProcessor')
     AIFileProcessorStore.setDefaultProcessor('image_to_text', 'local-paddleocr')
-    // eslint-disable-next-line no-console
-    console.log('[LocalOcrDownloadService] promoted local-paddleocr to default image processor')
+    aiLogger.info('[LocalOcrDownloadService] promoted local-paddleocr to default image processor')
   }
 
   // 取消默认处理器
   private async demoteFromDefault(): Promise<void> {
     const { AIFileProcessorStore } = await import('../../nodeServer/store/ai/fileProcessor')
     const current = AIFileProcessorStore.getDefaultProcessor('image_to_text')
-    if (current?.processorId === 'local-paddleocr') {
+    if (current === 'local-paddleocr') {
       AIFileProcessorStore.setDefaultProcessor('image_to_text', 'system')
     }
   }

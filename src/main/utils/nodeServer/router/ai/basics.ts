@@ -281,8 +281,6 @@ export default {
   [NodeIPCServerUrl.LocalModelRemove]: LocalModelFunc.remove,
 
   // 文件处理器配置
-  [NodeIPCServerUrl.FileProcessorList]: FileProcessingFunc.list,
-  [NodeIPCServerUrl.FileProcessorConfig]: FileProcessingFunc.config,
   [NodeIPCServerUrl.FileProcessorSetDefault]: FileProcessingFunc.setDefault,
   [NodeIPCServerUrl.FileProcessorDocumentToMarkdown]: FileProcessingFunc.documentToMarkdown,
   [NodeIPCServerUrl.FileProcessorCheckAvailability]: FileProcessingFunc.checkAvailability,
@@ -293,6 +291,16 @@ export default {
   [NodeIPCServerUrl.FileProcessorGetJobStatus]: FileProcessingFunc.getJobStatus,
   [NodeIPCServerUrl.FileProcessorCancelJob]: FileProcessingFunc.cancelJob,
   [NodeIPCServerUrl.FileProcessorListJobs]: FileProcessingFunc.listJobs,
+
+  // 文件处理器覆盖层配置
+  [NodeIPCServerUrl.FileProcessorGetOverrides]: FileProcessingFunc.getOverrides,
+  [NodeIPCServerUrl.FileProcessorGetProcessorOverride]: FileProcessingFunc.getProcessorOverride,
+  [NodeIPCServerUrl.FileProcessorUpdateProcessorOverride]: FileProcessingFunc.updateProcessorOverride,
+  [NodeIPCServerUrl.FileProcessorUpdateApiKeys]: FileProcessingFunc.updateApiKeys,
+  [NodeIPCServerUrl.FileProcessorUpdateCapabilityOverride]: FileProcessingFunc.updateCapabilityOverride,
+  [NodeIPCServerUrl.FileProcessorUpdateOptions]: FileProcessingFunc.updateOptions,
+  [NodeIPCServerUrl.FileProcessorGetMergedConfig]: FileProcessingFunc.getMergedConfig,
+  [NodeIPCServerUrl.FileProcessorGetAvailableProcessors]: FileProcessingFunc.getAvailableProcessors,
 
   // OCR 执行
   [NodeIPCServerUrl.OcrProcess]: FileProcessingFunc.ocrProcess,

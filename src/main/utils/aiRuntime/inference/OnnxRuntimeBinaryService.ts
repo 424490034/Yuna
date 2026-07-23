@@ -5,13 +5,15 @@ import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web'
 
-import { app } from 'electron'
+
 import { extract } from 'tar'
 import { ONNXRUNTIME_LEAVES, ONNXRUNTIME_NODE_VERSION, ONNXRUNTIME_TARBALL_SHA256 } from './localModelCatalog'
+import { aiLogger } from '../../logger'
+import { downloadFetch } from './downloadFetch'
+import { ONNXRUNTIME_DIR } from './localModelPaths'
 
 // 日志上下文
-// eslint-disable-next-line no-console
-const log = (msg: string, ...args: unknown[]) => console.log(`[OnnxRuntimeBinaryService] ${msg}`, ...args)
+const log = (msg: string, ...args: unknown[]) => aiLogger.info(`[OnnxRuntimeBinaryService] ${msg}`, ...args)
 
 // npm 镜像源
 const NPM_REGISTRIES = {
@@ -38,7 +40,7 @@ async function tarballUrlOrder(): Promise<string[]> {
 
 // 获取 onnxruntime 二进制目录
 function onnxBinaryDir(): string {
-  return path.join(app.getPath('userData'), 'local-models', 'onnxruntime')
+  return ONNXRUNTIME_DIR
 }
 
 // 获取当前平台叶子节点
@@ -76,8 +78,7 @@ class OnnxRuntimeBinaryService {
     const bindingExists = fs.existsSync(path.join(dir, lf.binding))
     const sharedLibsExist = lf.sharedLibs.every((f) => fs.existsSync(path.join(dir, f)))
     if (!bindingExists || !sharedLibsExist) {
-      // eslint-disable-next-line no-console
-      console.log(`[OnnxRuntimeBinaryService:DIAG] isReady check failed`, {
+      aiLogger.info(`[OnnxRuntimeBinaryService:DIAG] isReady check failed`, {
         dir,
         binding: { file: lf.binding, exists: bindingExists },
         sharedLibs: lf.sharedLibs.map((f) => ({ file: f, exists: fs.existsSync(path.join(dir, f)) })),
@@ -152,7 +153,7 @@ class OnnxRuntimeBinaryService {
     onProgress?: (fraction: number) => void,
   ): Promise<void> {
     // 使用 electron 的 net.fetch 或 fallback 到 node fetch
-    const response = await fetch(url, { signal })
+    const response = await downloadFetch(url, { signal })
     if (!response.ok || !response.body) throw new Error(`HTTP ${response.status} for ${url}`)
 
     const total = Number(response.headers.get('content-length')) || 0

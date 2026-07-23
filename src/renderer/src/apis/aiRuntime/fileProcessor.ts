@@ -102,3 +102,95 @@ export const useFileProcessorListJobs = () =>
     { url: NodeIPCServerUrl.FileProcessorListJobs, method: 'post' },
     { manual: true },
   );
+
+/** 获取所有处理器覆盖配置（手动触发） */
+export const useFileProcessorGetOverrides = () =>
+  useRequest<{ overrides: Record<string, unknown> }, object>(
+    { url: NodeIPCServerUrl.FileProcessorGetOverrides, method: 'post' },
+    { manual: true },
+  );
+
+/** 获取指定处理器的覆盖配置（手动触发） */
+export const useFileProcessorGetProcessorOverride = () =>
+  useRequest<{ override: unknown }, { processorId: string }>(
+    { url: NodeIPCServerUrl.FileProcessorGetProcessorOverride, method: 'post' },
+    { manual: true },
+  );
+
+/** 更新指定处理器的覆盖配置（手动触发） */
+export const useFileProcessorUpdateProcessorOverride = () =>
+  useRequest<{ success: boolean }, { processorId: string; override: unknown }>(
+    {
+      url: NodeIPCServerUrl.FileProcessorUpdateProcessorOverride,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 更新指定处理器的 API Keys（手动触发） */
+export const useFileProcessorUpdateApiKeys = () =>
+  useRequest<{ success: boolean }, { processorId: string; apiKeys: string[] }>(
+    { url: NodeIPCServerUrl.FileProcessorUpdateApiKeys, method: 'post' },
+    { manual: true },
+  );
+
+/** 更新指定处理器的能力覆盖（apiHost/modelId）（手动触发） */
+export const useFileProcessorUpdateCapabilityOverride = () =>
+  useRequest<
+    { success: boolean },
+    {
+      processorId: string;
+      feature: string;
+      override: { apiHost?: string; modelId?: string };
+    }
+  >(
+    {
+      url: NodeIPCServerUrl.FileProcessorUpdateCapabilityOverride,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 更新指定处理器的选项（手动触发） */
+export const useFileProcessorUpdateOptions = () =>
+  useRequest<
+    { success: boolean },
+    { processorId: string; options: Record<string, unknown> }
+  >(
+    { url: NodeIPCServerUrl.FileProcessorUpdateOptions, method: 'post' },
+    { manual: true },
+  );
+
+/** 获取合并后的处理器配置（手动触发） */
+export const useFileProcessorGetMergedConfig = () =>
+  useRequest<
+    { config: unknown; error?: string },
+    { processorId: string; feature: string }
+  >(
+    { url: NodeIPCServerUrl.FileProcessorGetMergedConfig, method: 'post' },
+    { manual: true },
+  );
+
+/** 获取可用处理器列表（含元数据）（手动触发） */
+export const useFileProcessorGetAvailableProcessors = () =>
+  useRequest<
+    {
+      processors: Array<{
+        id: string;
+        feature: string;
+        displayName: string;
+        available: boolean;
+        type: string;
+        icon: string;
+        description: string;
+        apiKeyWebsite?: string;
+      }>;
+    },
+    { feature?: string }
+  >(
+    {
+      url: NodeIPCServerUrl.FileProcessorGetAvailableProcessors,
+      method: 'post',
+    },
+    { manual: true },
+  );

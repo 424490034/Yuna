@@ -95,6 +95,12 @@ class FileProcessingService {
     onProgress?: (progress: number) => void,
   ): Promise<{ markdown: string }> {
     const feature: FileProcessorFeature = 'document_to_markdown';
+
+    // 校验 output 路径（document_to_markdown 必须提供保存路径）
+    if (!options?.output || typeof options.output !== 'string') {
+      throw new Error('document_to_markdown 必须提供 output 路径（options.output）')
+    }
+
     const processor = processorId
       ? fileProcessorRegistry.get(processorId)
       : fileProcessorRegistry.getAvailable(feature)[0];
@@ -139,36 +145,36 @@ class FileProcessingService {
       processorId,
       filePath,
       options: options || {},
-    };
-    return jobManager.createAndStart(createOptions);
+    }
+    return jobManager.createAndStart(createOptions)
   }
 
   /**
    * 取消作业
    */
   cancelJob(jobId: string): boolean {
-    return jobManager.cancel(jobId);
+    return jobManager.cancel(jobId)
   }
 
   /**
    * 获取作业状态
    */
   getJob(jobId: string): Job | undefined {
-    return jobManager.getJob(jobId);
+    return jobManager.getJob(jobId)
   }
 
   /**
    * 查询作业列表
    */
   listJobs(options?: ListJobsOptions): Job[] {
-    return jobManager.listJobs(options);
+    return jobManager.listJobs(options)
   }
 
   /**
    * 清理过期作业
    */
   cleanupJobs(maxAgeMs?: number): void {
-    jobManager.cleanup(maxAgeMs);
+    jobManager.cleanup(maxAgeMs)
   }
 
   /** 解析默认处理器配置，优先使用用户设置，其次使用平台默认值 */

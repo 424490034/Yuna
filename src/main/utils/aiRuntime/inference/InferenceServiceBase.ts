@@ -5,6 +5,7 @@ import PQueue from 'p-queue'
 import { onnxRuntimeBinaryService } from './OnnxRuntimeBinaryService'
 import type { InferenceRequest, InferenceResponse, InferenceProgressMessage } from './inferenceProtocol'
 import { inferenceWorkerSource } from './inferenceWorkerSource'
+import { aiLogger } from '../../logger'
 
 // Worker 空闲 60 秒后自动释放
 const INFERENCE_WORKER_IDLE_TIMEOUT_MS = 60 * 1000
@@ -72,14 +73,14 @@ export abstract class InferenceServiceBase {
     worker.on('message', (msg: InferenceResponse) => this.handleMessage(msg))
     worker.on('error', (err) => {
       if (this.worker !== worker) return
+      this.worker = null
       this.failAll(err instanceof Error ? err : new Error(String(err)))
     })
     worker.on('exit', (code) => {
       if (this.worker !== worker) return
       this.worker = null
       if (code !== 0) {
-        // eslint-disable-next-line no-console
-        console.error(`[InferenceService:${this.kind}] inference worker exited abnormally`, new Error(`exit code ${code}`))
+        aiLogger.error(`[InferenceService:${this.kind}] inference worker exited abnormally`, new Error(`exit code ${code}`))
       }
       this.failAll(new Error(`inference worker exited unexpectedly (code ${code})`))
     })
@@ -106,8 +107,7 @@ export abstract class InferenceServiceBase {
   private handleMessage(msg: InferenceResponse): void {
     switch (msg.type) {
       case 'log': {
-        // eslint-disable-next-line no-console
-        console.log(`[InferenceService:${this.kind}:worker] ${msg.message}`)
+        aiLogger.info(`[InferenceService:${this.kind}:worker] ${msg.message}`)
         return
       }
       case 'progress': {
@@ -147,8 +147,7 @@ export abstract class InferenceServiceBase {
   // 全部失败
   private failAll(err: Error): void {
     if (this.pending.size === 0) return
-    // eslint-disable-next-line no-console
-    console.error(`[InferenceService:${this.kind}] inference worker failed`, err)
+    aiLogger.error(`[InferenceService:${this.kind}] inference worker failed`, err)
     for (const [, pending] of this.pending) {
       pending.cleanup()
       pending.reject(err)
@@ -238,13 +237,11 @@ export abstract class InferenceServiceBase {
 
   private async releaseWorkerIfIdle(): Promise<void> {
     if (!this.worker || this.queue.pending > 0 || this.queue.size > 0) return
-    // eslint-disable-next-line no-console
-    console.log(`[InferenceService:${this.kind}] releasing idle inference worker`)
+    aiLogger.info(`[InferenceService:${this.kind}] releasing idle inference worker`)
     try {
       await this.terminate()
     } catch (error) {
-      // eslint-disable-next-line no-console
-      console.warn(`[InferenceService:${this.kind}] failed to terminate idle worker`, error)
+      aiLogger.warn(`[InferenceService:${this.kind}] failed to terminate idle worker`, error)
     }
   }
 }

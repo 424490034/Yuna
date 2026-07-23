@@ -1,35 +1,52 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { message } from 'antd';
 import { PRESETS_FILE_PROCESSORS } from '../../../../../../../shared/fileProcessingPresets';
-import {
-  useFileProcessorSetDefault,
-  useFileProcessorConfig,
-} from '../../../../../apis/aiRuntime/fileProcessor';
-import { ConfigModalState, FileProcessorFeature } from '../types';
+import { useFileProcessorSetDefault } from '../../../../../apis/aiRuntime/fileProcessor';
+import { useFileProcessingPreferences } from './useFileProcessingPreferences';
+import { useAvailableFileProcessors } from './useAvailableFileProcessors';
+import { FileProcessorFeature } from '../types';
 
 /** 文件处理器页面状态管理 hook */
 export function useFileProcessor() {
   const [defaultProcessor, setDefaultProcessor] = useState<string>('system');
-  const [activeFeature, setActiveFeature] = useState<
-    FileProcessorFeature | 'all'
-  >('all');
-  const [configModal, setConfigModal] = useState<ConfigModalState>({
-    open: false,
-    processorId: '',
-    processorName: '',
-  });
-  const [configValue, setConfigValue] = useState('');
+  const [activeFeature, setActiveFeature] = useState<FileProcessorFeature | 'all'>('all');
+  const [selectedProcessorId, setSelectedProcessorId] = useState<string | null>(null);
+  const [availabilities, setAvailabilities] = useState<Record<string, boolean>>({});
 
-  const [{ loading: settingDefault }, runSetDefault] =
-    useFileProcessorSetDefault();
-  const [{ loading: savingConfig }, runSaveConfig] = useFileProcessorConfig();
+  const [{ loading: settingDefault }, runSetDefault] = useFileProcessorSetDefault();
+  const {
+    overrides,
+    loadAllOverrides,
+    saveApiKeys,
+    saveCapabilityOverride,
+    saveOptions,
+    getMergedConfig,
+  } = useFileProcessingPreferences();
+
+  const { processors: availableProcessors, loading: loadingAvailability } = useAvailableFileProcessors();
+
+  // 初始化：加载覆盖配置
+  useEffect(() => {
+    loadAllOverrides();
+  }, [loadAllOverrides]);
+
+  // 构建可用性映射
+  useEffect(() => {
+    const map: Record<string, boolean> = {};
+    availableProcessors.forEach((p) => {
+      map[p.id] = p.available;
+    });
+    setAvailabilities(map);
+  }, [availableProcessors]);
 
   /** 设置默认处理器 */
   const handleSetDefault = useCallback(
     async (processorId: string) => {
       try {
+        // 使用当前筛选的 feature，如果为 'all' 则默认 image_to_text
+        const feature = activeFeature !== 'all' ? activeFeature : 'image_to_text';
         await runSetDefault({
-          data: { feature: 'image_to_text', processorId },
+          data: { feature, processorId },
         });
         setDefaultProcessor(processorId);
         message.success('默认处理器已更新');
@@ -37,45 +54,20 @@ export function useFileProcessor() {
         message.error('设置默认处理器失败');
       }
     },
-    [runSetDefault],
+    [runSetDefault, activeFeature],
   );
 
-  /** 打开配置弹窗 */
-  const handleOpenConfig = useCallback(
-    (processorId: string, processorName: string) => {
-      setConfigValue(JSON.stringify({}, null, 2));
-      setConfigModal({ open: true, processorId, processorName });
-    },
-    [],
-  );
-
-  /** 保存配置 */
-  const handleSaveConfig = useCallback(async () => {
-    try {
-      const parsed = JSON.parse(configValue);
-      await runSaveConfig({
-        data: { processorId: configModal.processorId, config: parsed },
-      });
-      message.success('配置已保存');
-      setConfigModal({ open: false, processorId: '', processorName: '' });
-    } catch (err) {
-      if (err instanceof SyntaxError) {
-        message.error('JSON 格式错误，请检查');
-      } else {
-        message.error('保存配置失败');
-      }
-    }
-  }, [configValue, configModal.processorId, runSaveConfig]);
-
-  /** 关闭配置弹窗 */
-  const handleCloseConfig = useCallback(() => {
-    setConfigModal({ open: false, processorId: '', processorName: '' });
+  /** 选择处理器 */
+  const handleSelectProcessor = useCallback((processorId: string) => {
+    setSelectedProcessorId(processorId);
   }, []);
 
   /** 切换功能筛选 */
   const handleFeatureChange = useCallback(
     (feature: FileProcessorFeature | 'all') => {
       setActiveFeature(feature);
+      // 切换筛选时清空选中
+      setSelectedProcessorId(null);
     },
     [],
   );
@@ -88,20 +80,34 @@ export function useFileProcessor() {
           p.capabilities.some((c) => c.feature === activeFeature),
         );
 
+  // 自动选中第一个处理器
+  useEffect(() => {
+    if (!selectedProcessorId && filteredProcessors.length > 0) {
+      setSelectedProcessorId(filteredProcessors[0].id);
+    }
+  }, [selectedProcessorId, filteredProcessors]);
+
+  /** 当前选中的处理器 */
+  const selectedProcessor = selectedProcessorId
+    ? PRESETS_FILE_PROCESSORS.find((p) => p.id === selectedProcessorId) ?? null
+    : null;
+
   return {
     defaultProcessor,
-    setDefaultProcessor,
     activeFeature,
-    configModal,
-    configValue,
-    setConfigValue,
+    selectedProcessor,
+    selectedProcessorId,
     settingDefault,
-    savingConfig,
     filteredProcessors,
+    availabilities,
+    loadingAvailability,
+    overrides,
+    saveApiKeys,
+    saveCapabilityOverride,
+    saveOptions,
+    getMergedConfig,
     handleSetDefault,
-    handleOpenConfig,
-    handleSaveConfig,
-    handleCloseConfig,
+    handleSelectProcessor,
     handleFeatureChange,
   };
 }

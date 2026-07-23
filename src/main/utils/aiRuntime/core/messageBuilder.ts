@@ -180,6 +180,7 @@ export async function buildMessages(
   const routedUserContent = await resolveAttachments(
     normalizedUserContent,
     routerCapabilities,
+    params.abortSignal,
   );
 
   // info P0-C: 把路由后的本地文件 part 内联为 data URL

@@ -23,8 +23,6 @@ import {
 } from '../../../../apis/aiRuntime/localModel';
 import { IpcMainKey } from '../../../../consts/ipcRenderer';
 
-const POLL_INTERVAL = 2000; // 2秒轮询间隔
-
 const Wrapper = styled.div`
   display: flex;
   flex-direction: column;
@@ -117,7 +115,7 @@ const UnsupportedNotice = styled.div`
   margin-top: 8px;
   padding: 8px 12px;
   border-radius: 6px;
-  ;background: ${Color.Warning}22;
+  background: ${Color.Warning}22;
   color: ${Color.Warning};
   font-size: ${FontSize.Small};
 `;
@@ -170,7 +168,8 @@ export const LocalModelPage: React.FC = () => {
   const [downloadingKinds, setDownloadingKinds] = useState<Set<string>>(
     new Set(),
   );
-  const pollTimers = useRef<Record<string, ReturnType<typeof setInterval>>>({});
+  // 标记正在取消中的模型，防止 IPC 的 error 事件误报为用户可见的失败
+  const cancellingRef = useRef<Record<string, boolean>>({});
 
   // 查询状态
   const [, queryStatus] = useLocalModelStatus();
@@ -197,11 +196,13 @@ export const LocalModelPage: React.FC = () => {
           total?: number;
           file?: string;
         };
+
         // 更新进度百分比
         setModelProgress((prev) => ({
           ...prev,
           [data.model]: data.percent,
         }));
+
         // 更新进度详情（字节数、文件名）
         if (data.loaded != null || data.total != null || data.file != null) {
           setModelProgressDetail((prev) => ({
@@ -213,13 +214,17 @@ export const LocalModelPage: React.FC = () => {
             },
           }));
         }
-        // 如果状态不再是 downloading，更新状态并停止轮询
+
+        // 如果状态不再是 downloading，更新状态并清理下载状态
         if (data.status !== 'downloading') {
+          // 如果用户主动取消中，跳过 IPC 的 error 事件
+          if (cancellingRef.current[data.model] && data.status === 'error') {
+            return;
+          }
           setModelStatuses((prev) => ({
             ...prev,
             [data.model]: data.status,
           }));
-          stopPolling(data.model);
           setDownloadingKinds((prev) => {
             const next = new Set(prev);
             next.delete(data.model);
@@ -236,56 +241,6 @@ export const LocalModelPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 停止轮询
-  const stopPolling = useCallback((kind: string) => {
-    if (pollTimers.current[kind]) {
-      clearInterval(pollTimers.current[kind]);
-      delete pollTimers.current[kind];
-    }
-  }, []);
-
-  // 轮询状态（作为 IPC 的回退检测）
-  const startPolling = useCallback(
-    (kind: string) => {
-      stopPolling(kind);
-      pollTimers.current[kind] = setInterval(async () => {
-        try {
-          const result = await queryStatus({ data: { kind } });
-          const status = result.data?.status ?? '';
-          const progress = result.data?.progress ?? 0;
-          setModelStatuses((prev) => ({ ...prev, [kind]: status }));
-          if (progress > 0) {
-            setModelProgress((prev) => ({ ...prev, [kind]: progress }));
-          }
-          if (status !== 'downloading') {
-            stopPolling(kind);
-            setDownloadingKinds((prev) => {
-              const next = new Set(prev);
-              next.delete(kind);
-              return next;
-            });
-          }
-        } catch {
-          stopPolling(kind);
-          setDownloadingKinds((prev) => {
-            const next = new Set(prev);
-            next.delete(kind);
-            return next;
-          });
-        }
-      }, POLL_INTERVAL);
-    },
-    [queryStatus, stopPolling],
-  );
-
-  // 清理轮询
-  useEffect(() => {
-    const timers = pollTimers.current;
-    return () => {
-      Object.values(timers).forEach(clearInterval);
-    };
-  }, []);
-
   // 初始化时自动查询状态（串行执行，避免 axios-hooks 取消前一个请求）
   useEffect(() => {
     const init = async () => {
@@ -293,7 +248,7 @@ export const LocalModelPage: React.FC = () => {
         try {
           await refreshStatus(model.kind);
         } catch {
-          // 忽略初始化时的错误，轮询机制会后续补上
+          // 忽略初始化时的错误，后续操作会重新获取状态
         }
       }
     };
@@ -301,13 +256,12 @@ export const LocalModelPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 刷新状态（含进度），如果仍在下载中则启动轮询
+  // 刷新状态（含进度）
   const refreshStatus = useCallback(
     async (kind: string) => {
       try {
         const result = await queryStatus({ data: { kind } });
         const status = result.data?.status ?? '';
-        const progress = result.data?.progress ?? 0;
         setModelStatuses((prev) => ({
           ...prev,
           [kind]: status,
@@ -320,12 +274,6 @@ export const LocalModelPage: React.FC = () => {
         }
         if (status === 'downloading') {
           setDownloadingKinds((prev) => new Set(prev).add(kind));
-          startPolling(kind);
-        } else if (progress > 0) {
-          setModelProgress((prev) => ({
-            ...prev,
-            [kind]: progress,
-          }));
         }
       } catch (error: unknown) {
         // CanceledError 是 axios-hooks 取消前一个请求的正常行为，静默忽略
@@ -337,7 +285,7 @@ export const LocalModelPage: React.FC = () => {
         throw error;
       }
     },
-    [queryStatus, startPolling],
+    [queryStatus],
   );
 
   // 下载（非阻塞，后台下载，进度通过 IPC 实时推送）
@@ -347,25 +295,27 @@ export const LocalModelPage: React.FC = () => {
       setModelStatuses((prev) => ({ ...prev, [kind]: 'downloading' }));
       setModelProgress((prev) => ({ ...prev, [kind]: 0 }));
       setModelProgressDetail((prev) => ({ ...prev, [kind]: {} }));
-      // 启动轮询作为状态回退检测
-      startPolling(kind);
       try {
         await downloadModel({ data: { kind } });
       } catch {
         // 后台下载，HTTP 请求等非阻塞，忽略预期内的错误
       }
     },
-    [downloadModel, startPolling],
+    [downloadModel],
   );
 
   // 取消
   const handleCancel = useCallback(
     async (kind: string) => {
-      stopPolling(kind);
+      // 标记为正在取消中，IPC 的 error 事件将被忽略
+      cancellingRef.current[kind] = true;
       await cancelDownload({ data: { kind } });
+      // 调用一次状态查询以获取最新状态
       await refreshStatus(kind);
+      // 取消完成后清除标记
+      cancellingRef.current[kind] = false;
     },
-    [cancelDownload, refreshStatus, stopPolling],
+    [cancelDownload, refreshStatus],
   );
 
   // 删除（含引用保护检查）
@@ -408,7 +358,9 @@ export const LocalModelPage: React.FC = () => {
           if (detail) {
             const parts: string[] = [];
             if (detail.loaded != null && detail.total != null) {
-              parts.push(`${formatBytes(detail.loaded)} / ${formatBytes(detail.total)}`);
+              parts.push(
+                `${formatBytes(detail.loaded)} / ${formatBytes(detail.total)}`,
+              );
             } else if (detail.loaded != null) {
               parts.push(formatBytes(detail.loaded));
             }

@@ -30,20 +30,24 @@ export async function resolveProcessorConfigByFeature(
         `Processor ${processorId} does not support feature ${feature}`,
       );
     }
-    const storeConfig = await AIFileProcessorStore.getDefaultProcessor(feature);
-    const overrides =
-      storeConfig?.processorId === processorId
-        ? JSON.parse(storeConfig.configJson || '{}')
-        : {};
+    const defaultProcessorId = await AIFileProcessorStore.getDefaultProcessor(feature);
+    let overrides: Record<string, unknown> = {};
+    if (defaultProcessorId === processorId) {
+      const override = AIFileProcessorStore.getProcessorOverride(processorId);
+      if (override) {
+        overrides = { ...override };
+      }
+    }
     return { handler, overrides };
   }
 
   // 2. 从 store 读取用户设置的默认处理器
-  const defaultRecord = await AIFileProcessorStore.getDefaultProcessor(feature);
-  if (defaultRecord) {
-    const handler = fileProcessorRegistry.get(defaultRecord.processorId);
+  const defaultProcessorId = await AIFileProcessorStore.getDefaultProcessor(feature);
+  if (defaultProcessorId) {
+    const handler = fileProcessorRegistry.get(defaultProcessorId);
     if (handler?.isAvailable() && handler.supportedFeatures.includes(feature)) {
-      const overrides = JSON.parse(defaultRecord.configJson || '{}');
+      const override = AIFileProcessorStore.getProcessorOverride(defaultProcessorId);
+      const overrides = override ? { ...override } : {};
       return { handler, overrides };
     }
   }
