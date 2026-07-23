@@ -1,0 +1,310 @@
+// info Claude Code Trace Bridge 服务
+// info 功能：启动本地 HTTP 服务器接收 Claude Code SDK 发出的 OTLP telemetry 数据
+// info   - 监听 OTLP endpoint（/v1/traces、/v1/logs 等路径均接收）
+// info   - 仅接受 application/json 和 application/x-ndstream 内容类型
+// info   - 支持 gzip 解压，带 gzip 炸弹防护（Content-Length + 解压后双重校验）
+// info   - 仅在 developer mode 启用时才允许启动
+// info   - 提取 W3C traceparent 头并缓存活跃 trace 上下文
+import http from 'node:http';
+import zlib from 'node:zlib';
+
+import { aiLogger } from '../../../logger';
+
+// info 默认监听端口（0 表示由操作系统自动分配可用端口）
+const DEFAULT_PORT = 0;
+
+// info 默认监听地址（仅本地回环，避免暴露到外网）
+const DEFAULT_HOST = '127.0.0.1';
+
+// info 默认最大 body 字节数（10MB，用于防护 gzip 炸弹和超大请求）
+const DEFAULT_MAX_BODY_BYTES = 10_485_760;
+
+// info 默认 trace 上下文存活时间（30 分钟，超时自动清理）
+const DEFAULT_CONTEXT_TTL_MS = 1_800_000;
+
+// info 允许的内容类型白名单
+const ALLOWED_CONTENT_TYPES = new Set([
+  'application/json',
+  'application/x-ndstream',
+]);
+
+// info W3C traceparent 格式校验正则（version-traceid-spanid-flags）
+const TRACEPARENT_REGEX = /^[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}-[0-9a-f]+$/;
+
+// info Trace 上下文（携带 trace 上下文信息）
+export interface ClaudeCodeTraceContext {
+  // info trace 唯一标识（32 位十六进制）
+  traceId: string;
+  // info span 唯一标识（16 位十六进制）
+  spanId: string;
+  // info 原始 traceparent 字符串
+  traceparent?: string;
+  // info 上下文创建时间戳（毫秒）
+  createdAt: number;
+}
+
+// info Trace Bridge 配置
+export interface TraceBridgeConfig {
+  // info 监听端口（默认 0 自动分配）
+  port?: number;
+  // info 监听地址（默认 127.0.0.1）
+  host?: string;
+  // info 最大 body 字节数（默认 10MB）
+  maxBodyBytes?: number;
+  // info trace 上下文存活时间（毫秒，默认 30 分钟）
+  contextTtlMs?: number;
+}
+
+// info Claude Code Trace Bridge 服务
+// info 提供本地 HTTP 服务器接收 SDK OTLP 数据，并维护活跃 trace 上下文
+export class ClaudeCodeTraceBridgeService {
+  // info HTTP 服务器实例
+  private server: http.Server | null = null;
+
+  // info 监听端口
+  private port: number;
+
+  // info 监听地址
+  private host: string;
+
+  // info 最大 body 字节数
+  private maxBodyBytes: number;
+
+  // info trace 上下文存活时间
+  private contextTtlMs: number;
+
+  // info 活跃的 trace 上下文（traceparent → context）
+  private activeContexts: Map<string, ClaudeCodeTraceContext> = new Map();
+
+  // info trace 数据回调
+  private onTraceData?: (data: unknown) => void;
+
+  // info 构造函数
+  constructor(config?: TraceBridgeConfig) {
+    this.port = config?.port ?? DEFAULT_PORT;
+    this.host = config?.host ?? DEFAULT_HOST;
+    this.maxBodyBytes = config?.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+    this.contextTtlMs = config?.contextTtlMs ?? DEFAULT_CONTEXT_TTL_MS;
+  }
+
+  // info 启动 HTTP 服务器，返回实际监听的端口和主机
+  async start(
+    onTraceData?: (data: unknown) => void,
+  ): Promise<{ port: number; host: string }> {
+    // info developer mode 未启用时拒绝启动
+    if (!this.isTraceModeEnabled()) {
+      aiLogger.warn(
+        '[TraceBridge] Developer mode 未启用，Trace Bridge 服务不会启动',
+      );
+      return { port: this.port, host: this.host };
+    }
+
+    // info 已有服务器在运行则直接返回
+    if (this.server) {
+      return { port: this.port, host: this.host };
+    }
+
+    // info 保存 trace 数据回调
+    this.onTraceData = onTraceData;
+
+    return new Promise<{ port: number; host: string }>((resolve, reject) => {
+      // info 创建 HTTP 服务器
+      const server = http.createServer((req, res) => {
+        // info 异步处理请求，异常不影响服务存活
+        this.handleRequest(req, res).catch((err: unknown) => {
+          aiLogger.error('[TraceBridge] 请求处理异常', err);
+          // info 异常时返回 500
+          if (!res.headersSent) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'internal error' }));
+          }
+        });
+      });
+
+      // info 服务器错误事件处理
+      server.on('error', (err: unknown) => {
+        aiLogger.error('[TraceBridge] 服务器错误', err);
+        reject(err);
+      });
+
+      // info 开始监听指定端口和主机
+      server.listen(this.port, this.host, () => {
+        // info 读取实际监听地址
+        const address = server.address();
+        const actualPort =
+          typeof address === 'object' && address ? address.port : this.port;
+        this.port = actualPort;
+        this.server = server;
+        aiLogger.info(
+          `[TraceBridge] 服务已启动，监听 http://${this.host}:${actualPort}`,
+        );
+        resolve({ port: actualPort, host: this.host });
+      });
+    });
+  }
+
+  // info 停止 HTTP 服务器并清理上下文
+  async stop(): Promise<void> {
+    // info 清理活跃上下文
+    this.activeContexts.clear();
+
+    // info 没有运行中的服务器直接返回
+    if (!this.server) {
+      return;
+    }
+
+    await new Promise<void>((resolve) => {
+      this.server?.close(() => {
+        aiLogger.info('[TraceBridge] 服务已停止');
+        resolve();
+      });
+    });
+
+    this.server = null;
+    this.onTraceData = undefined;
+  }
+
+  // info 判断服务是否正在运行
+  isRunning(): boolean {
+    return this.server !== null && this.server.listening;
+  }
+
+  // info 返回当前监听端口（未启动时为 undefined）
+  getPort(): number | undefined {
+    if (!this.server) {
+      return undefined;
+    }
+    return this.port;
+  }
+
+  // info 获取指定 traceparent 对应的 trace 上下文
+  getTraceContext(
+    traceparent: string,
+  ): ClaudeCodeTraceContext | undefined {
+    // info 顺便清理过期上下文
+    this.sweepExpiredContexts();
+    return this.activeContexts.get(traceparent);
+  }
+
+  // info 返回需要注入到 SDK 环境变量的 trace 配置
+  getTraceEnvVars(): Record<string, string> {
+    // info 基础环境变量（启用实验性 agent teams 和工具搜索）
+    const envVars: Record<string, string> = {
+      CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1',
+      ENABLE_TOOL_SEARCH: 'auto',
+    };
+
+    // info 服务已启动时注入 OTLP endpoint URL
+    if (this.isRunning()) {
+      envVars.OTEL_EXPORTER_OTLP_ENDPOINT = `http://${this.host}:${this.port}`;
+    }
+
+    return envVars;
+  }
+
+  // info 处理单个 HTTP 请求
+  private async handleRequest(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+  ): Promise<void> {
+    // info 读取 Content-Type 并校验白名单
+    const contentType = (req.headers['content-type'] ?? '').toLowerCase();
+    const baseContentType = contentType.split(';')[0].trim();
+    if (!ALLOWED_CONTENT_TYPES.has(baseContentType)) {
+      res.writeHead(415, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'unsupported content type' }));
+      return;
+    }
+
+    // info 读取 Content-Length 并做第一道 gzip 炸弹防护
+    const declaredLength = req.headers['content-length'];
+    if (
+      typeof declaredLength === 'string' &&
+      parseInt(declaredLength, 10) > this.maxBodyBytes
+    ) {
+      res.writeHead(413, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'payload too large' }));
+      return;
+    }
+
+    // info 读取请求 body
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) {
+      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+    }
+    let body: Buffer = Buffer.concat(chunks);
+
+    // info 处理 gzip 编码
+    const contentEncoding = (req.headers['content-encoding'] ?? '').toLowerCase();
+    if (contentEncoding.includes('gzip')) {
+      try {
+        body = zlib.gunzipSync(body);
+      } catch (err: unknown) {
+        aiLogger.warn('[TraceBridge] gzip 解压失败', err);
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'gzip decode failed' }));
+        return;
+      }
+    }
+
+    // info 解压后再做一次大小校验（防止小 Content-Length 的 gzip 炸弹）
+    if (body.length > this.maxBodyBytes) {
+      res.writeHead(413, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'payload too large' }));
+      return;
+    }
+
+    // info 提取 traceparent 头（取数组首个元素）
+    const traceparentHeader = req.headers['traceparent'];
+    const traceparent = Array.isArray(traceparentHeader)
+      ? traceparentHeader[0]
+      : traceparentHeader;
+
+    // info 格式合法时存储上下文
+    if (traceparent && TRACEPARENT_REGEX.test(traceparent)) {
+      const parts = traceparent.split('-');
+      // info parts[0]=traceId, parts[1]=spanId, parts[2]=flags
+      const ctx: ClaudeCodeTraceContext = {
+        traceId: parts[0],
+        spanId: parts[1],
+        traceparent,
+        createdAt: Date.now(),
+      };
+      this.activeContexts.set(traceparent, ctx);
+      // info 存入新上下文后清理过期项
+      this.sweepExpiredContexts();
+    }
+
+    // info 尝试解析 body 为 JSON 并触发回调
+    try {
+      const bodyStr = body.toString('utf8');
+      const parsed = JSON.parse(bodyStr);
+      if (this.onTraceData) {
+        this.onTraceData(parsed);
+      }
+    } catch (err: unknown) {
+      // info JSON 解析失败时仅记录日志，仍然返回 200 避免客户端重试风暴
+      aiLogger.warn('[TraceBridge] body JSON 解析失败', err);
+    }
+
+    // info 返回 200 OK
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+  }
+
+  // info 清理超过 contextTtlMs 的上下文
+  private sweepExpiredContexts(): void {
+    const now = Date.now();
+    for (const [key, ctx] of this.activeContexts) {
+      if (now - ctx.createdAt > this.contextTtlMs) {
+        this.activeContexts.delete(key);
+      }
+    }
+  }
+
+  // info 检查 developer mode 是否启用（非空且非 '0'）
+  private isTraceModeEnabled(): boolean {
+    const flag = process.env.DEVELOPER_MODE;
+    return flag !== undefined && flag !== '' && flag !== '0';
+  }
+}

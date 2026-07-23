@@ -42,6 +42,18 @@ export interface QueryOptionsParams {
   maxTurns?: number;
   // info 最大预算（USD）
   maxBudgetUsd?: number;
+  // info 恢复之前的会话（传入 session_id 实现历史消息续接）
+  resume?: string;
+  // info 结构化输出格式（JSON Schema 约束模型输出）
+  outputFormat?: {
+    type: 'json_schema';
+    json_schema: {
+      name: string;
+      schema: Record<string, unknown>;
+    };
+  };
+  // info stderr 输出回调（SDK 内部诊断信息）
+  stderr?: (data: string) => void;
   // info 额外设置
   extraOptions?: Partial<Options>;
 }
@@ -57,6 +69,9 @@ export function createClaudeCodeQueryOptions(
     abortSignal,
     maxTurns,
     maxBudgetUsd,
+    resume,
+    outputFormat,
+    stderr,
     extraOptions,
   } = params;
 
@@ -71,6 +86,25 @@ export function createClaudeCodeQueryOptions(
       : undefined,
     maxTurns: maxTurns ?? 50,
   };
+
+  // info 会话恢复（resume）— 传入之前会话的 session_id 实现历史消息续接
+  if (resume) {
+    (options as Options & { resume?: string }).resume = resume;
+    logger.info('[ClaudeCodeQueryOptions] 已设置 resume', { resume });
+  }
+
+  // info 结构化输出格式（json_schema）
+  if (outputFormat) {
+    (options as Options & { outputFormat?: unknown }).outputFormat = outputFormat;
+    logger.info('[ClaudeCodeQueryOptions] 已设置 outputFormat', {
+      schemaName: outputFormat.json_schema.name,
+    });
+  }
+
+  // info stderr 回调（SDK 内部诊断信息输出）
+  if (stderr) {
+    (options as Options & { stderr?: (data: string) => void }).stderr = stderr;
+  }
 
   // info MCP 服务器配置
   if (sessionSettings.mcpServers) {
@@ -103,13 +137,26 @@ export function createClaudeCodeQueryOptions(
     Object.assign(options, extraOptions);
   }
 
-  // info 设置 onUpdate 回调处理流式事件
+  // info 设置流式事件回调
+  // info 通过 SDK hooks 的 onUpdate 回调将事件分发到外部监听器
+  // info 注意：主要事件分发由 ClaudeCodeRuntimeDriver.runQueryLoop 内的 streamAdapter 完成
+  // info 此处 callbacks 仅作为补充通知通道（如 onDone/onError 生命周期事件）
   if (callbacks) {
     const { onChunk, onDone, onError } = callbacks;
 
     if (onChunk || onDone || onError) {
       options.hooks = {
         ...options.hooks,
+        // info SDK 的 onUpdate 回调，每次 SDK 消息更新时触发
+        onUpdate: (event: unknown) => {
+          // info 生命周期事件分发（onDone/onError）
+          if (onDone && isStreamCompleteEvent(event)) {
+            onDone();
+          }
+          if (onError && isStreamErrorEvent(event)) {
+            onError(new Error(extractErrorMessage(event)));
+          }
+        },
       };
     }
   }
@@ -140,6 +187,36 @@ function createAbortControllerFromSignal(signal: AbortSignal): AbortController {
   }
 
   return controller;
+}
+
+// info 判断 SDK 事件是否为流完成事件
+// info SDK result 消息的 type === 'result' 表示查询结束
+function isStreamCompleteEvent(event: unknown): boolean {
+  if (typeof event !== 'object' || event === null) {
+    return false;
+  }
+  return (event as { type?: string }).type === 'result';
+}
+
+// info 判断 SDK 事件是否为流错误事件
+function isStreamErrorEvent(event: unknown): boolean {
+  if (typeof event !== 'object' || event === null) {
+    return false;
+  }
+  const evt = event as { type?: string; subtype?: string };
+  return evt.type === 'result' && evt.subtype === 'error_during_execution';
+}
+
+// info 从 SDK 事件中提取错误消息
+function extractErrorMessage(event: unknown): string {
+  if (typeof event !== 'object' || event === null) {
+    return '未知错误';
+  }
+  const evt = event as { errors?: string[]; subtype?: string };
+  if (evt.errors && evt.errors.length > 0) {
+    return evt.errors.join('; ');
+  }
+  return evt.subtype ?? '未知错误';
 }
 
 // info 清理会话（终止 SDK 查询资源）

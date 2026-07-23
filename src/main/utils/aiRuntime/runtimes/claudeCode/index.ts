@@ -27,4 +27,5 @@ export { toolApprovalRegistry } from './ToolApprovalRegistry';
 export type { DispatchDecision } from './ToolApprovalRegistry';
 
 // info 工具定义
-export { listAgentToolDefinitions, buildToolPolicy, createCanUseToolCallback } from './agentTools';
+export { listAgentToolDefinitions, buildToolPolicy, createCanUseToolCallback, buildPreToolUseHooks } from './agentTools';
+export type { PreToolUseHook } from './agentTools';

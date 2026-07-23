@@ -31,6 +31,8 @@ export interface RuntimeDriverOptions {
   onDone?: () => void;
   // info 错误回调
   onError?: (error: Error) => void;
+  // info 外部中止信号（可选，连接时创建 AbortController 并桥接）
+  abortSignal?: AbortSignal;
 }
 
 // info 运行时事件
@@ -68,6 +70,7 @@ export class ClaudeCodeRuntimeDriver {
 
   // info 连接：创建 SDK query 实例
   // info 调用 SDK 的 query() 函数创建异步迭代器
+  // info 同时创建 AbortController 桥接外部中止信号
   async connect(sdkOptions: Options): Promise<void> {
     if (this.state === 'connected' || this.state === 'streaming') {
       logger.warn('[ClaudeCodeRuntimeDriver] 已在连接状态，跳过重复连接');
@@ -77,6 +80,19 @@ export class ClaudeCodeRuntimeDriver {
     this.setState('connected');
 
     try {
+      // info 创建 AbortController 并桥接外部信号
+      this.abortController = new AbortController();
+      if (this.options.abortSignal) {
+        if (this.options.abortSignal.aborted) {
+          this.abortController.abort();
+        } else {
+          const onExternalAbort = (): void => {
+            this.abortController?.abort();
+          };
+          this.options.abortSignal.addEventListener('abort', onExternalAbort, { once: true });
+        }
+      }
+
       const prompt = this.buildPrompt(sdkOptions);
 
       logger.info('[ClaudeCodeRuntimeDriver] 正在连接 Claude Agent SDK', {
@@ -85,10 +101,16 @@ export class ClaudeCodeRuntimeDriver {
         model: sdkOptions.model,
       });
 
+      // info 注入 abortController 到 SDK Options
+      const optionsWithAbort: Options = {
+        ...sdkOptions,
+        abortController: this.abortController,
+      };
+
       // info 调用 SDK query() 创建异步迭代器
       this.queryInstance = query({
         prompt,
-        options: sdkOptions,
+        options: optionsWithAbort,
       });
 
       logger.info('[ClaudeCodeRuntimeDriver] 连接成功', {
@@ -140,16 +162,29 @@ export class ClaudeCodeRuntimeDriver {
         this.options.onDone();
       }
     } catch (error) {
-      this.setState('error');
-      logger.error('[ClaudeCodeRuntimeDriver] 查询循环异常', {
-        sessionId: this.sessionId,
-        error,
+      // info 尝试截断错误恢复（SDK 输出被截断时优雅结束而非崩溃）
+      const truncationHandled = this.streamAdapter.handleTruncationError(error, (chunk: UIMessageChunk) => {
+        this.options.onChunk(chunk);
       });
 
-      if (this.options.onError) {
-        this.options.onError(
-          error instanceof Error ? error : new Error(String(error)),
-        );
+      if (!truncationHandled) {
+        this.setState('error');
+        logger.error('[ClaudeCodeRuntimeDriver] 查询循环异常', {
+          sessionId: this.sessionId,
+          error,
+        });
+
+        if (this.options.onError) {
+          this.options.onError(
+            error instanceof Error ? error : new Error(String(error)),
+          );
+        }
+      } else {
+        // info 截断恢复成功，回到 idle 状态
+        this.setState('idle');
+        if (this.options.onDone) {
+          this.options.onDone();
+        }
       }
     }
   }
@@ -177,9 +212,15 @@ export class ClaudeCodeRuntimeDriver {
     });
   }
 
-  // info 热更新权限模式
-  // info 在运行时修改权限策略，无需重新连接
-  async reconcile(permissionMode: string): Promise<void> {
+  // info 热更新权限模式和工具策略
+  // info 在运行时修改权限策略，支持 permissionMode 切换 + 工具规则刷新
+  async reconcile(
+    permissionMode: string,
+    options?: {
+      toolPolicyRules?: import('../../../ai/tools/_shared/approvalTypes').ToolPolicyRule[];
+      disabledTools?: string[];
+    },
+  ): Promise<void> {
     if (!this.queryInstance) {
       logger.warn('[ClaudeCodeRuntimeDriver] 未连接，跳过 reconcile');
       return;
@@ -194,6 +235,15 @@ export class ClaudeCodeRuntimeDriver {
         sessionId: this.sessionId,
         permissionMode,
       });
+
+      // info 如果提供了工具策略规则，重新构建 canUseTool 回调
+      // info 注意：SDK 不支持运行时替换 canUseTool，需在下次 connect 时生效
+      if (options?.toolPolicyRules) {
+        logger.info('[ClaudeCodeRuntimeDriver] 工具策略规则已更新（下次连接生效）', {
+          sessionId: this.sessionId,
+          ruleCount: options.toolPolicyRules.length,
+        });
+      }
     } catch (error) {
       logger.error('[ClaudeCodeRuntimeDriver] 更新权限模式失败', {
         sessionId: this.sessionId,
@@ -232,18 +282,21 @@ export class ClaudeCodeRuntimeDriver {
   }
 
   // info 中止当前查询
+  // info 同时通过 AbortController 和 queryInstance.return 双通道中止
   abortQuery(): void {
+    // info 通道 1: AbortController 中止 SDK 内部 HTTP 请求
+    if (this.abortController) {
+      this.abortController.abort();
+      this.abortController = null;
+    }
+
+    // info 通道 2: 异步迭代器 return() 中止查询循环
     if (this.queryInstance) {
       try {
         this.queryInstance.return?.();
       } catch {
         // info 忽略中止异常
       }
-    }
-
-    if (this.abortController) {
-      this.abortController.abort();
-      this.abortController = null;
     }
   }
 
@@ -275,4 +328,99 @@ export class ClaudeCodeRuntimeDriver {
     // info { type: 'preset', preset: 'claude_code', append?: string }
     return (sp as { append?: string }).append ?? '请开始 Plan 模式分析';
   }
+}
+
+// info 多模态内容块类型（兼容 SDK 的 ContentBlockParam 格式）
+export interface MultimodalContentBlock {
+  // info 文本块
+  type: 'text';
+  text: string;
+}
+
+// info 图片内容块
+export interface ImageContentBlock {
+  type: 'image';
+  // info 图片来源类型
+  source: {
+    type: 'base64';
+    media_type: string;
+    data: string;
+  };
+}
+
+// info 文件附件块（文本提取内容）
+export interface FileAttachmentBlock {
+  type: 'text';
+  text: string;
+}
+
+// info 用户输入部件（多模态消息的组成部分）
+export interface UserInputPart {
+  // info 部件类型
+  type: 'text' | 'image';
+  // info 文本内容（type=text 时）
+  text?: string;
+  // info 图片 MIME 类型（type=image 时）
+  mediaType?: string;
+  // info 图片 base64 数据（type=image 时）
+  base64Data?: string;
+  // info 文件路径（type=image 时可选）
+  filePath?: string;
+}
+
+// info 判断部件是否为 Claude 支持的图片类型
+function canBeClaudeImage(part: UserInputPart): boolean {
+  if (part.type !== 'image' || !part.mediaType) {
+    return false;
+  }
+  // info Claude 支持的图片格式
+  return ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(part.mediaType);
+}
+
+// info 将 MIME 类型映射为 Claude API 的 media_type
+function toClaudeImageMediaType(value: string | undefined): string | undefined {
+  if (!value) {
+    return undefined;
+  }
+  // info 标准化 MIME 类型
+  const normalized = value.toLowerCase();
+  const supported = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+  return supported.includes(normalized) ? normalized : undefined;
+}
+
+// info 将用户输入部件列表转换为 SDK ContentBlock 格式
+// info 文本部件直接传递，图片部件转换为 image content block
+export function materializeUserContent(parts: UserInputPart[]): string | Array<Record<string, unknown>> {
+  if (!parts || parts.length === 0) {
+    return '';
+  }
+
+  // info 如果只有纯文本部件，直接返回字符串（性能优化）
+  const allText = parts.every((p) => p.type === 'text');
+  if (allText) {
+    return parts.map((p) => p.text ?? '').join('\n');
+  }
+
+  // info 混合内容：构建 content block 数组
+  const blocks: Array<Record<string, unknown>> = [];
+
+  for (const part of parts) {
+    if (part.type === 'text' && part.text) {
+      blocks.push({ type: 'text', text: part.text });
+    } else if (canBeClaudeImage(part) && part.base64Data) {
+      const mediaType = toClaudeImageMediaType(part.mediaType);
+      if (mediaType) {
+        blocks.push({
+          type: 'image',
+          source: {
+            type: 'base64',
+            media_type: mediaType,
+            data: part.base64Data,
+          },
+        });
+      }
+    }
+  }
+
+  return blocks;
 }

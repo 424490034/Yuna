@@ -110,6 +110,7 @@ export class ClaudeCodeAgent {
       onChunk: callbacks.onChunk!,
       onDone: callbacks.onDone,
       onError: callbacks.onError,
+      abortSignal,
     });
 
     // info 4. 构建 SDK Query Options
@@ -179,9 +180,16 @@ export class ClaudeCodeAgent {
   }
 
   // info 热更新权限模式
-  async reconcile(permissionMode: string): Promise<void> {
+  // info 支持运行时切换 permissionMode 和刷新工具策略规则
+  async reconcile(
+    permissionMode: string,
+    options?: {
+      toolPolicyRules?: import('../../../ai/tools/_shared/approvalTypes').ToolPolicyRule[];
+      disabledTools?: string[];
+    },
+  ): Promise<void> {
     if (this.driver) {
-      await this.driver.reconcile(permissionMode);
+      await this.driver.reconcile(permissionMode, options);
     }
   }
 
