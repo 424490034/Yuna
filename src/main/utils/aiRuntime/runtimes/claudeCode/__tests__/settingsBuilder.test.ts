@@ -145,7 +145,7 @@ describe('buildSystemPrompt 系统提示词', () => {
   // info 测试用例 2: 自定义指令追加
   it('传入自定义指令时追加到基础提示词', () => {
     const customInstruction = '使用中文回答';
-    const prompt = buildSystemPrompt(customInstruction);
+    const prompt = buildSystemPrompt({ planModeInstructions: customInstruction });
 
     expect(prompt).toContain('自定义指令');
     expect(prompt).toContain(customInstruction);
@@ -176,5 +176,167 @@ describe('buildToolPermissions 工具权限', () => {
     ];
 
     expect(() => buildToolPermissions('plan', customRules)).not.toThrow();
+  });
+});
+
+// info AC-05: getLanguageInstruction 语言指令获取
+describe('getLanguageInstruction 语言指令', () => {
+  // info 测试用例 1: 中文精确匹配
+  it('zh-CN 返回中文指令', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { getLanguageInstruction } = require('../settingsBuilder');
+    const instruction = getLanguageInstruction('zh-CN');
+    expect(instruction).toContain('中文');
+  });
+
+  // info 测试用例 2: 英文精确匹配
+  it('en-US 返回英文指令', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { getLanguageInstruction } = require('../settingsBuilder');
+    const instruction = getLanguageInstruction('en-US');
+    expect(instruction).toContain('English');
+  });
+
+  // info 测试用例 3: 前缀匹配（zh 匹配 zh-CN）
+  it('zh 前缀匹配返回中文指令', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { getLanguageInstruction } = require('../settingsBuilder');
+    const instruction = getLanguageInstruction('zh');
+    expect(instruction).toContain('中文');
+  });
+
+  // info 测试用例 4: 未知语言返回 undefined
+  it('未知语言返回 undefined', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { getLanguageInstruction } = require('../settingsBuilder');
+    const instruction = getLanguageInstruction('fr-FR');
+    expect(instruction).toBeUndefined();
+  });
+
+  // info 测试用例 5: 空字符串返回 undefined
+  it('空字符串返回 undefined', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { getLanguageInstruction } = require('../settingsBuilder');
+    const instruction = getLanguageInstruction('');
+    expect(instruction).toBeUndefined();
+  });
+});
+
+// info AC-06: buildRuntimeContext 运行时上下文构建
+describe('buildRuntimeContext 运行时上下文', () => {
+  // info 测试用例 1: 返回包含平台信息的上下文
+  it('返回包含平台信息的上下文', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { buildRuntimeContext } = require('../settingsBuilder');
+    const context = buildRuntimeContext();
+    expect(context).toBeDefined();
+    expect(context).toContain('运行时环境');
+    expect(context).toContain('平台');
+  });
+
+  // info 测试用例 2: 包含 Node.js 或平台信息
+  it('包含 Node.js 路径或平台信息', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { buildRuntimeContext } = require('../settingsBuilder');
+    const context = buildRuntimeContext();
+    expect(context).toBeDefined();
+    // info 至少包含平台信息
+    expect(context).toContain(process.platform);
+  });
+});
+
+// info AC-07: buildSkillWhitelist 技能白名单构建
+describe('buildSkillWhitelist 技能白名单', () => {
+  // info 测试用例 1: 有效技能列表返回白名单
+  it('有效技能列表返回白名单', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { buildSkillWhitelist } = require('../settingsBuilder');
+    const whitelist = buildSkillWhitelist(['skill1', 'skill2']);
+    expect(whitelist).toEqual(['skill1', 'skill2']);
+  });
+
+  // info 测试用例 2: 空列表返回 undefined（不限制）
+  it('空列表返回 undefined', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { buildSkillWhitelist } = require('../settingsBuilder');
+    expect(buildSkillWhitelist([])).toBeUndefined();
+  });
+
+  // info 测试用例 3: undefined 返回 undefined
+  it('undefined 返回 undefined', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { buildSkillWhitelist } = require('../settingsBuilder');
+    expect(buildSkillWhitelist(undefined)).toBeUndefined();
+  });
+
+  // info 测试用例 4: 过滤空字符串和无效条目
+  it('过滤空字符串和无效条目', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { buildSkillWhitelist } = require('../settingsBuilder');
+    const whitelist = buildSkillWhitelist(['valid', '', '  ', undefined as unknown as string]);
+    expect(whitelist).toEqual(['valid']);
+  });
+});
+
+// info AC-08: workspacePathErrorMessage 工作区路径错误消息
+describe('workspacePathErrorMessage 工作区路径错误消息', () => {
+  // info 测试用例 1: 返回包含路径和原因的提示
+  it('返回包含路径和原因的提示', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { workspacePathErrorMessage } = require('../settingsBuilder');
+    const msg = workspacePathErrorMessage('/invalid/path', '路径不存在');
+    expect(msg).toContain('/invalid/path');
+    expect(msg).toContain('路径不存在');
+  });
+});
+
+// info AC-09: isPathWithinWorkspace 路径是否在工作区内
+describe('isPathWithinWorkspace 路径在工作区内', () => {
+  // info 测试用例 1: 路径在工作区内返回 true
+  it('路径在工作区内返回 true', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { isPathWithinWorkspace } = require('../settingsBuilder');
+    // info 使用当前工作目录作为根
+    const cwd = process.cwd();
+    const result = isPathWithinWorkspace(cwd, cwd);
+    expect(result).toBe(true);
+  });
+
+  // info 测试用例 2: 路径在工作区外返回 false
+  it('路径在工作区外返回 false', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { isPathWithinWorkspace } = require('../settingsBuilder');
+    // info 使用当前工作目录下的子目录作为根
+    const cwd = process.cwd();
+    const outsidePath = 'C:\\' + '\\..\\..\\..\\etc'; // 故意逃逸
+    const result = isPathWithinWorkspace(outsidePath, cwd);
+    expect(result).toBe(false);
+  });
+});
+
+// info AC-10: assertSystemWorkspacePath 工作目录断言
+describe('assertSystemWorkspacePath 工作目录断言', () => {
+  // info 测试用例 1: 有效路径不抛出异常
+  it('有效路径不抛出异常', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { assertSystemWorkspacePath } = require('../settingsBuilder');
+    // info 使用当前工作目录（应该存在且非根）
+    expect(() => assertSystemWorkspacePath(process.cwd())).not.toThrow();
+  });
+
+  // info 测试用例 2: 空路径抛出异常
+  it('空路径抛出异常', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { assertSystemWorkspacePath } = require('../settingsBuilder');
+    expect(() => assertSystemWorkspacePath('')).toThrow();
+    expect(() => assertSystemWorkspacePath('   ')).toThrow();
+  });
+
+  // info 测试用例 3: 不存在的路径抛出异常
+  it('不存在的路径抛出异常', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { assertSystemWorkspacePath } = require('../settingsBuilder');
+    const nonExistentPath = 'C:\\__non_existent_path_12345__';
+    expect(() => assertSystemWorkspacePath(nonExistentPath)).toThrow();
   });
 });

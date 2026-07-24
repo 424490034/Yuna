@@ -410,3 +410,48 @@ export function claudeUserFacingTools(): string[] {
 export function isMcpTool(toolName: string): boolean {
   return toolName.startsWith('mcp__')
 }
+
+// info MCP 工具标签映射
+// info 为 MCP 线工具名（mcp__server__wire）提供友好标签，用于 UI 展示
+export const MCP_TOOL_LABELS: Record<string, string> = {
+  'mcp__cherry-tools__web_search': '互联网搜索',
+  'mcp__cherry-tools__web_fetch': '网页抓取',
+  'mcp__cherry-tools__kb_search': '知识库搜索',
+  'mcp__cherry-tools__kb_read': '知识库读取',
+  'mcp__cherry-tools__kb_list': '知识库列表',
+  'mcp__cherry-tools__kb_manage': '知识库管理',
+  'mcp__cherry-tools__report_artifacts': '报告制品',
+  'mcp__cherry-tools__cron': '定时任务',
+  'mcp__cherry-tools__notify': '通知',
+  'mcp__cherry-tools__config': '配置管理',
+  'mcp__agent-memory__memory_search': '记忆搜索',
+  'mcp__agent-memory__memory_save': '记忆保存',
+  'mcp__agent-memory__memory_list': '记忆列表',
+  'mcp__agent-memory__memory_delete': '记忆删除',
+  'mcp__agent-memory__knowledge_search': '知识搜索',
+  'mcp__agent-memory__knowledge_list': '知识列表',
+  'mcp__agent-memory__knowledge_read': '知识读取',
+  'mcp__agent-memory__knowledge_manage': '知识管理',
+  'mcp__assistant__navigate': '导航',
+  'mcp__assistant__diagnose': '诊断',
+}
+
+// info 获取 MCP 工具的友好标签
+// info 如果未找到标签映射，返回原始工具名
+export function getMcpToolLabel(toolName: string): string {
+  return MCP_TOOL_LABELS[toolName] ?? toolName
+}
+
+// info 为工具描述符列表添加友好标签
+// info 遍历工具描述符，为 MCP 工具添加 displayLabel 字段
+export function labelMcpToolDescriptors<T extends { name: string }>(
+  descriptors: T[],
+): Array<T & { displayLabel?: string }> {
+  return descriptors.map((desc) => {
+    const label = getMcpToolLabel(desc.name)
+    if (label !== desc.name) {
+      return { ...desc, displayLabel: label }
+    }
+    return desc
+  })
+}

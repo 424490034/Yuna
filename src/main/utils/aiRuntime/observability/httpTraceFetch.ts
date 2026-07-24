@@ -12,7 +12,12 @@
 // info  - 响应流 tee 分流捕获（sdkBranch 给 SDK 用，captureBranch 后台累积用于 span）
 // info  - 任何 trace 路径异常都不影响真实请求（fallback 到 untraced fetch）
 import type { FetchFunction } from '@ai-sdk/provider-utils';
-import { context, SpanStatusCode, trace, type Tracer } from '@opentelemetry/api';
+import {
+  context,
+  SpanStatusCode,
+  trace,
+  type Tracer,
+} from '@opentelemetry/api';
 
 import { aiLogger } from '../../logger';
 import { TRACER_NAME } from './constants';
@@ -77,7 +82,7 @@ export interface HttpTraceOptions {
 export function createHttpTraceFetch(
   innerFetch: FetchFunction,
   opts: HttpTraceOptions,
-): FetchFunction {
+): (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> {
   const tracer = opts.tracer ?? trace.getTracer(TRACER_NAME);
   const maxBodyBytes = opts.maxBodyBytes ?? MAX_BODY_BYTES;
 
@@ -134,7 +139,8 @@ export function createHttpTraceFetch(
     );
     // info response.url 在 redirect 后不一定有值
     // info 但有时会带和请求 url 相同的 ?key=/userinfo 等敏感信息，也需要脱敏
-    if (response.url) span.setAttribute('http.response.url', redactUrl(response.url));
+    if (response.url)
+      span.setAttribute('http.response.url', redactUrl(response.url));
 
     // info 无 body（GET/HEAD/204）→ 无需 tee，立即结束 span
     if (!response.body) {
@@ -256,7 +262,9 @@ function readRequestBody(
   // info LLM 请求发送 JSON 字符串
   // info 非 string body（streams/FormData/Blob）无法同步读取 → 跳过
   if (typeof body !== 'string') return undefined;
-  return body.length <= maxBytes ? parseJsonMaybe(body) : truncate(body, maxBytes);
+  return body.length <= maxBytes
+    ? parseJsonMaybe(body)
+    : truncate(body, maxBytes);
 }
 
 /** Coerce a captured body to the string an OTel attribute requires. */
@@ -300,7 +308,8 @@ function headersToRecord(
   } else if (Array.isArray(headers)) {
     for (const [key, value] of headers) out[key] = value;
   } else {
-    for (const [key, value] of Object.entries(headers)) out[key] = String(value);
+    for (const [key, value] of Object.entries(headers))
+      out[key] = String(value);
   }
   return out;
 }
@@ -335,10 +344,7 @@ function redactUrl(rawUrl: string): string {
   }
 }
 
-function normalizeMethod(
-  input: RequestInfo | URL,
-  init?: RequestInit,
-): string {
+function normalizeMethod(input: RequestInfo | URL, init?: RequestInit): string {
   const method =
     init?.method ??
     (input instanceof Request ? input.method : undefined) ??

@@ -60,9 +60,41 @@ class McpClientRuntimeClass {
   // info 工具列表变更回调（由 McpService 注册，通知 ToolRegistry 同步）
   private onToolListChangedCallback: ((serverId: string) => void) | null = null;
 
-  // info 注册工具列表变更回调
+  // info 多监听器支持（SDK 桥接等订阅者）
+  private toolListChangedListeners: Array<(serverId: string) => void> = [];
+
+  // info 注册工具列表变更回调（单监听器，向后兼容）
   setOnToolListChanged(callback: (serverId: string) => void): void {
     this.onToolListChangedCallback = callback;
+  }
+
+  // info 订阅工具列表变更事件（多监听器）
+  onToolListChanged(listener: (serverId: string) => void): () => void {
+    this.toolListChangedListeners.push(listener);
+    // info 返回取消订阅函数
+    return () => {
+      const index = this.toolListChangedListeners.indexOf(listener);
+      if (index !== -1) {
+        this.toolListChangedListeners.splice(index, 1);
+      }
+    };
+  }
+
+  // info 触发工具列表变更通知
+  private notifyToolListChanged(serverId: string): void {
+    // info 通知单监听器（向后兼容）
+    this.onToolListChangedCallback?.(serverId);
+    // info 通知多监听器
+    for (const listener of this.toolListChangedListeners) {
+      try {
+        listener(serverId);
+      } catch (error) {
+        aiLogger.error('[McpClientRuntime] 工具列表变更监听器异常', {
+          serverId,
+          error: String(error),
+        });
+      }
+    }
   }
 
   getRuntimeInfo(serverId: string): McpServerRuntimeInfo {
@@ -386,7 +418,7 @@ class McpClientRuntimeClass {
             serverName: managed.config.name,
           }));
           // info 通知 ToolRegistry 同步
-          this.onToolListChangedCallback?.(serverId);
+          this.notifyToolListChanged(serverId);
         } catch { /* 静默处理 */ }
       }
     });

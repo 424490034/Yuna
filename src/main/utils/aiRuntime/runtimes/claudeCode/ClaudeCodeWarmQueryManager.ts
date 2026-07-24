@@ -20,9 +20,6 @@ const DEFAULT_MAX_POOL_SIZE = 5;
 // info 清理定时器间隔（60 秒）
 const SWEEP_INTERVAL_MS = 60_000;
 
-// info 系统提示词签名的最大截取长度
-const SYSTEM_PROMPT_SIGNATURE_LIMIT = 100;
-
 // info 预热查询请求（描述一个预热查询的输入参数）
 export interface WarmQueryRequest {
   // info SDK Options 的序列化签名（用于匹配预热实例）
@@ -231,6 +228,37 @@ export class ClaudeCodeWarmQueryManager {
     return this.pool.size;
   }
 
+  // info 获取池统计信息
+  getStats(): { poolSize: number; maxPoolSize: number } {
+    return {
+      poolSize: this.pool.size,
+      maxPoolSize: this.maxPoolSize,
+    };
+  }
+
+  // info 获取所有预热的会话 ID 列表
+  // info 用于判断哪些会话的预热实例需要清理（如文件扫描时）
+  getWarmAgentSessionIds(): string[] {
+    return Array.from(this.pool.keys());
+  }
+
+  // info 按会话 ID 预热
+  // info 代理到 prewarm()，使用 sessionId 作为签名
+  // info 用于 onSessionIdle 回调，在会话空闲时自动预热
+  async prewarmAgentSession(sessionId: string, sdkOptions: Options): Promise<boolean> {
+    const signature = createClaudeCodeWarmQuerySignature(sdkOptions);
+    return this.prewarm({ sdkOptionsSignature: signature, sdkOptions });
+  }
+
+  // info 按会话 ID 关闭预热实例
+  // info 代理到 close()，使用 sessionId 查找
+  // info 用于清理特定会话的预热资源
+  closeAgentSessionWarm(sessionId: string): void {
+    if (this.pool.has(sessionId)) {
+      this.close(sessionId);
+    }
+  }
+
   // info 销毁管理器
   // info 关闭所有实例并停止清理定时器
   destroy(): void {
@@ -315,47 +343,78 @@ function extractPrewarmPrompt(sdkOptions: Options): string {
   return (sp as { append?: string }).append ?? '';
 }
 
-// info 根据关键 Options 字段生成预热签名
-// info 提取影响会话行为的关键字段并序列化
-// info 剥离不可序列化字段（canUseTool / hooks / abortController）避免循环引用
-export function createClaudeCodeWarmQuerySignature(options: Options): string {
-  // info 提取签名用的关键字段
-  const signaturePayload = {
-    cwd: options.cwd,
-    model: options.model,
-    permissionMode: options.permissionMode,
-    // info systemPrompt 截取前 100 字符，避免签名过长
-    systemPrompt: truncateSystemPromptForSignature(options.systemPrompt),
-    maxTurns: options.maxTurns,
-  };
+// info ============ 增强签名工具 ============
 
-  return JSON.stringify(signaturePayload);
+// info 深度规范化对象用于签名
+// info 移除 undefined 值、排序键、处理函数和循环引用
+function normalizeForSignature(value: unknown, seen = new WeakSet<object>()): unknown {
+  if (value === undefined) return undefined;
+  if (value === null || typeof value !== 'object') {
+    return typeof value === 'function' ? '[function]' : value;
+  }
+  if (typeof value === 'function') return '[function]';
+  if (seen.has(value)) return '[circular]';
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    return value.map((item) => normalizeForSignature(item, seen));
+  }
+
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, item]) => item !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b));
+
+  return Object.fromEntries(entries.map(([key, item]) => [key, normalizeForSignature(item, seen)]));
 }
 
-// info 截取 systemPrompt 用于签名
-// info 支持 string / string[] / preset 对象三种形态
-function truncateSystemPromptForSignature(
-  systemPrompt: Options['systemPrompt'],
+// info 认证环境变量键名列表
+// info 这些键的值在签名前会被剥离，避免密钥轮换导致签名不匹配
+const CREDENTIAL_ENV_KEYS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'] as const;
+
+// info 替换 MCP 服务器中的 live instance 为稳定描述符
+// info 避免循环引用导致 JSON.stringify 失败
+function sanitizeMcpServersForSignature(mcpServers: Options['mcpServers']): unknown {
+  if (!mcpServers || typeof mcpServers !== 'object') return mcpServers;
+
+  const sanitized: Record<string, unknown> = {};
+  for (const [key, config] of Object.entries(mcpServers)) {
+    if (config && typeof config === 'object' && 'instance' in config) {
+      const rest = { ...(config as Record<string, unknown>) };
+      delete rest.instance;
+      sanitized[key] = rest;
+    } else {
+      sanitized[key] = config;
+    }
+  }
+  return sanitized;
+}
+
+// info 剥离认证环境变量（不修改原对象）
+// info 确保密钥轮换不影响签名匹配
+function stripCredentialEnvForSignature(options: Options): Options {
+  const env = options.env;
+  if (!env || !CREDENTIAL_ENV_KEYS.some((key) => key in env)) return options;
+
+  const cleanedEnv = { ...env };
+  for (const key of CREDENTIAL_ENV_KEYS) delete cleanedEnv[key];
+  return { ...options, env: cleanedEnv };
+}
+
+// info 创建增强版预热签名（含凭证指纹）
+// info 剥离认证环境变量 + 清除 MCP 实例循环引用 + 深度规范化
+export function createClaudeCodeWarmQuerySignature(
+  options: Options,
+  credentialsFingerprint?: string,
 ): string {
-  if (!systemPrompt) {
-    return '';
-  }
+  const stripped = stripCredentialEnvForSignature(stripWarmQueryOptions(options));
+  const signatureSource = stripped.mcpServers
+    ? { ...stripped, mcpServers: sanitizeMcpServersForSignature(stripped.mcpServers) }
+    : stripped;
 
-  let text: string;
-
-  if (typeof systemPrompt === 'string') {
-    text = systemPrompt;
-  } else if (Array.isArray(systemPrompt)) {
-    text = systemPrompt.join('\n');
-  } else {
-    // info preset 类型：仅取 append 字段参与签名
-    text = (systemPrompt as { append?: string }).append ?? '';
-  }
-
-  // info 截取前 100 字符
-  return text.length > SYSTEM_PROMPT_SIGNATURE_LIMIT
-    ? text.slice(0, SYSTEM_PROMPT_SIGNATURE_LIMIT)
-    : text;
+  return JSON.stringify({
+    options: normalizeForSignature(signatureSource),
+    credentials: credentialsFingerprint ?? null,
+  });
 }
 
 // info 从 Options 中移除不适合预热的字段

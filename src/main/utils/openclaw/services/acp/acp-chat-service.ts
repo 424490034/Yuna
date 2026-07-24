@@ -694,7 +694,7 @@ export class AcpChatService {
 
     const input = Writable.toWeb(child.stdin) as WritableStream<Uint8Array>;
     const output = filterAcpStdoutDiagnostics(
-      Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
+      Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>,
     );
     const stream = ndJsonStream(input, output);
     return new ClientSideConnection(() => this.client, stream);

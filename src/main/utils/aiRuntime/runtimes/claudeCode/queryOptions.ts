@@ -95,7 +95,7 @@ export function createClaudeCodeQueryOptions(
 
   // info 结构化输出格式（json_schema）
   if (outputFormat) {
-    (options as Options & { outputFormat?: unknown }).outputFormat = outputFormat;
+    (options as Record<string, unknown>).outputFormat = outputFormat;
     logger.info('[ClaudeCodeQueryOptions] 已设置 outputFormat', {
       schemaName: outputFormat.json_schema.name,
     });
@@ -147,16 +147,16 @@ export function createClaudeCodeQueryOptions(
     if (onChunk || onDone || onError) {
       options.hooks = {
         ...options.hooks,
-        // info SDK 的 onUpdate 回调，每次 SDK 消息更新时触发
-        onUpdate: (event: unknown) => {
-          // info 生命周期事件分发（onDone/onError）
-          if (onDone && isStreamCompleteEvent(event)) {
-            onDone();
-          }
-          if (onError && isStreamErrorEvent(event)) {
-            onError(new Error(extractErrorMessage(event)));
-          }
-        },
+      };
+      // info SDK 的 onUpdate 回调，每次 SDK 消息更新时触发
+      (options.hooks as Record<string, unknown>).onUpdate = (event: unknown) => {
+        // info 生命周期事件分发（onDone/onError）
+        if (onDone && isStreamCompleteEvent(event)) {
+          onDone();
+        }
+        if (onError && isStreamErrorEvent(event)) {
+          onError(new Error(extractErrorMessage(event)));
+        }
       };
     }
   }

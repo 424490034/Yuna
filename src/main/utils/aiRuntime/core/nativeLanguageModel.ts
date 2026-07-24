@@ -215,7 +215,7 @@ export function resolveFetchFn(
 ): FetchFunction {
   // info 第四轮同步：底层 fetch 改用 customFetch（Electron net.fetch）
   // info 让 AI 流量走 Chromium 网络 stack，复用 session 代理（PAC/SOCKS/proxy auth）
-  const baseFetch = customFetch;
+  const baseFetch = customFetch as FetchFunction;
   if (!traceContext) return baseFetch;
 
   // info 预构建 traced fetch — 内部已做错误兜底，不影响真实请求

@@ -24,6 +24,13 @@ interface DependencyRule {
   test: (segment: string) => boolean;
 }
 
+// info 分割链式命令
+// info 使用 &&、||、;、|、\n 分割命令段，避免一个段中的 flag 被错误归因到另一个段
+function splitChainedCommands(command: string): string[] {
+  const segments = command.split(/&&|\|\||;|\||\n/);
+  return segments.map((s) => s.trim()).filter((s) => s.length > 0);
+}
+
 // info 全局安装检测规则集
 // info 每条规则针对一种包管理器的全局安装形式
 const RULES: DependencyRule[] = [
@@ -66,44 +73,30 @@ const RULES: DependencyRule[] = [
   },
 ];
 
-// info 命令链分隔符正则：&&、||、;、换行、管道符
-// info 按这些分隔符将复合命令切分为独立段，逐段检测
-const COMMAND_CHAIN_SPLIT_PATTERN = /&&|\|\||[;\n|]/;
-
-// info 检测命令是否执行全局/共享包安装
-// info 按 &&、||、;、| 分段处理，只检测实际执行全局安装的段
-// info 避免 echo "npm -g" && ls 这类无关段被误判
-// info 返回 true 表示检测到全局安装，应拒绝执行
-export function detectGlobalInstall(command: string): boolean {
+// info 检测是否执行全局安装
+// info 解析 shell 命令段，检测是否执行全局安装
+// info 先分割链式命令，再逐段检测
+export function detectGlobalInstall(command: string): { isGlobalInstall: boolean; reason?: string } {
   // info 空命令直接放行
   if (!command || !command.trim()) {
-    return false;
+    return { isGlobalInstall: false };
   }
 
-  // info 按命令链分隔符切分为独立段
-  const segments = command.split(COMMAND_CHAIN_SPLIT_PATTERN);
+  // info 分割链式命令
+  const segments = splitChainedCommands(command);
 
-  for (const rawSegment of segments) {
-    // info 去除段两端空白
-    const segment = rawSegment.trim();
-
-    // info 跳过空段
-    if (!segment) {
-      continue;
-    }
-
-    // info 对当前段依次应用每条规则
+  for (const segment of segments) {
     for (const rule of RULES) {
       if (rule.test(segment)) {
         logger.warn(
           `[DependencyGuard] 命令段命中全局安装规则: ${rule.name}`,
           { segment },
         );
-        return true;
+        return { isGlobalInstall: true, reason: rule.name };
       }
     }
   }
 
   // info 所有段均为安全的本地安装或无关命令
-  return false;
+  return { isGlobalInstall: false };
 }

@@ -6,6 +6,29 @@
 // info   - 根 span 不自指 parentSpanId
 import { aiLogger } from '../../../logger';
 
+// OTLP SpanKind 数值枚举映射
+export const SPAN_KIND_MAP: Record<number, string> = {
+  0: 'UNSPECIFIED',
+  1: 'INTERNAL',
+  2: 'SERVER',
+  3: 'CLIENT',
+  4: 'PRODUCER',
+  5: 'CONSUMER',
+};
+
+// OTLP StatusCode 数值枚举映射
+export const STATUS_CODE_MAP: Record<number, string> = {
+  0: 'UNSET',
+  1: 'OK',
+  2: 'ERROR',
+};
+
+// 将 Unix 纳秒转换为毫秒
+export function unixNanoToMillis(unixNano: string | number): number {
+  const nano = typeof unixNano === 'string' ? BigInt(unixNano) : BigInt(unixNano);
+  return Number(nano / BigInt(1_000_000));
+}
+
 // info OTLP Span 事件定义
 interface OtlpSpanEvent {
   // info 事件名称
@@ -112,6 +135,19 @@ function readArray(value: unknown): unknown[] | undefined {
   return Array.isArray(value) ? value : undefined;
 }
 
+// info OTLP Span 上下文解析结果
+export interface TraceContextResolver {
+  // info 从 OTLP span 属性中提取 trace context
+  resolve: (attributes: Record<string, unknown>) => {
+    topicId?: string;
+    sessionId?: string;
+    turnId?: string;
+    traceId?: string;
+    modelName?: string;
+    rootSpanId?: string;
+  };
+}
+
 // info Claude Code OTLP 适配器
 // info 将 OTLP JSON 转换为内部 span/log 数据结构
 export class ClaudeCodeOtlpAdapter {
@@ -208,6 +244,102 @@ export class ClaudeCodeOtlpAdapter {
     }
 
     return result;
+  }
+
+  // info 从 OTLP payload 中解析 Span 实体列表
+  // info 遍历 resourceSpans → scopeSpans → spans 层级
+  static spansFromPayload(
+    payload: unknown,
+    resolveTraceContext: TraceContextResolver,
+  ): Array<Record<string, unknown>> {
+    const spans: Array<Record<string, unknown>> = [];
+    const resourceSpans = (payload as Record<string, unknown>)?.resourceSpans as Array<Record<string, unknown>> | undefined;
+    if (!resourceSpans || !Array.isArray(resourceSpans)) {
+      return spans;
+    }
+
+    for (const resourceSpan of resourceSpans) {
+      const resource = resourceSpan.resource as Record<string, unknown> | undefined;
+      const resourceAttrs = this.extractAttributes(resource?.attributes as Array<Record<string, unknown>> | undefined);
+
+      const scopeSpans = resourceSpan.scopeSpans as Array<Record<string, unknown>> | undefined;
+      if (!scopeSpans || !Array.isArray(scopeSpans)) {
+        continue;
+      }
+
+      for (const scopeSpan of scopeSpans) {
+        const scope = scopeSpan.scope as Record<string, unknown> | undefined;
+        const scopeAttrs = this.extractAttributes(scope?.attributes as Array<Record<string, unknown>> | undefined);
+
+        const spanList = scopeSpan.spans as Array<Record<string, unknown>> | undefined;
+        if (!spanList || !Array.isArray(spanList)) {
+          continue;
+        }
+
+        for (const span of spanList) {
+          const spanAttrs = this.extractAttributes(span.attributes as Array<Record<string, unknown>> | undefined);
+          const allAttrs = { ...resourceAttrs, ...scopeAttrs, ...spanAttrs };
+          const traceContext = resolveTraceContext.resolve(allAttrs);
+
+          spans.push({
+            traceId: span.traceId as string,
+            spanId: span.spanId as string,
+            parentSpanId: span.parentSpanId as string | undefined,
+            name: span.name as string,
+            kind: span.kind as number,
+            startTime: span.startTime as string,
+            endTime: span.endTime as string,
+            status: span.status as Record<string, unknown> | undefined,
+            attributes: spanAttrs,
+            resourceAttributes: resourceAttrs,
+            scopeAttributes: scopeAttrs,
+            ...traceContext,
+          });
+        }
+      }
+    }
+
+    return spans;
+  }
+
+  // info 从 OTLP payload 中解析日志事件列表
+  // info 遍历 resourceLogs → scopeLogs → logRecords 层级
+  static logEventsFromPayload(
+    payload: unknown,
+  ): Array<Record<string, unknown>> {
+    const events: Array<Record<string, unknown>> = [];
+    const resourceLogs = (payload as Record<string, unknown>)?.resourceLogs as Array<Record<string, unknown>> | undefined;
+    if (!resourceLogs || !Array.isArray(resourceLogs)) {
+      return events;
+    }
+
+    for (const resourceLog of resourceLogs) {
+      const scopeLogs = resourceLog.scopeLogs as Array<Record<string, unknown>> | undefined;
+      if (!scopeLogs || !Array.isArray(scopeLogs)) {
+        continue;
+      }
+
+      for (const scopeLog of scopeLogs) {
+        const logRecords = scopeLog.logRecords as Array<Record<string, unknown>> | undefined;
+        if (!logRecords || !Array.isArray(logRecords)) {
+          continue;
+        }
+
+        for (const logRecord of logRecords) {
+          const attrs = this.extractAttributes(
+            logRecord.attributes as Array<Record<string, unknown>> | undefined,
+          );
+          events.push({
+            timestamp: logRecord.timeUnixNano as string ?? logRecord.observedTimeUnixNano as string,
+            severity: logRecord.severityText as string ?? (logRecord.severityNumber as number)?.toString(),
+            body: (logRecord.body as Record<string, unknown>)?.stringValue as string ?? '',
+            attributes: attrs,
+          });
+        }
+      }
+    }
+
+    return events;
   }
 
   // info 将单个 OTLP span 转换为内部 SpanEntity
@@ -350,4 +482,131 @@ export class ClaudeCodeOtlpAdapter {
   private isValidTraceId(id: string | undefined): id is string {
     return typeof id === 'string' && /^[0-9a-f]{32}$/.test(id);
   }
+
+  // info 从 OTLP KeyValue 数组提取属性对象
+  // info OTLP 属性格式: [{ key: 'attr_name', value: { stringValue: 'val' } }]
+  private static extractAttributes(
+    attrs: Array<Record<string, unknown>> | undefined,
+  ): Record<string, unknown> {
+    const result: Record<string, unknown> = {};
+    if (!attrs || !Array.isArray(attrs)) {
+      return result;
+    }
+    for (const attr of attrs) {
+      const key = attr.key as string;
+      const value = attr.value as Record<string, unknown> | undefined;
+      if (key && value) {
+        result[key] = value.stringValue ?? value.intValue ?? value.doubleValue ?? value.boolValue ?? value;
+      }
+    }
+    return result;
+  }
+}
+
+// 从 OTLP span 属性中解析 TokenUsage
+// 支持多属性名候选（llm.usage.total_tokens、gen_ai.usage.input_tokens 等）
+export function resolveUsage(attributes?: Record<string, unknown>): {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+} | undefined {
+  if (!attributes) {
+    return undefined;
+  }
+
+  // 输入 token 候选属性名
+  const inputCandidates = ['llm.usage.prompt_tokens', 'gen_ai.usage.input_tokens', 'input_tokens'];
+  // 输出 token 候选属性名
+  const outputCandidates = ['llm.usage.completion_tokens', 'gen_ai.usage.output_tokens', 'output_tokens'];
+  // 总计 token 候选属性名
+  const totalCandidates = ['llm.usage.total_tokens', 'gen_ai.usage.total_tokens', 'total_tokens'];
+
+  let inputTokens: number | undefined;
+  let outputTokens: number | undefined;
+  let totalTokens: number | undefined;
+
+  for (const key of inputCandidates) {
+    const val = attributes[key];
+    if (typeof val === 'number') {
+      inputTokens = val;
+      break;
+    }
+  }
+
+  for (const key of outputCandidates) {
+    const val = attributes[key];
+    if (typeof val === 'number') {
+      outputTokens = val;
+      break;
+    }
+  }
+
+  for (const key of totalCandidates) {
+    const val = attributes[key];
+    if (typeof val === 'number') {
+      totalTokens = val;
+      break;
+    }
+  }
+
+  if (inputTokens === undefined && outputTokens === undefined && totalTokens === undefined) {
+    return undefined;
+  }
+
+  return { inputTokens, outputTokens, totalTokens };
+}
+
+// 根据 span 名称提取 inputs/outputs 属性
+export function resolveContentAttributes(
+  spanName: string,
+  attributes?: Record<string, unknown>,
+): { inputs?: string; outputs?: string } | undefined {
+  if (!attributes) {
+    return undefined;
+  }
+
+  // 根据 span 名称前缀选择提取策略：
+  // - llm.* → gen_ai.prompt / gen_ai.completion
+  // - tool.* → tool.input / tool.output
+  // - retriever.* → retriever.query / retriever.documents
+  // - embedding.* → embedding.input / embedding.embeddings
+  // - 默认 → inputs / outputs
+  if (spanName.startsWith('llm.')) {
+    const prompt = attributes['gen_ai.prompt'];
+    const completion = attributes['gen_ai.completion'];
+    const inputs = typeof prompt === 'string' ? prompt : undefined;
+    const outputs = typeof completion === 'string' ? completion : undefined;
+    return inputs || outputs ? { inputs, outputs } : undefined;
+  }
+
+  if (spanName.startsWith('tool.')) {
+    const toolInput = attributes['tool.input'];
+    const toolOutput = attributes['tool.output'];
+    const inputs = typeof toolInput === 'string' ? toolInput : undefined;
+    const outputs = typeof toolOutput === 'string' ? toolOutput : undefined;
+    return inputs || outputs ? { inputs, outputs } : undefined;
+  }
+
+  if (spanName.startsWith('retriever.')) {
+    const query = attributes['retriever.query'];
+    const documents = attributes['retriever.documents'];
+    const inputs = typeof query === 'string' ? query : undefined;
+    const outputs = typeof documents === 'string' ? documents : undefined;
+    return inputs || outputs ? { inputs, outputs } : undefined;
+  }
+
+  if (spanName.startsWith('embedding.')) {
+    const embInput = attributes['embedding.input'];
+    const embeddings = attributes['embedding.embeddings'];
+    const inputs = typeof embInput === 'string' ? embInput : undefined;
+    const outputs = typeof embeddings === 'string' ? embeddings : undefined;
+    return inputs || outputs ? { inputs, outputs } : undefined;
+  }
+
+  // 默认策略：inputs / outputs
+  const defaultInput = attributes['inputs'];
+  const defaultOutput = attributes['outputs'];
+  const inputs = typeof defaultInput === 'string' ? defaultInput : undefined;
+  const outputs = typeof defaultOutput === 'string' ? defaultOutput : undefined;
+  return inputs || outputs ? { inputs, outputs } : undefined;
 }

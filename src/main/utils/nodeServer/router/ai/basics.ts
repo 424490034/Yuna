@@ -84,6 +84,10 @@ import AISubagentRouter from './subagent';
 
 import * as LocalModelFunc from '../../server/ai/localModel';
 import * as FileProcessingFunc from '../../server/ai/fileProcessing';
+import {
+  prewarmAgentSession as AIAgentSessionPrewarmFunc,
+  closeAgentSessionWarm as AIAgentSessionCloseWarmFunc,
+} from '../../server/ai/agentSession';
 import { NodeIPCServerUrl } from '../../consts/router';
 
 export default {
@@ -307,4 +311,9 @@ export default {
 
   // 聊天附件 OCR（带缓存）
   [NodeIPCServerUrl.OcrProcessChat]: FileProcessingFunc.ocrProcessChat,
+
+  // Agent Session 预热连接
+  [NodeIPCServerUrl.AIAgentSessionPrewarm]: AIAgentSessionPrewarmFunc,
+  // Agent Session 关闭预热连接
+  [NodeIPCServerUrl.AIAgentSessionCloseWarm]: AIAgentSessionCloseWarmFunc,
 };

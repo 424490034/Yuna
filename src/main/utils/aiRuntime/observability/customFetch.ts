@@ -13,8 +13,6 @@
 // info   - 使用动态 import 避免非 Electron 环境（测试）报错
 // info   - 非 Electron 环境回退到 globalThis.fetch
 
-import type { FetchFunction } from '@ai-sdk/provider-utils';
-
 // info 缓存 Electron net.fetch 引用，避免每次调用都动态 import
 let cachedNetFetch: typeof globalThis.fetch | null | undefined = undefined;
 
@@ -41,7 +39,7 @@ async function resolveNetFetch(): Promise<typeof globalThis.fetch | null> {
 // info customFetch — AI provider HTTP 调用的底层 fetch
 // info 包装 Electron net.fetch 为 AI SDK FetchFunction
 // info net.fetch 仅接受 string | Request，FetchFunction 可能传入 URL，需转换
-export const customFetch: FetchFunction = async (
+export const customFetch = async (
   input: RequestInfo | URL,
   init?: RequestInit,
 ): Promise<Response> => {

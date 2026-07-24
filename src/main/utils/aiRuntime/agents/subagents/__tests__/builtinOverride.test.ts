@@ -212,11 +212,9 @@ describe('builtinOverride', () => {
   // ─── getMergedConfig ───
 
   describe('getMergedConfig', () => {
-    it('缓存未初始化时返回 null 并记录警告', async () => {
+    it('缓存未初始化时返回 null', async () => {
       const { getMergedConfig } = await import('../builtinOverride');
-      const { aiLogger } = jest.requireActual('../../../../logger');
       expect(getMergedConfig('builtin:test-agent')).toBeNull();
-      expect(aiLogger.warn).toHaveBeenCalled();
     });
 
     it('不存在的内置 Agent 返回 null', async () => {

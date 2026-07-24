@@ -70,7 +70,7 @@ export function installEventListenerTracking(): void {
     listener: EventListenerOrEventListenerObject | null,
     options?: boolean | AddEventListenerOptions,
   ): void {
-    originalAddEventListener?.call(this, type, listener, options);
+    originalAddEventListener?.call(this, type, listener as EventListener | EventListenerObject, options);
     try {
       const normalizedType = normalizeEventType(type);
       if (!normalizedType || listener == null) return;
@@ -86,7 +86,7 @@ export function installEventListenerTracking(): void {
     listener: EventListenerOrEventListenerObject | null,
     options?: boolean | EventListenerOptions,
   ): void {
-    originalRemoveEventListener?.call(this, type, listener, options);
+    originalRemoveEventListener?.call(this, type, listener as EventListener | EventListenerObject, options);
     try {
       const normalizedType = normalizeEventType(type);
       if (!normalizedType || listener == null) return;

@@ -72,7 +72,10 @@ function getClient() {
       ? trimmedAiUrl
       : `${trimmedAiUrl}/v1`;
   const baseFetch = globalThis.fetch.bind(globalThis);
-  const fetchMiddleware: typeof fetch = async (input, init) => {
+  const fetchMiddleware = async (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ): Promise<Response> => {
     const body = init?.body;
     if (typeof body !== 'string') {
       return baseFetch(input, init);
@@ -106,7 +109,7 @@ function getClient() {
   const openai = createOpenAI({
     baseURL: BASE_URL,
     apiKey,
-    fetch: fetchMiddleware,
+    fetch: fetchMiddleware as typeof fetch,
   });
   return {
     openai,

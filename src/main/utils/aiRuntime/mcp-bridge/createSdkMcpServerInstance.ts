@@ -75,7 +75,8 @@ export async function createSdkMcpServerInstance(mcpId: string): Promise<McpServ
 
   const sdkServer = new McpServer(
     { name: serverConfig.name, version: '0.1.0' },
-    { capabilities: { tools: {}, resources: {}, prompts: {} } },
+    // info listChanged: true 是 SDK 客户端附加重新列表处理器的必要条件
+    { capabilities: { tools: { listChanged: true }, resources: {}, prompts: {} } },
   );
 
   // info 使用底层 Server 设置原始请求处理器
@@ -169,5 +170,58 @@ export async function createSdkMcpServerInstance(mcpId: string): Promise<McpServ
   });
 
   logger.info(`[SdkMcpBridge] Created SDK MCP bridge for "${serverConfig.name}"`);
+
+  // info ============ tools/list_changed 通知订阅 ============
+  // info 当 McpClientRuntime 检测到工具列表变更时，向 SDK 发送 tools/list_changed 通知
+  // info 使 SDK 可以重新 lists 工具并更新其工具缓存
+  let toolsListChangedUnsubscribe: (() => void) | undefined;
+
+  // info 在 oninitialized 后注册订阅（此时 SDK 客户端已准备好接收通知）
+  // info 延迟订阅避免泄漏：如果桥接被构建但从未启动查询，不会产生孤儿订阅
+  const previousOnInitialized = rawServer.oninitialized;
+  rawServer.oninitialized = () => {
+    previousOnInitialized?.();
+
+    // info 避免重复订阅
+    if (toolsListChangedUnsubscribe) {
+      return;
+    }
+
+    toolsListChangedUnsubscribe = McpClientRuntime.onToolListChanged((serverId: string) => {
+      if (serverId !== mcpId) {
+        return;
+      }
+
+      logger.info('[SdkMcpBridge] 工具列表变更，发送 tools/list_changed 通知', {
+        mcpId,
+      });
+
+      // info 向 SDK 客户端发送 tools/list_changed 通知
+      // info "Not connected" 是发射器分发和传输层关闭之间的预期竞态
+      // info 会话正在关闭，无需修复
+      rawServer.sendToolListChanged().catch((error: unknown) => {
+        const errMsg = error instanceof Error ? error.message : String(error);
+        if (errMsg.includes('Not connected')) {
+          logger.debug('[SdkMcpBridge] tools/list_changed 与传输层关闭竞态', { mcpId });
+        } else {
+          logger.error('[SdkMcpBridge] 发送 tools/list_changed 通知失败', {
+            mcpId,
+            error,
+          });
+        }
+      });
+    });
+  };
+
+  // info 在 onclose 中清理订阅，防止泄漏
+  const previousOnClose = rawServer.onclose;
+  rawServer.onclose = () => {
+    previousOnClose?.();
+    if (toolsListChangedUnsubscribe) {
+      toolsListChangedUnsubscribe();
+      toolsListChangedUnsubscribe = undefined;
+    }
+  };
+
   return sdkServer;
 }

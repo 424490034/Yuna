@@ -39,6 +39,51 @@ interface SdkUsage {
   output_tokens?: number;
   cache_creation_input_tokens?: number;
   cache_read_input_tokens?: number;
+  // info 推理 token（如模型支持）
+  reasoning_tokens?: number;
+  // info 输入 token 明细（按缓存状态拆分）
+  input_tokens_detail?: {
+    text_tokens?: number;
+    image_tokens?: number;
+    cached_tokens?: number;
+  };
+}
+
+// info 工具结果内容块类型（SDK 扩展的 tool_result 变体）
+interface ToolResultContentBlock {
+  type: 'tool_result';
+  tool_use_id: string;
+  content: Array<{ type: 'text'; text: string } | { type: 'resource'; resource: Record<string, unknown> }>;
+  is_error?: boolean;
+}
+
+// info MCP 工具结果变体
+interface McpToolResultContent {
+  type: 'mcp_tool_result';
+  server_name: string;
+  tool_name: string;
+  content: Array<{ type: 'text'; text: string }>;
+  is_error?: boolean;
+}
+
+// info 网页搜索工具结果变体
+interface WebSearchToolResultContent {
+  type: 'web_search_tool_result';
+  query: string;
+  results: Array<{ title: string; url: string; snippet: string }>;
+  total_results?: number;
+}
+
+// info 任务事件消息（task_started / task_progress / task_completed）
+interface TaskEventMessage {
+  type: 'task_event';
+  subtype: 'task_started' | 'task_progress' | 'task_completed';
+  taskId?: string;
+  taskName?: string;
+  progress?: number;
+  total?: number;
+  status?: string;
+  result?: string;
 }
 
 // info 转换后的 usage 元数据（兼容 UIMessageChunk 的 message-metadata 格式）
@@ -57,10 +102,37 @@ export interface ConvertedUsage {
   cacheWriteTokens?: number;
 }
 
+// info 工具状态类型
+export interface ToolState {
+  toolCallId: string;
+  toolName: string;
+  serverName?: string;
+  status: 'pending' | 'running' | 'completed' | 'error';
+  input: string;
+  accumulatedInput: string;
+  output?: string;
+  parentToolCallId?: string;
+  parentToolName?: string;
+  startTime: number;
+  endTime?: number;
+  isError?: boolean;
+  subAgentId?: string;
+}
+
 // info 流式适配器选项
 export interface StreamAdapterOptions {
   // info 会话 ID，用于日志追踪
   sessionId?: string;
+  // info MCP 工具元数据映射（fullToolName → { name, description }）
+  // info 用于在日志和 UI 中显示友好的工具名称
+  mcpToolMetadata?: Map<string, { name: string; description: string }>;
+}
+
+// info Claude Code 流式适配器选项（带完整参数）
+// info 扩展 StreamAdapterOptions，提供更严格的类型约束
+export interface ClaudeCodeStreamAdapterOptions {
+  sessionId: string;
+  mcpToolMetadata?: Map<string, { name: string; description: string }>;
 }
 
 // info 块回调
@@ -81,6 +153,7 @@ export function convertClaudeCodeUsage(usage: SdkUsage): ConvertedUsage {
     noCacheTokens: inputTokens,
     cacheReadTokens: cacheRead,
     cacheWriteTokens: cacheWrite,
+    reasoningTokens: usage.reasoning_tokens ?? 0,
   };
 
 }
@@ -161,10 +234,29 @@ export class ClaudeCodeStreamAdapter {
   private accumulatedText = '';
   // info 最近一次 result 的 session_id（用于 resume）
   private lastSessionId: string | undefined;
+  // info 块回调引用（用于驱动复用场景）
+  private chunkCallback: ChunkCallback | null = null;
+
+  // info MCP 工具元数据映射（fullToolName → { name, description }）
+  // info 用于在日志和 UI 中显示友好的工具名称
+  private mcpToolMetadata: Map<string, { name: string; description: string }>;
+
+  // info 工具状态 Map（toolCallId → ToolState）
+  private toolStates: Map<string, ToolState> = new Map();
+
+  // info 多索引 Map
+  // info 按工具名称索引
+  private toolStatesByName: Map<string, Set<string>> = new Map();
+  // info 按父工具调用 ID 索引
+  private toolStatesByParent: Map<string, Set<string>> = new Map();
+
+  // info 事件索引到工具调用 ID 的映射（用于流式事件关联）
+  private toolCallIdByIndex: Map<number, string> = new Map();
 
   constructor(options?: StreamAdapterOptions) {
     this.options = options ?? {};
     this.sid = options?.sessionId ?? 'unknown';
+    this.mcpToolMetadata = options?.mcpToolMetadata ?? new Map();
   }
 
   // info 处理单条 SDK 消息，生成 UIMessageChunk 列表
@@ -189,7 +281,8 @@ export class ClaudeCodeStreamAdapter {
         this.processToolUseSummary(message, onChunk);
         break;
       default:
-        // info 忽略其他类型的消息
+        // info 尝试处理未知消息类型（task_event, tool_result 变体等）
+        this.tryProcessUnknownMessage(message, onChunk);
         break;
     }
   }
@@ -252,8 +345,23 @@ export class ClaudeCodeStreamAdapter {
         }
       } else if (block.type === 'tool_use') {
         // info 工具调用块
-        // info 序列化工具输入并检查大小限制
+        const toolCallId = block.id ?? `tool_${Date.now()}`;
         const inputJson = JSON.stringify(block.input);
+
+        // info 创建工具状态
+        // info 解析 MCP 服务器名称
+        const normalizedName = this.normalizeMcpToolName(block.name);
+        this.addToolState({
+          toolCallId,
+          toolName: normalizedName.toolName,
+          serverName: normalizedName.serverName || undefined,
+          status: 'pending',
+          input: inputJson,
+          accumulatedInput: inputJson,
+          startTime: Date.now(),
+        });
+
+        // info 序列化工具输入并检查大小限制
         if (inputJson.length > MAX_TOOL_INPUT_SIZE) {
           logger.error('[ClaudeCodeStreamAdapter] 工具输入超过大小限制', {
             toolName: block.name,
@@ -273,7 +381,7 @@ export class ClaudeCodeStreamAdapter {
         } else {
           onChunk({
             type: 'tool-call-begin',
-            id: block.id ?? `tool_${Date.now()}`,
+            id: toolCallId,
             toolName: block.name,
             args: inputJson,
           } as unknown as UIMessageChunk);
@@ -322,9 +430,25 @@ export class ClaudeCodeStreamAdapter {
               id: this.reasoningBlockId,
             } as UIMessageChunk);
           } else if (block.type === 'tool_use') {
+            const toolCallId = block.id ?? `tool_${event.index ?? Date.now()}`;
+            // info 记录事件索引到工具调用 ID 的映射
+            if (event.index !== undefined) {
+              this.toolCallIdByIndex.set(event.index, toolCallId);
+            }
+            // info 创建工具状态
+            const normalizedName = this.normalizeMcpToolName(block.name);
+            this.addToolState({
+              toolCallId,
+              toolName: normalizedName.toolName,
+              serverName: normalizedName.serverName || undefined,
+              status: 'pending',
+              input: JSON.stringify(block.input),
+              accumulatedInput: JSON.stringify(block.input),
+              startTime: Date.now(),
+            });
             onChunk({
               type: 'tool-call-begin',
-              id: block.id ?? `tool_${event.index ?? Date.now()}`,
+              id: toolCallId,
               toolName: block.name,
               args: JSON.stringify(block.input),
             } as unknown as UIMessageChunk);
@@ -357,6 +481,15 @@ export class ClaudeCodeStreamAdapter {
             this.isInReasoning = false;
           } else if (delta.type === 'input_json_delta') {
             // info 工具调用参数增量
+            // info 累积工具输入
+            const toolCallId = this.toolCallIdByIndex.get(event.index);
+            if (toolCallId) {
+              const state = this.toolStates.get(toolCallId);
+              if (state) {
+                state.accumulatedInput += delta.partial_json ?? '';
+                state.input = state.accumulatedInput;
+              }
+            }
             onChunk({
               type: 'tool-call-delta',
               id: `tool_${event.index ?? Date.now()}`,
@@ -380,6 +513,14 @@ export class ClaudeCodeStreamAdapter {
               id: this.reasoningBlockId,
             } as UIMessageChunk);
             this.isInReasoning = false;
+          }
+          // info 更新工具状态为运行中（输入已接收完毕，等待结果）
+          const toolCallId = this.toolCallIdByIndex.get(event.index);
+          if (toolCallId) {
+            const state = this.toolStates.get(toolCallId);
+            if (state && state.status === 'pending') {
+              state.status = 'running';
+            }
           }
           break;
         }
@@ -420,10 +561,61 @@ export class ClaudeCodeStreamAdapter {
     }
   }
 
-  // info 处理 user 消息
-  private processUserMessage(_message: SDKUserMessage, _onChunk: ChunkCallback): void {
-    // info 用户消息通常不需要转换为 UI 块
-    // info 在对话上下文中，用户消息已由调用方处理
+  // info 处理 user 消息（完整用户消息，非流式）
+  private processUserMessage(message: SDKUserMessage, onChunk: ChunkCallback): void {
+    // info SDKUserMessage 的 content 可能在 message.message?.content 或 message.content
+    const msg = message as unknown as { message?: { content?: unknown }; content?: unknown };
+    const rawContent = msg.message?.content ?? msg.content;
+    if (!rawContent || !Array.isArray(rawContent)) {
+      return;
+    }
+
+    for (const block of rawContent) {
+      if (block.type === 'text') {
+        onChunk({
+          type: 'text-delta',
+          delta: block.text ?? '',
+        } as UIMessageChunk);
+      } else if (block.type === 'image' || block.type === 'image_url') {
+        onChunk({
+          type: 'image',
+          data: block,
+        } as unknown as UIMessageChunk);
+      }
+    }
+  }
+
+  // info 获取工具使用元数据
+  private getToolUseMetadata(
+    toolName: string,
+    toolInput: Record<string, unknown>,
+  ): { name: string; input: Record<string, unknown> } | undefined {
+    if (!toolName) {
+      return undefined;
+    }
+    return {
+      name: toolName,
+      input: toolInput,
+    };
+  }
+
+  // info 合并 MCP 工具显示元数据
+  private mergeToolDisplayMetadata(
+    toolName: string,
+    metadata?: Record<string, { serverId: string; serverName: string; name: string; description: string }>,
+  ): { toolName: string; serverName?: string; description?: string } {
+    if (!metadata || !toolName) {
+      return { toolName };
+    }
+    const entry = metadata[toolName];
+    if (!entry) {
+      return { toolName };
+    }
+    return {
+      toolName: entry.name,
+      serverName: entry.serverName,
+      description: entry.description,
+    };
   }
 
   // info 处理 result 消息
@@ -491,9 +683,52 @@ export class ClaudeCodeStreamAdapter {
     }
   }
 
-  // info 处理 system 消息（含压缩事件）
+  // info 处理 system 消息（含压缩事件、steer 边界、thinking_tokens 等）
   private processSystemMessage(message: SDKStatusMessage | SDKMessage, onChunk: ChunkCallback): void {
     const msg = message as Record<string, unknown>;
+
+    // info 压缩事件处理：compacting 状态表示上下文压缩已开始
+    if (msg.subtype === 'status' && (msg as Record<string, unknown>).status === 'compacting') {
+      logger.info('[ClaudeCodeStreamAdapter] 上下文压缩已开始（compacting）', {
+        sessionId: this.sid,
+      });
+      onChunk({
+        type: 'status',
+        id: this.textBlockId,
+        status: 'compacting',
+      } as unknown as UIMessageChunk);
+      return;
+    }
+
+    // info 压缩事件处理：compact_result 表示压缩完成或失败
+    if (msg.subtype === 'status' && (msg as Record<string, unknown>).compact_result !== undefined) {
+      const compactResult = (msg as Record<string, unknown>).compact_result as string;
+      const compactError = (msg as Record<string, unknown>).compact_error as string | undefined;
+
+      if (compactResult === 'failed' || compactError) {
+        logger.warn('[ClaudeCodeStreamAdapter] 上下文压缩失败', {
+          sessionId: this.sid,
+          error: compactError ?? '未知错误',
+        });
+        onChunk({
+          type: 'status',
+          id: this.textBlockId,
+          status: 'compaction-error',
+          data: { error: compactError ?? 'Compaction failed' },
+        } as unknown as UIMessageChunk);
+      } else if (compactResult === 'success') {
+        logger.info('[ClaudeCodeStreamAdapter] 上下文压缩完成', {
+          sessionId: this.sid,
+        });
+        onChunk({
+          type: 'status',
+          id: this.textBlockId,
+          status: 'compaction-complete',
+        } as unknown as UIMessageChunk);
+      }
+      return;
+    }
+
     if (msg.subtype === 'status') {
       const statusMsg = message as SDKStatusMessage;
       onChunk({
@@ -504,16 +739,85 @@ export class ClaudeCodeStreamAdapter {
       return;
     }
 
-    // info 压缩事件处理：compact_boundary 表示上下文压缩完成
+    // info 压缩事件处理：compact_boundary 表示上下文压缩完成（含锚点数据）
     if (msg.subtype === 'compact_boundary') {
+      const compactMetadata = (msg as Record<string, unknown>).compact_metadata as Record<string, unknown> | undefined;
+      const trigger = compactMetadata?.trigger as string | undefined;
+      const preTokens = compactMetadata?.pre_tokens as number | undefined;
+      const postTokens = compactMetadata?.post_tokens as number | undefined;
+      const durationMs = compactMetadata?.duration_ms as number | undefined;
+
       logger.info('[ClaudeCodeStreamAdapter] 上下文压缩完成（compact_boundary）', {
         sessionId: this.sid,
+        trigger,
+        preTokens,
+        postTokens,
+        durationMs,
       });
-      // info 发送状态通知，让 UI 可以更新上下文窗口显示
+
+      // info 发送状态通知，包含压缩锚点数据
       onChunk({
         type: 'status',
         id: this.textBlockId,
         status: 'context-compacted',
+        data: {
+          trigger: trigger ?? 'auto',
+          completedAt: new Date().toISOString(),
+          preTokens,
+          postTokens,
+          durationMs,
+        },
+      } as unknown as UIMessageChunk);
+      return;
+    }
+
+    // info steer 边界事件：表示模型在 steer 注入后调整了上下文
+    if (msg.subtype === 'steer_boundary') {
+      logger.info('[ClaudeCodeStreamAdapter] steer 边界事件', {
+        sessionId: this.sid,
+      });
+      onChunk({
+        type: 'status',
+        id: this.textBlockId,
+        status: 'steer-boundary',
+      } as unknown as UIMessageChunk);
+      return;
+    }
+
+    // info 处理 thinking_tokens 子类型
+    // info 将 SDK 的推理 token 估算转换为 thinking 块
+    if (msg.subtype === 'thinking_tokens' || msg.thinking_tokens !== undefined) {
+      const thinkingTokens = (msg as Record<string, unknown>).thinking_tokens as
+        | { budget?: number; used?: number; estimated?: number }
+        | undefined;
+      if (thinkingTokens) {
+        const thinkingChunk = {
+          type: 'thinking',
+          delta: JSON.stringify(thinkingTokens),
+          data: {
+            budget: thinkingTokens.budget,
+            used: thinkingTokens.used,
+            estimated: thinkingTokens.estimated,
+          },
+        } as unknown as UIMessageChunk;
+        onChunk(thinkingChunk);
+        logger.info('[ClaudeCodeStreamAdapter] 处理 thinking_tokens 事件', {
+          thinkingTokens,
+        });
+      }
+      return;
+    }
+
+    // info progress 事件：长时间运行操作的进度更新
+    if (msg.subtype === 'progress') {
+      const progress = msg.progress as number | undefined;
+      const total = msg.total as number | undefined;
+      const description = msg.description as string | undefined;
+      onChunk({
+        type: 'status',
+        id: this.textBlockId,
+        status: 'progress',
+        data: { progress, total, description },
       } as unknown as UIMessageChunk);
       return;
     }
@@ -534,6 +838,150 @@ export class ClaudeCodeStreamAdapter {
       toolName: 'tool_use_summary',
       result: message.summary,
     } as unknown as UIMessageChunk);
+  }
+
+  // info 处理 task_event 消息（task_started / task_progress / task_completed）
+  private processTaskEventMessage(message: TaskEventMessage, onChunk: ChunkCallback): void {
+    const { subtype, taskId, taskName, progress, total, status, result } = message;
+
+    switch (subtype) {
+      case 'task_started':
+        logger.info('[ClaudeCodeStreamAdapter] 子任务已启动', {
+          sessionId: this.sid,
+          taskId,
+          taskName,
+        });
+        onChunk({
+          type: 'status',
+          id: this.textBlockId,
+          status: 'task-started',
+          data: { taskId, taskName },
+        } as unknown as UIMessageChunk);
+        break;
+
+      case 'task_progress':
+        onChunk({
+          type: 'status',
+          id: this.textBlockId,
+          status: 'task-progress',
+          data: { taskId, taskName, progress, total, status },
+        } as unknown as UIMessageChunk);
+        break;
+
+      case 'task_completed':
+        logger.info('[ClaudeCodeStreamAdapter] 子任务已完成', {
+          sessionId: this.sid,
+          taskId,
+          taskName,
+          result: result ? result.slice(0, 100) : undefined,
+        });
+        onChunk({
+          type: 'status',
+          id: this.textBlockId,
+          status: 'task-completed',
+          data: { taskId, taskName, result },
+        } as unknown as UIMessageChunk);
+        break;
+    }
+  }
+
+  // info 尝试处理未知消息类型
+  // info 检查消息是否包含 tool_result 变体、MCP/web_search 工具结果或 task_event
+  private tryProcessUnknownMessage(message: SDKMessage, onChunk: ChunkCallback): void {
+    const msg = message as unknown as Record<string, unknown>;
+
+    // info 检查是否为 task_event（task_started / task_progress / task_completed）
+    if (msg.type === 'task_event') {
+      this.processTaskEventMessage(message as unknown as TaskEventMessage, onChunk);
+      return;
+    }
+
+    // info 检查是否为 tool_result 变体
+    if (msg.type === 'tool_result' || (msg.content && Array.isArray(msg.content) && msg.content.some((c: unknown) => (c as Record<string, unknown>)?.type === 'tool_result'))) {
+      const content = msg.content as Array<Record<string, unknown>> | undefined;
+      const toolResultContent = content?.find((c) => c.type === 'tool_result') as ToolResultContentBlock | undefined;
+      if (toolResultContent) {
+        const resultText = toolResultContent.content
+          .filter((c) => c.type === 'text')
+          .map((c) => c.text)
+          .join('\n');
+        // info 更新工具状态
+        const state = this.toolStates.get(toolResultContent.tool_use_id);
+        if (state) {
+          state.status = toolResultContent.is_error ? 'error' : 'completed';
+          state.output = resultText;
+          state.endTime = Date.now();
+          state.isError = toolResultContent.is_error;
+        }
+        onChunk({
+          type: 'tool-result',
+          id: `tool_result_${toolResultContent.tool_use_id}`,
+          toolName: 'tool_result',
+          result: resultText,
+          isError: toolResultContent.is_error,
+        } as unknown as UIMessageChunk);
+        return;
+      }
+    }
+
+    // info 检查是否为 MCP 工具结果
+    if (msg.type === 'mcp_tool_result') {
+      const mcpResult = msg as unknown as McpToolResultContent;
+      const resultText = mcpResult.content
+        .filter((c) => c.type === 'text')
+        .map((c) => c.text)
+        .join('\n');
+      const fullToolName = `mcp__${mcpResult.server_name}__${mcpResult.tool_name}`;
+      // info 更新工具状态（按工具名称查找最近的一个未完成状态）
+      const statesByName = this.getToolStatesByName(mcpResult.tool_name);
+      const pendingState = statesByName.find((s) => s.status === 'pending' || s.status === 'running');
+      if (pendingState) {
+        pendingState.status = mcpResult.is_error ? 'error' : 'completed';
+        pendingState.output = resultText;
+        pendingState.endTime = Date.now();
+        pendingState.isError = mcpResult.is_error;
+      }
+      onChunk({
+        type: 'tool-result',
+        id: `mcp_result_${mcpResult.tool_name}`,
+        toolName: fullToolName,
+        result: resultText,
+        isError: mcpResult.is_error,
+      } as unknown as UIMessageChunk);
+      return;
+    }
+
+    // info 检查是否为网页搜索工具结果
+    if (msg.type === 'web_search_tool_result') {
+      const webResult = msg as unknown as WebSearchToolResultContent;
+      const resultText = webResult.results
+        .map((r) => `[${r.title}](${r.url}): ${r.snippet}`)
+        .join('\n');
+      onChunk({
+        type: 'tool-result',
+        id: `web_search_${Date.now()}`,
+        toolName: 'web_search',
+        result: resultText,
+      } as unknown as UIMessageChunk);
+      return;
+    }
+
+    // info 检查是否为 thinking_tokens 事件
+    if (msg.type === 'thinking_tokens') {
+      const tokens = msg.tokens as number | undefined;
+      onChunk({
+        type: 'status',
+        status: 'thinking',
+        data: { tokens },
+      } as unknown as UIMessageChunk);
+      return;
+    }
+
+    // info 未知消息类型，静默忽略
+    logger.debug('[ClaudeCodeStreamAdapter] 忽略未知消息类型', {
+      sessionId: this.sid,
+      type: msg.type,
+    });
   }
 
   // info 获取最近一次 result 的 session_id（用于 resume 续接）
@@ -597,6 +1045,104 @@ export class ClaudeCodeStreamAdapter {
     this.reasoningBlockId = 'claude_reasoning';
     this.accumulatedText = '';
     this.lastSessionId = undefined;
+    // info 清除工具状态
+    this.toolStates.clear();
+    this.toolStatesByName.clear();
+    this.toolStatesByParent.clear();
+    this.toolCallIdByIndex.clear();
+  }
+
+  // info 添加工具状态并更新多索引 Map
+  private addToolState(state: ToolState): void {
+    this.toolStates.set(state.toolCallId, state);
+
+    // info 更新按工具名称索引
+    let byName = this.toolStatesByName.get(state.toolName);
+    if (!byName) {
+      byName = new Set();
+      this.toolStatesByName.set(state.toolName, byName);
+    }
+    byName.add(state.toolCallId);
+
+    // info 更新按父工具调用 ID 索引
+    if (state.parentToolCallId) {
+      let byParent = this.toolStatesByParent.get(state.parentToolCallId);
+      if (!byParent) {
+        byParent = new Set();
+        this.toolStatesByParent.set(state.parentToolCallId, byParent);
+      }
+      byParent.add(state.toolCallId);
+    }
+  }
+
+  // info 获取指定工具调用 ID 的状态
+  getToolState(toolCallId: string): ToolState | undefined {
+    return this.toolStates.get(toolCallId);
+  }
+
+  // info 获取指定工具名称的所有状态
+  getToolStatesByName(toolName: string): ToolState[] {
+    const ids = this.toolStatesByName.get(toolName);
+    if (!ids) {
+      return [];
+    }
+    return Array.from(ids)
+      .map((id) => this.toolStates.get(id))
+      .filter((s): s is ToolState => s !== undefined);
+  }
+
+  // info 获取指定父调用的所有子工具状态
+  getToolStatesByParent(parentToolCallId: string): ToolState[] {
+    const ids = this.toolStatesByParent.get(parentToolCallId);
+    if (!ids) {
+      return [];
+    }
+    return Array.from(ids)
+      .map((id) => this.toolStates.get(id))
+      .filter((s): s is ToolState => s !== undefined);
+  }
+
+  // info 获取所有工具状态
+  getAllToolStates(): ToolState[] {
+    return Array.from(this.toolStates.values());
+  }
+
+  // info 清除所有工具状态
+  clearToolStates(): void {
+    this.toolStates.clear();
+    this.toolStatesByName.clear();
+    this.toolStatesByParent.clear();
+    this.toolCallIdByIndex.clear();
+  }
+
+  // info 规范化 MCP 工具名称
+  // info 将 mcp__server__tool 格式解析为 { serverName, toolName }
+  normalizeMcpToolName(fullToolName: string): { serverName: string; toolName: string } {
+    if (fullToolName.startsWith('mcp__')) {
+      const parts = fullToolName.split('__');
+      if (parts.length >= 3) {
+        return {
+          serverName: parts[1],
+          toolName: parts.slice(2).join('__'),
+        };
+      }
+    }
+    return { serverName: '', toolName: fullToolName };
+  }
+
+  // info 获取 MCP 工具友好名称
+  // info 优先使用 mcpToolMetadata 中注册的友好名称，回退到 normalizeMcpToolName 结果
+  getMcpToolFriendlyName(fullToolName: string): string {
+    const metadata = this.mcpToolMetadata.get(fullToolName);
+    if (metadata) return metadata.name;
+    // info 回退到 normalizeMcpToolName
+    const { serverName, toolName } = this.normalizeMcpToolName(fullToolName);
+    return serverName ? `${serverName}:${toolName}` : toolName;
+  }
+
+  // info 更新 chunk 回调（用于驱动复用场景）
+  updateChunkCallback(callback: ChunkCallback): void {
+    this.chunkCallback = callback;
   }
 }
 

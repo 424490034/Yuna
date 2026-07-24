@@ -1081,6 +1081,11 @@ export enum NodeIPCServerUrl {
 
   // info 知识项批量重新索引
   AIKnowledgeItemBatchReindex = '/ai/knowledge/item/batchReindex',
+
+  // info Agent Session 预热连接
+  AIAgentSessionPrewarm = '/ai/agent-session/prewarm',
+  // info Agent Session 关闭预热连接
+  AIAgentSessionCloseWarm = '/ai/agent-session/close-warm',
 }
 
 export enum RequestRequestEnum {

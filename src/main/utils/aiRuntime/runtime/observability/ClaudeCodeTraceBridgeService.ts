@@ -6,7 +6,7 @@
 // info   - 仅在 developer mode 启用时才允许启动
 // info   - 提取 W3C traceparent 头并缓存活跃 trace 上下文
 import http from 'node:http';
-import zlib from 'node:zlib';
+import { createGunzip } from 'node:zlib';
 
 import { aiLogger } from '../../../logger';
 
@@ -18,6 +18,9 @@ const DEFAULT_HOST = '127.0.0.1';
 
 // info 默认最大 body 字节数（10MB，用于防护 gzip 炸弹和超大请求）
 const DEFAULT_MAX_BODY_BYTES = 10_485_760;
+
+// info 最大 payload 大小限制（10MB）
+const MAX_PAYLOAD_SIZE = 10 * 1024 * 1024;
 
 // info 默认 trace 上下文存活时间（30 分钟，超时自动清理）
 const DEFAULT_CONTEXT_TTL_MS = 1_800_000;
@@ -58,6 +61,9 @@ export interface TraceBridgeConfig {
 // info Claude Code Trace Bridge 服务
 // info 提供本地 HTTP 服务器接收 SDK OTLP 数据，并维护活跃 trace 上下文
 export class ClaudeCodeTraceBridgeService {
+  // info 静态单例引用
+  private static instance: ClaudeCodeTraceBridgeService | null = null;
+
   // info HTTP 服务器实例
   private server: http.Server | null = null;
 
@@ -85,6 +91,13 @@ export class ClaudeCodeTraceBridgeService {
     this.host = config?.host ?? DEFAULT_HOST;
     this.maxBodyBytes = config?.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
     this.contextTtlMs = config?.contextTtlMs ?? DEFAULT_CONTEXT_TTL_MS;
+    // info 注册当前实例到静态引用
+    ClaudeCodeTraceBridgeService.instance = this;
+  }
+
+  // info 获取当前启动的实例引用
+  static getInstance(): ClaudeCodeTraceBridgeService | null {
+    return ClaudeCodeTraceBridgeService.instance;
   }
 
   // info 启动 HTTP 服务器，返回实际监听的端口和主机
@@ -186,20 +199,47 @@ export class ClaudeCodeTraceBridgeService {
     return this.activeContexts.get(traceparent);
   }
 
-  // info 返回需要注入到 SDK 环境变量的 trace 配置
-  getTraceEnvVars(): Record<string, string> {
-    // info 基础环境变量（启用实验性 agent teams 和工具搜索）
-    const envVars: Record<string, string> = {
-      CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1',
-      ENABLE_TOOL_SEARCH: 'auto',
-    };
-
-    // info 服务已启动时注入 OTLP endpoint URL
-    if (this.isRunning()) {
-      envVars.OTEL_EXPORTER_OTLP_ENDPOINT = `http://${this.host}:${this.port}`;
+  // info 获取 trace 环境变量
+  // info 返回完整的 OTLP 追踪环境变量集
+  // info 包括：OTLP endpoint、trace 导出器、协议、telemetry 开关、日志级别等
+  getTraceEnvVars(options?: { traceparent?: string }): Record<string, string> {
+    if (!this.isRunning()) {
+      return {};
     }
 
-    return envVars;
+    const endpoint = `http://${this.host}:${this.port}`;
+    const env: Record<string, string> = {};
+
+    // 基础 OTLP 配置
+    env.OTEL_EXPORTER_OTLP_ENDPOINT = endpoint;
+    env.OTEL_SERVICE_NAME = 'claude-code-session';
+    env.OTEL_TRACES_EXPORTER = 'otlp';
+    env.OTEL_EXPORTER_OTLP_PROTOCOL = 'http/protobuf';
+
+    // 启用 Claude Code SDK telemetry
+    env.CLAUDE_CODE_ENABLE_TELEMETRY = 'true';
+    env.CLAUDE_CODE_ENHANCED_TELEMETRY_BETA = 'true';
+
+    // 详细追踪配置
+    env.ENABLE_BETA_TRACING_DETAILED = 'true';
+    env.BETA_TRACING_ENDPOINT = endpoint;
+
+    // OTel 日志级别
+    env.OTEL_LOG_USER_PROMPTS = 'true';
+    env.OTEL_LOG_TOOL_DETAILS = 'true';
+    env.OTEL_LOG_TOOL_CONTENT = 'true';
+    env.OTEL_LOG_RAW_API_BODIES = 'true';
+
+    // W3C traceparent 传播
+    if (options?.traceparent) {
+      env.TRACEPARENT = options.traceparent;
+    }
+
+    // 原有配置（实验性 agent teams 和工具搜索）
+    env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = '1';
+    env.ENABLE_TOOL_SEARCH = 'auto';
+
+    return env;
   }
 
   // info 处理单个 HTTP 请求
@@ -207,6 +247,24 @@ export class ClaudeCodeTraceBridgeService {
     req: http.IncomingMessage,
     res: http.ServerResponse,
   ): Promise<void> {
+    // info 路径路由，解析 URL 路径
+    const url = req.url ?? '/';
+    const path = url.split('?')[0];
+
+    // info 健康检查端点
+    if (path === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, running: true }));
+      return;
+    }
+
+    // info 仅接受 /v1/traces 和 /v1/logs 路径
+    if (path !== '/v1/traces' && path !== '/v1/logs') {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'not found' }));
+      return;
+    }
+
     // info 读取 Content-Type 并校验白名单
     const contentType = (req.headers['content-type'] ?? '').toLowerCase();
     const baseContentType = contentType.split(';')[0].trim();
@@ -227,30 +285,34 @@ export class ClaudeCodeTraceBridgeService {
       return;
     }
 
-    // info 读取请求 body
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) {
-      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
-    }
-    let body: Buffer = Buffer.concat(chunks);
-
-    // info 处理 gzip 编码
-    const contentEncoding = (req.headers['content-encoding'] ?? '').toLowerCase();
+    // info 检查 Content-Encoding 是否为 gzip
+    const contentEncoding = (req.headers['content-encoding'] as string) ?? '';
+    let body: string;
     if (contentEncoding.includes('gzip')) {
-      try {
-        body = zlib.gunzipSync(body);
-      } catch (err: unknown) {
-        aiLogger.warn('[TraceBridge] gzip 解压失败', err);
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'gzip decode failed' }));
-        return;
-      }
+      // info 解压缩 gzip 数据
+      const gunzip = createGunzip();
+      const decompressed = await new Promise<Buffer>((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        req.pipe(gunzip)
+          .on('data', (chunk: Buffer) => chunks.push(chunk))
+          .on('end', () => resolve(Buffer.concat(chunks)))
+          .on('error', reject);
+      });
+      body = decompressed.toString('utf-8');
+    } else {
+      // info 读取原始 body
+      body = await new Promise<string>((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        req.on('data', (chunk: Buffer) => chunks.push(chunk))
+          .on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')))
+          .on('error', reject);
+      });
     }
 
-    // info 解压后再做一次大小校验（防止小 Content-Length 的 gzip 炸弹）
-    if (body.length > this.maxBodyBytes) {
+    // info 检查 payload 大小
+    if (body.length > MAX_PAYLOAD_SIZE) {
       res.writeHead(413, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'payload too large' }));
+      res.end(JSON.stringify({ error: 'Payload too large' }));
       return;
     }
 
@@ -277,7 +339,7 @@ export class ClaudeCodeTraceBridgeService {
 
     // info 尝试解析 body 为 JSON 并触发回调
     try {
-      const bodyStr = body.toString('utf8');
+      const bodyStr = body.toString();
       const parsed = JSON.parse(bodyStr);
       if (this.onTraceData) {
         this.onTraceData(parsed);
@@ -307,4 +369,78 @@ export class ClaudeCodeTraceBridgeService {
     const flag = process.env.DEVELOPER_MODE;
     return flag !== undefined && flag !== '' && flag !== '0';
   }
+
+  // info 释放所有资源（停止 HTTP 服务器，清理上下文）
+  // info 幂等操作，可多次调用
+  dispose(): void {
+    this.activeContexts.clear();
+    this.onTraceData = undefined;
+    if (this.server) {
+      try {
+        this.server.close();
+      } catch {
+        // info 忽略关闭异常
+      }
+      this.server = null;
+    }
+    aiLogger.info('[TraceBridge] 服务已释放');
+  }
+}
+
+// info 单例引用
+let traceBridgeInstance: ClaudeCodeTraceBridgeService | null = null;
+
+// info 获取 ClaudeCodeTraceBridgeService 单例
+// info 首次调用自动创建实例
+export function getClaudeCodeTraceBridgeService(): ClaudeCodeTraceBridgeService {
+  if (!traceBridgeInstance) {
+    traceBridgeInstance = new ClaudeCodeTraceBridgeService();
+  }
+  return traceBridgeInstance;
+}
+
+// info 重置 ClaudeCodeTraceBridgeService 单例（用于测试和关闭流程）
+export function resetClaudeCodeTraceBridgeService(): void {
+  if (traceBridgeInstance) {
+    traceBridgeInstance.dispose();
+    traceBridgeInstance = null;
+  }
+}
+
+// info 准备 OTLP trace 环境变量并注入到 SDK Options
+// info 启动本地 trace bridge 服务，生成 OTLP endpoint 地址
+// info 返回完整的 OTLP 追踪环境变量集，包括 telemetry 开关、日志级别等
+// info 如果 trace bridge 未运行或 developer mode 未启用，返回 null
+export function prepareTrace(options: {
+  devMode?: boolean;
+  port?: number;
+  host?: string;
+  traceparent?: string;
+}): Promise<{
+  env: Record<string, string>;
+  serverUrl: string;
+  tracer: ClaudeCodeTraceBridgeService;
+} | null> {
+  // 检查 developer mode
+  const isDevMode = options.devMode ?? (process.env.DEVELOPER_MODE !== undefined && process.env.DEVELOPER_MODE !== '' && process.env.DEVELOPER_MODE !== '0');
+  if (!isDevMode) {
+    aiLogger.info('[prepareTrace] Developer mode 未启用，跳过 trace 准备');
+    return Promise.resolve(null);
+  }
+
+  // 创建 Trace Bridge 实例
+  const tracer = new ClaudeCodeTraceBridgeService({
+    port: options.port,
+    host: options.host,
+  });
+
+  // 启动服务
+  return tracer.start().then(({ port, host }) => {
+    const serverUrl = `http://${host}:${port}`;
+    return {
+      env: tracer.getTraceEnvVars({ traceparent: options.traceparent }),
+      serverUrl,
+      tracer,
+    };
+  });
 }
