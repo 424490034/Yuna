@@ -9,6 +9,12 @@ export interface ToolApplyScope {
   modelId?: string;
   // info 显式启用的工具名称集合（空集表示不过滤）
   enabledToolIds?: ReadonlySet<string>;
+  // info 已配置的绘画模型 ID（可选，用于 generate_image 门控）
+  paintingModel?: string;
+  // info 是否启用图像生成（可选，用于 generate_image 双门控之一）
+  enableGenerateImage?: boolean;
+  // info 当前请求是否携带文件附件（可选，用于 read_file 门控）
+  hasFileAttachments?: boolean;
 }
 
 // info ToolRegistry 中单个工具的条目

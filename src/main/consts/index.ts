@@ -255,6 +255,10 @@ export enum IpcMainKey {
   // ! 本地模型下载
   /** 本地模型下载进度推送（主进程 -> 渲染进程） */
   LocalModelDownloadProgress = 'local-model-download-progress',
+
+  // ! MCP 工具调用
+  /** MCP 工具调用进度推送（主进程 -> 渲染进程，参考 cherry-studio mcp.tool.call_progress） */
+  McpToolCallProgress = 'mcp-tool-call-progress',
 }
 
 export enum StoreStorageKey {

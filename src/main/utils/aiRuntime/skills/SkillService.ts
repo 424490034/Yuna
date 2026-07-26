@@ -5,7 +5,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { skillInstaller, SKILLS_STORAGE_DIR, sanitizeFolderName } from './SkillInstaller';
+import { skillInstaller, SKILLS_STORAGE_DIR, SKILLS_MIRROR_DIR, sanitizeFolderName } from './SkillInstaller';
 import { aiLogger } from '../../logger';
 import { SkillStore, SkillAgentStore } from '../../nodeServer/store/ai/skillStore';
 import type { InstalledSkill } from '../../nodeServer/store/ai/skillStore';
@@ -17,6 +17,10 @@ type InstallSource = 'clawhub' | 'claude-plugins' | 'skills.sh' | 'zip' | 'direc
 // info ZIP 提取硬限(防 zip-bomb)
 const MAX_EXTRACTED_SIZE = 100 * 1024 * 1024; // info 100MB
 const MAX_EXTRACTED_FILES = 1000; // info 最多 1000 个文件
+
+// info 外部 CLI 插件桥接清单的固定名称
+// info CLI 通过该名称识别 skills 插件桥接目录
+const SKILLS_PLUGIN_MANIFEST_NAME = 'openclaw-skills';
 
 // info 安装选项
 export interface SkillInstallOptions {
@@ -46,6 +50,126 @@ function getSkillPath(folderName: string): string {
   return path.join(getSkillStorageDir(), folderName);
 }
 
+// info 获取镜像目录绝对路径
+function getMirrorPath(folderName: string): string {
+  return path.join(SKILLS_MIRROR_DIR, folderName);
+}
+
+// info 判断当前平台是否为 Windows
+function isWindows(): boolean {
+  return process.platform === 'win32';
+}
+
+// info 将托管库中的 skill 镜像到 SDK 配置目录
+// info Windows 使用目录拷贝(权限/打包限制),其他平台使用符号链接
+// info 幂等操作:已存在且指向相同源时跳过,否则先删除再重建
+async function linkMirror(folderName: string): Promise<void> {
+  const sourceDir = getSkillPath(folderName);
+  const rootDir = path.resolve(SKILLS_MIRROR_DIR);
+  const targetDir = path.resolve(rootDir, folderName);
+  const relativeTarget = path.relative(rootDir, targetDir);
+
+  // info 路径安全校验:禁止逃逸镜像根目录
+  if (!relativeTarget || relativeTarget.startsWith('..') || path.isAbsolute(relativeTarget)) {
+    aiLogger.warn(`[SkillService] 拒绝镜像逃逸目录: ${folderName}`);
+    return;
+  }
+
+  // info 源目录必须包含 SKILL.md
+  try {
+    await fs.promises.access(path.join(sourceDir, 'SKILL.md'), fs.constants.R_OK);
+  } catch {
+    aiLogger.warn(`[SkillService] 源文件缺失,跳过镜像: ${folderName}`);
+    return;
+  }
+
+  try {
+    await fs.promises.mkdir(rootDir, { recursive: true });
+
+    // info 非 Windows 平台:检查符号链接是否已指向相同源
+    if (!isWindows()) {
+      const stat = await fs.promises.lstat(targetDir).catch(() => null);
+      if (stat?.isSymbolicLink()) {
+        const [targetReal, sourceReal] = await Promise.all([
+          fs.promises.realpath(targetDir).catch(() => null),
+          fs.promises.realpath(sourceDir),
+        ]);
+        if (targetReal === sourceReal) {
+          return;
+        }
+      }
+    }
+
+    // info 清理旧镜像(文件或目录),force 避免不存在时报错
+    await fs.promises.rm(targetDir, { recursive: true, force: true });
+
+    if (isWindows()) {
+      // info Windows 使用目录拷贝(符号链接需要管理员权限)
+      await fs.promises.cp(sourceDir, targetDir, { recursive: true, force: true });
+    } else {
+      // info 类 Unix 使用符号链接,节省空间且保持单一数据源
+      await fs.promises.symlink(sourceDir, targetDir, 'dir');
+    }
+  } catch (error) {
+    aiLogger.warn(`[SkillService] 镜像 skill 失败: ${folderName}`, error);
+  }
+}
+
+// info 移除 SDK 配置目录中的 skill 镜像
+async function unlinkMirror(folderName: string): Promise<void> {
+  const targetDir = getMirrorPath(folderName);
+  try {
+    await fs.promises.rm(targetDir, { recursive: true, force: true });
+  } catch (error) {
+    aiLogger.warn(`[SkillService] 移除镜像失败: ${folderName}`, error);
+  }
+}
+
+// info P1-E: 启动时全量对账镜像目录与托管库
+// info 1. 生成外部 CLI 插件清单(让 CLI 能自动发现 skills)
+// info 2. 托管库中每个 skill 都镜像到 SDK 配置目录(补齐缺失)
+// info 3. 清理托管库中已不存在的镜像残留(清理孤儿)
+// info 幂等操作,仅启动时调用一次
+async function reconcileSkills(): Promise<void> {
+  // info 阶段 0:生成外部 CLI 插件清单(失败仅告警,不阻断对账)
+  try {
+    await SkillService.ensureSkillPluginManifest();
+  } catch (err) {
+    aiLogger.warn(
+      '[SkillService] 生成插件清单失败(不阻断对账)',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+
+  const all = await SkillStore.getAll();
+  const known = new Set(all.map((s) => s.folderName));
+
+  // info 阶段 1:确保所有托管 skill 都已镜像(补齐缺失)
+  for (const skill of all) {
+    await linkMirror(skill.folderName);
+  }
+
+  // info 阶段 2:清理镜像目录中的残留条目(清理孤儿)
+  let entries: fs.Dirent[];
+  try {
+    entries = await fs.promises.readdir(SKILLS_MIRROR_DIR, { withFileTypes: true });
+  } catch {
+    // info 镜像目录不存在,无需清理
+    return;
+  }
+
+  for (const entry of entries) {
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+    if (known.has(entry.name)) continue;
+
+    // info 托管库中已不存在的镜像残留,删除
+    await unlinkMirror(entry.name);
+  }
+}
+
+// info 向后兼容别名
+const reconcileSkillMirrors = reconcileSkills;
+
 class SkillServiceClass {
   private installer = skillInstaller;
 
@@ -67,6 +191,56 @@ class SkillServiceClass {
   // info 获取技能目录绝对路径
   getSkillDirectory(folderName: string): string {
     return getSkillPath(folderName);
+  }
+
+  // info P1-E: 获取外部 CLI 插件桥接目录绝对路径
+  // info 返回镜像根的父目录,插件清单(.claude-plugin/plugin.json)放在该目录下
+  // info 外部 CLI 通过该清单发现镜像目录中的 skills
+  getSkillPluginDirectory(): string {
+    // info 插件目录 = 镜像根的父目录(与 skills 目录同级)
+    const pluginDir = path.dirname(SKILLS_MIRROR_DIR);
+    if (!fs.existsSync(pluginDir)) {
+      fs.mkdirSync(pluginDir, { recursive: true });
+    }
+
+    return pluginDir;
+  }
+
+  // info P1-E: 为外部 CLI provider 创建全局插件清单
+  // info 在插件目录下生成 .claude-plugin/plugin.json,声明 skills 插件
+  // info 幂等:重复调用覆盖写入,保证清单与当前配置一致
+  // info skipMcpDiscovery 为 true 时,在清单中声明跳过 MCP 发现
+  async ensureSkillPluginManifest(skipMcpDiscovery = false): Promise<void> {
+    // info 构造插件清单对象
+    const manifest: Record<string, unknown> = {
+      name: SKILLS_PLUGIN_MANIFEST_NAME,
+    };
+
+    // info skipMcpDiscovery 标志:跳过 MCP 发现(外部 CLI provider 场景)
+    if (skipMcpDiscovery) {
+      manifest.skipMcpDiscovery = true;
+    }
+
+    // info 写入插件目录下的 .claude-plugin/plugin.json
+    const pluginDir = this.getSkillPluginDirectory();
+    const manifestDir = path.join(pluginDir, '.claude-plugin');
+    const manifestPath = path.join(manifestDir, 'plugin.json');
+
+    try {
+      await fs.promises.mkdir(manifestDir, { recursive: true });
+      await fs.promises.writeFile(
+        manifestPath,
+        `${JSON.stringify(manifest, null, 2)}\n`,
+        'utf-8',
+      );
+      aiLogger.info(`[SkillService] 已生成插件清单: ${manifestPath}`);
+    } catch (err) {
+      aiLogger.warn(
+        '[SkillService] 生成插件清单失败',
+        err instanceof Error ? err.message : String(err),
+      );
+      throw err;
+    }
   }
 
   // info 安装技能
@@ -248,6 +422,9 @@ class SkillServiceClass {
     };
 
     await SkillStore.insert(skill);
+    // info 安装成功后同步镜像到 SDK 配置目录
+    await linkMirror(folderName);
+    // info P1-E: 全局插件清单在 reconcileSkills 时维护,安装时不单独生成
     aiLogger.info(`[SkillService] 已安装技能: ${metadata.name} (${skillId})`);
     return skill;
   }
@@ -259,6 +436,8 @@ class SkillServiceClass {
 
     const skillPath = getSkillPath(skill.folderName);
     await this.installer.uninstall(skillPath);
+    // info 卸载后同步移除 SDK 配置目录中的镜像
+    await unlinkMirror(skill.folderName);
     await SkillStore.deleteBySkillId(skillId);
     aiLogger.info(`[SkillService] 已卸载技能: ${skill.name} (${skillId})`);
   }
@@ -483,3 +662,6 @@ function hasSkillMd(dir: string): boolean {
 
 // info 全局单例
 export const SkillService = new SkillServiceClass();
+
+// info 导出镜像维护函数,供启动时调用和单元测试
+export { linkMirror, unlinkMirror, reconcileSkills, reconcileSkillMirrors };

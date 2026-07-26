@@ -137,6 +137,12 @@ export function createClaudeCodeQueryOptions(
     Object.assign(options, extraOptions);
   }
 
+  // info includePartialMessages 默认开启
+  // info 仅当调用方未显式指定时应用默认值 true，确保流式块完整
+  if (options.includePartialMessages === undefined) {
+    options.includePartialMessages = true;
+  }
+
   // info 设置流式事件回调
   // info 通过 SDK hooks 的 onUpdate 回调将事件分发到外部监听器
   // info 注意：主要事件分发由 ClaudeCodeRuntimeDriver.runQueryLoop 内的 streamAdapter 完成

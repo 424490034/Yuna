@@ -35,17 +35,25 @@ function splitChainedCommands(command: string): string[] {
 // info 每条规则针对一种包管理器的全局安装形式
 const RULES: DependencyRule[] = [
   {
-    // info npm/pnpm install -g/--global
-    name: 'npm/pnpm global install',
+    // info npm/pnpm/yarn/bun install -g/--global
+    // info 覆盖主流 JS 包管理器的 -g/--global 全局安装形式
+    name: 'npm/pnpm/yarn/bun global install',
     test: (s) =>
-      /\b(?:npm|pnpm)\b/.test(s) &&
+      /\b(?:npm|pnpm|yarn|bun)\b/.test(s) &&
       /\b(?:install|i|add)\b/.test(s) &&
       GLOBAL_FLAG_PATTERN.test(s),
   },
   {
     // info yarn global add <pkg>
+    // info yarn 专有的 global 子命令形式（不带 -g 标志，需单独规则）
     name: 'yarn global add',
     test: (s) => /\byarn\s+global\s+add\b/.test(s),
+  },
+  {
+    // info bun install -g <pkg>
+    // info bun 全局安装的显式规则（与第一条规则重叠，但单独列出以增强健壮性）
+    name: 'bun install -g',
+    test: (s) => /\bbun\s+install\s+(-g|--global)\b/.test(s),
   },
   {
     // info uv tool install <pkg>（持久化全局工具，应使用 uvx 临时执行）
@@ -99,4 +107,14 @@ export function detectGlobalInstall(command: string): { isGlobalInstall: boolean
 
   // info 所有段均为安全的本地安装或无关命令
   return { isGlobalInstall: false };
+}
+
+// info 兼容参考实现的 string | null 返回契约
+// info null 表示安全（非全局安装），非空字符串表示命中的规则名称
+// info 内部复用 detectGlobalInstall 的解析结果，保证两种 API 行为一致
+export function dependencyGuardReason(command: string): string | null {
+  // info 复用主检测函数，避免逻辑重复
+  const detail = detectGlobalInstall(command);
+  // info 未命中规则时返回 null，命中时返回原因字符串
+  return detail.isGlobalInstall ? (detail.reason ?? DENY_REASON_GLOBAL_INSTALL) : null;
 }

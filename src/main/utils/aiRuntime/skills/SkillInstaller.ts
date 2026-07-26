@@ -14,6 +14,15 @@ export const SKILLS_STORAGE_DIR = path.join(
   'skills',
 );
 
+// info SDK 配置目录下的 Skills 镜像根目录
+// info SDK 通过 CLAUDE_CONFIG_DIR 环境变量发现全局 skills,需将托管库镜像到此目录
+export const SKILLS_MIRROR_DIR = path.join(
+  process.env.HOME || process.env.USERPROFILE || '~',
+  '.openclaw',
+  '.claude',
+  'skills',
+);
+
 // info 文件夹名校验：最大长度、禁止空字节和路径分隔符
 export function sanitizeFolderName(name: string): string {
   const safe = name

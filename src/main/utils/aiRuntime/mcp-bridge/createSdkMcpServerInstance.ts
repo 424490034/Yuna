@@ -27,10 +27,13 @@ import type { McpPrompt, McpResource, McpTool, McpResourceContent } from '../mcp
 const logger = aiLogger;
 
 // info 转换 McpTool 为 SDK Tool 格式，移除内部字段
-function toSdkTool(tool: McpTool): SdkTool {
-  const sdkTool = { ...tool } as SdkTool & Record<'serverId' | 'serverName', unknown>;
+// info 清理 id/serverId/serverName/type 四个内部字段，避免向 SDK 泄露
+export function toSdkTool(tool: McpTool): SdkTool {
+  const sdkTool = { ...tool } as SdkTool & Record<'id' | 'serverId' | 'serverName' | 'type', unknown>;
+  Reflect.deleteProperty(sdkTool, 'id');
   Reflect.deleteProperty(sdkTool, 'serverId');
   Reflect.deleteProperty(sdkTool, 'serverName');
+  Reflect.deleteProperty(sdkTool, 'type');
   return sdkTool;
 }
 

@@ -10,10 +10,41 @@ jest.mock('../../../logger', () => ({
   },
 }));
 
+// info Mock electron-store（ESM 模块，jest 无法直接转换）
+// info 返回空对象存储，避免持久化逻辑干扰单元测试
+jest.mock('electron-store', () => {
+  return jest.fn().mockImplementation(() => ({
+    get: () => ({}),
+    set: () => undefined,
+  }));
+});
+
 // info 模拟 @anthropic-ai/claude-agent-sdk（ESM 模块，jest 无法直接转换）
 jest.mock('@anthropic-ai/claude-agent-sdk', () => ({
   query: jest.fn(),
 }));
+
+// info Mock StreamManager 单例（避免加载完整 stream 模块链）
+const mockStreamManager = {
+  broadcastChunk: jest.fn(),
+  broadcastDone: jest.fn().mockResolvedValue(undefined),
+  broadcastError: jest.fn().mockResolvedValue(undefined),
+  broadcastPaused: jest.fn().mockResolvedValue(undefined),
+  abort: jest.fn(),
+};
+
+jest.mock('../../core/stream', () => ({
+  getStreamManager: jest.fn(() => mockStreamManager),
+}));
+
+// info 捕获驱动构造时的回调配置（onChunk/onDone/onError）
+// info 用于在测试中模拟驱动事件，验证 handleRuntimeEvent 的广播行为
+const mockDriverConfigRef: {
+  onChunk?: (chunk: unknown) => void;
+  onDone?: () => void;
+  onError?: (error: Error) => void;
+  onEvent?: (runtimeEvent: unknown) => void;
+} = {};
 
 // info 模拟 ClaudeCodeRuntimeDriver（避免依赖 SDK 连接）
 jest.mock('../../runtimes/claudeCode/ClaudeCodeRuntimeDriver', () => {
@@ -38,12 +69,39 @@ jest.mock('../../runtimes/claudeCode/ClaudeCodeRuntimeDriver', () => {
   };
 
   return {
-    ClaudeCodeRuntimeDriver: jest.fn().mockImplementation(() => mockDriver),
+    ClaudeCodeRuntimeDriver: jest.fn().mockImplementation((config: unknown) => {
+      // info 捕获驱动配置中的回调函数
+      const cfg = config as Record<string, unknown>;
+      mockDriverConfigRef.onChunk = cfg.onChunk as ((chunk: unknown) => void) | undefined;
+      mockDriverConfigRef.onDone = cfg.onDone as (() => void) | undefined;
+      mockDriverConfigRef.onError = cfg.onError as ((error: Error) => void) | undefined;
+      mockDriverConfigRef.onEvent = cfg.onEvent as ((runtimeEvent: unknown) => void) | undefined;
+      return mockDriver;
+    }),
     RuntimeState: 'idle',
   };
 });
 
-import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService';
+// info 模拟 agentSessionWarmup（避免动态导入 settingsBuilder 的 ESM 问题）
+jest.mock('../../runtimes/claudeCode/agentSessionWarmup', () => ({
+  buildClaudeCodeQueryRequestForAgentSession: jest.fn().mockResolvedValue({
+    sdkOptions: {
+      cwd: '/test',
+      model: 'test-model',
+      permissionMode: 'default',
+    },
+    routeFacts: { routing: 'external-cli' },
+    credentialsFingerprint: 'test-fingerprint',
+  }),
+}));
+
+import {
+  AgentSessionRuntimeService,
+  reconcileSnapshotModel,
+  type SnapshotModel,
+} from '../AgentSessionRuntimeService';
+import { buildClaudeCodeQueryRequestForAgentSession } from '../../runtimes/claudeCode/agentSessionWarmup';
+import { ClaudeCodeRuntimeDriver } from '../../runtimes/claudeCode/ClaudeCodeRuntimeDriver';
 
 // info 辅助函数：等待指定毫秒
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -53,6 +111,12 @@ describe('AgentSessionRuntimeService', () => {
 
   beforeEach(() => {
     service = new AgentSessionRuntimeService();
+    // info 清理 StreamManager mock 调用记录（保留实现）
+    mockStreamManager.broadcastChunk.mockClear();
+    mockStreamManager.broadcastDone.mockClear();
+    mockStreamManager.broadcastError.mockClear();
+    mockStreamManager.broadcastPaused.mockClear();
+    mockStreamManager.abort.mockClear();
   });
 
   afterEach(() => {
@@ -263,6 +327,71 @@ describe('AgentSessionRuntimeService', () => {
 
     it('不存在的会话返回 false', () => {
       expect(service.isSessionBusy('non-existent')).toBe(false);
+    });
+  });
+
+  // info P0-B: abortPendingTurn 测试 - 由 StreamManager.abort 委托调用
+  describe('abortPendingTurn', () => {
+    it('清空 pendingTurns 队列', () => {
+      // info 创建会话并入队消息
+      service.beginTurn({
+        sessionId: 'test-session-abort-1',
+        topicId: 'agent-session:test-session-abort-1',
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'first',
+      });
+      service.enqueueUserMessage('test-session-abort-1', 'second');
+      service.enqueueUserMessage('test-session-abort-1', 'third');
+
+      // info 队列非空时 isSessionBusy 为 true
+      expect(service.isSessionBusy('test-session-abort-1')).toBe(true);
+
+      // info 中止 pendingTurns
+      service.abortPendingTurn('test-session-abort-1', 'user-requested');
+
+      // info 队列已清空
+      const snapshot = service.getSnapshot('test-session-abort-1');
+      expect(snapshot?.pendingMessageCount).toBe(0);
+    });
+
+    it('无 pendingTurns 时 no-op', () => {
+      service.beginTurn({
+        sessionId: 'test-session-abort-2',
+        topicId: 'agent-session:test-session-abort-2',
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'only',
+      });
+
+      // info 无 pendingTurns 时调用不应抛出
+      expect(() =>
+        service.abortPendingTurn('test-session-abort-2', 'user-requested'),
+      ).not.toThrow();
+    });
+
+    it('不存在的会话 no-op', () => {
+      expect(() =>
+        service.abortPendingTurn('non-existent', 'user-requested'),
+      ).not.toThrow();
+    });
+
+    it('保留当前轮次（仅清空队列）', () => {
+      service.beginTurn({
+        sessionId: 'test-session-abort-3',
+        topicId: 'agent-session:test-session-abort-3',
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'current',
+      });
+      service.enqueueUserMessage('test-session-abort-3', 'queued');
+
+      service.abortPendingTurn('test-session-abort-3', 'user-requested');
+
+      // info 当前轮次仍存在（pendingTurns 清空但 currentTurn 保留）
+      const snapshot = service.getSnapshot('test-session-abort-3');
+      expect(snapshot).not.toBeNull();
+      expect(snapshot?.pendingMessageCount).toBe(0);
     });
   });
 
@@ -532,6 +661,641 @@ describe('AgentSessionRuntimeService', () => {
       const snapshot2 = service.getSnapshot('test-session-28');
       expect(snapshot2).toBeDefined();
       expect(snapshot2!.sessionId).toBe('test-session-28');
+    });
+  });
+
+  // info 断裂点1.3: connectDriver 构建完整 sdkOptions
+  describe('断裂点1.3: connectDriver 调用 buildClaudeCodeQueryRequestForAgentSession', () => {
+    // info 辅助函数：获取 mock 的 buildClaudeCodeQueryRequestForAgentSession
+    const getMockBuild = (): jest.Mock => {
+      return buildClaudeCodeQueryRequestForAgentSession as jest.Mock;
+    };
+
+    // info 辅助函数：获取最新 mock driver 实例
+    const getLatestMockDriver = (): {
+      connect: jest.Mock;
+    } | undefined => {
+      const MockCtor = ClaudeCodeRuntimeDriver as jest.Mock;
+      const results = MockCtor.mock.results;
+      return results.length > 0
+        ? (results[results.length - 1].value as { connect: jest.Mock })
+        : undefined;
+    };
+
+    beforeEach(() => {
+      // info 重置 mock 并设置默认返回值
+      const mockBuild = getMockBuild();
+      mockBuild.mockReset();
+      mockBuild.mockResolvedValue({
+        sdkOptions: {
+          cwd: '/test',
+          model: 'test-model',
+          permissionMode: 'default',
+        },
+        routeFacts: { routing: 'external-cli' },
+        credentialsFingerprint: 'test-fingerprint',
+      });
+
+      // info 清理共享 mock driver 的 connect 调用历史，隔离每个测试
+      const MockCtor = ClaudeCodeRuntimeDriver as jest.Mock;
+      if (MockCtor.mock.results.length > 0) {
+        const mockDriver = MockCtor.mock.results[0].value as {
+          connect: jest.Mock;
+        };
+        mockDriver.connect.mockClear();
+      }
+    });
+
+    it('connectDriver 调用 buildClaudeCodeQueryRequestForAgentSession 构建选项', async () => {
+      const mockBuild = getMockBuild();
+
+      await service.primeConnection('test-session-fix-1');
+
+      // info 验证 buildClaudeCodeQueryRequestForAgentSession 被调用
+      expect(mockBuild).toHaveBeenCalledTimes(1);
+      const callArgs = mockBuild.mock.calls[0][0];
+      expect(callArgs.sessionId).toBe('test-session-fix-1');
+      expect(callArgs.permissionMode).toBeDefined();
+      expect(callArgs.cwd).toBeDefined();
+    });
+
+    it('driver.connect 收到 buildClaudeCodeQueryRequestForAgentSession 返回的 sdkOptions', async () => {
+      const mockBuild = getMockBuild();
+
+      // info 设置包含完整字段的 sdkOptions
+      const fullSdkOptions = {
+        cwd: '/project',
+        model: 'claude-sonnet-4',
+        permissionMode: 'plan',
+        canUseTool: jest.fn(),
+        hooks: { PreToolUse: [] },
+        mcpServers: { 'test-mcp': { type: 'stdio', command: 'test' } },
+        systemPrompt: 'test system prompt',
+        env: { ANTHROPIC_API_KEY: 'test-key' },
+      };
+      mockBuild.mockResolvedValueOnce({
+        sdkOptions: fullSdkOptions,
+        routeFacts: { routing: 'direct' },
+        credentialsFingerprint: 'test-fp',
+      });
+
+      await service.primeConnection('test-session-fix-2');
+
+      // info 验证 driver.connect 收到完整 sdkOptions（非硬编码）
+      const mockDriver = getLatestMockDriver();
+      expect(mockDriver).toBeDefined();
+      expect(mockDriver!.connect).toHaveBeenCalledWith(fullSdkOptions);
+    });
+
+    it('sdkOptions 包含 canUseTool/hooks/mcpServers/systemPrompt/env 字段', async () => {
+      const mockBuild = getMockBuild();
+
+      const fullSdkOptions = {
+        cwd: '/project',
+        model: 'test-model',
+        permissionMode: 'plan',
+        canUseTool: jest.fn(),
+        hooks: {},
+        mcpServers: {},
+        systemPrompt: 'prompt',
+        env: { KEY: 'val' },
+      };
+      mockBuild.mockResolvedValueOnce({
+        sdkOptions: fullSdkOptions,
+        routeFacts: { routing: 'direct' },
+        credentialsFingerprint: 'fp',
+      });
+
+      await service.primeConnection('test-session-fix-3');
+
+      const mockDriver = getLatestMockDriver();
+      const connectArgs = mockDriver!.connect.mock.calls[0][0];
+      expect(connectArgs).toHaveProperty('canUseTool');
+      expect(connectArgs).toHaveProperty('hooks');
+      expect(connectArgs).toHaveProperty('mcpServers');
+      expect(connectArgs).toHaveProperty('systemPrompt');
+      expect(connectArgs).toHaveProperty('env');
+      expect(connectArgs).toHaveProperty('model');
+      expect(connectArgs).toHaveProperty('cwd');
+      expect(connectArgs).toHaveProperty('permissionMode');
+    });
+
+    it('sdkOptions 不再硬编码 model 为 claude-sonnet-4-20250514', async () => {
+      const mockBuild = getMockBuild();
+
+      // info 返回非默认模型
+      mockBuild.mockResolvedValueOnce({
+        sdkOptions: {
+          cwd: '/project',
+          model: 'custom-model-id',
+          permissionMode: 'plan',
+        },
+        routeFacts: { routing: 'direct' },
+        credentialsFingerprint: 'fp',
+      });
+
+      await service.primeConnection('test-session-fix-4');
+
+      const mockDriver = getLatestMockDriver();
+      const connectArgs = mockDriver!.connect.mock.calls[0][0];
+      // info 模型应来自 buildClaudeCodeQueryRequestForAgentSession，不是硬编码
+      expect(connectArgs.model).toBe('custom-model-id');
+      expect(connectArgs.model).not.toBe('claude-sonnet-4-20250514');
+    });
+  });
+
+  // info 断裂点4.1: enqueueUserMessage 调用 connection.redirect
+  // info 验证活跃轮次中 enqueueUserMessage 通过 connection.redirect 注入 steer
+  // info redirect 失败（带附件/无连接）时回退到 pendingTurns
+  describe('断裂点4.1: enqueueUserMessage 调用 connection.redirect', () => {
+    // info 辅助函数：获取最新 mock driver 实例
+    const getLatestMockDriver = (): {
+      redirect: jest.Mock;
+      connect: jest.Mock;
+    } | undefined => {
+      const MockCtor = ClaudeCodeRuntimeDriver as jest.Mock;
+      const results = MockCtor.mock.results;
+      return results.length > 0
+        ? (results[results.length - 1].value as {
+            redirect: jest.Mock;
+            connect: jest.Mock;
+          })
+        : undefined;
+    };
+
+    it('活跃轮次中 redirect 成功时不进入 pendingTurns', async () => {
+      await service.primeConnection('test-session-4-1a');
+
+      const mockDriver = getLatestMockDriver();
+      expect(mockDriver).toBeDefined();
+      // info 设置 redirect 返回 true（消息已暂存待注入）
+      mockDriver!.redirect.mockClear();
+      mockDriver!.redirect.mockReturnValue(true);
+
+      service.beginTurn({
+        sessionId: 'test-session-4-1a',
+        topicId: 'agent-session:test-session-4-1a',
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'First',
+      });
+
+      service.enqueueUserMessage('test-session-4-1a', 'Steer message');
+
+      // info 验证 redirect 被调用，且参数包含 systemReminder
+      expect(mockDriver!.redirect).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Steer message',
+          systemReminder: true,
+        }),
+      );
+
+      // info 验证消息未进入 pendingTurns
+      const snapshot = service.getSnapshot('test-session-4-1a');
+      expect(snapshot).toBeDefined();
+      expect(snapshot!.pendingMessageCount).toBe(0);
+    });
+
+    it('活跃轮次中 redirect 失败时回退到 pendingTurns', async () => {
+      await service.primeConnection('test-session-4-1b');
+
+      const mockDriver = getLatestMockDriver();
+      expect(mockDriver).toBeDefined();
+      // info redirect 返回 false（模拟带附件或无活跃 query）
+      mockDriver!.redirect.mockClear();
+      mockDriver!.redirect.mockReturnValue(false);
+
+      service.beginTurn({
+        sessionId: 'test-session-4-1b',
+        topicId: 'agent-session:test-session-4-1b',
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'First',
+      });
+
+      service.enqueueUserMessage('test-session-4-1b', 'Steer message');
+
+      // info 验证 redirect 被调用
+      expect(mockDriver!.redirect).toHaveBeenCalled();
+
+      // info 验证消息进入 pendingTurns（redirect 失败回退）
+      const snapshot = service.getSnapshot('test-session-4-1b');
+      expect(snapshot).toBeDefined();
+      expect(snapshot!.pendingMessageCount).toBe(1);
+    });
+
+    it('活跃轮次中无连接时回退到 pendingTurns', () => {
+      // info 不调用 primeConnection，entry.connection 为 null
+      service.beginTurn({
+        sessionId: 'test-session-4-1c',
+        topicId: 'agent-session:test-session-4-1c',
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'First',
+      });
+
+      service.enqueueUserMessage('test-session-4-1c', 'Steer message');
+
+      // info 验证消息进入 pendingTurns（无连接时无法 redirect）
+      const snapshot = service.getSnapshot('test-session-4-1c');
+      expect(snapshot).toBeDefined();
+      expect(snapshot!.pendingMessageCount).toBe(1);
+    });
+  });
+
+  // info 断裂点 7.NEW.4: rebuild 后自动重连
+  // info 验证 closeFailedPolicyUpdateConnection 关闭连接后，若会话仍活跃则自动重连
+  describe('断裂点 7.NEW.4: rebuild 后自动重连', () => {
+    // info 辅助函数：获取 mock 的 buildClaudeCodeQueryRequestForAgentSession
+    const getMockBuild = (): jest.Mock =>
+      buildClaudeCodeQueryRequestForAgentSession as jest.Mock;
+
+    beforeEach(() => {
+      // info 重置 mock 并设置默认返回值
+      const mockBuild = getMockBuild();
+      mockBuild.mockReset();
+      mockBuild.mockResolvedValue({
+        sdkOptions: {
+          cwd: '/test',
+          model: 'test-model',
+          permissionMode: 'default',
+        },
+        routeFacts: { routing: 'external-cli' },
+        credentialsFingerprint: 'test-fingerprint',
+      });
+    });
+
+    // info 测试用例 1: 活跃会话（有 currentTurn）rebuild 后自动重连
+    it('活跃会话（有 currentTurn）rebuild 后自动重连', async () => {
+      const mockBuild = getMockBuild();
+
+      // info 建立连接
+      await service.primeConnection('session-rebuild-1');
+
+      // info 创建活跃轮次
+      service.beginTurn({
+        sessionId: 'session-rebuild-1',
+        topicId: 'agent-session:session-rebuild-1',
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'Test',
+      });
+
+      // info 清除调用记录（primeConnection 已调用一次）
+      mockBuild.mockClear();
+
+      // info 关闭连接（模拟 reconcile 返回 rebuild）
+      await service.closeFailedPolicyUpdateConnection('session-rebuild-1');
+
+      // info 验证重连：buildClaudeCodeQueryRequestForAgentSession 被再次调用
+      expect(mockBuild).toHaveBeenCalledTimes(1);
+    });
+
+    // info 测试用例 2: 活跃会话（有 pendingTurns）rebuild 后自动重连
+    it('活跃会话（有 pendingTurns）rebuild 后自动重连', async () => {
+      const mockBuild = getMockBuild();
+
+      await service.primeConnection('session-rebuild-2');
+
+      // info 加入 pendingTurns（无活跃轮次时直接进入队列）
+      service.enqueueUserMessage('session-rebuild-2', 'pending message');
+
+      mockBuild.mockClear();
+
+      await service.closeFailedPolicyUpdateConnection('session-rebuild-2');
+
+      // info 验证重连
+      expect(mockBuild).toHaveBeenCalledTimes(1);
+    });
+
+    // info 测试用例 3: 非活跃会话 rebuild 后不重连
+    it('非活跃会话 rebuild 后不重连', async () => {
+      const mockBuild = getMockBuild();
+
+      await service.primeConnection('session-rebuild-3');
+
+      // info 不创建轮次，不加入 pendingTurns
+      mockBuild.mockClear();
+
+      await service.closeFailedPolicyUpdateConnection('session-rebuild-3');
+
+      // info 验证不重连
+      expect(mockBuild).not.toHaveBeenCalled();
+    });
+
+    // info 测试用例 4: 重连失败不崩溃
+    it('重连失败不崩溃', async () => {
+      const mockBuild = getMockBuild();
+
+      await service.primeConnection('session-rebuild-4');
+
+      service.beginTurn({
+        sessionId: 'session-rebuild-4',
+        topicId: 'agent-session:session-rebuild-4',
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'Test',
+      });
+
+      // info 模拟 buildClaudeCodeQueryRequestForAgentSession 失败
+      mockBuild.mockRejectedValueOnce(new Error('connect failed'));
+
+      // info 不应抛出异常
+      await expect(
+        service.closeFailedPolicyUpdateConnection('session-rebuild-4'),
+      ).resolves.not.toThrow();
+    });
+
+    // info 测试用例 5: 重连后会话入口仍然存在
+    it('重连后会话入口仍然存在', async () => {
+      await service.primeConnection('session-rebuild-5');
+
+      service.beginTurn({
+        sessionId: 'session-rebuild-5',
+        topicId: 'agent-session:session-rebuild-5',
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'Test',
+      });
+
+      await service.closeFailedPolicyUpdateConnection('session-rebuild-5');
+
+      // info 验证会话入口仍然存在
+      expect(service.getSnapshot('session-rebuild-5')).not.toBeNull();
+    });
+  });
+
+  // info StreamManager 广播集成测试
+  // info 验证 handleRuntimeEvent 通过 StreamManager 广播 chunk/done/error 事件
+  // info 验证 closeSession 通过 StreamManager.abort 清理流
+  describe('StreamManager 广播集成', () => {
+    // info 辅助函数：获取最新捕获的驱动回调配置
+    const getCapturedConfig = (): {
+      onChunk: (chunk: unknown) => void;
+      onDone: () => void;
+      onError: (error: Error) => void;
+    } => {
+      if (!mockDriverConfigRef.onChunk || !mockDriverConfigRef.onDone || !mockDriverConfigRef.onError) {
+        throw new Error('驱动回调配置未捕获');
+      }
+      return {
+        onChunk: mockDriverConfigRef.onChunk,
+        onDone: mockDriverConfigRef.onDone,
+        onError: mockDriverConfigRef.onError,
+      };
+    };
+
+    it('chunk 事件通过 StreamManager.broadcastChunk 广播', async () => {
+      const sessionId = 'stream-chunk-test';
+      await service.primeConnection(sessionId);
+
+      const { turnId } = service.beginTurn({
+        sessionId,
+        topicId: `agent-session:${sessionId}`,
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'Test chunk',
+      });
+
+      const config = getCapturedConfig();
+
+      // info 模拟驱动推送 text-delta chunk
+      config.onChunk({ type: 'text-delta', delta: 'hello' });
+
+      // info 等待事件循环处理
+      await wait(10);
+
+      // info 验证 broadcastChunk 被调用
+      expect(mockStreamManager.broadcastChunk).toHaveBeenCalledTimes(1);
+      expect(mockStreamManager.broadcastChunk).toHaveBeenCalledWith(
+        `agent-session:${sessionId}`,
+        `agent-turn-${turnId}`,
+        expect.objectContaining({
+          topicId: `agent-session:${sessionId}`,
+          executionId: `agent-turn-${turnId}`,
+          chunk: expect.objectContaining({
+            type: 'text-delta',
+            content: 'hello',
+          }),
+        }),
+      );
+    });
+
+    it('turn-complete 事件通过 StreamManager.broadcastDone 广播', async () => {
+      const sessionId = 'stream-done-test';
+      await service.primeConnection(sessionId);
+
+      service.beginTurn({
+        sessionId,
+        topicId: `agent-session:${sessionId}`,
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'Test done',
+      });
+
+      const config = getCapturedConfig();
+
+      // info 模拟驱动推送 turn-complete
+      config.onDone();
+
+      // info 等待事件循环处理（broadcastDone 是异步的）
+      await wait(10);
+
+      // info 验证 broadcastDone 被调用
+      expect(mockStreamManager.broadcastDone).toHaveBeenCalledTimes(1);
+      const callArgs = mockStreamManager.broadcastDone.mock.calls[0];
+      expect(callArgs[0]).toBe(`agent-session:${sessionId}`);
+      expect(callArgs[1]).toHaveProperty('topicId', `agent-session:${sessionId}`);
+      expect(callArgs[1]).toHaveProperty('executionId');
+    });
+
+    it('error 事件通过 StreamManager.broadcastError 广播', async () => {
+      const sessionId = 'stream-error-test';
+      await service.primeConnection(sessionId);
+
+      service.beginTurn({
+        sessionId,
+        topicId: `agent-session:${sessionId}`,
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'Test error',
+      });
+
+      const config = getCapturedConfig();
+
+      // info 模拟驱动推送错误
+      const testError = new Error('runtime test error');
+      config.onError(testError);
+
+      // info 等待事件循环处理（broadcastError 是异步的）
+      await wait(10);
+
+      // info 验证 broadcastError 被调用
+      expect(mockStreamManager.broadcastError).toHaveBeenCalledTimes(1);
+      const callArgs = mockStreamManager.broadcastError.mock.calls[0];
+      expect(callArgs[0]).toBe(`agent-session:${sessionId}`);
+      expect(callArgs[1]).toHaveProperty('topicId', `agent-session:${sessionId}`);
+      expect(callArgs[1]).toHaveProperty('error', testError);
+    });
+
+    it('closeSession 通过 StreamManager.abort 清理流', async () => {
+      const sessionId = 'stream-close-test';
+      await service.primeConnection(sessionId);
+
+      service.beginTurn({
+        sessionId,
+        topicId: `agent-session:${sessionId}`,
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'Test close',
+      });
+
+      // info 关闭会话
+      service.closeSession(sessionId);
+
+      // info 验证 abort 被调用，且 topicId 正确
+      expect(mockStreamManager.abort).toHaveBeenCalledTimes(1);
+      expect(mockStreamManager.abort).toHaveBeenCalledWith(
+        `agent-session:${sessionId}`,
+        'session-closed',
+      );
+    });
+
+    it('不支持的 chunk 类型不触发 broadcastChunk', async () => {
+      const sessionId = 'stream-skip-test';
+      await service.primeConnection(sessionId);
+
+      service.beginTurn({
+        sessionId,
+        topicId: `agent-session:${sessionId}`,
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'Test skip',
+      });
+
+      const config = getCapturedConfig();
+
+      // info 模拟驱动推送不支持的 chunk 类型（reasoning-start）
+      config.onChunk({ type: 'reasoning-start' });
+
+      // info 等待事件循环处理
+      await wait(10);
+
+      // info 验证 broadcastChunk 未被调用（转换返回 null）
+      expect(mockStreamManager.broadcastChunk).not.toHaveBeenCalled();
+    });
+  });
+
+  // info P2-E: reconcileSnapshotModel 纯函数测试
+  // info 验证快照模型对账逻辑：模型一致时返回原快照，模型变更时返回更新后的快照
+  describe('P2-E: reconcileSnapshotModel 纯函数', () => {
+    it('快照不存在时返回 undefined', () => {
+      const result = reconcileSnapshotModel(undefined, 'model-1');
+      expect(result).toBeUndefined();
+    });
+
+    it('模型一致时返回原快照对象（引用相等）', () => {
+      const snapshot: SnapshotModel = { modelId: 'model-1', modelName: 'Model One' };
+      const result = reconcileSnapshotModel(snapshot, 'model-1');
+      expect(result).toBe(snapshot);
+    });
+
+    it('模型变更时返回更新后的快照', () => {
+      const snapshot: SnapshotModel = { modelId: 'old-model', modelName: 'Old' };
+      const result = reconcileSnapshotModel(snapshot, 'new-model', 'New Model');
+      expect(result).toBeDefined();
+      expect(result?.modelId).toBe('new-model');
+      expect(result?.modelName).toBe('New Model');
+    });
+
+    it('模型变更且未提供 modelName 时用 modelId 作为名称', () => {
+      const snapshot: SnapshotModel = { modelId: 'old-model' };
+      const result = reconcileSnapshotModel(snapshot, 'new-model');
+      expect(result?.modelId).toBe('new-model');
+      expect(result?.modelName).toBe('new-model');
+    });
+
+    it('currentModelId 为 undefined 时视为变更，返回 undefined modelId', () => {
+      const snapshot: SnapshotModel = { modelId: 'old-model', modelName: 'Old' };
+      const result = reconcileSnapshotModel(snapshot, undefined);
+      expect(result?.modelId).toBeUndefined();
+      expect(result?.modelName).toBeUndefined();
+    });
+
+    it('快照 modelId 为 undefined 且 currentModelId 也为 undefined 时视为一致', () => {
+      const snapshot: SnapshotModel = { modelId: undefined };
+      const result = reconcileSnapshotModel(snapshot, undefined);
+      expect(result).toBe(snapshot);
+    });
+  });
+
+  // info P2-E: reconcileEntrySnapshotModel 实例方法测试
+  // info 验证服务层方法正确对账 entry 的 connectionTarget.modelId
+  describe('P2-E: reconcileEntrySnapshotModel 实例方法', () => {
+    it('会话不存在时返回 false', () => {
+      const result = service.reconcileEntrySnapshotModel('non-existent', 'model-1');
+      expect(result).toBe(false);
+    });
+
+    it('entry 无 connectionTarget 时返回 false', async () => {
+      // info primeConnection 创建的入口初始无 connectionTarget
+      await service.primeConnection('recon-1');
+      const result = service.reconcileEntrySnapshotModel('recon-1', 'model-1');
+      expect(result).toBe(false);
+    });
+
+    it('模型一致时返回 false（无需更新）', () => {
+      service.beginTurn({
+        sessionId: 'recon-2',
+        topicId: 'agent-session:recon-2',
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'Test',
+      });
+
+      // info beginTurn 设置 connectionTarget.modelId 为 undefined
+      // info 对账 undefined vs undefined 一致，返回 false
+      const result = service.reconcileEntrySnapshotModel('recon-2', undefined);
+      expect(result).toBe(false);
+    });
+
+    it('模型变更时返回 true 并更新 connectionTarget', () => {
+      service.beginTurn({
+        sessionId: 'recon-3',
+        topicId: 'agent-session:recon-3',
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'Test',
+      });
+
+      // info beginTurn 后 connectionTarget.modelId 为 undefined
+      // info 对账 undefined vs 'new-model' 视为变更
+      const result = service.reconcileEntrySnapshotModel(
+        'recon-3',
+        'new-model',
+        'New Model',
+      );
+      expect(result).toBe(true);
+    });
+
+    it('模型变更后再次对账一致时返回 false', () => {
+      service.beginTurn({
+        sessionId: 'recon-4',
+        topicId: 'agent-session:recon-4',
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'Test',
+      });
+
+      // info 第一次对账：undefined -> 'stable-model'（变更）
+      expect(
+        service.reconcileEntrySnapshotModel('recon-4', 'stable-model'),
+      ).toBe(true);
+
+      // info 第二次对账：'stable-model' vs 'stable-model'（一致）
+      expect(
+        service.reconcileEntrySnapshotModel('recon-4', 'stable-model'),
+      ).toBe(false);
     });
   });
 });

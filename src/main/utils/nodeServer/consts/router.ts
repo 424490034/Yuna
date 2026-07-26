@@ -817,6 +817,7 @@ export enum NodeIPCServerUrl {
   EdgeSearchSuggest = '/edge/search/suggest',
   // info Edge AI 相关接口
   EdgeAIChat = '/edge/ai/chat',
+  // info @deprecated 旧流式对话端点，IpcChatTransport 已切换到 AIStreamOpen 统一入口
   EdgeAIChatStream = '/edge/ai/chat/stream',
   EdgeAIChatAbort = '/edge/ai/chat/abort',
   // info TD6: 流诊断与跨窗口重连端点（与 chat/* 风格对齐）
@@ -1086,6 +1087,21 @@ export enum NodeIPCServerUrl {
   AIAgentSessionPrewarm = '/ai/agent-session/prewarm',
   // info Agent Session 关闭预热连接
   AIAgentSessionCloseWarm = '/ai/agent-session/close-warm',
+  // info Agent Session 开始新轮次（渲染进程发起对话）
+  AIAgentSessionBeginTurn = '/ai/agent-session/begin-turn',
+  // info Agent Session 中途插入用户消息（steer）
+  AIAgentSessionEnqueueUserMessage = '/ai/agent-session/enqueue-user-message',
+  // info Agent Session 回传工具审批决策
+  AIAgentSessionDispatchApproval = '/ai/agent-session/dispatch-approval',
+  // info Agent Session 标记轮次结束
+  AIAgentSessionMarkTurnTerminal = '/ai/agent-session/mark-turn-terminal',
+  // info Agent Session 关闭会话
+  AIAgentSessionCloseSession = '/ai/agent-session/close-session',
+
+  // info 统一流式对话入口（根据 topicId 分流到 Agent Session 或 Edge AI）
+  AIStreamOpen = '/ai/stream/open',
+  // info 统一流式对话中止
+  AIStreamAbort = '/ai/stream/abort',
 }
 
 export enum RequestRequestEnum {

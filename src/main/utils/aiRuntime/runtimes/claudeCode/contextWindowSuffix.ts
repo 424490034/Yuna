@@ -11,13 +11,6 @@ const logger = aiLogger;
 // info Anthropic 官方 API 端点主机名
 export const ANTHROPIC_OFFICIAL_HOST = 'api.anthropic.com';
 
-// info Anthropic 官方端点列表
-const ANTHROPIC_OFFICIAL_HOSTS = [
-  'api.anthropic.com',
-  'api.anthropic.com:443',
-  'https://api.anthropic.com',
-];
-
 // info 百万级上下文窗口阈值（>= 此值视为支持 1M 上下文）
 export const CONTEXT_WINDOW_1M = 1_000_000;
 
@@ -27,6 +20,7 @@ const ONE_M_SUFFIX_PATTERN = /\[1m\]$/i;
 // info 判断 baseUrl 是否指向 Anthropic 官方 API 端点
 // info 官方端点由 Claude Code 自身管理模型能力，不追加后缀
 // info 未提供 baseUrl 时视为官方默认端点（SDK 会回退到官方地址）
+// info 使用 URL.hostname 精确匹配，防止 evil.com/api.anthropic.com 等绕过
 // info 返回 true 表示为官方端点，无需追加 [1m] 后缀
 export function isAnthropicOfficialHost(baseUrl?: string): boolean {
   // info 未提供 baseUrl，SDK 默认使用官方端点
@@ -34,10 +28,17 @@ export function isAnthropicOfficialHost(baseUrl?: string): boolean {
     return true;
   }
 
-  // info 标准化输入：转小写并去除尾部斜杠
-  const normalized = baseUrl.toLowerCase().replace(/\/+$/, '');
-  // info 检查是否匹配任一官方端点
-  return ANTHROPIC_OFFICIAL_HOSTS.some((host) => normalized.includes(host));
+  // info 通过 URL 解析提取 hostname 做精确比对
+  try {
+    const hostname = new URL(baseUrl).hostname;
+    return hostname === ANTHROPIC_OFFICIAL_HOST;
+  } catch {
+    // info 无效 URL 保守判定为非官方端点
+    logger.warn(
+      `[ContextWindowSuffix] 无法解析 baseUrl，保守判定为非官方端点: ${baseUrl}`,
+    );
+    return false;
+  }
 }
 
 // info 为模型名追加 [1m] 后缀（如需要）

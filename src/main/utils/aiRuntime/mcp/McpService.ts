@@ -299,6 +299,46 @@ async function connectAllAutoStart(): Promise<void> {
   }
 }
 
+// info 有界预热:启动时预热 autoStart server 的工具列表
+// info 超时 3000ms 后跳过,避免阻塞启动;超时的 server 在会话启动后异步刷新
+// info 使用 McpClientRuntime.warmToolsCache 的去重和超时机制
+async function prewarmActiveServerTools(): Promise<void> {
+  const servers = await McpServerStore.getAll();
+  const autoStartServers = servers.filter((s) => s.autoStart && !s.isBuiltin);
+
+  // info 并发预热所有 autoStart server,每个独立超时
+  const results = await Promise.allSettled(
+    autoStartServers.map((server) => McpClientRuntime.warmToolsCache(server.id)),
+  );
+
+  // info 统计预热失败的 server,记录日志
+  let failedCount = 0;
+  results.forEach((result, index) => {
+    if (result.status === 'rejected') {
+      failedCount += 1;
+      aiLogger.warn(`[McpService] 预热失败: ${autoStartServers[index].name}`);
+    }
+  });
+
+  if (failedCount > 0) {
+    aiLogger.info(`[McpService] 预热完成,${failedCount}/${autoStartServers.length} 个 server 超时或失败,将在会话启动后异步刷新`);
+  }
+}
+
+// info 会话启动后异步刷新超时未预热的 server
+// info 用于预热超时后的协调:会话启动时调用,对冷缓存的 server 触发非阻塞刷新
+export async function schedulePostSessionRefresh(serverIds: string[]): Promise<void> {
+  for (const serverId of serverIds) {
+    const tools = McpClientRuntime.getTools(serverId);
+    // info 缓存为空时触发非阻塞刷新
+    if (tools.length === 0) {
+      void McpClientRuntime.warmToolsCache(serverId).catch(() => {
+        // info 静默处理,等下一轮重连定时器
+      });
+    }
+  }
+}
+
 // info 关闭所有连接
 export async function shutdownMcpService(): Promise<void> {
   if (reconnectTimer) {
@@ -310,10 +350,14 @@ export async function shutdownMcpService(): Promise<void> {
 
 // info 初始化（应用启动时调用）
 // info 1. 连接所有 autoStart=true 的 server
-// info 2. 启动 10s 定时器自动重连失败的 autoStart server
+// info 2. 有界预热 MCP 工具缓存(超时 3000ms 后跳过)
+// info 3. 启动 10s 定时器自动重连失败的 autoStart server
 export async function initMcpService(): Promise<void> {
   // info 首次连接
   await connectAllAutoStart();
+
+  // info 有界预热:不阻塞启动,超时的 server 在会话启动后异步刷新
+  void prewarmActiveServerTools();
 
   // info 启动动态重连定时器（每 10s 检查并重连）
   if (reconnectTimer) {

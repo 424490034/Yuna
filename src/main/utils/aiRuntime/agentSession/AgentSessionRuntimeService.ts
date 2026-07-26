@@ -15,10 +15,9 @@
 
 import { aiLogger } from '../../logger';
 import type { UIMessageChunk } from 'ai';
-import type { Options } from '@anthropic-ai/claude-agent-sdk';
 import { ClaudeCodeRuntimeDriver } from '../runtimes/claudeCode/ClaudeCodeRuntimeDriver';
+import { buildClaudeCodeQueryRequestForAgentSession } from '../runtimes/claudeCode/agentSessionWarmup';
 import {
-  getSteerHolder,
   removeSteerHolder,
   type AgentRuntimeUserInput,
   type RuntimeEventExt,
@@ -40,7 +39,15 @@ import type {
   PersistenceBackend,
   AgentSessionMessageEntity,
 } from './persistence/AgentSessionMessageBackend';
+import {
+  saveRuntimeResumeToken,
+  getLastRuntimeResumeToken,
+  clearRuntimeResumeToken,
+} from './persistence/AgentSessionMessageBackend';
 import { PersistenceListener } from './listeners/PersistenceListener';
+import type { McpServerConfig } from '../mcp/types';
+import { getStreamManager } from '../core/stream';
+import { convertUIMessageChunkToChatChunk } from '../core/stream/chunkConverter';
 
 // info OTel span 追踪接口
 // info 用于在关键操作中记录追踪信息
@@ -179,6 +186,61 @@ export interface ConnectionTarget {
   modelId: string | undefined;
   // 标签数组，用于比较
   tags: string[];
+}
+
+// info P2-E: 快照中的模型信息
+// info 用于对账冻结快照中的模型与当前模型是否一致
+export interface SnapshotModel {
+  // info 模型 ID
+  modelId: string | undefined;
+  // info 模型名称
+  modelName?: string;
+}
+
+// info P2-E: 对账快照模型与当前模型
+// info 启动时检查冻结快照中的模型与当前模型是否一致
+// info 如果模型变更，返回更新后的快照；如果一致，返回原快照
+// info 确保恢复会话时使用正确的模型
+export function reconcileSnapshotModel(
+  snapshot: SnapshotModel | undefined,
+  currentModelId: string | undefined,
+  currentModelName?: string,
+): SnapshotModel | undefined {
+  // info 快照不存在时返回 undefined
+  if (!snapshot) return undefined;
+
+  // info 模型一致，无需更新
+  if (snapshot.modelId === currentModelId) return snapshot;
+
+  // info 模型变更，更新快照中的 modelId/modelName
+  return {
+    modelId: currentModelId,
+    modelName: currentModelName ?? currentModelId,
+  };
+}
+
+// info reconcile 协调结果类型
+// info 对齐 ClaudeCodeRuntimeDriver.reconcile 返回值
+export type ReconcileResult =
+  | 'current'
+  | 'patched'
+  | 'rebuild'
+  | 'invalid'
+  | 'failed';
+
+// info reconcile 透传给 driver 的 SDK 选项类型
+// info 此处使用宽松结构，仅约束热更新需要比较的字段，避免直接耦合 SDK Options 类型
+export interface ClaudeCodeReconcileOptions {
+  // info 模型 ID（用于 rebuild 签名比较）
+  model?: string;
+  // info 工作目录（用于 rebuild 签名比较）
+  cwd?: string;
+  // info 权限模式（用于工具策略热更新）
+  permissionMode?: string;
+  // info MCP 服务器配置（用于 rebuild 签名比较）
+  mcpServers?: unknown;
+  // info 其余字段透传（避免破坏 SDK Options 传递）
+  [key: string]: unknown;
 }
 
 // info 比较两个连接目标是否相等
@@ -630,22 +692,40 @@ export class AgentSessionRuntimeService {
 
     // info 检查是否在活跃轮次中
     if (entry.currentTurn && !entry.currentTurn.terminalStatus) {
-      // info 正在轮次中，通过 SteerHolder 发送
-      const holder = getSteerHolder(sessionId);
+      // info 正在轮次中，尝试通过 connection.redirect 注入 steer 消息
+      // info redirect 会将消息暂存到 SteerHolder.pending 并 arm steer-boundary
       const input: AgentRuntimeUserInput = {
         message,
         systemReminder: true,
       };
-      holder.pending.push(input);
 
-      if (!entry.steerMessageIds) {
-        entry.steerMessageIds = new Set();
+      // info 调用 redirect 注入 steer 消息
+      // info redirect 返回 true 表示消息已暂存待注入；返回 false（如带附件/无活跃连接）时回退到排队
+      if (entry.connection?.redirect(input)) {
+        if (!entry.steerMessageIds) {
+          entry.steerMessageIds = new Set();
+        }
+
+        logger.info(
+          '[AgentSessionRuntimeService] 消息已通过 redirect 注入 steer',
+          {
+            sessionId,
+            messageLength: message.length,
+          },
+        );
+        return;
       }
 
-      logger.info('[AgentSessionRuntimeService] 消息已排队为 steer', {
-        sessionId,
-        messageLength: message.length,
-      });
+      // info redirect 不可用（带附件/无活跃连接），回退到排队等待下一轮
+      entry.pendingTurns.push({ message });
+
+      logger.info(
+        '[AgentSessionRuntimeService] redirect 不可用，消息加入 pending 队列',
+        {
+          sessionId,
+          pendingCount: entry.pendingTurns.length,
+        },
+      );
     } else {
       // info 无活跃轮次，加入 pendingTurns 队列
       entry.pendingTurns.push({ message });
@@ -783,6 +863,12 @@ export class AgentSessionRuntimeService {
 
     this.entries.delete(sessionId);
 
+    // info 中止 StreamManager 中的流（清理监听器和执行单元）
+    getStreamManager().abort(
+      buildAgentSessionTopicId(sessionId),
+      'session-closed',
+    );
+
     // 清理 agent 更新监听
     this.onAgentUpdateCallbacks.delete(sessionId);
 
@@ -803,6 +889,31 @@ export class AgentSessionRuntimeService {
       entry.pendingTurns.length > 0 ||
       (entry.currentTurn !== null && !entry.currentTurn.terminalStatus)
     );
+  }
+
+  // info P0-B: 中止会话的 pendingTurns 队列
+  // info 由 StreamManager.abort 在 Agent Session topic 无活跃流时委托调用
+  // info 清空 pendingTurns，保留当前轮次（由调用方另行中止）
+  // info 被丢弃的用户消息行保留在历史中供用户重发
+  abortPendingTurn(sessionId: string, reason: string): void {
+    const entry = this.entries.get(sessionId);
+    if (!entry) {
+      logger.info('[AgentSessionRuntimeService] abortPendingTurn: 会话不存在', {
+        sessionId,
+        reason,
+      });
+      return;
+    }
+
+    const dropped = entry.pendingTurns.length;
+    if (dropped > 0) {
+      entry.pendingTurns = [];
+      logger.info('[AgentSessionRuntimeService] 已中止 pendingTurns', {
+        sessionId,
+        reason,
+        droppedCount: dropped,
+      });
+    }
   }
 
   // info 检查当前轮次是否为 headless 模式
@@ -882,12 +993,21 @@ export class AgentSessionRuntimeService {
   }
 
   // info 处理 agent 更新
-  // info 当代理配置更新时，检查是否需要重建连接
-  // info 如果连接目标发生变化，关闭旧连接
+  // info 当代理配置更新时，先尝试通过 driver.reconcile 热更新；
+  // info 根据协调结果决定是保持连接、热补丁、重建连接还是关闭会话
+  // info 返回协调结果，便于测试与上层决策
   async handleAgentUpdated(
     sessionId: string,
     newAgentId: string,
     newAgentType: string,
+    updates?: {
+      // info 新的权限模式（来自 agent 配置）
+      permissionMode?: string;
+      // info 禁用工具列表
+      disabledTools?: string[];
+      // info SDK 配置选项（用于 rebuild 签名比较与工具策略热更新）
+      sdkOptions?: ClaudeCodeReconcileOptions;
+    },
   ): Promise<void> {
     const entry = this.entries.get(sessionId);
     if (!entry) {
@@ -902,11 +1022,33 @@ export class AgentSessionRuntimeService {
     const newTarget: ConnectionTarget = {
       agentId: newAgentId,
       agentType: newAgentType,
-      modelId: undefined,
+      modelId: updates?.sdkOptions?.model as string | undefined,
       tags: [`agent:${newAgentId}`, `type:${newAgentType}`],
     };
 
-    // 检查连接目标是否变化
+    // info 第一阶段：尝试通过 driver.reconcile 热更新（不重建连接）
+    // info 仅当 agentId/agentType 一致时才尝试热更新，避免跨 agent 误用
+    const canHotPatch =
+      entry.connectionTarget?.agentId === newAgentId &&
+      entry.connectionTarget?.agentType === newAgentType &&
+      !!entry.connection;
+
+    if (canHotPatch && updates?.permissionMode) {
+      const result = await this.applyReconcileResult(sessionId, entry, {
+        permissionMode: updates.permissionMode,
+        disabledTools: updates.disabledTools,
+        sdkOptions: updates.sdkOptions,
+      });
+      // info reconcile 成功热更新（current/patched），同步连接目标后返回
+      if (result === 'current' || result === 'patched') {
+        entry.connectionTarget = newTarget;
+        this.notifyAgentUpdated(sessionId);
+        return;
+      }
+      // info 'rebuild' / 'invalid' / 'failed' 进入第二阶段关闭逻辑
+    }
+
+    // info 第二阶段：检查连接目标是否变化，决定是否关闭重建
     if (!connectionTargetEquals(entry.connectionTarget, newTarget)) {
       logger.info(
         '[AgentSessionRuntimeService] agent 配置已更新，开始重建连接',
@@ -927,11 +1069,138 @@ export class AgentSessionRuntimeService {
 
       // 通知 agent 更新监听器
       this.notifyAgentUpdated(sessionId);
+    } else if (canHotPatch && updates?.permissionMode) {
+      // info agentId/agentType 未变但 reconcile 失败：记录后通知监听器
+      logger.info(
+        '[AgentSessionRuntimeService] reconcile 未热应用，已按目标一致性处理',
+        { sessionId },
+      );
+      this.notifyAgentUpdated(sessionId);
     }
+  }
+
+  // info 按 agentId 通知所有相关会话
+  // info 外部 agent 配置更新时只需知道 agentId，本方法遍历所有活跃会话
+  // info 对每个匹配的会话调用 handleAgentUpdated，传入可选的更新信息
+  async notifyAgentUpdatedByAgentId(
+    agentId: string,
+    updates?: {
+      permissionMode?: string;
+      disabledTools?: string[];
+      sdkOptions?: ClaudeCodeReconcileOptions;
+    },
+  ): Promise<void> {
+    // info 收集所有匹配 agentId 的会话 ID（避免在迭代中修改 entries）
+    const matchedSessionIds: string[] = [];
+    let matchedAgentType = '';
+    for (const entry of this.entries.values()) {
+      if (entry.agentId === agentId) {
+        matchedSessionIds.push(entry.sessionId);
+        if (!matchedAgentType) {
+          matchedAgentType = entry.agentType;
+        }
+      }
+    }
+
+    if (matchedSessionIds.length === 0) {
+      logger.info(
+        '[AgentSessionRuntimeService] notifyAgentUpdatedByAgentId: 无匹配会话',
+        { agentId },
+      );
+      return;
+    }
+
+    logger.info(
+      '[AgentSessionRuntimeService] notifyAgentUpdatedByAgentId: 派发到匹配会话',
+      { agentId, sessionCount: matchedSessionIds.length },
+    );
+
+    // info 逐个处理匹配会话
+    for (const sessionId of matchedSessionIds) {
+      await this.handleAgentUpdated(
+        sessionId,
+        agentId,
+        matchedAgentType,
+        updates,
+      );
+    }
+  }
+
+  // info 执行 reconcile 并解释返回值
+  // info 返回值含义：'current' / 'patched' / 'rebuild' / 'invalid' / 'failed'
+  // info 'rebuild' 时关闭会话（外部下次 beginTurn 会重建连接）
+  // info 'invalid' / 'failed' 时关闭会话并标记 error
+  private async applyReconcileResult(
+    sessionId: string,
+    entry: AgentSessionRuntimeEntry,
+    params: {
+      permissionMode: string;
+      disabledTools?: string[];
+      sdkOptions?: ClaudeCodeReconcileOptions;
+    },
+  ): Promise<ReconcileResult> {
+    const connection = entry.connection;
+    if (!connection) {
+      return 'rebuild';
+    }
+
+    let result: ReconcileResult;
+    try {
+      result = await connection.reconcile(params.permissionMode, {
+        disabledTools: params.disabledTools,
+        sdkOptions: params.sdkOptions as unknown as Parameters<
+          ClaudeCodeRuntimeDriver['reconcile']
+        >[1] extends { sdkOptions?: infer S }
+          ? S
+          : never,
+      });
+    } catch (error) {
+      logger.warn(
+        '[AgentSessionRuntimeService] driver.reconcile 抛出异常，关闭会话',
+        { sessionId, error },
+      );
+      await this.closeFailedPolicyUpdateConnection(sessionId);
+      return 'failed';
+    }
+
+    switch (result) {
+      case 'current':
+      case 'patched':
+        logger.info(
+          '[AgentSessionRuntimeService] reconcile 已热应用，保持连接',
+          { sessionId, result },
+        );
+        break;
+      case 'rebuild':
+        logger.info(
+          '[AgentSessionRuntimeService] reconcile 返回 rebuild，关闭会话以重建',
+          { sessionId },
+        );
+        await this.closeFailedPolicyUpdateConnection(sessionId);
+        break;
+      case 'invalid':
+        logger.warn(
+          '[AgentSessionRuntimeService] reconcile 返回 invalid，关闭会话',
+          { sessionId },
+        );
+        await this.closeFailedPolicyUpdateConnection(sessionId);
+        break;
+      case 'failed':
+        logger.warn(
+          '[AgentSessionRuntimeService] reconcile 返回 failed，关闭会话',
+          { sessionId },
+        );
+        await this.closeFailedPolicyUpdateConnection(sessionId);
+        break;
+    }
+
+    return result;
   }
 
   // info 关闭连接并清理（策略更新失败时）
   // info 关闭旧连接，释放资源，但保留会话入口
+  // info 断裂点 7.NEW.4 修复：若会话仍活跃（有 pending turns 或 currentTurn），自动重连
+  // info 避免在 reconcile 过程中造成无限重连循环（ensureConnection 内部已有连接互斥）
   async closeFailedPolicyUpdateConnection(sessionId: string): Promise<void> {
     const entry = this.entries.get(sessionId);
     if (!entry) return;
@@ -970,6 +1239,45 @@ export class AgentSessionRuntimeService {
     logger.info('[AgentSessionRuntimeService] 已关闭因策略更新失败的连接', {
       sessionId,
     });
+
+    // info 断裂点 7.NEW.4: rebuild 后自动重连
+    // info 会话仍活跃（有 pending turns 或未终止的 currentTurn）时尝试重建连接
+    // info 重连失败仅记录错误，不崩溃；ensureConnection 内部不会抛出异常
+    const hasActiveTurn =
+      entry.pendingTurns.length > 0 ||
+      (entry.currentTurn !== null && !entry.currentTurn.terminalStatus);
+
+    if (hasActiveTurn) {
+      logger.info(
+        '[AgentSessionRuntimeService] 检测到活跃轮次，尝试重建连接',
+        {
+          sessionId,
+          hasCurrentTurn: entry.currentTurn !== null,
+          pendingCount: entry.pendingTurns.length,
+        },
+      );
+
+      try {
+        const reconnected = await this.ensureConnection(entry);
+        if (reconnected) {
+          logger.info(
+            '[AgentSessionRuntimeService] rebuild 后自动重连成功',
+            { sessionId },
+          );
+        } else {
+          logger.warn(
+            '[AgentSessionRuntimeService] rebuild 后自动重连失败',
+            { sessionId },
+          );
+        }
+      } catch (error) {
+        // info 重连异常不崩溃，仅记录错误
+        logger.warn('[AgentSessionRuntimeService] rebuild 后自动重连异常', {
+          sessionId,
+          error,
+        });
+      }
+    }
   }
 
   // info 修复遗留的消息状态（启动时调用）
@@ -1012,6 +1320,47 @@ export class AgentSessionRuntimeService {
       });
     }
     return reconciledCount;
+  }
+
+  // info P2-E: 对账 entry 的快照模型
+  // info 启动时或恢复会话时调用，确保使用正确的模型
+  // info 检查 entry.connectionTarget.modelId 与当前模型是否一致
+  // info 如果模型变更，更新 connectionTarget.modelId 并返回 true
+  // info 返回 false 表示模型未变更或 entry 不存在
+  reconcileEntrySnapshotModel(
+    sessionId: string,
+    currentModelId: string | undefined,
+    currentModelName?: string,
+  ): boolean {
+    const entry = this.entries.get(sessionId);
+    if (!entry || !entry.connectionTarget) return false;
+
+    // info 构造当前快照
+    const snapshot: SnapshotModel = {
+      modelId: entry.connectionTarget.modelId,
+      modelName: entry.connectionTarget.modelId,
+    };
+
+    // info 对账快照模型
+    const reconciled = reconcileSnapshotModel(
+      snapshot,
+      currentModelId,
+      currentModelName,
+    );
+
+    // info 模型变更，更新 connectionTarget
+    if (reconciled && reconciled.modelId !== entry.connectionTarget.modelId) {
+      const oldModelId = entry.connectionTarget.modelId;
+      entry.connectionTarget.modelId = reconciled.modelId;
+      logger.info('[AgentSessionRuntimeService] 快照模型已对账更新', {
+        sessionId,
+        oldModelId,
+        newModelId: reconciled.modelId,
+      });
+      return true;
+    }
+
+    return false;
   }
 
   // info 打开轮次流：返回一个 ReadableStream，用于接收该轮次的 UIMessageChunk
@@ -1169,12 +1518,25 @@ export class AgentSessionRuntimeService {
         },
       });
 
-      // info 构建最小 SDK Options 并连接
-      const sdkOptions: Options = {
+      // info 从持久化存储恢复 resumeToken（冷启动恢复）
+      // info 仅在 entry 内存中无 token 时从存储读取
+      this.hydrateResumeToken(entry);
+
+      // info 加载 MCP 服务器配置（内置 + 用户自定义）
+      // info 确保 sdkOptions.mcpServers 包含完整 MCP 配置
+      const mcpConfigs = await this.loadMcpServerConfigs();
+
+      // info 通过 buildClaudeCodeQueryRequestForAgentSession 构建完整 SDK Options
+      // info 包含 canUseTool/hooks/mcpServers/systemPrompt/env/resume 等完整字段
+      const { sdkOptions } = await buildClaudeCodeQueryRequestForAgentSession({
+        sessionId: entry.sessionId,
+        agentId: entry.agentId,
         cwd: process.cwd(),
-        model: 'claude-sonnet-4-20250514',
         permissionMode: 'default',
-      };
+        model: entry.connectionTarget?.modelId,
+        mcpConfigs,
+        resume: entry.lastResumeToken,
+      });
 
       // info 连接驱动
       await driver.connect(sdkOptions);
@@ -1198,6 +1560,8 @@ export class AgentSessionRuntimeService {
 
       logger.info('[AgentSessionRuntimeService] 驱动连接已建立', {
         sessionId: entry.sessionId,
+        hasResume: !!entry.lastResumeToken,
+        mcpCount: mcpConfigs.length,
       });
 
       return true;
@@ -1209,6 +1573,50 @@ export class AgentSessionRuntimeService {
       entry.connection = null;
       entry.driver = null;
       return false;
+    }
+  }
+
+  // info 从持久化存储恢复 resumeToken
+  // info 仅在 entry 内存中无 token 时从存储读取
+  // info 用于冷启动恢复：entry 关闭后重建时，从存储中恢复上一次的 SDK session_id
+  private hydrateResumeToken(entry: AgentSessionRuntimeEntry): void {
+    if (entry.lastResumeToken) {
+      return;
+    }
+
+    const runtimeResumeToken = getLastRuntimeResumeToken(entry.sessionId);
+    if (runtimeResumeToken) {
+      entry.lastResumeToken = runtimeResumeToken;
+      logger.info('[AgentSessionRuntimeService] 从存储恢复 resumeToken', {
+        sessionId: entry.sessionId,
+        tokenLength: runtimeResumeToken.length,
+      });
+    }
+  }
+
+  // info 加载 MCP 服务器配置（内置 + 用户自定义）
+  // info 从 McpServerStore 读取所有活跃的 MCP 配置
+  // info 确保 sdkOptions.mcpServers 包含完整 MCP 配置
+  private async loadMcpServerConfigs(): Promise<McpServerConfig[]> {
+    try {
+      const { McpServerStore } = await import(
+        '../../nodeServer/store/ai/mcp'
+      );
+      const allServers = await McpServerStore.getAll();
+      // info 仅返回活跃的 MCP 服务器配置
+      const activeServers = allServers.filter(
+        (server: McpServerConfig) => server.isActive,
+      );
+      logger.info('[AgentSessionRuntimeService] 已加载 MCP 配置', {
+        totalCount: allServers.length,
+        activeCount: activeServers.length,
+      });
+      return activeServers;
+    } catch (error) {
+      logger.warn('[AgentSessionRuntimeService] 加载 MCP 配置失败', {
+        error,
+      });
+      return [];
     }
   }
 
@@ -1247,6 +1655,8 @@ export class AgentSessionRuntimeService {
         const chunk = event.chunk!;
         // info 委派给 PersistenceListener 处理
         entry.persistenceListener?.onChunk(chunk);
+        // info 通过 StreamManager 广播 chunk 到所有监听器
+        this.broadcastChunkViaStreamManager(entry, chunk);
         // 首次文本输出时记录时间戳
         if (chunk.type === 'text-delta' && entry.firstTextAt === undefined) {
           entry.firstTextAt = Date.now();
@@ -1301,6 +1711,8 @@ export class AgentSessionRuntimeService {
         // info 更新最后恢复 token
         if (event.token) {
           entry.lastResumeToken = event.token;
+          // info 持久化到存储，用于冷启动恢复
+          saveRuntimeResumeToken(entry.sessionId, event.token);
         }
         break;
       case 'turn-complete':
@@ -1343,6 +1755,8 @@ export class AgentSessionRuntimeService {
           // info 持久化 assistant 消息
           this.saveAssistantMessage(entry);
         }
+        // info 通过 StreamManager 广播轮次完成事件
+        this.broadcastDoneViaStreamManager(entry);
         break;
       case 'steer-boundary':
         // info 通知 terminal listener 轮次暂停
@@ -1381,6 +1795,8 @@ export class AgentSessionRuntimeService {
             // info 忽略已关闭的 controller 错误
           }
         }
+        // info 通过 StreamManager 广播 steer 边界（暂停事件）
+        this.broadcastPausedViaStreamManager(entry);
         break;
       case 'steer-undelivered':
         // info 未送达的 steer 消息重新入队到 pendingTurns
@@ -1455,8 +1871,105 @@ export class AgentSessionRuntimeService {
           entry.persistenceListener?.flush().catch(() => {});
           entry.persistenceListener?.reset();
         }
+        // info 通过 StreamManager 广播错误事件
+        this.broadcastErrorViaStreamManager(entry, event.error);
         break;
     }
+  }
+
+  // info ============ StreamManager 广播辅助方法 ============
+
+  // info 构建执行单元 ID（与 AgentChatContextProvider 保持一致）
+  private getStreamExecutionId(entry: AgentSessionRuntimeEntry): string {
+    return entry.currentTurn
+      ? `agent-turn-${entry.currentTurn.turnId}`
+      : 'default';
+  }
+
+  // info 通过 StreamManager 广播 chunk 到所有监听器
+  // info 将 UIMessageChunk 转换为 ChatChunk 后广播，转换失败的 chunk 跳过广播
+  private broadcastChunkViaStreamManager(
+    entry: AgentSessionRuntimeEntry,
+    chunk: UIMessageChunk,
+  ): void {
+    const chatChunk = convertUIMessageChunkToChatChunk(chunk);
+    if (!chatChunk) return;
+
+    const topicId = buildAgentSessionTopicId(entry.sessionId);
+    const executionId = this.getStreamExecutionId(entry);
+
+    getStreamManager().broadcastChunk(topicId, executionId, {
+      topicId,
+      executionId,
+      chunk: chatChunk,
+    });
+  }
+
+  // info 通过 StreamManager 广播轮次完成事件
+  private broadcastDoneViaStreamManager(
+    entry: AgentSessionRuntimeEntry,
+  ): void {
+    const topicId = buildAgentSessionTopicId(entry.sessionId);
+    const executionId = this.getStreamExecutionId(entry);
+
+    void getStreamManager()
+      .broadcastDone(topicId, {
+        topicId,
+        executionId,
+        finalMessage: { role: 'assistant', content: '' },
+      })
+      .catch((error) => {
+        logger.warn('[AgentSessionRuntimeService] broadcastDone 失败', {
+          sessionId: entry.sessionId,
+          error,
+        });
+      });
+  }
+
+  // info 通过 StreamManager 广播 steer 边界（暂停事件）
+  private broadcastPausedViaStreamManager(
+    entry: AgentSessionRuntimeEntry,
+  ): void {
+    const topicId = buildAgentSessionTopicId(entry.sessionId);
+    const executionId = this.getStreamExecutionId(entry);
+
+    void getStreamManager()
+      .broadcastPaused(topicId, {
+        topicId,
+        executionId,
+        finalMessage: { role: 'assistant', content: '' },
+      })
+      .catch((error) => {
+        logger.warn('[AgentSessionRuntimeService] broadcastPaused 失败', {
+          sessionId: entry.sessionId,
+          error,
+        });
+      });
+  }
+
+  // info 通过 StreamManager 广播错误事件
+  private broadcastErrorViaStreamManager(
+    entry: AgentSessionRuntimeEntry,
+    error: unknown,
+  ): void {
+    const topicId = buildAgentSessionTopicId(entry.sessionId);
+    const executionId = this.getStreamExecutionId(entry);
+
+    const errorObj =
+      error instanceof Error ? error : new Error(String(error ?? '运行时错误'));
+
+    void getStreamManager()
+      .broadcastError(topicId, {
+        topicId,
+        executionId,
+        error: errorObj,
+      })
+      .catch((broadcastError) => {
+        logger.warn('[AgentSessionRuntimeService] broadcastError 失败', {
+          sessionId: entry.sessionId,
+          error: broadcastError,
+        });
+      });
   }
 
   // info 创建持久化监听器
@@ -2023,6 +2536,8 @@ export class AgentSessionRuntimeService {
 
     // info 关闭所有会话
     for (const sessionId of this.entries.keys()) {
+      // info 清除持久化的 resumeToken，防止进程重启后使用过期 token
+      clearRuntimeResumeToken(sessionId);
       this.closeSession(sessionId);
     }
 

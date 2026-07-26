@@ -104,11 +104,35 @@ async function searchSkillMarket(query: string): Promise<MarketSkill[]> {
 }
 
 // info 创建 Skills MCP Server
-export async function createSkillsServer(): Promise<McpServer> {
+// info agentId 为可选参数,传入时安装/注册后自动为该 Agent 启用技能(对齐源级 per-agent 启用语义)
+export async function createSkillsServer(agentId?: string): Promise<McpServer> {
   const server = new McpServer(
     { name: 'skills', version: '1.0.0' },
     { capabilities: { tools: {} } },
   );
+
+  // info 为当前 Agent 启用指定技能
+  // info agentId 缺省时跳过(保持向后兼容,仅完成全局安装)
+  async function enableSkillForAgent(
+    skillId: string,
+  ): Promise<{ enabled: boolean; reason?: string }> {
+    if (!agentId || !agentId.trim()) {
+      return { enabled: false, reason: '未提供 agentId,跳过 per-agent 启用' };
+    }
+    try {
+      const updated = await SkillService.toggle({
+        skillId,
+        agentId,
+        enabled: true,
+      });
+      return { enabled: updated?.isEnabled ?? false };
+    } catch (err) {
+      aiLogger.warn(
+        `[SkillsServer] 自动启用失败: skillId=${skillId}, agentId=${agentId}, error=${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { enabled: false, reason: '启用异常' };
+    }
+  }
 
   server.registerTool(
     'skills',
@@ -181,8 +205,17 @@ export async function createSkillsServer(): Promise<McpServer> {
               source: args.source,
               identifier: args.identifier.trim(),
             });
-            aiLogger.info(`[SkillsServer] 安装成功: ${skill.name} (${skill.id})`);
-            return { content: [{ type: 'text', text: JSON.stringify({ success: true, skill: { id: skill.id, name: skill.name, description: skill.description, source: skill.source, isEnabled: skill.isEnabled } }, null, 2) }] };
+            // info 安装后自动为当前 Agent 启用(对齐源级 per-agent 启用语义)
+            const enableResult = await enableSkillForAgent(skill.id);
+            aiLogger.info(
+              `[SkillsServer] 安装成功: ${skill.name} (${skill.id}), agentEnable=${enableResult.enabled}`,
+            );
+            return { content: [{ type: 'text', text: JSON.stringify({
+              success: true,
+              skill: { id: skill.id, name: skill.name, description: skill.description, source: skill.source, isEnabled: skill.isEnabled },
+              agentEnabled: enableResult.enabled,
+              ...(enableResult.reason ? { agentEnableReason: enableResult.reason } : {}),
+            }, null, 2) }] };
           }
 
           // info 卸载技能
@@ -240,8 +273,17 @@ export async function createSkillsServer(): Promise<McpServer> {
               identifier: targetPath,
               folderName,
             });
-            aiLogger.info(`[SkillsServer] 技能注册成功: ${skill.name} (${skill.id})`);
-            return { content: [{ type: 'text', text: JSON.stringify({ success: true, skill: { id: skill.id, name: skill.name, description: skill.description, source: skill.source, isEnabled: skill.isEnabled } }, null, 2) }] };
+            // info 注册后自动为当前 Agent 启用(与 install 行为一致)
+            const enableResult = await enableSkillForAgent(skill.id);
+            aiLogger.info(
+              `[SkillsServer] 技能注册成功: ${skill.name} (${skill.id}), agentEnable=${enableResult.enabled}`,
+            );
+            return { content: [{ type: 'text', text: JSON.stringify({
+              success: true,
+              skill: { id: skill.id, name: skill.name, description: skill.description, source: skill.source, isEnabled: skill.isEnabled },
+              agentEnabled: enableResult.enabled,
+              ...(enableResult.reason ? { agentEnableReason: enableResult.reason } : {}),
+            }, null, 2) }] };
           }
 
           default:

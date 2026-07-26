@@ -1,7 +1,7 @@
 // info Provider 模块统一入口
 // info 导出扩展注册、配置构建、端点解析、ID 映射、验证工具和自定义 Provider
 
-export { initializeProviderExtensions, coreExtensions, appExtensions } from './extensions';
+export { initializeProviderExtensions, coreExtensions, appExtensions } from './extensions/index';
 export { buildProviderConfig } from './config';
 export type { ProviderConfig } from './config';
 export { resolveEndpoint } from './endpoint';
@@ -21,6 +21,8 @@ export {
   createNewApiProvider,
   createDmxapiProvider,
   createOvmsProvider,
+  createGatewayProvider,
+  createOllamaProvider,
 } from './custom';
 export type {
   SiliconProviderSettings,
@@ -32,4 +34,6 @@ export type {
   NewApiProviderSettings,
   DmxapiProviderSettings,
   OvmsProviderSettings,
+  GatewayProviderSettings,
+  OllamaProviderSettings,
 } from './custom';

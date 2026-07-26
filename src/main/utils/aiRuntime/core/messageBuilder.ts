@@ -11,6 +11,8 @@ import { wrapToolsWithExecutionHooks } from './toolAdapter';
 import { resolveLocalFileParts } from './fileProcessor';
 import { resolveAttachments } from './messageAttachments';
 import type { ModelCapabilities } from './attachmentRouterTypes';
+import { stripUnsupportedMedia } from './messageCapabilities';
+import { fixMessages } from './messageRules';
 import { getDeferredToolsSystemPrompt } from './deferredToolsPrompt';
 import { createAiRepair } from './tools/repairToolCall';
 import { META_TOOL_NAMES } from './tools/meta';
@@ -194,7 +196,15 @@ export async function buildMessages(
   });
 
   // info P0-C: 同时处理 contextMessages 中的本地文件（如历史图片消息）
-  return resolveMessageFileParts(messages);
+  const fileResolved = await resolveMessageFileParts(messages);
+
+  // info P0-1: 根据模型能力剥离不支持的媒体（历史消息从存储回放时未过滤，此处作为最后防线）
+  const mediaStripped = routerCapabilities
+    ? stripUnsupportedMedia(fileResolved, routerCapabilities)
+    : fileResolved;
+
+  // info P0-2: 消息序列规则修复（合并连续同角色、确保最后一条是 user，满足 provider 交替要求）
+  return fixMessages(mediaStripped);
 }
 
 // info P0-C: 对所有数组 content 的消息做本地文件内联（内部辅助）

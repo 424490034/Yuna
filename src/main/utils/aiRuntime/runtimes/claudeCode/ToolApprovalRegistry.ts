@@ -50,6 +50,9 @@ class ToolApprovalRegistry {
     this.pending.set(approvalId, stored)
   }
 
+  // info 渲染侧审批决策通过 nodeServer 路由调用此 dispatch 方法
+  // info 路由入口: agentSessionTurn.ts 的 dispatchAgentSessionApproval handler
+  // info 将 AgentSessionDispatchApprovalRequestBody + LogicStrategyPattern 接入此处
   /** Returns `false` for unknown ids (already dispatched / session expired). */
   dispatch(approvalId: string, decision: DispatchDecision): boolean {
     const entry = this.pending.get(approvalId)

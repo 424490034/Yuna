@@ -1,0 +1,162 @@
+// info AgentChatContextProvider - Agent Session 会话调度策略
+// info 处理 agent-session:<id> 主题的流式对话请求
+// info busy 时走 steer 入队分支，非 busy 时走 beginTurn + 流消费分支
+
+import { getAgentSessionRuntimeService } from '../../../agentSession/AgentSessionRuntimeService';
+import {
+  extractAgentSessionId,
+  isAgentSessionTopic,
+} from '../../../agentSession/topic';
+import { getStreamManager } from '../index';
+import { convertUIMessageChunkToChatChunk } from '../chunkConverter';
+import type { StreamListener } from '../types';
+import type {
+  ChatContextProvider,
+  PreparedDispatch,
+  PreparedModel,
+  UnifiedStreamRequest,
+} from './ChatContextProvider';
+
+// info 生成 UUID v4（兼容 Node.js 和浏览器环境）
+function generateUUID(): string {
+  if (
+    typeof crypto !== 'undefined' &&
+    typeof crypto.randomUUID === 'function'
+  ) {
+    return crypto.randomUUID();
+  }
+  // info 降级实现
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+// info AgentChatContextProvider 实现
+export class AgentChatContextProvider implements ChatContextProvider {
+  readonly name = 'agent-session';
+
+  // info 判断是否能处理该 topicId
+  canHandle(topicId: string): boolean {
+    return isAgentSessionTopic(topicId);
+  }
+
+  // info 准备调度 - 根据 busy 状态走 steer 或 beginTurn 分支
+  async prepareDispatch(
+    subscriber: StreamListener,
+    req: UnifiedStreamRequest,
+  ): Promise<PreparedDispatch> {
+    if (req.trigger !== 'submit-message') {
+      throw new Error(
+        `Agent sessions only support 'submit-message' (got '${req.trigger}')`,
+      );
+    }
+
+    // info submit-message trigger 必须携带 userMessage
+    if (!req.userMessage) {
+      throw new Error('userMessage is required for submit-message trigger');
+    }
+
+    const userMessage = req.userMessage;
+
+    const sessionId = extractAgentSessionId(req.topicId);
+    const service = getAgentSessionRuntimeService();
+
+    // info busy 判定 - 使用 runtime entry 的权威状态而非 StreamManager.hasLiveStream
+    // info 因为 hasLiveStream 在 inter-turn drain 窗口期为 false，但 entry 可能仍在转换中
+    if (service.isSessionBusy(sessionId)) {
+      // info busy 分支：steer 入队
+      // info 排队用户消息到 runtime 的 pendingTurns
+      const userMessageId = generateUUID();
+      service.enqueueUserMessage(sessionId, userMessage);
+
+      return {
+        topicId: req.topicId,
+        models: [],
+        listeners: [subscriber],
+        userMessageId,
+        pendingSteerUserMessageId: userMessageId,
+        // info 捕获 steer 时的推理选择，供延续轮次继承
+        pendingSteerReasoningEffort: req.reasoningEffort,
+        isMultiModel: false,
+      };
+    }
+
+    // info 非 busy 分支：开始新轮次
+    // info subscriber 由 unifiedStreamChat handler 注册到 StreamManager
+    // info manager.send 会将 prepared.listeners 中的 listener 注册到 StreamManager
+    const agentId = req.agentSessionParams?.agentId ?? '';
+    const agentType = req.agentSessionParams?.agentType ?? 'claudeCode';
+
+    const { turnId, abortController } = service.beginTurn({
+      sessionId,
+      topicId: req.topicId,
+      agentId,
+      agentType,
+      userMessage,
+    });
+
+    // info 构造执行单元 ID
+    const executionId = `agent-turn-${turnId}`;
+
+    // info 构造启动函数 - 消费 openTurnStream 并广播到 StreamManager
+    const start = async (): Promise<void> => {
+      const streamManager = getStreamManager();
+      const stream = service.openTurnStream(sessionId);
+      const reader = stream.getReader();
+      try {
+        // info 消费流循环
+        // eslint-disable-next-line no-constant-condition
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          // info 转换 UIMessageChunk 到 ChatChunk 并广播
+          const chatChunk = convertUIMessageChunkToChatChunk(value);
+          if (chatChunk) {
+            streamManager.broadcastChunk(req.topicId, executionId, {
+              topicId: req.topicId,
+              executionId,
+              chunk: chatChunk,
+            });
+          }
+        }
+        // info 流正常结束
+        await streamManager.broadcastDone(req.topicId, {
+          topicId: req.topicId,
+          executionId,
+          finalMessage: { role: 'assistant', content: '' },
+        });
+      } catch (error) {
+        // info 流错误
+        await streamManager.broadcastError(req.topicId, {
+          topicId: req.topicId,
+          executionId,
+          error: error instanceof Error ? error : new Error(String(error)),
+        });
+      } finally {
+        reader.releaseLock();
+      }
+    };
+
+    const model: PreparedModel = {
+      modelId: agentId || 'agent-session',
+      executionId,
+      start,
+      abortController,
+    };
+
+    return {
+      topicId: req.topicId,
+      models: [model],
+      listeners: [subscriber],
+      // info 单模型调度标记一个稳定的兄弟组 ID（基于 turnId 时间戳）
+      // info 未来扩展多模型并行时多个 Provider 返回的 models 共享同一 groupId
+      siblingsGroupId: Date.now(),
+      isMultiModel: false,
+    };
+  }
+}
+
+// info 单例导出
+export const agentChatContextProvider = new AgentChatContextProvider();

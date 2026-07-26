@@ -4,6 +4,7 @@
 
 import {
   query,
+  startup,
   type Options,
   type Query,
 } from '@anthropic-ai/claude-agent-sdk';
@@ -24,16 +25,20 @@ const SWEEP_INTERVAL_MS = 60_000;
 export interface WarmQueryRequest {
   // info SDK Options 的序列化签名（用于匹配预热实例）
   sdkOptionsSignature: string;
-  // info SDK Options 对象（传递给 query()）
+  // info SDK Options 对象（传递给 query() 或 startup()）
   sdkOptions: Options;
+  // info startup() 初始化超时（毫秒），仅 startup 预热路径使用
+  initializeTimeoutMs?: number;
 }
 
 // info 预热查询条目
 interface WarmQueryEntry {
   // info 预热请求
   request: WarmQueryRequest;
-  // info SDK Query 实例
+  // info SDK Query 实例（startup 和 query 预热路径都使用）
   queryInstance: Query | null;
+  // info 预热模式：'startup' 优先使用 startup()，'query' 回退使用 query()
+  prewarmMode: 'startup' | 'query';
   // info 创建时间戳
   createdAt: number;
   // info 最后访问时间戳
@@ -81,11 +86,12 @@ export class ClaudeCodeWarmQueryManager {
   }
 
   // info 预热查询
-  // info 创建 SDK query 实例并存入池中
+  // info 优先使用 SDK startup() API（0.3.185+）预初始化子进程，减少首次查询延迟
+  // info startup 不可用或同步失败时回退到 query() API（向后兼容）
   // info 池满时淘汰最旧条目，签名已存在时刷新访问时间
   // info 返回是否成功创建
   async prewarm(request: WarmQueryRequest): Promise<boolean> {
-    const { sdkOptionsSignature, sdkOptions } = request;
+    const { sdkOptionsSignature, sdkOptions, initializeTimeoutMs } = request;
 
     // info 签名已存在：刷新访问时间并返回成功
     const existing = this.pool.get(sdkOptionsSignature);
@@ -102,10 +108,11 @@ export class ClaudeCodeWarmQueryManager {
       this.evictOldest();
     }
 
-    // info 创建新的预热条目
+    // info 创建新的预热条目（默认 query 模式，后续可能改为 startup）
     const entry: WarmQueryEntry = {
       request,
       queryInstance: null,
+      prewarmMode: 'query',
       createdAt: Date.now(),
       lastAccessedAt: Date.now(),
     };
@@ -113,17 +120,49 @@ export class ClaudeCodeWarmQueryManager {
     // info 先占位，避免并发时超出池大小
     this.pool.set(sdkOptionsSignature, entry);
 
-    try {
-      // info 构建预热用的 prompt（从 systemPrompt 提取）
-      const prewarmPrompt = extractPrewarmPrompt(sdkOptions);
+    // info 构建预热用的 prompt（从 systemPrompt 提取）
+    const prewarmPrompt = extractPrewarmPrompt(sdkOptions);
 
+    // info 优先尝试 startup() 预热路径（SDK 0.3.185+）
+    // info startup() 预初始化子进程（spawn + initialize handshake），
+    // info 随后 warmQuery.query() 直接写入就绪进程，无启动延迟
+    if (typeof startup === 'function') {
+      try {
+        // info await startup() 等待子进程预初始化完成
+        const warmQuery = await startup({
+          options: sdkOptions,
+          initializeTimeoutMs,
+        });
+
+        // info 用 WarmQuery 创建 Query 实例（子进程已就绪，无启动延迟）
+        entry.queryInstance = warmQuery.query(prewarmPrompt);
+        entry.prewarmMode = 'startup';
+
+        logger.info('[ClaudeCodeWarmQueryManager] startup 预热实例已创建', {
+          sdkOptionsSignature,
+          poolSize: this.pool.size,
+        });
+
+        return true;
+      } catch (error) {
+        // info startup 失败（同步抛错或 Promise reject）：记录警告并回退到 query() 路径
+        logger.warn('[ClaudeCodeWarmQueryManager] startup 不可用，回退到 query() 预热', {
+          sdkOptionsSignature,
+          error,
+        });
+      }
+    }
+
+    // info 回退路径：使用 query() API 创建异步迭代器实例
+    try {
       // info 调用 SDK query() 创建异步迭代器实例
       entry.queryInstance = query({
         prompt: prewarmPrompt,
         options: sdkOptions,
       });
+      entry.prewarmMode = 'query';
 
-      logger.info('[ClaudeCodeWarmQueryManager] 预热实例已创建', {
+      logger.info('[ClaudeCodeWarmQueryManager] query 预热实例已创建', {
         sdkOptionsSignature,
         poolSize: this.pool.size,
       });
@@ -142,6 +181,7 @@ export class ClaudeCodeWarmQueryManager {
 
   // info 消费预热实例
   // info 从池中取出匹配的预热实例（取出后从池中删除）
+  // info startup 和 query 预热路径都通过此方法同步消费 Query 实例
   // info 无匹配时返回 null
   consume(sdkOptionsSignature: string): Query | null {
     const entry = this.pool.get(sdkOptionsSignature);
@@ -157,6 +197,7 @@ export class ClaudeCodeWarmQueryManager {
     logger.info('[ClaudeCodeWarmQueryManager] 预热实例已消费', {
       sdkOptionsSignature,
       hasInstance: queryInstance !== null,
+      prewarmMode: entry.prewarmMode,
       poolSize: this.pool.size,
     });
 
@@ -171,22 +212,13 @@ export class ClaudeCodeWarmQueryManager {
       return;
     }
 
-    // info 释放 SDK Query 资源
-    if (entry.queryInstance) {
-      try {
-        entry.queryInstance.return?.();
-      } catch (error) {
-        // info 单个实例关闭失败不影响其他实例
-        logger.warn('[ClaudeCodeWarmQueryManager] 关闭预热实例失败', {
-          signature,
-          error,
-        });
-      }
-    }
+    // info 根据预热模式释放对应资源
+    this.releaseEntry(entry, signature);
 
     this.pool.delete(signature);
     logger.info('[ClaudeCodeWarmQueryManager] 预热实例已关闭', {
       signature,
+      prewarmMode: entry.prewarmMode,
       poolSize: this.pool.size,
     });
   }
@@ -194,24 +226,12 @@ export class ClaudeCodeWarmQueryManager {
   // info 关闭所有预热实例
   // info 遍历池中所有条目，逐一释放资源后清空池
   closeAll(): void {
-    const signatures = Array.from(this.pool.keys());
+    const closedCount = this.pool.size;
 
-    for (const signature of signatures) {
-      const entry = this.pool.get(signature);
-      if (entry?.queryInstance) {
-        try {
-          entry.queryInstance.return?.();
-        } catch (error) {
-          // info 单个实例关闭失败不影响其他实例
-          logger.warn('[ClaudeCodeWarmQueryManager] 批量关闭时单个实例失败', {
-            signature,
-            error,
-          });
-        }
-      }
+    for (const [signature, entry] of this.pool) {
+      this.releaseEntry(entry, signature);
     }
 
-    const closedCount = this.pool.size;
     this.pool.clear();
     logger.info('[ClaudeCodeWarmQueryManager] 所有预热实例已关闭', {
       closedCount,
@@ -270,6 +290,22 @@ export class ClaudeCodeWarmQueryManager {
     }
 
     logger.info('[ClaudeCodeWarmQueryManager] 管理器已销毁');
+  }
+
+  // info 释放预热条目资源
+  // info startup 和 query 预热路径都通过 queryInstance.return?.() 释放 Query 迭代器
+  private releaseEntry(entry: WarmQueryEntry, signature: string): void {
+    if (entry.queryInstance) {
+      try {
+        entry.queryInstance.return?.();
+      } catch (error) {
+        // info 单个实例关闭失败不影响其他实例
+        logger.warn('[ClaudeCodeWarmQueryManager] 关闭预热实例失败', {
+          signature,
+          error,
+        });
+      }
+    }
   }
 
   // info 清理过期条目

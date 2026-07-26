@@ -21,7 +21,9 @@ import {
   type AgentRuntimeUserInput,
   type RuntimeEventExt,
   type ConnectionConfigFacts,
+  type UserInputPart,
 } from './types';
+import { wrapSteerReminder } from './steerReminder';
 import {
   deriveConnectionConfig,
   rebuildSignature,
@@ -40,6 +42,9 @@ import {
   sweepClaudeSessionFiles,
   type AgentSessionLiveIndex,
 } from './sessionFileSweep';
+import { resolveModelCapabilities } from '../../core/modelCapabilities';
+import { toolPolicySnapshotManager } from './agentTools';
+import { fileURLToPath } from 'node:url';
 
 const logger = aiLogger;
 
@@ -163,8 +168,8 @@ class SdkInputQueue implements AsyncIterable<SDKUserMessage> {
 // info 连接管理内部类
 // info 封装 SDK query 实例、AbortController、连接配置事实的管理
 // info 职责：连接创建/销毁/中止/热更新/Steer 消息注入
-// info 由 ClaudeCodeRuntimeDriver 内部使用，不对外暴露
-class ClaudeCodeRuntimeConnection {
+// info 由 ClaudeCodeRuntimeDriver 内部使用，也导出供测试直接验证
+export class ClaudeCodeRuntimeConnection {
   private readonly eventQueue = new AsyncEventQueue<RuntimeEventExt>();
   private readonly sdkInputQueue = new SdkInputQueue();
   private queryInstance: Query | null = null;
@@ -248,6 +253,11 @@ class ClaudeCodeRuntimeConnection {
     // info 绑定审批发射器
     this.bindApprovalEmitter();
 
+    // info 绑定 SteerHolder 的 onInjected 回调
+    // info 当 PreToolUse steerHook 注入 steer 消息时 arm steer-boundary 事件
+    // info 下一个 top-level assistant message_start 会发射 steer-boundary（roll A1a + A2）
+    this.bindSteerHook();
+
     logger.info('[ClaudeCodeRuntimeConnection] 连接已创建', {
       sessionId: this.sessionId,
       cwd: sdkOptions.cwd,
@@ -261,13 +271,17 @@ class ClaudeCodeRuntimeConnection {
     this.lastConnectionConfigFacts = deriveConnectionConfig(sdkOptions);
     this.lastToolPolicyFacts = deriveToolPolicyFacts(sdkOptions);
 
+    // info 绑定 SteerHolder 的 onInjected 回调（预热实例也需要 arm steer-boundary）
+    this.bindSteerHook();
+
     logger.info('[ClaudeCodeRuntimeConnection] 使用预热实例', {
       sessionId: this.sessionId,
     });
   }
 
   // info 发送用户输入到运行时
-  // info streaming 状态时暂存为 steer 消息，connected 状态时直接可用
+  // info 将用户消息转换为 SDKUserMessage 并推送到 sdkInputQueue
+  // info SDK 的 query({prompt: sdkInputQueue}) 异步迭代器会消费此队列
   async send(input: AgentRuntimeUserInput): Promise<void> {
     logger.info('[ClaudeCodeRuntimeConnection] send 收到用户输入', {
       sessionId: this.sessionId,
@@ -275,26 +289,54 @@ class ClaudeCodeRuntimeConnection {
       isSystemReminder: input.systemReminder,
     });
 
-    // info 将输入暂存到 SteerHolder 的 pending 队列
-    // info 由 PreToolUse hooks 链中的 steerHook 在下次工具调用时注入
-    const holder = getSteerHolder(this.sessionId);
-    holder.pending.push(input);
+    // info 转换为 SDK 用户消息并推送到 SDK 输入队列
+    this.sdkInputQueue.push(this.toSdkUserMessage(input));
 
-    logger.info('[ClaudeCodeRuntimeConnection] 输入已暂存为 steer 消息', {
+    logger.info('[ClaudeCodeRuntimeConnection] 输入已推送到 sdkInputQueue', {
       sessionId: this.sessionId,
-      pendingCount: holder.pending.length,
     });
+  }
+
+  // info 将 AgentRuntimeUserInput 转换为 SDK 消息格式
+  // info 如果是 system-reminder 消息，用 wrapSteerReminder 包装为 <system-reminder> 标签
+  private toSdkUserMessage(input: AgentRuntimeUserInput): SDKUserMessage {
+    // info 构建消息内容，system-reminder 时用 wrapSteerReminder 包装
+    const content = input.systemReminder
+      ? wrapSteerReminder(input.message)
+      : input.message;
+
+    return {
+      type: 'user',
+      message: { role: 'user', content },
+      parent_tool_use_id: null,
+      session_id: this.sessionId,
+    };
   }
 
   // info 重定向当前运行中的轮次
   // info 将 mid-turn 用户消息注入到运行中的轮次而不中止当前轮次
   // info 返回 true 表示消息已暂存待注入（轮次活跃）
-  // info 返回 false 表示没有活跃轮次
+  // info 返回 false 表示没有活跃轮次，或消息携带附件无法通过 steer 注入
   redirect(input: AgentRuntimeUserInput): boolean {
     logger.info('[ClaudeCodeRuntimeConnection] redirect 收到用户输入', {
       sessionId: this.sessionId,
       messageLength: input.message.length,
+      partsCount: input.parts?.length ?? 0,
     });
+
+    // info 携带附件（图片、外部文件路径、第一方文件条目）时拒绝 redirect
+    // info steer hook 只能注入纯文本，附件会在注入过程中丢失
+    // info 拒绝后由上层将消息作为下一轮次的正常输入发送，确保附件完整到达模型
+    if (hasRedirectAttachments(input)) {
+      logger.warn(
+        '[ClaudeCodeRuntimeConnection] redirect 消息携带附件，拒绝 steer 注入',
+        {
+          sessionId: this.sessionId,
+          partsCount: input.parts?.length ?? 0,
+        },
+      );
+      return false;
+    }
 
     // info 仅在 query 实例存在时支持 redirect
     if (!this.queryInstance) {
@@ -308,6 +350,8 @@ class ClaudeCodeRuntimeConnection {
     }
 
     // info 将输入暂存到 SteerHolder 的 pending 队列
+    // info steer-boundary 的 arm 由 steerHolder.onInjected 回调负责：
+    // info 当 PreToolUse steerHook 实际注入消息时才 arm，避免 redirect 后无工具调用时错误发射
     const holder = getSteerHolder(this.sessionId);
     holder.pending.push(input);
 
@@ -320,11 +364,8 @@ class ClaudeCodeRuntimeConnection {
       });
     }
 
-    // info 标记 steer-boundary pending（等待 SDK message_start 时再发射）
-    this.steerBoundaryPending = holder.pending.slice();
-
     logger.info(
-      '[ClaudeCodeRuntimeConnection] redirect 消息已暂存，等待 SDK message_start',
+      '[ClaudeCodeRuntimeConnection] redirect 消息已暂存，等待 steerHook 注入',
       {
         sessionId: this.sessionId,
         pendingCount: holder.pending.length,
@@ -437,6 +478,24 @@ class ClaudeCodeRuntimeConnection {
           }
           this.lastToolPolicyFacts = newPolicyFacts;
           patched = true;
+          // info 同步会话级工具策略快照，保证后续 hook 查询拿到最新策略
+          // info permissionMode 为 null 时回退到 'default'，避免类型不匹配
+          try {
+            const effectivePermissionMode =
+              newPolicyFacts.permissionMode ?? 'default';
+            toolPolicySnapshotManager.update(this.sessionId, {
+              permissionMode: effectivePermissionMode,
+              disabledTools: options.disabledTools,
+            });
+          } catch (snapshotError) {
+            logger.warn(
+              '[ClaudeCodeRuntimeConnection] 同步工具策略快照失败',
+              {
+                sessionId: this.sessionId,
+                error: snapshotError,
+              },
+            );
+          }
         }
       } else {
         if (
@@ -470,15 +529,36 @@ class ClaudeCodeRuntimeConnection {
             mcps: [],
           };
           patched = true;
+          // info 同步会话级工具策略快照（仅 permissionMode 路径）
+          try {
+            toolPolicySnapshotManager.setPermissionMode(
+              this.sessionId,
+              permissionMode,
+            );
+          } catch (snapshotError) {
+            logger.warn(
+              '[ClaudeCodeRuntimeConnection] 同步工具策略快照失败',
+              {
+                sessionId: this.sessionId,
+                error: snapshotError,
+              },
+            );
+          }
         }
       }
 
-      // info 检查连接配置是否发生变化（SHA-256 签名比较）
+      // info 检查连接配置是否发生变化（双层签名比较）
+      // info rebuild 签名变化才需要重建连接；live 策略变化已在上方热更新处理
       if (options?.sdkOptions) {
         const newFacts = deriveConnectionConfig(options.sdkOptions);
-        if (
-          hasConnectionConfigChanged(this.lastConnectionConfigFacts, newFacts)
-        ) {
+        const newPolicyFacts = deriveToolPolicyFacts(options.sdkOptions);
+        const configChange = hasConnectionConfigChanged(
+          this.lastConnectionConfigFacts,
+          newFacts,
+          this.lastToolPolicyFacts,
+          newPolicyFacts,
+        );
+        if (configChange.requiresRebuild) {
           logConnectionConfigChange(this.lastConnectionConfigFacts, newFacts);
           this.lastConnectionConfigFacts = newFacts;
           logger.info(
@@ -558,6 +638,9 @@ class ClaudeCodeRuntimeConnection {
     this.lastToolPolicyFacts = null;
     this.steerBoundaryPending = undefined;
     this.resetRollState();
+    // info 清理 SteerHolder 的 onInjected 回调，避免闭包引用导致内存泄漏
+    const holder = getSteerHolder(this.sessionId);
+    holder.onInjected = undefined;
     // info 一次性清理所有会话级资源
     this.teardownSession();
     // info 关闭事件队列
@@ -652,8 +735,9 @@ class ClaudeCodeRuntimeConnection {
   }
 
   // info 一次性清理所有会话级资源
-  // info 保证只执行一次，防止重复清理
-  private teardownSession(): void {
+  // info 保证只执行一次，防止重复清理（sessionTornDown 标志位幂等）
+  // info 公开给驱动在查询循环异常分支调用，避免资源泄漏
+  teardownSession(): void {
     if (this.sessionTornDown) return;
     this.sessionTornDown = true;
     // info 清理挂起的审批
@@ -665,6 +749,13 @@ class ClaudeCodeRuntimeConnection {
     logger.info('[ClaudeCodeRuntimeConnection] 会话级资源已清理', {
       sessionId: this.sessionId,
     });
+  }
+
+  // info 关闭事件队列，释放消费者
+  // info 用于查询循环异常后通知 runEventQueueLoop 消费者退出
+  // info 幂等：内部 eventQueue.close 自带 closed 标志位
+  closeEventQueue(): void {
+    this.eventQueue.close();
   }
 
   // info 发射运行时事件
@@ -727,6 +818,23 @@ class ClaudeCodeRuntimeConnection {
     this.rollBuffer = [];
   }
 
+  // info 获取事件队列的异步迭代器
+  // info 暴露内部 eventQueue 给消费者（如驱动的 runEventQueueLoop）
+  // info 审批 chunk 和其他连接层事件通过此队列到达消费者
+  getEvents(): AsyncIterable<RuntimeEventExt> {
+    return this.eventQueue;
+  }
+
+  // info 发射审批 chunk 到事件队列
+  // info 供 canUseTool 回调在需要审批时调用，将审批状态推送到渲染侧
+  // info 消费者（runEventQueueLoop）会将 chunk 转发到驱动的 onChunk 回调
+  emitApprovalChunk(chunk: UIMessageChunk): void {
+    this.eventQueue.push({
+      type: 'chunk',
+      data: chunk,
+    } as RuntimeEventExt);
+  }
+
   // info 绑定审批发射器到事件队列
   // info 将 tool approval 审批 chunk 推送到事件队列，确保渲染侧能收到审批状态
   bindApprovalEmitter(): void {
@@ -734,18 +842,31 @@ class ClaudeCodeRuntimeConnection {
 
     this.approvalEmitter = {
       emit: (chunk: UIMessageChunk) => {
-        // 将审批 chunk 包装为 runtime 事件，推送到事件队列
-        this.eventQueue.push({
-          type: 'chunk',
-          data: chunk,
-          sessionId: this.sessionId,
-        } as RuntimeEventExt);
+        // info 通过统一的 emitApprovalChunk 方法推送审批 chunk
+        this.emitApprovalChunk(chunk);
       },
     };
 
     // 注册到 ToolApprovalRegistry
     // 当 tool 审批决策产生时，通过此 emitter 推送到渲染侧
     logger.info('[ClaudeCodeRuntimeConnection] 已绑定审批发射器', {
+      sessionId: this.sessionId,
+    });
+  }
+
+  // info 绑定 SteerHolder 的 onInjected 回调
+  // info 当 PreToolUse steerHook 注入 steer 消息时，接收注入的 inputs 并 arm steer-boundary
+  // info runQueryLoop 会在下一个 top-level assistant message_start 时发射 steer-boundary 事件
+  // info 仅在实际注入后才 arm，避免 redirect 后无工具调用时错误发射 steer-boundary
+  bindSteerHook(): void {
+    const holder = getSteerHolder(this.sessionId);
+
+    // info 设置 onInjected 回调：接收本次注入的全部消息数组
+    holder.onInjected = (inputs: AgentRuntimeUserInput[]) => {
+      this.steerBoundaryPending = inputs;
+    };
+
+    logger.info('[ClaudeCodeRuntimeConnection] 已绑定 steerHolder.onInjected', {
       sessionId: this.sessionId,
     });
   }
@@ -868,6 +989,10 @@ export class ClaudeCodeRuntimeDriver {
           sessionId: this.sessionId,
         });
       }
+
+      // info 启动事件队列消费循环（处理审批 chunk 等连接层事件）
+      // info 将连接层 eventQueue 中的事件转发到 onChunk/onEvent 回调
+      void this.runEventQueueLoop();
     } catch (error) {
       this.setState('error');
       logger.error('[ClaudeCodeRuntimeDriver] 连接失败', {
@@ -927,17 +1052,24 @@ export class ClaudeCodeRuntimeDriver {
           });
 
           // info 提取 resume token（用于后续会话恢复）
-          const msgRecord = message as unknown as Record<string, unknown>;
-          if (
-            msgRecord &&
-            typeof msgRecord === 'object' &&
-            'resume' in msgRecord
-          ) {
-            this.resumeToken = msgRecord.resume as string;
+          // info 优先从 message.session_id 读取，回退到 resume 字段
+          const resultRecord = message as unknown as Record<string, unknown>;
+          const extractedToken = this.extractResumeToken(resultRecord);
+          if (extractedToken) {
+            this.resumeToken = extractedToken;
             logger.info('[ClaudeCodeRuntimeDriver] 已提取 resume token', {
               sessionId: this.sessionId,
               tokenLength: this.resumeToken?.length,
             });
+
+            // info 通过事件分发器主动推送 resume-token 事件
+            this.emitEvent({
+              type: 'resume-token',
+              data: {
+                sessionId: this.sessionId,
+                token: extractedToken,
+              },
+            } as RuntimeEventExt);
           }
 
           break;
@@ -960,16 +1092,37 @@ export class ClaudeCodeRuntimeDriver {
       );
 
       if (!truncationHandled) {
-        this.setState('error');
-        logger.error('[ClaudeCodeRuntimeDriver] 查询循环异常', {
-          sessionId: this.sessionId,
-          error,
-        });
+        // info 判断是否用户主动取消（abort 信号已触发）
+        // info 用户取消属于预期行为，不应当作错误上报，状态回到 idle 允许后续会话
+        const isUserAbort = !!this.options.abortSignal?.aborted;
 
-        if (this.options.onError) {
-          this.options.onError(
-            error instanceof Error ? error : new Error(String(error)),
-          );
+        // info 清理会话级资源（approvalEmitter/审批注册表等），避免资源泄漏
+        this.connection.teardownSession();
+        // info 退还未注入的 steer 消息，避免 steer 卡死在 pending 队列
+        this.handleUndeliveredSteer();
+
+        if (isUserAbort) {
+          // info 用户主动取消：回到 idle 状态，不上报错误，保留 eventQueue 供后续会话使用
+          this.setState('idle');
+          logger.info('[ClaudeCodeRuntimeDriver] 查询循环被用户取消', {
+            sessionId: this.sessionId,
+          });
+        } else {
+          // info 真实异常：上报错误并进入 error 终态
+          this.setState('error');
+          logger.error('[ClaudeCodeRuntimeDriver] 查询循环异常', {
+            sessionId: this.sessionId,
+            error,
+          });
+
+          // info error 为终态，关闭事件队列释放消费者，避免 runEventQueueLoop 卡死
+          this.connection.closeEventQueue();
+
+          if (this.options.onError) {
+            this.options.onError(
+              error instanceof Error ? error : new Error(String(error)),
+            );
+          }
         }
       } else {
         // info 截断恢复成功，回到 idle 状态
@@ -980,6 +1133,36 @@ export class ClaudeCodeRuntimeDriver {
         }
       }
     }
+  }
+
+  // info 运行事件队列消费循环
+  // info 消费连接层 eventQueue 中的事件，将审批 chunk 转发到 onChunk 回调
+  // info 其他类型事件转发到 onEvent 回调，确保连接层事件到达服务层消费者
+  private async runEventQueueLoop(): Promise<void> {
+    const events = this.connection.getEvents();
+    try {
+      for await (const event of events) {
+        // info chunk 类型事件：提取 data 并转发到 onChunk 回调
+        if (event.type === 'chunk' && event.data) {
+          this.options.onChunk(event.data as UIMessageChunk);
+        } else {
+          // info 其他类型事件转发到 onEvent 回调
+          this.emitEvent(event);
+        }
+      }
+    } catch (error) {
+      logger.error('[ClaudeCodeRuntimeDriver] 事件队列循环异常', {
+        sessionId: this.sessionId,
+        error,
+      });
+    }
+  }
+
+  // info 发射审批 chunk 到连接层事件队列
+  // info 供 canUseTool 审批流程调用，将审批状态推送到渲染侧
+  // info 委托给内部连接类的 emitApprovalChunk 方法
+  emitApprovalChunk(chunk: UIMessageChunk): void {
+    this.connection.emitApprovalChunk(chunk);
   }
 
   // info 断开连接：清理资源
@@ -1094,7 +1277,8 @@ export class ClaudeCodeRuntimeDriver {
   }
 
   // info 发送用户输入到运行时
-  // info streaming 状态时暂存为 steer 消息，connected 状态时直接可用
+  // info connected 状态：推送到 sdkInputQueue 作为正常用户消息
+  // info streaming 状态：通过 redirect 注入为 steer 消息（中途重定向）
   async send(input: AgentRuntimeUserInput): Promise<void> {
     logger.info('[ClaudeCodeRuntimeDriver] send 收到用户输入', {
       sessionId: this.sessionId,
@@ -1104,15 +1288,14 @@ export class ClaudeCodeRuntimeDriver {
     });
 
     if (this.state === 'streaming') {
-      // info 委托给内部连接类处理
-      await this.connection.send(input);
+      // info streaming 状态：委托给 connection.redirect 处理（steer 语义）
+      this.connection.redirect(input);
       return;
     }
 
     if (this.state === 'connected') {
-      logger.info('[ClaudeCodeRuntimeDriver] 在 connected 状态下发送输入', {
-        sessionId: this.sessionId,
-      });
+      // info connected 状态：委托给 connection.send 推送到 sdkInputQueue
+      await this.connection.send(input);
       return;
     }
 
@@ -1209,6 +1392,18 @@ export class ClaudeCodeRuntimeDriver {
       messageLength: input.message.length,
     });
 
+    // info 附件检测：steer hook 只能注入文本，附件会丢失，必须提前拒绝
+    if (hasRedirectAttachments(input)) {
+      logger.warn(
+        '[ClaudeCodeRuntimeDriver] redirect 携带附件，拒绝 steer 注入（请在下一轮次发送）',
+        {
+          sessionId: this.sessionId,
+          partsCount: input.parts?.length ?? 0,
+        },
+      );
+      return false;
+    }
+
     // info 仅在 streaming 状态下支持 redirect
     if (this.state !== 'streaming') {
       logger.warn('[ClaudeCodeRuntimeDriver] 当前状态不支持 redirect', {
@@ -1269,21 +1464,68 @@ export class ClaudeCodeRuntimeDriver {
     }
   }
 
-  // info 将 AgentRuntimeUserInput 转换为 SDK 消息格式
-  // info 用于将用户输入转换为 SDK query() 可接受的 SDKUserMessage 格式
-  // info 如果是 system-reminder 消息，包装为 <steer_reminder> 标记
-  private toSdkUserMessage(input: AgentRuntimeUserInput): SDKUserMessage {
-    // info 构建消息内容，system-reminder 时添加 steer 标记
-    const content = input.systemReminder
-      ? `<steer_reminder>${input.message}</steer_reminder>`
-      : input.message;
+  // info 检测模型是否支持视觉输入
+  // info 通过模型能力解析模块判断，未知模型保守返回 false
+  // info 调用方据此决定是否发送图片附件，避免不支持视觉的模型因图片报错
+  resolveModelImageSupport(model: string, vendorId?: string): boolean {
+    const caps = resolveModelCapabilities(model, vendorId ?? '');
+    return caps.supportsVision;
+  }
 
-    return {
-      type: 'user',
-      message: { role: 'user', content },
-      parent_tool_use_id: null,
-      session_id: this.sessionId,
-    };
+  // info 准备聊天消息：处理用户输入中的附件路由
+  // info - 检测模型视觉能力，非视觉模型的图片附件降级为文本占位
+  // info - 提取外部文件路径并附加到文本，供模型通过工具读取
+  // info - 第一方文件条目（fileEntryId）保留标记，由上层解析为实际内容
+  // info 返回处理后的内容和外部文件路径列表
+  async prepareChatMessages(
+    parts: UserInputPart[],
+    options: { model: string; vendorId?: string },
+  ): Promise<{
+    content: string | Array<Record<string, unknown>>;
+    attachmentPaths: string[];
+  }> {
+    // info 解析模型视觉能力
+    const supportsImages = this.resolveModelImageSupport(
+      options.model,
+      options.vendorId,
+    );
+
+    // info 提取外部文件路径（file:// 协议和本地绝对路径）
+    const attachmentPaths = extractAttachmentPaths(parts);
+
+    // info 物化内容，根据视觉能力决定图片去留
+    const content = materializeUserContent(parts, { supportsImages });
+
+    // info 将外部文件路径附加到文本内容
+    const finalContent = this.mergeAttachmentPaths(content, attachmentPaths);
+
+    logger.info('[ClaudeCodeRuntimeDriver] prepareChatMessages 完成', {
+      sessionId: this.sessionId,
+      model: options.model,
+      supportsImages,
+      partsCount: parts.length,
+      attachmentPathsCount: attachmentPaths.length,
+    });
+
+    return { content: finalContent, attachmentPaths };
+  }
+
+  // info 将外部文件路径合并到已物化的内容中
+  // info 字符串内容直接追加；数组内容在末尾追加文本块
+  private mergeAttachmentPaths(
+    content: string | Array<Record<string, unknown>>,
+    paths: string[],
+  ): string | Array<Record<string, unknown>> {
+    if (paths.length === 0) {
+      return content;
+    }
+    // info 字符串形式：直接追加路径段落
+    if (typeof content === 'string') {
+      return appendAttachmentPaths(content, paths);
+    }
+    // info 数组形式：在末尾追加包含路径列表的文本块
+    const pathsText = appendAttachmentPaths('', paths);
+    return [...content, { type: 'text', text: pathsText }];
   }
 
   // info 检测压缩事件并发射运行时事件
@@ -1356,6 +1598,31 @@ export class ClaudeCodeRuntimeDriver {
         });
       }
     }
+  }
+
+  // info 从 result 消息中提取 resume token
+  // info 优先读取 session_id 字段，缺失时回退到 resume 字段
+  // info 仅接受非空字符串，避免覆盖已有 token
+  private extractResumeToken(
+    record: Record<string, unknown>,
+  ): string | undefined {
+    if (!record || typeof record !== 'object') {
+      return undefined;
+    }
+
+    // info 优先使用 session_id 字段
+    const sessionId = record.session_id;
+    if (typeof sessionId === 'string' && sessionId.length > 0) {
+      return sessionId;
+    }
+
+    // info 回退到 resume 字段
+    const resume = record.resume;
+    if (typeof resume === 'string' && resume.length > 0) {
+      return resume;
+    }
+
+    return undefined;
   }
 
   // info 设置状态
@@ -1446,19 +1713,9 @@ export interface FileAttachmentBlock {
   text: string;
 }
 
-// info 用户输入部件（多模态消息的组成部分）
-export interface UserInputPart {
-  // info 部件类型
-  type: 'text' | 'image';
-  // info 文本内容（type=text 时）
-  text?: string;
-  // info 图片 MIME 类型（type=image 时）
-  mediaType?: string;
-  // info 图片 base64 数据（type=image 时）
-  base64Data?: string;
-  // info 文件路径（type=image 时可选）
-  filePath?: string;
-}
+// info 用户输入部件类型从 ./types 共享引入
+// info 此处重新导出以保持现有导入路径（../ClaudeCodeRuntimeDriver）的向后兼容
+export type { UserInputPart } from './types';
 
 // info 判断部件是否为 Claude 支持的图片类型
 function canBeClaudeImage(part: UserInputPart): boolean {
@@ -1484,9 +1741,14 @@ function toClaudeImageMediaType(value: string | undefined): string | undefined {
 
 // info 将用户输入部件列表转换为 SDK ContentBlock 格式
 // info 文本部件直接传递，图片部件转换为 image content block
+// info 当模型不支持视觉时，图片部件降级为文本占位，避免请求被模型拒绝
 export function materializeUserContent(
   parts: UserInputPart[],
+  options?: { supportsImages?: boolean },
 ): string | Array<Record<string, unknown>> {
+  // info 默认视为支持视觉，保持向后兼容
+  const supportsImages = options?.supportsImages ?? true;
+
   if (!parts || parts.length === 0) {
     return '';
   }
@@ -1500,23 +1762,132 @@ export function materializeUserContent(
   // info 混合内容：构建 content block 数组
   const blocks: Array<Record<string, unknown>> = [];
 
+  // info 统计因模型不支持视觉而被过滤的图片附件数量
+  let filteredImageCount = 0;
+
   for (const part of parts) {
     if (part.type === 'text' && part.text) {
       blocks.push({ type: 'text', text: part.text });
     } else if (canBeClaudeImage(part) && part.base64Data) {
-      const mediaType = toClaudeImageMediaType(part.mediaType);
-      if (mediaType) {
+      if (supportsImages) {
+        // info 支持视觉：转换为 image content block
+        const mediaType = toClaudeImageMediaType(part.mediaType);
+        if (mediaType) {
+          blocks.push({
+            type: 'image',
+            source: {
+              type: 'base64',
+              media_type: mediaType,
+              data: part.base64Data,
+            },
+          });
+        }
+      } else {
+        // info 不支持视觉：降级为文本占位，告知模型图片已省略
+        filteredImageCount += 1;
+        const fileName = deriveAttachmentDisplayName(part.filePath);
         blocks.push({
-          type: 'image',
-          source: {
-            type: 'base64',
-            media_type: mediaType,
-            data: part.base64Data,
-          },
+          type: 'text',
+          text: `[图片附件 "${fileName}" 已省略：当前模型不支持视觉输入]`,
         });
       }
     }
   }
 
+  // info 存在被过滤的图片时，追加汇总警告，便于模型整体感知附件缺失
+  if (filteredImageCount > 0) {
+    blocks.push({
+      type: 'text',
+      text: `[注意：${filteredImageCount} 个图片附件因当前模型不支持视觉能力已被过滤，请基于文本内容继续处理]`,
+    });
+  }
+
   return blocks;
+}
+
+// info 从文件路径派生显示名称（取最后一段路径作为文件名）
+function deriveAttachmentDisplayName(filePath?: string): string {
+  if (!filePath) {
+    return '图片';
+  }
+  // info 兼容 Windows 和 Unix 路径分隔符
+  const segments = filePath.split(/[/\\]/);
+  return segments[segments.length - 1] || '图片';
+}
+
+// info 判断路径是否为本地文件路径（排除 data/http 协议）
+function isLocalFilePath(path: string): boolean {
+  if (!path) {
+    return false;
+  }
+  // info 排除内联数据 URL 和远程网络地址
+  return (
+    !path.startsWith('data:') &&
+    !path.startsWith('http://') &&
+    !path.startsWith('https://')
+  );
+}
+
+// info 从用户输入部件中提取外部文件绝对路径
+// info 支持 file:// 协议和本地绝对路径，排除内联数据和远程地址
+export function extractAttachmentPaths(parts: UserInputPart[]): string[] {
+  const paths: string[] = [];
+  for (const part of parts) {
+    if (!part.filePath) {
+      continue;
+    }
+    if (!isLocalFilePath(part.filePath)) {
+      continue;
+    }
+    // info 处理 file:// 协议，转换为本地路径
+    if (part.filePath.startsWith('file://')) {
+      try {
+        paths.push(fileURLToPath(part.filePath));
+      } catch {
+        // info file:// URL 解析失败时跳过该路径
+      }
+      continue;
+    }
+    // info 本地绝对路径直接收集
+    paths.push(part.filePath);
+  }
+  return paths;
+}
+
+// info 检测用户输入是否携带附件（用于 redirect steer 注入前的拒绝判断）
+// info 判定规则：存在非 text 部件、或 text 部件携带外部文件路径/文件条目 ID
+// info 这些场景下 steer hook 无法完整携带内容，必须在下一轮次发送
+export function hasRedirectAttachments(input: AgentRuntimeUserInput): boolean {
+  // info 无 parts 字段时视为纯文本消息，允许 redirect
+  if (!input.parts || input.parts.length === 0) {
+    return false;
+  }
+
+  for (const part of input.parts) {
+    // info 非文本部件（图片等）一律视为附件
+    if (part.type !== 'text') {
+      return true;
+    }
+    // info 文本部件携带外部文件路径，需通过工具读取，steer 无法携带
+    if (part.filePath) {
+      return true;
+    }
+    // info 文本部件携带第一方文件条目 ID，需上层解析为实际内容
+    if (part.fileEntryId) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// info 将外部文件路径附加到文本末尾，供模型通过工具读取
+// info 路径列表以可读的列表形式追加到原文本之后
+export function appendAttachmentPaths(text: string, paths: string[]): string {
+  if (paths.length === 0) {
+    return text;
+  }
+  // info 构建路径列表文本
+  const list = paths.map((p) => `- ${p}`).join('\n');
+  const section = `已附加文件（可通过工具按以下绝对路径读取）：\n${list}`;
+  return text.trim() ? `${text}\n\n${section}` : section;
 }

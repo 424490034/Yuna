@@ -53,6 +53,48 @@ describe('contextWindowSuffix - isAnthropicOfficialHost 官方端点识别', () 
     // info 断言返回 false
     expect(isAnthropicOfficialHost('not-a-valid-url')).toBe(false);
   });
+
+  // info 测试用例：包含路径但 host 正确的端点识别为官方
+  it('https://api.anthropic.com/v1/messages 识别为官方端点（hostname 精确匹配）', () => {
+    // info 断言返回 true（hostname 仍为 api.anthropic.com）
+    expect(isAnthropicOfficialHost('https://api.anthropic.com/v1/messages')).toBe(true);
+  });
+
+  // info 测试用例：尾部斜杠的端点识别为官方
+  it('https://api.anthropic.com/ 识别为官方端点', () => {
+    // info 断言返回 true
+    expect(isAnthropicOfficialHost('https://api.anthropic.com/')).toBe(true);
+  });
+
+  // info 安全测试用例：evil.com/api.anthropic.com 不可绕过（核心修复点）
+  it('evil.com/api.anthropic.com 不可绕过 host 检测', () => {
+    // info 此前 String.includes() 实现会被此类 URL 绕过
+    expect(isAnthropicOfficialHost('https://evil.com/api.anthropic.com')).toBe(false);
+  });
+
+  // info 安全测试用例：api.anthropic.com.evil.com 不可绕过
+  it('api.anthropic.com.evil.com 不可绕过 host 检测', () => {
+    // info 子域伪装也不可绕过
+    expect(isAnthropicOfficialHost('https://api.anthropic.com.evil.com')).toBe(false);
+  });
+
+  // info 安全测试用例：主机名包含但非精确匹配的代理被识别为非官方
+  it('https://anthropic.mycorp.com 识别为非官方端点', () => {
+    // info 企业代理不可绕过
+    expect(isAnthropicOfficialHost('https://anthropic.mycorp.com')).toBe(false);
+  });
+
+  // info 安全测试用例：路径中带 anthropic 的第三方端点被识别为非官方
+  it('https://api.deepseek.com/anthropic 识别为非官方端点', () => {
+    // info 第三方代理路径伪装不可绕过
+    expect(isAnthropicOfficialHost('https://api.deepseek.com/anthropic')).toBe(false);
+  });
+
+  // info 测试用例：自定义端口但 host 正确识别为官方
+  it('https://api.anthropic.com:443 识别为官方端点（端口不影响 hostname）', () => {
+    // info URL.hostname 不包含端口
+    expect(isAnthropicOfficialHost('https://api.anthropic.com:443')).toBe(true);
+  });
 });
 
 // info 测试组：with1mSuffix 后缀追加逻辑

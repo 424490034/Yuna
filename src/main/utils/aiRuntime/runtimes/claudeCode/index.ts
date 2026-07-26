@@ -6,10 +6,14 @@ export { resolveClaudeExecutablePath } from './settingsBuilder';
 export { buildMcpServers } from './settingsBuilder';
 export { buildToolPermissions } from './settingsBuilder';
 export { buildSystemPrompt } from './settingsBuilder';
-export { deriveRouteFacts } from './settingsBuilder';
+export { deriveRouteFacts, resolveApiKeyRotator } from './settingsBuilder';
 export { resolveApiGatewayRuntime } from './settingsBuilder';
 export { buildMcpToolMetadata, adjustAllowedToolsForMcp, prepareClaudeCodeWorkspaceDirectory } from './settingsBuilder';
-export type { RouteFacts, SessionSettingsParams } from './settingsBuilder';
+export type { RouteFacts, SessionSettingsParams, RouteDecisionParams } from './settingsBuilder';
+
+// info API Key 轮转器
+export { createApiKeyRotator, MAX_SESSION_AFFINITY_ENTRIES } from './apiKeyRotation';
+export type { ApiKeyRotationState, ApiKeyRotator } from './apiKeyRotation';
 
 export { createClaudeCodeQueryOptions, cleanupSession } from './queryOptions';
 export type { QueryOptionsParams, StreamEventCallbacks } from './queryOptions';
@@ -28,7 +32,26 @@ export { toolApprovalRegistry } from './ToolApprovalRegistry';
 export type { DispatchDecision } from './ToolApprovalRegistry';
 
 // info 工具定义
-export { listAgentToolDefinitions, buildToolPolicy, createCanUseToolCallback, buildPreToolUseHooks } from './agentTools';
+export {
+  listAgentToolDefinitions,
+  buildToolPolicy,
+  createCanUseToolCallback,
+  buildPreToolUseHooks,
+  toolPolicySnapshotManager,
+  ToolPolicySnapshotManager,
+  ensureToolPolicySnapshot,
+  updateToolPolicySnapshot,
+  disposeToolPolicySnapshot,
+  getToolPolicySnapshot,
+  // info H1: 运行时热更新 API（对齐参考实现 ClaudeAgentToolPolicySnapshot）
+  setToolPolicyPermissionMode,
+  updateToolPolicy,
+  isToolDisabled,
+  resolveToolPolicy,
+} from './agentTools';
+
+// info workspace 技能发现
+export { discoverWorkspaceSkills, buildSkillWhitelist } from './settingsBuilder';
 
 // info 共享类型定义
 export {

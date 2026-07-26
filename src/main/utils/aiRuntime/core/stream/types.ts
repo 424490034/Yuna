@@ -3,6 +3,7 @@
 
 import type { ModelMessage } from 'ai';
 import type { StreamBuffer } from './StreamBuffer';
+import type { StreamLifecycle } from './lifecycle/StreamLifecycle';
 
 // info 流 chunk 类型 — 匹配 adaptChatStream 输出的 SSE 事件
 // info tool-exec-* 为工具执行进度（FFmpeg/Pandoc），经 StreamManager 旁路广播（不进 formatSseEvent）
@@ -17,6 +18,12 @@ export type ChatChunk =
   | { type: 'tool-exec-progress'; toolName: string; progress: { percent?: number; timemark?: string; fps?: number; kbps?: number; targetSizeKb?: number; stage?: string } }
   | { type: 'tool-exec-log'; toolName: string; level: string; message: string }
   | { type: 'tool-exec-end'; toolName: string; status: string; message?: string }
+  // info 工具输入流式 part 声明 - 渲染端据此建立 part 容器以应用后续 delta
+  // info partId 可选 - 用于 buildCompactReplay 精确匹配同一 part 的 delta
+  | { type: 'tool-input-start'; toolCallId: string; partId?: string }
+  // info 工具输入流式增量 - 累积合并到对应 tool-input-start 声明的 part
+  // info partId 可选 - 与 tool-input-start 的 partId 配对匹配
+  | { type: 'tool-input-delta'; toolCallId: string; inputTextDelta: string; partId?: string }
   | { type: 'done'; finishReason: string }
   | { type: 'error'; message: string; code: string }
   | { type: 'compact'; status: 'start' | 'complete' | 'error'; summarizedMessageCount?: number; summaryPreview?: string; error?: string };
@@ -65,8 +72,9 @@ export type StreamStatus = 'pending' | 'streaming' | 'done' | 'error' | 'aborted
 // info 'persistence' = 持久化监听器（broadcastTopicError 时跳过，避免循环）
 // info 'sse' = SSE 响应流监听器（nodeServer POST 接口）
 // info 'ipc' = IPC WebContents 监听器（转发到渲染进程）
+// info 'channel' = IM 渠道监听器（流式分发到 Discord/Slack/飞书等）
 // info 新增 Listener 类型时需扩展此联合
-export type ListenerKind = 'persistence' | 'sse' | 'ipc';
+export type ListenerKind = 'persistence' | 'sse' | 'ipc' | 'channel';
 
 export interface StreamListener {
   // info 唯一标识（用于去重和日志）
@@ -112,6 +120,9 @@ export interface StreamExecution {
   awaitingApproval?: boolean;
   // info A12: 错误对象（流出错时填充，供 attach 跨窗口重连时返回）
   error?: Error;
+  // info P2-A: 流的根追踪 span（轻量级抽象，未来可接入 OTel）
+  // info 使用 unknown 类型避免强依赖 OTel 库，由 StreamManager 内部管理生命周期
+  rootSpan?: unknown;
 }
 
 // info 活跃流
@@ -125,10 +136,13 @@ export interface ActiveStream {
   executions: Map<string, StreamExecution>;
   // info 监听器映射（listenerId → StreamListener）
   listeners: Map<string, StreamListener>;
-  // info F1: 流创建者 webContents.id — 用于 attach 端点归属校验，防止 IDOR
+  // info F1: 流创建者 webContents.id - 用于 attach 端点归属校验，防止 IDOR
   // info 由 streamOpen 显式设置，attach 时校验 caller webContents.id 与此一致
   // info undefined 表示未设置（向后兼容，不校验）
   creatorWebContentsId?: number;
+  // info 流生命周期策略 - 决定广播 / 清理 / attach 行为
+  // info undefined 时按对话流（chat）语义处理（向后兼容）
+  lifecycle?: StreamLifecycle;
 }
 
 // info A11: inspect 诊断快照类型 — 只读视图，诊断/调试/测试用

@@ -6,7 +6,7 @@
 import { createHash } from 'crypto';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
 import { aiLogger } from '../../../logger';
-import type { ConnectionConfigFacts } from './types';
+import type { ConnectionConfigFacts, ConnectionConfigChangeResult } from './types';
 // info 使用动态 import 避免 Jest 测试中 electron-store 的 ESM 兼容性问题
 // info 这些模块仅在运行时执行 buildClaudeCodeQueryRequestForAgentSession 等新函数时加载
 // info 类型导入不影响测试环境
@@ -20,35 +20,157 @@ const logger = aiLogger;
 const SYSTEM_PROMPT_SIGNATURE_LIMIT = 100;
 
 // info 从 SDK Options 推导连接配置事实
-// info 提取关键字段用于签名生成
+// info 仅提取 rebuild 维度字段（cwd/model/systemPrompt/maxTurns/skills/mcp 定义/env/凭证）
+// info permissionMode 等可热更新字段通过 deriveToolPolicyFacts 单独获取
 export function deriveConnectionConfig(options: Options): ConnectionConfigFacts {
   const systemPromptPrefix = extractSystemPromptPrefix(options.systemPrompt);
+
+  // info 提取技能白名单（排序保证签名稳定）
+  const skills = extractSkills(options);
+
+  // info 提取 MCP 定义事实（影响子进程 spawn）
+  const mcpDefinitionFacts = extractMcpDefinitionFacts(options.mcpServers);
+
+  // info 计算环境变量指纹（标识路由/凭据变化）
+  const envFingerprint = computeEnvFingerprint(options.env);
+
+  // info 计算凭证指纹（独立于 env 指纹，仅标识认证身份）
+  const credentialsFingerprint = computeCredentialsFingerprint(options.env);
 
   return {
     cwd: options.cwd ?? process.cwd(),
     model: options.model ?? 'unknown',
-    permissionMode: String(options.permissionMode ?? ''),
     systemPromptPrefix,
     maxTurns: options.maxTurns,
+    skills,
+    mcpDefinitionFacts,
+    envFingerprint,
+    credentialsFingerprint,
   };
 }
 
-// info 从配置事实重建连接签名
-// info 用于比较新旧配置是否一致，决定是否需要重建连接
+// info 从 SDK Options 提取技能白名单
+// info 排序后返回，保证签名稳定
+function extractSkills(options: Options): string[] {
+  const skills = (options as Options & { skills?: string[] }).skills;
+  if (!skills || skills.length === 0) {
+    return [];
+  }
+
+  return [...skills].sort();
+}
+
+// info 从 SDK Options 的 mcpServers 提取 MCP 定义事实
+// info 仅读取键和配置形状，不建立客户端连接
+function extractMcpDefinitionFacts(
+  mcpServers: Options['mcpServers'],
+): unknown[] {
+  if (!mcpServers) {
+    return [];
+  }
+
+  const entries = Object.entries(mcpServers as Record<string, unknown>);
+  if (entries.length === 0) {
+    return [];
+  }
+
+  // info 按键排序，保证签名稳定
+  return entries
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, config]) => ({
+      mcpId: key,
+      config: normalizeMcpConfig(config),
+    }));
+}
+
+// info 归一化 MCP 服务器配置（提取影响子进程 spawn 的字段）
+function normalizeMcpConfig(config: unknown): unknown {
+  if (!config || typeof config !== 'object') {
+    return null;
+  }
+
+  const cfg = config as Record<string, unknown>;
+
+  return {
+    type: cfg.type ?? null,
+    command: cfg.command ?? null,
+    args: cfg.args ?? null,
+    url: cfg.url ?? null,
+    headers: cfg.headers ?? null,
+  };
+}
+
+// info 计算环境变量指纹
+// info 对键排序后序列化并哈希，标识路由/凭据变化
+function computeEnvFingerprint(env: Options['env']): string {
+  if (!env) {
+    return '';
+  }
+
+  // info 对键排序后生成稳定序列化
+  const sortedEntries = Object.entries(env).sort(([a], [b]) =>
+    a.localeCompare(b),
+  );
+
+  return createHash('sha256')
+    .update(JSON.stringify(sortedEntries))
+    .digest('hex');
+}
+
+// info 从环境变量中提取认证材料并计算凭证指纹
+// info 仅提取 ANTHROPIC_API_KEY 和 ANTHROPIC_AUTH_TOKEN，独立于 env 指纹
+// info 凭证变更（增删改 key）会导致指纹变化，触发连接重建
+function computeCredentialsFingerprint(env: Options['env']): string {
+  if (!env) {
+    return '';
+  }
+
+  // info 提取认证相关环境变量
+  const apiKey = env.ANTHROPIC_API_KEY ?? '';
+  const authToken = env.ANTHROPIC_AUTH_TOKEN ?? '';
+
+  // info 无认证材料时返回空字符串（external-cli 路由）
+  if (!apiKey && !authToken) {
+    return '';
+  }
+
+  return fingerprintCredentials([apiKey, authToken]);
+}
+
+// info 从配置事实重建连接签名（rebuild 维度）
+// info 仅涵盖需要重建子进程才能生效的字段：
+// info cwd/model/systemPrompt/maxTurns/skills/mcp 定义/env 指纹/凭证指纹
+// info 不包含 permissionMode（属于 live 维度，可热更新）
 export function rebuildSignature(facts: ConnectionConfigFacts): string {
   const payload = {
     cwd: facts.cwd,
     model: facts.model,
-    permissionMode: facts.permissionMode,
     systemPrompt: facts.systemPromptPrefix,
-    maxTurns: facts.maxTurns,
+    maxTurns: facts.maxTurns ?? null,
+    skills: facts.skills ?? [],
+    mcpDefinitionFacts: facts.mcpDefinitionFacts ?? [],
+    envFingerprint: facts.envFingerprint ?? '',
+    credentialsFingerprint: facts.credentialsFingerprint ?? '',
+  };
+
+  return JSON.stringify(payload);
+}
+
+// info 从工具策略事实生成 live 签名（live 维度）
+// info 涵盖可热更新的字段：permissionMode/disabledTools/mcps
+// info 这些字段变化不需要重建连接，通过 SDK 热更新接口生效
+export function liveSignature(toolPolicyFacts: ToolPolicyFacts): string {
+  const payload = {
+    permissionMode: toolPolicyFacts.permissionMode,
+    disabledTools: toolPolicyFacts.disabledTools,
+    mcps: toolPolicyFacts.mcps,
   };
 
   return JSON.stringify(payload);
 }
 
 // info 比较两个签名是否一致
-// info 返回 true 表示连接配置未变化，无需重建
+// info 返回 true 表示签名未变化
 export function isSameSignature(sig1: string, sig2: string): boolean {
   return sig1 === sig2;
 }
@@ -79,24 +201,52 @@ export function extractSystemPromptPrefix(
     : text;
 }
 
-// info 检测连接配置是否发生变化
-// info 用于在 reconcile 时判断是否需要重建连接
+// info 检测连接配置是否发生变化（双层签名比较）
+// info 同时比较 rebuild 签名和 live 签名，返回结构化结果
+// info - requiresRebuild: rebuild 签名变化，需要重建连接
+// info - livePolicyChanged: live 签名变化，可通过热更新生效
 export function hasConnectionConfigChanged(
   oldFacts: ConnectionConfigFacts | null,
   newFacts: ConnectionConfigFacts,
-): boolean {
+  oldPolicyFacts: ToolPolicyFacts | null,
+  newPolicyFacts: ToolPolicyFacts,
+): ConnectionConfigChangeResult {
+  // info 首次连接，rebuild 和 live 都视为变化
   if (!oldFacts) {
-    return true;
+    return {
+      changed: true,
+      requiresRebuild: true,
+      livePolicyChanged: !oldPolicyFacts
+        ? true
+        : !toolPolicyFactsEqual(oldPolicyFacts, newPolicyFacts),
+    };
   }
 
-  const oldSig = rebuildSignature(oldFacts);
-  const newSig = rebuildSignature(newFacts);
+  // info 比较 rebuild 签名
+  const oldRebuildSig = rebuildSignature(oldFacts);
+  const newRebuildSig = rebuildSignature(newFacts);
+  const requiresRebuild = !isSameSignature(oldRebuildSig, newRebuildSig);
 
-  return !isSameSignature(oldSig, newSig);
+  // info 比较 live 签名
+  let livePolicyChanged = false;
+  if (oldPolicyFacts) {
+    const oldLiveSig = liveSignature(oldPolicyFacts);
+    const newLiveSig = liveSignature(newPolicyFacts);
+    livePolicyChanged = !isSameSignature(oldLiveSig, newLiveSig);
+  } else {
+    // info 首次记录策略事实，视为变化
+    livePolicyChanged = true;
+  }
+
+  return {
+    changed: requiresRebuild || livePolicyChanged,
+    requiresRebuild,
+    livePolicyChanged,
+  };
 }
 
 // info 记录连接配置变更日志
-// info 用于调试和审计
+// info 用于调试和审计，仅记录 rebuild 维度字段
 export function logConnectionConfigChange(
   oldFacts: ConnectionConfigFacts | null,
   newFacts: ConnectionConfigFacts,
@@ -105,7 +255,6 @@ export function logConnectionConfigChange(
     logger.info('[agentSessionWarmup] 首次连接配置', {
       cwd: newFacts.cwd,
       model: newFacts.model,
-      permissionMode: newFacts.permissionMode,
     });
     return;
   }
@@ -113,9 +262,11 @@ export function logConnectionConfigChange(
   const changes: string[] = [];
   if (oldFacts.cwd !== newFacts.cwd) changes.push('cwd: ' + oldFacts.cwd + ' → ' + newFacts.cwd);
   if (oldFacts.model !== newFacts.model) changes.push('model: ' + oldFacts.model + ' → ' + newFacts.model);
-  if (oldFacts.permissionMode !== newFacts.permissionMode) changes.push('permissionMode: ' + oldFacts.permissionMode + ' → ' + newFacts.permissionMode);
   if (oldFacts.systemPromptPrefix !== newFacts.systemPromptPrefix) changes.push('systemPrompt: changed');
   if (oldFacts.maxTurns !== newFacts.maxTurns) changes.push('maxTurns: ' + oldFacts.maxTurns + ' → ' + newFacts.maxTurns);
+  if ((oldFacts.skills ?? []).join(',') !== (newFacts.skills ?? []).join(',')) changes.push('skills: changed');
+  if ((oldFacts.envFingerprint ?? '') !== (newFacts.envFingerprint ?? '')) changes.push('envFingerprint: changed');
+  if ((oldFacts.credentialsFingerprint ?? '') !== (newFacts.credentialsFingerprint ?? '')) changes.push('credentialsFingerprint: changed');
 
   if (changes.length > 0) {
     logger.info('[agentSessionWarmup] 连接配置已变更，需要重建连接', {
@@ -259,6 +410,9 @@ export interface QueryRequestParams {
   extraEnv?: Record<string, string | undefined>;
   // info 模型标识
   model?: string;
+  // info 连接锁定模型标识（turn-scoped pinning）
+  // info 活动轮次锁定到创建时的模型，mid-window 编辑不影响进行中的轮次
+  connectionModelId?: string;
   // info Plan 模式指令
   planModeInstructions?: string;
   // info 是否启用外部渠道模式
@@ -269,6 +423,10 @@ export interface QueryRequestParams {
   toolPolicyRules?: ToolPolicyRule[];
   // info 模型声明的上下文窗口大小
   declaredContextWindow?: number;
+  // info 会话恢复 token（SDK session_id）
+  // info 用于从上一次会话继续，加载历史对话上下文
+  // info undefined 表示全新会话，不恢复历史
+  resume?: string;
 }
 
 // info 解析运行时路由
@@ -314,10 +472,11 @@ export async function resolveClaudeCodeRuntimeRoute(
 // info 从数据库/配置构建完整的 SDK Options，包含：
 // info - 路由推导（external-cli/gateway/direct）
 // info - 会话设置构建（cwd、环境变量、MCP 服务器、工具权限、系统提示词）
-// info - 预热包装
+// info - 凭证指纹计算（标识认证身份，key rotation 不影响）
+// info - 连接模型锁定（turn-scoped pinning，mid-window 编辑不影响进行中轮次）
 export async function buildClaudeCodeQueryRequestForAgentSession(
   params: QueryRequestParams,
-): Promise<{ sdkOptions: Options; routeFacts: RouteFacts }> {
+): Promise<{ sdkOptions: Options; routeFacts: RouteFacts; credentialsFingerprint: string }> {
   const {
     cwd,
     permissionMode,
@@ -325,26 +484,38 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     mcpConfigs,
     extraEnv,
     model,
+    connectionModelId,
     channelMode,
     skills,
     toolPolicyRules,
     declaredContextWindow,
+    resume,
   } = params;
+
+  // info H6: 连接模型锁定 - 活动轮次使用创建时捕获的模型
+  // info connectionModelId 存在且与 model 不同时，表示 turn-scoped 锁定
+  const effectiveModel = connectionModelId ?? model;
+  const pinSubModelsToPrimary = connectionModelId !== undefined && connectionModelId !== model;
 
   logger.info('[agentSessionWarmup] 构建 Agent Session 查询请求', {
     sessionId: params.sessionId,
     agentId: params.agentId,
     cwd,
-    model,
+    model: effectiveModel,
+    pinSubModelsToPrimary,
+    hasResume: !!resume,
   });
 
-  // info 1. 解析运行时路由
+  // info 1. 解析运行时路由（使用锁定模型）
   // 使用 as 类型断言，因为 model 是可选扩展字段
   const routeFacts = await resolveClaudeCodeRuntimeRoute({
-    model,
+    model: effectiveModel,
   } as Parameters<typeof resolveClaudeCodeRuntimeRoute>[0]);
 
   // info 2. 构建会话设置（动态导入，避免 Jest 测试环境兼容性问题）
+  // info 传入 sessionId 用于 steerHook 注册与 API Key 轮转亲和
+  // info 注入 onMcpReconcile 回调：MCP 工具缓存预热完成后刷新 toolPolicySnapshot
+  // info 确保后续 turn 的工具权限解析与缓存预热后实际暴露的工具保持一致
   const { buildClaudeCodeSessionSettings } = await import('./settingsBuilder');
   const settings = await buildClaudeCodeSessionSettings({
     cwd,
@@ -352,15 +523,19 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     mcpConfigs,
     permissionMode,
     systemPrompt,
-    model,
+    model: effectiveModel,
     extraEnv,
     declaredContextWindow,
     channelMode,
     skills,
     toolPolicyRules,
+    sessionId: params.sessionId,
+    onMcpReconcile: () =>
+      refreshToolPolicySnapshot(params.sessionId, permissionMode, toolPolicyRules),
   });
 
   // info 3. 将设置转换为 SDK Options 格式
+  // info resume 仅在非空时设置，undefined 表示全新会话
   const sdkOptions: Options = {
     cwd: settings.cwd,
     env: settings.env,
@@ -370,18 +545,33 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     permissionMode: settings.permissionMode as Options['permissionMode'],
     systemPrompt: settings.systemPrompt,
     model: settings.model,
+    ...(resume ? { resume } : {}),
   };
 
-  return { sdkOptions, routeFacts };
+  // info H1: 计算凭证指纹（标识认证身份，独立于 key rotation）
+  // info external-cli 路由无密钥，使用固定标识
+  // info gateway/direct 路由基于当前 apiKey 计算指纹
+  const credentialsFingerprint = routeFacts.routing === 'external-cli'
+    ? 'external-cli'
+    : fingerprintCredentials([routeFacts.apiKey ?? '']);
+
+  logger.info('[agentSessionWarmup] 查询请求构建完成', {
+    sessionId: params.sessionId,
+    routing: routeFacts.routing,
+    hasCredentialsFingerprint: !!credentialsFingerprint,
+    pinSubModelsToPrimary,
+  });
+
+  return { sdkOptions, routeFacts, credentialsFingerprint };
 }
 
 // info 为 Agent Session 构建预热查询请求
 // info 在预热时使用，省略非必要的配置项，降低预热开销
 export async function buildClaudeCodeWarmQueryRequestForAgentSession(
   params: QueryRequestParams,
-): Promise<{ sdkOptions: Options; routeFacts: RouteFacts }> {
+): Promise<{ sdkOptions: Options; routeFacts: RouteFacts; credentialsFingerprint: string }> {
   // info 1. 调用 buildClaudeCodeQueryRequestForAgentSession 构建完整请求
-  const { sdkOptions, routeFacts } = await buildClaudeCodeQueryRequestForAgentSession(params);
+  const { sdkOptions, routeFacts, credentialsFingerprint } = await buildClaudeCodeQueryRequestForAgentSession(params);
 
   // info 2. 使用 stripWarmQueryOptions 精简 options
   // info 移除 canUseTool、hooks、abortController 等非必要字段
@@ -393,7 +583,7 @@ export async function buildClaudeCodeWarmQueryRequestForAgentSession(
     routing: routeFacts.routing,
   });
 
-  return { sdkOptions: warmOptions, routeFacts };
+  return { sdkOptions: warmOptions, routeFacts, credentialsFingerprint };
 }
 
 // info ============ 运行时设置合并 (runtime settings merge) ============
@@ -518,4 +708,31 @@ export function resolveClaudeCodeThinkingOptions(options?: {
     budgetTokens,
     temperature: options.temperature ?? 0,
   };
+}
+
+// info ============ MCP 工具发现后回写 toolPolicySnapshot ============
+
+// info 刷新会话级工具策略快照（MCP 工具缓存预热完成后调用）
+// info 动态导入 toolPolicySnapshotManager，避免 Jest 测试环境 ESM 兼容性问题
+// info 断裂点 3.1 修复：MCP 工具发现后显式回写 snapshot，保持权限解析与缓存一致
+async function refreshToolPolicySnapshot(
+  sessionId: string,
+  permissionMode: string,
+  rules?: ToolPolicyRule[],
+): Promise<void> {
+  try {
+    const { toolPolicySnapshotManager } = await import('./agentTools');
+    toolPolicySnapshotManager.ensureSnapshot(sessionId, {
+      permissionMode,
+      rules,
+    });
+    logger.info('[agentSessionWarmup] MCP 工具发现后已刷新 toolPolicySnapshot', {
+      sessionId,
+    });
+  } catch (error) {
+    logger.warn('[agentSessionWarmup] 刷新 toolPolicySnapshot 失败', {
+      sessionId,
+      error,
+    });
+  }
 }

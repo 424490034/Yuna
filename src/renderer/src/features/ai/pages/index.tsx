@@ -12,6 +12,7 @@ import { Gateway } from './Gateway';
 import { TraceSettingsPage } from './TraceSettings';
 import { LocalModelPage } from './LocalModel';
 import { FileProcessorPage } from './FileProcessor';
+import { TranslatePage } from './Translate';
 
 export const AiTabPages = {
   [AiKeys.OperatingFloor]: OperatingFloor,
@@ -27,4 +28,5 @@ export const AiTabPages = {
   [AiKeys.TraceSettings]: TraceSettingsPage,
   [AiKeys.LocalModel]: LocalModelPage,
   [AiKeys.FileProcessor]: FileProcessorPage,
+  [AiKeys.Translate]: TranslatePage,
 };

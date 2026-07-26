@@ -11,6 +11,7 @@ import {
   isSubagentToolName,
   ClaudeCodeStreamAdapter,
   convertSdkStreamToChunks,
+  normalizeMcpContentBlock,
 } from '../ClaudeCodeStreamAdapter';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 
@@ -390,8 +391,8 @@ describe('ClaudeCodeStreamAdapter 系统消息处理', () => {
 
 // info AC-09: tool_result 变体处理
 describe('ClaudeCodeStreamAdapter tool_result 变体处理', () => {
-  // info 测试用例 1: MCP 工具结果
-  it('mcp_tool_result 发送 tool-result chunk', () => {
+  // info 测试用例 1: MCP 工具结果输出 tool-output-available
+  it('mcp_tool_result 发送 tool-output-available chunk', () => {
     const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
     const chunks: unknown[] = [];
 
@@ -406,15 +407,17 @@ describe('ClaudeCodeStreamAdapter tool_result 变体处理', () => {
       (chunk) => { chunks.push(chunk); },
     );
 
-    const toolResult = chunks.find(
-      (c) => (c as { type?: string }).type === 'tool-result',
-    ) as { toolName?: string; result?: string } | undefined;
-    expect(toolResult).toBeDefined();
-    expect(toolResult?.toolName).toContain('mcp__');
+    const toolOutput = chunks.find(
+      (c) => (c as { type?: string }).type === 'tool-output-available',
+    ) as { toolCallId?: string; output?: unknown; providerMetadata?: Record<string, unknown> } | undefined;
+    expect(toolOutput).toBeDefined();
+    // info providerMetadata 应包含 claude-code 命名空间及服务器名称
+    expect(toolOutput?.providerMetadata?.['claude-code']).toBeDefined();
+    expect((toolOutput?.providerMetadata?.['claude-code'] as Record<string, unknown>)?.serverName).toBe('filesystem');
   });
 
-  // info 测试用例 2: 网页搜索工具结果
-  it('web_search_tool_result 发送 tool-result chunk', () => {
+  // info 测试用例 2: 网页搜索工具结果输出 tool-output-available
+  it('web_search_tool_result 发送 tool-output-available chunk', () => {
     const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
     const chunks: unknown[] = [];
 
@@ -430,14 +433,18 @@ describe('ClaudeCodeStreamAdapter tool_result 变体处理', () => {
       (chunk) => { chunks.push(chunk); },
     );
 
-    const toolResult = chunks.find(
-      (c) => (c as { type?: string }).type === 'tool-result',
-    ) as { toolName?: string; result?: string } | undefined;
-    expect(toolResult).toBeDefined();
-    expect(toolResult?.toolName).toBe('web_search');
+    const toolOutput = chunks.find(
+      (c) => (c as { type?: string }).type === 'tool-output-available',
+    ) as { toolCallId?: string; output?: string } | undefined;
+    expect(toolOutput).toBeDefined();
+    // info output 为结构化 JSON 字符串
+    expect(typeof toolOutput?.output).toBe('string');
+    const parsed = JSON.parse(toolOutput?.output ?? '{}');
+    expect(parsed.query).toBe('test query');
+    expect(parsed.results.length).toBe(1);
   });
 
-  // info 测试用例 3: 标准 tool_result 变体
+  // info 测试用例 3: 标准 tool_result 变体输出 tool-output-available
   it('tool_result 变体正常处理', () => {
     const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
     const chunks: unknown[] = [];
@@ -457,10 +464,11 @@ describe('ClaudeCodeStreamAdapter tool_result 变体处理', () => {
       (chunk) => { chunks.push(chunk); },
     );
 
-    const toolResult = chunks.find(
-      (c) => (c as { type?: string }).type === 'tool-result',
-    );
-    expect(toolResult).toBeDefined();
+    const toolOutput = chunks.find(
+      (c) => (c as { type?: string }).type === 'tool-output-available',
+    ) as { toolCallId?: string; output?: unknown } | undefined;
+    expect(toolOutput).toBeDefined();
+    expect(toolOutput?.toolCallId).toBe('toolu_123');
   });
 });
 
@@ -959,13 +967,14 @@ describe('ClaudeCodeStreamAdapter 边缘场景', () => {
       (chunk) => { chunks.push(chunk); },
     );
 
-    // info 应正常生成 tool-result 块
-    const toolResult = chunks.find(
-      (c) => (c as { type?: string }).type === 'tool-result',
-    ) as { result?: string } | undefined;
-    expect(toolResult).toBeDefined();
-    // info 验证结果未被截断
-    expect(toolResult?.result?.length).toBe(largeResult.length);
+    // info 应正常生成 tool-output-available 块
+    const toolOutput = chunks.find(
+      (c) => (c as { type?: string }).type === 'tool-output-available',
+    ) as { output?: unknown } | undefined;
+    expect(toolOutput).toBeDefined();
+    // info 验证结果文本完整保留（normalizeToolResult 将纯文本数组提取合并后返回字符串）
+    const outputText = typeof toolOutput?.output === 'string' ? toolOutput.output : String(toolOutput?.output);
+    expect(outputText.length).toBe(largeResult.length);
   });
 
   // ──────────────────────────────────────────────
@@ -1422,5 +1431,1105 @@ describe('ClaudeCodeStreamAdapter 边缘场景', () => {
     // info message_delta 应关闭文本块
     const textEnd = chunks.find((c) => (c as { type?: string }).type === 'text-end');
     expect(textEnd).toBeDefined();
+  });
+});
+
+// info AC-19: normalizeToolResult 统一标准化适配器
+describe('ClaudeCodeStreamAdapter normalizeToolResult 标准化适配器', () => {
+  // info 测试用例 1: 纯文本字符串返回 text 类型
+  it('纯文本字符串返回 text 类型', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+
+    const result = adapter.normalizeToolResult('hello world');
+
+    expect(result.type).toBe('text');
+    expect(result.content).toBe('hello world');
+    expect(result.isError).toBe(false);
+  });
+
+  // info 测试用例 2: JSON 字符串返回 structured 类型
+  it('JSON 字符串返回 structured 类型', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+
+    const result = adapter.normalizeToolResult('{"key":"value"}');
+
+    expect(result.type).toBe('structured');
+    expect(result.isError).toBe(false);
+    // info content 为 JSON 字符串
+    const parsed = JSON.parse(result.content);
+    expect(parsed.key).toBe('value');
+  });
+
+  // info 测试用例 3: 文本块数组提取合并后返回 text 类型
+  it('文本块数组合并后返回 text 类型', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+
+    const result = adapter.normalizeToolResult([
+      { type: 'text', text: '第一行' },
+      { type: 'text', text: '第二行' },
+    ]);
+
+    expect(result.type).toBe('text');
+    expect(result.content).toBe('第一行\n第二行');
+    expect(result.isError).toBe(false);
+  });
+
+  // info 测试用例 4: 含非文本块的数组返回 structured 类型
+  it('含非文本块的数组返回 structured 类型', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+
+    const result = adapter.normalizeToolResult([
+      { type: 'text', text: '描述' },
+      { type: 'image', source: { type: 'base64', data: 'abc', media_type: 'image/png' } },
+    ]);
+
+    expect(result.type).toBe('structured');
+    expect(result.isError).toBe(false);
+    // info content 为 JSON 字符串，包含原始块
+    const parsed = JSON.parse(result.content);
+    expect(Array.isArray(parsed)).toBe(true);
+    expect(parsed.length).toBe(2);
+  });
+
+  // info 测试用例 5: 含 error 类型内容返回 error 类型
+  it('type 以 _error 结尾的对象返回 error 类型', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+
+    const result = adapter.normalizeToolResult({
+      type: 'resource_error',
+      message: '资源加载失败',
+    });
+
+    expect(result.type).toBe('error');
+    expect(result.isError).toBe(true);
+    const parsed = JSON.parse(result.content);
+    expect(parsed.message).toBe('资源加载失败');
+  });
+
+  // info 测试用例 6: 普通对象返回 structured 类型
+  it('普通对象返回 structured 类型', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+
+    const result = adapter.normalizeToolResult({ key: 'value', count: 42 });
+
+    expect(result.type).toBe('structured');
+    expect(result.isError).toBe(false);
+    const parsed = JSON.parse(result.content);
+    expect(parsed.key).toBe('value');
+    expect(parsed.count).toBe(42);
+  });
+
+  // info 测试用例 7: null 返回 text 类型空字符串
+  it('null 返回 text 类型空字符串', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+
+    const result = adapter.normalizeToolResult(null);
+
+    expect(result.type).toBe('text');
+    expect(result.content).toBe('');
+    expect(result.isError).toBe(false);
+  });
+
+  // info 测试用例 8: 空数组返回 text 类型空字符串
+  it('空数组返回 text 类型空字符串', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+
+    const result = adapter.normalizeToolResult([]);
+
+    expect(result.type).toBe('text');
+    expect(result.content).toBe('');
+    expect(result.isError).toBe(false);
+  });
+});
+
+// info AC-20: tool_result 错误场景标准化处理
+describe('ClaudeCodeStreamAdapter 工具结果错误场景', () => {
+  // info 测试用例 1: tool_result is_error=true 输出 tool-output-error
+  it('tool_result is_error=true 输出 tool-output-error chunk', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'tool_result',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'toolu_err_1',
+            content: [{ type: 'text', text: '命令执行失败' }],
+            is_error: true,
+          },
+        ],
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    const errorOutput = chunks.find(
+      (c) => (c as { type?: string }).type === 'tool-output-error',
+    ) as { toolCallId?: string; errorText?: string } | undefined;
+    expect(errorOutput).toBeDefined();
+    expect(errorOutput?.toolCallId).toBe('toolu_err_1');
+    expect(errorOutput?.errorText).toContain('命令执行失败');
+  });
+
+  // info 测试用例 2: mcp_tool_result is_error=true 输出 tool-output-error
+  it('mcp_tool_result is_error=true 输出 tool-output-error chunk', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'mcp_tool_result',
+        server_name: 'filesystem',
+        tool_name: 'write_file',
+        content: [{ type: 'text', text: '权限不足' }],
+        is_error: true,
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    const errorOutput = chunks.find(
+      (c) => (c as { type?: string }).type === 'tool-output-error',
+    ) as { toolCallId?: string; errorText?: string } | undefined;
+    expect(errorOutput).toBeDefined();
+    expect(errorOutput?.errorText).toContain('权限不足');
+  });
+
+  // info 测试用例 3: tool_result 内容块 type 以 _error 结尾输出 tool-output-error
+  it('tool_result 内容 type 以 _error 结尾输出 tool-output-error', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'tool_result',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'toolu_err_2',
+            content: { type: 'resource_error', message: '资源不存在' },
+          },
+        ],
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    const errorOutput = chunks.find(
+      (c) => (c as { type?: string }).type === 'tool-output-error',
+    );
+    expect(errorOutput).toBeDefined();
+  });
+});
+
+// info AC-21: MCP 工具结果非文本内容规范化
+describe('ClaudeCodeStreamAdapter MCP 非文本内容规范化', () => {
+  // info 测试用例 1: MCP 图片内容输出 tool-output-available 结构化内容
+  it('mcp_tool_result 含图片块输出结构化内容', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'mcp_tool_result',
+        server_name: 'screenshot',
+        tool_name: 'capture',
+        content: [
+          { type: 'text', text: '截图结果' },
+          {
+            type: 'image',
+            source: {
+              type: 'base64',
+              data: 'iVBORw0KGgo=',
+              media_type: 'image/png',
+            },
+          },
+        ],
+        is_error: false,
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    const toolOutput = chunks.find(
+      (c) => (c as { type?: string }).type === 'tool-output-available',
+    ) as { output?: unknown; providerMetadata?: Record<string, unknown> } | undefined;
+    expect(toolOutput).toBeDefined();
+    // info 输出应为字符串（结构化 JSON）
+    expect(typeof toolOutput?.output).toBe('string');
+    // info providerMetadata 应包含服务器名称
+    const meta = toolOutput?.providerMetadata?.['claude-code'] as Record<string, unknown> | undefined;
+    expect(meta?.serverName).toBe('screenshot');
+  });
+
+  // info 测试用例 2: MCP resource 块含 blob 输出结构化内容
+  it('mcp_tool_result 含 resource blob 输出结构化内容', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'mcp_tool_result',
+        server_name: 'filesystem',
+        tool_name: 'read_resource',
+        content: [
+          {
+            type: 'resource',
+            resource: {
+              uri: 'file:///test.txt',
+              mimeType: 'text/plain',
+              blob: 'dGVzdCBjb250ZW50',
+            },
+          },
+        ],
+        is_error: false,
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    const toolOutput = chunks.find(
+      (c) => (c as { type?: string }).type === 'tool-output-available',
+    );
+    expect(toolOutput).toBeDefined();
+    expect(typeof (toolOutput as { output?: unknown })?.output).toBe('string');
+  });
+});
+
+// info AC-22: web_search_tool_result 结构化输出
+describe('ClaudeCodeStreamAdapter web_search_tool_result 结构化输出', () => {
+  // info 测试用例 1: 搜索结果转换为结构化 JSON 字符串
+  it('web_search_tool_result 输出结构化 JSON 字符串', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'web_search_tool_result',
+        tool_use_id: 'toolu_search_1',
+        query: 'TypeScript 教程',
+        results: [
+          { title: '结果1', url: 'https://example.com/1', snippet: '片段1' },
+          { title: '结果2', url: 'https://example.com/2', snippet: '片段2' },
+        ],
+        total_results: 2,
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    const toolOutput = chunks.find(
+      (c) => (c as { type?: string }).type === 'tool-output-available',
+    ) as { toolCallId?: string; output?: unknown } | undefined;
+    expect(toolOutput).toBeDefined();
+    expect(toolOutput?.toolCallId).toBe('toolu_search_1');
+    // info output 为 JSON 字符串
+    expect(typeof toolOutput?.output).toBe('string');
+    const parsed = JSON.parse(toolOutput?.output as string);
+    expect(parsed.query).toBe('TypeScript 教程');
+    expect(parsed.results.length).toBe(2);
+    expect(parsed.results[0].title).toBe('结果1');
+    expect(parsed.totalResults).toBe(2);
+  });
+
+  // info 测试用例 2: web_search 使用 content 字段（SDK 标准格式）
+  it('web_search_tool_result 使用 content 字段', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'web_search_tool_result',
+        tool_use_id: 'toolu_search_2',
+        content: [{ type: 'text', text: '搜索完成' }],
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    const toolOutput = chunks.find(
+      (c) => (c as { type?: string }).type === 'tool-output-available',
+    ) as { output?: unknown } | undefined;
+    expect(toolOutput).toBeDefined();
+    expect(typeof toolOutput?.output).toBe('string');
+  });
+});
+
+// info AC-23: task_updated 事件完整处理
+describe('ClaudeCodeStreamAdapter task_updated 事件处理', () => {
+  // info 测试用例 1: task_updated 输出 task-updated 状态
+  it('task_updated 发送 task-updated 状态', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'task_event',
+        subtype: 'task_updated',
+        taskId: 'task-update-1',
+        taskName: '代码审查',
+        patch: {
+          status: 'running',
+          description: '正在审查模块 A',
+        },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    const statusChunk = chunks.find(
+      (c) => (c as { type?: string; status?: string }).status === 'task-updated',
+    ) as { data?: { taskId: string; event: string; status: string; description: string } } | undefined;
+    expect(statusChunk).toBeDefined();
+    expect(statusChunk?.data?.taskId).toBe('task-update-1');
+    expect(statusChunk?.data?.event).toBe('updated');
+    expect(statusChunk?.data?.status).toBe('in_progress');
+    expect(statusChunk?.data?.description).toBe('正在审查模块 A');
+  });
+
+  // info 测试用例 2: task_updated 含 error 字段
+  it('task_updated 含 error patch 字段', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'task_event',
+        subtype: 'task_updated',
+        taskId: 'task-update-2',
+        taskName: '测试任务',
+        patch: {
+          status: 'failed',
+          description: '测试失败',
+          error: '断言错误：期望 true 实际 false',
+        },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    const statusChunk = chunks.find(
+      (c) => (c as { type?: string; status?: string }).status === 'task-updated',
+    ) as { data?: { status: string; error: string } } | undefined;
+    expect(statusChunk).toBeDefined();
+    expect(statusChunk?.data?.status).toBe('error');
+    expect(statusChunk?.data?.error).toBe('断言错误：期望 true 实际 false');
+  });
+});
+
+// info AC-24: task_notification 事件完整处理
+describe('ClaudeCodeStreamAdapter task_notification 事件处理', () => {
+  // info 测试用例 1: task_notification 输出 task-notification 状态
+  it('task_notification 发送 task-notification 状态', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'task_event',
+        subtype: 'task_notification',
+        taskId: 'task-notify-1',
+        taskName: '构建任务',
+        status: 'completed',
+        summary: '构建成功完成',
+        outputFile: '/dist/build.log',
+        usage: { total_tokens: 5000, tool_uses: 12, duration_ms: 30000 },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    const statusChunk = chunks.find(
+      (c) => (c as { type?: string; status?: string }).status === 'task-notification',
+    ) as { data?: { taskId: string; event: string; status: string; summary: string; outputFile: string; usage: Record<string, unknown> } } | undefined;
+    expect(statusChunk).toBeDefined();
+    expect(statusChunk?.data?.taskId).toBe('task-notify-1');
+    expect(statusChunk?.data?.event).toBe('notification');
+    expect(statusChunk?.data?.status).toBe('completed');
+    expect(statusChunk?.data?.summary).toBe('构建成功完成');
+    expect(statusChunk?.data?.outputFile).toBe('/dist/build.log');
+    expect(statusChunk?.data?.usage?.totalTokens).toBe(5000);
+    expect(statusChunk?.data?.usage?.toolUses).toBe(12);
+    expect(statusChunk?.data?.usage?.durationMs).toBe(30000);
+  });
+
+  // info 测试用例 2: task_notification 含 skipTranscript
+  it('task_notification 含 skipTranscript 字段', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'task_event',
+        subtype: 'task_notification',
+        taskId: 'task-notify-2',
+        taskName: '后台任务',
+        status: 'running',
+        summary: '后台处理中',
+        skipTranscript: true,
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    const statusChunk = chunks.find(
+      (c) => (c as { type?: string; status?: string }).status === 'task-notification',
+    ) as { data?: { skipTranscript: boolean } } | undefined;
+    expect(statusChunk).toBeDefined();
+    expect(statusChunk?.data?.skipTranscript).toBe(true);
+  });
+});
+
+// info AC-25: task 事件完整字段映射
+describe('ClaudeCodeStreamAdapter task 事件完整字段映射', () => {
+  // info 测试用例 1: task_started 完整字段映射
+  it('task_started 映射 subagentType/workflowName/prompt 字段', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'task_event',
+        subtype: 'task_started',
+        taskId: 'task-full-1',
+        taskName: '完整字段任务',
+        description: '执行代码分析',
+        subagentType: 'code-reviewer',
+        taskType: 'analysis',
+        workflowName: 'ci-pipeline',
+        prompt: '分析 src 目录的代码质量',
+        skipTranscript: false,
+        tool_use_id: 'toolu_task_1',
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    const statusChunk = chunks.find(
+      (c) => (c as { type?: string; status?: string }).status === 'task-started',
+    ) as { data?: Record<string, unknown> } | undefined;
+    expect(statusChunk).toBeDefined();
+    expect(statusChunk?.data?.subagentType).toBe('code-reviewer');
+    expect(statusChunk?.data?.taskType).toBe('analysis');
+    expect(statusChunk?.data?.workflowName).toBe('ci-pipeline');
+    expect(statusChunk?.data?.prompt).toBe('分析 src 目录的代码质量');
+    expect(statusChunk?.data?.description).toBe('执行代码分析');
+    expect(statusChunk?.data?.skipTranscript).toBe(false);
+    expect(statusChunk?.data?.toolUseId).toBe('toolu_task_1');
+  });
+
+  // info 测试用例 2: task_progress 完整字段映射
+  it('task_progress 映射 subagentType/lastToolName/usage 字段', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'task_event',
+        subtype: 'task_progress',
+        taskId: 'task-full-2',
+        taskName: '进度任务',
+        progress: 75,
+        total: 100,
+        status: 'running',
+        description: '正在执行步骤 3/4',
+        summary: '已完成 75%',
+        subagentType: 'builder',
+        lastToolName: 'Bash',
+        usage: { total_tokens: 3000, tool_uses: 8, duration_ms: 15000 },
+        tool_use_id: 'toolu_task_2',
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    const statusChunk = chunks.find(
+      (c) => (c as { type?: string; status?: string }).status === 'task-progress',
+    ) as { data?: Record<string, unknown> } | undefined;
+    expect(statusChunk).toBeDefined();
+    expect(statusChunk?.data?.progress).toBe(75);
+    expect(statusChunk?.data?.total).toBe(100);
+    expect(statusChunk?.data?.subagentType).toBe('builder');
+    expect(statusChunk?.data?.lastToolName).toBe('Bash');
+    expect(statusChunk?.data?.summary).toBe('已完成 75%');
+    expect(statusChunk?.data?.description).toBe('正在执行步骤 3/4');
+    expect((statusChunk?.data?.usage as Record<string, unknown>)?.totalTokens).toBe(3000);
+    expect((statusChunk?.data?.usage as Record<string, unknown>)?.toolUses).toBe(8);
+    expect((statusChunk?.data?.usage as Record<string, unknown>)?.durationMs).toBe(15000);
+    expect(statusChunk?.data?.toolUseId).toBe('toolu_task_2');
+  });
+});
+
+// info AC-26: M1 JSON responseFormat 处理
+describe('ClaudeCodeStreamAdapter JSON responseFormat 处理', () => {
+  // info 测试用例 1: JSON 模式下不输出流式文本块
+  it('JSON 模式下 assistant 文本块不输出 text-delta', () => {
+    const adapter = new ClaudeCodeStreamAdapter({
+      sessionId: 'test',
+      responseFormat: { type: 'json' },
+    });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'assistant',
+        message: {
+          content: [{ type: 'text', text: '{"key":"value"}' }],
+        },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    // info 不应有 text-start/text-delta/text-end（仅累积）
+    const textChunks = chunks.filter(
+      (c) => typeof (c as { type?: string }).type === 'string'
+        && (c as { type: string }).type.startsWith('text-'),
+    );
+    expect(textChunks.length).toBe(0);
+    // info 累积文本应保留
+    expect(adapter.getAccumulatedText()).toBe('{"key":"value"}');
+  });
+
+  // info 测试用例 2: JSON 模式 + structured_output 一次性输出
+  it('JSON 模式 result 消息一次性输出 structured_output', () => {
+    const adapter = new ClaudeCodeStreamAdapter({
+      sessionId: 'test',
+      responseFormat: { type: 'json' },
+    });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'assistant',
+        message: {
+          content: [{ type: 'text', text: '{"partial":' }],
+        },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      () => {},
+    );
+
+    adapter.processMessage(
+      {
+        type: 'result',
+        subtype: 'success',
+        session_id: 'session-123',
+        structured_output: { name: 'test', value: 42 },
+        usage: { input_tokens: 10, output_tokens: 5 },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    // info 应有 text-start / text-delta / text-end（一次性输出 structured_output）
+    const textStart = chunks.find((c) => (c as { type?: string }).type === 'text-start');
+    const textDelta = chunks.find(
+      (c) => (c as { type?: string }).type === 'text-delta',
+    ) as { delta?: string } | undefined;
+    const textEnd = chunks.find((c) => (c as { type?: string }).type === 'text-end');
+
+    expect(textStart).toBeDefined();
+    expect(textDelta).toBeDefined();
+    // info 内容应为结构化输出的 JSON 字符串
+    const parsed = JSON.parse(textDelta?.delta ?? '{}');
+    expect(parsed.name).toBe('test');
+    expect(parsed.value).toBe(42);
+    expect(textEnd).toBeDefined();
+  });
+
+  // info 测试用例 3: JSON 模式 + input_json_delta 流式输出后不重复输出
+  it('JSON 模式下 input_json_delta 流式输出后 result 不重复输出', () => {
+    const adapter = new ClaudeCodeStreamAdapter({
+      sessionId: 'test',
+      responseFormat: { type: 'json' },
+    });
+    const chunks: unknown[] = [];
+
+    // info 流式 input_json_delta 输出 JSON 片段
+    adapter.processMessage(
+      {
+        type: 'stream_event',
+        event: {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'input_json_delta', partial_json: '{"streamed":' },
+        },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+    adapter.processMessage(
+      {
+        type: 'stream_event',
+        event: {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'input_json_delta', partial_json: 'true}' },
+        },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    const streamedTextDeltas = chunks.filter(
+      (c) => (c as { type?: string }).type === 'text-delta',
+    );
+
+    // info result 消息处理
+    adapter.processMessage(
+      {
+        type: 'result',
+        subtype: 'success',
+        session_id: 'session-123',
+        structured_output: { other: 'data' },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    // info result 之后不应再产生新的 text-delta（已通过流式输出）
+    const finalTextDeltas = chunks.filter(
+      (c) => (c as { type?: string }).type === 'text-delta',
+    );
+    expect(finalTextDeltas.length).toBe(streamedTextDeltas.length);
+  });
+
+  // info 测试用例 4: JSON 模式 + 无 structured_output 时回退到累积文本
+  it('JSON 模式无 structured_output 时回退到累积文本输出', () => {
+    const adapter = new ClaudeCodeStreamAdapter({
+      sessionId: 'test',
+      responseFormat: { type: 'json' },
+    });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'assistant',
+        message: {
+          content: [{ type: 'text', text: '{"fallback":true}' }],
+        },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      () => {},
+    );
+
+    adapter.processMessage(
+      {
+        type: 'result',
+        subtype: 'success',
+        session_id: 'session-123',
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    const textDelta = chunks.find(
+      (c) => (c as { type?: string }).type === 'text-delta',
+    ) as { delta?: string } | undefined;
+    expect(textDelta).toBeDefined();
+    expect(textDelta?.delta).toBe('{"fallback":true}');
+  });
+});
+
+// info AC-27: M2 providerMetadata 的 sdkBlockType 字段
+describe('ClaudeCodeStreamAdapter providerMetadata sdkBlockType 字段', () => {
+  // info 测试用例 1: tool_use 块的 state 包含 sdkBlockType
+  it('tool_use 块的 ToolState 含 sdkBlockType=tool_use', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+
+    adapter.processMessage(
+      {
+        type: 'assistant',
+        message: {
+          content: [
+            {
+              type: 'tool_use',
+              id: 'toolu_meta_1',
+              name: 'Bash',
+              input: { command: 'ls' },
+            },
+          ],
+        },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      () => {},
+    );
+
+    const state = adapter.getToolState('toolu_meta_1');
+    expect(state).toBeDefined();
+    expect(state?.sdkBlockType).toBe('tool_use');
+  });
+
+  // info 测试用例 2: mcp_tool_result 的 providerMetadata 含 sdkBlockType
+  it('mcp_tool_result 的 providerMetadata 含 sdkBlockType', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'mcp_tool_result',
+        server_name: 'filesystem',
+        tool_name: 'read_file',
+        content: [{ type: 'text', text: 'content' }],
+        is_error: false,
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    const toolOutput = chunks.find(
+      (c) => (c as { type?: string }).type === 'tool-output-available',
+    ) as { providerMetadata?: Record<string, unknown> } | undefined;
+    expect(toolOutput).toBeDefined();
+    const meta = toolOutput?.providerMetadata?.['claude-code'] as Record<string, unknown> | undefined;
+    expect(meta?.sdkBlockType).toBe('mcp_tool_result');
+    expect(meta?.toolType).toBe('mcp');
+  });
+
+  // info 测试用例 3: 标准 tool_result 的 providerMetadata 含 sdkBlockType
+  it('标准 tool_result 的 providerMetadata 含 sdkBlockType', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'tool_result',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'toolu_meta_2',
+            content: [{ type: 'text', text: 'result' }],
+            is_error: false,
+          },
+        ],
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    const toolOutput = chunks.find(
+      (c) => (c as { type?: string }).type === 'tool-output-available',
+    ) as { providerMetadata?: Record<string, unknown> } | undefined;
+    expect(toolOutput).toBeDefined();
+    const meta = toolOutput?.providerMetadata?.['claude-code'] as Record<string, unknown> | undefined;
+    expect(meta?.sdkBlockType).toBe('tool_result');
+  });
+
+  // info 测试用例 4: MCP 工具名称解析为 mcp 工具类型
+  it('mcp__server__tool 工具名称解析 toolType=mcp', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+
+    adapter.processMessage(
+      {
+        type: 'assistant',
+        message: {
+          content: [
+            {
+              type: 'tool_use',
+              id: 'toolu_meta_3',
+              name: 'mcp__github__create_issue',
+              input: { title: 'test' },
+            },
+          ],
+        },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      () => {},
+    );
+
+    const state = adapter.getToolState('toolu_meta_3');
+    expect(state?.toolType).toBe('mcp');
+    expect(state?.serverName).toBe('github');
+  });
+});
+
+// info AC-28: M3 normalizeMcpContentBlock 规范化
+describe('normalizeMcpContentBlock 内容块规范化', () => {
+  // info 测试用例 1: 图片块规范化
+  it('image 块提取 base64 数据', () => {
+    const result = normalizeMcpContentBlock({
+      type: 'image',
+      source: {
+        type: 'base64',
+        data: 'iVBORw0KGgo=',
+        media_type: 'image/png',
+      },
+    });
+
+    expect(result.type).toBe('image');
+    expect(result.data).toBe('iVBORw0KGgo=');
+    expect(result.mimeType).toBe('image/png');
+  });
+
+  // info 测试用例 2: 音频块规范化
+  it('audio 块提取 base64 数据', () => {
+    const result = normalizeMcpContentBlock({
+      type: 'audio',
+      source: {
+        type: 'base64',
+        data: 'audioBase64Data',
+        media_type: 'audio/mpeg',
+      },
+    });
+
+    expect(result.type).toBe('audio');
+    expect(result.data).toBe('audioBase64Data');
+    expect(result.mimeType).toBe('audio/mpeg');
+  });
+
+  // info 测试用例 3: resource 块含 blob 规范化
+  it('resource 块含 blob 规范化字段', () => {
+    const result = normalizeMcpContentBlock({
+      type: 'resource',
+      resource: {
+        uri: 'file:///test.txt',
+        mimeType: 'text/plain',
+        blob: 'dGVzdA==',
+      },
+    });
+
+    expect(result.type).toBe('resource');
+    const resource = result.resource as Record<string, unknown>;
+    expect(resource.uri).toBe('file:///test.txt');
+    expect(resource.mimeType).toBe('text/plain');
+    expect(resource.blob).toBe('dGVzdA==');
+  });
+
+  // info 测试用例 4: text 块原样保留
+  it('text 块原样保留', () => {
+    const result = normalizeMcpContentBlock({ type: 'text', text: 'hello' });
+
+    expect(result.type).toBe('text');
+    expect(result.text).toBe('hello');
+  });
+
+  // info 测试用例 5: 非对象值转为文本块
+  it('字符串值转为 text 块', () => {
+    const result = normalizeMcpContentBlock('plain string');
+
+    expect(result.type).toBe('text');
+    expect(result.text).toBe('plain string');
+  });
+
+  // info 测试用例 6: 非标准 image 块原样保留
+  it('非标准 image 块原样保留', () => {
+    const nonStandard = { type: 'image', custom: 'data' };
+    const result = normalizeMcpContentBlock(nonStandard);
+
+    expect(result.type).toBe('image');
+    expect(result).toBe(nonStandard);
+  });
+});
+
+// info AC-29: M4 子代理工具父子关系
+describe('ClaudeCodeStreamAdapter 子代理工具父子关系', () => {
+  // info 测试用例 1: Task 工具登记到 activeTaskTools
+  it('Task 工具触发 activeTaskTools 登记', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+
+    adapter.processMessage(
+      {
+        type: 'assistant',
+        message: {
+          content: [
+            {
+              type: 'tool_use',
+              id: 'toolu_task_1',
+              name: 'Task',
+              input: { description: '执行子任务' },
+            },
+          ],
+        },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      () => {},
+    );
+
+    const state = adapter.getToolState('toolu_task_1');
+    expect(state).toBeDefined();
+    expect(state?.toolType).toBe('subagent');
+    // info 子代理工具本身不应有 parentToolCallId
+    expect(state?.parentToolCallId).toBeUndefined();
+    // info 子任务工具调用应可通过父子索引查询到其后续子工具
+    const children = adapter.getToolStatesByParent('toolu_task_1');
+    expect(Array.isArray(children)).toBe(true);
+  });
+
+  // info 测试用例 2: 子代理工具调用后，后续子工具自动关联父 ID
+  it('子代理工具内的子工具自动回退填充 parentToolCallId', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+
+    // info 先调用 Task 子代理工具
+    adapter.processMessage(
+      {
+        type: 'assistant',
+        message: {
+          content: [
+            {
+              type: 'tool_use',
+              id: 'toolu_task_parent',
+              name: 'Task',
+              input: { description: '父任务' },
+            },
+          ],
+        },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      () => {},
+    );
+
+    // info 然后调用普通工具（应自动关联到 Task 作为父）
+    adapter.processMessage(
+      {
+        type: 'assistant',
+        message: {
+          content: [
+            {
+              type: 'tool_use',
+              id: 'toolu_child_1',
+              name: 'Bash',
+              input: { command: 'ls' },
+            },
+          ],
+        },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      () => {},
+    );
+
+    const childState = adapter.getToolState('toolu_child_1');
+    expect(childState?.parentToolCallId).toBe('toolu_task_parent');
+
+    // info 父子索引应能查询到子工具
+    const children = adapter.getToolStatesByParent('toolu_task_parent');
+    expect(children.length).toBe(1);
+    expect(children[0]?.toolCallId).toBe('toolu_child_1');
+  });
+
+  // info 测试用例 3: 多个 activeTaskTools 时不自动回退（避免歧义）
+  it('多个活跃子代理时子工具不自动回退填充父 ID', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+
+    // info 调用两个 Task 子代理
+    adapter.processMessage(
+      {
+        type: 'assistant',
+        message: {
+          content: [
+            { type: 'tool_use', id: 'toolu_task_a', name: 'Task', input: {} },
+            { type: 'tool_use', id: 'toolu_task_b', name: 'Agent', input: {} },
+          ],
+        },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      () => {},
+    );
+
+    adapter.processMessage(
+      {
+        type: 'assistant',
+        message: {
+          content: [
+            { type: 'tool_use', id: 'toolu_child_ambiguous', name: 'Bash', input: {} },
+          ],
+        },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      () => {},
+    );
+
+    // info 多个父候选时不应自动选择
+    const childState = adapter.getToolState('toolu_child_ambiguous');
+    expect(childState?.parentToolCallId).toBeUndefined();
+  });
+
+  // info 测试用例 4: 流式事件中的子代理父子关系
+  it('流式 content_block_start 中 Task 工具也登记到 activeTaskTools', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+
+    adapter.processMessage(
+      {
+        type: 'stream_event',
+        event: {
+          type: 'content_block_start',
+          index: 0,
+          content_block: { type: 'tool_use', id: 'toolu_stream_task', name: 'Task', input: {} },
+        },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      () => {},
+    );
+
+    adapter.processMessage(
+      {
+        type: 'stream_event',
+        event: {
+          type: 'content_block_start',
+          index: 1,
+          content_block: { type: 'tool_use', id: 'toolu_stream_child', name: 'Bash', input: {} },
+        },
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      () => {},
+    );
+
+    const childState = adapter.getToolState('toolu_stream_child');
+    expect(childState?.parentToolCallId).toBe('toolu_stream_task');
+  });
+});
+
+// info AC-30: M7 MCP init 连接问题日志
+describe('ClaudeCodeStreamAdapter MCP init 连接问题日志', () => {
+  // info 测试用例 1: init 消息含失败的 MCP 服务器不发送 chunk（仅记录日志）
+  it('init 消息含 failed 状态 MCP 服务器不发送 chunk', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'system',
+        subtype: 'init',
+        session_id: 'session-init-1',
+        mcp_servers: [
+          { name: 'filesystem', status: 'connected' },
+          { name: 'broken-server', status: 'failed', error: 'connection refused' },
+        ],
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    // info init 子类型不发送 chunk（仅日志）
+    expect(chunks.length).toBe(0);
+  });
+
+  // info 测试用例 2: init 消息含 needs-auth 状态也不发送 chunk
+  it('init 消息含 needs-auth 状态不发送 chunk', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'system',
+        subtype: 'init',
+        session_id: 'session-init-2',
+        mcp_servers: [
+          { name: 'auth-required', status: 'needs-auth' },
+        ],
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    expect(chunks.length).toBe(0);
+  });
+
+  // info 测试用例 3: init 消息无 mcp_servers 字段也不发送 chunk
+  it('init 消息无 mcp_servers 字段正常处理', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    expect(() => {
+      adapter.processMessage(
+        {
+          type: 'system',
+          subtype: 'init',
+          session_id: 'session-init-3',
+        } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+        (chunk) => { chunks.push(chunk); },
+      );
+    }).not.toThrow();
+
+    expect(chunks.length).toBe(0);
+  });
+
+  // info 测试用例 4: init 消息含全部已连接的 MCP 服务器正常处理
+  it('init 消息全部 MCP 已连接正常处理', () => {
+    const adapter = new ClaudeCodeStreamAdapter({ sessionId: 'test' });
+    const chunks: unknown[] = [];
+
+    adapter.processMessage(
+      {
+        type: 'system',
+        subtype: 'init',
+        session_id: 'session-init-4',
+        mcp_servers: [
+          { name: 'server-1', status: 'connected' },
+          { name: 'server-2', status: 'ready' },
+        ],
+      } as unknown as Parameters<ClaudeCodeStreamAdapter['processMessage']>[0],
+      (chunk) => { chunks.push(chunk); },
+    );
+
+    expect(chunks.length).toBe(0);
   });
 });

@@ -55,6 +55,8 @@ interface McpServerRow {
   shareWithOpenclaw: number;
   // info 连接超时（毫秒）
   timeout: number | null;
+  // info 是否为长时运行 server（0/1，启用进度重置超时 + 10 分钟总超时）
+  longRunning: number;
   // info 是否为内置 server（0/1）
   isBuiltin: number;
   // info 内置 server 稳定标识
@@ -104,6 +106,7 @@ class McpServerStoreClass extends ListModel {
         table.integer('isActive').notNullable().defaultTo(1);
         table.integer('shareWithOpenclaw').notNullable().defaultTo(1);
         table.integer('timeout').nullable();
+        table.integer('longRunning').notNullable().defaultTo(0);
         table.integer('isBuiltin').notNullable().defaultTo(0);
         table.string('builtinId').nullable();
         table.string('source').nullable();
@@ -168,6 +171,14 @@ class McpServerStoreClass extends ListModel {
             table.integer('sortOrder').notNullable().defaultTo(0);
           },
         },
+        {
+          name: this.modelKey,
+          columnName: 'longRunning',
+          type: 'integer',
+          definition: (table) => {
+            table.integer('longRunning').notNullable().defaultTo(0);
+          },
+        },
       ],
     });
   }
@@ -192,6 +203,7 @@ class McpServerStoreClass extends ListModel {
       isActive: row.isActive === 1,
       shareWithOpenclaw: row.shareWithOpenclaw === 1,
       timeout: row.timeout || undefined,
+      longRunning: row.longRunning === 1,
       isBuiltin: row.isBuiltin === 1,
       builtinId: row.builtinId || undefined,
       source: (row.source || undefined) as import('../../../aiRuntime/mcp/types').McpServerInstallSource | undefined,
@@ -246,6 +258,7 @@ class McpServerStoreClass extends ListModel {
       isActive: params.isActive !== false ? 1 : 0,
       shareWithOpenclaw: params.shareWithOpenclaw !== false ? 1 : 0,
       timeout: params.timeout || null,
+      longRunning: params.longRunning ? 1 : 0,
       isBuiltin: params.isBuiltin ? 1 : 0,
       builtinId: params.builtinId || null,
       source: params.source || null,
@@ -290,6 +303,7 @@ class McpServerStoreClass extends ListModel {
     if (patch.isActive !== undefined) data.isActive = patch.isActive ? 1 : 0;
     if (patch.shareWithOpenclaw !== undefined) data.shareWithOpenclaw = patch.shareWithOpenclaw ? 1 : 0;
     if (patch.timeout !== undefined) data.timeout = patch.timeout || null;
+    if (patch.longRunning !== undefined) data.longRunning = patch.longRunning ? 1 : 0;
 
     await this.updateSql({
       name: this.modelKey,

@@ -2,7 +2,7 @@
 // info 负责初始化 Provider Extension 注册表等基础设施
 // info 在 AiRuntimeCore 首次使用时调用（幂等操作）
 
-import { initializeProviderExtensions } from './provider/extensions';
+import { initializeProviderExtensions } from './provider/extensions/index';
 
 // info 初始化标志
 let _aiHelperInitialized = false;

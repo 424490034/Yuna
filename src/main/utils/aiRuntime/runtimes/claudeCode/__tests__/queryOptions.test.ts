@@ -321,7 +321,56 @@ describe('createClaudeCodeQueryOptions extraOptions 合并', () => {
   });
 });
 
-// info AC-08: cleanupSession 清理
+// info AC-08: includePartialMessages 默认开启
+describe('createClaudeCodeQueryOptions includePartialMessages 默认开启', () => {
+  // info 测试用例 1: 未显式指定时默认为 true
+  it('未显式指定时 includePartialMessages 默认为 true', () => {
+    const options = createClaudeCodeQueryOptions({
+      prompt: '测试',
+      sessionSettings: {
+        cwd: '/project',
+        env: {},
+        permissionMode: 'plan',
+      },
+    });
+
+    // info 默认开启以确保流式块完整
+    expect(options.includePartialMessages).toBe(true);
+  });
+
+  // info 测试用例 2: 通过 extraOptions 显式传入 true 时仍为 true
+  it('通过 extraOptions 显式传入 true 时保持 true', () => {
+    const options = createClaudeCodeQueryOptions({
+      prompt: '测试',
+      sessionSettings: {
+        cwd: '/project',
+        env: {},
+        permissionMode: 'plan',
+      },
+      extraOptions: { includePartialMessages: true } as never,
+    });
+
+    expect(options.includePartialMessages).toBe(true);
+  });
+
+  // info 测试用例 3: 通过 extraOptions 显式传入 false 时使用 false
+  it('通过 extraOptions 显式传入 false 时覆盖为 false', () => {
+    const options = createClaudeCodeQueryOptions({
+      prompt: '测试',
+      sessionSettings: {
+        cwd: '/project',
+        env: {},
+        permissionMode: 'plan',
+      },
+      extraOptions: { includePartialMessages: false } as never,
+    });
+
+    // info 调用方显式关闭时尊重其选择
+    expect(options.includePartialMessages).toBe(false);
+  });
+});
+
+// info AC-09: cleanupSession 清理
 describe('cleanupSession 清理', () => {
   // info 测试用例 1: cleanupSession 调用 toolApprovalRegistry.abort
   it('cleanupSession 调用 toolApprovalRegistry.abort', () => {

@@ -51,6 +51,12 @@ const NULL_CACHE_CREATION = null
 const NULL_INFERENCE_GEO = null
 const NULL_SERVICE_TIER = null
 const NULL_CONTAINER = null
+// info SDK 升级后 Usage/MessageDeltaUsage 新增 output_tokens_details 必填字段
+// info 网关无从拆分推理 token，统一以 null 表示无可观测分解
+const NULL_OUTPUT_TOKENS_DETAILS = null
+// info SDK 升级后 Message/Delta 新增 stop_details 必填字段（结构化拒绝信息）
+// info 网关不产生 refusal 终止，统一以 null 表示无拒绝详情
+const NULL_STOP_DETAILS = null
 
 /**
  * Adapter that converts AI SDK fullStream events to Anthropic SSE events
@@ -81,6 +87,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
       cache_creation_input_tokens: 0,
       cache_read_input_tokens: 0,
       inference_geo: NULL_INFERENCE_GEO,
+      output_tokens_details: NULL_OUTPUT_TOKENS_DETAILS,
       server_tool_use: null,
       service_tier: NULL_SERVICE_TIER
     }
@@ -94,6 +101,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
       model: this.state.model,
       stop_reason: null,
       stop_sequence: null,
+      stop_details: NULL_STOP_DETAILS,
       usage
     }
 
@@ -439,6 +447,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
       // The UIMessageChunk usage projection carries no cache-token breakdown.
       cache_creation_input_tokens: 0,
       cache_read_input_tokens: null,
+      output_tokens_details: NULL_OUTPUT_TOKENS_DETAILS,
       server_tool_use: null
     }
 
@@ -447,7 +456,8 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
       delta: {
         container: NULL_CONTAINER,
         stop_reason: (this.state.stopReason as StopReason) || 'end_turn',
-        stop_sequence: null
+        stop_sequence: null,
+        stop_details: NULL_STOP_DETAILS
       },
       usage
     }
@@ -508,6 +518,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
       model: this.state.model,
       stop_reason: (this.state.stopReason as StopReason) || 'end_turn',
       stop_sequence: null,
+      stop_details: NULL_STOP_DETAILS,
       usage: {
         input_tokens: this.state.inputTokens,
         output_tokens: this.state.outputTokens,
@@ -515,6 +526,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
         cache_creation_input_tokens: 0,
         cache_read_input_tokens: 0,
         inference_geo: NULL_INFERENCE_GEO,
+        output_tokens_details: NULL_OUTPUT_TOKENS_DETAILS,
         server_tool_use: null,
         service_tier: NULL_SERVICE_TIER
       }

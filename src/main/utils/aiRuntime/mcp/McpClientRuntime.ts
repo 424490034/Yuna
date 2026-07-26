@@ -14,10 +14,18 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import type { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import type { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
+import type { Progress } from '@modelcontextprotocol/sdk/types.js';
 import { createTransport } from './transport/index';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { mcpServerLogBuffer } from './ServerLogBuffer';
 import { aiLogger } from '../../logger';
+import { IpcMainKey } from '../../../consts';
+import {
+  filterEnabledTools,
+  isMcpToolDisabledBySource,
+  type McpPolicyTool,
+} from './mcpSourcePolicy';
 import type {
   McpServerConfig,
   McpServerRuntimeState,
@@ -50,6 +58,14 @@ const RECONNECT_DELAYS = [1, 2, 4, 8, 16];
 const MAX_RECONNECT_ATTEMPTS = 5;
 const HEALTH_CHECK_INTERVAL = 60_000;
 
+// info 有界预热超时(ms):启动时预热 MCP 工具,超时后跳过避免阻塞启动
+const PREWARM_TIMEOUT = 3000;
+
+// info 默认工具调用超时（60 秒），与 cherry-studio 一致
+const DEFAULT_TOOL_TIMEOUT = 60_000;
+// info 长时运行 server 最大总超时（10 分钟），参考 cherry-studio maxTotalTimeout: 10 * 60 * 1000
+const MAX_TOTAL_TIMEOUT_LONG_RUNNING = 10 * 60 * 1000;
+
 class McpClientRuntimeClass {
   private servers = new Map<string, ManagedServer>();
   // info 防止并发重复连接
@@ -62,6 +78,12 @@ class McpClientRuntimeClass {
 
   // info 多监听器支持（SDK 桥接等订阅者）
   private toolListChangedListeners: Array<(serverId: string) => void> = [];
+
+  // info 工具缓存内容变更监听器（与 toolListChanged 不同:缓存写入完成后触发,消费者只读不写）
+  private toolsCacheUpdatedListeners: Array<(serverId: string) => void> = [];
+
+  // info 预热去重:同一 server 的并发预热只执行一次
+  private warmRefreshInFlight = new Map<string, Promise<void>>();
 
   // info 注册工具列表变更回调（单监听器，向后兼容）
   setOnToolListChanged(callback: (serverId: string) => void): void {
@@ -94,6 +116,113 @@ class McpClientRuntimeClass {
           error: String(error),
         });
       }
+    }
+  }
+
+  // info 订阅工具缓存内容变更事件
+  // info 与 onToolListChanged 的区别:此事件在缓存写入完成后触发,消费者只读不写,避免循环
+  onToolsCacheUpdated(listener: (serverId: string) => void): () => void {
+    this.toolsCacheUpdatedListeners.push(listener);
+    // info 返回取消订阅函数
+    return () => {
+      const index = this.toolsCacheUpdatedListeners.indexOf(listener);
+      if (index !== -1) {
+        this.toolsCacheUpdatedListeners.splice(index, 1);
+      }
+    };
+  }
+
+  // info 触发工具缓存内容变更通知
+  private notifyToolsCacheUpdated(serverId: string): void {
+    for (const listener of this.toolsCacheUpdatedListeners) {
+      try {
+        listener(serverId);
+      } catch (error) {
+        aiLogger.error('[McpClientRuntime] 缓存变更监听器异常', {
+          serverId,
+          error: String(error),
+        });
+      }
+    }
+  }
+
+  // info 统一的工具缓存写入入口
+  // info 更新 managed.tools 并在内容变更时触发 onToolsCacheUpdated 事件
+  // info 变更检测使用 JSON 序列化比较,顺序敏感但可接受(同一上游源顺序稳定)
+  writeToolsCache(serverId: string, tools: McpTool[]): void {
+    const managed = this.servers.get(serverId);
+    if (!managed) return;
+
+    const previous = managed.tools;
+    managed.tools = tools;
+
+    // info 变更检测:内容不同时才触发事件,避免无意义的重复通知
+    const previousJson = JSON.stringify(previous ?? []);
+    const currentJson = JSON.stringify(tools ?? []);
+    if (previousJson !== currentJson) {
+      this.notifyToolsCacheUpdated(serverId);
+    }
+  }
+
+  // info 从缓存读取工具列表(无实时请求)
+  // info 冷缓存(未连接或无数据)时触发非阻塞预热,下次读取即可获得数据
+  // info 返回前过滤被源级策略禁用的工具,保证不可见工具不暴露给调用方
+  listToolsFromCache(serverId: string): McpTool[] {
+    const managed = this.servers.get(serverId);
+    if (!managed) return [];
+    // info 缓存为空且未在预热中时,触发非阻塞预热
+    if (managed.tools.length === 0 && !this.warmRefreshInFlight.has(serverId)) {
+      void this.warmToolsCache(serverId);
+    }
+    // info 源级策略过滤:移除被 disabledTools 规则匹配的工具
+    return filterEnabledTools(
+      {
+        name: managed.config.name,
+        disabledTools: managed.config.disabledTools,
+        disabledAutoApproveTools: managed.config.disabledAutoApproveTools,
+      },
+      managed.tools,
+    );
+  }
+
+  // info 有界预热:连接 server 并获取工具列表
+  // info 超时后跳过,避免阻塞启动;会话启动后可再次调用异步刷新
+  // info 同一 server 的并发预热只执行一次(去重)
+  async warmToolsCache(serverId: string, timeoutMs = PREWARM_TIMEOUT): Promise<void> {
+    // info 已有缓存数据时直接返回
+    const managed = this.servers.get(serverId);
+    if (managed && managed.tools.length > 0) return;
+
+    // info 去重:同一 server 的并发预热复用同一个 Promise
+    const existing = this.warmRefreshInFlight.get(serverId);
+    if (existing) return existing;
+
+    const promise = this.doWarmToolsCache(serverId, timeoutMs)
+      .catch((error) => {
+        aiLogger.warn(`[McpClientRuntime] 预热 ${serverId} 失败`, { error: String(error) });
+      })
+      .finally(() => {
+        this.warmRefreshInFlight.delete(serverId);
+      });
+
+    this.warmRefreshInFlight.set(serverId, promise);
+    return promise;
+  }
+
+  // info 预热实现:带超时的连接 + 工具发现
+  private async doWarmToolsCache(serverId: string, timeoutMs: number): Promise<void> {
+    const timer = new Promise<void>((_, reject) => {
+      const handle = setTimeout(() => reject(new Error(`预热超时 ${timeoutMs}ms`)), timeoutMs);
+      handle.unref?.();
+    });
+
+    try {
+      await Promise.race([
+        this.connect(serverId),
+        timer,
+      ]);
+    } catch {
+      // info 超时或连接失败,静默处理,会话启动后可再次刷新
     }
   }
 
@@ -294,7 +423,8 @@ class McpClientRuntimeClass {
     }
 
     managed.status = 'disconnected';
-    managed.tools = [];
+    // info 通过统一写入入口清空缓存,触发 onToolsCacheUpdated 事件
+    this.writeToolsCache(serverId, []);
     managed.resources = [];
     managed.prompts = [];
     managed.reconnectAttempts = 0;
@@ -353,13 +483,13 @@ class McpClientRuntimeClass {
 
       // info 发现工具
       const toolsResult = await client.listTools();
-      managed.tools = (toolsResult.tools || []).map((t) => ({
+      this.writeToolsCache(config.id, (toolsResult.tools || []).map((t) => ({
         name: t.name,
         description: t.description,
         inputSchema: t.inputSchema as Record<string, unknown>,
         serverId: config.id,
         serverName: config.name,
-      }));
+      })));
 
       // info 获取 server 版本号
       try {
@@ -410,13 +540,14 @@ class McpClientRuntimeClass {
       if (managed?.client) {
         try {
           const result = await managed.client.listTools();
-          managed.tools = (result.tools || []).map((t) => ({
+          // info 通过统一写入入口更新缓存,触发 onToolsCacheUpdated 事件
+          this.writeToolsCache(serverId, (result.tools || []).map((t) => ({
             name: t.name,
             description: t.description,
             inputSchema: t.inputSchema as Record<string, unknown>,
             serverId: managed.config.id,
             serverName: managed.config.name,
-          }));
+          })));
           // info 通知 ToolRegistry 同步
           this.notifyToolListChanged(serverId);
         } catch { /* 静默处理 */ }
@@ -463,19 +594,41 @@ class McpClientRuntimeClass {
   }
 
   // info 调用工具
+  // info 支持进度上报（onProgress 回调 + IPC 广播）和长时运行超时策略
   async callTool(
     serverId: string,
     toolName: string,
     args: unknown,
     callId?: string,
+    onProgress?: (progress: number) => void,
   ): Promise<McpCallToolResponse> {
     const managed = this.servers.get(serverId);
     if (!managed || !managed.client) throw new Error(`MCP server ${serverId} 未连接`);
 
-    // info 工具级管理：检查该工具是否被禁用
+    // info 工具级管理:检查该工具是否被禁用
     if (managed.config.disabledTools?.includes(toolName)) {
       return {
         content: [{ type: 'text', text: `工具 "${toolName}" 已被禁用` }],
+        isError: true,
+      };
+    }
+
+    // info 源级策略:再次检查 disabledTools 的完整匹配规则
+    // info 覆盖裸名/ID/完整限定名/通配符四种形式,防止工具级简单 includes 漏判
+    const policyTool: McpPolicyTool = { name: toolName };
+    if (isMcpToolDisabledBySource(
+      {
+        name: managed.config.name,
+        disabledTools: managed.config.disabledTools,
+      },
+      policyTool,
+    )) {
+      aiLogger.warn(`[McpClientRuntime] 工具被源级策略禁用: ${toolName}`, {
+        serverId,
+        toolName,
+      });
+      return {
+        content: [{ type: 'text', text: `工具 "${toolName}" 已被源级策略禁用` }],
         isError: true,
       };
     }
@@ -484,26 +637,37 @@ class McpClientRuntimeClass {
     const toolCallId = callId || `call_${Date.now()}`;
     this.activeToolCalls.set(toolCallId, ctrl);
 
+    // info 超时配置：默认 60s；长时运行 server 启用进度重置超时 + 10 分钟总超时
+    // info 参考 cherry-studio McpRuntimeService.callToolByServer 的 timeout/resetTimeoutOnProgress/maxTotalTimeout
+    const timeoutMs = managed.config.timeout ?? DEFAULT_TOOL_TIMEOUT;
+    const isLongRunning = managed.config.longRunning === true;
+
+    // info RequestOptions（类型安全，替代 as Record<string, unknown>）
+    const requestOptions: RequestOptions = {
+      signal: ctrl.signal,
+      timeout: timeoutMs,
+      resetTimeoutOnProgress: isLongRunning,
+      maxTotalTimeout: isLongRunning ? MAX_TOTAL_TIMEOUT_LONG_RUNNING : undefined,
+      onprogress: (progress: Progress) => {
+        // info 计算进度比率（0-1），参考 cherry-studio mcp.tool.call_progress
+        const ratio = progress.progress / (progress.total || 1);
+        // info 通知调用方回调（如 StreamManager）
+        try {
+          onProgress?.(ratio);
+        } catch (error) {
+          aiLogger.warn('[McpClientRuntime] onProgress 回调异常', { error: String(error) });
+        }
+        // info IPC 广播进度到渲染进程
+        void this.broadcastToolCallProgress({ callId: toolCallId, progress: ratio });
+      },
+    };
+
     try {
-      // info MCP 工具调用超时（默认 60s），防止 MCP server 无响应时永久挂起
-      // info 复用 doConnect 中 Promise.race + setTimeout 模式（行 275-280）
-      const timeoutMs = managed.config.timeout || 60_000;
-      const result = await Promise.race([
-        managed.client.callTool(
-          { name: toolName, arguments: args as Record<string, unknown> },
-          undefined,
-          { signal: ctrl.signal } as Record<string, unknown>,
-        ),
-        new Promise<never>((_, reject) => {
-          const timer = setTimeout(() => {
-            // info 取消底层请求
-            ctrl.abort();
-            reject(new Error(`MCP 工具 "${toolName}" 调用超时 ${(timeoutMs / 1000).toFixed(0)}s`));
-          }, timeoutMs);
-          // info N10: unref 防止定时器阻止进程退出
-          timer.unref?.();
-        }),
-      ]);
+      const result = await managed.client.callTool(
+        { name: toolName, arguments: args as Record<string, unknown> },
+        undefined,
+        requestOptions,
+      );
 
       mcpServerLogBuffer.append(serverId, {
         timestamp: Date.now(), level: 'info',
@@ -512,10 +676,25 @@ class McpClientRuntimeClass {
 
       return {
         content: (result.content || []) as McpCallToolResponse['content'],
+        structuredContent: result.structuredContent,
         isError: Boolean(result.isError),
       };
     } finally {
       this.activeToolCalls.delete(toolCallId);
+    }
+  }
+
+  // info 广播工具调用进度到所有渲染窗口
+  // info 参考 LocalModelDownloadService.onProgress 的 BrowserWindow.getAllWindows 模式
+  // info 测试环境无 electron 时静默跳过（动态 import 避免 jest 崩溃）
+  private async broadcastToolCallProgress(payload: { callId: string; progress: number }): Promise<void> {
+    try {
+      const { BrowserWindow } = await import('electron');
+      for (const win of BrowserWindow.getAllWindows()) {
+        win.webContents.send(IpcMainKey.McpToolCallProgress, payload);
+      }
+    } catch {
+      // info 测试环境无 electron,静默跳过
     }
   }
 
@@ -594,8 +773,18 @@ class McpClientRuntimeClass {
   }
 
   // info 工具列表缓存获取(由 McpToolAdapter 内部使用)
+  // info 返回前过滤被源级策略禁用的工具,与 listToolsFromCache 行为一致
   getTools(serverId: string): McpTool[] {
-    return this.servers.get(serverId)?.tools || [];
+    const managed = this.servers.get(serverId);
+    if (!managed) return [];
+    return filterEnabledTools(
+      {
+        name: managed.config.name,
+        disabledTools: managed.config.disabledTools,
+        disabledAutoApproveTools: managed.config.disabledAutoApproveTools,
+      },
+      managed.tools,
+    );
   }
 
   // info 获取 server 日志

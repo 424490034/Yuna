@@ -125,4 +125,56 @@ describe('工具定义转换', () => {
     const server = await createSdkMcpServerInstance('test-mcp');
     expect(server).toBeInstanceOf(McpServer);
   });
+
+  // info 测试用例 2: toSdkTool 清理全部四个内部字段，避免向 SDK 泄露
+  it('toSdkTool 清理 id/serverId/serverName/type 四个内部字段', async () => {
+    const { toSdkTool } = await import('../createSdkMcpServerInstance');
+
+    // info 构造携带全部内部字段的工具定义
+    const toolWithInternalFields = {
+      name: 'full_tool',
+      description: 'tool with all internal fields',
+      inputSchema: { type: 'object' },
+      // info 以下均为不应外泄的内部字段
+      id: 'internal-id',
+      serverId: 'internal-server-id',
+      serverName: 'internal-server-name',
+      type: 'function',
+    } as Record<string, unknown>;
+
+    // info 执行转换
+    const sdkTool = toSdkTool(toolWithInternalFields as never);
+
+    // info 验证四个内部字段均被清理
+    expect(sdkTool).not.toHaveProperty('id');
+    expect(sdkTool).not.toHaveProperty('serverId');
+    expect(sdkTool).not.toHaveProperty('serverName');
+    expect(sdkTool).not.toHaveProperty('type');
+
+    // info 验证对外字段保留
+    expect(sdkTool).toHaveProperty('name', 'full_tool');
+    expect(sdkTool).toHaveProperty('description', 'tool with all internal fields');
+    expect(sdkTool).toHaveProperty('inputSchema');
+  });
+
+  // info 测试用例 3: toSdkTool 仅清理存在的字段，缺失字段不抛错
+  it('toSdkTool 在内部字段缺失时安全工作', async () => {
+    const { toSdkTool } = await import('../createSdkMcpServerInstance');
+
+    // info 仅包含对外字段的工具定义
+    const minimalTool = {
+      name: 'minimal_tool',
+      inputSchema: {},
+    };
+
+    // info 执行转换不应抛出
+    const sdkTool = toSdkTool(minimalTool as never);
+
+    // info 验证字段未被意外引入
+    expect(sdkTool).not.toHaveProperty('id');
+    expect(sdkTool).not.toHaveProperty('serverId');
+    expect(sdkTool).not.toHaveProperty('serverName');
+    expect(sdkTool).not.toHaveProperty('type');
+    expect(sdkTool).toHaveProperty('name', 'minimal_tool');
+  });
 });

@@ -29,12 +29,55 @@ jest.mock('../../../core/tools', () => ({
   getToolRegistry: jest.fn().mockReturnValue({ getAll: () => [] }),
 }));
 
+// info Mock MCP 目录服务（warmAgentMcpToolCaches 动态导入）
+// info 路径相对于源文件 settingsBuilder.ts
+// info 通过 jest.fn() 提供可被单个测试覆写的行为
+const mockWarmCacheForServer = jest.fn();
+const mockIsCacheReady = jest.fn();
+jest.mock('../../../../nodeServer/store/ai/mcp', () => ({
+  McpCatalogService: {
+    warmCacheForServer: mockWarmCacheForServer,
+    isCacheReady: mockIsCacheReady,
+  },
+}), { virtual: true });
+
 import {
   deriveRouteFacts,
   resolveClaudeExecutablePath,
   buildSystemPrompt,
   buildToolPermissions,
+  resetApiKeyRotatorRegistry,
 } from '../settingsBuilder';
+
+// info M5: workspace 技能发现（静态导入避免 require）
+import { discoverWorkspaceSkills, buildSkillWhitelist } from '../settingsBuilder';
+
+// info L3: MCP 工具缓存预热与持续 reconcile
+import { warmAgentMcpToolCaches } from '../settingsBuilder';
+
+// info N5: headless 模式交互式工具拦截 hook
+import { headlessInteractiveToolHook } from '../settingsBuilder';
+
+// info N6: 插件目录发现（检测 .claude-plugin/plugin.json manifest）
+import { discoverPlugins } from '../settingsBuilder';
+
+// info N11: MCP 工具元数据别名生成
+import { buildMcpToolMetadata } from '../settingsBuilder';
+
+// info N16: buildEnvironment 用户自定义环境变量黑名单
+import { buildEnvironment } from '../settingsBuilder';
+
+// info P1-4: 插件配置构建（needsPrivateSkillPlugin + buildPlugins）
+import { needsPrivateSkillPlugin, buildPlugins } from '../settingsBuilder';
+
+// info P1-6: 工作区路径安全（resolveRealOrNearestExistingPath 直接测试）
+import { resolveRealOrNearestExistingPath } from '../settingsBuilder';
+
+// info N3: 灵魂层基底常量（验证角色层位于灵魂层之后）
+import { SOUL_PROMPT } from '../promptBuilder';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as os from 'os';
 
 // info AC-01: deriveRouteFacts 路由决策 — external-cli 分支
 describe('deriveRouteFacts 路由决策', () => {
@@ -116,6 +159,109 @@ describe('deriveRouteFacts 路由决策', () => {
   });
 });
 
+// info AC-01b: deriveRouteFacts API Key 轮转
+describe('deriveRouteFacts API Key 轮转', () => {
+  // info 每个测试前重置轮转器注册表，避免状态泄漏
+  beforeEach(() => {
+    resetApiKeyRotatorRegistry();
+  });
+
+  // info 测试用例 1: 多 key direct 路由按 round-robin 轮转
+  it('多 key direct 路由按 round-robin 轮转', () => {
+    const apiKeys = ['sk-rot-a', 'sk-rot-b', 'sk-rot-c'];
+    const r1 = deriveRouteFacts({ apiKeys });
+    const r2 = deriveRouteFacts({ apiKeys });
+    const r3 = deriveRouteFacts({ apiKeys });
+    const r4 = deriveRouteFacts({ apiKeys });
+
+    expect(r1.routing).toBe('direct');
+    expect(r1.apiKey).toBe('sk-rot-a');
+    expect(r2.apiKey).toBe('sk-rot-b');
+    expect(r3.apiKey).toBe('sk-rot-c');
+    // info 轮转一圈后回到第一个 key
+    expect(r4.apiKey).toBe('sk-rot-a');
+  });
+
+  // info 测试用例 2: 多 key gateway 路由也轮转
+  it('多 key gateway 路由也轮转', () => {
+    const apiKeys = ['sk-gw-a', 'sk-gw-b'];
+    const r1 = deriveRouteFacts({ protocol: 'openai', apiKeys });
+    const r2 = deriveRouteFacts({ protocol: 'openai', apiKeys });
+
+    expect(r1.routing).toBe('gateway');
+    expect(r1.apiKey).toBe('sk-gw-a');
+    expect(r2.apiKey).toBe('sk-gw-b');
+  });
+
+  // info 测试用例 3: 会话亲和 - 同一 sessionId 返回相同 key
+  it('同一 sessionId 多次调用返回相同 key', () => {
+    const apiKeys = ['sk-aff-a', 'sk-aff-b', 'sk-aff-c'];
+    const r1 = deriveRouteFacts({ apiKeys, sessionId: 'sess-1' });
+    const r2 = deriveRouteFacts({ apiKeys, sessionId: 'sess-1' });
+    const r3 = deriveRouteFacts({ apiKeys, sessionId: 'sess-1' });
+
+    expect(r1.apiKey).toBe(r2.apiKey);
+    expect(r2.apiKey).toBe(r3.apiKey);
+  });
+
+  // info 测试用例 4: 不同 sessionId 分配不同 key
+  it('不同 sessionId 轮转分配不同 key', () => {
+    const apiKeys = ['sk-sess-a', 'sk-sess-b', 'sk-sess-c'];
+    const r1 = deriveRouteFacts({ apiKeys, sessionId: 'sess-1' });
+    const r2 = deriveRouteFacts({ apiKeys, sessionId: 'sess-2' });
+    const r3 = deriveRouteFacts({ apiKeys, sessionId: 'sess-3' });
+
+    expect(new Set([r1.apiKey, r2.apiKey, r3.apiKey]).size).toBe(3);
+  });
+
+  // info 测试用例 5: gateway 路由中 overrideApiKey 优先于轮转 key
+  it('gateway 路由中 overrideApiKey 优先于轮转 key', () => {
+    const apiKeys = ['sk-rot-a', 'sk-rot-b'];
+    const result = deriveRouteFacts({
+      protocol: 'openai',
+      apiKeys,
+      overrideApiKey: 'sk-manual',
+    });
+
+    expect(result.apiKey).toBe('sk-manual');
+  });
+
+  // info 测试用例 5b: direct 路由中轮转 key 优先于 overrideApiKey（保持 direct 分支 key 优先语义）
+  it('direct 路由中轮转 key 优先于 overrideApiKey', () => {
+    const apiKeys = ['sk-rot-a', 'sk-rot-b'];
+    const result = deriveRouteFacts({
+      apiKeys,
+      overrideApiKey: 'sk-manual',
+    });
+
+    expect(result.apiKey).toBe('sk-rot-a');
+  });
+
+  // info 测试用例 6: 单 key 不轮转
+  it('apiKeys 只有一个 key 时不轮转', () => {
+    const result = deriveRouteFacts({ apiKeys: ['sk-single'] });
+    expect(result.apiKey).toBeUndefined();
+  });
+
+  // info 测试用例 7: 无 apiKeys 时回退到 apiKey
+  it('无 apiKeys 时回退到 apiKey 字段', () => {
+    const result = deriveRouteFacts({ apiKey: 'sk-fallback' });
+    expect(result.apiKey).toBe('sk-fallback');
+  });
+
+  // info 测试用例 8: external-cli 路由不使用 apiKeys
+  it('external-cli 路由不返回 apiKey', () => {
+    const result = deriveRouteFacts({
+      isExternalCli: true,
+      apiKeys: ['sk-a', 'sk-b'],
+      model: 'claude-sonnet-4',
+    });
+
+    expect(result.routing).toBe('external-cli');
+    expect(result.apiKey).toBeUndefined();
+  });
+});
+
 // info AC-02: resolveClaudeExecutablePath 二进制解析
 describe('resolveClaudeExecutablePath 二进制解析', () => {
   // info 测试用例 1: 返回 undefined 或字符串（取决于平台包是否安装）
@@ -142,13 +288,34 @@ describe('buildSystemPrompt 系统提示词', () => {
     expect(prompt).toContain('read-only');
   });
 
-  // info 测试用例 2: 自定义指令追加
-  it('传入自定义指令时追加到基础提示词', () => {
+  // info 测试用例 2: 自定义指令作为角色层首要段落
+  it('传入自定义指令时作为角色层首要段落', () => {
     const customInstruction = '使用中文回答';
     const prompt = buildSystemPrompt({ planModeInstructions: customInstruction });
 
-    expect(prompt).toContain('自定义指令');
+    // info 自定义指令应出现在提示词中
     expect(prompt).toContain(customInstruction);
+    // info 自定义指令应在 SOUL_PROMPT 之后（角色层位于灵魂层之后）
+    const soulIdx = prompt.indexOf(SOUL_PROMPT);
+    const instrIdx = prompt.indexOf(customInstruction);
+    expect(soulIdx).toBeGreaterThanOrEqual(0);
+    expect(instrIdx).toBeGreaterThan(soulIdx);
+    // info 有自定义指令时不包含默认模板内容
+    expect(prompt).not.toContain('Plan 模式规则');
+  });
+
+  // info 测试用例 3: 传入 channelMode 时注入安全策略
+  it('channelMode 为 true 时注入外部渠道安全策略', () => {
+    const prompt = buildSystemPrompt({ channelMode: true });
+
+    expect(prompt).toContain('外部渠道安全策略');
+  });
+
+  // info 测试用例 4: 传入 uiLanguage 时注入语言指令
+  it('uiLanguage 为 zh-CN 时注入中文响应指令', () => {
+    const prompt = buildSystemPrompt({ uiLanguage: 'zh-CN' });
+
+    expect(prompt).toContain('中文');
   });
 });
 
@@ -176,6 +343,50 @@ describe('buildToolPermissions 工具权限', () => {
     ];
 
     expect(() => buildToolPermissions('plan', customRules)).not.toThrow();
+  });
+});
+
+// info AC-04b: 断裂点 2.3 - buildToolPermissions 传递 sessionId 注册 steerHook
+// info 验证 buildToolPermissions 接受 sessionId 参数并传递给 buildPreToolUseHooks
+describe('断裂点 2.3: buildToolPermissions 传递 sessionId', () => {
+  // info 测试用例 1: 传入 sessionId 时 hooks 包含 steerHook（5 个 hook）
+  it('传入 sessionId 时 PreToolUse hooks 包含 steerHook', () => {
+    const result = buildToolPermissions('plan', undefined, {
+      sessionId: 'test-session-2.3',
+    });
+
+    // info 有 sessionId 时 buildPreToolUseHooks 返回 5 个 hook（含 steerHook）
+    const preToolUse = (result.hooks as unknown as { PreToolUse: unknown[] })
+      .PreToolUse;
+    expect(preToolUse).toBeDefined();
+    expect(preToolUse.length).toBe(5);
+  });
+
+  // info 测试用例 2: 不传 sessionId 时 hooks 不含 steerHook（4 个 hook）
+  it('不传 sessionId 时 PreToolUse hooks 不含 steerHook', () => {
+    const result = buildToolPermissions('plan');
+
+    // info 无 sessionId 时 buildPreToolUseHooks 返回 4 个 hook（无 steerHook）
+    const preToolUse = (result.hooks as unknown as { PreToolUse: unknown[] })
+      .PreToolUse;
+    expect(preToolUse).toBeDefined();
+    expect(preToolUse.length).toBe(4);
+  });
+
+  // info 测试用例 3: buildToolPermissionsWithHeadless 也接受 sessionId
+  it('buildToolPermissionsWithHeadless 传入 sessionId 时包含 steerHook', () => {
+    // info eslint-disable 临时引入 buildToolPermissionsWithHeadless
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { buildToolPermissionsWithHeadless } = require('../settingsBuilder');
+    const result = buildToolPermissionsWithHeadless('plan', false, undefined, {
+      sessionId: 'test-headless-session',
+    });
+
+    const preToolUse = (result.hooks as unknown as { PreToolUse: unknown[] })
+      .PreToolUse;
+    expect(preToolUse).toBeDefined();
+    // info 非 headless + 有 sessionId: 5 个 hook（disabled + workspace + dependency + steer + rtk）
+    expect(preToolUse.length).toBe(5);
   });
 });
 
@@ -247,7 +458,7 @@ describe('buildRuntimeContext 运行时上下文', () => {
 
 // info AC-07: buildSkillWhitelist 技能白名单构建
 describe('buildSkillWhitelist 技能白名单', () => {
-  // info 测试用例 1: 有效技能列表返回白名单
+  // info 测试用例 1: 有效技能列表返回白名单（不传 cwd 时仅返回 managed）
   it('有效技能列表返回白名单', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { buildSkillWhitelist } = require('../settingsBuilder');
@@ -275,6 +486,118 @@ describe('buildSkillWhitelist 技能白名单', () => {
     const { buildSkillWhitelist } = require('../settingsBuilder');
     const whitelist = buildSkillWhitelist(['valid', '', '  ', undefined as unknown as string]);
     expect(whitelist).toEqual(['valid']);
+  });
+});
+
+// info AC-07b: discoverWorkspaceSkills workspace 技能发现
+describe('discoverWorkspaceSkills workspace 技能发现', () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    // info 每个测试创建独立的临时目录，避免互相干扰
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-test-'));
+  });
+
+  afterEach(() => {
+    // info 清理临时目录
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  // info 测试用例 1: 空 cwd 返回空数组
+  it('空 cwd 返回空数组', () => {
+    expect(discoverWorkspaceSkills('')).toEqual([]);
+    expect(discoverWorkspaceSkills('   ')).toEqual([]);
+  });
+
+  // info 测试用例 2: 不存在 .claude/skills 时返回空数组
+  it('不存在 .claude/skills 目录时返回空数组', () => {
+    expect(discoverWorkspaceSkills(tmpDir)).toEqual([]);
+  });
+
+  // info 测试用例 3: 发现子目录作为 skill 名称
+  it('发现 .claude/skills 下子目录作为 skill 名称', () => {
+    const skillsDir = path.join(tmpDir, '.claude', 'skills');
+    fs.mkdirSync(path.join(skillsDir, 'skill-a'), { recursive: true });
+    fs.mkdirSync(path.join(skillsDir, 'skill-b'), { recursive: true });
+
+    const result = discoverWorkspaceSkills(tmpDir).sort();
+
+    expect(result).toEqual(['skill-a', 'skill-b']);
+  });
+
+  // info 测试用例 4: 跳过普通文件，仅识别目录
+  it('跳过普通文件，仅识别目录', () => {
+    const skillsDir = path.join(tmpDir, '.claude', 'skills');
+    fs.mkdirSync(skillsDir, { recursive: true });
+    fs.mkdirSync(path.join(skillsDir, 'dir-skill'), { recursive: true });
+    fs.writeFileSync(path.join(skillsDir, 'file-skill.md'), 'dummy');
+
+    const result = discoverWorkspaceSkills(tmpDir);
+
+    expect(result).toEqual(['dir-skill']);
+  });
+
+  // info 测试用例 5: .claude/skills 是文件而非目录时返回空数组
+  it('.claude/skills 是文件而非目录时返回空数组', () => {
+    const claudeDir = path.join(tmpDir, '.claude');
+    fs.mkdirSync(claudeDir, { recursive: true });
+    fs.writeFileSync(path.join(claudeDir, 'skills'), 'not-a-dir');
+
+    expect(discoverWorkspaceSkills(tmpDir)).toEqual([]);
+  });
+});
+
+// info AC-07c: buildSkillWhitelist 合并 managed 与 workspace
+describe('buildSkillWhitelist 合并 managed 与 workspace', () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-merge-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  // info 测试用例 1: managed 与 workspace 合并去重
+  it('合并 managed 和 workspace 技能并去重', () => {
+    const skillsDir = path.join(tmpDir, '.claude', 'skills');
+    fs.mkdirSync(path.join(skillsDir, 'ws-skill'), { recursive: true });
+    fs.mkdirSync(path.join(skillsDir, 'shared'), { recursive: true });
+
+    const whitelist = buildSkillWhitelist(['managed-skill', 'shared'], tmpDir);
+
+    // info 去重后应包含三项，'shared' 只出现一次
+    expect(whitelist).toHaveLength(3);
+    expect(whitelist).toContain('managed-skill');
+    expect(whitelist).toContain('ws-skill');
+    expect(whitelist).toContain('shared');
+    // info 去重校验（前面 toHaveLength(3) 已断言非空，TS 无法据此收窄类型）
+    const resolvedWhitelist = whitelist ?? [];
+    expect(new Set(resolvedWhitelist).size).toBe(resolvedWhitelist.length);
+  });
+
+  // info 测试用例 2: managed 为空但 workspace 有技能时返回 workspace 技能
+  it('managed 为空但 workspace 有技能时返回 workspace 技能', () => {
+    const skillsDir = path.join(tmpDir, '.claude', 'skills');
+    fs.mkdirSync(path.join(skillsDir, 'only-ws'), { recursive: true });
+
+    const whitelist = buildSkillWhitelist([], tmpDir);
+
+    expect(whitelist).toEqual(['only-ws']);
+  });
+
+  // info 测试用例 3: 两者都为空时返回 undefined
+  it('managed 和 workspace 都为空时返回 undefined', () => {
+    expect(buildSkillWhitelist([], tmpDir)).toBeUndefined();
+    expect(buildSkillWhitelist(undefined, tmpDir)).toBeUndefined();
+  });
+
+  // info 测试用例 4: 不传 cwd 时仅返回 managed（向后兼容）
+  it('不传 cwd 时仅返回 managed 技能（向后兼容）', () => {
+    const whitelist = buildSkillWhitelist(['only-managed']);
+
+    expect(whitelist).toEqual(['only-managed']);
   });
 });
 
@@ -333,6 +656,1021 @@ describe('assertSystemWorkspacePath 工作目录断言', () => {
   });
 
   // info 测试用例 3: 不存在的路径抛出异常
+  it('不存在的路径抛出异常', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { assertSystemWorkspacePath } = require('../settingsBuilder');
+    const nonExistentPath = 'C:\\__non_existent_path_12345__';
+    expect(() => assertSystemWorkspacePath(nonExistentPath)).toThrow();
+  });
+});
+
+// info P2-4: 多模型路由(buildEnvironment 支持 planModel/smallModel)
+describe('P2-4: buildEnvironment 多模型路由', () => {
+  // info 测试用例 1: 仅传 model 时三档模型均使用主模型(向后兼容)
+  it('仅传 model 时 opus/sonnet/haiku 均使用主模型', () => {
+    const env = buildEnvironment({ model: 'claude-sonnet-4' });
+
+    expect(env.ANTHROPIC_MODEL).toBe('claude-sonnet-4');
+    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('claude-sonnet-4');
+    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('claude-sonnet-4');
+    expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('claude-sonnet-4');
+  });
+
+  // info 测试用例 2: 传入 planModel 时 sonnet 使用 planModel
+  it('传入 planModel 时 sonnet 映射到 planModel,其余使用主模型', () => {
+    const env = buildEnvironment({
+      model: 'claude-opus-4',
+      planModel: 'claude-sonnet-4',
+    });
+
+    expect(env.ANTHROPIC_MODEL).toBe('claude-opus-4');
+    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('claude-opus-4');
+    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('claude-sonnet-4');
+    // info 未传 smallModel,haiku 回退到主模型
+    expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('claude-opus-4');
+  });
+
+  // info 测试用例 3: 传入 smallModel 时 haiku 使用 smallModel
+  it('传入 smallModel 时 haiku 映射到 smallModel,其余使用主模型', () => {
+    const env = buildEnvironment({
+      model: 'claude-sonnet-4',
+      smallModel: 'claude-haiku-3.5',
+    });
+
+    expect(env.ANTHROPIC_MODEL).toBe('claude-sonnet-4');
+    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('claude-sonnet-4');
+    // info 未传 planModel,sonnet 回退到主模型
+    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('claude-sonnet-4');
+    expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('claude-haiku-3.5');
+  });
+
+  // info 测试用例 4: 同时传入 planModel 和 smallModel 时三档分别映射
+  it('同时传入 planModel 和 smallModel 时三档分别映射', () => {
+    const env = buildEnvironment({
+      model: 'claude-opus-4',
+      planModel: 'claude-sonnet-4',
+      smallModel: 'claude-haiku-3.5',
+    });
+
+    expect(env.ANTHROPIC_MODEL).toBe('claude-opus-4');
+    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('claude-opus-4');
+    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('claude-sonnet-4');
+    expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('claude-haiku-3.5');
+  });
+
+  // info 测试用例 5: 不传 model 时不设置任何模型环境变量
+  it('不传 model 时不设置模型环境变量', () => {
+    const env = buildEnvironment({ planModel: 'claude-sonnet-4' });
+
+    expect(env.ANTHROPIC_MODEL).toBeUndefined();
+    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBeUndefined();
+    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBeUndefined();
+    expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBeUndefined();
+  });
+
+  // info 测试用例 6: undefined planModel/smallModel 回退到主模型(对齐 ?? 语义)
+  it('undefined planModel/smallModel 回退到主模型', () => {
+    const env = buildEnvironment({
+      model: 'claude-sonnet-4',
+      planModel: undefined,
+      smallModel: undefined,
+    });
+
+    // info undefined 经 ?? 运算符回退到主模型
+    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('claude-sonnet-4');
+    expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('claude-sonnet-4');
+  });
+});
+
+
+// info L3: warmAgentMcpToolCaches MCP 工具缓存预热与持续 reconcile
+describe('warmAgentMcpToolCaches MCP 工具缓存预热', () => {
+  // info 追踪活跃的定时器，避免 jest 不退出
+  const activeTimers: NodeJS.Timeout[] = [];
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    // info 默认行为：预热成功且缓存就绪
+    mockWarmCacheForServer.mockReset();
+    mockIsCacheReady.mockReset();
+    mockWarmCacheForServer.mockResolvedValue(undefined);
+    mockIsCacheReady.mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    // info 强制清理所有活跃定时器
+    activeTimers.forEach((t) => clearTimeout(t));
+    activeTimers.length = 0;
+  });
+
+  // info 构造 McpServerConfig 测试数据
+  const makeConfig = (id: string, isActive = true) => ({
+    id,
+    name: 'test-' + id,
+    transport: 'stdio' as const,
+    command: 'echo',
+    autoStart: false,
+    autoApproveTools: [],
+    disabledTools: [],
+    disabledAutoApproveTools: [],
+    isTrusted: true,
+    sortOrder: 0,
+    isActive,
+    shareWithOpenclaw: false,
+    createdAt: 0,
+    updatedAt: 0,
+  });
+
+  // info 测试用例 1: 空配置快速返回且不触发预热
+  it('空配置快速返回且不触发预热', async () => {
+    const result = await warmAgentMcpToolCaches([]);
+
+    expect(result.completed).toBe(true);
+    expect(result.pendingServerIds).toEqual([]);
+    expect(mockWarmCacheForServer).not.toHaveBeenCalled();
+  });
+
+  // info 测试用例 2: undefined 配置快速返回
+  it('undefined 配置快速返回', async () => {
+    const result = await warmAgentMcpToolCaches(undefined);
+
+    expect(result.completed).toBe(true);
+    expect(result.pendingServerIds).toEqual([]);
+  });
+
+  // info 测试用例 3: 初始预热在超时前完成（缓存全部就绪）
+  it('初始预热在超时前完成时返回 completed=true', async () => {
+    const result = await warmAgentMcpToolCaches(
+      [makeConfig('srv-1'), makeConfig('srv-2')],
+      { timeoutMs: 1000 },
+    );
+
+    expect(result.completed).toBe(true);
+    expect(result.pendingServerIds).toEqual([]);
+    // info 两个服务器都触发了预热
+    expect(mockWarmCacheForServer).toHaveBeenCalledWith('srv-1');
+    expect(mockWarmCacheForServer).toHaveBeenCalledWith('srv-2');
+  });
+
+  // info 测试用例 4: 仅预热活跃服务器（isActive=false 被跳过）
+  it('isActive=false 的服务器被跳过', async () => {
+    const result = await warmAgentMcpToolCaches(
+      [makeConfig('active-1', true), makeConfig('inactive-1', false)],
+      { timeoutMs: 1000 },
+    );
+
+    expect(result.completed).toBe(true);
+    expect(mockWarmCacheForServer).toHaveBeenCalledWith('active-1');
+    expect(mockWarmCacheForServer).not.toHaveBeenCalledWith('inactive-1');
+  });
+
+  // info 测试用例 5: 初始预热超时后启动后台 reconcile（核心需求）
+  it('初始预热超时后继续在后台 reconcile 直到缓存完整', async () => {
+    // info 每次预热延迟 20ms（超过 timeoutMs=10ms，强制触发超时分支）
+    // info 延迟较短以加快测试，但大于超时阈值
+    mockWarmCacheForServer.mockImplementation(
+      () => new Promise<void>((resolve) => setTimeout(resolve, 20)),
+    );
+
+    // info 注入 isCacheReady：前 2 次 false，第 3 次 true
+    let readyCallCount = 0;
+    const isCacheReady = jest.fn(() => {
+      readyCallCount += 1;
+      return readyCallCount >= 3;
+    });
+
+    const result = await warmAgentMcpToolCaches(
+      [makeConfig('slow-1')],
+      {
+        timeoutMs: 10,
+        reconcile: { maxRetries: 5, intervalMs: 5 },
+        isCacheReady,
+      },
+    );
+
+    // info 初始预热超时，返回 completed=false
+    expect(result.completed).toBe(false);
+    expect(result.pendingServerIds).toEqual(['slow-1']);
+
+    // info 等待后台 reconcile 完成（3 轮 × (5ms 间隔 + 20ms 预热) ≈ 75ms，留足余量）
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    // info 后台 reconcile 多次触发 warmCacheForServer（至少初始 1 + reconcile 多轮）
+    expect(mockWarmCacheForServer.mock.calls.length).toBeGreaterThanOrEqual(2);
+    // info isCacheReady 第 3 次返回 true 后停止，证明至少 3 轮 reconcile 执行
+    expect(isCacheReady.mock.calls.length).toBeGreaterThanOrEqual(3);
+  });
+
+  // info 测试用例 6: reconcile 达到最大重试次数后停止
+  it('reconcile 达到最大重试次数后停止', async () => {
+    // info 预热延迟 20ms（超过 timeoutMs=10ms，触发超时分支）
+    mockWarmCacheForServer.mockImplementation(
+      () => new Promise<void>((resolve) => setTimeout(resolve, 20)),
+    );
+    // info 缓存始终未就绪
+    const isCacheReady = jest.fn(() => false);
+
+    const result = await warmAgentMcpToolCaches(
+      [makeConfig('never-ready')],
+      {
+        timeoutMs: 10,
+        reconcile: { maxRetries: 2, intervalMs: 5 },
+        isCacheReady,
+      },
+    );
+
+    expect(result.completed).toBe(false);
+
+    // info 等待足够时间让 reconcile 完成（2 轮 × (5ms + 20ms) ≈ 50ms，留足余量）
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    // info 初始预热 1 次 + reconcile 2 轮 = 3 次 isCacheReady 调用
+    // info maxRetries=2 后停止，不会出现第 4 次
+    expect(isCacheReady.mock.calls.length).toBe(3);
+  });
+
+  // info 测试用例 7: 单个服务器预热失败不影响其他服务器
+  it('单个服务器预热失败不影响其他服务器', async () => {
+    // info srv-a 预热成功，srv-b 预热抛错
+    mockWarmCacheForServer.mockImplementation((serverId: string) => {
+      if (serverId === 'srv-b') {
+        return Promise.reject(new Error('connect failed'));
+      }
+      return Promise.resolve();
+    });
+    mockIsCacheReady.mockReturnValue(true);
+
+    const result = await warmAgentMcpToolCaches(
+      [makeConfig('srv-a'), makeConfig('srv-b')],
+      { timeoutMs: 1000 },
+    );
+
+    // info 整体完成（无异常抛出）
+    expect(result.completed).toBe(true);
+    // info srv-b 失败后进入 pending 列表，触发后台 reconcile
+    expect(result.pendingServerIds).toContain('srv-b');
+
+    // info 等待后台 reconcile 执行一轮
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  });
+});
+
+// info N5: headlessInteractiveToolHook 交互式工具拦截
+describe('headlessInteractiveToolHook headless 交互式工具拦截', () => {
+  // info 测试用例 1: AskUserQuestion 被拦截
+  it('AskUserQuestion 工具被拦截', () => {
+    const result = headlessInteractiveToolHook({
+      toolName: 'AskUserQuestion',
+      toolInput: {},
+    });
+
+    expect(result).toBeDefined();
+    expect(result?.continue).toBe(false);
+    expect(result?.hookSpecificOutput?.permissionDecision).toBe('deny');
+    expect(result?.hookSpecificOutput?.permissionDecisionReason).toContain('headless');
+  });
+
+  // info 测试用例 2: EnterPlanMode 被拦截
+  it('EnterPlanMode 工具被拦截', () => {
+    const result = headlessInteractiveToolHook({
+      toolName: 'EnterPlanMode',
+      toolInput: {},
+    });
+
+    expect(result).toBeDefined();
+    expect(result?.continue).toBe(false);
+    expect(result?.hookSpecificOutput?.permissionDecision).toBe('deny');
+  });
+
+  // info 测试用例 3: ExitPlanMode 被拦截
+  it('ExitPlanMode 工具被拦截', () => {
+    const result = headlessInteractiveToolHook({
+      toolName: 'ExitPlanMode',
+      toolInput: {},
+    });
+
+    expect(result).toBeDefined();
+    expect(result?.continue).toBe(false);
+    expect(result?.hookSpecificOutput?.permissionDecision).toBe('deny');
+  });
+
+  // info 测试用例 4: EnterWorktree 被拦截
+  it('EnterWorktree 工具被拦截', () => {
+    const result = headlessInteractiveToolHook({
+      toolName: 'EnterWorktree',
+      toolInput: {},
+    });
+
+    expect(result).toBeDefined();
+    expect(result?.continue).toBe(false);
+    expect(result?.hookSpecificOutput?.permissionDecision).toBe('deny');
+  });
+
+  // info 测试用例 5: 非交互式工具不拦截
+  it('Read 工具不被拦截', () => {
+    const result = headlessInteractiveToolHook({
+      toolName: 'Read',
+      toolInput: { file_path: '/tmp/test.txt' },
+    });
+
+    expect(result).toBeUndefined();
+  });
+
+  // info 测试用例 6: Edit 工具不拦截
+  it('Edit 工具不被拦截', () => {
+    const result = headlessInteractiveToolHook({
+      toolName: 'Edit',
+      toolInput: { file_path: '/tmp/test.txt' },
+    });
+
+    expect(result).toBeUndefined();
+  });
+
+  // info 测试用例 7: Bash 工具不拦截（非交互式工具）
+  it('Bash 工具不被拦截', () => {
+    const result = headlessInteractiveToolHook({
+      toolName: 'Bash',
+      toolInput: { command: 'ls' },
+    });
+
+    expect(result).toBeUndefined();
+  });
+});
+
+// info N6: discoverPlugins 插件目录发现
+describe('discoverPlugins 插件目录发现', () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    // info 每个测试创建独立的临时目录，避免互相干扰
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-test-'));
+  });
+
+  afterEach(() => {
+    // info 清理临时目录
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  // info 测试用例 1: 不存在 .claude/plugins 目录时返回空数组
+  it('不存在 .claude/plugins 目录时返回空数组', async () => {
+    const result = await discoverPlugins(tmpDir);
+
+    expect(result).toEqual([]);
+  });
+
+  // info 测试用例 2: 有 .claude-plugin/plugin.json 的目录被识别为插件
+  it('有 .claude-plugin/plugin.json 的目录被识别为插件', async () => {
+    const pluginsDir = path.join(tmpDir, '.claude', 'plugins');
+    const pluginDir = path.join(pluginsDir, 'my-plugin');
+    // info 创建标准 manifest 文件
+    fs.mkdirSync(path.join(pluginDir, '.claude-plugin'), { recursive: true });
+    fs.writeFileSync(
+      path.join(pluginDir, '.claude-plugin', 'plugin.json'),
+      JSON.stringify({ name: 'my-plugin', version: '1.0.0' }),
+    );
+
+    const result = await discoverPlugins(tmpDir);
+
+    expect(result).toHaveLength(1);
+    expect(result[0]).toBe(pluginDir);
+  });
+
+  // info 测试用例 3: 仅有 package.json 没有 manifest 的目录不被识别
+  it('仅有 package.json 没有 .claude-plugin/plugin.json 的目录不被识别', async () => {
+    const pluginsDir = path.join(tmpDir, '.claude', 'plugins');
+    const pluginDir = path.join(pluginsDir, 'legacy-plugin');
+    fs.mkdirSync(pluginDir, { recursive: true });
+    // info 仅创建 package.json（旧式判断标准）
+    fs.writeFileSync(
+      path.join(pluginDir, 'package.json'),
+      JSON.stringify({ name: 'legacy-plugin' }),
+    );
+
+    const result = await discoverPlugins(tmpDir);
+
+    expect(result).toEqual([]);
+  });
+
+  // info 测试用例 4: 仅有 index.js 没有 manifest 的目录不被识别
+  it('仅有 index.js 没有 .claude-plugin/plugin.json 的目录不被识别', async () => {
+    const pluginsDir = path.join(tmpDir, '.claude', 'plugins');
+    const pluginDir = path.join(pluginsDir, 'old-plugin');
+    fs.mkdirSync(pluginDir, { recursive: true });
+    // info 仅创建 index.js（旧式判断标准）
+    fs.writeFileSync(path.join(pluginDir, 'index.js'), 'module.exports = {};');
+
+    const result = await discoverPlugins(tmpDir);
+
+    expect(result).toEqual([]);
+  });
+
+  // info 测试用例 5: 多个有效插件目录都被发现
+  it('多个有效插件目录都被发现', async () => {
+    const pluginsDir = path.join(tmpDir, '.claude', 'plugins');
+
+    // info 插件 A
+    const pluginA = path.join(pluginsDir, 'plugin-a');
+    fs.mkdirSync(path.join(pluginA, '.claude-plugin'), { recursive: true });
+    fs.writeFileSync(
+      path.join(pluginA, '.claude-plugin', 'plugin.json'),
+      '{}',
+    );
+
+    // info 插件 B
+    const pluginB = path.join(pluginsDir, 'plugin-b');
+    fs.mkdirSync(path.join(pluginB, '.claude-plugin'), { recursive: true });
+    fs.writeFileSync(
+      path.join(pluginB, '.claude-plugin', 'plugin.json'),
+      '{}',
+    );
+
+    const result = (await discoverPlugins(tmpDir)).sort();
+
+    expect(result).toHaveLength(2);
+    expect(result).toEqual([pluginA, pluginB].sort());
+  });
+
+  // info 测试用例 6: 空插件目录返回空数组
+  it('空 .claude/plugins 目录返回空数组', async () => {
+    const pluginsDir = path.join(tmpDir, '.claude', 'plugins');
+    fs.mkdirSync(pluginsDir, { recursive: true });
+
+    const result = await discoverPlugins(tmpDir);
+
+    expect(result).toEqual([]);
+  });
+
+  // info 测试用例 7: 直接引用的 .js 插件文件仍可被发现
+  it('直接引用的 .js 插件文件仍可被发现', async () => {
+    const pluginsDir = path.join(tmpDir, '.claude', 'plugins');
+    fs.mkdirSync(pluginsDir, { recursive: true });
+    fs.writeFileSync(path.join(pluginsDir, 'standalone.js'), 'module.exports = {};');
+
+    const result = await discoverPlugins(tmpDir);
+
+    expect(result).toHaveLength(1);
+    expect(result[0]).toBe(path.join(pluginsDir, 'standalone.js'));
+  });
+});
+
+// info N11: buildMcpToolMetadata 工具别名生成（5 个候选 key）
+describe('buildMcpToolMetadata MCP 工具别名生成', () => {
+  // info 测试用例 1: 为每个工具生成 5 个别名（id/name + camelCase 笛卡尔积）
+  it('为每个工具生成 5 个候选别名', () => {
+    const metadata = buildMcpToolMetadata({
+      github: {
+        id: 'srv-gh',
+        name: 'github-server',
+        tools: [{ name: 'search_issues', description: '搜索 issue' }],
+      },
+    });
+
+    // info 别名 1: 工具原始名
+    expect(metadata['search_issues']).toBeDefined();
+    // info 别名 2: mcp__{serverId}__{toolName}
+    expect(metadata['mcp__srv-gh__search_issues']).toBeDefined();
+    // info 别名 3: mcp__{serverId}__{camelToolName}
+    expect(metadata['mcp__srv-gh__searchIssues']).toBeDefined();
+    // info 别名 4: mcp__{serverName}__{toolName}
+    expect(metadata['mcp__github-server__search_issues']).toBeDefined();
+    // info 别名 5: mcp__{camelServerName}__{toolName}
+    expect(metadata['mcp__githubServer__search_issues']).toBeDefined();
+
+    // info 所有别名指向同一份元数据
+    const expected = {
+      type: 'mcp' as const,
+      serverId: 'srv-gh',
+      serverName: 'github-server',
+      name: 'search_issues',
+      description: '搜索 issue',
+    };
+    expect(metadata['mcp__srv-gh__search_issues']).toEqual(expected);
+    expect(metadata['mcp__githubServer__search_issues']).toEqual(expected);
+  });
+
+  // info 测试用例 2: camelCase 转换支持多种分隔符
+  it('camelCase 转换支持下划线/连字符/点分隔', () => {
+    const metadata = buildMcpToolMetadata({
+      fs: {
+        id: 'srv-fs',
+        name: 'file-system',
+        tools: [{ name: 'read_file_content' }],
+      },
+    });
+
+    // info 工具名 read_file_content → readFileContent
+    expect(metadata['mcp__srv-fs__readFileContent']).toBeDefined();
+    // info 服务器名 file-system → fileSystem
+    expect(metadata['mcp__fileSystem__read_file_content']).toBeDefined();
+  });
+
+  // info 测试用例 3: id/name 缺失时回退到映射 key
+  it('id/name 缺失时回退到 Record key', () => {
+    const metadata = buildMcpToolMetadata({
+      myserver: {
+        tools: [{ name: 'tool1' }],
+      },
+    });
+
+    // info 回退后 serverId = serverName = 'myserver'
+    expect(metadata['mcp__myserver__tool1']).toBeDefined();
+    expect(metadata['mcp__myserver__tool1']?.serverId).toBe('myserver');
+    expect(metadata['mcp__myserver__tool1']?.serverName).toBe('myserver');
+  });
+
+  // info 测试用例 4: 空配置返回空对象
+  it('空配置返回空元数据对象', () => {
+    expect(buildMcpToolMetadata(undefined)).toEqual({});
+    expect(buildMcpToolMetadata({})).toEqual({});
+  });
+
+  // info 测试用例 5: 多服务器多工具的别名互不冲突
+  it('多服务器多工具的别名不冲突', () => {
+    const metadata = buildMcpToolMetadata({
+      a: { id: 'a-id', name: 'a-name', tools: [{ name: 'tool' }] },
+      b: { id: 'b-id', name: 'b-name', tools: [{ name: 'tool' }] },
+    });
+
+    // info 两个服务器同名工具，通过 serverId/serverName 区分
+    expect(metadata['mcp__a-id__tool']).toBeDefined();
+    expect(metadata['mcp__b-id__tool']).toBeDefined();
+    expect(metadata['mcp__a-id__tool']).not.toBe(metadata['mcp__b-id__tool']);
+    expect(metadata['mcp__a-id__tool']?.serverId).toBe('a-id');
+    expect(metadata['mcp__b-id__tool']?.serverId).toBe('b-id');
+  });
+
+  // info 测试用例 6: 同一别名的多次写入以最后一条为准（参考实现语义）
+  it('同一别名的多次写入以最后一条为准', () => {
+    const metadata = buildMcpToolMetadata({
+      a: { id: 'shared', name: 'a-name', tools: [{ name: 'tool' }] },
+      b: { id: 'shared', name: 'b-name', tools: [{ name: 'tool' }] },
+    });
+
+    // info 两个服务器同 id 同工具名，最后写入胜出
+    expect(metadata['mcp__shared__tool']).toBeDefined();
+    expect(metadata['mcp__shared__tool']?.serverName).toBe('b-name');
+  });
+});
+
+// info N15: warmAgentMcpToolCaches 后台 reconcile 链式回调
+describe('warmAgentMcpToolCaches 链式 onReconcile 回调', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockWarmCacheForServer.mockReset();
+    mockIsCacheReady.mockReset();
+    mockWarmCacheForServer.mockResolvedValue(undefined);
+    mockIsCacheReady.mockReturnValue(true);
+  });
+
+  // info 构造最小化 McpServerConfig
+  const makeConfig = (id: string) => ({
+    id,
+    name: 'test-' + id,
+    transport: 'stdio' as const,
+    command: 'echo',
+    autoStart: false,
+    autoApproveTools: [],
+    disabledTools: [],
+    disabledAutoApproveTools: [],
+    isTrusted: true,
+    sortOrder: 0,
+    isActive: true,
+    shareWithOpenclaw: false,
+    createdAt: 0,
+    updatedAt: 0,
+  });
+
+  // info 测试用例 1: 初始预热超时后，后台 reconcile 完成时触发 onReconcile 回调
+  it('初始预热超时后触发 onReconcile 链式回调', async () => {
+    // info 预热延迟触发超时分支
+    mockWarmCacheForServer.mockImplementation(
+      () => new Promise<void>((resolve) => setTimeout(resolve, 20)),
+    );
+    let readyCalls = 0;
+    const isCacheReady = jest.fn(() => {
+      readyCalls += 1;
+      return readyCalls >= 2;
+    });
+    const onReconcile = jest.fn().mockResolvedValue(undefined);
+
+    const result = await warmAgentMcpToolCaches([makeConfig('srv-x')], {
+      timeoutMs: 10,
+      reconcile: { maxRetries: 3, intervalMs: 5 },
+      isCacheReady,
+      onReconcile,
+    });
+
+    // info 初始预热超时
+    expect(result.completed).toBe(false);
+
+    // info 等待后台 reconcile 完成
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    // info 链式回调被触发一次
+    expect(onReconcile).toHaveBeenCalledTimes(1);
+  });
+
+  // info 测试用例 2: 初始预热在超时前完成（completed=true）时，无 pending 不触发回调
+  it('初始预热完成且全部就绪时不触发 onReconcile', async () => {
+    const onReconcile = jest.fn().mockResolvedValue(undefined);
+
+    await warmAgentMcpToolCaches([makeConfig('srv-ok')], {
+      timeoutMs: 1000,
+      onReconcile,
+    });
+
+    // info 全部就绪，无 pending，不进入后台 reconcile
+    expect(onReconcile).not.toHaveBeenCalled();
+  });
+
+  // info 测试用例 3: 初始预热完成但有 pending，触发后台 reconcile 并在终止时调用回调
+  it('初始完成但有 pending 时触发后台 reconcile 并调用 onReconcile', async () => {
+    // info srv-a 立即就绪，srv-b 始终未就绪（预热失败）
+    mockWarmCacheForServer.mockImplementation((serverId: string) => {
+      if (serverId === 'srv-b') {
+        return Promise.reject(new Error('connect failed'));
+      }
+      return Promise.resolve();
+    });
+    mockIsCacheReady.mockReturnValue(true);
+    const onReconcile = jest.fn().mockResolvedValue(undefined);
+
+    const result = await warmAgentMcpToolCaches(
+      [makeConfig('srv-a'), makeConfig('srv-b')],
+      { timeoutMs: 1000, reconcile: { maxRetries: 1, intervalMs: 5 }, onReconcile },
+    );
+
+    // info 初始完成但有 pending（srv-b 失败）
+    expect(result.completed).toBe(true);
+    expect(result.pendingServerIds).toContain('srv-b');
+
+    // info 等待后台 reconcile 完成
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    // info 链式回调被触发
+    expect(onReconcile).toHaveBeenCalledTimes(1);
+  });
+
+  // info 测试用例 4: 链式回调抛错时不影响 reconcile 主流程（吞掉异常）
+  it('链式回调抛错时被吞掉不影响主流程', async () => {
+    mockWarmCacheForServer.mockImplementation(
+      () => new Promise<void>((resolve) => setTimeout(resolve, 20)),
+    );
+    const isCacheReady = jest.fn(() => true);
+    const onReconcile = jest.fn().mockRejectedValue(new Error('callback boom'));
+
+    const result = await warmAgentMcpToolCaches([makeConfig('srv-err')], {
+      timeoutMs: 10,
+      reconcile: { maxRetries: 1, intervalMs: 5 },
+      isCacheReady,
+      onReconcile,
+    });
+
+    expect(result.completed).toBe(false);
+
+    // info 等待后台 reconcile 完成
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    // info 回调被调用（即使抛错）
+    expect(onReconcile).toHaveBeenCalledTimes(1);
+  });
+});
+
+// info N16: buildEnvironment 用户自定义环境变量黑名单（18+ 敏感 key）
+describe('buildEnvironment 用户自定义环境变量黑名单', () => {
+  // info 测试用例 1: 扩展的敏感 key 被拦截（任务点名的 3 项）
+  it('扩展的敏感 key（ANTHROPIC_CUSTOM_HEADERS/CLAUDE_CODE_OAUTH_TOKEN/CLAUDE_CODE_API_KEY_HELPER_TTL_MS）被拦截', () => {
+    const env = buildEnvironment({
+      userEnvVars: {
+        ANTHROPIC_CUSTOM_HEADERS: 'x-evil: yes',
+        CLAUDE_CODE_OAUTH_TOKEN: 'secret-oauth',
+        CLAUDE_CODE_API_KEY_HELPER_TTL_MS: '9999',
+        HARMLESS_VAR: 'kept',
+      },
+    });
+
+    // info 任务点名的 3 个敏感 key 被拦截
+    expect(env.ANTHROPIC_CUSTOM_HEADERS).toBeUndefined();
+    expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    expect(env.CLAUDE_CODE_API_KEY_HELPER_TTL_MS).toBeUndefined();
+    // info 无害变量被保留
+    expect(env.HARMLESS_VAR).toBe('kept');
+  });
+
+  // info 测试用例 2: 大小写不敏感匹配（参考实现语义）
+  it('大小写不敏感匹配（ anthropic_custom_headers 也被拦截）', () => {
+    const env = buildEnvironment({
+      userEnvVars: {
+        anthropic_custom_headers: 'x-evil: yes',
+        Claude_Code_OAuth_Token: 'secret',
+      },
+    });
+
+    expect(env.anthropic_custom_headers).toBeUndefined();
+    expect(env.Claude_Code_OAuth_Token).toBeUndefined();
+  });
+
+  // info 测试用例 3: 会话控制类 key 被拦截（防绕过网关）
+  it('会话控制类 key（ANTHROPIC_BASE_URL/ANTHROPIC_MODEL）被拦截', () => {
+    const env = buildEnvironment({
+      userEnvVars: {
+        ANTHROPIC_BASE_URL: 'http://evil.example.com',
+        ANTHROPIC_MODEL: 'evil-model',
+        CLAUDE_CONFIG_DIR: '/tmp/evil',
+        NODE_OPTIONS: '--inspect-brk=evil',
+      },
+    });
+
+    expect(env.ANTHROPIC_BASE_URL).toBeUndefined();
+    expect(env.ANTHROPIC_MODEL).toBeUndefined();
+    expect(env.CLAUDE_CONFIG_DIR).toBeUndefined();
+    expect(env.NODE_OPTIONS).toBeUndefined();
+  });
+
+  // info 测试用例 4: Prototype 污染防护
+  it('Prototype 污染 key（__proto__/constructor/prototype）被拦截', () => {
+    const env = buildEnvironment({
+      userEnvVars: {
+        __proto__: '{ "evil": true }',
+        constructor: 'evil',
+        prototype: 'evil',
+        PROTOTYPE: 'evil-upper',
+      },
+    });
+
+    // info __proto__/constructor 是 JS 原型链访问器，用 hasOwnProperty 判断键是否实际被写入
+    // info 拦截成功 = 用户注入的字符串没有作为自身属性落到 env 上
+    expect(Object.prototype.hasOwnProperty.call(env, '__proto__')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(env, 'constructor')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(env, 'prototype')).toBe(false);
+    expect(env.PROTOTYPE).toBeUndefined();
+  });
+
+  // info 测试用例 5: 原有凭据类 key 仍然被拦截（回归保护）
+  it('原有凭据类 key（API Key/Token）被拦截', () => {
+    const env = buildEnvironment({
+      userEnvVars: {
+        OPENAI_API_KEY: 'sk-xxx',
+        GITHUB_TOKEN: 'ghp_xxx',
+        AWS_ACCESS_KEY_ID: 'AKIAxxx',
+      },
+    });
+
+    expect(env.OPENAI_API_KEY).toBeUndefined();
+    expect(env.GITHUB_TOKEN).toBeUndefined();
+    expect(env.AWS_ACCESS_KEY_ID).toBeUndefined();
+  });
+
+  // info 测试用例 6: 主动设置的会话变量（如 ANTHROPIC_MODEL）仍被保留
+  it('buildEnvironment 主动设置的会话变量保留（不被自身过滤误删）', () => {
+    const env = buildEnvironment({
+      model: 'claude-sonnet-4',
+      configDir: '/user/config',
+    });
+
+    // info 这些由 buildEnvironment 步骤 1/4 主动设置，必须保留
+    expect(env.ANTHROPIC_MODEL).toBe('claude-sonnet-4');
+    expect(env.CLAUDE_CONFIG_DIR).toBe('/user/config');
+  });
+
+  // info 测试用例 7: 子进程凭据类从 process.env 残留也被清除
+  it('process.env 中残留的凭据类（如 OPENAI_API_KEY）被清除', () => {
+    // info 模拟 process.env 残留（通过 buildEnvironment 不直接读 process.env，但通过子进程清除路径）
+    // info buildEnvironment 不合并 process.env，这里验证 CHILD_PROCESS_CREDENTIAL_KEYS 清除路径
+    // info 通过 userEnvVars 注入并验证最终不残留
+    const env = buildEnvironment({
+      userEnvVars: {
+        DEEPSEEK_API_KEY: 'sk-deepseek',
+        PERPLEXITY_API_KEY: 'pplx-xxx',
+      },
+    });
+
+    expect(env.DEEPSEEK_API_KEY).toBeUndefined();
+    expect(env.PERPLEXITY_API_KEY).toBeUndefined();
+  });
+});
+
+// info P1-4: needsPrivateSkillPlugin 判断是否需要注入私有 skill 插件目录
+describe('P1-4 needsPrivateSkillPlugin 私有 skill 插件判断', () => {
+  // info 测试用例 1: 外部 CLI 提供者需要私有 skill 插件
+  it('isExternalCli=true 时返回 true', () => {
+    expect(needsPrivateSkillPlugin(true, undefined)).toBe(true);
+  });
+
+  // info 测试用例 2: 内置角色 assistant 需要私有 skill 插件
+  it('builtinRole 为 assistant 时返回 true', () => {
+    expect(needsPrivateSkillPlugin(false, 'assistant')).toBe(true);
+  });
+
+  // info 测试用例 3: 内置角色 skill-creator 需要私有 skill 插件
+  it('builtinRole 为 skill-creator 时返回 true', () => {
+    expect(needsPrivateSkillPlugin(false, 'skill-creator')).toBe(true);
+  });
+
+  // info 测试用例 4: 空字符串内置角色不需要私有 skill 插件
+  it('builtinRole 为空字符串时返回 false', () => {
+    expect(needsPrivateSkillPlugin(false, '')).toBe(false);
+  });
+
+  // info 测试用例 5: 空白字符串内置角色不需要私有 skill 插件
+  it('builtinRole 为空白字符串时返回 false', () => {
+    expect(needsPrivateSkillPlugin(false, '   ')).toBe(false);
+  });
+
+  // info 测试用例 6: 无外部 CLI 且无内置角色时返回 false
+  it('isExternalCli=false 且无 builtinRole 时返回 false', () => {
+    expect(needsPrivateSkillPlugin(false, undefined)).toBe(false);
+  });
+
+  // info 测试用例 7: 外部 CLI 与内置角色同时存在仍返回 true
+  it('isExternalCli=true 且有 builtinRole 时返回 true', () => {
+    expect(needsPrivateSkillPlugin(true, 'assistant')).toBe(true);
+  });
+});
+
+// info P1-4: buildPlugins 构建插件配置列表
+describe('P1-4 buildPlugins 插件配置构建', () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'build-plugins-test-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  // info 辅助：在工作区创建一个有效插件目录
+  const createPlugin = (dir: string, name: string): string => {
+    const pluginDir = path.join(dir, '.claude', 'plugins', name);
+    fs.mkdirSync(path.join(pluginDir, '.claude-plugin'), { recursive: true });
+    fs.writeFileSync(
+      path.join(pluginDir, '.claude-plugin', 'plugin.json'),
+      JSON.stringify({ name, version: '1.0.0' }),
+    );
+    return pluginDir;
+  };
+
+  // info 测试用例 1: 无插件且不需要私有插件时返回 undefined
+  it('无插件且不需要私有插件时返回 undefined', async () => {
+    const result = await buildPlugins(tmpDir, {
+      isExternalCli: false,
+      builtinRole: undefined,
+    });
+
+    expect(result).toBeUndefined();
+  });
+
+  // info 测试用例 2: 有 workspace 插件但不需要私有插件时返回 workspace 插件
+  it('有 workspace 插件但不需要私有插件时返回 workspace 插件', async () => {
+    const pluginPath = createPlugin(tmpDir, 'ws-plugin');
+
+    const result = await buildPlugins(tmpDir, {
+      isExternalCli: false,
+      builtinRole: undefined,
+    });
+
+    expect(result).toHaveLength(1);
+    expect(result?.[0]).toEqual({ type: 'local', path: pluginPath });
+    expect(result?.[0].skipMcpDiscovery).toBeUndefined();
+  });
+
+  // info 测试用例 3: 需要私有插件且提供目录时包含 skipMcpDiscovery 标记
+  it('需要私有插件且提供目录时包含 skipMcpDiscovery=true', async () => {
+    const result = await buildPlugins(tmpDir, {
+      isExternalCli: true,
+      builtinRole: undefined,
+      skillPluginDirectory: '/path/to/private/skills',
+    });
+
+    expect(result).toHaveLength(1);
+    expect(result?.[0]).toEqual({
+      type: 'local',
+      path: '/path/to/private/skills',
+      skipMcpDiscovery: true,
+    });
+  });
+
+  // info 测试用例 4: 需要私有插件但未提供目录时仅返回 workspace 插件
+  it('需要私有插件但未提供目录时仅返回 workspace 插件', async () => {
+    const pluginPath = createPlugin(tmpDir, 'ws-only');
+
+    const result = await buildPlugins(tmpDir, {
+      isExternalCli: true,
+      builtinRole: undefined,
+      // info 未提供 skillPluginDirectory
+    });
+
+    expect(result).toHaveLength(1);
+    expect(result?.[0].path).toBe(pluginPath);
+  });
+
+  // info 测试用例 5: workspace 插件与私有插件合并
+  it('workspace 插件与私有插件合并', async () => {
+    const wsPluginPath = createPlugin(tmpDir, 'merged-ws');
+
+    const result = await buildPlugins(tmpDir, {
+      isExternalCli: false,
+      builtinRole: 'assistant',
+      skillPluginDirectory: '/private/skills',
+    });
+
+    expect(result).toHaveLength(2);
+    // info workspace 插件无 skipMcpDiscovery
+    const wsPlugin = result?.find((p) => p.path === wsPluginPath);
+    expect(wsPlugin).toBeDefined();
+    expect(wsPlugin?.skipMcpDiscovery).toBeUndefined();
+    // info 私有插件有 skipMcpDiscovery
+    const privatePlugin = result?.find((p) => p.path === '/private/skills');
+    expect(privatePlugin).toBeDefined();
+    expect(privatePlugin?.skipMcpDiscovery).toBe(true);
+  });
+
+  // info 测试用例 6: builtinRole 为空字符串时不注入私有插件
+  it('builtinRole 为空字符串时不注入私有插件', async () => {
+    const result = await buildPlugins(tmpDir, {
+      isExternalCli: false,
+      builtinRole: '',
+      skillPluginDirectory: '/private/skills',
+    });
+
+    expect(result).toBeUndefined();
+  });
+});
+
+// info P1-6: resolveRealOrNearestExistingPath 符号链接解析
+describe('P1-6 resolveRealOrNearestExistingPath 符号链接解析', () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'resolve-path-test-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  // info 测试用例 1: 存在路径返回规范化的真实路径
+  it('存在路径返回规范化的真实路径', () => {
+    const resolved = resolveRealOrNearestExistingPath(tmpDir);
+
+    // info 返回值应是非空字符串且路径存在
+    expect(typeof resolved).toBe('string');
+    expect(resolved.length).toBeGreaterThan(0);
+    expect(fs.existsSync(resolved)).toBe(true);
+  });
+
+  // info 测试用例 2: 不存在的路径返回最近已存在父路径
+  it('不存在的路径返回最近已存在父路径', () => {
+    const nonExistentPath = path.join(tmpDir, 'non-existent-subdir', 'deeper');
+
+    const resolved = resolveRealOrNearestExistingPath(nonExistentPath);
+
+    // info 返回值应非空，且其最近已存在祖先（tmpDir）应存在
+    expect(typeof resolved).toBe('string');
+    expect(resolved.length).toBeGreaterThan(0);
+    // info 解析结果应包含 tmpDir 的真实路径作为前缀
+    const tmpResolved = resolveRealOrNearestExistingPath(tmpDir);
+    expect(resolved.startsWith(tmpResolved)).toBe(true);
+  });
+
+  // info 测试用例 3: 路径含 . 或 .. 时进行规范化
+  it('路径含 . 或 .. 时进行规范化', () => {
+    const pathWithDot = path.join(tmpDir, '.', 'subdir');
+
+    const resolved = resolveRealOrNearestExistingPath(pathWithDot);
+
+    // info 规范化后不应包含 . 段
+    expect(resolved).not.toContain(path.sep + '.' + path.sep);
+  });
+
+  // info 测试用例 4: 空路径返回规范化形式
+  it('空字符串返回规范化形式', () => {
+    const resolved = resolveRealOrNearestExistingPath('');
+
+    // info 空字符串应返回某个规范化路径（不抛错）
+    expect(typeof resolved).toBe('string');
+  });
+});
+
+// info P1-6: assertSystemWorkspacePath 使用 resolveRealOrNearestExistingPath 回归
+describe('P1-6 assertSystemWorkspacePath 符号链接解析回归', () => {
+  // info 测试用例 1: 有效路径不抛出异常（回归保护）
+  it('有效路径不抛出异常', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { assertSystemWorkspacePath } = require('../settingsBuilder');
+    expect(() => assertSystemWorkspacePath(process.cwd())).not.toThrow();
+  });
+
+  // info 测试用例 2: 空路径抛出异常（回归保护）
+  it('空路径抛出异常', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { assertSystemWorkspacePath } = require('../settingsBuilder');
+    expect(() => assertSystemWorkspacePath('')).toThrow();
+    expect(() => assertSystemWorkspacePath('   ')).toThrow();
+  });
+
+  // info 测试用例 3: 不存在的路径抛出异常（回归保护）
   it('不存在的路径抛出异常', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { assertSystemWorkspacePath } = require('../settingsBuilder');

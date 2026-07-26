@@ -12,7 +12,9 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 
-// info 模拟 SDK query 函数
+// info 模拟 SDK query 函数和 startup 函数
+// info startup 默认返回 undefined（非 Promise），触发 prewarm 回退到 query 路径
+// info startup 路径测试中通过 mockResolvedValueOnce 模拟成功 startup
 jest.mock('@anthropic-ai/claude-agent-sdk', () => ({
   query: jest.fn().mockReturnValue({
     [Symbol.asyncIterator]: jest.fn(),
@@ -21,6 +23,7 @@ jest.mock('@anthropic-ai/claude-agent-sdk', () => ({
     getContextUsage: jest.fn().mockResolvedValue({}),
     supportedCommands: jest.fn().mockResolvedValue([]),
   }),
+  startup: jest.fn(),
 }), { virtual: true });
 
 // info 模拟 logger
@@ -268,6 +271,229 @@ describe('prewarmAgentSession 按会话 ID 预热', () => {
     manager.closeAgentSessionWarm('session-1');
     const ids = manager.getWarmAgentSessionIds();
     expect(ids).not.toContain('session-1');
+    manager.destroy();
+  });
+});
+
+// info P0-AC08: startup 预热路径（SDK 0.3.185+）
+// info 验证优先使用 startup() API 预初始化子进程，失败时回退到 query()
+describe('startup 预热路径（SDK 0.3.185+）', () => {
+  // info 构建模拟的 WarmQuery 句柄及其创建的 Query 实例
+  function createWarmQueryMock(): {
+    warmQuery: { query: jest.Mock; close: jest.Mock };
+    queryInstanceMock: {
+      [Symbol.asyncIterator]: jest.Mock;
+      return: jest.Mock;
+      setPermissionMode: jest.Mock;
+      getContextUsage: jest.Mock;
+      supportedCommands: jest.Mock;
+    };
+  } {
+    // info Query 实例 mock（模拟 SDK query() 返回的异步迭代器）
+    const queryInstanceMock = {
+      [Symbol.asyncIterator]: jest.fn(),
+      return: jest.fn(),
+      setPermissionMode: jest.fn(),
+      getContextUsage: jest.fn().mockResolvedValue({}),
+      supportedCommands: jest.fn().mockResolvedValue([]),
+    };
+    return {
+      // info WarmQuery 句柄 mock（startup() 返回值，query() 创建 Query 实例）
+      warmQuery: {
+        query: jest.fn().mockReturnValue(queryInstanceMock),
+        close: jest.fn(),
+      },
+      queryInstanceMock,
+    };
+  }
+
+  // info 每次测试前重置 startup mock 实现，避免 once 实现泄漏到后续测试
+  beforeEach(() => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { startup } = require('@anthropic-ai/claude-agent-sdk');
+    (startup as jest.Mock).mockReset();
+  });
+
+  // info 测试用例 1: startup 成功时走 startup 预热路径
+  it('startup 成功时走 startup 预热路径', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { startup } = require('@anthropic-ai/claude-agent-sdk');
+    const { warmQuery } = createWarmQueryMock();
+    (startup as jest.Mock).mockResolvedValueOnce(warmQuery);
+
+    const manager = new ClaudeCodeWarmQueryManager();
+    const options = createMinimalOptions();
+    const signature = createClaudeCodeWarmQuerySignature(options);
+
+    const result = await manager.prewarm({
+      sdkOptionsSignature: signature,
+      sdkOptions: options,
+    });
+
+    // info startup 预热成功，返回 true
+    expect(result).toBe(true);
+    // info startup 被调用，参数包含 options 和 initializeTimeoutMs
+    expect(startup).toHaveBeenCalledWith({
+      options,
+      initializeTimeoutMs: undefined,
+    });
+    // info warmQuery.query 被调用创建 Query 实例
+    expect(warmQuery.query).toHaveBeenCalled();
+    manager.destroy();
+  });
+
+  // info 测试用例 2: startup 预热后 consume 返回 Query 实例
+  it('startup 预热后 consume 返回 Query 实例', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { startup } = require('@anthropic-ai/claude-agent-sdk');
+    const { warmQuery, queryInstanceMock } = createWarmQueryMock();
+    (startup as jest.Mock).mockResolvedValueOnce(warmQuery);
+
+    const manager = new ClaudeCodeWarmQueryManager();
+    const options = createMinimalOptions();
+    const signature = createClaudeCodeWarmQuerySignature(options);
+
+    await manager.prewarm({ sdkOptionsSignature: signature, sdkOptions: options });
+    const instance = manager.consume(signature);
+
+    // info startup 模式的实例通过同步 consume 返回 warmQuery.query() 创建的 Query
+    expect(instance).toBe(queryInstanceMock);
+    manager.destroy();
+  });
+
+  // info 测试用例 3: startup 同步失败时回退到 query 路径
+  it('startup 同步失败时回退到 query 路径', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { startup, query } = require('@anthropic-ai/claude-agent-sdk');
+    (startup as jest.Mock).mockImplementationOnce(() => {
+      throw new Error('startup sync failure');
+    });
+
+    const manager = new ClaudeCodeWarmQueryManager();
+    const options = createMinimalOptions();
+    const signature = createClaudeCodeWarmQuerySignature(options);
+
+    const result = await manager.prewarm({
+      sdkOptionsSignature: signature,
+      sdkOptions: options,
+    });
+
+    // info 回退到 query 路径后仍返回 true
+    expect(result).toBe(true);
+    // info startup 和 query 都被调用
+    expect(startup).toHaveBeenCalled();
+    expect(query).toHaveBeenCalled();
+    // info 回退后同步 consume 应返回 Query 实例
+    const instance = manager.consume(signature);
+    expect(instance).not.toBeNull();
+    manager.destroy();
+  });
+
+  // info 测试用例 4: startup 异步失败（Promise reject）时回退到 query 路径
+  it('startup 异步失败时回退到 query 路径', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { startup, query } = require('@anthropic-ai/claude-agent-sdk');
+    (startup as jest.Mock).mockRejectedValueOnce(new Error('startup async failure'));
+
+    const manager = new ClaudeCodeWarmQueryManager();
+    const options = createMinimalOptions();
+    const signature = createClaudeCodeWarmQuerySignature(options);
+
+    const result = await manager.prewarm({
+      sdkOptionsSignature: signature,
+      sdkOptions: options,
+    });
+
+    // info 回退到 query 路径后仍返回 true
+    expect(result).toBe(true);
+    expect(startup).toHaveBeenCalled();
+    expect(query).toHaveBeenCalled();
+    // info 回退后同步 consume 应返回 Query 实例
+    const instance = manager.consume(signature);
+    expect(instance).not.toBeNull();
+    manager.destroy();
+  });
+
+  // info 测试用例 5: close 释放 startup 模式的 Query 实例
+  it('close 释放 startup 模式的 Query 实例', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { startup } = require('@anthropic-ai/claude-agent-sdk');
+    const { warmQuery, queryInstanceMock } = createWarmQueryMock();
+    (startup as jest.Mock).mockResolvedValueOnce(warmQuery);
+
+    const manager = new ClaudeCodeWarmQueryManager();
+    const options = createMinimalOptions();
+    const signature = createClaudeCodeWarmQuerySignature(options);
+
+    await manager.prewarm({ sdkOptionsSignature: signature, sdkOptions: options });
+    manager.close(signature);
+
+    // info Query 实例的 return 被调用释放资源
+    expect(queryInstanceMock.return).toHaveBeenCalled();
+    manager.destroy();
+  });
+
+  // info 测试用例 6: initializeTimeoutMs 透传给 startup
+  it('initializeTimeoutMs 透传给 startup', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { startup } = require('@anthropic-ai/claude-agent-sdk');
+    const { warmQuery } = createWarmQueryMock();
+    (startup as jest.Mock).mockResolvedValueOnce(warmQuery);
+
+    const manager = new ClaudeCodeWarmQueryManager();
+    const options = createMinimalOptions();
+    const signature = createClaudeCodeWarmQuerySignature(options);
+
+    await manager.prewarm({
+      sdkOptionsSignature: signature,
+      sdkOptions: options,
+      initializeTimeoutMs: 5000,
+    });
+
+    // info initializeTimeoutMs 被透传给 startup
+    expect(startup).toHaveBeenCalledWith({
+      options,
+      initializeTimeoutMs: 5000,
+    });
+    manager.destroy();
+  });
+
+  // info 测试用例 7: closeAll 释放 startup 模式的 Query 实例
+  it('closeAll 释放 startup 模式的 Query 实例', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { startup } = require('@anthropic-ai/claude-agent-sdk');
+    const { warmQuery, queryInstanceMock } = createWarmQueryMock();
+    (startup as jest.Mock).mockResolvedValueOnce(warmQuery);
+
+    const manager = new ClaudeCodeWarmQueryManager();
+    const options = createMinimalOptions();
+    const signature = createClaudeCodeWarmQuerySignature(options);
+
+    await manager.prewarm({ sdkOptionsSignature: signature, sdkOptions: options });
+    manager.closeAll();
+
+    // info Query 实例的 return 被调用
+    expect(queryInstanceMock.return).toHaveBeenCalled();
+    expect(manager.getPoolSize()).toBe(0);
+    manager.destroy();
+  });
+
+  // info 测试用例 8: startup 预热后 getPoolSize 正确反映池大小
+  it('startup 预热后 getPoolSize 正确反映池大小', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { startup } = require('@anthropic-ai/claude-agent-sdk');
+    const { warmQuery } = createWarmQueryMock();
+    (startup as jest.Mock).mockResolvedValueOnce(warmQuery);
+
+    const manager = new ClaudeCodeWarmQueryManager();
+    const options = createMinimalOptions();
+    const signature = createClaudeCodeWarmQuerySignature(options);
+
+    expect(manager.getPoolSize()).toBe(0);
+    await manager.prewarm({ sdkOptionsSignature: signature, sdkOptions: options });
+    expect(manager.getPoolSize()).toBe(1);
+    manager.consume(signature);
+    expect(manager.getPoolSize()).toBe(0);
     manager.destroy();
   });
 });

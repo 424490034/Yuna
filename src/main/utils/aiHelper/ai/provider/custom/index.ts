@@ -26,3 +26,11 @@ export type { NewApiProviderSettings } from './newapi';
 
 export { createDmxapiProvider } from './dmxapi';
 export type { DmxapiProviderSettings } from './dmxapi';
+
+// info Gateway Provider（包装 createGateway，扩展 Gemini 图像模型支持）
+export { createGatewayProvider } from './gateway';
+export type { GatewayProviderSettings } from './gateway';
+
+// info Ollama Provider（本地推理服务，OpenAI 兼容协议）
+export { createOllamaProvider } from './ollama';
+export type { OllamaProviderSettings } from './ollama';

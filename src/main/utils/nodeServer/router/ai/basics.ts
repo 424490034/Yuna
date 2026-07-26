@@ -81,6 +81,7 @@ import AIMusicSunoGetFeedFunc from '../../server/ai/music/suno/getFeed';
 import AIMusicSunoFetchTasksFunc from '../../server/ai/music/suno/fetchTasks';
 
 import AISubagentRouter from './subagent';
+import AIStreamRouter from './stream';
 
 import * as LocalModelFunc from '../../server/ai/localModel';
 import * as FileProcessingFunc from '../../server/ai/fileProcessing';
@@ -88,6 +89,15 @@ import {
   prewarmAgentSession as AIAgentSessionPrewarmFunc,
   closeAgentSessionWarm as AIAgentSessionCloseWarmFunc,
 } from '../../server/ai/agentSession';
+import {
+  beginAgentSessionTurn as AIAgentSessionBeginTurnFunc,
+  enqueueAgentSessionUserMessage as AIAgentSessionEnqueueUserMessageFunc,
+  dispatchAgentSessionApproval as AIAgentSessionDispatchApprovalFunc,
+  markAgentSessionTurnTerminal as AIAgentSessionMarkTurnTerminalFunc,
+  closeAgentSession as AIAgentSessionCloseSessionFunc,
+} from '../../server/ai/agentSessionTurn';
+// info Agent Session SSE 流式 chunk 端点已废弃
+// info 改用 StreamManager 统一流式入口（AIStreamOpen），路由注册已移除
 import { NodeIPCServerUrl } from '../../consts/router';
 
 export default {
@@ -316,4 +326,21 @@ export default {
   [NodeIPCServerUrl.AIAgentSessionPrewarm]: AIAgentSessionPrewarmFunc,
   // Agent Session 关闭预热连接
   [NodeIPCServerUrl.AIAgentSessionCloseWarm]: AIAgentSessionCloseWarmFunc,
+  // Agent Session 开始新轮次
+  [NodeIPCServerUrl.AIAgentSessionBeginTurn]: AIAgentSessionBeginTurnFunc,
+  // Agent Session 中途插入用户消息（steer）
+  [NodeIPCServerUrl.AIAgentSessionEnqueueUserMessage]:
+    AIAgentSessionEnqueueUserMessageFunc,
+  // Agent Session 派发工具审批决策
+  [NodeIPCServerUrl.AIAgentSessionDispatchApproval]:
+    AIAgentSessionDispatchApprovalFunc,
+  // Agent Session 标记轮次结束
+  [NodeIPCServerUrl.AIAgentSessionMarkTurnTerminal]:
+    AIAgentSessionMarkTurnTerminalFunc,
+  // info Agent Session 关闭会话
+  [NodeIPCServerUrl.AIAgentSessionCloseSession]:
+    AIAgentSessionCloseSessionFunc,
+
+  // info 统一流式对话入口（根据 topicId 分流到 Agent Session 或 Edge AI）
+  ...AIStreamRouter,
 };

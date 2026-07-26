@@ -25,7 +25,8 @@ import {
 import type { LogicFuncProps } from '../../router';
 import type { BrowserWindow } from 'electron';
 
-// info 流式对话适配器 — LogicFuncProps → streamChat 业务函数
+// info @deprecated 旧流式对话适配器，IpcChatTransport 已切换到 AIStreamOpen 统一入口
+// info 流式对话适配器 - LogicFuncProps -> streamChat 业务函数
 async function edgeStreamChatAdapter({
   requestBody,
   mainWindow,

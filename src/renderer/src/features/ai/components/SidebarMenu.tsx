@@ -26,6 +26,7 @@ import {
   Robot,
   Security,
   Setting,
+  Translate,
   VoiceOne,
 } from '@icon-park/react';
 import { IIconProps } from '@icon-park/react/lib/runtime';
@@ -109,6 +110,7 @@ const IconMap: Record<
   [AiKeys.TraceSettings]: Setting,
   [AiKeys.LocalModel]: LaptopComputer,
   [AiKeys.FileProcessor]: FileCode,
+  [AiKeys.Translate]: Translate,
 };
 
 interface SidebarMenuProps {

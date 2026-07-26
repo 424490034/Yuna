@@ -169,13 +169,13 @@ export function useChatWithHistory(
   // info 设置消息
   const setMessages = useCallback(
     (messages: ChatHistoryMessage[]) => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const ui: any = messages.map((m) => ({
+      // info 将历史消息映射为 AI SDK UIMessage 格式
+      const ui = messages.map((m) => ({
         id: m.id,
         role: m.role,
         parts: [{ type: 'text' as const, text: m.content }],
-      }));
-      aiSetMessages(ui as UIMessage[]);
+      })) as UIMessage[];
+      aiSetMessages(ui);
     },
     [aiSetMessages],
   );

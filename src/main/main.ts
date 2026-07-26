@@ -441,6 +441,9 @@ const createWindow = async () => {
     observabilitySinks.register(localTraceWindowSink);
     const nodeTraceService = getNodeTraceService(traceStorageService);
     await nodeTraceService.init();
+    // info 注入 TraceStorageService 到 StreamManager - 启用每流自动 TraceFlushListener
+    // info 必须在 getStreamManager 首次调用前注入（getStreamManager 单例仅首次 config 生效）
+    getStreamManager({ traceStorageService });
   } catch (err) {
     log.warn('[main] OTel tracer 初始化失败（非阻断）:', err instanceof Error ? err.message : String(err));
   }

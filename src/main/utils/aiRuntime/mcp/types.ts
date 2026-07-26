@@ -40,8 +40,10 @@ export interface McpServerConfig {
   isActive: boolean;
   // info 共享给 OpenClaw
   shareWithOpenclaw: boolean;
-  // info 超时
+  // info 超时（毫秒）
   timeout?: number;
+  // info 是否为长时运行 server（启用进度重置超时 resetTimeoutOnProgress + 10 分钟最大总超时）
+  longRunning?: boolean;
   // info 是否为内置 server（内置不可启停/删除/编辑）
   isBuiltin?: boolean;
   // info 内置 server 稳定标识（inMemory 传输路由用）
@@ -168,6 +170,8 @@ export interface McpServerLogEntry {
 export interface McpCallToolResponse {
   // info 内容 parts
   content: McpContentPart[];
+  // info 结构化内容（MCP 2025-06-18 规范，server 返回的结构化数据，透传 SDK CallToolResult.structuredContent）
+  structuredContent?: unknown;
   // info 是否为错误响应
   isError: boolean;
 }
