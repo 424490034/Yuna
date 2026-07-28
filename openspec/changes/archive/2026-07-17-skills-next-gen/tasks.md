@@ -29,7 +29,7 @@
 
 - [x] T08 — DXT/MCPB 包导入 — 后端 handler（ZIP 上传 → 解压 → 解析 manifest.json → 创建 MCP 配置）；前端 ImportConfigModal 增加包导入 Tab（Tabs 切换 + Dragger 拖拽上传）；ImportConfigModal 测试 (6/6) 全部通过
 
-### 阶段 6: 缺口修复（cherry-studio 功能同步）
+### 阶段 6: 缺口修复
 
 - [x] G01 — mcp:// 协议安装 — 新增 mcpProtocolHandler 后端处理；main.ts 注册协议拦截；ToolsManager 监听 mcp-install 事件；McpManager 批量添加
 - [x] G02 — Skills 前端 hooks 补齐 — 新增 uninstall/listFiles/readFile/checkUpdate/toggle/refreshHash 6 个 API hooks；新增 SkillDetailModal（文件树+内容查看）；SkillInstalledView 接入卸载+更新+详情

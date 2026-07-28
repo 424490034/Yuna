@@ -13,8 +13,7 @@ yuan-platform 的 AI 模块包含多个管理页面：`AgentManager`、`McpManag
 - 保持业务逻辑、数据接口、路由结构不变。
 
 **Non-Goals:**
-- 不迁移到 cherry-studio 的 Tailwind + Shadcn 技术栈。
-- 不做完整的左右分栏重构（ cherry-studio 风格），只借鉴其"紧凑头部 + 配置收敛"的理念。
+- 不做完整的左右分栏重构，只借鉴其"紧凑头部 + 配置收敛"的理念。
 - 不改动 `OpenClaw` 页面内部的主题消费方式，只修复其向全局 root 写入变量的行为。
 
 ## Decisions

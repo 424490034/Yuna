@@ -1,8 +1,5 @@
 export type ToolPermission =
-  | 'allowed'
-  | 'denied'
-  | 'requires_confirmation'
-  | 'read_only';
+  'allowed' | 'denied' | 'requires_confirmation' | 'read_only';
 
 export type ToolProfile = 'minimal' | 'coding' | 'messaging' | 'full';
 
@@ -65,8 +62,7 @@ export type ToolExecutionContext = {
 // info D5: 工具输出转模型可见内容的返回类型（对齐 AI SDK ToolResultOutput 子集）
 // info type: 'text' — 模型看到纯文本；type: 'json' — 模型看到 JSON 值
 export type ToolModelOutput =
-  | { type: 'text'; value: string }
-  | { type: 'json'; value: unknown };
+  { type: 'text'; value: string } | { type: 'json'; value: unknown };
 
 // info D5: toModelOutput 回调签名 — 把 execute 返回值转为模型可见内容
 // info @param options.toolCallId 工具调用 ID
@@ -90,7 +86,10 @@ export type AnyAgentTool<T = Record<string, unknown>> = {
   /** 执行函数（简化版，向后兼容） */
   execute: (params: T) => Promise<unknown>;
   /** 带上下文的执行函数（推荐） */
-  executeWithContext?: (params: T, context: ToolExecutionContext) => Promise<unknown>;
+  executeWithContext?: (
+    params: T,
+    context: ToolExecutionContext,
+  ) => Promise<unknown>;
   /** 是否仅限所有者使用 */
   ownerOnly?: boolean;
   /** 是否为危险操作 */
@@ -107,15 +106,12 @@ export type AnyAgentTool<T = Record<string, unknown>> = {
   /** 工具配置文件 */
   profiles?: ToolProfile[];
   // info D5: 输出 schema（Zod / AI SDK Schema 包装 / 纯 JSON Schema），约束 execute 返回值结构
-  // info 对齐 cherry-studio WebSearchTool outputSchema — 用 z.union([successSchema, errorSchema]) 表达成功/失败二态
   // info 不提供时 execute 返回值无结构约束，AI SDK 默认按 unknown 处理
   outputSchema?: unknown;
   // info D5: 启用 provider 级 constrained decoding，让 provider 强制生成符合 outputSchema 的输出
-  // info 对齐 cherry-studio strict: true — 需配合 outputSchema 使用，provider 不支持时由 AI SDK 兜底
   strict?: boolean;
   // info D5: 把 execute 返回值转为模型可见内容
   // info 不提供时 AI SDK 默认把返回值 JSON 序列化发给模型（可读性差、浪费 token）
-  // info 对齐 cherry-studio webLookupModelOutput — 错误降级为文案、成功透传 json
   toModelOutput?: ToolModelOutputFn<T>;
 };
 

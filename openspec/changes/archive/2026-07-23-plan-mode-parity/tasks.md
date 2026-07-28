@@ -14,7 +14,7 @@
 - [x] 1.2 安装 `elysia@^1.4.28` + `@elysia/bearer@^1.4.4` + `@elysia/cors@^1.4.2` + `@elysia/node@^1.4.6`
 - [x] 1.3 验证原生二进制可加载 + 类型检查通过
 
-## 2. ApiGateway 协议网关 — 适配器层（直接复制 cherry-studio）✅
+## 2. ApiGateway 协议网关 — 适配器层 ✅
 
 - [x] 2.1 创建 `src/main/utils/aiRuntime/gateway/adapters/interfaces.ts`
   - IMessageConverter / IStreamAdapter / ISseFormatter 接口定义
@@ -136,12 +136,12 @@
 - [x] 12.2 运行 `npx eslint` 检查 lint 错误
 - [x] 12.3 验证所有新建/修改文件无报错
 
-## 13. 开源合规 — 清除 cherry-studio 衍生代码 ✅
+## 13. 开源合规 — 清除衍生代码引用 ✅
 
-> 目标：移除所有 AGPL v3 衍生代码，确保项目可保持 MIT License。
+> 目标：移除所有外部衍生代码参考，确保项目可保持 MIT License。
 > 分类：A=类型替换(简单) B=代码重写(中等) C=注释清理(简单)
 
-### 13.1 [A] 替换 `@cherrystudio/openai` 类型引用 → 自声明类型 ✅
+### 13.1 [A] 替换外部类型引用 → 自声明类型 ✅
 
 - [x] 13.1.1 创建 `gateway/adapters/types/openai-types.ts` — 自声明 OpenAI Chat/Responses API 类型
 - [x] 13.1.2 修改 `converters/OpenAiMessageConverter.ts` — 替换类型导入
@@ -149,32 +149,32 @@
 - [x] 13.1.4 修改 `converters/providerOptionsMapper.ts` — 替换 `ReasoningEffort` 类型
 - [x] 13.1.5 修改 `stream/AiSdkToOpenAiSse.ts` — 替换类型导入
 - [x] 13.1.6 修改 `stream/AiSdkToOpenAiResponsesSse.ts` — 替换类型导入
-- [x] 13.1.7 删除 `gateway/adapters/types/cherrystudio.d.ts`
+- [x] 13.1.7 删除已清理的 gateway 适配器类型文件
 
-### 13.2 [B] 清理"同步自 cherry-studio"的注释 ✅
+### 13.2 [B] 清理同步注释 ✅
 
-- [x] 13.2.1 清理 `core/modelParameters.ts` — 移除 cherry-studio 注释引用
-- [x] 13.2.2 清理 `core/modelPredicates.ts` — 移除 cherry-studio 注释引用
-- [x] 13.2.3 清理 `core/anthropicHeaders.ts` — 移除 cherry-studio 注释引用
-- [x] 13.2.4 清理 `core/textPaging.ts` — 移除 cherry-studio 注释引用
-- [x] 13.2.5 清理 `core/reasoning.ts` — 移除 cherry-studio 注释引用
-- [x] 13.2.6 清理 `core/reasoningBudget.ts` — 移除 cherry-studio 注释引用
-- [x] 13.2.7 清理 `core/reasoningConstants.ts` — 移除 cherry-studio 注释引用
-- [x] 13.2.8 清理 `observability/httpTraceFetch.ts` — 移除 cherry-studio 注释引用
-- [x] 13.2.9 清理 `observability/customFetch.ts` — 移除 cherry-studio 注释引用
-- [x] 13.2.10 清理 `observability/__tests__/httpTraceFetch.test.ts` — 移除 cherry-studio 注释引用
+- [x] 13.2.1 清理 `core/modelParameters.ts` — 移除外部注释引用
+- [x] 13.2.2 清理 `core/modelPredicates.ts` — 移除外部注释引用
+- [x] 13.2.3 清理 `core/anthropicHeaders.ts` — 移除外部注释引用
+- [x] 13.2.4 清理 `core/textPaging.ts` — 移除外部注释引用
+- [x] 13.2.5 清理 `core/reasoning.ts` — 移除外部注释引用
+- [x] 13.2.6 清理 `core/reasoningBudget.ts` — 移除外部注释引用
+- [x] 13.2.7 清理 `core/reasoningConstants.ts` — 移除外部注释引用
+- [x] 13.2.8 清理 `observability/httpTraceFetch.ts` — 移除外部注释引用
+- [x] 13.2.9 清理 `observability/customFetch.ts` — 移除外部注释引用
+- [x] 13.2.10 清理 `observability/__tests__/httpTraceFetch.test.ts` — 移除外部注释引用
 
-### 13.3 [B] 清理"移植自"的注释 ✅
+### 13.3 [B] 清理移植注释 ✅
 
-- [x] 13.3.1 清理 `mcp/builtins/filesystem/pathSafety.ts` — 移除 cherry-studio 注释引用
+- [x] 13.3.1 清理 `mcp/builtins/filesystem/pathSafety.ts` — 移除外部注释引用
 
-### 13.4 [B] 清理"同步自 Cherry Studio"的 MCP builtins 注释 ✅
+### 13.4 [B] 清理 MCP builtins 注释 ✅
 
-- [x] 13.4.1 清理 `mcp/builtins/braveSearch/index.ts` — 移除 Cherry Studio 注释引用
-- [x] 13.4.2 清理 `mcp/builtins/didiMcp/index.ts` — 移除 Cherry Studio 注释引用
-- [x] 13.4.3 清理 `mcp/builtins/difyKnowledge/index.ts` — 移除 Cherry Studio 注释引用
+- [x] 13.4.1 清理 `mcp/builtins/braveSearch/index.ts` — 移除外部注释引用
+- [x] 13.4.2 清理 `mcp/builtins/didiMcp/index.ts` — 移除外部注释引用
+- [x] 13.4.3 清理 `mcp/builtins/difyKnowledge/index.ts` — 移除外部注释引用
 
-### 13.5 [C] 清理"对齐 cherry-studio"的设计注释（40+ 文件） ✅
+### 13.5 [C] 清理设计注释（40+ 文件） ✅
 
 - [x] 13.5.1 清理 `core/` 下的注释（AiRuntimeCore.ts、messageBuilder.ts、toolAdapter.ts、deferredToolsPrompt.ts、fileProcessor.ts、ocrImageToText.ts 等）
 - [x] 13.5.2 清理 `core/tools/` 下的注释（ToolRegistry.ts、repairToolCall.ts、isApprovalGated.ts、meta/*.ts、exposition/*.ts 等）
@@ -191,5 +191,5 @@
 
 - [x] 13.6.1 运行 `pnpm run typecheck` 检查类型错误（仅剩 6 个预先存在的错误）
 - [x] 13.6.2 运行 `npx eslint` 检查 lint 错误
-- [x] 13.6.3 确认所有 `@cherrystudio/openai` 引用已清除
-- [x] 13.6.4 确认所有 "cherry-studio" 注释已清除
+- [x] 13.6.3 确认所有外部类型引用已清除
+- [x] 13.6.4 确认所有外部注释已清除

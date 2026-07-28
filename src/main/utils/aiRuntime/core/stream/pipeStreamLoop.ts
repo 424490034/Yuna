@@ -1,7 +1,6 @@
 // info 流式管道循环 - 共享的 chunk 管道原语
 // info 驱动 ReadableStream<UIMessageChunk>，通过 onChunk 广播每个 chunk
 // info 并发运行 AI SDK 的 readUIMessageStream 累积最终消息快照
-// info 参考 cherry-studio 的 pipeStreamLoop 实现，适配 yuan-platform 类型系统
 
 import { readUIMessageStream, type UIMessageChunk, type UIMessage } from 'ai';
 

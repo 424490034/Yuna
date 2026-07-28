@@ -1,7 +1,6 @@
 // info Feature 接口定义
-// info  src/main/ai/runtime/aiSdk/params/feature.ts
 // info 声明式插件：每个 Feature 独立可测试，按 Provider 差异注入适配逻辑
-// info 第四轮同步：新增 contributeStopConditions（A7），与 cherry-studio 接口对齐
+// info 第四轮同步：新增 contributeStopConditions（A7）
 
 import type { AiPlugin } from '../../aiCore/core/plugins/types';
 import type { StopCondition, ToolSet } from 'ai';
@@ -29,7 +28,6 @@ export interface RequestFeature {
 
   // info 循环停止条件贡献 — OR 合并到 AgentOptions.stopWhen
   // info 任一条件返回 true 时，Agent 循环在当前步边界干净退出
-  // info 第四轮同步 A7：对齐 cherry-studio contributeStopConditions
   // info 使用场景：steerYield（流式中途追加指令让步）、Edge done 检测等
   contributeStopConditions?(scope: RequestScope): StopCondition<ToolSet>[];
 }

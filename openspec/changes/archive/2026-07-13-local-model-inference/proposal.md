@@ -4,7 +4,7 @@
 
 当前 yuan-platform 的 EmbeddingService 仅支持远程 API 调用（如 OpenAI text-embedding-3-small），用户必须自行配置远程 provider 的 API Key。OCR 功能完全未实现。
 
-对比 cherry-studio，缺失以下完整管线：
+对比当前实现，缺失以下完整管线：
 - 本地 embedding 模型下载（transformers.js + onnxruntime-node）
 - 本地 OCR 引擎（PaddleOCR + Tesseract）
 - 远程 PaddleOCR API SDK 集成
@@ -21,9 +21,9 @@
 4. **System OCR**：通过 @napi-rs/system-ocr 调用操作系统内置 OCR（macOS Vision / Windows WinRT），零下载
 5. **远程 PaddleOCR API**：集成 @paddleocr/api-sdk，支持通过 API Key 调用远程 PaddleOCR 服务
 6. **OCR 业务流程集成**：在文件解析流程中接入 OCR，支持图片转文字、PDF 处理等场景
-7. **AI 对话流程 OCR**：图片/PDF 附件自动 OCR，文字注入 AI 上下文，完全同步 cherry-studio 逻辑，公共逻辑放在 `src/renderer/src/components/ai/shared`
+7. **AI 对话流程 OCR**：图片/PDF 附件自动 OCR，文字注入 AI 上下文，公共逻辑放在 `src/renderer/src/components/ai/shared`
 8. **nodeServer 接口**：提供 local_model 路由族（get_status/download/cancel/remove）+ 文件处理配置路由 + OCR 执行路由
-9. **UI 页面**：在 `src/renderer/src/features/ai` 下新增本地模型管理页和文件处理设置页，功能与 cherry-studio 的 FileProcessingSettings 完整同步
+9. **UI 页面**：在 `src/renderer/src/features/ai` 下新增本地模型管理页和文件处理设置页
 
 ## 三、范围
 

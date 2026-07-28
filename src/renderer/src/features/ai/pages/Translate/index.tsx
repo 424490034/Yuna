@@ -1,70 +1,65 @@
 // info 翻译页面
-// info 提供源语言/目标语言选择、源文本输入、流式译文展示与复制清空操作
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Select, Tooltip, message } from 'antd';
+// info 提供源语言/目标语言选择、模型选择、源文本输入、流式译文展示、历史记录、双向翻译、滚动同步、导出到笔记
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Dropdown, message, Tooltip } from 'antd';
 import {
   SwapOutlined,
   CopyOutlined,
-  DeleteOutlined,
   TranslationOutlined,
   StopOutlined,
+  HistoryOutlined,
+  DownloadOutlined,
 } from '@ant-design/icons';
 import { useTranslate } from './hooks/useTranslate';
 import { useDetectLang } from './hooks/useDetectLang';
+import { useTranslateHistory } from './hooks/useTranslateHistory';
+import { useModelSelection } from '../../../openclaw/hooks/useModelSelection';
+import { TranslateLanguageBar } from './components/TranslateLanguageBar';
+import { TranslateInputPane } from './components/TranslateInputPane';
+import { TranslateOutputPane } from './components/TranslateOutputPane';
+import { TranslateHistory } from './components/TranslateHistory';
+import { useSmoothStream } from '../../../../components/ai/shared/virtualList/useSmoothStream';
+import { createInputScrollHandler, createOutputScrollHandler } from './utils/scrollSync';
+import type { TranslateHistoryItem } from './hooks/useTranslateHistory';
 import {
   Actions,
-  DetectedLabel,
   ErrorBanner,
-  LanguageBar,
-  LanguageSelectWrapper,
-  OutputContent,
-  Pane,
-  PaneActions,
-  PaneBody,
-  PaneHeader,
-  PaneTitle,
   PageContainer,
   PanesWrapper,
-  Placeholder,
-  StyledTextarea,
-  SwapButtonWrapper,
   Toolbar,
 } from './styles';
 
-// info 源语言选项（含自动检测）
-const SOURCE_LANGUAGE_OPTIONS = [
-  { label: '自动检测', value: 'auto' },
-  { label: '中文（简体）', value: 'zh-cn' },
-  { label: '中文（繁體）', value: 'zh-tw' },
-  { label: 'English (US)', value: 'en-us' },
-  { label: 'English (UK)', value: 'en-gb' },
-  { label: '日本語', value: 'ja-jp' },
-  { label: '한국어', value: 'ko-kr' },
-  { label: 'Русский', value: 'ru-ru' },
-  { label: 'Français', value: 'fr-fr' },
-  { label: 'Deutsch', value: 'de-de' },
-  { label: 'Español', value: 'es-es' },
-  { label: 'Italiano', value: 'it-it' },
-  { label: 'Português', value: 'pt-pt' },
-  { label: 'العربية', value: 'ar-sa' },
-  { label: 'ภาษาไทย', value: 'th-th' },
-  { label: 'Tiếng Việt', value: 'vi-vn' },
-];
-
-// info 目标语言选项（不含自动检测）
-const TARGET_LANGUAGE_OPTIONS = SOURCE_LANGUAGE_OPTIONS.filter(
-  (option) => option.value !== 'auto',
-);
-
 // info 翻译页面组件
 export const TranslatePage: React.FC = () => {
-  // info 源文本与译文（局部状态，组件关闭后丢失）
+  // info 源文本与译文
   const [sourceText, setSourceText] = useState('');
   const [targetText, setTargetText] = useState('');
   // info 复制成功的临时标记
   const [copied, setCopied] = useState(false);
+  // info 历史记录侧边栏显隐
+  const [historyOpen, setHistoryOpen] = useState(false);
+  // info 滚动同步开关
+  const [scrollSyncEnabled, setScrollSyncEnabled] = useState(true);
+  // info 内容滚动 ref
+  const inputScrollRef = useRef<HTMLDivElement>(null);
+  const outputScrollRef = useRef<HTMLDivElement>(null);
 
-  // info useDetectLang：负责自动检测源语言
+  // info 模型选择
+  const {
+    modelMenuItems,
+    selectedModelId,
+    selectedModelLabel,
+    handleModelChange,
+  } = useModelSelection();
+
+  // info 平滑流式渲染
+  const [displayText, setDisplayText] = useState('');
+  const smoothStream = useSmoothStream({
+    onUpdate: (text) => setDisplayText(text),
+    initialText: '',
+  });
+
+  // info 语言检测
   const {
     detect,
     detectedLanguage,
@@ -72,7 +67,7 @@ export const TranslatePage: React.FC = () => {
     reset: resetDetect,
   } = useDetectLang();
 
-  // info useTranslate：负责流式翻译；onResponse 增量更新译文
+  // info 翻译
   const {
     sourceLanguage,
     setSourceLanguage,
@@ -82,24 +77,33 @@ export const TranslatePage: React.FC = () => {
     error: translateError,
     translate,
     cancel,
-    reset: resetTranslate,
   } = useTranslate({
-    onResponse: (text, _isComplete) => {
-      setTargetText(text);
+    onResponse: (text, isComplete) => {
+      smoothStream.update(text, isComplete);
     },
   });
 
+  // info 翻译历史
+  const {
+    items: historyItems,
+    loading: historyLoading,
+    add: addHistory,
+    remove: removeHistory,
+    clear: clearHistory,
+    refresh: refreshHistory,
+  } = useTranslateHistory();
+
   // info 输入框内容变化
   const handleInputChange = useCallback(
-    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-      const value = event.target.value;
+    (value: string) => {
       setSourceText(value);
-      // info 输入为空时清空译文
       if (!value) {
         setTargetText('');
+        smoothStream.reset('');
+        setDisplayText('');
       }
     },
-    [],
+    [smoothStream],
   );
 
   // info 触发翻译
@@ -110,7 +114,7 @@ export const TranslatePage: React.FC = () => {
     // info 源语言为 auto 时先检测
     let actualSource = sourceLanguage;
     if (sourceLanguage === 'auto') {
-      const detected = await detect(trimmed);
+      const detected = await detect(trimmed, selectedModelId);
       actualSource = detected ?? 'unknown';
     }
 
@@ -120,20 +124,36 @@ export const TranslatePage: React.FC = () => {
       return;
     }
 
+    // info 重置流式渲染
+    smoothStream.reset('');
+    setDisplayText('');
     setTargetText('');
-    const result = await translate(trimmed);
+
+    // info 执行翻译
+    const result = await translate(trimmed, selectedModelId);
     if (result) {
       setTargetText(result);
       message.success('翻译完成');
+
+      // info 保存到历史记录
+      await addHistory({
+        sourceText: trimmed,
+        targetText: result,
+        sourceLanguage: actualSource,
+        targetLanguage: targetLanguage,
+      });
     }
   }, [
     sourceText,
     sourceLanguage,
     targetLanguage,
+    selectedModelId,
     isTranslating,
     isDetecting,
     detect,
     translate,
+    smoothStream,
+    addHistory,
   ]);
 
   // info 中止翻译
@@ -143,7 +163,6 @@ export const TranslatePage: React.FC = () => {
   }, [cancel]);
 
   // info 交换源语言与目标语言
-  // info auto 不可被交换为目标
   const handleSwap = useCallback(() => {
     if (sourceLanguage === 'auto') {
       message.warning('自动检测模式无法交换，请先选择具体源语言');
@@ -153,6 +172,8 @@ export const TranslatePage: React.FC = () => {
     setSourceLanguage(targetLanguage);
     setTargetLanguage(sourceLanguage);
     setSourceText(targetText);
+    smoothStream.reset('');
+    setDisplayText('');
     setTargetText(sourceText);
   }, [
     sourceLanguage,
@@ -163,27 +184,64 @@ export const TranslatePage: React.FC = () => {
     isDetecting,
     setSourceLanguage,
     setTargetLanguage,
+    smoothStream,
   ]);
 
-  // info 清空源文本与译文
+  // info 清空源文本与译文（保留语言选择）
   const handleClear = useCallback(() => {
     setSourceText('');
+    smoothStream.reset('');
+    setDisplayText('');
     setTargetText('');
     resetDetect();
-    resetTranslate();
-  }, [resetDetect, resetTranslate]);
+    cancel();
+  }, [resetDetect, cancel, smoothStream]);
 
   // info 复制译文到剪贴板
   const handleCopy = useCallback(async () => {
-    if (!targetText) return;
+    if (!displayText && !targetText) return;
+    const textToCopy = displayText || targetText;
     try {
-      await navigator.clipboard.writeText(targetText);
+      await navigator.clipboard.writeText(textToCopy);
       setCopied(true);
       message.success('已复制到剪贴板');
     } catch {
       message.error('复制失败');
     }
-  }, [targetText]);
+  }, [displayText, targetText]);
+
+  // info 导出到笔记
+  const handleExport = useCallback(async () => {
+    const textToExport = displayText || targetText;
+    if (!textToExport) return;
+    try {
+      // info 通过后端接口导出翻译结果到笔记文件
+      const { NodeIPCServerUrl } = await import('../../../../consts/request');
+      const { getServePort } = await import('../../../../../setupAxios');
+      const port = getServePort();
+      const response = await fetch(
+        `http://localhost:${port}/api${NodeIPCServerUrl.TranslateExport}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            content: textToExport,
+            sourceText: sourceText,
+            sourceLanguage: sourceLanguage,
+            targetLanguage: targetLanguage,
+          }),
+        },
+      );
+      const result = await response.json();
+      if (result?.data?.success) {
+        message.success('已导出到笔记');
+      } else {
+        message.error(result?.data?.error || '导出失败');
+      }
+    } catch {
+      message.error('导出失败，请手动复制');
+    }
+  }, [displayText, targetText, sourceText, sourceLanguage, targetLanguage]);
 
   // info copied 复位
   useEffect(() => {
@@ -194,11 +252,7 @@ export const TranslatePage: React.FC = () => {
 
   // info 是否可触发翻译
   const canTranslate = useMemo(() => {
-    return (
-      sourceText.trim().length > 0 &&
-      !isTranslating &&
-      !isDetecting
-    );
+    return sourceText.trim().length > 0 && !isTranslating && !isDetecting;
   }, [sourceText, isTranslating, isDetecting]);
 
   // info 是否可交换语言
@@ -211,54 +265,67 @@ export const TranslatePage: React.FC = () => {
     );
   }, [sourceLanguage, targetLanguage, isTranslating, isDetecting]);
 
-  // info 检测到的语言展示文本（仅 auto 模式且已检测时显示）
-  const detectedLabel = useMemo(() => {
-    if (sourceLanguage !== 'auto' || !detectedLanguage) return null;
-    const option = TARGET_LANGUAGE_OPTIONS.find((o) => o.value === detectedLanguage);
-    return option?.label ?? detectedLanguage;
-  }, [sourceLanguage, detectedLanguage]);
+  // info 选择历史记录
+  const handleHistorySelect = useCallback(
+    (item: TranslateHistoryItem) => {
+      setSourceText(item.sourceText);
+      setTargetText(item.targetText);
+      smoothStream.reset(item.targetText);
+      setDisplayText(item.targetText);
+      setSourceLanguage(item.sourceLanguage);
+      setTargetLanguage(item.targetLanguage);
+    },
+    [smoothStream, setSourceLanguage, setTargetLanguage],
+  );
+
+  // info 滚动同步
+  const handleInputScroll = useMemo(
+    () =>
+      scrollSyncEnabled
+        ? createInputScrollHandler(inputScrollRef, outputScrollRef)
+        : undefined,
+    [scrollSyncEnabled],
+  );
+
+  const handleOutputScroll = useMemo(
+    () =>
+      scrollSyncEnabled
+        ? createOutputScrollHandler(outputScrollRef, inputScrollRef)
+        : undefined,
+    [scrollSyncEnabled],
+  );
 
   return (
     <PageContainer>
       <Toolbar>
-        <LanguageBar>
-          <LanguageSelectWrapper>
-            <Select
-              value={sourceLanguage}
-              onChange={setSourceLanguage}
-              options={SOURCE_LANGUAGE_OPTIONS}
-              size="middle"
-              style={{ width: '100%' }}
-              showSearch
-              optionFilterProp="label"
-            />
-          </LanguageSelectWrapper>
-          <SwapButtonWrapper>
-            <Tooltip title={canSwap ? '交换语言' : '当前不可交换'}>
-              <Button
-                shape="circle"
-                icon={<SwapOutlined />}
-                onClick={handleSwap}
-                disabled={!canSwap}
-              />
-            </Tooltip>
-          </SwapButtonWrapper>
-          <LanguageSelectWrapper>
-            <Select
-              value={targetLanguage}
-              onChange={setTargetLanguage}
-              options={TARGET_LANGUAGE_OPTIONS}
-              size="middle"
-              style={{ width: '100%' }}
-              showSearch
-              optionFilterProp="label"
-            />
-          </LanguageSelectWrapper>
-          {detectedLabel ? (
-            <DetectedLabel>检测到：{detectedLabel}</DetectedLabel>
-          ) : null}
-        </LanguageBar>
+        <TranslateLanguageBar
+          sourceLanguage={sourceLanguage}
+          targetLanguage={targetLanguage}
+          onSourceLanguageChange={setSourceLanguage}
+          onTargetLanguageChange={setTargetLanguage}
+          onSwap={handleSwap}
+          canSwap={canSwap}
+          detectedLanguage={detectedLanguage}
+          isTranslating={isTranslating}
+          isDetecting={isDetecting}
+        />
         <Actions>
+          {/* info 模型选择 */}
+          {modelMenuItems.length > 0 && (
+            <Dropdown
+              menu={{
+                items: modelMenuItems,
+                onClick: handleModelChange,
+                selectedKeys: selectedModelId ? [selectedModelId] : [],
+              }}
+              trigger={['click']}
+            >
+              <Button size="small" style={{ fontSize: 12 }}>
+                {selectedModelLabel || '选择模型'}
+              </Button>
+            </Dropdown>
+          )}
+          {/* info 翻译/停止按钮 */}
           {isTranslating ? (
             <Button
               danger
@@ -279,6 +346,14 @@ export const TranslatePage: React.FC = () => {
               翻译
             </Button>
           )}
+          {/* info 历史记录按钮 */}
+          <Tooltip title="翻译历史">
+            <Button
+              icon={<HistoryOutlined />}
+              onClick={() => setHistoryOpen(true)}
+              disabled={isTranslating}
+            />
+          </Tooltip>
         </Actions>
       </Toolbar>
 
@@ -287,65 +362,38 @@ export const TranslatePage: React.FC = () => {
       ) : null}
 
       <PanesWrapper>
-        <Pane>
-          <PaneHeader>
-            <PaneTitle>源文本</PaneTitle>
-            <PaneActions>
-              <Tooltip title="清空">
-                <Button
-                  size="small"
-                  type="text"
-                  icon={<DeleteOutlined />}
-                  onClick={handleClear}
-                  disabled={isTranslating || isDetecting}
-                />
-              </Tooltip>
-            </PaneActions>
-          </PaneHeader>
-          <PaneBody>
-            <StyledTextarea
-              value={sourceText}
-              onChange={handleInputChange}
-              placeholder="输入要翻译的文本，或按 Ctrl/⌘ + Enter 快速翻译"
-              disabled={isTranslating}
-              onKeyDown={(event) => {
-                if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-                  event.preventDefault();
-                  void handleTranslate();
-                }
-              }}
-            />
-          </PaneBody>
-        </Pane>
-
-        <Pane>
-          <PaneHeader>
-            <PaneTitle>译文</PaneTitle>
-            <PaneActions>
-              <Tooltip title={copied ? '已复制' : '复制译文'}>
-                <Button
-                  size="small"
-                  type="text"
-                  icon={<CopyOutlined />}
-                  onClick={handleCopy}
-                  disabled={!targetText}
-                />
-              </Tooltip>
-            </PaneActions>
-          </PaneHeader>
-          <PaneBody>
-            <OutputContent>
-              {targetText ? (
-                targetText
-              ) : (
-                <Placeholder>
-                  {isTranslating ? '翻译中...' : '译文将在这里展示'}
-                </Placeholder>
-              )}
-            </OutputContent>
-          </PaneBody>
-        </Pane>
+        <div ref={inputScrollRef} onScroll={handleInputScroll} style={{ flex: 1, display: 'flex', overflow: 'auto' }}>
+          <TranslateInputPane
+            value={sourceText}
+            onChange={handleInputChange}
+            onTranslate={handleTranslate}
+            onClear={handleClear}
+            disabled={isTranslating || isDetecting}
+            isTranslating={isTranslating}
+          />
+        </div>
+        <div ref={outputScrollRef} onScroll={handleOutputScroll} style={{ flex: 1, display: 'flex', overflow: 'auto' }}>
+          <TranslateOutputPane
+            value={displayText || targetText}
+            isTranslating={isTranslating}
+            copied={copied}
+            onCopy={handleCopy}
+            onExport={handleExport}
+          />
+        </div>
       </PanesWrapper>
+
+      {/* info 翻译历史侧边栏 */}
+      <TranslateHistory
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        items={historyItems}
+        loading={historyLoading}
+        onSelect={handleHistorySelect}
+        onDelete={removeHistory}
+        onClear={clearHistory}
+        onRefresh={refreshHistory}
+      />
     </PageContainer>
   );
 };

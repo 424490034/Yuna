@@ -8,7 +8,7 @@ const badgePulse = keyframes`
   100% { transform: scale(1); }
 `;
 
-// info 按钮容器 — 参考 cherry-studio 幽灵按钮样式
+// info 按钮容器
 export const ButtonWrapper = styled.button<{ $active: boolean }>`
   display: inline-flex;
   align-items: center;

@@ -1,4 +1,4 @@
-// info App AI 面板状态管理 Hook — 直接使用共享 useAiChat（SSE 流式 + 审批）
+﻿// info App AI 面板状态管理 Hook — 直接使用共享 useAiChat（SSE 流式 + 审批）
 import { useState, useCallback, useMemo, useRef } from 'react';
 import { useAiChat, type UseAiChatResult } from '../../../../../components/ai/shared/hooks/useAiChat';
 import { useEnsureActiveSessionSend } from '../../../../../components/ai/shared/hooks/useEnsureActiveSessionSend';
@@ -51,6 +51,7 @@ export function useAppAiPanel(): UseAppAiPanelResult {
       stream: true,
       ...(files?.length ? { files } : {}),
       ...(capabilities?.knowledgeBaseIds ? { knowledgeBaseIds: capabilities.knowledgeBaseIds } : {}),
+      ...(capabilities?.permissionMode ? { permissionMode: capabilities.permissionMode as 'default' | 'plan' } : {}),
     }),
   });
 

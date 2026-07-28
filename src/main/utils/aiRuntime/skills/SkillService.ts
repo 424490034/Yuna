@@ -10,6 +10,11 @@ import { aiLogger } from '../../logger';
 import { SkillStore, SkillAgentStore } from '../../nodeServer/store/ai/skillStore';
 import type { InstalledSkill } from '../../nodeServer/store/ai/skillStore';
 import { parseSkillMdFile } from './SkillMetadataParser';
+import { getOpenClawResolvedDir } from '../../openclaw/utils/paths';
+import { AI_RUNTIME_SKILLS_PATH } from '../../../config/folderAssets';
+
+// info 继承自 OpenClaw 的标记文件名
+const INHERITED_MARKER_FILENAME = '.yuanx-inherited.json';
 
 // info 市场安装来源类型
 type InstallSource = 'clawhub' | 'claude-plugins' | 'skills.sh' | 'zip' | 'directory';
@@ -186,6 +191,172 @@ class SkillServiceClass {
   // info 按文件夹名获取
   async getByFolderName(folderName: string): Promise<InstalledSkill | null> {
     return SkillStore.getByFolderName(folderName);
+  }
+
+  // info 同步内置 Skills 到 SkillStore
+  // info inheritEnabled=true: 注册 OpenClaw bundled skills 到数据库
+  // info inheritEnabled=false: 清理数据库中的 bundled skills
+  // info 不做文件复制和镜像操作，仅操作数据库记录
+  async syncBundledSkills(inheritEnabled: boolean): Promise<void> {
+    if (inheritEnabled) {
+      await this.syncBundledSkillsToDb();
+    } else {
+      await this.removeBundledSkillsFromDb();
+    }
+  }
+
+  // info 注册/更新 OpenClaw 内置 skills 到 SkillStore 并复制到独立文件夹
+  private async syncBundledSkillsToDb(): Promise<void> {
+    const bundledDir = path.join(getOpenClawResolvedDir(), 'skills');
+    if (!fs.existsSync(bundledDir)) {
+      aiLogger.warn(`[SkillService] 内置 skills 目录不存在: ${bundledDir}`);
+      return;
+    }
+
+    // info 确保目标目录存在
+    fs.mkdirSync(AI_RUNTIME_SKILLS_PATH, { recursive: true });
+
+    const entries = fs.readdirSync(bundledDir, { withFileTypes: true });
+    let syncedCount = 0;
+
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+
+      const folderName = entry.name;
+      const sourceDir = path.join(bundledDir, folderName);
+      const skillMdPath = path.join(sourceDir, 'SKILL.md');
+      if (!fs.existsSync(skillMdPath)) continue;
+
+      const metadata = parseSkillMdFile(skillMdPath);
+      if (!metadata) continue;
+
+      const contentHash = await this.installer.computeContentHash(sourceDir);
+      const targetDir = path.join(AI_RUNTIME_SKILLS_PATH, folderName);
+
+      // info 复制技能目录到独立文件夹
+      try {
+        this.copySkillDir(sourceDir, targetDir);
+        // info 写入继承标记文件
+        const marker = {
+          slug: folderName,
+          source: 'openclaw-inherited',
+          copiedAt: Date.now(),
+          contentHash,
+        };
+        fs.writeFileSync(
+          path.join(targetDir, INHERITED_MARKER_FILENAME),
+          JSON.stringify(marker, null, 2),
+          'utf-8',
+        );
+      } catch (e) {
+        aiLogger.error(
+          `[SkillService] 复制内置技能失败: ${folderName}`,
+          (e as Error).message,
+        );
+        continue;
+      }
+
+      // info 检查是否已注册到 SkillStore
+      const existing = await SkillStore.getByFolderName(folderName);
+      if (existing) {
+        // info 已存在且 contentHash 一致 → 跳过
+        if (existing.contentHash === contentHash) continue;
+        // info contentHash 变化 → 更新元数据
+        await SkillStore.update(existing.id, {
+          name: metadata.name,
+          description: metadata.description,
+          contentHash,
+          author: metadata.author,
+          tags: metadata.tags,
+        });
+        aiLogger.info(
+          `[SkillService] 已更新内置技能元数据: ${metadata.name} (${folderName})`,
+        );
+      } else {
+        // info 不存在 → 插入新记录
+        const skill: InstalledSkill = {
+          id: folderName,
+          name: metadata.name,
+          description: metadata.description,
+          folderName,
+          source: 'openclaw-inherited',
+          sourceUrl: null,
+          namespace: null,
+          author: metadata.author || null,
+          tags: metadata.tags,
+          contentHash,
+          isEnabled: true,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        await SkillStore.insert(skill);
+        aiLogger.info(
+          `[SkillService] 已注册内置技能: ${metadata.name} (${folderName})`,
+        );
+      }
+      syncedCount++;
+    }
+
+    if (syncedCount > 0) {
+      aiLogger.info(
+        `[SkillService] 内置技能同步完成: 共 ${syncedCount} 个`,
+      );
+    }
+  }
+
+  // info 复制技能目录（忽略标记文件）
+  private copySkillDir(src: string, dest: string): void {
+    // info 先删除目标目录（如果存在）
+    if (fs.existsSync(dest)) {
+      fs.rmSync(dest, { recursive: true, force: true });
+    }
+    fs.mkdirSync(dest, { recursive: true });
+
+    // info 复制源目录下的所有文件（排除标记文件）
+    const entries = fs.readdirSync(src, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name === INHERITED_MARKER_FILENAME) continue;
+      const srcPath = path.join(src, entry.name);
+      const destPath = path.join(dest, entry.name);
+      if (entry.isDirectory()) {
+        fs.cpSync(srcPath, destPath, { recursive: true });
+      } else {
+        fs.copyFileSync(srcPath, destPath);
+      }
+    }
+  }
+
+  // info 清理 SkillStore 中所有 openclaw-inherited 来源的技能并删除文件
+  private async removeBundledSkillsFromDb(): Promise<void> {
+    const all = await SkillStore.getAll();
+    const inherited = all.filter((s) => s.source === 'openclaw-inherited');
+    for (const skill of inherited) {
+      // info 删除复制的文件（如果标记文件存在）
+      const targetDir = path.join(AI_RUNTIME_SKILLS_PATH, skill.folderName);
+      const markerPath = path.join(targetDir, INHERITED_MARKER_FILENAME);
+      if (fs.existsSync(markerPath)) {
+        fs.rmSync(targetDir, { recursive: true, force: true });
+        aiLogger.info(
+          `[SkillService] 已删除继承技能文件: ${skill.folderName}`,
+        );
+      } else {
+        // info 标记文件不存在，忽略（用户可能手动清理过）
+        aiLogger.warn(
+          `[SkillService] 继承标记文件不存在，跳过清理: ${skill.folderName}`,
+        );
+      }
+
+      // info 删除 SkillStore 记录
+      await SkillStore.deleteBySkillId(skill.id);
+      aiLogger.info(
+        `[SkillService] 已移除内置技能: ${skill.name} (${skill.id})`,
+      );
+    }
+    if (inherited.length > 0) {
+      aiLogger.info(
+        `[SkillService] 内置技能清理完成: 共移除 ${inherited.length} 个`,
+      );
+    }
   }
 
   // info 获取技能目录绝对路径

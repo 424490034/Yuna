@@ -1,6 +1,5 @@
 // info Skill 市场三源并发搜索
 // info 拉 claude-plugins.dev / skills.sh / clawhub,归一去重后返回
-// info 参照 cherry-studio SkillSearchService
 
 import { aiLogger } from '../../../../utils/logger';
 

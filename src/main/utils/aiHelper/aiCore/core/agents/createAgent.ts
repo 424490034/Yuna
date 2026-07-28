@@ -1,6 +1,5 @@
 /**
  * Agent 创建工厂
- *  @cherrystudio/ai-core/src/core/agents/createAgent.ts
  *
  * 复用 createExecutor 的 provider 解析 + 插件管线来构建 Agent
  */

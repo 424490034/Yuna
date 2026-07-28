@@ -28,7 +28,7 @@ const SCOPE_OPTIONS = [
   { label: '全局搜索', value: '' },
 ];
 
-// info 外部 MCP 市场聚合(纯外链,参照 cherry-studio McpMarketList)
+// info 外部 MCP 市场聚合(纯外链)
 const EXTERNAL_MARKETS: ReadonlyArray<{
   name: string;
   url: string;

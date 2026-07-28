@@ -2,7 +2,7 @@
 
 ## 实施内容
 
-所有文件已在 `src/main/utils/aiRuntime/gateway/` 下存在，已完成从 cherry-studio 的适配。本次任务对现有文件进行了 TypeScript 编译错误修复，确保代码可通过类型检查。
+所有文件已在 `src/main/utils/aiRuntime/gateway/` 下存在，已完成适配。本次任务对现有文件进行了 TypeScript 编译错误修复，确保代码可通过类型检查。
 
 ## 文件清单
 
@@ -19,7 +19,7 @@
 | `app.ts`               | 已有   | 已适配：移除 `@elysia/openapi`、`DataApiError`、`knowledgeRoutes`、`geminiRoutes`     |
 | `server.ts`            | 已修复 | 已适配：移除 `@application` 引用，使用环境变量配置                                    |
 | `ApiGatewayService.ts` | 已修复 | 已适配：简化为独立 Service 类                                                         |
-| `utils/models.ts`      | 已有   | 已适配：移除 cherry-studio 特有引用，简化为本地实现                                   |
+| `utils/models.ts`      | 已有   | 已适配：移除特有引用，简化为本地实现                                   |
 
 ## 修复的 TypeScript 错误
 
@@ -42,7 +42,7 @@
 
 ### proxyStream.ts 核心适配
 
-- cherry-studio 使用 `AiStreamManager.streamPrompt()` 配合 `SseListener` 进行流式处理
+- 参考实现使用 `AiStreamManager.streamPrompt()` 配合 `SseListener` 进行流式处理
 - yuan-platform 改为调用 `SystemAiAgent.streamChat()`，通过 `fullStream` 迭代器处理 AI SDK 事件
 - 移除了以下引用：`@main/ai/streamManager`、`SseListener`、`CallOverrides`、`Provider`、`reasoningCache`、`openrouter`
 - 适配器引用路径为 `./adapters`（对应 Task 2 的 adapter 层）

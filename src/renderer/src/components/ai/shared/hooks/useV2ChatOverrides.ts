@@ -1,7 +1,6 @@
 /**
  * 构建 V2ChatOverrides 操作包，通过 Context 向下传递。
  *
- * 对齐 cherry-studio useV2ChatOverrides 的接口语义：
  *   1. regenerate / resend 基于消息列表查找目标消息并重新发送
  *   2. pause 委托外层 onStopGeneration
  *   3. refresh 来自 useTopicMessages

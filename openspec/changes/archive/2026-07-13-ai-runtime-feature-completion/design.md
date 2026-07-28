@@ -90,7 +90,7 @@
 | Channels 对接目标 | aiRuntime（非 OpenClaw Gateway） | UI 操作的是 Native Channels，保持一致性 |
 | steer 实现层 | StreamManager + stopConditions | 利用已有预留位置，最小改动 |
 | 本地 embedding 框架 | @xenova/transformers | 浏览器/Node 兼容，模型生态丰富 |
-| OCR 引擎 | PaddleOCR | 中文识别效果好，cherry-studio 也用此方案 |
+| OCR 引擎 | PaddleOCR | 中文识别效果好 |
 
 ## 数据流
 

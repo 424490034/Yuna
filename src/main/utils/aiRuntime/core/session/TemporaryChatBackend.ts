@@ -1,6 +1,5 @@
 // info 临时聊天内存后端 - append-only 消息存储，不落盘
 // info 用于一次性对话（翻译、摘要、命名等），进程退出后数据丢失
-// info 参考 cherry-studio 的 TemporaryChatBackend + TemporaryChatService 设计
 // info 适配 yuan-platform 架构：复用 PersistentMessagePart 类型，不依赖外部 service
 
 import { v4 as uuidV4 } from 'uuid';
@@ -59,7 +58,7 @@ export interface TemporaryChatBackendOptions {
 // info   4. 不落盘，进程退出后数据丢失
 export class TemporaryChatBackend {
   // info 话题存储：topicId -> 消息列表
-  // info 静态 Map 让同进程内多个实例共享数据，与 cherry-studio 单例模式一致
+  // info 静态 Map 让同进程内多个实例共享数据
   private static readonly topics: Map<string, TemporaryMessage[]> = new Map();
 
   // info 本实例绑定的话题 ID（persistAssistant 使用）
@@ -137,7 +136,7 @@ export class TemporaryChatBackend {
 
   // info ============ 实例方法（持久化后端适配） ============
 
-  // info 后端类型标识（与 cherry-studio PersistenceBackend.kind 对齐）
+  // info 后端类型标识
   readonly kind = 'temp';
 
   // info 追加消息（实例方法 - 委托给静态方法）
@@ -161,8 +160,6 @@ export class TemporaryChatBackend {
   }
 
   // info 持久化 assistant 消息 - 将流终态消息追加到内存
-  // info 与 cherry-studio TemporaryChatBackend.persistAssistant 对齐
-  // info 单一入口处理 success/paused/error 三种终态
   persistAssistant(input: PersistAssistantInput): void {
     const { finalMessage, status, modelId } = input;
     // info 映射终态状态：success->complete / paused->aborted / error->error

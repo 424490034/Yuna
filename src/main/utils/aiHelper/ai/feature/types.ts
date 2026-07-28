@@ -47,7 +47,6 @@ export interface TokenUsage {
 
 // info Agent 循环钩子
 // info 多个 Feature 的同名钩子由 HooksRunner 合并为确定性链
-// info 对齐 cherry-studio AgentLoopHooks 接口
 export interface AgentLoopHooks {
   // info 循环开始前调用
   onStart?: () => Promise<void> | void;

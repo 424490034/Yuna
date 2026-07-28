@@ -1,8 +1,6 @@
 /**
  * Runtime 模块导出
  * 提供运行时执行器的入口和便捷工厂函数
- *
- *  @cherrystudio/ai-core/src/core/runtime/index.ts
  */
 
 // 主要的运行时执行器

@@ -2,9 +2,9 @@
 
 ### 1. Agent 字段全面对齐（23 字段映射表）
 
-与 cherry-studio `AgentBaseSchema` + `AgentConfigurationSchema` 1:1 对齐：
+与 `AgentBaseSchema` + `AgentConfigurationSchema` 1:1 对齐：
 
-| # | cherry-studio 字段 | yuan-platform 字段 | 类型 | 必填 | 默认值 | UI Tab | 备注 |
+| # | 参考字段 | yuan-platform 字段 | 类型 | 必填 | 默认值 | UI Tab | 备注 |
 |---|---|---|---|---|---|---|---|
 | 1 | `name` | `name` | string | ✅ | — | Basic | ≤20 字符 |
 | 2 | `description` | `description` | string | ❌ | — | Basic | 描述 |
@@ -33,7 +33,7 @@
 ### 2. UI 布局：Tabs 分区 + 4-Tab 配置
 
 ```
-AgentManager 主页面（对齐 McpManager + cherry-studio AgentPage）
+AgentManager 主页面（对齐 McpManager）
 ─────────────────────────────────────────────────────
 ┌─────────────────────────────────────────────────────┐
 │ 智能体                    [刷新] [+ 新增智能体]    │
@@ -53,7 +53,7 @@ AgentManager 主页面（对齐 McpManager + cherry-studio AgentPage）
 └─────────────────────────────────────────────────────┘
 ```
 
-**Agent 编辑界面（4-Tab，对齐 cherry-studio AgentEditDialog）**：
+**Agent 编辑界面（4-Tab）**：
 
 ```
 ┌─────────────────────────────────────────────────────┐
@@ -91,7 +91,7 @@ AgentManager 主页面（对齐 McpManager + cherry-studio AgentPage）
 
 ### 3. 工具渲染器完整清单（分阶段实现）
 
-| 阶段 | 工具 | 渲染内容 | 对齐 cherry-studio 文件 |
+| 阶段 | 工具 | 渲染内容 | 参考文件 |
 |------|------|----------|------------------------|
 | **5.1 核心** | AgentTool | 子 Agent 标题 + 描述 + 展开流程 | AgentTool.tsx |
 | 5.1 | TaskTool | 任务状态（pending/in_progress/completed） | TaskTool.tsx |
@@ -111,7 +111,7 @@ AgentManager 主页面（对齐 McpManager + cherry-studio AgentPage）
 | 5.3 | SkillTool | Skill 名 + 参数 | SkillTool.tsx |
 
 **辅助组件**：
-- `AgentToolCallCard`（通用外壳，对齐 cherry-studio）
+- `AgentToolCallCard`（通用外壳）
 - `AgentExecutionTimeline`（时间线聚合视图）
 - `AgentFileDiffView`（文件 diff 渲染，支持多模式）
 - `TerminalOutput`（终端色化输出）
@@ -253,14 +253,14 @@ builtinRegistry (代码内置，只读基线)
 | 保留白名单（现有 tools[]） | 精确控制 | 新工具默认不可用，需手动添加 |
 | **黑名单（disabledTools[]）** | 新工具自动可用 | 需手动禁用敏感工具 |
 
-**决策**：黑名单，对齐 cherry-studio。
+**决策**：黑名单。
 
 ### 选型 2: 配置界面 — 单页 vs 4-Tab
 
 | 方案 | 优点 | 缺点 |
 |------|------|------|
 | 单页表单（现有） | 简单 | 字段多时过长 |
-| **4-Tab** | 分类清晰、对齐 cherry-studio | 实现稍复杂 |
+| **4-Tab** | 分类清晰 | 实现稍复杂 |
 
 **决策**：4-Tab。
 
@@ -268,7 +268,7 @@ builtinRegistry (代码内置，只读基线)
 
 | 方案 | 优点 | 缺点 |
 |------|------|------|
-| 独立右侧面板（cherry-studio） | 信息密度高 | 布局复杂 |
+| 独立右侧面板 | 信息密度高 | 布局复杂 |
 | **嵌入对话底部/折叠面板** | 实现简单、适合现有布局 | 信息密度低 |
 
 **决策**：嵌入对话（阶段 6），未来可升级为独立右侧面板。

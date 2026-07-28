@@ -1,20 +1,20 @@
 ## Why
 
-当前 yuan-platform 的 Agent 系统与 cherry-studio 的成熟 Agent 平台存在全方位功能差距：
+当前 yuan-platform 的 Agent 系统存在全方位功能差距：
 
-1. **Agent 管理层面**：现有 AgentManager 是简单列表（预置区+自定义区），缺少 cherry-studio 的 Tabs 分区、向导式创建、4-Tab 详细配置（Basic/Prompt/Tools/Advanced）、三模型分工（model/planModel/smallModel）、权限模式（permission_mode）、心跳配置等核心能力
-2. **Agent 概念层面**：现有系统用 allowedCallers（按 Feature 类型过滤）控制调用权限，而 cherry-studio 用统一的 Agent 概念 + disabledTools 黑名单 + callableAsSubagent 标志，更灵活直观
+1. **Agent 管理层面**：现有 AgentManager 是简单列表（预置区+自定义区），缺少 Tabs 分区、向导式创建、4-Tab 详细配置（Basic/Prompt/Tools/Advanced）、三模型分工（model/planModel/smallModel）、权限模式（permission_mode）、心跳配置等核心能力
+2. **Agent 概念层面**：现有系统用 allowedCallers（按 Feature 类型过滤）控制调用权限，而统一的 Agent 概念 + disabledTools 黑名单 + callableAsSubagent 标志更灵活直观
 3. **调度链路层面**：主聊天入口（SystemAiAgent）未注入子智能体调度能力，导致用户配置的 Agent 无法被触发；SubagentRegistry 存在启动竞态
-4. **执行体验层面**：子智能体执行为非流式聚合返回（无实时反馈），缺少 cherry-studio 的流式 token 输出、工具审批、中途打断（steer）、上下文压缩（compaction）等运行时能力
-5. **回显层面**：现有 SubagentBlock 仅单卡片展示，缺少 cherry-studio 的 30+ 工具渲染器、AgentExecutionTimeline 时间线、右侧面板（Files/Status/Trace/Flow）、产出物结构化展示等
+4. **执行体验层面**：子智能体执行为非流式聚合返回（无实时反馈），缺少流式 token 输出、工具审批、中途打断（steer）、上下文压缩（compaction）等运行时能力
+5. **回显层面**：现有 SubagentBlock 仅单卡片展示，缺少 30+ 工具渲染器、AgentExecutionTimeline 时间线、右侧面板（Files/Status/Trace/Flow）、产出物结构化展示等
 
-需要弃用现有 Agent 系统设计，参考 cherry-studio 的**完整功能清单**，用 yuan-platform 现有技术栈（nodeServer/knex/Mastra/antd/styled-components）重新实现，做到功能 1:1 对齐。
+需要弃用现有 Agent 系统设计，参考完整功能清单，用 yuan-platform 现有技术栈（nodeServer/knex/Mastra/antd/styled-components）重新实现，做到功能 1:1 对齐。
 
 ## What Changes
 
 ### 一、Agent 配置字段全面对齐（23 个字段）
 
-对齐 cherry-studio 的 `AgentBaseSchema` + `AgentConfigurationSchema` 完整字段集：
+对齐 `AgentBaseSchema` + `AgentConfigurationSchema` 完整字段集：
 
 **基础信息（Basic Tab）**：
 
@@ -31,7 +31,7 @@
 
 **工具配置（Tools Tab）**：
 
-- `disabledTools`（**BREAKING** 改为黑名单模式，空=全部启用，对齐 cherry-studio）
+- `disabledTools`（**BREAKING** 改为黑名单模式，空=全部启用）
 - `mcps`（MCP 服务列表，网格切换）
 - 工具分类展示（file/shell/search/context/orchestration/media）
 
@@ -44,12 +44,12 @@
 
 - `allowedCallers`（**BREAKING** 移除，由 `callableAsSubagent` 布尔替代）
 
-### 二、AgentManager UI 重构（参考 McpManager + cherry-studio AgentPage）
+### 二、AgentManager UI 重构（参考 McpManager）
 
 - **BREAKING** 重构为 Tabs 布局：用户 Agent Tab + 内置 Agent Tab（对齐 McpManager 模式）
 - 内置 Agent：可编辑（全字段），不可删除、不可禁用
 - 用户 Agent：完整 CRUD
-- 新增 Agent 编辑采用 **4-Tab 配置界面**（Basic / Prompt / Tools / Advanced），对齐 cherry-studio 的 AgentEditDialog
+- 新增 Agent 编辑采用 **4-Tab 配置界面**（Basic / Prompt / Tools / Advanced）
 - 搜索框 + 分类过滤栏
 - Agent 卡片显示：avatar、name、description、能力标签（callableAsSubagent/apiCallable）、模型信息
 
@@ -65,7 +65,7 @@
 - 子智能体执行改为**实时流式 token 输出**（SSE 通道，冒泡 streamEvent）
 - 支持工具调用实时展示（streaming 工具参数解析）
 
-### 五、回显组件全面重写（对齐 cherry-studio 30+ 工具渲染器）
+### 五、回显组件全面重写（对齐 30+ 工具渲染器）
 
 - **BREAKING** 重写 SubagentBlock 为 `AgentExecutionTimeline` 时间线视图
 - 新增工具渲染器（分阶段实现，核心优先）：

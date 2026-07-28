@@ -85,6 +85,9 @@ import AIStreamRouter from './stream';
 
 import * as LocalModelFunc from '../../server/ai/localModel';
 import * as FileProcessingFunc from '../../server/ai/fileProcessing';
+import * as WebSearchFunc from '../../server/ai/webSearch';
+import * as ScheduledTaskFunc from '../../server/ai/scheduledTask';
+import * as CodeCliFunc from '../../server/ai/codeCli';
 import {
   prewarmAgentSession as AIAgentSessionPrewarmFunc,
   closeAgentSessionWarm as AIAgentSessionCloseWarmFunc,
@@ -343,4 +346,31 @@ export default {
 
   // info 统一流式对话入口（根据 topicId 分流到 Agent Session 或 Edge AI）
   ...AIStreamRouter,
+
+  // info 联网搜索配置
+  [NodeIPCServerUrl.WebSearchGetConfig]: WebSearchFunc.getConfigHandler,
+  [NodeIPCServerUrl.WebSearchSaveConfig]: WebSearchFunc.saveConfigHandler,
+
+  // info 定时任务管理
+  [NodeIPCServerUrl.ScheduledTaskList]: ScheduledTaskFunc.listHandler,
+  [NodeIPCServerUrl.ScheduledTaskCreate]: ScheduledTaskFunc.createHandler,
+  [NodeIPCServerUrl.ScheduledTaskUpdate]: ScheduledTaskFunc.updateHandler,
+  [NodeIPCServerUrl.ScheduledTaskDelete]: ScheduledTaskFunc.deleteHandler,
+  [NodeIPCServerUrl.ScheduledTaskToggle]: ScheduledTaskFunc.toggleHandler,
+  [NodeIPCServerUrl.ScheduledTaskTrigger]: ScheduledTaskFunc.triggerHandler,
+
+  // info 编码 CLI 配置管理
+  [NodeIPCServerUrl.CodeCliGetConfig]: CodeCliFunc.getConfigHandler,
+  [NodeIPCServerUrl.CodeCliSaveConfig]: CodeCliFunc.saveConfigHandler,
+  [NodeIPCServerUrl.CodeCliInstallTool]: CodeCliFunc.installToolHandler,
+  [NodeIPCServerUrl.CodeCliRemoveTool]: CodeCliFunc.removeToolHandler,
+  // info 编码 CLI 启动管理
+  [NodeIPCServerUrl.CodeCliLaunchTool]: CodeCliFunc.launchToolHandler,
+  [NodeIPCServerUrl.CodeCliGetAvailableTerminals]: CodeCliFunc.getAvailableTerminalsHandler,
+  // info 编码 CLI Provider 配置解析
+  [NodeIPCServerUrl.CodeCliResolveProvider]: CodeCliFunc.resolveProviderHandler,
+  // info 编码 CLI 配置文件写入
+  [NodeIPCServerUrl.CodeCliWriteConfigFiles]: CodeCliFunc.writeConfigFilesHandler,
+  // info 编码 CLI 版本检测
+  [NodeIPCServerUrl.CodeCliCheckVersion]: CodeCliFunc.checkVersionHandler,
 };

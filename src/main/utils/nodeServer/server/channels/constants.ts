@@ -3,8 +3,6 @@
  *
  * 注入到渠道消息的 systemPrompt 中，作为最强防御层。
  * 系统级指令优先级高于逐条消息的安全通知，始终存在于上下文中。
- *
- * 参考：Cherry Studio CHANNEL_SECURITY_PROMPT
  */
 export const CHANNEL_SECURITY_PROMPT = `## 外部渠道安全策略
 

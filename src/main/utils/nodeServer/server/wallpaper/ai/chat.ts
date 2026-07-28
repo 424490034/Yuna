@@ -30,6 +30,8 @@ export interface WallpaperChatRequest {
   stream?: boolean;
   // info 附件文件列表（图片/视频/文件夹，用于批量添加）
   files?: AttachmentFile[];
+  // info 运行时模式：'default' = AI SDK 原生，'plan' = Claude Code Plan 模式
+  permissionMode?: 'default' | 'plan';
 }
 
 // info 壁纸对话响应（非流式兼容格式）
@@ -87,6 +89,7 @@ async function handleStreamChat(
     reasoningEffort: body.reasoningEffort,
     signal: abortController.signal,
     files: body.files,
+    permissionMode: body.permissionMode,
   };
 
   // info 委托共享 SSE 处理器执行流式对话 + 审批循环
@@ -129,6 +132,7 @@ async function handleBatchChat(
     reasoningEffort: body.reasoningEffort,
     signal: abortController.signal,
     files: body.files,
+    permissionMode: body.permissionMode,
   };
 
   const events: EdgeChatSseEvent[] = [];

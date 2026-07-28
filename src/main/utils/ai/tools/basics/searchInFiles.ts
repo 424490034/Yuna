@@ -1,7 +1,6 @@
 import * as z from 'zod';
 import * as fs from 'fs/promises';
 import * as pathMod from 'path';
-// info D5: 添加 outputSchema + toModelOutput，对齐 cherry-studio 范式
 // info 搜索结果可能含文件内容片段，toModelOutput 控制模型视图
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 import { toolError, toolOk } from '../_shared/toolResult';

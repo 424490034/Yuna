@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+﻿import React, { useCallback, useRef, useState } from 'react';
 import { useDesktopMenuConfigContext } from '../providers/useMenuConfig';
 import { Content } from './Content';
 import styled from 'styled-components';
@@ -40,12 +40,13 @@ export const Body = () => {
   const activeSessionIdRef = useRef<string>('default');
   // info buildParams 用 useCallback 稳定身份，避免 sendMessage 每渲染重建
   const buildParams = useCallback(
-    (message: string, modelId?: string, files?: FileUIPart[]): WallpaperChatRequest => ({
+    (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>): WallpaperChatRequest => ({
       message,
       conversationId: activeSessionIdRef.current,
       modelId,
       stream: true,
       ...(files?.length ? { files } : {}),
+      ...(capabilities?.permissionMode ? { permissionMode: capabilities.permissionMode as 'default' | 'plan' } : {}),
     }),
     [],
   );

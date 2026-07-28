@@ -1,6 +1,5 @@
 import * as z from 'zod';
 import * as fs from 'fs/promises';
-// info D5: 添加 outputSchema + toModelOutput，对齐 cherry-studio 范式
 // info 目录创建结果不含敏感信息，toModelOutput 主要用于结构化和错误降级
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 import { toolError, toolOk } from '../_shared/toolResult';

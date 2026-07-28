@@ -1,8 +1,8 @@
 ## Why
 
-yuan-platform 目前缺少完整的 Claude Code Plan 模式。现有的 ToolPolicySnapshot 虽已支持 `plan` 权限模式（只读工具自动通过、写操作需审批），但缺少 Claude Agent SDK 原生运行时。自行实现 Plan 模式效果难以保证，应直接复用 cherry-studio 已验证的架构：**双运行时并行** — Vercel AI SDK 运行时保留，新增 Claude Agent SDK 运行时专门处理 Plan 模式。
+yuan-platform 目前缺少完整的 Claude Code Plan 模式。现有的 ToolPolicySnapshot 虽已支持 `plan` 权限模式（只读工具自动通过、写操作需审批），但缺少 Claude Agent SDK 原生运行时。自行实现 Plan 模式效果难以保证，应直接复用已验证的架构：**双运行时并行** — Vercel AI SDK 运行时保留，新增 Claude Agent SDK 运行时专门处理 Plan 模式。
 
-同时，Claude Agent SDK 使用 Anthropic Messages API 协议，无法直接调用 OpenAI 协议的三方模型。需要同步 cherry-studio 的 **ApiGatewayService** — 本地协议网关，将 Anthropic/OpenAI/Gemini 协议互转，确保 SDK 能通过任何协议访问模型。
+同时，Claude Agent SDK 使用 Anthropic Messages API 协议，无法直接调用 OpenAI 协议的三方模型。需要同步 **ApiGatewayService** 协议网关 — 本地协议网关，将 Anthropic/OpenAI/Gemini 协议互转，确保 SDK 能通过任何协议访问模型。
 
 ## What Changes
 

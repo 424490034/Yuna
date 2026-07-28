@@ -1,4 +1,4 @@
-// info 壁纸 AI SSE 流式对话 — 类型定义与 fetch 函数
+﻿// info 壁纸 AI SSE 流式对话 — 类型定义与 fetch 函数
 // info 从 wallpaper.ts 拆分，保持主文件 ≤250 行
 
 import { NodeIPCServerUrl } from '../../consts/request';
@@ -25,6 +25,8 @@ export interface WallpaperChatRequest {
   stream?: boolean;
   // info 附件文件列表（图片/视频/文件夹，用于批量添加）
   files?: AttachmentFile[];
+  // info 运行时模式：'default' = AI SDK 原生，'plan' = Claude Code Plan 模式
+  permissionMode?: 'default' | 'plan';
 }
 
 // info 壁纸 SSE 事件（与终端同构，复用同一联合类型结构）

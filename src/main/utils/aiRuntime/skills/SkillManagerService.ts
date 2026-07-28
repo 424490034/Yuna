@@ -4,6 +4,7 @@
 
 import { loadOpenClawSkills } from '../core/skillLoader';
 import { SkillManagerStore } from '../../nodeServer/store/ai/skillManager';
+import { SkillService } from './SkillService';
 import { ClawHubService } from '../../openclaw/gateway/clawhub';
 import { aiLogger } from '../../logger';
 import type { SkillManagerSkill, SkillManagerListResponse } from './types';
@@ -94,6 +95,8 @@ export async function getSkillInheritOpenclaw(): Promise<boolean> {
 // info 设置继承开关
 export async function setSkillInheritOpenclaw(inherit: boolean): Promise<void> {
   await SkillManagerStore.setInherit(inherit);
+  // info 同步内置 skills 到 SkillStore（影响模型查询）
+  await SkillService.syncBundledSkills(inherit);
 }
 
 // info 设置单个 Skill 的本地启用/禁用偏好

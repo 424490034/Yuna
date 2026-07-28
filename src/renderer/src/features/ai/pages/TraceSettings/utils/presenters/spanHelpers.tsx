@@ -1,6 +1,4 @@
 // info Span presenter 共享辅助函数
-// info 对齐 cherry-studio spanPresenters.tsx 中的辅助函数部分
-// info 差异：去掉 parseUniqueModelId / SPAN_NAME_TURN 等外部依赖，本地定义
 import type { SpanEntity } from '../../../../../../../../main/utils/aiRuntime/observability';
 import type { TraceNode } from '../../types/traceNode';
 import type { SpanDetailRow, SpanTab, Translate } from './types';
@@ -43,11 +41,16 @@ export function rawData(node: TraceNode) {
 /** 判断是否为真实模型调用 span — 通过 model 属性检测，而非 trace.modelName 继承值 */
 export function hasModelAttribute(node: TraceNode): boolean {
   const a = attrsOf(node);
-  return Boolean(a['cs.model_id'] || a['ai.model.id'] || a['gen_ai.request.model']);
+  return Boolean(
+    a['cs.model_id'] || a['ai.model.id'] || a['gen_ai.request.model'],
+  );
 }
 
 /** 模型行 — 简化版，仅显示模型名（无 ModelAvatar 头像） */
-export function modelRow(node: TraceNode, t: Translate): SpanDetailRow | undefined {
+export function modelRow(
+  node: TraceNode,
+  t: Translate,
+): SpanDetailRow | undefined {
   const model = resolveSpanModel(node);
   if (!model) return undefined;
   return {
@@ -61,7 +64,8 @@ export function resolveSpanModel(
   node: TraceNode,
 ): { id: string; name: string; providerId?: string } | undefined {
   const attrs = attrsOf(node);
-  const name = node.modelName ?? str(attrs.modelName) ?? str(attrs['ai.model.id']);
+  const name =
+    node.modelName ?? str(attrs.modelName) ?? str(attrs['ai.model.id']);
   if (!name) return undefined;
   // info AI SDK provider spans 携带 ai.model.provider / ai.model.id
   return {
@@ -97,9 +101,21 @@ export function getSpanInputs(node: TraceNode) {
     attrs.user_prompt ??
     attrs.tool_input ??
     attrs.tool_parameters ??
-    getEventValue(node, ['user_prompt', 'claude_code.user_prompt'], ['prompt', 'log.body']) ??
-    getEventValue(node, ['api_request_body', 'claude_code.api_request_body'], ['body', 'body_ref']) ??
-    getEventValue(node, ['tool.output'], ['input', 'tool_input', 'tool.input']) ??
+    getEventValue(
+      node,
+      ['user_prompt', 'claude_code.user_prompt'],
+      ['prompt', 'log.body'],
+    ) ??
+    getEventValue(
+      node,
+      ['api_request_body', 'claude_code.api_request_body'],
+      ['body', 'body_ref'],
+    ) ??
+    getEventValue(
+      node,
+      ['tool.output'],
+      ['input', 'tool_input', 'tool.input'],
+    ) ??
     pickAttributes(attrs, [
       'new_context',
       'system_prompt_preview',
@@ -126,9 +142,21 @@ export function getSpanOutputs(node: TraceNode) {
     attrs.outputs ??
     attrs['response.model_output'] ??
     attrs.model_output ??
-    getEventValue(node, ['api_response_body', 'claude_code.api_response_body'], ['body', 'body_ref']) ??
-    getEventValue(node, ['tool.output'], ['output', 'tool_output', 'tool.output', 'result']) ??
-    getEventValue(node, ['tool_result', 'claude_code.tool_result'], ['tool_result', 'result', 'log.body']) ??
+    getEventValue(
+      node,
+      ['api_response_body', 'claude_code.api_response_body'],
+      ['body', 'body_ref'],
+    ) ??
+    getEventValue(
+      node,
+      ['tool.output'],
+      ['output', 'tool_output', 'tool.output', 'result'],
+    ) ??
+    getEventValue(
+      node,
+      ['tool_result', 'claude_code.tool_result'],
+      ['tool_result', 'result', 'log.body'],
+    ) ??
     pickAttributes(attrs, [
       'request_id',
       'gen_ai.response.id',
@@ -178,7 +206,11 @@ export function pickAttributes(
 }
 
 /** Token 详情子字段读取 — 如 prompt_tokens_details.cached_tokens */
-export function getTokenDetail(usage: unknown, detailsKey: string, tokenKey: string): number | undefined {
+export function getTokenDetail(
+  usage: unknown,
+  detailsKey: string,
+  tokenKey: string,
+): number | undefined {
   if (!usage || typeof usage !== 'object') return undefined;
   const details = (usage as Record<string, unknown>)[detailsKey];
   if (!details || typeof details !== 'object') return undefined;

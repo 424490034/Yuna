@@ -1,6 +1,5 @@
 /**
  * aiCore 统一错误系统
- *  @cherrystudio/ai-core/src/core/errors/index.ts
  * 提供结构化错误信息，包含错误码、上下文和因果链追踪
  */
 

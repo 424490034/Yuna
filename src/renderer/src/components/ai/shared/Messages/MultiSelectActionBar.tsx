@@ -2,10 +2,12 @@
  * MultiSelectActionBar — 多选模式底部操作栏。
  *
  * 当 isMultiSelectMode === true 时固定在消息列表底部，
- * 显示"已选 N 条" + "删除选中" + "取消"，对齐 cherry-studio MultiSelectActionBar。
+ * 显示"已选 N 条" + "删除选中" + "取消"。
+ * 删除操作前弹出确认弹窗（antd Modal.confirm）。
  */
 
 import React, { useCallback } from 'react';
+import { Modal } from 'antd';
 import styled from 'styled-components';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
@@ -91,10 +93,21 @@ export function MultiSelectActionBar({
   onSaveSelected,
   onCopySelected,
 }: MultiSelectActionBarProps): JSX.Element {
-  // info 删除处理
+  // info 删除处理 — 先弹出确认弹窗
   const handleDelete = useCallback(() => {
     if (selectedCount === 0) return;
-    onDelete();
+
+    Modal.confirm({
+      title: '确认删除',
+      content: `确定要删除选中的 ${selectedCount} 条消息吗？此操作不可撤销。`,
+      okButtonProps: { danger: true },
+      okText: '删除',
+      cancelText: '取消',
+      centered: true,
+      onOk: () => {
+        onDelete();
+      },
+    });
   }, [selectedCount, onDelete]);
 
   return (

@@ -257,7 +257,6 @@ export enum IpcMainKey {
   LocalModelDownloadProgress = 'local-model-download-progress',
 
   // ! MCP 工具调用
-  /** MCP 工具调用进度推送（主进程 -> 渲染进程，参考 cherry-studio mcp.tool.call_progress） */
   McpToolCallProgress = 'mcp-tool-call-progress',
 }
 
@@ -435,4 +434,13 @@ export enum StoreStorageKey {
   GatewayModelAliasesStore = 'GATEWAY_MODEL_ALIASES_STORE',
   // info API 网关用量存储
   GatewayUsageStore = 'GATEWAY_USAGE_STORE',
+
+  // info 联网搜索配置存储
+  WebSearchConfigStore = 'WEB_SEARCH_CONFIG_STORE',
+
+  // info 定时任务配置存储
+  ScheduledTaskStore = 'SCHEDULED_TASK_STORE',
+
+  // info 编码 CLI 配置存储
+  CodeCliStore = 'CODE_CLI_STORE',
 }

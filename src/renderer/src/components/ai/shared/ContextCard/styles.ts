@@ -1,7 +1,7 @@
 import styled from 'styled-components';
 import { FontSize } from '../../../../styles/FontSize';
 
-// info 上下文卡片容器 — 参考 cherry-studio card 样式
+// info 上下文卡片容器
 export const CardWrapper = styled.div`
   display: flex;
   align-items: flex-start;

@@ -5,7 +5,7 @@
 1. **页面空间被非核心内容挤压**：McpManager 顶部的 `ShareAlertContainer`、SkillManager 顶部的 `InheritCard` 以整行玻璃卡片形式占据显著高度，导致真正需要展示的列表/卡片网格被大范围压缩。
 2. **暗色主题切换影响范围超出预期**：`OperatingFloor` 引入 antd 主题切换后，其他页面组件颜色也发生变动。根因是 `OpenClawThemeProvider` 的 `TokenSync` 将 CSS 变量同步到 `document.documentElement`/`document.body`，造成全局污染；需要把主题影响范围收敛到 `components/ai/shared` 局部。
 
-本次变更在现有 antd + styled-components 技术栈内，借鉴 cherry-studio 的紧凑布局理念，统一三个管理页的 Glassmorphism Floating 风格，并修复主题泄漏。
+本次变更在现有 antd + styled-components 技术栈内，借鉴紧凑布局理念，统一三个管理页的 Glassmorphism Floating 风格，并修复主题泄漏。
 
 ## What Changes
 

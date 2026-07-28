@@ -214,7 +214,7 @@ type McpMode = 'auto' | 'manual' | 'disabled';
 
 ### 决策 5: DXT/MCPB 包导入
 
-参考 cherry-studio 的 McpPackageService，在 ImportConfigModal 中增加 ZIP 包上传支持，解析 manifest.json 并创建 MCP 服务器配置。
+在 ImportConfigModal 中增加 ZIP 包上传支持，解析 manifest.json 并创建 MCP 服务器配置。
 
 ## 三、非目标
 

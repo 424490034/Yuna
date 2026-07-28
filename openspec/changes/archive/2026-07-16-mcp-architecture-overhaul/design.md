@@ -16,7 +16,7 @@ McpManager（单页面）
     └── McpServerFormModal（新增/编辑）
 ```
 
-**不采用路由分离**：Cherry Studio 用 TanStack Router 二级导航，yuan-platform 无此路由基础设施，改用 antd Tabs 实现同等效果。
+**不采用路由分离**：改用 antd Tabs 实现同等效果。
 
 ### 2. 数据模型扩展
 

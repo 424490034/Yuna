@@ -1,5 +1,4 @@
 // info V2ChatContent — 新架构编排组件（精简版，接口兼容旧 AiChatPanelProps）
-// info 对标 cherry-studio V2ChatContent，将 F18-F30 全部成果整合为单一入口
 // info 外部 Props 与旧 AiChatPanelProps 兼容，内部使用 Messages + Inputbar + Context 体系
 // info 操作回调通过 XBubbleFooterActionContext 传递，在 V2ChatContent 层将 V2ChatOverrides 映射为 XBubbleFooterActions
 
@@ -59,11 +58,12 @@ export interface V2ChatContentProps {
   knowledgeBaseOptions?: Array<{ id: number; name: string }>;
   // info 知识库选中变化回调
   onKnowledgeBaseIdsChange?: (ids: number[]) => void;
+  // info 是否显示运行时模式切换按钮（默认 true，Edge 等场景传 false 隐藏）
+  showPermissionModeToggle?: boolean;
 }
 
 // info V2ChatContent 内部布局 — 跟随主题动态切换深浅色
 // info 通过 CSS 变量 + useAiSharedThemeContext 实现，避免硬编码深色背景导致割裂
-// info 参考 cherry-studio 设计系统：--color-background → --cs-background 语义层
 const V2Layout = styled.div`
   display: flex;
   flex-direction: column;
@@ -81,7 +81,7 @@ const MessageArea = styled.div`
   min-height: 0;
 `;
 
-// info 输入区域（固定在底部，theme-aware 背景色，参考 cherry-studio bg-card 语义）
+// info 输入区域（固定在底部，theme-aware 背景色）
 const InputArea = styled.div`
   flex-shrink: 0;
   background: var(--card);
@@ -118,7 +118,7 @@ const ErrorBanner = styled.div`
 const USE_V2_CHAT = typeof process === 'undefined' || process.env?.['USE_V2_CHAT'] !== 'false';
 
 export function V2ChatContent(props: V2ChatContentProps): JSX.Element {
-  const { config, messages: oldMessages, isStreaming, error, onSendMessage, onStopGeneration, topicId, messagesEndpoint, onDeleteMessage, knowledgeBaseIds, knowledgeBaseOptions, onKnowledgeBaseIdsChange } = props;
+  const { config, messages: oldMessages, isStreaming, error, onSendMessage, onStopGeneration, topicId, messagesEndpoint, onDeleteMessage, knowledgeBaseIds, knowledgeBaseOptions, onKnowledgeBaseIdsChange, showPermissionModeToggle } = props;
 
   // info 话题 ID（默认从 config 提取或使用时间戳占位符，用 useMemo 稳定引用）
   const topic = useMemo(() => topicId ?? `chat-${Date.now()}`, [topicId]);
@@ -145,6 +145,7 @@ export function V2ChatContent(props: V2ChatContentProps): JSX.Element {
             knowledgeBaseIds={knowledgeBaseIds}
             knowledgeBaseOptions={knowledgeBaseOptions}
             onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
+            showPermissionModeToggle={showPermissionModeToggle}
           />
         </TranslationOverlaySetterProvider>
       </ChatContextProvider>
@@ -171,6 +172,8 @@ interface V2ChatContentInnerProps {
   knowledgeBaseOptions?: Array<{ id: number; name: string }>;
   // info 知识库选中变化回调
   onKnowledgeBaseIdsChange?: (ids: number[]) => void;
+  // info 是否显示运行时模式切换按钮
+  showPermissionModeToggle?: boolean;
 }
 
 /**
@@ -191,6 +194,7 @@ function V2ChatContentInner({
   knowledgeBaseIds,
   knowledgeBaseOptions,
   onKnowledgeBaseIdsChange,
+  showPermissionModeToggle,
 }: V2ChatContentInnerProps): JSX.Element {
 
   // info 查找最后一条 assistant 消息 ID，仅将其标记为 pending（避免所有旧消息隐藏）
@@ -221,8 +225,7 @@ function V2ChatContentInner({
         if (toolParts && toolParts.length > 0) {
           parts.push(...toolParts);
         }
-        // info 用户消息附件 → FilePart（对标 cherry-studio，历史消息附件展示）
-        // info 兼容 FileUIPart（data base64 + path 本地路径）和 AttachedFileInfo（path 必填）
+        // info 用户消息附件 → FilePart（兼容 FileUIPart 和 AttachedFileInfo）
         if (m.role === 'user' && m.files && m.files.length > 0) {
           m.files.forEach((f) => {
             // info 优先 base64 data（剪贴板粘贴），否则本地路径转 file:// URL
@@ -370,7 +373,7 @@ function V2ChatContentInner({
   // info 发送消息处理 — 适配 SendMessagePayload（文本 + 附件 + 能力标记）
   const handleSendMessage = useCallback(
     async (payload: SendMessagePayload) => {
-      const { text, files, webSearch, thinking, knowledgeBaseIds } = payload;
+      const { text, files, webSearch, thinking, knowledgeBaseIds, permissionMode } = payload;
 
       // info 乐观追加用户消息到 SWR 缓存
       const optimisticId = `opt-${Date.now()}`;
@@ -405,19 +408,16 @@ function V2ChatContentInner({
       };
       await addOptimisticMessage(optimisticMsg);
 
-      // info F29: capabilityBody 透传（webSearch / thinking / files / knowledgeBaseIds）
+      // info F29: capabilityBody 透传（webSearch / thinking / files / knowledgeBaseIds / permissionMode）
       // info 始终传递 selectedModelId，确保后端正确解析模型和对应 Provider
-      if (webSearch || thinking || (files && files.length > 0) || (knowledgeBaseIds && knowledgeBaseIds.length > 0)) {
-        const capabilities: Record<string, unknown> = {};
-        if (webSearch) capabilities.webSearch = true;
-        if (thinking) capabilities.thinking = true;
-        if (files && files.length > 0) capabilities.files = files;
-        if (knowledgeBaseIds && knowledgeBaseIds.length > 0) capabilities.knowledgeBaseIds = knowledgeBaseIds;
-        // info 通过 body 传递能力标记，而非嵌入 modelId（避免污染模型 ID 匹配）
-        onSendMessage(text, config.sender.selectedModelId, capabilities);
-      } else {
-        onSendMessage(text, config.sender.selectedModelId);
-      }
+      const capabilities: Record<string, unknown> = {};
+      if (webSearch) capabilities.webSearch = true;
+      if (thinking) capabilities.thinking = true;
+      if (files && files.length > 0) capabilities.files = files;
+      if (knowledgeBaseIds && knowledgeBaseIds.length > 0) capabilities.knowledgeBaseIds = knowledgeBaseIds;
+      if (permissionMode) capabilities.permissionMode = permissionMode;
+      // info 通过 body 传递能力标记，而非嵌入 modelId（避免污染模型 ID 匹配）
+      onSendMessage(text, config.sender.selectedModelId, Object.keys(capabilities).length > 0 ? capabilities : undefined);
     },
     [onSendMessage, addOptimisticMessage, config.sender.selectedModelId],
   );
@@ -520,6 +520,7 @@ function V2ChatContentInner({
                   knowledgeBaseIds={knowledgeBaseIds}
                   knowledgeBaseOptions={knowledgeBaseOptions}
                   onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
+                  showPermissionModeToggle={showPermissionModeToggle}
                 />
               </InputArea>
             </V2Layout>

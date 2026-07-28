@@ -1,7 +1,7 @@
 /**
  * MessageEditor — 消息内联编辑组件。
  *
- * 对齐 cherry-studio MessageEditor，提供 TextArea 编辑 + 取消/保存/保存并重发。
+ * 提供 TextArea 编辑 + 取消/保存/保存并重发。
  * 仅对 user 角色消息开放编辑。
  */
 

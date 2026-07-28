@@ -1,4 +1,4 @@
-# 知识库对标 Cherry Studio — 技术设计
+# 知识库对标参考实现 — 技术设计
 
 ## 一、三层架构决策
 
@@ -47,7 +47,7 @@
 原因：
 - 当前方案全表扫描 + JS 余弦相似度，知识库数据量大时性能极差
 - 新建索引存储不影响现有 `AIKnowledgeChunk` 表
-- 类似 Cherry Studio 的 `index.sqlite` 设计
+- 类似参考实现的 `index.sqlite` 设计
 
 实现：
 ```

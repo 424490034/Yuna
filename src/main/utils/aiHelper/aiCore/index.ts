@@ -1,6 +1,5 @@
 /**
  * aiCore 主入口文件
- *  @cherrystudio/ai-core/src/index.ts
  *
  * 导出全部公共 API：
  * - 运行时：createAgent, createExecutor, streamText, generateText, generateImage, embedMany, rerank

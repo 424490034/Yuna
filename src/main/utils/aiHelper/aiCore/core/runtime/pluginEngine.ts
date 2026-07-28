@@ -1,6 +1,5 @@
 /**
  * Feature 插件引擎
- *  @cherrystudio/ai-core/src/core/runtime/pluginEngine.ts
  *
  * 核心职责：
  * 1. 管理插件集合

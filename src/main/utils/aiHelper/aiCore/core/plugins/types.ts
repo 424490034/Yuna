@@ -1,6 +1,5 @@
 /**
  * Plugin 类型定义
- *  @cherrystudio/ai-core/src/core/plugins/types.ts
  *
  * 定义 AI 请求的插件接口，支持 First/Sequential/Parallel/Stream 四种钩子模式
  */

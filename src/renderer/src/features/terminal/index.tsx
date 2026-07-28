@@ -1,4 +1,4 @@
-import React, {
+﻿import React, {
   useCallback,
   useEffect,
   useMemo,
@@ -120,10 +120,11 @@ export const WnTerminal = () => {
     featureType: 'terminal',
     sessionKey,
     apiCall: fetchTerminalAiStream,
-    buildParams: (message, modelId?, files?): TerminalChatRequest => ({
+    buildParams: (message, modelId?, files?, capabilities?): TerminalChatRequest => ({
       message, terminalOutput: getTerminalOutput(), terminalKey, terminalType: 'terminal' as const,
       cwd, terminalTitle, conversationId: activeSessionIdRef.current, modelId, stream: true, mode: aiMode,
       ...(files?.length ? { files } : {}),
+      ...(capabilities?.permissionMode ? { permissionMode: capabilities.permissionMode as 'default' | 'plan' } : {}),
     }),
     onUnlockInput: unlockAllTerminals,
   });

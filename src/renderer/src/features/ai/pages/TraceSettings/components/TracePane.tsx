@@ -1,5 +1,4 @@
 // info TracePane — TracePage 的薄包装，作为右侧面板容器
-// info 对齐 cherry-studio TracePane.tsx
 import React from 'react';
 import styled from 'styled-components';
 import { TracePage } from './TracePage';

@@ -18,6 +18,8 @@ import { AsyncQueue } from '../core/stream/AsyncQueue';
 import { runWithToolExecStreamContext } from '../../ai/utils/interaction';
 import { resolveRuntimeConfigForAccount } from '../core/resolveAIAssistantRuntimeConfig';
 import { createSpawnSubagentTool } from '../../../ai/tools/builtins/SpawnSubagentTool';
+import { ClaudeCodeAgent } from '../runtimes/claudeCode/ClaudeCodeAgent';
+import { deriveRouteFacts } from '../runtimes/claudeCode/settingsBuilder';
 import { aiLogger } from '../../logger';
 import type { PersistentMessage } from '../core/session/types';
 import {
@@ -165,6 +167,48 @@ export function createFeatureAgent(
       const streamManager = getStreamManager();
       streamManager.createExecution(conversationId, 'default');
       streamManager.updateStatus(conversationId, 'streaming');
+
+      // info P0-P: Plan 模式路由 — 当 permissionMode === 'plan' 时经由 ClaudeCodeAgent 处理
+      if (params.permissionMode === 'plan') {
+        const claudeCodeAgent = new ClaudeCodeAgent();
+        const runtimeConfigOverride = params.modelId
+          ? await resolveRuntimeConfigForAccount(params.modelId)
+          : undefined;
+        const result = await claudeCodeAgent.streamChat({
+          userMessage: params.message,
+          systemPrompt: '',
+          sessionSettings: {
+            cwd: process.cwd(),
+            permissionMode: 'plan',
+            routeFacts: deriveRouteFacts({
+              baseUrl: runtimeConfigOverride?.baseUrl,
+              apiKey: runtimeConfigOverride?.apiKey,
+              model: runtimeConfigOverride?.modelId,
+            }),
+          },
+          override: {
+            model: runtimeConfigOverride?.modelId,
+            baseUrl: runtimeConfigOverride?.baseUrl,
+            apiKey: runtimeConfigOverride?.apiKey,
+          },
+          abortSignal: params.signal,
+        });
+        const reader = result.streamResult.getReader();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.type === 'text-delta') {
+              yield { type: 'text-delta' as const, content: value.delta };
+            }
+          }
+        } finally {
+          reader.releaseLock();
+        }
+        yield { type: 'done' as const, finishReason: 'stop' };
+        streamManager.updateStatus(conversationId, 'done');
+        return;
+      }
 
       // info AsyncQueue：ALS.run 内 push 事件，generator yield* 消费（保持流式）
       const queue = new AsyncQueue<EdgeChatSseEvent>();

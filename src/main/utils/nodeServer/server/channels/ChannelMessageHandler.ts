@@ -56,7 +56,6 @@ type PendingBatch = {
  * info 渠道消息处理器
  *
  * 负责消息批处理、命令处理、会话追踪、流式响应、安全包装。
- * 参考：Cherry Studio ChannelMessageHandler
  */
 export class ChannelMessageHandler {
   private static instance: ChannelMessageHandler | null = null;
@@ -251,7 +250,6 @@ export class ChannelMessageHandler {
 
   /**
    * info 处理斜杠命令
-   * 参考：Cherry Studio ChannelMessageHandler.handleCommand
    */
   async handleCommand(
     adapter: ChannelAdapter,

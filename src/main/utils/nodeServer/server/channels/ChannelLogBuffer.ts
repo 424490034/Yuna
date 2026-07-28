@@ -4,7 +4,6 @@ import type { ChannelLogEntry } from './types';
  * info 渠道日志环形缓冲区
  *
  * 轻量级环形缓冲区，用于按渠道存储日志条目。
- * 参考：Cherry Studio ChannelLogBuffer
  */
 export class ChannelLogBuffer {
   // info 最大条目数

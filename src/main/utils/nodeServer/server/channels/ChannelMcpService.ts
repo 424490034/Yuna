@@ -3,8 +3,6 @@
  *
  * 负责在渠道消息处理前，确保 Agent 配置的 MCP 服务器已连接。
  * MCP 工具通过 McpToolAdapter 注册到 ToolRegistry，AiRuntimeCore 自动发现。
- *
- * 参考：Cherry Studio buildMcpServers (settingsBuilder.ts)
  */
 
 import { aiLogger } from '../../../logger';

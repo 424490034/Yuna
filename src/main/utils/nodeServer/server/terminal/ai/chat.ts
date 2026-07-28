@@ -46,6 +46,8 @@ export interface TerminalChatRequest {
   agentId?: string;
   // info 附件文件列表（优先 path 本地路径；无路径时回退 data base64，与渲染端 FileUIPart 同构）
   files?: AttachmentFile[];
+  // info 运行时模式：'default' = AI SDK 原生，'plan' = Claude Code Plan 模式
+  permissionMode?: 'default' | 'plan';
 }
 
 // info 终端 AI 对话响应（非流式兼容格式）
@@ -129,6 +131,7 @@ async function handleStreamChat(
     mode: body.mode,
     maxSteps: body.maxSteps,
     files: body.files,
+    permissionMode: body.permissionMode,
   };
 
   // info 委托共享 SSE 处理器执行流式对话 + 审批循环
@@ -176,6 +179,7 @@ async function handleBatchChat(
     mode: body.mode,
     maxSteps: body.maxSteps,
     files: body.files,
+    permissionMode: body.permissionMode,
   };
 
   const events: EdgeChatSseEvent[] = [];

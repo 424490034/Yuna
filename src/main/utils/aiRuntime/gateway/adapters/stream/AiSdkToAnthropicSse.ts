@@ -90,7 +90,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
       output_tokens_details: NULL_OUTPUT_TOKENS_DETAILS,
       server_tool_use: null,
       service_tier: NULL_SERVICE_TIER
-    }
+    } as Usage & Record<string, unknown>
 
     const message: Message = {
       id: this.state.messageId,
@@ -103,7 +103,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
       stop_sequence: null,
       stop_details: NULL_STOP_DETAILS,
       usage
-    }
+    } as Message & Record<string, unknown>
 
     const event: RawMessageStartEvent = {
       type: 'message_start',
@@ -449,7 +449,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
       cache_read_input_tokens: null,
       output_tokens_details: NULL_OUTPUT_TOKENS_DETAILS,
       server_tool_use: null
-    }
+    } as MessageDeltaUsage & Record<string, unknown>
 
     const messageDeltaEvent: RawMessageDeltaEvent = {
       type: 'message_delta',
@@ -458,7 +458,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
         stop_reason: (this.state.stopReason as StopReason) || 'end_turn',
         stop_sequence: null,
         stop_details: NULL_STOP_DETAILS
-      },
+      } as RawMessageDeltaEvent['delta'] & Record<string, unknown>,
       usage
     }
 
@@ -529,8 +529,8 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
         output_tokens_details: NULL_OUTPUT_TOKENS_DETAILS,
         server_tool_use: null,
         service_tier: NULL_SERVICE_TIER
-      }
-    }
+      } as Usage & Record<string, unknown>
+    } as Message & Record<string, unknown>
   }
 }
 

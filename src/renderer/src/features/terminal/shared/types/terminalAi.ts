@@ -1,4 +1,4 @@
-// info 终端 AI 面板前端类型定义
+﻿// info 终端 AI 面板前端类型定义
 
 // info 终端 AI 对话请求参数
 export interface TerminalChatRequest {
@@ -30,6 +30,8 @@ export interface TerminalChatRequest {
   stream?: boolean;
   // info 工作模式（resident 常驻 / claude Claude Code / opencode OpenCode）
   mode?: 'resident' | 'claude' | 'opencode';
+  // info 运行时模式：'default' = AI SDK 原生，'plan' = Claude Code Plan 模式
+  permissionMode?: 'default' | 'plan';
 }
 
 // info 终端 AI SSE 事件

@@ -1,5 +1,4 @@
 // info 模型参数 Feature
-// info 同步自 cherry-studio src/main/ai/runtime/aiSdk/params/features/modelParams.ts
 // info 注入 temperature / topP / maxOutputTokens 到请求参数
 // info enforce = 'pre' 确保基础参数先写入，后续 Feature 可在此基础上修改
 // info 第四轮同步：使用 modelParameters.ts 的能力感知函数，替换简单透传

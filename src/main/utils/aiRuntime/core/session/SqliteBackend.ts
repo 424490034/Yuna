@@ -349,6 +349,12 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
     return row ? this.rowToMessage(row) : null;
   }
 
+  // info 删除消息（物理删除）
+  async deleteMessage(messageId: string): Promise<void> {
+    await this.ensureTables();
+    await this.deleteSql({ name: MESSAGE_TABLE, where: ['id', messageId] });
+  }
+
   // info 列出消息（按 topicId 过滤，可选 parentId 过滤，按 createdAt 升序）
   async listMessages(
     topicId: string,

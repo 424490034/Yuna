@@ -1,6 +1,5 @@
 // info SiblingsContext — 多模型节点 Context
 // info 管理 siblingsMap（同 siblingsGroupId 的消息映射）和 activeNode 切换
-// info 对标 cherry-studio 的 SiblingsProvider
 
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import type { YuanUIMessage } from '../types/message';

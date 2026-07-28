@@ -32,7 +32,7 @@ const NavigationContainer = styled.div`
   padding: 12px 16px;
 `;
 
-// info 加载按钮 — 参考 cherry-studio ghost button 样式
+// info 加载按钮
 const LoadButton = styled.button`
   display: flex;
   align-items: center;

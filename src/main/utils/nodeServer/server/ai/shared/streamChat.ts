@@ -100,7 +100,6 @@ export async function runFeatureChatStream(
           break;
         }
       } catch (error) {
-        // info 暴露真实错误信息（如「无法解析模型X的账户」、provider 报错等），对齐 cherry-studio 错误冒泡范式
         const errMsg = error instanceof Error ? error.message : String(error);
         aiLogger.error(
           `[${logPrefix}] 对话异常（第 ${round} 轮）: ${errMsg}`,

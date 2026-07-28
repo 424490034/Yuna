@@ -1,4 +1,4 @@
-# Design: 消息列表模型回复 UI 对齐 cherry-studio 优化
+# Design: 消息列表模型回复 UI 优化
 
 ## 1. 核心架构：Process/Result 双区展示
 
@@ -24,12 +24,12 @@
 
 问题：Process 内容（思考+工具）和 Result 内容（最终答案）交错排列，最终答案被淹没在中间。工具 parts 还被 ThoughtChain 和 MessagePartsRenderer 渲染了两次。
 
-### 1.2 cherry-studio 的解法：双投影系统
+### 1.2 推荐方案：双投影系统
 
-cherry-studio 通过 `messagePartLayouts.ts` 将 parts 分为两个区域：
+通过 `messagePartLayouts.ts` 将 parts 分为两个区域：
 
 ```
-cherry-studio 排列（清晰）：
+推荐方案排列（清晰）：
 ┌─────────────────────────────────┐
 │ ▶ 已处理 · 12s · 共 3 步        │ ← Process 折叠组（默认折叠）
 │   ┌─ 展开时 ─────────────────┐  │
@@ -52,7 +52,7 @@ cherry-studio 排列（清晰）：
 
 ### 1.3 yuan-platform 采用的方案
 
-**决策**：引入 Process/Result 双区架构，参照 cherry-studio 的 `messagePartLayouts.ts` 投影逻辑。
+**决策**：引入 Process/Result 双区架构，通过 `messagePartLayouts.ts` 投影逻辑实现。
 
 #### Part 分类规则
 
@@ -78,7 +78,7 @@ cherry-studio 排列（清晰）：
 Messages/utils/messagePartLayouts.ts
 ```
 
-参照 cherry-studio `messagePartLayouts.ts`，实现：
+通过 `messagePartLayouts.ts`，实现：
 - `classifyPart(part): 'process' | 'result' | 'metadata'` — Part 分类函数
 - `projectParts(parts, isActive): { processEntries, resultEntries }` — 投影函数，将 parts 数组分为两组
 
@@ -132,7 +132,7 @@ return (
 
 ### 1.4 保持 @ant-design/x 基础
 
-**决策**：继续使用 `@ant-design/x` 的 `Think`/`ThoughtChain` 组件渲染 Process 折叠组内部，不照搬 cherry-studio 的自研 ThinkingBlock + ToolBlockGroup。
+**决策**：继续使用 `@ant-design/x` 的 `Think`/`ThoughtChain` 组件渲染 Process 折叠组内部。
 
 **理由**：
 - yuan-platform 技术栈是 styled-components + antd + @ant-design/x，不是 Tailwind + Shadcn UI
@@ -243,4 +243,4 @@ Process 折叠组的折叠/展开状态为组件内 local state（`useState`）�
 - **不改动虚拟滚动引擎**
 - **不新增消息类型或操作按钮功能**
 - **不改动用户消息渲染**：本次聚焦模型回复（assistant），用户消息仅做 token 替换
-- **不实现 cherry-studio 的全部双投影复杂度**：如 `findOpenTextTailIndex`、`isProcessFillerText` 等边界处理逻辑，仅实现核心 Process/Result 分类 + 折叠组，后续按需补充
+- **不实现全部双投影边界处理复杂度**：如 `findOpenTextTailIndex`、`isProcessFillerText` 等边界处理逻辑，仅实现核心 Process/Result 分类 + 折叠组，后续按需补充

@@ -6,11 +6,11 @@
 
 ## 复制源
 
-从 `d:\code\cherry-studio\src\main\features\apiGateway\adapters/` 复制以下文件到 `src/main/utils/aiRuntime/gateway/adapters/`：
+从参考实现复制以下文件到 `src/main/utils/aiRuntime/gateway/adapters/`：
 
 ### 1. interfaces.ts
 
-- 源: cherry-studio 的 adapters/interfaces.ts
+- 源: 参考 adapters/interfaces.ts 的设计
 - 目标: `src/main/utils/aiRuntime/gateway/adapters/interfaces.ts`
 - 适配: 将 `@shared/data/types/message` 的 CherryUIMessage 引用改为直接使用 `ai` 包的 UIMessage 类型；将 `@shared/` 的 Provider 类型改为本地定义或内联
 

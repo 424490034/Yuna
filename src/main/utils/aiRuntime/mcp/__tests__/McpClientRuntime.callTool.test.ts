@@ -206,7 +206,7 @@ describe('P1-1: callTool 进度上报', () => {
     expect(received).toEqual([0.5]);
   });
 
-  // info 测试用例 2: total 缺失时按 cherry-studio 公式 progress/(total||1) 计算
+  // info 测试用例 2: total 缺失时按 progress/(total||1) 计算
   it('total 为 0 时比率按 progress/(total||1) 计算', async () => {
     const mockClient = makeMockClient(
       {},
@@ -219,7 +219,7 @@ describe('P1-1: callTool 进度上报', () => {
       received.push(ratio);
     });
 
-    // info total=0 -> 3/(0||1)=3/1=3,与 cherry-studio 一致
+    // info total=0 -> 3/(0||1)=3/1=3
     expect(received).toEqual([3]);
   });
 

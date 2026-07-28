@@ -1,10 +1,6 @@
 /**
  * Agent 配置服务
  * 负责加载绑定的 Agent 配置（systemPrompt、tools 等）
- *
- * 参考 cherry-studio 的 AgentService 模式：
- * - 渠道绑定 agentId，通过本服务查询 Agent 配置
- * - 配置存储于独立的 agent 表
  */
 import { agentDataService } from '../../../data/services/AgentService';
 import type { AnyAgentTool } from '../../ai/tools/_shared/toolTypes';

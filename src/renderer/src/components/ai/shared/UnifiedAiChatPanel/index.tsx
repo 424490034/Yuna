@@ -9,6 +9,7 @@ import type { AiChatPanelConfig } from '../AiChatPanel/types';
 import type { UseAiChatResult } from '../hooks/useAiChat';
 import { AskUserQuestionCard } from './AskUserQuestionCard';
 import { ConversationToolbar } from '../ConversationToolbar';
+import { ChatShellHeader } from '../ChatShell/ChatShellHeader';
 import {
   ToolbarHeader as MinimalHeader,
   ToolbarTitle as MinimalTitle,
@@ -78,6 +79,10 @@ export interface UnifiedAiChatPanelProps {
   knowledgeBaseOptions?: Array<{ id: number; name: string }>;
   // info 知识库选中变化回调
   onKnowledgeBaseIdsChange?: (ids: number[]) => void;
+  // info 是否显示运行时模式切换按钮（默认 true，Edge 等场景传 false 隐藏）
+  showPermissionModeToggle?: boolean;
+  // info Shell 模式：true 时使用 ChatShellHeader（仅标题+主题+关闭），会话列表由外层 ChatShell 管理
+  shellMode?: boolean;
 }
 
 // ─── 组件 ───
@@ -103,6 +108,8 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
     knowledgeBaseIds,
     knowledgeBaseOptions,
     onKnowledgeBaseIdsChange,
+    showPermissionModeToggle,
+    shellMode,
   } = props;
 
   const {
@@ -264,8 +271,13 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
   return (
     <XProviderWrapper>
       <PanelWrapper style={cssVars as CSSProperties}>
-        {/* info 标题栏：带会话管理能力时用完整 ConversationToolbar，否则用简化版（标题 + 关闭） */}
-        {conversationSessions ? (
+        {/* info 标题栏：shellMode 用 ChatShellHeader，带会话管理用完整 ConversationToolbar，否则用简化版 */}
+        {shellMode ? (
+          <ChatShellHeader
+            title={conversationSessions?.activeTitle || title || ''}
+            onClose={onClose}
+          />
+        ) : conversationSessions ? (
         <ConversationToolbar
           title={conversationSessions.activeTitle || title || ''}
           sessions={conversationSessions.list}
@@ -317,6 +329,7 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
         knowledgeBaseIds={knowledgeBaseIds}
         knowledgeBaseOptions={knowledgeBaseOptions}
         onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
+        showPermissionModeToggle={showPermissionModeToggle}
       />
       </PanelWrapper>
     </XProviderWrapper>

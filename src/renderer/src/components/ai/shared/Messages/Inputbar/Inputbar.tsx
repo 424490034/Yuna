@@ -11,6 +11,7 @@ import {
   DatabaseOutlined,
   PaperClipOutlined,
   SearchOutlined,
+  CodeOutlined,
 } from '@ant-design/icons';
 import {
   Badge,
@@ -107,6 +108,8 @@ export interface InputbarProps {
   knowledgeBaseOptions?: Array<{ id: number; name: string }>;
   // info 知识库选中变化回调
   onKnowledgeBaseIdsChange?: (ids: number[]) => void;
+  // info 是否显示运行时模式切换按钮（Edge 已有独立 permissionMode 系统）
+  showPermissionModeToggle?: boolean;
 }
 
 // info 预设快捷短语列表
@@ -124,7 +127,6 @@ const PRESET_PHRASES: string[] = [
 // info 最大输入长度
 const MAX_LENGTH = 2000;
 
-// info 输入栏外层容器 — 参考 cherry-studio inputbar-container 样式
 // info bg-card / rounded-[20px] / border-[0.5px] border-border / shadow
 const BarContainer = styled.div`
   display: flex;
@@ -165,7 +167,7 @@ function readFileAsDataURL(file: File): Promise<string> {
 }
 
 // info 将 UploadFile 列表转换为 FileUIPart 数组
-// info 优先取本地真实路径（cherry-studio 风格：模型/工具按路径读取，省去 base64 传输）；无路径（如剪贴板粘贴）回退 base64
+// info 优先取本地真实路径（模型/工具按路径读取，省去 base64 传输）；无路径（如剪贴板粘贴）回退 base64
 async function convertToFileUIParts(
   files: AttachmentsFileItem[],
 ): Promise<FileUIPart[]> {
@@ -223,6 +225,7 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     knowledgeBaseIds = [],
     knowledgeBaseOptions = [],
     onKnowledgeBaseIdsChange,
+    showPermissionModeToggle = true,
   } = props;
 
   // info 获取当前主题（用于图标 invert 滤镜条件判断）
@@ -241,6 +244,11 @@ export function Inputbar(props: InputbarProps): JSX.Element {
   // info Web 搜索开关状态
   const [webSearchEnabled, setWebSearchEnabled] = useState(false);
 
+  // info 运行时模式：'default' = AI SDK 原生，'plan' = Claude Code Plan 模式
+  const [permissionMode, setPermissionMode] = useState<'default' | 'plan'>(
+    'default',
+  );
+
   // info 推理/思考开关状态
   const [thinkingEnabled, setThinkingEnabled] = useState(false);
 
@@ -250,7 +258,9 @@ export function Inputbar(props: InputbarProps): JSX.Element {
   // info 当前选中的知识库名称映射（用于标签展示）
   const selectedKbNames = useMemo(() => {
     const nameMap = new Map(knowledgeBaseOptions.map((kb) => [kb.id, kb.name]));
-    return knowledgeBaseIds.map((id) => nameMap.get(id) || `ID:${id}`).filter(Boolean);
+    return knowledgeBaseIds
+      .map((id) => nameMap.get(id) || `ID:${id}`)
+      .filter(Boolean);
   }, [knowledgeBaseIds, knowledgeBaseOptions]);
 
   // info 知识库选择器选项列表
@@ -326,7 +336,9 @@ export function Inputbar(props: InputbarProps): JSX.Element {
         files: fileParts.length > 0 ? fileParts : undefined,
         webSearch: webSearchEnabled || undefined,
         thinking: thinkingEnabled || undefined,
-        knowledgeBaseIds: knowledgeBaseIds.length > 0 ? knowledgeBaseIds : undefined,
+        knowledgeBaseIds:
+          knowledgeBaseIds.length > 0 ? knowledgeBaseIds : undefined,
+        permissionMode,
       };
 
       onSubmit(payload);
@@ -597,6 +609,23 @@ export function Inputbar(props: InputbarProps): JSX.Element {
         >
           搜索
         </Button>
+        {/* info 内置：运行时模式切换（由 showPermissionModeToggle 控制显隐，Edge 已禁用） */}
+        {showPermissionModeToggle && (
+          <Button
+            key="mode-toggle"
+            icon={<CodeOutlined />}
+            size="small"
+            type={permissionMode === 'plan' ? 'primary' : 'default'}
+            onClick={() =>
+              setPermissionMode((prev) =>
+                prev === 'plan' ? 'default' : 'plan',
+              )
+            }
+            disabled={disabled || isGenerating}
+          >
+            {permissionMode === 'plan' ? 'Plan 模式' : '问答模式'}
+          </Button>
+        )}
         {/* info 内置：MCP 连接状态徽章（连接异常时显示） */}
         <McpConnectionBadge />
         {/* info 内置：知识库选择器（Popover 包裹多选 Select） */}
@@ -632,15 +661,26 @@ export function Inputbar(props: InputbarProps): JSX.Element {
                   autoFocus
                 />
                 {knowledgeBaseIds.length > 0 && (
-                  <div style={{ padding: '8px 8px 0', display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                  <div
+                    style={{
+                      padding: '8px 8px 0',
+                      display: 'flex',
+                      gap: 4,
+                      flexWrap: 'wrap',
+                    }}
+                  >
                     {selectedKbNames.map((name) => (
                       <Tag
                         key={name}
                         closable
                         onClose={() => {
-                          const id = knowledgeBaseOptions.find((kb) => kb.name === name)?.id;
+                          const id = knowledgeBaseOptions.find(
+                            (kb) => kb.name === name,
+                          )?.id;
                           if (id !== undefined) {
-                            handleKbSelectChange(knowledgeBaseIds.filter((n) => n !== id));
+                            handleKbSelectChange(
+                              knowledgeBaseIds.filter((n) => n !== id),
+                            );
                           }
                         }}
                         style={{ margin: 0, fontSize: 11, lineHeight: '18px' }}
@@ -682,17 +722,19 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     );
   }, [
     quickActions,
+    webSearchEnabled,
     disabled,
     isGenerating,
-    webSearchEnabled,
-    thinkingEnabled,
-    isReasoningModel,
-    knowledgeBaseIds,
+    showPermissionModeToggle,
+    permissionMode,
     knowledgeBaseOptions,
     kbSelectorOpen,
+    knowledgeBaseIds,
+    handleKbSelectChange,
     kbSelectOptions,
     selectedKbNames,
-    handleKbSelectChange,
+    isReasoningModel,
+    thinkingEnabled,
   ]);
 
   return (

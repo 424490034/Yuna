@@ -26,13 +26,13 @@
 
 ### 真正剩余差距
 
-与 cherry-studio 对比，真实的剩余差距：
+真实的剩余差距：
 
-1. **SkillManager 与 McpManager 未集成** — 两个独立页面（Skills / MCP 分别作为侧边栏 Tab），用户需手动切换。cherry-studio 将 MCP/Skills 统一在 Settings 下
-2. **缺少 MCP 模式选择** — cherry-studio 支持 `auto/manual/disabled` 三种 MCP 模式，yuan 只有全量绑定
+1. **SkillManager 与 McpManager 未集成** — 两个独立页面（Skills / MCP 分别作为侧边栏 Tab），用户需手动切换
+2. **缺少 MCP 模式选择** — 当前仅支持全量绑定，缺少 `auto/manual/disabled` 三种 MCP 模式
 3. **缺少拖拽排序** — MCP 服务器列表固定顺序，不支持拖拽重排
-4. **详情页缺少 Description Tab** — cherry-studio 有 6 个 Tab（settings/description/tools/prompts/resources/logs），yuan 有 4 个（tools/resources/prompts/logs），缺少 Description（展示 README）
-5. **缺少 DXT/MCPB 包导入** — cherry-studio 有 McpPackageService 支持包上传，yuan 只有 JSON 导入
+4. **详情页缺少 Description Tab** — 当前仅有 4 个 Tab（tools/resources/prompts/logs），缺少 Description（展示 README）
+5. **缺少 DXT/MCPB 包导入** — 当前只支持 JSON 导入，缺少包上传支持
 6. **Skills SKILL.md 系统与 MCP 系统未打通** — 现有 SKILL.md 提示词注入模式与 MCP 工具执行模式无 UI 层面的整合
 
 ### 目标

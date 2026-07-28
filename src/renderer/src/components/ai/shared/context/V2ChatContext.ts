@@ -4,8 +4,6 @@
  * 由 V2ChatContent 持有，将发送 / 删除 / 编辑等操作打包为
  * V2ChatOverrides，通过 React Context 向下传递。子组件使用
  * useV2Chat() 获取操作句柄。
- *
- * 对齐 cherry-studio 的 V2ChatContext 接口（简化版）：
  *   - regenerate / resend：重新生成 / 重发消息
  *   - deleteMessage / deleteMessageGroup：删除单条 / 组消息
  *   - pause：停止当前生成

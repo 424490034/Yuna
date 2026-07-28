@@ -5,8 +5,6 @@
  *   由 MessageMenubar 消费，向消息添加翻译覆盖。
  * - TranslationOverlayContext（读侧）：提供 translationMap，
  *   由 useV2RenderingPipeline 消费，将翻译内容合并为 data-translation parts。
- *
- * 对齐 cherry-studio TranslationOverlaySetter / TranslationOverlay 模式。
  */
 
 import { createContext, useContext, useState, useMemo, useCallback } from 'react';

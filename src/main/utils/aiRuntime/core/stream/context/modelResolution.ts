@@ -99,7 +99,6 @@ export function resolveAssistantModelId(
 }
 
 // info siblingsGroup 计数器 - 进程级单调递增，用于生成唯一组 ID
-// info 与 cherry-studio 实现一致：Date.now() * 1000 + counter，counter 每 1000 取模
 let siblingsGroupCounter = 0;
 
 // info 生成下一个 siblingsGroupId - 进程内唯一，重置后从 0 开始

@@ -2,7 +2,7 @@ import styled from 'styled-components';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 
-// info 标题栏容器 — 参考 cherry-studio 顶部栏样式
+// info 标题栏容器
 // info 使用 card 背景 + 底部细边框
 export const ToolbarHeader = styled.div`
   display: flex;
@@ -36,7 +36,7 @@ export const ToolbarActions = styled.div`
   flex-shrink: 0;
 `;
 
-// info 通用图标按钮 — 参考 cherry-studio 幽灵按钮样式
+// info 通用图标按钮
 export const IconButton = styled.button`
   display: inline-flex;
   align-items: center;
@@ -72,6 +72,18 @@ export const SearchWrapper = styled.div`
   display: flex;
   align-items: center;
   gap: 4px;
+
+  // info 搜索框自适应宽度
+  & > :first-child {
+    flex: 1;
+  }
+`;
+
+// info 底部清除全部栏
+export const PopoverFooter = styled.div`
+  padding: 4px 8px 8px;
+  flex-shrink: 0;
+  border-top: 0.5px solid var(--border-color);
 `;
 
 // info 会话列表容器（最大高度 400px，滚动）

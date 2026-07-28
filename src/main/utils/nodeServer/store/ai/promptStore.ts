@@ -1,5 +1,4 @@
 // info Prompt 管理系统 SQLite 持久层
-// info 参照 Cherry Studio Prompt 设计:标题/内容/排序键/时间戳
 // info 使用 fractional-indexing 排序策略(orderKey)
 
 import { StoreStorageKey } from '../../../../consts';

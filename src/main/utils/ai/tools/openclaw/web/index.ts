@@ -26,7 +26,7 @@ export {
 } from '../../_shared/webSearchTypes';
 
 // 服务
-export { WebSearchService, webSearchService } from './WebSearchService';
+export { WebSearchService, webSearchService, setProviderOverrides, getProviderOverrides, setExecutionConfig, getExecutionConfig } from './WebSearchService';
 
 // Provider
 export { createWebSearchProvider, providerSupportsCapability } from './providers/factory';

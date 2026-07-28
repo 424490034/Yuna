@@ -1,6 +1,5 @@
 /**
  * 核心 Extension 定义和自动注册
- *  @cherrystudio/ai-core/src/core/providers/core/initialization.ts
  *
  * 定义 9 个核心 Extension 的配置（框架），具体实现在 F12 完成
  */

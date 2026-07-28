@@ -1,6 +1,4 @@
 // info 真实模型调用 span presenter — 展示模型 + token 用量
-// info 对齐 cherry-studio spanPresenters.tsx 中的 modelPresenter
-// info S4 修复：token 用量展示的硬编码颜色改用 Color 常量（CloseIcon/Success/TextSecondary）
 import { Color } from '../../../../../../styles/Color';
 import type { SpanPresenter, SpanDetailRow } from './types';
 import {
@@ -20,18 +18,32 @@ export const modelPresenter: SpanPresenter = {
     const model = modelRow(node, t);
     if (model) rows.push(model);
     if (usage) {
-      const cachedTokens = getTokenDetail(usage, 'prompt_tokens_details', 'cached_tokens');
-      const reasoningTokens = getTokenDetail(usage, 'completion_tokens_details', 'reasoning_tokens');
+      const cachedTokens = getTokenDetail(
+        usage,
+        'prompt_tokens_details',
+        'cached_tokens',
+      );
+      const reasoningTokens = getTokenDetail(
+        usage,
+        'completion_tokens_details',
+        'reasoning_tokens',
+      );
       rows.push({
         label: t('trace.tokenUsage'),
         content: (
           <div>
             {/* info ↑ prompt_tokens — 红色（输入消耗） */}
-            <span style={{ color: Color.CloseIcon }}>{`↑${usage.prompt_tokens}`}</span>
+            <span
+              style={{ color: Color.CloseIcon }}
+            >{`↑${usage.prompt_tokens}`}</span>
             {/* info 分隔符 — 次要文字色 */}
-            <span style={{ margin: '0 4px', color: Color.TextSecondary }}>/</span>
+            <span style={{ margin: '0 4px', color: Color.TextSecondary }}>
+              /
+            </span>
             {/* info ↓ completion_tokens — 绿色（成功输出） */}
-            <span style={{ color: Color.Success }}>{`↓${usage.completion_tokens}`}</span>
+            <span
+              style={{ color: Color.Success }}
+            >{`↓${usage.completion_tokens}`}</span>
             {cachedTokens ? (
               <span style={{ marginLeft: 8, color: Color.TextSecondary }}>
                 {`${t('trace.cachedTokens')} ${cachedTokens}`}
@@ -43,7 +55,9 @@ export const modelPresenter: SpanPresenter = {
               </span>
             ) : null}
             {/* info Σ total_tokens — 总量汇总 */}
-            <span style={{ marginLeft: 8, color: Color.TextSecondary }}>{`Σ ${usage.total_tokens}`}</span>
+            <span
+              style={{ marginLeft: 8, color: Color.TextSecondary }}
+            >{`Σ ${usage.total_tokens}`}</span>
           </div>
         ),
       });

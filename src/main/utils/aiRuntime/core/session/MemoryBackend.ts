@@ -115,6 +115,11 @@ export class MemoryBackend implements PersistenceBackend {
     return this.messages.get(messageId) ?? null;
   }
 
+  // info 删除消息（物理删除）
+  async deleteMessage(messageId: string): Promise<void> {
+    this.messages.delete(messageId);
+  }
+
   // info 列出消息
   async listMessages(
     topicId: string,

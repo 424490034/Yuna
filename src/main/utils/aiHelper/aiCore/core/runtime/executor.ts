@@ -1,6 +1,5 @@
 /**
  * 运行时执行器
- *  @cherrystudio/ai-core/src/core/runtime/executor.ts
  *
  * 核心职责：
  * 1. 封装 AI API 调用（streamText, generateText, generateImage, embedMany, rerank）

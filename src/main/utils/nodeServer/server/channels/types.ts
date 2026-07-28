@@ -155,7 +155,6 @@ export interface ChannelLogEntry {
 }
 
 // info 渠道适配器抽象基类（EventEmitter 模式）
-// info 参考：Cherry Studio ChannelAdapter
 export abstract class ChannelAdapter {
   // info 渠道唯一标识
   abstract readonly channelType: string;

@@ -1,5 +1,4 @@
 // info MCP 工具调用 span presenter — 展示服务身份 + 工具参数
-// info 对齐 cherry-studio spanPresenters.tsx 中的 mcpPresenter
 import type { SpanPresenter, SpanDetailRow } from './types';
 import { attrsOf, str, parseMcpCall, getSpanInputs, getSpanOutputs, rawData } from './spanHelpers';
 

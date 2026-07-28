@@ -5,7 +5,6 @@ import { createUpdateTimestamps, uuidPrimaryKey } from './_columnHelpers';
 /**
  * Agent 配置表 — 存储 Agent 的完整配置
  *
- * 对应 cherry-studio 的 agent 表，但简化适配 yuan-platform 架构。
  * 提供 instructions（系统提示词）、model、disabledTools、configuration 等核心字段。
  */
 export const agentTable = sqliteTable(

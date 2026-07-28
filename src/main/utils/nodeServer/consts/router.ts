@@ -429,6 +429,16 @@ export enum NodeIPCServerUrl {
 
   // info App 通用助手 AI 接口
   AppAIChat = '/app/ai/chat',
+  // info 翻译服务接口
+  AppAITranslate = '/app/ai/translate',
+  // info 翻译历史记录接口
+  TranslateHistoryAdd = '/translate/history/add',
+  TranslateHistoryList = '/translate/history/list',
+  TranslateHistoryDelete = '/translate/history/delete',
+  TranslateHistoryClear = '/translate/history/clear',
+
+  // info 翻译 - 导出到笔记
+  TranslateExport = '/translate/export',
   // info 系统桌面模块
   DesktopLnk = '/desktop/lnk',
   DesktopControlPanel = '/desktop/controlPanel',
@@ -838,6 +848,11 @@ export enum NodeIPCServerUrl {
   EdgeAIMessagesEdit = '/edge/ai/messages/edit',
   EdgeAIMessagesClear = '/edge/ai/messages/clear',
 
+  // info 通用文件保存接口（弹窗另存为）
+  FileSaveAs = '/file/saveAs',
+  // info 通用文件直接写入接口（指定路径）
+  FileWrite = '/file/write',
+
   // info 终端 AI 相关接口
   TerminalAIChat = '/terminal/ai/chat',
   TerminalAISkills = '/terminal/ai/skills',
@@ -1102,6 +1117,33 @@ export enum NodeIPCServerUrl {
   AIStreamOpen = '/ai/stream/open',
   // info 统一流式对话中止
   AIStreamAbort = '/ai/stream/abort',
+
+  // info 联网搜索配置
+  WebSearchGetConfig = '/ai/web-search/get-config',
+  WebSearchSaveConfig = '/ai/web-search/save-config',
+
+  // info 定时任务管理
+  ScheduledTaskList = '/ai/scheduled-task/list',
+  ScheduledTaskCreate = '/ai/scheduled-task/create',
+  ScheduledTaskUpdate = '/ai/scheduled-task/update',
+  ScheduledTaskDelete = '/ai/scheduled-task/delete',
+  ScheduledTaskToggle = '/ai/scheduled-task/toggle',
+  ScheduledTaskTrigger = '/ai/scheduled-task/trigger',
+
+  // info 编码 CLI 配置管理
+  CodeCliGetConfig = '/ai/code-cli/get-config',
+  CodeCliSaveConfig = '/ai/code-cli/save-config',
+  CodeCliInstallTool = '/ai/code-cli/install-tool',
+  CodeCliRemoveTool = '/ai/code-cli/remove-tool',
+  // info 编码 CLI 启动管理
+  CodeCliLaunchTool = '/ai/code-cli/launch-tool',
+  CodeCliGetAvailableTerminals = '/ai/code-cli/get-available-terminals',
+  // info 编码 CLI Provider 配置解析
+  CodeCliResolveProvider = '/ai/code-cli/resolve-provider',
+  // info 编码 CLI 配置文件写入
+  CodeCliWriteConfigFiles = '/ai/code-cli/write-config-files',
+  // info 编码 CLI 版本检测
+  CodeCliCheckVersion = '/ai/code-cli/check-version',
 }
 
 export enum RequestRequestEnum {

@@ -1,6 +1,5 @@
 // info Token 限制精炼工具
 // info 对已分块的文本进行 token 计数感知的精炼，确保每块不超过 maxTokens
-// info 参考 cherry-studio src/main/features/knowledge/utils/indexing/tokenLimit.ts
 // info 适配 yuan-platform 的 TextChunk 类型
 
 import type { TextChunk } from './TextChunker'

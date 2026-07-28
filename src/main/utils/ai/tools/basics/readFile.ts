@@ -1,6 +1,5 @@
 import * as z from 'zod';
 import * as fs from 'fs/promises';
-// info D5: 添加 outputSchema + toModelOutput，对齐 cherry-studio 范式
 // info 文件内容可能含敏感信息（密钥/配置），toModelOutput 控制模型视图
 // info 注：readFile 返回形态多样（批量/单文件/全文），outputSchema 用宽松描述，strict 不启用
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';

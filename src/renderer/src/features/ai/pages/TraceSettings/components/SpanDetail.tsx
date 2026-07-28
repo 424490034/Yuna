@@ -1,6 +1,4 @@
 // info Span 详情面板 — 顶部展示基本信息行，下方 tab 切换 inputs/outputs/raw
-// info 对齐 cherry-studio SpanDetail.tsx
-// info 差异：用 antd Tabs + styled-components 替换 cherry-studio/ui + tailwind；用 SpanCodeViewer 替换 CodeViewer
 import React, { useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { Button, Tabs } from 'antd';
@@ -9,7 +7,11 @@ import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../styles/FontWeight';
 import { SpanCodeViewer } from './SpanCodeViewer';
-import { buildSpanView, type SpanDetailRow, type SpanTab } from '../utils/presenters';
+import {
+  buildSpanView,
+  type SpanDetailRow,
+  type SpanTab,
+} from '../utils/presenters';
 import type { TraceNode } from '../types/traceNode';
 import { convertTime, formatDate } from '../utils/formatTime';
 
@@ -177,7 +179,13 @@ const SpanDetail: React.FC<SpanDetailProps> = ({ node, onShowList }) => {
           onChange={setActiveTab}
           items={tabItems}
           size="small"
-          style={{ minHeight: 0, flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}
+          style={{
+            minHeight: 0,
+            flex: 1,
+            overflow: 'hidden',
+            display: 'flex',
+            flexDirection: 'column',
+          }}
         />
         <TabContentWrapper>
           {/* info key 强制 remount，避免上一个 tab 内容残留 */}
@@ -216,9 +224,15 @@ function formatTabData(
       : undefined;
     if (exception) data = exception;
   }
-  if (typeof data === 'string' && (data.startsWith('{') || data.startsWith('['))) {
+  if (
+    typeof data === 'string' &&
+    (data.startsWith('{') || data.startsWith('['))
+  ) {
     try {
-      return { content: JSON.stringify(JSON.parse(data), null, 2), contentLanguage: 'json' };
+      return {
+        content: JSON.stringify(JSON.parse(data), null, 2),
+        contentLanguage: 'json',
+      };
     } catch {
       // info 不是 JSON，按文本渲染
     }

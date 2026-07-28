@@ -4,13 +4,13 @@
 
 ### 1.1 适配 yuan-platform nodeServer 架构
 
-cherry-studio 使用 IpcApi（RPC-over-IPC），yuan-platform 使用 nodeServer（Express API + NodeIPCServerUrl 枚举）。适配方案：
+yuan-platform 使用 nodeServer（Express API + NodeIPCServerUrl 枚举）。适配方案：
 
-| cherry-studio                                | yuan-platform                                                              |
+| 目标方案                                | yuan-platform                                                              |
 | -------------------------------------------- | -------------------------------------------------------------------------- |
 | `ipcApi.request('local_model.download')`     | `useRequest({ url: NodeIPCServerUrl.LocalModelDownload, method: 'post' })` |
 | `IpcApiService.broadcast(...)`               | 轮询 `LocalModelStatus`（复用 useTracePolling 模式）                       |
-| `@cherrystudio/ui` 组件                      | antd 组件                                                                  |
+| 自定义组件                      | antd 组件                                                                  |
 | `application.getPath('feature.onnxruntime')` | `app.getPath('userData')` + 子路径拼接                                     |
 | `@Injectable + @ServicePhase` 生命周期       | 命名导出单例                                                               |
 
@@ -41,7 +41,7 @@ cherry-studio 使用 IpcApi（RPC-over-IPC），yuan-platform 使用 nodeServer�
 
 ### 1.4 OCR 引擎选择
 
-支持 4 种 OCR 处理器（与 cherry-studio 对齐）：
+支持 4 种 OCR 处理器：
 
 | ID                | 名称                 | 类型 | 说明                                                        |
 | ----------------- | -------------------- | ---- | ----------------------------------------------------------- |
@@ -69,7 +69,7 @@ cherry-studio 使用 IpcApi（RPC-over-IPC），yuan-platform 使用 nodeServer�
 
 ### 1.6 AI 对话流程 OCR 集成
 
-完全同步 cherry-studio 逻辑，公共逻辑放在 `src/renderer/src/components/ai/shared`：
+公共逻辑放在 `src/renderer/src/components/ai/shared`：
 
 ```
 AI 对话附件处理流程

@@ -12,6 +12,7 @@ import {
 import {
   PopoverContainer,
   SearchWrapper,
+  PopoverFooter,
   SessionList,
   SessionItem,
   SessionItemContent,
@@ -82,7 +83,7 @@ export function SessionsPopover(props: SessionsPopoverProps): JSX.Element {
     }
   }, [editingId]);
 
-  // info 客户端过滤（AND 逻辑，like Cherry Studio）
+  // info 客户端过滤（AND 逻辑）
   const filteredSessions = sessions.filter((s) => {
     if (!deferredSearchText) return true;
     const kw = deferredSearchText.toLowerCase();
@@ -147,40 +148,13 @@ export function SessionsPopover(props: SessionsPopoverProps): JSX.Element {
       <SearchWrapper>
         <Input
           size="small"
-          placeholder="搜索历史会话..."
+          placeholder="搜索会话..."
           prefix={<SearchOutlined style={{ color: 'inherit', fontSize: 12 }} />}
           value={searchText}
           onChange={handleSearchChange}
           allowClear
           variant="filled"
-          style={onClearAll ? { width: 216 } : undefined}
         />
-        {onClearAll && (
-          <Popconfirm
-            title="清除全部会话？"
-            description="将删除所有历史会话，此操作不可恢复"
-            onConfirm={() => onClearAll()}
-            okText="全部清除"
-            cancelText="取消"
-            placement="bottomRight"
-          >
-            <span
-              style={{
-                cursor: 'pointer',
-                fontSize: 14,
-                padding: '4px 6px',
-                color: '#ff4d4f',
-                display: 'inline-flex',
-                alignItems: 'center',
-                flexShrink: 0,
-              }}
-              title="清除全部会话"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <ClearOutlined />
-            </span>
-          </Popconfirm>
-        )}
       </SearchWrapper>
 
       {/* info 会话列表 */}
@@ -269,6 +243,36 @@ export function SessionsPopover(props: SessionsPopoverProps): JSX.Element {
             );
           })}
         </SessionList>
+      )}
+
+      {/* info 底部清除全部 */}
+      {onClearAll && sessions.length > 0 && (
+        <PopoverFooter>
+          <Popconfirm
+            title="清除全部会话？"
+            description="将删除所有历史会话，此操作不可恢复"
+            onConfirm={() => onClearAll()}
+            okText="全部清除"
+            cancelText="取消"
+            placement="topRight"
+          >
+            <span
+              style={{
+                cursor: 'pointer',
+                fontSize: 12,
+                color: '#ff4d4f',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+              }}
+              title="清除全部会话"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <ClearOutlined />
+              <span>清除全部</span>
+            </span>
+          </Popconfirm>
+        </PopoverFooter>
       )}
     </PopoverContainer>
   );

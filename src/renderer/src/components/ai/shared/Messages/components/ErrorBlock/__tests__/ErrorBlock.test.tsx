@@ -77,4 +77,23 @@ describe('ErrorBlock', () => {
     render(<ErrorBlock part={part} />);
     expect(screen.queryByRole('button', { name: /查看详情/ })).not.toBeInTheDocument();
   });
+
+  // info 测试 8: 显示诊断按钮
+  it('显示诊断按钮', () => {
+    const part = makeErrorPart({ message: '网络错误' });
+    render(<ErrorBlock part={part} />);
+    expect(screen.getByRole('button', { name: /诊\s*断/ })).toBeInTheDocument();
+  });
+
+  // info 测试 9: 点击诊断按钮打开诊断面板
+  it('点击诊断按钮打开诊断面板', () => {
+    const part = makeErrorPart({ code: 'NETWORK_ERROR', message: '连接失败' });
+    render(<ErrorBlock part={part} />);
+    // info 初始状态诊断面板不可见
+    expect(screen.queryByText('建议解决方案')).not.toBeInTheDocument();
+    // info 点击诊断按钮
+    fireEvent.click(screen.getByRole('button', { name: /诊\s*断/ }));
+    // info 诊断面板显示
+    expect(screen.getByText('建议解决方案')).toBeInTheDocument();
+  });
 });

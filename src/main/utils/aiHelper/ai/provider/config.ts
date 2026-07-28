@@ -16,7 +16,6 @@ export interface ProviderConfig {
 }
 
 // info 从 AIAssistantRuntimeConfig 构建 ProviderConfig
-// info 与 cherry-studio 的 providerToAiSdkConfig 对应，但输入是自有配置格式
 export function buildProviderConfig(config: AIAssistantRuntimeConfig): ProviderConfig {
   const endpoint = resolveEndpoint(config);
 

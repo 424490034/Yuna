@@ -101,6 +101,16 @@ export const PaneBody = styled.div`
   display: flex;
 `;
 
+// info 底部信息栏（字符数统计等）
+export const PaneFooter = styled.div`
+  padding: 4px 16px;
+  font-size: 12px;
+  color: ${({ theme }) => theme.colors?.textSecondary || '#999'};
+  text-align: right;
+  border-top: 1px solid ${({ theme }) => theme.colors?.borderSecondary || '#f0f0f0'};
+  flex-shrink: 0;
+`;
+
 // info 内联样式风格的 textarea（避免 antd Input 自带样式溢出）
 export const StyledTextarea = styled.textarea`
   width: 100%;

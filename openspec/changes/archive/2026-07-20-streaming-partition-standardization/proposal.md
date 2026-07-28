@@ -1,6 +1,6 @@
 ## Why
 
-yuan-platform 的 AI 消息渲染链路与 cherry-studio 相比存在 4 个关键差异，导致流式渲染效率较低、分区算法不够精确、Part 类型不够标准化、工具渲染器覆盖不够全面。补齐这些差异可以提升 AI 交互的流畅度、渲染性能和可维护性。
+yuan-platform 的 AI 消息渲染链路存在 4 个关键差异，导致流式渲染效率较低、分区算法不够精确、Part 类型不够标准化、工具渲染器覆盖不够全面。补齐这些差异可以提升 AI 交互的流畅度、渲染性能和可维护性。
 
 ## What Changes
 
@@ -13,7 +13,7 @@ yuan-platform 的 AI 消息渲染链路与 cherry-studio 相比存在 4 个关�
 ### 2. projectParts() 分区算法优化
 
 - 当前 `projectParts()` 仅按 part type 分类（reasoning/tool-call → process，text/file → result）
-- 参考 cherry-studio 的 `projectCompletedMessageParts()` 实现"回答锚点"检测：
+- 参考 `projectCompletedMessageParts()` 实现"回答锚点"检测：
   - 从后向前扫描 parts，找到最后一个 `isSubstantiveAnswerPart`（有意义的回答 text 或 data 块）
   - 锚点之前的 tool/reasoning 归为 history（process 区）
   - 锚点之后的归为 result 区
@@ -35,7 +35,7 @@ yuan-platform 的 AI 消息渲染链路与 cherry-studio 相比存在 4 个关�
   - **SkillToolRenderer** — Skill 工具渲染器增强
   - **AskUserQuestionRenderer** — 用户提问工具渲染器
   - **SearchToolRenderer** — 搜索工具增强
-  - 参考 cherry-studio 的 `AgentToolRenderer` 模式，实现工具名称到组件的智能路由
+  - 参考 `AgentToolRenderer` 模式，实现工具名称到组件的智能路由
 
 ## Capabilities
 

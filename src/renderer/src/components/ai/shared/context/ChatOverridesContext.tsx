@@ -1,7 +1,6 @@
 // info ChatOverridesContext — 写入操作 Context（独立版，context/ 目录）
 // info 与 hooks/useV2ChatContext.tsx 中的 ChatOverridesContext 等价，
 // info 此处提供一个精简版本，外部可通过 context/index.ts 统一导出
-// info 对标 cherry-studio 的 ChatOverridesProvider
 
 import { createContext, useContext } from 'react';
 import type { V2ChatOverrides } from '../hooks/useV2ChatContext';

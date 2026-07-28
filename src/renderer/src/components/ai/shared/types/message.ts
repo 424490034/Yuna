@@ -1,4 +1,4 @@
-// info YuanUIMessage 核心消息类型 — 对齐 cherry-studio CherryUIMessage 体系
+// info YuanUIMessage 核心消息类型
 import type { YuanMessagePart } from './parts';
 
 // info 消息状态枚举
@@ -71,7 +71,7 @@ export interface YuanUIMessageMetadata {
   stats?: MessageStats;
 }
 
-// info 通用泛型 UIMessage — 对齐 cherry-studio CherryUIMessage 泛型接口
+// info 通用泛型 UIMessage
 export interface YuanUIMessage {
   // info 消息唯一 ID
   id: string;

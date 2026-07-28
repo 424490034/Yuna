@@ -1,6 +1,5 @@
 import * as z from 'zod';
 // info WebSearch 工具定义：使用多 Provider 架构的网页搜索
-// info D5: 添加 outputSchema + strict + toModelOutput，对齐 cherry-studio WebSearchTool 范式
 import type { AnyAgentTool, ToolModelOutput } from '../../_shared/toolTypes';
 import { webSearchService } from './WebSearchService';
 import type { WebSearchProviderId } from '../../_shared/webSearchTypes';
@@ -14,8 +13,18 @@ const MAX_COUNT = 20;
 // info WebSearch 工具参数 Schema
 export const webSearchSchema = z.object({
   query: z.string().describe('搜索查询的关键词或短语'),
-  count: z.number().min(1).max(MAX_COUNT).describe(`返回结果数量，默认 ${DEFAULT_COUNT}，最大 ${MAX_COUNT}`).optional(),
-  providerId: z.string().describe('指定搜索引擎 Provider ID（如 zhipu、tavily、bocha 等），不填则使用默认 Provider').optional(),
+  count: z
+    .number()
+    .min(1)
+    .max(MAX_COUNT)
+    .describe(`返回结果数量，默认 ${DEFAULT_COUNT}，最大 ${MAX_COUNT}`)
+    .optional(),
+  providerId: z
+    .string()
+    .describe(
+      '指定搜索引擎 Provider ID（如 zhipu、tavily、bocha 等），不填则使用默认 Provider',
+    )
+    .optional(),
 });
 
 // info WebSearch 工具参数类型
@@ -26,13 +35,15 @@ const webSearchSuccessSchema = z.object({
   query: z.string().describe('原始查询关键词'),
   provider: z.string().describe('实际使用的搜索引擎 Provider ID'),
   total: z.number().describe('返回结果数量'),
-  results: z.array(
-    z.object({
-      title: z.string().describe('结果标题'),
-      url: z.string().describe('结果 URL'),
-      snippet: z.string().describe('结果摘要'),
-    }),
-  ).describe('搜索结果列表'),
+  results: z
+    .array(
+      z.object({
+        title: z.string().describe('结果标题'),
+        url: z.string().describe('结果 URL'),
+        snippet: z.string().describe('结果摘要'),
+      }),
+    )
+    .describe('搜索结果列表'),
 });
 
 // info D5: WebSearch 错误输出 Schema — 基础设施失败（区别于成功但无结果）
@@ -42,7 +53,6 @@ const webSearchErrorSchema = z.object({
 });
 
 // info D5: WebSearch 输出 Schema — union 表达成功/失败二态
-// info 对齐 cherry-studio webLookupModelOutput — 让"基础设施失败"与"成功但无结果（空数组）"类型可区分
 export const webSearchOutputSchema = z.union([
   webSearchSuccessSchema,
   webSearchErrorSchema,
@@ -52,13 +62,17 @@ export const webSearchOutputSchema = z.union([
 export type WebSearchOutput = z.infer<typeof webSearchOutputSchema>;
 
 // info D5: 类型守卫 — 判断输出是否为错误形态
-function isWebSearchError(output: unknown): output is { query: string; error: string } {
+function isWebSearchError(
+  output: unknown,
+): output is { query: string; error: string } {
   if (typeof output !== 'object' || output === null) return false;
-  return 'error' in output && typeof (output as { error: unknown }).error === 'string';
+  return (
+    'error' in output &&
+    typeof (output as { error: unknown }).error === 'string'
+  );
 }
 
 // info D5: 把 execute 返回值转为模型可见内容
-// info 对齐 cherry-studio webLookupModelOutput — 错误降级为文案（不泄漏 raw error），成功透传 json
 function webSearchModelOutput(output: unknown): ToolModelOutput {
   if (isWebSearchError(output)) {
     return { type: 'text', value: `网页搜索失败: ${output.error}` };

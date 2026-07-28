@@ -9,7 +9,7 @@ export interface XMessageListProps {
   messages: YuanUIMessage[];
   // info 是否流式中
   isStreaming: boolean;
-  // info 话题 ID（用于滚动位置记忆）
+  // info 话题 ID（用于滚动位置记忆和动画 scopeKey）
   topicId: string;
   // info 加载更多旧消息回调
   loadOlder: () => void;
@@ -37,6 +37,9 @@ export interface XMessageListProps {
   onSaveEdit?: (messageId: string, content: string) => Promise<void>;
   // info 编辑保存并重发回调
   onResendEdit?: (messageId: string, content: string) => Promise<void>;
+  // ========== Phase 1: 消息进入动画 ==========
+  // info 消息样式（inline/bubble），影响用户消息的进入动画变体，默认 bubble
+  messageStyle?: 'inline' | 'bubble';
   // info 操作回调通过 XBubbleFooterActionContext 传递，不再通过 props 层层传递
   // ========== Task 2: MultiSelectActionBar 增强 ==========
   // info 保存选中消息回调

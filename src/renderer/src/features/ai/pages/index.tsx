@@ -1,4 +1,4 @@
-import { AiKeys } from '../consts/tabs';
+﻿import { AiKeys } from '../consts/tabs';
 import { OperatingFloor } from './OperatingFloor';
 import { KnowledgeBase } from './KnowledgeBase';
 import { AIMedia } from '../../../components/ai/AIMedia';
@@ -11,7 +11,6 @@ import { Channels } from './Channels';
 import { Gateway } from './Gateway';
 import { TraceSettingsPage } from './TraceSettings';
 import { LocalModelPage } from './LocalModel';
-import { FileProcessorPage } from './FileProcessor';
 import { TranslatePage } from './Translate';
 
 export const AiTabPages = {
@@ -27,6 +26,5 @@ export const AiTabPages = {
   [AiKeys.Gateway]: Gateway,
   [AiKeys.TraceSettings]: TraceSettingsPage,
   [AiKeys.LocalModel]: LocalModelPage,
-  [AiKeys.FileProcessor]: FileProcessorPage,
   [AiKeys.Translate]: TranslatePage,
 };

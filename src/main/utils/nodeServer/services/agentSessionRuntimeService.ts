@@ -2,7 +2,6 @@
  * Agent 会话运行时服务
  *
  * 管理渠道会话的生命周期，提供会话超时、连接复用等能力。
- * 参考：Cherry Studio AgentSessionRuntimeService
  */
 import { aiLogger } from '../../logger';
 

@@ -25,6 +25,12 @@ import { MessageNavigation } from '../MessageNavigation/MessageNavigation';
 import { CompactionAnchorBlock } from '../CompactionAnchorBlock/CompactionAnchorBlock';
 // info 操作回调 Context — 嵌套 Provider 用于注入 onEdit（编辑模式本地状态）
 import { XBubbleFooterActionProvider, useXBubbleFooterActions } from '../XBubble/XBubbleFooterActionContext';
+// Phase 1: 消息进入动画 hook
+import { useMessageEnterMotionIds } from '../../motion/messageEnterMotion';
+// Phase 1: 编辑上下文 — 管理编辑状态，替代本地 useState
+import { EditingProvider } from '../../context/EditingContext';
+// Phase 4: 消息流可视化
+import { FlowViewPanel } from '../Flow/FlowViewPanel';
 import type { XMessageListProps } from './XMessageList.types';
 import type { YuanUIMessage } from '../../../types/message';
 import * as S from './XMessageList.styles';
@@ -70,6 +76,8 @@ export const XMessageList: React.FC<XMessageListProps> = ({
   onNavScrollToTop,
   onNavScrollToBottom,
   onNavNavigate,
+  // ========== Phase 1: 消息进入动画 ==========
+  messageStyle = 'bubble',
 }) => {
   // info 当前编辑中的消息 ID
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -86,6 +94,12 @@ export const XMessageList: React.FC<XMessageListProps> = ({
   );
   // info 已选数量
   const selectedCount = chatCtx?.selectedCount ?? 0;
+
+  // Phase 1: 消息进入动画 — 检测新消息 ID
+  const enteringMessageIds = useMessageEnterMotionIds({
+    messages,
+    scopeKey: topicId,
+  });
 
   // info 分离 system 消息，非 system 消息按 createdAt 排序
   const { sysMsgs, items } = useMemo(() => {
@@ -261,6 +275,9 @@ export const XMessageList: React.FC<XMessageListProps> = ({
             onToggleSelection={handleToggleSelection}
             // info 流式输出无内容时在气泡内容区显示骨架屏
             showPlaceholder={!!placeholderStatus}
+            // Phase 1: 消息进入动画
+            enteringMessageIds={enteringMessageIds}
+            messageStyle={messageStyle}
           />
         </XBubbleFooterActionProvider>
       );
@@ -299,6 +316,8 @@ export const XMessageList: React.FC<XMessageListProps> = ({
       handleSelectMessage,
       mergedFooterActions,
       placeholderStatus,
+      enteringMessageIds,
+      messageStyle,
     ],
   );
 
@@ -351,17 +370,19 @@ export const XMessageList: React.FC<XMessageListProps> = ({
         <>
           {/* Task 9: 上下文压缩锚点 — 标记上下文压缩位置 */}
           {compactionAnchorLabel && <CompactionAnchorBlock label={compactionAnchorLabel} />}
-          <MessageVirtualList
-            items={virtualItems}
-            getItemKey={getItemKey}
-            renderItem={renderItem}
-            preserveScrollAnchor={isStreaming}
-            forceScrollToBottomKey={lastUserMsgId}
-            topicId={topicId}
-            showScrollToBottomButton
-            onReachTop={loadOlder}
-            hasMoreTop={hasOlder}
-          />
+          <EditingProvider>
+            <MessageVirtualList
+              items={virtualItems}
+              getItemKey={getItemKey}
+              renderItem={renderItem}
+              preserveScrollAnchor={isStreaming}
+              forceScrollToBottomKey={lastUserMsgId}
+              topicId={topicId}
+              showScrollToBottomButton
+              onReachTop={loadOlder}
+              hasMoreTop={hasOlder}
+            />
+          </EditingProvider>
           {/* Task 8: 消息锚点线 — 右侧悬浮锚点 */}
           <MessageAnchorLine
             messageIds={messageIds}
@@ -378,6 +399,11 @@ export const XMessageList: React.FC<XMessageListProps> = ({
               onNavigate={handleNavNavigate}
             />
           )}
+          {/* Phase 4: 消息流可视化浮层面板 */}
+          <FlowViewPanel
+            messages={items}
+            onNavigate={handleAnchorNavigate}
+          />
         </>
       )}
       {/* 多选模式操作栏 */}

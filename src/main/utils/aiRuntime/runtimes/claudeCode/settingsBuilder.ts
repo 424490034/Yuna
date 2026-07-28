@@ -634,7 +634,7 @@ const USER_ENV_BLOCKED_KEYS: ReadonlySet<string> = new Set<string>([
   'GITHUB_TOKEN',
   'NPM_TOKEN',
   'SSH_AUTH_SOCK',
-  // info 会话控制类（参考实现 cherry-studio settingsBuilder）
+  // info 会话控制类
   'ANTHROPIC_BASE_URL',
   'ANTHROPIC_MODEL',
   'ANTHROPIC_DEFAULT_OPUS_MODEL',

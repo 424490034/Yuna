@@ -1,7 +1,7 @@
 import * as z from 'zod';
 import * as si from 'systeminformation';
 // info 获取宿主机器的全面系统信息工具
-// info D5: 添加 outputSchema + toModelOutput，裁剪敏感字段（MAC/序列号），对齐 cherry-studio 范式
+// info D5: 添加 outputSchema + toModelOutput，裁剪敏感字段（MAC/序列号）
 // info 注：系统信息结构复杂且无成功/失败二态，outputSchema 用宽松描述，strict 不启用
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 
@@ -24,21 +24,36 @@ type GetSystemInfoParams = {
 
 /** 工具参数定义 */
 const parameters = z.object({
-  type: z.enum(['all', 'cpu', 'mem', 'diskLayout', 'osInfo', 'networkInterfaces', 'battery', 'graphics']).describe('要查询的系统信息类型。可选值包括："cpu"、"mem"、"diskLayout"、"osInfo"、"networkInterfaces"、"battery"、"graphics"或 "all"。默认为 "all"。').optional(),
+  type: z
+    .enum([
+      'all',
+      'cpu',
+      'mem',
+      'diskLayout',
+      'osInfo',
+      'networkInterfaces',
+      'battery',
+      'graphics',
+    ])
+    .describe(
+      '要查询的系统信息类型。可选值包括："cpu"、"mem"、"diskLayout"、"osInfo"、"networkInterfaces"、"battery"、"graphics"或 "all"。默认为 "all"。',
+    )
+    .optional(),
 });
 
 // info D5: 系统信息输出 Schema — 宽松描述顶层结构
 // info 各字段 optional（按 queryType 动态返回），值用 unknown（systeminformation 返回值结构复杂且嵌套深）
-// info 对齐 cherry-studio 范式：outputSchema 主要给 provider 提供结构提示，不强约束
-const systemInfoOutputSchema = z.object({
-  cpu: z.unknown().optional().describe('CPU 信息'),
-  mem: z.unknown().optional().describe('内存信息'),
-  diskLayout: z.unknown().optional().describe('磁盘布局'),
-  osInfo: z.unknown().optional().describe('操作系统信息'),
-  networkInterfaces: z.unknown().optional().describe('网络接口'),
-  battery: z.unknown().optional().describe('电池信息'),
-  graphics: z.unknown().optional().describe('显卡信息'),
-}).describe('系统信息对象（按 queryType 动态返回字段）');
+const systemInfoOutputSchema = z
+  .object({
+    cpu: z.unknown().optional().describe('CPU 信息'),
+    mem: z.unknown().optional().describe('内存信息'),
+    diskLayout: z.unknown().optional().describe('磁盘布局'),
+    osInfo: z.unknown().optional().describe('操作系统信息'),
+    networkInterfaces: z.unknown().optional().describe('网络接口'),
+    battery: z.unknown().optional().describe('电池信息'),
+    graphics: z.unknown().optional().describe('显卡信息'),
+  })
+  .describe('系统信息对象（按 queryType 动态返回字段）');
 
 // info D5: 系统信息输出类型
 export type SystemInfoOutput = z.infer<typeof systemInfoOutputSchema>;
@@ -61,7 +76,10 @@ function redactSensitiveFields(value: unknown): unknown {
     for (const [key, val] of Object.entries(obj)) {
       if (key === 'mac' && typeof val === 'string') {
         result[key] = redactMac(val);
-      } else if ((key === 'serialNum' || key === 'serial') && typeof val === 'string') {
+      } else if (
+        (key === 'serialNum' || key === 'serial') &&
+        typeof val === 'string'
+      ) {
         result[key] = '[REDACTED]';
       } else {
         result[key] = redactSensitiveFields(val);

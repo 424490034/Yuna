@@ -1,5 +1,4 @@
 // info MCP 工具语义识别模块 - 提供工具图标映射、语义识别、活动描述等功能
-// 用于 ToolBlockGroup 的标题显示，参考 cherry-studio 的 ToolHeader 和 ToolBlockGroup 实现
 
 import React from 'react';
 import {

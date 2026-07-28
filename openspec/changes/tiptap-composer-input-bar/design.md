@@ -4,7 +4,7 @@
 
 ### 1. 编辑器内核：轻量 Composer 扩展集
 
-采用 cherry-studio 的轻量扩展策略，仅包含最小节点集：
+采用轻量扩展策略，仅包含最小节点集：
 
 - `ComposerDocument` (doc, topNode, content: block+)
 - `ComposerParagraph` (paragraph, group: block, content: inline*)
@@ -143,7 +143,7 @@ tiptap Composer 的所有视觉元素必须适配 AI Shared 主题系统，使�
 
 | 决策点 | 选择 | 理由 |
 |--------|------|------|
-| 编辑器框架 | tiptap 3.x | 已安装核心依赖，cherry-studio 有成熟参考 |
+| 编辑器框架 | tiptap 3.x | 已安装核心依赖，轻量扩展策略成熟可靠 |
 | 扩展策略 | 轻量 Composer 扩展集 | 输入栏不需要完整富文本（表格、代码块等） |
 | 段落模型 | 单段落 + hardBreak | 序列化简单，token 定位精确 |
 | Token 渲染 | ReactNodeViewRenderer | 支持 React 组件渲染，灵活定制 |

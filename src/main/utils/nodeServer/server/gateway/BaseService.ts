@@ -2,8 +2,6 @@
  * info 服务生命周期接口 — Activatable 模式
  *
  * 提供标准化的服务激活/停用/协调生命周期。
- *
- * 参考：Cherry Studio BaseService + Activatable
  */
 
 // info 服务状态

@@ -1,4 +1,4 @@
-// info 通用助手 AI 流式对话 API
+﻿// info 通用助手 AI 流式对话 API
 // info 通过 SSE 方式连接到主进程 AppAiAgent，获取流式 AI 回复
 // info 范式对齐 fetchTerminalAiStream / fetchEdgeAiStream
 
@@ -30,6 +30,8 @@ export interface AppChatRequest {
   files?: Array<{ name: string; type: string; data?: string; path?: string; size: number; uid: string }>;
   // info 选中的知识库 ID 列表，用于限制搜索工具的知识库范围
   knowledgeBaseIds?: number[];
+  // info 运行时模式：'default' = AI SDK 原生，'plan' = Claude Code Plan 模式
+  permissionMode?: 'default' | 'plan';
 }
 
 // info 通用助手 AI 流式对话（SSE 模式）

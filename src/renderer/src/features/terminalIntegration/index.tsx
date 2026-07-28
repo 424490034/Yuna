@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RGL from 'react-grid-layout';
 import { ConfigProvider, theme as antdTheme } from 'antd';
 import { XProvider } from '@ant-design/x';
@@ -198,7 +198,7 @@ export const TerminalIntegrationPage = () => {
     featureType: 'terminal',
     sessionKey,
     apiCall: fetchTerminalAiStream,
-    buildParams: (message: string, modelId?: string, files?: FileUIPart[]): TerminalChatRequest => ({
+    buildParams: (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>): TerminalChatRequest => ({
       message,
       terminalOutput: getTerminalOutput(),
       terminalKey: activeAiPaneId || 'none',
@@ -210,6 +210,7 @@ export const TerminalIntegrationPage = () => {
       stream: true,
       mode: aiMode,
       ...(files?.length ? { files } : {}),
+      ...(capabilities?.permissionMode ? { permissionMode: capabilities.permissionMode as 'default' | 'plan' } : {}),
     }),
     onUnlockInput: unlockAllTerminals,
     initialMessages: initialAiMessages as AiChatMessage[],

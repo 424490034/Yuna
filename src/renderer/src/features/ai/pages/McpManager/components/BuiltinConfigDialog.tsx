@@ -1,5 +1,5 @@
 // info 内置 MCP Server 的独立 API Key 配置弹窗
-// info Cherry Studio 风格：每个需配置的内置 server 都有自己的配置弹窗
+// info 每个需配置的内置 server 都有自己的配置弹窗
 
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { Form, Input, Button, message } from 'antd';

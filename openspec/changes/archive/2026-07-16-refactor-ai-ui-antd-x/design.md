@@ -12,11 +12,11 @@ status: archived
 
 ### 1. 组件映射策略
 
-基于 Cherry Studio 前端 UI 逻辑分析，采用以下映射方案：
+基于前端 UI 逻辑分析，采用以下映射方案：
 
 | 现有组件 | 替代方案 | 说明 |
 |---------|---------|------|
-| `Messages.tsx` | **移植 Cherry Studio `MessageVirtualList`**（非 Bubble.List） | 消息列表容器，提供虚拟化+智能滚动，renderItem 渲染 Bubble |
+| `Messages.tsx` | **新的 `MessageVirtualList`**（非 Bubble.List） | 消息列表容器，提供虚拟化+智能滚动，renderItem 渲染 Bubble |
 | `BubbleContent.tsx` | `Bubble` | 单条消息，`placement` 区分用户/助手 |
 | `Inputbar.tsx` | `Sender` + `Attachments` + TipTap | 输入框 + 附件预览 + 富文本编辑 |
 | `ThinkBlock/index.tsx` | `Think` | 可折叠推理展示 |
@@ -36,7 +36,7 @@ XProvider (全局主题)
   └─ UnifiedAiChatPanel (容器，保留定制功能)
        ├─ ConversationToolbar (保留：模型选择器)
        ├─ Welcome + Prompts (空状态)
-       ├─ MessageVirtualList (移植自 Cherry Studio，虚拟化+智能滚动)
+       ├─ MessageVirtualList (虚拟化+智能滚动)
        │    └─ chatVirtualizerRuntime (滚动编排器：锚定/跟随/位置记忆)
        │    └─ renderItem: MessageGroup (多模型并排/网格布局)
        │         └─ Bubble (单条消息，@ant-design/x)
@@ -47,11 +47,11 @@ XProvider (全局主题)
        └─ Sender + Attachments + TipTap (输入区)
 ```
 
-### 3. Cherry Studio 关键逻辑借鉴
+### 3. 关键逻辑借鉴
 
 #### 3.1 消息渲染 — Parts 驱动 + 双投影
 
-Cherry Studio 使用 AI SDK `UIMessage.parts` 扁平化 Part 数组驱动渲染，并区分流式/终态投影：
+使用 AI SDK `UIMessage.parts` 扁平化 Part 数组驱动渲染，并区分流式/终态投影：
 - **流式中（LiveProcessRun）**：推理+工具组合为透明折叠器，实时展示思考过程
 - **完成后（CompletedProcessHistory）**：历史过程折叠，只展示最终答案
 
@@ -63,7 +63,7 @@ yuan-platform 实现：
 
 #### 3.2 思维链 — 推理参数 + 标签解析
 
-Cherry Studio 在主进程通过 `extractReasoningMiddleware` 按模型类型选择标签名（`<think>`、`<thought>`、`<reasoning>`），不在渲染层做正则解析。
+在主进程通过 `extractReasoningMiddleware` 按模型类型选择标签名（` thinking`、`<thought>`、`<reasoning>`），不在渲染层做正则解析。
 
 yuan-platform 实现：
 - transport 层增加推理标签提取中间件
@@ -71,13 +71,13 @@ yuan-platform 实现：
 
 #### 3.3 工具调用 — 状态系统 + 动态标题
 
-Cherry Studio 工具状态：pending → streaming → invoking → done/error/cancelled
+工具状态：pending → streaming → invoking → done/error/cancelled
 - 映射到 `ThoughtChain` item 的 `status` 字段
 - 动态标题稳定化（最小停留 700ms 防闪烁）
 
 #### 3.4 输入框 — TipTap 富文本 + Token 化
 
-Cherry Studio 使用 TipTap 编辑器，文件/知识库/技能以 Token（chip）嵌入文本流。
+使用 TipTap 编辑器，文件/知识库/技能以 Token（chip）嵌入文本流。
 
 yuan-platform 实现（已有 TipTap 依赖）：
 - 使用 `Sender` 替换外壳
@@ -88,7 +88,7 @@ yuan-platform 实现（已有 TipTap 依赖）：
 
 #### 3.5 多模型并排对比布局
 
-Cherry Studio 支持 4 种多模型布局：fold（折叠）/ vertical（纵向）/ horizontal（横向）/ grid（网格）
+支持 4 种多模型布局：fold（折叠）/ vertical（纵向）/ horizontal（横向）/ grid（网格）
 
 yuan-platform 实现：
 - 使用 CSS Grid 实现多模型并排
@@ -97,7 +97,7 @@ yuan-platform 实现：
 
 #### 3.6 消息分支树导航
 
-Cherry Studio 使用 `SiblingNavigator`（`< 1/N >`）切换分支。
+使用 `SiblingNavigator`（`< 1/N >`）切换分支。
 
 yuan-platform 实现：
 - 在消息 footer 区域添加分支导航器
@@ -105,7 +105,7 @@ yuan-platform 实现：
 
 #### 3.7 transport/hooks 优化
 
-参考 Cherry Studio 的 overlay→DB 交接机制：
+参考 overlay→DB 交接机制：
 - 流式数据通过 overlay 实时累加
 - 终端状态时确定性交接（refresh + resetOverlay）
 - 评估重写 `SSEChatTransport` / `IpcChatTransport` 以获得更优体验
@@ -113,11 +113,11 @@ yuan-platform 实现：
 
 #### 3.8 工具调用/MCP/Skills 展示（核心增强）
 
-**现状分析**：当前已有基础实现（`messageThoughtChain.tsx` + `ToolExecIndicator` + `formatToolContent.ts`），使用 emoji 状态图标和简单 JSON 代码块展示。相比 Cherry Studio 差距显著。
+**现状分析**：当前已有基础实现（`messageThoughtChain.tsx` + `ToolExecIndicator` + `formatToolContent.ts`），使用 emoji 状态图标和简单 JSON 代码块展示。差距显著。
 
-**Cherry Studio 工具展示体系**（借鉴目标）：
+**工具展示体系**（借鉴目标）：
 
-| 特性 | Cherry Studio | yuan-platform 现状 | 重构目标 |
+| 特性 | 目标 | yuan-platform 现状 | 重构目标 |
 |------|--------------|-------------------|---------|
 | 工具图标映射 | 30+ 种工具类型各有专属图标 | emoji（⏳🔄✅❌） | antd 图标按工具名映射 |
 | 工具状态颜色 | primary/success/error/warning 色系 | emoji 颜色 | ThoughtChain status 色系 |
@@ -143,7 +143,7 @@ yuan-platform 实现：
 ThoughtChain item status: 'pending' | 'success' | 'error'
 ```
 
-**B. 工具渲染器注册表**（参考 Cherry Studio `toolRendererRegistry`）
+**B. 工具渲染器注册表**（参考 `toolRendererRegistry`）
 ```typescript
 // 每种工具类型注册专属渲染器
 const toolRenderers = {
@@ -187,7 +187,7 @@ function getToolActivity(toolName, input): string {
 
 **现状分析**：yuan-platform 当前错误信息混入 text part 或通过顶层 catch 弹出，没有专门的可视化错误展示，用户难以区分错误类型。
 
-**Cherry Studio 错误体系**（借鉴目标）：
+**错误体系**（借鉴目标）：
 - 专用 `error` part 类型，渲染为友好错误卡片
 - React ErrorBoundary 包裹消息组件，防止单条消息异常导致整列表崩溃
 - 错误分类：网络错误 / 超时 / 模型不可用 / 配额超限 / 内容审核拦截 / 流式中断
@@ -207,7 +207,7 @@ function getToolActivity(toolName, input): string {
 - 分支切换时应平滑滚动到目标消息
 - "滚动到底部"按钮的显示/隐藏状态管理
 
-**Cherry Studio 滚动基础设施**（直接移植，见 3.15 组件来源策略）：
+**滚动基础设施**：
 - **chatVirtualizerRuntime**（1177 行编排器）：组合 6 个子 hooks，采用单写入者模型协调 scrollTop
 - **useScrollAnchor**：顶钉锚定（用户消息固定顶部）+ 智能滚动决策
 - **useAtBottomTracker + atBottomStateMachine**：at-bottom 状态机检测
@@ -220,14 +220,14 @@ function getToolActivity(toolName, input): string {
 - **直接移植** `list/` 目录 9 个文件（见 3.15 清单），引入 `virtua` 依赖
 - React 19 `use()` → React 18 `useContext`（ScrollOwnershipContext）
 - `useScrollPositionMemory` 的 CacheService → yuan 存储方案
-- MessageVirtualList 中 `@cherrystudio/ui` 组件 → antd 等效物 + 脱敏改写
+- MessageVirtualList 中 antd 组件等效物 + 脱敏改写
 - 移植后获得生产级聊天滚动体验：动态高度虚拟化、流式跟随、阅读冻结、位置记忆
 
 #### 3.11 流式打字平滑（P0 关键体验）
 
 **现状分析**：yuan-platform 当前直接渲染每个流式 chunk，在低端设备或高速输出模型下会导致渲染抖动、CPU 尖峰。
 
-**Cherry Studio useSmoothStream**（直接移植，零依赖）：
+**useSmoothStream**（直接移植，零依赖）：
 - 自适应抖动缓冲算法：根据 chunk 到达速率动态调整渲染节奏
 - requestAnimationFrame 驱动的打字机效果
 - 缓冲队列 + 速率限制：高速输出时节流渲染，低速时即时渲染
@@ -243,7 +243,7 @@ function getToolActivity(toolName, input): string {
 
 **现状分析**：yuan-platform 等待模型响应期间无统一占位组件，体验空白。
 
-**Cherry Studio PlaceholderBlock**（借鉴目标）：
+**PlaceholderBlock**（借鉴目标）：
 - 四种状态：`thinking`（思考中）/ `connecting`（连接中）/ `waiting`（等待用户）/ `searching`（搜索中）
 - 计时器：显示已耗时秒数
 - shimmer 骨架屏动画
@@ -256,7 +256,7 @@ function getToolActivity(toolName, input): string {
 
 #### 3.13 辅助交互增强（P1）
 
-| 特性 | Cherry Studio | yuan-platform 现状 | 重构目标 |
+| 特性 | 目标 | yuan-platform 现状 | 重构目标 |
 |------|--------------|-------------------|---------|
 | 内联翻译 | translate part + 语言切换 + 译文/原文切换 | 无 | translate part 渲染器 + 切换控件 |
 | Token 完整指标 | TTFT / tokens/s / 缓存命中 / 价格估算 | 仅总 tokens | header 展示完整指标 |
@@ -307,13 +307,13 @@ function getToolActivity(toolName, input): string {
 - 移除 `as unknown as UIMessage` 断言链
 - compat.ts 仅保留向后兼容降级（旧消息 → YuanUIMessage）
 
-#### 3.15 组件来源策略：混合移植方案
+#### 3.15 组件来源策略：混合方案
 
-**评估结论**：@ant-design/x 的 Bubble.List **不适合**作为消息列表容器（无虚拟化、无智能滚动、无流式平滑）。Cherry Studio 的消息列表组件（MessageList）**深度耦合**不可整体移植，但其 `list/` 目录的**滚动虚拟化引擎高度自包含**，可移植。
+**评估结论**：@ant-design/x 的 Bubble.List **不适合**作为消息列表容器（无虚拟化、无智能滚动、无流式平滑）。消息列表组件（MessageList）**深度耦合**不可整体移植，但其 `list/` 目录的**滚动虚拟化引擎高度自包含**，可独立使用。
 
 **推荐混合方案**：
 ```
-Cherry Studio MessageVirtualList + chatVirtualizerRuntime  (滚动/虚拟化引擎)
+MessageVirtualList + chatVirtualizerRuntime  (滚动/虚拟化引擎)
     └── renderItem: 渲染 @ant-design/x 的 Bubble 组件  (消息内容渲染)
     └── useSmoothStream  (流式平滑，零依赖直接移植)
 ```
@@ -332,12 +332,6 @@ Cherry Studio MessageVirtualList + chatVirtualizerRuntime  (滚动/虚拟化引�
 | `chatVirtualizerRuntime.tsx` | 中 | 引入 virtua 依赖 |
 | `useSmoothStream.ts` | 高 | 无需改造（零依赖） |
 
-**需要解决的兼容性问题**：
-- 引入 `virtua` 依赖（Cherry Studio 用的虚拟列表库，非 @tanstack/react-virtual）
-- React 19 `use()` API → React 18 `useContext`（ScrollOwnershipContext）
-- MessageVirtualList 中的 `@cherrystudio/ui` 组件 → antd 等效物（Scrollbar/Button/Tooltip）
-- 脱敏改写：移除 Cherry Studio 内部标识，改为通用可公开表达
-
 **与 @ant-design/x 的关系**：
 - **不使用** Bubble.List（用移植的 MessageVirtualList 替代）
 - **继续使用** Bubble（单条消息渲染）、Sender、Welcome、Prompts、Think、ThoughtChain、CodeHighlighter、Mermaid、XProvider
@@ -351,7 +345,7 @@ Cherry Studio MessageVirtualList + chatVirtualizerRuntime  (滚动/虚拟化引�
 
 ### 5. 定制功能保留
 
-以下 Cherry Studio 不具备的定制功能保持现有实现：
+以下定制功能保持现有实现：
 - **ConversationToolbar**：对话模型选择器、会话管理
 - **外部自定义操作项**：通过 Actions 的 children 或额外 prop 注入
 - **McpConnectionBadge**：MCP 连接状态展示
@@ -362,10 +356,10 @@ Cherry Studio MessageVirtualList + chatVirtualizerRuntime  (滚动/虚拟化引�
 
 ### 6. 性能与体验基础设施
 
-> **组件来源决策**：消息列表容器使用移植的 Cherry Studio `MessageVirtualList` + `chatVirtualizerRuntime`（见 3.15），**不使用** Bubble.List。以下基础设施通过移植获得。
+> **组件来源决策**：消息列表容器使用 `MessageVirtualList` + `chatVirtualizerRuntime`（见 3.15），**不使用** Bubble.List。以下基础设施通过移植获得。
 
-- **虚拟列表**（见 3.15）：移植 Cherry Studio 基于 `virtua` 的 MessageVirtualList，提供动态高度虚拟化、shift（prepend 无跳动）、keepMounted、scrollToIndex
-- **滚动控制**（见 3.10）：移植 chatVirtualizerRuntime 编排器（单写入者模型），含 useScrollAnchor/useAtBottomTracker/useAutoStickToBottom/useScrollPositionMemory
+- **虚拟列表**（见 3.15）：基于 `virtua` 的 MessageVirtualList，提供动态高度虚拟化、shift（prepend 无跳动）、keepMounted、scrollToIndex
+- **滚动控制**（见 3.10）：chatVirtualizerRuntime 编排器（单写入者模型），含 useScrollAnchor/useAtBottomTracker/useAutoStickToBottom/useScrollPositionMemory
 - **流式平滑**（见 3.11）：直接复制 useSmoothStream（零依赖，自适应抖动缓冲）
 - `components` prop 保持稳定引用（useMemo），避免重渲染
 - 流式期间 `streaming={true}`，最终 chunk 设 `streaming={false}`
@@ -376,7 +370,7 @@ Cherry Studio MessageVirtualList + chatVirtualizerRuntime  (滚动/虚拟化引�
 重构完成后，**直接移除**被替代的旧版代码，不保留兼容层（compat.ts 仅保留旧消息格式降级映射，用于历史数据回显）。
 
 **需移除的旧组件/模块**：
-- `Messages.tsx` → 被 XMessageList（移植 MessageVirtualList）替代
+- `Messages.tsx` → 被 XMessageList 替代
 - `BubbleContent.tsx` → 被 XBubble（@ant-design/x Bubble）替代
 - `Inputbar.tsx` 及其子组件 → 被 XSender（Sender + TipTap）替代
 - `ThinkBlock/index.tsx` → 被 XThinkBlock（Think）替代
@@ -415,5 +409,5 @@ Cherry Studio MessageVirtualList + chatVirtualizerRuntime  (滚动/虚拟化引�
 ## 非目标
 
 - 不改变现有 IPC/nodeServer 通信架构（仅优化 transport 层实现）
-- 不引入 Cherry Studio 的 SQLite 持久化方案（保持现有存储）
-- 不实现 Cherry Studio 的多选模式和截图导出功能
+- 不引入 SQLite 持久化方案（保持现有存储）
+- 不实现多选模式和截图导出功能

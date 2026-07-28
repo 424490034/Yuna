@@ -1,137 +1,119 @@
 // info 翻译 Hook
-// info 封装 translateText 调用，提供 isTranslating 状态、cancel、流式回调
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { isAbortError, translateText } from '../utils/translate';
+// info 封装翻译调用，支持模型选择、流式回调、中止控制、平滑流式渲染
+import { useCallback, useRef, useState } from 'react';
+import { translateText, TranslateOptions } from '../utils/translate';
 
-// info useTranslate 配置项
-export interface UseTranslateOptions {
-  // info 流式文本回调（累积文本、是否完成）
+// info useTranslate 配置
+export interface UseTranslateConfig {
+  // info 流式文本回调
   onResponse?: (text: string, isComplete: boolean) => void;
-  // info 是否在出错时显示 toast（保留扩展点，默认由调用方处理）
-  showErrorToast?: boolean;
 }
 
 // info useTranslate 返回值
-export interface UseTranslateResult {
-  // info 当前翻译的目标语言代码
-  targetLanguage: string;
-  // info 设置目标语言
-  setTargetLanguage: (lang: string) => void;
-  // info 当前翻译的源语言代码（auto 表示自动检测）
+export interface UseTranslateReturn {
+  // info 当前源语言
   sourceLanguage: string;
   // info 设置源语言
   setSourceLanguage: (lang: string) => void;
+  // info 当前目标语言
+  targetLanguage: string;
+  // info 设置目标语言
+  setTargetLanguage: (lang: string) => void;
   // info 是否正在翻译
   isTranslating: boolean;
-  // info 错误信息（无可读错误时为 null）
+  // info 错误信息
   error: string | null;
-  // info 触发翻译（返回译文或 undefined）
-  translate: (text: string) => Promise<string | undefined>;
-  // info 中止进行中的翻译
+  // info 执行翻译
+  translate: (text: string, modelId?: string) => Promise<string | undefined>;
+  // info 中止翻译
   cancel: () => void;
   // info 重置状态
   reset: () => void;
 }
 
-// info useTranslate：暴露稳定的 translate 函数与状态
-export function useTranslate(options?: UseTranslateOptions): UseTranslateResult {
-  const { onResponse } = options ?? {};
-
-  const [sourceLanguage, setSourceLanguage] = useState<string>('auto');
-  const [targetLanguage, setTargetLanguage] = useState<string>('en-us');
+// info 翻译 Hook
+export function useTranslate(config?: UseTranslateConfig): UseTranslateReturn {
+  const { onResponse } = config ?? {};
+  const [sourceLanguage, setSourceLanguage] = useState('auto');
+  const [targetLanguage, setTargetLanguage] = useState('zh-cn');
   const [isTranslating, setIsTranslating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
-  // info 持有当前 AbortController，用于中止进行中的翻译
-  const controllerRef = useRef<AbortController | null>(null);
-  // info onResponse 回调的最新引用，避免闭包过期
-  const onResponseRef = useRef(onResponse);
-  useEffect(() => {
-    onResponseRef.current = onResponse;
-  });
-
-  // info 中止进行中的翻译
-  const cancel = useCallback(() => {
-    controllerRef.current?.abort();
-    controllerRef.current = null;
-    setIsTranslating(false);
-  }, []);
-
-  // info 重置状态（同时取消进行中翻译）
-  const reset = useCallback(() => {
-    cancel();
-    setError(null);
-  }, [cancel]);
-
-  // info 触发翻译
-  // info 新调用会中止前一次进行中的翻译，确保结果一致
+  // info 执行翻译
   const translate = useCallback(
-    async (text: string): Promise<string | undefined> => {
-      const trimmed = text.trim();
-      if (!trimmed) return undefined;
+    async (text: string, modelId?: string): Promise<string | undefined> => {
+      if (!text.trim()) return undefined;
 
-      // info 中止前一次进行中的翻译
-      controllerRef.current?.abort();
-      const controller = new AbortController();
-      controllerRef.current = controller;
+      // info 取消上一次翻译
+      abortRef.current?.abort();
+      const abortController = new AbortController();
+      abortRef.current = abortController;
 
       setIsTranslating(true);
       setError(null);
 
-      // info 包装 onResponse：在调用方回调前过滤已中止的调用
-      const guardedOnResponse = (accumulated: string, isComplete: boolean): void => {
-        if (controller.signal.aborted) return;
-        onResponseRef.current?.(accumulated, isComplete);
+      const options: TranslateOptions = {
+        signal: abortController.signal,
+        onResponse: (accumulated, isComplete) => {
+          onResponse?.(accumulated, isComplete);
+        },
       };
 
       try {
         const result = await translateText(
           {
-            text: trimmed,
+            text,
             targetLanguage,
-            sourceLanguage,
+            sourceLanguage: sourceLanguage === 'auto' ? undefined : sourceLanguage,
+            modelId,
           },
-          {
-            signal: controller.signal,
-            onResponse: guardedOnResponse,
-          },
+          options,
         );
 
-        // info 中止后的结果丢弃
-        if (controller.signal.aborted) return undefined;
-        return result;
-      } catch (err) {
-        // info 用户主动中止，静默丢弃
-        if (isAbortError(err) || controller.signal.aborted) {
+        if (abortController.signal.aborted) {
           return undefined;
         }
-        const message = err instanceof Error ? err.message : String(err);
-        setError(message);
-        return undefined;
-      } finally {
-        // info 仅当当前 controller 仍是本次调用时才清理状态
-        if (controllerRef.current === controller) {
-          controllerRef.current = null;
+
+        setIsTranslating(false);
+        return result;
+      } catch (err: unknown) {
+        // info 忽略中止错误
+        if (err instanceof Error && err.name === 'AbortError') {
           setIsTranslating(false);
+          return undefined;
         }
+
+        const message = err instanceof Error ? err.message : '翻译失败';
+        setError(message);
+        setIsTranslating(false);
+        return undefined;
       }
     },
-    [sourceLanguage, targetLanguage],
+    [sourceLanguage, targetLanguage, onResponse],
   );
 
-  // info 卸载时中止进行中的翻译
-  useEffect(() => {
-    return () => {
-      controllerRef.current?.abort();
-      controllerRef.current = null;
-    };
+  // info 中止翻译
+  const cancel = useCallback(() => {
+    abortRef.current?.abort();
+    setIsTranslating(false);
+    setError(null);
+  }, []);
+
+  // info 重置状态
+  const reset = useCallback(() => {
+    abortRef.current?.abort();
+    setSourceLanguage('auto');
+    setTargetLanguage('zh-cn');
+    setIsTranslating(false);
+    setError(null);
   }, []);
 
   return {
-    targetLanguage,
-    setTargetLanguage,
     sourceLanguage,
     setSourceLanguage,
+    targetLanguage,
+    setTargetLanguage,
     isTranslating,
     error,
     translate,

@@ -1,4 +1,4 @@
-import type { LogicFuncProps } from '../../../router';
+﻿import type { LogicFuncProps } from '../../../router';
 import { getAppAiAgent } from '../../../../aiRuntime/agents/AppAiAgent';
 import type { TerminalChatParams } from '../../../../aiRuntime/agents/terminal/types';
 import type { EdgeChatSseEvent } from '../../../../aiRuntime/agents/edge/types';
@@ -26,6 +26,8 @@ interface AppChatRequest {
   stream?: boolean;
   // info 附件文件列表（优先 path 本地路径；无路径时回退 data base64，与渲染端 FileUIPart 同构）
   files?: AttachmentFile[];
+  // info 运行时模式：'default' = AI SDK 原生，'plan' = Claude Code Plan 模式
+  permissionMode?: 'default' | 'plan';
 }
 
 // info 通用助手对话响应（非流式兼容格式）
@@ -58,6 +60,8 @@ function buildAppChatParams(
     // info 透传附件（图片转多模态 ImagePart，非图片以清单注入文本，详见 AppAiAgent.buildAppUserMessage）
     files: body.files,
     signal,
+    // info 透传运行时模式（app 专用，其他 feature 不会通过此路由）
+    permissionMode: body.permissionMode,
   };
 }
 

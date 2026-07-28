@@ -1,5 +1,4 @@
 // info Skills 安装器 SQLite 持久层
-// info 对齐 cherry-studio agent_global_skill + agent_skill 表结构
 import { StoreStorageKey } from '../../../../consts';
 import { ListModel } from '../listModel';
 
@@ -197,7 +196,8 @@ class SkillStoreClass extends ListModel {
     if (patch.contentHash !== undefined) data.contentHash = patch.contentHash;
     if (patch.isEnabled !== undefined) data.enabled = patch.isEnabled ? 1 : 0;
     if (patch.author !== undefined) data.author = patch.author;
-    if (patch.tags !== undefined) data.tags = patch.tags.length > 0 ? JSON.stringify(patch.tags) : null;
+    if (patch.tags !== undefined)
+      data.tags = patch.tags.length > 0 ? JSON.stringify(patch.tags) : null;
     if (patch.sourceUrl !== undefined) data.sourceUrl = patch.sourceUrl;
     if (patch.namespace !== undefined) data.namespace = patch.namespace;
     await this.updateSql({
@@ -252,7 +252,11 @@ class SkillAgentStoreClass extends ListModel {
   }
 
   // info 插入或更新关联
-  async upsert(agentId: string, skillId: string, enabled: boolean): Promise<void> {
+  async upsert(
+    agentId: string,
+    skillId: string,
+    enabled: boolean,
+  ): Promise<void> {
     const now = +new Date();
     const existing = await this.querySql<SkillAgentRow>({
       name: this.modelKey,
@@ -269,20 +273,31 @@ class SkillAgentStoreClass extends ListModel {
     } else {
       await this.insertSql({
         name: this.modelKey,
-        data: { agentId, skillId, enabled: enabled ? 1 : 0, createTime: now, updateTime: now },
+        data: {
+          agentId,
+          skillId,
+          enabled: enabled ? 1 : 0,
+          createTime: now,
+          updateTime: now,
+        },
       });
     }
   }
 
   // info 获取 Agent 的所有技能关联
-  async listByAgent(agentId: string): Promise<Array<{ skillId: string; enabled: boolean }>> {
+  async listByAgent(
+    agentId: string,
+  ): Promise<Array<{ skillId: string; enabled: boolean }>> {
     const result = await this.querySql<SkillAgentRow>({
       name: this.modelKey,
       where: ['agentId', agentId],
       page: 1,
       pageSize: 10000,
     });
-    return result.list.map((r) => ({ skillId: r.skillId, enabled: r.enabled === 1 }));
+    return result.list.map((r) => ({
+      skillId: r.skillId,
+      enabled: r.enabled === 1,
+    }));
   }
 
   // info 删除 Agent 关联
@@ -296,7 +311,11 @@ class SkillAgentStoreClass extends ListModel {
 
 // info 安全 JSON 解析
 function safeJsonParse<T>(raw: string, fallback: T): T {
-  try { return JSON.parse(raw) as T; } catch { return fallback; }
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
 }
 
 // info 全局单例

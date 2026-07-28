@@ -1,5 +1,4 @@
 // info 时间格式化工具 — 将毫秒值转换为人类可读的耗时字符串
-// info 对齐 cherry-studio TraceTree.tsx 中的 convertTime 实现
 
 /**
  * 将毫秒值转换为人类可读的耗时字符串

@@ -18,7 +18,7 @@ import { aiLogger } from '../../../../logger';
 export type McpMode = 'auto' | 'manual' | 'disabled';
 
 // info 解析输入: Agent 配置中与 MCP 相关的字段
-// info 适配 yuan-platform 的 AgentConfig.mcps(替代 cherry-studio 的 mcpServerIds)
+// info 适配 yuan-platform 的 AgentConfig.mcps
 export interface AgentMcpConfig {
   // info MCP server ID 列表(AgentConfig.mcps 字段)
   readonly mcpServerIds: readonly string[];

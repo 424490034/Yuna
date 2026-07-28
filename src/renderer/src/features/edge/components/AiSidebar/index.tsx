@@ -187,6 +187,7 @@ export function AiSidebar(props: AiSidebarProps): JSX.Element {
         isVisionModel={isVisionModel}
         onModelChange={handleModelChange}
         onClose={onClose}
+        showPermissionModeToggle={false}
       />
     </SidebarWrapper>
   );

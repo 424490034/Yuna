@@ -298,45 +298,24 @@ export async function openServe(mainWindow: BrowserWindow) {
     console.error('[McpInit] 内置 server 初始化失败:', (e as Error).message);
   }
 
-  try {
-    const { initMcpService } = await import('../aiRuntime/mcp/McpService');
-    initMcpService().catch((err: Error) =>
-      console.error('[McpInit] MCP 初始化失败:', err.message),
-    );
-  } catch {
-    // info McpService 未就绪时不阻塞启动
-  }
+  // info 后台并行初始化：MCP 用户服务、OpenClaw 同步、Skills 同步、渠道、网关
+  // info 所有任务互不依赖，并行执行以加速启动，各自捕获异常不互相影响
+  const {
+    safeRun,
+    initMcpUserService,
+    syncMcpServersToOpenClaw: syncMcpFn,
+    syncBundledSkills,
+    initChannelAdapter,
+    initApiGateway,
+  } = await import('./utils/backgroundInit');
 
-  // info 启动时同步 shareWithOpenclaw 的 MCP server 到 OpenClaw
-  try {
-    const { syncMcpServersToOpenClaw } = await import('./server/ai/mcp');
-    await syncMcpServersToOpenClaw();
-  } catch {
-    // info OpenClaw 同步失败不阻塞
-  }
-
-  // info 渠道管理初始化
-  try {
-    const { channelAdapterRegistry } = await import('./server/channels');
-    await channelAdapterRegistry.init();
-    console.log('[ChannelInit] 渠道管理初始化完成');
-  } catch (e) {
-    console.error('[ChannelInit] 渠道管理初始化失败:', (e as Error).message);
-  }
-
-  // info API 网关初始化
-  try {
-    const { apiKeyManager } = await import('./server/gateway/ApiKeyManager');
-    apiKeyManager.init();
-    console.log('[GatewayInit] ApiKeyManager 初始化完成');
-
-    const { modelAliasResolver } =
-      await import('./server/gateway/ModelAliasResolver');
-    modelAliasResolver.init();
-    console.log('[GatewayInit] ModelAliasResolver 初始化完成');
-  } catch (e) {
-    console.error('[GatewayInit] API 网关初始化失败:', (e as Error).message);
-  }
+  Promise.allSettled([
+    safeRun(initMcpUserService, '[McpInit]'),
+    safeRun(syncMcpFn, '[McpSync]'),
+    safeRun(syncBundledSkills, '[SkillInit]'),
+    safeRun(initChannelAdapter, '[ChannelInit]'),
+    safeRun(initApiGateway, '[GatewayInit]'),
+  ]);
 
   return () => {
     app.removeAllListeners();

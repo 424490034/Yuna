@@ -61,9 +61,9 @@ const HEALTH_CHECK_INTERVAL = 60_000;
 // info 有界预热超时(ms):启动时预热 MCP 工具,超时后跳过避免阻塞启动
 const PREWARM_TIMEOUT = 3000;
 
-// info 默认工具调用超时（60 秒），与 cherry-studio 一致
+// info 默认工具调用超时（60 秒）
 const DEFAULT_TOOL_TIMEOUT = 60_000;
-// info 长时运行 server 最大总超时（10 分钟），参考 cherry-studio maxTotalTimeout: 10 * 60 * 1000
+// info 长时运行 server 最大总超时（10 分钟）
 const MAX_TOTAL_TIMEOUT_LONG_RUNNING = 10 * 60 * 1000;
 
 class McpClientRuntimeClass {
@@ -638,7 +638,6 @@ class McpClientRuntimeClass {
     this.activeToolCalls.set(toolCallId, ctrl);
 
     // info 超时配置：默认 60s；长时运行 server 启用进度重置超时 + 10 分钟总超时
-    // info 参考 cherry-studio McpRuntimeService.callToolByServer 的 timeout/resetTimeoutOnProgress/maxTotalTimeout
     const timeoutMs = managed.config.timeout ?? DEFAULT_TOOL_TIMEOUT;
     const isLongRunning = managed.config.longRunning === true;
 
@@ -649,7 +648,7 @@ class McpClientRuntimeClass {
       resetTimeoutOnProgress: isLongRunning,
       maxTotalTimeout: isLongRunning ? MAX_TOTAL_TIMEOUT_LONG_RUNNING : undefined,
       onprogress: (progress: Progress) => {
-        // info 计算进度比率（0-1），参考 cherry-studio mcp.tool.call_progress
+        // info 计算进度比率（0-1）
         const ratio = progress.progress / (progress.total || 1);
         // info 通知调用方回调（如 StreamManager）
         try {

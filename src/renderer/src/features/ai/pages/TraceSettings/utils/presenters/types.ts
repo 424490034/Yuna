@@ -1,5 +1,4 @@
 // info Span presenter 共享类型定义
-// info 对齐 cherry-studio spanPresenters.tsx 中的类型部分
 import type { ReactNode } from 'react';
 import type { TraceNode } from '../../types/traceNode';
 

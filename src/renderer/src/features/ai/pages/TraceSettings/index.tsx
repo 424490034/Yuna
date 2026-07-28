@@ -1,5 +1,5 @@
 // info 设置页面 - Tab 切换架构
-// info 精灵球配置（AIKK）+ 链路追踪设置
+// info 精灵球配置（AIKK）+ 链路追踪 + 联网搜索 + 编码 CLI + 文档处理 + 定时任务 + 快捷助手
 import React, { useState, useCallback } from 'react';
 import styled from 'styled-components';
 import { Tabs, Switch, Tooltip, Spin } from 'antd';
@@ -10,6 +10,12 @@ import { FontWeight } from '../../../../styles/FontWeight';
 import { useTraceSettings } from './hooks/useTraceSettings';
 import { TraceDebugCard } from './components/TraceDebugCard';
 import { AIKKSettings } from './components/AIKK/AIKKSettings';
+import { WebSearchSettings } from './components/WebSearchSettings';
+import { CodeCliSettings } from './components/CodeCliSettings';
+import { FileProcessingTabContent } from './components/FileProcessingTabContent';
+import { ScheduledTasksSettings } from './components/ScheduledTasksSettings';
+import { QuickAssistantSettings } from './components/QuickAssistantSettings';
+import { ShortcutSettings } from './components/ShortcutSettings';
 
 const Wrapper = styled.div`
   display: flex;
@@ -147,8 +153,7 @@ const TraceSettingsContent: React.FC = () => {
             </Tooltip>
           </NameRow>
           <FeatureDesc>
-            开启后记录 AI 请求的 span
-            数据用于性能分析和问题排查（切换即时生效）
+            开启后记录 AI 请求的 span 数据用于性能分析和问题排查（切换即时生效）
           </FeatureDesc>
         </LeftSection>
         <Switch
@@ -195,6 +200,36 @@ const SETTINGS_TABS = [
     label: '链路追踪',
     children: <TraceSettingsContent />,
   },
+  {
+    key: 'websearch',
+    label: '联网搜索',
+    children: <WebSearchSettings />,
+  },
+  {
+    key: 'codecli',
+    label: '编码 CLI',
+    children: <CodeCliSettings />,
+  },
+  {
+    key: 'fileprocessing',
+    label: '文档处理',
+    children: <FileProcessingTabContent />,
+  },
+  {
+    key: 'scheduledtasks',
+    label: '定时任务',
+    children: <ScheduledTasksSettings />,
+  },
+  {
+    key: 'quickassistant',
+    label: '快捷助手',
+    children: <QuickAssistantSettings />,
+  },
+  {
+    key: 'shortcuts',
+    label: '快捷键',
+    children: <ShortcutSettings />,
+  },
 ] as const;
 
 /** 设置页面主组件 */
@@ -207,7 +242,10 @@ export const TraceSettingsPage: React.FC = () => {
       <Header>
         <TitleSection>
           <Title>设置</Title>
-          <Subtitle>精灵球配置与链路追踪</Subtitle>
+          <Subtitle>
+            精灵球配置、链路追踪、联网搜索、编码
+            CLI、文档处理、定时任务与快捷助手
+          </Subtitle>
         </TitleSection>
       </Header>
 

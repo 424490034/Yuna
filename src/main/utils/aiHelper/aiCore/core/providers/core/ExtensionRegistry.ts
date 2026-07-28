@@ -1,6 +1,5 @@
 /**
  * Extension Registry（Extension 注册表）
- *  @cherrystudio/ai-core/src/core/providers/core/ExtensionRegistry.ts
  *
  * 核心职责：
  * 1. 进程级单例，管理所有 ProviderExtension 的注册、查找、解析

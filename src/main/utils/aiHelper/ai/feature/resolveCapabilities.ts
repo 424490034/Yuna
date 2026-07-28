@@ -1,11 +1,9 @@
 // info 模型能力解析器
-// info 同步自 cherry-studio src/main/ai/runtime/aiSdk/params/capabilities.ts
 // info 根据 (model, provider, assistant) 派生单请求能力标志
 // info 第四轮同步：使用 modelPredicates 精细化模型识别，替换简单 settings 读取
 // info 解决：模型能力开关不准（如 Sonar 自带 web search、o1 固定 reasoning 无法识别）
 // info
 // info 适配差异：
-// info   - cherry-studio 依赖 @application PreferenceService + extensionRegistry 构建 webSearchPluginConfig
 // info   - 有独立 web search 工具实现（tools/openclaw/web/），不需要 provider 原生 web search
 // info   - 因此 webSearchPluginConfig 字段保留但未构建（undefined）
 

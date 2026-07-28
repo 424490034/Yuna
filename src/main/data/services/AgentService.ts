@@ -5,8 +5,6 @@ import { agentTable, type AgentRow, type InsertAgentRow } from '../db/schemas/ag
 
 /**
  * Agent 数据服务 — 提供 Agent 配置的 CRUD 操作
- *
- * 参考：Cherry Studio AgentService (src/main/data/services/AgentService.ts)
  */
 class AgentDataService {
   /**

@@ -1,5 +1,4 @@
 import * as z from 'zod';
-// info D5: 添加 outputSchema + strict + toModelOutput，对齐 cherry-studio 范式
 // info 用户确认/拒绝都是正常状态（非错误），用 toolOk 包装；仅异常用 toolError
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 import { toolError, toolOk } from '../_shared/toolResult';

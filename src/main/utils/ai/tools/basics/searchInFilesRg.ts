@@ -3,7 +3,6 @@ import { spawn } from 'child_process';
 import * as readline from 'readline';
 import path from 'node:path';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-// info D5: 添加 outputSchema + toModelOutput，对齐 cherry-studio 范式
 // info 搜索结果可能含文件内容片段，toModelOutput 控制模型视图
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 import { assertToolFilePathAllowed } from '../_shared/policyBridge';

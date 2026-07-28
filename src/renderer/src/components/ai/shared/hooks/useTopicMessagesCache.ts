@@ -1,14 +1,11 @@
 /**
  * useTopicMessagesCache — SWR cache 乐观写基础设施。
  *
- * 对齐 cherry-studio useTopicMessagesCache 的核心模式：
  *   1. seedOptimisticBranch — 对 SWR infinite 分页缓存应用 transform
  *   2. patchMessageInBranch — 精准 patch 单条消息
  *   3. rollbackBranch — 强制重新验证（回滚到服务端状态）
  *   4. clearBranchCache — 替换为空页
  *   5. deleteMessageTrigger / patchMessageTrigger / clearTopicTrigger — API 调用
- *
- * 与 cherry-studio 的关键差异：
  *   - 无 BranchMessage / siblingsGroup，直接使用 YuanUIMessage[]
  *   - API 调用使用 fetch 直接请求 nodeServer，而非 DataApi useMutation
  *   - 分页结构使用 page.messages 而非 page.items
@@ -144,7 +141,7 @@ export function useTopicMessagesCache({
   // info 调用 nodeServer API 删除指定消息
   const deleteMessageTrigger = useCallback(
     async (id: string): Promise<void> => {
-      await apiPost('/api/ai/edge/messages/delete', { messageId: id });
+      await apiPost('/api/edge/ai/messages/delete', { messageId: id });
     },
     [],
   );
@@ -152,14 +149,14 @@ export function useTopicMessagesCache({
   // info 调用 nodeServer API 编辑指定消息的 parts 内容
   const patchMessageTrigger = useCallback(
     async (id: string, body: PatchMessageBody): Promise<void> => {
-      await apiPost('/api/ai/edge/messages/edit', { messageId: id, parts: body.parts });
+      await apiPost('/api/edge/ai/messages/edit', { messageId: id, parts: body.parts });
     },
     [],
   );
 
   // info 调用 nodeServer API 清空话题所有消息
   const clearTopicTrigger = useCallback(async (): Promise<void> => {
-    await apiPost('/api/ai/edge/messages/clear', { topicId });
+    await apiPost('/api/edge/ai/messages/clear', { topicId });
   }, [topicId]);
 
   return {

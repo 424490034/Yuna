@@ -58,6 +58,9 @@ export interface PersistenceBackend {
   // info 获取消息
   getMessage(messageId: string): Promise<PersistentMessage | null>;
 
+  // info 删除消息（物理删除）
+  deleteMessage(messageId: string): Promise<void>;
+
   // info 列出消息
   // info 按 topicId 过滤，可选 parentId 过滤（消息树分支）
   listMessages(

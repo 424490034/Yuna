@@ -42,4 +42,6 @@ export interface FeatureChatParams {
   files?: AttachmentFile[];
   // info 最大工具调用步数覆盖（默认由 Agent 配置决定）
   maxSteps?: number;
+  // info 运行时模式：各 Feature 定义自己的字面量类型（app/terminal: 'default' | 'plan'; edge: 'auto' | 'explore' | 'ask'）
+  permissionMode?: string;
 }

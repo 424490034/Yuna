@@ -1,5 +1,4 @@
 import * as z from 'zod';
-// info D5: 添加 outputSchema + strict + toModelOutput，对齐 cherry-studio 范式
 // info 命令执行输出可能含敏感信息（token/密钥/环境变量），toModelOutput 控制模型视图
 // info 参考 openclaw 实现：PowerShell、Windows 编码处理、taskkill 进程树、字节级截断
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';

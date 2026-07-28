@@ -1,6 +1,5 @@
 import * as z from 'zod';
 import axios, { Method } from 'axios';
-// info D5: 添加 outputSchema + strict + toModelOutput，对齐 cherry-studio 范式
 // info HTTP 响应可能含敏感信息（Set-Cookie/Authorization/token），toModelOutput 脱敏后透传
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 import {

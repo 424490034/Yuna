@@ -1,6 +1,5 @@
 /**
  * Inputbar 相关类型定义。
- * 对齐 cherry-studio SendMessagePayload，简化版。
  */
 
 // info 文件 UI Part（对齐 YuanMessagePart 的 file 类型）
@@ -11,7 +10,7 @@ export interface FileUIPart {
   type: string;
   // info base64 data URL（无本地路径时的兜底，如剪贴板粘贴图片）
   data?: string;
-  // info 本地文件绝对路径（优先，供视觉/处理工具按路径读取，cherry-studio 风格）
+  // info 本地文件绝对路径（优先，供视觉/处理工具按路径读取）
   path?: string;
   // info 文件大小（字节）
   size: number;
@@ -35,6 +34,8 @@ export interface SendMessagePayload {
   agentId?: string;
   // info 选中的知识库 ID 列表，用于限制搜索工具的知识库范围
   knowledgeBaseIds?: number[];
+  // info 运行时模式：'default' = AI SDK 原生，'plan' = Claude Code Plan 模式
+  permissionMode?: 'default' | 'plan';
 }
 
 // info 模型信息

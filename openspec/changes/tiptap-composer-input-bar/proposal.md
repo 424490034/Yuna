@@ -2,7 +2,7 @@
 
 当前 AI 对话输入栏基于 `@ant-design/x` 的 `Sender` + `Suggestion` + `Attachments` 组件构建，存在以下局限：文件附件以独立列表展示而非内联嵌入文本；缺少可配置的发送快捷键；无撤销/重做能力；粘贴处理依赖浏览器默认行为（长文本不自动转文件、图片不自动保存）；缺少内联建议面板（@模型 / #知识库 / /命令）。
 
-Cherry-studio 已有成熟的 tiptap Composer 实现（轻量扩展集 + ComposerTokenNode + 序列化 + 粘贴/拖拽处理 + QuickPanel 建议面板），可作为完整参考。yuan-platform 已安装 tiptap 核心依赖（core/pm/react/starter-kit 等 12 个包），仅需补充 `@tiptap/suggestion`。
+yuan-platform 已安装 tiptap 核心依赖（core/pm/react/starter-kit 等 12 个包），仅需补充 `@tiptap/suggestion`。
 
 ## What Changes
 

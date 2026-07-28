@@ -1,6 +1,5 @@
 /**
  * Plugin 管理器
- *  @cherrystudio/ai-core/src/core/plugins/manager.ts
  *
  * 核心职责：
  * 1. 管理插件列表，按 enforce 优先级排序（pre -> normal -> post）

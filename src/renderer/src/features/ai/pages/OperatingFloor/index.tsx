@@ -1,11 +1,14 @@
 import React, { useMemo } from 'react';
 import styled from 'styled-components';
 import { UnifiedAiChatPanel } from '../../../../components/ai/shared/UnifiedAiChatPanel';
+import { ChatShell } from '../../../../components/ai/shared/ChatShell';
+import { SessionResourceList } from '../../../../components/ai/shared/ResourceList/SessionResourceList';
 import { useAppAiPanel } from './hooks/useAppAiPanel';
 import { useModelSelection } from '../../../openclaw/hooks/useModelSelection';
 import { useChatKnowledgeBaseScope } from '../../../../hooks/useChatKnowledgeBaseScope';
 import { useAIKnowledgeList } from '../../../../apis/ai/knowledge';
 
+// info Shell 容器
 const Container = styled.div`
   height: 100%;
   width: 100%;
@@ -44,11 +47,39 @@ export const OperatingFloor = () => {
     [onMenuModelChange],
   );
 
-  return (
-    <Container>
+  // info 左侧会话列表面板内容
+  const sidebarContent = useMemo(
+    () => (
+      <SessionResourceList
+        sessions={conversationSessions.list}
+        activeSessionId={conversationSessions.activeSessionId}
+        loading={conversationSessions.loading}
+        onSelect={conversationSessions.select}
+        onNew={conversationSessions.createNew}
+        onDelete={conversationSessions.remove}
+        onRename={conversationSessions.rename}
+        onClearAll={conversationSessions.clearAll}
+      />
+    ),
+    [
+      conversationSessions.list,
+      conversationSessions.activeSessionId,
+      conversationSessions.loading,
+      conversationSessions.select,
+      conversationSessions.createNew,
+      conversationSessions.remove,
+      conversationSessions.rename,
+      conversationSessions.clearAll,
+    ],
+  );
+
+  // info 中心聊天区内容
+  const centerContent = useMemo(
+    () => (
       <UnifiedAiChatPanel
         featureType="app"
         chat={chat}
+        shellMode
         conversationSessions={conversationSessions}
         customSendMessage={handleSendMessage}
         modelMenuItems={modelMenuItems}
@@ -58,6 +89,28 @@ export const OperatingFloor = () => {
         knowledgeBaseIds={selectedBaseIds}
         knowledgeBaseOptions={knowledgeBaseOptions}
         onKnowledgeBaseIdsChange={setSelectedBaseIds}
+      />
+    ),
+    [
+      chat,
+      conversationSessions,
+      handleSendMessage,
+      modelMenuItems,
+      selectedModelId,
+      handleModelChange,
+      isVisionModel,
+      selectedBaseIds,
+      knowledgeBaseOptions,
+      setSelectedBaseIds,
+    ],
+  );
+
+  return (
+    <Container>
+      <ChatShell
+        sidebar={sidebarContent}
+        center={centerContent}
+        storageKeyPrefix="APP_CHAT_SHELL"
       />
     </Container>
   );

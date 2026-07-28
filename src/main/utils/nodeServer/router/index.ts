@@ -12,6 +12,8 @@ import { DefaultEventsMap, Socket } from 'socket.io';
 
 // info 系统工具模块
 import FileToolsRouter from './fileTool';
+// info 通用文件操作模块
+import FileRouter from './file/basics';
 
 // info 外部监听模块
 import ListenToRouter from './listen/basics';
@@ -122,6 +124,9 @@ import { groupChatRepoRoutes } from './openclaw/groupChat/repo';
 
 // info Notepad 编辑器 - 子路由
 import NotepadRouter from './notepad/basics';
+
+// info 翻译历史记录 - 子路由
+import TranslateHistoryRouter from './translate/history';
 
 export type InfoResponse = {
   status?: string;
@@ -486,6 +491,7 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...WallpaperMacOSSettingsRouter,
   ...WallpaperRecordingRouter,
   ...FileToolsRouter,
+  ...FileRouter,
   ...VideoClipRouter,
   ...AIBasicsRouter,
   ...SystemGlobal,
@@ -549,6 +555,8 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...groupChatRepoRoutes,
   // info Notepad 编辑器 - 子路由
   ...NotepadRouter,
+  // info 翻译历史记录 - 子路由
+  ...TranslateHistoryRouter,
   [NodeIPCServerUrl.Message]: MessageFunc,
 };
 

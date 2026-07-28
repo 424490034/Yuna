@@ -1,6 +1,4 @@
 // info Trace 树形展示组件 — 递归渲染 span 节点，支持折叠/展开和点击进入详情
-// info 对齐 cherry-studio TraceTree.tsx
-// info 差异：用 antd Button + styled-components 替换 cherry-studio/ui + tailwind
 import React, { useCallback, useEffect, useState } from 'react';
 import styled from 'styled-components';
 import { Button } from 'antd';
@@ -22,7 +20,10 @@ export interface TraceTreeProps {
 
 const Row = styled.div`
   display: grid;
-  grid-template-columns: minmax(0, 2.4fr) minmax(3.5rem, 0.7fr) minmax(4rem, 1fr);
+  grid-template-columns: minmax(0, 2.4fr) minmax(3.5rem, 0.7fr) minmax(
+      4rem,
+      1fr
+    );
   min-height: 32px;
   width: 100%;
   padding: 0 8px;
@@ -52,7 +53,6 @@ const NameRow = styled.div`
 const ToggleButton = styled(Button)`
   height: 24px;
   width: 16px;
-  shrink-0;
   padding: 0;
   flex-shrink: 0;
 `;
@@ -110,14 +110,11 @@ const TraceTree: React.FC<TraceTreeProps> = ({
     setUsedTime(convertTime(endTime - node.startTime));
   }, [node]);
 
-  const handleToggleClick = useCallback(
-    (e: React.MouseEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      setIsOpen((prev) => !prev);
-    },
-    [],
-  );
+  const handleToggleClick = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsOpen((prev) => !prev);
+  }, []);
 
   const handleRowClick = useCallback(
     (e: React.MouseEvent) => {
@@ -142,7 +139,11 @@ const TraceTree: React.FC<TraceTreeProps> = ({
             >
               {isOpen ? <DownOutlined /> : <RightOutlined />}
             </ToggleButton>
-            <NameText role="button" tabIndex={0} $isError={node.status === 'ERROR'}>
+            <NameText
+              role="button"
+              tabIndex={0}
+              $isError={node.status === 'ERROR'}
+            >
               {node.name}
             </NameText>
           </NameRow>
@@ -151,7 +152,10 @@ const TraceTree: React.FC<TraceTreeProps> = ({
           <span>{usedTime}</span>
         </TimeCell>
         <ProgressCell>
-          <ProgressBar progress={Math.max(node.percent, 5)} start={node.start} />
+          <ProgressBar
+            progress={Math.max(node.percent, 5)}
+            start={node.start}
+          />
         </ProgressCell>
       </Row>
       <Divider />

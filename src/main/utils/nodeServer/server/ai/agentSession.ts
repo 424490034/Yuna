@@ -1,6 +1,5 @@
 // info Agent Session 预热 IPC 处理器
 // info 提供渲染进程预热/关闭 agent session 连接的接口
-// info 对应 cherry-studio 的 ai.prewarm_agent_session / ai.close_agent_session_warm IPC
 
 import type { LogicFuncProps } from '../../router';
 import { getAgentSessionRuntimeService } from '../../../aiRuntime/agentSession/AgentSessionRuntimeService';

@@ -25,7 +25,7 @@ import type {
   KnowledgeRefPart,
 } from '../../types/parts';
 // Part 投影系统 — Process/Result 双区分区
-import { projectParts, projectCompletedMessageParts } from '../utils/messagePartLayouts';
+import { projectCompletedMessageParts, projectLiveMessageParts } from '../utils/messagePartLayouts';
 // 文本内容提取工具
 import { extractTextContent } from '../utils/messageExtractors';
 // Process 折叠组组件
@@ -147,10 +147,10 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
   createdAt,
   showPlaceholder,
 }) => {
-  // Process/Result 双区投影 — 流式消息使用 projectParts，已完成消息使用 projectCompletedMessageParts
+  // Process/Result 双区投影 — 流式消息使用 projectLiveMessageParts，已完成消息使用 projectCompletedMessageParts
   const { processEntries, resultEntries } = useMemo(() => {
     if (isStreaming) {
-      return projectParts(parts, isStreaming);
+      return projectLiveMessageParts(parts);
     }
     return projectCompletedMessageParts(parts);
   }, [parts, isStreaming]);

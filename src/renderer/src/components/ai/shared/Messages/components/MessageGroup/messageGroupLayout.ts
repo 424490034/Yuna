@@ -1,5 +1,4 @@
 // info 多模型组布局工具函数
-// info 参照 cherry-studio 的 messageGroupLayout.ts
 // info 判断多模型组状态、获取有效布局样式
 
 import type { YuanUIMessage } from '../../../types/message';

@@ -1,5 +1,4 @@
 // info 文件处理器预设配置
-// info 参考 cherry-studio src/shared/data/presets/fileProcessing.ts
 
 /** 处理器类型 */
 export const FILE_PROCESSOR_TYPES = ['api', 'builtin'] as const;

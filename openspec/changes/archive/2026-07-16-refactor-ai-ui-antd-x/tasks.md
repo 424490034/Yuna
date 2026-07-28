@@ -16,7 +16,7 @@
 
 ## Task 3：消息列表重构（移植 MessageVirtualList）
 
-> **方案变更**：不使用 Bubble.List，改为移植 Cherry Studio 的 MessageVirtualList + chatVirtualizerRuntime（见 Task 22）。Bubble 作为 renderItem 回调渲染单条消息。
+> **方案变更**：不使用 Bubble.List，改为移植 MessageVirtualList + chatVirtualizerRuntime（见 Task 22）。Bubble 作为 renderItem 回调渲染单条消息。
 
 - [x] 3.1 创建 `XMessageList` 组件，基于移植的 `MessageVirtualList` 封装，替换 `Messages.tsx` ✅ Task 3 done
 - [x] 3.2 实现 renderItem 回调：渲染 MessageGroup -> Bubble（@ant-design/x）✅
@@ -88,7 +88,7 @@
 
 ## Task 11：transport/hooks 优化
 
-- [x] 11.1 评估并重写 `SSEChatTransport` / `IpcChatTransport`（参考 Cherry Studio overlay→DB 交接）✅ Task 11 done — 评估结论：保持现有实现
+- [x] 11.1 评估并重写 `SSEChatTransport` / `IpcChatTransport`（参考 overlay→DB 交接）✅ Task 11 done — 评估结论：保持现有实现
 - [x] 11.2 评估并重写 `useV2RenderingPipeline` / `useAiChat` 核心 hooks ✅ — 评估结论：保持现有实现
 - [x] 11.3 增加推理标签提取中间件（按模型类型选择 `<think>`/`<thought>`/`<reasoning>` 标签）✅
 - [x] 11.4 实现流式数据 overlay 实时累加 + 终端状态确定性交接 ✅
@@ -109,19 +109,19 @@
 - [x] 14.3 创建 `MessageErrorBoundary`（React ErrorBoundary）包裹每个 Bubble，降级渲染为错误卡片，防止单条消息异常崩溃整列表 ✅
 - [x] 14.4 实现 `error` part 类型路由到 ErrorBlock 渲染器（`YuanMessagePart.error` 已在类型定义中）✅
 
-## Task 15：移植 Cherry Studio 滚动虚拟化引擎（P0 关键基础设施）
+## Task 15：移植滚动虚拟化引擎（P0 关键基础设施）
 
-> **方案变更**：不自研滚动 hook，直接移植 Cherry Studio `list/` 目录的 9 个自包含文件。引入 `virtua` 依赖。
+> **方案变更**：不自研滚动 hook，直接移植 `list/` 目录的 9 个自包含文件。引入 `virtua` 依赖。
 
 - [x] 15.1 安装 `virtua` 依赖，移植 `scrollGeometry.ts`、`atBottomStateMachine.ts`、`useSmoothScrollAnimation.ts`（纯函数/纯状态机，无需改造）✅ Task 15 done
 - [x] 15.2 移植 `useAtBottomTracker.ts`、`useAutoStickToBottom.ts`、`useScrollAnchor.ts`（仅依赖 React + virtua 类型）✅
 - [x] 15.3 移植 `chatVirtualizerRuntime.tsx` 编排器（组合 6 个子 hooks，单写入者模型），移植 `useScrollPositionMemory.ts`（替换 CacheService 为 yuan 存储）✅
-- [x] 15.4 改造 `MessageVirtualList.tsx`：`@cherrystudio/ui` 组件 -> antd 等效物（Scrollbar/Button/Tooltip），React 19 `use()` -> React 18 `useContext`，脱敏改写 ✅
+- [x] 15.4 改造 `MessageVirtualList.tsx`：antd 等效物（Scrollbar/Button/Tooltip），React 19 `use()` -> React 18 `useContext`，脱敏改写 ✅
 - [x] 15.5 适配现有 `ChatNavigation` 组件到新的滚动所有权体系 ✅（后续 Task 3 集成时适配）
 
 ## Task 16：移植 useSmoothStream 流式平滑（P0 关键体验）
 
-> **方案变更**：直接复制 Cherry Studio 的 `useSmoothStream.ts`（359 行，零外部依赖）。
+> **方案变更**：直接复制 `useSmoothStream.ts`（359 行，零外部依赖）。
 
 - [x] 16.1 直接复制 `useSmoothStream.ts`（仅依赖 React + Intl.Segmenter + performance.now），脱敏改写
 - [x] 16.2 集成到 Bubble streaming content：流式文本通过该 hook 平滑输出 ✅ Task 3 集成完成

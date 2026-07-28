@@ -1,5 +1,5 @@
 // info 管理知识项工具
-// info 支持添加/删除/刷新知识项，对齐 cherry-studio kb_manage 功能
+// info 支持添加/删除/刷新知识项
 import * as z from 'zod';
 import * as path from 'path';
 import * as fs from 'fs';

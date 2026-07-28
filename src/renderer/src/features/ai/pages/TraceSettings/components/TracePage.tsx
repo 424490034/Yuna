@@ -1,5 +1,4 @@
 // info Trace 主入口 — 轮询拉取 spans 数据，构建树形结构并展示
-// info 对齐 cherry-studio TracePage.tsx
 // info 差异：
 // info   - 用 useGetTraceData hook 替代 window.api.trace.getData（适配 nodeServer）
 // info   - 用 styled-components 替换 tailwind className
@@ -80,7 +79,10 @@ const TableWrapper = styled.div`
 
 const HeaderRow = styled.div`
   display: grid;
-  grid-template-columns: minmax(0, 2.4fr) minmax(3.5rem, 0.7fr) minmax(4rem, 1fr);
+  grid-template-columns: minmax(0, 2.4fr) minmax(3.5rem, 0.7fr) minmax(
+      4rem,
+      1fr
+    );
   position: sticky;
   top: 0;
   z-index: 2;
@@ -118,7 +120,11 @@ export const TracePage: React.FC<TracePageProps> = ({
   traceId,
   reload = false,
 }) => {
-  const { spans, setSpans, pollError } = useTracePolling({ topicId, traceId, reload });
+  const { spans, setSpans, pollError } = useTracePolling({
+    topicId,
+    traceId,
+    reload,
+  });
   const [selectedNode, setSelectedNode] = useState<TraceNode | null>(null);
   const [showList, setShowList] = useState(true);
 
@@ -164,9 +170,7 @@ export const TracePage: React.FC<TracePageProps> = ({
         {showList ? (
           <ScrollArea data-testid="trace-list-scroll">
             {pollError ? (
-              <CenteredMessage $isError>
-                轮询失败: {pollError}
-              </CenteredMessage>
+              <CenteredMessage $isError>轮询失败: {pollError}</CenteredMessage>
             ) : spans.length === 0 ? (
               <CenteredMessage>
                 <Empty
@@ -197,7 +201,9 @@ export const TracePage: React.FC<TracePageProps> = ({
             )}
           </ScrollArea>
         ) : (
-          selectedNode && <SpanDetail node={selectedNode} onShowList={handleShowList} />
+          selectedNode && (
+            <SpanDetail node={selectedNode} onShowList={handleShowList} />
+          )
         )}
       </Inner>
     </Wrapper>

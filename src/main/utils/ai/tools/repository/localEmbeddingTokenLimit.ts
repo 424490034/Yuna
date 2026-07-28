@@ -1,6 +1,5 @@
 // info 本地 Embedding Chunk Token 限制精炼
 // info 在使用本地 Embedding 模型时，对已分块的文本进行 token 计数感知的精炼
-// info 参考 cherry-studio src/main/features/knowledge/utils/indexing/localEmbeddingTokenLimit.ts
 
 import {
   LOCAL_EMBEDDING_MAX_INPUT_TOKENS,

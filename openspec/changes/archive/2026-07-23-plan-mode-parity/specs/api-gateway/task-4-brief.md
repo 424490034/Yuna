@@ -10,7 +10,7 @@
 
 ## 实现方式
 
-参考 cherry-studio 的 `createSdkMcpServerInstance.ts`，但适配到 yuan-platform 的 MCP 架构。
+参考 `createSdkMcpServerInstance.ts` 的设计，但适配到 yuan-platform 的 MCP 架构。
 
 ## 关键 API
 
@@ -113,7 +113,7 @@ export function createSdkMcpServerInstance(mcpId: string): McpServer {
 
 ## 接口说明
 
-| 源 (cherry-studio) | 对应 (yuan-platform) | 说明 |
+| 源 (参考实现) | 对应 (yuan-platform) | 说明 |
 |---|---|---|
 | `application.get('McpCatalogService').listTools()` | `McpClientRuntime.getRuntimeInfo().tools` | 工具列表 |
 | `application.get('McpRuntimeService').callTool()` | `McpClientRuntime.callTool()` | 工具调用 |

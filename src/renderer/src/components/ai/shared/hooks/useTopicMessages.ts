@@ -77,8 +77,6 @@ async function fetcher(pageKey: PageKey): Promise<TopicMessagesResponse> {
  * 基于 swr 的 useSWRInfinite 实现无限分页加载，
  * 支持手动 refresh 和 loadOlder 翻页。
  * F22 增强：添加 addOptimisticMessage / rollbackOptimisticMessage。
- *
- * 与 cherry-studio 的 useTopicMessagesV2 对齐核心模式。
  */
 export function useTopicMessages(
   topicId: string,

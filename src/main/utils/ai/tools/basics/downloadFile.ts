@@ -15,7 +15,6 @@ import {
   SsrFBlockedError,
 } from '../../infra';
 import { dynamicLogCreate } from '../../../logger';
-// info D5: 添加 outputSchema + strict + toModelOutput，对齐 cherry-studio 范式
 // info 下载文件路径不含敏感数据，toModelOutput 主要用于结构化和错误降级
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 import { toolError, toolOk } from '../_shared/toolResult';

@@ -121,7 +121,7 @@ export interface SubagentPart extends BasePart {
   error?: string;
 }
 
-// info 标准化 AgentTaskEventPart 数据 — 对齐 cherry-studio 的 DataAgentTaskEventPart 格式
+// info 标准化 AgentTaskEventPart 数据
 export interface AgentTaskEventPartData {
   // info 子智能体标识
   agentId: string;

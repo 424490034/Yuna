@@ -1,11 +1,11 @@
 ## Context
 
-yuan-platform 的 AI 消息渲染链路在 4 个方面与 cherry-studio 存在差距：
+yuan-platform 的 AI 消息渲染链路在 4 个方面存在差距：
 
 1. **流式渲染效率** — 当前 `useExecutionOverlay` 使用 `readUIMessageStream` 已实现基础流式覆盖层，但缺少 `shareSettledPartReferences` 机制。每次流式更新都会创建新的 part 引用，导致 React 重新渲染所有 part，即使内容未变化。
 2. **分区算法精度** — 当前 `projectParts()` 仅按 part type 做简单分类，无法处理复杂场景（如 tool 调用后跟 text 回答，text 后跟更多 tool 调用）。`BubbleContent.tsx` 和 `MessageProcessGroup` 消费此分区结果。
 3. **Part 类型标准化** — 当前使用 `SubagentPart`（`type: 'subagent'`）作为自定义类型，独立于 AI SDK 的 Part 类型体系，无法利用 SDK 内置的序列化/反序列化支持。
-4. **工具渲染器覆盖** — 当前注册 26 个映射项，但与 cherry-studio 的 30+ 相比，缺少 AgentToolRenderer、TaskToolRenderer 增强、AskUserQuestionRenderer 等高级渲染器。
+4. **工具渲染器覆盖** — 当前注册 26 个映射项，但缺少 AgentToolRenderer、TaskToolRenderer 增强、AskUserQuestionRenderer 等高级渲染器。
 
 ## Goals / Non-Goals
 
@@ -20,7 +20,7 @@ yuan-platform 的 AI 消息渲染链路在 4 个方面与 cherry-studio 存在�
 - 不修改 AI SDK 的 `readUIMessageStream` 核心逻辑
 - 不修改后端流式传输协议（SSE 事件格式不变）
 - 不修改 DB 存储模型（Part 标准化仅在渲染层处理）
-- 不涉及 cherry-studio 的 `TopicStreamSubscription` 移植（yuan-platform 使用 SSE 传输，架构不同）
+- 不涉及 `TopicStreamSubscription` 的移植（yuan-platform 使用 SSE 传输，架构不同）
 
 ## Decisions
 
@@ -63,7 +63,7 @@ yuan-platform 的 AI 消息渲染链路在 4 个方面与 cherry-studio 存在�
 
 ### D4: 工具渲染器补齐
 
-**方案选择：** 新增组件，参考 cherry-studio 的 `AgentToolRenderer` 模式
+**方案选择：** 新增组件，参考 `AgentToolRenderer` 模式
 
 **理由：**
 - 现有 `AgentExecutionTimelineAdapters` 已提供基础的适配器模式

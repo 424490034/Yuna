@@ -44,6 +44,26 @@ let executionConfig: WebSearchExecutionConfig = {
   compression: { method: 'none', cutoffLimit: 2000 },
 };
 
+/** 设置 Provider 覆盖配置 */
+export function setProviderOverrides(overrides: WebSearchProviderOverrides): void {
+  providerOverrides = overrides;
+}
+
+/** 获取 Provider 覆盖配置 */
+export function getProviderOverrides(): WebSearchProviderOverrides {
+  return providerOverrides;
+}
+
+/** 设置执行配置 */
+export function setExecutionConfig(config: WebSearchExecutionConfig): void {
+  executionConfig = config;
+}
+
+/** 获取执行配置 */
+export function getExecutionConfig(): WebSearchExecutionConfig {
+  return executionConfig;
+}
+
 /**
  * WebSearch 服务
  * 统一管理所有网页搜索和网页抓取操作

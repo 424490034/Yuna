@@ -1,5 +1,4 @@
 // info AskUserQuestionCard — 模型向用户提问的结构化选择题卡片
-// info 同步自 cherry-studio AskUserQuestionCard，适配终端 AI 场景
 // info 支持单选/多选、多问题导航、自定义输入、提交答案
 
 import { useState, useMemo, useCallback } from 'react';

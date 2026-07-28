@@ -62,6 +62,9 @@ export const MEMORY_FOLDER = 'memory';
 // info 性格文件夹名称（存放 agent 性格规则文件：SOUL.md / AGENTS.md / USER.md）
 export const PERSONALITY_FOLDER = 'personality';
 
+// info aiRuntime Skills 文件夹名称（存放 AI 运行时独立技能）
+export const AI_RUNTIME_SKILLS_FOLDER = 'skills';
+
 // info 静态资源文件路径
 export const PROGRAM_PATH = path.join(documentsDir, PROGRAM_DATA_NAME);
 
@@ -134,6 +137,12 @@ export const PERSONALITY_FOLDER_PATH = path.join(
   PERSONALITY_FOLDER,
 );
 
+// info aiRuntime Skills 文件夹路径（存放 AI 运行时独立技能）
+export const AI_RUNTIME_SKILLS_PATH = path.join(
+  AI_RUNTIME_FOLDER_PATH,
+  AI_RUNTIME_SKILLS_FOLDER,
+);
+
 // info 静态资源文件下子文件夹名称
 export const PROGRAM_DATA_CHILD_FOLDER_LIST = [
   WALLPAPER_SCREENSHOT_PATH,
@@ -152,4 +161,5 @@ export const PROGRAM_DATA_CHILD_FOLDER_LIST = [
   AI_RUNTIME_FOLDER_PATH,
   MEMORY_FOLDER_PATH,
   PERSONALITY_FOLDER_PATH,
+  AI_RUNTIME_SKILLS_PATH,
 ];

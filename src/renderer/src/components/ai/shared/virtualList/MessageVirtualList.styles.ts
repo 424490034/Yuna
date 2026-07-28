@@ -1,6 +1,5 @@
 /**
  * MessageVirtualList 的 styled-components 样式定义
- * 替代原 Cherry Studio 的 @cherrystudio/ui Scrollbar 组件和 Tailwind 类名
  */
 
 import styled from 'styled-components';

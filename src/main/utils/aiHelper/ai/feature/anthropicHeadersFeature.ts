@@ -1,5 +1,4 @@
 // info Anthropic Headers Feature
-// info 同步自 cherry-studio src/main/ai/runtime/aiSdk/params/features/anthropicHeaders.ts
 // info 为 Anthropic DIRECT 请求设置 anthropic-beta headers
 // info 仅在 ANTHROPIC_MESSAGES 端点 + 非 Bedrock Provider 时激活
 // info 第四轮同步：使用动态 beta 计算（addAnthropicHeaders），替换硬编码列表

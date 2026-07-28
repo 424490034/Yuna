@@ -1,6 +1,5 @@
 /**
  * Provider Extension 类
- *  @cherrystudio/ai-core/src/core/providers/core/ProviderExtension.ts
  *
  * 核心职责：
  * 1. 定义 Provider 的统一接口

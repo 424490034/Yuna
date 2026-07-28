@@ -1,5 +1,4 @@
 // info useFileOcr — 文件 OCR Hook
-// info 参考 cherry-studio renderer/components/composer/variants/shared/useComposerFileCapabilities.ts 的图片回退逻辑
 // info 封装 OCR 预处理逻辑，供 AI 对话场景中对图片附件进行文字提取
 
 import { useCallback, useRef } from 'react'

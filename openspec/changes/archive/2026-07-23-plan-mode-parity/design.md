@@ -1,10 +1,10 @@
 ## Context
 
-yuan-platform 使用 Vercel AI SDK 作为唯一 AI 运行时，48 个文件直接依赖。cherry-studio 采用双运行时并行架构：AI SDK Runtime（标准对话）+ Claude Code Runtime（Plan 模式等场景），通过 `AgentSessionRuntimeDriver` 接口统一抽象。
+yuan-platform 使用 Vercel AI SDK 作为唯一 AI 运行时，48 个文件直接依赖。采用双运行时并行架构：AI SDK Runtime（标准对话）+ Claude Code Runtime（Plan 模式等场景），通过 `AgentSessionRuntimeDriver` 接口统一抽象。
 
-Plan 模式需要 Claude Agent SDK 原生支持才能可靠工作。自行实现（提示词模拟 + ToolPolicySnapshot 约束）效果难以保证，因此采用与 cherry-studio 相同的双运行时策略。
+Plan 模式需要 Claude Agent SDK 原生支持才能可靠工作。自行实现（提示词模拟 + ToolPolicySnapshot 约束）效果难以保证，因此采用双运行时策略。
 
-Claude Agent SDK 使用 Anthropic Messages API 协议，无法直接调用 OpenAI 协议的三方模型。需要同步 cherry-studio 的 **ApiGatewayService** — 本地 HTTP 协议网关，将 Anthropic/OpenAI/Gemini 协议互转，确保 SDK 能通过任何协议访问模型。
+Claude Agent SDK 使用 Anthropic Messages API 协议，无法直接调用 OpenAI 协议的三方模型。需要同步 **ApiGatewayService** 协议网关 — 本地 HTTP 协议网关，将 Anthropic/OpenAI/Gemini 协议互转，确保 SDK 能通过任何协议访问模型。
 
 ## Goals / Non-Goals
 
@@ -51,7 +51,7 @@ SystemAiAgent.streamChat()
       └── chatStreamAdapter → 统一流事件
 ```
 
-**理由**：与 cherry-studio 架构一致，两者互不干扰
+**理由**：两者互不干扰
 
 ### D2: 运行时切换点
 
@@ -70,7 +70,7 @@ streamChat(systemPrompt, userMessage, tools, signal, ..., runtimeConfig) {
 
 ### D3: ApiGatewayService 文件结构
 
-**方案**：新建 `src/main/features/apiGateway/` 目录，从 cherry-studio 复制适配器层 + 用 Elysia 重写服务器层
+**方案**：新建 `src/main/features/apiGateway/` 目录，包含适配器层 + 用 Elysia 实现的服务器层
 
 ```
 src/main/features/apiGateway/
@@ -98,7 +98,7 @@ src/main/features/apiGateway/
     └── models.ts              # getModels(), resolveGatewayModelAddress()
 ```
 
-**理由**：适配器层是纯数据转换，可直接复制；HTTP 服务器层用 Elysia 与 cherry-studio 保持一致
+**理由**：适配器层是纯数据转换；HTTP 服务器层用 Elysia 实现
 
 ### D4: Claude Agent SDK 运行时文件结构
 
@@ -140,7 +140,7 @@ yuan-platform MCP 系统           桥接层                         Claude Agen
 - `agent-memory`：工作区记忆（暂不实现，保留占位）
 - `assistant`：Assistant 助手（暂不实现，保留占位）
 
-**理由**：cherry-studio 已验证此桥梁模式，McpClientRuntime 可直接复用
+**理由**：McpClientRuntime 可直接复用
 
 ### D6: 工具权限桥接方案
 
@@ -281,7 +281,7 @@ function resolveClaudeExecutablePath(): string {
 
 ## Risks / Trade-offs
 
-- **[Risk] Claude Agent SDK 原生二进制兼容性**：Windows x64 平台已验证（cherry-studio 已使用），但需确认版本兼容性 → **Mitigation**: 使用与 cherry-studio 相近的版本
+- **[Risk] Claude Agent SDK 原生二进制兼容性**：Windows x64 平台已验证，但需确认版本兼容性 → **Mitigation**: 使用稳定的版本
 - **[Risk] 双运行时维护成本**：两个运行时并行，Bug 修复需要分别处理 → **Mitigation**: 通过 `AgentSessionRuntimeDriver` 接口统一抽象，新增运行时不影响现有运行时
 - **[Risk] ApiGateway 协议转换开销**：每个非 Anthropic 协议请求都经过 HTTP 网关 → **Mitigation**: 网关是本地 in-process 服务器，延迟极低
 - **[Risk] MCP 桥接性能**：in-process 内存传输有额外开销 → **Mitigation**: 缓存优先策略，减少重复转化

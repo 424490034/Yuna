@@ -10,7 +10,6 @@
  * 本组件仅负责 JSX 集成
  *
  * 改造说明:
- * - 原 @cherrystudio/ui 的 Button/Tooltip/Scrollbar 替换为 antd + styled-components
  * - 原 lucide-react 的 ArrowDown 替换为 @ant-design/icons 的 ArrowDownOutlined
  * - 原 react-i18next 的 useTranslation 替换为硬编码中文(项目未集成 i18n)
  */

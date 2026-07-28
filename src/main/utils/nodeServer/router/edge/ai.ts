@@ -22,6 +22,11 @@ import {
   type SerializableTopicSnapshot,
   type SerializableAttachResult,
 } from '../../server/edge/ai/streamInspect';
+import {
+  handleDeleteMessage,
+  handleEditMessage,
+  handleClearTopic,
+} from '../../server/edge/ai/messages';
 import type { LogicFuncProps } from '../../router';
 import type { BrowserWindow } from 'electron';
 
@@ -92,4 +97,7 @@ export default {
   [NodeIPCServerUrl.EdgeAISessionsMeta]: getSessionMeta,
   [NodeIPCServerUrl.EdgeAISessionsCreate]: createSession,
   [NodeIPCServerUrl.EdgeAISessionsRename]: renameSession,
+  [NodeIPCServerUrl.EdgeAIMessagesDelete]: handleDeleteMessage,
+  [NodeIPCServerUrl.EdgeAIMessagesEdit]: handleEditMessage,
+  [NodeIPCServerUrl.EdgeAIMessagesClear]: handleClearTopic,
 };

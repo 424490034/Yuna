@@ -5,8 +5,6 @@
  * - /v1/messages → Anthropic 格式
  * - /v1/chat/completions → OpenAI 格式
  * - 其他 → REST 格式
- *
- * 参考：Cherry Studio apiGateway/errors.ts
  */
 
 // info 网关错误上下文
@@ -49,7 +47,6 @@ function extractError(error: unknown): {
 }
 
 // info 安全消息 — 生产环境不泄露内部错误详情
-// info 参考：Cherry Studio safeMessage（status 驱动，生产环境 gated）
 function safeMessage(
   status: number | undefined,
   message: string | undefined,

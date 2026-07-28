@@ -4,7 +4,6 @@
  * 移除 resolver 模式，改为纯函数式 Context：
  * - Context 仅管理 pendingApprovals 列表状态
  * - 审批响应通过 IPC 桥接（useToolApprovalBridge）实现
- * - 对齐 cherry-studio ToolApprovalProvider 的核心模式
  */
 
 import { createContext, useContext, useState, useMemo, useCallback } from 'react';

@@ -55,7 +55,7 @@
 
 - ESLint: 0 个新错误 ✅
 - TypeScript typecheck: 仅剩 6 个预先存在的错误（bun-types, autopilot, ReadableStream）✅
-- cherry-studio 衍生代码: 全部清理完毕 ✅
+- 外部衍生代码引用: 全部清理完毕 ✅
 
 ### 3. 一致性 (Coherence)
 

@@ -1,11 +1,9 @@
 // info AI SDK 错误 IPC 安全序列化
-// info 同步自 cherry-studio src/main/ai/utils/serializeError.ts
 // info 将任意 Error 序列化为 IPC/JSON 安全的 plain object
 // info 提取 AI SDK 错误字段（statusCode/responseBody/isRetryable 等 25+ 字段）
 // info 处理循环引用与 bigint，使前端可精准错误展示和重试决策
 // info
 // info 适配差异：
-// info   - cherry-studio 依赖 @shared/types/error 和 @shared/types/serializable
 // info   - 自包含定义 SerializedError 和 Serializable 类型
 // info   - 与现有 errors.ts 的 sanitizeErrorForClient 互补：
 // info     errors.ts 侧重 AppError/FailoverError 业务错误分类
@@ -92,7 +90,6 @@ function toSerializable(value: unknown): Serializable {
 // info 序列化任意 Error 为 IPC/JSON 安全的 plain object
 // info 检测 AI SDK 错误类型并提取其特定字段（statusCode/responseBody 等）
 // info 使 Renderer 可用类型守卫精准识别错误类型
-// info 同步自 cherry-studio serializeError
 export function serializeError(error: unknown): SerializedError {
   if (error instanceof Error) {
     // info 强转为 Record 以访问 AI SDK 错误的扩展字段

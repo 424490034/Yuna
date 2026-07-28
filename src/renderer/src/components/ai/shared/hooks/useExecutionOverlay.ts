@@ -134,7 +134,6 @@ function emptyMessage(id: string): YuanUIMessage {
  * - overlay 数据使用 structuredClone 隔离，不污染 DB 缓存
  * - 流结束后触发 onFinish，由调用方负责持久化
  *
- * 与 cherry-studio 的 useExecutionOverlay 对齐核心模式。
  * YuanUIMessage 在传入 SDK 时通过 as 断言转换。
  */
 export function useExecutionOverlay(

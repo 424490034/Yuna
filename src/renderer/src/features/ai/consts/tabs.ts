@@ -13,7 +13,6 @@ export enum AiKeys {
   Gateway = 'GATEWAY',
   TraceSettings = 'TRACE_SETTINGS',
   LocalModel = 'LOCAL_MODEL',
-  FileProcessor = 'FILE_PROCESSOR',
   Translate = 'TRANSLATE',
 }
 
@@ -29,10 +28,9 @@ export const AiTabDict = {
   [AiKeys.FeatureSettings]: 'Features',
   [AiKeys.Channels]: '渠道',
   [AiKeys.Gateway]: '网关',
-  [AiKeys.TraceSettings]: '链路追踪',
   [AiKeys.LocalModel]: '本地模型',
-  [AiKeys.FileProcessor]: '文件处理器',
   [AiKeys.Translate]: '翻译',
+  [AiKeys.TraceSettings]: '设置',
 };
 
 // info 主侧边栏菜单项（业务功能）
@@ -88,10 +86,6 @@ export const AiSettingTabOptions = [
   {
     label: AiTabDict[AiKeys.LocalModel],
     value: AiKeys.LocalModel,
-  },
-  {
-    label: AiTabDict[AiKeys.FileProcessor],
-    value: AiKeys.FileProcessor,
   },
   {
     label: AiTabDict[AiKeys.Translate],

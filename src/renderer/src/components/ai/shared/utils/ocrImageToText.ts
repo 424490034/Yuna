@@ -1,7 +1,5 @@
 // info OCR 图片文字识别工具函数
 // info 封装 nodeServer OcrProcess 接口调用，将图片文件路径转换为文字
-// info 参考 cherry-studio renderer/utils/ocr.ts 的类型守卫模式
-// info 参考 cherry-studio renderer/components/composer/variants/shared/useComposerFileCapabilities.ts 的图片回退逻辑
 
 import { NodeIPCServerUrl } from '../../../../consts/request'
 

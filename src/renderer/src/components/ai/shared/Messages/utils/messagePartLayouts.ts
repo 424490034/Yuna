@@ -163,3 +163,62 @@ export function projectCompletedMessageParts(
     resultEntries: parts.slice(anchorIndex),
   };
 }
+
+/**
+ * 活跃消息（流式中）的分区算法 — 从右向左找到最后一个 process part，
+ * 该 part 及之前全部归入 processEntries，之后归入 resultEntries
+ *
+ * 流式消息中，中间文本（如 tool-call 之间的文本）作为 process 历史的一部分，
+ * 只有末尾的文本才是真正的 result 内容。与已完成消息的锚点算法不同，
+ * 活跃消息不需要精确定位锚点，只需要找到 process 内容的边界。
+ *
+ * @param parts - 流式消息的 parts 数组
+ * @returns 分区后的 Process 和 Result parts
+ */
+export function projectLiveMessageParts(parts: YuanMessagePart[]): ProjectedParts {
+  if (parts.length === 0) return { processEntries: [], resultEntries: [] };
+
+  // 从右向左扫描，找到最后一个 process part 的索引
+  // 跳过空 reasoning（流式标记器，无实际内容）和 tool-result（跟随 tool-call）
+  let lastProcessIdx = -1;
+
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const part = parts[i];
+
+    // 跳过空 reasoning（流式占位，无实际内容）
+    if (part.type === 'reasoning' && !part.text?.trim()) continue;
+    // 跳过 tool-result（跟随 tool-call，不作为独立 process 边界）
+    if (part.type === 'tool-result') continue;
+
+    // 判定是否为 process part
+    if (part.type === 'reasoning' ||
+        part.type === 'subagent' ||
+        part.type === 'data-agent-task-event') {
+      lastProcessIdx = i;
+      break;
+    }
+
+    // Tool-call：AskUserQuestion 需用户交互，归入 result 区
+    if (part.type === 'tool-call') {
+      if (part.toolName !== 'askUserQuestion') {
+        lastProcessIdx = i;
+        break;
+      }
+      // AskUserQuestion：继续向左扫描
+      continue;
+    }
+
+    // Result parts（text, file, error, citation, data-translation, knowledge-ref）
+    // 继续向左扫描，查找是否有 process part 在更前面
+    continue;
+  }
+
+  if (lastProcessIdx === -1) {
+    return { processEntries: [], resultEntries: [...parts] };
+  }
+
+  return {
+    processEntries: parts.slice(0, lastProcessIdx + 1),
+    resultEntries: parts.slice(lastProcessIdx + 1),
+  };
+}

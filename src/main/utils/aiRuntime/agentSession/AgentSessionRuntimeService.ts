@@ -6,7 +6,6 @@
 // info   - 空闲超时自动清理
 // info   - 定时会话文件清扫
 // info
-// info 与 cherry-studio AgentSessionRuntimeService 的差异：
 // info   - 去掉 DI 装饰器/BaseService，改为普通类单例
 // info   - 去掉 OTel 跨度追踪，保留日志追踪
 // info   - 去掉持久化监听器（PersistenceListener），简化消息处理

@@ -1,5 +1,4 @@
 // info SWR 全局配置 — stale-while-revalidate 策略
-// info 对标 cherry-studio，统一管理 SWR 的全局行为
 // info SWRConfig 应在 App 根部挂载，确保所有 useSWR 共享配置
 
 import type { SWRConfiguration } from 'swr';

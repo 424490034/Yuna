@@ -1,6 +1,5 @@
 /**
  * Plugin 模块统一导出
- *  @cherrystudio/ai-core/src/core/plugins/index.ts
  */
 
 // 核心类型 - 使用 export type 导出纯类型

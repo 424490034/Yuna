@@ -4,7 +4,7 @@
 
 **展示逻辑问题（核心）**：
 - 工具调用、MCP 调用、Skills 调用、思维链等"过程内容"与最终回复文本**平铺渲染**，没有分区归类。用户看到的界面是：思考过程 → 子智能体卡片 → Markdown 文本 → 翻译块 → 文件附件 → 工具调用分组（重复渲染）→ 引用来源 → 错误块 → Token 指标，所有内容混在一起，最终答案被过程内容淹没。
-- 对比 cherry-studio 的设计：它将 reasoning + tool-call（含 MCP/Skills）归入一个可折叠的 **Process 组**（"已处理 · 12s · 共 3 步"），**最终回复文本始终紧贴在折叠组下方**，用户一眼就能看到模型的核心回答，过程内容按需展开。
+- 理想的设计应将 reasoning + tool-call（含 MCP/Skills）归入一个可折叠的 **Process 组**（"已处理 · 12s · 共 3 步"），**最终回复文本始终紧贴在折叠组下方**，用户一眼就能看到模型的核心回答，过程内容按需展开。
 
 **视觉排列问题**：
 - BubbleContent.tsx 第 388 行 Markdown 主题 class 逻辑**完全反转**（`isDark ? 'x-markdown-light' : 'x-markdown-dark'`），深色主题下用浅色样式，浅色主题下用深色样式，导致内容不可读
@@ -13,13 +13,13 @@
 - 操作按钮过多且无溢出处理（assistant 底部最多 10 个按钮挤在单行）
 - ThoughtChain 渲染后 MessagePartsRenderer 又重复渲染工具 parts
 
-本次变更以 cherry-studio 为参考标杆，**1:1 对比其消息回复框架的展示逻辑**，重构 yuan-platform 的模型回复分区架构（Process/Result 双区），并系统性修复浅色/深色主题下的视觉问题。
+本次变更重构 yuan-platform 的模型回复分区架构（Process/Result 双区），并系统性修复浅色/深色主题下的视觉问题。
 
 ## What Changes
 
-### Process/Result 双区展示架构（P0 核心 — 对齐 cherry-studio 框架逻辑）
+### Process/Result 双区展示架构（P0 核心）
 
-- **引入 Part 投影系统**：参照 cherry-studio `messagePartLayouts.ts`，将消息 parts 分为两类：
+- **引入 Part 投影系统**：将消息 parts 分为两类：
   - **Process parts**（归入折叠组）：reasoning（思维链）、tool-call（工具调用/MCP/Skills）
   - **Result parts**（始终展示）：text（最终文本）、data-translation（翻译）、file（文件附件）、data-error（错误）、citation（引用）
 - **创建 MessageProcessGroup 组件**：将连续的 Process parts 打包为可折叠 accordion
@@ -42,7 +42,7 @@
 
 ### Actions 按钮溢出处理
 
-- **横向滚动容器**：参照 cherry-studio，按钮过多时横向滚动而非挤压
+- **横向滚动容器**：按钮过多时横向滚动而非挤压
 - **hover 显隐**：默认隐藏，hover 消息区域或最新 assistant 消息时显示
 
 ## Capabilities

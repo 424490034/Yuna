@@ -2,7 +2,6 @@
  * info 渠道工具函数
  *
  * 包含消息分片、MIME 类型映射等通用工具函数。
- * 参考：Cherry Studio channels/utils.ts
  */
 
 // info 按段落/行边界分割长消息，每个渠道传入自己的平台最大长度

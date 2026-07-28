@@ -5,7 +5,6 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { CACHE_PATH } from '../../../../config/folderAssets';
 import { getShotScreenImg } from '../../../routerWin/screenshot/win';
-// info D5: 添加 outputSchema + toModelOutput，对齐 cherry-studio 范式
 // info 截图含 display 对象（结构复杂），用宽松 details + 不启用 strict
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 import { toolError, toolOk } from '../_shared/toolResult';

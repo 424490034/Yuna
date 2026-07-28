@@ -1,6 +1,5 @@
 import * as z from 'zod';
 // info 语义搜索知识库工具
-// info D5: 添加 outputSchema + strict + toModelOutput，对齐 cherry-studio knowledgeSearchModelOutput 范式
 import { KnowledgeSearchService } from './KnowledgeSearchService';
 import { EmbeddingService } from './EmbeddingService';
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
@@ -14,12 +13,17 @@ type SearchKnowledgeParams = {
 
 // info 搜索知识库参数 Schema
 const parameters = z.object({
-  query: z.string().describe('搜索查询，自然语言描述。可以是问题、关键词或短语。'),
-  knowledgeBaseName: z.string().describe('知识库名称（精确或模糊匹配）。为空则搜索全部已索引的知识库。').optional(),
+  query: z
+    .string()
+    .describe('搜索查询，自然语言描述。可以是问题、关键词或短语。'),
+  knowledgeBaseName: z
+    .string()
+    .describe('知识库名称（精确或模糊匹配）。为空则搜索全部已索引的知识库。')
+    .optional(),
   topK: z.number().min(1).max(20).describe('返回结果数，默认 5。').optional(),
 });
 
-// info D5: 知识库搜索结果项 Schema — 对齐 KnowledgeSearchOutputItem 结构
+// info 知识库搜索结果项 Schema
 const knowledgeSearchItemSchema = z.object({
   chunkId: z.string().describe('文档片段 ID'),
   content: z.string().describe('文档片段内容'),
@@ -35,7 +39,9 @@ const knowledgeSearchItemSchema = z.object({
 // info D5: 知识库搜索成功输出 Schema — 结果数组（空数组表示成功但无匹配）
 const knowledgeSearchSuccessSchema = z.object({
   query: z.string().describe('原始查询'),
-  results: z.array(knowledgeSearchItemSchema).describe('搜索结果列表（空数组表示无匹配）'),
+  results: z
+    .array(knowledgeSearchItemSchema)
+    .describe('搜索结果列表（空数组表示无匹配）'),
 });
 
 // info D5: 知识库搜索错误输出 Schema — 基础设施失败
@@ -54,13 +60,17 @@ export const knowledgeSearchOutputSchema = z.union([
 export type KnowledgeSearchOutput = z.infer<typeof knowledgeSearchOutputSchema>;
 
 // info D5: 类型守卫 — 判断输出是否为错误形态
-function isKnowledgeSearchError(output: unknown): output is { query: string; error: string } {
+function isKnowledgeSearchError(
+  output: unknown,
+): output is { query: string; error: string } {
   if (typeof output !== 'object' || output === null) return false;
-  return 'error' in output && typeof (output as { error: unknown }).error === 'string';
+  return (
+    'error' in output &&
+    typeof (output as { error: unknown }).error === 'string'
+  );
 }
 
 // info D5: 把 execute 返回值转为模型可见内容
-// info 对齐 cherry-studio knowledgeSearchModelOutput — 错误降级文案、空结果引导、成功透传 json
 function knowledgeSearchModelOutput(output: unknown): ToolModelOutput {
   if (isKnowledgeSearchError(output)) {
     return { type: 'text', value: `知识库搜索失败: ${output.error}` };
@@ -122,10 +132,11 @@ export const searchKnowledge: AnyAgentTool<SearchKnowledgeParams> = {
           base.searchMode === 'hybrid' || base.searchMode === 'vector';
 
         if (supportsVector && base.embeddingModelId) {
-          queryVector = (await EmbeddingService.generateEmbedding(
-            base.embeddingModelId,
-            query,
-          )) ?? undefined;
+          queryVector =
+            (await EmbeddingService.generateEmbedding(
+              base.embeddingModelId,
+              query,
+            )) ?? undefined;
         }
 
         const results = await KnowledgeSearchService.search({

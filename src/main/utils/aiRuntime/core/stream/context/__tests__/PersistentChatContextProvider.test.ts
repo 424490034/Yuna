@@ -64,6 +64,7 @@ function createMockBackend(): jest.Mocked<PersistenceBackend> {
       if (msg) Object.assign(msg, patch);
     }),
     getMessage: jest.fn(async (messageId) => messages.get(messageId) ?? null),
+    deleteMessage: jest.fn().mockResolvedValue(undefined),
     listMessages: jest.fn(async (topicId) => {
       const result: PersistentMessage[] = [];
       for (const msg of messages.values()) {

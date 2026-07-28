@@ -109,7 +109,6 @@ const IconMap: Record<
   [AiKeys.Gateway]: Security,
   [AiKeys.TraceSettings]: Setting,
   [AiKeys.LocalModel]: LaptopComputer,
-  [AiKeys.FileProcessor]: FileCode,
   [AiKeys.Translate]: Translate,
 };
 

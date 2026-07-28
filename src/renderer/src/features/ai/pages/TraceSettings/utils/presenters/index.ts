@@ -1,6 +1,4 @@
 // info Span presenter barrel — 统一对外导出入口
-// info 对齐 cherry-studio spanPresenters.tsx 的 buildSpanView 入口
-// info S2 修复：将原 393 行的 spanPresenters.tsx 拆分为 types/spanHelpers + 5 个 presenter 文件
 import type { TraceNode } from '../../types/traceNode';
 import { translate } from './types';
 import type { SpanPresenter } from './types';
@@ -20,10 +18,7 @@ const PRESENTERS: SpanPresenter[] = [
 ];
 
 /** 入口 — 按 presenter 顺序匹配，构建 span 视图 */
-export function buildSpanView(
-  node: TraceNode,
-  t = translate,
-) {
+export function buildSpanView(node: TraceNode, t = translate) {
   const presenter = PRESENTERS.find((p) => p.match(node)) ?? genericPresenter;
   return presenter.build(node, t);
 }

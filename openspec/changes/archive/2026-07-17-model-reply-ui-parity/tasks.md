@@ -1,4 +1,4 @@
-# Tasks: 消息列表模型回复 UI 对齐 cherry-studio 优化
+# Tasks: 消息列表模型回复 UI 优化
 
 ## Task 1：Part 投影系统（P0 核心基础）✅
 
@@ -54,9 +54,9 @@
 - [x] 7.2 在 XBubbleFooter 中用 HorizontalScrollContainer 包裹 Actions 按钮组
 - [x] 7.3 实现 hover 显隐：默认 `opacity: 0`，hover 消息区域或 `isLastAssistant` 时 `opacity: 1`
 - [x] 7.4 验证按钮横向滚动体验（触控板/键盘 Tab 导航）
-- [x] 7.5 **增强**：添加 `canScroll` 检测 + 滚动按钮提示（对齐 cherry-studio）
+- [x] 7.5 **增强**：添加 `canScroll` 检测 + 滚动按钮提示
 
-## Task 8：MCP 语义识别与 ToolBlockGroup（对齐 cherry-studio）✅
+## Task 8：MCP 语义识别与 ToolBlockGroup ✅
 
 - [x] 8.1 创建 `mcpSemanticUtils.ts`，实现工具图标映射、MCP 模式匹配、可读活动描述
 - [x] 8.2 创建 `ToolBlockGroup` 组件（独立折叠容器 + 动态标题 + 标题稳定机制）

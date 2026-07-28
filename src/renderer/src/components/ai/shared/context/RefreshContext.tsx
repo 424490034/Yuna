@@ -1,6 +1,5 @@
 // info RefreshContext — 刷新触发 Context
 // info 提供统一的 refresh() 方法，写入操作完成后触发消息列表重新验证
-// info 对标 cherry-studio 的 RefreshProvider
 
 import React, { createContext, useCallback, useContext, useMemo } from 'react';
 import type { YuanUIMessage } from '../types/message';
