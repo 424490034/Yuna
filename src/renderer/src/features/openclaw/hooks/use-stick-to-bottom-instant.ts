@@ -2,6 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useStickToBottom } from 'use-stick-to-bottom';
 
 /**
+ * 逃逸锁定偏移量（像素）
+ * 当用户手动向上滚动超过此距离时，自动滚动锁定将被释放
+ */
+export const ESCAPE_FROM_LOCK_OFFSET_PX = 70;
+
+/**
  * useStickToBottom 增强包装
  * - 确保初始滚动无可见动画
  * - AI 活跃时（active=true），每次布局变化都将滚动条即时固定到底部
@@ -19,26 +25,31 @@ export function useStickToBottomInstant(resetKey?: string, active = false) {
     resize: 'instant',
   });
 
-  const { scrollRef, contentRef, escapedFromLock } = result;
+  const { scrollRef, contentRef } = result;
 
   // 将最新状态保存在 ref 中，避免 ResizeObserver 回调在每次渲染时重建
   // 使用 useLayoutEffect 确保在 ResizeObserver 回调读取 ref 之前完成同步更新，
   // 避免 paint 后才生效导致首帧 scroll 计算使用过期值（fix chat follow-up auto-scroll, PR #1177）
   const activeRef = useRef(active);
-  const escapedRef = useRef(escapedFromLock);
   useLayoutEffect(() => {
     activeRef.current = active;
-    escapedRef.current = escapedFromLock;
-  }, [active, escapedFromLock]);
+  }, [active]);
 
   /**
    * 即时将滚动条固定到底部
-   * 仅在 AI 活跃且用户未手动上滚时生效
+   * 仅在 AI 活跃且用户未手动上滚超过 ESCAPE_FROM_LOCK_OFFSET_PX 时生效
    */
   const pinToBottom = useCallback(() => {
     const scrollElement = scrollRef.current;
     if (!scrollElement) return;
-    if (!activeRef.current || escapedRef.current) return;
+    if (!activeRef.current) return;
+
+    // 计算距离底部的像素距离
+    const distanceFromBottom =
+      scrollElement.scrollHeight - scrollElement.scrollTop - scrollElement.clientHeight;
+    // 如果用户手动向上滚动超过阈值，则逃逸锁定，不再自动固定
+    if (distanceFromBottom > ESCAPE_FROM_LOCK_OFFSET_PX) return;
+
     scrollElement.scrollTop = scrollElement.scrollHeight;
   }, [scrollRef]);
 

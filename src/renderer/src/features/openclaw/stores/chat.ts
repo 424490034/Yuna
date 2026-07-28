@@ -35,6 +35,7 @@ import {
   isSessionLabelHydrationReady,
 } from './chat/session-label-hydration';
 import type { SendMessageParams } from './chat/runtime-send-actions';
+import { isImageGenerationPending } from '../pages/Chat/image-generation-status';
 
 export type {
   AttachedFileMeta,
@@ -1361,6 +1362,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   showThinking: true,
   thinkingLevel: null,
   showTools: false,
+  isImageGenerationPending: false,
 
   chatModelOverrides: {},
   modelCatalog: [],
@@ -2705,3 +2707,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
         : state.dismissedRunErrors,
     })),
 }));
+
+/* ── 订阅 messages/streamingTools 变化，自动更新 isImageGenerationPending ── */
+useChatStore.subscribe((state, prevState) => {
+  if (
+    state.messages !== prevState.messages ||
+    state.streamingTools !== prevState.streamingTools
+  ) {
+    useChatStore.setState({
+      isImageGenerationPending: isImageGenerationPending(
+        state.messages,
+        state.streamingTools,
+      ),
+    });
+  }
+});

@@ -37,6 +37,8 @@ interface SettingsState {
   workspaceLabels: Record<string, string>;
   /* 当前聊天工作区路径 */
   chatWorkspacePath: string | undefined;
+  /* 最近工作区路径列表（最多 10 条，最近优先） */
+  recentWorkspacePaths: string[];
   /* 设置完成标记 */
   setupComplete: boolean;
   /* 设置加载状态 */
@@ -69,6 +71,10 @@ interface SettingsState {
   setWorkspaceLabel: (workspacePath: string, label: string) => void;
   /* 设置当前聊天工作区路径 */
   setChatWorkspacePath: (path: string | undefined) => void;
+  /* 添加最近工作区路径（去重，最多保留 10 条，新路径添加到最前） */
+  addRecentWorkspacePath: (path: string) => void;
+  /* 移除最近工作区路径 */
+  removeRecentWorkspacePath: (path: string) => void;
   /* 标记设置完成 */
   markSetupComplete: () => void;
   /* 重置设置 */
@@ -82,7 +88,11 @@ const getDefaultGatewayPort = (): number => {
 };
 
 /* 默认设置值 */
-const defaultSettings = {
+const defaultSettings: Pick<SettingsState, | 'settingsLoading' | 'theme' | 'gatewayAutoStart' | 'gatewayPort'
+  | 'proxyEnabled' | 'proxyServer' | 'proxyHttpServer' | 'proxyHttpsServer'
+  | 'proxyAllServer' | 'proxyBypassRules' | 'sidebarCollapsed'
+  | 'devModeUnlocked' | 'workspaceLabels' | 'chatWorkspacePath'
+  | 'recentWorkspacePaths' | 'setupComplete'> = {
   settingsLoading: true,
   theme: 'system' as Theme,
   gatewayAutoStart: false,
@@ -97,6 +107,7 @@ const defaultSettings = {
   devModeUnlocked: false,
   workspaceLabels: {},
   chatWorkspacePath: undefined,
+  recentWorkspacePaths: [],
   setupComplete: false,
 };
 
@@ -159,6 +170,30 @@ export const useSettingsStore = create<SettingsState>()((set) => ({
 
   setChatWorkspacePath: (chatWorkspacePath) => {
     set({ chatWorkspacePath });
+  },
+
+  /* 添加最近工作区路径：去重、新路径移到最前、最多保留 10 条 */
+  addRecentWorkspacePath: (path) => {
+    set((state) => {
+      const normalizedPath = path.trim();
+      if (!normalizedPath) return state;
+      /* 过滤掉已存在的路径，再将新路径添加到最前 */
+      const filtered = state.recentWorkspacePaths.filter(
+        (p) => p !== normalizedPath,
+      );
+      return {
+        recentWorkspacePaths: [normalizedPath, ...filtered].slice(0, 10),
+      };
+    });
+  },
+
+  /* 移除最近工作区路径 */
+  removeRecentWorkspacePath: (path) => {
+    set((state) => ({
+      recentWorkspacePaths: state.recentWorkspacePaths.filter(
+        (p) => p !== path,
+      ),
+    }));
   },
 
   markSetupComplete: () => set({ setupComplete: true }),

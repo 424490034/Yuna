@@ -10,6 +10,8 @@ import styled from 'styled-components';
 import { readBinaryFile, readTextFile } from '../../lib/api-client';
 import type { FilePreviewTarget, ArtifactTab } from '../../stores/artifact-panel';
 import { DiffView } from './DiffView';
+import { DocxViewer } from './DocxViewer';
+import { PptxViewer } from './PptxViewer';
 
 /* 文本加载状态 */
 type TextLoadState =
@@ -28,6 +30,13 @@ type ImageLoadState =
   | { status: 'ready'; url: string }
   | { status: 'tooLarge'; size?: number }
   | { status: 'outsideSandbox' }
+  | { status: 'error'; message: string };
+
+/* Office 文档加载状态 */
+type OfficeLoadState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'ready'; data: ArrayBuffer }
   | { status: 'error'; message: string };
 
 /* 主体属性 */
@@ -187,11 +196,15 @@ export function FilePreviewBody({ file, tab, canShowDiff }: FilePreviewBodyProps
   const [textState, setTextState] = useState<TextLoadState>({ status: 'idle' });
   /* 图片内容状态 */
   const [imageState, setImageState] = useState<ImageLoadState>({ status: 'idle' });
+  /* Office 文档加载状态 */
+  const [officeState, setOfficeState] = useState<OfficeLoadState>({ status: 'idle' });
   /* 是否为图片文件 */
   const isImage = file.contentType === 'snapshot';
+  /* 是否为 Office 文档 */
+  const isOfficeDocument = file.ext === '.docx' || file.ext === '.pptx';
 
   useEffect(() => {
-    if (tab === 'changes' || isImage || inlineContent != null) {
+    if (tab === 'changes' || isImage || isOfficeDocument || inlineContent != null) {
       setTextState({ status: 'idle' });
       return;
     }
@@ -225,7 +238,7 @@ export function FilePreviewBody({ file, tab, canShowDiff }: FilePreviewBodyProps
     return () => {
       cancelled = true;
     };
-  }, [file.filePath, inlineContent, isImage, tab]);
+  }, [file.filePath, inlineContent, isImage, isOfficeDocument, tab]);
 
   useEffect(() => {
     if (!isImage || tab === 'changes') {
@@ -268,6 +281,31 @@ export function FilePreviewBody({ file, tab, canShowDiff }: FilePreviewBodyProps
     };
   }, [file.filePath, file.mimeType, isImage, tab]);
 
+  useEffect(() => {
+    if (tab === 'changes' || !isOfficeDocument) {
+      setOfficeState({ status: 'idle' });
+      return;
+    }
+    let cancelled = false;
+    setOfficeState({ status: 'loading' });
+    void readBinaryFile(file.filePath)
+      .then((result) => {
+        if (cancelled) return;
+        if (!result.ok || !result.data) {
+          setOfficeState({ status: 'error', message: String(result.error ?? '读取失败') });
+          return;
+        }
+        setOfficeState({ status: 'ready', data: result.data.buffer as ArrayBuffer });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setOfficeState({ status: 'error', message: error instanceof Error ? error.message : String(error) });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [file.filePath, isOfficeDocument, tab]);
+
   if (tab === 'changes' && canShowDiff) {
     return <DiffView fullContent={file.fullContent} edits={file.edits} baseline={file.baseline} action={file.action} />;
   }
@@ -280,6 +318,22 @@ export function FilePreviewBody({ file, tab, canShowDiff }: FilePreviewBodyProps
       return <StateHint><FileOutlined /><span>{getImageErrorMessage(imageState)}</span></StateHint>;
     }
     return <ImagePreview src={imageState.url} alt={file.fileName} />;
+  }
+
+  /* Office 文档渲染 */
+  if (isOfficeDocument) {
+    if (officeState.status === 'loading' || officeState.status === 'idle') {
+      return <StateHint><LoadingOutlined /><span>正在读取文档...</span></StateHint>;
+    }
+    if (officeState.status !== 'ready') {
+      return <StateHint><FileOutlined /><span>{officeState.status === 'error' ? officeState.message : '无法预览此文档'}</span></StateHint>;
+    }
+    if (file.ext === '.docx') {
+      return <DocxViewer data={officeState.data} fileName={file.fileName} />;
+    }
+    if (file.ext === '.pptx') {
+      return <PptxViewer data={officeState.data} fileName={file.fileName} />;
+    }
   }
 
   const content = inlineContent ?? (textState.status === 'ready' ? textState.content : null);

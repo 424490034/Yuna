@@ -9,6 +9,8 @@ import { AcpToolCallCard } from './AcpToolCallCard';
 import type { AcpTurnFileSummary } from '../../lib/acp/openclaw-file-activities';
 import { AcpTurnFileActivity } from './AcpTurnFileActivity';
 import { AcpAttachmentPart } from './AcpAttachmentPart';
+import { AcpTurnTiming } from './AcpTurnTiming';
+import type { AcpTurnTiming as AcpTurnTimingData } from '../../lib/acp/turn-timings';
 
 function assistantTurnClipboardText(group: AcpAssistantTurnDisplayGroup): string {
   const textSegments: string[] = [];
@@ -28,11 +30,13 @@ export function AcpAssistantTurn({
   fileSummaries = [],
   workspaceRoot,
   onPermissionSelect,
+  turnTiming,
 }: {
   group: AcpAssistantTurnDisplayGroup;
   fileSummaries?: AcpTurnFileSummary[];
   workspaceRoot?: string;
   onPermissionSelect?: (requestId: string, optionId: string) => void;
+  turnTiming?: AcpTurnTimingData;
 }) {
   const clipboardText = useMemo(() => assistantTurnClipboardText(group), [group]);
 
@@ -42,6 +46,9 @@ export function AcpAssistantTurn({
         <div className="flex h-8 w-8 items-center justify-center rounded-full bg-black/5 text-foreground dark:bg-white/5">
           <Sparkles className="h-4 w-4" />
         </div>
+        {turnTiming && (
+          <AcpTurnTiming durationMs={turnTiming.durationMs ?? 0} isRunning={turnTiming.status === 'running'} />
+        )}
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col items-start gap-3">

@@ -30,10 +30,12 @@ import { useFilesStagePaths, useFilesStageBuffer } from '../../apis/files';
 import { useGatewayStore } from '../../stores/gateway';
 import { useAgentsStore } from '../../stores/agents';
 import { useChatStore } from '../../stores/chat';
+import { useProviderStore } from '../../stores/providers';
 import { rendererExtensionRegistry } from '../../extensions';
 import type { AgentSummary } from '../../types/agent';
 import { collectDroppedFiles } from './utils/collect-dropped-files';
-import { DEFAULT_WORKSPACE_CWD } from '../../lib/workspace-context';
+import { getWorkspaceDisplayLabel } from '../../lib/workspace-context';
+import { useSettingsStore } from '../../stores/settings';
 import {
   InputContainer,
   InputWrapper,
@@ -67,9 +69,7 @@ import {
   SlashMenuItem,
   SlashCommandName,
   SlashCommandDesc,
-  WorkspaceButton,
-  WorkspaceDropdown,
-  WorkspaceMenuButton,
+  StyledWorkspaceSelect,
 } from './ChatInputStyles';
 
 /* 文件附件类型 */
@@ -194,19 +194,23 @@ export function ChatInput({
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [slashMenuOpen, setSlashMenuOpen] = useState(false);
-  const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const [slashFilter, setSlashFilter] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const slashMenuRef = useRef<HTMLDivElement>(null);
-  const workspaceMenuRef = useRef<HTMLDivElement>(null);
   const isComposingRef = useRef(false);
+  /* Provider snapshot 就绪标记，用于工作区切换时等待 provider 数据加载完成 */
+  const providerSnapshotReadyRef = useRef(false);
   const gatewayStatus = useGatewayStore((s) => s.status);
   const agents = useAgentsStore((s) => s.agents);
   const currentAgentId = useChatStore((s) => s.currentAgentId);
   const newSession = useChatStore((s) => s.newSession);
   const deleteSession = useChatStore((s) => s.deleteSession);
   const currentSessionKey = useChatStore((s) => s.currentSessionKey);
+
+  const recentWorkspacePaths = useSettingsStore((s) => s.recentWorkspacePaths);
+  const workspaceLabelsFromStore = useSettingsStore((s) => s.workspaceLabels);
+  const addRecentWorkspacePath = useSettingsStore((s) => s.addRecentWorkspacePath);
 
   /* 文件暂存路径请求hook */
   const [, filesStagePathsFetch] = useFilesStagePaths();
@@ -253,6 +257,67 @@ export function ChatInput({
 
   const showAgentPicker = mentionableAgents.length > 0;
   const workspaceSelectorDisabled = workspaceReadOnly || disabled || sending || !onSelectWorkspace;
+
+  /* 工作区选择选项列表 */
+  const workspaceOptions = useMemo(() => {
+    const options: { label: string; value: string }[] = [];
+    for (const path of recentWorkspacePaths) {
+      const label = getWorkspaceDisplayLabel(path, '默认工作区', workspaceLabelsFromStore);
+      options.push({ label, value: path });
+    }
+    return options;
+  }, [recentWorkspacePaths, workspaceLabelsFromStore]);
+
+  /* 选择其他工作区 */
+  const handleChooseOtherWorkspace = useCallback(async () => {
+    if (workspaceSelectorDisabled || !onSelectWorkspace) return;
+    try {
+      const result = (await invokeIpc('dialog:open', {
+        title: '选择工作区目录',
+        properties: ['openDirectory', 'createDirectory'],
+      })) as { canceled: boolean; filePaths?: string[] };
+      const selected = result.filePaths?.[0]?.trim();
+      if (!result.canceled && selected) {
+        onSelectWorkspace(selected);
+        addRecentWorkspacePath(selected);
+      }
+    } catch (err) {
+      console.error('[ChatInput] 选择工作区失败:', err);
+    } finally {
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    }
+  }, [onSelectWorkspace, addRecentWorkspacePath, workspaceSelectorDisabled]);
+
+  /* 等待 provider snapshot 就绪（最多等待 5s，每 500ms 检查一次） */
+  const waitForProviderSnapshot = useCallback(async (): Promise<boolean> => {
+    if (providerSnapshotReadyRef.current) return true;
+    const maxRetries = 10;
+    for (let i = 0; i < maxRetries; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const state = useProviderStore.getState();
+      if (state.accounts.length > 0) {
+        providerSnapshotReadyRef.current = true;
+        return true;
+      }
+    }
+    return false;
+  }, []);
+
+  /* 工作区选择处理 */
+  const handleWorkspaceSelect = useCallback(
+    async (value: string) => {
+      if (value === '__choose_other__') {
+        handleChooseOtherWorkspace();
+        return;
+      }
+      /* 等待 provider snapshot 就绪后再执行工作区切换，确保 provider 数据已加载 */
+      await waitForProviderSnapshot();
+      onSelectWorkspace?.(value);
+      addRecentWorkspacePath(value);
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    },
+    [onSelectWorkspace, addRecentWorkspacePath, handleChooseOtherWorkspace, waitForProviderSnapshot],
+  );
 
   /* Slash 命令列表 */
   const slashCommands: SlashCommand[] = useMemo(
@@ -326,21 +391,19 @@ export function ChatInput({
 
   /* 点击外部关闭选择器 */
   useEffect(() => {
-    if (!pickerOpen && !workspaceMenuOpen) return;
+    if (!pickerOpen) return;
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as Node;
       const insideAgentPicker = pickerRef.current?.contains(target);
-      const insideWorkspaceMenu = workspaceMenuRef.current?.contains(target);
-      if (!insideAgentPicker && !insideWorkspaceMenu) {
+      if (!insideAgentPicker) {
         setPickerOpen(false);
-        setWorkspaceMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handlePointerDown);
     return () => {
       document.removeEventListener('mousedown', handlePointerDown);
     };
-  }, [pickerOpen, workspaceMenuOpen]);
+  }, [pickerOpen]);
 
   /* 点击外部关闭 Slash 命令菜单 */
   useEffect(() => {
@@ -693,47 +756,6 @@ export function ChatInput({
     [stageBufferFiles, stagePathFiles],
   );
 
-  /* 关闭 workspace 菜单当禁用时 */
-  useEffect(() => {
-    if (workspaceSelectorDisabled) {
-      setWorkspaceMenuOpen(false);
-    }
-  }, [workspaceSelectorDisabled]);
-
-  /* workspace 按钮点击 */
-  const handleWorkspaceButtonClick = useCallback(() => {
-    if (workspaceSelectorDisabled) return;
-    setPickerOpen(false);
-    setSlashMenuOpen(false);
-    setWorkspaceMenuOpen((open) => !open);
-  }, [workspaceSelectorDisabled]);
-
-  /* 选择默认工作区 */
-  const handleSelectDefaultWorkspace = useCallback(() => {
-    if (workspaceSelectorDisabled || !onSelectWorkspace) return;
-    onSelectWorkspace(DEFAULT_WORKSPACE_CWD);
-    setWorkspaceMenuOpen(false);
-    requestAnimationFrame(() => textareaRef.current?.focus());
-  }, [onSelectWorkspace, workspaceSelectorDisabled]);
-
-  /* 选择其他工作区 */
-  const handleChooseOtherWorkspace = useCallback(async () => {
-    if (workspaceSelectorDisabled || !onSelectWorkspace) return;
-    setWorkspaceMenuOpen(false);
-    try {
-      const result = (await invokeIpc('dialog:open', {
-        title: '选择工作区目录',
-        properties: ['openDirectory', 'createDirectory'],
-      })) as { canceled: boolean; filePaths?: string[] };
-      const selected = result.filePaths?.[0]?.trim();
-      if (!result.canceled && selected) onSelectWorkspace(selected);
-    } catch (err) {
-      console.error('[ChatInput] 选择工作区失败:', err);
-    } finally {
-      requestAnimationFrame(() => textareaRef.current?.focus());
-    }
-  }, [onSelectWorkspace, workspaceSelectorDisabled]);
-
   return (
     <InputContainer
       $isEmpty={isEmpty}
@@ -907,44 +929,38 @@ export function ChatInput({
           }}
         >
           {workspaceLabel && workspacePath && (
-            <div
-              ref={workspaceMenuRef}
-              style={{ position: 'relative', minWidth: 0, flexShrink: 0 }}
-            >
-              <WorkspaceButton
-                type="button"
-                $active={workspaceMenuOpen}
-                $disabled={workspaceSelectorDisabled}
-                disabled={workspaceSelectorDisabled}
-                onClick={handleWorkspaceButtonClick}
-                title={workspacePath}
-              >
-                <FolderOpenOutlined style={{ fontSize: 11 }} />
-                <span>{workspaceLabel}</span>
-              </WorkspaceButton>
-              {workspaceMenuOpen && !workspaceSelectorDisabled && (
-                <WorkspaceDropdown>
-                  <WorkspaceMenuButton
-                    type="button"
-                    onClick={handleSelectDefaultWorkspace}
-                  >
-                    <FolderOpenOutlined
-                      style={{ fontSize: 14, color: 'hsl(var(--muted-foreground))' }}
-                    />
-                    <span>默认工作区</span>
-                  </WorkspaceMenuButton>
-                  <WorkspaceMenuButton
-                    type="button"
-                    onClick={handleChooseOtherWorkspace}
-                  >
-                    <FolderOpenOutlined
-                      style={{ fontSize: 14, color: 'hsl(var(--muted-foreground))' }}
-                    />
-                    <span>选择其他工作区</span>
-                  </WorkspaceMenuButton>
-                </WorkspaceDropdown>
+            <StyledWorkspaceSelect
+              value={workspacePath}
+              onChange={handleWorkspaceSelect as (value: unknown) => void}
+              options={[
+                ...workspaceOptions,
+                { label: '选择其他工作区', value: '__choose_other__' },
+              ]}
+              disabled={workspaceSelectorDisabled}
+              popupMatchSelectWidth={false}
+              title={workspacePath}
+              labelRender={() => (
+                <><FolderOpenOutlined style={{ fontSize: 11 }} /><span>{workspaceLabel}</span></>
               )}
-            </div>
+              optionRender={(option) => {
+                const isSpecial = option.value === '__choose_other__';
+                return (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      fontSize: 13,
+                      fontWeight: isSpecial ? 500 : 400,
+                      color: isSpecial ? 'hsl(var(--muted-foreground))' : 'hsl(var(--foreground))',
+                    }}
+                  >
+                    <FolderOpenOutlined style={{ fontSize: 14, color: 'hsl(var(--muted-foreground))' }} />
+                    <span>{option.label as string}</span>
+                  </div>
+                );
+              }}
+            />
           )}
           <StatusIndicator>
             <StatusDot $running={gatewayStatus.state === 'running'} />

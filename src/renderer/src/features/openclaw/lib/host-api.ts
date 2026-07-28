@@ -15,6 +15,7 @@ import type {
   AttachmentReadError,
   AttachmentRemoteRef,
   AttachmentSourceRef,
+  FilePreviewError,
   MediaThumbnailEntry,
   MediaThumbnailResult,
   OpenAttachmentResult,
@@ -26,6 +27,7 @@ import type {
   SaveImagePayload,
   SessionHistoryPayload,
   SessionHistoryResult,
+  WorkspaceContextInput,
 } from '../../../../../main/utils/openclaw/shared/host-api/contract';
 
 // Re-export the types so consumers can import them from host-api as in ClawX.
@@ -351,6 +353,14 @@ export const hostApi = {
   sessions: {
     history: (input: SessionHistoryPayload): Promise<SessionHistoryResult> =>
       postIpcHttp<SessionHistoryResult>('/openclaw/sessions/history', input),
+    turnTimings: (input: {
+      sessionKey: string;
+    }): Promise<{ timings: Array<{
+      normalizedUserText: string;
+      userOccurrenceFromTail: number;
+      durationMs: number;
+    }> }> =>
+      postIpcHttp('/openclaw/sessions/turnTimings', input),
   },
   media: {
     thumbnails: (input: {
@@ -375,6 +385,15 @@ export const hostApi = {
     },
   },
   files: {
+    resolveWorkspaceContext: (
+      input: WorkspaceContextInput,
+    ): Promise<{
+      ok: boolean;
+      workspaceRoot?: string;
+      executionCwd?: string;
+      error?: FilePreviewError;
+    }> =>
+      postIpcHttp('/openclaw/files/resolveWorkspaceContext', input),
     resolveAttachment: (
       input: ResolveAttachmentPayload,
     ): Promise<ResolveAttachmentResult> =>
@@ -394,6 +413,22 @@ export const hostApi = {
     },
     openAttachment: (ref: AttachmentSourceRef): Promise<OpenAttachmentResult> =>
       postIpcHttp<OpenAttachmentResult>('/openclaw/files/openAttachment', ref),
+    openWith: (filePath: string, _handlerId: string) =>
+      postIpcHttp<{ success: boolean }>('/openclaw/files/openWith', { filePath }),
+    listOpenHandlers: (filePath: string) =>
+      postIpcHttp<Array<{ id: string; name: string }>>('/openclaw/files/listOpenHandlers', { filePath }),
+    revealInFolder: (filePath: string) =>
+      postIpcHttp<{ success: boolean }>('/openclaw/files/revealInFolder', { filePath }),
+  },
+  webBrowser: {
+    navigate: (tabId: string, url: string) =>
+      postIpcHttp<{ success: boolean; url: string }>('/openclaw/webBrowser/navigate', { tabId, url }),
+    clearCookies: (tabId: string) =>
+      postIpcHttp<{ success: boolean }>('/openclaw/webBrowser/clearCookies', { tabId }),
+    clearSiteData: (tabId: string) =>
+      postIpcHttp<{ success: boolean }>('/openclaw/webBrowser/clearSiteData', { tabId }),
+    openExternal: (url: string) =>
+      postIpcHttp<{ success: boolean }>('/openclaw/webBrowser/openExternal', { url }),
   },
 };
 

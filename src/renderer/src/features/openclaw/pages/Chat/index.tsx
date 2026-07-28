@@ -70,6 +70,8 @@ import { resolveEffectiveWorkspace, getWorkspaceDisplayLabel } from '../../lib/w
 import { ensureAcpChatSubscriptions, useAcpChatSessionStore } from '../../stores/acp-chat-session';
 import { AcpTimeline } from './AcpTimeline';
 import { AcpErrorBanner } from './AcpErrorBanner';
+import { hostApi } from '../../lib/host-api';
+import type { AcpTurnTiming } from '../../lib/acp/turn-timings';
 
 /* 消息渲染上限 */
 const CHAT_RENDER_LIMIT = 1000;
@@ -183,6 +185,15 @@ export function Chat() {
   const chatWorkspacePath = useSettingsStore((s) => s.chatWorkspacePath);
   const setChatWorkspacePath = useSettingsStore((s) => s.setChatWorkspacePath);
 
+  /* 挂载时从最近工作区恢复聊天工作区路径 */
+  useEffect(() => {
+    const { chatWorkspacePath: currentPath, recentWorkspacePaths: recentPaths } =
+      useSettingsStore.getState();
+    if (currentPath === undefined && recentPaths.length > 0) {
+      setChatWorkspacePath(recentPaths[0]);
+    }
+  }, [setChatWorkspacePath]);
+
   /* ACP 状态 */
   const acpTimeline = useAcpChatSessionStore((s) => s.timeline);
   const acpLoading = useAcpChatSessionStore((s) => s.loading);
@@ -260,6 +271,10 @@ export function Chat() {
   const [streamingTimestamp, setStreamingTimestamp] = useState<number>(0);
   /* 图片生成 pending 重算 tick */
   const [imagePendingTick, setImagePendingTick] = useState(0);
+  /* 轮次计时数据映射（assistant turn group ID → 计时信息） */
+  const [turnTimings, setTurnTimings] = useState<Map<string, AcpTurnTiming>>(new Map());
+  /* 轮次计时开始时间 */
+  const [turnTimingStartMs, setTurnTimingStartMs] = useState(0);
   /* 回到底部按钮显示状态 */
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   /* 问题目录一次性滚动目标 */
@@ -365,6 +380,70 @@ export function Chat() {
       setStreamingTimestamp(0);
     }
   }, [sending, streamingTimestamp]);
+
+  /* 会话切换时获取轮次计时数据 */
+  useEffect(() => {
+    if (!currentSessionKey) return;
+    setTurnTimings(new Map());
+    setTurnTimingStartMs(0);
+    hostApi.sessions.turnTimings({ sessionKey: currentSessionKey }).catch(() => {
+      // 后端暂未实现，静默忽略
+    });
+  }, [currentSessionKey]);
+
+  /* 监听 ACP 发送状态，管理实时轮次计时 */
+  useEffect(() => {
+    if (acpSending && turnTimingStartMs === 0) {
+      setTurnTimingStartMs(Date.now());
+    } else if (!acpSending && turnTimingStartMs !== 0) {
+      const durationMs = Date.now() - turnTimingStartMs;
+      setTurnTimingStartMs(0);
+      // 更新最新助理轮次的计时（标记为已完成）
+      setTurnTimings((prev) => {
+        const next = new Map(prev);
+        // 获取最新的 assistant turn group ID
+        const lastAssistantTurnId = acpTimeline.itemOrder
+          .map((id) => acpTimeline.itemsById[id])
+          .filter((item) => item?.kind === 'message-segment' && item.role === 'assistant')
+          .pop();
+        if (lastAssistantTurnId) {
+          const groupId = `assistant-turn:${lastAssistantTurnId.id}`;
+          next.set(groupId, {
+            source: 'live',
+            status: 'complete',
+            durationMs,
+          });
+        }
+        return next;
+      });
+    }
+  }, [acpSending, turnTimingStartMs, acpTimeline]);
+
+  /* 实时轮次计时更新（运行中每秒刷新） */
+  useEffect(() => {
+    if (!acpSending || turnTimingStartMs === 0) return;
+    const timer = window.setInterval(() => {
+      const durationMs = Date.now() - turnTimingStartMs;
+      const lastAssistantTurnId = acpTimeline.itemOrder
+        .map((id) => acpTimeline.itemsById[id])
+        .filter((item) => item?.kind === 'message-segment' && item.role === 'assistant')
+        .pop();
+      if (lastAssistantTurnId) {
+        const groupId = `assistant-turn:${lastAssistantTurnId.id}`;
+        setTurnTimings((prev) => {
+          const next = new Map(prev);
+          next.set(groupId, {
+            source: 'live',
+            status: 'running',
+            startedAtMs: turnTimingStartMs,
+            durationMs,
+          });
+          return next;
+        });
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [acpSending, turnTimingStartMs, acpTimeline]);
 
   const streamMsg =
     streamingMessage && typeof streamingMessage === 'object'
@@ -856,7 +935,7 @@ export function Chat() {
                   <LoadingSpinner size="md" />
                 </LoadingBox>
               ) : (
-                <AcpTimeline snapshot={acpTimeline} />
+                <AcpTimeline snapshot={acpTimeline} turnTimings={turnTimings} />
               )}
             </>
           ) : (

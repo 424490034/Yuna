@@ -1,9 +1,11 @@
 /**
  * Markdown 预览组件
- * 使用 react-markdown 渲染 Markdown 内容，支持 GFM 扩展语法
+ * 使用 react-markdown 渲染 Markdown 内容，支持 GFM 扩展语法、LaTeX 数学公式
  */
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
 import styled from 'styled-components';
 import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
@@ -137,6 +139,33 @@ const MarkdownContainer = styled.div`
   }
 `;
 
+/**
+ * 规范化 LaTeX 分隔符
+ * 将 \[ \] 转换为 $$...$$，\( \) 转换为 $...$
+ * 跳过代码块内的内容，避免误转换
+ */
+function normalizeLatexDelimiters(input: string): string {
+  if (!input || (input.indexOf('\\(') === -1 && input.indexOf('\\[') === -1)) {
+    return input;
+  }
+  const parts = input.split(/(```[\s\S]*?```|`[^`\n]*`)/g);
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (!part) continue;
+    if (part.startsWith('```') || part.startsWith('`')) continue;
+    let next = part.replace(
+      /\\\[([\s\S]+?)\\\]/g,
+      (_m, body: string) => `\n$$\n${body.trim()}\n$$\n`,
+    );
+    next = next.replace(
+      /\\\(([\s\S]+?)\\\)/g,
+      (_m, body: string) => `$${body}$`,
+    );
+    parts[i] = next;
+  }
+  return parts.join('');
+}
+
 /* MarkdownPreview 属性 */
 interface MarkdownPreviewProps {
   /* Markdown 文本内容 */
@@ -147,7 +176,12 @@ interface MarkdownPreviewProps {
 export function MarkdownPreview({ content }: MarkdownPreviewProps) {
   return (
     <MarkdownContainer>
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[[rehypeKatex, { strict: false, throwOnError: false, output: 'html' }]]}
+      >
+        {normalizeLatexDelimiters(content)}
+      </ReactMarkdown>
     </MarkdownContainer>
   );
 }

@@ -3,6 +3,7 @@
  * 柔和渐变+光效设计系统
  * 使用 styled-components 和 CSS 变量
  */
+import { Select } from 'antd';
 import styled, { css, keyframes } from 'styled-components';
 
 /* 滑入动画 */
@@ -571,93 +572,52 @@ export const SlashCommandDesc = styled.span`
   font-size: 12px;
 `;
 
-/* 工作区选择按钮 */
-export const WorkspaceButton = styled.button<{ $active: boolean; $disabled: boolean }>`
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  border-radius: 9999px;
-  border: 1px solid
-    ${({ $disabled }) =>
-      $disabled ? 'transparent' : 'hsl(var(--border) / 0.5)'};
-  background: ${({ $disabled }) =>
-    $disabled ? 'transparent' : 'hsl(var(--background) / 0.3)'};
-  padding: 0.125rem 0.5rem;
-  font-size: 11px;
-  font-weight: 500;
-  color: hsl(var(--muted-foreground));
-  cursor: ${({ $disabled }) => ($disabled ? 'default' : 'pointer')};
-  opacity: ${({ $disabled }) => ($disabled ? 0.8 : 1)};
-  min-width: 0;
-  max-width: 260px;
-  transition:
-    background-color var(--duration-normal) var(--ease-out),
-    color var(--duration-normal) var(--ease-out),
-    border-color var(--duration-normal) var(--ease-out);
-
-  ${({ $disabled }) =>
-    !$disabled &&
-    css`
-      &:hover {
-        background: hsl(var(--primary) / 0.08);
-        color: hsl(var(--foreground));
-        border-color: hsl(var(--primary) / 0.3);
-      }
-    `}
-
-  ${({ $active }) =>
-    $active &&
-    css`
-      background: hsl(var(--primary) / 0.12);
-      color: hsl(var(--primary));
-      border-color: hsl(var(--primary) / 0.3);
-    `}
-
-  span {
+/* 工作区选择器 - 基于 antd Select，适应 StatusBar 紧凑布局 */
+export const StyledWorkspaceSelect = styled(Select)`
+  &.ant-select {
+    width: auto;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
-`;
 
-/* 工作区下拉菜单 */
-export const WorkspaceDropdown = styled.div`
-  position: absolute;
-  bottom: 100%;
-  left: 0;
-  z-index: 20;
-  margin-bottom: 0.5rem;
-  width: 15rem;
-  overflow: hidden;
-  border-radius: 1rem;
-  border: 1px solid hsl(var(--border) / 0.5);
-  background: hsl(var(--glass-bg));
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  padding: 0.375rem;
-  box-shadow: var(--glass-shadow);
-  animation: ${slideInTop} 0.25s var(--ease-out);
-`;
+  &.ant-select .ant-select-selector {
+    border-radius: 9999px !important;
+    border: 1px solid hsl(var(--border) / 0.5) !important;
+    background: hsl(var(--background) / 0.3) !important;
+    padding: 0 0.5rem !important;
+    height: auto !important;
+    min-height: 20px !important;
+    cursor: pointer !important;
+    transition:
+      background-color var(--duration-normal) var(--ease-out),
+      border-color var(--duration-normal) var(--ease-out) !important;
+  }
 
-/* 工作区菜单按钮 */
-export const WorkspaceMenuButton = styled.button`
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 0.5rem;
-  border-radius: 0.75rem;
-  padding: 0.5rem 0.75rem;
-  text-align: left;
-  border: none;
-  background: none;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 500;
-  color: hsl(var(--foreground));
-  transition: background-color var(--duration-normal) var(--ease-out);
+  &.ant-select .ant-select-selection-item {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 11px;
+    font-weight: 500;
+    color: hsl(var(--muted-foreground));
+    line-height: 20px;
+  }
 
-  &:hover {
-    background: hsl(var(--primary) / 0.08);
+  &.ant-select .ant-select-arrow {
+    display: none;
+  }
+
+  &.ant-select-focused.ant-select .ant-select-selector {
+    box-shadow: none !important;
+    border-color: hsl(var(--primary) / 0.3) !important;
+  }
+
+  &.ant-select .ant-select-selector:hover {
+    background: hsl(var(--primary) / 0.08) !important;
+    border-color: hsl(var(--primary) / 0.3) !important;
+  }
+
+  &.ant-select-open.ant-select .ant-select-selector {
+    background: hsl(var(--primary) / 0.12);
+    border-color: hsl(var(--primary) / 0.3);
   }
 `;

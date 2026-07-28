@@ -159,6 +159,10 @@ export interface ChatState {
   // Tools
   showTools: boolean;
 
+  // Image generation
+  /** 图片生成是否仍在进行中（等待结果） */
+  isImageGenerationPending: boolean;
+
   // Model override
   /** 每个会话的模型覆盖映射 (sessionKey → modelId) */
   chatModelOverrides: Record<string, string>;

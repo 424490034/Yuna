@@ -144,6 +144,23 @@ import OpenClawAcpSendPromptFunc from '../../server/openclaw/acp/sendPrompt';
 import OpenClawAcpCancelSessionFunc from '../../server/openclaw/acp/cancelSession';
 import OpenClawAcpRespondPermissionFunc from '../../server/openclaw/acp/respondPermission';
 
+// Web Browser
+import OpenClawWebBrowserNavigateFunc from '../../server/openclaw/webBrowser/navigate';
+import OpenClawWebBrowserClearCookiesFunc from '../../server/openclaw/webBrowser/clearCookies';
+import OpenClawWebBrowserClearSiteDataFunc from '../../server/openclaw/webBrowser/clearSiteData';
+import OpenClawWebBrowserOpenExternalFunc from '../../server/openclaw/webBrowser/openExternal';
+
+// Open-With
+import OpenClawFilesListOpenHandlersFunc from '../../server/openclaw/files/listOpenHandlers';
+import OpenClawFilesOpenWithFunc from '../../server/openclaw/files/openWith';
+import OpenClawFilesRevealInFolderFunc from '../../server/openclaw/files/revealInFolder';
+
+// Session
+import OpenClawSessionsTurnTimingsFunc from '../../server/openclaw/sessions/turnTimings';
+
+// Settings
+import { getWorkspaceLabels, setWorkspaceLabel } from '../../server/openclaw/settings/workspaceLabels';
+
 export default {
   // Gateway
   [NodeIPCServerUrl.OpenClawGatewayStart]: OpenClawGatewayStartFunc,
@@ -319,4 +336,22 @@ export default {
   [NodeIPCServerUrl.ACPSendPrompt]: OpenClawAcpSendPromptFunc,
   [NodeIPCServerUrl.ACPCancelSession]: OpenClawAcpCancelSessionFunc,
   [NodeIPCServerUrl.ACPRespondPermission]: OpenClawAcpRespondPermissionFunc,
+
+  // Web Browser
+  [NodeIPCServerUrl.OpenClawWebBrowserNavigate]: OpenClawWebBrowserNavigateFunc,
+  [NodeIPCServerUrl.OpenClawWebBrowserClearCookies]: OpenClawWebBrowserClearCookiesFunc,
+  [NodeIPCServerUrl.OpenClawWebBrowserClearSiteData]: OpenClawWebBrowserClearSiteDataFunc,
+  [NodeIPCServerUrl.OpenClawWebBrowserOpenExternal]: OpenClawWebBrowserOpenExternalFunc,
+
+  // Open-With
+  [NodeIPCServerUrl.OpenClawFilesListOpenHandlers]: OpenClawFilesListOpenHandlersFunc,
+  [NodeIPCServerUrl.OpenClawFilesOpenWith]: OpenClawFilesOpenWithFunc,
+  [NodeIPCServerUrl.OpenClawFilesRevealInFolder]: OpenClawFilesRevealInFolderFunc,
+
+  // Session
+  [NodeIPCServerUrl.OpenClawSessionsTurnTimings]: OpenClawSessionsTurnTimingsFunc,
+
+  // Settings
+  [NodeIPCServerUrl.OpenClawSettingsWorkspaceLabels]: getWorkspaceLabels,
+  [NodeIPCServerUrl.OpenClawSettingsSetWorkspaceLabel]: setWorkspaceLabel,
 };

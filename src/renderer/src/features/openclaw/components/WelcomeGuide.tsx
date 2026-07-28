@@ -116,25 +116,25 @@ const ANIMATION_CONFIG = {
     initial: { opacity: 0, scale: 0.95, y: 20 },
     animate: { opacity: 1, scale: 1, y: 0 },
     exit: { opacity: 0, scale: 0.95, y: -20 },
-    transition: { duration: 0.5, ease: [0.4, 0, 0.2, 1] },
+    transition: { duration: 0.5, ease: [0.4, 0, 0.2, 1] as const },
   },
   /** Logo 入场动画配置 */
   logo: {
     initial: { opacity: 0, scale: 0.8 },
     animate: { opacity: 1, scale: 1 },
-    transition: { duration: 0.5, delay: 0.1, ease: [0.4, 0, 0.2, 1] },
+    transition: { duration: 0.5, delay: 0.1, ease: [0.4, 0, 0.2, 1] as const },
   },
   /** 标题入场动画配置 */
   title: {
     initial: { opacity: 0, y: 10 },
     animate: { opacity: 1, y: 0 },
-    transition: { duration: 0.4, delay: 0.2, ease: [0.4, 0, 0.2, 1] },
+    transition: { duration: 0.4, delay: 0.2, ease: [0.4, 0, 0.2, 1] as const },
   },
   /** 描述入场动画配置 */
   description: {
     initial: { opacity: 0, y: 10 },
     animate: { opacity: 1, y: 0 },
-    transition: { duration: 0.4, delay: 0.3, ease: [0.4, 0, 0.2, 1] },
+    transition: { duration: 0.4, delay: 0.3, ease: [0.4, 0, 0.2, 1] as const },
   },
   /** 功能项容器入场动画配置 */
   featureContainer: {
@@ -146,7 +146,7 @@ const ANIMATION_CONFIG = {
   buttonContainer: {
     initial: { opacity: 0, y: 10 },
     animate: { opacity: 1, y: 0 },
-    transition: { duration: 0.4, delay: 0.7, ease: [0.4, 0, 0.2, 1] },
+    transition: { duration: 0.4, delay: 0.7, ease: [0.4, 0, 0.2, 1] as const },
   },
 } as const;
 
@@ -157,7 +157,7 @@ const PRIMARY_BUTTON_HOVER = {
   scale: 1.02,
   y: -2,
   boxShadow: '0 8px 16px rgba(44, 104, 255, 0.3)',
-  transition: { duration: 0.3, ease: [0.4, 0, 0.2, 1] },
+  transition: { duration: 0.3, ease: [0.4, 0, 0.2, 1] as const },
 };
 
 /**
@@ -175,7 +175,7 @@ const PRIMARY_BUTTON_TAP = {
 const SECONDARY_BUTTON_HOVER = {
   scale: 1.01,
   y: -1,
-  transition: { duration: 0.3, ease: [0.4, 0, 0.2, 1] },
+  transition: { duration: 0.3, ease: [0.4, 0, 0.2, 1] as const },
 };
 
 /**
@@ -365,7 +365,7 @@ export function WelcomeGuide({ onComplete, onStartSetup }: WelcomeGuideProps) {
               >
                 <ButtonContainer>
                   <PrimaryButton
-                    as={motion.button}
+                    as={motion.button as any}
                     $loading={isStartingGateway}
                     whileHover={
                       isStartingGateway
@@ -393,7 +393,7 @@ export function WelcomeGuide({ onComplete, onStartSetup }: WelcomeGuideProps) {
                   </PrimaryButton>
 
                   <SecondaryButton
-                    as={motion.button}
+                    as={motion.button as any}
                     $disabled={isStartingGateway}
                     whileHover={
                       shouldAnimate ? SECONDARY_BUTTON_HOVER : undefined

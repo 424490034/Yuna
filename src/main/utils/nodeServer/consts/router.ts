@@ -67,6 +67,8 @@ export enum NodeIPCServerUrl {
   AISessionsRename = '/ai/sessions/rename',
   AISessionsClear = '/ai/sessions/clear',
   AISessionsClearAll = '/ai/sessions/clearAll',
+  // info 获取会话的 traceId（用于链路追踪）
+  AISessionsGetTraceId = '/ai/sessions/getTraceId',
 
   // info AI媒体模块 - 图片（会话/消息/任务/激活会话）
   AIMediaImageActiveKeyGet = '/ai/media/image/activeKey/get',
@@ -1144,6 +1146,24 @@ export enum NodeIPCServerUrl {
   CodeCliWriteConfigFiles = '/ai/code-cli/write-config-files',
   // info 编码 CLI 版本检测
   CodeCliCheckVersion = '/ai/code-cli/check-version',
+
+  // info Web Browser 模块
+  OpenClawWebBrowserNavigate = '/openclaw/webBrowser/navigate',
+  OpenClawWebBrowserClearCookies = '/openclaw/webBrowser/clearCookies',
+  OpenClawWebBrowserClearSiteData = '/openclaw/webBrowser/clearSiteData',
+  OpenClawWebBrowserOpenExternal = '/openclaw/webBrowser/openExternal',
+
+  // info Open-With 文件打开方式
+  OpenClawFilesListOpenHandlers = '/openclaw/files/listOpenHandlers',
+  OpenClawFilesOpenWith = '/openclaw/files/openWith',
+  OpenClawFilesRevealInFolder = '/openclaw/files/revealInFolder',
+
+  // info Session 轮次计时
+  OpenClawSessionsTurnTimings = '/openclaw/sessions/turnTimings',
+
+  // info Settings 工作区标签
+  OpenClawSettingsWorkspaceLabels = '/openclaw/settings/workspaceLabels',
+  OpenClawSettingsSetWorkspaceLabel = '/openclaw/settings/setWorkspaceLabel',
 }
 
 export enum RequestRequestEnum {
