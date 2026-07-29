@@ -1,4 +1,4 @@
-import { useMemo, useCallback } from 'react';
+import { useMemo, useCallback, type JSX } from 'react';
 import type { SkillInfo } from '../types';
 import { SkillCard } from './SkillCard';
 import { PickerWrapper, CardGrid, EmptyText, ErrorWrapper, RetryButton } from './styles';

@@ -1,5 +1,5 @@
 // info 壁纸 AI 抽屉 — UnifiedAiChatPanel 的壁纸适配层
-import { Component, useCallback, useEffect, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import {
   UnifiedAiChatPanel,

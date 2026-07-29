@@ -117,7 +117,7 @@ import { Bubble } from '@ant-design/x';
 
 // info 辅助函数：包裹 XBubble 与 ActionProvider
 function renderWithActions(
-  ui: React.ReactElement,
+  ui: React.ReactElement<any>,
   actions?: XBubbleFooterActions,
 ) {
   return render(
@@ -196,26 +196,22 @@ describe('XBubble', () => {
   it('用户消息渲染为 placement=end, variant=filled', () => {
     renderWithActions(<XBubble message={mockUserMessage} isStreaming={false} />);
     // info 验证 Bubble 收到正确的 placement 和 variant
-    expect(Bubble).toHaveBeenCalledWith(
-      expect.objectContaining({
-        placement: 'end',
-        variant: 'filled',
-      }),
-      expect.anything(),
-    );
+    const props = (Bubble as unknown as jest.Mock).mock.calls[0][0] as Record<string, unknown>;
+    expect(props).toMatchObject({
+      placement: 'end',
+      variant: 'filled',
+    });
   });
 
   // info 子任务 2.3: 助手消息气泡 — placement=start, variant=outlined
   it('助手消息渲染为 placement=start, variant=outlined', () => {
     renderWithActions(<XBubble message={mockAssistantMessage} isStreaming={false} />);
     // info 验证 Bubble 收到正确的 placement 和 variant
-    expect(Bubble).toHaveBeenCalledWith(
-      expect.objectContaining({
-        placement: 'start',
-        variant: 'outlined',
-      }),
-      expect.anything(),
-    );
+    const props = (Bubble as unknown as jest.Mock).mock.calls[0][0] as Record<string, unknown>;
+    expect(props).toMatchObject({
+      placement: 'start',
+      variant: 'outlined',
+    });
   });
 
   // info 子任务 2.2: contentRender 委托给 BubbleContent
@@ -366,13 +362,11 @@ describe('XBubble', () => {
   it('系统消息渲染为 placement=start, variant=outlined', () => {
     renderWithActions(<XBubble message={mockSystemMessage} isStreaming={false} />);
     // info 验证 Bubble 收到 assistant 风格的 placement 和 variant
-    expect(Bubble).toHaveBeenCalledWith(
-      expect.objectContaining({
-        placement: 'start',
-        variant: 'outlined',
-      }),
-      expect.anything(),
-    );
+    const props = (Bubble as unknown as jest.Mock).mock.calls[0][0] as Record<string, unknown>;
+    expect(props).toMatchObject({
+      placement: 'start',
+      variant: 'outlined',
+    });
   });
 
   // info system 消息 contentRender 传入 role=assistant（不做类型断言丢弃 system）

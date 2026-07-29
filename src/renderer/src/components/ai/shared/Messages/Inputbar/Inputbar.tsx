@@ -1,6 +1,6 @@
 // info Inputbar — 基于 antdx Sender + Suggestion + Attachments 的输入栏组件
 // info 替代原 InputbarCore/SendMessageButton/QuickPanel 等 8 个自研子组件
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef, type JSX } from 'react';
 import type { ReactNode } from 'react';
 import { Attachments, Sender, Suggestion } from '@ant-design/x';
 import type { AttachmentsProps } from '@ant-design/x';

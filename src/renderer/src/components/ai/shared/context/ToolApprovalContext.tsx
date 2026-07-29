@@ -6,7 +6,7 @@
  * - 审批响应通过 IPC 桥接（useToolApprovalBridge）实现
  */
 
-import { createContext, useContext, useState, useMemo, useCallback } from 'react';
+import { createContext, useContext, useState, useMemo, useCallback, type JSX } from 'react';
 import type { ReactNode } from 'react';
 import type { ToolApprovalRequest } from '../types/approval';
 

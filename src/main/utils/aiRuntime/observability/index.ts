@@ -1,9 +1,13 @@
-// info observability 顶层 barrel — 统一导出对外 API
+// info observability 顶层 barrel - 统一导出对外 API
 // info 差异：
 // info   - 不导出 ClaudeCodeOtlpAdapter / ClaudeCodeTraceContext（无 Claude Code 集成）
-// info   - 不导出 AiTurnTrace / turnSpanAttributes（TD-003 已删除：走 AI SDK 原生 telemetry 路径，手动管理 span 路径冗余）
+// info   - 重新启用 AiTurnTrace 导出（聊天 trace 接入需要手动管理 turn span）
 // info   - 新增导出 buildTelemetry / isTracePreferenceEnabled（独有改进）
 // info   - 第三轮同步：新增导出 createHttpTraceFetch（HTTP 请求 span 捕获，含敏感信息脱敏）
+
+// info AiTurnTrace - 轮次 span 管理（重新启用：聊天 trace 接入需要手动管理 turn span）
+export { startAiTurnTrace, startAiChildTurnSpan, deriveRootSpanId } from './core/AiTurnTrace';
+export type { AiTurnTraceMeta, AiTurnTraceHandle, AgentRuntimeTraceContext } from './core/AiTurnTrace';
 
 // info runtime — 运行时服务
 export { getNodeTraceService } from './runtime/NodeTraceService';

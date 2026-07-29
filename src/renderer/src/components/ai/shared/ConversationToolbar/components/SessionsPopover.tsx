@@ -1,7 +1,7 @@
 // info SessionsPopover — 历史会话列表弹窗（搜索 + 滚动列表 + 删除/重命名）
 // info 与 ConversationToolbar 配合使用，在历史会话 icon 点击时展开
 
-import { useState, useCallback, useDeferredValue, useRef, useEffect } from 'react';
+import { useState, useCallback, useDeferredValue, useRef, useEffect, type JSX } from 'react';
 import { Input, Popconfirm, type InputRef } from 'antd';
 import {
   SearchOutlined,

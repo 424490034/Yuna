@@ -1,4 +1,4 @@
-import { memo, useState, useCallback, useEffect } from 'react';
+import { memo, useState, useCallback, useEffect, type JSX } from 'react';
 import { Think } from '@ant-design/x';
 import styled from 'styled-components';
 import { FontSize } from '../../../../styles/FontSize';

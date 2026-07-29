@@ -105,9 +105,9 @@ export const PaneBody = styled.div`
 export const PaneFooter = styled.div`
   padding: 4px 16px;
   font-size: 12px;
-  color: ${({ theme }) => theme.colors?.textSecondary || '#999'};
+  color: #999;
   text-align: right;
-  border-top: 1px solid ${({ theme }) => theme.colors?.borderSecondary || '#f0f0f0'};
+  border-top: 1px solid #f0f0f0;
   flex-shrink: 0;
 `;
 

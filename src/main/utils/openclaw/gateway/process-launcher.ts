@@ -88,6 +88,22 @@ function ensureGatewayFetchPreload(): string {
   return dest;
 }
 
+/**
+ * 构建 Gateway 运行时环境变量。
+ * 返回 Gateway 进程启动时必须注入的环境变量，不包含用户自定义配置。
+ */
+export function buildGatewayRuntimeEnv(): Record<string, string> {
+  return {
+    // 禁用 mDNS/Bonjour 广播
+    // Gateway 在每个活跃网络接口上广播 _openclaw-gw._tcp.local
+    // 导致多机 LAN 名称冲突、多宿主主机自冲突、非正常退出后"幽灵"记录
+    // 此平台无 LAN 发现 UI，因此无条件禁用
+    OPENCLAW_DISABLE_BONJOUR: '1',
+    // 启用 Gateway 启动追踪，便于诊断启动阶段问题
+    OPENCLAW_GATEWAY_STARTUP_TRACE: '1',
+  };
+}
+
 export async function launchGatewayProcess(options: {
   port: number;
   launchContext: GatewayLaunchContext;
@@ -116,13 +132,7 @@ export async function launchGatewayProcess(options: {
   );
   const lastSpawnSummary = `mode=${mode}, entry="${entryScript}", args="${options.sanitizeSpawnArgs(gatewayArgs).join(' ')}", cwd="${openclawDir}"`;
 
-  const runtimeEnv = { ...forkEnv };
-
-  // 禁用 mDNS/Bonjour 广播
-  // OpenClaw Gateway 在每个活跃网络接口上广播 _openclaw-gw._tcp.local
-  // 导致多机 LAN 名称冲突、多宿主主机自冲突、非正常退出后"幽灵"记录
-  // YuanX 无 LAN 发现 UI，因此无条件禁用
-  runtimeEnv.OPENCLAW_DISABLE_BONJOUR = '1';
+  const runtimeEnv = { ...buildGatewayRuntimeEnv(), ...forkEnv };
 
   // 为 OpenClaw bundled-runtime-deps 机制提供 npm 路径
   // OpenClaw 从 process.execPath 推算 npm 位置，Electron 环境下全部失败

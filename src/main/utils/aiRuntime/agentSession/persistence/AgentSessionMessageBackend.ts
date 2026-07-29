@@ -27,6 +27,8 @@ export interface AgentSessionMessageEntity {
   role: 'user' | 'assistant' | 'tool';
   /** 消息内容 */
   content: string;
+  /** 容器级 trace ID（用于关联 trace span） */
+  traceId?: string;
   /** 工具调用信息 */
   toolCalls?: Array<{ name: string; input: string; result?: string }>;
   /** Token 用量 */

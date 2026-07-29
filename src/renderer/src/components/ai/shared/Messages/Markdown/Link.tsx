@@ -1,5 +1,5 @@
 // info Link — 可点击链接组件，蓝色外观，新窗口打开
-import React from 'react';
+import React, { type JSX } from 'react';
 import styled from 'styled-components';
 import { FontSize } from '../../../../../styles/FontSize';
 

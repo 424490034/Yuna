@@ -96,9 +96,38 @@ jest.mock('../../../MultiSelectActionBar', () => ({
   ),
 }));
 
+// info Mock MessageMenuBar - 避免加载 @ant-design/x 的 ESM 依赖链
+jest.mock('../../frame/MessageMenuBar', () => ({
+  MessageMenuBar: jest.fn(() =>
+    React.createElement('div', { 'data-testid': 'mock-message-menu-bar' }),
+  ),
+}));
+
+// info Mock SafeMarkdown - 避免加载 @ant-design/x-markdown 的 ESM 依赖链
+jest.mock('../../../Markdown/SafeMarkdown', () => ({
+  SafeMarkdown: jest.fn(({ content }: { content: string }) =>
+    React.createElement('div', { 'data-testid': 'mock-safe-markdown' }, content),
+  ),
+}));
+
+// info Mock BubbleContent - 避免加载 @ant-design/x-markdown/plugins/Latex 的 ESM 依赖链
+jest.mock('../../BubbleContent', () => ({
+  BubbleContent: jest.fn(({ message }: { message: { id: string } }) =>
+    React.createElement('div', { 'data-testid': `mock-bubble-content-${message.id}` }),
+  ),
+}));
+
 // info Mock useStreamingText - 直接返回原始文本
 jest.mock('../useStreamingText', () => ({
   useStreamingText: jest.fn((rawText: string) => rawText),
+}));
+
+// info Mock useMessageExport - 避免加载 axios-hooks 的 ESM 依赖链
+jest.mock('../../../hooks/useMessageExport', () => ({
+  useMessageExport: jest.fn(() => ({
+    exportMessage: jest.fn(),
+    isExporting: false,
+  })),
 }));
 
 // info Mock useChatContext - 默认返回非多选模式

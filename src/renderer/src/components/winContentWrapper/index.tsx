@@ -2,7 +2,7 @@ import React, { useCallback } from 'react';
 import { useDispatch } from 'react-redux';
 
 type WinContentWrapperProps = {
-  customRef?: React.LegacyRef<HTMLDivElement>;
+  customRef?: React.Ref<HTMLDivElement>;
   action: string;
   onClick?: (e: React.MouseEvent<HTMLDivElement, MouseEvent>) => void;
 } & React.DetailedHTMLProps<

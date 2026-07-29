@@ -4,7 +4,7 @@ import useLang from '../../hooks/useLang'
 import useReset from '../../hooks/useReset'
 import ScreenshotsButton from '../../ScreenshotsButton'
 
-export default function Cancel (): ReactElement {
+export default function Cancel (): ReactElement<any> {
   const call = useCall()
   const reset = useReset()
   const lang = useLang()

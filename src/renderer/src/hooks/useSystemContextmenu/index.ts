@@ -23,7 +23,7 @@ export const useSystemContextmenu = (): SystemContextmenuReturn => {
 
   const { nodeAddTerminal } = useUserTerminalConfigContext();
 
-  const contextMenuRef = useRef<ContextMenuRef>();
+  const contextMenuRef = useRef<ContextMenuRef>(undefined);
 
   const handleRegisterSystemOpenFile = useCallback(() => {
     // setTimeout(() => {

@@ -19,7 +19,7 @@ type FlvPlayer = {
 
 type VideoPlayProps = {
   audioRef: React.MutableRefObject<ThreeAuto | HTMLAudioElement | undefined>;
-  videoRef: React.RefObject<HTMLDivElement>;
+  videoRef: React.RefObject<HTMLDivElement | null>;
   videoElementRef: React.MutableRefObject<HTMLVideoElement | null>;
   refreshControl: () => AxiosPromise<DesktopVideoPlayControlType>;
   refreshList: () => AxiosPromise<WallpaperQueryResponse>;

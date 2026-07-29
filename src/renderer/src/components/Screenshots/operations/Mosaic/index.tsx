@@ -48,7 +48,7 @@ function draw (ctx: CanvasRenderingContext2D, action: HistoryItemSource<MosaicDa
   })
 }
 
-export default function Mosaic (): ReactElement {
+export default function Mosaic (): ReactElement<any> {
   const lang = useLang()
   const { image, width, height } = useStore()
   const [operation, operationDispatcher] = useOperation()

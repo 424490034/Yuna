@@ -2,7 +2,7 @@ import { RefObject, useCallback, useEffect, useMemo, useRef } from 'react';
 
 // info 常用文件粘贴交互参数
 export type UseCommonFilesPasteProps = {
-  shellRef: RefObject<HTMLDivElement>;
+  shellRef: RefObject<HTMLDivElement | null>;
   onPasteClipboard: () => void | Promise<void>;
 };
 

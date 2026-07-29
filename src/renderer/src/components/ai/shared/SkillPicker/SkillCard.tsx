@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, type JSX } from 'react';
 import type { SkillInfo } from '../types';
 import { SkillCardWrapper, SkillIcon, SkillName, SkillDesc } from './styles';
 

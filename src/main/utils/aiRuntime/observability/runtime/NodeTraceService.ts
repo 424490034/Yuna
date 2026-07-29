@@ -70,10 +70,16 @@ export class NodeTraceService {
     return this.traceStorageService.getSpans(topicId, traceId);
   }
 
-  // info 清空本地 trace 数据（委托 TraceStorageService）— 内存 store + 磁盘 trace 目录
+  // info 清空本地 trace 数据（委托 TraceStorageService）- 内存 store + 磁盘 trace 目录
   // info 供 nodeServer handler 调用，避免暴露 storage 实例
   async cleanLocalData(): Promise<void> {
     await this.traceStorageService.cleanLocalData();
+  }
+
+  // info 刷新指定 topic 的 trace span 到磁盘（委托 TraceStorageService）
+  // info 供 AgentSessionRuntimeService 在轮次结束时调用，避免暴露 storage 实例
+  async flushSpans(topicId: string): Promise<void> {
+    await this.traceStorageService.saveSpans(topicId);
   }
 
   // info 初始化 OTel tracer — 注册 NodeTracerProvider + CacheBatchSpanProcessor

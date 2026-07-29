@@ -1,5 +1,5 @@
 // info AskUserQuestionCard — 模型向用户提问的结构化选择题卡片（所有 Feature 共用）
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, type JSX } from 'react';
 import { Button, Radio, Checkbox, Input, Tag, Space } from 'antd';
 import { CheckOutlined, LeftOutlined, RightOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import {

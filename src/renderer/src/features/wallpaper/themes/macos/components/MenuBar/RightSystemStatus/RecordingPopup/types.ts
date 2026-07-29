@@ -45,7 +45,7 @@ export type RecordingPopupModel = {
   open: () => void;
   toggle: () => void;
   close: () => void;
-  popupRef: React.RefObject<HTMLDivElement>;
+  popupRef: React.RefObject<HTMLDivElement | null>;
   config: RecordingConfigPanelModel;
   history: RecordingHistoryPanelModel;
   status: RecordingStatusModel;

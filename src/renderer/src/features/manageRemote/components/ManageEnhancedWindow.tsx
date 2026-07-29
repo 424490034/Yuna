@@ -238,7 +238,7 @@ export const ManageEnhancedWindow = ({
       initial={{ scale: 0.7, opacity: 0, y: 100 }}
       animate={{ scale: 1, opacity: 1, y: 0 }}
       exit={{ scale: 0.7, opacity: 0, y: 100 }}
-      transition={{ duration: 0.4, ease: [0.32, 0.72, 0, 1] }}
+      transition={{ duration: 0.4, ease: [0.32, 0.72, 0, 1] as const }}
       style={{
         left: app.windowPosition?.x || 80,
         top: app.windowPosition?.y || 80,

@@ -580,7 +580,7 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                     initial={{ opacity: 0, scale: 0.8 }}
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.8 }}
-                    transition={{ duration: 0.3, ease: [0.32, 0.72, 0, 1] }}
+                    transition={{ duration: 0.3, ease: [0.32, 0.72, 0, 1] as const }}
                     onContextMenu={(e) => handleSystemDockContextMenu(e, item)}
                   >
                     <DockButton
@@ -614,7 +614,7 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                   ref={overflowAreaRef}
                   layout
                   $dockPosition={effectiveDockPosition}
-                  transition={{ duration: 0.3, ease: [0.32, 0.72, 0, 1] }}
+                  transition={{ duration: 0.3, ease: [0.32, 0.72, 0, 1] as const }}
                 >
                   {visibleQuickDockItems.length > 0 && (
                     <Suspense fallback={null}>
@@ -666,7 +666,7 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                         initial={{ opacity: 0, scale: 0.8 }}
                         animate={{ opacity: 1, scale: 1 }}
                         exit={{ opacity: 0, scale: 0.8 }}
-                        transition={{ duration: 0.3, ease: [0.32, 0.72, 0, 1] }}
+                        transition={{ duration: 0.3, ease: [0.32, 0.72, 0, 1] as const }}
                       >
                         <DockButton
                           item={item}

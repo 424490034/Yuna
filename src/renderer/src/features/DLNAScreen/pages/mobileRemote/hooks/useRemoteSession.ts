@@ -45,13 +45,13 @@ export const useRemoteSession = ({ clearRemoteData, onInitialSession }: UseRemot
   const [canRenew, setCanRenew] = useState(true);
 
   /** 续期请求锁 */
-  const renewingRef = useRef<Promise<string | undefined>>();
+  const renewingRef = useRef<Promise<string | undefined>>(undefined);
 
   /** 自动连接请求引用 */
-  const connectByCodeRef = useRef<(connectionCode: string) => Promise<boolean>>();
+  const connectByCodeRef = useRef<(connectionCode: string) => Promise<boolean>>(undefined);
 
   /** 会话保鲜函数引用 */
-  const ensureSessionFreshRef = useRef<() => Promise<string | undefined>>();
+  const ensureSessionFreshRef = useRef<() => Promise<string | undefined>>(undefined);
 
   /** 交换会话请求 */
   const [exchangeState, exchangeSession] = useDLNARemoteExchangeSession();

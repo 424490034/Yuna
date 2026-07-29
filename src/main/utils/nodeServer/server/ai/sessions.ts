@@ -10,6 +10,7 @@ import { getAppAiAgent } from '../../../aiRuntime/agents/AppAiAgent';
 import type { FeatureAgent } from '../../../aiRuntime/agents/shared/featureAgent';
 import type { SessionMeta } from '../../../aiRuntime/core/sessionManager';
 import { aiLogger } from '../../../logger';
+import { getAgentSessionRuntimeService } from '../../../aiRuntime/agentSession/AgentSessionRuntimeService';
 
 // info featureType → agent 获取函数映射
 const AGENT_GETTERS: Record<string, () => FeatureAgent> = {
@@ -155,4 +156,20 @@ export async function clearAllSessions(
   await agent.clearAllSessions();
   aiLogger.info(`[ai/sessions/clearAll] featureType=${featureType}`);
   return { data: { success: true } };
+}
+
+// info 获取会话的 traceId
+// info 通过 AgentSessionRuntimeService 获取当前会话的容器级 traceId
+export async function getSessionTraceId(
+  requestData: LogicFuncProps<{ traceId: string | null }, { conversationId: string }>,
+) {
+  const { conversationId } = requestData.requestBody.body;
+  if (!conversationId) {
+    return { data: { traceId: null } };
+  }
+  // info 调用 ensureTraceId 获取已有 traceId（不会为不存在 entry 的会话创建新 traceId）
+  const service = getAgentSessionRuntimeService();
+  const traceId = service.ensureTraceId(conversationId);
+  aiLogger.info(`[ai/sessions/getTraceId] conversationId=${conversationId}, traceId=${traceId}`);
+  return { data: { traceId } };
 }

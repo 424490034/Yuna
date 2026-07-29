@@ -1,7 +1,7 @@
 import React from 'react';
 
 /** 首页图标 */
-export const home = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const home = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg viewBox="0 0 512 512" width={24} height={24} {...props}>
       <path
@@ -13,7 +13,7 @@ export const home = (props: React.SVGProps<SVGSVGElement>): React.ReactElement =
 };
 
 /** 随机播放图标 */
-export const shuffle = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const shuffle = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg viewBox="0 0 16 16" height={16} width={16} {...props}>
       <path d="M4.5 6.8l.7-.8C4.1 4.7 2.5 4 .9 4v1c1.3 0 2.6.6 3.5 1.6l.1.2zm7.5 4.7c-1.2 0-2.3-.5-3.2-1.3l-.6.8c1 1 2.4 1.5 3.8 1.5V14l3.5-2-3.5-2v1.5zm0-6V7l3.5-2L12 3v1.5c-1.6 0-3.2.7-4.2 2l-3.4 3.9c-.9 1-2.2 1.6-3.5 1.6v1c1.6 0 3.2-.7 4.2-2l3.4-3.9c.9-1 2.2-1.6 3.5-1.6z" />
@@ -22,7 +22,7 @@ export const shuffle = (props: React.SVGProps<SVGSVGElement>): React.ReactElemen
 };
 
 /** 上一首图标 */
-export const previous = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const previous = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg height={16} width={16} viewBox="0 0 16 16" {...props}>
       <path d="M13 2.5L5 7.119V3H3v10h2V8.881l8 4.619z" />
@@ -31,7 +31,7 @@ export const previous = (props: React.SVGProps<SVGSVGElement>): React.ReactEleme
 };
 
 /** 下一首图标 */
-export const next = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const next = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg height={16} width={16} viewBox="0 0 16 16" {...props}>
       <path d="M11 3v4.119L3 2.5v11l8-4.619V13h2V3z" />
@@ -40,7 +40,7 @@ export const next = (props: React.SVGProps<SVGSVGElement>): React.ReactElement =
 };
 
 /** 循环播放图标 */
-export const repeat = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const repeat = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg height={16} width={16} viewBox="0 0 16 16" {...props}>
       <path d="M5.5 5H10v1.5l3.5-2-3.5-2V4H5.5C3 4 1 6 1 8.5c0 .6.1 1.2.4 1.8l.9-.5C2.1 9.4 2 9 2 8.5 2 6.6 3.6 5 5.5 5zm9.1 1.7l-.9.5c.2.4.3.8.3 1.3 0 1.9-1.6 3.5-3.5 3.5H6v-1.5l-3.5 2 3.5 2V13h4.5C13 13 15 11 15 8.5c0-.6-.1-1.2-.4-1.8z" />
@@ -49,7 +49,7 @@ export const repeat = (props: React.SVGProps<SVGSVGElement>): React.ReactElement
 };
 
 /** 播放图标 */
-export const play = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const play = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg height={16} width={16} viewBox="0 0 16 16" {...props}>
       <path d="M4.018 14L14.41 8 4.018 2z" />
@@ -58,7 +58,7 @@ export const play = (props: React.SVGProps<SVGSVGElement>): React.ReactElement =
 };
 
 /** 暂停图标 */
-export const pause = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const pause = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg height={16} width={16} viewBox="0 0 16 16" {...props}>
       <path fill="none" d="M0 0h16v16H0z" />
@@ -68,7 +68,7 @@ export const pause = (props: React.SVGProps<SVGSVGElement>): React.ReactElement 
 };
 
 /** 搜索图标 */
-export const search = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const search = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg
       height={24}
@@ -86,7 +86,7 @@ export const search = (props: React.SVGProps<SVGSVGElement>): React.ReactElement
 };
 
 /** 相机图标 */
-export const camera = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const camera = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg
       height={24}
@@ -105,7 +105,7 @@ export const camera = (props: React.SVGProps<SVGSVGElement>): React.ReactElement
 };
 
 /** 视图图标 */
-export const view = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const view = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg fill="none" strokeWidth="1.5" viewBox="0 0 24 24" {...props}>
       <path
@@ -117,7 +117,7 @@ export const view = (props: React.SVGProps<SVGSVGElement>): React.ReactElement =
 };
 
 /** 排序图标 */
-export const sort = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const sort = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg viewBox="0 0 416 330" {...props}>
       <path
@@ -135,7 +135,7 @@ export const sort = (props: React.SVGProps<SVGSVGElement>): React.ReactElement =
 };
 
 /** 刷新图标 */
-export const refresh = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const refresh = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg viewBox="0 0 64 64" {...props}>
       <path
@@ -148,7 +148,7 @@ export const refresh = (props: React.SVGProps<SVGSVGElement>): React.ReactElemen
 };
 
 /** 最小化应用图标 */
-export const minAppIcon = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const minAppIcon = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg className="icon" viewBox="0 0 1024 1024" version="1.1" {...props}>
       <path
@@ -166,7 +166,7 @@ export const minAppIcon = (props: React.SVGProps<SVGSVGElement>): React.ReactEle
 };
 
 /** 最大化图标 */
-export const maximize = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const maximize = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg className="icon" viewBox="0 0 1024 1024" version="1.1" {...props}>
       <path
@@ -179,7 +179,7 @@ export const maximize = (props: React.SVGProps<SVGSVGElement>): React.ReactEleme
 };
 
 /** 新建图标 */
-export const New = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const New = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg viewBox="0 0 500 500" {...props}>
       <path
@@ -197,7 +197,7 @@ export const New = (props: React.SVGProps<SVGSVGElement>): React.ReactElement =>
 };
 
 /** 显示器图标 */
-export const display = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const display = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg viewBox="0 0 500 500" {...props}>
       <path
@@ -215,7 +215,7 @@ export const display = (props: React.SVGProps<SVGSVGElement>): React.ReactElemen
 };
 
 /** 个性化图标 */
-export const personalize = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const personalize = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg viewBox="0 0 500 500" {...props}>
       <path
@@ -233,7 +233,7 @@ export const personalize = (props: React.SVGProps<SVGSVGElement>): React.ReactEl
 };
 
 /** 终端图标 */
-export const terminal = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const terminal = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg
       width="48"
@@ -509,7 +509,7 @@ export const terminal = (props: React.SVGProps<SVGSVGElement>): React.ReactEleme
 };
 
 /** 信息图标 */
-export const info = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const info = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" {...props}>
       <path
@@ -522,7 +522,7 @@ export const info = (props: React.SVGProps<SVGSVGElement>): React.ReactElement =
 };
 
 /** 任务搜索图标（无props参数） */
-export const taskSearch = (): React.ReactElement => {
+export const taskSearch = (): React.ReactElement<any> => {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -545,7 +545,7 @@ export const taskSearch = (): React.ReactElement => {
 };
 
 /** 分享图标 */
-export const share = (props: React.SVGProps<SVGSVGElement>): React.ReactElement => {
+export const share = (props: React.SVGProps<SVGSVGElement>): React.ReactElement<any> => {
   return (
     <svg viewBox="0 0 64 64" {...props}>
       <path

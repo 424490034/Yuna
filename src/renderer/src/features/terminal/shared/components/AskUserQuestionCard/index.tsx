@@ -1,7 +1,7 @@
 // info AskUserQuestionCard — 模型向用户提问的结构化选择题卡片
 // info 支持单选/多选、多问题导航、自定义输入、提交答案
 
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, type JSX } from 'react';
 import { Button, Radio, Checkbox, Input, Tag, Space } from 'antd';
 import { CheckOutlined, LeftOutlined, RightOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import {
@@ -192,19 +192,16 @@ export function AskUserQuestionCard({
         </Space>
         <span className="progress">{currentIndex + 1} / {totalQuestions}</span>
       </CardHeader>
-
       {/* 问题标签 */}
       <Tag color="processing" style={{ marginBottom: 8 }}>{currentQuestion.header}</Tag>
       {isMulti && <Tag color="processing" style={{ marginBottom: 8, marginLeft: 4 }}>多选</Tag>}
-
       {/* 问题文本 */}
       <QuestionText>{currentQuestion.question}</QuestionText>
-
       {/* 选项列表 */}
       <OptionsList>
         {isMulti ? (
           // info 多选：Checkbox
-          currentQuestion.options.map((opt) => {
+          (currentQuestion.options.map((opt) => {
             const isSelected = selected.includes(opt.label);
             return (
               <OptionItem
@@ -219,10 +216,10 @@ export function AskUserQuestionCard({
                 </div>
               </OptionItem>
             );
-          })
+          }))
         ) : (
           // info 单选：Radio.Group
-          <Radio.Group
+          (<Radio.Group
             value={selected[0]}
             onChange={(e) => handleSelect(currentIndex, e.target.value as string)}
             style={{ width: '100%' }}
@@ -245,7 +242,7 @@ export function AskUserQuestionCard({
                 );
               })}
             </div>
-          </Radio.Group>
+          </Radio.Group>)
         )}
 
         {/* 自定义输入选项 */}
@@ -260,7 +257,6 @@ export function AskUserQuestionCard({
           </div>
         </OptionItem>
       </OptionsList>
-
       {/* 自定义输入框 */}
       {hasCustom && (
         <CustomInput>
@@ -272,7 +268,6 @@ export function AskUserQuestionCard({
           />
         </CustomInput>
       )}
-
       {/* 导航 + 提交 */}
       <Navigation>
         <Space size="small">

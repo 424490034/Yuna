@@ -1,13 +1,16 @@
 // info 工具图标映射系统测试
 import React from 'react';
-import { create } from 'react-test-renderer';
+import { create, act } from 'react-test-renderer';
 import { getToolIcon } from '../toolIconMap';
 
 // info 渲染图标为 JSON 可序列化形式以便断言
 function getIconType(toolName: string): string {
   const icon = getToolIcon(toolName);
-  const tree = create(<>{icon}</>);
-  const node = tree.root.findByType('span');
+  let tree: ReturnType<typeof create> | null = null;
+  act(() => {
+    tree = create(<>{icon}</>);
+  });
+  const node = tree!.root.findByType('span');
   // info antd Icon 渲染为 span，其 className 包含 anticon 前缀
   const className = node.props.className || '';
   // info 提取图标名（如 anticon-code -> code）

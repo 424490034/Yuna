@@ -17,7 +17,7 @@ export const ScreenshotsOperationsCtx = React.createContext<Bounds | null>(
 	null,
 );
 
-export default memo(function ScreenshotsOperations(): ReactElement | null {
+export default memo(function ScreenshotsOperations(): ReactElement<any> | null {
 	const { width, height } = useStore();
 	const [bounds] = useBounds();
 	const [operationsRect, setOperationsRect] = useState<Bounds | null>(null);

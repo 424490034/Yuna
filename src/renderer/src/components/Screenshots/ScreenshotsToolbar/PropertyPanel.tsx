@@ -42,7 +42,7 @@ export default memo(function PropertyPanel({
   onFontColorChange,
   mosaicSize,
   onMosaicSizeChange,
-}: PropertyPanelProps): ReactElement | null {
+}: PropertyPanelProps): ReactElement<any> | null {
   /** 画笔类工具(画笔/箭头/矩形/椭圆) */
   if (['Brush', 'Arrow', 'Rectangle', 'Ellipse'].includes(operation ?? '')) {
     return (

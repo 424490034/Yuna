@@ -65,7 +65,7 @@ export const FileDropCard = ({ bottom, children }: FileDropCardProps) => {
                 initial={{ opacity: 0, scale: 0.8, y: 20 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.8, y: 20 }}
-                transition={{ type: 'spring', stiffness: 300, damping: 20 }}
+                transition={{ type: 'spring' as const, stiffness: 300, damping: 20 }}
               >
                 <IconWrapper
                   animate={{ y: [0, -10, 0] }}

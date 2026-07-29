@@ -9,7 +9,7 @@ import { isRemoteSessionExpiredError } from '../utils/session';
 type UseRemoteUploadActionsParams = {
   ensureSessionFresh: () => Promise<string | undefined>;
   handleSessionInvalid: (prompt?: string) => void;
-  fileInputRef: RefObject<HTMLInputElement>;
+  fileInputRef: RefObject<HTMLInputElement | null>;
   setUploadState: (state: UploadState) => void;
   refreshUploads: (token: string) => Promise<void>;
 };

@@ -29,7 +29,7 @@ export const MessageNavigation: React.FC<MessageNavigationProps> = ({
   // info 手动关闭状态，关闭后 5 秒自动恢复
   const [manuallyClosed, setManuallyClosed] = useState(false);
   // info 关闭延迟定时器
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout>>();
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   // info 面板可见性：受控优先，否则由悬停状态决定
   const visible = controlledVisible !== undefined ? controlledVisible : (isHovering && !manuallyClosed);

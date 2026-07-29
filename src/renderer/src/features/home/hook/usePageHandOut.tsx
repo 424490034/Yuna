@@ -7,6 +7,8 @@ import { ScreenshotsPage } from '../../screenshots';
 import { TerminalIntegrationPage } from '../../terminalIntegration';
 import { WallpaperPage } from '../../wallpaper';
 
+import type { JSX } from "react";
+
 export const usePageHandOut = function (): (() => JSX.Element) | undefined {
   const [, { getRouteData }] = useRouteData();
 

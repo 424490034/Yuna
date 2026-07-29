@@ -1,5 +1,5 @@
 // info Markdown — Markdown 渲染组件，使用 react-markdown + remark-gfm
-import React, { useMemo } from 'react';
+import React, { useMemo, type JSX } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import styled from 'styled-components';
@@ -270,7 +270,7 @@ function extractCodeText(children: React.ReactNode): string {
       .map((child) => {
         if (typeof child === 'string') return child;
         if (typeof child === 'object' && child !== null && 'props' in child) {
-          return extractCodeText((child as React.ReactElement).props.children);
+          return extractCodeText((child as React.ReactElement<any>).props.children);
         }
 
         return '';

@@ -190,7 +190,7 @@ export const ManageDock = ({ bottom }: ManageDockProps) => {
       // info 阶段1：从外到内收缩至中心点
       await dockTransitionControls.start({
         scale: 0,
-        transition: { duration: 0.25, ease: [0.4, 0, 1, 1] },
+        transition: { duration: 0.25, ease: [0.4, 0, 1, 1] as const },
       });
 
       // info 阶段2：收缩完成，切换到新位置
@@ -200,7 +200,7 @@ export const ManageDock = ({ bottom }: ManageDockProps) => {
       // info 阶段3：从中心点向内到外扩展
       await dockTransitionControls.start({
         scale: 1,
-        transition: { duration: 0.3, ease: [0, 0, 0.2, 1] },
+        transition: { duration: 0.3, ease: [0, 0, 0.2, 1] as const },
       });
 
       setIsDockPositionTransitioning(false);
@@ -266,7 +266,7 @@ export const ManageDock = ({ bottom }: ManageDockProps) => {
                     initial={{ opacity: 0, scale: 0.8 }}
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.8 }}
-                    transition={{ duration: 0.3, ease: [0.32, 0.72, 0, 1] }}
+                    transition={{ duration: 0.3, ease: [0.32, 0.72, 0, 1] as const }}
                     onContextMenu={(e) =>
                       handleSystemDockContextMenu(e, item)
                     }

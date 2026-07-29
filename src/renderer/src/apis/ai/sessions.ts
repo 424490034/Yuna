@@ -127,3 +127,25 @@ export const useAIClearAllSessions = () => {
 
   return { clearAllSessions };
 };
+
+// info 获取会话 traceId Hook
+export const useGetSessionTraceId = () => {
+  const [, fetch] = useRequest<
+    { data: { traceId: string | null } },
+    { conversationId: string }
+  >(
+    {
+      url: NodeIPCServerUrl.AISessionsGetTraceId,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+  const getSessionTraceId = useCallback(
+    async (conversationId: string) =>
+      fetch({ data: { conversationId } }),
+    [fetch],
+  );
+
+  return { getSessionTraceId };
+};

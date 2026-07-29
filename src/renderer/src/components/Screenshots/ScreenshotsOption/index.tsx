@@ -16,7 +16,7 @@ import "./index.scss";
 export interface ScreenshotsOptionProps {
 	open?: boolean;
 	content?: ReactNode;
-	children: ReactElement;
+	children: ReactElement<any>;
 }
 
 export type Position = Point;
@@ -30,7 +30,7 @@ export default memo(function ScreenshotsOption({
 	open,
 	content,
 	children,
-}: ScreenshotsOptionProps): ReactElement {
+}: ScreenshotsOptionProps): ReactElement<any> {
 	const childrenRef = useRef<HTMLDivElement>(null);
 	const popoverRef = useRef<HTMLDivElement | null>(null);
 	const contentRef = useRef<HTMLDivElement>(null);

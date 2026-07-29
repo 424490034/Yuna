@@ -1,5 +1,5 @@
 // info 终端 AI 抽屉 — UnifiedAiChatPanel 的终端适配层
-import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import { Tooltip, Select } from 'antd';
 import { FolderOutlined } from '@ant-design/icons';

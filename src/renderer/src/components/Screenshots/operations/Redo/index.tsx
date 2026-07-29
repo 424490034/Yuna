@@ -3,7 +3,7 @@ import ScreenshotsButton from '../../ScreenshotsButton'
 import useHistory from '../../hooks/useHistory'
 import useLang from '../../hooks/useLang'
 
-export default function Redo (): ReactElement {
+export default function Redo (): ReactElement<any> {
   const lang = useLang()
   const [history, historyDispatcher] = useHistory()
 

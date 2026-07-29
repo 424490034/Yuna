@@ -2,7 +2,7 @@
 // info 通过 featureType + featureSlots 注入 Feature 特有 UI（如 Edge 元素选择、终端工作区路径）
 // info 消息展示、审批、思考、模型选择等全部在此统一
 
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, type ReactNode, type JSX } from 'react';
 import { V2ChatContent } from '../V2ChatContent';
 import { XProviderWrapper } from '../providers/XProviderWrapper';
 import type { AiChatPanelConfig } from '../AiChatPanel/types';
@@ -292,18 +292,16 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
         />
       ) : (
         /* info 简化标题栏（未启用会话管理时，至少显示标题和关闭按钮） */
-        (title || onClose) && (
-          <MinimalHeader>
-            <MinimalTitle title={title}>{title || ''}</MinimalTitle>
-            <MinimalActions>
-              {onClose && (
-                <MinimalButton type="button" aria-label="关闭面板" title="关闭" onClick={onClose}>
-                  <CloseOutlined />
-                </MinimalButton>
-              )}
-            </MinimalActions>
-          </MinimalHeader>
-        )
+        ((title || onClose) && (<MinimalHeader>
+          <MinimalTitle title={title}>{title || ''}</MinimalTitle>
+          <MinimalActions>
+            {onClose && (
+              <MinimalButton type="button" aria-label="关闭面板" title="关闭" onClick={onClose}>
+                <CloseOutlined />
+              </MinimalButton>
+            )}
+          </MinimalActions>
+        </MinimalHeader>))
       )}
 
       {/* info Feature 特有头部 */}

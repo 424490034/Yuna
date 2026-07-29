@@ -17,7 +17,7 @@ import styled from 'styled-components';
 import { IpcMainKey } from '../../../consts/ipcRenderer';
 import { useScreenshotWindows } from '../../../features/screenshots/apis';
 
-export default memo(function ScreenshotsBackground(): ReactElement | null {
+export default memo(function ScreenshotsBackground(): ReactElement<any> | null {
   const [, fetchScreenshotWindows] = useScreenshotWindows();
   const { url, image, width, height, windows, displayId } = useStore();
   const { call } = useDispatcher();

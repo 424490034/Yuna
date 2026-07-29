@@ -28,10 +28,13 @@ jest.mock('../BM25', () => ({
 
 jest.mock('../KnowledgeRerankService', () => ({
   knowledgeRerankService: {
-    rerank: jest.fn().mockResolvedValue([
-      { index: 0, score: 0.9 },
-      { index: 1, score: 0.5 },
-    ]),
+    rerank: jest.fn().mockResolvedValue({
+      results: [
+        { index: 0, score: 0.9 },
+        { index: 1, score: 0.5 },
+      ],
+      rerankApplied: true,
+    }),
   },
 }));
 

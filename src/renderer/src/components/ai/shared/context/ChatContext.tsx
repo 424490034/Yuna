@@ -6,7 +6,7 @@
  * 增强版：添加复制/保存选中操作方法。
  */
 
-import { createContext, useContext, useState, useMemo, useCallback } from 'react';
+import { createContext, useContext, useState, useMemo, useCallback, type JSX } from 'react';
 import type { ReactNode } from 'react';
 import { Modal, message } from 'antd';
 import type { YuanUIMessage } from '../types/message';

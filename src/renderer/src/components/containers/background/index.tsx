@@ -18,7 +18,7 @@ interface LockScreenProps {
 }
 
 /** 背景组件 - 渲染桌面壁纸背景 */
-export const Background = (): React.ReactElement => {
+export const Background = (): React.ReactElement<any> => {
   /** 从Redux获取壁纸状态 */
   const wall = useSelector((state: AllReducers) => state.wallpaper);
 
@@ -33,7 +33,7 @@ export const Background = (): React.ReactElement => {
 };
 
 /** 开机画面组件 - 显示系统启动动画 */
-export const BootScreen = (props: BootScreenProps): React.ReactElement => {
+export const BootScreen = (props: BootScreenProps): React.ReactElement<any> => {
   /** Redux dispatch */
   const dispatch = useDispatch();
   /** 从Redux获取壁纸状态 */
@@ -86,7 +86,7 @@ export const BootScreen = (props: BootScreenProps): React.ReactElement => {
 };
 
 /** 锁屏组件 - 显示锁屏界面，支持解锁操作 */
-export const LockScreen = (props: LockScreenProps): React.ReactElement => {
+export const LockScreen = (props: LockScreenProps): React.ReactElement<any> => {
   /** 锁屏激活状态 */
   const [lock, setLock] = useState(false);
   /** 解锁动画状态 */

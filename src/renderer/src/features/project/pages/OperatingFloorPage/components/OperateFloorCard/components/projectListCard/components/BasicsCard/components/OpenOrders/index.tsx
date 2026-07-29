@@ -12,6 +12,8 @@ import { OpenTrae } from './OpenTrae';
 import { OpenVscode } from './OpenVscode';
 import { OpenWeChat } from './OpenWeChat';
 
+import type { JSX } from "react";
+
 export type OpenOrderProps = {
   controlData?: ProjectControl;
   projectModel?: ProjectModel;

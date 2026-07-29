@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, type JSX } from 'react';
 import { Button, message, Tooltip } from 'antd';
 import { SelectOutlined, CameraOutlined } from '@ant-design/icons';
 import { IconStyle } from '../styles';

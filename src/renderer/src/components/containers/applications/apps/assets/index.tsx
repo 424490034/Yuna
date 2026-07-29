@@ -7,7 +7,7 @@ interface MarkProps {
 }
 
 /** 标记 SVG 图标组件 */
-export const Mark = (props: MarkProps): React.ReactElement => {
+export const Mark = (props: MarkProps): React.ReactElement<any> => {
   return (
     <svg
       xmlns="https://www.w3.org/2000/svg"

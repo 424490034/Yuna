@@ -8,7 +8,7 @@ import { TextLabel } from './TextLabel';
 interface FormItemLabelProps {
   text: string;
   isRequired?: boolean;
-  icon?: React.ReactElement;
+  icon?: React.ReactElement<any>;
   style?: CSSProperties;
   labelAlign?: 'left' | 'right';
   className?: string;

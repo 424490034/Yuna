@@ -1,5 +1,7 @@
 import { CardWrapper, CardIcon, CardContent } from './styles';
 
+import type { JSX } from "react";
+
 // info 上下文卡片 Props
 interface ContextCardProps {
   // info 图标（emoji 或 ReactNode）

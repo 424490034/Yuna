@@ -37,7 +37,7 @@ export default function Screenshots({
   lang,
   className,
   ...props
-}: ScreenshotsProps): ReactElement {
+}: ScreenshotsProps): ReactElement<any> {
   const image = useGetLoadedImage(url);
   const canvasContextRef = useRef<CanvasRenderingContext2D>(null);
   const emiterRef = useRef<Emiter>({});

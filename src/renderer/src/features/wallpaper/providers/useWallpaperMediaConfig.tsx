@@ -81,9 +81,9 @@ export const WallpaperMediaConfigProvider = ({
   const [, refreshList] = useWallpaperQuery();
   const [, refreshStartup] = useWallpaperStartup();
 
-  const audioRef = useRef<ThreeAuto | HTMLAudioElement | undefined>();
-  const wallpaperNowRef = useRef<number>();
-  const wallpaperDataRef = useRef<DesktopWallpaperModel>();
+  const audioRef = useRef<ThreeAuto | HTMLAudioElement | undefined>(undefined);
+  const wallpaperNowRef = useRef<number>(undefined);
+  const wallpaperDataRef = useRef<DesktopWallpaperModel>(undefined);
   const videoRef = useRef<HTMLDivElement | null>(null);
   const videoElementRef = useRef<HTMLVideoElement | null>(null);
 

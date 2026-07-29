@@ -6,7 +6,7 @@
  * 删除操作前弹出确认弹窗（antd Modal.confirm）。
  */
 
-import React, { useCallback } from 'react';
+import React, { useCallback, type JSX } from 'react';
 import { Modal } from 'antd';
 import styled from 'styled-components';
 import { FontSize } from '../../../../styles/FontSize';

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type JSX } from 'react';
 import { Modal, message } from 'antd';
 import { useWindowWrapperConfigContext } from '../../providers/windowWrapperConfig';
 import {

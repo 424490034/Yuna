@@ -28,7 +28,7 @@ export const useSocketPost = <T, S>({
   data,
   isAutoEnd,
 }: SocketPostProps<S>): BasicsInfoSocketReturn<T> => {
-  const cacheData = useRef<T>();
+  const cacheData = useRef<T>(undefined);
 
   const [loading, setLoading] = useState(auto);
 

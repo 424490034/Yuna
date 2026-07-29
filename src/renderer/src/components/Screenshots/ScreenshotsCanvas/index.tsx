@@ -84,7 +84,7 @@ const resizePoints = [
 
 export default memo(
   forwardRef<CanvasRenderingContext2D>(
-    function ScreenshotsCanvas(props, ref): ReactElement | null {
+    function ScreenshotsCanvas(props, ref): ReactElement<any> | null {
       const { url, image, width, height } = useStore();
 
       const emiter = useEmiter();
@@ -93,7 +93,7 @@ export default memo(
       const [bounds, boundsDispatcher] = useBounds();
       const [operation] = useOperation();
 
-      const resizeOrMoveRef = useRef<string>();
+      const resizeOrMoveRef = useRef<string>(undefined);
       const pointRef = useRef<Point | null>(null);
       const boundsRef = useRef<Bounds | null>(null);
       const canvasRef = useRef<HTMLCanvasElement | null>(null);

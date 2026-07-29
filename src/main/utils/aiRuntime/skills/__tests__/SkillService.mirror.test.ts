@@ -42,6 +42,11 @@ jest.mock('../../../nodeServer/store/ai/skillStore', () => ({
   },
 }));
 
+// info mock openclaw utils/paths 避免 import.meta 在 CJS 中报错
+jest.mock('../../../openclaw/utils/paths', () => ({
+  getOpenClawResolvedDir: jest.fn().mockReturnValue('/tmp/openclaw'),
+}));
+
 // info mock SkillMetadataParser
 jest.mock('../SkillMetadataParser', () => ({
   parseSkillMdFile: jest.fn().mockReturnValue({

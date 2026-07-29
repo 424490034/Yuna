@@ -1,5 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
+import type { Easing } from 'framer-motion';
 import type { ControlCenterPopupPanelModel } from '../types';
 import { ControlCenterQuickSettings } from './ControlCenterQuickSettings';
 import { ControlCenterTopGrid } from './ControlCenterTopGrid';
@@ -10,7 +11,7 @@ type PopupLayout = {
   initial: { opacity: number; scale: number; x?: number; y?: number };
   animate: { opacity: number; scale: number; x?: number; y?: number };
   exit: { opacity: number; scale: number; x?: number; y?: number };
-  transition: { duration: number; ease: number[] };
+  transition: { duration: number; ease: Easing };
 };
 
 type ControlCenterPanelProps = {

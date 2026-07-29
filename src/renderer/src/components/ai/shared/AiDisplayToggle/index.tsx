@@ -1,4 +1,4 @@
-import { memo, useCallback } from 'react';
+import { memo, useCallback, type JSX } from 'react';
 import { ThunderboltOutlined, ToolOutlined } from '@ant-design/icons';
 import { Tooltip } from 'antd';
 import styled from 'styled-components';

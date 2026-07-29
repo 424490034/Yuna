@@ -21,7 +21,7 @@ export default memo(function ScreenshotsFontEditor({
 	fontColor,
 	onFontSizeChange,
 	onFontColorChange,
-}: FontEditorProps): ReactElement {
+}: FontEditorProps): ReactElement<any> {
 	const fontSizes = useMemo(() => [12, 14, 16, 18, 20, 24, 28, 32, 36, 48], []);
 	const fontColors = useMemo(() => [
 		"#000000",

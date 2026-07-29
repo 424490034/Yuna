@@ -3,7 +3,7 @@ import ScreenshotsButton from '../../ScreenshotsButton'
 import useHistory from '../../hooks/useHistory'
 import useLang from '../../hooks/useLang'
 
-export default function Undo (): ReactElement {
+export default function Undo (): ReactElement<any> {
   const lang = useLang()
   const [history, historyDispatcher] = useHistory()
 

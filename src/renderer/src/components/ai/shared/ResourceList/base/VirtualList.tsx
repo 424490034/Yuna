@@ -320,7 +320,9 @@ const DynamicVirtualListInner = forwardRef(
           <VirtualItemWrapper
             key={i}
             style={{ top, height }}
-            ref={(node) => measureNode(i, node)}
+            ref={node => {
+              measureNode(i, node);
+            }}
           >
             {renderItem(items[i], i)}
           </VirtualItemWrapper>,
@@ -349,7 +351,7 @@ DynamicVirtualListInner.displayName = 'DynamicVirtualList';
 // info 泛型 forwardRef 导出 - 允许调用方显式指定条目类型并透传 ref
 export const DynamicVirtualList = DynamicVirtualListInner as <T>(
   props: DynamicVirtualListProps<T> & { ref?: ForwardedRef<DynamicVirtualListRef> },
-) => ReactElement | null;
+) => ReactElement<any> | null;
 
 // info 分组虚拟列表分组数据结构
 export interface GroupedVirtualListGroup<T> {

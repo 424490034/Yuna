@@ -62,6 +62,7 @@ import {
 } from './reload-policy';
 import {
   classifyGatewayStderrMessage,
+  GatewayStartupTraceCollector,
   recordGatewayStartupStderrLine,
 } from './startup-stderr';
 import { runGatewayStartupSequence } from './startup-orchestrator';
@@ -142,6 +143,7 @@ export class GatewayManager extends EventEmitter {
   private startLock = false;
   private lastSpawnSummary: string | null = null;
   private recentStartupStderrLines: string[] = [];
+  private startupTrace = new GatewayStartupTraceCollector();
   private pendingRequests: Map<string, PendingGatewayRequest> = new Map();
   private deviceIdentity: DeviceIdentity | null = null;
   private restartInFlight: Promise<void> | null = null;
@@ -282,7 +284,9 @@ export class GatewayManager extends EventEmitter {
   }
 
   /* 获取 Gateway 重启治理观测数据 */
-  getRestartObservability(): ReturnType<GatewayRestartGovernor['getObservability']> {
+  getRestartObservability(): ReturnType<
+    GatewayRestartGovernor['getObservability']
+  > {
     return this.restartGovernor.getObservability();
   }
 
@@ -340,7 +344,11 @@ export class GatewayManager extends EventEmitter {
 
     this.reconnectAttempts = 0;
     this.capabilityMonitor.reset();
-    this.setStatus({ state: 'starting', reconnectAttempts: 0, gatewayReady: false });
+    this.setStatus({
+      state: 'starting',
+      reconnectAttempts: 0,
+      gatewayReady: false,
+    });
 
     // Check if Python environment is ready (self-healing) asynchronously.
     // Fire-and-forget: only needs to run once, not on every retry.
@@ -492,7 +500,11 @@ export class GatewayManager extends EventEmitter {
 
     // Close WebSocket
     if (this.ws) {
-      try { this.ws.terminate(); } catch { /* ignore */ }
+      try {
+        this.ws.terminate();
+      } catch {
+        /* ignore */
+      }
       this.ws = null;
     }
 
@@ -1140,6 +1152,9 @@ export class GatewayManager extends EventEmitter {
     await unloadLaunchctlGatewayService();
     this.processExitCode = null;
 
+    this.startupTrace.reset();
+    const launchStart = Date.now();
+
     const { child, lastSpawnSummary } = await launchGatewayProcess({
       port: this.status.port,
       launchContext,
@@ -1179,6 +1194,15 @@ export class GatewayManager extends EventEmitter {
         }
       },
     });
+
+    this.startupTrace.recordStage('process-launch', Date.now() - launchStart);
+    const launchDurationMs = Date.now() - launchStart;
+    /* 慢阶段诊断：超过 10s 发出诊断日志 */
+    if (launchDurationMs > 10_000) {
+      logger.warn(
+        `[Gateway 启动诊断] process-launch 阶段耗时 ${launchDurationMs}ms，超过 10s 阈值`,
+      );
+    }
 
     this.process = child;
     this.ownsProcess = true;
@@ -1244,6 +1268,13 @@ export class GatewayManager extends EventEmitter {
             );
             this.capabilityMonitor.recordOpenClawHealth(payload);
             this.setStatus({ gatewayReady: true });
+            /* 慢启动诊断：总启动时间超过 30s 发出摘要 */
+            const summary = this.startupTrace.getSummary();
+            if (summary.totalMs > 30_000) {
+              logger.warn(
+                `[Gateway 启动诊断] 启动耗时 ${summary.totalMs}ms（阶段数: ${summary.stageCount}，最后阶段: ${summary.lastStage}，最慢阶段: ${summary.slowestStage ? `${summary.slowestStage.name}(${summary.slowestStage.durationMs}ms)` : '无'}），超过 30s 阈值`,
+              );
+            }
           })
           .catch((error) => {
             this.capabilityMonitor.recordCapabilityFailure(
@@ -1284,8 +1315,7 @@ export class GatewayManager extends EventEmitter {
     if (msg.type === 'res' && typeof msg.id === 'string') {
       if (msg.ok === false || msg.error) {
         const errorObj = msg.error as
-          | { message?: string; code?: number }
-          | undefined;
+          { message?: string; code?: number } | undefined;
         const errorMsg =
           errorObj?.message || JSON.stringify(msg.error) || 'Unknown error';
         const request = rejectPendingGatewayRequest(
@@ -1610,7 +1640,10 @@ export class GatewayManager extends EventEmitter {
   }
 
   /* 记录 RPC 成功结果 */
-  private recordRpcSuccess(request: PendingGatewayRequest, payload: unknown): void {
+  private recordRpcSuccess(
+    request: PendingGatewayRequest,
+    payload: unknown,
+  ): void {
     const durationMs = Date.now() - request.startedAt;
     this.lastAliveAt = Date.now();
     this.lastRpcSuccessAt = this.lastAliveAt;
@@ -1619,7 +1652,10 @@ export class GatewayManager extends EventEmitter {
   }
 
   /* 记录 RPC 失败结果 */
-  private recordRpcFailure(request: PendingGatewayRequest, error: unknown): void {
+  private recordRpcFailure(
+    request: PendingGatewayRequest,
+    error: unknown,
+  ): void {
     const durationMs = Date.now() - request.startedAt;
     this.lastRpcFailureAt = Date.now();
     this.lastRpcFailureMethod = request.method;
@@ -1628,28 +1664,60 @@ export class GatewayManager extends EventEmitter {
   }
 
   /* 映射 RPC 成功能力 */
-  private recordCapabilitySuccess(method: string, payload: unknown, durationMs: number): void {
+  private recordCapabilitySuccess(
+    method: string,
+    payload: unknown,
+    durationMs: number,
+  ): void {
     if (method === 'health' || method === 'system.health') {
-      this.capabilityMonitor.recordCapabilitySuccess('openclawHealth', payload, durationMs);
+      this.capabilityMonitor.recordCapabilitySuccess(
+        'openclawHealth',
+        payload,
+        durationMs,
+      );
       this.setStatus({ gatewayReady: true, error: undefined });
     } else if (method === 'channels.status') {
       this.lastChannelsStatusOkAt = Date.now();
-      this.capabilityMonitor.recordCapabilitySuccess('channels', payload, durationMs);
+      this.capabilityMonitor.recordCapabilitySuccess(
+        'channels',
+        payload,
+        durationMs,
+      );
     } else if (method === 'doctor.memory.status') {
-      this.capabilityMonitor.recordCapabilitySuccess('memory', payload, durationMs);
+      this.capabilityMonitor.recordCapabilitySuccess(
+        'memory',
+        payload,
+        durationMs,
+      );
     }
   }
 
   /* 映射 RPC 失败能力 */
-  private recordCapabilityFailure(method: string, error: unknown, durationMs: number): void {
+  private recordCapabilityFailure(
+    method: string,
+    error: unknown,
+    durationMs: number,
+  ): void {
     if (method === 'health' || method === 'system.health') {
-      this.capabilityMonitor.recordCapabilityFailure('openclawHealth', error, durationMs);
+      this.capabilityMonitor.recordCapabilityFailure(
+        'openclawHealth',
+        error,
+        durationMs,
+      );
       this.setStatus({ gatewayReady: false });
     } else if (method === 'channels.status') {
       this.lastChannelsStatusFailureAt = Date.now();
-      this.capabilityMonitor.recordCapabilityFailure('channels', error, durationMs);
+      this.capabilityMonitor.recordCapabilityFailure(
+        'channels',
+        error,
+        durationMs,
+      );
     } else if (method === 'doctor.memory.status') {
-      this.capabilityMonitor.recordCapabilityFailure('memory', error, durationMs);
+      this.capabilityMonitor.recordCapabilityFailure(
+        'memory',
+        error,
+        durationMs,
+      );
     }
   }
 

@@ -5,7 +5,7 @@
  * 仅对 user 角色消息开放编辑。
  */
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, type JSX } from 'react';
 import { Input, Button } from 'antd';
 import styled from 'styled-components';
 import { FontSize } from '../../../../styles/FontSize';

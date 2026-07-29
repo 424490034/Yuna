@@ -113,7 +113,7 @@ export function extractErrorLines(content: string, limit: number): string[] {
 // info 防止在诊断输出中泄露 token/密码等敏感查询参数
 export function redactUrlToOrigin(url: string | undefined | null): string | undefined {
   // info 空值原样返回
-  if (!url) {
+  if (url === null || url === undefined) {
     return undefined;
   }
   try {

@@ -14,7 +14,7 @@ type GitResultCardProps = {
 };
 
 export const GitResultCard = ({ value, onChange }: GitResultCardProps) => {
-  const removeFunc = useRef<(() => void) | null>();
+  const removeFunc = useRef<(() => void) | null>(undefined);
 
   const orderCallback = useCallback(
     (status: OrderRunStatusKeys) => {

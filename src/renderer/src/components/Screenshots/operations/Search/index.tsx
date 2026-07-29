@@ -8,7 +8,7 @@ import ScreenshotsButton from '../../ScreenshotsButton';
 import composeImage from '../../composeImage';
 import { GoogleOutlined } from '@ant-design/icons';
 
-export default function Search(): ReactElement {
+export default function Search(): ReactElement<any> {
   const { image, width, height, history, bounds, lang } = useStore();
   const canvasContextRef = useCanvasContextRef();
   const [, historyDispatcher] = useHistory();

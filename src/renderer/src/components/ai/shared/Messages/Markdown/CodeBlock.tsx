@@ -1,5 +1,5 @@
 // info CodeBlock - 代码块高亮展示组件，使用 @ant-design/x CodeHighlighter 支持语法高亮和复制
-import React, { useCallback, useState, useRef, useMemo, useEffect } from 'react';
+import React, { useCallback, useState, useRef, useMemo, useEffect, type JSX } from 'react';
 import styled from 'styled-components';
 import { CodeHighlighter } from '@ant-design/x';
 import { FontSize } from '../../../../../styles/FontSize';

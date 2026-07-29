@@ -47,6 +47,8 @@ import { PersistenceListener } from './listeners/PersistenceListener';
 import type { McpServerConfig } from '../mcp/types';
 import { getStreamManager } from '../core/stream';
 import { convertUIMessageChunkToChatChunk } from '../core/stream/chunkConverter';
+import { startAiChildTurnSpan, deriveRootSpanId, getNodeTraceService } from '../observability';
+import type { AiTurnTraceHandle, AgentRuntimeTraceContext } from '../observability';
 
 // info OTel span 追踪接口
 // info 用于在关键操作中记录追踪信息
@@ -97,6 +99,8 @@ export interface BeginAgentSessionTurnInput {
   agentType: string;
   userMessage: string;
   headless?: boolean;
+  /** 容器级 trace ID（由调用方通过 ensureTraceId 生成并传入） */
+  traceId?: string;
 }
 
 // info 运行时入口
@@ -131,6 +135,8 @@ export interface AgentSessionRuntimeEntry {
   compacting: boolean | undefined;
   /** 容器级 OTel trace id */
   sessionTraceId: string | undefined;
+  /** 当前轮次的 trace 句柄 */
+  currentTurnTrace: AiTurnTraceHandle | undefined;
   /** 当前 assistant 消息 ID */
   assistantMessageId: string | undefined;
   /** 累积的 assistant 消息文本内容 */
@@ -269,6 +275,22 @@ function generateUUID(): string {
     const v = c === 'x' ? r : (r & 0x3) | 0x8;
     return v.toString(16);
   });
+}
+
+// info 生成 32 位小写 hex traceId（兼容 Node.js 和浏览器环境）
+function generateTraceId(): string {
+  if (
+    typeof crypto !== 'undefined' &&
+    typeof crypto.getRandomValues === 'function'
+  ) {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  // info 降级实现：使用 Math.random 生成 32 位 hex
+  return Array.from({ length: 32 }, () =>
+    Math.floor(Math.random() * 16).toString(16),
+  ).join('');
 }
 
 // info ============ 服务层事件类型 ============
@@ -429,6 +451,67 @@ export class AgentSessionRuntimeService {
     return span;
   }
 
+  // info 确保会话有容器级 traceId（不存在则生成）
+  // info 调用方在 beginTurn 前调用，生成后通过 input.traceId 传入
+  ensureTraceId(sessionId: string): string {
+    const entry = this.entries.get(sessionId);
+    if (entry?.sessionTraceId) return entry.sessionTraceId;
+
+    // info 生成 32 位 hex traceId
+    const traceId = generateTraceId();
+    if (entry) {
+      entry.sessionTraceId = traceId;
+    }
+    return traceId;
+  }
+
+  // info 为当前轮次创建 trace 子 span
+  // info 使用 startAiChildTurnSpan 在容器级 traceId 下创建子 span
+  private startRuntimeRootSpan(
+    entry: AgentSessionRuntimeEntry,
+  ): AiTurnTraceHandle | undefined {
+    const traceId = entry.sessionTraceId;
+    if (!traceId) return undefined;
+
+    // info 创建 ai.turn span
+    const turnTrace = startAiChildTurnSpan(
+      'ai.turn',
+      {
+        attributes: {
+          'session.id': entry.sessionId,
+          'session.topic_id': entry.topicId,
+          'session.agent_id': entry.agentId,
+          'session.trigger': 'submit-message',
+          'session.role': 'assistant',
+        },
+      },
+      {
+        topicId: entry.topicId,
+        sessionId: entry.sessionId,
+      },
+      traceId,
+    );
+
+    return turnTrace;
+  }
+
+  // info 构建 driver 连接的 trace 上下文
+  // info 供下游子 span 注入同一 traceId
+  private sessionTraceContext(
+    entry: AgentSessionRuntimeEntry,
+  ): AgentRuntimeTraceContext | undefined {
+    const traceId = entry.sessionTraceId;
+    if (!traceId) return undefined;
+    return {
+      topicId: entry.topicId,
+      traceId,
+      // info deriveRootSpanId 从 traceId 派生稳定的 rootSpanId
+      rootSpanId: deriveRootSpanId(traceId),
+      sessionId: entry.sessionId,
+      turnId: entry.currentTurn?.turnId ?? '',
+    };
+  }
+
   // info ============ 公共 API ============
 
   // info 开始一个新的轮次
@@ -461,6 +544,8 @@ export class AgentSessionRuntimeService {
       this.clearIdleTimer(existing);
       existing.pendingTurns = [];
       existing.topicId = input.topicId;
+      // info 保存容器级 traceId（调用方通过 ensureTraceId 生成）
+      existing.sessionTraceId = input.traceId ?? existing.sessionTraceId;
       existing.agentId = input.agentId;
       existing.agentType = input.agentType;
       existing.status = 'active';
@@ -494,6 +579,9 @@ export class AgentSessionRuntimeService {
         modelId: undefined,
         tags: [`agent:${input.agentId}`, `type:${input.agentType}`],
       };
+
+      // info 创建 trace 子 span
+      existing.currentTurnTrace = this.startRuntimeRootSpan(existing);
 
       logger.info('[AgentSessionRuntimeService] 复用空闲连接开始轮次', {
         sessionId: input.sessionId,
@@ -533,7 +621,9 @@ export class AgentSessionRuntimeService {
       rollHeadless: undefined,
       startingNextTurn: undefined,
       compacting: undefined,
-      sessionTraceId: undefined,
+      // info 保存容器级 traceId（调用方通过 ensureTraceId 生成）
+      sessionTraceId: input.traceId,
+      currentTurnTrace: undefined,
       assistantMessageId: undefined,
       assistantMessageContent: undefined,
       persistenceBackend: this.createPersistenceListener(),
@@ -561,6 +651,9 @@ export class AgentSessionRuntimeService {
     };
 
     this.entries.set(input.sessionId, entry);
+
+    // info 创建 trace 子 span
+    entry.currentTurnTrace = this.startRuntimeRootSpan(entry);
 
     logger.info('[AgentSessionRuntimeService] 创建新入口开始轮次', {
       sessionId: input.sessionId,
@@ -621,6 +714,7 @@ export class AgentSessionRuntimeService {
         startingNextTurn: undefined,
         compacting: undefined,
         sessionTraceId: undefined,
+        currentTurnTrace: undefined,
         assistantMessageId: undefined,
         assistantMessageContent: undefined,
         persistenceBackend: undefined,
@@ -759,6 +853,11 @@ export class AgentSessionRuntimeService {
         entry.currentTurn.terminalStatus = status;
       }
       if (status === 'success') {
+        // info 结束 A1a 的 trace span（A2 将创建自己的 span）
+        if (entry.currentTurnTrace) {
+          entry.currentTurnTrace.end('ok');
+          entry.currentTurnTrace = undefined;
+        }
         entry.status = 'active';
         entry.lastTerminalStatus = status;
         this.scheduleContinuationTurn(entry);
@@ -792,6 +891,13 @@ export class AgentSessionRuntimeService {
       entry.currentTurn = null;
     }
 
+    // info 结束 trace span（根据终端状态设置 span 状态）
+    if (entry.currentTurnTrace) {
+      const traceStatus = status === 'success' ? 'ok' : status === 'error' ? 'error' : 'aborted';
+      entry.currentTurnTrace.end(traceStatus);
+      entry.currentTurnTrace = undefined;
+    }
+
     // info 清理 PersistenceListener
     entry.persistenceListener = undefined;
 
@@ -822,6 +928,12 @@ export class AgentSessionRuntimeService {
     if (!entry) return;
 
     this.clearIdleTimer(entry);
+
+    // info 结束未关闭的 trace span
+    if (entry.currentTurnTrace) {
+      entry.currentTurnTrace.end('aborted');
+      entry.currentTurnTrace = undefined;
+    }
 
     // info 清理 SteerHolder
     removeSteerHolder(sessionId);
@@ -1979,7 +2091,7 @@ export class AgentSessionRuntimeService {
   }
 
   // info 创建 Trace 刷新监听器
-  // info 在轮次结束时记录 trace 完成事件
+  // info 在轮次结束时刷新 trace span 到磁盘（best-effort，失败仅记录日志）
   private createTraceFlushListener(): TraceFlushListener {
     return {
       onTurnComplete: (sessionId: string, turnId: string) => {
@@ -1987,6 +2099,22 @@ export class AgentSessionRuntimeService {
           sessionId,
           turnId,
         });
+        // info best-effort 刷新 trace span 到磁盘
+        const topicId = buildAgentSessionTopicId(sessionId);
+        try {
+          const nodeTraceService = getNodeTraceService();
+          if (nodeTraceService.isInitialized()) {
+            void nodeTraceService.flushSpans(topicId).catch((error) => {
+              logger.warn('[AgentSessionRuntimeService] 刷新 trace span 失败', {
+                sessionId,
+                turnId,
+                error,
+              });
+            });
+          }
+        } catch {
+          // info NodeTraceService 未初始化，跳过刷新
+        }
       },
       onError: (sessionId: string, turnId: string, error: unknown) => {
         logger.warn('[AgentSessionRuntimeService] 轮次 trace 错误', {
@@ -1994,6 +2122,22 @@ export class AgentSessionRuntimeService {
           turnId,
           error,
         });
+        // info 错误时也尝试刷新 trace span（保留错误现场）
+        const topicId = buildAgentSessionTopicId(sessionId);
+        try {
+          const nodeTraceService = getNodeTraceService();
+          if (nodeTraceService.isInitialized()) {
+            void nodeTraceService.flushSpans(topicId).catch((flushError) => {
+              logger.warn('[AgentSessionRuntimeService] 错误后刷新 trace span 失败', {
+                sessionId,
+                turnId,
+                error: flushError,
+              });
+            });
+          }
+        } catch {
+          // info NodeTraceService 未初始化，跳过刷新
+        }
       },
     };
   }
@@ -2060,6 +2204,8 @@ export class AgentSessionRuntimeService {
       turnId: turn.turnId,
       role: 'assistant',
       content,
+      // info 写入容器级 traceId 用于关联 trace span
+      traceId: entry.sessionTraceId,
       createdAt: Date.now(),
     };
 
@@ -2161,6 +2307,9 @@ export class AgentSessionRuntimeService {
       entry.currentTurn = turn;
       entry.status = 'active';
 
+      // info 创建 trace 子 span
+      entry.currentTurnTrace = this.startRuntimeRootSpan(entry);
+
       // info 打开轮次流
       const stream = this.openTurnStream(entry.sessionId);
       // info 消费流（防止流泄漏）
@@ -2232,6 +2381,9 @@ export class AgentSessionRuntimeService {
 
       entry.currentTurn = turn;
       entry.status = 'active';
+
+      // info 创建 trace 子 span（A2 延续轮次）
+      entry.currentTurnTrace = this.startRuntimeRootSpan(entry);
 
       // info 打开轮次流，在 start 中设置 controller 并回放缓冲区
       const stream = new ReadableStream<UIMessageChunk>({
@@ -2404,6 +2556,12 @@ export class AgentSessionRuntimeService {
         sessionId,
         turnId: entry.currentTurn.turnId,
       });
+
+      // info 结束 trace span
+      if (entry.currentTurnTrace) {
+        entry.currentTurnTrace.end('error');
+        entry.currentTurnTrace = undefined;
+      }
 
       // 标记为错误
       entry.currentTurn.terminalStatus = 'error';

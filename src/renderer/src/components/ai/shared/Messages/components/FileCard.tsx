@@ -2,7 +2,7 @@
 // info variant='thumbnail'（默认）：图片走缩略图预览，非图片走图标卡片
 // info variant='info'：所有文件统一以图标+文件名+路径卡片展示（用户消息场景，不渲染图片内容）
 
-import { useState } from 'react';
+import { useState, type JSX } from 'react';
 import { FileOutlined } from '@ant-design/icons';
 import { Image, Spin } from 'antd';
 import styled from 'styled-components';

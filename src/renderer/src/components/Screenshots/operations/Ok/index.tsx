@@ -7,7 +7,7 @@ import useReset from '../../hooks/useReset'
 import ScreenshotsButton from '../../ScreenshotsButton'
 import composeImage from '../../composeImage'
 
-export default function Ok (): ReactElement {
+export default function Ok (): ReactElement<any> {
   const { image, width, height, history, bounds, lang } = useStore()
   const canvasContextRef = useCanvasContextRef()
   const [, historyDispatcher] = useHistory()

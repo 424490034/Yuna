@@ -10,7 +10,7 @@ import composeImage from '../../composeImage';
 import { QrcodeOutlined } from '@ant-design/icons';
 import { useMessage } from '../../../../hooks/useMessage';
 
-export default function Scan(): ReactElement {
+export default function Scan(): ReactElement<any> {
   const { image, width, height, history, bounds, lang } = useStore();
   const { info } = useMessage();
   const canvasContextRef = useCanvasContextRef();

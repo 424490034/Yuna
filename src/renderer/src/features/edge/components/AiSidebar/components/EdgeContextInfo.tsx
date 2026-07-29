@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type JSX } from 'react';
 import { Tooltip } from 'antd';
 import type { EdgeTabInfo } from '../types';
 import { ContextCard } from '../../../../../components/ai/shared';

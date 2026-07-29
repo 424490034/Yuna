@@ -22,7 +22,7 @@ import { isValidRoutePrefix } from './utils/validateRoutePrefix';
 
 const { Sider, Content } = Layout;
 
-export const FileBrowserPage = (): React.ReactElement => {
+export const FileBrowserPage = (): React.ReactElement<any> => {
   /** 从 URL 参数中提取 baseUrl */
   const baseUrl = useMemo(() => {
     const params = new URLSearchParams(window.location.search);

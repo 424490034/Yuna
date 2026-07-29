@@ -87,14 +87,10 @@ describe('测试 XProviderWrapper 组件', () => {
       </XProviderWrapper>
     );
 
-    expect(mockConfigProvider).toHaveBeenCalledWith(
-      expect.objectContaining({
-        theme: expect.objectContaining({
-          algorithm: 'default',
-        }),
-      }),
-      expect.anything()
-    );
+    const props = mockConfigProvider.mock.calls[0][0] as Record<string, unknown>;
+    expect(props.theme).toMatchObject({
+      algorithm: 'default',
+    });
   });
 
   // info 验证深色主题使用 darkAlgorithm
@@ -111,14 +107,10 @@ describe('测试 XProviderWrapper 组件', () => {
       </XProviderWrapper>
     );
 
-    expect(mockConfigProvider).toHaveBeenCalledWith(
-      expect.objectContaining({
-        theme: expect.objectContaining({
-          algorithm: 'dark',
-        }),
-      }),
-      expect.anything()
-    );
+    const props = mockConfigProvider.mock.calls[0][0] as Record<string, unknown>;
+    expect(props.theme).toMatchObject({
+      algorithm: 'dark',
+    });
   });
 
   // info 验证 XProvider 接收到 theme 配置
@@ -129,17 +121,13 @@ describe('测试 XProviderWrapper 组件', () => {
       </XProviderWrapper>
     );
 
-    expect(mockXProvider).toHaveBeenCalledWith(
-      expect.objectContaining({
-        theme: expect.objectContaining({
-          token: expect.objectContaining({
-            colorPrimary: '#2c68ff',
-          }),
-        }),
-        children: expect.anything(),
+    const props = mockXProvider.mock.calls[0][0] as Record<string, unknown>;
+    expect(props.theme).toMatchObject({
+      token: expect.objectContaining({
+        colorPrimary: '#2c68ff',
       }),
-      expect.anything()
-    );
+    });
+    expect(props).toHaveProperty('children');
   });
 
   // info 验证多个 children 嵌套场景

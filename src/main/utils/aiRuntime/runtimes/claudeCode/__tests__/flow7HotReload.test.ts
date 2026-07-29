@@ -205,6 +205,7 @@ describe('流程7 断裂点 7.1/7.2/7.3/7.5: handleAgentUpdated 集成 reconcile
       startingNextTurn: undefined,
       compacting: undefined,
       sessionTraceId: undefined,
+      currentTurnTrace: undefined,
       assistantMessageId: undefined,
       assistantMessageContent: undefined,
       persistenceBackend: undefined,

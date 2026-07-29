@@ -145,24 +145,20 @@ describe('XWelcome', () => {
   it('渲染 Welcome 组件时显示正确的标题', () => {
     render(<XWelcome {...defaultProps} />);
     // info 验证 Welcome 组件收到正确的 title
-    expect(Welcome).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: '欢迎使用 AI 助手',
-      }),
-      expect.anything(),
-    );
+    const props = (Welcome as unknown as jest.Mock).mock.calls[0][0] as Record<string, unknown>;
+    expect(props).toMatchObject({
+      title: '欢迎使用 AI 助手',
+    });
   });
 
   // info 子任务 10.1: Welcome 组件渲染正确的描述
   it('渲染 Welcome 组件时显示正确的描述', () => {
     render(<XWelcome {...defaultProps} />);
     // info 验证 Welcome 组件收到正确的 description
-    expect(Welcome).toHaveBeenCalledWith(
-      expect.objectContaining({
-        description: '开始你的智能对话',
-      }),
-      expect.anything(),
-    );
+    const props = (Welcome as unknown as jest.Mock).mock.calls[0][0] as Record<string, unknown>;
+    expect(props).toMatchObject({
+      description: '开始你的智能对话',
+    });
   });
 
   // info 子任务 10.1: Prompts 组件渲染 prompt 组
@@ -185,13 +181,11 @@ describe('XWelcome', () => {
   // info 子任务 10.1: 未传入 icon 时使用默认渲染（不崩溃）
   it('未传入 icon 时正常渲染', () => {
     render(<XWelcome {...defaultProps} />);
-    // info 验证 Welcome 被调用，icon 为 undefined
-    expect(Welcome).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: '欢迎使用 AI 助手',
-      }),
-      expect.anything(),
-    );
+    // info 验证 Welcome 被调用，title 正确
+    const props = (Welcome as unknown as jest.Mock).mock.calls[0][0] as Record<string, unknown>;
+    expect(props).toMatchObject({
+      title: '欢迎使用 AI 助手',
+    });
     // info 验证组件正常渲染
     expect(screen.getByTestId('mock-welcome')).toBeInTheDocument();
   });
@@ -205,12 +199,16 @@ describe('XWelcome', () => {
     );
     render(<XWelcome {...defaultProps} icon={customIcon} />);
     // info 验证 Welcome 收到 icon
-    expect(Welcome).toHaveBeenCalledWith(
-      expect.objectContaining({
-        icon: customIcon,
+    const props = (Welcome as unknown as jest.Mock).mock.calls[0][0] as Record<string, unknown>;
+    expect(props).toMatchObject({
+      icon: expect.objectContaining({
+        type: 'span',
+        props: expect.objectContaining({
+          children: 'ICON',
+          'data-testid': 'custom-icon',
+        }),
       }),
-      expect.anything(),
-    );
+    });
   });
 
   // info 子任务 10.2: 点击不同 prompt 组中的项也能正确触发回调

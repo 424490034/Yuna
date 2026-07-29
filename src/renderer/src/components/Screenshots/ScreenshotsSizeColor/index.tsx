@@ -15,7 +15,7 @@ export default memo(function ScreenshotsSizeColor({
 	color,
 	onSizeChange,
 	onColorChange,
-}: SizeColorProps): ReactElement {
+}: SizeColorProps): ReactElement<any> {
 	return (
 		<SizeColorContainer>
 			<ScreenshotsSize value={size} onChange={onSizeChange} />

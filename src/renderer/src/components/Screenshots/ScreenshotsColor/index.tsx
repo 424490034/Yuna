@@ -9,7 +9,7 @@ export interface ColorProps {
 export default memo(function ScreenshotsColor({
 	value,
 	onChange,
-}: ColorProps): ReactElement {
+}: ColorProps): ReactElement<any> {
 	const colors = [
 		"#ee5126",
 		"#fceb4d",

@@ -2,7 +2,7 @@
 // info L8: 当 Markdown 渲染失败（不闭合代码块、异常 latex、非法语法）时降级为 <pre> 纯文本
 // info 避免单条消息渲染失败导致整个 BubbleContent 崩溃
 // info 主题 class 自动选择：根据当前用户主题自动注入 x-markdown-light/dark，消除调用方反转风险
-import React, { Component } from 'react';
+import React, { Component, type JSX } from 'react';
 import XMarkdown from '@ant-design/x-markdown';
 import Latex from '@ant-design/x-markdown/plugins/Latex';
 import styled from 'styled-components';

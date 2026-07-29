@@ -111,7 +111,7 @@ export const useFaviconCache = (
   );
 
   // info 主动查询缓存(通过 ref 调用,避免依赖变化导致 useEffect 重触发)
-  const queryCacheRef = useRef<() => Promise<void>>();
+  const queryCacheRef = useRef<() => Promise<void>>(undefined);
 
   queryCacheRef.current = async () => {
     const currentUrl = normalizedUrlRef.current;

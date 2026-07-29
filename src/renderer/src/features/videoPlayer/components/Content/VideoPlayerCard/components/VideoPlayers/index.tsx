@@ -30,7 +30,7 @@ export const VideoPlayers = () => {
 
   const videoRef = useRef<HTMLDivElement>(null);
 
-  const videoElementRef = useRef<HTMLVideoElement>();
+  const videoElementRef = useRef<HTMLVideoElement>(undefined);
 
   const handleRegisterVideo = useCallback(
     (initVideoSrc: string) => {

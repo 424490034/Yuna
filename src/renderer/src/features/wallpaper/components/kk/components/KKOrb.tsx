@@ -107,7 +107,7 @@ export interface KKOrbProps extends Omit<FluidOrbProps, 'size'> {
   /** 设置拖动位置 */
   setPosition?: (position: { x: number; y: number }) => void;
   /** 字幕组件引用 */
-  lyricsRef?: React.RefObject<LyricsOverlayRef>;
+  lyricsRef?: React.RefObject<LyricsOverlayRef | null>;
   /** 位置变化回调 */
   onPositionChange?: (position: { x: number; y: number }) => void;
   /** 右键菜单标识（用于 contextMenu 事件冒泡匹配） */

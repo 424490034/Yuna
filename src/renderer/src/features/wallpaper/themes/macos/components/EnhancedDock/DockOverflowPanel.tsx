@@ -60,7 +60,7 @@ export const DockOverflowPanel = ({
                   ? -8
                   : 0,
           }}
-          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] as const }}
         >
           <PanelGlassBackground />
           <PanelReflection />

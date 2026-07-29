@@ -237,7 +237,7 @@ export const InternalAppWindow = () => {
           borderBottomLeftRadius: 32,
           borderBottomRightRadius: 32,
           transition: {
-            type: 'spring',
+            type: 'spring' as const,
             damping: isLaunchpadWindow ? 30 : 28,
             stiffness: isLaunchpadWindow ? 240 : 320,
             mass: isLaunchpadWindow ? 0.78 : 0.72,
@@ -251,7 +251,7 @@ export const InternalAppWindow = () => {
           borderRadius: 36,
           transition: {
             duration: isLaunchpadWindow ? 0.16 : 0.18,
-            ease: [0.22, 1, 0.36, 1],
+            ease: [0.22, 1, 0.36, 1] as const,
           },
         },
       },

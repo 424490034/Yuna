@@ -15,7 +15,7 @@ jest.mock('../../../../../logger', () => ({
 }));
 
 // info mock PersistenceListener - 避免实际实例化和 checkpoint 定时器副作用
-jest.mock('../../session/PersistenceListener', () => ({
+jest.mock('../../../session/PersistenceListener', () => ({
   PersistenceListener: jest.fn().mockImplementation(
     (backend: unknown, id: string, _options?: unknown) => ({
       id: id || 'mock-persistence-listener',

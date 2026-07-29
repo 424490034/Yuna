@@ -1,6 +1,6 @@
 // info MermaidBlock - Mermaid 图表渲染组件
 // info 使用 @ant-design/x 的 Mermaid 组件渲染，内置缩放/下载/复制操作
-import { useMemo } from 'react';
+import { useMemo, type JSX } from 'react';
 import styled from 'styled-components';
 import { Mermaid } from '@ant-design/x';
 import type { MermaidConfig } from 'mermaid';

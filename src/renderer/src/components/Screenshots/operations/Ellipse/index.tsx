@@ -43,7 +43,7 @@ export interface EllipseEditData {
   y2: number
 }
 
-export default function Ellipse (): ReactElement {
+export default function Ellipse (): ReactElement<any> {
   const lang = useLang()
   const [history, historyDispatcher] = useHistory()
   const [operation, operationDispatcher] = useOperation()

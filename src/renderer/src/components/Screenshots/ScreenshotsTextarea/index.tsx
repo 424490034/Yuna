@@ -33,7 +33,7 @@ export default memo(function ScreenshotsTextarea({
   value,
   onChange,
   onBlur,
-}: TextInputProps): ReactElement {
+}: TextInputProps): ReactElement<any> {
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [width, setWidth] = useState(0);

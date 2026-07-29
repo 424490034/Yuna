@@ -16,7 +16,7 @@ export * from './apps/whiteboard';
 export * from '../../../consts/windowRouter';
 
 /** 屏幕预览组件，显示任务栏预览窗口 */
-export const ScreenPreview = (): React.ReactElement => {
+export const ScreenPreview = (): React.ReactElement<any> => {
   /* 获取任务栏状态 */
   const tasks = useSelector((state: AllReducers) => state.taskbar);
 

@@ -41,7 +41,7 @@ export const KKOrbSection: React.FC<KKOrbSectionProps> = ({
         animate={{ width: 'auto', opacity: 1, scale: 1 }}
         exit={{ width: 0, opacity: 0, scale: 0 }}
         transition={{
-          type: 'spring',
+          type: 'spring' as const,
           bounce: 0.3,
           duration: 0.5,
         }}

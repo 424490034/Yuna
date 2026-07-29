@@ -37,7 +37,7 @@ export interface ArrowEditData {
   y2: number
 }
 
-export default function Arrow (): ReactElement {
+export default function Arrow (): ReactElement<any> {
   const lang = useLang()
   const [, cursorDispatcher] = useCursor()
   const [operation, operationDispatcher] = useOperation()

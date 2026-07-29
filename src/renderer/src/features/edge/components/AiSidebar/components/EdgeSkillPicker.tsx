@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, type JSX } from 'react';
 import { useEdgeAISkills } from '../../../../../apis/aiRuntime/edge';
 import type { SkillInfo } from '../../../../../components/ai/shared/types';
 import { SkillPicker } from '../../../../../components/ai/shared';

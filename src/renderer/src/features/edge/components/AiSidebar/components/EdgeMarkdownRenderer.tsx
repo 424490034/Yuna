@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type JSX } from 'react';
 import styled from 'styled-components';
 import XMarkdown from '@ant-design/x-markdown';
 import { CodeHighlighter } from '@ant-design/x';

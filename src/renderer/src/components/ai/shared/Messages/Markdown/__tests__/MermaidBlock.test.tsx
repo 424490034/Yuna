@@ -67,27 +67,19 @@ describe('MermaidBlock', () => {
     const content = 'graph TD\n  A --> B\n  B --> C';
     render(<MermaidBlock content={content} streamStatus="done" />);
     // info 验证 Mermaid 收到 content 作为 children
-    expect(Mermaid).toHaveBeenCalledWith(
-      expect.objectContaining({
-        children: content,
-      }),
-      expect.anything(),
-    );
+    const props = (Mermaid as jest.Mock).mock.calls[0][0] as Record<string, unknown>;
+    expect(props.children).toBe(content);
   });
 
   // info 测试 4: 配置 actions 启用缩放/下载/复制
   it('配置 actions 启用缩放/下载/复制', () => {
     render(<MermaidBlock content="graph TD" streamStatus="done" />);
     // info 验证 Mermaid 收到 actions 配置，启用缩放/下载/复制
-    expect(Mermaid).toHaveBeenCalledWith(
-      expect.objectContaining({
-        actions: {
-          enableZoom: true,
-          enableDownload: true,
-          enableCopy: true,
-        },
-      }),
-      expect.anything(),
-    );
+    const props = (Mermaid as jest.Mock).mock.calls[0][0] as Record<string, unknown>;
+    expect(props.actions).toMatchObject({
+      enableZoom: true,
+      enableDownload: true,
+      enableCopy: true,
+    });
   });
 });

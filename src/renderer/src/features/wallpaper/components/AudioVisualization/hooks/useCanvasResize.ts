@@ -2,8 +2,8 @@ import { useEffect, useRef } from 'react';
 import { getCanvasSize, setCanvasSize, type CanvasSize } from '../utils/canvas';
 
 export const useCanvasResize = (
-  wrapperRef: React.RefObject<HTMLDivElement>,
-  canvasRef: React.RefObject<HTMLCanvasElement>,
+  wrapperRef: React.RefObject<HTMLDivElement | null>,
+  canvasRef: React.RefObject<HTMLCanvasElement | null>,
   onResize: (size: CanvasSize) => void,
 ) => {
   const onResizeRef = useRef(onResize);

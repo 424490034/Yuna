@@ -154,7 +154,7 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
       initial: { opacity: 0, y: -6 },
       animate: { opacity: 1, y: 0 },
       exit: { opacity: 0, y: -6 },
-      transition: { type: 'spring', stiffness: 260, damping: 22 },
+      transition: { type: 'spring' as const, stiffness: 260, damping: 22 },
     }),
     [],
   );
@@ -164,7 +164,7 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
       initial: { opacity: 0, scale: 0.98 },
       animate: { opacity: 1, scale: 1 },
       exit: { opacity: 0, scale: 0.98 },
-      transition: { type: 'spring', stiffness: 240, damping: 24 },
+      transition: { type: 'spring' as const, stiffness: 240, damping: 24 },
     }),
     [],
   );
@@ -174,7 +174,7 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
       initial: { opacity: 0, y: 6 },
       animate: { opacity: 1, y: 0 },
       exit: { opacity: 0, y: 6 },
-      transition: { type: 'spring', stiffness: 260, damping: 22 },
+      transition: { type: 'spring' as const, stiffness: 260, damping: 22 },
     }),
     [],
   );

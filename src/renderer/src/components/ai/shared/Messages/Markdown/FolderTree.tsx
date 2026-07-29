@@ -1,6 +1,6 @@
 // info FolderTree — 目录树渲染组件
 // info 处理 ```folder 代码块，将 JSON 格式的目录树渲染为可展开的树形组件
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, type JSX } from 'react';
 import styled from 'styled-components';
 import { FontSize } from '../../../../../styles/FontSize';
 

@@ -110,7 +110,7 @@ function isHit(
   );
 }
 
-export default function Text(): ReactElement {
+export default function Text(): ReactElement<any> {
   const lang = useLang();
   const [history, historyDispatcher] = useHistory();
   const [bounds] = useBounds();

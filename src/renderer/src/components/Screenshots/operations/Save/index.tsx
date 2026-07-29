@@ -7,7 +7,7 @@ import useHistory from '../../hooks/useHistory'
 import useReset from '../../hooks/useReset'
 import ScreenshotsButton from '../../ScreenshotsButton'
 
-export default function Save (): ReactElement {
+export default function Save (): ReactElement<any> {
   const { image, width, height, history, bounds, lang } = useStore()
   const canvasContextRef = useCanvasContextRef()
   const [, historyDispatcher] = useHistory()

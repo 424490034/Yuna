@@ -9,7 +9,7 @@ type UploadDrawerProps = {
   open: boolean;
   isSessionReady: boolean;
   uploadState: UploadState;
-  fileInputRef: RefObject<HTMLInputElement>;
+  fileInputRef: RefObject<HTMLInputElement | null>;
   onClose: () => void;
   onSelectFile: () => void;
   onUploadFile: (event: ChangeEvent<HTMLInputElement>) => void;

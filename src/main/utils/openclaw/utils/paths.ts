@@ -7,7 +7,11 @@ import { dirname, join, resolve } from 'path';
 import { homedir } from 'os';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'fs';
 
-const require = createRequire(import.meta.url);
+// info 兼容 CJS (Jest) 和 ESM 环境
+const moduleUrl = typeof __dirname !== 'undefined'
+  ? join(__dirname, '/')
+  : import.meta.url;
+const nodeRequire = createRequire(moduleUrl);
 type ElectronAppLike = Pick<
   typeof import('electron').app,
   'isPackaged' | 'getPath' | 'getAppPath'
@@ -23,7 +27,7 @@ export {
 
 export function getElectronApp() {
   if (process.versions?.electron) {
-    return (require('electron') as typeof import('electron')).app;
+    return (nodeRequire('electron') as typeof import('electron')).app;
   }
 
   const fallbackUserData =
@@ -256,7 +260,7 @@ export function getOpenClawStatus(): OpenClawStatus {
   };
 
   try {
-    const { logger } = require('./logger') as typeof import('./logger');
+    const { logger } = nodeRequire('./logger') as typeof import('./logger');
     logger.info('OpenClaw status:', status);
   } catch {
     // Ignore logger bootstrap issues in non-Electron contexts such as unit tests.

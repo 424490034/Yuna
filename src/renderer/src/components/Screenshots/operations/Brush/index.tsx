@@ -27,7 +27,7 @@ export interface BrushEditData {
   y2: number
 }
 
-export default function Brush (): ReactElement {
+export default function Brush (): ReactElement<any> {
   const lang = useLang()
   const [, cursorDispatcher] = useCursor()
   const [operation, operationDispatcher] = useOperation()

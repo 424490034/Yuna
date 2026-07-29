@@ -4,7 +4,7 @@ import React, { useCallback, useMemo } from 'react';
 type CanvasToolbarProps = {
   uiVisible: boolean;
   launchDate: string;
-  fileInputRef: React.RefObject<HTMLInputElement>;
+  fileInputRef: React.RefObject<HTMLInputElement | null>;
   onImport: () => void;
   onClear: () => void;
   onFileChange: (files: FileList | null) => void;

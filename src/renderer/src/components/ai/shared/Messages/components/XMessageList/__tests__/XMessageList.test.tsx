@@ -150,13 +150,11 @@ describe('XMessageList', () => {
     );
 
     // info 验证 XWelcome 收到正确的 title 和 description
-    expect(XWelcome).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: '欢迎使用',
-        description: '开始对话吧',
-      }),
-      expect.anything(),
-    );
+    const xwelcomeCall = (XWelcome as jest.Mock).mock.calls[0];
+    expect(xwelcomeCall[0]).toMatchObject({
+      title: '欢迎使用',
+      description: '开始对话吧',
+    });
   });
 
   // info 测试 8: 多选模式下渲染 Checkbox

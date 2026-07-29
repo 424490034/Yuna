@@ -11,6 +11,7 @@ import {
   EditOutlined,
   ReloadOutlined,
   PauseCircleOutlined,
+  ExportOutlined,
 } from '@ant-design/icons';
 // 消息类型
 import type { YuanUIMessage } from '../../../types/message';
@@ -48,6 +49,10 @@ interface XBubbleFooterProps {
   extraActions?: XBubbleExtraAction[];
   // info 新建分支回调（透传给 SiblingNavigator）
   onNewBranch?: (message: YuanUIMessage) => void;
+  /** 导出单条消息为 Markdown */
+  onExportMarkdown?: (message: YuanUIMessage) => void;
+  /** 导出单条消息为 Markdown（含思维链） */
+  onExportMarkdownWithReasoning?: (message: YuanUIMessage) => void;
 }
 
 // info 格式化时间戳为 HH:mm 字符串
@@ -65,6 +70,8 @@ export const XBubbleFooter: React.FC<XBubbleFooterProps> = ({
   isLastAssistant = false,
   extraActions,
   onNewBranch,
+  onExportMarkdown,
+  onExportMarkdownWithReasoning,
 }) => {
   // info 从 Context 获取所有操作回调
   const contextActions = useXBubbleFooterActions();
@@ -83,6 +90,22 @@ export const XBubbleFooter: React.FC<XBubbleFooterProps> = ({
       icon: <CopyOutlined />,
       label: '复制',
     });
+
+    // info 导出操作 — 根据回调有无控制显隐
+    if (onExportMarkdown) {
+      actionItems.push({
+        key: 'export',
+        icon: <ExportOutlined />,
+        label: '导出',
+      });
+    }
+    if (onExportMarkdownWithReasoning) {
+      actionItems.push({
+        key: 'export_with_reasoning',
+        icon: <ExportOutlined />,
+        label: '导出（含思维链）',
+      });
+    }
 
     // info assistant 特有操作 — 重新生成 + 暂停
     if (message.role === 'assistant') {
@@ -128,9 +151,9 @@ export const XBubbleFooter: React.FC<XBubbleFooterProps> = ({
     }
 
     return actionItems;
-  }, [message.role, extraActions]);
+  }, [message.role, extraActions, onExportMarkdown, onExportMarkdownWithReasoning]);
 
-  // info 处理操作按钮点击 — 根据 key 路由到对应回调（优先使用 Context 回调）
+  // info 处理操作按钮点击 — 根据 key 路由到对应回调
   const handleClick = useCallback(
     (info: ActionClickInfo) => {
       switch (info.key) {
@@ -151,13 +174,21 @@ export const XBubbleFooter: React.FC<XBubbleFooterProps> = ({
         case 'pause':
           contextActions.onPause?.(message);
           break;
+        case 'export':
+          // info 导出单条消息为 Markdown
+          onExportMarkdown?.(message);
+          break;
+        case 'export_with_reasoning':
+          // info 导出单条消息为 Markdown（含思维链）
+          onExportMarkdownWithReasoning?.(message);
+          break;
         default:
           // info 非内置 key — 路由到自定义操作回调
           contextActions.onCustomAction?.(info.key, message);
           break;
       }
     },
-    [message, contextActions],
+    [message, contextActions, onExportMarkdown, onExportMarkdownWithReasoning],
   );
 
   return (

@@ -211,7 +211,7 @@ export const WnTerminal = () => {
             <WinContentWrapper
               action={wnapp.action as string}
               className="windowScreen relative"
-              customRef={contentAreaRef as React.LegacyRef<HTMLDivElement>}
+              customRef={contentAreaRef as React.Ref<HTMLDivElement>}
             >
               {!wnapp.hide &&
                 terminalList.map((item) => {

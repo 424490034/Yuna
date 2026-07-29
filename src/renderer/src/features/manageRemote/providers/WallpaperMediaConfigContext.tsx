@@ -151,11 +151,11 @@ export const WallpaperMediaConfigProvider = ({
   >([]);
 
   // info 音频播放器引用
-  const audioRef = useRef<AudioPlayerInstance | undefined>();
+  const audioRef = useRef<AudioPlayerInstance | undefined>(undefined);
   // info 当前壁纸ID引用
-  const wallpaperNowRef = useRef<number | undefined>();
+  const wallpaperNowRef = useRef<number | undefined>(undefined);
   // info 壁纸数据引用
-  const wallpaperDataRef = useRef<DesktopWallpaperModel | undefined>();
+  const wallpaperDataRef = useRef<DesktopWallpaperModel | undefined>(undefined);
   // info 视频容器引用
   const videoRef = useRef<HTMLDivElement | null>(null);
   // info 视频元素引用

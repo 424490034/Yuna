@@ -2,7 +2,7 @@
 // info 仅注入 Edge 特有：元素选择、整页分析、Skills、Edge 快捷操作
 // info 消息展示、审批、思考、模型选择等全部由 UnifiedAiChatPanel 统一处理
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, type JSX } from 'react';
 import { DownOutlined } from '@ant-design/icons';
 import type { FileUIPart } from '../../../../components/ai/shared/Messages/Inputbar/types';
 import {

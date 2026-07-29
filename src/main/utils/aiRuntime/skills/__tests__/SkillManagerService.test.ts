@@ -13,6 +13,10 @@ jest.mock('../../../logger', () => ({
   },
 }));
 
+jest.mock('../../../openclaw/utils/paths', () => ({
+  getOpenClawResolvedDir: jest.fn().mockReturnValue('/tmp/openclaw'),
+}));
+
 jest.mock('../../../nodeServer/store/ai/skillManager', () => ({
   SkillManagerStore: {
     getAllPreferences: jest.fn(),

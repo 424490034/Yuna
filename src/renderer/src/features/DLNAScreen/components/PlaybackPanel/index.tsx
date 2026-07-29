@@ -57,7 +57,7 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
   disabled,
 }) => {
   /* 音量防抖定时器 */
-  const volumeTimerRef = useRef<ReturnType<typeof setTimeout>>();
+  const volumeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   /* 播放列表是否可用 */
   const hasPlaylist = useMemo(() => playlistStatus?.hasPlaylist ?? false, [playlistStatus]);

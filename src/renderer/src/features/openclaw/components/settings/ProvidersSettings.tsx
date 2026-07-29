@@ -905,7 +905,13 @@ function ProviderCard({
                       typeInfo?.modelIdPlaceholder || 'provider/model-id'
                     }
                     className={currentInputClasses}
+                    disabled={isEditing}
                   />
+                  {isEditing && (
+                    <p className="text-xs text-muted-foreground mt-1">
+                      编辑模式下无法修改模型 ID，如需更换请删除后重新创建
+                    </p>
+                  )}
                 </div>
               )}
               {codePlanPreset && (

@@ -2,7 +2,7 @@
 // info 外部 Props 与旧 AiChatPanelProps 兼容，内部使用 Messages + Inputbar + Context 体系
 // info 操作回调通过 XBubbleFooterActionContext 传递，在 V2ChatContent 层将 V2ChatOverrides 映射为 XBubbleFooterActions
 
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, type JSX } from 'react';
 import styled from 'styled-components';
 import { Messages } from '../Messages';
 import { Inputbar } from '../Messages/Inputbar';

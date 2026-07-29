@@ -7,7 +7,7 @@
  *   由 useV2RenderingPipeline 消费，将翻译内容合并为 data-translation parts。
  */
 
-import { createContext, useContext, useState, useMemo, useCallback } from 'react';
+import { createContext, useContext, useState, useMemo, useCallback, type JSX } from 'react';
 import type { ReactNode } from 'react';
 
 // info 翻译内容

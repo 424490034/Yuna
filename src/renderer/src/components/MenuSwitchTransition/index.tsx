@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { type JSX } from 'react';
 import { CSSTransition, SwitchTransition } from 'react-transition-group';
 
 type MenuSwitchTransitionProps<T, R> = {

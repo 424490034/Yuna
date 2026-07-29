@@ -9,7 +9,7 @@ export interface SizeProps {
 export default memo(function ScreenshotsSize({
 	value,
 	onChange,
-}: SizeProps): ReactElement {
+}: SizeProps): ReactElement<any> {
 	const sizes = [3, 6, 9];
 
 	const handleSizeChange = useCallback((size: number) => {

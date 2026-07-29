@@ -76,7 +76,7 @@ export const EnhancedWindow = ({ appId, children }: EnhancedWindowProps) => {
       exit={{ scale: 0.7, opacity: 0, y: 100 }}
       transition={{
         duration: 0.4,
-        ease: [0.32, 0.72, 0, 1],
+        ease: [0.32, 0.72, 0, 1] as const,
       }}
       className="fixed inset-8 rounded-2xl shadow-2xl overflow-hidden"
       style={{

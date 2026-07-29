@@ -43,7 +43,7 @@ export interface RectangleEditData {
   y2: number
 }
 
-export default function Rectangle (): ReactElement {
+export default function Rectangle (): ReactElement<any> {
   const lang = useLang()
   const [history, historyDispatcher] = useHistory()
   const [operation, operationDispatcher] = useOperation()

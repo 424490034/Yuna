@@ -51,7 +51,7 @@ const formatDate = (isoString: string): string => {
 };
 
 /** 文件类型对应的彩色图标 */
-const FILE_TYPE_COLORED_ICON: Record<string, React.ReactElement> = {
+const FILE_TYPE_COLORED_ICON: Record<string, React.ReactElement<any>> = {
   directory: <FolderFilled style={{ color: '#f5c53f', fontSize: 18 }} />,
   image: <FileImageFilled style={{ color: '#4CAF50', fontSize: 18 }} />,
   video: <PlayCircleFilled style={{ color: '#F44336', fontSize: 18 }} />,

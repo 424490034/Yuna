@@ -11,6 +11,7 @@ import {
   renameSession as AISessionsRenameFunc,
   clearSession as AISessionsClearFunc,
   clearAllSessions as AISessionsClearAllFunc,
+  getSessionTraceId as AISessionsGetTraceIdFunc,
 } from '../../server/ai/sessions';
 
 import * as AIMediaImageFunc from '../../server/ai/media/image';
@@ -150,6 +151,7 @@ export default {
   [NodeIPCServerUrl.AISessionsRename]: AISessionsRenameFunc,
   [NodeIPCServerUrl.AISessionsClear]: AISessionsClearFunc,
   [NodeIPCServerUrl.AISessionsClearAll]: AISessionsClearAllFunc,
+  [NodeIPCServerUrl.AISessionsGetTraceId]: AISessionsGetTraceIdFunc,
 
   [NodeIPCServerUrl.AIMediaImageActiveKeyGet]: AIMediaImageFunc.activeKeyGet,
   [NodeIPCServerUrl.AIMediaImageActiveKeySet]: AIMediaImageFunc.activeKeySet,

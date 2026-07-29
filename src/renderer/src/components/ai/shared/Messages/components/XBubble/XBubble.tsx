@@ -36,6 +36,8 @@ export const XBubble: React.FC<XBubbleProps> = ({
   extraActions,
   onNewBranch,
   showPlaceholder,
+  onExportMarkdown,
+  onExportMarkdownWithReasoning,
 }) => {
   // info 是否为用户消息
   const isUser = message.role === 'user';
@@ -152,9 +154,11 @@ export const XBubble: React.FC<XBubbleProps> = ({
         isLastAssistant={isLastAssistant}
         extraActions={extraActions}
         onNewBranch={onNewBranch}
+        onExportMarkdown={onExportMarkdown}
+        onExportMarkdownWithReasoning={onExportMarkdownWithReasoning}
       />
     );
-  }, [isUser, isLastAssistant, message, extraActions, onNewBranch]);
+  }, [isUser, isLastAssistant, message, extraActions, onNewBranch, onExportMarkdown, onExportMarkdownWithReasoning]);
 
   // info aria-label 生成 - 用户/助手消息区分
   const ariaLabel = isUser ? '用户消息' : 'AI 助手消息';

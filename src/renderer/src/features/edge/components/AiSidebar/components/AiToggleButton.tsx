@@ -1,5 +1,7 @@
 import { AiFloatingButton } from '../../../../../components/ai/shared';
 
+import type { JSX } from "react";
+
 // info AiToggleButton Props
 interface AiToggleButtonProps {
   // info 面板是否展开

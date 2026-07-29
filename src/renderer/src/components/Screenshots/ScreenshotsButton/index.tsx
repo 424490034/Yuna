@@ -26,7 +26,7 @@ export default memo(function ScreenshotsButton({
   option,
   onClick,
   children,
-}: ScreenshotsButtonProps): ReactElement {
+}: ScreenshotsButtonProps): ReactElement<any> {
   const onButtonClick = useCallback(
     (e: PointerEvent<HTMLDivElement>) => {
       if (disabled || !onClick) {

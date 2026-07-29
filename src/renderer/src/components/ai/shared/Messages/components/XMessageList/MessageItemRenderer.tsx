@@ -170,6 +170,8 @@ export const MessageItemRenderer: React.FC<MessageItemRendererProps> = ({
         isLastAssistant={isLastAssistant}
         extraActions={extraActions}
         showPlaceholder={showPlaceholder}
+        onExportMarkdown={handleExportMarkdown}
+        onExportMarkdownWithReasoning={handleExportMarkdownWithReasoning}
       />
     );
   }, [

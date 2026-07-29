@@ -14,7 +14,7 @@ type TaskbarDefIcon = DefIcon & { task?: boolean };
 type TaskbarDefState = { [name: string]: TaskbarDefIcon } & { hz: number };
 
 /** 任务栏组件 */
-const Taskbar = (): React.ReactElement => {
+const Taskbar = (): React.ReactElement<any> => {
   /** 获取任务栏状态 */
   const tasks = useSelector((state: AllReducers) => state.taskbar);
   /** 获取应用状态并标记任务栏中的应用 */

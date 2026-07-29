@@ -94,7 +94,7 @@ export type RemoteDataState = {
   volume?: number;
   uploadState: UploadState;
   activeDrawer?: RemoteDrawerType;
-  fileInputRef: RefObject<HTMLInputElement>;
+  fileInputRef: RefObject<HTMLInputElement | null>;
   deviceLoading: boolean;
   queryUploadsLoading: boolean;
   remoteConfig?: RemoteConfig;
@@ -147,7 +147,7 @@ export type RemoteActionsParams = Pick<
   ensureSessionFresh: () => Promise<string | undefined>;
   handleSessionInvalid: (prompt?: string) => void;
   selectedDeviceLocation?: string;
-  fileInputRef: RefObject<HTMLInputElement>;
+  fileInputRef: RefObject<HTMLInputElement | null>;
   sharedFolders: SharedFolderInfo[];
   sharedFiles: SharedFileItem[];
   sharedCurrentPath: string;

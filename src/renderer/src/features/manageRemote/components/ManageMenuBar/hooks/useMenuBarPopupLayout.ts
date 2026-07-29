@@ -10,7 +10,7 @@ type MenuBarPopupLayout = {
   initial: { opacity: number; scale: number; x?: number; y?: number };
   animate: { opacity: number; scale: number; x?: number; y?: number };
   exit: { opacity: number; scale: number; x?: number; y?: number };
-  transition: { duration: number; ease: number[] };
+  transition: { duration: number; ease: readonly [number, number, number, number] };
   updateAnchorRect: () => void;
 };
 
@@ -24,7 +24,7 @@ const POPUP_BOTTOM_GAP = 40;
 // info 菜单栏弹出层布局计算钩子
 export const useMenuBarPopupLayout = (
   position: MenuBarPosition,
-  anchorRef?: RefObject<HTMLElement>,
+  anchorRef?: RefObject<HTMLElement | null>,
 ): MenuBarPopupLayout => {
   // info 锚点元素位置信息
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null);
@@ -54,7 +54,7 @@ export const useMenuBarPopupLayout = (
         exit: { opacity: 0, scale: 0.9, x: -10 },
         transition: {
           duration: 0.2,
-          ease: [0.32, 0.72, 0, 1],
+          ease: [0.32, 0.72, 0, 1] as const,
         },
         updateAnchorRect,
       };
@@ -77,7 +77,7 @@ export const useMenuBarPopupLayout = (
         exit: { opacity: 0, scale: 0.9, x: 10 },
         transition: {
           duration: 0.2,
-          ease: [0.32, 0.72, 0, 1],
+          ease: [0.32, 0.72, 0, 1] as const,
         },
         updateAnchorRect,
       };
@@ -97,7 +97,7 @@ export const useMenuBarPopupLayout = (
         exit: { opacity: 0, scale: 0.9, y: 10 },
         transition: {
           duration: 0.2,
-          ease: [0.32, 0.72, 0, 1],
+          ease: [0.32, 0.72, 0, 1] as const,
         },
         updateAnchorRect,
       };
@@ -116,7 +116,7 @@ export const useMenuBarPopupLayout = (
       exit: { opacity: 0, scale: 0.9, y: -10 },
       transition: {
         duration: 0.2,
-        ease: [0.32, 0.72, 0, 1],
+        ease: [0.32, 0.72, 0, 1] as const,
       },
       updateAnchorRect,
     };

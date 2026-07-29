@@ -46,7 +46,7 @@ export const DockItem = ({
     transition: {
       duration: isClicked ? 0.6 : 0.2,
       times: isClicked ? [0, 0.5, 1] : undefined,
-      ease: isClicked ? 'easeOut' : 'easeOut',
+      ease: isClicked ? 'easeOut' as const : 'easeOut' as const,
     },
   };
 

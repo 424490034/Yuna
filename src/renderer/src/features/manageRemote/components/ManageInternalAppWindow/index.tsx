@@ -323,7 +323,7 @@ export const ManageInternalAppWindow = ({
           y: originY,
           scale: originScale,
           borderRadius: 36,
-          transition: { duration: 0.18, ease: [0.22, 1, 0.36, 1] },
+          transition: { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const },
         },
       },
     };

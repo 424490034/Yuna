@@ -16,7 +16,7 @@ export interface XBubbleExtraAction {
 }
 
 // info XBubble 组件 Props
-// info 所有操作回调通过 XBubbleFooterActionContext 获取，不在此处定义
+// info 操作回调通过 XBubbleFooterActionContext 获取，不在此处定义
 export interface XBubbleProps {
   // info 消息数据
   message: YuanUIMessage;
@@ -30,4 +30,8 @@ export interface XBubbleProps {
   onNewBranch?: (message: YuanUIMessage) => void;
   // info 是否显示骨架屏占位块（流式无内容时在 BubbleContent 内部渲染）
   showPlaceholder?: boolean;
+  /** 导出单条消息为 Markdown */
+  onExportMarkdown?: (message: YuanUIMessage) => void;
+  /** 导出单条消息为 Markdown（含思维链） */
+  onExportMarkdownWithReasoning?: (message: YuanUIMessage) => void;
 }

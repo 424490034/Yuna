@@ -1,6 +1,8 @@
 import { Tooltip } from 'antd';
 import { Badge, ButtonWrapper, IconText } from './styles';
 
+import type { JSX } from "react";
+
 // info AI 浮动按钮 Props
 interface AiFloatingButtonProps {
   // info 是否激活态（面板展开时 true）

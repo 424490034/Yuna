@@ -1,5 +1,5 @@
 import * as R from 'ramda';
-import React from 'react';
+import React, { type JSX } from 'react';
 import { Route } from 'react-router-dom';
 import { Menu } from '../consts/menu';
 

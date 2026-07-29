@@ -92,7 +92,7 @@ export const useDLNASession = (): DLNADeviceSession & {
   const [playlistStatus, setPlaylistStatus] = useState<PlaylistStatusSnapshot>();
 
   /* 刷新会话函数引用（供 useEffect 安全调用） */
-  const refreshSessionRef = useRef<() => Promise<void>>();
+  const refreshSessionRef = useRef<() => Promise<void>>(undefined);
 
   /* 刷新设备会话：并行获取播放状态、音量、播放列表状态 */
   const refreshDeviceSession = useCallback(async (deviceLocation?: string, device?: DLNADevice) => {

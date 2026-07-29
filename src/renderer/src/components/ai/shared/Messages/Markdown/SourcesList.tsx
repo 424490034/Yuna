@@ -1,6 +1,6 @@
 // info SourcesList — 引用来源列表组件
 // info 处理 ```sources 代码块，将 JSON 数组格式的引用来源渲染为卡片列表
-import React, { useMemo } from 'react';
+import React, { useMemo, type JSX } from 'react';
 import styled from 'styled-components';
 import { FontSize } from '../../../../../styles/FontSize';
 // info 圆角设计 token

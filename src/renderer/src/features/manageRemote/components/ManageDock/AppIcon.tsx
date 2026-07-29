@@ -107,7 +107,7 @@ export const AppIcon = ({
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0, opacity: 0 }}
             transition={{
-              type: 'spring',
+              type: 'spring' as const,
               stiffness: 500,
               damping: 30,
               mass: 0.5,

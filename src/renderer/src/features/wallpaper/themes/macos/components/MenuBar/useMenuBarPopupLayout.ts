@@ -1,4 +1,5 @@
 import { CSSProperties, RefObject, useMemo, useState } from 'react';
+import type { Easing } from 'framer-motion';
 import { MenuBarPosition } from '../../consts/menuBar';
 import { useDockMetrics } from '../../providers';
 
@@ -9,7 +10,7 @@ type MenuBarPopupLayout = {
   initial: { opacity: number; scale: number; x?: number; y?: number };
   animate: { opacity: number; scale: number; x?: number; y?: number };
   exit: { opacity: number; scale: number; x?: number; y?: number };
-  transition: { duration: number; ease: number[] };
+  transition: { duration: number; ease: Easing };
   updateAnchorRect: () => void;
 };
 
@@ -19,7 +20,7 @@ const POPUP_BOTTOM_GAP = 40;
 
 export const useMenuBarPopupLayout = (
   position: MenuBarPosition,
-  anchorRef?: RefObject<HTMLElement>,
+  anchorRef?: RefObject<HTMLElement | null>,
 ): MenuBarPopupLayout => {
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null);
   const { bottom: taskbarBottom } = useDockMetrics();
@@ -45,7 +46,7 @@ export const useMenuBarPopupLayout = (
         exit: { opacity: 0, scale: 0.9, x: -10 },
         transition: {
           duration: 0.2,
-          ease: [0.32, 0.72, 0, 1],
+          ease: [0.32, 0.72, 0, 1] as const,
         },
         updateAnchorRect,
       };
@@ -67,7 +68,7 @@ export const useMenuBarPopupLayout = (
         exit: { opacity: 0, scale: 0.9, x: 10 },
         transition: {
           duration: 0.2,
-          ease: [0.32, 0.72, 0, 1],
+          ease: [0.32, 0.72, 0, 1] as const,
         },
         updateAnchorRect,
       };
@@ -86,12 +87,13 @@ export const useMenuBarPopupLayout = (
         exit: { opacity: 0, scale: 0.9, y: 10 },
         transition: {
           duration: 0.2,
-          ease: [0.32, 0.72, 0, 1],
+          ease: [0.32, 0.72, 0, 1] as const,
         },
         updateAnchorRect,
       };
     }
 
+    // info 顶部菜单栏布局（默认）
     return {
       overlayClassName: 'fixed inset-0 z-[70]',
       popupClassName: 'fixed z-[80]',
@@ -104,7 +106,7 @@ export const useMenuBarPopupLayout = (
       exit: { opacity: 0, scale: 0.9, y: -10 },
       transition: {
         duration: 0.2,
-        ease: [0.32, 0.72, 0, 1],
+        ease: [0.32, 0.72, 0, 1] as const,
       },
       updateAnchorRect,
     };

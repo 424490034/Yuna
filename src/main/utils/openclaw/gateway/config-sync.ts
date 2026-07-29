@@ -922,7 +922,6 @@ export async function prepareGatewayLaunchContext(
     ...proxyEnv,
     OPENCLAW_GATEWAY_TOKEN: appSettings.gatewayToken,
     OPENCLAW_SKIP_CHANNELS: skipChannels ? '1' : '',
-    CLAWDBOT_SKIP_CHANNELS: skipChannels ? '1' : '',
     OPENCLAW_NO_RESPAWN: '1',
     // 关闭 OpenClaw 的交互式 shell 环境快照。Gateway 作为 Electron utilityProcess 运行时，
     // process.execPath 是 Electron 二进制，OpenClaw 会在 sanitized login shell 中通过
