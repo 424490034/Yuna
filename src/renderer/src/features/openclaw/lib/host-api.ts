@@ -12,6 +12,7 @@ import type {
   AcpTraceSnapshot,
   AttachmentAccessError,
   AttachmentFileRef,
+  AttachmentOpenHandler,
   AttachmentReadError,
   AttachmentRemoteRef,
   AttachmentSourceRef,
@@ -19,15 +20,22 @@ import type {
   MediaThumbnailEntry,
   MediaThumbnailResult,
   OpenAttachmentResult,
+  OpenWorkspaceWithPayload,
   ReadAttachmentBinaryPayload,
   ReadAttachmentBinaryResult,
   ReadAttachmentTextResult,
+  ReadBinaryFileResult,
+  ReadTextFileResult,
   ResolveAttachmentPayload,
   ResolveAttachmentResult,
   SaveImagePayload,
   SessionHistoryPayload,
   SessionHistoryResult,
+  StatFileResult,
   WorkspaceContextInput,
+  WorkspaceFileRef,
+  WorkspaceNativeFileResult,
+  WorkspaceOpenHandlersResult,
 } from '../../../../../main/utils/openclaw/shared/host-api/contract';
 
 // Re-export the types so consumers can import them from host-api as in ClawX.
@@ -43,20 +51,29 @@ export type {
   AcpTraceSnapshot,
   AttachmentAccessError,
   AttachmentFileRef,
+  AttachmentOpenHandler,
   AttachmentReadError,
   AttachmentRemoteRef,
   AttachmentSourceRef,
   MediaThumbnailEntry,
   MediaThumbnailResult,
   OpenAttachmentResult,
+  OpenWorkspaceWithPayload,
   ReadAttachmentBinaryPayload,
   ReadAttachmentBinaryResult,
   ReadAttachmentTextResult,
+  ReadBinaryFileResult,
+  ReadTextFileResult,
   ResolveAttachmentPayload,
   ResolveAttachmentResult,
   SaveImagePayload,
   SessionHistoryPayload,
   SessionHistoryResult,
+  StatFileResult,
+  WorkspaceContextInput,
+  WorkspaceFileRef,
+  WorkspaceNativeFileResult,
+  WorkspaceOpenHandlersResult,
 };
 
 const HOST_API_PORT = 3210;
@@ -355,12 +372,22 @@ export const hostApi = {
       postIpcHttp<SessionHistoryResult>('/openclaw/sessions/history', input),
     turnTimings: (input: {
       sessionKey: string;
-    }): Promise<{ timings: Array<{
+      limit?: number;
+    }): Promise<{ success?: boolean; timings: Array<{
       normalizedUserText: string;
       userOccurrenceFromTail: number;
       durationMs: number;
     }> }> =>
       postIpcHttp('/openclaw/sessions/turnTimings', input),
+    summaries: (input: {
+      sessionKeys: string[];
+    }): Promise<{ success: boolean; summaries: Array<{
+      sessionKey: string;
+      firstUserText: string | null;
+      lastTimestamp: number | null;
+      workspacePath: string | null;
+    }> }> =>
+      postIpcHttp('/openclaw/sessions/summaries', input),
   },
   media: {
     thumbnails: (input: {
@@ -394,6 +421,30 @@ export const hostApi = {
       error?: FilePreviewError;
     }> =>
       postIpcHttp('/openclaw/files/resolveWorkspaceContext', input),
+    readWorkspaceText: (
+      ref: WorkspaceFileRef,
+    ): Promise<ReadTextFileResult> =>
+      postIpcHttp<ReadTextFileResult>('/openclaw/files/readWorkspaceText', ref),
+    readWorkspaceBinary: (
+      input: WorkspaceFileRef & { maxBytes?: number },
+    ): Promise<ReadBinaryFileResult> =>
+      postIpcHttp<ReadBinaryFileResult>('/openclaw/files/readWorkspaceBinary', input),
+    statWorkspaceFile: (
+      ref: WorkspaceFileRef,
+    ): Promise<StatFileResult> =>
+      postIpcHttp<StatFileResult>('/openclaw/files/statWorkspaceFile', ref),
+    listWorkspaceOpenHandlers: (
+      ref: WorkspaceFileRef,
+    ): Promise<WorkspaceOpenHandlersResult> =>
+      postIpcHttp<WorkspaceOpenHandlersResult>('/openclaw/files/listWorkspaceOpenHandlers', ref),
+    openWorkspaceWith: (
+      payload: OpenWorkspaceWithPayload,
+    ): Promise<WorkspaceNativeFileResult> =>
+      postIpcHttp<WorkspaceNativeFileResult>('/openclaw/files/openWorkspaceWith', payload),
+    revealWorkspaceFile: (
+      ref: WorkspaceFileRef,
+    ): Promise<WorkspaceNativeFileResult> =>
+      postIpcHttp<WorkspaceNativeFileResult>('/openclaw/files/revealWorkspaceFile', ref),
     resolveAttachment: (
       input: ResolveAttachmentPayload,
     ): Promise<ResolveAttachmentResult> =>
@@ -413,12 +464,24 @@ export const hostApi = {
     },
     openAttachment: (ref: AttachmentSourceRef): Promise<OpenAttachmentResult> =>
       postIpcHttp<OpenAttachmentResult>('/openclaw/files/openAttachment', ref),
-    openWith: (filePath: string, _handlerId: string) =>
-      postIpcHttp<{ success: boolean }>('/openclaw/files/openWith', { filePath }),
-    listOpenHandlers: (filePath: string) =>
-      postIpcHttp<Array<{ id: string; name: string }>>('/openclaw/files/listOpenHandlers', { filePath }),
-    revealInFolder: (filePath: string) =>
-      postIpcHttp<{ success: boolean }>('/openclaw/files/revealInFolder', { filePath }),
+    openWith: (filePath: string | AttachmentFileRef, _handlerId?: string) => {
+      if (typeof filePath === 'string') {
+        return postIpcHttp<{ ok: boolean; error?: string }>('/openclaw/files/openWith', { filePath, handlerId: _handlerId });
+      }
+      return postIpcHttp<{ ok: boolean; error?: string }>('/openclaw/files/openWith', { ref: filePath, handlerId: _handlerId });
+    },
+    listOpenHandlers: (filePath: string | AttachmentFileRef) => {
+      if (typeof filePath === 'string') {
+        return postIpcHttp<{ ok: boolean; handlers: Array<{ id: string; name: string }> }>('/openclaw/files/listOpenHandlers', { filePath });
+      }
+      return postIpcHttp<{ ok: boolean; handlers: Array<{ id: string; name: string }> }>('/openclaw/files/listOpenHandlers', { ref: filePath });
+    },
+    revealInFolder: (filePath: string | AttachmentFileRef) => {
+      if (typeof filePath === 'string') {
+        return postIpcHttp<{ ok: boolean; error?: string }>('/openclaw/files/revealInFolder', { filePath });
+      }
+      return postIpcHttp<{ ok: boolean; error?: string }>('/openclaw/files/revealInFolder', { ref: filePath });
+    },
   },
   webBrowser: {
     navigate: (tabId: string, url: string) =>

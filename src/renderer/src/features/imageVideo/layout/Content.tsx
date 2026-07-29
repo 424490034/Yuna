@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react';
-import { CSSTransition, SwitchTransition } from 'react-transition-group';
 import { useResizeDetector } from 'react-resize-detector';
 import styled from 'styled-components';
 import { WinContentWrapper } from '../../../components/winContentWrapper';
 import { WindowWrapperConfigProvider } from '../../../providers/windowWrapperConfig';
+import { SwitchTransition } from '../../../components/SwitchTransition';
 import { useImageVideoTabConfigContext } from '../providers/useImageVideoTabConfig';
 import { ImageAndVideoTabPages } from '../pages';
 import { ImageAndVideoAction } from './Action';
@@ -40,25 +40,10 @@ export const Content = ({ action }: ContentProps) => {
           width={width}
           height={height}
         >
-          <SwitchTransition>
-            <CSSTransition
-              key={imageVideoTabKey}
-              timeout={200}
-              classNames={{
-                enter: 'global-fade-enter',
-                enterActive: 'global-fade-enter-active',
-                enterDone: 'global-fade-enter-done',
-                exit: 'global-fade-exit',
-                exitActive: 'global-fade-exit-active',
-                exitDone: 'global-fade-exit-done',
-              }}
-              unmountOnExit
-              appear={false}
-            >
-              <BodyWrapper id="image-and-content-wrapper">
-                <Comp />
-              </BodyWrapper>
-            </CSSTransition>
+          <SwitchTransition statusKey={imageVideoTabKey} timeout={200}>
+            <BodyWrapper id="image-and-content-wrapper">
+              <Comp />
+            </BodyWrapper>
           </SwitchTransition>
         </WindowWrapperConfigProvider>
         <ImageAndVideoAction />

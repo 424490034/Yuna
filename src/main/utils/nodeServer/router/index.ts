@@ -97,26 +97,6 @@ import GatewayRouter from './ai/gateway';
 
 // info OpenClaw 模块子路由
 import OpenClawRouter from './openclaw/basics';
-// info Web Browser 路由 handler
-import {
-  handleWebBrowserNavigate,
-  handleWebBrowserClearCookies,
-  handleWebBrowserClearSiteData,
-  handleWebBrowserOpenExternal,
-} from '../server/web-browser-api';
-// info Files 路由 handler（Open-With）
-import {
-  handleListAttachmentOpenHandlers,
-  handleOpenAttachmentWith,
-  handleRevealAttachment,
-} from '../server/files';
-// info Sessions 路由 handler
-import { handleTurnTimings } from '../server/sessions';
-// info Settings 路由 handler
-import {
-  handleGetWorkspaceLabels,
-  handleSetWorkspaceLabel,
-} from '../server/settings';
 // info 群聊房间管理 - 子路由
 import { groupChatRoomRoutes } from './openclaw/groupChat/room';
 // info 群聊成员管理 - 子路由
@@ -577,20 +557,6 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...NotepadRouter,
   // info 翻译历史记录 - 子路由
   ...TranslateHistoryRouter,
-  // info Web Browser 路由
-  [NodeIPCServerUrl.OpenClawWebBrowserNavigate]: handleWebBrowserNavigate,
-  [NodeIPCServerUrl.OpenClawWebBrowserClearCookies]: handleWebBrowserClearCookies,
-  [NodeIPCServerUrl.OpenClawWebBrowserClearSiteData]: handleWebBrowserClearSiteData,
-  [NodeIPCServerUrl.OpenClawWebBrowserOpenExternal]: handleWebBrowserOpenExternal,
-  // info Files Open-With 路由
-  [NodeIPCServerUrl.OpenClawFilesListOpenHandlers]: handleListAttachmentOpenHandlers,
-  [NodeIPCServerUrl.OpenClawFilesOpenWith]: handleOpenAttachmentWith,
-  [NodeIPCServerUrl.OpenClawFilesRevealInFolder]: handleRevealAttachment,
-  // info Sessions 路由
-  [NodeIPCServerUrl.OpenClawSessionsTurnTimings]: handleTurnTimings,
-  // info Settings 路由
-  [NodeIPCServerUrl.OpenClawSettingsWorkspaceLabels]: handleGetWorkspaceLabels,
-  [NodeIPCServerUrl.OpenClawSettingsSetWorkspaceLabel]: handleSetWorkspaceLabel,
   [NodeIPCServerUrl.Message]: MessageFunc,
 };
 

@@ -129,6 +129,7 @@ export type ResourceListActionMap = {
   setSort: (sortId: string | null) => void;
   setActiveItem: (id: string | null) => void;
   selectItem: (id: string) => void;
+  selectGroupHeaderItem: (id: string) => void;
   startRename: (id: string) => void;
   commitRename: (id: string, name: string) => void;
   cancelRename: () => void;
@@ -270,6 +271,7 @@ export type ResourceListRowStateSnapshot = {
 // info 分组级状态快照
 export type ResourceListGroupStateSnapshot = {
   collapsed: boolean;
+  selected: boolean;
   hasMore: boolean;
   canCollapseToDefault: boolean;
   visibleCount: number;

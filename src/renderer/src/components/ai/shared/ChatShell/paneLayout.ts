@@ -3,7 +3,7 @@
 // info 左侧会话列表宽度约束
 export const SIDEBAR_PANE_MIN_WIDTH = 200;
 export const SIDEBAR_PANE_MAX_WIDTH = 360;
-export const SIDEBAR_PANE_DEFAULT_WIDTH = 260;
+export const SIDEBAR_PANE_DEFAULT_WIDTH = 240;
 // info 左侧面板拖拽折叠阈值（向左拖超过此距离则折叠）
 export const SIDEBAR_PANE_COLLAPSE_DRAG_THRESHOLD = 180;
 

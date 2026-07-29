@@ -34,6 +34,8 @@ export function useResizeDrag(callbacks: ResizeDragCallbacks) {
   callbacksRef.current = callbacks;
 
   // info 移除所有 document 级监听并恢复 body 样式（无依赖，避免循环引用）
+  // info onMouseMove/onMouseUp/onVisibilityChange 为函数声明，存在提升（hoisting），运行时总是可访问
+  /* eslint-disable react-hooks/exhaustive-deps */
   const removeListeners = useCallback(() => {
     document.removeEventListener('mousemove', onMouseMove);
     document.removeEventListener('mouseup', onMouseUp);
@@ -43,6 +45,7 @@ export function useResizeDrag(callbacks: ResizeDragCallbacks) {
     document.body.style.cursor = '';
     document.body.style.userSelect = '';
   }, []);
+  /* eslint-enable react-hooks/exhaustive-deps */
 
   // info mousemove 处理（命名函数，保持引用稳定）
   function onMouseMove(e: MouseEvent) {

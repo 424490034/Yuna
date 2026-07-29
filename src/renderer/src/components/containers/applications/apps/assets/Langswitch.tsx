@@ -2,7 +2,7 @@ import React from 'react';
 import i18next from 'i18next';
 
 /** 语言切换组件 */
-const LangSwitch = (): React.ReactElement<any> => {
+const LangSwitch = (): React.ReactElement => {
   return (
     <div className="langSwitcher">
       <select

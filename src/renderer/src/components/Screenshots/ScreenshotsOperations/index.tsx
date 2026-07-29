@@ -17,6 +17,7 @@ export const ScreenshotsOperationsCtx = React.createContext<Bounds | null>(
 	null,
 );
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default memo(function ScreenshotsOperations(): ReactElement<any> | null {
 	const { width, height } = useStore();
 	const [bounds] = useBounds();

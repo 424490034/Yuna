@@ -144,7 +144,7 @@ interface LazyComponentProps {
 }
 
 /** Icon组件 - 渲染各类图标（图片/FontAwesome/SVG） */
-export const Icon = (props: IconProps): React.ReactElement<any> => {
+export const Icon = (props: IconProps): React.ReactElement => {
   /** Redux dispatch */
   const dispatch = useDispatch();
 
@@ -219,7 +219,7 @@ export const Icon = (props: IconProps): React.ReactElement<any> => {
     /** 自定义SVG图标组件 */
     const CustomIcon = AllIcons[props.icon as keyof typeof AllIcons] as (
       props: React.SVGProps<SVGSVGElement>,
-    ) => React.ReactElement<any>;
+    ) => React.ReactElement;
     return (
       <div
         className={`uicon prtclk ${props.className || ''}`}
@@ -311,7 +311,7 @@ export const Icon = (props: IconProps): React.ReactElement<any> => {
 };
 
 /** Image组件 - 渲染图片，支持懒加载和背景图模式 */
-export const Image = (props: ImageProps): React.ReactElement<any> => {
+export const Image = (props: ImageProps): React.ReactElement => {
   /** Redux dispatch */
   const dispatch = useDispatch();
 
@@ -386,7 +386,7 @@ export const Image = (props: ImageProps): React.ReactElement<any> => {
 /** SnapScreen组件 - 窗口快照布局选择器 */
 export const SnapScreen = (
   props: SnapScreenProps,
-): React.ReactElement<any> | null => {
+): React.ReactElement | null => {
   /** Redux dispatch */
   const dispatch = useDispatch();
   /** 延迟关闭状态 */
@@ -449,7 +449,7 @@ export const SnapScreen = (
 };
 
 /** ToolBar组件 - 窗口工具栏，支持拖拽移动和调整大小 */
-export const ToolBar = (props: ToolBarProps): React.ReactElement<any> => {
+export const ToolBar = (props: ToolBarProps): React.ReactElement => {
   /** Redux dispatch */
   const dispatch = useDispatch();
   /** 快照屏幕显示状态 */
@@ -724,7 +724,7 @@ export const ToolBar = (props: ToolBarProps): React.ReactElement<any> => {
 export const LazyComponent = ({
   show,
   children,
-}: LazyComponentProps): React.ReactElement<any> | null => {
+}: LazyComponentProps): React.ReactElement | null => {
   /** 是否已加载 */
   const [loaded, setLoad] = useState(false);
 

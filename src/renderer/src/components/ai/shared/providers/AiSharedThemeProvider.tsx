@@ -6,11 +6,13 @@ import React, {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from 'react';
 import { Theme, ThemeClassNameHandout } from '../../../../consts/theme';
+import { useOpenClawThemeContext } from '../../../../features/openclaw/providers/OpenClawThemeProvider';
 
 // info 局部主题上下文类型
 type AiSharedThemeContextType = {
@@ -26,7 +28,7 @@ type AiSharedThemeContextType = {
 type AiSharedThemeProviderProps = {
   // info 被 Provider 包裹的子节点
   children: ReactNode;
-  // info 初始主题，默认浅色
+  // info 初始主题，默认跟随全局
   initialTheme?: Theme;
 };
 
@@ -40,12 +42,29 @@ const AiSharedThemeContext = createContext<AiSharedThemeContextType>(
   InitialAiSharedThemeContext,
 );
 
+/**
+ * 将全局 effectiveTheme 映射到 AI shared Theme 枚举。
+ */
+function globalThemeToAiTheme(globalTheme: 'light' | 'dark'): Theme {
+  return globalTheme === 'dark' ? Theme.Dark : Theme.White;
+}
+
 // info AI shared 局部主题 Provider
+// info 现在与全局 OpenClaw 主题保持同步，确保 ChatShell 左右面板和中间聊天区一致
 export const AiSharedThemeProvider: React.FC<AiSharedThemeProviderProps> = ({
   children,
-  initialTheme = Theme.White,
 }) => {
-  const [theme, setTheme] = useState<Theme>(initialTheme);
+  const { effectiveTheme } = useOpenClawThemeContext();
+
+  // info 初始主题跟随全局
+  const [theme, setTheme] = useState<Theme>(() =>
+    globalThemeToAiTheme(effectiveTheme),
+  );
+
+  // info 全局主题变化时同步局部主题
+  useEffect(() => {
+    setTheme(globalThemeToAiTheme(effectiveTheme));
+  }, [effectiveTheme]);
 
   // info 切换主题：深色 ↔ 浅色
   const updateTheme = useCallback(() => {

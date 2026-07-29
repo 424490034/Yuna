@@ -16,6 +16,7 @@ type RowRecord = {
 // info 分组状态记录 - 内部存储结构
 type GroupRecord = {
   collapsed: boolean;
+  selected: boolean;
   hasMore: boolean;
   canCollapseToDefault: boolean;
   visibleCount: number;
@@ -34,6 +35,7 @@ const DEFAULT_ROW_RECORD: RowRecord = {
 // info 默认分组状态
 const DEFAULT_GROUP_RECORD: GroupRecord = {
   collapsed: false,
+  selected: false,
   hasMore: false,
   canCollapseToDefault: false,
   visibleCount: 0,
@@ -52,6 +54,7 @@ const DEFAULT_ROW_SNAPSHOT: ResourceListRowStateSnapshot = {
 // info 默认分组快照 - 状态缺失时返回该常量保证引用稳定
 const DEFAULT_GROUP_SNAPSHOT: ResourceListGroupStateSnapshot = {
   collapsed: false,
+  selected: false,
   hasMore: false,
   canCollapseToDefault: false,
   visibleCount: 0,
@@ -202,6 +205,7 @@ export class ResourceListUiService {
     const snapshot: ResourceListGroupStateSnapshot = record
       ? {
           collapsed: record.collapsed,
+          selected: record.selected,
           hasMore: record.hasMore,
           canCollapseToDefault: record.canCollapseToDefault,
           visibleCount: record.visibleCount,
@@ -374,6 +378,37 @@ export class ResourceListUiService {
   }
 
   /**
+   * info 设置选中分组 - 通知前后两个分组的监听器
+   * @param groupId 新选中分组 ID，null 表示取消选中
+   */
+  setSelectedGroupId(groupId: string | null): void {
+    // info 查找当前选中分组以通知旧值
+    let previousSelectedId: string | null = null;
+
+    for (const [id, record] of this.groupRecords) {
+      if (record.selected) {
+        previousSelectedId = id;
+        break;
+      }
+    }
+
+    // info 无变化时直接返回
+    if (previousSelectedId === groupId) {
+      return;
+    }
+
+    // info 更新旧选中分组状态
+    if (previousSelectedId !== null) {
+      this.setGroupRecord(previousSelectedId, { selected: false });
+    }
+
+    // info 更新新选中分组状态
+    if (groupId !== null) {
+      this.setGroupRecord(groupId, { selected: true });
+    }
+  }
+
+  /**
    * info 设置分组状态 - 合并更新并通知该分组监听器
    * @param groupId 目标分组 ID
    * @param record 待合并的状态片段
@@ -388,6 +423,7 @@ export class ResourceListUiService {
     // info 无变化时直接返回
     if (
       current.collapsed === next.collapsed &&
+      current.selected === next.selected &&
       current.hasMore === next.hasMore &&
       current.canCollapseToDefault === next.canCollapseToDefault &&
       current.visibleCount === next.visibleCount &&

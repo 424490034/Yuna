@@ -357,6 +357,7 @@ export function Inputbar(props: InputbarProps): JSX.Element {
       onSubmit,
       enableOcr,
       preprocessWithOcr,
+      permissionMode,
     ],
   );
 

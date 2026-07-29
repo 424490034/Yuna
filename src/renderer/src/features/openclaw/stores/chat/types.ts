@@ -42,7 +42,14 @@ export interface RawMessage {
 
 /** Content block inside a message */
 export interface ContentBlock {
-  type: 'text' | 'image' | 'thinking' | 'tool_use' | 'tool_result' | 'toolCall' | 'toolResult';
+  type:
+    | 'text'
+    | 'image'
+    | 'thinking'
+    | 'tool_use'
+    | 'tool_result'
+    | 'toolCall'
+    | 'toolResult';
   text?: string;
   thinking?: string;
   source?: { type: string; media_type?: string; data?: string; url?: string };
@@ -69,6 +76,7 @@ export interface ContentBlock {
 /** Session from sessions.list */
 export interface ChatSession {
   key: string;
+  sessionId?: string;
   label?: string;
   displayName?: string;
   derivedTitle?: string;
@@ -200,6 +208,12 @@ export interface ChatState {
   clearError: () => void;
   /** 关闭当前会话的 run 错误横幅，并记入 dismissedRunErrors 使同会话不再弹同一条 */
   dismissRunError: () => void;
+}
+
+/** 批量删除会话结果 */
+export interface DeleteSessionsResult {
+  deletedKeys: string[];
+  failedKeys: string[];
 }
 
 export const DEFAULT_CANONICAL_PREFIX = 'agent:main';

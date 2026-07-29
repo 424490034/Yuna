@@ -7,8 +7,8 @@ import type { AttachmentRenderPart } from '../../lib/acp/timeline-types';
 import { attachmentOpenMode } from '../../lib/file-preview-capabilities';
 import { basenameOf, extnameOf } from '../../lib/generated-files';
 import { hostApi } from '../../lib/host-api';
-import { cn } from '../../lib/utils';
 import { useArtifactPanelStore } from '../../stores/artifact-panel';
+import { AcpFileCard, type AcpFileTarget } from '../../components/AcpFileCard';
 
 type AttachmentTone = 'assistant' | 'user';
 
@@ -154,19 +154,20 @@ export function AcpAttachmentPart({ part, tone = 'assistant' }: { part: Attachme
     );
   }
 
+  /* 计算 openWith 目标（仅对可用的本地附件生效） */
+  const openWithTarget: AcpFileTarget | null =
+    part.access.status === 'available' && part.access.target.kind === 'local'
+      ? { kind: 'attachment', ref: part.access.target.ref }
+      : null;
+
   return (
-    <button
-      type="button"
-      disabled={disabled}
-      aria-label={ariaLabel}
-      onClick={() => void activate()}
-      className={cn(
-        'flex w-full max-w-full items-center gap-3 rounded-xl border border-black/10 bg-surface-modal px-3 py-2 text-left text-sm dark:border-white/10',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-        disabled
-          ? 'cursor-not-allowed text-muted-foreground opacity-70'
-          : 'transition-colors hover:bg-black/5 dark:hover:bg-white/5',
-      )}
+    <AcpFileCard
+      variant="standalone"
+      primaryAriaLabel={ariaLabel}
+      primaryTestId="acp-attachment-part"
+      primaryDisabled={disabled}
+      onPrimary={() => void activate()}
+      openWith={openWithTarget ? { target: openWithTarget, name } : undefined}
     >
       <Paperclip data-testid="acp-attachment-icon" className="h-4 w-4 shrink-0" aria-hidden="true" />
       {userDisplayPath && !disabled ? (
@@ -196,6 +197,6 @@ export function AcpAttachmentPart({ part, tone = 'assistant' }: { part: Attachme
           )}
         </span>
       )}
-    </button>
+    </AcpFileCard>
   );
 }

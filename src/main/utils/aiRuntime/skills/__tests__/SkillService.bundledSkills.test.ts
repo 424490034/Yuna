@@ -65,7 +65,9 @@ jest.mock('../../../openclaw/utils/paths', () => ({
 // info mock folderAssets，让 AI_RUNTIME_SKILLS_PATH 指向临时目录
 // note: 从 __tests__/ 到 config/ 需要 ../../../../config/folderAssets
 jest.mock('../../../../config/folderAssets', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const path = require('path');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const os = require('os');
   return {
     AI_RUNTIME_SKILLS_PATH: path.join(os.tmpdir(), 'skill-test', 'aiRuntime', 'skills'),

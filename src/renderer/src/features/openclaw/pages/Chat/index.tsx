@@ -70,8 +70,13 @@ import { resolveEffectiveWorkspace, getWorkspaceDisplayLabel } from '../../lib/w
 import { ensureAcpChatSubscriptions, useAcpChatSessionStore } from '../../stores/acp-chat-session';
 import { AcpTimeline } from './AcpTimeline';
 import { AcpErrorBanner } from './AcpErrorBanner';
+import { WorkspaceUnavailableBanner } from './WorkspaceUnavailableBanner';
 import { hostApi } from '../../lib/host-api';
 import type { AcpTurnTiming } from '../../lib/acp/turn-timings';
+import { useWorkspaceAvailability } from '../../hooks/use-workspace-availability';
+import { invokeIpc } from '../../lib/api-client';
+import { projectOpenClawFileActivities } from '../../lib/acp/openclaw-file-activities';
+import type { AcpFileActivityProjection } from '../../lib/acp/openclaw-file-activities';
 
 /* 消息渲染上限 */
 const CHAT_RENDER_LIMIT = 1000;
@@ -201,12 +206,13 @@ export function Chat() {
   const acpCancelling = useAcpChatSessionStore((s) => s.cancelling);
   const acpError = useAcpChatSessionStore((s) => s.error);
   const acpActiveSessionKey = useAcpChatSessionStore((s) => s.activeSessionKey);
-  const _acpWorkspaceRoot = useAcpChatSessionStore((s) => s.workspaceRoot);
-  const _acpCwd = useAcpChatSessionStore((s) => s.cwd);
   const acpGeneration = useAcpChatSessionStore((s) => s.generation);
   const sendAcpPrompt = useAcpChatSessionStore((s) => s.sendPrompt);
   const cancelAcp = useAcpChatSessionStore((s) => s.cancel);
   const clearAcpError = useAcpChatSessionStore((s) => s.clearError);
+  const respondAcpPermission = useAcpChatSessionStore((s) => s.respondPermission);
+  const acpWorkspaceRoot = useAcpChatSessionStore((s) => s.workspaceRoot);
+  const acpCwd = useAcpChatSessionStore((s) => s.cwd);
 
   /* 判断当前是否为 ACP 会话 */
   const isAcpSession = acpActiveSessionKey === currentSessionKey && acpTimeline.sessionId === currentSessionKey;
@@ -222,6 +228,44 @@ export function Chat() {
   );
   const cwd = effectiveWorkspace.cwd;
   const workspaceLabel = getWorkspaceDisplayLabel(cwd, '默认工作区', workspaceLabels);
+
+  /* 工作区可用性检查 */
+  const workspaceAvailability = useWorkspaceAvailability(
+    useMemo(() => (cwd ? [cwd] : []), [cwd]),
+  );
+  const workspaceUnavailable = cwd ? workspaceAvailability[cwd] === 'unavailable' : false;
+
+  /* 选择替换工作区 */
+  const chooseReplacementWorkspace = useCallback(async () => {
+    try {
+      const result = (await invokeIpc('dialog:open', {
+        title: '选择工作区目录',
+        buttonLabel: '选择',
+        properties: ['openDirectory', 'createDirectory'],
+      })) as { canceled: boolean; filePaths?: string[] };
+      const selected = result.filePaths?.[0]?.trim();
+      if (!result.canceled && selected) {
+        setChatWorkspacePath(selected);
+      }
+    } catch {
+      console.error('选择工作区失败');
+    }
+  }, [setChatWorkspacePath]);
+
+  /* 文件活动投影 */
+  const fileActivity = useMemo<AcpFileActivityProjection | undefined>(() => {
+    if (
+      acpActiveSessionKey !== currentSessionKey
+      || acpTimeline.sessionId !== currentSessionKey
+      || !acpWorkspaceRoot
+      || !acpCwd
+    ) return undefined;
+    return projectOpenClawFileActivities({
+      timeline: acpTimeline,
+      workspaceRoot: acpWorkspaceRoot,
+      executionCwd: acpCwd,
+    });
+  }, [acpActiveSessionKey, acpTimeline, currentSessionKey, acpWorkspaceRoot, acpCwd]);
 
   /* 获取 Agent 列表数据 */
   const [
@@ -423,7 +467,6 @@ export function Chat() {
   useEffect(() => {
     if (!acpSending || turnTimingStartMs === 0) return;
     const timer = window.setInterval(() => {
-      const durationMs = Date.now() - turnTimingStartMs;
       const lastAssistantTurnId = acpTimeline.itemOrder
         .map((id) => acpTimeline.itemsById[id])
         .filter((item) => item?.kind === 'message-segment' && item.role === 'assistant')
@@ -436,7 +479,6 @@ export function Chat() {
             source: 'live',
             status: 'running',
             startedAtMs: turnTimingStartMs,
-            durationMs,
           });
           return next;
         });
@@ -926,8 +968,16 @@ export function Chat() {
             <WelcomeScreen />
           ) : isAcpSession ? (
             <>
+              {/* 工作区不可用提示 */}
+              {workspaceUnavailable && (
+                <WorkspaceUnavailableBanner
+                  path={cwd}
+                  readOnly={effectiveWorkspace.readOnly}
+                  onChooseWorkspace={effectiveWorkspace.readOnly ? undefined : chooseReplacementWorkspace}
+                />
+              )}
               {/* ACP 时间线渲染 */}
-              {acpError && (
+              {acpError && !workspaceUnavailable && (
                 <AcpErrorBanner message={acpError} onDismiss={clearAcpError} />
               )}
               {acpLoading ? (
@@ -935,7 +985,13 @@ export function Chat() {
                   <LoadingSpinner size="md" />
                 </LoadingBox>
               ) : (
-                <AcpTimeline snapshot={acpTimeline} turnTimings={turnTimings} />
+                <AcpTimeline
+                  snapshot={acpTimeline}
+                  turnTimings={turnTimings}
+                  fileActivity={fileActivity}
+                  workspaceRoot={acpWorkspaceRoot ?? undefined}
+                  onPermissionSelect={respondAcpPermission}
+                />
               )}
             </>
           ) : (

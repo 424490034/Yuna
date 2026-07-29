@@ -14,7 +14,7 @@ import { XProvider } from '@ant-design/x';
 import { ConfigProvider, theme } from 'antd';
 
 /** 记事本应用窗口 */
-export const Notepad = (): React.ReactElement<any> => {
+export const Notepad = (): React.ReactElement => {
   const wnapp = useSelector((state: AllReducers) => state.apps.notepad);
 
   /** 窗口容器 ID，用于弹框挂载定位 */

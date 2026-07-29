@@ -38,18 +38,6 @@ export interface TranslateOptions {
   signal?: AbortSignal;
 }
 
-// info 解析新格式 SSE 事件
-// info 格式: event: text-delta\ndata: {"type":"text-delta","text":"hello"}\n\n
-function parseSseEvent(line: string, eventType: string): TranslateSseEvent | null {
-  if (!line.startsWith('data: ')) return null;
-  try {
-    const parsed = JSON.parse(line.slice(6)) as TranslateSseEvent;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
 // info 调用翻译 SSE 接口
 async function callTranslateStream(
   requestParams: { text: string; targetLanguage: string; sourceLanguage?: string; modelId?: string },
@@ -80,7 +68,6 @@ async function callTranslateStream(
   const decoder = new TextDecoder();
   let buffer = '';
   let accumulated = '';
-  let currentEventType = '';
 
   try {
     let done = false;
@@ -100,9 +87,7 @@ async function callTranslateStream(
         let eventData: string | null = null;
 
         for (const line of lines) {
-          if (line.startsWith('event: ')) {
-            currentEventType = line.slice(7).trim();
-          } else if (line.startsWith('data: ')) {
+          if (line.startsWith('data: ')) {
             eventData = line.slice(6);
           }
         }

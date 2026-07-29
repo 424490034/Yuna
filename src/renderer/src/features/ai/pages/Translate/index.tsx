@@ -3,12 +3,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Dropdown, message, Tooltip } from 'antd';
 import {
-  SwapOutlined,
-  CopyOutlined,
   TranslationOutlined,
   StopOutlined,
   HistoryOutlined,
-  DownloadOutlined,
 } from '@ant-design/icons';
 import { useTranslate } from './hooks/useTranslate';
 import { useDetectLang } from './hooks/useDetectLang';
@@ -39,7 +36,7 @@ export const TranslatePage: React.FC = () => {
   // info 历史记录侧边栏显隐
   const [historyOpen, setHistoryOpen] = useState(false);
   // info 滚动同步开关
-  const [scrollSyncEnabled, setScrollSyncEnabled] = useState(true);
+  const [scrollSyncEnabled] = useState(true);
   // info 内容滚动 ref
   const inputScrollRef = useRef<HTMLDivElement>(null);
   const outputScrollRef = useRef<HTMLDivElement>(null);

@@ -1,12 +1,12 @@
 import React, { useMemo } from 'react';
 import styled from 'styled-components';
 import { useResizeDetector } from 'react-resize-detector';
-import { CSSTransition, SwitchTransition } from 'react-transition-group';
 import { useProjectTabConfigContext } from '../../providers/useTabConfig';
 import { ProjectTabPages } from '../../pages';
 import { WindowWrapperConfigProvider } from '../../../../providers/windowWrapperConfig';
 import { UseBasicsStatConfigProvider } from '../../providers/useBasicsStatConfig';
 import { WinContentWrapper } from '../../../../components/winContentWrapper';
+import { SwitchTransition } from '../../../../components/SwitchTransition';
 
 const WrapperID = 'project-wrapper';
 
@@ -36,23 +36,8 @@ export const Content = ({ action }: ContentProps) => {
           width={width}
           height={height}
         >
-          <SwitchTransition>
-            <CSSTransition
-              key={projectTabKey}
-              timeout={200}
-              classNames={{
-                enter: 'global-fade-enter',
-                enterActive: 'global-fade-enter-active',
-                enterDone: 'global-fade-enter-done',
-                exit: 'global-fade-exit',
-                exitActive: 'global-fade-exit-active',
-                exitDone: 'global-fade-exit-done',
-              }}
-              unmountOnExit
-              appear={false}
-            >
-              <Comp />
-            </CSSTransition>
+          <SwitchTransition statusKey={projectTabKey} timeout={200}>
+            <Comp />
           </SwitchTransition>
         </WindowWrapperConfigProvider>
       </UseBasicsStatConfigProvider>

@@ -163,7 +163,7 @@ describe('getWorkspaceDisplayLabel', () => {
 });
 
 describe('resolveEffectiveWorkspace', () => {
-  const defaultLabel = '默认工作空间';
+  const _defaultLabel = '默认工作空间';
 
   it('会话工作空间优先', () => {
     const result = resolveEffectiveWorkspace({

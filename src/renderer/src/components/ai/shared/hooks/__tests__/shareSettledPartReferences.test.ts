@@ -9,7 +9,7 @@ function makePart(id: string, type: string, overrides: Record<string, unknown> =
   return {
     id,
     type,
-    timestamp: Date.now(),
+    timestamp: 0,
     ...overrides,
   } as YuanMessagePart;
 }

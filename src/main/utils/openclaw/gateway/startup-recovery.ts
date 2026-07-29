@@ -1,42 +1,50 @@
 /**
- * Gateway 启动恢复启发式检测。
+ * Gateway startup recovery heuristics.
  *
- * 本模块有意不依赖任何外部模块，以便在不依赖 Electron/runtime mock 的情况下进行单元测试。
+ * This module is intentionally dependency-free so it can be unit-tested
+ * without Electron/runtime mocks.
  */
 
-/** 无效配置匹配模式 */
 const INVALID_CONFIG_PATTERNS: RegExp[] = [
   /\binvalid config\b/i,
   /\bconfig invalid\b/i,
+  /\bfatal configuration error\b/i,
   /\bunrecognized key\b/i,
+  /\bstartup migration(?:s)?\b.*\b(?:blocked|failed|did not complete cleanly)\b/i,
+  /\bmigration\b.*\bopenclaw doctor --fix\b/i,
   /\brun:\s*openclaw doctor --fix\b/i,
 ];
 
-/** 临时启动错误匹配模式 */
+const FATAL_RUNTIME_PATTERNS: RegExp[] = [
+  /\bNode(?:\.js)?\b.*\boutside the supported range\b/i,
+  /\buses SQLite\b.*\bnot WAL-reset-safe\b/i,
+  /\bSQLite\b.*\bWAL-reset-safe runtime required\b/i,
+  /\bInstall Node 24\.15\+.*\bNode 22\.22\.3\+\b/i,
+];
+
+const STARTUP_MIGRATION_LOCK_PATTERNS: RegExp[] = [
+  /\bstartup migrations? (?:is|are) already running\b/i,
+  /\bretry after the other gateway finishes\b/i,
+];
+
 const TRANSIENT_START_ERROR_PATTERNS: RegExp[] = [
   /WebSocket closed before handshake/i,
   /ECONNREFUSED/i,
   /Gateway process exited before becoming ready/i,
   /Timed out waiting for connect\.challenge/i,
   /Connect handshake timeout/i,
-  // OpenClaw 可能在 connect RPC 被接受前发送 connect.challenge
+  // OpenClaw can emit connect.challenge before the connect RPC is accepted.
   /gateway starting/i,
-  // 孤立进程被杀死后端口仍被占用：属于临时错误，值得带 backoff 重试
+  // Port occupied after orphan kill: transient, worth retrying with backoff
   /Port \d+ still occupied after \d+ms/i,
 ];
-
-/** 重试延时毫秒数匹配模式 */
-const RETRY_AFTER_MS_PATTERN = /retryAfterMs=(\d+)/i;
-
-/** Gateway 连接启动重试的退避延时数组（毫秒），最多 6 次重试 */
-export const GATEWAY_CONNECT_STARTUP_RETRY_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000, 8_000] as const;
 
 function normalizeLogLine(value: string): string {
   return value.trim();
 }
 
 /**
- * 判断文本是否指示 OpenClaw 配置校验失败。
+ * Returns true when text appears to indicate OpenClaw config validation failure.
  */
 export function isInvalidConfigSignal(text: string): boolean {
   const normalized = normalizeLogLine(text);
@@ -45,7 +53,8 @@ export function isInvalidConfigSignal(text: string): boolean {
 }
 
 /**
- * 判断启动 stderr 行或启动错误消息是否指示 OpenClaw 配置校验失败。
+ * Returns true when either startup stderr lines or startup error message
+ * indicate an OpenClaw config validation failure.
  */
 export function hasInvalidConfigFailureSignal(
   startupError: unknown,
@@ -64,8 +73,35 @@ export function hasInvalidConfigFailureSignal(
   return isInvalidConfigSignal(errorText);
 }
 
+function startupFailureCandidates(startupError: unknown, startupStderrLines: string[]): string[] {
+  return [
+    ...startupStderrLines,
+    startupError instanceof Error
+      ? `${startupError.name}: ${startupError.message}`
+      : String(startupError ?? ''),
+  ];
+}
+
+/** Returns true for OpenClaw runtime/SQLite failures that doctor cannot repair. */
+export function hasFatalRuntimeFailureSignal(
+  startupError: unknown,
+  startupStderrLines: string[],
+): boolean {
+  return startupFailureCandidates(startupError, startupStderrLines)
+    .some((text) => FATAL_RUNTIME_PATTERNS.some((pattern) => pattern.test(text)));
+}
+
+/** Returns true while another/stale OpenClaw startup migration lease is active. */
+export function hasStartupMigrationLockSignal(
+  startupError: unknown,
+  startupStderrLines: string[],
+): boolean {
+  return startupFailureCandidates(startupError, startupStderrLines)
+    .some((text) => STARTUP_MIGRATION_LOCK_PATTERNS.some((pattern) => pattern.test(text)));
+}
+
 /**
- * 单次启动流程中仅允许一次自动配置修复的重试守卫。
+ * Retry guard for one-time config repair during a single startup flow.
  */
 export function shouldAttemptConfigAutoRepair(
   startupError: unknown,
@@ -76,9 +112,6 @@ export function shouldAttemptConfigAutoRepair(
   return hasInvalidConfigFailureSignal(startupError, startupStderrLines);
 }
 
-/**
- * 判断错误是否为可恢复的临时 Gateway 启动错误。
- */
 export function isTransientGatewayStartError(error: unknown): boolean {
   const errorText = error instanceof Error
     ? `${error.name}: ${error.message}`
@@ -86,9 +119,9 @@ export function isTransientGatewayStartError(error: unknown): boolean {
   return TRANSIENT_START_ERROR_PATTERNS.some((pattern) => pattern.test(errorText));
 }
 
-/**
- * 判断错误消息是否表明 Gateway 仍在启动过程中。
- */
+/** Backoff between connect() attempts when the Gateway rejects with "still starting". */
+export const GATEWAY_CONNECT_STARTUP_RETRY_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000, 8_000] as const;
+
 export function isGatewayStillStartingError(error: unknown): boolean {
   const errorText = error instanceof Error
     ? error.message
@@ -96,25 +129,15 @@ export function isGatewayStillStartingError(error: unknown): boolean {
   return /gateway starting/i.test(errorText);
 }
 
-/**
- * 从错误消息中解析 retryAfterMs 参数值。
- * 返回解析后的毫秒数，如果无法解析或值无效则返回 undefined。
- */
 export function getGatewayStartRetryAfterMs(error: unknown): number | undefined {
-  const errorText = error instanceof Error
-    ? `${error.name}: ${error.message}`
-    : String(error ?? '');
-  const match = RETRY_AFTER_MS_PATTERN.exec(errorText);
-  if (!match) return undefined;
-  const retryAfterMs = Number(match[1]);
-  return Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? retryAfterMs : undefined;
+  const errorText = error instanceof Error ? error.message : String(error ?? '');
+  const match = errorText.match(/retryAfterMs=(\d+)/);
+  if (match) {
+    return Number(match[1]);
+  }
+  return undefined;
 }
 
-/**
- * 带退避重试的 Gateway 连接函数。
- * 接收一个异步 executor，内部最多循环 6 次，每次失败后检查是否仍可重试，
- * 使用 GATEWAY_CONNECT_STARTUP_RETRY_DELAYS_MS 做退避延时。
- */
 export async function connectGatewayWithStartupRetry(options: {
   connect: (port: number, externalToken?: string) => Promise<void>;
   port: number;
@@ -155,12 +178,8 @@ export async function connectGatewayWithStartupRetry(options: {
   throw lastError instanceof Error ? lastError : new Error(String(lastError ?? 'Gateway connect failed'));
 }
 
-/** Gateway 启动恢复动作类型 */
 export type GatewayStartupRecoveryAction = 'repair' | 'retry' | 'fail';
 
-/**
- * 根据启动错误信息、stderr 行、重试次数等综合判断应采取何种恢复动作。
- */
 export function getGatewayStartupRecoveryAction(options: {
   startupError: unknown;
   startupStderrLines: string[];
@@ -168,12 +187,18 @@ export function getGatewayStartupRecoveryAction(options: {
   attempt: number;
   maxAttempts: number;
 }): GatewayStartupRecoveryAction {
-  if (shouldAttemptConfigAutoRepair(
-    options.startupError,
-    options.startupStderrLines,
-    options.configRepairAttempted,
-  )) {
-    return 'repair';
+  if (
+    hasFatalRuntimeFailureSignal(options.startupError, options.startupStderrLines)
+    || hasStartupMigrationLockSignal(options.startupError, options.startupStderrLines)
+  ) {
+    return 'fail';
+  }
+
+  if (hasInvalidConfigFailureSignal(options.startupError, options.startupStderrLines)) {
+    // One doctor pass is the only automated repair. If the same migration or
+    // config failure remains afterward, stop instead of treating the generic
+    // process-exited error as transient.
+    return options.configRepairAttempted ? 'fail' : 'repair';
   }
 
   if (options.attempt < options.maxAttempts && isTransientGatewayStartError(options.startupError)) {

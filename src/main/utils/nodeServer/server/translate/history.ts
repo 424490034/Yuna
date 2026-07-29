@@ -7,8 +7,8 @@ import { translateHistoryService } from '../../../aiRuntime/translate';
 import { aiLogger } from '../../../logger';
 
 // info 添加翻译历史
-export async function handleAdd(requestData: any): Promise<{ data: { success: boolean; id: string } }> {
-  const { body } = requestData.requestBody;
+export async function handleAdd(requestData: { requestBody: { body: Record<string, unknown> } }): Promise<{ data: { success: boolean; id: string } }> {
+  const { body } = requestData.requestBody as { body: { sourceText: string; targetText: string; sourceLanguage: string; targetLanguage: string } };
   const item = await translateHistoryService.add({
     sourceText: body.sourceText,
     targetText: body.targetText,
@@ -19,13 +19,13 @@ export async function handleAdd(requestData: any): Promise<{ data: { success: bo
 }
 
 // info 获取翻译历史列表
-export async function handleList(): Promise<{ data: { list: any[] } }> {
+export async function handleList(): Promise<{ data: { list: unknown[] } }> {
   const list = await translateHistoryService.list();
   return { data: { list } };
 }
 
 // info 删除单条翻译历史
-export async function handleDelete(requestData: any): Promise<{ data: { success: boolean } }> {
+export async function handleDelete(requestData: { requestBody: { body: { id: string } } }): Promise<{ data: { success: boolean } }> {
   const { body } = requestData.requestBody;
   const success = await translateHistoryService.delete(body.id);
   return { data: { success } };
@@ -38,7 +38,7 @@ export async function handleClear(): Promise<{ data: { success: boolean } }> {
 }
 
 // info 导出翻译结果到笔记文件
-export async function handleExport(requestData: any): Promise<{ data: { success: boolean; filePath?: string; error?: string } }> {
+export async function handleExport(requestData: { requestBody: { body: { content: string; sourceText?: string; sourceLanguage?: string; targetLanguage?: string } } }): Promise<{ data: { success: boolean; filePath?: string; error?: string } }> {
   const { body } = requestData.requestBody;
   const { content, sourceText, sourceLanguage, targetLanguage } = body;
 

@@ -1,7 +1,7 @@
 // info 输出面板组件
 // info 提供译文展示、Markdown 渲染、复制、导出到笔记、字符数统计
-import React, { useCallback, useMemo } from 'react';
-import { Button, Tooltip, message } from 'antd';
+import React, { useMemo } from 'react';
+import { Button, Tooltip } from 'antd';
 import { CopyOutlined, ExportOutlined } from '@ant-design/icons';
 import { SafeMarkdown } from '../../../../../components/ai/shared/Messages/Markdown/SafeMarkdown';
 import {

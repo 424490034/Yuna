@@ -17,6 +17,7 @@ import styled from 'styled-components';
 import { IpcMainKey } from '../../../consts/ipcRenderer';
 import { useScreenshotWindows } from '../../../features/screenshots/apis';
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default memo(function ScreenshotsBackground(): ReactElement<any> | null {
   const [, fetchScreenshotWindows] = useScreenshotWindows();
   const { url, image, width, height, windows, displayId } = useStore();

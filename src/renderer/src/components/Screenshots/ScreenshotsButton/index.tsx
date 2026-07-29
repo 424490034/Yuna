@@ -26,6 +26,7 @@ export default memo(function ScreenshotsButton({
   option,
   onClick,
   children,
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 }: ScreenshotsButtonProps): ReactElement<any> {
   const onButtonClick = useCallback(
     (e: PointerEvent<HTMLDivElement>) => {

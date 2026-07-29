@@ -656,6 +656,7 @@ export enum NodeIPCServerUrl {
   OpenClawSessionsHistory = '/openclaw/sessions/history',
   OpenClawSessionsDel = '/openclaw/sessions/del',
   OpenClawSessionsPatch = '/openclaw/sessions/patch',
+  OpenClawSessionsSummaries = '/openclaw/sessions/summaries',
 
   // info Models 模型目录
   OpenClawModelsList = '/openclaw/models/list',
@@ -1157,6 +1158,15 @@ export enum NodeIPCServerUrl {
   OpenClawFilesListOpenHandlers = '/openclaw/files/listOpenHandlers',
   OpenClawFilesOpenWith = '/openclaw/files/openWith',
   OpenClawFilesRevealInFolder = '/openclaw/files/revealInFolder',
+
+  // info Workspace 文件沙箱操作
+  OpenClawFilesResolveWorkspaceContext = '/openclaw/files/resolveWorkspaceContext',
+  OpenClawFilesReadWorkspaceText = '/openclaw/files/readWorkspaceText',
+  OpenClawFilesReadWorkspaceBinary = '/openclaw/files/readWorkspaceBinary',
+  OpenClawFilesStatWorkspaceFile = '/openclaw/files/statWorkspaceFile',
+  OpenClawFilesListWorkspaceOpenHandlers = '/openclaw/files/listWorkspaceOpenHandlers',
+  OpenClawFilesOpenWorkspaceWith = '/openclaw/files/openWorkspaceWith',
+  OpenClawFilesRevealWorkspaceFile = '/openclaw/files/revealWorkspaceFile',
 
   // info Session 轮次计时
   OpenClawSessionsTurnTimings = '/openclaw/sessions/turnTimings',

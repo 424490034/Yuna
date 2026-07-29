@@ -8,6 +8,7 @@ import ScreenshotsButton from '../../ScreenshotsButton';
 import composeImage from '../../composeImage';
 import { GoogleOutlined } from '@ant-design/icons';
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default function Search(): ReactElement<any> {
   const { image, width, height, history, bounds, lang } = useStore();
   const canvasContextRef = useCanvasContextRef();

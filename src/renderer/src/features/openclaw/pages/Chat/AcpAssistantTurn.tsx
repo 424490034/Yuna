@@ -47,7 +47,7 @@ export function AcpAssistantTurn({
           <Sparkles className="h-4 w-4" />
         </div>
         {turnTiming && (
-          <AcpTurnTiming durationMs={turnTiming.durationMs ?? 0} isRunning={turnTiming.status === 'running'} />
+          <AcpTurnTiming durationMs={turnTiming.status === 'complete' ? turnTiming.durationMs : 0} isRunning={turnTiming.status === 'running'} />
         )}
       </div>
 

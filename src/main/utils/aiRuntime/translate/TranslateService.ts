@@ -33,7 +33,7 @@ function buildTranslateSystemPrompt(targetLanguage: string): string {
 export class TranslateService {
   // info 流式翻译
   async *translate( params: TranslateRequest & { signal?: AbortSignal } ): AsyncGenerator<TranslateEvent> {
-    const { text, targetLanguage, sourceLanguage, modelId, signal } = params;
+    const { text, targetLanguage, modelId, signal } = params;
 
     try {
       const core = getAiRuntimeCore();

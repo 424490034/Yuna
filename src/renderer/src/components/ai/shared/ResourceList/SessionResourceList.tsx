@@ -9,7 +9,7 @@ import {
   ClearOutlined,
 } from '@ant-design/icons';
 import styled from 'styled-components';
-import { FontSize } from '../../../../styles/FontSize';
+
 import { ResourceListProvider, ResourceList } from './index';
 import {
   useResourceListActions,
@@ -66,82 +66,43 @@ const GROUP_SEEDS = [
   { ...TIME_BUCKET_GROUPS.earlier, section: null },
 ];
 
-// info 侧边栏外层容器 - 视觉风格与聊天面板对齐
-const SidebarWrapper = styled.div`
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  height: 100%;
-  background: var(--card);
-  border-right: 0.5px solid var(--border-color);
-  overflow: hidden;
-`;
-
-// info 新建会话按钮 - 28x28 图标按钮
-const NewSessionButton = styled.button`
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  border: none;
-  background-color: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  font-size: ${FontSize.Large};
-  flex-shrink: 0;
-  transition: background-color 0.15s ease, color 0.15s ease;
-
-  &:hover {
-    background-color: var(--edge-white-alpha-10);
-    color: var(--text-primary);
-  }
-`;
-
-// info 底部清除全部栏
+// info 底部清除全部栏 - cherry-studio 风格：无边框、更紧凑
 const FooterBar = styled.div`
-  padding: 4px 8px 8px;
+  padding: 4px 6px 8px;
   flex-shrink: 0;
-  border-top: 0.5px solid var(--border-color);
+  background: hsl(var(--sidebar));
 `;
 
 // info 清除全部触发条 - 图标 + 文案
 const ClearAllTrigger = styled.button`
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 24px;
+  gap: 6px;
+  width: 100%;
+  height: 32px;
   padding: 0 8px;
-  border-radius: 4px;
+  border-radius: 8px;
   border: none;
   background-color: transparent;
-  color: var(--text-secondary);
+  color: hsl(var(--sidebar-foreground) / 0.55);
   cursor: pointer;
-  font-size: ${FontSize.XSmall};
+  font-size: 13px;
   transition: background-color 0.15s ease, color 0.15s ease;
 
   &:hover {
-    background-color: var(--edge-white-alpha-08);
-    color: var(--text-primary);
+    background-color: hsl(var(--sidebar-accent));
+    color: hsl(var(--sidebar-foreground));
   }
 `;
 
-// info 会话项副标题 - 展示相对时间与消息条数
-const SessionMeta = styled.div`
-  font-size: ${FontSize.Small};
-  color: var(--text-secondary);
-  margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-`;
-
-// info 会话项内容区 - 标题与副标题纵向排列
+// info 会话项内容区 - 单行标题，保持列表紧凑
 const SessionItemContent = styled.div`
   flex: 1;
   min-width: 0;
   overflow: hidden;
+  display: flex;
+  align-items: center;
+  height: 100%;
 `;
 
 // info 格式化相对时间 - 与旧实现保持一致
@@ -218,14 +179,16 @@ const SessionItemRenderer: React.FC<{
     onDelete(item.id);
   }, [onDelete, item.id]);
 
+  // info 会话 meta 信息用于 tooltip
+  const metaText = buildSessionMetaText(item);
+
   return (
     <ResourceList.Item item={item}>
       <ResourceList.ItemLeadingSlot />
-      <SessionItemContent>
-        {/* info 重命名态时渲染输入框，否则渲染标题与副标题 */}
+      <SessionItemContent title={metaText}>
+        {/* info 重命名态时渲染输入框，否则渲染标题 */}
         <ResourceList.RenameField item={item} />
         <ResourceList.ItemTitle>{item.name}</ResourceList.ItemTitle>
-        <SessionMeta>{buildSessionMetaText(item)}</SessionMeta>
       </SessionItemContent>
       <ResourceList.ItemActions>
         {/* info 重命名按钮 */}
@@ -345,59 +308,56 @@ export const SessionResourceList: React.FC<SessionResourceListProps> = ({
   const showClearAll = onClearAll !== undefined && items.length > 0;
 
   return (
-    <SidebarWrapper>
-      <ResourceListProvider<SessionListItem>
-        items={items}
-        variant="session"
-        status={status}
-        selectedId={activeSessionId}
-        groupBy={groupBy}
-        groupSeeds={GROUP_SEEDS}
-        sortOptions={sortOptions}
-        defaultSortId="recency"
-        defaultGroupVisibleCount={10}
-        groupLoadStep={5}
-        onSelectItem={onSelectItem}
-        onRenameItem={onRenameItem}
-        dragCapabilities={{}}
-      >
-        <ResourceList.Frame>
-          {/* info 顶部栏：新建 + 搜索 */}
-          <ResourceList.Header>
-            <NewSessionButton
-              type="button"
-              aria-label="新建会话"
-              title="新建会话"
-              onClick={onNew}
+    <ResourceListProvider<SessionListItem>
+      items={items}
+      variant="session"
+      status={status}
+      selectedId={activeSessionId}
+      groupBy={groupBy}
+      groupSeeds={GROUP_SEEDS}
+      sortOptions={sortOptions}
+      defaultSortId="recency"
+      defaultGroupVisibleCount={10}
+      groupLoadStep={5}
+      collapsedState={[]}
+      estimateItemSize={() => 32}
+      onSelectItem={onSelectItem}
+      onRenameItem={onRenameItem}
+      dragCapabilities={{}}
+    >
+      <ResourceList.Frame>
+        {/* info 顶部栏：新建 + 搜索 */}
+        <ResourceList.Header>
+          <ResourceList.HeaderActionButton
+            icon={<PlusOutlined />}
+            title="新建会话"
+            onClick={onNew}
+          />
+          <ResourceList.Search placeholder="搜索会话..." />
+        </ResourceList.Header>
+
+        {/* info 列表主体 */}
+        <ResourceList.Body<SessionListItem> renderItem={renderItem} />
+
+        {/* info 底部清除全部 - 放在 Provider 之外避免被列表状态影响 */}
+        {showClearAll && (
+          <FooterBar>
+            <Popconfirm
+              title="清除全部会话？"
+              description="将删除所有历史会话，此操作不可恢复"
+              onConfirm={onClearAll}
+              okText="全部清除"
+              cancelText="取消"
+              placement="topRight"
             >
-              <PlusOutlined />
-            </NewSessionButton>
-            <ResourceList.Search placeholder="搜索会话..." />
-          </ResourceList.Header>
-
-          {/* info 列表主体 */}
-          <ResourceList.Body<SessionListItem> renderItem={renderItem} />
-        </ResourceList.Frame>
-      </ResourceListProvider>
-
-      {/* info 底部清除全部 - 放在 Provider 之外避免被列表状态影响 */}
-      {showClearAll && (
-        <FooterBar>
-          <Popconfirm
-            title="清除全部会话？"
-            description="将删除所有历史会话，此操作不可恢复"
-            onConfirm={onClearAll}
-            okText="全部清除"
-            cancelText="取消"
-            placement="topRight"
-          >
-            <ClearAllTrigger type="button" aria-label="清除全部会话">
-              <ClearOutlined />
-              <span>清除全部</span>
-            </ClearAllTrigger>
-          </Popconfirm>
-        </FooterBar>
-      )}
-    </SidebarWrapper>
+              <ClearAllTrigger type="button" aria-label="清除全部会话">
+                <ClearOutlined />
+                <span>清除全部</span>
+              </ClearAllTrigger>
+            </Popconfirm>
+          </FooterBar>
+        )}
+      </ResourceList.Frame>
+    </ResourceListProvider>
   );
 };

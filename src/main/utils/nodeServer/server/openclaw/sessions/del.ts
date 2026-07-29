@@ -1,7 +1,46 @@
 import { join } from 'node:path';
-import { readFile, writeFile, access, rename, rm } from 'node:fs/promises';
+import { readdir, readFile, unlink, writeFile, access, rename, rm } from 'node:fs/promises';
 import { resolveOpenClawStateDir } from '../../../../openclaw/utils/paths';
 import type { LogicFuncProps } from '../../../router';
+
+/** 清理 trajectory 文件（飞行记录器） */
+async function sweepSessionArtefacts(sessionsDir: string, baseId: string): Promise<void> {
+  try {
+    const dirEntries = await readdir(sessionsDir);
+    const pointerName = `${baseId}.trajectory-path.json`;
+    const targets = dirEntries.filter((name) =>
+      name === `${baseId}.jsonl`
+      || name === `${baseId}.deleted.jsonl`
+      || name === `${baseId}.trajectory.jsonl`
+      || name === pointerName
+      || name.startsWith(`${baseId}.jsonl.reset.`),
+    );
+
+    // 先处理指针文件（指向外部目录的 trajectory）
+    if (targets.includes(pointerName)) {
+      const pointerPath = join(sessionsDir, pointerName);
+      try {
+        const raw = await readFile(pointerPath, 'utf8');
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        if (parsed.traceSchema === 'openclaw-trajectory-pointer' && typeof parsed.runtimeFile === 'string') {
+          const runtimeFile = parsed.runtimeFile;
+          if (runtimeFile.endsWith('.jsonl') && (runtimeFile.startsWith('/') || runtimeFile.match(/^[A-Za-z]:\\/))) {
+            try {
+              await unlink(runtimeFile);
+            } catch { /* ENOENT 忽略 */ }
+          }
+        }
+      } catch { /* 解析失败忽略 */ }
+    }
+
+    // 清理本地文件
+    await Promise.all(targets.map(async (name) => {
+      try {
+        await unlink(join(sessionsDir, name));
+      } catch { /* ENOENT 忽略 */ }
+    }));
+  } catch { /* readdir 失败忽略 */ }
+}
 
 /** 删除会话（本地文件系统操作，与 YuanX 一致） */
 export default async function ({ requestBody }: LogicFuncProps<Record<string, unknown>, unknown>) {
@@ -58,9 +97,12 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
       if (!uuidFileName!.endsWith('.jsonl')) uuidFileName = `${uuidFileName}.jsonl`;
       resolvedSrcPath = join(sessionsDir, uuidFileName!);
     }
+    const baseId = resolvedSrcPath.replace(/\.jsonl$/, '').split(/[\\/]/).pop()!;
     const resolvedDeletedPath = resolvedSrcPath.endsWith('.deleted.jsonl')
       ? resolvedSrcPath
       : resolvedSrcPath.replace(/\.jsonl$/, '.deleted.jsonl');
+
+    await sweepSessionArtefacts(sessionsDir, baseId);
     try {
       await access(resolvedSrcPath);
       if (resolvedSrcPath !== resolvedDeletedPath) {

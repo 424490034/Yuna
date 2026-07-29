@@ -163,6 +163,14 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
       '--background-secondary': isDark ? 'hsl(220 15% 15%)' : 'hsl(220 15% 94%)',
       '--layout-background': isDark ? 'hsl(220 15% 6%)' : 'hsl(220 20% 98%)',
 
+      // info 侧边栏专用色（确保 ChatShell 三栏与 ResourceList 随 AI shared 主题切换）
+      '--sidebar': isDark ? 'hsl(220 15% 9%)' : 'hsl(220 15% 97%)',
+      '--sidebar-foreground': isDark ? 'hsl(220 15% 90%)' : 'hsl(220 15% 20%)',
+      '--sidebar-background': isDark ? 'hsl(220 15% 9%)' : 'hsl(220 15% 97%)',
+      '--sidebar-accent': isDark ? 'hsl(220 15% 16%)' : 'hsl(220 20% 92%)',
+      '--sidebar-border': isDark ? 'hsl(220 15% 22%)' : 'hsl(220 15% 88%)',
+      '--sidebar-ring': isDark ? 'hsl(217 91% 60%)' : 'hsl(217 91% 59%)',
+
       // info 状态色
       '--error': isDark ? 'hsl(0 72% 60%)' : 'hsl(0 84% 60%)',
 

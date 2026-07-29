@@ -9,6 +9,7 @@ export interface ColorProps {
 export default memo(function ScreenshotsColor({
 	value,
 	onChange,
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 }: ColorProps): ReactElement<any> {
 	const colors = [
 		"#ee5126",

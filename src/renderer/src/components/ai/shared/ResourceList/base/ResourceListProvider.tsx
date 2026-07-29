@@ -164,6 +164,8 @@ type ResourceListAction =
   | { type: 'setActiveItem'; id: string | null }
   // info 选中某项
   | { type: 'selectItem'; id: string }
+  // info 通过分组头部选中首项
+  | { type: 'selectGroupHeaderItem'; id: string }
   // info 进入重命名态
   | { type: 'startRename'; id: string }
   // info 提交重命名
@@ -245,6 +247,11 @@ function reducer(state: ResourceListState, action: ResourceListAction): Resource
 
     // info 选中某项 - 同步更新选中态与激活态
     case 'selectItem': {
+      return { ...state, selectedId: action.id, activeId: action.id };
+    }
+
+    // info 通过分组头部选中首项 - 同步更新选中态与激活态
+    case 'selectGroupHeaderItem': {
       return { ...state, selectedId: action.id, activeId: action.id };
     }
 
@@ -738,20 +745,22 @@ export function ResourceListProvider<T extends ResourceListItemBase>(
   // info 加载更多步长
   const groupLoadStep = groupLoadStepProp ?? 5;
   // info 虚拟列表单项尺寸估算
-  const estimateItemSize = estimateItemSizeProp ?? (() => 40);
+  const estimateItemSize = useMemo(() => estimateItemSizeProp ?? (() => 40), [estimateItemSizeProp]);
   // info 获取项 ID 的默认实现
-  const getItemId = getItemIdProp ?? ((item: T) => item.id);
+  const getItemId = useMemo(() => getItemIdProp ?? ((item: T) => item.id), [getItemIdProp]);
   // info 获取项标签的默认实现
-  const getItemLabel = getItemLabelProp ?? ((item: T) => item.name);
+  const getItemLabel = useMemo(() => getItemLabelProp ?? ((item: T) => item.name), [getItemLabelProp]);
   // info 拖拽能力默认值
-  const dragCapabilities = dragCapabilitiesProp ?? { items: true, itemSameGroup: true };
+  const dragCapabilities = useMemo(() => dragCapabilitiesProp ?? { items: true, itemSameGroup: true }, [dragCapabilitiesProp]);
   // info 排序选项默认值
-  const sortOptions = sortOptionsProp ?? [];
+  const sortOptions = useMemo(() => sortOptionsProp ?? [], [sortOptionsProp]);
   // info 过滤选项默认值
-  const filterOptions = filterOptionsProp ?? [];
+  const filterOptions = useMemo(() => filterOptionsProp ?? [], [filterOptionsProp]);
   // info 分组头部点击行为默认值
-  const getGroupHeaderClickBehavior =
-    getGroupHeaderClickBehaviorProp ?? (() => 'toggle' as const);
+  const getGroupHeaderClickBehavior = useMemo(
+    () => getGroupHeaderClickBehaviorProp ?? (() => 'toggle' as const),
+    [getGroupHeaderClickBehaviorProp],
+  );
 
   // info useReducer 管理状态 - 初始状态注入默认排序
   const [state, dispatch] = useReducer(reducer, {
@@ -762,9 +771,10 @@ export function ResourceListProvider<T extends ResourceListItemBase>(
   // info 受控折叠模式判断
   const isCollapsedControlled = collapsedState !== undefined;
   // info 实际生效的折叠集合 - 受控时取 props，非受控时取内部 state
-  const effectiveCollapsedGroups = isCollapsedControlled
-    ? [...(collapsedState ?? [])]
-    : state.collapsedGroups;
+  const effectiveCollapsedGroups = useMemo(
+    () => isCollapsedControlled ? [...(collapsedState ?? [])] : state.collapsedGroups,
+    [isCollapsedControlled, collapsedState, state.collapsedGroups],
+  );
 
   // info 受控选中模式判断
   const isSelectedControlled = selectedIdProp !== undefined;
@@ -929,6 +939,11 @@ export function ResourceListProvider<T extends ResourceListItemBase>(
         dispatch({ type: 'selectItem', id });
         onSelectItem?.(id);
       },
+      // info 通过分组头部选中首项 - 同步更新状态并回调外部
+      selectGroupHeaderItem: (id) => {
+        dispatch({ type: 'selectGroupHeaderItem', id });
+        onSelectItem?.(id);
+      },
       // info 进入重命名态
       startRename: (id) => dispatch({ type: 'startRename', id }),
       // info 提交重命名 - 总是 dispatch 并回调外部
@@ -1022,6 +1037,36 @@ export function ResourceListProvider<T extends ResourceListItemBase>(
       });
     });
   }, [viewGroups, uiStore]);
+
+  // info 同步选中分组到 UI Store
+  // 当 select-first-then-toggle 分组的首项被选中时，标记该分组为选中态
+  useEffect(() => {
+    if (effectiveSelectedId === null) {
+      uiStore.setSelectedGroupId(null);
+      return;
+    }
+
+    const selectedGroup = viewGroups.find((vg) =>
+      vg.allItems.some((item) => getItemId(item) === effectiveSelectedId),
+    );
+
+    if (!selectedGroup) {
+      uiStore.setSelectedGroupId(null);
+      return;
+    }
+
+    const behavior = getGroupHeaderClickBehavior?.(selectedGroup.group) ?? 'toggle';
+
+    if (behavior === 'select-first-then-toggle') {
+      const firstItem = selectedGroup.allItems[0];
+      if (firstItem && getItemId(firstItem) === effectiveSelectedId) {
+        uiStore.setSelectedGroupId(selectedGroup.group.id);
+        return;
+      }
+    }
+
+    uiStore.setSelectedGroupId(null);
+  }, [effectiveSelectedId, viewGroups, getItemId, getGroupHeaderClickBehavior, uiStore]);
 
   // info 同步项所属分组反向映射到 UI Store
   useEffect(() => {

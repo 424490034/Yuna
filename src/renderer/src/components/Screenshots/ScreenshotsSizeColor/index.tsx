@@ -15,6 +15,7 @@ export default memo(function ScreenshotsSizeColor({
 	color,
 	onSizeChange,
 	onColorChange,
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 }: SizeColorProps): ReactElement<any> {
 	return (
 		<SizeColorContainer>

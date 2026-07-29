@@ -27,6 +27,7 @@ export interface BrushEditData {
   y2: number
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default function Brush (): ReactElement<any> {
   const lang = useLang()
   const [, cursorDispatcher] = useCursor()

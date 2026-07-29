@@ -52,7 +52,7 @@ const detectMarkdownSyntax = (content: string): boolean => {
  *
  * 在 Provider 内部渲染，使用 Redux、DocumentTabs 管理标签页和文件操作。
  */
-export const NotepadContent = (): React.ReactElement<any> => {
+export const NotepadContent = (): React.ReactElement => {
   const wnapp = useSelector((state: AllReducers) => state.apps.notepad);
   const dispatch = useDispatch();
 

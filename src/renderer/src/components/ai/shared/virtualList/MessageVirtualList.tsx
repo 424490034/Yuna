@@ -158,6 +158,7 @@ export function MessageVirtualList<T>({
   showScrollToBottomButton = false,
   scrollToBottomButtonBottomOffset = MESSAGE_SCROLL_TO_BOTTOM_BUTTON_DEFAULT_BOTTOM_OFFSET_PX,
   topicId
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
 }: MessageVirtualListProps<T>): React.ReactElement<any> {
   /** 聊天虚拟列表运行时 */
   const runtime = useChatVirtualizerRuntime({

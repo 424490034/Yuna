@@ -6,16 +6,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { detectLanguageByRange } from '../utils/language';
 
-// info 检测结果
-interface DetectResult {
-  // info 检测到的语言代码
-  language: string | null;
-  // info 是否正在检测
-  isDetecting: boolean;
-  // info 检测方法
-  method: 'range' | 'llm' | null;
-}
-
 // info 检测方法类型
 type DetectionMethod = 'range' | 'llm' | 'auto';
 
@@ -61,6 +51,7 @@ async function detectWithLLM(
   signal?: AbortSignal,
 ): Promise<string | null> {
   try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const port = (window as any).__electronApi?.getServePort?.() ?? 13114;
     const { NodeIPCServerUrl } = await import('../../../../../consts/request');
 

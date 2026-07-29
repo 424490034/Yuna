@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react';
-import { CSSTransition, SwitchTransition } from 'react-transition-group';
 import { useResizeDetector } from 'react-resize-detector';
 import { WinContentWrapper } from '../../../components/winContentWrapper';
 import styled from 'styled-components';
 import { WindowWrapperConfigProvider } from '../../../providers/windowWrapperConfig';
+import { SwitchTransition } from '../../../components/SwitchTransition';
 import { ShareFolderTabPages } from '../pages';
 import { useShareFolderTabConfigContext } from '../providers/useShareFolderTabConfig';
 import { ContentBackground } from './ContentBackground';
@@ -41,26 +41,11 @@ export const Content = ({ action }: ContentProps) => {
             width={width}
             height={height}
           >
-            <SwitchTransition>
-              <CSSTransition
-                key={shareFolderTabKey}
-                timeout={200}
-                classNames={{
-                  enter: 'global-fade-enter',
-                  enterActive: 'global-fade-enter-active',
-                  enterDone: 'global-fade-enter-done',
-                  exit: 'global-fade-exit',
-                  exitActive: 'global-fade-exit-active',
-                  exitDone: 'global-fade-exit-done',
-                }}
-                unmountOnExit
-                appear={false}
-              >
-                <BodyWrapper id="image-and-content-wrapper">
-                  <Comp />
-                  <ShareFolderOperateModal />
-                </BodyWrapper>
-              </CSSTransition>
+            <SwitchTransition statusKey={shareFolderTabKey} timeout={200}>
+              <BodyWrapper id="image-and-content-wrapper">
+                <Comp />
+                <ShareFolderOperateModal />
+              </BodyWrapper>
             </SwitchTransition>
           </WindowWrapperConfigProvider>
         </Wrapper>

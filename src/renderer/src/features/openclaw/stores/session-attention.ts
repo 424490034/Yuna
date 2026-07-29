@@ -1,51 +1,188 @@
-/**
- * Session Attention Store
- * 管理会话专注度状态：固定会话（pin）和最近活跃标记
- * 使用 zustand + persist 持久化固定状态到 localStorage
- */
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { parseCronSessionKey } from './chat/cron-session-utils';
+import { projectSessionRunState } from './chat/session-status';
+import type { ChatSession } from './chat/types';
 
-/** 会话专注度状态接口 */
-interface SessionAttentionState {
-  /** 固定会话映射表，key 为会话 key，value 为是否固定 */
-  pinnedSessions: Record<string, boolean>;
-  /** 切换会话固定状态 */
-  togglePin: (sessionKey: string) => void;
-  /** 检查会话是否已固定 */
+export type SessionAttention = {
+  observedBusy: boolean;
+  unread: boolean;
+};
+
+export type SessionAttentionTransition =
+  | { type: 'rows'; rows: ChatSession[] }
+  | { type: 'delete'; sessionKey: string };
+
+export type SessionAttentionState = {
+  bySessionKey: Record<string, SessionAttention>;
+  visibleSessionKey: string | null;
   isPinned: (sessionKey: string) => boolean;
+  reconcileSessionRows: (rows: ChatSession[]) => void;
+  reconcileSessionRowSequence: (rowSnapshots: ChatSession[][]) => void;
+  reconcileSessionTransitions: (transitions: SessionAttentionTransition[]) => void;
+  setVisibleSession: (sessionKey: string | null) => void;
+  markRead: (sessionKey: string) => void;
+  removeSession: (sessionKey: string) => void;
+};
+
+type PersistedSessionAttentionState = Pick<SessionAttentionState, 'bySessionKey'>;
+
+function reconcileRows(
+  bySessionKey: Record<string, SessionAttention>,
+  rows: ChatSession[],
+  visibleSessionKey: string | null,
+): Record<string, SessionAttention> {
+  let next = bySessionKey;
+
+  for (const row of rows) {
+    if (parseCronSessionKey(row.key)?.runSessionId) continue;
+
+    const projection = projectSessionRunState(row);
+    const previous = next[row.key];
+    let attention: SessionAttention | undefined;
+
+    if (projection === 'busy' && !previous?.observedBusy) {
+      attention = { observedBusy: true, unread: previous?.unread ?? false };
+    } else if (projection === 'idle' && previous?.observedBusy) {
+      attention = { observedBusy: false, unread: row.key !== visibleSessionKey };
+    }
+
+    if (attention) {
+      next = { ...next, [row.key]: attention };
+    }
+  }
+
+  return next;
 }
 
-/**
- * 会话专注度 store
- * 持久化到 localStorage，key 为 openclaw-session-attention
- */
+function applyAttentionTransitions(
+  bySessionKey: Record<string, SessionAttention>,
+  transitions: SessionAttentionTransition[],
+  visibleSessionKey: string | null,
+): Record<string, SessionAttention> {
+  let next = bySessionKey;
+  for (const transition of transitions) {
+    if (transition.type === 'rows') {
+      next = reconcileRows(next, transition.rows, visibleSessionKey);
+    } else if (transition.sessionKey in next) {
+      next = { ...next };
+      delete next[transition.sessionKey];
+    }
+  }
+  return next;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function sanitizePersistedState(value: unknown): PersistedSessionAttentionState {
+  if (!isRecord(value) || !isRecord(value.bySessionKey)) return { bySessionKey: {} };
+
+  const entries = Object.entries(value.bySessionKey);
+  if (entries.some(([, attention]) => (
+    !isRecord(attention)
+    || typeof attention.observedBusy !== 'boolean'
+    || typeof attention.unread !== 'boolean'
+  ))) {
+    return { bySessionKey: {} };
+  }
+
+  return {
+    bySessionKey: Object.fromEntries(entries.map(([sessionKey, attention]) => [
+      sessionKey,
+      {
+        observedBusy: (attention as Record<string, unknown>).observedBusy as boolean,
+        unread: (attention as Record<string, unknown>).unread as boolean,
+      },
+    ])),
+  };
+}
+
 export const useSessionAttentionStore = create<SessionAttentionState>()(
-  persist(
-    (set, get) => ({
-      pinnedSessions: {},
-      togglePin: (sessionKey) =>
-        set((state) => ({
-          pinnedSessions: {
-            ...state.pinnedSessions,
-            [sessionKey]: !state.pinnedSessions[sessionKey],
+  persist<SessionAttentionState, [], [], PersistedSessionAttentionState>(
+    (set) => ({
+      bySessionKey: {},
+      visibleSessionKey: null,
+
+      isPinned: () => false,
+
+      reconcileSessionRows: (rows) => set((state) => {
+        const bySessionKey = reconcileRows(state.bySessionKey, rows, state.visibleSessionKey);
+        return bySessionKey === state.bySessionKey ? state : { bySessionKey };
+      }),
+
+      reconcileSessionRowSequence: (rowSnapshots) => set((state) => {
+        const bySessionKey = applyAttentionTransitions(
+          state.bySessionKey,
+          rowSnapshots.map((rows) => ({ type: 'rows', rows })),
+          state.visibleSessionKey,
+        );
+        return bySessionKey === state.bySessionKey ? state : { bySessionKey };
+      }),
+
+      reconcileSessionTransitions: (transitions) => set((state) => {
+        const bySessionKey = applyAttentionTransitions(
+          state.bySessionKey,
+          transitions,
+          state.visibleSessionKey,
+        );
+        return bySessionKey === state.bySessionKey ? state : { bySessionKey };
+      }),
+
+      setVisibleSession: (sessionKey) => set((state) => {
+        if (sessionKey === null) {
+          return state.visibleSessionKey === null ? state : { visibleSessionKey: null };
+        }
+
+        const attention = state.bySessionKey[sessionKey];
+        if (!attention?.unread) return { visibleSessionKey: sessionKey };
+
+        return {
+          visibleSessionKey: sessionKey,
+          bySessionKey: {
+            ...state.bySessionKey,
+            [sessionKey]: { ...attention, unread: false },
           },
-        })),
-      isPinned: (sessionKey) => !!get().pinnedSessions[sessionKey],
+        };
+      }),
+
+      markRead: (sessionKey) => set((state) => {
+        const attention = state.bySessionKey[sessionKey];
+        if (!attention?.unread) return state;
+        return {
+          bySessionKey: {
+            ...state.bySessionKey,
+            [sessionKey]: { ...attention, unread: false },
+          },
+        };
+      }),
+
+      removeSession: (sessionKey) => set((state) => {
+        if (!(sessionKey in state.bySessionKey)) return state;
+        return {
+          bySessionKey: Object.fromEntries(
+            Object.entries(state.bySessionKey).filter(([key]) => key !== sessionKey),
+          ),
+        };
+      }),
     }),
-    { name: 'openclaw-session-attention' },
+    {
+      name: 'openclaw-session-attention',
+      version: 1,
+      partialize: (state) => ({ bySessionKey: state.bySessionKey }),
+      migrate: (persistedState) => sanitizePersistedState(persistedState),
+      merge: (persistedState, currentState) => ({
+        ...currentState,
+        ...sanitizePersistedState(persistedState),
+      }),
+    },
   ),
 );
 
-/** 最近活跃判定阈值：5 分钟 */
-const RECENT_INTERACTION_MS = 5 * 60 * 1000;
-
-/**
- * 判断会话是否在最近 5 分钟内有交互
- * @param lastInteractedAt - 最后交互时间戳（毫秒），来自 chat store 的 sessionLastActivity
- * @returns 是否在最近活跃窗口内
- */
-export function isRecentlyActive(lastInteractedAt: number | undefined): boolean {
-  if (lastInteractedAt === undefined || lastInteractedAt === null) return false;
-  return Date.now() - lastInteractedAt < RECENT_INTERACTION_MS;
+/** 最近活跃判定：5 分钟内视为活跃 */
+export function isRecentlyActive(timestamp: number | undefined | null): boolean {
+  if (timestamp == null) return false;
+  const now = Date.now();
+  return now - timestamp < 5 * 60 * 1000;
 }

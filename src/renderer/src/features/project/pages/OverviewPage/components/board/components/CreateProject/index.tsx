@@ -5,8 +5,7 @@ import { CreateTypeSwitch } from './components/CreateTypeSwitch';
 import { CreateProjectTabKeys, CreateProjectTabOptions } from './consts';
 import { NewProject } from './components/NewProject';
 import { ProjectFolder } from './components/ProjectFolder';
-import { SwitchTransition, CSSTransition } from 'react-transition-group';
-import { CSSTransitionTopClassNames } from '../../../../../../../../consts/globalCssNames';
+import { SwitchTransition } from '../../../../../../../../components/SwitchTransition';
 
 export const CreateProjectCard = () => {
   const [projectTabKey, setProjectTabKey] = useState<CreateProjectTabKeys>(
@@ -40,16 +39,12 @@ export const CreateProjectCard = () => {
         </TitleWrapper>
         <BasicsWrapper>
           <BasicsBodyWrapper className="basics-body-create">
-            <SwitchTransition>
-              <CSSTransition
-                key={projectTabKey}
-                timeout={200}
-                classNames={CSSTransitionTopClassNames}
-                unmountOnExit
-                appear={false}
-              >
-                <Comp />
-              </CSSTransition>
+            <SwitchTransition
+              statusKey={projectTabKey}
+              model="top"
+              timeout={200}
+            >
+              <Comp />
             </SwitchTransition>
             <Image name="bg" fileType="svg" />
           </BasicsBodyWrapper>

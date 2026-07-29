@@ -37,6 +37,7 @@ export default function Screenshots({
   lang,
   className,
   ...props
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 }: ScreenshotsProps): ReactElement<any> {
   const image = useGetLoadedImage(url);
   const canvasContextRef = useRef<CanvasRenderingContext2D>(null);

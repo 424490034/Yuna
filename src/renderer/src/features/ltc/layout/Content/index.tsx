@@ -1,11 +1,11 @@
 import React, { useMemo } from 'react';
 import styled from 'styled-components';
 import { useResizeDetector } from 'react-resize-detector';
-import { CSSTransition, SwitchTransition } from 'react-transition-group';
 import { useLTCTabConfigContext } from '../../providers/useTabConfig';
 import { LTCTabPages } from '../../pages';
 import { WindowWrapperConfigProvider } from '../../../../providers/windowWrapperConfig';
 import { WinContentWrapper } from '../../../../components/winContentWrapper';
+import { SwitchTransition } from '../../../../components/SwitchTransition';
 
 const WrapperID = 'ltc-wrapper';
 
@@ -30,21 +30,8 @@ export const Content = ({ action }: ContentProps) => {
       className="windowScreen wnstore"
     >
       <WindowWrapperConfigProvider id={WrapperID} width={width} height={height}>
-        <SwitchTransition>
-          <CSSTransition
-            key={ltcTabKey}
-            timeout={200}
-            classNames={{
-              enter: 'global-fade-enter',
-              enterActive: 'global-fade-enter-active',
-              enterDone: 'global-fade-enter-done',
-              exit: 'global-fade-exit',
-              exitActive: 'global-fade-exit-active',
-              exitDone: 'global-fade-exit-done',
-            }}
-          >
-            <Comp />
-          </CSSTransition>
+        <SwitchTransition statusKey={ltcTabKey} timeout={200}>
+          <Comp />
         </SwitchTransition>
       </WindowWrapperConfigProvider>
     </Wrapper>

@@ -7,6 +7,7 @@ import useReset from '../../hooks/useReset'
 import ScreenshotsButton from '../../ScreenshotsButton'
 import composeImage from '../../composeImage'
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default function Ok (): ReactElement<any> {
   const { image, width, height, history, bounds, lang } = useStore()
   const canvasContextRef = useCanvasContextRef()

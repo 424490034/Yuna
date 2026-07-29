@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react';
-import { CSSTransition, SwitchTransition } from 'react-transition-group';
 import { useResizeDetector } from 'react-resize-detector';
 import { WinContentWrapper } from '../../../components/winContentWrapper';
 import styled from 'styled-components';
 import { WindowWrapperConfigProvider } from '../../../providers/windowWrapperConfig';
+import { SwitchTransition } from '../../../components/SwitchTransition';
 import { AiTabPages } from '../pages';
 import { useAiTabConfigContext } from '../providers/useAiTabConfig';
 import { ContentBackground } from './ContentBackground';
@@ -40,25 +40,10 @@ export const Content = ({ action }: ContentProps) => {
             width={width}
             height={height}
           >
-            <SwitchTransition>
-              <CSSTransition
-                key={activeTabKey}
-                timeout={200}
-                classNames={{
-                  enter: 'global-fade-enter',
-                  enterActive: 'global-fade-enter-active',
-                  enterDone: 'global-fade-enter-done',
-                  exit: 'global-fade-exit',
-                  exitActive: 'global-fade-exit-active',
-                  exitDone: 'global-fade-exit-done',
-                }}
-                unmountOnExit
-                appear={false}
-              >
-                <BodyWrapper id="ai-content-wrapper">
-                  <Comp />
-                </BodyWrapper>
-              </CSSTransition>
+            <SwitchTransition statusKey={activeTabKey} timeout={200}>
+              <BodyWrapper id="ai-content-wrapper">
+                <Comp />
+              </BodyWrapper>
             </SwitchTransition>
           </WindowWrapperConfigProvider>
         </Wrapper>

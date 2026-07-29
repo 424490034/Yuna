@@ -73,6 +73,25 @@ const V2Layout = styled.div`
   color: var(--foreground);
 `;
 
+// info 居中内容容器（参考 cherry-studio NarrowLayout，限制最大宽度避免大屏内容过宽）
+const CenterContainer = styled.div`
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  max-width: 800px;
+  margin-left: auto;
+  margin-right: auto;
+  align-self: center;
+  padding: 0 16px;
+  box-sizing: border-box;
+
+  @media (min-width: 1440px) {
+    max-width: 840px;
+  }
+`;
+
 // info 消息区域（flex-1 填满剩余空间，overflow-y: auto 确保滚动容器高度正确计算）
 const MessageArea = styled.div`
   flex: 1;
@@ -85,6 +104,8 @@ const MessageArea = styled.div`
 const InputArea = styled.div`
   flex-shrink: 0;
   background: var(--card);
+  border-radius: 12px 12px 0 0;
+  margin-top: 8px;
 `;
 
 // info 错误提示横幅（限流/服务端错误时展示，显眼且可关闭性质的视觉）
@@ -476,53 +497,55 @@ function V2ChatContentInner({
               {/* info 额外内容（上下文卡片、摘要等） */}
               {config.extraChatAreaContent}
 
-              {/* info 消息列表区域 — 包裹 XBubbleFooterActionProvider 提供操作回调 */}
-              <MessageArea>
-                <XBubbleFooterActionProvider actions={footerActions}>
-                  <Messages
-                    topicId={topic}
-                    messages={displayMessages}
-                    isStreaming={isStreaming}
-                    loadOlder={loadOlder}
-                    hasOlder={hasOlder}
-                    placeholder={{
-                      welcomeTitle: config.placeholder.welcomeTitle,
-                      welcomeDescription: config.placeholder.welcomeDescription,
-                      promptGroups: config.placeholder.promptGroups,
-                      extractPromptText: config.placeholder.extractPromptText,
-                    }}
-                    onPromptClick={(text) => onSendMessage(text, config.sender.selectedModelId)}
-                  />
-                </XBubbleFooterActionProvider>
-              </MessageArea>
+              <CenterContainer>
+                {/* info 消息列表区域 — 包裹 XBubbleFooterActionProvider 提供操作回调 */}
+                <MessageArea>
+                  <XBubbleFooterActionProvider actions={footerActions}>
+                    <Messages
+                      topicId={topic}
+                      messages={displayMessages}
+                      isStreaming={isStreaming}
+                      loadOlder={loadOlder}
+                      hasOlder={hasOlder}
+                      placeholder={{
+                        welcomeTitle: config.placeholder.welcomeTitle,
+                        welcomeDescription: config.placeholder.welcomeDescription,
+                        promptGroups: config.placeholder.promptGroups,
+                        extractPromptText: config.placeholder.extractPromptText,
+                      }}
+                      onPromptClick={(text) => onSendMessage(text, config.sender.selectedModelId)}
+                    />
+                  </XBubbleFooterActionProvider>
+                </MessageArea>
 
-              {/* info 输入栏（固定在底部） */}
-              <InputArea>
-                {/* info 上下文区域（选定元素标签、整页上下文等） */}
-                {config.sender?.contextArea}
-                <Inputbar
-                  topicId={topic}
-                  onSubmit={handleSendMessage}
-                  onStop={onStopGeneration}
-                  isGenerating={isStreaming}
-                  placeholder="输入消息…"
-                  models={models}
-                  menuItems={config.sender.modelMenuItems}
-                  selectedModelId={config.sender.selectedModelId}
-                  onModelChange={handleModelChange}
-                  isReasoningModel={isReasoningModel}
-                  isVisionModel={config.sender.isVisionModel}
-                  quickActions={config.sender?.quickActions}
-                  extraFooter={config.sender?.extraFooter}
-                  aboveSender={config.sender?.aboveSender}
-                  senderPrefix={config.sender?.senderPrefix}
-                  enableOcr
-                  knowledgeBaseIds={knowledgeBaseIds}
-                  knowledgeBaseOptions={knowledgeBaseOptions}
-                  onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
-                  showPermissionModeToggle={showPermissionModeToggle}
-                />
-              </InputArea>
+                {/* info 输入栏（固定在底部） */}
+                <InputArea>
+                  {/* info 上下文区域（选定元素标签、整页上下文等） */}
+                  {config.sender?.contextArea}
+                  <Inputbar
+                    topicId={topic}
+                    onSubmit={handleSendMessage}
+                    onStop={onStopGeneration}
+                    isGenerating={isStreaming}
+                    placeholder="输入消息…"
+                    models={models}
+                    menuItems={config.sender.modelMenuItems}
+                    selectedModelId={config.sender.selectedModelId}
+                    onModelChange={handleModelChange}
+                    isReasoningModel={isReasoningModel}
+                    isVisionModel={config.sender.isVisionModel}
+                    quickActions={config.sender?.quickActions}
+                    extraFooter={config.sender?.extraFooter}
+                    aboveSender={config.sender?.aboveSender}
+                    senderPrefix={config.sender?.senderPrefix}
+                    enableOcr
+                    knowledgeBaseIds={knowledgeBaseIds}
+                    knowledgeBaseOptions={knowledgeBaseOptions}
+                    onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
+                    showPermissionModeToggle={showPermissionModeToggle}
+                  />
+                </InputArea>
+              </CenterContainer>
             </V2Layout>
           </V2ChatOverridesProvider>
         </RefreshProvider>

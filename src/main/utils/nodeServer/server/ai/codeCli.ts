@@ -5,7 +5,6 @@ import { execSync, spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
-import { app } from 'electron';
 import { appPath, isDevelopment } from '../../../../config/config';
 import { getProviderService } from '../../../openclaw/services/providers/provider-service';
 import { getApiKey } from '../../../openclaw/utils/secure-storage';
@@ -35,12 +34,12 @@ function getTempDir(): string {
 function escapeBatchText(value: string): string {
   return value
     .replace(/\^/g, '^^')
-    .replace(/\%/g, '%%')
-    .replace(/\&/g, '^&')
+    .replace(/%/g, '%%')
+    .replace(/&/g, '^&')
     .replace(/\|/g, '^|')
-    .replace(/\>/g, '^>')
-    .replace(/\</g, '^<')
-    .replace(/\"/g, '^"')
+    .replace(/>/g, '^>')
+    .replace(/</g, '^<')
+    .replace(/"/g, '^"')
     .replace(/\n/g, '^\n');
 }
 
@@ -320,7 +319,6 @@ function launchToolHandler({
 
   // 获取内置 node 目录
   const bundledNodeDir = getBundledNodeDir();
-  const bundledNodeExe = path.join(bundledNodeDir, 'node.exe');
 
   // 构建命令：优先从内置 node 的 npm 全局 bin 查找 CLI 工具
   const npmGlobalBin = path.join(bundledNodeDir, 'node_modules', '.bin');
@@ -544,7 +542,7 @@ export async function writeConfigFilesHandler({
 }: {
   requestBody: { body: { toolId: string; providerId: string; modelId?: string } };
 }): Promise<{ success: boolean; message?: string }> {
-  const { toolId, providerId, modelId } = requestBody.body;
+  const { toolId, providerId } = requestBody.body;
 
   // 获取工具配置
   const config = await CodeCliStore.getConfig();

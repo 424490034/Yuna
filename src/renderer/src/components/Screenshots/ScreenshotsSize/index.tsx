@@ -9,6 +9,7 @@ export interface SizeProps {
 export default memo(function ScreenshotsSize({
 	value,
 	onChange,
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 }: SizeProps): ReactElement<any> {
 	const sizes = [3, 6, 9];
 

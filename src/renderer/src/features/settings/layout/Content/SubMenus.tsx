@@ -1,5 +1,4 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { SwitchTransition, CSSTransition } from 'react-transition-group';
 import { MenuDict } from '../../consts/menuDict';
 import styled from 'styled-components';
 import {
@@ -8,11 +7,11 @@ import {
   SettingSubMenuType,
 } from '../../types';
 import { Color } from '../../../../styles/Color';
-import { CSSTransitionLeftClassNames } from '../../../../consts/globalCssNames';
 import { SettingsMenuKeys } from '../../../../consts/settingsData/SettingsMenuKeys';
 import { SettingMenuComp } from './SettingMenuComp';
 import { SettingConfigProvider } from '../../providers/useSettingConfig';
 import SettingsData from '../../../../consts/settingsData';
+import { SwitchTransition } from '../../../../components/SwitchTransition';
 
 type SubMenusProps = {
   menuKey: keyof typeof MenuDict;
@@ -211,20 +210,16 @@ export const SubMenus = ({
         onToChildMenu={handleToChildMenu}
         childMenu={childMenu}
       >
-        <SwitchTransition>
-          <CSSTransition
-            key={childMenu?.menuKey.join(',') || 'init'}
-            timeout={200}
-            classNames={CSSTransitionLeftClassNames}
-            unmountOnExit
-            appear={false}
-          >
-            <div className="tilesCont win11Scroll">
-              {menusList.map((e, i) => {
-                return <SettingMenuComp key={i} e={e} i={i} />;
-              })}
-            </div>
-          </CSSTransition>
+        <SwitchTransition
+          statusKey={childMenu?.menuKey.join(',') || 'init'}
+          model="left"
+          timeout={200}
+        >
+          <div className="tilesCont win11Scroll">
+            {menusList.map((e, i) => {
+              return <SettingMenuComp key={i} e={e} i={i} />;
+            })}
+          </div>
         </SwitchTransition>
       </SettingConfigProvider>
     </main>

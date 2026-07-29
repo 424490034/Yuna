@@ -1,16 +1,20 @@
 import {
   FILE_PREVIEW_MAX_BINARY_BYTES,
+  FILE_PREVIEW_MAX_OFFICE_BYTES,
   FILE_PREVIEW_MAX_TEXT_BYTES,
 } from '../../../../../main/utils/openclaw/shared/file-preview/limits';
 import type { AttachmentAccessTarget } from './acp/timeline-types';
 import {
   classifyFileExt,
+  isDocxPreviewExt,
+  isPdfPreviewExt,
+  isPptxPreviewExt,
+  isSheetPreviewExt,
   supportsInlineDocumentPreview,
-  supportsRichDocumentPreview,
 } from './generated-files';
 
 export type FilePreviewKind = 'text' | 'rich';
-export type RichFilePreviewKind = 'image' | 'pdf' | 'sheet';
+export type RichFilePreviewKind = 'image' | 'pdf' | 'sheet' | 'docx' | 'pptx';
 export type AttachmentOpenMode = 'preview' | 'system';
 
 const TEXT_APPLICATION_MIME_TYPES = new Set([
@@ -23,7 +27,7 @@ const TEXT_APPLICATION_MIME_TYPES = new Set([
 
 const SYSTEM_OPEN_ONLY_EXTENSIONS = new Set([
   '.zip', '.tar', '.gz', '.tgz', '.bz2', '.xz', '.rar', '.7z',
-  '.doc', '.docx', '.ppt', '.pptx',
+  '.doc', '.ppt',
   '.aac', '.aiff', '.opus', '.wma',
   '.3gp', '.flv', '.m4v', '.mpeg', '.mpg', '.ogv', '.wmv',
 ]);
@@ -46,8 +50,10 @@ export function richFilePreviewKind(input: { ext: string; mimeType: string }): R
 
   if (isSystemOpenOnlyExtension(ext)) return null;
   if (contentType === 'snapshot') return 'image';
-  if (ext === '.pdf') return 'pdf';
-  if (supportsRichDocumentPreview(ext)) return 'sheet';
+  if (isPdfPreviewExt(ext)) return 'pdf';
+  if (isSheetPreviewExt(ext)) return 'sheet';
+  if (isDocxPreviewExt(ext)) return 'docx';
+  if (isPptxPreviewExt(ext)) return 'pptx';
   if (contentType === 'code' || supportsInlineDocumentPreview(ext) || ext === '.csv') return null;
   if (mimeType.startsWith('image/')) return 'image';
   if (mimeType === 'application/pdf') return 'pdf';
@@ -72,8 +78,10 @@ export function filePreviewKind(input: { ext: string; mimeType: string }): FileP
   return null;
 }
 
-export function isFilePreviewWithinSizeLimit(kind: FilePreviewKind, size: number): boolean {
-  const limit = kind === 'rich' ? FILE_PREVIEW_MAX_BINARY_BYTES : FILE_PREVIEW_MAX_TEXT_BYTES;
+export function isFilePreviewWithinSizeLimit(kind: FilePreviewKind, size: number, richKind?: RichFilePreviewKind): boolean {
+  const limit = kind === 'rich'
+    ? (richKind === 'docx' || richKind === 'pptx' ? FILE_PREVIEW_MAX_OFFICE_BYTES : FILE_PREVIEW_MAX_BINARY_BYTES)
+    : FILE_PREVIEW_MAX_TEXT_BYTES;
   return Number.isFinite(size) && size >= 0 && size <= limit;
 }
 

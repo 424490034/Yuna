@@ -260,19 +260,33 @@ export function WelcomeGuide({ onComplete, onStartSetup }: WelcomeGuideProps) {
     try {
       const result = await gatewayStartFetch();
       if (result.data && !result.data.success) {
-        setGatewayStatus({ ...gatewayStatus, state: 'error', error: result.data.error });
+        setGatewayStatus({
+          ...gatewayStatus,
+          state: 'error',
+          error: result.data.error,
+        });
         setGatewayLastError(result.data.error || 'Failed to start Gateway');
       } else {
         setGatewayStatus({ ...gatewayStatus, state: 'starting' });
       }
     } catch (error) {
       console.error('Failed to start Gateway:', error);
-      setGatewayStatus({ ...gatewayStatus, state: 'error', error: String(error) });
+      setGatewayStatus({
+        ...gatewayStatus,
+        state: 'error',
+        error: String(error),
+      });
       setGatewayLastError(String(error));
       setIsStartingGateway(false);
       pendingStartSetupRef.current = false;
     }
-  }, [gatewayStatus, gatewayStartFetch, setGatewayStatus, setGatewayLastError, onStartSetup]);
+  }, [
+    gatewayStatus,
+    gatewayStartFetch,
+    setGatewayStatus,
+    setGatewayLastError,
+    onStartSetup,
+  ]);
 
   return (
     <div
@@ -365,6 +379,7 @@ export function WelcomeGuide({ onComplete, onStartSetup }: WelcomeGuideProps) {
               >
                 <ButtonContainer>
                   <PrimaryButton
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
                     as={motion.button as any}
                     $loading={isStartingGateway}
                     whileHover={
@@ -393,6 +408,7 @@ export function WelcomeGuide({ onComplete, onStartSetup }: WelcomeGuideProps) {
                   </PrimaryButton>
 
                   <SecondaryButton
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
                     as={motion.button as any}
                     $disabled={isStartingGateway}
                     whileHover={

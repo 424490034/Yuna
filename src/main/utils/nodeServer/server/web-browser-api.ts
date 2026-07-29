@@ -7,52 +7,96 @@ import {
   WEB_BROWSER_INITIAL_URL,
 } from '../../../../shared/openclaw/web-browser';
 
+/** 校验 guest 是否存活，不存在则抛错 */
+function requireLiveGuest(): Electron.WebContents {
+  const guest = webBrowserGuestRegistry.current();
+  if (!guest) {
+    throw new Error('Web browser guest is unavailable');
+  }
+  return guest;
+}
+
+/** 校验 URL 是否允许导航 */
+function requireAllowedUrl(url: string): string {
+  const normalizedUrl = normalizeWebBrowserTopLevelUrl(url);
+  if (!normalizedUrl) {
+    throw new Error('Web browser URL is not allowed');
+  }
+  return normalizedUrl;
+}
+
+/** 判断导航错误是否为 ERR_ABORTED（快速导航时正常中断） */
+function isAbortedLoad(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const loadError = error as { code?: unknown; errno?: unknown };
+  return loadError.code === 'ERR_ABORTED' && loadError.errno === -3;
+}
+
 /**
  * 处理 Web Browser 导航请求。
- * 通过 webBrowserGuestRegistry 找到对应的 guest WebContents 并加载 URL。
+ * 校验 guest 存活和 URL 合法性，处理 ERR_ABORTED 错误。
  */
 export async function handleWebBrowserNavigate(req: Request, res: Response): Promise<void> {
-  const { tabId, url } = req.body;
-  const targetUrl = normalizeWebBrowserTopLevelUrl(url || WEB_BROWSER_INITIAL_URL);
-  const guest = webBrowserGuestRegistry.getGuest(tabId);
-  if (guest) {
-    guest.loadURL(targetUrl);
+  try {
+    const { tabId, url } = req.body;
+    const guest = tabId ? webBrowserGuestRegistry.getGuest(tabId) : requireLiveGuest();
+    const allowedUrl = requireAllowedUrl(url || WEB_BROWSER_INITIAL_URL);
+    if (guest) {
+      try {
+        await guest.loadURL(allowedUrl);
+      } catch (error) {
+        if (!isAbortedLoad(error)) throw error;
+      }
+    }
+    res.json({ success: true, url: allowedUrl });
+  } catch (error) {
+    res.status(400).json({ success: false, error: (error as Error).message });
   }
-  res.json({ success: true, url: targetUrl });
 }
 
 /**
- * 清除指定 tab 的 Cookie。
+ * 清除 Web Browser 的 Cookie。
  */
-export async function handleWebBrowserClearCookies(req: Request, res: Response): Promise<void> {
-  const { tabId } = req.body;
-  const guest = webBrowserGuestRegistry.getGuest(tabId);
-  if (guest) {
-    guest.session.clearStorageData({ storages: ['cookies'] });
+export async function handleWebBrowserClearCookies(_req: Request, res: Response): Promise<void> {
+  try {
+    const guest = requireLiveGuest();
+    await guest.session.clearStorageData({ storages: ['cookies'] });
+    res.json({ success: true });
+  } catch (error) {
+    res.status(400).json({ success: false, error: (error as Error).message });
   }
-  res.json({ success: true });
 }
 
 /**
- * 清除指定 tab 的所有站点数据（Cookie、缓存、LocalStorage 等）。
+ * 清除 Web Browser 的所有站点数据（Cookie、缓存、LocalStorage 等）。
  */
-export async function handleWebBrowserClearSiteData(req: Request, res: Response): Promise<void> {
-  const { tabId } = req.body;
-  const guest = webBrowserGuestRegistry.getGuest(tabId);
-  if (guest) {
-    guest.session.clearStorageData();
-    guest.session.clearCache();
+export async function handleWebBrowserClearSiteData(_req: Request, res: Response): Promise<void> {
+  try {
+    const guest = requireLiveGuest();
+    await Promise.all([
+      guest.session.clearCache(),
+      guest.session.clearStorageData({
+        storages: ['cachestorage', 'localstorage', 'indexdb', 'serviceworkers'],
+      }),
+    ]);
+    res.json({ success: true });
+  } catch (error) {
+    res.status(400).json({ success: false, error: (error as Error).message });
   }
-  res.json({ success: true });
 }
 
 /**
- * 在外部浏览器中打开 URL。
+ * 在外部浏览器中打开当前页面的 URL。
  */
-export async function handleWebBrowserOpenExternal(req: Request, res: Response): Promise<void> {
-  const { url } = req.body;
-  if (canOpenWebBrowserExternally(url)) {
-    shell.openExternal(url);
+export async function handleWebBrowserOpenExternal(_req: Request, res: Response): Promise<void> {
+  try {
+    const guest = requireLiveGuest();
+    const url = guest.getURL();
+    if (canOpenWebBrowserExternally(url)) {
+      await shell.openExternal(url);
+    }
+    res.json({ success: true, url });
+  } catch (error) {
+    res.status(400).json({ success: false, error: (error as Error).message });
   }
-  res.json({ success: true });
 }

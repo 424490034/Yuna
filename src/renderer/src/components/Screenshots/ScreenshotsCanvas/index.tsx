@@ -84,6 +84,7 @@ const resizePoints = [
 
 export default memo(
   forwardRef<CanvasRenderingContext2D>(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     function ScreenshotsCanvas(props, ref): ReactElement<any> | null {
       const { url, image, width, height } = useStore();
 

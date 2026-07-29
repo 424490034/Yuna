@@ -16,6 +16,7 @@ import "./index.scss";
 export interface ScreenshotsOptionProps {
 	open?: boolean;
 	content?: ReactNode;
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	children: ReactElement<any>;
 }
 
@@ -30,6 +31,7 @@ export default memo(function ScreenshotsOption({
 	open,
 	content,
 	children,
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 }: ScreenshotsOptionProps): ReactElement<any> {
 	const childrenRef = useRef<HTMLDivElement>(null);
 	const popoverRef = useRef<HTMLDivElement | null>(null);

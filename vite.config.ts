@@ -163,5 +163,8 @@ export default defineConfig({
 
   define: {
     'globalThis.process.type': '"renderer"',
+    // info 兼容第三方依赖（如 react-draggable）访问 process.env.XXX
+    // info 渲染进程下 process.env 应为空对象，避免访问时抛 TypeError
+    'process.env': '{}',
   },
 });

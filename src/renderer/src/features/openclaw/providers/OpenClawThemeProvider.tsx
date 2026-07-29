@@ -169,6 +169,14 @@ const TokenSync: React.FC<{
     setColorVar('input', token.colorBorder);
     setColorVar('ring', token.colorPrimary);
 
+    /* === 同步侧边栏专用色，确保 ChatShell/ResourceList 能随主题切换 === */
+    setColorVar('sidebar', token.colorBgLayout);
+    setColorVar('sidebar-foreground', token.colorText);
+    setColorVar('sidebar-background', token.colorBgLayout);
+    setColorVar('sidebar-accent', token.colorBgTextHover);
+    setColorVar('sidebar-border', token.colorBorder);
+    setColorVar('sidebar-ring', token.colorPrimary);
+
     /* 设置圆角 */
     root.style.setProperty('--radius', `${token.borderRadius}px`);
 

@@ -8,5 +8,6 @@ import 'styled-components';
 import { NotepadThemeColors } from '../features/notepad/consts/editorThemes';
 
 declare module 'styled-components' {
+  // eslint-disable-next-line @typescript-eslint/no-empty-object-type
   export interface DefaultTheme extends NotepadThemeColors {}
 }

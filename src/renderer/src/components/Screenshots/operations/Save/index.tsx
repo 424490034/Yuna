@@ -7,6 +7,7 @@ import useHistory from '../../hooks/useHistory'
 import useReset from '../../hooks/useReset'
 import ScreenshotsButton from '../../ScreenshotsButton'
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default function Save (): ReactElement<any> {
   const { image, width, height, history, bounds, lang } = useStore()
   const canvasContextRef = useCanvasContextRef()

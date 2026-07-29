@@ -28,6 +28,7 @@ describe('useStickToBottomInstant', () => {
     mockDisconnect = jest.fn();
 
     // 模拟 ResizeObserver，捕获回调以便手动触发
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (globalThis as any).ResizeObserver = jest.fn((callback: ResizeObserverCallback) => {
       resizeObserverCallback = callback;
       return {
@@ -49,6 +50,7 @@ describe('useStickToBottomInstant', () => {
       isAtBottom: true,
       isNearBottom: true,
       escapedFromLock: false,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       state: {} as any,
     });
   });

@@ -12,8 +12,9 @@ jest.mock('react-markdown', () => {
   const React = jest.requireActual('react');
   return {
     __esModule: true,
-    default: ({ children, components, remarkPlugins, rehypePlugins }: {
+    default: ({ children, components }: {
       children: string;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       components?: Record<string, React.ComponentType<any>>;
       remarkPlugins?: unknown[];
       rehypePlugins?: unknown[];
@@ -58,10 +59,7 @@ jest.mock('react-markdown', () => {
           const PreComponent = components?.pre;
 
           if (CodeComponent) {
-            const codeEl = React.createElement(CodeComponent, {
-              className,
-              children: code,
-            });
+            const codeEl = React.createElement(CodeComponent, { className }, code);
             if (PreComponent) {
               elements.push(React.createElement(PreComponent, { key: `pre-${i}` }, codeEl));
             } else {
@@ -84,10 +82,7 @@ jest.mock('react-markdown', () => {
               const codeText = part.slice(1, -1);
               const CodeComponent = components?.code;
               if (CodeComponent) {
-                return React.createElement(CodeComponent, {
-                  key: `inline-${idx}`,
-                  children: codeText,
-                });
+                return React.createElement(CodeComponent, { key: `inline-${idx}` }, codeText);
               }
               return React.createElement('code', { key: `inline-${idx}` }, codeText);
             }

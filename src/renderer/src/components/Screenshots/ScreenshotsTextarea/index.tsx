@@ -33,6 +33,7 @@ export default memo(function ScreenshotsTextarea({
   value,
   onChange,
   onBlur,
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 }: TextInputProps): ReactElement<any> {
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);

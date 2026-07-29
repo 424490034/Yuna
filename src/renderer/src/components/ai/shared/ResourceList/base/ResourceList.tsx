@@ -2,15 +2,21 @@
 // info 由 Frame/Header/Search/Body/Item 等 22 个子组件组成
 // info 子组件之间通过 ResourceListContext 协作，由 Provider 统一注入状态
 import { useCallback, useMemo, useState } from 'react';
-import type { CSSProperties, FocusEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react';
+import type {
+  CSSProperties,
+  FocusEvent,
+  KeyboardEvent,
+  MouseEvent,
+  ReactNode,
+} from 'react';
 import styled from 'styled-components';
 import { Dropdown, Input, Tooltip } from 'antd';
 import type { MenuProps } from 'antd';
 import {
-  CaretDownFilled,
-  CaretRightFilled,
   DownOutlined,
   FilterOutlined,
+  RightOutlined,
+  SearchOutlined,
   SortAscendingOutlined,
 } from '@ant-design/icons';
 
@@ -56,20 +62,30 @@ const FrameContainer = styled.div`
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--card);
+  background: hsl(var(--sidebar));
+  padding: 6px;
+  border-right: 0.5px solid hsl(var(--border));
+  color: hsl(var(--sidebar-foreground));
 `;
 
 // info 顶部标题栏容器
 const HeaderContainer = styled.div`
   flex-shrink: 0;
-  padding: 8px;
-  border-bottom: 0.5px solid var(--border-color);
+  padding: 6px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+`;
+
+// info 顶部操作行容器（新建按钮 + 搜索框）
+const HeaderActionRow = styled.div`
   display: flex;
   align-items: center;
   gap: 4px;
+  height: 32px;
 `;
 
-// info 头部图标按钮 - 28x28
+// info 头部图标按钮 - cherry-studio 风格 28x28
 const HeaderActionButtonElement = styled.button`
   display: inline-flex;
   align-items: center;
@@ -79,34 +95,47 @@ const HeaderActionButtonElement = styled.button`
   border-radius: 6px;
   border: none;
   background-color: transparent;
-  color: var(--text-secondary);
+  color: hsl(var(--sidebar-foreground) / 0.55);
   cursor: pointer;
   font-size: ${FontSize.Medium};
   flex-shrink: 0;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 
   &:hover {
-    background-color: var(--edge-white-alpha-10);
-    color: var(--text-primary);
+    background-color: hsl(var(--sidebar-accent));
+    color: hsl(var(--sidebar-foreground));
   }
 `;
 
-// info 头部"新建 XXX"条目容器
+// info 头部"新建 XXX"条目容器 - cherry-studio 风格
 const HeaderItemElement = styled.div`
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: 8px;
   cursor: pointer;
-  color: var(--text-primary);
-  font-size: ${FontSize.Small};
+  color: hsl(var(--sidebar-foreground) / 0.7);
+  font-size: 13px;
+  font-weight: ${FontWeight.Medium};
+  line-height: 20px;
   flex: 1;
   min-width: 0;
-  transition: background-color 0.15s ease;
+  min-height: 32px;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 
   &:hover {
-    background-color: var(--edge-white-alpha-08);
+    background-color: hsl(var(--sidebar-accent));
+    color: hsl(var(--sidebar-foreground));
+  }
+
+  & svg {
+    width: 16px;
+    height: 16px;
   }
 `;
 
@@ -122,7 +151,7 @@ const HeaderItemLabel = styled.span`
 // info 头部条目快捷键提示
 const HeaderItemShortcut = styled.span`
   flex-shrink: 0;
-  color: var(--text-secondary);
+  color: hsl(var(--sidebar-foreground) / 0.5);
   font-size: ${FontSize.XSmall};
 `;
 
@@ -132,14 +161,63 @@ const SearchWrapper = styled.div`
   min-width: 0;
 `;
 
+// info 搜索输入框内部布局
+const SearchInner = styled.div`
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+`;
+
+// info 搜索输入框左侧图标
+const SearchIconElement = styled.span`
+  position: absolute;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: hsl(var(--muted-foreground) / 0.6);
+  font-size: 12px;
+  pointer-events: none;
+`;
+
+// info 搜索输入框 - cherry-studio 风格圆角搜索
+const SearchInput = styled.input`
+  width: 100%;
+  height: 28px;
+  padding: 0 10px 0 26px;
+  border-radius: 9999px;
+  border: 1px solid hsl(var(--sidebar-border));
+  background: hsl(var(--sidebar));
+  color: hsl(var(--sidebar-foreground));
+  font-size: 10px;
+  outline: none;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+
+  &::placeholder {
+    color: hsl(var(--muted-foreground) / 0.6);
+    font-size: 10px;
+  }
+
+  &:hover {
+    background: hsl(var(--sidebar-accent) / 0.5);
+  }
+
+  &:focus {
+    border-color: hsl(var(--sidebar-ring));
+    background: hsl(var(--sidebar-accent));
+  }
+`;
+
 // info 过滤栏容器
 const FilterBarContainer = styled.div`
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 8px;
+  padding: 4px 6px;
   flex-shrink: 0;
-  border-bottom: 0.5px solid var(--border-color);
 `;
 
 // info 过滤栏触发按钮 - 通用图标按钮
@@ -152,16 +230,20 @@ const FilterBarTrigger = styled.button<{ $active?: boolean }>`
   border-radius: 4px;
   border: none;
   background-color: ${({ $active }) =>
-    $active ? 'var(--edge-white-alpha-12)' : 'transparent'};
+    $active ? 'hsl(var(--sidebar-accent))' : 'transparent'};
   color: ${({ $active }) =>
-    $active ? 'var(--text-primary)' : 'var(--text-secondary)'};
+    $active
+      ? 'hsl(var(--sidebar-foreground))'
+      : 'hsl(var(--sidebar-foreground) / 0.6)'};
   cursor: pointer;
   font-size: ${FontSize.XSmall};
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 
   &:hover {
-    background-color: var(--edge-white-alpha-08);
-    color: var(--text-primary);
+    background-color: hsl(var(--sidebar-accent));
+    color: hsl(var(--sidebar-foreground));
   }
 `;
 
@@ -170,50 +252,75 @@ const FilterBarTriggerLabel = styled.span`
   white-space: nowrap;
 `;
 
-// info 分组头部容器
-const GroupHeaderContainer = styled.div`
-  height: 36px;
+// info 分组头部外层容器 - 交互行高 38px，内部内容垂直居中
+const GroupHeaderContainer = styled.div<{ $selected?: boolean }>`
+  height: 38px;
   display: flex;
   align-items: center;
-  padding: 0 8px;
-  font-size: ${FontSize.Small};
-  color: var(--text-secondary);
+  padding: 0 10px;
   user-select: none;
   cursor: pointer;
   gap: 4px;
+  border-radius: 8px;
+  background-color: ${({ $selected }) =>
+    $selected ? 'hsl(var(--sidebar-accent))' : 'transparent'};
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 
   &:hover {
-    background-color: var(--edge-white-alpha-06);
+    background-color: hsl(var(--sidebar-accent));
   }
 `;
 
-// info 分组头部折叠箭头图标
-const GroupHeaderArrow = styled.span`
+// info 分组头部折叠箭头图标 - 默认隐藏，hover/focus 时显示
+const GroupHeaderArrow = styled.span<{ $collapsed?: boolean }>`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
-  color: var(--text-secondary);
-  font-size: ${FontSize.XSmall};
+  width: 14px;
+  height: 14px;
+  color: hsl(var(--sidebar-foreground) / 0.55);
+  font-size: 11px;
+  opacity: 0;
+  transform: ${({ $collapsed }) =>
+    $collapsed ? 'rotate(0deg)' : 'rotate(90deg)'};
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease;
+
+  ${GroupHeaderContainer}:hover &,
+  ${GroupHeaderContainer}:focus-within & {
+    opacity: 1;
+  }
 `;
 
-// info 分组头部标签
-const GroupHeaderLabel = styled.span`
+// info 分组头部标签 + 计数包装器
+const GroupHeaderLabelWrap = styled.span`
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: ${FontWeight.Medium};
-  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 `;
 
-// info 分组头部计数
+// info 分组头部标签
+const GroupHeaderLabel = styled.span`
+  font-size: 13px;
+  font-weight: ${FontWeight.Medium};
+  line-height: 20px;
+  color: hsl(var(--sidebar-foreground));
+`;
+
+// info 分组头部计数 - 紧跟在 label 之后
 const GroupHeaderCount = styled.span`
-  flex-shrink: 0;
-  color: var(--text-secondary);
-  font-size: ${FontSize.XSmall};
+  font-size: 12px;
+  font-weight: ${FontWeight.Medium};
+  color: hsl(var(--muted-foreground) / 0.4);
+  line-height: 16px;
 `;
 
 // info 分组头部右侧动作容器
@@ -234,15 +341,17 @@ const GroupHeaderActionButtonElement = styled.button`
   border-radius: 4px;
   border: none;
   background-color: transparent;
-  color: var(--text-secondary);
+  color: hsl(var(--sidebar-foreground) / 0.55);
   cursor: pointer;
   font-size: ${FontSize.XSmall};
   flex-shrink: 0;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 
   &:hover {
-    background-color: var(--edge-white-alpha-12);
-    color: var(--text-primary);
+    background-color: hsl(var(--sidebar-accent));
+    color: hsl(var(--sidebar-foreground));
   }
 `;
 
@@ -252,17 +361,23 @@ const GroupShowMoreElement = styled.button`
   align-items: center;
   justify-content: center;
   width: 100%;
-  height: 28px;
+  height: 20px;
+  padding: 0;
   border: none;
+  border-radius: 6px;
   background-color: transparent;
-  color: var(--text-secondary);
+  color: hsl(var(--muted-foreground) / 0.55);
   cursor: pointer;
-  font-size: ${FontSize.XSmall};
-  transition: background-color 0.15s ease, color 0.15s ease;
+  font-size: 11px;
+  font-weight: ${FontWeight.Medium};
+  line-height: 16px;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 
   &:hover {
-    background-color: var(--edge-white-alpha-06);
-    color: var(--text-primary);
+    background-color: hsl(var(--sidebar-accent) / 0.6);
+    color: hsl(var(--sidebar-foreground));
   }
 `;
 
@@ -276,15 +391,17 @@ const SectionCollapseActionButtonElement = styled.button`
   border-radius: 4px;
   border: none;
   background-color: transparent;
-  color: var(--text-secondary);
+  color: hsl(var(--sidebar-foreground) / 0.55);
   cursor: pointer;
   font-size: ${FontSize.XSmall};
   flex-shrink: 0;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 
   &:hover {
-    background-color: var(--edge-white-alpha-12);
-    color: var(--text-primary);
+    background-color: hsl(var(--sidebar-accent));
+    color: hsl(var(--sidebar-foreground));
   }
 `;
 
@@ -297,33 +414,42 @@ const BodyContainer = styled.div`
   overflow: hidden;
 `;
 
-// info 列表项容器
+// info 列表项容器 - cherry-studio 风格：32px 视觉高度、8px 圆角、精确过渡
 const ItemElement = styled.div<{
   $active?: boolean;
   $selected?: boolean;
   $revealFocused?: boolean;
 }>`
+  position: relative;
   display: flex;
   align-items: center;
-  padding: 8px;
-  border-radius: 6px;
+  padding: 0 10px;
+  height: 32px;
+  border-radius: 8px;
   cursor: pointer;
-  gap: 8px;
+  gap: 6px;
   background-color: ${({ $active, $selected }) =>
     $active
-      ? 'var(--edge-white-alpha-12)'
+      ? 'hsl(var(--sidebar-accent))'
       : $selected
-        ? 'var(--edge-white-alpha-08)'
+        ? 'hsl(var(--sidebar-accent))'
         : 'transparent'};
-  color: var(--text-primary);
-  transition: background-color 0.15s ease;
+  color: hsl(var(--sidebar-foreground) / 0.8);
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    outline 0.15s ease;
+  overflow: hidden;
+  contain: layout paint;
   outline: ${({ $revealFocused }) =>
-    $revealFocused ? '2px solid var(--primary)' : 'none'};
-  outline-offset: -2px;
+    $revealFocused ? '1px solid hsl(var(--sidebar-ring))' : 'none'};
+  outline-offset: -1px;
 
   &:hover {
     background-color: ${({ $active }) =>
-      $active ? 'var(--edge-white-alpha-12)' : 'var(--edge-white-alpha-08)'};
+      $active
+        ? 'hsl(var(--sidebar-accent))'
+        : 'hsl(var(--sidebar-accent) / 0.6)'};
   }
 `;
 
@@ -336,25 +462,56 @@ const ItemLeadingSlotElement = styled.div`
   color: var(--text-secondary);
 `;
 
-// info 列表项标题
+// info 列表项标题 - cherry-studio 风格：常态 16px fade mask，hover 时让出操作按钮区域
 const ItemTitleElement = styled.div`
-  font-size: ${FontSize.Small};
-  font-weight: ${FontWeight.Medium};
-  color: var(--text-primary);
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: ${FontWeight.Regular};
+  line-height: 20px;
+  color: hsl(var(--sidebar-foreground) / 0.7);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-`;
+  transition: margin 0.15s ease;
+  mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 calc(100% - 16px),
+    transparent
+  );
 
-// info 列表项操作容器 - 默认隐藏，hover/focus 时显示
-const ItemActionsElement = styled.div`
-  display: none;
-  gap: 2px;
-  flex-shrink: 0;
+  [aria-selected='true'] & {
+    font-weight: ${FontWeight.Medium};
+    color: hsl(var(--sidebar-foreground));
+  }
 
   ${ItemElement}:hover &,
-  ${ItemElement}:focus-within & {
-    display: flex;
+  ${ItemElement}:focus-within &,
+  ${ItemElement}[aria-selected='true'] & {
+    margin-right: 48px;
+  }
+`;
+
+// info 列表项操作容器 - cherry-studio 风格：绝对定位 + hover 显示
+const ItemActionsElement = styled.div`
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+
+  ${ItemElement}:hover &,
+  ${ItemElement}:focus-within &,
+  ${ItemElement}[data-active='true'] & {
+    opacity: 1;
+    pointer-events: auto;
   }
 `;
 
@@ -363,22 +520,29 @@ const ItemActionElement = styled.button<{ $danger?: boolean }>`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
   border: none;
   background-color: transparent;
   color: ${({ $danger }) =>
-    $danger ? 'var(--text-red)' : 'var(--text-secondary)'};
+    $danger ? 'var(--text-red)' : 'hsl(var(--sidebar-foreground) / 0.7)'};
   cursor: pointer;
   font-size: ${FontSize.XSmall};
   flex-shrink: 0;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+
+  & svg {
+    width: 14px;
+    height: 14px;
+  }
 
   &:hover {
-    background-color: var(--edge-white-alpha-12);
+    background-color: hsl(var(--sidebar-accent));
     color: ${({ $danger }) =>
-      $danger ? 'var(--text-red)' : 'var(--text-primary)'};
+      $danger ? 'var(--text-red)' : 'hsl(var(--sidebar-foreground))'};
   }
 `;
 
@@ -395,7 +559,7 @@ const EmptyStateElement = styled.div`
   justify-content: center;
   padding: 24px 16px;
   text-align: center;
-  color: var(--text-secondary);
+  color: hsl(var(--sidebar-foreground) / 0.55);
   font-size: ${FontSize.Small};
 `;
 
@@ -415,7 +579,7 @@ const ErrorStateElement = styled.div`
   align-items: center;
   justify-content: center;
   padding: 16px;
-  color: var(--text-red);
+  color: hsl(var(--destructive));
   font-size: ${FontSize.Small};
   text-align: center;
 `;
@@ -436,7 +600,10 @@ interface ResourceListFrameProps {
  * ResourceListFrame - 资源列表最外层容器。
  * 读取 meta.variant 设置 data-resource-list-variant 属性，便于外部样式定制。
  */
-export function ResourceListFrame({ children, className }: ResourceListFrameProps) {
+export function ResourceListFrame({
+  children,
+  className,
+}: ResourceListFrameProps) {
   // info 读取元信息中的变体标识
   const { meta } = useResourceList();
 
@@ -464,11 +631,16 @@ interface ResourceListHeaderProps {
 
 /**
  * ResourceListHeader - 顶部标题栏容器。
- * 固定高度，包含新建按钮、搜索框等头部元素。
+ * 默认将子元素（新建按钮、搜索框等）放入操作行，保持水平排列。
  */
-export function ResourceListHeader({ children, className }: ResourceListHeaderProps) {
+export function ResourceListHeader({
+  children,
+  className,
+}: ResourceListHeaderProps) {
   return (
-    <HeaderContainer className={className}>{children}</HeaderContainer>
+    <HeaderContainer className={className}>
+      <HeaderActionRow>{children}</HeaderActionRow>
+    </HeaderContainer>
   );
 }
 
@@ -548,11 +720,15 @@ export function ResourceListHeaderItem({
   return (
     <HeaderItemElement onClick={onClick} role="button" tabIndex={0}>
       {/* info 前缀图标（可选） */}
-      {icon !== undefined && <ItemLeadingSlotElement>{icon}</ItemLeadingSlotElement>}
+      {icon !== undefined && (
+        <ItemLeadingSlotElement>{icon}</ItemLeadingSlotElement>
+      )}
       {/* info 条目标签 */}
       <HeaderItemLabel>{label}</HeaderItemLabel>
       {/* info 快捷键提示（可选） */}
-      {shortcut !== undefined && <HeaderItemShortcut>{shortcut}</HeaderItemShortcut>}
+      {shortcut !== undefined && (
+        <HeaderItemShortcut>{shortcut}</HeaderItemShortcut>
+      )}
     </HeaderItemElement>
   );
 }
@@ -588,14 +764,19 @@ export function ResourceListSearch({ placeholder }: ResourceListSearchProps) {
 
   return (
     <SearchWrapper>
-      <Input
-        size="small"
-        variant="filled"
-        placeholder={placeholder}
-        value={query}
-        onChange={handleChange}
-        allowClear
-      />
+      <SearchInner>
+        {/* info 搜索图标 */}
+        <SearchIconElement>
+          <SearchOutlined />
+        </SearchIconElement>
+        {/* info 受控搜索输入 */}
+        <SearchInput
+          type="text"
+          placeholder={placeholder}
+          value={query}
+          onChange={handleChange}
+        />
+      </SearchInner>
     </SearchWrapper>
   );
 }
@@ -734,13 +915,18 @@ interface ResourceListGroupHeaderProps {
  * 从分组状态读取 collapsed，通过 actions.toggleGroup 切换折叠。
  * 点击行为由 meta.getGroupHeaderClickBehavior 决定。
  */
-export function ResourceListGroupHeader({ groupId }: ResourceListGroupHeaderProps) {
+export function ResourceListGroupHeader({
+  groupId,
+}: ResourceListGroupHeaderProps) {
   // info 读取元信息
   const meta = useResourceListMeta();
   // info 获取操作方法
   const actions = useResourceListActions();
+  // info 读取视图分组完整项列表
+  const view = useResourceListView();
   // info 读取分组级状态
-  const { collapsed, totalCount } = useResourceListGroupState(groupId);
+  const { collapsed, selected, totalCount } =
+    useResourceListGroupState(groupId);
 
   // info 查找当前分组元信息
   const group = useMemo<ResourceListGroup | undefined>(
@@ -748,24 +934,55 @@ export function ResourceListGroupHeader({ groupId }: ResourceListGroupHeaderProp
     [meta.groups, groupId],
   );
 
+  // info 查找当前视图分组以获取完整项列表
+  const viewGroup = useMemo(
+    () => view.groups.find((vg) => vg.group.id === groupId),
+    [view.groups, groupId],
+  );
+
   // info 分组头部点击行为（group 可能为 undefined，后续判断）
-  const behavior = group !== undefined ? meta.getGroupHeaderClickBehavior(group) : 'none';
+  const behavior =
+    group !== undefined ? meta.getGroupHeaderClickBehavior(group) : 'none';
+
+  // info 是否可折叠
+  const isCollapsible = behavior !== 'none';
 
   // info 头部点击回调（Hooks 必须在条件 return 之前调用）
   const handleClick = useCallback(() => {
-    // info 点击行为为 none 时直接返回
-    if (behavior === 'none') {
+    // info 不可折叠时直接返回
+    if (!isCollapsible) {
       return;
     }
 
-    // info select-first-then-toggle 行为：先选中分组首项再切换
-    if (behavior === 'select-first-then-toggle') {
-      // info TODO: 选中首项的逻辑由消费方在 onEmptyGroupHeaderClick 中处理
+    // info select-first-then-toggle 行为：未选中首项时先选中首项，再折叠
+    if (behavior === 'select-first-then-toggle' && !selected) {
+      const firstItem = viewGroup?.allItems[0];
+      if (firstItem !== undefined) {
+        actions.selectGroupHeaderItem(meta.getItemId(firstItem));
+        return;
+      }
+
+      // info 空分组时委托给消费方处理
+      if (meta.onEmptyGroupHeaderClick) {
+        const handled = meta.onEmptyGroupHeaderClick(group!);
+        if (handled !== false) {
+          return;
+        }
+      }
     }
 
     // info 切换分组折叠状态
     actions.toggleGroup(groupId);
-  }, [actions, groupId, behavior]);
+  }, [
+    actions,
+    groupId,
+    group,
+    behavior,
+    selected,
+    viewGroup,
+    meta,
+    isCollapsible,
+  ]);
 
   // info 分组缺失时不渲染（所有 Hooks 已在上文调用完毕）
   if (group === undefined) {
@@ -788,33 +1005,33 @@ export function ResourceListGroupHeader({ groupId }: ResourceListGroupHeaderProp
   const customIcon = meta.getGroupHeaderIcon?.(group, iconContext);
 
   // info 头部图标是否可见
-  const iconVisible = meta.isGroupHeaderIconVisible?.(group, iconContext) ?? true;
+  const iconVisible =
+    meta.isGroupHeaderIconVisible?.(group, iconContext) ?? true;
 
   // info 渲染头部内容
   const headerContent = (
     <GroupHeaderContainer
       className={customClassName}
       onClick={handleClick}
+      $selected={selected}
       role="button"
       aria-expanded={!collapsed}
       tabIndex={0}
     >
       {/* info 折叠箭头图标（或自定义图标） */}
-      <GroupHeaderArrow>
+      <GroupHeaderArrow $collapsed={collapsed}>
         {customIcon !== undefined && iconVisible ? (
           customIcon
-        ) : collapsed ? (
-          <CaretRightFilled />
         ) : (
-          <CaretDownFilled />
+          <RightOutlined />
         )}
       </GroupHeaderArrow>
 
-      {/* info 分组标签 */}
-      <GroupHeaderLabel>{group.label}</GroupHeaderLabel>
-
-      {/* info 分组计数 */}
-      {totalCount > 0 && <GroupHeaderCount>{totalCount}</GroupHeaderCount>}
+      {/* info 分组标签与计数 */}
+      <GroupHeaderLabelWrap>
+        <GroupHeaderLabel>{group.label}</GroupHeaderLabel>
+        {totalCount > 0 && <GroupHeaderCount>{totalCount}</GroupHeaderCount>}
+      </GroupHeaderLabelWrap>
 
       {/* info 右侧自定义动作 */}
       {trailingAction !== undefined && (
@@ -1005,7 +1222,9 @@ export function ResourceListVirtualItems<T extends ResourceListItemBase>(
 // ============================================================
 
 // info VirtualDraggableItems Props
-interface ResourceListVirtualDraggableItemsProps<T extends ResourceListItemBase> {
+interface ResourceListVirtualDraggableItemsProps<
+  T extends ResourceListItemBase,
+> {
   // info 单条目渲染函数
   renderItem: (item: T, index: number) => ReactNode;
 }
@@ -1014,9 +1233,9 @@ interface ResourceListVirtualDraggableItemsProps<T extends ResourceListItemBase>
  * ResourceListVirtualDraggableItems - 可拖拽虚拟列表。
  * 在 VirtualItems 基础上叠加拖拽排序能力。
  */
-export function ResourceListVirtualDraggableItems<T extends ResourceListItemBase>(
-  props: ResourceListVirtualDraggableItemsProps<T>,
-) {
+export function ResourceListVirtualDraggableItems<
+  T extends ResourceListItemBase,
+>(props: ResourceListVirtualDraggableItemsProps<T>) {
   // info 解构 Props
   const { renderItem } = props;
 
@@ -1276,6 +1495,7 @@ export function ResourceListItem<T extends ResourceListItemBase>(
       onClick={handleClick}
       role="option"
       aria-selected={selected}
+      data-active={active ? 'true' : undefined}
       tabIndex={-1}
     >
       {children}
@@ -1364,7 +1584,9 @@ export function ResourceListItemActions({
     event.stopPropagation();
   }, []);
 
-  return <ItemActionsElement onClick={handleClick}>{children}</ItemActionsElement>;
+  return (
+    <ItemActionsElement onClick={handleClick}>{children}</ItemActionsElement>
+  );
 }
 
 // ============================================================

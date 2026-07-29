@@ -48,6 +48,7 @@ function draw (ctx: CanvasRenderingContext2D, action: HistoryItemSource<MosaicDa
   })
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default function Mosaic (): ReactElement<any> {
   const lang = useLang()
   const { image, width, height } = useStore()

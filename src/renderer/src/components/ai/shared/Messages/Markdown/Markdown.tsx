@@ -270,6 +270,7 @@ function extractCodeText(children: React.ReactNode): string {
       .map((child) => {
         if (typeof child === 'string') return child;
         if (typeof child === 'object' && child !== null && 'props' in child) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           return extractCodeText((child as React.ReactElement<any>).props.children);
         }
 

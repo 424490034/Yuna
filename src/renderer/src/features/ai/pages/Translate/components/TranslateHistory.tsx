@@ -2,7 +2,7 @@
 // info 使用 Drawer 组件展示翻译历史，支持搜索、复用、删除、清空
 import React, { useCallback, useMemo, useState } from 'react';
 import { Button, Empty, Input, List, message, Tooltip } from 'antd';
-import { DeleteOutlined, ClearOutlined, HistoryOutlined } from '@ant-design/icons';
+import { DeleteOutlined, ClearOutlined } from '@ant-design/icons';
 import { Drawer } from '../../../../../components/Drawer';
 import { getLanguageLabel } from '../utils/language';
 import type { TranslateHistoryItem } from '../hooks/useTranslateHistory';
@@ -17,6 +17,7 @@ interface TranslateHistoryProps {
   onDelete: (id: string) => void;
   onClear: () => void;
   onRefresh: () => void;
+  _onRefresh?: never;
 }
 
 // info 翻译历史记录侧边栏组件
@@ -28,7 +29,7 @@ export const TranslateHistory: React.FC<TranslateHistoryProps> = ({
   onSelect,
   onDelete,
   onClear,
-  onRefresh,
+  _onRefresh,
 }) => {
   // info 搜索关键词
   const [searchText, setSearchText] = useState('');

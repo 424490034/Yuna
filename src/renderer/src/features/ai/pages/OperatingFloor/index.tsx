@@ -1,17 +1,36 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import styled from 'styled-components';
 import type { AxiosResponse } from 'axios';
+import {
+  BranchesOutlined,
+  FileTextOutlined,
+  SettingOutlined,
+  ThunderboltOutlined,
+} from '@ant-design/icons';
 import { UnifiedAiChatPanel } from '../../../../components/ai/shared/UnifiedAiChatPanel';
 import { ChatShell } from '../../../../components/ai/shared/ChatShell';
-import { SessionResourceList } from '../../../../components/ai/shared/ResourceList/SessionResourceList';
+import { ConversationsResourceList } from '../../../../components/ai/shared/ResourceList/ConversationsResourceList';
+import { RightPanel } from '../../../../components/ai/shared/RightPanel';
+import { RightPanelProvider } from '../../../../components/ai/shared/RightPanel/RightPanelProvider';
+import { RightPanelContentCard } from '../../../../components/ai/shared/RightPanel/RightPanelContentCard';
 import { useAppAiPanel } from './hooks/useAppAiPanel';
 import { useModelSelection } from '../../../openclaw/hooks/useModelSelection';
 import { useChatKnowledgeBaseScope } from '../../../../hooks/useChatKnowledgeBaseScope';
 import { useAIKnowledgeList } from '../../../../apis/ai/knowledge';
-import { TracePane } from '../TraceSettings/components/TracePane';
 import type { TracePanePayload } from '../TraceSettings/components/TracePane';
 import { useTraceSettings } from '../TraceSettings/hooks/useTraceSettings';
+import { AiSharedThemeProvider } from '../../../../components/ai/shared/providers/AiSharedThemeProvider';
+import { XProviderWrapper } from '../../../../components/ai/shared/providers/XProviderWrapper';
 import { useGetSessionTraceId } from '../../../../apis/ai/sessions';
+import type { RightPanelCapability } from '../../../../components/ai/shared/RightPanel/rightPanelTypes';
+import { TraceTab } from '../../../../components/ai/shared/RightPanel/tabs/TraceTab';
+
+// info 占位 Tab 内容
+const PlaceholderText = styled.div`
+  font-size: 14px;
+  color: hsl(var(--muted-foreground));
+  line-height: 1.5;
+`;
 
 // info Shell 容器
 const Container = styled.div`
@@ -22,9 +41,6 @@ const Container = styled.div`
 export const OperatingFloor = () => {
   // info App AI 面板状态管理
   const { chat, conversationSessions, handleSendMessage } = useAppAiPanel();
-
-  // info Trace 设置（控制右侧面板显示）
-  const { isTraceEnabled } = useTraceSettings();
 
   // info 模型选择
   const {
@@ -54,6 +70,9 @@ export const OperatingFloor = () => {
     },
     [onMenuModelChange],
   );
+
+  // info Trace 设置
+  const { isTraceEnabled } = useTraceSettings();
 
   // info 获取会话 traceId 的 API
   const { getSessionTraceId } = useGetSessionTraceId();
@@ -87,10 +106,74 @@ export const OperatingFloor = () => {
     getSessionTraceId,
   ]);
 
+  // info 从当前会话派生 Trace payload
+  const tracePayload = useMemo<TracePanePayload | null>(() => {
+    if (!isTraceEnabled || !conversationSessions.activeSessionId) return null;
+
+    const activeSession = conversationSessions.list.find(
+      (s) => s.id === conversationSessions.activeSessionId,
+    );
+    if (!activeSession) return null;
+    if (!sessionTraceId) return null;
+
+    return {
+      topicId: activeSession.id,
+      traceId: sessionTraceId,
+    };
+  }, [
+    isTraceEnabled,
+    conversationSessions.activeSessionId,
+    conversationSessions.list,
+    sessionTraceId,
+  ]);
+
+  // info 右侧面板能力列表
+  const capabilities = useMemo<RightPanelCapability[]>(
+    () => [
+      {
+        id: 'status',
+        label: '状态',
+        icon: <ThunderboltOutlined />,
+        component: (
+          <RightPanelContentCard title="运行状态" centered>
+            <PlaceholderText>当前会话暂无运行中任务。</PlaceholderText>
+          </RightPanelContentCard>
+        ),
+      },
+      {
+        id: 'context',
+        label: '上下文',
+        icon: <FileTextOutlined />,
+        component: (
+          <RightPanelContentCard title="上下文" centered>
+            <PlaceholderText>当前会话未引用文件或上下文资源。</PlaceholderText>
+          </RightPanelContentCard>
+        ),
+      },
+      {
+        id: 'trace',
+        label: 'Trace',
+        icon: <BranchesOutlined />,
+        component: <TraceTab payload={tracePayload} />,
+      },
+      {
+        id: 'settings',
+        label: '设置',
+        icon: <SettingOutlined />,
+        component: (
+          <RightPanelContentCard title="会话设置" centered>
+            <PlaceholderText>当前会话使用默认模型参数。</PlaceholderText>
+          </RightPanelContentCard>
+        ),
+      },
+    ],
+    [tracePayload],
+  );
+
   // info 左侧会话列表面板内容
   const sidebarContent = useMemo(
     () => (
-      <SessionResourceList
+      <ConversationsResourceList
         sessions={conversationSessions.list}
         activeSessionId={conversationSessions.activeSessionId}
         loading={conversationSessions.loading}
@@ -145,47 +228,20 @@ export const OperatingFloor = () => {
     ],
   );
 
-  // info 从当前会话派生 Trace payload（traceId 从后端 AgentSessionRuntimeService 获取）
-  const tracePayload = useMemo<TracePanePayload | null>(() => {
-    // info trace 未开启或无活跃会话时不渲染
-    if (!isTraceEnabled || !conversationSessions.activeSessionId) return null;
-
-    // info 从会话列表中获取当前活跃会话
-    const activeSession = conversationSessions.list.find(
-      (s) => s.id === conversationSessions.activeSessionId,
-    );
-    if (!activeSession) return null;
-
-    // info 使用后端真实 traceId，如果尚未获取到则返回 null
-    if (!sessionTraceId) return null;
-
-    return {
-      topicId: activeSession.id,
-      traceId: sessionTraceId,
-    };
-  }, [
-    isTraceEnabled,
-    conversationSessions.activeSessionId,
-    conversationSessions.list,
-    sessionTraceId,
-  ]);
-
-  // info 右侧 Trace 面板内容
-  const rightPaneContent = useMemo(() => {
-    if (!isTraceEnabled) return null;
-
-    return <TracePane payload={tracePayload} />;
-  }, [isTraceEnabled, tracePayload]);
-
   return (
     <Container>
-      <ChatShell
-        sidebar={sidebarContent}
-        center={centerContent}
-        rightPane={rightPaneContent}
-        rightPaneOpen={isTraceEnabled}
-        storageKeyPrefix="APP_CHAT_SHELL"
-      />
+      <AiSharedThemeProvider>
+        <XProviderWrapper>
+          <RightPanelProvider capabilities={capabilities}>
+            <ChatShell
+              sidebar={sidebarContent}
+              center={centerContent}
+              rightPane={<RightPanel />}
+              storageKeyPrefix="APP_CHAT_SHELL"
+            />
+          </RightPanelProvider>
+        </XProviderWrapper>
+      </AiSharedThemeProvider>
     </Container>
   );
 };

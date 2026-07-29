@@ -31,6 +31,7 @@ import {
   useExecApprovalSubscription,
   useExecApprovalDialog,
 } from './hooks/useExecApproval';
+import { WebBrowserAnchor } from '../../components/web-browser/WebBrowserAnchor';
 
 /**
  * 错误边界组件
@@ -227,6 +228,8 @@ export function App() {
 
       {/* 全局执行审批对话框 */}
       <ExecApprovalDialog open={approvalOpen} />
+      {/* Web Browser 锚点容器 */}
+      <WebBrowserAnchor />
     </WindowWrapperConfigProvider>
   );
 }

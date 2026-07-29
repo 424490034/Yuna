@@ -1,7 +1,7 @@
 // info ChatShell - 三栏布局 Shell 组件
 // info 左侧会话列表 + 中心聊天区 + 右侧面板，支持拖拽宽度调整和持久化
 
-import React, { useCallback, useMemo, useState, type ReactNode } from 'react';
+import React, { useCallback, useMemo, useState, type ReactNode, type CSSProperties } from 'react';
 import styled from 'styled-components';
 import { useLatestStorageValue } from '../../../../hooks/useLatestStorageValue';
 import { useResizeDrag } from './useResizeDrag';
@@ -16,6 +16,8 @@ import {
   RIGHT_PANE_CLOSE_DRAG_OVERSHOOT,
   CENTER_MIN_WIDTH,
 } from './paneLayout';
+import { useAiSharedThemeContext } from '../providers/AiSharedThemeProvider';
+import { Theme } from '../../../../consts/theme';
 
 // info Shell 容器
 const ShellContainer = styled.div`
@@ -31,23 +33,38 @@ const SidebarPane = styled.div<{ $width: number; $open: boolean; $resizing: bool
   flex-shrink: 0;
   width: ${({ $open, $width }) => ($open ? `${$width}px` : '0px')};
   overflow: hidden;
-  transition: ${({ $resizing }) => ($resizing ? 'none' : 'width 0.2s ease')};
+  transition: ${({ $resizing }) => ($resizing ? 'none' : 'width 0.3s cubic-bezier(0.4, 0, 0.2, 1)')};
   position: relative;
+  background: hsl(var(--sidebar));
 `;
 
-// info 左侧面板拖拽手柄
+// info 左侧面板拖拽手柄 - cherry-studio 风格：透明热区 + 悬停可见细线
 const SidebarResizeHandle = styled.div`
   position: absolute;
   right: 0;
   top: 0;
   bottom: 0;
-  width: 4px;
+  width: 8px;
   cursor: col-resize;
   z-index: 10;
   flex-shrink: 0;
 
-  &:hover {
-    background: var(--primary-alpha, rgba(59, 130, 246, 0.3));
+  &::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1px;
+    height: 100%;
+    background: hsl(var(--sidebar-border));
+    opacity: 1;
+    transition: opacity 0.15s ease, background-color 0.15s ease;
+  }
+
+  &:hover::after,
+  &:active::after {
+    background: hsl(var(--primary) / 0.5);
+    opacity: 1;
   }
 `;
 
@@ -68,30 +85,46 @@ const CenterPane = styled.div`
   display: flex;
   flex-direction: column;
   position: relative;
+  background: hsl(var(--background));
 `;
 
-// info 右侧面板容器
+// info 右侧面板容器 - 关闭时完全隐藏（宽度 0），不保留触发条
 const RightPane = styled.div<{ $width: number; $open: boolean; $resizing: boolean }>`
   flex-shrink: 0;
   width: ${({ $open, $width }) => ($open ? `${$width}px` : '0px')};
   overflow: hidden;
-  transition: ${({ $resizing }) => ($resizing ? 'none' : 'width 0.2s ease')};
+  transition: ${({ $resizing }) => ($resizing ? 'none' : 'width 0.3s cubic-bezier(0.4, 0, 0.2, 1)')};
   position: relative;
+  background: hsl(var(--card));
 `;
 
-// info 右侧面板拖拽手柄
-const RightPaneResizeHandle = styled.div`
+// info 右侧面板拖拽手柄 - 仅打开时显示在左边缘
+const RightPaneHandle = styled.div`
   position: absolute;
-  left: 0;
   top: 0;
   bottom: 0;
-  width: 4px;
+  left: -4px;
+  width: 8px;
   cursor: col-resize;
   z-index: 10;
   flex-shrink: 0;
 
-  &:hover {
-    background: var(--primary-alpha, rgba(59, 130, 246, 0.3));
+  &::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 1px;
+    height: 100%;
+    background: hsl(var(--border));
+    opacity: 1;
+    transition: opacity 0.15s ease, background-color 0.15s ease;
+  }
+
+  &:hover::after,
+  &:active::after {
+    background: hsl(var(--primary) / 0.5);
+    opacity: 1;
   }
 `;
 
@@ -286,8 +319,114 @@ export const ChatShell: React.FC<ChatShellProps> = ({
     },
   });
 
+  // info 读取 AI shared 主题，将 cherry-studio 风格 oklch CSS 变量注入到 Shell 根节点
+  const { theme } = useAiSharedThemeContext();
+  const isDark = theme === Theme.Dark;
+  const shellCssVars = useMemo<CSSProperties>(
+    () =>
+      ({
+        '--background': isDark
+          ? 'oklch(0.209 0 0 / 0.55)'
+          : 'oklch(0.985 0 0)',
+        '--foreground': isDark ? 'oklch(0.985 0 0)' : 'oklch(0.145 0 0)',
+        '--card': isDark ? 'oklch(0.2 0 0)' : 'oklch(1 0 0)',
+        '--card-foreground': isDark
+          ? 'oklch(0.985 0 0)'
+          : 'oklch(0.145 0 0)',
+        '--popover': isDark ? 'oklch(0.15 0 0)' : 'oklch(1 0 0)',
+        '--popover-foreground': isDark
+          ? 'oklch(0.985 0 0)'
+          : 'oklch(0.145 0 0)',
+        '--primary': isDark
+          ? 'oklch(0.65 0.204 260)'
+          : 'oklch(0.65 0.204 260)',
+        '--primary-foreground': isDark
+          ? 'oklch(0.205 0 0)'
+          : 'oklch(0.985 0 0)',
+        '--secondary': isDark
+          ? 'oklch(0.269 0 0)'
+          : 'oklch(0.97 0 0)',
+        '--secondary-foreground': isDark
+          ? 'oklch(0.985 0 0)'
+          : 'oklch(0.205 0 0)',
+        '--muted': isDark ? 'oklch(0.269 0 0)' : 'oklch(0.97 0 0)',
+        '--muted-foreground': isDark
+          ? 'oklch(0.708 0 0)'
+          : 'oklch(0.556 0 0)',
+        '--accent': isDark
+          ? 'oklch(0.269 0 0)'
+          : 'oklch(0.97 0 0)',
+        '--accent-foreground': isDark
+          ? 'oklch(0.985 0 0)'
+          : 'oklch(0.205 0 0)',
+        '--destructive': isDark
+          ? 'oklch(0.65 0.25 25)'
+          : 'oklch(0.65 0.25 25)',
+        '--destructive-foreground': isDark
+          ? 'oklch(0.985 0 0)'
+          : 'oklch(0.985 0 0)',
+        '--border': isDark
+          ? 'oklch(1 0 0 / 0.1)'
+          : 'oklch(0 0 0 / 0.1)',
+        '--border-subtle': isDark
+          ? 'oklch(1 0 0 / 0.05)'
+          : 'oklch(0 0 0 / 0.04)',
+        '--input': isDark ? 'oklch(0.269 0 0)' : 'oklch(0.922 0 0)',
+        '--ring': isDark ? 'oklch(0.439 0 0)' : 'oklch(0.708 0 0)',
+        '--sidebar': isDark
+          ? 'oklch(0.2393 0 0)'
+          : 'oklch(0.9672 0 0)',
+        '--sidebar-foreground': isDark
+          ? 'oklch(0.985 0 0)'
+          : 'oklch(0.145 0 0)',
+        '--sidebar-background': isDark
+          ? 'oklch(0.2393 0 0)'
+          : 'oklch(0.9672 0 0)',
+        '--sidebar-accent': isDark
+          ? 'oklch(0.269 0 0)'
+          : 'oklch(0.97 0 0)',
+        '--sidebar-accent-foreground': isDark
+          ? 'oklch(0.985 0 0)'
+          : 'oklch(0.205 0 0)',
+        '--sidebar-border': isDark
+          ? 'oklch(0.269 0 0)'
+          : 'oklch(0.922 0 0)',
+        '--sidebar-ring': isDark
+          ? 'oklch(0.439 0 0)'
+          : 'oklch(0.708 0 0)',
+        '--sidebar-primary': isDark
+          ? 'oklch(0.488 0.243 264.376)'
+          : 'oklch(0.205 0 0)',
+        '--sidebar-primary-foreground': isDark
+          ? 'oklch(0.985 0 0)'
+          : 'oklch(0.985 0 0)',
+        '--scrollbar-thumb': isDark
+          ? 'oklch(1 0 0 / 0.22)'
+          : 'oklch(0 0 0 / 0.18)',
+        '--scrollbar-thumb-hover': isDark
+          ? 'oklch(1 0 0 / 0.32)'
+          : 'oklch(0 0 0 / 0.28)',
+        '--sidebar-active-bg': isDark
+          ? 'oklch(0.269 0 0)'
+          : 'oklch(0.97 0 0)',
+        '--sidebar-active-border': isDark
+          ? 'oklch(0.65 0.2 250 / 0.6)'
+          : 'oklch(0.65 0.2 250 / 0.6)',
+        '--text-primary': isDark
+          ? 'oklch(0.985 0 0)'
+          : 'oklch(0.145 0 0)',
+        '--text-secondary': isDark
+          ? 'oklch(0.985 0 0)'
+          : 'oklch(0.205 0 0)',
+        '--border-color': isDark
+          ? 'oklch(1 0 0 / 0.1)'
+          : 'oklch(0 0 0 / 0.1)',
+      } as CSSProperties),
+    [isDark],
+  );
+
   return (
-    <ShellContainer ref={shellRef}>
+    <ShellContainer ref={shellRef} style={shellCssVars}>
       {/* info 左侧会话列表面板 */}
       {!disableSidebar && (
         <SidebarPane $width={sidebarWidth} $open={isSidebarOpen} $resizing={sidebarResizing}>
@@ -308,12 +447,15 @@ export const ChatShell: React.FC<ChatShellProps> = ({
       {!disableRightPane && (
         <RightPane $width={rightPaneWidth} $open={isRightPaneOpen} $resizing={rightPaneResizing}>
           {isRightPaneOpen && (
-            <RightPaneResizeHandle
-              data-chat-shell-right-pane-resize-handle
-              onMouseDown={rightPaneDrag.handleMouseDown}
-            />
+            <>
+              <RightPaneContent>{rightPane}</RightPaneContent>
+              <RightPaneHandle
+                data-chat-shell-right-pane-handle
+                onMouseDown={rightPaneDrag.handleMouseDown}
+                title="调整右侧面板宽度"
+              />
+            </>
           )}
-          <RightPaneContent>{rightPane}</RightPaneContent>
         </RightPane>
       )}
     </ShellContainer>

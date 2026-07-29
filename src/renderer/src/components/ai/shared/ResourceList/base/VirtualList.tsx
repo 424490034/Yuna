@@ -41,8 +41,12 @@ const ScrollContainer = styled.div`
   }
 
   &::-webkit-scrollbar-thumb {
-    background-color: var(--edge-white-alpha-10);
-    border-radius: 2px;
+    background-color: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thumb-hover);
   }
 `;
 
@@ -55,7 +59,7 @@ const VirtualItemWrapper = styled.div`
 
 // info 分组头部容器 - 固定高度，居中对齐
 const GroupHeaderWrapper = styled.div`
-  height: 36px;
+  height: 38px;
   display: flex;
   align-items: center;
   padding: 0 8px;
@@ -351,6 +355,7 @@ DynamicVirtualListInner.displayName = 'DynamicVirtualList';
 // info 泛型 forwardRef 导出 - 允许调用方显式指定条目类型并透传 ref
 export const DynamicVirtualList = DynamicVirtualListInner as <T>(
   props: DynamicVirtualListProps<T> & { ref?: ForwardedRef<DynamicVirtualListRef> },
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ) => ReactElement<any> | null;
 
 // info 分组虚拟列表分组数据结构
@@ -380,7 +385,7 @@ interface GroupedVirtualListProps<T> {
 }
 
 // info 分组头部固定高度
-const GROUP_HEADER_HEIGHT = 36;
+const GROUP_HEADER_HEIGHT = 38;
 // info 分组底部固定高度
 const GROUP_FOOTER_HEIGHT = 28;
 

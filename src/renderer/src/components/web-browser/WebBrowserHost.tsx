@@ -3,7 +3,10 @@ import { ConfigProvider, theme } from 'antd';
 import { hostApi } from '../../features/openclaw/lib/host-api';
 import { WebBrowserAddressControl } from './WebBrowserAddressControl';
 import { WebBrowserToolbar } from './WebBrowserToolbar';
-import { WEB_BROWSER_INITIAL_URL, WEB_BROWSER_PARTITION } from '../../../../shared/openclaw/web-browser';
+import {
+  WEB_BROWSER_INITIAL_URL,
+  WEB_BROWSER_PARTITION,
+} from '../../../../shared/openclaw/web-browser';
 
 interface WebBrowserHostProps {
   tabId: string;
@@ -23,7 +26,10 @@ export const WebBrowserHost = ({ tabId }: WebBrowserHostProps) => {
     const handleStart = () => setIsLoading(true);
     const handleStop = () => setIsLoading(false);
     const handleUrlChange = (e: { url: string }) => setCurrentUrl(e.url);
-    const handleNavState = (e: { canGoBack: boolean; canGoForward: boolean }) => {
+    const handleNavState = (e: {
+      canGoBack: boolean;
+      canGoForward: boolean;
+    }) => {
       setCanGoBack(e.canGoBack);
       setCanGoForward(e.canGoForward);
     };
@@ -32,16 +38,28 @@ export const WebBrowserHost = ({ tabId }: WebBrowserHostProps) => {
     webview.addEventListener('did-stop-loading', handleStop);
     webview.addEventListener('did-navigate', handleUrlChange);
     webview.addEventListener('did-navigate-in-page', handleUrlChange);
-    webview.addEventListener('did-navigate', handleNavState as unknown as EventListener);
-    webview.addEventListener('did-navigate-in-page', handleNavState as unknown as EventListener);
+    webview.addEventListener(
+      'did-navigate',
+      handleNavState as unknown as EventListener,
+    );
+    webview.addEventListener(
+      'did-navigate-in-page',
+      handleNavState as unknown as EventListener,
+    );
 
     return () => {
       webview.removeEventListener('did-start-loading', handleStart);
       webview.removeEventListener('did-stop-loading', handleStop);
       webview.removeEventListener('did-navigate', handleUrlChange);
       webview.removeEventListener('did-navigate-in-page', handleUrlChange);
-      webview.removeEventListener('did-navigate', handleNavState as unknown as EventListener);
-      webview.removeEventListener('did-navigate-in-page', handleNavState as unknown as EventListener);
+      webview.removeEventListener(
+        'did-navigate',
+        handleNavState as unknown as EventListener,
+      );
+      webview.removeEventListener(
+        'did-navigate-in-page',
+        handleNavState as unknown as EventListener,
+      );
     };
   }, []);
 
@@ -53,7 +71,10 @@ export const WebBrowserHost = ({ tabId }: WebBrowserHostProps) => {
   );
 
   const handleGoBack = useCallback(() => webviewRef.current?.goBack(), []);
-  const handleGoForward = useCallback(() => webviewRef.current?.goForward(), []);
+  const handleGoForward = useCallback(
+    () => webviewRef.current?.goForward(),
+    [],
+  );
   const handleRefresh = useCallback(() => webviewRef.current?.reload(), []);
   const handleClearCookies = useCallback(async () => {
     await hostApi.webBrowser.clearCookies(tabId);
@@ -68,7 +89,15 @@ export const WebBrowserHost = ({ tabId }: WebBrowserHostProps) => {
   return (
     <ConfigProvider theme={{ algorithm: theme.defaultAlgorithm }}>
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-        <div style={{ display: 'flex', padding: '4px 8px', gap: 4, borderBottom: '1px solid #e8e8e8', alignItems: 'center' }}>
+        <div
+          style={{
+            display: 'flex',
+            padding: '4px 8px',
+            gap: 4,
+            borderBottom: '1px solid #e8e8e8',
+            alignItems: 'center',
+          }}
+        >
           <WebBrowserToolbar
             canGoBack={canGoBack}
             canGoForward={canGoForward}
@@ -87,7 +116,7 @@ export const WebBrowserHost = ({ tabId }: WebBrowserHostProps) => {
             onNavigate={handleNavigate}
           />
         </div>
-        {/* eslint-disable-next-line react/no-unknown-property */}
+        {/* eslint-disable react/no-unknown-property */}
         <webview
           ref={webviewRef}
           src={WEB_BROWSER_INITIAL_URL}
@@ -95,6 +124,7 @@ export const WebBrowserHost = ({ tabId }: WebBrowserHostProps) => {
           allowpopups
           style={{ flex: 1, border: 'none', width: '100%' }}
         />
+        {/* eslint-enable react/no-unknown-property */}
       </div>
     </ConfigProvider>
   );

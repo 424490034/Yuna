@@ -22,6 +22,7 @@ export interface ColorPickerProps {
 }
 
 /** 统一颜色选择器 - 替代原有的ScreenshotsColor和FontColorItem */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default memo(function ColorPicker({ value, onChange }: ColorPickerProps): ReactElement<any> {
   /** 点击颜色项 */
   const onClick = useCallback(

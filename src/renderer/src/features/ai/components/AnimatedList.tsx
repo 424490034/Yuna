@@ -43,6 +43,7 @@ export const AnimatedList = <T,>({
   keyExtractor,
   staggerDelay = 0.03,
   delayChildren = 0.05,
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 }: AnimatedListProps<T>): React.ReactElement<any> => {
   // info 检测用户是否开启减少动画偏好
   const shouldReduceMotion = useReducedMotion();

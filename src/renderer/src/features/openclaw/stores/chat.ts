@@ -22,6 +22,7 @@ import {
   type ChatSession,
   type ChatState,
   type ContentBlock,
+  type DeleteSessionsResult,
   type ModelCatalogItem,
   type RawMessage,
   type ToolStatus,
@@ -36,11 +37,13 @@ import {
 } from './chat/session-label-hydration';
 import type { SendMessageParams } from './chat/runtime-send-actions';
 import { isImageGenerationPending } from '../pages/Chat/image-generation-status';
+import { useSessionAttentionStore } from './session-attention';
 
 export type {
   AttachedFileMeta,
   ChatSession,
   ContentBlock,
+  DeleteSessionsResult,
   ModelCatalogItem,
   RawMessage,
   ToolStatus,
@@ -1688,6 +1691,94 @@ export const useChatStore = create<ChatState>((set, get) => ({
         sessionLastActivity: Object.fromEntries(Object.entries(s.sessionLastActivity).filter(([k]) => k !== key)),
       }));
     }
+  },
+
+  // ── Batch delete sessions ──
+
+  deleteSessions: async (keys: string[]): Promise<DeleteSessionsResult> => {
+    const requestedKeys = [...new Set(keys)].filter(Boolean);
+    const deletedKeys: string[] = [];
+    const failedKeys: string[] = [];
+
+    for (const key of requestedKeys) {
+      try {
+        const result = await openClawRequest<{ success: boolean; error?: string }>({
+          url: NodeIPCServerUrl.OpenClawSessionsDel,
+          data: { sessionKey: key },
+        });
+        if (result.success) {
+          deletedKeys.push(key);
+        } else {
+          failedKeys.push(key);
+        }
+      } catch {
+        failedKeys.push(key);
+      }
+    }
+
+    /* 清理 attention 记录 */
+    for (const key of deletedKeys) {
+      useSessionAttentionStore.getState().removeSession(key);
+    }
+
+    /* 清理历史缓存 */
+    for (const key of deletedKeys) {
+      _sessionHistoryCache.delete(key);
+      _sessionRunStateCache.delete(key);
+      _lastHistoryLoadAtBySession.delete(key);
+      const inFlight = _historyLoadInFlight.get(key);
+      if (inFlight) {
+        _historyLoadInFlight.delete(key);
+      }
+    }
+
+    const { currentSessionKey, sessions } = get();
+    const remaining = sessions.filter((s) => !deletedKeys.includes(s.key));
+
+    if (currentSessionKey && deletedKeys.includes(currentSessionKey)) {
+      const next = remaining[0] ?? null;
+      set((s) => ({
+        sessions: remaining,
+        sessionLabels: Object.fromEntries(
+          Object.entries(s.sessionLabels).filter(([k]) => !deletedKeys.includes(k)),
+        ),
+        sessionLastActivity: Object.fromEntries(
+          Object.entries(s.sessionLastActivity).filter(([k]) => !deletedKeys.includes(k)),
+        ),
+        chatModelOverrides: Object.fromEntries(
+          Object.entries(s.chatModelOverrides).filter(([k]) => !deletedKeys.includes(k)),
+        ),
+        messages: [],
+        streamingText: '',
+        streamingMessage: null,
+        streamingTools: [],
+        activeRunId: null,
+        error: null,
+        pendingFinal: false,
+        lastUserMessageAt: null,
+        pendingToolImages: [],
+        currentSessionKey: next?.key ?? DEFAULT_SESSION_KEY,
+        currentAgentId: getAgentIdFromSessionKey(next?.key ?? DEFAULT_SESSION_KEY),
+      }));
+      if (next) {
+        get().loadHistory();
+      }
+    } else {
+      set((s) => ({
+        sessions: remaining,
+        sessionLabels: Object.fromEntries(
+          Object.entries(s.sessionLabels).filter(([k]) => !deletedKeys.includes(k)),
+        ),
+        sessionLastActivity: Object.fromEntries(
+          Object.entries(s.sessionLastActivity).filter(([k]) => !deletedKeys.includes(k)),
+        ),
+        chatModelOverrides: Object.fromEntries(
+          Object.entries(s.chatModelOverrides).filter(([k]) => !deletedKeys.includes(k)),
+        ),
+      }));
+    }
+
+    return { deletedKeys, failedKeys };
   },
 
   // ── Rename session ──

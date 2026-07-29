@@ -110,6 +110,7 @@ function isHit(
   );
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default function Text(): ReactElement<any> {
   const lang = useLang();
   const [history, historyDispatcher] = useHistory();

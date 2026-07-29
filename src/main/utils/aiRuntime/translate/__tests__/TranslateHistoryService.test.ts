@@ -1,5 +1,5 @@
 // info TranslateHistoryService 测试
-import { translateHistoryService, TranslateHistoryService, TranslateHistoryItem } from '../TranslateHistoryService';
+import { TranslateHistoryService, TranslateHistoryItem } from '../TranslateHistoryService';
 
 // info mock Electron app
 const mockAppPath = 'C:\\mock-user-data';
@@ -108,17 +108,17 @@ describe('TranslateHistoryService', () => {
 
   describe('add', () => {
     it('添加记录并返回新记录', async () => {
-      const result = await service.add({
+      const _result = await service.add({
         sourceText: 'Hello',
         targetText: '你好',
         sourceLanguage: 'en-us',
         targetLanguage: 'zh-cn',
       });
 
-      expect(result.id).toBe('mock-uuid-12345');
-      expect(result.sourceText).toBe('Hello');
-      expect(result.targetText).toBe('你好');
-      expect(result.createdAt).toBeDefined();
+      expect(_result.id).toBe('mock-uuid-12345');
+      expect(_result.sourceText).toBe('Hello');
+      expect(_result.targetText).toBe('你好');
+      expect(_result.createdAt).toBeDefined();
       expect(mockWriteFile).toHaveBeenCalledTimes(1);
     });
 
@@ -136,7 +136,7 @@ describe('TranslateHistoryService', () => {
       }
       mockReadFile.mockResolvedValueOnce(JSON.stringify(existingRecords));
 
-      const result = await service.add({
+      const _result = await service.add({
         sourceText: 'New text',
         targetText: '新文本',
         sourceLanguage: 'en-us',

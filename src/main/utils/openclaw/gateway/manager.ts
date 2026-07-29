@@ -16,11 +16,17 @@ import {
 } from '../utils/device-identity';
 import {
   DEFAULT_RECONNECT_CONFIG,
+  isOpenClawFatalConfigExitCode,
   type ReconnectConfig,
   type GatewayLifecycleState,
   getReconnectScheduleDecision,
   getReconnectSkipReason,
 } from './process-policy';
+import {
+  hasFatalRuntimeFailureSignal,
+  hasInvalidConfigFailureSignal,
+  hasStartupMigrationLockSignal,
+} from './startup-recovery';
 import {
   clearPendingGatewayRequests,
   rejectPendingGatewayRequest,
@@ -45,6 +51,7 @@ import {
 import { GatewayConnectionMonitor } from './connection-monitor';
 import {
   GatewayCapabilityMonitor,
+  type GatewayCapabilityName,
   type GatewayCapabilitySnapshot,
 } from './capability-monitor';
 import {
@@ -95,6 +102,35 @@ export type GatewayDiagnosticsSnapshot = {
   consecutiveRpcFailures: number;
 };
 
+export interface GatewayHealthReport {
+  ok: boolean;
+  error?: string;
+  uptime?: number;
+  version?: string;
+  capabilities: GatewayCapabilitySnapshot;
+}
+
+function isCoreRpcMethod(method: string): boolean {
+  return method === 'system-presence';
+}
+
+function isTransportRpcFailure(method: string, error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes('RPC timeout:')
+    ? isCoreRpcMethod(method)
+    : message.includes('Gateway not connected')
+      || message.includes('Gateway stopped')
+      || message.includes('Failed to send RPC request:');
+}
+
+function classifyCapabilityMethod(method: string): GatewayCapabilityName | null {
+  if (method === 'health') return 'openclawHealth';
+  if (method === 'status') return 'openclawStatus';
+  if (method === 'channels.status') return 'channels';
+  if (method.startsWith('doctor.memory.')) return 'memory';
+  return null;
+}
+
 export interface GatewayStatus {
   state: GatewayLifecycleState;
   port: number;
@@ -120,6 +156,9 @@ export interface GatewayManagerEvents {
   'channel:status': (data: { channelId: string; status: string }) => void;
   'chat:message': (data: { message: unknown }) => void;
   'chat:runtime-event': (data: unknown) => void;
+  'gateway:ready': () => void;
+  'gateway:health': (payload: unknown) => void;
+  'gateway:presence': (payload: unknown) => void;
 }
 
 /**
@@ -178,6 +217,8 @@ export class GatewayManager extends EventEmitter {
   private static readonly WATCHDOG_PROBE_INTERVAL_MS = 60_000;
   private static readonly WATCHDOG_PROBE_TIMEOUT_MS = 10_000;
   private static readonly WATCHDOG_MAX_FAILURES = 3;
+  private static readonly GATEWAY_READY_FALLBACK_PROBE_DELAYS_MS = [1_500, 3_000, 5_000, 8_000, 12_000, 30_000] as const;
+  private static readonly INITIAL_READY_HEARTBEAT_RECOVERY_GRACE_MS = 5 * 60_000;
   private lastRestartAt = 0;
   private watchdogTimer: NodeJS.Timeout | null = null;
   private watchdogConsecutiveFailures = 0;
@@ -194,6 +235,11 @@ export class GatewayManager extends EventEmitter {
   private consecutiveRpcFailures = 0;
   private lastChannelsStatusOkAt: number | undefined;
   private lastChannelsStatusFailureAt: number | undefined;
+  private isAutoReconnectStart = false;
+  private gatewayReadyFallbackTimer: NodeJS.Timeout | null = null;
+  private gatewayReadyFallbackAttempt = 0;
+  private initialReadyHeartbeatRecoveryTimer: NodeJS.Timeout | null = null;
+  private upgradeSnapshotCleanupAttempted = false;
 
   constructor(config?: Partial<ReconnectConfig>) {
     super();
@@ -222,6 +268,21 @@ export class GatewayManager extends EventEmitter {
       },
     });
     this.reconnectConfig = { ...DEFAULT_RECONNECT_CONFIG, ...config };
+    this.on('gateway:ready', () => {
+      this.resetGatewayReadyFallback();
+      this.clearInitialReadyHeartbeatRecoveryTimer();
+      if (this.status.state === 'running' && !this.status.gatewayReady) {
+        logger.info('Gateway subsystems ready (event received)');
+        this.setStatus({ gatewayReady: true });
+      }
+      void this.cleanupOpenClawUpgradeSnapshot();
+    });
+    this.on('gateway:health', () => {
+      // No-op: health is tracked by capabilityMonitor
+    });
+    this.on('gateway:presence', () => {
+      // No-op: presence is tracked by capabilityMonitor
+    });
     // Device identity is loaded lazily in start() — not in the constructor —
     // so that async file I/O and key generation don't block module loading.
   }
@@ -342,13 +403,18 @@ export class GatewayManager extends EventEmitter {
       );
     }
 
-    this.reconnectAttempts = 0;
+    // Only reset reconnectAttempts on manual start, not on auto-reconnect.
+    if (!this.isAutoReconnectStart) {
+      this.reconnectAttempts = 0;
+    }
+    this.isAutoReconnectStart = false; // consume the flag
     this.capabilityMonitor.reset();
     this.setStatus({
       state: 'starting',
       reconnectAttempts: 0,
       gatewayReady: false,
     });
+    this.resetGatewayReadyFallback();
 
     // Check if Python environment is ready (self-healing) asynchronously.
     // Fire-and-forget: only needs to run once, not on every retry.
@@ -442,6 +508,17 @@ export class GatewayManager extends EventEmitter {
         error,
       );
       this.setStatus({ state: 'error', error: String(error) });
+      const fatalStartupFailure = isOpenClawFatalConfigExitCode(this.processExitCode)
+        || hasFatalRuntimeFailureSignal(error, this.recentStartupStderrLines)
+        || hasStartupMigrationLockSignal(error, this.recentStartupStderrLines)
+        || hasInvalidConfigFailureSignal(error, this.recentStartupStderrLines);
+      if (fatalStartupFailure) {
+        this.shouldReconnect = false;
+        logger.error('Gateway startup failed fatally; automatic reconnect disabled');
+      } else if (this.shouldReconnect) {
+        logger.warn('Gateway start failed; scheduling auto-reconnect recovery');
+        this.scheduleReconnect();
+      }
       throw error;
     } finally {
       this.startLock = false;
@@ -525,7 +602,9 @@ export class GatewayManager extends EventEmitter {
     );
 
     this.restartController.resetDeferredRestart();
+    this.isAutoReconnectStart = false;
     this.capabilityMonitor.reset();
+    this.consecutiveRpcFailures = 0;
     this.setStatus({
       state: 'stopped',
       error: undefined,
@@ -834,6 +913,110 @@ export class GatewayManager extends EventEmitter {
       clearTimeout(this.reloadDebounceTimer);
       this.reloadDebounceTimer = null;
     }
+    this.resetGatewayReadyFallback();
+    this.clearInitialReadyHeartbeatRecoveryTimer();
+  }
+
+  private clearGatewayReadyFallbackTimer(): void {
+    if (this.gatewayReadyFallbackTimer) {
+      clearTimeout(this.gatewayReadyFallbackTimer);
+      this.gatewayReadyFallbackTimer = null;
+    }
+  }
+
+  private resetGatewayReadyFallback(): void {
+    this.clearGatewayReadyFallbackTimer();
+    this.gatewayReadyFallbackAttempt = 0;
+  }
+
+  private getNextGatewayReadyFallbackDelayMs(): number {
+    const delays = GatewayManager.GATEWAY_READY_FALLBACK_PROBE_DELAYS_MS;
+    const index = Math.min(this.gatewayReadyFallbackAttempt, delays.length - 1);
+    const delayMs = delays[index]!;
+    this.gatewayReadyFallbackAttempt += 1;
+    return delayMs;
+  }
+
+  private scheduleGatewayReadyFallback(delayMs?: number): void {
+    if (this.status.state !== 'running' || this.status.gatewayReady) {
+      return;
+    }
+    this.clearGatewayReadyFallbackTimer();
+    const effectiveDelayMs = delayMs ?? this.getNextGatewayReadyFallbackDelayMs();
+    this.gatewayReadyFallbackTimer = setTimeout(() => {
+      this.gatewayReadyFallbackTimer = null;
+      void this.probeGatewayReadyFallback();
+    }, effectiveDelayMs);
+  }
+
+  private async probeGatewayReadyFallback(): Promise<void> {
+    if (this.status.state !== 'running' || this.status.gatewayReady) {
+      return;
+    }
+
+    logger.info('Gateway ready fallback triggered; probing RPC router before marking ready');
+    const startedAt = Date.now();
+    try {
+      await this.rpc('system-presence', {}, 5_000);
+      this.capabilityMonitor.recordCoreProbe({
+        ok: true,
+        checkedAt: Date.now(),
+        durationMs: Date.now() - startedAt,
+      });
+      if (this.status.state === 'running' && !this.status.gatewayReady) {
+        logger.info('Gateway ready fallback RPC router probe succeeded');
+        this.resetGatewayReadyFallback();
+        this.setStatus({ gatewayReady: true });
+      }
+    } catch (error) {
+      this.capabilityMonitor.recordCoreProbe({
+        ok: false,
+        checkedAt: Date.now(),
+        durationMs: Date.now() - startedAt,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      logger.warn('Gateway ready fallback RPC router probe failed; waiting for gateway.ready event or heartbeat recovery:', error);
+      if (this.status.state === 'running' && !this.status.gatewayReady) {
+        this.scheduleGatewayReadyFallback();
+      }
+    }
+  }
+
+  private getInitialReadyHeartbeatRecoveryDelayMs(now = Date.now()): number {
+    if (this.status.gatewayReady || !this.status.connectedAt) return 0;
+    const connectedForMs = Math.max(0, now - this.status.connectedAt);
+    return Math.max(0, GatewayManager.INITIAL_READY_HEARTBEAT_RECOVERY_GRACE_MS - connectedForMs);
+  }
+
+  private scheduleInitialReadyHeartbeatRecovery(delayMs: number): void {
+    if (this.initialReadyHeartbeatRecoveryTimer) return;
+    this.initialReadyHeartbeatRecoveryTimer = setTimeout(() => {
+      this.initialReadyHeartbeatRecoveryTimer = null;
+      if (
+        !this.shouldReconnect
+        || this.status.state !== 'running'
+        || this.status.gatewayReady
+      ) {
+        return;
+      }
+      logger.warn('Gateway heartbeat recovery: initial gateway.ready grace expired, restarting unresponsive gateway process');
+      void this.restart().catch((error) => {
+        logger.warn('Gateway heartbeat recovery failed:', error);
+      });
+    }, delayMs);
+  }
+
+  private clearInitialReadyHeartbeatRecoveryTimer(): void {
+    if (!this.initialReadyHeartbeatRecoveryTimer) return;
+    clearTimeout(this.initialReadyHeartbeatRecoveryTimer);
+    this.initialReadyHeartbeatRecoveryTimer = null;
+  }
+
+  private async cleanupOpenClawUpgradeSnapshot(): Promise<void> {
+    if (this.upgradeSnapshotCleanupAttempted) return;
+    this.upgradeSnapshotCleanupAttempted = true;
+    // No-op: yuan-platform doesn't have upgrade snapshots, but the flag prevents re-attempts
+    logger.debug('Upgrade snapshot cleanup gateway.ready handler triggered');
   }
 
   /**
@@ -845,7 +1028,8 @@ export class GatewayManager extends EventEmitter {
     params?: unknown,
     timeoutMs = 30000,
   ): Promise<T> {
-    return new Promise((resolve, reject) => {
+    const startedAt = Date.now();
+    return new Promise<T>((resolve, reject) => {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
         reject(new Error('Gateway not connected'));
         return;
@@ -855,15 +1039,7 @@ export class GatewayManager extends EventEmitter {
 
       // Set timeout for request
       const timeout = setTimeout(() => {
-        const error = new Error(`RPC timeout: ${method}`);
-        const request = rejectPendingGatewayRequest(
-          this.pendingRequests,
-          id,
-          error,
-        );
-        if (request) {
-          this.recordRpcFailure(request, error);
-        }
+        rejectPendingGatewayRequest(this.pendingRequests, id, new Error(`RPC timeout: ${method}`));
       }, timeoutMs);
 
       // Store pending request
@@ -872,7 +1048,7 @@ export class GatewayManager extends EventEmitter {
         reject,
         timeout,
         method,
-        startedAt: Date.now(),
+        startedAt,
       });
 
       // Send request using OpenClaw protocol format
@@ -886,16 +1062,41 @@ export class GatewayManager extends EventEmitter {
       try {
         this.ws.send(JSON.stringify(request));
       } catch (error) {
-        const rpcError = new Error(`Failed to send RPC request: ${error}`);
-        const request = rejectPendingGatewayRequest(
-          this.pendingRequests,
-          id,
-          rpcError,
-        );
-        if (request) {
-          this.recordRpcFailure(request, rpcError);
-        }
+        rejectPendingGatewayRequest(this.pendingRequests, id, new Error(`Failed to send RPC request: ${error}`));
       }
+    }).then((result) => {
+      this.recordRpcSuccess();
+      if (isCoreRpcMethod(method)) {
+        this.capabilityMonitor.recordCoreProbe({
+          ok: true,
+          checkedAt: Date.now(),
+          durationMs: Date.now() - startedAt,
+        });
+      }
+      const capability = classifyCapabilityMethod(method);
+      if (capability) {
+        this.capabilityMonitor.recordCapabilitySuccess(
+          capability,
+          result,
+          Date.now() - startedAt,
+        );
+      }
+      return result as T;
+    }).catch((error) => {
+      const capability = classifyCapabilityMethod(method);
+      if (capability) {
+        this.capabilityMonitor.recordCapabilityFailure(capability, error, Date.now() - startedAt);
+      }
+      if (isTransportRpcFailure(method, error)) {
+        this.capabilityMonitor.recordCoreProbe({
+          ok: false,
+          checkedAt: Date.now(),
+          durationMs: Date.now() - startedAt,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        this.recordRpcFailure(method);
+      }
+      throw error;
     });
   }
 
@@ -905,7 +1106,7 @@ export class GatewayManager extends EventEmitter {
   private startHealthCheck(): void {
     this.connectionMonitor.startHealthCheck({
       shouldCheck: () => this.status.state === 'running',
-      checkHealth: () => this.checkHealth(),
+      checkHealth: () => this.checkTransportHealth(),
       onUnhealthy: (errorMessage) => {
         this.emit('error', new Error(errorMessage));
       },
@@ -1122,10 +1323,10 @@ export class GatewayManager extends EventEmitter {
   }
 
   /**
-   * Check Gateway health via WebSocket ping
+   * Check Gateway transport health via WebSocket ping
    * OpenClaw Gateway doesn't have an HTTP /health endpoint
    */
-  async checkHealth(): Promise<{
+  private async checkTransportHealth(): Promise<{
     ok: boolean;
     error?: string;
     uptime?: number;
@@ -1141,6 +1342,29 @@ export class GatewayManager extends EventEmitter {
     } catch (error) {
       return { ok: false, error: String(error) };
     }
+  }
+
+  async checkHealth(options?: { probe?: boolean }): Promise<GatewayHealthReport> {
+    const transport = await this.checkTransportHealth();
+    if (transport.ok && this.status.state === 'running' && this.status.gatewayReady !== false) {
+      const timeoutMs = options?.probe ? 8_000 : 3_000;
+      const [healthResult, statusResult] = await Promise.allSettled([
+        this.rpc('health', { probe: options?.probe === true }, timeoutMs),
+        this.rpc('status', {}, timeoutMs),
+      ]);
+
+      if (healthResult.status === 'fulfilled') {
+        this.capabilityMonitor.recordOpenClawHealth(healthResult.value as unknown);
+      }
+      if (statusResult.status === 'fulfilled') {
+        this.capabilityMonitor.recordOpenClawStatus(statusResult.value as unknown);
+      }
+    }
+
+    return {
+      ...transport,
+      capabilities: this.getCapabilitySnapshot(),
+    };
   }
 
   /**
@@ -1184,7 +1408,20 @@ export class GatewayManager extends EventEmitter {
         }
         this.emit('exit', code);
 
-        this.setStatus({ state: 'stopped', gatewayReady: false });
+        if (this.status.state === 'running') {
+          this.setStatus({ state: 'stopped' });
+        }
+
+        const orchestratedStartupFailure = isOpenClawFatalConfigExitCode(code)
+          || hasFatalRuntimeFailureSignal(undefined, this.recentStartupStderrLines)
+          || hasStartupMigrationLockSignal(undefined, this.recentStartupStderrLines)
+          || hasInvalidConfigFailureSignal(undefined, this.recentStartupStderrLines);
+        if (orchestratedStartupFailure) {
+          if (this.status.state !== 'starting') this.shouldReconnect = false;
+          logger.error(`Gateway process reported a non-retriable startup condition (code=${String(code)}); reconnect not scheduled`);
+          return;
+        }
+
         this.scheduleReconnect();
       },
       onError: () => {
@@ -1245,6 +1482,8 @@ export class GatewayManager extends EventEmitter {
         ws.on('pong', () => {
           this.connectionMonitor.markAlive('pong');
         });
+        this.lastAliveAt = Date.now();
+        this.consecutiveRpcFailures = 0;
         this.setStatus({
           state: 'running',
           port,
@@ -1258,6 +1497,7 @@ export class GatewayManager extends EventEmitter {
           this.rpc(method, params),
         );
         this.startPing();
+        this.scheduleGatewayReadyFallback();
         this.startPortProbe();
         this.startRpcProbe();
         void this.rpc('health', undefined, GatewayManager.RPC_PROBE_TIMEOUT_MS)
@@ -1292,8 +1532,17 @@ export class GatewayManager extends EventEmitter {
         this.lastSocketCloseAt = Date.now();
         this.lastSocketCloseCode = code;
         this.capabilityMonitor.reset();
-        this.setStatus({ state: 'stopped', gatewayReady: false });
-        this.scheduleReconnect();
+        if (this.status.state === 'running') {
+          this.setStatus({ state: 'stopped' });
+          // 在 Windows 上，跳过 WS 关闭触发的重连。Gateway 是本地子进程，
+          // 实际崩溃已由进程退出处理器（onExit）捕获并调用 scheduleReconnect()。
+          // 从 WS 关闭同时触发重连会与进程退出处理器竞争，导致重复的 start() 尝试或端口冲突。
+          // 例外：code=1012 表示 Gateway 正在进行进程内重启（如配置重载），
+          // UtilityProcess 保持存活，onExit 不会触发，因此必须从 WS 关闭路径重连。
+          if (process.platform !== 'win32' || code === 1012) {
+            this.scheduleReconnect();
+          }
+        }
       },
     });
   }
@@ -1303,6 +1552,8 @@ export class GatewayManager extends EventEmitter {
    */
   private handleMessage(message: unknown): void {
     this.connectionMonitor.markAlive('message');
+    this.lastAliveAt = Date.now();
+    this.consecutiveRpcFailures = 0;
 
     if (typeof message !== 'object' || message === null) {
       logger.debug('Received non-object Gateway message');
@@ -1318,25 +1569,19 @@ export class GatewayManager extends EventEmitter {
           { message?: string; code?: number } | undefined;
         const errorMsg =
           errorObj?.message || JSON.stringify(msg.error) || 'Unknown error';
-        const request = rejectPendingGatewayRequest(
+        rejectPendingGatewayRequest(
           this.pendingRequests,
           msg.id,
           new Error(errorMsg),
         );
-        if (request) {
-          this.recordRpcFailure(request, new Error(errorMsg));
-          return;
-        }
+        return;
       } else {
-        const request = resolvePendingGatewayRequest(
+        resolvePendingGatewayRequest(
           this.pendingRequests,
           msg.id,
           msg.payload ?? msg,
         );
-        if (request) {
-          this.recordRpcSuccess(request, msg.payload ?? msg);
-          return;
-        }
+        return;
       }
     }
 
@@ -1409,23 +1654,30 @@ export class GatewayManager extends EventEmitter {
         }
       },
       onHeartbeatTimeout: ({ consecutiveMisses, timeoutMs }) => {
-        const pid = this.process?.pid ?? 'unknown';
         this.lastHeartbeatTimeoutAt = Date.now();
+        const pid = this.process?.pid ?? 'unknown';
+        const shouldAttemptRecovery = this.shouldReconnect && this.status.state === 'running';
         logger.warn(
           `Gateway heartbeat timed out after ${consecutiveMisses} consecutive misses ` +
-            `(timeout=${timeoutMs}ms, pid=${pid}, state=${this.status.state}). ` +
-            `Terminating stale socket to trigger reconnection.`,
+            `(timeout=${timeoutMs}ms, pid=${pid}, state=${this.status.state}, autoReconnect=${this.shouldReconnect}).`,
         );
-        if (
-          this.ws?.readyState === WebSocket.OPEN ||
-          this.ws?.readyState === WebSocket.CONNECTING
-        ) {
-          try {
-            this.ws.terminate();
-          } catch (err) {
-            logger.warn('Failed to terminate stale WebSocket:', err);
-          }
+        if (!shouldAttemptRecovery) {
+          logger.warn('Gateway heartbeat recovery skipped (lifecycle is not in auto-recoverable running state)');
+          return;
         }
+        const initialReadyRecoveryDelayMs = this.getInitialReadyHeartbeatRecoveryDelayMs();
+        if (initialReadyRecoveryDelayMs > 0) {
+          logger.warn(
+            `Gateway heartbeat recovery deferred while waiting for initial gateway.ready ` +
+            `(retryAfterMs=${initialReadyRecoveryDelayMs})`,
+          );
+          this.scheduleInitialReadyHeartbeatRecovery(initialReadyRecoveryDelayMs);
+          return;
+        }
+        logger.warn('Gateway heartbeat recovery: restarting unresponsive gateway process');
+        void this.restart().catch((error) => {
+          logger.warn('Gateway heartbeat recovery failed:', error);
+        });
       },
     });
   }
@@ -1554,6 +1806,7 @@ export class GatewayManager extends EventEmitter {
       try {
         // Use the guarded start() flow so reconnect attempts cannot bypass
         // lifecycle locking and accidentally start duplicate Gateway processes.
+        this.isAutoReconnectStart = true;
         await this.start();
         this.reconnectSuccessTotal += 1;
         this.emitReconnectMetric('success', {
@@ -1640,27 +1893,27 @@ export class GatewayManager extends EventEmitter {
   }
 
   /* 记录 RPC 成功结果 */
-  private recordRpcSuccess(
-    request: PendingGatewayRequest,
-    payload: unknown,
-  ): void {
-    const durationMs = Date.now() - request.startedAt;
+  private recordRpcSuccess(request?: PendingGatewayRequest, payload?: unknown): void {
     this.lastAliveAt = Date.now();
     this.lastRpcSuccessAt = this.lastAliveAt;
     this.consecutiveRpcFailures = 0;
-    this.recordCapabilitySuccess(request.method, payload, durationMs);
+    if (request && payload !== undefined) {
+      const durationMs = Date.now() - request.startedAt;
+      this.recordCapabilitySuccess(request.method, payload, durationMs);
+    }
   }
 
   /* 记录 RPC 失败结果 */
-  private recordRpcFailure(
-    request: PendingGatewayRequest,
-    error: unknown,
-  ): void {
-    const durationMs = Date.now() - request.startedAt;
+  private recordRpcFailure(requestOrMethod: PendingGatewayRequest | string, error?: unknown): void {
     this.lastRpcFailureAt = Date.now();
-    this.lastRpcFailureMethod = request.method;
+    if (typeof requestOrMethod === 'string') {
+      this.lastRpcFailureMethod = requestOrMethod;
+    } else {
+      this.lastRpcFailureMethod = requestOrMethod.method;
+      const durationMs = Date.now() - requestOrMethod.startedAt;
+      this.recordCapabilityFailure(requestOrMethod.method, error, durationMs);
+    }
     this.consecutiveRpcFailures += 1;
-    this.recordCapabilityFailure(request.method, error, durationMs);
   }
 
   /* 映射 RPC 成功能力 */

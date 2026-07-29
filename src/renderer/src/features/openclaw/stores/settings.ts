@@ -4,6 +4,8 @@
  * 所有数据通过 apis/settings.ts hooks 从后端 API 获取
  */
 import { create } from 'zustand';
+import { normalizeWorkspacePath } from '../lib/workspace-context';
+import { DEFAULT_WORKSPACE_CWD } from '../../../../../main/utils/openclaw/shared/workspace';
 
 type Theme = 'light' | 'dark' | 'system';
 
@@ -88,11 +90,25 @@ const getDefaultGatewayPort = (): number => {
 };
 
 /* 默认设置值 */
-const defaultSettings: Pick<SettingsState, | 'settingsLoading' | 'theme' | 'gatewayAutoStart' | 'gatewayPort'
-  | 'proxyEnabled' | 'proxyServer' | 'proxyHttpServer' | 'proxyHttpsServer'
-  | 'proxyAllServer' | 'proxyBypassRules' | 'sidebarCollapsed'
-  | 'devModeUnlocked' | 'workspaceLabels' | 'chatWorkspacePath'
-  | 'recentWorkspacePaths' | 'setupComplete'> = {
+const defaultSettings: Pick<
+  SettingsState,
+  | 'settingsLoading'
+  | 'theme'
+  | 'gatewayAutoStart'
+  | 'gatewayPort'
+  | 'proxyEnabled'
+  | 'proxyServer'
+  | 'proxyHttpServer'
+  | 'proxyHttpsServer'
+  | 'proxyAllServer'
+  | 'proxyBypassRules'
+  | 'sidebarCollapsed'
+  | 'devModeUnlocked'
+  | 'workspaceLabels'
+  | 'chatWorkspacePath'
+  | 'recentWorkspacePaths'
+  | 'setupComplete'
+> = {
   settingsLoading: true,
   theme: 'system' as Theme,
   gatewayAutoStart: false,
@@ -166,6 +182,31 @@ export const useSettingsStore = create<SettingsState>()((set) => ({
         [normalizedPath]: normalizedLabel,
       },
     }));
+  },
+
+  /* 移除 workspace（清理关联状态，重置到默认 workspace） */
+  removeWorkspace: async (workspacePath: string) => {
+    const target = normalizeWorkspacePath(workspacePath);
+    if (!target) return;
+    const isTarget = (candidate: string) => normalizeWorkspacePath(candidate) === target;
+    const state = useSettingsStore.getState();
+    const resetsGlobalWorkspace = isTarget(state.chatWorkspacePath ?? '');
+    const recentWorkspacePaths = state.recentWorkspacePaths.filter((entry) => !isTarget(entry));
+    if (
+      resetsGlobalWorkspace
+      && !recentWorkspacePaths.some((entry) => normalizeWorkspacePath(entry) === DEFAULT_WORKSPACE_CWD)
+    ) {
+      recentWorkspacePaths.unshift(DEFAULT_WORKSPACE_CWD);
+    }
+    const workspaceLabels = Object.fromEntries(
+      Object.entries(state.workspaceLabels).filter(([path]) => !isTarget(path)),
+    );
+    const patch = {
+      chatWorkspacePath: resetsGlobalWorkspace ? DEFAULT_WORKSPACE_CWD : state.chatWorkspacePath,
+      recentWorkspacePaths,
+      workspaceLabels,
+    };
+    set(patch);
   },
 
   setChatWorkspacePath: (chatWorkspacePath) => {

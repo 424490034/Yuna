@@ -117,6 +117,7 @@ import { Bubble } from '@ant-design/x';
 
 // info 辅助函数：包裹 XBubble 与 ActionProvider
 function renderWithActions(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ui: React.ReactElement<any>,
   actions?: XBubbleFooterActions,
 ) {

@@ -170,6 +170,7 @@ export interface ChatVirtualizerRuntime<T> {
   /** 包装项的 getItemKey 函数 */
   wrappedGetItemKey(item: WrappedItem<T>, index: number): string;
   /** 包装项的渲染函数(间隔项渲染为空 div) */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   wrappedRenderItem(item: WrappedItem<T>, index: number): ReactElement<any>;
   /** 仅在插入了更旧项的渲染中为 true */
   shift: boolean;
@@ -1449,4 +1450,5 @@ export type ItemElement = (props: {
   index: number;
   style: CSSProperties;
   children: React.ReactNode;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
 }) => React.ReactElement<any>;

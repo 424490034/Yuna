@@ -3,7 +3,7 @@ import React, { ReactElement } from 'react';
 import { CSSProperties } from 'styled-components';
 
 type ToLoadProps = {
-  children?: ReactElement<any> | ReactElement<any>[];
+  children?: ReactElement | ReactElement[];
   loading?: boolean;
   style?: CSSProperties;
   spinProps?: SpinProps;

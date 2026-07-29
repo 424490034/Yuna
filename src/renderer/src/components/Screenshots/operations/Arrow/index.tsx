@@ -37,6 +37,7 @@ export interface ArrowEditData {
   y2: number
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default function Arrow (): ReactElement<any> {
   const lang = useLang()
   const [, cursorDispatcher] = useCursor()

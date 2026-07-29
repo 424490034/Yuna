@@ -33,6 +33,7 @@ import OpenClawSessionsDetailFunc from '../../server/openclaw/sessions/detail';
 import OpenClawSessionsHistoryFunc from '../../server/openclaw/sessions/history';
 import OpenClawSessionsDelFunc from '../../server/openclaw/sessions/del';
 import OpenClawSessionsPatchFunc from '../../server/openclaw/sessions/patch';
+import OpenClawSessionsSummariesFunc from '../../server/openclaw/sessions/summaries';
 
 import OpenClawModelsListFunc from '../../server/openclaw/models/list';
 import OpenClawModelsCatalogFunc from '../../server/openclaw/models/catalog';
@@ -155,11 +156,23 @@ import OpenClawFilesListOpenHandlersFunc from '../../server/openclaw/files/listO
 import OpenClawFilesOpenWithFunc from '../../server/openclaw/files/openWith';
 import OpenClawFilesRevealInFolderFunc from '../../server/openclaw/files/revealInFolder';
 
+// Workspace 文件沙箱操作
+import OpenClawFilesResolveWorkspaceContextFunc from '../../server/openclaw/files/resolveWorkspaceContext';
+import OpenClawFilesReadWorkspaceTextFunc from '../../server/openclaw/files/readWorkspaceText';
+import OpenClawFilesReadWorkspaceBinaryFunc from '../../server/openclaw/files/readWorkspaceBinary';
+import OpenClawFilesStatWorkspaceFileFunc from '../../server/openclaw/files/statWorkspaceFile';
+import OpenClawFilesListWorkspaceOpenHandlersFunc from '../../server/openclaw/files/listWorkspaceOpenHandlers';
+import OpenClawFilesOpenWorkspaceWithFunc from '../../server/openclaw/files/openWorkspaceWith';
+import OpenClawFilesRevealWorkspaceFileFunc from '../../server/openclaw/files/revealWorkspaceFile';
+
 // Session
 import OpenClawSessionsTurnTimingsFunc from '../../server/openclaw/sessions/turnTimings';
 
 // Settings
-import { getWorkspaceLabels, setWorkspaceLabel } from '../../server/openclaw/settings/workspaceLabels';
+import {
+  getWorkspaceLabels,
+  setWorkspaceLabel,
+} from '../../server/openclaw/settings/workspaceLabels';
 
 export default {
   // Gateway
@@ -180,8 +193,7 @@ export default {
   [NodeIPCServerUrl.OpenClawAgentsBindChannel]: OpenClawAgentsBindChannelFunc,
   [NodeIPCServerUrl.OpenClawAgentsUnbindChannel]:
     OpenClawAgentsUnbindChannelFunc,
-  [NodeIPCServerUrl.OpenClawAgentsToolsCatalog]:
-    OpenClawAgentsToolsCatalogFunc,
+  [NodeIPCServerUrl.OpenClawAgentsToolsCatalog]: OpenClawAgentsToolsCatalogFunc,
 
   // Channels
   [NodeIPCServerUrl.OpenClawChannelsList]: OpenClawChannelsListFunc,
@@ -207,11 +219,16 @@ export default {
   [NodeIPCServerUrl.OpenClawModelsCatalog]: OpenClawModelsCatalogFunc,
 
   // Image Generation
-  [NodeIPCServerUrl.OpenClawImageGenerationConfig]: OpenClawImageGenerationConfigFunc,
-  [NodeIPCServerUrl.OpenClawImageGenerationSave]: OpenClawImageGenerationSaveFunc,
-  [NodeIPCServerUrl.OpenClawImageGenerationStatus]: OpenClawImageGenerationStatusFunc,
-  [NodeIPCServerUrl.OpenClawImageGenerationProviders]: OpenClawImageGenerationProvidersFunc,
-  [NodeIPCServerUrl.OpenClawImageGenerationTest]: OpenClawImageGenerationTestFunc,
+  [NodeIPCServerUrl.OpenClawImageGenerationConfig]:
+    OpenClawImageGenerationConfigFunc,
+  [NodeIPCServerUrl.OpenClawImageGenerationSave]:
+    OpenClawImageGenerationSaveFunc,
+  [NodeIPCServerUrl.OpenClawImageGenerationStatus]:
+    OpenClawImageGenerationStatusFunc,
+  [NodeIPCServerUrl.OpenClawImageGenerationProviders]:
+    OpenClawImageGenerationProvidersFunc,
+  [NodeIPCServerUrl.OpenClawImageGenerationTest]:
+    OpenClawImageGenerationTestFunc,
 
   // Skills
   [NodeIPCServerUrl.OpenClawSkillsList]: OpenClawSkillsListFunc,
@@ -253,8 +270,10 @@ export default {
   [NodeIPCServerUrl.OpenClawFilesStageBuffer]: OpenClawFilesStageBufferFunc,
   [NodeIPCServerUrl.OpenClawFilesThumbnails]: OpenClawFilesThumbnailsFunc,
   [NodeIPCServerUrl.OpenClawFilesSaveImage]: OpenClawFilesSaveImageFunc,
-  [NodeIPCServerUrl.OpenClawFilesResolveAttachment]: OpenClawFilesResolveAttachmentFunc,
-  [NodeIPCServerUrl.OpenClawFilesOpenAttachment]: OpenClawFilesOpenAttachmentFunc,
+  [NodeIPCServerUrl.OpenClawFilesResolveAttachment]:
+    OpenClawFilesResolveAttachmentFunc,
+  [NodeIPCServerUrl.OpenClawFilesOpenAttachment]:
+    OpenClawFilesOpenAttachmentFunc,
 
   // Diagnostics
   [NodeIPCServerUrl.OpenClawDiagnosticsSnapshot]:
@@ -339,17 +358,41 @@ export default {
 
   // Web Browser
   [NodeIPCServerUrl.OpenClawWebBrowserNavigate]: OpenClawWebBrowserNavigateFunc,
-  [NodeIPCServerUrl.OpenClawWebBrowserClearCookies]: OpenClawWebBrowserClearCookiesFunc,
-  [NodeIPCServerUrl.OpenClawWebBrowserClearSiteData]: OpenClawWebBrowserClearSiteDataFunc,
-  [NodeIPCServerUrl.OpenClawWebBrowserOpenExternal]: OpenClawWebBrowserOpenExternalFunc,
+  [NodeIPCServerUrl.OpenClawWebBrowserClearCookies]:
+    OpenClawWebBrowserClearCookiesFunc,
+  [NodeIPCServerUrl.OpenClawWebBrowserClearSiteData]:
+    OpenClawWebBrowserClearSiteDataFunc,
+  [NodeIPCServerUrl.OpenClawWebBrowserOpenExternal]:
+    OpenClawWebBrowserOpenExternalFunc,
 
   // Open-With
-  [NodeIPCServerUrl.OpenClawFilesListOpenHandlers]: OpenClawFilesListOpenHandlersFunc,
+  [NodeIPCServerUrl.OpenClawFilesListOpenHandlers]:
+    OpenClawFilesListOpenHandlersFunc,
   [NodeIPCServerUrl.OpenClawFilesOpenWith]: OpenClawFilesOpenWithFunc,
-  [NodeIPCServerUrl.OpenClawFilesRevealInFolder]: OpenClawFilesRevealInFolderFunc,
+  [NodeIPCServerUrl.OpenClawFilesRevealInFolder]:
+    OpenClawFilesRevealInFolderFunc,
+
+  // Workspace 文件沙箱操作
+  [NodeIPCServerUrl.OpenClawFilesResolveWorkspaceContext]:
+    OpenClawFilesResolveWorkspaceContextFunc,
+  [NodeIPCServerUrl.OpenClawFilesReadWorkspaceText]:
+    OpenClawFilesReadWorkspaceTextFunc,
+  [NodeIPCServerUrl.OpenClawFilesReadWorkspaceBinary]:
+    OpenClawFilesReadWorkspaceBinaryFunc,
+  [NodeIPCServerUrl.OpenClawFilesStatWorkspaceFile]:
+    OpenClawFilesStatWorkspaceFileFunc,
+  [NodeIPCServerUrl.OpenClawFilesListWorkspaceOpenHandlers]:
+    OpenClawFilesListWorkspaceOpenHandlersFunc,
+  [NodeIPCServerUrl.OpenClawFilesOpenWorkspaceWith]:
+    OpenClawFilesOpenWorkspaceWithFunc,
+  [NodeIPCServerUrl.OpenClawFilesRevealWorkspaceFile]:
+    OpenClawFilesRevealWorkspaceFileFunc,
 
   // Session
-  [NodeIPCServerUrl.OpenClawSessionsTurnTimings]: OpenClawSessionsTurnTimingsFunc,
+  [NodeIPCServerUrl.OpenClawSessionsTurnTimings]:
+    OpenClawSessionsTurnTimingsFunc,
+  [NodeIPCServerUrl.OpenClawSessionsSummaries]:
+    OpenClawSessionsSummariesFunc,
 
   // Settings
   [NodeIPCServerUrl.OpenClawSettingsWorkspaceLabels]: getWorkspaceLabels,
