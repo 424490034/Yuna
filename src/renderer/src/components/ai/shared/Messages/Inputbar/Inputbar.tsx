@@ -1,5 +1,5 @@
-// info Inputbar — 基于 antdx Sender + Suggestion + Attachments 的输入栏组件
-// info 替代原 InputbarCore/SendMessageButton/QuickPanel 等 8 个自研子组件
+// info Inputbar — 基于 tiptap EditorContent + useComposerEditor 的输入栏组件
+// info 替代原 @ant-design/x Sender + Suggestion + Attachments(Sender.Header) 方案
 import {
   useState,
   useCallback,
@@ -9,7 +9,7 @@ import {
   type JSX,
 } from 'react';
 import type { ReactNode } from 'react';
-import { Attachments, Sender, Suggestion } from '@ant-design/x';
+import { Attachments } from '@ant-design/x';
 import type { AttachmentsProps } from '@ant-design/x';
 import {
   BulbOutlined,
@@ -18,6 +18,7 @@ import {
   PaperClipOutlined,
   SearchOutlined,
   CodeOutlined,
+  SendOutlined,
 } from '@ant-design/icons';
 import {
   Badge,
@@ -31,15 +32,15 @@ import {
   type GetRef,
 } from 'antd';
 import type { MenuProps } from 'antd';
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
+import { EditorContent } from '@tiptap/react';
+import { useComposerEditor } from './composer/useComposerEditor';
+import type { ComposerSerializedDraft, ComposerSerializedToken } from './composer/types';
 import type { SendMessagePayload, FileUIPart, ModelInfo } from './types';
 import McpConnectionBadge from './McpConnectionBadge';
 import { FileSupportTags } from './FileSupportTags';
 import { ModelSelector } from './ModelSelector';
 import { useOcrPreprocess } from './useOcrPreprocess';
-
-// info Sender 实例引用类型
-type SenderRef = GetRef<typeof Sender>;
 
 // info Attachments 实例引用类型
 type AttachmentsRef = GetRef<typeof Attachments>;
@@ -65,7 +66,7 @@ export interface QuickAction {
   label: string;
   // info 按钮图标
   icon?: ReactNode;
-  // info 点击回调，接收当前输入值，可返回新值
+  // info 点击回调
   onClick: () => void;
 }
 
@@ -73,7 +74,7 @@ export interface QuickAction {
 export interface InputbarProps {
   // info 话题 ID
   topicId: string;
-  // info 提交负载回调（文本 + 附件 + 能力标记）
+  // info 提交负载回调（文本 + tokens + 附件 + 能力标记）
   onSubmit: (payload: SendMessagePayload) => void;
   // info 停止生成回调
   onStop: () => void;
@@ -97,9 +98,9 @@ export interface InputbarProps {
   quickActions?: QuickAction[];
   // info 额外 footer 内容（渲染在输入栏底部，接收 actionNode 参数）
   extraFooter?: (actionNode: ReactNode) => ReactNode;
-  // info 输入框上方内容（审批栏、提问卡片等，渲染在 quickActions 和 Sender 之间）
+  // info 输入框上方内容（审批栏、提问卡片等）
   aboveSender?: ReactNode;
-  // info Sender footer 前缀内容（渲染在模型选择器旁边，如终端模式切换器）
+  // info footer 前缀内容（渲染在模型选择器旁边）
   senderPrefix?: ReactNode;
   // info 预构建模型菜单项（带 provider 图标），优先于 models 使用
   menuItems?: NonNullable<MenuProps['items']>;
@@ -113,9 +114,9 @@ export interface InputbarProps {
   onKnowledgeBaseIdsChange?: (ids: number[]) => void;
   // info 是否显示运行时模式切换按钮（Edge 已有独立 permissionMode 系统）
   showPermissionModeToggle?: boolean;
-  // info P1: Plan 模式专用 — 计划模型 ID（映射到 ANTHROPIC_DEFAULT_SONNET_MODEL）
+  // info P1: Plan 模式专用 — 计划模型 ID
   planModelId?: string;
-  // info P1: Plan 模式专用 — 小模型 ID（映射到 ANTHROPIC_DEFAULT_HAIKU_MODEL）
+  // info P1: Plan 模式专用 — 小模型 ID
   smallModelId?: string;
   // info P1: 计划模型变更回调
   onPlanModelChange?: (modelId: string) => void;
@@ -123,7 +124,7 @@ export interface InputbarProps {
   onSmallModelChange?: (modelId: string) => void;
 }
 
-// info 预设快捷短语列表
+// info 预设快捷短语列表（后续 T19-T22 做建议面板，暂不使用）
 const PRESET_PHRASES: string[] = [
   '请帮我总结以下内容',
   '请翻译以下内容',
@@ -148,7 +149,6 @@ const BarContainer = styled.div`
   background: var(--card);
   border: 0.5px solid var(--border-color);
   border-radius: 20px;
-  /* info 通用阴影色：globals.css 未定义 --shadow-color，使用标准黑色低透明度 */
   box-shadow: 0 1px 5px rgba(0, 0, 0, 0.05);
   margin: 0 12px 12px;
   transition: box-shadow 0.2s ease;
@@ -165,6 +165,81 @@ const CharCount = styled.span<{ $isOverLimit: boolean }>`
 // info 上传文件标题文字（主色背景上的前景白色文字）
 const UploadTitle = styled.span`
   color: var(--text-on-primary);
+`;
+
+// info 附件面板容器
+const AttachmentsPanel = styled.div`
+  border: 0.5px solid var(--border-color, #e5e7eb);
+  border-radius: 12px;
+  overflow: hidden;
+  margin-bottom: 4px;
+`;
+
+// info 附件面板标题栏
+const AttachmentsHeader = styled.div`
+  padding: 8px 12px 0;
+`;
+
+// info tiptap 编辑器包裹容器
+const EditorWrapper = styled.div`
+  padding: 2px 4px;
+  min-height: 36px;
+  max-height: 200px;
+  overflow-y: auto;
+
+  .composer-editor .ProseMirror {
+    min-height: 24px;
+    outline: none;
+    padding: 4px 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--text-primary);
+
+    p { margin: 0; }
+
+    p.is-editor-empty:first-child::before {
+      content: attr(data-placeholder);
+      color: var(--text-tertiary, rgba(0, 0, 0, 0.25));
+      pointer-events: none;
+      float: left;
+      height: 0;
+    }
+  }
+`;
+
+// info 底部操作栏
+const ComposerFooter = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 0;
+`;
+
+// info 圆形主色填充发送按钮
+const SendButtonStyled = styled.button<{ $loading?: boolean }>`
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: none;
+  background: var(--primary, #1677ff);
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.15s, opacity 0.15s;
+
+  &:hover { opacity: 0.85; }
+  &:active { transform: scale(0.95); }
+  &:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  @keyframes spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  ${({ $loading }) => $loading && css`
+    animation: spin 1s linear infinite;
+  `}
 `;
 
 // info 将 File 对象读取为 base64 data URL
@@ -208,12 +283,6 @@ async function convertToFileUIParts(
   return parts;
 }
 
-// info Suggestion 快捷短语项（需要 value 字段以匹配 SuggestionItem 类型）
-const SUGGESTION_ITEMS = PRESET_PHRASES.map((phrase) => ({
-  value: phrase,
-  label: phrase,
-}));
-
 // info 输入栏主组件
 export function Inputbar(props: InputbarProps): JSX.Element {
   const {
@@ -243,8 +312,16 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     onSmallModelChange,
   } = props;
 
-  // info 输入文本状态
-  const [value, setValue] = useState('');
+  // info 编辑器序列化文本（用于字符计数和发送按钮禁用判断）
+  const [draftText, setDraftText] = useState('');
+
+  // info tiptap 编辑器 hook
+  const { editor, getSerializedDraft, clear } = useComposerEditor({
+    placeholder,
+    onUpdate: (draft: ComposerSerializedDraft) => {
+      setDraftText(draft.text);
+    },
+  });
 
   // info 附件文件列表（antdx Attachments 管理的 UploadFile 格式）
   const [files, setFiles] = useState<GetProp<AttachmentsProps, 'items'>>([]);
@@ -288,40 +365,24 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     [onKnowledgeBaseIdsChange],
   );
 
-  // info Sender 引用
-  const senderRef = useRef<SenderRef>(null);
-
   // info Attachments 引用（用于粘贴文件时程序化添加）
   const attachmentsRef = useRef<AttachmentsRef>(null);
 
   // info OCR 预处理
   const { preprocessWithOcr } = useOcrPreprocess();
 
-  // info 输入栏根节点引用（用于修复 antdx #1873 空格拦截）
+  // info 输入栏根节点引用
   const barRef = useRef<HTMLDivElement>(null);
 
-  // info 修复 antdx #1873：Suggestion 内部用 Cascader(BaseSelect) 包裹 Sender，
-  // info BaseSelect 会拦截空格 keydown 导致无法输入空格；在捕获阶段仅对空格停止传播，
-  // info 恢复空格输入（不影响方向键/Enter/Esc 及 Suggestion 的下拉导航）
-  useEffect(() => {
-    const el = barRef.current;
-    if (!el) return;
-    const handleKeyDownCapture = (e: KeyboardEvent) => {
-      if (e.key === ' ') {
-        e.stopPropagation();
-      }
-    };
-    el.addEventListener('keydown', handleKeyDownCapture, true);
-    return () => {
-      el.removeEventListener('keydown', handleKeyDownCapture, true);
-    };
-  }, []);
+  // info 用 ref 追踪最新的 handleSubmit，避免 tiptap 编辑器 handleKeyDown 闭包过期
+  const handleSubmitRef = useRef<() => void>(() => {});
 
-  // info 提交消息：组装 SendMessagePayload 并清空状态
+  // info 提交消息：从编辑器获取序列化 draft，组装 SendMessagePayload 并清空状态
   const handleSubmit = useCallback(
-    async (msg: string) => {
-      const trimmed = msg.trim();
-      if (!trimmed || disabled || isGenerating) return;
+    async () => {
+      if (!editor || disabled || isGenerating) return;
+      const draft = getSerializedDraft();
+      if (!draft || !draft.text.trim()) return;
 
       // info 将 UploadFile 列表转换为 FileUIPart（base64）
       const fileParts =
@@ -337,9 +398,9 @@ export function Inputbar(props: InputbarProps): JSX.Element {
         }
       }
 
-      // info 组装发送负载
+      // info 组装发送负载，包含 tokens
       const payload: SendMessagePayload = {
-        text: ocrText ? `${trimmed}\n\n${ocrText}` : trimmed,
+        text: ocrText ? `${draft.text}\n\n${ocrText}` : draft.text,
         files: fileParts.length > 0 ? fileParts : undefined,
         webSearch: webSearchEnabled || undefined,
         thinking: thinkingEnabled || undefined,
@@ -352,14 +413,15 @@ export function Inputbar(props: InputbarProps): JSX.Element {
       };
 
       onSubmit(payload);
-      setValue('');
+      clear();
       setFiles([]);
       setAttachmentsOpen(false);
-      senderRef.current?.clear?.();
     },
     [
+      editor,
       disabled,
       isGenerating,
+      getSerializedDraft,
       files,
       webSearchEnabled,
       thinkingEnabled,
@@ -370,40 +432,47 @@ export function Inputbar(props: InputbarProps): JSX.Element {
       permissionMode,
       planModelId,
       smallModelId,
+      clear,
     ],
   );
 
-  // info 文本变化处理，截断超过 MAX_LENGTH 的内容
-  const handleChange = useCallback((v: string) => {
-    setValue(v.slice(0, MAX_LENGTH));
-  }, []);
+  // info 同步 handleSubmit 到 ref（供 tiptap 处理器调用）
+  handleSubmitRef.current = handleSubmit;
 
-  // info 快捷短语选择处理
-  const handleSuggestionSelect = useCallback((itemVal: string) => {
-    setValue((prev) => {
-      const separator = prev.length > 0 && !prev.endsWith('\n') ? '\n' : '';
-      const next = prev + separator + itemVal;
-      return next.slice(0, MAX_LENGTH);
+  // info 配置 tiptap 编辑器键盘和粘贴行为
+  useEffect(() => {
+    if (!editor) return;
+
+    editor.setOptions({
+      editorProps: {
+        handleKeyDown: (_, event) => {
+          // info Enter 提交（Shift+Enter 换行）
+          if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault();
+            handleSubmitRef.current();
+            return true;
+          }
+          return false;
+        },
+        handlePaste: (_, event) => {
+          const items = event.clipboardData?.files;
+          if (items && items.length > 0) {
+            for (const file of Array.from(items)) {
+              attachmentsRef.current?.upload(file);
+            }
+            setAttachmentsOpen(true);
+            return true;
+          }
+          return false;
+        },
+      },
     });
-  }, []);
+  }, [editor]);
 
   // info 删除单个附件（供 FileSupportTags 使用）
   const handleRemoveFile = useCallback((uid: string) => {
     setFiles((prev) => prev.filter((f) => String(f.uid) !== uid));
   }, []);
-
-  // info 粘贴文件处理 — 通过 Attachments ref 程序化上传
-  const handlePasteFile = useCallback(
-    (pastedFiles: FileList) => {
-      // info 所有模型均接受文件附件（发送方式由后端按「多模态」开关决定：视觉模型内联 image_url / 纯文本模型传文件路径）
-      if (disabled || isGenerating) return;
-      for (const file of pastedFiles) {
-        attachmentsRef.current?.upload(file);
-      }
-      setAttachmentsOpen(true);
-    },
-    [disabled, isGenerating],
-  );
 
   // info 附件列表变更回调
   const handleAttachmentsChange = useCallback(
@@ -413,15 +482,14 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     [],
   );
 
-  // info 附件区域（Sender.Header 包裹 Attachments，点击附件按钮展开/收起）
-  const sendHeader = (
-    <Sender.Header
-      title={<UploadTitle>上传文件</UploadTitle>}
-      styles={{ content: { padding: 0 } }}
-      open={attachmentsOpen}
-      onOpenChange={setAttachmentsOpen}
-      forceRender
-    >
+  // info 附件区域（独立 Attachments，展开/收起由 attachmentsOpen 控制）
+  const attachmentsArea = attachmentsOpen && (
+    <AttachmentsPanel>
+      <AttachmentsHeader>
+        <Flex justify="space-between" align="center">
+          <UploadTitle>上传文件</UploadTitle>
+        </Flex>
+      </AttachmentsHeader>
       <Attachments
         ref={attachmentsRef}
         beforeUpload={() => false}
@@ -437,64 +505,10 @@ export function Inputbar(props: InputbarProps): JSX.Element {
               }
         }
       />
-    </Sender.Header>
+    </AttachmentsPanel>
   );
 
-  // info 构建 Sender footer
-  const buildFooter = useCallback(
-    (actionNode: ReactNode) => {
-      // info 如果调用方提供了 extraFooter，委托给它
-      if (extraFooter) {
-        return extraFooter(actionNode);
-      }
-
-      // info 默认 footer：senderPrefix + 模型选择 + actionNode
-      return (
-        <Flex justify="space-between" align="center">
-          <Flex gap="small" align="center">
-            {/* info Sender footer 前缀（如终端模式切换器） */}
-            {senderPrefix}
-            {/* info 模型选择器组件 */}
-            <ModelSelector
-              models={models}
-              selectedModelId={selectedModelId}
-              onModelChange={onModelChange}
-              menuItems={menuItems}
-              permissionMode={permissionMode}
-              planModelId={planModelId}
-              smallModelId={smallModelId}
-              onPlanModelChange={onPlanModelChange}
-              onSmallModelChange={onSmallModelChange}
-            />
-          </Flex>
-          <Flex align="center" gap="small">
-            {/* info 字符计数 */}
-            <CharCount $isOverLimit={value.length >= MAX_LENGTH}>
-              {value.length} / {MAX_LENGTH}
-            </CharCount>
-            <Divider type="vertical" />
-            {actionNode}
-          </Flex>
-        </Flex>
-      );
-    },
-    [
-      extraFooter,
-      senderPrefix,
-      value,
-      models,
-      selectedModelId,
-      onModelChange,
-      menuItems,
-      permissionMode,
-      planModelId,
-      smallModelId,
-      onPlanModelChange,
-      onSmallModelChange,
-    ],
-  );
-
-  // info 快捷操作按钮行（浮动在 Sender 上方）
+  // info 快捷操作按钮行（浮动在输入框上方）
   // info 内置联网搜索和推理/思考切换按钮，与外部 quickActions 混合排列
   const quickActionsRow = useMemo(() => {
     return (
@@ -650,6 +664,17 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     thinkingEnabled,
   ]);
 
+  // info 发送按钮
+  const sendButton = (
+    <SendButtonStyled
+      onClick={handleSubmit}
+      disabled={!draftText.trim() || isGenerating || disabled}
+      $loading={isGenerating}
+    >
+      <SendOutlined />
+    </SendButtonStyled>
+  );
+
   return (
     <BarContainer ref={barRef} data-topic-id={topicId}>
       {/* info 快捷操作按钮行（浮动在输入框上方，可换行） */}
@@ -658,54 +683,60 @@ export function Inputbar(props: InputbarProps): JSX.Element {
       {files.length > 0 && (
         <FileSupportTags
           files={files}
-          onInsertText={(text) =>
-            setValue((prev) => {
-              const sep = prev.length > 0 && !prev.endsWith('\n') ? '\n' : '';
-              return (prev + sep + text).slice(0, MAX_LENGTH);
-            })
-          }
+          onInsertText={(text) => {
+            if (!editor) return;
+            editor.commands.insertContent(text);
+          }}
           onRemoveFile={handleRemoveFile}
         />
       )}
       {/* info 审批栏 / 提问卡片（渲染在输入框上方） */}
       {aboveSender}
-      {/* info Suggestion 包裹 Sender，/ 触发快捷指令 */}
-      <Suggestion items={SUGGESTION_ITEMS} onSelect={handleSuggestionSelect}>
-        {({ onTrigger, onKeyDown }) => (
-          <Sender
-            ref={senderRef}
-            value={value}
-            onChange={(v: string) => {
-              onTrigger(v === '/');
-              handleChange(v);
-            }}
-            onSubmit={(v: string) => void handleSubmit(v)}
-            onCancel={onStop}
-            loading={isGenerating}
-            disabled={disabled}
-            placeholder={placeholder}
-            autoSize={{ minRows: 1, maxRows: 6 }}
-            submitType="enter"
-            header={sendHeader}
-            footer={buildFooter}
-            suffix={false}
-            prefix={
-              <Badge count={files.length} size="small" offset={[-4, 4]}>
-                <Button
-                  type="text"
-                  icon={<PaperClipOutlined style={{ fontSize: 18 }} />}
-                  onClick={() => setAttachmentsOpen((prev) => !prev)}
-                  disabled={disabled}
-                  aria-label="添加附件"
-                  title="添加图片或文件"
-                />
-              </Badge>
-            }
-            onPasteFile={handlePasteFile}
-            onKeyDown={onKeyDown}
+      {/* info 附件面板 */}
+      {attachmentsArea}
+      {/* info tiptap 编辑器 */}
+      <EditorWrapper>
+        <EditorContent editor={editor} className="composer-editor" />
+      </EditorWrapper>
+      {/* info 底部操作栏 */}
+      <ComposerFooter>
+        <Flex gap="small" align="center">
+          {/* info 附件按钮 */}
+          <Badge count={files.length} size="small" offset={[-4, 4]}>
+            <Button
+              type="text"
+              icon={<PaperClipOutlined style={{ fontSize: 18 }} />}
+              onClick={() => setAttachmentsOpen((prev) => !prev)}
+              disabled={disabled}
+              aria-label="添加附件"
+              title="添加图片或文件"
+            />
+          </Badge>
+          {/* info 模型选择器组件 */}
+          <ModelSelector
+            models={models}
+            selectedModelId={selectedModelId}
+            onModelChange={onModelChange}
+            menuItems={menuItems}
+            permissionMode={permissionMode}
+            planModelId={planModelId}
+            smallModelId={smallModelId}
+            onPlanModelChange={onPlanModelChange}
+            onSmallModelChange={onSmallModelChange}
           />
-        )}
-      </Suggestion>
+          {/* info footer 前缀（如终端模式切换器） */}
+          {senderPrefix}
+        </Flex>
+        <Flex align="center" gap="small">
+          {/* info 字符计数 */}
+          <CharCount $isOverLimit={draftText.length >= MAX_LENGTH}>
+            {draftText.length} / {MAX_LENGTH}
+          </CharCount>
+          <Divider type="vertical" />
+          {/* info 发送按钮或 extraFooter 替代 */}
+          {extraFooter ? extraFooter(sendButton) : sendButton}
+        </Flex>
+      </ComposerFooter>
     </BarContainer>
   );
 }
