@@ -1,5 +1,5 @@
-﻿workflow: full
-phase: build
+workflow: full
+phase: verify
 issue_id: null
 issue_type: story
 context_compression: beta
@@ -18,9 +18,9 @@ solution_status: active
 base_ref: ef25dbc34f73417148463e79e3cd07c367233f9f
 design_doc: docs/superpowers/specs/2026-07-28-openclaw-features-design.md
 plan: docs/superpowers/plans/2026-07-28-openclaw-features.md
-verify_result: pending
-verification_report: null
-branch_status: pending
+verify_result: pass
+verification_report: docs/superpowers/reports/2026-07-30-openclaw-features-verify.md
+branch_status: handled
 created_at: 2026-07-28
 verified_at: null
 archived: false
