@@ -167,6 +167,7 @@ import OpenClawFilesRevealWorkspaceFileFunc from '../../server/openclaw/files/re
 
 // Session
 import OpenClawSessionsTurnTimingsFunc from '../../server/openclaw/sessions/turnTimings';
+import OpenClawSessionsUpdateSettingsFunc from '../../server/openclaw/sessions/updateSettings';
 
 // Settings
 import {
@@ -391,6 +392,8 @@ export default {
   // Session
   [NodeIPCServerUrl.OpenClawSessionsTurnTimings]:
     OpenClawSessionsTurnTimingsFunc,
+  [NodeIPCServerUrl.OpenClawSessionsUpdateSettings]:
+    OpenClawSessionsUpdateSettingsFunc,
   [NodeIPCServerUrl.OpenClawSessionsSummaries]:
     OpenClawSessionsSummariesFunc,
 

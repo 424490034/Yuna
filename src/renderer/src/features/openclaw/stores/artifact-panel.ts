@@ -27,6 +27,12 @@ export interface ChangeFocus {
   turnId?: string;
 }
 
+/* WebBrowser 导航请求 */
+export interface WebBrowserNavigation {
+  id: number;
+  url: string;
+}
+
 /* Artifact 面板状态接口 */
 interface ArtifactPanelState {
   /* 面板是否打开 */
@@ -41,6 +47,16 @@ interface ArtifactPanelState {
   widthPct: number;
   /* 所有生成文件列表（当前会话） */
   files: GeneratedFile[];
+  /* WebBrowser 覆盖层是否打开 */
+  webBrowserOpen: boolean;
+  /* WebBrowser 当前 URL */
+  webBrowserUrl: string | null;
+  /* WebBrowser 导航请求（用于导航到新 URL） */
+  webBrowserNavigation: WebBrowserNavigation | null;
+  /* WebBrowser 导航请求 ID 计数器 */
+  webBrowserNavigationId: number;
+  /* WebBrowser 锚点 DOM 元素 */
+  webBrowserAnchor: HTMLElement | null;
   /* 打开面板并聚焦指定文件 */
   openChanges: (file: FilePreviewTarget) => void;
   /* 打开面板并预览指定文件 */
@@ -59,6 +75,12 @@ interface ArtifactPanelState {
   setFiles: (files: GeneratedFile[]) => void;
   /* 清空所有状态 */
   reset: () => void;
+  /* 打开内置浏览器覆盖层并导航到指定 URL */
+  openWebBrowser: (url: string) => void;
+  /* 关闭内置浏览器覆盖层 */
+  closeWebBrowser: () => void;
+  /* 注册 WebBrowser 锚点 DOM 元素 */
+  setWebBrowserAnchor: (anchor: HTMLElement | null) => void;
 }
 
 /* 面板宽度限制范围 */
@@ -108,6 +130,11 @@ export const useArtifactPanelStore = create<ArtifactPanelState>((set) => ({
   focusedChange: null,
   widthPct: loadWidthPct(),
   files: [],
+  webBrowserOpen: false,
+  webBrowserUrl: null,
+  webBrowserNavigation: null,
+  webBrowserNavigationId: 0,
+  webBrowserAnchor: null,
   openChanges: (file: FilePreviewTarget) => set({ open: true, focusedFile: file, tab: 'changes' }),
   openPreview: (file: FilePreviewTarget) => set({ open: true, focusedFile: file, tab: 'preview' }),
   openBrowser: () => set({ open: true, tab: 'browser' }),
@@ -121,4 +148,19 @@ export const useArtifactPanelStore = create<ArtifactPanelState>((set) => ({
   },
   setFiles: (files: GeneratedFile[]) => set({ files }),
   reset: () => set({ open: false, tab: 'preview', focusedFile: null, focusedChange: null, files: [] }),
+  openWebBrowser: (url: string) => set((state) => {
+    const navigationId = state.webBrowserNavigationId + 1;
+    return {
+      webBrowserOpen: true,
+      webBrowserUrl: url,
+      webBrowserNavigation: { id: navigationId, url },
+      webBrowserNavigationId: navigationId,
+    };
+  }),
+  closeWebBrowser: () => set({
+    webBrowserOpen: false,
+    webBrowserUrl: null,
+    webBrowserNavigation: null,
+  }),
+  setWebBrowserAnchor: (anchor: HTMLElement | null) => set({ webBrowserAnchor: anchor }),
 }));

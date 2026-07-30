@@ -388,6 +388,12 @@ export const hostApi = {
       workspacePath: string | null;
     }> }> =>
       postIpcHttp('/openclaw/sessions/summaries', input),
+    updateSettings: (input: {
+      action: 'get' | 'set';
+      sessionState?: Record<string, { observedBusy: boolean; unread: boolean }>;
+      pinnedKeys?: string[];
+    }): Promise<{ success: boolean; data?: { bySessionKey: Record<string, { observedBusy: boolean; unread: boolean }>; pinnedKeys: string[] }; error?: string }> =>
+      postIpcHttp('/openclaw/sessions/updateSettings', input),
   },
   media: {
     thumbnails: (input: {

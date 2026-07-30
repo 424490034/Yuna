@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import type { UseBoundStore, StoreApi } from 'zustand';
 import { parseCronSessionKey } from './chat/cron-session-utils';
 import { projectSessionRunState } from './chat/session-status';
+import { hostApi } from '../lib/host-api';
 import type { ChatSession } from './chat/types';
 
 export type SessionAttention = {
@@ -15,8 +17,10 @@ export type SessionAttentionTransition =
 
 export type SessionAttentionState = {
   bySessionKey: Record<string, SessionAttention>;
+  pinnedKeys: string[];
   visibleSessionKey: string | null;
   isPinned: (sessionKey: string) => boolean;
+  togglePin: (sessionKey: string) => void;
   reconcileSessionRows: (rows: ChatSession[]) => void;
   reconcileSessionRowSequence: (rowSnapshots: ChatSession[][]) => void;
   reconcileSessionTransitions: (transitions: SessionAttentionTransition[]) => void;
@@ -25,7 +29,7 @@ export type SessionAttentionState = {
   removeSession: (sessionKey: string) => void;
 };
 
-type PersistedSessionAttentionState = Pick<SessionAttentionState, 'bySessionKey'>;
+type PersistedSessionAttentionState = Pick<SessionAttentionState, 'bySessionKey' | 'pinnedKeys'>;
 
 function reconcileRows(
   bySessionKey: Record<string, SessionAttention>,
@@ -77,7 +81,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function sanitizePersistedState(value: unknown): PersistedSessionAttentionState {
-  if (!isRecord(value) || !isRecord(value.bySessionKey)) return { bySessionKey: {} };
+  if (!isRecord(value) || !isRecord(value.bySessionKey)) return { bySessionKey: {}, pinnedKeys: [] };
 
   const entries = Object.entries(value.bySessionKey);
   if (entries.some(([, attention]) => (
@@ -85,8 +89,12 @@ function sanitizePersistedState(value: unknown): PersistedSessionAttentionState 
     || typeof attention.observedBusy !== 'boolean'
     || typeof attention.unread !== 'boolean'
   ))) {
-    return { bySessionKey: {} };
+    return { bySessionKey: {}, pinnedKeys: [] };
   }
+
+  const pinnedKeys = Array.isArray(value.pinnedKeys)
+    ? (value.pinnedKeys as unknown[]).filter((k): k is string => typeof k === 'string')
+    : [];
 
   return {
     bySessionKey: Object.fromEntries(entries.map(([sessionKey, attention]) => [
@@ -96,16 +104,30 @@ function sanitizePersistedState(value: unknown): PersistedSessionAttentionState 
         unread: (attention as Record<string, unknown>).unread as boolean,
       },
     ])),
+    pinnedKeys,
   };
 }
 
-export const useSessionAttentionStore = create<SessionAttentionState>()(
+export const useSessionAttentionStore: UseBoundStore<StoreApi<SessionAttentionState>> = create<SessionAttentionState>()(
   persist<SessionAttentionState, [], [], PersistedSessionAttentionState>(
     (set) => ({
       bySessionKey: {},
+      pinnedKeys: [],
       visibleSessionKey: null,
 
-      isPinned: () => false,
+      isPinned: (sessionKey) => {
+        const state = useSessionAttentionStore.getState();
+        return state.pinnedKeys.includes(sessionKey);
+      },
+
+      togglePin: (sessionKey) => set((state) => {
+        const isCurrentlyPinned = state.pinnedKeys.includes(sessionKey);
+        return {
+          pinnedKeys: isCurrentlyPinned
+            ? state.pinnedKeys.filter((k) => k !== sessionKey)
+            : [...state.pinnedKeys, sessionKey],
+        };
+      }),
 
       reconcileSessionRows: (rows) => set((state) => {
         const bySessionKey = reconcileRows(state.bySessionKey, rows, state.visibleSessionKey);
@@ -170,7 +192,7 @@ export const useSessionAttentionStore = create<SessionAttentionState>()(
     {
       name: 'openclaw-session-attention',
       version: 1,
-      partialize: (state) => ({ bySessionKey: state.bySessionKey }),
+      partialize: (state) => ({ bySessionKey: state.bySessionKey, pinnedKeys: state.pinnedKeys }),
       migrate: (persistedState) => sanitizePersistedState(persistedState),
       merge: (persistedState, currentState) => ({
         ...currentState,
@@ -179,6 +201,24 @@ export const useSessionAttentionStore = create<SessionAttentionState>()(
     },
   ),
 );
+
+/* 后端同步防抖定时器 */
+let syncTimer: ReturnType<typeof setTimeout> | null = null;
+
+/* 订阅状态变化，防抖同步到后端 */
+useSessionAttentionStore.subscribe(() => {
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    const { bySessionKey, pinnedKeys } = useSessionAttentionStore.getState();
+    hostApi.sessions.updateSettings({
+      action: 'set',
+      sessionState: bySessionKey,
+      pinnedKeys,
+    }).catch(() => {
+      // 静默失败，后端持久化为尽力而为
+    });
+  }, 2000);
+});
 
 /** 最近活跃判定：5 分钟内视为活跃 */
 export function isRecentlyActive(timestamp: number | undefined | null): boolean {

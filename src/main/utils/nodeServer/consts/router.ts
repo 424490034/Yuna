@@ -1173,6 +1173,9 @@ export enum NodeIPCServerUrl {
   // info Session 轮次计时
   OpenClawSessionsTurnTimings = '/openclaw/sessions/turnTimings',
 
+  // info Session 状态持久化
+  OpenClawSessionsUpdateSettings = '/openclaw/sessions/updateSettings',
+
   // info Settings 工作区标签
   OpenClawSettingsWorkspaceLabels = '/openclaw/settings/workspaceLabels',
   OpenClawSettingsSetWorkspaceLabel = '/openclaw/settings/setWorkspaceLabel',

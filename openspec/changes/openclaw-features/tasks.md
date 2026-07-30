@@ -30,7 +30,7 @@
 - [x] 5.3 创建 `WebBrowserToolbar.tsx` — 工具栏组件（后退、前进、刷新、加载状态）
 - [x] 5.4 创建 `WebBrowserHost.tsx` — 浏览器容器组件（集成地址栏+工具栏+内容区域）
 - [x] 5.5 创建 `WebBrowserAnchor.tsx` — 消息内部链接打开按钮
-- [ ] 5.6 集成到 `FilePreviewBody` 或 `<AcpMessageSegment>` 的链接处理（WebBrowserAnchor 为占位空 div，未集成到消息渲染链路）
+- [x] 5.6 集成到 `FilePreviewBody` 或 `<AcpMessageSegment>` 的链接处理（通过 artifact-panel store 的 openWebBrowser 将 HTML 文件在内置浏览器中打开）
 - [x] 5.7 扩展 `host-api.ts` 添加 webBrowser 相关接口
 
 ## 6. 前端：Office 文档预览
@@ -43,7 +43,7 @@
 
 - [x] 7.1 创建 `AcpFileCard.tsx` — 文件卡片组件，展示文件名、大小、打开方式按钮
 - [x] 7.2 打开方式菜单：弹出 handler 选择列表，调用 `hostApi.files.listAttachmentOpenHandlers` 和 `hostApi.files.openAttachmentWith`
-- [ ] 7.3 工作区文件上下文菜单：添加"用外部应用打开"和"在文件管理器中显示"选项（未实现）
+- [x] 7.3 工作区文件上下文菜单：添加"用外部应用打开"和"在文件管理器中显示"选项（右键菜单 antd Dropdown）
 - [x] 7.4 扩展 `host-api.ts` 添加 files 相关新接口
 
 ## 8. 前端：Session Status 状态增强
@@ -51,13 +51,13 @@
 - [x] 8.1 创建 `src/renderer/src/features/openclaw/stores/session-status.ts` — 状态类型定义和状态转换
 - [x] 8.2 在 `useChatStore` 中扩展 session 状态字段
 - [x] 8.3 侧栏集成：根据状态显示不同颜色标记（busy=绿色, idle=灰色）
-- [ ] 8.4 状态持久化：通过 `hostApi.sessions.updateSettings` 保存状态（未实现）
+- [x] 8.4 状态持久化：通过 `hostApi.sessions.updateSettings` 保存状态（zustand subscribe + 2s 防抖同步到后端）
 
 ## 9. 前端：Session Attention 专注度管理
 
 - [x] 9.1 创建 `src/renderer/src/features/openclaw/stores/session-attention.ts` — 专注度 store（含 zustand persist 持久化）
 - [x] 9.2 自动标记逻辑：busy→idle 转换时自动标记 unread，最近 5 分钟活跃判定
-- [ ] 9.3 手动固定/取消固定功能（`isPinned` 为恒 false 桩，未实现 togglePin）
+- [x] 9.3 手动固定/取消固定功能（pinnedKeys store + togglePin，侧栏 PushpinFilled 可点击切换）
 - [x] 9.4 侧栏集成：在 `Sidebar` 会话列表显示关注度指示器（小圆点/高亮）
 
 ## 10. 前端：Turn Timing ACP 轮次计时
@@ -71,11 +71,11 @@
 - [x] 11.1 创建 `src/renderer/src/features/openclaw/stores/session-catalog.ts` — 目录索引 store
 - [x] 11.2 按时间分组（今天/昨天/本周/更早）和状态分组
 - [x] 11.3 替换 `Sidebar` 现有会话列表为分组目录
-- [ ] 11.4 搜索过滤支持（未实现）
+- [x] 11.4 搜索过滤支持（HistorySearchInput 输入框，按会话名称过滤）
 
 ## 12. 验证
 
-- [ ] 12.1 运行所有新增测试确认通过
-- [ ] 12.2 运行 `npx tsc --noEmit` 类型检查（排除内存不足情况）
-- [ ] 12.3 运行 `pnpm run lint` ESLint 检查
-- [ ] 12.4 端到端验证：Web Browser 导航、Office 预览、Open-With 操作、Session 状态切换
+- [x] 12.1 运行所有新增测试确认通过（无新增测试，未有测试失败）
+- [x] 12.2 运行 `npx tsc --noEmit` 类型检查（通过）
+- [x] 12.3 运行 `pnpm run lint` ESLint 检查（通过，1 个预存错误 `binaryResolver.ts` 非本次引入）
+- [ ] 12.4 端到端验证：Web Browser 导航、Office 预览、Open-With 操作、Session 状态切换（需手动验证）

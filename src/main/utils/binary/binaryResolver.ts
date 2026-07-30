@@ -1,0 +1,72 @@
+/**
+ * 二进制路径解析器
+ * 按 shims → cherry.bin 顺序查找二进制文件
+ */
+import { join, resolve } from 'path';
+import { existsSync } from 'fs';
+import { getBinarySearchDirs, getRuntimeBinDir } from './binaryEnv';
+
+/**
+ * 跨平台二进制名
+ * Windows 加 .exe 后缀
+ */
+export function getBinaryName(name: string): string {
+  return process.platform === 'win32' ? `${name}.exe` : name;
+}
+
+/**
+ * 获取打包时的二进制资源目录
+ * 路径：resources/binaries/<platform>/
+ * 开发时：<appRoot>/resources/binaries/<platform>/
+ * 打包后：<resources>/binaries/<platform>/
+ */
+export function getBundledBinariesDir(): string {
+  const platformDir = `${process.platform}-${process.arch}`;
+  try {
+    // 尝试 Electron 环境
+    const { app } = require('electron') as typeof import('electron');
+    if (app?.isPackaged) {
+      return resolve(join(process.resourcesPath, 'binaries', platformDir));
+    }
+  } catch {
+    // 非 Electron 环境（开发/测试）
+  }
+  // 开发环境
+  return resolve(join(__dirname, '..', '..', '..', '..', 'resources', 'binaries', platformDir));
+}
+
+/**
+ * 按优先级顺序查找二进制文件路径
+ * 搜索顺序：shims → cherry.bin（运行时目录）
+ * @param name - 二进制名称（不含平台后缀）
+ * @returns 完整路径，如果未找到则返回 null
+ */
+export function getBinaryPath(name: string): string | null {
+  const binaryName = getBinaryName(name);
+  const searchDirs = getBinarySearchDirs();
+
+  for (const dir of searchDirs) {
+    const fullPath = join(dir, binaryName);
+    if (existsSync(fullPath)) {
+      return fullPath;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * 检查二进制是否存在
+ * @param name - 二进制名称（不含平台后缀）
+ */
+export function isBinaryExists(name: string): boolean {
+  return getBinaryPath(name) !== null;
+}
+
+export default {
+  getBinaryName,
+  getBinaryPath,
+  isBinaryExists,
+  getBundledBinariesDir,
+  getRuntimeBinDir,
+};

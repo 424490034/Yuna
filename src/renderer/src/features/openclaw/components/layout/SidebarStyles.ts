@@ -547,6 +547,57 @@ export const HistoryEditInput = styled.input`
   }
 `;
 
+/* 历史搜索容器 */
+export const HistorySearchContainer = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0 0.5rem 0.5rem;
+  padding: 0.375rem 0.5rem;
+  border-radius: 0.5rem;
+  border: 1px solid hsl(var(--border) / 0.45);
+  background: hsl(var(--background) / 0.5);
+  transition: border-color var(--duration-normal) var(--ease-out);
+
+  &:focus-within {
+    border-color: hsl(var(--primary) / 0.5);
+  }
+`;
+
+/* 历史搜索输入框 */
+export const HistorySearchInput = styled.input`
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: hsl(var(--foreground));
+  font-size: 0.75rem;
+
+  &::placeholder {
+    color: hsl(var(--muted-foreground) / 0.6);
+  }
+`;
+
+/* 历史搜索清除按钮 */
+export const HistorySearchClearButton = styled.button.attrs({ type: 'button' })`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  border: none;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: hsl(var(--muted-foreground) / 0.6);
+  cursor: pointer;
+  transition: color var(--duration-normal) var(--ease-out);
+
+  &:hover {
+    color: hsl(var(--foreground));
+  }
+`;
+
 /* 历史空状态 */
 export const HistoryEmptyText = styled.div`
   padding: 0.75rem 0.5rem;

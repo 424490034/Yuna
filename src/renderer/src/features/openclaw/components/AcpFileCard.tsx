@@ -10,6 +10,7 @@ import type { MenuProps } from 'antd';
 import styled from 'styled-components';
 import { hostApi, type AttachmentFileRef } from '../lib/host-api';
 import { extnameOf, isHtmlPreviewExt } from '../lib/generated-files';
+import { useArtifactPanelStore } from '../stores/artifact-panel';
 
 /* ============ 类型定义 ============ */
 
@@ -402,13 +403,9 @@ export function AcpFileOpenWith({ target, name }: { target: AcpFileTarget; name:
   };
 
   /** 打开内置浏览器预览 HTML 文件 */
-  const openInBuiltInBrowser = async () => {
+  const openInBuiltInBrowser = () => {
     if (!browserUrl) return;
-    try {
-      await hostApi.webBrowser.openExternal(browserUrl);
-    } catch {
-      message.error('打开浏览器失败');
-    }
+    useArtifactPanelStore.getState().openWebBrowser(browserUrl);
   };
 
   /* 构建菜单项 */

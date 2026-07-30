@@ -615,6 +615,10 @@
           "to": "bin"
         },
         {
+          "from": "resources/binaries/darwin-${arch}",
+          "to": "binaries"
+        },
+        {
           "from": "resources/cli/posix/",
           "to": "cli/"
         }

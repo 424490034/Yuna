@@ -6,6 +6,7 @@
  *
  * 功能：在 electron-builder 打包前，按当前平台+架构过滤原生预构建包，
  * 仅保留当前平台所需的包，排除其他平台的包以减小打包体积。
+ * 同时校验所有 bundled 二进制文件已下载。
  *
  * 参考：Cherry Studio scripts/before-pack.js
  *
@@ -14,11 +15,13 @@
  * 2. 根据当前打包平台+架构筛选需要保留的包
  * 3. 将非当前平台的包添加到 files 排除规则中
  * 4. 断言当前平台所需的包已安装
+ * 5. 校验 bundled 二进制完整性
  */
 
 const { Arch } = require('electron-builder');
 const { existsSync } = require('fs');
 const { join } = require('path');
+const { verifyBundledBinaries } = require('./download-binaries.js');
 
 // 所有支持的预构建平台包列表
 // 添加新的预构建包时，在此数组中添加即可
@@ -84,7 +87,16 @@ exports.default = async function (context) {
 
   console.log(`[before-pack] 目标平台: ${platform}-${arch}`);
 
-  // 1. 断言当前平台所需的包已安装
+  // 1. 校验 bundled 二进制完整性
+  try {
+    verifyBundledBinaries(platform, arch);
+    console.log('[before-pack] ✅ Bundled binaries verified');
+  } catch (error) {
+    console.error('[before-pack] ❌ Bundled binaries verification failed:', error.message);
+    throw error;
+  }
+
+  // 2. 断言当前平台所需的包已安装
   assertPrebuiltPackages(platform, arch);
 
   // 2. 计算需要保留的包
