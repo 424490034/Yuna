@@ -94,6 +94,7 @@ const RUNTIME_REQUIRED = new Set([
   'source-map-support',
   'react',
   'react-dom',
+  '@tiptap/suggestion',
 ]);
 
 // ── 执行检查 ────────────────────────────────────────────────────────
