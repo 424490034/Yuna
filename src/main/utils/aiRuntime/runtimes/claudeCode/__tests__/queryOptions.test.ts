@@ -19,6 +19,13 @@ jest.mock('../ToolApprovalRegistry', () => ({
   },
 }));
 
+// info Mock settingsBuilder（避免深层依赖链中 openclaw/utils/paths 使用 import.meta 导致 ESM 解析错误）
+jest.mock('../settingsBuilder', () => ({
+  resolveClaudeExecutablePath: jest
+    .fn()
+    .mockReturnValue('/mock/path/to/claude'),
+}));
+
 import { createClaudeCodeQueryOptions, cleanupSession } from '../queryOptions';
 
 // info AC-01: 基本选项构建

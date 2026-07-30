@@ -383,6 +383,17 @@ export function useAiChat<TParams = Record<string, unknown>>(
       const abortController = new AbortController();
       s.abortController = abortController;
 
+      // info P0: SSE 流超时保护 — 5 分钟无响应自动中止
+      // info 防止后端挂起时前端 loading 永久卡死
+      const STREAM_TIMEOUT_MS = 5 * 60 * 1000;
+      const streamTimeoutId = setTimeout(() => {
+        if (!abortController.signal.aborted) {
+          abortController.abort(
+            new DOMException('AI 响应超时，请检查网络后重试', 'TimeoutError'),
+          );
+        }
+      }, STREAM_TIMEOUT_MS);
+
       // info OCR 预处理：对图片附件提取文字，追加到消息内容
       let finalMessage = message;
       if (files?.length) {
@@ -538,6 +549,7 @@ export function useAiChat<TParams = Record<string, unknown>>(
           triggerRerender(storeKeyRef.current);
         }
       } finally {
+        clearTimeout(streamTimeoutId);
         if (sessionStore.has(storeKeyRef.current)) {
           const cur = sessionStore.get(storeKeyRef.current)!;
           cur.isStreaming = false;

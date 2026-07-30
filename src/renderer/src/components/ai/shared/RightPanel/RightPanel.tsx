@@ -13,7 +13,7 @@ const PanelRoot = styled.div`
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: hsl(var(--card));
+  background: var(--card);
 `;
 
 // info 面板 Header — 标题 + 关闭按钮
@@ -22,8 +22,8 @@ const PanelHeader = styled.div`
   align-items: center;
   height: 40px;
   padding: 0 12px;
-  border-bottom: 1px solid hsl(var(--border-subtle));
-  background: hsl(var(--card));
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--card);
   flex-shrink: 0;
 `;
 
@@ -32,7 +32,7 @@ const PanelTitle = styled.span`
   flex: 1;
   font-size: 13px;
   font-weight: 500;
-  color: hsl(var(--foreground));
+  color: var(--foreground);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -48,7 +48,7 @@ const CloseButton = styled.button`
   border: none;
   border-radius: 4px;
   background-color: transparent;
-  color: hsl(var(--muted-foreground));
+  color: var(--muted-foreground);
   cursor: pointer;
   font-size: 12px;
   transition:
@@ -56,8 +56,8 @@ const CloseButton = styled.button`
     color 0.15s ease;
 
   &:hover {
-    background-color: hsl(var(--accent));
-    color: hsl(var(--accent-foreground));
+    background-color: var(--accent);
+    color: var(--accent-foreground);
   }
 `;
 

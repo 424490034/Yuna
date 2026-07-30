@@ -206,24 +206,42 @@ class SkillServiceClass {
   }
 
   // info 注册/更新 OpenClaw 内置 skills 到 SkillStore 并复制到独立文件夹
+  // info 同时同步用户目录 ~/.openclaw/skills/ 的技能到运行时目录，确保 UI 和运行时一致
   private async syncBundledSkillsToDb(): Promise<void> {
-    const bundledDir = path.join(getOpenClawResolvedDir(), 'skills');
-    if (!fs.existsSync(bundledDir)) {
-      aiLogger.warn(`[SkillService] 内置 skills 目录不存在: ${bundledDir}`);
-      return;
-    }
-
     // info 确保目标目录存在
     fs.mkdirSync(AI_RUNTIME_SKILLS_PATH, { recursive: true });
 
-    const entries = fs.readdirSync(bundledDir, { withFileTypes: true });
+    // info 阶段1: 同步 OpenClaw 内置 skills（bundled dir）
+    const bundledDir = path.join(getOpenClawResolvedDir(), 'skills');
+    if (fs.existsSync(bundledDir)) {
+      await this.syncSkillsFromDir(bundledDir, 'openclaw-inherited');
+    } else {
+      aiLogger.info(`[SkillService] 内置 skills 目录不存在，跳过内置源: ${bundledDir}`);
+    }
+
+    // info 阶段2: 同步用户目录 skills（~/.openclaw/skills/）
+    // info 用户目录的技能不写入继承标记，不注册到 SkillStore，仅复制到运行时目录
+    if (fs.existsSync(SKILLS_STORAGE_DIR)) {
+      await this.syncUserSkillsToRuntimeDir();
+    } else {
+      aiLogger.info(`[SkillService] 用户 skills 目录不存在，跳过用户源: ${SKILLS_STORAGE_DIR}`);
+    }
+  }
+
+  // info 从指定源目录同步 skills 到 AI_RUNTIME_SKILLS_PATH 并注册到 SkillStore
+  // info source: 来源标记（如 'openclaw-inherited'）
+  private async syncSkillsFromDir(
+    sourceRoot: string,
+    source: string,
+  ): Promise<number> {
+    const entries = fs.readdirSync(sourceRoot, { withFileTypes: true });
     let syncedCount = 0;
 
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
 
       const folderName = entry.name;
-      const sourceDir = path.join(bundledDir, folderName);
+      const sourceDir = path.join(sourceRoot, folderName);
       const skillMdPath = path.join(sourceDir, 'SKILL.md');
       if (!fs.existsSync(skillMdPath)) continue;
 
@@ -239,7 +257,7 @@ class SkillServiceClass {
         // info 写入继承标记文件
         const marker = {
           slug: folderName,
-          source: 'openclaw-inherited',
+          source,
           copiedAt: Date.now(),
           contentHash,
         };
@@ -250,7 +268,7 @@ class SkillServiceClass {
         );
       } catch (e) {
         aiLogger.error(
-          `[SkillService] 复制内置技能失败: ${folderName}`,
+          `[SkillService] 复制技能失败: ${folderName}`,
           (e as Error).message,
         );
         continue;
@@ -270,7 +288,7 @@ class SkillServiceClass {
           tags: metadata.tags,
         });
         aiLogger.info(
-          `[SkillService] 已更新内置技能元数据: ${metadata.name} (${folderName})`,
+          `[SkillService] 已更新技能元数据: ${metadata.name} (${folderName})`,
         );
       } else {
         // info 不存在 → 插入新记录
@@ -279,7 +297,7 @@ class SkillServiceClass {
           name: metadata.name,
           description: metadata.description,
           folderName,
-          source: 'openclaw-inherited',
+          source,
           sourceUrl: null,
           namespace: null,
           author: metadata.author || null,
@@ -291,7 +309,7 @@ class SkillServiceClass {
         };
         await SkillStore.insert(skill);
         aiLogger.info(
-          `[SkillService] 已注册内置技能: ${metadata.name} (${folderName})`,
+          `[SkillService] 已注册技能: ${metadata.name} (${folderName})`,
         );
       }
       syncedCount++;
@@ -299,7 +317,52 @@ class SkillServiceClass {
 
     if (syncedCount > 0) {
       aiLogger.info(
-        `[SkillService] 内置技能同步完成: 共 ${syncedCount} 个`,
+        `[SkillService] 技能同步完成: 源=${sourceRoot} 共 ${syncedCount} 个`,
+      );
+    }
+
+    return syncedCount;
+  }
+
+  // info 同步用户目录 skills 到运行时目录（不注册到 SkillStore，不写入继承标记）
+  private async syncUserSkillsToRuntimeDir(): Promise<void> {
+    let syncedCount = 0;
+
+    try {
+      const entries = fs.readdirSync(SKILLS_STORAGE_DIR, { withFileTypes: true });
+
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+
+        const folderName = entry.name;
+        const sourceDir = path.join(SKILLS_STORAGE_DIR, folderName);
+        const skillMdPath = path.join(sourceDir, 'SKILL.md');
+        if (!fs.existsSync(skillMdPath)) continue;
+
+        const targetDir = path.join(AI_RUNTIME_SKILLS_PATH, folderName);
+
+        // info 用户目录技能直接复制到运行时目录，不写入标记文件
+        try {
+          this.copySkillDir(sourceDir, targetDir);
+          syncedCount++;
+        } catch (e) {
+          aiLogger.error(
+            `[SkillService] 复制用户技能失败: ${folderName}`,
+            (e as Error).message,
+          );
+          continue;
+        }
+      }
+    } catch (e) {
+      aiLogger.error(
+        '[SkillService] 读取用户技能目录失败',
+        (e as Error).message,
+      );
+    }
+
+    if (syncedCount > 0) {
+      aiLogger.info(
+        `[SkillService] 用户技能同步完成: 共 ${syncedCount} 个`,
       );
     }
   }

@@ -57,11 +57,36 @@ export type {
   CitationTooltipProps,
 } from './citations';
 // info Phase 3: 错误诊断 (ErrorDiagnosisPanel + diagnosisService)
-export { ErrorDiagnosisPanel, getErrorDiagnosis } from './components/ErrorDiagnosis';
-export type { Solution, ErrorDiagnosis, ErrorDiagnosisPanelProps } from './components/ErrorDiagnosis';
+export {
+  ErrorDiagnosisPanel,
+  getErrorDiagnosis,
+} from './components/ErrorDiagnosis';
+export type {
+  Solution,
+  ErrorDiagnosis,
+  ErrorDiagnosisPanelProps,
+} from './components/ErrorDiagnosis';
 // info Phase 3: 上下文用量汇总 (ContextUsageSummary)
-export { ContextUsageSummary, calculateContextUsage } from './components/ContextUsageSummary';
-export type { ContextUsageSummaryData, ContextUsageSummaryProps } from './components/ContextUsageSummary';
+export {
+  ContextUsageSummary,
+  calculateContextUsage,
+} from './components/ContextUsageSummary';
+export type {
+  ContextUsageSummaryData,
+  ContextUsageSummaryProps,
+} from './components/ContextUsageSummary';
 // info Phase 4: 消息流可视化 (Flow)
-export { FlowGraph, FlowViewPanel, buildFlowGraph, computeLayout } from './components/Flow';
-export type { FlowNode, FlowEdge, FlowGraphData, FlowNodeType, FlowEdgeType, FlowGraphProps } from './components/Flow';
+export {
+  FlowGraph,
+  FlowViewPanel,
+  buildFlowGraph,
+  computeLayout,
+} from './components/Flow';
+export type {
+  FlowGraphData,
+  FlowGraphProps,
+  FlowNodeData,
+  EdgeState,
+  NodeStatus,
+  MessageRole,
+} from './components/Flow';

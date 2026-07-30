@@ -10,8 +10,8 @@ const Card = styled.div`
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
+  background: var(--card);
+  border: 1px solid var(--border);
   border-radius: 8px;
 `;
 
@@ -37,7 +37,7 @@ const CardIcon = styled.span`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: hsl(var(--muted-foreground));
+  color: var(--muted-foreground);
   font-size: 14px;
   flex-shrink: 0;
 `;
@@ -47,7 +47,7 @@ const CardTitle = styled.h4`
   margin: 0;
   font-size: 14px;
   font-weight: ${FontWeight.Medium};
-  color: hsl(var(--foreground));
+  color: var(--foreground);
   line-height: 1.4;
 `;
 
@@ -55,7 +55,7 @@ const CardTitle = styled.h4`
 const CardBody = styled.div`
   font-size: 14px;
   line-height: 1.5;
-  color: hsl(var(--muted-foreground));
+  color: var(--muted-foreground);
 `;
 
 // info RightPanelContentCard Props

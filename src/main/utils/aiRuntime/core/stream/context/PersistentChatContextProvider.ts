@@ -219,9 +219,11 @@ export class PersistentChatContextProvider implements ChatContextProvider {
 
     // info 通过 createPlaceholder 创建 assistant 占位符并绑定 listener
     // info parentId 指向用户消息，建立消息树关系
+    // info modelId 持久化到消息记录，用于消息流图节点标签显示
     const assistantMessageId = await persistenceListener.createPlaceholder(
       req.topicId,
       userMessage.id,
+      modelId,
     );
 
     // info 构造启动函数
@@ -354,9 +356,11 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     );
 
     // info 创建新的 assistant 占位符用于续写（parentId 指向锚点）
+    // info modelId 持久化到消息记录，用于消息流图节点标签显示
     const assistantMessageId = await persistenceListener.createPlaceholder(
       req.topicId,
       req.parentAnchorId,
+      modelId,
     );
 
     // info 构造启动函数
@@ -433,9 +437,11 @@ export class PersistentChatContextProvider implements ChatContextProvider {
 
     // info 通过 createPlaceholder 创建 assistant 占位符
     // info parentId 指向 steer 用户消息，建立消息树关系
+    // info modelId 持久化到消息记录，用于消息流图节点标签显示
     const assistantMessageId = await persistenceListener.createPlaceholder(
       req.topicId,
       req.steerUserMessageId,
+      modelId,
     );
 
     // info 构造启动函数

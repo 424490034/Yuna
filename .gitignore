@@ -16,7 +16,7 @@ node_modules
 
 # OSX
 .DS_Store
-
+output.txt
 release/app/dist
 release/build
 release/build-bf

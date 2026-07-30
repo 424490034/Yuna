@@ -1,10 +1,18 @@
 // info ChatShell - 三栏布局 Shell 组件
 // info 左侧会话列表 + 中心聊天区 + 右侧面板，支持拖拽宽度调整和持久化
 
-import React, { useCallback, useMemo, useState, type ReactNode, type CSSProperties } from 'react';
+import React, {
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
 import styled from 'styled-components';
+import { MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
 import { useLatestStorageValue } from '../../../../hooks/useLatestStorageValue';
 import { useResizeDrag } from './useResizeDrag';
+import { RightPanelContext } from '../RightPanel/RightPanelProvider';
 import {
   SIDEBAR_PANE_MIN_WIDTH,
   SIDEBAR_PANE_MAX_WIDTH,
@@ -16,8 +24,6 @@ import {
   RIGHT_PANE_CLOSE_DRAG_OVERSHOOT,
   CENTER_MIN_WIDTH,
 } from './paneLayout';
-import { useAiSharedThemeContext } from '../providers/AiSharedThemeProvider';
-import { Theme } from '../../../../consts/theme';
 
 // info Shell 容器
 const ShellContainer = styled.div`
@@ -29,13 +35,17 @@ const ShellContainer = styled.div`
 `;
 
 // info 左侧面板容器
-const SidebarPane = styled.div<{ $width: number; $open: boolean; $resizing: boolean }>`
+const SidebarPane = styled.div<{
+  $width: number;
+  $open: boolean;
+  $resizing: boolean;
+}>`
   flex-shrink: 0;
   width: ${({ $open, $width }) => ($open ? `${$width}px` : '0px')};
   overflow: hidden;
   transition: ${({ $resizing }) => ($resizing ? 'none' : 'width 0.3s cubic-bezier(0.4, 0, 0.2, 1)')};
   position: relative;
-  background: hsl(var(--sidebar));
+  background: var(--sidebar);
 `;
 
 // info 左侧面板拖拽手柄 - cherry-studio 风格：透明热区 + 悬停可见细线
@@ -56,14 +66,16 @@ const SidebarResizeHandle = styled.div`
     left: 0;
     width: 1px;
     height: 100%;
-    background: hsl(var(--sidebar-border));
+    background: var(--sidebar-border);
     opacity: 1;
-    transition: opacity 0.15s ease, background-color 0.15s ease;
+    transition:
+      opacity 0.15s ease,
+      background-color 0.15s ease;
   }
 
   &:hover::after,
   &:active::after {
-    background: hsl(var(--primary) / 0.5);
+    background: color-mix(in srgb, var(--primary) 50%, transparent);
     opacity: 1;
   }
 `;
@@ -85,17 +97,49 @@ const CenterPane = styled.div`
   display: flex;
   flex-direction: column;
   position: relative;
-  background: hsl(var(--background));
+  background: var(--background);
+`;
+
+// info 左侧面板收起/展开按钮 — 位于中间面板顶部左边缘
+const SidebarToggleButton = styled.button<{ $sidebarOpen: boolean }>`
+  position: absolute;
+  top: 10px;
+  left: ${({ $sidebarOpen }) => ($sidebarOpen ? '0px' : '8px')};
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background-color: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 14px;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    left 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+
+  &:hover {
+    background-color: var(--edge-white-alpha-10);
+    color: var(--text-primary);
+  }
 `;
 
 // info 右侧面板容器 - 关闭时完全隐藏（宽度 0），不保留触发条
-const RightPane = styled.div<{ $width: number; $open: boolean; $resizing: boolean }>`
+const RightPane = styled.div<{
+  $width: number;
+  $open: boolean;
+  $resizing: boolean;
+}>`
   flex-shrink: 0;
   width: ${({ $open, $width }) => ($open ? `${$width}px` : '0px')};
   overflow: hidden;
   transition: ${({ $resizing }) => ($resizing ? 'none' : 'width 0.3s cubic-bezier(0.4, 0, 0.2, 1)')};
   position: relative;
-  background: hsl(var(--card));
+  background: var(--card);
 `;
 
 // info 右侧面板拖拽手柄 - 仅打开时显示在左边缘
@@ -116,14 +160,16 @@ const RightPaneHandle = styled.div`
     right: 0;
     width: 1px;
     height: 100%;
-    background: hsl(var(--border));
+    background: var(--border);
     opacity: 1;
-    transition: opacity 0.15s ease, background-color 0.15s ease;
+    transition:
+      opacity 0.15s ease,
+      background-color 0.15s ease;
   }
 
   &:hover::after,
   &:active::after {
-    background: hsl(var(--primary) / 0.5);
+    background: color-mix(in srgb, var(--primary) 50%, transparent);
     opacity: 1;
   }
 `;
@@ -196,36 +242,49 @@ export const ChatShell: React.FC<ChatShellProps> = ({
   );
 
   // info 从 localStorage 读取持久化状态
-  const [storedSidebarWidth, setStoredSidebarWidth] = useLatestStorageValue<number>(
-    storageKeys.sidebarWidth,
-    SIDEBAR_PANE_DEFAULT_WIDTH,
-  );
-  const [storedSidebarOpen, setStoredSidebarOpen] = useLatestStorageValue<boolean>(
-    storageKeys.sidebarOpen,
-    true,
-  );
-  const [storedRightPaneWidth, setStoredRightPaneWidth] = useLatestStorageValue<number>(
-    storageKeys.rightPaneWidth,
-    RIGHT_PANE_DEFAULT_WIDTH,
-  );
-  const [storedRightPaneOpen, setStoredRightPaneOpen] = useLatestStorageValue<boolean>(
-    storageKeys.rightPaneOpen,
-    false,
-  );
+  const [storedSidebarWidth, setStoredSidebarWidth] =
+    useLatestStorageValue<number>(
+      storageKeys.sidebarWidth,
+      SIDEBAR_PANE_DEFAULT_WIDTH,
+    );
+  const [storedSidebarOpen, setStoredSidebarOpen] =
+    useLatestStorageValue<boolean>(storageKeys.sidebarOpen, true);
+  const [storedRightPaneWidth, setStoredRightPaneWidth] =
+    useLatestStorageValue<number>(
+      storageKeys.rightPaneWidth,
+      RIGHT_PANE_DEFAULT_WIDTH,
+    );
+  const [storedRightPaneOpen, setStoredRightPaneOpen] =
+    useLatestStorageValue<boolean>(storageKeys.rightPaneOpen, false);
 
   // info 拖拽期间的临时宽度状态
   const [sidebarLiveWidth, setSidebarLiveWidth] = useState<number | null>(null);
-  const [rightPaneLiveWidth, setRightPaneLiveWidth] = useState<number | null>(null);
+  const [rightPaneLiveWidth, setRightPaneLiveWidth] = useState<number | null>(
+    null,
+  );
   const [sidebarResizing, setSidebarResizing] = useState(false);
   const [rightPaneResizing, setRightPaneResizing] = useState(false);
 
   // info 实际宽度：拖拽中用 liveWidth，否则用 storedWidth
-  const sidebarWidth = sidebarLiveWidth ?? storedSidebarWidth ?? SIDEBAR_PANE_DEFAULT_WIDTH;
-  const rightPaneWidth = rightPaneLiveWidth ?? storedRightPaneWidth ?? RIGHT_PANE_DEFAULT_WIDTH;
+  const sidebarWidth =
+    sidebarLiveWidth ?? storedSidebarWidth ?? SIDEBAR_PANE_DEFAULT_WIDTH;
+  const rightPaneWidth =
+    rightPaneLiveWidth ?? storedRightPaneWidth ?? RIGHT_PANE_DEFAULT_WIDTH;
 
   // info 受控/非受控模式处理
-  const isSidebarOpen = disableSidebar ? false : (sidebarOpenProp ?? storedSidebarOpen ?? true);
-  const isRightPaneOpen = disableRightPane ? false : (rightPaneOpenProp ?? storedRightPaneOpen ?? false);
+  const isSidebarOpen = disableSidebar
+    ? false
+    : (sidebarOpenProp ?? storedSidebarOpen ?? true);
+
+  // info 右侧面板：优先从 RightPanelProvider Context 读取 open 状态
+  // info 如果 Context 存在（在 RightPanelProvider 内），则由 Provider 管理开合
+  // info 否则 fallback 到受控 prop / localStorage 非受控模式
+  const rightPanelCtx = useContext(RightPanelContext);
+  const isRightPaneOpen = disableRightPane
+    ? false
+    : rightPanelCtx
+      ? rightPanelCtx.open
+      : (rightPaneOpenProp ?? storedRightPaneOpen ?? false);
 
   // info 左侧面板开合切换
   const handleSidebarToggle = useCallback(
@@ -263,17 +322,26 @@ export const ChatShell: React.FC<ChatShellProps> = ({
       // info 计算新宽度 = 鼠标 X - 面板左边缘
       const nextWidth = clientX - paneLeft;
       // info 如果向左拖超过折叠阈值，则折叠
-      if (nextWidth < SIDEBAR_PANE_MIN_WIDTH - SIDEBAR_PANE_COLLAPSE_DRAG_THRESHOLD) {
+      if (
+        nextWidth <
+        SIDEBAR_PANE_MIN_WIDTH - SIDEBAR_PANE_COLLAPSE_DRAG_THRESHOLD
+      ) {
         setSidebarLiveWidth(0);
         return;
       }
       // info 约束在 min/max 范围内
-      const clamped = Math.max(SIDEBAR_PANE_MIN_WIDTH, Math.min(SIDEBAR_PANE_MAX_WIDTH, nextWidth));
+      const clamped = Math.max(
+        SIDEBAR_PANE_MIN_WIDTH,
+        Math.min(SIDEBAR_PANE_MAX_WIDTH, nextWidth),
+      );
       setSidebarLiveWidth(clamped);
     },
     onEnd: () => {
       // info 拖拽结束，判断是否应该折叠
-      if (sidebarLiveWidth !== null && sidebarLiveWidth < SIDEBAR_PANE_MIN_WIDTH) {
+      if (
+        sidebarLiveWidth !== null &&
+        sidebarLiveWidth < SIDEBAR_PANE_MIN_WIDTH
+      ) {
         handleSidebarToggle(false);
       } else if (sidebarLiveWidth !== null) {
         setStoredSidebarWidth(sidebarLiveWidth);
@@ -301,11 +369,17 @@ export const ChatShell: React.FC<ChatShellProps> = ({
         return;
       }
       // info 约束在 min/max 范围内
-      const clamped = Math.max(RIGHT_PANE_MIN_WIDTH, Math.min(RIGHT_PANE_MAX_WIDTH, nextWidth));
+      const clamped = Math.max(
+        RIGHT_PANE_MIN_WIDTH,
+        Math.min(RIGHT_PANE_MAX_WIDTH, nextWidth),
+      );
       setRightPaneLiveWidth(clamped);
     },
     onEnd: () => {
-      if (rightPaneLiveWidth !== null && rightPaneLiveWidth < RIGHT_PANE_MIN_WIDTH) {
+      if (
+        rightPaneLiveWidth !== null &&
+        rightPaneLiveWidth < RIGHT_PANE_MIN_WIDTH
+      ) {
         handleRightPaneToggle(false);
       } else if (rightPaneLiveWidth !== null) {
         setStoredRightPaneWidth(rightPaneLiveWidth);
@@ -319,117 +393,15 @@ export const ChatShell: React.FC<ChatShellProps> = ({
     },
   });
 
-  // info 读取 AI shared 主题，将 cherry-studio 风格 oklch CSS 变量注入到 Shell 根节点
-  const { theme } = useAiSharedThemeContext();
-  const isDark = theme === Theme.Dark;
-  const shellCssVars = useMemo<CSSProperties>(
-    () =>
-      ({
-        '--background': isDark
-          ? 'oklch(0.209 0 0 / 0.55)'
-          : 'oklch(0.985 0 0)',
-        '--foreground': isDark ? 'oklch(0.985 0 0)' : 'oklch(0.145 0 0)',
-        '--card': isDark ? 'oklch(0.2 0 0)' : 'oklch(1 0 0)',
-        '--card-foreground': isDark
-          ? 'oklch(0.985 0 0)'
-          : 'oklch(0.145 0 0)',
-        '--popover': isDark ? 'oklch(0.15 0 0)' : 'oklch(1 0 0)',
-        '--popover-foreground': isDark
-          ? 'oklch(0.985 0 0)'
-          : 'oklch(0.145 0 0)',
-        '--primary': isDark
-          ? 'oklch(0.65 0.204 260)'
-          : 'oklch(0.65 0.204 260)',
-        '--primary-foreground': isDark
-          ? 'oklch(0.205 0 0)'
-          : 'oklch(0.985 0 0)',
-        '--secondary': isDark
-          ? 'oklch(0.269 0 0)'
-          : 'oklch(0.97 0 0)',
-        '--secondary-foreground': isDark
-          ? 'oklch(0.985 0 0)'
-          : 'oklch(0.205 0 0)',
-        '--muted': isDark ? 'oklch(0.269 0 0)' : 'oklch(0.97 0 0)',
-        '--muted-foreground': isDark
-          ? 'oklch(0.708 0 0)'
-          : 'oklch(0.556 0 0)',
-        '--accent': isDark
-          ? 'oklch(0.269 0 0)'
-          : 'oklch(0.97 0 0)',
-        '--accent-foreground': isDark
-          ? 'oklch(0.985 0 0)'
-          : 'oklch(0.205 0 0)',
-        '--destructive': isDark
-          ? 'oklch(0.65 0.25 25)'
-          : 'oklch(0.65 0.25 25)',
-        '--destructive-foreground': isDark
-          ? 'oklch(0.985 0 0)'
-          : 'oklch(0.985 0 0)',
-        '--border': isDark
-          ? 'oklch(1 0 0 / 0.1)'
-          : 'oklch(0 0 0 / 0.1)',
-        '--border-subtle': isDark
-          ? 'oklch(1 0 0 / 0.05)'
-          : 'oklch(0 0 0 / 0.04)',
-        '--input': isDark ? 'oklch(0.269 0 0)' : 'oklch(0.922 0 0)',
-        '--ring': isDark ? 'oklch(0.439 0 0)' : 'oklch(0.708 0 0)',
-        '--sidebar': isDark
-          ? 'oklch(0.2393 0 0)'
-          : 'oklch(0.9672 0 0)',
-        '--sidebar-foreground': isDark
-          ? 'oklch(0.985 0 0)'
-          : 'oklch(0.145 0 0)',
-        '--sidebar-background': isDark
-          ? 'oklch(0.2393 0 0)'
-          : 'oklch(0.9672 0 0)',
-        '--sidebar-accent': isDark
-          ? 'oklch(0.269 0 0)'
-          : 'oklch(0.97 0 0)',
-        '--sidebar-accent-foreground': isDark
-          ? 'oklch(0.985 0 0)'
-          : 'oklch(0.205 0 0)',
-        '--sidebar-border': isDark
-          ? 'oklch(0.269 0 0)'
-          : 'oklch(0.922 0 0)',
-        '--sidebar-ring': isDark
-          ? 'oklch(0.439 0 0)'
-          : 'oklch(0.708 0 0)',
-        '--sidebar-primary': isDark
-          ? 'oklch(0.488 0.243 264.376)'
-          : 'oklch(0.205 0 0)',
-        '--sidebar-primary-foreground': isDark
-          ? 'oklch(0.985 0 0)'
-          : 'oklch(0.985 0 0)',
-        '--scrollbar-thumb': isDark
-          ? 'oklch(1 0 0 / 0.22)'
-          : 'oklch(0 0 0 / 0.18)',
-        '--scrollbar-thumb-hover': isDark
-          ? 'oklch(1 0 0 / 0.32)'
-          : 'oklch(0 0 0 / 0.28)',
-        '--sidebar-active-bg': isDark
-          ? 'oklch(0.269 0 0)'
-          : 'oklch(0.97 0 0)',
-        '--sidebar-active-border': isDark
-          ? 'oklch(0.65 0.2 250 / 0.6)'
-          : 'oklch(0.65 0.2 250 / 0.6)',
-        '--text-primary': isDark
-          ? 'oklch(0.985 0 0)'
-          : 'oklch(0.145 0 0)',
-        '--text-secondary': isDark
-          ? 'oklch(0.985 0 0)'
-          : 'oklch(0.205 0 0)',
-        '--border-color': isDark
-          ? 'oklch(1 0 0 / 0.1)'
-          : 'oklch(0 0 0 / 0.1)',
-      } as CSSProperties),
-    [isDark],
-  );
-
   return (
-    <ShellContainer ref={shellRef} style={shellCssVars}>
+    <ShellContainer ref={shellRef}>
       {/* info 左侧会话列表面板 */}
       {!disableSidebar && (
-        <SidebarPane $width={sidebarWidth} $open={isSidebarOpen} $resizing={sidebarResizing}>
+        <SidebarPane
+          $width={sidebarWidth}
+          $open={isSidebarOpen}
+          $resizing={sidebarResizing}
+        >
           <SidebarContent>{sidebar}</SidebarContent>
           {isSidebarOpen && (
             <SidebarResizeHandle
@@ -441,11 +413,27 @@ export const ChatShell: React.FC<ChatShellProps> = ({
       )}
 
       {/* info 中心聊天区 */}
-      <CenterPane>{center}</CenterPane>
+      <CenterPane>
+        {!disableSidebar && (
+          <SidebarToggleButton
+            $sidebarOpen={isSidebarOpen}
+            onClick={() => handleSidebarToggle(!isSidebarOpen)}
+            title={isSidebarOpen ? '收起左侧面板' : '展开左侧面板'}
+            aria-label={isSidebarOpen ? '收起左侧面板' : '展开左侧面板'}
+          >
+            {isSidebarOpen ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
+          </SidebarToggleButton>
+        )}
+        {center}
+      </CenterPane>
 
       {/* info 右侧面板 */}
       {!disableRightPane && (
-        <RightPane $width={rightPaneWidth} $open={isRightPaneOpen} $resizing={rightPaneResizing}>
+        <RightPane
+          $width={rightPaneWidth}
+          $open={isRightPaneOpen}
+          $resizing={rightPaneResizing}
+        >
           {isRightPaneOpen && (
             <>
               <RightPaneContent>{rightPane}</RightPaneContent>

@@ -46,6 +46,8 @@ interface MessageRow {
   parts: string | null;
   // info 消息状态
   status: string;
+  // info 模型 ID（可空）
+  modelId: string | null;
   // info 创建时间
   createdAt: number;
   // info Token 用量（JSON 字符串，可空）
@@ -134,6 +136,7 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
           table.text('content').notNullable();
           table.text('parts').nullable();
           table.string('status').notNullable();
+          table.string('modelId').nullable();
           table.integer('createdAt').notNullable();
           table.text('tokenUsage').nullable();
           table.integer('firstTokenAt').nullable();
@@ -154,6 +157,20 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
             // info 列定义：旧表补列时的实际建列语句
             definition: (table) => {
               table.integer('schemaVersion').nullable().defaultTo(1);
+            },
+          },
+          {
+            // info 迁移用表名标识（与表名一致）
+            name: MESSAGE_TABLE,
+            // info 模型 ID 列（用于消息流图节点标签显示）
+            columnName: 'modelId',
+            // info 列类型用于与既有列比对
+            type: 'string',
+            // info 允许为空
+            nullable: true,
+            // info 列定义：旧表补列时的实际建列语句
+            definition: (table) => {
+              table.string('modelId').nullable();
             },
           },
         ],
@@ -202,6 +219,7 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
       content: row.content,
       parts: row.parts ? JSON.parse(row.parts) : undefined,
       status: row.status as PersistentMessage['status'],
+      modelId: row.modelId ?? undefined,
       createdAt: row.createdAt,
       tokenUsage: row.tokenUsage ? JSON.parse(row.tokenUsage) : undefined,
       firstTokenAt: row.firstTokenAt ?? undefined,
@@ -310,6 +328,7 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
       content: msg.content,
       parts: msg.parts ? JSON.stringify(msg.parts) : null,
       status: msg.status,
+      modelId: msg.modelId ?? null,
       createdAt: now,
       tokenUsage: msg.tokenUsage ? JSON.stringify(msg.tokenUsage) : null,
       firstTokenAt: msg.firstTokenAt ?? null,
@@ -320,13 +339,13 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
     return this.rowToMessage(row);
   }
 
-  // info 更新消息（content/status/parts/tokenUsage/firstTokenAt/completedAt/schemaVersion）
+  // info 更新消息（content/status/modelId/parts/tokenUsage/firstTokenAt/completedAt/schemaVersion）
   async updateMessage(
     messageId: string,
     patch: Partial<
       Pick<
         PersistentMessage,
-        'content' | 'status' | 'parts' | 'tokenUsage' | 'firstTokenAt' | 'completedAt' | 'schemaVersion'
+        'content' | 'status' | 'modelId' | 'parts' | 'tokenUsage' | 'firstTokenAt' | 'completedAt' | 'schemaVersion'
       >
     >,
   ): Promise<void> {
@@ -334,6 +353,7 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
     const data: Partial<MessageRow> = {};
     if (patch.content !== undefined) data.content = patch.content;
     if (patch.status !== undefined) data.status = patch.status;
+    if (patch.modelId !== undefined) data.modelId = patch.modelId;
     if (patch.parts !== undefined) data.parts = JSON.stringify(patch.parts);
     if (patch.tokenUsage !== undefined) data.tokenUsage = JSON.stringify(patch.tokenUsage);
     if (patch.firstTokenAt !== undefined) data.firstTokenAt = patch.firstTokenAt;

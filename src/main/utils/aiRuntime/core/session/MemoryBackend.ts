@@ -99,7 +99,7 @@ export class MemoryBackend implements PersistenceBackend {
   // info 更新消息
   async updateMessage(
     messageId: string,
-    patch: Partial<Pick<PersistentMessage, 'content' | 'status' | 'parts' | 'tokenUsage' | 'firstTokenAt' | 'completedAt' | 'schemaVersion'>>,
+    patch: Partial<Pick<PersistentMessage, 'content' | 'status' | 'modelId' | 'parts' | 'tokenUsage' | 'firstTokenAt' | 'completedAt' | 'schemaVersion'>>,
   ): Promise<void> {
     const msg = this.messages.get(messageId);
     if (!msg) {

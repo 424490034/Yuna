@@ -70,7 +70,7 @@ const GROUP_SEEDS = [
 const FooterBar = styled.div`
   padding: 4px 6px 8px;
   flex-shrink: 0;
-  background: hsl(var(--sidebar));
+  background: var(--sidebar);
 `;
 
 // info 清除全部触发条 - 图标 + 文案
@@ -84,14 +84,14 @@ const ClearAllTrigger = styled.button`
   border-radius: 8px;
   border: none;
   background-color: transparent;
-  color: hsl(var(--sidebar-foreground) / 0.55);
+  color: color-mix(in srgb, var(--sidebar-foreground) 55%, transparent);
   cursor: pointer;
   font-size: 13px;
   transition: background-color 0.15s ease, color 0.15s ease;
 
   &:hover {
-    background-color: hsl(var(--sidebar-accent));
-    color: hsl(var(--sidebar-foreground));
+    background-color: var(--sidebar-accent);
+    color: var(--sidebar-foreground);
   }
 `;
 

@@ -65,10 +65,14 @@ alwaysApply: true
 
 ## Build 阶段专项
 
-1. plan 创建后必须询问用户选择继续或暂停（`build_pause` 机制）
-2. 每个 task 验收后必须更新 tasks.md 与证据。`executing-plans` 将 task 进度保留在工作区，等实现 Review 窗口通过后一次提交；不得按 task 反复请求提交。`subagent-driven-development` 必须构建依赖图，将独立 task 按 wave 并行派发；每个 task 必须等 spec compliance 与 code quality 两个审查都通过，再由协调者按任务唯一文本定向勾选和验证；task/wave 提交必须预授权或再次明确确认。不得用未完成任务总表代替当前任务验证
-3. 遇到失败必须加载 **systematic-debugging** skill，根因未定位前不得提出源码修复
-4. spec 变更分级: 小改直接编辑 | 中改加载 brainstorming | 大改暂停等用户确认拆分
+1. **UI 模式强制检查（最高优先级）**：进入 build 阶段时，必须读取 `.pulse.yaml` 的 `ui_mode` 字段：
+   - 若 `ui_mode` 为 `pending`，**阻断执行**。告知用户 `ui_mode` 仍为 `pending`，需要回到 `/idea-design` 选择 UI 设计模式。禁止继续执行 build 阶段。
+   - 若 `ui_mode` 为具体值（`taste-skill` 或 `impeccable`），确保 Step 3 加载了对应的 UI 设计 skill。未加载时视为 guard 检查失败。
+   - 若 `ui_mode` 未设置，由模型自行判断是否涉及前端。如涉及前端但未设置 `ui_mode`，guard 应发出警告。
+2. plan 创建后必须询问用户选择继续或暂停（`build_pause` 机制）
+ 3. 每个 task 验收后必须更新 tasks.md 与证据。`executing-plans` 将 task 进度保留在工作区，等实现 Review 窗口通过后一次提交；不得按 task 反复请求提交。`subagent-driven-development` 必须构建依赖图，将独立 task 按 wave 并行派发；每个 task 必须等 spec compliance 与 code quality 两个审查都通过，再由协调者按任务唯一文本定向勾选和验证；task/wave 提交必须预授权或再次明确确认。不得用未完成任务总表代替当前任务验证
+ 4. 遇到失败必须加载 **systematic-debugging** skill，根因未定位前不得提出源码修复
+ 5. spec 变更分级: 小改直接编辑 | 中改加载 brainstorming | 大改暂停等用户确认拆分
 
 ## Verify 阶段专项
 

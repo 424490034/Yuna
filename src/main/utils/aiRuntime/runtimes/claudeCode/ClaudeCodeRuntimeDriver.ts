@@ -1013,7 +1013,6 @@ export class ClaudeCodeRuntimeDriver {
     if (this.state !== 'connected') {
       throw new Error(`当前状态不允许运行查询: ${this.state}`);
     }
-
     this.setState('streaming');
 
     try {

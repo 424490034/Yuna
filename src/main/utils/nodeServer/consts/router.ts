@@ -1051,6 +1051,8 @@ export enum NodeIPCServerUrl {
   SubagentStreamEvents = '/ai/subagent/stream-events',
   // info 更新预置子智能体配置（builtinOverride 覆盖层）
   SubagentUpdateBuiltin = '/ai/subagent/updateBuiltin',
+  // info 主 Agent 列表展示（只读，不可编辑/不可作为子智能体调用）
+  FeatureAgentList = '/ai/feature-agent/list',
 
   // info Notepad 编辑器 - 文件读写
   NotepadReadFile = '/notepad/read-file',

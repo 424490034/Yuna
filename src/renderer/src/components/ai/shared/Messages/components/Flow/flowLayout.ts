@@ -1,88 +1,121 @@
-// info flowLayout — 消息流图自动布局算法
-// info 基于层级深度进行树形布局，同层节点均匀分布
+// info flowLayout - 消息流图自动布局算法
+// info 使用 dagre 进行 TB（自上而下）分层布局
+// info 对齐 cherry-studio 布局参数 + 同层节点按 createdAt 排序
 
-import type { FlowGraphData, FlowNode, LayoutNode, LayoutEdge } from './Flow.types';
+import dagre from '@dagrejs/dagre';
+import type { Edge, Node } from '@xyflow/react';
+import type { FlowNodeData } from './Flow.types';
 
-/** 节点尺寸常量 */
-const NODE_WIDTH = 160;
-const NODE_HEIGHT = 48;
-const LEVEL_HEIGHT = 80;       // 层间距
-const NODE_GAP = 20;           // 节点间距
-const PADDING = 40;            // 画布内边距
+/** 节点固定尺寸（对齐 cherry-studio） */
+export const NODE_WIDTH = 220;
+export const NODE_HEIGHT = 112;
 
-/** 计算布局后的节点和边 */
-export function computeLayout(graph: FlowGraphData): {
-  nodes: LayoutNode[];
-  edges: LayoutEdge[];
-  canvasWidth: number;
-  canvasHeight: number;
-} {
-  // info 1. 按深度分组
-  const depthGroups = new Map<number, FlowNode[]>();
-  for (const node of graph.nodes) {
-    if (!depthGroups.has(node.depth)) {
-      depthGroups.set(node.depth, []);
-    }
-    depthGroups.get(node.depth)!.push(node);
+/** dagre 布局参数 */
+const GRAPH_SPACING = {
+  /** 同层节点间距 */
+  nodesep: 56,
+  /** 层间距 */
+  ranksep: 96,
+  /** 边间距 */
+  edgesep: 24,
+  /** 水平边距 */
+  marginx: 24,
+  /** 垂直边距 */
+  marginy: 24,
+};
+
+/** dagre 方向 */
+const RANK_DIR = 'TB' as const;
+
+/** 获取节点的 createdAt 时间戳（用于同层排序） */
+function getNodeCreatedAt(node: Node): number {
+  const data = node.data as unknown as FlowNodeData | undefined;
+  return data?.createdAt ?? 0;
+}
+
+/**
+ * 使用 dagre 计算布局位置
+ * 同层兄弟节点按 createdAt 时间排序，确保时间顺序正确
+ * @param nodes React Flow 节点列表（已含 data）
+ * @param edges React Flow 边列表
+ * @returns 布局后的节点列表（含 position）
+ */
+export function computeLayout(
+  nodes: Node[],
+  edges: Edge[],
+): { layoutedNodes: Node[]; layoutedEdges: Edge[]; width: number; height: number } {
+  const g = new dagre.graphlib.Graph();
+
+  // info 设置图配置
+  g.setGraph({
+    rankdir: RANK_DIR,
+    nodesep: GRAPH_SPACING.nodesep,
+    ranksep: GRAPH_SPACING.ranksep,
+    edgesep: GRAPH_SPACING.edgesep,
+    marginx: GRAPH_SPACING.marginx,
+    marginy: GRAPH_SPACING.marginy,
+  });
+
+  // info 默认边标签
+  g.setDefaultEdgeLabel(() => ({}));
+
+  // info 添加节点
+  for (const node of nodes) {
+    g.setNode(node.id, { width: NODE_WIDTH, height: NODE_HEIGHT });
   }
 
-  // info 2. 计算每层节点位置
-  const layoutNodes: LayoutNode[] = [];
-  const maxDepth = Math.max(0, ...graph.nodes.map((n) => n.depth));
-
-  for (const [depth, nodesAtDepth] of depthGroups) {
-    const totalWidth = nodesAtDepth.length * NODE_WIDTH + (nodesAtDepth.length - 1) * NODE_GAP;
-    let startX = PADDING;
-
-    // info 居中布局
-    if (maxDepth === 0) {
-      startX = PADDING;
-    } else {
-      startX = Math.max(PADDING, (maxDepth * (NODE_WIDTH + NODE_GAP) - totalWidth) / 2 + PADDING);
+  // info 添加边 - 按 createdAt 排序同一父节点的子节点
+  // info 构建 parent->children 映射，按时间排序后再添加边
+  const edgesBySource = new Map<string, Edge[]>();
+  for (const edge of edges) {
+    if (!edgesBySource.has(edge.source)) {
+      edgesBySource.set(edge.source, []);
     }
-
-    for (const node of nodesAtDepth) {
-      layoutNodes.push({
-        ...node,
-        x: startX,
-        y: PADDING + depth * LEVEL_HEIGHT,
-        width: NODE_WIDTH,
-        height: NODE_HEIGHT,
-      });
-      startX += NODE_WIDTH + NODE_GAP;
-    }
+    edgesBySource.get(edge.source)!.push(edge);
   }
 
-  // info 3. 计算边路径（折线连接）
-  const layoutEdges: LayoutEdge[] = [];
-  const nodeMap = new Map(layoutNodes.map((n) => [n.id, n]));
-
-  for (const edge of graph.edges) {
-    const source = nodeMap.get(edge.sourceId);
-    const target = nodeMap.get(edge.targetId);
-    if (!source || !target) continue;
-
-    const pathPoints = [
-      { x: source.x + source.width / 2, y: source.y + source.height },
-      { x: source.x + source.width / 2, y: (source.y + source.height + target.y) / 2 },
-      { x: target.x + target.width / 2, y: (source.y + source.height + target.y) / 2 },
-      { x: target.x + target.width / 2, y: target.y },
-    ];
-
-    layoutEdges.push({
-      ...edge,
-      pathPoints,
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  for (const [, siblingEdges] of edgesBySource) {
+    // info 同层兄弟按目标节点的 createdAt 排序
+    siblingEdges.sort((a, b) => {
+      const nodeA = nodeMap.get(a.target);
+      const nodeB = nodeMap.get(b.target);
+      const timeA = nodeA ? getNodeCreatedAt(nodeA) : 0;
+      const timeB = nodeB ? getNodeCreatedAt(nodeB) : 0;
+      if (timeA !== timeB) return timeA - timeB;
+      // info 时间相同则按 id 排序（稳定排序）
+      return a.target.localeCompare(b.target);
     });
   }
 
-  // info 4. 计算画布尺寸
-  const maxX = Math.max(PADDING, ...layoutNodes.map((n) => n.x + n.width + PADDING));
-  const maxY = Math.max(PADDING, ...layoutNodes.map((n) => n.y + n.height + PADDING));
+  // info 按排序后的顺序添加边（dagre 会按添加顺序处理同层排序）
+  for (const [, siblingEdges] of edgesBySource) {
+    for (const edge of siblingEdges) {
+      g.setEdge(edge.source, edge.target);
+    }
+  }
 
-  return {
-    nodes: layoutNodes,
-    edges: layoutEdges,
-    canvasWidth: maxX,
-    canvasHeight: maxY,
-  };
+  // info 执行布局
+  dagre.layout(g);
+
+  // info 提取布局后的节点位置
+  const layoutedNodes = nodes.map((node) => {
+    const positioned = g.node(node.id);
+    return {
+      ...node,
+      position: {
+        x: positioned.x - NODE_WIDTH / 2,
+        y: positioned.y - NODE_HEIGHT / 2,
+      },
+      // info 目标节点尺寸
+      style: { ...node.style, width: NODE_WIDTH, height: NODE_HEIGHT },
+    };
+  });
+
+  // info 计算画布总尺寸
+  const graphObj = g.graph();
+  const width = graphObj.width || 0;
+  const height = graphObj.height || 0;
+
+  return { layoutedNodes, layoutedEdges: edges, width, height };
 }

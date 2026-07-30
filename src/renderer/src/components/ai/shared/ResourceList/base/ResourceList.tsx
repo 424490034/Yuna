@@ -62,10 +62,10 @@ const FrameContainer = styled.div`
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: hsl(var(--sidebar));
+  background: var(--sidebar);
   padding: 6px;
-  border-right: 0.5px solid hsl(var(--border));
-  color: hsl(var(--sidebar-foreground));
+  border-right: 0.5px solid var(--border);
+  color: var(--sidebar-foreground);
 `;
 
 // info 顶部标题栏容器
@@ -95,7 +95,7 @@ const HeaderActionButtonElement = styled.button`
   border-radius: 6px;
   border: none;
   background-color: transparent;
-  color: hsl(var(--sidebar-foreground) / 0.55);
+  color: color-mix(in srgb, var(--sidebar-foreground) 55%, transparent);
   cursor: pointer;
   font-size: ${FontSize.Medium};
   flex-shrink: 0;
@@ -104,8 +104,8 @@ const HeaderActionButtonElement = styled.button`
     color 0.15s ease;
 
   &:hover {
-    background-color: hsl(var(--sidebar-accent));
-    color: hsl(var(--sidebar-foreground));
+    background-color: var(--sidebar-accent);
+    color: var(--sidebar-foreground);
   }
 `;
 
@@ -117,7 +117,7 @@ const HeaderItemElement = styled.div`
   padding: 6px 8px;
   border-radius: 8px;
   cursor: pointer;
-  color: hsl(var(--sidebar-foreground) / 0.7);
+  color: color-mix(in srgb, var(--sidebar-foreground) 70%, transparent);
   font-size: 13px;
   font-weight: ${FontWeight.Medium};
   line-height: 20px;
@@ -129,8 +129,8 @@ const HeaderItemElement = styled.div`
     color 0.15s ease;
 
   &:hover {
-    background-color: hsl(var(--sidebar-accent));
-    color: hsl(var(--sidebar-foreground));
+    background-color: var(--sidebar-accent);
+    color: var(--sidebar-foreground);
   }
 
   & svg {
@@ -151,7 +151,7 @@ const HeaderItemLabel = styled.span`
 // info 头部条目快捷键提示
 const HeaderItemShortcut = styled.span`
   flex-shrink: 0;
-  color: hsl(var(--sidebar-foreground) / 0.5);
+  color: color-mix(in srgb, var(--sidebar-foreground) 50%, transparent);
   font-size: ${FontSize.XSmall};
 `;
 
@@ -176,7 +176,7 @@ const SearchIconElement = styled.span`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: hsl(var(--muted-foreground) / 0.6);
+  color: color-mix(in srgb, var(--muted-foreground) 60%, transparent);
   font-size: 12px;
   pointer-events: none;
 `;
@@ -187,9 +187,9 @@ const SearchInput = styled.input`
   height: 28px;
   padding: 0 10px 0 26px;
   border-radius: 9999px;
-  border: 1px solid hsl(var(--sidebar-border));
-  background: hsl(var(--sidebar));
-  color: hsl(var(--sidebar-foreground));
+  border: 1px solid var(--sidebar-border);
+  background: var(--sidebar);
+  color: var(--sidebar-foreground);
   font-size: 10px;
   outline: none;
   transition:
@@ -197,17 +197,17 @@ const SearchInput = styled.input`
     background-color 0.15s ease;
 
   &::placeholder {
-    color: hsl(var(--muted-foreground) / 0.6);
+    color: color-mix(in srgb, var(--muted-foreground) 60%, transparent);
     font-size: 10px;
   }
 
   &:hover {
-    background: hsl(var(--sidebar-accent) / 0.5);
+    background: color-mix(in srgb, var(--sidebar-accent) 50%, transparent);
   }
 
   &:focus {
-    border-color: hsl(var(--sidebar-ring));
-    background: hsl(var(--sidebar-accent));
+    border-color: var(--sidebar-ring);
+    background: var(--sidebar-accent);
   }
 `;
 
@@ -230,11 +230,11 @@ const FilterBarTrigger = styled.button<{ $active?: boolean }>`
   border-radius: 4px;
   border: none;
   background-color: ${({ $active }) =>
-    $active ? 'hsl(var(--sidebar-accent))' : 'transparent'};
+    $active ? 'var(--sidebar-accent)' : 'transparent'};
   color: ${({ $active }) =>
     $active
-      ? 'hsl(var(--sidebar-foreground))'
-      : 'hsl(var(--sidebar-foreground) / 0.6)'};
+      ? 'var(--sidebar-foreground)'
+      : 'color-mix(in srgb, var(--sidebar-foreground) 60%, transparent)'};
   cursor: pointer;
   font-size: ${FontSize.XSmall};
   transition:
@@ -242,8 +242,8 @@ const FilterBarTrigger = styled.button<{ $active?: boolean }>`
     color 0.15s ease;
 
   &:hover {
-    background-color: hsl(var(--sidebar-accent));
-    color: hsl(var(--sidebar-foreground));
+    background-color: var(--sidebar-accent);
+    color: var(--sidebar-foreground);
   }
 `;
 
@@ -263,13 +263,13 @@ const GroupHeaderContainer = styled.div<{ $selected?: boolean }>`
   gap: 4px;
   border-radius: 8px;
   background-color: ${({ $selected }) =>
-    $selected ? 'hsl(var(--sidebar-accent))' : 'transparent'};
+    $selected ? 'var(--sidebar-accent)' : 'transparent'};
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
 
   &:hover {
-    background-color: hsl(var(--sidebar-accent));
+    background-color: var(--sidebar-accent);
   }
 `;
 
@@ -280,7 +280,7 @@ const GroupHeaderArrow = styled.span<{ $collapsed?: boolean }>`
   justify-content: center;
   width: 14px;
   height: 14px;
-  color: hsl(var(--sidebar-foreground) / 0.55);
+  color: color-mix(in srgb, var(--sidebar-foreground) 55%, transparent);
   font-size: 11px;
   opacity: 0;
   transform: ${({ $collapsed }) =>
@@ -312,14 +312,14 @@ const GroupHeaderLabel = styled.span`
   font-size: 13px;
   font-weight: ${FontWeight.Medium};
   line-height: 20px;
-  color: hsl(var(--sidebar-foreground));
+  color: var(--sidebar-foreground);
 `;
 
 // info 分组头部计数 - 紧跟在 label 之后
 const GroupHeaderCount = styled.span`
   font-size: 12px;
   font-weight: ${FontWeight.Medium};
-  color: hsl(var(--muted-foreground) / 0.4);
+  color: color-mix(in srgb, var(--muted-foreground) 40%, transparent);
   line-height: 16px;
 `;
 
@@ -341,7 +341,7 @@ const GroupHeaderActionButtonElement = styled.button`
   border-radius: 4px;
   border: none;
   background-color: transparent;
-  color: hsl(var(--sidebar-foreground) / 0.55);
+  color: color-mix(in srgb, var(--sidebar-foreground) 55%, transparent);
   cursor: pointer;
   font-size: ${FontSize.XSmall};
   flex-shrink: 0;
@@ -350,8 +350,8 @@ const GroupHeaderActionButtonElement = styled.button`
     color 0.15s ease;
 
   &:hover {
-    background-color: hsl(var(--sidebar-accent));
-    color: hsl(var(--sidebar-foreground));
+    background-color: var(--sidebar-accent);
+    color: var(--sidebar-foreground);
   }
 `;
 
@@ -366,7 +366,7 @@ const GroupShowMoreElement = styled.button`
   border: none;
   border-radius: 6px;
   background-color: transparent;
-  color: hsl(var(--muted-foreground) / 0.55);
+  color: color-mix(in srgb, var(--muted-foreground) 55%, transparent);
   cursor: pointer;
   font-size: 11px;
   font-weight: ${FontWeight.Medium};
@@ -376,8 +376,8 @@ const GroupShowMoreElement = styled.button`
     color 0.15s ease;
 
   &:hover {
-    background-color: hsl(var(--sidebar-accent) / 0.6);
-    color: hsl(var(--sidebar-foreground));
+    background-color: color-mix(in srgb, var(--sidebar-accent) 60%, transparent);
+    color: var(--sidebar-foreground);
   }
 `;
 
@@ -391,7 +391,7 @@ const SectionCollapseActionButtonElement = styled.button`
   border-radius: 4px;
   border: none;
   background-color: transparent;
-  color: hsl(var(--sidebar-foreground) / 0.55);
+  color: color-mix(in srgb, var(--sidebar-foreground) 55%, transparent);
   cursor: pointer;
   font-size: ${FontSize.XSmall};
   flex-shrink: 0;
@@ -400,8 +400,8 @@ const SectionCollapseActionButtonElement = styled.button`
     color 0.15s ease;
 
   &:hover {
-    background-color: hsl(var(--sidebar-accent));
-    color: hsl(var(--sidebar-foreground));
+    background-color: var(--sidebar-accent);
+    color: var(--sidebar-foreground);
   }
 `;
 
@@ -430,11 +430,11 @@ const ItemElement = styled.div<{
   gap: 6px;
   background-color: ${({ $active, $selected }) =>
     $active
-      ? 'hsl(var(--sidebar-accent))'
+      ? 'var(--sidebar-accent)'
       : $selected
-        ? 'hsl(var(--sidebar-accent))'
+        ? 'var(--sidebar-accent)'
         : 'transparent'};
-  color: hsl(var(--sidebar-foreground) / 0.8);
+  color: color-mix(in srgb, var(--sidebar-foreground) 80%, transparent);
   transition:
     background-color 0.15s ease,
     color 0.15s ease,
@@ -442,14 +442,14 @@ const ItemElement = styled.div<{
   overflow: hidden;
   contain: layout paint;
   outline: ${({ $revealFocused }) =>
-    $revealFocused ? '1px solid hsl(var(--sidebar-ring))' : 'none'};
+    $revealFocused ? '1px solid var(--sidebar-ring)' : 'none'};
   outline-offset: -1px;
 
   &:hover {
     background-color: ${({ $active }) =>
       $active
-        ? 'hsl(var(--sidebar-accent))'
-        : 'hsl(var(--sidebar-accent) / 0.6)'};
+        ? 'var(--sidebar-accent)'
+        : 'color-mix(in srgb, var(--sidebar-accent) 60%, transparent)'};
   }
 `;
 
@@ -469,7 +469,7 @@ const ItemTitleElement = styled.div`
   font-size: 13px;
   font-weight: ${FontWeight.Regular};
   line-height: 20px;
-  color: hsl(var(--sidebar-foreground) / 0.7);
+  color: color-mix(in srgb, var(--sidebar-foreground) 70%, transparent);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -483,7 +483,7 @@ const ItemTitleElement = styled.div`
 
   [aria-selected='true'] & {
     font-weight: ${FontWeight.Medium};
-    color: hsl(var(--sidebar-foreground));
+    color: var(--sidebar-foreground);
   }
 
   ${ItemElement}:hover &,
@@ -526,7 +526,7 @@ const ItemActionElement = styled.button<{ $danger?: boolean }>`
   border: none;
   background-color: transparent;
   color: ${({ $danger }) =>
-    $danger ? 'var(--text-red)' : 'hsl(var(--sidebar-foreground) / 0.7)'};
+    $danger ? 'var(--text-red)' : 'color-mix(in srgb, var(--sidebar-foreground) 70%, transparent)'};
   cursor: pointer;
   font-size: ${FontSize.XSmall};
   flex-shrink: 0;
@@ -540,9 +540,9 @@ const ItemActionElement = styled.button<{ $danger?: boolean }>`
   }
 
   &:hover {
-    background-color: hsl(var(--sidebar-accent));
+    background-color: var(--sidebar-accent);
     color: ${({ $danger }) =>
-      $danger ? 'var(--text-red)' : 'hsl(var(--sidebar-foreground))'};
+      $danger ? 'var(--text-red)' : 'var(--sidebar-foreground)'};
   }
 `;
 
@@ -559,7 +559,7 @@ const EmptyStateElement = styled.div`
   justify-content: center;
   padding: 24px 16px;
   text-align: center;
-  color: hsl(var(--sidebar-foreground) / 0.55);
+  color: color-mix(in srgb, var(--sidebar-foreground) 55%, transparent);
   font-size: ${FontSize.Small};
 `;
 
@@ -579,7 +579,7 @@ const ErrorStateElement = styled.div`
   align-items: center;
   justify-content: center;
   padding: 16px;
-  color: hsl(var(--destructive));
+  color: var(--destructive);
   font-size: ${FontSize.Small};
   text-align: center;
 `;

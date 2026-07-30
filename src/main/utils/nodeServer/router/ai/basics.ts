@@ -82,6 +82,7 @@ import AIMusicSunoGetFeedFunc from '../../server/ai/music/suno/getFeed';
 import AIMusicSunoFetchTasksFunc from '../../server/ai/music/suno/fetchTasks';
 
 import AISubagentRouter from './subagent';
+import AIFeatureAgentRouter from './featureAgent';
 import AIStreamRouter from './stream';
 
 import * as LocalModelFunc from '../../server/ai/localModel';
@@ -292,6 +293,7 @@ export default {
   [NodeIPCServerUrl.AIKKScreenshot]: AIKKFunc.screenshot,
   // F38 子智能体管理
   ...AISubagentRouter,
+  ...AIFeatureAgentRouter,
 
   // 本地模型管理
   [NodeIPCServerUrl.LocalModelStatus]: LocalModelFunc.status,

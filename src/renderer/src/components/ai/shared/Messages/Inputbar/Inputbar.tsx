@@ -1,11 +1,17 @@
 // info Inputbar — 基于 antdx Sender + Suggestion + Attachments 的输入栏组件
 // info 替代原 InputbarCore/SendMessageButton/QuickPanel 等 8 个自研子组件
-import { useState, useCallback, useEffect, useMemo, useRef, type JSX } from 'react';
+import {
+  useState,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type JSX,
+} from 'react';
 import type { ReactNode } from 'react';
 import { Attachments, Sender, Suggestion } from '@ant-design/x';
 import type { AttachmentsProps } from '@ant-design/x';
 import {
-  AntDesignOutlined,
   BulbOutlined,
   CloudUploadOutlined,
   DatabaseOutlined,
@@ -17,7 +23,6 @@ import {
   Badge,
   Button,
   Divider,
-  Dropdown,
   Flex,
   Popover,
   Select,
@@ -28,12 +33,10 @@ import {
 import type { MenuProps } from 'antd';
 import styled from 'styled-components';
 import type { SendMessagePayload, FileUIPart, ModelInfo } from './types';
-import { getModelIconPath } from '../../../../../features/openclaw/lib/model-icons';
 import McpConnectionBadge from './McpConnectionBadge';
 import { FileSupportTags } from './FileSupportTags';
+import { ModelSelector } from './ModelSelector';
 import { useOcrPreprocess } from './useOcrPreprocess';
-import { useAiSharedThemeContext } from '../../providers/AiSharedThemeProvider';
-import { Theme } from '../../../../../consts/theme';
 
 // info Sender 实例引用类型
 type SenderRef = GetRef<typeof Sender>;
@@ -110,6 +113,14 @@ export interface InputbarProps {
   onKnowledgeBaseIdsChange?: (ids: number[]) => void;
   // info 是否显示运行时模式切换按钮（Edge 已有独立 permissionMode 系统）
   showPermissionModeToggle?: boolean;
+  // info P1: Plan 模式专用 — 计划模型 ID（映射到 ANTHROPIC_DEFAULT_SONNET_MODEL）
+  planModelId?: string;
+  // info P1: Plan 模式专用 — 小模型 ID（映射到 ANTHROPIC_DEFAULT_HAIKU_MODEL）
+  smallModelId?: string;
+  // info P1: 计划模型变更回调
+  onPlanModelChange?: (modelId: string) => void;
+  // info P1: 小模型变更回调
+  onSmallModelChange?: (modelId: string) => void;
 }
 
 // info 预设快捷短语列表
@@ -226,11 +237,11 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     knowledgeBaseOptions = [],
     onKnowledgeBaseIdsChange,
     showPermissionModeToggle = true,
+    planModelId,
+    smallModelId,
+    onPlanModelChange,
+    onSmallModelChange,
   } = props;
-
-  // info 获取当前主题（用于图标 invert 滤镜条件判断）
-  const { theme } = useAiSharedThemeContext();
-  const isDark = theme === Theme.Dark;
 
   // info 输入文本状态
   const [value, setValue] = useState('');
@@ -306,10 +317,6 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     };
   }, []);
 
-  // info 是否有可用模型
-  const hasModels =
-    models && models.length > 0 && selectedModelId !== undefined;
-
   // info 提交消息：组装 SendMessagePayload 并清空状态
   const handleSubmit = useCallback(
     async (msg: string) => {
@@ -339,6 +346,9 @@ export function Inputbar(props: InputbarProps): JSX.Element {
         knowledgeBaseIds:
           knowledgeBaseIds.length > 0 ? knowledgeBaseIds : undefined,
         permissionMode,
+        // info P1: Plan 模式多模型参数
+        ...(permissionMode === 'plan' && planModelId ? { planModelId } : {}),
+        ...(permissionMode === 'plan' && smallModelId ? { smallModelId } : {}),
       };
 
       onSubmit(payload);
@@ -358,6 +368,8 @@ export function Inputbar(props: InputbarProps): JSX.Element {
       enableOcr,
       preprocessWithOcr,
       permissionMode,
+      planModelId,
+      smallModelId,
     ],
   );
 
@@ -401,105 +413,6 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     [],
   );
 
-  // info 处理菜单项，给 img 图标添加 invert(1) 确保暗色主题可见
-  function addInvertToMenuIcon(
-    item: NonNullable<MenuProps['items']>[number],
-    isDark: boolean,
-  ): typeof item {
-    if (!item || typeof item !== 'object' || !('icon' in item)) return item;
-    const node = item as unknown as Record<string, unknown>;
-    const icon = node.icon;
-    if (!icon || typeof icon !== 'object') return item;
-    const el = icon as Record<string, unknown>;
-    if (el.type !== 'img') return item;
-    const existingProps =
-      (el.props as unknown as Record<string, unknown>) || {};
-    const existingStyle =
-      (existingProps.style as unknown as Record<string, unknown>) || {};
-    node.icon = {
-      ...el,
-      props: {
-        ...existingProps,
-        style: { ...existingStyle, filter: isDark ? 'invert(1)' : 'none' },
-      },
-    };
-    return item;
-  }
-
-  // info 模型下拉菜单项（预构建，带 provider 图标），优先于 models 使用
-  const dropdownMenuItems: MenuProps['items'] = useMemo(() => {
-    // info 如果传入了预构建菜单项，直接用（含图标，追加 invert 滤镜）
-    if (menuItems && menuItems.length > 0) {
-      return menuItems.map((item) => addInvertToMenuIcon(item, isDark));
-    }
-
-    // info 否则从 models 构建
-    return (
-      models?.map((m) => {
-        const iconPath = getModelIconPath(m.providerId);
-        return {
-          key: m.id,
-          label: <span>{m.name}</span>,
-          icon: iconPath ? (
-            <img src={iconPath} alt="" style={{ width: 18, height: 18 }} />
-          ) : (
-            <AntDesignOutlined />
-          ),
-        };
-      }) ?? []
-    );
-  }, [models, menuItems, isDark]);
-
-  // info 模型选择回调
-  const handleModelMenuClick = useCallback<NonNullable<MenuProps['onClick']>>(
-    (info) => {
-      onModelChange?.(info.key);
-    },
-    [onModelChange],
-  );
-
-  // info 当前选中模型名称
-  const selectedModelLabel = useMemo(
-    () => models?.find((m) => m.id === selectedModelId)?.name ?? '选择模型',
-    [models, selectedModelId],
-  );
-
-  // info 当前选中模型图标
-  const selectedModelIcon = useMemo(() => {
-    // info 优先从预构建菜单项取图标（已有正确 provider 图标）
-    if (menuItems && selectedModelId) {
-      const found = menuItems.find(
-        (m) =>
-          m &&
-          typeof m === 'object' &&
-          'key' in m &&
-          (m as unknown as Record<string, unknown>).key === selectedModelId,
-      );
-      if (found && typeof found === 'object' && 'icon' in found) {
-        const icon = (found as unknown as Record<string, unknown>).icon;
-        if (icon) return icon as JSX.Element;
-      }
-    }
-    // info 从 models 的 providerId 构建
-    const currentModel = models?.find((m) => m.id === selectedModelId);
-    if (!currentModel) return <AntDesignOutlined />;
-    const iconPath = getModelIconPath(currentModel.providerId);
-    if (iconPath) {
-      return (
-        <img
-          src={iconPath}
-          alt=""
-          style={{
-            width: 18,
-            height: 18,
-            filter: isDark ? 'invert(1)' : 'none',
-          }}
-        />
-      );
-    }
-    return <AntDesignOutlined />;
-  }, [models, selectedModelId, menuItems, isDark]);
-
   // info 附件区域（Sender.Header 包裹 Attachments，点击附件按钮展开/收起）
   const sendHeader = (
     <Sender.Header
@@ -541,22 +454,18 @@ export function Inputbar(props: InputbarProps): JSX.Element {
           <Flex gap="small" align="center">
             {/* info Sender footer 前缀（如终端模式切换器） */}
             {senderPrefix}
-            {/* info 模型选择下拉 */}
-            {hasModels && (
-              <Dropdown
-                menu={{
-                  selectedKeys: selectedModelId ? [selectedModelId] : [],
-                  onClick: handleModelMenuClick,
-                  items: dropdownMenuItems,
-                  style: { maxHeight: 300, overflow: 'auto' },
-                }}
-                trigger={['click']}
-              >
-                <Sender.Switch value={false} icon={selectedModelIcon}>
-                  {selectedModelLabel}
-                </Sender.Switch>
-              </Dropdown>
-            )}
+            {/* info 模型选择器组件 */}
+            <ModelSelector
+              models={models}
+              selectedModelId={selectedModelId}
+              onModelChange={onModelChange}
+              menuItems={menuItems}
+              permissionMode={permissionMode}
+              planModelId={planModelId}
+              smallModelId={smallModelId}
+              onPlanModelChange={onPlanModelChange}
+              onSmallModelChange={onSmallModelChange}
+            />
           </Flex>
           <Flex align="center" gap="small">
             {/* info 字符计数 */}
@@ -571,14 +480,17 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     },
     [
       extraFooter,
-      hasModels,
-      selectedModelId,
-      selectedModelLabel,
-      selectedModelIcon,
-      dropdownMenuItems,
-      handleModelMenuClick,
       senderPrefix,
       value,
+      models,
+      selectedModelId,
+      onModelChange,
+      menuItems,
+      permissionMode,
+      planModelId,
+      smallModelId,
+      onPlanModelChange,
+      onSmallModelChange,
     ],
   );
 

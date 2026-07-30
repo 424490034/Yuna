@@ -1,4 +1,4 @@
-﻿import type { LogicFuncProps } from '../../../router';
+import type { LogicFuncProps } from '../../../router';
 import { getAppAiAgent } from '../../../../aiRuntime/agents/AppAiAgent';
 import type { TerminalChatParams } from '../../../../aiRuntime/agents/terminal/types';
 import type { EdgeChatSseEvent } from '../../../../aiRuntime/agents/edge/types';
@@ -28,6 +28,10 @@ interface AppChatRequest {
   files?: AttachmentFile[];
   // info 运行时模式：'default' = AI SDK 原生，'plan' = Claude Code Plan 模式
   permissionMode?: 'default' | 'plan';
+  // info P1: Plan 模式专用 — 计划模型 ID（映射到 ANTHROPIC_DEFAULT_SONNET_MODEL）
+  planModelId?: string;
+  // info P1: Plan 模式专用 — 小模型 ID（映射到 ANTHROPIC_DEFAULT_HAIKU_MODEL）
+  smallModelId?: string;
 }
 
 // info 通用助手对话响应（非流式兼容格式）
@@ -62,6 +66,9 @@ function buildAppChatParams(
     signal,
     // info 透传运行时模式（app 专用，其他 feature 不会通过此路由）
     permissionMode: body.permissionMode,
+    // info P1: Plan 模式多模型参数
+    planModelId: body.planModelId,
+    smallModelId: body.smallModelId,
   };
 }
 

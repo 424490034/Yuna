@@ -1,89 +1,62 @@
-// info Flow 消息流可视化 — 样式定义
+// info FlowGraph 样式定义 — React Flow 画布容器
+// info 容器提供 overflow:hidden + 相对定位，React Flow 管理内部画布
+
 import styled from 'styled-components';
 import { FontSize } from '../../../../../../styles/FontSize';
-import { FontWeight } from '../../../../../../styles/FontWeight';
 
-/** 流图容器 — SVG 画布外层 */
+/** 流图容器 — React Flow 画布外层 */
 export const FlowContainer = styled.div`
   position: relative;
-  overflow: auto;
-  border: 0.5px solid var(--border-color);
-  border-radius: 10px;
+  overflow: hidden;
+  border-radius: 8px;
   background: var(--background-primary);
-  min-height: 120px;
-`;
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
 
-/** SVG 画布 */
-export const FlowSvg = styled.svg`
-  display: block;
-`;
-
-/** 节点矩形 */
-export const NodeRect = styled.rect<{ $type: string; $active?: boolean; $status?: string }>`
-  fill: ${({ $type, $status }) => {
-    if ($status === 'error') return 'var(--error-bg, rgba(239, 68, 68, 0.08))';
-    if ($status === 'running') return 'var(--warning-bg, rgba(234, 179, 8, 0.08))';
-    if ($type === 'tool-call') return 'var(--info-bg, rgba(59, 130, 246, 0.06))';
-    if ($type === 'tool-result') return 'var(--success-bg, rgba(34, 197, 94, 0.06))';
-    if ($type === 'agent-task') return 'var(--purple-bg, rgba(168, 85, 247, 0.06))';
-    return 'var(--background-secondary)';
-  }};
-  stroke: ${({ $active, $status }) => {
-    if ($active) return 'var(--primary)';
-    if ($status === 'error') return 'var(--error)';
-    if ($status === 'running') return 'var(--warning)';
-    return 'var(--border-color)';
-  }};
-  stroke-width: ${({ $active }) => ($active ? 2 : 1)};
-  rx: 8;
-  ry: 8;
-  cursor: pointer;
-  transition: stroke 0.2s ease;
-
-  &:hover {
-    stroke: var(--primary);
-    stroke-width: 2;
+  // info React Flow 内部覆盖层
+  .react-flow {
+    background: transparent;
   }
-`;
 
-/** 节点标签文本 */
-export const NodeLabel = styled.text`
-  font-size: ${FontSize.Small};
-  font-weight: ${FontWeight.Medium};
-  fill: var(--text-primary);
-  dominant-baseline: central;
-  text-anchor: middle;
-  pointer-events: none;
-`;
+  // info 控制按钮主题适配
+  .react-flow__controls {
+    box-shadow: 0 2px 6px color-mix(in srgb, var(--foreground) 10%, transparent);
 
-/** 节点子标题文本 */
-export const NodeSubtitle = styled.text`
-  font-size: ${FontSize.XSmall};
-  fill: var(--text-secondary);
-  dominant-baseline: central;
-  text-anchor: middle;
-  pointer-events: none;
-`;
+    &-button {
+      background: var(--background-primary);
+      border-color: var(--border-color);
+      color: var(--text-secondary);
 
-/** 边路径 */
-export const EdgePath = styled.path<{ $type: string }>`
-  fill: none;
-  stroke: var(--border-color);
-  stroke-width: 1.5;
-  stroke-dasharray: ${({ $type }) => ($type === 'branch' ? '4,3' : 'none')};
-`;
+      &:hover {
+        background: var(--hover-bg);
+        color: var(--text-primary);
+      }
 
-/** 边箭头标记 */
-export const EdgeArrow = styled.marker`
-  fill: var(--border-color);
-`;
+      svg {
+        fill: currentColor;
+      }
+    }
+  }
 
-/** 边标签 */
-export const EdgeLabel = styled.text`
-  font-size: ${FontSize.XSmall};
-  fill: var(--text-desc);
-  dominant-baseline: central;
-  text-anchor: middle;
+  // info MiniMap 主题适配
+  .react-flow__minimap {
+    background: var(--background-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+  }
+
+  // info 边路径选中时不使用默认蓝色
+  .react-flow__edge.selected .react-flow__edge-path {
+    outline: none;
+  }
+
+  // info 节点聚焦轮廓移除
+  .react-flow__node {
+    &:focus {
+      outline: none;
+    }
+  }
 `;
 
 /** 空状态提示 */
@@ -91,7 +64,11 @@ export const EmptyHint = styled.div`
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 120px;
+  height: 320px;
   color: var(--text-desc);
   font-size: ${FontSize.Small};
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--background-secondary);
+  margin: 8px;
 `;

@@ -46,6 +46,7 @@ export interface PersistenceBackend {
         PersistentMessage,
         | 'content'
         | 'status'
+        | 'modelId'
         | 'parts'
         | 'tokenUsage'
         | 'firstTokenAt'

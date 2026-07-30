@@ -27,10 +27,6 @@ import {
 import { Button, Space } from 'antd';
 import { CheckOutlined, CloseOutlined } from '@ant-design/icons';
 import type { FileUIPart } from '../Messages/Inputbar/types';
-import { useAiSharedThemeContext } from '../providers/AiSharedThemeProvider';
-import { AiSharedThemeProvider } from '../providers/AiSharedThemeProvider';
-import { Theme } from '../../../../consts/theme';
-import type { CSSProperties } from 'react';
 
 // ─── 类型 ───
 
@@ -68,7 +64,12 @@ export interface UnifiedAiChatPanelProps {
   // info 会话管理者（可选，注入后启用标题栏 + 历史会话列表 + 新建/切换/删除/重命名）
   conversationSessions?: UseConversationSessions;
   // info 自定义发送处理（可选，用于首问自动建会等场景）；未提供时回退 chat.sendMessage
-  customSendMessage?: (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>) => void;
+  customSendMessage?: (
+    message: string,
+    modelId?: string,
+    files?: FileUIPart[],
+    capabilities?: Record<string, unknown>,
+  ) => void;
   // info 额外错误提示
   extraErrors?: ReactNode;
   // info 关闭回调
@@ -129,66 +130,6 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
   // info 发送处理：优先用注入的 customSendMessage（首问自动建会），否则回退 chat.sendMessage
   const handleSend = customSendMessage ?? sendMessage;
 
-  // info 获取当前 AI shared 局部主题，计算 CSS 变量集（提升到 PanelWrapper 层，使 ConversationToolbar 和 V2ChatContent 共享）
-  const { theme } = useAiSharedThemeContext();
-  const isDark = theme === Theme.Dark;
-  const cssVars = useMemo<Record<string, string>>(
-    () => ({
-      // info 基础色
-      '--background': isDark ? 'hsl(220 15% 6%)' : 'hsl(220 20% 98%)',
-      '--foreground': isDark ? 'hsl(220 15% 95%)' : 'hsl(220 15% 15%)',
-      '--card': isDark ? 'hsl(220 15% 10%)' : 'hsl(0 0% 100%)',
-      '--white': isDark ? '#ffffff' : '#ffffff',
-
-      // info 文本色
-      '--text-primary': isDark ? 'hsl(220 15% 95%)' : 'hsl(220 15% 15%)',
-      '--text-desc': isDark ? 'hsl(220 10% 70%)' : 'hsl(220 10% 40%)',
-      '--text-secondary': isDark ? 'hsl(220 15% 85%)' : 'hsl(220 15% 30%)',
-      '--text-color': isDark ? 'hsl(220 15% 95%)' : 'hsl(220 15% 15%)',
-      '--text-dark-gray': isDark ? 'hsl(220 10% 70%)' : 'hsl(220 10% 40%)',
-      '--text-gray': isDark ? 'hsl(220 10% 70%)' : 'hsl(220 10% 40%)',
-
-      // info 主色系
-      '--primary': isDark ? 'hsl(217 91% 65%)' : 'hsl(217 91% 59%)',
-      '--primary-light': isDark ? 'hsla(217 91% 65% / 0.15)' : 'hsla(217 91% 59% / 0.1)',
-      '--primary-alpha': isDark ? 'hsla(217 91% 65% / 0.7)' : 'hsla(217 91% 59% / 0.7)',
-      '--text-on-primary': '#ffffff',
-      '--text-primary-icon': isDark ? 'hsl(217 91% 65%)' : 'hsl(217 91% 59%)',
-
-      // info 边框色
-      '--border-color': isDark ? 'hsl(220 15% 30%)' : 'hsl(220 15% 80%)',
-      '--border-color-two': isDark ? 'hsl(220 15% 30%)' : 'hsl(220 15% 80%)',
-
-      // info 背景层级
-      '--background-secondary': isDark ? 'hsl(220 15% 15%)' : 'hsl(220 15% 94%)',
-      '--layout-background': isDark ? 'hsl(220 15% 6%)' : 'hsl(220 20% 98%)',
-
-      // info 侧边栏专用色（确保 ChatShell 三栏与 ResourceList 随 AI shared 主题切换）
-      '--sidebar': isDark ? 'hsl(220 15% 9%)' : 'hsl(220 15% 97%)',
-      '--sidebar-foreground': isDark ? 'hsl(220 15% 90%)' : 'hsl(220 15% 20%)',
-      '--sidebar-background': isDark ? 'hsl(220 15% 9%)' : 'hsl(220 15% 97%)',
-      '--sidebar-accent': isDark ? 'hsl(220 15% 16%)' : 'hsl(220 20% 92%)',
-      '--sidebar-border': isDark ? 'hsl(220 15% 22%)' : 'hsl(220 15% 88%)',
-      '--sidebar-ring': isDark ? 'hsl(217 91% 60%)' : 'hsl(217 91% 59%)',
-
-      // info 状态色
-      '--error': isDark ? 'hsl(0 72% 60%)' : 'hsl(0 84% 60%)',
-
-      // info Edge 面板色
-      '--edge-panel-background': isDark ? '#2d3139' : '#f0f2f5',
-
-      // info 透明色阶
-      '--edge-white-alpha-82': isDark ? 'rgba(255,255,255,0.82)' : 'rgba(0,0,0,0.82)',
-      '--edge-white-alpha-55': isDark ? 'rgba(255,255,255,0.55)' : 'rgba(0,0,0,0.55)',
-      '--edge-white-alpha-45': isDark ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.45)',
-      '--edge-white-alpha-20': isDark ? 'rgba(255,255,255,0.20)' : 'rgba(0,0,0,0.20)',
-      '--edge-white-alpha-10': isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.10)',
-      '--edge-white-alpha-08': isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)',
-      '--edge-white-alpha-06': isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)',
-    }),
-    [isDark],
-  );
-
   // info 构建审批内容
   const approvalContent = useMemo(() => {
     if (!pendingApprovals || pendingApprovals.length === 0) return null;
@@ -211,12 +152,28 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
                 ⚠️ 工具 <strong>{approval.toolName}</strong> 需要您的审批
               </ApprovalToolName>
               <Space size="small">
-                <Button type="primary" size="small" icon={<CheckOutlined />}
-                  onClick={() => approveApproval(approval.approvalId)}>确认</Button>
-                <Button size="small"
-                  onClick={() => alwaysAllowApproval?.(approval.approvalId)}>始终同意</Button>
-                <Button size="small" danger icon={<CloseOutlined />}
-                  onClick={() => denyApproval(approval.approvalId)}>拒绝</Button>
+                <Button
+                  type="primary"
+                  size="small"
+                  icon={<CheckOutlined />}
+                  onClick={() => approveApproval(approval.approvalId)}
+                >
+                  确认
+                </Button>
+                <Button
+                  size="small"
+                  onClick={() => alwaysAllowApproval?.(approval.approvalId)}
+                >
+                  始终同意
+                </Button>
+                <Button
+                  size="small"
+                  danger
+                  icon={<CloseOutlined />}
+                  onClick={() => denyApproval(approval.approvalId)}
+                >
+                  拒绝
+                </Button>
               </Space>
             </ApprovalItem>
           ),
@@ -234,7 +191,8 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
         welcomeTitle: welcomeTitle ?? `${featureType} AI 助手`,
         welcomeDescription: welcomeDescription ?? '输入问题开始对话',
         promptGroups: promptGroups ?? [],
-        extractPromptText: (info) => info.data?.description as string | undefined,
+        extractPromptText: (info) =>
+          info.data?.description as string | undefined,
       },
       onRegenerate: regenerateLast,
       sender: {
@@ -255,30 +213,58 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
       extraErrors,
       onClose,
     }),
-    [title, welcomeTitle, welcomeDescription, promptGroups, regenerateLast, modelMenuItems, selectedModelId, onModelChange, isVisionModel, senderExtraFooter, featureSlots?.aboveSender, featureSlots?.senderPrefix, approvalContent, extraErrors, onClose, featureType],
+    [
+      title,
+      welcomeTitle,
+      welcomeDescription,
+      promptGroups,
+      regenerateLast,
+      modelMenuItems,
+      selectedModelId,
+      onModelChange,
+      isVisionModel,
+      senderExtraFooter,
+      featureSlots?.aboveSender,
+      featureSlots?.senderPrefix,
+      approvalContent,
+      extraErrors,
+      onClose,
+      featureType,
+    ],
   );
 
   // info 转换消息格式（AiChatMessage → V2ChatContent 期望的格式）
   const formattedMessages = useMemo(
-    () => messages.map((m) => ({
-      id: m.id,
-      role: m.role as 'user' | 'assistant',
-      content: m.content,
-      thinking: m.thinking,
-      // info 透传结构化工具调用/结果 parts（供 ThoughtChain 渲染为独立节点）
-      toolParts: m.toolParts,
-      timestamp: m.timestamp,
-      // info 透传附件列表（供 V2ChatContent 映射为 FilePart 展示）
-      files: m.files,
-      // info 透传 Token 用量用于消息底部展示
-      tokenUsage: (m as { tokenUsage?: { inputTokens: number; outputTokens: number; cachedTokens: number; reasoningTokens: number; totalTokens: number } }).tokenUsage,
-    })),
+    () =>
+      messages.map((m) => ({
+        id: m.id,
+        role: m.role as 'user' | 'assistant',
+        content: m.content,
+        thinking: m.thinking,
+        // info 透传结构化工具调用/结果 parts（供 ThoughtChain 渲染为独立节点）
+        toolParts: m.toolParts,
+        timestamp: m.timestamp,
+        // info 透传附件列表（供 V2ChatContent 映射为 FilePart 展示）
+        files: m.files,
+        // info 透传 Token 用量用于消息底部展示
+        tokenUsage: (
+          m as {
+            tokenUsage?: {
+              inputTokens: number;
+              outputTokens: number;
+              cachedTokens: number;
+              reasoningTokens: number;
+              totalTokens: number;
+            };
+          }
+        ).tokenUsage,
+      })),
     [messages],
   );
 
   return (
     <XProviderWrapper>
-      <PanelWrapper style={cssVars as CSSProperties}>
+      <PanelWrapper>
         {/* info 标题栏：shellMode 用 ChatShellHeader，带会话管理用完整 ConversationToolbar，否则用简化版 */}
         {shellMode ? (
           <ChatShellHeader
@@ -286,67 +272,78 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
             onClose={onClose}
           />
         ) : conversationSessions ? (
-        <ConversationToolbar
-          title={conversationSessions.activeTitle || title || ''}
-          sessions={conversationSessions.list}
-          activeSessionId={conversationSessions.activeSessionId}
-          loading={conversationSessions.loading}
-          onSelect={conversationSessions.select}
-          onNew={conversationSessions.createNew}
-          onDelete={conversationSessions.remove}
-          onRename={conversationSessions.rename}
-          onClearAll={conversationSessions.clearAll}
-          onClose={onClose}
+          <ConversationToolbar
+            title={conversationSessions.activeTitle || title || ''}
+            sessions={conversationSessions.list}
+            activeSessionId={conversationSessions.activeSessionId}
+            loading={conversationSessions.loading}
+            onSelect={conversationSessions.select}
+            onNew={conversationSessions.createNew}
+            onDelete={conversationSessions.remove}
+            onRename={conversationSessions.rename}
+            onClearAll={conversationSessions.clearAll}
+            onClose={onClose}
+          />
+        ) : (
+          /* info 简化标题栏（未启用会话管理时，至少显示标题和关闭按钮） */
+          (title || onClose) && (
+            <MinimalHeader>
+              <MinimalTitle title={title}>{title || ''}</MinimalTitle>
+              <MinimalActions>
+                {onClose && (
+                  <MinimalButton
+                    type="button"
+                    aria-label="关闭面板"
+                    title="关闭"
+                    onClick={onClose}
+                  >
+                    <CloseOutlined />
+                  </MinimalButton>
+                )}
+              </MinimalActions>
+            </MinimalHeader>
+          )
+        )}
+
+        {/* info Feature 特有头部 */}
+        {featureSlots?.headerExtra && (
+          <PanelHeader>{featureSlots.headerExtra}</PanelHeader>
+        )}
+
+        {/* info Feature 特有消息上方内容 */}
+        {featureSlots?.aboveMessages}
+
+        {/* info 统一聊天组件 */}
+        <V2ChatContent
+          config={config}
+          messages={formattedMessages}
+          isStreaming={isStreaming}
+          error={chatError}
+          onSendMessage={(msg, modelId, capabilities) =>
+            handleSend(
+              msg,
+              modelId,
+              capabilities?.files as FileUIPart[] | undefined,
+              capabilities,
+            )
+          }
+          onStopGeneration={stopGeneration}
+          messagesEndpoint={null}
+          onDeleteMessage={deleteMessage}
+          knowledgeBaseIds={knowledgeBaseIds}
+          knowledgeBaseOptions={knowledgeBaseOptions}
+          onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
+          showPermissionModeToggle={showPermissionModeToggle}
         />
-      ) : (
-        /* info 简化标题栏（未启用会话管理时，至少显示标题和关闭按钮） */
-        ((title || onClose) && (<MinimalHeader>
-          <MinimalTitle title={title}>{title || ''}</MinimalTitle>
-          <MinimalActions>
-            {onClose && (
-              <MinimalButton type="button" aria-label="关闭面板" title="关闭" onClick={onClose}>
-                <CloseOutlined />
-              </MinimalButton>
-            )}
-          </MinimalActions>
-        </MinimalHeader>))
-      )}
-
-      {/* info Feature 特有头部 */}
-      {featureSlots?.headerExtra && (
-        <PanelHeader>{featureSlots.headerExtra}</PanelHeader>
-      )}
-
-      {/* info Feature 特有消息上方内容 */}
-      {featureSlots?.aboveMessages}
-
-      {/* info 统一聊天组件 */}
-      <V2ChatContent
-        config={config}
-        messages={formattedMessages}
-        isStreaming={isStreaming}
-        error={chatError}
-        onSendMessage={(msg, modelId, capabilities) =>
-  handleSend(msg, modelId, capabilities?.files as FileUIPart[] | undefined, capabilities)
-}
-        onStopGeneration={stopGeneration}
-        messagesEndpoint={null}
-        onDeleteMessage={deleteMessage}
-        knowledgeBaseIds={knowledgeBaseIds}
-        knowledgeBaseOptions={knowledgeBaseOptions}
-        onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
-        showPermissionModeToggle={showPermissionModeToggle}
-      />
       </PanelWrapper>
     </XProviderWrapper>
   );
 }
 
-// info UnifiedAiChatPanel 对外入口：为每个面板实例提供独立的 AI shared 局部主题
-export function UnifiedAiChatPanel(props: UnifiedAiChatPanelProps): JSX.Element {
-  return (
-    <AiSharedThemeProvider>
-      <UnifiedAiChatPanelInner {...props} />
-    </AiSharedThemeProvider>
-  );
+// info UnifiedAiChatPanel 对外入口
+// info 主题由外层 AiSharedThemeProvider 提供（如 OperatingFloor），本组件不再自建主题上下文
+export function UnifiedAiChatPanel(
+  props: UnifiedAiChatPanelProps,
+): JSX.Element {
+  return <UnifiedAiChatPanelInner {...props} />;
 }

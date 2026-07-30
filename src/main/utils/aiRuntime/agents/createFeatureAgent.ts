@@ -180,10 +180,14 @@ export function createFeatureAgent(
           sessionSettings: {
             cwd: process.cwd(),
             permissionMode: 'plan',
+            // info P1: Plan 模式多模型参数
+            planModel: params.planModelId,
+            smallModel: params.smallModelId,
             routeFacts: deriveRouteFacts({
               baseUrl: runtimeConfigOverride?.baseUrl,
               apiKey: runtimeConfigOverride?.apiKey,
               model: runtimeConfigOverride?.modelId,
+              protocol: runtimeConfigOverride?.apiProtocol,
             }),
           },
           override: {

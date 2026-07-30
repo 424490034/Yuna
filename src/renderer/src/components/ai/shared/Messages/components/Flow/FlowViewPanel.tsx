@@ -65,7 +65,7 @@ export const FlowViewPanel: React.FC<FlowViewPanelProps> = ({
       </S.ToggleButton>
 
       {/* 流图面板 */}
-      <S.PanelRoot $visible={visible}>
+      <S.PanelRoot $visible={visible} $fullscreen={isFullscreen}>
         <S.PanelHeader>
           <S.PanelTitle>消息流图</S.PanelTitle>
           <S.HeaderActions>

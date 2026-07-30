@@ -19,6 +19,12 @@ interface PersistentMessageResponse {
   createdAt: number;
   // info 消息状态（complete/error/aborted/pending）
   status: string;
+  // info 父消息 ID（用于消息树分支构建）
+  parentId?: string | null;
+  // info 兄弟分组 ID（用于多模型并行/分支识别）
+  siblingsGroupId?: string | null;
+  // info 模型 ID（用于节点标签显示）
+  modelId?: string | null;
   // info Token 用量
   tokenUsage?: {
     inputTokens: number;
@@ -85,6 +91,9 @@ export function persistentMessageToYuanUIMessage(
       status: mapStatus(msg.status),
       createdAt: String(msg.createdAt),
       updatedAt: String(msg.createdAt),
+      parentId: msg.parentId ?? null,
+      siblingsGroupId: msg.siblingsGroupId ? Number(msg.siblingsGroupId) : undefined,
+      modelId: msg.modelId ?? undefined,
       totalTokens: msg.tokenUsage?.totalTokens,
       promptTokens: msg.tokenUsage?.inputTokens,
       completionTokens: msg.tokenUsage?.outputTokens,

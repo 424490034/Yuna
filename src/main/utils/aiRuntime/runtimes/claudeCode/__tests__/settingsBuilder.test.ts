@@ -264,15 +264,20 @@ describe('deriveRouteFacts API Key 轮转', () => {
 
 // info AC-02: resolveClaudeExecutablePath 二进制解析
 describe('resolveClaudeExecutablePath 二进制解析', () => {
-  // info 测试用例 1: 返回 undefined 或字符串（取决于平台包是否安装）
-  it('返回 undefined 或非空字符串路径', () => {
-    const result = resolveClaudeExecutablePath();
+  // info 测试用例 1: 返回非空字符串路径或抛出错误（取决于平台包是否安装）
+  it('返回非空字符串路径或抛出错误', () => {
+    try {
+      const result = resolveClaudeExecutablePath();
 
-    // info 开发环境可能未安装平台二进制，此时返回 undefined
-    // info 安装后返回包含 claude 可执行文件的路径
-    if (result !== undefined) {
+      // info 平台包已安装时应返回包含 claude 可执行文件的路径
       expect(typeof result).toBe('string');
       expect(result.length).toBeGreaterThan(0);
+    } catch (e) {
+      // info 平台包未安装时应抛出明确错误
+      expect(e).toBeInstanceOf(Error);
+      expect((e as Error).message).toContain(
+        'Claude Code 原生二进制未找到',
+      );
     }
   });
 });
@@ -745,10 +750,11 @@ describe('P2-4: buildEnvironment 多模型路由', () => {
 
 // info L3: warmAgentMcpToolCaches MCP 工具缓存预热与持续 reconcile
 describe('warmAgentMcpToolCaches MCP 工具缓存预热', () => {
-  // info 追踪活跃的定时器，避免 jest 不退出
-  const activeTimers: NodeJS.Timeout[] = [];
+  // info 追踪最近一次调用结果，用于清理后台定时器
+  let lastWarmupResult: Awaited<ReturnType<typeof warmAgentMcpToolCaches>> | undefined;
 
   beforeEach(() => {
+    lastWarmupResult = undefined;
     jest.clearAllMocks();
     // info 默认行为：预热成功且缓存就绪
     mockWarmCacheForServer.mockReset();
@@ -758,9 +764,9 @@ describe('warmAgentMcpToolCaches MCP 工具缓存预热', () => {
   });
 
   afterEach(() => {
-    // info 强制清理所有活跃定时器
-    activeTimers.forEach((t) => clearTimeout(t));
-    activeTimers.length = 0;
+    // info 清理后台定时器，防止 Jest 退出时定时器泄漏
+    lastWarmupResult?.cleanup?.();
+    lastWarmupResult = undefined;
   });
 
   // info 构造 McpServerConfig 测试数据
@@ -783,30 +789,30 @@ describe('warmAgentMcpToolCaches MCP 工具缓存预热', () => {
 
   // info 测试用例 1: 空配置快速返回且不触发预热
   it('空配置快速返回且不触发预热', async () => {
-    const result = await warmAgentMcpToolCaches([]);
+    lastWarmupResult = await warmAgentMcpToolCaches([]);
 
-    expect(result.completed).toBe(true);
-    expect(result.pendingServerIds).toEqual([]);
+    expect(lastWarmupResult.completed).toBe(true);
+    expect(lastWarmupResult.pendingServerIds).toEqual([]);
     expect(mockWarmCacheForServer).not.toHaveBeenCalled();
   });
 
   // info 测试用例 2: undefined 配置快速返回
   it('undefined 配置快速返回', async () => {
-    const result = await warmAgentMcpToolCaches(undefined);
+    lastWarmupResult = await warmAgentMcpToolCaches(undefined);
 
-    expect(result.completed).toBe(true);
-    expect(result.pendingServerIds).toEqual([]);
+    expect(lastWarmupResult.completed).toBe(true);
+    expect(lastWarmupResult.pendingServerIds).toEqual([]);
   });
 
   // info 测试用例 3: 初始预热在超时前完成（缓存全部就绪）
   it('初始预热在超时前完成时返回 completed=true', async () => {
-    const result = await warmAgentMcpToolCaches(
+    lastWarmupResult = await warmAgentMcpToolCaches(
       [makeConfig('srv-1'), makeConfig('srv-2')],
       { timeoutMs: 1000 },
     );
 
-    expect(result.completed).toBe(true);
-    expect(result.pendingServerIds).toEqual([]);
+    expect(lastWarmupResult.completed).toBe(true);
+    expect(lastWarmupResult.pendingServerIds).toEqual([]);
     // info 两个服务器都触发了预热
     expect(mockWarmCacheForServer).toHaveBeenCalledWith('srv-1');
     expect(mockWarmCacheForServer).toHaveBeenCalledWith('srv-2');
@@ -814,12 +820,12 @@ describe('warmAgentMcpToolCaches MCP 工具缓存预热', () => {
 
   // info 测试用例 4: 仅预热活跃服务器（isActive=false 被跳过）
   it('isActive=false 的服务器被跳过', async () => {
-    const result = await warmAgentMcpToolCaches(
+    lastWarmupResult = await warmAgentMcpToolCaches(
       [makeConfig('active-1', true), makeConfig('inactive-1', false)],
       { timeoutMs: 1000 },
     );
 
-    expect(result.completed).toBe(true);
+    expect(lastWarmupResult.completed).toBe(true);
     expect(mockWarmCacheForServer).toHaveBeenCalledWith('active-1');
     expect(mockWarmCacheForServer).not.toHaveBeenCalledWith('inactive-1');
   });
@@ -839,7 +845,7 @@ describe('warmAgentMcpToolCaches MCP 工具缓存预热', () => {
       return readyCallCount >= 3;
     });
 
-    const result = await warmAgentMcpToolCaches(
+    lastWarmupResult = await warmAgentMcpToolCaches(
       [makeConfig('slow-1')],
       {
         timeoutMs: 10,
@@ -849,8 +855,8 @@ describe('warmAgentMcpToolCaches MCP 工具缓存预热', () => {
     );
 
     // info 初始预热超时，返回 completed=false
-    expect(result.completed).toBe(false);
-    expect(result.pendingServerIds).toEqual(['slow-1']);
+    expect(lastWarmupResult.completed).toBe(false);
+    expect(lastWarmupResult.pendingServerIds).toEqual(['slow-1']);
 
     // info 等待后台 reconcile 完成（3 轮 × (5ms 间隔 + 20ms 预热) ≈ 75ms，留足余量）
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -870,7 +876,7 @@ describe('warmAgentMcpToolCaches MCP 工具缓存预热', () => {
     // info 缓存始终未就绪
     const isCacheReady = jest.fn(() => false);
 
-    const result = await warmAgentMcpToolCaches(
+    lastWarmupResult = await warmAgentMcpToolCaches(
       [makeConfig('never-ready')],
       {
         timeoutMs: 10,
@@ -879,7 +885,7 @@ describe('warmAgentMcpToolCaches MCP 工具缓存预热', () => {
       },
     );
 
-    expect(result.completed).toBe(false);
+    expect(lastWarmupResult.completed).toBe(false);
 
     // info 等待足够时间让 reconcile 完成（2 轮 × (5ms + 20ms) ≈ 50ms，留足余量）
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -900,15 +906,15 @@ describe('warmAgentMcpToolCaches MCP 工具缓存预热', () => {
     });
     mockIsCacheReady.mockReturnValue(true);
 
-    const result = await warmAgentMcpToolCaches(
+    lastWarmupResult = await warmAgentMcpToolCaches(
       [makeConfig('srv-a'), makeConfig('srv-b')],
       { timeoutMs: 1000 },
     );
 
     // info 整体完成（无异常抛出）
-    expect(result.completed).toBe(true);
+    expect(lastWarmupResult.completed).toBe(true);
     // info srv-b 失败后进入 pending 列表，触发后台 reconcile
-    expect(result.pendingServerIds).toContain('srv-b');
+    expect(lastWarmupResult.pendingServerIds).toContain('srv-b');
 
     // info 等待后台 reconcile 执行一轮
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -1214,12 +1220,22 @@ describe('buildMcpToolMetadata MCP 工具别名生成', () => {
 
 // info N15: warmAgentMcpToolCaches 后台 reconcile 链式回调
 describe('warmAgentMcpToolCaches 链式 onReconcile 回调', () => {
+  // info 追踪最近一次调用结果，用于清理后台定时器
+  let lastWarmupResult: Awaited<ReturnType<typeof warmAgentMcpToolCaches>> | undefined;
+
   beforeEach(() => {
+    lastWarmupResult = undefined;
     jest.clearAllMocks();
     mockWarmCacheForServer.mockReset();
     mockIsCacheReady.mockReset();
     mockWarmCacheForServer.mockResolvedValue(undefined);
     mockIsCacheReady.mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    // info 清理后台定时器，防止 Jest 退出时定时器泄漏
+    lastWarmupResult?.cleanup?.();
+    lastWarmupResult = undefined;
   });
 
   // info 构造最小化 McpServerConfig
@@ -1253,7 +1269,7 @@ describe('warmAgentMcpToolCaches 链式 onReconcile 回调', () => {
     });
     const onReconcile = jest.fn().mockResolvedValue(undefined);
 
-    const result = await warmAgentMcpToolCaches([makeConfig('srv-x')], {
+    lastWarmupResult = await warmAgentMcpToolCaches([makeConfig('srv-x')], {
       timeoutMs: 10,
       reconcile: { maxRetries: 3, intervalMs: 5 },
       isCacheReady,
@@ -1261,7 +1277,7 @@ describe('warmAgentMcpToolCaches 链式 onReconcile 回调', () => {
     });
 
     // info 初始预热超时
-    expect(result.completed).toBe(false);
+    expect(lastWarmupResult.completed).toBe(false);
 
     // info 等待后台 reconcile 完成
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -1274,7 +1290,7 @@ describe('warmAgentMcpToolCaches 链式 onReconcile 回调', () => {
   it('初始预热完成且全部就绪时不触发 onReconcile', async () => {
     const onReconcile = jest.fn().mockResolvedValue(undefined);
 
-    await warmAgentMcpToolCaches([makeConfig('srv-ok')], {
+    lastWarmupResult = await warmAgentMcpToolCaches([makeConfig('srv-ok')], {
       timeoutMs: 1000,
       onReconcile,
     });
@@ -1295,14 +1311,14 @@ describe('warmAgentMcpToolCaches 链式 onReconcile 回调', () => {
     mockIsCacheReady.mockReturnValue(true);
     const onReconcile = jest.fn().mockResolvedValue(undefined);
 
-    const result = await warmAgentMcpToolCaches(
+    lastWarmupResult = await warmAgentMcpToolCaches(
       [makeConfig('srv-a'), makeConfig('srv-b')],
       { timeoutMs: 1000, reconcile: { maxRetries: 1, intervalMs: 5 }, onReconcile },
     );
 
     // info 初始完成但有 pending（srv-b 失败）
-    expect(result.completed).toBe(true);
-    expect(result.pendingServerIds).toContain('srv-b');
+    expect(lastWarmupResult.completed).toBe(true);
+    expect(lastWarmupResult.pendingServerIds).toContain('srv-b');
 
     // info 等待后台 reconcile 完成
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -1319,14 +1335,14 @@ describe('warmAgentMcpToolCaches 链式 onReconcile 回调', () => {
     const isCacheReady = jest.fn(() => true);
     const onReconcile = jest.fn().mockRejectedValue(new Error('callback boom'));
 
-    const result = await warmAgentMcpToolCaches([makeConfig('srv-err')], {
+    lastWarmupResult = await warmAgentMcpToolCaches([makeConfig('srv-err')], {
       timeoutMs: 10,
       reconcile: { maxRetries: 1, intervalMs: 5 },
       isCacheReady,
       onReconcile,
     });
 
-    expect(result.completed).toBe(false);
+    expect(lastWarmupResult.completed).toBe(false);
 
     // info 等待后台 reconcile 完成
     await new Promise((resolve) => setTimeout(resolve, 100));

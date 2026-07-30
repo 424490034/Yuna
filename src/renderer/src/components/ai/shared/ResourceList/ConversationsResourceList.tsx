@@ -88,7 +88,7 @@ const ClearAllTrigger = styled.button`
     color 0.15s ease;
 
   &:hover {
-    background-color: hsl(var(--sidebar-accent, var(--accent)));
+    background-color: var(--sidebar-accent, var(--accent));
   }
 `;
 

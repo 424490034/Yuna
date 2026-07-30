@@ -1,19 +1,22 @@
 // info FlowViewPanel 样式定义 — 消息流图浮层面板
+// info 宽度策略参考 cherry-studio：面板宽度自适应容器，全屏时铺满
 import styled from 'styled-components';
 import { FontSize } from '../../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../../styles/FontWeight';
 
 /** 流图面板根容器 */
-export const PanelRoot = styled.div<{ $visible: boolean }>`
+// info 非全屏：右下角浮动，宽度自适应容器（最大 600px，最小 300px）
+// info 全屏：铺满父容器，带圆角边框
+export const PanelRoot = styled.div<{ $visible: boolean; $fullscreen: boolean }>`
   position: absolute;
-  right: 12px;
-  bottom: 12px;
-  width: 480px;
-  height: 360px;
+  ${({ $fullscreen }) => ($fullscreen
+    ? 'inset: 0;'
+    : 'right: 8px; bottom: 8px; width: calc(100% - 16px); max-width: 600px; min-width: 300px; height: calc(100% - 16px); max-height: 420px; min-height: 240px;'
+  )}
   background: var(--background-primary);
   border: 1px solid var(--border-color);
-  border-radius: 10px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12);
+  border-radius: ${({ $fullscreen }) => ($fullscreen ? '0' : '10px')};
+  box-shadow: 0 4px 20px color-mix(in srgb, var(--foreground) 12%, transparent);
   display: ${({ $visible }) => ($visible ? 'flex' : 'none')};
   flex-direction: column;
   z-index: 100;
@@ -35,6 +38,9 @@ export const PanelTitle = styled.span`
   font-size: ${FontSize.Small};
   font-weight: ${FontWeight.Medium};
   color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 `;
 
 /** 头部操作区 */
@@ -42,6 +48,7 @@ export const HeaderActions = styled.div`
   display: flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
 `;
 
 /** 头部按钮 */
@@ -67,8 +74,9 @@ export const HeaderButton = styled.button`
 /** 面板内容区（SVG 画布滚动容器） */
 export const PanelBody = styled.div`
   flex: 1;
-  overflow: auto;
+  overflow: hidden;
   min-height: 0;
+  position: relative;
 `;
 
 /** 切换按钮 — 浮动在消息列表右下角 */
@@ -87,7 +95,7 @@ export const ToggleButton = styled.button<{ $active: boolean }>`
   align-items: center;
   justify-content: center;
   font-size: 16px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--foreground) 10%, transparent);
   z-index: 99;
   transition: all 0.2s ease;
 

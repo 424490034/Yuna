@@ -137,7 +137,7 @@ export const AssistantAvatar = styled.div`
   font-size: 16px;
   flex-shrink: 0;
   margin-top: 4px;
-  background-color: hsl(var(--card));
+  background-color: var(--card);
   color: var(--primary);
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--border);
 `;

@@ -55,7 +55,7 @@ export const XBubble: React.FC<XBubbleProps> = ({
   // info 源码确认 styles.content 被合并到内容 div 的 inline style（Bubble.js:120-121）
   // info 用户消息：主色蓝底 + 白字，辨识度高；助手消息：卡片背景 + 可见边框 + 阴影增加层次感
   // info avatar 插槽添加 flex-shrink:0 防止 flex 容器收缩头像
-  // info 使用 var(--primary) 而非 hsl(var(--primary))，因为父级 UnifiedAiChatPanel 将 --primary 设为完整 hsl() 值
+  // info --primary 由 AiSharedThemeProvider 注入为完整颜色值，直接用 var() 引用
   const bubbleStyles = useMemo(() => {
     const avatarStyle: React.CSSProperties = {
       display: 'flex',
@@ -74,8 +74,8 @@ export const XBubble: React.FC<XBubbleProps> = ({
     }
     return {
       content: {
-        backgroundColor: 'hsl(var(--card))',
-        border: '1px solid hsl(var(--border))',
+        backgroundColor: 'var(--card)',
+        border: '1px solid var(--border)',
         padding: '10px 14px',
         boxShadow: '0 2px 8px rgba(0, 0, 0, 0.06)',
       } as React.CSSProperties,

@@ -2,7 +2,7 @@
 // info 外部 Props 与旧 AiChatPanelProps 兼容，内部使用 Messages + Inputbar + Context 体系
 // info 操作回调通过 XBubbleFooterActionContext 传递，在 V2ChatContent 层将 V2ChatOverrides 映射为 XBubbleFooterActions
 
-import { useCallback, useMemo, type JSX } from 'react';
+import { useCallback, useMemo, useState, type JSX } from 'react';
 import styled from 'styled-components';
 import { Messages } from '../Messages';
 import { Inputbar } from '../Messages/Inputbar';
@@ -43,7 +43,11 @@ export interface V2ChatContentProps {
   // info 对话错误
   error: string | null;
   // info 发送消息
-  onSendMessage: (message: string, modelId?: string, capabilities?: Record<string, unknown>) => void;
+  onSendMessage: (
+    message: string,
+    modelId?: string,
+    capabilities?: Record<string, unknown>,
+  ) => void;
   // info 停止生成
   onStopGeneration: () => void;
   // info 删除消息回调（终端 AI 等无 SWR 场景使用，优先于 SWR delete）
@@ -98,6 +102,7 @@ const MessageArea = styled.div`
   overflow-y: auto;
   overflow-x: hidden;
   min-height: 0;
+  display: flex;
 `;
 
 // info 输入区域（固定在底部，theme-aware 背景色）
@@ -136,10 +141,25 @@ const ErrorBanner = styled.div`
  */
 // info V2 模式开关（默认 true，可通过环境变量 USE_V2_CHAT=false 关闭回退到旧组件）
 // info 打包后 renderer 无 process 对象（nodeIntegration=false），需兼容：process 不存在时仍默认启用 V2
-const USE_V2_CHAT = typeof process === 'undefined' || process.env?.['USE_V2_CHAT'] !== 'false';
+const USE_V2_CHAT =
+  typeof process === 'undefined' || process.env?.['USE_V2_CHAT'] !== 'false';
 
 export function V2ChatContent(props: V2ChatContentProps): JSX.Element {
-  const { config, messages: oldMessages, isStreaming, error, onSendMessage, onStopGeneration, topicId, messagesEndpoint, onDeleteMessage, knowledgeBaseIds, knowledgeBaseOptions, onKnowledgeBaseIdsChange, showPermissionModeToggle } = props;
+  const {
+    config,
+    messages: oldMessages,
+    isStreaming,
+    error,
+    onSendMessage,
+    onStopGeneration,
+    topicId,
+    messagesEndpoint,
+    onDeleteMessage,
+    knowledgeBaseIds,
+    knowledgeBaseOptions,
+    onKnowledgeBaseIdsChange,
+    showPermissionModeToggle,
+  } = props;
 
   // info 话题 ID（默认从 config 提取或使用时间戳占位符，用 useMemo 稳定引用）
   const topic = useMemo(() => topicId ?? `chat-${Date.now()}`, [topicId]);
@@ -181,7 +201,11 @@ interface V2ChatContentInnerProps {
   oldMessages: AiChatMessage[];
   isStreaming: boolean;
   error: string | null;
-  onSendMessage: (message: string, modelId?: string, capabilities?: Record<string, unknown>) => void;
+  onSendMessage: (
+    message: string,
+    modelId?: string,
+    capabilities?: Record<string, unknown>,
+  ) => void;
   onStopGeneration: () => void;
   // info 消息 DB 端点，null 表示跳过 SWR（终端 AI 等纯本地状态场景）
   messagesEndpoint?: string | null;
@@ -217,12 +241,15 @@ function V2ChatContentInner({
   onKnowledgeBaseIdsChange,
   showPermissionModeToggle,
 }: V2ChatContentInnerProps): JSX.Element {
-
   // info 查找最后一条 assistant 消息 ID，仅将其标记为 pending（避免所有旧消息隐藏）
   const lastAssistantId = useMemo(() => {
     const aiMsgs = oldMessages.filter((m) => m.role === 'assistant');
     return aiMsgs.length > 0 ? aiMsgs[aiMsgs.length - 1].id : null;
   }, [oldMessages]);
+
+  // info P1: Plan 模式多模型选择状态
+  const [planModelId, setPlanModelId] = useState<string | undefined>();
+  const [smallModelId, setSmallModelId] = useState<string | undefined>();
 
   // info 将旧 AiChatMessage 数组转换为 YuanUIMessage 数组
   // info 包含 thinking 字段的 assistant 消息会生成 reasoning part（用于思考链渲染）
@@ -230,7 +257,17 @@ function V2ChatContentInner({
     () =>
       oldMessages.map((m) => {
         const thinking = (m as { thinking?: string }).thinking;
-        const tokenUsage = (m as { tokenUsage?: { inputTokens: number; outputTokens: number; cachedTokens: number; reasoningTokens: number; totalTokens: number } }).tokenUsage;
+        const tokenUsage = (
+          m as {
+            tokenUsage?: {
+              inputTokens: number;
+              outputTokens: number;
+              cachedTokens: number;
+              reasoningTokens: number;
+              totalTokens: number;
+            };
+          }
+        ).tokenUsage;
         // info 构建 parts：reasoning（如有）+ 工具调用/结果（结构化）+ text
         const toolParts = (m as { toolParts?: YuanMessagePart[] }).toolParts;
         const parts: YuanMessagePart[] = [];
@@ -251,7 +288,8 @@ function V2ChatContentInner({
           m.files.forEach((f) => {
             // info 优先 base64 data（剪贴板粘贴），否则本地路径转 file:// URL
             const fileData = (f as { data?: string }).data;
-            const fileUrl = fileData || (f.path ? filePathToFileUrl(f.path) : '');
+            const fileUrl =
+              fileData || (f.path ? filePathToFileUrl(f.path) : '');
             if (!fileUrl) return;
             parts.push({
               type: 'file' as const,
@@ -271,7 +309,8 @@ function V2ChatContentInner({
           timestamp: m.timestamp,
         });
         // info 最后一条 assistant 消息：有内容 → success，无内容 → pending（loading 骨架）
-        const isLastAssistant = m.role === 'assistant' && m.id === lastAssistantId;
+        const isLastAssistant =
+          m.role === 'assistant' && m.id === lastAssistantId;
         const hasContent = m.content && m.content.length > 0;
         return {
           id: m.id,
@@ -279,15 +318,18 @@ function V2ChatContentInner({
           content: m.content,
           parts: parts as YuanUIMessage['parts'],
           metadata: {
-            status: isStreaming && isLastAssistant && !hasContent
-              ? ('pending' as const)
-              : ('success' as const),
+            status:
+              isStreaming && isLastAssistant && !hasContent
+                ? ('pending' as const)
+                : ('success' as const),
             // info 透传 Token 用量到 metadata，供消息底部展示
-            ...(tokenUsage ? {
-              totalTokens: tokenUsage.totalTokens,
-              promptTokens: tokenUsage.inputTokens,
-              completionTokens: tokenUsage.outputTokens,
-            } : {}),
+            ...(tokenUsage
+              ? {
+                  totalTokens: tokenUsage.totalTokens,
+                  promptTokens: tokenUsage.inputTokens,
+                  completionTokens: tokenUsage.outputTokens,
+                }
+              : {}),
           },
           createdAt: m.timestamp,
           updatedAt: m.timestamp,
@@ -312,9 +354,14 @@ function V2ChatContentInner({
   } = useTopicMessages(topic, dbEndpoint, !useDbMessages);
 
   // info DB 禁用时提供空实现（useMemo 稳定引用，避免下游 useMemo 无效重复计算）
-  const loadedMessagesFinal = useMemo(() => useDbMessages ? loadedMessages : ([] as YuanUIMessage[]), [useDbMessages, loadedMessages]);
-  const refresh = useDbMessages ? _swrRefresh : (async () => [] as YuanUIMessage[]);
-  const loadOlder = useDbMessages ? _swrLoadOlder : (() => {});
+  const loadedMessagesFinal = useMemo(
+    () => (useDbMessages ? loadedMessages : ([] as YuanUIMessage[])),
+    [useDbMessages, loadedMessages],
+  );
+  const refresh = useDbMessages
+    ? _swrRefresh
+    : async () => [] as YuanUIMessage[];
+  const loadOlder = useDbMessages ? _swrLoadOlder : () => {};
   const hasOlder = useDbMessages ? _swrHasOlder : false;
 
   // info chat overrides 由 useV2ChatOverrides 构建，通过 V2ChatOverridesProvider 向下传递
@@ -327,18 +374,18 @@ function V2ChatContentInner({
   const translationMap = translationOverlay?.translationMap;
 
   // info 选择最优渲染消息：DB 优先，DB 禁用时直接用 props 消息
-  const displayMessages = useMemo<YuanUIMessage[]>(
-    () => {
-      if (!useDbMessages) return yuanMessages;
-      return loadedMessagesFinal.length > 0 ? loadedMessagesFinal : yuanMessages;
-    },
-    [loadedMessagesFinal, yuanMessages, useDbMessages],
-  );
+  const displayMessages = useMemo<YuanUIMessage[]>(() => {
+    if (!useDbMessages) return yuanMessages;
+    return loadedMessagesFinal.length > 0 ? loadedMessagesFinal : yuanMessages;
+  }, [loadedMessagesFinal, yuanMessages, useDbMessages]);
 
   // info 流式执行 overlay（消息 ID → 实时 parts）
   // info F29: 使用 useExecutionOverlay 管理流式 overlay
   // info Phase 2 — 完整 ExecutionStreamCollector 填充前使用空 overlay
-  const streamingOverlay = useMemo<Record<string, YuanMessagePart[]>>(() => ({}), []);
+  const streamingOverlay = useMemo<Record<string, YuanMessagePart[]>>(
+    () => ({}),
+    [],
+  );
 
   // info 使用 V2 渲染管线合并 DB parts + 流式 overlay + 翻译覆盖层
   const { mergedPartsMap } = useV2RenderingPipeline({
@@ -377,7 +424,10 @@ function V2ChatContentInner({
       },
       // info 编辑 — 进入编辑模式由 XMessageList 本地状态管理，此处为 fallback
       onEdit: (msg: YuanUIMessage) => {
-        console.warn('[V2ChatContent] edit 进入编辑模式由 XMessageList 本地管理', msg.id);
+        console.warn(
+          '[V2ChatContent] edit 进入编辑模式由 XMessageList 本地管理',
+          msg.id,
+        );
       },
       // info 删除 — 映射到 V2ChatOverrides.deleteMessage
       onDelete: (msg: YuanUIMessage) => {
@@ -394,12 +444,26 @@ function V2ChatContentInner({
   // info 发送消息处理 — 适配 SendMessagePayload（文本 + 附件 + 能力标记）
   const handleSendMessage = useCallback(
     async (payload: SendMessagePayload) => {
-      const { text, files, webSearch, thinking, knowledgeBaseIds, permissionMode } = payload;
+      const {
+        text,
+        files,
+        webSearch,
+        thinking,
+        knowledgeBaseIds,
+        permissionMode,
+        planModelId,
+        smallModelId,
+      } = payload;
 
       // info 乐观追加用户消息到 SWR 缓存
       const optimisticId = `opt-${Date.now()}`;
       const optimisticParts: YuanMessagePart[] = [
-        { type: 'text', text, id: `${optimisticId}-text`, timestamp: Date.now() },
+        {
+          type: 'text',
+          text,
+          id: `${optimisticId}-text`,
+          timestamp: Date.now(),
+        },
       ];
       // info 附加大图 FilePart，供 BubbleContent 的 FileCard 即时展示
       // info 优先 base64 data（剪贴板粘贴），否则本地路径转 file:// URL（文件选择器选中）
@@ -429,16 +493,23 @@ function V2ChatContentInner({
       };
       await addOptimisticMessage(optimisticMsg);
 
-      // info F29: capabilityBody 透传（webSearch / thinking / files / knowledgeBaseIds / permissionMode）
+      // info F29: capabilityBody 透传（webSearch / thinking / files / knowledgeBaseIds / permissionMode / planModelId / smallModelId）
       // info 始终传递 selectedModelId，确保后端正确解析模型和对应 Provider
       const capabilities: Record<string, unknown> = {};
       if (webSearch) capabilities.webSearch = true;
       if (thinking) capabilities.thinking = true;
       if (files && files.length > 0) capabilities.files = files;
-      if (knowledgeBaseIds && knowledgeBaseIds.length > 0) capabilities.knowledgeBaseIds = knowledgeBaseIds;
+      if (knowledgeBaseIds && knowledgeBaseIds.length > 0)
+        capabilities.knowledgeBaseIds = knowledgeBaseIds;
       if (permissionMode) capabilities.permissionMode = permissionMode;
+      if (planModelId) capabilities.planModelId = planModelId;
+      if (smallModelId) capabilities.smallModelId = smallModelId;
       // info 通过 body 传递能力标记，而非嵌入 modelId（避免污染模型 ID 匹配）
-      onSendMessage(text, config.sender.selectedModelId, Object.keys(capabilities).length > 0 ? capabilities : undefined);
+      onSendMessage(
+        text,
+        config.sender.selectedModelId,
+        Object.keys(capabilities).length > 0 ? capabilities : undefined,
+      );
     },
     [onSendMessage, addOptimisticMessage, config.sender.selectedModelId],
   );
@@ -449,7 +520,14 @@ function V2ChatContentInner({
     const raw = config.sender.selectedModelId?.toLowerCase() || '';
     const slashIdx = raw.lastIndexOf('/');
     const pureModelName = slashIdx >= 0 ? raw.slice(slashIdx + 1) : raw;
-    const reasoningKeywords = ['reasoning', 'deepseek-r1', 'o1', 'o3', 'thinking', 'think'];
+    const reasoningKeywords = [
+      'reasoning',
+      'deepseek-r1',
+      'o1',
+      'o3',
+      'thinking',
+      'think',
+    ];
     return reasoningKeywords.some((kw) => pureModelName.includes(kw));
   }, [config.sender.selectedModelId]);
 
@@ -509,11 +587,14 @@ function V2ChatContentInner({
                       hasOlder={hasOlder}
                       placeholder={{
                         welcomeTitle: config.placeholder.welcomeTitle,
-                        welcomeDescription: config.placeholder.welcomeDescription,
+                        welcomeDescription:
+                          config.placeholder.welcomeDescription,
                         promptGroups: config.placeholder.promptGroups,
                         extractPromptText: config.placeholder.extractPromptText,
                       }}
-                      onPromptClick={(text) => onSendMessage(text, config.sender.selectedModelId)}
+                      onPromptClick={(text) =>
+                        onSendMessage(text, config.sender.selectedModelId)
+                      }
                     />
                   </XBubbleFooterActionProvider>
                 </MessageArea>
@@ -543,6 +624,10 @@ function V2ChatContentInner({
                     knowledgeBaseOptions={knowledgeBaseOptions}
                     onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
                     showPermissionModeToggle={showPermissionModeToggle}
+                    planModelId={planModelId}
+                    smallModelId={smallModelId}
+                    onPlanModelChange={setPlanModelId}
+                    onSmallModelChange={setSmallModelId}
                   />
                 </InputArea>
               </CenterContainer>

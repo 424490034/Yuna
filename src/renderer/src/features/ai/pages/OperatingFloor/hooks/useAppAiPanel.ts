@@ -1,4 +1,4 @@
-﻿// info App AI 面板状态管理 Hook — 直接使用共享 useAiChat（SSE 流式 + 审批）
+// info App AI 面板状态管理 Hook — 直接使用共享 useAiChat（SSE 流式 + 审批）
 import { useState, useCallback, useMemo, useRef } from 'react';
 import { useAiChat, type UseAiChatResult } from '../../../../../components/ai/shared/hooks/useAiChat';
 import { useEnsureActiveSessionSend } from '../../../../../components/ai/shared/hooks/useEnsureActiveSessionSend';
@@ -44,15 +44,20 @@ export function useAppAiPanel(): UseAppAiPanelResult {
     featureType: 'app',
     sessionKey,
     apiCall: fetchAppAiStream,
-    buildParams: (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>) => ({
-      message,
-      conversationId: activeSessionIdRef.current,
-      modelId,
-      stream: true,
-      ...(files?.length ? { files } : {}),
-      ...(capabilities?.knowledgeBaseIds ? { knowledgeBaseIds: capabilities.knowledgeBaseIds } : {}),
-      ...(capabilities?.permissionMode ? { permissionMode: capabilities.permissionMode as 'default' | 'plan' } : {}),
-    }),
+    buildParams: (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>) => {
+      return {
+        message,
+        conversationId: activeSessionIdRef.current,
+        modelId,
+        stream: true,
+        ...(files?.length ? { files } : {}),
+        ...(capabilities?.knowledgeBaseIds ? { knowledgeBaseIds: capabilities.knowledgeBaseIds } : {}),
+        ...(capabilities?.permissionMode ? { permissionMode: capabilities.permissionMode as 'default' | 'plan' } : {}),
+        // info P1: Plan 模式多模型参数
+        ...(capabilities?.planModelId ? { planModelId: capabilities.planModelId as string } : {}),
+        ...(capabilities?.smallModelId ? { smallModelId: capabilities.smallModelId as string } : {}),
+      };
+    },
   });
 
   // info 通用会话状态管理器（按 featureType='app' 分发到 AppAiAgent）
@@ -70,11 +75,19 @@ export function useAppAiPanel(): UseAppAiPanelResult {
   activeSessionIdRef.current = conversationSessions.activeSessionId ?? '';
 
   // info 统一首问自动建会 + 发送包装（公共 hook，避免重复实现）
-  const { handleSendMessage } = useEnsureActiveSessionSend({
+  const { handleSendMessage: rawHandleSendMessage } = useEnsureActiveSessionSend({
     chat,
     conversationSessions,
     activeSessionIdRef,
   });
+
+  // info 包装 handleSendMessage
+  const handleSendMessage = useCallback(
+    (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>) => {
+      rawHandleSendMessage(message, modelId, files, capabilities);
+    },
+    [rawHandleSendMessage],
+  );
 
   const messages = useMemo<ChatMessage[]>(() => chat.messages.map(toChatMessage), [chat.messages]);
 

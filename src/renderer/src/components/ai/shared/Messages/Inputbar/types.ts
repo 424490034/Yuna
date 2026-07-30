@@ -36,6 +36,10 @@ export interface SendMessagePayload {
   knowledgeBaseIds?: number[];
   // info 运行时模式：'default' = AI SDK 原生，'plan' = Claude Code Plan 模式
   permissionMode?: 'default' | 'plan';
+  // info P1: Plan 模式专用 — 计划模型（映射到 ANTHROPIC_DEFAULT_SONNET_MODEL，中等复杂度任务）
+  planModelId?: string;
+  // info P1: Plan 模式专用 — 小模型（映射到 ANTHROPIC_DEFAULT_HAIKU_MODEL，轻量快速任务）
+  smallModelId?: string;
 }
 
 // info 模型信息

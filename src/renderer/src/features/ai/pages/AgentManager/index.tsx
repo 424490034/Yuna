@@ -12,6 +12,7 @@ import {
   useSubagentUpdate,
   useSubagentUpdateBuiltin,
   useSubagentRemove,
+  useFeatureAgentList,
 } from '../../../../apis/aiRuntime/subagent';
 import type {
   SubagentConfig,
@@ -21,6 +22,7 @@ import type {
 } from '../../../../../../main/utils/aiRuntime/agents/subagents/types';
 import { BuiltinAgentCard } from './components/BuiltinAgentCard';
 import { CustomAgentCard } from './components/CustomAgentCard';
+import { FeatureAgentCard } from './components/FeatureAgentCard';
 import { AgentFormModal } from './components/AgentFormModal';
 import { AgentDetailDrawer } from './components/AgentDetailDrawer';
 import { GlassCard } from '../../components/GlassCard';
@@ -141,6 +143,7 @@ type AgentEditMode =
 export const AgentManagerPage: React.FC = () => {
   // info Agent 列表相关 hook
   const [listResult, listRefresh] = useSubagentList();
+  const [featureResult] = useFeatureAgentList();
   const [, createAgent] = useSubagentCreate();
   const [, updateAgent] = useSubagentUpdate();
   const updateBuiltinAgent = useSubagentUpdateBuiltin();
@@ -159,6 +162,11 @@ export const AgentManagerPage: React.FC = () => {
   const data = listResult?.data;
   const agents = useMemo(() => data?.agents ?? [], [data]);
   const loading = !listResult || (listResult.loading ?? false);
+
+  // info 主 Agent 列表数据
+  const featureData = featureResult?.data;
+  const featureAgents = useMemo(() => featureData?.agents ?? [], [featureData]);
+  const _featureLoading = !featureResult || (featureResult.loading ?? false);
 
   // info 搜索过滤
   const filteredAgents = useMemo(() => {
@@ -264,7 +272,7 @@ export const AgentManagerPage: React.FC = () => {
         <TitleSection>
           <Title>智能体</Title>
           <Subtitle>
-            管理子智能体，主 Agent 可通过 spawn_subagent 工具调用
+            管理智能体 — 主 Agent（只读展示）和子智能体（可被 spawn_subagent 调用）
           </Subtitle>
         </TitleSection>
         <Actions>
@@ -291,6 +299,26 @@ export const AgentManagerPage: React.FC = () => {
           onChange={setActiveTab}
           tabBarExtraContent={tabBarExtra}
           items={[
+            {
+              key: 'feature',
+              label: `主 Agent (${featureAgents.length})`,
+              children:
+                featureAgents.length === 0 ? (
+                  <EmptyWrapper>
+                    <Empty description="暂无主 Agent 数据" />
+                  </EmptyWrapper>
+                ) : (
+                  <CardList>
+                    <AnimatedList
+                      items={featureAgents}
+                      keyExtractor={(item) => item.id}
+                      renderItem={(agent) => (
+                        <FeatureAgentCard agent={agent} />
+                      )}
+                    />
+                  </CardList>
+                ),
+            },
             {
               key: 'user',
               label: `用户 Agent (${customAgents.length})`,

@@ -7,7 +7,6 @@ import { CloseOutlined, MoonOutlined, SunOutlined } from '@ant-design/icons';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 import { useAiSharedThemeContext } from '../providers/AiSharedThemeProvider';
-import { useOpenClawThemeContext } from '../../../../features/openclaw/providers/OpenClawThemeProvider';
 import { Theme } from '../../../../consts/theme';
 import { useRightPanel } from '../RightPanel/RightPanelProvider';
 import type { ReactNode } from 'react';
@@ -66,7 +65,9 @@ const IconButton = styled.button`
   color: var(--text-secondary);
   cursor: pointer;
   font-size: ${FontSize.Large};
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 
   &:hover {
     background-color: var(--edge-white-alpha-10);
@@ -125,19 +126,21 @@ export interface ChatShellHeaderProps {
  * 包含：标题 + 右侧面板快捷按钮 + 主题切换 + 关闭按钮。
  * 右侧面板快捷按钮通过 RightPanelProvider 的 capabilities 自动渲染。
  */
-export function ChatShellHeader({ title, onClose, shortcuts }: ChatShellHeaderProps): React.JSX.Element {
+export function ChatShellHeader({
+  title,
+  onClose,
+  shortcuts,
+}: ChatShellHeaderProps): React.JSX.Element {
   // info 主题切换
   const { theme, updateTheme } = useAiSharedThemeContext();
-  const { setThemeMode } = useOpenClawThemeContext();
   const isDark = theme === Theme.Dark;
 
   // info 右侧面板快捷按钮
   const { togglePanel, activePanelId, capabilities } = useRightPanel();
 
+  // info 仅切换 AI 面板局部主题，不再回写全局 OpenClaw 主题
   const handleToggleTheme = () => {
-    const nextGlobalTheme = isDark ? 'light' : 'dark';
     updateTheme();
-    setThemeMode(nextGlobalTheme);
   };
 
   return (

@@ -67,6 +67,12 @@ export interface AISessionMessageResponse {
   createdAt: number;
   // info 消息状态
   status: string;
+  // info 父消息 ID（消息树分支构建）
+  parentId?: string | null;
+  // info 兄弟分组 ID（多模型并行/分支识别）
+  siblingsGroupId?: string | null;
+  // info 模型 ID（节点标签显示）
+  modelId?: string | null;
   // info Token 用量
   tokenUsage?: unknown;
 }
@@ -101,6 +107,9 @@ export async function getSession(
             parts: m.parts,
             createdAt: m.createdAt,
             status: m.status,
+            parentId: m.parentId ?? null,
+            siblingsGroupId: m.siblingsGroupId ?? null,
+            modelId: m.modelId ?? null,
             tokenUsage: m.tokenUsage,
           }))
         : null,

@@ -2,6 +2,7 @@
 // info 负责将 Agent 配置转换为 SDK session settings 对象
 
 import { type Options } from '@anthropic-ai/claude-agent-sdk';
+import { createRequire } from 'module';
 import { type McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { realpathSync, existsSync, statSync, readdirSync } from 'fs';
 import path from 'path';
@@ -26,72 +27,67 @@ const logger = aiLogger;
 // info Anthropic 原生协议提供者标识（支持 Anthropic Messages API 直连）
 const ANTHROPIC_NATIVE_PROTOCOLS = ['anthropic'];
 
-// info 平台二进制扩展名映射
-const PLATFORM_BINARY_EXTENSION = process.platform === 'win32' ? '.exe' : '';
+// info 平台二进制扩展名映射（已内联到 resolveClaudeExecutablePath）
 
-// info Linux 平台 musl 优先包名后缀
-const LINUX_MUSL_SUFFIX = '-musl';
+// info 将 asar 包内路径转换为 asar.unpacked 磁盘路径
+// info 开发模式直接返回原路径，打包后当路径在 app.asar 内时替换为 app.asar.unpacked
+function toAsarUnpackedPath(filePath: string): string {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { app: electronApp } = require('electron');
+    if (!electronApp || !electronApp.isPackaged) return filePath;
+    const appPath = electronApp.getAppPath();
+    if (!appPath.endsWith('.asar')) return filePath;
+    const unpackedAppPath = appPath.replace(/\.asar$/, '.asar.unpacked');
+    if (filePath === appPath) return unpackedAppPath;
+    const sep = path.sep;
+    const appPathPrefix = `${appPath}${sep}`;
+    if (!filePath.startsWith(appPathPrefix)) return filePath;
+    return path.join(unpackedAppPath, path.relative(appPath, filePath));
+  } catch {
+    return filePath;
+  }
+}
 
 // info 根据进程平台 + 架构解析 Claude Code 可执行文件路径
-// info 遍历 optionalDependencies 中安装的平台二进制包，返回磁盘路径
+// info 使用 SDK 主包的 createRequire 定位平台特定二进制包
+// info asar 打包后路径自动转换为 app.asar.unpacked 磁盘路径
 // info Linux 优先尝试 musl 变体（适配 Alpine 等轻量发行版）
-export function resolveClaudeExecutablePath(): string | undefined {
-  // info 构建候选包名列表
-  const candidates = buildPlatformPackageCandidates();
+export function resolveClaudeExecutablePath(): string {
+  // info 从 SDK 主包创建 require 解析器，确保路径解析正确
+  const sdkRequire = createRequire(
+    require.resolve('@anthropic-ai/claude-agent-sdk'),
+  );
+  const extension = process.platform === 'win32' ? '.exe' : '';
 
-  for (const packageName of candidates) {
+  // info 构建候选包名列表
+  const nativePackages =
+    process.platform === 'linux'
+      ? [
+          `@anthropic-ai/claude-agent-sdk-linux-${process.arch}-musl`,
+          `@anthropic-ai/claude-agent-sdk-linux-${process.arch}`,
+        ]
+      : [`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`];
+
+  for (const packageName of nativePackages) {
     try {
-      // info 尝试解析包内 claude 可执行文件路径
-      const binaryPath = resolveBinaryFromPackage(packageName);
-      if (binaryPath) {
-        logger.info(
-          `[ClaudeCodeSettings] 解析到平台二进制: ${packageName} → ${binaryPath}`,
-        );
-        return binaryPath;
-      }
+      // info 使用 SDK 的 require.resolve 解析平台二进制路径
+      const binaryPath = sdkRequire.resolve(
+        `${packageName}/claude${extension}`,
+      );
+      const asarPath = toAsarUnpackedPath(binaryPath);
+      logger.info(
+        `[ClaudeCodeSettings] 解析到平台二进制: ${packageName} → ${asarPath}`,
+      );
+      return asarPath;
     } catch {
-      // info 包未安装，继续尝试下一个候选
+      // info 可选原生包因平台而异，继续尝试下一个候选包
     }
   }
 
-  // info 所有平台包都未找到，回退到 undefined（由 SDK 自行解析）
-  logger.warn('[ClaudeCodeSettings] 未找到平台原生二进制，回退到 SDK 内置解析');
-  return undefined;
-}
-
-// info 构建当前平台的候选二进制包名列表
-function buildPlatformPackageCandidates(): string[] {
-  const { platform, arch } = process;
-
-  // info Linux 需要同时尝试 musl 和 glibc 两种变体
-  if (platform === 'linux') {
-    return [
-      `@anthropic-ai/claude-agent-sdk-linux-${arch}${LINUX_MUSL_SUFFIX}`,
-      `@anthropic-ai/claude-agent-sdk-linux-${arch}`,
-    ];
-  }
-
-  // info macOS 和 Windows 直接使用 platform-arch 格式
-  return [`@anthropic-ai/claude-agent-sdk-${platform}-${arch}`];
-}
-
-// info 从 npm 包中解析 claude 可执行文件路径
-// info 支持 asar 解包路径转换（Electron 打包场景）
-function resolveBinaryFromPackage(packageName: string): string | undefined {
-  try {
-    // info 使用 require.resolve 定位包目录
-    const packageJsonPath = require.resolve(`${packageName}/package.json`);
-    // info 推导包根目录
-    const packageDir = packageJsonPath.replace(/package\.json$/, '');
-    // info 拼接可执行文件路径
-    const binaryPath = `${packageDir}claude${PLATFORM_BINARY_EXTENSION}`;
-
-    // info 检查 asar 解包路径（Electron 打包后二进制在 app.asar.unpacked 中）
-    const unpackedPath = binaryPath.replace('app.asar', 'app.asar.unpacked');
-    return unpackedPath;
-  } catch {
-    return undefined;
-  }
+  throw new Error(
+    `Claude Code 原生二进制未找到 (${process.platform}-${process.arch})。请重新安装 @anthropic-ai/claude-agent-sdk 及其可选依赖。`,
+  );
 }
 
 // info 判断模型提供者是否支持 Anthropic 原生 Messages API 协议
@@ -882,7 +878,9 @@ export function assertSystemWorkspacePath(cwd: string, reason: string): void {
     }
     // info 检查解析后的真实路径是否存在
     if (!existsSync(resolvedPath)) {
-      throw new Error('工作目录无效: ' + resolvedPath + '（原因: ' + reason + '）');
+      throw new Error(
+        '工作目录无效: ' + resolvedPath + '（原因: ' + reason + '）',
+      );
     }
     // info 检查是否为目录
     const stat = statSync(resolvedPath);
@@ -935,7 +933,11 @@ export async function discoverPlugins(cwd: string): Promise<string[]> {
       if (entry.isDirectory()) {
         // info 检测标准 Claude Code 插件 manifest 文件
         // info 标准 manifest 路径: <plugin>/.claude-plugin/plugin.json
-        const manifestPath = path.join(fullPath, '.claude-plugin', 'plugin.json');
+        const manifestPath = path.join(
+          fullPath,
+          '.claude-plugin',
+          'plugin.json',
+        );
         if (fs.existsSync(manifestPath)) {
           plugins.push(fullPath);
           logger.info('[settingsBuilder] 发现插件', {
@@ -1047,6 +1049,8 @@ interface McpWarmupResult {
   completed: boolean;
   // info 仍需 reconcile 的服务器 ID 列表
   pendingServerIds: string[];
+  // info 清理后台定时器（测试环境使用，防止 Jest 退出时定时器泄漏）
+  cleanup?: () => void;
 }
 
 // info 单个服务器的预热探测结果
@@ -1070,8 +1074,7 @@ interface McpCatalogServiceLike {
 async function loadMcpCatalogService(): Promise<McpCatalogServiceLike | null> {
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const mcpModule: any =
-      await import('../../../nodeServer/store/ai/mcp');
+    const mcpModule: any = await import('../../../nodeServer/store/ai/mcp');
     const McpCatalogService = mcpModule?.McpCatalogService;
     if (McpCatalogService?.warmCacheForServer) {
       return McpCatalogService as McpCatalogServiceLike;
@@ -1290,13 +1293,21 @@ export async function warmAgentMcpToolCaches(
   });
 
   // info 超时控制：超时视为本轮未完全完成，触发后台 reconcile
+  let timeoutTimer: NodeJS.Timeout | undefined;
   const timeoutPromise = new Promise<McpServerWarmupProbe[]>((resolve) => {
-    setTimeout(() => {
+    timeoutTimer = setTimeout(() => {
+      timeoutTimer = undefined;
       resolve([]);
     }, timeoutMs);
   });
 
   const raceResults = await Promise.race([warmupAll, timeoutPromise]);
+
+  // info 清理超时定时器（warmupAll 先完成时 timeoutTimer 仍在运行）
+  if (timeoutTimer !== undefined) {
+    clearTimeout(timeoutTimer);
+    timeoutTimer = undefined;
+  }
 
   const elapsed = Date.now() - startTime;
 
@@ -1310,12 +1321,19 @@ export async function warmAgentMcpToolCaches(
     });
     // info 即使初始完成但有未就绪的，继续后台 reconcile 保证最终一致
     if (pending.length > 0) {
-      scheduleMcpCacheReconcile(pending, {
+      const reconcileTimer = scheduleMcpCacheReconcile(pending, {
         ...options?.reconcile,
         isCacheReady: options?.isCacheReady,
         // info 初始完成分支：缓存已收敛时链式刷新策略与元数据
         onReconcileSettled: options?.onReconcile,
       });
+      return {
+        completed: true,
+        pendingServerIds: pending,
+        cleanup: reconcileTimer
+          ? () => clearTimeout(reconcileTimer)
+          : undefined,
+      };
     }
     return { completed: true, pendingServerIds: pending };
   }
@@ -1327,7 +1345,7 @@ export async function warmAgentMcpToolCaches(
     serverCount: activeIds.length,
   });
 
-  scheduleMcpCacheReconcile(activeIds, {
+  const reconcileTimer = scheduleMcpCacheReconcile(activeIds, {
     ...options?.reconcile,
     isCacheReady: options?.isCacheReady,
     // info 超时分支：链式刷新 toolPolicySnapshot 与 mcpToolMetadata
@@ -1335,7 +1353,11 @@ export async function warmAgentMcpToolCaches(
     onReconcileSettled: options?.onReconcile,
   });
 
-  return { completed: false, pendingServerIds: activeIds };
+  return {
+    completed: false,
+    pendingServerIds: activeIds,
+    cleanup: reconcileTimer ? () => clearTimeout(reconcileTimer) : undefined,
+  };
 }
 
 // info 调整 MCP 允许的工具列表

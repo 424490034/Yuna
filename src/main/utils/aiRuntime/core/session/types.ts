@@ -152,6 +152,8 @@ export interface PersistentMessage {
   parts?: PersistentMessagePart[];
   // info 消息状态
   status: MessageStatus;
+  // info 模型 ID（生成此消息的模型标识，用于流图节点标签显示）
+  modelId?: string;
   // info 消息 schema 版本（用于迁移：旧消息无此字段 → 生成单一 TextPart）
   schemaVersion?: number;
   // info 创建时间戳

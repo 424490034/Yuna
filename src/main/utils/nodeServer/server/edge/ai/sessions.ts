@@ -22,8 +22,19 @@ export interface EdgeSessionRequest {
 export interface EdgeSessionResponse {
   // info 会话元数据
   meta: SessionMeta | null;
-  // info 消息列表
-  messages: Array<{ role: string; content: string }> | null;
+  // info 消息列表（含完整 parts/id/metadata）
+  messages: Array<{
+    id: string;
+    role: string;
+    content: string;
+    parts?: unknown;
+    createdAt: number;
+    status: string;
+    parentId?: string | null;
+    siblingsGroupId?: string | null;
+    modelId?: string | null;
+    tokenUsage?: unknown;
+  }> | null;
 }
 
 type EdgeSessionsListProps = LogicFuncProps<
@@ -52,18 +63,27 @@ export async function getSession(requestData: EdgeSessionProps) {
   const agent = getEdgeAiAgent();
 
   const meta = await agent.getSessionMeta(body.conversationId);
-  const messages = await agent.getSession(body.conversationId);
+  // info 使用 getSessionMessages 获取完整 PersistentMessage（含 parts/id/parentId/metadata）
+  const messages = await agent.getSessionMessages(body.conversationId);
 
   return {
     data: {
       meta,
       messages: messages
         ? messages.map((m) => ({
+            id: m.id,
             role: m.role,
             content:
               typeof m.content === 'string'
                 ? m.content
                 : JSON.stringify(m.content),
+            parts: m.parts,
+            createdAt: m.createdAt,
+            status: m.status,
+            parentId: m.parentId ?? null,
+            siblingsGroupId: m.siblingsGroupId ?? null,
+            modelId: m.modelId ?? null,
+            tokenUsage: m.tokenUsage,
           }))
         : null,
     },

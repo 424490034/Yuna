@@ -2,6 +2,7 @@
 // info 剥离内部字段，构建纯 SDK Options 对象
 
 import { type Options } from '@anthropic-ai/claude-agent-sdk';
+import { resolveClaudeExecutablePath } from './settingsBuilder';
 import type { UIMessageChunk } from 'ai';
 import { aiLogger } from '../../../logger';
 import { toolApprovalRegistry } from './ToolApprovalRegistry';
@@ -56,6 +57,8 @@ export interface QueryOptionsParams {
   stderr?: (data: string) => void;
   // info 额外设置
   extraOptions?: Partial<Options>;
+  // info Claude Code 可执行文件路径（SDK 需要定位原生二进制）
+  pathToClaudeCodeExecutable?: string;
 }
 
 // info 创建 Claude Agent SDK Query Options
@@ -119,6 +122,32 @@ export function createClaudeCodeQueryOptions(
     options.maxBudgetUsd = maxBudgetUsd;
   }
 
+  // info 设置 Claude Code 可执行文件路径
+  // info 优先使用传入路径，未传入时调用 resolveClaudeExecutablePath 自动解析
+  let claudeExecutablePath: string | undefined;
+  if (params.pathToClaudeCodeExecutable) {
+    claudeExecutablePath = params.pathToClaudeCodeExecutable;
+  } else {
+    try {
+      claudeExecutablePath = resolveClaudeExecutablePath();
+    } catch (err) {
+      logger.warn(
+        '[ClaudeCodeQueryOptions] 解析 Claude Code 二进制路径失败',
+        err,
+      );
+    }
+  }
+  if (claudeExecutablePath) {
+    options.pathToClaudeCodeExecutable = claudeExecutablePath;
+    logger.info('[ClaudeCodeQueryOptions] 已设置 pathToClaudeCodeExecutable', {
+      path: claudeExecutablePath,
+    });
+  } else {
+    logger.warn(
+      '[ClaudeCodeQueryOptions] 未找到 Claude Code 可执行文件，SDK 将使用内置回退',
+    );
+  }
+
   // info 允许的工具列表
   if (sessionSettings.allowedTools && sessionSettings.allowedTools.length > 0) {
     options.allowedTools = sessionSettings.allowedTools;
@@ -166,13 +195,6 @@ export function createClaudeCodeQueryOptions(
       };
     }
   }
-
-  logger.info('[ClaudeCodeQueryOptions] 已构建 Query Options', {
-    cwd: options.cwd,
-    model: options.model,
-    permissionMode: options.permissionMode,
-    maxTurns: options.maxTurns,
-  });
 
   return options;
 }

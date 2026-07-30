@@ -58,7 +58,9 @@ export const FileSupportTags: React.FC<FileSupportTagsProps> = ({
     <div style={{ maxHeight: 250, overflowY: 'auto', userSelect: 'none' }}>
       <Flex vertical gap={8}>
         {supportGroups.map((group) => {
-          const uid = group.key.startsWith('file-') ? group.key.slice('file-'.length) : '';
+          const uid = group.key.startsWith('file-')
+            ? group.key.slice('file-'.length)
+            : '';
 
           return (
             <Flex
@@ -81,8 +83,15 @@ export const FileSupportTags: React.FC<FileSupportTagsProps> = ({
                 {group.title}
               </Typography.Text>
 
-              <Tooltip placement="topLeft" title="本软件支持以下功能，点击即可快速插入范本，您也可以自行说明用处">
-                <Flex gap={8} wrap="nowrap" style={{ flex: 1, minWidth: 0, overflowX: 'auto' }}>
+              <Tooltip
+                placement="topLeft"
+                title="本软件支持以下功能，点击即可快速插入范本，您也可以自行说明用处"
+              >
+                <Flex
+                  gap={8}
+                  wrap="nowrap"
+                  style={{ flex: 1, minWidth: 0, overflowX: 'auto' }}
+                >
                   {group.tags.map((tag) => (
                     <Tag
                       key={`${group.key}-${tag.key}`}

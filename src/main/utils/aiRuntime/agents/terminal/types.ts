@@ -17,6 +17,10 @@ export interface TerminalChatParams extends FeatureChatParams {
   mode?: 'resident' | 'claude' | 'opencode';
   // info F38 子智能体标识（非空时直接执行该子智能体，不走主 Agent 编排）
   agentId?: string;
+  // info P1: Plan 模式专用 — 计划模型 ID（映射到 ANTHROPIC_DEFAULT_SONNET_MODEL）
+  planModelId?: string;
+  // info P1: Plan 模式专用 — 小模型 ID（映射到 ANTHROPIC_DEFAULT_HAIKU_MODEL）
+  smallModelId?: string;
 }
 
 // info 历史消息项（支持可选附件，用于多模态上下文重建）

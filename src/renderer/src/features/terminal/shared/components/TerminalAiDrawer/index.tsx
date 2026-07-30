@@ -7,6 +7,8 @@ import {
   UnifiedAiChatPanel,
   type FeatureSlots,
 } from '../../../../../components/ai/shared/UnifiedAiChatPanel';
+import { AiSharedThemeProvider } from '../../../../../components/ai/shared/providers/AiSharedThemeProvider';
+import { XProviderWrapper } from '../../../../../components/ai/shared/providers/XProviderWrapper';
 import { useModelSelection } from '../../../../openclaw/hooks/useModelSelection';
 import {
   DrawerWrapper,
@@ -227,29 +229,33 @@ export function TerminalAiDrawer(props: TerminalAiDrawerProps): JSX.Element {
           <span className="resize-grip" />
         </DrawerResizeHandle>
         <DrawerContent>
-          <UnifiedAiChatPanel
-            featureType="terminal"
-            featureSlots={featureSlots}
-            chat={chat}
-            conversationSessions={conversationSessions}
-            customSendMessage={customSendMessage}
-            title={terminalTitle ? `${terminalTitle} AI 助手` : '终端 AI 助手'}
-            welcomeTitle={
-              terminalTitle ? `${terminalTitle} AI 助手` : '终端 AI 助手'
-            }
-            welcomeDescription="点击下方快捷操作，或直接输入问题开始对话"
-            promptGroups={[
-              {
-                items: TERMINAL_PROMPT_ITEMS as unknown as never,
-                className: 'terminal-ai-prompt',
-              },
-            ]}
-            modelMenuItems={modelMenuItems}
-            selectedModelId={selectedModelId}
-            isVisionModel={isVisionModel}
-            onModelChange={handleModelChange}
-            onClose={onClose}
-          />
+          <AiSharedThemeProvider>
+            <XProviderWrapper>
+              <UnifiedAiChatPanel
+                featureType="terminal"
+                featureSlots={featureSlots}
+                chat={chat}
+                conversationSessions={conversationSessions}
+                customSendMessage={customSendMessage}
+                title={terminalTitle ? `${terminalTitle} AI 助手` : '终端 AI 助手'}
+                welcomeTitle={
+                  terminalTitle ? `${terminalTitle} AI 助手` : '终端 AI 助手'
+                }
+                welcomeDescription="点击下方快捷操作，或直接输入问题开始对话"
+                promptGroups={[
+                  {
+                    items: TERMINAL_PROMPT_ITEMS as unknown as never,
+                    className: 'terminal-ai-prompt',
+                  },
+                ]}
+                modelMenuItems={modelMenuItems}
+                selectedModelId={selectedModelId}
+                isVisionModel={isVisionModel}
+                onModelChange={handleModelChange}
+                onClose={onClose}
+              />
+            </XProviderWrapper>
+          </AiSharedThemeProvider>
         </DrawerContent>
       </DrawerErrorBoundary>
     </DrawerWrapper>

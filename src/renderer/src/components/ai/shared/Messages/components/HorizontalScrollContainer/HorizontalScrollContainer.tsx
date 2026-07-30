@@ -37,9 +37,9 @@ const ScrollButton = styled.button`
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  border: 1px solid hsl(var(--border));
-  background: hsl(var(--card));
-  color: hsl(var(--muted-foreground));
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted-foreground);
   cursor: pointer;
   opacity: 0;
   transition: opacity 0.2s;
@@ -48,8 +48,8 @@ const ScrollButton = styled.button`
   font-size: 12px;
 
   &:hover {
-    background: hsl(var(--muted));
-    color: hsl(var(--foreground));
+    background: var(--muted);
+    color: var(--foreground);
   }
 `;
 

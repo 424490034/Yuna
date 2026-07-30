@@ -3,8 +3,8 @@
 import React, { createContext, useContext, useState, useCallback, useMemo, type ReactNode } from 'react';
 import type { RightPanelCapability, RightPanelContextValue } from './rightPanelTypes';
 
-// info Context 定义
-const RightPanelContext = createContext<RightPanelContextValue | null>(null);
+// info Context 定义（导出供 ChatShell 直接读取 open 状态，避免状态脱节）
+export const RightPanelContext = createContext<RightPanelContextValue | null>(null);
 
 // info Hook — 获取 RightPanel 上下文
 export const useRightPanel = (): RightPanelContextValue => {

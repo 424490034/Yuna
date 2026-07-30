@@ -10,6 +10,8 @@ import {
   type FeatureSlots,
 } from '../../../../components/ai/shared/UnifiedAiChatPanel';
 import type { UseAiChatResult } from '../../../../components/ai/shared/hooks/useAiChat';
+import { AiSharedThemeProvider } from '../../../../components/ai/shared/providers/AiSharedThemeProvider';
+import { XProviderWrapper } from '../../../../components/ai/shared/providers/XProviderWrapper';
 
 import {
   SidebarWrapper,
@@ -166,29 +168,33 @@ export function AiSidebar(props: AiSidebarProps): JSX.Element {
 
   return (
     <SidebarWrapper className={className}>
-      <UnifiedAiChatPanel
-        featureType="edge"
-        featureSlots={featureSlots}
-        chat={chat}
-        conversationSessions={conversationSessions}
-        customSendMessage={customSendMessage}
-        title={title ?? 'Edge AI 助手'}
-        welcomeTitle="Edge AI 助手"
-        welcomeDescription="点击下方快捷操作，或直接输入问题开始对话"
-        promptGroups={[
-          { items: [EDGE_QUICK_ACTIONS], subItemBackground: 'transparent' },
-          {
-            items: [EDGE_FEATURE_GUIDE],
-            subItemBackground: 'var(--edge-white-alpha-06)',
-          },
-        ]}
-        modelMenuItems={modelMenuItems}
-        selectedModelId={selectedModelId}
-        isVisionModel={isVisionModel}
-        onModelChange={handleModelChange}
-        onClose={onClose}
-        showPermissionModeToggle={false}
-      />
+      <AiSharedThemeProvider>
+        <XProviderWrapper>
+          <UnifiedAiChatPanel
+            featureType="edge"
+            featureSlots={featureSlots}
+            chat={chat}
+            conversationSessions={conversationSessions}
+            customSendMessage={customSendMessage}
+            title={title ?? 'Edge AI 助手'}
+            welcomeTitle="Edge AI 助手"
+            welcomeDescription="点击下方快捷操作，或直接输入问题开始对话"
+            promptGroups={[
+              { items: [EDGE_QUICK_ACTIONS], subItemBackground: 'transparent' },
+              {
+                items: [EDGE_FEATURE_GUIDE],
+                subItemBackground: 'var(--edge-white-alpha-06)',
+              },
+            ]}
+            modelMenuItems={modelMenuItems}
+            selectedModelId={selectedModelId}
+            isVisionModel={isVisionModel}
+            onModelChange={handleModelChange}
+            onClose={onClose}
+            showPermissionModeToggle={false}
+          />
+        </XProviderWrapper>
+      </AiSharedThemeProvider>
     </SidebarWrapper>
   );
 }

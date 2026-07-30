@@ -5,14 +5,21 @@
 
 import type { UIMessageChunk } from 'ai';
 import { aiLogger } from '../../../logger';
-import { buildClaudeCodeSessionSettings, deriveRouteFacts, type SessionSettingsParams } from './settingsBuilder';
-import { createClaudeCodeQueryOptions, type StreamEventCallbacks } from './queryOptions';
+import {
+  buildClaudeCodeSessionSettings,
+  type SessionSettingsParams,
+} from './settingsBuilder';
+import {
+  createClaudeCodeQueryOptions,
+  type StreamEventCallbacks,
+} from './queryOptions';
 import { ClaudeCodeRuntimeDriver } from './ClaudeCodeRuntimeDriver';
 
 const logger = aiLogger;
 
 // info Claude Code Agent 会话状态
-export type ClaudeCodeSessionState = 'idle' | 'active' | 'connected' | 'disconnected';
+export type ClaudeCodeSessionState =
+  'idle' | 'active' | 'connected' | 'disconnected';
 
 // info Claude Code Agent 流式对话参数
 export interface ClaudeCodeChatParams {
@@ -96,14 +103,25 @@ export class ClaudeCodeAgent {
   private state: ClaudeCodeSessionState = 'idle';
 
   constructor(sessionId?: string) {
-    this.sessionId = sessionId ?? `claude_code_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    this.sessionId =
+      sessionId ??
+      `claude_code_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   }
 
   // info 流式对话
   // info 接收 { userMessage, systemPrompt, sessionSettings, override, abortSignal, reuseSession } 参数
   // info 返回 { streamResult, collectResult, sessionId, resumeToken }
-  async streamChat(params: ClaudeCodeChatParams): Promise<ClaudeCodeChatResult> {
-    const { userMessage, systemPrompt, sessionSettings, override, abortSignal, reuseSession } = params;
+  async streamChat(
+    params: ClaudeCodeChatParams,
+  ): Promise<ClaudeCodeChatResult> {
+    const {
+      userMessage,
+      systemPrompt,
+      sessionSettings,
+      override,
+      abortSignal,
+      reuseSession,
+    } = params;
 
     // info 1. 检查是否可复用现有会话
     if (reuseSession && this.driver && this.state === 'connected') {
@@ -128,23 +146,14 @@ export class ClaudeCodeAgent {
     }
 
     // info 3. 构建会话设置
-    const routeFacts = deriveRouteFacts({
-      baseUrl: override?.baseUrl,
-      apiKey: override?.apiKey,
-      model: override?.model,
-    });
+    // info 直接使用 sessionSettings 中已构建好的 routeFacts（调用方已传入正确 protocol）
+    // info 避免重新推导导致 protocol 参数丢失
+    const routeFacts = sessionSettings.routeFacts;
 
     const settings = await buildClaudeCodeSessionSettings({
       ...sessionSettings,
       routeFacts,
       systemPrompt,
-    });
-
-    logger.info('[ClaudeCodeAgent] 会话设置已构建', {
-      sessionId: this.sessionId,
-      cwd: settings.cwd,
-      model: settings.model ?? routeFacts.model,
-      permissionMode: settings.permissionMode,
     });
 
     // info 4. 创建流式结果通道
@@ -204,37 +213,45 @@ export class ClaudeCodeAgent {
 
     // info 7. 启动异步查询（不阻塞）
     this.state = 'active';
-    this.runDriverLoop(sdkOptions).then(() => {
-      // info 驱动循环完成后更新状态
-      this.state = 'connected';
-      // info 尝试从驱动获取 resume token
-      resumeToken = this.driver?.getResumeToken();
-      if (resumeToken) {
-        this.currentResumeToken = resumeToken;
-        // info 更新会话池
-        sessionPool.set(this.sessionId, {
-          driver: this.driver!,
-          resumeToken,
-          lastActiveAt: Date.now(),
-        });
-      }
-    }).catch((error) => {
-      logger.error('[ClaudeCodeAgent] 驱动循环异常', { error });
-      this.state = 'disconnected';
-      callbacks.onError?.(error instanceof Error ? error : new Error(String(error)));
-    });
+    this.runDriverLoop(sdkOptions, userMessage)
+      .then(() => {
+        // info 驱动循环完成后更新状态
+        this.state = 'connected';
+        // info 尝试从驱动获取 resume token
+        resumeToken = this.driver?.getResumeToken();
+        if (resumeToken) {
+          this.currentResumeToken = resumeToken;
+          // info 更新会话池
+          sessionPool.set(this.sessionId, {
+            driver: this.driver!,
+            resumeToken,
+            lastActiveAt: Date.now(),
+          });
+        }
+      })
+      .catch((error) => {
+        logger.error('[ClaudeCodeAgent] 驱动循环异常', { error });
+        this.state = 'disconnected';
+        callbacks.onError?.(
+          error instanceof Error ? error : new Error(String(error)),
+        );
+      });
 
     // info 8. 返回流式结果和收集函数
     return {
       streamResult: readable,
       collectResult: async () => {
-        await readable.pipeTo(new WritableStream({
-          write() {
-            // 消费所有块
-          },
-        })).catch(() => {
-          // 流可能已关闭
-        });
+        await readable
+          .pipeTo(
+            new WritableStream({
+              write() {
+                // 消费所有块
+              },
+            }),
+          )
+          .catch(() => {
+            // 流可能已关闭
+          });
 
         let text = '';
         let finishReason = 'stop';
@@ -245,7 +262,8 @@ export class ClaudeCodeAgent {
           } else if (chunk.type === 'error') {
             finishReason = 'error';
           } else if (chunk.type === 'finish') {
-            finishReason = (chunk as { finishReason?: string }).finishReason ?? 'stop';
+            finishReason =
+              (chunk as { finishReason?: string }).finishReason ?? 'stop';
           }
         }
 
@@ -306,7 +324,9 @@ export class ClaudeCodeAgent {
     return {
       streamResult: readable,
       collectResult: async () => {
-        await readable.pipeTo(new WritableStream({ write() {} })).catch(() => {});
+        await readable
+          .pipeTo(new WritableStream({ write() {} }))
+          .catch(() => {});
         let text = '';
         for (const chunk of collectedChunks) {
           if (chunk.type === 'text-delta') {
@@ -321,9 +341,21 @@ export class ClaudeCodeAgent {
   }
 
   // info 后台运行驱动循环
-  private async runDriverLoop(sdkOptions: Parameters<ClaudeCodeRuntimeDriver['connect']>[0]): Promise<void> {
+  private async runDriverLoop(
+    sdkOptions: Parameters<ClaudeCodeRuntimeDriver['connect']>[0],
+    userMessage?: string,
+  ): Promise<void> {
     try {
       await this.driver!.connect(sdkOptions);
+
+      // info 将初始用户消息推送到 SDK 输入队列（sdkInputQueue），让 SDK query() 开始消费
+      if (userMessage) {
+        await this.driver!.send({
+          message: userMessage,
+          systemReminder: false,
+        });
+      }
+
       await this.driver!.runQueryLoop();
     } catch (error) {
       logger.error('[ClaudeCodeAgent] 驱动循环失败', { error });

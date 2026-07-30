@@ -1,187 +1,148 @@
-// info buildFlowGraph — 从消息列表构建流图数据
-// info 将消息的 parentId、siblingsGroupId、tool-call/tool-result 关系转为有向图
+// info buildFlowGraph - 从消息列表构建流图数据
+// info 对齐 cherry-studio：activePath 回溯、分支三态、统计信息、context boundary 检测
 
-import type { FlowGraphData, FlowNode, FlowEdge } from './Flow.types';
+import type { FlowGraphData, EdgeState } from './Flow.types';
 import type { YuanUIMessage } from '../../../types/message';
 
-/** 构建消息标识 */
-function messageLabel(msg: YuanUIMessage): string {
-  switch (msg.role) {
+/** 从消息内容提取预览文本（最多 160 字符） */
+function extractPreview(msg: YuanUIMessage): string {
+  const textParts = msg.parts.filter((p) => p.type === 'text');
+  const text = textParts.map((p) => ('text' in p ? p.text : '')).join('');
+  if (text) return text.length > 160 ? `${text.slice(0, 160)}…` : text;
+
+  // info 无文本时尝试工具调用名称
+  const toolParts = msg.parts.filter((p) => p.type === 'tool-call');
+  if (toolParts.length > 0) {
+    const name = ('toolName' in toolParts[0] ? toolParts[0].toolName : '') || '工具调用';
+    return `[${name}]`;
+  }
+
+  return msg.content?.slice(0, 160) || '';
+}
+
+/** 从模型 ID 提取短标签（按 / 和 : 分割取最后一段） */
+function getModelShortLabel(modelId?: string): string | undefined {
+  if (!modelId) return undefined;
+  // info 先按 / 分割取最后一段，再按 : 分割取最后一段
+  // info 例如 "openai/gpt-4:latest" -> "gpt-4" -> "latest"
+  const parts = modelId.split('/').at(-1)?.split(':').at(-1);
+  return parts || undefined;
+}
+
+/** 推断节点状态 */
+function inferStatus(msg: YuanUIMessage): 'success' | 'error' | 'streaming' | 'pending' {
+  const status = msg.metadata?.status as string | undefined;
+  if (status === 'error') return 'error';
+  if (status === 'running' || status === 'streaming') return 'streaming';
+  if (status === 'pending') return 'pending';
+  return 'success';
+}
+
+/** 映射消息角色 */
+function mapRole(role: string): 'user' | 'assistant' | 'system' | 'tool' {
+  switch (role) {
     case 'user':
-      return '用户';
+      return 'user';
     case 'assistant':
-      return '助手';
+      return 'assistant';
     case 'system':
-      return '系统';
+      return 'system';
     default:
-      return msg.role;
+      return 'tool';
   }
 }
 
-/** 获取消息摘要（截取前 30 字符） */
-function messageSummary(msg: YuanUIMessage): string {
-  const text = msg.content || '';
-  return text.length > 30 ? `${text.slice(0, 30)}…` : text;
-}
-
-/** 消息角色对应的图标颜色 */
-function roleStatus(msg: YuanUIMessage): 'success' | 'error' | undefined {
-  if (msg.metadata?.status === 'error') return 'error';
-  if (msg.metadata?.status === 'success' || msg.role === 'user') return 'success';
-  return undefined;
+/** 检测消息是否为上下文边界（包含 clear-context 标记或元数据） */
+function isContextBoundaryMessage(msg: YuanUIMessage): boolean {
+  // info 检查 metadata 中的 contextBoundary 标记（运行时检查，metadata 可扩展）
+  if ((msg.metadata as Record<string, unknown>)?.contextBoundary) return true;
+  // info 检查 parts 中是否有 clear-context 类型（运行时检查，类型可能扩展）
+  return msg.parts.some(
+    (p) => (p.type as string) === 'data-clear-context' || (p.type as string) === 'clear-context',
+  );
 }
 
 /**
  * 从消息列表构建流图数据
- * 遍历消息，建立 parent-child 关系链和 tool-call→tool-result 连接
+ * 遍历消息，建立 parent->child 边，计算 activePath（最后一条消息回溯到根）
+ * @param messages 消息列表
+ * @param activeNodeId 外部传入的活跃节点 ID（可选，优先于自动选择）
  */
-export function buildFlowGraph(messages: YuanUIMessage[]): FlowGraphData {
-  const nodes: FlowNode[] = [];
-  const edges: FlowEdge[] = [];
-  const messageMap = new Map(messages.map((m) => [m.id, m]));
+export function buildFlowGraph(messages: YuanUIMessage[], activeNodeId?: string): FlowGraphData {
+  const limited = messages.slice(-200);
+  const messageMap = new Map(limited.map((m) => [m.id, m]));
 
-  // info 1. 为每条消息创建节点
-  for (const msg of messages) {
-    const node: FlowNode = {
-      id: msg.id,
-      type: 'message',
-      label: messageLabel(msg),
-      subtitle: messageSummary(msg),
-      messageId: msg.id,
-      depth: 0,
-      status: roleStatus(msg),
-    };
-    nodes.push(node);
+  // info 1. 构建 parent->children 映射
+  const childrenMap = new Map<string, string[]>();
+  const parentMap = new Map<string, string>();
 
-    // info 2. 处理 parentId 关系（分支）
-    if (msg.metadata?.parentId) {
-      const parentId = msg.metadata.parentId;
-      if (messageMap.has(parentId)) {
-        edges.push({
-          sourceId: parentId,
-          targetId: msg.id,
-          type: 'parent',
-        });
+  for (const msg of limited) {
+    const parentId = msg.metadata?.parentId;
+    if (parentId && messageMap.has(parentId)) {
+      parentMap.set(msg.id, parentId);
+      if (!childrenMap.has(parentId)) {
+        childrenMap.set(parentId, []);
       }
-    }
-
-    // info 3. 处理 siblingsGroupId（多模型对比 → 视为分支）
-    // siblingsGroupId 会在下面统一处理
-
-    // info 4. 处理 tool-call → tool-result 关系
-    for (const part of msg.parts) {
-      if (part.type === 'tool-call') {
-        const toolNode: FlowNode = {
-          id: `tool-${part.toolCallId}`,
-          type: 'tool-call',
-          label: part.toolName || '工具调用',
-          subtitle: '',
-          messageId: msg.id,
-          depth: 0,
-          status: 'running',
-        };
-        nodes.push(toolNode);
-
-        edges.push({
-          sourceId: msg.id,
-          targetId: toolNode.id,
-          type: 'tool-call',
-        });
-      }
-
-      if (part.type === 'tool-result') {
-        const resultNode: FlowNode = {
-          id: `result-${part.id}`,
-          type: 'tool-result',
-          label: part.toolName || '工具结果',
-          subtitle: part.result.length > 30 ? `${part.result.slice(0, 30)}…` : part.result,
-          messageId: msg.id,
-          depth: 0,
-          status: 'success',
-        };
-        nodes.push(resultNode);
-
-        // info 关联到对应的 tool-call
-        const toolNodeId = `tool-${part.toolCallId}`;
-        const hasToolCall = nodes.some((n) => n.id === toolNodeId);
-        if (hasToolCall) {
-          edges.push({
-            sourceId: toolNodeId,
-            targetId: resultNode.id,
-            type: 'tool-call',
-          });
-        } else {
-          edges.push({
-            sourceId: msg.id,
-            targetId: resultNode.id,
-            type: 'tool-call',
-          });
-        }
-      }
+      childrenMap.get(parentId)!.push(msg.id);
     }
   }
 
-  // info 5. 处理 siblingsGroupId — 同组消息视为分支
-  const siblingsMap = new Map<number, string[]>();
-  for (const msg of messages) {
-    if (msg.metadata?.siblingsGroupId !== undefined) {
-      const groupId = msg.metadata.siblingsGroupId;
-      if (!siblingsMap.has(groupId)) {
-        siblingsMap.set(groupId, []);
-      }
-      siblingsMap.get(groupId)!.push(msg.id);
+  // info 2. 计算 activePath - 优先用外部传入的 activeNodeId，否则取最后一条非 system 消息
+  let activeSourceId: string | undefined = activeNodeId;
+  if (!activeSourceId) {
+    const lastMessage = [...limited].reverse().find((m) => m.role !== 'system');
+    activeSourceId = lastMessage?.id;
+  }
+
+  const activePath = new Set<string>();
+  if (activeSourceId) {
+    let current: string | undefined = activeSourceId;
+    while (current) {
+      activePath.add(current);
+      current = parentMap.get(current);
     }
   }
 
-  for (const [, msgIds] of siblingsMap) {
-    if (msgIds.length > 1) {
-      // info 找到该组上一个消息作为源
-      const firstMsg = messageMap.get(msgIds[0]);
-      if (firstMsg && firstMsg.metadata?.parentId) {
-        const parentMsg = messageMap.get(firstMsg.metadata.parentId);
-        if (parentMsg) {
-          for (const msgId of msgIds) {
-            edges.push({
-              sourceId: parentMsg.id,
-              targetId: msgId,
-              type: 'branch',
-              label: '分支',
-            });
-          }
-        }
+  // info 3. 构建边列表 + 判断边的状态
+  const edges: Array<{ source: string; target: string; state: EdgeState }> = [];
+  let branchCount = 0;
+
+  for (const [parentId, childIds] of childrenMap) {
+    if (childIds.length > 1) {
+      branchCount += childIds.length - 1;
+    }
+
+    for (const childId of childIds) {
+      const parentActive = activePath.has(parentId);
+      const childActive = activePath.has(childId);
+
+      let state: EdgeState = 'default';
+      if (parentActive && childActive) {
+        state = 'active';
+      } else if (parentActive && !childActive) {
+        state = 'sibling';
+      } else {
+        state = 'inactive';
       }
+
+      edges.push({ source: parentId, target: childId, state });
     }
   }
 
-  // info 6. 计算深度（从根节点开始 BFS）
-  const rootIds = nodes
-    .filter((n) => n.type === 'message')
-    .filter((n) => {
-      const msg = messageMap.get(n.id);
-      return !msg?.metadata?.parentId;
-    })
-    .map((n) => n.id);
+  // info 4. 统计信息
+  const stats = {
+    nodeCount: limited.length,
+    branchCount,
+    activePathLength: activePath.size,
+  };
 
-  const visited = new Set<string>();
-  const queue: Array<{ id: string; depth: number }> = rootIds.map((id) => ({ id, depth: 0 }));
-
-  while (queue.length > 0) {
-    const { id, depth } = queue.shift()!;
-    if (visited.has(id)) continue;
-    visited.add(id);
-
-    const node = nodes.find((n) => n.id === id);
-    if (node) {
-      node.depth = depth;
-    }
-
-    // info 查找子节点
-    for (const edge of edges) {
-      if (edge.sourceId === id && !visited.has(edge.targetId)) {
-        queue.push({ id: edge.targetId, depth: depth + 1 });
-      }
-    }
-  }
-
-  return { nodes, edges };
+  return {
+    nodeIds: limited.map((m) => m.id),
+    edges,
+    activePath,
+    stats,
+  };
 }
+
+/** 导出辅助函数供节点组件使用 */
+export { extractPreview, getModelShortLabel, inferStatus, mapRole, isContextBoundaryMessage };

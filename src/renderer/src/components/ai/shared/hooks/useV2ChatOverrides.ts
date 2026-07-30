@@ -45,14 +45,33 @@ interface UseV2ChatOverridesResult {
 export function useV2ChatOverrides(params: UseV2ChatOverridesParams): UseV2ChatOverridesResult {
   const { uiMessages, onSendMessage, onStopGeneration, refresh, topicMessagesCache, localDeleteMessage } = params;
 
-  // info 重新生成：找到目标 assistant 的父 user 消息，重新发送
+  // info 重新生成：找到目标 assistant 消息的上一条 user 消息，
+  // info 移除该 assistant 消息及其后续消息，再重新发送 user 消息内容
   const handleRegenerate = useCallback<V2ChatOverrides['regenerate']>(
     async (messageId) => {
       let target: YuanUIMessage | undefined;
+      let assistantIdx = -1;
+
       if (messageId) {
-        target = uiMessages.find((m) => m.id === messageId);
+        // info 找到目标消息在列表中的位置
+        assistantIdx = uiMessages.findIndex((m) => m.id === messageId);
+        if (assistantIdx === -1) return;
+        const targetMsg = uiMessages[assistantIdx];
+        if (targetMsg.role === 'user') {
+          // info 目标本身就是 user 消息，直接重发
+          target = targetMsg;
+        } else {
+          // info 目标是 assistant 消息，向前查找上一条 user 消息
+          for (let i = assistantIdx - 1; i >= 0; i--) {
+            if (uiMessages[i].role === 'user') {
+              target = uiMessages[i];
+              break;
+            }
+          }
+        }
       } else {
         // info 默认最后一条 user 消息
+        assistantIdx = uiMessages.length - 1;
         for (let i = uiMessages.length - 1; i >= 0; i--) {
           if (uiMessages[i].role === 'user') {
             target = uiMessages[i];
@@ -60,11 +79,35 @@ export function useV2ChatOverrides(params: UseV2ChatOverridesParams): UseV2ChatO
           }
         }
       }
-      if (target?.content) {
-        onSendMessage(target.content);
+
+      if (!target?.content) return;
+
+      // info 移除 assistant 消息及其后续所有消息，再重发 user 消息
+      if (assistantIdx !== -1 && uiMessages[assistantIdx].role === 'assistant') {
+        const idsToRemove = new Set(uiMessages.slice(assistantIdx).map((m) => m.id));
+        if (localDeleteMessage) {
+          // info 本地路径：逐个删除
+          for (const id of idsToRemove) {
+            localDeleteMessage(id);
+          }
+        } else {
+          // info SWR 路径：乐观移除 + API 调用 + 失败回滚
+          await topicMessagesCache.seedOptimisticBranch(
+            (items) => topicMessagesCache.branchWithoutIds(items, idsToRemove),
+          );
+          try {
+            await topicMessagesCache.deleteMessageTrigger(uiMessages[assistantIdx].id);
+            void refresh();
+          } catch (_err) {
+            await topicMessagesCache.rollbackBranch();
+          }
+        }
       }
+
+      // info 重发 user 消息
+      onSendMessage(target.content);
     },
-    [uiMessages, onSendMessage],
+    [uiMessages, onSendMessage, topicMessagesCache, refresh, localDeleteMessage],
   );
 
   // info 重发：与 regenerate 语义相同
