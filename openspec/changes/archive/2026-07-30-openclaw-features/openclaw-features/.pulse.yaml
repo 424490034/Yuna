@@ -22,7 +22,7 @@ verify_result: pass
 verification_report: docs/superpowers/reports/2026-07-30-openclaw-features-verify.md
 branch_status: handled
 created_at: 2026-07-28
-verified_at: null
-archived: false
+verified_at: 2026-07-30
+archived: true
 handoff_context: openspec\changes\openclaw-features\.pulse\handoff\spec-context.json
 handoff_hash: 63152526ff7437ca1d504db870fcb6ab4ec9fd0a33f70722750c7be2edba4911

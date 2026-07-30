@@ -1,3 +1,8 @@
+---
+archived-with: openclaw-features
+status: archived
+---
+
 ## Context
 
 yuan-platform 已完成 ClawX 0.5.1 的 Bug 修复同步（openclaw-bugfix change），现需同步 7 项新增功能。当前平台架构：
