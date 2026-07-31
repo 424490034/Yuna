@@ -114,6 +114,7 @@ export async function collectMediaFromPaths(
 export async function addOneWallpaper(
   item: MediaItem,
   tags: string,
+  remark: string,
   type: string,
 ): Promise<{ wallpaperId?: number; failed?: FailedItem }> {
   try {
@@ -127,6 +128,7 @@ export async function addOneWallpaper(
     const wallpaperData: Omit<DesktopWallpaperModel, 'id'> = {
       name: baseName,
       type,
+      remark,
       wallpaperType: item.mediaType,
       tags,
     };
@@ -141,8 +143,10 @@ export async function addOneWallpaper(
         // info 封面抽取失败不阻断写入，仅缺预览图
       }
     } else {
-      // info 图片壁纸：填 imagePath
+      // info 图片壁纸：填 imagePath，强制为静态壁纸（其他动效暂不支持）
       wallpaperData.imagePath = item.filePath;
+      wallpaperData.animateType = 'static';
+      wallpaperData.imageAnimateType = 'static';
     }
 
     // info 写入数据库，返回新 id
@@ -171,6 +175,7 @@ export async function addOneWallpaper(
 export async function batchWriteAndPlaylist(
   mediaItems: MediaItem[],
   tags: string,
+  remark: string,
   type: string,
   createPlaylist: boolean,
   playlistName?: string,
@@ -185,7 +190,7 @@ export async function batchWriteAndPlaylist(
   const failed: FailedItem[] = [];
 
   for (const media of mediaItems) {
-    const result = await addOneWallpaper(media, tags, type);
+    const result = await addOneWallpaper(media, tags, remark, type);
     if (result.wallpaperId !== undefined) {
       addedIds.push(result.wallpaperId);
     } else if (result.failed) {

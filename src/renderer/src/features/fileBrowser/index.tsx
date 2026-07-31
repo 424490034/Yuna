@@ -3,8 +3,8 @@
  * 使用 antd Layout (Layout.Sider + Layout.Content) 替代原有 styled-components 布局
  * 支持深色/浅色主题切换，集成 useThemeMode hook
  */
-import React, { useCallback, useMemo, useState } from 'react';
-import { Layout } from 'antd';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { Layout, Modal, message } from 'antd';
 import styled from 'styled-components';
 import { FileBrowserSidebar } from './components/FileBrowserSidebar';
 import { FileBrowserToolbar } from './components/FileBrowserToolbar';
@@ -70,40 +70,30 @@ export const FileBrowserPage = (): React.ReactElement => {
     // 兼容两种响应格式：数组 或 { list: [] }
     const rawList: unknown[] = Array.isArray(folderData)
       ? folderData
-      : (folderData as Record<string, unknown>)?.list as unknown[];
+      : ((folderData as Record<string, unknown>)?.list as unknown[]);
 
     if (!Array.isArray(rawList)) {
-      console.warn(
-        '[fileBrowser] 无法解析 folderData:',
-        folderData,
-      );
+      console.warn('[fileBrowser] 无法解析 folderData:', folderData);
       return [];
     }
 
-    console.log(
-      '[fileBrowser] 原始列表数量:',
-      rawList.length,
-    );
+    console.log('[fileBrowser] 原始列表数量:', rawList.length);
 
-    return rawList.filter(
-      (item): item is SharedFolderItem => {
-        const isValid =
-          typeof item === 'object' &&
-          item !== null &&
-          typeof (item as Record<string, unknown>).id === 'number' &&
-          typeof (item as Record<string, unknown>).name === 'string' &&
-          typeof (item as Record<string, unknown>).routePrefix === 'string' &&
-          isValidRoutePrefix(
-            (item as Record<string, unknown>).routePrefix,
-          );
+    return rawList.filter((item): item is SharedFolderItem => {
+      const isValid =
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as Record<string, unknown>).id === 'number' &&
+        typeof (item as Record<string, unknown>).name === 'string' &&
+        typeof (item as Record<string, unknown>).routePrefix === 'string' &&
+        isValidRoutePrefix((item as Record<string, unknown>).routePrefix);
 
-        if (!isValid) {
-          console.warn('[fileBrowser] 过滤掉无效项:', item);
-        }
+      if (!isValid) {
+        console.warn('[fileBrowser] 过滤掉无效项:', item);
+      }
 
-        return isValid;
-      },
-    );
+      return isValid;
+    });
   }, [folderData]);
 
   /** 文件夹导航（SPA 无刷新） */
@@ -138,6 +128,51 @@ export const FileBrowserPage = (): React.ReactElement => {
     fetch(baseUrl);
   }, [baseUrl, fetch]);
 
+  /** 剪贴板回退写入状态 */
+  const [clipboardReadContent, setClipboardReadContent] = useState('');
+  const [clipboardReadModalVisible, setClipboardReadModalVisible] =
+    useState(false);
+  const clipboardTextRef = useRef<HTMLTextAreaElement>(null);
+
+  /**
+   * 将文本写入本地剪贴板（支持 HTTPS/localhost 和 HTTP 降级）
+   * @returns 是否写入成功
+   */
+  const writeToLocalClipboard = useCallback(
+    async (text: string): Promise<boolean> => {
+      // 方案一：navigator.clipboard.writeText（HTTPS/localhost 环境）
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+          return true;
+        }
+      } catch {
+        // 降级到方案二
+      }
+
+      // 方案二：document.execCommand('copy')（HTTP 环境降级）
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.left = '-9999px';
+        textarea.style.top = '-9999px';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        const success = document.execCommand('copy');
+        document.body.removeChild(textarea);
+        if (success) return true;
+      } catch {
+        // 降级到方案三
+      }
+
+      return false;
+    },
+    [],
+  );
+
   /** 读取远端剪贴板 */
   const handleReadClipboard = useCallback(async () => {
     try {
@@ -145,12 +180,20 @@ export const FileBrowserPage = (): React.ReactElement => {
       const response = result.data;
 
       if (response?.type === 'text' && response.data) {
-        await navigator.clipboard.writeText(response.data);
+        const success = await writeToLocalClipboard(response.data);
+
+        if (success) {
+          message.success('已读取远端剪贴板内容');
+        } else {
+          // 方案三：显示内容到模态框，让用户手动复制
+          setClipboardReadContent(response.data);
+          setClipboardReadModalVisible(true);
+        }
       }
     } catch {
-      // 静默处理
+      message.error('读取远端剪贴板失败');
     }
-  }, [readClipboard]);
+  }, [readClipboard, writeToLocalClipboard]);
 
   /** 手动触发刷新共享文件夹列表 */
   const refreshSharedFolders = useCallback(() => {
@@ -158,22 +201,19 @@ export const FileBrowserPage = (): React.ReactElement => {
   }, [fetchRunningFolders]);
 
   /** 切换共享文件夹（全页跳转，走 Express 目录重定向标准流程） */
-  const handleSwitchFolder = useCallback(
-    (folder: SharedFolderItem) => {
-      if (!isValidRoutePrefix(folder.routePrefix)) {
-        console.error('[fileBrowser] 非法的 routePrefix:', folder.routePrefix);
-        return;
-      }
-      // routePrefix 可能不带前导 /，需要补全
-      const basePath = folder.routePrefix.startsWith('/')
-        ? folder.routePrefix
-        : `/${folder.routePrefix}`;
-      // 跨共享文件夹切换需要全页跳转，使用 file-browser.html + baseUrl 标准格式
-      // 不能使用 SPA 导航（pushState + fetch），因为不同文件夹对应不同的 Express router
-      window.location.href = `/file-browser.html?baseUrl=${encodeURIComponent(basePath)}`;
-    },
-    [],
-  );
+  const handleSwitchFolder = useCallback((folder: SharedFolderItem) => {
+    if (!isValidRoutePrefix(folder.routePrefix)) {
+      console.error('[fileBrowser] 非法的 routePrefix:', folder.routePrefix);
+      return;
+    }
+    // routePrefix 可能不带前导 /，需要补全
+    const basePath = folder.routePrefix.startsWith('/')
+      ? folder.routePrefix
+      : `/${folder.routePrefix}`;
+    // 跨共享文件夹切换需要全页跳转，使用 file-browser.html + baseUrl 标准格式
+    // 不能使用 SPA 导航（pushState + fetch），因为不同文件夹对应不同的 Express router
+    window.location.href = `/file-browser.html?baseUrl=${encodeURIComponent(basePath)}`;
+  }, []);
 
   /** 调试日志：API 错误状态 */
   React.useEffect(() => {
@@ -209,6 +249,30 @@ export const FileBrowserPage = (): React.ReactElement => {
 
     return () => window.removeEventListener('popstate', handlePopState);
   }, [fetch]);
+
+  /** 在模态框中手动复制文本 */
+  const handleCopyFromModal = useCallback(async () => {
+    try {
+      const success = await writeToLocalClipboard(clipboardReadContent);
+      if (success) {
+        message.success('已复制到剪贴板');
+        setClipboardReadModalVisible(false);
+        setClipboardReadContent('');
+      } else {
+        // 手动选中 textarea 中的文本
+        clipboardTextRef.current?.select();
+        message.info('请按 Ctrl+C 手动复制');
+      }
+    } catch {
+      message.error('复制失败，请手动选中文本复制');
+    }
+  }, [clipboardReadContent, writeToLocalClipboard]);
+
+  /** 关闭剪贴板读取模态框 */
+  const handleCloseClipboardReadModal = useCallback(() => {
+    setClipboardReadModalVisible(false);
+    setClipboardReadContent('');
+  }, []);
 
   return (
     <PageLayout isDark={isDark}>
@@ -277,6 +341,33 @@ export const FileBrowserPage = (): React.ReactElement => {
         visible={writeClipboardVisible}
         onClose={() => setWriteClipboardVisible(false)}
       />
+      {/* 剪贴板读取内容展示模态框（降级方案） */}
+      <Modal
+        title="远端剪贴板内容"
+        open={clipboardReadModalVisible}
+        onCancel={handleCloseClipboardReadModal}
+        onOk={handleCopyFromModal}
+        okText="复制到剪贴板"
+        cancelText="关闭"
+        destroyOnClose
+      >
+        <textarea
+          ref={clipboardTextRef}
+          readOnly
+          value={clipboardReadContent}
+          style={{
+            width: '100%',
+            minHeight: 120,
+            padding: 8,
+            border: '1px solid #d9d9d9',
+            borderRadius: 4,
+            resize: 'vertical',
+            fontFamily: 'monospace',
+            fontSize: 14,
+            boxSizing: 'border-box',
+          }}
+        />
+      </Modal>
       <MediaPreviewModal
         file={previewFile}
         onClose={() => setPreviewFile(null)}

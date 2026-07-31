@@ -127,7 +127,7 @@ export const DesktopMenuConfigConfigProvider = ({
 
   const handleRegisterElectron = useDebouncedCallback(
     () => {
-      window.electron.ipcRenderer.once(
+      window.electron?.ipcRenderer.once(
         IpcMainKey.WallpaperPostToMainRefreshControl,
         () => {
           refresh();

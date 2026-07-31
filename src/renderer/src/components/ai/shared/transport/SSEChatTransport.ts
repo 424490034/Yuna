@@ -6,8 +6,16 @@
 import type { ChatTransport, UIMessage, UIMessageChunk } from 'ai';
 import { parseSSEStream } from './EventSourceStream';
 
-// info sendMessages 的 options 类型（对齐 ChatTransport<UIMessage> 接口）
-type SendMessagesOptions = Parameters<ChatTransport<UIMessage>['sendMessages']>[0];
+// info sendMessages 的 options 类型（扩展对齐 ChatTransport<UIMessage> 接口）
+interface SendMessagesOptions {
+  messages: UIMessage[];
+  chatId: string;
+  trigger: string;
+  body?: object;
+  headers?: Record<string, string> | Headers;
+  abortSignal?: AbortSignal;
+  parentAnchorId?: string;
+}
 
 // info reconnectToStream 的 options 类型
 type ReconnectOptions = Parameters<ChatTransport<UIMessage>['reconnectToStream']>[0];
@@ -47,7 +55,7 @@ export class SSEChatTransport implements ChatTransport<UIMessage> {
   async sendMessages(
     options: SendMessagesOptions,
   ): Promise<ReadableStream<UIMessageChunk>> {
-    const { trigger, chatId, messages, abortSignal, body, headers } = options;
+    const { trigger, chatId, messages, abortSignal, body, headers, parentAnchorId } = options;
 
     // info 构造 SSE 端点 URL
     const url = `${this.config.streamEndpoint}?chatId=${encodeURIComponent(chatId)}&trigger=${encodeURIComponent(trigger)}`;
@@ -76,7 +84,7 @@ export class SSEChatTransport implements ChatTransport<UIMessage> {
           Accept: 'text/event-stream',
           ...(headers as Record<string, string>),
         },
-        body: JSON.stringify({ messages, ...body }),
+        body: JSON.stringify({ messages, ...body, parentAnchorId }),
         signal: controller.signal,
       });
 

@@ -31,6 +31,19 @@ export const TokenWrapper = styled.span<{ $kind: string }>`
     `;
   }}
 
+  animation: tokenFadeIn 0.2s ease;
+
+  @keyframes tokenFadeIn {
+    from {
+      opacity: 0;
+      transform: scale(0.9);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
   &:hover {
     opacity: 0.85;
   }

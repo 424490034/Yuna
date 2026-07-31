@@ -40,7 +40,7 @@ export const GitResultCard = ({ value, onChange }: GitResultCardProps) => {
 
   const handleMessage = useCallback(() => {
     // 注册后台监听 - 单向通道 同时只能有一个
-    removeFunc.current = window.electron.ipcRenderer.on(
+    removeFunc.current = window.electron?.ipcRenderer.on(
       IpcMainKey.CodeListen,
       (data, child, isClose) => {
         orderOutPut.current.outputStr(
@@ -60,7 +60,7 @@ export const GitResultCard = ({ value, onChange }: GitResultCardProps) => {
 
   const handleStartPull = useCallback(() => {
     onChange?.(OrderRunStatusKeys.Running);
-    window.electron.ipcRenderer.sendMessage(IpcMainKey.CodeRunStart, [
+    window.electron?.ipcRenderer.sendMessage(IpcMainKey.CodeRunStart, [
       {
         name: '仓库拉取',
         order: `git clone ${remoteGitUrl}`,

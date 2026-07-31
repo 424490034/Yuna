@@ -210,7 +210,7 @@ export const useMacContextAction = () => {
         case MacContextActionKeys.OpenTerminalIntegration: {
           const projectId = resolveProjectId(item.params);
 
-          void window.electron.terminalIntegration.openWindow(
+          void window.electron?.terminalIntegration.openWindow(
             projectId === undefined ? undefined : { projectId },
           );
 

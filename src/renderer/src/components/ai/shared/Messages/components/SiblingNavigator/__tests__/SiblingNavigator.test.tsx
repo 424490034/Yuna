@@ -60,7 +60,7 @@ describe('SiblingNavigator', () => {
     const msg1 = createMockMessage('msg-1', 1);
     const msg2 = createMockMessage('msg-2', 1);
     mockUseSiblings({
-      siblingsMap: { '1': [msg1, msg2] },
+      siblingsMap: { 'msg-1': [msg1, msg2], 'msg-2': [msg1, msg2] },
     });
 
     render(<SiblingNavigator message={msg1} />);
@@ -74,7 +74,7 @@ describe('SiblingNavigator', () => {
     const msg2 = createMockMessage('msg-2', 1);
     const msg3 = createMockMessage('msg-3', 1);
     mockUseSiblings({
-      siblingsMap: { '1': [msg1, msg2, msg3] },
+      siblingsMap: { 'msg-1': [msg1, msg2, msg3], 'msg-2': [msg1, msg2, msg3], 'msg-3': [msg1, msg2, msg3] },
     });
 
     render(<SiblingNavigator message={msg1} />);
@@ -89,7 +89,7 @@ describe('SiblingNavigator', () => {
     const msg2 = createMockMessage('msg-2', 1);
     const msg3 = createMockMessage('msg-3', 1);
     mockUseSiblings({
-      siblingsMap: { '1': [msg1, msg2, msg3] },
+      siblingsMap: { 'msg-1': [msg1, msg2, msg3], 'msg-2': [msg1, msg2, msg3], 'msg-3': [msg1, msg2, msg3] },
     });
 
     render(<SiblingNavigator message={msg3} />);
@@ -104,7 +104,7 @@ describe('SiblingNavigator', () => {
     const msg2 = createMockMessage('msg-2', 1);
     const setActiveMessageId = jest.fn();
     mockUseSiblings({
-      siblingsMap: { '1': [msg1, msg2] },
+      siblingsMap: { 'msg-1': [msg1, msg2], 'msg-2': [msg1, msg2] },
       setActiveMessageId,
     });
 
@@ -121,7 +121,7 @@ describe('SiblingNavigator', () => {
     const msg2 = createMockMessage('msg-2', 1);
     const setActiveMessageId = jest.fn();
     mockUseSiblings({
-      siblingsMap: { '1': [msg1, msg2] },
+      siblingsMap: { 'msg-1': [msg1, msg2], 'msg-2': [msg1, msg2] },
       setActiveMessageId,
     });
 
@@ -132,20 +132,20 @@ describe('SiblingNavigator', () => {
     expect(setActiveMessageId).toHaveBeenCalledWith('msg-1');
   });
 
-  // info 测试 7: 点击新建分支按钮时，调用 onNewBranch 回调
+  // info 测试 7: 点击新建分支按钮时，调用 onNewBranch 回调（传递 messageId）
   it('点击新建分支按钮调用 onNewBranch 回调', () => {
     const msg1 = createMockMessage('msg-1', 1);
     const msg2 = createMockMessage('msg-2', 1);
     const onNewBranch = jest.fn();
     mockUseSiblings({
-      siblingsMap: { '1': [msg1, msg2] },
+      siblingsMap: { 'msg-1': [msg1, msg2], 'msg-2': [msg1, msg2] },
     });
 
     render(<SiblingNavigator message={msg1} onNewBranch={onNewBranch} />);
     // info 点击新建分支按钮
     fireEvent.click(screen.getByLabelText('新建分支'));
-    // info 验证 onNewBranch 被调用
-    expect(onNewBranch).toHaveBeenCalledWith(msg1);
+    // info 验证 onNewBranch 被调用（传递 messageId）
+    expect(onNewBranch).toHaveBeenCalledWith('msg-1');
   });
 
   // info 测试 8: ARIA 属性正确 - role="navigation"
@@ -153,7 +153,7 @@ describe('SiblingNavigator', () => {
     const msg1 = createMockMessage('msg-1', 1);
     const msg2 = createMockMessage('msg-2', 1);
     mockUseSiblings({
-      siblingsMap: { '1': [msg1, msg2] },
+      siblingsMap: { 'msg-1': [msg1, msg2], 'msg-2': [msg1, msg2] },
     });
 
     render(<SiblingNavigator message={msg1} />);
@@ -166,7 +166,7 @@ describe('SiblingNavigator', () => {
   it('只有 1 条兄弟消息时不渲染导航器', () => {
     const msg1 = createMockMessage('msg-1', 1);
     mockUseSiblings({
-      siblingsMap: { '1': [msg1] },
+      siblingsMap: { 'msg-1': [msg1] },
     });
 
     const { container } = render(<SiblingNavigator message={msg1} />);
@@ -179,7 +179,7 @@ describe('SiblingNavigator', () => {
     const msg2 = createMockMessage('msg-2', 1);
     const msg3 = createMockMessage('msg-3', 1);
     mockUseSiblings({
-      siblingsMap: { '1': [msg1, msg2, msg3] },
+      siblingsMap: { 'msg-1': [msg1, msg2, msg3], 'msg-2': [msg1, msg2, msg3], 'msg-3': [msg1, msg2, msg3] },
     });
 
     render(<SiblingNavigator message={msg2} />);

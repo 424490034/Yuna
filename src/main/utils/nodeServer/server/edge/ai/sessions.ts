@@ -2,6 +2,8 @@ import type { LogicFuncProps } from '../../../router';
 import { getEdgeAiAgent } from '../../../../aiRuntime/agents/EdgeAiAgent';
 import type { SessionMeta } from '../../../../aiRuntime/core/sessionManager';
 import { aiLogger } from '../../../../logger';
+import { getSqliteBackend } from '../../../../aiRuntime/core/session';
+import type { PersistentMessage } from '../../../../aiRuntime/core/session/types';
 
 // info 会话列表请求
 export type EdgeSessionsListRequest = Record<string, never>;
@@ -18,23 +20,30 @@ export interface EdgeSessionRequest {
   conversationId: string;
 }
 
+// info 后端分支消息类型
+interface BranchMessage {
+  // info 原始消息
+  message: PersistentMessage;
+  // info 兄弟分组消息（同一 siblingsGroupId 下的所有消息）
+  siblingsGroup?: PersistentMessage[];
+}
+
+// info 分支消息列表响应
+interface BranchMessagesResponse {
+  // info 分支消息列表
+  messages: BranchMessage[];
+  // info 当前活跃分支的最后一个消息 ID
+  activeNodeId: string | null;
+  // info 消息总数
+  total: number;
+}
+
 // info 会话查询响应
 export interface EdgeSessionResponse {
   // info 会话元数据
   meta: SessionMeta | null;
-  // info 消息列表（含完整 parts/id/metadata）
-  messages: Array<{
-    id: string;
-    role: string;
-    content: string;
-    parts?: unknown;
-    createdAt: number;
-    status: string;
-    parentId?: string | null;
-    siblingsGroupId?: string | null;
-    modelId?: string | null;
-    tokenUsage?: unknown;
-  }> | null;
+  // info 消息列表（BranchMessage[] 格式，含分支分组信息）
+  messages: BranchMessagesResponse | null;
 }
 
 type EdgeSessionsListProps = LogicFuncProps<
@@ -55,7 +64,7 @@ export async function listSessions(_requestData: EdgeSessionsListProps) {
   return { data: { sessions } };
 }
 
-// info 获取指定会话详情（含消息历史）
+// info 获取指定会话详情（含消息历史，BranchMessage[] 格式）
 export async function getSession(requestData: EdgeSessionProps) {
   const {
     requestBody: { body },
@@ -66,26 +75,50 @@ export async function getSession(requestData: EdgeSessionProps) {
   // info 使用 getSessionMessages 获取完整 PersistentMessage（含 parts/id/parentId/metadata）
   const messages = await agent.getSessionMessages(body.conversationId);
 
+  if (!messages) {
+    return {
+      data: {
+        meta,
+        messages: null,
+      },
+    };
+  }
+
+  // info 转换为 BranchMessage[] 格式，按 siblingsGroupId 分组
+  const branchMessages: BranchMessage[] = await Promise.all(
+    messages.map(async (msg) => {
+      let siblingsGroup: PersistentMessage[] | undefined;
+      if (msg.siblingsGroupId && msg.siblingsGroupId !== '0') {
+        siblingsGroup =
+          await getSqliteBackend().listMessagesBySiblingsGroupId(
+            msg.siblingsGroupId,
+          );
+      }
+      return {
+        message: msg,
+        siblingsGroup:
+          siblingsGroup && siblingsGroup.length > 0
+            ? siblingsGroup
+            : undefined,
+      };
+    }),
+  );
+
+  // info 计算 activeNodeId：取最后一个活跃分支的消息 ID
+  const activeMessages = messages.filter((m) => m.isActiveBranch);
+  const activeNodeId =
+    activeMessages.length > 0
+      ? activeMessages[activeMessages.length - 1].id
+      : null;
+
   return {
     data: {
       meta,
-      messages: messages
-        ? messages.map((m) => ({
-            id: m.id,
-            role: m.role,
-            content:
-              typeof m.content === 'string'
-                ? m.content
-                : JSON.stringify(m.content),
-            parts: m.parts,
-            createdAt: m.createdAt,
-            status: m.status,
-            parentId: m.parentId ?? null,
-            siblingsGroupId: m.siblingsGroupId ?? null,
-            modelId: m.modelId ?? null,
-            tokenUsage: m.tokenUsage,
-          }))
-        : null,
+      messages: {
+        messages: branchMessages,
+        activeNodeId,
+        total: messages.length,
+      },
     },
   };
 }

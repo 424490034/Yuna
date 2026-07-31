@@ -850,11 +850,24 @@ export enum NodeIPCServerUrl {
   EdgeAIMessagesDelete = '/edge/ai/messages/delete',
   EdgeAIMessagesEdit = '/edge/ai/messages/edit',
   EdgeAIMessagesClear = '/edge/ai/messages/clear',
+  EdgeAIMessagesCreateSibling = '/edge/ai/messages/createSibling',
+  // info Edge AI 消息分支切换接口
+  EdgeAIMessagesSetActiveBranch = '/edge/ai/messages/setActiveBranch',
 
-  // info 通用文件保存接口（弹窗另存为）
+ // info 通用文件保存接口（弹窗另存为）
   FileSaveAs = '/file/saveAs',
   // info 通用文件直接写入接口（指定路径）
   FileWrite = '/file/write',
+  // info Composer 文件选择对话框（打开系统文件对话框）
+  FileSelect = '/file/select',
+  // info Composer 粘贴图片保存（接收 base64 图片，保存到应用存储目录）
+  FileSavePastedImage = '/file/save-pasted-image',
+  // info Composer 临时文件创建（长文本转文件）
+  FileCreateTemp = '/file/create-temp',
+  // info Composer 文件元数据获取
+  FileGet = '/file/get',
+  // info Composer 文件上传（含哈希去重）
+  FileUpload = '/file/upload',
 
   // info 终端 AI 相关接口
   TerminalAIChat = '/terminal/ai/chat',

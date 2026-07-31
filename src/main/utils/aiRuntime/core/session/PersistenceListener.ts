@@ -98,7 +98,8 @@ export class PersistenceListener implements StreamListener {
 
   // info 创建 pending 占位符消息
   // info 在流开始前调用，返回消息 ID
-  async createPlaceholder(topicId: string, parentId?: string, modelId?: string): Promise<string> {
+  // info siblingsGroupId 可选，多模型并行时指定兄弟组 ID
+  async createPlaceholder(topicId: string, parentId?: string, modelId?: string, siblingsGroupId?: string): Promise<string> {
     // info P1-B: 占位符创建即标志新流开始，bump generation 使上一个在途持久化作废
     this.generation++;
     const myGen = this.generation;
@@ -110,6 +111,7 @@ export class PersistenceListener implements StreamListener {
       content: '',
       status: 'pending',
       modelId,
+      siblingsGroupId,
     });
 
     // info P1-B: await 后若 generation 已变化（被并发流抢占），不绑定 messageId

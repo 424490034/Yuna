@@ -185,7 +185,7 @@ export const LocalModelPage: React.FC = () => {
 
   // IPC 监听实时进度（后端推送，权威状态来源）
   useEffect(() => {
-    const unsubscribe = window.electron.ipcRenderer.on(
+    const unsubscribe = window.electron?.ipcRenderer.on(
       IpcMainKey.LocalModelDownloadProgress,
       (payload: unknown) => {
         const data = payload as {

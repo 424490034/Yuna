@@ -1,21 +1,15 @@
 // info useTopicMessages — 消息加载 hook，基于 swr useSWRInfinite + 乐观更新
-// info 从 API 分页加载话题消息，返回 YuanUIMessage[] + siblingsMap
+// info 从 API 分页加载 BranchMessage[]，展平为 YuanUIMessage[] 供 UI 消费
 // info F22 增强：添加 addOptimisticMessage / rollbackOptimisticMessage 乐观更新支持
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import useSWRInfinite from 'swr/infinite';
 import type { SWRInfiniteKeyedMutator } from 'swr/infinite';
 import type { YuanUIMessage } from '../types/message';
-
-// info 话题消息 API 响应
-interface TopicMessagesResponse {
-  // info 消息列表
-  messages: YuanUIMessage[];
-  // info 是否有更多旧消息
-  hasMore: boolean;
-  // info 总消息数
-  total: number;
-}
+import type { BranchMessagesResponse, BranchMessage } from '../utils/branch';
+import { flattenBranchMessages, buildSiblingsMap } from '../utils/branch';
+import { persistentMessageToYuanUIMessage } from '../types/compat';
+import { PersistentMessage } from '../../../../../../main/utils/aiRuntime/core/session/types';
 
 // info 分页参数
 interface PageKey {
@@ -32,8 +26,8 @@ const PAGE_SIZE = 50;
 export interface UseTopicMessagesResult {
   // info 所有消息列表（按时间正序）
   uiMessages: YuanUIMessage[];
-  // info 兄弟组映射（messageId → 同组兄弟消息 ID 列表）
-  siblingsMap: Record<string, string[]>;
+  // info 兄弟组映射（messageId → 同组兄弟消息列表）
+  siblingsMap: Record<string, PersistentMessage[]>;
   // info 是否加载中
   isLoading: boolean;
   // info 刷新消息
@@ -49,11 +43,11 @@ export interface UseTopicMessagesResult {
   // info 当前是否正在重新验证
   isValidating: boolean;
   // info SWR Infinite mutate（供 useTopicMessagesCache 使用）
-  mutate: SWRInfiniteKeyedMutator<TopicMessagesResponse[]>;
+  mutate: SWRInfiniteKeyedMutator<BranchMessagesResponse[]>;
 }
 
 // info 通用 fetch fetcher
-async function fetcher(pageKey: PageKey): Promise<TopicMessagesResponse> {
+async function fetcher(pageKey: PageKey): Promise<BranchMessagesResponse> {
   const response = await fetch(pageKey.url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -90,7 +84,10 @@ export function useTopicMessages(
 
   // info 生成 SWR 的 getKey
   const getKey = useCallback(
-    (pageIndex: number, previousPageData: TopicMessagesResponse | null): PageKey | null => {
+    (
+      pageIndex: number,
+      previousPageData: BranchMessagesResponse | null,
+    ): PageKey | null => {
       // info skip 模式：不发起任何请求
       if (skip) return null;
       // info 第一页总是加载
@@ -102,7 +99,12 @@ export function useTopicMessages(
         return null;
       }
       // info 下一页
-      return { url: apiUrl, topicId, offset: pageIndex * PAGE_SIZE, limit: PAGE_SIZE };
+      return {
+        url: apiUrl,
+        topicId,
+        offset: pageIndex * PAGE_SIZE,
+        limit: PAGE_SIZE,
+      };
     },
     [apiUrl, topicId, skip],
   );
@@ -115,50 +117,38 @@ export function useTopicMessages(
     mutate,
     size,
     setSize,
-  } = useSWRInfinite<TopicMessagesResponse>(
-    getKey,
-    fetcher,
-    {
-      dedupingInterval: 2000,
-      revalidateFirstPage: false,
-      revalidateOnFocus: true,
-      keepPreviousData: true,
-    },
-  );
+  } = useSWRInfinite<BranchMessagesResponse>(getKey, fetcher, {
+    dedupingInterval: 2000,
+    revalidateFirstPage: false,
+    revalidateOnFocus: true,
+    keepPreviousData: true,
+  });
 
   // info 是否有更多旧消息
   const lastPage = pages?.[pages.length - 1];
   const hasOlder = lastPage?.hasMore ?? false;
 
-  // info 累积所有消息
-  const uiMessages = useMemo<YuanUIMessage[]>(() => {
+  // info 展平 BranchMessage[] → DisplayBranchMessage[]
+  const displayMessages = useMemo(() => {
     if (!pages) return [];
-    const all: YuanUIMessage[] = [];
-    // info 页面按 oldest-first 顺序排列
-    const reversed = [...pages].reverse();
-    for (const page of reversed) {
-      all.push(...page.messages);
-    }
-    return all;
+    const allMessages = pages.flatMap((page) => page.messages);
+    return flattenBranchMessages(allMessages);
   }, [pages]);
 
+  // info 将 DisplayBranchMessage[] 转换为 YuanUIMessage[]
+  const uiMessages = useMemo<YuanUIMessage[]>(() => {
+    return displayMessages.map((dm) =>
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      persistentMessageToYuanUIMessage(dm.message as any),
+    );
+  }, [displayMessages]);
+
   // info 构建兄弟组映射
-  const siblingsMap = useMemo<Record<string, string[]>>(() => {
-    const map: Record<string, string[]> = {};
-    for (const msg of uiMessages) {
-      const siblingsGroupId = msg.metadata.siblingsGroupId;
-      if (siblingsGroupId !== undefined && siblingsGroupId !== null) {
-        const key = String(siblingsGroupId);
-        if (!map[key]) {
-          map[key] = [];
-        }
-        if (!map[key].includes(msg.id)) {
-          map[key].push(msg.id);
-        }
-      }
-    }
-    return map;
-  }, [uiMessages]);
+  const siblingsMap = useMemo<Record<string, PersistentMessage[]>>(() => {
+    if (!pages) return {};
+    const allMessages = pages.flatMap((page) => page.messages);
+    return buildSiblingsMap(allMessages);
+  }, [pages]);
 
   // info 加载更多旧消息
   const loadOlder = useCallback(() => {
@@ -171,23 +161,26 @@ export function useTopicMessages(
   const refresh = useCallback(async (): Promise<YuanUIMessage[]> => {
     const refreshed = await mutate();
     if (!refreshed?.length) return [];
-    const all: YuanUIMessage[] = [];
-    const reversed = [...refreshed].reverse();
-    for (const page of reversed) {
-      all.push(...page.messages);
-    }
-    return all;
+    const allMessages = refreshed.flatMap((page) => page.messages);
+    const flattened = flattenBranchMessages(allMessages);
+    return flattened.map((dm) =>
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      persistentMessageToYuanUIMessage(dm.message as any),
+    );
   }, [mutate]);
 
   // info 乐观追加消息 — 发送时立即写入 SWR 缓存，不触发立即 revalidate
   const addOptimisticMessage = useCallback(
     async (message: YuanUIMessage): Promise<void> => {
       await mutate(
-        (currentPages: TopicMessagesResponse[] | undefined) => {
+        (currentPages: BranchMessagesResponse[] | undefined) => {
           if (!currentPages || currentPages.length === 0) {
             // info 无现有页面：创建包含新消息的单页
-            const newPage: TopicMessagesResponse = {
-              messages: [message],
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const newPage: BranchMessagesResponse = {
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              messages: [{ message: message as any, siblingsGroup: undefined }],
+              activeNodeId: null,
               hasMore: false,
               total: 1,
             };
@@ -197,7 +190,13 @@ export function useTopicMessages(
           // info 将新消息追加到最后一页（最新页是索引 0，即 pages 的最后一项）
           const lastIdx = nextPages.length - 1;
           const last = { ...nextPages[lastIdx] };
-          last.messages = [...last.messages, message];
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const branchMessage: BranchMessage = {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            message: message as any,
+            siblingsGroup: undefined,
+          };
+          last.messages = [...last.messages, branchMessage];
           last.total = last.total + 1;
           nextPages[lastIdx] = last;
           return nextPages;

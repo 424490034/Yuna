@@ -217,13 +217,23 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       },
     );
 
+    // info 解析 siblingsGroupId（单模型场景通常分配时间戳保证唯一）
+    const siblingsGroupId = resolvePersistentSiblingsGroupId(
+      [modelId],
+      false,
+      userMessage.id,
+      this.deps.modelDeps,
+    );
+
     // info 通过 createPlaceholder 创建 assistant 占位符并绑定 listener
     // info parentId 指向用户消息，建立消息树关系
     // info modelId 持久化到消息记录，用于消息流图节点标签显示
+    // info siblingsGroupId 持久化到消息记录，用于多模型兄弟组关联
     const assistantMessageId = await persistenceListener.createPlaceholder(
       req.topicId,
       userMessage.id,
       modelId,
+      siblingsGroupId != null ? String(siblingsGroupId) : undefined,
     );
 
     // info 构造启动函数
@@ -242,14 +252,6 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       start: startResult.start,
       abortController: startResult.abortController,
     };
-
-    // info 解析 siblingsGroupId（单模型场景通常分配时间戳保证唯一）
-    const siblingsGroupId = resolvePersistentSiblingsGroupId(
-      [modelId],
-      false,
-      userMessage.id,
-      this.deps.modelDeps,
-    );
 
     return {
       topicId: req.topicId,

@@ -41,6 +41,7 @@ build/preinstalled-skills
 build/.preinstalled-skills-cache
 dist-electron
 resources/bin
+resources/binaries
 
 # 环境变量与密钥（防止误提交）
 .env

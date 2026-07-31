@@ -129,7 +129,7 @@ export const UserTerminalConfigProvider = ({
 
   const handleRegisterListen = useDebouncedCallback(
     () => {
-      window.electron.ipcRenderer.on(IpcMainKey.windowTerminalOrder, (arg) => {
+      window.electron?.ipcRenderer.on(IpcMainKey.windowTerminalOrder, (arg) => {
         const order = (arg as TerminalType[])?.[0] as TerminalType;
         if (wnapp.hide) {
           dispatch({ type: WindowActionKey.TERMINAL, payload: 'mxmz' });

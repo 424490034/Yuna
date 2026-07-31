@@ -20,7 +20,7 @@ export const ScreenshotsPage = () => {
 
   // 通过 IPC 接收主进程发送的截图数据
   useEffect(() => {
-    const off = window.electron.ipcRenderer.on(
+    const off = window.electron?.ipcRenderer.on(
       IpcMainKey.ShotScreenShowWin,
       (payload: unknown) => {
         setScreenShotImg('');

@@ -60,10 +60,10 @@ export function ChannelsSettings() {
 
   /* 监听 IPC 状态变更事件，自动刷新 */
   useEffect(() => {
-    const cleanupStatus = window.electron.ipcRenderer.on('channel.status_changed' as unknown as 'connect' | 'disconnect', () => {
+    const cleanupStatus = window.electron?.ipcRenderer.on('channel.status_changed' as unknown as 'connect' | 'disconnect', () => {
       channelsApi.refresh();
     });
-    const cleanupConfig = window.electron.ipcRenderer.on('channel.config_changed' as unknown as 'connect' | 'disconnect', () => {
+    const cleanupConfig = window.electron?.ipcRenderer.on('channel.config_changed' as unknown as 'connect' | 'disconnect', () => {
       channelsApi.refresh();
     });
     return () => {

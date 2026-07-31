@@ -479,7 +479,7 @@ function DeveloperSection() {
   const appDoctorFetchRef = useRef(appDoctorFetch);
   appDoctorFetchRef.current = appDoctorFetch;
 
-  const isWindows = window.electron.platform === 'win32';
+  const isWindows = window.electron?.platform === 'win32';
   const showCliTools = true;
 
   /** 刷新控制台UI信息 */
@@ -1166,7 +1166,7 @@ function AboutSection() {
           <Button
             variant="link"
             className="h-auto p-0 text-[14px] text-primary hover:text-primary/80 font-medium"
-            onClick={() => window.electron.openExternal('https://claw-x.com')}
+            onClick={() => window.electron?.openExternal('https://claw-x.com')}
           >
             文档
           </Button>
@@ -1174,7 +1174,7 @@ function AboutSection() {
             variant="link"
             className="h-auto p-0 text-[14px] text-primary hover:text-primary/80 font-medium"
             onClick={() =>
-              window.electron.openExternal(
+              window.electron?.openExternal(
                 'https://github.com/ValueCell-ai/YuanX',
               )
             }
@@ -1185,7 +1185,7 @@ function AboutSection() {
             variant="link"
             className="h-auto p-0 text-[14px] text-primary hover:text-primary/80 font-medium"
             onClick={() =>
-              window.electron.openExternal(
+              window.electron?.openExternal(
                 'https://icnnp7d0dymg.feishu.cn/wiki/UyfOwQ2cAiJIP6kqUW8cte5Bnlc',
               )
             }

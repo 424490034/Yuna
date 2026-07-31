@@ -9,6 +9,12 @@ export {
   mergeBinaryExecutionEnv,
   getBinaryEnv,
   dedupePathSegments,
+  getMiseDir,
+  getMiseShimsDir,
+  getMiseInstallsDir,
+  getMinGitDir,
+  getMinGitCmdDir,
+  getMinGitUsrBinDir,
 } from './binaryEnv';
 
 export {
@@ -16,4 +22,7 @@ export {
   getBinaryPath,
   isBinaryExists,
   getBundledBinariesDir,
+  getBundledBinDir,
 } from './binaryResolver';
+
+export { initBinaryManager } from './BinaryManager';

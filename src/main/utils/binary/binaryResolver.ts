@@ -15,24 +15,48 @@ export function getBinaryName(name: string): string {
 }
 
 /**
- * 获取打包时的二进制资源目录
+ * 获取打包时的二进制资源目录（binaries）
  * 路径：resources/binaries/<platform>/
  * 开发时：<appRoot>/resources/binaries/<platform>/
  * 打包后：<resources>/binaries/<platform>/
+ * 对应工具：rg、mise、MinGit
  */
 export function getBundledBinariesDir(): string {
   const platformDir = `${process.platform}-${process.arch}`;
-  try {
-    // 尝试 Electron 环境
-    const { app } = require('electron') as typeof import('electron');
-    if (app?.isPackaged) {
-      return resolve(join(process.resourcesPath, 'binaries', platformDir));
-    }
-  } catch {
-    // 非 Electron 环境（开发/测试）
+  // 尝试 Electron 打包环境
+  if (process.resourcesPath) {
+    return resolve(join(process.resourcesPath, 'binaries', platformDir));
   }
   // 开发环境
-  return resolve(join(__dirname, '..', '..', '..', '..', 'resources', 'binaries', platformDir));
+  return resolve(
+    join(
+      __dirname,
+      '..',
+      '..',
+      '..',
+      '..',
+      'resources',
+      'binaries',
+      platformDir,
+    ),
+  );
+}
+
+/**
+ * 获取打包时的二进制资源目录（bin）
+ * 路径：resources/bin/<platform>/
+ * 开发时：<appRoot>/resources/bin/<platform>/
+ * 打包后：<resources>/bin/<platform>/
+ * 对应工具：uv、node
+ */
+export function getBundledBinDir(): string {
+  const platformDir = `${process.platform}-${process.arch}`;
+  if (process.resourcesPath) {
+    return resolve(join(process.resourcesPath, 'bin', platformDir));
+  }
+  return resolve(
+    join(__dirname, '..', '..', '..', '..', 'resources', 'bin', platformDir),
+  );
 }
 
 /**
@@ -68,5 +92,6 @@ export default {
   getBinaryPath,
   isBinaryExists,
   getBundledBinariesDir,
+  getBundledBinDir,
   getRuntimeBinDir,
 };

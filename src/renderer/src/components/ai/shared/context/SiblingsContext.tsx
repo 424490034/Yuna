@@ -1,12 +1,19 @@
 // info SiblingsContext — 多模型节点 Context
-// info 管理 siblingsMap（同 siblingsGroupId 的消息映射）和 activeNode 切换
+// info 管理 siblingsMap（messageId → 同组兄弟消息列表）和 activeNode 切换
+// info 用户消息按 siblingsGroupId 分组，assistant 消息按 (siblingsGroupId, modelId) 分组
 
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+} from 'react';
 import type { YuanUIMessage } from '../types/message';
 
 // info Siblings Context 值类型
 export interface SiblingsValue {
-  // info 兄弟组映射（siblingsGroupId → 同组兄弟消息列表）
+  // info 兄弟组映射（messageId → 同组兄弟消息列表，仅 >= 2 成员的组）
   siblingsMap: Record<string, YuanUIMessage[]>;
   // info 当前活跃消息 ID
   activeMessageId: string | null;
@@ -44,8 +51,14 @@ interface SiblingsProviderProps {
 /**
  * SiblingsProvider — 多模型节点管理 Context。
  *
- * 从 uiMessages 构建 siblingsMap（siblingsGroupId → 同组兄弟消息），
+ * 从 uiMessages 构建 siblingsMap（messageId → 同组兄弟消息），
  * 管理 activeMessageId（用户选择的模型节点）和 usefulMessageId（标记有用）。
+ *
+ * 分组规则（对齐 buildSiblingsMap）：
+ * - 用户消息：按 siblingsGroupId 分组
+ * - assistant 消息：按 (siblingsGroupId, modelId) 分组
+ * - 仅 >= 2 个成员的组加入映射
+ * - 最终索引 key = messageId
  */
 export const SiblingsProvider: React.FC<SiblingsProviderProps> = ({
   children,
@@ -55,7 +68,9 @@ export const SiblingsProvider: React.FC<SiblingsProviderProps> = ({
   const [activeMessageId, setActiveMessageId] = useState<string | null>(null);
 
   // info 标记为有用的消息 ID
-  const [usefulMessageId, setUsefulMessageIdState] = useState<string | null>(null);
+  const [usefulMessageId, setUsefulMessageIdState] = useState<string | null>(
+    null,
+  );
 
   // info 设置有用消息
   const setUsefulMessageId = useCallback((messageId: string) => {
@@ -67,20 +82,49 @@ export const SiblingsProvider: React.FC<SiblingsProviderProps> = ({
     setUsefulMessageIdState(null);
   }, []);
 
-  // info 构建 siblingsMap：siblingsGroupId → 同组消息列表
+  // info 构建 siblingsMap：messageId → 同组兄弟消息列表
   const siblingsMap = useMemo<Record<string, YuanUIMessage[]>>(() => {
-    const map: Record<string, YuanUIMessage[]> = {};
+    // 临时分组容器
+    const groupMap = new Map<string, YuanUIMessage[]>();
+
     for (const msg of uiMessages) {
       const sgId = msg.metadata.siblingsGroupId;
-      if (sgId !== undefined && sgId !== null) {
-        const key = String(sgId);
-        if (!map[key]) {
-          map[key] = [];
-        }
-        map[key].push(msg);
+      if (sgId === undefined || sgId === null) continue;
+
+      const sgKey = String(sgId);
+      // 用户消息：按 siblingsGroupId 分组
+      if (msg.role === 'user') {
+        const key = `user:${sgKey}`;
+        if (!groupMap.has(key)) groupMap.set(key, []);
+        groupMap.get(key)!.push(msg);
+      }
+      // assistant 消息：按 (siblingsGroupId, modelId) 分组
+      else if (msg.role === 'assistant') {
+        const modelKey = msg.metadata.modelId ?? msg.id;
+        const key = `assistant:${sgKey}:${modelKey}`;
+        if (!groupMap.has(key)) groupMap.set(key, []);
+        groupMap.get(key)!.push(msg);
       }
     }
-    return map;
+
+    // 过滤掉只有 1 个成员的组（不需要导航器）
+    for (const [key, group] of groupMap) {
+      if (group.length < 2) {
+        groupMap.delete(key);
+      }
+    }
+
+    // 构建按 messageId 索引的映射
+    const indexedMap: Record<string, YuanUIMessage[]> = {};
+    for (const group of groupMap.values()) {
+      // 按 createdAt 排序
+      group.sort((a, b) => a.createdAt - b.createdAt);
+      for (const member of group) {
+        indexedMap[member.id] = group;
+      }
+    }
+
+    return indexedMap;
   }, [uiMessages]);
 
   // info 稳定 value 引用
@@ -93,7 +137,13 @@ export const SiblingsProvider: React.FC<SiblingsProviderProps> = ({
       setUsefulMessageId,
       clearUsefulMessageId,
     }),
-    [siblingsMap, activeMessageId, usefulMessageId, setUsefulMessageId, clearUsefulMessageId],
+    [
+      siblingsMap,
+      activeMessageId,
+      usefulMessageId,
+      setUsefulMessageId,
+      clearUsefulMessageId,
+    ],
   );
 
   return (
@@ -113,15 +163,9 @@ export function useSiblings(): SiblingsValue {
 
 /**
  * 获取指定消息的兄弟消息列表。
- * 如果该消息没有 siblingsGroupId，返回空数组。
+ * 如果该消息没有兄弟组，返回空数组。
  */
 export function useMessageSiblings(messageId: string): YuanUIMessage[] {
-  const { siblingsMap, uiMessages } = useSiblings() as SiblingsValue & { uiMessages: YuanUIMessage[] };
-  // info 从消息列表中查找该消息的 siblingsGroupId
-  const msg = uiMessages.find((m) => m.id === messageId);
-  if (!msg || msg.metadata.siblingsGroupId === undefined || msg.metadata.siblingsGroupId === null) {
-    return [];
-  }
-  const key = String(msg.metadata.siblingsGroupId);
-  return siblingsMap[key] ?? [];
+  const { siblingsMap } = useSiblings();
+  return siblingsMap[messageId] ?? [];
 }

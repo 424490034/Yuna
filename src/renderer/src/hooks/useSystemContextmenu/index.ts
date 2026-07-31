@@ -38,7 +38,7 @@ export const useSystemContextmenu = (): SystemContextmenuReturn => {
     //   });
     // }, 5000);
 
-    window.electron.ipcRenderer.on(IpcMainKey.FileOpened, (arg) => {
+    window.electron?.ipcRenderer.on(IpcMainKey.FileOpened, (arg) => {
       const systemType = (arg as unknown[])?.[0] as SystemFile;
       const argv = (arg as unknown[])?.[1];
       // eslint-disable-next-line no-console

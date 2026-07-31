@@ -52,17 +52,17 @@ export const ElectronTitleBar = memo<ElectronTitleBarProps>(({
 
   /** 最小化窗口 */
   const handleMinimize = useCallback(() => {
-    void window.electron.edge.minimizeCurrentWindow();
+    void window.electron?.edge.minimizeCurrentWindow();
   }, []);
 
   /** 最大化或还原窗口 */
   const handleToggleMaximize = useCallback(() => {
-    void window.electron.edge.toggleMaximizeCurrentWindow().then(onMaximizedChange);
+    void window.electron?.edge.toggleMaximizeCurrentWindow().then(onMaximizedChange);
   }, [onMaximizedChange]);
 
   /** 关闭窗口 */
   const handleClose = useCallback(() => {
-    void window.electron.edge.closeCurrentWindow();
+    void window.electron?.edge.closeCurrentWindow();
   }, []);
 
   return (

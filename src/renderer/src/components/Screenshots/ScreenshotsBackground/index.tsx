@@ -235,7 +235,7 @@ export default memo(function ScreenshotsBackground(): ReactElement<any> | null {
           y: e.clientY,
         });
         if (displayId !== undefined) {
-          window.electron.ipcRenderer.sendMessage(
+          window.electron?.ipcRenderer.sendMessage(
             IpcMainKey.ShotScreenFocusDisplay,
             [{ displayId }],
           );

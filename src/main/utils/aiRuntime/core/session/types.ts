@@ -144,6 +144,8 @@ export interface PersistentMessage {
   parentId?: string;
   // info 兄弟分组 ID（预留，多模型并行）
   siblingsGroupId?: string;
+  // info 是否活跃分支（默认 true，非活跃分支在流图中不显示）
+  isActiveBranch?: number;
   // info 角色
   role: 'user' | 'assistant' | 'system' | 'tool';
   // info 消息内容（文本）

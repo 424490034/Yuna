@@ -97,7 +97,7 @@ export function useCliSession(
   /** 销毁会话 */
   const destroySession = useCallback(() => {
     if (sessionId) {
-      window.electron.ipcRenderer.sendMessage(
+      window.electron?.ipcRenderer.sendMessage(
         IpcMainKey.OpenClawCliSessionDestroy,
         [sessionId],
       );
@@ -125,7 +125,7 @@ export function useCliSession(
       ]);
 
       // 通过 IPC 发送命令到后端执行
-      window.electron.ipcRenderer.sendMessage(
+      window.electron?.ipcRenderer.sendMessage(
         IpcMainKey.OpenClawCliSessionInput,
         [{ sessionId, command: input }],
       );
@@ -174,11 +174,11 @@ export function useCliSession(
     };
 
     // 订阅事件
-    const unsubOutput = window.electron.ipcRenderer.on(
+    const unsubOutput = window.electron?.ipcRenderer.on(
       IpcMainKey.OpenClawCliSessionOutput,
       handleOutput,
     );
-    const unsubExit = window.electron.ipcRenderer.on(
+    const unsubExit = window.electron?.ipcRenderer.on(
       IpcMainKey.OpenClawCliSessionExit,
       handleExit,
     );
@@ -200,7 +200,7 @@ export function useCliSession(
   useEffect(() => {
     return () => {
       if (sessionId) {
-        window.electron.ipcRenderer.sendMessage(
+        window.electron?.ipcRenderer.sendMessage(
           IpcMainKey.OpenClawCliSessionDestroy,
           [sessionId],
         );

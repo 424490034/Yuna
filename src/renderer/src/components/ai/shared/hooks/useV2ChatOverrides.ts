@@ -1,13 +1,15 @@
 /**
  * 构建 V2ChatOverrides 操作包，通过 Context 向下传递。
  *
- *   1. regenerate / resend 基于消息列表查找目标消息并重新发送
- *   2. pause 委托外层 onStopGeneration
- *   3. refresh 来自 useTopicMessages
- *   4. deleteMessage / editMessage / clearTopicMessages — 对接 useTopicMessagesCache
+ *   1. regenerate — 创建 sibling 分支 + 注入 reservedMessages + 重新发送
+ *   2. setActiveBranch — 切换活跃分支
+ *   3. resend — 编辑重发时创建 sibling 分支
+ *   4. pause 委托外层 onStopGeneration
+ *   5. refresh 来自 useTopicMessages
+ *   6. deleteMessage / editMessage / clearTopicMessages — 对接 useTopicMessagesCache
  *      乐观更新 + 失败回滚
  *
- * 此文件独立于 V2ChatContent.tsx，保持 ~180 行操作逻辑分离。
+ * 此文件独立于 V2ChatContent.tsx，保持操作逻辑分离。
  */
 
 import type { YuanUIMessage } from '../types/message';
@@ -29,6 +31,8 @@ interface UseV2ChatOverridesParams {
   topicMessagesCache: UseTopicMessagesCacheResult;
   /** 本地删除回调（无 SWR 场景使用，优先于 SWR delete） */
   localDeleteMessage?: (messageId: string) => void;
+  /** 话题 ID（用于分支切换 API） */
+  topicId?: string;
 }
 
 /** useV2ChatOverrides 的返回值 */
@@ -43,26 +47,25 @@ interface UseV2ChatOverridesResult {
  * @param params - 入参对象
  */
 export function useV2ChatOverrides(params: UseV2ChatOverridesParams): UseV2ChatOverridesResult {
-  const { uiMessages, onSendMessage, onStopGeneration, refresh, topicMessagesCache, localDeleteMessage } = params;
+  const { uiMessages, onSendMessage, onStopGeneration, refresh, topicMessagesCache, localDeleteMessage, topicId } = params;
 
-  // info 重新生成：找到目标 assistant 消息的上一条 user 消息，
-  // info 移除该 assistant 消息及其后续消息，再重新发送 user 消息内容
+  // info 重新生成：找到目标 user 消息，创建 sibling 分支，注入 reservedMessages，再发送 SSE 流
+  // info 对齐 Cherry Studio 分支模型：不删除旧消息，创建新分支
   const handleRegenerate = useCallback<V2ChatOverrides['regenerate']>(
     async (messageId) => {
       let target: YuanUIMessage | undefined;
-      let assistantIdx = -1;
 
       if (messageId) {
         // info 找到目标消息在列表中的位置
-        assistantIdx = uiMessages.findIndex((m) => m.id === messageId);
-        if (assistantIdx === -1) return;
-        const targetMsg = uiMessages[assistantIdx];
+        const msgIdx = uiMessages.findIndex((m) => m.id === messageId);
+        if (msgIdx === -1) return;
+        const targetMsg = uiMessages[msgIdx];
         if (targetMsg.role === 'user') {
-          // info 目标本身就是 user 消息，直接重发
+          // info 目标本身就是 user 消息，直接使用
           target = targetMsg;
         } else {
           // info 目标是 assistant 消息，向前查找上一条 user 消息
-          for (let i = assistantIdx - 1; i >= 0; i--) {
+          for (let i = msgIdx - 1; i >= 0; i--) {
             if (uiMessages[i].role === 'user') {
               target = uiMessages[i];
               break;
@@ -71,7 +74,6 @@ export function useV2ChatOverrides(params: UseV2ChatOverridesParams): UseV2ChatO
         }
       } else {
         // info 默认最后一条 user 消息
-        assistantIdx = uiMessages.length - 1;
         for (let i = uiMessages.length - 1; i >= 0; i--) {
           if (uiMessages[i].role === 'user') {
             target = uiMessages[i];
@@ -82,35 +84,64 @@ export function useV2ChatOverrides(params: UseV2ChatOverridesParams): UseV2ChatO
 
       if (!target?.content) return;
 
-      // info 移除 assistant 消息及其后续所有消息，再重发 user 消息
-      if (assistantIdx !== -1 && uiMessages[assistantIdx].role === 'assistant') {
-        const idsToRemove = new Set(uiMessages.slice(assistantIdx).map((m) => m.id));
-        if (localDeleteMessage) {
-          // info 本地路径：逐个删除
-          for (const id of idsToRemove) {
-            localDeleteMessage(id);
-          }
-        } else {
-          // info SWR 路径：乐观移除 + API 调用 + 失败回滚
-          await topicMessagesCache.seedOptimisticBranch(
-            (items) => topicMessagesCache.branchWithoutIds(items, idsToRemove),
-          );
-          try {
-            await topicMessagesCache.deleteMessageTrigger(uiMessages[assistantIdx].id);
-            void refresh();
-          } catch (_err) {
-            await topicMessagesCache.rollbackBranch();
-          }
-        }
-      }
+      try {
+        // info 1. 调用 POST /messages/:id/siblings 创建 sibling 分支
+        const response = await fetch(`/api/ai/messages/${target.id}/siblings`, {
+          method: 'POST',
+        });
 
-      // info 重发 user 消息
-      onSendMessage(target.content);
+        if (!response.ok) {
+          throw new Error(`Create sibling failed: ${response.status}`);
+        }
+
+        const { message: newMessage, siblingsGroup } = await response.json();
+
+        // info 2. 注入 reservedMessages 到 SWR 缓存
+        topicMessagesCache.seedReservedMessages([newMessage, ...(siblingsGroup ?? [])]);
+
+        // info 3. 发送 SSE 流请求（父组件负责将 parentAnchorId 传递给 SSE 传输层）
+        // TODO: 将 target.id 作为 parentAnchorId 传递给 SSE transport
+        onSendMessage(target.content);
+
+        // info 4. 刷新消息列表
+        void refresh();
+      } catch (error) {
+        console.error('Regenerate failed:', error);
+        // info 失败时回滚缓存
+        await topicMessagesCache.rollbackBranch();
+      }
     },
-    [uiMessages, onSendMessage, topicMessagesCache, refresh, localDeleteMessage],
+    [uiMessages, onSendMessage, topicMessagesCache, refresh],
   );
 
-  // info 重发：与 regenerate 语义相同
+  // info 切换活跃分支：调用后端 API 切换话题的活跃分支路径
+  const handleSetActiveBranch = useCallback(
+    async (throughNodeId: string) => {
+      if (!topicId) {
+        console.warn('[useV2ChatOverrides] setActiveBranch: topicId is required');
+        return;
+      }
+      try {
+        const response = await fetch(`/api/ai/topics/${topicId}/setActiveBranch`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ nodeId: throughNodeId }),
+        });
+
+        if (!response.ok) {
+          throw new Error(`Set active branch failed: ${response.status}`);
+        }
+
+        // info 刷新消息列表以获取新的活跃分支数据
+        void refresh();
+      } catch (error) {
+        console.error('Set active branch failed:', error);
+      }
+    },
+    [topicId, refresh],
+  );
+
+  // info 重发：与 regenerate 语义相同（创建 sibling 分支后发送 SSE 流）
   const handleResend = useCallback<V2ChatOverrides['resend']>(
     async (messageId) => {
       let target: YuanUIMessage | undefined;
@@ -124,11 +155,37 @@ export function useV2ChatOverrides(params: UseV2ChatOverridesParams): UseV2ChatO
           }
         }
       }
-      if (target?.content) {
+      if (!target?.content) return;
+
+      try {
+        // info 1. 调用 POST /messages/:id/siblings 创建 sibling 分支（携带编辑后的内容）
+        // info 无编辑内容时传空 body，后端使用源消息内容
+        const response = await fetch(`/api/ai/messages/${target.id}/siblings`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+
+        if (!response.ok) {
+          throw new Error(`Resend sibling failed: ${response.status}`);
+        }
+
+        const { message: newMessage, siblingsGroup } = await response.json();
+
+        // info 2. 注入 reservedMessages 到 SWR 缓存
+        topicMessagesCache.seedReservedMessages([newMessage, ...(siblingsGroup ?? [])]);
+
+        // info 3. 发送 SSE 流请求
         onSendMessage(target.content);
+
+        // info 4. 刷新消息列表
+        void refresh();
+      } catch (error) {
+        console.error('Resend failed:', error);
+        await topicMessagesCache.rollbackBranch();
       }
     },
-    [uiMessages, onSendMessage],
+    [uiMessages, onSendMessage, topicMessagesCache, refresh],
   );
 
   // info 停止生成
@@ -189,11 +246,13 @@ export function useV2ChatOverrides(params: UseV2ChatOverridesParams): UseV2ChatO
       // info 乐观 patch：更新缓存中目标消息的 content 和 parts
       await topicMessagesCache.patchMessageInBranch(messageId, {
         content: newContent,
-        parts: [{ type: 'text', text: newContent, id: `${messageId}-text`, timestamp: Date.now() }],
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        parts: [{ type: 'text', text: newContent, id: `${messageId}-text`, timestamp: Date.now() }] as any,
       });
       try {
         await topicMessagesCache.patchMessageTrigger(messageId, {
-          parts: [{ type: 'text', text: newContent, id: `${messageId}-text`, timestamp: Date.now() }],
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          parts: [{ type: 'text', text: newContent, id: `${messageId}-text`, timestamp: Date.now() }] as any,
         });
         void refresh();
       } catch (_err) {
@@ -223,6 +282,7 @@ export function useV2ChatOverrides(params: UseV2ChatOverridesParams): UseV2ChatO
     () => ({
       regenerate: handleRegenerate,
       resend: handleResend,
+      setActiveBranch: handleSetActiveBranch,
       deleteMessage: handleDeleteMessage,
       deleteMessageGroup: handleDeleteMessageGroup,
       pause: handlePause,
@@ -230,7 +290,7 @@ export function useV2ChatOverrides(params: UseV2ChatOverridesParams): UseV2ChatO
       editMessage: handleEditMessage,
       clearTopicMessages: handleClearTopicMessages,
     }),
-    [handleRegenerate, handleResend, handleDeleteMessage, handleDeleteMessageGroup, handlePause, refresh, handleEditMessage, handleClearTopicMessages],
+    [handleRegenerate, handleResend, handleSetActiveBranch, handleDeleteMessage, handleDeleteMessageGroup, handlePause, refresh, handleEditMessage, handleClearTopicMessages],
   );
 
   return { overrides };

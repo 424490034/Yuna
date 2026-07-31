@@ -180,7 +180,7 @@ export const TerminalCard = ({
         onLinkClick?.(adjusted, event);
         return;
       }
-      window.electron.desktopApp.openInBrowser(adjusted);
+      window.electron?.desktopApp.openInBrowser(adjusted);
     },
     [linkIntercept, onLinkAdjust, onLinkClick],
   );
@@ -267,18 +267,18 @@ export const TerminalCard = ({
         if (inputLockedRef.current) {
           return;
         }
-        window.electron.ipcRenderer.sendMessage(channelsInit[1], [data]);
+        window.electron?.ipcRenderer.sendMessage(channelsInit[1], [data]);
       });
       // xterm尺寸改变
       xtermInit.onResize((size) => {
-        window.electron.ipcRenderer.sendMessage(channelsInit[2], [
+        window.electron?.ipcRenderer.sendMessage(channelsInit[2], [
           size.cols,
           size.rows,
         ]);
       });
       // 剪贴板集成改由 ClipboardAddon 处理，避免与自定义按键重复触发
       // 接受后台返回数据写入xterm
-      window.electron.ipcRenderer.on(channelsInit[0], (data) => {
+      window.electron?.ipcRenderer.on(channelsInit[0], (data) => {
         if (data) {
           xtermInit.write(data as string);
         }
@@ -301,7 +301,7 @@ export const TerminalCard = ({
 
       const pasteFunc = (command: string, autoexec = false) => {
         const payload = autoexec ? `${command}\r` : command;
-        window.electron.ipcRenderer.sendMessage(channelsInit[1], [payload]);
+        window.electron?.ipcRenderer.sendMessage(channelsInit[1], [payload]);
       };
       // info 右键菜单复制功能
       if (window.terminalHandle) {
@@ -323,7 +323,7 @@ export const TerminalCard = ({
 
       // 初始化命令
       if (command) {
-        window.electron.ipcRenderer.sendMessage(channelsInit[1], [
+        window.electron?.ipcRenderer.sendMessage(channelsInit[1], [
           `${command} ${autoexec ? '\r' : ''}`,
         ]);
       }
@@ -342,7 +342,7 @@ export const TerminalCard = ({
           },
           writeCommand: (cmd: string) => {
             const data = `${cmd}\r\n`;
-            window.electron.ipcRenderer.sendMessage(channelsInit[1], [data]);
+            window.electron?.ipcRenderer.sendMessage(channelsInit[1], [data]);
           },
           setInputLocked: (locked: boolean) => {
             inputLockedRef.current = locked;
@@ -361,7 +361,7 @@ export const TerminalCard = ({
   );
 
   const initConnect = useCallback(async () => {
-    const pid = (await window.electron.ipcRenderer.invokeMessage(
+    const pid = (await window.electron?.ipcRenderer.invokeMessage(
       IpcMainKey.TerminalCreate,
       [path],
     )) as unknown as number;
@@ -384,7 +384,7 @@ export const TerminalCard = ({
       fitAddon.current = null;
     }
     if (channels.current) {
-      window.electron.ipcRenderer.sendMessage(channels.current[3]);
+      window.electron?.ipcRenderer.sendMessage(channels.current[3]);
       channels.current = null;
     }
   }, []);

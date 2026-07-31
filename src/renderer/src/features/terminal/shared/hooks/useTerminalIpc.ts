@@ -87,7 +87,7 @@ export function useTerminalIpc(onWriteCommand?: (command: string) => void): UseT
 
   // info 向主进程发送终端 AI 响应
   const sendResponse = useCallback((response: TerminalAiIpcResponse) => {
-    window.electron.ipcRenderer.sendMessage('terminal:ai:response', [response]);
+    window.electron?.ipcRenderer.sendMessage('terminal:ai:response', [response]);
   }, []);
 
   // info 监听主进程 IPC 请求
@@ -176,7 +176,7 @@ export function useTerminalIpc(onWriteCommand?: (command: string) => void): UseT
     };
 
     // info 使用 window.electron.ipcRenderer.on 注册监听器（返回清理函数）
-    const cleanup = window.electron.ipcRenderer.on('terminal:ai:request', handleAiRequest);
+    const cleanup = window.electron?.ipcRenderer.on('terminal:ai:request', handleAiRequest);
 
     // info 卸载时取消监听
     return () => {

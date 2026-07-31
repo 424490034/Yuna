@@ -115,7 +115,7 @@ export function ControlPanel() {
   /* 在外部浏览器打开 */
   const handleOpenExternal = useCallback(() => {
     if (controlUiInfo?.url) {
-      window.electron.openExternal(controlUiInfo.url);
+      window.electron?.openExternal(controlUiInfo.url);
     }
   }, [controlUiInfo]);
 

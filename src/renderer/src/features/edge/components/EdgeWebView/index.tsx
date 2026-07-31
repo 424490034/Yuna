@@ -626,7 +626,7 @@ export const EdgeWebView = memo(
             };
             const wcId = wv.getWebContentsId?.();
             if (wcId) {
-              window.electron.ipcRenderer.sendMessage(
+              window.electron?.ipcRenderer.sendMessage(
                 'edge:update-webview-contents',
                 [{ conversationId: tabId, webContentsId: wcId }],
               );
@@ -714,7 +714,7 @@ export const EdgeWebView = memo(
           // info F37 调试探针：转发注入脚本的 [F37-INJECT] 日志到主进程，便于在主日志流排查
           if (msg && msg.indexOf('[F37-INJECT]') === 0) {
             try {
-              window.electron.ipcRenderer.sendMessage('edge:debug-log', [msg]);
+              window.electron?.ipcRenderer.sendMessage('edge:debug-log', [msg]);
             } catch {
               // info 转发失败忽略，不影响主流程
             }

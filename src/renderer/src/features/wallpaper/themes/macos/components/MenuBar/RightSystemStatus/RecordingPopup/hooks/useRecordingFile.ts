@@ -20,7 +20,7 @@ export const useRecordingFile = () => {
   const convertAndSaveBlobToFile = useCallback(
     async (blob: Blob, fileName: string): Promise<SavedRecordingFile | null> => {
       const fileData = await blob.arrayBuffer();
-      const response = (await window.electron.ipcRenderer.invokeMessage(
+      const response = (await window.electron?.ipcRenderer.invokeMessage(
         IpcMainKey.RecordingFileConvertToMp3,
         [
           {

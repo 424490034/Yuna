@@ -12,6 +12,11 @@
  * Renderer process entry point.
  */
 
+import { injectBrowserMock } from './browserMock';
+
+// info 在非 Electron 环境下注入 window.electron mock，防止页面直接崩溃
+injectBrowserMock();
+
 import './index.css';
 import 'tailwindcss/tailwind.css';
 import dayjs from 'dayjs';

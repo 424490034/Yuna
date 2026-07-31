@@ -95,6 +95,8 @@ const RUNTIME_REQUIRED = new Set([
   'react',
   'react-dom',
   '@tiptap/suggestion',
+  '@tiptap/extension-history',
+  '@tiptap/extension-placeholder',
 ]);
 
 // ── 执行检查 ────────────────────────────────────────────────────────

@@ -340,7 +340,7 @@ async function invokeViaIpc<T>(channel: string, args: unknown[]): Promise<T> {
     const request = toUnifiedRequest(channel, args);
 
     try {
-      const response = (await window.electron.ipcRenderer.invokeMessage(
+      const response = (await window.electron?.ipcRenderer.invokeMessage(
         'app:request',
         [request],
       )) as UnifiedResponse;
@@ -375,7 +375,7 @@ async function invokeViaIpc<T>(channel: string, args: unknown[]): Promise<T> {
   }
 
   try {
-    return (await window.electron.ipcRenderer.invokeMessage(
+    return (await window.electron?.ipcRenderer.invokeMessage(
       channel,
       args,
     )) as T;

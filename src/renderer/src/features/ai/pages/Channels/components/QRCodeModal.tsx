@@ -39,7 +39,7 @@ export function QRCodeModal({ open, channelType, onClose, onCredentials }: QRCod
     /* 事件名格式：channel:{channelType}-qr_login */
     const eventName = `channel:${channelType}-qr_login` as unknown as 'connect' | 'disconnect';
 
-    const cleanup = window.electron.ipcRenderer.on(eventName, (payload: unknown) => {
+    const cleanup = window.electron?.ipcRenderer.on(eventName, (payload: unknown) => {
       const event = payload as QrEventPayload;
       if (event.type === 'qr_url' && event.url) {
         setQrUrl(event.url);

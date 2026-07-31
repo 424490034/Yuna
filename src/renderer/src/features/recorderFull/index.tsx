@@ -528,7 +528,7 @@ export const RecorderFullPage = () => {
     const fileName = `yuan-platform_${Date.now()}.webm`;
     try {
       const dataUrl = await blobToDataURL(blob);
-      window.electron.ipcRenderer.sendMessage(
+      window.electron?.ipcRenderer.sendMessage(
         IpcMainKey.RecorderFullScreenDownloadVideo,
         [{ fileName, fileData: dataUrl }],
       );

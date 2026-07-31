@@ -47,6 +47,8 @@ export interface YuanUIMessageMetadata {
   parentId?: string | null;
   // info 兄弟组 ID（同一轮多回复）
   siblingsGroupId?: number;
+  // info 是否活跃分支（默认 true，非活跃分支在流图中不显示）
+  isActiveBranch?: boolean;
   // info 模型 ID
   modelId?: string;
   // info @提及的模型 ID 列表（用户消息）

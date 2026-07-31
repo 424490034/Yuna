@@ -171,7 +171,7 @@ export const MobileRemoteEntry: React.FC<MobileRemoteEntryProps> = () => {
       return;
     }
 
-    window.electron.desktopApp.openInBrowser(remoteUrl);
+    window.electron?.desktopApp.openInBrowser(remoteUrl);
   }, [remoteUrl]);
 
   /** 连接码状态文本 */

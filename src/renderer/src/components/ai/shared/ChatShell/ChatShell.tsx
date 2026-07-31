@@ -96,21 +96,36 @@ const CenterPane = styled.div`
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  position: relative;
   background: var(--background);
+`;
+
+// info 中心区域行内布局 — 左侧按钮 + 右侧内容
+const CenterInnerRow = styled.div`
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+  flex-direction: row;
+`;
+
+// info 中心内容包裹容器
+const CenterContent = styled.div`
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 `;
 
 // info 左侧面板收起/展开按钮 — 位于中间面板顶部左边缘
 const SidebarToggleButton = styled.button<{ $sidebarOpen: boolean }>`
-  position: absolute;
-  top: 10px;
-  left: ${({ $sidebarOpen }) => ($sidebarOpen ? '0px' : '8px')};
-  z-index: 20;
+  flex-shrink: 0;
+  align-self: flex-start;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 28px;
   height: 28px;
+  margin-top: 10px;
+  margin-left: ${({ $sidebarOpen }) => ($sidebarOpen ? '0px' : '8px')};
   border-radius: 6px;
   border: none;
   background-color: transparent;
@@ -120,7 +135,7 @@ const SidebarToggleButton = styled.button<{ $sidebarOpen: boolean }>`
   transition:
     background-color 0.15s ease,
     color 0.15s ease,
-    left 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    margin-left 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 
   &:hover {
     background-color: var(--edge-white-alpha-10);
@@ -414,17 +429,19 @@ export const ChatShell: React.FC<ChatShellProps> = ({
 
       {/* info 中心聊天区 */}
       <CenterPane>
-        {!disableSidebar && (
-          <SidebarToggleButton
-            $sidebarOpen={isSidebarOpen}
-            onClick={() => handleSidebarToggle(!isSidebarOpen)}
-            title={isSidebarOpen ? '收起左侧面板' : '展开左侧面板'}
-            aria-label={isSidebarOpen ? '收起左侧面板' : '展开左侧面板'}
-          >
-            {isSidebarOpen ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
-          </SidebarToggleButton>
-        )}
-        {center}
+        <CenterInnerRow>
+          {!disableSidebar && (
+            <SidebarToggleButton
+              $sidebarOpen={isSidebarOpen}
+              onClick={() => handleSidebarToggle(!isSidebarOpen)}
+              title={isSidebarOpen ? '收起左侧面板' : '展开左侧面板'}
+              aria-label={isSidebarOpen ? '收起左侧面板' : '展开左侧面板'}
+            >
+              {isSidebarOpen ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
+            </SidebarToggleButton>
+          )}
+          <CenterContent>{center}</CenterContent>
+        </CenterInnerRow>
       </CenterPane>
 
       {/* info 右侧面板 */}

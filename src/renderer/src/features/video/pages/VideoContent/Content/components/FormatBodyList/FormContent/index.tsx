@@ -47,7 +47,7 @@ export const FormContent = ({ onOpenModal }: FormContentProps) => {
       const list: FormatFormList[] = [];
 
       for (const item of videoList) {
-        const path = window.electron.utils.onQueryFilePath(item);
+        const path = window.electron?.utils.onQueryFilePath(item);
         if (path) {
           const strIndex = item.name.lastIndexOf('.');
           list.push({

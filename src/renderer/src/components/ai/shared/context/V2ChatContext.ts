@@ -20,6 +20,8 @@ export interface V2ChatOverrides {
   regenerate: (messageId?: string) => Promise<void>;
   /** 重发指定用户消息（默认最后一条 user 消息） */
   resend: (messageId?: string) => Promise<void>;
+  /** 切换活跃分支 */
+  setActiveBranch?: (throughNodeId: string) => Promise<void>;
   /** 删除单条消息 */
   deleteMessage: (id: string) => Promise<void>;
   /** 删除消息组（消息及其后续子消息） */

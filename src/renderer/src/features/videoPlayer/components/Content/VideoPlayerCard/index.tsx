@@ -35,7 +35,7 @@ export const VideoPlayerCard = ({
         const isSupported = VideoPlayerType.findIndex((t) => t === type) >= 0;
 
         if (isSupported) {
-          const path = window.electron.utils.onQueryFilePath(item);
+          const path = window.electron?.utils.onQueryFilePath(item);
           if (path) {
             list.push({
               path,

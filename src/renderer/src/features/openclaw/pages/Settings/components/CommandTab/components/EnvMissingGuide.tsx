@@ -64,7 +64,7 @@ export function EnvMissingGuide({
           <Button
             variant="outlined"
             onClick={() => {
-              window.electron.desktopApp.openInBrowser(
+              window.electron?.desktopApp.openInBrowser(
                 'https://docs.openclaw.ai',
               );
             }}

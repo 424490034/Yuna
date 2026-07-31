@@ -26,6 +26,8 @@ import {
   handleDeleteMessage,
   handleEditMessage,
   handleClearTopic,
+  handleCreateSibling,
+  handleSetActiveBranch,
 } from '../../server/edge/ai/messages';
 import type { LogicFuncProps } from '../../router';
 import type { BrowserWindow } from 'electron';
@@ -100,4 +102,6 @@ export default {
   [NodeIPCServerUrl.EdgeAIMessagesDelete]: handleDeleteMessage,
   [NodeIPCServerUrl.EdgeAIMessagesEdit]: handleEditMessage,
   [NodeIPCServerUrl.EdgeAIMessagesClear]: handleClearTopic,
+  [NodeIPCServerUrl.EdgeAIMessagesCreateSibling]: handleCreateSibling,
+  [NodeIPCServerUrl.EdgeAIMessagesSetActiveBranch]: handleSetActiveBranch,
 };

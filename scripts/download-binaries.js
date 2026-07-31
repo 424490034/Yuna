@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
 /**
  * download-binaries.js
  *
@@ -7,15 +8,12 @@
  *
  * 用法：
  *   node scripts/download-binaries.js                    # 下载当前平台
- *   node scripts/download-binaries.js win32 x64          # 下载指定平台
- *   node scripts/download-binaries.js --all               # 下载所有平台
- *   node scripts/download-binaries.js --platform=win      # 下载平台组
+ *   node scripts/download-binaries.js &lt;platform&gt; &lt;arch&gt;  # 下载指定平台（如 win32 x64）
  */
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const os = require('os');
 
 // ── 版本定义 ─────────────────────────────────────────────────────────────────
 const RG_VERSION = '14.1.1';
@@ -102,37 +100,37 @@ const TOOLS = [
         url: uvUrl('uv-aarch64-apple-darwin', 'tar.gz'),
         archive: 'tar.gz',
         binaries: ['uv'],
-        sha256: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1',
+        sha256: '82d4b99dc6ea686695b5ee142ceba03dd3e3eda2b414e94215ab7bce94972fbb',
       },
       'darwin-x64': {
         url: uvUrl('uv-x86_64-apple-darwin', 'tar.gz'),
         archive: 'tar.gz',
         binaries: ['uv'],
-        sha256: 'b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2',
+        sha256: '664aed584c276f8d79cdc3b7685cd48f5d64657bd6840b06b4b2b0db731b9c99',
       },
       'linux-arm64': {
         url: uvUrl('uv-aarch64-unknown-linux-gnu', 'tar.gz'),
         archive: 'tar.gz',
         binaries: ['uv'],
-        sha256: 'c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3',
+        sha256: 'c300afd5f2d31df039fe6a26a2d68a76b62832098c272a43e1e74ab9efd4fbd7',
       },
       'linux-x64': {
         url: uvUrl('uv-x86_64-unknown-linux-gnu', 'tar.gz'),
         archive: 'tar.gz',
         binaries: ['uv'],
-        sha256: 'd4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4',
+        sha256: '230e328948c92dd1ebad83949c4d56e83813dfe9c6362a4c519e6a227973f1ae',
       },
       'win32-x64': {
         url: uvUrl('uv-x86_64-pc-windows-msvc', 'zip'),
         archive: 'zip',
         binaries: ['uv.exe'],
-        sha256: 'e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5',
+        sha256: '4037b444541f695cd2eb93188a9346de3e334af562381411deade0a31c7bf898',
       },
       'win32-arm64': {
         url: uvUrl('uv-aarch64-pc-windows-msvc', 'zip'),
         archive: 'zip',
         binaries: ['uv.exe'],
-        sha256: 'f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6',
+        sha256: '614dd3c409d7fb5a98b516d532c98db9b7799a23fb450150e3784338a9ebd903',
       },
     },
   },
@@ -146,44 +144,46 @@ const TOOLS = [
       'win32-x64': {
         url: nodeUrl(`node-v${NODE_VERSION}-win-x64.zip`),
         archive: 'zip',
+        strip: `node-v${NODE_VERSION}-win-x64`,
         sourceDir: `node-v${NODE_VERSION}-win-x64`,
         binaries: ['node.exe'],
-        sha256: 'a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7',
+        sha256: '6c8d54f635feff4df76c2ca80f45332eb2ff57d25226edce36592e51a177ee33',
       },
       'win32-arm64': {
         url: nodeUrl(`node-v${NODE_VERSION}-win-arm64.zip`),
         archive: 'zip',
+        strip: `node-v${NODE_VERSION}-win-arm64`,
         sourceDir: `node-v${NODE_VERSION}-win-arm64`,
         binaries: ['node.exe'],
-        sha256: 'b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8',
+        sha256: '00be129a09e8872cd52d3bb8bba12412c5733d2224123a482a2dca4a6fbf2586',
       },
       'darwin-x64': {
         url: nodeUrl(`node-v${NODE_VERSION}-darwin-x64.tar.gz`),
         archive: 'tar.gz',
         sourceDir: `node-v${NODE_VERSION}-darwin-x64`,
         binaries: ['bin/node'],
-        sha256: 'c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9',
+        sha256: '45830ba752fa0d892c6dcd640946669801293cac820a33591ded40ac075198ec',
       },
       'darwin-arm64': {
         url: nodeUrl(`node-v${NODE_VERSION}-darwin-arm64.tar.gz`),
         archive: 'tar.gz',
         sourceDir: `node-v${NODE_VERSION}-darwin-arm64`,
         binaries: ['bin/node'],
-        sha256: 'd0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0',
+        sha256: '0da7ff74ef8611328c8212f17943368713a2ad953fb7d89a8c8a0eae87c23207',
       },
       'linux-x64': {
         url: nodeUrl(`node-v${NODE_VERSION}-linux-x64.tar.gz`),
         archive: 'tar.gz',
         sourceDir: `node-v${NODE_VERSION}-linux-x64`,
         binaries: ['bin/node'],
-        sha256: 'e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1',
+        sha256: 'c7a10d6816da8eaaa7534dd73c71c6e2b2c391dbbf845e364902d156615dd1b8',
       },
       'linux-arm64': {
         url: nodeUrl(`node-v${NODE_VERSION}-linux-arm64.tar.gz`),
         archive: 'tar.gz',
         sourceDir: `node-v${NODE_VERSION}-linux-arm64`,
         binaries: ['bin/node'],
-        sha256: 'f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2',
+        sha256: 'cc8bc82b2dd0b595c3b95a4c3c9c8c350907cff011afbdee3d1379e812e1e3e3',
       },
     },
   },

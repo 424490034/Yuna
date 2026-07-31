@@ -214,7 +214,7 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
 
       // 加载网页链接插件，点击链接在浏览器中打开
       webLinksAddonRef.current = new WebLinksAddon((_event, uri) => {
-        window.electron.desktopApp.openInBrowser(uri);
+        window.electron?.desktopApp.openInBrowser(uri);
       });
       terminal.loadAddon(webLinksAddonRef.current);
 
@@ -225,7 +225,7 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
           return;
         }
 
-        void window.electron.terminalIntegration.writeSession(
+        void window.electron?.terminalIntegration.writeSession(
           currentSessionId,
           data,
         );
@@ -235,7 +235,7 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
         const selection = terminal.getSelection();
 
         if (selection) {
-          window.electron.clipboard.writeText(selection);
+          window.electron?.clipboard.writeText(selection);
           terminal.clearSelection();
           return true;
         }
@@ -245,7 +245,7 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
 
       // 处理粘贴
       const handlePaste = () => {
-        const text = window.electron.clipboard.getLatestText();
+        const text = window.electron?.clipboard.getLatestText();
 
         if (!text) {
           return;
@@ -301,7 +301,7 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
           return;
         }
 
-        void window.electron.terminalIntegration.writeSession(
+        void window.electron?.terminalIntegration.writeSession(
           currentSessionId,
           data,
         );
@@ -318,7 +318,7 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
         }
 
         safeFit(fitAddon);
-        void window.electron.terminalIntegration.resizeSession(
+        void window.electron?.terminalIntegration.resizeSession(
           currentSessionId,
           terminal.cols,
           terminal.rows,
@@ -333,10 +333,10 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
         const isFreshSession = !initialSessionId;
 
         const snapshot = initialSessionId
-          ? await window.electron.terminalIntegration.attachSession(
+          ? await window.electron?.terminalIntegration.attachSession(
               initialSessionId,
             )
-          : await window.electron.terminalIntegration.createSession({
+          : await window.electron?.terminalIntegration.createSession({
               cwd: initialPathRef.current,
             });
 
@@ -345,7 +345,7 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
         }
 
         if (!isActive) {
-          void window.electron.terminalIntegration.detachSession(
+          void window.electron?.terminalIntegration.detachSession(
             snapshot.sessionId,
           );
           return;
@@ -361,7 +361,7 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
               return serializeAddonRef.current?.serialize() ?? '';
             },
             writeCommand: (cmd: string) => {
-              void window.electron.terminalIntegration.writeSession(
+              void window.electron?.terminalIntegration.writeSession(
                 snapshot.sessionId,
                 `${cmd}\r\n`,
               );
@@ -385,7 +385,7 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
             : initialOrderRef.current;
 
           window.requestAnimationFrame(() => {
-            void window.electron.terminalIntegration.writeSession(
+            void window.electron?.terminalIntegration.writeSession(
               snapshot.sessionId,
               nextOrder,
             );
@@ -395,7 +395,7 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
 
       void initSession();
       const removeOutputListener =
-        window.electron.terminalIntegration.onSessionOutput(
+        window.electron?.terminalIntegration.onSessionOutput(
           (payload: TerminalSessionOutputEvent) => {
             if (payload.sessionId !== currentSessionIdRef.current) {
               return;
@@ -405,7 +405,7 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
           },
         );
       const removeExitListener =
-        window.electron.terminalIntegration.onSessionExit(
+        window.electron?.terminalIntegration.onSessionExit(
           (payload: TerminalSessionExitEvent) => {
             if (payload.sessionId !== currentSessionIdRef.current) {
               return;
@@ -436,7 +436,7 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
         const currentSessionId = currentSessionIdRef.current;
 
         if (currentSessionId) {
-          void window.electron.terminalIntegration.detachSession(
+          void window.electron?.terminalIntegration.detachSession(
             currentSessionId,
           );
         }
@@ -463,7 +463,7 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
       }
 
       safeFit(fitAddon);
-      void window.electron.terminalIntegration.resizeSession(
+      void window.electron?.terminalIntegration.resizeSession(
         currentSessionId,
         terminal.cols,
         terminal.rows,

@@ -1,6 +1,7 @@
 /**
  * Inputbar 相关类型定义。
  */
+import type { ComposerSerializedToken } from './composer/types';
 
 // info 文件 UI Part（对齐 YuanMessagePart 的 file 类型）
 export interface FileUIPart {
@@ -22,6 +23,8 @@ export interface FileUIPart {
 export interface SendMessagePayload {
   // info 用户输入文本
   text: string;
+  // info 序列化的 Token 列表（供消息列表恢复 Token 显示）
+  tokens?: ComposerSerializedToken[];
   // info 附件文件列表
   files?: FileUIPart[];
   // info 是否启用 Web 搜索

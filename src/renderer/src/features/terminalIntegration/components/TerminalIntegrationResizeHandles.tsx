@@ -84,7 +84,7 @@ export const TerminalIntegrationResizeHandles = memo(() => {
       return;
     }
 
-    void window.electron.terminalIntegration.setCurrentWindowBounds(getNextBounds(state, event));
+    void window.electron?.terminalIntegration.setCurrentWindowBounds(getNextBounds(state, event));
   }, []);
 
   // 结束窗口缩放
@@ -100,13 +100,13 @@ export const TerminalIntegrationResizeHandles = memo(() => {
       event.preventDefault();
       event.stopPropagation();
 
-      const isMaximized = await window.electron.terminalIntegration.isCurrentWindowMaximized();
+      const isMaximized = await window.electron?.terminalIntegration.isCurrentWindowMaximized();
 
       if (isMaximized) {
         return;
       }
 
-      const bounds = await window.electron.terminalIntegration.getCurrentWindowBounds();
+      const bounds = await window.electron?.terminalIntegration.getCurrentWindowBounds();
 
       if (!bounds) {
         return;

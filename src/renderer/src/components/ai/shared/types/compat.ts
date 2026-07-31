@@ -23,6 +23,8 @@ interface PersistentMessageResponse {
   parentId?: string | null;
   // info 兄弟分组 ID（用于多模型并行/分支识别）
   siblingsGroupId?: string | null;
+  // info 是否为活跃分支（用于分支树高亮标识）
+  isActiveBranch?: boolean;
   // info 模型 ID（用于节点标签显示）
   modelId?: string | null;
   // info Token 用量
@@ -93,6 +95,7 @@ export function persistentMessageToYuanUIMessage(
       updatedAt: String(msg.createdAt),
       parentId: msg.parentId ?? null,
       siblingsGroupId: msg.siblingsGroupId ? Number(msg.siblingsGroupId) : undefined,
+      isActiveBranch: msg.isActiveBranch ?? true,
       modelId: msg.modelId ?? undefined,
       totalTokens: msg.tokenUsage?.totalTokens,
       promptTokens: msg.tokenUsage?.inputTokens,

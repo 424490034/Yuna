@@ -7,8 +7,8 @@ export const useCommonFilesDrag = (onDropFiles: (paths: string[]) => Promise<voi
   // info 收集拖拽文件真实路径
   const getDropFilePaths = useCallback((event: DragEvent<HTMLElement>): string[] => {
     return Array.from(event.dataTransfer.files)
-      .map((file) => window.electron.utils.onQueryFilePath(file))
-      .filter(Boolean);
+      .map((file) => window.electron?.utils.onQueryFilePath(file))
+      .filter((filePath): filePath is string => Boolean(filePath));
   }, []);
 
   // info 拖拽进入页面

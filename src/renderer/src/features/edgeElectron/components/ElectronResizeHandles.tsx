@@ -110,7 +110,7 @@ export const ElectronResizeHandles = memo(() => {
       return;
     }
 
-    void window.electron.edge.setCurrentWindowBounds(getNextBounds(state, event));
+    void window.electron?.edge.setCurrentWindowBounds(getNextBounds(state, event));
   }, []);
 
   /** 结束缩放 */
@@ -126,13 +126,13 @@ export const ElectronResizeHandles = memo(() => {
       event.preventDefault();
       event.stopPropagation();
 
-      const isMaximized = await window.electron.edge.isCurrentWindowMaximized();
+      const isMaximized = await window.electron?.edge.isCurrentWindowMaximized();
 
       if (isMaximized) {
         return;
       }
 
-      const bounds = await window.electron.edge.getCurrentWindowBounds();
+      const bounds = await window.electron?.edge.getCurrentWindowBounds();
 
       if (!bounds) {
         return;

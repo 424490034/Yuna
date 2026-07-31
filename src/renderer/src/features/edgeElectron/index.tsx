@@ -182,7 +182,7 @@ export const EdgeElectronPage = () => {
 
   /** 监听主进程发来的 edge:create-tab IPC（AI agent 通过 open_tab 工具创建标签页时触发） */
   useEffect(() => {
-    const cleanup = window.electron.ipcRenderer.on<{
+    const cleanup = window.electron?.ipcRenderer.on<{
       tabId: string;
       url: string;
       background: boolean;
@@ -296,7 +296,7 @@ export const EdgeElectronPage = () => {
 
   /** 初始化最大化状态 */
   useEffect(() => {
-    void window.electron.edge.isCurrentWindowMaximized().then(setIsMaximized);
+    void window.electron?.edge.isCurrentWindowMaximized().then(setIsMaximized);
   }, []);
 
   return (

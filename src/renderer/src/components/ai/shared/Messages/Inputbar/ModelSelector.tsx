@@ -4,7 +4,6 @@ import { useCallback, useMemo, useState, type JSX } from 'react';
 import { AntDesignOutlined, UpOutlined } from '@ant-design/icons';
 import { Button, Dropdown, Popover, Select, Space } from 'antd';
 import type { MenuProps } from 'antd';
-import { Sender } from '@ant-design/x';
 import type { ModelInfo } from './types';
 import { getModelIconPath } from '../../../../../features/openclaw/lib/model-icons';
 import { useAiSharedThemeContext } from '../../providers/AiSharedThemeProvider';
@@ -174,9 +173,9 @@ export function ModelSelector(props: ModelSelectorProps): JSX.Element | null {
           }}
           trigger={['click']}
         >
-          <Sender.Switch value={false} icon={selectedModelIcon}>
+          <Button type="text" icon={selectedModelIcon}>
             {selectedModelLabel}
-          </Sender.Switch>
+          </Button>
         </Dropdown>
         <Popover
           open={planModelPopoverOpen}
@@ -270,9 +269,9 @@ export function ModelSelector(props: ModelSelectorProps): JSX.Element | null {
       }}
       trigger={['click']}
     >
-      <Sender.Switch value={false} icon={selectedModelIcon}>
+      <Button type="text" icon={selectedModelIcon}>
         {selectedModelLabel}
-      </Sender.Switch>
+      </Button>
     </Dropdown>
   );
 }

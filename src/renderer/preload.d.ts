@@ -173,7 +173,8 @@ declare global {
     android: {
       onClose?: () => void;
     };
-    electron: {
+    /** info 浏览器环境下可能为 undefined（preload 未注入），请使用可选链访问 */
+    electron?: {
       screenshot: {
         thumbnail: (data: VideoGetInitCoverInWorkerProps) => void;
       };

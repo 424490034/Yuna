@@ -6,25 +6,19 @@
  *   3. rollbackBranch — 强制重新验证（回滚到服务端状态）
  *   4. clearBranchCache — 替换为空页
  *   5. deleteMessageTrigger / patchMessageTrigger / clearTopicTrigger — API 调用
- *   - 无 BranchMessage / siblingsGroup，直接使用 YuanUIMessage[]
+ *   - 使用 BranchMessage[] 作为缓存数据类型
  *   - API 调用使用 fetch 直接请求 nodeServer，而非 DataApi useMutation
  *   - 分页结构使用 page.messages 而非 page.items
  */
 
 import { useCallback } from 'react';
 import type { SWRInfiniteKeyedMutator } from 'swr/infinite';
-import type { YuanUIMessage } from '../types/message';
 import type { YuanMessagePart } from '../types/parts';
+import type { PersistentMessage } from '../../../../../../main/utils/aiRuntime/core/session/types';
+import type { BranchMessagesResponse, BranchMessage } from '../utils/branch';
 
-// info 话题消息 API 响应（与 useTopicMessages 共享结构）
-interface TopicMessagesResponse {
-  // info 消息列表
-  messages: YuanUIMessage[];
-  // info 是否有更多旧消息
-  hasMore: boolean;
-  // info 总消息数
-  total: number;
-}
+// info 话题消息 API 响应（BranchMessagesResponse 别名）
+type TopicMessagesResponse = BranchMessagesResponse;
 
 // info 编辑消息请求体
 interface PatchMessageBody {
@@ -42,12 +36,20 @@ export interface UseTopicMessagesCacheParams {
 
 // info useTopicMessagesCache 返回值
 export interface UseTopicMessagesCacheResult {
-  // info 工具函数：从消息列表中移除指定 ID
-  branchWithoutIds: (items: YuanUIMessage[], removedIds: Set<string>) => YuanUIMessage[];
+  // info 工具函数：从 BranchMessage 列表中移除指定 ID
+  branchWithoutIds: (
+    items: BranchMessage[],
+    removedIds: Set<string>,
+  ) => BranchMessage[];
   // info 对 SWR 分页缓存应用 transform（乐观更新，revalidate: false）
-  seedOptimisticBranch: (transform: (items: YuanUIMessage[]) => YuanUIMessage[]) => Promise<void>;
-  // info 精准 patch 单条消息（乐观更新，revalidate: false）
-  patchMessageInBranch: (messageId: string, patch: Partial<YuanUIMessage>) => Promise<void>;
+  seedOptimisticBranch: (
+    transform: (items: BranchMessage[]) => BranchMessage[],
+  ) => Promise<void>;
+  // info 精准 patch 单条消息中的 message 字段（乐观更新，revalidate: false）
+  patchMessageInBranch: (
+    messageId: string,
+    patch: Partial<PersistentMessage>,
+  ) => Promise<void>;
   // info 强制重新验证（回滚到服务端状态）
   rollbackBranch: () => Promise<void>;
   // info 清空缓存（替换为空页）
@@ -58,15 +60,23 @@ export interface UseTopicMessagesCacheResult {
   patchMessageTrigger: (id: string, body: PatchMessageBody) => Promise<void>;
   // info API 触发器：清空话题
   clearTopicTrigger: () => Promise<void>;
+  // info 将后端返回的占位符消息以 BranchMessage 格式注入 SWR 缓存（乐观更新，revalidate: false）
+  seedReservedMessages: (reservedMessages: PersistentMessage[]) => void;
 }
 
-// info 纯函数：从消息列表中移除指定 ID 的消息
-function branchWithoutIds(items: YuanUIMessage[], removedIds: Set<string>): YuanUIMessage[] {
-  return items.filter((item) => !removedIds.has(item.id));
+// info 纯函数：从 BranchMessage 列表中移除指定 ID 的消息
+export function branchWithoutIds(
+  items: BranchMessage[],
+  removedIds: Set<string>,
+): BranchMessage[] {
+  return items.filter((item) => !removedIds.has(item.message.id));
 }
 
 // info 通用 API 请求辅助函数
-async function apiPost<T>(url: string, body: Record<string, unknown>): Promise<T> {
+async function apiPost<T>(
+  url: string,
+  body: Record<string, unknown>,
+): Promise<T> {
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -93,11 +103,14 @@ export function useTopicMessagesCache({
 }: UseTopicMessagesCacheParams): UseTopicMessagesCacheResult {
   // info 对 SWR infinite 缓存的每一页 messages 应用 transform
   const seedOptimisticBranch = useCallback(
-    async (transform: (items: YuanUIMessage[]) => YuanUIMessage[]) => {
+    async (transform: (items: BranchMessage[]) => BranchMessage[]) => {
       await mutate(
         (pages: TopicMessagesResponse[] | undefined) => {
           if (!pages) return pages;
-          return pages.map((page: TopicMessagesResponse) => ({ ...page, messages: transform(page.messages) }));
+          return pages.map((page: TopicMessagesResponse) => ({
+            ...page,
+            messages: transform(page.messages),
+          }));
         },
         { revalidate: false },
       );
@@ -105,19 +118,24 @@ export function useTopicMessagesCache({
     [mutate],
   );
 
-  // info 在 SWR 缓存中查找并 patch 目标消息
+  // info 在 SWR 缓存中查找并 patch 目标消息的 message 字段
   const patchMessageInBranch = useCallback(
-    async (messageId: string, patch: Partial<YuanUIMessage>) => {
+    async (messageId: string, patch: Partial<PersistentMessage>) => {
       await mutate(
         (pages: TopicMessagesResponse[] | undefined) => {
           if (!pages) return pages;
           let mutated = false;
           const next = pages.map((page: TopicMessagesResponse) => {
-            const idx = page.messages.findIndex((m: YuanUIMessage) => m.id === messageId);
+            const idx = page.messages.findIndex(
+              (m: BranchMessage) => m.message.id === messageId,
+            );
             if (idx === -1) return page;
             mutated = true;
             const messages = page.messages.slice();
-            messages[idx] = { ...messages[idx], ...patch };
+            messages[idx] = {
+              ...messages[idx],
+              message: { ...messages[idx].message, ...patch },
+            };
             return { ...page, messages };
           });
           return mutated ? next : pages;
@@ -135,8 +153,27 @@ export function useTopicMessagesCache({
 
   // info 将缓存替换为单页空消息列表
   const clearBranchCache = useCallback(async () => {
-    await mutate([{ messages: [], hasMore: false, total: 0 }], { revalidate: false });
+    await mutate(
+      [{ messages: [], activeNodeId: null, hasMore: false, total: 0 }],
+      { revalidate: false },
+    );
   }, [mutate]);
+
+  // info 将后端返回的占位符消息以 BranchMessage 格式注入 SWR 缓存（乐观更新，revalidate: false）
+  const seedReservedMessages = useCallback(
+    (reservedMessages: PersistentMessage[]) => {
+      if (!topicId || reservedMessages.length === 0) return;
+
+      seedOptimisticBranch((items: BranchMessage[]) => {
+        const newItems: BranchMessage[] = reservedMessages.map((msg) => ({
+          message: msg,
+          siblingsGroup: [],
+        }));
+        return [...items, ...newItems];
+      });
+    },
+    [topicId, seedOptimisticBranch],
+  );
 
   // info 调用 nodeServer API 删除指定消息
   const deleteMessageTrigger = useCallback(
@@ -149,7 +186,10 @@ export function useTopicMessagesCache({
   // info 调用 nodeServer API 编辑指定消息的 parts 内容
   const patchMessageTrigger = useCallback(
     async (id: string, body: PatchMessageBody): Promise<void> => {
-      await apiPost('/api/edge/ai/messages/edit', { messageId: id, parts: body.parts });
+      await apiPost('/api/edge/ai/messages/edit', {
+        messageId: id,
+        parts: body.parts,
+      });
     },
     [],
   );
@@ -162,6 +202,7 @@ export function useTopicMessagesCache({
   return {
     branchWithoutIds,
     seedOptimisticBranch,
+    seedReservedMessages,
     patchMessageInBranch,
     rollbackBranch,
     clearBranchCache,

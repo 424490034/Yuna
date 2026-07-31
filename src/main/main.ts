@@ -118,6 +118,8 @@ import { jobManager } from './utils/ai/tools/repository/JobManager';
 import { KnowledgeSearchService } from './utils/ai/tools/repository/KnowledgeSearchService';
 // info 知识库存储（生命周期管理）
 import { AIKnowledgeStore } from './utils/nodeServer/store/ai/knowledge';
+// info 二进制文件管理服务
+import { initBinaryManager } from './utils/binary/BinaryManager';
 import { warmupNetworkOptimization } from './utils/openclaw/utils/uv-env';
 import {
   createMainWindowFocusState,
@@ -499,6 +501,16 @@ const createWindow = async () => {
   } catch (err) {
     log.warn(
       '[KnowledgeSearchService] 初始化跳过:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+
+  // info 二进制文件管理服务初始化（非阻塞）
+  try {
+    await initBinaryManager();
+  } catch (err) {
+    log.warn(
+      '[BinaryManager] 初始化跳过:',
       err instanceof Error ? err.message : String(err),
     );
   }

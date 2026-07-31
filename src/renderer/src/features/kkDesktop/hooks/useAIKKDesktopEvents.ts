@@ -33,19 +33,19 @@ export const useAIKKDesktopEvents = (
   useEffect(() => {
     /** 取消监听列表 */
     const unsubscribes = [
-      window.electron.aiKK.onEvent('aikk-message', (payload) => {
+      window.electron?.aiKK.onEvent('aikk-message', (payload) => {
         optionsRef.current.onMessage?.(payload as KKDesktopMessageEvent);
       }),
-      window.electron.aiKK.onEvent('aikk-status-change', (payload) => {
+      window.electron?.aiKK.onEvent('aikk-status-change', (payload) => {
         optionsRef.current.onStatusChange?.(payload as KKDesktopStatusEvent);
       }),
-      window.electron.aiKK.onEvent('aikk-mood-change', (payload) => {
+      window.electron?.aiKK.onEvent('aikk-mood-change', (payload) => {
         optionsRef.current.onMoodChange?.(payload as KKDesktopMoodEvent);
       }),
-      window.electron.aiKK.onEvent('aikk-model-changed', (payload) => {
+      window.electron?.aiKK.onEvent('aikk-model-changed', (payload) => {
         optionsRef.current.onModelChanged?.(payload as KKDesktopModelChangedEvent);
       }),
-      window.electron.aiKK.onEvent('aikk-recording-session-change', (payload) => {
+      window.electron?.aiKK.onEvent('aikk-recording-session-change', (payload) => {
         optionsRef.current.onRecordingSessionChange?.(
           payload as KKDesktopRecordingSessionEvent,
         );

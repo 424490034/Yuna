@@ -38,10 +38,10 @@ export const ElectronStoreProvider = ({
   return (
     <ElectronStoreConfigContext.Provider
       value={{
-        setStore: set,
-        getStore: get,
-        hasStore: has,
-        deleteStore,
+        setStore: set ?? (() => undefined),
+        getStore: get ?? InitGet,
+        hasStore: has ?? (() => false),
+        deleteStore: deleteStore ?? (() => undefined),
       }}
     >
       {children}

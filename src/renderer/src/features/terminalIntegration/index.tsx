@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RGL from 'react-grid-layout';
 import { ConfigProvider, theme as antdTheme } from 'antd';
 import { XProvider } from '@ant-design/x';
@@ -341,7 +341,7 @@ export const TerminalIntegrationPage = () => {
         const targetPane = prevPanes.find((pane) => pane.id === paneId);
 
         if (targetPane?.sessionId) {
-          void window.electron.terminalIntegration.closeSession(
+          void window.electron?.terminalIntegration.closeSession(
             targetPane.sessionId,
           );
         }
@@ -391,7 +391,7 @@ export const TerminalIntegrationPage = () => {
       }
 
       if (targetPane.sessionId) {
-        void window.electron.terminalIntegration.closeSession(
+        void window.electron?.terminalIntegration.closeSession(
           targetPane.sessionId,
         );
       }
@@ -464,7 +464,7 @@ export const TerminalIntegrationPage = () => {
         const nextPanes = prevPanes.filter((pane) => pane.id !== paneId);
 
         if (targetPane?.sessionId) {
-          void window.electron.terminalIntegration.closeSession(
+          void window.electron?.terminalIntegration.closeSession(
             targetPane.sessionId,
           );
         }
@@ -491,7 +491,7 @@ export const TerminalIntegrationPage = () => {
       const targetPane = panes.find((pane) => pane.id === paneId);
 
       if (targetPane?.sessionId) {
-        void window.electron.terminalIntegration.closeSession(
+        void window.electron?.terminalIntegration.closeSession(
           targetPane.sessionId,
         );
       }
@@ -520,13 +520,13 @@ export const TerminalIntegrationPage = () => {
   }, []);
 
   useEffect(() => {
-    void window.electron.terminalIntegration
+    void window.electron?.terminalIntegration
       .isCurrentWindowMaximized()
       .then(setIsMaximized);
   }, []);
 
   useEffect(() => {
-    return window.electron.terminalIntegration.onOpenPaneRequested((params) => {
+    return window.electron?.terminalIntegration.onOpenPaneRequested((params) => {
       handleAddPaneRef.current({
         sessionId: params.sessionId,
         projectId: params.projectId,

@@ -47,8 +47,8 @@ interface XBubbleFooterProps {
   isLastAssistant?: boolean;
   // info 外部自定义操作项
   extraActions?: XBubbleExtraAction[];
-  // info 新建分支回调（透传给 SiblingNavigator）
-  onNewBranch?: (message: YuanUIMessage) => void;
+  // info 新建分支回调（透传给 SiblingNavigator，传递 messageId）
+  onNewBranch?: (messageId: string) => void;
   /** 导出单条消息为 Markdown */
   onExportMarkdown?: (message: YuanUIMessage) => void;
   /** 导出单条消息为 Markdown（含思维链） */

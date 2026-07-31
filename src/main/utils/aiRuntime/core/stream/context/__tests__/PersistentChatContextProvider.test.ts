@@ -74,6 +74,9 @@ function createMockBackend(): jest.Mocked<PersistenceBackend> {
     }),
     findPendingMessages: jest.fn().mockResolvedValue([]),
     markMessagesError: jest.fn().mockResolvedValue(undefined),
+    createSibling: jest.fn().mockResolvedValue({ id: 'sibling-1' }),
+    setActiveBranch: jest.fn().mockResolvedValue([]),
+    listMessagesBySiblingsGroupId: jest.fn().mockResolvedValue([]),
   };
 }
 

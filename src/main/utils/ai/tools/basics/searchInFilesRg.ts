@@ -7,6 +7,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 import { assertToolFilePathAllowed } from '../_shared/policyBridge';
 import { toolError, toolOk } from '../_shared/toolResult';
+import { getBinaryPath } from '../../../binary/binaryResolver';
 
 /**
  * Ripgrep 匹配范围类型
@@ -219,18 +220,13 @@ function isMatchEvent(value: unknown): value is RipgrepJsonMatchEvent {
 
 /**
  * 获取 Ripgrep 可执行文件路径
+ * 优先使用独立 rg 二进制（BinaryManager 管理），回退到系统 rg
  * @returns Ripgrep 路径
  */
 async function getRipgrepPath(): Promise<string> {
-  try {
-    const mod = (await import('@vscode/ripgrep')) as unknown as {
-      rgPath?: unknown;
-    };
-    if (typeof mod.rgPath === 'string' && mod.rgPath.length > 0) {
-      return mod.rgPath;
-    }
-  } catch {
-    return 'rg';
+  const rgPath = getBinaryPath('rg');
+  if (rgPath) {
+    return rgPath;
   }
   return 'rg';
 }

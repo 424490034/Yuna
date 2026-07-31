@@ -302,7 +302,7 @@ export const McpManagerPage: React.FC = () => {
 
   // info 监听 MCP 协议安装事件（由主进程 mcpProtocolHandler 推送）
   useEffect(() => {
-    const unsubscribe = window.electron.ipcRenderer.on(
+    const unsubscribe = window.electron?.ipcRenderer.on(
       'mcp:protocol-install',
       (servers: unknown) => {
         if (Array.isArray(servers) && servers.length > 0) {

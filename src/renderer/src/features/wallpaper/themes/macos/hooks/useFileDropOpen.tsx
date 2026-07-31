@@ -27,11 +27,11 @@ export const useFileDropOpen = () => {
   const handleFileDropOpen = useCallback(
     async (files: FileDrop[]) => {
       const urls = files.map((e) =>
-        window.electron.utils.onQueryFilePath(e.file),
+        window.electron?.utils.onQueryFilePath(e.file),
       );
 
       const isAllImages = urls.every((url) => {
-        const ext = ('.' + url.split('.').pop()?.toLowerCase()) as ImageTypes;
+        const ext = ('.' + (url ?? '').split('.').pop()?.toLowerCase()) as ImageTypes;
         return imageTypes.includes(ext);
       });
 
@@ -61,6 +61,7 @@ export const useFileDropOpen = () => {
 
       // info 检测是文件还是文件夹
       for (const item of urls) {
+        if (!item) continue;
         const folderRes = await fileFolderVerifyFetch({
           data: {
             folderPath: item,

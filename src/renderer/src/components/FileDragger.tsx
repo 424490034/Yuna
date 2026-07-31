@@ -46,7 +46,7 @@ export const FileDragger = ({
       : [];
     const entries: NormalizedEntry[] = [];
     for (const f of files) {
-      const pf = window.electron.utils.onQueryFilePath(f);
+      const pf = window.electron?.utils.onQueryFilePath(f);
       let p = pf || '';
       if (!p && resolveMissingPath) {
         const opts = extensions.length

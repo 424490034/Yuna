@@ -35,7 +35,7 @@ export const FormatFormList = ({ form }: FormatFormListProps) => {
         const isSupported = UploadVideoType.findIndex((t) => t === type) >= 0;
 
         if (isSupported) {
-          const path = window.electron.utils.onQueryFilePath(item);
+          const path = window.electron?.utils.onQueryFilePath(item);
 
           if (path) {
             const isRepeat = list.findIndex(

@@ -39,7 +39,7 @@ export const MediaConfigPage = () => {
         data: { result },
       } = await folderVerifyFetch({
         data: {
-          folderPath: window.electron.utils.onQueryFilePath(files[0]),
+          folderPath: window.electron!.utils.onQueryFilePath(files[0]),
         },
       });
       if (!result) {
@@ -47,7 +47,7 @@ export const MediaConfigPage = () => {
       }
       handleEditDesktopMenu(DesktopMenuKey.MediaBatchAdd, {
         params: {
-          url: window.electron.utils.onQueryFilePath(files[0]),
+          url: window.electron!.utils.onQueryFilePath(files[0]),
         },
       });
       return true;
@@ -90,7 +90,7 @@ export const MediaConfigPage = () => {
 
       handleEditDesktopMenu(DesktopMenuKey.MediaAdd, {
         params: {
-          url: window.electron.utils.onQueryFilePath(files[0]),
+          url: window.electron?.utils.onQueryFilePath(files[0]),
         },
       });
     },

@@ -197,7 +197,7 @@ export function useConversationSessions(
       }
     };
     const unsub =
-      window.electron.ipcRenderer.on(SESSION_AUTO_RENAMED_CHANNEL, handler) ??
+      window.electron?.ipcRenderer.on(SESSION_AUTO_RENAMED_CHANNEL, handler) ??
       (() => {});
     return unsub;
   }, []);

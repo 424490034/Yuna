@@ -14,11 +14,11 @@ export const BasicsInfoCard = () => {
   const { handleFoldCheck } = useUserLayoutConfigContext();
 
   const handleClickMinWindow = useCallback(() => {
-    window.electron.ipcRenderer.sendMessage(IpcMainKey.MinMainWindow);
+    window.electron?.ipcRenderer.sendMessage(IpcMainKey.MinMainWindow);
   }, []);
 
   const handleClickCloseWindow = useCallback(() => {
-    window.electron.ipcRenderer.sendMessage(IpcMainKey.ExitMainWindow);
+    window.electron?.ipcRenderer.sendMessage(IpcMainKey.ExitMainWindow);
   }, []);
 
   return (

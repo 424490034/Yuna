@@ -124,8 +124,8 @@ const DockButton: React.FC<DockButtonProps> = ({
 
       if (isRecycleBin) {
         const filePaths = files
-          .map((file) => window.electron.utils.onQueryFilePath(file))
-          .filter((filePath) => Boolean(filePath));
+          .map((file) => window.electron?.utils.onQueryFilePath(file))
+          .filter((filePath): filePath is string => Boolean(filePath));
 
         if (filePaths.length > 0) {
           await onTrashFiles(filePaths);
@@ -135,7 +135,7 @@ const DockButton: React.FC<DockButtonProps> = ({
       }
 
       const file = files[0];
-      const filePath = window.electron.utils.onQueryFilePath(file);
+      const filePath = window.electron?.utils.onQueryFilePath(file);
       if (filePath) {
         onOpen(filePath);
       }

@@ -116,23 +116,20 @@ export const XMessageList: React.FC<XMessageListProps> = ({
     return { sysMsgs: sys, items: list };
   }, [messages]);
 
-  // info 对 items 按 siblingsGroupId 分组，构建虚拟列表项
+  // info 对 items 按 siblingsMap 分组，构建虚拟列表项
   const virtualItems = useMemo<VirtualListItem[]>(() => {
     const grouped: VirtualListItem[] = [];
-    const processedGroupIds = new Set<string>();
+    // 使用 Set<YuanUIMessage[]> 引用去重，避免同组多次添加
+    const processedGroups = new Set<YuanUIMessage[]>();
 
     for (const msg of items) {
-      const sgId = msg.metadata.siblingsGroupId;
-      if (sgId !== undefined && sgId !== null) {
-        const key = String(sgId);
-        if (!processedGroupIds.has(key)) {
-          processedGroupIds.add(key);
-          const groupMsgs = siblingsMap[key];
-          if (groupMsgs && groupMsgs.length > 1) {
-            grouped.push({ type: 'group', messages: groupMsgs, groupId: key });
-          } else {
-            grouped.push({ type: 'single', message: msg });
-          }
+      const groupMsgs = siblingsMap[msg.id];
+      if (groupMsgs && groupMsgs.length > 1) {
+        // 引用去重：同一组数组引用只处理一次
+        if (!processedGroups.has(groupMsgs)) {
+          processedGroups.add(groupMsgs);
+          const groupId = String(msg.metadata.siblingsGroupId ?? msg.id);
+          grouped.push({ type: 'group', messages: groupMsgs, groupId });
         }
       } else {
         grouped.push({ type: 'single', message: msg });

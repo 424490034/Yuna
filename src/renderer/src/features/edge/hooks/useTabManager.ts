@@ -36,7 +36,7 @@ export const useTabManager = () => {
     // info 从后端获取预分配 tabKey（前端创建 tab 前调用，后端提前知晓，消除 _blank 等注册延迟）
     let reservedTabId: string | undefined;
     try {
-      const result = await window.electron.ipcRenderer.invokeMessage('edge:reserve-tab-key');
+      const result = await window.electron?.ipcRenderer.invokeMessage('edge:reserve-tab-key');
       reservedTabId = (result as { tabId?: string }).tabId;
     } catch {
       // info 后端预分配失败，回退前端本地生成

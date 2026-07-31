@@ -20,16 +20,10 @@ export const SiblingNavigator: React.FC<SiblingNavigatorProps> = ({
   // info 从 Context 获取兄弟消息映射和切换方法
   const { siblingsMap, setActiveMessageId } = useSiblings();
 
-  // info 获取当前消息的兄弟组 ID
-  const siblingsGroupId = message.metadata.siblingsGroupId;
-
-  // info 获取兄弟消息列表 - 从 siblingsMap 中按 groupId 查找
+  // info 获取兄弟消息列表 - 从 siblingsMap 中按 message.id 查找
   const siblings = useMemo<YuanUIMessage[]>(() => {
-    if (siblingsGroupId === undefined || siblingsGroupId === null) {
-      return [];
-    }
-    return siblingsMap[String(siblingsGroupId)] ?? [];
-  }, [siblingsMap, siblingsGroupId]);
+    return siblingsMap[message.id] ?? [];
+  }, [siblingsMap, message.id]);
 
   // info 计算当前消息在兄弟列表中的索引
   const currentIndex = useMemo(() => {
@@ -59,10 +53,10 @@ export const SiblingNavigator: React.FC<SiblingNavigatorProps> = ({
     setActiveMessageId(siblings[currentIndex + 1].id);
   }, [isLast, currentIndex, total, setActiveMessageId, siblings]);
 
-  // info 点击新建分支按钮
+  // info 点击新建分支按钮 — 传递 messageId 给父级
   const handleNewBranch = useCallback(() => {
-    onNewBranch?.(message);
-  }, [onNewBranch, message]);
+    onNewBranch?.(message.id);
+  }, [onNewBranch, message.id]);
 
   // info 无兄弟消息或只有自身时，不渲染导航器（必须在所有 Hook 之后）
   if (siblings.length <= 1 || currentIndex === -1) {

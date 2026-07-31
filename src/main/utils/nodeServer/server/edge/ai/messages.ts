@@ -113,3 +113,146 @@ export async function handleClearTopic(
   );
   return { data: { success: true } };
 }
+
+// ─── 创建兄弟分支消息 ───
+
+export interface EdgeCreateSiblingRequest {
+  // info 源消息 ID
+  id: string;
+  // info 新消息文本内容（可选，不传则继承源消息内容）
+  content?: string;
+  // info 新消息 parts（可选，不传则继承源消息 parts）
+  parts?: Array<{ id: string; type: string; [key: string]: unknown }>;
+}
+
+export interface EdgeCreateSiblingResponse {
+  message: {
+    id: string;
+    topicId: string;
+    parentId?: string;
+    siblingsGroupId?: string;
+    role: string;
+    content: string;
+    status: string;
+    createdAt: number;
+  };
+  siblingsGroup: Array<{
+    id: string;
+    topicId: string;
+    parentId?: string;
+    siblingsGroupId?: string;
+    role: string;
+    content: string;
+    status: string;
+    createdAt: number;
+  }>;
+}
+
+export async function handleCreateSibling(
+  requestData: LogicFuncProps<
+    EdgeCreateSiblingResponse,
+    EdgeCreateSiblingRequest
+  >,
+): Promise<{ data: EdgeCreateSiblingResponse }> {
+  const {
+    requestBody: { body },
+  } = requestData;
+  const { id, content, parts } = body;
+
+  if (!id) {
+    return {
+      data: {
+        message: null as unknown as EdgeCreateSiblingResponse['message'],
+        siblingsGroup: [],
+      },
+    };
+  }
+
+  const backend = getSqliteBackend();
+
+  // info 提取文本内容（与 handleEditMessage 一致的处理方式）
+  let mergedContent = content;
+  if (!mergedContent && parts) {
+    const textParts = parts.filter((p: { type: string }) => p.type === 'text');
+    mergedContent = textParts.map((p: { text?: unknown }) => String(p.text ?? '')).join('\n');
+  }
+
+  const newMessage = await backend.createSibling(id, {
+    content: mergedContent,
+    parts: parts as never,
+  });
+
+  let siblingsGroup: Array<unknown> = [];
+  if (newMessage.siblingsGroupId) {
+    siblingsGroup = await backend.listMessagesBySiblingsGroupId(
+      newMessage.siblingsGroupId,
+    );
+  }
+
+  aiLogger.info(
+    `[edge/AI/messages/createSibling] 已创建兄弟分支消息: sourceId=${id}, newId=${newMessage.id}, siblingsGroupId=${newMessage.siblingsGroupId}`,
+  );
+
+  return {
+    data: {
+      message: newMessage as EdgeCreateSiblingResponse['message'],
+      siblingsGroup: siblingsGroup as EdgeCreateSiblingResponse['siblingsGroup'],
+    },
+  };
+}
+
+// ─── 设置活跃分支 ───
+
+export interface EdgeSetActiveBranchRequest {
+  topicId: string;
+  nodeId: string;
+}
+
+export interface EdgeSetActiveBranchResponse {
+  activePath: Array<{
+    id: string;
+    topicId: string;
+    parentId?: string;
+    siblingsGroupId?: string;
+    role: string;
+    content: string;
+    status: string;
+    createdAt: number;
+  }>;
+  activeNodeId: string;
+}
+
+export async function handleSetActiveBranch(
+  requestData: LogicFuncProps<
+    EdgeSetActiveBranchResponse,
+    EdgeSetActiveBranchRequest
+  >,
+): Promise<{ data: EdgeSetActiveBranchResponse }> {
+  const {
+    requestBody: { body },
+  } = requestData;
+  const { topicId, nodeId } = body;
+
+  if (!topicId || !nodeId) {
+    return {
+      data: {
+        activePath: [],
+        activeNodeId: '',
+      },
+    };
+  }
+
+  const backend = getSqliteBackend();
+  const activePath = await backend.setActiveBranch(topicId, nodeId);
+
+  aiLogger.info(
+    `[edge/AI/messages/setActiveBranch] 已切换分支: topicId=${topicId}, nodeId=${nodeId}, pathLength=${activePath.length}`,
+  );
+
+  return {
+    data: {
+      activePath: activePath as EdgeSetActiveBranchResponse['activePath'],
+      activeNodeId: nodeId,
+    },
+  };
+}

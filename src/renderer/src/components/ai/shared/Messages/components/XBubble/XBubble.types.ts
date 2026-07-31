@@ -26,8 +26,8 @@ export interface XBubbleProps {
   isLastAssistant?: boolean;
   // info 外部自定义操作项注入到 footer
   extraActions?: XBubbleExtraAction[];
-  // info 新建分支回调（透传给 SiblingNavigator）— 保持 prop 传递，非通用操作回调
-  onNewBranch?: (message: YuanUIMessage) => void;
+  // info 新建分支回调（透传给 SiblingNavigator）— 传递 messageId
+  onNewBranch?: (messageId: string) => void;
   // info 是否显示骨架屏占位块（流式无内容时在 BubbleContent 内部渲染）
   showPlaceholder?: boolean;
   /** 导出单条消息为 Markdown */

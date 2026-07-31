@@ -69,15 +69,15 @@ const appReducer = (state = defState, action: any) => {
   let tmpState = { ...state };
   // info 文件资源管理器定制逻辑
   if (action.type === 'EXPLORER') {
-    window.electron.desktopApp.openFileExplorer();
+    window.electron?.desktopApp.openFileExplorer();
     return tmpState;
     // info 垃圾回收站定制逻辑
   } else if (action.type === 'MYRECYCLEBINFOLDER') {
-    window.electron.desktopApp.openRecycleBin();
+    window.electron?.desktopApp.openRecycleBin();
     return tmpState;
     // info 我的电脑定制逻辑
   } else if (action.type === 'MYCOMPUTER') {
-    window.electron.desktopApp.openMyComputer();
+    window.electron?.desktopApp.openMyComputer();
     return tmpState;
   } else if (action.type == 'EDGELINK') {
     const obj = { ...tmpState['edge'] };
@@ -154,12 +154,12 @@ const appReducer = (state = defState, action: any) => {
     delete tmpState[action.payload];
     return tmpState;
   } else if (action.type == 'MINAPP') {
-    window.electron.ipcRenderer.sendMessage(IpcMainKey.MinMainWindow);
+    window.electron?.ipcRenderer.sendMessage(IpcMainKey.MinMainWindow);
   } else if (action.type == 'OPEN-MAX-APP') {
-    window.electron.ipcRenderer.sendMessage(IpcMainKey.MaxMainWindow);
+    window.electron?.ipcRenderer.sendMessage(IpcMainKey.MaxMainWindow);
   } else if (action.type == 'CLOSEAPP') {
     setTimeout(() => {
-      window.electron.ipcRenderer.sendMessage(IpcMainKey.ExitMainWindow);
+      window.electron?.ipcRenderer.sendMessage(IpcMainKey.ExitMainWindow);
     }, 500);
   } else {
     // info 常规app在此处逻辑处理

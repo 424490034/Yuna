@@ -97,19 +97,19 @@ export function useAikkListener(callbacks: AikkListenerCallbacks): void {
     };
 
     // 使用 window.electron.ipcRenderer 注册监听器
-    const unsubscribeMessage = window.electron.ipcRenderer.on(
+    const unsubscribeMessage = window.electron?.ipcRenderer.on(
       AIKK_IPC_CHANNELS.MESSAGE,
       handleMessage,
     );
-    const unsubscribeMoodChange = window.electron.ipcRenderer.on(
+    const unsubscribeMoodChange = window.electron?.ipcRenderer.on(
       AIKK_IPC_CHANNELS.MOOD_CHANGE,
       handleMoodChange,
     );
-    const unsubscribeStatusChange = window.electron.ipcRenderer.on(
+    const unsubscribeStatusChange = window.electron?.ipcRenderer.on(
       AIKK_IPC_CHANNELS.STATUS_CHANGE,
       handleStatusChange,
     );
-    const unsubscribeModelChanged = window.electron.ipcRenderer.on(
+    const unsubscribeModelChanged = window.electron?.ipcRenderer.on(
       AIKK_IPC_CHANNELS.MODEL_CHANGED,
       handleModelChanged,
     );

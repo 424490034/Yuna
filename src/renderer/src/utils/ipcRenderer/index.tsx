@@ -372,17 +372,17 @@ export const subscribeAIHelperV2Events = (
   params: AIHelperV2SubscribeParams,
   onEvent: (payload: AIHelperV2EventPayload) => void,
 ): (() => void) => {
-  const unsubscribe = window.electron.ipcRenderer.on(
+  const unsubscribe = window.electron?.ipcRenderer.on(
     IpcMainKey.AIHelperV2Event,
     (payload: unknown) => {
       onEvent(payload as AIHelperV2EventPayload);
     },
   );
-  window.electron.ipcRenderer.sendMessage(IpcMainKey.AIHelperV2EventSubscribe, [
+  window.electron?.ipcRenderer.sendMessage(IpcMainKey.AIHelperV2EventSubscribe, [
     params,
   ]);
   return () => {
-    window.electron.ipcRenderer.sendMessage(
+    window.electron?.ipcRenderer.sendMessage(
       IpcMainKey.AIHelperV2EventUnsubscribe,
       [params],
     );

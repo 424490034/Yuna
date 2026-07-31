@@ -70,7 +70,7 @@ export function useEdgePageActionIpc(params: UseEdgePageActionIpcParams): void {
     // info 1. 注册会话（建立 conversationId → webContents 映射）
     // info webContentsId 不在此处传递（此时 webview 可能还没 dom-ready，调用 getWebContentsId 会抛异常）
     // info webContentsId 由后续 dom-ready 事件异步上传（见下方 sendWebContentsId）
-    window.electron.ipcRenderer
+    window.electron?.ipcRenderer
       .invokeMessage(EDGE_CONTROL_CHANNEL.REGISTER_SESSION, [
         { conversationId, tabId: conversationId },
       ])
@@ -122,7 +122,7 @@ export function useEdgePageActionIpc(params: UseEdgePageActionIpcParams): void {
             action: 'highlight',
             removed: request.highlightRemove,
           };
-          window.electron.ipcRenderer.sendMessage(
+          window.electron?.ipcRenderer.sendMessage(
             EDGE_IPC_CHANNEL.ACTION_RESULT,
             [response],
           );
@@ -157,7 +157,7 @@ export function useEdgePageActionIpc(params: UseEdgePageActionIpcParams): void {
       }
 
       // info 回传操作结果
-      window.electron.ipcRenderer.sendMessage(EDGE_IPC_CHANNEL.ACTION_RESULT, [
+      window.electron?.ipcRenderer.sendMessage(EDGE_IPC_CHANNEL.ACTION_RESULT, [
         response,
       ]);
     };
@@ -178,7 +178,7 @@ export function useEdgePageActionIpc(params: UseEdgePageActionIpcParams): void {
           // info 截图修复：不走 sendMessage 回传 dataUrl（IPC 大 payload 可能损坏），
           // info 改为通过 invokeMessage 让主进程直接保存文件，IPC 只传文件路径（小字符串）
           const fileName = `webview-${Date.now()}.png`;
-          const saveResult = (await window.electron.ipcRenderer.invokeMessage(
+          const saveResult = (await window.electron?.ipcRenderer.invokeMessage(
             'edge:save-screenshot-file',
             [result.dataUrl, fileName],
           )) as { success: boolean; filePath?: string; error?: string };
@@ -199,7 +199,7 @@ export function useEdgePageActionIpc(params: UseEdgePageActionIpcParams): void {
       }
 
       // info 回传截图结果（仅含文件路径，不含 dataUrl）
-      window.electron.ipcRenderer.sendMessage(
+      window.electron?.ipcRenderer.sendMessage(
         EDGE_IPC_CHANNEL.SCREENSHOT_RESULT,
         [response],
       );
@@ -207,14 +207,14 @@ export function useEdgePageActionIpc(params: UseEdgePageActionIpcParams): void {
 
     // info 注册监听器，preload 的 on 返回取消订阅函数（类型上可能为 undefined，需兜底）
     const unsubscribeAction =
-      window.electron.ipcRenderer.on(
+      window.electron?.ipcRenderer.on(
         EDGE_IPC_CHANNEL.ACTION_REQUEST,
         (request: unknown) => {
           void handleActionRequest(request as EdgeIpcRequest);
         },
       ) ?? (() => {});
     const unsubscribeScreenshot =
-      window.electron.ipcRenderer.on(
+      window.electron?.ipcRenderer.on(
         EDGE_IPC_CHANNEL.SCREENSHOT_REQUEST,
         (request: unknown) => {
           void handleScreenshotRequest(request as EdgeIpcRequest);
@@ -222,14 +222,14 @@ export function useEdgePageActionIpc(params: UseEdgePageActionIpcParams): void {
       ) ?? (() => {});
     // info F37 BLK-4 修复：监听 WebView 导航/销毁事件，通知 main process 清理索引
     const handleDidNavigate = (): void => {
-      window.electron.ipcRenderer.sendMessage(
+      window.electron?.ipcRenderer.sendMessage(
         EDGE_CONTROL_CHANNEL.NAVIGATION_OCCURRED,
         [{ conversationId }],
       );
     };
     // info WebView 销毁时清理所有资源
     const handleDidDestroy = (): void => {
-      window.electron.ipcRenderer.sendMessage(
+      window.electron?.ipcRenderer.sendMessage(
         EDGE_CONTROL_CHANNEL.WEBVIEW_DESTROYED,
         [{ conversationId }],
       );
@@ -245,7 +245,7 @@ export function useEdgePageActionIpc(params: UseEdgePageActionIpcParams): void {
         const wv = stableWebViewRef.current?.getWebviewElement?.() as any;
         const wcId = wv?.getWebContentsId?.() as number | undefined;
         if (wcId) {
-          window.electron.ipcRenderer.sendMessage(
+          window.electron?.ipcRenderer.sendMessage(
             'edge:update-webview-contents',
             [{ conversationId, webContentsId: wcId }],
           );
@@ -311,7 +311,7 @@ export function useEdgePageActionIpc(params: UseEdgePageActionIpcParams): void {
         wv.removeEventListener('dom-ready', sendWebContentsId);
       }
 
-      window.electron.ipcRenderer
+      window.electron?.ipcRenderer
         .invokeMessage(EDGE_CONTROL_CHANNEL.UNREGISTER_SESSION, [
           { conversationId },
         ])

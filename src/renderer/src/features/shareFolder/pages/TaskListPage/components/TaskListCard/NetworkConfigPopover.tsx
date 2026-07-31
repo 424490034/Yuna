@@ -68,10 +68,9 @@ export const NetworkConfigPopover = ({ item }: NetworkConfigPopoverProps) => {
     const url = `http://${ip}:${servePort}/${item.routePrefix}${name ? `/${name}` : ''}`;
 
     if (isUrl) {
-      window.electron.desktopApp.openInBrowser(url);
+      window.electron?.desktopApp.openInBrowser(url);
       return;
     }
-
     copyText(url);
 
     success('复制成功');
@@ -81,7 +80,7 @@ export const NetworkConfigPopover = ({ item }: NetworkConfigPopoverProps) => {
     const url = `http://[${ip}]:${servePort}/${item.routePrefix}${name ? `/${name}` : ''}`;
 
     if (isUrl) {
-      window.electron.desktopApp.openInBrowser(url);
+      window.electron?.desktopApp.openInBrowser(url);
       return;
     }
     copyText(url);

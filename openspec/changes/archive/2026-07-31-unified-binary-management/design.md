@@ -1,3 +1,7 @@
+﻿---
+archived-with: 2026-07-31-unified-binary-management
+status: final
+---
 ## Context
 
 当前项目二进制管理分散：`rg` 通过 `@vscode/ripgrep` npm 包（1.17.0）引入，`uv`/`node`/`ffmpeg` 各自独立脚本下载到 `resources/bin/<platform>/`，没有统一的运行时管理和自动解包机制。参考 Cherry Studio 的 BinaryManager 架构，本设计引入统一二进制管理体系。

@@ -63,19 +63,19 @@ export const TerminalIntegrationTitleBar = memo<TerminalIntegrationTitleBarProps
 
   // 最小化当前终端集成窗口
   const handleMinimize = useCallback(() => {
-    void window.electron.terminalIntegration.minimizeCurrentWindow();
+    void window.electron?.terminalIntegration.minimizeCurrentWindow();
   }, []);
 
   // 切换当前终端集成窗口最大化状态
   const handleToggleMaximize = useCallback(() => {
-    void window.electron.terminalIntegration
+    void window.electron?.terminalIntegration
       .toggleMaximizeCurrentWindow()
       .then(onMaximizedChange);
   }, [onMaximizedChange]);
 
   // 关闭当前终端集成窗口
   const handleClose = useCallback(() => {
-    void window.electron.terminalIntegration.closeCurrentWindow();
+    void window.electron?.terminalIntegration.closeCurrentWindow();
   }, []);
 
   return (

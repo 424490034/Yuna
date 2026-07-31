@@ -192,7 +192,7 @@ export function useRegisterListen({
 
   // info 全局监听音量调节
   const handleVolumeAdjust = useCallback(() => {
-    return window.electron.ipcRenderer.on(
+    return window.electron?.ipcRenderer.on(
       IpcMainKey.WallpaperVideoMuted,
       async () => {
         const { data: control } = await refreshControl();
@@ -203,7 +203,7 @@ export function useRegisterListen({
   }, [controlTheVolume, refreshControl]);
 
   const handleLastVideo = useCallback(() => {
-    return window.electron.ipcRenderer.on(
+    return window.electron?.ipcRenderer.on(
       IpcMainKey.WallpaperVideoLastCheckout,
       async () => {
         controlLastVideo(videoNowRef.current);
@@ -212,7 +212,7 @@ export function useRegisterListen({
   }, [controlLastVideo, videoNowRef]);
 
   const handleNextVideo = useCallback(() => {
-    return window.electron.ipcRenderer.on(
+    return window.electron?.ipcRenderer.on(
       IpcMainKey.WallpaperVideoNextCheckout,
       async () => {
         controlNextVideo(videoNowRef.current);
@@ -221,7 +221,7 @@ export function useRegisterListen({
   }, [controlNextVideo, videoNowRef]);
 
   const handlePlayOrPauseVideo = useCallback(() => {
-    return window.electron.ipcRenderer.on(
+    return window.electron?.ipcRenderer.on(
       IpcMainKey.WallpaperVideoPlayOrPause,
       async (arg) => {
         const playStatus = (arg as unknown[])?.[0] as DesktopPlayKeys;
@@ -232,7 +232,7 @@ export function useRegisterListen({
   }, [controlThePlayOrPause]);
 
   const handleVideoAssignedPlay = useCallback(() => {
-    return window.electron.ipcRenderer.on(
+    return window.electron?.ipcRenderer.on(
       IpcMainKey.WallpaperVideoAssignedPlay,
       async (arg) => {
         const video = (arg as unknown[])?.[0] as DesktopWallpaperModel;
@@ -244,7 +244,7 @@ export function useRegisterListen({
   // info 监听指定窗口音量条件
   const handleRegisterVolume = useCallback(
     (wallpaperId: string) => {
-      return window.electron.ipcRenderer.on(
+      return window.electron?.ipcRenderer.on(
         IpcMainKey.AssignWallpaperVideoMuted,
         async (arg) => {
           const mainId = (arg as unknown[])?.[0] as string;
@@ -264,7 +264,7 @@ export function useRegisterListen({
 
   // info 监听指定窗口快进后退操作
   const handleRegisterBackOrFastForward = useCallback(() => {
-    return window.electron.ipcRenderer.on(
+    return window.electron?.ipcRenderer.on(
       IpcMainKey.WallpaperVideoFastForwardOrBack,
       async (arg) => {
         const type = (arg as unknown[])?.[0] as 'next' | 'back';
@@ -275,7 +275,7 @@ export function useRegisterListen({
 
   // info 注册监听 - 监听合辑切换操作
   const handleRegisterPlayerListCheck = useCallback(() => {
-    return window.electron.ipcRenderer.on(
+    return window.electron?.ipcRenderer.on(
       IpcMainKey.WallpaperVideoPlayerListCheckout,
       async (arg) => {
         const playId = (arg as unknown[])?.[0] as string;

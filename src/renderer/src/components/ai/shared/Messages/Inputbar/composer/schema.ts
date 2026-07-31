@@ -16,9 +16,9 @@ export const ComposerParagraph = Node.create({
   renderHTML: ({ HTMLAttributes }) => ['p', mergeAttributes(HTMLAttributes), 0],
 });
 
-// 纯文本节点
+// 纯文本节点（ProseMirror 要求 schema 中必须有名为 'text' 的节点）
 export const ComposerText = Node.create({
-  name: 'composerText',
+  name: 'text',
   group: 'inline',
 });
 

@@ -1,5 +1,5 @@
 import { Node, mergeAttributes } from '@tiptap/core';
-import { ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react';
+import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react';
 import React, { useCallback } from 'react';
 import type { ComposerTokenAttrs } from './types';
 import { TokenWrapper, RemoveButton } from './tokenNodeStyles';
@@ -8,7 +8,11 @@ import { TokenWrapper, RemoveButton } from './tokenNodeStyles';
  * TokenNodeViewComponent — tiptap React node view 组件
  * 在编辑器中内联渲染 Token chip
  */
-const TokenNodeViewComponent: React.FC<NodeViewProps> = ({ node, editor, getPos }) => {
+const TokenNodeViewComponent: React.FC<NodeViewProps> = ({
+  node,
+  editor,
+  getPos,
+}) => {
   const attrs = node.attrs as unknown as ComposerTokenAttrs;
   const { kind, label, icon } = attrs;
 
@@ -17,17 +21,28 @@ const TokenNodeViewComponent: React.FC<NodeViewProps> = ({ node, editor, getPos 
     const pos = getPos();
     if (pos === undefined) return;
     // inline atom 节点，从 pos 到 pos + nodeSize 的范围
-    editor.chain().focus().deleteRange({ from: pos, to: pos + node.nodeSize }).run();
+    editor
+      .chain()
+      .focus()
+      .deleteRange({ from: pos, to: pos + node.nodeSize })
+      .run();
   }, [editor, getPos, node.nodeSize]);
 
   return (
-    <TokenWrapper $kind={kind} data-composer-token={node.attrs.id}>
-      {icon && <span>{icon}</span>}
-      <span>{label}</span>
-      <RemoveButton onClick={handleRemove} title="移除">
-        ×
-      </RemoveButton>
-    </TokenWrapper>
+    <NodeViewWrapper
+      as="span"
+      className="inline align-baseline"
+      contentEditable={false}
+      data-composer-token-node=""
+    >
+      <TokenWrapper $kind={kind} data-composer-token={node.attrs.id}>
+        {icon && <span>{icon}</span>}
+        <span>{label}</span>
+        <RemoveButton onClick={handleRemove} title="移除">
+          ×
+        </RemoveButton>
+      </TokenWrapper>
+    </NodeViewWrapper>
   );
 };
 
@@ -60,7 +75,10 @@ export const ComposerTokenNode = Node.create({
   },
 
   renderHTML({ HTMLAttributes }) {
-    return ['span', mergeAttributes(HTMLAttributes, { 'data-composer-token': '' })];
+    return [
+      'span',
+      mergeAttributes(HTMLAttributes, { 'data-composer-token': '' }),
+    ];
   },
 
   renderText({ node }) {

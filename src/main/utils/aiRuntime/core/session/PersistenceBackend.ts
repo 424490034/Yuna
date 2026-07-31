@@ -1,5 +1,5 @@
 import type { Topic, TopicStatus } from './types';
-import type { PersistentMessage } from './types';
+import type { PersistentMessage, PersistentMessagePart } from './types';
 
 // info 重新导出 PersistentMessage 用于接口签名（ESLint 误报为未使用）
 export type { PersistentMessage };
@@ -52,6 +52,8 @@ export interface PersistenceBackend {
         | 'firstTokenAt'
         | 'completedAt'
         | 'schemaVersion'
+        | 'siblingsGroupId'
+        | 'isActiveBranch'
       >
     >,
   ): Promise<void>;
@@ -63,10 +65,10 @@ export interface PersistenceBackend {
   deleteMessage(messageId: string): Promise<void>;
 
   // info 列出消息
-  // info 按 topicId 过滤，可选 parentId 过滤（消息树分支）
+  // info 按 topicId 过滤，可选 parentId 过滤（消息树分支），可选 siblingsGroupId 过滤
   listMessages(
     topicId: string,
-    filter?: { parentId?: string },
+    filter?: { parentId?: string; siblingsGroupId?: string },
   ): Promise<PersistentMessage[]>;
 
   // info 查找所有 pending 状态的消息 ID
@@ -76,4 +78,19 @@ export interface PersistenceBackend {
   // info 标记消息为 error 状态
   // info 用于崩溃恢复：将 zombie pending 消息标记为 error
   markMessagesError(messageIds: string[]): Promise<void>;
+
+  // info 创建兄弟分支消息
+  // info 以 sourceId 为父消息，新建一条同一父节点下的分支消息
+  createSibling(
+    sourceId: string,
+    options?: { content?: string; parts?: PersistentMessagePart[] },
+  ): Promise<PersistentMessage>;
+
+  // info 设置活跃分支
+  // info 将指定 topic 下的某个节点设为当前活跃分支，返回该分支下的所有消息
+  setActiveBranch(topicId: string, nodeId: string): Promise<PersistentMessage[]>;
+
+  // info 按兄弟分组 ID 列出消息
+  // info 查询同一 siblingsGroupId 下的所有消息
+  listMessagesBySiblingsGroupId(siblingsGroupId: string): Promise<PersistentMessage[]>;
 }

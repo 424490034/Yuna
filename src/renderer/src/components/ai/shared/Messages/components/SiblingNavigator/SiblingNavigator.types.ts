@@ -5,6 +5,6 @@ import type { YuanUIMessage } from '../../../types/message';
 export interface SiblingNavigatorProps {
   // info 当前消息
   message: YuanUIMessage;
-  // info 新建分支回调
-  onNewBranch?: (message: YuanUIMessage) => void;
+  // info 新建分支回调（传递 messageId）
+  onNewBranch?: (messageId: string) => void;
 }

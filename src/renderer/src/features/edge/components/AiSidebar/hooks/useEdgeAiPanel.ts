@@ -83,8 +83,9 @@ export function useEdgeAiPanel(
   const [sessionKey, setSessionKey] = useState('default');
 
   // info 注册 Renderer 端 IPC 监听（按 tabId 路由页面操作，与会话历史解耦）
+  // info 当 tabInfo 为 null（无活跃标签页）时传空字符串，useEdgePageActionIpc 内部通过 !conversationId 守卫跳过
   useEdgePageActionIpc({
-    conversationId: tabInfo?.id ?? 'default',
+    conversationId: tabInfo?.id ?? '',
     getWebViewRef: getWebViewRef ?? (() => null),
   });
 
@@ -216,7 +217,7 @@ export function useEdgeAiPanel(
 
       // info 保存截图到本地文件（使用原始 PNG Buffer 直传 IPC，避免 base64 编解码失真）
       const fileName = `webview-manual-${Date.now()}.png`;
-      const saveResult = (await window.electron.ipcRenderer.invokeMessage(
+      const saveResult = (await window.electron?.ipcRenderer.invokeMessage(
         'edge:save-screenshot-buffer',
         [result.rawBuffer, fileName],
       )) as { success: boolean; filePath?: string; error?: string };
@@ -224,7 +225,7 @@ export function useEdgeAiPanel(
       if (saveResult?.success && saveResult.filePath) {
         message.success(`截图已保存`);
         // info 在文件管理器中打开截图所在位置
-        window.electron.ipcRenderer
+        window.electron?.ipcRenderer
           .invokeMessage('shell:showItemInFolder', [saveResult.filePath])
           .catch(() => {
             // info 不阻塞 — 打开文件管理器失败不影响主流程

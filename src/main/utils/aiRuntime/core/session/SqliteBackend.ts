@@ -1,7 +1,7 @@
 import { v4 as uuidV4 } from 'uuid';
 import { BasicsModel } from '../../../nodeServer/store/basicsModel';
 import type { PersistenceBackend } from './PersistenceBackend';
-import type { Topic, TopicStatus, PersistentMessage } from './types';
+import type { Topic, TopicStatus, PersistentMessage, PersistentMessagePart } from './types';
 import { aiLogger } from '../../../logger';
 
 // info Topic 表行结构（permissions 序列化为 JSON 文本）
@@ -38,6 +38,8 @@ interface MessageRow {
   parentId: string | null;
   // info 兄弟分组 ID（多模型并行，可空）
   siblingsGroupId: string | null;
+  // info 是否活跃分支（1 活跃，0 非活跃，默认 1）
+  isActiveBranch: number;
   // info 角色
   role: string;
   // info 文本内容
@@ -132,6 +134,7 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
           table.string('topicId').notNullable();
           table.string('parentId').nullable();
           table.string('siblingsGroupId').nullable();
+          table.integer('isActiveBranch').notNullable().defaultTo(1);
           table.string('role').notNullable();
           table.text('content').notNullable();
           table.text('parts').nullable();
@@ -171,6 +174,20 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
             // info 列定义：旧表补列时的实际建列语句
             definition: (table) => {
               table.string('modelId').nullable();
+            },
+          },
+          {
+            // info 迁移用表名标识（与表名一致）
+            name: MESSAGE_TABLE,
+            // info 是否活跃分支列
+            columnName: 'isActiveBranch',
+            // info 列类型用于与既有列比对
+            type: 'integer',
+            // info 不允许为空
+            nullable: false,
+            // info 列定义：旧表补列时的实际建列语句
+            definition: (table) => {
+              table.integer('isActiveBranch').notNullable().defaultTo(1);
             },
           },
         ],
@@ -215,6 +232,7 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
       topicId: row.topicId,
       parentId: row.parentId ?? undefined,
       siblingsGroupId: row.siblingsGroupId ?? undefined,
+      isActiveBranch: row.isActiveBranch,
       role: row.role as PersistentMessage['role'],
       content: row.content,
       parts: row.parts ? JSON.parse(row.parts) : undefined,
@@ -324,6 +342,7 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
       topicId: msg.topicId,
       parentId: msg.parentId ?? null,
       siblingsGroupId: msg.siblingsGroupId ?? null,
+      isActiveBranch: msg.isActiveBranch ?? 1,
       role: msg.role,
       content: msg.content,
       parts: msg.parts ? JSON.stringify(msg.parts) : null,
@@ -339,13 +358,13 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
     return this.rowToMessage(row);
   }
 
-  // info 更新消息（content/status/modelId/parts/tokenUsage/firstTokenAt/completedAt/schemaVersion）
+  // info 更新消息（content/status/modelId/parts/tokenUsage/firstTokenAt/completedAt/schemaVersion/siblingsGroupId/isActiveBranch）
   async updateMessage(
     messageId: string,
     patch: Partial<
       Pick<
         PersistentMessage,
-        'content' | 'status' | 'modelId' | 'parts' | 'tokenUsage' | 'firstTokenAt' | 'completedAt' | 'schemaVersion'
+        'content' | 'status' | 'modelId' | 'parts' | 'tokenUsage' | 'firstTokenAt' | 'completedAt' | 'schemaVersion' | 'siblingsGroupId' | 'isActiveBranch'
       >
     >,
   ): Promise<void> {
@@ -359,6 +378,8 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
     if (patch.firstTokenAt !== undefined) data.firstTokenAt = patch.firstTokenAt;
     if (patch.completedAt !== undefined) data.completedAt = patch.completedAt;
     if (patch.schemaVersion !== undefined) data.schemaVersion = patch.schemaVersion;
+    if (patch.siblingsGroupId !== undefined) data.siblingsGroupId = patch.siblingsGroupId;
+    if (patch.isActiveBranch !== undefined) data.isActiveBranch = patch.isActiveBranch;
     await this.updateSql<Partial<MessageRow>>({ name: MESSAGE_TABLE, id: messageId, data });
   }
 
@@ -375,10 +396,10 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
     await this.deleteSql({ name: MESSAGE_TABLE, where: ['id', messageId] });
   }
 
-  // info 列出消息（按 topicId 过滤，可选 parentId 过滤，按 createdAt 升序）
+  // info 列出消息（按 topicId 过滤，可选 parentId/siblingsGroupId 过滤，按 createdAt 升序）
   async listMessages(
     topicId: string,
-    filter?: { parentId?: string },
+    filter?: { parentId?: string; siblingsGroupId?: string },
   ): Promise<PersistentMessage[]> {
     await this.ensureTables();
     try {
@@ -390,9 +411,13 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
         pageSize: LOAD_ALL_PAGE_SIZE,
       });
 
-      const rows = filter?.parentId
-        ? result.list.filter((r) => r.parentId === filter.parentId)
-        : result.list;
+      let rows = result.list;
+      if (filter?.parentId) {
+        rows = rows.filter((r) => r.parentId === filter.parentId);
+      }
+      if (filter?.siblingsGroupId) {
+        rows = rows.filter((r) => r.siblingsGroupId === filter.siblingsGroupId);
+      }
 
       return rows.map((r) => this.rowToMessage(r));
     } catch {
@@ -432,6 +457,113 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
     }
     if (messageIds.length > 0) {
       aiLogger.info(`[SqliteBackend] 崩溃恢复: ${messageIds.length} 条 pending 消息已标记为 error`);
+    }
+  }
+
+  // info 创建兄弟分支消息
+  // info 以 sourceId 为父消息，新建一条同一父节点下的分支消息
+  async createSibling(
+    sourceId: string,
+    options?: { content?: string; parts?: PersistentMessagePart[] },
+  ): Promise<PersistentMessage> {
+    await this.ensureTables();
+    const source = await this.getMessage(sourceId);
+    if (!source) throw new Error(`Message ${sourceId} not found`);
+
+    // info 分配/继承 siblingsGroupId
+    let siblingsGroupId = source.siblingsGroupId;
+    if (!siblingsGroupId || siblingsGroupId === '0') {
+      siblingsGroupId = Date.now().toString();
+      // info 回填源消息
+      await this.updateSql<Partial<MessageRow>>({
+        name: MESSAGE_TABLE,
+        id: sourceId,
+        data: { siblingsGroupId },
+      });
+    }
+
+    // info 创建新消息（继承源消息的 role、topicId、parentId）
+    const id = this.generateId();
+    const now = Date.now();
+    const row: MessageRow = {
+      id,
+      topicId: source.topicId,
+      parentId: source.parentId ?? null,
+      siblingsGroupId,
+      isActiveBranch: 1,
+      role: source.role,
+      content: options?.content ?? source.content,
+      parts: options?.parts ? JSON.stringify(options.parts) : source.parts ? JSON.stringify(source.parts) : null,
+      status: 'pending',
+      modelId: source.modelId ?? null,
+      createdAt: now,
+      tokenUsage: null,
+      firstTokenAt: null,
+      completedAt: null,
+      schemaVersion: null,
+    };
+    await this.insertSql<MessageRow>({ name: MESSAGE_TABLE, data: row });
+
+    // info 旧消息标记为非活跃
+    await this.updateSql<Partial<MessageRow>>({
+      name: MESSAGE_TABLE,
+      id: sourceId,
+      data: { isActiveBranch: 0 },
+    });
+
+    return this.rowToMessage(row);
+  }
+
+  // info 设置活跃分支
+  // info 将指定 topic 下的某个节点设为当前活跃分支路径，返回该路径上的所有消息
+  async setActiveBranch(topicId: string, nodeId: string): Promise<PersistentMessage[]> {
+    await this.ensureTables();
+
+    // info 查询从 nodeId 到根的路径
+    const path: PersistentMessage[] = [];
+    let currentId: string | null = nodeId;
+    while (currentId) {
+      const msg = await this.getMessage(currentId);
+      if (!msg) break;
+      path.unshift(msg);
+      currentId = msg.parentId ?? null;
+    }
+
+    // info 将该话题所有消息 isActiveBranch = 0
+    await this.updateSql<Partial<MessageRow>>({
+      name: MESSAGE_TABLE,
+      where: ['topicId', topicId],
+      data: { isActiveBranch: 0 },
+    });
+
+    // info 将路径上消息 isActiveBranch = 1
+    const pathIds = path.map((m) => m.id);
+    for (const pid of pathIds) {
+      await this.updateSql<Partial<MessageRow>>({
+        name: MESSAGE_TABLE,
+        id: pid,
+        data: { isActiveBranch: 1 },
+      });
+    }
+
+    return path;
+  }
+
+  // info 按兄弟分组 ID 列出消息
+  // info 查询同一 siblingsGroupId 下的所有消息，按 createdAt 升序排列
+  async listMessagesBySiblingsGroupId(siblingsGroupId: string): Promise<PersistentMessage[]> {
+    await this.ensureTables();
+    try {
+      const result = await this.querySql<MessageRow>({
+        name: MESSAGE_TABLE,
+        where: ['siblingsGroupId', siblingsGroupId],
+        orderBy: ['createdAt', 'asc'],
+        page: 1,
+        pageSize: LOAD_ALL_PAGE_SIZE,
+      });
+      return result.list.map((r) => this.rowToMessage(r));
+    } catch {
+      return [];
     }
   }
 }

@@ -28,7 +28,7 @@ export const useSystemStart = () => {
 
   /** 打开 Edge Electron 浏览器窗口 */
   const openEdgeBrowser = useCallback(() => {
-    void window.electron.edge.openWindow();
+    void window.electron?.edge.openWindow();
   }, []);
 
   const handleDockInitAppStart = useCallback(

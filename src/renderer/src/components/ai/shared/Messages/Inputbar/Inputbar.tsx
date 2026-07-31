@@ -11,10 +11,17 @@ import {
 import type { ReactNode } from 'react';
 import { Attachments } from '@ant-design/x';
 import type { AttachmentsProps } from '@ant-design/x';
+import { QuickPanel, type QuickPanelItem } from './composer/quickPanel/QuickPanel';
+import { setModelItems } from './composer/quickPanel/modelItems';
+import { setKnowledgeItems } from './composer/quickPanel/knowledgeItems';
+import type { SuggestionActiveChangeOptions } from './composer/suggestionExtension';
+import type { SuggestionKeyDownProps } from '@tiptap/suggestion';
 import {
   BulbOutlined,
+  CloseOutlined,
   CloudUploadOutlined,
   DatabaseOutlined,
+  FolderOpenOutlined,
   PaperClipOutlined,
   SearchOutlined,
   CodeOutlined,
@@ -24,7 +31,9 @@ import {
   Badge,
   Button,
   Divider,
+  Dropdown,
   Flex,
+  message,
   Popover,
   Select,
   Tag,
@@ -34,8 +43,14 @@ import {
 import type { MenuProps } from 'antd';
 import styled, { css } from 'styled-components';
 import { EditorContent } from '@tiptap/react';
+import type { Editor } from '@tiptap/core';
 import { useComposerEditor } from './composer/useComposerEditor';
-import type { ComposerSerializedDraft, ComposerSerializedToken } from './composer/types';
+import type { ComposerSerializedDraft } from './composer/types';
+import { handlePaste } from './composer/paste/pasteHandler';
+import { handleDragDrop } from './composer/drag/dragHandler';
+import { v4 as uuidv4 } from 'uuid';
+import { axiosInstance } from '../../../../../../setupAxios';
+import { NodeIPCServerUrl } from '../../../../../consts/request';
 import type { SendMessagePayload, FileUIPart, ModelInfo } from './types';
 import McpConnectionBadge from './McpConnectionBadge';
 import { FileSupportTags } from './FileSupportTags';
@@ -124,18 +139,6 @@ export interface InputbarProps {
   onSmallModelChange?: (modelId: string) => void;
 }
 
-// info 预设快捷短语列表（后续 T19-T22 做建议面板，暂不使用）
-const PRESET_PHRASES: string[] = [
-  '请帮我总结以下内容',
-  '请翻译以下内容',
-  '请用代码实现以下需求',
-  '请帮我优化以下代码',
-  '请解释以下概念',
-  '请帮我生成一个计划',
-  '请分析以下数据的趋势',
-  '请帮我润色这段文字',
-];
-
 // info 最大输入长度
 const MAX_LENGTH = 2000;
 
@@ -151,7 +154,14 @@ const BarContainer = styled.div`
   border-radius: 20px;
   box-shadow: 0 1px 5px rgba(0, 0, 0, 0.05);
   margin: 0 12px 12px;
-  transition: box-shadow 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+
+  &:focus-within {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 1px var(--primary);
+  }
 `;
 
 // info 字符计数
@@ -180,6 +190,21 @@ const AttachmentsHeader = styled.div`
   padding: 8px 12px 0;
 `;
 
+// info 编辑器区域容器（position: relative 用于建议面板定位）
+const EditorArea = styled.div`
+  position: relative;
+`;
+
+// info 建议面板容器（绝对定位在编辑器上方，避免被 overflow:auto 裁剪）
+const SuggestionPanelContainer = styled.div`
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  z-index: 100;
+  margin-bottom: 4px;
+`;
+
 // info tiptap 编辑器包裹容器
 const EditorWrapper = styled.div`
   padding: 2px 4px;
@@ -194,8 +219,11 @@ const EditorWrapper = styled.div`
     font-size: 14px;
     line-height: 1.5;
     color: var(--text-primary);
+    caret-color: var(--primary);
 
-    p { margin: 0; }
+    p {
+      margin: 0;
+    }
 
     p.is-editor-empty:first-child::before {
       content: attr(data-placeholder);
@@ -227,19 +255,34 @@ const SendButtonStyled = styled.button<{ $loading?: boolean }>`
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: transform 0.15s, opacity 0.15s;
+  transition:
+    transform 0.15s,
+    opacity 0.15s;
 
-  &:hover { opacity: 0.85; }
-  &:active { transform: scale(0.95); }
-  &:disabled { opacity: 0.4; cursor: not-allowed; }
+  &:hover {
+    opacity: 0.85;
+  }
+  &:active {
+    transform: scale(0.95);
+  }
+  &:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
 
   @keyframes spin {
-    from { transform: rotate(0deg); }
-    to { transform: rotate(360deg); }
+    from {
+      transform: rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg);
+    }
   }
-  ${({ $loading }) => $loading && css`
-    animation: spin 1s linear infinite;
-  `}
+  ${({ $loading }) =>
+    $loading &&
+    css`
+      animation: spin 1s linear infinite;
+    `}
 `;
 
 // info 将 File 对象读取为 base64 data URL
@@ -259,7 +302,22 @@ async function convertToFileUIParts(
 ): Promise<FileUIPart[]> {
   const parts: FileUIPart[] = [];
   for (const f of files) {
-    const originFile = (f as unknown as { originFileObj?: File }).originFileObj;
+    // info 处理 FileSelect 选择的文件（通过 _filePath 自定义属性存储路径）
+    const itemWithPath = f as unknown as { _filePath?: string; originFileObj?: File };
+    if (itemWithPath._filePath) {
+      const fileName = itemWithPath._filePath.split(/[/\\]/).pop() || '未知文件';
+      // info 通过 FileGet 端点可获取文件大小，但 submit 时未缓存，此处使用前端已知的 size
+      parts.push({
+        name: fileName,
+        type: 'application/octet-stream',
+        path: itemWithPath._filePath,
+        size: typeof f.size === 'number' ? f.size : 0,
+        uid: f.uid || `file-select-${Date.now()}`,
+      });
+      continue;
+    }
+
+    const originFile = itemWithPath.originFileObj;
     if (!originFile) continue;
 
     const common: Pick<FileUIPart, 'name' | 'type' | 'size' | 'uid'> = {
@@ -288,7 +346,6 @@ export function Inputbar(props: InputbarProps): JSX.Element {
   const {
     topicId,
     onSubmit,
-    onStop,
     isGenerating,
     disabled = false,
     placeholder = '输入消息…（/ 触发快捷指令）',
@@ -316,10 +373,24 @@ export function Inputbar(props: InputbarProps): JSX.Element {
   const [draftText, setDraftText] = useState('');
 
   // info tiptap 编辑器 hook
+  // info 使用 ref 包装建议面板回调，避免闭包过期
+  const handleSuggestionActiveChangeRef = useRef<(options: SuggestionActiveChangeOptions) => void>(null);
+  const handleSuggestionExitRef = useRef<(options: SuggestionActiveChangeOptions) => void>(null);
+  const handleSuggestionKeyDownRef = useRef<(props: SuggestionKeyDownProps) => boolean>(null);
+
   const { editor, getSerializedDraft, clear } = useComposerEditor({
     placeholder,
     onUpdate: (draft: ComposerSerializedDraft) => {
       setDraftText(draft.text);
+    },
+    onSuggestionActiveChange: (options) => {
+      handleSuggestionActiveChangeRef.current?.(options);
+    },
+    onSuggestionExit: (options) => {
+      handleSuggestionExitRef.current?.(options);
+    },
+    onSuggestionKeyDown: (props) => {
+      return handleSuggestionKeyDownRef.current?.(props) ?? false;
     },
   });
 
@@ -342,6 +413,74 @@ export function Inputbar(props: InputbarProps): JSX.Element {
 
   // info 知识库选择器弹窗展开状态
   const [kbSelectorOpen, setKbSelectorOpen] = useState(false);
+
+  // info 建议面板状态（headless 模式桥接）
+  const [suggestionItems, setSuggestionItems] = useState<QuickPanelItem[]>([]);
+  const [suggestionQuery, setSuggestionQuery] = useState('');
+  const [suggestionOpen, setSuggestionOpen] = useState(false);
+  const [suggestionOnSelect, setSuggestionOnSelect] = useState<
+    ((item: QuickPanelItem) => void) | null
+  >(null);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+
+  // info 用 ref 同步最新建议面板状态（供键盘事件回调读取）
+  const suggestionStateRef = useRef({
+    items: [] as QuickPanelItem[],
+    selectedIndex: 0,
+    onSelect: null as ((item: QuickPanelItem) => void) | null,
+  });
+  suggestionStateRef.current = {
+    items: suggestionItems,
+    selectedIndex,
+    onSelect: suggestionOnSelect,
+  };
+
+  // info 实现建议面板回调（赋值给 ref，确保 useComposerEditor 调用时已就绪）
+  handleSuggestionActiveChangeRef.current = (
+    options: SuggestionActiveChangeOptions,
+  ) => {
+    setSuggestionItems(options.items);
+    setSuggestionQuery(options.query);
+    setSuggestionOnSelect(() => options.command);
+    setSuggestionOpen(true);
+    setSelectedIndex(0);
+  };
+
+  handleSuggestionExitRef.current = () => {
+    setSuggestionOpen(false);
+    setSuggestionItems([]);
+    setSuggestionOnSelect(null);
+  };
+
+  handleSuggestionKeyDownRef.current = (
+    props: SuggestionKeyDownProps,
+  ) => {
+    const state = suggestionStateRef.current;
+    if (!state.items.length) return false;
+
+    switch (props.event.key) {
+      case 'ArrowDown':
+        setSelectedIndex((prev) =>
+          prev < state.items.length - 1 ? prev + 1 : 0,
+        );
+        return true;
+      case 'ArrowUp':
+        setSelectedIndex((prev) =>
+          prev > 0 ? prev - 1 : state.items.length - 1,
+        );
+        return true;
+      case 'Enter': {
+        const idx = suggestionStateRef.current.selectedIndex;
+        if (idx >= 0 && idx < state.items.length && state.onSelect) {
+          state.onSelect(state.items[idx]);
+        }
+        return true;
+      }
+      case 'Escape':
+        return true;
+    }
+    return false;
+  };
 
   // info 当前选中的知识库名称映射（用于标签展示）
   const selectedKbNames = useMemo(() => {
@@ -374,67 +513,89 @@ export function Inputbar(props: InputbarProps): JSX.Element {
   // info 输入栏根节点引用
   const barRef = useRef<HTMLDivElement>(null);
 
+  // info 同步模型列表到 @ 建议面板缓存
+  useEffect(() => {
+    if (!models || models.length === 0) return;
+    const items: QuickPanelItem[] = models.map((m) => ({
+      id: `model-${m.id}`,
+      kind: 'model',
+      label: m.name,
+      description: m.providerId,
+      promptText: m.name,
+    }));
+    setModelItems(items);
+  }, [models]);
+
+  // info 同步知识库列表到 # 建议面板缓存
+  useEffect(() => {
+    if (!knowledgeBaseOptions || knowledgeBaseOptions.length === 0) return;
+    const items: QuickPanelItem[] = knowledgeBaseOptions.map((kb) => ({
+      id: `kb-${kb.id}`,
+      kind: 'knowledge',
+      label: kb.name,
+      promptText: kb.name,
+    }));
+    setKnowledgeItems(items);
+  }, [knowledgeBaseOptions]);
+
   // info 用 ref 追踪最新的 handleSubmit，避免 tiptap 编辑器 handleKeyDown 闭包过期
   const handleSubmitRef = useRef<() => void>(() => {});
 
   // info 提交消息：从编辑器获取序列化 draft，组装 SendMessagePayload 并清空状态
-  const handleSubmit = useCallback(
-    async () => {
-      if (!editor || disabled || isGenerating) return;
-      const draft = getSerializedDraft();
-      if (!draft || !draft.text.trim()) return;
+  const handleSubmit = useCallback(async () => {
+    if (!editor || disabled || isGenerating) return;
+    const draft = getSerializedDraft();
+    if (!draft || !draft.text.trim()) return;
 
-      // info 将 UploadFile 列表转换为 FileUIPart（base64）
-      const fileParts =
-        files.length > 0 ? await convertToFileUIParts(files) : [];
+    // info 将 UploadFile 列表转换为 FileUIPart（base64）
+    const fileParts = files.length > 0 ? await convertToFileUIParts(files) : [];
 
-      // info OCR 预处理：对图片附件提取文字
-      let ocrText = '';
-      if (enableOcr && fileParts.length > 0) {
-        try {
-          ocrText = await preprocessWithOcr(fileParts);
-        } catch {
-          // OCR 失败不影响消息发送
-        }
+    // info OCR 预处理：对图片附件提取文字
+    let ocrText = '';
+    if (enableOcr && fileParts.length > 0) {
+      try {
+        ocrText = await preprocessWithOcr(fileParts);
+      } catch {
+        // OCR 失败不影响消息发送
       }
+    }
 
-      // info 组装发送负载，包含 tokens
-      const payload: SendMessagePayload = {
-        text: ocrText ? `${draft.text}\n\n${ocrText}` : draft.text,
-        files: fileParts.length > 0 ? fileParts : undefined,
-        webSearch: webSearchEnabled || undefined,
-        thinking: thinkingEnabled || undefined,
-        knowledgeBaseIds:
-          knowledgeBaseIds.length > 0 ? knowledgeBaseIds : undefined,
-        permissionMode,
-        // info P1: Plan 模式多模型参数
-        ...(permissionMode === 'plan' && planModelId ? { planModelId } : {}),
-        ...(permissionMode === 'plan' && smallModelId ? { smallModelId } : {}),
-      };
-
-      onSubmit(payload);
-      clear();
-      setFiles([]);
-      setAttachmentsOpen(false);
-    },
-    [
-      editor,
-      disabled,
-      isGenerating,
-      getSerializedDraft,
-      files,
-      webSearchEnabled,
-      thinkingEnabled,
-      knowledgeBaseIds,
-      onSubmit,
-      enableOcr,
-      preprocessWithOcr,
+    // info 组装发送负载，包含 tokens
+    const payload: SendMessagePayload = {
+      text: ocrText ? `${draft.text}\n\n${ocrText}` : draft.text,
+      tokens: draft.tokens,
+      files: fileParts.length > 0 ? fileParts : undefined,
+      webSearch: webSearchEnabled || undefined,
+      thinking: thinkingEnabled || undefined,
+      knowledgeBaseIds:
+        knowledgeBaseIds.length > 0 ? knowledgeBaseIds : undefined,
       permissionMode,
-      planModelId,
-      smallModelId,
-      clear,
-    ],
-  );
+      // info P1: Plan 模式多模型参数
+      ...(permissionMode === 'plan' && planModelId ? { planModelId } : {}),
+      ...(permissionMode === 'plan' && smallModelId ? { smallModelId } : {}),
+    };
+
+    onSubmit(payload);
+    clear();
+    setFiles([]);
+    setAttachmentsOpen(false);
+  }, [
+    editor,
+    disabled,
+    isGenerating,
+    getSerializedDraft,
+    files,
+    webSearchEnabled,
+    thinkingEnabled,
+    knowledgeBaseIds,
+    onSubmit,
+    enableOcr,
+    preprocessWithOcr,
+    permissionMode,
+    planModelId,
+    smallModelId,
+    clear,
+  ]);
 
   // info 同步 handleSubmit 到 ref（供 tiptap 处理器调用）
   handleSubmitRef.current = handleSubmit;
@@ -452,21 +613,40 @@ export function Inputbar(props: InputbarProps): JSX.Element {
             handleSubmitRef.current();
             return true;
           }
+          // info Ctrl+Backspace 删除前一个 token 节点
+          if (event.key === 'Backspace' && (event.ctrlKey || event.metaKey)) {
+            // 由 tiptap 默认行为处理（删除前一个单词），返回 false 让 tiptap 处理
+            return false;
+          }
           return false;
         },
         handlePaste: (_, event) => {
-          const items = event.clipboardData?.files;
-          if (items && items.length > 0) {
-            for (const file of Array.from(items)) {
-              attachmentsRef.current?.upload(file);
-            }
-            setAttachmentsOpen(true);
-            return true;
+          return handlePaste(editor, event, {
+            onFilePaste: (file) => attachmentsRef.current?.upload(file),
+            onAttachmentsOpen: () => setAttachmentsOpen(true),
+            onLongTextPaste: handleLongTextPaste,
+            onClipboardImagePaste: handleClipboardImagePaste,
+            onUnsupportedFile: (fileName) => {
+              message.warning(`不支持的文件类型: ${fileName}`);
+            },
+          });
+        },
+        handleDrop: (_, event) => {
+          const files = event.dataTransfer?.files;
+          if (files && files.length > 0) {
+            event.preventDefault();
+            return handleDragDrop(editor, Array.from(files), {
+              onFileDrop: handleFileDrop,
+              onUnsupportedFile: (fileName) => {
+                message.warning(`不支持的文件类型: ${fileName}`);
+              },
+            });
           }
           return false;
         },
       },
     });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
 
   // info 删除单个附件（供 FileSupportTags 使用）
@@ -482,14 +662,167 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     [],
   );
 
+  // info 长文本粘贴回调 — 调用后端 FileCreateTemp 保存
+  const handleLongTextPaste = useCallback((text: string, editor: Editor) => {
+    axiosInstance
+      .post(NodeIPCServerUrl.FileCreateTemp, {
+        content: text,
+        extension: '.txt',
+      })
+      .then((res) => {
+        const { filePath, fileName } = res.data;
+        editor
+          .chain()
+          .focus()
+          .insertContent({
+            type: 'composerToken',
+            attrs: {
+              id: `file-${uuidv4()}`,
+              kind: 'file',
+              label: `长文本 (${text.length} 字符)`,
+              promptText: `[长文本: ${fileName}]`,
+              payload: {
+                type: 'long-text',
+                filePath,
+                textLength: text.length,
+              },
+            },
+          })
+          .insertContent(' ')
+          .run();
+      })
+      .catch((err) => console.error('保存长文本失败:', err));
+  }, []);
+
+  // info 文件拖放回调 — 调用后端 FileUpload 上传
+  const handleFileDrop = useCallback((file: File, editor: Editor) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const base64 = reader.result as string;
+      axiosInstance
+        .post(NodeIPCServerUrl.FileUpload, {
+          data: base64,
+          originalName: file.name,
+        })
+        .then((res) => {
+          const { filePath, fileName } = res.data;
+          editor
+            .chain()
+            .focus()
+            .insertContent({
+              type: 'composerToken',
+              attrs: {
+                id: `file-${uuidv4()}`,
+                kind: 'file',
+                label: fileName,
+                promptText: `[文件: ${fileName}]`,
+                payload: {
+                  type: 'uploaded-file',
+                  filePath,
+                  fileSize: file.size,
+                },
+              },
+            })
+            .insertContent(' ')
+            .run();
+        })
+        .catch((err) => console.error('上传文件失败:', err));
+    };
+    reader.readAsDataURL(file);
+  }, []);
+
+  // info 文件选择回调 — 调用后端 FileSelect 打开系统对话框，再通过 FileGet 获取元数据
+  const handleFileSelect = useCallback(async () => {
+    try {
+      const res = await axiosInstance.post(NodeIPCServerUrl.FileSelect, {
+        multiSelections: true,
+        filters: [
+          { name: '所有支持的文件', extensions: ['*'] },
+        ],
+        title: '选择文件',
+      });
+      const { success, filePaths } = res.data;
+      if (!success || !filePaths?.length) return;
+
+      // info 对每个文件路径，调用 FileGet 获取元数据，创建附件项
+      const newItems: AttachmentsFileItem[] = [];
+      for (const filePath of filePaths) {
+        const fileName = filePath.split(/[/\\]/).pop() || '未知文件';
+        try {
+          const metaRes = await axiosInstance.post(NodeIPCServerUrl.FileGet, { filePath });
+          if (metaRes.data.success) {
+            const { name, size } = metaRes.data;
+            newItems.push({
+              uid: `file-select-${fileName}-${Date.now()}`,
+              name: name || fileName,
+              status: 'done',
+              size: size || 0,
+              // 自定义属性存储文件路径，供 submit 时直接使用
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              _filePath: filePath as any,
+            } as AttachmentsFileItem);
+          }
+        } catch {
+          // FileGet 失败时仍尝试添加文件（无大小信息）
+          newItems.push({
+            uid: `file-select-${fileName}-${Date.now()}`,
+            name: fileName,
+            status: 'done',
+            size: 0,
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            _filePath: filePath as any,
+          } as AttachmentsFileItem);
+        }
+      }
+
+      if (newItems.length > 0) {
+        setFiles((prev) => [...prev, ...newItems]);
+        setAttachmentsOpen(true);
+      }
+    } catch (err) {
+      console.error('选择文件失败:', err);
+    }
+  }, []);
+
+  // info 剪贴板图片（截图）粘贴回调 — 调用后端 FileSavePastedImage 保存
+  const handleClipboardImagePaste = useCallback((blob: Blob) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const base64 = reader.result as string;
+      axiosInstance
+        .post(NodeIPCServerUrl.FileSavePastedImage, {
+          data: base64,
+        })
+        .then((res) => {
+          const { filePath, fileName } = res.data;
+          if (!filePath) return;
+          // info 创建 File 对象并添加到 Attachments
+          const file = new File([blob], fileName || 'pasted-image.png', {
+            type: blob.type || 'image/png',
+          });
+          attachmentsRef.current?.upload(file);
+          setAttachmentsOpen(true);
+        })
+        .catch((err) => console.error('保存剪贴板图片失败:', err));
+    };
+    reader.readAsDataURL(blob);
+  }, []);
+
   // info 附件区域（独立 Attachments，展开/收起由 attachmentsOpen 控制）
-  const attachmentsArea = attachmentsOpen && (
-    <AttachmentsPanel>
-      <AttachmentsHeader>
-        <Flex justify="space-between" align="center">
-          <UploadTitle>上传文件</UploadTitle>
-        </Flex>
-      </AttachmentsHeader>
+const attachmentsArea = attachmentsOpen && (
+  <AttachmentsPanel>
+    <AttachmentsHeader>
+      <Flex justify="space-between" align="center">
+        <UploadTitle>上传文件</UploadTitle>
+        <Button
+          type="text"
+          size="small"
+          icon={<CloseOutlined />}
+          onClick={() => setAttachmentsOpen(false)}
+          aria-label="收起附件面板"
+        />
+      </Flex>
+    </AttachmentsHeader>
       <Attachments
         ref={attachmentsRef}
         beforeUpload={() => false}
@@ -664,6 +997,22 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     thinkingEnabled,
   ]);
 
+  // info 根据建议项类型推断面板标题
+  const suggestionTitle = useMemo(() => {
+    if (!suggestionItems.length) return undefined;
+    const kind = suggestionItems[0].kind;
+    switch (kind) {
+      case 'command':
+        return '快捷指令';
+      case 'model':
+        return '选择模型';
+      case 'knowledge':
+        return '选择知识库';
+      default:
+        return undefined;
+    }
+  }, [suggestionItems]);
+
   // info 发送按钮
   const sendButton = (
     <SendButtonStyled
@@ -694,24 +1043,61 @@ export function Inputbar(props: InputbarProps): JSX.Element {
       {aboveSender}
       {/* info 附件面板 */}
       {attachmentsArea}
-      {/* info tiptap 编辑器 */}
-      <EditorWrapper>
-        <EditorContent editor={editor} className="composer-editor" />
-      </EditorWrapper>
+      {/* info 建议面板 + tiptap 编辑器（建议面板在 EditorArea 中绝对定位，避免被 EditorWrapper 的 overflow:auto 裁剪） */}
+      <EditorArea>
+        {suggestionOpen && (
+          <SuggestionPanelContainer>
+            <QuickPanel
+              items={suggestionItems}
+              query={suggestionQuery}
+              title={suggestionTitle}
+              selectedIndex={selectedIndex}
+              onSelectedIndexChange={setSelectedIndex}
+              onSelect={(item) => {
+                suggestionOnSelect?.(item);
+              }}
+            />
+          </SuggestionPanelContainer>
+        )}
+        <EditorWrapper>
+          <div style={{ position: 'relative' }}>
+            <EditorContent editor={editor} className="composer-editor" />
+          </div>
+        </EditorWrapper>
+      </EditorArea>
       {/* info 底部操作栏 */}
       <ComposerFooter>
         <Flex gap="small" align="center">
-          {/* info 附件按钮 */}
-          <Badge count={files.length} size="small" offset={[-4, 4]}>
-            <Button
-              type="text"
-              icon={<PaperClipOutlined style={{ fontSize: 18 }} />}
-              onClick={() => setAttachmentsOpen((prev) => !prev)}
-              disabled={disabled}
-              aria-label="添加附件"
-              title="添加图片或文件"
-            />
-          </Badge>
+          {/* info 附件按钮（Dropdown：上传文件 / 选择本地文件） */}
+          <Dropdown
+            menu={{
+              items: [
+                {
+                  key: 'upload',
+                  icon: <CloudUploadOutlined />,
+                  label: '上传文件',
+                  onClick: () => setAttachmentsOpen((prev) => !prev),
+                },
+                {
+                  key: 'select-local',
+                  icon: <FolderOpenOutlined />,
+                  label: '选择本地文件（支持多选）',
+                  onClick: handleFileSelect,
+                },
+              ],
+            }}
+            trigger={['click']}
+          >
+            <Badge count={files.length} size="small" offset={[-4, 4]}>
+              <Button
+                type="text"
+                icon={<PaperClipOutlined style={{ fontSize: 18 }} />}
+                disabled={disabled}
+                aria-label="添加附件"
+                title="添加图片或文件"
+              />
+            </Badge>
+          </Dropdown>
           {/* info 模型选择器组件 */}
           <ModelSelector
             models={models}

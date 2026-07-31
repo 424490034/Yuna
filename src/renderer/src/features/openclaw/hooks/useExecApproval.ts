@@ -71,11 +71,11 @@ export function useExecApprovalSubscription() {
     };
 
     /** 订阅审批事件 */
-    const unsubscribe = window.electron.ipcRenderer.on(
+    const unsubscribe = window.electron?.ipcRenderer.on(
       IpcMainKey.OpenClawExecApprovalEvent,
       handleApprovalEvent,
     );
-    window.electron.ipcRenderer.sendMessage(
+    window.electron?.ipcRenderer.sendMessage(
       IpcMainKey.OpenClawExecApprovalSubscribe,
     );
 
@@ -83,7 +83,7 @@ export function useExecApprovalSubscription() {
       if (unsubscribe) {
         unsubscribe();
       }
-      window.electron.ipcRenderer.sendMessage(
+      window.electron?.ipcRenderer.sendMessage(
         IpcMainKey.OpenClawExecApprovalUnsubscribe,
       );
     };

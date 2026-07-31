@@ -1,5 +1,5 @@
 import type { PersistenceBackend } from './PersistenceBackend';
-import type { Topic, TopicStatus, PersistentMessage } from './types';
+import type { Topic, TopicStatus, PersistentMessage, PersistentMessagePart } from './types';
 import { aiLogger } from '../../../logger';
 
 // info 基于内存 Map 的 PersistenceBackend 默认实现
@@ -99,7 +99,7 @@ export class MemoryBackend implements PersistenceBackend {
   // info 更新消息
   async updateMessage(
     messageId: string,
-    patch: Partial<Pick<PersistentMessage, 'content' | 'status' | 'modelId' | 'parts' | 'tokenUsage' | 'firstTokenAt' | 'completedAt' | 'schemaVersion'>>,
+    patch: Partial<Pick<PersistentMessage, 'content' | 'status' | 'modelId' | 'parts' | 'tokenUsage' | 'firstTokenAt' | 'completedAt' | 'schemaVersion' | 'siblingsGroupId' | 'isActiveBranch'>>,
   ): Promise<void> {
     const msg = this.messages.get(messageId);
     if (!msg) {
@@ -123,7 +123,7 @@ export class MemoryBackend implements PersistenceBackend {
   // info 列出消息
   async listMessages(
     topicId: string,
-    filter?: { parentId?: string },
+    filter?: { parentId?: string; siblingsGroupId?: string },
   ): Promise<PersistentMessage[]> {
     let result = [...this.messages.values()].filter(
       (m) => m.topicId === topicId,
@@ -131,6 +131,9 @@ export class MemoryBackend implements PersistenceBackend {
 
     if (filter?.parentId) {
       result = result.filter((m) => m.parentId === filter.parentId);
+    }
+    if (filter?.siblingsGroupId) {
+      result = result.filter((m) => m.siblingsGroupId === filter.siblingsGroupId);
     }
 
     // info 按创建时间升序排列
@@ -159,6 +162,83 @@ export class MemoryBackend implements PersistenceBackend {
     if (count > 0) {
       aiLogger.info(`[MemoryBackend] 崩溃恢复: ${count} 条 pending 消息已标记为 error`);
     }
+  }
+
+  // info 创建兄弟分支消息
+  // info 以 sourceId 为父消息，新建一条同一父节点下的分支消息
+  async createSibling(
+    sourceId: string,
+    options?: { content?: string; parts?: PersistentMessagePart[] },
+  ): Promise<PersistentMessage> {
+    const source = this.messages.get(sourceId);
+    if (!source) throw new Error(`Message ${sourceId} not found`);
+
+    // info 分配/继承 siblingsGroupId
+    let siblingsGroupId = source.siblingsGroupId;
+    if (!siblingsGroupId || siblingsGroupId === '0') {
+      siblingsGroupId = Date.now().toString();
+      source.siblingsGroupId = siblingsGroupId;
+    }
+
+    // info 创建新消息（继承源消息的 role、topicId、parentId）
+    const id = this.generateId();
+    const now = Date.now();
+    const newMsg: PersistentMessage = {
+      id,
+      topicId: source.topicId,
+      parentId: source.parentId,
+      siblingsGroupId,
+      isActiveBranch: 1,
+      role: source.role,
+      content: options?.content ?? source.content,
+      parts: options?.parts ?? source.parts,
+      status: 'pending',
+      modelId: source.modelId,
+      createdAt: now,
+    };
+    this.messages.set(id, newMsg);
+
+    // info 旧消息标记为非活跃
+    source.isActiveBranch = 0;
+
+    return newMsg;
+  }
+
+  // info 设置活跃分支
+  // info 将指定 topic 下的某个节点设为当前活跃分支路径，返回该路径上的所有消息
+  async setActiveBranch(topicId: string, nodeId: string): Promise<PersistentMessage[]> {
+    // info 查询从 nodeId 到根的路径
+    const path: PersistentMessage[] = [];
+    let currentId: string | null = nodeId;
+    while (currentId) {
+      const msg = this.messages.get(currentId);
+      if (!msg) break;
+      path.unshift(msg);
+      currentId = msg.parentId ?? null;
+    }
+
+    // info 将该话题所有消息 isActiveBranch = 0
+    for (const msg of this.messages.values()) {
+      if (msg.topicId === topicId) {
+        msg.isActiveBranch = 0;
+      }
+    }
+
+    // info 将路径上消息 isActiveBranch = 1
+    for (const msg of path) {
+      msg.isActiveBranch = 1;
+    }
+
+    return path;
+  }
+
+  // info 按兄弟分组 ID 列出消息
+  // info 查询同一 siblingsGroupId 下的所有消息，按 createdAt 升序排列
+  async listMessagesBySiblingsGroupId(siblingsGroupId: string): Promise<PersistentMessage[]> {
+    const result = [...this.messages.values()]
+      .filter((m) => m.siblingsGroupId === siblingsGroupId)
+      .sort((a, b) => a.createdAt - b.createdAt);
+    return result;
   }
 
   // info TTL 清理：移除 7 天前的已删除 Topic 及关联消息

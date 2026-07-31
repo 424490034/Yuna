@@ -186,11 +186,11 @@ export const MacOSSettingsProvider: React.FC<MacOSSettingsProviderProps> = ({
       });
     };
 
-    const unsubSettings = window.electron.ipcRenderer.on(
+    const unsubSettings = window.electron?.ipcRenderer.on(
       IpcMainKey.MacOSSettingsChanged,
       handleSettingsChanged,
     );
-    const unsubDock = window.electron.ipcRenderer.on(
+    const unsubDock = window.electron?.ipcRenderer.on(
       IpcMainKey.MacOSQuickDockChanged,
       handleQuickDockChanged,
     );

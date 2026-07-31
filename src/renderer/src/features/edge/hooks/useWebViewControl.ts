@@ -66,7 +66,7 @@ export const useWebViewControl = (createTab: (params?: CreateTabParams) => strin
    * 监听主进程发来的新标签页请求
    */
   useEffect(() => {
-    const cleanup = window.electron.ipcRenderer.on<NewTabRequestData>(
+    const cleanup = window.electron?.ipcRenderer.on<NewTabRequestData>(
       'edge:new-tab-request',
       (data) => handleNewTabRequestRef.current(data),
     );

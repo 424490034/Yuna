@@ -131,13 +131,13 @@ export const StartMenu = () => {
       type: 'STARTHID',
     });
     setTimeout(() => {
-      window.electron.ipcRenderer.sendMessage(IpcMainKey.MinMainWindow);
+      window.electron?.ipcRenderer.sendMessage(IpcMainKey.MinMainWindow);
     }, 500);
   }, [dispatch]);
 
   /** 关闭主窗口 */
   const handleClickCloseWindow = useCallback(() => {
-    window.electron.ipcRenderer.sendMessage(IpcMainKey.ExitMainWindow);
+    window.electron?.ipcRenderer.sendMessage(IpcMainKey.ExitMainWindow);
   }, []);
 
   return (

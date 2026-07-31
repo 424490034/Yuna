@@ -1,0 +1,106 @@
+/**
+ * @jest-environment node
+ */
+// binaryEnv 路径解析与环境变量工具单元测试
+
+import { delimiter, resolve, join } from 'path';
+import { homedir } from 'os';
+import {
+  getRuntimeBinDir,
+  getBinaryShimsDir,
+  getBinarySearchDirs,
+  getMiseDir,
+  getMiseShimsDir,
+  getMiseInstallsDir,
+  getMinGitDir,
+  getMinGitCmdDir,
+  getMinGitUsrBinDir,
+  getBinaryExecutionEnv,
+  dedupePathSegments,
+  mergeBinaryExecutionEnv,
+  getBinaryEnv,
+} from '../binaryEnv';
+
+const RUNTIME_BIN = resolve(join(homedir(), '.yuan-platform', 'bin'));
+
+describe('binaryEnv', () => {
+  describe('getRuntimeBinDir', () => {
+    it('should return ~/.yuan-platform/bin', () => {
+      expect(getRuntimeBinDir()).toBe(RUNTIME_BIN);
+    });
+  });
+  describe('getBinaryShimsDir', () => {
+    it('should return ~/.yuan-platform/bin/shims', () => {
+      expect(getBinaryShimsDir()).toBe(join(RUNTIME_BIN, 'shims'));
+    });
+  });
+  describe('getBinarySearchDirs', () => {
+    it('should return shims dir first, then runtime bin dir', () => {
+      const dirs = getBinarySearchDirs();
+      expect(dirs).toHaveLength(2);
+      expect(dirs[0]).toBe(join(RUNTIME_BIN, 'shims'));
+      expect(dirs[1]).toBe(RUNTIME_BIN);
+    });
+  });
+  describe('mise path functions', () => {
+    it('getMiseDir should return ~/.yuan-platform/bin/mise', () => {
+      expect(getMiseDir()).toBe(join(RUNTIME_BIN, 'mise'));
+    });
+    it('getMiseShimsDir should return mise/shims', () => {
+      expect(getMiseShimsDir()).toBe(join(RUNTIME_BIN, 'mise', 'shims'));
+    });
+    it('getMiseInstallsDir should return mise/installs', () => {
+      expect(getMiseInstallsDir()).toBe(join(RUNTIME_BIN, 'mise', 'installs'));
+    });
+  });
+  describe('MinGit path functions', () => {
+    it('getMinGitDir should return ~/.yuan-platform/bin/mingit', () => {
+      expect(getMinGitDir()).toBe(join(RUNTIME_BIN, 'mingit'));
+    });
+    it('getMinGitCmdDir should return mingit/cmd', () => {
+      expect(getMinGitCmdDir()).toBe(join(RUNTIME_BIN, 'mingit', 'cmd'));
+    });
+    it('getMinGitUsrBinDir should return mingit/usr/bin', () => {
+      expect(getMinGitUsrBinDir()).toBe(join(RUNTIME_BIN, 'mingit', 'usr', 'bin'));
+    });
+  });
+  describe('getBinaryExecutionEnv', () => {
+    it('should return empty object', () => {
+      expect(getBinaryExecutionEnv()).toEqual({});
+    });
+  });
+  describe('dedupePathSegments', () => {
+    it('should remove duplicate paths', () => {
+      const SEP = delimiter;
+      const result = dedupePathSegments('/usr/bin' + SEP + '/usr/local/bin' + SEP + '/usr/bin');
+      const segments = result.split(SEP);
+      expect(segments).toHaveLength(2);
+      expect(segments[0]).toBe('/usr/bin');
+      expect(segments[1]).toBe('/usr/local/bin');
+    });
+    it('should handle single path', () => {
+      expect(dedupePathSegments('/usr/bin')).toBe('/usr/bin');
+    });
+    it('should handle empty string', () => {
+      expect(dedupePathSegments('')).toBe('');
+    });
+  });
+  describe('mergeBinaryExecutionEnv', () => {
+    it('should prepend search dirs to existing PATH', () => {
+      const SEP = delimiter;
+      const existingPath = '/usr/bin' + SEP + '/usr/local/bin';
+      const merged = mergeBinaryExecutionEnv(existingPath);
+      const segments = merged.split(SEP);
+      expect(segments[0]).toBe(join(RUNTIME_BIN, 'shims'));
+      expect(segments[1]).toBe(RUNTIME_BIN);
+    });
+  });
+  describe('getBinaryEnv', () => {
+    it('should return PATH with binary dirs merged', () => {
+      const env = getBinaryEnv();
+      expect(env.PATH).toBeDefined();
+      expect(env.PATH).toContain(RUNTIME_BIN);
+      expect(env.PATH).toContain(join(RUNTIME_BIN, 'shims'));
+    });
+  });
+});

@@ -19,7 +19,7 @@ export const PreviewPage = () => {
       return PreviewTypeKeys.Empty;
     }
 
-    const ext = window.electron.pathDispose.extname(nowFile.path);
+    const ext = window.electron?.pathDispose.extname(nowFile.path);
 
     if (SupportVideoTypes.indexOf(ext as VideoTypes) !== -1) {
       return PreviewTypeKeys.Videos;

@@ -10,7 +10,7 @@ export function ipcRendererListener<T>(
   eventName: IpcMainKey,
   callback: (event: IpcRendererEvent, ...args: T[]) => void,
 ): void {
-  window.electron.ipcRenderer.on(eventName, (event, ...args) => {
+  window.electron?.ipcRenderer.on(eventName, (event, ...args) => {
     callback(event as IpcRendererEvent, ...(args as T[]));
   });
 }
@@ -25,7 +25,7 @@ export function ipcRendererInvoke<T, D>(
   eventName: IpcMainKey,
   ...rest: D[]
 ): Promise<T> {
-  return window.electron.ipcRenderer.invokeMessage(eventName, rest);
+  return window.electron!.ipcRenderer.invokeMessage(eventName, rest);
 }
 
 /**
@@ -34,5 +34,5 @@ export function ipcRendererInvoke<T, D>(
  * @param args - 参数
  */
 export function ipcRendererSend<D>(eventName: IpcMainKey, ...rest: D[]): void {
-  return window.electron.ipcRenderer.sendMessage(eventName, rest);
+  return window.electron!.ipcRenderer.sendMessage(eventName, rest);
 }

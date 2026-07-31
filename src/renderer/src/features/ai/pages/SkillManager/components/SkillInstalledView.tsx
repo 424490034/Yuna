@@ -267,11 +267,11 @@ export const SkillInstalledView: React.FC<SkillInstalledViewProps> = ({
   // info 打开目录
   const handleOpenFolder = useCallback(async () => {
     try {
-      const skillsDir = await window.electron.ipcRenderer.invokeMessage(
+      const skillsDir = await window.electron?.ipcRenderer.invokeMessage(
         'openclaw:getSkillsDir',
       ) as string;
       if (skillsDir) {
-        await window.electron.ipcRenderer.invokeMessage(
+        await window.electron?.ipcRenderer.invokeMessage(
           'shell:openPath',
           [skillsDir],
         );

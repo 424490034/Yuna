@@ -8,11 +8,15 @@ import React, {
   useCallback,
   useContext,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type ReactNode,
 } from 'react';
 import { Theme, ThemeClassNameHandout } from '../../../../consts/theme';
+
+// info 主题切换过渡动画持续时间（毫秒）
+const THEME_TRANSITION_DURATION = 280;
 
 // info 局部主题上下文类型
 type AiSharedThemeContextType = {
@@ -87,6 +91,7 @@ function buildCssVars(isDark: boolean): CSSProperties {
     // info 文本色
     '--text-primary': isDark ? 'hsl(220 15% 95%)' : 'hsl(220 15% 15%)',
     '--text-secondary': isDark ? 'hsl(220 15% 85%)' : 'hsl(220 15% 30%)',
+    '--text-tertiary': isDark ? 'hsl(220 10% 50%)' : 'hsl(220 10% 65%)',
     '--text-desc': isDark ? 'hsl(220 10% 70%)' : 'hsl(220 10% 40%)',
     '--text-color': isDark ? 'hsl(220 15% 95%)' : 'hsl(220 15% 15%)',
     '--text-dark-gray': isDark ? 'hsl(220 10% 70%)' : 'hsl(220 10% 40%)',
@@ -154,6 +159,26 @@ function buildCssVars(isDark: boolean): CSSProperties {
   } as CSSProperties;
 }
 
+// info 主题切换过渡动画 CSS 规则
+// info 在主题切换时注入到 DOM 中，使所有颜色/背景/边框等属性平滑过渡
+const themeTransitionCss = `
+.theme-transition *,
+.theme-transition *::before,
+.theme-transition *::after {
+  transition: background-color ${THEME_TRANSITION_DURATION}ms ease,
+              color ${THEME_TRANSITION_DURATION}ms ease,
+              border-color ${THEME_TRANSITION_DURATION}ms ease,
+              border-top-color ${THEME_TRANSITION_DURATION}ms ease,
+              border-right-color ${THEME_TRANSITION_DURATION}ms ease,
+              border-bottom-color ${THEME_TRANSITION_DURATION}ms ease,
+              border-left-color ${THEME_TRANSITION_DURATION}ms ease,
+              box-shadow ${THEME_TRANSITION_DURATION}ms ease,
+              outline-color ${THEME_TRANSITION_DURATION}ms ease,
+              fill ${THEME_TRANSITION_DURATION}ms ease,
+              stroke ${THEME_TRANSITION_DURATION}ms ease !important;
+}
+`;
+
 // info AI shared 局部主题 Provider
 // info 完全独立，不再与全局 OpenClaw 主题同步
 export const AiSharedThemeProvider: React.FC<AiSharedThemeProviderProps> = ({
@@ -163,8 +188,20 @@ export const AiSharedThemeProvider: React.FC<AiSharedThemeProviderProps> = ({
   // info 初始主题：优先用 initialTheme，默认浅色
   const [theme, setTheme] = useState<Theme>(initialTheme ?? Theme.White);
 
-  // info 切换主题：深色 ↔ 浅色
+  // info 主题容器 ref，用于切换时注入过渡动画类
+  const themeWrapperRef = useRef<HTMLDivElement>(null);
+
+  // info 切换主题：深色 ↔ 浅色，并添加过渡动画
   const updateTheme = useCallback(() => {
+    // 在主题切换前添加过渡类，使颜色变化平滑过渡
+    const el = themeWrapperRef.current;
+    if (el) {
+      el.classList.add('theme-transition');
+      // 过渡动画结束后移除过渡类，避免影响正常交互（如 hover 效果）
+      setTimeout(() => {
+        el.classList.remove('theme-transition');
+      }, THEME_TRANSITION_DURATION + 50); // 略长于 transition 时长，确保动画完整
+    }
     setTheme((prev) => (prev === Theme.Dark ? Theme.White : Theme.Dark));
   }, []);
 
@@ -188,6 +225,7 @@ export const AiSharedThemeProvider: React.FC<AiSharedThemeProviderProps> = ({
     <AiSharedThemeContext.Provider value={value}>
       {/* info 注入 CSS 变量集，作为三栏主题唯一真相源 */}
       <div
+        ref={themeWrapperRef}
         className={themeClassName}
         style={{
           ...cssVars,
@@ -197,6 +235,8 @@ export const AiSharedThemeProvider: React.FC<AiSharedThemeProviderProps> = ({
           flexDirection: 'column',
         }}
       >
+        {/* info 注入主题切换过渡动画样式 */}
+        <style>{themeTransitionCss}</style>
         {children}
       </div>
     </AiSharedThemeContext.Provider>

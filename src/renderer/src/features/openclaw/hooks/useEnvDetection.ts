@@ -39,7 +39,7 @@ export function useEnvDetection(): UseEnvDetectionReturn {
   const checkEnv = useCallback(async () => {
     setIsChecking(true);
     try {
-      const status = await window.electron.ipcRenderer.invokeMessage(
+      const status = await window.electron?.ipcRenderer.invokeMessage(
         IpcMainKey.OpenClawCliDetect,
         [],
       );

@@ -44,7 +44,7 @@ export const FormContent = ({
       }
       const initList = videoList.map((e) => {
         const strIndex = e.name.lastIndexOf('.');
-        const path = window.electron.utils.onQueryFilePath(e.file);
+        const path = window.electron?.utils.onQueryFilePath(e.file);
         return {
           videoPath: path,
           rename: e.name.slice(0, strIndex),

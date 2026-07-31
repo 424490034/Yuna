@@ -74,7 +74,7 @@ export const VideoContent = ({ action }: VideoContentProps) => {
   }, []);
 
   const handleRegisterListen = useCallback(() => {
-    return window.electron.ipcRenderer.once(
+    return window.electron?.ipcRenderer.once(
       IpcMainKey.VideoTaskFormatListen,
       async () => {
         onRefreshTaskList();

@@ -1,4 +1,4 @@
-// info batchAddWallpapers — 批量添加壁纸工具
+﻿// info batchAddWallpapers — 批量添加壁纸工具
 // info 接收图片/视频文件或文件夹路径，递归扫描媒体文件，视频自动抽取首帧作封面，逐条写入壁纸库
 // info 可选同时创建播放合辑并绑定这些壁纸
 // info 辅助函数位于 utils/mediaScanner.ts
@@ -16,6 +16,8 @@ type BatchAddWallpapersParams = {
   paths: string[];
   /** 壁纸标签（逗号分隔），默认空 */
   tags?: string;
+  /** 壁纸描述 */
+  remark?: string;
   /** 壁纸类型：线上/本地，默认 local */
   type?: string;
   /** 是否同时创建壁纸播放合辑 */
@@ -31,6 +33,7 @@ const parameters = z.object({
     .min(1)
     .describe('文件或文件夹的绝对路径列表'),
   tags: z.string().describe('壁纸标签（逗号分隔）').optional(),
+  remark: z.string().describe('壁纸描述').optional(),
   type: z.string().describe('壁纸类型（线上/本地，默认 local）').optional(),
   createWallpaperPlayList: z
     .boolean()
@@ -67,6 +70,7 @@ export const batchAddWallpapers: AnyAgentTool<BatchAddWallpapersParams> = {
     const {
       paths,
       tags = '',
+      remark = '',
       type = 'local',
       createWallpaperPlayList = false,
       wallpaperPlayListName,
@@ -86,6 +90,7 @@ export const batchAddWallpapers: AnyAgentTool<BatchAddWallpapersParams> = {
       await batchWriteAndPlaylist(
         media,
         tags,
+        remark,
         type,
         createWallpaperPlayList,
         wallpaperPlayListName,
