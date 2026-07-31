@@ -300,29 +300,18 @@ async function connectAllAutoStart(): Promise<void> {
 }
 
 // info 有界预热:启动时预热 autoStart server 的工具列表
-// info 超时 3000ms 后跳过,避免阻塞启动;超时的 server 在会话启动后异步刷新
-// info 使用 McpClientRuntime.warmToolsCache 的去重和超时机制
+// info 使用 prewarmBatch 批量并发预热(默认并发 3,每 server 超时 3000ms)
+// info 超时的 server 在会话启动后异步刷新;失败 server 不阻塞其他 server
 async function prewarmActiveServerTools(): Promise<void> {
   const servers = await McpServerStore.getAll();
   const autoStartServers = servers.filter((s) => s.autoStart && !s.isBuiltin);
 
-  // info 并发预热所有 autoStart server,每个独立超时
-  const results = await Promise.allSettled(
-    autoStartServers.map((server) => McpClientRuntime.warmToolsCache(server.id)),
-  );
+  if (autoStartServers.length === 0) return;
 
-  // info 统计预热失败的 server,记录日志
-  let failedCount = 0;
-  results.forEach((result, index) => {
-    if (result.status === 'rejected') {
-      failedCount += 1;
-      aiLogger.warn(`[McpService] 预热失败: ${autoStartServers[index].name}`);
-    }
-  });
+  const serverIds = autoStartServers.map((s) => s.id);
+  await McpClientRuntime.prewarmBatch(serverIds);
 
-  if (failedCount > 0) {
-    aiLogger.info(`[McpService] 预热完成,${failedCount}/${autoStartServers.length} 个 server 超时或失败,将在会话启动后异步刷新`);
-  }
+  aiLogger.info(`[McpService] 批量预热完成,共 ${autoStartServers.length} 个 autoStart server`);
 }
 
 // info 会话启动后异步刷新超时未预热的 server

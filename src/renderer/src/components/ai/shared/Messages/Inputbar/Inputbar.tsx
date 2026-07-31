@@ -12,9 +12,9 @@ import type { ReactNode } from 'react';
 import { Attachments } from '@ant-design/x';
 import type { AttachmentsProps } from '@ant-design/x';
 import { QuickPanel, type QuickPanelItem } from './composer/quickPanel/QuickPanel';
-import { setModelItems } from './composer/quickPanel/modelItems';
-import { setKnowledgeItems } from './composer/quickPanel/knowledgeItems';
+import { buildKnowledgeItemsFromOptions } from './composer/quickPanel/knowledgeBaseSource';
 import type { SuggestionActiveChangeOptions } from './composer/suggestionExtension';
+import type { CommandActionCallbacks } from './composer/quickPanel/commandItems';
 import type { SuggestionKeyDownProps } from '@tiptap/suggestion';
 import {
   BulbOutlined,
@@ -137,6 +137,8 @@ export interface InputbarProps {
   onPlanModelChange?: (modelId: string) => void;
   // info P1: 小模型变更回调
   onSmallModelChange?: (modelId: string) => void;
+  // info Feature 类型（用于 @ 面板实体引用查询，如 'edge' 'terminal' 等）
+  featureType?: string;
 }
 
 // info 最大输入长度
@@ -367,10 +369,47 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     smallModelId,
     onPlanModelChange,
     onSmallModelChange,
+    featureType = 'edge',
   } = props;
 
   // info 编辑器序列化文本（用于字符计数和发送按钮禁用判断）
   const [draftText, setDraftText] = useState('');
+
+  // info Web 搜索开关状态
+  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
+
+  // info 推理/思考开关状态
+  const [thinkingEnabled, setThinkingEnabled] = useState(false);
+
+  // info 知识库选择器弹窗展开状态
+  const [kbSelectorOpen, setKbSelectorOpen] = useState(false);
+
+  // info 附件面板展开状态
+  const [attachmentsOpen, setAttachmentsOpen] = useState(false);
+
+  // info 模型选择器下拉框展开状态（用于 / 面板「切换模型」命令）
+  const [modelSelectorOpen, setModelSelectorOpen] = useState(false);
+
+  // info 附件文件列表
+  const [files, setFiles] = useState<GetProp<AttachmentsProps, 'items'>>([]);
+
+  // info 运行时模式
+  const [permissionMode, setPermissionMode] = useState<'default' | 'plan'>('default');
+
+  // info / 命令面板 action 回调（稳定引用，通过 setState 函数式更新避免闭包过期）
+  const commandCallbacks = useMemo<CommandActionCallbacks>(
+    () => ({
+      onToggleWebSearch: () => setWebSearchEnabled((prev) => !prev),
+      onToggleThinking: () => setThinkingEnabled((prev) => !prev),
+      onUploadFile: () => setAttachmentsOpen(true),
+      onSearchKnowledge: () => setKbSelectorOpen(true),
+      onSwitchModel: () => {
+        // info 切换模型：打开模型选择器下拉框
+        setModelSelectorOpen(true);
+      },
+    }),
+    [],
+  );
 
   // info tiptap 编辑器 hook
   // info 使用 ref 包装建议面板回调，避免闭包过期
@@ -392,27 +431,9 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     onSuggestionKeyDown: (props) => {
       return handleSuggestionKeyDownRef.current?.(props) ?? false;
     },
+    commandCallbacks,
+    featureType,
   });
-
-  // info 附件文件列表（antdx Attachments 管理的 UploadFile 格式）
-  const [files, setFiles] = useState<GetProp<AttachmentsProps, 'items'>>([]);
-
-  // info 附件面板展开状态
-  const [attachmentsOpen, setAttachmentsOpen] = useState(false);
-
-  // info Web 搜索开关状态
-  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
-
-  // info 运行时模式：'default' = AI SDK 原生，'plan' = Claude Code Plan 模式
-  const [permissionMode, setPermissionMode] = useState<'default' | 'plan'>(
-    'default',
-  );
-
-  // info 推理/思考开关状态
-  const [thinkingEnabled, setThinkingEnabled] = useState(false);
-
-  // info 知识库选择器弹窗展开状态
-  const [kbSelectorOpen, setKbSelectorOpen] = useState(false);
 
   // info 建议面板状态（headless 模式桥接）
   const [suggestionItems, setSuggestionItems] = useState<QuickPanelItem[]>([]);
@@ -513,29 +534,10 @@ export function Inputbar(props: InputbarProps): JSX.Element {
   // info 输入栏根节点引用
   const barRef = useRef<HTMLDivElement>(null);
 
-  // info 同步模型列表到 @ 建议面板缓存
-  useEffect(() => {
-    if (!models || models.length === 0) return;
-    const items: QuickPanelItem[] = models.map((m) => ({
-      id: `model-${m.id}`,
-      kind: 'model',
-      label: m.name,
-      description: m.providerId,
-      promptText: m.name,
-    }));
-    setModelItems(items);
-  }, [models]);
-
-  // info 同步知识库列表到 # 建议面板缓存
+  // info 同步知识库列表到 # 建议面板缓存（含 knowledgeBaseId payload）
   useEffect(() => {
     if (!knowledgeBaseOptions || knowledgeBaseOptions.length === 0) return;
-    const items: QuickPanelItem[] = knowledgeBaseOptions.map((kb) => ({
-      id: `kb-${kb.id}`,
-      kind: 'knowledge',
-      label: kb.name,
-      promptText: kb.name,
-    }));
-    setKnowledgeItems(items);
+    buildKnowledgeItemsFromOptions(knowledgeBaseOptions);
   }, [knowledgeBaseOptions]);
 
   // info 用 ref 追踪最新的 handleSubmit，避免 tiptap 编辑器 handleKeyDown 闭包过期
@@ -1109,6 +1111,8 @@ const attachmentsArea = attachmentsOpen && (
             smallModelId={smallModelId}
             onPlanModelChange={onPlanModelChange}
             onSmallModelChange={onSmallModelChange}
+            open={modelSelectorOpen}
+            onOpenChange={setModelSelectorOpen}
           />
           {/* info footer 前缀（如终端模式切换器） */}
           {senderPrefix}

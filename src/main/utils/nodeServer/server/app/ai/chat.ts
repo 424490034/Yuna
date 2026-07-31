@@ -32,6 +32,10 @@ interface AppChatRequest {
   planModelId?: string;
   // info P1: Plan 模式专用 — 小模型 ID（映射到 ANTHROPIC_DEFAULT_HAIKU_MODEL）
   smallModelId?: string;
+  // info 选中的知识库 ID 列表（用于知识库搜索工具限制范围）
+  knowledgeBaseIds?: number[];
+  // info 实体引用列表（@ 面板选择的对话引用）
+  references?: { id: string; promptText: string }[];
 }
 
 // info 通用助手对话响应（非流式兼容格式）
@@ -69,6 +73,9 @@ function buildAppChatParams(
     // info P1: Plan 模式多模型参数
     planModelId: body.planModelId,
     smallModelId: body.smallModelId,
+    // info 透传知识库 ID 列表和实体引用
+    knowledgeBaseIds: body.knowledgeBaseIds,
+    references: body.references,
   };
 }
 

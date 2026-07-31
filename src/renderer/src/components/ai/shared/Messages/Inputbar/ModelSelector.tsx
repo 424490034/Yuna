@@ -29,6 +29,10 @@ export interface ModelSelectorProps {
   onPlanModelChange?: (modelId: string) => void;
   // info 小模型变更回调
   onSmallModelChange?: (modelId: string) => void;
+  // info 下拉框展开状态控制（用于 / 面板「切换模型」命令）
+  open?: boolean;
+  // info 下拉框展开状态变更回调
+  onOpenChange?: (open: boolean) => void;
 }
 
 // info 处理菜单项，给 img 图标添加 invert(1) 确保暗色主题可见
@@ -66,6 +70,8 @@ export function ModelSelector(props: ModelSelectorProps): JSX.Element | null {
     smallModelId,
     onPlanModelChange,
     onSmallModelChange,
+    open,
+    onOpenChange,
   } = props;
 
   // info 获取当前主题（用于图标 invert 滤镜条件判断）
@@ -165,6 +171,8 @@ export function ModelSelector(props: ModelSelectorProps): JSX.Element | null {
     return (
       <Space.Compact>
         <Dropdown
+          open={open}
+          onOpenChange={onOpenChange}
           menu={{
             selectedKeys: selectedModelId ? [selectedModelId] : [],
             onClick: handleModelMenuClick,
@@ -261,6 +269,8 @@ export function ModelSelector(props: ModelSelectorProps): JSX.Element | null {
   // info 默认模式：普通下拉框
   return (
     <Dropdown
+      open={open}
+      onOpenChange={onOpenChange}
       menu={{
         selectedKeys: selectedModelId ? [selectedModelId] : [],
         onClick: handleModelMenuClick,

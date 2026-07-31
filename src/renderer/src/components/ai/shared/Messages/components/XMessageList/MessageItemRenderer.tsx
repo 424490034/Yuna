@@ -172,6 +172,7 @@ export const MessageItemRenderer: React.FC<MessageItemRendererProps> = ({
         showPlaceholder={showPlaceholder}
         onExportMarkdown={handleExportMarkdown}
         onExportMarkdownWithReasoning={handleExportMarkdownWithReasoning}
+        onNewBranch={footerActions.onNewBranch}
       />
     );
   }, [

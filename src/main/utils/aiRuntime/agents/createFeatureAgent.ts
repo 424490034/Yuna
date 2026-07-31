@@ -38,6 +38,66 @@ import {
   clearNamingRecord,
   clearAllNamingRecords,
 } from '../core/sessionNamingService';
+import { AIKnowledgeStore } from '../../nodeServer/store/ai/knowledge';
+
+// info 构建知识库上下文文本（注入到用户消息中，告知 AI 模型已选知识库）
+async function buildKnowledgeBaseContext(
+  knowledgeBaseIds?: number[],
+): Promise<string> {
+  if (!knowledgeBaseIds || knowledgeBaseIds.length === 0) return '';
+
+  const names: string[] = [];
+  for (const id of knowledgeBaseIds) {
+    try {
+      const base = await AIKnowledgeStore.getKnowledgeDetail(id);
+      if (base) {
+        names.push(`- ${base.name}（ID: ${id}）`);
+      }
+    } catch {
+      // info 单个知识库查询失败不影响整体
+    }
+  }
+
+  if (names.length === 0) return '';
+
+  return `\n\n【已选知识库】\n${names.join('\n')}\n（调用 kb__search 工具时使用上述 ID 进行搜索）`;
+}
+
+// info 构建引用上下文文本（注入到用户消息中，告知 AI 模型用户引用的历史对话）
+async function buildReferenceContext(
+  references?: { id: string; promptText: string }[],
+): Promise<string> {
+  if (!references || references.length === 0) return '';
+
+  const backend = getSqliteBackend();
+  const parts: string[] = [];
+
+  for (const ref of references) {
+    try {
+      const messages = await backend.listMessages(ref.id);
+      if (!messages || messages.length === 0) continue;
+
+      // info 提取对话摘要（取最近 5 轮对话，截断过长内容）
+      const recentMessages = messages.slice(-10);
+      const dialogLines = recentMessages.map((m) => {
+        const roleLabel = m.role === 'user' ? '用户' : 'AI';
+        const contentPreview =
+          (m.content as string)?.slice(0, 200) ?? '';
+        return `  ${roleLabel}: ${contentPreview}${(m.content as string)?.length > 200 ? '...' : ''}`;
+      });
+
+      parts.push(
+        `【引用对话：${ref.promptText}】（ID: ${ref.id}）\n${dialogLines.join('\n')}`,
+      );
+    } catch {
+      // info 单个引用查询失败不影响整体
+    }
+  }
+
+  if (parts.length === 0) return '';
+
+  return `\n\n【引用历史对话】\n${parts.join('\n\n')}`;
+}
 
 // ─── 默认值 ───
 
@@ -268,7 +328,27 @@ export function createFeatureAgent(
             }
 
             // info 构建本轮用户消息（Feature 特定的上下文拼接）
-            const userMessage = buildUserMessage(params);
+            let userMessage = buildUserMessage(params);
+            // info 注入知识库上下文（告知 AI 模型用户已选的知识库）
+            const kbContext = await buildKnowledgeBaseContext(params.knowledgeBaseIds);
+            if (kbContext) {
+              if (typeof userMessage === 'string') {
+                userMessage = userMessage + kbContext;
+              } else {
+                // info 多模态消息：在第一个 text part 后追加
+                userMessage = [...userMessage, { type: 'text' as const, text: kbContext }];
+              }
+            }
+            // info 注入引用对话上下文（告知 AI 模型用户引用的历史对话）
+            const refContext = await buildReferenceContext(params.references);
+            if (refContext) {
+              if (typeof userMessage === 'string') {
+                userMessage = userMessage + refContext;
+              } else {
+                // info 多模态消息：追加引用上下文
+                userMessage = [...userMessage, { type: 'text' as const, text: refContext }];
+              }
+            }
             // info [调试] 打印用户消息入参摘要（含附件路径信息）
             if (Array.isArray(userMessage)) {
               const partSummary = userMessage.map((p) => {
@@ -761,11 +841,13 @@ export function createFeatureAgent(
       conversationId: string,
       message: ModelMessage,
       status?: string,
+      options?: { parentId?: string; siblingsGroupId?: string },
     ): Promise<string | undefined> {
       return await sessionManager.appendMessage(
         conversationId,
         message,
         status as PersistentMessage['status'],
+        options,
       );
     },
 

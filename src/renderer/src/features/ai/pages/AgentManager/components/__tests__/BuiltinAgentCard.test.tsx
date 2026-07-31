@@ -41,6 +41,7 @@ describe('BuiltinAgentCard', () => {
         agent={mockAgent}
         onEdit={jest.fn()}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 
@@ -55,6 +56,7 @@ describe('BuiltinAgentCard', () => {
         agent={mockAgent}
         onEdit={jest.fn()}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 
@@ -68,6 +70,7 @@ describe('BuiltinAgentCard', () => {
         agent={agentNoTools}
         onEdit={jest.fn()}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 
@@ -80,6 +83,7 @@ describe('BuiltinAgentCard', () => {
         agent={mockAgent}
         onEdit={jest.fn()}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 
@@ -93,6 +97,7 @@ describe('BuiltinAgentCard', () => {
         agent={agentNotCallable}
         onEdit={jest.fn()}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 
@@ -105,6 +110,7 @@ describe('BuiltinAgentCard', () => {
         agent={mockAgent}
         onEdit={jest.fn()}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 
@@ -118,6 +124,7 @@ describe('BuiltinAgentCard', () => {
         agent={agentNoAvatar}
         onEdit={jest.fn()}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 
@@ -131,6 +138,7 @@ describe('BuiltinAgentCard', () => {
         agent={mockAgent}
         onEdit={jest.fn()}
         onShowDetail={onShowDetail}
+        onChat={jest.fn()}
       />,
     );
 
@@ -146,6 +154,7 @@ describe('BuiltinAgentCard', () => {
         agent={mockAgent}
         onEdit={onEdit}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 

@@ -29,6 +29,10 @@ export interface EdgeChatRequest {
   agentId?: string;
   // info 附件文件列表（与渲染端 FileUIPart 同构）
   files?: AttachmentFile[];
+  // info 选中的知识库 ID 列表（用于知识库搜索工具限制范围）
+  knowledgeBaseIds?: number[];
+  // info 实体引用列表（@ 面板选择的对话引用）
+  references?: { id: string; promptText: string }[];
 }
 
 // info Edge AI 对话响应（非流式兼容格式）
@@ -115,6 +119,8 @@ async function handleStreamChat(
     maxTokens: body.maxTokens,
     reasoningEffort: body.reasoningEffort,
     files: body.files,
+    knowledgeBaseIds: body.knowledgeBaseIds,
+    references: body.references,
     signal: abortController.signal,
   } as unknown as TerminalChatParams;
 

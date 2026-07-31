@@ -25,6 +25,7 @@ import { CustomAgentCard } from './components/CustomAgentCard';
 import { FeatureAgentCard } from './components/FeatureAgentCard';
 import { AgentFormModal } from './components/AgentFormModal';
 import { AgentDetailDrawer } from './components/AgentDetailDrawer';
+import { AgentChatContent } from './components/AgentChatContent';
 import { GlassCard } from '../../components/GlassCard';
 import { AnimatedList } from '../../components/AnimatedList';
 
@@ -157,6 +158,8 @@ export const AgentManagerPage: React.FC = () => {
   const [searchKeyword, setSearchKeyword] = useState('');
   // info 当前激活 Tab
   const [activeTab, setActiveTab] = useState('user');
+  // info 聊天 Agent 状态（null 表示显示列表视图）
+  const [chatAgent, setChatAgent] = useState<SubagentConfig | null>(null);
 
   // info 列表数据
   const data = listResult?.data;
@@ -253,6 +256,16 @@ export const AgentManagerPage: React.FC = () => {
     [removeAgent, listRefresh],
   );
 
+  // info 打开聊天
+  const handleChat = useCallback((agent: SubagentConfig) => {
+    setChatAgent(agent);
+  }, []);
+
+  // info 从聊天返回列表
+  const handleBackFromChat = useCallback(() => {
+    setChatAgent(null);
+  }, []);
+
   // info 根据当前激活 Tab 显示不同的 tabBarExtraContent
   const tabBarExtra = useMemo(() => {
     if (activeTab === 'user') {
@@ -267,113 +280,126 @@ export const AgentManagerPage: React.FC = () => {
 
   return (
     <Wrapper>
-      {/* 页面头部 */}
-      <Header disableHover>
-        <TitleSection>
-          <Title>智能体</Title>
-          <Subtitle>
-            管理智能体 — 主 Agent（只读展示）和子智能体（可被 spawn_subagent 调用）
-          </Subtitle>
-        </TitleSection>
-        <Actions>
-          <Button
-            icon={<ReloadOutlined spin={loading} />}
-            onClick={handleRefresh}
-          >
-            刷新
-          </Button>
-        </Actions>
-      </Header>
-
-      <StyledSearch
-        allowClear
-        placeholder="搜索 Agent 名称或 ID..."
-        value={searchKeyword}
-        onChange={(e) => setSearchKeyword(e.target.value)}
-        onSearch={(val) => setSearchKeyword(val)}
-      />
-
-      <TabsWrapper>
-        <Tabs
-          activeKey={activeTab}
-          onChange={setActiveTab}
-          tabBarExtraContent={tabBarExtra}
-          items={[
-            {
-              key: 'feature',
-              label: `主 Agent (${featureAgents.length})`,
-              children:
-                featureAgents.length === 0 ? (
-                  <EmptyWrapper>
-                    <Empty description="暂无主 Agent 数据" />
-                  </EmptyWrapper>
-                ) : (
-                  <CardList>
-                    <AnimatedList
-                      items={featureAgents}
-                      keyExtractor={(item) => item.id}
-                      renderItem={(agent) => (
-                        <FeatureAgentCard agent={agent} />
-                      )}
-                    />
-                  </CardList>
-                ),
-            },
-            {
-              key: 'user',
-              label: `用户 Agent (${customAgents.length})`,
-              children:
-                customAgents.length === 0 ? (
-                  <EmptyWrapper>
-                    <Empty description="暂无用户 Agent，点击「添加」创建" />
-                  </EmptyWrapper>
-                ) : (
-                  <CardList>
-                    <AnimatedList
-                      items={customAgents}
-                      keyExtractor={(item) => item.id}
-                      renderItem={(agent) => (
-                        <CustomAgentCard
-                          agent={agent}
-                          onEdit={handleEdit}
-                          onDelete={handleDelete}
-                          onShowDetail={handleShowDetail}
-                        />
-                      )}
-                    />
-                  </CardList>
-                ),
-            },
-            {
-              key: 'builtin',
-              label: `内置 Agent (${builtinAgents.length})`,
-              children:
-                builtinAgents.length === 0 ? (
-                  <EmptyWrapper>
-                    <Empty description="暂无内置 Agent" />
-                  </EmptyWrapper>
-                ) : (
-                  <>
-                    <BuiltinHint>支持编辑但不可删除</BuiltinHint>
-                    <CardList>
-                      <AnimatedList
-                        items={builtinAgents}
-                        keyExtractor={(item) => item.id}
-                        renderItem={(agent) => (
-                          <BuiltinAgentCard
-                            agent={agent}
-                            onEdit={handleEdit}
-                            onShowDetail={handleShowDetail}
-                          />
-                        )}
-                      />
-                    </CardList>
-                  </>
-                ),
-            },
-          ]}
+      {/* 聊天视图 */}
+      {chatAgent ? (
+        <AgentChatContent
+          agentId={chatAgent.id}
+          agentName={chatAgent.name}
+          onBack={handleBackFromChat}
         />
-      </TabsWrapper>
+      ) : (
+        <>
+          {/* 页面头部 */}
+          <Header disableHover>
+            <TitleSection>
+              <Title>智能体</Title>
+              <Subtitle>
+                管理智能体 — 主 Agent（只读展示）和子智能体（可被 spawn_subagent 调用）
+              </Subtitle>
+            </TitleSection>
+            <Actions>
+              <Button
+                icon={<ReloadOutlined spin={loading} />}
+                onClick={handleRefresh}
+              >
+                刷新
+              </Button>
+            </Actions>
+          </Header>
+
+          <StyledSearch
+            allowClear
+            placeholder="搜索 Agent 名称或 ID..."
+            value={searchKeyword}
+            onChange={(e) => setSearchKeyword(e.target.value)}
+            onSearch={(val) => setSearchKeyword(val)}
+          />
+
+          <TabsWrapper>
+            <Tabs
+              activeKey={activeTab}
+              onChange={setActiveTab}
+              tabBarExtraContent={tabBarExtra}
+              items={[
+                {
+                  key: 'feature',
+                  label: `主 Agent (${featureAgents.length})`,
+                  children:
+                    featureAgents.length === 0 ? (
+                      <EmptyWrapper>
+                        <Empty description="暂无主 Agent 数据" />
+                      </EmptyWrapper>
+                    ) : (
+                      <CardList>
+                        <AnimatedList
+                          items={featureAgents}
+                          keyExtractor={(item) => item.id}
+                          renderItem={(agent) => (
+                            <FeatureAgentCard agent={agent} />
+                          )}
+                        />
+                      </CardList>
+                    ),
+                },
+                {
+                  key: 'user',
+                  label: `用户 Agent (${customAgents.length})`,
+                  children:
+                    customAgents.length === 0 ? (
+                      <EmptyWrapper>
+                        <Empty description="暂无用户 Agent，点击「添加」创建" />
+                      </EmptyWrapper>
+                    ) : (
+                      <CardList>
+                        <AnimatedList
+                          items={customAgents}
+                          keyExtractor={(item) => item.id}
+                          renderItem={(agent) => (
+                            <CustomAgentCard
+                              agent={agent}
+                              onEdit={handleEdit}
+                              onDelete={handleDelete}
+                              onShowDetail={handleShowDetail}
+                              onChat={handleChat}
+                            />
+                          )}
+                        />
+                      </CardList>
+                    ),
+                },
+                {
+                  key: 'builtin',
+                  label: `内置 Agent (${builtinAgents.length})`,
+                  children:
+                    builtinAgents.length === 0 ? (
+                      <EmptyWrapper>
+                        <Empty description="暂无内置 Agent" />
+                      </EmptyWrapper>
+                    ) : (
+                      <>
+                        <BuiltinHint>支持编辑但不可删除</BuiltinHint>
+                        <CardList>
+                          <AnimatedList
+                            items={builtinAgents}
+                            keyExtractor={(item) => item.id}
+                            renderItem={(agent) => (
+                              <BuiltinAgentCard
+                                agent={agent}
+                                onEdit={handleEdit}
+                                onShowDetail={handleShowDetail}
+                                onChat={handleChat}
+                              />
+                            )}
+                          />
+                        </CardList>
+                      </>
+                    ),
+                },
+              ]}
+            />
+          </TabsWrapper>
+        </>
+      )}
 
       {editMode.type !== 'closed' && (
         <AgentFormModal

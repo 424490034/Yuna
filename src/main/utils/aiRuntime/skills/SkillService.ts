@@ -5,6 +5,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as crypto from 'node:crypto';
 import { skillInstaller, SKILLS_STORAGE_DIR, SKILLS_MIRROR_DIR, sanitizeFolderName } from './SkillInstaller';
 import { aiLogger } from '../../logger';
 import { SkillStore, SkillAgentStore } from '../../nodeServer/store/ai/skillStore';
@@ -12,12 +13,69 @@ import type { InstalledSkill } from '../../nodeServer/store/ai/skillStore';
 import { parseSkillMdFile } from './SkillMetadataParser';
 import { getOpenClawResolvedDir } from '../../openclaw/utils/paths';
 import { AI_RUNTIME_SKILLS_PATH } from '../../../config/folderAssets';
+import { getSubagentRegistry } from '../agents/subagents/SubagentRegistry';
+import { Mutex } from 'async-mutex';
 
 // info 继承自 OpenClaw 的标记文件名
 const INHERITED_MARKER_FILENAME = '.yuanx-inherited.json';
 
 // info 市场安装来源类型
 type InstallSource = 'clawhub' | 'claude-plugins' | 'skills.sh' | 'zip' | 'directory';
+
+// info 系统技能发现类型
+export interface SystemSkillPlacement {
+  sourceId: string;
+  sourceName: string;
+  directoryPath: string;
+}
+
+export interface SystemSkillCandidate {
+  id: string;
+  name: string;
+  description: string;
+  filename: string;
+  directoryPath: string;
+  placements: SystemSkillPlacement[];
+  status: 'available' | 'registered' | 'conflict';
+  registeredSkillId?: string;
+  author?: string;
+  tags?: string[];
+}
+
+// info 系统技能导入选项
+export interface SystemSkillImportOptions {
+  directoryPath: string;
+}
+
+// info 已知 CLI 工具的系统技能源定义
+// info 参照 cherry-studio: 扫描 14 个外部 CLI 工具的技能目录
+interface SystemSkillSource {
+  id: string;
+  name: string;
+  directoryPath: string;
+}
+
+// info 构建系统技能源列表
+function buildSystemSkillSources(homeDir: string): SystemSkillSource[] {
+  const sources: SystemSkillSource[] = [
+    { id: 'claude-code', name: 'Claude Code', directoryPath: path.join(homeDir, '.claude', 'skills') },
+    { id: 'cursor', name: 'Cursor', directoryPath: path.join(homeDir, '.cursor', 'skills') },
+    { id: 'gemini-cli', name: 'Gemini CLI', directoryPath: path.join(homeDir, '.gemini', 'skills') },
+    { id: 'codex', name: 'OpenAI Codex', directoryPath: path.join(homeDir, '.codex', 'skills') },
+    { id: 'copilot', name: 'GitHub Copilot', directoryPath: path.join(homeDir, '.github', 'copilot', 'skills') },
+    { id: 'windsurf', name: 'Windsurf', directoryPath: path.join(homeDir, '.windsurf', 'skills') },
+    { id: 'aider', name: 'Aider', directoryPath: path.join(homeDir, '.aider', 'skills') },
+    { id: 'opencode', name: 'OpenCode', directoryPath: path.join(homeDir, '.opencode', 'skills') },
+    { id: 'opencode-agent', name: 'OpenCode Agent', directoryPath: path.join(homeDir, '.opencode-agent', 'skills') },
+    { id: 'kilocode', name: 'Kilo Code', directoryPath: path.join(homeDir, '.kilocode', 'skills') },
+    { id: 'augment', name: 'Augment Code', directoryPath: path.join(homeDir, '.augment', 'skills') },
+    { id: 'qoder', name: 'Qoder', directoryPath: path.join(homeDir, '.qoder', 'skills') },
+    { id: 'roo', name: 'Roo Code', directoryPath: path.join(homeDir, '.roo', 'skills') },
+    { id: 'codebuddy', name: 'CodeBuddy', directoryPath: path.join(homeDir, '.codebuddy', 'skills') },
+  ];
+
+  return sources;
+}
 
 // info ZIP 提取硬限(防 zip-bomb)
 const MAX_EXTRACTED_SIZE = 100 * 1024 * 1024; // info 100MB
@@ -84,7 +142,9 @@ async function linkMirror(folderName: string): Promise<void> {
   try {
     await fs.promises.access(path.join(sourceDir, 'SKILL.md'), fs.constants.R_OK);
   } catch {
-    aiLogger.warn(`[SkillService] 源文件缺失,跳过镜像: ${folderName}`);
+    // info 描述符不可用时移除已有镜像,防止 SDK 加载无效条目
+    await unlinkMirror(folderName);
+    aiLogger.warn(`[SkillService] 源文件缺失,已移除镜像: ${folderName}`);
     return;
   }
 
@@ -131,45 +191,13 @@ async function unlinkMirror(folderName: string): Promise<void> {
 }
 
 // info P1-E: 启动时全量对账镜像目录与托管库
-// info 1. 生成外部 CLI 插件清单(让 CLI 能自动发现 skills)
-// info 2. 托管库中每个 skill 都镜像到 SDK 配置目录(补齐缺失)
-// info 3. 清理托管库中已不存在的镜像残留(清理孤儿)
-// info 幂等操作,仅启动时调用一次
+// info 委托给 SkillService 类方法,该方法执行三阶段对账:
+// info 1. library → DB: 采纳新技能,刷新变更,清理已消失的非内置技能
+// info 2. DB → mirror: 确保所有 DB 技能已镜像
+// info 3. orphan cleanup: 清理镜像目录中的孤儿条目
+// info 幂等操作,仅启动时调用一次。模块级函数向后兼容
 async function reconcileSkills(): Promise<void> {
-  // info 阶段 0:生成外部 CLI 插件清单(失败仅告警,不阻断对账)
-  try {
-    await SkillService.ensureSkillPluginManifest();
-  } catch (err) {
-    aiLogger.warn(
-      '[SkillService] 生成插件清单失败(不阻断对账)',
-      err instanceof Error ? err.message : String(err),
-    );
-  }
-
-  const all = await SkillStore.getAll();
-  const known = new Set(all.map((s) => s.folderName));
-
-  // info 阶段 1:确保所有托管 skill 都已镜像(补齐缺失)
-  for (const skill of all) {
-    await linkMirror(skill.folderName);
-  }
-
-  // info 阶段 2:清理镜像目录中的残留条目(清理孤儿)
-  let entries: fs.Dirent[];
-  try {
-    entries = await fs.promises.readdir(SKILLS_MIRROR_DIR, { withFileTypes: true });
-  } catch {
-    // info 镜像目录不存在,无需清理
-    return;
-  }
-
-  for (const entry of entries) {
-    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-    if (known.has(entry.name)) continue;
-
-    // info 托管库中已不存在的镜像残留,删除
-    await unlinkMirror(entry.name);
-  }
+  return SkillService.reconcileSkills();
 }
 
 // info 向后兼容别名
@@ -177,6 +205,10 @@ const reconcileSkillMirrors = reconcileSkills;
 
 class SkillServiceClass {
   private installer = skillInstaller;
+  // info 序列化所有库变更(安装/卸载/内置同步/对账),防止并发读写快照不一致
+  private mutationLock = new Mutex();
+  // info 去重并发对账触发,合并到单次运行
+  private reconcileInFlight: Promise<void> | null = null;
 
   // info 列出所有已安装技能
   async list(): Promise<InstalledSkill[]> {
@@ -311,6 +343,9 @@ class SkillServiceClass {
         aiLogger.info(
           `[SkillService] 已注册技能: ${metadata.name} (${folderName})`,
         );
+        // info 内置技能安装后自动为所有 Agent 启用
+        // info 基准参照: cherry-studio SkillService.install() 中调用 enableForAllAgents
+        await this.enableForAllAgents(skill.id);
       }
       syncedCount++;
     }
@@ -685,6 +720,32 @@ class SkillServiceClass {
     return { ...skill, isEnabled: options.enabled };
   }
 
+  // info 为所有现有 Agent 启用技能
+  // info 新内置技能安装时调用,确保所有 Agent 默认可用
+  // info 基准参照: cherry-studio SkillService.enableForAllAgents
+  async enableForAllAgents(skillId: string): Promise<void> {
+    const agents = getSubagentRegistry().listAll();
+    const agentIds = agents.map((a: { id: string }) => a.id);
+
+    // info 逐个为每个 Agent 启用,单个失败不影响其他
+    for (const agentId of agentIds) {
+      try {
+        await SkillAgentStore.upsert(agentId, skillId, true);
+      } catch (err) {
+        aiLogger.warn('[SkillService] 为 Agent 启用技能失败:', {
+          agentId,
+          skillId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    aiLogger.info('[SkillService] 已为所有 Agent 启用技能:', {
+      skillId,
+      agentCount: agentIds.length,
+    });
+  }
+
   // info 检查更新（比对 contentHash）
   async checkForUpdate(skillId: string): Promise<{ hasUpdate: boolean; currentHash: string }> {
     const skill = await SkillStore.getBySkillId(skillId);
@@ -758,6 +819,497 @@ class SkillServiceClass {
       // 忽略读取错误
     }
     return result;
+  }
+
+  // info 发现系统技能(扫描 14 个外部 CLI 工具的技能目录)
+  // info 参照 cherry-studio: 使用 canonicalPath 去重,标记 registered/conflict/available 状态
+  async discoverSystem(): Promise<SystemSkillCandidate[]> {
+    const homeDir = process.env.HOME || process.env.USERPROFILE || '~';
+    const sources = buildSystemSkillSources(homeDir);
+    const installed = await SkillStore.getAll();
+    const installedByPath = new Map<string, InstalledSkill>();
+    for (const skill of installed) {
+      if (skill.source !== 'system' || !skill.sourceUrl?.startsWith('file:')) continue;
+      try {
+        const { fileURLToPath } = await import('node:url');
+        let filePath: string;
+        try {
+          filePath = fileURLToPath(skill.sourceUrl);
+        } catch {
+          // info 降级处理非标准 file URL 格式
+          filePath = skill.sourceUrl.replace(/^file:\/{1,3}/, '');
+        }
+        installedByPath.set(path.resolve(filePath), skill);
+      } catch {
+        // info 无效 sourceUrl 跳过
+      }
+    }
+    const installedByFolder = new Map(
+      installed.map((skill) => [skill.folderName.toLowerCase(), skill]),
+    );
+    const mirrorRoot = path.resolve(SKILLS_MIRROR_DIR);
+    const candidates = new Map<string, SystemSkillCandidate>();
+    const crypto = await import('node:crypto');
+
+    for (const source of sources) {
+      if (path.resolve(source.directoryPath) === mirrorRoot) continue;
+
+      let entries: fs.Dirent[];
+      try {
+        entries = await fs.promises.readdir(source.directoryPath, { withFileTypes: true });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          aiLogger.warn('[SkillService] 枚举系统技能源失败', {
+            sourceId: source.id,
+            directoryPath: source.directoryPath,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+        continue;
+      }
+
+      for (const entry of entries) {
+        if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+
+        const entryPath = path.join(source.directoryPath, entry.name);
+        try {
+          const stats = await fs.promises.stat(entryPath);
+          if (!stats.isDirectory()) continue;
+          const canonicalPath = await fs.promises.realpath(entryPath);
+          if (canonicalPath === mirrorRoot || canonicalPath.startsWith(mirrorRoot + path.sep)) continue;
+
+          const placement: SystemSkillPlacement = {
+            sourceId: source.id,
+            sourceName: source.name,
+            directoryPath: entryPath,
+          };
+
+          const existing = candidates.get(canonicalPath);
+          if (existing) {
+            existing.placements.push(placement);
+            continue;
+          }
+
+          // info 解析 SKILL.md 元数据
+          const skillMdPath = this.installer.findSkillMd(canonicalPath);
+          const metadata = skillMdPath ? parseSkillMdFile(skillMdPath) : null;
+          const folderName = sanitizeFolderName(entry.name);
+          const registered = installedByPath.get(canonicalPath);
+          const folderConflict = installedByFolder.get(folderName.toLowerCase());
+          const status = registered ? 'registered' as const
+            : (folderConflict && folderConflict.sourceUrl !== `file://${canonicalPath}`) ? 'conflict' as const
+            : 'available' as const;
+
+          candidates.set(canonicalPath, {
+            id: crypto.createHash('sha256').update(canonicalPath).digest('hex'),
+            name: metadata?.name ?? entry.name,
+            description: metadata?.description ?? '',
+            filename: folderName,
+            directoryPath: canonicalPath,
+            placements: [placement],
+            status,
+            registeredSkillId: registered?.id,
+            author: metadata?.author,
+            tags: metadata?.tags,
+          });
+        } catch (error) {
+          aiLogger.warn('[SkillService] 检测系统技能失败;跳过', {
+            sourceId: source.id,
+            entryPath,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    }
+
+    return Array.from(candidates.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  // info 导入系统技能到托管库
+  // info 参照 cherry-studio: 验证候选状态后安装到 SkillStore
+  async importSystem(options: SystemSkillImportOptions): Promise<InstalledSkill> {
+    let canonicalPath: string;
+    try {
+      canonicalPath = await fs.promises.realpath(options.directoryPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new Error(`Directory is not a discovered system skill: ${options.directoryPath}`);
+      }
+      throw error;
+    }
+
+    const candidates = await this.discoverSystem();
+    const candidate = candidates.find(
+      (item) => item.directoryPath === canonicalPath || item.placements.some(
+        (p) => {
+          try {
+            return fs.realpathSync(p.directoryPath) === canonicalPath;
+          } catch {
+            return false;
+          }
+        },
+      ),
+    );
+    if (!candidate) {
+      throw new Error(`Directory is not a discovered system skill: ${options.directoryPath}`);
+    }
+    if (candidate.registeredSkillId) {
+      throw new Error(`System skill is already imported: ${candidate.filename}`);
+    }
+    if (candidate.status === 'conflict') {
+      throw new Error(`A different skill already uses the folder name: ${candidate.filename}`);
+    }
+
+    const sourceUrl = `file://${canonicalPath}`;
+
+    return this.registerSkillFromDir(canonicalPath, 'system', sourceUrl);
+  }
+
+  // info 列出工作区本地技能
+  // info 参照 cherry-studio: 扫描 .claude/skills/ 目录,过滤被管理的符号链接
+  async listLocal(workdir: string): Promise<Array<{ name: string; description?: string; filename: string }>> {
+    const results: Array<{ name: string; description?: string; filename: string }> = [];
+    const dirs = await this.listLocalSkillDirectories(workdir);
+
+    for (const dir of dirs) {
+      try {
+        const skillMdPath = this.installer.findSkillMd(dir.path);
+        if (!skillMdPath) continue;
+        const metadata = parseSkillMdFile(skillMdPath);
+        results.push({
+          name: metadata?.name ?? dir.name,
+          description: metadata?.description,
+          filename: dir.name,
+        });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        aiLogger.warn('[SkillService] 解析本地技能失败;跳过', {
+          dir: dir.path,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    return results;
+  }
+
+  // info 列出工作区本地技能文件夹名(用于 SDK 技能白名单)
+  async listLocalFolderNames(workdir: string): Promise<string[]> {
+    const names: string[] = [];
+    const dirs = await this.listLocalSkillDirectories(workdir);
+    for (const dir of dirs) {
+      if (this.installer.findSkillMd(dir.path)) {
+        names.push(dir.name);
+      }
+    }
+    return names;
+  }
+
+  // info 枚举工作区本地技能目录
+  private async listLocalSkillDirectories(
+    workdir: string,
+  ): Promise<Array<{ name: string; path: string }>> {
+    const skillsDir = path.join(workdir, '.claude', 'skills');
+    const results: Array<{ name: string; path: string }> = [];
+
+    try {
+      const entries = await fs.promises.readdir(skillsDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (await this.isLocalSkillDirectoryEntry(skillsDir, entry)) {
+          results.push({ name: entry.name, path: path.join(skillsDir, entry.name) });
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return results;
+      aiLogger.warn('[SkillService] 枚举技能目录失败', {
+        skillsDir,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    return results;
+  }
+
+  // info 判断 entry 是否为本地技能目录(排除被管理的符号链接)
+  private async isLocalSkillDirectoryEntry(
+    skillsDir: string,
+    entry: fs.Dirent,
+  ): Promise<boolean> {
+    if (entry.isDirectory()) return true;
+    if (!entry.isSymbolicLink()) return false;
+
+    const entryPath = path.join(skillsDir, entry.name);
+    try {
+      const stats = await fs.promises.stat(entryPath);
+      if (!stats.isDirectory()) return false;
+      if (await this.isManagedSkillSymlinkTarget(entryPath)) return false;
+      return true;
+    } catch (error) {
+      aiLogger.warn('[SkillService] 解析本地技能符号链接失败;跳过', {
+        skillsDir,
+        entry: entry.name,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    }
+  }
+
+  // info 检查符号链接是否指向被管理的技能存储目录
+  private async isManagedSkillSymlinkTarget(entryPath: string): Promise<boolean> {
+    try {
+      const [entryRealPath, skillsRootRealPath] = await Promise.all([
+        fs.promises.realpath(entryPath),
+        fs.promises.realpath(SKILLS_STORAGE_DIR),
+      ]);
+      return entryRealPath === skillsRootRealPath || entryRealPath.startsWith(skillsRootRealPath + path.sep);
+    } catch {
+      return false;
+    }
+  }
+
+  // ===========================================================================
+  // Skills 对账系统 (三阶段)
+  // ===========================================================================
+
+  /**
+   * 对账托管技能库(Data/Skills)与 DB 目录和镜像目录。
+   * 文件系统是用户 authored skills 的数据源;内置技能由 bundled source 拥有。
+   *
+   * 1. library → DB: 采纳新出现的库技能,刷新变更的,清理文件已消失的非内置行。
+   *    清理仅在库扫描成功后才执行,防止临时读取错误擦除目录。
+   * 2. DB → mirror: 修复所有可信目录镜像条目,删除托管孤儿。
+   *
+   * 幂等操作。在 session build 时不会发生变更,因此并发 session build 只读取这些目录。
+   */
+  async reconcileSkills(): Promise<void> {
+    // info 单飞:对账可从多个 UI 入口点触发,去重合并到单次运行
+    if (this.reconcileInFlight) return this.reconcileInFlight;
+    // info 在变更锁下运行,防止对账与安装/卸载/内置同步交错
+    this.reconcileInFlight = this.mutationLock
+      .runExclusive(async () => {
+        // info 恢复中断的安装(.bak 备份目录)
+        await this.installer.recoverInterruptedInstalls(SKILLS_STORAGE_DIR);
+        try {
+          await this.ensureSkillPluginManifest();
+        } catch (error) {
+          aiLogger.warn('[SkillService] 生成插件清单失败(不阻断对账)', error);
+        }
+        await this.reconcileLibraryToDb();
+        await this.reconcileDbToMirror();
+        await this.cleanupOrphanMirrors();
+      })
+      .finally(() => {
+        this.reconcileInFlight = null;
+      });
+    return this.reconcileInFlight;
+  }
+
+  /**
+   * Phase 1: 对账托管库(Data/Skills)与 agent_global_skill 目录:
+   * 采纳磁盘上存在但缺少行的技能,刷新 SKILL.md 变更的非内置行,
+   * 清理文件已消失的非内置行。内置技能由 syncBundledSkills 拥有;
+   * 直接变更不被采纳,且镜像完整性检查会失败。
+   */
+  private async reconcileLibraryToDb(): Promise<void> {
+    let entries: fs.Dirent[];
+    try {
+      entries = await fs.promises.readdir(SKILLS_STORAGE_DIR, { withFileTypes: true });
+    } catch (error) {
+      // info 整个根目录读取失败(或尚未创建)是临时性的——绝不据此删除记录
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        aiLogger.warn('[SkillService] 扫描技能库失败;跳过 DB 对账', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      return;
+    }
+
+    const dbSkills = await SkillStore.getAll();
+    const dbByFolder = new Map<string, InstalledSkill>();
+    for (const skill of dbSkills) {
+      const key = this.normalizeFolderKey(skill.folderName);
+      dbByFolder.set(key, skill);
+    }
+
+    // info 记录磁盘上存在的所有文件夹(key 为小写形式)
+    const presentFolders = new Set<string>();
+    // info 记录成功读取 SKILL.md 的技能(folderName → contentHash)
+    const onDisk = new Map<string, string>();
+
+    for (const entry of entries) {
+      // info 隐藏条目(.bak 备份、临时目录等)是内部记录,永远不是技能
+      if (entry.name.startsWith('.')) continue;
+      // info 存储库中拒绝符号链接,因为它们是应用拥有的单向投影
+      if (entry.isSymbolicLink()) {
+        aiLogger.warn('[SkillService] 拒绝托管库中的符号链接:', { folderName: entry.name });
+        try {
+          await fs.promises.unlink(path.join(SKILLS_STORAGE_DIR, entry.name));
+        } catch (error) {
+          aiLogger.warn('[SkillService] 删除被拒绝的托管库符号链接失败:', {
+            folderName: entry.name,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+        continue;
+      }
+      if (!entry.isDirectory()) continue;
+
+      const folderKey = this.normalizeFolderKey(entry.name);
+      presentFolders.add(folderKey);
+
+      const dir = path.join(SKILLS_STORAGE_DIR, entry.name);
+      // info 规范化描述符大小写为 SKILL.md
+      await normalizeSkillMdCasing(dir);
+      const read = await this.readSkillMdState(dir);
+      if (read.status === 'found') {
+        onDisk.set(entry.name, crypto.createHash('sha256').update(read.content).digest('hex'));
+      } else if (read.status === 'error') {
+        aiLogger.warn('[SkillService] 对账时技能描述符不可读;保留现有目录行:', {
+          folderName: entry.name,
+        });
+      }
+    }
+
+    // info 处理磁盘上存在的技能
+    for (const [folderName, contentHash] of onDisk) {
+      const folderKey = this.normalizeFolderKey(folderName);
+      const existing = dbByFolder.get(folderKey);
+
+      if (existing?.source === 'builtin') {
+        // info 内置技能由 bundled source 拥有,在对账前同步。绝不采纳带外写入作为新的受信内置元数据
+        continue;
+      }
+      if (existing && existing.contentHash === contentHash) continue;
+
+      // info 解析 SKILL.md 元数据
+      let metadata: ReturnType<typeof parseSkillMdFile>;
+      try {
+        metadata = parseSkillMdFile(path.join(SKILLS_STORAGE_DIR, folderName, 'SKILL.md'));
+      } catch (error) {
+        aiLogger.warn('[SkillService] 对账时解析库技能失败;跳过', {
+          folderName,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        continue;
+      }
+      if (!metadata) continue;
+
+      if (existing) {
+        // info 更新现有记录
+        await SkillStore.update(existing.id, {
+          name: metadata.name,
+          description: metadata.description,
+          author: metadata.author,
+          tags: metadata.tags,
+          contentHash,
+        });
+      } else {
+        // info 插入新记录
+        const skill: InstalledSkill = {
+          id: folderName,
+          name: metadata.name,
+          description: metadata.description,
+          folderName,
+          source: 'local',
+          sourceUrl: null,
+          namespace: null,
+          author: metadata.author || null,
+          tags: metadata.tags,
+          contentHash,
+          isEnabled: false,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        await SkillStore.insert(skill);
+        aiLogger.info('[SkillService] 采纳库技能到目录:', { folderName });
+      }
+    }
+
+    // info 清理文件已消失的非内置技能
+    for (const skill of dbSkills) {
+      if (skill.source === 'builtin') continue;
+      // info 仅当整个文件夹从磁盘消失时才清理。文件夹存在但描述符暂时缺失/不可读(原子保存、EACCES)时保留行
+      if (presentFolders.has(this.normalizeFolderKey(skill.folderName))) continue;
+      // info Agent 文件工具在变更锁外写入。在删除前立即重新检查规范路径,
+      // info 以便在初始 readdir 快照后重新创建的文件夹保留其行和所有 agent_skill 启用状态
+      try {
+        await fs.promises.lstat(getSkillPath(skill.folderName));
+        continue;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          aiLogger.warn('[SkillService] 验证缺失技能文件夹失败;保留目录行', {
+            folderName: skill.folderName,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          continue;
+        }
+      }
+      await SkillStore.deleteBySkillId(skill.id);
+      await unlinkMirror(skill.folderName);
+      aiLogger.info('[SkillService] 清理了库文件夹被移除的技能:', { folderName: skill.folderName });
+    }
+  }
+
+  /**
+   * Phase 2: 修复应用拥有的 SDK 配置目录镜像,并删除 DB 行已消失的条目。
+   * POSIX authored skills 使用符号链接;Windows skills 和内置技能使用副本。
+   */
+  private async reconcileDbToMirror(): Promise<void> {
+    const all = await SkillStore.getAll();
+
+    // info 确保所有 DB 技能都已镜像
+    for (const skill of all) {
+      await linkMirror(skill.folderName);
+    }
+  }
+
+  /**
+   * Phase 3: 清理镜像目录中 DB 行已消失的孤儿条目。
+   */
+  private async cleanupOrphanMirrors(): Promise<void> {
+    const all = await SkillStore.getAll();
+    const known = new Set(all.map((s) => this.normalizeFolderKey(s.folderName)));
+
+    let entries: fs.Dirent[];
+    try {
+      entries = await fs.promises.readdir(SKILLS_MIRROR_DIR, { withFileTypes: true });
+    } catch {
+      // info 镜像目录不存在,无需清理
+      return;
+    }
+
+    for (const entry of entries) {
+      // info 只处理目录和符号链接,跳过普通文件
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      const folderName = entry.name;
+      if (known.has(this.normalizeFolderKey(folderName))) continue;
+
+      // info 这是应用拥有的一次性投影。未知条目要么是过时的符号链接/副本,要么是带外写入
+      await unlinkMirror(folderName);
+    }
+  }
+
+  /**
+   * 读取技能描述符,返回三态结果,防止将临时读取失败误判为删除:
+   * found(内容), missing(完全无 SKILL.md), error(描述符存在但读取失败)
+   */
+  private async readSkillMdState(
+    dir: string,
+  ): Promise<{ status: 'found'; content: string } | { status: 'missing' } | { status: 'error' }> {
+    let sawError = false;
+    for (const variant of ['SKILL.md', 'skill.md']) {
+      try {
+        return { status: 'found', content: await fs.promises.readFile(path.join(dir, variant), 'utf-8') };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') sawError = true;
+      }
+    }
+    return sawError ? { status: 'error' } : { status: 'missing' };
+  }
+
+  // info 规范化文件夹名称为小写形式,用于不区分大小写的比较
+  private normalizeFolderKey(folderName: string): string {
+    return folderName.toLowerCase();
   }
 }
 
@@ -892,6 +1444,56 @@ function hasSkillMd(dir: string): boolean {
     if (fs.existsSync(path.join(dir, name))) return true;
   }
   return false;
+}
+
+// info 规范化技能描述符文件名为 SKILL.md(大写)
+// info 扫描器和解析器接受小写 skill.md,但镜像和 SDK 加载 SKILL.md
+// info 因此需要在安装/对账时将小写描述符重命名为标准大写形式
+// info 基准参照: cherry-studio SkillService.normalizeSkillMdCasing
+export async function normalizeSkillMdCasing(dir: string): Promise<void> {
+  // info 检查 SKILL.md 是否已存在
+  try {
+    await fs.promises.access(path.join(dir, 'SKILL.md'));
+    return; // info 已存在,无需操作
+  } catch (err) {
+    // info 目录不存在时静默返回
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      // info 可能是 SKILL.md 不存在,也可能是目录本身不存在
+      // info 继续检查目录是否存在
+      try {
+        await fs.promises.access(dir);
+      } catch {
+        // info 目录本身不存在,静默返回
+        return;
+      }
+    }
+    // info SKILL.md 不存在,继续检查小写变体
+  }
+
+  // info 按优先级检查小写变体: skill.md → Skill.md
+  for (const variant of ['skill.md', 'Skill.md']) {
+    try {
+      await fs.promises.access(path.join(dir, variant));
+      // info 找到小写变体,执行重命名
+      try {
+        await fs.promises.rename(
+          path.join(dir, variant),
+          path.join(dir, 'SKILL.md'),
+        );
+        aiLogger.info('[SkillService] 规范化技能描述符:', { dir, from: variant });
+      } catch (renameErr) {
+        aiLogger.warn('[SkillService] 规范化技能描述符失败:', {
+          dir,
+          from: variant,
+          error: renameErr instanceof Error ? renameErr.message : String(renameErr),
+        });
+      }
+      return;
+    } catch {
+      // info 该变体不存在,继续检查下一个
+    }
+  }
+  // info 无任何变体存在,静默返回
 }
 
 // info 全局单例

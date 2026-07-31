@@ -102,16 +102,24 @@ async function* wrapEdgeChatWithSession(
 ): AsyncIterable<EdgeChatSseEvent> {
   const conversationId = params.conversationId ?? 'default';
 
-  // info 写入用户消息（纯文本，供历史拼接与命名素材使用）
-  await agent.appendMessage(conversationId, { role: 'user', content: params.message });
+  // info 当 parentAnchorId 存在时（regenerate/resend 场景），跳过创建用户消息
+  // info 前端已通过 createSibling API 创建了用户消息分支，后端只需将 assistant 关联到该消息
+  const hasParentAnchor = !!params.parentAnchorId;
+
+  if (!hasParentAnchor) {
+    // info 写入用户消息（纯文本，供历史拼接与命名素材使用）
+    await agent.appendMessage(conversationId, { role: 'user', content: params.message });
+  }
 
   // info 流开始前创建空 assistant 记录（status=pending），确保无论流如何结束 DB 中都有占位
+  // info 当 parentAnchorId 存在时，将 assistant 消息的 parentId 设为 parentAnchorId
   let assistantMessageId: string | undefined;
   try {
     assistantMessageId = await agent.appendMessage(
       conversationId,
       { role: 'assistant', content: '' },
       'pending',
+      hasParentAnchor ? { parentId: params.parentAnchorId } : undefined,
     );
   } catch {
     // info 创建失败不影响流式输出

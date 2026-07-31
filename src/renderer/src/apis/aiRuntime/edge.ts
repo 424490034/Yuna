@@ -18,6 +18,12 @@ import type {
   EdgeSessionRequest,
   EdgeSessionResponse,
 } from '../../../../main/utils/nodeServer/server/edge/ai/sessions';
+import type {
+  EdgeCreateSiblingRequest,
+  EdgeCreateSiblingResponse,
+  EdgeSetActiveBranchRequest,
+  EdgeSetActiveBranchResponse,
+} from '../../../../main/utils/nodeServer/server/edge/ai/messages';
 import { useCallback } from 'react';
 import type { AiChatSseEvent } from '../../components/ai/shared/hooks/useAiChat';
 
@@ -277,4 +283,50 @@ export const useEdgeAIRenameSession = () => {
   );
 
   return { data, renameSession };
+};
+
+// info Edge AI 创建兄弟分支消息（regenerate / resend 时使用）
+export const useEdgeAIMessagesCreateSibling = () => {
+  const [data, fetch] = useRequest<
+    { data: EdgeCreateSiblingResponse },
+    EdgeCreateSiblingRequest
+  >(
+    {
+      url: NodeIPCServerUrl.EdgeAIMessagesCreateSibling,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+  const createSibling = useCallback(
+    async (params: EdgeCreateSiblingRequest) => {
+      return fetch({ data: params });
+    },
+    [fetch],
+  );
+
+  return { data, createSibling };
+};
+
+// info Edge AI 设置活跃分支（切换分支时使用）
+export const useEdgeAIMessagesSetActiveBranch = () => {
+  const [data, fetch] = useRequest<
+    { data: EdgeSetActiveBranchResponse },
+    EdgeSetActiveBranchRequest
+  >(
+    {
+      url: NodeIPCServerUrl.EdgeAIMessagesSetActiveBranch,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+  const setActiveBranch = useCallback(
+    async (params: EdgeSetActiveBranchRequest) => {
+      return fetch({ data: params });
+    },
+    [fetch],
+  );
+
+  return { data, setActiveBranch };
 };

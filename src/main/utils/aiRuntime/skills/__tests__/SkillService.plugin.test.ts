@@ -73,6 +73,7 @@ jest.mock('../SkillInstaller', () => ({
     findSkillMd: jest.fn().mockReturnValue('/tmp/skill-dir/SKILL.md'),
     computeContentHash: jest.fn().mockResolvedValue('fakehash123'),
     gitClone: jest.fn().mockResolvedValue(undefined),
+    recoverInterruptedInstalls: jest.fn().mockResolvedValue(undefined),
   },
 }));
 

@@ -10,6 +10,7 @@ import { Prompt } from '../../Prompt';
 import { MultiSelectActionBar } from '../../MultiSelectActionBar';
 import { useChatContext } from '../../../context';
 import { useSiblings } from '../../../context/SiblingsContext';
+import { useV2Chat } from '../../../context/V2ChatContext';
 import { useStreamingText } from './useStreamingText';
 // 占位状态自动转换 hook
 import { usePlaceholderStatus } from '../XPlaceholderBlock/usePlaceholderStatus';
@@ -85,6 +86,8 @@ export const XMessageList: React.FC<XMessageListProps> = ({
   const chatCtx = useChatContext();
   // info 多模型兄弟上下文
   const { siblingsMap, activeMessageId, setActiveMessageId } = useSiblings();
+  // info V2 Chat 操作覆盖器（用于分支切换时同步后端）
+  const v2Chat = useV2Chat();
   // info 是否多选模式
   const isMultiSelect = chatCtx?.isMultiSelectMode ?? false;
   // info 已选消息 ID 集合
@@ -246,8 +249,10 @@ export const XMessageList: React.FC<XMessageListProps> = ({
   const handleSelectMessage = useCallback(
     (messageId: string) => {
       setActiveMessageId(messageId);
+      // info 同步后端分支状态（静默调用，失败不阻塞 UI）
+      v2Chat?.setActiveBranch?.(messageId);
     },
-    [setActiveMessageId],
+    [setActiveMessageId, v2Chat],
   );
 
   // info 渲染单个虚拟列表项 - 单条消息或消息组

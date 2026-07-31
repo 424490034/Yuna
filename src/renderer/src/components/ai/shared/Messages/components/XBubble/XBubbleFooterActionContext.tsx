@@ -17,6 +17,8 @@ export interface XBubbleFooterActions {
   onPause?: (message: YuanUIMessage) => void;
   /** 自定义操作（点击非内置 key 时触发） */
   onCustomAction?: (actionKey: string, message: YuanUIMessage) => void;
+  /** 新建分支（SiblingNavigator 的 + 按钮，映射到 regenerate） */
+  onNewBranch?: (messageId: string) => void;
 }
 
 // info 创建 Context（默认空对象，未提供 Provider 时各回调不做任何操作）

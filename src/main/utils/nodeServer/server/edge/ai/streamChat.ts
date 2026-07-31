@@ -43,6 +43,8 @@ export interface EdgeChatRequest {
   reasoningEffort?: string;
   // info F38 子智能体标识（非空时直接执行该子智能体）
   agentId?: string;
+  // info 分支消息父锚点 ID（regenerate/resend 时传入，新响应将以该消息为父节点创建分支）
+  parentAnchorId?: string;
 }
 
 // info Edge AI 流式对话响应
@@ -90,6 +92,7 @@ export async function handleEdgeStreamChat(
     temperature: params.temperature,
     maxTokens: params.maxTokens,
     reasoningEffort: params.reasoningEffort,
+    parentAnchorId: params.parentAnchorId,
   };
 
   // info 后台异步驱动 generator（不阻塞响应）

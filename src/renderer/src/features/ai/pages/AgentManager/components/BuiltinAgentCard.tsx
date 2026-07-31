@@ -2,6 +2,7 @@
 import React, { useCallback } from 'react';
 import styled from 'styled-components';
 import { Button, Tag } from 'antd';
+import { MessageOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import type { SubagentConfig } from '../../../../../../../main/utils/aiRuntime/agents/subagents/types';
@@ -90,6 +91,8 @@ interface BuiltinAgentCardProps {
   onEdit: (agent: SubagentConfig) => void;
   // info 查看详情回调
   onShowDetail: (agent: SubagentConfig) => void;
+  // info 聊天回调
+  onChat: (agent: SubagentConfig) => void;
 }
 
 // info 预置子智能体卡片
@@ -97,6 +100,7 @@ export const BuiltinAgentCard: React.FC<BuiltinAgentCardProps> = ({
   agent,
   onEdit,
   onShowDetail,
+  onChat,
 }) => {
   // info 点击编辑
   const handleEdit = useCallback(() => onEdit(agent), [agent, onEdit]);
@@ -104,6 +108,11 @@ export const BuiltinAgentCard: React.FC<BuiltinAgentCardProps> = ({
   const handleShowDetail = useCallback(
     () => onShowDetail(agent),
     [agent, onShowDetail],
+  );
+  // info 点击聊天
+  const handleChat = useCallback(
+    () => onChat(agent),
+    [agent, onChat],
   );
 
   return (
@@ -129,6 +138,9 @@ export const BuiltinAgentCard: React.FC<BuiltinAgentCardProps> = ({
         </Meta>
       </Info>
       <Actions>
+        <Button size="small" type="primary" icon={<MessageOutlined />} onClick={handleChat}>
+          聊天
+        </Button>
         <Button size="small" type="link" onClick={handleShowDetail}>
           详情
         </Button>

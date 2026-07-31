@@ -2,6 +2,7 @@
 // info 接收建议项列表，支持键盘导航 + 鼠标选择
 // info 由 Inputbar 通过 headless 模式桥接渲染（非 ReactRenderer 方式）
 import React, { useCallback, useEffect, useRef } from 'react';
+import type { Editor, Range } from '@tiptap/core';
 import {
   PanelContainer,
   PanelItem,
@@ -12,15 +13,25 @@ import {
   EmptyText,
 } from './QuickPanelStyles';
 
+// info SuggestionActionContext — action 命令执行上下文
+export interface SuggestionActionContext {
+  editor: Editor;
+  range: Range;
+}
+
 // info 建议面板项类型
 export interface QuickPanelItem {
   id: string;
-  kind: 'command' | 'model' | 'knowledge' | 'file' | 'reference';
+  kind: 'command' | 'model' | 'knowledge' | 'file' | 'reference' | 'action';
   label: string;
   description?: string;
   icon?: string;
   promptText: string;
+  // info 是否禁用该项
+  disabled?: boolean;
   payload?: Record<string, unknown>;
+  // info action 命令回调（kind='action' 时使用，直接执行操作而非插入 token）
+  action?: (context: SuggestionActionContext) => void;
 }
 
 // info QuickPanel Props

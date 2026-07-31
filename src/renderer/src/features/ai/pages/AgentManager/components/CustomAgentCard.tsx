@@ -2,7 +2,7 @@
 import React, { useCallback } from 'react';
 import styled from 'styled-components';
 import { Button, Popconfirm, Tag } from 'antd';
-import { EditOutlined, DeleteOutlined } from '@ant-design/icons';
+import { EditOutlined, DeleteOutlined, MessageOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import type { SubagentConfig } from '../../../../../../../main/utils/aiRuntime/agents/subagents/types';
@@ -90,6 +90,8 @@ interface CustomAgentCardProps {
   onDelete: (agentId: string) => Promise<void>;
   // info 查看详情回调
   onShowDetail: (agent: SubagentConfig) => void;
+  // info 聊天回调
+  onChat: (agent: SubagentConfig) => void;
 }
 
 // info 自定义子智能体卡片
@@ -98,6 +100,7 @@ export const CustomAgentCard: React.FC<CustomAgentCardProps> = ({
   onEdit,
   onDelete,
   onShowDetail,
+  onChat,
 }) => {
   // info 点击编辑
   const handleEdit = useCallback(() => onEdit(agent), [agent, onEdit]);
@@ -110,6 +113,11 @@ export const CustomAgentCard: React.FC<CustomAgentCardProps> = ({
   const handleShowDetail = useCallback(
     () => onShowDetail(agent),
     [agent, onShowDetail],
+  );
+  // info 点击聊天
+  const handleChat = useCallback(
+    () => onChat(agent),
+    [agent, onChat],
   );
 
   return (
@@ -140,6 +148,9 @@ export const CustomAgentCard: React.FC<CustomAgentCardProps> = ({
         </Meta>
       </Info>
       <Actions>
+        <Button size="small" type="primary" icon={<MessageOutlined />} onClick={handleChat}>
+          聊天
+        </Button>
         <Button size="small" type="link" onClick={handleShowDetail}>
           详情
         </Button>

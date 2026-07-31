@@ -44,4 +44,10 @@ export interface FeatureChatParams {
   maxSteps?: number;
   // info 运行时模式：各 Feature 定义自己的字面量类型（app/terminal: 'default' | 'plan'; edge: 'auto' | 'explore' | 'ask'）
   permissionMode?: string;
+  // info 分支消息父锚点 ID（regenerate/resend 时传入，告知后端将新响应关联到此消息为父节点）
+  parentAnchorId?: string;
+  // info 选中的知识库 ID 列表（用于知识库搜索工具限制范围）
+  knowledgeBaseIds?: number[];
+  // info 实体引用列表（@ 面板选择的对话引用）
+  references?: { id: string; promptText: string }[];
 }

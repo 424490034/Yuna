@@ -16,7 +16,7 @@ import type { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js
 import type { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import type { Progress } from '@modelcontextprotocol/sdk/types.js';
-import { createTransport } from './transport/index';
+import { createTransport, isTransportFallbackError, runTransportFallback } from './transport/index';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { mcpServerLogBuffer } from './ServerLogBuffer';
 import { aiLogger } from '../../logger';
@@ -52,6 +52,9 @@ interface ManagedServer {
   prompts: McpPrompt[];
   lastError: string | null;
   version: string | null;
+  // info 重试退避:空工具列表 5 分钟退避,失败连接 30 秒退避
+  emptyToolsRetryUntil?: number;
+  failedToolsRetryUntil?: number;
 }
 
 const RECONNECT_DELAYS = [1, 2, 4, 8, 16];
@@ -60,6 +63,10 @@ const HEALTH_CHECK_INTERVAL = 60_000;
 
 // info 有界预热超时(ms):启动时预热 MCP 工具,超时后跳过避免阻塞启动
 const PREWARM_TIMEOUT = 3000;
+
+// info 重试退避时间常量
+const EMPTY_TOOLS_RETRY_MS = 5 * 60 * 1000; // info 空工具列表 5 分钟退避
+const FAILED_TOOLS_RETRY_MS = 30 * 1000; // info 失败连接 30 秒退避
 
 // info 默认工具调用超时（60 秒）
 const DEFAULT_TOOL_TIMEOUT = 60_000;
@@ -149,12 +156,22 @@ class McpClientRuntimeClass {
   // info 统一的工具缓存写入入口
   // info 更新 managed.tools 并在内容变更时触发 onToolsCacheUpdated 事件
   // info 变更检测使用 JSON 序列化比较,顺序敏感但可接受(同一上游源顺序稳定)
+  // info 空工具列表时设置 5 分钟退避,非空工具列表时清除退避
   writeToolsCache(serverId: string, tools: McpTool[]): void {
     const managed = this.servers.get(serverId);
     if (!managed) return;
 
     const previous = managed.tools;
     managed.tools = tools;
+
+    // info 空工具列表:设置退避时间
+    if (tools.length === 0) {
+      managed.emptyToolsRetryUntil = Date.now() + EMPTY_TOOLS_RETRY_MS;
+    } else {
+      // info 非空工具列表:清除退避
+      managed.emptyToolsRetryUntil = undefined;
+      managed.failedToolsRetryUntil = undefined;
+    }
 
     // info 变更检测:内容不同时才触发事件,避免无意义的重复通知
     const previousJson = JSON.stringify(previous ?? []);
@@ -188,10 +205,22 @@ class McpClientRuntimeClass {
   // info 有界预热:连接 server 并获取工具列表
   // info 超时后跳过,避免阻塞启动;会话启动后可再次调用异步刷新
   // info 同一 server 的并发预热只执行一次(去重)
+  // info 退避期内跳过连接,避免重复失败请求
   async warmToolsCache(serverId: string, timeoutMs = PREWARM_TIMEOUT): Promise<void> {
     // info 已有缓存数据时直接返回
     const managed = this.servers.get(serverId);
     if (managed && managed.tools.length > 0) return;
+
+    // info 退避检查:空工具退避或失败退避期内跳过
+    if (managed) {
+      const now = Date.now();
+      if (managed.emptyToolsRetryUntil && now < managed.emptyToolsRetryUntil) {
+        return;
+      }
+      if (managed.failedToolsRetryUntil && now < managed.failedToolsRetryUntil) {
+        return;
+      }
+    }
 
     // info 去重:同一 server 的并发预热复用同一个 Promise
     const existing = this.warmRefreshInFlight.get(serverId);
@@ -200,6 +229,11 @@ class McpClientRuntimeClass {
     const promise = this.doWarmToolsCache(serverId, timeoutMs)
       .catch((error) => {
         aiLogger.warn(`[McpClientRuntime] 预热 ${serverId} 失败`, { error: String(error) });
+        // info 连接失败时设置失败退避
+        const managed = this.servers.get(serverId);
+        if (managed && managed.tools.length === 0) {
+          managed.failedToolsRetryUntil = Date.now() + FAILED_TOOLS_RETRY_MS;
+        }
       })
       .finally(() => {
         this.warmRefreshInFlight.delete(serverId);
@@ -223,6 +257,19 @@ class McpClientRuntimeClass {
       ]);
     } catch {
       // info 超时或连接失败,静默处理,会话启动后可再次刷新
+    }
+  }
+
+  // info 批量并发预热:对多个 server 进行并发受控的预热
+  // info 使用 batch slice + Promise.allSettled 模式,每批最多并发 concurrency 个
+  // info 失败 server 不阻塞其他 server,已缓存 server 由 warmToolsCache 自动跳过
+  // info 基准参照: cherry-studio McpCatalogService.prewarmActiveServerTools
+  async prewarmBatch(serverIds: string[], concurrency = 3, timeoutMs = PREWARM_TIMEOUT): Promise<void> {
+    for (let i = 0; i < serverIds.length; i += concurrency) {
+      const batch = serverIds.slice(i, i + concurrency);
+      await Promise.allSettled(
+        batch.map((serverId) => this.warmToolsCache(serverId, timeoutMs)),
+      );
     }
   }
 
@@ -442,7 +489,14 @@ class McpClientRuntimeClass {
       aiLogger.info(`[McpRuntime] 正在连接 ${config.name} (${config.id})...`);
       mcpServerLogBuffer.append(config.id, { timestamp: Date.now(), level: 'info', message: '正在连接...' });
 
-      const transport = await createTransport(config as unknown as McpServerConfig);
+      const transport = await runTransportFallback(
+        ['sse', 'streamableHttp'],
+        async (type) => {
+          const typedConfig = { ...config, transport: type };
+          return createTransport(typedConfig as unknown as McpServerConfig);
+        },
+        isTransportFallbackError,
+      );
 
       const client = new Client(
         { name: 'yuan-platform', version: '1.0.0' },

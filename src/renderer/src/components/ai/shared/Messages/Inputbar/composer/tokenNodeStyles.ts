@@ -9,7 +9,7 @@ export const kindColors: Record<string, { bg: string; color: string; border: str
   reference: { bg: 'hsla(217, 91%, 60%, 0.12)', color: '#3b82f6', border: 'hsla(217, 91%, 60%, 0.3)' },
 };
 
-export const TokenWrapper = styled.span<{ $kind: string }>`
+export const TokenWrapper = styled.span<{ $kind: string; $loading?: boolean }>`
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -31,6 +31,14 @@ export const TokenWrapper = styled.span<{ $kind: string }>`
     `;
   }}
 
+  /* 加载状态：脉冲动画 */
+  ${({ $loading }) =>
+    $loading &&
+    css`
+      animation: tokenPulse 1.5s ease-in-out infinite;
+      opacity: 0.7;
+    `}
+
   animation: tokenFadeIn 0.2s ease;
 
   @keyframes tokenFadeIn {
@@ -44,6 +52,15 @@ export const TokenWrapper = styled.span<{ $kind: string }>`
     }
   }
 
+  @keyframes tokenPulse {
+    0%, 100% {
+      opacity: 0.7;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+
   &:hover {
     opacity: 0.85;
   }
@@ -53,6 +70,16 @@ export const TokenWrapper = styled.span<{ $kind: string }>`
     outline: 2px solid var(--primary, #1677ff);
     outline-offset: 1px;
   }
+`;
+
+// info Token 图标容器
+export const TokenIcon = styled.span`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1;
+  flex-shrink: 0;
 `;
 
 export const RemoveButton = styled.span`

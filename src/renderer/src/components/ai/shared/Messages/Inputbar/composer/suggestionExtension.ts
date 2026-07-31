@@ -127,12 +127,19 @@ export function createComposerSuggestionExtension(
 }
 
 // info 处理建议项选择：替换触发文本 + 查询为 ComposerTokenNode
+// info action 命令直接执行回调，不插入 token
 function handleSuggestionCommand(
   editor: Editor,
   range: Range,
   props: QuickPanelItem,
 ): void {
-  const { kind, label, promptText, id } = props;
+  // info action 命令：直接执行回调，不插入 token
+  if (props.kind === 'action' && props.action) {
+    props.action({ editor, range });
+    return;
+  }
+
+  const { kind, label, promptText, id, icon, payload } = props;
   editor
     .chain()
     .focus()
@@ -144,7 +151,9 @@ function handleSuggestionCommand(
           id: id || `${kind}-${Date.now()}`,
           kind,
           label,
+          icon: icon || undefined,
           promptText: promptText || label,
+          payload: payload || undefined,
         },
       },
       { type: 'text', text: ' ' },
@@ -152,11 +161,39 @@ function handleSuggestionCommand(
     .run();
 }
 
+// info 处理实体引用（@）选择：删除触发范围，插入引用 token 并异步加载 transcript
+// info 与 cherry-studio 对齐：先删除触发字符范围，再委托 insertEntityReference 处理
+function handleEntityReferenceCommand(
+  editor: Editor,
+  range: Range,
+  props: QuickPanelItem,
+  featureType: string,
+): void {
+  // info 禁用的空状态项不执行操作
+  if (props.disabled) return;
+
+  const payload = props.payload as { conversationId?: string; title?: string } | undefined;
+  const sessionId = payload?.conversationId;
+  const title = payload?.title || props.label;
+
+  if (!sessionId || typeof sessionId !== 'string') return;
+
+  // info 先删除触发字符范围（@ 及查询文本），再插入引用 token
+  editor.chain().focus().deleteRange(range).run();
+
+  // info 动态导入避免循环依赖
+  void import('./quickPanel/entityReferenceSource').then(({ insertEntityReference }) => {
+    insertEntityReference(editor, sessionId, typeof title === 'string' ? title : '', featureType);
+  });
+}
+
 // info 创建默认的三个建议源（返回工厂函数，接受 onActiveChange 回调注入）
 export function createDefaultSuggestionSources(
   onActiveChange?: (source: ComposerSuggestionSource) => (options: SuggestionActiveChangeOptions) => void,
   onExit?: (source: ComposerSuggestionSource) => (options: SuggestionActiveChangeOptions) => void,
   onKeyDown?: (source: ComposerSuggestionSource) => (props: SuggestionKeyDownProps) => boolean,
+  commandCallbacks?: import('./quickPanel/commandItems').CommandActionCallbacks,
+  featureType?: string,
 ): ComposerSuggestionSource[] {
   const sources: ComposerSuggestionSource[] = [
     {
@@ -165,7 +202,7 @@ export function createDefaultSuggestionSources(
       allowedPrefixes: [' ', '\n'],
       items: async (query: string) => {
         const { getCommandItems } = await import('./quickPanel/commandItems');
-        return getCommandItems(query);
+        return getCommandItems(query, commandCallbacks);
       },
       command: handleSuggestionCommand,
     },
@@ -174,17 +211,21 @@ export function createDefaultSuggestionSources(
       char: '@',
       allowedPrefixes: [' ', '\n'],
       items: async (query: string) => {
-        const { getModelItems } = await import('./quickPanel/modelItems');
-        return getModelItems(query);
+        // info @ 面板：实体引用（对话引用）
+        const { getEntityReferenceItems } = await import('./quickPanel/entityReferenceSource');
+        return getEntityReferenceItems(query, featureType ?? 'edge');
       },
-      command: handleSuggestionCommand,
+      command: (editor: Editor, range: Range, props: QuickPanelItem) => {
+        handleEntityReferenceCommand(editor, range, props, featureType ?? 'edge');
+      },
     },
     {
       pluginKey: 'composer-hash-suggestion',
       char: '#',
       allowedPrefixes: [' ', '\n'],
       items: async (query: string) => {
-        const { getKnowledgeItems } = await import('./quickPanel/knowledgeItems');
+        // info # 面板：知识库选择
+        const { getKnowledgeItems } = await import('./quickPanel/knowledgeBaseSource');
         return getKnowledgeItems(query);
       },
       command: handleSuggestionCommand,

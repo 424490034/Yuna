@@ -109,10 +109,18 @@ export class SkillInstaller {
     } catch {
       // info 回退：无分支指定
     }
-    execSync(
-      `${gitCmd} clone --depth 1 -- "${repoUrl}" "${destDir}"`,
-      { stdio: 'pipe', timeout: 120_000 },
-    );
+    try {
+      execSync(
+        `${gitCmd} clone --depth 1 -- "${repoUrl}" "${destDir}"`,
+        { stdio: 'pipe', timeout: 120_000 },
+      );
+    } catch {
+      // info 回退到 master 分支
+      execSync(
+        `${gitCmd} clone --depth 1 --branch master -- "${repoUrl}" "${destDir}"`,
+        { stdio: 'pipe', timeout: 120_000 },
+      );
+    }
   }
 
   // info 递归拷贝目录
@@ -169,6 +177,54 @@ export class SkillInstaller {
       return match?.[1] ?? null;
     } catch {
       return null;
+    }
+  }
+
+  // info 恢复中断的安装(启动时调用)
+  // info 扫描 .bak 备份目录重命名为原名,清理 .cleanup 标记目录
+  async recoverInterruptedInstalls(storageRoot: string): Promise<void> {
+    let entries: fs.Dirent[];
+    try {
+      entries = await fs.promises.readdir(storageRoot, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      aiLogger.error('[SkillInstaller] 恢复中断安装失败: 无法读取存储目录', error);
+      return;
+    }
+
+    for (const entry of entries) {
+      const entryPath = path.join(storageRoot, entry.name);
+
+      // info 处理 .bak 备份目录:重命名为原名
+      if (entry.isDirectory() && entry.name.endsWith('.bak')) {
+        const originalName = entry.name.slice(0, -4);
+        const originalPath = path.join(storageRoot, originalName);
+
+        try {
+          if (fs.existsSync(originalPath)) {
+            // info 原目录已存在,清理 .bak(已有更新版本)
+            await this.safeRemove(entryPath);
+            aiLogger.info(`[SkillInstaller] 原目录已存在,清理备份: ${entry.name}`);
+            continue;
+          }
+
+          fs.renameSync(entryPath, originalPath);
+          aiLogger.info(`[SkillInstaller] 已恢复备份: ${originalName}`);
+        } catch (error) {
+          aiLogger.error(`[SkillInstaller] 恢复备份失败: ${entry.name}`, error);
+        }
+        continue;
+      }
+
+      // info 处理 .cleanup 标记目录:直接删除
+      if (entry.isDirectory() && entry.name.endsWith('.cleanup')) {
+        try {
+          await this.safeRemove(entryPath);
+          aiLogger.info(`[SkillInstaller] 已清理残留: ${entry.name}`);
+        } catch (error) {
+          aiLogger.error(`[SkillInstaller] 清理残留失败: ${entry.name}`, error);
+        }
+      }
     }
   }
 }

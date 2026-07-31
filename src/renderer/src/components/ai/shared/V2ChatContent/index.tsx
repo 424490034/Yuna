@@ -402,7 +402,7 @@ function V2ChatContentInner({
     [isStreaming, topic],
   );
 
-  // info 构建 V2 Chat 操作覆盖器（regenerate / resend / delete / pause / refresh）
+  // info 构建 V2 Chat 操作覆盖器（regenerate / resend / delete / pause / refresh / setActiveBranch）
   const { overrides } = useV2ChatOverrides({
     uiMessages: displayMessages,
     onSendMessage,
@@ -410,6 +410,7 @@ function V2ChatContentInner({
     refresh,
     topicMessagesCache,
     localDeleteMessage: onDeleteMessage,
+    topicId: topic,
   });
 
   // info 构建 XBubbleFooterActions — 将 V2ChatOverrides 映射为 XBubbleFooter 操作回调
@@ -437,6 +438,10 @@ function V2ChatContentInner({
       onPause: () => {
         overrides.pause();
       },
+      // info 新建分支 — SiblingNavigator 的 + 按钮，映射到 V2ChatOverrides.regenerate
+      onNewBranch: (messageId: string) => {
+        overrides.regenerate(messageId);
+      },
     }),
     [overrides],
   );
@@ -446,14 +451,37 @@ function V2ChatContentInner({
     async (payload: SendMessagePayload) => {
       const {
         text,
+        tokens,
         files,
         webSearch,
         thinking,
-        knowledgeBaseIds,
+        knowledgeBaseIds: toolbarKbIds,
         permissionMode,
         planModelId,
         smallModelId,
       } = payload;
+
+      // info 从 tokens 中提取 knowledge 和 reference 信息
+      const tokenKbIds: number[] = [];
+      const references: { id: string; promptText: string }[] = [];
+      if (tokens && tokens.length > 0) {
+        for (const token of tokens) {
+          if (token.kind === 'knowledge' && token.payload?.knowledgeBaseId) {
+            tokenKbIds.push(token.payload.knowledgeBaseId as number);
+          }
+          if (token.kind === 'reference' && token.payload?.conversationId) {
+            references.push({
+              id: token.payload.conversationId as string,
+              promptText: token.promptText || token.label,
+            });
+          }
+        }
+      }
+
+      // info 合并工具栏知识库 ID 和 token 知识库 ID（去重）
+      const mergedKbIds = [
+        ...new Set([...(toolbarKbIds || []), ...tokenKbIds]),
+      ];
 
       // info 乐观追加用户消息到 SWR 缓存
       const optimisticId = `opt-${Date.now()}`;
@@ -493,14 +521,16 @@ function V2ChatContentInner({
       };
       await addOptimisticMessage(optimisticMsg);
 
-      // info F29: capabilityBody 透传（webSearch / thinking / files / knowledgeBaseIds / permissionMode / planModelId / smallModelId）
+      // info F29: capabilityBody 透传（webSearch / thinking / files / knowledgeBaseIds / references / permissionMode / planModelId / smallModelId）
       // info 始终传递 selectedModelId，确保后端正确解析模型和对应 Provider
       const capabilities: Record<string, unknown> = {};
       if (webSearch) capabilities.webSearch = true;
       if (thinking) capabilities.thinking = true;
       if (files && files.length > 0) capabilities.files = files;
-      if (knowledgeBaseIds && knowledgeBaseIds.length > 0)
-        capabilities.knowledgeBaseIds = knowledgeBaseIds;
+      if (mergedKbIds.length > 0)
+        capabilities.knowledgeBaseIds = mergedKbIds;
+      if (references.length > 0)
+        capabilities.references = references;
       if (permissionMode) capabilities.permissionMode = permissionMode;
       if (planModelId) capabilities.planModelId = planModelId;
       if (smallModelId) capabilities.smallModelId = smallModelId;

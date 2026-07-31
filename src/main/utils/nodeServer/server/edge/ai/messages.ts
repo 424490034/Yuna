@@ -131,7 +131,7 @@ export interface EdgeCreateSiblingResponse {
     topicId: string;
     parentId?: string;
     siblingsGroupId?: string;
-    role: string;
+    role: 'user' | 'assistant' | 'system' | 'tool';
     content: string;
     status: string;
     createdAt: number;
@@ -141,7 +141,7 @@ export interface EdgeCreateSiblingResponse {
     topicId: string;
     parentId?: string;
     siblingsGroupId?: string;
-    role: string;
+    role: 'user' | 'assistant' | 'system' | 'tool';
     content: string;
     status: string;
     createdAt: number;

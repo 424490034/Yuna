@@ -54,6 +54,7 @@ describe('CustomAgentCard', () => {
         onEdit={jest.fn()}
         onDelete={jest.fn()}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 
@@ -69,6 +70,7 @@ describe('CustomAgentCard', () => {
         onEdit={jest.fn()}
         onDelete={jest.fn()}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 
@@ -83,6 +85,7 @@ describe('CustomAgentCard', () => {
         onEdit={jest.fn()}
         onDelete={jest.fn()}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 
@@ -96,6 +99,7 @@ describe('CustomAgentCard', () => {
         onEdit={jest.fn()}
         onDelete={jest.fn()}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 
@@ -109,6 +113,7 @@ describe('CustomAgentCard', () => {
         onEdit={jest.fn()}
         onDelete={jest.fn()}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 
@@ -122,6 +127,7 @@ describe('CustomAgentCard', () => {
         onEdit={jest.fn()}
         onDelete={jest.fn()}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 
@@ -135,6 +141,7 @@ describe('CustomAgentCard', () => {
         onEdit={jest.fn()}
         onDelete={jest.fn()}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 
@@ -148,6 +155,7 @@ describe('CustomAgentCard', () => {
         onEdit={jest.fn()}
         onDelete={jest.fn()}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 
@@ -162,6 +170,7 @@ describe('CustomAgentCard', () => {
         onEdit={jest.fn()}
         onDelete={jest.fn()}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 
@@ -176,6 +185,7 @@ describe('CustomAgentCard', () => {
         onEdit={onEdit}
         onDelete={jest.fn()}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 
@@ -192,6 +202,7 @@ describe('CustomAgentCard', () => {
         onEdit={jest.fn()}
         onDelete={onDelete}
         onShowDetail={jest.fn()}
+        onChat={jest.fn()}
       />,
     );
 
