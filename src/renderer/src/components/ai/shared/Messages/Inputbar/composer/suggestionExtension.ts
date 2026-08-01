@@ -98,7 +98,7 @@ function createSuggestionRender(source: ComposerSuggestionSource) {
 
 // info 创建多源建议面板扩展（每个触发字符一个独立的 Suggestion 插件实例）
 export function createComposerSuggestionExtension(
-  sources: ComposerSuggestionSource[],
+  sources: readonly ComposerSuggestionSource[],
 ) {
   return Extension.create({
     name: 'composerSuggestion',

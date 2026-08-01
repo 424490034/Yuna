@@ -6,6 +6,41 @@ import type { ComposerTokenAttrs } from './types';
 import { TokenWrapper, RemoveButton, TokenIcon } from './tokenNodeStyles';
 import { fetchTranscript, type TranscriptResult } from './quickPanel/fetchTranscript';
 
+// info Composer Token 节点名称常量
+export const COMPOSER_TOKEN_NODE_NAME = 'composerToken';
+
+// info 提示变量编辑事件名称
+export const COMPOSER_PROMPT_VARIABLE_EDIT_EVENT = 'composer-prompt-variable-edit';
+
+// info 提示变量编辑事件详情
+export interface ComposerPromptVariableEditEventDetail {
+  tokenId: string;
+  position?: number;
+}
+
+// info 请求编辑器中的提示变量进入编辑模式
+export function requestComposerPromptVariableEdit(
+  editorDom: HTMLElement | null | undefined,
+  tokenId: string,
+  position?: number,
+): void {
+  if (!editorDom) return;
+
+  const view = editorDom.ownerDocument.defaultView ?? window;
+  const requestFrame = view.requestAnimationFrame.bind(view);
+  const dispatchEditRequest = () => {
+    editorDom.dispatchEvent(
+      new CustomEvent(COMPOSER_PROMPT_VARIABLE_EDIT_EVENT, {
+        detail: { tokenId, position },
+      }),
+    );
+  };
+  requestFrame(() => {
+    dispatchEditRequest();
+    requestFrame(dispatchEditRequest);
+  });
+}
+
 // info 删除指定范围的 token 节点
 function deleteComposerTokenRange(editor: Editor, from: number, to: number): boolean {
   editor.view.dispatch(editor.state.tr.delete(from, to).scrollIntoView());
@@ -167,7 +202,7 @@ const TokenNodeViewComponent: React.FC<NodeViewProps> = ({
  * 用于在编辑器中内联显示 Token（文件、模型、知识库、命令、引用）
  */
 export const ComposerTokenNode = Node.create({
-  name: 'composerToken',
+  name: COMPOSER_TOKEN_NODE_NAME,
   group: 'inline',
   inline: true,
   atom: true,

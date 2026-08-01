@@ -21,6 +21,7 @@ import {
 } from './promptBuilder';
 import type { McpServerConfig } from '../../mcp/types';
 import { createApiKeyRotator, type ApiKeyRotator } from './apiKeyRotation';
+import { resolveAnthropicCacheSettings } from '../../../../../shared/ai/anthropicCache';
 
 const logger = aiLogger;
 
@@ -299,6 +300,8 @@ export interface RouteFacts {
 export interface SessionSettingsParams {
   // info 当前工作目录（Agent 的工作目录）
   cwd: string;
+  // info Agent ID（可选，用于 agent-memory MCP Server 注入）
+  agentId?: string;
   // info 模型路由信息
   routeFacts: RouteFacts;
   // info MCP 配置列表（用于构建 SDK 内联 MCP 服务器）
@@ -1666,6 +1669,17 @@ export async function buildClaudeCodeSessionSettings(
     env.ANTHROPIC_DEFAULT_HAIKU_MODEL = params.smallModel ?? resolvedModel;
   }
 
+  // info Anthropic 缓存控制设置（来自 shared/ai/anthropicCache）
+  // info 从 provider 设置中解析缓存配置，供 Claude Agent SDK 内部使用
+  // info 当前通过环境变量传递给 SDK，后续可扩展为直接注入 SDK options
+  const cacheSettings = resolveAnthropicCacheSettings({ settings: {} });
+  if (cacheSettings.enabled) {
+    env.ANTHROPIC_CACHE_ENABLED = 'true';
+    env.ANTHROPIC_CACHE_TOKEN_THRESHOLD = String(cacheSettings.tokenThreshold);
+    env.ANTHROPIC_CACHE_SYSTEM_MESSAGE = cacheSettings.cacheSystemMessage ? 'true' : 'false';
+    env.ANTHROPIC_CACHE_LAST_N_MESSAGES = String(cacheSettings.cacheLastNMessages);
+  }
+
   // info 应用受限环境变量黑名单安全默认值
   // info 遍历 BLOCKED_ENV_KEYS，强制覆盖为安全默认值，禁止外部注入
   for (const blockedKey of BLOCKED_ENV_KEYS) {
@@ -1684,7 +1698,28 @@ export async function buildClaudeCodeSessionSettings(
   }
 
   // info 构建 MCP 服务器
-  const mcpServers = await buildMcpServers(mcpConfigs);
+  let mcpServers = await buildMcpServers(mcpConfigs);
+
+  // info 注入 Agent 记忆 MCP Server（per-agent, 与全局 builtin 不同）
+  // info 对标 cherry-studio AgentMemoryServer，随 agent 会话生命周期管理
+  if (params.agentId) {
+    const { createAgentMemoryServer } =
+      await import('../../mcp/builtins/agentMemory/index');
+    const { getAgentsDataRoot } =
+      await import('../../agents/agentDataDirectory');
+    const agentsDataRoot = getAgentsDataRoot();
+    const agentMemoryMcp = createAgentMemoryServer(
+      params.agentId,
+      agentsDataRoot,
+    );
+    const mcpServersMap = (mcpServers ?? {}) as Record<string, unknown>;
+    mcpServersMap['agent-memory'] = {
+      type: 'sdk',
+      name: 'agent-memory',
+      instance: agentMemoryMcp,
+    };
+    mcpServers = mcpServersMap;
+  }
 
   // info 构建插件配置（workspace 发现的插件 + 私有 skill 插件目录）
   // info 外部 CLI 提供者或内置角色需注入私有 skill 插件目录

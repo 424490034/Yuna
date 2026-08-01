@@ -60,10 +60,7 @@ export interface IBrowserController {
   closeTab(privateMode: boolean, tabId: string): Promise<void>;
 
   // info 重置浏览器状态(关闭所有窗口/指定窗口/指定标签)
-  reset(options?: {
-    privateMode?: boolean;
-    tabId?: string;
-  }): Promise<void>;
+  reset(privateMode?: boolean, tabId?: string): Promise<void>;
 
   // info 抓取页面内容(与 open+format 等价的独立方法)
   fetch(

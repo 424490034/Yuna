@@ -1,52 +1,22 @@
 // info 编码 CLI 配置前端 API hooks
 import { useRequest } from '../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../consts/request';
+import type {
+  CliToolConfig,
+  CodeCliStoreConfig,
+  TerminalInfo,
+  LaunchToolInput,
+  ResolvedProviderConfig,
+} from '../../../../shared/types/codeCli';
 
-/** 编码 CLI 工具配置 */
-export interface CliToolConfig {
-  id: string;
-  name: string;
-  description: string;
-  status: 'installed' | 'not-installed' | 'updating';
-  version?: string;
-  provider: string;
-  providerId?: string;
-  modelId?: string;
-  enabled: boolean;
-  path?: string;
-  parameters?: string;
-}
-
-/** 编码 CLI 全局配置 */
-export interface CodeCliStoreConfig {
-  tools: CliToolConfig[];
-  globalProvider: string;
-}
-
-/** 终端信息 */
-export interface TerminalInfo {
-  id: string;
-  name: string;
-}
-
-/** 启动工具参数 */
-export interface LaunchToolInput {
-  toolId: string;
-  executable: string;
-  directory: string;
-  terminal: string;
-  parameters?: string;
-  providerId?: string;
-  modelId?: string;
-}
-
-/** 解析后的 Provider 配置 */
-export interface ResolvedProviderConfig {
-  apiKey: string | null;
-  baseUrl: string | null;
-  model: string | null;
-  providerName: string;
-}
+// info 重新导出共享类型，保持向后兼容
+export type {
+  CliToolConfig,
+  CodeCliStoreConfig,
+  TerminalInfo,
+  LaunchToolInput,
+  ResolvedProviderConfig,
+};
 
 /** 获取编码 CLI 配置 */
 export const useCodeCliConfig = () =>

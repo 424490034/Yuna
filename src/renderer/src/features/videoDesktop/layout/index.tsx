@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { useDesktopMenuConfigContext } from '../providers/useMenuConfig';
 import { Content } from './Content';
 import styled from 'styled-components';
@@ -47,6 +47,11 @@ export const Body = () => {
       stream: true,
       ...(files?.length ? { files } : {}),
       ...(capabilities?.permissionMode ? { permissionMode: capabilities.permissionMode as 'default' | 'plan' } : {}),
+      // info 分支消息父锚点 ID（regenerate/resend 时使用）
+      ...(capabilities?.parentAnchorId ? { parentAnchorId: capabilities.parentAnchorId as string } : {}),
+      // info 透传知识库 ID 列表和实体引用
+      ...(capabilities?.knowledgeBaseIds ? { knowledgeBaseIds: capabilities.knowledgeBaseIds as number[] } : {}),
+      ...(capabilities?.references ? { references: capabilities.references as { id: string; promptText: string }[] } : {}),
     }),
     [],
   );

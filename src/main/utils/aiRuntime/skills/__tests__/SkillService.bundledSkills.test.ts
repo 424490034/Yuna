@@ -52,6 +52,7 @@ jest.mock('../SkillInstaller', () => {
       uninstall: jest.fn().mockResolvedValue(undefined),
       findSkillMd: jest.fn(),
       computeContentHash: jest.fn().mockResolvedValue('fakehash123'),
+      computeDirectoryHash: jest.fn().mockResolvedValue('fakedirhash456'),
     },
   };
 });
@@ -170,7 +171,7 @@ describe('SkillService - syncBundledSkills', () => {
       expect(markerA).not.toBeNull();
       expect(markerA!.slug).toBe('skill-a');
       expect(markerA!.source).toBe('openclaw-inherited');
-      expect(markerA!.contentHash).toBe('fakehash123');
+      expect(markerA!.contentHash).toBe('fakedirhash456');
 
       const markerB = readMarker(skillBDir);
       expect(markerB).not.toBeNull();
@@ -198,13 +199,18 @@ describe('SkillService - syncBundledSkills', () => {
       // info 准备
       createFakeSkill(openclawPkgDir, 'skill-a', '# Skill A');
 
+      // info 预创建目标目录和版本标记文件（模拟已安装状态）
+      const targetDir = path.join(AI_RUNTIME_SKILLS_PATH, 'skill-a');
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.writeFileSync(path.join(targetDir, '.version'), '0.0.0-test', 'utf-8');
+
       // info 让 getByFolderName 返回已有记录（hash 相同）
       (SkillStore.getByFolderName as jest.Mock).mockResolvedValue({
         id: 'skill-a',
         folderName: 'skill-a',
         name: 'test-skill',
         source: 'openclaw-inherited',
-        contentHash: 'fakehash123', // 与 mock computeContentHash 一致
+        contentHash: 'fakedirhash456', // 与 mock computeDirectoryHash 一致
       });
 
       // info 执行
@@ -235,7 +241,7 @@ describe('SkillService - syncBundledSkills', () => {
       expect(SkillStore.update).toHaveBeenCalledWith('skill-a', {
         name: 'test-skill',
         description: '测试技能',
-        contentHash: 'fakehash123',
+        contentHash: 'fakedirhash456',
         author: 'tester',
         tags: ['test'],
       });

@@ -34,8 +34,10 @@ export function createComposerDocumentContent(
           id: token.id,
           kind: token.kind,
           label: token.label,
-          promptText: token.promptText,
-          payload: token.payload,
+          promptText: token.promptText ?? '',
+          ...(token.icon && { icon: token.icon }),
+          ...(token.description && { description: token.description }),
+          ...(token.payload != null && { payload: token.payload }),
         } as ComposerTokenAttrs,
       });
       cursor = token.textOffset;

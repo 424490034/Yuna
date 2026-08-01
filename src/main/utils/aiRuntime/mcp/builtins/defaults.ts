@@ -13,6 +13,12 @@ import { createPythonServer } from './python/index';
 import { createBraveSearchServer } from './braveSearch/index';
 import { createDifyKnowledgeServer } from './difyKnowledge/index';
 import { createDiDiMcpServer } from './didiMcp/index';
+import { createBrowserServer } from './browser/index';
+import { BrowserController } from './browser/controller';
+import { createWorkspaceMemoryServer } from './workspaceMemory/index';
+import { createCherryBuiltinToolsServer } from './builtinTools/index';
+import { createCherryAutonomyToolsServer } from './autonomyTools/index';
+import { createCherryCliToolsServer } from './cliTools/index';
 
 import { getBuiltinMcpSettings } from './builtinSettings';
 
@@ -150,6 +156,60 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
       const key = settings.didiMcp?.apiKey ?? '';
       return createDiDiMcpServer({ DIDI_API_KEY: key });
     },
+  },
+  {
+    builtinId: 'builtin.browser',
+    name: 'browser',
+    displayName: '浏览器',
+    description: '控制内置浏览器进行页面导航、截图、执行 JS 等操作',
+    transport: 'inMemory',
+    autoStart: true,
+    // info tabs/snapshot/open 为读操作自动批准，execute/screenshot/reset 需审批
+    defaultAutoApproveTools: ['tabs', 'snapshot', 'open'],
+    factory: async () => createBrowserServer({ controller: new BrowserController() }),
+  },
+  {
+    builtinId: 'builtin.workspace-memory',
+    name: 'workspace-memory',
+    displayName: '工作区记忆',
+    description: '管理 Agent 工作区持久化记忆（CLAUDE.md 等）',
+    transport: 'inMemory',
+    autoStart: true,
+    defaultAutoApproveTools: [],
+    factory: async () => createWorkspaceMemoryServer(os.homedir()),
+  },
+  {
+    builtinId: 'builtin.builtin-tools',
+    name: 'cherry-tools',
+    displayName: '内置工具',
+    description: '网页搜索/抓取、知识库检索/读取/列表/管理、图像生成等内置能力',
+    transport: 'inMemory',
+    autoStart: true,
+    // info 读操作自动批准, kb_manage/generate_image 涉及副作用需审批
+    defaultAutoApproveTools: ['web_search', 'web_fetch', 'kb_search', 'kb_read', 'kb_list', 'report_artifacts'],
+    factory: async () => createCherryBuiltinToolsServer(),
+  },
+  {
+    builtinId: 'builtin.autonomy-tools',
+    name: 'autonomy-tools',
+    displayName: '自主工具',
+    description: '定时任务管理(cron)、通知推送(notify)、Agent 配置读写(config)',
+    transport: 'inMemory',
+    autoStart: true,
+    // info 读操作自动批准, cron_create/delete/trigger 和 notify 需审批
+    defaultAutoApproveTools: ['cron_list', 'config_get'],
+    factory: async () => createCherryAutonomyToolsServer({ agentId: 'default' }),
+  },
+  {
+    builtinId: 'builtin.cli-tools',
+    name: 'cli-tools',
+    displayName: 'CLI 工具',
+    description: 'CLI 工具清单查看、搜索和安装管理',
+    transport: 'inMemory',
+    autoStart: true,
+    // info cli_list 为读操作自动批准, cli_search/cli_install 需审批
+    defaultAutoApproveTools: ['cli_list'],
+    factory: async () => createCherryCliToolsServer(),
   },
 ];
 

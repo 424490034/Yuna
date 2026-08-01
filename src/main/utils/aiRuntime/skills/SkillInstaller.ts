@@ -84,6 +84,54 @@ export class SkillInstaller {
     return crypto.createHash('sha256').update(content).digest('hex');
   }
 
+  // info 计算整个技能目录的哈希（排除指定相对路径文件）
+  // info 对齐 cherry-studio computeBuiltinDirectoryHash，用于内置技能变更检测
+  async computeDirectoryHash(
+    skillDir: string,
+    options?: { ignoredRelativePaths?: string[] },
+  ): Promise<string> {
+    const ignored = new Set(options?.ignoredRelativePaths ?? []);
+    const hash = crypto.createHash('sha256');
+
+    // info 递归收集并排序文件路径，确保跨平台哈希一致
+    const files = this.collectFiles(skillDir, skillDir, ignored);
+    files.sort();
+
+    for (const relativePath of files) {
+      const fullPath = path.join(skillDir, relativePath);
+      const content = await fs.promises.readFile(fullPath);
+      hash.update(relativePath);
+      hash.update(content);
+    }
+
+    return hash.digest('hex');
+  }
+
+  // info 递归收集目录下所有文件（排除被忽略的路径）
+  private collectFiles(
+    dir: string,
+    root: string,
+    ignored: Set<string>,
+  ): string[] {
+    const result: string[] = [];
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      const relativePath = path.relative(root, fullPath);
+
+      if (ignored.has(relativePath) || ignored.has(entry.name)) continue;
+
+      if (entry.isDirectory()) {
+        result.push(...this.collectFiles(fullPath, root, ignored));
+      } else if (entry.isFile()) {
+        result.push(relativePath);
+      }
+    }
+
+    return result;
+  }
+
   // info 查找 SKILL.md（不区分大小写）
   findSkillMd(skillDir: string): string | null {
     for (const name of ['SKILL.md', 'skill.md', 'Skill.md']) {

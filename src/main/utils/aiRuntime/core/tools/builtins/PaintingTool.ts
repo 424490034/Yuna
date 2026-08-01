@@ -13,9 +13,10 @@ import {
   type ConfiguredPaintingModel,
 } from '../painting';
 import type { ToolEntry } from '../types';
+import { GENERATE_IMAGE_TOOL_NAME } from '../../../../../../shared/ai/generateImageTool';
 
-// info 工具名称
-export const GENERATE_IMAGE_TOOL_NAME = 'generate_image';
+// info 重新导出共享常量，保持向后兼容
+export { GENERATE_IMAGE_TOOL_NAME };
 
 // info 构建图像生成工具实例
 // info configuredModel 传入时使用指定模型，否则运行时解析全局配置

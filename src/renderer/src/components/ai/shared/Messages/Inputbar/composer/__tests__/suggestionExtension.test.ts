@@ -21,6 +21,10 @@ function makeMockEditor() {
       doc: {
         content: { size: 100 },
         textBetween: jest.fn().mockReturnValue(''),
+        // info 实体引用插入路径需要 doc.descendants（防重复检查），mock 为空遍历
+        descendants: jest.fn(),
+        // info 输入长度预算检查读取 textContent.length，mock 为空字符串
+        textContent: '',
       },
     },
   } as unknown as import('@tiptap/core').Editor;

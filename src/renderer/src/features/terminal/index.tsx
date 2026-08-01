@@ -1,4 +1,4 @@
-﻿import React, {
+import React, {
   useCallback,
   useEffect,
   useMemo,
@@ -125,6 +125,11 @@ export const WnTerminal = () => {
       cwd, terminalTitle, conversationId: activeSessionIdRef.current, modelId, stream: true, mode: aiMode,
       ...(files?.length ? { files } : {}),
       ...(capabilities?.permissionMode ? { permissionMode: capabilities.permissionMode as 'default' | 'plan' } : {}),
+      // info 分支消息父锚点 ID（regenerate/resend 时使用）
+      ...(capabilities?.parentAnchorId ? { parentAnchorId: capabilities.parentAnchorId as string } : {}),
+      // info 透传知识库 ID 列表和实体引用
+      ...(capabilities?.knowledgeBaseIds ? { knowledgeBaseIds: capabilities.knowledgeBaseIds as number[] } : {}),
+      ...(capabilities?.references ? { references: capabilities.references as { id: string; promptText: string }[] } : {}),
     }),
     onUnlockInput: unlockAllTerminals,
   });

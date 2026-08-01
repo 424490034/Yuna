@@ -466,12 +466,12 @@ function V2ChatContentInner({
       const references: { id: string; promptText: string }[] = [];
       if (tokens && tokens.length > 0) {
         for (const token of tokens) {
-          if (token.kind === 'knowledge' && token.payload?.knowledgeBaseId) {
-            tokenKbIds.push(token.payload.knowledgeBaseId as number);
+          if (token.kind === 'knowledge' && (token.payload as Record<string, unknown>)?.knowledgeBaseId) {
+            tokenKbIds.push((token.payload as Record<string, unknown>).knowledgeBaseId as number);
           }
-          if (token.kind === 'reference' && token.payload?.conversationId) {
+          if (token.kind === 'reference' && (token.payload as Record<string, unknown>)?.conversationId) {
             references.push({
-              id: token.payload.conversationId as string,
+              id: (token.payload as Record<string, unknown>).conversationId as string,
               promptText: token.promptText || token.label,
             });
           }

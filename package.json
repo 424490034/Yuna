@@ -127,6 +127,7 @@
       "^electron-log$": "<rootDir>/.erb/mocks/electron-log.cjs",
       "^electron-is$": "<rootDir>/.erb/mocks/electron-is.cjs",
       "^electron-store$": "<rootDir>/.erb/mocks/electron-store.cjs",
+      "^electron$": "<rootDir>/.erb/mocks/electron.cjs",
       "^@ant-design/colors/es/generate$": "<rootDir>/node_modules/.pnpm/@ant-design+colors@8.0.1/node_modules/@ant-design/colors/lib/generate.js",
       "^@ant-design/colors$": "<rootDir>/node_modules/.pnpm/@ant-design+colors@8.0.1/node_modules/@ant-design/colors/lib/index.js"
     },

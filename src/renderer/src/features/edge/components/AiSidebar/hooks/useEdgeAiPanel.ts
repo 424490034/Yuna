@@ -99,7 +99,7 @@ export function useEdgeAiPanel(
     featureType: 'edge',
     sessionKey,
     apiCall: fetchEdgeAiStream,
-    buildParams: (message: string, modelId?: string, files?: FileUIPart[]) => {
+    buildParams: (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>) => {
       const body: Record<string, unknown> = {
         message,
         conversationId: activeSessionIdRef.current,
@@ -111,6 +111,11 @@ export function useEdgeAiPanel(
       if (files?.length) body.files = files;
       if (selectedSkills.length) body.skillFilter = selectedSkills;
       if (selectedElement) body.elementContext = selectedElement;
+      // info 分支消息父锚点 ID（regenerate/resend 时使用，告知后端将新响应关联到新分支）
+      if (capabilities?.parentAnchorId) body.parentAnchorId = capabilities.parentAnchorId;
+      // info 透传知识库 ID 列表和实体引用
+      if (capabilities?.knowledgeBaseIds) body.knowledgeBaseIds = capabilities.knowledgeBaseIds;
+      if (capabilities?.references) body.references = capabilities.references;
       return body;
     },
   });

@@ -254,8 +254,8 @@ describe('P2-1: mcpSourcePolicy 共享模块', () => {
   // info 测试用例 15: buildMcpWireToolId camelCase 转换
   it('buildMcpWireToolId 将 server 名转换为 camelCase', () => {
     expect(buildMcpWireToolId('my-server', 'search')).toBe('mcp__myServer__search');
-    // info 首段保留原样,后续段首字母大写
-    expect(buildMcpWireToolId('My_Server', 'fetch')).toBe('mcp__MyServer__fetch');
+    // info 共享 toCamelCase 先做 toLowerCase 再转换，首段无大写保留
+    expect(buildMcpWireToolId('My_Server', 'fetch')).toBe('mcp__myServer__fetch');
   });
 
   // info 测试用例 16: buildMcpWireWildcard 通配符

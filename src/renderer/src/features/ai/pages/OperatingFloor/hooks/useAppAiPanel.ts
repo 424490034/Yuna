@@ -52,10 +52,13 @@ export function useAppAiPanel(): UseAppAiPanelResult {
         stream: true,
         ...(files?.length ? { files } : {}),
         ...(capabilities?.knowledgeBaseIds ? { knowledgeBaseIds: capabilities.knowledgeBaseIds } : {}),
+        ...(capabilities?.references ? { references: capabilities.references } : {}),
         ...(capabilities?.permissionMode ? { permissionMode: capabilities.permissionMode as 'default' | 'plan' } : {}),
         // info P1: Plan 模式多模型参数
         ...(capabilities?.planModelId ? { planModelId: capabilities.planModelId as string } : {}),
         ...(capabilities?.smallModelId ? { smallModelId: capabilities.smallModelId as string } : {}),
+        // info 分支消息父锚点 ID（regenerate/resend 时使用，告知后端将新响应关联到新分支）
+        ...(capabilities?.parentAnchorId ? { parentAnchorId: capabilities.parentAnchorId as string } : {}),
       };
     },
   });

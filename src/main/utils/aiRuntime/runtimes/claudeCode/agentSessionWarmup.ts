@@ -519,6 +519,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
   const { buildClaudeCodeSessionSettings } = await import('./settingsBuilder');
   const settings = await buildClaudeCodeSessionSettings({
     cwd,
+    agentId: params.agentId,
     routeFacts,
     mcpConfigs,
     permissionMode,

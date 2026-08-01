@@ -242,10 +242,7 @@ export function createBrowserServer(opts: BrowserServerOptions): McpServer {
     },
     async (args) => {
       try {
-        await controller.reset({
-          privateMode: args.privateMode,
-          tabId: args.tabId,
-        });
+        await controller.reset(args.privateMode, args.tabId);
         return { content: [{ type: 'text', text: '已重置浏览器状态' }] };
       } catch (err) {
         return errorResult(err, 'reset');
@@ -316,3 +313,8 @@ export {
   resolveTimeout,
   truncateContent,
 };
+
+// info 重新导出工具注册表(供测试和 server 使用)
+export { toolDefinitions, toolHandlers } from './tools/registry';
+export { BrowserServer } from './server';
+export { BrowserController } from './controller';

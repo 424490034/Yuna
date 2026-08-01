@@ -4,10 +4,14 @@
 // info diagnose action 枚举
 export const DIAGNOSE_ACTIONS = [
   'info',
+  'providers',
+  'health',
   'logs',
   'errors',
+  'mcp_status',
   'read_source',
   'config',
+  'check_update',
 ] as const;
 
 // info diagnose action 类型
@@ -71,6 +75,82 @@ export interface IRuntimeServices {
   getAppRoot(): string;
   // info 读取用户配置(已脱敏)
   getUserConfig(): Record<string, unknown>;
+  // info 列出所有 AI 提供商
+  listProviders(): ProviderSummary[];
+  // info 检查提供商健康状态(返回连通性结果)
+  checkProviderHealth(providerId: string): Promise<HealthCheckResult>;
+  // info 获取 MCP Server 状态
+  getMcpStatus(): McpStatusSummary[];
+  // info 检查更新(返回最新版本信息)
+  checkUpdate(): Promise<UpdateCheckResult>;
+}
+
+// info AI 提供商摘要
+export interface ProviderSummary {
+  // info 提供商 ID
+  id: string;
+  // info 提供商名称
+  name: string;
+  // info 认证类型
+  authType: string;
+  // info 端点配置键列表
+  endpoints: string[];
+  // info 默认聊天端点
+  defaultChatEndpoint: string | null;
+  // info 是否已配置 API Key
+  hasApiKey: boolean;
+  // info 是否启用
+  enabled: boolean;
+}
+
+// info 健康检查结果
+export interface HealthCheckResult {
+  // info 提供商 ID
+  providerId: string;
+  // info 状态(reachable/reachable_auth/unreachable/error)
+  status: 'reachable' | 'reachable_auth' | 'unreachable' | 'error';
+  // info HTTP 状态码(如有)
+  httpStatus?: number;
+  // info 延迟(ms)
+  latencyMs: number;
+  // info 主机(已脱敏)
+  host: string;
+  // info 错误信息(如有)
+  error?: string;
+}
+
+// info MCP Server 状态摘要
+export interface McpStatusSummary {
+  // info Server ID
+  id: string;
+  // info Server 名称
+  name: string;
+  // info 传输类型
+  type: string;
+  // info 是否激活
+  isActive: boolean;
+  // info 命令(stdio 类型)
+  command?: string;
+  // info 基础 URL(已脱敏)
+  baseUrl?: string;
+}
+
+// info 更新检查结果
+export interface UpdateCheckResult {
+  // info 当前版本
+  currentVersion: string;
+  // info 最新版本
+  latestVersion: string;
+  // info 是否最新
+  isUpToDate: boolean;
+  // info 发布名称
+  releaseName?: string;
+  // info 发布 URL
+  releaseUrl?: string;
+  // info 发布时间
+  publishedAt?: string;
+  // info 错误信息(如有)
+  error?: string;
 }
 
 // info 应用基本信息

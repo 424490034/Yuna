@@ -9,6 +9,8 @@ import { mockMatchMedia } from './src/tests/matchMedia.mock';
 jest.mock('axios-hooks', () => ({
   __esModule: true,
   default: () => [{}, jest.fn()],
+  /* info configure 用于 setupAxios 顶层注册，mock 为空函数避免测试环境报错 */
+  configure: jest.fn(),
 }));
 
 /* 仅在 jsdom 环境下执行 matchMedia polyfill（主进程 node 环境无 window） */

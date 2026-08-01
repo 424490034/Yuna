@@ -84,8 +84,8 @@ export interface FileAttachment {
   error?: string;
 }
 
-/* Slash 命令定义 */
-interface SlashCommand {
+/* 本地 Slash 命令 UI 操作定义 */
+interface ChatSlashCommand {
   name: string;
   description: string;
   execute: () => void;
@@ -320,7 +320,7 @@ export function ChatInput({
   );
 
   /* Slash 命令列表 */
-  const slashCommands: SlashCommand[] = useMemo(
+  const slashCommands: ChatSlashCommand[] = useMemo(
     () => [
       {
         name: '/new',
@@ -1080,8 +1080,8 @@ function AgentPickerItem({
 const SlashCommandMenu = React.forwardRef<
   HTMLDivElement,
   {
-    commands: SlashCommand[];
-    onSelect: (cmd: SlashCommand) => void;
+    commands: ChatSlashCommand[];
+    onSelect: (cmd: ChatSlashCommand) => void;
   }
 >(function SlashCommandMenu({ commands, onSelect }, ref) {
   const [activeIndex, setActiveIndex] = useState(0);

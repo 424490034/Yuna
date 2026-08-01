@@ -197,20 +197,20 @@ describe('browser MCP: reset 工具', () => {
 
   // info 测试用例:reset 无参数关闭所有
   it('reset 无参数关闭所有窗口', async () => {
-    await controller.reset({});
-    expect(controller.reset).toHaveBeenCalledWith({});
+    await controller.reset(undefined, undefined);
+    expect(controller.reset).toHaveBeenCalledWith(undefined, undefined);
   });
 
   // info 测试用例:reset 仅 privateMode 关闭指定模式
   it('reset 仅 privateMode 关闭指定模式', async () => {
-    await controller.reset({ privateMode: true });
-    expect(controller.reset).toHaveBeenCalledWith({ privateMode: true });
+    await controller.reset(true, undefined);
+    expect(controller.reset).toHaveBeenCalledWith(true, undefined);
   });
 
   // info 测试用例:reset privateMode + tabId 关闭指定标签
   it('reset privateMode + tabId 关闭指定标签', async () => {
-    await controller.reset({ privateMode: false, tabId: 'tab-x' });
-    expect(controller.reset).toHaveBeenCalledWith({ privateMode: false, tabId: 'tab-x' });
+    await controller.reset(false, 'tab-x');
+    expect(controller.reset).toHaveBeenCalledWith(false, 'tab-x');
   });
 });
 

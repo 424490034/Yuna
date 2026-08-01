@@ -1,6 +1,7 @@
 // info 编码 CLI 配置管理 + 启动管理 API handler
 import { CodeCliStore } from '../../store/ai/codeCli';
 import type { CodeCliStoreConfig, CliToolConfig } from '../../store/ai/codeCli';
+import type { TerminalInfo, ResolvedProviderConfig, LaunchToolInput } from '../../../../../shared/types/codeCli';
 import { execSync, spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';
@@ -45,11 +46,6 @@ function escapeBatchText(value: string): string {
 
 // ====== 终端检测 ======
 
-interface TerminalInfo {
-  id: string;
-  name: string;
-}
-
 function detectAvailableTerminals(): TerminalInfo[] {
   const terminals: TerminalInfo[] = [];
 
@@ -82,13 +78,6 @@ function detectAvailableTerminals(): TerminalInfo[] {
 }
 
 // ====== Provider 配置解析 ======
-
-interface ResolvedProviderConfig {
-  apiKey: string | null;
-  baseUrl: string | null;
-  model: string | null;
-  providerName: string;
-}
 
 /** 从 OpenClaw ProviderService 解析指定 provider 的配置 */
 async function resolveProviderConfig(providerId: string): Promise<ResolvedProviderConfig | null> {
@@ -289,16 +278,6 @@ async function writeCliToolConfig(
 }
 
 // ====== 启动 CLI 工具（增强版） ======
-
-interface LaunchToolInput {
-  toolId: string;
-  executable: string;
-  directory: string;
-  terminal: string;
-  parameters?: string;
-  providerId?: string;
-  modelId?: string;
-}
 
 interface LaunchToolResult {
   success: boolean;

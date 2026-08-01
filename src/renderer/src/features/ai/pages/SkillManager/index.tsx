@@ -10,6 +10,7 @@ import { FontWeight } from '../../../../styles/FontWeight';
 import { SkillMarketView } from './components/SkillMarketView';
 import { SkillInstalledView } from './components/SkillInstalledView';
 import { InstallFromUrlModal } from './components/InstallFromUrlModal';
+import { SystemSkillDialog } from './components/SystemSkillDialog';
 import { useSkillMarket } from './hooks/useSkillMarket';
 import { useInstalledSkills } from './hooks/useInstalledSkills';
 import { GlassCard } from '../../components/GlassCard';
@@ -127,6 +128,9 @@ export const SkillManagerPage: React.FC = () => {
   // info 从 URL 安装弹窗状态
   const [installUrlModalOpen, setInstallUrlModalOpen] = useState(false);
 
+  // info 系统技能发现弹窗状态
+  const [systemSkillDialogOpen, setSystemSkillDialogOpen] = useState(false);
+
   // info 继承开关 loading 状态
   const [inheritLoading, setInheritLoading] = useState(false);
 
@@ -149,6 +153,16 @@ export const SkillManagerPage: React.FC = () => {
   // info 关闭从 URL 安装弹窗
   const handleCloseInstallUrl = useCallback(() => {
     setInstallUrlModalOpen(false);
+  }, []);
+
+  // info 打开系统技能发现弹窗
+  const handleOpenSystemSkill = useCallback(() => {
+    setSystemSkillDialogOpen(true);
+  }, []);
+
+  // info 关闭系统技能发现弹窗
+  const handleCloseSystemSkill = useCallback(() => {
+    setSystemSkillDialogOpen(false);
   }, []);
 
   // info 切换继承开关
@@ -200,6 +214,12 @@ export const SkillManagerPage: React.FC = () => {
             type="default"
           >
             从 URL 安装
+          </Button>
+          <Button
+            onClick={handleOpenSystemSkill}
+            type="default"
+          >
+            系统技能
           </Button>
         </Actions>
       </Header>
@@ -253,6 +273,13 @@ export const SkillManagerPage: React.FC = () => {
         open={installUrlModalOpen}
         onClose={handleCloseInstallUrl}
         onInstalled={installedHook.refresh}
+      />
+
+      {/* 系统技能发现弹窗 */}
+      <SystemSkillDialog
+        open={systemSkillDialogOpen}
+        onClose={handleCloseSystemSkill}
+        onImported={installedHook.refresh}
       />
     </Wrapper>
   );

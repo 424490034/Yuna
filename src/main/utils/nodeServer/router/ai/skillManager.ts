@@ -11,6 +11,8 @@ import {
   skillManagerCheckUpdateHandler,
   skillManagerToggleHandler,
   skillManagerRefreshHashHandler,
+  skillManagerDiscoverSystemHandler,
+  skillManagerImportSystemHandler,
 } from '../../server/ai/skillManager';
 import { skillManagerSearchHandler } from '../../server/ai/skillManagerSearch';
 
@@ -26,4 +28,6 @@ export default {
   [NodeIPCServerUrl.SkillManagerToggle]: skillManagerToggleHandler,
   [NodeIPCServerUrl.SkillManagerRefreshHash]: skillManagerRefreshHashHandler,
   [NodeIPCServerUrl.SkillManagerSearch]: skillManagerSearchHandler,
+  [NodeIPCServerUrl.SkillManagerDiscoverSystem]: skillManagerDiscoverSystemHandler,
+  [NodeIPCServerUrl.SkillManagerImportSystem]: skillManagerImportSystemHandler,
 };

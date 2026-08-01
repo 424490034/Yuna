@@ -88,5 +88,40 @@ export const BUILTIN_SEED: BuiltinSeedRow[] = [
     displayName: '滴滴出行',
     autoApproveTools: [],
   },
+  {
+    builtinId: 'builtin.browser',
+    serverId: buildServerId('browser'),
+    name: 'browser',
+    displayName: '浏览器',
+    autoApproveTools: ['tabs', 'snapshot', 'open'],
+  },
+  {
+    builtinId: 'builtin.workspace-memory',
+    serverId: buildServerId('workspace-memory'),
+    name: 'workspace-memory',
+    displayName: '工作区记忆',
+    autoApproveTools: [],
+  },
+  {
+    builtinId: 'builtin.builtin-tools',
+    serverId: buildServerId('cherry-tools'),
+    name: 'cherry-tools',
+    displayName: '内置工具',
+    autoApproveTools: ['web_search', 'web_fetch', 'kb_search', 'kb_read', 'kb_list', 'report_artifacts'],
+  },
+  {
+    builtinId: 'builtin.autonomy-tools',
+    serverId: buildServerId('autonomy-tools'),
+    name: 'autonomy-tools',
+    displayName: '自主工具',
+    autoApproveTools: ['cron_list', 'config_get'],
+  },
+  {
+    builtinId: 'builtin.cli-tools',
+    serverId: buildServerId('cli-tools'),
+    name: 'cli-tools',
+    displayName: 'CLI 工具',
+    autoApproveTools: ['cli_list'],
+  },
 ];
 

@@ -854,7 +854,7 @@ export enum NodeIPCServerUrl {
   // info Edge AI 消息分支切换接口
   EdgeAIMessagesSetActiveBranch = '/edge/ai/messages/setActiveBranch',
 
- // info 通用文件保存接口（弹窗另存为）
+  // info 通用文件保存接口（弹窗另存为）
   FileSaveAs = '/file/saveAs',
   // info 通用文件直接写入接口（指定路径）
   FileWrite = '/file/write',
@@ -985,6 +985,9 @@ export enum NodeIPCServerUrl {
   SkillManagerToggle = '/skill-manager/toggle',
   SkillManagerRefreshHash = '/skill-manager/refresh-hash',
   SkillManagerSearch = '/skill-manager/search',
+  // info 系统技能发现与导入
+  SkillManagerDiscoverSystem = '/skill-manager/discover-system',
+  SkillManagerImportSystem = '/skill-manager/import-system',
 
   // info Prompt 管理
   PromptList = '/prompt/list',
@@ -1147,6 +1150,90 @@ export enum NodeIPCServerUrl {
   ScheduledTaskDelete = '/ai/scheduled-task/delete',
   ScheduledTaskToggle = '/ai/scheduled-task/toggle',
   ScheduledTaskTrigger = '/ai/scheduled-task/trigger',
+
+  // info 草稿缓存接口
+  AIDraftSave = '/ai/draft/save',
+  AIDraftLoad = '/ai/draft/load',
+  AIDraftRemove = '/ai/draft/remove',
+
+  // info 输入历史接口
+  AIInputHistoryQuery = '/ai/input-history/query',
+  AIInputHistoryRecord = '/ai/input-history/record',
+
+  // info 消息编辑接口
+  AIMessageEdit = '/ai/messages/edit',
+  AIMessageFork = '/ai/messages/fork',
+  AIMessageUndoEdit = '/ai/messages/undo-edit',
+
+  // info 工具栏配置接口
+  AIToolbarConfigSave = '/ai/toolbar/config/save',
+  AIToolbarConfigLoad = '/ai/toolbar/config/load',
+
+  // info 快捷短语接口
+  AIQuickPhraseList = '/ai/quick-phrases/list',
+  AIQuickPhraseCreate = '/ai/quick-phrases/create',
+  AIQuickPhraseUpdate = '/ai/quick-phrases/update',
+  AIQuickPhraseDelete = '/ai/quick-phrases/delete',
+
+  // info 同步系统健康检查
+  AISyncHealth = '/ai/sync/health',
+  // info 同步系统指标
+  AISyncMetrics = '/ai/sync/metrics',
+  // info 同步系统批量操作
+  AISyncBatch = '/ai/sync/batch',
+  // info 同步系统审计日志查询
+  AISyncAuditQuery = '/ai/sync/audit/query',
+  // info 同步系统审计日志统计
+  AISyncAuditStats = '/ai/sync/audit/stats',
+
+  // info Web Browser 同步管理
+  AIWebBrowserTabSave = '/ai/web-browser/tab/save',
+  AIWebBrowserTabLoad = '/ai/web-browser/tab/load',
+  AIWebBrowserTabDelete = '/ai/web-browser/tab/delete',
+  AIWebBrowserTabList = '/ai/web-browser/tab/list',
+  // info Web Browser 书签同步
+  AIWebBrowserBookmarkSave = '/ai/web-browser/bookmark/save',
+  AIWebBrowserBookmarkList = '/ai/web-browser/bookmark/list',
+  AIWebBrowserBookmarkDelete = '/ai/web-browser/bookmark/delete',
+  // info Web Browser 浏览历史同步
+  AIWebBrowserHistorySave = '/ai/web-browser/history/save',
+  AIWebBrowserHistoryQuery = '/ai/web-browser/history/query',
+  AIWebBrowserHistoryDelete = '/ai/web-browser/history/delete',
+  // info Web Browser 设置同步
+  AIWebBrowserSettingsSave = '/ai/web-browser/settings/save',
+  AIWebBrowserSettingsLoad = '/ai/web-browser/settings/load',
+  AIWebBrowserSettingsReset = '/ai/web-browser/settings/reset',
+
+  // info Web Browser 会话同步
+  AIWebBrowserSessionSave = '/ai/web-browser/session/save',
+  AIWebBrowserSessionLoad = '/ai/web-browser/session/load',
+  AIWebBrowserSessionList = '/ai/web-browser/session/list',
+  AIWebBrowserSessionDelete = '/ai/web-browser/session/delete',
+
+  // info Web Browser 下载历史同步
+  AIWebBrowserDownloadSave = '/ai/web-browser/download/save',
+  AIWebBrowserDownloadQuery = '/ai/web-browser/download/query',
+  AIWebBrowserDownloadDelete = '/ai/web-browser/download/delete',
+
+  // info Web Browser Cookie 权限同步
+  AIWebBrowserCookieSave = '/ai/web-browser/cookie/save',
+  AIWebBrowserCookieList = '/ai/web-browser/cookie/list',
+  AIWebBrowserCookieDelete = '/ai/web-browser/cookie/delete',
+
+  // info Web Search 搜索历史同步
+  AIWebSearchHistorySave = '/ai/web-search/history/save',
+  AIWebSearchHistoryQuery = '/ai/web-search/history/query',
+  AIWebSearchHistoryDelete = '/ai/web-search/history/delete',
+
+  // info File Upload 文件上传历史同步
+  AIFileUploadHistorySave = '/ai/file-upload/history/save',
+  AIFileUploadHistoryQuery = '/ai/file-upload/history/query',
+  AIFileUploadHistoryDelete = '/ai/file-upload/history/delete',
+
+  // info Notification 通知设置同步
+  AINotificationSettingsSave = '/ai/notification/settings/save',
+  AINotificationSettingsLoad = '/ai/notification/settings/load',
+  AINotificationSettingsReset = '/ai/notification/settings/reset',
 
   // info 编码 CLI 配置管理
   CodeCliGetConfig = '/ai/code-cli/get-config',

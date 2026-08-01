@@ -192,3 +192,49 @@ export const useSkillManagerRefreshHash = () =>
     },
     { manual: true },
   );
+
+// info 系统技能来源位置类型
+export type SystemSkillPlacement = {
+  sourceId: string;
+  sourceName: string;
+  directoryPath: string;
+};
+
+// info 系统技能候选类型（与后端 SkillService.SystemSkillCandidate 对齐）
+export type SystemSkillCandidate = {
+  id: string;
+  name: string;
+  description: string;
+  filename: string;
+  directoryPath: string;
+  placements: SystemSkillPlacement[];
+  status: 'available' | 'registered' | 'conflict';
+  registeredSkillId?: string;
+  author?: string;
+  tags?: string[];
+};
+
+// info 发现系统技能（扫描外部 CLI 工具技能目录，手动触发）
+export const useSkillManagerDiscoverSystem = () =>
+  useRequest<{
+    data: { candidates: SystemSkillCandidate[] };
+  }>(
+    {
+      url: NodeIPCServerUrl.SkillManagerDiscoverSystem,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// info 导入系统技能到托管库（手动触发）
+export const useSkillManagerImportSystem = () =>
+  useRequest<
+    { data: { success: boolean; error?: string; skill?: SkillItem } },
+    { directoryPath: string }
+  >(
+    {
+      url: NodeIPCServerUrl.SkillManagerImportSystem,
+      method: 'post',
+    },
+    { manual: true },
+  );

@@ -6,6 +6,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
+import { app } from 'electron';
 import { skillInstaller, SKILLS_STORAGE_DIR, SKILLS_MIRROR_DIR, sanitizeFolderName } from './SkillInstaller';
 import { aiLogger } from '../../logger';
 import { SkillStore, SkillAgentStore } from '../../nodeServer/store/ai/skillStore';
@@ -18,6 +19,9 @@ import { Mutex } from 'async-mutex';
 
 // info 继承自 OpenClaw 的标记文件名
 const INHERITED_MARKER_FILENAME = '.yuanx-inherited.json';
+
+// info 内置技能版本标记文件（对齐 cherry-studio BUILTIN_VERSION_FILE）
+const BUILTIN_VERSION_FILE = '.version';
 
 // info 市场安装来源类型
 type InstallSource = 'clawhub' | 'claude-plugins' | 'skills.sh' | 'zip' | 'directory';
@@ -268,6 +272,8 @@ class SkillServiceClass {
   ): Promise<number> {
     const entries = fs.readdirSync(sourceRoot, { withFileTypes: true });
     let syncedCount = 0;
+    // info 应用版本号，用于内置技能版本标记
+    const appVersion = app.getVersion();
 
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
@@ -280,37 +286,64 @@ class SkillServiceClass {
       const metadata = parseSkillMdFile(skillMdPath);
       if (!metadata) continue;
 
-      const contentHash = await this.installer.computeContentHash(sourceDir);
+      // info 使用全目录哈希（排除版本标记文件），对齐 cherry-studio computeBuiltinDirectoryHash
+      const contentHash = await this.installer.computeDirectoryHash(sourceDir, {
+        ignoredRelativePaths: [BUILTIN_VERSION_FILE],
+      });
       const targetDir = path.join(AI_RUNTIME_SKILLS_PATH, folderName);
 
-      // info 复制技能目录到独立文件夹
+      // info 检查是否需要更新：版本号 + 目录哈希双重校验
+      let filesUpdated = true;
       try {
-        this.copySkillDir(sourceDir, targetDir);
-        // info 写入继承标记文件
-        const marker = {
-          slug: folderName,
-          source,
-          copiedAt: Date.now(),
-          contentHash,
-        };
-        fs.writeFileSync(
-          path.join(targetDir, INHERITED_MARKER_FILENAME),
-          JSON.stringify(marker, null, 2),
+        const installedVersion = fs.readFileSync(
+          path.join(targetDir, BUILTIN_VERSION_FILE),
           'utf-8',
-        );
-      } catch (e) {
-        aiLogger.error(
-          `[SkillService] 复制技能失败: ${folderName}`,
-          (e as Error).message,
-        );
-        continue;
+        ).trim();
+        const installedHash = await this.installer.computeDirectoryHash(targetDir, {
+          ignoredRelativePaths: [BUILTIN_VERSION_FILE],
+        });
+        filesUpdated = installedVersion !== appVersion || installedHash !== contentHash;
+      } catch {
+        filesUpdated = true;
+      }
+
+      // info 仅在文件有变更时复制
+      if (filesUpdated) {
+        try {
+          this.copySkillDir(sourceDir, targetDir);
+          // info 写入版本标记文件（对齐 cherry-studio syncBuiltinSkill）
+          fs.writeFileSync(
+            path.join(targetDir, BUILTIN_VERSION_FILE),
+            appVersion,
+            'utf-8',
+          );
+          // info 写入继承标记文件
+          const marker = {
+            slug: folderName,
+            source,
+            copiedAt: Date.now(),
+            contentHash,
+            appVersion,
+          };
+          fs.writeFileSync(
+            path.join(targetDir, INHERITED_MARKER_FILENAME),
+            JSON.stringify(marker, null, 2),
+            'utf-8',
+          );
+        } catch (e) {
+          aiLogger.error(
+            `[SkillService] 复制技能失败: ${folderName}`,
+            (e as Error).message,
+          );
+          continue;
+        }
       }
 
       // info 检查是否已注册到 SkillStore
       const existing = await SkillStore.getByFolderName(folderName);
       if (existing) {
         // info 已存在且 contentHash 一致 → 跳过
-        if (existing.contentHash === contentHash) continue;
+        if (existing.contentHash === contentHash && !filesUpdated) continue;
         // info contentHash 变化 → 更新元数据
         await SkillStore.update(existing.id, {
           name: metadata.name,
@@ -347,6 +380,10 @@ class SkillServiceClass {
         // info 基准参照: cherry-studio SkillService.install() 中调用 enableForAllAgents
         await this.enableForAllAgents(skill.id);
       }
+
+      // info 同步镜像链接（对齐 cherry-studio syncBuiltinSkill 中的 linkMirror）
+      await linkMirror(folderName);
+
       syncedCount++;
     }
 

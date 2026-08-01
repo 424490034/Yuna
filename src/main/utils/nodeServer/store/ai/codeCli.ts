@@ -1,27 +1,10 @@
 // info 编码 CLI SQLite 持久层
 import { StoreStorageKey } from '../../../../consts';
 import { ListModel } from '../listModel';
+import type { CliToolConfig, CodeCliStoreConfig } from '../../../../../shared/types/codeCli';
 
-// 编码 CLI 工具配置
-export interface CliToolConfig {
-  id: string;
-  name: string;
-  description: string;
-  status: 'installed' | 'not-installed' | 'updating';
-  version?: string;
-  provider: string;
-  providerId?: string;
-  modelId?: string;
-  enabled: boolean;
-  path?: string;
-  parameters?: string;
-}
-
-// 编码 CLI 全局配置
-export interface CodeCliStoreConfig {
-  tools: CliToolConfig[];
-  globalProvider: string;
-}
+// info 重新导出共享类型，保持向后兼容
+export type { CliToolConfig, CodeCliStoreConfig };
 
 // 数据库行结构
 interface CodeCliConfigRow {

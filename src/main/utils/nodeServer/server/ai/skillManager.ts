@@ -119,3 +119,23 @@ export async function skillManagerRefreshHashHandler({
   const hash = await SkillService.refreshContentHash(requestBody.body.skillId);
   return { data: { contentHash: hash } };
 }
+
+// info 发现系统技能（扫描外部 CLI 工具的技能目录）
+export async function skillManagerDiscoverSystemHandler(): Promise<{ data: unknown }> {
+  const candidates = await SkillService.discoverSystem();
+  return { data: { candidates } };
+}
+
+// info 导入系统技能到托管库
+export async function skillManagerImportSystemHandler({
+  requestBody,
+}: {
+  requestBody: { body: { directoryPath: string } };
+}): Promise<{ data: unknown }> {
+  try {
+    const result = await SkillService.importSystem({ directoryPath: requestBody.body.directoryPath });
+    return { data: { success: true, skill: result } };
+  } catch (error) {
+    return { data: { success: false, error: error instanceof Error ? error.message : String(error) } };
+  }
+}

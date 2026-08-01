@@ -80,6 +80,8 @@ import TerminalAIRouter from './terminal/ai';
 import TerminalAISessionsRouter from './terminal/sessions';
 import AppAIRouter from './app/ai';
 
+// info Composer 同步端点 - 子路由
+import ComposerRouter from './ai/composer';
 // info Skills 管理器 - 子路由
 import SkillManagerRouter from './ai/skillManager';
 // info Prompt 管理器 - 子路由
@@ -88,6 +90,12 @@ import PromptRouter from './ai/prompt';
 import McpRouter from './ai/mcp';
 // info Feature 设置 - 子路由
 import FeatureRouter from './ai/feature';
+// info 定时任务管理 - 子路由
+import ScheduledTaskRouter from './ai/scheduledTask';
+// info 编码 CLI 配置管理 - 子路由
+import CodeCliRouter from './ai/codeCli';
+// info Agent Session 会话管理 - 子路由
+import AgentSessionRouter from './ai/agentSession';
 
 // info 渠道管理 - 子路由
 import ChannelsRouter from './ai/channels';
@@ -522,10 +530,14 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...AppAIRouter,
   ...TerminalAIRouter,
   ...TerminalAISessionsRouter,
+  ...ComposerRouter,
   ...SkillManagerRouter,
   ...PromptRouter,
   ...McpRouter,
   ...FeatureRouter,
+  ...ScheduledTaskRouter,
+  ...CodeCliRouter,
+  ...AgentSessionRouter,
   ...ChannelsRouter,
   ...GatewayRouter,
   ...OpenClawRouter,

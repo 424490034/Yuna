@@ -9,6 +9,7 @@ import {
 } from '../../../agentSession/topic';
 import { getStreamManager } from '../index';
 import { convertUIMessageChunkToChatChunk } from '../chunkConverter';
+import { validateConversationGreeting } from '../../../../../../shared/ai/conversationGreeting';
 import type { StreamListener } from '../types';
 import type {
   ChatContextProvider,
@@ -31,6 +32,13 @@ function generateUUID(): string {
     const v = c === 'x' ? r : (r & 0x3) | 0x8;
     return v.toString(16);
   });
+}
+
+// info 验证会话问候语（来自 shared/ai/conversationGreeting）
+// info 过滤格式控制字符、表情符号、Markdown 标记、URL 等不安全内容
+// info 在 beginTurn 前调用，确保问候语上下文安全
+export function sanitizeGreetingContext(raw?: string): string {
+  return validateConversationGreeting(raw);
 }
 
 // info AgentChatContextProvider 实现
