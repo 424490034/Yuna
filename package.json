@@ -63,7 +63,7 @@
     "gyp-rebuild": "cd src && node-gyp rebuild",
     "rebuild-all": "pnpm run rebuild && pnpm run gyp-rebuild",
     "install:exe": "node scripts/download-bundled-ffmpeg.mjs",
-    "install:all": "pnpm install && pnpm run rebuild-all",
+    "install:all": "node scripts/install-all.mjs",
     "preinstall": "node ./.erb/scripts/cache-ripgrep.js",
     "postinstall": "node scripts/postinstall-better-sqlite3.cjs",
     "test": "jest",
@@ -214,7 +214,6 @@
     "@anthropic-ai/claude-agent-sdk-win32-arm64": "0.3.220",
     "@anthropic-ai/claude-agent-sdk-win32-x64": "0.3.220",
     "@napi-rs/system-ocr-darwin-arm64": "1.0.2",
-    "@napi-rs/system-ocr-linux-x64-gnu": "1.0.2",
     "@napi-rs/system-ocr-win32-arm64-msvc": "1.0.2",
     "@napi-rs/system-ocr-win32-x64-msvc": "1.0.2",
     "onnxruntime-node": "1.24.3"
@@ -765,7 +764,9 @@
     "supportedArchitectures": {
       "os": [
         "current",
-        "win32"
+        "linux",
+        "win32",
+        "darwin"
       ],
       "cpu": [
         "current",
@@ -773,7 +774,9 @@
         "arm64"
       ],
       "libc": [
-        "current"
+        "current",
+        "glibc",
+        "musl"
       ]
     },
     "onlyBuiltDependencies": [
