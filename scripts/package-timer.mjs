@@ -10,7 +10,11 @@
  *   阶段 4：Electron Builder 打包（串行）
  *
  * 用法：
- *   node scripts/package-timer.mjs                  完整打包
+ *   node scripts/package-timer.mjs                  完整打包（所有平台）
+ *   node scripts/package-timer.mjs --win            仅打包 Windows
+ *   node scripts/package-timer.mjs --mac            仅打包 macOS
+ *   node scripts/package-timer.mjs --linux          仅打包 Linux
+ *   node scripts/package-timer.mjs --win --mac      打包 Windows + macOS
  *   node scripts/package-timer.mjs --test           测试打包（跳过 OpenClaw 与预装技能打包）
  *   node scripts/package-timer.mjs --force-bundle   强制重新打包 OpenClaw（跳过缓存）
  */
@@ -28,6 +32,15 @@ const isTestMode = process.argv.includes('--test');
 
 // 是否强制重新打包 OpenClaw（跳过缓存）
 const forceBundle = process.argv.includes('--force-bundle');
+
+// 平台定向打包：检测 --win / --mac / --linux 参数
+const platformFlags = [];
+if (process.argv.includes('--win')) platformFlags.push('--win');
+if (process.argv.includes('--mac')) platformFlags.push('--mac');
+if (process.argv.includes('--linux')) platformFlags.push('--linux');
+// 如果未指定任何平台，默认打包所有平台
+const isPlatformTargeted = platformFlags.length > 0;
+const platformLabel = isPlatformTargeted ? platformFlags.join('+').replace(/--/g, '') : 'all';
 
 // 发布策略：读取 PUBLISH 环境变量，默认 never（本地不发布）
 // CI 环境设置 PUBLISH=always 触发自动发布到 GitHub Releases
@@ -170,7 +183,7 @@ async function runParallel(tasks) {
 // ── 主流程 ────────────────────────────────────────────────────────────────────
 
 console.log('');
-console.log(`🚀 开始打包（Yuna）${isTestMode ? ' [测试模式]' : ''}`);
+console.log(`🚀 开始打包（Yuna）[平台: ${platformLabel}]${isTestMode ? ' [测试模式]' : ''}`);
 console.log('========================================');
 console.log('');
 
@@ -215,7 +228,11 @@ try {
 
   // 阶段 4：Electron Builder 打包（串行）
   // PUBLISH 环境变量控制发布行为：本地默认 never，CI 设 PUBLISH=always 自动发布
-  records.push(runSerial(`Electron Builder 打包 (publish=${publishTarget})`, `pnpm exec electron-builder build --publish ${publishTarget}`));
+  const platformArgs = platformFlags.join(' ');
+  const ebCmd = platformArgs
+    ? `pnpm exec electron-builder build ${platformArgs} --publish ${publishTarget}`
+    : `pnpm exec electron-builder build --publish ${publishTarget}`;
+  records.push(runSerial(`Electron Builder 打包 (publish=${publishTarget}, platform=${platformLabel})`, ebCmd));
 } catch (err) {
   const elapsed = Date.now() - startedAt;
   console.error('💥 打包中断');

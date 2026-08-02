@@ -35,6 +35,139 @@ const PACKAGES = [
   '@anthropic-ai/claude-agent-sdk-linux-x64-musl',
   '@anthropic-ai/claude-agent-sdk-win32-arm64',
   '@anthropic-ai/claude-agent-sdk-win32-x64',
+
+  // @napi-rs/canvas 平台原生包
+  '@napi-rs/canvas-android-arm64',
+  '@napi-rs/canvas-darwin-arm64',
+  '@napi-rs/canvas-darwin-x64',
+  '@napi-rs/canvas-linux-arm-gnueabihf',
+  '@napi-rs/canvas-linux-arm64-gnu',
+  '@napi-rs/canvas-linux-arm64-musl',
+  '@napi-rs/canvas-linux-riscv64-gnu',
+  '@napi-rs/canvas-linux-x64-gnu',
+  '@napi-rs/canvas-linux-x64-musl',
+  '@napi-rs/canvas-win32-arm64-msvc',
+  '@napi-rs/canvas-win32-x64-msvc',
+
+  // @napi-rs/system-ocr 平台原生包
+  '@napi-rs/system-ocr-darwin-arm64',
+  '@napi-rs/system-ocr-darwin-x64',
+  '@napi-rs/system-ocr-win32-arm64-msvc',
+  '@napi-rs/system-ocr-win32-x64-msvc',
+
+  // @img/sharp 平台原生包
+  '@img/sharp-darwin-arm64',
+  '@img/sharp-darwin-x64',
+  '@img/sharp-libvips-darwin-arm64',
+  '@img/sharp-libvips-darwin-x64',
+  '@img/sharp-libvips-linux-arm',
+  '@img/sharp-libvips-linux-arm64',
+  '@img/sharp-libvips-linux-ppc64',
+  '@img/sharp-libvips-linux-riscv64',
+  '@img/sharp-libvips-linux-s390x',
+  '@img/sharp-libvips-linux-x64',
+  '@img/sharp-libvips-linuxmusl-arm64',
+  '@img/sharp-libvips-linuxmusl-x64',
+  '@img/sharp-linux-arm',
+  '@img/sharp-linux-arm64',
+  '@img/sharp-linux-ppc64',
+  '@img/sharp-linux-riscv64',
+  '@img/sharp-linux-s390x',
+  '@img/sharp-linux-x64',
+  '@img/sharp-linuxmusl-arm64',
+  '@img/sharp-linuxmusl-x64',
+  '@img/sharp-wasm32',
+  '@img/sharp-win32-arm64',
+  '@img/sharp-win32-ia32',
+  '@img/sharp-win32-x64',
+
+  // @lydell/node-pty 平台原生包
+  '@lydell/node-pty-darwin-arm64',
+  '@lydell/node-pty-darwin-x64',
+  '@lydell/node-pty-linux-arm64',
+  '@lydell/node-pty-linux-x64',
+  '@lydell/node-pty-win32-arm64',
+  '@lydell/node-pty-win32-x64',
+
+  // @mariozechner/clipboard 平台原生包
+  '@mariozechner/clipboard-darwin-arm64',
+  '@mariozechner/clipboard-darwin-universal',
+  '@mariozechner/clipboard-darwin-x64',
+  '@mariozechner/clipboard-linux-arm64-gnu',
+  '@mariozechner/clipboard-linux-arm64-musl',
+  '@mariozechner/clipboard-linux-riscv64-gnu',
+  '@mariozechner/clipboard-linux-x64-gnu',
+  '@mariozechner/clipboard-linux-x64-musl',
+  '@mariozechner/clipboard-win32-arm64-msvc',
+  '@mariozechner/clipboard-win32-x64-msvc',
+
+  // @reflink/reflink 平台原生包
+  '@reflink/reflink-darwin-arm64',
+  '@reflink/reflink-darwin-x64',
+  '@reflink/reflink-linux-arm64-gnu',
+  '@reflink/reflink-linux-arm64-musl',
+  '@reflink/reflink-linux-x64-gnu',
+  '@reflink/reflink-linux-x64-musl',
+  '@reflink/reflink-win32-arm64-msvc',
+  '@reflink/reflink-win32-x64-msvc',
+
+  // @node-llama-cpp 平台原生包
+  '@node-llama-cpp/linux-arm64',
+  '@node-llama-cpp/linux-armv7l',
+  '@node-llama-cpp/linux-x64',
+  '@node-llama-cpp/linux-x64-cuda',
+  '@node-llama-cpp/linux-x64-cuda-ext',
+  '@node-llama-cpp/linux-x64-vulkan',
+  '@node-llama-cpp/mac-arm64-metal',
+  '@node-llama-cpp/mac-x64',
+  '@node-llama-cpp/win-arm64',
+  '@node-llama-cpp/win-x64',
+  '@node-llama-cpp/win-x64-cuda',
+  '@node-llama-cpp/win-x64-cuda-ext',
+  '@node-llama-cpp/win-x64-vulkan',
+
+  // @esbuild 平台原生包
+  '@esbuild/aix-ppc64',
+  '@esbuild/android-arm',
+  '@esbuild/android-arm64',
+  '@esbuild/android-x64',
+  '@esbuild/darwin-arm64',
+  '@esbuild/darwin-x64',
+  '@esbuild/freebsd-arm64',
+  '@esbuild/freebsd-x64',
+  '@esbuild/linux-arm',
+  '@esbuild/linux-arm64',
+  '@esbuild/linux-ia32',
+  '@esbuild/linux-loong64',
+  '@esbuild/linux-mips64el',
+  '@esbuild/linux-ppc64',
+  '@esbuild/linux-riscv64',
+  '@esbuild/linux-s390x',
+  '@esbuild/linux-x64',
+  '@esbuild/netbsd-arm64',
+  '@esbuild/netbsd-x64',
+  '@esbuild/openbsd-arm64',
+  '@esbuild/openbsd-x64',
+  '@esbuild/openharmony-arm64',
+  '@esbuild/sunos-x64',
+  '@esbuild/win32-arm64',
+  '@esbuild/win32-ia32',
+  '@esbuild/win32-x64',
+
+  // @openai/codex 平台原生包
+  '@openai/codex-darwin-arm64',
+  '@openai/codex-darwin-x64',
+  '@openai/codex-linux-arm64',
+  '@openai/codex-linux-x64',
+  '@openai/codex-win32-arm64',
+  '@openai/codex-win32-x64',
+
+  // sqlite-vec 平台原生包（无 scope）
+  'sqlite-vec-darwin-arm64',
+  'sqlite-vec-darwin-x64',
+  'sqlite-vec-linux-arm64',
+  'sqlite-vec-linux-x64',
+  'sqlite-vec-windows-x64',
 ];
 
 // electron-builder 平台名到 Node.js 平台名的映射
@@ -47,11 +180,28 @@ const PLATFORM_MAP = {
 /**
  * 筛选当前平台+架构需要保留的包
  * 匹配规则：包名包含目标架构，且平台名匹配
- * 特殊处理：win32 平台同时匹配 "win32" 和 "windows" 两种命名约定
+ * 使用词边界匹配避免子串误匹配（如 darwin 包含 win 子串）
+ * 不同包使用不同的平台命名约定：
+ *   - win32 平台同时匹配 "win32"、"windows"、"win" 三种命名约定
+ *   - darwin 平台同时匹配 "darwin"、"mac" 两种命名约定
  */
 function keepPackages(platform, arch) {
-  const platformTokens = platform === 'win32' ? ['win32', 'windows'] : [platform];
-  return PACKAGES.filter((p) => p.includes(arch) && platformTokens.some((t) => p.includes(t)));
+  const platformTokens = {
+    win32: ['win32', 'windows', 'win'],
+    darwin: ['darwin', 'mac'],
+    linux: ['linux'],
+  }[platform] || [platform];
+
+  return PACKAGES.filter((p) => {
+    // 检查架构匹配：架构名出现在包名末尾部分（-arm64, -x64 等）
+    const archMatch = p.includes(`-${arch}`) || p.includes(`-${arch}-`);
+    if (!archMatch) return false;
+
+    // 检查平台匹配：使用词边界匹配（-或/前后）
+    return platformTokens.some((t) => {
+      return p.includes(`-${t}-`) || p.includes(`/${t}-`) || p.endsWith(`-${t}`);
+    });
+  });
 }
 
 /**
@@ -108,7 +258,9 @@ exports.default = async function (context) {
 
   // 3. 生成排除规则：排除非当前平台的所有平台包
   const excludePackages = PACKAGES.filter((p) => !currentKeepPackages.includes(p));
-  const excludePatterns = excludePackages.map((p) => `!node_modules/${p}/**`);
+  // 使用 **/node_modules/ 前缀匹配任意深度的嵌套 node_modules
+  // 例如 claude-agent-sdk 内部嵌套了全部平台变体作为 optionalDependencies
+  const excludePatterns = excludePackages.map((p) => `!**/node_modules/${p}/**`);
 
   // 4. 将排除规则注入 electron-builder 配置
   // 使用 context.packager.config 直接修改运行时的打包配置

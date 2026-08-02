@@ -683,6 +683,50 @@ module.exports = async function afterPack(context) {
   // `import { LRUCache }` in Electron 40+ (Node.js 22+ ESM interop).
   const asarUnpackedDir = join(resourcesDir, 'app.asar.unpacked');
   if (existsSync(asarUnpackedDir)) {
+    // 5.1 Platform-specific cleanup on app.asar.unpacked（安全网：防止 before-pack 未完全过滤的非目标平台原生包）
+    // 递归遍历所有嵌套 node_modules（如 claude-agent-sdk 内部嵌套的平台变体包）
+    const asarUnpackedNM = join(asarUnpackedDir, 'node_modules');
+    if (existsSync(asarUnpackedNM)) {
+      const allNMdirs = [asarUnpackedNM];
+      function collectNestedNM(currentDir) {
+        let entries;
+        try { entries = readdirSync(normWin(currentDir), { withFileTypes: true }); } catch { return; }
+        for (const entry of entries) {
+          if (!entry.isDirectory()) continue;
+          const fullPath = join(currentDir, entry.name);
+          if (entry.name === 'node_modules') {
+            allNMdirs.push(fullPath);
+          }
+          collectNestedNM(fullPath);
+        }
+      }
+      collectNestedNM(asarUnpackedNM);
+      console.log(`[after-pack] Found ${allNMdirs.length} node_modules directories in app.asar.unpacked`);
+
+      let totalKoffiRemoved = 0;
+      let totalNativeRemoved = 0;
+      let totalJunkRemoved = 0;
+      for (const nmDir of allNMdirs) {
+        totalKoffiRemoved += cleanupKoffi(nmDir, platform, arch);
+        totalNativeRemoved += cleanupNativePlatformPackages(nmDir, platform, arch);
+        totalJunkRemoved += cleanupUnnecessaryFiles(nmDir);
+      }
+      if (totalKoffiRemoved > 0) {
+        console.log(`[after-pack] ✅ app.asar.unpacked koffi: removed ${totalKoffiRemoved} non-target platform binaries.`);
+      }
+      if (totalNativeRemoved > 0) {
+        console.log(`[after-pack] ✅ app.asar.unpacked: removed ${totalNativeRemoved} non-target native platform packages.`);
+      }
+      if (totalJunkRemoved > 0) {
+        console.log(`[after-pack] ✅ app.asar.unpacked: removed ${totalJunkRemoved} unnecessary files.`);
+      }
+      // 清理 known runtime junk（如 tree-sitter 非目标平台 prebuilds）
+      const asarRuntimeJunkRemoved = cleanupKnownRuntimeJunk(asarUnpackedDir, platform, arch);
+      if (asarRuntimeJunkRemoved > 0) {
+        console.log(`[after-pack] ✅ app.asar.unpacked: removed ${asarRuntimeJunkRemoved} runtime junk entries.`);
+      }
+    }
+
     let asarLruCount = 0;
     const lruStack = [asarUnpackedDir];
     while (lruStack.length > 0) {
