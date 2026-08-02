@@ -43,6 +43,8 @@ export interface SendMessagePayload {
   planModelId?: string;
   // info P1: Plan 模式专用 — 小模型（映射到 ANTHROPIC_DEFAULT_HAIKU_MODEL，轻量快速任务）
   smallModelId?: string;
+  // info $ 指定的工作区路径（覆盖默认 cwd）
+  cwd?: string;
 }
 
 // info 模型信息

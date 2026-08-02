@@ -81,8 +81,7 @@ async function buildReferenceContext(
       const recentMessages = messages.slice(-10);
       const dialogLines = recentMessages.map((m) => {
         const roleLabel = m.role === 'user' ? '用户' : 'AI';
-        const contentPreview =
-          (m.content as string)?.slice(0, 200) ?? '';
+        const contentPreview = (m.content as string)?.slice(0, 200) ?? '';
         return `  ${roleLabel}: ${contentPreview}${(m.content as string)?.length > 200 ? '...' : ''}`;
       });
 
@@ -234,6 +233,7 @@ export function createFeatureAgent(
         const runtimeConfigOverride = params.modelId
           ? await resolveRuntimeConfigForAccount(params.modelId)
           : undefined;
+        const gatewayModel = runtimeConfigOverride?.modelId;
         const result = await claudeCodeAgent.streamChat({
           userMessage: params.message,
           systemPrompt: '',
@@ -243,15 +243,19 @@ export function createFeatureAgent(
             // info P1: Plan 模式多模型参数
             planModel: params.planModelId,
             smallModel: params.smallModelId,
+            // info Gateway 路由专用：通过 ANTHROPIC_CUSTOM_HEADERS 传递给 Gateway
+            providerKey: runtimeConfigOverride?.providerKey,
             routeFacts: deriveRouteFacts({
               baseUrl: runtimeConfigOverride?.baseUrl,
               apiKey: runtimeConfigOverride?.apiKey,
-              model: runtimeConfigOverride?.modelId,
+              // info SDK 的 ANTHROPIC_MODEL 必须是纯模型名，providerId 通过 customHeaders 传递
+              model: gatewayModel,
               protocol: runtimeConfigOverride?.apiProtocol,
             }),
           },
           override: {
-            model: runtimeConfigOverride?.modelId,
+            // info 同步 override.model，保持与 routeFacts.model 一致
+            model: gatewayModel,
             baseUrl: runtimeConfigOverride?.baseUrl,
             apiKey: runtimeConfigOverride?.apiKey,
           },
@@ -260,15 +264,42 @@ export function createFeatureAgent(
         const reader = result.streamResult.getReader();
         try {
           while (true) {
+            // info 检查 abort 信号，避免取消后仍继续 yield
+            if (params.signal?.aborted) {
+              yield {
+                type: 'error' as const,
+                message: '用户已取消请求',
+                code: 'ABORTED',
+              };
+              streamManager.updateStatus(conversationId, 'error');
+              return;
+            }
+
             const { done, value } = await reader.read();
             if (done) break;
+
+            // info 仅透传 text-delta 文本块
             if (value && value.type === 'text-delta') {
               yield { type: 'text-delta' as const, content: value.delta };
             }
           }
+        } catch (err) {
+          // info 异常时补发 error 事件，避免前端永远 loading
+          const errorMsg =
+            err instanceof Error ? err.message : 'Claude Code 流式异常';
+          aiLogger.warn(`[featureAgent] Plan 模式流式异常: ${errorMsg}`);
+          yield {
+            type: 'error' as const,
+            message: errorMsg,
+            code: 'CLAUDE_CODE_STREAM_ERROR',
+          };
+          streamManager.updateStatus(conversationId, 'error');
+          return;
         } finally {
           reader.releaseLock();
         }
+
+        // info 正常结束发送 done 事件
         yield { type: 'done' as const, finishReason: 'stop' };
         streamManager.updateStatus(conversationId, 'done');
         return;
@@ -330,13 +361,18 @@ export function createFeatureAgent(
             // info 构建本轮用户消息（Feature 特定的上下文拼接）
             let userMessage = buildUserMessage(params);
             // info 注入知识库上下文（告知 AI 模型用户已选的知识库）
-            const kbContext = await buildKnowledgeBaseContext(params.knowledgeBaseIds);
+            const kbContext = await buildKnowledgeBaseContext(
+              params.knowledgeBaseIds,
+            );
             if (kbContext) {
               if (typeof userMessage === 'string') {
                 userMessage = userMessage + kbContext;
               } else {
                 // info 多模态消息：在第一个 text part 后追加
-                userMessage = [...userMessage, { type: 'text' as const, text: kbContext }];
+                userMessage = [
+                  ...userMessage,
+                  { type: 'text' as const, text: kbContext },
+                ];
               }
             }
             // info 注入引用对话上下文（告知 AI 模型用户引用的历史对话）
@@ -346,7 +382,10 @@ export function createFeatureAgent(
                 userMessage = userMessage + refContext;
               } else {
                 // info 多模态消息：追加引用上下文
-                userMessage = [...userMessage, { type: 'text' as const, text: refContext }];
+                userMessage = [
+                  ...userMessage,
+                  { type: 'text' as const, text: refContext },
+                ];
               }
             }
             // info [调试] 打印用户消息入参摘要（含附件路径信息）
@@ -779,7 +818,9 @@ export function createFeatureAgent(
     },
 
     // info 获取完整 PersistentMessage 列表（含 parts/id/metadata），用于前端历史消息加载
-    async getSessionMessages(conversationId: string): Promise<PersistentMessage[] | null> {
+    async getSessionMessages(
+      conversationId: string,
+    ): Promise<PersistentMessage[] | null> {
       const messages = await sessionManager.getMessagesFull(conversationId);
       return messages.length > 0 ? messages : null;
     },

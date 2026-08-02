@@ -1,5 +1,5 @@
 // info QuickPanel 样式 — 面板组件样式定义
-// info 基于 Cherry Studio 视觉风格迁移，使用 styled-components
+// info 参考 视觉风格迁移，使用 styled-components
 import styled, { css, keyframes } from 'styled-components';
 
 // info 面板滑入动画

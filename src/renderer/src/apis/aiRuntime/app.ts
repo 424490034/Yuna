@@ -1,4 +1,4 @@
-﻿// info 通用助手 AI 流式对话 API
+// info 通用助手 AI 流式对话 API
 // info 通过 SSE 方式连接到主进程 AppAiAgent，获取流式 AI 回复
 // info 范式对齐 fetchTerminalAiStream / fetchEdgeAiStream
 
@@ -69,6 +69,8 @@ export async function fetchAppAiStream(
   try {
     let done = false;
     while (!done) {
+      // info 检查 abort 信号，提前退出循环
+      if (signal.aborted) break;
       const readResult = await reader.read();
       done = readResult.done;
       if (done) break;
@@ -95,6 +97,10 @@ export async function fetchAppAiStream(
     }
   } finally {
     reader.releaseLock();
+    // info abort 时合成 error 事件，确保上层 useAiChat 的 finally 块能正常触发
+    if (signal.aborted) {
+      onEvent({ type: 'error', message: '请求已取消', code: 'ABORTED' });
+    }
   }
 }
 

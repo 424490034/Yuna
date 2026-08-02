@@ -1,6 +1,6 @@
 // info Composer Token 工具函数
 // info 提供文件/知识库 Token ID 生成、Token 类型过滤和转换
-// info 基于 Cherry Studio composerTokens.ts 设计迁移
+// info 参考 composerTokens.ts 设计
 
 import type { ComposerSerializedToken, ComposerTokenAttrs } from '../../types';
 

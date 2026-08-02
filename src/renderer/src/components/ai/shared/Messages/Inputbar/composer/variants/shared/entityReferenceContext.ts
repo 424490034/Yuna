@@ -1,6 +1,6 @@
 // info 实体引用上下文构建器
 // info 构建 @ 引用实体的提示文本，获取会话历史记录并格式化为模型可读的上下文块
-// info 基于 Cherry Studio entityReferenceContext.ts 设计迁移
+// info 参考 entityReferenceContext.ts 设计
 
 // info 引用转录条目
 export interface ReferenceTranscriptEntry {

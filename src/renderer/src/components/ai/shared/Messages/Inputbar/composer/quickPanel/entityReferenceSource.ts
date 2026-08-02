@@ -1,13 +1,16 @@
 // info 实体引用 suggestion 源 — 通过 @ 触发，引用对话历史
-// info 基于 Cherry Studio useEntityReferenceMentionSource 设计迁移
+// info 参考 useEntityReferenceMentionSource 设计
 // info 支持：查询最近对话、异步加载 transcript、自引用排除、重复插入防护、空状态展示
 import type { Editor } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { message } from 'antd';
-import type { QuickPanelItem } from '../quickPanel/QuickPanel';
+import type { QuickPanelItem } from '../quickPanel/suggestionItem';
 import { NodeIPCServerUrl } from '../../../../../../../consts/request';
 import { axiosInstance } from '../../../../../../../../setupAxios';
 import { fetchTranscript } from './fetchTranscript';
+
+// info P0: 使用 COMPOSER_INPUT_MAX_LENGTH 常量（替代硬编码 100000）
+const COMPOSER_INPUT_MAX_LENGTH = 100000;
 
 // info 引用结果上限
 const REFERENCE_RESULT_LIMIT = 50;
@@ -225,7 +228,7 @@ export function insertEntityReference(
   if (insertedIds.has(tokenId)) return;
 
   // info 输入长度预算检查
-  const remainingChars = 100000 - getEditorTextLength(editor);
+  const remainingChars = COMPOSER_INPUT_MAX_LENGTH - getEditorTextLength(editor);
   if (remainingChars < REFERENCE_MIN_ROOM_CHARS) {
     void message.warning('输入内容过长，无法插入引用对话');
     return;
@@ -284,7 +287,7 @@ export function insertEntityReference(
 }
 
 // info 格式化引用对话上下文为 XML 块（注入用户消息，告知 AI 模型引用的对话内容）
-// info 基于 Cherry Studio buildEntityReferencePromptText 设计
+// info 参考 buildEntityReferencePromptText 设计
 function formatEntityReferencePromptText(
   title: string,
   preview: string,

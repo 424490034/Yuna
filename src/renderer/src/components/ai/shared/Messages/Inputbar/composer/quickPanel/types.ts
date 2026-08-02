@@ -1,5 +1,5 @@
 // info QuickPanel 类型定义 — 面板组件间通信的数据结构
-// info 基于 Cherry Studio QuickPanel 设计规范迁移
+// info 参考 QuickPanel 设计规范迁移
 import type React from 'react';
 
 // info 面板关闭动作类型

@@ -93,6 +93,7 @@ const DEFAULT_ICONS: Record<string, string> = {
   knowledge: '\u{1F4DA}',  // 📚 知识库
   command: '\u{2699}\u{FE0F}', // ⚙️ 命令
   reference: '\u{1F517}',  // 🔗 引用
+  workspace: '\u{1F4C2}',  // 📂 工作区
 };
 
 // info 各类型 token 的 aria-label 描述
@@ -102,6 +103,7 @@ const KIND_LABELS: Record<string, string> = {
   knowledge: '知识库',
   command: '命令',
   reference: '对话引用',
+  workspace: '工作区',
 };
 
 /**

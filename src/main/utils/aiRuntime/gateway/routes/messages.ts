@@ -89,13 +89,16 @@ const invalidRequest = (message: string) => ({
 export const messagesRoutes = new Elysia({ prefix: '/messages' })
   .post(
     '/',
-    ({ body, request }) =>
-      processMessage({
+    ({ body, headers, request }) => {
+      return processMessage({
         params: body,
         inputFormat: 'anthropic',
         outputFormat: 'anthropic',
         signal: request.signal,
-      }),
+        // info 透传 HTTP headers，processMessage 从自定义 header 提取 providerKey
+        headers: headers as Record<string, string | string[] | undefined>,
+      })
+    },
     {
       body: MessagesBodySchema,
       detail: { tags: ['Messages'], summary: 'Create message' },

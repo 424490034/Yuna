@@ -66,7 +66,7 @@ const GROUP_SEEDS = [
   { ...TIME_BUCKET_GROUPS.earlier, section: null },
 ];
 
-// info 底部清除全部栏 - cherry-studio 风格：无边框、更紧凑
+// info 底部清除全部栏 - 风格：无边框、更紧凑
 const FooterBar = styled.div`
   padding: 4px 6px 8px;
   flex-shrink: 0;

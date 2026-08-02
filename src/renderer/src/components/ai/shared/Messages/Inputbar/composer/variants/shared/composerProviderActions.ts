@@ -1,6 +1,6 @@
 // info Composer Provider 动作接口
 // info 定义 Composer 变体通过 Provider actionsRef 暴露的命令式动作面
-// info 基于 Cherry Studio composerProviderActions.ts 迁移适配
+// info 参考 composerProviderActions.ts 适配
 
 import type { ComposerDraftToken, ComposerSerializedDraft } from '../../types';
 

@@ -78,7 +78,7 @@ export function useV2ChatOverrides(
     useEdgeAIMessagesSetActiveBranch();
 
   // info 重新生成：找到目标 user 消息，创建 sibling 分支，注入 reservedMessages，再发送 SSE 流
-  // info 对齐 Cherry Studio 分支模型：不删除旧消息，创建新分支
+  // info 对齐 分支模型：不删除旧消息，创建新分支
   const handleRegenerate = useCallback<V2ChatOverrides['regenerate']>(
     async (messageId) => {
       let target: YuanUIMessage | undefined;

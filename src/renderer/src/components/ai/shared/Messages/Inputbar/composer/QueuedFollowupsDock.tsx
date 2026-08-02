@@ -1,5 +1,5 @@
 // info 跟进消息队列停靠组件
-// info 基于 Cherry Studio QueuedFollowupsDock 设计迁移
+// info 参考 QueuedFollowupsDock 设计
 // info 在输入框上方显示排队的跟进消息，支持拖拽排序、操控、编辑、移除、暂停/恢复排空
 
 import React from 'react';

@@ -13,9 +13,19 @@ export type {
   AiChatSseEvent,
 } from './hooks/useAiChat';
 
-// info 工具审批 Hook
-export { useToolApprovalState } from './hooks/useToolApproval';
-export { useToolApprovalBridge } from './hooks/useToolApprovalBridge';
+// info AI SDK Chat + useChat 包装（基于 @ai-sdk/react）
+export { useChatWithHistory } from './hooks/useChatWithHistory';
+export type {
+  UseChatWithHistoryReturn,
+  ChatHistoryMessage,
+} from './hooks/useChatWithHistory';
+
+// info 流式覆盖层 hook（基于 ai readUIMessageStream）
+export { useExecutionOverlay } from './hooks/useExecutionOverlay';
+export type {
+  ExecutionOverlayApi,
+  ExecutionFinishEvent,
+} from './hooks/useExecutionOverlay';
 
 // info 核心组件
 export { SkillPicker } from './SkillPicker';
@@ -37,7 +47,8 @@ export type {
 export type { FileUIPart } from './Messages/Inputbar';
 
 // info V2 新架构聊天面板（F18-F22 整合入口）
-export { V2ChatContent } from './V2ChatContent';
+export { V2ChatContent, V2ChatContentChat } from './V2ChatContent';
+export type { V2ChatContentChatProps } from './V2ChatContent';
 
 // info 新架构 Messages + Inputbar 组件（F21）
 export { Messages, BubbleContent } from './Messages';

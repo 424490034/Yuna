@@ -1,5 +1,5 @@
 // info 快捷短语按钮 — 注册快捷短语选择启动器，点击后打开快捷短语选择面板
-// info 基于 Cherry Studio QuickPhrasesButton 设计迁移，适配 yuan-platform 技术栈
+// info 参考 QuickPhrasesButton 适配
 
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { ThunderboltOutlined } from '@ant-design/icons';

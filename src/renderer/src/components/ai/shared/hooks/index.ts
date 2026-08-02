@@ -19,15 +19,13 @@ export { useExecutionOverlay } from './useExecutionOverlay';
 export type {
   ExecutionOverlayApi,
   ExecutionFinishEvent,
+  ActiveExecution,
   UseExecutionOverlayOptions,
 } from './useExecutionOverlay';
 
 // info 消息加载 hook（基于 swr useSWRInfinite）
 export { useTopicMessages } from './useTopicMessages';
 export type { UseTopicMessagesResult } from './useTopicMessages';
-
-// info 客户端 pending 层 hook
-export { usePendingMessages } from './usePendingMessages';
 
 // info V2 Chat Overrides 构建器 hook
 export { useV2ChatOverrides } from './useV2ChatOverrides';

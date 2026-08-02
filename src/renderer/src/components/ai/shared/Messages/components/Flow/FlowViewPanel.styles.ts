@@ -1,5 +1,5 @@
 // info FlowViewPanel 样式定义 — 消息流图浮层面板
-// info 宽度策略参考 cherry-studio：面板宽度自适应容器，全屏时铺满
+// info 宽度策略参考：面板宽度自适应容器，全屏时铺满
 import styled from 'styled-components';
 import { FontSize } from '../../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../../styles/FontWeight';

@@ -11,7 +11,7 @@ import type { YuanUIMessage } from '../types/message';
 import type { YuanMessagePart } from '../types/parts';
 
 // info 活跃执行信息
-interface ActiveExecution {
+export interface ActiveExecution {
   // info 执行 ID
   executionId: string;
   // info 锚定消息 ID

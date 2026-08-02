@@ -1,5 +1,6 @@
 // info Inputbar — 基于 tiptap EditorContent + useComposerEditor 的输入栏组件
 // info 替代原 @ant-design/x Sender + Suggestion + Attachments(Sender.Header) 方案
+// @deprecated 请使用 ChatComposerAdapter 替代。Inputbar 保留仅用于兼容旧 consumers。
 import {
   useState,
   useCallback,
@@ -11,11 +12,21 @@ import {
 import type { ReactNode } from 'react';
 import { Attachments } from '@ant-design/x';
 import type { AttachmentsProps } from '@ant-design/x';
-import { QuickPanel, type QuickPanelItem } from './composer/quickPanel/QuickPanel';
 import { buildKnowledgeItemsFromOptions } from './composer/quickPanel/knowledgeBaseSource';
-import type { SuggestionActiveChangeOptions } from './composer/suggestionExtension';
-import type { CommandActionCallbacks } from './composer/quickPanel/commandItems';
-import type { SuggestionKeyDownProps } from '@tiptap/suggestion';
+import { QuickPanelProvider } from './composer/quickPanel/QuickPanelProvider';
+import { QuickPanelView } from './composer/quickPanel/QuickPanelView';
+import { useQuickPanel } from './composer/quickPanel/useQuickPanel';
+import {
+  getComposerCursorTextOffset,
+  getComposerInputText,
+  getComposerSuggestionTriggerContext,
+  hasComposerQuickPanelTriggerBoundary,
+} from './composer/quickPanel/bridge';
+import type {
+  QuickPanelInputAdapter,
+  QuickPanelListItem,
+} from './composer/quickPanel/types';
+import type { QuickPanelItem } from './composer/quickPanel/suggestionItem';
 import {
   BulbOutlined,
   CloseOutlined,
@@ -48,6 +59,11 @@ import { useComposerEditor } from './composer/useComposerEditor';
 import type { ComposerSerializedDraft } from './composer/types';
 import { handlePaste } from './composer/paste/pasteHandler';
 import { handleDragDrop } from './composer/drag/dragHandler';
+import { ComposerToolProvider } from './composer/toolRuntime/ComposerToolRuntimeProvider';
+import type {
+  ComposerAttachment,
+  KnowledgeBase,
+} from './composer/toolRuntime/ComposerToolRuntimeProvider';
 import { v4 as uuidv4 } from 'uuid';
 import { axiosInstance } from '../../../../../../setupAxios';
 import { NodeIPCServerUrl } from '../../../../../consts/request';
@@ -197,16 +213,6 @@ const EditorArea = styled.div`
   position: relative;
 `;
 
-// info 建议面板容器（绝对定位在编辑器上方，避免被 overflow:auto 裁剪）
-const SuggestionPanelContainer = styled.div`
-  position: absolute;
-  bottom: 100%;
-  left: 0;
-  right: 0;
-  z-index: 100;
-  margin-bottom: 4px;
-`;
-
 // info tiptap 编辑器包裹容器
 const EditorWrapper = styled.div`
   padding: 2px 4px;
@@ -305,9 +311,13 @@ async function convertToFileUIParts(
   const parts: FileUIPart[] = [];
   for (const f of files) {
     // info 处理 FileSelect 选择的文件（通过 _filePath 自定义属性存储路径）
-    const itemWithPath = f as unknown as { _filePath?: string; originFileObj?: File };
+    const itemWithPath = f as unknown as {
+      _filePath?: string;
+      originFileObj?: File;
+    };
     if (itemWithPath._filePath) {
-      const fileName = itemWithPath._filePath.split(/[/\\]/).pop() || '未知文件';
+      const fileName =
+        itemWithPath._filePath.split(/[/\\]/).pop() || '未知文件';
       // info 通过 FileGet 端点可获取文件大小，但 submit 时未缓存，此处使用前端已知的 size
       parts.push({
         name: fileName,
@@ -343,8 +353,35 @@ async function convertToFileUIParts(
   return parts;
 }
 
-// info 输入栏主组件
+// info 将 QuickPanelItem（suggestion 源）转换为 QuickPanelListItem（完整版面板项）
+// info 保留 label/description/icon/disabled，action 调用源 command 回调
+function mapSuggestionItemToListItem(
+  item: QuickPanelItem,
+  options: {
+    command: (item: QuickPanelItem) => void;
+  },
+): QuickPanelListItem {
+  return {
+    id: item.id,
+    label: item.label,
+    description: item.description,
+    icon: item.icon,
+    disabled: item.disabled,
+    action: () => options.command(item),
+  };
+}
+
+// info 输入栏主组件（外层：包裹 QuickPanelProvider，使内层可使用 useQuickPanel）
 export function Inputbar(props: InputbarProps): JSX.Element {
+  return (
+    <QuickPanelProvider>
+      <InputbarInner {...props} />
+    </QuickPanelProvider>
+  );
+}
+
+// info 输入栏内层组件（实际逻辑，必须在 QuickPanelProvider 内使用）
+function InputbarInner(props: InputbarProps): JSX.Element {
   const {
     topicId,
     onSubmit,
@@ -393,115 +430,153 @@ export function Inputbar(props: InputbarProps): JSX.Element {
   // info 附件文件列表
   const [files, setFiles] = useState<GetProp<AttachmentsProps, 'items'>>([]);
 
-  // info 运行时模式
-  const [permissionMode, setPermissionMode] = useState<'default' | 'plan'>('default');
-
-  // info / 命令面板 action 回调（稳定引用，通过 setState 函数式更新避免闭包过期）
-  const commandCallbacks = useMemo<CommandActionCallbacks>(
-    () => ({
-      onToggleWebSearch: () => setWebSearchEnabled((prev) => !prev),
-      onToggleThinking: () => setThinkingEnabled((prev) => !prev),
-      onUploadFile: () => setAttachmentsOpen(true),
-      onSearchKnowledge: () => setKbSelectorOpen(true),
-      onSwitchModel: () => {
-        // info 切换模型：打开模型选择器下拉框
-        setModelSelectorOpen(true);
-      },
-    }),
-    [],
+  // info 映射到 ComposerToolProvider 的附件类型
+  const composerAttachments = useMemo<ComposerAttachment[]>(
+    () =>
+      files.map((f) => ({
+        uid: String(f.uid),
+        id: String(f.uid),
+        name: f.name ?? '',
+        size: f.size ?? 0,
+        type: f.type ?? '',
+      })),
+    [files],
   );
 
+  // info 映射到 ComposerToolProvider 的知识库类型
+  const composerKnowledgeBases = useMemo<KnowledgeBase[]>(
+    () =>
+      knowledgeBaseIds
+        .map((id) => {
+          const option = knowledgeBaseOptions.find((kb) => kb.id === id);
+          return option ? { id: String(option.id), name: option.name } : null;
+        })
+        .filter((kb): kb is KnowledgeBase => kb !== null),
+    [knowledgeBaseIds, knowledgeBaseOptions],
+  );
+
+  // info 运行时模式
+  const [permissionMode, setPermissionMode] = useState<'default' | 'plan'>(
+    'default',
+  );
+
+  // info 完整版 QuickPanel 上下文（必须在 QuickPanelProvider 内使用）
+  const quickPanel = useQuickPanel();
+  // info 用 ref 同步最新 quickPanel，供 useComposerEditor 回调读取（避免闭包过期）
+  const quickPanelRef = useRef(quickPanel);
+  quickPanelRef.current = quickPanel;
+
   // info tiptap 编辑器 hook
-  // info 使用 ref 包装建议面板回调，避免闭包过期
-  const handleSuggestionActiveChangeRef = useRef<(options: SuggestionActiveChangeOptions) => void>(null);
-  const handleSuggestionExitRef = useRef<(options: SuggestionActiveChangeOptions) => void>(null);
-  const handleSuggestionKeyDownRef = useRef<(props: SuggestionKeyDownProps) => boolean>(null);
+  const { editor, getSerializedDraft, clear, subscribeInput } =
+    useComposerEditor({
+      placeholder,
+      onUpdate: (draft: ComposerSerializedDraft) => {
+        setDraftText(draft.text);
+      },
+      onSuggestionActiveChange: (options) => {
+        const qp = quickPanelRef.current;
+        if (!editor) return;
 
-  const { editor, getSerializedDraft, clear } = useComposerEditor({
-    placeholder,
-    onUpdate: (draft: ComposerSerializedDraft) => {
-      setDraftText(draft.text);
-    },
-    onSuggestionActiveChange: (options) => {
-      handleSuggestionActiveChangeRef.current?.(options);
-    },
-    onSuggestionExit: (options) => {
-      handleSuggestionExitRef.current?.(options);
-    },
-    onSuggestionKeyDown: (props) => {
-      return handleSuggestionKeyDownRef.current?.(props) ?? false;
-    },
-    commandCallbacks,
-    featureType,
-  });
+        // info 计算触发上下文（queryAnchor、cursorOffset、triggerText 等）
+        const triggerChar = options.text[0] || '/';
+        const { cursorOffset, queryAnchor, textBeforeTrigger, triggerText } =
+          getComposerSuggestionTriggerContext(options.editor, {
+            range: options.range,
+            query: options.query,
+            text: options.text,
+            triggerChar,
+          });
 
-  // info 建议面板状态（headless 模式桥接）
-  const [suggestionItems, setSuggestionItems] = useState<QuickPanelItem[]>([]);
-  const [suggestionQuery, setSuggestionQuery] = useState('');
-  const [suggestionOpen, setSuggestionOpen] = useState(false);
-  const [suggestionOnSelect, setSuggestionOnSelect] = useState<
-    ((item: QuickPanelItem) => void) | null
-  >(null);
-  const [selectedIndex, setSelectedIndex] = useState(0);
-
-  // info 用 ref 同步最新建议面板状态（供键盘事件回调读取）
-  const suggestionStateRef = useRef({
-    items: [] as QuickPanelItem[],
-    selectedIndex: 0,
-    onSelect: null as ((item: QuickPanelItem) => void) | null,
-  });
-  suggestionStateRef.current = {
-    items: suggestionItems,
-    selectedIndex,
-    onSelect: suggestionOnSelect,
-  };
-
-  // info 实现建议面板回调（赋值给 ref，确保 useComposerEditor 调用时已就绪）
-  handleSuggestionActiveChangeRef.current = (
-    options: SuggestionActiveChangeOptions,
-  ) => {
-    setSuggestionItems(options.items);
-    setSuggestionQuery(options.query);
-    setSuggestionOnSelect(() => options.command);
-    setSuggestionOpen(true);
-    setSelectedIndex(0);
-  };
-
-  handleSuggestionExitRef.current = () => {
-    setSuggestionOpen(false);
-    setSuggestionItems([]);
-    setSuggestionOnSelect(null);
-  };
-
-  handleSuggestionKeyDownRef.current = (
-    props: SuggestionKeyDownProps,
-  ) => {
-    const state = suggestionStateRef.current;
-    if (!state.items.length) return false;
-
-    switch (props.event.key) {
-      case 'ArrowDown':
-        setSelectedIndex((prev) =>
-          prev < state.items.length - 1 ? prev + 1 : 0,
-        );
-        return true;
-      case 'ArrowUp':
-        setSelectedIndex((prev) =>
-          prev > 0 ? prev - 1 : state.items.length - 1,
-        );
-        return true;
-      case 'Enter': {
-        const idx = suggestionStateRef.current.selectedIndex;
-        if (idx >= 0 && idx < state.items.length && state.onSelect) {
-          state.onSelect(state.items[idx]);
+        // info 边界校验：触发字符前必须有空格/换行，且光标紧随触发文本
+        if (
+          !hasComposerQuickPanelTriggerBoundary(textBeforeTrigger) ||
+          cursorOffset !== queryAnchor + triggerText.length
+        ) {
+          if (qp.isVisible && qp.symbol === triggerChar) {
+            qp.close('input_prefix_invalid');
+          }
+          return;
         }
-        return true;
-      }
-      case 'Escape':
-        return true;
-    }
-    return false;
-  };
+
+        // info 将 suggestion 源的 QuickPanelItem 转换为完整版 QuickPanelListItem
+        const listItems = options.items.map((item) =>
+          mapSuggestionItemToListItem(item, { command: options.command }),
+        );
+
+        qp.open({
+          list: listItems,
+          symbol: triggerChar,
+          triggerInfo: {
+            type: 'input',
+            position: queryAnchor,
+            originalText: triggerText,
+          },
+          queryAnchor,
+          trackInputQuery: true,
+          manageListExternally: true,
+        });
+      },
+      onSuggestionExit: () => {
+        const qp = quickPanelRef.current;
+        // info 延迟关闭，避免与 onStart/onUpdate 竞争
+        window.setTimeout(() => {
+          if (qp.isVisible) {
+            qp.close();
+          }
+        }, 0);
+      },
+      onSuggestionKeyDown: (props) => {
+        return quickPanelRef.current.dispatchKeyDown(props.event);
+      },
+      featureType,
+    });
+
+  // info 输入适配器 — 连接编辑器与 QuickPanelView（trackInputQuery、insertToken 等）
+  const inputAdapter = useMemo<QuickPanelInputAdapter | undefined>(() => {
+    if (!editor) return undefined;
+    return {
+      getText: () => getComposerInputText(editor),
+      getCursorOffset: () => getComposerCursorTextOffset(editor),
+      insertText: (text) => {
+        editor.chain().focus().insertContent(text).run();
+      },
+      insertToken: (token) => {
+        // info 插入 ComposerTokenNode（参考 suggestionExtension.handleSuggestionCommand）
+        const t = token as QuickPanelItem;
+        editor
+          .chain()
+          .focus()
+          .insertContent([
+            {
+              type: 'composerToken',
+              attrs: {
+                id: t.id || `${t.kind}-${Date.now()}`,
+                kind: t.kind,
+                label: t.label,
+                icon: t.icon || undefined,
+                promptText: t.promptText || t.label,
+                payload: t.payload || undefined,
+              },
+            },
+            { type: 'text', text: ' ' },
+          ])
+          .run();
+      },
+      deleteTriggerRange: (range) => {
+        editor
+          .chain()
+          .focus()
+          .deleteRange({ from: range.from, to: range.to })
+          .run();
+      },
+      focus: () => editor.commands.focus(),
+      subscribeInput: (listener) => {
+        // info 适配 useComposerEditor 的 subscribeInput（无 event 参数）
+        const unsubscribe = subscribeInput(() => listener());
+        return unsubscribe;
+      },
+    };
+  }, [editor, subscribeInput]);
 
   // info 当前选中的知识库名称映射（用于标签展示）
   const selectedKbNames = useMemo(() => {
@@ -562,6 +637,12 @@ export function Inputbar(props: InputbarProps): JSX.Element {
       }
     }
 
+    // info 从 tokens 中提取 $ 工作区路径
+    const workspaceToken = draft.tokens.find((t) => t.kind === 'workspace');
+    const workspacePayload = workspaceToken?.payload as
+      { projectLocalPath?: string } | undefined;
+    const cwd = workspacePayload?.projectLocalPath;
+
     // info 组装发送负载，包含 tokens
     const payload: SendMessagePayload = {
       text: ocrText ? `${draft.text}\n\n${ocrText}` : draft.text,
@@ -572,6 +653,7 @@ export function Inputbar(props: InputbarProps): JSX.Element {
       knowledgeBaseIds:
         knowledgeBaseIds.length > 0 ? knowledgeBaseIds : undefined,
       permissionMode,
+      ...(cwd ? { cwd } : {}),
       // info P1: Plan 模式多模型参数
       ...(permissionMode === 'plan' && planModelId ? { planModelId } : {}),
       ...(permissionMode === 'plan' && smallModelId ? { smallModelId } : {}),
@@ -648,7 +730,7 @@ export function Inputbar(props: InputbarProps): JSX.Element {
         },
       },
     });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
 
   // info 删除单个附件（供 FileSupportTags 使用）
@@ -738,9 +820,7 @@ export function Inputbar(props: InputbarProps): JSX.Element {
     try {
       const res = await axiosInstance.post(NodeIPCServerUrl.FileSelect, {
         multiSelections: true,
-        filters: [
-          { name: '所有支持的文件', extensions: ['*'] },
-        ],
+        filters: [{ name: '所有支持的文件', extensions: ['*'] }],
         title: '选择文件',
       });
       const { success, filePaths } = res.data;
@@ -751,7 +831,9 @@ export function Inputbar(props: InputbarProps): JSX.Element {
       for (const filePath of filePaths) {
         const fileName = filePath.split(/[/\\]/).pop() || '未知文件';
         try {
-          const metaRes = await axiosInstance.post(NodeIPCServerUrl.FileGet, { filePath });
+          const metaRes = await axiosInstance.post(NodeIPCServerUrl.FileGet, {
+            filePath,
+          });
           if (metaRes.data.success) {
             const { name, size } = metaRes.data;
             newItems.push({
@@ -811,20 +893,20 @@ export function Inputbar(props: InputbarProps): JSX.Element {
   }, []);
 
   // info 附件区域（独立 Attachments，展开/收起由 attachmentsOpen 控制）
-const attachmentsArea = attachmentsOpen && (
-  <AttachmentsPanel>
-    <AttachmentsHeader>
-      <Flex justify="space-between" align="center">
-        <UploadTitle>上传文件</UploadTitle>
-        <Button
-          type="text"
-          size="small"
-          icon={<CloseOutlined />}
-          onClick={() => setAttachmentsOpen(false)}
-          aria-label="收起附件面板"
-        />
-      </Flex>
-    </AttachmentsHeader>
+  const attachmentsArea = attachmentsOpen && (
+    <AttachmentsPanel>
+      <AttachmentsHeader>
+        <Flex justify="space-between" align="center">
+          <UploadTitle>上传文件</UploadTitle>
+          <Button
+            type="text"
+            size="small"
+            icon={<CloseOutlined />}
+            onClick={() => setAttachmentsOpen(false)}
+            aria-label="收起附件面板"
+          />
+        </Flex>
+      </AttachmentsHeader>
       <Attachments
         ref={attachmentsRef}
         beforeUpload={() => false}
@@ -999,22 +1081,6 @@ const attachmentsArea = attachmentsOpen && (
     thinkingEnabled,
   ]);
 
-  // info 根据建议项类型推断面板标题
-  const suggestionTitle = useMemo(() => {
-    if (!suggestionItems.length) return undefined;
-    const kind = suggestionItems[0].kind;
-    switch (kind) {
-      case 'command':
-        return '快捷指令';
-      case 'model':
-        return '选择模型';
-      case 'knowledge':
-        return '选择知识库';
-      default:
-        return undefined;
-    }
-  }, [suggestionItems]);
-
   // info 发送按钮
   const sendButton = (
     <SendButtonStyled
@@ -1027,106 +1093,115 @@ const attachmentsArea = attachmentsOpen && (
   );
 
   return (
-    <BarContainer ref={barRef} data-topic-id={topicId}>
-      {/* info 快捷操作按钮行（浮动在输入框上方，可换行） */}
-      {quickActionsRow}
-      {/* info 智能文件操作标签（按附件类型生成可点击操作提示） */}
-      {files.length > 0 && (
-        <FileSupportTags
-          files={files}
-          onInsertText={(text) => {
-            if (!editor) return;
-            editor.commands.insertContent(text);
-          }}
-          onRemoveFile={handleRemoveFile}
-        />
-      )}
-      {/* info 审批栏 / 提问卡片（渲染在输入框上方） */}
-      {aboveSender}
-      {/* info 附件面板 */}
-      {attachmentsArea}
-      {/* info 建议面板 + tiptap 编辑器（建议面板在 EditorArea 中绝对定位，避免被 EditorWrapper 的 overflow:auto 裁剪） */}
-      <EditorArea>
-        {suggestionOpen && (
-          <SuggestionPanelContainer>
-            <QuickPanel
-              items={suggestionItems}
-              query={suggestionQuery}
-              title={suggestionTitle}
-              selectedIndex={selectedIndex}
-              onSelectedIndexChange={setSelectedIndex}
-              onSelect={(item) => {
-                suggestionOnSelect?.(item);
-              }}
-            />
-          </SuggestionPanelContainer>
-        )}
-        <EditorWrapper>
-          <div style={{ position: 'relative' }}>
-            <EditorContent editor={editor} className="composer-editor" />
-          </div>
-        </EditorWrapper>
-      </EditorArea>
-      {/* info 底部操作栏 */}
-      <ComposerFooter>
-        <Flex gap="small" align="center">
-          {/* info 附件按钮（Dropdown：上传文件 / 选择本地文件） */}
-          <Dropdown
-            menu={{
-              items: [
-                {
-                  key: 'upload',
-                  icon: <CloudUploadOutlined />,
-                  label: '上传文件',
-                  onClick: () => setAttachmentsOpen((prev) => !prev),
-                },
-                {
-                  key: 'select-local',
-                  icon: <FolderOpenOutlined />,
-                  label: '选择本地文件（支持多选）',
-                  onClick: handleFileSelect,
-                },
-              ],
+    <BarContainer
+      ref={barRef}
+      id="inputbar"
+      data-topic-id={topicId}
+      data-composer-dock-layer=""
+    >
+      <ComposerToolProvider
+        initialState={{
+          files: composerAttachments,
+          selectedKnowledgeBases: composerKnowledgeBases,
+        }}
+        actions={{
+          addNewTopic: () => {},
+          onTextChange: (updater) => {
+            if (typeof updater === 'function') {
+              setDraftText(updater(draftText));
+            } else {
+              setDraftText(updater);
+            }
+          },
+        }}
+      >
+        {/* info 快捷操作按钮行（浮动在输入框上方，可换行） */}
+        {quickActionsRow}
+        {/* info 智能文件操作标签（按附件类型生成可点击操作提示） */}
+        {files.length > 0 && (
+          <FileSupportTags
+            files={files}
+            onInsertText={(text) => {
+              if (!editor) return;
+              editor.commands.insertContent(text);
             }}
-            trigger={['click']}
-          >
-            <Badge count={files.length} size="small" offset={[-4, 4]}>
-              <Button
-                type="text"
-                icon={<PaperClipOutlined style={{ fontSize: 18 }} />}
-                disabled={disabled}
-                aria-label="添加附件"
-                title="添加图片或文件"
-              />
-            </Badge>
-          </Dropdown>
-          {/* info 模型选择器组件 */}
-          <ModelSelector
-            models={models}
-            selectedModelId={selectedModelId}
-            onModelChange={onModelChange}
-            menuItems={menuItems}
-            permissionMode={permissionMode}
-            planModelId={planModelId}
-            smallModelId={smallModelId}
-            onPlanModelChange={onPlanModelChange}
-            onSmallModelChange={onSmallModelChange}
-            open={modelSelectorOpen}
-            onOpenChange={setModelSelectorOpen}
+            onRemoveFile={handleRemoveFile}
           />
-          {/* info footer 前缀（如终端模式切换器） */}
-          {senderPrefix}
-        </Flex>
-        <Flex align="center" gap="small">
-          {/* info 字符计数 */}
-          <CharCount $isOverLimit={draftText.length >= MAX_LENGTH}>
-            {draftText.length} / {MAX_LENGTH}
-          </CharCount>
-          <Divider type="vertical" />
-          {/* info 发送按钮或 extraFooter 替代 */}
-          {extraFooter ? extraFooter(sendButton) : sendButton}
-        </Flex>
-      </ComposerFooter>
+        )}
+        {/* info 审批栏 / 提问卡片（渲染在输入框上方） */}
+        {aboveSender}
+        {/* info 附件面板 */}
+        {attachmentsArea}
+        {/* info 建议面板 + tiptap 编辑器（QuickPanelView 完整版，由 Provider 提供状态） */}
+        <EditorArea>
+          {inputAdapter && <QuickPanelView inputAdapter={inputAdapter} />}
+          <EditorWrapper>
+            <div style={{ position: 'relative' }}>
+              <EditorContent editor={editor} className="composer-editor" />
+            </div>
+          </EditorWrapper>
+        </EditorArea>
+        {/* info 底部操作栏 */}
+        <ComposerFooter>
+          <Flex gap="small" align="center">
+            {/* info 附件按钮（Dropdown：上传文件 / 选择本地文件） */}
+            <Dropdown
+              menu={{
+                items: [
+                  {
+                    key: 'upload',
+                    icon: <CloudUploadOutlined />,
+                    label: '上传文件',
+                    onClick: () => setAttachmentsOpen((prev) => !prev),
+                  },
+                  {
+                    key: 'select-local',
+                    icon: <FolderOpenOutlined />,
+                    label: '选择本地文件（支持多选）',
+                    onClick: handleFileSelect,
+                  },
+                ],
+              }}
+              trigger={['click']}
+            >
+              <Badge count={files.length} size="small" offset={[-4, 4]}>
+                <Button
+                  type="text"
+                  icon={<PaperClipOutlined style={{ fontSize: 18 }} />}
+                  disabled={disabled}
+                  aria-label="添加附件"
+                  title="添加图片或文件"
+                />
+              </Badge>
+            </Dropdown>
+            {/* info 模型选择器组件 */}
+            <ModelSelector
+              models={models}
+              selectedModelId={selectedModelId}
+              onModelChange={onModelChange}
+              menuItems={menuItems}
+              permissionMode={permissionMode}
+              planModelId={planModelId}
+              smallModelId={smallModelId}
+              onPlanModelChange={onPlanModelChange}
+              onSmallModelChange={onSmallModelChange}
+              open={modelSelectorOpen}
+              onOpenChange={setModelSelectorOpen}
+            />
+            {/* info footer 前缀（如终端模式切换器） */}
+            {senderPrefix}
+          </Flex>
+          <Flex align="center" gap="small">
+            {/* info 字符计数 */}
+            <CharCount $isOverLimit={draftText.length >= MAX_LENGTH}>
+              {draftText.length} / {MAX_LENGTH}
+            </CharCount>
+            <Divider type="vertical" />
+            {/* info 发送按钮或 extraFooter 替代 */}
+            {extraFooter ? extraFooter(sendButton) : sendButton}
+          </Flex>
+        </ComposerFooter>
+      </ComposerToolProvider>
     </BarContainer>
   );
 }

@@ -1,6 +1,6 @@
 // info 输入历史管理 Hook
 // info 管理输入历史记录（localStorage 持久化）、导航状态、保存/加载
-// info 基于 Cherry Studio useInputHistory 设计迁移，适配 yuan-platform 存储层
+// info 参考 useInputHistory 设计，适配 yuan-platform 存储层
 
 import { useCallback, useRef, useState } from 'react';
 import { Storage } from '../../../../../../utils/storage';

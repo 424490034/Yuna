@@ -3,7 +3,7 @@ import {
   createDefaultSuggestionSources,
   type ComposerSuggestionSource,
 } from '../suggestionExtension';
-import type { QuickPanelItem, SuggestionActionContext } from '../quickPanel/QuickPanel';
+import type { QuickPanelItem, SuggestionActionContext } from '../quickPanel/suggestionItem';
 
 // info 构建模拟 Editor（最小 mock，支持链式调用 .chain().focus().deleteRange().insertContent().run()）
 function makeMockEditor() {
@@ -36,15 +36,17 @@ function makeMockRange(from = 0, to = 5): import('@tiptap/core').Range {
 }
 
 describe('createDefaultSuggestionSources', () => {
-  it('创建三个默认建议源（/  @  #）', () => {
+  it('创建四个默认建议源（/  @  #  $）', () => {
     const sources = createDefaultSuggestionSources();
-    expect(sources).toHaveLength(3);
+    expect(sources).toHaveLength(4);
     expect(sources[0].char).toBe('/');
     expect(sources[0].pluginKey).toBe('composer-slash-suggestion');
     expect(sources[1].char).toBe('@');
     expect(sources[1].pluginKey).toBe('composer-at-suggestion');
     expect(sources[2].char).toBe('#');
     expect(sources[2].pluginKey).toBe('composer-hash-suggestion');
+    expect(sources[3].char).toBe('$');
+    expect(sources[3].pluginKey).toBe('composer-dollar-suggestion');
   });
 
   it('每个源都使用 handleSuggestionCommand', () => {
@@ -59,7 +61,7 @@ describe('createDefaultSuggestionSources', () => {
       (_source: ComposerSuggestionSource) => () => {},
     );
     const sources = createDefaultSuggestionSources(onActiveChange);
-    expect(onActiveChange).toHaveBeenCalledTimes(3);
+    expect(onActiveChange).toHaveBeenCalledTimes(4);
     for (const source of sources) {
       expect(source.onActiveChange).toBeDefined();
     }
@@ -70,7 +72,7 @@ describe('createDefaultSuggestionSources', () => {
       (_source: ComposerSuggestionSource) => () => {},
     );
     const sources = createDefaultSuggestionSources(undefined, onExit);
-    expect(onExit).toHaveBeenCalledTimes(3);
+    expect(onExit).toHaveBeenCalledTimes(4);
     for (const source of sources) {
       expect(source.onExit).toBeDefined();
     }
@@ -81,16 +83,19 @@ describe('createDefaultSuggestionSources', () => {
       (_source: ComposerSuggestionSource) => () => false,
     );
     const sources = createDefaultSuggestionSources(undefined, undefined, onKeyDown);
-    expect(onKeyDown).toHaveBeenCalledTimes(3);
+    expect(onKeyDown).toHaveBeenCalledTimes(4);
     for (const source of sources) {
       expect(source.onKeyDown).toBeDefined();
     }
   });
 
-  it('允许前缀包含空格和换行', () => {
+  it('允许前缀包含空格和换行（/ 额外允许制表符）', () => {
     const sources = createDefaultSuggestionSources();
-    for (const source of sources) {
-      expect(source.allowedPrefixes).toEqual([' ', '\n']);
+    // info / 源允许空格、换行、制表符
+    expect(sources[0].allowedPrefixes).toEqual([' ', '\n', '\t']);
+    // info @ # $ 源仅允许空格和换行
+    for (let i = 1; i < sources.length; i++) {
+      expect(sources[i].allowedPrefixes).toEqual([' ', '\n']);
     }
   });
 });

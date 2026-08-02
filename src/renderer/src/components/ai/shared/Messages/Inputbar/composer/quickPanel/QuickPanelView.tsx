@@ -1,6 +1,6 @@
 // info QuickPanelView — 面板内容视图组件
 // info 负责面板渲染、键盘导航、搜索过滤、项选择
-// info 基于 Cherry Studio QuickPanelView.tsx 迁移，适配 yuan-platform 技术栈
+// info 参考 QuickPanelView.tsx 适配
 import React, {
   useCallback,
   useContext,

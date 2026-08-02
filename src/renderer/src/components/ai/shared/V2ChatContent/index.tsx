@@ -5,7 +5,9 @@
 import { useCallback, useMemo, useState, type JSX } from 'react';
 import styled from 'styled-components';
 import { Messages } from '../Messages';
-import { Inputbar } from '../Messages/Inputbar';
+import { ChatComposerAdapter } from '../Messages/Inputbar/composer/ChatComposerAdapter';
+import ConversationComposerSlot from '../Messages/Inputbar/composer/ConversationComposerSlot';
+import type { ComposerContextValue } from '../Messages/Inputbar/composer/ComposerContext';
 import {
   PartsProvider,
   RefreshProvider,
@@ -20,6 +22,8 @@ import { useTopicMessages } from '../hooks/useTopicMessages';
 import { useV2RenderingPipeline } from '../hooks/useV2RenderingPipeline';
 import { useV2ChatOverrides } from '../hooks/useV2ChatOverrides';
 import { useTopicMessagesCache } from '../hooks/useTopicMessagesCache';
+import { useExecutionOverlay } from '../hooks/useExecutionOverlay';
+import type { ExecutionOverlayApi, ActiveExecution, ExecutionFinishEvent } from '../hooks/useExecutionOverlay';
 import type { YuanUIMessage } from '../types/message';
 import type { YuanMessagePart, FilePart } from '../types/parts';
 import type { SendMessagePayload } from '../Messages/Inputbar';
@@ -31,6 +35,8 @@ import { filePathToFileUrl } from '../../AIMedia/utils/fileUrl';
 // info XBubbleFooter 操作回调 Context — 解耦操作回调与 props 传递
 import { XBubbleFooterActionProvider } from '../Messages/components/XBubble/XBubbleFooterActionContext';
 import type { XBubbleFooterActions } from '../Messages/components/XBubble/XBubbleFooterActionContext';
+// info 传输层 — SSEChatTransport 用于流式覆盖层
+import type { SSEChatTransport } from '../transport/SSEChatTransport';
 
 // info V2ChatContent Props（兼容旧 AiChatPanelProps）
 export interface V2ChatContentProps {
@@ -64,6 +70,14 @@ export interface V2ChatContentProps {
   onKnowledgeBaseIdsChange?: (ids: number[]) => void;
   // info 是否显示运行时模式切换按钮（默认 true，Edge 等场景传 false 隐藏）
   showPermissionModeToggle?: boolean;
+  // info Composer 覆盖层上下文（工具审批等场景替换主 Inputbar）
+  composerContext?: ComposerContextValue;
+  // info 活跃执行列表（用于流式覆盖层）
+  activeExecutions?: readonly ActiveExecution[];
+  // info SSE 传输实例（用于流式覆盖层）
+  transport?: SSEChatTransport;
+  // info 执行结束回调
+  onExecutionFinish?: (executionId: string, event: ExecutionFinishEvent) => void;
 }
 
 // info V2ChatContent 内部布局 — 跟随主题动态切换深浅色
@@ -77,7 +91,7 @@ const V2Layout = styled.div`
   color: var(--foreground);
 `;
 
-// info 居中内容容器（参考 cherry-studio NarrowLayout，限制最大宽度避免大屏内容过宽）
+// info 居中内容容器（参考 NarrowLayout，限制最大宽度避免大屏内容过宽）
 const CenterContainer = styled.div`
   display: flex;
   flex-direction: column;
@@ -159,6 +173,10 @@ export function V2ChatContent(props: V2ChatContentProps): JSX.Element {
     knowledgeBaseOptions,
     onKnowledgeBaseIdsChange,
     showPermissionModeToggle,
+    composerContext,
+    activeExecutions,
+    transport,
+    onExecutionFinish,
   } = props;
 
   // info 话题 ID（默认从 config 提取或使用时间戳占位符，用 useMemo 稳定引用）
@@ -187,6 +205,10 @@ export function V2ChatContent(props: V2ChatContentProps): JSX.Element {
             knowledgeBaseOptions={knowledgeBaseOptions}
             onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
             showPermissionModeToggle={showPermissionModeToggle}
+            composerContext={composerContext}
+            activeExecutions={activeExecutions}
+            transport={transport}
+            onExecutionFinish={onExecutionFinish}
           />
         </TranslationOverlaySetterProvider>
       </ChatContextProvider>
@@ -219,6 +241,14 @@ interface V2ChatContentInnerProps {
   onKnowledgeBaseIdsChange?: (ids: number[]) => void;
   // info 是否显示运行时模式切换按钮
   showPermissionModeToggle?: boolean;
+  // info Composer 覆盖层上下文（工具审批等场景替换主 Inputbar）
+  composerContext?: ComposerContextValue;
+  // info 活跃执行列表（用于流式覆盖层）
+  activeExecutions?: readonly ActiveExecution[];
+  // info SSE 传输实例（用于流式覆盖层）
+  transport?: SSEChatTransport;
+  // info 执行结束回调
+  onExecutionFinish?: (executionId: string, event: ExecutionFinishEvent) => void;
 }
 
 /**
@@ -240,6 +270,10 @@ function V2ChatContentInner({
   knowledgeBaseOptions,
   onKnowledgeBaseIdsChange,
   showPermissionModeToggle,
+  composerContext,
+  activeExecutions,
+  transport,
+  onExecutionFinish,
 }: V2ChatContentInnerProps): JSX.Element {
   // info 查找最后一条 assistant 消息 ID，仅将其标记为 pending（避免所有旧消息隐藏）
   const lastAssistantId = useMemo(() => {
@@ -381,10 +415,16 @@ function V2ChatContentInner({
 
   // info 流式执行 overlay（消息 ID → 实时 parts）
   // info F29: 使用 useExecutionOverlay 管理流式 overlay
-  // info Phase 2 — 完整 ExecutionStreamCollector 填充前使用空 overlay
+  const executionOverlayApi: ExecutionOverlayApi = useExecutionOverlay(
+    topic,
+    activeExecutions ?? [],
+    displayMessages,
+    transport ?? (null as unknown as SSEChatTransport),
+    { onFinish: onExecutionFinish },
+  );
   const streamingOverlay = useMemo<Record<string, YuanMessagePart[]>>(
-    () => ({}),
-    [],
+    () => (activeExecutions && transport ? executionOverlayApi.overlay : {}),
+    [activeExecutions, transport, executionOverlayApi.overlay],
   );
 
   // info 使用 V2 渲染管线合并 DB parts + 流式 overlay + 翻译覆盖层
@@ -633,31 +673,37 @@ function V2ChatContentInner({
                 <InputArea>
                   {/* info 上下文区域（选定元素标签、整页上下文等） */}
                   {config.sender?.contextArea}
-                  <Inputbar
-                    topicId={topic}
-                    onSubmit={handleSendMessage}
-                    onStop={onStopGeneration}
-                    isGenerating={isStreaming}
-                    placeholder="输入消息…"
-                    models={models}
-                    menuItems={config.sender.modelMenuItems}
-                    selectedModelId={config.sender.selectedModelId}
-                    onModelChange={handleModelChange}
-                    isReasoningModel={isReasoningModel}
-                    isVisionModel={config.sender.isVisionModel}
-                    quickActions={config.sender?.quickActions}
-                    extraFooter={config.sender?.extraFooter}
-                    aboveSender={config.sender?.aboveSender}
-                    senderPrefix={config.sender?.senderPrefix}
-                    enableOcr
-                    knowledgeBaseIds={knowledgeBaseIds}
-                    knowledgeBaseOptions={knowledgeBaseOptions}
-                    onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
-                    showPermissionModeToggle={showPermissionModeToggle}
-                    planModelId={planModelId}
-                    smallModelId={smallModelId}
-                    onPlanModelChange={setPlanModelId}
-                    onSmallModelChange={setSmallModelId}
+                  {/* info ConversationComposerSlot 包裹 ChatComposerAdapter，覆盖层活跃时替换主输入栏 */}
+                  <ConversationComposerSlot
+                    composerContext={composerContext}
+                    fallback={
+                      <ChatComposerAdapter
+                        topicId={topic}
+                        onSubmit={handleSendMessage}
+                        onStop={onStopGeneration}
+                        isGenerating={isStreaming}
+                        placeholder="输入消息…"
+                        models={models}
+                        menuItems={config.sender.modelMenuItems}
+                        selectedModelId={config.sender.selectedModelId}
+                        onModelChange={handleModelChange}
+                        isReasoningModel={isReasoningModel}
+                        isVisionModel={config.sender.isVisionModel}
+                        quickActions={config.sender?.quickActions}
+                        extraFooter={config.sender?.extraFooter}
+                        aboveSender={config.sender?.aboveSender}
+                        senderPrefix={config.sender?.senderPrefix}
+                        enableOcr
+                        knowledgeBaseIds={knowledgeBaseIds}
+                        knowledgeBaseOptions={knowledgeBaseOptions}
+                        onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
+                        showPermissionModeToggle={showPermissionModeToggle}
+                        planModelId={planModelId}
+                        smallModelId={smallModelId}
+                        onPlanModelChange={setPlanModelId}
+                        onSmallModelChange={setSmallModelId}
+                      />
+                    }
                   />
                 </InputArea>
               </CenterContainer>
@@ -668,3 +714,7 @@ function V2ChatContentInner({
     </SiblingsProvider>
   );
 }
+
+// info V2ChatContentChat — 使用 useChatWithHistory 管理 chat 状态的包装
+export { V2ChatContentChat } from './V2ChatContentChat';
+export type { V2ChatContentChatProps } from './V2ChatContentChat';

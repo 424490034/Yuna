@@ -1,4 +1,4 @@
-// info Composer Token 种类（与 cherry-studio 对齐）
+// info Composer Token 种类（对齐）
 export type ComposerTokenKind =
   | 'file'
   | 'model'
@@ -10,7 +10,8 @@ export type ComposerTokenKind =
   | 'folder'
   | 'skill'
   | 'agent'
-  | 'link';
+  | 'link'
+  | 'workspace';
 
 // info 输入 Token 种类（在 composer 中输入框可见的 Token）
 export type ComposerInputTokenKind =
@@ -98,7 +99,7 @@ export interface ComposerTokenAttrs {
 export function isComposerTokenKind(value: unknown): value is ComposerTokenKind {
   const validKinds: ComposerTokenKind[] = [
     'file', 'model', 'knowledge', 'command', 'reference',
-    'promptVariable', 'quote', 'folder', 'skill', 'agent', 'link',
+    'promptVariable', 'quote', 'folder', 'skill', 'agent', 'link', 'workspace',
   ];
   return typeof value === 'string' && validKinds.includes(value as ComposerTokenKind);
 }

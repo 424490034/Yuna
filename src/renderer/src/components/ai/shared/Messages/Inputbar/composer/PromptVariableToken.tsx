@@ -1,5 +1,5 @@
 // info 提示变量 Token 组件
-// info 基于 Cherry Studio PromptVariableToken 设计迁移
+// info 参考 PromptVariableToken 设计
 // info 在编辑器中内联渲染 promptVariable Token，支持编辑模式（点击进入编辑，Enter/Blur/Tab 提交）
 
 import type React from 'react';

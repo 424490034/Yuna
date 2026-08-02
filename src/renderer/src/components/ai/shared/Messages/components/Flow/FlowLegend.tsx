@@ -1,5 +1,5 @@
 // info FlowLegend — 消息流图图例
-// info 对齐 cherry-studio：用户/助手/当前路径/已禁用
+// info 对齐：用户/助手/当前路径/已禁用
 
 import React from 'react';
 import * as S from './FlowLegend.styles';

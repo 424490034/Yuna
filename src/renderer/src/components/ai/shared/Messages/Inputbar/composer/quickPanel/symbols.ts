@@ -1,6 +1,6 @@
 // info QuickPanel 触发符号常量
 // info 定义 Composer 中各类面板的触发字符
-// info 基于 Cherry Studio quickPanel/symbols.ts 设计迁移
+// info 参考 quickPanel/symbols.ts 设计
 
 export const ComposerPanelSymbol = {
   // info 根面板触发符号（/+、）

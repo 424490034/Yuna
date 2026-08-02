@@ -1,5 +1,5 @@
 // info Composer 编辑器框架尺寸管理 Hook
-// info 基于 Cherry Studio useComposerEditorFrameSizing 设计迁移
+// info 参考 useComposerEditorFrameSizing 设计
 // info 管理编辑器展开/折叠、拖拽调整高度、键盘调整高度等
 
 import type React from 'react';
@@ -136,7 +136,7 @@ function getComposerEditorContentStyle(
   };
 }
 
-// info 简易 ResizeDrag Hook（替代 cherry-studio 的 useResizeDrag）
+// info 简易 ResizeDrag Hook
 function useResizeDragStub(options: {
   onMove: (moveEvent: MouseEvent) => void;
   cursor: string;

@@ -1,6 +1,6 @@
 // info Composer 速度控件组件
 // info 提供推理强度（reasoning effort）选择与快速模式切换
-// info 基于 Cherry Studio ComposerSpeedControl.tsx 迁移适配
+// info 参考 ComposerSpeedControl.tsx 适配
 
 import React, { useMemo } from 'react';
 import { Button, Popover, Radio, Slider } from 'antd';

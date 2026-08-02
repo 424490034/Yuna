@@ -1,7 +1,7 @@
 // info 跟进消息队列管理 Hook
 // info 管理每个会话的 FIFO 跟进消息队列（localStorage 持久化）
 // info 当 AI 流式输出时，用户发送的消息排队而非直接发送；流式完成后自动排空
-// info 基于 Cherry Studio useFollowupQueue 设计迁移，适配 yuan-platform 存储层
+// info 参考 useFollowupQueue 设计，适配 yuan-platform 存储层
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Storage } from '../../../../../../utils/storage';

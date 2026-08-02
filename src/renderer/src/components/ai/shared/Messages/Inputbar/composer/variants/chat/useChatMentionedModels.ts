@@ -1,6 +1,6 @@
 // info 聊天模型提及 Hook
 // info 管理聊天 Composer 中的多模型选择器状态
-// info 基于 Cherry Studio useChatMentionedModels.ts 设计迁移
+// info 参考 useChatMentionedModels.ts 设计
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 

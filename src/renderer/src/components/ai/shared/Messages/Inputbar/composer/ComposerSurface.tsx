@@ -1,5 +1,5 @@
 // info Composer 编辑器表面组件
-// info 基于 Cherry Studio ComposerSurface 设计迁移，适配 yuan-platform 架构
+// info 参考 ComposerSurface 适配
 // info 提供 Tiptap 编辑器实例、Token 管理、拖拽/粘贴处理、发送/暂停等核心功能
 
 import type React from 'react';

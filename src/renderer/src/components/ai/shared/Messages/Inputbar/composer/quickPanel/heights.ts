@@ -1,5 +1,5 @@
 // info QuickPanel 高度计算工具
-// info 基于 Cherry Studio heights.ts 迁移
+// info 参考 heights.ts
 
 // info 列表项高度（像素）
 export const QUICK_PANEL_ITEM_HEIGHT = 31;

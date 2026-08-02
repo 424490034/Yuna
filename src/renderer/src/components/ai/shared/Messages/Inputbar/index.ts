@@ -2,7 +2,3 @@
 export { Inputbar } from './Inputbar';
 export type { SendMessagePayload, FileUIPart, ModelInfo } from './types';
 export type { InputbarProps, QuickAction } from './Inputbar';
-
-// info AttachedFileInfo 已废弃，统一使用 FileUIPart
-// info 保留别名仅为向后兼容，新代码请直接使用 FileUIPart
-export type AttachedFileInfo = import('./types').FileUIPart;

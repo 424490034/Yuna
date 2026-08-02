@@ -12,9 +12,11 @@ import React, {
 } from 'react';
 import type { ComposerToolLauncher } from '../toolLauncher';
 
-// info 附件类型（简化版）
+// info 附件类型（与 Inputbar 的 FileUIPart 兼容）
 export interface ComposerAttachment {
   // info 附件唯一标识
+  uid: string;
+  // info 兼容 FileUIPart 的 uid 别名
   id: string;
   // info 文件名
   name: string;

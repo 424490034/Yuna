@@ -1,5 +1,5 @@
 // info Chat Composer 主组件
-// info 基于 Cherry Studio ChatComposer.tsx 设计迁移，适配 yuan-platform 架构
+// info 参考 ChatComposer.tsx 适配
 // info 集成 ComposerSurface、ComposerToolRuntime、ChatConversationControls、
 // info ComposerToolbarControls、ComposerSpeedControl、ComposerToolbarShortcuts 等子组件
 // info 提供聊天场景的完整输入体验：草稿缓存、输入历史、引用插入、文件能力、知识库范围等
@@ -40,6 +40,7 @@ import type { QuickPanelListItem, QuickPanelInputAdapter } from '../quickPanel/t
 import type { ComposerDraftToken, ComposerSerializedDraft, ComposerSerializedToken } from '../types';
 import { getComposerToolConfig } from '../toolRuntime/registry';
 import type { ComposerToolScope } from '../toolRuntime/types';
+import type { FileUIPart } from '../../types';
 
 // info 共享组件
 import { ChatConversationControls, type ChatConversationControlsProps } from './chat/ChatConversationControls';
@@ -60,7 +61,6 @@ import {
 } from './shared/ComposerControlScaffolding';
 import { type AddNewTopicPayload, emptyActions, type ProviderActionHandlers } from './shared/composerProviderActions';
 import {
-  type BuildComposerQueuedPayloadOptions,
   buildComposerQueuedPayload,
   getComposerHistoryText,
   hasUnsyncedComposerAttachments,
@@ -723,7 +723,7 @@ const ChatComposerRoot: React.FC<ChatComposerRootProps> = ({
 
   const initialState = useMemo(
     () => ({
-      files: initialDraft.files as RuntimeComposerAttachment[],
+      files: initialDraft.files as unknown as RuntimeComposerAttachment[],
       mentionedModels: [] as RuntimeModel[],
       selectedKnowledgeBases: [] as RuntimeKnowledgeBase[],
       isExpanded: false,
@@ -1029,7 +1029,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     if (!historyPreview.draft) return;
 
     const visibleDraft = actionsRef.current.getDraft();
-    writeChatDraftCache(visibleDraft.text, visibleDraft.tokens, filesRef.current as unknown as readonly import('./chat/chatDraftCache').ComposerAttachment[]);
+    writeChatDraftCache(visibleDraft.text, visibleDraft.tokens, filesRef.current as unknown as readonly import('./chat/chatDraftCache').DraftCacheAttachment[]);
   }, [actionsRef, exitInputHistoryPreview, filesRef]);
 
   const handleMentionedModelsSelect = useCallback(
@@ -1223,7 +1223,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
       return;
     }
     if (editingMessage) return;
-    writeChatDraftCache(text, actionsRef.current.getDraft().tokens, files as unknown as readonly import('./chat/chatDraftCache').ComposerAttachment[]);
+    writeChatDraftCache(text, actionsRef.current.getDraft().tokens, files as unknown as readonly import('./chat/chatDraftCache').DraftCacheAttachment[]);
   }, [actionsRef, draftTokenRevision, editingMessage, files, text]);
 
   // info 恢复已保存的草稿
@@ -1520,10 +1520,10 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
   const buildQueuedPayload = useCallback(
     (draft: ComposerSerializedDraft): ComposerQueuedMessagePayload | null => {
       const payload = buildComposerQueuedPayload(draft, {
-        files,
-        fileTokenId: chatComposerTokenId.file,
+        files: files as unknown as FileUIPart[],
+        fileTokenId: (file: FileUIPart) => chatComposerTokenId.file({ id: file.id ?? file.uid }),
         requireText: false,
-        extra: ((_tokenIds: Set<string>, _attachedFiles: ComposerAttachment[]) => ({
+        extra: (_tokenIds: Set<string>, _attachedFiles: FileUIPart[]) => ({
           mentionedModels: mentionedModels.length
             ? mentionedModels.map((currentModel) => currentModel.id)
             : undefined,
@@ -1534,7 +1534,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
                 ? reasoningEffort
                 : 'default',
           ...(fastMode && speedControlModel?.supportsFastMode === true ? { fastMode: true } : {}),
-        })) as BuildComposerQueuedPayloadOptions['extra'],
+        }),
       });
       if (!payload) return null;
 

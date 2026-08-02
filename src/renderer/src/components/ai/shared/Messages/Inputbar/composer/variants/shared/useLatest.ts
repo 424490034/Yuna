@@ -1,5 +1,5 @@
 // info useLatest Hook — 返回始终持有最新值的 ref
-// info 基于 Cherry Studio useLatest 设计迁移
+// info 参考 useLatest 设计
 
 import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 

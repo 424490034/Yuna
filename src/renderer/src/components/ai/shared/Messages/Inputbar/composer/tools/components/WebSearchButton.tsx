@@ -1,5 +1,5 @@
 // info 网络搜索按钮 — 注册网络搜索开关启动器，点击后切换助手联网搜索状态
-// info 基于 Cherry Studio WebSearchButton 设计迁移，适配 yuan-platform 技术栈
+// info 参考 WebSearchButton 适配
 
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { GlobalOutlined } from '@ant-design/icons';

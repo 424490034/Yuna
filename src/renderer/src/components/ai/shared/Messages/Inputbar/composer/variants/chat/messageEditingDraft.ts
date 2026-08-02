@@ -1,6 +1,6 @@
 // info 可编辑消息草稿工具
 // info 从消息部件中提取可编辑的草稿数据和知识库引用
-// info 基于 Cherry Studio messageEditingDraft.ts 设计迁移
+// info 参考 messageEditingDraft.ts 设计
 
 import type { ComposerSerializedToken } from '../../types';
 

@@ -1,5 +1,5 @@
 // info Flow 消息流可视化 — 类型定义
-// info 对齐 cherry-studio 消息流图数据模型
+// info 对齐 消息流图数据模型
 
 import type { YuanUIMessage } from '../../../types/message';
 

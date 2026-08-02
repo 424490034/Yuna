@@ -85,7 +85,7 @@ const HeaderActionRow = styled.div`
   height: 32px;
 `;
 
-// info 头部图标按钮 - cherry-studio 风格 28x28
+// info 头部图标按钮 - 风格 28x28
 const HeaderActionButtonElement = styled.button`
   display: inline-flex;
   align-items: center;
@@ -109,7 +109,7 @@ const HeaderActionButtonElement = styled.button`
   }
 `;
 
-// info 头部"新建 XXX"条目容器 - cherry-studio 风格
+// info 头部"新建 XXX"条目容器 - 风格
 const HeaderItemElement = styled.div`
   display: flex;
   align-items: center;
@@ -181,7 +181,7 @@ const SearchIconElement = styled.span`
   pointer-events: none;
 `;
 
-// info 搜索输入框 - cherry-studio 风格圆角搜索
+// info 搜索输入框 - 风格圆角搜索
 const SearchInput = styled.input`
   width: 100%;
   height: 28px;
@@ -414,7 +414,7 @@ const BodyContainer = styled.div`
   overflow: hidden;
 `;
 
-// info 列表项容器 - cherry-studio 风格：32px 视觉高度、8px 圆角、精确过渡
+// info 列表项容器 - 风格：32px 视觉高度、8px 圆角、精确过渡
 const ItemElement = styled.div<{
   $active?: boolean;
   $selected?: boolean;
@@ -462,7 +462,7 @@ const ItemLeadingSlotElement = styled.div`
   color: var(--text-secondary);
 `;
 
-// info 列表项标题 - cherry-studio 风格：常态 16px fade mask，hover 时让出操作按钮区域
+// info 列表项标题 - 风格：常态 16px fade mask，hover 时让出操作按钮区域
 const ItemTitleElement = styled.div`
   flex: 1;
   min-width: 0;
@@ -493,7 +493,7 @@ const ItemTitleElement = styled.div`
   }
 `;
 
-// info 列表项操作容器 - cherry-studio 风格：绝对定位 + hover 显示
+// info 列表项操作容器 - 风格：绝对定位 + hover 显示
 const ItemActionsElement = styled.div`
   position: absolute;
   top: 50%;

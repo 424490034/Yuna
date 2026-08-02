@@ -1,6 +1,6 @@
 // info 实体引用 @ 提及源 Hook
 // info 构建 @ 提及项列表，用于引用历史会话（Chat: topics, Agent: sessions）
-// info 基于 Cherry Studio useEntityReferenceMentionSource.tsx 设计迁移
+// info 参考 useEntityReferenceMentionSource.tsx 设计
 
 import { MessageOutlined, AimOutlined } from '@ant-design/icons';
 import React, { useCallback, useMemo, useRef, useState } from 'react';

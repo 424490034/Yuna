@@ -2,11 +2,11 @@
 // info 通过 featureType + featureSlots 注入 Feature 特有 UI（如 Edge 元素选择、终端工作区路径）
 // info 消息展示、审批、思考、模型选择等全部在此统一
 
-import { useMemo, type ReactNode, type JSX } from 'react';
+import { useMemo, useCallback, type ReactNode, type JSX } from 'react';
 import { V2ChatContent } from '../V2ChatContent';
 import { XProviderWrapper } from '../providers/XProviderWrapper';
 import type { AiChatPanelConfig } from '../AiChatPanel/types';
-import type { UseAiChatResult } from '../hooks/useAiChat';
+import type { UseAiChatResult, PendingApproval } from '../hooks/useAiChat';
 import { AskUserQuestionCard } from './AskUserQuestionCard';
 import { ConversationToolbar } from '../ConversationToolbar';
 import { ChatShellHeader } from '../ChatShell/ChatShellHeader';
@@ -20,13 +20,14 @@ import type { UseConversationSessions } from '../hooks/useConversationSessions';
 import {
   PanelWrapper,
   PanelHeader,
-  ApprovalBar,
   ApprovalItem,
   ApprovalToolName,
 } from './styles';
 import { Button, Space } from 'antd';
 import { CheckOutlined, CloseOutlined } from '@ant-design/icons';
 import type { FileUIPart } from '../Messages/Inputbar/types';
+import type { ComposerContextValue } from '../Messages/Inputbar/composer/ComposerContext';
+import { useToolApprovalComposerOverrides } from '../Messages/Inputbar/composer/useToolApprovalComposerOverrides';
 
 // ─── 类型 ───
 
@@ -130,57 +131,71 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
   // info 发送处理：优先用注入的 customSendMessage（首问自动建会），否则回退 chat.sendMessage
   const handleSend = customSendMessage ?? sendMessage;
 
-  // info 构建审批内容
-  const approvalContent = useMemo(() => {
-    if (!pendingApprovals || pendingApprovals.length === 0) return null;
-    if (!approveApproval || !denyApproval) return null;
-    return (
-      <ApprovalBar>
-        {pendingApprovals.map((approval) =>
-          approval.toolName === 'askUserQuestion' ? (
-            <AskUserQuestionCard
-              key={approval.approvalId}
-              toolName={approval.toolName}
-              toolArgs={approval.toolArgs}
-              approvalId={approval.approvalId}
-              onSubmit={approveApproval}
-              onReject={denyApproval}
-            />
-          ) : (
-            <ApprovalItem key={approval.approvalId}>
-              <ApprovalToolName>
-                ⚠️ 工具 <strong>{approval.toolName}</strong> 需要您的审批
-              </ApprovalToolName>
-              <Space size="small">
-                <Button
-                  type="primary"
-                  size="small"
-                  icon={<CheckOutlined />}
-                  onClick={() => approveApproval(approval.approvalId)}
-                >
-                  确认
-                </Button>
-                <Button
-                  size="small"
-                  onClick={() => alwaysAllowApproval?.(approval.approvalId)}
-                >
-                  始终同意
-                </Button>
-                <Button
-                  size="small"
-                  danger
-                  icon={<CloseOutlined />}
-                  onClick={() => denyApproval(approval.approvalId)}
-                >
-                  拒绝
-                </Button>
-              </Space>
-            </ApprovalItem>
-          ),
-        )}
-      </ApprovalBar>
-    );
-  }, [pendingApprovals, approveApproval, denyApproval, alwaysAllowApproval]);
+  // info askUserQuestion 覆盖层渲染（复用 AskUserQuestionCard）
+  const renderAskUserQuestion = useCallback(
+    (approval: PendingApproval) => (
+      <AskUserQuestionCard
+        toolName={approval.toolName}
+        toolArgs={approval.toolArgs}
+        approvalId={approval.approvalId}
+        onSubmit={approveApproval}
+        onReject={denyApproval}
+      />
+    ),
+    [approveApproval, denyApproval],
+  );
+
+  // info 通用工具审批覆盖层渲染（确认/始终同意/拒绝）
+  const renderToolApproval = useCallback(
+    (approval: PendingApproval) => (
+      <ApprovalItem>
+        <ApprovalToolName>
+          ⚠️ 工具 <strong>{approval.toolName}</strong> 需要您的审批
+        </ApprovalToolName>
+        <Space size="small">
+          <Button
+            type="primary"
+            size="small"
+            icon={<CheckOutlined />}
+            onClick={() => approveApproval(approval.approvalId)}
+          >
+            确认
+          </Button>
+          <Button
+            size="small"
+            onClick={() => alwaysAllowApproval?.(approval.approvalId)}
+          >
+            始终同意
+          </Button>
+          <Button
+            size="small"
+            danger
+            icon={<CloseOutlined />}
+            onClick={() => denyApproval(approval.approvalId)}
+          >
+            拒绝
+          </Button>
+        </Space>
+      </ApprovalItem>
+    ),
+    [approveApproval, denyApproval, alwaysAllowApproval],
+  );
+
+  // info 工具审批 Composer 覆盖层 — 审批时替换主 Inputbar
+  const overrides = useToolApprovalComposerOverrides({
+    pendingApprovals,
+    approveApproval,
+    denyApproval,
+    alwaysAllowApproval,
+    renderAskUserQuestion,
+    renderToolApproval,
+  });
+
+  // info Composer 上下文（传递给 V2ChatContent → ConversationComposerSlot）
+  const composerContext = useMemo<ComposerContextValue>(
+    () => ({ overrides }),
+    [overrides],
+  );
 
   // info 构建 V2ChatContent 配置
   const config = useMemo<AiChatPanelConfig>(
@@ -203,12 +218,7 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
         isVisionModel,
         extraFooter: senderExtraFooter,
         senderPrefix: featureSlots?.senderPrefix,
-        aboveSender: (
-          <>
-            {featureSlots?.aboveSender}
-            {approvalContent}
-          </>
-        ),
+        aboveSender: featureSlots?.aboveSender,
       },
       extraErrors,
       onClose,
@@ -226,7 +236,6 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
       senderExtraFooter,
       featureSlots?.aboveSender,
       featureSlots?.senderPrefix,
-      approvalContent,
       extraErrors,
       onClose,
       featureType,
@@ -334,6 +343,7 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
           knowledgeBaseOptions={knowledgeBaseOptions}
           onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
           showPermissionModeToggle={showPermissionModeToggle}
+          composerContext={composerContext}
         />
       </PanelWrapper>
     </XProviderWrapper>

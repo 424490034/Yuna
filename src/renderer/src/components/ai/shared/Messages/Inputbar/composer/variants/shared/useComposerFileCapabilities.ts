@@ -1,6 +1,6 @@
 // info Composer 文件能力 Hook
 // info 根据模型能力推导 Composer 接受的文件类型
-// info 基于 Cherry Studio useComposerFileCapabilities 设计迁移
+// info 参考 useComposerFileCapabilities 设计
 
 import { useMemo } from 'react';
 
@@ -12,7 +12,6 @@ export interface ComposerFileCapabilities {
 }
 
 // info 文件扩展名常量
-// info TODO: 从 @/shared/utils/file 导入真实的扩展名列表
 const imageExts = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg'];
 const audioExts = ['.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac'];
 const videoExts = ['.mp4', '.webm', '.mov', '.avi', '.mkv'];
@@ -22,10 +21,9 @@ const textExts = ['.txt', '.md', '.json', '.xml', '.yaml', '.yml', '.js', '.ts',
 // info 全部文件扩展名
 const ALL_FILE_EXTS = [...imageExts, ...audioExts, ...videoExts, ...documentExts, ...textExts];
 
-// info 模型信息接口
+// info 模型信息接口（扩展自 Inputbar 的 ModelInfo）
 interface ModelInfo {
   id: string;
-  // info TODO: 从 @/shared/data/types/model 导入真实类型
   supportsVision?: boolean;
   supportsAudio?: boolean;
   supportsVideo?: boolean;
@@ -42,18 +40,6 @@ function isMultiModelArgs(
   input: ModelInfo | undefined | ComposerFileCapabilitiesArgs,
 ): input is ComposerFileCapabilitiesArgs {
   return !!input && Array.isArray((input as ComposerFileCapabilitiesArgs).models);
-}
-
-// info 检查模型是否支持音频输入
-// info TODO: 从 @/renderer/utils/model 导入真实的 isAudioModel
-function isAudioModel(_model: ModelInfo): boolean {
-  return false;
-}
-
-// info 检查模型是否支持视频输入
-// info TODO: 从 @/renderer/utils/model 导入真实的 isVideoModel
-function isVideoModel(_model: ModelInfo): boolean {
-  return false;
 }
 
 // info 推导 Composer 接受的文件类型
@@ -81,18 +67,11 @@ export function useComposerFileCapabilities(
     }
 
     // info Chat 模式：按模型能力判断音频/视频
-    const audio =
-      models.length > 0
-        ? models.every((m) => isAudioModel(m))
-        : fallbackModel
-          ? isAudioModel(fallbackModel)
-          : false;
-    const video =
-      models.length > 0
-        ? models.every((m) => isVideoModel(m))
-        : fallbackModel
-          ? isVideoModel(fallbackModel)
-          : false;
+    const checkModel = (predicate: (m: ModelInfo) => boolean) =>
+      models.length > 0 ? models.every(predicate) : fallbackModel ? predicate(fallbackModel) : false;
+
+    const audio = checkModel((m) => m.supportsAudio === true);
+    const video = checkModel((m) => m.supportsVideo === true);
 
     return {
       canAddImageFile: true,

@@ -1,6 +1,6 @@
 // info Composer 工具栏固定工具管理 Hook
 // info 管理工具栏固定工具 ID 列表、自定义面板状态、默认值对比
-// info 基于 Cherry Studio useComposerToolbarPinnedTools 设计迁移
+// info 参考 useComposerToolbarPinnedTools 设计
 
 import type { QuickPanelListItem } from '../../quickPanel/types';
 import { SettingOutlined } from '@ant-design/icons';

@@ -4,7 +4,7 @@ import {
   setKnowledgeItems,
   buildKnowledgeItemsFromOptions,
 } from '../knowledgeBaseSource';
-import type { QuickPanelItem } from '../QuickPanel';
+import type { QuickPanelItem } from '../suggestionItem';
 
 // info 构建测试用 QuickPanelItem
 function makeKbItem(id: number, name: string): QuickPanelItem {

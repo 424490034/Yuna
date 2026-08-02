@@ -1,5 +1,5 @@
 // info 附件按钮 — 注册文件选择启动器，点击后打开系统文件选择对话框
-// info 基于 Cherry Studio AttachmentButton 设计迁移，适配 yuan-platform 技术栈
+// info 参考 AttachmentButton 适配
 
 import React, { useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -57,12 +57,16 @@ export const AttachmentToolRuntime: React.FC<AttachmentButtonProps> = (props) =>
       if (!selectedFiles || selectedFiles.length === 0) return;
 
       // info 将 File 对象转换为 ComposerAttachment
-      const newAttachments: ComposerAttachment[] = Array.from(selectedFiles).map((file) => ({
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-        name: file.name,
-        size: file.size,
-        type: file.type,
-      }));
+      const newAttachments: ComposerAttachment[] = Array.from(selectedFiles).map((file) => {
+        const fileId = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+        return {
+          id: fileId,
+          uid: fileId,
+          name: file.name,
+          size: file.size,
+          type: file.type,
+        };
+      });
 
       setFiles((prevFiles) => [...prevFiles, ...newAttachments]);
       // info 重置 input 以便重复选择同一文件

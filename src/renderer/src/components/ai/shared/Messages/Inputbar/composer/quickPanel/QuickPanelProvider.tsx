@@ -1,6 +1,6 @@
 // info QuickPanelProvider — 面板状态管理 Context Provider
 // info 管理面板的打开/关闭、列表更新、选中状态、键盘事件等
-// info 基于 Cherry Studio QuickPanel 设计规范迁移
+// info 参考 QuickPanel 设计规范迁移
 import React, { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   QuickPanelCallBackOptions,

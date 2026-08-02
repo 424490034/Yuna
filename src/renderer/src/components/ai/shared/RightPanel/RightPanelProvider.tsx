@@ -1,5 +1,5 @@
 // info RightPanelProvider — 右侧面板 capability 状态管理
-// info 参考 cherry-studio RightPanelProvider 架构，简化实现
+// info 参考 RightPanelProvider 架构，简化实现
 import React, { createContext, useContext, useState, useCallback, useMemo, type ReactNode } from 'react';
 import type { RightPanelCapability, RightPanelContextValue } from './rightPanelTypes';
 

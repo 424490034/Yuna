@@ -1,5 +1,5 @@
 // info 智能粘贴处理 — 根据粘贴内容类型执行不同行为
-// info 文本优先（与 cherry-studio 对齐），然后文件/图片，最后长文本走文件 token
+// info 文本优先（对齐），然后文件/图片，最后长文本走文件 token
 // info 不支持的文件类型弹出 toast 提示
 import type { Editor } from '@tiptap/core';
 import { v4 as uuidv4 } from 'uuid';
@@ -68,7 +68,7 @@ export function handlePaste(
   const clipboardData = event.clipboardData;
   if (!clipboardData) return false;
 
-  // info 1. 优先处理文本粘贴（与 cherry-studio 对齐）
+  // info 1. 优先处理文本粘贴（对齐）
   const text = clipboardData.getData('text/plain');
   if (text) {
     // info 1a. 长文本 → 保存为临时文件，走 file token

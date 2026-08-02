@@ -1,6 +1,6 @@
 // info FlowNode — 流图节点组件
 // info 富信息卡片：角色徽标 + 模型名 + 预览文本 + 状态点 + 时间戳
-// info 对齐 cherry-studio TopicMessageFlowNode 视觉设计
+// info 对齐 TopicMessageFlowNode 视觉设计
 // info 支持 Popover hover 预览（300ms 延迟打开，120ms 延迟关闭）
 
 import React, { memo, useRef, useCallback } from 'react';

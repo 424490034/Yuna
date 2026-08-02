@@ -13,14 +13,6 @@ export const PanelHeader = styled.div`
   flex-shrink: 0;
 `;
 
-export const ApprovalBar = styled.div`
-  flex-shrink: 0;
-  padding: 8px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-`;
-
 export const ApprovalItem = styled.div`
   display: flex;
   align-items: center;

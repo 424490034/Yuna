@@ -1,6 +1,6 @@
 // info Agent Composer 主组件
 // info Agent 场景的 Composer 包装器，集成了编辑器、工具运行时、对话控件、速度控件等
-// info 基于 Cherry Studio AgentComposer.tsx 迁移适配
+// info 参考 AgentComposer.tsx 适配
 
 import React, {
   useCallback,
@@ -108,7 +108,7 @@ import { useLatest } from './shared/useLatest';
 
 // ============================================================
 // info 本地 stub 类型和工具函数
-// info 这些是从 cherry-studio 导入的模块，在 yuan-platform 中暂以本地 stub 替代
+// info 这些是导入的模块，在 yuan-platform 中暂以本地 stub 替代
 // info 后续与后端集成后替换为真实实现
 // ============================================================
 
@@ -206,6 +206,7 @@ type OutputFor<T extends string> = T extends 'file.batch_get_metadata'
 
 // info Composer 附件类型
 interface ComposerAttachment {
+  uid: string;
   id: string;
   name: string;
   origin_name?: string;
@@ -1822,8 +1823,8 @@ const AgentComposerInner = ({
   const buildQueuedPayload = useCallback(
     (draft: ComposerSerializedDraft): ComposerQueuedMessagePayload | null => {
       const payload = buildComposerQueuedPayload(draft, {
-        files,
-        fileTokenId: agentComposerTokenId.file,
+        files: files as FileUIPart[],
+        fileTokenId: (file: FileUIPart) => agentComposerTokenId.file({ id: file.id ?? file.uid }),
         extra: () => ({
           reasoningEffort: model
             ? resolveComposerReasoningEffort(model, reasoningEffort)

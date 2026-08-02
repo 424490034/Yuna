@@ -1,5 +1,5 @@
 // info 紧凑型 Composer 展示模式 Hook
-// info 基于 Cherry Studio useCompactComposerPresentation 设计迁移
+// info 参考 useCompactComposerPresentation 设计
 // info 检测编辑器内容是否可适配单行紧凑模式，自动切换紧凑/常规展示
 
 import type React from 'react';

@@ -1,5 +1,5 @@
 // info buildFlowGraph - 从消息列表构建流图数据
-// info 对齐 cherry-studio：activePath 回溯、分支三态、统计信息、context boundary 检测
+// info 对齐：activePath 回溯、分支三态、统计信息、context boundary 检测
 
 import type { FlowGraphData, EdgeState } from './Flow.types';
 import type { YuanUIMessage } from '../../../types/message';

@@ -1,5 +1,5 @@
 // info 知识库按钮 — 注册知识库选择启动器，点击后打开知识库选择面板
-// info 基于 Cherry Studio KnowledgeBaseButton 设计迁移，适配 yuan-platform 技术栈
+// info 参考 KnowledgeBaseButton 适配
 
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { FileSearchOutlined } from '@ant-design/icons';

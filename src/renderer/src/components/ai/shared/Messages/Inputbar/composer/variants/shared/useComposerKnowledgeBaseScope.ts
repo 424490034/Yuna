@@ -1,6 +1,6 @@
 // info Composer 知识库作用域 Hook
 // info 管理单个 Composer 作用域的知识库可用性、标记解析和选择修剪
-// info 基于 Cherry Studio useComposerKnowledgeBaseScope 设计迁移
+// info 参考 useComposerKnowledgeBaseScope 设计
 
 import { type Dispatch, type SetStateAction, useCallback, useEffect, useMemo, useRef } from 'react';
 

@@ -1,6 +1,6 @@
 // info Chat Composer Token 工具函数
 // info 聊天场景专用的 Composer Token ID 生成和类型导出
-// info 基于 Cherry Studio chatComposerTokens.ts 设计迁移
+// info 参考 chatComposerTokens.ts 设计
 
 import type { ComposerDraftToken, ComposerSerializedToken, ComposerTokenKind } from '../types';
 import { normalizeComposerTokenAttrs } from '../types';

@@ -1,6 +1,6 @@
 // info ConversationComposerSlot — Composer 插槽容器组件
 // info 包装 ComposerContextProvider 和 ComposerCore，管理覆盖层上下文
-// info 基于 Cherry Studio ConversationComposerSlot.tsx 设计迁移
+// info 参考 ConversationComposerSlot.tsx 设计
 
 import type React from 'react';
 import type { ReactNode } from 'react';

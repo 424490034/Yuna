@@ -1,6 +1,6 @@
 // info Composer 编辑器预设配置
 // info 组装所有 tiptap 扩展（Document、Paragraph、Text、HardBreak、TokenNode、UndoRedo、Placeholder、Suggestion）
-// info 基于 Cherry Studio composerPreset.ts 设计迁移
+// info 参考 composerPreset.ts 设计
 
 import type { EditorOptions } from '@tiptap/core';
 import { Placeholder } from '@tiptap/extension-placeholder';

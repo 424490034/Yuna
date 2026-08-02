@@ -1,6 +1,6 @@
 // info Chat 对话控件组件
 // info 聊天场景的上下文控件（助手选择器、模型选择器、知识库、网络搜索等）
-// info 基于 Cherry Studio ChatConversationControls.tsx 设计迁移
+// info 参考 ChatConversationControls.tsx 设计
 
 import React, { useCallback, useState } from 'react';
 import { Button, Select, Tooltip } from 'antd';

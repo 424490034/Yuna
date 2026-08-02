@@ -1,7 +1,7 @@
 // info Composer 覆盖层上下文
 // info 管理 Composer 的覆盖层（如 AskUserQuestion、PermissionRequest），
 // info 支持优先级排序和焦点恢复
-// info 基于 Cherry Studio ComposerContext.ts 设计迁移
+// info 参考 ComposerContext.ts 设计
 
 import type { ReactNode } from 'react';
 import { createContext, useContext, useMemo } from 'react';

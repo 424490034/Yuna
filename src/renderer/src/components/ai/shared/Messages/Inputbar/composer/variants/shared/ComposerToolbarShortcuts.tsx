@@ -1,6 +1,6 @@
 // info Composer 工具栏快捷方式组件
 // info 用户可自定义的持久化工具快捷方式栏，供 Composer 变体共享
-// info 基于 Cherry Studio ComposerToolbarShortcuts.tsx 设计迁移
+// info 参考 ComposerToolbarShortcuts.tsx 设计
 
 import { Button, Popover, Switch, Tooltip } from 'antd';
 import type React from 'react';

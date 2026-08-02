@@ -322,6 +322,8 @@ export interface SessionSettingsParams {
   smallModel?: string;
   // info 额外环境变量
   extraEnv?: Record<string, string | undefined>;
+  // info Gateway 路由专用：真实 providerKey，通过 ANTHROPIC_CUSTOM_HEADERS 传递给 Gateway
+  providerKey?: string;
   // info 模型声明的上下文窗口大小（用于 [1m] 后缀判断）
   declaredContextWindow?: number;
   // info 是否启用外部渠道安全策略
@@ -594,6 +596,10 @@ const BLOCKED_ENV_KEYS: ReadonlySet<string> = new Set<string>([
   'CLAUDE_CODE_USE_BEDROCK',
   'CLAUDE_CODE_USE_VERTEX',
 ]);
+
+// info Gateway 自定义 header 常量：SDK 通过 ANTHROPIC_CUSTOM_HEADERS 携带到 Gateway
+// info Gateway 从此 header 读取真实 providerKey，用于解析 provider 配置
+export const GATEWAY_PROVIDER_KEY_HEADER = 'x-yuan-provider-key';
 
 // info 受限环境变量的安全默认值
 // info 强制禁用 Bedrock / Vertex 后端，统一走 Anthropic API 或网关路由
@@ -1622,10 +1628,36 @@ export async function buildClaudeCodeSessionSettings(
   });
 
   // info 构建环境变量
+  // info 注意：不全量继承 process.env，防止 ~/.claude 凭据或 shell 环境变量污染 SDK 认证
+  // info 仅继承必要的系统变量和代理配置，其余由 extraEnv 显式注入
   const env: Record<string, string | undefined> = {
-    ...(process.env as Record<string, string | undefined>),
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    USERPROFILE: process.env.USERPROFILE,
+    APPDATA: process.env.APPDATA,
+    LOCALAPPDATA: process.env.LOCALAPPDATA,
+    TEMP: process.env.TEMP,
+    TMP: process.env.TMP,
+    SYSTEMROOT: process.env.SYSTEMROOT,
+    COMSPEC: process.env.COMSPEC,
+    LANG: process.env.LANG,
+    TERM: process.env.TERM,
+    SHELL: process.env.SHELL,
+    // info 代理配置
+    HTTP_PROXY: process.env.HTTP_PROXY,
+    HTTPS_PROXY: process.env.HTTPS_PROXY,
+    NO_PROXY: process.env.NO_PROXY,
+    http_proxy: process.env.http_proxy,
+    https_proxy: process.env.https_proxy,
+    no_proxy: process.env.no_proxy,
     ...extraEnv,
   };
+
+  // info 隔离 SDK 配置目录：指向应用私有目录，防止读取 ~/.claude 中的 OAuth 凭据覆盖 API Key
+  // info cherry-studio 通过此机制确保 SDK 只使用应用注入的凭据，而非用户全局登录信息
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { app: electronApp } = require('electron');
+  env.CLAUDE_CONFIG_DIR = path.join(electronApp.getPath('userData'), 'agents', '.claude');
 
   // info 模型路由环境变量
   // info gateway 路由：动态启动 ApiGateway 并获取网关地址
@@ -1633,10 +1665,28 @@ export async function buildClaudeCodeSessionSettings(
     const gatewayRuntime = await resolveApiGatewayRuntime();
     if (gatewayRuntime) {
       env.ANTHROPIC_BASE_URL = gatewayRuntime.baseUrl;
-      env.ANTHROPIC_API_KEY = gatewayRuntime.apiKey;
+      // info SDK 需要真实的 API Key 才会发出请求，空字符串会导致 SDK 卡住不发请求
+      // info 优先使用 routeFacts 中的真实 key（来自用户配置的 provider），fallback 到 gateway 的 key
+      env.ANTHROPIC_API_KEY = routeFacts.apiKey || gatewayRuntime.apiKey;
+      // info 同时设置 ANTHROPIC_AUTH_TOKEN，双保险确保 SDK 使用指定凭据
+      // info SDK 认证优先级：ANTHROPIC_API_KEY > ANTHROPIC_AUTH_TOKEN > ~/.claude/.credentials.json
+      // info 但某些 SDK 版本会对 ANTHROPIC_API_KEY 做 Bearer 前缀处理，AUTH_TOKEN 更可靠
+      env.ANTHROPIC_AUTH_TOKEN = routeFacts.apiKey || gatewayRuntime.apiKey;
     } else if (routeFacts.baseUrl) {
       // info 网关启动失败时，使用预设的 baseUrl 作为降级
       env.ANTHROPIC_BASE_URL = routeFacts.baseUrl;
+    }
+
+    // info 从 params 中提取 providerKey，通过自定义 header 传递给 Gateway
+    // info Gateway 通过该 header 解析真实 provider，而不是依赖 body.model 的格式
+    const gatewayProviderKey = (params as { providerKey?: string }).providerKey;
+    if (gatewayProviderKey) {
+      const existingHeaders = env.ANTHROPIC_CUSTOM_HEADERS;
+      const providerHeader = `${GATEWAY_PROVIDER_KEY_HEADER}: ${gatewayProviderKey}`;
+      env.ANTHROPIC_CUSTOM_HEADERS = existingHeaders
+        ? `${existingHeaders}\n${providerHeader}`
+        : providerHeader;
+      logger.info(`[ClaudeCodeSettings] 注入 Gateway provider header: ${gatewayProviderKey}`);
     }
   } else {
     // info direct / external-cli 路由：使用 routeFacts 中的地址
@@ -1645,6 +1695,8 @@ export async function buildClaudeCodeSessionSettings(
     }
     if (routeFacts.apiKey) {
       env.ANTHROPIC_API_KEY = routeFacts.apiKey;
+      // info direct 路由同样设置 AUTH_TOKEN 双保险
+      env.ANTHROPIC_AUTH_TOKEN = routeFacts.apiKey;
     }
   }
 

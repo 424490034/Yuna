@@ -1,6 +1,6 @@
 // info QuickPanelList — 面板列表项和底部栏组件
 // info 包含 QuickPanelRow（列表行）、QuickPanelFooter（底部栏）和导航辅助函数
-// info 基于 Cherry Studio list.tsx 迁移
+// info 参考 list.tsx
 import type { ReactNode, Ref } from 'react';
 import {
   PanelFooter,

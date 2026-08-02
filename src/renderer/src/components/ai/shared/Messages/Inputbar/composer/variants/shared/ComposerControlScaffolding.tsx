@@ -1,6 +1,6 @@
 // info Composer 控件脚手架组件
 // info 提供 Composer 工具栏、下方控件、工具菜单等共享布局组件
-// info 基于 Cherry Studio ComposerControlScaffolding.tsx 迁移适配
+// info 参考 ComposerControlScaffolding.tsx 适配
 
 import React, { useRef } from 'react';
 import type { ReactNode } from 'react';

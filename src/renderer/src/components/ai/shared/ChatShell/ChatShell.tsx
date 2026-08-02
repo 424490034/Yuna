@@ -48,7 +48,7 @@ const SidebarPane = styled.div<{
   background: var(--sidebar);
 `;
 
-// info 左侧面板拖拽手柄 - cherry-studio 风格：透明热区 + 悬停可见细线
+// info 左侧面板拖拽手柄 - 风格：透明热区 + 悬停可见细线
 const SidebarResizeHandle = styled.div`
   position: absolute;
   right: 0;

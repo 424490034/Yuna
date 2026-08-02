@@ -1,5 +1,5 @@
 // info QuickPanel 默认搜索策略 — 过滤和排序函数
-// info 基于 Cherry Studio defaultStrategies.ts 迁移
+// info 参考 defaultStrategies.ts
 // info 支持拼音搜索、模糊匹配和评分排序
 import * as tinyPinyin from 'tiny-pinyin';
 import type { QuickPanelFilterFn, QuickPanelListItem, QuickPanelSortFn } from './types';

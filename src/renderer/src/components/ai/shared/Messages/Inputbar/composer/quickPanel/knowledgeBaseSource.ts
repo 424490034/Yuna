@@ -1,7 +1,7 @@
 // info 知识库 suggestion 源 — 通过 # 触发，选择知识库
-// info 基于 Cherry Studio 知识库面板设计迁移
+// info 参考 知识库面板设计迁移
 // info 支持查询知识库列表，选择后插入 knowledge 类型 token（携带 knowledgeBaseId 和 promptText）
-import type { QuickPanelItem } from '../quickPanel/QuickPanel';
+import type { QuickPanelItem } from '../quickPanel/suggestionItem';
 import { knowledgeBaseToComposerToken, type KnowledgeBaseInfo } from './composerTokens';
 
 // info 运行时知识库列表缓存

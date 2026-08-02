@@ -1,0 +1,149 @@
+// info V2ChatContentChat — V2ChatContent 的 chat 状态管理包装
+// info 支持两种模式：
+// info   1. 独立模式（chatId）：内部使用 useChatWithHistory（@ai-sdk/react + IpcChatTransport）
+// info   2. 桥接模式（chat）：接收外部 UseAiChatResult，映射为 V2ChatContent 的 props
+// info 适合需要独立 chat 状态管理的场景，或已有 useAiChat 结果但希望使用 V2ChatContent 渲染的场景
+
+import { useMemo, useCallback, type JSX } from 'react';
+import { V2ChatContent } from './index';
+import { useChatWithHistory } from '../hooks/useChatWithHistory';
+import type { V2ChatContentProps } from './index';
+import type { ChatHistoryMessage } from '../hooks/useChatWithHistory';
+import type { AiChatMessage, UseAiChatResult } from '../hooks/useAiChat';
+
+// info V2ChatContentChat Props
+export interface V2ChatContentChatProps
+  extends Omit<
+    V2ChatContentProps,
+    'messages' | 'isStreaming' | 'error' | 'onSendMessage' | 'onStopGeneration'
+  > {
+  // info 独立模式：对话 ID（用于 useChatWithHistory 的 Chat 实例隔离）
+  chatId?: string;
+  // info 桥接模式：外部 UseAiChatResult（来自 useAiChat 的现有状态）
+  chat?: UseAiChatResult;
+  // info 初始消息列表（可选，独立模式时使用）
+  initialMessages?: ChatHistoryMessage[];
+  // info 对话错误回调（可选，独立模式时使用）
+  onChatError?: (error: Error) => void;
+}
+
+/**
+ * V2ChatContentChat — V2ChatContent 的 chat 状态管理包装。
+ *
+ * 支持两种模式：
+ * - **独立模式** (`chatId`)：内部使用 `@ai-sdk/react` 的 Chat + useChat 管理流式对话状态，
+ *   通过 IpcChatTransport 与后端通信。适合不需要自定义 API 的简单场景。
+ * - **桥接模式** (`chat`)：接收外部 `UseAiChatResult`（来自 `useAiChat`），
+ *   将其 messages/isStreaming/sendMessage/stopGeneration 映射为 V2ChatContent 的 props。
+ *   适合已有 useAiChat 状态但希望使用 V2ChatContent 渲染的场景。
+ *
+ * 使用方式：
+ * ```tsx
+ * // 独立模式
+ * <V2ChatContentChat
+ *   chatId="terminal-ai-001"
+ *   config={config}
+ * />
+ *
+ * // 桥接模式
+ * <V2ChatContentChat
+ *   chat={terminalChat}
+ *   config={config}
+ * />
+ * ```
+ */
+export function V2ChatContentChat({
+  chatId,
+  chat,
+  initialMessages = [],
+  onChatError,
+  config,
+  ...rest
+}: V2ChatContentChatProps): JSX.Element {
+  // ─── 独立模式：useChatWithHistory ──────────────────────────────────────
+  const chatWithHistory = useChatWithHistory(
+    chatId ?? '',
+    initialMessages,
+    { onError: onChatError },
+  );
+
+  // ─── 选择消息源 ─────────────────────────────────────────────────────────
+  const hasChat = !!chat;
+
+  // info 消息列表：桥接模式用 chat.messages，独立模式用 useChatWithHistory 的结果
+  const messages = useMemo<AiChatMessage[]>(
+    () => {
+      if (hasChat) {
+        return chat?.messages ?? [];
+      }
+      return chatWithHistory.messages.map((m) => ({
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        ...(m.thinking ? { thinking: m.thinking } : {}),
+        timestamp: m.timestamp ?? Date.now(),
+      }));
+    },
+    [hasChat, chat, chatWithHistory.messages],
+  );
+
+  // info 流式状态
+  const isStreaming = useMemo<boolean>(
+    () => {
+      if (hasChat) {
+        return chat?.isStreaming ?? false;
+      }
+      const status = chatWithHistory.status;
+      return status === 'submitted' || status === 'streaming';
+    },
+    [hasChat, chat, chatWithHistory.status],
+  );
+
+  // info 错误信息
+  const errorMessage = useMemo<string | null>(
+    () => {
+      if (hasChat) {
+        return chat?.chatError ?? null;
+      }
+      const err = chatWithHistory.error;
+      return err ? err.message : null;
+    },
+    [hasChat, chat, chatWithHistory.error],
+  );
+
+  // info 发送消息
+  const handleSendMessage = useCallback(
+    (message: string, modelId?: string, _capabilities?: Record<string, unknown>) => {
+      if (hasChat) {
+        chat?.sendMessage?.(message, modelId, _capabilities as never);
+      } else {
+        chatWithHistory.sendMessage(message, { modelId });
+      }
+    },
+    [hasChat, chat, chatWithHistory.sendMessage],
+  );
+
+  // info 停止生成
+  const handleStopGeneration = useCallback(
+    () => {
+      if (hasChat) {
+        chat?.stopGeneration?.();
+      } else {
+        chatWithHistory.stop();
+      }
+    },
+    [hasChat, chat, chatWithHistory.stop],
+  );
+
+  return (
+    <V2ChatContent
+      config={config}
+      messages={messages}
+      isStreaming={isStreaming}
+      error={errorMessage}
+      onSendMessage={handleSendMessage}
+      onStopGeneration={handleStopGeneration}
+      {...rest}
+    />
+  );
+}

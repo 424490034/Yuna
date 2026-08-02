@@ -7,6 +7,7 @@
  */
 
 import { aiLogger } from '../../logger';
+import { resolveRuntimeConfigForAccount } from '../core/resolveAIAssistantRuntimeConfig';
 import { SystemAiAgent } from '../agents/SystemAiAgent';
 import type { AnyAgentTool } from '../../ai/tools/_shared/toolTypes';
 import type { ModelMessage, UIMessage, UIMessageChunk } from 'ai';
@@ -58,6 +59,8 @@ export interface MessageConfig {
   signal?: AbortSignal;
   onError?: (error: unknown) => void;
   onComplete?: () => void;
+  // info HTTP 请求头（用于从自定义 header 提取 providerKey 等信息）
+  headers?: Record<string, string | string[] | undefined>;
 }
 
 /**
@@ -89,17 +92,50 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
   if (!modelString || typeof modelString !== 'string') {
     throw asClientError(new Error('Request is missing a "model" field'));
   }
+
+  // info 优先从自定义 header 读取 providerKey（SDK 通过 ANTHROPIC_CUSTOM_HEADERS 注入）
+  // info fallback 到 body.model 解析（兼容旧格式 providerId:modelId）
+  const headerProviderKey =
+    (config.headers?.['x-yuan-provider-key'] as string | undefined) ??
+    (config.headers?.['X-Yuan-Provider-Key'] as string | undefined);
+
   let resolvedAddress: ReturnType<typeof resolveGatewayModelAddress>;
   try {
-    resolvedAddress = resolveGatewayModelAddress(modelString);
+    if (headerProviderKey) {
+      // info header 模式：providerKey 来自 header，modelId 来自 body.model（纯模型名）
+      resolvedAddress = {
+        providerId: headerProviderKey,
+        apiModelId: modelString,
+        uniqueModelId: `${headerProviderKey}/${modelString}`,
+        provider: { id: headerProviderKey },
+      };
+    } else {
+      // info 兼容模式：从 body.model 解析 providerId:modelId
+      resolvedAddress = resolveGatewayModelAddress(modelString);
+    }
   } catch (error) {
     throw asClientError(error);
   }
+
   const { providerId, apiModelId: modelId } = resolvedAddress;
 
   const isStreaming =
     config.streaming ??
     ('stream' in params && (params as { stream?: boolean }).stream === true);
+
+  // info 根据 providerKey 解析真实 provider 配置（apiKey、baseUrl 等）
+  // info resolveRuntimeConfigForAccount 期望格式为 "providerKey/modelId"（如 custom-custom8a/glm-5.2）
+  // info 避免使用全局默认 runtime，确保使用正确的凭据调用上游 API
+  const accountRef = `${providerId}/${modelId}`;
+  const providerRuntimeConfig =
+    await resolveRuntimeConfigForAccount(accountRef);
+  if (!providerRuntimeConfig) {
+    throw asClientError(
+      new Error(
+        `Provider "${providerId}" (model="${modelId}") 未找到或未配置有效的 API Key`,
+      ),
+    );
+  }
 
   logger.info(
     `[GatewayProxy] 开始处理 ${isStreaming ? '流式' : '非流式'} 请求: providerId=${providerId}, modelId=${modelId}`,
@@ -126,20 +162,19 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
 
   // 4. 调用 SystemAiAgent
   const agent = SystemAiAgent.getInstance();
-  const runtimeConfig = await agent.getRuntime();
 
   // 构建工具适配器（网关场景不传入客户端工具，留空即可）
   const rawTools: AnyAgentTool[] = [];
   const toolSet = agent.createToolAdapter(rawTools, {
-    ...runtimeConfig,
+    ...providerRuntimeConfig,
     providerKey: providerId,
     modelId,
-    accountId: runtimeConfig.accountId,
+    accountId: providerRuntimeConfig.accountId,
     modelRef: `${providerId}/${modelId}`,
-    baseUrl: runtimeConfig.baseUrl,
-    apiKey: runtimeConfig.apiKey,
-    apiProtocol: runtimeConfig.apiProtocol,
-    vendorId: runtimeConfig.vendorId,
+    baseUrl: providerRuntimeConfig.baseUrl,
+    apiKey: providerRuntimeConfig.apiKey,
+    apiProtocol: providerRuntimeConfig.apiProtocol,
+    vendorId: providerRuntimeConfig.vendorId,
   });
 
   // 5. 适配器和格式化器
@@ -241,15 +276,15 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
             combinedSignal,
             contextMessages as unknown as ModelMessage[],
             {
-              ...runtimeConfig,
+              ...providerRuntimeConfig,
               providerKey: providerId,
               modelId,
-              accountId: runtimeConfig.accountId,
+              accountId: providerRuntimeConfig.accountId,
               modelRef: `${providerId}/${modelId}`,
-              baseUrl: runtimeConfig.baseUrl,
-              apiKey: runtimeConfig.apiKey,
-              apiProtocol: runtimeConfig.apiProtocol,
-              vendorId: runtimeConfig.vendorId,
+              baseUrl: providerRuntimeConfig.baseUrl,
+              apiKey: providerRuntimeConfig.apiKey,
+              apiProtocol: providerRuntimeConfig.apiProtocol,
+              vendorId: providerRuntimeConfig.vendorId,
             },
             rawTools,
           );
@@ -421,15 +456,15 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
       signal,
       contextMessages as unknown as ModelMessage[],
       {
-        ...runtimeConfig,
+        ...providerRuntimeConfig,
         providerKey: providerId,
         modelId,
-        accountId: runtimeConfig.accountId,
+        accountId: providerRuntimeConfig.accountId,
         modelRef: `${providerId}/${modelId}`,
-        baseUrl: runtimeConfig.baseUrl,
-        apiKey: runtimeConfig.apiKey,
-        apiProtocol: runtimeConfig.apiProtocol,
-        vendorId: runtimeConfig.vendorId,
+        baseUrl: providerRuntimeConfig.baseUrl,
+        apiKey: providerRuntimeConfig.apiKey,
+        apiProtocol: providerRuntimeConfig.apiProtocol,
+        vendorId: providerRuntimeConfig.vendorId,
       },
       rawTools,
     );

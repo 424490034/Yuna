@@ -1,7 +1,7 @@
 // info ComposerCore — Composer 覆盖层容器组件
 // info 管理主 Composer 和覆盖层（AskUserQuestion、PermissionRequest）之间的切换，
 // info 支持焦点恢复和层叠渲染
-// info 基于 Cherry Studio ComposerCore.tsx 设计迁移
+// info 参考 ComposerCore.tsx 设计
 
 import type React from 'react';
 import { useLayoutEffect, useRef } from 'react';

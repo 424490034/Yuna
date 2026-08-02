@@ -1,6 +1,6 @@
 // info Chat Composer 草稿缓存管理
 // info 提供聊天输入框草稿的读写缓存功能
-// info 基于 Cherry Studio chatDraftCache.ts 设计迁移
+// info 参考 chatDraftCache.ts 设计
 
 import { Storage } from '../../../../../../../../utils/storage';
 import type { ComposerSerializedToken } from '../../types';
@@ -12,7 +12,7 @@ const DRAFT_CACHE_TTL = 24 * 60 * 60 * 1000;
 export const INPUTBAR_DRAFT_CACHE_KEY = 'inputbar-draft';
 
 // info Composer 附件接口
-export interface ComposerAttachment {
+export interface DraftCacheAttachment {
   // info 附件唯一标识
   id?: string;
   // info 文件 Token 来源 ID
@@ -38,7 +38,7 @@ export interface ChatComposerDraftCache {
   // info 序列化 Token 列表
   tokens: ComposerSerializedToken[];
   // info 附件列表
-  files: ComposerAttachment[];
+  files: DraftCacheAttachment[];
 }
 
 // info 空草稿缓存
@@ -144,7 +144,7 @@ export function readChatDraftCache(): ChatComposerDraftCache {
 export function writeChatDraftCache(
   text: string,
   tokens: readonly ComposerSerializedToken[],
-  files: readonly ComposerAttachment[],
+  files: readonly DraftCacheAttachment[],
 ): void {
   const draft = getCacheableDraft(text, tokens);
   Storage.set(INPUTBAR_DRAFT_CACHE_KEY, {
