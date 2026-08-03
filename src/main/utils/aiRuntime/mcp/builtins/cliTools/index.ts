@@ -1,5 +1,5 @@
 // info CLI 工具管理 MCP Server
-// info 对标 cherry-studio CherryCliTools,提供 cli_list/cli_search/cli_install 工具
+// info 对标 cherry-studio YunaCliTools,提供 cli_list/cli_search/cli_install 工具
 // info cli_list 列出已安装的 CLI 工具清单,cli_search/cli_install 为预留接口
 // info 通过 BinaryManager 获取已安装的工具信息
 
@@ -16,7 +16,7 @@ export const CLI_SEARCH_TOOL_NAME = 'cli_search';
 export const CLI_INSTALL_TOOL_NAME = 'cli_install';
 
 // info CLI 工具名集合
-export const CHERRY_CLI_TOOL_NAMES = [
+export const YUNA_CLI_TOOL_NAMES = [
   CLI_LIST_TOOL_NAME,
   CLI_SEARCH_TOOL_NAME,
   CLI_INSTALL_TOOL_NAME,
@@ -53,14 +53,14 @@ async function executeCliList(): Promise<{
       });
     }
 
-    aiLogger.info(`[CherryCliTools:cli_list] 查询成功: tools=${tools.length}`);
+    aiLogger.info(`[YunaCliTools:cli_list] 查询成功: tools=${tools.length}`);
 
     return {
       content: [{ type: 'text', text: JSON.stringify({ tools }) }],
     };
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
-    aiLogger.error(`[CherryCliTools:cli_list] 查询失败: ${errorMsg}`);
+    aiLogger.error(`[YunaCliTools:cli_list] 查询失败: ${errorMsg}`);
     return {
       content: [{ type: 'text', text: JSON.stringify({ error: errorMsg }) }],
     };
@@ -72,7 +72,7 @@ async function executeCliList(): Promise<{
 async function executeCliSearch(args: {
   query: string;
 }): Promise<{ content: Array<{ type: 'text'; text: string }> }> {
-  aiLogger.info(`[CherryCliTools:cli_search] 查询: ${args.query}`);
+  aiLogger.info(`[YunaCliTools:cli_search] 查询: ${args.query}`);
   return {
     content: [
       {
@@ -95,7 +95,7 @@ async function executeCliInstall(args: {
   requestedVersion?: string;
 }): Promise<{ content: Array<{ type: 'text'; text: string }> }> {
   aiLogger.info(
-    `[CherryCliTools:cli_install] 安装请求: name=${args.name}, tool=${args.tool}`,
+    `[YunaCliTools:cli_install] 安装请求: name=${args.name}, tool=${args.tool}`,
   );
   return {
     content: [
@@ -113,9 +113,9 @@ async function executeCliInstall(args: {
 }
 
 // info 创建 CLI 工具管理 MCP Server
-export async function createCherryCliToolsServer(): Promise<McpServer> {
+export async function createYunaCliToolsServer(): Promise<McpServer> {
   const server = new McpServer(
-    { name: 'cherry-cli-tools', version: '1.0.0' },
+    { name: 'yuna-cli-tools', version: '1.0.0' },
     { capabilities: { tools: {} } },
   );
 
@@ -188,7 +188,7 @@ export async function createCherryCliToolsServer(): Promise<McpServer> {
 }
 
 // info 构建 CLI 工具使用指导段落
-export function buildCherryCliToolsGuidance(): string {
+export function buildYunaCliToolsGuidance(): string {
   return `## CLI 工具使用指导
 
 你可以使用以下 CLI 工具管理已安装的命令行工具:

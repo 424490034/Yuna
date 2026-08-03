@@ -9,11 +9,12 @@ import React, {
   useContext,
   useMemo,
   useRef,
-  useState,
   type CSSProperties,
   type ReactNode,
 } from 'react';
 import { Theme, ThemeClassNameHandout } from '../../../../consts/theme';
+import { StorageKey } from '../../../../consts/storage';
+import { useLatestStorageValue } from '../../../../hooks/useLatestStorageValue';
 
 // info 主题切换过渡动画持续时间（毫秒）
 const THEME_TRANSITION_DURATION = 280;
@@ -181,17 +182,23 @@ const themeTransitionCss = `
 
 // info AI shared 局部主题 Provider
 // info 完全独立，不再与全局 OpenClaw 主题同步
+// info 主题持久化到 localStorage（跨窗口 storage 事件自动同步），下次进入自动恢复
 export const AiSharedThemeProvider: React.FC<AiSharedThemeProviderProps> = ({
   children,
   initialTheme,
 }) => {
-  // info 初始主题：优先用 initialTheme，默认浅色
-  const [theme, setTheme] = useState<Theme>(initialTheme ?? Theme.White);
+  // info 主题状态：优先读取 localStorage 已保存主题，否则用 initialTheme（默认浅色）
+  const [themeValue, updateThemeStorage] = useLatestStorageValue<Theme>(
+    StorageKey.AiSharedTheme,
+    initialTheme ?? Theme.White,
+  );
+  // info 收窄类型：localStorage 无值时回退到 initialTheme（默认浅色）
+  const theme = themeValue ?? initialTheme ?? Theme.White;
 
   // info 主题容器 ref，用于切换时注入过渡动画类
   const themeWrapperRef = useRef<HTMLDivElement>(null);
 
-  // info 切换主题：深色 ↔ 浅色，并添加过渡动画
+  // info 切换主题：深色 ↔ 浅色，并添加过渡动画，同时持久化到 localStorage
   const updateTheme = useCallback(() => {
     // 在主题切换前添加过渡类，使颜色变化平滑过渡
     const el = themeWrapperRef.current;
@@ -202,8 +209,10 @@ export const AiSharedThemeProvider: React.FC<AiSharedThemeProviderProps> = ({
         el.classList.remove('theme-transition');
       }, THEME_TRANSITION_DURATION + 50); // 略长于 transition 时长，确保动画完整
     }
-    setTheme((prev) => (prev === Theme.Dark ? Theme.White : Theme.Dark));
-  }, []);
+    updateThemeStorage(
+      theme === Theme.Dark ? Theme.White : Theme.Dark,
+    );
+  }, [theme, updateThemeStorage]);
 
   // info 计算主题类名
   const themeClassName = ThemeClassNameHandout[theme];

@@ -1,13 +1,13 @@
 // info UnifiedAiChatPanel — 统一 AI 聊天面板，终端/Edge/Desktop/Wallpaper 共用
 // info 通过 featureType + featureSlots 注入 Feature 特有 UI（如 Edge 元素选择、终端工作区路径）
 // info 消息展示、审批、思考、模型选择等全部在此统一
+// info 思考/工具显隐状态持久化到 localStorage（跨窗口自动同步），下次进入自动恢复
 
-import { useMemo, useCallback, type ReactNode, type JSX } from 'react';
+import { useCallback, useMemo, type ReactNode, type JSX } from 'react';
 import { V2ChatContent } from '../V2ChatContent';
 import { XProviderWrapper } from '../providers/XProviderWrapper';
 import type { AiChatPanelConfig } from '../AiChatPanel/types';
-import type { UseAiChatResult, PendingApproval } from '../hooks/useAiChat';
-import { AskUserQuestionCard } from './AskUserQuestionCard';
+import type { UseAiChatResult } from '../hooks/useAiChat';
 import { ConversationToolbar } from '../ConversationToolbar';
 import { ChatShellHeader } from '../ChatShell/ChatShellHeader';
 import {
@@ -17,17 +17,13 @@ import {
   IconButton as MinimalButton,
 } from '../ConversationToolbar/styles';
 import type { UseConversationSessions } from '../hooks/useConversationSessions';
-import {
-  PanelWrapper,
-  PanelHeader,
-  ApprovalItem,
-  ApprovalToolName,
-} from './styles';
-import { Button, Space } from 'antd';
-import { CheckOutlined, CloseOutlined } from '@ant-design/icons';
+import { PanelWrapper, PanelHeader } from './styles';
+import { CloseOutlined } from '@ant-design/icons';
 import type { FileUIPart } from '../Messages/Inputbar/types';
 import type { ComposerContextValue } from '../Messages/Inputbar/composer/ComposerContext';
 import { useToolApprovalComposerOverrides } from '../Messages/Inputbar/composer/useToolApprovalComposerOverrides';
+import { StorageKey } from '../../../../consts/storage';
+import { useLatestStorageValue } from '../../../../hooks/useLatestStorageValue';
 
 // ─── 类型 ───
 
@@ -123,72 +119,41 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
     pendingApprovals,
     approveApproval,
     denyApproval,
-    alwaysAllowApproval,
     deleteMessage,
     regenerateLast,
   } = chat;
 
+  // info 思考/工具显隐控制状态（持久化到 localStorage；shellMode 时由 ChatShellHeader 常驻展示，非 shell 由 V2ChatContent 内部悬浮按钮管理）
+  const [showThinkingValue, updateShowThinking] = useLatestStorageValue<boolean>(
+    StorageKey.AiShowThinking,
+    true,
+  );
+  const [showToolsValue, updateShowTools] = useLatestStorageValue<boolean>(
+    StorageKey.AiShowTools,
+    true,
+  );
+  // info 收窄类型：localStorage 无值时回退默认全部显示
+  const showThinking = showThinkingValue ?? true;
+  const showTools = showToolsValue ?? true;
+
+  // info 切换思考展示（更新状态并持久化）
+  const handleToggleThinking = useCallback(() => {
+    updateShowThinking(!showThinking);
+  }, [showThinking, updateShowThinking]);
+
+  // info 切换工具展示（更新状态并持久化）
+  const handleToggleTools = useCallback(() => {
+    updateShowTools(!showTools);
+  }, [showTools, updateShowTools]);
+
   // info 发送处理：优先用注入的 customSendMessage（首问自动建会），否则回退 chat.sendMessage
   const handleSend = customSendMessage ?? sendMessage;
-
-  // info askUserQuestion 覆盖层渲染（复用 AskUserQuestionCard）
-  const renderAskUserQuestion = useCallback(
-    (approval: PendingApproval) => (
-      <AskUserQuestionCard
-        toolName={approval.toolName}
-        toolArgs={approval.toolArgs}
-        approvalId={approval.approvalId}
-        onSubmit={approveApproval}
-        onReject={denyApproval}
-      />
-    ),
-    [approveApproval, denyApproval],
-  );
-
-  // info 通用工具审批覆盖层渲染（确认/始终同意/拒绝）
-  const renderToolApproval = useCallback(
-    (approval: PendingApproval) => (
-      <ApprovalItem>
-        <ApprovalToolName>
-          ⚠️ 工具 <strong>{approval.toolName}</strong> 需要您的审批
-        </ApprovalToolName>
-        <Space size="small">
-          <Button
-            type="primary"
-            size="small"
-            icon={<CheckOutlined />}
-            onClick={() => approveApproval(approval.approvalId)}
-          >
-            确认
-          </Button>
-          <Button
-            size="small"
-            onClick={() => alwaysAllowApproval?.(approval.approvalId)}
-          >
-            始终同意
-          </Button>
-          <Button
-            size="small"
-            danger
-            icon={<CloseOutlined />}
-            onClick={() => denyApproval(approval.approvalId)}
-          >
-            拒绝
-          </Button>
-        </Space>
-      </ApprovalItem>
-    ),
-    [approveApproval, denyApproval, alwaysAllowApproval],
-  );
 
   // info 工具审批 Composer 覆盖层 — 审批时替换主 Inputbar
   const overrides = useToolApprovalComposerOverrides({
     pendingApprovals,
     approveApproval,
     denyApproval,
-    alwaysAllowApproval,
-    renderAskUserQuestion,
-    renderToolApproval,
   });
 
   // info Composer 上下文（传递给 V2ChatContent → ConversationComposerSlot）
@@ -279,6 +244,10 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
           <ChatShellHeader
             title={conversationSessions?.activeTitle || title || ''}
             onClose={onClose}
+            showThinking={showThinking}
+            showTools={showTools}
+            onToggleThinking={handleToggleThinking}
+            onToggleTools={handleToggleTools}
           />
         ) : conversationSessions ? (
           <ConversationToolbar
@@ -344,6 +313,10 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
           onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
           showPermissionModeToggle={showPermissionModeToggle}
           composerContext={composerContext}
+          showThinking={shellMode ? showThinking : undefined}
+          showTools={shellMode ? showTools : undefined}
+          onToggleThinking={shellMode ? handleToggleThinking : undefined}
+          onToggleTools={shellMode ? handleToggleTools : undefined}
         />
       </PanelWrapper>
     </XProviderWrapper>

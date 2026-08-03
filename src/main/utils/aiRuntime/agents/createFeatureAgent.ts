@@ -18,7 +18,10 @@ import { AsyncQueue } from '../core/stream/AsyncQueue';
 import { runWithToolExecStreamContext } from '../../ai/utils/interaction';
 import { resolveRuntimeConfigForAccount } from '../core/resolveAIAssistantRuntimeConfig';
 import { createSpawnSubagentTool } from '../../../ai/tools/builtins/SpawnSubagentTool';
-import { ClaudeCodeAgent } from '../runtimes/claudeCode/ClaudeCodeAgent';
+import {
+  getOrCreateClaudeCodeAgent,
+  readClaudePermissionMode,
+} from '../runtimes/claudeCode/claudeCodeAgentRegistry';
 import { deriveRouteFacts } from '../runtimes/claudeCode/settingsBuilder';
 import { aiLogger } from '../../logger';
 import type { PersistentMessage } from '../core/session/types';
@@ -228,18 +231,22 @@ export function createFeatureAgent(
       streamManager.updateStatus(conversationId, 'streaming');
 
       // info P0-P: Plan 模式路由 — 当 permissionMode === 'plan' 时经由 ClaudeCodeAgent 处理
+      // info 实例从注册表获取/创建（复用同一连接，支持权限子模式热更新）
       if (params.permissionMode === 'plan') {
-        const claudeCodeAgent = new ClaudeCodeAgent();
+        const claudeCodeAgent = getOrCreateClaudeCodeAgent(featureType);
         const runtimeConfigOverride = params.modelId
           ? await resolveRuntimeConfigForAccount(params.modelId)
           : undefined;
         const gatewayModel = runtimeConfigOverride?.modelId;
+        // info 内层权限子模式从 agent 配置读取（持久化于 agentTable.configuration.claude_permission_mode）
+        const claudePermissionMode = readClaudePermissionMode(featureType);
         const result = await claudeCodeAgent.streamChat({
           userMessage: params.message,
           systemPrompt: '',
+          reuseSession: true,
           sessionSettings: {
             cwd: process.cwd(),
-            permissionMode: 'plan',
+            permissionMode: claudePermissionMode,
             // info P1: Plan 模式多模型参数
             planModel: params.planModelId,
             smallModel: params.smallModelId,

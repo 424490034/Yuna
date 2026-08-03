@@ -23,7 +23,10 @@ import { createLanguageModel } from '../core/modelFactory';
 // info SystemAiAgent 单例类
 // info 保持与旧版 AIChat 兼容的契约，内部使用 AiRuntimeCore
 import { createSpawnSubagentTool } from '../../../ai/tools/builtins/SpawnSubagentTool';
-import { ClaudeCodeAgent } from '../runtimes/claudeCode/ClaudeCodeAgent';
+import {
+  getOrCreateClaudeCodeAgent,
+  readClaudePermissionMode,
+} from '../runtimes/claudeCode/claudeCodeAgentRegistry';
 import { deriveRouteFacts } from '../runtimes/claudeCode/settingsBuilder';
 
 // info 注入 spawn_subagent 元工具到工具列表（避免重复注入）
@@ -245,14 +248,18 @@ export class SystemAiAgent {
     collectResult: () => Promise<AiRuntimeStreamResult>;
   }> {
     // info P0-P: Plan 模式路由 — 当 permissionMode === 'plan' 时经由 ClaudeCodeAgent 处理
+    // info 实例从注册表获取/创建（复用同一连接，支持权限子模式热更新），agentId 固定为 'system'
     if (permissionMode === 'plan') {
-      const claudeCodeAgent = new ClaudeCodeAgent();
+      const claudeCodeAgent = getOrCreateClaudeCodeAgent('system');
+      // info 内层权限子模式从 agent 配置读取（持久化于 agentTable.configuration.claude_permission_mode）
+      const claudePermissionMode = readClaudePermissionMode('system');
       const result = await claudeCodeAgent.streamChat({
         userMessage,
         systemPrompt,
+        reuseSession: true,
         sessionSettings: {
           cwd: process.cwd(),
-          permissionMode: 'plan',
+          permissionMode: claudePermissionMode,
           routeFacts: deriveRouteFacts({
             baseUrl: runtimeConfigOverride?.baseUrl,
             apiKey: runtimeConfigOverride?.apiKey,

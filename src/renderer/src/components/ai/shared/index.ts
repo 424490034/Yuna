@@ -13,19 +13,8 @@ export type {
   AiChatSseEvent,
 } from './hooks/useAiChat';
 
-// info AI SDK Chat + useChat 包装（基于 @ai-sdk/react）
-export { useChatWithHistory } from './hooks/useChatWithHistory';
-export type {
-  UseChatWithHistoryReturn,
-  ChatHistoryMessage,
-} from './hooks/useChatWithHistory';
-
-// info 流式覆盖层 hook（基于 ai readUIMessageStream）
-export { useExecutionOverlay } from './hooks/useExecutionOverlay';
-export type {
-  ExecutionOverlayApi,
-  ExecutionFinishEvent,
-} from './hooks/useExecutionOverlay';
+// info 流式覆盖层 hook（基于 ai readUIMessageStream，内部使用，不对外暴露）
+//   V2ChatContent 内部直接引用 hooks/useExecutionOverlay
 
 // info 核心组件
 export { SkillPicker } from './SkillPicker';
@@ -34,8 +23,9 @@ export { AiFloatingButton } from './AiFloatingButton';
 
 // info 辅助组件
 export { ContextCard } from './ContextCard';
-export { AiDisplayToggle } from './AiDisplayToggle';
-export { ThinkBlock } from './ThinkBlock';
+// info AiDisplayToggle / ThinkBlock 为内部组件，不对外暴露
+//   - AiDisplayToggle 由 V2ChatContent 内部集成 ProcessVisibilityContext
+//   - ThinkBlock 由 MessageProcessGroup 内部使用 ThoughtChain 替代
 
 // info AiChatPanel 类型（共享给 V2ChatContent 及业务侧使用）
 export type {
@@ -47,8 +37,9 @@ export type {
 export type { FileUIPart } from './Messages/Inputbar';
 
 // info V2 新架构聊天面板（F18-F22 整合入口）
-export { V2ChatContent, V2ChatContentChat } from './V2ChatContent';
-export type { V2ChatContentChatProps } from './V2ChatContent';
+export { V2ChatContent } from './V2ChatContent';
+// info V2ChatContentChat 为内部包装组件，不对外暴露
+//   外部请直接使用 V2ChatContent
 
 // info 新架构 Messages + Inputbar 组件（F21）
 export { Messages, BubbleContent } from './Messages';

@@ -168,8 +168,21 @@ describe('toolRules - buildClaudeMcpToolName MCP 工具全名构建', () => {
   });
 
   // info 测试用例：构建带连字符的服务端名
-  it('cherry-tools + kb_manage 组合为 mcp__cherry-tools__kb_manage', () => {
+  it('yuna-tools + kb_manage 组合为 mcp__yuna-tools__kb_manage', () => {
     // info 断言构建结果
-    expect(buildClaudeMcpToolName('cherry-tools', 'kb_manage')).toBe('mcp__cherry-tools__kb_manage');
+    expect(buildClaudeMcpToolName('yuna-tools', 'kb_manage')).toBe('mcp__yuna-tools__kb_manage');
+  });
+});
+
+// info 测试组：auto 模式权限解析
+describe('toolRules - auto 模式权限解析', () => {
+  // info 测试用例：auto 模式下内置工具返回 allow
+  it('auto 模式下内置工具返回 allow', () => {
+    // info 使用内置回退列表（无 descriptors）
+    const policies = resolveClaudeToolAccess('auto');
+    // info 所有内置工具都应该 allow（auto 模式自动允许内置工具）
+    for (const policy of policies) {
+      expect(policy.decision).toBe('allow');
+    }
   });
 });

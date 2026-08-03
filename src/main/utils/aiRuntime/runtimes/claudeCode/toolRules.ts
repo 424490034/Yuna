@@ -2,6 +2,8 @@
 // info 将权限模式解析为工具级别的 allow/deny/prompt 决策
 // info 同时提供 invocation 级别的 Bash 白名单检查和通配符匹配工具
 
+import { normalizeClaudePermissionMode } from './normalizeClaudePermissionMode'
+
 // info 工具决策类型
 export type ClaudeToolDecision = 'allow' | 'deny' | 'prompt'
 
@@ -116,13 +118,21 @@ export function resolveClaudeToolAccess(
 
 // info 根据权限模式解析单个工具的决策
 function resolveSingleToolAccess(toolName: string, permissionMode: string): ClaudeToolDecision {
+  // info 规范化权限模式，非法值降级为 default
+  const mode = normalizeClaudePermissionMode(permissionMode)
+
+  // info auto 模式下所有内置工具自动允许
+  if (mode === 'auto') {
+    return 'allow'
+  }
+
   // info bypassPermissions 模式下所有工具自动允许
-  if (permissionMode === 'bypassPermissions') {
+  if (mode === 'bypassPermissions') {
     return 'allow'
   }
 
   // info acceptEdits 模式下文件编辑工具自动允许，其余需提示
-  if (permissionMode === 'acceptEdits') {
+  if (mode === 'acceptEdits') {
     if (ACCEPT_EDITS_TOOLS.has(toolName)) {
       return 'allow'
     }
@@ -131,7 +141,7 @@ function resolveSingleToolAccess(toolName: string, permissionMode: string): Clau
   }
 
   // info plan 模式下只读工具允许，写操作和 shell 需提示
-  if (permissionMode === 'plan') {
+  if (mode === 'plan') {
     if (DEFAULT_SAFE_TOOLS.has(toolName)) {
       return 'allow'
     }
@@ -152,19 +162,22 @@ export function resolveClaudeToolInvocationAccess(
   input: Record<string, unknown>,
   permissionMode: string,
 ): ClaudeToolDecision {
+  // info 规范化权限模式
+  const mode = normalizeClaudePermissionMode(permissionMode)
+
   // info bypassPermissions 模式下始终允许
-  if (permissionMode === 'bypassPermissions') {
+  if (mode === 'bypassPermissions') {
     return 'allow'
   }
 
   // info 基础决策
-  const baseDecision = resolveSingleToolAccess(toolName, permissionMode)
+  const baseDecision = resolveSingleToolAccess(toolName, mode)
   if (baseDecision !== 'prompt') {
     return baseDecision
   }
 
   // info acceptEdits 模式下检查 Bash 白名单命令
-  if (permissionMode === 'acceptEdits' && toolName === 'Bash') {
+  if (mode === 'acceptEdits' && toolName === 'Bash') {
     if (isAcceptEditsBashInvocation(input)) {
       return 'allow'
     }

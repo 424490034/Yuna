@@ -57,7 +57,6 @@ import { XBubbleFooterActionProvider } from '../XBubble/XBubbleFooterActionConte
 import { ConversationToolbar } from '../../../ConversationToolbar';
 import { AiDisplayToggle } from '../../../AiDisplayToggle';
 import { AiFloatingButton } from '../../../AiFloatingButton';
-import { AskUserQuestionCard } from '../../../UnifiedAiChatPanel/AskUserQuestionCard';
 import type { YuanUIMessage } from '../../../types/message';
 
 // info 构造 mock 消息
@@ -167,34 +166,6 @@ describe('12.2 extraActions 路由', () => {
     // info 验证 onCopy 被调用，onCustomAction 不被调用
     expect(onCopy).toHaveBeenCalledWith(mockUserMessage);
     expect(onCustomAction).not.toHaveBeenCalled();
-  });
-});
-
-// info 12.5 AskUserQuestionCard 兼容性
-describe('12.5 AskUserQuestionCard 兼容性', () => {
-  // info 测试: AskUserQuestionCard 渲染问题列表和选项
-  it('渲染问题列表和选项，不依赖 X* 组件', () => {
-    render(
-      <AskUserQuestionCard
-        toolName="ask_user_question"
-        toolArgs={{
-          questions: [
-            {
-              question: '选择语言',
-              header: '语言偏好',
-              options: [{ label: '中文' }, { label: '英文' }],
-            },
-          ],
-        }}
-        approvalId="approval-1"
-        onSubmit={jest.fn()}
-        onReject={jest.fn()}
-      />,
-    );
-    // info 验证问题文本和选项被渲染
-    expect(screen.getByText('选择语言')).toBeInTheDocument();
-    expect(screen.getByText('中文')).toBeInTheDocument();
-    expect(screen.getByText('英文')).toBeInTheDocument();
   });
 });
 

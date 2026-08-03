@@ -1,6 +1,6 @@
 // info ChatShellHeader - Shell 模式下的顶部栏
 // info 替代旧版 ConversationToolbar，移除了历史 Popover 和新建按钮（新建移到左侧栏）
-// info 包含：标题 + 右侧面板快捷按钮 + 主题切换 + 关闭
+// info 包含：标题 + AiDisplayToggle（左侧常驻）+ 右侧面板快捷按钮 + 主题切换 + 关闭
 
 import styled from 'styled-components';
 import { CloseOutlined, MoonOutlined, SunOutlined } from '@ant-design/icons';
@@ -9,6 +9,7 @@ import { FontWeight } from '../../../../styles/FontWeight';
 import { useAiSharedThemeContext } from '../providers/AiSharedThemeProvider';
 import { Theme } from '../../../../consts/theme';
 import { useRightPanel } from '../RightPanel/RightPanelProvider';
+import { AiDisplayToggle } from '../AiDisplayToggle';
 import type { ReactNode } from 'react';
 
 // info 顶部栏容器
@@ -75,14 +76,14 @@ const IconButton = styled.button`
   }
 `;
 
-// info 右侧面板快捷按钮
+// info 右侧面板快捷按钮（仅 icon 展示，label 通过 title tooltip 呈现）
 const ShortcutButton = styled.button<{ $active?: boolean }>`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  width: 28px;
   height: 28px;
-  padding: 0 8px;
+  padding: 0;
   border: none;
   border-radius: 6px;
   background-color: ${({ $active }) =>
@@ -96,7 +97,6 @@ const ShortcutButton = styled.button<{ $active?: boolean }>`
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
-  white-space: nowrap;
 
   &:hover {
     background-color: var(--edge-white-alpha-10);
@@ -118,18 +118,31 @@ export interface ChatShellHeaderProps {
   // info 右侧面板快捷按钮（可选，由外部通过 RightPanelProvider 提供）
   // info 如果未提供，则直接从 RightPanelProvider 读取 capabilities 渲染
   shortcuts?: ReactNode;
+  // info 是否展示思考过程（可选，提供后左侧常驻渲染 AiDisplayToggle）
+  showThinking?: boolean;
+  // info 是否展示工具调用（可选，提供后左侧常驻渲染 AiDisplayToggle）
+  showTools?: boolean;
+  // info 切换思考展示（可选，提供后左侧常驻渲染 AiDisplayToggle）
+  onToggleThinking?: () => void;
+  // info 切换工具展示（可选，提供后左侧常驻渲染 AiDisplayToggle）
+  onToggleTools?: () => void;
 }
 
 /**
  * ChatShellHeader - Shell 模式下的顶部栏。
  *
- * 包含：标题 + 右侧面板快捷按钮 + 主题切换 + 关闭按钮。
+ * 包含：标题 + AiDisplayToggle（左侧常驻）+ 右侧面板快捷按钮 + 主题切换 + 关闭按钮。
  * 右侧面板快捷按钮通过 RightPanelProvider 的 capabilities 自动渲染。
+ * AiDisplayToggle 由外部通过 showThinking/showTools/onToggleThinking/onToggleTools 注入。
  */
 export function ChatShellHeader({
   title,
   onClose,
   shortcuts,
+  showThinking,
+  showTools,
+  onToggleThinking,
+  onToggleTools,
 }: ChatShellHeaderProps): React.JSX.Element {
   // info 主题切换
   const { theme, updateTheme } = useAiSharedThemeContext();
@@ -147,7 +160,17 @@ export function ChatShellHeader({
     <HeaderContainer>
       <HeaderTitle title={title}>{title || 'AI 助手'}</HeaderTitle>
 
-      {/* info 右侧面板快捷按钮（能力切换） */}
+      {/* info AiDisplayToggle 左侧常驻（思考/工具显隐切换） */}
+      {onToggleThinking && onToggleTools && (
+        <AiDisplayToggle
+          showThinking={showThinking ?? true}
+          showTools={showTools ?? true}
+          onToggleThinking={onToggleThinking}
+          onToggleTools={onToggleTools}
+        />
+      )}
+
+      {/* info 右侧面板快捷按钮（能力切换，默认仅展示 icon） */}
       {capabilities.length > 0 && (
         <HeaderCenter>
           {capabilities.map((cap) => (
@@ -158,7 +181,6 @@ export function ChatShellHeader({
               title={cap.label}
             >
               {cap.icon}
-              <span>{cap.label}</span>
             </ShortcutButton>
           ))}
         </HeaderCenter>

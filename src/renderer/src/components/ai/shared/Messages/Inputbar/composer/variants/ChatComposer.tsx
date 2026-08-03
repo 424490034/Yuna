@@ -5,9 +5,7 @@
 // info 提供聊天场景的完整输入体验：草稿缓存、输入历史、引用插入、文件能力、知识库范围等
 
 import React, {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -81,17 +79,44 @@ import { useInputHistory } from '../useInputHistory';
 import type { InputHistoryDirection } from '../inputHistoryNavigation';
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock';
 
-// =============================================================================
-// info 本地 Stub 模块（yuan-platform 中尚未迁移的依赖）
-// =============================================================================
+// info Adapter 模块（yuan-platform 适配层）
+import { logger } from '../adapter';
+import { toast } from '../adapter';
+import { EventEmitter } from '../adapter';
+import { useIsActiveTab } from '../adapter';
+import { getSendMessageShortcutLabel } from '../adapter';
+import { ConversationTopBarPortal } from '../adapter';
+import { useConversationTopBarPortalLayout } from '../adapter';
+import { NewConversationIcon } from '../adapter';
+import { ResourceEditDialogEventHost } from '../adapter';
+import { useActiveComposerOverride } from '../adapter';
+import { useModels } from '../adapter';
+import { useProviders } from '../adapter';
+import { useKnowledgeBases } from '../adapter';
+import { useCache } from '../adapter';
+import { usePreference } from '../adapter';
+import { useTopicStreamStatus } from '../adapter';
+import { useTopicAwaitingApproval } from '../adapter';
+import { useTopicMutations } from '../adapter';
+import { useAssistant } from '../adapter';
+import { useCommandHandler } from '../adapter';
+import type { AdapterModel } from '../adapter';
+import {
+  canModelUseAssistantWebSearch,
+  isGPT5SeriesReasoningModel,
+  isOpenAIWebSearchModel,
+  resolveReasoningEffortForModel,
+  canEditAssistantMessageParts,
+  getKnowledgeBaseIdsFromParts,
+  withKnowledgeScopePart,
+} from '../adapter';
+import { buildFilePartsForAttachments, withComposerFilePartMeta, createComposerUserMessageParts, trimComposerDraftBoundaryBlankLines } from '../adapter';
+import { useChatWrite } from '../ChatWriteContext';
+import { MessageEditingProvider, useMessageEditing } from '../MessageEditingContext';
 
-// info 日志 stub（替代 @logger loggerService）
-const logger = {
-  withContext: (_ctx: string) => ({
-    warn: (msg: string, data?: unknown) => console.warn(`[ChatComposer] ${msg}`, data),
-    error: (msg: string, data?: unknown) => console.error(`[ChatComposer] ${msg}`, data),
-  }),
-};
+// =============================================================================
+// info 类型定义
+// =============================================================================
 
 // info 推理强度选项类型（替代 @shared/types/aiSdk）
 type ReasoningEffortOption = 'default' | 'none' | 'auto' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -109,7 +134,6 @@ interface Model extends RuntimeModel {
 }
 
 // info 附件接口（扩展 RuntimeComposerAttachment，添加 ChatComposer 特有字段）
-// info 直接继承 RuntimeComposerAttachment 确保 id 必需，兼容 toolRuntime 和 composerFileTokenId
 interface ComposerAttachment extends RuntimeComposerAttachment {
   fileTokenSourceId?: string;
   origin_name?: string;
@@ -117,24 +141,23 @@ interface ComposerAttachment extends RuntimeComposerAttachment {
   ext?: string;
 }
 
-// info 唯一模型 ID 类型（替代 @shared/data/types/model）
+// info 唯一模型 ID 类型
 type UniqueModelId = string;
 
-// info 提供者接口（替代 @shared/data/types/provider）
+// info 提供者接口
 interface Provider {
   id: string;
   name: string;
 }
 
-// info 知识库接口（替代 @shared/data/types/knowledge）
+// info 知识库接口
 interface KnowledgeBase {
   id: string;
   name: string;
   description?: string;
 }
 
-// info 排队消息载荷（扩展自 shared/composerQueuedPayload，ChatComposer 特有字段）
-// info ComposerQueuedMessagePayload 基础类型定义在 composerQueuedPayload.ts
+// info 排队消息载荷
 interface ComposerQueuedMessagePayload {
   text: string;
   attachments?: unknown[];
@@ -144,24 +167,17 @@ interface ComposerQueuedMessagePayload {
   fastMode?: boolean;
 }
 
-// info 话题类型（替代 @renderer/types/topic）
+// info 话题类型
 type TopicType = 'chat' | 'agent' | 'quick-assistant' | 'painting';
 
-// info 话题接口（替代 @renderer/types/topic）
+// info 话题接口
 interface Topic {
   id: string;
   assistantId?: string;
   type?: TopicType;
 }
 
-// info 话题流状态（替代 @renderer/hooks/useTopicStreamStatus）
-interface TopicStreamStatusHook {
-  isPending: boolean;
-  isFulfilled: boolean;
-  markSeen: () => void;
-}
-
-// info 编辑消息上下文（替代 @renderer/components/chat/editing/MessageEditingContext）
+// info 编辑消息上下文
 interface MessageEditingContextValue {
   editingMessage: {
     message: { id: string; topicId: string; role: string };
@@ -173,20 +189,7 @@ interface MessageEditingContextValue {
   stopEditing: () => void;
 }
 
-// info 聊天写入上下文（替代 @renderer/hooks/chat/ChatWriteContext）
-interface ChatWriteContextValue {
-  pause: () => void;
-  startNewContext: () => Promise<void>;
-  canStartNewContext?: boolean;
-  editMessage: (messageId: string, parts: CherryMessagePart[]) => Promise<void>;
-  forkAndResend: (
-    messageId: string,
-    parts: CherryMessagePart[],
-    options?: { reasoningEffort?: ReasoningEffortOption; fastMode?: boolean },
-  ) => Promise<void>;
-}
-
-// info 助手上下文（替代 @renderer/hooks/useAssistant）
+// info 助手上下文
 interface AssistantContext {
   assistant: {
     id: string;
@@ -208,210 +211,11 @@ interface AssistantContext {
   updateAssistantSettings: (settings: Record<string, unknown>) => Promise<void>;
 }
 
-// =============================================================================
-// info 本地 Stub Hooks
-// =============================================================================
-
-// info MessageEditing Context（本地 stub）
-const MessageEditingContext = createContext<MessageEditingContextValue>({
-  editingMessage: null,
-  cancelEditing: () => undefined,
-  stopEditing: () => undefined,
-});
-
-// info MessageEditing Provider（本地 stub）
-const MessageEditingProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [editingMessage, setEditingMessage] = useState<MessageEditingContextValue['editingMessage']>(null);
-
-  const cancelEditing = useCallback(() => setEditingMessage(null), []);
-  const stopEditing = useCallback(() => setEditingMessage(null), []);
-
-  const value = useMemo<MessageEditingContextValue>(
-    () => ({ editingMessage, cancelEditing, stopEditing }),
-    [editingMessage, cancelEditing, stopEditing],
-  );
-
-  return <MessageEditingContext.Provider value={value}>{children}</MessageEditingContext.Provider>;
-};
-
-// info 获取编辑消息上下文
-const useMessageEditing = (): MessageEditingContextValue => useContext(MessageEditingContext);
-
-// info 会话顶部栏 Portal（本地 stub）
-const ConversationTopBarPortal: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  return <>{children}</>;
-};
-
-// info 顶部栏布局 Hook（本地 stub）
-const useConversationTopBarPortalLayout = (): { available: boolean; iconOnly: boolean } => {
-  return { available: false, iconOnly: false };
-};
-
-// info 活跃 Composer 覆盖层 Hook（本地 stub）
-const useActiveComposerOverride = (): unknown => null;
-
-// info 聊天写入 Hook（本地 stub）
-const useChatWrite = (): ChatWriteContextValue | null => {
-  return null;
-};
-
-// info 助手 Hook（本地 stub）
-const useAssistant = (
-  _assistantId: string | null | undefined,
-  _options?: { loadDefaultModel?: boolean },
-): AssistantContext => {
-  return {
-    assistant: null,
-    isLoading: false,
-    model: undefined,
-    isModelPending: false,
-    isModelMissing: false,
-    setModel: () => undefined,
-    updateAssistantSettings: async () => undefined,
-  };
-};
-
-// info 模型列表 Hook（本地 stub）
-const useModels = (_options?: { enabled?: boolean }): { models: Model[] } => {
-  return { models: [] };
-};
-
-// info 提供者列表 Hook（本地 stub）
-const useProviders = (
-  _providerId?: string,
-  _options?: { enabled?: boolean },
-): { providers: Provider[] } => {
-  return { providers: [] };
-};
-
-// info 话题变更 Hook（本地 stub）
-const useTopicMutations = (): { updateTopic: (topicId: string, data: Record<string, unknown>) => Promise<void> } => {
-  return {
-    updateTopic: async () => undefined,
-  };
-};
-
-// info 话题审批等待 Hook（本地 stub）
-const useTopicAwaitingApproval = (_scopeKey: string): boolean => false;
-
-// info 话题流状态 Hook（本地 stub）
-const useTopicStreamStatus = (_scopeKey: string): TopicStreamStatusHook => {
-  return { isPending: false, isFulfilled: true, markSeen: () => undefined };
-};
-
-// info 知识库列表 Hook（本地 stub）
-const useKnowledgeBases = (): { bases: KnowledgeBase[]; isLoading: boolean } => {
-  return { bases: [], isLoading: false };
-};
-
-// info 活跃标签页 Hook（本地 stub）
-const useIsActiveTab = (): boolean => true;
-
-// info 命令处理 Hook（本地 stub）
-const useCommandHandler = (
-  _command: string,
-  _handler: () => void,
-  _options?: { enabled?: boolean },
-): void => {
-  // info Stub：不执行任何操作
-};
-
-// info 缓存 Hook（本地 stub）
-const useCache = <T,>(_key: string): [T | undefined, (value: T) => void] => {
-  const [value, setValue] = useState<T | undefined>(undefined);
-  return [value, setValue];
-};
-
-// info 偏好 Hook（本地 stub）
-const usePreference = <T,>(_key: string): [T | undefined] => {
-  return [undefined];
-};
-
-// info 事件服务（本地 stub）
+// info 事件名称常量
 const EVENT_NAMES = {
   FOCUS_CHAT_COMPOSER: 'focus-chat-composer',
   LOCATE_MESSAGE: 'locate-message',
 } as const;
-
-// info 事件发射器（本地 stub）
-const EventEmitter = {
-  emit: (_eventName: string, _payload: unknown) => {
-    // info Stub：不执行任何操作
-  },
-  on: (_eventName: string, _handler: (payload: unknown) => void): (() => void) => {
-    // info Stub：返回空取消函数
-    return () => undefined;
-  },
-};
-
-// info Toast 服务（本地 stub）
-const toast = {
-  error: (msg: string) => console.error(`[Toast] Error: ${msg}`),
-  warning: (msg: string) => console.warn(`[Toast] Warning: ${msg}`),
-};
-
-// info 发送快捷键标签（本地 stub）
-const getSendMessageShortcutLabel = (_shortcut: string): string => {
-  return 'Enter';
-};
-
-// info 构建文件部分（本地 stub）
-const buildFilePartsForAttachments = async (_attachments: ComposerAttachment[]): Promise<CherryMessagePart[]> => {
-  return [];
-};
-
-// info 文件部分元数据（本地 stub）
-const withComposerFilePartMeta = (part: CherryMessagePart, _file: ComposerAttachment): CherryMessagePart => {
-  return part;
-};
-
-// info 模型工具函数（本地 stub）
-const canModelUseAssistantWebSearch = (_model: Model): boolean => false;
-const isGPT5SeriesReasoningModel = (_model: Model): boolean => false;
-const isOpenAIWebSearchModel = (_model: Model): boolean => false;
-const resolveReasoningEffortForModel = (
-  _model: Model,
-  _currentEffort: ReasoningEffortOption,
-): ReasoningEffortOption | undefined => undefined;
-
-// info 消息部件辅助函数（本地 stub）
-const canEditAssistantMessageParts = (_parts: CherryMessagePart[]): boolean => true;
-
-// info UI 部件辅助函数（本地 stub）
-const getKnowledgeBaseIdsFromParts = (_parts: CherryMessagePart[]): string[] | undefined => undefined;
-const withKnowledgeScopePart = (parts: CherryMessagePart[], _ids: string[]): CherryMessagePart[] => parts;
-
-// info 新建对话图标组件（本地 icon）
-const NewConversationIcon: React.FC<{ size?: number }> = ({ size = 16 }) => {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden>
-      <path d="M12 5v14M5 12h14" />
-    </svg>
-  );
-};
-
-// info 资源编辑对话框事件宿主（本地 stub）
-const ResourceEditDialogEventHost: React.FC = () => null;
-
-// info Composer 草稿工具函数（本地 stub）
-const createComposerUserMessageParts = (
-  _draft: ComposerSerializedDraft,
-): CherryMessagePart[] => {
-  return [];
-};
-
-const trimComposerDraftBoundaryBlankLines = (draft: ComposerSerializedDraft): ComposerSerializedDraft => {
-  return { text: draft.text.trim(), tokens: draft.tokens };
-};
 
 // =============================================================================
 // info 类型定义
@@ -815,7 +619,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
   );
   const { getLaunchers, dispatchLauncher } = useComposerToolLauncherController();
   const toolLaunchersVersion = useComposerToolLauncherVersion();
-  const loadedContext = useAssistant(externalContextControls ? null : assistantId, {
+  const loadedContext = useAssistant(externalContextControls ? null : (assistantId ?? null), {
     loadDefaultModel: !externalContextControls,
   });
   const {
@@ -1521,7 +1325,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     (draft: ComposerSerializedDraft): ComposerQueuedMessagePayload | null => {
       const payload = buildComposerQueuedPayload(draft, {
         files: files as unknown as FileUIPart[],
-        fileTokenId: (file: FileUIPart) => chatComposerTokenId.file({ id: file.id ?? file.uid }),
+        fileTokenId: (file: FileUIPart) => chatComposerTokenId.file({ id: file.uid }),
         requireText: false,
         extra: (_tokenIds: Set<string>, _attachedFiles: FileUIPart[]) => ({
           mentionedModels: mentionedModels.length
@@ -1544,7 +1348,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
         .map((base) => base.id);
       return {
         ...payload,
-        userMessageParts: withKnowledgeScopePart(payload.userMessageParts as CherryMessagePart[], knowledgeBaseIds),
+        userMessageParts: withKnowledgeScopePart([] as CherryMessagePart[], knowledgeBaseIds),
       };
     },
     [assistantId, fastMode, files, mentionedModels, reasoningEffort, selectedKnowledgeBasesInScope, speedControlModel],
@@ -1615,11 +1419,11 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
       setFiles((item.payload.attachments as ComposerAttachment[] | undefined) ?? []);
       restoreKnowledgeBaseSelection((getKnowledgeBaseIdsFromParts(item.payload.userMessageParts as CherryMessagePart[]) ?? []) as string[]);
       const queuedModels = ((item.payload.mentionedModels as string[] | undefined) ?? [])
-        .map((modelId: string) => allModels.find((candidate: Model) => candidate.id === modelId))
-        .filter((candidate): candidate is Model => candidate !== undefined);
+        .map((modelId: string) => allModels.find((candidate: AdapterModel) => candidate.id === modelId))
+        .filter((candidate): candidate is AdapterModel => candidate !== undefined);
       if (queuedModels.length > 0) {
         changeMentionedModelMultiSelectMode(queuedModels.length > 1);
-        selectMentionedModels(queuedModels);
+        selectMentionedModels(queuedModels as unknown as Model[]);
       } else {
         restoreMentionedModelSelector();
       }

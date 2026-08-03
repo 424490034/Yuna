@@ -1069,6 +1069,8 @@ export enum NodeIPCServerUrl {
   SubagentUpdateBuiltin = '/ai/subagent/updateBuiltin',
   // info 主 Agent 列表展示（只读，不可编辑/不可作为子智能体调用）
   FeatureAgentList = '/ai/feature-agent/list',
+  // info Feature Agent 配置更新
+  FeatureAgentUpdateConfig = '/ai/feature-agent/update-config',
 
   // info Notepad 编辑器 - 文件读写
   NotepadReadFile = '/notepad/read-file',

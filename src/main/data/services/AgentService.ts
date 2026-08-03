@@ -9,8 +9,11 @@ import { agentTable, type AgentRow, type InsertAgentRow } from '../db/schemas/ag
 class AgentDataService {
   /**
    * 创建 Agent
+   * info 允许调用方传入自定义 id（如 Feature Agent 的 featureType），不传时自动生成 uuid
    */
-  createAgent(data: Omit<InsertAgentRow, 'id' | 'createdAt' | 'updatedAt'>): AgentRow {
+  createAgent(
+    data: Omit<InsertAgentRow, 'createdAt' | 'updatedAt'>,
+  ): AgentRow {
     const db = getDb();
     // info 默认启用 Plan 模式
     const dataWithDefaults = {

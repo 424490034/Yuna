@@ -15,6 +15,10 @@ import {
 } from './agentTools';
 import { toolApprovalRegistry } from './ToolApprovalRegistry';
 import { with1mSuffix } from './contextWindowSuffix';
+import { askUserPreToolHook } from './askUserPreToolHook';
+import { normalizeClaudePermissionMode } from './normalizeClaudePermissionMode';
+import { triggerReconcile } from './reconcileTrigger';
+import type { PreToolUseHook } from './types';
 import {
   buildDynamicSystemPrompt,
   resolveLanguageInstruction,
@@ -22,6 +26,14 @@ import {
 import type { McpServerConfig } from '../../mcp/types';
 import { createApiKeyRotator, type ApiKeyRotator } from './apiKeyRotation';
 import { resolveAnthropicCacheSettings } from '../../../../../shared/ai/anthropicCache';
+import {
+  AUTONOMY_TOOLS_MCP_SERVER,
+  AUTONOMY_TOOLS_AUTO_APPROVED,
+  YUNA_BUILTIN_MCP_SERVER,
+  CLI_TOOLS_MCP_SERVER,
+  CLI_TOOLS_AUTO_APPROVED,
+  toBuiltinRuntimeName,
+} from './builtinApproval';
 
 const logger = aiLogger;
 
@@ -308,6 +320,9 @@ export interface SessionSettingsParams {
   mcpConfigs?: McpServerConfig[];
   // info 权限模式
   permissionMode?: string;
+  // info 是否启用内置 assistant MCP 服务器（决定默认白名单是否包含 mcp__assistant__*）
+  // info 未显式传入时，从 mcpConfigs 中检测名为 assistant 的活跃内置服务器
+  assistantMcpEnabled?: boolean;
   // info 系统提示词（Plan 模式指令）
   systemPrompt?: string;
   // info 允许的工具列表
@@ -1371,11 +1386,20 @@ export async function warmAgentMcpToolCaches(
 
 // info 调整 MCP 允许的工具列表
 // info 预热超时后确保工具列表仍可用
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-function buildDefaultAllowedToolsForMcp(
+// info autonomy-tools/cli-tools 工具经 toBuiltinRuntimeName 由裸名集合转换为完整运行时名
+export function buildDefaultAllowedToolsForMcp(
   assistantMcpEnabled: boolean,
 ): string[] {
-  const allowedTools = ['mcp__cherry-tools__*', 'mcp__agent-memory__*'];
+  const allowedTools = [
+    `mcp__${YUNA_BUILTIN_MCP_SERVER}__*`,
+    'mcp__agent-memory__*',
+    ...AUTONOMY_TOOLS_AUTO_APPROVED.map((tool) =>
+      toBuiltinRuntimeName(AUTONOMY_TOOLS_MCP_SERVER, tool),
+    ),
+    ...CLI_TOOLS_AUTO_APPROVED.map((tool) =>
+      toBuiltinRuntimeName(CLI_TOOLS_MCP_SERVER, tool),
+    ),
+  ];
   if (assistantMcpEnabled) {
     allowedTools.push('mcp__assistant__*');
   }
@@ -1602,6 +1626,9 @@ export async function buildClaudeCodeSessionSettings(
   permissionMode: string;
   systemPrompt: string;
   model?: string;
+  allowedTools?: string[];
+  disallowedTools?: string[];
+  skills?: string[];
   plugins?: PluginConfig[];
 }> {
   const {
@@ -1615,6 +1642,7 @@ export async function buildClaudeCodeSessionSettings(
     model,
     extraEnv,
     toolPolicyRules,
+    assistantMcpEnabled,
   } = params;
 
   // info 工作目录安全断言：校验 cwd 非空、非根目录、路径存在
@@ -1657,7 +1685,11 @@ export async function buildClaudeCodeSessionSettings(
   // info cherry-studio 通过此机制确保 SDK 只使用应用注入的凭据，而非用户全局登录信息
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { app: electronApp } = require('electron');
-  env.CLAUDE_CONFIG_DIR = path.join(electronApp.getPath('userData'), 'agents', '.claude');
+  env.CLAUDE_CONFIG_DIR = path.join(
+    electronApp.getPath('userData'),
+    'agents',
+    '.claude',
+  );
 
   // info 模型路由环境变量
   // info gateway 路由：动态启动 ApiGateway 并获取网关地址
@@ -1686,7 +1718,9 @@ export async function buildClaudeCodeSessionSettings(
       env.ANTHROPIC_CUSTOM_HEADERS = existingHeaders
         ? `${existingHeaders}\n${providerHeader}`
         : providerHeader;
-      logger.info(`[ClaudeCodeSettings] 注入 Gateway provider header: ${gatewayProviderKey}`);
+      logger.info(
+        `[ClaudeCodeSettings] 注入 Gateway provider header: ${gatewayProviderKey}`,
+      );
     }
   } else {
     // info direct / external-cli 路由：使用 routeFacts 中的地址
@@ -1728,8 +1762,12 @@ export async function buildClaudeCodeSessionSettings(
   if (cacheSettings.enabled) {
     env.ANTHROPIC_CACHE_ENABLED = 'true';
     env.ANTHROPIC_CACHE_TOKEN_THRESHOLD = String(cacheSettings.tokenThreshold);
-    env.ANTHROPIC_CACHE_SYSTEM_MESSAGE = cacheSettings.cacheSystemMessage ? 'true' : 'false';
-    env.ANTHROPIC_CACHE_LAST_N_MESSAGES = String(cacheSettings.cacheLastNMessages);
+    env.ANTHROPIC_CACHE_SYSTEM_MESSAGE = cacheSettings.cacheSystemMessage
+      ? 'true'
+      : 'false';
+    env.ANTHROPIC_CACHE_LAST_N_MESSAGES = String(
+      cacheSettings.cacheLastNMessages,
+    );
   }
 
   // info 应用受限环境变量黑名单安全默认值
@@ -1787,10 +1825,34 @@ export async function buildClaudeCodeSessionSettings(
   // info 构建工具权限（含 PreToolUse hooks + agent 自定义规则）
   // info 传入 sessionId 以启用 steerHook，支持运行中重定向消息注入
   const toolPermissions = buildToolPermissions(
-    permissionMode ?? 'plan',
+    permissionMode ?? 'default',
     toolPolicyRules,
     { sessionId: params.sessionId },
   );
+
+  // info 注册 askUserPreToolHook 到 PreToolUse 链
+  // info 在 bypassPermissions 和 auto 模式下捕获 AskUserQuestion 工具调用
+  // info 当前实现默认放行，后续可扩展为弹窗确认逻辑
+  {
+    const resolvedPermissionMode = normalizeClaudePermissionMode(
+      permissionMode ?? 'default',
+    );
+    const askUserHook = askUserPreToolHook(
+      {} as unknown as import('electron').IpcMainInvokeEvent,
+      resolvedPermissionMode,
+    );
+    const hooksPreToolUse = (
+      toolPermissions.hooks as { PreToolUse?: PreToolUseHook[] }
+    )?.PreToolUse;
+    if (hooksPreToolUse) {
+      hooksPreToolUse.push(askUserHook);
+    }
+
+    // info 触发 reconcile 通知运行时加载最新权限模式
+    if (params.sessionId) {
+      triggerReconcile(params.sessionId, resolvedPermissionMode);
+    }
+  }
 
   // info 构建系统提示词（含安全策略和交付物报告）
   const finalSystemPrompt =
@@ -1822,6 +1884,16 @@ export async function buildClaudeCodeSessionSettings(
   // info SDK 的 Options 类型支持 tools 字段为 string[] 或 preset 对象
   // info 此处使用 allowedTools/disallowedTools 实现细粒度控制
 
+  // info 判定内置 assistant 服务器是否启用（10.1.4 集成：默认白名单注入）
+  // info 未显式传入 assistantMcpEnabled 时，从 mcpConfigs 检测活跃的 assistant 内置服务器
+  const resolvedAssistantMcpEnabled =
+    assistantMcpEnabled ??
+    (mcpConfigs ?? []).some(
+      (cfg) =>
+        cfg.isActive &&
+        (cfg.name === 'assistant' || cfg.builtinId === 'builtin.assistant'),
+    );
+
   const result: {
     cwd: string;
     env: Record<string, string | undefined>;
@@ -1841,13 +1913,18 @@ export async function buildClaudeCodeSessionSettings(
     mcpServers,
     canUseTool: toolPermissions.canUseTool,
     hooks: toolPermissions.hooks,
-    permissionMode: permissionMode ?? 'plan',
+    permissionMode: permissionMode ?? 'default',
     systemPrompt: finalSystemPrompt,
     model: finalModel,
   };
 
-  if (allowedTools && allowedTools.length > 0) {
-    result.allowedTools = allowedTools;
+  // info 显式传入 allowedTools 时以其为准，否则注入内置服务器默认白名单
+  const effectiveAllowedTools =
+    allowedTools && allowedTools.length > 0
+      ? allowedTools
+      : buildDefaultAllowedToolsForMcp(resolvedAssistantMcpEnabled);
+  if (effectiveAllowedTools.length > 0) {
+    result.allowedTools = effectiveAllowedTools;
   }
   if (disallowedTools && disallowedTools.length > 0) {
     result.disallowedTools = disallowedTools;

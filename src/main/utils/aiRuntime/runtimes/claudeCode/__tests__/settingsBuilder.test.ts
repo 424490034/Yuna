@@ -18,6 +18,15 @@ jest.mock('../../../../logger', () => ({
   },
 }));
 
+// info Mock Electron app（buildClaudeCodeSessionSettings 注入 CLAUDE_CONFIG_DIR 时使用）
+jest.mock('electron', () => ({
+  app: {
+    getPath: jest.fn(() => 'C:\\mock-user-data'),
+    isPackaged: false,
+    getAppPath: jest.fn(() => 'C:\\mock-app'),
+  },
+}));
+
 // info Mock MCP 桥接（避免深层依赖链）
 // info 路径相对于源文件 settingsBuilder.ts（不是测试文件）
 jest.mock('../../../mcp-bridge/createSdkMcpServerInstance', () => ({
@@ -72,6 +81,9 @@ import { needsPrivateSkillPlugin, buildPlugins } from '../settingsBuilder';
 
 // info P1-6: 工作区路径安全（resolveRealOrNearestExistingPath 直接测试）
 import { resolveRealOrNearestExistingPath } from '../settingsBuilder';
+
+// info M4: 内置 MCP 工具自动审批列表构建
+import { buildDefaultAllowedToolsForMcp } from '../settingsBuilder';
 
 // info N3: 灵魂层基底常量（验证角色层位于灵魂层之后）
 import { SOUL_PROMPT } from '../promptBuilder';
@@ -1692,5 +1704,105 @@ describe('P1-6 assertSystemWorkspacePath 符号链接解析回归', () => {
     const { assertSystemWorkspacePath } = require('../settingsBuilder');
     const nonExistentPath = 'C:\\__non_existent_path_12345__';
     expect(() => assertSystemWorkspacePath(nonExistentPath)).toThrow();
+  });
+});
+
+// info M4: buildDefaultAllowedToolsForMcp 内置 MCP 工具自动审批列表
+describe('buildDefaultAllowedToolsForMcp 内置 MCP 工具审批列表', () => {
+  // info 测试用例 1: assistantMcpEnabled=false 时不含 assistant 工具
+  it('assistantMcpEnabled=false 时返回内置工具 + 记忆工具 + 自主/CLI 工具', () => {
+    const result = buildDefaultAllowedToolsForMcp(false);
+    expect(result).toContain('mcp__yuna-tools__*');
+    expect(result).toContain('mcp__agent-memory__*');
+    // info 10.1.5: 引用 AUTONOMY_TOOLS_AUTO_APPROVED / CLI_TOOLS_AUTO_APPROVED
+    expect(result).toContain('mcp__autonomy-tools__cron_list');
+    expect(result).toContain('mcp__autonomy-tools__notify');
+    expect(result).toContain('mcp__cli-tools__cli_list');
+    expect(result).toContain('mcp__cli-tools__cli_search');
+    expect(result).not.toContain('mcp__assistant__*');
+  });
+
+  // info 测试用例 2: assistantMcpEnabled=true 时包含 assistant 工具
+  it('assistantMcpEnabled=true 时包含 assistant 工具', () => {
+    const result = buildDefaultAllowedToolsForMcp(true);
+    expect(result).toContain('mcp__yuna-tools__*');
+    expect(result).toContain('mcp__agent-memory__*');
+    expect(result).toContain('mcp__autonomy-tools__cron_create');
+    expect(result).toContain('mcp__cli-tools__cli_search');
+    expect(result).toContain('mcp__assistant__*');
+  });
+});
+
+// info M4b: buildClaudeCodeSessionSettings 主入口注入默认 allowedTools（10.1.4 集成验证）
+describe('buildClaudeCodeSessionSettings 注入默认白名单', () => {
+  // info 测试用例 1: 未显式传 allowedTools 时注入内置服务器默认白名单
+  it('无显式 allowedTools 时注入默认白名单到结果', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { buildClaudeCodeSessionSettings } = require('../settingsBuilder');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const os = require('os');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('fs');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const path = require('path');
+
+    // info 创建临时工作目录（assertSystemWorkspacePath 要求目录存在）
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-settings-test-'));
+
+    try {
+      const result = await buildClaudeCodeSessionSettings({
+        cwd,
+        routeFacts: {
+          routing: 'direct',
+          apiKey: 'sk-test',
+          baseUrl: 'https://api.anthropic.com',
+          model: 'claude-sonnet-4',
+        } as never,
+        mcpConfigs: [],
+        permissionMode: 'default',
+      });
+
+      // info 默认白名单注入到 result.allowedTools
+      expect(result.allowedTools).toBeDefined();
+      expect(result.allowedTools).toContain('mcp__yuna-tools__*');
+      expect(result.allowedTools).toContain('mcp__autonomy-tools__cron_list');
+      expect(result.allowedTools).toContain('mcp__cli-tools__cli_list');
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  // info 测试用例 2: 显式 allowedTools 时以显式值为准（不注入默认值）
+  it('显式 allowedTools 时以显式值为准', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { buildClaudeCodeSessionSettings } = require('../settingsBuilder');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const os = require('os');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('fs');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const path = require('path');
+
+    // info 创建临时工作目录（assertSystemWorkspacePath 要求目录存在）
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-settings-test-'));
+
+    try {
+      const result = await buildClaudeCodeSessionSettings({
+        cwd,
+        routeFacts: {
+          routing: 'direct',
+          apiKey: 'sk-test',
+          baseUrl: 'https://api.anthropic.com',
+          model: 'claude-sonnet-4',
+        } as never,
+        mcpConfigs: [],
+        permissionMode: 'default',
+        allowedTools: ['Read'],
+      });
+
+      expect(result.allowedTools).toEqual(['Read']);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
   });
 });

@@ -104,8 +104,8 @@ export const BUILTIN_SEED: BuiltinSeedRow[] = [
   },
   {
     builtinId: 'builtin.builtin-tools',
-    serverId: buildServerId('cherry-tools'),
-    name: 'cherry-tools',
+    serverId: buildServerId('yuna-tools'),
+    name: 'yuna-tools',
     displayName: '内置工具',
     autoApproveTools: ['web_search', 'web_fetch', 'kb_search', 'kb_read', 'kb_list', 'report_artifacts'],
   },

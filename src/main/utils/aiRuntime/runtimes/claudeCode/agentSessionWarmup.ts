@@ -546,6 +546,13 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     permissionMode: settings.permissionMode as Options['permissionMode'],
     systemPrompt: settings.systemPrompt,
     model: settings.model,
+    // info 透传默认白名单（内置 MCP 工具免审批列表，来自 buildClaudeCodeSessionSettings）
+    ...(settings.allowedTools && settings.allowedTools.length > 0
+      ? { allowedTools: settings.allowedTools }
+      : {}),
+    ...(settings.disallowedTools && settings.disallowedTools.length > 0
+      ? { disallowedTools: settings.disallowedTools }
+      : {}),
     ...(resume ? { resume } : {}),
   };
 

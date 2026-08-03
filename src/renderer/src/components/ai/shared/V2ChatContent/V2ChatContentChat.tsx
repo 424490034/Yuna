@@ -12,11 +12,10 @@ import type { ChatHistoryMessage } from '../hooks/useChatWithHistory';
 import type { AiChatMessage, UseAiChatResult } from '../hooks/useAiChat';
 
 // info V2ChatContentChat Props
-export interface V2ChatContentChatProps
-  extends Omit<
-    V2ChatContentProps,
-    'messages' | 'isStreaming' | 'error' | 'onSendMessage' | 'onStopGeneration'
-  > {
+export interface V2ChatContentChatProps extends Omit<
+  V2ChatContentProps,
+  'messages' | 'isStreaming' | 'error' | 'onSendMessage' | 'onStopGeneration'
+> {
   // info 独立模式：对话 ID（用于 useChatWithHistory 的 Chat 实例隔离）
   chatId?: string;
   // info 桥接模式：外部 UseAiChatResult（来自 useAiChat 的现有状态）
@@ -61,79 +60,69 @@ export function V2ChatContentChat({
   ...rest
 }: V2ChatContentChatProps): JSX.Element {
   // ─── 独立模式：useChatWithHistory ──────────────────────────────────────
-  const chatWithHistory = useChatWithHistory(
-    chatId ?? '',
-    initialMessages,
-    { onError: onChatError },
-  );
+  const chatWithHistory = useChatWithHistory(chatId ?? '', initialMessages, {
+    onError: onChatError,
+  });
 
   // ─── 选择消息源 ─────────────────────────────────────────────────────────
   const hasChat = !!chat;
 
   // info 消息列表：桥接模式用 chat.messages，独立模式用 useChatWithHistory 的结果
-  const messages = useMemo<AiChatMessage[]>(
-    () => {
-      if (hasChat) {
-        return chat?.messages ?? [];
-      }
-      return chatWithHistory.messages.map((m) => ({
-        id: m.id,
-        role: m.role,
-        content: m.content,
-        ...(m.thinking ? { thinking: m.thinking } : {}),
-        timestamp: m.timestamp ?? Date.now(),
-      }));
-    },
-    [hasChat, chat, chatWithHistory.messages],
-  );
+  const messages = useMemo<AiChatMessage[]>(() => {
+    if (hasChat) {
+      return chat?.messages ?? [];
+    }
+    return chatWithHistory.messages.map((m) => ({
+      id: m.id,
+      role: m.role,
+      content: m.content,
+      ...(m.thinking ? { thinking: m.thinking } : {}),
+      timestamp: m.timestamp ?? Date.now(),
+    }));
+  }, [hasChat, chat, chatWithHistory.messages]);
 
   // info 流式状态
-  const isStreaming = useMemo<boolean>(
-    () => {
-      if (hasChat) {
-        return chat?.isStreaming ?? false;
-      }
-      const status = chatWithHistory.status;
-      return status === 'submitted' || status === 'streaming';
-    },
-    [hasChat, chat, chatWithHistory.status],
-  );
+  const isStreaming = useMemo<boolean>(() => {
+    if (hasChat) {
+      return chat?.isStreaming ?? false;
+    }
+    const status = chatWithHistory.status;
+    return status === 'submitted' || status === 'streaming';
+  }, [hasChat, chat, chatWithHistory.status]);
 
   // info 错误信息
-  const errorMessage = useMemo<string | null>(
-    () => {
-      if (hasChat) {
-        return chat?.chatError ?? null;
-      }
-      const err = chatWithHistory.error;
-      return err ? err.message : null;
-    },
-    [hasChat, chat, chatWithHistory.error],
-  );
+  const errorMessage = useMemo<string | null>(() => {
+    if (hasChat) {
+      return chat?.chatError ?? null;
+    }
+    const err = chatWithHistory.error;
+    return err ? err.message : null;
+  }, [hasChat, chat, chatWithHistory.error]);
 
   // info 发送消息
   const handleSendMessage = useCallback(
-    (message: string, modelId?: string, _capabilities?: Record<string, unknown>) => {
+    (
+      message: string,
+      modelId?: string,
+      _capabilities?: Record<string, unknown>,
+    ) => {
       if (hasChat) {
         chat?.sendMessage?.(message, modelId, _capabilities as never);
       } else {
         chatWithHistory.sendMessage(message, { modelId });
       }
     },
-    [hasChat, chat, chatWithHistory.sendMessage],
+    [hasChat, chat, chatWithHistory],
   );
 
   // info 停止生成
-  const handleStopGeneration = useCallback(
-    () => {
-      if (hasChat) {
-        chat?.stopGeneration?.();
-      } else {
-        chatWithHistory.stop();
-      }
-    },
-    [hasChat, chat, chatWithHistory.stop],
-  );
+  const handleStopGeneration = useCallback(() => {
+    if (hasChat) {
+      chat?.stopGeneration?.();
+    } else {
+      chatWithHistory.stop();
+    }
+  }, [hasChat, chat, chatWithHistory]);
 
   return (
     <V2ChatContent

@@ -102,9 +102,9 @@ import {
   executeKbList,
   executeKbManage,
   executeGenerateImage,
-  createCherryBuiltinToolsServer,
-  buildCherryBuiltinToolsGuidance,
-  CHERRY_BUILTIN_TOOL_NAMES,
+  createYunaBuiltinToolsServer,
+  buildYunaBuiltinToolsGuidance,
+  YUNA_BUILTIN_TOOL_NAMES,
   WEB_SEARCH_TOOL_NAME,
   WEB_FETCH_TOOL_NAME,
   KB_SEARCH_TOOL_NAME,
@@ -125,9 +125,9 @@ afterEach(() => {
 
 // info ============ 常量测试 ============
 
-describe("CherryBuiltinTools: 常量和指导函数", () => {
-  it("CHERRY_BUILTIN_TOOL_NAMES 包含全部 8 个工具名", () => {
-    expect(CHERRY_BUILTIN_TOOL_NAMES).toEqual([
+describe("YunaBuiltinTools: 常量和指导函数", () => {
+  it("YUNA_BUILTIN_TOOL_NAMES 包含全部 8 个工具名", () => {
+    expect(YUNA_BUILTIN_TOOL_NAMES).toEqual([
       "web_search",
       "web_fetch",
       "kb_search",
@@ -149,8 +149,8 @@ describe("CherryBuiltinTools: 常量和指导函数", () => {
     expect(GENERATE_IMAGE_TOOL_NAME).toBe("generate_image");
   });
 
-  it("buildCherryBuiltinToolsGuidance 返回包含工具名的指导段落", () => {
-    const guidance = buildCherryBuiltinToolsGuidance();
+  it("buildYunaBuiltinToolsGuidance 返回包含工具名的指导段落", () => {
+    const guidance = buildYunaBuiltinToolsGuidance();
     expect(guidance).toContain("web_search");
     expect(guidance).toContain("kb_search");
     expect(guidance).toContain("kb_manage");
@@ -160,7 +160,7 @@ describe("CherryBuiltinTools: 常量和指导函数", () => {
 
 // info ============ web_search 测试 ============
 
-describe("CherryBuiltinTools: executeWebSearch", () => {
+describe("YunaBuiltinTools: executeWebSearch", () => {
   it("搜索成功返回结果 JSON", async () => {
     mockSearchKeywords.mockResolvedValue({
       results: [
@@ -189,7 +189,7 @@ describe("CherryBuiltinTools: executeWebSearch", () => {
 
 // info ============ web_fetch 测试 ============
 
-describe("CherryBuiltinTools: executeWebFetch", () => {
+describe("YunaBuiltinTools: executeWebFetch", () => {
   it("抓取成功返回结果 JSON", async () => {
     mockFetchUrls.mockResolvedValue({
       results: [
@@ -219,7 +219,7 @@ describe("CherryBuiltinTools: executeWebFetch", () => {
 
 // info ============ kb_search 测试 ============
 
-describe("CherryBuiltinTools: executeKbSearch", () => {
+describe("YunaBuiltinTools: executeKbSearch", () => {
   it("搜索成功返回结果列表", async () => {
     mockGetKnowledgeDetail.mockResolvedValue({
       id: 1,
@@ -288,7 +288,7 @@ describe("CherryBuiltinTools: executeKbSearch", () => {
 
 // info ============ kb_read 测试 ============
 
-describe("CherryBuiltinTools: executeKbRead", () => {
+describe("YunaBuiltinTools: executeKbRead", () => {
   it("读取成功返回分页内容", async () => {
     mockGetItemById.mockResolvedValue({
       id: "item-1",
@@ -382,7 +382,7 @@ describe("CherryBuiltinTools: executeKbRead", () => {
 
 // info ============ kb_list 测试 ============
 
-describe("CherryBuiltinTools: executeKbList", () => {
+describe("YunaBuiltinTools: executeKbList", () => {
   it("不提供 repositoryId 返回所有知识库列表", async () => {
     mockGetKnowledgeList.mockResolvedValue({
       list: [
@@ -455,7 +455,7 @@ describe("CherryBuiltinTools: executeKbList", () => {
 
 // info ============ kb_manage 测试 ============
 
-describe("CherryBuiltinTools: executeKbManage", () => {
+describe("YunaBuiltinTools: executeKbManage", () => {
   beforeEach(() => {
     mockGetKnowledgeDetail.mockResolvedValue({
       id: 1,
@@ -591,7 +591,7 @@ describe("CherryBuiltinTools: executeKbManage", () => {
 
 // info ============ generate_image 测试 ============
 
-describe("CherryBuiltinTools: executeGenerateImage", () => {
+describe("YunaBuiltinTools: executeGenerateImage", () => {
   it("未配置 imageModelId 返回错误", async () => {
     mockQuery.mockReturnValue({ imageModelId: undefined });
 
@@ -668,9 +668,9 @@ describe("CherryBuiltinTools: executeGenerateImage", () => {
 
 // info ============ 服务器创建测试 ============
 
-describe("CherryBuiltinTools: createCherryBuiltinToolsServer", () => {
+describe("YunaBuiltinTools: createYunaBuiltinToolsServer", () => {
   it("创建 MCP Server 实例成功", async () => {
-    const server = await createCherryBuiltinToolsServer();
+    const server = await createYunaBuiltinToolsServer();
 
     // info McpServer 实例应包含 server 内部对象和 tool 注册方法
     expect(server).toBeDefined();

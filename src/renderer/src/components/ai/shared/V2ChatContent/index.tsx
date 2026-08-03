@@ -5,9 +5,12 @@
 import { useCallback, useMemo, useState, type JSX } from 'react';
 import styled from 'styled-components';
 import { Messages } from '../Messages';
-import { ChatComposerAdapter } from '../Messages/Inputbar/composer/ChatComposerAdapter';
 import ConversationComposerSlot from '../Messages/Inputbar/composer/ConversationComposerSlot';
 import type { ComposerContextValue } from '../Messages/Inputbar/composer/ComposerContext';
+import { ChatHomeComposer } from '../Messages/Inputbar/composer/variants/ChatComposer';
+import { ChatWriteProvider } from '../Messages/Inputbar/composer/ChatWriteContext';
+import { MessageEditingProvider } from '../Messages/Inputbar/composer/MessageEditingContext';
+import type { CherryMessagePart } from '../Messages/Inputbar/composer/variants/chat/messageEditingDraft';
 import {
   PartsProvider,
   RefreshProvider,
@@ -16,6 +19,7 @@ import {
   ToolApprovalProvider,
   ChatContextProvider,
   TranslationOverlaySetterProvider,
+  ProcessVisibilityProvider,
   useTranslationOverlay,
 } from '../context';
 import { useTopicMessages } from '../hooks/useTopicMessages';
@@ -26,7 +30,6 @@ import { useExecutionOverlay } from '../hooks/useExecutionOverlay';
 import type { ExecutionOverlayApi, ActiveExecution, ExecutionFinishEvent } from '../hooks/useExecutionOverlay';
 import type { YuanUIMessage } from '../types/message';
 import type { YuanMessagePart, FilePart } from '../types/parts';
-import type { SendMessagePayload } from '../Messages/Inputbar';
 import type { AiChatPanelConfig } from '../AiChatPanel/types';
 // info AiChatMessage 统一从 useAiChat 导入（避免同名类型冲突）
 import type { AiChatMessage } from '../hooks/useAiChat';
@@ -37,6 +40,8 @@ import { XBubbleFooterActionProvider } from '../Messages/components/XBubble/XBub
 import type { XBubbleFooterActions } from '../Messages/components/XBubble/XBubbleFooterActionContext';
 // info 传输层 — SSEChatTransport 用于流式覆盖层
 import type { SSEChatTransport } from '../transport/SSEChatTransport';
+// info AiDisplayToggle — 思考/工具调用显隐切换按钮组
+import { AiDisplayToggle } from '../AiDisplayToggle';
 
 // info V2ChatContent Props（兼容旧 AiChatPanelProps）
 export interface V2ChatContentProps {
@@ -78,6 +83,11 @@ export interface V2ChatContentProps {
   transport?: SSEChatTransport;
   // info 执行结束回调
   onExecutionFinish?: (executionId: string, event: ExecutionFinishEvent) => void;
+  // info 思考/工具显隐受控值（由外部 ChatShellHeader 注入；未提供时内部管理并渲染悬浮竖排按钮）
+  showThinking?: boolean;
+  showTools?: boolean;
+  onToggleThinking?: () => void;
+  onToggleTools?: () => void;
 }
 
 // info V2ChatContent 内部布局 — 跟随主题动态切换深浅色
@@ -117,6 +127,24 @@ const MessageArea = styled.div`
   overflow-x: hidden;
   min-height: 0;
   display: flex;
+  position: relative;
+`;
+
+// info 消息区域头部控制栏 — 右侧悬浮 AiDisplayToggle
+const MessageAreaHeader = styled.div`
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px 8px 0 0;
+  pointer-events: none;
+  height: 0;
+  overflow: visible;
+
+  & > * {
+    pointer-events: auto;
+  }
 `;
 
 // info 输入区域（固定在底部，theme-aware 背景色）
@@ -177,6 +205,10 @@ export function V2ChatContent(props: V2ChatContentProps): JSX.Element {
     activeExecutions,
     transport,
     onExecutionFinish,
+    showThinking: controlledShowThinking,
+    showTools: controlledShowTools,
+    onToggleThinking: controlledOnToggleThinking,
+    onToggleTools: controlledOnToggleTools,
   } = props;
 
   // info 话题 ID（默认从 config 提取或使用时间戳占位符，用 useMemo 稳定引用）
@@ -209,6 +241,10 @@ export function V2ChatContent(props: V2ChatContentProps): JSX.Element {
             activeExecutions={activeExecutions}
             transport={transport}
             onExecutionFinish={onExecutionFinish}
+            showThinking={controlledShowThinking}
+            showTools={controlledShowTools}
+            onToggleThinking={controlledOnToggleThinking}
+            onToggleTools={controlledOnToggleTools}
           />
         </TranslationOverlaySetterProvider>
       </ChatContextProvider>
@@ -249,6 +285,11 @@ interface V2ChatContentInnerProps {
   transport?: SSEChatTransport;
   // info 执行结束回调
   onExecutionFinish?: (executionId: string, event: ExecutionFinishEvent) => void;
+  // info 思考/工具显隐受控值（由外部 ChatShellHeader 注入；未提供时内部管理并渲染悬浮竖排按钮）
+  showThinking?: boolean;
+  showTools?: boolean;
+  onToggleThinking?: () => void;
+  onToggleTools?: () => void;
 }
 
 /**
@@ -274,6 +315,10 @@ function V2ChatContentInner({
   activeExecutions,
   transport,
   onExecutionFinish,
+  showThinking: controlledShowThinking,
+  showTools: controlledShowTools,
+  onToggleThinking: controlledOnToggleThinking,
+  onToggleTools: controlledOnToggleTools,
 }: V2ChatContentInnerProps): JSX.Element {
   // info 查找最后一条 assistant 消息 ID，仅将其标记为 pending（避免所有旧消息隐藏）
   const lastAssistantId = useMemo(() => {
@@ -486,71 +531,37 @@ function V2ChatContentInner({
     [overrides],
   );
 
-  // info 发送消息处理 — 适配 SendMessagePayload（文本 + 附件 + 能力标记）
-  const handleSendMessage = useCallback(
-    async (payload: SendMessagePayload) => {
-      const {
-        text,
-        tokens,
-        files,
-        webSearch,
-        thinking,
-        knowledgeBaseIds: toolbarKbIds,
-        permissionMode,
-        planModelId,
-        smallModelId,
-      } = payload;
-
-      // info 从 tokens 中提取 knowledge 和 reference 信息
-      const tokenKbIds: number[] = [];
-      const references: { id: string; promptText: string }[] = [];
-      if (tokens && tokens.length > 0) {
-        for (const token of tokens) {
-          if (token.kind === 'knowledge' && (token.payload as Record<string, unknown>)?.knowledgeBaseId) {
-            tokenKbIds.push((token.payload as Record<string, unknown>).knowledgeBaseId as number);
-          }
-          if (token.kind === 'reference' && (token.payload as Record<string, unknown>)?.conversationId) {
-            references.push({
-              id: (token.payload as Record<string, unknown>).conversationId as string,
-              promptText: token.promptText || token.label,
-            });
-          }
-        }
-      }
-
-      // info 合并工具栏知识库 ID 和 token 知识库 ID（去重）
-      const mergedKbIds = [
-        ...new Set([...(toolbarKbIds || []), ...tokenKbIds]),
-      ];
+  // info 发送消息处理 — 适配 ChatHomeComposer onSend 签名（文本 + 可选 options）
+  // info userMessageParts 中包含文件等附件，从中提取 FilePart 乐观追加到 SWR 缓存
+  const handleSend = useCallback(
+    async (text: string, options?: { userMessageParts?: CherryMessagePart[]; reasoningEffort?: string; fastMode?: boolean }) => {
+      // info 通过 body 传递能力标记
+      const capabilities: Record<string, unknown> = {};
+      if (options?.reasoningEffort) capabilities.reasoningEffort = options.reasoningEffort;
+      if (options?.fastMode) capabilities.fastMode = true;
+      onSendMessage(text, config.sender.selectedModelId, Object.keys(capabilities).length > 0 ? capabilities : undefined);
 
       // info 乐观追加用户消息到 SWR 缓存
       const optimisticId = `opt-${Date.now()}`;
       const optimisticParts: YuanMessagePart[] = [
-        {
-          type: 'text',
-          text,
-          id: `${optimisticId}-text`,
-          timestamp: Date.now(),
-        },
+        { type: 'text', text, id: `${optimisticId}-text`, timestamp: Date.now() },
       ];
-      // info 附加大图 FilePart，供 BubbleContent 的 FileCard 即时展示
-      // info 优先 base64 data（剪贴板粘贴），否则本地路径转 file:// URL（文件选择器选中）
-      if (files?.length) {
-        files.forEach((f) => {
-          const fileUrl = f.data || (f.path ? filePathToFileUrl(f.path) : '');
-          if (!fileUrl) return;
-          optimisticParts.push({
-            type: 'file',
-            url: fileUrl,
-            mediaType: f.type,
-            filename: f.name,
-            path: f.path,
-            id: f.uid || `${optimisticId}-file-${optimisticParts.length}`,
-            timestamp: Date.now(),
-          } as FilePart);
-        });
+      // info 从 options.userMessageParts 中提取文件附件
+      if (options?.userMessageParts) {
+        for (const part of options.userMessageParts) {
+          if (part.type === 'file' || part.type === 'image') {
+            optimisticParts.push({
+              type: 'file',
+              url: part.url,
+              mediaType: part.mediaType || 'application/octet-stream',
+              filename: part.filename || '',
+              id: `${optimisticId}-file-${optimisticParts.length}`,
+              timestamp: Date.now(),
+            } as FilePart);
+          }
+        }
       }
-      const optimisticMsg: YuanUIMessage = {
+      await addOptimisticMessage({
         id: optimisticId,
         role: 'user',
         content: text,
@@ -558,84 +569,76 @@ function V2ChatContentInner({
         metadata: { status: 'success' },
         createdAt: Date.now(),
         updatedAt: Date.now(),
-      };
-      await addOptimisticMessage(optimisticMsg);
-
-      // info F29: capabilityBody 透传（webSearch / thinking / files / knowledgeBaseIds / references / permissionMode / planModelId / smallModelId）
-      // info 始终传递 selectedModelId，确保后端正确解析模型和对应 Provider
-      const capabilities: Record<string, unknown> = {};
-      if (webSearch) capabilities.webSearch = true;
-      if (thinking) capabilities.thinking = true;
-      if (files && files.length > 0) capabilities.files = files;
-      if (mergedKbIds.length > 0)
-        capabilities.knowledgeBaseIds = mergedKbIds;
-      if (references.length > 0)
-        capabilities.references = references;
-      if (permissionMode) capabilities.permissionMode = permissionMode;
-      if (planModelId) capabilities.planModelId = planModelId;
-      if (smallModelId) capabilities.smallModelId = smallModelId;
-      // info 通过 body 传递能力标记，而非嵌入 modelId（避免污染模型 ID 匹配）
-      onSendMessage(
-        text,
-        config.sender.selectedModelId,
-        Object.keys(capabilities).length > 0 ? capabilities : undefined,
-      );
+      });
     },
     [onSendMessage, addOptimisticMessage, config.sender.selectedModelId],
   );
 
-  // info 判断当前模型是否支持 reasoning（通过模型名称识别）
-  // info selectedModelId 格式为 "accountId/modelId"，需提取纯模型名进行关键词匹配
-  const isReasoningModel = useMemo(() => {
-    const raw = config.sender.selectedModelId?.toLowerCase() || '';
-    const slashIdx = raw.lastIndexOf('/');
-    const pureModelName = slashIdx >= 0 ? raw.slice(slashIdx + 1) : raw;
-    const reasoningKeywords = [
-      'reasoning',
-      'deepseek-r1',
-      'o1',
-      'o3',
-      'thinking',
-      'think',
-    ];
-    return reasoningKeywords.some((kw) => pureModelName.includes(kw));
-  }, [config.sender.selectedModelId]);
+  // info 新增话题回调 — 由 ChatHomeComposer 的 onNewTopic 触发
+  const handleNewTopic = useCallback(async () => {
+    // info 由 ChatWriteProvider 的 startNewContext 处理
+  }, []);
 
-  // info 模型切换适配器
-  const handleModelChange = useCallback(
-    (modelId: string) => {
-      const { onModelChange } = config.sender;
-      if (onModelChange) {
-        onModelChange(modelId);
-      }
-    },
-    [config.sender],
-  );
+  // info 创建空话题回调 — 由 ChatHomeComposer 的 onCreateEmptyTopic 触发
+  const handleCreateEmptyTopic = useCallback(async () => {
+    // info 由 ChatWriteProvider 的 startNewContext 处理
+  }, []);
 
-  // info 模型数据（从菜单项 key 中解析 providerId，用于 Inputbar 回退构建图标）
-  const models = useMemo(
-    () =>
-      config.sender.modelMenuItems?.map((item) => {
-        const key = String((item as { key?: string }).key ?? '');
-        // info 从 "accountId/modelId" 格式中解析 accountId 作为 providerId
-        const slashIdx = key.indexOf('/');
-        const providerId = slashIdx > 0 ? key.slice(0, slashIdx) : '';
-        return {
-          id: key,
-          name: String((item as { label?: string }).label ?? ''),
-          providerId,
-        };
-      }) ?? [],
-    [config.sender.modelMenuItems],
-  );
+  // info 助手切换回调 — 由 ChatHomeComposer 的 onDraftAssistantChange 触发
+  const handleDraftAssistantChange = useCallback(async (_assistantId: string | null) => {
+    // TODO: 后续实现助手切换逻辑
+  }, []);
 
   // info V2 模式已在 V2ChatContent 外层判断，这里始终渲染 V2
+
+  // info 思考/工具调用显隐控制状态（外部注入受控时使用外部值，否则内部管理）
+  const [localShowThinking, setLocalShowThinking] = useState(true);
+  const [localShowTools, setLocalShowTools] = useState(true);
+
+  // info 是否受外部控制（ChatShellHeader 注入后，悬浮按钮交由头部常驻展示）
+  const isVisibilityControlled =
+    controlledShowThinking !== undefined ||
+    controlledShowTools !== undefined ||
+    controlledOnToggleThinking !== undefined ||
+    controlledOnToggleTools !== undefined;
+
+  // info 展示值：受控取外部，否则取内部状态
+  const showThinking = isVisibilityControlled
+    ? (controlledShowThinking ?? true)
+    : localShowThinking;
+  const showTools = isVisibilityControlled
+    ? (controlledShowTools ?? true)
+    : localShowTools;
+
+  // info 切换思考展示（受控回调外部，否则内部翻转）
+  const handleToggleThinking = useCallback(() => {
+    if (controlledOnToggleThinking) {
+      controlledOnToggleThinking();
+    } else {
+      setLocalShowThinking((prev) => !prev);
+    }
+  }, [controlledOnToggleThinking]);
+
+  // info 切换工具展示（受控回调外部，否则内部翻转）
+  const handleToggleTools = useCallback(() => {
+    if (controlledOnToggleTools) {
+      controlledOnToggleTools();
+    } else {
+      setLocalShowTools((prev) => !prev);
+    }
+  }, [controlledOnToggleTools]);
 
   return (
     <SiblingsProvider uiMessages={displayMessages}>
       <PartsProvider partsMap={mergedPartsMap} isStreaming={isStreamingMap}>
         <RefreshProvider onRefresh={refresh}>
           <V2ChatOverridesProvider value={overrides}>
+            <ProcessVisibilityProvider
+              showThinking={showThinking}
+              showTools={showTools}
+              onToggleThinking={handleToggleThinking}
+              onToggleTools={handleToggleTools}
+            >
             <V2Layout>
               {/* info 错误信息横幅 */}
               {error && <ErrorBanner>{error}</ErrorBanner>}
@@ -648,6 +651,18 @@ function V2ChatContentInner({
               <CenterContainer>
                 {/* info 消息列表区域 — 包裹 XBubbleFooterActionProvider 提供操作回调 */}
                 <MessageArea>
+                  {/* info 非受控（无外部头部注入）时渲染悬浮竖排圆形切换按钮，参考消息流图 icon 风格 */}
+                  {!isVisibilityControlled && (
+                    <MessageAreaHeader>
+                      <AiDisplayToggle
+                        vertical
+                        showThinking={showThinking}
+                        showTools={showTools}
+                        onToggleThinking={handleToggleThinking}
+                        onToggleTools={handleToggleTools}
+                      />
+                    </MessageAreaHeader>
+                  )}
                   <XBubbleFooterActionProvider actions={footerActions}>
                     <Messages
                       topicId={topic}
@@ -673,41 +688,27 @@ function V2ChatContentInner({
                 <InputArea>
                   {/* info 上下文区域（选定元素标签、整页上下文等） */}
                   {config.sender?.contextArea}
-                  {/* info ConversationComposerSlot 包裹 ChatComposerAdapter，覆盖层活跃时替换主输入栏 */}
+                  {/* info ConversationComposerSlot 包裹 ChatHomeComposer + Provider，覆盖层活跃时替换主输入栏 */}
                   <ConversationComposerSlot
                     composerContext={composerContext}
                     fallback={
-                      <ChatComposerAdapter
-                        topicId={topic}
-                        onSubmit={handleSendMessage}
-                        onStop={onStopGeneration}
-                        isGenerating={isStreaming}
-                        placeholder="输入消息…"
-                        models={models}
-                        menuItems={config.sender.modelMenuItems}
-                        selectedModelId={config.sender.selectedModelId}
-                        onModelChange={handleModelChange}
-                        isReasoningModel={isReasoningModel}
-                        isVisionModel={config.sender.isVisionModel}
-                        quickActions={config.sender?.quickActions}
-                        extraFooter={config.sender?.extraFooter}
-                        aboveSender={config.sender?.aboveSender}
-                        senderPrefix={config.sender?.senderPrefix}
-                        enableOcr
-                        knowledgeBaseIds={knowledgeBaseIds}
-                        knowledgeBaseOptions={knowledgeBaseOptions}
-                        onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
-                        showPermissionModeToggle={showPermissionModeToggle}
-                        planModelId={planModelId}
-                        smallModelId={smallModelId}
-                        onPlanModelChange={setPlanModelId}
-                        onSmallModelChange={setSmallModelId}
-                      />
+                      <ChatWriteProvider>
+                        <MessageEditingProvider>
+                          <ChatHomeComposer
+                            topicId={topic}
+                            onSend={handleSend}
+                            onNewTopic={handleNewTopic}
+                            onCreateEmptyTopic={handleCreateEmptyTopic}
+                            onDraftAssistantChange={handleDraftAssistantChange}
+                          />
+                        </MessageEditingProvider>
+                      </ChatWriteProvider>
                     }
                   />
                 </InputArea>
               </CenterContainer>
             </V2Layout>
+            </ProcessVisibilityProvider>
           </V2ChatOverridesProvider>
         </RefreshProvider>
       </PartsProvider>

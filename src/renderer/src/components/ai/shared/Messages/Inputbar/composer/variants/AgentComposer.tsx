@@ -51,6 +51,9 @@ import type {
 import { type FollowupQueueItem, useFollowupQueue } from '../useFollowupQueue';
 import { useInputHistory } from '../useInputHistory';
 
+// info 共享类型（与 composerQueuedPayload 对齐）
+import type { FileUIPart } from '../../types';
+
 // info agent 变体专属导入
 import { isPathWithinAccessiblePath } from './agent/accessiblePath';
 import {
@@ -167,14 +170,6 @@ interface KnowledgeBase {
   description?: string;
 }
 
-// info 文件 UI 部分类型
-interface FileUIPart {
-  type: 'file';
-  url: string;
-  mediaType: string;
-  filename: string;
-}
-
 // info 排队消息载荷类型
 interface ComposerQueuedMessagePayload {
   text: string;
@@ -182,6 +177,14 @@ interface ComposerQueuedMessagePayload {
   userMessageParts: unknown[];
   reasoningEffort?: ThinkingOption;
   fastMode?: boolean;
+}
+
+// info Agent 文件 Part（与 shared FileUIPart 不同，专用于 accessible path 引用）
+interface AgentFilePart {
+  type: 'file';
+  url: string;
+  mediaType: string;
+  filename: string;
 }
 
 // info 本地技能类型
@@ -564,15 +567,15 @@ const resolveReasoningEffortForModel = (
 // info 构建文件部分
 const buildFilePartsForAttachments = async (
   _attachments: ComposerAttachment[],
-): Promise<FileUIPart[]> => {
+): Promise<AgentFilePart[]> => {
   return [];
 };
 
 // info 附加 Composer 文件部分元数据
 const withComposerFilePartMeta = (
-  part: FileUIPart,
+  part: AgentFilePart,
   _attachment: ComposerAttachment,
-): FileUIPart => part;
+): AgentFilePart => part;
 
 // info 获取知识库 ID 从部分
 const getKnowledgeBaseIdsFromParts = (
@@ -744,7 +747,7 @@ const buildAccessiblePathFilePart = (
   attachment: ComposerAttachment,
   filePath: CanonicalFilePath,
   metadataByPath: OutputFor<'file.batch_get_metadata'>,
-): FileUIPart => {
+): AgentFilePart => {
   const metadata = metadataByPath[filePath];
   if (!metadata || metadata.kind !== 'file') {
     throw new Error(
@@ -766,7 +769,7 @@ const buildAccessiblePathFilePart = (
 const buildAgentFilePartsForAttachments = async (
   attachments: ComposerAttachment[],
   accessiblePaths: readonly string[],
-): Promise<FileUIPart[]> => {
+): Promise<AgentFilePart[]> => {
   const accessibleAttachments: AccessibleAttachment[] = [];
   const internalizedAttachments: ComposerAttachment[] = [];
   const internalizedIndexes: number[] = [];
@@ -793,7 +796,7 @@ const buildAgentFilePartsForAttachments = async (
     buildFilePartsForAttachments(internalizedAttachments),
   ]);
 
-  const fileParts = new Array<FileUIPart>(attachments.length);
+  const fileParts = new Array<AgentFilePart>(attachments.length);
 
   accessibleAttachments.forEach(({ attachment, filePath, index }) => {
     fileParts[index] = buildAccessiblePathFilePart(
@@ -1824,15 +1827,8 @@ const AgentComposerInner = ({
     (draft: ComposerSerializedDraft): ComposerQueuedMessagePayload | null => {
       const payload = buildComposerQueuedPayload(draft, {
         files: files as FileUIPart[],
-        fileTokenId: (file: FileUIPart) => agentComposerTokenId.file({ id: file.id ?? file.uid }),
-        extra: () => ({
-          reasoningEffort: model
-            ? resolveComposerReasoningEffort(model, reasoningEffort)
-            : reasoningEffort,
-          ...(fastMode && model?.supportsFastMode === true
-            ? { fastMode: true }
-            : {}),
-        }),
+        fileTokenId: (file: FileUIPart) => agentComposerTokenId.file({ id: file.uid }),
+        extra: () => ({}),
       });
       if (!payload) return null;
 
@@ -1843,9 +1839,15 @@ const AgentComposerInner = ({
       return {
         ...payload,
         userMessageParts: withKnowledgeScopePart(
-          (payload.userMessageParts ?? []) as unknown[],
+          [] as unknown[],
           knowledgeBaseIds,
         ),
+        reasoningEffort: model
+          ? resolveComposerReasoningEffort(model, reasoningEffort)
+          : reasoningEffort,
+        ...(fastMode && model?.supportsFastMode === true
+          ? { fastMode: true }
+          : {}),
       } as ComposerQueuedMessagePayload;
     },
     [fastMode, files, model, reasoningEffort, selectedKnowledgeBasesInScope],

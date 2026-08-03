@@ -16,9 +16,9 @@ import { createDiDiMcpServer } from './didiMcp/index';
 import { createBrowserServer } from './browser/index';
 import { BrowserController } from './browser/controller';
 import { createWorkspaceMemoryServer } from './workspaceMemory/index';
-import { createCherryBuiltinToolsServer } from './builtinTools/index';
-import { createCherryAutonomyToolsServer } from './autonomyTools/index';
-import { createCherryCliToolsServer } from './cliTools/index';
+import { createYunaBuiltinToolsServer } from './builtinTools/index';
+import { createYunaAutonomyToolsServer } from './autonomyTools/index';
+import { createYunaCliToolsServer } from './cliTools/index';
 
 import { getBuiltinMcpSettings } from './builtinSettings';
 
@@ -187,7 +187,7 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     autoStart: true,
     // info 读操作自动批准, kb_manage/generate_image 涉及副作用需审批
     defaultAutoApproveTools: ['web_search', 'web_fetch', 'kb_search', 'kb_read', 'kb_list', 'report_artifacts'],
-    factory: async () => createCherryBuiltinToolsServer(),
+    factory: async () => createYunaBuiltinToolsServer(),
   },
   {
     builtinId: 'builtin.autonomy-tools',
@@ -198,7 +198,7 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     autoStart: true,
     // info 读操作自动批准, cron_create/delete/trigger 和 notify 需审批
     defaultAutoApproveTools: ['cron_list', 'config_get'],
-    factory: async () => createCherryAutonomyToolsServer({ agentId: 'default' }),
+    factory: async () => createYunaAutonomyToolsServer({ agentId: 'default' }),
   },
   {
     builtinId: 'builtin.cli-tools',
@@ -209,7 +209,7 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     autoStart: true,
     // info cli_list 为读操作自动批准, cli_search/cli_install 需审批
     defaultAutoApproveTools: ['cli_list'],
-    factory: async () => createCherryCliToolsServer(),
+    factory: async () => createYunaCliToolsServer(),
   },
 ];
 

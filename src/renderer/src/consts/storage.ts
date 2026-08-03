@@ -21,4 +21,15 @@ export enum StorageKey {
 
   /** 记事本编辑器主题 */
   NotepadTheme = 'NOTEPAD_EDITOR_THEME',
+
+  /** AI 面板局部主题（深/浅色） */
+  AiSharedTheme = 'AI_SHARED_THEME',
+  /** AI 面板右侧面板开合状态 */
+  AiRightPanelOpen = 'AI_RIGHT_PANEL_OPEN',
+  /** AI 面板右侧面板活跃面板 ID */
+  AiRightPanelActivePanelId = 'AI_RIGHT_PANEL_ACTIVE_PANEL_ID',
+  /** AI 面板思考过程显隐 */
+  AiShowThinking = 'AI_SHOW_THINKING',
+  /** AI 面板工具调用显隐 */
+  AiShowTools = 'AI_SHOW_TOOLS',
 }

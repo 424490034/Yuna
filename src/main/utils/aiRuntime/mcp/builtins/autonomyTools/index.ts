@@ -17,7 +17,7 @@ export const CONFIG_GET_TOOL_NAME = 'config_get';
 export const CONFIG_SET_TOOL_NAME = 'config_set';
 
 // info 自主工具名集合
-export const CHERRY_AUTONOMY_TOOL_NAMES = [
+export const YUNA_AUTONOMY_TOOL_NAMES = [
   CRON_CREATE_TOOL_NAME,
   CRON_LIST_TOOL_NAME,
   CRON_DELETE_TOOL_NAME,
@@ -28,7 +28,7 @@ export const CHERRY_AUTONOMY_TOOL_NAMES = [
 ] as const;
 
 // info Agent 上下文(每个会话独立构造,标识当前 Agent 身份)
-export interface CherryAutonomyContext {
+export interface YunaAutonomyContext {
   // info Agent ID(用于查询配置和关联定时任务)
   agentId: string;
   // info 工作目录(用于任务执行环境)
@@ -47,7 +47,7 @@ async function getGatewayManager(): Promise<{
       rpc: <T = unknown>(method: string, params?: unknown, timeoutMs?: number) => Promise<T>;
     };
   } catch (error) {
-    aiLogger.warn('[CherryAutonomyTools] Gateway 管理器不可用', { error: String(error) });
+    aiLogger.warn('[YunaAutonomyTools] Gateway 管理器不可用', { error: String(error) });
     return null;
   }
 }
@@ -62,7 +62,7 @@ async function getBroadcastFn(): Promise<
     return (mod as { broadcastToAllWindows: (mainWindow: unknown, channel: string, ...args: unknown[]) => void })
       .broadcastToAllWindows;
   } catch (error) {
-    aiLogger.warn('[CherryAutonomyTools] IPC 广播不可用', { error: String(error) });
+    aiLogger.warn('[YunaAutonomyTools] IPC 广播不可用', { error: String(error) });
     return null;
   }
 }
@@ -86,7 +86,7 @@ async function getAgentDataService(): Promise<{
       updateAgent: (id: string, data: Record<string, unknown>) => void;
     };
   } catch (error) {
-    aiLogger.warn('[CherryAutonomyTools] Agent 数据服务不可用', { error: String(error) });
+    aiLogger.warn('[YunaAutonomyTools] Agent 数据服务不可用', { error: String(error) });
     return null;
   }
 }
@@ -165,7 +165,7 @@ function errorResult(message: string): ToolContent {
 // info 执行 cron_create 工具
 // info 调用 Gateway RPC cron.add 创建定时任务
 export async function executeCronCreate(
-  context: CherryAutonomyContext,
+  context: YunaAutonomyContext,
   args: {
     name: string;
     message: string;
@@ -210,7 +210,7 @@ export async function executeCronCreate(
       sessionTarget: 'isolated',
     });
 
-    aiLogger.info('[CherryAutonomyTools:cron_create] 任务已创建', {
+    aiLogger.info('[YunaAutonomyTools:cron_create] 任务已创建', {
       agentId: context.agentId,
       name: args.name,
     });
@@ -230,7 +230,7 @@ export async function executeCronCreate(
 // info 执行 cron_list 工具
 // info 调用 Gateway RPC cron.list 列出所有定时任务
 export async function executeCronList(
-  _context: CherryAutonomyContext,
+  _context: YunaAutonomyContext,
 ): Promise<ToolContent> {
   const manager = await getGatewayManager();
   if (!manager) {
@@ -261,7 +261,7 @@ export async function executeCronList(
 // info 执行 cron_delete 工具
 // info 调用 Gateway RPC cron.remove 删除指定定时任务
 export async function executeCronDelete(
-  context: CherryAutonomyContext,
+  context: YunaAutonomyContext,
   args: { id: string },
 ): Promise<ToolContent> {
   if (!args.id?.trim()) {
@@ -276,7 +276,7 @@ export async function executeCronDelete(
   try {
     await manager.rpc('cron.remove', { id: args.id.trim() });
 
-    aiLogger.info('[CherryAutonomyTools:cron_delete] 任务已删除', {
+    aiLogger.info('[YunaAutonomyTools:cron_delete] 任务已删除', {
       agentId: context.agentId,
       id: args.id,
     });
@@ -292,7 +292,7 @@ export async function executeCronDelete(
 // info 执行 cron_trigger 工具
 // info 调用 Gateway RPC cron.run 立即触发指定定时任务
 export async function executeCronTrigger(
-  context: CherryAutonomyContext,
+  context: YunaAutonomyContext,
   args: { id: string },
 ): Promise<ToolContent> {
   if (!args.id?.trim()) {
@@ -310,7 +310,7 @@ export async function executeCronTrigger(
       mode: 'force',
     });
 
-    aiLogger.info('[CherryAutonomyTools:cron_trigger] 任务已触发', {
+    aiLogger.info('[YunaAutonomyTools:cron_trigger] 任务已触发', {
       agentId: context.agentId,
       id: args.id,
     });
@@ -330,7 +330,7 @@ export async function executeCronTrigger(
 // info 执行 notify 工具
 // info 通过 IPC 广播向所有渲染窗口发送通知
 export async function executeNotify(
-  context: CherryAutonomyContext,
+  context: YunaAutonomyContext,
   args: { message: string; level?: 'info' | 'warn' | 'error' },
 ): Promise<ToolContent> {
   const message = args.message?.trim();
@@ -352,7 +352,7 @@ export async function executeNotify(
         timestamp: Date.now(),
       });
 
-      aiLogger.info('[CherryAutonomyTools:notify] 通知已发送', {
+      aiLogger.info('[YunaAutonomyTools:notify] 通知已发送', {
         agentId: context.agentId,
         level,
       });
@@ -368,7 +368,7 @@ export async function executeNotify(
   }
 
   // info 广播不可用时仅记录日志
-  aiLogger.info('[CherryAutonomyTools:notify] IPC 广播不可用,仅记录通知', {
+  aiLogger.info('[YunaAutonomyTools:notify] IPC 广播不可用,仅记录通知', {
     agentId: context.agentId,
     level,
     message,
@@ -384,7 +384,7 @@ export async function executeNotify(
 // info 执行 config_get 工具
 // info 从 Agent configuration 中读取指定键的值
 export async function executeConfigGet(
-  context: CherryAutonomyContext,
+  context: YunaAutonomyContext,
   args: { key: string },
 ): Promise<ToolContent> {
   if (!args.key?.trim()) {
@@ -405,7 +405,7 @@ export async function executeConfigGet(
   const key = args.key.trim();
   const value = configuration[key];
 
-  aiLogger.info('[CherryAutonomyTools:config_get] 配置已查询', {
+  aiLogger.info('[YunaAutonomyTools:config_get] 配置已查询', {
     agentId: context.agentId,
     key,
   });
@@ -419,7 +419,7 @@ export async function executeConfigGet(
 // info 将值写入 Agent configuration 中的指定键
 // info value 尝试 JSON 解析,失败则作为原始字符串
 export async function executeConfigSet(
-  context: CherryAutonomyContext,
+  context: YunaAutonomyContext,
   args: { key: string; value: string },
 ): Promise<ToolContent> {
   if (!args.key?.trim()) {
@@ -454,7 +454,7 @@ export async function executeConfigSet(
   try {
     service.updateAgent(context.agentId, { configuration });
 
-    aiLogger.info('[CherryAutonomyTools:config_set] 配置已更新', {
+    aiLogger.info('[YunaAutonomyTools:config_set] 配置已更新', {
       agentId: context.agentId,
       key,
     });
@@ -473,11 +473,11 @@ export async function executeConfigSet(
 
 // info 创建 Agent 自主工具 MCP Server
 // info 每个会话独立构造,绑定当前 Agent 上下文
-export async function createCherryAutonomyToolsServer(
-  context: CherryAutonomyContext,
+export async function createYunaAutonomyToolsServer(
+  context: YunaAutonomyContext,
 ): Promise<McpServer> {
   const server = new McpServer(
-    { name: 'cherry-autonomy-tools', version: '1.0.0' },
+    { name: 'yuna-autonomy-tools', version: '1.0.0' },
     { capabilities: { tools: {} } },
   );
 
@@ -618,7 +618,7 @@ export async function createCherryAutonomyToolsServer(
 
 // info 构建自主工具使用指导段落
 // info 由 PromptBuilder 在 availableTools 包含自主工具时注入
-export function buildCherryAutonomyToolsGuidance(): string {
+export function buildYunaAutonomyToolsGuidance(): string {
   return `## 自主工具使用指导
 
 你可以使用以下自主工具管理任务、通知和配置:

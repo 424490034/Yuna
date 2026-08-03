@@ -27,7 +27,7 @@ export { GENERATE_IMAGE_TOOL_NAME };
 export const REPORT_ARTIFACTS_TOOL_NAME = 'report_artifacts';
 
 // info 工具名集合(用于白名单匹配和测试)
-export const CHERRY_BUILTIN_TOOL_NAMES = [
+export const YUNA_BUILTIN_TOOL_NAMES = [
   WEB_SEARCH_TOOL_NAME,
   WEB_FETCH_TOOL_NAME,
   KB_SEARCH_TOOL_NAME,
@@ -734,9 +734,9 @@ export async function executeReportArtifacts(args: {
 
 // info 创建内置工具 MCP Server
 // info 每个会话独立构造,工具核心逻辑复用 yuan-platform 已有实现
-export async function createCherryBuiltinToolsServer(): Promise<McpServer> {
+export async function createYunaBuiltinToolsServer(): Promise<McpServer> {
   const server = new McpServer(
-    { name: 'cherry-tools', version: '1.0.0' },
+    { name: 'yuna-tools', version: '1.0.0' },
     { capabilities: { tools: {} } },
   );
 
@@ -952,7 +952,7 @@ export async function createCherryBuiltinToolsServer(): Promise<McpServer> {
 
 // info 构建内置工具使用指导段落
 // info 由 PromptBuilder 在 availableTools 包含内置工具时注入
-export function buildCherryBuiltinToolsGuidance(): string {
+export function buildYunaBuiltinToolsGuidance(): string {
   return `## 内置工具使用指导
 
 你可以使用以下内置工具获取信息和管理工作:

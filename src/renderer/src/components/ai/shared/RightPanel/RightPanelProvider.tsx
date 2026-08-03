@@ -1,7 +1,10 @@
 // info RightPanelProvider — 右侧面板 capability 状态管理
 // info 参考 RightPanelProvider 架构，简化实现
-import React, { createContext, useContext, useState, useCallback, useMemo, type ReactNode } from 'react';
+// info 开合状态与活跃面板持久化到 localStorage（跨窗口自动同步），下次进入自动恢复
+import React, { createContext, useContext, useCallback, useMemo, type ReactNode } from 'react';
 import type { RightPanelCapability, RightPanelContextValue } from './rightPanelTypes';
+import { StorageKey } from '../../../../consts/storage';
+import { useLatestStorageValue } from '../../../../hooks/useLatestStorageValue';
 
 // info Context 定义（导出供 ChatShell 直接读取 open 状态，避免状态脱节）
 export const RightPanelContext = createContext<RightPanelContextValue | null>(null);
@@ -40,33 +43,49 @@ export const RightPanelProvider: React.FC<RightPanelProviderProps> = ({
   defaultPanelId,
   children,
 }) => {
-  const [open, setOpen] = useState(false);
-  // info 默认选中第一个 capability 作为活跃面板（但面板默认关闭）
-  const [activePanelId, setActivePanelId] = useState<string | null>(
-    defaultPanelId ?? capabilities[0]?.id ?? null,
+  // info 面板是否打开（持久化，默认关闭）
+  const [openValue, updateOpen] = useLatestStorageValue<boolean>(
+    StorageKey.AiRightPanelOpen,
+    false,
   );
+  // info 收窄类型：localStorage 无值时回退默认关闭
+  const open = openValue ?? false;
+
+  // info 活跃面板 ID（持久化，默认选中第一个 capability 作为活跃面板，但面板默认关闭）
+  const [activePanelIdValue, updateActivePanelId] = useLatestStorageValue<
+    string | null
+  >(StorageKey.AiRightPanelActivePanelId, defaultPanelId ?? capabilities[0]?.id ?? null);
+  // info 收窄类型：localStorage 无值时回退到默认面板
+  const activePanelId =
+    activePanelIdValue ?? defaultPanelId ?? capabilities[0]?.id ?? null;
 
   // info 切换面板：打开/关闭/切换
   const togglePanel = useCallback(
     (panelId: string) => {
-      setActivePanelId((prev) => {
-        // info 如果点击的是同一个面板，切换开合状态
-        if (prev === panelId) {
-          setOpen((o) => !o);
-          return prev;
-        }
-        // info 不同面板：打开新面板
-        setOpen(true);
-        return panelId;
-      });
+      // info 如果点击的是同一个面板，切换开合状态
+      if (activePanelId === panelId) {
+        updateOpen(!open);
+        return;
+      }
+      // info 不同面板：打开新面板
+      updateOpen(true);
+      updateActivePanelId(panelId);
     },
-    [],
+    [activePanelId, open, updateOpen, updateActivePanelId],
   );
 
   // info 关闭面板
   const closePanel = useCallback(() => {
-    setOpen(false);
-  }, []);
+    updateOpen(false);
+  }, [updateOpen]);
+
+  // info 设置面板开合状态
+  const setOpen = useCallback(
+    (nextOpen: boolean) => {
+      updateOpen(nextOpen);
+    },
+    [updateOpen],
+  );
 
   // info 计算当前活跃面板能力
   const activeCapability = useMemo<RightPanelCapability | null>(() => {
@@ -85,7 +104,7 @@ export const RightPanelProvider: React.FC<RightPanelProviderProps> = ({
       closePanel,
       setOpen,
     }),
-    [open, activePanelId, activeCapability, capabilities, togglePanel, closePanel],
+    [open, activePanelId, activeCapability, capabilities, togglePanel, closePanel, setOpen],
   );
 
   return (

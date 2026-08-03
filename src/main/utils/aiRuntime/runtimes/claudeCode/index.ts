@@ -9,6 +9,7 @@ export { buildSystemPrompt } from './settingsBuilder';
 export { deriveRouteFacts, resolveApiKeyRotator } from './settingsBuilder';
 export { resolveApiGatewayRuntime } from './settingsBuilder';
 export { buildMcpToolMetadata, adjustAllowedToolsForMcp, prepareClaudeCodeWorkspaceDirectory } from './settingsBuilder';
+export { buildDefaultAllowedToolsForMcp } from './settingsBuilder';
 export type { RouteFacts, SessionSettingsParams, RouteDecisionParams } from './settingsBuilder';
 
 // info API Key 轮转器

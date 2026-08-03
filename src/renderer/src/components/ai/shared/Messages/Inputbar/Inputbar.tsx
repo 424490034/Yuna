@@ -1,6 +1,6 @@
 // info Inputbar — 基于 tiptap EditorContent + useComposerEditor 的输入栏组件
 // info 替代原 @ant-design/x Sender + Suggestion + Attachments(Sender.Header) 方案
-// @deprecated 请使用 ChatComposerAdapter 替代。Inputbar 保留仅用于兼容旧 consumers。
+// @deprecated 请使用 ChatHomeComposer 替代。Inputbar 保留仅用于兼容旧 consumers。
 import {
   useState,
   useCallback,
@@ -72,6 +72,8 @@ import McpConnectionBadge from './McpConnectionBadge';
 import { FileSupportTags } from './FileSupportTags';
 import { ModelSelector } from './ModelSelector';
 import { useOcrPreprocess } from './useOcrPreprocess';
+import { ClaudePermissionModeSelector } from './composer/components/ClaudePermissionModeSelector';
+import { useFeatureAgentConfig } from '../../../../../hooks/useFeatureAgentConfig';
 
 // info Attachments 实例引用类型
 type AttachmentsRef = GetRef<typeof Attachments>;
@@ -459,6 +461,10 @@ function InputbarInner(props: InputbarProps): JSX.Element {
   const [permissionMode, setPermissionMode] = useState<'default' | 'plan'>(
     'default',
   );
+
+  // info Feature Agent 配置（权限子模式等）
+  const { config: featureAgentConfig, updateConfig: updateFeatureAgentConfig } =
+    useFeatureAgentConfig(featureType);
 
   // info 完整版 QuickPanel 上下文（必须在 QuickPanelProvider 内使用）
   const quickPanel = useQuickPanel();
@@ -970,6 +976,19 @@ function InputbarInner(props: InputbarProps): JSX.Element {
             {permissionMode === 'plan' ? 'Plan 模式' : '问答模式'}
           </Button>
         )}
+        {/* info Claude 权限子模式选择器（Plan 模式下显示） */}
+        {showPermissionModeToggle && permissionMode === 'plan' && (
+          <ClaudePermissionModeSelector
+            value={
+              featureAgentConfig.claudePermissionMode ??
+              featureAgentConfig.permissionMode
+            }
+            onChange={(mode) =>
+              updateFeatureAgentConfig({ claudePermissionMode: mode })
+            }
+            visible={permissionMode === 'plan'}
+          />
+        )}
         {/* info 内置：MCP 连接状态徽章（连接异常时显示） */}
         <McpConnectionBadge />
         {/* info 内置：知识库选择器（Popover 包裹多选 Select） */}
@@ -1071,6 +1090,9 @@ function InputbarInner(props: InputbarProps): JSX.Element {
     isGenerating,
     showPermissionModeToggle,
     permissionMode,
+    featureAgentConfig.claudePermissionMode,
+    featureAgentConfig.permissionMode,
+    updateFeatureAgentConfig,
     knowledgeBaseOptions,
     kbSelectorOpen,
     knowledgeBaseIds,

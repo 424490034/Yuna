@@ -30,3 +30,9 @@ export type {
   TranslationOverlayValue,
   TranslationOverlaySetterValue,
 } from './TranslationOverlayContext';
+
+export {
+  ProcessVisibilityProvider,
+  useProcessVisibility,
+} from './ProcessVisibilityContext';
+export type { ProcessVisibilityProviderProps } from './ProcessVisibilityContext';

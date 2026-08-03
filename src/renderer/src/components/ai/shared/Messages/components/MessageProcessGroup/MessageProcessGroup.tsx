@@ -31,6 +31,8 @@ import {
 import { ToolBlockGroup } from '../ToolBlockGroup';
 // Part 提取工具
 import { extractReasoningParts, extractToolCallParts } from '../../utils/messagePartLayouts';
+// ProcessVisibilityContext — 控制思考/工具调用显隐
+import { useProcessVisibility } from '../../../context/ProcessVisibilityContext';
 
 /** MessageProcessGroup Props */
 export interface MessageProcessGroupProps {
@@ -102,6 +104,8 @@ export const MessageProcessGroup: React.FC<MessageProcessGroupProps> = ({
   const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
   // 计时器（秒）
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  // 思考/工具调用显隐控制
+  const { showThinking, showTools } = useProcessVisibility();
 
   // 提取 reasoning parts（仅用于 ThoughtChain 渲染）
   const reasoningParts = useMemo(
@@ -127,10 +131,13 @@ export const MessageProcessGroup: React.FC<MessageProcessGroupProps> = ({
     [entries],
   );
 
+  // 根据显隐控制判断各区域是否展示
+  const shouldShowReasoning = showThinking && thoughtChainItems.length > 0;
+  const shouldShowTools = showTools && toolCallParts.length > 0;
+  const shouldShowSubagent = subagentBlocks.length > 0;
+
   // 是否有内容可展示
-  const hasContent = thoughtChainItems.length > 0
-    || toolCallParts.length > 0
-    || subagentBlocks.length > 0;
+  const hasContent = shouldShowReasoning || shouldShowTools || shouldShowSubagent;
 
   // 判断是否全部展开
   const isAllExpanded = useMemo(() => {
@@ -191,8 +198,8 @@ export const MessageProcessGroup: React.FC<MessageProcessGroupProps> = ({
   const processTitle = useMemo(() => {
     // 流式中显示动态标题 + 计时
     if (isActive) {
-      const reasoningCount = thoughtChainItems.length;
-      const toolCount = toolCallParts.length;
+      const reasoningCount = showThinking ? thoughtChainItems.length : 0;
+      const toolCount = showTools ? toolCallParts.length : 0;
       const parts: string[] = [];
       if (reasoningCount > 0) {
         parts.push(`${reasoningCount} 步思考`);
@@ -205,8 +212,8 @@ export const MessageProcessGroup: React.FC<MessageProcessGroupProps> = ({
       return `正在处理${stepStr}${timeStr}`;
     }
     // 完成后显示摘要
-    const reasoningCount = thoughtChainItems.length;
-    const toolCount = toolCallParts.length;
+    const reasoningCount = showThinking ? thoughtChainItems.length : 0;
+    const toolCount = showTools ? toolCallParts.length : 0;
     const parts: string[] = [];
     if (reasoningCount > 0) {
       parts.push(`${reasoningCount} 步思考`);
@@ -217,7 +224,7 @@ export const MessageProcessGroup: React.FC<MessageProcessGroupProps> = ({
     const stepStr = parts.length > 0 ? ` · 共 ${parts.join(' · ')}` : '';
     const timeStr = elapsedSeconds > 0 ? ` · ${elapsedSeconds}s` : '';
     return `已处理${stepStr}${timeStr}`;
-  }, [isActive, thoughtChainItems.length, toolCallParts.length, elapsedSeconds]);
+  }, [isActive, thoughtChainItems.length, toolCallParts.length, elapsedSeconds, showThinking, showTools]);
 
   // 无内容时不渲染
   if (!hasContent) return null;
@@ -228,7 +235,7 @@ export const MessageProcessGroup: React.FC<MessageProcessGroupProps> = ({
         title={
           <ProcessTitle>
             <span>{processTitle}</span>
-            {thoughtChainItems.length > 1 && (
+            {showThinking && thoughtChainItems.length > 1 && (
               <ProcessHeaderToolbar>
                 <ProcessExpandButton
                   onClick={(e) => {
@@ -279,7 +286,7 @@ export const MessageProcessGroup: React.FC<MessageProcessGroupProps> = ({
         )}
 
         {/* ToolBlockGroup — 工具调用组独立折叠 */}
-        {toolCallParts.length > 0 && (
+        {showTools && toolCallParts.length > 0 && (
           <ToolBlockGroup
             parts={entries}
             isActive={isActive}
@@ -288,7 +295,7 @@ export const MessageProcessGroup: React.FC<MessageProcessGroupProps> = ({
         )}
 
         {/* ThoughtChain — 思维链渲染（仅 reasoning parts） */}
-        {thoughtChainItems.length > 0 && (
+        {showThinking && thoughtChainItems.length > 0 && (
           <ThoughtChain
             items={thoughtChainItems}
             line="dashed"

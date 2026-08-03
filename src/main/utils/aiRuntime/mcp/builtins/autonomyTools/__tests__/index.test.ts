@@ -42,9 +42,9 @@ import {
   executeNotify,
   executeConfigGet,
   executeConfigSet,
-  createCherryAutonomyToolsServer,
-  buildCherryAutonomyToolsGuidance,
-  CHERRY_AUTONOMY_TOOL_NAMES,
+  createYunaAutonomyToolsServer,
+  buildYunaAutonomyToolsGuidance,
+  YUNA_AUTONOMY_TOOL_NAMES,
   CRON_CREATE_TOOL_NAME,
   CRON_LIST_TOOL_NAME,
   CRON_DELETE_TOOL_NAME,
@@ -52,14 +52,14 @@ import {
   NOTIFY_TOOL_NAME,
   CONFIG_GET_TOOL_NAME,
   CONFIG_SET_TOOL_NAME,
-  type CherryAutonomyContext,
+  type YunaAutonomyContext,
 } from '../index';
 import { getGatewayManager } from '../../../../../nodeServer/server/openclaw/instance';
 import { broadcastToAllWindows } from '../../../../../nodeServer/utils/ipcBroadcast';
 import { agentDataService } from '../../../../../../data/services/AgentService';
 
 // info 测试用 Agent 上下文
-const testContext: CherryAutonomyContext = {
+const testContext: YunaAutonomyContext = {
   agentId: 'test-agent-1',
   workspacePath: '/tmp/test-workspace',
   sourceChannelId: 'channel-1',
@@ -72,7 +72,7 @@ afterEach(() => {
 
 // info ============ 辅助函数测试 ============
 
-describe('CherryAutonomyTools: parseDurationToMinutes 时长解析', () => {
+describe('YunaAutonomyTools: parseDurationToMinutes 时长解析', () => {
   // info 测试用例 1: 纯分钟
   it('30m 解析为 30 分钟', () => {
     expect(parseDurationToMinutes('30m')).toBe(30);
@@ -99,7 +99,7 @@ describe('CherryAutonomyTools: parseDurationToMinutes 时长解析', () => {
   });
 });
 
-describe('CherryAutonomyTools: buildCronSchedule 调度配置构建', () => {
+describe('YunaAutonomyTools: buildCronSchedule 调度配置构建', () => {
   // info 测试用例 1: cron 表达式
   it('cron 表达式生成 kind=cron', () => {
     const schedule = buildCronSchedule({ cron: '0 9 * * 1-5' });
@@ -139,7 +139,7 @@ describe('CherryAutonomyTools: buildCronSchedule 调度配置构建', () => {
 
 // info ============ cron_create 工具测试 ============
 
-describe('CherryAutonomyTools: executeCronCreate', () => {
+describe('YunaAutonomyTools: executeCronCreate', () => {
   // info 测试用例 1: 创建任务成功
   it('调用 Gateway rpc cron.add 创建任务', async () => {
     const mockRpc = jest.fn().mockResolvedValue({ id: 'job-1', name: 'test-job' });
@@ -279,7 +279,7 @@ describe('CherryAutonomyTools: executeCronCreate', () => {
 
 // info ============ cron_list 工具测试 ============
 
-describe('CherryAutonomyTools: executeCronList', () => {
+describe('YunaAutonomyTools: executeCronList', () => {
   // info 测试用例 1: 返回任务列表
   it('返回任务列表', async () => {
     const mockRpc = jest.fn().mockResolvedValue({
@@ -326,7 +326,7 @@ describe('CherryAutonomyTools: executeCronList', () => {
 
 // info ============ cron_delete 工具测试 ============
 
-describe('CherryAutonomyTools: executeCronDelete', () => {
+describe('YunaAutonomyTools: executeCronDelete', () => {
   // info 测试用例 1: 删除任务成功
   it('调用 Gateway rpc cron.remove 删除任务', async () => {
     const mockRpc = jest.fn().mockResolvedValue({ ok: true });
@@ -368,7 +368,7 @@ describe('CherryAutonomyTools: executeCronDelete', () => {
 
 // info ============ cron_trigger 工具测试 ============
 
-describe('CherryAutonomyTools: executeCronTrigger', () => {
+describe('YunaAutonomyTools: executeCronTrigger', () => {
   // info 测试用例 1: 触发任务成功
   it('调用 Gateway rpc cron.run 触发任务', async () => {
     const mockRpc = jest.fn().mockResolvedValue({ id: 'job-1', status: 'running' });
@@ -410,7 +410,7 @@ describe('CherryAutonomyTools: executeCronTrigger', () => {
 
 // info ============ notify 工具测试 ============
 
-describe('CherryAutonomyTools: executeNotify', () => {
+describe('YunaAutonomyTools: executeNotify', () => {
   // info 测试用例 1: 发送 info 级别通知
   it('发送 info 级别通知,调用 IPC 广播', async () => {
     const result = await executeNotify(testContext, { message: '任务完成' });
@@ -474,7 +474,7 @@ describe('CherryAutonomyTools: executeNotify', () => {
 
 // info ============ config_get 工具测试 ============
 
-describe('CherryAutonomyTools: executeConfigGet', () => {
+describe('YunaAutonomyTools: executeConfigGet', () => {
   // info 测试用例 1: 读取存在的配置键
   it('读取存在的配置键返回值', async () => {
     (agentDataService.getAgent as jest.Mock).mockReturnValue({
@@ -520,7 +520,7 @@ describe('CherryAutonomyTools: executeConfigGet', () => {
 
 // info ============ config_set 工具测试 ============
 
-describe('CherryAutonomyTools: executeConfigSet', () => {
+describe('YunaAutonomyTools: executeConfigSet', () => {
   // info 测试用例 1: 写入字符串值
   it('写入字符串值到 configuration', async () => {
     (agentDataService.getAgent as jest.Mock).mockReturnValue({
@@ -629,9 +629,9 @@ describe('CherryAutonomyTools: executeConfigSet', () => {
 
 // info ============ 服务器创建测试 ============
 
-describe('CherryAutonomyTools: createCherryAutonomyToolsServer', () => {
+describe('YunaAutonomyTools: createYunaAutonomyToolsServer', () => {
   it('创建 MCP Server 实例成功', async () => {
-    const server = await createCherryAutonomyToolsServer(testContext);
+    const server = await createYunaAutonomyToolsServer(testContext);
 
     // info McpServer 实例应包含 server 内部对象和 tool 注册方法
     expect(server).toBeDefined();
@@ -642,9 +642,9 @@ describe('CherryAutonomyTools: createCherryAutonomyToolsServer', () => {
 
 // info ============ 常量和指导函数测试 ============
 
-describe('CherryAutonomyTools: 常量和指导函数', () => {
-  it('CHERRY_AUTONOMY_TOOL_NAMES 包含全部 7 个工具名', () => {
-    expect(CHERRY_AUTONOMY_TOOL_NAMES).toEqual([
+describe('YunaAutonomyTools: 常量和指导函数', () => {
+  it('YUNA_AUTONOMY_TOOL_NAMES 包含全部 7 个工具名', () => {
+    expect(YUNA_AUTONOMY_TOOL_NAMES).toEqual([
       'cron_create',
       'cron_list',
       'cron_delete',
@@ -665,8 +665,8 @@ describe('CherryAutonomyTools: 常量和指导函数', () => {
     expect(CONFIG_SET_TOOL_NAME).toBe('config_set');
   });
 
-  it('buildCherryAutonomyToolsGuidance 返回包含工具名的指导段落', () => {
-    const guidance = buildCherryAutonomyToolsGuidance();
+  it('buildYunaAutonomyToolsGuidance 返回包含工具名的指导段落', () => {
+    const guidance = buildYunaAutonomyToolsGuidance();
     expect(guidance).toContain('cron_create');
     expect(guidance).toContain('cron_list');
     expect(guidance).toContain('cron_delete');
