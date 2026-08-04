@@ -12,20 +12,24 @@ import {
   cpSync,
   copyFileSync,
   statSync,
+  lstatSync,
   mkdirSync,
-  rmSync,
   readFileSync,
   writeFileSync,
   readdirSync,
   realpathSync,
+  symlinkSync,
+  unlinkSync,
 } from 'node:fs';
 import { readdir, stat, copyFile, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { logger } from './logger';
-import { getOpenClawDir } from './paths';
+import { getOpenClawDir, getOpenClawResolvedDir } from './paths';
+import { safeRmSync } from './safe-fs';
 import {
   upsertPluginInstallRecordsIntoSqlite,
+  removePluginInstallRecordsFromSqlite,
   ensureOpenClawStateDirExists,
 } from './plugin-install-index';
 import * as fsPromises from 'node:fs/promises';
@@ -137,65 +141,77 @@ function toErrorDiagnostic(error: unknown): {
 // patch both the manifest AND the compiled JS so the Gateway accepts them.
 const MANIFEST_ID_FIXES: Record<string, string> = {
   'wecom-openclaw-plugin': 'wecom',
-  'openclaw-qqbot': 'qqbot',
 };
 
 /**
  * After a plugin has been copied to ~/.openclaw/extensions/<dir>, fix any
  * known manifest-ID mismatches so the Gateway can load the plugin.
- * Also patches package.json fields that the Gateway uses as "entry hints".
+ * Also keeps package.json npm metadata usable by OpenClaw's repair planner.
  */
 export function fixupPluginManifest(targetDir: string): void {
   // 1. Fix openclaw.plugin.json id
   const manifestPath = join(targetDir, 'openclaw.plugin.json');
   try {
-    const raw = readFileSync(manifestPath, 'utf-8');
+    const raw = readFileSync(fsPath(manifestPath), 'utf-8');
     const manifest = JSON.parse(raw);
     const oldId = manifest.id as string | undefined;
+    let modified = false;
     if (oldId && MANIFEST_ID_FIXES[oldId]) {
       const newId = MANIFEST_ID_FIXES[oldId];
       manifest.id = newId;
+      modified = true;
+      logger.info(`[plugin] Fixed manifest ID: ${oldId} → ${newId}`);
+    }
+
+    // OpenClaw 2026.7.1 treats configured channel plugins without a static
+    // channelConfigs descriptor as stale/missing and invokes its npm repair
+    // flow. The WeCom package has no descriptor upstream, so provide a
+    // permissive schema that preserves YuanX's existing channel config fields.
+    if (manifest.id === 'wecom' && !manifest.channelConfigs?.wecom) {
+      manifest.channelConfigs = {
+        ...(manifest.channelConfigs ?? {}),
+        wecom: {
+          schema: {
+            type: 'object',
+            additionalProperties: true,
+          },
+        },
+      };
+      modified = true;
+      logger.info('[plugin] Added WeCom channelConfigs compatibility descriptor');
+    }
+
+    if (modified) {
       writeFileSync(
         fsPath(manifestPath),
         JSON.stringify(manifest, null, 2) + '\n',
         'utf-8',
       );
-      logger.info(`[plugin] Fixed manifest ID: ${oldId} → ${newId}`);
     }
   } catch {
     // manifest may not exist yet — ignore
   }
 
-  // 2. Fix package.json fields that Gateway uses as "entry hints"
+  // 2. Keep package.json package-manager metadata valid
   const pkgPath = join(targetDir, 'package.json');
   try {
-    const raw = readFileSync(pkgPath, 'utf-8');
+    const raw = readFileSync(fsPath(pkgPath), 'utf-8');
     const pkg = JSON.parse(raw);
     let modified = false;
 
-    // Check if the package name contains a legacy ID that needs fixing
-    for (const [oldId, newId] of Object.entries(MANIFEST_ID_FIXES)) {
-      if (typeof pkg.name === 'string' && pkg.name.includes(oldId)) {
-        pkg.name = pkg.name.replace(oldId, newId);
-        modified = true;
-      }
-      const install = pkg.openclaw?.install;
-      if (install) {
-        if (
-          typeof install.npmSpec === 'string' &&
-          install.npmSpec.includes(oldId)
-        ) {
-          install.npmSpec = install.npmSpec.replace(oldId, newId);
-          modified = true;
-        }
-        if (
-          typeof install.localPath === 'string' &&
-          install.localPath.includes(oldId)
-        ) {
-          install.localPath = install.localPath.replace(oldId, newId);
-          modified = true;
-        }
-      }
+    // Keep the real upstream npm package name/spec even though YuanX patches
+    // the effective plugin id. Rewriting these to the non-existent
+    // `@wecom/wecom` package makes OpenClaw's repair planner fail before the
+    // Gateway starts. Restore metadata previously rewritten by older YuanX
+    // compatibility code.
+    if (pkg.name === '@wecom/wecom') {
+      pkg.name = '@wecom/wecom-openclaw-plugin';
+      modified = true;
+    }
+    const install = pkg.openclaw?.install;
+    if (install?.npmSpec === '@wecom/wecom') {
+      install.npmSpec = '@wecom/wecom-openclaw-plugin';
+      modified = true;
     }
 
     if (modified) {
@@ -204,7 +220,7 @@ export function fixupPluginManifest(targetDir: string): void {
         JSON.stringify(pkg, null, 2) + '\n',
         'utf-8',
       );
-      logger.info(`[plugin] Fixed package.json entry hints in ${targetDir}`);
+      logger.info(`[plugin] Restored package.json npm metadata in ${targetDir}`);
     }
   } catch {
     // ignore
@@ -284,13 +300,47 @@ const PLUGIN_NPM_NAMES: Record<string, string> = {
   'clawx-openai-image': 'clawx-openai-image-plugin',
 };
 
-/** YuanX 受信官方扩展插件映射（目录名 → npm 包名） */
-const TRUSTED_OFFICIAL_EXTENSION_PLUGINS: Record<string, string> = {
-  dingtalk: '@soimy/dingtalk',
-  wecom: '@wecom/wecom-openclaw-plugin',
-  whatsapp: '@openclaw/whatsapp',
-  'feishu-openclaw-plugin': '@larksuite/openclaw-lark',
-  'openclaw-weixin': '@tencent-weixin/openclaw-weixin',
+/**
+ * 需要同步安装元数据的受信官方扩展插件。
+ * OpenClaw 2026.6+ 从 SQLite 读取这些记录进行信任校验；
+ * OpenClaw 2026.7.1 还依据它们决定启动迁移是否应该更新已安装的插件。
+ */
+type TrustedOfficialExtensionPlugin = {
+  npmName: string;
+  /** 当 manifest/config id 与镜像目录名不同时的有效 id */
+  pluginId?: string;
+  /** path 记录可阻止 OpenClaw 替换 YuanX 已打补丁的镜像 */
+  recordSource?: 'npm' | 'path';
+  legacyPluginIds?: string[];
+};
+
+const TRUSTED_OFFICIAL_EXTENSION_PLUGINS: Record<string, TrustedOfficialExtensionPlugin> = {
+  dingtalk: { npmName: '@soimy/dingtalk' },
+  // WeCom 有意运行在 YuanX 兼容的 `wecom` id 下，
+  // 即使上游包 manifest 仍声明为 `wecom-openclaw-plugin`。
+  // 保持 path-owned 以免启动迁移将兼容补丁镜像替换为原始 npm 包。
+  wecom: {
+    npmName: '@wecom/wecom-openclaw-plugin',
+    recordSource: 'path',
+    legacyPluginIds: ['wecom-openclaw-plugin'],
+  },
+  // @larksuite/openclaw-lark 2026.7.9 声明 ./dist/index.js 为 `main`，
+  // 但运行时入口发布为 ./index.js。OpenClaw 2026.7.1 在 post-core 冒烟检查中
+  // 拒绝旧的受管 npm 记录。让 YuanX 的完整镜像成为规范的 path-owned payload。
+  'feishu-openclaw-plugin': {
+    npmName: '@larksuite/openclaw-lark',
+    pluginId: 'openclaw-lark',
+    recordSource: 'path',
+    legacyPluginIds: ['feishu-openclaw-plugin', 'feishu'],
+  },
+  whatsapp: { npmName: '@openclaw/whatsapp' },
+  discord: { npmName: '@openclaw/discord' },
+  qqbot: { npmName: '@openclaw/qqbot' },
+  'openclaw-weixin': { npmName: '@tencent-weixin/openclaw-weixin' },
+  'clawx-openai-image': {
+    npmName: 'clawx-openai-image-plugin',
+    recordSource: 'path',
+  },
 };
 
 /** OpenClaw 配置文件路径 */
@@ -299,14 +349,11 @@ const OPENCLAW_CONFIG_PATH = join(homedir(), '.openclaw', 'openclaw.json');
 // ── Trusted official plugin install records ──────────────────────────────────
 
 /** 信任安装记录结构 */
-type TrustedOfficialPluginInstallRecord = {
-  source: string;
+type TrustedOfficialPluginInstallRecord = Record<string, unknown> & {
+  source: 'npm' | 'path';
   spec: string;
   installPath: string;
   version: string;
-  resolvedName: string;
-  resolvedVersion: string;
-  resolvedSpec: string;
   installedAt: string;
 };
 
@@ -324,24 +371,185 @@ function normalizePluginInstallPathForRecord(targetDir: string): string | null {
 function buildTrustedOfficialPluginInstallRecord(
   pluginDirName: string,
   targetDir: string,
-): TrustedOfficialPluginInstallRecord | null {
-  const npmName = TRUSTED_OFFICIAL_EXTENSION_PLUGINS[pluginDirName];
-  if (!npmName) return null;
+): { pluginId: string; record: TrustedOfficialPluginInstallRecord } | null {
+  const definition = TRUSTED_OFFICIAL_EXTENSION_PLUGINS[pluginDirName];
+  if (!definition) return null;
 
   const version = readPluginVersion(join(targetDir, 'package.json'));
   const installPath = normalizePluginInstallPathForRecord(targetDir);
   if (!version || !installPath) return null;
 
+  const pluginId = definition.pluginId ?? pluginDirName;
+  const installedAt = new Date().toISOString();
+  if (definition.recordSource === 'path') {
+    return {
+      pluginId,
+      record: {
+        source: 'path',
+        spec: targetDir,
+        sourcePath: targetDir,
+        installPath,
+        version,
+        installedAt,
+      },
+    };
+  }
+
   return {
-    source: 'npm',
-    spec: `${npmName}@${version}`,
-    installPath,
-    version,
-    resolvedName: npmName,
-    resolvedVersion: version,
-    resolvedSpec: `${npmName}@${version}`,
-    installedAt: new Date().toISOString(),
+    pluginId,
+    record: {
+      source: 'npm',
+      spec: definition.npmName,
+      installPath,
+      version,
+      resolvedName: definition.npmName,
+      resolvedVersion: version,
+      resolvedSpec: `${definition.npmName}@${version}`,
+      installedAt,
+    },
   };
+}
+
+/** 收集插件目录名对应的全部安装记录 id（含别名） */
+function pluginInstallRecordIds(pluginDirName: string): string[] {
+  const definition = TRUSTED_OFFICIAL_EXTENSION_PLUGINS[pluginDirName];
+  return [...new Set([
+    pluginDirName,
+    definition?.pluginId,
+    ...(definition?.legacyPluginIds ?? []),
+  ].filter((value): value is string => Boolean(value)))];
+}
+
+/** 从 openclaw.json 移除遗留的 plugins.installs 元数据 */
+function removeLegacyPluginInstallMetadataFromConfig(pluginIds: string[]): boolean {
+  if (!existsSync(fsPath(OPENCLAW_CONFIG_PATH))) return false;
+
+  const raw = readFileSync(fsPath(OPENCLAW_CONFIG_PATH), 'utf-8');
+  const config = JSON.parse(raw) as Record<string, unknown>;
+  const plugins = config.plugins;
+  if (!plugins || typeof plugins !== 'object' || Array.isArray(plugins)) return false;
+  const pluginsRecord = plugins as Record<string, unknown>;
+  const installs = pluginsRecord.installs;
+  if (!installs || typeof installs !== 'object' || Array.isArray(installs)) return false;
+
+  const installsRecord = installs as Record<string, unknown>;
+  const removedIds = pluginIds.filter((pluginId) => Object.hasOwn(installsRecord, pluginId));
+  if (removedIds.length === 0) return false;
+  for (const pluginId of removedIds) {
+    delete installsRecord[pluginId];
+  }
+  if (Object.keys(installsRecord).length === 0) {
+    delete pluginsRecord.installs;
+  }
+  writeFileSync(
+    fsPath(OPENCLAW_CONFIG_PATH),
+    `${JSON.stringify(config, null, 2)}\n`,
+    'utf-8',
+  );
+  logger.info(`[plugin] Removed legacy config install metadata for: ${removedIds.join(', ')}`);
+  return true;
+}
+
+/** 归一化路径用于可比较（去除 Windows 长路径前缀并统一大小写） */
+function canonicalComparablePath(filePath: string): string {
+  let resolved: string;
+  try {
+    resolved = realpathSync(fsPath(filePath));
+  } catch {
+    resolved = path.resolve(filePath);
+  }
+  const withoutLongPathPrefix = resolved.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/i, '');
+  return process.platform === 'win32' ? withoutLongPathPrefix.toLowerCase() : withoutLongPathPrefix;
+}
+
+/**
+ * 物化的镜像位于捆绑的 OpenClaw 包树之外，因此 Node 正常的包查找无法解析
+ * 其声明的 `openclaw` peer。OpenClaw 2026.7.1 在报告 Gateway 就绪前也会审计此链接。
+ */
+export function repairPluginOpenClawPeerLink(
+  targetDir: string,
+  openclawDir = getOpenClawResolvedDir(),
+): boolean {
+  let packageJson: Record<string, unknown>;
+  try {
+    packageJson = JSON.parse(readFileSync(fsPath(join(targetDir, 'package.json')), 'utf-8')) as Record<string, unknown>;
+  } catch {
+    return false;
+  }
+
+  const peerDependencies = packageJson.peerDependencies;
+  if (
+    !peerDependencies
+    || typeof peerDependencies !== 'object'
+    || Array.isArray(peerDependencies)
+    || typeof (peerDependencies as Record<string, unknown>).openclaw !== 'string'
+  ) {
+    return true;
+  }
+
+  if (!existsSync(fsPath(join(openclawDir, 'package.json')))) {
+    logger.warn(`[plugin] Cannot link OpenClaw peer for ${targetDir}: runtime package missing at ${openclawDir}`);
+    return false;
+  }
+
+  const nodeModulesDir = join(targetDir, 'node_modules');
+  const linkPath = join(nodeModulesDir, 'openclaw');
+  try {
+    mkdirSync(fsPath(nodeModulesDir), { recursive: true });
+    const nodeModulesStat = lstatSync(fsPath(nodeModulesDir));
+    if (!nodeModulesStat.isDirectory() || nodeModulesStat.isSymbolicLink()) {
+      logger.warn(`[plugin] Cannot link OpenClaw peer because ${nodeModulesDir} is not a real directory`);
+      return false;
+    }
+
+    try {
+      if (canonicalComparablePath(linkPath) === canonicalComparablePath(openclawDir)) {
+        return true;
+      }
+    } catch {
+      // Fall through to lstat/creation for a missing or broken link.
+    }
+
+    let existing: ReturnType<typeof lstatSync> | null = null;
+    try {
+      existing = lstatSync(fsPath(linkPath));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    if (existing) {
+      if (existing.isSymbolicLink()) {
+        unlinkSync(fsPath(linkPath));
+      } else if (existing.isDirectory()) {
+        let existingPackageName: unknown;
+        try {
+          existingPackageName = JSON.parse(
+            readFileSync(fsPath(join(linkPath, 'package.json')), 'utf-8'),
+          ).name;
+        } catch {
+          existingPackageName = null;
+        }
+        if (existingPackageName !== 'openclaw') {
+          logger.warn(`[plugin] Cannot replace non-OpenClaw peer directory at ${linkPath}`);
+          return false;
+        }
+        safeRmSync(fsPath(linkPath));
+      } else {
+        logger.warn(`[plugin] Cannot replace non-directory OpenClaw peer at ${linkPath}`);
+        return false;
+      }
+    }
+
+    symlinkSync(openclawDir, fsPath(linkPath), 'junction');
+    if (canonicalComparablePath(linkPath) !== canonicalComparablePath(openclawDir)) {
+      logger.warn(`[plugin] OpenClaw peer link audit failed after creating ${linkPath}`);
+      return false;
+    }
+    logger.info(`[plugin] Linked OpenClaw peer: ${linkPath} → ${openclawDir}`);
+    return true;
+  } catch (error) {
+    logger.warn(`[plugin] Failed to link OpenClaw peer for ${targetDir}:`, error);
+    return false;
+  }
 }
 
 /** 将信任安装记录持久化到 SQLite */
@@ -351,24 +559,10 @@ function persistTrustedOfficialPluginInstallRecordsToSqlite(
   return upsertPluginInstallRecordsIntoSqlite(records);
 }
 
-/** 比较已有记录与期望记录是否一致 */
-function trustedInstallRecordMatches(
-  existing: unknown,
-  expected: TrustedOfficialPluginInstallRecord,
-): boolean {
-  if (!existing || typeof existing !== 'object') return false;
-  const record = existing as Record<string, unknown>;
-  return (
-    record.source === expected.source &&
-    record.spec === expected.spec &&
-    record.installPath === expected.installPath &&
-    record.version === expected.version
-  );
-}
-
 /**
- * 同时持久化到 openclaw.sqlite 以供 OpenClaw 2026.6+ 信任校验。
- * 可安全重复调用；元数据已是最新时为 no-op。
+ * 将 YuanX 镜像插件的安装记录持久化到 OpenClaw 的规范 SQLite 索引。
+ * OpenClaw 2026.7.1 将配置级 plugins.installs 视为遗留迁移输入，
+ * 因此移除该临时副本而不是重新创建它。可安全重复调用；元数据已是最新时为 no-op。
  */
 export function syncTrustedOfficialPluginInstallRecord(
   pluginDirName: string,
@@ -384,59 +578,49 @@ export function syncTrustedOfficialPluginInstallRecord(
     return false;
   }
 
-  let jsonChanged = false;
+  // 即使安装元数据已匹配也要修复此项。复制的插件的 node_modules 有意排除了
+  // host peer，而 OpenClaw 的迁移冒烟检查在 Gateway 提供任何运行时回退之前运行。
+  repairPluginOpenClawPeerLink(targetDir);
 
+  const recordIds = pluginInstallRecordIds(pluginDirName);
+  let jsonChanged = false;
   try {
     ensureOpenClawStateDirExists();
-    if (!existsSync(fsPath(OPENCLAW_CONFIG_PATH))) {
-      return false;
-    }
-
-    const raw = readFileSync(fsPath(OPENCLAW_CONFIG_PATH), 'utf-8');
-    const config = JSON.parse(raw) as Record<string, unknown>;
-    let plugins = config.plugins;
-    if (!plugins || typeof plugins !== 'object' || Array.isArray(plugins)) {
-      plugins = { enabled: true, installs: {} };
-      config.plugins = plugins;
-    }
-
-    const pluginsRecord = plugins as Record<string, unknown>;
-    const installs = pluginsRecord.installs;
-    const installsRecord =
-      installs && typeof installs === 'object' && !Array.isArray(installs)
-        ? (installs as Record<string, unknown>)
-        : {};
-
-    const existing = installsRecord[pluginDirName];
-    if (!trustedInstallRecordMatches(existing, expected)) {
-      installsRecord[pluginDirName] = expected;
-      pluginsRecord.installs = installsRecord;
-      writeFileSync(
-        fsPath(OPENCLAW_CONFIG_PATH),
-        `${JSON.stringify(config, null, 2)}\n`,
-        'utf-8',
-      );
-      logger.info(
-        `[plugin] Synced trusted install metadata for ${pluginDirName}`,
-      );
-      jsonChanged = true;
-    }
+    jsonChanged = removeLegacyPluginInstallMetadataFromConfig(recordIds);
   } catch (error) {
-    logger.warn(
-      `[plugin] Failed to sync trusted install metadata for ${pluginDirName}:`,
-      error,
-    );
-    return false;
+    // 即使本次无法完成遗留配置清理，也保持规范的 SQLite 修复可用。
+    logger.warn(`[plugin] Failed to remove legacy install metadata for ${pluginDirName}:`, error);
   }
 
+  // 移除旧 YuanX/OpenClaw 所有权约定留下的别名，但不要先删除规范 id：
+  // upsert 可以原子地替换 npm/path 所有权，而不会产生记录缺失的窗口。
+  const staleRecordIds = recordIds.filter((pluginId) => pluginId !== expected.pluginId);
+  const removedLegacyRecord = removePluginInstallRecordsFromSqlite(staleRecordIds);
   const sqliteChanged = persistTrustedOfficialPluginInstallRecordsToSqlite({
-    [pluginDirName]: expected as unknown as Record<string, unknown>,
+    [expected.pluginId]: expected.record,
   });
+  return jsonChanged || removedLegacyRecord || sqliteChanged;
+}
 
+/**
+ * 移除不再配置的 YuanX 镜像的元数据。即使其扩展目录已缺失也必须运行：
+ * 过期记录本身就足以导致 OpenClaw 的 post-core payload 冒烟检查失败。
+ */
+export function removeTrustedOfficialPluginInstallRecord(pluginDirName: string): boolean {
+  const recordIds = pluginInstallRecordIds(pluginDirName);
+  if (recordIds.length === 0) return false;
+
+  let jsonChanged = false;
+  try {
+    jsonChanged = removeLegacyPluginInstallMetadataFromConfig(recordIds);
+  } catch (error) {
+    logger.warn(`[plugin] Failed to remove stale config install metadata for ${pluginDirName}:`, error);
+  }
+  const sqliteChanged = removePluginInstallRecordsFromSqlite(recordIds);
   return jsonChanged || sqliteChanged;
 }
 
-/** 修复磁盘上所有镜像官方插件的信任安装元数据 */
+/** 修复磁盘上所有镜像官方插件的安装元数据和 host peer 链接 */
 export function repairTrustedOfficialPluginInstallRecords(): void {
   for (const pluginDirName of Object.keys(TRUSTED_OFFICIAL_EXTENSION_PLUGINS)) {
     const targetDir = join(homedir(), '.openclaw', 'extensions', pluginDirName);
@@ -549,7 +733,7 @@ export function copyPluginFromNodeModules(
   }
 
   // 1. Copy plugin package itself
-  rmSync(fsPath(targetDir), { recursive: true, force: true });
+  safeRmSync(fsPath(targetDir));
   mkdirSync(fsPath(targetDir), { recursive: true });
   cpSyncSafe(realPath, targetDir);
 
@@ -747,7 +931,7 @@ export function ensurePluginInstalled(
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         mkdirSync(fsPath(extensionsRoot), { recursive: true });
-        rmSync(fsPath(targetDir), { recursive: true, force: true });
+        safeRmSync(fsPath(targetDir));
         cpSyncSafe(sourceDir, targetDir);
         if (!existsSync(join(targetDir, 'openclaw.plugin.json'))) {
           return {
@@ -766,7 +950,7 @@ export function ensurePluginInstalled(
         attempts.push({ attempt, ...diagnostic });
         if (attempt < maxAttempts) {
           try {
-            rmSync(fsPath(targetDir), { recursive: true, force: true });
+            safeRmSync(fsPath(targetDir));
           } catch {
             // Ignore cleanup failures before retry.
           }

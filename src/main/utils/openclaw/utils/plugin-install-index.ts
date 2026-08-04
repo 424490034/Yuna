@@ -43,7 +43,9 @@ function resolveOpenClawStateDir(): string {
 
 /** 解析 OpenClaw 状态 SQLite 文件路径 */
 function resolveOpenClawStateSqlitePath(): string {
-  return join(resolveOpenClawStateDir(), 'openclaw.sqlite');
+  // OpenClaw 2026.7.1 将共享状态数据库迁移至 state/ 子目录。
+  // 写入旧的根级数据库会导致 Gateway 迁移时从规范数据库读取到过期的插件记录。
+  return join(resolveOpenClawStateDir(), 'state', 'openclaw.sqlite');
 }
 
 /** 安全解析 install_records_json 字段为 Record */
@@ -114,6 +116,7 @@ export function upsertPluginInstallRecordsIntoSqlite(
 
   ensureOpenClawStateDirExists();
   const sqlitePath = resolveOpenClawStateSqlitePath();
+  mkdirSync(join(resolveOpenClawStateDir(), 'state'), { recursive: true });
 
   let db: Database.Database | null = null;
   try {
@@ -185,6 +188,72 @@ export function upsertPluginInstallRecordsIntoSqlite(
   } finally {
     db?.close();
   }
+}
+
+/**
+ * 移除必须由 YuanX 管理而非从上游 npm 包原始更新的安装记录。
+ * 同时清理 OpenClaw 2026.7.1 将状态迁移至 state/ 之前由 YuanX 写入的旧根级数据库。
+ *
+ * @param pluginIds 需要移除的插件 ID 列表
+ * @returns 是否发生了变更
+ */
+export function removePluginInstallRecordsFromSqlite(
+  pluginIds: string[],
+): boolean {
+  if (pluginIds.length === 0) return false;
+
+  const stateDir = resolveOpenClawStateDir();
+  const sqlitePaths = [
+    resolveOpenClawStateSqlitePath(),
+    join(stateDir, 'openclaw.sqlite'),
+  ];
+  let changed = false;
+
+  for (const sqlitePath of sqlitePaths) {
+    if (!existsSync(sqlitePath)) continue;
+
+    let db: Database.Database | null = null;
+    try {
+      db = openStateDatabase(sqlitePath);
+      const row = db
+        .prepare(
+          'SELECT install_records_json FROM installed_plugin_index WHERE index_key = ?',
+        )
+        .get(INSTALLED_PLUGIN_INDEX_KEY) as
+        { install_records_json?: string } | undefined;
+      if (!row) continue;
+
+      const records = parseInstallRecordsJson(row.install_records_json);
+      let databaseChanged = false;
+      for (const pluginId of pluginIds) {
+        if (Object.hasOwn(records, pluginId)) {
+          delete records[pluginId];
+          databaseChanged = true;
+        }
+      }
+      if (!databaseChanged) continue;
+
+      const now = Date.now();
+      db.prepare(
+        'UPDATE installed_plugin_index SET install_records_json = ?, updated_at_ms = ?, generated_at_ms = ? WHERE index_key = ?',
+      ).run(JSON.stringify(records), now, now, INSTALLED_PLUGIN_INDEX_KEY);
+      changed = true;
+    } catch (error) {
+      logger.warn(
+        `[plugin] Failed to remove install metadata from ${sqlitePath}:`,
+        error,
+      );
+    } finally {
+      db?.close();
+    }
+  }
+
+  if (changed) {
+    logger.info(
+      `[plugin] Removed managed install metadata from SQLite for: ${pluginIds.join(', ')}`,
+    );
+  }
+  return changed;
 }
 
 /** 确保 ~/.openclaw 目录存在，供首次安装时写入 */

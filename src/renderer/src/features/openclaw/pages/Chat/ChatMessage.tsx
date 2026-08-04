@@ -30,6 +30,7 @@ import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
 import { createPortal } from 'react-dom';
 import { message as antdMessage } from 'antd';
+import { BrowserLink } from '../../components/common/BrowserLink';
 import { invokeIpc } from '../../lib/api-client';
 import type { RawMessage, AttachedFileMeta } from '../../stores/chat';
 import { copyImageToClipboard, type ImageCopyTarget } from './utils/copy-image';
@@ -652,16 +653,11 @@ function MessageBubble({
                 );
               },
               a({ href, children }) {
-                return (
-                  <a
-                    href={href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{ color: 'hsl(var(--primary))' }}
-                  >
+                return href ? (
+                  <BrowserLink href={href} className="text-primary hover:underline break-words break-all">
                     {children}
-                  </a>
-                );
+                  </BrowserLink>
+                ) : <>{children}</>;
               },
             }}
           >

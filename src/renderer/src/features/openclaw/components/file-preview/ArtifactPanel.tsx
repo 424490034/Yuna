@@ -2,7 +2,8 @@
  * Artifact 右侧分栏面板
  * 展示 AI 生成文件的预览、源码、变更对比以及 Workspace 浏览器和变更记录
  */
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CloseOutlined,
   FileOutlined,
@@ -11,6 +12,9 @@ import {
   SwapOutlined,
   FolderOutlined,
   EditOutlined,
+  ExpandAltOutlined,
+  CompressOutlined,
+  ExportOutlined,
 } from '@ant-design/icons';
 import styled from 'styled-components';
 import { Drawer } from '../../../../components/Drawer';
@@ -22,6 +26,10 @@ import { WORKSPACE_BROWSER_ENABLED } from './workspace-browser-config';
 import { AcpSessionChangesView } from './AcpSessionChangesView';
 import type { AcpSessionFileGroup } from '../../lib/acp/openclaw-file-activities';
 import type { AgentSummary } from '../../types/agent';
+import { hostApi } from '../../lib/host-api';
+import { isHtmlPreviewExt } from '../../lib/generated-files';
+import { htmlPreviewFileUrl } from '../../lib/local-html-browser';
+import { useMessage } from '../../../../hooks/useMessage';
 
 /* 面板内容容器 */
 const PanelInner = styled.div`
@@ -122,6 +130,45 @@ const CloseButton = styled.button`
   }
 `;
 
+/* 头部操作按钮（全屏切换、HTML 外部打开） */
+const HeaderActionButton = styled.button`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: none;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+
+  &:focus-visible {
+    outline: 2px solid hsl(var(--primary) / 0.55);
+    outline-offset: 2px;
+  }
+
+  &:hover {
+    background: hsl(var(--muted) / 0.4);
+    color: hsl(var(--foreground));
+  }
+`;
+
+/* 全屏预览层 */
+const FullscreenLayer = styled.div`
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: hsl(var(--background));
+`;
+
 /* 内容区域 */
 const ContentArea = styled.div`
   flex: 1;
@@ -200,6 +247,11 @@ export function ArtifactPanel({
   const closePanel = useArtifactPanelStore((s) => s.closePanel);
   const setTab = useArtifactPanelStore((s) => s.setTab);
 
+  /* 全屏预览状态 */
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const fullscreenToggleButtonRef = useRef<HTMLButtonElement>(null);
+  const { success: _success, error: _error } = useMessage();
+
   /* 标签页切换 */
   const handleTabChange = useCallback(
     (newTab: ArtifactTab) => setTab(newTab),
@@ -208,6 +260,45 @@ export function ArtifactPanel({
   const canShowDiff = useMemo(() => hasDiffContent(focusedFile), [focusedFile]);
   const requestedTab = !WORKSPACE_BROWSER_ENABLED && tab === 'browser' ? 'changes' : tab;
   const visibleTab = requestedTab;
+
+  /* 切换非预览标签时退出全屏 */
+  useEffect(() => {
+    if (tab !== 'preview') setIsFullscreen(false);
+  }, [tab]);
+
+  /* 全屏时聚焦切换按钮，并监听 Escape 退出 */
+  useEffect(() => {
+    if (!isFullscreen) return;
+    fullscreenToggleButtonRef.current?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsFullscreen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isFullscreen]);
+
+  /* 当前聚焦文件是否为 HTML，以及对应的外部打开 URL */
+  const htmlExternalUrl = useMemo(() => {
+    if (!focusedFile || !isHtmlPreviewExt(focusedFile.ext)) return null;
+    return htmlPreviewFileUrl({
+      filePath: focusedFile.filePath,
+      fileName: focusedFile.fileName,
+      ext: focusedFile.ext,
+    });
+  }, [focusedFile]);
+
+  /* 在系统浏览器中打开 HTML 文件 */
+  const handleOpenHtmlExternally = useCallback(() => {
+    if (!htmlExternalUrl) return;
+    hostApi.webBrowser.openExternal(htmlExternalUrl).catch(() => {
+      _error('无法在系统浏览器中打开 HTML');
+    });
+  }, [htmlExternalUrl, _error]);
+
+  /* 切换全屏预览 */
+  const toggleFullscreen = useCallback(() => {
+    setIsFullscreen((value) => !value);
+  }, []);
 
   if (!open || !focusedFile) return null;
 
@@ -237,6 +328,29 @@ export function ArtifactPanel({
           style={{ fontSize: 14, color: 'hsl(var(--muted-foreground))' }}
         />
         <HeaderTitle>{focusedFile.fileName}</HeaderTitle>
+        {htmlExternalUrl && (
+          <HeaderActionButton
+            type="button"
+            onClick={handleOpenHtmlExternally}
+            title="在系统浏览器中打开 HTML"
+            aria-label="在系统浏览器中打开 HTML"
+            data-testid="html-preview-open-external"
+          >
+            <ExportOutlined aria-hidden="true" style={{ fontSize: 12 }} />
+          </HeaderActionButton>
+        )}
+        <HeaderActionButton
+          ref={fullscreenToggleButtonRef}
+          type="button"
+          onClick={toggleFullscreen}
+          title={isFullscreen ? '退出全屏' : '进入全屏'}
+          aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
+          data-testid="file-preview-fullscreen-toggle"
+        >
+          {isFullscreen
+            ? <CompressOutlined aria-hidden="true" style={{ fontSize: 12 }} />
+            : <ExpandAltOutlined aria-hidden="true" style={{ fontSize: 12 }} />}
+        </HeaderActionButton>
         <CloseButton
           type="button"
           onClick={closePanel}
@@ -349,6 +463,17 @@ export function ArtifactPanel({
         )}
       </ContentArea>
       </PanelInner>
+      {isFullscreen && tab === 'preview' && focusedFile && createPortal(
+        <FullscreenLayer
+          data-testid="file-preview-fullscreen-layer"
+          role="dialog"
+          aria-modal="true"
+          aria-label="全屏文件预览"
+        >
+          <FilePreviewBody file={focusedFile} tab="preview" canShowDiff={false} />
+        </FullscreenLayer>,
+        document.body,
+      )}
     </Drawer>
   );
 }

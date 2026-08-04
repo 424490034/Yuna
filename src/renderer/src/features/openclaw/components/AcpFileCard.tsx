@@ -4,20 +4,19 @@
  * 从 ClawX 移植，适配 yuan-platform 的 styled-components + antd 技术栈
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, AppWindow, FolderOpen, Globe } from 'lucide-react';
+import { ChevronDown, AppWindow, ExternalLink, FolderOpen, Globe } from 'lucide-react';
 import { Dropdown, message } from 'antd';
 import type { MenuProps } from 'antd';
 import styled from 'styled-components';
-import { hostApi, type AttachmentFileRef } from '../lib/host-api';
-import { extnameOf, isHtmlPreviewExt } from '../lib/generated-files';
+import { hostApi } from '../lib/host-api';
+import { localHtmlBrowserUrl, type LocalHtmlBrowserTarget } from '../lib/local-html-browser';
 import { useArtifactPanelStore } from '../stores/artifact-panel';
+import type { FilePreviewTarget } from './file-preview/types';
 
 /* ============ 类型定义 ============ */
 
 /** 文件目标：附件或工作区文件 */
-export type AcpFileTarget =
-  | { kind: 'attachment'; ref: AttachmentFileRef }
-  | { kind: 'workspace'; ref: { workspaceRoot: string; relativePath: string } };
+export type AcpFileTarget = LocalHtmlBrowserTarget;
 
 /** 打开方式处理器信息 */
 interface OpenHandlerInfo {
@@ -75,42 +74,6 @@ function filePathFromUri(uri: string): string {
     }
   }
   return uri;
-}
-
-/** 将绝对路径转换为 file:// URL */
-function absolutePathToFileUrl(filePath: string): string {
-  const normalized = filePath.replace(/\\/g, '/');
-  const absolutePath = normalized.startsWith('/') ? normalized : `/${normalized}`;
-  const encodedPath = absolutePath
-    .split('/')
-    .map((segment, index) => {
-      if (index === 0) return '';
-      if (index === 1 && /^[A-Za-z]:$/.test(segment)) return segment;
-      return encodeURIComponent(segment);
-    })
-    .join('/');
-  return `file://${encodedPath}`;
-}
-
-/** 获取内置浏览器中打开 HTML 文件的 URL */
-function builtInBrowserUrl(target: AcpFileTarget, name: string): string | null {
-  if (!isHtmlPreviewExt(extnameOf(name))) return null;
-  if (target.kind === 'workspace') {
-    const root = target.ref.workspaceRoot.replace(/[\\/]+$/, '');
-    const relativePath = target.ref.relativePath.replace(/^[\\/]+/, '');
-    return absolutePathToFileUrl(`${root}/${relativePath}`);
-  }
-  try {
-    const url = new URL(target.ref.uri);
-    if (url.protocol !== 'file:') return null;
-    if (!url.hostname) return url.href;
-    if (url.hostname.toLowerCase() !== 'localhost') return null;
-    return absolutePathToFileUrl(decodeURIComponent(url.pathname));
-  } catch {
-    return /^(?:[\\/]|[A-Za-z]:[\\/])/.test(target.ref.uri)
-      ? absolutePathToFileUrl(target.ref.uri)
-      : null;
-  }
 }
 
 /** 从 AcpFileTarget 中提取文件系统路径 */
@@ -280,7 +243,15 @@ function ApplicationIcon({ iconDataUrl }: { iconDataUrl?: string }) {
 /* ============ AcpFileOpenWith 组件 ============ */
 
 /** "打开方式"下拉菜单组件 */
-export function AcpFileOpenWith({ target, name }: { target: AcpFileTarget; name: string }) {
+export function AcpFileOpenWith({
+  target,
+  name,
+  previewTarget,
+}: {
+  target: AcpFileTarget;
+  name: string;
+  previewTarget: FilePreviewTarget;
+}) {
   const [open, setOpen] = useState(false);
   const targetKey = fileTargetKey(target);
   const [discovery, setDiscovery] = useState<{
@@ -290,7 +261,8 @@ export function AcpFileOpenWith({ target, name }: { target: AcpFileTarget; name:
   }>(() => ({ targetKey, loading: false, handlers: [] }));
   const requestToken = useRef(0);
   const currentTargetKey = useRef(targetKey);
-  const browserUrl = builtInBrowserUrl(target, name);
+  /* 使用 lib 中的统一实现解析内置浏览器 URL */
+  const browserUrl = localHtmlBrowserUrl(target, name);
   const targetKind = target.kind;
   const attachmentSessionKey = target.kind === 'attachment' ? target.ref.sessionKey : undefined;
   const attachmentGeneration = target.kind === 'attachment' ? target.ref.generation : undefined;
@@ -402,10 +374,17 @@ export function AcpFileOpenWith({ target, name }: { target: AcpFileTarget; name:
     }
   };
 
-  /** 打开内置浏览器预览 HTML 文件 */
+  /** 在内置预览面板中打开文件 */
   const openInBuiltInBrowser = () => {
+    useArtifactPanelStore.getState().openPreview(previewTarget);
+  };
+
+  /** 在系统浏览器中打开 URL */
+  const openInSystemBrowser = () => {
     if (!browserUrl) return;
-    useArtifactPanelStore.getState().openWebBrowser(browserUrl);
+    hostApi.webBrowser.openExternal(browserUrl).catch(() => {
+      message.error('打开文件失败');
+    });
   };
 
   /* 构建菜单项 */
@@ -415,8 +394,14 @@ export function AcpFileOpenWith({ target, name }: { target: AcpFileTarget; name:
     menuItems.push({
       key: 'built-in-browser',
       icon: <Globe size={16} style={{ color: 'hsl(var(--muted-foreground))' }} aria-hidden="true" />,
-      label: '在浏览器中打开',
+      label: '在内置浏览器中打开',
       onClick: () => void openInBuiltInBrowser(),
+    });
+    menuItems.push({
+      key: 'system-browser',
+      icon: <ExternalLink size={16} style={{ color: 'hsl(var(--muted-foreground))' }} aria-hidden="true" />,
+      label: '在系统浏览器中打开',
+      onClick: () => void openInSystemBrowser(),
     });
     menuItems.push({ type: 'divider' });
   }
@@ -500,7 +485,7 @@ export function AcpFileCard({
   primaryTestId?: string;
   primaryDisabled?: boolean;
   onPrimary: () => void;
-  openWith?: { target: AcpFileTarget; name: string };
+  openWith?: { target: AcpFileTarget; name: string; previewTarget: FilePreviewTarget };
   trailing?: ReactNode;
 }) {
   /* 主操作按钮 */
@@ -540,7 +525,13 @@ export function AcpFileCard({
     <Container>
       {primary}
       {trailing}
-      {openWith && <AcpFileOpenWith target={openWith.target} name={openWith.name} />}
+      {openWith && (
+        <AcpFileOpenWith
+          target={openWith.target}
+          name={openWith.name}
+          previewTarget={openWith.previewTarget}
+        />
+      )}
     </Container>
   );
 }

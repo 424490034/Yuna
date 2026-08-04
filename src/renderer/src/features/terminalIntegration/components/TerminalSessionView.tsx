@@ -2,7 +2,6 @@ import React, { memo, useEffect, useRef } from 'react';
 import styled from 'styled-components';
 import { ClipboardAddon } from '@xterm/addon-clipboard';
 import { ImageAddon } from '@xterm/addon-image';
-import { LigaturesAddon } from '@xterm/addon-ligatures';
 import { ProgressAddon } from '@xterm/addon-progress';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
@@ -37,6 +36,7 @@ interface TerminalSessionViewProps {
 // 终端基础配置
 const termOptions: ITerminalOptions = {
   fontSize: 13,
+  fontFamily: "'Cascadia Code', 'Consolas', 'Courier New', monospace",
   theme: {
     foreground: '#ffffff',
     background: 'rgba(0,0,0,0)',
@@ -109,9 +109,6 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
 
     // 图片显示插件引用
     const imageAddonRef = useRef<ImageAddon | null>(null);
-
-    // 字体连字插件引用
-    const ligaturesAddonRef = useRef<LigaturesAddon | null>(null);
 
     // 进度条插件引用
     const progressAddonRef = useRef<ProgressAddon | null>(null);
@@ -195,10 +192,6 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
       // 加载图片显示插件
       imageAddonRef.current = new ImageAddon();
       terminal.loadAddon(imageAddonRef.current);
-
-      // 加载字体连字插件
-      ligaturesAddonRef.current = new LigaturesAddon();
-      terminal.loadAddon(ligaturesAddonRef.current);
 
       // 加载进度条插件
       progressAddonRef.current = new ProgressAddon();

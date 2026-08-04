@@ -297,7 +297,7 @@ export const PROVIDER_DEFINITIONS: ProviderDefinition[] = [
     requiresApiKey: true,
     category: 'official',
     envVar: 'OPENAI_API_KEY',
-    defaultModelId: 'gpt-5.2',
+    defaultModelId: 'gpt-5.6-sol',
     isOAuth: true,
     supportsApiKey: true,
     supportedAuthModes: ['api_key', 'oauth_browser'],

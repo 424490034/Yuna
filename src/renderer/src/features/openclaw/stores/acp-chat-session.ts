@@ -3,18 +3,15 @@ import type {
   AcpChatLoadPayload,
   AcpChatOperationResult,
   AcpChatPromptPayload,
-  AcpChatRespondPermissionPayload,
   AcpPermissionRequestEnvelope,
   AcpSessionUpdateEnvelope,
 } from '../../../../../main/utils/openclaw/shared/acp-chat/types';
-import type { ChatRuntimeEvent } from '../../../../../main/utils/openclaw/shared/chat-runtime-events';
-import type { SessionNotification } from '@agentclientprotocol/sdk';
-import type { GatewayChatMessageEvent } from '../../../../../main/utils/openclaw/shared/host-events/contract';
 import type {
   MediaThumbnailResult,
   ResolveAttachmentPayload,
   ResolveAttachmentResult,
 } from '../../../../../main/utils/openclaw/shared/host-api/contract';
+import type { SessionNotification } from '@agentclientprotocol/sdk';
 import {
   extractImageGenerationCompletionFromAcpEnvelope,
   extractImageGenerationCompletionFromGatewayChatMessage,
@@ -44,6 +41,14 @@ import {
 } from '../lib/acp/openclaw-media-compat';
 import { openClawResourceLinkPromptText } from '../lib/acp/openclaw-prompt-compat';
 import { fetchOpenClawTranscriptSupplement } from '../lib/acp/transcript-supplement';
+import {
+  alignHistoricalTurnTimings,
+  type AcpTurnTiming,
+} from '../lib/acp/turn-timings';
+import {
+  buildCronHistoryAcpNotifications,
+  fetchCronSessionHistory,
+} from '../lib/cron-session-history';
 import { hostApi } from '../lib/host-api';
 import { hostEvents } from '../lib/host-events';
 import type {
@@ -52,6 +57,7 @@ import type {
   PermissionItem,
   RenderPart,
 } from '../lib/acp/timeline-types';
+import { isCronSessionKey } from './chat/cron-session-utils';
 
 const EMPTY_SESSION_ID = '';
 const CANCEL_PERMISSION_OPTION_ID = '__cancelled__';
@@ -86,8 +92,15 @@ type LiveSessionSnapshot = {
   workspaceRoot: string | null;
   cwd: string | null;
   generation: number;
+  sending: boolean;
+  pendingImageGenerationTaskIds: string[];
   timeline: AcpTimelineSnapshot;
+  turnTimingsByUserMessageId: Record<string, AcpTurnTiming>;
   deferredImageUpdates: Array<{ key: string; event: AcpSessionUpdateEnvelope }>;
+  deferredImageCompletions: Array<{
+    key: string;
+    evidence: ImageGenerationCompletionEvidence;
+  }>;
 };
 const liveSessionSnapshots = new Map<string, LiveSessionSnapshot>();
 let loadRequestSeq = 0;
@@ -138,7 +151,7 @@ type ImageGenerationProjectionOptions = {
   reservationOwner?: string;
 };
 
-type PermissionOutcome = AcpChatRespondPermissionPayload['outcome'];
+type PermissionOutcome = 'cancelled' | 'approved';
 
 export type AcpChatSessionState = {
   activeSessionKey: string | null;
@@ -147,9 +160,11 @@ export type AcpChatSessionState = {
   generation: number;
   loading: boolean;
   sending: boolean;
+  pendingImageGenerationTaskIds: string[];
   cancelling: boolean;
   error: string | null;
   timeline: AcpTimelineSnapshot;
+  turnTimingsByUserMessageId: Record<string, AcpTurnTiming>;
   prepareLocalSession: (input: AcpChatLoadPayload) => void;
   loadSession: (input: AcpChatLoadPayload) => Promise<boolean>;
   sendPrompt: (input: AcpChatPromptPayload) => Promise<boolean>;
@@ -218,15 +233,23 @@ function applyPermissionRequestToTimeline(
 }
 
 function captureLiveSession(state: AcpChatSessionState): void {
-  if (!state.sending || !state.activeSessionKey) return;
+  if (
+    (!state.sending && state.pendingImageGenerationTaskIds.length === 0) ||
+    !state.activeSessionKey
+  )
+    return;
   const existing = liveSessionSnapshots.get(state.activeSessionKey);
   liveSessionSnapshots.set(state.activeSessionKey, {
     sessionKey: state.activeSessionKey,
     workspaceRoot: state.workspaceRoot,
     cwd: state.cwd,
     generation: state.generation,
+    sending: state.sending,
+    pendingImageGenerationTaskIds: state.pendingImageGenerationTaskIds,
     timeline: state.timeline,
+    turnTimingsByUserMessageId: state.turnTimingsByUserMessageId,
     deferredImageUpdates: existing?.deferredImageUpdates ?? [],
+    deferredImageCompletions: existing?.deferredImageCompletions ?? [],
   });
 }
 
@@ -388,6 +411,33 @@ function imageGenerationTaskIdFromSessionKey(
 ): string | null {
   const match = sessionKey?.match(/^image_generate:([0-9a-f-]{36})(?::|$)/i);
   return match?.[1] ?? null;
+}
+
+function deferInactiveImageGenerationCompletion(
+  activeSessionKey: string | null,
+  evidence: ImageGenerationCompletionEvidence,
+): boolean {
+  const taskId =
+    evidence.taskId ?? imageGenerationTaskIdFromSessionKey(evidence.sessionKey);
+  if (!taskId) return false;
+  for (const [sessionKey, snapshot] of liveSessionSnapshots) {
+    if (
+      sessionKey === activeSessionKey ||
+      !snapshot.pendingImageGenerationTaskIds.includes(taskId)
+    )
+      continue;
+    const key = imageGenerationEvidenceKey(evidence);
+    const deferredImageCompletions = snapshot.deferredImageCompletions.filter(
+      (entry) => entry.key !== key,
+    );
+    deferredImageCompletions.push({ key, evidence });
+    liveSessionSnapshots.set(sessionKey, {
+      ...snapshot,
+      deferredImageCompletions,
+    });
+    return true;
+  }
+  return false;
 }
 
 function resolveImageGenerationProjectionSession(
@@ -800,6 +850,19 @@ async function runTranscriptSupplement(
   });
   if (!result || !isCurrent()) return;
 
+  if (!operation.liveUserMessageId && result.turnTimings.length > 0) {
+    useAcpChatSessionStore.setState((current) =>
+      isCurrentTranscriptSupplement(current, operation)
+        ? {
+            turnTimingsByUserMessageId: alignHistoricalTurnTimings(
+              current.timeline,
+              result.turnTimings,
+            ),
+          }
+        : {},
+    );
+  }
+
   for (const start of result.imageGeneration.starts) {
     if (!isCurrent()) return;
     recordHistoricalImageGenerationStart(start, operation.generation);
@@ -1027,11 +1090,10 @@ function optimisticPromptTextBlocks(input: AcpChatPromptPayload): string[] {
   const text = input.message?.trim();
   return [
     ...(text ? [text] : []),
-    ...(input.media ?? []).flatMap(
-      (item: { mimeType?: string; filePath: string }) =>
-        item.mimeType?.startsWith('image/')
-          ? []
-          : [openClawResourceLinkPromptText(item.filePath)],
+    ...(input.media ?? []).flatMap((item) =>
+      item.mimeType?.startsWith('image/')
+        ? []
+        : [openClawResourceLinkPromptText(item.filePath)],
     ),
   ];
 }
@@ -1108,8 +1170,7 @@ function removePendingOptimisticUserSegment(
 function applyOperationGeneration(
   state: AcpChatSessionState,
   result: AcpChatOperationResult,
-):
-  Pick<AcpChatSessionState, 'generation' | 'timeline'> | Record<string, never> {
+): Pick<AcpChatSessionState, 'generation' | 'timeline'> | Record<string, never> {
   if (result.generation == null) return {};
   return {
     generation: result.generation,
@@ -1125,9 +1186,11 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
     generation: 0,
     loading: false,
     sending: false,
+    pendingImageGenerationTaskIds: [],
     cancelling: false,
     error: null,
     timeline: createEmptyAcpTimeline(EMPTY_SESSION_ID, 0),
+    turnTimingsByUserMessageId: {},
 
     prepareLocalSession(input) {
       captureLiveSession(get());
@@ -1143,9 +1206,11 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
         generation,
         loading: false,
         sending: false,
+        pendingImageGenerationTaskIds: [],
         cancelling: false,
         error: null,
         timeline: createEmptyAcpTimeline(input.sessionKey!, generation),
+        turnTimingsByUserMessageId: {},
       });
     },
 
@@ -1157,19 +1222,24 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
       const generation = get().generation;
       const liveSnapshot = liveSessionSnapshots.get(input.sessionKey!);
       invalidateTranscriptSupplement();
-      resetImageGenerationCompatSession(input.sessionKey!);
+      if (!liveSnapshot?.pendingImageGenerationTaskIds.length) {
+        resetImageGenerationCompatSession(input.sessionKey!);
+      }
       set({
         activeSessionKey: input.sessionKey,
         workspaceRoot: input.workspaceRoot,
         cwd: input.cwd,
         generation,
         loading: true,
-        sending: !!liveSnapshot,
+        sending: liveSnapshot?.sending ?? false,
+        pendingImageGenerationTaskIds:
+          liveSnapshot?.pendingImageGenerationTaskIds ?? [],
         cancelling: false,
         error: null,
         timeline:
           liveSnapshot?.timeline ??
           createEmptyAcpTimeline(input.sessionKey!, generation),
+        turnTimingsByUserMessageId: liveSnapshot?.turnTimingsByUserMessageId ?? {},
       });
 
       try {
@@ -1222,6 +1292,31 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
         }
 
         const generation = result.generation ?? state.generation;
+        let cronHistoryNotifications: ReturnType<
+          typeof buildCronHistoryAcpNotifications
+        > = [];
+        if (!input.createIfMissing && isCronSessionKey(input.sessionKey)) {
+          try {
+            const cronMessages = await fetchCronSessionHistory(
+              input.sessionKey,
+              200,
+            );
+            cronHistoryNotifications = buildCronHistoryAcpNotifications(
+              input.sessionKey,
+              cronMessages,
+            );
+          } catch {
+            // ACP replay remains authoritative; cron history is best-effort only.
+          }
+          state = get();
+          if (
+            loadRequestSeq !== requestId ||
+            state.activeSessionKey !== input.sessionKey ||
+            state.workspaceRoot !== input.workspaceRoot ||
+            state.cwd !== input.cwd
+          )
+            return false;
+        }
         const sessionUpdates = [
           ...(result.sessionUpdates ?? []),
           ...(pendingLoadUpdates.get(generation) ?? []),
@@ -1234,11 +1329,21 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
         const currentResumedSnapshot = result.resumedActivePrompt
           ? liveSessionSnapshots.get(input.sessionKey)
           : undefined;
+        const currentBackgroundSnapshot = !result.resumedActivePrompt
+          ? liveSessionSnapshots.get(input.sessionKey)
+          : undefined;
+        const restorableBackgroundSnapshot =
+          currentBackgroundSnapshot &&
+          currentBackgroundSnapshot.pendingImageGenerationTaskIds.length > 0
+            ? currentBackgroundSnapshot
+            : undefined;
+        if (currentBackgroundSnapshot && !restorableBackgroundSnapshot) {
+          resetImageGenerationCompatSession(input.sessionKey);
+        }
         let timeline =
-          (currentResumedSnapshot?.generation === generation
-            ? currentResumedSnapshot?.timeline
-            : undefined) ??
-          createEmptyAcpTimeline(input.sessionKey, generation);
+          currentResumedSnapshot?.generation === generation
+            ? currentResumedSnapshot.timeline
+            : createEmptyAcpTimeline(input.sessionKey, generation);
         for (const event of sessionUpdates) {
           timeline = applyAcpSessionUpdate(
             timeline,
@@ -1248,22 +1353,36 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
             },
           );
         }
+        if (timeline.itemOrder.length === 0) {
+          for (const notification of cronHistoryNotifications) {
+            timeline = applyAcpSessionUpdate(timeline, notification, {
+              historical: true,
+            });
+          }
+        }
         const pendingAttachments = newPendingAttachments(
           createEmptyAcpTimeline(input.sessionKey, generation),
           timeline,
         );
         set({
           loading: false,
-          sending: !!currentResumedSnapshot,
+          sending: currentResumedSnapshot?.sending ?? false,
+          pendingImageGenerationTaskIds:
+            currentResumedSnapshot?.pendingImageGenerationTaskIds ??
+            restorableBackgroundSnapshot?.pendingImageGenerationTaskIds ??
+            [],
           error: null,
           generation,
           timeline,
+          turnTimingsByUserMessageId:
+            currentResumedSnapshot?.turnTimingsByUserMessageId ?? {},
         });
         if (currentResumedSnapshot) {
           liveSessionSnapshots.set(input.sessionKey, {
             ...currentResumedSnapshot,
             timeline,
             deferredImageUpdates: [],
+            deferredImageCompletions: [],
           });
         } else {
           liveSessionSnapshots.delete(input.sessionKey);
@@ -1273,12 +1392,17 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
           generation,
           pendingAttachments,
         );
-        for (const { event } of currentResumedSnapshot?.deferredImageUpdates ??
-          []) {
+        const restoredSnapshot =
+          currentResumedSnapshot ?? restorableBackgroundSnapshot;
+        for (const { event } of restoredSnapshot?.deferredImageUpdates ?? []) {
           get().recordImageGenerationStart(event);
           const evidence =
             extractImageGenerationCompletionFromAcpEnvelope(event);
           if (evidence) void get().projectImageGenerationCompletion(evidence);
+        }
+        for (const { evidence } of restoredSnapshot?.deferredImageCompletions ??
+          []) {
+          void get().projectImageGenerationCompletion(evidence);
         }
         for (const event of sessionUpdates) {
           get().recordImageGenerationStart(event);
@@ -1318,6 +1442,7 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
 
       const messageId = input.messageId ?? createOptimisticMessageId();
       const payload = { ...input, messageId };
+      const startedAtMs = Date.now();
       const transcriptOperation = beginTranscriptSupplement(
         sessionKey,
         generation,
@@ -1334,6 +1459,10 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
                 payload,
                 messageId,
               ),
+              turnTimingsByUserMessageId: {
+                ...state.turnTimingsByUserMessageId,
+                [messageId]: { source: 'live', status: 'running', startedAtMs },
+              },
             }
           : {},
       );
@@ -1355,8 +1484,22 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
         const failedTimeline = result.success
           ? state.timeline
           : removePendingOptimisticUserSegment(state.timeline, messageId);
+        const {
+          [messageId]: _removedTiming,
+          ...remainingTurnTimings
+        } = state.turnTimingsByUserMessageId;
         set({
           sending: false,
+          turnTimingsByUserMessageId: result.success
+            ? {
+                ...state.turnTimingsByUserMessageId,
+                [messageId]: {
+                  source: 'live',
+                  status: 'complete',
+                  durationMs: Math.max(0, Date.now() - startedAtMs),
+                },
+              }
+            : remainingTurnTimings,
           ...(result.success
             ? applyOperationGeneration(state, result)
             : {
@@ -1385,14 +1528,21 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
           invalidateTranscriptSupplement();
         set((state) =>
           isCurrentAction(state, sessionKey, generation)
-            ? {
-                sending: false,
-                error: errorMessage(error, 'ACP prompt failed'),
-                timeline: removePendingOptimisticUserSegment(
-                  state.timeline,
-                  messageId,
-                ),
-              }
+            ? (() => {
+                const {
+                  [messageId]: _removedTiming,
+                  ...turnTimingsByUserMessageId
+                } = state.turnTimingsByUserMessageId;
+                return {
+                  sending: false,
+                  error: errorMessage(error, 'ACP prompt failed'),
+                  timeline: removePendingOptimisticUserSegment(
+                    state.timeline,
+                    messageId,
+                  ),
+                  turnTimingsByUserMessageId,
+                };
+              })()
             : {},
         );
         return false;
@@ -1529,6 +1679,18 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
         session.taskStartedAt = Date.now();
         session.taskIds.add(start.taskId);
         recordImageGenerationStartAnchor(session, start, false);
+        set((current) =>
+          current.activeSessionKey === start.sessionKey &&
+          current.generation === event.generation &&
+          !current.pendingImageGenerationTaskIds.includes(start.taskId)
+            ? {
+                pendingImageGenerationTaskIds: [
+                  ...current.pendingImageGenerationTaskIds,
+                  start.taskId,
+                ],
+              }
+            : {},
+        );
         const operation = activeTranscriptSupplement;
         if (
           operation?.liveUserMessageId &&
@@ -1625,6 +1787,16 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
         (usesReplayImageGenerationContext(evidence)
           ? compat.lastReplayTaskId
           : compat.lastTaskId);
+      const settlePendingTask = (current: AcpChatSessionState): string[] => {
+        if (!correlatedTaskId) {
+          return usesReplayImageGenerationContext(evidence)
+            ? current.pendingImageGenerationTaskIds
+            : [];
+        }
+        return current.pendingImageGenerationTaskIds.filter(
+          (taskId) => taskId !== correlatedTaskId,
+        );
+      };
       const key = imageGenerationEvidenceKey({
         ...evidence,
         sessionKey,
@@ -1669,6 +1841,9 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
           details: projectionTraceDetails(evidence),
         });
         if (compat.delivered.has(key)) {
+          set((current) => ({
+            pendingImageGenerationTaskIds: settlePendingTask(current),
+          }));
           stopLiveTranscriptSupplementRetry(
             sessionKey,
             generation,
@@ -1877,10 +2052,13 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
               duplicateItemId,
               currentCaption.text,
             ),
+            pendingImageGenerationTaskIds: settlePendingTask(current),
           }));
         }
-        if (missingCount === 0)
-          commitDelivery(sessionKey, key, reservationOwner);
+        set((current) => ({
+          pendingImageGenerationTaskIds: settlePendingTask(current),
+        }));
+        if (missingCount === 0) commitDelivery(sessionKey, key, reservationOwner);
         else releaseDelivery(sessionKey, key, reservationOwner);
         recordProjectionTrace({
           event: 'image-generation:projection-deduped',
@@ -1920,6 +2098,7 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
             parts,
             afterItemId,
           }),
+          pendingImageGenerationTaskIds: settlePendingTask(current),
         };
       });
       if (missingCount === 0) commitDelivery(sessionKey, key, reservationOwner);
@@ -1992,7 +2171,9 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
       const timeline = applyAcpSessionUpdate(
         state.timeline,
         event.notification as SessionNotification,
-        { historical: !!event.historical },
+        {
+          historical: !!event.historical,
+        },
       );
       const pending = newPendingAttachments(state.timeline, timeline);
       set({ timeline });
@@ -2060,21 +2241,24 @@ export function ensureAcpChatSubscriptions(): void {
   hostEvents.onAcpPermissionRequest(((event: AcpPermissionRequestEnvelope) => {
     useAcpChatSessionStore.getState().applyPermissionRequest(event);
   }) as (payload: unknown) => void);
-  hostEvents.onGatewayChatMessage(((event: GatewayChatMessageEvent) => {
-    const evidence =
-      extractImageGenerationCompletionFromGatewayChatMessage(event);
-    if (evidence)
-      void useAcpChatSessionStore
-        .getState()
-        .projectImageGenerationCompletion(evidence);
+  hostEvents.onGatewayChatMessage(((event) => {
+    const evidence = extractImageGenerationCompletionFromGatewayChatMessage(
+      event,
+    );
+    const state = useAcpChatSessionStore.getState();
+    if (
+      evidence &&
+      !deferInactiveImageGenerationCompletion(state.activeSessionKey, evidence)
+    )
+      void state.projectImageGenerationCompletion(evidence);
   }) as (payload: unknown) => void);
   hostEvents.onChatRuntimeEvent(((event) => {
-    const evidence = extractImageGenerationCompletionFromRuntimeEvent(
-      event as ChatRuntimeEvent,
-    );
-    if (evidence)
-      void useAcpChatSessionStore
-        .getState()
-        .projectImageGenerationCompletion(evidence);
+    const evidence = extractImageGenerationCompletionFromRuntimeEvent(event);
+    const state = useAcpChatSessionStore.getState();
+    if (
+      evidence &&
+      !deferInactiveImageGenerationCompletion(state.activeSessionKey, evidence)
+    )
+      void state.projectImageGenerationCompletion(evidence);
   }) as (payload: unknown) => void);
 }

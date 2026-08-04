@@ -114,3 +114,37 @@ export function normalizeWebBrowserTopLevelUrl(input: string): string | null {
 export function canOpenWebBrowserExternally(input: string): boolean {
   return normalizeWebBrowserTopLevelUrl(input) !== null;
 }
+
+/**
+ * 校验并标准化本地 HTML 文件 URL。
+ * 仅允许形如 file:///<path>.html 或 file:///<path>.htm 的本地文件 URL，
+ * 禁止携带 hostname、credentials、query、hash。
+ * 返回 null 表示 URL 不可用。
+ */
+export function normalizeWebBrowserHtmlFileUrl(input: string): string | null {
+  const trimmed = input.trim();
+  if (!trimmed.startsWith('file:///')) {
+    return null;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (
+    parsed.protocol !== 'file:'
+    || parsed.hostname !== ''
+    || parsed.username !== ''
+    || parsed.password !== ''
+    || parsed.search !== ''
+    || parsed.hash !== ''
+    || !/\.html?$/i.test(parsed.href)
+  ) {
+    return null;
+  }
+
+  return parsed.href;
+}

@@ -189,6 +189,7 @@ export function Chat() {
   const workspaceLabels = useSettingsStore((s) => s.workspaceLabels);
   const chatWorkspacePath = useSettingsStore((s) => s.chatWorkspacePath);
   const setChatWorkspacePath = useSettingsStore((s) => s.setChatWorkspacePath);
+  const recentWorkspacePaths = useSettingsStore((s) => s.recentWorkspacePaths ?? []);
 
   /* 挂载时从最近工作区恢复聊天工作区路径 */
   useEffect(() => {
@@ -227,7 +228,23 @@ export function Chat() {
     [chatWorkspacePath, currentSession],
   );
   const cwd = effectiveWorkspace.cwd;
-  const workspaceLabel = getWorkspaceDisplayLabel(cwd, '默认工作区', workspaceLabels);
+  /* 汇总所有工作区路径（最近路径 + 全局路径 + 会话路径），去重后用于标签解析 */
+  const allWorkspacePaths = useMemo(() => {
+    const seen = new Set<string>();
+    const paths: string[] = [];
+    const candidatePaths = [
+      ...recentWorkspacePaths,
+      chatWorkspacePath,
+      ...(sessions ?? []).map((session) => session.workspacePath).filter((path): path is string => !!path),
+    ];
+    for (const path of candidatePaths) {
+      if (!path || seen.has(path)) continue;
+      seen.add(path);
+      paths.push(path);
+    }
+    return paths;
+  }, [chatWorkspacePath, recentWorkspacePaths, sessions]);
+  const workspaceLabel = getWorkspaceDisplayLabel(cwd, '默认工作区', workspaceLabels, allWorkspacePaths);
 
   /* 工作区可用性检查 */
   const workspaceAvailability = useWorkspaceAvailability(

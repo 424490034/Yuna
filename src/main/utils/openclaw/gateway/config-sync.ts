@@ -4,7 +4,6 @@ import {
   existsSync,
   readFileSync,
   mkdirSync,
-  rmSync,
   readdirSync,
   symlinkSync,
   cpSync,
@@ -52,9 +51,12 @@ import {
   cpSyncSafe,
   fixupPluginManifest,
   repairTrustedOfficialPluginInstallRecords,
+  removeTrustedOfficialPluginInstallRecord,
   syncTrustedOfficialPluginInstallRecord,
   resolvePluginNpmPackagePath,
 } from '../utils/plugin-install';
+import { safeRmSync } from '../utils/safe-fs';
+import { ensureOpenClaw2026_7_1UpgradeSnapshot } from '../utils/openclaw-upgrade-snapshot';
 import { stripSystemdSupervisorEnv } from './config-sync-env';
 
 function fsPath(filePath: string): string {
@@ -149,7 +151,7 @@ function cleanupStaleBuiltInExtensions(): void {
     if (existsSync(fsPath(extDir))) {
       logger.info(`[plugin] Removing stale built-in extension copy: ${ext}`);
       try {
-        rmSync(fsPath(extDir), { recursive: true, force: true });
+        safeRmSync(fsPath(extDir));
       } catch (err) {
         logger.warn(`[plugin] Failed to remove stale extension ${ext}:`, err);
       }
@@ -234,7 +236,7 @@ function ensureConfiguredPluginsUpgraded(configuredChannels: string[]): void {
           mkdirSync(fsPath(join(homedir(), '.openclaw', 'extensions')), {
             recursive: true,
           });
-          rmSync(fsPath(targetDir), { recursive: true, force: true });
+          safeRmSync(fsPath(targetDir));
           cpSyncSafe(bundledDir, targetDir);
           fixupPluginManifest(targetDir);
           syncTrustedOfficialPluginInstallRecord(dirName, targetDir);
@@ -350,7 +352,7 @@ function cleanupUnconfiguredChannelPlugins(
 
     logger.info(`[plugin] 清理未配置频道残留插件: ${channelType} (${dirName})`);
     try {
-      rmSync(fsPath(targetDir), { recursive: true, force: true });
+      safeRmSync(fsPath(targetDir));
     } catch (err) {
       logger.warn(`[plugin] 清理未配置频道插件失败 ${channelType}:`, err);
       succeeded = false;
@@ -358,6 +360,22 @@ function cleanupUnconfiguredChannelPlugins(
   }
 
   return succeeded;
+}
+
+/**
+ * 清理未配置频道的插件安装元数据记录。
+ * 元数据可能在目录已被删除后仍然残留（例如 2026.6.10 → 2026.7.1 迁移被中断后）。
+ * OpenClaw 即使在频道未配置时也会校验已追踪的记录，因此每次启动都需对齐，
+ * 而不是将其隐藏在目录维护缓存之后。
+ */
+function cleanupUnconfiguredChannelPluginInstallRecords(
+  configuredChannels: string[],
+): void {
+  const configuredSet = new Set(configuredChannels);
+  for (const [channelType, { dirName }] of Object.entries(CHANNEL_PLUGIN_MAP)) {
+    if (configuredSet.has(channelType)) continue;
+    removeTrustedOfficialPluginInstallRecord(dirName);
+  }
 }
 
 /**
@@ -397,7 +415,7 @@ function ensureExtensionDepsResolvable(openclawDir: string): void {
     const staleNM = join(openclawDir, 'node_modules');
     if (existsSync(staleNM)) {
       try {
-        rmSync(staleNM, { recursive: true, force: true });
+        safeRmSync(staleNM);
         logger.info(
           '[extension-deps] Cleaned up stale openclaw/node_modules shadow directory',
         );
@@ -704,6 +722,7 @@ export async function syncGatewayConfigBeforeLaunch(
     cleanupUnconfiguredChannelPlugins(configuredChannels);
     // info 即使插件维护缓存命中也必须刷新信任安装元数据，
     // 否则 WhatsApp 等官方外部插件运行时 openKeyedStore 会失败。
+    cleanupUnconfiguredChannelPluginInstallRecords(configuredChannels);
     repairTrustedOfficialPluginInstallRecords();
   } catch (err) {
     logger.warn('Failed to auto-upgrade plugins:', err);
@@ -862,6 +881,22 @@ export async function prepareGatewayLaunchContext(
 
   if (!isOpenClawPresent()) {
     throw new Error(`OpenClaw package not found at: ${openclawDir}`);
+  }
+
+  // info 在 2026.7.1 迁移前创建安全快照，迁移失败时可回滚
+  try {
+    const snapshot = await ensureOpenClaw2026_7_1UpgradeSnapshot();
+    if (snapshot.status === 'created') {
+      logger.info(
+        `[upgrade] Created OpenClaw 2026.7.1 pre-migration snapshot (${snapshot.files.length} files): ${snapshot.snapshotDir}`,
+      );
+    }
+  } catch (error) {
+    // OpenClaw 也维护迁移专属备份，快照写入失败时仍保留启动能力
+    logger.warn(
+      '[upgrade] Failed to create OpenClaw 2026.7.1 pre-migration snapshot:',
+      error,
+    );
   }
 
   const appSettings = await OpenClawControlModel.query();

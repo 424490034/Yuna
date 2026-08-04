@@ -4,6 +4,7 @@ import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { AlertCircle, Check, Copy, Sparkles } from 'lucide-react';
+import { BrowserLink } from '../../components/common/BrowserLink';
 import type { MessageSegmentItem, RenderPart } from '../../lib/acp/timeline-types';
 import { cn } from '../../lib/utils';
 import { AcpImagePart, isSafeAcpImageSource } from './AcpImagePart';
@@ -25,16 +26,9 @@ function normalizeLatexDelimiters(input: string): string {
   return parts.join('');
 }
 
-function AcpMarkdownPart({ text, tone }: { text: string; tone: RenderTone }) {
-  const isUser = tone === 'user';
-
+function AcpMarkdownPart({ text }: { text: string }) {
   return (
-    <div
-      className={cn(
-        'prose prose-sm max-w-none break-words',
-        isUser ? 'prose-invert text-white [&_*]:text-inherit' : 'dark:prose-invert text-foreground',
-      )}
-    >
+    <div className="prose prose-sm max-w-none break-words text-foreground dark:prose-invert">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[[rehypeKatex, { strict: false, throwOnError: false, output: 'html' }]]}
@@ -66,11 +60,11 @@ function AcpMarkdownPart({ text, tone }: { text: string; tone: RenderTone }) {
             );
           },
           a({ href, children }) {
-            return (
-              <a href={href} target="_blank" rel="noopener noreferrer" className="break-all text-primary hover:underline">
+            return href ? (
+              <BrowserLink href={href} className="break-all text-primary hover:underline">
                 {children}
-              </a>
-            );
+              </BrowserLink>
+            ) : <>{children}</>;
           },
           img({ src, alt }) {
             const imageSource = typeof src === 'string' ? src : '';
@@ -127,7 +121,7 @@ export function AcpAssistantHoverBar({ text }: { text: string }) {
   const label = copied ? '已复制' : '复制';
 
   return (
-    <div className="flex w-full justify-end px-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+    <div className="flex w-full justify-start px-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
       <button
         type="button"
         data-testid="acp-assistant-copy"
@@ -151,11 +145,11 @@ export function AcpRenderPart({ part, tone = 'assistant' }: { part: RenderPart; 
     if (tone === 'user') {
       return (
         <div className="rounded-2xl bg-brand px-4 py-3 text-white shadow-sm">
-          <AcpMarkdownPart text={part.text} tone={tone} />
+          <p className="whitespace-pre-wrap break-words">{part.text}</p>
         </div>
       );
     }
-    return <AcpMarkdownPart text={part.text} tone={tone} />;
+    return <AcpMarkdownPart text={part.text} />;
   }
 
   if (part.kind === 'image') return <AcpImagePart part={part} />;

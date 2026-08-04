@@ -1,5 +1,6 @@
 import { invokeIpc } from './api-client';
 import { normalizeAppError } from './error-model';
+import type { RawMessage } from '../stores/chat/types';
 import type {
   AcpChatCancelPayload,
   AcpChatLoadPayload,
@@ -498,6 +499,13 @@ export const hostApi = {
       postIpcHttp<{ success: boolean }>('/openclaw/webBrowser/clearSiteData', { tabId }),
     openExternal: (url: string) =>
       postIpcHttp<{ success: boolean }>('/openclaw/webBrowser/openExternal', { url }),
+  },
+  cron: {
+    sessionHistory: (input: {
+      sessionKey: string;
+      limit?: number;
+    }): Promise<{ messages: RawMessage[] }> =>
+      postIpcHttp<{ messages: RawMessage[] }>('/openclaw/cron/sessionHistory', input),
   },
 };
 

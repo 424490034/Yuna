@@ -8,7 +8,7 @@ import { attachmentOpenMode } from '../../lib/file-preview-capabilities';
 import { basenameOf, extnameOf } from '../../lib/generated-files';
 import { hostApi } from '../../lib/host-api';
 import { useArtifactPanelStore } from '../../stores/artifact-panel';
-import { AcpFileCard, type AcpFileTarget } from '../../components/AcpFileCard';
+import { AcpFileCard } from '../../components/AcpFileCard';
 
 type AttachmentTone = 'assistant' | 'user';
 
@@ -154,10 +154,12 @@ export function AcpAttachmentPart({ part, tone = 'assistant' }: { part: Attachme
     );
   }
 
-  /* 计算 openWith 目标（仅对可用的本地附件生效） */
-  const openWithTarget: AcpFileTarget | null =
-    part.access.status === 'available' && part.access.target.kind === 'local'
-      ? { kind: 'attachment', ref: part.access.target.ref }
+  /* 计算 openWith 目标：仅当本地附件且预览模式时生效 */
+  const openWithFileRef =
+    part.access.status === 'available' &&
+    part.access.target.kind === 'local' &&
+    mode === 'preview'
+      ? part.access.target.ref
       : null;
 
   return (
@@ -167,7 +169,13 @@ export function AcpAttachmentPart({ part, tone = 'assistant' }: { part: Attachme
       primaryTestId="acp-attachment-part"
       primaryDisabled={disabled}
       onPrimary={() => void activate()}
-      openWith={openWithTarget ? { target: openWithTarget, name } : undefined}
+      openWith={openWithFileRef
+        ? {
+            target: { kind: 'attachment', ref: openWithFileRef },
+            name,
+            previewTarget: buildAttachmentPreviewTarget(part),
+          }
+        : undefined}
     >
       <Paperclip data-testid="acp-attachment-icon" className="h-4 w-4 shrink-0" aria-hidden="true" />
       {userDisplayPath && !disabled ? (

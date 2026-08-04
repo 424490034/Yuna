@@ -33,6 +33,8 @@ export interface AppSettings {
   proxyHttpsServer: string;
   proxyAllServer: string;
   proxyBypassRules: string;
+  // info 内存搜索 FTS 迁移版本号
+  memorySearchFtsMigrationVersion: number;
 
   // info UI 状态
   sidebarCollapsed: boolean;
@@ -70,6 +72,8 @@ function createDefaultSettings(): AppSettings {
     proxyHttpsServer: '',
     proxyAllServer: '',
     proxyBypassRules: '<local>;localhost;127.0.0.1;::1',
+    // info 内存搜索 FTS 迁移版本号
+    memorySearchFtsMigrationVersion: 0,
 
     // info UI 状态
     sidebarCollapsed: false,

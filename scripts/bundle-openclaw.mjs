@@ -1409,38 +1409,7 @@ function patchBundledRuntime(outputDir) {
   // - bash 工具逻辑移到 bash-tools-*.js（usePty 和 approval pty）
   // 补丁 target 正则需要匹配新的文件名模式
 
-  const replacePatches = [
-    {
-      // OpenClaw 4.23 已通过 resolveChildProcessInvocation 内置 windowsHide
-      // 此补丁仅作为安全兜底：确保 spawn 调用包含 windowsHide
-      label: 'workspace command runner windowsHide',
-      target: () => findFilesByName(join(outputDir, 'dist'), /^exec-.*\.js$/).find((f) => {
-        try { return readFileSync(f, 'utf8').includes('spawn(invocation.command, invocation.args'); } catch { return false; }
-      }),
-      search: `\tconst child = spawn(invocation.command, invocation.args, {
-\t\tstdio,
-\t\tcwd,
-\t\tenv: resolvedEnv,
-\t\twindowsHide: invocation.windowsHide,
-\t\twindowsVerbatimArguments: invocation.windowsVerbatimArguments,
-\t\t...shouldSpawnWithShell({
-\t\t\tresolvedCommand: invocation.command,
-\t\t\tplatform: process$1.platform
-\t\t}) ? { shell: true } : {}
-\t});`,
-      replace: `\tconst child = spawn(invocation.command, invocation.args, {
-\t\tstdio,
-\t\tcwd,
-\t\tenv: resolvedEnv,
-\t\twindowsHide: true,
-\t\twindowsVerbatimArguments: invocation.windowsVerbatimArguments,
-\t\t...shouldSpawnWithShell({
-\t\t\tresolvedCommand: invocation.command,
-\t\t\tplatform: process$1.platform
-\t\t}) ? { shell: true } : {}
-\t});`,
-    },
-  ];
+  const replacePatches = [];
 
   let count = 0;
   for (const patch of replacePatches) {
@@ -1519,7 +1488,7 @@ function patchBundledRuntime(outputDir) {
       }
     }
     if (!matchedAny) {
-      console.log(`   ⚠️  跳过补丁 ${patch.label}: 预期源码片段未找到`);
+      throw new Error(`Required OpenClaw 2026.7.1 patch not found: ${patch.label}`);
     }
   }
 

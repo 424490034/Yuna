@@ -4,8 +4,12 @@
  * 所有数据通过 apis/settings.ts hooks 从后端 API 获取
  */
 import { create } from 'zustand';
-import { normalizeWorkspacePath } from '../lib/workspace-context';
-import { DEFAULT_WORKSPACE_CWD } from '../../../../../main/utils/openclaw/shared/workspace';
+import {
+  getWorkspaceDisplayLabel,
+  isDefaultWorkspacePath,
+  normalizeWorkspacePath,
+} from '../lib/workspace-context';
+import { DEFAULT_WORKSPACE_CWD, MAX_RECENT_WORKSPACES } from '../../../../../main/utils/openclaw/shared/workspace';
 
 type Theme = 'light' | 'dark' | 'system';
 
@@ -210,7 +214,33 @@ export const useSettingsStore = create<SettingsState>()((set) => ({
   },
 
   setChatWorkspacePath: (chatWorkspacePath) => {
-    set({ chatWorkspacePath });
+    /* 规范化工作区路径，空值回退到默认工作区 */
+    const normalized = normalizeWorkspacePath(chatWorkspacePath) ?? DEFAULT_WORKSPACE_CWD;
+    set((state) => {
+      /* 按规范化路径去重后，将新路径置于列表最前，最多保留 MAX_RECENT_WORKSPACES 条 */
+      const recentWorkspacePaths = [
+        normalized,
+        ...state.recentWorkspacePaths.filter(
+          (entry) => normalizeWorkspacePath(entry) !== normalized,
+        ),
+      ].slice(0, MAX_RECENT_WORKSPACES);
+      /* 若该工作区尚无自定义标签且非默认工作区，则自动推导一个显示标签 */
+      const existingLabel = state.workspaceLabels[normalized]?.trim()
+        || (chatWorkspacePath ? state.workspaceLabels[chatWorkspacePath.trim()]?.trim() : '');
+      const workspaceLabels = !isDefaultWorkspacePath(normalized) && !existingLabel
+        ? {
+          ...state.workspaceLabels,
+          [normalized]: getWorkspaceDisplayLabel(
+            normalized,
+            '',
+            state.workspaceLabels,
+            [...state.recentWorkspacePaths, normalized],
+          ),
+        }
+        : state.workspaceLabels;
+
+      return { chatWorkspacePath: normalized, recentWorkspacePaths, workspaceLabels };
+    });
   },
 
   /* 添加最近工作区路径：去重、新路径移到最前、最多保留 10 条 */

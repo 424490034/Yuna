@@ -14,7 +14,6 @@ import { MonacoViewer } from './MonacoViewer';
 import { MarkdownPreview } from './MarkdownPreview';
 import { ImageViewer } from './ImageViewer';
 import { PdfViewer } from './PdfViewer';
-import { HtmlPreview } from './HtmlPreview';
 import { SheetViewer } from './SheetViewer';
 import { classifyFileExt } from '../../lib/generated-files';
 import { formatFileSize } from './format';
@@ -112,6 +111,25 @@ const StateHint = styled.div`
   color: ${Color.TextSecondary};
   font-size: ${FontSize.Medium};
   text-align: center;
+`;
+
+/* HTML 预览 iframe 容器 */
+const HtmlPreviewShell = styled.div`
+  width: 100%;
+  min-height: 24rem;
+  border-radius: 0.5rem;
+  overflow: hidden;
+  border: 1px solid hsl(var(--border) / 0.3);
+  background: hsl(var(--background));
+`;
+
+/* HTML 预览 iframe */
+const HtmlPreviewFrame = styled.iframe`
+  display: block;
+  width: 100%;
+  min-height: 24rem;
+  border: none;
+  background: white;
 `;
 
 /* WorkspaceBrowserBody 属性 */
@@ -356,7 +374,16 @@ export function WorkspaceBrowserBody({ rootPath }: WorkspaceBrowserBodyProps) {
     }
 
     if (contentType === 'html') {
-      return <HtmlPreview content={previewContent} filePath={selectedNode.absPath} />;
+      return (
+        <HtmlPreviewShell>
+          <HtmlPreviewFrame
+            title={selectedNode.name}
+            srcDoc={previewContent}
+            sandbox=""
+            referrerPolicy="no-referrer"
+          />
+        </HtmlPreviewShell>
+      );
     }
 
     if (selectedExt === '.md' || selectedExt === '.markdown') {

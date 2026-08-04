@@ -1,129 +1,62 @@
-import { session, dialog, BrowserWindow } from 'electron';
+import {
+  session,
+  type BrowserWindow,
+  type Session,
+} from 'electron';
 import {
   WEB_BROWSER_PARTITION,
   WEB_BROWSER_USER_AGENT,
+  normalizeWebBrowserHtmlFileUrl,
 } from '../../../../shared/openclaw/web-browser';
 import type { WebBrowserGuestRegistry } from './web-browser-policy';
 
-const CLIPBOARD_PERMISSIONS = new Set([
-  'clipboard-read',
-  'clipboard-sanitized-write',
-  'deprecated-sync-clipboard-read',
-]);
-
-const DOWNLOAD_OBSERVED_SESSIONS = new WeakSet<Electron.Session>();
+/** 记录已注册 will-download 监听的 session，避免重复绑定 */
+const DOWNLOAD_OBSERVED_SESSIONS = new WeakSet<Session>();
 
 export interface ConfigureWebBrowserSessionOptions {
   registry: WebBrowserGuestRegistry;
   getMainWindow: () => BrowserWindow | null;
-  showMessageBox?: (
-    window: BrowserWindow,
-    options: Electron.MessageBoxOptions,
-  ) => Promise<Electron.MessageBoxReturnValue>;
+  getLanguage?: () => Promise<string | undefined>;
 }
 
 /**
  * 配置 Web Browser 专用的独立 session 分区。
- * 启用缓存、权限管理、下载监听。
+ * 启用缓存、禁用所有权限、拦截所有网络/非法主文档请求、阻止下载。
  */
 export function configureWebBrowserSession(
-  options: ConfigureWebBrowserSessionOptions,
-): Electron.Session {
-  const { registry } = options;
-  const showMessageBox = options.showMessageBox
-    ?? ((window: BrowserWindow, messageOptions: Electron.MessageBoxOptions) => dialog.showMessageBox(window, messageOptions));
+  _options: ConfigureWebBrowserSessionOptions,
+): Session {
   const browserSession = session.fromPartition(WEB_BROWSER_PARTITION, { cache: true });
 
-  // 固定 macOS UA 确保跨平台网站兼容性
+  // 即使该 session 仅加载本地 HTML，也保持确定性身份标识
   browserSession.setUserAgent(WEB_BROWSER_USER_AGENT);
 
-  // 剪贴板权限预检
-  browserSession.setPermissionCheckHandler((_contents, permission) => (
-    CLIPBOARD_PERMISSIONS.has(permission)
-  ));
-
-  // 权限请求处理
-  browserSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-    let callbackCalled = false;
-    const respond = (allowed: boolean): void => {
-      if (callbackCalled) return;
-      callbackCalled = true;
-      callback(allowed);
-    };
-
-    // 剪贴板权限直接允许
-    if (CLIPBOARD_PERMISSIONS.has(permission)) {
-      respond(true);
-      return;
-    }
-
-    // 地理位置拒绝
-    if (permission === 'geolocation') {
-      respond(false);
-      return;
-    }
-
-    // 媒体权限需要原生对话框确认
-    if (permission !== 'media' || !registry.owns(contents)) {
-      respond(false);
-      return;
-    }
-
-    const mediaDetails = details as Electron.MediaAccessPermissionRequest;
-    const mediaTypes = new Set(mediaDetails.mediaTypes ?? []);
-    const requestsCamera = mediaTypes.has('video');
-    const requestsMicrophone = mediaTypes.has('audio');
-    if (!requestsCamera && !requestsMicrophone) {
-      respond(false);
-      return;
-    }
-
-    const mainWindow = options.getMainWindow();
-    if (!mainWindow) {
-      respond(false);
-      return;
-    }
-
-    void (async () => {
-      try {
-        const capability = requestsCamera && requestsMicrophone
-          ? '摄像头和麦克风'
-          : requestsCamera
-            ? '摄像头'
-            : '麦克风';
-        const origin = mediaDetails.securityOrigin || mediaDetails.requestingUrl;
-
-        if (!registry.owns(contents)) {
-          respond(false);
-          return;
-        }
-
-        const result = await showMessageBox(mainWindow, {
-          type: 'question',
-          title: 'Web Browser 权限请求',
-          message: `${origin} 请求访问您的${capability}`,
-          buttons: ['允许', '拒绝'],
-          defaultId: 0,
-          cancelId: 1,
-          noLink: true,
-        });
-        respond(result.response === 0 && registry.owns(contents));
-      } catch (error) {
-        console.warn('[WebBrowser] Native media permission dialog failed:', error);
-        respond(false);
-      }
-    })();
+  // 禁用所有权限检查与请求
+  browserSession.setPermissionCheckHandler(() => false);
+  browserSession.setPermissionRequestHandler((_contents, _permission, callback) => {
+    callback(false);
+  });
+  browserSession.setDevicePermissionHandler(() => false);
+  browserSession.setDisplayMediaRequestHandler((_request, callback) => {
+    callback({});
   });
 
-  // 下载监听：记录中断事件
+  // 拦截所有网络请求与非法主文档加载，仅放行本地文件资源
+  browserSession.webRequest.onBeforeRequest(
+    { urls: ['file://*/*', 'http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
+    (details, callback) => {
+      const isNetworkRequest = /^(?:https?|wss?):/i.test(details.url);
+      const isInvalidMainDocument = details.resourceType === 'mainFrame'
+        && normalizeWebBrowserHtmlFileUrl(details.url) === null;
+      callback({ cancel: isNetworkRequest || isInvalidMainDocument });
+    },
+  );
+
+  // 阻止所有下载
   if (!DOWNLOAD_OBSERVED_SESSIONS.has(browserSession)) {
     DOWNLOAD_OBSERVED_SESSIONS.add(browserSession);
-    browserSession.on('will-download', (_event, item) => {
-      item.once('done', (_doneEvent, state) => {
-        if (state === 'interrupted') {
-          console.warn('[WebBrowser] Download interrupted');
-        }
-      });
+    browserSession.on('will-download', (event) => {
+      event.preventDefault();
     });
   }
 

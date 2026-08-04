@@ -39,8 +39,12 @@ import {
   getElectronApp,
 } from './paths';
 import { PORTS } from './config';
-import { getSetting } from './store';
-import { ensureMemorySearchDisabledDefault } from './openclaw-memory-search';
+import { getSetting, setSetting } from './store';
+import {
+  ensureMemorySearchFtsDefault,
+  hasUserMemorySearchConfig,
+  MEMORY_SEARCH_FTS_MIGRATION_VERSION,
+} from './openclaw-memory-search';
 import {
   CLAWX_OPENAI_IMAGE_DEFAULT_MODEL,
   CLAWX_OPENAI_IMAGE_PROVIDER_KEY,
@@ -2158,10 +2162,44 @@ export async function batchSyncConfigFields(token: string): Promise<void> {
       );
     }
 
+    // ── Memory search default ──
+    // OpenClaw 2026.7.1 supports provider=none as an explicit FTS-only mode.
+    // Migrate YuanX's exact legacy disabled default once, and otherwise seed
+    // FTS only when the user has no memorySearch config or OpenAI embedding key.
+    const memorySearchMigrationVersion = Number(
+      await getSetting('memorySearchFtsMigrationVersion'),
+    ) || 0;
+    const shouldMigrateLegacyMemorySearch =
+      memorySearchMigrationVersion < MEMORY_SEARCH_FTS_MIGRATION_VERSION;
+    let memorySearchDefaultResult = shouldMigrateLegacyMemorySearch
+      && hasUserMemorySearchConfig(config)
+      ? ensureMemorySearchFtsDefault(config, true)
+      : 'unchanged';
+
+    if (memorySearchDefaultResult === 'unchanged'
+      && !hasUserMemorySearchConfig(config)
+      && !(await getProviderApiKeyFromOpenClaw('openai'))) {
+      memorySearchDefaultResult = ensureMemorySearchFtsDefault(config);
+    }
+
+    if (memorySearchDefaultResult !== 'unchanged') {
+      modified = true;
+      console.log(
+        `[batch-sync] ${memorySearchDefaultResult === 'migrated' ? 'Migrated' : 'Seeded'} `
+        + 'agents.defaults.memorySearch to FTS-only mode',
+      );
+    }
+
     if (modified) {
       await writeOpenClawJson(config);
       console.log(
         'Synced gateway token, browser config, and session idle to openclaw.json',
+      );
+    }
+    if (shouldMigrateLegacyMemorySearch) {
+      await setSetting(
+        'memorySearchFtsMigrationVersion',
+        MEMORY_SEARCH_FTS_MIGRATION_VERSION,
       );
     }
   });
@@ -3406,12 +3444,6 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
     if (migratedCodexRuntime.length > 0) {
       modified = true;
       console.log(`[sanitize] Migrated legacy OpenAI Codex OAuth runtime: ${migratedCodexRuntime.join(', ')}`);
-    }
-
-    // info 确保 memorySearch 默认关闭，避免无 OpenAI key 时触发 doctor 错误
-    if (ensureMemorySearchDisabledDefault(config)) {
-      modified = true;
-      console.log('[sanitize] Seeded agents.defaults.memorySearch = { enabled: false }');
     }
 
     if (modified) {

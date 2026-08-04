@@ -468,11 +468,14 @@ export class AcpChatService {
         this.historicalGeneration = null;
       }
       this.permissionsEnabled = true;
+      // info ACP 1.1 移除了 PromptRequest 的 messageId 字段，保留 ClawX 关联元数据在协议扩展信封中
+      // info 斜杠命令不应添加 cwd 前缀，以便 Gateway 正确分类并折叠命令回复到 chat final
+      const messageId = payload.messageId ?? randomUUID();
+      const isSlashCommand = payload.message?.trimStart().startsWith('/') === true;
       await connection.prompt({
         sessionId: acpSessionId,
         prompt,
-        messageId: payload.messageId ?? randomUUID(),
-        _meta: { sessionKey: payload.sessionKey, prefixCwd: true },
+        _meta: { sessionKey: payload.sessionKey, prefixCwd: !isSlashCommand, messageId },
       });
       this.trace('session/prompt:success', {
         sessionKey: payload.sessionKey,

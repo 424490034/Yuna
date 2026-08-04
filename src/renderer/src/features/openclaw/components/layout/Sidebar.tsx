@@ -78,6 +78,7 @@ import {
   DEFAULT_WORKSPACE_CWD,
 } from '../../lib/workspace-context';
 import { useWorkspaceAvailability } from '../../hooks/use-workspace-availability';
+import { getSessionDisplayTitle } from '../../../../../../main/utils/openclaw/shared/chat/session-title';
 
 /* Sidebar 组件属性 */
 interface SidebarProps {
@@ -113,18 +114,12 @@ function getSessionChannelName(session: ChatSession): string | null {
   );
 }
 
-/* 获取会话显示名称 */
+/* 获取会话显示名称（委托给 shared getSessionDisplayTitle，过滤会话 ID 兜底标题） */
 function getHistorySessionLabel(
   session: ChatSession,
   sessionLabels: Record<string, string>,
 ): string {
-  return (
-    sessionLabels[session.key] ||
-    session.label ||
-    session.derivedTitle ||
-    session.displayName ||
-    session.key
-  );
+  return getSessionDisplayTitle(session, sessionLabels);
 }
 
 /* 状态圆点渲染 */
@@ -214,6 +209,7 @@ export function Sidebar({
 
   const workspaceLabels = useSettingsStore((state) => state.workspaceLabels);
   const setWorkspaceLabel = useSettingsStore((state) => state.setWorkspaceLabel);
+  const recentWorkspacePaths = useSettingsStore((state) => state.recentWorkspacePaths);
 
   /* Agent 名称映射 */
   const agentNameById = useMemo(
@@ -230,6 +226,14 @@ export function Sidebar({
       { sessions: ChatSession[]; label: string }
     >();
 
+    // 合并已知 workspace 路径，供同名 basename 去重推导使用
+    const allWorkspacePaths = [
+      ...recentWorkspacePaths,
+      ...filteredSessions
+        .map((session) => session.workspacePath)
+        .filter((path): path is string => !!path),
+    ];
+
     for (const session of filteredSessions) {
       const resolution = resolveEffectiveWorkspace({
         session,
@@ -240,6 +244,7 @@ export function Sidebar({
         workspacePath,
         '默认工作区',
         workspaceLabels,
+        allWorkspacePaths,
       );
 
       if (!groups.has(workspacePath)) {
@@ -271,7 +276,7 @@ export function Sidebar({
           sensitivity: 'base',
         });
       });
-  }, [filteredSessions, sessionLastActivity, workspaceLabels]);
+  }, [filteredSessions, sessionLastActivity, workspaceLabels, recentWorkspacePaths]);
 
   /* 收集所有非默认工作区路径进行可用性检查 */
   const nonDefaultWorkspacePaths = useMemo(
