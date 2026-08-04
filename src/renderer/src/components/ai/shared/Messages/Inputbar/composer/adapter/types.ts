@@ -8,6 +8,7 @@ export interface AdapterModel {
   supportsAudio?: boolean;
   supportsVideo?: boolean;
   supportsFastMode?: boolean;
+  supportsWebSearch?: boolean;
   reasoning?: {
     effortOptions?: readonly string[];
     defaultEffort?: string;

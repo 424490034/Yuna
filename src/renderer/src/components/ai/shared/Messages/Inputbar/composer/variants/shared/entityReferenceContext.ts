@@ -23,6 +23,8 @@ export const REFERENCE_CONTEXT_MAX_MESSAGE_CHARS = 2000;
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const REFERENCE_CONTEXT_MAX_MESSAGES = 200;
 
+import { fetchTranscript } from '../../quickPanel/fetchTranscript';
+
 // info 纯格式化函数：将转录条目列表格式化为带上限的上下文块
 // info 仅保留 user/assistant 条目，按时间倒序取最新消息，控制在字符预算内
 export function buildEntityReferencePromptText(options: {
@@ -58,24 +60,55 @@ export function buildEntityReferencePromptText(options: {
 
 // info 获取引用实体的提示文本
 // info 从 topic 或 agent session 获取最新消息，格式化为模型可读的上下文块
-// info TODO: 接入真实的消息获取 API（getTopicMessages / getAgentSessionMessagesForExport）
 export async function fetchEntityReferencePromptText(
   target: EntityReferenceTarget,
   options: { maxTotalChars?: number } = {},
 ): Promise<string> {
-  // info TODO: 接入真实的消息获取 API
-  // info 当前返回占位文本，后续需连接 topic/session 的消息查询接口
-  const messages: ReferenceTranscriptEntry[] = [];
+  try {
+    const featureType = target.entityType === 'topic' ? 'topic' : 'agent';
+    const transcript = await fetchTranscript(target.id, featureType);
 
-  const maxTotalChars = Math.min(
-    options.maxTotalChars ?? REFERENCE_CONTEXT_MAX_TOTAL_CHARS,
-    REFERENCE_CONTEXT_MAX_TOTAL_CHARS,
-  );
-  return buildEntityReferencePromptText({
-    name: target.name,
-    entityType: target.entityType,
-    entries: messages,
-    maxTotalChars,
-    maxMessageChars: Math.min(maxTotalChars, REFERENCE_CONTEXT_MAX_MESSAGE_CHARS),
-  });
+    if (!transcript) {
+      return buildEntityReferencePromptText({
+        name: target.name,
+        entityType: target.entityType,
+        entries: [],
+        maxTotalChars: Math.min(
+          options.maxTotalChars ?? REFERENCE_CONTEXT_MAX_TOTAL_CHARS,
+          REFERENCE_CONTEXT_MAX_TOTAL_CHARS,
+        ),
+      });
+    }
+
+    // 将 transcript preview 转换为 ReferenceTranscriptEntry
+    const entries: ReferenceTranscriptEntry[] = transcript.preview
+      .split('\n')
+      .filter(line => line.trim().length > 0)
+      .map((line) => {
+        const role = line.startsWith('用户:') ? 'user' : 'assistant';
+        const text = line.replace(/^(用户|AI):\s*/, '');
+        return { role, text };
+      });
+
+    return buildEntityReferencePromptText({
+      name: target.name,
+      entityType: target.entityType,
+      entries,
+      maxTotalChars: Math.min(
+        options.maxTotalChars ?? REFERENCE_CONTEXT_MAX_TOTAL_CHARS,
+        REFERENCE_CONTEXT_MAX_TOTAL_CHARS,
+      ),
+    });
+  } catch {
+    // 加载失败时返回空上下文
+    return buildEntityReferencePromptText({
+      name: target.name,
+      entityType: target.entityType,
+      entries: [],
+      maxTotalChars: Math.min(
+        options.maxTotalChars ?? REFERENCE_CONTEXT_MAX_TOTAL_CHARS,
+        REFERENCE_CONTEXT_MAX_TOTAL_CHARS,
+      ),
+    });
+  }
 }

@@ -1,21 +1,14 @@
 // info 快捷短语按钮 — 注册快捷短语选择启动器，点击后打开快捷短语选择面板
 // info 参考 QuickPhrasesButton 适配
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Spin } from 'antd';
 import { ThunderboltOutlined } from '@ant-design/icons';
 import { Modal } from 'antd';
 import { QUICK_PHRASES_TOOLBAR_MANIFEST } from '../../toolRuntime/toolbarManifests';
 import type { ToolLauncherApi } from '../../toolRuntime/types';
-
-// info 快捷短语数据项
-interface QuickPhraseItem {
-  // info 短语唯一标识
-  id: string;
-  // info 短语标题
-  title: string;
-  // info 短语内容
-  content: string;
-}
+import { usePrompts } from '../../adapter/usePrompts';
+import type { QuickPhraseItem } from '../../adapter/usePrompts';
 
 // info 快捷短语按钮 Props
 interface QuickPhrasesButtonProps {
@@ -33,11 +26,7 @@ export const QuickPhrasesToolRuntime: React.FC<QuickPhrasesButtonProps> = (props
   // info 快捷短语选择弹窗可见性
   const [pickerVisible, setPickerVisible] = useState(false);
 
-  // info TODO: 从后端获取快捷短语列表
-  // info 当前使用空列表，后续与 useQuery('/prompts') 集成
-  const phrases = useMemo<QuickPhraseItem[]>(() => {
-    return [];
-  }, []);
+  const { phrases, isLoading } = usePrompts();
 
   // info 插入文本到输入框
   const insertText = useCallback(
@@ -87,6 +76,7 @@ export const QuickPhrasesToolRuntime: React.FC<QuickPhrasesButtonProps> = (props
       <QuickPhrasePickerModal
         visible={pickerVisible}
         phrases={phrases}
+        loading={isLoading}
         onSelect={handlePhraseSelect}
         onClose={() => setPickerVisible(false)}
       />
@@ -100,6 +90,8 @@ interface QuickPhrasePickerModalProps {
   visible: boolean;
   // info 短语列表
   phrases: QuickPhraseItem[];
+  // info 加载中
+  loading?: boolean;
   // info 选择回调
   onSelect: (phrase: QuickPhraseItem) => void;
   // info 关闭回调
@@ -109,6 +101,7 @@ interface QuickPhrasePickerModalProps {
 const QuickPhrasePickerModal: React.FC<QuickPhrasePickerModalProps> = ({
   visible,
   phrases,
+  loading = false,
   onSelect,
   onClose,
 }) => {
@@ -127,7 +120,11 @@ const QuickPhrasePickerModal: React.FC<QuickPhrasePickerModalProps> = ({
       footer={null}
       width={420}
     >
-      {phrases.length === 0 ? (
+      {loading ? (
+        <div style={{ textAlign: 'center', padding: '24px 0' }}>
+          <Spin />
+        </div>
+      ) : phrases.length === 0 ? (
         <div style={{ color: '#999', textAlign: 'center', padding: '24px 0' }}>
           暂无快捷短语
         </div>

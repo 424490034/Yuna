@@ -15,6 +15,7 @@ import {
 } from '../../ComposerToolRuntime';
 import { getComposerToolbarManifestsForScope } from '../../toolRuntime/toolbarManifests';
 import type { QuickPanelInputAdapter } from '../../quickPanel/types';
+import { toast } from '../../adapter/toast';
 
 // info ComposerToolbarShortcuts 属性
 export interface ComposerToolbarShortcutsProps {
@@ -319,9 +320,8 @@ export const ComposerToolbarShortcuts: React.FC<ComposerToolbarShortcutsProps> =
   }, [onResetPinnedIds, pinnedIds]);
 
   // info 显示模型必选提示
-  // info TODO: 接入真实的 toast 错误提示
   const showModelRequiredToast = useCallback(() => {
-    // info TODO: toast.error(t('code.model_required'))
+    toast.error('请先选择模型');
   }, []);
 
   // info 自定义面板内容

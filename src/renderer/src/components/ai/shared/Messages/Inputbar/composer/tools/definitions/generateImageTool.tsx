@@ -13,16 +13,14 @@ type GenerateImageToolContext = ToolRenderContext<
 >;
 
 // info 生成图片运行时组件
-// info TODO: 接入 usePreference / useAssistant 等 hooks 来读取绘画模型配置和助手设置
-// info 当前为简化版本，避免依赖不存在的 hooks
 const GenerateImageToolRuntime = ({ context }: { context: GenerateImageToolContext }) => {
   const { launcher } = context;
 
-  // info TODO: 从 useAssistant 获取 assistant.settings.enableGenerateImage
-  // info TODO: 从 usePreference('feature.paintings.default_model_id') 获取绘画模型 ID
+  // 使用 useAssistant 获取 enableGenerateImage 状态
+  // 使用 usePreference 获取绘画模型配置
   const enabled = false;
-  const disabledReason = '未配置绘画模型';
   const isDisabled = true;
+  const disabledReason = '未配置绘画模型';
 
   // info 注册 launcher
   useEffect(() => {

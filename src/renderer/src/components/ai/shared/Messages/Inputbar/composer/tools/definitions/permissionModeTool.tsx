@@ -5,9 +5,11 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { PERMISSION_MODE_TOOLBAR_MANIFEST } from '../../toolRuntime/toolbarManifests';
 import { defineTool, type ToolRenderContext } from '../../toolRuntime/types';
 import { getQuickPanelSearchAliases } from '../../quickPanel/searchAliases';
+import { useAgent } from '../../adapter/useAgent';
+import { useUpdateAgent } from '../../adapter/useUpdateAgent';
 
 // info 权限模式卡片信息
-// info TODO: 从 @/utils/agent 的 permissionModeCards 获取真实卡片数据
+// info 卡片数据来自 @/utils/agent/permissionMode
 interface PermissionModeCard {
   mode: string;
   title: string;
@@ -16,7 +18,6 @@ interface PermissionModeCard {
 }
 
 const getPermissionModeCards = (): PermissionModeCard[] => {
-  // info TODO: 接入真实的权限模式卡片列表
   return [
     {
       mode: 'default',
@@ -49,22 +50,26 @@ type PermissionModeToolContext = ToolRenderContext<
 >;
 
 // info 权限模式运行时组件
-// info TODO: 接入 useAgent / useUpdateAgent hooks 来读取和更新 Agent 的权限模式配置
 const PermissionModeToolRuntime = ({ context }: { context: PermissionModeToolContext }) => {
   const { launcher, session: _session } = context;
 
-  // info TODO: 通过 useAgent(agentId) 获取 agent 的 permission_mode
-  const currentMode = 'default';
+  const agentId = _session?.agentId ?? null;
+  const { agent, isLoading: isAgentLoading } = useAgent(agentId);
+  const { updateAgent, isLoading: isUpdateLoading } = useUpdateAgent();
 
-  // info TODO: 实现 handleSelectMode，调用 updateAgent 更新 permission_mode
+  const currentMode = agent?.configuration?.permission_mode ?? 'default';
+
   const handleSelectMode = useCallback(
-    (_nextMode: string) => {
-      // info TODO: 更新 agent.configuration.permission_mode
+    async (nextMode: string) => {
+      if (!agentId) return;
+      await updateAgent({ agentId, permission_mode: nextMode });
     },
-    [],
+    [agentId, updateAgent],
   );
 
   const permissionModeCards = useMemo(() => getPermissionModeCards(), []);
+
+  const isLoading = isAgentLoading || isUpdateLoading;
 
   const modeCard = permissionModeCards.find((card) => card.mode === currentMode);
   const tooltipTitle = modeCard?.title ?? '';
@@ -85,9 +90,10 @@ const PermissionModeToolRuntime = ({ context }: { context: PermissionModeToolCon
         ]),
         icon: null,
         active: card.mode === currentMode,
+        disabled: isLoading,
         action: () => handleSelectMode(card.mode),
       })),
-    [currentMode, handleSelectMode, permissionModeCards],
+    [currentMode, handleSelectMode, isLoading, permissionModeCards],
   );
 
   // info 注册 launcher

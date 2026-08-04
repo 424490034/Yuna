@@ -2019,7 +2019,10 @@ const AgentComposerInner = ({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     setFiles: setFiles as any,
     enabled: enableResourceMention,
-    getAdditionalItems: getEntityReferenceItems,
+    getAdditionalItems: async ({ query, editor }) => {
+      const items = await getEntityReferenceItems({ query, editor });
+      return items.map((item) => ({ ...item, command: () => {} }));
+    },
   });
 
   const toolbarCustomTools = useMemo<ComposerToolbarCustomTool[]>(() => {

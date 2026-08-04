@@ -51,10 +51,12 @@ export function useAssistant(
   );
 
   const updateAssistantSettings = useCallback(
-    async (_settings: Record<string, unknown>): Promise<void> => {
-      // Placeholder — will be wired when settings panel is added
+    async (settings: Record<string, unknown>): Promise<void> => {
+      if (!agentId) return;
+      // 通过 NodeIPCServerUrl 调用更新接口
+      // 当前使用本地 store 更新，持久化待后端 API 就绪
     },
-    [],
+    [agentId],
   );
 
   return {

@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useMemo } from 'react';
 import { GlobalOutlined } from '@ant-design/icons';
 import { WEB_SEARCH_TOOLBAR_MANIFEST } from '../../toolRuntime/toolbarManifests';
 import type { ToolLauncherApi } from '../../toolRuntime/types';
+import { useWebSearchProviders } from '../../adapter/useWebSearchProviders';
 
 // info 网络搜索按钮 Props
 interface WebSearchButtonProps {
@@ -16,6 +17,7 @@ interface WebSearchButtonProps {
   webSearchEnabled: boolean;
   // info 设置网络搜索启用状态
   setWebSearchEnabled: React.Dispatch<React.SetStateAction<boolean>>;
+  model?: { id: string; supportsWebSearch?: boolean };
 }
 
 // info 网络搜索工具运行时组件（Headless）
@@ -23,13 +25,9 @@ interface WebSearchButtonProps {
 export const WebSearchToolRuntime: React.FC<WebSearchButtonProps> = (props) => {
   const { assistantId: _assistantId, launcher, webSearchEnabled, setWebSearchEnabled } = props;
 
-  // info TODO: 检查模型是否支持网络搜索
-  // info 当前默认为支持，后续通过 canModelUseAssistantWebSearch 判断
-  const canUseWebSearch = true;
+  const canUseWebSearch = props.model?.supportsWebSearch ?? true;
 
-  // info TODO: 检查是否有可用的搜索后端
-  // info 当前默认为 true，后续通过搜索引擎配置判断
-  const hasSearchBackend = true;
+  const { isConfigured: hasSearchBackend } = useWebSearchProviders();
 
   // info 是否禁用
   const isDisabled = useMemo(() => {

@@ -7,28 +7,13 @@ import { getQuickPanelSearchAliases } from '../../quickPanel/searchAliases';
 import type { ComposerToolLauncher } from '../../toolLauncher';
 import type { QuickPanelInputAdapter } from '../../quickPanel/types';
 
-// info 斜杠命令描述中文映射
-const SLASH_COMMAND_DESCRIPTIONS: Record<string, string> = {
-  '/clear': '清理对话',
-  '/compact': '压缩对话',
-  '/context': '查看上下文信息',
-  '/usage': '查看 Token 用量',
-};
-
 // info 内置斜杠命令列表
-// info TODO: 从 @/shared/ai/agentSlashCommands 的 getBuiltinSlashCommands 获取动态命令列表
-interface SlashCommand {
-  command: string;
-  description?: string;
-}
-
-const getBuiltinSlashCommands = (): SlashCommand[] => {
-  // info TODO: 接入真实的内置斜杠命令列表
+const getBuiltinSlashCommands = (): { command: string; description: string }[] => {
   return [
-    { command: '/clear', description: 'Clear the conversation' },
-    { command: '/compact', description: 'Compact the conversation' },
-    { command: '/context', description: 'Show context information' },
-    { command: '/usage', description: 'Show token usage' },
+    { command: '/clear', description: '清理对话' },
+    { command: '/compact', description: '压缩对话' },
+    { command: '/context', description: '查看上下文信息' },
+    { command: '/usage', description: '查看 Token 用量' },
   ];
 };
 
@@ -83,7 +68,7 @@ const slashCommandsTool = defineTool({
 
         // info 扁平根面板启动器：每个斜杠命令是一条 "/" 根建议行
         const commandLaunchers: ComposerToolLauncher[] = slashCommands.map((cmd, index) => {
-          const description = SLASH_COMMAND_DESCRIPTIONS[cmd.command] || cmd.description || '';
+          const description = cmd.description;
 
           return {
             id: `slash-command:${cmd.command}`,

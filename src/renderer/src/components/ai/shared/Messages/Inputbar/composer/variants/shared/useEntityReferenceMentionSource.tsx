@@ -2,59 +2,15 @@
 // info 构建 @ 提及项列表，用于引用历史会话（Chat: topics, Agent: sessions）
 // info 参考 useEntityReferenceMentionSource.tsx 设计
 
-import { MessageOutlined, AimOutlined } from '@ant-design/icons';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
-
-// info Composer 建议项接口
-// info TODO: 从 ../../quickPanel 导入真实的 ComposerSuggestionItem 类型
-export interface ComposerSuggestionItem {
-  id: string;
-  label: string;
-  description?: string;
-  icon: React.ReactNode;
-  filterText?: string;
-  disabled?: boolean;
-  command: (args: { editor: unknown }) => void;
-}
-
-// info 实体引用命中结果
-interface EntityReferenceHit {
-  id: string;
-  title: string;
-  subtitle?: string;
-  agentId: string | null;
-}
-
-// info 引用结果限制（预留，后续接入真实 API 时使用）
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-const REFERENCE_RESULT_LIMIT = 50;
-// info 引用列表获取限制（预留，后续接入真实 API 时使用）
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-const REFERENCE_LIST_FETCH_LIMIT = 200;
-// info 引用最小剩余字符数（预留，后续接入真实 API 时使用）
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-const REFERENCE_MIN_ROOM_CHARS = 1000;
-
-// info 引用 Token ID 生成
-const referenceTokenId = (entityType: 'topic' | 'session', id: string): string => `reference:${entityType}:${id}`;
-
-// info 获取引用命中结果
-// info TODO: 接入真实的数据 API（dataApiService.get('/topics') / dataApiService.get('/agent-sessions')）
-async function fetchReferenceHits(_entityType: 'topic' | 'session', _q: string): Promise<EntityReferenceHit[]> {
-  // info TODO: 接入真实的数据 API
-  return [];
-}
-
-// info 在编辑器中填充引用 Token 的提示文本（预留，后续接入真实编辑器 API 时使用）
-// info TODO: 接入真实的编辑器 API（tiptap Editor）
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-function settlePendingReferenceToken(
-  _editor: unknown,
-  _tokenId: string,
-  _promptText: string | null,
-): void {
-  // info TODO: 实现真实的 Token 填充逻辑
-}
+import { useCallback, useMemo } from 'react';
+import type { Editor } from '@tiptap/core';
+import type { QuickPanelItem } from '../../quickPanel/suggestionItem';
+import type { ComposerSuggestionSource } from '../../suggestionExtension';
+import {
+  getEntityReferenceItems,
+  hasPendingReference,
+  insertEntityReference,
+} from '../../quickPanel/entityReferenceSource';
 
 // info 实体引用提及选项
 export interface EntityReferenceMentionOptions {
@@ -64,7 +20,7 @@ export interface EntityReferenceMentionOptions {
 
 // info 实体引用提及项
 export interface EntityReferenceMentionItems {
-  getItems: (options: { query: string; editor: unknown }) => Promise<ComposerSuggestionItem[]>;
+  getItems: (options: { query: string; editor: Editor }) => Promise<QuickPanelItem[]>;
   hasPendingReference: boolean;
 }
 
@@ -74,54 +30,15 @@ export function useEntityReferenceMentionItems({
   entityType,
   excludeId,
 }: EntityReferenceMentionOptions): EntityReferenceMentionItems {
-  const stateRef = useRef({ entityType, excludeId });
-  stateRef.current = { entityType, excludeId };
-  const [pendingCount, setPendingCount] = useState(0);
-
   const getItems = useCallback(
-    async ({ query, editor: _editor }: { query: string; editor: unknown }): Promise<ComposerSuggestionItem[]> => {
-      const { entityType, excludeId } = stateRef.current;
-      const icon =
-        entityType === 'topic'
-          ? React.createElement(MessageOutlined)
-          : React.createElement(AimOutlined);
-      const untitledLabel = entityType === 'topic' ? '新对话' : '新任务';
-
-      const hits = await fetchReferenceHits(entityType, query.trim());
-
-      const items = hits
-        .filter((hit) => hit.id !== excludeId)
-        .map((hit): ComposerSuggestionItem => {
-          const tokenId = referenceTokenId(entityType, hit.id);
-          const title = hit.title.trim() || untitledLabel;
-          return {
-            id: tokenId,
-            label: title,
-            description: hit.subtitle,
-            icon,
-            filterText: `${title} ${hit.subtitle ?? ''}`,
-            disabled: false,
-            command: ({ editor: _ed }) => {
-              // info TODO: 实现真实的 Token 插入逻辑
-              setPendingCount((count) => count + 1);
-              void (async () => {
-                try {
-                  // info TODO: 获取引用实体的提示文本并填充
-                  setPendingCount((count) => count - 1);
-                } catch {
-                  setPendingCount((count) => count - 1);
-                }
-              })();
-            },
-          };
-        });
-
+    async ({ query, editor }: { query: string; editor: Editor }): Promise<QuickPanelItem[]> => {
+      const items = await getEntityReferenceItems(query, entityType, excludeId);
       return items;
     },
-    [],
+    [entityType, excludeId],
   );
 
-  return { getItems, hasPendingReference: pendingCount > 0 };
+  return { getItems, hasPendingReference: hasPendingReference() };
 }
 
 // info 实体引用提及源
@@ -130,54 +47,30 @@ export interface EntityReferenceMentionSource {
   hasPendingReference: boolean;
 }
 
-// info Composer 建议源
-// info TODO: 从 ../../quickPanel 导入真实的 ComposerSuggestionSource 类型
-export interface ComposerSuggestionSource {
-  pluginKey: string;
-  char: string;
-  title: string;
-  allowedPrefixes: string[];
-  items: (args: { query: string; editor: unknown }) => Promise<ComposerSuggestionItem[]>;
-}
-
 // info Chat Composer 的独立 @ 建议源（Topic 引用）
 export function useEntityReferenceMentionSource(options: EntityReferenceMentionOptions): EntityReferenceMentionSource {
-  const { entityType } = options;
-  const { getItems, hasPendingReference } = useEntityReferenceMentionItems(options);
+  const { entityType, excludeId } = options;
+  const { hasPendingReference } = useEntityReferenceMentionItems(options);
 
-  // info 带空状态行的建议源
-  const getItemsWithEmptyState = useCallback(
-    async (args: { query: string; editor: unknown }): Promise<ComposerSuggestionItem[]> => {
-      const items = await getItems(args);
-      if (items.length > 0) return items;
-      return [
-        {
-          id: 'entity-reference:no-results',
-          label: entityType === 'topic' ? '无匹配话题' : '无匹配会话',
-          description: entityType === 'topic' ? '没有名称匹配的话题' : '没有名称匹配的会话',
-          icon:
-            entityType === 'topic'
-              ? React.createElement(MessageOutlined)
-              : React.createElement(AimOutlined),
-          disabled: true,
-          command: () => undefined,
-        },
-      ];
-    },
-    [entityType, getItems],
-  );
-
-  const sources = useMemo(
+  const sources = useMemo<ComposerSuggestionSource[]>(
     () => [
       {
         pluginKey: 'entity-reference-mention-suggestion',
         char: '@',
-        title: entityType === 'topic' ? '话题' : '会话',
         allowedPrefixes: [' ', '\n'],
-        items: getItemsWithEmptyState,
+        items: async (query: string) => getEntityReferenceItems(query, entityType, excludeId),
+        command: (editor, range, props) => {
+          if (props.disabled) return;
+          const payload = props.payload as { conversationId?: string; title?: string } | undefined;
+          const sessionId = payload?.conversationId;
+          const title = payload?.title || props.label;
+          if (!sessionId || typeof sessionId !== 'string') return;
+          editor.chain().focus().deleteRange(range).run();
+          insertEntityReference(editor, sessionId, title, entityType);
+        },
       },
     ],
-    [entityType, getItemsWithEmptyState],
+    [entityType, excludeId],
   );
 
   return { sources, hasPendingReference };

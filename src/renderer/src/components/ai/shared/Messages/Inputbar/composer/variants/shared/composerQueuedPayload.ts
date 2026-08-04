@@ -45,8 +45,20 @@ export function buildComposerQueuedPayload(
 }
 
 // info 获取 Composer 历史文本
-// info 知识库 Token 的 promptText 不回写历史（避免虚假声明）
-export function getComposerHistoryText(_userMessageParts: unknown[]): string {
-  // info TODO: 接入真实的消息 part 文本提取逻辑
-  return '';
+// info 提取消息 part 中的文本内容
+export function getComposerHistoryText(userMessageParts: unknown[]): string {
+  if (!userMessageParts || userMessageParts.length === 0) return '';
+
+  return userMessageParts
+    .map((part) => {
+      if (typeof part === 'string') return part;
+      if (part && typeof part === 'object') {
+        const obj = part as Record<string, unknown>;
+        if (typeof obj.text === 'string') return obj.text;
+        if (typeof obj.content === 'string') return obj.content;
+      }
+      return '';
+    })
+    .filter(Boolean)
+    .join('\n');
 }

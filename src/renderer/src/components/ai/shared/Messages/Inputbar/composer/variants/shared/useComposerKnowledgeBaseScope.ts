@@ -3,33 +3,17 @@
 // info 参考 useComposerKnowledgeBaseScope 设计
 
 import { type Dispatch, type SetStateAction, useCallback, useEffect, useMemo, useRef } from 'react';
-
-// info 知识库信息接口
-// info TODO: 从 @/shared/data/types/knowledge 导入真实的 KnowledgeBase 类型
-export interface KnowledgeBaseInfo {
-  id: string;
-  name: string;
-  description?: string;
-}
-
-// info Composer Token 属性接口
-// info TODO: 从 ../../tokens 导入真实的 ComposerDraftToken 类型
-interface ComposerDraftToken {
-  id: string;
-  kind: string;
-  label: string;
-  promptText?: string;
-  payload?: unknown;
-}
+import type { AdapterKnowledgeBase } from '../../adapter/types';
+import type { ComposerDraftToken } from '../../types';
 
 // info 知识库 ID 分隔符
 const KNOWLEDGE_BASE_IDS_KEY_SEPARATOR = '\u0000';
 
 // info 知识库 Token ID 生成
-const composerKnowledgeBaseTokenId = (base: KnowledgeBaseInfo): string => `knowledge:${base.id}`;
+const composerKnowledgeBaseTokenId = (base: AdapterKnowledgeBase): string => `knowledge:${base.id}`;
 
 // info 知识库转 Composer Token
-const knowledgeBaseToComposerToken = (base: KnowledgeBaseInfo): ComposerDraftToken => ({
+const knowledgeBaseToComposerToken = (base: AdapterKnowledgeBase): ComposerDraftToken => ({
   id: composerKnowledgeBaseTokenId(base),
   kind: 'knowledge',
   label: base.name,
@@ -42,23 +26,23 @@ interface UseComposerKnowledgeBaseScopeParams {
   // info 助手/Agent 配置的知识库 ID 列表
   configuredKnowledgeBaseIds: readonly string[] | undefined;
   // info 全部知识库列表
-  allKnowledgeBases: KnowledgeBaseInfo[];
+  allKnowledgeBases: AdapterKnowledgeBase[];
   // info 知识库是否正在加载
   isKnowledgeBasesLoading: boolean;
   // info 作用域键（唯一标识当前会话/主题）
   scopeKey: string;
   // info 当前选中的知识库列表
-  selectedKnowledgeBases: KnowledgeBaseInfo[];
+  selectedKnowledgeBases: AdapterKnowledgeBase[];
   // info 设置选中的知识库列表
-  setSelectedKnowledgeBases: Dispatch<SetStateAction<KnowledgeBaseInfo[]>>;
+  setSelectedKnowledgeBases: Dispatch<SetStateAction<AdapterKnowledgeBase[]>>;
   // info 是否在作用域变更时重新挂载
   remountsOnScopeChange?: boolean;
 }
 
 // info Hook 返回值
 interface UseComposerKnowledgeBaseScopeResult {
-  selectableKnowledgeBases: KnowledgeBaseInfo[];
-  selectedKnowledgeBasesInScope: KnowledgeBaseInfo[];
+  selectableKnowledgeBases: AdapterKnowledgeBase[];
+  selectedKnowledgeBasesInScope: AdapterKnowledgeBase[];
   resolveKnowledgeBaseMarker: (marker: string) => ComposerDraftToken | null;
   restoreKnowledgeBaseSelection: (baseIds: readonly string[]) => void;
 }
@@ -98,7 +82,7 @@ export function useComposerKnowledgeBaseScope({
 
   // info 过滤可选知识库
   const filterSelectableKnowledgeBases = useCallback(
-    (bases: readonly KnowledgeBaseInfo[]) => {
+    (bases: readonly AdapterKnowledgeBase[]) => {
       if (configuredKnowledgeBaseIdSet.size === 0)
         return bases.filter((base) => isKnowledgeBasesLoading || availableKnowledgeBaseIdSet.has(base.id));
       return bases.filter(
@@ -118,7 +102,7 @@ export function useComposerKnowledgeBaseScope({
 
   // info 知识库标记映射（ID → 知识库）
   const knowledgeBaseMarkerMap = useMemo(() => {
-    const map = new Map<string, KnowledgeBaseInfo>();
+    const map = new Map<string, AdapterKnowledgeBase>();
     selectableKnowledgeBases.forEach((base) => {
       map.set(base.id, base);
       map.set(base.name, base);

@@ -23,3 +23,7 @@ export * from './modelUtils';
 export * from './fileUtils';
 export * from './useMcpServers';
 export * from './useMcpRuntimeStatusMap';
+export * from './useAgent';
+export * from './useUpdateAgent';
+export * from './useWebSearchProviders';
+export * from './usePrompts';
