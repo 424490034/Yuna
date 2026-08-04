@@ -153,7 +153,7 @@ const McpStatusToolRuntime = ({ context }: { context: McpStatusToolContext }) =>
   // 通过 useMcpRuntimeStatusMap(mcpServers) 获取运行时状态
   const mcpStatuses = useMcpRuntimeStatusMap(mcpServers);
 
-  // info TODO: 确定 MCP 模式
+  // info 当前 chat 模式下默认 auto 模式，后续可接入 usePreference 配置化
   const mode: string | undefined = scope === 'chat' ? 'auto' : undefined;
   const bindingPanelEditable = scope === 'agent' || mode === 'manual';
   const canEditBindings = scope === 'agent' || (scope === 'chat' && mode === 'manual');
