@@ -22,7 +22,7 @@ interface McpListResponse {
 export function useMcpServers(): { mcpServers: McpServer[]; isLoading: boolean } {
   const [res, run] = useRequest<McpListResponse>({
     url: NodeIPCServerUrl.McpListServers,
-    method: 'get',
+    method: 'post',
   });
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
 
