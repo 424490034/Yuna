@@ -21,3 +21,5 @@ export * from './useAssistant';
 export * from './useCommandHandler';
 export * from './modelUtils';
 export * from './fileUtils';
+export * from './useMcpServers';
+export * from './useMcpRuntimeStatusMap';
