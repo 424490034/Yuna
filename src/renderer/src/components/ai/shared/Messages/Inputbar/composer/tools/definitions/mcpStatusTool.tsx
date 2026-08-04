@@ -5,23 +5,13 @@ import { useEffect, useMemo } from 'react';
 import { defineTool, type ToolRenderContext } from '../../toolRuntime/types';
 import type { ComposerToolLauncher } from '../../toolLauncher';
 import type { QuickPanelListItem } from '../../quickPanel/types';
+import { useMcpServers } from '../../adapter/useMcpServers';
+import { useMcpRuntimeStatusMap } from '../../adapter/useMcpRuntimeStatusMap';
+import type { McpServer } from '../../adapter/useMcpServers';
+import type { McpRuntimeStatus } from '../../adapter/useMcpRuntimeStatusMap';
 
 // info MCP 状态启动器 ID
 const MCP_STATUS_LAUNCHER_ID = 'mcp-status';
-
-// info MCP 服务器信息
-// info TODO: 从 @shared/data/types/mcpServer 获取真实类型
-interface McpServer {
-  id: string;
-  name: string;
-  description?: string;
-  isActive?: boolean;
-}
-
-// info MCP 运行时状态
-interface McpRuntimeStatus {
-  state: 'connected' | 'connecting' | 'disabled' | 'error';
-}
 
 // info 创建空 MCP 状态项
 const createEmptyMcpStatusItem = (label: string): QuickPanelListItem => {
@@ -98,9 +88,13 @@ const buildMcpConfigFooterItem = (): QuickPanelListItem => {
     label: '配置 MCP 服务器',
     icon: null,
     fixedToBottom: true,
-    // info TODO: 接入 openResourceEditDialog 打开资源编辑对话框
-    action: () => {
-      // info TODO: 打开 MCP 配置页面
+    action: (options) => {
+      // 关闭当前面板
+      options.context.close();
+      // 通过 CustomEvent 触发导航到 MCP 设置页
+      window.dispatchEvent(new CustomEvent('navigate:system-settings', {
+        detail: { tab: 'mcp' },
+      }));
     },
   };
 };
@@ -150,15 +144,14 @@ type McpStatusToolContext = ToolRenderContext<
 >;
 
 // info MCP 状态运行时组件
-// info TODO: 接入 useMcpServers / useMcpRuntimeStatusMap / useAgent / useAssistantMutationsById 等 hooks
-const McpStatusToolRuntime = ({ context: _context }: { context: McpStatusToolContext }) => {
-  const { launcher, scope } = _context;
+const McpStatusToolRuntime = ({ context }: { context: McpStatusToolContext }) => {
+  const { launcher, scope } = context;
 
-  // info TODO: 通过 useMcpServers() 获取 MCP 服务器列表
-  const mcpServers = useMemo<McpServer[]>(() => [], []);
+  // 通过 useMcpServers() 获取 MCP 服务器列表
+  const { mcpServers } = useMcpServers();
 
-  // info TODO: 通过 useMcpRuntimeStatusMap(mcpServers) 获取运行时状态
-  const mcpStatuses = useMemo<Record<string, McpRuntimeStatus | undefined>>(() => ({}), []);
+  // 通过 useMcpRuntimeStatusMap(mcpServers) 获取运行时状态
+  const mcpStatuses = useMcpRuntimeStatusMap(mcpServers);
 
   // info TODO: 确定 MCP 模式
   const mode: string | undefined = scope === 'chat' ? 'auto' : undefined;
