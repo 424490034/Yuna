@@ -3,7 +3,6 @@ import styled from 'styled-components';
 import { ITerminalOptions, Terminal } from '@xterm/xterm';
 import { ClipboardAddon } from '@xterm/addon-clipboard';
 import { ImageAddon } from '@xterm/addon-image';
-import { LigaturesAddon } from '@xterm/addon-ligatures';
 import { ProgressAddon } from '@xterm/addon-progress';
 import { useTerminalSearch } from './hooks/useTerminalSearch';
 import { SerializeAddon } from '@xterm/addon-serialize';
@@ -51,6 +50,7 @@ type TerminalBoardProps = {
 
 const termOptions: ITerminalOptions = {
   fontSize: 13,
+  fontFamily: "'Cascadia Code', 'Consolas', 'Courier New', monospace",
   theme: {
     foreground: '#ffffff',
     background: 'rgba(0,0,0,0)',
@@ -122,7 +122,6 @@ export const TerminalCard = ({
 
   const clipboardAddon = useRef<ClipboardAddon | null>(null);
   const imageAddon = useRef<ImageAddon | null>(null);
-  const ligaturesAddon = useRef<LigaturesAddon | null>(null);
   const progressAddon = useRef<ProgressAddon | null>(null);
   const serializeAddon = useRef<SerializeAddon | null>(null);
   const unicode11Addon = useRef<Unicode11Addon | null>(null);
@@ -196,8 +195,6 @@ export const TerminalCard = ({
 
       imageAddon.current = new ImageAddon();
 
-      ligaturesAddon.current = new LigaturesAddon();
-
       progressAddon.current = new ProgressAddon();
 
       // 搜索插件由 Hook 管理
@@ -240,9 +237,6 @@ export const TerminalCard = ({
       }
       if (imageAddon.current) {
         xtermInit.loadAddon(imageAddon.current);
-      }
-      if (ligaturesAddon.current) {
-        xtermInit.loadAddon(ligaturesAddon.current);
       }
       if (progressAddon.current) {
         xtermInit.loadAddon(progressAddon.current);

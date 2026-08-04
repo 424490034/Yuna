@@ -1,3 +1,7 @@
+﻿---
+archived-with: 2026-08-04-chat-composer-full-connection
+status: final
+---
 # ChatComposer Full Connection Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
@@ -15,10 +19,10 @@
 - No changes to existing `composer/toolRuntime/` modules
 - No changes to existing `composer/tools/` definitions
 - No changes to `AgentChatContent`'s old Inputbar
-- Adapter files must be pure wrapper modules — no new business logic
+- Adapter files must be pure wrapper modules 鈥?no new business logic
 - All new files go under `composer/adapter/`
 - Must run `pnpm typecheck` and `pnpm lint` after each task group
-- No per-task checkins — one final commit after all tasks pass + review window
+- No per-task checkins 鈥?one final commit after all tasks pass + review window
 
 ---
 
@@ -28,55 +32,55 @@
 
 ```
 src/renderer/src/components/ai/shared/Messages/Inputbar/composer/
-├── adapter/
-│   ├── index.ts                    # Barrel exports
-│   ├── types.ts                    # Type mappings & conversion functions
-│   ├── logger.ts                   # Logger adapter
-│   ├── toast.ts                    # antd message adapter
-│   ├── EventEmitter.ts             # window.dispatchEvent adapter
-│   ├── useIsActiveTab.ts           # Tab visibility adapter
-│   ├── getSendMessageShortcutLabel.ts  # Shortcut label adapter
-│   ├── ConversationTopBarPortal.tsx # Empty portal component
-│   ├── useConversationTopBarPortalLayout.ts # Portal layout adapter
-│   ├── NewConversationIcon.tsx     # Icon component
-│   ├── ResourceEditDialogEventHost.tsx # Empty event host
-│   ├── useActiveComposerOverride.ts # Override adapter (returns null)
-│   ├── useModels.ts                # Model list adapter
-│   ├── useProviders.ts             # Provider list adapter
-│   ├── useKnowledgeBases.ts        # Knowledge base adapter
-│   ├── useCache.ts                 # Cache adapter (electron-store)
-│   ├── usePreference.ts            # Preference adapter
-│   ├── useTopicStreamStatus.ts     # Stream status adapter
-│   ├── useTopicAwaitingApproval.ts # Approval check adapter
-│   ├── useTopicMutations.ts        # Topic mutation adapter
-│   ├── useAssistant.ts             # Assistant context adapter
-│   ├── useCommandHandler.ts        # Command handler adapter
-│   ├── modelUtils.ts               # Model utility functions
-│   └── fileUtils.ts                # File utility functions
+鈹溾攢鈹€ adapter/
+鈹?  鈹溾攢鈹€ index.ts                    # Barrel exports
+鈹?  鈹溾攢鈹€ types.ts                    # Type mappings & conversion functions
+鈹?  鈹溾攢鈹€ logger.ts                   # Logger adapter
+鈹?  鈹溾攢鈹€ toast.ts                    # antd message adapter
+鈹?  鈹溾攢鈹€ EventEmitter.ts             # window.dispatchEvent adapter
+鈹?  鈹溾攢鈹€ useIsActiveTab.ts           # Tab visibility adapter
+鈹?  鈹溾攢鈹€ getSendMessageShortcutLabel.ts  # Shortcut label adapter
+鈹?  鈹溾攢鈹€ ConversationTopBarPortal.tsx # Empty portal component
+鈹?  鈹溾攢鈹€ useConversationTopBarPortalLayout.ts # Portal layout adapter
+鈹?  鈹溾攢鈹€ NewConversationIcon.tsx     # Icon component
+鈹?  鈹溾攢鈹€ ResourceEditDialogEventHost.tsx # Empty event host
+鈹?  鈹溾攢鈹€ useActiveComposerOverride.ts # Override adapter (returns null)
+鈹?  鈹溾攢鈹€ useModels.ts                # Model list adapter
+鈹?  鈹溾攢鈹€ useProviders.ts             # Provider list adapter
+鈹?  鈹溾攢鈹€ useKnowledgeBases.ts        # Knowledge base adapter
+鈹?  鈹溾攢鈹€ useCache.ts                 # Cache adapter (electron-store)
+鈹?  鈹溾攢鈹€ usePreference.ts            # Preference adapter
+鈹?  鈹溾攢鈹€ useTopicStreamStatus.ts     # Stream status adapter
+鈹?  鈹溾攢鈹€ useTopicAwaitingApproval.ts # Approval check adapter
+鈹?  鈹溾攢鈹€ useTopicMutations.ts        # Topic mutation adapter
+鈹?  鈹溾攢鈹€ useAssistant.ts             # Assistant context adapter
+鈹?  鈹溾攢鈹€ useCommandHandler.ts        # Command handler adapter
+鈹?  鈹溾攢鈹€ modelUtils.ts               # Model utility functions
+鈹?  鈹斺攢鈹€ fileUtils.ts                # File utility functions
 ```
 
 ### Context files (2 new)
 
 ```
 src/renderer/src/components/ai/shared/Messages/Inputbar/composer/
-├── ChatWriteContext.tsx             # Chat write context provider
-├── MessageEditingContext.tsx        # Message editing context provider
+鈹溾攢鈹€ ChatWriteContext.tsx             # Chat write context provider
+鈹溾攢鈹€ MessageEditingContext.tsx        # Message editing context provider
 ```
 
 ### Modified files (2)
 
 ```
 src/renderer/src/components/ai/shared/Messages/Inputbar/composer/variants/
-├── ChatComposer.tsx                 # Replace stubs → adapter imports
+鈹溾攢鈹€ ChatComposer.tsx                 # Replace stubs 鈫?adapter imports
 src/renderer/src/components/ai/shared/V2ChatContent/
-├── index.tsx                        # Switch to ChatHomeComposer
+鈹溾攢鈹€ index.tsx                        # Switch to ChatHomeComposer
 ```
 
 ### Deleted files (1)
 
 ```
 src/renderer/src/components/ai/shared/Messages/Inputbar/composer/
-├── ChatComposerAdapter.tsx          # No longer needed
+鈹溾攢鈹€ ChatComposerAdapter.tsx          # No longer needed
 ```
 
 ## Key Interfaces
@@ -161,12 +165,12 @@ interface MessageEditingContextValue {
 
 ---
 
-### Task Group 1: Adapter基础模块 (12 files)
+### Task Group 1: Adapter鍩虹妯″潡 (12 files)
 
 **Depends on:** Nothing
 **Files:** `adapter/types.ts`, `adapter/logger.ts`, `adapter/toast.ts`, `adapter/EventEmitter.ts`, `adapter/useIsActiveTab.ts`, `adapter/getSendMessageShortcutLabel.ts`, `adapter/ConversationTopBarPortal.tsx`, `adapter/useConversationTopBarPortalLayout.ts`, `adapter/NewConversationIcon.tsx`, `adapter/ResourceEditDialogEventHost.tsx`, `adapter/useActiveComposerOverride.ts`, `adapter/index.ts`
 
-- [ ] **1.1 Create `adapter/types.ts`** — Type mappings and conversion functions
+- [ ] **1.1 Create `adapter/types.ts`** 鈥?Type mappings and conversion functions
 
 ```typescript
 import type { ModelCatalogItem } from '@/features/openclaw/apis/model';
@@ -279,7 +283,7 @@ export function getSendMessageShortcutLabel(): string {
 }
 ```
 
-- [ ] **1.7 Create `adapter/ConversationTopBarPortal.tsx`** — Empty portal component stub
+- [ ] **1.7 Create `adapter/ConversationTopBarPortal.tsx`** 鈥?Empty portal component stub
 
 ```typescript
 import React from 'react';
@@ -325,7 +329,7 @@ export function useActiveComposerOverride(): null {
 }
 ```
 
-- [ ] **1.12 Create `adapter/index.ts`** — Barrel exports
+- [ ] **1.12 Create `adapter/index.ts`** 鈥?Barrel exports
 
 ```typescript
 export * from './types';
@@ -361,7 +365,7 @@ cd d:\code\me\yuan-platform && npx tsc --noEmit --pretty 2>&1 | head -30
 
 ---
 
-### Task Group 2: Adapter数据适配层 (10 hooks)
+### Task Group 2: Adapter鏁版嵁閫傞厤灞?(10 hooks)
 
 **Depends on:** Task Group 1 (types.ts)
 **Files:** `adapter/useModels.ts`, `adapter/useProviders.ts`, `adapter/useKnowledgeBases.ts`, `adapter/useCache.ts`, `adapter/usePreference.ts`, `adapter/useTopicStreamStatus.ts`, `adapter/useTopicAwaitingApproval.ts`, `adapter/useTopicMutations.ts`, `adapter/useAssistant.ts`, `adapter/useCommandHandler.ts`
@@ -525,7 +529,7 @@ export function useCommandHandler(command: string, handler: () => void): void {
 
 ---
 
-### Task Group 3: Adapter工具函数 (2 files)
+### Task Group 3: Adapter宸ュ叿鍑芥暟 (2 files)
 
 **Depends on:** Task Group 1 (types.ts)
 **Files:** `adapter/modelUtils.ts`, `adapter/fileUtils.ts`
@@ -590,7 +594,7 @@ export function trimComposerDraftBoundaryBlankLines(text: string): string {
 
 ---
 
-### Task Group 4: Context创建 (2 files)
+### Task Group 4: Context鍒涘缓 (2 files)
 
 **Depends on:** Task Group 1-3
 **Files:** `ChatWriteContext.tsx`, `MessageEditingContext.tsx`
@@ -625,7 +629,7 @@ export function ChatWriteProvider({ children }: { children: React.ReactNode }) {
   }, [newSession]);
 
   const editMessage = useCallback(async (_messageId: string, _parts: any[]) => {
-    // Placeholder — will be wired to useChatStore message replacement
+    // Placeholder 鈥?will be wired to useChatStore message replacement
   }, []);
 
   const forkAndResend = useCallback(async (_messageId: string, parts: any[], options?: { reasoningEffort?: string; fastMode?: boolean }) => {
@@ -703,7 +707,7 @@ export function useMessageEditing(): MessageEditingContextValue {
 
 ---
 
-### Task Group 5: ChatComposer.tsx stub替换
+### Task Group 5: ChatComposer.tsx stub鏇挎崲
 
 **Depends on:** Task Group 4
 **Files:** `variants/ChatComposer.tsx`
@@ -748,7 +752,7 @@ import { MessageEditingProvider, useMessageEditing } from '../../MessageEditingC
 
 - [ ] **5.3 Delete the entire stub section** (originally L87-L415, lines will shift after deletion)
 
-Delete the block that starts with `// ── Local stub implementations ──` and ends before the component body.
+Delete the block that starts with `// 鈹€鈹€ Local stub implementations 鈹€鈹€` and ends before the component body.
 
 - [ ] **5.4 Verify:** Run `pnpm typecheck` on ChatComposer.tsx
 
@@ -758,7 +762,7 @@ cd d:\code\me\yuan-platform && npx tsc --noEmit --pretty 2>&1 | grep -E "ChatCom
 
 ---
 
-### Task Group 6: V2ChatContent接入
+### Task Group 6: V2ChatContent鎺ュ叆
 
 **Depends on:** Task Group 5
 **Files:** `V2ChatContent/index.tsx`
@@ -849,7 +853,7 @@ const handleDraftAssistantChange = useCallback((_assistantId: string) => {
 
 ---
 
-### Task Group 7: 旧Adapter清理
+### Task Group 7: 鏃dapter娓呯悊
 
 **Depends on:** Task Group 6
 **Files:** `ChatComposerAdapter.tsx`
@@ -876,11 +880,10 @@ pnpm typecheck && pnpm lint
 
 ---
 
-### Task Group 8: 业务接入逻辑检查
-
+### Task Group 8: 涓氬姟鎺ュ叆閫昏緫妫€鏌?
 **Depends on:** Task Group 7
 
-- [ ] **8.1 Adapter层接口契约检查**
+- [ ] **8.1 Adapter灞傛帴鍙ｅ绾︽鏌?*
 
 ```bash
 cd d:\code\me\yuan-platform
@@ -890,7 +893,7 @@ rg "export function useAssistant" src/renderer/src/components/ai/shared/Messages
 rg "export function useTopicStreamStatus" src/renderer/src/components/ai/shared/Messages/Inputbar/composer/adapter/useTopicStreamStatus.ts
 ```
 
-- [ ] **8.2 类型转换正确性检查**
+- [ ] **8.2 绫诲瀷杞崲姝ｇ‘鎬ф鏌?*
 
 ```bash
 cd d:\code\me\yuan-platform
@@ -900,7 +903,7 @@ rg "toKnowledgeBase" src/renderer/src/components/ai/shared/Messages/Inputbar/com
 rg "data\?\..*result \?\? \[\]" src/renderer/src/components/ai/shared/Messages/Inputbar/composer/adapter/useKnowledgeBases.ts
 ```
 
-- [ ] **8.3 ChatWriteContext绑定检查**
+- [ ] **8.3 ChatWriteContext缁戝畾妫€鏌?*
 
 ```bash
 cd d:\code\me\yuan-platform
@@ -908,25 +911,25 @@ rg "abortRun" src/renderer/src/components/ai/shared/Messages/Inputbar/composer/C
 rg "newSession" src/renderer/src/components/ai/shared/Messages/Inputbar/composer/ChatWriteContext.tsx
 ```
 
-- [ ] **8.4 MessageEditingContext通信检查**
+- [ ] **8.4 MessageEditingContext閫氫俊妫€鏌?*
 
 ```bash
 cd d:\code\me\yuan-platform
 rg "startEditing" src/renderer/src/components/ai/shared/Messages/Inputbar/composer/MessageEditingContext.tsx
 ```
 
-- [ ] **8.5 V2ChatContent回调签名匹配检查**
+- [ ] **8.5 V2ChatContent鍥炶皟绛惧悕鍖归厤妫€鏌?*
 
 ```bash
 cd d:\code\me\yuan-platform
 rg "handleSendDraft" src/renderer/src/components/ai/shared/V2ChatContent/index.tsx
 ```
 
-- [ ] **8.6 发送payload完整性检查**
+- [ ] **8.6 鍙戦€乸ayload瀹屾暣鎬ф鏌?*
 
 Verify the sendMessage payload includes all fields (attachments, webSearch, knowledgeBaseIds, reasoningEffort).
 
-- [ ] **8.7 回归检查**
+- [ ] **8.7 鍥炲綊妫€鏌?*
 
 ```bash
 cd d:\code\me\yuan-platform
@@ -940,7 +943,7 @@ Expected: AgentChatContent still references old Inputbar, ChatComposerAdapter ha
 
 ---
 
-### Task Group 9: 最终验证与提交
+### Task Group 9: 鏈€缁堥獙璇佷笌鎻愪氦
 
 **Depends on:** Task Group 8
 
@@ -966,12 +969,11 @@ cd d:\code\me\yuan-platform && git rev-parse HEAD
 
 ```
 Commit message:
-feat(chat-composer): 接通完整ChatComposer，替换ChatComposerAdapter
+feat(chat-composer): 鎺ラ€氬畬鏁碈hatComposer锛屾浛鎹hatComposerAdapter
 
-- 创建 adapter/ 目录，实现 26 个适配模块包装 yuan-platform hooks
-- 创建 ChatWriteContext + MessageEditingContext 两个 Context
-- 替换 ChatComposer.tsx 的 48 个本地 stub 为 adapter 导入
-- V2ChatContent 改用 ChatHomeComposer + ChatWriteProvider
-- 删除 ChatComposerAdapter.tsx（120 行最小壳）
-- 新增业务接入逻辑检查（7 项）
+- 鍒涘缓 adapter/ 鐩綍锛屽疄鐜?26 涓€傞厤妯″潡鍖呰 yuan-platform hooks
+- 鍒涘缓 ChatWriteContext + MessageEditingContext 涓や釜 Context
+- 鏇挎崲 ChatComposer.tsx 鐨?48 涓湰鍦?stub 涓?adapter 瀵煎叆
+- V2ChatContent 鏀圭敤 ChatHomeComposer + ChatWriteProvider
+- 鍒犻櫎 ChatComposerAdapter.tsx锛?20 琛屾渶灏忓３锛?- 鏂板涓氬姟鎺ュ叆閫昏緫妫€鏌ワ紙7 椤癸級
 ```
