@@ -9,7 +9,6 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { useTranslation } from 'react-i18next';
 import { Tooltip, message } from 'antd';
 import { Cable, Settings2, Terminal, ToolCase } from 'lucide-react';
 import { Storage } from '../../../../../../../utils/storage';
@@ -551,9 +550,6 @@ const ResourceEditDialogEventHost: React.FC = () => null;
 const buildAgentSessionTopicId = (sessionId: string): string =>
   `agent-session:${sessionId}`;
 
-// info 获取发送消息快捷键标签
-const getSendMessageShortcutLabel = (_shortcut: unknown): string => 'Enter';
-
 // info 推导模型推理强度
 const resolveReasoningEffortForModel = (
   model: Model,
@@ -604,14 +600,6 @@ const toFileUrl = (path: CanonicalFilePath): string => `file://${path}`;
 const parseUniqueModelId = (modelId: string): { modelId: string } => {
   const parts = modelId.split(':');
   return { modelId: parts[parts.length - 1] ?? modelId };
-};
-
-// info 获取快捷面板搜索别名
-const getQuickPanelSearchAliases = (
-  t: (key: string) => string,
-  key: string,
-): string[] => {
-  return [t(key)];
 };
 
 // info 获取 Sketch 图标
@@ -867,7 +855,6 @@ function AgentComposerContextUsage({
   model?: Model;
   sessionId: string;
 }) {
-  const { t } = useTranslation();
   const expectedModels = useMemo(
     () => getContextUsageModelCandidates(model),
     [model],
@@ -896,7 +883,7 @@ function AgentComposerContextUsage({
       }
     >
       <span
-        aria-label={`${t('agent.right_pane.info.context_usage')} ${percentage}%`}
+        aria-label={`上下文使用量 ${percentage}%`}
         aria-busy={isCompacting || undefined}
         onPointerEnter={() => {
           void ipcApi.request('ai.agent.session.refresh_context_usage', {
@@ -1206,9 +1193,6 @@ const AgentComposerInner = ({
   const [enableSpellCheck] = usePreference<boolean>('app.spell_check.enabled');
   const [fontSize] = usePreference<number>('chat.message.font_size');
   const [narrowMode] = usePreference<boolean>('chat.narrow_mode');
-  const [sendMessageShortcut] = usePreference<string>(
-    'chat.input.send_message_shortcut',
-  );
   const { available: topBarPortalAvailable, iconOnly: topBarPortalIconOnly } =
     useConversationTopBarPortalLayout();
   const {
@@ -1220,11 +1204,10 @@ const AgentComposerInner = ({
     setCustomizeOpen: setCustomizeToolbarOpen,
     customizePanelItem,
   } = useComposerToolbarPinnedTools('agent.input.toolbar.pinned_tools');
-  const { t } = useTranslation();
   const agentModelFilter = useAgentModelFilter(agent?.type);
   const isModelUnavailable = Boolean(agent) && !model && !modelPending;
   const missingModelMessage = isModelUnavailable
-    ? t('code.model_required')
+    ? '请选择模型'
     : undefined;
   const { setTimeoutTimer, clearTimeoutTimer } = useTimer();
   const pinnedLauncherIds = useMemo(
@@ -1507,7 +1490,7 @@ const AgentComposerInner = ({
   const skillManageFooterItem = useMemo<QuickPanelListItem>(
     () => ({
       id: 'agent-skills:manage',
-      label: t('plugins.manage_skills'),
+      label: '管理技能',
       icon: <Settings2 size={16} />,
       fixedToBottom: true,
       action: () =>
@@ -1517,16 +1500,16 @@ const AgentComposerInner = ({
           initialTab: 'tools.skills',
         }),
     }),
-    [agentId, t],
+    [agentId],
   );
 
   const skillItems = useMemo<QuickPanelListItem[]>(
     () =>
       createSkillQuickPanelItems(availableSkills, {
-        skillLabel: t('plugins.skills'),
+        skillLabel: '技能',
         onInsertSkill: insertSkillToken,
       }),
-    [availableSkills, insertSkillToken, t],
+    [availableSkills, insertSkillToken],
   );
   const skillPanelItems = useMemo(
     () => [...skillItems, skillManageFooterItem],
@@ -1534,7 +1517,7 @@ const AgentComposerInner = ({
   );
 
   const skillsLauncher = useMemo<ComposerToolLauncher>(() => {
-    const skillLabel = t('plugins.skills');
+    const skillLabel = '技能';
     return {
       id: AGENT_SKILLS_LAUNCHER_ID,
       kind: 'panel',
@@ -1562,7 +1545,7 @@ const AgentComposerInner = ({
         });
       },
     };
-  }, [refreshAvailableSkills, skillItems, skillPanelItems, t]);
+  }, [refreshAvailableSkills, skillItems, skillPanelItems]);
 
   useEffect(
     () =>
@@ -1699,7 +1682,7 @@ const AgentComposerInner = ({
   const rootPanelNewSessionItems = useMemo<QuickPanelListItem[]>(() => {
     if (!hasNewSessionAction) return [];
 
-    const label = t('agent.session.new');
+    const label = '新任务';
 
     return [
       {
@@ -1707,13 +1690,13 @@ const AgentComposerInner = ({
         label,
         icon: <SketchIcon size={16} />,
         filterText: label,
-        searchAliases: getQuickPanelSearchAliases(t, 'agent.session.new'),
+        searchAliases: ['新任务'],
         action: () => {
           handleCreateEmptySession();
         },
       },
     ];
-  }, [handleCreateEmptySession, hasNewSessionAction, t]);
+  }, [handleCreateEmptySession, hasNewSessionAction]);
 
   const toolsSession = sessionData;
   const handleReasoningEffortChange = useCallback(
@@ -1817,10 +1800,8 @@ const AgentComposerInner = ({
 
   const placeholderText = useMemo(
     () =>
-      t('agent.input.placeholder', {
-        key: getSendMessageShortcutLabel(sendMessageShortcut),
-      }),
-    [sendMessageShortcut, t],
+      '输入消息，按 Enter 发送，输入 / 搜索路径或命令，输入 @ 引用文件或会话',
+    [],
   );
 
   const buildQueuedPayload = useCallback(
@@ -1926,7 +1907,7 @@ const AgentComposerInner = ({
     markSeen: markSessionSeen,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     onDrain: sendQueuedPayload as any,
-    onDrainFailed: () => toast.error(t('chat.input.send_failed')),
+    onDrainFailed: () => toast.error('消息发送失败'),
   });
 
   const restoreFollowupDraft = useCallback(
@@ -1969,7 +1950,7 @@ const AgentComposerInner = ({
     async (draft: ComposerSerializedDraft) => {
       if (sendDisabled) return;
       if (!model) {
-        toast.error(t('code.model_required'));
+        toast.error('请选择模型');
         return;
       }
       if (workspaceWarning) {
@@ -2004,7 +1985,7 @@ const AgentComposerInner = ({
           text: previousText,
           tokens: previousDraftTokens,
         });
-        toast.error(t('chat.input.send_failed'));
+        toast.error('消息发送失败');
       }
     },
     [
@@ -2022,7 +2003,6 @@ const AgentComposerInner = ({
       setFiles,
       setText,
       selectedSkills,
-      t,
       workspaceWarning,
     ],
   );
@@ -2043,9 +2023,9 @@ const AgentComposerInner = ({
   });
 
   const toolbarCustomTools = useMemo<ComposerToolbarCustomTool[]>(() => {
-    const newSessionLabel = t('agent.session.new');
-    const skillLabel = t('plugins.skills');
-    const slashCommandsLabel = t('chat.input.slash_commands.title');
+    const newSessionLabel = '新任务';
+    const skillLabel = '技能';
+    const slashCommandsLabel = '斜杠命令';
     return [
       ...(hasNewSessionAction
         ? [
@@ -2090,7 +2070,7 @@ const AgentComposerInner = ({
         },
       },
     ];
-  }, [handleCreateEmptySession, hasNewSessionAction, t]);
+  }, [handleCreateEmptySession, hasNewSessionAction]);
 
   const renderQuickPanelShortcuts = useCallback(
     ({
@@ -2133,9 +2113,9 @@ const AgentComposerInner = ({
     workspace,
     workspaceId,
     workspaceWarning: workspaceWarning ?? undefined,
-    selectAgentLabel: t('chat.alerts.select_agent'),
-    selectModelLabel: t('button.select_model'),
-    selectWorkspaceLabel: t('agent.session.workspace_selector.placeholder'),
+    selectAgentLabel: '请选择智能体',
+    selectModelLabel: '选择模型',
+    selectWorkspaceLabel: '选择工作目录',
     agentChanging,
     agentTriggerMode: canChangeAgent ? 'selector' : 'edit',
     shouldAutoSelectCreatedAgent: true,
@@ -2203,7 +2183,7 @@ const AgentComposerInner = ({
           }
           sendBlockedReason={
             sendDisabled || hasPendingReference
-              ? t('common.loading')
+              ? '加载中...'
               : missingModelMessage
           }
           isLoading={isStreaming}
@@ -2224,7 +2204,7 @@ const AgentComposerInner = ({
                     // eslint-disable-next-line @typescript-eslint/no-explicit-any
                     const sent = await sendQueuedPayload(item.payload as any);
                     if (sent) removeFollowup(id);
-                    else toast.error(t('chat.input.send_failed'));
+                    else toast.error('消息发送失败');
                   }}
                   onEdit={(id) => {
                     const item = queuedFollowups.find(
@@ -2435,15 +2415,11 @@ const MissingAgentHomeComposerInner = ({
   const toolLaunchersVersion = useComposerToolLauncherVersion();
   const [enableSpellCheck] = usePreference<boolean>('app.spell_check.enabled');
   const [fontSize] = usePreference<number>('chat.message.font_size');
-  const [sendMessageShortcut] = usePreference<string>(
-    'chat.input.send_message_shortcut',
-  );
   const [narrowMode] = usePreference<boolean>('chat.narrow_mode');
   const { available: topBarPortalAvailable, iconOnly: topBarPortalIconOnly } =
     useConversationTopBarPortalLayout();
-  const { t } = useTranslation();
   const [text, setText] = useState('');
-  const selectAgentMessage = t('chat.alerts.select_agent');
+  const selectAgentMessage = '请选择智能体';
   const handleSurfaceActionsChange = useCallback(
     (actions: ComposerSurfaceActions) => {
       Object.assign(actionsRef.current, actions);
@@ -2466,15 +2442,13 @@ const MissingAgentHomeComposerInner = ({
   const handleBlockedSend = useCallback(() => {
     toast.error(selectAgentMessage);
   }, [selectAgentMessage]);
-  const placeholderText = t('agent.input.placeholder', {
-    key: getSendMessageShortcutLabel(sendMessageShortcut),
-  });
+  const placeholderText = '输入消息，按 Enter 发送，输入 / 搜索路径或命令，输入 @ 引用文件或会话';
   const controlSlots = renderAgentToolbarControls({
     agent: undefined,
     selectAgentLabel: selectAgentMessage,
     model: undefined,
-    selectModelLabel: t('button.select_model'),
-    selectWorkspaceLabel: t('agent.session.workspace_selector.placeholder'),
+    selectModelLabel: '选择模型',
+    selectWorkspaceLabel: '选择工作目录',
     workspace: undefined,
     workspaceId: null,
     agentChanging,

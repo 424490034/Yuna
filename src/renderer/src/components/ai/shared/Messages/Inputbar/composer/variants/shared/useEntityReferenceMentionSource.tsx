@@ -4,7 +4,6 @@
 
 import { MessageOutlined, AimOutlined } from '@ant-design/icons';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 
 // info Composer 建议项接口
 // info TODO: 从 ../../quickPanel 导入真实的 ComposerSuggestionItem 类型
@@ -75,19 +74,18 @@ export function useEntityReferenceMentionItems({
   entityType,
   excludeId,
 }: EntityReferenceMentionOptions): EntityReferenceMentionItems {
-  const { t } = useTranslation();
-  const stateRef = useRef({ entityType, excludeId, t });
-  stateRef.current = { entityType, excludeId, t };
+  const stateRef = useRef({ entityType, excludeId });
+  stateRef.current = { entityType, excludeId };
   const [pendingCount, setPendingCount] = useState(0);
 
   const getItems = useCallback(
     async ({ query, editor: _editor }: { query: string; editor: unknown }): Promise<ComposerSuggestionItem[]> => {
-      const { entityType, excludeId, t } = stateRef.current;
+      const { entityType, excludeId } = stateRef.current;
       const icon =
         entityType === 'topic'
           ? React.createElement(MessageOutlined)
           : React.createElement(AimOutlined);
-      const untitledLabel = entityType === 'topic' ? t('chat.conversation.new') : t('agent.session.new');
+      const untitledLabel = entityType === 'topic' ? '新对话' : '新任务';
 
       const hits = await fetchReferenceHits(entityType, query.trim());
 
@@ -145,7 +143,6 @@ export interface ComposerSuggestionSource {
 // info Chat Composer 的独立 @ 建议源（Topic 引用）
 export function useEntityReferenceMentionSource(options: EntityReferenceMentionOptions): EntityReferenceMentionSource {
   const { entityType } = options;
-  const { t } = useTranslation();
   const { getItems, hasPendingReference } = useEntityReferenceMentionItems(options);
 
   // info 带空状态行的建议源
@@ -156,8 +153,8 @@ export function useEntityReferenceMentionSource(options: EntityReferenceMentionO
       return [
         {
           id: 'entity-reference:no-results',
-          label: t(`chat.input.reference_panel.${entityType}.no_results.label`),
-          description: t(`chat.input.reference_panel.${entityType}.no_results.description`),
+          label: entityType === 'topic' ? '无匹配话题' : '无匹配会话',
+          description: entityType === 'topic' ? '没有名称匹配的话题' : '没有名称匹配的会话',
           icon:
             entityType === 'topic'
               ? React.createElement(MessageOutlined)
@@ -167,7 +164,7 @@ export function useEntityReferenceMentionSource(options: EntityReferenceMentionO
         },
       ];
     },
-    [entityType, getItems, t],
+    [entityType, getItems],
   );
 
   const sources = useMemo(
@@ -175,12 +172,12 @@ export function useEntityReferenceMentionSource(options: EntityReferenceMentionO
       {
         pluginKey: 'entity-reference-mention-suggestion',
         char: '@',
-        title: t(`chat.input.reference_panel.${entityType}.title`),
+        title: entityType === 'topic' ? '话题' : '会话',
         allowedPrefixes: [' ', '\n'],
         items: getItemsWithEmptyState,
       },
     ],
-    [entityType, getItemsWithEmptyState, t],
+    [entityType, getItemsWithEmptyState],
   );
 
   return { sources, hasPendingReference };

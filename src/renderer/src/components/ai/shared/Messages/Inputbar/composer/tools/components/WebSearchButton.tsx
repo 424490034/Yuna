@@ -3,7 +3,6 @@
 
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { GlobalOutlined } from '@ant-design/icons';
-import { useTranslation } from 'react-i18next';
 import { WEB_SEARCH_TOOLBAR_MANIFEST } from '../../toolRuntime/toolbarManifests';
 import type { ToolLauncherApi } from '../../toolRuntime/types';
 
@@ -13,17 +12,16 @@ interface WebSearchButtonProps {
   assistantId: string;
   // info 启动器 API
   launcher: ToolLauncherApi;
+  // info 网络搜索启用状态
+  webSearchEnabled: boolean;
+  // info 设置网络搜索启用状态
+  setWebSearchEnabled: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
 // info 网络搜索工具运行时组件（Headless）
 // info 渲染 null，仅通过 useEffect 注册启动器
 export const WebSearchToolRuntime: React.FC<WebSearchButtonProps> = (props) => {
-  const { assistantId: _assistantId, launcher } = props;
-  const { t } = useTranslation();
-
-  // info TODO: 从助手状态中获取 enableWebSearch
-  // info 当前使用本地状态，后续与 useAssistant hook 集成
-  const enableWebSearch = false;
+  const { assistantId: _assistantId, launcher, webSearchEnabled, setWebSearchEnabled } = props;
 
   // info TODO: 检查模型是否支持网络搜索
   // info 当前默认为支持，后续通过 canModelUseAssistantWebSearch 判断
@@ -42,26 +40,20 @@ export const WebSearchToolRuntime: React.FC<WebSearchButtonProps> = (props) => {
 
   // info 禁用原因
   const disabledReason = useMemo(() => {
-    if (!enableWebSearch && hasSearchBackend) {
+    if (!webSearchEnabled && hasSearchBackend) {
       if (!canUseWebSearch) {
-        return t('chat.input.web_search.builtin.disabled_content');
+        return '当前模型不支持网络搜索功能';
       }
       return undefined;
     }
     return undefined;
-  }, [canUseWebSearch, enableWebSearch, hasSearchBackend, t]);
+  }, [canUseWebSearch, webSearchEnabled, hasSearchBackend]);
 
   // info 切换网络搜索
   const handleToggle = useCallback(() => {
-    // info TODO: 更新助手 enableWebSearch 设置
-    // info 当前为占位实现，后续与 useAssistant 的 updateAssistant 集成
-    // info 切换逻辑：
-    // info 1. 如果已启用 → 关闭
-    // info 2. 如果未启用且有搜索后端 → 启用
-    // info 3. 如果未启用且无搜索后端 → 提示用户配置搜索引擎
     if (disabledReason) return;
-    // info TODO: 实际切换逻辑
-  }, [disabledReason]);
+    setWebSearchEnabled((prev) => !prev);
+  }, [disabledReason, setWebSearchEnabled]);
 
   // info 注册启动器
   useEffect(() => {
@@ -69,10 +61,10 @@ export const WebSearchToolRuntime: React.FC<WebSearchButtonProps> = (props) => {
       {
         ...WEB_SEARCH_TOOLBAR_MANIFEST.toolbar,
         sources: ['popover'] as const,
-        label: t('chat.input.web_search.label'),
+        label: '网络搜索',
         description: '',
         icon: <GlobalOutlined />,
-        active: enableWebSearch,
+        active: webSearchEnabled,
         disabled: isDisabled,
         disabledReason,
         action: ({ inputAdapter }) => {
@@ -86,7 +78,7 @@ export const WebSearchToolRuntime: React.FC<WebSearchButtonProps> = (props) => {
     return () => {
       disposeLauncher();
     };
-  }, [disabledReason, enableWebSearch, handleToggle, isDisabled, launcher, t]);
+  }, [disabledReason, webSearchEnabled, handleToggle, isDisabled, launcher]);
 
   return null;
 };

@@ -2,24 +2,10 @@
 // info 管理文件上传附件，支持文件 Token 编辑器与状态同步
 
 import { ATTACHMENT_TOOLBAR_MANIFEST } from '../../toolRuntime/toolbarManifests';
-import { defineTool, type ToolRenderContext } from '../../toolRuntime/types';
+import { defineTool } from '../../toolRuntime/types';
 import { composerFileTokenId, getComposerTokenIds } from '../../variants/shared/composerTokens';
-
-// info 附件工具运行时上下文类型
-type AttachmentToolContext = ToolRenderContext<
-  readonly ['files', 'couldAddImageFile', 'extensions'],
-  readonly ['setFiles']
->;
-
-// info 附件工具运行时组件
-// info TODO: 接入真实的 AttachmentButton 组件（../../components/AttachmentButton）
-const AttachmentToolRuntime = ({ context: _context }: { context: AttachmentToolContext }) => {
-
-  // info TODO: 实现 launcher 注册逻辑，展示附件上传按钮
-  // info 当前为占位实现，后续需连接到文件选择器 UI
-
-  return null;
-};
+import { AttachmentToolRuntime } from '../components/AttachmentButton';
+import type { ComposerAttachment } from '../../toolRuntime/ComposerToolRuntimeProvider';
 
 // info 附件工具定义
 const attachmentTool = defineTool({
@@ -35,7 +21,15 @@ const attachmentTool = defineTool({
 
   composer: {
     runtime: ({ context }) => {
-      return <AttachmentToolRuntime context={context} />;
+      return (
+        <AttachmentToolRuntime
+          launcher={context.launcher}
+          couldAddImageFile={context.state.couldAddImageFile}
+          extensions={context.state.extensions}
+          files={context.state.files as ComposerAttachment[]}
+          setFiles={context.actions.setFiles as React.Dispatch<React.SetStateAction<ComposerAttachment[]>>}
+        />
+      );
     },
     // info 编辑器→状态：仅保留仍在 Token 中存在的文件，单次遍历完成去重
     tokens: {

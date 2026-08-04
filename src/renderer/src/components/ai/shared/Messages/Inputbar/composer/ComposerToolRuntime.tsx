@@ -1,8 +1,14 @@
 // info Composer 工具运行时宿主组件
 // info 提供工具运行时 Provider、Token 调和、启动器控制器等核心能力
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
-import { useTranslation } from 'react-i18next';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+} from 'react';
 import { PlusOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 
@@ -29,7 +35,10 @@ import type {
   ToolStateKey,
   ToolStateMap,
 } from './toolRuntime/types';
-import type { ComposerToolLauncher, ComposerToolLauncherActionOptions } from './toolLauncher';
+import type {
+  ComposerToolLauncher,
+  ComposerToolLauncherActionOptions,
+} from './toolLauncher';
 import type { ComposerSerializedToken } from './types';
 import { useQuickPanel } from './quickPanel/useQuickPanel';
 import type { QuickPanelInputAdapter } from './quickPanel/types';
@@ -82,7 +91,10 @@ interface ComposerToolRuntimeBootstrapProps {
 }
 
 // info 通用工具定义类型
-type AnyToolDefinition = ToolDefinition<readonly ToolStateKey[], readonly ToolActionKey[]>;
+type AnyToolDefinition = ToolDefinition<
+  readonly ToolStateKey[],
+  readonly ToolActionKey[]
+>;
 
 // info 通用工具渲染上下文类型
 type AnyToolRenderContext = ToolRenderContext<
@@ -107,12 +119,9 @@ const useProvider = (_providerId: string | undefined) => {
 };
 
 // info 工具运行时宿主组件
-export const ComposerToolRuntimeHost: React.FC<ComposerToolRuntimeBootstrapProps> = ({
-  scope,
-  model,
-  session,
-}) => {
-  const { t } = useTranslation();
+export const ComposerToolRuntimeHost: React.FC<
+  ComposerToolRuntimeBootstrapProps
+> = ({ scope, model, session }) => {
   const toolState = useComposerToolProviderState();
   const {
     addNewTopic,
@@ -120,6 +129,7 @@ export const ComposerToolRuntimeHost: React.FC<ComposerToolRuntimeBootstrapProps
     setFiles,
     setMentionedModels,
     setSelectedKnowledgeBases,
+    setWebSearchEnabled,
     toolsRegistry,
   } = useComposerToolProviderDispatch();
   const launcherApiCacheRef = useRef<
@@ -135,8 +145,16 @@ export const ComposerToolRuntimeHost: React.FC<ComposerToolRuntimeBootstrapProps
       setFiles,
       setMentionedModels,
       setSelectedKnowledgeBases,
+      setWebSearchEnabled,
     }),
-    [addNewTopic, onTextChange, setFiles, setMentionedModels, setSelectedKnowledgeBases],
+    [
+      addNewTopic,
+      onTextChange,
+      setFiles,
+      setMentionedModels,
+      setSelectedKnowledgeBases,
+      setWebSearchEnabled,
+    ],
   );
 
   // info 获取当前作用域可见的工具
@@ -169,7 +187,9 @@ export const ComposerToolRuntimeHost: React.FC<ComposerToolRuntimeBootstrapProps
       const state = (deps?.state || ([] as unknown as S)).reduce(
         (acc, key) => {
           // info 泛型类型推断受限，使用 Record 断言确保运行时正确
-          (acc as Record<string, unknown>)[key as string] = (toolState as unknown as Record<string, unknown>)[key as string];
+          (acc as Record<string, unknown>)[key as string] = (
+            toolState as unknown as Record<string, unknown>
+          )[key as string];
           return acc;
         },
         {} as Pick<ToolStateMap, S[number]>,
@@ -177,7 +197,9 @@ export const ComposerToolRuntimeHost: React.FC<ComposerToolRuntimeBootstrapProps
 
       const runtimeActions = (deps?.actions || ([] as unknown as A)).reduce(
         (acc, key) => {
-          const actionValue = (toolActions as Record<string, unknown>)[key as string];
+          const actionValue = (toolActions as Record<string, unknown>)[
+            key as string
+          ];
           if (actionValue) {
             (acc as Record<string, unknown>)[key as string] = actionValue;
           }
@@ -193,10 +215,10 @@ export const ComposerToolRuntimeHost: React.FC<ComposerToolRuntimeBootstrapProps
         state,
         actions: runtimeActions,
         launcher: getLauncherApiForTool(tool.key),
-        t,
+        t: (key: string) => key,
       } as ToolRenderContext<S, A>;
     },
-    [getLauncherApiForTool, model, scope, session, t, toolActions, toolState],
+    [getLauncherApiForTool, model, scope, session, toolActions, toolState],
   );
 
   // info 工具运行时条目
@@ -259,7 +281,7 @@ interface ReconcileContextInputs {
   scope: ComposerToolScope;
   model?: { id: string; providerId: string; name: string };
   session?: ToolContext['session'];
-  t: ReturnType<typeof useTranslation>['t'];
+  t: (key: string) => string;
 }
 
 // info 构建调和上下文（不含启动器 API）
@@ -269,10 +291,15 @@ const buildReconcileContext = (
 ): AnyToolRenderContext => {
   const deps = tool.dependencies;
   const state: Record<string, unknown> = {};
-  for (const key of deps?.state ?? []) (state as Record<string, unknown>)[key as string] = (inputs.toolState as unknown as Record<string, unknown>)[key as string];
+  for (const key of deps?.state ?? [])
+    (state as Record<string, unknown>)[key as string] = (
+      inputs.toolState as unknown as Record<string, unknown>
+    )[key as string];
   const actions: Record<string, unknown> = {};
   for (const key of deps?.actions ?? []) {
-    const value = (inputs.dispatch as unknown as Record<string, unknown>)[key as string];
+    const value = (inputs.dispatch as unknown as Record<string, unknown>)[
+      key as string
+    ];
     if (value) actions[key as string] = value;
   }
 
@@ -300,16 +327,20 @@ interface ComposerTokenReconcileInputs {
 export function useComposerTokenReconcile(
   inputs: ComposerTokenReconcileInputs,
 ): (draftTokens: readonly ComposerSerializedToken[]) => void {
-  const { t } = useTranslation();
   const toolState = useComposerToolProviderState();
   const dispatch = useComposerToolProviderDispatch();
   const latestRef = useRef<ReconcileContextInputs>({
     toolState,
     dispatch,
-    t,
+    t: (key: string) => key,
     ...inputs,
   });
-  latestRef.current = { toolState, dispatch, t, ...inputs };
+  latestRef.current = {
+    toolState,
+    dispatch,
+    t: (key: string) => key,
+    ...inputs,
+  };
 
   return useCallback((draftTokens: readonly ComposerSerializedToken[]) => {
     const current = latestRef.current;
@@ -341,8 +372,7 @@ const getSortedLaunchers = (
       source === 'root-panel'
         ? (launcher.submenu ?? []).filter(
             (item) =>
-              !item.hidden &&
-              (!item.sources || item.sources.includes(source)),
+              !item.hidden && (!item.sources || item.sources.includes(source)),
           )
         : [];
 
@@ -403,7 +433,10 @@ export function useComposerToolLauncherActions() {
   );
 
   const dispatchLauncher = useCallback(
-    (launcher: ComposerToolLauncher, options: ComposerToolLauncherActionOptions) => {
+    (
+      launcher: ComposerToolLauncher,
+      options: ComposerToolLauncherActionOptions,
+    ) => {
       launcher.action?.(options);
     },
     [],
@@ -442,7 +475,8 @@ export function useComposerPinnedTools(): readonly string[] {
 export const ComposerActiveToolControls: React.FC<ComposerToolMenuProps> = ({
   inputAdapter,
 }) => {
-  const { getLaunchers, dispatchLauncher } = useComposerToolLauncherController();
+  const { getLaunchers, dispatchLauncher } =
+    useComposerToolLauncherController();
   const pinnedIds = useComposerPinnedTools();
   const activeLaunchers = useMemo(
     () =>
@@ -466,7 +500,9 @@ export const ComposerActiveToolControls: React.FC<ComposerToolMenuProps> = ({
           key={launcher.id}
           type="button"
           disabled={launcher.disabled}
-          aria-label={typeof launcher.label === 'string' ? launcher.label : undefined}
+          aria-label={
+            typeof launcher.label === 'string' ? launcher.label : undefined
+          }
           onClick={() =>
             dispatchLauncher(launcher, { source: 'popover', inputAdapter })
           }
@@ -485,13 +521,12 @@ export const ComposerActiveToolControls: React.FC<ComposerToolMenuProps> = ({
 export const ComposerToolMenu: React.FC<ComposerToolMenuProps> = ({
   unifiedPanelControl,
 }) => {
-  const { t } = useTranslation();
   if (!unifiedPanelControl?.available) return null;
 
   return (
     <MenuButton
       type="button"
-      aria-label={t('settings.quickPanel.title')}
+      aria-label={'输入快捷面板'}
       onClick={() => unifiedPanelControl.open()}
     >
       <PlusOutlined style={{ fontSize: 18 }} />
@@ -523,7 +558,9 @@ const ActiveControlChip = styled.button`
   color: rgba(0, 0, 0, 0.45);
   border: none;
   cursor: pointer;
-  transition: background-color 0.2s, color 0.2s;
+  transition:
+    background-color 0.2s,
+    color 0.2s;
 
   &:hover {
     background-color: rgba(0, 0, 0, 0.08);
@@ -568,7 +605,9 @@ const MenuButton = styled.button`
   background: transparent;
   color: rgba(0, 0, 0, 0.45);
   cursor: pointer;
-  transition: background-color 0.2s, color 0.2s;
+  transition:
+    background-color 0.2s,
+    color 0.2s;
 
   &:hover {
     background-color: rgba(0, 0, 0, 0.04);

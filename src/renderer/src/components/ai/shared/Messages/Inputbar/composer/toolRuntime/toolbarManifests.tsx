@@ -2,7 +2,6 @@
 // info 定义各工具栏按钮的静态元数据（图标、排序、标签、可见作用域）
 
 import React from 'react';
-import type { TFunction } from 'i18next';
 import {
   PaperClipOutlined,
   PictureOutlined,
@@ -18,8 +17,8 @@ import type { ToolComposerToolbarContribution } from './types';
 interface ComposerToolbarManifestDef {
   // info 工具栏贡献
   toolbar: ToolComposerToolbarContribution;
-  // info 标签获取函数
-  label: (t: TFunction) => string;
+  // info 标签
+  label: string;
   // info 可见作用域
   visibleInScopes: ComposerToolScope[];
 }
@@ -41,7 +40,7 @@ export const ATTACHMENT_TOOLBAR_MANIFEST: ComposerToolbarManifestDef = {
     order: 10,
     icon: React.createElement(PaperClipOutlined),
   },
-  label: (t) => t('chat.input.upload.attachment'),
+  label: '上传附件',
   visibleInScopes: ['chat', 'agent', 'quick-assistant', 'painting'],
 };
 
@@ -53,7 +52,7 @@ export const GENERATE_IMAGE_TOOLBAR_MANIFEST: ComposerToolbarManifestDef = {
     order: 20,
     icon: React.createElement(PictureOutlined),
   },
-  label: (t) => t('chat.input.generate_image'),
+  label: '生成图片',
   visibleInScopes: ['chat'],
 };
 
@@ -65,7 +64,7 @@ export const WEB_SEARCH_TOOLBAR_MANIFEST: ComposerToolbarManifestDef = {
     order: 30,
     icon: React.createElement(GlobalOutlined),
   },
-  label: (t) => t('chat.input.web_search.label'),
+  label: '网络搜索',
   visibleInScopes: ['chat'],
 };
 
@@ -77,7 +76,7 @@ export const KNOWLEDGE_BASE_TOOLBAR_MANIFEST: ComposerToolbarManifestDef = {
     order: 40,
     icon: React.createElement(FileSearchOutlined),
   },
-  label: (t) => t('chat.input.knowledge_base'),
+  label: '知识库',
   visibleInScopes: ['chat', 'agent'],
 };
 
@@ -89,7 +88,7 @@ export const QUICK_PHRASES_TOOLBAR_MANIFEST: ComposerToolbarManifestDef = {
     order: 70,
     icon: React.createElement(ThunderboltOutlined),
   },
-  label: (t) => t('settings.prompts.title'),
+  label: '提示词',
   visibleInScopes: ['chat', 'agent', 'quick-assistant', 'painting'],
 };
 
@@ -101,7 +100,7 @@ export const PERMISSION_MODE_TOOLBAR_MANIFEST: ComposerToolbarManifestDef = {
     order: 80,
     icon: React.createElement(AimOutlined),
   },
-  label: (t) => t('agent.settings.permissionMode.title', 'Permission Mode'),
+  label: '权限模式',
   visibleInScopes: ['agent'],
 };
 
@@ -118,11 +117,11 @@ const COMPOSER_TOOLBAR_MANIFESTS: ComposerToolbarManifestDef[] = [
 // info 获取指定作用域的工具栏清单（仅按作用域过滤，不评估模型依赖条件）
 export const getComposerToolbarManifestsForScope = (
   scope: ComposerToolScope,
-  t: TFunction,
+  _t?: (key: string) => string,
 ): ComposerToolbarManifest[] =>
   COMPOSER_TOOLBAR_MANIFESTS.filter((manifest) => manifest.visibleInScopes.includes(scope))
     .map((manifest) => ({
       ...manifest.toolbar,
-      label: manifest.label(t),
+      label: manifest.label,
     }))
     .sort((left, right) => left.order - right.order);

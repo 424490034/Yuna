@@ -2,7 +2,6 @@
 // info 参考 AttachmentButton 适配
 
 import React, { useCallback, useEffect, useRef } from 'react';
-import { useTranslation } from 'react-i18next';
 import { ATTACHMENT_TOOLBAR_MANIFEST } from '../../toolRuntime/toolbarManifests';
 import type { ToolLauncherApi } from '../../toolRuntime/types';
 import type { ComposerAttachment } from '../../toolRuntime/ComposerToolRuntimeProvider';
@@ -27,7 +26,6 @@ interface AttachmentButtonProps {
 // info 渲染 null，仅通过 useEffect 注册启动器
 export const AttachmentToolRuntime: React.FC<AttachmentButtonProps> = (props) => {
   const { launcher, couldAddImageFile, extensions, files, setFiles, disabled } = props;
-  const { t } = useTranslation();
   // info 文件选择输入框引用
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -98,10 +96,10 @@ export const AttachmentToolRuntime: React.FC<AttachmentButtonProps> = (props) =>
       {
         ...ATTACHMENT_TOOLBAR_MANIFEST.toolbar,
         sources: ['popover'] as const,
-        label: t('chat.input.upload.attachment'),
+        label: '上传附件',
         description: '',
-        tooltip: isDocumentOnly ? t('chat.input.upload.image_not_supported') : undefined,
-        suffix: isDocumentOnly ? t('chat.input.upload.document_only') : undefined,
+        tooltip: isDocumentOnly ? '当前模型不支持图片上传，仅可上传文档' : undefined,
+        suffix: isDocumentOnly ? '仅文档' : undefined,
         active: hasFiles,
         disabled,
         action: ({ inputAdapter }) => {
@@ -115,7 +113,7 @@ export const AttachmentToolRuntime: React.FC<AttachmentButtonProps> = (props) =>
     return () => {
       disposeLauncher();
     };
-  }, [couldAddImageFile, disabled, hasFiles, isDocumentOnly, launcher, openFileSelectDialog, t]);
+  }, [couldAddImageFile, disabled, hasFiles, isDocumentOnly, launcher, openFileSelectDialog]);
 
   return null;
 };

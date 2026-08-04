@@ -1,15 +1,20 @@
 // info Composer 工具栏快捷方式组件
 // info 用户可自定义的持久化工具快捷方式栏，供 Composer 变体共享
-// info 参考 ComposerToolbarShortcuts.tsx 设计
 
 import { Button, Popover, Switch, Tooltip } from 'antd';
 import type React from 'react';
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import {
   MenuOutlined,
   UndoOutlined,
 } from '@ant-design/icons';
+
+import {
+  useComposerToolLauncherController,
+  useComposerToolLauncherVersion,
+} from '../../ComposerToolRuntime';
+import { getComposerToolbarManifestsForScope } from '../../toolRuntime/toolbarManifests';
+import type { QuickPanelInputAdapter } from '../../quickPanel/types';
 
 // info ComposerToolbarShortcuts 属性
 export interface ComposerToolbarShortcutsProps {
@@ -71,37 +76,10 @@ interface CustomizeOrderState {
   pendingPinnedIds: readonly string[] | null;
 }
 
-// info 输入适配器
-interface QuickPanelInputAdapter {
-  focus: () => void;
-}
-
 // info 统一面板控制
 interface ComposerUnifiedPanelControl {
   available: boolean;
   open: (options: { launcherId: string; searchText?: string }) => void;
-}
-
-// info Launcher 接口
-interface ComposerToolLauncher {
-  id: string;
-  kind: string;
-  label: React.ReactNode | string;
-  icon: React.ReactNode;
-  active?: boolean;
-  disabled?: boolean;
-  disabledReason?: React.ReactNode | string;
-  tooltip?: React.ReactNode | string;
-  sources: readonly string[];
-}
-
-// info 工具栏清单接口
-interface ComposerToolbarManifest {
-  id: string;
-  kind: string;
-  label: string;
-  icon: React.ReactNode;
-  order: number;
 }
 
 // info 检查两个数组是否顺序相同
@@ -129,28 +107,6 @@ const reconcileCustomizeOrder = (
   return nextOrder;
 };
 
-// info 获取指定作用域的工具栏清单
-// info TODO: 从 toolRuntime/toolbarManifests 导入真实的 getComposerToolbarManifestsForScope
-const getComposerToolbarManifestsForScope = (
-  _scope: 'chat' | 'agent',
-  _t: (key: string) => string,
-): ComposerToolbarManifest[] => {
-  // info TODO: 接入真实的工具栏清单
-  return [];
-};
-
-// info 获取 Launcher 列表
-// info TODO: 从 ComposerToolRuntime 导入真实的 useComposerToolLauncherController
-const getLaunchersMock = (_source: string): ComposerToolLauncher[] => {
-  return [];
-};
-
-// info 分发 Launcher
-// info TODO: 从 ComposerToolRuntime 导入真实的 dispatchLauncher
-const dispatchLauncherMock = (_launcher: ComposerToolLauncher, _options: Record<string, unknown>): void => {
-  // info TODO: 实现真实的 Launcher 分发
-};
-
 // info 用户可自定义的持久化工具快捷方式栏
 export const ComposerToolbarShortcuts: React.FC<ComposerToolbarShortcutsProps> = ({
   scope,
@@ -165,16 +121,19 @@ export const ComposerToolbarShortcuts: React.FC<ComposerToolbarShortcutsProps> =
   inputAdapter,
   unifiedPanelControl,
 }) => {
-  const { t } = useTranslation();
+  const { getLaunchers, dispatchLauncher } = useComposerToolLauncherController();
+  const toolLaunchersVersion = useComposerToolLauncherVersion();
   const panelUnavailable = !unifiedPanelControl?.available;
-  const toolbarManifests = useMemo(() => getComposerToolbarManifestsForScope(scope, t), [scope, t]);
+  const toolbarManifests = useMemo(() => getComposerToolbarManifestsForScope(scope), [scope]);
   const toolbarManifestById = useMemo(
     () => new Map(toolbarManifests.map((manifest) => [manifest.id, manifest])),
     [toolbarManifests],
   );
 
-  // info TODO: 接入真实的 Launcher 控制器
-  const toolbarLaunchers = useMemo<ComposerToolLauncher[]>(() => getLaunchersMock('popover'), []);
+  const toolbarLaunchers = useMemo(() => {
+    void toolLaunchersVersion;
+    return getLaunchers('popover');
+  }, [getLaunchers, toolLaunchersVersion]);
 
   // info 保持最后解析的图标（避免 Launcher 切换时闪烁）
   const lastResolvedIconById = useRef<Map<string, React.ReactNode>>(new Map());
@@ -226,7 +185,7 @@ export const ComposerToolbarShortcuts: React.FC<ComposerToolbarShortcutsProps> =
                 launcherId: launcher.id,
                 searchText: typeof label === 'string' ? label : undefined,
               })
-          : () => dispatchLauncherMock(launcher, { source: 'popover', inputAdapter }),
+          : () => dispatchLauncher(launcher, { source: 'popover', inputAdapter }),
       };
     });
 
@@ -256,6 +215,7 @@ export const ComposerToolbarShortcuts: React.FC<ComposerToolbarShortcutsProps> =
     return candidateOrder.map((id) => candidateById.get(id)!);
   }, [
     customTools,
+    dispatchLauncher,
     inputAdapter,
     panelUnavailable,
     toolbarLaunchers,
@@ -324,7 +284,7 @@ export const ComposerToolbarShortcuts: React.FC<ComposerToolbarShortcutsProps> =
     [customizeRows],
   );
 
-  const customizeLabel = t('chat.input.toolbar.customize');
+  const customizeLabel = '自定义工具栏';
   const customizeTitleId = useId();
 
   // info 请求更新固定工具 ID 列表
@@ -407,7 +367,7 @@ export const ComposerToolbarShortcuts: React.FC<ComposerToolbarShortcutsProps> =
             onClick={resetPinnedIds}
             icon={<UndoOutlined className="text-xs" />}
           >
-            {t('chat.input.toolbar.restore_default')}
+            {'恢复默认'}
           </Button>
         </div>
       </div>
@@ -418,7 +378,6 @@ export const ComposerToolbarShortcuts: React.FC<ComposerToolbarShortcutsProps> =
       isDefault,
       pinnedIdSet,
       resetPinnedIds,
-      t,
       togglePinned,
       visibleCustomizeRows,
     ],

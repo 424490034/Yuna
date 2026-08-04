@@ -60,6 +60,8 @@ export interface ComposerToolState {
   extensions: string[];
   // info 当前作用域可选的知识库（派生状态）
   selectableKnowledgeBases: KnowledgeBase[];
+  // info 网络搜索是否启用
+  webSearchEnabled: boolean;
 }
 
 // info 工具注册表 API
@@ -86,6 +88,8 @@ export interface ComposerToolDispatch {
   setSelectedKnowledgeBases: React.Dispatch<React.SetStateAction<KnowledgeBase[]>>;
   // info 设置展开状态
   setIsExpanded: React.Dispatch<React.SetStateAction<boolean>>;
+  // info 设置网络搜索启用状态
+  setWebSearchEnabled: React.Dispatch<React.SetStateAction<boolean>>;
   // info 添加新话题
   addNewTopic: () => void;
   // info 文本变更
@@ -150,6 +154,7 @@ interface ComposerToolProviderProps {
     couldAddImageFile: boolean;
     extensions: string[];
     selectableKnowledgeBases: KnowledgeBase[];
+    webSearchEnabled: boolean;
   }>;
   // info 外部动作
   actions: {
@@ -176,6 +181,9 @@ export const ComposerToolProvider: React.FC<ComposerToolProviderProps> = ({
   );
   const [isExpanded, setIsExpanded] = useState(
     initialState?.isExpanded ?? false,
+  );
+  const [webSearchEnabled, setWebSearchEnabled] = useState(
+    initialState?.webSearchEnabled ?? false,
   );
 
   // info 派生状态
@@ -251,6 +259,7 @@ export const ComposerToolProvider: React.FC<ComposerToolProviderProps> = ({
       couldAddImageFile,
       extensions,
       selectableKnowledgeBases,
+      webSearchEnabled,
     }),
     [
       files,
@@ -260,6 +269,7 @@ export const ComposerToolProvider: React.FC<ComposerToolProviderProps> = ({
       couldAddImageFile,
       extensions,
       selectableKnowledgeBases,
+      webSearchEnabled,
     ],
   );
 
@@ -296,12 +306,17 @@ export const ComposerToolProvider: React.FC<ComposerToolProviderProps> = ({
       setMentionedModels,
       setSelectedKnowledgeBases,
       setIsExpanded,
+      setWebSearchEnabled,
       ...stableActions,
       toolsRegistry: toolsRegistryApi,
       triggers: stableTriggersApi,
     }),
     [
       setFiles,
+      setMentionedModels,
+      setSelectedKnowledgeBases,
+      setIsExpanded,
+      setWebSearchEnabled,
       stableActions,
       toolsRegistryApi,
       stableTriggersApi,

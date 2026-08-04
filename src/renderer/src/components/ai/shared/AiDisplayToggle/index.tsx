@@ -23,13 +23,15 @@ const ToggleGroup = styled.div<{ $vertical?: boolean }>`
   flex-direction: ${({ $vertical }) => ($vertical ? 'column' : 'row')};
   align-items: center;
   gap: 4px;
+  margin-right: 8px;
 `;
 
 // info toggle 按钮（竖排模式为圆形，参考消息流图切换按钮风格）
 const ToggleBtn = styled.button<{ $active: boolean; $round?: boolean }>`
   width: ${({ $round }) => ($round ? '32px' : '28px')};
   height: ${({ $round }) => ($round ? '32px' : '28px')};
-  border: ${({ $round }) => ($round ? '1px' : '0.5px')} solid var(--border-color);
+  border: ${({ $round }) => ($round ? '1px' : '0.5px')} solid
+    var(--border-color);
   border-radius: ${({ $round }) => ($round ? '50%' : '8px')};
   padding: 0;
   display: flex;
@@ -37,7 +39,10 @@ const ToggleBtn = styled.button<{ $active: boolean; $round?: boolean }>`
   justify-content: center;
   cursor: pointer;
   font-size: 14px;
-  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease,
+    border-color 0.2s ease;
 
   ${({ $active }) =>
     $active

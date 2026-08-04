@@ -10,12 +10,8 @@ import { getQuickPanelSearchAliases } from '../../quickPanel/searchAliases';
 // info TODO: 从 @/utils/agent 的 permissionModeCards 获取真实卡片数据
 interface PermissionModeCard {
   mode: string;
-  titleKey: string;
-  titleFallback: string;
-  descriptionKey: string;
-  descriptionFallback: string;
-  warningKey?: string;
-  warningFallback?: string;
+  title: string;
+  description: string;
   dangerous?: boolean;
 }
 
@@ -24,31 +20,23 @@ const getPermissionModeCards = (): PermissionModeCard[] => {
   return [
     {
       mode: 'default',
-      titleKey: 'agent.settings.permissionMode.default.title',
-      titleFallback: 'Default',
-      descriptionKey: 'agent.settings.permissionMode.default.description',
-      descriptionFallback: 'Ask for permission for each action',
+      title: '默认',
+      description: '每个操作都需要确认权限',
     },
     {
       mode: 'acceptEdits',
-      titleKey: 'agent.settings.permissionMode.acceptEdits.title',
-      titleFallback: 'Accept Edits',
-      descriptionKey: 'agent.settings.permissionMode.acceptEdits.description',
-      descriptionFallback: 'Auto-accept file edits',
+      title: '接受编辑',
+      description: '自动接受文件编辑',
     },
     {
       mode: 'plan',
-      titleKey: 'agent.settings.permissionMode.plan.title',
-      titleFallback: 'Plan Mode',
-      descriptionKey: 'agent.settings.permissionMode.plan.description',
-      descriptionFallback: 'Plan first, then execute',
+      title: '计划模式',
+      description: '先计划，后执行',
     },
     {
       mode: 'bypassPermissions',
-      titleKey: 'agent.settings.permissionMode.bypassPermissions.title',
-      titleFallback: 'Bypass Permissions',
-      descriptionKey: 'agent.settings.permissionMode.bypassPermissions.description',
-      descriptionFallback: 'Allow all actions without asking',
+      title: '绕过权限',
+      description: '允许所有操作无需确认',
       dangerous: true,
     },
   ];
@@ -63,7 +51,7 @@ type PermissionModeToolContext = ToolRenderContext<
 // info 权限模式运行时组件
 // info TODO: 接入 useAgent / useUpdateAgent hooks 来读取和更新 Agent 的权限模式配置
 const PermissionModeToolRuntime = ({ context }: { context: PermissionModeToolContext }) => {
-  const { t, launcher, session: _session } = context;
+  const { launcher, session: _session } = context;
 
   // info TODO: 通过 useAgent(agentId) 获取 agent 的 permission_mode
   const currentMode = 'default';
@@ -79,7 +67,7 @@ const PermissionModeToolRuntime = ({ context }: { context: PermissionModeToolCon
   const permissionModeCards = useMemo(() => getPermissionModeCards(), []);
 
   const modeCard = permissionModeCards.find((card) => card.mode === currentMode);
-  const tooltipTitle = modeCard ? t(modeCard.titleKey, modeCard.titleFallback) : '';
+  const tooltipTitle = modeCard?.title ?? '';
 
   // info 构建子菜单：每个权限模式卡片一个条目
   const modeSubmenu = useMemo(
@@ -89,17 +77,17 @@ const PermissionModeToolRuntime = ({ context }: { context: PermissionModeToolCon
         kind: 'command' as const,
         sources: ['popover'] as const,
         order: 80 + index / 100,
-        label: t(card.titleKey, card.titleFallback),
-        description: t(card.descriptionKey, card.descriptionFallback),
-        searchAliases: getQuickPanelSearchAliases(card.titleKey, [
-          t(card.titleKey, card.titleFallback),
-          t(card.descriptionKey, card.descriptionFallback),
+        label: card.title,
+        description: card.description,
+        searchAliases: getQuickPanelSearchAliases(card.title, [
+          card.title,
+          card.description,
         ]),
         icon: null,
         active: card.mode === currentMode,
         action: () => handleSelectMode(card.mode),
       })),
-    [currentMode, handleSelectMode, permissionModeCards, t],
+    [currentMode, handleSelectMode, permissionModeCards],
   );
 
   // info 注册 launcher
@@ -108,14 +96,14 @@ const PermissionModeToolRuntime = ({ context }: { context: PermissionModeToolCon
       {
         ...PERMISSION_MODE_TOOLBAR_MANIFEST.toolbar,
         sources: ['popover'],
-        label: t('agent.settings.permissionMode.title', 'Permission Mode'),
+        label: '权限模式',
         description: '',
-        searchAliases: getQuickPanelSearchAliases('agent.settings.permissionMode.title'),
+        searchAliases: getQuickPanelSearchAliases('权限模式'),
         suffix: tooltipTitle,
         submenu: modeSubmenu,
       },
     ]);
-  }, [currentMode, launcher, modeSubmenu, t, tooltipTitle]);
+  }, [currentMode, launcher, modeSubmenu, tooltipTitle]);
 
   return null;
 };

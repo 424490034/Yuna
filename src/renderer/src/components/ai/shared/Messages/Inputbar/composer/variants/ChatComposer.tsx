@@ -12,11 +12,12 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { useTranslation } from 'react-i18next';
 import { Cable, Eraser } from 'lucide-react';
 
 // info 现有 yuan-platform 模块
-import ComposerSurface, { type ComposerSurfaceActions } from '../ComposerSurface';
+import ComposerSurface, {
+  type ComposerSurfaceActions,
+} from '../ComposerSurface';
 import {
   ComposerPinnedToolsProvider,
   ComposerToolDerivedStateProvider,
@@ -34,16 +35,34 @@ import type {
   KnowledgeBase as RuntimeKnowledgeBase,
 } from '../toolRuntime/ComposerToolRuntimeProvider';
 import { ComposerPanelSymbol, getQuickPanelSearchAliases } from '../quickPanel';
-import type { QuickPanelListItem, QuickPanelInputAdapter } from '../quickPanel/types';
-import type { ComposerDraftToken, ComposerSerializedDraft, ComposerSerializedToken } from '../types';
+import type {
+  QuickPanelListItem,
+  QuickPanelInputAdapter,
+} from '../quickPanel/types';
+import type {
+  ComposerDraftToken,
+  ComposerSerializedDraft,
+  ComposerSerializedToken,
+} from '../types';
 import { getComposerToolConfig } from '../toolRuntime/registry';
 import type { ComposerToolScope } from '../toolRuntime/types';
 import type { FileUIPart } from '../../types';
 
 // info 共享组件
-import { ChatConversationControls, type ChatConversationControlsProps } from './chat/ChatConversationControls';
-import { type ChatComposerDraftCache, readChatDraftCache, writeChatDraftCache } from './chat/chatDraftCache';
-import { type CherryMessagePart, createEditableMessageDraft, getEditableKnowledgeBases } from './chat/messageEditingDraft';
+import {
+  ChatConversationControls,
+  type ChatConversationControlsProps,
+} from './chat/ChatConversationControls';
+import {
+  type ChatComposerDraftCache,
+  readChatDraftCache,
+  writeChatDraftCache,
+} from './chat/chatDraftCache';
+import {
+  type CherryMessagePart,
+  createEditableMessageDraft,
+  getEditableKnowledgeBases,
+} from './chat/messageEditingDraft';
 import { useChatMentionedModels } from './chat/useChatMentionedModels';
 import {
   chatComposerTokenId,
@@ -57,14 +76,21 @@ import {
   ComposerToolbarControls,
   ComposerToolMenuControls,
 } from './shared/ComposerControlScaffolding';
-import { type AddNewTopicPayload, emptyActions, type ProviderActionHandlers } from './shared/composerProviderActions';
+import {
+  type AddNewTopicPayload,
+  emptyActions,
+  type ProviderActionHandlers,
+} from './shared/composerProviderActions';
 import {
   buildComposerQueuedPayload,
   getComposerHistoryText,
   hasUnsyncedComposerAttachments,
 } from './shared/composerQueuedPayload';
 import { useComposerQuoteInsertion } from './shared/composerQuote';
-import { ComposerSpeedControl, resolveComposerReasoningEffort } from './shared/ComposerSpeedControl';
+import {
+  ComposerSpeedControl,
+  resolveComposerReasoningEffort,
+} from './shared/ComposerSpeedControl';
 import type { ComposerToolbarCustomTool } from './shared/ComposerToolbarShortcuts';
 import { ComposerToolbarShortcuts } from './shared/ComposerToolbarShortcuts';
 import { useComposerFileCapabilities } from './shared/useComposerFileCapabilities';
@@ -84,7 +110,6 @@ import { logger } from '../adapter';
 import { toast } from '../adapter';
 import { EventEmitter } from '../adapter';
 import { useIsActiveTab } from '../adapter';
-import { getSendMessageShortcutLabel } from '../adapter';
 import { ConversationTopBarPortal } from '../adapter';
 import { useConversationTopBarPortalLayout } from '../adapter';
 import { NewConversationIcon } from '../adapter';
@@ -110,16 +135,34 @@ import {
   getKnowledgeBaseIdsFromParts,
   withKnowledgeScopePart,
 } from '../adapter';
-import { buildFilePartsForAttachments, withComposerFilePartMeta, createComposerUserMessageParts, trimComposerDraftBoundaryBlankLines } from '../adapter';
+import {
+  buildFilePartsForAttachments,
+  withComposerFilePartMeta,
+  createComposerUserMessageParts,
+  trimComposerDraftBoundaryBlankLines,
+} from '../adapter';
 import { useChatWrite } from '../ChatWriteContext';
-import { MessageEditingProvider, useMessageEditing } from '../MessageEditingContext';
+import {
+  MessageEditingProvider,
+  useMessageEditing,
+} from '../MessageEditingContext';
+import { useQuickPanel } from '../quickPanel/useQuickPanel';
 
 // =============================================================================
 // info 类型定义
 // =============================================================================
 
 // info 推理强度选项类型（替代 @shared/types/aiSdk）
-type ReasoningEffortOption = 'default' | 'none' | 'auto' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+type ReasoningEffortOption =
+  | 'default'
+  | 'none'
+  | 'auto'
+  | 'minimal'
+  | 'low'
+  | 'medium'
+  | 'high'
+  | 'xhigh'
+  | 'max';
 
 // info 模型接口（扩展 RuntimeModel，添加 ChatComposer 特有字段）
 interface Model extends RuntimeModel {
@@ -207,7 +250,10 @@ interface AssistantContext {
   model: Model | undefined;
   isModelPending: boolean;
   isModelMissing: boolean;
-  setModel: (nextModel: Model, extraSettings?: Record<string, unknown>) => Promise<void> | undefined;
+  setModel: (
+    nextModel: Model,
+    extraSettings?: Record<string, unknown>,
+  ) => Promise<void> | undefined;
   updateAssistantSettings: (settings: Record<string, unknown>) => Promise<void>;
 }
 
@@ -224,7 +270,13 @@ const EVENT_NAMES = {
 // info 已解析的上下文类型
 export type ChatComposerResolvedContext = Pick<
   AssistantContext,
-  'assistant' | 'isLoading' | 'model' | 'isModelPending' | 'isModelMissing' | 'setModel' | 'updateAssistantSettings'
+  | 'assistant'
+  | 'isLoading'
+  | 'model'
+  | 'isModelPending'
+  | 'isModelMissing'
+  | 'setModel'
+  | 'updateAssistantSettings'
 >;
 
 // info 对话控件快照类型
@@ -241,7 +293,9 @@ export interface ChatConversationControlsSnapshot {
 }
 
 // info 对话控件变更处理器
-export type ChatConversationControlsChangeHandler = (snapshot: ChatConversationControlsSnapshot | null) => void;
+export type ChatConversationControlsChangeHandler = (
+  snapshot: ChatConversationControlsSnapshot | null,
+) => void;
 
 // info ChatComposer Props
 export interface ChatComposerProps {
@@ -280,7 +334,10 @@ export interface SavedComposerDraft {
 }
 
 // info 输入历史工具快照
-export interface InputHistoryToolSnapshot extends Pick<SavedComposerDraft, 'files' | 'selectedKnowledgeBases'> {
+export interface InputHistoryToolSnapshot extends Pick<
+  SavedComposerDraft,
+  'files' | 'selectedKnowledgeBases'
+> {
   mentionedModels: Model[];
 }
 
@@ -289,7 +346,10 @@ export interface InputHistoryToolSnapshot extends Pick<SavedComposerDraft, 'file
 // =============================================================================
 
 // info 聊天管理的 Token 种类
-const CHAT_MANAGED_TOKEN_KINDS = ['file', 'knowledge'] as const satisfies readonly ComposerDraftToken['kind'][];
+const CHAT_MANAGED_TOKEN_KINDS = [
+  'file',
+  'knowledge',
+] as const satisfies readonly ComposerDraftToken['kind'][];
 
 // info 新建对话工具 ID
 const CHAT_NEW_CONVERSATION_TOOL_ID = 'composer:new-conversation';
@@ -307,7 +367,10 @@ const CHAT_TOOLBAR_CUSTOM_TOOLS: readonly ComposerToolbarCustomTool[] = [
     label: 'MCP',
     icon: <Cable size={18} aria-hidden />,
     onSelect: ({ unifiedPanelControl }) =>
-      unifiedPanelControl?.open({ launcherId: ComposerPanelSymbol.McpStatus, searchText: 'MCP' }),
+      unifiedPanelControl?.open({
+        launcherId: ComposerPanelSymbol.McpStatus,
+        searchText: 'MCP',
+      }),
   },
 ];
 
@@ -322,14 +385,17 @@ const loggerCtx = logger.withContext('ChatComposer');
 type ComposerFilePart = Extract<CherryMessagePart, { type: 'file' }>;
 
 // info 检查是否为可编辑的消息部件
-const isComposerEditableMessagePart = (part: CherryMessagePart): boolean => part.type === 'text' || part.type === 'file';
+const isComposerEditableMessagePart = (part: CherryMessagePart): boolean =>
+  part.type === 'text' || part.type === 'file';
 
 // info 替换可编辑的消息部件
 const replaceComposerEditableMessageParts = (
   originalParts: CherryMessagePart[],
   editedParts: CherryMessagePart[],
 ): CherryMessagePart[] => {
-  const firstEditablePartIndex = originalParts.findIndex(isComposerEditableMessagePart);
+  const firstEditablePartIndex = originalParts.findIndex(
+    isComposerEditableMessagePart,
+  );
   if (firstEditablePartIndex === -1) return editedParts;
 
   return originalParts.flatMap((part, index) => {
@@ -364,26 +430,47 @@ interface ComposerUnifiedPanelControl {
 }
 
 // info Composer 表面 Props 类型
-type ComposerSurfaceProps = React.ComponentProps<typeof import('../ComposerSurface').default>;
+type ComposerSurfaceProps = React.ComponentProps<
+  typeof import('../ComposerSurface').default
+>;
 
 // info 控件插槽类型
-type ChatComposerControlSlots = Pick<ComposerSurfaceProps, 'renderLeftControls' | 'renderBelowControls'>;
+type ChatComposerControlSlots = Pick<
+  ComposerSurfaceProps,
+  'renderLeftControls' | 'renderBelowControls'
+>;
 
 // info 控件渲染器类型
-type ChatComposerControlsRenderer = (props: ChatComposerControlProps) => ChatComposerControlSlots;
+type ChatComposerControlsRenderer = (
+  props: ChatComposerControlProps,
+) => ChatComposerControlSlots;
 
 // info 恢复 Composer 输入焦点
-const restoreComposerInputFocus = (inputAdapter: ComposerInputAdapter): void => {
+const restoreComposerInputFocus = (
+  inputAdapter: ComposerInputAdapter,
+): void => {
   window.requestAnimationFrame(() => inputAdapter?.focus());
 };
 
 // info 聊天对话控件（带自动聚焦）
 const ChatComposerContextControlsWithAutoFocus: React.FC<
-  ChatComposerControlProps & { side: 'top' | 'bottom'; iconOnly?: boolean; inputAdapter: ComposerInputAdapter }
+  ChatComposerControlProps & {
+    side: 'top' | 'bottom';
+    iconOnly?: boolean;
+    inputAdapter: ComposerInputAdapter;
+  }
 > = ({ inputAdapter, ...props }) => {
-  const onDialogCloseAutoFocus = useCallback(() => restoreComposerInputFocus(inputAdapter), [inputAdapter]);
+  const onDialogCloseAutoFocus = useCallback(
+    () => restoreComposerInputFocus(inputAdapter),
+    [inputAdapter],
+  );
 
-  return <ChatConversationControls {...props} onDialogCloseAutoFocus={onDialogCloseAutoFocus} />;
+  return (
+    <ChatConversationControls
+      {...props}
+      onDialogCloseAutoFocus={onDialogCloseAutoFocus}
+    />
+  );
 };
 
 // info 渲染聊天对话上下文控件
@@ -396,18 +483,30 @@ const renderChatComposerContextControls = (
     <ChatComposerContextControlsWithAutoFocus
       {...props}
       side={props.topBarPortalAvailable ? 'bottom' : side}
-      iconOnly={props.topBarPortalAvailable ? props.topBarPortalIconOnly : iconOnly}
+      iconOnly={
+        props.topBarPortalAvailable ? props.topBarPortalIconOnly : iconOnly
+      }
       inputAdapter={inputAdapter}
     />
   );
 
-  return props.topBarPortalAvailable ? <ConversationTopBarPortal>{controls}</ConversationTopBarPortal> : controls;
+  return props.topBarPortalAvailable ? (
+    <ConversationTopBarPortal>{controls}</ConversationTopBarPortal>
+  ) : (
+    controls
+  );
 };
 
 // info 渲染聊天工具栏控件
 const renderChatToolbarControls: ChatComposerControlsRenderer = (props) => ({
-  renderLeftControls: (inputAdapter: ComposerInputAdapter | undefined, unifiedPanelControl: ComposerUnifiedPanelControl | undefined) => {
-    const persistentToolShortcuts = props.renderPersistentToolShortcuts?.({ inputAdapter, unifiedPanelControl });
+  renderLeftControls: (
+    inputAdapter: ComposerInputAdapter | undefined,
+    unifiedPanelControl: ComposerUnifiedPanelControl | undefined,
+  ) => {
+    const persistentToolShortcuts = props.renderPersistentToolShortcuts?.({
+      inputAdapter,
+      unifiedPanelControl,
+    });
 
     return (
       <ComposerToolbarControls
@@ -419,7 +518,13 @@ const renderChatToolbarControls: ChatComposerControlsRenderer = (props) => ({
           </>
         }
         unifiedPanelControl={unifiedPanelControl}
-        renderContextControls={(placement) => renderChatComposerContextControls(props, inputAdapter as ComposerInputAdapter, placement)}
+        renderContextControls={(placement) =>
+          renderChatComposerContextControls(
+            props,
+            inputAdapter as ComposerInputAdapter,
+            placement,
+          )
+        }
       />
     );
   },
@@ -427,13 +532,19 @@ const renderChatToolbarControls: ChatComposerControlsRenderer = (props) => ({
 
 // info 渲染聊天输入控件
 const renderChatInputControls: ChatComposerControlsRenderer = (props) => ({
-  renderLeftControls: (inputAdapter: ComposerInputAdapter | undefined, unifiedPanelControl: ComposerUnifiedPanelControl | undefined) => (
+  renderLeftControls: (
+    inputAdapter: ComposerInputAdapter | undefined,
+    unifiedPanelControl: ComposerUnifiedPanelControl | undefined,
+  ) => (
     <ComposerToolbarControls
       inputAdapter={inputAdapter}
       leading={
         <>
           {props.leadingControl}
-          {props.renderPersistentToolShortcuts?.({ inputAdapter, unifiedPanelControl })}
+          {props.renderPersistentToolShortcuts?.({
+            inputAdapter,
+            unifiedPanelControl,
+          })}
         </>
       }
       unifiedPanelControl={unifiedPanelControl}
@@ -444,18 +555,31 @@ const renderChatInputControls: ChatComposerControlsRenderer = (props) => ({
 
 // info 渲染聊天主页控件
 const renderChatHomeControls: ChatComposerControlsRenderer = (props) => ({
-  renderLeftControls: (inputAdapter: ComposerInputAdapter | undefined, unifiedPanelControl: ComposerUnifiedPanelControl | undefined) => {
-    const persistentToolShortcuts = props.renderPersistentToolShortcuts?.({ inputAdapter, unifiedPanelControl });
+  renderLeftControls: (
+    inputAdapter: ComposerInputAdapter | undefined,
+    unifiedPanelControl: ComposerUnifiedPanelControl | undefined,
+  ) => {
+    const persistentToolShortcuts = props.renderPersistentToolShortcuts?.({
+      inputAdapter,
+      unifiedPanelControl,
+    });
 
     return (
       <>
         {props.topBarPortalAvailable
-          ? renderChatComposerContextControls(props, inputAdapter as ComposerInputAdapter, { side: 'bottom', iconOnly: false })
+          ? renderChatComposerContextControls(
+              props,
+              inputAdapter as ComposerInputAdapter,
+              { side: 'bottom', iconOnly: false },
+            )
           : null}
         <div className={COMPOSER_TOOLBAR_CLASS}>
           {props.leadingControl}
           {persistentToolShortcuts}
-          <ComposerToolMenuControls inputAdapter={inputAdapter} unifiedPanelControl={unifiedPanelControl} />
+          <ComposerToolMenuControls
+            inputAdapter={inputAdapter}
+            unifiedPanelControl={unifiedPanelControl}
+          />
         </div>
       </>
     );
@@ -465,7 +589,11 @@ const renderChatHomeControls: ChatComposerControlsRenderer = (props) => ({
     : (inputAdapter: ComposerInputAdapter | undefined) => (
         <ComposerBelowControls
           renderContextControls={(placement) =>
-            renderChatComposerContextControls({ ...props, useMentionedModelSelector: true }, inputAdapter as ComposerInputAdapter, placement)
+            renderChatComposerContextControls(
+              { ...props, useMentionedModelSelector: true },
+              inputAdapter as ComposerInputAdapter,
+              placement,
+            )
           }
         />
       ),
@@ -473,11 +601,20 @@ const renderChatHomeControls: ChatComposerControlsRenderer = (props) => ({
 
 // info 渲染聊天主页输入控件
 const renderChatHomeInputControls: ChatComposerControlsRenderer = (props) => ({
-  renderLeftControls: (inputAdapter: ComposerInputAdapter | undefined, unifiedPanelControl: ComposerUnifiedPanelControl | undefined) => (
+  renderLeftControls: (
+    inputAdapter: ComposerInputAdapter | undefined,
+    unifiedPanelControl: ComposerUnifiedPanelControl | undefined,
+  ) => (
     <div className={COMPOSER_TOOLBAR_CLASS}>
       {props.leadingControl}
-      {props.renderPersistentToolShortcuts?.({ inputAdapter, unifiedPanelControl })}
-      <ComposerToolMenuControls inputAdapter={inputAdapter} unifiedPanelControl={unifiedPanelControl} />
+      {props.renderPersistentToolShortcuts?.({
+        inputAdapter,
+        unifiedPanelControl,
+      })}
+      <ComposerToolMenuControls
+        inputAdapter={inputAdapter}
+        unifiedPanelControl={unifiedPanelControl}
+      />
     </div>
   ),
 });
@@ -512,7 +649,7 @@ const ChatComposerRoot: React.FC<ChatComposerRootProps> = ({
   forceNarrowLayout = false,
   deferQuickPanel = false,
 }) => {
-  const resolvedScopeKey = scopeKey ?? topic?.id;
+  const resolvedScopeKey = scopeKey ?? topic?.id ?? topicId;
   const resolvedTopicId = topicId ?? topic?.id;
   const resolvedAssistantId = assistantId ?? topic?.assistantId;
   const actionsRef = useRef<ProviderActionHandlers>({ ...emptyActions });
@@ -533,6 +670,7 @@ const ChatComposerRoot: React.FC<ChatComposerRootProps> = ({
       isExpanded: false,
       couldAddImageFile: false,
       extensions: [] as string[],
+      webSearchEnabled: false,
     }),
     [initialDraft],
   );
@@ -540,11 +678,16 @@ const ChatComposerRoot: React.FC<ChatComposerRootProps> = ({
   return (
     <MessageEditingProvider>
       <ComposerToolRuntimeProvider
-        initialState={initialState as Partial<import('../toolRuntime/ComposerToolRuntimeProvider').ComposerToolState>}
+        initialState={
+          initialState as Partial<
+            import('../toolRuntime/ComposerToolRuntimeProvider').ComposerToolState
+          >
+        }
         actions={{
           addNewTopic: () => actionsRef.current.addNewTopic(),
           onTextChange: (updater) => actionsRef.current.onTextChange(updater),
-        }}>
+        }}
+      >
         {resolvedScopeKey ? (
           <ChatComposerInner
             scopeKey={resolvedScopeKey}
@@ -557,7 +700,9 @@ const ChatComposerRoot: React.FC<ChatComposerRootProps> = ({
             initialDraft={initialDraft}
             actionsRef={actionsRef}
             onSend={onSend}
-            captureLocalSendScrollEligibility={captureLocalSendScrollEligibility}
+            captureLocalSendScrollEligibility={
+              captureLocalSendScrollEligibility
+            }
             sendDisabled={sendDisabled}
             useMentionedModelSelector={useMentionedModelSelector}
             onDraftAssistantChange={onDraftAssistantChange}
@@ -611,17 +756,28 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
   const awaitingApproval = useTopicAwaitingApproval(streamScopeKey);
   const scope = 'chat' as ComposerToolScope;
   const config = getComposerToolConfig(scope);
-  const { files, mentionedModels, selectedKnowledgeBases, isExpanded } = useComposerToolState();
-  const { setFiles, setMentionedModels: setMentionedModelsDispatch, setSelectedKnowledgeBases, setIsExpanded } = useComposerToolDispatch();
+  const { files, mentionedModels, selectedKnowledgeBases, isExpanded } =
+    useComposerToolState();
+  const {
+    setFiles,
+    setMentionedModels: setMentionedModelsDispatch,
+    setSelectedKnowledgeBases,
+    setIsExpanded,
+  } = useComposerToolDispatch();
   const setMentionedModels = useCallback(
-    (models: Model[]) => setMentionedModelsDispatch(models as unknown as RuntimeModel[]),
+    (models: Model[]) =>
+      setMentionedModelsDispatch(models as unknown as RuntimeModel[]),
     [setMentionedModelsDispatch],
   );
-  const { getLaunchers, dispatchLauncher } = useComposerToolLauncherController();
+  const { getLaunchers, dispatchLauncher } =
+    useComposerToolLauncherController();
   const toolLaunchersVersion = useComposerToolLauncherVersion();
-  const loadedContext = useAssistant(externalContextControls ? null : (assistantId ?? null), {
-    loadDefaultModel: !externalContextControls,
-  });
+  const loadedContext = useAssistant(
+    externalContextControls ? null : (assistantId ?? null),
+    {
+      loadDefaultModel: !externalContextControls,
+    },
+  );
   const {
     assistant,
     isLoading: isAssistantLoading,
@@ -632,11 +788,13 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     updateAssistantSettings,
   } = resolvedContext ?? loadedContext;
   const { updateTopic } = useTopicMutations();
-  const { bases: allKnowledgeBases, isLoading: isKnowledgeBasesLoading } = useKnowledgeBases();
+  const { bases: allKnowledgeBases, isLoading: isKnowledgeBasesLoading } =
+    useKnowledgeBases();
   const { models: allModels } = useModels({ enabled: true });
-  const { providers: loadedProviders } = useProviders(undefined, { enabled: !externalContextControls });
+  const { providers: loadedProviders } = useProviders(undefined, {
+    enabled: !externalContextControls,
+  });
   const providers = resolvedProviders ?? loadedProviders;
-  const [sendMessageShortcut] = usePreference<string>('chat.input.send_message_shortcut');
   const [enableSpellCheck] = usePreference<boolean>('app.spell_check.enabled');
   const {
     pinnedIds: pinnedToolIds,
@@ -649,39 +807,55 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
   } = useComposerToolbarPinnedTools('chat.input.toolbar.pinned_tools');
   const [fontSize] = usePreference<number>('chat.message.font_size');
   const [narrowMode] = usePreference<boolean>('chat.narrow_mode');
-  const { available: topBarPortalAvailable, iconOnly: topBarPortalIconOnly } = useConversationTopBarPortalLayout();
+  const { available: topBarPortalAvailable, iconOnly: topBarPortalIconOnly } =
+    useConversationTopBarPortalLayout();
   const composerOverridden = useActiveComposerOverride() !== null;
-  const [searching, setSearching] = useCache<boolean>('chat.web_search.searching');
+  const [searching, setSearching] = useCache<boolean>(
+    'chat.web_search.searching',
+  );
   const [isMultiSelectMode] = useCache<boolean>('chat.multi_select_mode');
-  const { t } = useTranslation();
   const chatWrite = useChatWrite();
+  const quickPanel = useQuickPanel();
   const { editingMessage, cancelEditing, stopEditing } = useMessageEditing();
   const editingMessageForCurrentTopic =
-    topicId && editingMessage?.message.topicId === topicId ? editingMessage : null;
+    topicId && editingMessage?.message.topicId === topicId
+      ? editingMessage
+      : null;
   const staleEditingMessage = editingMessage && !editingMessageForCurrentTopic;
-  const { isPending, isFulfilled, markSeen } = useTopicStreamStatus(streamScopeKey);
+  const { isPending, isFulfilled, markSeen } =
+    useTopicStreamStatus(streamScopeKey);
   const [isSending, setIsSending] = useState(false);
   const [isStartingNewContext, setIsStartingNewContext] = useState(false);
-  const [savingEditingSessionId, setSavingEditingSessionId] = useState<number | null>(null);
+  const [savingEditingSessionId, setSavingEditingSessionId] = useState<
+    number | null
+  >(null);
   const [text, setText] = useState(() => initialDraft.text);
-  const [draftTokens, setDraftTokens] = useState<ComposerSerializedToken[] | undefined>(() =>
-    initialDraft.tokens.length ? initialDraft.tokens : undefined,
-  );
+  const [draftTokens, setDraftTokens] = useState<
+    ComposerSerializedToken[] | undefined
+  >(() => (initialDraft.tokens.length ? initialDraft.tokens : undefined));
   const [draftTokenRevision, setDraftTokenRevision] = useState(0);
   const filesRef = useLatest(files);
   const selectedKnowledgeBasesRef = useLatest(selectedKnowledgeBases);
   const mentionedModelsRef = useLatest(mentionedModels);
-  const editingMessageForCurrentTopicRef = useLatest(editingMessageForCurrentTopic);
+  const editingMessageForCurrentTopicRef = useLatest(
+    editingMessageForCurrentTopic,
+  );
   const inputHistoryToolsRef = useRef<InputHistoryToolSnapshot | null>(null);
   const skipDraftCacheWriteForHistoryPreviewRef = useRef(false);
 
   // info 应用历史草稿
   const applyHistoryDraft = useCallback(
-    (historyDraft: ComposerSerializedDraft, options: { source: 'history' | 'draft' }) => {
-      skipDraftCacheWriteForHistoryPreviewRef.current = options.source === 'history';
+    (
+      historyDraft: ComposerSerializedDraft,
+      options: { source: 'history' | 'draft' },
+    ) => {
+      skipDraftCacheWriteForHistoryPreviewRef.current =
+        options.source === 'history';
       actionsRef.current.replaceDraft(historyDraft);
       setText(historyDraft.text);
-      setDraftTokens(historyDraft.tokens.length ? historyDraft.tokens : undefined);
+      setDraftTokens(
+        historyDraft.tokens.length ? historyDraft.tokens : undefined,
+      );
 
       if (options.source === 'history') {
         inputHistoryToolsRef.current ??= {
@@ -713,13 +887,19 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
   );
 
   // info 输入历史管理
-  const { isInputHistoryActive, navigateHistory, resetHistoryIndex, takeDraftBeforeHistory, saveHistory } =
-    useInputHistory({
-      applyDraft: applyHistoryDraft,
-    });
+  const {
+    isInputHistoryActive,
+    navigateHistory,
+    resetHistoryIndex,
+    takeDraftBeforeHistory,
+    saveHistory,
+  } = useInputHistory({
+    applyDraft: applyHistoryDraft,
+  });
 
   const handleInputHistoryNavigate = useCallback(
-    (direction: InputHistoryDirection) => navigateHistory(direction, actionsRef.current.getDraft()),
+    (direction: InputHistoryDirection) =>
+      navigateHistory(direction, actionsRef.current.getDraft()),
     [actionsRef, navigateHistory],
   );
 
@@ -735,16 +915,21 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
 
   const savedDraftBeforeEditingRef = useRef<SavedComposerDraft | null>(null);
   const editSaveInFlightSessionIdRef = useRef<number | null>(null);
-  const editingOriginalFilePartsByTokenIdRef = useRef(new Map<string, ComposerFilePart>());
+  const editingOriginalFilePartsByTokenIdRef = useRef(
+    new Map<string, ComposerFilePart>(),
+  );
   const restoredEditingSessionIdRef = useRef<number | null>(null);
-  const isSavingEdit = savingEditingSessionId === editingMessageForCurrentTopic?.editingSessionId;
-  const selectAssistantMessage = t('button.select_assistant');
+  const isSavingEdit =
+    savingEditingSessionId === editingMessageForCurrentTopic?.editingSessionId;
+  const selectAssistantMessage = '选择助手';
   const displayAssistant = assistant;
-  const hasMissingPersistedAssistant = !!assistantId && !isAssistantLoading && !assistant;
+  const hasMissingPersistedAssistant =
+    !!assistantId && !isAssistantLoading && !assistant;
   const runtimeModel = assistant || !assistantId ? model : undefined;
   const runtimeModelPending = isAssistantLoading || isModelPending;
   const selectedAssistantId = assistant?.id ?? null;
-  const canonicalReasoningEffort = (assistant?.settings.reasoning_effort ?? 'default') as ReasoningEffortOption;
+  const canonicalReasoningEffort = (assistant?.settings.reasoning_effort ??
+    'default') as ReasoningEffortOption;
   const [reasoningOverride, setReasoningOverride] = useState<{
     assistantId: string;
     value: ReasoningEffortOption;
@@ -752,7 +937,9 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
   } | null>(null);
   const reasoningMutationVersionRef = useRef(0);
   const reasoningEffort =
-    reasoningOverride?.assistantId === selectedAssistantId ? reasoningOverride.value : canonicalReasoningEffort;
+    reasoningOverride?.assistantId === selectedAssistantId
+      ? reasoningOverride.value
+      : canonicalReasoningEffort;
   const [fastMode, setFastMode] = useState(false);
 
   // info 仅当最新的 PATCH/revalidation 窗口已完成时才退休本地覆盖
@@ -772,7 +959,10 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
       if (!assistant) return;
 
       const enabledWebSearch = canModelUseAssistantWebSearch(nextModel);
-      const nextReasoningEffort = resolveReasoningEffortForModel(nextModel, reasoningEffort);
+      const nextReasoningEffort = resolveReasoningEffortForModel(
+        nextModel,
+        reasoningEffort,
+      );
       const version = ++reasoningMutationVersionRef.current;
       setReasoningOverride({
         assistantId: assistant.id,
@@ -782,17 +972,23 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
       const extraSettings: {
         enableWebSearch: boolean;
         reasoning_effort?: ReasoningEffortOption;
-      } = { enableWebSearch: enabledWebSearch && assistant.settings.enableWebSearch };
+      } = {
+        enableWebSearch: enabledWebSearch && assistant.settings.enableWebSearch,
+      };
       if (reasoningOverride?.assistantId === assistant.id) {
         extraSettings.reasoning_effort = nextReasoningEffort;
       }
       const update = setModel(nextModel, extraSettings);
       return update
         ?.then(() => {
-          setReasoningOverride((current) => (current?.version === version ? null : current));
+          setReasoningOverride((current) =>
+            current?.version === version ? null : current,
+          );
         })
         .catch((error) => {
-          setReasoningOverride((current) => (current?.version === version ? null : current));
+          setReasoningOverride((current) =>
+            current?.version === version ? null : current,
+          );
           throw error;
         });
     },
@@ -804,7 +1000,8 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     mentionedModelSelectorValue,
     mentionedModelMultiSelectMode,
     handleMentionedModelsSelect: selectMentionedModels,
-    handleMentionedModelMultiSelectModeChange: changeMentionedModelMultiSelectMode,
+    handleMentionedModelMultiSelectModeChange:
+      changeMentionedModelMultiSelectMode,
     handleMentionedModelSelectorRestore: restoreMentionedModelSelector,
   } = useChatMentionedModels({
     enabled: useMentionedModelSelector,
@@ -812,10 +1009,17 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     runtimeModelPending,
     selectedAssistantId,
     topicId: scopeKey,
-    mentionedModels: mentionedModels as unknown as { id: string; name: string }[],
-    setMentionedModels: setMentionedModels as unknown as (models: { id: string; name: string }[]) => void,
+    mentionedModels: mentionedModels as unknown as {
+      id: string;
+      name: string;
+    }[],
+    setMentionedModels: setMentionedModels as unknown as (
+      models: { id: string; name: string }[],
+    ) => void,
     preserveExplicitSelectionOnRuntimeChange: !assistant && !assistantId,
-    onModelSelect: handleModelSelect as unknown as (model: { id: string; name: string } | undefined) => void,
+    onModelSelect: handleModelSelect as unknown as (
+      model: { id: string; name: string } | undefined,
+    ) => void,
   });
 
   // info 退出输入历史预览
@@ -833,7 +1037,11 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     if (!historyPreview.draft) return;
 
     const visibleDraft = actionsRef.current.getDraft();
-    writeChatDraftCache(visibleDraft.text, visibleDraft.tokens, filesRef.current as unknown as readonly import('./chat/chatDraftCache').DraftCacheAttachment[]);
+    writeChatDraftCache(
+      visibleDraft.text,
+      visibleDraft.tokens,
+      filesRef.current as unknown as readonly import('./chat/chatDraftCache').DraftCacheAttachment[],
+    );
   }, [actionsRef, exitInputHistoryPreview, filesRef]);
 
   const handleMentionedModelsSelect = useCallback(
@@ -857,9 +1065,13 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
   }, [exitInputHistoryPreviewForModelChange, restoreMentionedModelSelector]);
 
   const selectedModelForMissingAssistantDefault =
-    assistant && !assistant.modelId ? mentionedModelSelectorValue[0] : undefined;
+    assistant && !assistant.modelId
+      ? mentionedModelSelectorValue[0]
+      : undefined;
   const selectedModelForUnlinkedHome =
-    !assistant && !assistantId && useMentionedModelSelector ? mentionedModelSelectorValue[0] : undefined;
+    !assistant && !assistantId && useMentionedModelSelector
+      ? mentionedModelSelectorValue[0]
+      : undefined;
   const lockedMentionedModels =
     editingMessageForCurrentTopic?.lockedMentionedModels &&
     editingMessageForCurrentTopic.lockedMentionedModels.length > 1
@@ -875,7 +1087,10 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
           : runtimeModel
             ? [runtimeModel]
             : EMPTY_MODELS;
-  const effectiveSubmittedModel = effectiveSubmittedModels.length === 1 ? effectiveSubmittedModels[0] : undefined;
+  const effectiveSubmittedModel =
+    effectiveSubmittedModels.length === 1
+      ? effectiveSubmittedModels[0]
+      : undefined;
 
   // info 速度控件模型：无助手时隐藏推理强度控件，仅保留快速模式
   const speedControlModel = useMemo(
@@ -897,11 +1112,19 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
       if (
         option === 'minimal' &&
         effectiveSubmittedModel &&
-        isOpenAIWebSearchModel(effectiveSubmittedModel as Parameters<typeof isOpenAIWebSearchModel>[0]) &&
-        isGPT5SeriesReasoningModel(effectiveSubmittedModel as Parameters<typeof isGPT5SeriesReasoningModel>[0]) &&
+        isOpenAIWebSearchModel(
+          effectiveSubmittedModel as Parameters<
+            typeof isOpenAIWebSearchModel
+          >[0],
+        ) &&
+        isGPT5SeriesReasoningModel(
+          effectiveSubmittedModel as Parameters<
+            typeof isGPT5SeriesReasoningModel
+          >[0],
+        ) &&
         assistant?.settings.enableWebSearch
       ) {
-        toast.warning(t('chat.web_search.warning.openai'));
+        toast.warning('GPT5 模型 minimal 思考强度不支持网络搜索');
         return;
       }
       const version = ++reasoningMutationVersionRef.current;
@@ -912,45 +1135,63 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
       });
       void updateAssistantSettings({ reasoning_effort: option })
         .then(() => {
-          setReasoningOverride((current) => (current?.version === version ? null : current));
+          setReasoningOverride((current) =>
+            current?.version === version ? null : current,
+          );
         })
         .catch((error) => {
-          setReasoningOverride((current) => (current?.version === version ? null : current));
+          setReasoningOverride((current) =>
+            current?.version === version ? null : current,
+          );
           loggerCtx.warn('Failed to persist reasoning effort', { error });
         });
     },
-    [assistant?.settings.enableWebSearch, effectiveSubmittedModel, selectedAssistantId, t, updateAssistantSettings],
-  );
-
-  // info 对话控件快照
-  const conversationControlsSnapshot = useMemo<ChatConversationControlsSnapshot>(
-    () => ({
-      scopeKey,
-      mentionedModels: mentionedModels as unknown as Model[],
-      mentionedModelSelectorValue: mentionedModelSelectorValue as unknown as Model[],
-      lockedMentionedModels: lockedMentionedModels as Model[],
-      mentionedModelMultiSelectMode,
-      onModelSelect: handleModelSelect,
-      onMentionedModelsSelect: handleMentionedModelsSelect,
-      onMentionedModelMultiSelectModeChange: handleMentionedModelMultiSelectModeChange,
-      onMentionedModelSelectorRestore: handleMentionedModelSelectorRestore,
-    }),
     [
-      handleMentionedModelMultiSelectModeChange,
-      handleMentionedModelSelectorRestore,
-      handleMentionedModelsSelect,
-      handleModelSelect,
-      lockedMentionedModels,
-      mentionedModelMultiSelectMode,
-      mentionedModelSelectorValue,
-      mentionedModels,
-      scopeKey,
+      assistant?.settings.enableWebSearch,
+      effectiveSubmittedModel,
+      selectedAssistantId,
+      updateAssistantSettings,
     ],
   );
 
+  // info 对话控件快照
+  const conversationControlsSnapshot =
+    useMemo<ChatConversationControlsSnapshot>(
+      () => ({
+        scopeKey,
+        mentionedModels: mentionedModels as unknown as Model[],
+        mentionedModelSelectorValue:
+          mentionedModelSelectorValue as unknown as Model[],
+        lockedMentionedModels: lockedMentionedModels as Model[],
+        mentionedModelMultiSelectMode,
+        onModelSelect: handleModelSelect,
+        onMentionedModelsSelect: handleMentionedModelsSelect,
+        onMentionedModelMultiSelectModeChange:
+          handleMentionedModelMultiSelectModeChange,
+        onMentionedModelSelectorRestore: handleMentionedModelSelectorRestore,
+      }),
+      [
+        handleMentionedModelMultiSelectModeChange,
+        handleMentionedModelSelectorRestore,
+        handleMentionedModelsSelect,
+        handleModelSelect,
+        lockedMentionedModels,
+        mentionedModelMultiSelectMode,
+        mentionedModelSelectorValue,
+        mentionedModels,
+        scopeKey,
+      ],
+    );
+
   useLayoutEffect(() => {
-    onConversationControlsChange?.(composerOverridden ? null : conversationControlsSnapshot);
-  }, [composerOverridden, conversationControlsSnapshot, onConversationControlsChange]);
+    onConversationControlsChange?.(
+      composerOverridden ? null : conversationControlsSnapshot,
+    );
+  }, [
+    composerOverridden,
+    conversationControlsSnapshot,
+    onConversationControlsChange,
+  ]);
 
   useLayoutEffect(() => {
     if (!onConversationControlsChange) return;
@@ -958,14 +1199,21 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
   }, [onConversationControlsChange]);
 
   const isMentionedModelSelectorLocked = lockedMentionedModels.length > 1;
-  const missingAssistantMessage = hasMissingPersistedAssistant ? selectAssistantMessage : undefined;
+  const missingAssistantMessage = hasMissingPersistedAssistant
+    ? selectAssistantMessage
+    : undefined;
   const missingModelMessage =
-    assistant && isModelMissing && !selectedModelForMissingAssistantDefault && !isMentionedModelSelectorLocked
-      ? t('code.model_required')
+    assistant &&
+    isModelMissing &&
+    !selectedModelForMissingAssistantDefault &&
+    !isMentionedModelSelectorLocked
+      ? '请选择模型'
       : undefined;
   const missingSelectedModelMessage =
-    useMentionedModelSelector && !isMentionedModelSelectorLocked && mentionedModelSelectorValue.length === 0
-      ? t('code.model_required')
+    useMentionedModelSelector &&
+    !isMentionedModelSelectorLocked &&
+    mentionedModelSelectorValue.length === 0
+      ? '请选择模型'
       : undefined;
   const isModelUnavailable =
     !missingAssistantMessage &&
@@ -993,7 +1241,9 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
   // info 操控模式：流式输出中（非等待审批）时，新消息作为跟进消息排队而非阻塞
   const canSteer = isPending && !awaitingApproval;
   const selectedKnowledgeBasesScopeKey = `${scopeKey}:${selectedAssistantId ?? 'no-assistant'}`;
-  const assistantName = displayAssistant?.name ?? (isAssistantLoading ? t('common.loading') : selectAssistantMessage);
+  const assistantName =
+    displayAssistant?.name ??
+    (isAssistantLoading ? '加载中...' : selectAssistantMessage);
 
   const { canAddImageFile, supportedExts } = useComposerFileCapabilities({
     models: mentionedModels,
@@ -1027,7 +1277,11 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
       return;
     }
     if (editingMessage) return;
-    writeChatDraftCache(text, actionsRef.current.getDraft().tokens, files as unknown as readonly import('./chat/chatDraftCache').DraftCacheAttachment[]);
+    writeChatDraftCache(
+      text,
+      actionsRef.current.getDraft().tokens,
+      files as unknown as readonly import('./chat/chatDraftCache').DraftCacheAttachment[],
+    );
   }, [actionsRef, draftTokenRevision, editingMessage, files, text]);
 
   // info 恢复已保存的草稿
@@ -1038,13 +1292,22 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     if (!savedDraft) return;
 
     exitInputHistoryPreview();
-    actionsRef.current.replaceDraft({ text: savedDraft.text, tokens: savedDraft.draftTokens });
+    actionsRef.current.replaceDraft({
+      text: savedDraft.text,
+      tokens: savedDraft.draftTokens,
+    });
     setText(savedDraft.text);
     setDraftTokens(savedDraft.draftTokens);
     setFiles(savedDraft.files as unknown as RuntimeComposerAttachment[]);
     setMentionedModels(savedDraft.mentionedModels);
     setSelectedKnowledgeBases(savedDraft.selectedKnowledgeBases);
-  }, [actionsRef, exitInputHistoryPreview, setFiles, setMentionedModels, setSelectedKnowledgeBases]);
+  }, [
+    actionsRef,
+    exitInputHistoryPreview,
+    setFiles,
+    setMentionedModels,
+    setSelectedKnowledgeBases,
+  ]);
 
   // info 取消编辑
   const handleCancelEditing = useCallback(() => {
@@ -1056,34 +1319,61 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
 
   const handleLocateEditingMessage = useCallback(() => {
     if (!editingMessageId) return;
-    void EventEmitter.emit(EVENT_NAMES.LOCATE_MESSAGE + ':' + editingMessageId, true);
+    void EventEmitter.emit(
+      EVENT_NAMES.LOCATE_MESSAGE + ':' + editingMessageId,
+      true,
+    );
   }, [editingMessageId]);
 
   // info 恢复可编辑消息草稿（替代 useEffectEvent + ref 模式）
   const restoreEditableMessageDraftRef = useRef<
-    (nextEditingMessage: NonNullable<MessageEditingContextValue['editingMessage']>) => void
+    (
+      nextEditingMessage: NonNullable<
+        MessageEditingContextValue['editingMessage']
+      >,
+    ) => void
   >(() => undefined);
 
   restoreEditableMessageDraftRef.current = (nextEditingMessage) => {
-    const editableDraft = createEditableMessageDraft(nextEditingMessage.parts as unknown as Parameters<typeof createEditableMessageDraft>[0]);
+    const editableDraft = createEditableMessageDraft(
+      nextEditingMessage.parts as unknown as Parameters<
+        typeof createEditableMessageDraft
+      >[0],
+    );
     const originalFilePartsByTokenId = new Map<string, ComposerFilePart>();
     const originalFileParts = nextEditingMessage.parts.filter(
       (part): part is ComposerFilePart => part.type === 'file' && !!part.url,
     );
     originalFileParts.forEach((part, index) => {
       const file = editableDraft.files[index];
-      if (file) originalFilePartsByTokenId.set(chatComposerTokenId.file(file as unknown as { id: string }), part);
+      if (file)
+        originalFilePartsByTokenId.set(
+          chatComposerTokenId.file(file as unknown as { id: string }),
+          part,
+        );
     });
     editingOriginalFilePartsByTokenIdRef.current = originalFilePartsByTokenId;
-    actionsRef.current.replaceDraft({ text: editableDraft.text, tokens: editableDraft.draftTokens });
+    actionsRef.current.replaceDraft({
+      text: editableDraft.text,
+      tokens: editableDraft.draftTokens,
+    });
     setText(editableDraft.text);
     setDraftTokens(editableDraft.draftTokens);
     setFiles(editableDraft.files as unknown as RuntimeComposerAttachment[]);
-    setSelectedKnowledgeBases(getEditableKnowledgeBases(editableDraft.draftTokens, selectableKnowledgeBases));
+    setSelectedKnowledgeBases(
+      getEditableKnowledgeBases(
+        editableDraft.draftTokens,
+        selectableKnowledgeBases,
+      ),
+    );
   };
 
   const restoreEditableMessageDraft = useCallback(
-    (nextEditingMessage: NonNullable<MessageEditingContextValue['editingMessage']>) => {
+    (
+      nextEditingMessage: NonNullable<
+        MessageEditingContextValue['editingMessage']
+      >,
+    ) => {
       restoreEditableMessageDraftRef.current(nextEditingMessage);
     },
     [],
@@ -1095,19 +1385,28 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
       editingOriginalFilePartsByTokenIdRef.current = new Map();
       return;
     }
-    if (restoredEditingSessionIdRef.current === editingMessageForCurrentTopic.editingSessionId) return;
-    restoredEditingSessionIdRef.current = editingMessageForCurrentTopic.editingSessionId;
+    if (
+      restoredEditingSessionIdRef.current ===
+      editingMessageForCurrentTopic.editingSessionId
+    )
+      return;
+    restoredEditingSessionIdRef.current =
+      editingMessageForCurrentTopic.editingSessionId;
 
     if (savedDraftBeforeEditingRef.current?.text === undefined) {
       const historyPreview = exitInputHistoryPreview();
-      const currentDraft = historyPreview.draft ?? actionsRef.current.getDraft();
+      const currentDraft =
+        historyPreview.draft ?? actionsRef.current.getDraft();
       const currentTools = historyPreview.tools;
       savedDraftBeforeEditingRef.current = {
         text: currentDraft.text,
         draftTokens: currentDraft.tokens,
         files: currentTools?.files ?? filesRef.current,
-        mentionedModels: currentTools?.mentionedModels ?? mentionedModelsRef.current,
-        selectedKnowledgeBases: currentTools?.selectedKnowledgeBases ?? selectedKnowledgeBasesRef.current,
+        mentionedModels:
+          currentTools?.mentionedModels ?? mentionedModelsRef.current,
+        selectedKnowledgeBases:
+          currentTools?.selectedKnowledgeBases ??
+          selectedKnowledgeBasesRef.current,
       };
     } else {
       exitInputHistoryPreview();
@@ -1130,16 +1429,24 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     stopEditing();
   }, [restoreSavedDraft, staleEditingMessage, stopEditing]);
 
-  const placeholderText = t('chat.input.placeholder', { key: getSendMessageShortcutLabel(sendMessageShortcut ?? 'Enter') });
+  const placeholderText =
+    '输入消息，按 Enter 发送，输入 / 选择工具或操作，输入 @ 引用话题';
 
   // info 构建 Token 列表
   const tokens = useMemo(
-    () => [...files.map(fileToComposerToken), ...selectedKnowledgeBasesInScope.map(knowledgeBaseToComposerToken)],
+    () => [
+      ...files.map(fileToComposerToken),
+      ...selectedKnowledgeBasesInScope.map(knowledgeBaseToComposerToken),
+    ],
     [files, selectedKnowledgeBasesInScope],
   );
 
   // info 编辑器→状态调和：由工具负责
-  const reconcileTokens = useComposerTokenReconcile({ scope, model: runtimeModel as unknown as { id: string; providerId: string; name: string } | undefined });
+  const reconcileTokens = useComposerTokenReconcile({
+    scope,
+    model: runtimeModel as unknown as
+      { id: string; providerId: string; name: string } | undefined,
+  });
   const handleTokensChange = useCallback(
     (nextDraftTokens: readonly ComposerSerializedToken[]) => {
       reconcileTokens(nextDraftTokens);
@@ -1148,10 +1455,11 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     [reconcileTokens],
   );
 
-  const { sources: entityReferenceSources, hasPendingReference } = useEntityReferenceMentionSource({
-    entityType: 'topic',
-    excludeId: topicId,
-  });
+  const { sources: entityReferenceSources, hasPendingReference } =
+    useEntityReferenceMentionSource({
+      entityType: 'topic',
+      excludeId: topicId,
+    });
 
   // info 暂停处理
   const onPause = useCallback(() => {
@@ -1177,9 +1485,19 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
   const createEmptyTopic = useCallback(
     (payload?: AddNewTopicPayload) => {
       if (isAssistantLoading || hasMissingPersistedAssistant) return;
-      void onCreateEmptyTopic?.(payload ?? (selectedAssistantId ? { assistantId: selectedAssistantId } : undefined));
+      void onCreateEmptyTopic?.(
+        payload ??
+          (selectedAssistantId
+            ? { assistantId: selectedAssistantId }
+            : undefined),
+      );
     },
-    [hasMissingPersistedAssistant, isAssistantLoading, onCreateEmptyTopic, selectedAssistantId],
+    [
+      hasMissingPersistedAssistant,
+      isAssistantLoading,
+      onCreateEmptyTopic,
+      selectedAssistantId,
+    ],
   );
 
   // info 新增话题
@@ -1199,7 +1517,9 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
   }, [addNewTopic]);
 
   const hasNewTopicAction = Boolean(onCreateEmptyTopic || onNewTopic);
-  const newTopicDisabled = Boolean(onCreateEmptyTopic) && (isAssistantLoading || hasMissingPersistedAssistant);
+  const newTopicDisabled =
+    Boolean(onCreateEmptyTopic) &&
+    (isAssistantLoading || hasMissingPersistedAssistant);
 
   // info 开始新上下文
   const handleStartNewContext = useCallback(async () => {
@@ -1211,18 +1531,18 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
       actionsRef.current.focus('end');
     } catch (error) {
       loggerCtx.warn('Failed to update context boundary', { error });
-      toast.error(t('message.error.operation_unavailable'));
+      toast.error('当前消息操作不可用，请重试。');
     } finally {
       setIsStartingNewContext(false);
     }
-  }, [actionsRef, chatWrite, clearContextDisabled, t]);
+  }, [actionsRef, chatWrite, clearContextDisabled]);
 
   // info 根面板引导项
   const rootPanelLeadingItems = useMemo<QuickPanelListItem[]>(() => {
     const items: QuickPanelListItem[] = [];
 
     if (hasNewTopicAction) {
-      const label = t('chat.conversation.new');
+      const label = '新对话';
       items.push({
         id: CHAT_NEW_CONVERSATION_TOOL_ID,
         label,
@@ -1237,7 +1557,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     }
 
     return items;
-  }, [addNewTopic, hasNewTopicAction, newTopicDisabled, t]);
+  }, [addNewTopic, hasNewTopicAction, newTopicDisabled]);
 
   // info 工具栏自定义工具
   const toolbarCustomTools = useMemo<ComposerToolbarCustomTool[]>(
@@ -1246,7 +1566,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
         ? [
             {
               id: CHAT_NEW_CONVERSATION_TOOL_ID,
-              label: t('chat.conversation.new'),
+              label: '新对话',
               icon: <NewConversationIcon size={18} aria-hidden />,
               disabled: newTopicDisabled,
               customizePlacement: 'leading' as const,
@@ -1259,7 +1579,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
         ? [
             {
               id: CHAT_CLEAR_CONTEXT_TOOL_ID,
-              label: t('chat.input.new.context'),
+              label: '清除上下文',
               icon: <Eraser size={18} aria-hidden />,
               disabled: clearContextDisabled,
               customizePlacement: 'leading' as const,
@@ -1271,15 +1591,23 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
         : []),
       ...CHAT_TOOLBAR_CUSTOM_TOOLS,
     ],
-    [addNewTopic, chatWrite, clearContextDisabled, handleStartNewContext, hasNewTopicAction, newTopicDisabled, t],
+    [
+      addNewTopic,
+      chatWrite,
+      clearContextDisabled,
+      handleStartNewContext,
+      hasNewTopicAction,
+      newTopicDisabled,
+    ],
   );
 
   // info 根面板附加项
   const rootPanelAdditionalItems = useMemo<QuickPanelListItem[]>(() => {
     const items = [customizePanelItem];
-    if (!chatWrite || pinnedToolIds.includes(CHAT_CLEAR_CONTEXT_TOOL_ID)) return items;
+    if (!chatWrite || pinnedToolIds.includes(CHAT_CLEAR_CONTEXT_TOOL_ID))
+      return items;
 
-    const label = t('chat.input.new.context');
+    const label = '清除上下文';
     items.push({
       id: CHAT_CLEAR_CONTEXT_TOOL_ID,
       label,
@@ -1290,7 +1618,13 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
       action: () => void handleStartNewContext(),
     });
     return items;
-  }, [chatWrite, clearContextDisabled, customizePanelItem, handleStartNewContext, pinnedToolIds, t]);
+  }, [
+    chatWrite,
+    clearContextDisabled,
+    customizePanelItem,
+    handleStartNewContext,
+    pinnedToolIds,
+  ]);
 
   // info 表面动作变更
   const handleSurfaceActionsChange = useCallback(
@@ -1302,7 +1636,10 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
 
   useEffect(() => {
     return EventEmitter.on(EVENT_NAMES.FOCUS_CHAT_COMPOSER, (payload) => {
-      const topicId = typeof payload === 'object' && payload ? (payload as { topicId?: string }).topicId : undefined;
+      const topicId =
+        typeof payload === 'object' && payload
+          ? (payload as { topicId?: string }).topicId
+          : undefined;
       if (topicId !== streamScopeKey) return;
       actionsRef.current.focus('end');
     });
@@ -1312,20 +1649,31 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     Object.assign(actionsRef.current, { addNewTopic });
   }, [actionsRef, addNewTopic]);
 
-  useComposerQuoteInsertion(actionsRef as unknown as React.RefObject<import('./shared/composerQuote').QuoteInsertionActions>);
+  useComposerQuoteInsertion(
+    actionsRef as unknown as React.RefObject<
+      import('./shared/composerQuote').QuoteInsertionActions
+    >,
+  );
 
   const isActiveTab = useIsActiveTab();
-  useCommandHandler('topic.create', handleNewTopicShortcut, { enabled: isActiveTab });
-  useCommandHandler('chat.context.toggle_new', () => void handleStartNewContext(), {
-    enabled: isActiveTab && Boolean(chatWrite) && !clearContextDisabled,
+  useCommandHandler('topic.create', handleNewTopicShortcut, {
+    enabled: isActiveTab,
   });
+  useCommandHandler(
+    'chat.context.toggle_new',
+    () => void handleStartNewContext(),
+    {
+      enabled: isActiveTab && Boolean(chatWrite) && !clearContextDisabled,
+    },
+  );
 
   // info 构建排队消息载荷
   const buildQueuedPayload = useCallback(
     (draft: ComposerSerializedDraft): ComposerQueuedMessagePayload | null => {
       const payload = buildComposerQueuedPayload(draft, {
         files: files as unknown as FileUIPart[],
-        fileTokenId: (file: FileUIPart) => chatComposerTokenId.file({ id: file.uid }),
+        fileTokenId: (file: FileUIPart) =>
+          chatComposerTokenId.file({ id: file.uid }),
         requireText: false,
         extra: (_tokenIds: Set<string>, _attachedFiles: FileUIPart[]) => ({
           mentionedModels: mentionedModels.length
@@ -1333,11 +1681,16 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
             : undefined,
           reasoningEffort:
             assistantId && speedControlModel
-              ? resolveComposerReasoningEffort(speedControlModel, reasoningEffort)
+              ? resolveComposerReasoningEffort(
+                  speedControlModel,
+                  reasoningEffort,
+                )
               : assistantId
                 ? reasoningEffort
                 : 'default',
-          ...(fastMode && speedControlModel?.supportsFastMode === true ? { fastMode: true } : {}),
+          ...(fastMode && speedControlModel?.supportsFastMode === true
+            ? { fastMode: true }
+            : {}),
         }),
       });
       if (!payload) return null;
@@ -1348,20 +1701,35 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
         .map((base) => base.id);
       return {
         ...payload,
-        userMessageParts: withKnowledgeScopePart([] as CherryMessagePart[], knowledgeBaseIds),
+        userMessageParts: withKnowledgeScopePart(
+          [] as CherryMessagePart[],
+          knowledgeBaseIds,
+        ),
       };
     },
-    [assistantId, fastMode, files, mentionedModels, reasoningEffort, selectedKnowledgeBasesInScope, speedControlModel],
+    [
+      assistantId,
+      fastMode,
+      files,
+      mentionedModels,
+      reasoningEffort,
+      selectedKnowledgeBasesInScope,
+      speedControlModel,
+    ],
   );
 
   // info 发送排队载荷
   const sendQueuedPayload = useCallback(
-    async (payload: ComposerQueuedMessagePayload, scrollEligibilityCaptured = false) => {
+    async (
+      payload: ComposerQueuedMessagePayload,
+      scrollEligibilityCaptured = false,
+    ) => {
       if (!scrollEligibilityCaptured) captureLocalSendScrollEligibility?.();
       setIsSending(true);
 
       try {
-        const attachments = (payload.attachments as ComposerAttachment[] | undefined) ?? [];
+        const attachments =
+          (payload.attachments as ComposerAttachment[] | undefined) ?? [];
         const fileParts = await buildFilePartsForAttachments(attachments);
         await onSend(payload.text, {
           mentionedModels: payload.mentionedModels,
@@ -1403,8 +1771,10 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     scopeKey: selectedKnowledgeBasesScopeKey,
     isFulfilled,
     markSeen,
-    onDrain: sendQueuedPayload as unknown as (payload: import('../useFollowupQueue').ComposerQueuedMessagePayload) => Promise<boolean>,
-    onDrainFailed: () => toast.error(t('chat.input.send_failed')),
+    onDrain: sendQueuedPayload as unknown as (
+      payload: import('../useFollowupQueue').ComposerQueuedMessagePayload,
+    ) => Promise<boolean>,
+    onDrainFailed: () => toast.error('消息发送失败'),
   });
 
   // info 恢复跟进消息草稿
@@ -1415,19 +1785,35 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
       skipDraftCacheWriteForHistoryPreviewRef.current = false;
       actionsRef.current.replaceDraft(item.draft);
       setText(item.draft.text);
-      setDraftTokens(item.draft.tokens.length ? [...item.draft.tokens] : undefined);
-      setFiles((item.payload.attachments as ComposerAttachment[] | undefined) ?? []);
-      restoreKnowledgeBaseSelection((getKnowledgeBaseIdsFromParts(item.payload.userMessageParts as CherryMessagePart[]) ?? []) as string[]);
-      const queuedModels = ((item.payload.mentionedModels as string[] | undefined) ?? [])
-        .map((modelId: string) => allModels.find((candidate: AdapterModel) => candidate.id === modelId))
-        .filter((candidate): candidate is AdapterModel => candidate !== undefined);
+      setDraftTokens(
+        item.draft.tokens.length ? [...item.draft.tokens] : undefined,
+      );
+      setFiles(
+        (item.payload.attachments as ComposerAttachment[] | undefined) ?? [],
+      );
+      restoreKnowledgeBaseSelection(
+        (getKnowledgeBaseIdsFromParts(
+          item.payload.userMessageParts as CherryMessagePart[],
+        ) ?? []) as string[],
+      );
+      const queuedModels = (
+        (item.payload.mentionedModels as string[] | undefined) ?? []
+      )
+        .map((modelId: string) =>
+          allModels.find((candidate: AdapterModel) => candidate.id === modelId),
+        )
+        .filter(
+          (candidate): candidate is AdapterModel => candidate !== undefined,
+        );
       if (queuedModels.length > 0) {
         changeMentionedModelMultiSelectMode(queuedModels.length > 1);
         selectMentionedModels(queuedModels as unknown as Model[]);
       } else {
         restoreMentionedModelSelector();
       }
-      handleReasoningEffortChange((item.payload.reasoningEffort as ReasoningEffortOption) ?? 'default');
+      handleReasoningEffortChange(
+        (item.payload.reasoningEffort as ReasoningEffortOption) ?? 'default',
+      );
       setFastMode(item.payload.fastMode === true);
     },
     [
@@ -1449,12 +1835,18 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     async (draft: ComposerSerializedDraft) => {
       const normalizedDraft = trimComposerDraftBoundaryBlankLines(draft);
       const tokenIds = getComposerTokenIds(normalizedDraft.tokens);
-      const payloadFiles = files.filter((file) => tokenIds.has(chatComposerTokenId.file(file)));
+      const payloadFiles = files.filter((file) =>
+        tokenIds.has(chatComposerTokenId.file(file)),
+      );
       if (hasUnsyncedComposerAttachments(files, payloadFiles)) return null;
 
-      const originalFilePartsByTokenId = editingOriginalFilePartsByTokenIdRef.current;
+      const originalFilePartsByTokenId =
+        editingOriginalFilePartsByTokenIdRef.current;
 
-      const newFiles = payloadFiles.filter((file) => !originalFilePartsByTokenId.has(chatComposerTokenId.file(file)));
+      const newFiles = payloadFiles.filter(
+        (file) =>
+          !originalFilePartsByTokenId.has(chatComposerTokenId.file(file)),
+      );
       const [textPart] = createComposerUserMessageParts(normalizedDraft);
       const newFileParts = await buildFilePartsForAttachments(newFiles);
       const rebuiltFileParts = new Map<string, CherryMessagePart>();
@@ -1496,14 +1888,18 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
         const editingSessionId = editingMessageForCurrentTopic.editingSessionId;
         if (editSaveInFlightSessionIdRef.current === editingSessionId) return;
 
-        const isAssistantReply = editingMessageForCurrentTopic.message.role === 'assistant';
+        const isAssistantReply =
+          editingMessageForCurrentTopic.message.role === 'assistant';
         if (!chatWrite) {
-          toast.error(t('message.error.operation_unavailable'));
+          toast.error('当前消息操作不可用，请重试。');
           return;
         }
 
-        if (isAssistantReply && !canEditAssistantMessageParts(editingMessageForCurrentTopic.parts)) {
-          toast.error(t('message.error.operation_unavailable'));
+        if (
+          isAssistantReply &&
+          !canEditAssistantMessageParts(editingMessageForCurrentTopic.parts)
+        ) {
+          toast.error('当前消息操作不可用，请重试。');
           return;
         }
 
@@ -1514,21 +1910,31 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
           if (!editedParts) return;
 
           const savedParts = isAssistantReply
-            ? replaceComposerEditableMessageParts(editingMessageForCurrentTopic.parts, editedParts)
+            ? replaceComposerEditableMessageParts(
+                editingMessageForCurrentTopic.parts,
+                editedParts,
+              )
             : editedParts;
           if (isAssistantReply) {
-            await chatWrite.editMessage(editingMessageForCurrentTopic.message.id, savedParts);
+            await chatWrite.editMessage(
+              editingMessageForCurrentTopic.message.id,
+              savedParts,
+            );
           } else {
             const editedTurnOptions = isMentionedModelSelectorLocked
               ? undefined
               : {
                   reasoningEffort:
                     assistantId && speedControlModel
-                      ? resolveComposerReasoningEffort(speedControlModel, reasoningEffort)
+                      ? resolveComposerReasoningEffort(
+                          speedControlModel,
+                          reasoningEffort,
+                        )
                       : assistantId
                         ? reasoningEffort
                         : 'default',
-                  fastMode: fastMode && speedControlModel?.supportsFastMode === true,
+                  fastMode:
+                    fastMode && speedControlModel?.supportsFastMode === true,
                 };
             await chatWrite.forkAndResend(
               editingMessageForCurrentTopic.message.id,
@@ -1536,7 +1942,10 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
               editedTurnOptions,
             );
           }
-          if (editingMessageForCurrentTopicRef.current?.editingSessionId === editingSessionId) {
+          if (
+            editingMessageForCurrentTopicRef.current?.editingSessionId ===
+            editingSessionId
+          ) {
             restoreSavedDraft();
             stopEditing();
           }
@@ -1545,7 +1954,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
             error,
             role: editingMessageForCurrentTopic.message.role,
           });
-          toast.error(t('message.error.operation_unavailable'));
+          toast.error('当前消息操作不可用，请重试。');
         } finally {
           if (editSaveInFlightSessionIdRef.current === editingSessionId) {
             editSaveInFlightSessionIdRef.current = null;
@@ -1562,8 +1971,12 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
         return;
       }
 
-      if (!runtimeModel && !selectedModelForMissingAssistantDefault && !selectedModelForUnlinkedHome) {
-        toast.error(t('code.model_required'));
+      if (
+        !runtimeModel &&
+        !selectedModelForMissingAssistantDefault &&
+        !selectedModelForUnlinkedHome
+      ) {
+        toast.error('请选择模型');
         return;
       }
 
@@ -1587,7 +2000,9 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
 
       captureLocalSendScrollEligibility?.();
       if (selectedModelForMissingAssistantDefault) {
-        await handleModelSelect(selectedModelForMissingAssistantDefault as Model);
+        await handleModelSelect(
+          selectedModelForMissingAssistantDefault as Model,
+        );
       }
 
       // info 乐观清除草稿作为重入保护，但先快照当前内容
@@ -1601,7 +2016,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
         setText(previousText);
         setFiles(previousFiles);
         setSelectedKnowledgeBases(previousKnowledgeBases);
-        toast.error(t('chat.input.send_failed'));
+        toast.error('消息发送失败');
       }
     },
     [
@@ -1638,7 +2053,6 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
       staleEditingMessage,
       stopEditing,
       restoreSavedDraft,
-      t,
       text,
     ],
   );
@@ -1678,8 +2092,6 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     ],
   );
 
-  if (isMultiSelectMode) return null;
-
   const controlSlots = renderControls({
     assistantId: selectedAssistantId,
     assistantName,
@@ -1693,14 +2105,19 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     mentionedModelMultiSelectMode,
     useMentionedModelSelector,
     shouldAutoSelectCreatedAssistant: Boolean(onDraftAssistantChange),
-    selectModelLabel: runtimeModelPending ? t('common.loading') : t('button.select_model'),
+    selectModelLabel: runtimeModelPending ? '加载中...' : '选择模型',
     topBarPortalAvailable,
     topBarPortalIconOnly,
     renderPersistentToolShortcuts,
     onAssistantChange: handleAssistantChange,
-    onModelSelect: handleModelSelect as unknown as (model: { id: string; name: string } | undefined) => void,
-    onMentionedModelsSelect: handleMentionedModelsSelect as unknown as (models: { id: string; name: string }[]) => void,
-    onMentionedModelMultiSelectModeChange: handleMentionedModelMultiSelectModeChange,
+    onModelSelect: handleModelSelect as unknown as (
+      model: { id: string; name: string } | undefined,
+    ) => void,
+    onMentionedModelsSelect: handleMentionedModelsSelect as unknown as (
+      models: { id: string; name: string }[],
+    ) => void,
+    onMentionedModelMultiSelectModeChange:
+      handleMentionedModelMultiSelectModeChange,
     onMentionedModelSelectorRestore: handleMentionedModelSelectorRestore,
   });
 
@@ -1714,13 +2131,29 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     />
   ) : null;
 
+  const handleQuickPanelOpen = useCallback(() => {
+    quickPanel.open({ list: [], symbol: '+' });
+  }, [quickPanel]);
+
+  if (isMultiSelectMode) return null;
+
   return (
     <ComposerToolDerivedStateProvider
       couldAddImageFile={canAddImageFile}
       extensions={supportedExts}
-      selectableKnowledgeBases={selectableKnowledgeBases}>
+      selectableKnowledgeBases={selectableKnowledgeBases}
+    >
       {displayAssistant && runtimeModel && (
-        <ComposerToolRuntimeHost scope={scope} model={displayAssistant as unknown as { id: string; providerId: string; name: string }} />
+        <ComposerToolRuntimeHost
+          scope={scope}
+          model={
+            displayAssistant as unknown as {
+              id: string;
+              providerId: string;
+              name: string;
+            }
+          }
+        />
       )}
       <ResourceEditDialogEventHost />
       <ComposerPinnedToolsProvider value={pinnedToolIds}>
@@ -1733,7 +2166,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
           onTokensChange={handleTokensChange}
           suggestionSources={entityReferenceSources}
           resolveKnowledgeBaseMarker={resolveKnowledgeBaseMarker}
-          placeholder={searching ? t('chat.input.translating') : placeholderText}
+          placeholder={searching ? '翻译中...' : placeholderText}
           sendDisabled={
             (text.trim().length === 0 && files.length === 0) ||
             (loading && !canSteer) ||
@@ -1748,8 +2181,10 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
           }
           sendBlockedReason={
             isSavingEdit || sendDisabled || hasPendingReference
-              ? t('common.loading')
-              : (missingAssistantMessage ?? missingModelMessage ?? missingSelectedModelMessage)
+              ? '加载中...'
+              : (missingAssistantMessage ??
+                missingModelMessage ??
+                missingSelectedModelMessage)
           }
           isLoading={loading}
           onSendDraft={handleSendDraft}
@@ -1773,9 +2208,11 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
                 onSteer={async (id) => {
                   const item = queuedFollowups.find((entry) => entry.id === id);
                   if (!item) return;
-                  const sent = await sendQueuedPayload(item.payload as unknown as ComposerQueuedMessagePayload);
+                  const sent = await sendQueuedPayload(
+                    item.payload as unknown as ComposerQueuedMessagePayload,
+                  );
                   if (sent) removeFollowup(id);
-                  else toast.error(t('chat.input.send_failed'));
+                  else toast.error('消息发送失败');
                 }}
                 onEdit={(id) => {
                   const item = queuedFollowups.find((entry) => entry.id === id);
@@ -1789,7 +2226,11 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
             ) : undefined
           }
           supportedExts={supportedExts}
-          setFiles={setFiles as unknown as React.Dispatch<React.SetStateAction<unknown[]>>}
+          setFiles={
+            setFiles as unknown as React.Dispatch<
+              React.SetStateAction<unknown[]>
+            >
+          }
           filesCount={files.length}
           isExpanded={isExpanded}
           onExpandedChange={setIsExpanded}
@@ -1807,9 +2248,15 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
           toolLaunchersVersion={toolLaunchersVersion}
           rootPanelLeadingItems={rootPanelLeadingItems}
           rootPanelAdditionalItems={rootPanelAdditionalItems}
-          onToolLauncherSelect={(launcher: unknown, options: unknown) => dispatchLauncher(launcher as import('../toolLauncher').ComposerToolLauncher, options as import('../toolLauncher').ComposerToolLauncherActionOptions)}
+          onToolLauncherSelect={(launcher: unknown, options: unknown) =>
+            dispatchLauncher(
+              launcher as import('../toolLauncher').ComposerToolLauncher,
+              options as import('../toolLauncher').ComposerToolLauncherActionOptions,
+            )
+          }
           deferQuickPanel={deferQuickPanel}
           sendAccessory={sendAccessory}
+          onQuickPanelOpen={handleQuickPanelOpen}
           {...controlSlots}
         />
       </ComposerPinnedToolsProvider>
@@ -1825,7 +2272,11 @@ const ChatComposer: React.FC<ChatComposerProps> = (props) => {
   return (
     <ChatComposerRoot
       {...props}
-      renderControls={props.externalContextControls ? renderChatInputControls : renderChatToolbarControls}
+      renderControls={
+        props.externalContextControls
+          ? renderChatInputControls
+          : renderChatToolbarControls
+      }
     />
   );
 };
@@ -1837,7 +2288,11 @@ export const ChatHomeComposer: React.FC<ChatComposerProps> = (props) => {
       {...props}
       useMentionedModelSelector
       forceNarrowLayout
-      renderControls={props.externalContextControls ? renderChatHomeInputControls : renderChatHomeControls}
+      renderControls={
+        props.externalContextControls
+          ? renderChatHomeInputControls
+          : renderChatHomeControls
+      }
     />
   );
 };

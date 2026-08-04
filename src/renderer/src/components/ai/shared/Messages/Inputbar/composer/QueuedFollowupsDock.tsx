@@ -3,7 +3,6 @@
 // info 在输入框上方显示排队的跟进消息，支持拖拽排序、操控、编辑、移除、暂停/恢复排空
 
 import React from 'react';
-import { useTranslation } from 'react-i18next';
 import { Button, Tooltip } from 'antd';
 import { Pause, Play, X, ChevronUp, GripVertical, Pencil } from 'lucide-react';
 import type { FollowupQueueItem } from './useFollowupQueue';
@@ -90,7 +89,6 @@ function QueuedFollowupRow({
   onEdit: (id: string) => void;
   onRemove: (id: string) => void;
 }) {
-  const { t } = useTranslation();
   const previewText = item.draft
     ? excludeComposerDraftTokens(item.draft, (token) =>
         isComposerInputTokenKind(token.kind),
@@ -147,32 +145,32 @@ function QueuedFollowupRow({
           opacity: 0,
           transition: 'opacity 150ms',
         }}>
-        <Tooltip placement="top" title={t('chat.input.followup_queue.steer')}>
+        <Tooltip placement="top" title="插入消息">
           <Button
             type="text"
             size="small"
             style={{ width: 28, height: 28, padding: 0, boxShadow: 'none' }}
-            aria-label={t('chat.input.followup_queue.steer')}
+            aria-label="插入消息"
             onClick={() => onSteer(item.id)}>
             <ChevronUp size={16} />
           </Button>
         </Tooltip>
-        <Tooltip placement="top" title={t('chat.input.followup_queue.edit')}>
+        <Tooltip placement="top" title="编辑">
           <Button
             type="text"
             size="small"
             style={{ width: 28, height: 28, padding: 0, boxShadow: 'none' }}
-            aria-label={t('chat.input.followup_queue.edit')}
+            aria-label="编辑"
             onClick={() => onEdit(item.id)}>
             <Pencil size={16} />
           </Button>
         </Tooltip>
-        <Tooltip placement="top" title={t('chat.input.followup_queue.remove')}>
+        <Tooltip placement="top" title="移除">
           <Button
             type="text"
             size="small"
             style={{ width: 28, height: 28, padding: 0, boxShadow: 'none' }}
-            aria-label={t('chat.input.followup_queue.remove')}
+            aria-label="移除"
             onClick={() => onRemove(item.id)}>
             <X size={16} />
           </Button>
@@ -192,7 +190,6 @@ export function QueuedFollowupsDock({
   onRemove,
   onReorder: _onReorder,
 }: QueuedFollowupsDockProps) {
-  const { t } = useTranslation();
 
   if (items.length === 0) return null;
 
@@ -214,14 +211,14 @@ export function QueuedFollowupsDock({
           padding: '0 6px 4px 6px',
         }}>
         <span style={{ color: 'rgba(0,0,0,0.45)', fontSize: 12 }}>
-          {t('chat.input.followup_queue.title', { count: items.length })}
+          {`排队中 (${items.length})`}
         </span>
         <Tooltip
           placement="top"
           title={
             paused
-              ? t('chat.input.followup_queue.resume')
-              : t('chat.input.followup_queue.pause')
+              ? '恢复自动发送'
+              : '暂停自动发送'
           }>
           <Button
             type="text"
@@ -229,8 +226,8 @@ export function QueuedFollowupsDock({
             style={{ width: 24, height: 24, padding: 0 }}
             aria-label={
               paused
-                ? t('chat.input.followup_queue.resume')
-                : t('chat.input.followup_queue.pause')
+                ? '恢复自动发送'
+                : '暂停自动发送'
             }
             onClick={onTogglePause}>
             {paused ? <Play size={14} /> : <Pause size={14} />}

@@ -2,7 +2,6 @@
 // info 提供 Agent 会话的 Agent 选择器、模型选择器和工作区选择器
 
 import React, { useCallback } from 'react';
-import { useTranslation } from 'react-i18next';
 import { Button, Tooltip } from 'antd';
 import { Bot, ChevronDown, CircleSlash, Folder, Sparkles, TriangleAlert, X } from 'lucide-react';
 
@@ -211,13 +210,12 @@ function WorkspaceControl({
   | 'iconOnly'
   | 'onWorkspaceChange'
 >) {
-  const { t } = useTranslation();
   const baseTriggerClassName =
     side === 'bottom' ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS : COMPOSER_SELECTOR_BUTTON_CLASS;
   const hasWarning = Boolean(workspaceWarning);
   const isSystemWorkspace = workspace?.type === 'system';
   const workspaceLabel = isSystemWorkspace
-    ? t('agent.session.workspace_selector.no_project')
+    ? '不使用工作目录'
     : (workspace?.name ?? selectWorkspaceLabel);
   const canQuickClearWorkspace = Boolean(onWorkspaceChange && workspace && !iconOnly);
 
@@ -266,7 +264,7 @@ function WorkspaceControl({
             )}
           />
           {canQuickClearWorkspace && (
-            <Tooltip title={t('agent.session.workspace_selector.no_project')} placement="top">
+            <Tooltip title={'不使用工作目录'} placement="top">
               <span
                 data-clear-workspace-button
                 data-testid="clear-workspace-button"

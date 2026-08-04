@@ -10,6 +10,7 @@ import type { ComposerContextValue } from '../Messages/Inputbar/composer/Compose
 import { ChatHomeComposer } from '../Messages/Inputbar/composer/variants/ChatComposer';
 import { ChatWriteProvider } from '../Messages/Inputbar/composer/ChatWriteContext';
 import { MessageEditingProvider } from '../Messages/Inputbar/composer/MessageEditingContext';
+import { QuickPanelProvider } from '../Messages/Inputbar/composer/quickPanel/QuickPanelProvider';
 import type { CherryMessagePart } from '../Messages/Inputbar/composer/variants/chat/messageEditingDraft';
 import {
   PartsProvider,
@@ -27,7 +28,11 @@ import { useV2RenderingPipeline } from '../hooks/useV2RenderingPipeline';
 import { useV2ChatOverrides } from '../hooks/useV2ChatOverrides';
 import { useTopicMessagesCache } from '../hooks/useTopicMessagesCache';
 import { useExecutionOverlay } from '../hooks/useExecutionOverlay';
-import type { ExecutionOverlayApi, ActiveExecution, ExecutionFinishEvent } from '../hooks/useExecutionOverlay';
+import type {
+  ExecutionOverlayApi,
+  ActiveExecution,
+  ExecutionFinishEvent,
+} from '../hooks/useExecutionOverlay';
 import type { YuanUIMessage } from '../types/message';
 import type { YuanMessagePart, FilePart } from '../types/parts';
 import type { AiChatPanelConfig } from '../AiChatPanel/types';
@@ -82,7 +87,10 @@ export interface V2ChatContentProps {
   // info SSE 传输实例（用于流式覆盖层）
   transport?: SSEChatTransport;
   // info 执行结束回调
-  onExecutionFinish?: (executionId: string, event: ExecutionFinishEvent) => void;
+  onExecutionFinish?: (
+    executionId: string,
+    event: ExecutionFinishEvent,
+  ) => void;
   // info 思考/工具显隐受控值（由外部 ChatShellHeader 注入；未提供时内部管理并渲染悬浮竖排按钮）
   showThinking?: boolean;
   showTools?: boolean;
@@ -284,7 +292,10 @@ interface V2ChatContentInnerProps {
   // info SSE 传输实例（用于流式覆盖层）
   transport?: SSEChatTransport;
   // info 执行结束回调
-  onExecutionFinish?: (executionId: string, event: ExecutionFinishEvent) => void;
+  onExecutionFinish?: (
+    executionId: string,
+    event: ExecutionFinishEvent,
+  ) => void;
   // info 思考/工具显隐受控值（由外部 ChatShellHeader 注入；未提供时内部管理并渲染悬浮竖排按钮）
   showThinking?: boolean;
   showTools?: boolean;
@@ -307,10 +318,10 @@ function V2ChatContentInner({
   onStopGeneration,
   messagesEndpoint,
   onDeleteMessage,
-  knowledgeBaseIds,
-  knowledgeBaseOptions,
-  onKnowledgeBaseIdsChange,
-  showPermissionModeToggle,
+  knowledgeBaseIds: _knowledgeBaseIds,
+  knowledgeBaseOptions: _knowledgeBaseOptions,
+  onKnowledgeBaseIdsChange: _onKnowledgeBaseIdsChange,
+  showPermissionModeToggle: _showPermissionModeToggle,
   composerContext,
   activeExecutions,
   transport,
@@ -327,8 +338,6 @@ function V2ChatContentInner({
   }, [oldMessages]);
 
   // info P1: Plan 模式多模型选择状态
-  const [planModelId, setPlanModelId] = useState<string | undefined>();
-  const [smallModelId, setSmallModelId] = useState<string | undefined>();
 
   // info 将旧 AiChatMessage 数组转换为 YuanUIMessage 数组
   // info 包含 thinking 字段的 assistant 消息会生成 reasoning part（用于思考链渲染）
@@ -534,17 +543,34 @@ function V2ChatContentInner({
   // info 发送消息处理 — 适配 ChatHomeComposer onSend 签名（文本 + 可选 options）
   // info userMessageParts 中包含文件等附件，从中提取 FilePart 乐观追加到 SWR 缓存
   const handleSend = useCallback(
-    async (text: string, options?: { userMessageParts?: CherryMessagePart[]; reasoningEffort?: string; fastMode?: boolean }) => {
+    async (
+      text: string,
+      options?: {
+        userMessageParts?: CherryMessagePart[];
+        reasoningEffort?: string;
+        fastMode?: boolean;
+      },
+    ) => {
       // info 通过 body 传递能力标记
       const capabilities: Record<string, unknown> = {};
-      if (options?.reasoningEffort) capabilities.reasoningEffort = options.reasoningEffort;
+      if (options?.reasoningEffort)
+        capabilities.reasoningEffort = options.reasoningEffort;
       if (options?.fastMode) capabilities.fastMode = true;
-      onSendMessage(text, config.sender.selectedModelId, Object.keys(capabilities).length > 0 ? capabilities : undefined);
+      onSendMessage(
+        text,
+        config.sender.selectedModelId,
+        Object.keys(capabilities).length > 0 ? capabilities : undefined,
+      );
 
       // info 乐观追加用户消息到 SWR 缓存
       const optimisticId = `opt-${Date.now()}`;
       const optimisticParts: YuanMessagePart[] = [
-        { type: 'text', text, id: `${optimisticId}-text`, timestamp: Date.now() },
+        {
+          type: 'text',
+          text,
+          id: `${optimisticId}-text`,
+          timestamp: Date.now(),
+        },
       ];
       // info 从 options.userMessageParts 中提取文件附件
       if (options?.userMessageParts) {
@@ -585,9 +611,12 @@ function V2ChatContentInner({
   }, []);
 
   // info 助手切换回调 — 由 ChatHomeComposer 的 onDraftAssistantChange 触发
-  const handleDraftAssistantChange = useCallback(async (_assistantId: string | null) => {
-    // TODO: 后续实现助手切换逻辑
-  }, []);
+  const handleDraftAssistantChange = useCallback(
+    async (_assistantId: string | null) => {
+      // TODO: 后续实现助手切换逻辑
+    },
+    [],
+  );
 
   // info V2 模式已在 V2ChatContent 外层判断，这里始终渲染 V2
 
@@ -639,75 +668,80 @@ function V2ChatContentInner({
               onToggleThinking={handleToggleThinking}
               onToggleTools={handleToggleTools}
             >
-            <V2Layout>
-              {/* info 错误信息横幅 */}
-              {error && <ErrorBanner>{error}</ErrorBanner>}
-              {/* info 外部注入的额外错误信息 */}
-              {config.extraErrors}
+              <V2Layout>
+                {/* info 错误信息横幅 */}
+                {error && <ErrorBanner>{error}</ErrorBanner>}
+                {/* info 外部注入的额外错误信息 */}
+                {config.extraErrors}
 
-              {/* info 额外内容（上下文卡片、摘要等） */}
-              {config.extraChatAreaContent}
+                {/* info 额外内容（上下文卡片、摘要等） */}
+                {config.extraChatAreaContent}
 
-              <CenterContainer>
-                {/* info 消息列表区域 — 包裹 XBubbleFooterActionProvider 提供操作回调 */}
-                <MessageArea>
-                  {/* info 非受控（无外部头部注入）时渲染悬浮竖排圆形切换按钮，参考消息流图 icon 风格 */}
-                  {!isVisibilityControlled && (
-                    <MessageAreaHeader>
-                      <AiDisplayToggle
-                        vertical
-                        showThinking={showThinking}
-                        showTools={showTools}
-                        onToggleThinking={handleToggleThinking}
-                        onToggleTools={handleToggleTools}
+                <CenterContainer>
+                  {/* info 消息列表区域 — 包裹 XBubbleFooterActionProvider 提供操作回调 */}
+                  <MessageArea>
+                    {/* info 非受控（无外部头部注入）时渲染悬浮竖排圆形切换按钮，参考消息流图 icon 风格 */}
+                    {!isVisibilityControlled && (
+                      <MessageAreaHeader>
+                        <AiDisplayToggle
+                          vertical
+                          showThinking={showThinking}
+                          showTools={showTools}
+                          onToggleThinking={handleToggleThinking}
+                          onToggleTools={handleToggleTools}
+                        />
+                      </MessageAreaHeader>
+                    )}
+                    <XBubbleFooterActionProvider actions={footerActions}>
+                      <Messages
+                        topicId={topic}
+                        messages={displayMessages}
+                        isStreaming={isStreaming}
+                        loadOlder={loadOlder}
+                        hasOlder={hasOlder}
+                        placeholder={{
+                          welcomeTitle: config.placeholder.welcomeTitle,
+                          welcomeDescription:
+                            config.placeholder.welcomeDescription,
+                          promptGroups: config.placeholder.promptGroups,
+                          extractPromptText:
+                            config.placeholder.extractPromptText,
+                        }}
+                        onPromptClick={(text) =>
+                          onSendMessage(text, config.sender.selectedModelId)
+                        }
                       />
-                    </MessageAreaHeader>
-                  )}
-                  <XBubbleFooterActionProvider actions={footerActions}>
-                    <Messages
-                      topicId={topic}
-                      messages={displayMessages}
-                      isStreaming={isStreaming}
-                      loadOlder={loadOlder}
-                      hasOlder={hasOlder}
-                      placeholder={{
-                        welcomeTitle: config.placeholder.welcomeTitle,
-                        welcomeDescription:
-                          config.placeholder.welcomeDescription,
-                        promptGroups: config.placeholder.promptGroups,
-                        extractPromptText: config.placeholder.extractPromptText,
-                      }}
-                      onPromptClick={(text) =>
-                        onSendMessage(text, config.sender.selectedModelId)
-                      }
-                    />
-                  </XBubbleFooterActionProvider>
-                </MessageArea>
+                    </XBubbleFooterActionProvider>
+                  </MessageArea>
 
-                {/* info 输入栏（固定在底部） */}
-                <InputArea>
-                  {/* info 上下文区域（选定元素标签、整页上下文等） */}
-                  {config.sender?.contextArea}
-                  {/* info ConversationComposerSlot 包裹 ChatHomeComposer + Provider，覆盖层活跃时替换主输入栏 */}
-                  <ConversationComposerSlot
-                    composerContext={composerContext}
-                    fallback={
-                      <ChatWriteProvider>
-                        <MessageEditingProvider>
-                          <ChatHomeComposer
-                            topicId={topic}
-                            onSend={handleSend}
-                            onNewTopic={handleNewTopic}
-                            onCreateEmptyTopic={handleCreateEmptyTopic}
-                            onDraftAssistantChange={handleDraftAssistantChange}
-                          />
-                        </MessageEditingProvider>
-                      </ChatWriteProvider>
-                    }
-                  />
-                </InputArea>
-              </CenterContainer>
-            </V2Layout>
+                  {/* info 输入栏（固定在底部） */}
+                  <InputArea>
+                    {/* info 上下文区域（选定元素标签、整页上下文等） */}
+                    {config.sender?.contextArea}
+                    {/* info ConversationComposerSlot 包裹 ChatHomeComposer + Provider，覆盖层活跃时替换主输入栏 */}
+                    <QuickPanelProvider>
+                      <ConversationComposerSlot
+                        composerContext={composerContext}
+                        fallback={
+                          <ChatWriteProvider>
+                            <MessageEditingProvider>
+                              <ChatHomeComposer
+                                topicId={topic}
+                                onSend={handleSend}
+                                onNewTopic={handleNewTopic}
+                                onCreateEmptyTopic={handleCreateEmptyTopic}
+                                onDraftAssistantChange={
+                                  handleDraftAssistantChange
+                                }
+                              />
+                            </MessageEditingProvider>
+                          </ChatWriteProvider>
+                        }
+                      />
+                    </QuickPanelProvider>
+                  </InputArea>
+                </CenterContainer>
+              </V2Layout>
             </ProcessVisibilityProvider>
           </V2ChatOverridesProvider>
         </RefreshProvider>

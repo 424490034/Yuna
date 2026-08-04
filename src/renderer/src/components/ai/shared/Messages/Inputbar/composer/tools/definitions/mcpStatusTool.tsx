@@ -2,28 +2,12 @@
 // info 显示 MCP 服务器运行状态，支持绑定切换和配置入口
 
 import { useEffect, useMemo } from 'react';
-import type { TFunction } from 'i18next';
 import { defineTool, type ToolRenderContext } from '../../toolRuntime/types';
 import type { ComposerToolLauncher } from '../../toolLauncher';
 import type { QuickPanelListItem } from '../../quickPanel/types';
 
 // info MCP 状态启动器 ID
 const MCP_STATUS_LAUNCHER_ID = 'mcp-status';
-
-// info MCP 运行时状态标签键
-const MCP_RUNTIME_STATUS_LABEL_KEYS: Record<string, string> = {
-  connected: 'settings.mcp.runtimeStatus.connected',
-  connecting: 'settings.mcp.runtimeStatus.connecting',
-  disabled: 'settings.mcp.runtimeStatus.disabled',
-  error: 'settings.mcp.runtimeStatus.error',
-};
-
-// info MCP 模式标签键
-const MCP_MODE_LABEL_KEYS: Record<string, string> = {
-  auto: 'library.config.tools.mode.auto.label',
-  disabled: 'library.config.tools.mode.disabled.label',
-  manual: 'library.config.tools.mode.manual.label',
-};
 
 // info MCP 服务器信息
 // info TODO: 从 @shared/data/types/mcpServer 获取真实类型
@@ -39,18 +23,6 @@ interface McpRuntimeStatus {
   state: 'connected' | 'connecting' | 'disabled' | 'error';
 }
 
-// info 获取 MCP 状态标签
-const getMcpStatusLabel = (t: TFunction, state: string): string => {
-  const key = MCP_RUNTIME_STATUS_LABEL_KEYS[state] || state;
-  return t(key, state);
-};
-
-// info 获取 MCP 模式标签
-const getMcpModeLabel = (t: TFunction, mode: string): string => {
-  const key = MCP_MODE_LABEL_KEYS[mode] || mode;
-  return t(key, mode);
-};
-
 // info 创建空 MCP 状态项
 const createEmptyMcpStatusItem = (label: string): QuickPanelListItem => {
   return {
@@ -65,10 +37,15 @@ const createEmptyMcpStatusItem = (label: string): QuickPanelListItem => {
 const createMcpStatusItem = (
   server: McpServer,
   status: McpRuntimeStatus | undefined,
-  t: TFunction,
 ): QuickPanelListItem => {
   const state = server?.isActive ? (status?.state ?? 'connecting') : 'disabled';
-  const description = getMcpStatusLabel(t, state);
+  const statusLabels: Record<string, string> = {
+    connected: '已连接',
+    connecting: '连接中',
+    disabled: '已禁用',
+    error: '错误',
+  };
+  const description = statusLabels[state] || state;
 
   return {
     id: `mcp-status:${server.id}`,
@@ -86,42 +63,39 @@ const buildMcpStatusItems = (options: {
   mcpStatuses: Record<string, McpRuntimeStatus | undefined>;
   mode?: string;
   scope: 'chat' | 'agent';
-  t: TFunction;
 }): QuickPanelListItem[] => {
-  const { canEditBindings: _canEditBindings, mcpServers, mcpStatuses, mode, scope, t } = options;
+  const { canEditBindings: _canEditBindings, mcpServers, mcpStatuses, mode, scope } = options;
 
   if (scope === 'agent') {
     if (mcpServers.length === 0) {
-      return [createEmptyMcpStatusItem(t('settings.quickPanel.mcp.agentEmpty', 'No MCP servers configured'))];
+      return [createEmptyMcpStatusItem('未配置 MCP 服务器')];
     }
-    return mcpServers.map((server) => createMcpStatusItem(server, mcpStatuses[server.id], t));
+    return mcpServers.map((server) => createMcpStatusItem(server, mcpStatuses[server.id]));
   }
 
   if (mode === 'disabled') {
-    return [createEmptyMcpStatusItem(t('settings.quickPanel.mcp.disabled', 'MCP is disabled'))];
+    return [createEmptyMcpStatusItem('MCP 已禁用')];
   }
 
   if (mode === 'auto') {
     const activeServers = mcpServers.filter((server) => server.isActive);
     if (activeServers.length === 0) {
-      return [createEmptyMcpStatusItem(t('settings.quickPanel.mcp.autoEmpty', 'No enabled MCP servers'))];
+      return [createEmptyMcpStatusItem('未启用 MCP 服务器')];
     }
-    return activeServers.map((server) => createMcpStatusItem(server, mcpStatuses[server.id], t));
+    return activeServers.map((server) => createMcpStatusItem(server, mcpStatuses[server.id]));
   }
 
   if (mcpServers.length === 0) {
-    return [createEmptyMcpStatusItem(t('settings.quickPanel.mcp.assistantEmpty', 'No MCP servers configured'))];
+    return [createEmptyMcpStatusItem('未配置 MCP 服务器')];
   }
-  return mcpServers.map((server) => createMcpStatusItem(server, mcpStatuses[server.id], t));
+  return mcpServers.map((server) => createMcpStatusItem(server, mcpStatuses[server.id]));
 };
 
 // info 创建 MCP 配置页脚项
-const buildMcpConfigFooterItem = (
-  t: TFunction,
-): QuickPanelListItem => {
+const buildMcpConfigFooterItem = (): QuickPanelListItem => {
   return {
     id: 'mcp-status:open-config',
-    label: t('settings.quickPanel.mcp.open_config', 'Configure MCP servers'),
+    label: '配置 MCP 服务器',
     icon: null,
     fixedToBottom: true,
     // info TODO: 接入 openResourceEditDialog 打开资源编辑对话框
@@ -134,11 +108,15 @@ const buildMcpConfigFooterItem = (
 // info 创建 MCP 状态启动器
 const createMcpStatusLauncher = (
   items: QuickPanelListItem[],
-  t: TFunction,
   mode?: string,
   editable = false,
 ): ComposerToolLauncher => {
-  const modeLabel = mode ? getMcpModeLabel(t, mode) : undefined;
+  const modeLabels: Record<string, string> = {
+    auto: '自动',
+    disabled: '禁用',
+    manual: '手动',
+  };
+  const modeLabel = mode ? modeLabels[mode] : undefined;
   const isDisabled = mode === 'disabled';
 
   return {
@@ -149,11 +127,11 @@ const createMcpStatusLauncher = (
     label: 'MCP',
     description: isDisabled && modeLabel
       ? modeLabel
-      : t('settings.quickPanel.mcp.description', 'View configured MCP server status'),
+      : '查看已配置的 MCP 服务器状态',
     icon: null,
     action: ({ quickPanel, parentPanel, queryAnchor, triggerInfo }) => {
       quickPanel.open({
-        title: mode ? `MCP / ${getMcpModeLabel(t, mode)}` : 'MCP',
+        title: mode ? `MCP / ${modeLabel}` : 'MCP',
         list: items,
         symbol: 'mcp-status',
         parentPanel,
@@ -174,7 +152,7 @@ type McpStatusToolContext = ToolRenderContext<
 // info MCP 状态运行时组件
 // info TODO: 接入 useMcpServers / useMcpRuntimeStatusMap / useAgent / useAssistantMutationsById 等 hooks
 const McpStatusToolRuntime = ({ context: _context }: { context: McpStatusToolContext }) => {
-  const { launcher, scope, t } = _context;
+  const { launcher, scope } = _context;
 
   // info TODO: 通过 useMcpServers() 获取 MCP 服务器列表
   const mcpServers = useMemo<McpServer[]>(() => [], []);
@@ -195,16 +173,15 @@ const McpStatusToolRuntime = ({ context: _context }: { context: McpStatusToolCon
       mcpStatuses,
       mode,
       scope: scope === 'agent' ? 'agent' : 'chat',
-      t,
     });
-    const footer = buildMcpConfigFooterItem(t);
+    const footer = buildMcpConfigFooterItem();
     return [...statusItems, footer];
-  }, [canEditBindings, mcpServers, mcpStatuses, mode, scope, t]);
+  }, [canEditBindings, mcpServers, mcpStatuses, mode, scope]);
 
   // info 创建 MCP 状态启动器
   const mcpStatusLauncher = useMemo(
-    () => createMcpStatusLauncher(items, t, mode, bindingPanelEditable),
-    [bindingPanelEditable, items, mode, t],
+    () => createMcpStatusLauncher(items, mode, bindingPanelEditable),
+    [bindingPanelEditable, items, mode],
   );
 
   // info 注册 launcher

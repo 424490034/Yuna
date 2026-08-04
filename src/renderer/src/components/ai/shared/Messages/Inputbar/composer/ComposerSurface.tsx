@@ -4,7 +4,6 @@
 
 import type React from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import { useEditor } from '@tiptap/react';
 import { EditorContent } from '@tiptap/react';
 import type { EditorView } from '@tiptap/pm/view';
@@ -170,6 +169,8 @@ export interface ComposerSurfaceProps {
   rootPanelAdditionalItems?: unknown[];
   // info 工具启动器选择回调（ChatComposer 传入）
   onToolLauncherSelect?: (launcher: unknown, options?: unknown) => void;
+  // info 快捷面板打开回调（ChatComposer 传入）
+  onQuickPanelOpen?: () => void;
 }
 
 // info 发送快捷键检测
@@ -392,7 +393,7 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
   filesCount,
   isExpanded,
   onExpandedChange,
-  quickPanelEnabled: _quickPanelEnabled,
+  quickPanelEnabled,
   enableDragDrop: _enableDragDrop,
   enableSpellCheck,
   editable = true,
@@ -407,8 +408,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
   compactWhenSingleLine = false,
   renderCompactControls,
   sendAccessory,
-  renderLeftControls: _renderLeftControls,
-  renderBelowControls: _renderBelowControls,
+  renderLeftControls,
+  renderBelowControls,
   suggestionSources: _suggestionSources,
   resolveKnowledgeBaseMarker: _resolveKnowledgeBaseMarker,
   getToolLaunchers: _getToolLaunchers,
@@ -416,8 +417,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
   rootPanelLeadingItems: _rootPanelLeadingItems,
   rootPanelAdditionalItems: _rootPanelAdditionalItems,
   onToolLauncherSelect: _onToolLauncherSelect,
+  onQuickPanelOpen,
 }) => {
-  const { t } = useTranslation();
   const { setTimeoutTimer } = useSimpleTimer();
 
   // info 编辑器引用
@@ -996,9 +997,30 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
   const showPauseButton = isLoading && sendDisabled;
   const ExpandIcon = hasCustomHeight ? Minimize2 : Maximize2;
 
+  // info 输入适配器（连接编辑器与控件）
+  const inputAdapter = useMemo<QuickPanelInputAdapter | undefined>(() => {
+    if (!editor) return undefined;
+    return {
+      getText: () => editor.state.doc.textContent,
+      getCursorOffset: () => editor.state.selection.from,
+      insertText: (text: string) => editor.chain().insertContent(text).run(),
+      deleteTriggerRange: (range: { from: number; to: number }) => {
+        editor.chain().deleteRange({ from: range.from, to: range.to }).run();
+      },
+      focus: () => editor.commands.focus(),
+    };
+  }, [editor]);
+
+  // info 统一面板控制
+  const unifiedPanelControl = useMemo(() => ({ available: quickPanelEnabled, open: () => onQuickPanelOpen?.() }), [quickPanelEnabled, onQuickPanelOpen]);
+
+  // info 渲染自定义控件
+  const leftControls = renderLeftControls?.(inputAdapter, unifiedPanelControl);
+  const belowControls = renderBelowControls?.(inputAdapter);
+
   // info 发送操作按钮
   const sendAction = showPauseButton ? (
-    <Tooltip title={t('chat.input.pause')} placement="top">
+    <Tooltip title={'暂停'} placement="top">
       <button
         data-ui="chat.composer.action.pause"
         type="button"
@@ -1014,7 +1036,7 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
           border: 'none',
           cursor: 'pointer',
         }}
-        aria-label={t('chat.input.pause')}
+        aria-label={'暂停'}
         onClick={() => void onPause()}>
         <CirclePause size={20} />
       </button>
@@ -1039,7 +1061,7 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
     <div
       role="status"
       aria-live="polite"
-      aria-label={t('chat.input.editing_message')}
+      aria-label={'正在编辑已发送消息'}
       data-composer-editing-header=""
       style={{
         display: 'flex',
@@ -1056,29 +1078,29 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
       <div style={{ display: 'flex', minWidth: 0, alignItems: 'center', gap: 6 }}>
         <Pencil aria-hidden="true" data-composer-editing-icon="" size={14} />
         <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 500 }}>
-          {t('chat.input.editing')}
+          {'编辑中'}
         </span>
       </div>
       <div style={{ display: 'flex', flexShrink: 0, alignItems: 'center', gap: 4 }}>
         {editingState.onLocate ? (
-          <Tooltip title={t('chat.input.locate_editing_message')}>
+          <Tooltip title={'定位原消息'}>
             <Button
               type="text"
               size="small"
               onClick={editingState.onLocate}
               style={{ borderRadius: '50%', color: 'rgba(0,0,0,0.45)' }}
-              aria-label={t('chat.input.locate_editing_message')}>
+              aria-label={'定位原消息'}>
               定位
             </Button>
           </Tooltip>
         ) : null}
-        <Tooltip title={t('chat.input.cancel_editing')}>
+        <Tooltip title={'取消编辑'}>
           <Button
             type="text"
             size="small"
             onClick={editingState.onCancel}
             style={{ borderRadius: '50%', color: 'rgba(0,0,0,0.45)' }}
-            aria-label={t('chat.input.cancel_editing')}>
+            aria-label={'取消编辑'}>
             <X size={14} />
           </Button>
         </Tooltip>
@@ -1121,7 +1143,7 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
             aria-valuemin={editorMinHeight}
             aria-valuemax={editorMaxHeight}
             aria-valuenow={resizeHandleValue}
-            aria-label={t('chat.input.resize_height')}
+            aria-label={'调整输入框高度'}
             tabIndex={0}
             onMouseDown={startEditorResize}
             onKeyDown={handleResizeKeyDown}
@@ -1158,7 +1180,7 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
                 size="small"
                 onClick={handleExpandControlClick}
                 aria-pressed={hasCustomHeight}
-                aria-label={hasCustomHeight ? t('chat.input.restore') : t('chat.input.expand')}
+                aria-label={hasCustomHeight ? '还原' : '展开'}
                 style={{
                   position: 'absolute',
                   top: 4,
@@ -1258,12 +1280,22 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
             padding: '0 8px 5px 8px',
           }}>
           <div style={{ display: 'flex', minWidth: 0, flex: 1, alignItems: 'center', overflow: 'hidden' }}>
-            {/* info 左侧控件占位 */}
+            {leftControls}
           </div>
           <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             {sendAccessory}
             {sendAction}
           </div>
+        </div>
+      ) : null}
+      {/* info 下方额外控件区域 */}
+      {!isCompact && belowControls ? (
+        <div
+          data-composer-below-controls=""
+          style={{
+            padding: '0 8px 8px 8px',
+          }}>
+          {belowControls}
         </div>
       ) : null}
     </div>

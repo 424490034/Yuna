@@ -4,7 +4,6 @@
 
 import type { RefObject } from 'react';
 import { useEffect } from 'react';
-import { useTranslation } from 'react-i18next';
 import type { ComposerDraftToken } from '../../types';
 
 // info 格式化引用 Token 提示文本
@@ -29,18 +28,17 @@ export interface QuoteInsertionActions {
 // info 订阅主进程引用 IPC，将引用文本作为 quote token 插入编辑器
 // info TODO: 接入真实的 IPC 通道（IpcChannel.App_QuoteToMain）
 export function useComposerQuoteInsertion<T extends QuoteInsertionActions>(actionsRef: RefObject<T>): void {
-  const { t } = useTranslation();
 
   useEffect(() => {
     // info TODO: 接入真实的 IPC 监听
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const _handleQuote = (_selectedText: string) => {
       if (!_selectedText) return;
-      actionsRef.current?.insertToken(createQuoteToken(_selectedText, t('selection.action.builtin.quote')));
+      actionsRef.current?.insertToken(createQuoteToken(_selectedText, '引用'));
     };
 
     return () => {
       // info TODO: 取消 IPC 监听
     };
-  }, [actionsRef, t]);
+  }, [actionsRef]);
 }

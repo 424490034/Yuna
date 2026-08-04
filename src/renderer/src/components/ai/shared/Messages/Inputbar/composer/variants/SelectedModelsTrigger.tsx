@@ -13,7 +13,6 @@ import React, {
 } from 'react';
 import { Button, Popover, Tooltip } from 'antd';
 import { ChevronDown, RotateCcw, X } from 'lucide-react';
-import { useTranslation } from 'react-i18next';
 
 // info 模型类型
 interface Model {
@@ -130,12 +129,11 @@ export const SelectedModelsTrigger: React.FC<SelectedModelsTriggerProps> = ({
   onPointerEnter,
   onPointerLeave,
 }) => {
-  const { t } = useTranslation();
   const [popoverOpen, setPopoverOpen] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
   const singleModel = models.length === 1 ? models[0] : undefined;
   const singleModelLabel = singleModel ? singleModel.name : fallbackLabel;
-  const selectedModelsLabel = t('models.selection.selected_models');
+  const selectedModelsLabel = '已选模型';
   const hasSelectionPopover = models.length > 1;
   const canShowSelectionPopover = hasSelectionPopover && !suppressSelectionPopover;
   const hasVisibleTriggerIcon = models.length > 0;
@@ -297,14 +295,14 @@ export const SelectedModelsTrigger: React.FC<SelectedModelsTriggerProps> = ({
                       'mt-0.5 h-3.5 max-w-24 truncate text-[11px] text-gray-400 leading-3.5',
                       !hasRightMeta && 'invisible',
                     )}>
-                    {hasRightMeta ? t('models.selection.context_window', { count: model.contextWindow }) : null}
+                    {hasRightMeta ? `上下文 ${model.contextWindow}` : null}
                   </span>
                 </div>
                 <div className="flex h-8 w-0 items-center justify-center overflow-hidden opacity-0 transition-[width,opacity] focus-within:w-4 focus-within:opacity-100 group-hover:w-4 group-hover:opacity-100">
                   <Button
                     type="text"
                     size="small"
-                    aria-label={t('models.selection.remove_model', { name: model.name })}
+                    aria-label={`移除 ${model.name}`}
                     className="!h-4 !w-4 !min-h-4 !p-0 !rounded"
                     onClick={handleRemove(model)}>
                     <X className="size-3" />
@@ -322,7 +320,7 @@ export const SelectedModelsTrigger: React.FC<SelectedModelsTriggerProps> = ({
           className="!h-7 !w-full !justify-start !gap-2 !px-2 !text-xs"
           onClick={handleRestore}>
           <RotateCcw className="size-3.5" />
-          <span>{t('models.selection.restore_default')}</span>
+          <span>{'恢复助手模型'}</span>
           {assistantModel ? (
             <span className="ml-auto truncate text-gray-400">{assistantModel.name}</span>
           ) : null}

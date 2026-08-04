@@ -5,7 +5,7 @@ export function useKnowledgeBases(): { bases: AdapterKnowledgeBase[]; isLoading:
   const pageResult = useAIKnowledgeList({ page: 1, pageSize: 100 });
   // usePageRequest 返回 readonly 元组，首项包含 data、loading、pagination
   const state = pageResult[0];
-  const data = state?.data as Array<{ id: number; name: string }> | undefined;
-  const bases = (data ?? []).map(toKnowledgeBase);
+  const list = state?.data?.list as Array<{ id: number; name: string }> | undefined;
+  const bases = (list ?? []).map(toKnowledgeBase);
   return { bases, isLoading: state?.loading ?? false };
 }

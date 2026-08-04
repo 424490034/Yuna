@@ -17,7 +17,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useTranslation } from 'react-i18next';
+
 
 import type { ChatInputTokenKind, ChatTokenView } from '../chatTokenView';
 import { parseComposerLink } from '../linkToken';
@@ -496,7 +496,6 @@ function FileTokenPreviewCard({
   readOnlyFilePreview?: ReadOnlyComposerFileTokenPreview;
   secondaryAction?: ReactNode;
 }): ReactNode {
-  const { t } = useTranslation();
   const sizeLabel = typeof file?.size === 'number' ? formatFileSize(file.size) : undefined;
   const hasActions = Boolean(secondaryAction);
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string>();
@@ -531,7 +530,7 @@ function FileTokenPreviewCard({
       <div
         className="bg-muted px-5 py-4 text-center text-muted-foreground text-sm"
         data-file-token-image-preview-error="">
-        {t('chat.input.image_preview_failed')}
+        {'图片预览失败'}
       </div>
     );
   }

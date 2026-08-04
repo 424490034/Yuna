@@ -5,7 +5,6 @@
 import type { QuickPanelListItem } from '../../quickPanel/types';
 import { SettingOutlined } from '@ant-design/icons';
 import React, { useCallback, useMemo, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 
 // info 工具栏固定工具偏好键类型
 type ComposerToolbarPinnedToolsKey = 'chat.input.toolbar.pinned_tools' | 'agent.input.toolbar.pinned_tools';
@@ -33,7 +32,6 @@ const persistPinnedToolIds = async (_prefKey: ComposerToolbarPinnedToolsKey, _id
 // info 单一入口点：管理 Composer 变体的固定工具栏工具偏好
 // info 同时管理自定义面板的打开状态
 export function useComposerToolbarPinnedTools(prefKey: ComposerToolbarPinnedToolsKey) {
-  const { t } = useTranslation();
   const [pinnedIds, setPinnedIdsState] = useState<string[]>(() => getPinnedToolIds(prefKey));
   const [customizeOpen, setCustomizeOpen] = useState(false);
 
@@ -65,7 +63,7 @@ export function useComposerToolbarPinnedTools(prefKey: ComposerToolbarPinnedTool
 
   // info 自定义面板列表项（固定在 "+" 面板底部）
   const customizePanelItem = useMemo<QuickPanelListItem>(() => {
-    const label = t('chat.input.toolbar.customize');
+    const label = '自定义工具栏';
     return {
       id: 'composer:customize-toolbar',
       label,
@@ -73,7 +71,7 @@ export function useComposerToolbarPinnedTools(prefKey: ComposerToolbarPinnedTool
       fixedToBottom: true,
       action: () => setCustomizeOpen(true),
     };
-  }, [t]);
+  }, []);
 
   return {
     pinnedIds,

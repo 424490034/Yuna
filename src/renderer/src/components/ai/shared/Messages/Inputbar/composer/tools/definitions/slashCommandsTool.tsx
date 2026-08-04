@@ -7,12 +7,12 @@ import { getQuickPanelSearchAliases } from '../../quickPanel/searchAliases';
 import type { ComposerToolLauncher } from '../../toolLauncher';
 import type { QuickPanelInputAdapter } from '../../quickPanel/types';
 
-// info 斜杠命令描述翻译键映射
-const SLASH_COMMAND_DESCRIPTION_KEYS: Record<string, string> = {
-  '/clear': 'chat.input.slash_commands.commands.clear',
-  '/compact': 'chat.input.slash_commands.commands.compact',
-  '/context': 'chat.input.slash_commands.commands.context',
-  '/usage': 'chat.input.slash_commands.commands.usage',
+// info 斜杠命令描述中文映射
+const SLASH_COMMAND_DESCRIPTIONS: Record<string, string> = {
+  '/clear': '清理对话',
+  '/compact': '压缩对话',
+  '/context': '查看上下文信息',
+  '/usage': '查看 Token 用量',
 };
 
 // info 内置斜杠命令列表
@@ -59,7 +59,7 @@ type _SlashCommandsToolContext = ToolRenderContext<
 // info 斜杠命令工具定义
 const slashCommandsTool = defineTool({
   key: 'slash_commands',
-  label: (t) => t('chat.input.slash_commands.title', 'Slash Commands'),
+  label: '斜杠命令',
 
   // info 仅在 Agent 会话中可见
   visibleInScopes: ['agent'],
@@ -71,8 +71,8 @@ const slashCommandsTool = defineTool({
   composer: {
     menuItems: {
       createItems: (context) => {
-        const { actions, t } = context;
-        const slashCommandsLabel = t('chat.input.slash_commands.title', 'Slash Commands');
+        const { actions } = context;
+        const slashCommandsLabel = '斜杠命令';
 
         // info 获取斜杠命令列表
         const slashCommands = getBuiltinSlashCommands();
@@ -83,7 +83,7 @@ const slashCommandsTool = defineTool({
 
         // info 扁平根面板启动器：每个斜杠命令是一条 "/" 根建议行
         const commandLaunchers: ComposerToolLauncher[] = slashCommands.map((cmd, index) => {
-          const descriptionKey = SLASH_COMMAND_DESCRIPTION_KEYS[cmd.command];
+          const description = SLASH_COMMAND_DESCRIPTIONS[cmd.command] || cmd.description || '';
 
           return {
             id: `slash-command:${cmd.command}`,
@@ -93,12 +93,10 @@ const slashCommandsTool = defineTool({
             rootPanelPlacement: 'trailing' as const,
             order: 20 + (index + 1) / 100,
             label: cmd.command,
-            description: descriptionKey
-              ? t(descriptionKey, cmd.description || '')
-              : cmd.description || '',
+            description,
             searchAliases: [
               slashCommandsLabel,
-              ...(descriptionKey ? getQuickPanelSearchAliases(descriptionKey) : []),
+              ...getQuickPanelSearchAliases(description),
             ],
             icon: React.createElement('span', { className: 'slash-command-icon' }, '/'),
             action: ({ inputAdapter }) => {

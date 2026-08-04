@@ -3,22 +3,13 @@
 
 import { WEB_SEARCH_TOOLBAR_MANIFEST } from '../../toolRuntime/toolbarManifests';
 import { defineTool, type ToolRenderContext } from '../../toolRuntime/types';
+import { WebSearchToolRuntime } from '../components/WebSearchButton';
 
 // info 网络搜索运行时上下文类型
 type WebSearchToolContext = ToolRenderContext<
-  readonly [],
-  readonly []
+  readonly ['webSearchEnabled'],
+  readonly ['setWebSearchEnabled']
 >;
-
-// info 网络搜索运行时组件
-// info TODO: 接入真实的 WebSearchButton 组件（../../components/WebSearchButton）
-const WebSearchToolRuntime = ({ context: _context }: { context: WebSearchToolContext }) => {
-
-  // info TODO: 实现网络搜索开关注册逻辑
-  // info 当前为占位实现，后续需连接到搜索开关 UI
-
-  return null;
-};
 
 // info 网络搜索工具定义
 const webSearchTool = defineTool({
@@ -27,9 +18,22 @@ const webSearchTool = defineTool({
 
   visibleInScopes: WEB_SEARCH_TOOLBAR_MANIFEST.visibleInScopes,
 
+  dependencies: {
+    state: ['webSearchEnabled'] as const,
+    actions: ['setWebSearchEnabled'] as const,
+  },
+
   composer: {
     runtime: ({ context }) => {
-      return <WebSearchToolRuntime context={context} />;
+      const ctx = context as unknown as WebSearchToolContext;
+      return (
+        <WebSearchToolRuntime
+          launcher={ctx.launcher}
+          assistantId=""
+          webSearchEnabled={ctx.state.webSearchEnabled}
+          setWebSearchEnabled={ctx.actions.setWebSearchEnabled}
+        />
+      );
     },
   },
 });

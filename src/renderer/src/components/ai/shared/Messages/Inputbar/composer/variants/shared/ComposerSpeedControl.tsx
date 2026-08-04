@@ -5,7 +5,6 @@
 import React, { useMemo } from 'react';
 import { Button, Popover, Radio, Slider } from 'antd';
 import { ChevronDown, Gauge, Zap } from 'lucide-react';
-import { useTranslation } from 'react-i18next';
 
 // info 推理选项类型
 export type ThinkingOption = 'default' | 'none' | 'auto' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -38,17 +37,17 @@ const SLIDER_EFFORT_ORDER: readonly ThinkingOption[] = [
   'max',
 ];
 
-// info 推理强度标签翻译键
+// info 推理强度标签
 const EFFORT_LABEL_KEYS: Record<ThinkingOption, string> = {
-  default: 'assistants.settings.reasoning_effort.default',
-  none: 'assistants.settings.reasoning_effort.off',
-  minimal: 'assistants.settings.reasoning_effort.minimal',
-  low: 'assistants.settings.reasoning_effort.low',
-  medium: 'assistants.settings.reasoning_effort.medium',
-  high: 'assistants.settings.reasoning_effort.high',
-  xhigh: 'assistants.settings.reasoning_effort.xhigh',
-  max: 'assistants.settings.reasoning_effort.max',
-  auto: 'assistants.settings.reasoning_effort.auto',
+  default: '默认',
+  none: '关闭',
+  minimal: '微念',
+  low: '浮想',
+  medium: '斟酌',
+  high: '沉思',
+  xhigh: '穷究',
+  max: '极致',
+  auto: '自动',
 };
 
 // info 推导模型可用的推理选项（简化版）
@@ -87,7 +86,6 @@ export function ComposerSpeedControl({
   onReasoningEffortChange,
   onFastModeChange,
 }: ComposerSpeedControlProps) {
-  const { t } = useTranslation();
 
   // info 计算模型支持的推理选项
   const reasoningOptions = useMemo(() => {
@@ -130,10 +128,10 @@ export function ComposerSpeedControl({
   const displayedEffort = showEffortSlider ? effectiveReasoningEffort : selectedOption;
 
   // info 推理强度标签
-  const effortLabel = displayedEffort ? t(EFFORT_LABEL_KEYS[displayedEffort]) : '';
+  const effortLabel = displayedEffort ? EFFORT_LABEL_KEYS[displayedEffort] : '';
 
   // info 触发器按钮标签
-  const triggerLabel = supportsReasoning ? effortLabel : fastMode ? t('agent.speed.fast') : t('agent.speed.label');
+  const triggerLabel = supportsReasoning ? effortLabel : fastMode ? '快速' : '速度';
 
   // info 弹出面板内容
   const popoverContent = (
@@ -141,20 +139,20 @@ export function ComposerSpeedControl({
       <div className="flex h-10 items-center px-2">
         {supportsReasoning ? (
           <div className="flex min-w-0 items-baseline gap-1 text-xs">
-            <span className="shrink-0 text-gray-500">{t('agent.speed.effort')}:</span>
+            <span className="shrink-0 text-gray-500">强度:</span>
             <span data-testid="composer-effort-slider-label" aria-live="polite" className="truncate font-medium">
               {effortLabel}
             </span>
           </div>
         ) : (
-          <span className="text-gray-500">{t('agent.speed.label')}</span>
+          <span className="text-gray-500">速度</span>
         )}
         {supportsFast ? (
           <Button
             type="text"
             size="small"
             className="ml-auto"
-            aria-label={t('agent.speed.fast')}
+            aria-label="快速"
             aria-pressed={fastMode}
             onClick={() => onFastModeChange(!fastMode)}
             icon={<Zap size={14} fill={fastMode ? 'currentColor' : 'none'} />}
@@ -164,8 +162,8 @@ export function ComposerSpeedControl({
       {supportsReasoning && showEffortSlider ? (
         <div className="mx-2.5 mt-1 mb-2">
           <div className="flex items-center justify-between font-medium text-[11px]" aria-hidden="true">
-            <span className="text-gray-500">{t('agent.speed.faster')}</span>
-            <span className="text-blue-500">{t('agent.speed.smarter')}</span>
+            <span className="text-gray-500">更快</span>
+            <span className="text-blue-500">更智能</span>
           </div>
           <div className="relative mt-1.5 h-8">
             <Slider
@@ -197,14 +195,14 @@ export function ComposerSpeedControl({
       ) : supportsReasoning ? (
         <Radio.Group
           value={displayedEffort}
-          aria-label={t('agent.speed.effort')}
+          aria-label="强度"
           className="gap-0"
           onChange={(e) => onReasoningEffortChange(e.target.value as ThinkingOption)}
         >
           {reasoningOptions.map((effort) => (
             <label key={effort} className="flex h-8 cursor-pointer items-center gap-2 rounded-sm px-2 text-xs hover:bg-gray-100">
               <Radio value={effort} />
-              <span>{t(EFFORT_LABEL_KEYS[effort])}</span>
+              <span>{EFFORT_LABEL_KEYS[effort]}</span>
             </label>
           ))}
         </Radio.Group>
@@ -222,11 +220,11 @@ export function ComposerSpeedControl({
         type="text"
         size="small"
         className="h-8 gap-1 rounded-md px-2.5 text-gray-500 text-xs hover:text-gray-900"
-        aria-label={t('agent.speed.title')}
+        aria-label="响应设置"
         icon={<Gauge size={14} className="shrink-0" />}
       >
         <span>{triggerLabel}</span>
-        {supportsReasoning && fastMode && supportsFast ? <span>· {t('agent.speed.fast')}</span> : null}
+        {supportsReasoning && fastMode && supportsFast ? <span>· 快速</span> : null}
         <ChevronDown size={13} className="shrink-0 text-gray-400" />
       </Button>
     </Popover>

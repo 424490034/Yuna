@@ -2,7 +2,6 @@
 // info 提供 Agent 工作区文件 @ 提及的建议源，支持文件搜索和 Token 插入
 
 import React, { useMemo, useRef } from 'react';
-import { useTranslation } from 'react-i18next';
 import { Folder } from 'lucide-react';
 import type { Editor } from '@tiptap/core';
 
@@ -128,25 +127,23 @@ export function useAgentResourceMentionSource({
   enabled,
   getAdditionalItems,
 }: AgentResourceMentionOptions): ComposerSuggestionSource[] {
-  const { t } = useTranslation();
   const resourceMentionStateRef = useRef({
     accessiblePaths,
     files,
     setFiles,
     getAdditionalItems,
-    t,
   });
-  resourceMentionStateRef.current = { accessiblePaths, files, setFiles, getAdditionalItems, t };
+  resourceMentionStateRef.current = { accessiblePaths, files, setFiles, getAdditionalItems };
 
   // info 资源提及建议源
   const resourceMentionSource = useMemo<ComposerSuggestionSource>(
     () => ({
       pluginKey: 'agent-resource-mention-suggestion',
       char: '@',
-      title: t('chat.input.resource_panel.title'),
+      title: '文件与会话',
       allowedPrefixes: [' ', '\n'],
       items: async ({ query, editor }) => {
-        const { accessiblePaths: currentPaths, files: currentFiles, setFiles: setCurrentFiles, getAdditionalItems: currentGetAdditional, t: currentT } = resourceMentionStateRef.current;
+        const { accessiblePaths: currentPaths, files: currentFiles, setFiles: setCurrentFiles, getAdditionalItems: currentGetAdditional } = resourceMentionStateRef.current;
 
         // info 预加载额外项，避免后续 await 失败导致整个源被替换
         const additionalItemsPromise = currentGetAdditional
@@ -154,8 +151,8 @@ export function useAgentResourceMentionSource({
           .catch((): ComposerSuggestionItem[] => [
             {
               id: 'agent-resource:sessions-error',
-              label: currentT('common.error'),
-              description: currentT('chat.input.reference_panel.load_failed'),
+              label: '错误',
+              description: '加载失败',
               disabled: true,
               command: () => undefined,
             },
@@ -181,8 +178,8 @@ export function useAgentResourceMentionSource({
             // info 无匹配文件时显示提示
             fileItems.push({
               id: 'agent-resource:no-match',
-              label: currentT('common.error'),
-              description: currentT('chat.input.resource_panel.no_file_found.description'),
+              label: '错误',
+              description: '未找到匹配的文件',
               icon: <Folder size={16} />,
               disabled: true,
               command: () => undefined,
@@ -225,8 +222,8 @@ export function useAgentResourceMentionSource({
           return [
             {
               id: 'agent-resource:no-paths',
-              label: currentT('chat.input.resource_panel.no_file_found.label'),
-              description: currentT('chat.input.resource_panel.no_file_found.description'),
+              label: '无匹配文件',
+              description: '未找到匹配的文件',
               icon: <Folder size={16} />,
               disabled: true,
               command: () => undefined,
@@ -241,7 +238,7 @@ export function useAgentResourceMentionSource({
             grouped.push(
               createGroupHeaderItem(
                 'agent-resource:files-header',
-                currentT('chat.input.resource_panel.categories.files'),
+                '文件',
               ),
               ...fileItems.slice(0, EMPTY_QUERY_FILE_LIMIT),
             );
@@ -249,7 +246,7 @@ export function useAgentResourceMentionSource({
           grouped.push(
             createGroupHeaderItem(
               'agent-resource:sessions-header',
-              currentT('chat.input.reference_panel.session.title'),
+              '会话',
             ),
             ...additionalItems,
           );
@@ -259,7 +256,7 @@ export function useAgentResourceMentionSource({
         return [...fileItems, ...additionalItems];
       },
     }),
-    [t],
+    [],
   );
 
   // info 构建建议源列表
