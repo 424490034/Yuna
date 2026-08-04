@@ -28,6 +28,7 @@ export interface OpenAICodexOAuthCredentials {
   refresh: string;
   expires: number;
   accountId: string;
+  email?: string;
 }
 
 interface OpenAICodexAuthorizationFlow {

@@ -24,7 +24,10 @@ export function useComposerToolbarPinnedTools(prefKey: ComposerToolbarPinnedTool
   const [customizeOpen, setCustomizeOpen] = useState(false);
 
   // info 使用默认值兜底
-  const resolvedPinnedIds = pinnedIds ?? DEFAULT_PINNED_TOOLS[prefKey] ?? [];
+  const resolvedPinnedIds = useMemo(
+    () => pinnedIds ?? DEFAULT_PINNED_TOOLS[prefKey] ?? [],
+    [pinnedIds, prefKey],
+  );
 
   // info 更新固定工具 ID 列表（usePreference 会自动持久化）
   const setPinnedIds = useCallback(

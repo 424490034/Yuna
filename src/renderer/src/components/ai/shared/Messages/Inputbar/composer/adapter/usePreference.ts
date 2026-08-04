@@ -7,11 +7,11 @@ import { useRequest } from '../../../../../../../hooks/useRequest';
 
 export function usePreference<T = unknown>(key: string): [T | undefined, (value: T) => void] {
   const [value, setValueState] = useState<T | undefined>(undefined);
-  const [queryRes, queryRun] = useRequest<Record<string, unknown>>({
+  const [, queryRun] = useRequest<Record<string, unknown>>({
     url: NodeIPCServerUrl.AIControlQuery,
     method: 'get',
   });
-  const [editRes, editRun] = useRequest<string, Record<string, unknown>>({
+  const [, editRun] = useRequest<string, Record<string, unknown>>({
     url: NodeIPCServerUrl.AIControlEdit,
     method: 'post',
   }, { manual: true });

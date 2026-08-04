@@ -10,6 +10,7 @@ import styled from 'styled-components';
 import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
+import { BrowserLink } from '../common/BrowserLink';
 
 /* Markdown 内容容器 */
 const MarkdownContainer = styled.div`
@@ -179,6 +180,13 @@ export function MarkdownPreview({ content }: MarkdownPreviewProps) {
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[[rehypeKatex, { strict: false, throwOnError: false, output: 'html' }]]}
+        components={{
+          a: ({ children, href }) => href ? (
+            <BrowserLink href={href}>{children}</BrowserLink>
+          ) : (
+            <>{children}</>
+          ),
+        }}
       >
         {normalizeLatexDelimiters(content)}
       </ReactMarkdown>

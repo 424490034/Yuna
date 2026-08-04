@@ -1,5 +1,6 @@
 import { deviceOAuthManager } from '../../../../openclaw/utils/device-oauth';
 import { browserOAuthManager } from '../../../../openclaw/utils/browser-oauth';
+import type { BrowserOAuthProviderType } from '../../../../openclaw/utils/browser-oauth';
 import type { LogicFuncProps } from '../../../router';
 
 /** Device OAuth 支持的 Provider 类型 */
@@ -33,7 +34,7 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
         return { success: true, result };
       }
       const result = await browserOAuthManager.startFlow(
-        provider as 'google' | 'openai',
+        provider as BrowserOAuthProviderType,
         { accountId, label },
       );
       return { success: true, result };

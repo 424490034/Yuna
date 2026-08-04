@@ -1,26 +1,27 @@
 import { EventEmitter } from 'events';
 import { BrowserWindow, shell } from 'electron';
 import { logger } from './logger';
-import { loginGeminiCliOAuth, type GeminiCliOAuthCredentials } from './gemini-cli-oauth';
 import { loginOpenAICodexOAuth, type OpenAICodexOAuthCredentials } from './openai-codex-oauth';
 import { getProviderService } from '../services/providers/provider-service';
 import { getSecretStore } from '../services/secrets/secret-store';
 import {
-  saveOAuthTokenToOpenClaw,
-  setOpenClawDefaultModelWithOverride,
   ensureOpenClawProviderAgentRuntimePins,
   OPENAI_CODEX_OAUTH_PROVIDER_CONFIG,
+  saveOAuthTokenToOpenClaw,
+  setOpenClawDefaultModelWithOverride,
 } from './openclaw-auth';
 
-export type BrowserOAuthProviderType = 'google' | 'openai';
+// Google was removed: OpenClaw's `google-gemini-cli` OAuth integration is an
+// unofficial third-party flow that requires the `gemini` CLI binary to be on
+// PATH and ships with explicit "use at your own risk" warnings about Google
+// account suspensions. ClawX does not bundle that binary, so the only
+// browser-OAuth provider we currently expose end-to-end is OpenAI Codex.
+export type BrowserOAuthProviderType = 'openai';
 
-const GOOGLE_RUNTIME_PROVIDER_ID = 'google-gemini-cli';
-const GOOGLE_OAUTH_DEFAULT_MODEL = 'gemini-3-pro-preview';
 const OPENAI_RUNTIME_PROVIDER_ID = 'openai';
-const OPENAI_OAUTH_DEFAULT_MODEL = 'gpt-5.5';
+const OPENAI_OAUTH_DEFAULT_MODEL = 'gpt-5.6-sol';
 
 class BrowserOAuthManager extends EventEmitter {
-  private activeProvider: BrowserOAuthProviderType | null = null;
   private activeAccountId: string | null = null;
   private activeLabel: string | null = null;
   private active = false;
@@ -41,89 +42,44 @@ class BrowserOAuthManager extends EventEmitter {
     }
 
     this.active = true;
-    this.activeProvider = provider;
     this.activeAccountId = options?.accountId || provider;
     this.activeLabel = options?.label || null;
     this.emit('oauth:start', { provider, accountId: this.activeAccountId });
 
-    if (provider === 'openai') {
-      // OpenAI flow may switch to manual callback mode; keep start API non-blocking.
-      void this.executeFlow(provider);
-      return true;
-    }
-
-    await this.executeFlow(provider);
+    // OpenAI flow may switch to manual callback mode; keep start API non-blocking.
+    void this.executeFlow(provider);
     return true;
   }
 
   private async executeFlow(provider: BrowserOAuthProviderType): Promise<void> {
     try {
-      const token = provider === 'google'
-        ? await loginGeminiCliOAuth({
-          isRemote: false,
-          openUrl: async (url) => {
-            await shell.openExternal(url);
-          },
-          log: (message) => logger.info(`[BrowserOAuth] ${message}`),
-          note: async (message, title) => {
-            logger.info(`[BrowserOAuth] ${title || 'OAuth note'}: ${message}`);
-          },
-          prompt: async () => {
-            throw new Error('Manual browser OAuth fallback is not implemented in YuanX yet.');
-          },
-          progress: {
-            update: (message) => logger.info(`[BrowserOAuth] ${message}`),
-            stop: (message) => {
-              if (message) {
-                logger.info(`[BrowserOAuth] ${message}`);
-              }
-            },
-          },
-        })
-        : await loginOpenAICodexOAuth({
-          openUrl: async (url) => {
-            await shell.openExternal(url);
-          },
-          onProgress: (message) => logger.info(`[BrowserOAuth] ${message}`),
-          onManualCodeRequired: ({ authorizationUrl, reason }) => {
-            const message = reason === 'port_in_use'
-              ? 'OpenAI OAuth callback port 1455 is in use. Complete sign-in, then paste the final callback URL or code.'
-              : 'OpenAI OAuth callback timed out. Paste the final callback URL or code to continue.';
-            const payload = {
-              provider,
-              mode: 'manual' as const,
-              authorizationUrl,
-              message,
-            };
-            this.emit('oauth:code', payload);
-            if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-              this.mainWindow.webContents.send('oauth:code', payload);
-            }
-          },
-          onManualCodeInput: async () => {
-            return await new Promise<string>((resolve, reject) => {
-              this.pendingManualCodeResolve = resolve;
-              this.pendingManualCodeReject = reject;
-              const manualCodeTimer = setTimeout(() => {
-                if (this.pendingManualCodeResolve) {
-                  this.pendingManualCodeResolve = null;
-                  this.pendingManualCodeReject = null;
-                  reject(new Error('Manual code input timed out after 5 minutes'));
-                }
-              }, 300_000);
-              const origResolve = this.pendingManualCodeResolve;
-              this.pendingManualCodeResolve = (value: string) => {
-                clearTimeout(manualCodeTimer);
-                origResolve(value);
-              };
-              const origReject = this.pendingManualCodeReject;
-              this.pendingManualCodeReject = (reason?: unknown) => {
-                clearTimeout(manualCodeTimer);
-                origReject(reason);
-              };
-            });
-          },
-        });
+      const token = await loginOpenAICodexOAuth({
+        openUrl: async (url) => {
+          await shell.openExternal(url);
+        },
+        onProgress: (message) => logger.info(`[BrowserOAuth] ${message}`),
+        onManualCodeRequired: ({ authorizationUrl, reason }) => {
+          const message = reason === 'port_in_use'
+            ? 'OpenAI OAuth callback port 1455 is in use. Complete sign-in, then paste the final callback URL or code.'
+            : 'OpenAI OAuth callback timed out. Paste the final callback URL or code to continue.';
+          const payload = {
+            provider,
+            mode: 'manual' as const,
+            authorizationUrl,
+            message,
+          };
+          this.emit('oauth:code', payload);
+          if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+            this.mainWindow.webContents.send('oauth:code', payload);
+          }
+        },
+        onManualCodeInput: async () => {
+          return await new Promise<string>((resolve, reject) => {
+            this.pendingManualCodeResolve = resolve;
+            this.pendingManualCodeReject = reject;
+          });
+        },
+      });
 
       await this.onSuccess(provider, token);
     } catch (error) {
@@ -133,7 +89,6 @@ class BrowserOAuthManager extends EventEmitter {
       logger.error(`[BrowserOAuth] Flow error for ${provider}:`, error);
       this.emitError(error instanceof Error ? error.message : String(error));
       this.active = false;
-      this.activeProvider = null;
       this.activeAccountId = null;
       this.activeLabel = null;
       this.pendingManualCodeResolve = null;
@@ -143,7 +98,6 @@ class BrowserOAuthManager extends EventEmitter {
 
   async stopFlow(): Promise<void> {
     this.active = false;
-    this.activeProvider = null;
     this.activeAccountId = null;
     this.activeLabel = null;
     if (this.pendingManualCodeReject) {
@@ -167,12 +121,11 @@ class BrowserOAuthManager extends EventEmitter {
 
   private async onSuccess(
     providerType: BrowserOAuthProviderType,
-    token: GeminiCliOAuthCredentials | OpenAICodexOAuthCredentials,
+    token: OpenAICodexOAuthCredentials,
   ) {
     const accountId = this.activeAccountId || providerType;
     const accountLabel = this.activeLabel;
     this.active = false;
-    this.activeProvider = null;
     this.activeAccountId = null;
     this.activeLabel = null;
     this.pendingManualCodeResolve = null;
@@ -181,24 +134,18 @@ class BrowserOAuthManager extends EventEmitter {
 
     const providerService = getProviderService();
     const existing = await providerService.getAccount(accountId);
-    const isGoogle = providerType === 'google';
-    const runtimeProviderId = isGoogle ? GOOGLE_RUNTIME_PROVIDER_ID : OPENAI_RUNTIME_PROVIDER_ID;
-    const defaultModel = isGoogle ? GOOGLE_OAUTH_DEFAULT_MODEL : OPENAI_OAUTH_DEFAULT_MODEL;
-    const accountLabelDefault = isGoogle ? 'Google Gemini' : 'OpenAI Codex';
-    const oauthTokenEmail = 'email' in token && typeof token.email === 'string' ? token.email : undefined;
-    const oauthTokenSubject = 'projectId' in token && typeof token.projectId === 'string'
-      ? token.projectId
-      : ('accountId' in token && typeof token.accountId === 'string' ? token.accountId : undefined);
+    const runtimeProviderId = OPENAI_RUNTIME_PROVIDER_ID;
+    const defaultModel = OPENAI_OAUTH_DEFAULT_MODEL;
+    const accountLabelDefault = 'OpenAI Codex';
+    const oauthTokenEmail = typeof token.email === 'string' ? token.email : undefined;
+    const oauthTokenSubject = typeof token.accountId === 'string' ? token.accountId : undefined;
 
     const normalizedExistingModel = (() => {
       const value = existing?.model?.trim();
       if (!value) return undefined;
-      if (isGoogle) {
-        return value.includes('/') ? value.split('/').pop() : value;
+      if (value.startsWith('openai/') || value.startsWith('openai-codex/')) {
+        return value.split('/').pop();
       }
-      // OpenAI OAuth 使用规范 openai runtime；兼容旧 openai-codex/ 引用
-      if (value.startsWith('openai-codex/')) return value.split('/').pop();
-      if (value.startsWith('openai/')) return value.split('/').pop();
       return value.includes('/') ? value.split('/').pop() : value;
     })();
 
@@ -241,35 +188,32 @@ class BrowserOAuthManager extends EventEmitter {
       projectId: oauthTokenSubject,
     });
 
-    // Codex OAuth: 使用 setOpenClawDefaultModelWithOverride 写入正确 baseUrl
-    if (!isGoogle && runtimeProviderId === 'openai') {
-      const modelId = normalizedExistingModel || defaultModel;
-      const modelRef = `${runtimeProviderId}/${modelId}`;
-      const fallbackModelRefs = (nextAccount.fallbackModels ?? [])
-        .map((fallback) => fallback.trim())
-        .filter(Boolean)
-        .map((fallback) => (
-          fallback.replace(/^openai-codex\//, `${runtimeProviderId}/`).startsWith(`${runtimeProviderId}/`)
-            ? fallback.replace(/^openai-codex\//, `${runtimeProviderId}/`)
-            : `${runtimeProviderId}/${fallback}`
-        ));
+    const modelId = normalizedExistingModel || defaultModel;
+    const modelRef = `${runtimeProviderId}/${modelId}`;
+    const fallbackModelRefs = (nextAccount.fallbackModels ?? [])
+      .map((fallback) => fallback.trim())
+      .filter(Boolean)
+      .map((fallback) => (
+        fallback.replace(/^openai-codex\//, `${runtimeProviderId}/`).startsWith(`${runtimeProviderId}/`)
+          ? fallback.replace(/^openai-codex\//, `${runtimeProviderId}/`)
+          : `${runtimeProviderId}/${fallback}`
+      ));
 
-      try {
-        await setOpenClawDefaultModelWithOverride(
-          runtimeProviderId,
-          modelRef,
-          {
-            baseUrl: OPENAI_CODEX_OAUTH_PROVIDER_CONFIG.baseUrl,
-            api: OPENAI_CODEX_OAUTH_PROVIDER_CONFIG.api,
-          },
-          fallbackModelRefs,
-        );
-        await ensureOpenClawProviderAgentRuntimePins();
-        logger.info(`[BrowserOAuth] Registered ${runtimeProviderId} in openclaw.json (default model: ${modelRef})`);
-      } catch (err) {
-        logger.warn('[BrowserOAuth] Failed to register OpenAI OAuth provider in openclaw.json:', err);
-        throw err;
-      }
+    try {
+      await setOpenClawDefaultModelWithOverride(
+        runtimeProviderId,
+        modelRef,
+        {
+          baseUrl: OPENAI_CODEX_OAUTH_PROVIDER_CONFIG.baseUrl,
+          api: OPENAI_CODEX_OAUTH_PROVIDER_CONFIG.api,
+        },
+        fallbackModelRefs,
+      );
+      await ensureOpenClawProviderAgentRuntimePins();
+      logger.info(`[BrowserOAuth] Registered ${runtimeProviderId} in openclaw.json (default model: ${modelRef})`);
+    } catch (err) {
+      logger.warn('[BrowserOAuth] Failed to register OpenAI OAuth provider in openclaw.json:', err);
+      throw err;
     }
 
     this.emit('oauth:success', { provider: providerType, accountId: nextAccount.id });

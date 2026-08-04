@@ -31,7 +31,7 @@ export function useEntityReferenceMentionItems({
   excludeId,
 }: EntityReferenceMentionOptions): EntityReferenceMentionItems {
   const getItems = useCallback(
-    async ({ query, editor }: { query: string; editor: Editor }): Promise<QuickPanelItem[]> => {
+    async ({ query, editor: _editor }: { query: string; editor: Editor }): Promise<QuickPanelItem[]> => {
       const items = await getEntityReferenceItems(query, entityType, excludeId);
       return items;
     },
