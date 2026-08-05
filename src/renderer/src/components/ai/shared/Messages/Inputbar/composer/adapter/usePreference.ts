@@ -1,5 +1,6 @@
 // info usePreference 适配 — 返回 [value, setter] 元组，通过后端 API 持久化
 // info 调用 /ai/control/query 读取，/ai/control/edit 写入
+// info nodeServer 路由默认仅 POST，查询接口必须使用 post 方法
 
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { NodeIPCServerUrl } from '../../../../../../../consts/request';
@@ -9,7 +10,7 @@ export function usePreference<T = unknown>(key: string): [T | undefined, (value:
   const [value, setValueState] = useState<T | undefined>(undefined);
   const [, queryRun] = useRequest<Record<string, unknown>>({
     url: NodeIPCServerUrl.AIControlQuery,
-    method: 'get',
+    method: 'post',
   });
   const [, editRun] = useRequest<string, Record<string, unknown>>({
     url: NodeIPCServerUrl.AIControlEdit,

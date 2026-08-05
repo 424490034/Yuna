@@ -24,6 +24,10 @@ export interface ComposerAttachment {
   size: number;
   // info 文件类型
   type: string;
+  // info 原始 File 对象引用（供发送时获取本地路径或 base64，运行时附件必填，草稿缓存附件可缺省）
+  file?: File;
+  // info 已解析的本地文件绝对路径（优先于 file 引用，供视觉/处理工具按路径读取）
+  path?: string;
 }
 
 // info 知识库类型（简化版）

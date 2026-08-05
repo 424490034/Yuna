@@ -9,9 +9,15 @@ import ConversationComposerSlot from '../Messages/Inputbar/composer/Conversation
 import type { ComposerContextValue } from '../Messages/Inputbar/composer/ComposerContext';
 import { ChatHomeComposer } from '../Messages/Inputbar/composer/variants/ChatComposer';
 import { ChatWriteProvider } from '../Messages/Inputbar/composer/ChatWriteContext';
+import type { ChatWriteEditOptions } from '../Messages/Inputbar/composer/ChatWriteContext';
 import { MessageEditingProvider } from '../Messages/Inputbar/composer/MessageEditingContext';
 import { QuickPanelProvider } from '../Messages/Inputbar/composer/quickPanel/QuickPanelProvider';
 import type { CherryMessagePart } from '../Messages/Inputbar/composer/variants/chat/messageEditingDraft';
+import type {
+  PersistentMessage,
+  PersistentMessagePart,
+} from '../../../../../../main/utils/aiRuntime/core/session/types';
+import { useEdgeAIMessagesCreateSibling } from '../../../../apis/aiRuntime/edge';
 import {
   PartsProvider,
   RefreshProvider,
@@ -27,6 +33,7 @@ import { useTopicMessages } from '../hooks/useTopicMessages';
 import { useV2RenderingPipeline } from '../hooks/useV2RenderingPipeline';
 import { useV2ChatOverrides } from '../hooks/useV2ChatOverrides';
 import { useTopicMessagesCache } from '../hooks/useTopicMessagesCache';
+import { useChatStore } from '../../../../features/openclaw/stores/chat';
 import { useExecutionOverlay } from '../hooks/useExecutionOverlay';
 import type {
   ExecutionOverlayApi,
@@ -35,11 +42,85 @@ import type {
 } from '../hooks/useExecutionOverlay';
 import type { YuanUIMessage } from '../types/message';
 import type { YuanMessagePart, FilePart } from '../types/parts';
+import type { FileUIPart } from '../Messages/Inputbar/types';
 import type { AiChatPanelConfig } from '../AiChatPanel/types';
 // info AiChatMessage 统一从 useAiChat 导入（避免同名类型冲突）
 import type { AiChatMessage } from '../hooks/useAiChat';
 // info 复用项目已有的本地路径转 file:// URL 工具（含 encodeURI 编码，安全处理中文/特殊字符文件名）
 import { filePathToFileUrl } from '../../AIMedia/utils/fileUrl';
+// info file:// URL 解码回本地路径（filePathToFileUrl 的逆操作）
+const fileUrlToFilePath = (url: string): string => {
+  if (!url.startsWith('file://')) return '';
+  let raw = url.slice('file://'.length);
+  if (raw.startsWith('/') && /^\/[A-Za-z]:/.test(raw)) {
+    // info Windows 盘符路径：file:///C:/xxx → C:/xxx
+    raw = raw.slice(1);
+  }
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+};
+
+// info 从消息部件中提取文件附件，转为 FileUIPart（本地路径优先，base64 回退）
+// info 供 handleSend 与 forkAndResend 复用，保证编辑重发与普通发送的文件链路一致
+const extractFileUIParts = (parts: readonly CherryMessagePart[]): FileUIPart[] => {
+  const fileUIParts: FileUIPart[] = [];
+  for (const part of parts) {
+    if (part.type !== 'file' && part.type !== 'image') continue;
+    const filePath = fileUrlToFilePath(part.url);
+    fileUIParts.push({
+      name: part.filename || '',
+      type: part.mediaType || 'application/octet-stream',
+      uid: `${Date.now()}-${fileUIParts.length}`,
+      size: 0,
+      ...(filePath ? { path: filePath } : { data: part.url }),
+    });
+  }
+  return fileUIParts;
+};
+
+// info 将 CherryMessagePart 转换为 YuanMessagePart（持久化部件结构）
+// info 文本与文件部件可编辑保存，其余部件类型原样跳过
+const cherryPartToYuanPart = (
+  part: CherryMessagePart,
+  index: number,
+  messageId: string,
+): YuanMessagePart | null => {
+  if (part.type === 'text') {
+    return {
+      type: 'text',
+      text: part.text,
+      id: `${messageId}-text-${index}`,
+      timestamp: Date.now(),
+    };
+  }
+  if (part.type === 'file' || part.type === 'image') {
+    return {
+      type: 'file',
+      url: part.url,
+      mediaType: part.mediaType || 'application/octet-stream',
+      filename: part.filename,
+      id: `${messageId}-file-${index}`,
+      timestamp: Date.now(),
+    } as FilePart;
+  }
+  return null;
+};
+
+// info 将 CherryMessagePart 列表转换为可持久化的 YuanMessagePart 列表
+const cherryPartsToYuanParts = (
+  parts: readonly CherryMessagePart[],
+  messageId: string,
+): YuanMessagePart[] => {
+  const result: YuanMessagePart[] = [];
+  parts.forEach((part, index) => {
+    const converted = cherryPartToYuanPart(part, index, messageId);
+    if (converted) result.push(converted);
+  });
+  return result;
+};
 // info XBubbleFooter 操作回调 Context — 解耦操作回调与 props 传递
 import { XBubbleFooterActionProvider } from '../Messages/components/XBubble/XBubbleFooterActionContext';
 import type { XBubbleFooterActions } from '../Messages/components/XBubble/XBubbleFooterActionContext';
@@ -446,9 +527,11 @@ function V2ChatContentInner({
     () => (useDbMessages ? loadedMessages : ([] as YuanUIMessage[])),
     [useDbMessages, loadedMessages],
   );
-  const refresh = useDbMessages
-    ? _swrRefresh
-    : async () => [] as YuanUIMessage[];
+  // info refresh 稳定引用（useMemo 包裹，避免条件分支导致 useCallback 依赖每次渲染变化）
+  const refresh = useMemo(
+    () => (useDbMessages ? _swrRefresh : (async () => [] as YuanUIMessage[])),
+    [useDbMessages, _swrRefresh],
+  );
   const loadOlder = useDbMessages ? _swrLoadOlder : () => {};
   const hasOlder = useDbMessages ? _swrHasOlder : false;
 
@@ -507,6 +590,9 @@ function V2ChatContentInner({
     topicId: topic,
   });
 
+  // info 分支创建 API（编辑用户消息后 forkAndResend 使用）
+  const { createSibling: createSiblingApi } = useEdgeAIMessagesCreateSibling();
+
   // info 构建 XBubbleFooterActions — 将 V2ChatOverrides 映射为 XBubbleFooter 操作回调
   // info 通过 XBubbleFooterActionProvider 向下传递，避免 props 层层传递
   const footerActions = useMemo<XBubbleFooterActions>(
@@ -541,7 +627,7 @@ function V2ChatContentInner({
   );
 
   // info 发送消息处理 — 适配 ChatHomeComposer onSend 签名（文本 + 可选 options）
-  // info userMessageParts 中包含文件等附件，从中提取 FilePart 乐观追加到 SWR 缓存
+  // info userMessageParts 中包含文件等附件，提取 FileUIPart 透传给 onSendMessage（触发 useAiChat 内置 OCR），并乐观追加到 SWR 缓存
   const handleSend = useCallback(
     async (
       text: string,
@@ -549,13 +635,26 @@ function V2ChatContentInner({
         userMessageParts?: CherryMessagePart[];
         reasoningEffort?: string;
         fastMode?: boolean;
+        webSearch?: boolean;
+        permissionMode?: 'default' | 'plan';
+        planModelId?: string;
+        smallModelId?: string;
       },
     ) => {
+      // info 从 userMessageParts 提取文件附件，转为 FileUIPart（本地路径优先，base64 回退）
+      const fileUIParts = extractFileUIParts(options?.userMessageParts ?? []);
+
       // info 通过 body 传递能力标记
       const capabilities: Record<string, unknown> = {};
       if (options?.reasoningEffort)
         capabilities.reasoningEffort = options.reasoningEffort;
       if (options?.fastMode) capabilities.fastMode = true;
+      if (options?.webSearch) capabilities.webSearch = true;
+      if (options?.permissionMode)
+        capabilities.permissionMode = options.permissionMode;
+      if (options?.planModelId) capabilities.planModelId = options.planModelId;
+      if (options?.smallModelId) capabilities.smallModelId = options.smallModelId;
+      if (fileUIParts.length > 0) capabilities.files = fileUIParts;
       onSendMessage(
         text,
         config.sender.selectedModelId,
@@ -600,6 +699,82 @@ function V2ChatContentInner({
     [onSendMessage, addOptimisticMessage, config.sender.selectedModelId],
   );
 
+  // info 编辑已发送消息（assistant 回复编辑保存）— 注入 ChatWriteProvider
+  // info 将编辑后的 parts 乐观更新到 SWR 缓存并持久化到后端
+  const handleChatEditMessage = useCallback(
+    async (messageId: string, parts: CherryMessagePart[]) => {
+      const yuanParts = cherryPartsToYuanParts(parts, messageId);
+      // info 乐观更新缓存
+      await topicMessagesCache.patchMessageInBranch(messageId, {
+        parts: yuanParts as unknown as PersistentMessagePart[],
+      });
+      try {
+        await topicMessagesCache.patchMessageTrigger(messageId, {
+          parts: yuanParts,
+        });
+        void refresh();
+      } catch (_err) {
+        await topicMessagesCache.rollbackBranch();
+      }
+    },
+    [topicMessagesCache, refresh],
+  );
+
+  // info 编辑用户消息后分支重发 — 注入 ChatWriteProvider
+  // info 创建 sibling 分支并携带 parentAnchorId 发送 SSE，文件经 capabilities.files 透传
+  const handleChatForkAndResend = useCallback(
+    async (
+      messageId: string,
+      parts: CherryMessagePart[],
+      options?: ChatWriteEditOptions,
+    ) => {
+      // info 提取编辑后的文本与文件附件
+      const text = parts
+        .filter((part) => part.type === 'text')
+        .map((part) => part.text)
+        .join('\n');
+      const fileUIParts = extractFileUIParts(parts);
+
+      try {
+        // info 1. 创建 sibling 分支
+        const response = await createSiblingApi({
+          id: messageId,
+          content: text,
+        });
+        const { message: newMessage, siblingsGroup } = response.data.data;
+
+        // info 2. 注入预留消息到 SWR 缓存
+        topicMessagesCache.seedReservedMessages([
+          newMessage,
+          ...(siblingsGroup ?? []),
+        ] as PersistentMessage[]);
+
+        // info 3. 发送 SSE 流，携带 parentAnchorId 与编辑后的能力标记/文件
+        const capabilities: Record<string, unknown> = {
+          parentAnchorId: newMessage.id,
+        };
+        if (options?.reasoningEffort)
+          capabilities.reasoningEffort = options.reasoningEffort;
+        if (options?.fastMode) capabilities.fastMode = true;
+        if (fileUIParts.length > 0) capabilities.files = fileUIParts;
+        onSendMessage(text, config.sender.selectedModelId, capabilities);
+
+        // info 4. 刷新消息列表
+        void refresh();
+      } catch (error) {
+        console.error('Fork and resend failed:', error);
+        await topicMessagesCache.rollbackBranch();
+      }
+    },
+    [
+      createSiblingApi,
+      topicMessagesCache,
+      onSendMessage,
+      config.sender.selectedModelId,
+      refresh,
+    ],
+  );
+
   // info 新增话题回调 — 由 ChatHomeComposer 的 onNewTopic 触发
   const handleNewTopic = useCallback(async () => {
     // info 由 ChatWriteProvider 的 startNewContext 处理
@@ -610,12 +785,24 @@ function V2ChatContentInner({
     // info 由 ChatWriteProvider 的 startNewContext 处理
   }, []);
 
-  // info 助手切换回调 — 由 ChatHomeComposer 的 onDraftAssistantChange 触发
+  // info 助手切换回调 — 通过 switchSession 切换到新 agent 的会话
+  const currentSessionKey = useChatStore((s) => s.currentSessionKey);
+  const switchSession = useChatStore((s) => s.switchSession);
   const handleDraftAssistantChange = useCallback(
-    async (_assistantId: string | null) => {
-      // TODO: 后续实现助手切换逻辑
+    async (assistantId: string | null) => {
+      if (!assistantId) return;
+      try {
+        // info 在会话 key 中替换 agent ID（agent:<agentId>:<sessionPart>）
+        const parts = currentSessionKey.split(':');
+        if (parts.length >= 2 && parts[0] === 'agent') {
+          const sessionPart = parts.slice(2).join(':') || 'main';
+          switchSession(`agent:${assistantId}:${sessionPart}`);
+        }
+      } catch {
+        // 静默失败
+      }
     },
-    [],
+    [currentSessionKey, switchSession],
   );
 
   // info V2 模式已在 V2ChatContent 外层判断，这里始终渲染 V2
@@ -723,7 +910,10 @@ function V2ChatContentInner({
                       <ConversationComposerSlot
                         composerContext={composerContext}
                         fallback={
-                          <ChatWriteProvider>
+                          <ChatWriteProvider
+                            editMessage={handleChatEditMessage}
+                            forkAndResend={handleChatForkAndResend}
+                          >
                             <MessageEditingProvider>
                               <ChatHomeComposer
                                 topicId={topic}

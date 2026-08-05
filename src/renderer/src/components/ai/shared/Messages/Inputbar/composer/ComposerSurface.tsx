@@ -13,10 +13,18 @@ import { ArrowUp, CirclePause, Maximize2, Minimize2, Pencil, X } from 'lucide-re
 import styled from 'styled-components';
 
 import type { ComposerDraftToken, ComposerSerializedDraft, ComposerSerializedToken, ComposerTokenAttrs } from './types';
+import type { ComposerAttachment } from './toolRuntime/ComposerToolRuntimeProvider';
 import { createComposerEditorPreset } from './composerPreset';
 import { serializeComposerDocument } from './draft/serialize';
 import { createComposerDocumentContent } from './draft/deserialize';
 import { COMPOSER_TOKEN_NODE_NAME } from './tokenNode';
+import { handlePaste } from './paste/pasteHandler';
+import { handleDragDrop } from './drag/dragHandler';
+import {
+  createComposerAttachmentFromFile,
+  createLongTextAttachment,
+  createPastedImageAttachment,
+} from './adapter/fileUtils';
 import {
   useComposerEditorFrameSizing,
   COMPOSER_EDITOR_COLLAPSED_MAX_HEIGHT_CLASS,
@@ -62,6 +70,8 @@ export interface ComposerSurfaceActions {
   removeToken: (tokenId: string) => void;
   // info 插入 Token
   insertToken: (token: ComposerDraftToken) => void;
+  // info 在光标处插入纯文本（FileSupportTags 等智能标签使用）
+  insertText: (text: string) => void;
   // info 获取当前草稿
   getDraft: () => ComposerSerializedDraft;
 }
@@ -171,6 +181,18 @@ export interface ComposerSurfaceProps {
   onToolLauncherSelect?: (launcher: unknown, options?: unknown) => void;
   // info 快捷面板打开回调（ChatComposer 传入）
   onQuickPanelOpen?: () => void;
+  // info 文件粘贴回调（默认加入附件列表）
+  onFilePaste?: (attachment: ComposerAttachment) => void;
+  // info 文件拖放回调（默认加入附件列表）
+  onFileDrop?: (attachment: ComposerAttachment) => void;
+  // info 长文本粘贴回调（默认走 FileCreateTemp 保存为附件）
+  onLongTextPaste?: (text: string) => Promise<void> | void;
+  // info 剪贴板图片粘贴回调（默认走 FileSavePastedImage 保存为附件）
+  onClipboardImagePaste?: (blob: Blob) => Promise<void> | void;
+  // info 不支持的文件提示回调（默认警告）
+  onUnsupportedFile?: (fileName: string) => void;
+  // info 输入最大字符数（默认 2000，超出后发送禁用并在计数处高亮）
+  maxLength?: number;
 }
 
 // info 发送快捷键检测
@@ -418,6 +440,12 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
   rootPanelAdditionalItems: _rootPanelAdditionalItems,
   onToolLauncherSelect: _onToolLauncherSelect,
   onQuickPanelOpen,
+  onFilePaste,
+  onFileDrop,
+  onLongTextPaste,
+  onClipboardImagePaste,
+  onUnsupportedFile,
+  maxLength = 2000,
 }) => {
   const { setTimeoutTimer } = useSimpleTimer();
 
@@ -505,6 +533,74 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
       console.warn('发送被阻止:', sendBlockedReasonRef.current);
     }
   }, []);
+
+  // info 新增附件到列表（统一入口，供粘贴/拖放回调使用）
+  const addAttachment = useCallback(
+    (attachment: ComposerAttachment) => {
+      setFilesRef.current((prev) => [...(prev as ComposerAttachment[]), attachment]);
+    },
+    [],
+  );
+
+  // info 文件粘贴/拖放处理：解析本地路径生成附件
+  const handleAddFile = useCallback(
+    (file: File) => {
+      const attachment = createComposerAttachmentFromFile(file);
+      if (onFilePaste || onFileDrop) {
+        // info 上层提供了自定义回调则交给上层
+        (onFilePaste ?? onFileDrop)?.(attachment);
+      } else {
+        addAttachment(attachment);
+      }
+    },
+    [onFilePaste, onFileDrop, addAttachment],
+  );
+
+  // info 长文本粘贴处理：后端保存为临时文件并生成附件
+  const handleLongTextPaste = useCallback(
+    (text: string) => {
+      const run = async () => {
+        const attachment = await createLongTextAttachment(text);
+        if (attachment) {
+          if (onLongTextPaste) {
+            await onLongTextPaste(text);
+            return;
+          }
+          addAttachment(attachment);
+        }
+      };
+      void run();
+    },
+    [onLongTextPaste, addAttachment],
+  );
+
+  // info 剪贴板图片粘贴处理：后端保存为图片文件并生成附件
+  const handleClipboardImagePaste = useCallback(
+    (blob: Blob) => {
+      const run = async () => {
+        if (onClipboardImagePaste) {
+          await onClipboardImagePaste(blob);
+          return;
+        }
+        const attachment = await createPastedImageAttachment(blob);
+        if (attachment) addAttachment(attachment);
+      };
+      void run();
+    },
+    [onClipboardImagePaste, addAttachment],
+  );
+
+  // info 不支持的文件提示
+  const handleUnsupportedFile = useCallback(
+    (fileName: string) => {
+      if (onUnsupportedFile) {
+        onUnsupportedFile(fileName);
+        return;
+      }
+      console.warn(`不支持的文件类型: ${fileName}`);
+    },
+    [onUnsupportedFile],
+  );
 
   // info 应用文本到编辑器
   const applyComposerText = useCallback(
@@ -643,6 +739,13 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
     insertComposerTokenAtCursor(editor, token);
   }, []);
 
+  // info 在光标处插入纯文本
+  const insertText = useCallback((text: string) => {
+    const editor = editorRef.current;
+    if (!editor || editor.isDestroyed || !text) return;
+    editor.chain().focus().insertContent(text).run();
+  }, []);
+
   // info 获取草稿
   const getDraft = useCallback((): ComposerSerializedDraft => {
     const editor = editorRef.current;
@@ -673,12 +776,14 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
       toggleExpanded: toggleEditorExpanded,
       removeToken,
       insertToken,
+      insertText,
       getDraft,
     });
   }, [
     focusEditor,
     getDraft,
     handleTextChangeFromTool,
+    insertText,
     insertToken,
     onActionsChange,
     removeToken,
@@ -855,8 +960,46 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
           return true;
         },
       },
+      // info 智能粘贴：文件 → 附件列表；长文本 → 后端保存；剪贴板图片 → 后端保存
+      handlePaste: (_view: EditorView, event: ClipboardEvent) => {
+        const editor = editorRef.current;
+        if (!editor || editor.isDestroyed) return false;
+        return handlePaste(editor, event, {
+          onFilePaste: (file) => handleAddFile(file),
+          onLongTextPaste: (text) => {
+            handleLongTextPaste(text);
+          },
+          onClipboardImagePaste: (blob) => {
+            handleClipboardImagePaste(blob);
+          },
+          onUnsupportedFile: (fileName) => handleUnsupportedFile(fileName),
+        });
+      },
+      // info 文件拖放：解析路径生成附件
+      handleDrop: (_view: EditorView, event: DragEvent) => {
+        const editor = editorRef.current;
+        if (!editor || editor.isDestroyed) return false;
+        const files = event.dataTransfer?.files;
+        if (files && files.length > 0) {
+          event.preventDefault();
+          return handleDragDrop(editor, Array.from(files), {
+            onFileDrop: (file) => handleAddFile(file),
+            onUnsupportedFile: (file) => handleUnsupportedFile(file.name),
+          });
+        }
+        return false;
+      },
     }),
-    [editorElementStyle, hasCustomHeight, showBlockedSendReason, focusEditor],
+    [
+      editorElementStyle,
+      hasCustomHeight,
+      showBlockedSendReason,
+      focusEditor,
+      handleAddFile,
+      handleLongTextPaste,
+      handleClipboardImagePaste,
+      handleUnsupportedFile,
+    ],
   );
 
   // info 提示变量编辑引用
@@ -881,6 +1024,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
       handleKeyDown: memoizedEditorProps.handleKeyDown,
       handleTextInput: memoizedEditorProps.handleTextInput,
       handleDOMEvents: memoizedEditorProps.handleDOMEvents,
+      handlePaste: memoizedEditorProps.handlePaste,
+      handleDrop: memoizedEditorProps.handleDrop,
     },
     onUpdate: ({ editor: updatedEditor }) => {
       requestCompactMeasurement();
@@ -973,6 +1118,10 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
   // info 发送草稿
   const sendDraft = useCallback(() => {
     if (!editor) return;
+    if (text.length >= maxLength) {
+      console.warn(`输入已超过最大长度 ${maxLength}`);
+      return;
+    }
     if (sendDisabled) {
       showBlockedSendReason();
       return;
@@ -981,7 +1130,7 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
     void Promise.resolve(onSendDraft(draft)).finally(() => {
       focusEditor();
     });
-  }, [editor, focusEditor, onSendDraft, sendDisabled, showBlockedSendReason]);
+  }, [editor, focusEditor, maxLength, onSendDraft, sendDisabled, showBlockedSendReason, text.length]);
 
   // info 展开/折叠按钮点击
   const handleExpandControlClick = useCallback(() => {
@@ -1044,9 +1193,9 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
   ) : (
     <SendButton
       type="button"
-      disabled={sendDisabled}
+      disabled={sendDisabled || text.length >= maxLength}
       onClick={() => {
-        if (sendDisabled) {
+        if (sendDisabled || text.length >= maxLength) {
           showBlockedSendReason();
           return;
         }
@@ -1284,6 +1433,22 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
           </div>
           <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             {sendAccessory}
+            {/* info 字符计数（超出 maxLength 时高亮红色提示） */}
+            <span
+              data-ui="chat.composer.char-count"
+              style={{
+                fontSize: 12,
+                lineHeight: 1,
+                whiteSpace: 'nowrap',
+                color:
+                  text.length >= maxLength
+                    ? 'var(--color-error, #ff4d4f)'
+                    : 'var(--color-text-tertiary, rgba(0,0,0,0.35))',
+              }}
+              title={text.length >= maxLength ? `已达到最大长度 ${maxLength}` : undefined}
+            >
+              {text.length} / {maxLength}
+            </span>
             {sendAction}
           </div>
         </div>

@@ -55,14 +55,18 @@ export const AttachmentToolRuntime: React.FC<AttachmentButtonProps> = (props) =>
       if (!selectedFiles || selectedFiles.length === 0) return;
 
       // info 将 File 对象转换为 ComposerAttachment
+      // info 优先解析本地绝对路径（供视觉/处理工具按路径读取），无路径时保留 File 引用供发送回退 base64
       const newAttachments: ComposerAttachment[] = Array.from(selectedFiles).map((file) => {
         const fileId = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+        const filePath = window.electron?.utils?.onQueryFilePath(file) || '';
         return {
           id: fileId,
           uid: fileId,
           name: file.name,
           size: file.size,
           type: file.type,
+          file,
+          ...(filePath ? { path: filePath } : {}),
         };
       });
 

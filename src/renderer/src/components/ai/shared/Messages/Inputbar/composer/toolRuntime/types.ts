@@ -65,6 +65,8 @@ export interface ToolContext {
   scope: ComposerToolScope;
   // info 当前模型
   model?: { id: string; providerId: string; name: string };
+  // info 当前 Provider（通过 model.providerId 从后端查询）
+  provider?: { id: string; name: string };
   // info 会话信息
   session?: {
     agentId?: string;

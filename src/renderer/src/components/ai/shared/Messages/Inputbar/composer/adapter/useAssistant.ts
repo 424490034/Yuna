@@ -1,6 +1,8 @@
 import { useMemo, useCallback } from 'react';
 import { useChatStore } from '../../../../../../../features/openclaw/stores/chat';
 import { toModel, type AdapterModel } from './types';
+import { NodeIPCServerUrl } from '../../../../../../../consts/request';
+import { useRequest } from '../../../../../../../hooks/useRequest';
 
 export interface AssistantContext {
   assistant: {
@@ -10,6 +12,7 @@ export interface AssistantContext {
     modelId?: string;
     settings: {
       enableWebSearch: boolean;
+      enableGenerateImage: boolean;
       reasoning_effort?: string;
       knowledgeBaseIds?: readonly string[];
     };
@@ -21,6 +24,7 @@ export interface AssistantContext {
   isModelMissing: boolean;
   setModel: (nextModel: AdapterModel, extraSettings?: Record<string, unknown>) => Promise<void> | undefined;
   updateAssistantSettings: (settings: Record<string, unknown>) => Promise<void>;
+  updateAssistant: (patch: Record<string, unknown>) => Promise<void>;
 }
 
 export function useAssistant(
@@ -50,13 +54,34 @@ export function useAssistant(
     [switchChatModel, currentSessionKey],
   );
 
+  // info 通过 AIControlEdit 路由持久化配置
+  const [, editRun] = useRequest<string, Record<string, unknown>>({
+    url: NodeIPCServerUrl.AIControlEdit,
+    method: 'post',
+  }, { manual: true });
+
   const updateAssistantSettings = useCallback(
-    async (_settings: Record<string, unknown>): Promise<void> => {
+    async (settings: Record<string, unknown>): Promise<void> => {
       if (!agentId) return;
-      // 通过 NodeIPCServerUrl 调用更新接口
-      // 当前使用本地 store 更新，持久化待后端 API 就绪
+      try {
+        await editRun({ data: settings });
+      } catch {
+        // 静默失败，不影响用户体验
+      }
     },
-    [agentId],
+    [agentId, editRun],
+  );
+
+  const updateAssistant = useCallback(
+    async (patch: Record<string, unknown>): Promise<void> => {
+      if (!agentId) return;
+      try {
+        await editRun({ data: patch });
+      } catch {
+        // 静默失败
+      }
+    },
+    [agentId, editRun],
   );
 
   return {
@@ -68,6 +93,7 @@ export function useAssistant(
           modelId: currentModelId,
           settings: {
             enableWebSearch: false,
+            enableGenerateImage: false,
             reasoning_effort: undefined,
             knowledgeBaseIds: undefined,
           },
@@ -80,5 +106,6 @@ export function useAssistant(
     isModelMissing: !model && !modelCatalogLoading,
     setModel,
     updateAssistantSettings,
+    updateAssistant,
   };
 }
