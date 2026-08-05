@@ -136,6 +136,9 @@ import NotepadRouter from './notepad/basics';
 // info 翻译历史记录 - 子路由
 import TranslateHistoryRouter from './translate/history';
 
+// info TOTP 鉴权模块 - 子路由
+import { totpRouter } from './auth';
+
 export type InfoResponse = {
   status?: string;
   message?: string;
@@ -484,6 +487,16 @@ export const NeedCustomPostRequestUrl: NeedCustomPostRequestUrlType = {
     RequestRequestEnum.Post,
   ],
 
+  // info TOTP 鉴权 GET 查询接口（前端 useRequest 以 method: 'get' 调用）
+  [NodeIPCServerUrl.AuthTotpBinds]: [
+    RequestRequestEnum.Get,
+    RequestRequestEnum.Post,
+  ],
+  [NodeIPCServerUrl.AuthTotpStatus]: [
+    RequestRequestEnum.Get,
+    RequestRequestEnum.Post,
+  ],
+
   // [NodeIPCServerUrl.CpuInfo]: RequestRequestEnum.Get,
 };
 
@@ -569,6 +582,8 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...NotepadRouter,
   // info 翻译历史记录 - 子路由
   ...TranslateHistoryRouter,
+  // info TOTP 鉴权模块 - 子路由
+  ...totpRouter,
   [NodeIPCServerUrl.Message]: MessageFunc,
 };
 

@@ -24,6 +24,8 @@ import { appPath, isDevelopment } from '../../config/config';
 import { registerManageRoutes } from './shareHtml';
 import { isSharedFolderRoute } from './utils/staticResourceHost';
 import ShareFolderStartAllTaskFunc from './server/shareFolder/taskList/startAllTask';
+import { totpGateway } from './middleware/totpGateway';
+import { registerTotpAuthRouter } from './utils/registerTotpAuthRouter';
 
 let isStartServer = false;
 
@@ -172,10 +174,11 @@ export async function openServe(mainWindow: BrowserWindow) {
         res: express.Response,
         next: express.NextFunction,
       ) => {
-        // 保留 API 路由、共享文件夹路由和静态资源路由，其余全部代理到 Vite
+        // 保留 API 路由、共享文件夹路由、TOTP 鉴权路由和静态资源路由，其余全部代理到 Vite
         const isApiRoute =
-          /^\/(api|public-api|dlna-remote|manage-api|page)/.test(req.path) ||
-          isSharedFolderRoute(req.path);
+          /^\/(api|public-api|dlna-remote|manage-api|page|auth\/totp|totp-login)/.test(
+            req.path,
+          ) || isSharedFolderRoute(req.path);
 
         if (isApiRoute) {
           return next();
@@ -217,17 +220,24 @@ export async function openServe(mainWindow: BrowserWindow) {
     );
   }
 
-  app.use(localNetworkCheck, registerPageRouter(express.Router()));
+  // info TOTP 公开认证路由（登录页 + 外部验证 + 状态查询）— 无需鉴权，先于 totpGateway 保护路由注册
+  app.use(registerTotpAuthRouter(express.Router()));
+
+  // info 页面路由（DLNA 遥控器页面等）— totpGateway 保护
+  app.use(totpGateway, registerPageRouter(express.Router()));
 
   app.use('/api', localNetworkCheck, registerRouter(express.Router()));
 
+  // info 公开 API — totpGateway 保护（外部设备需先通过 TOTP 验证）
   app.use(
     '/public-api',
-    localNetworkCheck,
+    totpGateway,
     registerPublicRouter(express.Router()),
   );
 
-  // info 综合管理对外访问页面 — 免鉴权路由组（不挂 localNetworkCheck）
+  // info 综合管理对外访问页面 — totpGateway 保护（manage 页面 + manage-api 白名单）
+  app.use('/manage', totpGateway);
+  app.use('/manage-api', totpGateway);
   registerManageRoutes(app);
 
   const serverHttp = await createSocketIo(app, mainWindow);
