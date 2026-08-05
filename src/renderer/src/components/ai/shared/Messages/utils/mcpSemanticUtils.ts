@@ -13,6 +13,7 @@ import {
   ToolOutlined,
 } from '@ant-design/icons';
 import type { ToolResultPart, YuanMessagePart } from '../../types/parts';
+import { isToolResultPart } from '../../types/parts';
 
 // info 使用 React.createElement 替代 JSX，以兼容 .ts 文件
 const createIcon = (Component: React.ComponentType): React.ReactNode =>
@@ -399,9 +400,10 @@ export function buildToolResultMap(
 ): Map<string, ToolResultPart> {
   const map = new Map<string, ToolResultPart>();
   for (const part of parts) {
-    if (part.type === 'tool-result') {
-      const tr = part as ToolResultPart;
-      map.set(tr.toolCallId, tr);
+    // 兼容守卫：同时匹配 data-tool-result 与旧持久化 tool-result
+    if (isToolResultPart(part)) {
+      // 新格式载荷位于 data 字段
+      map.set(part.data.toolCallId, part);
     }
   }
   return map;

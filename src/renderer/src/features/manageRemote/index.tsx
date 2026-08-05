@@ -16,6 +16,7 @@ import {
 } from './providers';
 import { useRouteData } from '../../hooks/useRouteData';
 import { ManageDesktopShell } from './components/ManageDesktopShell';
+import { TotpVerifyGate } from '../../components/TotpVerify/TotpVerifyGate';
 
 // info 默认壁纸标识（浏览器页面无路由参数时使用）
 const DEFAULT_WALLPAPER_ID = 'primary';
@@ -72,7 +73,9 @@ export const ManagePage = () => {
   return (
     <ManageSettingsProvider wallpaperId={wallpaperId}>
       <ThemeProvider>
-        <ManageThemeWrapper />
+        <TotpVerifyGate>
+          <ManageThemeWrapper />
+        </TotpVerifyGate>
       </ThemeProvider>
     </ManageSettingsProvider>
   );

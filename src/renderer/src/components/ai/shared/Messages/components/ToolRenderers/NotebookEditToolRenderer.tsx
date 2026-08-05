@@ -87,18 +87,18 @@ export const NotebookEditToolRenderer: React.FC<ToolRendererProps> = ({
 }) => {
   // info 解析参数
   const notebookArgs = useMemo<NotebookEditArgs>(() => {
-    const args = toolCall.args || {};
+    const args = toolCall.data.args || {};
     return {
       path: (args.path as string) || (args.notebook_path as string) || '',
       operation: (args.operation as string) || '',
       cells: (args.cells as NotebookCell[]) || [],
     };
-  }, [toolCall.args]);
+  }, [toolCall.data.args]);
 
   // info 是否为错误
   const isError = useMemo(() => {
-    return Boolean(toolResult?.isError);
-  }, [toolResult?.isError]);
+    return Boolean(toolResult?.data.isError);
+  }, [toolResult?.data.isError]);
 
   return (
     <RendererContainer>
@@ -147,12 +147,12 @@ export const NotebookEditToolRenderer: React.FC<ToolRendererProps> = ({
       )}
 
       {/* 工具结果回退 */}
-      {toolResult?.result && (!notebookArgs.cells || notebookArgs.cells.length === 0) && (
+      {toolResult?.data.result && (!notebookArgs.cells || notebookArgs.cells.length === 0) && (
         <ResultContainer>
           {isError ? (
-            <ErrorResult>{toolResult.result}</ErrorResult>
+            <ErrorResult>{toolResult.data.result}</ErrorResult>
           ) : (
-            <ResultPreview>{toolResult.result}</ResultPreview>
+            <ResultPreview>{toolResult.data.result}</ResultPreview>
           )}
         </ResultContainer>
       )}

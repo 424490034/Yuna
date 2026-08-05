@@ -1281,6 +1281,14 @@ export enum NodeIPCServerUrl {
   // info Settings 工作区标签
   OpenClawSettingsWorkspaceLabels = '/openclaw/settings/workspaceLabels',
   OpenClawSettingsSetWorkspaceLabel = '/openclaw/settings/setWorkspaceLabel',
+
+  // info TOTP 鉴权模块
+  AuthTotpBind = '/auth/totp/bind',
+  AuthTotpBindVerify = '/auth/totp/bind/verify',
+  AuthTotpBinds = '/auth/totp/binds',
+  AuthTotpBindDelete = '/auth/totp/bind/delete',
+  AuthTotpValidate = '/auth/totp/validate',
+  AuthTotpStatus = '/auth/totp/status',
 }
 
 export enum RequestRequestEnum {

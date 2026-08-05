@@ -36,26 +36,26 @@ export const McpToolRenderer: React.FC<ToolRendererProps> = ({
 }) => {
   // info 参数键值对
   const paramEntries = useMemo(() => {
-    return Object.entries(toolCall.args || {});
-  }, [toolCall.args]);
+    return Object.entries(toolCall.data.args || {});
+  }, [toolCall.data.args]);
 
   // info 美化后的结果文本
   const prettyResult = useMemo(() => {
-    if (!toolResult?.result) return null;
-    return tryPrettyJson(toolResult.result);
-  }, [toolResult?.result]);
+    if (!toolResult?.data.result) return null;
+    return tryPrettyJson(toolResult.data.result);
+  }, [toolResult?.data.result]);
 
   // info 是否为错误结果
   const isError = useMemo(() => {
-    return Boolean(toolResult?.isError);
-  }, [toolResult?.isError]);
+    return Boolean(toolResult?.data.isError);
+  }, [toolResult?.data.isError]);
 
   // info MCP 工具显示名（去掉 mcp_ 前缀）
   const displayName = useMemo(() => {
-    return toolCall.toolName.startsWith('mcp_')
-      ? toolCall.toolName.slice(4)
-      : toolCall.toolName;
-  }, [toolCall.toolName]);
+    return toolCall.data.toolName.startsWith('mcp_')
+      ? toolCall.data.toolName.slice(4)
+      : toolCall.data.toolName;
+  }, [toolCall.data.toolName]);
 
   return (
     <RendererContainer>

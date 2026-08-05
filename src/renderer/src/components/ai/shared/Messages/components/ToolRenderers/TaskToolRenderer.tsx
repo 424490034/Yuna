@@ -130,36 +130,36 @@ export const TaskToolRenderer: React.FC<ToolRendererProps> = ({
 }) => {
   // info 工具名（小写）
   const toolName = useMemo(() => {
-    return toolCall.toolName.toLowerCase();
-  }, [toolCall.toolName]);
+    return toolCall.data.toolName.toLowerCase();
+  }, [toolCall.data.toolName]);
 
   // info 参数键值对
   const paramEntries = useMemo(() => {
-    return Object.entries(toolCall.args || {});
-  }, [toolCall.args]);
+    return Object.entries(toolCall.data.args || {});
+  }, [toolCall.data.args]);
 
   // info 是否为错误
   const isError = useMemo(() => {
-    return Boolean(toolResult?.isError);
-  }, [toolResult?.isError]);
+    return Boolean(toolResult?.data.isError);
+  }, [toolResult?.data.isError]);
 
   // info 任务列表（仅 task_list）
   const taskList = useMemo(() => {
-    if (toolName !== 'task_list' || !toolResult?.result) return [];
-    return parseTaskList(toolResult.result);
-  }, [toolName, toolResult?.result]);
+    if (toolName !== 'task_list' || !toolResult?.data.result) return [];
+    return parseTaskList(toolResult.data.result);
+  }, [toolName, toolResult?.data.result]);
 
   // info 任务详情标题
   const taskTitle = useMemo(() => {
-    const args = toolCall.args || {};
+    const args = toolCall.data.args || {};
     return (args.name as string) || (args.taskId as string) || (args.task_id as string) || '';
-  }, [toolCall.args]);
+  }, [toolCall.data.args]);
 
   // info 任务状态
   const taskStatus = useMemo(() => {
-    const args = toolCall.args || {};
+    const args = toolCall.data.args || {};
     return (args.status as string) || '';
-  }, [toolCall.args]);
+  }, [toolCall.data.args]);
 
   return (
     <RendererContainer>
@@ -197,15 +197,15 @@ export const TaskToolRenderer: React.FC<ToolRendererProps> = ({
       )}
 
       {/* 结果预览 */}
-      {toolResult?.result && taskList.length === 0 && (
+      {toolResult?.data.result && taskList.length === 0 && (
         <ResultContainer>
           {isError ? (
-            <ErrorResult>{toolResult.result}</ErrorResult>
+            <ErrorResult>{toolResult.data.result}</ErrorResult>
           ) : (
             <ResultPreview>
-              {toolResult.result.length > 500
-                ? toolResult.result.slice(0, 500) + '\n…（内容过长已截断）'
-                : toolResult.result}
+              {toolResult.data.result.length > 500
+                ? toolResult.data.result.slice(0, 500) + '\n…（内容过长已截断）'
+                : toolResult.data.result}
             </ResultPreview>
           )}
         </ResultContainer>

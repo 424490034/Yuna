@@ -2,20 +2,24 @@
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import type { DataTranslationPart } from '../../../../types/parts';
+import type { DataTranslationPart, TranslationPartData } from '../../../../types/parts';
 import { TranslationBlock } from '../TranslationBlock';
 
-/** 构建测试用 DataTranslationPart 工厂函数 */
-function makeTranslationPart(overrides: Partial<DataTranslationPart> = {}): DataTranslationPart {
+/** 构建测试用 DataTranslationPart 工厂函数（载荷位于 data 字段） */
+function makeTranslationPart(
+  overrides: Partial<TranslationPartData> = {},
+): DataTranslationPart {
   return {
     id: 'test-translation',
     type: 'data-translation',
     timestamp: Date.now(),
-    sourceText: 'Hello World',
-    translatedText: '你好世界',
-    targetLanguage: '中文',
-    sourceLanguage: 'English',
-    ...overrides,
+    data: {
+      sourceText: 'Hello World',
+      translatedText: '你好世界',
+      targetLanguage: '中文',
+      sourceLanguage: 'English',
+      ...overrides,
+    },
   };
 }
 

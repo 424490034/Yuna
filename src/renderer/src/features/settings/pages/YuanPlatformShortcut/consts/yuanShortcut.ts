@@ -59,7 +59,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
       {
         name: '软件最大化/最小化',
         desc: '软件唤醒至前排、睡眠至后台',
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         icon: AllApplication,
         params: {
           shortcutKey: ShortcutStartMap.YuanMaxOrMin,
@@ -67,7 +67,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
         },
       },
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '软件全屏',
         desc: ' ',
         icon: Extend,
@@ -85,7 +85,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
     menuKey: SettingsMenuKeys.WallpaperShortcutConfig,
     childMenu: [
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '启动/关闭',
         desc: '开启/关闭乐享壁纸',
         icon: Power,
@@ -95,7 +95,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
         },
       },
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '壁纸后退',
         desc: '乐享壁纸后退播放',
         icon: DoubleLeft,
@@ -105,7 +105,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
         },
       },
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '播放/暂停',
         desc: '播放/暂停乐享壁纸',
         icon: Play,
@@ -115,7 +115,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
         },
       },
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '壁纸快进',
         desc: '乐享壁纸快进播放',
         icon: DoubleRight,
@@ -126,7 +126,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
       },
 
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '上一个乐享壁纸',
         desc: '切换到上一个乐享壁纸进行播放',
         icon: ToLeft,
@@ -136,7 +136,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
         },
       },
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '下一个乐享壁纸',
         desc: '切换到下一个乐享壁纸进行播放',
         icon: ToRight,
@@ -154,7 +154,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
     menuKey: SettingsMenuKeys.YuanSystemShortcutConfig,
     childMenu: [
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '我的电脑',
         icon: 'myComputer',
         params: {
@@ -163,7 +163,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
         },
       },
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '回收站',
         icon: 'bin0',
         params: {
@@ -172,7 +172,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
         },
       },
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '控制面板',
         icon: 'controlBoard',
         params: {
@@ -181,7 +181,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
         },
       },
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '网络和共享中心',
         icon: 'newwork',
         params: {
@@ -190,7 +190,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
         },
       },
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '资源管理器',
         icon: 'explorer',
         params: {
@@ -199,7 +199,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
         },
       },
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '系统设置',
         icon: 'settings',
         params: {
@@ -208,7 +208,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
         },
       },
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '用户文件夹',
         icon: 'explorer',
         params: {
@@ -225,7 +225,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
     menuKey: SettingsMenuKeys.YuanSystemShortcutConfig,
     childMenu: [
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '屏幕录制',
         icon: 'folder_video',
         desc: '开启时,会选择当前鼠标所在显示器进行录制',
@@ -235,7 +235,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
         },
       },
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '屏幕截图',
         desc: '开启时,会选择当前鼠标所在显示器进行截图',
         icon: 'imageAndVideo',
@@ -246,7 +246,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
       },
 
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '全局音视频上一曲',
         desc: '开启时,可使用全局快捷键进行系统级音视频上一曲',
         icon: 'imageAndVideo',
@@ -256,7 +256,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
         },
       },
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '全局音视频播放/暂停',
         desc: '开启时,可使用全局快捷键进行系统级音视频播放/暂停',
         icon: 'imageAndVideo',
@@ -266,7 +266,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
         },
       },
       {
-        type: SettingMenuType.ShortcutInlineApp,
+        type: SettingMenuType.BuiltinShortcutInlineApp,
         name: '全局音视频下一曲',
         desc: '开启时,可使用全局快捷键进行系统级音视频下一曲',
         icon: 'imageAndVideo',

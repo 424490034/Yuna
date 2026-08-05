@@ -26,6 +26,7 @@ import type { AnyAgentTool } from '../../ai/tools/_shared/toolTypes';
 import { initializeAiHelper } from '../../aiHelper/ai/integration';
 import { getToolRegistry, resetToolRegistry } from './tools';
 import type { ToolApplyScope } from './tools/types';
+import { AIControlModel } from '../../nodeServer/store/ai/control';
 import { applyDeferExposition } from './tools/exposition/applyDeferExposition';
 import { retryAsync } from '../../ai/infra/retry-enhanced';
 import {
@@ -68,6 +69,18 @@ export class AiRuntimeCore {
   // info 加载 openclaw Skills 列表
   async loadOpenClawSkills(): Promise<OpenClawSkill[]> {
     return loadOpenClawSkills();
+  }
+
+  // info 构建工具作用域（ToolApplyScope）
+  // info 从全局 AIControl 配置读取 paintingModel / enableGenerateImage，驱动 PaintingTool 双门控
+  // info 未配置绘画模型或未启用图像生成时，门控保持 fail-closed
+  private buildToolScope(): ToolApplyScope {
+    const control = AIControlModel.query();
+    return {
+      featureType: 'system',
+      paintingModel: control.imageModelId || undefined,
+      enableGenerateImage: control.enableGenerateImage ?? false,
+    };
   }
 
   // info 构建 Skills 提示词片段（调用方需传入已加载的 Skills）
@@ -293,7 +306,7 @@ export class AiRuntimeCore {
                 tools: this.createToolAdapter(
                   params.rawTools,
                   runtimeConfig,
-                  undefined,
+                  this.buildToolScope(),
                   runtimeConfig.capabilities?.contextWindow,
                   typeof params.requestContext?.conversationId === 'string'
                     ? params.requestContext.conversationId
@@ -534,7 +547,7 @@ export class AiRuntimeCore {
               tools: this.createToolAdapter(
                 params.rawTools,
                 runtimeConfig,
-                undefined,
+                this.buildToolScope(),
                 runtimeConfig.capabilities?.contextWindow,
                 typeof params.requestContext?.conversationId === 'string'
                   ? params.requestContext.conversationId

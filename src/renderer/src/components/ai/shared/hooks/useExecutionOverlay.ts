@@ -1,10 +1,8 @@
 // info useExecutionOverlay — 流式覆盖层 hook，基于 ai 包的 readUIMessageStream
 // info 每个活跃执行启动独立的 readUIMessageStream 读取器，流结束后触发 onFinish
-// info 使用 readUIMessageStream<UIMessage>，边界处通过 as 断言桥接类型差异
-// info TODO(F23): 统一为基于 ai UIMessage 的类型体系后移除 as 断言
+// info 使用 readUIMessageStream<YuanUIMessage>，YuanUIMessage 继承 UIMessage（零断言）
 
 import { readUIMessageStream } from 'ai';
-import type { UIMessage } from 'ai';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SSEChatTransport } from '../transport/SSEChatTransport';
 import type { YuanUIMessage } from '../types/message';
@@ -72,8 +70,8 @@ export function shareSettledPartReferences(
     const oldPart = oldMap.get(newPart.id);
     if (
       oldPart &&
-      (newPart as unknown as Record<string, unknown>).state === 'done' &&
-      (oldPart as unknown as Record<string, unknown>).state === 'done' &&
+      (newPart as Record<string, unknown>).state === 'done' &&
+      (oldPart as Record<string, unknown>).state === 'done' &&
       JSON.stringify(oldPart) === JSON.stringify(newPart)
     ) {
       return oldPart;
@@ -102,7 +100,7 @@ function pickSeed(
       },
       createdAt: now,
       updatedAt: now,
-    } as YuanUIMessage;
+    };
   }
   // info structuredClone 隔离，防止 readUIMessageStream 的原地修改污染缓存
   return { ...found, parts: structuredClone(found.parts ?? []) };
@@ -122,7 +120,7 @@ function emptyMessage(id: string): YuanUIMessage {
     },
     createdAt: now,
     updatedAt: now,
-  } as YuanUIMessage;
+  };
 }
 
 /**
@@ -217,21 +215,19 @@ export function useExecutionOverlay(
         let last: YuanUIMessage | undefined;
 
         try {
-          // info 通过 transport 获取流
-          // info as 断言：YuanUIMessage[] 结构上兼容 UIMessage[]（bridge to ai SDK）
+          // info 通过 transport 获取流 — YuanUIMessage 继承 UIMessage，直接传递（零断言）
           const stream = await transportRef.current.sendMessages({
             trigger: 'regenerate-message',
             chatId: topicId,
-            messageId: anchorMessageId,
-            messages: uiMessagesRef.current as unknown as UIMessage[],
+            parentAnchorId: anchorMessageId,
+            messages: uiMessagesRef.current,
             abortSignal: undefined,
-          } as Parameters<typeof transportRef.current.sendMessages>[0]);
+          });
 
-          // info 使用 readUIMessageStream 处理流
-          // info as 断言：YuanUIMessage 结构上兼容 UIMessage（bridge to ai SDK）
-          for await (const snapshot of readUIMessageStream<UIMessage>({
+          // info 使用 readUIMessageStream 处理流 — 泛型收敛为 YuanUIMessage（零断言）
+          for await (const snapshot of readUIMessageStream<YuanUIMessage>({
             stream,
-            message: seed as unknown as UIMessage,
+            message: seed,
             terminateOnError: false,
             onError: (err) => {
               console.warn('readUIMessageStream error', {
@@ -242,16 +238,16 @@ export function useExecutionOverlay(
             },
           })) {
             if (cancelled) break;
-            // info as 断言：snapshot 还原为 YuanUIMessage 类型
-            last = snapshot as unknown as YuanUIMessage;
-            const rawParts = (snapshot as unknown as YuanUIMessage).parts as YuanMessagePart[];
+            // info snapshot 已是 YuanUIMessage（readUIMessageStream 泛型返回）
+            last = snapshot;
+            const rawParts = snapshot.parts;
             const prevParts = prevPartsRef.current[executionId] || [];
             // info 对已完成且内容不变的 part 保持引用一致性，减少 React 重渲染
             const stabilizedParts = shareSettledPartReferences(prevParts, rawParts);
             prevPartsRef.current[executionId] = stabilizedParts;
             setSnapshots((prev) => ({
               ...prev,
-              [executionId]: { ...(snapshot as unknown as YuanUIMessage), parts: stabilizedParts },
+              [executionId]: { ...snapshot, parts: stabilizedParts },
             }));
           }
 
@@ -302,7 +298,7 @@ export function useExecutionOverlay(
     const out: Record<string, YuanMessagePart[]> = {};
     for (const snapshot of Object.values(snapshots)) {
       if (snapshot?.parts?.length)
-        out[snapshot.id] = snapshot.parts as YuanMessagePart[];
+        out[snapshot.id] = snapshot.parts;
     }
     return out;
   }, [snapshots]);

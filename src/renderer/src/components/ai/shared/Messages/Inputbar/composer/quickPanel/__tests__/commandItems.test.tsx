@@ -5,29 +5,29 @@ describe('getCommandItems', () => {
   it('返回完整列表当查询为空', () => {
     const items = getCommandItems('');
     expect(items.length).toBeGreaterThan(0);
-    // info 验证包含默认命令
+    // info 验证包含默认命令（/ 面板只放文本模板命令）
     const labels = items.map((i) => i.label);
-    expect(labels).toContain('上传文件');
-    expect(labels).toContain('搜索知识库');
-    expect(labels).toContain('切换模型');
+    expect(labels).toContain('总结内容');
+    expect(labels).toContain('翻译内容');
+    expect(labels).toContain('生成代码');
   });
 
   it('根据标签过滤', () => {
-    const items = getCommandItems('上传');
+    const items = getCommandItems('总结');
     expect(items.length).toBeGreaterThan(0);
     items.forEach((item) => {
       expect(
-        item.label.includes('上传') || item.description?.includes('上传'),
+        item.label.includes('总结') || item.description?.includes('总结'),
       ).toBe(true);
     });
   });
 
   it('根据描述过滤', () => {
-    const items = getCommandItems('知识库');
+    const items = getCommandItems('帮我');
     expect(items.length).toBeGreaterThan(0);
     items.forEach((item) => {
       expect(
-        item.label.includes('知识库') || item.description?.includes('知识库'),
+        item.label.includes('帮我') || item.description?.includes('帮我'),
       ).toBe(true);
     });
   });
@@ -38,8 +38,8 @@ describe('getCommandItems', () => {
   });
 
   it('大小写不敏感', () => {
-    const upper = getCommandItems('上传');
-    const lower = getCommandItems('上传');
+    const upper = getCommandItems('总结');
+    const lower = getCommandItems('总结');
     expect(upper.length).toBe(lower.length);
   });
 });

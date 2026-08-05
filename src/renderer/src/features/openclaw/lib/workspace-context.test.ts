@@ -141,15 +141,15 @@ describe('getWorkspaceDisplayLabel', () => {
     expect(getWorkspaceDisplayLabel('/home/user/projects', defaultLabel, labels)).toBe('我的项目');
   });
 
-  it('无自定义标签时返回格式化路径', () => {
+  it('无自定义标签时返回 basename 标签', () => {
     const result = getWorkspaceDisplayLabel('/home/user/projects', defaultLabel);
-    expect(result).toBe('~/projects');
+    expect(result).toBe('projects');
   });
 
   it('空标签值忽略', () => {
     const labels = { '/home/user/projects': '  ' };
     const result = getWorkspaceDisplayLabel('/home/user/projects', defaultLabel, labels);
-    expect(result).toBe('~/projects');
+    expect(result).toBe('projects');
   });
 
   it('null/undefined 工作空间使用默认路径', () => {

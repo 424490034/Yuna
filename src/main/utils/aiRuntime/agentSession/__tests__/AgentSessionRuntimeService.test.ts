@@ -8,6 +8,12 @@ jest.mock('../../../logger', () => ({
     error: jest.fn(),
     debug: jest.fn(),
   },
+  // info pathScanner 等依赖链上的模块需要 dynamicLogCreate
+  dynamicLogCreate: jest.fn(() => ({
+    info: jest.fn(),
+    warn: jest.fn(),
+    error: jest.fn(),
+  })),
 }));
 
 // info Mock electron-store（ESM 模块，jest 无法直接转换）
@@ -32,6 +38,12 @@ const mockStreamManager = {
   broadcastPaused: jest.fn().mockResolvedValue(undefined),
   abort: jest.fn(),
 };
+
+// info Mock queryOptions，阻断 import 链
+// info 真实 queryOptions → settingsBuilder → 工具注册 → 主进程模块，jest 无法完整加载
+jest.mock('../../runtimes/claudeCode/queryOptions', () => ({
+  cleanupSession: jest.fn(),
+}));
 
 jest.mock('../../core/stream', () => ({
   getStreamManager: jest.fn(() => mockStreamManager),

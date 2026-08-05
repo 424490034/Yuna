@@ -136,11 +136,13 @@ export function useV2RenderingPipeline(
           next[messageId] = [
             ...existingParts,
             {
-              type: 'data-translation' as YuanMessagePart['type'],
-              sourceText: translation.sourceText,
-              translatedText: translation.translatedText,
-              targetLang: translation.targetLang,
-            } as unknown as YuanMessagePart,
+              type: 'data-translation',
+              data: {
+                sourceText: translation.sourceText,
+                translatedText: translation.translatedText,
+                targetLanguage: translation.targetLang,
+              },
+            },
           ];
         }
       }

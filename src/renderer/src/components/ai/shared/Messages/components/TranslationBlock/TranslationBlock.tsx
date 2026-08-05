@@ -30,17 +30,17 @@ export const TranslationBlock: React.FC<TranslationBlockProps> = ({ part }) => {
     setShowSource(false);
   }, []);
 
-  // info 当前显示的文本
-  const displayText = showSource ? part.sourceText : part.translatedText;
+  // info 当前显示的文本（新格式载荷位于 data 字段）
+  const displayText = showSource ? part.data.sourceText : part.data.translatedText;
 
   return (
     <TranslationContainer>
       {/* 头部 - 语言标签 + 切换按钮 */}
       <TranslationHeader>
         <LanguageTags>
-          {part.sourceLanguage && <SourceLanguageTag>{part.sourceLanguage}</SourceLanguageTag>}
-          {part.sourceLanguage && <ArrowSeparator>→</ArrowSeparator>}
-          <TargetLanguageTag>{part.targetLanguage}</TargetLanguageTag>
+          {part.data.sourceLanguage && <SourceLanguageTag>{part.data.sourceLanguage}</SourceLanguageTag>}
+          {part.data.sourceLanguage && <ArrowSeparator>→</ArrowSeparator>}
+          <TargetLanguageTag>{part.data.targetLanguage}</TargetLanguageTag>
         </LanguageTags>
         <ToggleGroup role="tablist" aria-label="翻译文本切换">
           <ToggleButton

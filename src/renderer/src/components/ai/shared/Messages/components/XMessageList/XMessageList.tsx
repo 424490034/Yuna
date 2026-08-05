@@ -131,7 +131,7 @@ export const XMessageList: React.FC<XMessageListProps> = ({
         // 引用去重：同一组数组引用只处理一次
         if (!processedGroups.has(groupMsgs)) {
           processedGroups.add(groupMsgs);
-          const groupId = String(msg.metadata.siblingsGroupId ?? msg.id);
+          const groupId = String(msg.metadata?.siblingsGroupId ?? msg.id);
           grouped.push({ type: 'group', messages: groupMsgs, groupId });
         }
       } else {

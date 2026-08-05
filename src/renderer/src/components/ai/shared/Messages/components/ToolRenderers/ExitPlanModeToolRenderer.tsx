@@ -95,7 +95,7 @@ export const ExitPlanModeToolRenderer: React.FC<ToolRendererProps> = ({
   isStreaming,
 }) => {
   // info 解析参数（稳定引用，避免 useMemo 依赖变化）
-  const args = useMemo(() => toolCall.args || {}, [toolCall.args]);
+  const args = useMemo(() => toolCall.data.args || {}, [toolCall.data.args]);
 
   // info 计划摘要键值对
   const summaryEntries = useMemo(() => {
@@ -123,8 +123,8 @@ export const ExitPlanModeToolRenderer: React.FC<ToolRendererProps> = ({
 
   // info 是否为错误
   const isError = useMemo(() => {
-    return Boolean(toolResult?.isError);
-  }, [toolResult?.isError]);
+    return Boolean(toolResult?.data.isError);
+  }, [toolResult?.data.isError]);
 
   return (
     <RendererContainer>
@@ -161,12 +161,12 @@ export const ExitPlanModeToolRenderer: React.FC<ToolRendererProps> = ({
       )}
 
       {/* 工具结果 */}
-      {toolResult?.result && (
+      {toolResult?.data.result && (
         <ResultContainer>
           {isError ? (
-            <ErrorResult>{toolResult.result}</ErrorResult>
+            <ErrorResult>{toolResult.data.result}</ErrorResult>
           ) : (
-            <ResultPreview>{toolResult.result}</ResultPreview>
+            <ResultPreview>{toolResult.data.result}</ResultPreview>
           )}
         </ResultContainer>
       )}

@@ -1,6 +1,14 @@
 // info Messages 组件共享类型定义
 import type { YuanUIMessage } from '../types/message';
-import type { YuanMessagePart } from '../types/parts';
+import type {
+  CitationPart,
+  ErrorPart,
+  ReasoningPart,
+  TextPart,
+  ToolCallPart,
+  ToolResultPart,
+  YuanMessagePart,
+} from '../types/parts';
 // info Prompt 组配置类型（复用 AiChatPanel 定义）
 import type { PromptGroupConfig } from '../AiChatPanel/types';
 // info XWelcome 点击事件信息类型
@@ -89,8 +97,8 @@ export interface MessageProps {
 export interface MessageHeaderProps {
   // info 消息角色
   role: 'user' | 'assistant' | 'system';
-  // info 模型快照
-  modelSnapshot?: YuanUIMessage['metadata']['modelSnapshot'];
+  // info 模型快照（metadata 可选，需非空断言类型访问）
+  modelSnapshot?: NonNullable<YuanUIMessage['metadata']>['modelSnapshot'];
   // info 创建时间 ISO 字符串
   createdAt?: string;
   // info 消息状态
@@ -124,7 +132,7 @@ export interface PartsRendererProps {
 // info MainTextBlock Props
 export interface MainTextBlockProps {
   // info 文本 part
-  part: Extract<YuanMessagePart, { type: 'text' }>;
+  part: TextPart;
   // info 是否正在流式输出
   isStreaming: boolean;
 }
@@ -132,15 +140,15 @@ export interface MainTextBlockProps {
 // info ThinkingBlock Props
 export interface ThinkingBlockProps {
   // info 推理/思考 part
-  part: Extract<YuanMessagePart, { type: 'reasoning' }>;
+  part: ReasoningPart;
   // info 是否正在流式输出
   isStreaming: boolean;
 }
 
 // info ToolBlockGroup Props
 export interface ToolBlockGroupProps {
-  // info 工具调用类 parts（tool-call / tool-result）
-  parts: Extract<YuanMessagePart, { type: 'tool-call' | 'tool-result' }>[];
+  // info 工具调用类 parts（data-tool-call / data-tool-result）
+  parts: (ToolCallPart | ToolResultPart)[];
   // info 是否正在流式输出
   isStreaming: boolean;
   // info F36: 话题 ID（用于审批 IPC 通信）
@@ -150,7 +158,7 @@ export interface ToolBlockGroupProps {
 // info ErrorBlock Props
 export interface ErrorBlockProps {
   // info 错误 part
-  part: Extract<YuanMessagePart, { type: 'error' }>;
+  part: ErrorPart;
   // info 重试回调
   onRetry?: () => void;
 }
@@ -171,7 +179,7 @@ export interface AnimatedBlockWrapperProps {
 // info CitationsList Props
 export interface CitationsListProps {
   // info 引用类 parts
-  parts: Extract<YuanMessagePart, { type: 'citation' }>[];
+  parts: CitationPart[];
 }
 
 // info 分组条目类型

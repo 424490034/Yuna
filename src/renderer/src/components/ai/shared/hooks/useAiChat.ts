@@ -435,13 +435,16 @@ export function useAiChat<TParams = Record<string, unknown>>(
                 const tcIdx = cur.toolParts.length;
                 cur.toolParts.push({
                   id: `${cur.streamingAssistantId ?? 'msg'}-tc-${tcIdx}`,
-                  type: 'tool-call',
+                  type: 'data-tool-call',
                   timestamp: Date.now(),
-                  toolCallId:
-                    event.toolCallId ??
-                    `${cur.streamingAssistantId ?? 'msg'}-tc-${tcIdx}`,
-                  toolName: event.toolName ?? '',
-                  args: event.args ?? {},
+                  data: {
+                    toolCallId:
+                      event.toolCallId ??
+                      `${cur.streamingAssistantId ?? 'msg'}-tc-${tcIdx}`,
+                    toolName: event.toolName ?? '',
+                    args: event.args ?? {},
+                    timestamp: Date.now(),
+                  },
                 });
                 cur.lastToolCallArgs = event.args ?? null;
                 break;
@@ -455,11 +458,14 @@ export function useAiChat<TParams = Record<string, unknown>>(
                 const trIdx = cur.toolParts.length;
                 cur.toolParts.push({
                   id: `${cur.streamingAssistantId ?? 'msg'}-tr-${trIdx}`,
-                  type: 'tool-result',
+                  type: 'data-tool-result',
                   timestamp: Date.now(),
-                  toolCallId: event.toolCallId ?? '',
-                  toolName: event.toolName ?? '',
-                  result: resultStr,
+                  data: {
+                    toolCallId: event.toolCallId ?? '',
+                    toolName: event.toolName ?? '',
+                    result: resultStr,
+                    timestamp: Date.now(),
+                  },
                 });
                 break;
               }

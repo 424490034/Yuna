@@ -3,15 +3,17 @@ import { normalizeCitations, deduplicateCitations } from '../citationNormalizer'
 import type { CitationPart } from '../../../types/parts';
 import type { NormalizedCitation } from '../types';
 
-// info 构造 CitationPart 辅助函数
+// info 构造 CitationPart 辅助函数（新格式：载荷嵌套在 data 字段）
 function makeCitationPart(overrides: Partial<CitationPart> = {}): CitationPart {
   return {
     id: `cite-${Math.random()}`,
-    type: 'citation',
-    title: 'Default Title',
-    url: 'https://default.com',
-    content: 'Default content snippet',
+    type: 'data-citation',
     timestamp: Date.now(),
+    data: {
+      title: 'Default Title',
+      url: 'https://default.com',
+      content: 'Default content snippet',
+    },
     ...overrides,
   };
 }
@@ -19,8 +21,8 @@ function makeCitationPart(overrides: Partial<CitationPart> = {}): CitationPart {
 describe('normalizeCitations', () => {
   it('将 CitationPart 数组规范化为 NormalizedCitation 数组', () => {
     const parts = [
-      makeCitationPart({ title: 'Source A', url: 'https://a.com', content: 'Content A' }),
-      makeCitationPart({ title: 'Source B', url: 'https://b.com', content: 'Content B' }),
+      makeCitationPart({ data: { title: 'Source A', url: 'https://a.com', content: 'Content A' } }),
+      makeCitationPart({ data: { title: 'Source B', url: 'https://b.com', content: 'Content B' } }),
     ];
 
     const result = normalizeCitations(parts);
@@ -42,9 +44,9 @@ describe('normalizeCitations', () => {
 
   it('为每个引用分配唯一索引', () => {
     const parts = [
-      makeCitationPart({ title: 'First' }),
-      makeCitationPart({ title: 'Second' }),
-      makeCitationPart({ title: 'Third' }),
+      makeCitationPart({ data: { title: 'First' } }),
+      makeCitationPart({ data: { title: 'Second' } }),
+      makeCitationPart({ data: { title: 'Third' } }),
     ];
 
     const result = normalizeCitations(parts);
@@ -56,9 +58,9 @@ describe('normalizeCitations', () => {
 
   it('过滤空引用（无 title/url/content）', () => {
     const parts = [
-      makeCitationPart({ title: 'Valid', url: 'https://valid.com', content: 'ok' }),
-      makeCitationPart({ title: '', url: '', content: '' }),
-      makeCitationPart({ title: 'Also Valid', url: 'https://also.com' }),
+      makeCitationPart({ data: { title: 'Valid', url: 'https://valid.com', content: 'ok' } }),
+      makeCitationPart({ data: { title: '', url: '', content: '' } }),
+      makeCitationPart({ data: { title: 'Also Valid', url: 'https://also.com' } }),
     ];
 
     const result = normalizeCitations(parts);
@@ -70,7 +72,7 @@ describe('normalizeCitations', () => {
 
   it('当 URL 为空时使用 title 作为后备标识', () => {
     const parts = [
-      makeCitationPart({ title: 'No URL Source', url: undefined, content: 'some content' }),
+      makeCitationPart({ data: { title: 'No URL Source', url: undefined, content: 'some content' } }),
     ];
 
     const result = normalizeCitations(parts);

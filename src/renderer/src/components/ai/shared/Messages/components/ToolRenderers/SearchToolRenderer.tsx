@@ -41,20 +41,20 @@ export const SearchToolRenderer: React.FC<ToolRendererProps> = ({
 }) => {
   // info 搜索查询
   const query = useMemo(() => {
-    const args = toolCall.args || {};
+    const args = toolCall.data.args || {};
     return (args.query as string) || (args.pattern as string) || '';
-  }, [toolCall.args]);
+  }, [toolCall.data.args]);
 
   // info 参数中的搜索结果
   const paramResults = useMemo(() => {
-    return parseSearchResults(toolCall.args || {});
-  }, [toolCall.args]);
+    return parseSearchResults(toolCall.data.args || {});
+  }, [toolCall.data.args]);
 
   // info 结果中的搜索结果
   const resultItems = useMemo(() => {
-    if (!toolResult?.result) return paramResults;
+    if (!toolResult?.data.result) return paramResults;
     try {
-      const parsed = JSON.parse(toolResult.result);
+      const parsed = JSON.parse(toolResult.data.result);
       if (Array.isArray(parsed)) {
         return parsed as SearchResultItem[];
       }
@@ -62,7 +62,7 @@ export const SearchToolRenderer: React.FC<ToolRendererProps> = ({
       // info 非合法 JSON
     }
     return paramResults;
-  }, [toolResult?.result, paramResults]);
+  }, [toolResult?.data.result, paramResults]);
 
   // info 结果数量
   const resultCount = resultItems.length;

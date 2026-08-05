@@ -131,6 +131,28 @@ export const WhiteColor = {
   KKModelIcon: '#666',
   ScreenshotsBorder: '#39f',
   ScreenshotsPoint: '#39f',
+
+  // info TOTP 安全验证登录页颜色系列
+  TotpBackground: '#0d1226',
+  TotpBackgroundDeep: '#070a1a',
+  TotpBackgroundGlow: 'rgba(44, 104, 255, 0.16)',
+  TotpBackgroundGlowSecondary: 'rgba(124, 58, 237, 0.12)',
+  TotpCardBackground: 'rgba(255, 255, 255, 0.06)',
+  TotpCardBorder: 'rgba(255, 255, 255, 0.1)',
+  TotpCardShadow: 'rgba(0, 0, 0, 0.45)',
+  TotpTextPrimary: '#ffffff',
+  TotpTextSecondary: 'rgba(255, 255, 255, 0.6)',
+  TotpTextMuted: 'rgba(255, 255, 255, 0.38)',
+  TotpInputBackground: 'rgba(255, 255, 255, 0.08)',
+  TotpInputBorder: 'rgba(255, 255, 255, 0.14)',
+  TotpInputFocusBorder: 'rgba(124, 168, 255, 0.9)',
+  TotpInputFocusGlow: 'rgba(44, 104, 255, 0.28)',
+  TotpPrimary: '#4f8cff',
+  TotpPrimaryDark: '#2c68ff',
+  TotpError: '#ff6b6b',
+  TotpErrorBackground: 'rgba(255, 107, 107, 0.12)',
+  TotpSuccess: '#4cd9a8',
+  TotpAccent: '#8b5cf6',
 };
 
 export const DarkColor: Record<keyof typeof WhiteColor, string> = {
@@ -265,6 +287,28 @@ export const DarkColor: Record<keyof typeof WhiteColor, string> = {
   KKModelIcon: '#666',
   ScreenshotsBorder: '#39f',
   ScreenshotsPoint: '#39f',
+
+  // info TOTP 安全验证登录页颜色系列（暗色同值，登录页本身固定深色氛围）
+  TotpBackground: '#0d1226',
+  TotpBackgroundDeep: '#070a1a',
+  TotpBackgroundGlow: 'rgba(44, 104, 255, 0.16)',
+  TotpBackgroundGlowSecondary: 'rgba(124, 58, 237, 0.12)',
+  TotpCardBackground: 'rgba(255, 255, 255, 0.06)',
+  TotpCardBorder: 'rgba(255, 255, 255, 0.1)',
+  TotpCardShadow: 'rgba(0, 0, 0, 0.45)',
+  TotpTextPrimary: '#ffffff',
+  TotpTextSecondary: 'rgba(255, 255, 255, 0.6)',
+  TotpTextMuted: 'rgba(255, 255, 255, 0.38)',
+  TotpInputBackground: 'rgba(255, 255, 255, 0.08)',
+  TotpInputBorder: 'rgba(255, 255, 255, 0.14)',
+  TotpInputFocusBorder: 'rgba(124, 168, 255, 0.9)',
+  TotpInputFocusGlow: 'rgba(44, 104, 255, 0.28)',
+  TotpPrimary: '#4f8cff',
+  TotpPrimaryDark: '#2c68ff',
+  TotpError: '#ff6b6b',
+  TotpErrorBackground: 'rgba(255, 107, 107, 0.12)',
+  TotpSuccess: '#4cd9a8',
+  TotpAccent: '#8b5cf6',
 };
 
 /* 主题感知颜色映射，使用 TokenSync 同步的 CSS 变量实现深色/浅色自动切换 */
@@ -414,6 +458,28 @@ export const ThemeColor: Record<keyof typeof WhiteColor, string> = {
   KKModelIcon: '#666',
   ScreenshotsBorder: '#39f',
   ScreenshotsPoint: '#39f',
+
+  /* TOTP 安全验证登录页颜色系列（固定深色氛围，不随主题切换） */
+  TotpBackground: '#0d1226',
+  TotpBackgroundDeep: '#070a1a',
+  TotpBackgroundGlow: 'rgba(44, 104, 255, 0.16)',
+  TotpBackgroundGlowSecondary: 'rgba(124, 58, 237, 0.12)',
+  TotpCardBackground: 'rgba(255, 255, 255, 0.06)',
+  TotpCardBorder: 'rgba(255, 255, 255, 0.1)',
+  TotpCardShadow: 'rgba(0, 0, 0, 0.45)',
+  TotpTextPrimary: '#ffffff',
+  TotpTextSecondary: 'rgba(255, 255, 255, 0.6)',
+  TotpTextMuted: 'rgba(255, 255, 255, 0.38)',
+  TotpInputBackground: 'rgba(255, 255, 255, 0.08)',
+  TotpInputBorder: 'rgba(255, 255, 255, 0.14)',
+  TotpInputFocusBorder: 'rgba(124, 168, 255, 0.9)',
+  TotpInputFocusGlow: 'rgba(44, 104, 255, 0.28)',
+  TotpPrimary: '#4f8cff',
+  TotpPrimaryDark: '#2c68ff',
+  TotpError: '#ff6b6b',
+  TotpErrorBackground: 'rgba(255, 107, 107, 0.12)',
+  TotpSuccess: '#4cd9a8',
+  TotpAccent: '#8b5cf6',
 };
 
 export function colorFormat(): Record<keyof typeof WhiteColor, string> {

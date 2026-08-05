@@ -1,10 +1,11 @@
 // info 生成图片工具定义
-// info 切换 assistant.settings.enableGenerateImage 的开关，门控 generate_image 内置工具
+// info 切换全局 enableGenerateImage 开关（AIControl），门控 generate_image 内置工具
 
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 import { GENERATE_IMAGE_TOOLBAR_MANIFEST } from '../../toolRuntime/toolbarManifests';
 import { defineTool, type ToolRenderContext } from '../../toolRuntime/types';
 import { getQuickPanelSearchAliases } from '../../quickPanel/searchAliases';
+import { usePreference } from '../../adapter/usePreference';
 
 // info 生成图片运行时上下文类型
 type GenerateImageToolContext = ToolRenderContext<
@@ -12,17 +13,24 @@ type GenerateImageToolContext = ToolRenderContext<
   readonly []
 >;
 
-// info 生成图片运行时组件
-const GenerateImageToolRuntime = ({ context }: { context: GenerateImageToolContext }) => {
-  const { launcher } = context;
+// info 生成图片控制器 Hook — 全局模式
+// info 通过 usePreference 读写 AIControl.enableGenerateImage，门控 generate_image 内置工具
+const useGenerateImageToolController = ({ launcher }: {
+  launcher: GenerateImageToolContext['launcher'];
+}) => {
+  const [imageModelId] = usePreference<string>('imageModelId');
+  const [enableGenerateImage, setEnableGenerateImage] =
+    usePreference<boolean>('enableGenerateImage');
 
-  // 使用 useAssistant 获取 enableGenerateImage 状态
-  // 使用 usePreference 获取绘画模型配置
-  const enabled = false;
-  const isDisabled = true;
-  const disabledReason = '未配置绘画模型';
+  const enabled = enableGenerateImage ?? false;
+  const disabledReason = imageModelId ? undefined : '未配置绘画模型';
+  const isDisabled = Boolean(disabledReason);
 
-  // info 注册 launcher
+  const handleToggle = useCallback(() => {
+    if (isDisabled) return;
+    setEnableGenerateImage(!enabled);
+  }, [enabled, isDisabled, setEnableGenerateImage]);
+
   useEffect(() => {
     return launcher.registerLaunchers([
       {
@@ -34,13 +42,19 @@ const GenerateImageToolRuntime = ({ context }: { context: GenerateImageToolConte
         disabledReason,
         active: enabled,
         disabled: isDisabled,
-        // info TODO: 实现 toggle 逻辑，调用 updateAssistant 切换 enableGenerateImage
-        action: () => {
-          // info TODO: 切换 assistant.settings.enableGenerateImage
-        },
+        action: handleToggle,
       },
     ]);
-  }, [disabledReason, enabled, isDisabled, launcher]);
+  }, [disabledReason, enabled, handleToggle, isDisabled, launcher]);
+
+  return { enabled, handleToggle };
+};
+
+// info 生成图片运行时组件
+const GenerateImageToolRuntime = ({ context }: { context: GenerateImageToolContext }) => {
+  const { launcher } = context;
+
+  useGenerateImageToolController({ launcher });
 
   return null;
 };

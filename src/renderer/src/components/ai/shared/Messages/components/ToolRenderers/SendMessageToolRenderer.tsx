@@ -78,7 +78,7 @@ export const SendMessageToolRenderer: React.FC<ToolRendererProps> = ({
   isStreaming,
 }) => {
   // info 解析参数（稳定引用，避免 useMemo 依赖变化）
-  const args = useMemo(() => toolCall.args || {}, [toolCall.args]);
+  const args = useMemo(() => toolCall.data.args || {}, [toolCall.data.args]);
 
   // info 消息内容
   const message = useMemo(() => {
@@ -93,15 +93,15 @@ export const SendMessageToolRenderer: React.FC<ToolRendererProps> = ({
   // info 发送状态
   const sendStatus = useMemo(() => {
     if (isStreaming) return 'sending';
-    if (toolResult?.isError) return 'failed';
-    if (toolResult?.result) return 'sent';
+    if (toolResult?.data.isError) return 'failed';
+    if (toolResult?.data.result) return 'sent';
     return 'pending';
   }, [isStreaming, toolResult]);
 
   // info 是否为错误
   const isError = useMemo(() => {
-    return Boolean(toolResult?.isError);
-  }, [toolResult?.isError]);
+    return Boolean(toolResult?.data.isError);
+  }, [toolResult?.data.isError]);
 
   // info 状态中文标签
   const statusLabel = useMemo(() => {
@@ -138,12 +138,12 @@ export const SendMessageToolRenderer: React.FC<ToolRendererProps> = ({
       {message && <MessageContent>{message}</MessageContent>}
 
       {/* 发送结果 */}
-      {toolResult?.result && (
+      {toolResult?.data.result && (
         <ResultContainer>
           {isError ? (
-            <ErrorResult>{toolResult.result}</ErrorResult>
+            <ErrorResult>{toolResult.data.result}</ErrorResult>
           ) : (
-            <ResultPreview>{toolResult.result}</ResultPreview>
+            <ResultPreview>{toolResult.data.result}</ResultPreview>
           )}
         </ResultContainer>
       )}

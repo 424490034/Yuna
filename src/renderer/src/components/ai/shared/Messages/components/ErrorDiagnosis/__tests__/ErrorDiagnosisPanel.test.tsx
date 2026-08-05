@@ -30,15 +30,17 @@ jest.mock('../../../../../../Drawer', () => {
   return { Drawer: MockDrawer };
 });
 
-// info 构造测试用 ErrorPart
-function makeErrorPart(overrides: Partial<ErrorPart> = {}): ErrorPart {
+// info 构造测试用 ErrorPart（payload 位于 data 中）
+function makeErrorPart(overrides: Partial<ErrorPart['data']> = {}): ErrorPart {
   return {
     id: 'error-1',
-    type: 'error',
+    type: 'data-error',
     timestamp: Date.now(),
-    message: '网络连接失败',
-    code: 'NETWORK_ERROR',
-    ...overrides,
+    data: {
+      message: '网络连接失败',
+      code: 'NETWORK_ERROR',
+      ...overrides,
+    },
   };
 }
 

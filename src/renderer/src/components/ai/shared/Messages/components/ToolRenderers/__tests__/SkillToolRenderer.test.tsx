@@ -2,31 +2,40 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { SkillToolRenderer } from '../SkillToolRenderer';
-import type { ToolCallPart, ToolResultPart } from '../../../../types/parts';
+import type {
+  ToolCallPart,
+  ToolResultPart,
+  ToolCallPartData,
+  ToolResultPartData,
+} from '../../../../types/parts';
 
 // info 构造 Skill 工具调用
-function makeSkillCall(overrides: Partial<ToolCallPart> = {}): ToolCallPart {
+function makeSkillCall(overrides: Partial<ToolCallPartData> = {}): ToolCallPart {
   return {
     id: 'tc-id',
-    type: 'tool-call',
-    toolCallId: 'tc-1',
-    toolName: 'skill',
-    args: { skillName: 'brainstorming', topic: 'design' },
+    type: 'data-tool-call',
     timestamp: Date.now(),
-    ...overrides,
+    data: {
+      toolCallId: 'tc-1',
+      toolName: 'skill',
+      args: { skillName: 'brainstorming', topic: 'design' },
+      ...overrides,
+    },
   };
 }
 
 // info 构造工具结果
-function makeToolResult(overrides: Partial<ToolResultPart> = {}): ToolResultPart {
+function makeToolResult(overrides: Partial<ToolResultPartData> = {}): ToolResultPart {
   return {
     id: 'tr-id',
-    type: 'tool-result',
-    toolCallId: 'tc-1',
-    toolName: 'skill',
-    result: '{"output":"design ideas"}',
+    type: 'data-tool-result',
     timestamp: Date.now(),
-    ...overrides,
+    data: {
+      toolCallId: 'tc-1',
+      toolName: 'skill',
+      result: '{"output":"design ideas"}',
+      ...overrides,
+    },
   };
 }
 

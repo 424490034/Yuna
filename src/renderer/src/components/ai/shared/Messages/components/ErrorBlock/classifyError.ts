@@ -61,9 +61,9 @@ function toUpper(value: string | undefined): string {
 
 /** 错误分类映射函数 - 根据 ErrorPart 的 code 和 message 推断错误分类 */
 export function classifyError(part: ErrorPart): ErrorCategoryInfo {
-  // info 获取大写的 code 和 message 用于匹配
-  const upperCode = toUpper(part.code);
-  const upperMessage = toUpper(part.message);
+  // info 获取大写的 code 和 message 用于匹配（payload 位于 data 中）
+  const upperCode = toUpper(part.data.code);
+  const upperMessage = toUpper(part.data.message);
 
   // info 遍历规则表，找到第一个匹配的分类
   let matchedCategory: ErrorCategory = 'unknown';
@@ -79,8 +79,8 @@ export function classifyError(part: ErrorPart): ErrorCategoryInfo {
   // info 获取分类默认信息
   const defaults = CATEGORY_DEFAULTS[matchedCategory];
 
-  // info 如果 part.retryable 显式设置（true 或 false），使用该值；否则使用分类默认值
-  const retryable = part.retryable !== undefined ? part.retryable : defaults.retryable;
+  // info 如果 part.data.retryable 显式设置（true 或 false），使用该值；否则使用分类默认值
+  const retryable = part.data.retryable !== undefined ? part.data.retryable : defaults.retryable;
 
   return {
     category: matchedCategory,

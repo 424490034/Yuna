@@ -17,13 +17,13 @@ export const AskUserQuestionRenderer: React.FC<ToolRendererProps> = ({
 }) => {
   // info 问题文本
   const question = useMemo(() => {
-    const args = toolCall.args || {};
+    const args = toolCall.data.args || {};
     return (args.question as string) || (args.prompt as string) || '';
-  }, [toolCall.args]);
+  }, [toolCall.data.args]);
 
   // info 选项列表
   const options = useMemo(() => {
-    const args = toolCall.args || {};
+    const args = toolCall.data.args || {};
     const raw = args.options || args.choices || [];
     if (Array.isArray(raw)) {
       return raw.map((o: unknown) => {
@@ -35,13 +35,13 @@ export const AskUserQuestionRenderer: React.FC<ToolRendererProps> = ({
       });
     }
     return [];
-  }, [toolCall.args]);
+  }, [toolCall.data.args]);
 
   // info 是否多选
   const multiSelect = useMemo(() => {
-    const args = toolCall.args || {};
+    const args = toolCall.data.args || {};
     return Boolean(args.multiSelect || args.multi_select);
-  }, [toolCall.args]);
+  }, [toolCall.data.args]);
 
   return (
     <RendererContainer>

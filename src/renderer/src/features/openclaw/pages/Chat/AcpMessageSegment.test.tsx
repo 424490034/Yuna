@@ -250,14 +250,14 @@ describe('AcpMessageSegment - Markdown 渲染', () => {
     expect(screen.getByText('这是一段普通文本')).toBeInTheDocument();
   });
 
-  // 测试 8: 用户消息也能正确渲染 Markdown
-  it('用户消息的 Markdown 正常渲染', () => {
+  // 测试 8: 用户消息以纯文本气泡渲染（不解析 Markdown）
+  it('用户消息以纯文本气泡渲染', () => {
     const item = createMarkdownSegment('用户消息中的 `code` 和 **加粗**', 'user');
     const { container } = render(<AcpMessageSegment item={item} />);
-    // 内联代码应该被渲染
-    const codeElements = container.querySelectorAll('code');
-    expect(codeElements.length).toBeGreaterThanOrEqual(1);
-    expect(codeElements[0]).toHaveTextContent('code');
+    // 用户消息为纯文本气泡，Markdown 标记原样保留
+    expect(container.textContent).toContain('`code`');
+    expect(container.textContent).toContain('**加粗**');
+    expect(container.querySelectorAll('code').length).toBe(0);
   });
 
   // 测试 9: 不包含代码和 LaTeX 的纯文本不触发误转换

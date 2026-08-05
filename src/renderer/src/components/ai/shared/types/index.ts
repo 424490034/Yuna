@@ -12,7 +12,6 @@ export type {
 
 // info 消息 Parts 类型
 export type {
-  BasePart,
   TextPart,
   ReasoningPart,
   ToolCallPart,
@@ -27,11 +26,21 @@ export type {
   AgentTaskEventPartData,
   DataTranslationPart,
   YuanMessagePart,
+  YuanDataPartTypes,
 } from './parts';
 
 // info Part 工具函数
 export {
   isSubagentPart,
+  isAgentTaskPart,
+  isErrorPart,
+  isCitationPart,
+  isKnowledgeRefPart,
+  isToolCallPart,
+  isToolResultPart,
+  isTranslationPart,
+  getPartTimestamp,
+  getPartId,
   toAgentTaskEventPart,
   fromAgentTaskEventPart,
 } from './parts';

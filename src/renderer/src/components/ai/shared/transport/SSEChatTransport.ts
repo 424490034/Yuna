@@ -1,14 +1,14 @@
 // info SSEChatTransport — ChatTransport 实现（基于 nodeServer SSE）
 // info 实现 ai 包的 ChatTransport 接口，通过 fetch + ReadableStream 接收 SSE 事件流
-// info 使用 ChatTransport<UIMessage> 作为泛型参数，边界处通过 as 断言桥接类型差异
-// info TODO(F23): 统一为基于 ai UIMessage 的类型体系后移除 as 断言
+// info 使用 ChatTransport<YuanUIMessage> 作为泛型参数，YuanUIMessage 继承 UIMessage（零断言）
 
-import type { ChatTransport, UIMessage, UIMessageChunk } from 'ai';
+import type { ChatTransport, UIMessageChunk } from 'ai';
 import { parseSSEStream } from './EventSourceStream';
+import type { YuanUIMessage } from '../types/message';
 
-// info sendMessages 的 options 类型（扩展对齐 ChatTransport<UIMessage> 接口）
+// info sendMessages 的 options 类型（扩展对齐 ChatTransport<YuanUIMessage> 接口）
 interface SendMessagesOptions {
-  messages: UIMessage[];
+  messages: YuanUIMessage[];
   chatId: string;
   trigger: string;
   body?: object;
@@ -18,7 +18,7 @@ interface SendMessagesOptions {
 }
 
 // info reconnectToStream 的 options 类型
-type ReconnectOptions = Parameters<ChatTransport<UIMessage>['reconnectToStream']>[0];
+type ReconnectOptions = Parameters<ChatTransport<YuanUIMessage>['reconnectToStream']>[0];
 
 // info SSE 端点配置
 interface SSETransportConfig {
@@ -34,10 +34,10 @@ interface SSETransportConfig {
  * 通过 fetch POST 到 nodeServer SSE 端点，将 Response.body 解析为
  * UIMessageChunk 流，支持 abort 中断和 reconnectToStream 重连。
  *
- * 使用 ChatTransport<UIMessage> 作为泛型参数。YuanUIMessage
- * 在边界处通过 as 断言转换，确保 ai SDK 内部类型检查仍然生效。
+ * 使用 ChatTransport<YuanUIMessage> 作为泛型参数。YuanUIMessage
+ * 继承 ai SDK 的 UIMessage，无需 as 断言即可传递。
  */
-export class SSEChatTransport implements ChatTransport<UIMessage> {
+export class SSEChatTransport implements ChatTransport<YuanUIMessage> {
   // info 端点配置
   private config: SSETransportConfig;
 

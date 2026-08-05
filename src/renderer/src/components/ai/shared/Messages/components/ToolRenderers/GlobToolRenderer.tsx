@@ -57,13 +57,13 @@ export const GlobToolRenderer: React.FC<ToolRendererProps> = ({
 }) => {
   // info 搜索模式
   const pattern = useMemo(() => {
-    const args = toolCall.args || {};
+    const args = toolCall.data.args || {};
     return (args.pattern as string) || '';
-  }, [toolCall.args]);
+  }, [toolCall.data.args]);
 
   // info 匹配文件列表
   const matchedFiles = useMemo<string[]>(() => {
-    const args = toolCall.args || {};
+    const args = toolCall.data.args || {};
 
     // info 从参数中尝试提取文件列表
     const files = args.files as string[] | undefined;
@@ -72,9 +72,9 @@ export const GlobToolRenderer: React.FC<ToolRendererProps> = ({
     }
 
     // info 从结果中解析
-    if (toolResult?.result) {
+    if (toolResult?.data.result) {
       try {
-        const parsed = JSON.parse(toolResult.result);
+        const parsed = JSON.parse(toolResult.data.result);
         if (Array.isArray(parsed)) {
           return parsed.map((item: unknown) =>
             typeof item === 'string' ? item : String(item),
@@ -82,7 +82,7 @@ export const GlobToolRenderer: React.FC<ToolRendererProps> = ({
         }
       } catch {
         // info 非合法 JSON，按行解析
-        const lines = toolResult.result
+        const lines = toolResult.data.result
           .split('\n')
           .map((line) => line.trim())
           .filter(Boolean);
@@ -91,7 +91,7 @@ export const GlobToolRenderer: React.FC<ToolRendererProps> = ({
     }
 
     return [];
-  }, [toolCall.args, toolResult?.result]);
+  }, [toolCall.data.args, toolResult?.data.result]);
 
   return (
     <RendererContainer>
@@ -119,9 +119,9 @@ export const GlobToolRenderer: React.FC<ToolRendererProps> = ({
       )}
 
       {/* 回退显示原始结果 */}
-      {toolResult?.result && matchedFiles.length === 0 && (
+      {toolResult?.data.result && matchedFiles.length === 0 && (
         <ResultContainer>
-          <ResultPreview>{toolResult.result}</ResultPreview>
+          <ResultPreview>{toolResult.data.result}</ResultPreview>
         </ResultContainer>
       )}
 

@@ -8,6 +8,7 @@
 
 const { TransformStream, ReadableStream, WritableStream } = require('node:stream/web');
 const { TextDecoder, TextEncoder } = require('node:util');
+const v8 = require('node:v8');
 
 /* 仅为未定义时设置，避免覆盖 jsdom 原生实现 */
 if (typeof globalThis.TransformStream === 'undefined') {
@@ -28,4 +29,10 @@ if (typeof globalThis.TextDecoder === 'undefined') {
 
 if (typeof globalThis.TextEncoder === 'undefined') {
   globalThis.TextEncoder = TextEncoder;
+}
+
+// jest-environment-jsdom 不暴露 Node 全局的 structuredClone，dagre 等库运行时需要它
+// node:v8 模块本身不导出 structuredClone，用 serialize/deserialize 等价实现
+if (typeof globalThis.structuredClone === 'undefined') {
+  globalThis.structuredClone = (value) => v8.deserialize(v8.serialize(value));
 }

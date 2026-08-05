@@ -12,13 +12,14 @@ export function normalizeCitations(
   citationParts: CitationPart[],
   sourceType: CitationSourceType = 'conversation',
 ): NormalizedCitation[] {
-  const valid = citationParts.filter((c) => c.title || c.url || c.content);
+  // info 过滤空引用（data 载荷无 title/url/content 时剔除）
+  const valid = citationParts.filter((c) => c.data.title || c.data.url || c.data.content);
 
   return valid.map((part, idx) => ({
     index: idx + 1,
-    title: part.title || part.url || '未命名来源',
-    url: part.url,
-    content: part.content,
+    title: part.data.title || part.data.url || '未命名来源',
+    url: part.data.url,
+    content: part.data.content,
     sourceType,
   }));
 }

@@ -112,10 +112,19 @@ const ComposerToolRuntimeSlot: React.FC<{
   return <Runtime context={context} />;
 };
 
-// info useProvider 简化版（yuan-platform 中 useProvider 不存在，返回 undefined）
-// info TODO: 后续与后端 Provider 系统集成后替换
-const useProvider = (_providerId: string | undefined) => {
-  return useMemo(() => ({ provider: undefined }), []);
+import { useProviders } from './adapter/useProviders';
+
+// info useProvider — 通过 providerId 从后端查询真实 Provider
+const useProvider = (providerId: string | undefined) => {
+  const { providers } = useProviders();
+  return useMemo(
+    () => ({
+      provider: providerId
+        ? providers.find((p) => p.id === providerId)
+        : undefined,
+    }),
+    [providerId, providers],
+  );
 };
 
 // info 工具运行时宿主组件
@@ -135,7 +144,7 @@ export const ComposerToolRuntimeHost: React.FC<
   const launcherApiCacheRef = useRef<
     Map<string, AnyToolRenderContext['launcher']>
   >(new Map());
-  const { provider: _provider } = useProvider(model?.providerId);
+  const { provider } = useProvider(model?.providerId);
 
   // info 工具动作映射
   const toolActions = useMemo<ToolActionMap>(
@@ -211,6 +220,7 @@ export const ComposerToolRuntimeHost: React.FC<
       return {
         scope,
         model,
+        provider,
         session,
         state,
         actions: runtimeActions,
@@ -218,7 +228,7 @@ export const ComposerToolRuntimeHost: React.FC<
         t: (key: string) => key,
       } as ToolRenderContext<S, A>;
     },
-    [getLauncherApiForTool, model, scope, session, toolActions, toolState],
+    [getLauncherApiForTool, model, provider, scope, session, toolActions, toolState],
   );
 
   // info 工具运行时条目

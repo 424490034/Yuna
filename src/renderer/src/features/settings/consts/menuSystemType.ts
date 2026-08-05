@@ -1,6 +1,7 @@
 export enum SettingMenuType {
   // info 系统应用快捷方式映射
   ShortcutInlineApp = 'shortcutInlineApp',
+  BuiltinShortcutInlineApp = 'builtinShortcutInlineApp',
   ShortcutApp = 'shortcutApp',
   TileIconPack = 'tileIconPack',
   TileImageIcon = 'tileImageIcon',

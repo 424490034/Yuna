@@ -1,6 +1,7 @@
 // info diagnosisService — 错误诊断服务
 // info 基于错误分类提供建议解决方案和排查步骤
 
+import { getPartTimestamp } from '../../../types/parts';
 import type { ErrorPart } from '../../../types/parts';
 import type { ErrorCategory } from '../ErrorBlock/ErrorBlock.types';
 import { classifyError } from '../ErrorBlock/classifyError';
@@ -95,10 +96,10 @@ export function getErrorDiagnosis(part: ErrorPart): ErrorDiagnosis {
 
   return {
     category: categoryInfo,
-    message: part.message,
-    code: part.code,
+    message: part.data.message,
+    code: part.data.code,
     solutions,
     troubleshootingSteps,
-    timestamp: part.timestamp,
+    timestamp: getPartTimestamp(part) ?? Date.now(),
   };
 }

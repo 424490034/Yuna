@@ -2,18 +2,23 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { Sources } from '../Sources';
-import type { CitationPart } from '../../../../types/parts';
+import type { CitationPart, CitationPartData } from '../../../../types/parts';
 
 // info 构造引用 part
-function makeCitation(overrides: Partial<CitationPart> = {}): CitationPart {
+function makeCitation(
+  overrides: Partial<CitationPartData> & { id?: string; timestamp?: number } = {},
+): CitationPart {
+  const { id, timestamp, ...dataOverrides } = overrides;
   return {
-    id: 'citation-1',
-    type: 'citation',
-    title: 'Example Source',
-    url: 'https://example.com',
-    content: 'This is a snippet',
-    timestamp: Date.now(),
-    ...overrides,
+    id: id ?? 'citation-1',
+    type: 'data-citation',
+    timestamp: timestamp ?? Date.now(),
+    data: {
+      title: 'Example Source',
+      url: 'https://example.com',
+      content: 'This is a snippet',
+      ...dataOverrides,
+    },
   };
 }
 

@@ -24,21 +24,21 @@ export const SkillToolRenderer: React.FC<ToolRendererProps> = ({
 }) => {
   // info Skill 名称
   const skillName = useMemo(() => {
-    const args = toolCall.args || {};
-    return (args.skillName as string) || (args.skill_name as string) || toolCall.toolName;
-  }, [toolCall.args, toolCall.toolName]);
+    const args = toolCall.data.args || {};
+    return (args.skillName as string) || (args.skill_name as string) || toolCall.data.toolName;
+  }, [toolCall.data.args, toolCall.data.toolName]);
 
   // info 参数键值对（排除 skillName 本身）
   const paramEntries = useMemo(() => {
-    return Object.entries(toolCall.args || {}).filter(
+    return Object.entries(toolCall.data.args || {}).filter(
       ([key]) => key !== 'skillName' && key !== 'skill_name',
     );
-  }, [toolCall.args]);
+  }, [toolCall.data.args]);
 
   // info 美化结果
   const prettyResult = useMemo(() => {
-    if (!toolResult?.result) return null;
-    const trimmed = toolResult.result.trim();
+    if (!toolResult?.data.result) return null;
+    const trimmed = toolResult.data.result.trim();
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
       try {
         return JSON.stringify(JSON.parse(trimmed), null, 2);
@@ -46,13 +46,13 @@ export const SkillToolRenderer: React.FC<ToolRendererProps> = ({
         // info 非合法 JSON
       }
     }
-    return toolResult.result;
-  }, [toolResult?.result]);
+    return toolResult.data.result;
+  }, [toolResult?.data.result]);
 
   // info 是否为错误
   const isError = useMemo(() => {
-    return Boolean(toolResult?.isError);
-  }, [toolResult?.isError]);
+    return Boolean(toolResult?.data.isError);
+  }, [toolResult?.data.isError]);
 
   return (
     <RendererContainer>

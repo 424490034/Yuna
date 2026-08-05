@@ -8,6 +8,7 @@ import { DownloadFilesColor } from './styles/DownloadFilesColor';
 import MoveSize from '../../components/MoveSize';
 import { Sidebar } from './components/Sidebar';
 import { WindowWrapperConfigProvider } from '../../providers/windowWrapperConfig';
+import { TotpVerifyGate } from '../../components/TotpVerify/TotpVerifyGate';
 
 export const DownloadFilesPage = () => {
   const wnapp = useSelector((state: AllReducers) => state.apps.downloadFlat);
@@ -28,15 +29,17 @@ export const DownloadFilesPage = () => {
       id={containerId}
     >
       {!wnapp.hide && (
-        <DownloadFilesTabConfigProvider>
-          <WindowWrapperConfigProvider id={containerId}>
-            <>
-              <Sidebar app={wnapp.action} size={wnapp.size} invert />
-              <MoveSize app={wnapp.action} />
-              <Content action={wnapp.action as string} />
-            </>
-          </WindowWrapperConfigProvider>
-        </DownloadFilesTabConfigProvider>
+        <TotpVerifyGate>
+          <DownloadFilesTabConfigProvider>
+            <WindowWrapperConfigProvider id={containerId}>
+              <>
+                <Sidebar app={wnapp.action} size={wnapp.size} invert />
+                <MoveSize app={wnapp.action} />
+                <Content action={wnapp.action as string} />
+              </>
+            </WindowWrapperConfigProvider>
+          </DownloadFilesTabConfigProvider>
+        </TotpVerifyGate>
       )}
     </Wrapper>
   );

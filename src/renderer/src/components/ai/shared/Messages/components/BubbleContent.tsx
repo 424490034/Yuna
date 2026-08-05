@@ -24,6 +24,8 @@ import type {
   DataTranslationPart,
   KnowledgeRefPart,
 } from '../../types/parts';
+// 消息 parts 兼容守卫
+import { isErrorPart, isCitationPart, isKnowledgeRefPart } from '../../types/parts';
 // Part 投影系统 — Process/Result 双区分区
 import { projectCompletedMessageParts, projectLiveMessageParts } from '../utils/messagePartLayouts';
 // 文本内容提取工具
@@ -169,19 +171,19 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
 
   // 提取错误 parts — 从 Result parts 中提取
   const errorParts = useMemo(
-    () => resultEntries.filter((p): p is ErrorPart => p.type === 'error'),
+    () => resultEntries.filter((p): p is ErrorPart => isErrorPart(p)),
     [resultEntries],
   );
 
   // 提取引用/来源 parts — 从 Result parts 中提取
   const citationParts = useMemo(
-    () => resultEntries.filter((p): p is CitationPart => p.type === 'citation'),
+    () => resultEntries.filter((p): p is CitationPart => isCitationPart(p)),
     [resultEntries],
   );
 
   // 提取知识引用 parts — 从 Result parts 中提取
   const knowledgeRefParts = useMemo(
-    () => resultEntries.filter((p): p is KnowledgeRefPart => p.type === 'knowledge-ref'),
+    () => resultEntries.filter((p): p is KnowledgeRefPart => isKnowledgeRefPart(p)),
     [resultEntries],
   );
 
@@ -207,7 +209,7 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
       !hasProcessContent &&
       fileParts.length === 0 &&
       translationParts.length === 0 &&
-      !resultEntries.some((p) => p.type === 'error' || p.type === 'citation')
+      !resultEntries.some((p) => isErrorPart(p) || isCitationPart(p))
     );
   }, [textContent, hasProcessContent, fileParts.length, translationParts.length, resultEntries]);
 
@@ -283,7 +285,7 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
       {knowledgeRefParts.length > 0 && (
         <>
           {knowledgeRefParts.map((part) => (
-            <KnowledgeReferenceDisplay key={part.id} references={part.references} />
+            <KnowledgeReferenceDisplay key={part.id} references={part.data.references} />
           ))}
         </>
       )}

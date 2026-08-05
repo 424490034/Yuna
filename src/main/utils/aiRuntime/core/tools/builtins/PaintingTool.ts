@@ -49,9 +49,12 @@ export function createGenerateImageToolEntry(): ToolEntry {
     description: 'Generate an image from a text prompt',
     defer: 'auto',
     tool: fallbackGenerateImageTool,
-    // info 双门控：无模型无法生成，无 opt-in 不应提供图像生成
+    // info 双门控：无模型无法生成，无用户启用开关不应提供图像生成
+    // info 优先读扁平 enableGenerateImage（全局模式），兼容 assistant.settings 兜底
     applies: (scope) =>
-      Boolean(scope.paintingModel) && Boolean(scope.enableGenerateImage),
+      Boolean(scope.paintingModel) &&
+      (Boolean(scope.enableGenerateImage) ||
+        Boolean(scope.assistant?.settings?.enableGenerateImage)),
   };
 }
 

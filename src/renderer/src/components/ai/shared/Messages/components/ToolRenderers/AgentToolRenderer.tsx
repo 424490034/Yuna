@@ -21,30 +21,30 @@ export const AgentToolRenderer: React.FC<ToolRendererProps> = ({
 }) => {
   // info 参数键值对
   const paramEntries = useMemo(() => {
-    return Object.entries(toolCall.args || {});
-  }, [toolCall.args]);
+    return Object.entries(toolCall.data.args || {});
+  }, [toolCall.data.args]);
 
   // info Agent 名称
   const agentName = useMemo(() => {
-    const args = toolCall.args || {};
+    const args = toolCall.data.args || {};
     return (args.agentName as string) || (args.agent_name as string) || '';
-  }, [toolCall.args]);
+  }, [toolCall.data.args]);
 
   // info Agent 任务
   const agentTask = useMemo(() => {
-    const args = toolCall.args || {};
+    const args = toolCall.data.args || {};
     return (args.task as string) || (args.task_description as string) || '';
-  }, [toolCall.args]);
+  }, [toolCall.data.args]);
 
   // info 是否为错误
   const isError = useMemo(() => {
-    return Boolean(toolResult?.isError);
-  }, [toolResult?.isError]);
+    return Boolean(toolResult?.data.isError);
+  }, [toolResult?.data.isError]);
 
   // info 美化结果
   const prettyResult = useMemo(() => {
-    if (!toolResult?.result) return null;
-    const trimmed = toolResult.result.trim();
+    if (!toolResult?.data.result) return null;
+    const trimmed = toolResult.data.result.trim();
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
       try {
         return JSON.stringify(JSON.parse(trimmed), null, 2);
@@ -52,15 +52,15 @@ export const AgentToolRenderer: React.FC<ToolRendererProps> = ({
         // info 非合法 JSON
       }
     }
-    return toolResult.result;
-  }, [toolResult?.result]);
+    return toolResult.data.result;
+  }, [toolResult?.data.result]);
 
   return (
     <RendererContainer>
       {/* 标题行 */}
       <ToolTitleRow>
         <StatusIndicator $isError={isError} />
-        <span>Agent: {agentName || toolCall.toolName}</span>
+        <span>Agent: {agentName || toolCall.data.toolName}</span>
         {isStreaming && <span>（执行中…）</span>}
       </ToolTitleRow>
 

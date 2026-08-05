@@ -23,10 +23,10 @@ function createAdapter(
 ): React.FC<ToolRendererProps> {
   const Adapter: React.FC<ToolRendererProps> = ({ toolCall, toolResult, isStreaming }) => (
     <Component
-      args={toolCall.args || {}}
-      result={toolResult?.result}
+      args={toolCall.data.args || {}}
+      result={toolResult?.data.result}
       isStreaming={isStreaming}
-      isError={toolResult?.isError}
+      isError={toolResult?.data.isError}
     />
   );
   Adapter.displayName = `Adapted${Component.displayName || Component.name || 'ToolRenderer'}`;

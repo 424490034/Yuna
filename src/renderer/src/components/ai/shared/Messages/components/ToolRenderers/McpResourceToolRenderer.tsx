@@ -121,23 +121,23 @@ export const McpResourceToolRenderer: React.FC<ToolRendererProps> = ({
 }) => {
   // info 工具名
   const toolName = useMemo(() => {
-    return toolCall.toolName.toLowerCase();
-  }, [toolCall.toolName]);
+    return toolCall.data.toolName.toLowerCase();
+  }, [toolCall.data.toolName]);
 
   // info 是否为列表操作
   const isListOperation = toolName === 'list_mcp_resources' || toolName === 'listmcpresources';
 
   // info 资源列表
   const resources = useMemo(() => {
-    return parseResources(toolCall.args || {});
-  }, [toolCall.args]);
+    return parseResources(toolCall.data.args || {});
+  }, [toolCall.data.args]);
 
   // info 从结果中解析资源列表
   const resultResources = useMemo<McpResource[]>(() => {
-    if (!toolResult?.result) return resources;
+    if (!toolResult?.data.result) return resources;
 
     try {
-      const parsed = JSON.parse(toolResult.result);
+      const parsed = JSON.parse(toolResult.data.result);
       if (Array.isArray(parsed)) {
         return parsed as McpResource[];
       }
@@ -149,12 +149,12 @@ export const McpResourceToolRenderer: React.FC<ToolRendererProps> = ({
       // info 非合法 JSON
     }
     return resources;
-  }, [toolResult?.result, resources]);
+  }, [toolResult?.data.result, resources]);
 
   // info 是否为错误
   const isError = useMemo(() => {
-    return Boolean(toolResult?.isError);
-  }, [toolResult?.isError]);
+    return Boolean(toolResult?.data.isError);
+  }, [toolResult?.data.isError]);
 
   // info 操作标题
   const operationLabel = isListOperation ? '列出 MCP 资源' : '读取 MCP 资源';
@@ -180,12 +180,12 @@ export const McpResourceToolRenderer: React.FC<ToolRendererProps> = ({
       )}
 
       {/* 回退显示原始结果 */}
-      {toolResult?.result && resultResources.length === 0 && (
+      {toolResult?.data.result && resultResources.length === 0 && (
         <ResultContainer>
           {isError ? (
-            <ErrorResult>{toolResult.result}</ErrorResult>
+            <ErrorResult>{toolResult.data.result}</ErrorResult>
           ) : (
-            <ResultPreview>{toolResult.result}</ResultPreview>
+            <ResultPreview>{toolResult.data.result}</ResultPreview>
           )}
         </ResultContainer>
       )}

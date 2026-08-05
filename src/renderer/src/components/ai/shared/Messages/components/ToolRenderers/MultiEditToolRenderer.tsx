@@ -77,13 +77,13 @@ export const MultiEditToolRenderer: React.FC<ToolRendererProps> = ({
 }) => {
   // info 文件编辑列表
   const fileEdits = useMemo(() => {
-    return parseFileEdits(toolCall.args || {});
-  }, [toolCall.args]);
+    return parseFileEdits(toolCall.data.args || {});
+  }, [toolCall.data.args]);
 
   // info 是否为错误
   const isError = useMemo(() => {
-    return Boolean(toolResult?.isError);
-  }, [toolResult?.isError]);
+    return Boolean(toolResult?.data.isError);
+  }, [toolResult?.data.isError]);
 
   // info 编辑数量
   const editCount = fileEdits.length;
@@ -120,14 +120,14 @@ export const MultiEditToolRenderer: React.FC<ToolRendererProps> = ({
       ))}
 
       {/* 工具结果 */}
-      {toolResult?.result && fileEdits.length === 0 && (
+      {toolResult?.data.result && fileEdits.length === 0 && (
         <ResultContainer>
           {isError ? (
             <ResultPreview style={{ color: 'var(--error)' }}>
-              {toolResult.result}
+              {toolResult.data.result}
             </ResultPreview>
           ) : (
-            <ResultPreview>{toolResult.result}</ResultPreview>
+            <ResultPreview>{toolResult.data.result}</ResultPreview>
           )}
         </ResultContainer>
       )}

@@ -57,7 +57,7 @@ export const ErrorBlock: React.FC<ErrorBlockProps> = ({ part, onRetry }) => {
   const showRetry = categoryInfo.retryable && onRetry !== undefined;
 
   // info 是否有详情可展开（有 code 或 message 比标签更详细）
-  const hasDetail = part.code !== undefined;
+  const hasDetail = part.data.code !== undefined;
 
   // info 切换详情展开
   const handleToggleDetail = useCallback(() => {
@@ -91,7 +91,7 @@ export const ErrorBlock: React.FC<ErrorBlockProps> = ({ part, onRetry }) => {
         </ErrorHeader>
 
         {/* 错误消息 */}
-        <ErrorMessage>{part.message}</ErrorMessage>
+        <ErrorMessage>{part.data.message}</ErrorMessage>
 
         {/* 操作按钮 */}
         <ErrorActions>
@@ -113,8 +113,8 @@ export const ErrorBlock: React.FC<ErrorBlockProps> = ({ part, onRetry }) => {
         {/* 详情展开区域 */}
         {detailExpanded && hasDetail && (
           <ErrorDetail>
-            {part.code && `错误码: ${part.code}\n`}
-            {`错误消息: ${part.message}`}
+            {part.data.code && `错误码: ${part.data.code}\n`}
+            {`错误消息: ${part.data.message}`}
           </ErrorDetail>
         )}
       </ErrorCard>

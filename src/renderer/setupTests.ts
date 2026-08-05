@@ -13,6 +13,19 @@ jest.mock('axios-hooks', () => ({
   configure: jest.fn(),
 }));
 
+/* jsdom 不提供 ResizeObserver，虚拟列表等组件渲染时需要其 API */
+class ResizeObserverMock {
+  observe(): void {}
+
+  unobserve(): void {}
+
+  disconnect(): void {}
+}
+
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = ResizeObserverMock as unknown as typeof ResizeObserver;
+}
+
 /* 仅在 jsdom 环境下执行 matchMedia polyfill（主进程 node 环境无 window） */
 beforeEach(() => {
   if (typeof window !== 'undefined') {

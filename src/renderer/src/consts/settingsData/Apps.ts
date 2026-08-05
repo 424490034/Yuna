@@ -40,12 +40,12 @@ export const Apps = [
     desc: '视频调整、HDR流式处理、电池选项',
     icon: '',
   },
-  {
-    type: SettingMenuType.Tile,
-    name: '启动',
-    desc: '登录时自动启动的应用程序',
-    icon: '',
-  },
+  // {
+  //   type: SettingMenuType.Tile,
+  //   name: '启动',
+  //   desc: '登录时自动启动的应用程序',
+  //   icon: '',
+  // },
   {
     type: SettingMenuType.Tile,
     name: '应用快捷键启动',
@@ -88,5 +88,26 @@ export const Apps = [
     desc: 'AI 人格预设和人设文件生成',
     icon: '🤖',
     menuKey: SettingsMenuKeys.AIKKConfig,
+    childMenu: [
+      {
+        type: SettingMenuType.CustomComp,
+        menuKey: SettingsMenuKeys.AIKKConfig,
+        childMenu: [],
+      },
+    ],
+  },
+  {
+    type: SettingMenuType.TileApp,
+    name: '外部访问安全',
+    desc: '外部局域网访问的 TOTP 二次验证管理',
+    icon: 'security',
+    menuKey: SettingsMenuKeys.Security,
+    childMenu: [
+      {
+        type: SettingMenuType.CustomComp,
+        menuKey: SettingsMenuKeys.Security,
+        childMenu: [],
+      },
+    ],
   },
 ];

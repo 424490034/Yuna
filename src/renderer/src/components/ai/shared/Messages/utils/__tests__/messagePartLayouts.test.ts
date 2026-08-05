@@ -26,42 +26,48 @@ const makeReasoningPart = (): YuanMessagePart => ({
   text: '思考中...'
 });
 
-// 构造普通工具调用 part — Process 区
+// 构造普通工具调用 part — Process 区（新格式：载荷嵌套在 data 字段）
 const makeToolCallPart = (): YuanMessagePart => ({
   id: 'tool-call-1',
-  type: 'tool-call',
+  type: 'data-tool-call',
   timestamp: 0,
-  toolCallId: 'tc-1',
-  toolName: 'bash',
-  args: { command: 'ls' }
+  data: {
+    toolCallId: 'tc-1',
+    toolName: 'bash',
+    args: { command: 'ls' }
+  }
 });
 
 // 构造 AskUserQuestion 工具调用 part — Result 区（特殊）
 const makeAskUserQuestionPart = (): YuanMessagePart => ({
   id: 'tool-call-ask',
-  type: 'tool-call',
+  type: 'data-tool-call',
   timestamp: 0,
-  toolCallId: 'tc-ask',
-  toolName: 'askUserQuestion',
-  args: { question: '请选择' }
+  data: {
+    toolCallId: 'tc-ask',
+    toolName: 'askUserQuestion',
+    args: { question: '请选择' }
+  }
 });
 
 // 构造工具结果 part — Process 区
 const makeToolResultPart = (): YuanMessagePart => ({
   id: 'tool-result-1',
-  type: 'tool-result',
+  type: 'data-tool-result',
   timestamp: 0,
-  toolCallId: 'tc-1',
-  toolName: 'bash',
-  result: 'file.txt'
+  data: {
+    toolCallId: 'tc-1',
+    toolName: 'bash',
+    result: 'file.txt'
+  }
 });
 
 // 构造错误 part — Result 区
 const makeErrorPart = (): YuanMessagePart => ({
   id: 'error-1',
-  type: 'error',
+  type: 'data-error',
   timestamp: 0,
-  message: '出错了'
+  data: { message: '出错了' }
 });
 
 // 构造文件 part — Result 区
@@ -76,21 +82,23 @@ const makeFilePart = (): YuanMessagePart => ({
 // 构造引用 part — Result 区
 const makeCitationPart = (): YuanMessagePart => ({
   id: 'citation-1',
-  type: 'citation',
+  type: 'data-citation',
   timestamp: 0,
-  title: '来源'
+  data: { title: '来源' }
 });
 
 // 构造子智能体 part — Process 区
 const makeSubagentPart = (): YuanMessagePart => ({
   id: 'subagent-1',
-  type: 'subagent',
+  type: 'data-subagent',
   timestamp: 0,
-  agentId: 'builtin:coder',
-  agentName: '编码助手',
-  task: '写代码',
-  status: 'completed',
-  parts: []
+  data: {
+    agentId: 'builtin:coder',
+    agentName: '编码助手',
+    task: '写代码',
+    status: 'completed',
+    parts: []
+  }
 });
 
 // 构造数据翻译 part — Result 区
@@ -98,9 +106,11 @@ const makeTranslationPart = (): YuanMessagePart => ({
   id: 'translation-1',
   type: 'data-translation',
   timestamp: 0,
-  sourceText: 'hello',
-  translatedText: '你好',
-  targetLanguage: 'zh'
+  data: {
+    sourceText: 'hello',
+    translatedText: '你好',
+    targetLanguage: 'zh'
+  }
 });
 
 describe('classifyPart', () => {
@@ -290,27 +300,32 @@ describe('extractSubagentParts', () => {
 
 describe('isSubstantiveAnswerPart', () => {
   it('非空 text part 应返回 true', () => {
-    expect(isSubstantiveAnswerPart({ type: 'text', text: 'hello' } as unknown as YuanMessagePart)).toBe(true);
+    expect(isSubstantiveAnswerPart({ type: 'text', text: 'hello' })).toBe(true);
   });
 
   it('空 text part 应返回 false', () => {
-    expect(isSubstantiveAnswerPart({ type: 'text', text: '' } as unknown as YuanMessagePart)).toBe(false);
+    expect(isSubstantiveAnswerPart({ type: 'text', text: '' })).toBe(false);
   });
 
   it('tool-call part 应返回 false', () => {
-    expect(isSubstantiveAnswerPart({ type: 'tool-call' } as unknown as YuanMessagePart)).toBe(false);
+    expect(
+      isSubstantiveAnswerPart({
+        type: 'data-tool-call',
+        data: { toolCallId: 'tc-1', toolName: 'bash', args: {} },
+      }),
+    ).toBe(false);
   });
 
   it('reasoning part 应返回 false', () => {
-    expect(isSubstantiveAnswerPart({ type: 'reasoning' } as unknown as YuanMessagePart)).toBe(false);
+    expect(isSubstantiveAnswerPart({ type: 'reasoning', text: 'thinking' })).toBe(false);
   });
 });
 
 describe('projectCompletedMessageParts', () => {
   it('应找到锚点并正确分区', () => {
-    const parts = [
-      { type: 'reasoning', reasoning: 'thinking' } as unknown as YuanMessagePart,
-      { type: 'text', text: 'answer' } as unknown as YuanMessagePart,
+    const parts: YuanMessagePart[] = [
+      { type: 'reasoning', text: 'thinking' },
+      { type: 'text', text: 'answer' },
     ];
     const result = projectCompletedMessageParts(parts);
     expect(result.processEntries).toHaveLength(1);
@@ -318,9 +333,9 @@ describe('projectCompletedMessageParts', () => {
   });
 
   it('无锚点时回退到 projectParts', () => {
-    const parts = [
-      { type: 'tool-call' } as unknown as YuanMessagePart,
-      { type: 'reasoning', reasoning: 'thinking' } as unknown as YuanMessagePart,
+    const parts: YuanMessagePart[] = [
+      { type: 'data-tool-call', data: { toolCallId: 'tc-1', toolName: 'bash', args: {} } },
+      { type: 'reasoning', text: 'thinking' },
     ];
     const result = projectCompletedMessageParts(parts);
     expect(result.processEntries.length).toBeGreaterThan(0);

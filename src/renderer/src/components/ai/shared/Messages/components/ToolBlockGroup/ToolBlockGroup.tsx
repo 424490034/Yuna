@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Collapse } from 'antd';
 import { ToolOutlined, LoadingOutlined } from '@ant-design/icons';
 import type { ToolCallPart, ToolResultPart, YuanMessagePart } from '../../../types/parts';
+import { isToolCallPart, isToolResultPart } from '../../../types/parts';
 import { getMcpToolPresentation, getReadableToolActivity } from '../../utils/mcpSemanticUtils';
 import { getToolActivity } from '../ToolRenderers/getToolActivity';
 import { getToolIcon } from '../ToolRenderers/toolIconMap';
@@ -160,7 +161,7 @@ function hasToolResult(
   part: ToolCallPart,
   toolResultMap: Map<string, ToolResultPart>,
 ): boolean {
-  return toolResultMap.has(part.toolCallId);
+  return toolResultMap.has(part.data.toolCallId);
 }
 
 /**
@@ -176,8 +177,8 @@ function getToolPartStatus(
   isStreaming: boolean,
 ): string {
   if (hasToolResult(part, toolResultMap)) {
-    const result = toolResultMap.get(part.toolCallId);
-    return result?.isError ? 'error' : 'success';
+    const result = toolResultMap.get(part.data.toolCallId);
+    return result?.data.isError ? 'error' : 'success';
   }
   return isStreaming ? 'pending' : 'success';
 }
@@ -191,7 +192,7 @@ interface DynamicToolBlockGroupHeaderContentProps {
   /** 工具调用 parts */
   toolCallParts: ToolCallPart[];
   /** toolCallId -> tool-result 的映射 */
-  toolResultMap: Map<string, ToolResultPair>;
+  toolResultMap: Map<string, ToolResultPart>;
   /** 是否流式进度中 */
   isLiveProgress: boolean;
   /** 计时器文本 */
@@ -208,13 +209,13 @@ interface DynamicToolBlockGroupHeaderContentProps {
  */
 function computeNextCandidate(
   toolCallParts: ToolCallPart[],
-  toolResultMap: Map<string, ToolResultPair>,
+  toolResultMap: Map<string, ToolResultPart>,
   isLiveProgress: boolean,
   preferSummary: boolean | undefined,
 ): HeaderCandidate {
   // 所有工具已完成
   const allCompleted = toolCallParts.every((part) => isToolGroupItemCompleted(
-    getToolPartStatus(part, toolResultMap as unknown as Map<string, ToolResultPart>, isLiveProgress),
+    getToolPartStatus(part, toolResultMap, isLiveProgress),
   ));
 
   // 优先显示摘要
@@ -237,16 +238,16 @@ function computeNextCandidate(
 
   // 查找正在运行的工具（流式中无结果）
   const runningParts = toolCallParts.filter((part) => {
-    const status = getToolPartStatus(part, toolResultMap as unknown as Map<string, ToolResultPart>, isLiveProgress);
+    const status = getToolPartStatus(part, toolResultMap, isLiveProgress);
     return status === 'pending';
   });
 
   // 显示最后一个正在运行的工具
   const lastRunningPart = runningParts[runningParts.length - 1];
   if (lastRunningPart) {
-    const activity = getToolActivity(lastRunningPart.toolName, lastRunningPart.args);
+    const activity = getToolActivity(lastRunningPart.data.toolName, lastRunningPart.data.args);
     return {
-      key: `${lastRunningPart.toolCallId}:pending`,
+      key: `${lastRunningPart.data.toolCallId}:pending`,
       kind: 'tool',
       label: activity,
       toolCall: lastRunningPart,
@@ -257,10 +258,10 @@ function computeNextCandidate(
   // 显示最后一个工具
   const lastPart = toolCallParts[toolCallParts.length - 1];
   if (lastPart) {
-    const activity = getToolActivity(lastPart.toolName, lastPart.args);
-    const status = getToolPartStatus(lastPart, toolResultMap as unknown as Map<string, ToolResultPart>, isLiveProgress);
+    const activity = getToolActivity(lastPart.data.toolName, lastPart.data.args);
+    const status = getToolPartStatus(lastPart, toolResultMap, isLiveProgress);
     return {
-      key: `${lastPart.toolCallId}:${status}`,
+      key: `${lastPart.data.toolCallId}:${status}`,
       kind: 'tool',
       label: activity,
       toolCall: lastPart,
@@ -274,11 +275,6 @@ function computeNextCandidate(
     kind: 'summary',
     label: `工具调用（${toolCallParts.length} 个）`,
   };
-}
-
-// 工具结果对 — 用于渲染 tool-call + tool-result 配对
-interface ToolResultPair {
-  result: ToolResultPart;
 }
 
 const DynamicToolBlockGroupHeaderContent = React.memo<DynamicToolBlockGroupHeaderContentProps>(
@@ -336,13 +332,13 @@ const DynamicToolBlockGroupHeaderContent = React.memo<DynamicToolBlockGroupHeade
     // tool 类型：显示工具活动描述
     if (displayCandidate.toolCall) {
       const mcpPresentation = getMcpToolPresentation(
-        displayCandidate.toolCall.toolName,
-        displayCandidate.toolCall.args,
+        displayCandidate.toolCall.data.toolName,
+        displayCandidate.toolCall.data.args,
       );
       const mcpIcon = mcpPresentation?.icon;
       const activityLabel = getReadableToolActivity(
-        displayCandidate.toolCall.toolName,
-        displayCandidate.toolCall.args,
+        displayCandidate.toolCall.data.toolName,
+        displayCandidate.toolCall.data.args,
         isLiveProgress,
       );
       return renderToolInfo(activityLabel, mcpIcon);
@@ -362,7 +358,7 @@ interface ToolBlockGroupHeaderContentProps {
   /** 工具调用 parts */
   toolCallParts: ToolCallPart[];
   /** toolCallId -> tool-result 的映射 */
-  toolResultMap: Map<string, ToolResultPair>;
+  toolResultMap: Map<string, ToolResultPart>;
   /** 是否流式进度中 */
   isLiveProgress: boolean;
   /** 计时器文本 */
@@ -387,13 +383,13 @@ const ToolBlockGroupHeaderContent = React.memo<ToolBlockGroupHeaderContentProps>
   }) => {
     // 所有工具已完成
     const allCompleted = toolCallParts.every((part) => isToolGroupItemCompleted(
-      getToolPartStatus(part, toolResultMap as unknown as Map<string, ToolResultPart>, isLiveProgress),
+      getToolPartStatus(part, toolResultMap, isLiveProgress),
     ));
 
     // 优先显示摘要或全部完成时显示摘要
     if (preferSummary || (allCompleted && !showLatestWhenComplete)) {
       const lastPart = toolCallParts[toolCallParts.length - 1];
-      const mcpPresentation = lastPart ? getMcpToolPresentation(lastPart.toolName, lastPart.args) : undefined;
+      const mcpPresentation = lastPart ? getMcpToolPresentation(lastPart.data.toolName, lastPart.data.args) : undefined;
       const displayIcon = mcpPresentation?.icon || icon || <ToolOutlined />;
 
       return (
@@ -436,7 +432,7 @@ interface ToolBlockGroupContentProps {
   /** 工具调用 parts */
   toolCallParts: ToolCallPart[];
   /** toolCallId -> tool-result 的映射 */
-  toolResultMap: Map<string, ToolResultPair>;
+  toolResultMap: Map<string, ToolResultPart>;
   /** 是否正在流式输出 */
   isStreaming: boolean;
 }
@@ -447,11 +443,11 @@ const ToolBlockGroupContent = React.memo<ToolBlockGroupContentProps>(
       <ToolGroupContent>
         {toolCallParts.map((part, idx) => {
           const isLast = idx === toolCallParts.length - 1;
-          const matchingResult = toolResultMap.get(part.toolCallId)?.result;
-          const renderer = getToolRenderer(part.toolName);
+          const matchingResult = toolResultMap.get(part.data.toolCallId);
+          const renderer = getToolRenderer(part.data.toolName);
 
           return (
-            <ToolItemWrapper key={part.id || `${part.toolCallId}-${idx}`}>
+            <ToolItemWrapper key={part.id || `${part.data.toolCallId}-${idx}`}>
               {renderer
                 ? React.createElement(renderer, {
                     toolCall: part,
@@ -461,11 +457,11 @@ const ToolBlockGroupContent = React.memo<ToolBlockGroupContentProps>(
                 : (
                   <ToolGroupHeader>
                     <ToolGroupIcon>
-                      {getToolIcon(part.toolName)}
+                      {getToolIcon(part.data.toolName)}
                     </ToolGroupIcon>
                     <ToolGroupHeaderContent>
                       <ToolGroupTitle>
-                        {getToolActivity(part.toolName, part.args)}
+                        {getToolActivity(part.data.toolName, part.data.args)}
                       </ToolGroupTitle>
                     </ToolGroupHeaderContent>
                   </ToolGroupHeader>
@@ -499,17 +495,16 @@ export const ToolBlockGroup: React.FC<ToolBlockGroupProps> = ({
 
   // 提取 tool-call parts
   const toolCallParts = useMemo<ToolCallPart[]>(
-    () => parts.filter((p): p is ToolCallPart => p.type === 'tool-call'),
+    () => parts.filter((p): p is ToolCallPart => isToolCallPart(p)),
     [parts],
   );
 
   // 构建 toolCallId -> tool-result 映射
-  const toolResultMap = useMemo<Map<string, ToolResultPair>>(() => {
-    const map = new Map<string, ToolResultPair>();
+  const toolResultMap = useMemo<Map<string, ToolResultPart>>(() => {
+    const map = new Map<string, ToolResultPart>();
     for (const part of parts) {
-      if (part.type === 'tool-result') {
-        const tr = part as ToolResultPart;
-        map.set(tr.toolCallId, { result: tr });
+      if (isToolResultPart(part)) {
+        map.set(part.data.toolCallId, part);
       }
     }
     return map;

@@ -5,14 +5,16 @@ import '@testing-library/jest-dom';
 import type { ErrorPart } from '../../../../types/parts';
 import { ErrorBlock } from '../ErrorBlock';
 
-/** 构建测试用 ErrorPart 工厂函数 */
-function makeErrorPart(overrides: Partial<ErrorPart> = {}): ErrorPart {
+/** 构建测试用 ErrorPart 工厂函数（payload 位于 data 中） */
+function makeErrorPart(overrides: Partial<ErrorPart['data']> = {}): ErrorPart {
   return {
     id: 'test-error',
-    type: 'error',
+    type: 'data-error',
     timestamp: Date.now(),
-    message: '测试错误消息',
-    ...overrides,
+    data: {
+      message: '测试错误消息',
+      ...overrides,
+    },
   };
 }
 

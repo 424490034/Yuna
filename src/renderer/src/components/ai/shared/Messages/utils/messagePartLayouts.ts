@@ -1,4 +1,10 @@
 import type { YuanMessagePart } from '../../types/parts';
+import {
+  isAgentTaskPart,
+  isSubagentPart,
+  isToolCallPart,
+  isToolResultPart,
+} from '../../types/parts';
 
 /** Part 分类类别 — 判断归属 Process 区还是 Result 区 */
 export type PartCategory = 'process' | 'result';
@@ -18,8 +24,9 @@ export interface ProjectedParts {
  * @returns 是否 AskUserQuestion
  */
 function isAskUserQuestionTool(part: YuanMessagePart): boolean {
-  if (part.type !== 'tool-call') return false;
-  return part.toolName === 'askUserQuestion';
+  // 兼容守卫：匹配 data-tool-call 与旧持久化 tool-call
+  if (!isToolCallPart(part)) return false;
+  return part.data.toolName === 'askUserQuestion';
 }
 
 /**
@@ -31,30 +38,24 @@ function isAskUserQuestionTool(part: YuanMessagePart): boolean {
  * @returns Part 类别
  */
 export function classifyPart(part: YuanMessagePart): PartCategory {
-  switch (part.type) {
-    // Process 区 — 过程内容
-    case 'reasoning':
-    case 'tool-call':
-    case 'tool-result':
-    case 'subagent':
-    case 'data-agent-task-event':
-      // AskUserQuestion 特殊处理 — 归入 Result 区
-      if (part.type === 'tool-call' && isAskUserQuestionTool(part)) {
-        return 'result';
-      }
-      return 'process';
-
-    // Result 区 — 最终产出
-    case 'text':
-    case 'data-translation':
-    case 'file':
-    case 'error':
-    case 'citation':
+  // info Process 区 — reasoning / tool-call / tool-result / subagent / agent-task-event
+  // info 使用兼容守卫匹配旧格式字符串与新 data-* 格式
+  if (
+    part.type === 'reasoning' ||
+    isToolCallPart(part) ||
+    isToolResultPart(part) ||
+    isSubagentPart(part) ||
+    isAgentTaskPart(part)
+  ) {
+    // info AskUserQuestion 特殊处理 — 归入 Result 区
+    if (isToolCallPart(part) && isAskUserQuestionTool(part)) {
       return 'result';
-
-    default:
-      return 'result';
+    }
+    return 'process';
   }
+
+  // info Result 区 — text / data-translation / file / error / citation / knowledge-ref
+  return 'result';
 }
 
 /**
@@ -104,7 +105,7 @@ export function extractReasoningParts(
 export function extractToolCallParts(
   processEntries: YuanMessagePart[]
 ): YuanMessagePart[] {
-  return processEntries.filter((p) => p.type === 'tool-call');
+  return processEntries.filter((p) => isToolCallPart(p));
 }
 
 /**
@@ -115,7 +116,7 @@ export function extractToolCallParts(
 export function extractSubagentParts(
   processEntries: YuanMessagePart[]
 ): YuanMessagePart[] {
-  return processEntries.filter((p) => p.type === 'subagent');
+  return processEntries.filter((p) => isSubagentPart(p));
 }
 
 /**
@@ -126,7 +127,7 @@ export function extractSubagentParts(
  */
 export function isSubstantiveAnswerPart(part: YuanMessagePart): boolean {
   if (part.type === 'text' && part.text.trim().length > 0) return true;
-  if (part.type === 'data-translation' && part.translatedText?.trim().length > 0) return true;
+  if (part.type === 'data-translation' && part.data.translatedText?.trim().length > 0) return true;
   return false;
 }
 
@@ -185,26 +186,26 @@ export function projectLiveMessageParts(parts: YuanMessagePart[]): ProjectedPart
   for (let i = parts.length - 1; i >= 0; i--) {
     const part = parts[i];
 
-    // 跳过空 reasoning（流式占位，无实际内容）
+    // info 跳过空 reasoning（流式占位，无实际内容）
     if (part.type === 'reasoning' && !part.text?.trim()) continue;
-    // 跳过 tool-result（跟随 tool-call，不作为独立 process 边界）
-    if (part.type === 'tool-result') continue;
+    // info 跳过 tool-result（跟随 tool-call，不作为独立 process 边界）
+    if (isToolResultPart(part)) continue;
 
-    // 判定是否为 process part
+    // info 判定是否为 process part
     if (part.type === 'reasoning' ||
-        part.type === 'subagent' ||
-        part.type === 'data-agent-task-event') {
+        isSubagentPart(part) ||
+        isAgentTaskPart(part)) {
       lastProcessIdx = i;
       break;
     }
 
-    // Tool-call：AskUserQuestion 需用户交互，归入 result 区
-    if (part.type === 'tool-call') {
-      if (part.toolName !== 'askUserQuestion') {
+    // info Tool-call：AskUserQuestion 需用户交互，归入 result 区
+    if (isToolCallPart(part)) {
+      if (part.data.toolName !== 'askUserQuestion') {
         lastProcessIdx = i;
         break;
       }
-      // AskUserQuestion：继续向左扫描
+      // info AskUserQuestion：继续向左扫描
       continue;
     }
 

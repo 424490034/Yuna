@@ -2,14 +2,16 @@
 import type { ErrorPart } from '../../../../types/parts';
 import { getErrorDiagnosis } from '../diagnosisService';
 
-// info 构造测试用 ErrorPart
-function makeErrorPart(overrides: Partial<ErrorPart> = {}): ErrorPart {
+// info 构造测试用 ErrorPart（payload 位于 data 中）
+function makeErrorPart(overrides: Partial<ErrorPart['data']> = {}): ErrorPart {
   return {
     id: 'error-1',
-    type: 'error',
+    type: 'data-error',
     timestamp: Date.now(),
-    message: '测试错误消息',
-    ...overrides,
+    data: {
+      message: '测试错误消息',
+      ...overrides,
+    },
   };
 }
 

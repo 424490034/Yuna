@@ -1,6 +1,7 @@
 // info 传输层类型 — ChatTransport 协议接口 + UIMessageChunk + ChatRequestOptions
+// info 基于 ai SDK UIMessage 泛型体系，YuanUIMessage 直接使用（零断言）
 
-import type { YuanUIMessage } from './message';
+import type { YuanUIMessage, YuanUIMessageChunk } from './message';
 
 // info 发送消息选项
 export interface SendMessagesOptions {
@@ -29,10 +30,10 @@ export interface ReconnectOptions {
 // info ChatTransport 抽象传输接口 — 隔离具体通信方式（SSE/WebSocket/IPC）
 export interface ChatTransport {
   // info 发送消息 / 重生成 → 返回可读流
-  sendMessages(options: SendMessagesOptions): Promise<ReadableStream<UIMessageChunk>>;
+  sendMessages(options: SendMessagesOptions): Promise<ReadableStream<YuanUIMessageChunk>>;
 
   // info 重连到进行中的流 → 浏览器窗口重载/切换后
-  reconnectToStream(options: ReconnectOptions): Promise<ReadableStream<UIMessageChunk> | null>;
+  reconnectToStream(options: ReconnectOptions): Promise<ReadableStream<YuanUIMessageChunk> | null>;
 
   // info 中止当前流
   abort(chatId: string): void;
@@ -42,25 +43,8 @@ export interface ChatTransport {
 // info 保留旧接口名兼容
 export type { ChatTransport as ChatTransportProtocol };
 
-// info UI 消息块 — 流式输出的基本单元
-export interface UIMessageChunk {
-  // info 消息 ID（同一消息的多个 chunk 共享）
-  messageId: string;
-  // info 消息块类型
-  type: 'text-delta' | 'tool-call' | 'tool-result' | 'think' | 'citation' | 'error' | 'done';
-  // info 文本增量
-  content?: string;
-  // info 工具调用 ID
-  toolCallId?: string;
-  // info 工具名称
-  toolName?: string;
-  // info 工具参数（tool-call 时）
-  args?: Record<string, unknown>;
-  // info 工具结果（tool-result 时）
-  result?: string;
-  // info 错误信息（error 时）
-  error?: string;
-}
+// info UI 消息块 — 流式输出的基本单元（SDK 派生类型别名）
+export type UIMessageChunk = YuanUIMessageChunk;
 
 // info 流式块负载
 export interface StreamChunkPayload {

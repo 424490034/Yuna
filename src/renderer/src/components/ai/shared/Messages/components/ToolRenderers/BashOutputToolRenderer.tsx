@@ -35,7 +35,7 @@ export const BashOutputToolRenderer: React.FC<ToolRendererProps> = ({
   const [expanded, setExpanded] = useState(false);
 
   // info 提取参数（稳定引用，避免 useMemo 依赖变化）
-  const args = useMemo(() => toolCall.args || {}, [toolCall.args]);
+  const args = useMemo(() => toolCall.data.args || {}, [toolCall.data.args]);
 
   // info 退出码
   const exitCode = useMemo(() => {
@@ -70,8 +70,8 @@ export const BashOutputToolRenderer: React.FC<ToolRendererProps> = ({
 
   // info 结果中的错误回退
   const isError = useMemo(() => {
-    return Boolean(toolResult?.isError) || (exitCode !== null && exitCode !== 0);
-  }, [toolResult?.isError, exitCode]);
+    return Boolean(toolResult?.data.isError) || (exitCode !== null && exitCode !== 0);
+  }, [toolResult?.data.isError, exitCode]);
 
   // info 切换展开
   const handleToggleExpand = useCallback(() => {
@@ -124,12 +124,12 @@ export const BashOutputToolRenderer: React.FC<ToolRendererProps> = ({
       )}
 
       {/* 回退显示原始结果 */}
-      {!hasOutput && toolResult?.result && (
+      {!hasOutput && toolResult?.data.result && (
         <ResultContainer>
           {isError ? (
-            <ErrorResult>{toolResult.result}</ErrorResult>
+            <ErrorResult>{toolResult.data.result}</ErrorResult>
           ) : (
-            <ResultPreview>{toolResult.result}</ResultPreview>
+            <ResultPreview>{toolResult.data.result}</ResultPreview>
           )}
         </ResultContainer>
       )}

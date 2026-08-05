@@ -1,30 +1,39 @@
 // info 工具状态颜色映射测试
 import { getToolStatus } from '../toolStatusMap';
-import type { ToolCallPart, ToolResultPart } from '../../../../types/parts';
+import type {
+  ToolCallPart,
+  ToolResultPart,
+  ToolCallPartData,
+  ToolResultPartData,
+} from '../../../../types/parts';
 
 // info 构造工具调用 part
-function makeToolCall(overrides: Partial<ToolCallPart> = {}): ToolCallPart {
+function makeToolCall(overrides: Partial<ToolCallPartData> = {}): ToolCallPart {
   return {
     id: 'test-id',
-    type: 'tool-call',
-    toolCallId: 'tc-1',
-    toolName: 'bash',
-    args: {},
+    type: 'data-tool-call',
     timestamp: Date.now(),
-    ...overrides,
+    data: {
+      toolCallId: 'tc-1',
+      toolName: 'bash',
+      args: {},
+      ...overrides,
+    },
   };
 }
 
 // info 构造工具结果 part
-function makeToolResult(overrides: Partial<ToolResultPart> = {}): ToolResultPart {
+function makeToolResult(overrides: Partial<ToolResultPartData> = {}): ToolResultPart {
   return {
     id: 'test-id',
-    type: 'tool-result',
-    toolCallId: 'tc-1',
-    toolName: 'bash',
-    result: '',
+    type: 'data-tool-result',
     timestamp: Date.now(),
-    ...overrides,
+    data: {
+      toolCallId: 'tc-1',
+      toolName: 'bash',
+      result: '',
+      ...overrides,
+    },
   };
 }
 

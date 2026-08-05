@@ -25,7 +25,7 @@ export interface SourcesProps {
 export const Sources: React.FC<SourcesProps> = ({ citations }) => {
   // info 有引用且有内容时才渲染
   const validCitations = useMemo(() => {
-    return citations.filter((c) => c.title || c.url || c.content);
+    return citations.filter((c) => c.data.title || c.data.url || c.data.content);
   }, [citations]);
 
   if (validCitations.length === 0) {
@@ -47,21 +47,21 @@ export const Sources: React.FC<SourcesProps> = ({ citations }) => {
             <SourceNumber>[{idx + 1}]</SourceNumber>
             <SourceContent>
               {/* 标题（有 URL 时为链接，无 URL 时为纯文本） */}
-              {citation.url ? (
+              {citation.data.url ? (
                 <SourceLink
-                  href={citation.url}
+                  href={citation.data.url}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  {citation.title || citation.url}
+                  {citation.data.title || citation.data.url}
                 </SourceLink>
               ) : (
-                <SourceTitle>{citation.title}</SourceTitle>
+                <SourceTitle>{citation.data.title}</SourceTitle>
               )}
 
               {/* 内容摘要 */}
-              {citation.content && (
-                <SourceSnippet>{citation.content}</SourceSnippet>
+              {citation.data.content && (
+                <SourceSnippet>{citation.data.content}</SourceSnippet>
               )}
             </SourceContent>
           </SourceItem>

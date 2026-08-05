@@ -17,6 +17,7 @@ import { parseSubagentPart } from '../subagentShared';
 import type { SubagentBlockProps } from '../subagentShared';
 // 消息 parts 类型
 import type { YuanMessagePart, ToolResultPart, SubagentPart, DataAgentTaskEventPart } from '../../../types/parts';
+import { isToolResultPart, isSubagentPart, isAgentTaskPart } from '../../../types/parts';
 // 设计 token
 import { Radius } from '../../../../../../styles/Radius';
 import { Spacing } from '../../../../../../styles/Spacing';
@@ -57,27 +58,27 @@ function extractSubagentBlocks(entries: YuanMessagePart[]): SubagentBlockProps[]
   const blocks: SubagentBlockProps[] = [];
   for (const p of entries) {
     // 从 tool-result JSON 中解析子智能体
-    if (p.type === 'tool-result') {
+    if (isToolResultPart(p)) {
       const tr = p as ToolResultPart;
-      const subagent = parseSubagentPart(tr.result);
+      const subagent = parseSubagentPart(tr.data.result);
       if (subagent) {
         blocks.push(subagent);
       }
     }
-    // 独立 SubagentPart（旧格式）
-    if (p.type === 'subagent') {
+    // 独立 SubagentPart（旧格式 + 新格式 data-subagent）
+    if (isSubagentPart(p)) {
       const sp = p as SubagentPart;
       blocks.push({
-        agentId: sp.agentId,
-        agentName: sp.agentName,
-        task: sp.task,
-        status: sp.status,
-        error: sp.error,
-        parts: sp.parts,
+        agentId: sp.data.agentId,
+        agentName: sp.data.agentName,
+        task: sp.data.task,
+        status: sp.data.status,
+        error: sp.data.error,
+        parts: sp.data.parts,
       });
     }
     // 独立 DataAgentTaskEventPart（新格式）
-    if (p.type === 'data-agent-task-event') {
+    if (isAgentTaskPart(p)) {
       const dp = p as DataAgentTaskEventPart;
       blocks.push({
         agentId: dp.data.agentId,

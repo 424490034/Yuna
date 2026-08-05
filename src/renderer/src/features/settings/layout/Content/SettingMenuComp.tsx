@@ -15,6 +15,7 @@ import {
   ShortcutCardParamsProps,
 } from '../../components/ShortcutCard';
 import { ShortcutInlineCard } from '../../components/ShortcutInlineCard';
+import { BuiltinShortcutInlineCard } from '../../components/BuiltinShortcutInlineCard';
 
 type MenuCompProps = {
   e: SettingSubMenuType;
@@ -304,6 +305,15 @@ export const SettingMenuComp = ({ e, i }: MenuCompProps) => {
     case SettingMenuType.ShortcutInlineApp:
       return (
         <ShortcutInlineCard
+          key={e.name}
+          menuKey={e.menuKey as SettingsMenuKeys}
+          menu={e as SettingSubMenuType<ShortcutCardParamsProps>}
+          onToChildMenu={onToChildMenu}
+        />
+      );
+    case SettingMenuType.BuiltinShortcutInlineApp:
+      return (
+        <BuiltinShortcutInlineCard
           key={e.name}
           menuKey={e.menuKey as SettingsMenuKeys}
           menu={e as SettingSubMenuType<ShortcutCardParamsProps>}

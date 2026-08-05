@@ -87,12 +87,22 @@ describe('PaintingTool - applies 双门控', () => {
     expect(entry.applies?.(scope)).toBe(false);
   });
 
-  // info 两者均满足时返回 true
+  // info 两者均满足时返回 true（扁平字段全局模式）
   it('paintingModel + enableGenerateImage 均满足应返回 true', () => {
     const entry = createGenerateImageToolEntry();
     const scope = makeScope({
       paintingModel: 'gpt-4o-image',
       enableGenerateImage: true,
+    });
+    expect(entry.applies?.(scope)).toBe(true);
+  });
+
+  // info assistant.settings 兜底兼容：仍可返回 true
+  it('assistant.settings.enableGenerateImage 兜底应返回 true', () => {
+    const entry = createGenerateImageToolEntry();
+    const scope = makeScope({
+      paintingModel: 'gpt-4o-image',
+      assistant: { settings: { enableGenerateImage: true } },
     });
     expect(entry.applies?.(scope)).toBe(true);
   });

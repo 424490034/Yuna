@@ -36,15 +36,15 @@ export const BashToolRenderer: React.FC<ToolRendererProps> = ({
 
   // info 提取命令
   const command = useMemo(() => {
-    const args = toolCall.args || {};
+    const args = toolCall.data.args || {};
     return (args.command as string) || (args.input as string) || '';
-  }, [toolCall.args]);
+  }, [toolCall.data.args]);
 
   // info 清理后的输出
   const cleanOutput = useMemo(() => {
-    if (!toolResult?.result) return null;
-    return stripAnsi(toolResult.result);
-  }, [toolResult?.result]);
+    if (!toolResult?.data.result) return null;
+    return stripAnsi(toolResult.data.result);
+  }, [toolResult?.data.result]);
 
   // info 是否需要截断
   const needsTruncate = useMemo(() => {
@@ -62,8 +62,8 @@ export const BashToolRenderer: React.FC<ToolRendererProps> = ({
 
   // info 是否为错误结果
   const isError = useMemo(() => {
-    return Boolean(toolResult?.isError);
-  }, [toolResult?.isError]);
+    return Boolean(toolResult?.data.isError);
+  }, [toolResult?.data.isError]);
 
   // info 切换展开
   const handleToggleExpand = useCallback(() => {

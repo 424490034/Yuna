@@ -7,11 +7,11 @@ import { dirname, join, resolve } from 'path';
 import { homedir } from 'os';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'fs';
 
-// info 兼容 CJS (Jest) 和 ESM 环境
-const moduleUrl = typeof __dirname !== 'undefined'
-  ? join(__dirname, '/')
-  : import.meta.url;
-const nodeRequire = createRequire(moduleUrl);
+// info 主进程与 Jest 均以 CJS 运行，__dirname 始终可用
+// info import.meta 在 CJS 编译下为语法错误，ESM 场景回退到进程工作目录（当前无 ESM 主进程产物）
+const nodeRequire = createRequire(
+  typeof __dirname !== 'undefined' ? join(__dirname, '/') : `${process.cwd()}/`,
+);
 type ElectronAppLike = Pick<
   typeof import('electron').app,
   'isPackaged' | 'getPath' | 'getAppPath'

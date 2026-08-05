@@ -88,7 +88,7 @@ export const SiblingsProvider: React.FC<SiblingsProviderProps> = ({
     const groupMap = new Map<string, YuanUIMessage[]>();
 
     for (const msg of uiMessages) {
-      const sgId = msg.metadata.siblingsGroupId;
+      const sgId = msg.metadata?.siblingsGroupId;
       if (sgId === undefined || sgId === null) continue;
 
       const sgKey = String(sgId);
@@ -100,7 +100,7 @@ export const SiblingsProvider: React.FC<SiblingsProviderProps> = ({
       }
       // assistant 消息：按 (siblingsGroupId, modelId) 分组
       else if (msg.role === 'assistant') {
-        const modelKey = msg.metadata.modelId ?? msg.id;
+        const modelKey = msg.metadata?.modelId ?? msg.id;
         const key = `assistant:${sgKey}:${modelKey}`;
         if (!groupMap.has(key)) groupMap.set(key, []);
         groupMap.get(key)!.push(msg);

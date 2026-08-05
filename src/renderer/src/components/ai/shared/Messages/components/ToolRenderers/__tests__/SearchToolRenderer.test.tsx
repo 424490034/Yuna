@@ -2,34 +2,43 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { SearchToolRenderer } from '../SearchToolRenderer';
-import type { ToolCallPart, ToolResultPart } from '../../../../types/parts';
+import type {
+  ToolCallPart,
+  ToolResultPart,
+  ToolCallPartData,
+  ToolResultPartData,
+} from '../../../../types/parts';
 
 // info 构造搜索工具调用
-function makeSearchCall(overrides: Partial<ToolCallPart> = {}): ToolCallPart {
+function makeSearchCall(overrides: Partial<ToolCallPartData> = {}): ToolCallPart {
   return {
     id: 'tc-id',
-    type: 'tool-call',
-    toolCallId: 'tc-1',
-    toolName: 'web_search',
-    args: { query: 'react hooks' },
+    type: 'data-tool-call',
     timestamp: Date.now(),
-    ...overrides,
+    data: {
+      toolCallId: 'tc-1',
+      toolName: 'web_search',
+      args: { query: 'react hooks' },
+      ...overrides,
+    },
   };
 }
 
 // info 构造搜索结果
-function makeToolResult(overrides: Partial<ToolResultPart> = {}): ToolResultPart {
+function makeToolResult(overrides: Partial<ToolResultPartData> = {}): ToolResultPart {
   return {
     id: 'tr-id',
-    type: 'tool-result',
-    toolCallId: 'tc-1',
-    toolName: 'web_search',
-    result: JSON.stringify([
-      { title: 'React Docs', url: 'https://react.dev', snippet: 'React documentation' },
-      { title: 'Hooks Guide', url: 'https://example.com', snippet: 'Complete guide' },
-    ]),
+    type: 'data-tool-result',
     timestamp: Date.now(),
-    ...overrides,
+    data: {
+      toolCallId: 'tc-1',
+      toolName: 'web_search',
+      result: JSON.stringify([
+        { title: 'React Docs', url: 'https://react.dev', snippet: 'React documentation' },
+        { title: 'Hooks Guide', url: 'https://example.com', snippet: 'Complete guide' },
+      ]),
+      ...overrides,
+    },
   };
 }
 

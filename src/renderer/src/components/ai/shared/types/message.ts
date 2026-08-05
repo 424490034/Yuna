@@ -1,5 +1,9 @@
-// info YuanUIMessage 核心消息类型
-import type { YuanMessagePart } from './parts';
+// info YuanUIMessage 核心消息类型 — 基于 ai SDK UIMessage 泛型
+// info 交叉类型保留 content/createdAt/updatedAt 扩展字段与 parts 窄化访问
+// info 自定义 part 通过 YuanDataPartTypes 注册，消息级可直接赋值给 UIMessage（零断言）
+
+import type { UIMessage, UITools, InferUIMessageChunk } from 'ai';
+import type { YuanMessagePart, YuanDataPartTypes } from './parts';
 
 // info 消息状态枚举
 export type MessageStatus = 'pending' | 'success' | 'error' | 'paused';
@@ -73,20 +77,17 @@ export interface YuanUIMessageMetadata {
   stats?: MessageStats;
 }
 
-// info 通用泛型 UIMessage
-export interface YuanUIMessage {
-  // info 消息唯一 ID
-  id: string;
-  // info 消息角色
-  role: MessageRole;
+// info 通用泛型 UIMessage — 交叉类型：继承 UIMessage 全字段 + 保留项目扩展
+export type YuanUIMessage = UIMessage<YuanUIMessageMetadata, YuanDataPartTypes, UITools> & {
+  // info 消息 parts 数组 — 窄化为 YuanMessagePart（含 id/timestamp 可选访问）
+  parts: YuanMessagePart[];
   // info 消息文本内容（兼容旧接口，与 parts 同步）
   content: string;
-  // info 消息 parts 数组 — 核心字段，承载 text/reasoning/tool-call 等块
-  parts: YuanMessagePart[];
-  // info 消息元数据
-  metadata: YuanUIMessageMetadata;
   // info 创建时间戳
   createdAt: number;
   // info 更新时间戳
   updatedAt: number;
-}
+};
+
+// info 流式块类型 — 从 YuanUIMessage 推导
+export type YuanUIMessageChunk = InferUIMessageChunk<YuanUIMessage>;

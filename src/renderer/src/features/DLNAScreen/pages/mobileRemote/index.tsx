@@ -21,6 +21,7 @@ import type { InitialRemoteSession, RemoteDrawerType, RemoteThemeMode } from './
 import { formatExpiresText } from './utils/format';
 import { CONNECTION_CODE_PATTERN, isRemoteSessionExpiredError } from './utils/session';
 import { getRemotePalette } from './utils/theme';
+import { TotpVerifyGate } from '../../../../components/TotpVerify/TotpVerifyGate';
 
 /** 手机端 DLNA 遥控器页面 */
 export const DLNAMobileRemotePage = () => {
@@ -207,130 +208,132 @@ export const DLNAMobileRemotePage = () => {
   );
 
   return (
-    <XProvider theme={{ algorithm }}>
-      <Page $palette={palette}>
-        <MobileGlobalStyle $palette={palette} />
-        <RemoteTopBar
-          palette={palette}
-          expiresText={expiresText}
-          isSessionReady={isSessionReady}
-          remoteTheme={remoteTheme}
-          onThemeChange={handleThemeChange}
-        />
-        <Content>
-          {!isSessionReady ? (
-            <EntryCard $palette={palette}>
-              <EntryHeader>
-                <EntryTitle $palette={palette}>输入连接码</EntryTitle>
-                <EntryDescription $palette={palette}>请输入桌面端浮动卡片中的 6 位连接码完成连接。</EntryDescription>
-              </EntryHeader>
-              <Form
-                layout="vertical"
-                colon={false}
-                onFinish={handleConnect}
-                requiredMark={false}
-                style={{ width: '100%' }}
-                initialValues={{ connectionCode: '' }}
-              >
-                <Form.Item
-                  label="连接码"
-                  name="connectionCode"
-                  normalize={(value: string) => value.replace(/\D/g, '').slice(0, 6)}
-                  rules={[{ required: true, message: '请输入连接码' }, { pattern: CONNECTION_CODE_PATTERN, message: '请输入 6 位数字连接码' }]}
+    <TotpVerifyGate>
+      <XProvider theme={{ algorithm }}>
+        <Page $palette={palette}>
+          <MobileGlobalStyle $palette={palette} />
+          <RemoteTopBar
+            palette={palette}
+            expiresText={expiresText}
+            isSessionReady={isSessionReady}
+            remoteTheme={remoteTheme}
+            onThemeChange={handleThemeChange}
+          />
+          <Content>
+            {!isSessionReady ? (
+              <EntryCard $palette={palette}>
+                <EntryHeader>
+                  <EntryTitle $palette={palette}>输入连接码</EntryTitle>
+                  <EntryDescription $palette={palette}>请输入桌面端浮动卡片中的 6 位连接码完成连接。</EntryDescription>
+                </EntryHeader>
+                <Form
+                  layout="vertical"
+                  colon={false}
+                  onFinish={handleConnect}
+                  requiredMark={false}
+                  style={{ width: '100%' }}
+                  initialValues={{ connectionCode: '' }}
                 >
-                  <Input inputMode="numeric" maxLength={6} placeholder="123456" />
-                </Form.Item>
-                <Button block type="primary" htmlType="submit" loading={connecting || loading}>
-                  连接
-                </Button>
-              </Form>
-            </EntryCard>
-          ) : null}
-          {isSessionReady ? (
-            <>
-              <DeviceSummary
-                palette={palette}
-                selectedDevice={remoteData.selectedDevice}
-                renewText={renewText}
-                loading={loading}
-                deviceLoading={remoteData.deviceLoading}
-                onRefresh={() => void refreshAll()}
-              />
-              <QuickActions isSessionReady={isSessionReady} onOpenDrawer={handleOpenDrawer} />
-              <RemoteControlPanel
-                palette={palette}
-                selectedDevice={remoteData.selectedDevice}
-                selectedDeviceLocation={remoteData.selectedDeviceLocation}
-                playbackStatus={remoteData.playbackStatus}
-                playlistStatus={remoteData.playlistStatus}
-                volume={remoteData.volume}
-                controlLoading={remoteActions.controlLoading}
-                onSeekBackward={() => void remoteActions.handleSeekBackward()}
-                onPlay={() => void remoteActions.handlePlay()}
-                onPause={() => void remoteActions.handlePause()}
-                onSeekForward={() => void remoteActions.handleSeekForward()}
-                onStop={() => void remoteActions.handleStop()}
-                onPrev={() => void remoteActions.handlePrev()}
-                onNext={() => void remoteActions.handleNext()}
-                onVolumeChange={(value) => void remoteActions.handleVolumeChange(value)}
-              />
-            </>
-          ) : null}
-        </Content>
-        <DeviceDrawer
-          open={remoteData.activeDrawer === 'device'}
-          deviceList={remoteData.deviceList}
-          selectedDeviceLocation={remoteData.selectedDeviceLocation}
-          deviceLoading={remoteData.deviceLoading}
-          onClose={remoteActions.handleCloseDrawer}
-          onRefresh={() => void remoteActions.handleOpenDrawer('device')}
-          onSelectDevice={(deviceLocation) => void remoteActions.handleSelectDevice(deviceLocation)}
-        />
-        <UploadDrawer
-          open={remoteData.activeDrawer === 'upload'}
-          isSessionReady={isSessionReady}
-          uploadState={remoteData.uploadState}
-          fileInputRef={remoteData.fileInputRef}
-          onClose={remoteActions.handleCloseDrawer}
-          onSelectFile={() => void remoteActions.handleSelectFile()}
-          onUploadFile={(event) => void remoteActions.handleUploadFile(event)}
-          onOpenRecords={() => void remoteActions.handleOpenDrawer('records')}
-        />
-        <RecordsDrawer
-          open={remoteData.activeDrawer === 'records'}
-          records={remoteData.records}
-          queryUploadsLoading={remoteData.queryUploadsLoading}
-          castUploadLoading={remoteActions.castUploadLoading}
-          deleteUploadLoading={remoteActions.deleteUploadLoading}
-          openFileLoading={remoteActions.openFileLoading}
-          remoteConfig={remoteData.remoteConfig}
-          onClose={remoteActions.handleCloseDrawer}
-          onRefresh={() => void remoteActions.handleOpenDrawer('records')}
-          onCastRecord={(record) => void remoteActions.handleCastRecord(record)}
-          onDeleteRecord={(record) => void remoteActions.handleDeleteRecord(record)}
-          onOpenFile={(record) => void remoteActions.handleOpenFile(record)}
-        />
-        <SharedFolderDrawer
-          open={remoteData.activeDrawer === 'sharedFolder'}
-          sharedFolders={remoteData.sharedFolders}
-          sharedFiles={remoteData.sharedFiles}
-          sharedCurrentPath={remoteData.sharedCurrentPath}
-          activeSharedFolderId={remoteData.activeSharedFolderId}
-          sharedFolderLoading={remoteData.sharedFolderLoading}
-          allowSystemOpen={remoteData.remoteConfig?.allowSystemOpen}
-          supportPlaylistCast={remoteData.selectedDevice?.supportsPlaylist}
-          onClose={remoteActions.handleCloseDrawer}
-          onSwitchFolder={(folderId) => void remoteActions.handleSwitchSharedFolder(folderId)}
-          onEnterSubPath={(subPath) => void remoteActions.handleEnterSharedSubPath(subPath)}
-          onBreadcrumbClick={(index) => void remoteActions.handleSharedBreadcrumbClick(index)}
-          onSearch={(keyword) => void remoteActions.handleSearchSharedFiles(keyword)}
-          onCastFile={(file) => void remoteActions.handleCastSharedFile(file)}
-          onCastFolderPlaylist={(folder) => void remoteActions.handleCastSharedFolderPlaylist(folder)}
-          onOpenPreview={(file) => remoteActions.handleOpenSharedFilePreview(file)}
-          onOpenFile={(file) => void remoteActions.handleOpenSharedFile(file)}
-          onDownload={(file) => remoteActions.handleDownloadSharedFile(file)}
-        />
-      </Page>
-    </XProvider>
+                  <Form.Item
+                    label="连接码"
+                    name="connectionCode"
+                    normalize={(value: string) => value.replace(/\D/g, '').slice(0, 6)}
+                    rules={[{ required: true, message: '请输入连接码' }, { pattern: CONNECTION_CODE_PATTERN, message: '请输入 6 位数字连接码' }]}
+                  >
+                    <Input inputMode="numeric" maxLength={6} placeholder="123456" />
+                  </Form.Item>
+                  <Button block type="primary" htmlType="submit" loading={connecting || loading}>
+                    连接
+                  </Button>
+                </Form>
+              </EntryCard>
+            ) : null}
+            {isSessionReady ? (
+              <>
+                <DeviceSummary
+                  palette={palette}
+                  selectedDevice={remoteData.selectedDevice}
+                  renewText={renewText}
+                  loading={loading}
+                  deviceLoading={remoteData.deviceLoading}
+                  onRefresh={() => void refreshAll()}
+                />
+                <QuickActions isSessionReady={isSessionReady} onOpenDrawer={handleOpenDrawer} />
+                <RemoteControlPanel
+                  palette={palette}
+                  selectedDevice={remoteData.selectedDevice}
+                  selectedDeviceLocation={remoteData.selectedDeviceLocation}
+                  playbackStatus={remoteData.playbackStatus}
+                  playlistStatus={remoteData.playlistStatus}
+                  volume={remoteData.volume}
+                  controlLoading={remoteActions.controlLoading}
+                  onSeekBackward={() => void remoteActions.handleSeekBackward()}
+                  onPlay={() => void remoteActions.handlePlay()}
+                  onPause={() => void remoteActions.handlePause()}
+                  onSeekForward={() => void remoteActions.handleSeekForward()}
+                  onStop={() => void remoteActions.handleStop()}
+                  onPrev={() => void remoteActions.handlePrev()}
+                  onNext={() => void remoteActions.handleNext()}
+                  onVolumeChange={(value) => void remoteActions.handleVolumeChange(value)}
+                />
+              </>
+            ) : null}
+          </Content>
+          <DeviceDrawer
+            open={remoteData.activeDrawer === 'device'}
+            deviceList={remoteData.deviceList}
+            selectedDeviceLocation={remoteData.selectedDeviceLocation}
+            deviceLoading={remoteData.deviceLoading}
+            onClose={remoteActions.handleCloseDrawer}
+            onRefresh={() => void remoteActions.handleOpenDrawer('device')}
+            onSelectDevice={(deviceLocation) => void remoteActions.handleSelectDevice(deviceLocation)}
+          />
+          <UploadDrawer
+            open={remoteData.activeDrawer === 'upload'}
+            isSessionReady={isSessionReady}
+            uploadState={remoteData.uploadState}
+            fileInputRef={remoteData.fileInputRef}
+            onClose={remoteActions.handleCloseDrawer}
+            onSelectFile={() => void remoteActions.handleSelectFile()}
+            onUploadFile={(event) => void remoteActions.handleUploadFile(event)}
+            onOpenRecords={() => void remoteActions.handleOpenDrawer('records')}
+          />
+          <RecordsDrawer
+            open={remoteData.activeDrawer === 'records'}
+            records={remoteData.records}
+            queryUploadsLoading={remoteData.queryUploadsLoading}
+            castUploadLoading={remoteActions.castUploadLoading}
+            deleteUploadLoading={remoteActions.deleteUploadLoading}
+            openFileLoading={remoteActions.openFileLoading}
+            remoteConfig={remoteData.remoteConfig}
+            onClose={remoteActions.handleCloseDrawer}
+            onRefresh={() => void remoteActions.handleOpenDrawer('records')}
+            onCastRecord={(record) => void remoteActions.handleCastRecord(record)}
+            onDeleteRecord={(record) => void remoteActions.handleDeleteRecord(record)}
+            onOpenFile={(record) => void remoteActions.handleOpenFile(record)}
+          />
+          <SharedFolderDrawer
+            open={remoteData.activeDrawer === 'sharedFolder'}
+            sharedFolders={remoteData.sharedFolders}
+            sharedFiles={remoteData.sharedFiles}
+            sharedCurrentPath={remoteData.sharedCurrentPath}
+            activeSharedFolderId={remoteData.activeSharedFolderId}
+            sharedFolderLoading={remoteData.sharedFolderLoading}
+            allowSystemOpen={remoteData.remoteConfig?.allowSystemOpen}
+            supportPlaylistCast={remoteData.selectedDevice?.supportsPlaylist}
+            onClose={remoteActions.handleCloseDrawer}
+            onSwitchFolder={(folderId) => void remoteActions.handleSwitchSharedFolder(folderId)}
+            onEnterSubPath={(subPath) => void remoteActions.handleEnterSharedSubPath(subPath)}
+            onBreadcrumbClick={(index) => void remoteActions.handleSharedBreadcrumbClick(index)}
+            onSearch={(keyword) => void remoteActions.handleSearchSharedFiles(keyword)}
+            onCastFile={(file) => void remoteActions.handleCastSharedFile(file)}
+            onCastFolderPlaylist={(folder) => void remoteActions.handleCastSharedFolderPlaylist(folder)}
+            onOpenPreview={(file) => remoteActions.handleOpenSharedFilePreview(file)}
+            onOpenFile={(file) => void remoteActions.handleOpenSharedFile(file)}
+            onDownload={(file) => remoteActions.handleDownloadSharedFile(file)}
+          />
+        </Page>
+      </XProvider>
+    </TotpVerifyGate>
   );
 };

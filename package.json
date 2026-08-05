@@ -132,7 +132,8 @@
       "^electron-store$": "<rootDir>/.erb/mocks/electron-store.cjs",
       "^electron$": "<rootDir>/.erb/mocks/electron.cjs",
       "^@ant-design/colors/es/generate$": "<rootDir>/node_modules/.pnpm/@ant-design+colors@8.0.1/node_modules/@ant-design/colors/lib/generate.js",
-      "^@ant-design/colors$": "<rootDir>/node_modules/.pnpm/@ant-design+colors@8.0.1/node_modules/@ant-design/colors/lib/index.js"
+      "^@ant-design/colors$": "<rootDir>/node_modules/.pnpm/@ant-design+colors@8.0.1/node_modules/@ant-design/colors/lib/index.js",
+      "^pkce-challenge$": "<rootDir>/node_modules/.pnpm/pkce-challenge@5.0.1/node_modules/pkce-challenge/dist/index.node.cjs"
     },
     "setupFiles": [
       "./.erb/scripts/check-build-exists.ts",
@@ -305,11 +306,13 @@
     "multer": "^1.4.5-lts.2",
     "music-metadata": "^10.6.4",
     "node-fetch": "^2.7.0",
+    "otplib": "^13.4.1",
     "p-queue": "^9.3.1",
     "pdf-lib": "^1.17.1",
     "pdf-poppler": "^0.2.1",
     "ppu-paddle-ocr": "^6.0.0",
     "pyodide": "0.27.5",
+    "qrcode": "^1.5.4",
     "querystring": "^0.2.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

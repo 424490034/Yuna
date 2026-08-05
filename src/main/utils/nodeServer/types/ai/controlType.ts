@@ -76,6 +76,9 @@ export type AIControl = {
   // imageModelId: 图片生成模型 ID，如 'gpt-4o-image-vip'
   //               使用位置: aiHelper 图像生成工具
   imageModelId?: string;
+  // enableGenerateImage: 是否启用图像生成工具（全局开关）
+  //                      使用位置: aiRuntime PaintingTool 门控 + Composer generateImage toggle
+  enableGenerateImage?: boolean;
   // videoModelId: 视频生成模型 ID，如 'sora-2'
   //               使用位置: aiHelper 视频生成工具
   videoModelId?: string;

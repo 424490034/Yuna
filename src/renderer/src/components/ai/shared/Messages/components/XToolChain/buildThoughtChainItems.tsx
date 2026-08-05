@@ -11,6 +11,7 @@ import type {
   ToolCallPart,
   ToolResultPart,
 } from '../../../types/parts';
+import { isToolCallPart, isToolResultPart } from '../../../types/parts';
 import { extractToolParts } from '../../utils/messageExtractors';
 import {
   formatToolCallContent,
@@ -77,10 +78,10 @@ export function buildThoughtChainItems(
   const toolCallMap = new Map<string, ToolCallPart>();
   const toolResultMap = new Map<string, ToolResultPart>();
   toolParts.forEach((part) => {
-    if (part.type === 'tool-call') {
-      toolCallMap.set(part.toolCallId, part);
-    } else {
-      toolResultMap.set(part.toolCallId, part);
+    if (isToolCallPart(part)) {
+      toolCallMap.set(part.data.toolCallId, part);
+    } else if (isToolResultPart(part)) {
+      toolResultMap.set(part.data.toolCallId, part);
     }
   });
 
@@ -91,10 +92,10 @@ export function buildThoughtChainItems(
   toolParts.forEach((part, idx) => {
     const isLast = idx === toolParts.length - 1;
 
-    if (part.type === 'tool-call') {
+    if (isToolCallPart(part)) {
       // info 工具调用节点
-      const matchingResult = toolResultMap.get(part.toolCallId);
-      const renderer = getToolRenderer(part.toolName);
+      const matchingResult = toolResultMap.get(part.data.toolCallId);
+      const renderer = getToolRenderer(part.data.toolName);
       const status = getToolStatus(part, isLast && isLoading);
       // info ToolStatus 'pending' 映射为 ThoughtChain 'loading'
       const tcStatus = status === 'pending' ? 'loading' : status;
@@ -106,14 +107,14 @@ export function buildThoughtChainItems(
 
       if (renderer && matchingResult) {
         // info 有结果时标记已处理，跳过独立结果节点
-        processedResultIds.add(part.toolCallId);
+        processedResultIds.add(part.data.toolCallId);
       }
 
       items.push({
         key: part.id || `${part.type}-${idx}`,
-        title: getToolActivity(part.toolName, part.args),
+        title: getToolActivity(part.data.toolName, part.data.args),
         status: tcStatus,
-        icon: getToolIcon(part.toolName),
+        icon: getToolIcon(part.data.toolName),
         blink: isLast && isLoading,
         collapsible: true,
         content: renderer
@@ -124,19 +125,19 @@ export function buildThoughtChainItems(
                 components={markdownComponents}
                 className="x-markdown-dark"
               >
-                {formatToolCallContent(part.args)}
+                {formatToolCallContent(part.data.args)}
               </SafeMarkdown>
             ),
       });
-    } else {
+    } else if (isToolResultPart(part)) {
       // info 工具结果节点 - 跳过已配对渲染的
-      if (processedResultIds.has(part.toolCallId)) {
+      if (processedResultIds.has(part.data.toolCallId)) {
         return;
       }
 
-      const matchingCall = toolCallMap.get(part.toolCallId);
+      const matchingCall = toolCallMap.get(part.data.toolCallId);
       const renderer = matchingCall
-        ? getToolRenderer(matchingCall.toolName)
+        ? getToolRenderer(matchingCall.data.toolName)
         : undefined;
       const status = getToolStatus(part, isLast && isLoading);
       // info ToolStatus 'pending' 映射为 ThoughtChain 'loading'
@@ -145,10 +146,10 @@ export function buildThoughtChainItems(
       items.push({
         key: part.id || `${part.type}-${idx}`,
         title: matchingCall
-          ? getToolActivity(matchingCall.toolName, matchingCall.args)
-          : `工具结果：${part.toolName}`,
+          ? getToolActivity(matchingCall.data.toolName, matchingCall.data.args)
+          : `工具结果：${part.data.toolName}`,
         status: tcStatus,
-        icon: getToolIcon(part.toolName),
+        icon: getToolIcon(part.data.toolName),
         blink: isLast && isLoading,
         collapsible: true,
         content: renderer && matchingCall
@@ -163,7 +164,7 @@ export function buildThoughtChainItems(
                 components={markdownComponents}
                 className="x-markdown-dark"
               >
-                {formatToolResultContent(part.result, part.isError)}
+                {formatToolResultContent(part.data.result, part.data.isError)}
               </SafeMarkdown>
             ),
       });

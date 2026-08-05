@@ -114,10 +114,10 @@ export const MessageGroup: React.FC<MessageGroupProps> = memo(
                 $active={msg.id === (activeMessageId || activeMessage?.id)}
                 onClick={() => onSelectMessage(msg.id)}
                 title={
-                  msg.metadata.modelId || `模型 ${messages.indexOf(msg) + 1}`
+                  msg.metadata?.modelId || `模型 ${messages.indexOf(msg) + 1}`
                 }
               >
-                {msg.metadata.modelId
+                {msg.metadata?.modelId
                   ? msg.metadata.modelId.split('/').pop() ||
                     msg.metadata.modelId
                   : `模型 ${messages.indexOf(msg) + 1}`}

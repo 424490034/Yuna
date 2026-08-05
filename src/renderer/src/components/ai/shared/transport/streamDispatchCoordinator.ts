@@ -1,12 +1,12 @@
 // info streamDispatchCoordinator — pub-sub 流调度协调器
 // info 将 ChatTransport.sendMessages() 的 Promise 结果通过订阅模式分发给多个消费者
-// info 使用 ChatTransport<UIMessage> 作为泛型参数，边界处通过 as 断言桥接类型差异
-// info TODO(F23): 统一为基于 ai UIMessage 的类型体系后移除 as 断言
+// info 使用 ChatTransport<YuanUIMessage> 作为泛型参数，YuanUIMessage 继承 UIMessage（零断言）
 
-import type { ChatTransport, UIMessage, UIMessageChunk } from 'ai';
+import type { ChatTransport, UIMessageChunk } from 'ai';
+import type { YuanUIMessage } from '../types/message';
 
 // info sendMessages 的 options 参数类型
-type SendMessagesOptions = Parameters<ChatTransport<UIMessage>['sendMessages']>[0];
+type SendMessagesOptions = Parameters<ChatTransport<YuanUIMessage>['sendMessages']>[0];
 
 // info dispatch 结果
 export type StreamDispatchResult =
@@ -27,7 +27,7 @@ class StreamDispatchCoordinator {
   // info 发送流请求，自动通知所有订阅者结果
   async dispatch(
     chatId: string,
-    transport: ChatTransport<UIMessage>,
+    transport: ChatTransport<YuanUIMessage>,
     options: SendMessagesOptions,
   ): Promise<void> {
     try {

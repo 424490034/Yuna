@@ -3,19 +3,20 @@
 // info 适配 ChatContextProvider + StreamManager + IpcWebContentsListener 架构
 // info 普通对话与 Agent Session 共用同一传输路径，仅 topicId 格式不同
 
-import type { ChatTransport, UIMessage, UIMessageChunk } from 'ai';
+import type { ChatTransport, UIMessageChunk } from 'ai';
 import axios from 'axios';
 import { NodeIPCServerUrl } from '../../../../consts/request';
 import { getServePort } from '../../../../../setupAxios';
+import type { YuanUIMessage } from '../types/message';
 
 // info sendMessages 的 options 类型
 type SendMessagesOptions = Parameters<
-  ChatTransport<UIMessage>['sendMessages']
+  ChatTransport<YuanUIMessage>['sendMessages']
 >[0];
 
 // info reconnectToStream 的 options 类型
 type ReconnectOptions = Parameters<
-  ChatTransport<UIMessage>['reconnectToStream']
+  ChatTransport<YuanUIMessage>['reconnectToStream']
 >[0];
 
 // info IPC 通道名（与主进程 IpcWebContentsListener 保持一致，向后兼容）
@@ -94,7 +95,7 @@ function buildTopicId(
 }
 
 // info IpcChatTransport - 基于统一路由的 ChatTransport 实现
-export class IpcChatTransport implements ChatTransport<UIMessage> {
+export class IpcChatTransport implements ChatTransport<YuanUIMessage> {
   // info 活跃的 AbortController 映射（chatId -> controller）
   private activeControllers: Map<string, AbortController> = new Map();
 
