@@ -1,14 +1,15 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { AIKKConfig, WriteResult } from '../../../../types/ai/aikkTypes';
+import type { WriteResult } from '../../../../types/ai/aikkTypes';
 import { DeployStatus } from '../../../../types/ai/aikkTypes';
 import type { DeployResult } from '../../../../types/ai/aikkTypes';
 import { AI_KK_SKILLS_PATH } from '../../../../../../config/config';
-import { listAgentsSnapshot } from '../../../../../openclaw/utils/agent-config';
-import { expandPath } from '../../../../../openclaw/utils/paths';
+import { listAgentsSnapshot, updateAgentConfig } from '../../../../../openclaw/utils/agent-config';
 import { ConfigService } from './configService';
 import { FileGenerator } from './fileGenerator';
 import { PersonalitySyncService } from './personalitySyncService';
+import { resolveAiKKWorkspaceDir } from './workspaceResolver';
+import { buildIdentityTheme } from '../generators/identityMd';
 
 /** 部署服务 - 单例模式 */
 export class DeployService {
@@ -25,25 +26,10 @@ export class DeployService {
     return DeployService.instance;
   }
 
-  /** 获取工作目录路径（优先使用 agentDir，其次 workspaceDir，最后默认路径） */
+  /** 获取工作目录路径（解析为 OpenClaw workspace，Gateway 引导文件读取目录） */
   private async getWorkspaceDir(): Promise<string> {
     const config = ConfigService.getInstance().getConfig();
-    /* 当配置了 agentId 时，从 Agent 快照中获取对应的 agentDir */
-    if (config.agentId) {
-      try {
-        const snapshot = await listAgentsSnapshot();
-        const agent = snapshot.agents.find((a) => a.id === config.agentId);
-        if (agent) {
-          /* 展开 ~ 为用户主目录，防止创建字面量 ~ 文件夹 */
-          return expandPath(agent.agentDir);
-        }
-      } catch {
-        /* Agent 快照获取失败，回退到默认路径 */
-      }
-    }
-    /* workspaceDir 可能包含 ~ 前缀，需要展开 */
-    const rawDir = config.workspaceDir || AI_KK_SKILLS_PATH;
-    return expandPath(rawDir);
+    return resolveAiKKWorkspaceDir(config);
   }
 
   /** 获取部署标记文件路径 */
@@ -106,13 +92,11 @@ export class DeployService {
         };
       }
 
-      // 获取配置，并确保 workspaceDir 指向解析后的路径（可能是 agentDir）
+      // 获取配置（目标目录由 FileGenerator 内部统一解析到 OpenClaw workspace）
       const config = ConfigService.getInstance().getConfig();
-      const configWithDir: AIKKConfig = { ...config, workspaceDir };
 
       // 调用 FileGenerator.ensureFiles 生成人设文件
-      const writeResult: WriteResult =
-        await FileGenerator.ensureFiles(configWithDir);
+      const writeResult: WriteResult = await FileGenerator.ensureFiles(config);
 
       if (!writeResult.success) {
         this.currentStatus = DeployStatus.FAILED;
@@ -129,7 +113,7 @@ export class DeployService {
       /** 同步性格文件到 aiRuntime 性格文件夹（复用已生成的内容） */
       try {
         const syncResult = await PersonalitySyncService.getInstance().sync(
-          configWithDir,
+          config,
           writeResult.files,
         );
         if (syncResult.success) {
@@ -137,6 +121,30 @@ export class DeployService {
         }
       } catch {
         /* 性格同步失败不阻塞主部署流程 */
+      }
+
+      /** 同步 Agent 身份元数据到 OpenClaw 配置（已绑定 Agent 时，IDENTITY.md 内容保持一致） */
+      if (config.agentId) {
+        try {
+          const theme = buildIdentityTheme(config.userName, config.personality);
+          const snapshot = await listAgentsSnapshot();
+          const agent = snapshot.agents.find((a) => a.id === config.agentId);
+          const currentName = agent?.identity?.name;
+          const currentTheme = agent?.identity?.theme;
+          /* 仅当 identity 实际变化时同步，避免每次部署都重写 openclaw.json 与 IDENTITY.md */
+          if (
+            !agent ||
+            currentName !== config.petName ||
+            currentTheme !== theme
+          ) {
+            await updateAgentConfig({
+              agentId: config.agentId,
+              identity: { name: config.petName, theme },
+            });
+          }
+        } catch {
+          /* Agent 身份同步失败不阻塞主部署流程 */
+        }
       }
 
       // 从 AI_KK_SKILLS_PATH 复制 desktop-bridge.js 到工作目录

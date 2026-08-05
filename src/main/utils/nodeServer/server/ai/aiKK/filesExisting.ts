@@ -1,5 +1,7 @@
 import { LogicFuncProps } from '../../../router';
 import { FileGenerator } from './services/fileGenerator';
+import { ConfigService } from './services/configService';
+import { resolveAiKKWorkspaceDir } from './services/workspaceResolver';
 
 export type FilesExistingRequest = {
   targetDir?: string;
@@ -13,5 +15,10 @@ export default async function (requestData: FilesExistingProps) {
     requestBody: { body },
   } = requestData;
 
-  return FileGenerator.getExistingFiles(body.targetDir);
+  /* 未显式指定目录时，默认解析当前配置对应的 OpenClaw workspace（与写入目录一致） */
+  const targetDir =
+    body.targetDir ||
+    (await resolveAiKKWorkspaceDir(ConfigService.getInstance().getConfig()));
+
+  return FileGenerator.getExistingFiles(targetDir);
 }

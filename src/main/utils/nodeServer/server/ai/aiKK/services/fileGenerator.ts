@@ -11,6 +11,8 @@ import { generateAgentsMd } from '../generators/agentsMd';
 import { generateSoulMd } from '../generators/soulMd';
 import { generateUserMd } from '../generators/userMd';
 import { generateHeartbeatMd } from '../generators/heartbeatMd';
+import { generateIdentityMd } from '../generators/identityMd';
+import { resolveAiKKWorkspaceDir } from './workspaceResolver';
 
 /** 文件生成服务 */
 export class FileGenerator {
@@ -29,6 +31,11 @@ export class FileGenerator {
       ),
       userMd: generateUserMd(config.userName),
       heartbeatMd: generateHeartbeatMd(),
+      identityMd: generateIdentityMd(
+        config.petName,
+        config.userName,
+        config.personality,
+      ),
     };
   }
 
@@ -55,8 +62,8 @@ export class FileGenerator {
     config: AIKKConfig,
     options?: { overwrite?: boolean; backup?: boolean },
   ): Promise<WriteResult> {
-    /* 展开 ~ 为用户主目录，防止创建字面量 ~ 文件夹 */
-    const targetDir = expandPath(config.workspaceDir || AI_KK_SKILLS_PATH);
+    /* 目标目录解析为 OpenClaw workspace（Gateway 引导文件读取目录） */
+    const targetDir = await resolveAiKKWorkspaceDir(config);
     const written: string[] = [];
 
     try {
@@ -94,6 +101,14 @@ export class FileGenerator {
         await fs.writeFile(heartbeatPath, files.heartbeatMd, 'utf-8');
         written.push(heartbeatPath);
       }
+
+      // IDENTITY.md - 每次覆写（包含 petName、性格等动态变量，OpenClaw 身份文件）
+      const identityPath = path.join(targetDir, 'IDENTITY.md');
+      if (options?.backup) {
+        await this.backupFile(identityPath);
+      }
+      await fs.writeFile(identityPath, files.identityMd, 'utf-8');
+      written.push(identityPath);
 
       // memory/ 目录
       const memoryDir = path.join(targetDir, 'memory');
@@ -138,10 +153,10 @@ export class FileGenerator {
     return files;
   }
 
-  /** 确保文件存在并根据最新配置生成（AGENTS/SOUL/USER 跟随配置变化） */
+  /** 确保文件存在并根据最新配置生成（AGENTS/SOUL/USER/IDENTITY 跟随配置变化） */
   static async ensureFiles(config: AIKKConfig): Promise<WriteResult> {
-    /* 展开 ~ 为用户主目录，防止创建字面量 ~ 文件夹 */
-    const targetDir = expandPath(config.workspaceDir || AI_KK_SKILLS_PATH);
+    /* 目标目录解析为 OpenClaw workspace（Gateway 引导文件读取目录） */
+    const targetDir = await resolveAiKKWorkspaceDir(config);
     const written: string[] = [];
 
     try {
@@ -170,6 +185,11 @@ export class FileGenerator {
         await fs.writeFile(heartbeatPath, files.heartbeatMd, 'utf-8');
         written.push(heartbeatPath);
       }
+
+      // IDENTITY.md - 每次覆写（包含 petName、性格等动态变量，OpenClaw 身份文件）
+      const identityPath = path.join(targetDir, 'IDENTITY.md');
+      await fs.writeFile(identityPath, files.identityMd, 'utf-8');
+      written.push(identityPath);
 
       // memory/ 目录
       const memoryDir = path.join(targetDir, 'memory');

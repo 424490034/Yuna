@@ -46,7 +46,7 @@ export interface AIKKConfig {
   userName: string;
   /** 性格配置 */
   personality: PersonalityConfig;
-  /** 工作目录路径（可选，默认使用 AI_KK_SKILLS_PATH） */
+  /** 工作目录路径（可选，默认解析到绑定的 OpenClaw Agent workspace） */
   workspaceDir?: string;
   /** 绑定的 Agent ID（精灵球通信使用的 Agent） */
   agentId?: string;
@@ -94,6 +94,8 @@ export interface GeneratedFiles {
   userMd: string;
   /** HEARTBEAT.md 内容 */
   heartbeatMd: string;
+  /** IDENTITY.md 内容 */
+  identityMd: string;
 }
 
 /** 文件写入结果 */
