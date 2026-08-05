@@ -59,6 +59,8 @@ export function useAppAiPanel(): UseAppAiPanelResult {
         ...(capabilities?.smallModelId ? { smallModelId: capabilities.smallModelId as string } : {}),
         // info 分支消息父锚点 ID（regenerate/resend 时使用，告知后端将新响应关联到新分支）
         ...(capabilities?.parentAnchorId ? { parentAnchorId: capabilities.parentAnchorId as string } : {}),
+        // info 透传网络搜索开关
+        ...(capabilities?.webSearch ? { webSearch: capabilities.webSearch as boolean } : {}),
       };
     },
   });

@@ -12,7 +12,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Cable, Eraser } from 'lucide-react';
+import { Cable, Eraser, ListChecks } from 'lucide-react';
 
 // info 现有 yuan-platform 模块
 import ComposerSurface, {
@@ -104,6 +104,7 @@ import { type FollowupQueueItem, useFollowupQueue } from '../useFollowupQueue';
 import { useInputHistory } from '../useInputHistory';
 import type { InputHistoryDirection } from '../inputHistoryNavigation';
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock';
+import { FileSupportTags } from '../../FileSupportTags';
 
 // info Adapter 模块（yuan-platform 适配层）
 import { logger } from '../adapter';
@@ -203,11 +204,15 @@ interface KnowledgeBase {
 // info 排队消息载荷
 interface ComposerQueuedMessagePayload {
   text: string;
-  attachments?: unknown[];
+  files?: FileUIPart[];
   userMessageParts: CherryMessagePart[];
   mentionedModels?: UniqueModelId[];
   reasoningEffort?: ReasoningEffortOption;
   fastMode?: boolean;
+  webSearch?: boolean;
+  permissionMode?: 'default' | 'plan';
+  planModelId?: string;
+  smallModelId?: string;
 }
 
 // info 话题类型
@@ -314,6 +319,10 @@ export interface ChatComposerProps {
       userMessageParts?: CherryMessagePart[];
       reasoningEffort?: ReasoningEffortOption;
       fastMode?: boolean;
+      webSearch?: boolean;
+      permissionMode?: 'default' | 'plan';
+      planModelId?: string;
+      smallModelId?: string;
     },
   ) => void | Promise<void>;
   captureLocalSendScrollEligibility?: () => void;
@@ -322,6 +331,16 @@ export interface ChatComposerProps {
   onDraftAssistantChange?: (assistantId: string | null) => void | Promise<void>;
   onNewTopic?: (payload?: AddNewTopicPayload) => void | Promise<void>;
   onCreateEmptyTopic?: (payload?: AddNewTopicPayload) => void | Promise<void>;
+  // info 运行时模式：'default' 普通问答 / 'plan' Claude Code Plan 模式（受控，未传时内部管理）
+  permissionMode?: 'default' | 'plan';
+  // info P1: Plan 模式专用 — 计划模型 ID
+  planModelId?: string;
+  // info P1: Plan 模式专用 — 小模型 ID
+  smallModelId?: string;
+  // info 计划模型变更回调
+  onPlanModelChange?: (modelId: string) => void;
+  // info 小模型变更回调
+  onSmallModelChange?: (modelId: string) => void;
 }
 
 // info 已保存的草稿接口
@@ -645,6 +664,11 @@ const ChatComposerRoot: React.FC<ChatComposerRootProps> = ({
   onDraftAssistantChange,
   onNewTopic,
   onCreateEmptyTopic,
+  permissionMode: externalPermissionMode,
+  planModelId: externalPlanModelId,
+  smallModelId: externalSmallModelId,
+  onPlanModelChange,
+  onSmallModelChange,
   renderControls,
   forceNarrowLayout = false,
   deferQuickPanel = false,
@@ -708,6 +732,11 @@ const ChatComposerRoot: React.FC<ChatComposerRootProps> = ({
             onDraftAssistantChange={onDraftAssistantChange}
             onNewTopic={onNewTopic}
             onCreateEmptyTopic={onCreateEmptyTopic}
+            permissionMode={externalPermissionMode}
+            planModelId={externalPlanModelId}
+            smallModelId={externalSmallModelId}
+            onPlanModelChange={onPlanModelChange}
+            onSmallModelChange={onSmallModelChange}
             renderControls={renderControls}
             forceNarrowLayout={forceNarrowLayout}
             deferQuickPanel={deferQuickPanel}
@@ -748,15 +777,38 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
   onDraftAssistantChange,
   onNewTopic,
   onCreateEmptyTopic,
+  permissionMode: externalPermissionMode,
+  planModelId: planModelIdProp,
+  smallModelId: smallModelIdProp,
+  onPlanModelChange: _onPlanModelChange,
+  onSmallModelChange: _onSmallModelChange,
   renderControls,
   forceNarrowLayout = false,
   deferQuickPanel = false,
 }) => {
+  // info 运行时模式：受控时用外部值，否则内部管理（默认问答模式）
+  const [internalPermissionMode, setInternalPermissionMode] = useState<
+    'default' | 'plan'
+  >('default');
+  const permissionMode = externalPermissionMode ?? internalPermissionMode;
+  // info Plan 模式多模型：受控时用外部值，否则回退当前主模型
+  const planModelId = planModelIdProp;
+  const smallModelId = smallModelIdProp;
+  const handlePermissionModeChange = useCallback(
+    (nextMode: 'default' | 'plan') => {
+      if (externalPermissionMode === undefined) {
+        setInternalPermissionMode(nextMode);
+      }
+      // info 受控模式由外部注入变更回调
+    },
+    [externalPermissionMode],
+  );
+
   const streamScopeKey = topicId ?? scopeKey;
   const awaitingApproval = useTopicAwaitingApproval(streamScopeKey);
   const scope = 'chat' as ComposerToolScope;
   const config = getComposerToolConfig(scope);
-  const { files, mentionedModels, selectedKnowledgeBases, isExpanded } =
+  const { files, mentionedModels, selectedKnowledgeBases, isExpanded, webSearchEnabled } =
     useComposerToolState();
   const {
     setFiles,
@@ -1589,15 +1641,30 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
             },
           ]
         : []),
+      // info P1: Plan 模式切换（默认问答 ↔ Claude Code Plan 模式）
+      {
+        id: 'composer:plan-mode-toggle',
+        label: permissionMode === 'plan' ? 'Plan 模式' : '问答模式',
+        icon: <ListChecks size={18} aria-hidden />,
+        customizePlacement: 'leading' as const,
+        requiresPanel: false,
+        availableWithoutModel: true,
+        onSelect: () =>
+          handlePermissionModeChange(
+            permissionMode === 'plan' ? 'default' : 'plan',
+          ),
+      },
       ...CHAT_TOOLBAR_CUSTOM_TOOLS,
     ],
     [
       addNewTopic,
       chatWrite,
       clearContextDisabled,
+      handlePermissionModeChange,
       handleStartNewContext,
       hasNewTopicAction,
       newTopicDisabled,
+      permissionMode,
     ],
   );
 
@@ -1691,6 +1758,15 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
           ...(fastMode && speedControlModel?.supportsFastMode === true
             ? { fastMode: true }
             : {}),
+          ...(webSearchEnabled ? { webSearch: true } : {}),
+          // info P1: Plan 模式运行时切换（默认/Plan）
+          ...(permissionMode === 'plan' ? { permissionMode: 'plan' as const } : {}),
+          ...(permissionMode === 'plan' && planModelId
+            ? { planModelId }
+            : {}),
+          ...(permissionMode === 'plan' && smallModelId
+            ? { smallModelId }
+            : {}),
         }),
       });
       if (!payload) return null;
@@ -1712,11 +1788,17 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
       fastMode,
       files,
       mentionedModels,
+      permissionMode,
+      planModelId,
       reasoningEffort,
       selectedKnowledgeBasesInScope,
+      smallModelId,
       speedControlModel,
+      webSearchEnabled,
     ],
   );
+
+  // info 发送排队载荷
 
   // info 发送排队载荷
   const sendQueuedPayload = useCallback(
@@ -1729,13 +1811,17 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
 
       try {
         const attachments =
-          (payload.attachments as ComposerAttachment[] | undefined) ?? [];
+          (payload.files as unknown as ComposerAttachment[] | undefined) ?? [];
         const fileParts = await buildFilePartsForAttachments(attachments);
         await onSend(payload.text, {
           mentionedModels: payload.mentionedModels,
           userMessageParts: [...payload.userMessageParts, ...fileParts],
           reasoningEffort: payload.reasoningEffort,
           ...(payload.fastMode ? { fastMode: true } : {}),
+          ...(payload.webSearch ? { webSearch: true } : {}),
+          ...(payload.permissionMode ? { permissionMode: payload.permissionMode } : {}),
+          ...(payload.planModelId ? { planModelId: payload.planModelId } : {}),
+          ...(payload.smallModelId ? { smallModelId: payload.smallModelId } : {}),
         });
         saveHistory(getComposerHistoryText(payload.userMessageParts));
         return true;
@@ -2153,6 +2239,10 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
               name: string;
             }
           }
+          session={{
+            agentId: selectedAssistantId ?? undefined,
+            sessionId: scopeKey,
+          }}
         />
       )}
       <ResourceEditDialogEventHost />
@@ -2259,6 +2349,22 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
           onQuickPanelOpen={handleQuickPanelOpen}
           {...controlSlots}
         />
+        {/* info 智能文件操作标签（按附件类型生成可点击操作提示，点击插入范本到输入框） */}
+        {files.length > 0 && (
+          <FileSupportTags
+            files={files as unknown as import('../../FileSupportTags').FileSupportTagsProps['files']}
+            onInsertText={(text) => {
+              actionsRef.current.insertText(text);
+            }}
+            onRemoveFile={(uid) => {
+              setFiles((prev) =>
+                (prev as ComposerAttachment[]).filter(
+                  (file) => String(file.uid) !== uid,
+                ),
+              );
+            }}
+          />
+        )}
       </ComposerPinnedToolsProvider>
     </ComposerToolDerivedStateProvider>
   );

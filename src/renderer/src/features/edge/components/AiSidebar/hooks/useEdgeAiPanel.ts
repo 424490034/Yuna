@@ -116,6 +116,12 @@ export function useEdgeAiPanel(
       // info 透传知识库 ID 列表和实体引用
       if (capabilities?.knowledgeBaseIds) body.knowledgeBaseIds = capabilities.knowledgeBaseIds;
       if (capabilities?.references) body.references = capabilities.references;
+      // info 透传网络搜索开关
+      if (capabilities?.webSearch) body.webSearch = capabilities.webSearch;
+      // info P1: Plan 模式运行时切换与多模型参数
+      if (capabilities?.permissionMode) body.permissionMode = capabilities.permissionMode;
+      if (capabilities?.planModelId) body.planModelId = capabilities.planModelId;
+      if (capabilities?.smallModelId) body.smallModelId = capabilities.smallModelId;
       return body;
     },
   });

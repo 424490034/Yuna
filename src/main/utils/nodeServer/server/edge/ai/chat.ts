@@ -33,6 +33,14 @@ export interface EdgeChatRequest {
   knowledgeBaseIds?: number[];
   // info 实体引用列表（@ 面板选择的对话引用）
   references?: { id: string; promptText: string }[];
+  // info 网络搜索开关（前端 composer 工具栏切换）
+  webSearch?: boolean;
+  // info P1: 运行时模式：'default' | 'plan'（Claude Code Plan 模式）
+  permissionMode?: 'default' | 'plan';
+  // info P1: Plan 模式专用 — 计划模型 ID
+  planModelId?: string;
+  // info P1: Plan 模式专用 — 小模型 ID
+  smallModelId?: string;
 }
 
 // info Edge AI 对话响应（非流式兼容格式）
@@ -121,6 +129,10 @@ async function handleStreamChat(
     files: body.files,
     knowledgeBaseIds: body.knowledgeBaseIds,
     references: body.references,
+    webSearch: body.webSearch,
+    permissionMode: body.permissionMode,
+    planModelId: body.planModelId,
+    smallModelId: body.smallModelId,
     signal: abortController.signal,
   } as unknown as TerminalChatParams;
 

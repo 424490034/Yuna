@@ -52,6 +52,8 @@ export const Body = () => {
       // info 透传知识库 ID 列表和实体引用
       ...(capabilities?.knowledgeBaseIds ? { knowledgeBaseIds: capabilities.knowledgeBaseIds as number[] } : {}),
       ...(capabilities?.references ? { references: capabilities.references as { id: string; promptText: string }[] } : {}),
+      // info 透传网络搜索开关
+      ...(capabilities?.webSearch ? { webSearch: capabilities.webSearch as boolean } : {}),
     }),
     [],
   );

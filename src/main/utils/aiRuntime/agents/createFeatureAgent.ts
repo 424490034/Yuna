@@ -342,6 +342,12 @@ export function createFeatureAgent(
               injectMemory: true,
             });
 
+            // info 网络搜索开关：用户已启用时注入提示，告知模型可调用 web__search 工具
+            if (params.webSearch) {
+              systemPrompt +=
+                '\n\n## 网络搜索\n用户已启用网络搜索。当需要最新信息或实时数据时，请优先调用 web__search 工具获取结果后再回答。';
+            }
+
             // info 准备工具集（透传 mode 以条件注入 CLI 管理工具）
             const featureKey = params.terminalKey;
             const rawTools = getFeatureTools(featureKey, mode);
@@ -486,6 +492,12 @@ export function createFeatureAgent(
             // info F14: 构建 Agent hooks（实时 Token 推送队列）
             const pendingTokenEvents: EdgeChatSseEvent[] = [];
             const scope = createAssistantScope(featureType);
+            // info 网络搜索开关：注入 assistant settings，供 anthropicHeaders 等 provider 能力消费
+            if (params.webSearch) {
+              (scope.assistant as Record<string, unknown>).settings = {
+                enableWebSearch: true,
+              };
+            }
             const { runner, tokenObserver } = buildAgentChatHooks(scope, {
               onTokenUsage: (usage) => {
                 const tokenEvent: EdgeChatSseEvent = {

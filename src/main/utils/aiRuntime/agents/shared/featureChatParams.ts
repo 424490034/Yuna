@@ -50,4 +50,6 @@ export interface FeatureChatParams {
   knowledgeBaseIds?: number[];
   // info 实体引用列表（@ 面板选择的对话引用）
   references?: { id: string; promptText: string }[];
+  // info 网络搜索开关（前端 composer 工具栏切换，注入 assistant settings 供 provider 消费）
+  webSearch?: boolean;
 }
