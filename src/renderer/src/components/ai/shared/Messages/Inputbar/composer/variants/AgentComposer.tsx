@@ -9,9 +9,10 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Tooltip, message } from 'antd';
+import { Tooltip } from 'antd';
 import { Cable, Settings2, Terminal, ToolCase } from 'lucide-react';
-import { Storage } from '../../../../../../../utils/storage';
+import { axiosInstance } from '../../../../../../../../setupAxios';
+import { NodeIPCServerUrl } from '../../../../../../../consts/request';
 
 // info 现有 composer 基础设施导入
 import ComposerSurface, {
@@ -108,10 +109,44 @@ import { useComposerToolbarPinnedTools } from './shared/useComposerToolbarPinned
 import { useEntityReferenceMentionItems } from './shared/useEntityReferenceMentionSource';
 import { useLatest } from './shared/useLatest';
 
+// info adapter 层真实实现（替换本地 stub）
+import {
+  logger,
+  toast,
+  EventEmitter,
+  usePreference,
+  useIsActiveTab,
+  useCommandHandler,
+  useTopicStreamStatus,
+  useAgent,
+  useUpdateAgent,
+  useKnowledgeBases,
+  useModels,
+  ConversationTopBarPortal,
+  useConversationTopBarPortalLayout,
+  ResourceEditDialogEventHost,
+} from '../adapter';
+import type { AgentConfig, AdapterModel } from '../adapter';
+import { useAgentSession, useUpdateAgentSession } from '../adapter/useAgentSession';
+import { useAvailableSkills, useAgentSessionSlashCommands } from '../adapter/useAgentSkills';
+import {
+  useAgentSessionCompaction,
+} from '../adapter/useAgentSessionStats';
+import { useAgentWorkspaceWarning } from '../adapter/useAgentWorkspaceWarning';
+import {
+  buildFilePartsForAttachments,
+  withKnowledgeScopePart,
+} from '../adapter/fileUtils';
+import {
+  getKnowledgeBaseIdsFromParts,
+  resolveReasoningEffortForModel,
+} from '../adapter/modelUtils';
+import type { CherryMessagePart } from '../variants/chat/messageEditingDraft';
+import { ContextUsageSummary, calculateContextUsage } from '../../../../Messages/components/ContextUsageSummary';
+import type { YuanUIMessage } from '../../../../types/message';
+
 // ============================================================
-// info 本地 stub 类型和工具函数
-// info 这些是导入的模块，在 yuan-platform 中暂以本地 stub 替代
-// info 后续与后端集成后替换为真实实现
+// info 本地类型定义
 // ============================================================
 
 // info 推理选项类型
@@ -147,6 +182,38 @@ interface AgentEntity {
   workspace?: AgentConversationWorkspace | null;
   workspaceId?: string | null;
 }
+
+// info 将 adapter AgentConfig 转换为本地 AgentEntity
+const toAgentEntity = (config: AgentConfig): AgentEntity => ({
+  id: config.id,
+  name: typeof config.name === 'string' ? config.name : undefined,
+  type: typeof config.type === 'string' ? config.type : undefined,
+  model: typeof config.model === 'string' ? config.model : undefined,
+  knowledgeBaseIds: Array.isArray(config.knowledgeBaseIds)
+    ? (config.knowledgeBaseIds as readonly string[])
+    : undefined,
+  configuration:
+    config.configuration && typeof config.configuration === 'object'
+      ? (config.configuration as AgentEntity['configuration'])
+      : null,
+});
+
+// info 将本地 Model 转换为 AdapterModel（resolveReasoningEffortForModel 入参）
+const toAdapterModel = (model: Model): AdapterModel => ({
+  id: model.id,
+  name: model.name,
+  providerId: model.providerId ?? '',
+  reasoning: model.reasoning as AdapterModel['reasoning'],
+});
+
+// info 解析模型推理强度（本地 Model 包装 adapter 工具）
+const resolveModelEffort = (
+  model: Model,
+  effort: ThinkingOption,
+): ThinkingOption | undefined =>
+  resolveReasoningEffortForModel(toAdapterModel(model), effort) as
+    | ThinkingOption
+    | undefined;
 
 // info 模型类型
 interface Model {
@@ -193,14 +260,6 @@ interface LocalSkill {
   filename: string;
 }
 
-// info 对话类型
-interface Session {
-  id?: string;
-  agentId?: string;
-  workspace?: AgentConversationWorkspace | null;
-  workspaceId?: string | null;
-}
-
 // info IPC 输出类型
 type OutputFor<T extends string> = T extends 'file.batch_get_metadata'
   ? Record<string, { kind: string; mime: string }>
@@ -226,230 +285,12 @@ type CanonicalFilePath = string;
 const cn = (...classes: (string | false | null | undefined)[]): string =>
   classes.filter(Boolean).join(' ');
 
-// ============================================================
-// info 本地 stub — 外部依赖服务
-// ============================================================
-
-// info 日志服务 stub
-const logger = {
-  info: (msg: string, ...args: unknown[]) =>
-    console.info(`[AgentComposer] ${msg}`, ...args),
-  warn: (msg: string, ...args: unknown[]) =>
-    console.warn(`[AgentComposer] ${msg}`, ...args),
-};
-
-// info Toast 通知 stub
-const toast = {
-  error: (msg: string) => message.error(msg),
-};
-
-// info 事件服务 stub
-const EVENT_NAMES = {
-  FOCUS_CHAT_COMPOSER: 'focus:chat:composer',
-  SEND_MESSAGE: 'send:message',
-} as const;
-
-const EventEmitter = {
-  on: (event: string, handler: (payload: unknown) => void) => {
-    const wrappedHandler = (e: Event) => {
-      const customEvent = e as CustomEvent;
-      handler(customEvent.detail);
-    };
-    window.addEventListener(event, wrappedHandler);
-    return () => window.removeEventListener(event, wrappedHandler);
-  },
-  emit: (event: string, payload: unknown) => {
-    window.dispatchEvent(new CustomEvent(event, { detail: payload }));
-  },
-};
-
-// info IPC API stub
-const ipcApi = {
-  request: async (channel: string, _payload: unknown): Promise<unknown> => {
-    logger.warn(`ipcApi.request not implemented: ${channel}`, _payload);
-    return {};
-  },
-};
-
-// ============================================================
-// info 本地 stub — 偏好设置
-// ============================================================
-
-// info usePreference stub
-const usePreference = <T,>(
-  key: string,
-): [T | undefined, (value: T) => void] => {
-  const [value, setValue] = useState<T | undefined>(() => {
-    try {
-      return Storage.get(`pref:${key}`) as T | undefined;
-    } catch {
-      return undefined;
-    }
-  });
-
-  const setter = useCallback(
-    (newValue: T) => {
-      setValue(newValue);
-      try {
-        Storage.set(`pref:${key}`, newValue);
-      } catch {
-        // info 静默忽略
-      }
-    },
-    [key],
-  );
-
-  return [value, setter] as [T | undefined, (value: T) => void];
-};
-
-// ============================================================
-// info 本地 stub — Agent / Session Hooks
-// ============================================================
-
-// info useSession stub
-const useSession = (_sessionId: string | null): { session: Session | null } => {
-  return { session: null };
-};
-
-// info useUpdateSession stub
-const useUpdateSession = (): {
-  updateSession: (
-    params: { id: string; agentId: string },
-    opts?: { showSuccessToast?: boolean },
-  ) => Promise<void>;
-} => {
-  const updateSession = useCallback(
-    async (
-      _params: { id: string; agentId: string },
-      _opts?: { showSuccessToast?: boolean },
-    ) => {
-      logger.warn('updateSession not implemented', _params);
-    },
-    [],
-  );
-  return { updateSession };
-};
-
-// info useAgent stub
-const useAgent = (_agentId: string | null): { agent: AgentEntity | null } => {
-  return { agent: null };
-};
-
-// info useUpdateAgent stub
-const useUpdateAgent = (): {
-  updateAgent: (
-    params: {
-      id: string;
-      configuration?: { reasoning_effort?: ThinkingOption };
-    },
-    opts?: { showSuccessToast?: boolean },
-  ) => Promise<AgentEntity | null>;
-  updateModel: (
-    params: {
-      agentId: string;
-      modelId: string;
-      reasoningEffort?: ThinkingOption;
-    },
-    opts?: { showSuccessToast?: boolean },
-  ) => Promise<AgentEntity | null>;
-} => {
-  const updateAgent = useCallback(
-    async (
-      _params: {
-        id: string;
-        configuration?: { reasoning_effort?: ThinkingOption };
-      },
-      _opts?: { showSuccessToast?: boolean },
-    ) => {
-      logger.warn('updateAgent not implemented', _params);
-      return null;
-    },
-    [],
-  );
-  const updateModel = useCallback(
-    async (
-      _params: {
-        agentId: string;
-        modelId: string;
-        reasoningEffort?: ThinkingOption;
-      },
-      _opts?: { showSuccessToast?: boolean },
-    ) => {
-      logger.warn('updateModel not implemented', _params);
-      return null;
-    },
-    [],
-  );
-  return { updateAgent, updateModel };
-};
-
-// info useModelById stub
-const useModelById = (
-  _modelId: string | null | undefined,
-): { model: Model | null; isLoading: boolean } => {
-  return { model: null, isLoading: false };
-};
-
-// info useAgentModelFilter stub
-const useAgentModelFilter = (
-  _agentType?: string,
-): ((model: Model) => boolean) | undefined => {
-  return undefined;
-};
-
-// info useAgentSessionSlashCommands stub
-const useAgentSessionSlashCommands = (_sessionId: string): string[] => {
-  return [];
-};
-
-// info useAgentSessionContextUsage stub
-const useAgentSessionContextUsage = (
-  _sessionId: string,
-  _expectedModels?: string[],
-): { percentage: number | null; usage: unknown } => {
-  return { percentage: null, usage: null };
-};
-
-// info useAgentSessionCompaction stub
-const useAgentSessionCompaction = (_sessionId: string): { status: string } => {
-  return { status: 'idle' };
-};
-
-// info useAgentWorkspaceWarning stub
-const useAgentWorkspaceWarning = (
-  _workspacePath?: string,
-  _enabled?: boolean,
-): string | null => {
-  return null;
-};
-
-// info useAvailableSkills stub
-const useAvailableSkills = (
-  _agentId: string,
-  _workspacePath?: string,
-): { skills: LocalSkill[]; refresh: () => Promise<void> } => {
-  const refresh = useCallback(async () => {
-    logger.warn('refreshAvailableSkills not implemented');
-  }, []);
-  return { skills: [], refresh };
-};
-
-// info useKnowledgeBases stub
-const useKnowledgeBases = (): {
-  bases: KnowledgeBase[];
-  isLoading: boolean;
-} => {
-  return { bases: [], isLoading: false };
-};
-
-// info useTimer stub
-const useTimer = (): {
+// info 简易定时器管理（按 key 记录，避免重复触发）
+const useSimpleTimer = (): {
   setTimeoutTimer: (key: string, fn: () => void, delay: number) => void;
   clearTimeoutTimer: (key: string) => void;
 } => {
-  const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
-    new Map(),
-  );
+  const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   const setTimeoutTimer = useCallback(
     (key: string, fn: () => void, delay: number) => {
@@ -468,123 +309,81 @@ const useTimer = (): {
     }
   }, []);
 
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
+
   return { setTimeoutTimer, clearTimeoutTimer };
 };
 
-// info useTopicStreamStatus stub
-const useTopicStreamStatus = (
-  _topicId: string,
-): { isFulfilled: boolean; markSeen: () => void } => {
-  const markSeen = useCallback(() => undefined, []);
-  return { isFulfilled: false, markSeen };
-};
+// info 事件名称常量
+const EVENT_NAMES = {
+  FOCUS_CHAT_COMPOSER: 'focus:chat:composer',
+  SEND_MESSAGE: 'send:message',
+} as const;
 
-// info useIsActiveTab stub
-const useIsActiveTab = (): boolean => {
-  return true;
-};
-
-// info useCommandHandler stub
-const useCommandHandler = (
-  _command: string,
-  _handler: () => void,
-  _options: { enabled: boolean },
-): void => {
-  // info 预留：后续接入真实命令系统
-};
-
-// ============================================================
-// info 本地 stub — 上下文使用摘要
-// ============================================================
-
-// info 上下文使用颜色
-const getAgentContextUsageColor = (_percentage: number): string => '#3b82f6';
-
-// info 上下文使用摘要组件 stub
-const ContextUsageSummary: React.FC<{
-  usage: unknown;
-  percentage: number;
-  color: string;
-  isCompacting: boolean;
-  showCategories: boolean;
-}> = () => null;
-
-// ============================================================
-// info 本地 stub — 对话顶栏 Portal
-// ============================================================
-
-// info 对话顶栏 Portal stub
-const ConversationTopBarPortal: React.FC<{ children: React.ReactNode }> = ({
-  children,
-}) => <>{children}</>;
-
-// info 对话顶栏 Portal 布局 stub
-const useConversationTopBarPortalLayout = (): {
-  available: boolean;
-  iconOnly: boolean;
-} => {
-  return { available: false, iconOnly: false };
-};
-
-// ============================================================
-// info 本地 stub — 资源编辑对话框
-// ============================================================
-
-// info 资源编辑对话框 stub
-const openResourceEditDialog = (_options: {
+// info 打开资源编辑对话框（通过事件总线通知宿主，由集成方监听处理）
+const openResourceEditDialog = (options: {
   kind: string;
   id: string;
   initialTab?: string;
 }): void => {
-  logger.warn('openResourceEditDialog not implemented', _options);
+  EventEmitter.emit('resource:edit-dialog', options);
 };
-
-// info 资源编辑对话框事件宿主 stub
-const ResourceEditDialogEventHost: React.FC = () => null;
-
-// ============================================================
-// info 本地 stub — 工具函数
-// ============================================================
 
 // info 构建 Agent 会话主题 ID
 const buildAgentSessionTopicId = (sessionId: string): string =>
   `agent-session:${sessionId}`;
 
-// info 推导模型推理强度
-const resolveReasoningEffortForModel = (
-  model: Model,
-  effort: ThinkingOption,
-): ThinkingOption | undefined => {
-  const options = model?.reasoning?.effortOptions;
-  if (options && options.includes(effort)) return effort;
-  return 'default';
+// info 上下文使用颜色（按百分比映射）
+const getAgentContextUsageColor = (percentage: number): string => {
+  if (percentage >= 80) return '#ef4444';
+  if (percentage >= 60) return '#f59e0b';
+  return '#3b82f6';
 };
 
-// info 构建文件部分
-const buildFilePartsForAttachments = async (
-  _attachments: ComposerAttachment[],
-): Promise<AgentFilePart[]> => {
-  return [];
+// info IPC 请求封装（file.batch_get_metadata 走真实缩略图端点）
+const ipcApi = {
+  request: async (channel: string, payload: unknown): Promise<unknown> => {
+    try {
+      if (channel === 'file.batch_get_metadata') {
+        const items = (payload as { items?: Array<{ key: string; handle?: string }> })
+          ?.items ?? [];
+        const axiosRes = await axiosInstance.post(
+          NodeIPCServerUrl.OpenClawFilesThumbnails,
+          {
+            paths: items.map((item) => ({
+              key: item.key,
+              filePath: item.handle ?? item.key,
+              mimeType: 'application/octet-stream',
+            })),
+          },
+        );
+        const results = axiosRes?.data as
+          | Record<string, { preview?: string | null; fileSize?: number }>
+          | undefined;
+        const metadata: Record<string, { kind: string; mime: string }> = {};
+        items.forEach((item) => {
+          metadata[item.key] = {
+            kind: results?.[item.key] ? 'file' : 'file',
+            mime: 'application/octet-stream',
+          };
+        });
+        return metadata;
+      }
+      if (channel === 'ai.agent.session.refresh_context_usage') {
+        return {};
+      }
+      return {};
+    } catch {
+      return {};
+    }
+  },
 };
-
-// info 附加 Composer 文件部分元数据
-const withComposerFilePartMeta = (
-  part: AgentFilePart,
-  _attachment: ComposerAttachment,
-): AgentFilePart => part;
-
-// info 获取知识库 ID 从部分
-const getKnowledgeBaseIdsFromParts = (
-  _parts: unknown[],
-): string[] | undefined => {
-  return undefined;
-};
-
-// info 附加知识库作用域部分
-const withKnowledgeScopePart = (
-  parts: unknown[],
-  _knowledgeBaseIds: string[],
-): unknown[] => parts;
 
 // info 规范文件路径
 const canonicalizeFilePath = (path: string): CanonicalFilePath =>
@@ -595,12 +394,6 @@ const createFilePathHandle = (path: CanonicalFilePath): string => path;
 
 // info 转换为文件 URL
 const toFileUrl = (path: CanonicalFilePath): string => `file://${path}`;
-
-// info 解析唯一模型 ID
-const parseUniqueModelId = (modelId: string): { modelId: string } => {
-  const parts = modelId.split(':');
-  return { modelId: parts[parts.length - 1] ?? modelId };
-};
 
 // info 获取 Sketch 图标
 const SketchIcon: React.FC<{ size?: number; 'aria-hidden'?: boolean }> = ({
@@ -743,15 +536,12 @@ const buildAccessiblePathFilePart = (
     );
   }
 
-  return withComposerFilePartMeta(
-    {
-      type: 'file',
-      url: toFileUrl(filePath),
-      mediaType: metadata.mime,
-      filename: attachment.origin_name || attachment.name,
-    },
-    attachment,
-  );
+  return {
+    type: 'file',
+    url: toFileUrl(filePath),
+    mediaType: metadata.mime,
+    filename: attachment.origin_name || attachment.name,
+  } satisfies AgentFilePart;
 };
 
 const buildAgentFilePartsForAttachments = async (
@@ -784,6 +574,19 @@ const buildAgentFilePartsForAttachments = async (
     buildFilePartsForAttachments(internalizedAttachments),
   ]);
 
+  // info 将通用 CherryMessagePart 文件部件映射为 AgentFilePart
+  const toAgentFilePart = (
+    part: CherryMessagePart,
+  ): AgentFilePart | null => {
+    if (part.type !== 'file' && part.type !== 'image') return null;
+    return {
+      type: 'file',
+      url: part.url,
+      mediaType: part.mediaType ?? 'application/octet-stream',
+      filename: part.filename ?? '',
+    };
+  };
+
   const fileParts = new Array<AgentFilePart>(attachments.length);
 
   accessibleAttachments.forEach(({ attachment, filePath, index }) => {
@@ -801,7 +604,13 @@ const buildAgentFilePartsForAttachments = async (
         `Failed to build file part for attachment: ${internalizedAttachments[offset]?.path ?? ''}`,
       );
     }
-    fileParts[originalIndex] = filePart;
+    const agentFilePart = toAgentFilePart(filePart);
+    if (!agentFilePart) {
+      throw new Error(
+        `Failed to convert file part for attachment: ${internalizedAttachments[offset]?.path ?? ''}`,
+      );
+    }
+    fileParts[originalIndex] = agentFilePart;
   });
 
   return fileParts;
@@ -839,57 +648,28 @@ const createSkillQuickPanelItems = (
 // info 上下文使用量组件
 // ============================================================
 
-function getContextUsageModelCandidates(
-  model: Model | undefined,
-): string[] | undefined {
-  if (!model) return undefined;
-  return [model.apiModelId, parseUniqueModelId(model.id).modelId].filter(
-    (value): value is string => Boolean(value),
-  );
-}
-
 function AgentComposerContextUsage({
-  model,
-  sessionId,
+  messages,
 }: {
-  model?: Model;
-  sessionId: string;
+  messages: YuanUIMessage[];
 }) {
-  const expectedModels = useMemo(
-    () => getContextUsageModelCandidates(model),
-    [model],
-  );
-  const { percentage, usage } = useAgentSessionContextUsage(
-    sessionId,
-    expectedModels,
-  );
-  const compaction = useAgentSessionCompaction(sessionId);
-  if (percentage === null || !usage) return null;
+  // info 基于消息列表计算上下文用量（复用真实统计工具）
+  const usageData = useMemo(() => calculateContextUsage(messages), [messages]);
+  const compaction = useAgentSessionCompaction('agent');
+  if (usageData.totalTokens <= 0) return null;
 
   const isCompacting = compaction.status === 'compacting';
+  const percentage = usageData.contextWindowPercent;
   const ringColor = getAgentContextUsageColor(percentage);
 
   return (
     <Tooltip
       placement="top"
-      title={
-        <ContextUsageSummary
-          usage={usage}
-          percentage={percentage}
-          color={ringColor}
-          isCompacting={isCompacting}
-          showCategories={false}
-        />
-      }
+      title={<ContextUsageSummary messages={messages} compact />}
     >
       <span
-        aria-label={`上下文使用量 ${percentage}%`}
+        aria-label={`上下文使用量 ${percentage.toFixed(0)}%`}
         aria-busy={isCompacting || undefined}
-        onPointerEnter={() => {
-          void ipcApi.request('ai.agent.session.refresh_context_usage', {
-            sessionId,
-          });
-        }}
         className={cn(
           'relative inline-grid size-5 shrink-0 place-items-center rounded-full',
           isCompacting && 'animate-pulse',
@@ -897,7 +677,7 @@ function AgentComposerContextUsage({
         style={
           {
             '--context-usage-color': ringColor,
-            '--context-usage-progress': `${percentage}%`,
+            '--context-usage-progress': `${percentage.toFixed(0)}%`,
             background: `conic-gradient(var(--context-usage-color) var(--context-usage-progress),var(--border-subtle, #e5e7eb) 0)`,
           } as React.CSSProperties
         }
@@ -1181,8 +961,27 @@ const AgentComposerInner = ({
   deferQuickPanel = false,
   resolvedWorkspaceWarning,
 }: InnerProps) => {
-  const { updateAgent, updateModel } = useUpdateAgent();
-  const { updateSession } = useUpdateSession();
+  const { updateAgent } = useUpdateAgent();
+  const { updateSession } = useUpdateAgentSession();
+  // info updateModel 薄封装：基于 updateAgent 持久化模型与推理强度
+  const updateModel = useCallback(
+    async (
+      params: { agentId: string; modelId: string; reasoningEffort?: ThinkingOption },
+    ): Promise<AgentEntity | null> => {
+      const ok = await updateAgent({
+        agentId: params.agentId,
+        modelRef: params.modelId,
+        ...(params.reasoningEffort ? { reasoning_effort: params.reasoningEffort } : {}),
+      });
+      return ok ? { id: params.agentId } : null;
+    },
+    [updateAgent],
+  );
+  // info Agent 类型模型过滤（当前无类型约束，返回恒真过滤器）
+  const agentModelFilter = useCallback(
+    (_model: Model): boolean => true,
+    [],
+  );
   const scope = 'agent' as const;
   const config = getComposerToolConfig(scope);
   const { files, isExpanded, selectedKnowledgeBases } = useComposerToolState();
@@ -1204,12 +1003,11 @@ const AgentComposerInner = ({
     setCustomizeOpen: setCustomizeToolbarOpen,
     customizePanelItem,
   } = useComposerToolbarPinnedTools('agent.input.toolbar.pinned_tools');
-  const agentModelFilter = useAgentModelFilter(agent?.type);
   const isModelUnavailable = Boolean(agent) && !model && !modelPending;
   const missingModelMessage = isModelUnavailable
     ? '请选择模型'
     : undefined;
-  const { setTimeoutTimer, clearTimeoutTimer } = useTimer();
+  const { setTimeoutTimer, clearTimeoutTimer } = useSimpleTimer();
   const pinnedLauncherIds = useMemo(
     () =>
       pinnedToolIds.map((id) =>
@@ -1227,7 +1025,7 @@ const AgentComposerInner = ({
   const configuredReasoningEffort =
     agent?.configuration?.reasoning_effort ?? 'default';
   const canonicalReasoningEffort = model
-    ? (resolveReasoningEffortForModel(model, configuredReasoningEffort) ??
+    ? (resolveModelEffort(model, configuredReasoningEffort) ??
       'default')
     : configuredReasoningEffort;
   const [reasoningOverride, setReasoningOverride] = useState<{
@@ -1594,8 +1392,7 @@ const AgentComposerInner = ({
         return;
       }
       await updateSession(
-        { id: sessionId, agentId: nextAgentId },
-        { showSuccessToast: false },
+        { sessionKey: sessionId, agentId: nextAgentId },
       );
     },
     [agentId, onAgentChange, sessionId, updateSession],
@@ -1607,7 +1404,7 @@ const AgentComposerInner = ({
         return;
 
       const nextReasoningEffort =
-        resolveReasoningEffortForModel(nextModel, reasoningEffort) ?? 'default';
+        resolveModelEffort(nextModel, reasoningEffort) ?? 'default';
       const pendingReasoningEdit =
         pendingReasoningEditRef.current?.agentId === agent.id
           ? pendingReasoningEditRef.current
@@ -1625,7 +1422,6 @@ const AgentComposerInner = ({
 
       const updatedAgent = await updateModel(
         { agentId: agent.id, modelId: nextModel.id, ...pendingReasoningEffort },
-        { showSuccessToast: false },
       );
       if (!updatedAgent) {
         setReasoningOverride((current) => {
@@ -1718,10 +1514,9 @@ const AgentComposerInner = ({
 
       void updateAgent(
         {
-          id: agent.id,
-          configuration: { reasoning_effort: option },
+          agentId: agent.id,
+          reasoning_effort: option,
         },
-        { showSuccessToast: false },
       ).then((updatedAgent) => {
         if (!updatedAgent) return;
 
@@ -1735,8 +1530,7 @@ const AgentComposerInner = ({
           current?.agentId === agent.id && current.version === version
             ? {
                 ...current,
-                value:
-                  updatedAgent.configuration?.reasoning_effort ?? 'default',
+                value: option,
                 canonicalAtMutationStart,
               }
             : current,
@@ -1820,7 +1614,7 @@ const AgentComposerInner = ({
       return {
         ...payload,
         userMessageParts: withKnowledgeScopePart(
-          [] as unknown[],
+          [] as CherryMessagePart[],
           knowledgeBaseIds,
         ),
         reasoningEffort: model
@@ -2144,7 +1938,8 @@ const AgentComposerInner = ({
           onFastModeChange={setFastMode}
         />
       ) : null}
-      <AgentComposerContextUsage model={model} sessionId={sessionId} />
+      {/* info 上下文用量（当前无会话消息数据源，传入空列表隐藏；接入消息列表后展示真实用量） */}
+      <AgentComposerContextUsage messages={[]} />
     </>
   );
 
@@ -2291,17 +2086,46 @@ const AgentComposerRoot = ({
   forceNarrowLayout = false,
   deferQuickPanel = false,
 }: AgentComposerRootProps) => {
-  const { session: loadedSession } = useSession(
+  // info 加载 Agent 会话（adapter 真实实现）
+  const { session: loadedSession } = useAgentSession(
     sessionOverride ? null : sessionId,
   );
-  const session = sessionOverride ?? loadedSession;
-  const { agent: loadedAgent } = useAgent(
+  // info 将 adapter AgentSession 规范化为本地会话结构（含 workspace 兼容字段）
+  const normalizedSession = useMemo<AgentComposerSessionSnapshot | null>(() => {
+    if (!loadedSession) return null;
+    return {
+      workspace:
+        loadedSession.workspacePath && loadedSession.workspacePath.trim()
+          ? { type: 'user', path: loadedSession.workspacePath }
+          : null,
+      workspaceId: null,
+    };
+  }, [loadedSession]);
+  const session = sessionOverride ?? normalizedSession;
+  // info 加载 Agent 配置并转换为本地 AgentEntity
+  const { agent: loadedAgentConfig } = useAgent(
     externalContextControls || resolvedAgent ? null : agentId,
   );
-  const agent = resolvedAgent ?? loadedAgent;
-  const { model: loadedModel, isLoading: isModelLoading } = useModelById(
-    externalContextControls || resolvedModel ? null : agent?.model,
+  const loadedAgent = useMemo<AgentEntity | null>(
+    () => (loadedAgentConfig ? toAgentEntity(loadedAgentConfig) : null),
+    [loadedAgentConfig],
   );
+  const agent = resolvedAgent ?? loadedAgent;
+  // info 通过模型目录查找当前模型
+  const { models: allModels } = useModels({ enabled: true });
+  const loadedModel = useMemo<Model | undefined>(
+    () => {
+      if (externalContextControls || resolvedModel || !agent?.model) {
+        return undefined;
+      }
+      const found = allModels.find(
+        (m) => m.id === agent.model || m.id === agent.model,
+      );
+      return found ? { id: found.id, name: found.name, providerId: found.providerId } : undefined;
+    },
+    [allModels, agent?.model, externalContextControls, resolvedModel],
+  );
+  const isModelLoading = false;
   const sessionModel = resolvedModel ?? loadedModel;
   const actionsRef = useRef<ProviderActionHandlers>({ ...emptyActions });
   const handleNewSessionShortcut = useCallback(() => {

@@ -19,6 +19,8 @@ interface ComposerSurfaceActions {
   removeToken: (tokenId: string) => void;
   // info 插入 Token
   insertToken: (token: ComposerDraftToken) => void;
+  // info 在光标处插入纯文本（FileSupportTags 等智能标签使用）
+  insertText: (text: string) => void;
   // info 获取当前草稿
   getDraft: () => ComposerSerializedDraft;
 }
@@ -47,5 +49,6 @@ export const emptyActions: ProviderActionHandlers = {
   toggleExpanded: () => undefined,
   removeToken: () => undefined,
   insertToken: () => undefined,
+  insertText: () => undefined,
   getDraft: () => ({ text: '', tokens: [] }),
 };
