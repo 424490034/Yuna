@@ -1,10 +1,11 @@
 // info Agent Session 会话同步 Hook
 // info 封装 Agent 会话的预加载、开始轮次、发送消息、关闭会话等同步操作
+// info 数据源为 apis/aiRuntime/agentSession.ts 的 AgentSession API hooks
 
 import { useState, useCallback } from 'react';
 import { useSyncOperation } from './useSyncOperation';
 import { useRetry } from './useRetry';
-import type { SyncApiClient, AgentSessionPrewarmResponse, AgentSessionCloseResponse, AgentSessionSendMessageRequest, AgentSessionSendMessageResponse } from './apiClient';
+import type { AgentSessionSendMessageRequest } from '../../../../apis/aiRuntime/agentSession';
 
 // info 会话状态
 interface SessionState {
@@ -18,7 +19,30 @@ interface SessionState {
   messages: Array<{ messageId: string; role: string; content: string }>;
 }
 
-export function useAgentSessionSync(client: SyncApiClient) {
+// info AgentSession API 操作函数集合（由 apis/aiRuntime/agentSession hooks 提供）
+export interface AgentSessionSyncApi {
+  // info 预加载会话
+  prewarmAgentSession: (agentId: string, topicId: string) => Promise<{ data: { sessionId: string } }>;
+  // info 关闭预热
+  closeAgentSessionWarm: (sessionId: string) => Promise<{ data: { ok: boolean } }>;
+  // info 开始对话轮次
+  beginAgentSessionTurn: (sessionId: string) => Promise<{ data: { turnId: string } }>;
+  // info 发送消息
+  sendAgentSessionMessage: (data: AgentSessionSendMessageRequest) => Promise<{ data: { messageId: string; sessionId: string; status: string } }>;
+  // info 关闭会话
+  closeAgentSession: (sessionId: string) => Promise<{ data: { ok: boolean } }>;
+}
+
+// info 空操作 API（默认值，调用方需注入真实实现）
+const emptyApi: AgentSessionSyncApi = {
+  prewarmAgentSession: async () => ({ data: { sessionId: '' } }),
+  closeAgentSessionWarm: async () => ({ data: { ok: true } }),
+  beginAgentSessionTurn: async () => ({ data: { turnId: '' } }),
+  sendAgentSessionMessage: async () => ({ data: { messageId: '', sessionId: '', status: '' } }),
+  closeAgentSession: async () => ({ data: { ok: true } }),
+};
+
+export function useAgentSessionSync(api: AgentSessionSyncApi = emptyApi) {
   // info 会话状态
   const [session, setSession] = useState<SessionState>({
     sessionId: null,
@@ -28,11 +52,11 @@ export function useAgentSessionSync(client: SyncApiClient) {
   });
 
   // info 预加载操作
-  const prewarmOp = useSyncOperation<AgentSessionPrewarmResponse>();
+  const prewarmOp = useSyncOperation<{ sessionId: string }>();
   // info 发送消息操作
-  const sendOp = useSyncOperation<AgentSessionSendMessageResponse>();
+  const sendOp = useSyncOperation<{ messageId: string; sessionId: string; status: string }>();
   // info 关闭会话操作
-  const closeOp = useSyncOperation<AgentSessionCloseResponse>();
+  const closeOp = useSyncOperation<{ ok: boolean }>();
 
   // info 预加载会话
   const prewarm = useCallback(
@@ -40,7 +64,7 @@ export function useAgentSessionSync(client: SyncApiClient) {
       setSession((prev) => ({ ...prev, status: 'prewarming' }));
 
       const result = await prewarmOp.execute(async () => {
-        const response = await client.prewarmAgentSession(agentId, topicId);
+        const response = await api.prewarmAgentSession(agentId, topicId);
         const data = response.data;
         setSession({
           sessionId: data.sessionId,
@@ -52,7 +76,7 @@ export function useAgentSessionSync(client: SyncApiClient) {
       });
       return result;
     },
-    [client, prewarmOp],
+    [api, prewarmOp],
   );
 
   // info 开始对话轮次
@@ -60,19 +84,19 @@ export function useAgentSessionSync(client: SyncApiClient) {
     if (!session.sessionId) return null;
 
     const result = await prewarmOp.execute(async () => {
-      const response = await client.beginAgentSessionTurn(session.sessionId!);
+      const response = await api.beginAgentSessionTurn(session.sessionId!);
       const turnId = response.data.turnId;
       setSession((prev) => ({ ...prev, turnId, status: 'active' }));
       return { sessionId: session.sessionId!, status: 'active', prewarmed: true };
     });
     return result;
-  }, [client, prewarmOp, session.sessionId]);
+  }, [api, prewarmOp, session.sessionId]);
 
   // info 发送消息
   const sendMessage = useCallback(
     async (data: AgentSessionSendMessageRequest) => {
       const result = await sendOp.execute(async () => {
-        const response = await client.sendAgentSessionMessage(data);
+        const response = await api.sendAgentSessionMessage(data);
         const msgData = response.data;
         setSession((prev) => ({
           ...prev,
@@ -89,7 +113,7 @@ export function useAgentSessionSync(client: SyncApiClient) {
       });
       return result;
     },
-    [client, sendOp],
+    [api, sendOp],
   );
 
   // info 关闭会话
@@ -99,7 +123,7 @@ export function useAgentSessionSync(client: SyncApiClient) {
     setSession((prev) => ({ ...prev, status: 'closing' }));
 
     const result = await closeOp.execute(async () => {
-      const response = await client.closeAgentSession(session.sessionId!);
+      const response = await api.closeAgentSession(session.sessionId!);
       setSession({
         sessionId: null,
         status: 'closed',
@@ -109,24 +133,24 @@ export function useAgentSessionSync(client: SyncApiClient) {
       return response.data;
     });
     return result;
-  }, [client, closeOp, session.sessionId]);
+  }, [api, closeOp, session.sessionId]);
 
   // info 关闭预热
   const closeWarm = useCallback(async () => {
     if (!session.sessionId) return null;
 
     const result = await closeOp.execute(async () => {
-      await client.closeAgentSessionWarm(session.sessionId!);
+      await api.closeAgentSessionWarm(session.sessionId!);
       setSession({
         sessionId: null,
         status: 'idle',
         turnId: null,
         messages: [],
       });
-      return { sessionId: session.sessionId!, closed: true };
+      return { ok: true };
     });
     return result;
-  }, [client, closeOp, session.sessionId]);
+  }, [api, closeOp, session.sessionId]);
 
   // info 带重试的预加载
   const { executeWithRetry } = useRetry();

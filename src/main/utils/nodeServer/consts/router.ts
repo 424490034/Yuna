@@ -1135,6 +1135,7 @@ export enum NodeIPCServerUrl {
   AIAgentSessionMarkTurnTerminal = '/ai/agent-session/mark-turn-terminal',
   // info Agent Session 关闭会话
   AIAgentSessionCloseSession = '/ai/agent-session/close-session',
+  AIAgentSessionResolve = '/ai/agent-session/resolve',
 
   // info 统一流式对话入口（根据 topicId 分流到 Agent Session 或 Edge AI）
   AIStreamOpen = '/ai/stream/open',

@@ -1,40 +1,28 @@
 /**
- * AgentChatContent — Agent 聊天内容组件
- * 使用 ChatShell 三栏布局 + Inputbar 输入栏
- * 基准参照: cherry-studio AgentChat.tsx
- * 会话管理: 对接 AI 通用会话 API (featureType: 'agent')
+ * AgentChatContent — Agent 聊天内容组件（单会话模式）
+ * 使用 ChatShell 布局 + AgentComposer 输入栏
+ * 会话管理复用 useAgentSessionSync（AgentSession 运行时，按 agent 维度单会话）
  */
-import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
-import { PlusOutlined, DeleteOutlined, MessageOutlined, ArrowLeftOutlined, LoadingOutlined } from '@ant-design/icons';
-import { Button, Empty, Spin, Popconfirm } from 'antd';
+import { ArrowLeftOutlined, MessageOutlined } from '@ant-design/icons';
+import { Button, Empty } from 'antd';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../styles/FontWeight';
 import { ChatShell } from '../../../../../components/ai/shared/ChatShell/ChatShell';
-import { Inputbar } from '../../../../../components/ai/shared/Messages/Inputbar/Inputbar';
-import type { SendMessagePayload } from '../../../../../components/ai/shared/Messages/Inputbar/types';
+import { useAgentSessionSync } from '../../../../../components/ai/shared/sync/useAgentSessionSync';
 import {
-  useAISessions,
-  useAICreateSession,
-  useAISession,
-  useAIClearSession,
-} from '../../../../../apis/ai/sessions';
-
-// info Agent 会话的 featureType
-const AGENT_FEATURE_TYPE = 'agent';
-
-// info 会话数据类型
-interface AgentSession {
-  // info 会话唯一标识
-  id: string;
-  // info 会话名称
-  name: string;
-  // info 最后更新时间
-  updatedAt: number;
-  // info 消息数量
-  messageCount: number;
-}
+  useAgentSessionPrewarm,
+  useAgentSessionCloseWarm,
+  useAgentSessionBeginTurn,
+  useAgentSessionSendMessage,
+  useAgentSessionCloseSession,
+  useAgentSessionResolve,
+} from '../../../../../apis/aiRuntime/agentSession';
+import AgentComposer, {
+  type AgentComposerSendOptions,
+} from '../../../../../components/ai/shared/Messages/Inputbar/composer/variants/AgentComposer';
 
 // info 消息数据类型
 interface ChatMessage {
@@ -81,107 +69,11 @@ const AgentTitle = styled.h2`
 `;
 
 // info 返回按钮
-const BackButton = styled.button`
-  background: none;
-  border: none;
-  cursor: pointer;
-  color: var(--text-secondary, rgba(0, 0, 0, 0.45));
-  padding: 4px 8px;
-  border-radius: 6px;
-  display: flex;
+const BackButton = styled(Button)`
+  display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: ${FontSize.Small};
-  transition: all 0.15s ease;
-
-  &:hover {
-    color: var(--text-primary);
-    background: var(--hover-bg, rgba(0, 0, 0, 0.04));
-  }
-`;
-
-// info 会话列表容器
-const SessionListWrapper = styled.div`
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  overflow: hidden;
-`;
-
-// info 会话列表头部
-const SessionListHeader = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  border-bottom: 0.5px solid var(--border-color, #e5e7eb);
-  flex-shrink: 0;
-`;
-
-// info 会话列表标题
-const SessionListTitle = styled.span`
   font-size: ${FontSize.Medium};
-  font-weight: ${FontWeight.SemiBold};
-  color: ${Color.TextColor};
-`;
-
-// info 会话列表
-const SessionList = styled.div`
-  flex: 1;
-  overflow-y: auto;
-  padding: 8px;
-`;
-
-// info 会话项
-const SessionItem = styled.div<{ $active: boolean }>`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 12px;
-  border-radius: 8px;
-  cursor: pointer;
-  margin-bottom: 4px;
-  background: ${({ $active }) => ($active ? 'var(--primary-light, rgba(22, 119, 255, 0.08))' : 'transparent')};
-  color: ${({ $active }) => ($active ? 'var(--primary, #1677ff)' : Color.TextColor)};
-  transition: background 0.15s ease;
-
-  &:hover {
-    background: ${({ $active }) =>
-      $active ? 'var(--primary-light, rgba(22, 119, 255, 0.12))' : 'var(--hover-bg, rgba(0, 0, 0, 0.04))'};
-  }
-`;
-
-// info 会话项名称
-const SessionName = styled.span`
-  font-size: ${FontSize.Small};
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-`;
-
-// info 会话项删除按钮
-const SessionDeleteBtn = styled.button`
-  background: none;
-  border: none;
-  cursor: pointer;
-  color: var(--text-secondary, rgba(0, 0, 0, 0.45));
-  padding: 4px;
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-  transition: opacity 0.15s ease;
-
-  ${SessionItem}:hover & {
-    opacity: 1;
-  }
-
-  &:hover {
-    color: var(--error, #ff4d4f);
-    background: var(--error-light, rgba(255, 77, 79, 0.08));
-  }
 `;
 
 // info 消息列表容器
@@ -229,14 +121,6 @@ const CenterWrapper = styled.div`
   overflow: hidden;
 `;
 
-// info 加载状态容器
-const LoadingWrapper = styled.div`
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-`;
-
 // info AgentChatContent Props
 interface AgentChatContentProps {
   // info Agent ID
@@ -255,242 +139,170 @@ export const AgentChatContent: React.FC<AgentChatContentProps> = ({
   agentName,
   onBack,
 }) => {
-  // info 会话列表（本地状态）
-  const [sessions, setSessions] = useState<AgentSession[]>([]);
-  // info 当前活跃会话 ID
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   // info 消息列表
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   // info 是否正在生成
   const [isGenerating, setIsGenerating] = useState(false);
-  // info 是否正在加载会话列表
-  const [isSessionsLoading, setIsSessionsLoading] = useState(false);
+  // info 会话 ID（单会话，由 prewarm 建立）
+  const [sessionId, setSessionId] = useState<string | null>(null);
   // info 是否已初始化
   const initialized = useRef(false);
 
-  // info AI 会话 API hooks
-  const [, fetchSessions] = useAISessions(AGENT_FEATURE_TYPE);
-  const { createSession } = useAICreateSession();
-  const { getSession } = useAISession();
-  const { clearSession } = useAIClearSession();
+  // info AgentSession API hooks（迁移自 sync，useRequest + NodeIPCServerUrl）
+  const [, prewarmFetch] = useAgentSessionPrewarm();
+  const [, closeWarmFetch] = useAgentSessionCloseWarm();
+  const [, beginTurnFetch] = useAgentSessionBeginTurn();
+  const [, sendMessageFetch] = useAgentSessionSendMessage();
+  const [, closeSessionFetch] = useAgentSessionCloseSession();
+  const [, resolveFetch] = useAgentSessionResolve();
 
-  // info 加载会话列表
-  const loadSessions = useCallback(async () => {
-    setIsSessionsLoading(true);
-    try {
-      const res = await fetchSessions({ data: { featureType: AGENT_FEATURE_TYPE } });
-      const apiSessions = res?.data?.data?.sessions ?? [];
-      const mapped: AgentSession[] = apiSessions.map((s) => ({
-        id: s.id,
-        name: s.title || '未命名对话',
-        updatedAt: s.lastActiveAt,
-        messageCount: s.messageCount ?? 0,
-      }));
-      setSessions(mapped);
-    } catch {
-      // info 保持已有数据
-    } finally {
-      setIsSessionsLoading(false);
-    }
-  }, [fetchSessions]);
+  // info 构造 useAgentSessionSync 的 API 操作集合（数据源为 apis/aiRuntime/agentSession）
+  const sessionSyncApi = useMemo(
+    () => ({
+      prewarmAgentSession: async (agentIdInput: string, _topicId: string) => {
+        // info 先 resolve 获取确定性 sessionId，再预热连接（后端契约：prewarm 需 sessionId）
+        const resolveRes = await resolveFetch({ data: { agentId: agentIdInput } });
+        const resolvedSessionId = resolveRes?.data?.data?.sessionId ?? '';
+        if (!resolvedSessionId) return { data: { sessionId: '' } };
+        await prewarmFetch({ data: { sessionId: resolvedSessionId } });
+        return { data: { sessionId: resolvedSessionId } };
+      },
+      closeAgentSessionWarm: async (sessionIdInput: string) => {
+        await closeWarmFetch({ data: { sessionId: sessionIdInput } });
+        return { data: { ok: true } };
+      },
+      beginAgentSessionTurn: async (sessionIdInput: string) => {
+        const res = await beginTurnFetch({ data: { sessionId: sessionIdInput } });
+        return { data: res?.data?.data ?? { turnId: '' } };
+      },
+      sendAgentSessionMessage: async (data: { sessionId: string; message: string; attachments?: Array<{ type: string; url: string; name: string }> }) => {
+        const res = await sendMessageFetch({ data });
+        return { data: res?.data?.data ?? { messageId: '', sessionId: data.sessionId, status: '' } };
+      },
+      closeAgentSession: async (sessionIdInput: string) => {
+        await closeSessionFetch({ data: { sessionId: sessionIdInput } });
+        return { data: { ok: true } };
+      },
+    }),
+    [prewarmFetch, closeWarmFetch, beginTurnFetch, sendMessageFetch, closeSessionFetch, resolveFetch],
+  );
 
-  // info 初始化加载会话列表
+  // info 会话同步（复用 shared 单会话模式）
+  const sessionSync = useAgentSessionSync(sessionSyncApi);
+
+  // info 初始化：prewarm 建立会话连接
   useEffect(() => {
     if (!initialized.current) {
       initialized.current = true;
-      loadSessions();
-    }
-  }, [loadSessions]);
-
-  // info 当前活跃会话
-  const _activeSession = useMemo(
-    () => sessions.find((s) => s.id === activeSessionId) ?? null,
-    [sessions, activeSessionId],
-  );
-
-  // info 新建会话
-  const handleNewSession = useCallback(async () => {
-    try {
-      const res = await createSession(AGENT_FEATURE_TYPE, `新对话 ${sessions.length + 1}`);
-      const newSessionData = res?.data?.data?.session;
-      if (newSessionData) {
-        const newSession: AgentSession = {
-          id: newSessionData.id,
-          name: newSessionData.title || '新对话',
-          updatedAt: Date.now(),
-          messageCount: 0,
-        };
-        setSessions((prev) => [newSession, ...prev]);
-        setActiveSessionId(newSession.id);
-        setMessages([]);
-      }
-    } catch {
-      // info 降级：使用本地 ID
-      const newSession: AgentSession = {
-        id: `session-local-${Date.now()}`,
-        name: `新对话 ${sessions.length + 1}`,
-        updatedAt: Date.now(),
-        messageCount: 0,
-      };
-      setSessions((prev) => [newSession, ...prev]);
-      setActiveSessionId(newSession.id);
-      setMessages([]);
-    }
-  }, [sessions.length, createSession]);
-
-  // info 切换会话（加载消息历史）
-  const handleSwitchSession = useCallback(
-    async (sessionId: string) => {
-      setActiveSessionId(sessionId);
-      setMessages([]);
-      // info 尝试从 API 加载消息历史
-      try {
-        const res = await getSession(AGENT_FEATURE_TYPE, sessionId);
-        const apiMessages = res?.data?.data?.messages;
-        if (apiMessages && apiMessages.length > 0) {
-          const mapped: ChatMessage[] = apiMessages.map((m, i) => ({
-            id: `msg-${sessionId}-${i}`,
-            role: m.role as 'user' | 'assistant',
-            content: m.content ?? '',
-            timestamp: Date.now(),
-          }));
-          setMessages(mapped);
+      const init = async () => {
+        try {
+          const topicId = `agent-${agentId}`;
+          await sessionSync.prewarm(agentId, topicId);
+          if (sessionSync.session.sessionId) {
+            setSessionId(sessionSync.session.sessionId);
+          }
+        } catch {
+          // info prewarm 失败静默降级，发送时再尝试
         }
-      } catch {
-        // info 保持空消息列表
-      }
-    },
-    [getSession],
-  );
+      };
+      void init();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentId]);
 
-  // info 删除会话
-  const handleDeleteSession = useCallback(
-    async (sessionId: string, e: React.MouseEvent) => {
-      e.stopPropagation();
+  // info 停止生成
+  const handleStop = useCallback(async () => {
+    setIsGenerating(false);
+    if (sessionId) {
       try {
-        await clearSession(AGENT_FEATURE_TYPE, sessionId);
+        await sessionSync.closeWarm();
       } catch {
-        // info 忽略 API 错误，继续删除本地状态
+        // info 停止失败静默降级
       }
-      setSessions((prev) => prev.filter((s) => s.id !== sessionId));
-      if (activeSessionId === sessionId) {
-        setActiveSessionId(null);
-        setMessages([]);
-      }
-    },
-    [activeSessionId, clearSession],
-  );
+    }
+  }, [sessionId, sessionSync]);
 
-  // info 发送消息
-  const handleSubmit = useCallback(
-    (payload: SendMessagePayload) => {
-      if (!payload.text.trim()) return;
+  // info 发送消息（适配 AgentComposer sendMessage 契约 → AgentSessionSendMessageRequest）
+  const handleSend = useCallback(
+    async (
+      message?: { text: string },
+      options?: AgentComposerSendOptions,
+    ) => {
+      const text = message?.text ?? '';
+      if (!text.trim()) return;
 
-      // info 如果没有活跃会话，自动创建
-      let currentSessionId = activeSessionId;
-      if (!currentSessionId) {
-        const newSession: AgentSession = {
-          id: `session-local-${Date.now()}`,
-          name: payload.text.slice(0, 30),
-          updatedAt: Date.now(),
-          messageCount: 0,
-        };
-        setSessions((prev) => [newSession, ...prev]);
-        currentSessionId = newSession.id;
-        setActiveSessionId(currentSessionId);
-      }
-
-      // info 添加用户消息
+      // info 添加用户消息（乐观，不依赖会话连接）
       const userMessage: ChatMessage = {
         id: `msg-${Date.now()}`,
         role: 'user',
-        content: payload.text,
+        content: text,
         timestamp: Date.now(),
       };
       setMessages((prev) => [...prev, userMessage]);
 
-      // info 模拟助手回复（后续对接真实 streaming API）
+      // info 无会话时先建立连接
+      let currentSessionId = sessionId;
+      if (!currentSessionId) {
+        try {
+          const topicId = `agent-${agentId}`;
+          await sessionSync.prewarm(agentId, topicId);
+          currentSessionId = sessionSync.session.sessionId ?? null;
+          if (currentSessionId) setSessionId(currentSessionId);
+        } catch {
+          currentSessionId = null;
+        }
+      }
+      if (!currentSessionId) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `msg-err-${Date.now()}`,
+            role: 'assistant',
+            content: '会话连接失败，请重试。',
+            timestamp: Date.now(),
+          },
+        ]);
+        return;
+      }
+
+      // info 开始对话轮次（对齐运行时时序：prewarm → beginTurn → enqueueUserMessage）
+      try {
+        await sessionSync.beginTurn();
+      } catch {
+        // info beginTurn 失败静默降级，仍尝试发送
+      }
+
+      // info 提取附件并真实发送
       setIsGenerating(true);
-      setTimeout(() => {
-        const assistantMessage: ChatMessage = {
-          id: `msg-${Date.now() + 1}`,
-          role: 'assistant',
-          content: `收到你的消息: "${payload.text}"。这是来自 ${agentName} 的回复。`,
-          timestamp: Date.now(),
-        };
-        setMessages((prev) => [...prev, assistantMessage]);
+      try {
+        const attachments = ((options?.body?.userMessageParts ?? []) as Array<{ type?: string; url?: string; filename?: string }>)
+          .filter((p) => p?.type === 'file' || p?.type === 'image')
+          .map((p) => ({
+            type: 'file',
+            url: p?.url ?? '',
+            name: p?.filename ?? '',
+          }));
+        await sessionSync.sendMessage({
+          sessionId: currentSessionId,
+          message: text,
+          ...(attachments.length > 0 ? { attachments } : {}),
+        });
+      } catch {
+        // info 发送失败提示用户
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `msg-err-${Date.now()}`,
+            role: 'assistant',
+            content: '消息发送失败，请重试。',
+            timestamp: Date.now(),
+          },
+        ]);
+      } finally {
         setIsGenerating(false);
-
-        // info 更新会话消息数
-        setSessions((prev) =>
-          prev.map((s) =>
-            s.id === currentSessionId
-              ? { ...s, messageCount: s.messageCount + 2, updatedAt: Date.now() }
-              : s,
-          ),
-        );
-      }, 1000);
+      }
     },
-    [activeSessionId, agentName],
-  );
-
-  // info 会话列表侧边栏
-  const sidebar = (
-    <SessionListWrapper>
-      <SessionListHeader>
-        <SessionListTitle>会话</SessionListTitle>
-        <Button
-          data-testid="new-session-btn"
-          type="text"
-          size="small"
-          icon={<PlusOutlined />}
-          onClick={handleNewSession}
-          loading={isSessionsLoading}
-        />
-      </SessionListHeader>
-      {isSessionsLoading ? (
-        <LoadingWrapper>
-          <Spin indicator={<LoadingOutlined spin />} />
-        </LoadingWrapper>
-      ) : (
-        <SessionList>
-          {sessions.map((session) => (
-            <SessionItem
-              key={session.id}
-              $active={session.id === activeSessionId}
-              onClick={() => handleSwitchSession(session.id)}
-            >
-              <MessageOutlined style={{ marginRight: 8, fontSize: 14 }} />
-              <SessionName>{session.name || '未命名对话'}</SessionName>
-              <Popconfirm
-                title="确定删除此会话？"
-                onConfirm={(e) => {
-                  handleDeleteSession(session.id, e as unknown as React.MouseEvent);
-                }}
-                okText="删除"
-                cancelText="取消"
-              >
-                <SessionDeleteBtn
-                  onClick={(e) => {
-                    e.stopPropagation();
-                  }}
-                  title="删除会话"
-                >
-                  <DeleteOutlined style={{ fontSize: 12 }} />
-                </SessionDeleteBtn>
-              </Popconfirm>
-            </SessionItem>
-          ))}
-          {sessions.length === 0 && !isSessionsLoading && (
-            <Empty
-              description="暂无会话"
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              style={{ marginTop: 40 }}
-            />
-          )}
-        </SessionList>
-      )}
-    </SessionListWrapper>
+    [agentId, sessionId, sessionSync],
   );
 
   // info 中心内容区
@@ -524,25 +336,19 @@ export const AgentChatContent: React.FC<AgentChatContentProps> = ({
           <Empty
             description="开始对话"
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-          >
-            <Button
-              type="primary"
-              onClick={handleNewSession}
-            >
-              新建会话
-            </Button>
-          </Empty>
+          />
         </EmptyStateWrapper>
       )}
 
-      {/* 输入栏 */}
-      <Inputbar
-        topicId={`agent-${agentId}`}
-        onSubmit={handleSubmit}
-        onStop={() => setIsGenerating(false)}
-        isGenerating={isGenerating}
-        disabled={false}
-        placeholder={`向 ${agentName} 发送消息...`}
+      {/* 输入栏（AgentComposer 替换废弃 Inputbar） */}
+      <AgentComposer
+        agentId={agentId}
+        sessionId={sessionId ?? `agent-${agentId}`}
+        sendMessage={handleSend}
+        stop={handleStop}
+        isStreaming={isGenerating}
+        canChangeAgent={false}
+        compactWhenSingleLine
       />
     </CenterWrapper>
   );
@@ -550,7 +356,6 @@ export const AgentChatContent: React.FC<AgentChatContentProps> = ({
   return (
     <Wrapper>
       <ChatShell
-        sidebar={sidebar}
         center={center}
         storageKeyPrefix={`AGENT_CHAT_${agentId}`}
       />

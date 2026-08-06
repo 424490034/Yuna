@@ -21,3 +21,5 @@ export {
   extractAgentSessionId,
   isAgentSessionTopic,
 } from './topic';
+
+export { generateSessionId } from './startAgentSessionRun';

@@ -7,6 +7,7 @@ import {
   getAgentSessionRuntimeService,
   type AgentSessionRuntimeTerminalStatus,
 } from '../../../aiRuntime/agentSession/AgentSessionRuntimeService';
+import { generateSessionId } from '../../../aiRuntime/agentSession/startAgentSessionRun';
 import { toolApprovalRegistry } from '../../../aiRuntime/runtimes/claudeCode/ToolApprovalRegistry';
 import { aiLogger } from '../../../logger';
 
@@ -317,5 +318,43 @@ export async function closeAgentSession(
       error,
     });
     return { data: { success: false } };
+  }
+}
+
+// info ============ resolve 会话 ID ============
+
+// info resolve 请求体
+export interface AgentSessionResolveRequestBody {
+  // info Agent ID
+  agentId: string;
+  // info 工作区路径
+  workspacePath: string;
+}
+
+// info resolve 响应
+export interface AgentSessionResolveResponse {
+  // info 确定性会话 ID（按 agentId:workspacePath 生成）
+  sessionId: string;
+}
+
+// info 根据 agentId + workspacePath 解析确定性会话 ID
+// info 前端先调用此端点获取 sessionId，再走 prewarm/beginTurn/enqueue 链路
+export async function resolveAgentSession(
+  requestData: LogicFuncProps<AgentSessionResolveResponse, AgentSessionResolveRequestBody>,
+) {
+  const { agentId, workspacePath } = requestData.requestBody.body;
+
+  if (!agentId) {
+    logger.warn('[AgentSessionTurnIPC] resolve 参数缺失: agentId');
+    return { data: { sessionId: '' } };
+  }
+
+  try {
+    const sessionId = generateSessionId(agentId, workspacePath ?? '');
+    logger.info('[AgentSessionTurnIPC] resolve 成功', { agentId, sessionId });
+    return { data: { sessionId } };
+  } catch (error) {
+    logger.warn('[AgentSessionTurnIPC] resolve 失败', { agentId, error });
+    return { data: { sessionId: '' } };
   }
 }

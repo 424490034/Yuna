@@ -38,6 +38,7 @@ import {
   dispatchAgentSessionApproval,
   markAgentSessionTurnTerminal,
   closeAgentSession,
+  resolveAgentSession,
 } from '../agentSessionTurn';
 import { getAgentSessionRuntimeService } from '../../../../aiRuntime/agentSession/AgentSessionRuntimeService';
 import { toolApprovalRegistry } from '../../../../aiRuntime/runtimes/claudeCode/ToolApprovalRegistry';
@@ -453,6 +454,42 @@ describe('agentSessionTurn IPC handlers', () => {
       );
 
       expect(result.data.success).toBe(false);
+    });
+  });
+
+  // info ============ resolveAgentSession ============
+  describe('resolveAgentSession', () => {
+    // info 按 agentId + workspacePath 生成确定性 sessionId
+    it('生成确定性 sessionId（agentId + workspacePath）', async () => {
+      const result = await resolveAgentSession(
+        buildRequest({
+          agentId: 'agent-1',
+          workspacePath: '/tmp/workspace',
+        }) as never,
+      );
+
+      expect(result.data.sessionId).toBe('agent-1--tmp-workspace');
+    });
+
+    // info workspacePath 为空时仍生成 sessionId（仅 agentId）
+    it('workspacePath 为空时生成基于 agentId 的 sessionId', async () => {
+      const result = await resolveAgentSession(
+        buildRequest({
+          agentId: 'agent-2',
+          workspacePath: '',
+        }) as never,
+      );
+
+      expect(result.data.sessionId).toBe('agent-2-');
+    });
+
+    // info 缺少 agentId 时返回空 sessionId
+    it('缺少 agentId 时返回空 sessionId', async () => {
+      const result = await resolveAgentSession(
+        buildRequest({}) as never,
+      );
+
+      expect(result.data.sessionId).toBe('');
     });
   });
 });

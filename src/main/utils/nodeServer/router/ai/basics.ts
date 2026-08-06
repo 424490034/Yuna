@@ -100,6 +100,7 @@ import {
   dispatchAgentSessionApproval as AIAgentSessionDispatchApprovalFunc,
   markAgentSessionTurnTerminal as AIAgentSessionMarkTurnTerminalFunc,
   closeAgentSession as AIAgentSessionCloseSessionFunc,
+  resolveAgentSession as AIAgentSessionResolveFunc,
 } from '../../server/ai/agentSessionTurn';
 // info Agent Session SSE 流式 chunk 端点已废弃
 // info 改用 StreamManager 统一流式入口（AIStreamOpen），路由注册已移除
@@ -347,6 +348,9 @@ export default {
   // info Agent Session 关闭会话
   [NodeIPCServerUrl.AIAgentSessionCloseSession]:
     AIAgentSessionCloseSessionFunc,
+  // info Agent Session 解析会话 ID
+  [NodeIPCServerUrl.AIAgentSessionResolve]:
+    AIAgentSessionResolveFunc,
 
   // info 统一流式对话入口（根据 topicId 分流到 Agent Session 或 Edge AI）
   ...AIStreamRouter,

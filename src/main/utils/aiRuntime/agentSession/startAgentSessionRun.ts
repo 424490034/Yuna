@@ -66,7 +66,7 @@ export interface AgentSessionRunResult {
 // info 生成确定性的 sessionId
 // info 基于 agentId + workspacePath 生成，相同参数复用同一 session
 // info 替换非法字符为 -，确保 sessionId 符合内部命名规范
-function generateSessionId(agentId: string, workspacePath: string): string {
+export function generateSessionId(agentId: string, workspacePath: string): string {
   const raw = `${agentId}:${workspacePath}`;
   return raw.replace(/[^a-zA-Z0-9-]/g, '-');
 }

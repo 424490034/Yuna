@@ -641,48 +641,6 @@ export interface NotificationSettingsSaveRequest {
   notificationVolume?: number;
 }
 
-// info Agent Session 会话数据
-export interface AgentSessionData {
-  sessionId: string;
-  agentId: string;
-  topicId: string;
-  status: 'active' | 'idle' | 'closed';
-  turnCount: number;
-  createdAt: number;
-  updatedAt: number;
-}
-
-// info Agent Session 预加载响应
-export interface AgentSessionPrewarmResponse {
-  sessionId: string;
-  status: string;
-  prewarmed: boolean;
-}
-
-// info Agent Session 关闭会话响应
-export interface AgentSessionCloseResponse {
-  sessionId: string;
-  closed: boolean;
-}
-
-// info Agent Session 发送消息请求
-export interface AgentSessionSendMessageRequest {
-  sessionId: string;
-  message: string;
-  attachments?: Array<{
-    type: string;
-    url: string;
-    name: string;
-  }>;
-}
-
-// info Agent Session 发送消息响应
-export interface AgentSessionSendMessageResponse {
-  messageId: string;
-  sessionId: string;
-  status: string;
-}
-
 // info Prompt 数据
 export interface PromptData {
   id: string;
@@ -1442,59 +1400,8 @@ export class SyncApiClient {
     );
     return response.data!;
   }
-
-  // info Agent Session 预加载
-  async prewarmAgentSession(agentId: string, topicId: string): Promise<{ data: AgentSessionPrewarmResponse }> {
-    const response = await this.request<{ data: AgentSessionPrewarmResponse }>(
-      '/ai/agent-session/prewarm',
-      { agentId, topicId },
-      'agentSession:prewarm',
-    );
-    return response.data!;
-  }
-
-  // info Agent Session 关闭预热
-  async closeAgentSessionWarm(sessionId: string): Promise<{ data: { ok: boolean } }> {
-    const response = await this.request<{ data: { ok: boolean } }>(
-      '/ai/agent-session/close-warm',
-      { sessionId },
-      'agentSession:closeWarm',
-    );
-    return response.data!;
-  }
-
-  // info Agent Session 开始对话轮次
-  async beginAgentSessionTurn(sessionId: string): Promise<{ data: { turnId: string } }> {
-    const response = await this.request<{ data: { turnId: string } }>(
-      '/ai/agent-session/begin-turn',
-      { sessionId },
-      'agentSession:beginTurn',
-    );
-    return response.data!;
-  }
-
-  // info Agent Session 发送消息
-  async sendAgentSessionMessage(data: AgentSessionSendMessageRequest): Promise<{ data: AgentSessionSendMessageResponse }> {
-    const response = await this.request<{ data: AgentSessionSendMessageResponse }>(
-      '/ai/agent-session/enqueue-user-message',
-      data,
-      'agentSession:sendMessage',
-    );
-    return response.data!;
-  }
-
-  // info Agent Session 关闭会话
-  async closeAgentSession(sessionId: string): Promise<{ data: AgentSessionCloseResponse }> {
-    const response = await this.request<{ data: AgentSessionCloseResponse }>(
-      '/ai/agent-session/close-session',
-      { sessionId },
-      'agentSession:close',
-    );
-    return response.data!;
-  }
 }
 
-// info 同步 API 错误类
 export class SyncApiError extends Error {
   // info 错误码
   public readonly code: string;
