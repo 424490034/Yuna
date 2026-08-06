@@ -2229,22 +2229,22 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
       extensions={supportedExts}
       selectableKnowledgeBases={selectableKnowledgeBases}
     >
-      {displayAssistant && runtimeModel && (
-        <ComposerToolRuntimeHost
-          scope={scope}
-          model={
-            displayAssistant as unknown as {
+      <ComposerToolRuntimeHost
+        scope={scope}
+        model={
+          /* info 运行时模型（优先使用实际模型，未指定时用 assistant 信息兜底） */
+          (runtimeModel ??
+            displayAssistant) as unknown as {
               id: string;
               providerId: string;
               name: string;
             }
-          }
-          session={{
-            agentId: selectedAssistantId ?? undefined,
-            sessionId: scopeKey,
-          }}
-        />
-      )}
+        }
+        session={{
+          agentId: selectedAssistantId ?? undefined,
+          sessionId: scopeKey,
+        }}
+      />
       <ResourceEditDialogEventHost />
       <ComposerPinnedToolsProvider value={pinnedToolIds}>
         <ComposerSurface

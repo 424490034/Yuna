@@ -386,13 +386,13 @@ const SendButton = styled.button<{ disabled?: boolean }>`
   justify-content: center;
   border-radius: 50%;
   border: none;
-  background: ${({ disabled }) => (disabled ? 'rgba(0,0,0,0.04)' : '#1677ff')};
-  color: ${({ disabled }) => (disabled ? 'rgba(0,0,0,0.25)' : '#fff')};
+  background: ${({ disabled }) => (disabled ? 'var(--bg-tertiary, rgba(0,0,0,0.04))' : 'var(--primary, #1677ff)')};
+  color: ${({ disabled }) => (disabled ? 'var(--text-tertiary, rgba(0,0,0,0.25))' : '#fff')};
   cursor: ${({ disabled }) => (disabled ? 'not-allowed' : 'pointer')};
   transition: background-color 0.2s, color 0.2s;
 
   &:hover {
-    background: ${({ disabled }) => (disabled ? 'rgba(0,0,0,0.04)' : '#4096ff')};
+    background: ${({ disabled }) => (disabled ? 'var(--bg-tertiary, rgba(0,0,0,0.04))' : 'var(--primary-hover, #4096ff)')};
   }
 `;
 
@@ -1218,10 +1218,10 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
         flexShrink: 0,
         alignItems: 'center',
         justifyContent: 'space-between',
-        borderBottom: '0.5px solid rgba(0,0,0,0.06)',
+        borderBottom: '0.5px solid var(--border-color, rgba(0,0,0,0.06))',
         background: 'transparent',
         padding: '0 12px',
-        color: 'rgba(0,0,0,0.45)',
+        color: 'var(--text-secondary, rgba(0,0,0,0.45))',
         fontSize: 12,
       }}>
       <div style={{ display: 'flex', minWidth: 0, alignItems: 'center', gap: 6 }}>
@@ -1270,15 +1270,15 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
       style={{
         borderRadius: 20,
         border: isEditingBorderHighlighted
-          ? '2px solid #1677ff'
-          : '0.5px solid rgba(0,0,0,0.08)',
+          ? '2px solid var(--primary, #1677ff)'
+          : '0.5px solid var(--border-color, rgba(0,0,0,0.08))',
         boxShadow: isEditingBorderHighlighted
-          ? '0 0 0 2px rgba(22,119,255,0.2)'
-          : '0 1px 3px rgba(0,0,0,0.04)',
+          ? '0 0 0 2px var(--primary-shadow, rgba(22,119,255,0.2))'
+          : '0 1px 3px var(--shadow-color, rgba(0,0,0,0.04))',
         transition: 'all 200ms ease-in-out',
         paddingTop: isCompact || editingState ? 0 : 8,
         marginBottom: 12,
-        backgroundColor: '#fff',
+        backgroundColor: 'var(--card, #fff)',
         position: 'relative',
       }}>
       {/* info 非紧凑模式：拖拽调整手柄 + 展开/折叠按钮 */}
