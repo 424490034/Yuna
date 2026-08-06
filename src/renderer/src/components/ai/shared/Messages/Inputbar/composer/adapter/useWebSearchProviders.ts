@@ -24,7 +24,7 @@ export function useWebSearchProviders(): {
 } {
   const [res, run] = useRequest<WebSearchConfigResponse>({
     url: NodeIPCServerUrl.WebSearchGetConfig,
-    method: 'get',
+    method: 'post',
   });
   const [providers, setProviders] = useState<WebSearchProvider[]>([]);
 

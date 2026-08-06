@@ -19,7 +19,7 @@ interface QuickPhrasesResponse {
 export function usePrompts(): { phrases: QuickPhraseItem[]; isLoading: boolean } {
   const [res, run] = useRequest<QuickPhrasesResponse>({
     url: NodeIPCServerUrl.AIQuickPhraseList,
-    method: 'get',
+    method: 'post',
   });
   const [phrases, setPhrases] = useState<QuickPhraseItem[]>([]);
 
