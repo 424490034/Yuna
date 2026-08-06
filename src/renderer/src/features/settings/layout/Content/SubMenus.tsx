@@ -210,21 +210,30 @@ export const SubMenus = ({
         onToChildMenu={handleToChildMenu}
         childMenu={childMenu}
       >
-        <SwitchTransition
-          statusKey={childMenu?.menuKey.join(',') || 'init'}
-          model="left"
-          timeout={200}
-        >
-          <div className="tilesCont win11Scroll">
-            {menusList.map((e, i) => {
-              return <SettingMenuComp key={i} e={e} i={i} />;
-            })}
-          </div>
-        </SwitchTransition>
+        <ContentWrapper>
+          <SwitchTransition
+            statusKey={childMenu?.menuKey.join(',') || 'init'}
+            model="left"
+            timeout={200}
+          >
+            <div className="tilesCont win11Scroll">
+              {menusList.map((e, i) => {
+                return <SettingMenuComp key={i} e={e} i={i} />;
+              })}
+            </div>
+          </SwitchTransition>
+        </ContentWrapper>
       </SettingConfigProvider>
     </main>
   );
 };
+
+// info 内容区容器：撑满 main 剩余高度，为 SwitchTransition 提供确定高度参照
+const ContentWrapper = styled.div`
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+`;
 
 const MenuTitle = styled.h1`
   display: flex;

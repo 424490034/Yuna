@@ -8,6 +8,8 @@ import { Messages } from '../Messages';
 import ConversationComposerSlot from '../Messages/Inputbar/composer/ConversationComposerSlot';
 import type { ComposerContextValue } from '../Messages/Inputbar/composer/ComposerContext';
 import { ChatHomeComposer } from '../Messages/Inputbar/composer/variants/ChatComposer';
+import type { AssistantOption } from '../Messages/Inputbar/composer/variants/chat/ChatConversationControls';
+import { useSubagentList } from '../../../../apis/aiRuntime/subagent';
 import { ChatWriteProvider } from '../Messages/Inputbar/composer/ChatWriteContext';
 import type { ChatWriteEditOptions } from '../Messages/Inputbar/composer/ChatWriteContext';
 import { MessageEditingProvider } from '../Messages/Inputbar/composer/MessageEditingContext';
@@ -133,6 +135,8 @@ import { AiDisplayToggle } from '../AiDisplayToggle';
 export interface V2ChatContentProps {
   // info 旧 AiChatPanel 配置（提取所需字段）
   config: AiChatPanelConfig;
+  // info Feature 类型（edge/terminal/desktop/wallpaper/app），决定 @ 引用等会话请求的作用域
+  featureType?: 'edge' | 'terminal' | 'desktop' | 'wallpaper' | 'app';
   // info 消息列表（旧 ChatMessage 格式）
   messages: AiChatMessage[];
   // info 是否流式中
@@ -216,20 +220,20 @@ const MessageArea = styled.div`
   overflow-x: hidden;
   min-height: 0;
   display: flex;
+  flex-direction: column;
   position: relative;
 `;
 
-// info 消息区域头部控制栏 — 右侧悬浮 AiDisplayToggle
+// info 消息区域头部控制栏 — 绝对定位在右上角，悬浮于消息列表之上
 const MessageAreaHeader = styled.div`
-  position: sticky;
+  position: absolute;
   top: 0;
+  right: 0;
   z-index: 10;
   display: flex;
   justify-content: flex-end;
   padding: 8px 8px 0 0;
   pointer-events: none;
-  height: 0;
-  overflow: visible;
 
   & > * {
     pointer-events: auto;
@@ -278,6 +282,7 @@ const USE_V2_CHAT =
 export function V2ChatContent(props: V2ChatContentProps): JSX.Element {
   const {
     config,
+    featureType,
     messages: oldMessages,
     isStreaming,
     error,
@@ -315,6 +320,7 @@ export function V2ChatContent(props: V2ChatContentProps): JSX.Element {
           <V2ChatContentInner
             topic={topic}
             config={config}
+            featureType={featureType}
             oldMessages={oldMessages}
             isStreaming={isStreaming}
             error={error}
@@ -345,6 +351,7 @@ export function V2ChatContent(props: V2ChatContentProps): JSX.Element {
 interface V2ChatContentInnerProps {
   topic: string;
   config: AiChatPanelConfig;
+  featureType?: 'edge' | 'terminal' | 'desktop' | 'wallpaper' | 'app';
   oldMessages: AiChatMessage[];
   isStreaming: boolean;
   error: string | null;
@@ -392,6 +399,7 @@ interface V2ChatContentInnerProps {
 function V2ChatContentInner({
   topic,
   config,
+  featureType,
   oldMessages,
   isStreaming,
   error,
@@ -402,7 +410,7 @@ function V2ChatContentInner({
   knowledgeBaseIds: _knowledgeBaseIds,
   knowledgeBaseOptions: _knowledgeBaseOptions,
   onKnowledgeBaseIdsChange: _onKnowledgeBaseIdsChange,
-  showPermissionModeToggle: _showPermissionModeToggle,
+  showPermissionModeToggle,
   composerContext,
   activeExecutions,
   transport,
@@ -805,6 +813,18 @@ function V2ChatContentInner({
     [currentSessionKey, switchSession],
   );
 
+  // info 可切换助手列表（供 Composer 助手选择器使用）
+  const [subagentListResult] = useSubagentList();
+  const assistantOptions = useMemo<AssistantOption[]>(() => {
+    const agents = subagentListResult?.data?.agents;
+    if (!Array.isArray(agents)) return [];
+    return agents.map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+      avatar: agent.avatar,
+    }));
+  }, [subagentListResult]);
+
   // info V2 模式已在 V2ChatContent 外层判断，这里始终渲染 V2
 
   // info 思考/工具调用显隐控制状态（外部注入受控时使用外部值，否则内部管理）
@@ -922,6 +942,11 @@ function V2ChatContentInner({
                                 onCreateEmptyTopic={handleCreateEmptyTopic}
                                 onDraftAssistantChange={
                                   handleDraftAssistantChange
+                                }
+                                assistantOptions={assistantOptions}
+                                featureType={featureType}
+                                showPermissionModeToggle={
+                                  showPermissionModeToggle ?? true
                                 }
                               />
                             </MessageEditingProvider>

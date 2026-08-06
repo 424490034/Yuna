@@ -12,7 +12,12 @@ type ComposerToolbarPinnedToolsKey = 'chat.input.toolbar.pinned_tools' | 'agent.
 
 // info 默认固定工具 ID 列表
 const DEFAULT_PINNED_TOOLS: Record<ComposerToolbarPinnedToolsKey, string[]> = {
-  'chat.input.toolbar.pinned_tools': ['attachment', 'web-search', 'knowledge-base'],
+  'chat.input.toolbar.pinned_tools': [
+    'attachment',
+    'web-search',
+    'knowledge-base',
+    'composer:plan-mode-toggle',
+  ],
   'agent.input.toolbar.pinned_tools': ['attachment', 'permission-mode'],
 };
 

@@ -32,4 +32,6 @@ export enum StorageKey {
   AiShowThinking = 'AI_SHOW_THINKING',
   /** AI 面板工具调用显隐 */
   AiShowTools = 'AI_SHOW_TOOLS',
+  /** Chat Composer 上次选择的模型 ID */
+  ChatLastSelectedModel = 'CHAT_LAST_SELECTED_MODEL',
 }

@@ -294,6 +294,7 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
         {/* info 统一聊天组件 */}
         <V2ChatContent
           config={config}
+          featureType={featureType}
           messages={formattedMessages}
           isStreaming={isStreaming}
           error={chatError}

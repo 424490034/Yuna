@@ -12,7 +12,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Cable, Eraser, ListChecks } from 'lucide-react';
+import { Cable, Eraser, ListChecks, MessageSquare } from 'lucide-react';
 
 // info 现有 yuan-platform 模块
 import ComposerSurface, {
@@ -23,6 +23,7 @@ import {
   ComposerToolDerivedStateProvider,
   ComposerToolRuntimeHost,
   ComposerToolRuntimeProvider,
+  launcherToQuickPanelItem,
   useComposerTokenReconcile,
   useComposerToolDispatch,
   useComposerToolLauncherController,
@@ -39,6 +40,11 @@ import type {
   QuickPanelListItem,
   QuickPanelInputAdapter,
 } from '../quickPanel/types';
+import { buildKnowledgeItemsFromOptions } from '../quickPanel/knowledgeBaseSource';
+import {
+  createDefaultSuggestionSources,
+  type ComposerSuggestionSource,
+} from '../suggestionExtension';
 import type {
   ComposerDraftToken,
   ComposerSerializedDraft,
@@ -51,6 +57,7 @@ import type { FileUIPart } from '../../types';
 // info 共享组件
 import {
   ChatConversationControls,
+  type AssistantOption,
   type ChatConversationControlsProps,
 } from './chat/ChatConversationControls';
 import {
@@ -91,6 +98,7 @@ import {
   ComposerSpeedControl,
   resolveComposerReasoningEffort,
 } from './shared/ComposerSpeedControl';
+import { ComposerExecutionModeControl } from './shared/ComposerExecutionModeControl';
 import type { ComposerToolbarCustomTool } from './shared/ComposerToolbarShortcuts';
 import { ComposerToolbarShortcuts } from './shared/ComposerToolbarShortcuts';
 import { useComposerFileCapabilities } from './shared/useComposerFileCapabilities';
@@ -125,6 +133,8 @@ import { useTopicStreamStatus } from '../adapter';
 import { useTopicAwaitingApproval } from '../adapter';
 import { useTopicMutations } from '../adapter';
 import { useAssistant } from '../adapter';
+import { useUpdateAgent } from '../adapter';
+import { useAgent } from '../adapter';
 import { useCommandHandler } from '../adapter';
 import type { AdapterModel } from '../adapter';
 import {
@@ -253,6 +263,7 @@ interface AssistantContext {
   } | null;
   isLoading: boolean;
   model: Model | undefined;
+  models: Model[];
   isModelPending: boolean;
   isModelMissing: boolean;
   setModel: (
@@ -278,6 +289,7 @@ export type ChatComposerResolvedContext = Pick<
   | 'assistant'
   | 'isLoading'
   | 'model'
+  | 'models'
   | 'isModelPending'
   | 'isModelMissing'
   | 'setModel'
@@ -329,10 +341,16 @@ export interface ChatComposerProps {
   sendDisabled?: boolean;
   useMentionedModelSelector?: boolean;
   onDraftAssistantChange?: (assistantId: string | null) => void | Promise<void>;
+  // info 可切换助手列表（存在时助手选择器弹出可切换列表）
+  assistantOptions?: AssistantOption[];
   onNewTopic?: (payload?: AddNewTopicPayload) => void | Promise<void>;
   onCreateEmptyTopic?: (payload?: AddNewTopicPayload) => void | Promise<void>;
   // info 运行时模式：'default' 普通问答 / 'plan' Claude Code Plan 模式（受控，未传时内部管理）
   permissionMode?: 'default' | 'plan';
+  // info 是否显示运行时模式切换按钮（Plan 模式/问答模式），默认 true，Edge 等场景传 false 隐藏
+  showPermissionModeToggle?: boolean;
+  // info Feature 类型（edge/terminal/desktop/wallpaper/app），决定 @ 引用等会话请求的作用域
+  featureType?: 'edge' | 'terminal' | 'desktop' | 'wallpaper' | 'app';
   // info P1: Plan 模式专用 — 计划模型 ID
   planModelId?: string;
   // info P1: Plan 模式专用 — 小模型 ID
@@ -662,9 +680,12 @@ const ChatComposerRoot: React.FC<ChatComposerRootProps> = ({
   sendDisabled,
   useMentionedModelSelector,
   onDraftAssistantChange,
+  assistantOptions,
   onNewTopic,
   onCreateEmptyTopic,
   permissionMode: externalPermissionMode,
+  showPermissionModeToggle = true,
+  featureType,
   planModelId: externalPlanModelId,
   smallModelId: externalSmallModelId,
   onPlanModelChange,
@@ -730,9 +751,12 @@ const ChatComposerRoot: React.FC<ChatComposerRootProps> = ({
             sendDisabled={sendDisabled}
             useMentionedModelSelector={useMentionedModelSelector}
             onDraftAssistantChange={onDraftAssistantChange}
+            assistantOptions={assistantOptions}
             onNewTopic={onNewTopic}
             onCreateEmptyTopic={onCreateEmptyTopic}
             permissionMode={externalPermissionMode}
+            showPermissionModeToggle={showPermissionModeToggle}
+            featureType={featureType}
             planModelId={externalPlanModelId}
             smallModelId={externalSmallModelId}
             onPlanModelChange={onPlanModelChange}
@@ -775,9 +799,12 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
   sendDisabled = false,
   useMentionedModelSelector,
   onDraftAssistantChange,
+  assistantOptions,
   onNewTopic,
   onCreateEmptyTopic,
   permissionMode: externalPermissionMode,
+  showPermissionModeToggle,
+  featureType,
   planModelId: planModelIdProp,
   smallModelId: smallModelIdProp,
   onPlanModelChange: _onPlanModelChange,
@@ -834,6 +861,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     assistant,
     isLoading: isAssistantLoading,
     model,
+    models: assistantModels,
     isModelPending,
     isModelMissing,
     setModel,
@@ -1008,7 +1036,12 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
   const handleModelSelect = useCallback(
     (nextModel: Model | undefined) => {
       if (!nextModel) return;
-      if (!assistant) return;
+
+      // info 无助手时仅切换模型并持久化缓存（reasoning 相关为助手专属能力）
+      if (!assistant) {
+        setModel(nextModel as AdapterModel, undefined);
+        return;
+      }
 
       const enabledWebSearch = canModelUseAssistantWebSearch(nextModel);
       const nextReasoningEffort = resolveReasoningEffortForModel(
@@ -1509,9 +1542,36 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
 
   const { sources: entityReferenceSources, hasPendingReference } =
     useEntityReferenceMentionSource({
-      entityType: 'topic',
+      featureType,
       excludeId: topicId,
     });
+
+  // info 完整建议源：/ 命令、@ 实体引用、# 知识库、$ 项目工作区
+  // info @ 使用本会话专属的实体引用源（排除当前话题），其余采用默认源
+  const suggestionSources = useMemo<ComposerSuggestionSource[]>(() => {
+    const defaults = createDefaultSuggestionSources(
+      undefined,
+      undefined,
+      undefined,
+      featureType,
+    );
+    const atSource = entityReferenceSources[0];
+    if (atSource) {
+      defaults[1] = atSource;
+    }
+    return defaults;
+  }, [entityReferenceSources, featureType]);
+
+  // info 知识库加载完成后填充 # 面板缓存（buildKnowledgeItemsFromOptions 会写入缓存）
+  useEffect(() => {
+    if (!selectableKnowledgeBases?.length) return;
+    buildKnowledgeItemsFromOptions(
+      selectableKnowledgeBases.map((base) => ({
+        id: Number(base.id),
+        name: base.name,
+      })),
+    );
+  }, [selectableKnowledgeBases]);
 
   // info 暂停处理
   const onPause = useCallback(() => {
@@ -1611,6 +1671,31 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     return items;
   }, [addNewTopic, hasNewTopicAction, newTopicDisabled]);
 
+  // info Claude 执行模式（权限模式）选择：仅 Plan 模式开启（启用 Claude）后提供调整
+  // info 通过 agent 配置 permission_mode 持久化，与 permissionModeTool 保持一致
+  const { agent: executionModeAgent } = useAgent(
+    permissionMode === 'plan' ? (selectedAssistantId ?? null) : null,
+  );
+  const { updateAgent: updateExecutionMode } = useUpdateAgent();
+  const currentExecutionMode =
+    executionModeAgent?.configuration?.permission_mode ?? 'default';
+
+  // info 执行模式选项（与 permissionModeTool 卡片一致）
+  const executionModeOptions = useMemo(
+    () => [
+      { mode: 'default', label: '默认', description: '每个操作都需要确认权限' },
+      { mode: 'acceptEdits', label: '接受编辑', description: '自动接受文件编辑' },
+      { mode: 'plan', label: '计划模式', description: '先计划，后执行' },
+      {
+        mode: 'bypassPermissions',
+        label: '绕过权限',
+        description: '允许所有操作无需确认',
+        dangerous: true,
+      },
+    ],
+    [],
+  );
+
   // info 工具栏自定义工具
   const toolbarCustomTools = useMemo<ComposerToolbarCustomTool[]>(
     () => [
@@ -1641,30 +1726,47 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
             },
           ]
         : []),
-      // info P1: Plan 模式切换（默认问答 ↔ Claude Code Plan 模式）
-      {
-        id: 'composer:plan-mode-toggle',
-        label: permissionMode === 'plan' ? 'Plan 模式' : '问答模式',
-        icon: <ListChecks size={18} aria-hidden />,
-        customizePlacement: 'leading' as const,
-        requiresPanel: false,
-        availableWithoutModel: true,
-        onSelect: () =>
-          handlePermissionModeChange(
-            permissionMode === 'plan' ? 'default' : 'plan',
-          ),
-      },
+      // info P1: Plan 模式切换（默认问答 ↔ Claude Code Plan 模式），showPermissionModeToggle 为 false 时隐藏
+      // info 问答模式使用 MessageSquare 图标，Plan 模式使用 ListChecks 图标，便于区分
+      ...(showPermissionModeToggle
+        ? [
+            {
+              id: 'composer:plan-mode-toggle',
+              label: permissionMode === 'plan' ? 'Plan 模式' : '问答模式',
+              icon: permissionMode === 'plan' ? <ListChecks size={18} aria-hidden /> : <MessageSquare size={18} aria-hidden />,
+              customizePlacement: 'leading' as const,
+              requiresPanel: false,
+              availableWithoutModel: true,
+              onSelect: () => {
+                const nextMode = permissionMode === 'plan' ? 'default' : 'plan';
+                handlePermissionModeChange(nextMode);
+                // info 切换到 plan 模式时，自动设置 Claude SDK 执行模式为 plan
+                if (nextMode === 'plan' && selectedAssistantId) {
+                  void updateExecutionMode({
+                    agentId: selectedAssistantId,
+                    permission_mode: 'plan',
+                  });
+                }
+              },
+            },
+          ]
+        : []),
       ...CHAT_TOOLBAR_CUSTOM_TOOLS,
     ],
     [
       addNewTopic,
       chatWrite,
       clearContextDisabled,
+      currentExecutionMode,
+      executionModeOptions,
       handlePermissionModeChange,
       handleStartNewContext,
       hasNewTopicAction,
       newTopicDisabled,
       permissionMode,
+      selectedAssistantId,
+      showPermissionModeToggle,
+      updateExecutionMode,
     ],
   );
 
@@ -2182,8 +2284,10 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     assistantId: selectedAssistantId,
     assistantName,
     assistantEmoji: displayAssistant?.emoji,
+    assistantOptions: assistantOptions,
     model: runtimeModel,
     modelPending: runtimeModelPending,
+    modelOptions: assistantModels as unknown as Model[],
     providers,
     mentionedModels,
     mentionedModelSelectorValue,
@@ -2195,6 +2299,19 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     topBarPortalAvailable,
     topBarPortalIconOnly,
     renderPersistentToolShortcuts,
+    leadingControl:
+      permissionMode === 'plan' && selectedAssistantId ? (
+        <ComposerExecutionModeControl
+          currentMode={currentExecutionMode}
+          options={executionModeOptions}
+          onModeChange={(mode) => {
+            void updateExecutionMode({
+              agentId: selectedAssistantId,
+              permission_mode: mode,
+            });
+          }}
+        />
+      ) : undefined,
     onAssistantChange: handleAssistantChange,
     onModelSelect: handleModelSelect as unknown as (
       model: { id: string; name: string } | undefined,
@@ -2218,8 +2335,20 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
   ) : null;
 
   const handleQuickPanelOpen = useCallback(() => {
-    quickPanel.open({ list: [], symbol: '+' });
-  }, [quickPanel]);
+    // info 根面板：引导项 + 全部启动器（root-panel 来源）+ 附加项（自定义工具栏等）
+    const launcherItems = getLaunchers('root-panel').map((launcher) =>
+      launcherToQuickPanelItem(
+        launcher,
+        (target, options) => dispatchLauncher(target, options),
+        undefined,
+        'root-panel',
+      ),
+    );
+    quickPanel.open({
+      symbol: '+',
+      list: [...rootPanelLeadingItems, ...launcherItems, ...rootPanelAdditionalItems],
+    });
+  }, [dispatchLauncher, getLaunchers, quickPanel, rootPanelAdditionalItems, rootPanelLeadingItems]);
 
   if (isMultiSelectMode) return null;
 
@@ -2254,7 +2383,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
           draftTokens={draftTokens}
           managedTokenKinds={CHAT_MANAGED_TOKEN_KINDS}
           onTokensChange={handleTokensChange}
-          suggestionSources={entityReferenceSources}
+          suggestionSources={suggestionSources}
           resolveKnowledgeBaseMarker={resolveKnowledgeBaseMarker}
           placeholder={searching ? '翻译中...' : placeholderText}
           sendDisabled={

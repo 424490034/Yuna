@@ -53,16 +53,17 @@ const COMPOSER_EDITOR_ELEMENT_STYLE = [
   'max-height: var(--composer-editor-max-height) !important',
   'overflow-y: var(--composer-editor-overflow-y)',
   'height: var(--composer-editor-height)',
+  'padding: var(--composer-editor-padding)',
 ].join('; ');
 
-// info 获取编辑器最小高度
+// info 获取编辑器最小高度（约 3 行，保证点击区域足够大）
 export function getComposerEditorMinHeight(fontSize: number): number {
-  return Math.ceil(fontSize * 1.4 * 2 + 6);
+  return Math.ceil(fontSize * 1.4 * 3 + 6);
 }
 
-// info 获取紧凑编辑器最小高度
+// info 获取紧凑编辑器最小高度（约 2 行）
 export function getCompactComposerEditorMinHeight(fontSize: number): number {
-  return Math.ceil(fontSize * 1.4 + 6);
+  return Math.ceil(fontSize * 1.4 * 2 + 6);
 }
 
 // info 获取相对于视口的高度像素值
@@ -126,7 +127,7 @@ function getComposerEditorContentStyle(
   return {
     height: compact ? minHeight : hasCustomHeight ? '100%' : undefined,
     minHeight,
-    '--composer-editor-padding': compact ? '3px 0' : '6px 44px 0 15px',
+    '--composer-editor-padding': compact ? '4px 10px' : '6px 12px 2px 12px',
     '--composer-editor-min-height': `${minHeight}px`,
     '--composer-editor-font-size': `${fontSize}px`,
     '--composer-editor-line-height': '1.4',

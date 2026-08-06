@@ -41,6 +41,14 @@ import {
   updateSelectedPromptVariableToken,
 } from './promptVariables';
 import type { QuickPanelInputAdapter } from './quickPanel/types';
+import { useOptionalQuickPanel } from './quickPanel/useQuickPanel';
+import { QuickPanelView } from './quickPanel/QuickPanelView';
+import type { QuickPanelListItem } from './quickPanel/types';
+import type { ComposerSuggestionSource } from './suggestionExtension';
+import type { SuggestionActiveChangeOptions } from './suggestionExtension';
+import type { SuggestionKeyDownProps } from '@tiptap/suggestion';
+import type { QuickPanelItem } from './quickPanel/suggestionItem';
+import type { ComposerToolLauncher } from './toolLauncher';
 
 // info 简化的 className 合并工具
 function cn(...classes: (string | false | null | undefined)[]): string {
@@ -86,6 +94,14 @@ export interface ComposerSurfaceEditingState {
   onCancel: () => void;
   // info 定位消息回调
   onLocate?: () => void;
+}
+
+// info 统一面板控制接口（renderLeftControls 第二参数）
+export interface ComposerSurfaceUnifiedPanelControl {
+  // info 面板是否可用
+  available: boolean;
+  // info 打开指定启动器面板（launcherId 感知）
+  open: (options?: { launcherId?: string; searchText?: string }) => void;
 }
 
 // info Composer 编辑器表面组件 Props
@@ -161,12 +177,12 @@ export interface ComposerSurfaceProps {
   // info 渲染左侧控件（ChatComposer 传入）
   renderLeftControls?: (
     inputAdapter?: QuickPanelInputAdapter,
-    unifiedPanelControl?: { available: boolean; open: () => void },
+    unifiedPanelControl?: ComposerSurfaceUnifiedPanelControl,
   ) => React.ReactNode;
   // info 渲染底部控件（ChatComposer 传入）
   renderBelowControls?: (inputAdapter?: QuickPanelInputAdapter) => React.ReactNode;
-  // info 建议来源（ChatComposer 传入）
-  suggestionSources?: unknown[];
+  // info 建议来源（ChatComposer 传入：/ @ # $ 触发面板）
+  suggestionSources?: readonly ComposerSuggestionSource[];
   // info 知识库标记解析器（ChatComposer 传入）
   resolveKnowledgeBaseMarker?: (id: string) => unknown;
   // info 获取工具启动器（ChatComposer 传入）
@@ -217,6 +233,22 @@ function isComposerSendKeyPressed(
 // info 获取 Token ID 集合
 function getTokenIds(tokens: readonly ComposerDraftToken[]): Set<string> {
   return new Set(tokens.map((token) => token.id));
+}
+
+// info 将 suggestion 数据项转换为面板列表项
+// info action 委托给 suggestion command（command 内部完成触发范围删除与 token 插入）
+function toQuickPanelListItem(
+  item: QuickPanelItem,
+  command: (item: QuickPanelItem) => void,
+): QuickPanelListItem {
+  return {
+    id: item.id,
+    label: item.label,
+    description: item.description,
+    icon: item.icon,
+    disabled: item.disabled,
+    action: () => command(item),
+  };
 }
 
 // info 获取追踪用 Token 签名
@@ -432,13 +464,13 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
   sendAccessory,
   renderLeftControls,
   renderBelowControls,
-  suggestionSources: _suggestionSources,
+  suggestionSources,
   resolveKnowledgeBaseMarker: _resolveKnowledgeBaseMarker,
-  getToolLaunchers: _getToolLaunchers,
+  getToolLaunchers,
   toolLaunchersVersion: _toolLaunchersVersion,
   rootPanelLeadingItems: _rootPanelLeadingItems,
   rootPanelAdditionalItems: _rootPanelAdditionalItems,
-  onToolLauncherSelect: _onToolLauncherSelect,
+  onToolLauncherSelect,
   onQuickPanelOpen,
   onFilePaste,
   onFileDrop,
@@ -791,14 +823,58 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
     toggleEditorExpanded,
   ]);
 
+  // info 可选 QuickPanel 上下文（无 Provider 时为空，如 AgentChatContent 场景）
+  const optionalQuickPanel = useOptionalQuickPanel();
+
+  // info 将 suggestion 源桥接到 QuickPanel
+  // info 触发时打开 QuickPanel，退出时关闭，键盘事件交给面板处理
+  // info 用 ref 追踪当前已打开面板的符号，避免 React state 同步窗口内重复 open（导致 generation 失配）
+  const suggestionPanelSymbolRef = useRef<string | null>(null);
+
+  const bridgedSuggestionSources = useMemo(() => {
+    if (!suggestionSources?.length) return [];
+    return suggestionSources.map((source) => ({
+      ...source,
+      onActiveChange: (options: SuggestionActiveChangeOptions) => {
+        const panel = optionalQuickPanel;
+        if (!panel) return;
+        const list = options.items.map((item) =>
+          toQuickPanelListItem(item, options.command),
+        );
+        if (
+          panel.isVisible &&
+          suggestionPanelSymbolRef.current === source.char
+        ) {
+          panel.updateList(list);
+        } else {
+          suggestionPanelSymbolRef.current = source.char;
+          panel.open({
+            symbol: source.char,
+            title: undefined,
+            list,
+            manageListExternally: true,
+            triggerInfo: { type: 'input' },
+            defaultIndex: 0,
+          });
+        }
+      },
+      onExit: (_options: SuggestionActiveChangeOptions) => {
+        suggestionPanelSymbolRef.current = null;
+        optionalQuickPanel?.close();
+      },
+      onKeyDown: (props: SuggestionKeyDownProps) =>
+        optionalQuickPanel?.dispatchKeyDown(props.event) ?? false,
+    }));
+  }, [optionalQuickPanel, suggestionSources]);
+
   // info 编辑器扩展
   const editorExtensions = useMemo(
     () =>
       createComposerEditorPreset({
         placeholder,
-        suggestionSources: [],
+        suggestionSources: bridgedSuggestionSources,
       }),
-    [placeholder],
+    [bridgedSuggestionSources, placeholder],
   );
 
   // info 编辑器 Props
@@ -815,6 +891,13 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
         style: editorElementStyle,
       },
       handleKeyDown: (view: EditorView, event: KeyboardEvent) => {
+        // info QuickPanel 面板可见时优先交给面板消费键盘事件（Enter/Tab/方向键等选择逻辑）
+        // info 必须置于发送逻辑之前：ProseMirror view 级 handleKeyDown 优先于 suggestion 插件执行
+        if (optionalQuickPanel?.isVisible) {
+          const handledByPanel = optionalQuickPanel.dispatchKeyDown(event);
+          if (handledByPanel) return true;
+        }
+
         const isEnterPressed =
           (event.key === 'Enter' || event.key === 'NumpadEnter') && !event.isComposing;
 
@@ -999,6 +1082,7 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
       handleLongTextPaste,
       handleClipboardImagePaste,
       handleUnsupportedFile,
+      optionalQuickPanel,
     ],
   );
 
@@ -1160,8 +1244,30 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
     };
   }, [editor]);
 
-  // info 统一面板控制
-  const unifiedPanelControl = useMemo(() => ({ available: quickPanelEnabled, open: () => onQuickPanelOpen?.() }), [quickPanelEnabled, onQuickPanelOpen]);
+  // info 统一面板控制（launcherId 感知）
+  // info 传入 launcherId 时查找并派发对应启动器，否则回退到根面板
+  const unifiedPanelControl = useMemo<ComposerSurfaceUnifiedPanelControl>(
+    () => ({
+      available: quickPanelEnabled,
+      open: (options) => {
+        const launcherId = options?.launcherId;
+        if (launcherId) {
+          const launchers = (getToolLaunchers?.() ?? []) as ComposerToolLauncher[];
+          const launcher = launchers.find((entry) => entry.id === launcherId);
+          if (launcher) {
+            onToolLauncherSelect?.(launcher, {
+              source: 'popover',
+              inputAdapter,
+              searchText: options?.searchText,
+            });
+            return;
+          }
+        }
+        onQuickPanelOpen?.();
+      },
+    }),
+    [getToolLaunchers, inputAdapter, onQuickPanelOpen, onToolLauncherSelect, quickPanelEnabled],
+  );
 
   // info 渲染自定义控件
   const leftControls = renderLeftControls?.(inputAdapter, unifiedPanelControl);
@@ -1281,6 +1387,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
         backgroundColor: 'var(--card, #fff)',
         position: 'relative',
       }}>
+      {/* info QuickPanel 建议面板（/ @ # $ 触发，悬浮于输入栏上方） */}
+      {optionalQuickPanel ? <QuickPanelView inputAdapter={inputAdapter} /> : null}
       {/* info 非紧凑模式：拖拽调整手柄 + 展开/折叠按钮 */}
       {!isCompact ? (
         <>

@@ -218,6 +218,8 @@ export const SettingMainWrapper = styled.div`
       overflow: hidden;
       display: flex;
       flex-direction: column;
+      flex: 1;
+      min-height: 0;
 
       .sysTop {
         width: min(100%, 1000px);
@@ -434,6 +436,7 @@ export const SettingMainWrapper = styled.div`
 
       .tilesCont {
         padding: 0 24px 44px;
+        height: 100%;
         overflow-y: overlay;
         overflow-x: hidden;
         display: flex;

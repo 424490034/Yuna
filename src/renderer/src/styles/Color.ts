@@ -54,6 +54,12 @@ export const WhiteColor = {
   // info 玻璃拟态卡片背景与边框
   GlassBackground: 'rgba(255, 255, 255, 0.55)',
   GlassBorder: 'rgba(255, 255, 255, 0.35)',
+  // info 玻璃拟态卡片 hover 背景
+  GlassHoverBackground: 'rgba(255, 255, 255, 0.75)',
+  // info 成功状态标签背景
+  SuccessBg: 'rgba(33, 201, 144, 0.12)',
+  // info 静默状态标签背景
+  MutedBg: 'rgba(156, 163, 175, 0.12)',
   // info 浮动卡片阴影
   CardShadow: 'rgba(0, 0, 0, 0.06)',
   CardHoverShadow: 'rgba(0, 0, 0, 0.1)',
@@ -153,6 +159,25 @@ export const WhiteColor = {
   TotpErrorBackground: 'rgba(255, 107, 107, 0.12)',
   TotpSuccess: '#4cd9a8',
   TotpAccent: '#8b5cf6',
+
+  // info 涉密档案柜 · 牛皮纸地面色（浅色：暖米白纸基）
+  DossierGround: '#F5EFE2',
+  // info 涉密档案柜 · 档案纸卡背景色（浅色：纸面白）
+  DossierBackground: '#FBF7EC',
+  // info 涉密档案柜 · 档案纸边色（浅色：纸边米褐）
+  DossierBorder: '#D9CFB8',
+  // info 涉密档案柜 · 档案纸 hover 背景（浅色：纸面压痕）
+  DossierHoverBackground: '#EFE7D2',
+  // info 涉密档案柜 · 档案墨色（浅色：墨黑）
+  DossierInk: '#2A2620',
+  // info 涉密档案柜 · 机密红印章色（固定语义色，不随主题切换）
+  StampRed: '#C0392B',
+  // info 涉密档案柜 · 机密红印章底色（浅色：红印泥淡底）
+  StampRedBg: 'rgba(192, 57, 43, 0.08)',
+  // info 涉密档案柜 · 已批准绿印章底色（浅色）
+  StampApprovedBg: 'rgba(33, 201, 144, 0.10)',
+  // info 涉密档案柜 · 待签发橙印章底色（浅色）
+  StampPendingBg: 'rgba(249, 192, 71, 0.12)',
 };
 
 export const DarkColor: Record<keyof typeof WhiteColor, string> = {
@@ -212,6 +237,12 @@ export const DarkColor: Record<keyof typeof WhiteColor, string> = {
   // info 玻璃拟态卡片背景与边框
   GlassBackground: 'rgba(30, 30, 30, 0.55)',
   GlassBorder: 'rgba(255, 255, 255, 0.15)',
+  // info 玻璃拟态卡片 hover 背景
+  GlassHoverBackground: 'rgba(45, 45, 45, 0.7)',
+  // info 成功状态标签背景
+  SuccessBg: 'rgba(33, 201, 144, 0.12)',
+  // info 静默状态标签背景
+  MutedBg: 'rgba(156, 163, 175, 0.12)',
   // info 浮动卡片阴影
   CardShadow: 'rgba(0, 0, 0, 0.06)',
   CardHoverShadow: 'rgba(0, 0, 0, 0.1)',
@@ -309,6 +340,25 @@ export const DarkColor: Record<keyof typeof WhiteColor, string> = {
   TotpErrorBackground: 'rgba(255, 107, 107, 0.12)',
   TotpSuccess: '#4cd9a8',
   TotpAccent: '#8b5cf6',
+
+  // info 涉密档案柜 · 牛皮纸地面色（深色：深纤维纸基）
+  DossierGround: '#211F1A',
+  // info 涉密档案柜 · 档案纸卡背景色（深色：暗纸面）
+  DossierBackground: '#2A2722',
+  // info 涉密档案柜 · 档案纸边色（深色：纸边透光）
+  DossierBorder: 'rgba(217, 207, 184, 0.22)',
+  // info 涉密档案柜 · 档案纸 hover 背景（深色：纸面压痕）
+  DossierHoverBackground: '#38352E',
+  // info 涉密档案柜 · 档案墨色（深色：纸面墨色）
+  DossierInk: '#E8E1D0',
+  // info 涉密档案柜 · 机密红印章色（固定语义色，不随主题切换）
+  StampRed: '#C0392B',
+  // info 涉密档案柜 · 机密红印章底色（深色：红印泥淡底）
+  StampRedBg: 'rgba(192, 57, 43, 0.14)',
+  // info 涉密档案柜 · 已批准绿印章底色（深色）
+  StampApprovedBg: 'rgba(33, 201, 144, 0.16)',
+  // info 涉密档案柜 · 待签发橙印章底色（深色）
+  StampPendingBg: 'rgba(249, 192, 71, 0.18)',
 };
 
 /* 主题感知颜色映射，使用 TokenSync 同步的 CSS 变量实现深色/浅色自动切换 */
@@ -369,6 +419,12 @@ export const ThemeColor: Record<keyof typeof WhiteColor, string> = {
   // info 玻璃拟态卡片背景与边框
   GlassBackground: 'hsl(var(--card) / 0.55)',
   GlassBorder: 'hsl(var(--border) / 0.5)',
+  // info 玻璃拟态卡片 hover 背景
+  GlassHoverBackground: 'hsl(var(--card) / 0.8)',
+  // info 成功状态标签背景
+  SuccessBg: 'hsl(var(--success) / 0.12)',
+  // info 静默状态标签背景
+  MutedBg: 'hsl(var(--muted-foreground) / 0.12)',
   // info 浮动卡片阴影
   CardShadow: 'rgba(0, 0, 0, 0.06)',
   CardHoverShadow: 'rgba(0, 0, 0, 0.1)',
@@ -480,6 +536,25 @@ export const ThemeColor: Record<keyof typeof WhiteColor, string> = {
   TotpErrorBackground: 'rgba(255, 107, 107, 0.12)',
   TotpSuccess: '#4cd9a8',
   TotpAccent: '#8b5cf6',
+
+  // info 涉密档案柜 · 牛皮纸地面色（主题感知 CSS 变量，由 getAllColorRegister 注册）
+  DossierGround: 'var(--dossier-ground)',
+  // info 涉密档案柜 · 档案纸卡背景色（主题感知 CSS 变量）
+  DossierBackground: 'var(--dossier-background)',
+  // info 涉密档案柜 · 档案纸边色（主题感知 CSS 变量）
+  DossierBorder: 'var(--dossier-border)',
+  // info 涉密档案柜 · 档案纸 hover 背景（主题感知 CSS 变量）
+  DossierHoverBackground: 'var(--dossier-hover-background)',
+  // info 涉密档案柜 · 档案墨色（主题感知 CSS 变量）
+  DossierInk: 'var(--dossier-ink)',
+  // info 涉密档案柜 · 机密红印章色（固定语义色，不随主题切换）
+  StampRed: '#C0392B',
+  // info 涉密档案柜 · 机密红印章底色（主题感知 CSS 变量）
+  StampRedBg: 'var(--stamp-red-bg)',
+  // info 涉密档案柜 · 已批准绿印章底色（主题感知 CSS 变量）
+  StampApprovedBg: 'var(--stamp-approved-bg)',
+  // info 涉密档案柜 · 待签发橙印章底色（主题感知 CSS 变量）
+  StampPendingBg: 'var(--stamp-pending-bg)',
 };
 
 export function colorFormat(): Record<keyof typeof WhiteColor, string> {

@@ -6,6 +6,7 @@ import type React from 'react';
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   MenuOutlined,
+  SettingOutlined,
   UndoOutlined,
 } from '@ant-design/icons';
 
@@ -339,12 +340,12 @@ export const ComposerToolbarShortcuts: React.FC<ComposerToolbarShortcutsProps> =
             return (
               <div
                 key={row.id}
-                className="flex h-8 items-center gap-1.5 rounded-md px-1.5 hover:bg-gray-100"
+                className="flex h-8 items-center gap-1.5 rounded-md px-1.5 hover:bg-[var(--ant-color-bg-text-hover)]"
               >
-                <span className="flex size-5 shrink-0 cursor-grab items-center justify-center text-gray-400">
+                <span className="flex size-5 shrink-0 cursor-grab items-center justify-center text-[var(--ant-color-text-quaternary)]">
                   <MenuOutlined className="text-xs" />
                 </span>
-                <span className="flex size-5 shrink-0 items-center justify-center text-gray-500">
+                <span className="flex size-5 shrink-0 items-center justify-center text-[var(--ant-color-text-secondary)]">
                   {candidate.icon}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-sm">{candidate.label}</span>
@@ -358,11 +359,11 @@ export const ComposerToolbarShortcuts: React.FC<ComposerToolbarShortcutsProps> =
             );
           })}
         </div>
-        <div className="mx-1.5 mt-1 border-t pt-1">
+        <div className="mx-1.5 mt-1 border-t border-[var(--ant-color-border-secondary)] pt-1">
           <Button
             type="text"
             size="small"
-            className="h-7 w-full justify-start px-1.5 text-gray-500 text-sm hover:text-gray-900"
+            className="h-7 w-full justify-start px-1.5 text-sm text-[var(--ant-color-text-secondary)] hover:text-[var(--ant-color-text)]"
             disabled={isDefault}
             onClick={resetPinnedIds}
             icon={<UndoOutlined className="text-xs" />}
@@ -384,42 +385,50 @@ export const ComposerToolbarShortcuts: React.FC<ComposerToolbarShortcutsProps> =
   );
 
   return (
-    <Popover
-      open={customizeOpen}
-      onOpenChange={onCustomizeOpenChange}
-      placement="topLeft"
-      content={customizeContent}
-      trigger="click"
-    >
-      <div className="flex min-h-8 shrink-0 items-center gap-1.5">
-        {visiblePinnedRows.map(({ candidate }) => {
-          const shortcut = candidate!;
-          const blockedByMissingModel = isModelUnavailable && !shortcut.availableWithoutModel;
-          const tooltip =
-            shortcut.disabled && shortcut.disabledReason
-              ? shortcut.disabledReason
-              : (shortcut.tooltip ?? shortcut.label);
-          return (
-            <Tooltip
-              key={shortcut.id}
-              title={blockedByMissingModel ? undefined : tooltip}
-              placement="top"
-            >
-              <Button
-                type="text"
-                size="small"
-                className={
-                  shortcut.active ? 'bg-gray-200' : ''
-                }
-                aria-label={typeof shortcut.label === 'string' ? shortcut.label : undefined}
-                disabled={!blockedByMissingModel && shortcut.disabled}
-                onClick={blockedByMissingModel ? showModelRequiredToast : shortcut.select}
-                icon={shortcut.icon as React.ReactNode}
-              />
-            </Tooltip>
-          );
-        })}
-      </div>
-    </Popover>
+    <div className="flex min-h-8 shrink-0 items-center gap-1.5">
+      {visiblePinnedRows.map(({ candidate }) => {
+        const shortcut = candidate!;
+        const blockedByMissingModel = isModelUnavailable && !shortcut.availableWithoutModel;
+        const tooltip =
+          shortcut.disabled && shortcut.disabledReason
+            ? shortcut.disabledReason
+            : (shortcut.tooltip ?? shortcut.label);
+        return (
+          <Tooltip
+            key={shortcut.id}
+            title={blockedByMissingModel ? undefined : tooltip}
+            placement="top"
+          >
+            <Button
+              type="text"
+              size="small"
+              className={
+                shortcut.active ? 'bg-[var(--ant-color-fill-secondary)]' : ''
+              }
+              aria-label={typeof shortcut.label === 'string' ? shortcut.label : undefined}
+              disabled={!blockedByMissingModel && shortcut.disabled}
+              onClick={blockedByMissingModel ? showModelRequiredToast : shortcut.select}
+              icon={shortcut.icon as React.ReactNode}
+            />
+          </Tooltip>
+        );
+      })}
+      <Popover
+        open={customizeOpen}
+        onOpenChange={onCustomizeOpenChange}
+        placement="topLeft"
+        content={customizeContent}
+        trigger="click"
+      >
+        <Tooltip title={customizeLabel} placement="top">
+          <Button
+            type="text"
+            size="small"
+            aria-label={customizeLabel}
+            icon={<SettingOutlined />}
+          />
+        </Tooltip>
+      </Popover>
+    </div>
   );
 };

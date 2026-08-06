@@ -1,7 +1,8 @@
 // info MCP 状态工具定义
 // info 显示 MCP 服务器运行状态，支持绑定切换和配置入口
 
-import { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
+import { Cable } from 'lucide-react';
 import { defineTool, type ToolRenderContext } from '../../toolRuntime/types';
 import type { ComposerToolLauncher } from '../../toolLauncher';
 import type { QuickPanelListItem } from '../../quickPanel/types';
@@ -116,13 +117,13 @@ const createMcpStatusLauncher = (
   return {
     id: MCP_STATUS_LAUNCHER_ID,
     kind: 'panel',
-    sources: ['root-panel'],
+    sources: ['root-panel', 'popover'] as const,
     order: 50,
     label: 'MCP',
     description: isDisabled && modeLabel
       ? modeLabel
       : '查看已配置的 MCP 服务器状态',
-    icon: null,
+    icon: React.createElement(Cable, { size: 18 }),
     action: ({ quickPanel, parentPanel, queryAnchor, triggerInfo }) => {
       quickPanel.open({
         title: mode ? `MCP / ${modeLabel}` : 'MCP',

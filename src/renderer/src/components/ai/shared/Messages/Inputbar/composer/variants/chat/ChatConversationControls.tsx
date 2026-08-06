@@ -2,8 +2,8 @@
 // info 聊天场景的上下文控件（助手选择器、模型选择器、知识库、网络搜索等）
 // info 参考 ChatConversationControls.tsx 设计
 
-import React, { useCallback, useState } from 'react';
-import { Button, Select, Tooltip } from 'antd';
+import React, { useCallback, useMemo, useState } from 'react';
+import { Button, Popover, Select, Tooltip } from 'antd';
 import { Bot, ChevronDown } from 'lucide-react';
 
 import {
@@ -33,6 +33,16 @@ interface Provider {
   id: string;
   // info 提供者名称
   name: string;
+}
+
+// info 助手选项接口
+export interface AssistantOption {
+  // info 助手 ID
+  id: string;
+  // info 助手名称
+  name: string;
+  // info 助手头像（emoji）
+  avatar?: string;
 }
 
 // info 获取字符串中的前导 emoji
@@ -167,8 +177,12 @@ export interface ChatConversationControlsProps {
   mentionedModelMultiSelectMode: boolean;
   // info 选择模型提示文本
   selectModelLabel: string;
+  // info 可切换模型列表（模型选择器选项来源）
+  modelOptions?: Model[];
   // info 是否使用提及模型选择器
   useMentionedModelSelector?: boolean;
+  // info 可切换助手列表（存在时助手按钮弹出选择器）
+  assistantOptions?: AssistantOption[];
   // info 是否自动选择创建的助手
   shouldAutoSelectCreatedAssistant: boolean;
   // info 控件显示侧
@@ -194,6 +208,7 @@ export interface ChatConversationControlsProps {
 export const ChatConversationControls: React.FC<ChatConversationControlsProps> = ({
   assistantName,
   assistantEmoji,
+  assistantOptions,
   model,
   modelPending,
   mentionedModels,
@@ -201,13 +216,17 @@ export const ChatConversationControls: React.FC<ChatConversationControlsProps> =
   lockedMentionedModels,
   mentionedModelMultiSelectMode,
   selectModelLabel,
+  modelOptions,
   useMentionedModelSelector,
   side,
   iconOnly = false,
+  onAssistantChange,
   onMentionedModelsSelect,
 }) => {
   // info 助手图标
   const assistantIcon = assistantEmoji || getLeadingEmoji(assistantName);
+  // info 助手选择器打开状态
+  const [assistantSelectorOpen, setAssistantSelectorOpen] = useState(false);
   // info 触发器样式
   const triggerClassName = side === 'bottom' ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS : COMPOSER_SELECTOR_BUTTON_CLASS;
   // info 紧凑触发器样式
@@ -244,24 +263,78 @@ export const ChatConversationControls: React.FC<ChatConversationControlsProps> =
     [onMentionedModelsSelect],
   );
 
+  // info 处理助手选择
+  const handleAssistantSelect = useCallback(
+    (nextAssistantId: string) => {
+      setAssistantSelectorOpen(false);
+      void onAssistantChange(nextAssistantId);
+    },
+    [onAssistantChange],
+  );
+
+  // info 助手选择器内容（可切换助手列表）
+  const assistantSelectorContent = useMemo(() => {
+    const options = assistantOptions ?? [];
+    if (options.length === 0) {
+      return (
+        <div className="px-3 py-2 text-sm text-[var(--ant-color-text-quaternary)]">
+          暂无可用助手
+        </div>
+      );
+    }
+    return (
+      <div className="max-h-72 w-52 overflow-y-auto p-1">
+        {options.map((option) => {
+          const isCurrent = option.id === assistantName || option.name === assistantName;
+          const icon = option.avatar || getLeadingEmoji(option.name);
+          return (
+            <button
+              key={option.id}
+              type="button"
+              className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm ${
+                isCurrent ? 'bg-[var(--ant-color-fill-secondary)] font-medium' : ''
+              } hover:bg-[var(--ant-color-bg-text-hover)]`}
+              onClick={() => handleAssistantSelect(option.id)}>
+              <span className="flex size-5 shrink-0 items-center justify-center text-sm">
+                {icon}
+              </span>
+              <span className="min-w-0 flex-1 truncate">{option.name}</span>
+              {isCurrent ? (
+                <span className="shrink-0 text-xs text-[var(--ant-color-primary)]">✓</span>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }, [assistantName, assistantOptions, handleAssistantSelect]);
+
   return (
     <>
-      <Tooltip title={assistantName}>
-        <Button
-          type="text"
-          size="small"
-          className={compactTriggerClassName}
-          icon={
-            assistantIcon ? (
-              <EmojiIcon emoji={assistantIcon} size={20} />
-            ) : iconOnly ? (
-              <Bot size={16} aria-hidden />
-            ) : undefined
-          }>
-          <span className={cn('max-w-40', labelClassName)}>{assistantName}</span>
-          <ChevronDown size={14} aria-hidden className={cn(iconOnly && 'hidden')} />
-        </Button>
-      </Tooltip>
+      <Popover
+        open={assistantSelectorOpen}
+        onOpenChange={setAssistantSelectorOpen}
+        placement="bottomLeft"
+        content={assistantSelectorContent}
+        trigger="click"
+        arrow={false}>
+        <Tooltip title={assistantName}>
+          <Button
+            type="text"
+            size="small"
+            className={compactTriggerClassName}
+            icon={
+              assistantIcon ? (
+                <EmojiIcon emoji={assistantIcon} size={20} />
+              ) : iconOnly ? (
+                <Bot size={16} aria-hidden />
+              ) : undefined
+            }>
+            <span className={cn('max-w-40', labelClassName)}>{assistantName}</span>
+            <ChevronDown size={14} aria-hidden className={cn(iconOnly && 'hidden')} />
+          </Button>
+        </Tooltip>
+      </Popover>
       {useMentionedModelSelector && isMentionedModelSelectorLocked ? (
         <SelectedModelsTrigger
           className={mentionedModelTriggerClassName}
@@ -294,7 +367,7 @@ export const ChatConversationControls: React.FC<ChatConversationControlsProps> =
                 handleMentionedModelSelect(models);
               }
             }}
-            options={mentionedModelSelectorValue.map((m) => ({
+            options={(modelOptions ?? mentionedModelSelectorValue).map((m) => ({
               value: m.id,
               label: m.name,
             }))}

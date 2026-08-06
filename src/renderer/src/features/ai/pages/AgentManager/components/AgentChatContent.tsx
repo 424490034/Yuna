@@ -23,6 +23,7 @@ import {
 import AgentComposer, {
   type AgentComposerSendOptions,
 } from '../../../../../components/ai/shared/Messages/Inputbar/composer/variants/AgentComposer';
+import { QuickPanelProvider } from '../../../../../components/ai/shared/Messages/Inputbar/composer/quickPanel/QuickPanelProvider';
 
 // info 消息数据类型
 interface ChatMessage {
@@ -341,15 +342,17 @@ export const AgentChatContent: React.FC<AgentChatContentProps> = ({
       )}
 
       {/* 输入栏（AgentComposer 替换废弃 Inputbar） */}
-      <AgentComposer
-        agentId={agentId}
-        sessionId={sessionId ?? `agent-${agentId}`}
-        sendMessage={handleSend}
-        stop={handleStop}
-        isStreaming={isGenerating}
-        canChangeAgent={false}
-        compactWhenSingleLine
-      />
+      <QuickPanelProvider>
+        <AgentComposer
+          agentId={agentId}
+          sessionId={sessionId ?? `agent-${agentId}`}
+          sendMessage={handleSend}
+          stop={handleStop}
+          isStreaming={isGenerating}
+          canChangeAgent={false}
+          compactWhenSingleLine
+        />
+      </QuickPanelProvider>
     </CenterWrapper>
   );
 

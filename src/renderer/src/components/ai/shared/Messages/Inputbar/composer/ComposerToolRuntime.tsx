@@ -10,6 +10,7 @@ import React, {
   useRef,
 } from 'react';
 import { PlusOutlined } from '@ant-design/icons';
+import { Tooltip } from 'antd';
 import styled from 'styled-components';
 
 import {
@@ -41,7 +42,9 @@ import type {
 } from './toolLauncher';
 import type { ComposerSerializedToken } from './types';
 import { useQuickPanel } from './quickPanel/useQuickPanel';
+import { useOptionalQuickPanel } from './quickPanel/useQuickPanel';
 import type { QuickPanelInputAdapter } from './quickPanel/types';
+import type { QuickPanelListItem } from './quickPanel/types';
 
 // info 统一面板控制接口（简化版）
 interface ComposerUnifiedPanelControl {
@@ -398,6 +401,31 @@ const getSortedLaunchers = (
   );
 };
 
+// info 将启动器转换为根面板列表项
+// info 供 " + " 根面板与统一面板控制复用：点击项时派发启动器动作
+export function launcherToQuickPanelItem(
+  launcher: ComposerToolLauncher,
+  dispatch: (
+    launcher: ComposerToolLauncher,
+    options: Omit<ComposerToolLauncherActionOptions, 'quickPanel'> & {
+      quickPanel?: ComposerToolLauncherActionOptions['quickPanel'];
+    },
+  ) => void,
+  inputAdapter?: QuickPanelInputAdapter,
+  source: ComposerToolLauncherActionOptions['source'] = 'popover',
+): QuickPanelListItem {
+  return {
+    id: launcher.id,
+    label: launcher.label,
+    description: launcher.description,
+    icon: launcher.icon,
+    disabled: launcher.disabled,
+    searchAliases: launcher.searchAliases as readonly string[] | undefined,
+    suffix: launcher.suffix,
+    action: () => dispatch(launcher, { source, inputAdapter }),
+  };
+}
+
 // info 启动器控制器 Hook（带 QuickPanel）
 export function useComposerToolLauncherController() {
   const triggers = useComposerToolProviderLaunchers();
@@ -435,6 +463,7 @@ export function useComposerToolLauncherController() {
 // info 启动器动作 Hook（独立于 QuickPanel，从 dispatch 中获取 triggers）
 export function useComposerToolLauncherActions() {
   const { triggers } = useComposerToolProviderDispatch();
+  const quickPanel = useOptionalQuickPanel();
 
   const getLaunchers = useCallback(
     (source?: ComposerToolLauncherActionOptions['source']) =>
@@ -447,9 +476,17 @@ export function useComposerToolLauncherActions() {
       launcher: ComposerToolLauncher,
       options: ComposerToolLauncherActionOptions,
     ) => {
-      launcher.action?.(options);
+      launcher.action?.({
+        quickPanel: options.quickPanel ?? quickPanel,
+        inputAdapter: options.inputAdapter,
+        triggerInfo: options.triggerInfo,
+        parentPanel: options.parentPanel,
+        queryAnchor: options.queryAnchor,
+        searchText: options.searchText,
+        source: options.source,
+      });
     },
-    [],
+    [quickPanel],
   );
 
   return { getLaunchers, dispatchLauncher };
@@ -534,13 +571,15 @@ export const ComposerToolMenu: React.FC<ComposerToolMenuProps> = ({
   if (!unifiedPanelControl?.available) return null;
 
   return (
-    <MenuButton
-      type="button"
-      aria-label={'输入快捷面板'}
-      onClick={() => unifiedPanelControl.open()}
-    >
-      <PlusOutlined style={{ fontSize: 18 }} />
-    </MenuButton>
+    <Tooltip title={'输入快捷面板'} placement="top">
+      <MenuButton
+        type="button"
+        aria-label={'输入快捷面板'}
+        onClick={() => unifiedPanelControl.open()}
+      >
+        <PlusOutlined style={{ fontSize: 18 }} />
+      </MenuButton>
+    </Tooltip>
   );
 };
 

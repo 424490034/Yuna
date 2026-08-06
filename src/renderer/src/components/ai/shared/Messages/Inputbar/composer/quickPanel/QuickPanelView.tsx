@@ -810,7 +810,7 @@ const QuickPanelView: React.FC<QuickPanelViewProps> = ({ inputAdapter }) => {
   useLayoutEffect(() => {
     if (!isPanelVisible) return;
     return registerKeyDownHandler(handlePanelKeyDown);
-  }, [isPanelVisible, registerKeyDownHandler, handlePanelKeyDown]);
+  }, [isPanelVisible, registerKeyDownHandler, handlePanelKeyDown, getPanelGeneration]);
 
   // info 全局 Escape 键监听
   useEffect(() => {

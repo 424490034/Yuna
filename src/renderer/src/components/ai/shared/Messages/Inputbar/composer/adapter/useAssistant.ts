@@ -1,8 +1,51 @@
-import { useMemo, useCallback } from 'react';
+import { useMemo, useCallback, useEffect } from 'react';
 import { useChatStore } from '../../../../../../../features/openclaw/stores/chat';
-import { toModel, type AdapterModel } from './types';
+import { useProviderStore } from '../../../../../../../features/openclaw/stores/providers';
+import { useProviderSnapshot } from '../../../../../../../features/openclaw/hooks/useProviderSnapshot';
+import { useElectronStoreValue } from '../../../../../../../hooks/useElectronStoreValue';
+import { StorageKey } from '../../../../../../../consts/storage';
+import type { AdapterModel } from './types';
 import { NodeIPCServerUrl } from '../../../../../../../consts/request';
 import { useRequest } from '../../../../../../../hooks/useRequest';
+
+// info 从 provider 账户模型名中提取纯模型名（如 "glm-5-turbo" -> "glm-5-turbo"）
+function extractProviderModelName(modelRef: string): string {
+  const idx = modelRef.lastIndexOf('/');
+  return idx >= 0 ? modelRef.slice(idx + 1) : modelRef;
+}
+
+// info 构建唯一模型标识（accountId/modelId 格式，确保不同账户的同名模型可区分）
+function buildProviderModelKey(accountId: string, modelId: string): string {
+  return `${accountId}/${modelId}`;
+}
+
+// info 从 provider 账户快照构建模型列表（对齐旧版 Inputbar 的 useModelSelection 数据源）
+// info 仅展开已启用且配置了模型的账户，优先 customModels，回退到单个 model
+function buildProviderModels(accounts: {
+  id: string;
+  vendorId: string;
+  enabled: boolean;
+  model?: string;
+  metadata?: { customModels?: string[] };
+}[]): AdapterModel[] {
+  return accounts
+    .filter((account) => account.enabled && (account.model || account.metadata?.customModels?.length))
+    .flatMap((account) => {
+      const modelIds = account.metadata?.customModels?.length
+        ? account.metadata.customModels
+        : account.model
+          ? [account.model]
+          : [];
+      return modelIds.map((modelId) => {
+        const name = extractProviderModelName(modelId);
+        return {
+          id: buildProviderModelKey(account.id, name),
+          name,
+          providerId: account.vendorId,
+        } satisfies AdapterModel;
+      });
+    });
+}
 
 export interface AssistantContext {
   assistant: {
@@ -20,6 +63,7 @@ export interface AssistantContext {
   } | null;
   isLoading: boolean;
   model: AdapterModel | undefined;
+  models: AdapterModel[];
   isModelPending: boolean;
   isModelMissing: boolean;
   setModel: (nextModel: AdapterModel, extraSettings?: Record<string, unknown>) => Promise<void> | undefined;
@@ -31,15 +75,38 @@ export function useAssistant(
   agentId: string | null,
   _options?: { loadDefaultModel?: boolean },
 ): AssistantContext {
-  const modelCatalog = useChatStore((s) => s.modelCatalog);
   const modelCatalogLoading = useChatStore((s) => s.modelCatalogLoading);
   const switchChatModel = useChatStore((s) => s.switchChatModel);
   const currentSessionKey = useChatStore((s) => s.currentSessionKey);
   const chatModelOverrides = useChatStore((s) => s.chatModelOverrides);
+  // info provider 账户快照（模型选择数据源，对齐旧版 Inputbar 的 useModelSelection）
+  const providerAccounts = useProviderStore((s) => s.accounts);
+  // info 刷新 provider 快照，确保模型列表有数据
+  const { refreshSnapshot } = useProviderSnapshot();
+  // info 上次选择的模型 ID（跨会话持久化缓存）
+  const [cachedModelId, { update: updateCachedModelId }] =
+    useElectronStoreValue<string>(StorageKey.ChatLastSelectedModel);
 
-  const models = useMemo(() => modelCatalog.map(toModel), [modelCatalog]);
+  useEffect(() => {
+    void refreshSnapshot().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  const currentModelId = chatModelOverrides[currentSessionKey] || '';
+  // info 模型列表：直接由 provider 账户构建（旧版 Inputbar 模型数据源）
+  const models = useMemo(
+    () => buildProviderModels(providerAccounts),
+    [providerAccounts],
+  );
+
+  // info 当前模型 ID：会话 override > 持久化缓存 > 默认选中第一个模型
+  const currentModelId = useMemo(() => {
+    const overrideModelId = chatModelOverrides[currentSessionKey];
+    if (overrideModelId) return overrideModelId;
+    if (cachedModelId && models.some((m) => m.id === cachedModelId)) {
+      return cachedModelId;
+    }
+    return models[0]?.id ?? '';
+  }, [chatModelOverrides, currentSessionKey, cachedModelId, models]);
 
   const model = useMemo(
     () => models.find((m) => m.id === currentModelId),
@@ -49,9 +116,11 @@ export function useAssistant(
   const setModel = useCallback(
     (nextModel: AdapterModel, _extraSettings?: Record<string, unknown>): Promise<void> | undefined => {
       switchChatModel(currentSessionKey, nextModel.id);
+      // info 持久化缓存本次选择，下次进入自动选中
+      updateCachedModelId(nextModel.id);
       return undefined;
     },
-    [switchChatModel, currentSessionKey],
+    [switchChatModel, currentSessionKey, updateCachedModelId],
   );
 
   // info 通过 AIControlEdit 路由持久化配置
@@ -102,6 +171,7 @@ export function useAssistant(
       : null,
     isLoading: modelCatalogLoading,
     model,
+    models,
     isModelPending: modelCatalogLoading,
     isModelMissing: !model && !modelCatalogLoading,
     setModel,

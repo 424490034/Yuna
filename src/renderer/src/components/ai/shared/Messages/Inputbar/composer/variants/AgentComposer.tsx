@@ -41,6 +41,13 @@ import type {
   QuickPanelListItem,
 } from '../quickPanel/types';
 import { useOptionalQuickPanel } from '../quickPanel/useQuickPanel';
+import { buildKnowledgeItemsFromOptions } from '../quickPanel/knowledgeBaseSource';
+import { insertEntityReference } from '../quickPanel/entityReferenceSource';
+import {
+  createDefaultSuggestionSources,
+  type ComposerSuggestionSource,
+} from '../suggestionExtension';
+import type { Editor } from '@tiptap/core';
 import type { InputHistoryDirection } from '../inputHistoryNavigation';
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock';
 import type {
@@ -1353,6 +1360,78 @@ const AgentComposerInner = ({
     [skillsLauncher, toolsRegistry],
   );
 
+  // info 会话级斜杠命令列表（来自 sessionData，缺省使用内置命令）
+  const sessionSlashCommandList = useMemo(
+    () =>
+      (sessionData as { slashCommands?: readonly string[] } | undefined)
+        ?.slashCommands ?? ['/clear', '/compact', '/context', '/usage'],
+    [sessionData],
+  );
+
+  // info 插入斜杠命令到输入框（优先 inputAdapter，回退 onTextChange）
+  const insertSlashCommand = useCallback(
+    (command: string, inputAdapter?: QuickPanelInputAdapter) => {
+      if (inputAdapter) {
+        inputAdapter.insertText(`${command} `);
+        inputAdapter.focus();
+        return;
+      }
+      actionsRef.current.onTextChange?.((prev: string) => {
+        const separator = prev.length > 0 && !/\s$/.test(prev) ? ' ' : '';
+        return `${prev}${separator}${command} `;
+      });
+    },
+    [actionsRef],
+  );
+
+  // info 斜杠命令面板项（选择后插入编辑器）
+  const slashCommandPanelItems = useMemo<QuickPanelListItem[]>(
+    () =>
+      sessionSlashCommandList.map((command) => ({
+        id: `slash-command:${command}`,
+        label: command,
+        description: '插入斜杠命令',
+        icon: null,
+        action: ({ inputAdapter }) => {
+          insertSlashCommand(command, inputAdapter);
+        },
+      })),
+    [insertSlashCommand, sessionSlashCommandList],
+  );
+
+  // info 斜杠命令启动器（面板类型，点击后打开命令列表）
+  const slashCommandsLauncher = useMemo<ComposerToolLauncher>(
+    () => ({
+      id: 'slash-commands',
+      kind: 'panel',
+      sources: ['root-panel', 'popover'] as const,
+      order: 45,
+      label: '斜杠命令',
+      icon: React.createElement(Terminal),
+      searchAliases: ['斜杠命令', 'slash', '/'],
+      panelSymbol: 'slash-commands',
+      action: ({ parentPanel, queryAnchor, quickPanel: launcherPanel, triggerInfo }) => {
+        launcherPanel.open({
+          title: '斜杠命令',
+          list: slashCommandPanelItems,
+          symbol: 'slash-commands',
+          parentPanel,
+          queryAnchor,
+          triggerInfo: triggerInfo ?? { type: 'button' },
+        });
+      },
+    }),
+    [slashCommandPanelItems],
+  );
+
+  useEffect(
+    () =>
+      void toolsRegistry.registerLaunchers('slash-commands', [
+        slashCommandsLauncher,
+      ]),
+    [slashCommandsLauncher, toolsRegistry],
+  );
+
   const quickPanel = useOptionalQuickPanel();
   const skillsPanelVisible =
     quickPanel?.isVisible && quickPanel.symbol === AGENT_SKILLS_LAUNCHER_ID;
@@ -1803,7 +1882,7 @@ const AgentComposerInner = ({
 
   const { getItems: getEntityReferenceItems, hasPendingReference } =
     useEntityReferenceMentionItems({
-      entityType: 'session',
+      featureType: 'edge',
       excludeId: sessionId,
     });
   const resourceMentionSources = useAgentResourceMentionSource({
@@ -1815,9 +1894,86 @@ const AgentComposerInner = ({
     enabled: enableResourceMention,
     getAdditionalItems: async ({ query, editor }) => {
       const items = await getEntityReferenceItems({ query, editor });
-      return items.map((item) => ({ ...item, command: () => {} }));
+      return items.map((item) => ({
+        ...item,
+        // info 选择会话引用时：删除触发范围后插入实体引用 token（异步加载 transcript）
+        command: ({ editor: cmdEditor }) => {
+          const payload = item.payload as
+            | { conversationId?: string; title?: string }
+            | undefined;
+          const sessionIdValue = payload?.conversationId;
+          if (!sessionIdValue) return;
+          cmdEditor.chain().focus().deleteSelection().run();
+          insertEntityReference(
+            cmdEditor,
+            sessionIdValue,
+            payload?.title || item.label,
+            'edge',
+          );
+        },
+      }));
     },
   });
+
+  // info 完整建议源：/ 命令、@ 资源引用、# 知识库、$ 项目工作区
+  // info 资源提及源使用本地接口（items 需 editor），此处适配为标准 ComposerSuggestionSource
+  const suggestionSources = useMemo<ComposerSuggestionSource[]>(() => {
+    const defaults = createDefaultSuggestionSources(
+      undefined,
+      undefined,
+      undefined,
+      'edge',
+    );
+    const localSource = resourceMentionSources[0];
+    if (localSource) {
+      const adapted: ComposerSuggestionSource = {
+        pluginKey: localSource.pluginKey,
+        char: localSource.char,
+        allowedPrefixes: localSource.allowedPrefixes,
+        items: async (query: string) => {
+          const items = await localSource.items({
+            query,
+            editor: undefined as unknown as Editor,
+          });
+          return items.map((item) => ({
+            id: item.id,
+            kind: 'file' as const,
+            label: item.label,
+            description: item.description,
+            icon:
+              typeof item.icon === 'string' ? item.icon : undefined,
+            promptText: item.label,
+            disabled: item.disabled,
+            payload: { command: item.command },
+          }));
+        },
+        command: (editor, range, props) => {
+          if (props.disabled) return;
+          const command = (
+            props.payload as
+              | { command?: (params: { editor: Editor }) => void }
+              | undefined
+          )?.command;
+          if (!command) return;
+          editor.chain().focus().deleteRange(range).run();
+          command({ editor });
+        },
+      };
+      defaults[1] = adapted;
+    }
+    return defaults;
+  }, [resourceMentionSources]);
+
+  // info 知识库加载完成后填充 # 面板缓存
+  useEffect(() => {
+    if (!selectableKnowledgeBases?.length) return;
+    buildKnowledgeItemsFromOptions(
+      selectableKnowledgeBases.map((base) => ({
+        id: Number(base.id),
+        name: base.name,
+      })),
+    );
+  }, [selectableKnowledgeBases]);
 
   const toolbarCustomTools = useMemo<ComposerToolbarCustomTool[]>(() => {
     const newSessionLabel = '新任务';
@@ -1840,30 +1996,33 @@ const AgentComposerInner = ({
         id: 'skills',
         label: skillLabel,
         icon: <ToolCase size={18} />,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        onSelect: (args: any) => {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          args?.unifiedPanelControl?.open?.({} as any);
+        onSelect: (args) => {
+          args?.unifiedPanelControl?.open?.({
+            launcherId: AGENT_SKILLS_LAUNCHER_ID,
+            searchText: skillLabel,
+          });
         },
       },
       {
         id: 'slash-commands',
         label: slashCommandsLabel,
         icon: <Terminal size={18} />,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        onSelect: (args: any) => {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          args?.unifiedPanelControl?.open?.({} as any);
+        onSelect: (args) => {
+          args?.unifiedPanelControl?.open?.({
+            launcherId: 'slash-commands',
+            searchText: slashCommandsLabel,
+          });
         },
       },
       {
         id: ComposerPanelSymbol.McpStatus,
         label: 'MCP',
         icon: <Cable size={18} />,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        onSelect: (args: any) => {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          args?.unifiedPanelControl?.open?.({} as any);
+        onSelect: (args) => {
+          args?.unifiedPanelControl?.open?.({
+            launcherId: ComposerPanelSymbol.McpStatus,
+            searchText: 'MCP',
+          });
         },
       },
     ];
@@ -2037,7 +2196,7 @@ const AgentComposerInner = ({
           onInputHistoryNavigate={handleInputHistoryNavigate}
           getToolLaunchers={() => getLaunchers()}
           toolLaunchersVersion={toolLaunchersVersion}
-          suggestionSources={resourceMentionSources}
+          suggestionSources={suggestionSources}
           rootPanelLeadingItems={rootPanelNewSessionItems}
           rootPanelAdditionalItems={rootPanelTrailingItems}
           onToolLauncherSelect={(launcher, options) =>
