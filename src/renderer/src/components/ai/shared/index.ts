@@ -38,12 +38,6 @@ export type { FileUIPart } from './Messages/Inputbar';
 
 // info V2 新架构聊天面板（F18-F22 整合入口）
 export { V2ChatContent } from './V2ChatContent';
-// info V2ChatContentChat 为内部包装组件，不对外暴露
-//   外部请直接使用 V2ChatContent
-
-// info 新架构 Messages + Inputbar 组件（F21）
-export { Messages, BubbleContent } from './Messages';
-export { Inputbar } from './Messages/Inputbar';
 
 // info 新架构 Context Provider 层（F22）
 export {

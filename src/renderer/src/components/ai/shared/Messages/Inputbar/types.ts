@@ -1,7 +1,20 @@
 /**
  * Inputbar 相关类型定义。
  */
+import type { ReactNode } from 'react';
 import type { ComposerSerializedToken } from './composer/types';
+
+// info 快捷操作按钮配置
+export interface QuickAction {
+  // info 按钮唯一标识
+  key: string;
+  // info 按钮文字
+  label: string;
+  // info 按钮图标
+  icon?: ReactNode;
+  // info 点击回调
+  onClick: () => void;
+}
 
 // info 文件 UI Part（对齐 YuanMessagePart 的 file 类型）
 export interface FileUIPart {
