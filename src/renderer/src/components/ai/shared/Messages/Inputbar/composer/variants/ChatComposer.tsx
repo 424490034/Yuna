@@ -12,7 +12,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Cable, Eraser, ListChecks, MessageSquare } from 'lucide-react';
+import { Cable, Eraser, ListChecks, MessageSquare, Shield } from 'lucide-react';
 
 // info 现有 yuan-platform 模块
 import ComposerSurface, {
@@ -98,7 +98,6 @@ import {
   ComposerSpeedControl,
   resolveComposerReasoningEffort,
 } from './shared/ComposerSpeedControl';
-import { ComposerExecutionModeControl } from './shared/ComposerExecutionModeControl';
 import type { ComposerToolbarCustomTool } from './shared/ComposerToolbarShortcuts';
 import { ComposerToolbarShortcuts } from './shared/ComposerToolbarShortcuts';
 import { useComposerFileCapabilities } from './shared/useComposerFileCapabilities';
@@ -134,7 +133,6 @@ import { useTopicAwaitingApproval } from '../adapter';
 import { useTopicMutations } from '../adapter';
 import { useAssistant } from '../adapter';
 import { useUpdateAgent } from '../adapter';
-import { useAgent } from '../adapter';
 import { useCommandHandler } from '../adapter';
 import type { AdapterModel } from '../adapter';
 import {
@@ -393,6 +391,9 @@ const CHAT_NEW_CONVERSATION_TOOL_ID = 'composer:new-conversation';
 
 // info 清除上下文工具 ID
 const CHAT_CLEAR_CONTEXT_TOOL_ID = 'composer:clear-context';
+
+// info 执行模式工具 ID(与 executionModeTool launcher id 对齐)
+const EXECUTION_MODE_TOOL_ID = 'execution-mode';
 
 // info 空模型列表
 const EMPTY_MODELS: Model[] = [];
@@ -1671,30 +1672,8 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     return items;
   }, [addNewTopic, hasNewTopicAction, newTopicDisabled]);
 
-  // info Claude 执行模式（权限模式）选择：仅 Plan 模式开启（启用 Claude）后提供调整
-  // info 通过 agent 配置 permission_mode 持久化，与 permissionModeTool 保持一致
-  const { agent: executionModeAgent } = useAgent(
-    permissionMode === 'plan' ? (selectedAssistantId ?? null) : null,
-  );
+  // info Claude 执行模式持久化（Claude SDK 执行模式），由 executionModeTool 弹框提供选择
   const { updateAgent: updateExecutionMode } = useUpdateAgent();
-  const currentExecutionMode =
-    executionModeAgent?.configuration?.permission_mode ?? 'default';
-
-  // info 执行模式选项（与 permissionModeTool 卡片一致）
-  const executionModeOptions = useMemo(
-    () => [
-      { mode: 'default', label: '默认', description: '每个操作都需要确认权限' },
-      { mode: 'acceptEdits', label: '接受编辑', description: '自动接受文件编辑' },
-      { mode: 'plan', label: '计划模式', description: '先计划，后执行' },
-      {
-        mode: 'bypassPermissions',
-        label: '绕过权限',
-        description: '允许所有操作无需确认',
-        dangerous: true,
-      },
-    ],
-    [],
-  );
 
   // info 工具栏自定义工具
   const toolbarCustomTools = useMemo<ComposerToolbarCustomTool[]>(
@@ -1751,14 +1730,32 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
             },
           ]
         : []),
+      // info P2: Claude SDK 执行模式选择（5 档：默认/接受编辑/计划模式/绕过权限/自动）
+      // info 仅 Plan 模式且选中 Agent 时可用，点击打开执行模式弹框（launcher id='execution-mode'）
+      ...(showPermissionModeToggle
+        ? ([
+            {
+              id: EXECUTION_MODE_TOOL_ID,
+              label: '执行模式',
+              icon: <Shield size={18} aria-hidden />,
+              customizePlacement: 'leading' as const,
+              requiresPanel: false,
+              availableWithoutModel: true,
+              disabled: !(permissionMode === 'plan' && selectedAssistantId),
+              onSelect: (args) =>
+                args.unifiedPanelControl?.open({
+                  launcherId: EXECUTION_MODE_TOOL_ID,
+                  searchText: '执行模式',
+                }),
+            },
+          ] as const satisfies readonly ComposerToolbarCustomTool[])
+        : []),
       ...CHAT_TOOLBAR_CUSTOM_TOOLS,
     ],
     [
       addNewTopic,
       chatWrite,
       clearContextDisabled,
-      currentExecutionMode,
-      executionModeOptions,
       handlePermissionModeChange,
       handleStartNewContext,
       hasNewTopicAction,
@@ -2299,19 +2296,6 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     topBarPortalAvailable,
     topBarPortalIconOnly,
     renderPersistentToolShortcuts,
-    leadingControl:
-      permissionMode === 'plan' && selectedAssistantId ? (
-        <ComposerExecutionModeControl
-          currentMode={currentExecutionMode}
-          options={executionModeOptions}
-          onModeChange={(mode) => {
-            void updateExecutionMode({
-              agentId: selectedAssistantId,
-              permission_mode: mode,
-            });
-          }}
-        />
-      ) : undefined,
     onAssistantChange: handleAssistantChange,
     onModelSelect: handleModelSelect as unknown as (
       model: { id: string; name: string } | undefined,

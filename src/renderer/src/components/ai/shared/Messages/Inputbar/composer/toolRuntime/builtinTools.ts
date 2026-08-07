@@ -9,6 +9,7 @@ import knowledgeBaseTool from '../tools/definitions/knowledgeBaseTool';
 import generateImageTool from '../tools/definitions/generateImageTool';
 import slashCommandsTool from '../tools/definitions/slashCommandsTool';
 import permissionModeTool from '../tools/definitions/permissionModeTool';
+import executionModeTool from '../tools/definitions/executionModeTool';
 import mcpStatusTool from '../tools/definitions/mcpStatusTool';
 
 import type { ComposerToolScope, ToolContext, ToolDefinition } from './types';
@@ -23,6 +24,7 @@ export const BUILTIN_COMPOSER_TOOLS: ToolDefinition<any, any>[] = [
   generateImageTool,
   slashCommandsTool,
   permissionModeTool,
+  executionModeTool,
   mcpStatusTool,
 ];
 

@@ -17,6 +17,7 @@ const DEFAULT_PINNED_TOOLS: Record<ComposerToolbarPinnedToolsKey, string[]> = {
     'web-search',
     'knowledge-base',
     'composer:plan-mode-toggle',
+    'execution-mode',
   ],
   'agent.input.toolbar.pinned_tools': ['attachment', 'permission-mode'],
 };

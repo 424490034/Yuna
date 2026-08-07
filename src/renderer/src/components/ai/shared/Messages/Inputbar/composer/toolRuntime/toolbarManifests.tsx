@@ -9,6 +9,7 @@ import {
   FileSearchOutlined,
   ThunderboltOutlined,
   AimOutlined,
+  SafetyCertificateOutlined,
 } from '@ant-design/icons';
 import type { ComposerToolScope } from './types';
 import type { ToolComposerToolbarContribution } from './types';
@@ -104,6 +105,18 @@ export const PERMISSION_MODE_TOOLBAR_MANIFEST: ComposerToolbarManifestDef = {
   visibleInScopes: ['agent'],
 };
 
+// info 执行模式工具栏清单(Claude SDK 执行模式选择)
+export const EXECUTION_MODE_TOOLBAR_MANIFEST: ComposerToolbarManifestDef = {
+  toolbar: {
+    id: 'execution-mode',
+    kind: 'group',
+    order: 85,
+    icon: React.createElement(SafetyCertificateOutlined),
+  },
+  label: '执行模式',
+  visibleInScopes: ['chat'],
+};
+
 // info 全部工具栏清单
 const COMPOSER_TOOLBAR_MANIFESTS: ComposerToolbarManifestDef[] = [
   ATTACHMENT_TOOLBAR_MANIFEST,
@@ -112,6 +125,7 @@ const COMPOSER_TOOLBAR_MANIFESTS: ComposerToolbarManifestDef[] = [
   KNOWLEDGE_BASE_TOOLBAR_MANIFEST,
   QUICK_PHRASES_TOOLBAR_MANIFEST,
   PERMISSION_MODE_TOOLBAR_MANIFEST,
+  EXECUTION_MODE_TOOLBAR_MANIFEST,
 ];
 
 // info 获取指定作用域的工具栏清单（仅按作用域过滤，不评估模型依赖条件）
