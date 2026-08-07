@@ -80,6 +80,8 @@ import {
   getNodeTraceService,
 } from './utils/aiRuntime/observability';
 import { KnexDatabase } from './utils/sqlite3/knex';
+// info agent/agent_channel 表建表注册（副作用加载：必须在 KnexDatabase.connect 前完成静态加载）
+import './utils/nodeServer/store/ai/agentStore';
 import { DesktopTrayLnk } from './utils/nodeServer/store/desktopLnk/trayLnk';
 import { StoreCacheManager } from './utils/nodeServer/utils/cacheStore';
 import { ncmDecode } from './utils/ncmDecode';

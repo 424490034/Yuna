@@ -494,7 +494,7 @@ async function handleConfigStatus(
   service: NonNullable<Awaited<ReturnType<typeof getAgentDataService>>>,
 ): Promise<ToolContent> {
   // info 查询当前 Agent 配置
-  const agent = service.getAgent(context.agentId) as AgentRecord | undefined;
+  const agent = (await service.getAgent(context.agentId)) as AgentRecord | undefined;
   if (!agent) {
     return {
       content: [{ type: 'text', text: `错误: Agent 不存在: ${context.agentId}` }],
@@ -505,7 +505,7 @@ async function handleConfigStatus(
   const channelService = await getChannelService();
   if (channelService) {
     try {
-      const channels = channelService.listChannels({ agentId: context.agentId }) as ChannelRecord[];
+      const channels = (await channelService.listChannels({ agentId: context.agentId })) as ChannelRecord[];
       channelsSummary = channels.map((c) => ({
         id: c.id,
         type: c.type,
@@ -549,7 +549,7 @@ async function handleConfigGet(
       content: [{ type: 'text', text: "错误: 'get' 操作需要提供 name 参数(配置键名)" }],
     };
   }
-  const agent = service.getAgent(context.agentId) as AgentRecord | undefined;
+  const agent = (await service.getAgent(context.agentId)) as AgentRecord | undefined;
   if (!agent) {
     return {
       content: [{ type: 'text', text: `错误: Agent 不存在: ${context.agentId}` }],
@@ -589,7 +589,7 @@ async function handleConfigSet(
   } catch {
     // info 非 JSON 字符串,保留原始文本
   }
-  const agent = service.getAgent(context.agentId) as AgentRecord | undefined;
+  const agent = (await service.getAgent(context.agentId)) as AgentRecord | undefined;
   if (!agent) {
     return {
       content: [{ type: 'text', text: `错误: Agent 不存在: ${context.agentId}` }],
@@ -598,7 +598,7 @@ async function handleConfigSet(
   const configuration = agent.configuration ?? {};
   configuration[key.trim()] = parsedValue;
   try {
-    service.updateAgent(context.agentId, { configuration });
+    await service.updateAgent(context.agentId, { configuration });
     aiLogger.info('[AgentTools] config set 已更新', {
       agentId: context.agentId,
       key: key.trim(),
@@ -707,7 +707,7 @@ async function handleConfigUpdateChannel(
     };
   }
   // info 校验渠道归属当前 Agent
-  const existing = channelService.getChannel(channelId) as ChannelRecord | undefined;
+  const existing = (await channelService.getChannel(channelId)) as ChannelRecord | undefined;
   if (!existing) {
     return {
       content: [{ type: 'text', text: `错误: 渠道不存在: ${channelId}` }],
@@ -766,7 +766,7 @@ async function handleConfigRemoveChannel(
       content: [{ type: 'text', text: '错误: 渠道数据服务不可用' }],
     };
   }
-  const existing = channelService.getChannel(channelId) as ChannelRecord | undefined;
+  const existing = (await channelService.getChannel(channelId)) as ChannelRecord | undefined;
   if (!existing) {
     return {
       content: [{ type: 'text', text: `错误: 渠道不存在: ${channelId}` }],
@@ -821,7 +821,7 @@ async function handleConfigReconnectChannel(
       content: [{ type: 'text', text: '错误: 渠道数据服务不可用' }],
     };
   }
-  const existing = channelService.getChannel(channelId) as ChannelRecord | undefined;
+  const existing = (await channelService.getChannel(channelId)) as ChannelRecord | undefined;
   if (!existing) {
     return {
       content: [{ type: 'text', text: `错误: 渠道不存在: ${channelId}` }],
@@ -871,7 +871,7 @@ async function handleConfigCompleteBootstrap(
   context: AgentToolContext,
   service: NonNullable<Awaited<ReturnType<typeof getAgentDataService>>>,
 ): Promise<ToolContent> {
-  const agent = service.getAgent(context.agentId) as AgentRecord | undefined;
+  const agent = (await service.getAgent(context.agentId)) as AgentRecord | undefined;
   if (!agent) {
     return {
       content: [{ type: 'text', text: `错误: Agent 不存在: ${context.agentId}` }],
@@ -880,7 +880,7 @@ async function handleConfigCompleteBootstrap(
   const configuration = agent.configuration ?? {};
   configuration.bootstrap_completed = true;
   try {
-    service.updateAgent(context.agentId, { configuration });
+    await service.updateAgent(context.agentId, { configuration });
     aiLogger.info('[AgentTools] bootstrap 已标记完成', { agentId: context.agentId });
     return {
       content: [{ type: 'text', text: '首次启动引导已标记完成' }],
@@ -901,7 +901,7 @@ async function handleConfigResetBootstrap(
   context: AgentToolContext,
   service: NonNullable<Awaited<ReturnType<typeof getAgentDataService>>>,
 ): Promise<ToolContent> {
-  const agent = service.getAgent(context.agentId) as AgentRecord | undefined;
+  const agent = (await service.getAgent(context.agentId)) as AgentRecord | undefined;
   if (!agent) {
     return {
       content: [{ type: 'text', text: `错误: Agent 不存在: ${context.agentId}` }],
@@ -910,7 +910,7 @@ async function handleConfigResetBootstrap(
   const configuration = agent.configuration ?? {};
   configuration.bootstrap_completed = false;
   try {
-    service.updateAgent(context.agentId, { configuration });
+    await service.updateAgent(context.agentId, { configuration });
     aiLogger.info('[AgentTools] bootstrap 已重置', { agentId: context.agentId });
     return {
       content: [{ type: 'text', text: '首次启动引导已重置,下次会话将重新运行引导' }],
@@ -979,7 +979,7 @@ export async function handleConfigAction(
       }
       // info 更新 Agent 名称
       try {
-        service.updateAgent(context.agentId, { name: newName });
+        await service.updateAgent(context.agentId, { name: newName });
         aiLogger.info('[AgentTools] Agent 已重命名', {
           agentId: context.agentId,
           newName,

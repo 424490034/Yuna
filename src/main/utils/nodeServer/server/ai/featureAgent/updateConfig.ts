@@ -30,7 +30,7 @@ export default async function (requestData: RequestType) {
   );
 
   // info 读取现有 Agent 配置，浅合并更新字段（记录不存在时按 featureType 创建）
-  const existing = agentDataService.getAgent(agentId);
+  const existing = await agentDataService.getAgent(agentId);
   const mergedConfiguration = {
     ...(existing?.configuration ?? {}),
     ...(config.claudePermissionMode !== undefined
@@ -42,11 +42,11 @@ export default async function (requestData: RequestType) {
   };
 
   if (existing) {
-    agentDataService.updateAgent(agentId, {
+    await agentDataService.updateAgent(agentId, {
       configuration: mergedConfiguration,
     });
   } else {
-    agentDataService.createAgent({
+    await agentDataService.createAgent({
       id: agentId,
       name: agentId,
       configuration: mergedConfiguration,

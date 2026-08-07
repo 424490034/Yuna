@@ -252,7 +252,7 @@ export class SystemAiAgent {
     if (permissionMode === 'plan') {
       const claudeCodeAgent = getOrCreateClaudeCodeAgent('system');
       // info 内层权限子模式从 agent 配置读取（持久化于 agentTable.configuration.claude_permission_mode）
-      const claudePermissionMode = readClaudePermissionMode('system');
+      const claudePermissionMode = await readClaudePermissionMode('system');
       const result = await claudeCodeAgent.streamChat({
         userMessage,
         systemPrompt,

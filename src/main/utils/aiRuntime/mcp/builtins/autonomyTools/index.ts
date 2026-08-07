@@ -396,7 +396,7 @@ export async function executeConfigGet(
     return errorResult('错误: Agent 数据服务不可用');
   }
 
-  const agent = service.getAgent(context.agentId);
+  const agent = await service.getAgent(context.agentId);
   if (!agent) {
     return errorResult(`错误: Agent 不存在: ${context.agentId}`);
   }
@@ -434,7 +434,7 @@ export async function executeConfigSet(
     return errorResult('错误: Agent 数据服务不可用');
   }
 
-  const agent = service.getAgent(context.agentId);
+  const agent = await service.getAgent(context.agentId);
   if (!agent) {
     return errorResult(`错误: Agent 不存在: ${context.agentId}`);
   }
@@ -452,7 +452,7 @@ export async function executeConfigSet(
   configuration[key] = parsedValue;
 
   try {
-    service.updateAgent(context.agentId, { configuration });
+    await service.updateAgent(context.agentId, { configuration });
 
     aiLogger.info('[YunaAutonomyTools:config_set] 配置已更新', {
       agentId: context.agentId,

@@ -10,8 +10,8 @@ import { normalizeClaudePermissionMode } from './normalizeClaudePermissionMode';
 const agentRegistry = new Map<string, ClaudeCodeAgent>();
 
 // info 读取 agent 配置中的内层 Claude 权限子模式（非法值或缺失时降级到 default）
-export function readClaudePermissionMode(agentId: string): string {
-  const agent = agentDataService.getAgent(agentId);
+export async function readClaudePermissionMode(agentId: string): Promise<string> {
+  const agent = await agentDataService.getAgent(agentId);
   return normalizeClaudePermissionMode(
     agent?.configuration?.claude_permission_mode,
   );

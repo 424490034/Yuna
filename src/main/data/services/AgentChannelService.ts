@@ -1,34 +1,16 @@
-import { and, eq, inArray } from 'drizzle-orm';
-
-import { getDb, withWriteTx } from '../db/index';
+// info 渠道数据 CRUD 服务
+// info 适配层：内部委托 agentStore（knex + ListModel 统一管理），对外签名与返回语义不变
 import {
-  agentChannelTable,
-  agentChannelTaskTable,
+  agentStore,
   type AgentChannelRow,
-  type InsertAgentChannelRow,
-} from '../db/schemas/agentChannel';
+  type CreateChannelInput,
+  type ChannelListFilters,
+} from '../../utils/nodeServer/store/ai/agentStore';
 
 // info 公开的渠道实体类型
 export type ChannelEntity = AgentChannelRow;
 
-// info 创建渠道输入
-export interface CreateChannelInput {
-  type: string;
-  name: string;
-  config: Record<string, unknown>;
-  agentId?: string;
-  sessionId?: string;
-  workspace?: Record<string, unknown>;
-  isActive?: boolean;
-  activeChatIds?: string[];
-  permissionMode?: string;
-}
-
-// info 渠道列表过滤条件
-export interface ChannelListFilters {
-  agentId?: string;
-  type?: string;
-}
+export type { AgentChannelRow, CreateChannelInput, ChannelListFilters } from '../../utils/nodeServer/store/ai/agentStore';
 
 /**
  * AgentChannelService — 渠道数据 CRUD 服务
@@ -36,155 +18,64 @@ export interface ChannelListFilters {
  * 职责：
  * - 提供渠道配置的增删改查
  * - 管理渠道与任务的订阅关系
- * - 所有操作直接写入 SQLite（Drizzle ORM）
+ * - 所有操作直接写入 SQLite（Knex + ListModel 统一存储）
  */
 class AgentChannelService {
   // ──────────────── 渠道 CRUD ────────────────
 
   /** 创建渠道 */
-  createChannel(data: CreateChannelInput): AgentChannelRow {
-    const db = getDb();
-    const insertData: InsertAgentChannelRow = {
-      type: data.type,
-      name: data.name,
-      config: data.config,
-      agentId: data.agentId,
-      sessionId: data.sessionId,
-      workspace: data.workspace ?? {},
-      isActive: data.isActive ?? true,
-      activeChatIds: data.activeChatIds ?? [],
-      permissionMode: data.permissionMode,
-    };
-    const result = db.insert(agentChannelTable).values(insertData).returning().all();
-    if (!result[0]) {
-      throw new Error('创建渠道失败：数据库插入未返回数据');
-    }
-    return result[0];
+  async createChannel(data: CreateChannelInput): Promise<AgentChannelRow> {
+    return agentStore.createChannel(data);
   }
 
   /** 根据 ID 获取渠道 */
-  getChannel(id: string): AgentChannelRow | undefined {
-    const db = getDb();
-    const result = db.select().from(agentChannelTable).where(eq(agentChannelTable.id, id)).limit(1).all();
-    return result[0];
+  async getChannel(id: string): Promise<AgentChannelRow | undefined> {
+    return agentStore.getChannel(id);
   }
 
   /** 查询渠道列表 */
-  listChannels(filters?: ChannelListFilters): AgentChannelRow[] {
-    const db = getDb();
-    const conditions: ReturnType<typeof eq>[] = [];
-
-    if (filters?.agentId) {
-      conditions.push(eq(agentChannelTable.agentId, filters.agentId));
-    }
-    if (filters?.type) {
-      conditions.push(eq(agentChannelTable.type, filters.type));
-    }
-
-    const query = db.select().from(agentChannelTable);
-
-    if (conditions.length > 0) {
-      query.where(and(...conditions));
-    }
-
-    return query.all();
+  async listChannels(filters?: ChannelListFilters): Promise<AgentChannelRow[]> {
+    return agentStore.listChannels(filters);
   }
 
   /** 更新渠道 */
-  updateChannel(
+  async updateChannel(
     id: string,
     updates: Partial<Omit<AgentChannelRow, 'id' | 'createdAt'>>,
-  ): AgentChannelRow | undefined {
-    const db = getDb();
-    const result = db
-      .update(agentChannelTable)
-      .set(updates)
-      .where(eq(agentChannelTable.id, id))
-      .returning()
-      .all();
-    return result[0];
+  ): Promise<AgentChannelRow | undefined> {
+    return agentStore.updateChannel(id, updates);
   }
 
   /** 删除渠道 */
-  deleteChannel(id: string): AgentChannelRow | undefined {
-    const db = getDb();
-    const result = db
-      .delete(agentChannelTable)
-      .where(eq(agentChannelTable.id, id))
-      .returning()
-      .all();
-    return result[0];
+  async deleteChannel(id: string): Promise<AgentChannelRow | undefined> {
+    return agentStore.deleteChannel(id);
   }
 
   // ──────────────── 任务订阅 ────────────────
 
   /** 订阅任务 */
-  subscribeToTask(channelId: string, taskId: string): void {
-    const db = getDb();
-    db.insert(agentChannelTaskTable)
-      .values({ channelId, taskId })
-      .onConflictDoNothing()
-      .run();
+  async subscribeToTask(channelId: string, taskId: string): Promise<void> {
+    return agentStore.subscribeToTask(channelId, taskId);
   }
 
   /** 取消订阅任务 */
-  unsubscribeFromTask(channelId: string, taskId: string): void {
-    const db = getDb();
-    db.delete(agentChannelTaskTable)
-      .where(
-        and(
-          eq(agentChannelTaskTable.channelId, channelId),
-          eq(agentChannelTaskTable.taskId, taskId),
-        ),
-      )
-      .run();
+  async unsubscribeFromTask(channelId: string, taskId: string): Promise<void> {
+    return agentStore.unsubscribeFromTask(channelId, taskId);
   }
 
   /** 替换任务订阅列表（全量替换） */
-  replaceTaskSubscriptions(channelId: string, taskIds: string[]): void {
-    withWriteTx((tx) => {
-      // info 删除旧订阅
-      tx.delete(agentChannelTaskTable)
-        .where(eq(agentChannelTaskTable.channelId, channelId))
-        .run();
-
-      // info 插入新订阅
-      if (taskIds.length > 0) {
-        tx.insert(agentChannelTaskTable)
-          .values(taskIds.map((taskId) => ({ channelId, taskId })))
-          .run();
-      }
-    });
+  async replaceTaskSubscriptions(channelId: string, taskIds: string[]): Promise<void> {
+    return agentStore.replaceTaskSubscriptions(channelId, taskIds);
   }
 
   /** 获取订阅了指定任务的所有渠道 */
-  getSubscribedChannels(taskId: string): AgentChannelRow[] {
-    const db = getDb();
-    const subs = db
-      .select({ channelId: agentChannelTaskTable.channelId })
-      .from(agentChannelTaskTable)
-      .where(eq(agentChannelTaskTable.taskId, taskId))
-      .all();
-
-    if (subs.length === 0) return [];
-
-    const channelIds = subs.map((s) => s.channelId);
-    return db
-      .select()
-      .from(agentChannelTable)
-      .where(inArray(agentChannelTable.id, channelIds))
-      .all();
+  async getSubscribedChannels(taskId: string): Promise<AgentChannelRow[]> {
+    return agentStore.getSubscribedChannels(taskId);
   }
 
   /** 获取渠道订阅的所有任务 ID */
-  getSubscribedTasks(channelId: string): string[] {
-    const db = getDb();
-    const subs = db
-      .select({ taskId: agentChannelTaskTable.taskId })
-      .from(agentChannelTaskTable)
-      .where(eq(agentChannelTaskTable.channelId, channelId))
-      .all();
-    return subs.map((s) => s.taskId);
+  async getSubscribedTasks(channelId: string): Promise<string[]> {
+    return agentStore.getSubscribedTasks(channelId);
   }
 }
 

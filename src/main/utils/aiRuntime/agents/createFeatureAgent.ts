@@ -17,7 +17,7 @@ import { adaptChatStream } from '../core/chatStreamAdapter';
 import { AsyncQueue } from '../core/stream/AsyncQueue';
 import { runWithToolExecStreamContext } from '../../ai/utils/interaction';
 import { resolveRuntimeConfigForAccount } from '../core/resolveAIAssistantRuntimeConfig';
-import { createSpawnSubagentTool } from '../../../ai/tools/builtins/SpawnSubagentTool';
+import { injectSpawnToolIfAbsent } from './subagents/subagentToolInjector';
 import {
   getOrCreateClaudeCodeAgent,
   readClaudePermissionMode,
@@ -111,6 +111,9 @@ const DEFAULT_SESSION_TTL = 60 * 60 * 1000; // 1小时
 // info SqliteBackend 单例已迁移至 session/index.ts（getSqliteBackend）
 // info A10: 供 main.ts boot 时 reconcile 使用，避免重复定义单例
 
+// info F38 修复：spawn_subagent 工具注入逻辑移至独立工具文件（subagentToolInjector）
+// info 供 getTools(mode) 与 chat() 问答模式主流程共用，避免工具注入逻辑漂移
+
 // ─── 通用 FeatureAgent 创建工厂 ───
 
 // info 创建 FeatureAgent — 所有 Feature 共用此工厂
@@ -163,31 +166,9 @@ export function createFeatureAgent(
     // info 获取工具集（支持按工作模式过滤，F38 注入 spawn_subagent 工具）
     getTools(mode?: string): AnyAgentTool[] {
       const baseTools = getFeatureTools(undefined, mode);
-
-      // info F38 若配置了 subagentAccess 且 baseTools 不含 spawn_subagent，追加该工具
-      if (
-        subagentAccess &&
-        !baseTools.some((t) => t.name === 'spawn_subagent')
-      ) {
-        try {
-          const callableSubagents = subagentAccess.resolveCallableSubagents();
-          if (callableSubagents.length > 0) {
-            const spawnTool = createSpawnSubagentTool({
-              callerAgentType: subagentAccess.callerAgentType,
-              resourceId: 'default-user',
-              conversationId: 'default',
-              modelRef: null,
-            });
-            return [...baseTools, spawnTool];
-          }
-        } catch (err) {
-          aiLogger.warn(
-            `[TerminalAiAgent] 子智能体工具注入失败: ${String(err)}`,
-          );
-        }
-      }
-
-      return baseTools;
+      return subagentAccess
+        ? injectSpawnToolIfAbsent(baseTools, subagentAccess)
+        : baseTools;
     },
 
     // info 按名称查找工具 — 审批通过后主动执行工具时使用
@@ -239,7 +220,7 @@ export function createFeatureAgent(
           : undefined;
         const gatewayModel = runtimeConfigOverride?.modelId;
         // info 内层权限子模式从 agent 配置读取（持久化于 agentTable.configuration.claude_permission_mode）
-        const claudePermissionMode = readClaudePermissionMode(featureType);
+        const claudePermissionMode = await readClaudePermissionMode(featureType);
         const result = await claudeCodeAgent.streamChat({
           userMessage: params.message,
           systemPrompt: '',
@@ -329,6 +310,7 @@ export function createFeatureAgent(
             const mode = params.mode ?? 'resident';
 
             // info 统一组装系统提示词（personality → basePrompt → skills → memory）
+            // info F38 修复：补传 subagentAccess，使子智能体调度提示词进入问答模式系统提示词
             const basePrompt = await buildSystemPrompt({
               cwd: params.cwd,
               terminalTitle: params.terminalTitle,
@@ -340,6 +322,7 @@ export function createFeatureAgent(
               featureType,
               userMessage: params.message ?? '',
               injectMemory: true,
+              ...(subagentAccess ? { subagentAccess } : {}),
             });
 
             // info 网络搜索开关：用户已启用时注入提示，告知模型可调用 web__search 工具
@@ -349,9 +332,13 @@ export function createFeatureAgent(
             }
 
             // info 准备工具集（透传 mode 以条件注入 CLI 管理工具）
+            // info F38 修复：复用 injectSpawnToolIfAbsent 的 spawn_subagent 注入逻辑，
+            // info 使问答模式主流程（App/Terminal/Desktop/Wallpaper）也能获得子智能体委派能力
             const featureKey = params.terminalKey;
             const rawTools = getFeatureTools(featureKey, mode);
-            const tools = createToolAdapter(rawTools);
+            const tools = createToolAdapter(
+              injectSpawnToolIfAbsent(rawTools, subagentAccess),
+            );
 
             // info 统一从后端 DB 读取历史消息（单一权威源，不再信任前端注入的 history）
             // info 多模态附件上下文由 DB 中 user 消息的 parts 字段保留，getMessages 返回纯文本时附件丢失为已知限制

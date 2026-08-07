@@ -446,4 +446,11 @@ export enum StoreStorageKey {
 
   // info TOTP 绑定存储
   TotpBindsStore = 'TOTP_BINDS_STORE',
+
+  // info Agent 配置存储（agent 表）
+  AgentStore = 'agent',
+  // info 渠道配置存储（agent_channel 表）
+  AgentChannelStore = 'agent_channel',
+  // info 渠道任务订阅存储（agent_channel_task 表）
+  AgentChannelTaskStore = 'agent_channel_task',
 }

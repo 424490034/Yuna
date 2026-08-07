@@ -20,7 +20,7 @@ export default async function (requestData: RequestType) {
   }
 
   // info 从本地 SQLite agentTable 读取配置（不存在时返回默认值，不视为错误）
-  const existing = agentDataService.getAgent(agentId);
+  const existing = await agentDataService.getAgent(agentId);
   const configuration = existing?.configuration ?? {};
   const claudePermissionMode = normalizeClaudePermissionMode(
     configuration.claude_permission_mode,

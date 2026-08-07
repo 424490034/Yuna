@@ -278,7 +278,6 @@
     "dayjs": "^1.11.10",
     "default-gateway": "^6.0.3",
     "discord.js": "^14.26.4",
-    "drizzle-orm": "^0.44.7",
     "electron-is": "^3.0.0",
     "electron-log": "^5.4.4",
     "electron-notifications-win": "^0.8.0",
@@ -335,6 +334,7 @@
     "zod": "^4.1.13"
   },
   "devDependencies": {
+    "drizzle-orm": "^0.44.7",
     "@ai-sdk/react": "^3.0.147",
     "@ant-design/icons": "^4.7.0",
     "@ant-design/x": "^2.1.1",

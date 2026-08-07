@@ -103,13 +103,13 @@ export const IssueStepContent = ({
   );
 };
 
-/** 内容容器 */
+/** 内容容器 — Popover 内部留白，避免文字与边框紧挨 */
 const ContentWrapper = styled.div`
   display: flex;
   flex-direction: column;
   gap: 12px;
   width: 280px;
-  padding: 4px;
+  padding: 12px 16px;
 `;
 
 /** 步骤头 — 等宽档案签发进度 */

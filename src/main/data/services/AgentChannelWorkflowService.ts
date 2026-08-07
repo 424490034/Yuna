@@ -1,5 +1,5 @@
 import { agentChannelService, type CreateChannelInput } from './AgentChannelService';
-import type { AgentChannelRow } from '../db/schemas/agentChannel';
+import type { AgentChannelRow } from '../../utils/nodeServer/store/ai/agentStore';
 import { channelAdapterRegistry } from '../../utils/nodeServer/server/channels/ChannelAdapterRegistry';
 import { validateChannelConfig } from '../../utils/nodeServer/server/channels/types';
 import { aiLogger } from '../../utils/logger';
@@ -29,7 +29,7 @@ class AgentChannelWorkflowService {
     // info 2. 写入 SQLite
     let channel: AgentChannelRow;
     try {
-      channel = agentChannelService.createChannel(data);
+      channel = await agentChannelService.createChannel(data);
     } catch (err) {
       logger.error('[ChannelWorkflow] 创建渠道数据库记录失败:', err);
       throw new Error('创建渠道失败：数据库写入错误');
@@ -51,7 +51,7 @@ class AgentChannelWorkflowService {
       // info 4. 连接失败 → 回滚删除数据库记录
       logger.error(`[ChannelWorkflow] 渠道连接失败，回滚: ${channel.id}`, err);
       try {
-        agentChannelService.deleteChannel(channel.id);
+        await agentChannelService.deleteChannel(channel.id);
       } catch (rollbackErr) {
         logger.error('[ChannelWorkflow] 回滚删除数据库记录失败:', rollbackErr);
       }
@@ -69,7 +69,7 @@ class AgentChannelWorkflowService {
     updates: Partial<Omit<AgentChannelRow, 'id' | 'createdAt'>>,
   ): Promise<AgentChannelRow> {
     // info 1. 读取现有渠道
-    const existing = agentChannelService.getChannel(id);
+    const existing = await agentChannelService.getChannel(id);
     if (!existing) {
       throw new Error(`渠道不存在: ${id}`);
     }
@@ -84,7 +84,7 @@ class AgentChannelWorkflowService {
     // info 3. 更新数据库
     let updated: AgentChannelRow | undefined;
     try {
-      updated = agentChannelService.updateChannel(id, updates);
+      updated = await agentChannelService.updateChannel(id, updates);
       if (!updated) {
         throw new Error('数据库更新未返回数据');
       }
@@ -111,7 +111,7 @@ class AgentChannelWorkflowService {
       // info 5. 重连失败 → 回滚数据库更新
       logger.error(`[ChannelWorkflow] 渠道重连失败，回滚: ${id}`, err);
       try {
-        agentChannelService.updateChannel(id, {
+        await agentChannelService.updateChannel(id, {
           config: existing.config,
           name: existing.name,
           agentId: existing.agentId ?? undefined,
@@ -135,7 +135,7 @@ class AgentChannelWorkflowService {
    */
   async deleteChannel(id: string): Promise<void> {
     // info 1. 读取现有渠道
-    const existing = agentChannelService.getChannel(id);
+    const existing = await agentChannelService.getChannel(id);
     if (!existing) {
       throw new Error(`渠道不存在: ${id}`);
     }
@@ -154,7 +154,7 @@ class AgentChannelWorkflowService {
 
     // info 3. 删除数据库记录
     try {
-      agentChannelService.deleteChannel(id);
+      await agentChannelService.deleteChannel(id);
     } catch (err) {
       logger.error('[ChannelWorkflow] 删除渠道数据库记录失败:', err);
       throw new Error('删除渠道失败：数据库写入错误');

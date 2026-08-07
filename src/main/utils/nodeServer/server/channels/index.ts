@@ -36,7 +36,7 @@ export const channelList = async (_params: {
   error?: string;
 }> => {
   try {
-    const dbChannels = agentChannelService.listChannels();
+    const dbChannels = await agentChannelService.listChannels();
     const typeMap = new Map<
       string,
       Array<{
@@ -104,7 +104,7 @@ export const channelAccounts = async (params: {
   try {
     const channelType = params.data.channelType;
     // info 尝试从 SQLite 读取
-    const dbChannels = agentChannelService.listChannels({ type: channelType });
+    const dbChannels = await agentChannelService.listChannels({ type: channelType });
     if (dbChannels.length > 0) {
       return {
         success: true,
@@ -145,7 +145,7 @@ export const channelConfig = async (params: {
   try {
     const config = params.data;
     // info 查找是否已有相同 accountId 的渠道
-    const existing = agentChannelService.listChannels({
+    const existing = await agentChannelService.listChannels({
       type: config.channelType,
     });
     const match = existing.find(
@@ -197,7 +197,7 @@ export const channelDelete = async (params: {
     const { channelType, accountId } = params.data;
     if (accountId) {
       // info 删除单个账号
-      const existing = agentChannelService.listChannels({ type: channelType });
+      const existing = await agentChannelService.listChannels({ type: channelType });
       const match = existing.find(
         (c) => (c.config as { accountId?: string })?.accountId === accountId,
       );
@@ -206,7 +206,7 @@ export const channelDelete = async (params: {
       }
     } else {
       // info 删除整个渠道类型的所有账号
-      const all = agentChannelService.listChannels({ type: channelType });
+      const all = await agentChannelService.listChannels({ type: channelType });
       for (const ch of all) {
         await agentChannelWorkflowService.deleteChannel(ch.id);
       }
@@ -243,7 +243,7 @@ export const channelForm = async (params: {
   try {
     const { channelType, accountId } = params.data;
     // info 尝试从 SQLite 查找
-    const dbChannels = agentChannelService.listChannels({ type: channelType });
+    const dbChannels = await agentChannelService.listChannels({ type: channelType });
     const dbMatch = dbChannels.find(
       (c) => (c.config as { accountId?: string })?.accountId === accountId,
     );
@@ -275,12 +275,12 @@ export const channelBinding = async (params: {
 }): Promise<{ success: boolean; error?: string }> => {
   try {
     const { channelType, accountId, agentId } = params.data;
-    const existing = agentChannelService.listChannels({ type: channelType });
+    const existing = await agentChannelService.listChannels({ type: channelType });
     const match = existing.find(
       (c) => (c.config as { accountId?: string })?.accountId === accountId,
     );
     if (match) {
-      agentChannelService.updateChannel(match.id, { agentId });
+      await agentChannelService.updateChannel(match.id, { agentId });
     } else {
       aiLogger.warn(
         `[channelBinding] 未找到匹配的渠道: ${channelType}/${accountId}`,
@@ -304,12 +304,12 @@ export const channelClearBinding = async (params: {
 }): Promise<{ success: boolean; error?: string }> => {
   try {
     const { channelType, accountId } = params.data;
-    const existing = agentChannelService.listChannels({ type: channelType });
+    const existing = await agentChannelService.listChannels({ type: channelType });
     const match = existing.find(
       (c) => (c.config as { accountId?: string })?.accountId === accountId,
     );
     if (match) {
-      agentChannelService.updateChannel(match.id, { agentId: null });
+      await agentChannelService.updateChannel(match.id, { agentId: null });
     }
     // info 广播配置变更
     broadcastToAllWindows(null, 'channel.config_changed', {
@@ -407,7 +407,7 @@ export const channelConnect = async (params: {
   try {
     const { channelType, accountId } = params.data;
     // info 尝试从 SQLite 查找配置
-    const dbChannels = agentChannelService.listChannels({ type: channelType });
+    const dbChannels = await agentChannelService.listChannels({ type: channelType });
     const dbMatch = dbChannels.find(
       (c) => (c.config as { accountId?: string })?.accountId === accountId,
     );

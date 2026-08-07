@@ -328,58 +328,88 @@ class McpServerStoreClass extends ListModel {
 
   // info 幂等写入内置 server 配置（参照 roleModel.ensureBuiltinTemplates）
   // info 仅当 builtinId 不存在时插入，使用确定性 serverId，保证 seed 幂等
+  // info 修复:builtinId 已存在但 name/serverId 与 seed 不一致时更新(修复旧版 cherry-tools 等存量残留)
   async ensureBuiltinServers(defs: BuiltinSeedRow[]): Promise<string[]> {
     const existing = await this.getAll();
-    const existingBuiltinIds = new Set(
-      existing.filter((s) => s.isBuiltin).map((s) => s.builtinId),
+    const existingByBuiltinId = new Map(
+      existing.filter((s) => s.isBuiltin).map((s) => [s.builtinId, s] as const),
     );
     const added: string[] = [];
+    const updated: string[] = [];
     const now = +new Date();
 
     for (const def of defs) {
-      if (existingBuiltinIds.has(def.builtinId)) {
+      const current = existingByBuiltinId.get(def.builtinId);
+      if (!current) {
+        // info builtinId 不存在:插入新行
+        const data = {
+          serverId: def.serverId,
+          name: def.name,
+          transport: 'inMemory' as McpTransportType,
+          command: null,
+          args: null,
+          env: null,
+          baseUrl: null,
+          headers: null,
+          // info 内置 server 恒自动连接
+          autoStart: 1,
+          autoApproveTools: def.autoApproveTools.length > 0 ? JSON.stringify(def.autoApproveTools) : null,
+          disabledTools: null,
+          disabledAutoApproveTools: null,
+          isTrusted: 1, // info 内置 server 默认信任
+          sortOrder: 0,
+          isActive: 1,
+          shareWithOpenclaw: 1,
+          timeout: null,
+          isBuiltin: 1,
+          builtinId: def.builtinId,
+          source: 'builtin',
+          createTime: now,
+          updateTime: now,
+        };
+
+        try {
+          await this.insertSql({ name: this.modelKey, data });
+          added.push(def.builtinId);
+        } catch (err) {
+          // info 唯一约束冲突(serverId 重复)忽略,保证启动幂等不阻塞
+          const msg = err instanceof Error ? err.message : String(err);
+          if (/unique|constraint|duplicate|SQLITE_CONSTRAINT/i.test(msg)) {
+            continue;
+          }
+          // info 其他错误(磁盘满/表锁等)记录但不阻塞启动
+          // eslint-disable-next-line no-console
+          console.error(`[McpServerStore] 内置 server 插入失败 ${def.builtinId}: ${msg}`);
+        }
         continue;
       }
 
-      const data = {
-        serverId: def.serverId,
-        name: def.name,
-        transport: 'inMemory' as McpTransportType,
-        command: null,
-        args: null,
-        env: null,
-        baseUrl: null,
-        headers: null,
-        // info 内置 server 恒自动连接
-        autoStart: 1,
-        autoApproveTools: def.autoApproveTools.length > 0 ? JSON.stringify(def.autoApproveTools) : null,
-        disabledTools: null,
-        disabledAutoApproveTools: null,
-        isTrusted: 1, // info 内置 server 默认信任
-        sortOrder: 0,
-        isActive: 1,
-        shareWithOpenclaw: 1,
-        timeout: null,
-        isBuiltin: 1,
-        builtinId: def.builtinId,
-        source: 'builtin',
-        createTime: now,
-        updateTime: now,
-      };
-
-      try {
-        await this.insertSql({ name: this.modelKey, data });
-        added.push(def.builtinId);
-      } catch (err) {
-        // info 唯一约束冲突(serverId 重复)忽略,保证启动幂等不阻塞
-        const msg = err instanceof Error ? err.message : String(err);
-        if (/unique|constraint|duplicate|SQLITE_CONSTRAINT/i.test(msg)) {
-          continue;
+      // info builtinId 已存在:校验 name/serverId 是否与 seed 一致,不一致则修复
+      // info 场景:旧版内置 server 名称为 cherry-tools,现统一为 yuna-tools,需迁移存量数据
+      // info 仅更新 name 与 serverId,保留 builtinId 与用户自定义字段(autoApproveTools 等)
+      if (current.name !== def.name || current.id !== def.serverId) {
+        try {
+          await this.updateSql({
+            name: this.modelKey,
+            where: ['serverId', current.id],
+            data: {
+              name: def.name,
+              serverId: def.serverId,
+              updateTime: now,
+            },
+          });
+          updated.push(def.builtinId);
+        } catch (err) {
+          // info 更新失败(如新 serverId 唯一约束冲突)记录但不阻塞
+          // eslint-disable-next-line no-console
+          console.error(`[McpServerStore] 内置 server 更新失败 ${def.builtinId}: ${String(err)}`);
         }
-        // info 其他错误(磁盘满/表锁等)记录但不阻塞启动
-        // eslint-disable-next-line no-console
-        console.error(`[McpServerStore] 内置 server 插入失败 ${def.builtinId}: ${msg}`);
       }
+    }
+
+    if (updated.length > 0) {
+      // eslint-disable-next-line no-console
+      console.info(`[McpServerStore] 已修复 ${updated.length} 个内置 server 名称: ${updated.join(', ')}`);
     }
 
     return added;

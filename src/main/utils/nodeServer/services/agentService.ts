@@ -24,9 +24,9 @@ class AgentService {
    * 获取 Agent 配置
    * 从 agent 表查询完整配置
    */
-  getAgentConfig(agentId: string): AgentConfig | null {
+  async getAgentConfig(agentId: string): Promise<AgentConfig | null> {
     try {
-      const agent = agentDataService.getAgent(agentId);
+      const agent = await agentDataService.getAgent(agentId);
       if (!agent) {
         return null;
       }

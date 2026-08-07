@@ -1,7 +1,8 @@
-import { eq } from 'drizzle-orm';
+// info Agent 数据服务 — 提供 Agent 配置的 CRUD 操作
+// info 适配层：内部委托 agentStore（knex + ListModel 统一管理），对外签名与返回语义不变
+import { agentStore, type AgentRow, type InsertAgentRow } from '../../utils/nodeServer/store/ai/agentStore';
 
-import { getDb } from '../db/index';
-import { agentTable, type AgentRow, type InsertAgentRow } from '../db/schemas/agent';
+export type { AgentRow, InsertAgentRow } from '../../utils/nodeServer/store/ai/agentStore';
 
 /**
  * Agent 数据服务 — 提供 Agent 配置的 CRUD 操作
@@ -11,10 +12,9 @@ class AgentDataService {
    * 创建 Agent
    * info 允许调用方传入自定义 id（如 Feature Agent 的 featureType），不传时自动生成 uuid
    */
-  createAgent(
+  async createAgent(
     data: Omit<InsertAgentRow, 'createdAt' | 'updatedAt'>,
-  ): AgentRow {
-    const db = getDb();
+  ): Promise<AgentRow> {
     // info 默认启用 Plan 模式
     const dataWithDefaults = {
       ...data,
@@ -23,58 +23,38 @@ class AgentDataService {
         permissionMode: data.configuration?.permissionMode ?? 'plan',
       },
     };
-    const result = db.insert(agentTable).values(dataWithDefaults).returning().all();
-    if (!result[0]) {
-      throw new Error('创建 Agent 失败：数据库插入未返回数据');
-    }
-    return result[0];
+    return agentStore.createAgent(dataWithDefaults);
   }
 
   /**
    * 按 ID 获取 Agent
    */
-  getAgent(id: string): AgentRow | undefined {
-    const db = getDb();
-    const result = db.select().from(agentTable).where(eq(agentTable.id, id)).limit(1).all();
-    return result[0];
+  async getAgent(id: string): Promise<AgentRow | undefined> {
+    return agentStore.getAgent(id);
   }
 
   /**
    * 查看所有 Agent 列表
    */
-  listAgents(): AgentRow[] {
-    const db = getDb();
-    return db.select().from(agentTable).all();
+  async listAgents(): Promise<AgentRow[]> {
+    return agentStore.listAgents();
   }
 
   /**
    * 更新 Agent
    */
-  updateAgent(
+  async updateAgent(
     id: string,
     data: Partial<Omit<InsertAgentRow, 'id' | 'createdAt' | 'updatedAt'>>,
-  ): AgentRow | undefined {
-    const db = getDb();
-    const result = db
-      .update(agentTable)
-      .set(data)
-      .where(eq(agentTable.id, id))
-      .returning()
-      .all();
-    return result[0];
+  ): Promise<AgentRow | undefined> {
+    return agentStore.updateAgent(id, data);
   }
 
   /**
    * 删除 Agent
    */
-  deleteAgent(id: string): AgentRow | undefined {
-    const db = getDb();
-    const result = db
-      .delete(agentTable)
-      .where(eq(agentTable.id, id))
-      .returning()
-      .all();
-    return result[0];
+  async deleteAgent(id: string): Promise<AgentRow | undefined> {
+    return agentStore.deleteAgent(id);
   }
 }
 

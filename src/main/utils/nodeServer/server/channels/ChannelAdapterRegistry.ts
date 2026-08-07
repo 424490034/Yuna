@@ -317,7 +317,7 @@ class ChannelAdapterRegistry {
         try {
           const { agentChannelService } =
             await import('../../../../data/services/AgentChannelService');
-          const channels = agentChannelService.listChannels({
+          const channels = await agentChannelService.listChannels({
             type: message.channelType,
           });
           const channel = channels.find(
@@ -326,7 +326,7 @@ class ChannelAdapterRegistry {
             },
           );
           if (channel) {
-            agentChannelService.updateChannel(channel.id, { sessionId });
+            await agentChannelService.updateChannel(channel.id, { sessionId });
           }
         } catch (_err) {
           // info 非关键操作，失败不影响消息处理
@@ -353,7 +353,7 @@ class ChannelAdapterRegistry {
             // info 动态加载 Agent 配置
             const { agentService } =
               await import('../../services/agentService');
-            const agentConfig = agentService.getAgentConfig(config.agentId);
+            const agentConfig = await agentService.getAgentConfig(config.agentId);
             if (agentConfig?.systemPrompt) {
               systemPrompt = `${agentConfig.systemPrompt}\n\n${CHANNEL_SECURITY_PROMPT}`;
             }
@@ -375,7 +375,7 @@ class ChannelAdapterRegistry {
           try {
             const { agentService: agSvc } =
               await import('../../services/agentService');
-            const agentConfig = agSvc.getAgentConfig(config.agentId);
+            const agentConfig = await agSvc.getAgentConfig(config.agentId);
             if (agentConfig?.mcps && agentConfig.mcps.length > 0) {
               const { channelMcpService } = await import('./ChannelMcpService');
               await channelMcpService.prepareForAgent(agentConfig.mcps);
