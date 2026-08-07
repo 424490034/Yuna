@@ -15,7 +15,6 @@ import { defaultFilterFn, defaultSortFn } from './defaultStrategies';
 import {
   getQuickPanelBodyVerticalSpace,
   getQuickPanelHeights,
-  QUICK_PANEL_ITEM_HEIGHT,
   QUICK_PANEL_SAFE_MARGIN,
 } from './heights';
 import {
@@ -41,8 +40,6 @@ import {
   PanelListRegion,
   PanelFixedBottom,
 } from './QuickPanelStyles';
-
-const ITEM_HEIGHT = QUICK_PANEL_ITEM_HEIGHT;
 
 // info 输入查询终止符正则
 const INPUT_QUERY_TERMINATOR_REGEX = /\s/;
@@ -971,7 +968,6 @@ const QuickPanelView: React.FC<QuickPanelViewProps> = ({ inputAdapter }) => {
     fill: fillEffective,
     chromeHeight: measuredChromeHeight ?? undefined,
   });
-  const fixedBottomHeight = fixedBottomItems.length * ITEM_HEIGHT;
 
   const handlePanelMouseMove = useCallback(() => {
     scrollTriggerRef.current = 'initial';
@@ -1025,27 +1021,21 @@ const QuickPanelView: React.FC<QuickPanelViewProps> = ({ inputAdapter }) => {
         {collapsed ? (
           <PanelCollapsedText>无匹配结果</PanelCollapsedText>
         ) : null}
-        {!collapsed || fixedBottomItems.length > 0 ? (
-          <PanelListRegion
-            $height={
-              (collapsed ? 0 : listHeight) + fixedBottomHeight
-            }
-          >
-            {!collapsed
-              ? scrollableItems.map((item, index) => (
-                  <div key={item.id ?? index}>{renderRow(item, index)}</div>
-                ))
-              : null}
-            {fixedBottomItems.length > 0 ? (
-              <PanelFixedBottom>
-                {fixedBottomItems.map((item, index) => (
-                  <div key={item.id ?? index}>
-                    {renderRow(item, scrollableItems.length + index)}
-                  </div>
-                ))}
-              </PanelFixedBottom>
-            ) : null}
+        {!collapsed ? (
+          <PanelListRegion $height={listHeight}>
+            {scrollableItems.map((item, index) => (
+              <div key={item.id ?? index}>{renderRow(item, index)}</div>
+            ))}
           </PanelListRegion>
+        ) : null}
+        {fixedBottomItems.length > 0 ? (
+          <PanelFixedBottom>
+            {fixedBottomItems.map((item, index) => (
+              <div key={item.id ?? index}>
+                {renderRow(item, scrollableItems.length + index)}
+              </div>
+            ))}
+          </PanelFixedBottom>
         ) : null}
         {!ctx.readOnly ? (
           <QuickPanelFooter

@@ -231,12 +231,6 @@ export const ComposerToolbarShortcuts: React.FC<ComposerToolbarShortcutsProps> =
     [candidates],
   );
 
-  // info 固定行
-  const pinnedRows = useMemo<CustomizeRow[]>(
-    () => pinnedIds.map((id) => ({ id, candidate: candidateById.get(id) })),
-    [candidateById, pinnedIds],
-  );
-  const visiblePinnedRows = useMemo(() => pinnedRows.filter((row) => row.candidate), [pinnedRows]);
   const pinnedIdSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
   const candidateIds = useMemo(() => candidates.map((candidate) => candidate.id), [candidates]);
   const leadingCandidateIds = useMemo(
@@ -277,6 +271,26 @@ export const ComposerToolbarShortcuts: React.FC<ComposerToolbarShortcutsProps> =
     [candidateIds, customizeOrderState.preferredOrder, leadingCandidateIds, pinnedIds],
   );
 
+  // info 工具栏固定行的固定候选顺序:leading 项优先,其余按候选顺序
+  // info 与自定义面板顺序(pinnedIds 插入序)解耦,保证开启项位置稳定不随开关重排
+  const orderedCandidateIds = useMemo(
+    () => [
+      ...leadingCandidateIds,
+      ...candidateIds.filter((id) => !leadingCandidateIds.includes(id)),
+    ],
+    [candidateIds, leadingCandidateIds],
+  );
+
+  // info 固定行:按候选顺序固定排序,开启项位置稳定不随开关重排
+  const pinnedRows = useMemo<CustomizeRow[]>(
+    () =>
+      orderedCandidateIds
+        .filter((id) => pinnedIdSet.has(id))
+        .map((id) => ({ id, candidate: candidateById.get(id) })),
+    [candidateById, orderedCandidateIds, pinnedIdSet],
+  );
+  const visiblePinnedRows = useMemo(() => pinnedRows.filter((row) => row.candidate), [pinnedRows]);
+
   const customizeRows = useMemo<CustomizeRow[]>(
     () => customizeOrderIds.map((id) => ({ id, candidate: candidateById.get(id) })),
     [candidateById, customizeOrderIds],
@@ -298,7 +312,7 @@ export const ComposerToolbarShortcuts: React.FC<ComposerToolbarShortcutsProps> =
     [onPinnedIdsChange],
   );
 
-  // info 切换固定状态
+  // info 切换固定状态:按固定候选顺序生成新列表,位置稳定不重排
   const togglePinned = useCallback(
     (id: string, checked: boolean) => {
       const nextPinnedIdSet = new Set(pinnedIds);
@@ -308,10 +322,10 @@ export const ComposerToolbarShortcuts: React.FC<ComposerToolbarShortcutsProps> =
         nextPinnedIdSet.delete(id);
       }
       requestPinnedIdsChange(
-        customizeOrderIds.filter((candidateId) => nextPinnedIdSet.has(candidateId)),
+        orderedCandidateIds.filter((candidateId) => nextPinnedIdSet.has(candidateId)),
       );
     },
-    [customizeOrderIds, pinnedIds, requestPinnedIdsChange],
+    [orderedCandidateIds, pinnedIds, requestPinnedIdsChange],
   );
 
   // info 重置固定工具

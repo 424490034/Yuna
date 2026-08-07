@@ -94,11 +94,9 @@ export const PanelListRegion = styled.div<{ $height: number }>`
 `;
 
 // info 面板底部固定区域
+// info 独立于滚动区之外,固定在底部,不参与滚动、不遮列表
 export const PanelFixedBottom = styled.div`
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
+  flex-shrink: 0;
   background: transparent;
 `;
 
