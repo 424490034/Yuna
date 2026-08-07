@@ -16,6 +16,7 @@ import { aiLogger } from '../../logger';
 import type { UIMessageChunk } from 'ai';
 import { ClaudeCodeRuntimeDriver } from '../runtimes/claudeCode/ClaudeCodeRuntimeDriver';
 import { buildClaudeCodeQueryRequestForAgentSession } from '../runtimes/claudeCode/agentSessionWarmup';
+import { resolveSubagentPermissionMode } from './subagentPermissionMode';
 import {
   removeSteerHolder,
   type AgentRuntimeUserInput,
@@ -111,6 +112,10 @@ export interface AgentSessionRuntimeEntry {
   agentType: string;
   status: AgentSessionRuntimeStatus;
   pendingTurns: Array<{ message: string }>;
+  // info 技能白名单（skill 名列表，注入 Claude Code SDK）
+  skills?: string[];
+  // info 参考项目路径(cwd,来自 $ workspace token,限制 Claude Code 执行范围)
+  cwd?: string;
   driver: ClaudeCodeRuntimeDriver | null;
   /** 实际运行时连接（驱动实例） */
   connection: ClaudeCodeRuntimeDriver | null;
@@ -774,13 +779,25 @@ export class AgentSessionRuntimeService {
   }
 
   // info 排队用户消息（用于 mid-turn steer）
-  enqueueUserMessage(sessionId: string, message: string): void {
+  enqueueUserMessage(sessionId: string, message: string, skills?: string[], cwd?: string): void {
     const entry = this.entries.get(sessionId);
     if (!entry) {
       logger.warn('[AgentSessionRuntimeService] 会话不存在，无法排队消息', {
         sessionId,
       });
       return;
+    }
+
+    // info 更新技能白名单（供 connectDriver 注入 Claude Code SDK）
+    // info skills 变化会触发 rebuild 签名差异，连接重建时生效
+    if (skills && skills.length > 0) {
+      entry.skills = skills;
+    }
+
+    // info 更新参考项目路径(cwd,来自 $ workspace token,限制执行范围)
+    // info cwd 变化会触发 rebuild 签名差异，连接重建时生效
+    if (cwd) {
+      entry.cwd = cwd;
     }
 
     // info 检查是否在活跃轮次中
@@ -1639,14 +1656,17 @@ export class AgentSessionRuntimeService {
 
       // info 通过 buildClaudeCodeQueryRequestForAgentSession 构建完整 SDK Options
       // info 包含 canUseTool/hooks/mcpServers/systemPrompt/env/resume 等完整字段
+      // info skills: 注入技能白名单（由 enqueueUserMessage 携带，供 Claude Code SDK 加载）
+      // info permissionMode: 冷启动时从 subagent 配置读取（featureType 内置 Agent 走独立链路由调用方传入）
       const { sdkOptions } = await buildClaudeCodeQueryRequestForAgentSession({
         sessionId: entry.sessionId,
         agentId: entry.agentId,
-        cwd: process.cwd(),
-        permissionMode: 'default',
+        cwd: entry.cwd ?? process.cwd(),
+        permissionMode: resolveSubagentPermissionMode(entry.agentId),
         model: entry.connectionTarget?.modelId,
         mcpConfigs,
         resume: entry.lastResumeToken,
+        skills: entry.skills,
       });
 
       // info 连接驱动

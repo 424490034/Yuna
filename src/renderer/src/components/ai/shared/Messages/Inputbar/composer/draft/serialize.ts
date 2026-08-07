@@ -60,6 +60,6 @@ export function serializeJSONContent(json: JSONContent): ComposerSerializedDraft
 
 // info 验证 kind 是否为合法值
 function isValidKind(value: string): value is ComposerTokenKind {
-  const validKinds = ['file', 'model', 'knowledge', 'command', 'reference', 'promptVariable', 'quote', 'folder', 'skill', 'agent'];
+  const validKinds = ['file', 'model', 'knowledge', 'command', 'reference', 'promptVariable', 'quote', 'folder', 'skill', 'agent', 'workspace'];
   return validKinds.includes(value);
 }

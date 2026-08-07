@@ -39,6 +39,10 @@ export interface AgentSessionSendMessageRequest {
   message: string;
   // info 附件列表（类型/URL/名称）
   attachments?: Array<{ type: string; url: string; name: string }>;
+  // info 本消息启用的技能白名单（skill 名列表，注入 Claude Code SDK）
+  skills?: string[];
+  // info 参考项目路径(cwd,来自 $ workspace token,限制 Claude Code 执行范围)
+  cwd?: string;
 }
 
 // info Agent Session 发送消息响应

@@ -98,8 +98,7 @@ jest.mock('styled-components', () => {
 // info 导入被测组件
 import { AgentChatContent } from '../AgentChatContent';
 
-describe('AgentChatContent — 界面渲染', () => {
-  it('应渲染 ChatShell 与导航栏', async () => {
+describe('AgentChatContent — 界面渲染', () => {  it('应渲染 ChatShell 与导航栏', async () => {
     render(<AgentChatContent agentId="agent-1" agentName="测试Agent" />);
     expect(screen.getByTestId('chat-shell')).toBeInTheDocument();
     expect(screen.getByText('测试Agent')).toBeInTheDocument();

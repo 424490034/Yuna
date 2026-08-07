@@ -45,6 +45,10 @@ export interface AgentSessionEnqueueUserMessageRequestBody {
   sessionId: string;
   // info 用户消息内容
   message: string;
+  // info 技能白名单（skill 名列表，透传至运行时注入 Claude Code SDK）
+  skills?: string[];
+  // info 参考项目路径(cwd,来自 $ workspace token,限制 Claude Code 执行范围)
+  cwd?: string;
 }
 
 // info enqueueUserMessage 响应体
@@ -158,7 +162,7 @@ export async function enqueueAgentSessionUserMessage(
     AgentSessionEnqueueUserMessageRequestBody
   >,
 ) {
-  const { sessionId, message } = requestData.requestBody.body;
+  const { sessionId, message, skills, cwd } = requestData.requestBody.body;
 
   // info 参数校验
   if (!sessionId || !message) {
@@ -171,7 +175,7 @@ export async function enqueueAgentSessionUserMessage(
 
   try {
     const service = getAgentSessionRuntimeService();
-    service.enqueueUserMessage(sessionId, message);
+    service.enqueueUserMessage(sessionId, message, skills, cwd);
 
     logger.info('[AgentSessionTurnIPC] enqueueUserMessage 成功', {
       sessionId,

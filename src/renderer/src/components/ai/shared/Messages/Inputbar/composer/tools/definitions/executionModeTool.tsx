@@ -63,18 +63,23 @@ type ExecutionModeToolContext = ToolRenderContext<
 >;
 
 // info 执行模式运行时组件
-// info 注册 launcher:点击后 quick panel 打开 5 档执行模式列表,选择后持久化到 agent 配置
+// info 注册 launcher:点击后 quick panel 打开执行模式列表,选择后持久化到 aiRuntime Agent 配置
+// info 双体系适配:featureType 内置 Agent 走 featureAgent 链路,自定义/预置子智能体走 subagent 链路
 const ExecutionModeToolRuntime = ({ context }: { context: ExecutionModeToolContext }) => {
   const { launcher, session: _session } = context;
 
-  const agentId = _session?.agentId ?? null;
+  // info 优先使用 featureType（components/ai/shared 独立体系的内置 Agent），
+  // info 回退到 session.agentId（AgentComposer 的自定义/预置子智能体）
+  const featureType = _session?.featureType ?? null;
+  const agentId = featureType ?? _session?.agentId ?? null;
+
   const { agent, isLoading: isAgentLoading } = useAgent(agentId);
   const { updateAgent, isLoading: isUpdateLoading } = useUpdateAgent();
 
   // info 当前执行模式(默认 default)
   const currentMode = agent?.configuration?.permission_mode ?? 'default';
 
-  // info 选择执行模式并持久化
+  // info 选择执行模式并持久化（按体系分发由 useUpdateAgent 内部处理）
   const handleSelectMode = useCallback(
     async (nextMode: string) => {
       if (!agentId) return;
@@ -84,9 +89,13 @@ const ExecutionModeToolRuntime = ({ context }: { context: ExecutionModeToolConte
   );
 
   // info 构建执行模式列表项
+  // info auto 档仅 featureType 体系支持（subagent PermissionMode 类型仅 4 档），非 featureType 时隐藏
   const modeItems = useMemo<QuickPanelListItem[]>(
-    () =>
-      EXECUTION_MODE_CARDS.map((card) => ({
+    () => {
+      const cards = featureType
+        ? EXECUTION_MODE_CARDS
+        : EXECUTION_MODE_CARDS.filter((card) => card.mode !== 'auto');
+      return cards.map((card) => ({
         id: `execution-mode-${card.mode}`,
         label: card.label,
         description: card.description,
@@ -103,8 +112,9 @@ const ExecutionModeToolRuntime = ({ context }: { context: ExecutionModeToolConte
           options.context.close();
           void handleSelectMode(card.mode);
         },
-      })),
-    [currentMode, handleSelectMode, isAgentLoading, isUpdateLoading],
+      }));
+    },
+    [currentMode, featureType, handleSelectMode, isAgentLoading, isUpdateLoading],
   );
 
 // info 创建执行模式启动器

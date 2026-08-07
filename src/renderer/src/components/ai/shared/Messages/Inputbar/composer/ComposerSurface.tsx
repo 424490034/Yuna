@@ -841,6 +841,16 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
         const list = options.items.map((item) =>
           toQuickPanelListItem(item, options.command),
         );
+        // info 建议面板标题：根据触发字符区分（/ 命令与技能、@ 引用、# 知识库、$ 项目）
+        const panelTitle = source.char === '/'
+          ? '命令与技能'
+          : source.char === '#'
+            ? '知识库'
+            : source.char === '@'
+              ? '引用'
+              : source.char === '$'
+                ? '项目'
+                : undefined;
         if (
           panel.isVisible &&
           suggestionPanelSymbolRef.current === source.char
@@ -850,7 +860,7 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
           suggestionPanelSymbolRef.current = source.char;
           panel.open({
             symbol: source.char,
-            title: undefined,
+            title: panelTitle,
             list,
             manageListExternally: true,
             triggerInfo: { type: 'input' },

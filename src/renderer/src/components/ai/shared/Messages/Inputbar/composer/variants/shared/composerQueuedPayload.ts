@@ -2,7 +2,7 @@
 // info 将序列化的 Composer 草稿转换为排队消息载荷
 // info 参考 composerQueuedPayload.ts 设计
 
-import type { ComposerSerializedDraft } from '../../types';
+import type { ComposerSerializedDraft, ComposerSerializedToken } from '../../types';
 import type { FileUIPart, SendMessagePayload } from '../../../types';
 import { getComposerTokenIds } from './composerTokens';
 
@@ -23,6 +23,21 @@ export function hasUnsyncedComposerAttachments(files: FileUIPart[], attachedFile
   return attachedFiles.length !== files.length;
 }
 
+// info 从序列化 token 中提取 $ workspace 的项目路径(cwd)
+// info 找到 kind='workspace' 的 token,读取 payload.projectLocalPath 作为参考项目路径
+// info 用于规范 Claude SDK 等运行时的执行范围;仅取第一个(设计上 $ 只能选一个)
+export function extractWorkspaceCwd(
+  tokens: readonly ComposerSerializedToken[],
+): string | undefined {
+  for (const token of tokens) {
+    if (token.kind !== 'workspace') continue;
+    const payload = token.payload as { projectLocalPath?: string } | undefined;
+    const projectPath = payload?.projectLocalPath;
+    if (projectPath) return projectPath;
+  }
+  return undefined;
+}
+
 // info 将序列化草稿转换为排队消息载荷
 // info 修剪边界空白行，按 Token ID 过滤附件，构建文本部分
 export function buildComposerQueuedPayload(
@@ -36,10 +51,14 @@ export function buildComposerQueuedPayload(
   if (hasUnsyncedComposerAttachments(files, attachedFiles)) return null;
   if (requireText ? !hasText : !hasText && attachedFiles.length === 0) return null;
 
+  // info 提取 $ workspace 项目路径作为 cwd(参考项目路径,限制运行时执行范围)
+  const workspaceCwd = extractWorkspaceCwd(draft.tokens);
+
   return {
     text,
     files: attachedFiles.length ? attachedFiles : undefined,
     tokens: draft.tokens,
+    ...(workspaceCwd ? { cwd: workspaceCwd } : {}),
     ...extra?.(tokenIds, attachedFiles),
   };
 }

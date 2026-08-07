@@ -283,10 +283,16 @@ export const AgentChatContent: React.FC<AgentChatContentProps> = ({
             url: p?.url ?? '',
             name: p?.filename ?? '',
           }));
+        // info 提取技能白名单（由 AgentComposer 从选中 skill token 生成）
+        const skills = options?.body?.skills ?? undefined;
+        // info 提取参考项目路径(cwd,由 $ workspace token 生成,限制运行时执行范围)
+        const cwd = options?.body?.cwd ?? undefined;
         await sessionSync.sendMessage({
           sessionId: currentSessionId,
           message: text,
           ...(attachments.length > 0 ? { attachments } : {}),
+          ...(skills && skills.length > 0 ? { skills } : {}),
+          ...(cwd ? { cwd } : {}),
         });
       } catch {
         // info 发送失败提示用户

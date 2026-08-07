@@ -221,6 +221,8 @@ interface ComposerQueuedMessagePayload {
   permissionMode?: 'default' | 'plan';
   planModelId?: string;
   smallModelId?: string;
+  // info 参考项目路径(cwd,来自 $ workspace token,限制运行时执行范围)
+  cwd?: string;
 }
 
 // info 话题类型
@@ -333,6 +335,8 @@ export interface ChatComposerProps {
       permissionMode?: 'default' | 'plan';
       planModelId?: string;
       smallModelId?: string;
+      // info 参考项目路径(cwd,来自 $ workspace token)
+      cwd?: string;
     },
   ) => void | Promise<void>;
   captureLocalSendScrollEligibility?: () => void;
@@ -1719,11 +1723,13 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
               onSelect: () => {
                 const nextMode = permissionMode === 'plan' ? 'default' : 'plan';
                 handlePermissionModeChange(nextMode);
-                // info 切换到 plan 模式时，自动设置 Claude SDK 执行模式为 plan
-                if (nextMode === 'plan' && selectedAssistantId) {
+                // info 切换到 plan 模式时，自动设置 Claude SDK 执行模式为自动（auto）
+                // info 目标 Agent 优先 featureType（独立体系内置 Agent），回退到选中的子智能体
+                const executionTargetId = featureType ?? selectedAssistantId;
+                if (nextMode === 'plan' && executionTargetId) {
                   void updateExecutionMode({
-                    agentId: selectedAssistantId,
-                    permission_mode: 'plan',
+                    agentId: executionTargetId,
+                    permission_mode: 'auto',
                   });
                 }
               },
@@ -1731,7 +1737,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
           ]
         : []),
       // info P2: Claude SDK 执行模式选择（5 档：默认/接受编辑/计划模式/绕过权限/自动）
-      // info 仅 Plan 模式且选中 Agent 时可用，点击打开执行模式弹框（launcher id='execution-mode'）
+      // info 仅 Plan 模式且存在执行模式目标 Agent（featureType 内置 Agent 或选中子智能体）时可用
       ...(showPermissionModeToggle
         ? ([
             {
@@ -1741,7 +1747,10 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
               customizePlacement: 'leading' as const,
               requiresPanel: false,
               availableWithoutModel: true,
-              disabled: !(permissionMode === 'plan' && selectedAssistantId),
+              disabled: !(
+                permissionMode === 'plan' &&
+                (featureType || selectedAssistantId)
+              ),
               onSelect: (args) =>
                 args.unifiedPanelControl?.open({
                   launcherId: EXECUTION_MODE_TOOL_ID,
@@ -1756,6 +1765,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
       addNewTopic,
       chatWrite,
       clearContextDisabled,
+      featureType,
       handlePermissionModeChange,
       handleStartNewContext,
       hasNewTopicAction,
@@ -1921,6 +1931,8 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
           ...(payload.permissionMode ? { permissionMode: payload.permissionMode } : {}),
           ...(payload.planModelId ? { planModelId: payload.planModelId } : {}),
           ...(payload.smallModelId ? { smallModelId: payload.smallModelId } : {}),
+          // info 透传参考项目路径(cwd,限制运行时执行范围)
+          ...(payload.cwd ? { cwd: payload.cwd } : {}),
         });
         saveHistory(getComposerHistoryText(payload.userMessageParts));
         return true;
@@ -2356,6 +2368,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
         session={{
           agentId: selectedAssistantId ?? undefined,
           sessionId: scopeKey,
+          featureType,
         }}
       />
       <ResourceEditDialogEventHost />

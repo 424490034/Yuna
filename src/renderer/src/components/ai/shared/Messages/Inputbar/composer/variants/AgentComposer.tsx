@@ -250,6 +250,8 @@ interface ComposerQueuedMessagePayload {
   userMessageParts: unknown[];
   reasoningEffort?: ThinkingOption;
   fastMode?: boolean;
+  // info 参考项目路径(cwd,来自 $ workspace token,限制运行时执行范围)
+  cwd?: string;
 }
 
 // info Agent 文件 Part（与 shared FileUIPart 不同，专用于 accessible path 引用）
@@ -466,6 +468,10 @@ export interface AgentComposerSendBody {
   userMessageParts: ComposerQueuedMessagePayload['userMessageParts'];
   reasoningEffort?: ThinkingOption;
   fastMode?: boolean;
+  // info 技能白名单（skill 名列表，透传至 AgentSession 注入 Claude Code SDK）
+  skills?: string[];
+  // info 参考项目路径(cwd,来自 $ workspace token,限制运行时执行范围)
+  cwd?: string;
 }
 
 export type AgentComposerSendOptions = { body?: AgentComposerSendBody };
@@ -1729,6 +1735,12 @@ const AgentComposerInner = ({
               userMessageParts: [...payload.userMessageParts, ...fileParts],
               reasoningEffort: payload.reasoningEffort,
               ...(payload.fastMode ? { fastMode: true } : {}),
+              // info 提取已选技能名列表，注入 Claude Code SDK 技能白名单
+              ...(selectedSkills.length > 0
+                ? { skills: selectedSkills.map((skill) => skill.name) }
+                : {}),
+              // info 透传参考项目路径(cwd,限制运行时执行范围)
+              ...(payload.cwd ? { cwd: payload.cwd } : {}),
             },
           },
         );
@@ -1748,6 +1760,7 @@ const AgentComposerInner = ({
       captureLocalSendScrollEligibility,
       chatSendMessage,
       saveHistory,
+      selectedSkills,
       sessionId,
       sessionTopicId,
     ],

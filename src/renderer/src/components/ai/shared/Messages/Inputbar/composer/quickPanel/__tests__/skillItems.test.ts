@@ -193,4 +193,53 @@ describe('fetchLocalSkills 数据获取', () => {
     const skills = await fetchLocalSkills();
     expect(skills).toEqual([]);
   });
+
+  it('传入 workspacePath 时按项目实时获取且不缓存', async () => {
+    const projectSkills = [
+      makeSkill({ id: 'p1', name: 'ProjectSkill', source: 'openclaw-workspace' }),
+    ];
+    (axiosInstance.post as jest.Mock).mockResolvedValue({
+      data: { success: true, skills: projectSkills },
+    });
+
+    // info 项目级查询:带 workspacePath 请求体
+    const skills = await fetchLocalSkills('/project/alpha');
+    expect(axiosInstance.post).toHaveBeenCalledWith(
+      expect.stringContaining('/openclaw/skills/list-local'),
+      { workspacePath: '/project/alpha' },
+    );
+    expect(skills.length).toBe(1);
+    expect(skills[0].name).toBe('ProjectSkill');
+
+    // info 再次携带相同 workspacePath 应重新请求(不命中全量缓存)
+    (axiosInstance.post as jest.Mock).mockClear();
+    (axiosInstance.post as jest.Mock).mockResolvedValue({
+      data: { success: true, skills: projectSkills },
+    });
+    await fetchLocalSkills('/project/alpha');
+    expect(axiosInstance.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('workspacePath 查询不影响全量缓存', async () => {
+    // info 先缓存全量(无参调用)
+    (axiosInstance.post as jest.Mock).mockResolvedValue({
+      data: { success: true, skills: [makeSkill({ id: 'a', name: 'Alpha' })] },
+    });
+    const all = await fetchLocalSkills();
+    expect(all.length).toBe(1);
+
+    // info 项目级查询独立请求,不覆盖全量缓存
+    (axiosInstance.post as jest.Mock).mockClear();
+    (axiosInstance.post as jest.Mock).mockResolvedValue({
+      data: { success: true, skills: [makeSkill({ id: 'p', name: 'Proj' })] },
+    });
+    const projectSkills = await fetchLocalSkills('/project/beta');
+    expect(projectSkills.length).toBe(1);
+    expect(projectSkills[0].name).toBe('Proj');
+
+    // info 全量缓存仍可用
+    const allAgain = await fetchLocalSkills();
+    expect(allAgain.length).toBe(1);
+    expect(allAgain[0].name).toBe('Alpha');
+  });
 });

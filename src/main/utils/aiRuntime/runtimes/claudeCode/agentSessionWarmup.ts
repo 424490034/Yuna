@@ -553,6 +553,10 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     ...(settings.disallowedTools && settings.disallowedTools.length > 0
       ? { disallowedTools: settings.disallowedTools }
       : {}),
+    // info 技能白名单（skill 名列表，合并 managed + workspace 发现）
+    ...(settings.skills && settings.skills.length > 0
+      ? { skills: settings.skills }
+      : {}),
     ...(resume ? { resume } : {}),
   };
 

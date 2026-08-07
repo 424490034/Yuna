@@ -417,38 +417,56 @@ async function scanRoot(
 /**
  * 构建技能来源描述符列表
  * 按优先级排序：workspace > agents-skills-project > personal > managed > bundled
+ * @param workspacePath 可选的项目路径；存在时其 .claude/skills 与 skills 目录提升为最高优先级
  */
-async function buildDescriptors(): Promise<SourceDescriptor[]> {
+async function buildDescriptors(workspacePath?: string): Promise<SourceDescriptor[]> {
   const agentsSnapshot = await listAgentsSnapshot();
   const workspaces = dedupePaths(
     agentsSnapshot.agents.map((agent) => expandPath(agent.workspace || '')).filter(Boolean),
   );
 
+  // info 用户选中的项目路径作为最高优先级来源（.claude/skills 与 skills 均扫描）
+  const projectDescriptors: SourceDescriptor[] = workspacePath
+    ? [
+        {
+          root: join(workspacePath, '.claude', 'skills'),
+          source: 'openclaw-workspace',
+          priority: 0,
+        },
+        {
+          root: join(workspacePath, 'skills'),
+          source: 'agents-skills-project',
+          priority: 1,
+        },
+      ]
+    : [];
+
   return [
+    ...projectDescriptors,
     ...workspaces.map((workspace) => ({
       root: join(workspace, 'skills'),
       source: 'openclaw-workspace',
-      priority: 0,
+      priority: 2,
     })),
     ...workspaces.map((workspace) => ({
       root: join(workspace, '.agents', 'skills'),
       source: 'agents-skills-project',
-      priority: 1,
+      priority: 3,
     })),
     {
       root: join(homedir(), '.agents', 'skills'),
       source: 'agents-skills-personal',
-      priority: 2,
+      priority: 4,
     },
     {
       root: getOpenClawSkillsDir(),
       source: 'openclaw-managed',
-      priority: 3,
+      priority: 5,
     },
     {
       root: join(getOpenClawResolvedDir(), 'skills'),
       source: 'openclaw-bundled',
-      priority: 4,
+      priority: 6,
       allowedSkillSlugs: BUNDLED_OPENCLAW_SKILL_ALLOWLIST,
     },
   ];
@@ -490,9 +508,13 @@ function mergeScannedSkills(skills: ScannedSkillRecord[]): LocalSkillRecord[] {
 /**
  * 列出所有本地扫描到的技能
  * 不依赖 Gateway，直接从本地文件系统扫描
+ * @param workspacePath 可选的项目路径；传入时将其 .claude/skills 与 skills 作为最高优先级来源
  */
-export async function listLocalSkills(): Promise<LocalSkillRecord[]> {
-  const [descriptors, configs] = await Promise.all([buildDescriptors(), getAllSkillConfigs()]);
+export async function listLocalSkills(workspacePath?: string): Promise<LocalSkillRecord[]> {
+  const [descriptors, configs] = await Promise.all([
+    buildDescriptors(workspacePath),
+    getAllSkillConfigs(),
+  ]);
 
   const discovered = await Promise.all(descriptors.map((descriptor) => scanRoot(descriptor, configs)));
   return mergeScannedSkills(discovered.flat());

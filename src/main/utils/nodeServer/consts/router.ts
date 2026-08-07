@@ -1073,6 +1073,8 @@ export enum NodeIPCServerUrl {
   FeatureAgentList = '/ai/feature-agent/list',
   // info Feature Agent 配置更新
   FeatureAgentUpdateConfig = '/ai/feature-agent/update-config',
+  // info Feature Agent 配置读取（返回 claude_permission_mode 等配置）
+  FeatureAgentGetConfig = '/ai/feature-agent/get-config',
 
   // info Notepad 编辑器 - 文件读写
   NotepadReadFile = '/notepad/read-file',

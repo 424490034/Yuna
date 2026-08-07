@@ -134,8 +134,16 @@ describe('ExecutionModeToolRuntime launcher 注册', () => {
     expect(launchers[0].sources).not.toContain('popover');
   });
 
-  it('无 agent 时不渲染 launcher(不注册)', () => {
-    const context = makeContext({ session: { agentId: undefined } });
+  it('featureType 会话优先使用 featureType 作为 agentId 读取', () => {
+    const context = makeContext({ session: { featureType: 'edge' } });
+    renderToolRuntime(context);
+
+    // info 应读取 featureType 对应 agent 配置
+    expect(mockUseAgent).toHaveBeenCalledWith('edge');
+  });
+
+  it('无 agent 且无 featureType 时不渲染 launcher(不注册)', () => {
+    const context = makeContext({ session: { agentId: undefined, featureType: undefined } });
     mockUseAgent.mockReturnValue({ agent: null, isLoading: false });
     renderToolRuntime(context);
 

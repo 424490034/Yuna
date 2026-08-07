@@ -5,9 +5,15 @@
 import { listLocalSkills } from '../../../../openclaw/services/skills/local-skill-service';
 
 // info 获取本地技能列表(5 级来源:项目工作区/项目级/个人/已安装/内置)
-export default async function () {
+// info 可选 workspacePath 参数:指定项目时优先返回该项目 .claude/skills 与 skills 目录的技能
+export default async function ({
+  requestBody,
+}: {
+  requestBody: { body: { workspacePath?: string } };
+}) {
+  const workspacePath = requestBody?.body?.workspacePath;
   try {
-    const skills = await listLocalSkills();
+    const skills = await listLocalSkills(workspacePath);
     return { success: true, skills };
   } catch (error) {
     return {

@@ -647,6 +647,8 @@ function V2ChatContentInner({
         permissionMode?: 'default' | 'plan';
         planModelId?: string;
         smallModelId?: string;
+        // info 参考项目路径(cwd,来自 $ workspace token)
+        cwd?: string;
       },
     ) => {
       // info 从 userMessageParts 提取文件附件，转为 FileUIPart（本地路径优先，base64 回退）
@@ -662,6 +664,7 @@ function V2ChatContentInner({
         capabilities.permissionMode = options.permissionMode;
       if (options?.planModelId) capabilities.planModelId = options.planModelId;
       if (options?.smallModelId) capabilities.smallModelId = options.smallModelId;
+      if (options?.cwd) capabilities.cwd = options.cwd;
       if (fileUIParts.length > 0) capabilities.files = fileUIParts;
       onSendMessage(
         text,

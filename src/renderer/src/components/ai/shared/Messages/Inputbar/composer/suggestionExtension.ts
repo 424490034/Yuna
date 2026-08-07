@@ -30,7 +30,8 @@ export interface ComposerSuggestionSource {
   allowSpaces?: boolean;
   allowedPrefixes?: string[] | null;
   startOfLine?: boolean;
-  items: (query: string) => Promise<QuickPanelItem[]>;
+  // info items 接收 query 与 editor（editor 用于读取编辑器内项目上下文，如 $ workspace token）
+  items: (query: string, editor?: Editor) => Promise<QuickPanelItem[]>;
   command: (editor: Editor, range: Range, props: QuickPanelItem) => void;
   // info 面板激活变更回调（headless 模式桥接）
   onActiveChange?: (options: SuggestionActiveChangeOptions) => void;
@@ -114,9 +115,10 @@ export function createComposerSuggestionExtension(
           shouldShow: ({ transaction }) =>
             !transaction.getMeta(COMPOSER_SUPPRESS_SUGGESTION_META),
           // info P1: items 异常处理（防止 API 失败导致面板崩溃）
-          items: async ({ query }: { query: string }) => {
+          // info 传入 editor 供 items 读取编辑器中的项目上下文（如 $ workspace token）
+          items: async ({ query, editor }: { query: string; editor: Editor }) => {
             try {
-              return await source.items(query);
+              return await source.items(query, editor);
             } catch {
               return [{
                 id: `${source.pluginKey}-error`,
@@ -175,6 +177,96 @@ function handleSuggestionCommand(
     .run();
 }
 
+// info 从编辑器内容中提取 $ workspace token 的项目路径
+// info 遍历 tiptap JSON 树,找到 kind='workspace' 的 composerToken,读取 payload.projectLocalPath
+// info 供 "/" 面板按当前选中项目过滤项目级 skills
+function extractWorkspacePathFromEditor(editor: Editor): string | undefined {
+  const json = editor.getJSON();
+  const stack: Array<Record<string, unknown> | Array<unknown>> = [json];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current) continue;
+    if (Array.isArray(current)) {
+      for (const item of current) {
+        if (item && typeof item === 'object') {
+          stack.push(item as Record<string, unknown>);
+        }
+      }
+      continue;
+    }
+    if (current.type === 'composerToken') {
+      const attrs = current.attrs as Record<string, unknown> | undefined;
+      const kind = attrs?.kind;
+      if (kind === 'workspace') {
+        const payload = attrs?.payload as { projectLocalPath?: string } | undefined;
+        const projectPath = payload?.projectLocalPath;
+        if (projectPath) return projectPath;
+      }
+    }
+    const content = current.content;
+    if (Array.isArray(content)) {
+      for (const item of content) {
+        if (item && typeof item === 'object') {
+          stack.push(item as Record<string, unknown>);
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+// info 查找编辑器中已存在的 workspace token 位置(供单选替换)
+// info 返回 token 节点在文档中的 position;未找到返回 undefined
+function findWorkspaceTokenPositions(editor: Editor): number[] {
+  const positions: number[] = [];
+  const json = editor.getJSON();
+  const walk = (node: Record<string, unknown>, base: number): void => {
+    const content = node.content;
+    if (!Array.isArray(content)) return;
+    let offset = base;
+    for (const child of content) {
+      if (!child || typeof child !== 'object') continue;
+      const childNode = child as Record<string, unknown>;
+      if (childNode.type === 'composerToken') {
+        const attrs = childNode.attrs as Record<string, unknown> | undefined;
+        if (attrs?.kind === 'workspace') {
+          positions.push(offset);
+        }
+        offset += 1;
+      } else {
+        walk(childNode, offset);
+        offset += 1;
+      }
+    }
+  };
+  walk(json, 0);
+  return positions;
+}
+
+// info 处理 $ workspace 选择(单选语义)
+// info 设计意图:$ 规定本次对话的参考项目路径(cwd),只能选择一个
+// info 已存在 workspace token 时先删除旧节点,再委托 handleSuggestionCommand 插入新 token
+function handleWorkspaceCommand(
+  editor: Editor,
+  range: Range,
+  props: QuickPanelItem,
+): void {
+  // info 禁用的空状态项不执行操作
+  if (props.disabled) return;
+
+  // info 查找并删除已有 workspace token(单选:先移除旧项目引用)
+  const positions = findWorkspaceTokenPositions(editor);
+  if (positions.length > 0) {
+    // info 从后往前删,避免位置偏移
+    for (const pos of positions.reverse()) {
+      editor.chain().focus().deleteRange({ from: pos, to: pos + 1 }).run();
+    }
+  }
+
+  // info 插入新 workspace token(复用通用命令,删除触发范围 + 插入 token)
+  handleSuggestionCommand(editor, range, props);
+}
+
 // info 处理实体引用（@）选择：删除触发范围，插入引用 token 并异步加载 transcript
 // info 对齐：先删除触发字符范围，再委托 insertEntityReference 处理
 function handleEntityReferenceCommand(
@@ -213,14 +305,18 @@ export function createDefaultSuggestionSources(
       pluginKey: 'composer-slash-suggestion',
       char: '/',
       allowedPrefixes: [' ', '\n', '\t'],
-      items: async (query: string) => {
+      items: async (query: string, editor?: Editor) => {
         // info 合并命令模板与本地技能(按来源分组展示)
+        // info 若编辑器存在 $ workspace token,提取项目路径用于过滤项目级 skills
         const [{ getCommandItems }, { fetchLocalSkillPanelItems }] = await Promise.all([
           import('./quickPanel/commandItems'),
           import('./quickPanel/skillItems'),
         ]);
         const commandItems = getCommandItems(query);
-        const skillItems = await fetchLocalSkillPanelItems(query);
+        const workspacePath = editor
+          ? extractWorkspacePathFromEditor(editor)
+          : undefined;
+        const skillItems = await fetchLocalSkillPanelItems(query, workspacePath);
         return [...commandItems, ...skillItems];
       },
       command: handleSuggestionCommand,
@@ -258,7 +354,9 @@ export function createDefaultSuggestionSources(
         const { getProjectListItems } = await import('./quickPanel/projectListSource');
         return getProjectListItems(query);
       },
-      command: handleSuggestionCommand,
+      // info $ 单选:选择项目前先移除已有 workspace token,再插入新 token
+      // info 设计意图:$ 规定本次对话的参考项目路径(cwd),只能选择一个
+      command: handleWorkspaceCommand,
     },
   ];
 

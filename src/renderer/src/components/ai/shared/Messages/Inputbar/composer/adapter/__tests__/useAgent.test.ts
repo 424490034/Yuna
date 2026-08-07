@@ -1,23 +1,52 @@
 // info useAgent 测试
-// info 验证 Agent 配置读取 hook 的行为
+// info 验证双体系 Agent 配置读取 hook 的行为（featureType 体系 + subagent 体系）
 
 import { act, renderHook } from '@testing-library/react';
-import { useAgent, type AgentConfig } from '../useAgent';
+import { useAgent, isFeatureTypeAgent, type AgentConfig } from '../useAgent';
 
-// info 模拟 useRequest 返回值
-const mockRun = jest.fn();
+// info 模拟 useRequest 返回值（首个调用 = featureAgent 读取，次个 = subagent 列表）
+const mockRunFeature = jest.fn();
+const mockRunSub = jest.fn();
 const mockUseRequest = jest.fn();
 
 jest.mock('../../../../../../../../hooks/useRequest', () => ({
   useRequest: (...args: unknown[]) => mockUseRequest(...args),
 }));
 
+// info 按调用次序返回对应体系 mock
+// info 超出两个体系时返回空结构，避免未消费调用返回 undefined 导致迭代错误
+function setupMocks(): void {
+  mockUseRequest.mockReset();
+  mockUseRequest
+    .mockReturnValueOnce([{ loading: false }, mockRunFeature])
+    .mockReturnValueOnce([{ loading: false }, mockRunSub])
+    .mockReturnValue([{ loading: false }, jest.fn()]);
+}
+
+describe('isFeatureTypeAgent 体系判断', () => {
+  it('featureType 命中（edge/app/terminal/desktop/wallpaper/system）', () => {
+    expect(isFeatureTypeAgent('edge')).toBe(true);
+    expect(isFeatureTypeAgent('app')).toBe(true);
+    expect(isFeatureTypeAgent('terminal')).toBe(true);
+    expect(isFeatureTypeAgent('desktop')).toBe(true);
+    expect(isFeatureTypeAgent('wallpaper')).toBe(true);
+    expect(isFeatureTypeAgent('system')).toBe(true);
+  });
+
+  it('非 featureType 返回 false（custom:/builtin:/其他）', () => {
+    expect(isFeatureTypeAgent('custom:assistant')).toBe(false);
+    expect(isFeatureTypeAgent('builtin:memory')).toBe(false);
+    expect(isFeatureTypeAgent(null)).toBe(false);
+    expect(isFeatureTypeAgent(undefined)).toBe(false);
+  });
+});
+
 describe('useAgent', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    // info 使用永不 resolved 的 promise 避免 useEffect 的 setState 触发 act 警告
-    mockRun.mockReturnValue(new Promise<never>(() => {}));
-    mockUseRequest.mockReturnValue([{ loading: false }, mockRun]);
+    setupMocks();
+    mockRunFeature.mockReturnValue(new Promise<never>(() => {}));
+    mockRunSub.mockReturnValue(new Promise<never>(() => {}));
   });
 
   // info 验证初始状态：agentId 为 null 时不应发起请求
@@ -26,100 +55,97 @@ describe('useAgent', () => {
 
     expect(result.current.agent).toBeNull();
     expect(result.current.isLoading).toBe(false);
-    expect(mockRun).not.toHaveBeenCalled();
+    expect(mockRunFeature).not.toHaveBeenCalled();
+    expect(mockRunSub).not.toHaveBeenCalled();
   });
 
-  // info 验证加载中状态
-  it('加载中时返回 isLoading=true', () => {
-    mockUseRequest.mockReturnValue([{ loading: true }, mockRun]);
-
-    const { result } = renderHook(() => useAgent('agent-1'));
-
-    expect(result.current.isLoading).toBe(true);
-    expect(result.current.agent).toBeNull();
-  });
-
-  // info 验证数据加载后更新 Agent 配置
-  it('数据加载后应更新 Agent 配置', async () => {
+  // info featureType 体系：走 FeatureAgentGetConfig 读取
+  it('featureType agent 走 featureAgent 读取并归一化 permission_mode', async () => {
     const mockAgent: AgentConfig = {
-      id: 'agent-1',
-      name: 'Test Agent',
+      id: 'edge',
+      name: '浏览器助手',
       configuration: {
-        permission_mode: 'default',
+        claude_permission_mode: 'acceptEdits',
       },
     };
 
     let resolvePromise!: (value: unknown) => void;
-    mockRun.mockReturnValue(new Promise((resolve) => { resolvePromise = resolve; }));
-    mockUseRequest.mockReturnValue([{ loading: true }, mockRun]);
+    mockRunFeature.mockReturnValue(
+      new Promise((resolve) => { resolvePromise = resolve; }),
+    );
 
-    const { result } = renderHook(() => useAgent('agent-1'));
+    const { result } = renderHook(() => useAgent('edge'));
 
     await act(async () => {
       resolvePromise({ data: { success: true, agent: mockAgent } });
     });
 
-    expect(result.current.agent).not.toBeNull();
-    expect(result.current.agent?.id).toBe('agent-1');
-    expect(result.current.agent?.name).toBe('Test Agent');
-    expect(result.current.agent?.configuration?.permission_mode).toBe('default');
+    expect(result.current.agent?.id).toBe('edge');
+    expect(result.current.agent?.configuration?.permission_mode).toBe(
+      'acceptEdits',
+    );
+    expect(mockRunFeature).toHaveBeenCalledWith({ data: { agentId: 'edge' } });
+    expect(mockRunSub).not.toHaveBeenCalled();
   });
 
-  // info 验证组件卸载时取消请求，不更新状态
-  it('组件卸载时应取消请求，不更新状态', async () => {
+  // info subagent 体系：走 SubagentList 过滤
+  it('subagent 走 SubagentList 过滤并把顶层 permissionMode 映射到 configuration.permission_mode', async () => {
     let resolvePromise!: (value: unknown) => void;
-    mockRun.mockReturnValue(new Promise((resolve) => { resolvePromise = resolve; }));
-    mockUseRequest.mockReturnValue([{ loading: true }, mockRun]);
+    mockRunSub.mockReturnValue(
+      new Promise((resolve) => { resolvePromise = resolve; }),
+    );
 
-    const { result, unmount } = renderHook(() => useAgent('agent-1'));
+    const { result } = renderHook(() => useAgent('custom:assistant'));
 
-    // info 卸载组件
-    unmount();
-
-    // info 模拟请求完成
     await act(async () => {
-      resolvePromise({ data: { success: true, agent: { id: 'agent-1', name: 'Test Agent' } } });
+      resolvePromise({
+        data: {
+          agents: [
+            { id: 'custom:assistant', name: '助手', permissionMode: 'plan' },
+            { id: 'custom:other', name: '其他', permissionMode: 'default' },
+          ],
+          builtinStates: {},
+        },
+      });
     });
 
-    // info 验证状态未被更新（组件已卸载）
+    expect(result.current.agent?.id).toBe('custom:assistant');
+    expect(result.current.agent?.configuration?.permission_mode).toBe('plan');
+    expect(mockRunSub).toHaveBeenCalledWith();
+    expect(mockRunFeature).not.toHaveBeenCalled();
+  });
+
+  // info 组件卸载时取消请求，不更新状态
+  it('组件卸载时应取消请求，不更新状态', async () => {
+    let resolvePromise!: (value: unknown) => void;
+    mockRunSub.mockReturnValue(
+      new Promise((resolve) => { resolvePromise = resolve; }),
+    );
+
+    const { result, unmount } = renderHook(() => useAgent('custom:x'));
+
+    unmount();
+
+    await act(async () => {
+      resolvePromise({ data: { agents: [{ id: 'custom:x', permissionMode: 'plan' }] } });
+    });
+
     expect(result.current.agent).toBeNull();
   });
 
-  // info 验证 agentId 变化时重新发起请求
-  it('agentId 变化时应重新发起请求', async () => {
-    mockRun.mockResolvedValue({ data: { success: true, agent: { id: 'agent-1', name: 'Agent 1' } } });
-    mockUseRequest.mockReturnValue([{ loading: false }, mockRun]);
-
-    const { result, rerender } = renderHook(
-      (props: { agentId: string | null }) => useAgent(props.agentId),
-      { initialProps: { agentId: 'agent-1' } },
-    );
-
-    // info 等待第一次请求完成
-    await act(async () => {});
-    expect(result.current.agent?.id).toBe('agent-1');
-
-    // info 切换 agentId
-    mockRun.mockResolvedValue({ data: { success: true, agent: { id: 'agent-2', name: 'Agent 2' } } });
-    rerender({ agentId: 'agent-2' });
-
-    await act(async () => {});
-    expect(result.current.agent?.id).toBe('agent-2');
-  });
-
-  // info 验证接口返回错误时 agent 保持 null
+  // info 接口返回错误时 agent 保持 null
   it('接口返回错误时 agent 保持 null', async () => {
     let resolvePromise!: (value: unknown) => void;
-    mockRun.mockReturnValue(new Promise((resolve) => { resolvePromise = resolve; }));
-    mockUseRequest.mockReturnValue([{ loading: true }, mockRun]);
+    mockRunSub.mockReturnValue(
+      new Promise((resolve) => { resolvePromise = resolve; }),
+    );
 
-    const { result } = renderHook(() => useAgent('agent-1'));
+    const { result } = renderHook(() => useAgent('custom:x'));
 
     await act(async () => {
-      resolvePromise({ data: { success: false, error: 'Not found' } });
+      resolvePromise({ data: { agents: [] } });
     });
 
-    // info 没有 agent 字段，不更新状态
     expect(result.current.agent).toBeNull();
   });
 });

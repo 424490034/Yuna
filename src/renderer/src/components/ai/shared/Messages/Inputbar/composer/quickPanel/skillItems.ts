@@ -35,23 +35,35 @@ interface LocalSkillsResponse {
 }
 
 // info 调用后端获取 5 级来源技能列表(带缓存)
-export async function fetchLocalSkills(): Promise<LocalSkillRecord[]> {
-  if (cachedSkills) return cachedSkills;
-  if (!loadingPromise) {
-    loadingPromise = axiosInstance
-      .post<LocalSkillsResponse>(NodeIPCServerUrl.OpenClawSkillsListLocal)
-      .then((response) => {
-        const list = response.data?.skills ?? [];
-        cachedSkills = list;
-        loadingPromise = null;
-        return list;
-      })
-      .catch(() => {
-        loadingPromise = null;
-        cachedSkills = [];
-        return [];
-      });
+// info workspacePath 可选:指定项目时优先返回该项目级 skills;省略时返回全量
+export async function fetchLocalSkills(workspacePath?: string): Promise<LocalSkillRecord[]> {
+  if (!workspacePath && cachedSkills) return cachedSkills;
+  if (!workspacePath && loadingPromise) return loadingPromise;
+  if (workspacePath) {
+    // info 项目级查询不缓存(每次按选中项目实时获取)
+    try {
+      const response = await axiosInstance.post<LocalSkillsResponse>(
+        NodeIPCServerUrl.OpenClawSkillsListLocal,
+        { workspacePath },
+      );
+      return response.data?.skills ?? [];
+    } catch {
+      return [];
+    }
   }
+  loadingPromise = axiosInstance
+    .post<LocalSkillsResponse>(NodeIPCServerUrl.OpenClawSkillsListLocal)
+    .then((response) => {
+      const list = response.data?.skills ?? [];
+      cachedSkills = list;
+      loadingPromise = null;
+      return list;
+    })
+    .catch(() => {
+      loadingPromise = null;
+      cachedSkills = [];
+      return [];
+    });
   return loadingPromise;
 }
 
@@ -128,7 +140,11 @@ export function buildSkillPanelItems(
 }
 
 // info 拉取本地技能并转换为分组面板项(供 suggestion "/" 源调用)
-export async function fetchLocalSkillPanelItems(query: string): Promise<QuickPanelItem[]> {
-  const skills = await fetchLocalSkills();
+// info workspacePath 可选:传入时优先返回该项目级 skills,否则返回全量
+export async function fetchLocalSkillPanelItems(
+  query: string,
+  workspacePath?: string,
+): Promise<QuickPanelItem[]> {
+  const skills = await fetchLocalSkills(workspacePath);
   return buildSkillPanelItems(skills, query);
 }

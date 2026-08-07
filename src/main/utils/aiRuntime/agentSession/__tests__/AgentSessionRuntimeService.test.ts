@@ -274,6 +274,91 @@ describe('AgentSessionRuntimeService', () => {
         service.enqueueUserMessage('non-existent', 'Message');
       }).not.toThrow();
     });
+
+    it('携带 skills 时缓存到 entry 供 connectDriver 注入', () => {
+      service.beginTurn({
+        sessionId: 'test-session-skills',
+        topicId: 'agent-session:test-session-skills',
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'First',
+      });
+
+      // info 携带技能白名单排队消息
+      service.enqueueUserMessage('test-session-skills', 'Use skill', [
+        'skill-a',
+        'skill-b',
+      ]);
+
+      // info skills 已缓存到 entry（内部 entries 访问）
+      const internals = service as unknown as {
+        entries: Map<string, { skills?: string[] }>;
+      };
+      expect(internals.entries.get('test-session-skills')?.skills).toEqual([
+        'skill-a',
+        'skill-b',
+      ]);
+    });
+
+    it('空 skills 不覆盖已有白名单', () => {
+      service.beginTurn({
+        sessionId: 'test-session-skills-keep',
+        topicId: 'agent-session:test-session-skills-keep',
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'First',
+      });
+
+      // info 先携带 skills
+      service.enqueueUserMessage('test-session-skills-keep', 'A', ['keep-a']);
+      // info 空 skills 排队消息不覆盖
+      service.enqueueUserMessage('test-session-skills-keep', 'B');
+
+      const internals = service as unknown as {
+        entries: Map<string, { skills?: string[] }>;
+      };
+      expect(internals.entries.get('test-session-skills-keep')?.skills).toEqual([
+        'keep-a',
+      ]);
+    });
+
+    it('携带 cwd 时缓存到 entry 供 connectDriver 注入', () => {
+      service.beginTurn({
+        sessionId: 'test-session-cwd',
+        topicId: 'agent-session:test-session-cwd',
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'First',
+      });
+
+      // info 携带参考项目路径排队消息
+      service.enqueueUserMessage('test-session-cwd', 'Use project', [], '/project/alpha');
+
+      const internals = service as unknown as {
+        entries: Map<string, { cwd?: string }>;
+      };
+      expect(internals.entries.get('test-session-cwd')?.cwd).toBe('/project/alpha');
+    });
+
+    it('空 cwd 不覆盖已有参考路径', () => {
+      service.beginTurn({
+        sessionId: 'test-session-cwd-keep',
+        topicId: 'agent-session:test-session-cwd-keep',
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'First',
+      });
+
+      // info 先携带 cwd
+      service.enqueueUserMessage('test-session-cwd-keep', 'A', [], '/project/beta');
+      // info 空 cwd 排队消息不覆盖
+      service.enqueueUserMessage('test-session-cwd-keep', 'B');
+
+      const internals = service as unknown as {
+        entries: Map<string, { cwd?: string }>;
+      };
+      expect(internals.entries.get('test-session-cwd-keep')?.cwd).toBe('/project/beta');
+    });
   });
 
   describe('primeConnection 和 releaseIdleConnection', () => {
@@ -729,6 +814,30 @@ describe('AgentSessionRuntimeService', () => {
       expect(callArgs.sessionId).toBe('test-session-fix-1');
       expect(callArgs.permissionMode).toBeDefined();
       expect(callArgs.cwd).toBeDefined();
+    });
+
+    it('connectDriver 将 entry.skills 注入 buildClaudeCodeQueryRequestForAgentSession', async () => {
+      const mockBuild = getMockBuild();
+
+      // info 先开始轮次并携带 skills
+      service.beginTurn({
+        sessionId: 'test-session-fix-skills',
+        topicId: 'agent-session:test-session-fix-skills',
+        agentId: 'agent-1',
+        agentType: 'claude-code',
+        userMessage: 'First',
+      });
+      service.enqueueUserMessage('test-session-fix-skills', 'Use skill', [
+        'skill-x',
+      ]);
+
+      // info 触发连接（primeConnection 复用 beginTurn 创建的 entry 并连接）
+      await service.primeConnection('test-session-fix-skills');
+
+      // info 验证 skills 传入 buildClaudeCodeQueryRequestForAgentSession
+      expect(mockBuild).toHaveBeenCalled();
+      const callArgs = mockBuild.mock.calls[mockBuild.mock.calls.length - 1][0];
+      expect(callArgs.skills).toEqual(['skill-x']);
     });
 
     it('driver.connect 收到 buildClaudeCodeQueryRequestForAgentSession 返回的 sdkOptions', async () => {

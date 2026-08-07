@@ -72,6 +72,8 @@ export interface ToolContext {
     agentId?: string;
     sessionId?: string;
     agentType?: string;
+    // info Feature Agent 类型（edge/app/terminal 等，独立于 openclaw 体系）
+    featureType?: string;
   };
 }
 
