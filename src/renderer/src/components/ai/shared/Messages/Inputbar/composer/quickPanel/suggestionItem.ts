@@ -14,7 +14,7 @@ export interface QuickPanelItem {
   // info 唯一标识
   id: string;
   // info 项类别（决定插入 token 的 kind）
-  kind: 'command' | 'model' | 'knowledge' | 'file' | 'reference' | 'action' | 'workspace';
+  kind: 'command' | 'model' | 'knowledge' | 'file' | 'reference' | 'action' | 'workspace' | 'skill';
   // info 显示文本
   label: string;
   // info 描述文本

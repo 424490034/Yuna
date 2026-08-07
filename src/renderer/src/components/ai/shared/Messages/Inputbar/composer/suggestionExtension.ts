@@ -214,8 +214,14 @@ export function createDefaultSuggestionSources(
       char: '/',
       allowedPrefixes: [' ', '\n', '\t'],
       items: async (query: string) => {
-        const { getCommandItems } = await import('./quickPanel/commandItems');
-        return getCommandItems(query);
+        // info 合并命令模板与本地技能(按来源分组展示)
+        const [{ getCommandItems }, { fetchLocalSkillPanelItems }] = await Promise.all([
+          import('./quickPanel/commandItems'),
+          import('./quickPanel/skillItems'),
+        ]);
+        const commandItems = getCommandItems(query);
+        const skillItems = await fetchLocalSkillPanelItems(query);
+        return [...commandItems, ...skillItems];
       },
       command: handleSuggestionCommand,
     },

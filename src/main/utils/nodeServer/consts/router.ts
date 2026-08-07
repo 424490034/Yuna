@@ -679,6 +679,8 @@ export enum NodeIPCServerUrl {
   OpenClawSkillsQuickAccess = '/openclaw/skills/quick-access',
   OpenClawSkillsOpenReadme = '/openclaw/skills/openReadme',
   OpenClawSkillsOpenPath = '/openclaw/skills/openPath',
+  // info 本地技能扫描(5 级来源,供 Composer 快速面板分组展示)
+  OpenClawSkillsListLocal = '/openclaw/skills/list-local',
 
   // info Provider 管理
   OpenClawProvidersList = '/openclaw/providers/list',
