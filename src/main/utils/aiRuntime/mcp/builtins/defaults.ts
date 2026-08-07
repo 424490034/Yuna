@@ -180,7 +180,7 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
   },
   {
     builtinId: 'builtin.builtin-tools',
-    name: 'cherry-tools',
+    name: 'yuna-tools',
     displayName: '内置工具',
     description: '网页搜索/抓取、知识库检索/读取/列表/管理、图像生成等内置能力',
     transport: 'inMemory',

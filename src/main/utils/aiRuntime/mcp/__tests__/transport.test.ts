@@ -314,9 +314,23 @@ describe('findCommandInShellEnv 命令查找', () => {
     expect(result).toBe('C:\\nodejs\\npx.exe');
   });
 
-  it('Windows where 仅返回 .cmd 时视为未找到', async () => {
+  it('Windows where 仅返回 .cmd 时返回 .cmd 路径(cross-spawn 可执行)', async () => {
     if (process.platform !== 'win32') return;
     mockSpawnChild({ stdout: 'C:\\nodejs\\npx.cmd\r\n', code: 0 });
+    const result = await findCommandInShellEnv('npx', { Path: 'C:\\nodejs' });
+    expect(result).toBe('C:\\nodejs\\npx.cmd');
+  });
+
+  it('Windows where 返回 .exe 与 .cmd 时优先 .exe', async () => {
+    if (process.platform !== 'win32') return;
+    mockSpawnChild({ stdout: 'C:\\nodejs\\npx.cmd\r\nC:\\nodejs\\npx.exe\r\n', code: 0 });
+    const result = await findCommandInShellEnv('npx', { Path: 'C:\\nodejs' });
+    expect(result).toBe('C:\\nodejs\\npx.exe');
+  });
+
+  it('Windows where 仅返回 .ps1 时视为未找到(无法直接 spawn)', async () => {
+    if (process.platform !== 'win32') return;
+    mockSpawnChild({ stdout: 'C:\\nodejs\\npx.ps1\r\n', code: 0 });
     const result = await findCommandInShellEnv('npx', { Path: 'C:\\nodejs' });
     expect(result).toBeNull();
   });

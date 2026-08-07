@@ -55,7 +55,8 @@ describe('useMcpServers', () => {
     const { result } = renderHook(() => useMcpServers());
 
     await act(async () => {
-      resolvePromise({ data: { servers: mockServers } });
+      // info 响应结构:axios 响应 → body{ data: McpListResponse{ servers, runtimes } }
+      resolvePromise({ data: { data: { servers: mockServers, runtimes: {} } } });
     });
 
     expect(result.current.mcpServers).toHaveLength(2);
@@ -77,9 +78,9 @@ describe('useMcpServers', () => {
     // info 卸载组件
     unmount();
 
-    // info 模拟请求完成
+    // info 模拟请求完成(同样采用后端真实响应层级)
     await act(async () => {
-      resolvePromise({ data: { servers: [{ id: 's1', name: 'S1' }] } });
+      resolvePromise({ data: { data: { servers: [{ id: 's1', name: 'S1' }], runtimes: {} } } });
     });
 
     // info 验证状态未被更新（组件已卸载）

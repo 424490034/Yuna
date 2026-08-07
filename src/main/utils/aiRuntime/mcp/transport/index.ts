@@ -258,9 +258,14 @@ export async function findCommandInShellEnv(
       }
       if (isWin) {
         const paths = output.trim().split(/\r?\n/);
-        // info 仅接受 .exe(spawn shell:false 无法执行 .cmd/.bat)
+        // info 接受 .exe 优先,其次 .cmd/.bat(SDK StdioClientTransport 内部用 cross-spawn,可执行批处理)
+        // info .ps1 无法直接 spawn,不纳入候选
         const exePath = paths.find((p) => p.toLowerCase().endsWith('.exe'));
-        safeResolve(exePath || null);
+        const scriptPath = paths.find((p) => {
+          const lower = p.toLowerCase();
+          return lower.endsWith('.cmd') || lower.endsWith('.bat');
+        });
+        safeResolve(exePath || scriptPath || null);
       } else {
         const cmdPath = output.trim().split('\n')[0];
         safeResolve(path.isAbsolute(cmdPath) ? cmdPath : null);

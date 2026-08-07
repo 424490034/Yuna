@@ -1039,7 +1039,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
 
       // info 无助手时仅切换模型并持久化缓存（reasoning 相关为助手专属能力）
       if (!assistant) {
-        setModel(nextModel as AdapterModel, undefined);
+        setModel(nextModel, undefined);
         return;
       }
 

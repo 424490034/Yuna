@@ -14,8 +14,12 @@ export interface McpServer {
 }
 
 // info 服务器列表响应
+// info 与后端 McpListResponse 对齐:axios 响应 → body{ data: { servers, runtimes } }
 interface McpListResponse {
-  servers?: McpServer[];
+  data?: {
+    servers?: McpServer[];
+    error?: string;
+  };
   error?: string;
 }
 
@@ -29,8 +33,9 @@ export function useMcpServers(): { mcpServers: McpServer[]; isLoading: boolean }
   useEffect(() => {
     let cancelled = false;
     run().then((axiosRes) => {
-      if (!cancelled && axiosRes?.data?.servers) {
-        setMcpServers(axiosRes.data.servers);
+      // info 读取真实响应层级:axiosRes.data.data.servers
+      if (!cancelled && axiosRes?.data?.data?.servers) {
+        setMcpServers(axiosRes.data.data.servers);
       }
     }).catch(() => {});
     return () => { cancelled = true; };

@@ -16,7 +16,7 @@ import type { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js
 import type { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import type { Progress } from '@modelcontextprotocol/sdk/types.js';
-import { createTransport, isTransportFallbackError, runTransportFallback } from './transport/index';
+import { createTransport, getTransportCandidates, isTransportFallbackError, runTransportFallback } from './transport/index';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { mcpServerLogBuffer } from './ServerLogBuffer';
 import { aiLogger } from '../../logger';
@@ -489,9 +489,14 @@ class McpClientRuntimeClass {
       aiLogger.info(`[McpRuntime] 正在连接 ${config.name} (${config.id})...`);
       mcpServerLogBuffer.append(config.id, { timestamp: Date.now(), level: 'info', message: '正在连接...' });
 
+      // info 传输选择:stdio/inMemory 直连(候选为 null),sse/streamableHttp 按 baseUrl 降级候选
+      // info 修复:候选列表由 getTransportCandidates 依据 config 动态决定,避免 stdio/inMemory 被错误覆盖
       const transport = await runTransportFallback(
-        ['sse', 'streamableHttp'],
+        getTransportCandidates(config as unknown as McpServerConfig),
         async (type) => {
+          if (type === undefined) {
+            return createTransport(config as unknown as McpServerConfig);
+          }
           const typedConfig = { ...config, transport: type };
           return createTransport(typedConfig as unknown as McpServerConfig);
         },
