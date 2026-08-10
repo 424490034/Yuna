@@ -266,6 +266,7 @@
     "@opentelemetry/sdk-trace-base": "^2.8.0",
     "@opentelemetry/sdk-trace-node": "^2.8.0",
     "@paddleocr/api-sdk": "^0.2.3",
+    "@sinclair/typebox": "0.34.49",
     "@tiptap/extension-history": "^3.29.2",
     "@tiptap/extension-placeholder": "^3.29.2",
     "@tiptap/suggestion": "^3.29.2",

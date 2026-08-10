@@ -97,6 +97,9 @@ const RUNTIME_REQUIRED = new Set([
   '@tiptap/suggestion',
   '@tiptap/extension-history',
   '@tiptap/extension-placeholder',
+  // elysia 的 peerDependency，运行时被 elysia dist 顶层 require()，
+  // src/main/ 无直接引用，但 electron-builder 需将其打包进 asar
+  '@sinclair/typebox',
 ]);
 
 // ── 执行检查 ────────────────────────────────────────────────────────
