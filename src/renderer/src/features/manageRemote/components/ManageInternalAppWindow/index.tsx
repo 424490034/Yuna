@@ -348,20 +348,22 @@ export const ManageInternalAppWindow = ({
   const renderInternalAppContent = useCallback(
     (appId: string | undefined): React.ReactNode => {
       if (!appId) return null;
+      // 透传打开时的参数（供远程终端等应用消费）
+      const appParams = openedInternalApp?.params ?? {};
       switch (appId) {
         case DockInitMenuNames.CommonFiles:
           return <ManageCommonFiles />;
         case DockInitMenuNames.WallpaperApp:
           return <ManageWallpaperGallery />;
         case DockInitMenuNames.RemoteTerminal:
-          return <RemoteTerminalPage />;
+          return <RemoteTerminalPage params={appParams} />;
         case DockInitMenuNames.Settings:
           return <RemoteTerminalAccessPage />;
         default:
           return children ?? null;
       }
     },
-    [children],
+    [children, openedInternalApp],
   );
 
   // info 壁纸纯享模式不显示窗口

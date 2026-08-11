@@ -5,7 +5,7 @@ import { validateWsToken } from './wsTokenManager';
 /** 安全校验结果类型 */
 export type RemoteTerminalAccessCheck =
   | { allowed: true }
-  | { allowed: false; code: 'DISABLED' | 'IP_NOT_ALLOWED' | 'TOKEN_INVALID' };
+  | { allowed: false; code: 'DISABLED' | 'IP_NOT_ALLOWED' | 'TOKEN_INVALID' | 'TOKEN_STALE' };
 
 /** 统一安全校验：开关 + IP 白名单 + WS token */
 export const checkRemoteTerminalAccess = (socket: Socket): RemoteTerminalAccessCheck => {

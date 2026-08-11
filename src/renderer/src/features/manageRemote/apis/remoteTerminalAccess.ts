@@ -11,7 +11,7 @@ export type RemoteTerminalAccessConfigDto = {
 export const useRemoteTerminalAccessQuery = () =>
   useRequest<RemoteTerminalAccessConfigDto>({
     url: NodeIPCServerUrl.RemoteTerminalAccessQuery,
-    method: 'get',
+    method: 'post',
   });
 
 /** 更新外部终端访问配置 */

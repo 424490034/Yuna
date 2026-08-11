@@ -19,7 +19,9 @@ import { useWsConnection } from './hooks/useWsConnection';
 import { useRemoteTerminalSession } from './hooks/useRemoteTerminalSession';
 
 /** 远程终端内容组件（状态管理 + socket 桥接） */
-export const RemoteTerminalContent = () => {
+export const RemoteTerminalContent = (props: {
+  initialParams?: Record<string, unknown>;
+}) => {
   // socket.io 连接（携带 WS token）
   const { socketRef, connected } = useWsConnection();
   // 会话能力（create/write/resize/close + 事件订阅）
@@ -28,9 +30,15 @@ export const RemoteTerminalContent = () => {
   // 终端布局模式
   const [layoutMode, setLayoutMode] = useState<TerminalIntegrationLayoutMode>('tab');
 
+  // 初始工作目录（来自打开参数，如 path）
+  const initialPath = useMemo(
+    () => (typeof props.initialParams?.path === 'string' ? props.initialParams.path : undefined),
+    [props.initialParams],
+  );
+
   // 终端 Pane 列表
   const [panes, setPanes] = useState<TerminalPaneInfo[]>(() => [
-    createDefaultTerminalPane(),
+    createDefaultTerminalPane({ path: initialPath }),
   ]);
 
   // 当前激活 Pane ID

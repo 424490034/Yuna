@@ -202,6 +202,6 @@ export const DockInitMenuOptions = [
     isRunning: false,
     isMinimized: false,
     windowPosition: { x: 700, y: 400 },
-    type: SystemDockType.System,
+    type: SystemDockType.YuanApp,
   },
 ];

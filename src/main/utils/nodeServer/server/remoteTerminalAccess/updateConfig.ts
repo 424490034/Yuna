@@ -15,9 +15,14 @@ type UpdateConfigProps = LogicFuncProps<
 /** 更新外部终端访问配置 */
 export default async function (props: UpdateConfigProps): Promise<{ enabled: boolean; ipWhitelist: string[] }> {
   const body = props.requestBody?.body ?? {};
-  const config = updateRemoteTerminalAccessConfig({
-    enabled: body.enabled,
-    ipWhitelist: body.ipWhitelist,
-  });
+  // 仅携带显式提供的字段，避免 undefined 覆盖导致白名单被清空
+  const patch: UpdateRemoteTerminalAccessBody = {};
+  if (body.enabled !== undefined) {
+    patch.enabled = body.enabled;
+  }
+  if (body.ipWhitelist !== undefined) {
+    patch.ipWhitelist = body.ipWhitelist;
+  }
+  const config = updateRemoteTerminalAccessConfig(patch);
   return { enabled: config.enabled, ipWhitelist: config.ipWhitelist };
 }

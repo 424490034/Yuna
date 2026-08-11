@@ -1,18 +1,18 @@
-﻿import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import {
   useRemoteTerminalAccessQuery,
   useRemoteTerminalAccessUpdate,
   type RemoteTerminalAccessConfigDto,
 } from '../../../apis/remoteTerminalAccess';
 
-/** 澶栭儴缁堢璁块棶閰嶇疆绠＄悊 hook */
+/** 外部终端访问配置管理 hook */
 export const useRemoteTerminalAccessConfig = () => {
-  /** 鏌ヨ閰嶇疆 */
+  /** 查询配置 */
   const [{ data: config, loading: queryLoading }, refresh] = useRemoteTerminalAccessQuery();
-  /** 鏇存柊閰嶇疆 */
+  /** 更新配置 */
   const [{ loading: updateLoading }, update] = useRemoteTerminalAccessUpdate();
 
-  /** 鍒囨崲寮€鍏?*/
+  /** 切换开关 */
   const handleToggleEnabled = useCallback(
     (enabled: boolean) => {
       update({ data: { enabled } }).then(() => refresh());
@@ -20,7 +20,7 @@ export const useRemoteTerminalAccessConfig = () => {
     [update, refresh],
   );
 
-  /** 淇濆瓨鐧藉悕鍗?*/
+  /** 保存白名单 */
   const handleSaveWhitelist = useCallback(
     (ipWhitelist: string[]) => {
       update({ data: { ipWhitelist } }).then(() => refresh());
@@ -39,4 +39,3 @@ export const useRemoteTerminalAccessConfig = () => {
     [config, queryLoading, updateLoading, handleToggleEnabled, handleSaveWhitelist],
   );
 };
-

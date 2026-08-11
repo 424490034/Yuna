@@ -248,15 +248,22 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
         const initialSessionId = initialSessionIdRef.current;
 
         let newSessionId: string | undefined;
-        if (initialSessionId) {
-          await socketApiRef.current.attachSession(initialSessionId);
-          newSessionId = initialSessionId;
-        } else {
-          newSessionId = await socketApiRef.current.createSession({
-            cwd: initialPathRef.current,
-            cols: terminal.cols,
-            rows: terminal.rows,
-          });
+        try {
+          if (initialSessionId) {
+            await socketApiRef.current.attachSession(initialSessionId);
+            newSessionId = initialSessionId;
+          } else {
+            newSessionId = await socketApiRef.current.createSession({
+              cwd: initialPathRef.current,
+              cols: terminal.cols,
+              rows: terminal.rows,
+            });
+          }
+        } catch (error) {
+          // 创建/附着失败时在终端区域展示错误信息
+          const message = error instanceof Error ? error.message : String(error);
+          terminal.write(`\r\n[无法连接远程终端服务：${message}]\r\n`);
+          return;
         }
 
         if (!newSessionId) {
