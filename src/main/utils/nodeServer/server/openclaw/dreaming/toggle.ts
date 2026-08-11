@@ -1,8 +1,5 @@
 import type { LogicFuncProps } from '../../../router';
-import {
-  readOpenClawConfig,
-  writeOpenClawConfig,
-} from '../../../../openclaw/utils/channel-config';
+import { mutateOpenClawConfig } from '../../../../openclaw/gateway/config-delivery';
 import { logger } from '../../../../openclaw/utils/logger';
 
 /** 切换梦境系统响应类型 */
@@ -56,39 +53,41 @@ export default async function ({
 
     const { enabled } = body;
 
-    /** 读取当前配置 */
-    const config = await readOpenClawConfig();
+    /** 通过 config-delivery 写入配置 */
+    await mutateOpenClawConfig((snapshot) => {
+      const config = snapshot as Record<string, unknown>;
 
-    /** 确保 plugins.entries 存在 */
-    if (!config.plugins) {
-      config.plugins = { enabled: true, entries: {} };
-    }
-    if (!config.plugins.entries) {
-      config.plugins.entries = {};
-    }
+      /** 确保 plugins.entries 存在 */
+      const plugins = (config.plugins && typeof config.plugins === 'object'
+        ? { ...config.plugins }
+        : {}) as Record<string, unknown>;
+      const entries = (plugins.entries && typeof plugins.entries === 'object'
+        ? { ...plugins.entries }
+        : {}) as Record<string, unknown>;
 
-    /** 获取或创建 memory-core 配置 */
-    const memoryCoreEntry = config.plugins.entries['memory-core'] as
-      | PluginEntryConfig
-      | undefined;
+      /** 获取或创建 memory-core 配置 */
+      const memoryCoreEntry = entries['memory-core'] as
+        | PluginEntryConfig
+        | undefined;
 
-    if (!memoryCoreEntry) {
-      config.plugins.entries['memory-core'] = {
-        enabled: true,
-        config: { dreaming: { enabled } },
-      };
-    } else {
-      if (!memoryCoreEntry.config) {
-        memoryCoreEntry.config = { dreaming: { enabled } };
-      } else if (!memoryCoreEntry.config.dreaming) {
-        memoryCoreEntry.config.dreaming = { enabled };
+      if (!memoryCoreEntry) {
+        entries['memory-core'] = {
+          enabled: true,
+          config: { dreaming: { enabled } },
+        };
       } else {
-        memoryCoreEntry.config.dreaming.enabled = enabled;
+        if (!memoryCoreEntry.config) {
+          memoryCoreEntry.config = { dreaming: { enabled } };
+        } else if (!memoryCoreEntry.config.dreaming) {
+          memoryCoreEntry.config.dreaming = { enabled };
+        } else {
+          memoryCoreEntry.config.dreaming.enabled = enabled;
+        }
       }
-    }
 
-    /** 写入配置 */
-    await writeOpenClawConfig(config);
+      plugins.entries = entries;
+      config.plugins = plugins;
+    });
 
     return { success: true, data: { enabled } };
   } catch (error) {

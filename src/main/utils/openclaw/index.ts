@@ -6,8 +6,6 @@
 // Gateway 管理
 export { GatewayManager, type GatewayStatus, type GatewayManagerEvents } from './gateway/manager';
 
-// Gateway 客户端封装
-export { GatewayClient } from './gateway/client';
 // 服务层
 export { ProviderService } from './services/providers/provider-service';
 export { ElectronStoreSecretStore, getSecretStore } from './services/secrets/secret-store';

@@ -1,5 +1,4 @@
 import { LogicFuncProps } from '../../../router';
-import { getGatewayManager } from '../../openclaw/instance';
 import { DeployService } from './services/deployService';
 import type { DeployResult } from '../../../types/ai/aikkTypes';
 
@@ -23,24 +22,6 @@ export default async function (requestData: DeployExecuteProps) {
 
   const service = DeployService.getInstance();
   const deployResult = await service.deploy({ force: body.force });
-
-  if (deployResult.success) {
-    try {
-      const manager = getGatewayManager();
-      if (manager.isConnected()) {
-        manager.debouncedReload(1000);
-      } else {
-        /** Gateway 未连接时，监听连接成功后补 reload */
-        manager.once('status', (status: { state: string }) => {
-          if (status.state === 'running') {
-            manager.debouncedReload(1000);
-          }
-        });
-      }
-    } catch {
-      /** Gateway reload 失败不影响部署结果 */
-    }
-  }
 
   return deployResult;
 }

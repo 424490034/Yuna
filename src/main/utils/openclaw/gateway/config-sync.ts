@@ -52,7 +52,6 @@ import {
   fixupPluginManifest,
   repairTrustedOfficialPluginInstallRecords,
   removeTrustedOfficialPluginInstallRecord,
-  syncTrustedOfficialPluginInstallRecord,
   resolvePluginNpmPackagePath,
 } from '../utils/plugin-install';
 import { safeRmSync } from '../utils/safe-fs';
@@ -239,7 +238,6 @@ function ensureConfiguredPluginsUpgraded(configuredChannels: string[]): void {
           safeRmSync(fsPath(targetDir));
           cpSyncSafe(bundledDir, targetDir);
           fixupPluginManifest(targetDir);
-          syncTrustedOfficialPluginInstallRecord(dirName, targetDir);
         } catch (err) {
           logger.warn(
             `[plugin] Failed to ${isInstalled ? 'auto-upgrade' : 'install'} ${channelType} plugin:`,
@@ -249,7 +247,6 @@ function ensureConfiguredPluginsUpgraded(configuredChannels: string[]): void {
       } else if (isInstalled) {
         // info 版本相同时仍修正 manifest ID，防止旧安装未修正的情况
         fixupPluginManifest(targetDir);
-        syncTrustedOfficialPluginInstallRecord(dirName, targetDir);
       }
       continue;
     }
@@ -272,7 +269,6 @@ function ensureConfiguredPluginsUpgraded(configuredChannels: string[]): void {
           sourceVersion === installedVersion
         ) {
           fixupPluginManifest(targetDir);
-          syncTrustedOfficialPluginInstallRecord(dirName, targetDir);
           continue;
         }
 
@@ -285,7 +281,6 @@ function ensureConfiguredPluginsUpgraded(configuredChannels: string[]): void {
           });
           copyPluginFromNodeModules(npmPkgPath, targetDir, npmName);
           fixupPluginManifest(targetDir);
-          syncTrustedOfficialPluginInstallRecord(dirName, targetDir);
         } catch (err) {
           logger.warn(
             `[plugin] Failed to ${isInstalled ? 'auto-upgrade' : 'install'} ${channelType} plugin from node_modules:`,
@@ -368,13 +363,13 @@ function cleanupUnconfiguredChannelPlugins(
  * OpenClaw 即使在频道未配置时也会校验已追踪的记录，因此每次启动都需对齐，
  * 而不是将其隐藏在目录维护缓存之后。
  */
-function cleanupUnconfiguredChannelPluginInstallRecords(
+async function cleanupUnconfiguredChannelPluginInstallRecords(
   configuredChannels: string[],
-): void {
+): Promise<void> {
   const configuredSet = new Set(configuredChannels);
   for (const [channelType, { dirName }] of Object.entries(CHANNEL_PLUGIN_MAP)) {
     if (configuredSet.has(channelType)) continue;
-    removeTrustedOfficialPluginInstallRecord(dirName);
+    await removeTrustedOfficialPluginInstallRecord(dirName);
   }
 }
 
@@ -722,8 +717,8 @@ export async function syncGatewayConfigBeforeLaunch(
     cleanupUnconfiguredChannelPlugins(configuredChannels);
     // info 即使插件维护缓存命中也必须刷新信任安装元数据，
     // 否则 WhatsApp 等官方外部插件运行时 openKeyedStore 会失败。
-    cleanupUnconfiguredChannelPluginInstallRecords(configuredChannels);
-    repairTrustedOfficialPluginInstallRecords();
+    await cleanupUnconfiguredChannelPluginInstallRecords(configuredChannels);
+    await repairTrustedOfficialPluginInstallRecords();
   } catch (err) {
     logger.warn('Failed to auto-upgrade plugins:', err);
   }

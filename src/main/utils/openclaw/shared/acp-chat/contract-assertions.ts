@@ -3,7 +3,6 @@ import type { HostEventContract } from '../host-events/contract';
 import type { AcpSessionUpdateEnvelope } from './types';
 
 export const acpChatHostApiActions = [
-  'sendWithMedia',
   'loadAcpSession',
   'sendAcpPrompt',
   'cancelAcpSession',
@@ -17,10 +16,8 @@ export const acpChatHostEventNames = [
 ] as const satisfies readonly (keyof HostEventContract['chat'])[];
 
 export const acpSessionUpdateEnvelopeExample = {
-  sessionId: 'agent:pi:demo',
   sessionKey: 'agent:pi:demo',
   generation: 2,
-  done: false,
   notification: {
     sessionId: 'agent:pi:demo',
     update: {

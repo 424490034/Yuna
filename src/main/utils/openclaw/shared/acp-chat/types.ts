@@ -1,136 +1,66 @@
-// Shared types for ACP chat
-// Stub: full types from ClawX v0.5.0
+import type {
+  ContentBlock,
+  RequestPermissionRequest,
+  RequestPermissionResponse,
+  SessionNotification,
+} from '@agentclientprotocol/sdk';
 
-// --- Payload types for chat operations ---
+export type AcpJsonRecord = Record<string, unknown>;
 
-export interface AcpChatLoadPayload {
-  sessionId?: string;
-  sessionKey?: string;
-  agentId: string;
-  workspaceRoot?: string;
-  cwd?: string;
+export type AcpSessionKeyPayload = {
+  sessionKey: string;
+};
+
+export type AcpChatLoadPayload = AcpSessionKeyPayload & {
+  workspaceRoot: string;
+  cwd: string;
   createIfMissing?: boolean;
-  workspace?: {
-    root: string;
-    cwd?: string;
-  };
-}
+};
 
-export interface AcpChatPromptPayload {
+export type AcpPromptMediaItem = {
+  filePath: string;
+  stagingId: string;
+  fileName?: string;
+  mimeType?: string;
+};
+
+export type AcpChatPromptPayload = AcpSessionKeyPayload & {
+  cwd: string;
+  message?: string;
+  media?: AcpPromptMediaItem[];
+  messageId?: string;
+};
+
+export type AcpChatCancelPayload = AcpSessionKeyPayload;
+
+export type AcpChatRespondPermissionPayload = AcpSessionKeyPayload & {
+  requestId: string;
+  outcome: RequestPermissionResponse['outcome'];
+};
+
+export type AcpChatOperationResult = {
+  success: boolean;
+  error?: string;
+  generation?: number;
+  /** The requested session still has a live prompt and was reactivated without history replay. */
+  resumedActivePrompt?: boolean;
+  /** Raw notifications collected while session/load is in progress. */
+  sessionUpdates?: AcpSessionUpdateEnvelope[];
+};
+
+export type AcpSessionUpdateEnvelope = {
   sessionKey: string;
   generation: number;
-  message?: string;
-  messageId?: string;
-  cwd?: string;
-  media?: Array<{
-    filePath: string;
-    mimeType?: string;
-    base64?: string;
-    originalName?: string;
-    fileName?: string;
-    stagingId?: string;
-  }>;
-}
-
-export interface AcpChatCancelPayload {
-  sessionKey: string;
-  generation?: number;
-}
-
-export interface AcpChatRespondPermissionPayload {
-  requestId: string;
-  sessionKey?: string;
-  outcome: 'approved' | 'denied' | 'cancelled';
-  selectedOptionId?: string;
-}
-
-export interface AcpChatOperationResult {
-  ok?: boolean;
-  success?: boolean;
-  error?: string;
-  sessionKey?: string;
-  generation?: number;
-  liveUserMessageId?: string;
-  resumedActivePrompt?: boolean;
-  sessionUpdates?: AcpSessionUpdateEnvelope[];
-}
-
-// --- Envelope types ---
-
-export interface AcpSessionUpdateEnvelope {
-  sessionId: string;
-  sessionKey?: string;
-  generation?: number;
+  /** True for ACP updates emitted while session/load is replaying history. */
   historical?: boolean;
-  notification?: Record<string, unknown>;
-  turn?: AcpTurn;
-  delta?: string;
-  done: boolean;
-  error?: string;
-  permissionRequest?: AcpPermissionRequestEnvelope;
-}
+  notification: SessionNotification;
+};
 
-export interface AcpPermissionRequestEnvelope {
+export type AcpPermissionRequestEnvelope = {
+  sessionKey: string;
+  generation: number;
   requestId: string;
-  sessionKey?: string;
-  generation?: number;
-  request: {
-    toolCall?: {
-      toolCallId: string;
-      title?: string | null;
-    };
-    options: PermissionOption[];
-    title?: string;
-  };
-}
+  request: RequestPermissionRequest;
+};
 
-export interface PermissionOption {
-  optionId: string;
-  name: string;
-  description?: string;
-  kind?: string;
-}
-
-// --- Core domain types ---
-
-export interface AcpSession {
-  id: string;
-  title: string;
-  agentId: string;
-  createdAt: string;
-  updatedAt: string;
-  status: 'active' | 'archived';
-  turnCount: number;
-}
-
-export interface AcpTurn {
-  id: string;
-  sessionId: string;
-  role: 'user' | 'assistant' | 'tool';
-  content: AcpContent[];
-  createdAt: string;
-  status: 'streaming' | 'complete' | 'error';
-  error?: string;
-}
-
-export interface AcpContent {
-  type: 'text' | 'image' | 'file' | 'tool_call' | 'tool_result' | 'thinking' | 'permission_request';
-  data: unknown;
-}
-
-export interface AcpPermissionRequest {
-  id: string;
-  toolName: string;
-  args: Record<string, unknown>;
-  reasoning?: string;
-  status: 'pending' | 'approved' | 'denied';
-}
-
-export interface AcpSessionUpdate {
-  sessionId: string;
-  turn?: AcpTurn;
-  delta?: string;
-  done: boolean;
-  error?: string;
-  permissionRequest?: AcpPermissionRequest;
-}
+export type AcpPromptContentBlock = ContentBlock;

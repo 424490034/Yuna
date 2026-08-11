@@ -44,12 +44,8 @@ export default async function ({
     );
 
     const manager = getGatewayManager();
-    if (manager.getStatus().state !== 'stopped') {
-      if (FORCE_RESTART_CHANNELS.has(channelType)) {
-        manager.debouncedRestart();
-      } else {
-        manager.debouncedReload();
-      }
+    if (manager.getStatus().state !== 'stopped' && FORCE_RESTART_CHANNELS.has(channelType)) {
+      manager.debouncedRestart();
     }
 
     broadcastToAllWindows(null, 'gateway:binding-changed', snapshot);

@@ -160,7 +160,7 @@ export default async function ({
   try {
     /* 微信：安装插件 → 清理残留状态 → 启动登录会话 → 后台等待扫码 */
     if (uiType === UI_WECHAT_CHANNEL_TYPE) {
-      const installResult = ensureWeChatPluginInstalled();
+      const installResult = await ensureWeChatPluginInstalled();
       if (!installResult.installed) {
         return {
           success: false,

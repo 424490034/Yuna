@@ -42,6 +42,7 @@ const MAX_REFERENCE_LENGTH = 4096;
 const MAX_DISPLAY_NAME_LENGTH = 160;
 const MAX_OUTGOING_RECORD_BYTES = 64 * 1024;
 const SAFE_ATTACHMENT_ID = /^[A-Za-z0-9._-]+$/;
+const DIRECTORY_MIME_TYPE = 'application/x-directory';
 
 const EXT_MIME_MAP: Record<string, string> = {
   '.bmp': 'image/bmp',
@@ -101,6 +102,7 @@ type LocalScope = 'workspace' | 'openclaw-media' | 'staging';
 
 type ResolvedLocal = {
   kind: 'local';
+  entryKind: 'file' | 'directory';
   canonicalPath: string;
   scope: LocalScope;
   mimeType: string;
@@ -670,13 +672,21 @@ export function createAttachmentAccess(
         if (!isSamePath(canonicalCandidate, stagedPath))
           throw new AttachmentFailure('invalidReference');
         const stagedStat = await fs.stat(canonicalCandidate);
-        if (!stagedStat.isFile()) throw new AttachmentFailure('notFile');
+        const stagedEntryKind = stagedStat.isFile()
+          ? 'file'
+          : stagedStat.isDirectory()
+            ? 'directory'
+            : null;
+        if (!stagedEntryKind) throw new AttachmentFailure('notFile');
         return {
           kind: 'local',
+          entryKind: stagedEntryKind,
           canonicalPath: canonicalCandidate,
           scope: 'staging',
-          mimeType: mimeTypeHint || mimeTypeForPath(canonicalCandidate),
-          size: stagedStat.size,
+          mimeType: stagedEntryKind === 'directory'
+            ? DIRECTORY_MIME_TYPE
+            : mimeTypeHint || mimeTypeForPath(canonicalCandidate),
+          size: stagedEntryKind === 'directory' ? 0 : stagedStat.size,
         };
       }
     }
@@ -688,7 +698,12 @@ export function createAttachmentAccess(
       throw new AttachmentFailure(attachmentFailure(error));
     }
     const targetStat = await fs.stat(canonicalCandidate);
-    if (!targetStat.isFile()) throw new AttachmentFailure('notFile');
+    const entryKind = targetStat.isFile()
+      ? 'file'
+      : targetStat.isDirectory()
+        ? 'directory'
+        : null;
+    if (!entryKind) throw new AttachmentFailure('notFile');
 
     const workspaceRoot = mediaOnly
       ? null
@@ -700,10 +715,13 @@ export function createAttachmentAccess(
 
     return {
       kind: 'local',
+      entryKind,
       canonicalPath: canonicalCandidate,
       scope,
-      mimeType: mimeTypeHint || mimeTypeForPath(canonicalCandidate),
-      size: targetStat.size,
+      mimeType: entryKind === 'directory'
+        ? DIRECTORY_MIME_TYPE
+        : mimeTypeHint || mimeTypeForPath(canonicalCandidate),
+      size: entryKind === 'directory' ? 0 : targetStat.size,
     };
   };
 
@@ -727,6 +745,7 @@ export function createAttachmentAccess(
     if (!resolved) throw new AttachmentFailure('invalidReference');
     return {
       kind: 'local',
+      entryKind: 'file',
       canonicalPath: resolved.path,
       scope: 'openclaw-media',
       mimeType: resolved.mimeType,
@@ -776,6 +795,17 @@ export function createAttachmentAccess(
     return resolveLocalCandidate(ref, localPath, metadata.mimeType);
   };
 
+  /** 要求附件目标为当前有效的本地文件（目录目标不允许进入读/打开路径） */
+  const requireCurrentLocalFileTarget = async (ref: AttachmentFileRef): Promise<ResolvedLocal> => {
+    const target = await resolveTarget(ref);
+    if (target.kind !== 'local') throw new AttachmentFailure('invalidReference');
+    if (target.entryKind !== 'file') throw new AttachmentFailure('notFile');
+    if (!dependencies.sessionAccessRegistry.get(ref.sessionKey, ref.generation)) {
+      throw new AttachmentFailure('staleSession');
+    }
+    return target;
+  };
+
   const resolveAttachment = async (
     payload: ResolveAttachmentPayload,
   ): Promise<ResolveAttachmentResult> => {
@@ -809,7 +839,7 @@ export function createAttachmentAccess(
         ...(displayPath ? { displayPath } : {}),
         mimeType: target.mimeType,
         size: target.size,
-        target: { kind: 'local', scope: target.scope, ref },
+        target: { kind: 'local', scope: target.scope, entryKind: target.entryKind, ref },
       };
     } catch (error) {
       return { ok: false, displayName, error: attachmentFailure(error) };
@@ -821,9 +851,7 @@ export function createAttachmentAccess(
   ): Promise<ReadAttachmentTextResult> => {
     let opened: { handle: FileHandle; stat: Stats } | undefined;
     try {
-      const target = await resolveTarget(ref);
-      if (target.kind !== 'local')
-        throw new AttachmentFailure('invalidReference');
+      const target = await requireCurrentLocalFileTarget(ref);
       opened = await openRevalidatedLocal(target, await getFs());
       if (
         !dependencies.sessionAccessRegistry.get(ref.sessionKey, ref.generation)
@@ -864,9 +892,7 @@ export function createAttachmentAccess(
   ): Promise<ReadAttachmentBinaryResult> => {
     let opened: { handle: FileHandle; stat: Stats } | undefined;
     try {
-      const target = await resolveTarget(payload?.ref);
-      if (target.kind !== 'local')
-        throw new AttachmentFailure('invalidReference');
+      const target = await requireCurrentLocalFileTarget(payload.ref);
       opened = await openRevalidatedLocal(target, await getFs());
       if (
         !dependencies.sessionAccessRegistry.get(
@@ -927,19 +953,8 @@ export function createAttachmentAccess(
         await shell.openExternal(target.normalizedUrl);
       } else {
         sourceKind = 'local';
-        identity = opaqueIdentity(target.canonicalPath);
-        const revalidated = await resolveTarget(ref);
-        if (revalidated.kind !== 'local')
-          throw new AttachmentFailure('invalidReference');
+        const revalidated = await requireCurrentLocalFileTarget(ref);
         identity = opaqueIdentity(revalidated.canonicalPath);
-        if (
-          !dependencies.sessionAccessRegistry.get(
-            ref.sessionKey,
-            ref.generation,
-          )
-        ) {
-          throw new AttachmentFailure('staleSession');
-        }
         const error = await shell.openPath(revalidated.canonicalPath);
         if (error) throw new AttachmentFailure('operationFailed');
       }

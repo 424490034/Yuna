@@ -47,11 +47,11 @@ export async function mcpListServersHandler(): Promise<{ data: unknown }> {
 // info 同步 shareWithOpenclaw=true 的 MCP server 到 OpenClaw 配置
 export async function syncMcpServersToOpenClaw(): Promise<void> {
   try {
-    const [{ McpServerStore }, { readOpenClawConfig, writeOpenClawConfig }] = await Promise.all([
+    const [{ McpServerStore }, { mutateOpenClawConfig }] = await Promise.all([
       import('../../store/ai/mcp'),
-      import('../../../openclaw/utils/channel-config').catch(() => ({ readOpenClawConfig: undefined, writeOpenClawConfig: undefined })),
+      import('../../../openclaw/gateway/config-delivery').catch(() => ({ mutateOpenClawConfig: undefined })),
     ]);
-    if (!readOpenClawConfig || !writeOpenClawConfig) return; // info OpenClaw 未安装
+    if (!mutateOpenClawConfig) return; // info OpenClaw 未安装
     const servers = await McpServerStore.getAll();
     const shared = servers.filter((s: { shareWithOpenclaw: boolean; isBuiltin?: boolean }) => s.shareWithOpenclaw && !s.isBuiltin);
 
@@ -71,20 +71,23 @@ export async function syncMcpServersToOpenClaw(): Promise<void> {
       }
     }
 
-    const config = await readOpenClawConfig() as Record<string, unknown>;
-    if (Object.keys(mcpServers).length > 0) {
-      // info OpenClaw 2026.6.10+ 的 MCP 配置在 mcp.servers 下，顶级 mcpServers 不被识别
-      const mcpSection = (config.mcp ?? {}) as Record<string, unknown>;
-      mcpSection.servers = mcpServers;
-      config.mcp = mcpSection;
-    } else {
-      const mcpSection = config.mcp as Record<string, unknown> | undefined;
-      if (mcpSection?.servers) {
-        delete mcpSection.servers;
+    let syncedCount = 0;
+    await mutateOpenClawConfig((snapshot) => {
+      const config = snapshot as Record<string, unknown>;
+      if (Object.keys(mcpServers).length > 0) {
+        // info OpenClaw 2026.6.10+ 的 MCP 配置在 mcp.servers 下，顶级 mcpServers 不被识别
+        const mcpSection = (config.mcp ?? {}) as Record<string, unknown>;
+        mcpSection.servers = mcpServers;
+        config.mcp = mcpSection;
+      } else {
+        const mcpSection = config.mcp as Record<string, unknown> | undefined;
+        if (mcpSection?.servers) {
+          delete mcpSection.servers;
+        }
       }
-    }
-    await writeOpenClawConfig(config);
-    aiLogger.info(`[McpHandler] 已同步 ${Object.keys(mcpServers).length} 个 MCP server 到 OpenClaw`);
+      syncedCount = Object.keys(mcpServers).length;
+    });
+    aiLogger.info(`[McpHandler] 已同步 ${syncedCount} 个 MCP server 到 OpenClaw`);
   } catch {
     // info 同步失败不阻塞(OpenClaw 可能未安装)
   }

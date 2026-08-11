@@ -33,7 +33,6 @@ import {
 import { logger } from '../../utils/openclaw/utils/logger';
 import { getAppUpdater } from '../../utils/openclaw/updater';
 import { PORTS } from '../../utils/openclaw/utils/config';
-import { GatewayRpcBackpressure } from '../../utils/openclaw/gateway/rpc-backpressure';
 import { whatsAppLoginManager } from '../../utils/openclaw/utils/whatsapp-login';
 import {
   checkUvInstalled,
@@ -304,9 +303,6 @@ async function validateChannelConfigHelper(
 export function registerYuanXIpcHandlers(mainWindow: BrowserWindow): void {
   const gatewayManager = getGatewayManager();
 
-  /** RPC 反压控制：限制 chat.history 并发，防止 Gateway 过载 */
-  const rpcBackpressure = new GatewayRpcBackpressure();
-
   // ═══════════════════════════════════════════════════════════════════════
   //  Gateway handlers
   // ═══════════════════════════════════════════════════════════════════════
@@ -350,13 +346,7 @@ export function registerYuanXIpcHandlers(mainWindow: BrowserWindow): void {
     'gateway:rpc',
     async (_, method: string, params?: unknown, timeoutMs?: number) => {
       try {
-        const result = await rpcBackpressure.run(
-          method,
-          params,
-          timeoutMs,
-          (rpcMethod, rpcParams, rpcTimeoutMs) =>
-            gatewayManager.rpc(rpcMethod, rpcParams, rpcTimeoutMs),
-        );
+        const result = await gatewayManager.rpc(method, params, timeoutMs);
         return { success: true, result };
       } catch (error) {
         return { success: false, error: String(error) };
@@ -459,11 +449,11 @@ export function registerYuanXIpcHandlers(mainWindow: BrowserWindow): void {
       if (!gatewayManager.isConnected()) {
         return { success: false, ok: false, error: 'Gateway not connected' };
       }
-      const client =
-        await import('../../utils/nodeServer/server/openclaw/instance').then(
-          (m) => m.getGatewayClient(),
-        );
-      const health = await client.getHealth();
+      const health = await gatewayManager.rpc<{
+        status: string;
+        uptime: number;
+        version?: string;
+      }>('system.health');
       return { success: true, ...health };
     } catch (error) {
       return { success: false, ok: false, error: String(error) };
@@ -612,10 +602,7 @@ export function registerYuanXIpcHandlers(mainWindow: BrowserWindow): void {
     if (forceRestartChannels.has(channelType)) {
       logger.info(`Scheduling Gateway restart after ${reason}`);
       gatewayManager.debouncedRestart();
-      return;
     }
-    logger.info(`Scheduling Gateway reload after ${reason}`);
-    gatewayManager.debouncedReload();
   };
 
   ipcMain.handle(

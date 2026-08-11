@@ -2,7 +2,7 @@
  * 消息路由绑定编辑接口
  * 更新现有的绑定规则
  */
-import { readOpenClawConfig, writeOpenClawConfig } from '../../../../openclaw/utils/channel-config';
+import { mutateOpenClawConfig } from '../../../../openclaw/gateway/config-delivery';
 import type { LogicFuncProps } from '../../../router';
 import type { BindingRule, BindingMatch, RawBindingData, ExtendedOpenClawConfig } from './types';
 import {
@@ -68,59 +68,70 @@ export default async function editBinding(
       return { success: false, error: '绑定规则 ID 不能为空' };
     }
 
-    // 读取配置
-    const config = (await readOpenClawConfig()) as ExtendedOpenClawConfig;
-    const bindings = getBindingsFromConfig(config);
+    // 通过 config-delivery 更新绑定
+    let rule: BindingRule | undefined;
+    let notFound = false;
+    await mutateOpenClawConfig((snapshot) => {
+      notFound = false;
+      rule = undefined;
+      const config = snapshot as ExtendedOpenClawConfig;
+      const bindings = getBindingsFromConfig(config);
 
-    // 解析索引
-    const index = parseBindingId(id);
-    if (index === null || index >= bindings.length) {
+      // 解析索引
+      const index = parseBindingId(id);
+      if (index === null || index >= bindings.length) {
+        notFound = true;
+        return;
+      }
+
+      // 获取现有绑定
+      const existingBinding = bindings[index];
+      if (!isChannelBinding(existingBinding)) {
+        notFound = true;
+        return;
+      }
+
+      // 更新绑定
+      const updatedBinding: RawBindingData = {
+        ...existingBinding,
+        agentId: agentId ?? existingBinding.agentId,
+        match: {
+          ...existingBinding.match,
+          channel: channel ?? existingBinding.match.channel,
+          accountId: accountId ?? existingBinding.match.accountId,
+          peer: peer ?? existingBinding.match.peer,
+          guildId: guildId ?? existingBinding.match.guildId,
+          teamId: teamId ?? existingBinding.match.teamId,
+          roles: roles ?? existingBinding.match.roles,
+          userId: userId ?? existingBinding.match.userId,
+        },
+        comment: comment ?? existingBinding.comment,
+        priority: priority ?? existingBinding.priority,
+        enabled: enabled ?? existingBinding.enabled,
+      };
+
+      // 保存更新
+      bindings[index] = updatedBinding;
+      config.bindings = bindings;
+
+      // 构建返回规则
+      rule = {
+        id,
+        agentId: updatedBinding.agentId,
+        channel: updatedBinding.match.channel,
+        accountId: updatedBinding.match.accountId,
+        match: updatedBinding.match,
+        comment: updatedBinding.comment,
+        priority: updatedBinding.priority,
+        enabled: updatedBinding.enabled ?? true,
+        createdAt: Date.now() - index * 1000,
+        updatedAt: Date.now(),
+      };
+    });
+
+    if (notFound) {
       return { success: false, error: '绑定规则不存在' };
     }
-
-    // 获取现有绑定
-    const existingBinding = bindings[index];
-    if (!isChannelBinding(existingBinding)) {
-      return { success: false, error: '绑定规则格式无效' };
-    }
-
-    // 更新绑定
-    const updatedBinding: RawBindingData = {
-      ...existingBinding,
-      agentId: agentId ?? existingBinding.agentId,
-      match: {
-        ...existingBinding.match,
-        channel: channel ?? existingBinding.match.channel,
-        accountId: accountId ?? existingBinding.match.accountId,
-        peer: peer ?? existingBinding.match.peer,
-        guildId: guildId ?? existingBinding.match.guildId,
-        teamId: teamId ?? existingBinding.match.teamId,
-        roles: roles ?? existingBinding.match.roles,
-        userId: userId ?? existingBinding.match.userId,
-      },
-      comment: comment ?? existingBinding.comment,
-      priority: priority ?? existingBinding.priority,
-      enabled: enabled ?? existingBinding.enabled,
-    };
-
-    // 保存更新
-    bindings[index] = updatedBinding;
-    config.bindings = bindings;
-    await writeOpenClawConfig(config);
-
-    // 构建返回规则
-    const rule: BindingRule = {
-      id,
-      agentId: updatedBinding.agentId,
-      channel: updatedBinding.match.channel,
-      accountId: updatedBinding.match.accountId,
-      match: updatedBinding.match,
-      comment: updatedBinding.comment,
-      priority: updatedBinding.priority,
-      enabled: updatedBinding.enabled ?? true,
-      createdAt: Date.now() - index * 1000,
-      updatedAt: Date.now(),
-    };
 
     return { success: true, binding: rule };
   } catch (error) {

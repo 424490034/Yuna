@@ -28,12 +28,8 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
       await deleteChannelAccountConfig(channelType, accountId);
       await clearChannelBinding(storedChannelType, accountId);
       const manager = getGatewayManager();
-      if (manager.getStatus().state !== 'stopped') {
-        if (FORCE_RESTART_CHANNELS.has(storedChannelType)) {
-          manager.debouncedRestart();
-        } else {
-          manager.debouncedReload();
-        }
+      if (manager.getStatus().state !== 'stopped' && FORCE_RESTART_CHANNELS.has(storedChannelType)) {
+        manager.debouncedRestart();
       }
     } else {
       /* 删除整个渠道：始终全量重启（与 YuanX scheduleGatewayChannelRestart 一致） */

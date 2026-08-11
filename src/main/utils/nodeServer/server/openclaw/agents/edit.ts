@@ -1,6 +1,5 @@
 import { updateAgentConfig, type AgentConfigUpdateParams } from '../../../../openclaw/utils/agent-config';
 import { syncAllProviderAuthToRuntime, syncAgentModelOverrideToRuntime } from '../../../../openclaw/services/providers/provider-runtime-sync';
-import { getGatewayManager } from '../instance';
 import type { LogicFuncProps } from '../../../router';
 
 /* 请求体类型 */
@@ -128,12 +127,6 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
       } catch {
         /* 同步失败不阻塞更新 */
       }
-    }
-
-    /* 触发 Gateway 重载 */
-    const manager = getGatewayManager();
-    if (manager.isConnected()) {
-      manager.debouncedReload();
     }
 
     return { success: true, ...snapshot };

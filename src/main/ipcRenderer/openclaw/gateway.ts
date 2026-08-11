@@ -1,6 +1,6 @@
 import { ipcMainHandle } from '../ipcMain';
 import { IpcMainKey } from '../../consts';
-import { getGatewayManager, getGatewayClient } from '../../utils/nodeServer/server/openclaw/instance';
+import { getGatewayManager } from '../../utils/nodeServer/server/openclaw/instance';
 
 export function initOpenClawGatewayIpc() {
   ipcMainHandle(IpcMainKey.OpenClawGatewayStart, async () => {
@@ -27,13 +27,19 @@ export function initOpenClawGatewayIpc() {
   });
 
   ipcMainHandle(IpcMainKey.OpenClawGatewayInfo, async () => {
-    const client = getGatewayClient();
-    return client.isConnected() ? client.getVersion() : null;
+    const manager = getGatewayManager();
+    return manager.isConnected()
+      ? manager.rpc<{ version: string; nodeVersion?: string; platform?: string }>(
+          'system.version',
+        )
+      : null;
   });
 
   ipcMainHandle(IpcMainKey.OpenClawGatewayHealth, async () => {
-    const client = getGatewayClient();
-    if (!client.isConnected()) return { status: 'disconnected' };
-    return client.getHealth();
+    const manager = getGatewayManager();
+    if (!manager.isConnected()) return { status: 'disconnected' };
+    return manager.rpc<{ status: string; uptime: number; version?: string }>(
+      'system.health',
+    );
   });
 }

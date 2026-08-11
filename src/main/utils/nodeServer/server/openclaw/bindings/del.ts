@@ -2,7 +2,7 @@
  * 消息路由绑定删除接口
  * 删除指定的绑定规则
  */
-import { readOpenClawConfig, writeOpenClawConfig } from '../../../../openclaw/utils/channel-config';
+import { mutateOpenClawConfig } from '../../../../openclaw/gateway/config-delivery';
 import type { LogicFuncProps } from '../../../router';
 import type { ExtendedOpenClawConfig } from './types';
 import { parseBindingId, formatErrorMessage, validateBindingId, getBindingsFromConfig } from './types';
@@ -32,20 +32,28 @@ export default async function deleteBinding(
       return { success: false, error: idValidation.error };
     }
 
-    // 读取配置
-    const config = (await readOpenClawConfig()) as ExtendedOpenClawConfig;
-    const bindings = getBindingsFromConfig(config);
+    // 通过 config-delivery 删除绑定
+    let notFound = false;
+    await mutateOpenClawConfig((snapshot) => {
+      notFound = false;
+      const config = snapshot as ExtendedOpenClawConfig;
+      const bindings = getBindingsFromConfig(config);
 
-    // 解析索引
-    const index = parseBindingId(id);
-    if (index === null || index >= bindings.length) {
+      // 解析索引
+      const index = parseBindingId(id);
+      if (index === null || index >= bindings.length) {
+        notFound = true;
+        return;
+      }
+
+      // 删除绑定
+      bindings.splice(index, 1);
+      config.bindings = bindings;
+    });
+
+    if (notFound) {
       return { success: false, error: '绑定规则不存在' };
     }
-
-    // 删除绑定
-    bindings.splice(index, 1);
-    config.bindings = bindings;
-    await writeOpenClawConfig(config);
 
     return { success: true };
   } catch (error) {

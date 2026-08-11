@@ -29,12 +29,8 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
     await clearChannelBinding(storedChannelType, accountId);
 
     const manager = getGatewayManager();
-    if (manager.getStatus().state !== 'stopped') {
-      if (FORCE_RESTART_CHANNELS.has(storedChannelType)) {
-        manager.debouncedRestart();
-      } else {
-        manager.debouncedReload();
-      }
+    if (manager.getStatus().state !== 'stopped' && FORCE_RESTART_CHANNELS.has(storedChannelType)) {
+      manager.debouncedRestart();
     }
 
     broadcastToAllWindows(null, 'gateway:binding-changed');

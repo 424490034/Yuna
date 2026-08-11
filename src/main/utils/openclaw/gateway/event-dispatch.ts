@@ -19,7 +19,8 @@ export function dispatchProtocolEvent(
       emitter.emit('chat:message', { message: payload });
       break;
     case 'agent': {
-      emitter.emit('notification', { method: event, params: payload });
+      // v0.5.3: agent 事件只走 chat:runtime-event，避免再 emit 'notification'
+      // 造成渲染进程重复处理（normalizeGatewayChatRuntimeEvent 已覆盖 agent 渠道分发）
       const normalizedRuntimeEvent = normalizeGatewayChatRuntimeEvent(payload);
       if (normalizedRuntimeEvent) {
         emitter.emit('chat:runtime-event', normalizedRuntimeEvent);
@@ -62,8 +63,19 @@ export function dispatchJsonRpcNotification(
   emitter: GatewayEventEmitter,
   notification: JsonRpcNotification,
 ): void {
-  emitter.emit('notification', notification);
+  if (notification.method === 'agent') {
+    // v0.5.3: agent 方法走 chat:runtime-event，不重复 emit 'notification'
+    const normalized = normalizeGatewayChatRuntimeEvent(notification.params);
+    if (normalized) {
+      emitter.emit('chat:runtime-event', normalized);
+    }
+  } else {
+    emitter.emit('notification', notification);
+  }
   switch (notification.method) {
+    case 'agent':
+      // 已在上方 chat:runtime-event 处理；跳过下方分支避免重复 emit
+      break;
     case GatewayEventType.CHANNEL_STATUS_CHANGED:
       emitter.emit('channel:status', notification.params as { channelId: string; status: string });
       break;

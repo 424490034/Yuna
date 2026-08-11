@@ -1,5 +1,5 @@
-import { readOpenClawConfig, writeOpenClawConfig } from './channel-config';
-import { withConfigLock } from './config-mutex';
+import { mutateOpenClawConfig } from '../gateway/config-delivery';
+import { readOpenClawConfig } from './channel-config';
 import {
   getProviderApiKeyFromOpenClaw,
   readOpenAiCompatibleImageRelayState,
@@ -7,7 +7,7 @@ import {
 } from './openclaw-auth';
 import { ensureClawXOpenAiImagePluginInstalled } from './plugin-install';
 import { expandPath } from './paths';
-import { listAgentsSnapshot } from './agent-config';
+import { listAgentsSnapshot, listAgentsSnapshotFromConfig } from './agent-config';
 import type { AgentSummary } from './agent-config';
 import {
   CLAWX_OPENAI_IMAGE_DEFAULT_MODEL,
@@ -83,6 +83,7 @@ type AgentModelConfigShape = {
   primary?: string;
   fallbacks?: string[];
   timeoutMs?: number;
+  [key: string]: unknown;
 };
 
 /** 判断是否为普通对象 */
@@ -124,16 +125,16 @@ function parseImageGenerationModelConfig(raw: unknown): ImageGenerationModelConf
 /** 构造图片生成模型配置写入值 */
 function buildImageGenerationModelConfigWrite(
   config: ImageGenerationModelConfig,
+  existing: unknown,
 ): AgentModelConfigShape | undefined {
-  if (!config.primary && config.fallbacks.length === 0 && config.timeoutMs === null) {
-    return undefined;
-  }
-
-  const next: AgentModelConfigShape = {};
+  const next: AgentModelConfigShape = isRecord(existing) ? { ...existing } : {};
+  delete next.primary;
+  delete next.fallbacks;
+  delete next.timeoutMs;
   if (config.primary) next.primary = config.primary;
   if (config.fallbacks.length > 0) next.fallbacks = config.fallbacks;
   if (config.timeoutMs !== null) next.timeoutMs = config.timeoutMs;
-  return next;
+  return Object.keys(next).length > 0 ? next : undefined;
 }
 
 /** 从模型引用解析 provider */
@@ -209,15 +210,15 @@ async function setImageGenerationConfig(
     }
   }
 
-  return withConfigLock(async () => {
-    const config = await readOpenClawConfig();
+  let savedConfig: ImageGenerationModelConfig | undefined;
+  await mutateOpenClawConfig((config) => {
     const agents = isRecord(config.agents) ? { ...config.agents } : {};
     const defaults = isRecord(agents.defaults) ? { ...agents.defaults } : {};
     const writeValue = buildImageGenerationModelConfigWrite({
       primary: next.primary,
       fallbacks: [...new Set(next.fallbacks.map((ref) => ref.trim()).filter(Boolean))],
       timeoutMs: next.timeoutMs,
-    });
+    }, defaults.imageGenerationModel);
 
     if (writeValue) {
       defaults.imageGenerationModel = writeValue;
@@ -227,19 +228,19 @@ async function setImageGenerationConfig(
     defaults.mediaGenerationAutoProviderFallback = false;
     agents.defaults = defaults;
     config.agents = agents;
-    await writeOpenClawConfig(config);
-
-    return readImageGenerationConfig();
+    savedConfig = parseImageGenerationModelConfig(defaults.imageGenerationModel);
   });
+
+  return savedConfig!;
 }
 
 /** 获取图片生成设置快照 */
 export async function getImageGenerationSettingsSnapshot(): Promise<ImageGenerationSettingsSnapshot> {
-  const config = await readImageGenerationConfig();
-  const snapshot = await listAgentsSnapshot();
   const openclawConfig = await readOpenClawConfig();
   const agents = isRecord(openclawConfig.agents) ? openclawConfig.agents : null;
   const defaults = agents && isRecord(agents.defaults) ? agents.defaults : null;
+  const config = parseImageGenerationModelConfig(defaults?.imageGenerationModel);
+  const snapshot = await listAgentsSnapshotFromConfig(openclawConfig as Record<string, unknown>);
   const autoProviderFallback = defaults?.mediaGenerationAutoProviderFallback !== false;
   const relayState = readOpenAiCompatibleImageRelayState(openclawConfig as Record<string, unknown>);
   const relayAuthProvider = relayState.providerKey === 'openai' ? 'openai' : CLAWX_OPENAI_IMAGE_PROVIDER_KEY;
@@ -266,6 +267,13 @@ export async function applyOpenAiImageRelaySettings(params: {
   apiKey?: string;
   model?: string | null;
 }): Promise<ImageGenerationSettingsSnapshot> {
+  if (params.enabled) {
+    const plugin = await ensureClawXOpenAiImagePluginInstalled();
+    if (!plugin.installed) {
+      throw new Error(plugin.warning || '图片生成插件安装失败');
+    }
+  }
+
   const currentConfig = await readImageGenerationConfig();
   const explicitModel = params.model?.trim();
   const modelId = explicitModel
@@ -283,18 +291,12 @@ export async function applyOpenAiImageRelaySettings(params: {
     imageModelIds: [modelId || CLAWX_OPENAI_IMAGE_DEFAULT_MODEL],
   });
 
-  if (params.enabled) {
-    const result = ensureClawXOpenAiImagePluginInstalled();
-    if (!result.installed) {
-      throw new Error(result.warning || '图片生成插件安装失败');
-    }
-    if (explicitModel || !currentConfig.primary) {
-      await setImageGenerationConfig({
-        primary: `${CLAWX_OPENAI_IMAGE_PROVIDER_KEY}/${modelId || CLAWX_OPENAI_IMAGE_DEFAULT_MODEL}`,
-        fallbacks: [],
-        timeoutMs: null,
-      });
-    }
+  if (params.enabled && (explicitModel || !currentConfig.primary)) {
+    await setImageGenerationConfig({
+      primary: `${CLAWX_OPENAI_IMAGE_PROVIDER_KEY}/${modelId || CLAWX_OPENAI_IMAGE_DEFAULT_MODEL}`,
+      fallbacks: [],
+      timeoutMs: null,
+    });
   }
 
   return getImageGenerationSettingsSnapshot();
@@ -303,7 +305,7 @@ export async function applyOpenAiImageRelaySettings(params: {
 /** 检查图片生成运行配置状态 */
 export async function checkImageGenerationStatus(): Promise<ImageGenerationStatusResult> {
   const snapshot = await getImageGenerationSettingsSnapshot();
-  const installResult = ensureClawXOpenAiImagePluginInstalled();
+  const installResult = await ensureClawXOpenAiImagePluginInstalled();
 
   if (!installResult.installed) {
     return { available: false, reason: installResult.warning || '图片生成插件未安装或未打包' };

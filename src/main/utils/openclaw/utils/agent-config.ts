@@ -1,13 +1,13 @@
-import { access, copyFile, mkdir, readdir, rm, writeFile } from 'fs/promises';
-import { constants } from 'fs';
+import { copyFile, lstat, mkdir, readdir, rm, writeFile } from 'fs/promises';
 import { join, normalize } from 'path';
+import { isDeepStrictEqual } from 'node:util';
+import { mutateOpenClawConfig } from '../gateway/config-delivery';
 import {
   deleteAgentChannelAccounts,
-  listConfiguredChannels,
+  listConfiguredChannelsFromConfig,
   readOpenClawConfig,
-  writeOpenClawConfig,
 } from './channel-config';
-import { withConfigLock } from './config-mutex';
+import type { OpenClawConfig } from './channel-config';
 import { expandPath, getOpenClawConfigDir } from './paths';
 import * as logger from './logger';
 import { toUiChannelType } from './channel-alias';
@@ -60,6 +60,11 @@ interface BindingMatch extends Record<string, unknown> {
 interface BindingConfig extends Record<string, unknown> {
   agentId?: string;
   match?: BindingMatch;
+}
+
+interface ChannelBindingConfig extends BindingConfig {
+  agentId: string;
+  match: BindingMatch & { channel: string };
 }
 
 interface ChannelSectionConfig extends Record<string, unknown> {
@@ -144,12 +149,13 @@ function slugifyAgentId(name: string): string {
 
   if (!normalized) return 'agent';
   if (normalized === MAIN_AGENT_ID) return 'agent';
+  if (/^\d+$/.test(normalized)) return 'agent';
   return normalized;
 }
 
 async function fileExists(path: string): Promise<boolean> {
   try {
-    await access(path, constants.F_OK);
+    await lstat(path);
     return true;
   } catch {
     return false;
@@ -263,7 +269,7 @@ function normalizeAgentsConfig(config: AgentConfigDocument): {
   };
 }
 
-function isChannelBinding(binding: unknown): binding is BindingConfig {
+function isChannelBinding(binding: unknown): binding is ChannelBindingConfig {
   if (!binding || typeof binding !== 'object') return false;
   const candidate = binding as BindingConfig;
   if (typeof candidate.agentId !== 'string' || !candidate.agentId) return false;
@@ -341,33 +347,34 @@ function upsertBindingsForChannel(
   agentId: string | null,
   accountId?: string,
 ): BindingConfig[] | undefined {
-  const normalizedAgentId = agentId ? normalizeAgentIdForBinding(agentId) : '';
+  const normalizedAccountId = accountId?.trim() || '';
   const nextBindings = Array.isArray(bindings)
     ? [...(bindings as BindingConfig[])].filter((binding) => {
         if (!isChannelBinding(binding)) return true;
         if (binding.match?.channel !== channelType) return true;
-        // Keep a single account binding per (agent, channelType). Rebinding to
-        // another account should replace the previous one.
-        if (
-          normalizedAgentId &&
-          normalizeAgentIdForBinding(binding.agentId || '') ===
-            normalizedAgentId
-        ) {
-          return false;
+
+        const bindingAccountId =
+          typeof binding.match?.accountId === 'string'
+            ? binding.match.accountId.trim()
+            : '';
+
+        // Account-scoped updates must only replace the exact account owner.
+        // Otherwise rebinding one Feishu/Lark account can silently drop a
+        // sibling account binding on the same agent, which looks like routing
+        // or model config "drift" in multi-account setups.
+        if (normalizedAccountId) {
+          return bindingAccountId !== normalizedAccountId;
         }
-        // Only remove binding that matches the exact accountId scope
-        if (accountId) {
-          return binding.match?.accountId !== accountId;
-        }
+
         // No accountId: remove channel-wide binding (legacy)
-        return Boolean(binding.match?.accountId);
+        return Boolean(bindingAccountId);
       })
     : [];
 
   if (agentId) {
     const match: BindingMatch = { channel: channelType };
-    if (accountId) {
-      match.accountId = accountId;
+    if (normalizedAccountId) {
+      match.accountId = normalizedAccountId;
     }
     nextBindings.push({ agentId, match });
   }
@@ -580,9 +587,11 @@ function toIdentityConfigInput(
 
 async function buildSnapshotFromConfig(
   config: AgentConfigDocument,
+  preloadedChannels?: string[],
 ): Promise<AgentsSnapshot> {
   const { entries, defaultAgentId } = normalizeAgentsConfig(config);
-  const configuredChannels = await listConfiguredChannels();
+  const configuredChannels =
+    preloadedChannels ?? (await listConfiguredChannelsFromConfig(config));
   const { channelToAgent, accountToAgent } = getChannelBindingMap(
     config.bindings,
   );
@@ -596,15 +605,10 @@ async function buildSnapshotFromConfig(
   for (const channelType of configuredChannels) {
     const accountIds = listConfiguredAccountIdsForChannel(config, channelType);
     let primaryOwner: string | undefined;
-    const hasExplicitAccountBindingForChannel = accountIds.some((accountId) =>
-      accountToAgent.has(`${channelType}:${accountId}`),
-    );
-
     for (const accountId of accountIds) {
       const owner =
         accountToAgent.get(`${channelType}:${accountId}`) ||
-        (accountId === DEFAULT_ACCOUNT_ID &&
-        !hasExplicitAccountBindingForChannel
+        (accountId === DEFAULT_ACCOUNT_ID
           ? channelToAgent.get(channelType)
           : undefined);
 
@@ -677,19 +681,36 @@ async function buildSnapshotFromConfig(
 }
 
 export async function listAgentsSnapshot(): Promise<AgentsSnapshot> {
-  return withConfigLock(async () => {
-    const config = (await readOpenClawConfig()) as AgentConfigDocument;
-    // 动态 import 避免与 openclaw-auth 的循环依赖（openclaw-auth 顶部已 import 本模块）
-    const { pruneStaleRuntimeAgentModelRefs } = await import('./openclaw-auth');
+  let snapshot: AgentsSnapshot | undefined;
+  let prunedRuntimeModelRefs = false;
+  // 动态 import 避免与 openclaw-auth 的循环依赖（openclaw-auth 顶部已 import 本模块）
+  const { pruneStaleRuntimeAgentModelRefs } = await import('./openclaw-auth');
+  await mutateOpenClawConfig(async (configSnapshot) => {
+    const config = configSnapshot as AgentConfigDocument;
     // 清除指向已删除 custom/ollama provider 的失效 agent 模型引用，避免 Gateway "Unknown model" 错误
-    const pruned = await pruneStaleRuntimeAgentModelRefs(
+    prunedRuntimeModelRefs = await pruneStaleRuntimeAgentModelRefs(
       config as unknown as Record<string, unknown>,
     );
-    if (pruned) {
-      await writeOpenClawConfig(config);
-    }
-    return buildSnapshotFromConfig(config);
+    snapshot = await buildSnapshotFromConfig(config);
   });
+  if (prunedRuntimeModelRefs) {
+    logger.info('Pruned stale runtime agent model refs from openclaw.json');
+  }
+  return snapshot!;
+}
+
+/**
+ * 从已有的 config 对象直接构造 snapshot，不再重新读文件。
+ * openclaw-image-generation 等模块在持有 config 副本时可复用此函数，避免重复 IO。
+ */
+export async function listAgentsSnapshotFromConfig(
+  config: OpenClawConfig,
+  configuredChannels?: string[],
+): Promise<AgentsSnapshot> {
+  return buildSnapshotFromConfig(
+    config as AgentConfigDocument,
+    configuredChannels,
+  );
 }
 
 export async function listConfiguredAgentIds(): Promise<string[]> {
@@ -713,8 +734,13 @@ export async function createAgent(
   name: string,
   options?: { inheritWorkspace?: boolean; identity?: IdentityConfigInput },
 ): Promise<AgentsSnapshot> {
-  return withConfigLock(async () => {
-    const config = (await readOpenClawConfig()) as AgentConfigDocument;
+  let snapshot: AgentsSnapshot | undefined;
+  let createdAgentId = '';
+  let agentToProvision: AgentListEntry | undefined;
+  let provisioningConfig: AgentConfigDocument | undefined;
+  let hasIdentity = false;
+  await mutateOpenClawConfig(async (configSnapshot) => {
+    const config = configSnapshot as AgentConfigDocument;
     const { agentsConfig, entries, syntheticMain } =
       normalizeAgentsConfig(config);
     const normalizedName = normalizeAgentName(name);
@@ -759,26 +785,69 @@ export async function createAgent(
       list: nextEntries,
     };
 
-    await provisionAgentFilesystem(config, newAgent, {
+    createdAgentId = nextId;
+    agentToProvision = newAgent;
+    provisioningConfig = structuredClone(config);
+    hasIdentity = !!options?.identity;
+    snapshot = await buildSnapshotFromConfig(config);
+  });
+  const createdAgent = agentToProvision!;
+  const workspaceExisted = await fileExists(expandPath(createdAgent.workspace!));
+  const runtimeDirectory = join(getOpenClawConfigDir(), 'agents', createdAgent.id);
+  const runtimeDirectoryExisted = await fileExists(runtimeDirectory);
+  try {
+    await provisionAgentFilesystem(provisioningConfig!, createdAgent, {
       inheritWorkspace: options?.inheritWorkspace,
     });
-
     /* 如果传入了 identity 配置，同步写入 IDENTITY.md 到工作区 */
     if (
       options?.identity &&
       (options.identity.theme || options.identity.name)
     ) {
-      await syncIdentityMdToWorkspace(newAgent, options.identity);
+      await syncIdentityMdToWorkspace(createdAgent, options.identity);
+    }
+  } catch (provisioningError) {
+    let rollbackError: unknown;
+    try {
+      await mutateOpenClawConfig((configSnapshot) => {
+        const config = configSnapshot as AgentConfigDocument;
+        const { agentsConfig, entries } = normalizeAgentsConfig(config);
+        const createdIndex = entries.findIndex(
+          (entry) =>
+            entry.id === createdAgent.id &&
+            isDeepStrictEqual(entry, createdAgent),
+        );
+        if (createdIndex === -1) return;
+        config.agents = {
+          ...agentsConfig,
+          list: entries.filter((_, index) => index !== createdIndex),
+        };
+      });
+    } catch (error) {
+      rollbackError = error;
     }
 
-    await writeOpenClawConfig(config);
-    logger.info('Created agent config entry', {
-      agentId: nextId,
-      inheritWorkspace: !!options?.inheritWorkspace,
-      hasIdentity: !!options?.identity,
-    });
-    return buildSnapshotFromConfig(config);
+    if (!workspaceExisted) {
+      await removeAgentWorkspaceDirectory(createdAgent);
+    }
+    if (!runtimeDirectoryExisted) {
+      await removeAgentRuntimeDirectory(createdAgent.id);
+    }
+    if (rollbackError) {
+      throw new AggregateError(
+        [provisioningError, rollbackError],
+        `Failed to provision agent "${createdAgent.id}" and roll back its config entry`,
+        { cause: provisioningError },
+      );
+    }
+    throw provisioningError;
+  }
+  logger.info('Created agent config entry', {
+    agentId: createdAgentId,
+    inheritWorkspace: !!options?.inheritWorkspace,
+    hasIdentity,
   });
+  return snapshot!;
 }
 
 function isValidModelRef(modelRef: string): boolean {
@@ -789,15 +858,21 @@ function isValidModelRef(modelRef: string): boolean {
 export async function deleteAgentConfig(
   agentId: string,
 ): Promise<{ snapshot: AgentsSnapshot; removedEntry: AgentListEntry }> {
-  return withConfigLock(async () => {
-    if (agentId === MAIN_AGENT_ID) {
-      throw new Error('The main agent cannot be deleted');
-    }
+  if (agentId === MAIN_AGENT_ID) {
+    throw new Error('The main agent cannot be deleted');
+  }
 
-    const config = (await readOpenClawConfig()) as AgentConfigDocument;
+  let result:
+    | { snapshot: AgentsSnapshot; removedEntry: AgentListEntry }
+    | undefined;
+  await mutateOpenClawConfig(async (configSnapshot) => {
+    const config = configSnapshot as AgentConfigDocument;
     const { agentsConfig, entries, defaultAgentId } =
       normalizeAgentsConfig(config);
-    const snapshotBeforeDeletion = await buildSnapshotFromConfig(config);
+    // 直接基于 bindings 计算 ownedLegacyAccounts，避免再构建一遍 snapshot
+    const bindingsBeforeDeletion = Array.isArray(config.bindings)
+      ? config.bindings.filter(isChannelBinding)
+      : [];
     const removedEntry = entries.find((entry) => entry.id === agentId);
     const nextEntries = entries.filter((entry) => entry.id !== agentId);
     if (!removedEntry || nextEntries.length === entries.length) {
@@ -824,114 +899,136 @@ export async function deleteAgentConfig(
 
     const normalizedAgentId = normalizeAgentIdForBinding(agentId);
     const legacyAccountId = resolveAccountIdForAgent(agentId);
+    const { channelToAgent, accountToAgent } =
+      getChannelBindingMap(bindingsBeforeDeletion);
+    const boundChannelTypes = new Set(
+      bindingsBeforeDeletion.map((binding) => binding.match.channel),
+    );
     const ownedLegacyAccounts = new Set(
-      Object.entries(snapshotBeforeDeletion.channelAccountOwners)
-        .filter(([channelAccountKey, owner]) => {
-          if (owner !== normalizedAgentId) return false;
-          const accountId = channelAccountKey.slice(
-            channelAccountKey.indexOf(':') + 1,
+      [...boundChannelTypes]
+        .filter((channelType) => {
+          const accountOwner = accountToAgent.get(
+            `${channelType}:${legacyAccountId}`,
           );
-          return accountId === legacyAccountId;
+          const effectiveOwner =
+            accountOwner ??
+            (legacyAccountId === DEFAULT_ACCOUNT_ID
+              ? channelToAgent.get(channelType)
+              : undefined);
+          return effectiveOwner === normalizedAgentId;
         })
-        .map(([channelAccountKey]) => channelAccountKey),
+        .map((channelType) => `${channelType}:${legacyAccountId}`),
     );
 
-    await writeOpenClawConfig(config);
     await deleteAgentChannelAccounts(agentId, ownedLegacyAccounts);
-    await removeAgentRuntimeDirectory(agentId);
-    // NOTE: workspace directory is NOT deleted here intentionally.
-    // The caller (route handler) defers workspace removal until after
-    // the Gateway process has fully restarted, so that any in-flight
-    // process.chdir(workspace) calls complete before the directory
-    // disappears (otherwise process.cwd() throws ENOENT for the rest
-    // of the Gateway's lifetime).
-    logger.info('Deleted agent config entry', { agentId });
-    return { snapshot: await buildSnapshotFromConfig(config), removedEntry };
+    result = {
+      snapshot: await buildSnapshotFromConfig(config),
+      removedEntry,
+    };
   });
+  await removeAgentRuntimeDirectory(agentId);
+  // NOTE: workspace directory is NOT deleted here intentionally.
+  // The caller (route handler) defers workspace removal until after
+  // the Gateway process has fully restarted, so that any in-flight
+  // process.chdir(workspace) calls complete before the directory
+  // disappears (otherwise process.cwd() throws ENOENT for the rest
+  // of the Gateway's lifetime).
+  logger.info('Deleted agent config entry', { agentId });
+  return result!;
 }
 
 export async function assignChannelToAgent(
   agentId: string,
   channelType: string,
 ): Promise<AgentsSnapshot> {
-  return withConfigLock(async () => {
-    const config = (await readOpenClawConfig()) as AgentConfigDocument;
+  let snapshot: AgentsSnapshot | undefined;
+  const accountId = resolveAccountIdForAgent(agentId);
+  await mutateOpenClawConfig(async (configSnapshot) => {
+    const config = configSnapshot as AgentConfigDocument;
     const { entries } = normalizeAgentsConfig(config);
     if (!entries.some((entry) => entry.id === agentId)) {
       throw new Error(`Agent "${agentId}" not found`);
     }
 
-    const accountId = resolveAccountIdForAgent(agentId);
     config.bindings = upsertBindingsForChannel(
       config.bindings,
       channelType,
       agentId,
       accountId,
     );
-    await writeOpenClawConfig(config);
-    logger.info('Assigned channel to agent', {
-      agentId,
-      channelType,
-      accountId,
-    });
-    return buildSnapshotFromConfig(config);
+    snapshot = await buildSnapshotFromConfig(config);
   });
+  logger.info('Assigned channel to agent', {
+    agentId,
+    channelType,
+    accountId,
+  });
+  return snapshot!;
 }
 
 export async function assignChannelAccountToAgent(
   agentId: string,
   channelType: string,
   accountId: string,
+  options?: { migrateLegacy?: boolean },
 ): Promise<AgentsSnapshot> {
-  return withConfigLock(async () => {
-    const config = (await readOpenClawConfig()) as AgentConfigDocument;
+  const trimmedAccountId = accountId.trim();
+  if (!trimmedAccountId) {
+    throw new Error('accountId is required');
+  }
+  let snapshot: AgentsSnapshot | undefined;
+  await mutateOpenClawConfig(async (configSnapshot) => {
+    const config = configSnapshot as AgentConfigDocument;
     const { entries } = normalizeAgentsConfig(config);
     if (!entries.some((entry) => entry.id === agentId)) {
       throw new Error(`Agent "${agentId}" not found`);
     }
-    if (!accountId.trim()) {
-      throw new Error('accountId is required');
+    if (options?.migrateLegacy) {
+      const validAgentIds = new Set(
+        entries.map((entry) => normalizeAgentIdForBinding(entry.id)),
+      );
+      migrateLegacyChannelBindingInConfig(config, channelType, validAgentIds);
     }
-
     config.bindings = upsertBindingsForChannel(
       config.bindings,
       channelType,
       agentId,
-      accountId.trim(),
+      trimmedAccountId,
     );
-    await writeOpenClawConfig(config);
-    logger.info('Assigned channel account to agent', {
-      agentId,
-      channelType,
-      accountId: accountId.trim(),
-    });
-    return buildSnapshotFromConfig(config);
+    snapshot = await buildSnapshotFromConfig(config);
   });
+  logger.info('Assigned channel account to agent', {
+    agentId,
+    channelType,
+    accountId: trimmedAccountId,
+  });
+  return snapshot!;
 }
 
 export async function clearChannelBinding(
   channelType: string,
   accountId?: string,
 ): Promise<AgentsSnapshot> {
-  return withConfigLock(async () => {
-    const config = (await readOpenClawConfig()) as AgentConfigDocument;
+  let snapshot: AgentsSnapshot | undefined;
+  await mutateOpenClawConfig(async (configSnapshot) => {
+    const config = configSnapshot as AgentConfigDocument;
     config.bindings = upsertBindingsForChannel(
       config.bindings,
       channelType,
       null,
       accountId,
     );
-    await writeOpenClawConfig(config);
-    logger.info('Cleared channel binding', { channelType, accountId });
-    return buildSnapshotFromConfig(config);
+    snapshot = await buildSnapshotFromConfig(config);
   });
+  logger.info('Cleared channel binding', { channelType, accountId });
+  return snapshot!;
 }
 
 export async function clearAllBindingsForChannel(
   channelType: string,
 ): Promise<void> {
-  return withConfigLock(async () => {
-    const config = (await readOpenClawConfig()) as AgentConfigDocument;
+  await mutateOpenClawConfig((configSnapshot) => {
+    const config = configSnapshot as AgentConfigDocument;
     if (!Array.isArray(config.bindings)) return;
 
     const nextBindings = config.bindings.filter((binding) => {
@@ -940,8 +1037,116 @@ export async function clearAllBindingsForChannel(
     });
 
     config.bindings = nextBindings.length > 0 ? nextBindings : undefined;
-    await writeOpenClawConfig(config);
-    logger.info('Cleared all bindings for channel', { channelType });
+  });
+  logger.info('Cleared all bindings for channel', { channelType });
+}
+
+/**
+ * 将某个 channel 的 channel-wide（无 accountId）旧式绑定迁移为
+ * account-scoped 绑定：优先保留 default account 的归属，并把 channel-wide
+ * 绑定替换成 default account 绑定。
+ */
+function migrateLegacyChannelBindingInConfig(
+  config: AgentConfigDocument,
+  channelType: string,
+  validAgentIds: Set<string>,
+): void {
+  const { channelToAgent, accountToAgent } = getChannelBindingMap(
+    config.bindings,
+  );
+  const legacyOwner = channelToAgent.get(channelType);
+  if (!legacyOwner) return;
+
+  const explicitDefaultOwner = accountToAgent.get(
+    `${channelType}:${DEFAULT_ACCOUNT_ID}`,
+  );
+  const defaultOwner =
+    explicitDefaultOwner && validAgentIds.has(explicitDefaultOwner)
+      ? explicitDefaultOwner
+      : validAgentIds.has(legacyOwner)
+        ? legacyOwner
+        : null;
+  if (defaultOwner) {
+    config.bindings = upsertBindingsForChannel(
+      config.bindings,
+      channelType,
+      defaultOwner,
+      DEFAULT_ACCOUNT_ID,
+    );
+  }
+  config.bindings = upsertBindingsForChannel(
+    config.bindings,
+    channelType,
+    null,
+  );
+}
+
+/**
+ * 把指定 channel 的 channel-wide 旧式绑定迁移为 account-scoped 绑定。
+ */
+export async function migrateLegacyChannelWideBinding(
+  channelType: string,
+): Promise<void> {
+  await mutateOpenClawConfig((configSnapshot) => {
+    const config = configSnapshot as AgentConfigDocument;
+    const { entries } = normalizeAgentsConfig(config);
+    const validAgentIds = new Set(
+      entries.map((entry) => normalizeAgentIdForBinding(entry.id)),
+    );
+    migrateLegacyChannelBindingInConfig(config, channelType, validAgentIds);
+  });
+  logger.info('Migrated legacy channel-wide binding', { channelType });
+}
+
+/**
+ * 确保指定 (channel, account) 存在 account-scoped 绑定。
+ * - 当 accountId === DEFAULT_ACCOUNT_ID 时，把 channel 绑定到 main agent。
+ * - 其它 accountId：先迁移 channel-wide 旧绑定，再绑定到对应 agent。
+ */
+export async function ensureScopedChannelBinding(
+  channelType: string,
+  accountId?: string,
+): Promise<void> {
+  const normalizedAccountId = accountId?.trim();
+  if (!normalizedAccountId) return;
+
+  await mutateOpenClawConfig((configSnapshot) => {
+    const config = configSnapshot as AgentConfigDocument;
+    const { entries } = normalizeAgentsConfig(config);
+    if (entries.length === 0) return;
+    const validAgentIds = new Set(
+      entries.map((entry) => normalizeAgentIdForBinding(entry.id)),
+    );
+
+    if (normalizedAccountId === DEFAULT_ACCOUNT_ID) {
+      const mainAgent = entries.find((entry) => entry.id === MAIN_AGENT_ID);
+      if (mainAgent) {
+        config.bindings = upsertBindingsForChannel(
+          config.bindings,
+          channelType,
+          mainAgent.id,
+          DEFAULT_ACCOUNT_ID,
+        );
+      }
+      return;
+    }
+
+    migrateLegacyChannelBindingInConfig(config, channelType, validAgentIds);
+    const accountAgent = entries.find(
+      (entry) => entry.id === normalizedAccountId,
+    );
+    if (accountAgent) {
+      config.bindings = upsertBindingsForChannel(
+        config.bindings,
+        channelType,
+        accountAgent.id,
+        normalizedAccountId,
+      );
+    }
+  });
+  logger.info('Ensured scoped channel binding', {
+    channelType,
+    accountId: normalizedAccountId,
   });
 }
 
@@ -1020,8 +1225,11 @@ export async function updateAgentConfig(
     sandbox,
   } = params;
 
-  return withConfigLock(async () => {
-    const config = (await readOpenClawConfig()) as AgentConfigDocument;
+  let snapshot: AgentsSnapshot | undefined;
+  let identityToSync: IdentityConfig | undefined;
+  let identityEntry: AgentListEntry | undefined;
+  await mutateOpenClawConfig(async (configSnapshot) => {
+    const config = configSnapshot as AgentConfigDocument;
     const { agentsConfig, entries } = normalizeAgentsConfig(config);
     const index = entries.findIndex((entry) => entry.id === agentId);
     if (index === -1) {
@@ -1074,18 +1282,12 @@ export async function updateAgentConfig(
       }
     }
 
-    /* 更新身份配置 */
+    /* 更新身份配置（IDENTITY.md 的文件写入延迟到 mutator 之外执行） */
     if (identity !== undefined) {
       nextEntry.identity = identity;
-
-      /* 同步写入 IDENTITY.md 到工作区 */
-      if (identity.theme || identity.name) {
-        await syncIdentityMdToWorkspace(nextEntry, identity).catch((err) => {
-          logger.warn('Failed to sync IDENTITY.md to workspace', {
-            agentId,
-            error: String(err),
-          });
-        });
+      if (identity && (identity.theme || identity.name)) {
+        identityToSync = identity;
+        identityEntry = { ...nextEntry };
       }
     }
 
@@ -1160,11 +1362,24 @@ export async function updateAgentConfig(
       list: entries,
     };
 
-    await writeOpenClawConfig(config);
-    logger.info('Updated agent config', {
-      agentId,
-      fields: Object.keys(params).filter((k) => k !== 'agentId'),
-    });
-    return buildSnapshotFromConfig(config);
+    snapshot = await buildSnapshotFromConfig(config);
   });
+
+  /* 同步写入 IDENTITY.md 到工作区（文件副作用外提，CAS 重放安全） */
+  if (identityToSync && identityEntry) {
+    await syncIdentityMdToWorkspace(identityEntry, identityToSync).catch(
+      (err) => {
+        logger.warn('Failed to sync IDENTITY.md to workspace', {
+          agentId,
+          error: String(err),
+        });
+      },
+    );
+  }
+
+  logger.info('Updated agent config', {
+    agentId,
+    fields: Object.keys(params).filter((k) => k !== 'agentId'),
+  });
+  return snapshot!;
 }

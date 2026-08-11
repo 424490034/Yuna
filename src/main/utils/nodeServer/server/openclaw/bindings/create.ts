@@ -2,9 +2,9 @@
  * 消息路由绑定创建接口
  * 创建新的绑定规则
  */
-import { readOpenClawConfig, writeOpenClawConfig } from '../../../../openclaw/utils/channel-config';
+import { mutateOpenClawConfig } from '../../../../openclaw/gateway/config-delivery';
 import type { LogicFuncProps } from '../../../router';
-import type { BindingRule, BindingMatch, RawBindingData } from './types';
+import type { BindingRule, BindingMatch, RawBindingData, ExtendedOpenClawConfig } from './types';
 import {
   generateBindingId,
   formatErrorMessage,
@@ -63,10 +63,6 @@ export default async function createBinding(
       return { success: false, error: 'agentId 和 channel 是必填字段' };
     }
 
-    // 读取配置
-    const config = await readOpenClawConfig();
-    const bindings = getBindingsFromConfig(config);
-
     // 构建匹配条件
     const match: BindingMatch = {
       channel,
@@ -78,31 +74,34 @@ export default async function createBinding(
       userId,
     };
 
-    // 创建新绑定
-    const newBinding: RawBindingData = {
-      agentId,
-      match,
-      comment,
-      priority: priority ?? bindings.length,
-    };
+    // 通过 config-delivery 创建新绑定
+    let rule: BindingRule | undefined;
+    await mutateOpenClawConfig((snapshot) => {
+      const config = snapshot as ExtendedOpenClawConfig;
+      const bindings = getBindingsFromConfig(config);
 
-    // 添加到配置
-    bindings.push(newBinding);
-    config.bindings = bindings;
-    await writeOpenClawConfig(config);
+      const newBinding: RawBindingData = {
+        agentId,
+        match,
+        comment,
+        priority: priority ?? bindings.length,
+      };
 
-    // 构建返回规则
-    const rule: BindingRule = {
-      id: generateBindingId(bindings.length - 1),
-      agentId,
-      channel,
-      accountId,
-      match,
-      comment,
-      priority: newBinding.priority,
-      enabled: true,
-      createdAt: Date.now(),
-    };
+      bindings.push(newBinding);
+      config.bindings = bindings;
+
+      rule = {
+        id: generateBindingId(bindings.length - 1),
+        agentId,
+        channel,
+        accountId,
+        match,
+        comment,
+        priority: newBinding.priority,
+        enabled: true,
+        createdAt: Date.now(),
+      };
+    });
 
     return { success: true, binding: rule };
   } catch (error) {

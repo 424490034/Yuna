@@ -32,6 +32,7 @@ import {
   removePluginInstallRecordsFromSqlite,
   ensureOpenClawStateDirExists,
 } from './plugin-install-index';
+import { mutateOpenClawConfig } from '../gateway/config-delivery';
 import * as fsPromises from 'node:fs/promises';
 
 function normalizeFsPathForWindows(filePath: string): string {
@@ -343,9 +344,6 @@ const TRUSTED_OFFICIAL_EXTENSION_PLUGINS: Record<string, TrustedOfficialExtensio
   },
 };
 
-/** OpenClaw 配置文件路径 */
-const OPENCLAW_CONFIG_PATH = join(homedir(), '.openclaw', 'openclaw.json');
-
 // ── Trusted official plugin install records ──────────────────────────────────
 
 /** 信任安装记录结构 */
@@ -421,33 +419,30 @@ function pluginInstallRecordIds(pluginDirName: string): string[] {
 }
 
 /** 从 openclaw.json 移除遗留的 plugins.installs 元数据 */
-function removeLegacyPluginInstallMetadataFromConfig(pluginIds: string[]): boolean {
-  if (!existsSync(fsPath(OPENCLAW_CONFIG_PATH))) return false;
+async function removeLegacyPluginInstallMetadataFromConfig(pluginIds: string[]): Promise<boolean> {
+  const removedIds = new Set<string>();
+  const changed = await mutateOpenClawConfig((config) => {
+    removedIds.clear();
+    const plugins = config.plugins;
+    if (!plugins || typeof plugins !== 'object' || Array.isArray(plugins)) return;
+    const pluginsRecord = plugins as Record<string, unknown>;
+    const installs = pluginsRecord.installs;
+    if (!installs || typeof installs !== 'object' || Array.isArray(installs)) return;
 
-  const raw = readFileSync(fsPath(OPENCLAW_CONFIG_PATH), 'utf-8');
-  const config = JSON.parse(raw) as Record<string, unknown>;
-  const plugins = config.plugins;
-  if (!plugins || typeof plugins !== 'object' || Array.isArray(plugins)) return false;
-  const pluginsRecord = plugins as Record<string, unknown>;
-  const installs = pluginsRecord.installs;
-  if (!installs || typeof installs !== 'object' || Array.isArray(installs)) return false;
-
-  const installsRecord = installs as Record<string, unknown>;
-  const removedIds = pluginIds.filter((pluginId) => Object.hasOwn(installsRecord, pluginId));
-  if (removedIds.length === 0) return false;
-  for (const pluginId of removedIds) {
-    delete installsRecord[pluginId];
+    const installsRecord = installs as Record<string, unknown>;
+    for (const pluginId of pluginIds) {
+      if (!Object.hasOwn(installsRecord, pluginId)) continue;
+      delete installsRecord[pluginId];
+      removedIds.add(pluginId);
+    }
+    if (removedIds.size > 0 && Object.keys(installsRecord).length === 0) {
+      delete pluginsRecord.installs;
+    }
+  });
+  if (removedIds.size > 0) {
+    logger.info(`[plugin] Removed legacy config install metadata for: ${[...removedIds].join(', ')}`);
   }
-  if (Object.keys(installsRecord).length === 0) {
-    delete pluginsRecord.installs;
-  }
-  writeFileSync(
-    fsPath(OPENCLAW_CONFIG_PATH),
-    `${JSON.stringify(config, null, 2)}\n`,
-    'utf-8',
-  );
-  logger.info(`[plugin] Removed legacy config install metadata for: ${removedIds.join(', ')}`);
-  return true;
+  return changed;
 }
 
 /** 归一化路径用于可比较（去除 Windows 长路径前缀并统一大小写） */
@@ -564,10 +559,10 @@ function persistTrustedOfficialPluginInstallRecordsToSqlite(
  * OpenClaw 2026.7.1 将配置级 plugins.installs 视为遗留迁移输入，
  * 因此移除该临时副本而不是重新创建它。可安全重复调用；元数据已是最新时为 no-op。
  */
-export function syncTrustedOfficialPluginInstallRecord(
+export async function syncTrustedOfficialPluginInstallRecord(
   pluginDirName: string,
   targetDir: string,
-): boolean {
+): Promise<boolean> {
   const expected = buildTrustedOfficialPluginInstallRecord(
     pluginDirName,
     targetDir,
@@ -586,7 +581,7 @@ export function syncTrustedOfficialPluginInstallRecord(
   let jsonChanged = false;
   try {
     ensureOpenClawStateDirExists();
-    jsonChanged = removeLegacyPluginInstallMetadataFromConfig(recordIds);
+    jsonChanged = await removeLegacyPluginInstallMetadataFromConfig(recordIds);
   } catch (error) {
     // 即使本次无法完成遗留配置清理，也保持规范的 SQLite 修复可用。
     logger.warn(`[plugin] Failed to remove legacy install metadata for ${pluginDirName}:`, error);
@@ -606,13 +601,13 @@ export function syncTrustedOfficialPluginInstallRecord(
  * 移除不再配置的 YuanX 镜像的元数据。即使其扩展目录已缺失也必须运行：
  * 过期记录本身就足以导致 OpenClaw 的 post-core payload 冒烟检查失败。
  */
-export function removeTrustedOfficialPluginInstallRecord(pluginDirName: string): boolean {
+export async function removeTrustedOfficialPluginInstallRecord(pluginDirName: string): Promise<boolean> {
   const recordIds = pluginInstallRecordIds(pluginDirName);
   if (recordIds.length === 0) return false;
 
   let jsonChanged = false;
   try {
-    jsonChanged = removeLegacyPluginInstallMetadataFromConfig(recordIds);
+    jsonChanged = await removeLegacyPluginInstallMetadataFromConfig(recordIds);
   } catch (error) {
     logger.warn(`[plugin] Failed to remove stale config install metadata for ${pluginDirName}:`, error);
   }
@@ -621,13 +616,13 @@ export function removeTrustedOfficialPluginInstallRecord(pluginDirName: string):
 }
 
 /** 修复磁盘上所有镜像官方插件的安装元数据和 host peer 链接 */
-export function repairTrustedOfficialPluginInstallRecords(): void {
+export async function repairTrustedOfficialPluginInstallRecords(): Promise<void> {
   for (const pluginDirName of Object.keys(TRUSTED_OFFICIAL_EXTENSION_PLUGINS)) {
     const targetDir = join(homedir(), '.openclaw', 'extensions', pluginDirName);
     if (!existsSync(fsPath(join(targetDir, 'openclaw.plugin.json')))) {
       continue;
     }
-    syncTrustedOfficialPluginInstallRecord(pluginDirName, targetDir);
+    await syncTrustedOfficialPluginInstallRecord(pluginDirName, targetDir);
   }
 }
 
@@ -863,11 +858,11 @@ export function copyPluginFromNodeModules(
 // feishu 使用外部 @larksuite/openclaw-lark，不在此列表中
 const BUILTIN_OPENCLAW_PLUGINS = new Set(['qqbot', 'discord', 'telegram']);
 
-export function ensurePluginInstalled(
+export async function ensurePluginInstalled(
   pluginDirName: string,
   candidateSources: string[],
   pluginLabel: string,
-): { installed: boolean; warning?: string } {
+): Promise<{ installed: boolean; warning?: string }> {
   // 检查是否是 OpenClaw 捆绑的内置插件
   if (BUILTIN_OPENCLAW_PLUGINS.has(pluginDirName)) {
     // 检查 OpenClaw 捆绑目录中是否存在该插件
@@ -898,7 +893,7 @@ export function ensurePluginInstalled(
   // If already installed, check whether an upgrade is available
   if (existsSync(targetManifest)) {
     if (!sourceDir) {
-      syncTrustedOfficialPluginInstallRecord(pluginDirName, targetDir);
+      await syncTrustedOfficialPluginInstallRecord(pluginDirName, targetDir);
       return { installed: true }; // no bundled source to compare, keep existing
     }
     const installedVersion = readPluginVersion(targetPkgJson);
@@ -908,7 +903,7 @@ export function ensurePluginInstalled(
       !installedVersion ||
       sourceVersion === installedVersion
     ) {
-      syncTrustedOfficialPluginInstallRecord(pluginDirName, targetDir);
+      await syncTrustedOfficialPluginInstallRecord(pluginDirName, targetDir);
       return { installed: true }; // same version or unable to compare
     }
     // Version differs — fall through to overwrite install
@@ -940,7 +935,7 @@ export function ensurePluginInstalled(
           };
         }
         fixupPluginManifest(targetDir);
-        syncTrustedOfficialPluginInstallRecord(pluginDirName, targetDir);
+        await syncTrustedOfficialPluginInstallRecord(pluginDirName, targetDir);
         logger.info(
           `Installed ${pluginLabel} plugin from bundled mirror: ${sourceDir}`,
         );
@@ -1000,7 +995,7 @@ export function ensurePluginInstalled(
             copyPluginFromNodeModules(npmPkgPath, targetDir, npmName);
             fixupPluginManifest(targetDir);
             if (existsSync(join(targetDir, 'openclaw.plugin.json'))) {
-              syncTrustedOfficialPluginInstallRecord(pluginDirName, targetDir);
+              await syncTrustedOfficialPluginInstallRecord(pluginDirName, targetDir);
               return { installed: true };
             }
           } catch (err) {
@@ -1018,7 +1013,7 @@ export function ensurePluginInstalled(
             );
           }
         } else if (existsSync(targetManifest)) {
-          syncTrustedOfficialPluginInstallRecord(pluginDirName, targetDir);
+          await syncTrustedOfficialPluginInstallRecord(pluginDirName, targetDir);
           return { installed: true }; // same version, already installed
         }
       }
@@ -1076,10 +1071,10 @@ export function buildCandidateSources(pluginDirName: string): string[] {
 
 // ── Per-channel plugin helpers ───────────────────────────────────────────────
 
-export function ensureDingTalkPluginInstalled(): {
+export function ensureDingTalkPluginInstalled(): Promise<{
   installed: boolean;
   warning?: string;
-} {
+}> {
   return ensurePluginInstalled(
     'dingtalk',
     buildCandidateSources('dingtalk'),
@@ -1087,10 +1082,10 @@ export function ensureDingTalkPluginInstalled(): {
   );
 }
 
-export function ensureWeComPluginInstalled(): {
+export function ensureWeComPluginInstalled(): Promise<{
   installed: boolean;
   warning?: string;
-} {
+}> {
   return ensurePluginInstalled(
     'wecom',
     buildCandidateSources('wecom'),
@@ -1098,10 +1093,10 @@ export function ensureWeComPluginInstalled(): {
   );
 }
 
-export function ensureFeishuPluginInstalled(): {
+export function ensureFeishuPluginInstalled(): Promise<{
   installed: boolean;
   warning?: string;
-} {
+}> {
   // info feishu 使用外部 @larksuite/openclaw-lark 插件，而非内置 feishu
   return ensurePluginInstalled(
     'feishu-openclaw-plugin',
@@ -1110,10 +1105,10 @@ export function ensureFeishuPluginInstalled(): {
   );
 }
 
-export function ensureQQBotPluginInstalled(): {
+export function ensureQQBotPluginInstalled(): Promise<{
   installed: boolean;
   warning?: string;
-} {
+}> {
   return ensurePluginInstalled(
     'qqbot',
     buildCandidateSources('qqbot'),
@@ -1121,10 +1116,10 @@ export function ensureQQBotPluginInstalled(): {
   );
 }
 
-export function ensureWeChatPluginInstalled(): {
+export function ensureWeChatPluginInstalled(): Promise<{
   installed: boolean;
   warning?: string;
-} {
+}> {
   return ensurePluginInstalled(
     'openclaw-weixin',
     buildCandidateSources('openclaw-weixin'),
@@ -1132,10 +1127,10 @@ export function ensureWeChatPluginInstalled(): {
   );
 }
 
-export function ensureClawXOpenAiImagePluginInstalled(): {
+export function ensureClawXOpenAiImagePluginInstalled(): Promise<{
   installed: boolean;
   warning?: string;
-} {
+}> {
   return ensurePluginInstalled(
     'clawx-openai-image',
     buildCandidateSources('clawx-openai-image'),
@@ -1164,7 +1159,7 @@ const ALL_BUNDLED_PLUGINS = [
 export async function ensureAllBundledPluginsInstalled(): Promise<void> {
   for (const { fn, label } of ALL_BUNDLED_PLUGINS) {
     try {
-      const result = fn();
+      const result = await fn();
       if (result.warning) {
         logger.warn(`[plugin] ${label}: ${result.warning}`);
       }
@@ -1172,5 +1167,5 @@ export async function ensureAllBundledPluginsInstalled(): Promise<void> {
       logger.warn(`[plugin] Failed to install/upgrade ${label} plugin:`, error);
     }
   }
-  repairTrustedOfficialPluginInstallRecords();
+  await repairTrustedOfficialPluginInstallRecords();
 }

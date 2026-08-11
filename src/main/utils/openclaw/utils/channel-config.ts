@@ -9,9 +9,10 @@ import { access, mkdir, readFile, writeFile, readdir, stat, rm } from 'fs/promis
 import { constants } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
+import { mutateOpenClawConfig, readOpenClawConfigSnapshot } from '../gateway/config-delivery';
+import { resolveOpenClawConfigPath } from './paths';
 import * as logger from './logger';
 import { proxyAwareFetch } from './proxy-fetch';
-import { withConfigLock } from './config-mutex';
 import {
     OPENCLAW_WECHAT_CHANNEL_TYPE,
     isWechatChannelType,
@@ -20,13 +21,37 @@ import {
 } from './channel-alias';
 
 const OPENCLAW_DIR = join(homedir(), '.openclaw');
-const CONFIG_FILE = join(OPENCLAW_DIR, 'openclaw.json');
+const CONFIG_FILE = resolveOpenClawConfigPath();
 const WECOM_PLUGIN_ID = 'wecom';
 const DINGTALK_PLUGIN_ID = 'dingtalk';
 const WECHAT_PLUGIN_ID = OPENCLAW_WECHAT_CHANNEL_TYPE;
 // info 飞书插件 ID 候选列表，用于动态解析实际安装的飞书插件 ID
 const FEISHU_PLUGIN_ID_CANDIDATES = ['openclaw-lark', 'feishu-openclaw-plugin'] as const;
 const DEFAULT_ACCOUNT_ID = 'default';
+// info 顶层 schema (additionalProperties:false) 不包含 `defaultAccount` 的渠道集合。
+// 这些渠道仍使用多账号 `accounts` 映射，但在持久化前剥离 `defaultAccount`，
+// 避免插件 schema 校验失败。ClawX 在 `defaultAccount` 缺失时回退到 DEFAULT_ACCOUNT_ID。
+const CHANNELS_OMIT_DEFAULT_ACCOUNT_KEY = new Set(['dingtalk']);
+
+// info 账号 payload 内含嵌套严格 schema 对象的渠道集合。
+// ClawX 在保存时可能意外加入 UI 便利字段而破坏这些嵌套映射的 schema，
+// 因此将 sanitize 范围严格限定在已知嵌套映射，保证本地配置保存后仍兼容 OpenClaw。
+const DISCORD_GUILD_CHANNEL_KEYS_TO_KEEP = new Set([
+    'autoArchiveDuration',
+    'autoThread',
+    'autoThreadName',
+    'enabled',
+    'ignoreOtherMentions',
+    'includeThreadStarter',
+    'requireMention',
+    'roles',
+    'skills',
+    'systemPrompt',
+    'tools',
+    'toolsBySender',
+    'users',
+]);
+const DISCORD_CHANNEL_ALLOW_FLAG_KEYS = new Set(['allow']);
 const CHANNEL_TOP_LEVEL_KEYS_TO_KEEP = new Set(['accounts', 'defaultAccount', 'enabled']);
 const WECHAT_STATE_DIR = join(OPENCLAW_DIR, WECHAT_PLUGIN_ID);
 const WECHAT_ACCOUNT_INDEX_FILE = join(WECHAT_STATE_DIR, 'accounts.json');
@@ -35,7 +60,9 @@ const LEGACY_WECHAT_CREDENTIALS_DIR = join(OPENCLAW_DIR, 'credentials', WECHAT_P
 const LEGACY_WECHAT_SYNC_DIR = join(OPENCLAW_DIR, 'agents', 'default', 'sessions', '.openclaw-weixin-sync');
 
 // Channels that are managed as plugins (config goes under plugins.entries, not channels)
-const PLUGIN_CHANNELS: string[] = [];
+// info OpenClaw 2026.7.1 将 discord/qqbot/whatsapp 作为插件 (plugins.entries.<id>)，
+// yuan 需同时写 channels.<type>（账户列表 UI 源）与 plugins.entries.<type>（运行时插件源）。
+const PLUGIN_CHANNELS: string[] = ['discord', 'qqbot', 'whatsapp'];
 const LEGACY_BUILTIN_CHANNEL_PLUGIN_IDS = new Set(['whatsapp']);
 const BUILTIN_CHANNEL_IDS = new Set([
     'discord',
@@ -73,6 +100,82 @@ const CHANNEL_UNIQUE_CREDENTIAL_KEY: Record<string, string> = {
 };
 
 // ── Helpers ──────────────────────────────────────────────────────
+
+// info Discord 频道（guild channel）配置 sanitize：剥离 schema 不允许的键，
+// 并把旧版 `allow: false` 转换为 `enabled: false`（OpenClaw 当前 DiscordGuildChannelConfig 不含 `allow`）。
+function sanitizeDiscordGuildChannelConfig(channelConfig: unknown): void {
+    if (!channelConfig || typeof channelConfig !== 'object' || Array.isArray(channelConfig)) {
+        return;
+    }
+
+    const record = channelConfig as Record<string, unknown>;
+
+    // info 兼容旧版 ClawX 生成的形态: { allow: true, requireMention: true }
+    // OpenClaw 当前 DiscordGuildChannelConfig 不含 `allow`，用 `enabled` 表达 deny/allow。
+    if (record.allow === false && record.enabled === undefined) {
+        record.enabled = false;
+    }
+
+    for (const key of Object.keys(record)) {
+        if (DISCORD_CHANNEL_ALLOW_FLAG_KEYS.has(key)) {
+            delete record[key];
+            continue;
+        }
+        if (!DISCORD_GUILD_CHANNEL_KEYS_TO_KEEP.has(key)) {
+            delete record[key];
+        }
+    }
+}
+
+function sanitizeDiscordGuilds(config: unknown): void {
+    if (!config || typeof config !== 'object' || Array.isArray(config)) {
+        return;
+    }
+
+    const record = config as Record<string, unknown>;
+    const guilds = record.guilds;
+    if (!guilds || typeof guilds !== 'object' || Array.isArray(guilds)) {
+        return;
+    }
+
+    for (const guildConfig of Object.values(guilds as Record<string, unknown>)) {
+        if (!guildConfig || typeof guildConfig !== 'object' || Array.isArray(guildConfig)) {
+            continue;
+        }
+        const channels = (guildConfig as Record<string, unknown>).channels;
+        if (!channels || typeof channels !== 'object' || Array.isArray(channels)) {
+            continue;
+        }
+        for (const channelConfig of Object.values(channels as Record<string, unknown>)) {
+            sanitizeDiscordGuildChannelConfig(channelConfig);
+        }
+    }
+}
+
+/**
+ * info 对声明 additionalProperties:false 且未列出 `defaultAccount` 的渠道 section，
+ * 持久化前剥离 `defaultAccount`。在每次提交 channel-config 变更前调用。
+ */
+function sanitizeChannelSectionsBeforeWrite(config: OpenClawConfig): void {
+    if (!config.channels) return;
+    for (const channelType of CHANNELS_OMIT_DEFAULT_ACCOUNT_KEY) {
+        const section = config.channels[channelType];
+        if (section) {
+            delete section.defaultAccount;
+        }
+    }
+
+    const discordSection = config.channels.discord;
+    if (discordSection) {
+        sanitizeDiscordGuilds(discordSection);
+        const accounts = getChannelAccountsMap(discordSection);
+        if (accounts) {
+            for (const accountConfig of Object.values(accounts)) {
+                sanitizeDiscordGuilds(accountConfig);
+            }
+        }
+    }
+}
 
 async function fileExists(p: string): Promise<boolean> {
     try { await access(p, constants.F_OK); return true; } catch { return false; }
@@ -203,11 +306,35 @@ function removePluginRegistration(currentConfig: OpenClawConfig, pluginId: strin
     return modified;
 }
 
+// info 安全读取渠道 section 的 accounts 映射；非法形态（非对象/数组）返回 undefined。
+function getChannelAccountsMap(
+    channelSection: ChannelConfigData | undefined,
+): Record<string, ChannelConfigData> | undefined {
+    if (!channelSection || typeof channelSection !== 'object') return undefined;
+    const accounts = channelSection.accounts;
+    if (!accounts || typeof accounts !== 'object' || Array.isArray(accounts)) {
+        return undefined;
+    }
+    return accounts as Record<string, ChannelConfigData>;
+}
+
+// info 读取或初始化渠道 section 的 accounts 映射；不存在时创建空对象并挂到 section。
+function ensureChannelAccountsMap(
+    channelSection: ChannelConfigData,
+): Record<string, ChannelConfigData> {
+    const accounts = getChannelAccountsMap(channelSection);
+    if (accounts) {
+        return accounts;
+    }
+    channelSection.accounts = {};
+    return channelSection.accounts as Record<string, ChannelConfigData>;
+}
+
 function channelHasConfiguredAccounts(channelSection: ChannelConfigData | undefined): boolean {
     if (!channelSection || typeof channelSection !== 'object') return false;
-    const accounts = channelSection.accounts as Record<string, ChannelConfigData> | undefined;
-    if (accounts && typeof accounts === 'object') {
-        return Object.keys(accounts).length > 0;
+    const accounts = getChannelAccountsMap(channelSection);
+    if (accounts) {
+        return Object.keys(accounts).some((accountId) => accountId.trim().length > 0);
     }
     return Object.keys(channelSection).some((key) => !CHANNEL_TOP_LEVEL_KEYS_TO_KEEP.has(key));
 }
@@ -239,6 +366,55 @@ function ensurePluginRegistration(currentConfig: OpenClawConfig, pluginId: strin
         currentConfig.plugins.entries[pluginId] = {};
     }
     currentConfig.plugins.entries[pluginId].enabled = true;
+}
+
+// info 将插件型频道（PLUGIN_CHANNELS）的账号/启用状态镜像到 plugins.entries，
+// 让 OpenClaw 运行时既能从 channels.<id> 读取账号列表，又能从 plugins.entries.<id>
+// 激活插件。频道无账号时移除插件注册以避免 doctor 校验失败。
+function syncPluginChannelAccountMirror(currentConfig: OpenClawConfig, channelType: string): void {
+    if (!PLUGIN_CHANNELS.includes(channelType)) return;
+    const channelSection = currentConfig.channels?.[channelType];
+    if (!channelSection) {
+        removePluginRegistration(currentConfig, channelType);
+        return;
+    }
+    const pluginEntry = currentConfig.plugins?.entries?.[channelType];
+    if (!pluginEntry) return;
+    const accounts = getChannelAccountsMap(channelSection);
+    pluginEntry.enabled = channelSection.enabled;
+    pluginEntry.defaultAccount = channelSection.defaultAccount;
+    if (accounts && Object.keys(accounts).length > 0) {
+        pluginEntry.accounts = structuredClone(accounts);
+    } else {
+        delete pluginEntry.accounts;
+    }
+}
+
+// info 删除插件型频道镜像中指定账号；账号清空时一并清掉 defaultAccount。
+function deletePluginChannelAccountMirror(
+    currentConfig: OpenClawConfig,
+    channelType: string,
+    accountId: string,
+): boolean {
+    if (!PLUGIN_CHANNELS.includes(channelType)) return false;
+    const pluginEntry = currentConfig.plugins?.entries?.[channelType];
+    if (!pluginEntry) return false;
+    const accounts = getChannelAccountsMap(pluginEntry);
+    if (!accounts?.[accountId]) return false;
+
+    delete accounts[accountId];
+    const remainingAccountIds = Object.keys(accounts).sort((a, b) => {
+        if (a === DEFAULT_ACCOUNT_ID) return -1;
+        if (b === DEFAULT_ACCOUNT_ID) return 1;
+        return a.localeCompare(b);
+    });
+    if (remainingAccountIds.length === 0) {
+        delete pluginEntry.accounts;
+        delete pluginEntry.defaultAccount;
+    } else if (pluginEntry.defaultAccount === accountId) {
+        pluginEntry.defaultAccount = remainingAccountIds[0];
+    }
+    return true;
 }
 
 function cleanupLegacyBuiltInChannelPluginRegistration(
@@ -330,46 +506,14 @@ export interface OpenClawConfig {
 
 // ── Config I/O ───────────────────────────────────────────────────
 
-async function ensureConfigDir(): Promise<void> {
-    if (!(await fileExists(OPENCLAW_DIR))) {
-        await mkdir(OPENCLAW_DIR, { recursive: true });
-    }
-}
-
 export async function readOpenClawConfig(): Promise<OpenClawConfig> {
-    await ensureConfigDir();
-
-    if (!(await fileExists(CONFIG_FILE))) {
-        return {};
-    }
-
     try {
-        const content = await readFile(CONFIG_FILE, 'utf-8');
-        return JSON.parse(content) as OpenClawConfig;
+        const snapshot = await readOpenClawConfigSnapshot();
+        return snapshot.config as OpenClawConfig;
     } catch (error) {
         logger.error('Failed to read OpenClaw config', error);
         console.error('Failed to read OpenClaw config:', error);
         return {};
-    }
-}
-
-export async function writeOpenClawConfig(config: OpenClawConfig): Promise<void> {
-    await ensureConfigDir();
-
-    try {
-        // Enable graceful in-process reload authorization for SIGUSR1 flows.
-        const commands =
-            config.commands && typeof config.commands === 'object'
-                ? { ...(config.commands as Record<string, unknown>) }
-                : {};
-        commands.restart = true;
-        config.commands = commands;
-
-        await writeFile(CONFIG_FILE, JSON.stringify(config, null, 2), 'utf-8');
-    } catch (error) {
-        logger.error('Failed to write OpenClaw config', error);
-        console.error('Failed to write OpenClaw config:', error);
-        throw error;
     }
 }
 
@@ -601,7 +745,7 @@ function resolveAccountConfig(
     accountId: string,
 ): ChannelConfigData {
     if (!channelSection) return {};
-    const accounts = channelSection.accounts as Record<string, ChannelConfigData> | undefined;
+    const accounts = getChannelAccountsMap(channelSection);
     return accounts?.[accountId] ?? {};
 }
 
@@ -620,10 +764,8 @@ function migrateLegacyChannelConfigToAccounts(
 ): void {
     const legacyPayload = getLegacyChannelPayload(channelSection);
     const legacyKeys = Object.keys(legacyPayload);
-    const hasAccounts =
-        Boolean(channelSection.accounts) &&
-        typeof channelSection.accounts === 'object' &&
-        Object.keys(channelSection.accounts as Record<string, ChannelConfigData>).length > 0;
+    const existingAccounts = getChannelAccountsMap(channelSection);
+    const hasAccounts = existingAccounts ? Object.keys(existingAccounts).length > 0 : false;
 
     if (legacyKeys.length === 0) {
         if (hasAccounts && typeof channelSection.defaultAccount !== 'string') {
@@ -632,10 +774,7 @@ function migrateLegacyChannelConfigToAccounts(
         return;
     }
 
-    if (!channelSection.accounts || typeof channelSection.accounts !== 'object') {
-        channelSection.accounts = {};
-    }
-    const accounts = channelSection.accounts as Record<string, ChannelConfigData>;
+    const accounts = ensureChannelAccountsMap(channelSection);
     const existingDefaultAccount = accounts[defaultAccountId] ?? {};
 
     accounts[defaultAccountId] = {
@@ -680,7 +819,7 @@ function assertNoDuplicateCredential(
         });
     }
 
-    const accounts = channelSection.accounts as Record<string, ChannelConfigData> | undefined;
+    const accounts = getChannelAccountsMap(channelSection);
     if (!accounts) return;
 
     for (const [existingAccountId, accountCfg] of Object.entries(accounts)) {
@@ -704,31 +843,19 @@ export async function saveChannelConfig(
     config: ChannelConfigData,
     accountId?: string,
 ): Promise<void> {
-    return withConfigLock(async () => {
-        const resolvedChannelType = resolveStoredChannelType(channelType);
-        const currentConfig = await readOpenClawConfig();
-        const resolvedAccountId = accountId || DEFAULT_ACCOUNT_ID;
+    const resolvedChannelType = resolveStoredChannelType(channelType);
+    const resolvedAccountId = accountId || DEFAULT_ACCOUNT_ID;
+    let transformedKeys: string[] = [];
+
+    await mutateOpenClawConfig(async (snapshot) => {
+        const currentConfig = snapshot as OpenClawConfig;
 
         cleanupLegacyBuiltInChannelPluginRegistration(currentConfig, resolvedChannelType);
         await ensurePluginAllowlist(currentConfig, resolvedChannelType);
         syncBuiltinChannelsWithPluginAllowlist(currentConfig, [resolvedChannelType]);
 
-        // Plugin-based channels (e.g. WhatsApp) go under plugins.entries, not channels
-        if (PLUGIN_CHANNELS.includes(resolvedChannelType)) {
-            ensurePluginRegistration(currentConfig, resolvedChannelType);
-            currentConfig.plugins!.entries![resolvedChannelType] = {
-                ...currentConfig.plugins!.entries![resolvedChannelType],
-                enabled: config.enabled ?? true,
-            };
-            await writeOpenClawConfig(currentConfig);
-            logger.info('Plugin channel config saved', {
-                channelType: resolvedChannelType,
-                configFile: CONFIG_FILE,
-                path: `plugins.entries.${resolvedChannelType}`,
-            });
-            console.log(`Saved plugin channel config for ${resolvedChannelType}`);
-            return;
-        }
+        // info 插件型频道不再提前 return：channels.<type> 始终作为本地账号列表源，
+        // plugins.entries.<type> 镜像在下方写入（运行时插件源）。
 
         if (!currentConfig.channels) {
             currentConfig.channels = {};
@@ -745,6 +872,7 @@ export async function saveChannelConfig(
 
         const existingAccountConfig = resolveAccountConfig(channelSection, resolvedAccountId);
         const transformedConfig = transformChannelConfig(resolvedChannelType, config, existingAccountConfig);
+        transformedKeys = Object.keys(transformedConfig);
         const uniqueKey = CHANNEL_UNIQUE_CREDENTIAL_KEY[resolvedChannelType];
         if (uniqueKey && typeof transformedConfig[uniqueKey] === 'string') {
             const rawCredentialValue = transformedConfig[uniqueKey] as string;
@@ -759,11 +887,8 @@ export async function saveChannelConfig(
             }
         }
 
-        // Write credentials into accounts.<accountId>
-        if (!channelSection.accounts || typeof channelSection.accounts !== 'object') {
-            channelSection.accounts = {};
-        }
-        const accounts = channelSection.accounts as Record<string, ChannelConfigData>;
+        // ── Write into accounts.<accountId> (multi-account support) ───
+        const accounts = ensureChannelAccountsMap(channelSection);
         channelSection.defaultAccount =
             typeof channelSection.defaultAccount === 'string' && channelSection.defaultAccount.trim()
                 ? channelSection.defaultAccount
@@ -773,6 +898,23 @@ export async function saveChannelConfig(
             ...transformedConfig,
             enabled: transformedConfig.enabled ?? true,
         };
+
+        // info 显式保持 channel-level enabled，让读取 channels.<type>.enabled 的调用方/测试仍能工作。
+        channelSection.enabled = transformedConfig.enabled ?? channelSection.enabled ?? true;
+
+        // info 插件型频道包从 plugins.entries.<id> 读取激活/配置。
+        // 在此镜像 enabled 与 account map，同时保留 channels.<id> 作为 yuan 账号列表 UI 源。
+        if (PLUGIN_CHANNELS.includes(resolvedChannelType)) {
+            ensurePluginRegistration(currentConfig, resolvedChannelType);
+            const pluginEntry = currentConfig.plugins!.entries![resolvedChannelType];
+            const pluginAccounts = ensureChannelAccountsMap(pluginEntry);
+            pluginEntry.defaultAccount = channelSection.defaultAccount;
+            pluginEntry.enabled = channelSection.enabled;
+            pluginAccounts[resolvedAccountId] = {
+                ...pluginAccounts[resolvedAccountId],
+                ...accounts[resolvedAccountId],
+            };
+        }
 
         // Most OpenClaw channel plugins read the default account's credentials
         // from the top level of `channels.<type>` (e.g. channels.feishu.appId),
@@ -794,16 +936,18 @@ export async function saveChannelConfig(
             }
         }
 
-        await writeOpenClawConfig(currentConfig);
-        logger.info('Channel config saved', {
-            channelType: resolvedChannelType,
-            accountId: resolvedAccountId,
-            configFile: CONFIG_FILE,
-            rawKeys: Object.keys(config),
-            transformedKeys: Object.keys(transformedConfig),
-        });
-        console.log(`Saved channel config for ${resolvedChannelType} account ${resolvedAccountId}`);
+        sanitizeChannelSectionsBeforeWrite(currentConfig);
     });
+
+    // info 副作用外提：日志/控制台输出放在 mutator 之外
+    logger.info('Channel config saved', {
+        channelType: resolvedChannelType,
+        accountId: resolvedAccountId,
+        configFile: CONFIG_FILE,
+        rawKeys: Object.keys(config),
+        transformedKeys,
+    });
+    console.log(`Saved channel config for ${resolvedChannelType} account ${resolvedAccountId}`);
 }
 
 export async function getChannelConfig(channelType: string, accountId?: string): Promise<ChannelConfigData | undefined> {
@@ -813,7 +957,7 @@ export async function getChannelConfig(channelType: string, accountId?: string):
     if (!channelSection) return undefined;
 
     const resolvedAccountId = accountId || DEFAULT_ACCOUNT_ID;
-    const accounts = channelSection.accounts as Record<string, ChannelConfigData> | undefined;
+    const accounts = getChannelAccountsMap(channelSection);
     if (accounts?.[resolvedAccountId]) {
         return accounts[resolvedAccountId];
     }
@@ -877,24 +1021,56 @@ export async function getChannelFormValues(channelType: string, accountId?: stri
 }
 
 export async function deleteChannelAccountConfig(channelType: string, accountId: string): Promise<void> {
-    return withConfigLock(async () => {
-        const resolvedChannelType = resolveStoredChannelType(channelType);
-        const currentConfig = await readOpenClawConfig();
+    const resolvedChannelType = resolveStoredChannelType(channelType);
+    let deleteWeChatAccount = false;
+    let deletedAccount = false;
+
+    await mutateOpenClawConfig((snapshot) => {
+        deleteWeChatAccount = false;
+        deletedAccount = false;
+        const currentConfig = snapshot as OpenClawConfig;
+        // info 删除插件型频道镜像中的账号（discord/qqbot/whatsapp）
+        const deletedPluginAccount = deletePluginChannelAccountMirror(
+            currentConfig,
+            resolvedChannelType,
+            accountId,
+        );
         const channelSection = currentConfig.channels?.[resolvedChannelType];
         if (!channelSection) {
             if (isWechatChannelType(resolvedChannelType)) {
                 removePluginRegistration(currentConfig, WECHAT_PLUGIN_ID);
-                await writeOpenClawConfig(currentConfig);
-                await deleteWeChatAccountState(accountId);
+                deleteWeChatAccount = true;
+            }
+            if (deletedPluginAccount) {
+                deletedAccount = true;
+                syncBuiltinChannelsWithPluginAllowlist(currentConfig);
+                sanitizeChannelSectionsBeforeWrite(currentConfig);
             }
             return;
         }
 
-        migrateLegacyChannelConfigToAccounts(channelSection, DEFAULT_ACCOUNT_ID);
-        const accounts = channelSection.accounts as Record<string, ChannelConfigData> | undefined;
+        const existingAccounts = getChannelAccountsMap(channelSection);
+        // info 兼容旧版默认账号：当删除 default 且顶层仍残留旧字段时一并迁移
+        const targetsLegacyDefault = accountId === DEFAULT_ACCOUNT_ID
+            && Object.keys(getLegacyChannelPayload(channelSection)).length > 0;
+        if (!existingAccounts?.[accountId] && !targetsLegacyDefault) {
+            if (deletedPluginAccount) {
+                deletedAccount = true;
+                syncBuiltinChannelsWithPluginAllowlist(currentConfig);
+                sanitizeChannelSectionsBeforeWrite(currentConfig);
+            }
+            return;
+        }
+        const currentDefaultAccountId = typeof channelSection.defaultAccount === 'string'
+            && channelSection.defaultAccount.trim()
+            ? channelSection.defaultAccount.trim()
+            : DEFAULT_ACCOUNT_ID;
+        migrateLegacyChannelConfigToAccounts(channelSection, currentDefaultAccountId);
+        const accounts = getChannelAccountsMap(channelSection);
         if (!accounts?.[accountId]) return;
 
         delete accounts[accountId];
+        deletedAccount = true;
 
         if (Object.keys(accounts).length === 0) {
             delete currentConfig.channels![resolvedChannelType];
@@ -926,20 +1102,32 @@ export async function deleteChannelAccountConfig(channelType: string, accountId:
             }
         }
 
+        syncPluginChannelAccountMirror(currentConfig, resolvedChannelType);
         syncBuiltinChannelsWithPluginAllowlist(currentConfig);
-        await writeOpenClawConfig(currentConfig);
+        sanitizeChannelSectionsBeforeWrite(currentConfig);
         if (isWechatChannelType(resolvedChannelType)) {
-            await deleteWeChatAccountState(accountId);
+            deleteWeChatAccount = true;
         }
+    });
+    // info 副作用外提：删除 WeChat 状态文件与日志
+    if (deleteWeChatAccount) {
+        await deleteWeChatAccountState(accountId);
+    }
+    if (deletedAccount) {
         logger.info('Deleted channel account config', { channelType: resolvedChannelType, accountId });
         console.log(`Deleted channel account config for ${resolvedChannelType}/${accountId}`);
-    });
+    }
 }
 
 export async function deleteChannelConfig(channelType: string): Promise<void> {
-    return withConfigLock(async () => {
-        const resolvedChannelType = resolveStoredChannelType(channelType);
-        const currentConfig = await readOpenClawConfig();
+    const resolvedChannelType = resolveStoredChannelType(channelType);
+    let deleteWeChat = false;
+    let deletedConfig: 'channel' | 'plugin' | undefined;
+
+    await mutateOpenClawConfig((snapshot) => {
+        deleteWeChat = false;
+        deletedConfig = undefined;
+        const currentConfig = snapshot as OpenClawConfig;
         cleanupLegacyBuiltInChannelPluginRegistration(currentConfig, resolvedChannelType);
 
         if (currentConfig.channels?.[resolvedChannelType]) {
@@ -960,42 +1148,49 @@ export async function deleteChannelConfig(channelType: string): Promise<void> {
                 removePluginRegistration(currentConfig, 'feishu');
             }
             syncBuiltinChannelsWithPluginAllowlist(currentConfig);
-            await writeOpenClawConfig(currentConfig);
             if (isWechatChannelType(resolvedChannelType)) {
-                await deleteWeChatState();
+                deleteWeChat = true;
             }
-            console.log(`Deleted channel config for ${resolvedChannelType}`);
+            deletedConfig = 'channel';
         } else if (PLUGIN_CHANNELS.includes(resolvedChannelType)) {
             if (currentConfig.plugins?.entries?.[resolvedChannelType] || currentConfig.plugins?.allow?.includes(resolvedChannelType)) {
                 removePluginRegistration(currentConfig, resolvedChannelType);
                 syncBuiltinChannelsWithPluginAllowlist(currentConfig);
-                await writeOpenClawConfig(currentConfig);
-                console.log(`Deleted plugin channel config for ${resolvedChannelType}`);
+                deletedConfig = 'plugin';
             }
         } else if (isWechatChannelType(resolvedChannelType)) {
             removePluginRegistration(currentConfig, WECHAT_PLUGIN_ID);
             syncBuiltinChannelsWithPluginAllowlist(currentConfig);
-            await writeOpenClawConfig(currentConfig);
-            await deleteWeChatState();
-        }
-
-        if (resolvedChannelType === 'whatsapp') {
-            try {
-                const whatsappDir = join(homedir(), '.openclaw', 'credentials', 'whatsapp');
-                if (await fileExists(whatsappDir)) {
-                    await rm(whatsappDir, { recursive: true, force: true });
-                    console.log('Deleted WhatsApp credentials directory');
-                }
-            } catch (error) {
-                console.error('Failed to delete WhatsApp credentials:', error);
-            }
+            deleteWeChat = true;
         }
     });
+
+    // info 副作用外提：删除 WeChat 状态文件与日志
+    if (deleteWeChat) {
+        await deleteWeChatState();
+    }
+    if (deletedConfig === 'channel') {
+        console.log(`Deleted channel config for ${resolvedChannelType}`);
+    } else if (deletedConfig === 'plugin') {
+        console.log(`Deleted plugin channel config for ${resolvedChannelType}`);
+    }
+
+    if (resolvedChannelType === 'whatsapp') {
+        try {
+            const whatsappDir = join(homedir(), '.openclaw', 'credentials', 'whatsapp');
+            if (await fileExists(whatsappDir)) {
+                await rm(whatsappDir, { recursive: true, force: true });
+                console.log('Deleted WhatsApp credentials directory');
+            }
+        } catch (error) {
+            console.error('Failed to delete WhatsApp credentials:', error);
+        }
+    }
 }
 
 function channelHasAnyAccount(channelSection: ChannelConfigData): boolean {
-    const accounts = channelSection.accounts as Record<string, ChannelConfigData> | undefined;
-    if (accounts && typeof accounts === 'object') {
+    const accounts = getChannelAccountsMap(channelSection);
+    if (accounts) {
         return Object.values(accounts).some((acc) => acc.enabled !== false);
     }
     return false;
@@ -1062,8 +1257,9 @@ export async function listConfiguredChannelAccounts(): Promise<Record<string, Co
     for (const [channelType, section] of Object.entries(config.channels)) {
         if (!section || section.enabled === false) continue;
 
-        const accountIds = section.accounts && typeof section.accounts === 'object'
-            ? Object.keys(section.accounts).filter(Boolean)
+        const accountsMap = getChannelAccountsMap(section);
+        const accountIds = accountsMap
+            ? Object.keys(accountsMap).filter((accountId) => accountId.trim().length > 0)
             : [];
 
         let defaultAccountId = typeof section.defaultAccount === 'string' && section.defaultAccount.trim()
@@ -1100,59 +1296,70 @@ export async function listConfiguredChannelAccounts(): Promise<Record<string, Co
     return result;
 }
 
-// info 设置渠道默认账号（预留）
-async function _setChannelDefaultAccount(channelType: string, accountId: string): Promise<void> {
-    return withConfigLock(async () => {
-        const resolvedChannelType = resolveStoredChannelType(channelType);
-        const trimmedAccountId = accountId.trim();
-        if (!trimmedAccountId) {
-            throw new Error('accountId is required');
-        }
+// info 设置渠道默认账号
+export async function setChannelDefaultAccount(channelType: string, accountId: string): Promise<void> {
+    const resolvedChannelType = resolveStoredChannelType(channelType);
+    const trimmedAccountId = accountId.trim();
+    if (!trimmedAccountId) {
+        throw new Error('accountId is required');
+    }
 
-        const currentConfig = await readOpenClawConfig();
+    await mutateOpenClawConfig((snapshot) => {
+        const currentConfig = snapshot as OpenClawConfig;
         const channelSection = currentConfig.channels?.[resolvedChannelType];
         if (!channelSection) {
             throw new Error(`Channel "${resolvedChannelType}" is not configured`);
         }
 
         migrateLegacyChannelConfigToAccounts(channelSection, DEFAULT_ACCOUNT_ID);
-        const accounts = channelSection.accounts as Record<string, ChannelConfigData> | undefined;
+        const accounts = getChannelAccountsMap(channelSection);
         if (!accounts || !accounts[trimmedAccountId]) {
             throw new Error(`Account "${trimmedAccountId}" is not configured for channel "${resolvedChannelType}"`);
         }
 
         channelSection.defaultAccount = trimmedAccountId;
 
+        // info 严格 schema 渠道不使用 defaultAccount —— 对其他渠道始终镜像默认账号字段到顶层
         const defaultAccountData = accounts[trimmedAccountId];
         for (const [key, value] of Object.entries(defaultAccountData)) {
             channelSection[key] = value;
         }
 
-        await writeOpenClawConfig(currentConfig);
-        logger.info('Set channel default account', { channelType: resolvedChannelType, accountId: trimmedAccountId });
+        sanitizeChannelSectionsBeforeWrite(currentConfig);
     });
+    // info 副作用外提：日志
+    logger.info('Set channel default account', { channelType: resolvedChannelType, accountId: trimmedAccountId });
 }
 
 export async function deleteAgentChannelAccounts(agentId: string, ownedChannelAccounts?: Set<string>): Promise<void> {
-    return withConfigLock(async () => {
-        const currentConfig = await readOpenClawConfig();
-        if (!currentConfig.channels) return;
+    let modified = false;
+    const accountId = agentId === 'main' ? DEFAULT_ACCOUNT_ID : agentId;
 
-        const accountId = agentId === 'main' ? DEFAULT_ACCOUNT_ID : agentId;
-        let modified = false;
+    await mutateOpenClawConfig((snapshot) => {
+        modified = false;
+        const currentConfig = snapshot as OpenClawConfig;
+        const channels = currentConfig.channels ?? {};
+        for (const channelType of Object.keys(channels)) {
+            // info 跳过非归属账号（仅清理 agent 拥有的渠道账号）
+            if (ownedChannelAccounts && !ownedChannelAccounts.has(`${channelType}:${accountId}`)) continue;
+            const section = channels[channelType];
+            const existingAccounts = getChannelAccountsMap(section);
+            // info 兼容旧版默认账号：当 agentId=default 且顶层仍残留旧字段时一并迁移
+            const targetsLegacyDefault = accountId === DEFAULT_ACCOUNT_ID
+                && Object.keys(getLegacyChannelPayload(section)).length > 0;
+            if (!existingAccounts?.[accountId] && !targetsLegacyDefault) continue;
 
-        for (const channelType of Object.keys(currentConfig.channels)) {
-            const section = currentConfig.channels[channelType];
-            migrateLegacyChannelConfigToAccounts(section, DEFAULT_ACCOUNT_ID);
-            const accounts = section.accounts as Record<string, ChannelConfigData> | undefined;
+            const currentDefaultAccountId = typeof section.defaultAccount === 'string'
+                && section.defaultAccount.trim()
+                ? section.defaultAccount.trim()
+                : DEFAULT_ACCOUNT_ID;
+            migrateLegacyChannelConfigToAccounts(section, currentDefaultAccountId);
+            const accounts = getChannelAccountsMap(section);
             if (!accounts?.[accountId]) continue;
-            if (ownedChannelAccounts && !ownedChannelAccounts.has(`${channelType}:${accountId}`)) {
-                continue;
-            }
 
             delete accounts[accountId];
             if (Object.keys(accounts).length === 0) {
-                delete currentConfig.channels[channelType];
+                delete channels[channelType];
             } else {
                 if (section.defaultAccount === accountId) {
                     const nextDefaultAccountId = Object.keys(accounts).sort((a, b) => {
@@ -1177,20 +1384,40 @@ export async function deleteAgentChannelAccounts(agentId: string, ownedChannelAc
                     }
                 }
             }
+            // info 同步插件型频道镜像（discord/qqbot/whatsapp）
+            syncPluginChannelAccountMirror(currentConfig, channelType);
             modified = true;
         }
 
+        // info 二次扫描：清理纯插件型频道镜像中的账号
+        const pluginChannelTypes = ownedChannelAccounts
+            ? [...ownedChannelAccounts]
+                .filter((channelAccountKey) => channelAccountKey.endsWith(`:${accountId}`))
+                .map((channelAccountKey) => channelAccountKey.slice(0, -accountId.length - 1))
+            : Object.keys(currentConfig.plugins?.entries ?? {});
+        for (const channelType of pluginChannelTypes) {
+            if (deletePluginChannelAccountMirror(currentConfig, channelType, accountId)) {
+                modified = true;
+            }
+        }
+
         if (modified) {
-            await writeOpenClawConfig(currentConfig);
-            logger.info('Deleted all channel accounts for agent', { agentId, accountId });
+            sanitizeChannelSectionsBeforeWrite(currentConfig);
         }
     });
+    // info 副作用外提：日志
+    if (modified) {
+        logger.info('Deleted all channel accounts for agent', { agentId, accountId });
+    }
 }
 
 export async function setChannelEnabled(channelType: string, enabled: boolean): Promise<void> {
-    return withConfigLock(async () => {
-        const resolvedChannelType = resolveStoredChannelType(channelType);
-        const currentConfig = await readOpenClawConfig();
+    const resolvedChannelType = resolveStoredChannelType(channelType);
+    let pluginChannel = false;
+
+    await mutateOpenClawConfig(async (snapshot) => {
+        pluginChannel = false;
+        const currentConfig = snapshot as OpenClawConfig;
         cleanupLegacyBuiltInChannelPluginRegistration(currentConfig, resolvedChannelType);
 
         if (isWechatChannelType(resolvedChannelType)) {
@@ -1202,6 +1429,7 @@ export async function setChannelEnabled(channelType: string, enabled: boolean): 
         }
 
         if (PLUGIN_CHANNELS.includes(resolvedChannelType)) {
+            pluginChannel = true;
             if (enabled) {
                 ensurePluginRegistration(currentConfig, resolvedChannelType);
             } else {
@@ -1211,8 +1439,6 @@ export async function setChannelEnabled(channelType: string, enabled: boolean): 
             }
             currentConfig.plugins!.entries![resolvedChannelType].enabled = enabled;
             syncBuiltinChannelsWithPluginAllowlist(currentConfig);
-            await writeOpenClawConfig(currentConfig);
-            console.log(`Set plugin channel ${resolvedChannelType} enabled: ${enabled}`);
             return;
         }
 
@@ -1220,32 +1446,38 @@ export async function setChannelEnabled(channelType: string, enabled: boolean): 
         if (!currentConfig.channels[resolvedChannelType]) currentConfig.channels[resolvedChannelType] = {};
         currentConfig.channels[resolvedChannelType].enabled = enabled;
         syncBuiltinChannelsWithPluginAllowlist(currentConfig, enabled ? [resolvedChannelType] : []);
-        await writeOpenClawConfig(currentConfig);
-        console.log(`Set channel ${resolvedChannelType} enabled: ${enabled}`);
     });
+    // info 副作用外提：日志
+    console.log(`Set ${pluginChannel ? 'plugin channel' : 'channel'} ${resolvedChannelType} enabled: ${enabled}`);
 }
 
 export async function cleanupDanglingWeChatPluginState(): Promise<{ cleanedDanglingState: boolean }> {
-    return withConfigLock(async () => {
-        const currentConfig = await readOpenClawConfig();
+    let cleanedDanglingState = false;
+    let hasConfiguredWeChatAccounts = false;
+
+    await mutateOpenClawConfig((snapshot) => {
+        cleanedDanglingState = false;
+        hasConfiguredWeChatAccounts = false;
+        const currentConfig = snapshot as OpenClawConfig;
         const channelSection = currentConfig.channels?.[WECHAT_PLUGIN_ID];
-        const hasConfiguredWeChatAccounts = channelHasConfiguredAccounts(channelSection);
+        hasConfiguredWeChatAccounts = channelHasConfiguredAccounts(channelSection);
         const hadPluginRegistration = Boolean(
             currentConfig.plugins?.entries?.[WECHAT_PLUGIN_ID]
             || currentConfig.plugins?.allow?.includes(WECHAT_PLUGIN_ID),
         );
 
         if (hasConfiguredWeChatAccounts) {
-            return { cleanedDanglingState: false };
+            return;
         }
 
         const modified = removePluginRegistration(currentConfig, WECHAT_PLUGIN_ID);
-        if (modified) {
-            await writeOpenClawConfig(currentConfig);
-        }
-        await deleteWeChatState();
-        return { cleanedDanglingState: hadPluginRegistration || modified };
+        cleanedDanglingState = hadPluginRegistration || modified;
     });
+    // info 副作用外提：删除 WeChat 状态目录
+    if (!hasConfiguredWeChatAccounts) {
+        await deleteWeChatState();
+    }
+    return { cleanedDanglingState };
 }
 
 // ── Validation ───────────────────────────────────────────────────

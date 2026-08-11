@@ -19,21 +19,21 @@ const FORCE_RESTART_CHANNELS = new Set([
 ]);
 
 /** 保存前检查插件是否已安装（与 YuanX 一致） */
-function ensureChannelPluginInstalled(storedChannelType: string): { installed: boolean; warning?: string } {
+async function ensureChannelPluginInstalled(storedChannelType: string): Promise<{ installed: boolean; warning?: string }> {
   if (storedChannelType === 'dingtalk') {
-    return ensureDingTalkPluginInstalled();
+    return await ensureDingTalkPluginInstalled();
   }
   if (storedChannelType === 'wecom') {
-    return ensureWeComPluginInstalled();
+    return await ensureWeComPluginInstalled();
   }
   if (storedChannelType === 'qqbot') {
-    return ensureQQBotPluginInstalled();
+    return await ensureQQBotPluginInstalled();
   }
   if (storedChannelType === 'feishu') {
-    return ensureFeishuPluginInstalled();
+    return await ensureFeishuPluginInstalled();
   }
   if (storedChannelType === OPENCLAW_WECHAT_CHANNEL_TYPE) {
-    return ensureWeChatPluginInstalled();
+    return await ensureWeChatPluginInstalled();
   }
   return { installed: true };
 }
@@ -47,7 +47,7 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
   try {
     /* 保存前检查插件安装（与 YuanX 一致） */
     const storedChannelType = toOpenClawChannelType(channelType);
-    const pluginResult = ensureChannelPluginInstalled(storedChannelType);
+    const pluginResult = await ensureChannelPluginInstalled(storedChannelType);
     if (!pluginResult.installed) {
       return { success: false, error: pluginResult.warning || '插件安装失败' };
     }
@@ -57,12 +57,8 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
     }
     await setChannelEnabled(channelType, true);
     const manager = getGatewayManager();
-    if (manager.getStatus().state !== 'stopped') {
-      if (FORCE_RESTART_CHANNELS.has(storedChannelType)) {
-        manager.debouncedRestart();
-      } else {
-        manager.debouncedReload();
-      }
+    if (manager.getStatus().state !== 'stopped' && FORCE_RESTART_CHANNELS.has(storedChannelType)) {
+      manager.debouncedRestart();
     }
     return { success: true };
   } catch (error) {

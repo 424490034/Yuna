@@ -3,7 +3,6 @@
  * Provides a shared GatewayManager instance for all handlers
  */
 import { GatewayManager } from '../../../openclaw/gateway/manager';
-import { GatewayClient } from '../../../openclaw/gateway/client';
 import { ClawHubService } from '../../../openclaw/gateway/clawhub';
 import { AcpChatService } from '../../../openclaw/services/acp/acp-chat-service';
 import { AcpSessionAccessRegistry } from '../../../openclaw/services/acp/acp-session-access-registry';
@@ -14,7 +13,6 @@ import {
 } from '../../../openclaw/services/attachment-access';
 
 let managerInstance: GatewayManager | null = null;
-let clientInstance: GatewayClient | null = null;
 let clawHubInstance: ClawHubService | null = null;
 let acpChatServiceInstance: AcpChatService | null = null;
 let accessRegistryInstance: AcpSessionAccessRegistry | null = null;
@@ -27,14 +25,6 @@ export function getGatewayManager(): GatewayManager {
     managerInstance = new GatewayManager();
   }
   return managerInstance;
-}
-
-/** 获取全局 GatewayClient 单例（保留兼容，新代码请使用 safeRpc） */
-export function getGatewayClient(): GatewayClient {
-  if (!clientInstance) {
-    clientInstance = new GatewayClient(getGatewayManager());
-  }
-  return clientInstance;
 }
 
 /** 获取全局 ClawHubService 单例 */

@@ -14,8 +14,8 @@ type BuildGatewayHealthSummaryOptions = {
 };
 
 const CHANNEL_STATUS_FAILURE_WINDOW_MS = 2 * 60_000;
-const HEARTBEAT_MISS_THRESHOLD_DEFAULT = 3;
-const HEARTBEAT_MISS_THRESHOLD_WIN = 5;
+const HEARTBEAT_MISS_THRESHOLD_DEFAULT = 8;
+const HEARTBEAT_MISS_THRESHOLD_WIN = 12;
 
 export function buildGatewayHealthSummary(
   options: BuildGatewayHealthSummaryOptions,

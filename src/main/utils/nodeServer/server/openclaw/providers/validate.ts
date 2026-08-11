@@ -9,6 +9,7 @@ interface ValidateRequestBody {
   options?: {
     baseUrl?: string;
     apiProtocol?: string;
+    modelId?: string;
   };
 }
 
@@ -37,6 +38,7 @@ async function validateProvider({
     const result = await validateApiKeyWithProvider(providerType, effectiveApiKey, {
       baseUrl: resolvedBaseUrl,
       apiProtocol: resolvedProtocol,
+      modelId: options?.modelId,
     });
 
     return result;

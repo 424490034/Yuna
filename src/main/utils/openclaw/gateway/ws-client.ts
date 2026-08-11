@@ -8,6 +8,11 @@ import {
 } from '../utils/device-identity';
 import { logger } from '../utils/logger';
 import { getGatewayStartRetryAfterMs } from './startup-recovery';
+import {
+  isGatewayWsTraceEnabled,
+  redactGatewayFrameForTrace,
+  summarizeGatewayFrameForTrace,
+} from './ws-trace';
 
 /** Gateway challenge 等待超时时间 */
 export const GATEWAY_CHALLENGE_TIMEOUT_MS = 15_000;
@@ -112,6 +117,13 @@ export async function probeAndConnectGateway(options: {
       });
       connectId = connectPayload.connectId;
 
+      if (isGatewayWsTraceEnabled()) {
+        logger.debug('[gateway-ws-trace] send', {
+          summary: summarizeGatewayFrameForTrace(connectPayload.frame),
+          frame: redactGatewayFrameForTrace(connectPayload.frame),
+        });
+      }
+
       const frameJson = JSON.stringify(connectPayload.frame);
       logger.debug(`Connect frame: ${frameJson}`);
       ws.send(frameJson, (error) => {
@@ -188,6 +200,12 @@ export async function probeAndConnectGateway(options: {
     ws.on('message', (data) => {
       try {
         const message = JSON.parse(data.toString());
+        if (isGatewayWsTraceEnabled()) {
+          logger.debug('[gateway-ws-trace] recv', {
+            summary: summarizeGatewayFrameForTrace(message),
+            frame: redactGatewayFrameForTrace(message),
+          });
+        }
         if (
           !challengeReceived &&
           typeof message === 'object' &&

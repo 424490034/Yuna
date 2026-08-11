@@ -1,7 +1,6 @@
 import { clearChannelBinding, listAgentsSnapshot, resolveAccountIdForAgent } from '../../../../openclaw/utils/agent-config';
 import { deleteChannelAccountConfig } from '../../../../openclaw/utils/channel-config';
 import { broadcastToAllWindows } from '../../../utils/ipcBroadcast';
-import { getGatewayManager } from '../instance';
 import type { LogicFuncProps } from '../../../router';
 
 /** 解绑 Agent 的渠道（本地配置清除 + 清理渠道账号配置 + 触发 Gateway 重载） */
@@ -30,10 +29,6 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
       await clearChannelBinding(channelType, accountId);
     }
     const snapshot = await listAgentsSnapshot();
-    const manager = getGatewayManager();
-    if (manager.isConnected()) {
-      manager.debouncedReload();
-    }
     broadcastToAllWindows(null, 'gateway:binding-changed', snapshot);
     broadcastToAllWindows(null, 'gateway:channel-status', snapshot);
     return { success: true, ...snapshot };

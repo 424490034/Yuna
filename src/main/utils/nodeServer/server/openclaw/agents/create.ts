@@ -1,6 +1,5 @@
 import { createAgent } from '../../../../openclaw/utils/agent-config';
 import { syncAllProviderAuthToRuntime } from '../../../../openclaw/services/providers/provider-runtime-sync';
-import { getGatewayManager } from '../instance';
 import type { LogicFuncProps } from '../../../router';
 
 /* 身份配置类型 */
@@ -32,8 +31,6 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
       identity: body.identity,
     });
     syncAllProviderAuthToRuntime().catch(() => {});
-    const manager = getGatewayManager();
-    manager.debouncedReload();
     return { success: true, ...snapshot };
   } catch (error) {
     return { success: false, error: String(error) };

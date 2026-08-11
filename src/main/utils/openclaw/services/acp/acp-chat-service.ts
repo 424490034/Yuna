@@ -31,6 +31,7 @@ import {
   type AcpSessionAccessContext,
 } from './acp-session-access-registry';
 import { expandPath } from '../../utils/paths';
+import { getSetting } from '../../utils/store';
 
 type AcpConnection = Pick<
   ClientSideConnection,
@@ -596,7 +597,7 @@ export class AcpChatService {
   private async initializeConnectionOnce(
     attempt: number,
   ): Promise<AcpConnection> {
-    if (!this.connection) this.connection = this.spawnConnection();
+    if (!this.connection) this.connection = await this.spawnConnection();
     const connection = this.connection;
     const child = this.child;
 
@@ -671,9 +672,15 @@ export class AcpChatService {
     });
   }
 
-  private spawnConnection(): ClientSideConnection {
+  private async spawnConnection(): Promise<ClientSideConnection> {
+    // info ACP 子进程是本地 Gateway 客户端，必须显式注入启动此进程的 Gateway token，
+    // 避免子进程回落到读取 openclaw.json 中的 fallback token（与运行时 Gateway 不一致）
+    const gatewayToken = await getSetting('gatewayToken');
     const spec = getOpenClawEmbeddedForkSpec(['acp']);
-    const forked = fork(spec.modulePath, spec.args, spec.options);
+    const forked = fork(spec.modulePath, spec.args, {
+      ...spec.options,
+      env: { ...spec.options.env, OPENCLAW_GATEWAY_TOKEN: gatewayToken },
+    });
     if (!forked.stdin || !forked.stdout || !forked.stderr) {
       forked.kill();
       throw new Error('ACP process did not expose stdio pipes');
@@ -776,10 +783,8 @@ export class AcpChatService {
     }
 
     const envelope: AcpSessionUpdateEnvelope = {
-      sessionId: sessionKey,
       sessionKey,
       generation,
-      done: false,
       ...(!livePrompt &&
       this.historicalSessionKey === sessionKey &&
       this.historicalGeneration === generation
