@@ -18,8 +18,10 @@ import { fileURLToPath } from 'node:url';
 import type {
   AttachmentAccessError,
   AttachmentFileRef,
+  AttachmentOpenHandlersResult,
   AttachmentSourceRef,
   OpenAttachmentResult,
+  OpenAttachmentWithPayload,
   ReadAttachmentBinaryPayload,
   ReadAttachmentBinaryResult,
   ReadAttachmentTextResult,
@@ -37,6 +39,8 @@ import {
   resolveOpenClawConfigDir,
   resolveOpenClawStateDir,
 } from '../utils/paths';
+import { HANDLER_ID_MAX_LENGTH } from './attachment-open-with';
+import type { AttachmentOpenWithService } from './attachment-open-with';
 
 const MAX_REFERENCE_LENGTH = 4096;
 const MAX_DISPLAY_NAME_LENGTH = 160;
@@ -74,6 +78,7 @@ type AttachmentFs = {
 type AttachmentShell = {
   openPath: (path: string) => Promise<string>;
   openExternal: (url: string) => Promise<void>;
+  showItemInFolder: (path: string) => void;
 };
 
 export type AttachmentAccess = {
@@ -87,6 +92,13 @@ export type AttachmentAccess = {
     payload: ReadAttachmentBinaryPayload,
   ) => Promise<ReadAttachmentBinaryResult>;
   openAttachment: (ref: AttachmentSourceRef) => Promise<OpenAttachmentResult>;
+  listAttachmentOpenHandlers: (
+    ref: AttachmentFileRef,
+  ) => Promise<AttachmentOpenHandlersResult>;
+  openAttachmentWith: (
+    payload: OpenAttachmentWithPayload,
+  ) => Promise<OpenAttachmentResult>;
+  revealAttachment: (ref: AttachmentFileRef) => Promise<OpenAttachmentResult>;
 };
 
 type AttachmentAccessDependencies = {
@@ -96,6 +108,7 @@ type AttachmentAccessDependencies = {
   configDir?: string;
   fs?: AttachmentFs;
   shell?: AttachmentShell;
+  openWith?: AttachmentOpenWithService;
 };
 
 type LocalScope = 'workspace' | 'openclaw-media' | 'staging';
@@ -981,10 +994,80 @@ export function createAttachmentAccess(
     }
   };
 
+  /* 列出附件文件的可用打开方式（文件卡"打开方式"下拉） */
+  const listAttachmentOpenHandlers = async (
+    ref: AttachmentFileRef,
+  ): Promise<AttachmentOpenHandlersResult> => {
+    try {
+      if (!dependencies.openWith) {
+        return { ok: false, error: 'operationFailed' };
+      }
+      const target = await requireCurrentLocalFileTarget(ref);
+      if (dependencies.openWith.platform === 'linux') {
+        return { ok: true, platform: 'linux', handlers: [] };
+      }
+      const handlers = await dependencies.openWith.list(target.canonicalPath);
+      if (!dependencies.sessionAccessRegistry.get(ref.sessionKey, ref.generation)) {
+        throw new AttachmentFailure('staleSession');
+      }
+      return {
+        ok: true,
+        platform: dependencies.openWith.platform,
+        handlers: handlers.map(({ id, name, iconDataUrl, isDefault }) => ({
+          handlerId: id,
+          name,
+          ...(iconDataUrl ? { iconDataUrl } : {}),
+          isDefault,
+        })),
+      };
+    } catch (error) {
+      return { ok: false, error: attachmentFailure(error) };
+    }
+  };
+
+  /* 用指定程序打开附件文件 */
+  const openAttachmentWith = async (
+    payload: OpenAttachmentWithPayload,
+  ): Promise<OpenAttachmentResult> => {
+    try {
+      if (!dependencies.openWith) {
+        return { ok: false, error: 'operationFailed' };
+      }
+      const target = await requireCurrentLocalFileTarget(payload?.ref);
+      if (typeof payload?.handlerId !== 'string'
+        || !payload.handlerId.trim()
+        || payload.handlerId.length > HANDLER_ID_MAX_LENGTH) {
+        throw new AttachmentFailure('invalidReference');
+      }
+      await dependencies.openWith.open(
+        target.canonicalPath,
+        payload.handlerId,
+        async () => (await requireCurrentLocalFileTarget(payload.ref)).canonicalPath,
+      );
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: attachmentFailure(error) };
+    }
+  };
+
+  /* 在文件管理器中显示附件文件 */
+  const revealAttachment = async (ref: AttachmentFileRef): Promise<OpenAttachmentResult> => {
+    try {
+      const revalidated = await requireCurrentLocalFileTarget(ref);
+      await shell.showItemInFolder(revalidated.canonicalPath);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: attachmentFailure(error) };
+    }
+  };
+
   return {
     resolveAttachment,
     readAttachmentText,
     readAttachmentBinary,
     openAttachment,
+    listAttachmentOpenHandlers,
+    openAttachmentWith,
+    revealAttachment,
   };
 }

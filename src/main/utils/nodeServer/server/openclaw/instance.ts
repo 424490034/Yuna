@@ -6,6 +6,7 @@ import { GatewayManager } from '../../../openclaw/gateway/manager';
 import { ClawHubService } from '../../../openclaw/gateway/clawhub';
 import { AcpChatService } from '../../../openclaw/services/acp/acp-chat-service';
 import { AcpSessionAccessRegistry } from '../../../openclaw/services/acp/acp-session-access-registry';
+import { attachmentOpenWithService } from '../../../openclaw/services/attachment-open-with';
 import {
   StagedAttachmentRegistry,
   createAttachmentAccess,
@@ -57,6 +58,7 @@ export function getAttachmentAccess(): AttachmentAccess {
     attachmentAccessInstance = createAttachmentAccess({
       sessionAccessRegistry: getAcpSessionAccessRegistry(),
       stagedAttachments: getStagedAttachmentRegistry(),
+      openWith: attachmentOpenWithService,
     });
   }
   return attachmentAccessInstance;

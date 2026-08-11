@@ -12,28 +12,22 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
   const body = requestBody.body || requestBody;
   const { filePath, ref } = body as { filePath?: string; ref?: AttachmentFileRef };
 
-  let resolvedPath: string | null = null;
-
-  if (filePath && typeof filePath === 'string') {
-    resolvedPath = filePath;
-  } else if (ref && typeof ref === 'object') {
-    try {
-      const access = getAttachmentAccess();
-      const resolved = await access.resolveAttachment({ ref });
-      if (resolved.ok && resolved.target.kind === 'local') {
-        resolvedPath = resolved.displayPath || resolved.displayName;
-      }
-    } catch {
-      return { ok: false, error: 'operationFailed' };
-    }
+  // ref 版本：走 attachment-access（拿 canonicalPath + session 校验），
+  // 避免 resolveAttachment 只返回 basename 导致路径失效
+  if (ref && typeof ref === 'object') {
+    const access = getAttachmentAccess();
+    const result = await access.listAttachmentOpenHandlers(ref);
+    return result.ok
+      ? { ok: true, platform: result.platform, handlers: result.handlers }
+      : { ok: false, error: result.error };
   }
 
-  if (!resolvedPath) {
+  if (!filePath || typeof filePath !== 'string') {
     return { ok: false, error: '缺少 filePath 参数' };
   }
 
   try {
-    const handlers = await attachmentOpenWithService.list(resolvedPath);
+    const handlers = await attachmentOpenWithService.list(filePath);
     return { ok: true, handlers };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : '获取打开方式失败' };

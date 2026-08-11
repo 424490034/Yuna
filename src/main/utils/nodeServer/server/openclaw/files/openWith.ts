@@ -18,29 +18,20 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
     ref?: AttachmentFileRef;
   };
 
-  let resolvedPath: string | null = null;
-
-  if (filePath && typeof filePath === 'string') {
-    resolvedPath = filePath;
-  } else if (ref && typeof ref === 'object') {
-    try {
-      const access = getAttachmentAccess();
-      const resolved = await access.resolveAttachment({ ref });
-      if (resolved.ok && resolved.target.kind === 'local') {
-        resolvedPath = resolved.displayPath || resolved.displayName;
-      }
-    } catch {
-      return { ok: false, error: 'operationFailed' };
-    }
+  // ref 版本：走 attachment-access（canonicalPath + session 校验）
+  if (ref && typeof ref === 'object') {
+    const access = getAttachmentAccess();
+    const result = await access.openAttachmentWith({ ref, handlerId: String(handlerId ?? '') });
+    return result.ok ? { ok: true } : { ok: false, error: result.error };
   }
 
-  if (!resolvedPath) {
+  if (!filePath || typeof filePath !== 'string') {
     return { ok: false, error: '缺少 filePath 参数' };
   }
 
   if (!handlerId || handlerId === 'default') {
     try {
-      const error = await shell.openPath(resolvedPath);
+      const error = await shell.openPath(filePath);
       return { ok: !error, error: error || undefined };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : '打开文件失败' };
@@ -48,7 +39,7 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
   }
 
   try {
-    await attachmentOpenWithService.open(resolvedPath, handlerId, async () => resolvedPath!);
+    await attachmentOpenWithService.open(filePath, handlerId, async () => filePath);
     return { ok: true };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : '打开文件失败' };

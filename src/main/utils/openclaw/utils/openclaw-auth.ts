@@ -495,6 +495,7 @@ function getApiKeyFromAuthProfileStore(store: AuthProfilesStore, provider: strin
 function addProvidersFromProfileEntries(
   profiles: Record<string, unknown> | undefined,
   target: Set<string>,
+  options?: { includeRawKeys?: boolean },
 ): void {
   if (!profiles || typeof profiles !== 'object') {
     return;
@@ -506,18 +507,28 @@ function addProvidersFromProfileEntries(
         ? ((profile as Record<string, unknown>).provider as string)
         : undefined;
     if (!provider) continue;
-    target.add(normalizeAuthProfileProviderKey(provider));
+    const normalized = normalizeAuthProfileProviderKey(provider);
+    target.add(normalized);
+    // raw runtime key（如 openai-codex）对活跃 provider 判断有用：
+    // filterActiveProviderKeysForUi() 与 ProviderService.listAccounts() 的
+    // OAuth account 匹配都依赖它。新版 OpenClaw 不再为这些 provider 保留
+    // 显式 models.providers/plugins 条目，auth profile 是唯一信号。
+    if (options?.includeRawKeys && provider !== normalized) {
+      target.add(provider);
+    }
   }
 }
 
 /** 从所有 agent 的 auth-profiles 中获取 provider 集合 */
-async function getProvidersFromAuthProfileStores(): Promise<Set<string>> {
+async function getProvidersFromAuthProfileStores(
+  options?: { includeRawKeys?: boolean },
+): Promise<Set<string>> {
   const providers = new Set<string>();
   const agentIds = await discoverAgentIds();
 
   for (const agentId of agentIds) {
     const store = await readAuthProfiles(agentId);
-    addProvidersFromProfileEntries(store.profiles, providers);
+    addProvidersFromProfileEntries(store.profiles, providers, options);
   }
 
   return providers;
@@ -1792,7 +1803,7 @@ function collectActiveProviderIdsFromConfig(
  * collectActiveProviderIdsFromConfig，避免在 mutator 内重复 IO。
  */
 export async function getActiveAuthProfileProviders(): Promise<Set<string>> {
-  return getProvidersFromAuthProfileStores();
+  return getProvidersFromAuthProfileStores({ includeRawKeys: true });
 }
 
 /**

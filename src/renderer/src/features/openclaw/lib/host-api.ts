@@ -492,20 +492,17 @@ export const hostApi = {
       notImplemented('files', 'readAttachmentBinary');
     },
     listAttachmentOpenHandlers: (
-      _ref: AttachmentFileRef,
-    ): Promise<WorkspaceOpenHandlersResult> => {
-      notImplemented('files', 'listAttachmentOpenHandlers');
-    },
+      ref: AttachmentFileRef,
+    ): Promise<WorkspaceOpenHandlersResult> =>
+      postIpcHttp<WorkspaceOpenHandlersResult>('/openclaw/files/listOpenHandlers', { ref }),
     openAttachmentWith: (
-      _payload: { ref: AttachmentFileRef; handlerId: string },
-    ): Promise<WorkspaceNativeFileResult> => {
-      notImplemented('files', 'openAttachmentWith');
-    },
+      payload: { ref: AttachmentFileRef; handlerId: string },
+    ): Promise<WorkspaceNativeFileResult> =>
+      postIpcHttp<WorkspaceNativeFileResult>('/openclaw/files/openWith', payload),
     revealAttachment: (
-      _ref: AttachmentSourceRef,
-    ): Promise<WorkspaceNativeFileResult> => {
-      notImplemented('files', 'revealAttachment');
-    },
+      ref: AttachmentSourceRef,
+    ): Promise<WorkspaceNativeFileResult> =>
+      postIpcHttp<WorkspaceNativeFileResult>('/openclaw/files/revealInFolder', { ref }),
     openAttachment: (ref: AttachmentSourceRef): Promise<OpenAttachmentResult> =>
       postIpcHttp<OpenAttachmentResult>('/openclaw/files/openAttachment', ref),
     openWith: (filePath: string | AttachmentFileRef, _handlerId?: string) => {
