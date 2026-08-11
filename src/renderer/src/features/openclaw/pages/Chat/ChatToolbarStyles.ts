@@ -109,8 +109,8 @@ export const SessionDropdown = styled.div<FloatingDropdownPosition>`
   top: ${({ top }) => top}px;
   left: ${({ left }) => left}px;
   z-index: 1000;
-  width: min(420px, calc(100vw - 2rem));
-  max-height: min(520px, calc(100vh - 7rem));
+  width: min(420px, calc(var(--ocw-w) - 2rem));
+  max-height: min(520px, calc(var(--ocw-h) - 7rem));
   overflow-y: auto;
   border-radius: 0.75rem;
   border: 1px solid hsl(var(--border) / 0.5);
@@ -266,8 +266,8 @@ export const QuestionDirectoryDropdown = styled.div<FloatingDropdownPosition>`
   top: ${({ top }) => top}px;
   left: ${({ left }) => left}px;
   z-index: 1000;
-  width: min(22rem, calc(100vw - 2rem));
-  max-height: min(520px, calc(100vh - 7rem));
+  width: min(22rem, calc(var(--ocw-w) - 2rem));
+  max-height: min(520px, calc(var(--ocw-h) - 7rem));
   overflow-y: auto;
   border-radius: 0.75rem;
   border: 1px solid hsl(var(--border) / 0.5);
@@ -389,7 +389,7 @@ export const IconButton = styled.button.attrs({ type: 'button' })<{ $active?: bo
 export const ModelSelectWrapper = styled.div`
   position: relative;
   min-width: 10rem;
-  max-width: min(18rem, 28vw);
+  max-width: min(18rem, calc(var(--ocw-w) * 0.28));
   flex-shrink: 1;
 `;
 
@@ -450,8 +450,8 @@ export const ModelDropdown = styled.div<FloatingDropdownPosition>`
   top: ${({ top }) => top}px;
   left: ${({ left }) => left}px;
   z-index: 1000;
-  width: min(24rem, calc(100vw - 2rem));
-  max-height: min(520px, calc(100vh - 7rem));
+  width: min(24rem, calc(var(--ocw-w) - 2rem));
+  max-height: min(520px, calc(var(--ocw-h) - 7rem));
   overflow-y: auto;
   border-radius: 0.75rem;
   border: 1px solid hsl(var(--border) / 0.5);

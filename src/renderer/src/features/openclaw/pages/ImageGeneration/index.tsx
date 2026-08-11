@@ -12,7 +12,7 @@ const PageWrapper = styled.div`
   padding: 40px;
   max-width: 1200px;
   margin: 0 auto;
-  min-height: calc(100vh - 40px);
+  min-height: calc(100% - 40px);
   background: ${Color.Background};
   color: ${Color.TextPrimary};
 `;

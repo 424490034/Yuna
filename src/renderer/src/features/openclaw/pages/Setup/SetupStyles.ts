@@ -6,7 +6,7 @@ import styled from 'styled-components';
 /* 页面容器 */
 export const PageContainer = styled.div`
   display: flex;
-  height: 100vh;
+  height: 100%;
   flex-direction: column;
   overflow: hidden;
   background: hsl(var(--background));

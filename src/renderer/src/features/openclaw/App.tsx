@@ -3,7 +3,7 @@
  * Adapted from YuanX's App.tsx for embedding
  */
 import { Component, useEffect, useState, useRef } from 'react';
-import type { ErrorInfo, ReactNode } from 'react';
+import type { CSSProperties, ErrorInfo, ReactNode } from 'react';
 import { TooltipProvider } from './components/ui/tooltip';
 import { MainLayout } from './components/layout/MainLayout';
 import { Chat } from './pages/Chat';
@@ -110,6 +110,14 @@ const WrapperID = 'openclaw-wrapper';
 export function App() {
   const { width, height, ref } = useResizeDetector();
 
+  /* 窗口实际尺寸 CSS 变量：OpenClaw 是小窗口，禁止使用 vh/vw（外部宽度动态，
+     视口单位会以整个桌面为参照）。这里把窗口真实像素尺寸暴露为 --ocw-w/--ocw-h，
+     供内部 UI 用 var() 引用，随窗口尺寸动态变化。 */
+  const ocwVars = {
+    '--ocw-w': `${width ?? window.innerWidth}px`,
+    '--ocw-h': `${height ?? window.innerHeight}px`,
+  } as CSSProperties;
+
   const initEventSubscriptions = useGatewayStore(
     (state) => state.initEventSubscriptions,
   );
@@ -206,31 +214,35 @@ export function App() {
 
   return (
     <WindowWrapperConfigProvider id={WrapperID} width={width} height={height}>
-      <ErrorBoundary>
-        <TooltipProvider delayDuration={300}>
-          <div
-            id={WrapperID}
-            ref={ref}
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              height: '100%',
-              width: '100%',
-            }}
-          >
-            <MainLayout onNavigate={setActivePage} activePage={activePage}>
-              {renderPage()}
-            </MainLayout>
-          </div>
-        </TooltipProvider>
-      </ErrorBoundary>
+      {/* 该包裹层把 --ocw-w/--ocw-h 传给全部后代（含 fixed 浮层），
+          替换 vh/vw 后所有 UI 都以窗口为参照 */}
+      <div style={{ width: '100%', height: '100%', ...ocwVars }}>
+        <ErrorBoundary>
+          <TooltipProvider delayDuration={300}>
+            <div
+              id={WrapperID}
+              ref={ref}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                height: '100%',
+                width: '100%',
+              }}
+            >
+              <MainLayout onNavigate={setActivePage} activePage={activePage}>
+                {renderPage()}
+              </MainLayout>
+            </div>
+          </TooltipProvider>
+        </ErrorBoundary>
 
-      {/* 全局执行审批对话框 */}
-      <ExecApprovalDialog open={approvalOpen} />
-      {/* Web Browser 锚点容器 */}
-      <WebBrowserAnchor />
-      {/* Web Browser 覆盖层 */}
-      <WebBrowserHost />
+        {/* 全局执行审批对话框 */}
+        <ExecApprovalDialog open={approvalOpen} />
+        {/* Web Browser 锚点容器 */}
+        <WebBrowserAnchor />
+        {/* Web Browser 覆盖层 */}
+        <WebBrowserHost />
+      </div>
     </WindowWrapperConfigProvider>
   );
 }

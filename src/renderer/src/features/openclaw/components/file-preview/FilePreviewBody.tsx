@@ -132,7 +132,7 @@ const SourcePre = styled.pre`
 const ImagePreview = styled.img`
   display: block;
   max-width: 100%;
-  max-height: 70vh;
+  max-height: calc(var(--ocw-h) * 0.7);
   margin: 0 auto;
   object-fit: contain;
 `;

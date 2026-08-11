@@ -31,7 +31,7 @@ const ImageContainer = styled.div`
 const StyledImage = styled.img<{ $zoomed: boolean }>`
   display: block;
   max-width: 100%;
-  max-height: 70vh;
+  max-height: calc(var(--ocw-h) * 0.7);
   object-fit: ${({ $zoomed }) => ($zoomed ? 'none' : 'contain')};
   cursor: ${({ $zoomed }) => ($zoomed ? 'zoom-out' : 'zoom-in')};
   transition: transform 0.2s ease;

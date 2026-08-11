@@ -17,8 +17,8 @@ export const approvalStyles = {
   dialog: {
     margin: '16px',
     maxWidth: '560px',
-    width: 'calc(100vw - 32px)',
-    maxHeight: '80vh',
+    width: 'calc(var(--ocw-w) - 32px)',
+    maxHeight: 'calc(var(--ocw-h) * 0.8)',
     borderRadius: '12px',
     border: '1px solid rgba(255, 255, 255, 0.1)',
     background: 'hsl(var(--card))',

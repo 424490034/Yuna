@@ -1758,7 +1758,7 @@ function AddProviderDialog({
           display: 'flex',
           flexFlow: 'column nowrap',
           alignItems: 'stretch',
-          maxHeight: '70vh',
+          maxHeight: 'calc(var(--ocw-h) * 0.7)',
           overflowY: 'auto',
           padding: '0 24px 24px',
         },

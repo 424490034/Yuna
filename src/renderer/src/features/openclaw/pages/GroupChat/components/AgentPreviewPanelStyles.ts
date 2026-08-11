@@ -12,7 +12,7 @@ export const PreviewPanelWrapper = styled.div`
   flex-direction: column;
   gap: 12px;
   padding: 4px 0;
-  max-height: 60vh;
+  max-height: calc(var(--ocw-h) * 0.6);
   overflow-y: auto;
 `;
 

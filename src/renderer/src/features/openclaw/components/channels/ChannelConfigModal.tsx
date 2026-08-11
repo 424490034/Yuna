@@ -934,7 +934,7 @@ export function ChannelConfigModal({
       onCancel={onClose}
       width={720}
     >
-      <div className="space-y-6 p-6 pt-4 max-h-[60vh] overflow-y-auto">
+      <div className="space-y-6 p-6 pt-4 max-h-[calc(var(--ocw-h)*0.6)] overflow-y-auto">
         {renderContent()}
       </div>
     </Modal>

@@ -124,7 +124,7 @@ function QuestionDirectory({ items }: { items: QuestionDirectoryItem[] }) {
 
 function AcpEmptyState() {
   return (
-    <div data-testid="acp-chat-empty-state" className="flex h-[60vh] flex-col items-center justify-center text-center">
+    <div data-testid="acp-chat-empty-state" className="flex h-[calc(var(--ocw-h)*0.6)] flex-col items-center justify-center text-center">
       <h1 className="text-4xl font-serif font-normal tracking-tight text-foreground/80 md:text-5xl">
         {'我能为您做什么？'}
       </h1>
@@ -454,7 +454,7 @@ export function Chat() {
         isMac && 'z-20 rounded-tl-2xl shadow-[inset_1px_1px_0_hsl(var(--border)/0.55)]',
         isWindows && 'rounded-tl-2xl',
       )}
-      style={{ height: isMac ? 'calc(100vh - 1px)' : 'calc(100vh - 2.5rem)' }}
+      style={{ height: 'calc(100% + 3rem)' }}
     >
       <div className="flex min-w-0 flex-1 flex-col">
         <div className={cn(
@@ -499,7 +499,7 @@ export function Chat() {
                   )}
                   {visibleAcpError && <AcpErrorBanner message={visibleAcpError} onDismiss={clearAcpError} />}
                   {acpLoading ? (
-                    <div className="flex min-h-[40vh] items-center justify-center" data-testid="acp-chat-loading">
+                    <div className="flex min-h-[calc(var(--ocw-h)*0.4)] items-center justify-center" data-testid="acp-chat-loading">
                       <LoadingSpinner size="md" />
                     </div>
                   ) : visibleAcpTimeline.itemOrder.length === 0 ? (

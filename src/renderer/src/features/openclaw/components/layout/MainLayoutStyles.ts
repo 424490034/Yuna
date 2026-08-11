@@ -9,7 +9,7 @@ import styled from 'styled-components';
 export const LayoutContainer = styled.div`
   position: relative;
   display: flex;
-  height: 100vh;
+  height: 100%;
   flex-direction: column;
   overflow: hidden;
   background: hsl(var(--background));
