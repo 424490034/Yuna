@@ -22,9 +22,9 @@ describe('download-binaries tool definitions', () => {
   });
 
   describe('node version', () => {
-    it('should be 22.22.3', () => {
-      const NODE_VERSION = '22.22.3';
-      expect(NODE_VERSION).toBe('22.22.3');
+    it('should be 24.19.0', () => {
+      const NODE_VERSION = '24.19.0';
+      expect(NODE_VERSION).toBe('24.19.0');
     });
   });
 

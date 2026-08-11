@@ -6,6 +6,7 @@ import { spawn, ChildProcess, execFile, execSync } from 'child_process';
 import { BrowserWindow } from 'electron';
 import { existsSync } from 'fs';
 import { getOpenClawEntryPath } from '../openclawPaths';
+import { getOpenClawCliSpawnSpec } from './utils/openclaw-cli';
 import { IpcMainKey } from '../../consts';
 import { logger } from './utils/logger';
 
@@ -41,17 +42,6 @@ const COMMAND_TIMEOUT_MS = 5 * 60 * 1000;
 /** 活跃的命令进程 */
 const activeProcesses = new Map<string, { process: ChildProcess; timer: NodeJS.Timeout | null }>();
 
-/** 获取 OpenClaw CLI 执行命令 */
-function getCliExecCommand(): string[] {
-  const entryPath = getOpenClawEntryPath();
-
-  if (!existsSync(entryPath)) {
-    throw new Error(`OpenClaw CLI not found at: ${entryPath}`);
-  }
-
-  return ['node', entryPath];
-}
-
 /**
  * 检测 OpenClaw CLI 环境
  */
@@ -69,12 +59,13 @@ export async function detectOpenClawEnv(): Promise<OpenClawEnvStatus> {
       };
     }
 
-    const cliCommand = getCliExecCommand();
+    // 使用内置 node / Electron 运行时执行，避免依赖系统 node 版本
+    const spec = getOpenClawCliSpawnSpec();
     const version = await new Promise<string>((resolve, reject) => {
       execFile(
-        cliCommand[0],
-        [cliCommand[1], '--version'],
-        { encoding: 'utf-8', timeout: 10000, windowsHide: true },
+        spec.command,
+        [...spec.args, '--version'],
+        { env: spec.env, encoding: 'utf-8', timeout: 10000, windowsHide: true },
         (err, stdout) => {
           if (err) {
             reject(err);
@@ -92,11 +83,16 @@ export async function detectOpenClawEnv(): Promise<OpenClawEnvStatus> {
       checkedAt: Date.now(),
     };
   } catch (error) {
+    const raw = error instanceof Error ? error.message : String(error);
+    // openclaw.mjs 的 Node 版本守卫特征：给出版本升级指引，避免误判为安装损坏
+    const versionHint = raw.includes('is required (current:')
+      ? '\nNode.js 版本不满足 OpenClaw 要求，请升级系统 Node 至 >=24.15.0（或 22.22.3–22.x）：nvm install 24 && nvm use 24 && nvm alias default 24'
+      : '';
     return {
       available: false,
       cliPath: null,
       version: null,
-      error: `环境检测失败: ${error instanceof Error ? error.message : String(error)}`,
+      error: `环境检测失败: ${raw}${versionHint}`,
       checkedAt: Date.now(),
     };
   }
@@ -126,14 +122,13 @@ export function executeCommand(
   sessionId: string,
   command: string,
 ): void {
-  const cliCommand = getCliExecCommand();
-  const args = cliCommand.slice(1);
+  const spec = getOpenClawCliSpawnSpec();
 
   const commandArgs = command.trim().split(/\s+/);
-  const fullArgs = [...args, ...commandArgs];
+  const fullArgs = [...spec.args, ...commandArgs];
 
-  const childProcess = spawn(cliCommand[0], fullArgs, {
-    env: process.env,
+  const childProcess = spawn(spec.command, fullArgs, {
+    env: spec.env ?? process.env,
     windowsHide: true,
     cwd: process.cwd(),
     stdio: ['ignore', 'pipe', 'pipe'],

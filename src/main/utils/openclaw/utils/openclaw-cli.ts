@@ -45,6 +45,26 @@ function getPackagedWindowsNodePath(): string | null {
   return existsSync(nodePath) ? nodePath : null;
 }
 
+/**
+ * 内置 Node 完整路径（dev 与打包双模式）。
+ * - 打包：resourcesPath/bin/node[.exe]
+ * - 开发：appPath/resources/bin/<platform>-<arch>/node[.exe]
+ * 内置 node 版本固定且满足 openclaw 运行时门槛，优先于系统 node。
+ */
+function getBundledNodePath(): string | null {
+  const binName = process.platform === 'win32' ? 'node.exe' : 'node';
+  const nodePath = app.isPackaged
+    ? join(process.resourcesPath, 'bin', binName)
+    : join(
+        app.getAppPath(),
+        'resources',
+        'bin',
+        `${process.platform}-${process.arch}`,
+        binName,
+      );
+  return existsSync(nodePath) ? nodePath : null;
+}
+
 // ── CLI command string (for display / copy) ──────────────────────────────────
 
 /* 获取 OpenClaw CLI 命令字符串（用于展示或复制） */
@@ -149,6 +169,32 @@ export type OpenClawCliSpawnSpec = {
   env?: NodeJS.ProcessEnv;
   shell?: boolean;
 };
+
+/**
+ * 解析「执行 OpenClaw CLI」的 spawn 规格（参考 ClawX openclaw-cli.ts）。
+ * 优先级：
+ *  ① 内置 node（resources/bin，版本固定且满足 openclaw 门槛）
+ *  ② Electron 运行时（ELECTRON_RUN_AS_NODE=1，Electron 自带 Node 满足门槛）
+ *  ③ 系统 node（兜底）
+ */
+export function getOpenClawCliSpawnSpec(): OpenClawCliSpawnSpec {
+  const entryPath = getOpenClawEntryPath();
+
+  const bundledNode = getBundledNodePath();
+  if (bundledNode) {
+    return { command: bundledNode, args: [entryPath] };
+  }
+
+  if (process.versions?.electron) {
+    return {
+      command: process.execPath,
+      args: [entryPath],
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    };
+  }
+
+  return { command: 'node', args: [entryPath] };
+}
 
 type OpenClawEmbeddedForkOptions = ForkOptions & { windowsHide?: boolean };
 

@@ -18,7 +18,7 @@ const { execFileSync } = require('child_process');
 // ── 版本定义 ─────────────────────────────────────────────────────────────────
 const RG_VERSION = '14.1.1';
 const UV_VERSION = '0.10.0';
-const NODE_VERSION = '22.22.3';
+const NODE_VERSION = '24.19.0';
 
 // ── URL 构建函数 ─────────────────────────────────────────────────────────────
 function rgUrl(asset, ext) {
@@ -147,7 +147,7 @@ const TOOLS = [
         strip: `node-v${NODE_VERSION}-win-x64`,
         sourceDir: `node-v${NODE_VERSION}-win-x64`,
         binaries: ['node.exe'],
-        sha256: '6c8d54f635feff4df76c2ca80f45332eb2ff57d25226edce36592e51a177ee33',
+        sha256: '57f71ab3652e797d84acddc79c81cc9ff1c6ddb2a1974cdb83f00fee9bff4c73',
       },
       'win32-arm64': {
         url: nodeUrl(`node-v${NODE_VERSION}-win-arm64.zip`),
@@ -155,35 +155,35 @@ const TOOLS = [
         strip: `node-v${NODE_VERSION}-win-arm64`,
         sourceDir: `node-v${NODE_VERSION}-win-arm64`,
         binaries: ['node.exe'],
-        sha256: '00be129a09e8872cd52d3bb8bba12412c5733d2224123a482a2dca4a6fbf2586',
+        sha256: '8502f4a50b458d4cc38ed8f2001556c2cd239d464920f74017926ccb1e1c157f',
       },
       'darwin-x64': {
         url: nodeUrl(`node-v${NODE_VERSION}-darwin-x64.tar.gz`),
         archive: 'tar.gz',
         sourceDir: `node-v${NODE_VERSION}-darwin-x64`,
         binaries: ['bin/node'],
-        sha256: '45830ba752fa0d892c6dcd640946669801293cac820a33591ded40ac075198ec',
+        sha256: 'd1b5e999db158c62fe8f7267a4476b035d8bd93b1a605bac24a3f0dd166e3316',
       },
       'darwin-arm64': {
         url: nodeUrl(`node-v${NODE_VERSION}-darwin-arm64.tar.gz`),
         archive: 'tar.gz',
         sourceDir: `node-v${NODE_VERSION}-darwin-arm64`,
         binaries: ['bin/node'],
-        sha256: '0da7ff74ef8611328c8212f17943368713a2ad953fb7d89a8c8a0eae87c23207',
+        sha256: '8294b7aa9b03997481c06babf1e8b270c859358f27da57a11509afe537ac381d',
       },
       'linux-x64': {
         url: nodeUrl(`node-v${NODE_VERSION}-linux-x64.tar.gz`),
         archive: 'tar.gz',
         sourceDir: `node-v${NODE_VERSION}-linux-x64`,
         binaries: ['bin/node'],
-        sha256: 'c7a10d6816da8eaaa7534dd73c71c6e2b2c391dbbf845e364902d156615dd1b8',
+        sha256: 'f625d97cd707df4ff96254916fbc5ff014f09c09effe5a1e0ca8f6d41a8789d4',
       },
       'linux-arm64': {
         url: nodeUrl(`node-v${NODE_VERSION}-linux-arm64.tar.gz`),
         archive: 'tar.gz',
         sourceDir: `node-v${NODE_VERSION}-linux-arm64`,
         binaries: ['bin/node'],
-        sha256: 'cc8bc82b2dd0b595c3b95a4c3c9c8c350907cff011afbdee3d1379e812e1e3e3',
+        sha256: 'd28c8a5bf0a808f0ed434a1dce8c54ae98f0371c0bd86ac58abc613f73e6643f',
       },
     },
   },
