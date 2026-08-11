@@ -3,7 +3,7 @@ import { Check, Copy, Download, ImageIcon } from 'lucide-react';
 import type { RenderPart } from '../../lib/acp/timeline-types';
 import { hostApi } from '../../lib/host-api';
 import { cn } from '../../lib/utils';
-import { copyImageToClipboard } from './utils/copy-image';
+import { copyImageToClipboard } from './copy-image';
 
 type ImageRenderPart = Extract<RenderPart, { kind: 'image' }>;
 
@@ -90,7 +90,7 @@ export function AcpImagePart({ part, className }: { part: ImageRenderPart; class
         )}
       >
         <ImageIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span>{'不支持的内容类型'}</span>
+        <span>不支持的内容</span>
       </div>
     );
   }
@@ -99,7 +99,7 @@ export function AcpImagePart({ part, className }: { part: ImageRenderPart; class
     <figure
       data-testid="acp-image-part"
       className={cn(
-        'group/acp-image relative inline-flex max-w-full overflow-hidden rounded-xl border border-black/10 bg-black/5 dark:border-white/10 dark:bg-white/10',
+        'group/acp-image relative inline-flex w-fit max-w-full overflow-hidden rounded-xl border border-black/10 bg-black/5 dark:border-white/10 dark:bg-white/10',
         className,
       )}
     >
@@ -112,8 +112,8 @@ export function AcpImagePart({ part, className }: { part: ImageRenderPart; class
         <button
           type="button"
           data-testid="acp-image-copy"
-          aria-label={copied ? '已复制' : '复制图片'}
-          title={copied ? '已复制' : '复制图片'}
+          aria-label={copied ? '图片已复制' : '复制图片'}
+          title={copied ? '图片已复制' : '复制图片'}
           onClick={(event) => void handleCopy(event)}
           className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-black/60 text-white shadow-sm transition-colors hover:bg-black/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 dark:bg-white/20 dark:hover:bg-white/30"
         >
@@ -122,8 +122,8 @@ export function AcpImagePart({ part, className }: { part: ImageRenderPart; class
         <button
           type="button"
           data-testid="acp-image-save"
-          aria-label={saved ? '已保存' : '保存图片'}
-          title={saved ? '已保存' : '保存图片'}
+          aria-label={saved ? '图片已保存' : '另存为图片'}
+          title={saved ? '图片已保存' : '另存为图片'}
           onClick={(event) => void handleSave(event)}
           className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-black/60 text-white shadow-sm transition-colors hover:bg-black/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 dark:bg-white/20 dark:hover:bg-white/30"
         >

@@ -3,6 +3,10 @@
  * 仅管理状态（loading, error, data），不直接发请求
  * 所有 API 请求通过 useRequest hooks 在组件层发起
  * 组件调用 hook 获取数据后，通过 store 的 setter 更新状态
+ *
+ * 例外：Chat 页面（ChatInput / Chat/index）在没有完整 useRequest 绑定的
+ * 上下文中需要直接拉取 Agent 列表 / 更新 Agent 模型，因此额外暴露
+ * `fetchAgents` 与 `updateAgentModel`，内部走 nodeServer HTTP 路由。
  */
 import { create } from 'zustand';
 import type {
@@ -10,6 +14,8 @@ import type {
   AgentDetail,
   AgentSummary,
 } from '../types/agent';
+import { NodeIPCServerUrl } from '../../../consts/request';
+import { axiosInstance } from '../../../../setupAxios';
 
 /* Agent 状态接口 */
 interface AgentsState {
@@ -52,6 +58,17 @@ interface AgentsState {
   clearSelectedAgentDetail: () => void;
   /* 清除错误信息 */
   clearError: () => void;
+
+  /*
+   * 主动拉取 Agent 列表快照并写入 store（供 Chat 页面无 hook 绑定时使用）。
+   * 返回当前快照，失败时写入 error 并 rethrow。
+   */
+  fetchAgents: () => Promise<AgentsSnapshot>;
+  /*
+   * 更新指定 Agent 的模型引用（modelRef=null 时清除 override）。
+   * 同步本地列表中对应 Agent 的 modelRef 字段；返回后端响应。
+   */
+  updateAgentModel: (agentId: string, modelRef: string | null) => Promise<{ success: boolean; error?: string }>;
 }
 
 /* 应用快照数据到状态 */
@@ -126,4 +143,64 @@ export const useAgentsStore = create<AgentsState>((set, get) => ({
 
   /* 清除错误信息 */
   clearError: () => set({ error: null }),
+
+  /*
+   * 主动拉取 Agent 列表快照（走 nodeServer `/openclaw/agents/list` GET）。
+   * 成功时通过 setAgentsSnapshot 写入，失败时 setError 并 rethrow。
+   */
+  fetchAgents: async () => {
+    set({ loading: true, error: null });
+    try {
+      const response = await axiosInstance.get<{
+        success: boolean;
+        error?: string;
+      } & AgentsSnapshot>(NodeIPCServerUrl.OpenClawAgentsList);
+      const payload = response.data;
+      if (payload && payload.success !== false) {
+        const snapshot: AgentsSnapshot = {
+          agents: payload.agents ?? [],
+          defaultAgentId: payload.defaultAgentId ?? 'main',
+          defaultModelRef: payload.defaultModelRef ?? null,
+          configuredChannelTypes: payload.configuredChannelTypes ?? [],
+          channelOwners: payload.channelOwners ?? {},
+          channelAccountOwners: payload.channelAccountOwners ?? {},
+        };
+        set({ ...applySnapshot(snapshot), loading: false });
+        return snapshot;
+      }
+      const message = payload?.error || '拉取 Agent 列表失败';
+      set({ loading: false, error: message });
+      throw new Error(message);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      set({ loading: false, error: message });
+      throw err;
+    }
+  },
+
+  /*
+   * 更新指定 Agent 的模型引用（走 nodeServer `/openclaw/agents/edit` POST）。
+   * 后端成功后同步本地列表中该 Agent 的 modelRef/overrideModelRef。
+   * modelRef=null 表示清除 override，沿用默认模型。
+   */
+  updateAgentModel: async (agentId, modelRef) => {
+    const response = await axiosInstance.post<{ success: boolean; error?: string }>(
+      NodeIPCServerUrl.OpenClawAgentsEdit,
+      { agentId, modelRef },
+    );
+    const payload = response.data;
+    if (payload?.success === false) {
+      throw new Error(payload.error || '更新 Agent 模型失败');
+    }
+    /* 本地同步：override 为空串时视为清除 */
+    const { agents } = get();
+    const override = modelRef ?? null;
+    const nextAgents = agents.map((agent) =>
+      agent.id === agentId
+        ? { ...agent, overrideModelRef: override, modelRef: override ?? agent.modelRef ?? null }
+        : agent,
+    );
+    set({ agents: nextAgents });
+    return payload ?? { success: true };
+  },
 }));

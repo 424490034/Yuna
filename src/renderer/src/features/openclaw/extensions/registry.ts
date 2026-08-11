@@ -6,7 +6,9 @@ import type {
   RendererExtension,
   ChatBeforeSendContext,
   ChatBeforeSendResult,
+  ChatComposerStatusComponentProps,
 } from './types';
+import type { ComponentType } from 'react';
 
 /* 扩展注册中心类 */
 class RendererExtensionRegistry {
@@ -76,6 +78,20 @@ class RendererExtensionRegistry {
       }
     }
     return { ok: true };
+  }
+
+  /*
+   * 收集所有扩展注册的 Chat 输入框状态栏组件。
+   * 按 extension 注册顺序拼接，重复组件不去重（由消费方决定渲染策略）。
+   */
+  getChatComposerStatusComponents(): Array<ComponentType<ChatComposerStatusComponentProps>> {
+    const components: Array<ComponentType<ChatComposerStatusComponentProps>> = [];
+    for (const ext of this.extensions.values()) {
+      const list = ext.chat?.chatComposerStatusComponents;
+      if (!list?.length) continue;
+      components.push(...list);
+    }
+    return components;
   }
 
   /* 获取已注册扩展数量 */

@@ -2,6 +2,9 @@
  * Provider 状态管理 Store
  * 仅管理状态（loading, error, data），不直接发请求
  * 所有 API 请求通过 useRequest hooks 在组件层发起
+ *
+ * 例外：Chat 页面（ChatInput）需要直接刷新 Provider 快照以构造模型选项，
+ * 因此额外暴露 `refreshProviderSnapshot`，内部走 nodeServer HTTP 路由。
  */
 import { create } from 'zustand';
 import type {
@@ -10,6 +13,8 @@ import type {
   ProviderWithKeyInfo,
 } from '../lib/providers';
 import type { ProviderSnapshot } from '../lib/provider-accounts';
+import { NodeIPCServerUrl } from '../../../consts/request';
+import { axiosInstance } from '../../../../setupAxios';
 
 export type {
   ProviderAccount,
@@ -48,6 +53,11 @@ interface ProviderState {
   setDefaultAccountId: (accountId: string) => void;
   /* 重置所有状态 */
   reset: () => void;
+  /*
+   * 主动拉取 Provider 统一快照并写入 store（供 Chat 页面无 hook 绑定时使用）。
+   * 返回当前快照，失败时写入 error 并 rethrow。
+   */
+  refreshProviderSnapshot: () => Promise<ProviderSnapshot>;
 }
 
 /* 初始状态 */
@@ -113,5 +123,51 @@ export const useProviderStore = create<ProviderState>((set) => ({
   /* 重置所有状态 */
   reset: () => {
     set(initialState);
+  },
+
+  /*
+   * 主动拉取 Provider 统一快照（走 nodeServer
+   * `/openclaw/provider-accounts/snapshot` GET），成功后通过 setProviderSnapshot
+   * 写入。失败时 setError 并 rethrow。
+   */
+  refreshProviderSnapshot: async () => {
+    set({ loading: true, error: null });
+    try {
+      const response = await axiosInstance.get<{
+        success: boolean;
+        error?: string;
+        data?: {
+          statuses?: ProviderWithKeyInfo[];
+          accounts?: ProviderAccount[];
+          vendors: ProviderVendorInfo[];
+          defaultAccountId: string | null;
+        };
+      }>(NodeIPCServerUrl.OpenClawProviderSnapshot);
+      const payload = response.data;
+      if (payload?.success && payload.data) {
+        const snapshot: ProviderSnapshot = {
+          accounts: payload.data.accounts ?? [],
+          statuses: payload.data.statuses ?? [],
+          vendors: payload.data.vendors ?? [],
+          defaultAccountId: payload.data.defaultAccountId ?? null,
+        };
+        set({
+          statuses: snapshot.statuses,
+          accounts: snapshot.accounts,
+          vendors: snapshot.vendors,
+          defaultAccountId: snapshot.defaultAccountId,
+          loading: false,
+          error: null,
+        });
+        return snapshot;
+      }
+      const message = payload?.error || '拉取 Provider 快照失败';
+      set({ loading: false, error: message });
+      throw new Error(message);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      set({ loading: false, error: message });
+      throw err;
+    }
   },
 }));

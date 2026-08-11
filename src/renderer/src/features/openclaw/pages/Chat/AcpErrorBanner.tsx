@@ -10,7 +10,7 @@ export function AcpErrorBanner({
   kind?: 'load' | 'prompt';
   onDismiss?: () => void;
 }) {
-  const title = kind === 'prompt' ? '发送消息失败' : '加载会话失败';
+  const title = kind === 'prompt' ? '发送提示失败' : '加载会话失败';
 
   return (
     <div
@@ -28,8 +28,8 @@ export function AcpErrorBanner({
           variant="ghost"
           size="icon"
           className="h-7 w-7 shrink-0 text-red-700 hover:bg-black/5 dark:text-red-400 dark:hover:bg-white/10"
-          aria-label={'关闭'}
-          title={'关闭'}
+          aria-label="关闭"
+          title="关闭"
           onClick={onDismiss}
         >
           <X className="h-4 w-4" aria-hidden="true" />

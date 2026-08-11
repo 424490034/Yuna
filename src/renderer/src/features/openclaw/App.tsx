@@ -13,7 +13,6 @@ import { Skills } from './pages/Skills';
 import { Cron } from './pages/Cron';
 import { Settings } from './pages/Settings';
 import { Models } from './pages/Models';
-import { Dreams } from './pages/Dreams';
 import { ControlPanel } from './pages/ControlPanel';
 import { GroupChat } from './pages/GroupChat';
 import { Bindings } from './pages/Bindings';
@@ -22,6 +21,7 @@ import { Setup } from './pages/Setup';
 import { SubagentsMonitor } from './pages/SubagentsMonitor';
 import { useGatewayStore } from './stores/gateway';
 import { useChatStore } from './stores/chat';
+import { useChatCompatStore } from './stores/chat-compat';
 import { useGatewayStatus } from './apis/gateway';
 import { useProviderSnapshot } from './hooks/useProviderSnapshot';
 import { useResizeDetector } from 'react-resize-detector';
@@ -123,8 +123,8 @@ export function App() {
   const { refreshSnapshot: initProviders } = useProviderSnapshot();
   /* 加载会话列表（含默认模型信息） */
   const loadSessions = useChatStore((state) => state.loadSessions);
-  /* 加载模型目录 */
-  const loadModelCatalog = useChatStore((state) => state.loadModelCatalog);
+  /* 加载模型目录（v0.5.3 后改由 compat store 提供，委托 /openclaw/models/catalog） */
+  const loadModelCatalog = useChatCompatStore((state) => state.loadModelCatalog);
 
   /* 初始化 Gateway 事件订阅和状态 */
   useEffect(() => {
@@ -185,8 +185,6 @@ export function App() {
         return <Skills />;
       case 'cron':
         return <Cron />;
-      case 'dreams':
-        return <Dreams />;
       case 'settings':
         return <Settings />;
       case 'controlPanel':

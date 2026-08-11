@@ -38,6 +38,19 @@ export interface Skill {
 }
 
 /**
+ * Quick-access skill (shown in the chat composer skill picker).
+ * Mirrors ClawX v0.5.3 `shared/types/skill.ts`.
+ */
+export interface QuickAccessSkill {
+  name: string;
+  description: string;
+  source: 'workspace' | 'openclaw' | 'agents' | 'legacy';
+  sourceLabel: string;
+  manifestPath: string;
+  baseDir: string;
+}
+
+/**
  * Skill bundle (preset skill collection)
  */
 export interface SkillBundle {

@@ -11,6 +11,14 @@ export interface RuntimeProviderOption {
   customModels?: string[];
 }
 
+/** 已配置模型选项（用于 composer 模型切换器） */
+export interface ConfiguredModelOption {
+  modelRef: string;
+  label: string;
+  runtimeProviderKey: string;
+  accountId: string;
+}
+
 /**
  * 根据账户的认证方式和 vendorId 解析对应的运行时 Provider 键
  * @param account - Provider 账户信息
@@ -163,4 +171,126 @@ export function buildRuntimeProviderOptions(
   }
 
   return [...deduped.values()];
+}
+
+/**
+ * 格式化 modelRef 的显示标签（仅返回 modelId 部分）
+ * 对齐 ClawX v0.5.3 `formatModelRefLabel`
+ */
+export function formatModelRefLabel(modelRef: string | null | undefined): string {
+  const parsed = splitModelRef(modelRef);
+  return parsed?.modelId || (modelRef || '').trim() || '模型';
+}
+
+/**
+ * 格式化 Provider 显示名称
+ */
+function formatProviderDisplayName(
+  account: ProviderAccount,
+  vendorMap: Map<string, ProviderVendorInfo>,
+): string {
+  if (account.vendorId === 'custom' || account.vendorId === 'ollama') {
+    return account.label.trim() || account.vendorId;
+  }
+  const vendor = vendorMap.get(account.vendorId);
+  return vendor?.name || account.label.trim() || account.vendorId;
+}
+
+function formatConfiguredModelLabel(
+  modelId: string,
+  account: ProviderAccount,
+  vendorMap: Map<string, ProviderVendorInfo>,
+): string {
+  const providerName = formatProviderDisplayName(account, vendorMap);
+  return `${modelId} (${providerName})`;
+}
+
+/**
+ * 构建已配置模型的选项列表（用于 composer 模型切换）
+ * 对齐 ClawX v0.5.3 `buildConfiguredModelOptions`
+ */
+export function buildConfiguredModelOptions(
+  providerAccounts: ProviderAccount[],
+  providerStatuses: ProviderWithKeyInfo[],
+  providerVendors: ProviderVendorInfo[],
+  providerDefaultAccountId: string | null,
+): ConfiguredModelOption[] {
+  const safeAccounts = Array.isArray(providerAccounts) ? providerAccounts : [];
+  const safeStatuses = Array.isArray(providerStatuses) ? providerStatuses : [];
+  const safeVendors = Array.isArray(providerVendors) ? providerVendors : [];
+  const vendorMap = new Map<string, ProviderVendorInfo>(safeVendors.map((vendor) => [vendor.id, vendor]));
+  const statusById = new Map<string, ProviderWithKeyInfo>(safeStatuses.map((status) => [status.id, status]));
+  const entries = safeAccounts
+    .filter((account) => {
+      const hasModel = Boolean(account.model?.trim())
+        || Boolean(account.metadata?.customModels?.some((modelId) => modelId.trim()));
+      return account.enabled && hasModel && hasConfiguredProviderCredentials(account, statusById);
+    })
+    .sort((left, right) => {
+      if (left.id === providerDefaultAccountId) return -1;
+      if (right.id === providerDefaultAccountId) return 1;
+      return right.updatedAt.localeCompare(left.updatedAt);
+    });
+
+  const deduped = new Map<string, ConfiguredModelOption>();
+  for (const account of entries) {
+    const runtimeProviderKey = resolveRuntimeProviderKey(account);
+    const modelIds = (() => {
+      const selectedModelId = normalizeModelIdForRuntimeProvider(account.model, runtimeProviderKey);
+      const supportsMultipleModels = account.vendorId === 'custom' || account.vendorId === 'ollama';
+      if (!supportsMultipleModels && selectedModelId) {
+        return [selectedModelId];
+      }
+      const configured = (account.metadata?.customModels ?? [])
+        .map((modelId) => normalizeModelIdForRuntimeProvider(modelId, runtimeProviderKey))
+        .filter(Boolean);
+      if (configured.length > 0) return configured;
+      return selectedModelId ? [selectedModelId] : [];
+    })();
+    for (const modelId of modelIds) {
+      const modelRef = `${runtimeProviderKey}/${modelId}`;
+      if (deduped.has(modelRef)) continue;
+      deduped.set(modelRef, {
+        modelRef,
+        label: formatConfiguredModelLabel(modelId, account, vendorMap),
+        runtimeProviderKey,
+        accountId: account.id,
+      });
+    }
+  }
+
+  return [...deduped.values()];
+}
+
+/**
+ * 检查指定的 modelRef 是否在已配置模型选项中可用
+ */
+export function isConfiguredModelRefAvailable(
+  modelRef: string | null | undefined,
+  modelOptions: ConfiguredModelOption[],
+): boolean {
+  const value = (modelRef || '').trim();
+  if (!value) return false;
+  return modelOptions.some((option) => option.modelRef === value);
+}
+
+/**
+ * 解析有效的 modelRef：优先用 preferred，其次 default，最后列表第一个
+ */
+export function resolveConfiguredModelRef(
+  preferredModelRef: string | null | undefined,
+  defaultModelRef: string | null | undefined,
+  modelOptions: ConfiguredModelOption[],
+): string | null {
+  const preferred = (preferredModelRef || '').trim();
+  if (preferred && isConfiguredModelRefAvailable(preferred, modelOptions)) {
+    return preferred;
+  }
+
+  const fallbackDefault = (defaultModelRef || '').trim();
+  if (fallbackDefault && isConfiguredModelRefAvailable(fallbackDefault, modelOptions)) {
+    return fallbackDefault;
+  }
+
+  return modelOptions[0]?.modelRef ?? null;
 }

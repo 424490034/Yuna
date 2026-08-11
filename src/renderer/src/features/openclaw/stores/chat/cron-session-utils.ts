@@ -29,9 +29,22 @@ export function isCronSessionKey(sessionKey: string): boolean {
 }
 
 /**
- * 判断两个会话 key 是否指向同一逻辑会话。
- * 普通 key 按严格相等匹配；cron key 还允许 base key 与其任意 run-scoped 变体互相匹配，
- * 使 Gateway 在 ...:run:<sessionId> 下推送的运行时事件能绑定到用户正在查看的 base cron 会话。
+ * Collapse a run-scoped cron session key
+ * (`agent:<id>:cron:<jobId>:run:<sessionId>`) down to the base cron key
+ * (`agent:<id>:cron:<jobId>`) the sidebar/UI tracks. Non-cron keys and base
+ * cron keys are returned unchanged.
+ */
+export function getCronSessionBaseKey(sessionKey: string): string {
+  const parts = parseCronSessionKey(sessionKey);
+  if (!parts) return sessionKey;
+  return `agent:${parts.agentId}:cron:${parts.jobId}`;
+}
+
+/**
+ * Whether two session keys refer to the same logical chat session. Plain keys
+ * match by exact equality; cron keys also match across the base key and any of
+ * its run-scoped variants so Gateway runtime events streamed under
+ * `...:run:<sessionId>` bind to the base cron session the user is viewing.
  */
 export function sessionKeysAreEquivalent(
   a: string | null | undefined,

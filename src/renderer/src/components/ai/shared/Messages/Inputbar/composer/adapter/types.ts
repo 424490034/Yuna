@@ -1,4 +1,4 @@
-import type { ModelCatalogItem } from '../../../../../../../features/openclaw/stores/chat/types';
+import type { ModelCatalogItem } from '../../../../../../../features/openclaw/apis/model';
 
 export interface AdapterModel {
   id: string;

@@ -3,6 +3,7 @@ import type {
   AcpChatLoadPayload,
   AcpChatOperationResult,
   AcpChatPromptPayload,
+  AcpChatRespondPermissionPayload,
   AcpPermissionRequestEnvelope,
   AcpSessionUpdateEnvelope,
 } from '../../../../../main/utils/openclaw/shared/acp-chat/types';
@@ -151,7 +152,7 @@ type ImageGenerationProjectionOptions = {
   reservationOwner?: string;
 };
 
-type PermissionOutcome = 'cancelled' | 'approved';
+type PermissionOutcome = AcpChatRespondPermissionPayload['outcome'];
 
 export type AcpChatSessionState = {
   activeSessionKey: string | null;
@@ -194,13 +195,15 @@ function failedOperationMessage(
 }
 
 function permissionOutcome(optionId: string): PermissionOutcome {
-  return optionId === CANCEL_PERMISSION_OPTION_ID ? 'cancelled' : 'approved';
+  return optionId === CANCEL_PERMISSION_OPTION_ID
+    ? { outcome: 'cancelled' }
+    : { outcome: 'selected', optionId };
 }
 
 function permissionStatus(
   outcome: PermissionOutcome,
 ): PermissionItem['status'] {
-  return outcome === 'cancelled' ? 'cancelled' : 'selected';
+  return outcome.outcome === 'cancelled' ? 'cancelled' : 'selected';
 }
 
 function applyPermissionRequestToTimeline(
@@ -277,6 +280,39 @@ function compatSession(sessionKey: string): ImageGenerationCompatSession {
 
 function resetImageGenerationCompatSession(sessionKey: string): void {
   imageGenerationCompatSessions.delete(sessionKey);
+}
+
+/**
+ * 从后台快照中恢复图片生成投影（v0.5.3）。
+ * 加载会话时若存在待完成的图片生成（后台快照含 pending 任务），
+ * 将历史时间线上缺失的 image-generation 合成消息按原顺序插回。
+ */
+function restoreImageGenerationProjections(
+  timeline: AcpTimelineSnapshot,
+  snapshot: AcpTimelineSnapshot,
+): AcpTimelineSnapshot {
+  let restored = timeline;
+  const restoredIds = new Set(timeline.itemOrder);
+  for (const [index, itemId] of snapshot.itemOrder.entries()) {
+    const item = snapshot.itemsById[itemId];
+    if (item?.kind !== 'message-segment' || item.compat?.source !== 'image-generation') continue;
+    let afterItemId: string | undefined;
+    for (let priorIndex = index - 1; priorIndex >= 0; priorIndex -= 1) {
+      const priorItemId = snapshot.itemOrder[priorIndex];
+      if (priorItemId && restoredIds.has(priorItemId)) {
+        afterItemId = priorItemId;
+        break;
+      }
+    }
+    restored = appendSyntheticAssistantMessage(restored, {
+      messageId: item.messageId,
+      evidenceId: item.compat.evidenceId,
+      parts: item.parts,
+      afterItemId,
+    });
+    restoredIds.add(itemId);
+  }
+  return restored;
 }
 
 function invalidateTranscriptSupplement(): void {
@@ -1360,6 +1396,12 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
             });
           }
         }
+        if (!currentResumedSnapshot && restorableBackgroundSnapshot) {
+          timeline = restoreImageGenerationProjections(
+            timeline,
+            restorableBackgroundSnapshot.timeline,
+          );
+        }
         const pendingAttachments = newPendingAttachments(
           createEmptyAcpTimeline(input.sessionKey, generation),
           timeline,
@@ -1593,7 +1635,6 @@ export const useAcpChatSessionStore = create<AcpChatSessionState>(
           sessionKey,
           requestId,
           outcome,
-          ...(outcome === 'approved' ? { selectedOptionId: optionId } : {}),
         });
         if (
           result.success &&
@@ -2248,7 +2289,10 @@ export function ensureAcpChatSubscriptions(): void {
     const state = useAcpChatSessionStore.getState();
     if (
       evidence &&
-      !deferInactiveImageGenerationCompletion(state.activeSessionKey, evidence)
+      !deferInactiveImageGenerationCompletion(
+        state.loading ? null : state.activeSessionKey,
+        evidence,
+      )
     )
       void state.projectImageGenerationCompletion(evidence);
   }) as (payload: unknown) => void);
@@ -2257,7 +2301,10 @@ export function ensureAcpChatSubscriptions(): void {
     const state = useAcpChatSessionStore.getState();
     if (
       evidence &&
-      !deferInactiveImageGenerationCompletion(state.activeSessionKey, evidence)
+      !deferInactiveImageGenerationCompletion(
+        state.loading ? null : state.activeSessionKey,
+        evidence,
+      )
     )
       void state.projectImageGenerationCompletion(evidence);
   }) as (payload: unknown) => void);

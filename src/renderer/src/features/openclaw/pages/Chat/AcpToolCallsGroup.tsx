@@ -1,21 +1,11 @@
-/**
- * AcpToolCallsGroup 组件
- * 将连续多个工具调用聚合成可折叠的分组摘要，减少视觉噪音
- */
 import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, Wrench } from 'lucide-react';
 import type { ToolCallItem } from '../../lib/acp/timeline-types';
 import { cn } from '../../lib/utils';
 import { AcpToolCallCard } from './AcpToolCallCard';
 
-/* 分组自动折叠延迟（毫秒） */
 const TOOL_GROUP_AUTO_COLLAPSE_DELAY_MS = 1_000;
 
-/**
- * 工具调用分组容器
- * @param items 连续的工具调用项
- * @param collapsedByDefault 是否默认折叠
- */
 export function AcpToolCallsGroup({
   items,
   collapsedByDefault = false,
@@ -23,12 +13,10 @@ export function AcpToolCallsGroup({
   items: ToolCallItem[];
   collapsedByDefault?: boolean;
 }) {
-  /* 历史工具调用默认折叠 */
   const shouldStartCollapsed = collapsedByDefault || items.every((item) => item.historical);
   const [expanded, setExpanded] = useState(!shouldStartCollapsed);
   const [manualOverride, setManualOverride] = useState(false);
 
-  /* 完成后延迟自动折叠，避免打断用户阅读 */
   useEffect(() => {
     if (manualOverride || !collapsedByDefault || items.every((item) => item.historical)) return;
 
@@ -38,11 +26,9 @@ export function AcpToolCallsGroup({
     return () => window.clearTimeout(timer);
   }, [collapsedByDefault, items, manualOverride]);
 
-  /* 折叠/展开的中文提示 */
-  const toggleLabel = expanded ? '收起工具调用分组' : '展开工具调用分组';
-  const summary = `${items.length} 个工具调用`;
+  const toggleLabel = expanded ? '收起工具调用' : '展开工具调用';
+  const summary = `${items.length} 次工具调用`;
 
-  /* 折叠态：渲染单个摘要按钮 */
   if (!expanded) {
     return (
       <button
@@ -66,7 +52,6 @@ export function AcpToolCallsGroup({
     );
   }
 
-  /* 展开态：渲染分组标题 + 内嵌的工具调用卡片 */
   return (
     <div data-testid="acp-tool-calls-group" data-collapsed="false" className="flex w-full flex-col gap-0">
       <button

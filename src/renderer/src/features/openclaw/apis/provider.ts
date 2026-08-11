@@ -83,6 +83,7 @@ interface ValidateParams {
   options?: {
     baseUrl?: string;
     apiProtocol?: ProviderAccount['apiProtocol'];
+    modelId?: string;
   };
 }
 

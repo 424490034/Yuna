@@ -17,6 +17,10 @@ import type {
   AttachmentReadError,
   AttachmentRemoteRef,
   AttachmentSourceRef,
+  DialogMessagePayload,
+  DialogMessageResult,
+  DialogOpenPayload,
+  DialogOpenResult,
   FilePreviewError,
   MediaThumbnailEntry,
   MediaThumbnailResult,
@@ -32,12 +36,18 @@ import type {
   SaveImagePayload,
   SessionHistoryPayload,
   SessionHistoryResult,
+  SessionLabelSummary,
   StatFileResult,
+  StagedFileResult,
+  StageBufferPayload,
+  StagePathsPayload,
   WorkspaceContextInput,
   WorkspaceFileRef,
   WorkspaceNativeFileResult,
   WorkspaceOpenHandlersResult,
 } from '../../../../../main/utils/openclaw/shared/host-api/contract';
+import { NodeIPCServerUrl } from '../../../consts/request';
+import type { GatewayStatus } from '../types/gateway';
 
 // Re-export the types so consumers can import them from host-api as in ClawX.
 export type {
@@ -56,6 +66,10 @@ export type {
   AttachmentReadError,
   AttachmentRemoteRef,
   AttachmentSourceRef,
+  DialogMessagePayload,
+  DialogMessageResult,
+  DialogOpenPayload,
+  DialogOpenResult,
   MediaThumbnailEntry,
   MediaThumbnailResult,
   OpenAttachmentResult,
@@ -70,7 +84,11 @@ export type {
   SaveImagePayload,
   SessionHistoryPayload,
   SessionHistoryResult,
+  SessionLabelSummary,
   StatFileResult,
+  StagedFileResult,
+  StageBufferPayload,
+  StagePathsPayload,
   WorkspaceContextInput,
   WorkspaceFileRef,
   WorkspaceNativeFileResult,
@@ -369,6 +387,10 @@ export const hostApi = {
       postIpcHttp<AcpChatOperationResult>('/openclaw/acp/permission', input),
   },
   sessions: {
+    delete: (id: string): Promise<{ success: boolean; error?: string }> =>
+      postIpcHttp('/openclaw/sessions/del', { sessionKey: id }),
+    rename: (id: string, title: string): Promise<{ success: boolean; error?: string }> =>
+      postIpcHttp('/openclaw/sessions/patch', { sessionKey: id, label: title }),
     history: (input: SessionHistoryPayload): Promise<SessionHistoryResult> =>
       postIpcHttp<SessionHistoryResult>('/openclaw/sessions/history', input),
     turnTimings: (input: {
@@ -469,6 +491,21 @@ export const hostApi = {
     ): Promise<ReadAttachmentBinaryResult> => {
       notImplemented('files', 'readAttachmentBinary');
     },
+    listAttachmentOpenHandlers: (
+      _ref: AttachmentFileRef,
+    ): Promise<WorkspaceOpenHandlersResult> => {
+      notImplemented('files', 'listAttachmentOpenHandlers');
+    },
+    openAttachmentWith: (
+      _payload: { ref: AttachmentFileRef; handlerId: string },
+    ): Promise<WorkspaceNativeFileResult> => {
+      notImplemented('files', 'openAttachmentWith');
+    },
+    revealAttachment: (
+      _ref: AttachmentSourceRef,
+    ): Promise<WorkspaceNativeFileResult> => {
+      notImplemented('files', 'revealAttachment');
+    },
     openAttachment: (ref: AttachmentSourceRef): Promise<OpenAttachmentResult> =>
       postIpcHttp<OpenAttachmentResult>('/openclaw/files/openAttachment', ref),
     openWith: (filePath: string | AttachmentFileRef, _handlerId?: string) => {
@@ -489,6 +526,18 @@ export const hostApi = {
       }
       return postIpcHttp<{ ok: boolean; error?: string }>('/openclaw/files/revealInFolder', { ref: filePath });
     },
+    /* 暂存本地文件路径到 outbound 目录（生成预览、返回 staged 路径） */
+    stagePaths: (payload: StagePathsPayload): Promise<StagedFileResult[]> =>
+      postIpcHttp<StagedFileResult[]>(
+        NodeIPCServerUrl.OpenClawFilesStagePaths,
+        payload,
+      ),
+    /* 暂存 base64 Buffer 到 outbound 目录（粘贴/拖拽的浏览器 File 对象） */
+    stageBuffer: (payload: StageBufferPayload): Promise<StagedFileResult> =>
+      postIpcHttp<StagedFileResult>(
+        NodeIPCServerUrl.OpenClawFilesStageBuffer,
+        payload,
+      ),
   },
   webBrowser: {
     navigate: (tabId: string, url: string) =>
@@ -499,6 +548,71 @@ export const hostApi = {
       postIpcHttp<{ success: boolean }>('/openclaw/webBrowser/clearSiteData', { tabId }),
     openExternal: (url: string) =>
       postIpcHttp<{ success: boolean }>('/openclaw/webBrowser/openExternal', { url }),
+  },
+  /*
+   * Gateway 控制模块。
+   *
+   * yuan 没有独立的 host:invoke 桥接，但 nodeServer 已暴露等价 HTTP 路由
+   * (`/openclaw/gateway/status|start|stop|restart|health|control-ui`)，
+   * 直接通过 postIpcHttp 走 nodeServer 即可。
+   *
+   * 注意：nodeServer 暂无 `/openclaw/gateway/rpc` 路由，调用方需要 RPC 时
+   * 应改用其它现有通道（如 `gateway:rpc` IPC 或直接走 `gateway:health`）。
+   */
+  gateway: {
+    /* 获取 Gateway 运行状态 + 能力快照 */
+    status: (): Promise<GatewayStatus> =>
+      postIpcHttp<GatewayStatus>(NodeIPCServerUrl.OpenClawGatewayStatus, {}),
+    /* 启动 Gateway */
+    start: (): Promise<{ success: boolean; error?: string }> =>
+      postIpcHttp<{ success: boolean; error?: string }>(
+        NodeIPCServerUrl.OpenClawGatewayStart,
+        {},
+      ),
+    /* 停止 Gateway */
+    stop: (): Promise<{ success: boolean; error?: string }> =>
+      postIpcHttp<{ success: boolean; error?: string }>(
+        NodeIPCServerUrl.OpenClawGatewayStop,
+        {},
+      ),
+    /* 重启 Gateway */
+    restart: (): Promise<{ success: boolean; error?: string }> =>
+      postIpcHttp<{ success: boolean; error?: string }>(
+        NodeIPCServerUrl.OpenClawGatewayRestart,
+        {},
+      ),
+    /* 探测 Gateway 健康（probe=true 时强制重新探测） */
+    health: <T = unknown>(probe = false): Promise<T> =>
+      postIpcHttp<T>(NodeIPCServerUrl.OpenClawGatewayHealth, { probe }),
+    /* 获取 Control UI 的完整 URL（含 Token） */
+    controlUi: (): Promise<{ url: string | null }> =>
+      postIpcHttp<{ url: string | null }>(
+        NodeIPCServerUrl.OpenClawGatewayControlUI,
+        {},
+      ),
+  },
+  /*
+   * 原生对话框模块。
+   *
+   * yuan 的 nodeServer 没有专用 dialog 路由，但 main 进程已注册
+   * `dialog:open` IPC（见 `src/main/ipcRenderer/index.tsx`），直接调用
+   * `dialog.showOpenDialog`。这里通过 invokeIpc 复用该通道，避免在
+   * nodeServer 再造一个等价路由。
+   *
+   * `dialog.message` 暂未在 yuan 中实现，调用时抛出
+   * HostApiNotImplementedError 以便后续补齐时能精确定位。
+   */
+  dialog: {
+    /* 打开系统文件/目录选择器 */
+    open: (payload: DialogOpenPayload): Promise<DialogOpenResult> =>
+      invokeIpc<DialogOpenResult>(
+        'dialog:open',
+        payload as unknown as Electron.OpenDialogOptions,
+      ),
+    /* 显示消息对话框（暂未实现） */
+    message: (_payload: DialogMessagePayload): Promise<DialogMessageResult> => {
+      notImplemented('dialog', 'message');
+    },
   },
   cron: {
     sessionHistory: (input: {

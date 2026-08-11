@@ -4,7 +4,28 @@
  */
 import { NodeIPCServerUrl } from '../../../consts/request';
 import { useRequest } from '../../../hooks/useRequest';
-import type { ModelCatalogItem } from '../stores/chat/types';
+
+/* 模型目录项 */
+export interface ModelCatalogItem {
+  /* 模型 ID */
+  id: string;
+  /* 模型显示名称 */
+  name?: string;
+  /* 提供商 */
+  provider?: string;
+  /* 上下文窗口大小 */
+  contextWindow?: number;
+  /* 是否支持推理 */
+  supportsReasoning?: boolean;
+  /* 是否支持图片 */
+  supportsImage?: boolean;
+  /* 是否支持文档 */
+  supportsDocument?: boolean;
+  /* 输入价格（每百万 token） */
+  inputPrice?: number;
+  /* 输出价格（每百万 token） */
+  outputPrice?: number;
+}
 
 /* 模型列表参数 */
 interface ModelsListParams {

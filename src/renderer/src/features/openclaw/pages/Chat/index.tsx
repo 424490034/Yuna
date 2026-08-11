@@ -1,1288 +1,665 @@
 /**
- * Chat 聊天页面
- * 使用 styled-components 和 antd Design Token
- * 集成执行图功能
+ * Chat Page
+ * ACP-native runtime rendering through the ordered inline timeline.
  */
-import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
-import {
-  DownOutlined,
-  ExclamationCircleOutlined,
-  LoadingOutlined,
-  StarFilled,
-} from '@ant-design/icons';
-import { useChatStore, type RawMessage } from '../../stores/chat';
-import { useGatewayStore } from '../../stores/gateway';
+import { Suspense, lazy, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ArrowDownToLine, FolderOpen } from 'lucide-react';
+import { toast } from 'sonner';
+import { DEFAULT_SESSION_KEY } from '../../../../../../main/utils/openclaw/shared/chat/types';
+import { Button } from '../../components/ui/button';
 import { useAgentsStore } from '../../stores/agents';
+import { useArtifactPanelStore } from '../../stores/artifact-panel';
+import { useChatStore } from '../../stores/chat';
+import { useSessionAttentionStore } from '../../stores/session-attention';
 import { useSettingsStore } from '../../stores/settings';
-import { useAgentList } from '../../apis/agent';
-import { LoadingSpinner } from '../../components/common/LoadingSpinner';
-import { ChatMessage } from './ChatMessage';
-import { ChatInput } from './ChatInput';
-import { ChatToolbar } from './ChatToolbar';
-import { ExecutionGraphCard } from './ExecutionGraphCard';
-import { GeneratedFilesPanel } from '../../components/file-preview/GeneratedFilesPanel';
-import { ArtifactPanel } from '../../components/file-preview/ArtifactPanel';
-import { extractGeneratedFiles } from '../../lib/generated-files';
-import { getBaseline, buildBaselineRunKey } from '../../stores/chat/baseline-cache';
-import { hasDeliveredImageGenerationResult, isImageGenerationPending } from './image-generation-status';
-import {
-  extractImages,
-  extractText,
-  extractThinking,
-  extractToolUse,
-  stripProcessMessagePrefix,
-} from './message-utils';
-import {
-  deriveTaskSteps,
-  findReplyMessageIndex,
-  parseSubagentCompletionInfo,
-  type TaskStep,
-} from './task-visualization';
-import { useStickToBottomInstant } from '../../hooks/use-stick-to-bottom-instant';
-import { useMinLoading } from '../../hooks/use-min-loading';
-import { ChatContainer,
-  ChatLayoutRow,
-  MessagesContainer,
-  MessagesContent,
-  WelcomeContainer,
-  WelcomeTitle,
-  QuickActionsContainer,
-  QuickActionButton,
-  MessageRow,
-  AvatarContainer,
-  MessageBubble,
-  TypingDotsContainer,
-  TypingDot,
-  ActivityContent,
-  ErrorBar,
-  ErrorContent,
-  ErrorText,
-  CloseButton,
-  LoadingOverlay,
-  LoadingBox,
-  TruncationNotice,
-  HistoryLoadMoreContainer,
-  HistoryLoadMoreButton,
-  ScrollToBottomButton,
-  ScreenReaderOnly,
-} from './styles';
-import { resolveEffectiveWorkspace, getWorkspaceDisplayLabel } from '../../lib/workspace-context';
 import { ensureAcpChatSubscriptions, useAcpChatSessionStore } from '../../stores/acp-chat-session';
+import { LoadingSpinner } from '../../components/common/LoadingSpinner';
+import { cn } from '../../lib/utils';
+import {
+  getWorkspaceDisplayLabel,
+  isDefaultWorkspacePath,
+  normalizeWorkspacePath,
+  resolveEffectiveWorkspace,
+} from '../../lib/workspace-context';
+import { useStickToBottomInstant } from '../../hooks/use-stick-to-bottom-instant';
+import { getAcpUserMessageAnchorId } from '../../lib/acp/timeline-anchors';
+import type { MessageSegmentItem, RenderPart } from '../../lib/acp/timeline-types';
+import { createEmptyAcpTimeline } from '../../lib/acp/reducer';
+import { projectOpenClawFileActivities, type AcpFileActivityProjection } from '../../lib/acp/openclaw-file-activities';
+import { hostApi } from '../../lib/host-api';
+import { getSessionDisplayTitle } from '../../../../../../main/utils/openclaw/shared/chat/session-title';
+import { ChatInput, type ChatWorkspaceOption, type FileAttachment } from './ChatInput';
+import { ChatToolbar } from './ChatToolbar';
 import { AcpTimeline } from './AcpTimeline';
 import { AcpErrorBanner } from './AcpErrorBanner';
-import { WorkspaceUnavailableBanner } from './WorkspaceUnavailableBanner';
-import { hostApi } from '../../lib/host-api';
-import type { AcpTurnTiming } from '../../lib/acp/turn-timings';
-import { useWorkspaceAvailability } from '../../hooks/use-workspace-availability';
-import { invokeIpc } from '../../lib/api-client';
-import { projectOpenClawFileActivities } from '../../lib/acp/openclaw-file-activities';
-import type { AcpFileActivityProjection } from '../../lib/acp/openclaw-file-activities';
 
-/* 消息渲染上限 */
-const CHAT_RENDER_LIMIT = 1000;
+const ArtifactPanelLazy = lazy(() =>
+  import('../../components/file-preview/ArtifactPanel').then((m) => ({ default: m.ArtifactPanel })),
+);
+const PanelResizeDividerLazy = lazy(() =>
+  import('../../components/file-preview/PanelResizeDivider').then((m) => ({ default: m.PanelResizeDivider })),
+);
 
-/* 执行图步骤缓存条目 */
-type GraphStepCacheEntry = {
-  steps: ReturnType<typeof deriveTaskSteps>;
-  agentLabel: string;
-  sessionLabel: string;
-  segmentEnd: number;
-  replyIndex: number | null;
-  triggerIndex: number;
+const EMPTY_FILE_ACTIVITY: AcpFileActivityProjection = {
+  activities: [],
+  turnSummariesByTurnId: {},
+  fileGroups: [],
+  uniqueFileCount: 0,
 };
 
-/* 问题目录项 */
-export type QuestionDirectoryItem = {
-  key: string;
-  index: number;
+type QuestionDirectoryItem = {
+  itemId: string;
+  anchorId: string;
   title: string;
 };
 
-/* 用户运行卡片 */
-type UserRunCard = {
-  triggerIndex: number;
-  replyIndex: number | null;
-  active: boolean;
-  agentLabel: string;
-  sessionLabel: string;
-  segmentEnd: number;
-  steps: TaskStep[];
-  messageStepTexts: string[];
-  streamingReplyText: string | null;
+const QUESTION_DIRECTORY_RENDER_LIMIT = 300;
+
+type WorkspaceContextCheck = {
+  key: string;
+  available: boolean;
 };
 
-/** 获取主要消息步骤文本 */
-function getPrimaryMessageStepTexts(steps: TaskStep[]): string[] {
-  return steps
-    .filter(
-      (step) =>
-        step.kind === 'message' &&
-        step.parentId === 'agent-run' &&
-        !!step.detail,
-    )
-    .map((step) => step.detail!);
+function buildQuestionDirectoryTitle(item: MessageSegmentItem, fallback: string): string {
+  const markdown = item.parts.find(
+    (part): part is Extract<RenderPart, { kind: 'markdown' }> => part.kind === 'markdown' && part.text.trim().length > 0,
+  );
+  const normalized = markdown?.text.replace(/\s+/g, ' ').trim();
+  if (!normalized) return fallback;
+  const graphemes = Array.from(
+    new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(normalized),
+    ({ segment }) => segment,
+  );
+  return graphemes.length > 64 ? `${graphemes.slice(0, 61).join('')}...` : normalized;
 }
 
-/** 生成问题目录标题 */
-function buildQuestionDirectoryTitle(text: string): string {
-  const normalized = text.replace(/\s+/g, ' ').trim();
-  if (!normalized) return '未命名问题';
-  return normalized.length > 48 ? `${normalized.slice(0, 48)}…` : normalized;
+function isRecoverableInitialAcpLoadError(message: string | null): boolean {
+  return !!message && message.includes("reply was never sent");
 }
 
-/* 执行图步骤缓存存储上限 */
-const GRAPH_CACHE_MAX_SESSIONS = 50;
+function QuestionDirectory({ items }: { items: QuestionDirectoryItem[] }) {
+  const navRef = useRef<HTMLElement | null>(null);
+  const visibleItems = items.slice(-QUESTION_DIRECTORY_RENDER_LIMIT);
+  const hiddenCount = items.length - visibleItems.length;
 
-/* 执行图步骤缓存存储（React 状态外，LRU-style 淘汰） */
-const graphStepCacheStore = new Map<
-  string,
-  Record<string, GraphStepCacheEntry>
->();
+  useEffect(() => {
+    const nav = navRef.current;
+    if (nav) nav.scrollTop = nav.scrollHeight;
+  }, [items.length]);
 
-/* 缓存淘汰：超过上限时删除最旧的条目 */
-function evictOldestGraphCacheEntry(): void {
-  if (graphStepCacheStore.size > GRAPH_CACHE_MAX_SESSIONS) {
-    const oldestKey = graphStepCacheStore.keys().next().value;
-    if (oldestKey !== undefined) {
-      graphStepCacheStore.delete(oldestKey);
-    }
-  }
+  return (
+    <aside
+      id="chat-question-directory"
+      data-testid="chat-question-directory"
+      aria-label={'问题目录'}
+      className="absolute right-0 top-0 z-30 flex max-h-[min(32rem,calc(100%-1rem))] w-[min(18rem,calc(100%-1rem))] flex-col overflow-hidden rounded-2xl border border-black/10 bg-surface-modal/95 p-3 shadow-xl shadow-black/10 backdrop-blur-xl dark:border-white/10 dark:shadow-black/30"
+    >
+      <h2 className="px-1 pb-2 text-sm font-medium text-foreground">{'问题目录'}</h2>
+      <nav
+        ref={navRef}
+        className="min-h-0 flex-1 space-y-1 overflow-y-auto"
+        aria-label={'问题目录'}
+      >
+        {visibleItems.map((item) => (
+          <button
+            key={item.itemId}
+            type="button"
+            data-testid={`chat-question-directory-item-${item.itemId}`}
+            title={item.title}
+            onClick={() => document.getElementById(item.anchorId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            className="block w-full rounded-lg px-2 py-1.5 text-left text-sm text-foreground/80 transition-colors hover:bg-black/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 dark:hover:bg-white/10"
+          >
+            <span className="block truncate">{item.title}</span>
+          </button>
+        ))}
+      </nav>
+      {hiddenCount > 0 && (
+        <p className="px-1 pt-2 text-xs text-muted-foreground">
+          {`还有 ${hiddenCount} 个问题未显示`}
+        </p>
+      )}
+    </aside>
+  );
 }
 
-/* 图片生成 pending 本地起点缓存 */
-const imageGenerationPendingStartStore = new Map<string, number>();
+function AcpEmptyState() {
+  return (
+    <div data-testid="acp-chat-empty-state" className="flex h-[60vh] flex-col items-center justify-center text-center">
+      <h1 className="text-4xl font-serif font-normal tracking-tight text-foreground/80 md:text-5xl">
+        {'我能为您做什么？'}
+      </h1>
+    </div>
+  );
+}
 
-/* 主聊天组件 */
+function WorkspaceUnavailableBanner({
+  path,
+  readOnly,
+  onChooseWorkspace,
+}: {
+  path: string;
+  readOnly: boolean;
+  onChooseWorkspace?: () => void;
+}) {
+  return (
+    <div
+      data-testid="workspace-unavailable-banner"
+      className="flex items-start gap-3 rounded-2xl border border-amber-500/20 bg-surface-modal px-4 py-3 text-amber-700 shadow-sm dark:text-amber-400"
+    >
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium">{'工作区不可用'}</p>
+        <p className="mt-1 break-words text-sm opacity-80">
+          {readOnly
+            ? `此会话的工作区可能已被移动或删除，无法再访问：${path}`
+            : `此文件夹可能已被移动或删除。请选择一个现有的文件夹以继续：${path}`}
+        </p>
+        {!readOnly && onChooseWorkspace && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="mt-3 border-amber-500/30 bg-transparent text-amber-700 hover:bg-black/5 dark:text-amber-400 dark:hover:bg-white/10"
+            onClick={onChooseWorkspace}
+          >
+            <FolderOpen className="mr-2 h-4 w-4" aria-hidden="true" />
+            {'选择工作区'}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function Chat() {
   ensureAcpChatSubscriptions();
-
-  const gatewayStatus = useGatewayStore((s) => s.status);
-  const isGatewayRunning = gatewayStatus.state === 'running';
-
-  const messages = useChatStore((s) => s.messages);
   const currentSessionKey = useChatStore((s) => s.currentSessionKey);
-  const currentAgentId = useChatStore((s) => s.currentAgentId);
-  const sessionLabels = useChatStore((s) => s.sessionLabels);
-  const loading = useChatStore((s) => s.loading);
-  const loadingMoreHistory = useChatStore((s) => s.loadingMoreHistory);
-  const hasMoreHistory = useChatStore((s) => s.hasMoreHistory);
-  const loadMoreHistory = useChatStore((s) => s.loadMoreHistory);
-  const sending = useChatStore((s) => s.sending);
-  const activeRunId = useChatStore((s) => s.activeRunId);
-  const error = useChatStore((s) => s.error);
-  const runError = useChatStore((s) => s.runError);
-  const showThinking = useChatStore((s) => s.showThinking);
-  const showTools = useChatStore((s) => s.showTools);
-  const streamingMessage = useChatStore((s) => s.streamingMessage);
-  const streamingTools = useChatStore((s) => s.streamingTools);
-  const pendingFinal = useChatStore((s) => s.pendingFinal);
-  const sendMessage = useChatStore((s) => s.sendMessage);
-  const abortRun = useChatStore((s) => s.abortRun);
-  const clearError = useChatStore((s) => s.clearError);
-  const dismissRunError = useChatStore((s) => s.dismissRunError);
-  const setAgentsSnapshot = useAgentsStore((s) => s.setAgentsSnapshot);
-  const setLoading = useAgentsStore((s) => s.setLoading);
-  const setError = useAgentsStore((s) => s.setError);
-  const cleanupEmptySession = useChatStore((s) => s.cleanupEmptySession);
   const sessions = useChatStore((s) => s.sessions);
-  const agents = useAgentsStore((s) => s.agents);
-  const workspaceLabels = useSettingsStore((s) => s.workspaceLabels);
+  const sessionLabels = useChatStore((s) => s.sessionLabels);
+  const currentAgentId = useChatStore((s) => s.currentAgentId);
+  const loadSessions = useChatStore((s) => s.loadSessions);
+  const selectAcpSession = useChatStore((s) => s.selectAcpSession);
+  const acknowledgeAcpSessionCreated = useChatStore((s) => s.acknowledgeAcpSessionCreated);
+  const setVisibleSession = useSessionAttentionStore((s) => s.setVisibleSession);
   const chatWorkspacePath = useSettingsStore((s) => s.chatWorkspacePath);
-  const setChatWorkspacePath = useSettingsStore((s) => s.setChatWorkspacePath);
   const recentWorkspacePaths = useSettingsStore((s) => s.recentWorkspacePaths ?? []);
-
-  /* 挂载时从最近工作区恢复聊天工作区路径 */
-  useEffect(() => {
-    const { chatWorkspacePath: currentPath, recentWorkspacePaths: recentPaths } =
-      useSettingsStore.getState();
-    if (currentPath === undefined && recentPaths.length > 0) {
-      setChatWorkspacePath(recentPaths[0]);
-    }
-  }, [setChatWorkspacePath]);
-
-  /* ACP 状态 */
-  const acpTimeline = useAcpChatSessionStore((s) => s.timeline);
-  const acpLoading = useAcpChatSessionStore((s) => s.loading);
-  const acpSending = useAcpChatSessionStore((s) => s.sending);
-  const acpCancelling = useAcpChatSessionStore((s) => s.cancelling);
-  const acpError = useAcpChatSessionStore((s) => s.error);
-  const acpActiveSessionKey = useAcpChatSessionStore((s) => s.activeSessionKey);
-  const acpGeneration = useAcpChatSessionStore((s) => s.generation);
-  const sendAcpPrompt = useAcpChatSessionStore((s) => s.sendPrompt);
-  const cancelAcp = useAcpChatSessionStore((s) => s.cancel);
-  const clearAcpError = useAcpChatSessionStore((s) => s.clearError);
-  const respondAcpPermission = useAcpChatSessionStore((s) => s.respondPermission);
-  const acpWorkspaceRoot = useAcpChatSessionStore((s) => s.workspaceRoot);
-  const acpCwd = useAcpChatSessionStore((s) => s.cwd);
-
-  /* 判断当前是否为 ACP 会话 */
-  const isAcpSession = acpActiveSessionKey === currentSessionKey && acpTimeline.sessionId === currentSessionKey;
-
-  /* 工作区解析 */
+  const workspaceLabels = useSettingsStore((s) => s.workspaceLabels);
+  const setChatWorkspacePath = useSettingsStore((s) => s.setChatWorkspacePath);
+  const fetchAgents = useAgentsStore((s) => s.fetchAgents);
+  const agents = useAgentsStore((s) => s.agents);
+  const [sessionDiscoveryAttempted, setSessionDiscoveryAttempted] = useState(false);
+  const [lastPromptAttemptSessionKey, setLastPromptAttemptSessionKey] = useState<string | null>(null);
+  const [questionDirectoryOpenSessionKey, setQuestionDirectoryOpenSessionKey] = useState<string | null>(null);
+  const [resolvedWorkspaceContext, setResolvedWorkspaceContext] = useState<{
+    key: string;
+    sessionKey: string;
+    workspaceRoot: string;
+    executionCwd: string;
+  } | null>(null);
+  const [workspaceContextCheck, setWorkspaceContextCheck] = useState<WorkspaceContextCheck | null>(null);
   const currentSession = useMemo(
-    () => (sessions ?? []).find((s) => s.key === currentSessionKey) ?? null,
+    () => sessions.find((session) => session.key === currentSessionKey) ?? null,
     [currentSessionKey, sessions],
   );
+  const currentSessionTitle = currentSession
+    ? getSessionDisplayTitle(currentSession, sessionLabels)
+    : currentSessionKey;
   const effectiveWorkspace = useMemo(
     () => resolveEffectiveWorkspace({ session: currentSession, globalWorkspace: chatWorkspacePath }),
     [chatWorkspacePath, currentSession],
   );
   const cwd = effectiveWorkspace.cwd;
-  /* 汇总所有工作区路径（最近路径 + 全局路径 + 会话路径），去重后用于标签解析 */
   const allWorkspacePaths = useMemo(() => {
     const seen = new Set<string>();
     const paths: string[] = [];
     const candidatePaths = [
       ...recentWorkspacePaths,
       chatWorkspacePath,
-      ...(sessions ?? []).map((session) => session.workspacePath).filter((path): path is string => !!path),
+      ...sessions.map((session) => session.workspacePath).filter((path): path is string => !!path),
     ];
     for (const path of candidatePaths) {
-      if (!path || seen.has(path)) continue;
-      seen.add(path);
-      paths.push(path);
+      const normalized = normalizeWorkspacePath(path);
+      if (!normalized || isDefaultWorkspacePath(normalized)) continue;
+      const slashedPath = normalized.replace(/\\/g, '/');
+      const identity = /^[A-Za-z]:\//.test(slashedPath) ? slashedPath.toLowerCase() : slashedPath;
+      if (seen.has(identity)) continue;
+      seen.add(identity);
+      paths.push(normalized);
     }
     return paths;
   }, [chatWorkspacePath, recentWorkspacePaths, sessions]);
-  const workspaceLabel = getWorkspaceDisplayLabel(cwd, '默认工作区', workspaceLabels, allWorkspacePaths);
-
-  /* 工作区可用性检查 */
-  const workspaceAvailability = useWorkspaceAvailability(
-    useMemo(() => (cwd ? [cwd] : []), [cwd]),
+  const workspaceLabel = getWorkspaceDisplayLabel(
+    cwd,
+    '默认工作区',
+    workspaceLabels,
+    allWorkspacePaths,
   );
-  const workspaceUnavailable = cwd ? workspaceAvailability[cwd] === 'unavailable' : false;
-
-  /* 选择替换工作区 */
-  const chooseReplacementWorkspace = useCallback(async () => {
-    try {
-      const result = (await invokeIpc('dialog:open', {
-        title: '选择工作区目录',
-        buttonLabel: '选择',
-        properties: ['openDirectory', 'createDirectory'],
-      })) as { canceled: boolean; filePaths?: string[] };
-      const selected = result.filePaths?.[0]?.trim();
-      if (!result.canceled && selected) {
-        setChatWorkspacePath(selected);
-      }
-    } catch {
-      console.error('选择工作区失败');
-    }
-  }, [setChatWorkspacePath]);
-
-  /* 文件活动投影 */
-  const fileActivity = useMemo<AcpFileActivityProjection | undefined>(() => {
-    if (
-      acpActiveSessionKey !== currentSessionKey
-      || acpTimeline.sessionId !== currentSessionKey
-      || !acpWorkspaceRoot
-      || !acpCwd
-    ) return undefined;
-    return projectOpenClawFileActivities({
-      timeline: acpTimeline,
-      workspaceRoot: acpWorkspaceRoot,
-      executionCwd: acpCwd,
-    });
-  }, [acpActiveSessionKey, acpTimeline, currentSessionKey, acpWorkspaceRoot, acpCwd]);
-
-  /* 获取 Agent 列表数据 */
-  const [
-    {
-      data: agentsListData,
-      loading: agentsListLoading,
-      error: agentsListError,
-    },
-  ] = useAgentList();
-
-  /* Agent 列表数据同步到 store */
-  useEffect(() => {
-    setLoading(agentsListLoading);
-  }, [agentsListLoading, setLoading]);
-
-  /* 从错误对象中提取可读的错误消息 */
-  const extractErrorMessage = useCallback((err: unknown): string => {
-    if (err instanceof Error) return err.message;
-    if (typeof err === 'object' && err !== null && 'message' in err) {
-      return String((err as { message: unknown }).message);
-    }
-    return String(err);
-  }, []);
-
-  /* Agent 列表错误同步到 store */
-  useEffect(() => {
-    if (agentsListError) {
-      setError(extractErrorMessage(agentsListError));
-    }
-  }, [agentsListError, setError, extractErrorMessage]);
-
-  /* Agent 列表数据同步到 store */
-  useEffect(() => {
-    if (agentsListData && agentsListData.success !== false) {
-      setAgentsSnapshot(agentsListData);
-    }
-  }, [agentsListData, setAgentsSnapshot]);
-
-  /* 执行图展开状态覆盖 */
-  const [graphExpandedOverrides, setGraphExpandedOverrides] = useState<
-    Record<string, boolean>
-  >({});
-  const graphStepCache: Record<string, GraphStepCacheEntry> =
-    graphStepCacheStore.get(currentSessionKey) ?? {};
-
-  /* 流式消息时间戳 */
-  const [streamingTimestamp, setStreamingTimestamp] = useState<number>(0);
-  /* 图片生成 pending 重算 tick */
-  const [imagePendingTick, setImagePendingTick] = useState(0);
-  /* 轮次计时数据映射（assistant turn group ID → 计时信息） */
-  const [turnTimings, setTurnTimings] = useState<Map<string, AcpTurnTiming>>(new Map());
-  /* 轮次计时开始时间 */
-  const [turnTimingStartMs, setTurnTimingStartMs] = useState(0);
-  /* 回到底部按钮显示状态 */
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
-  /* 问题目录一次性滚动目标 */
-  const [questionJumpTarget, setQuestionJumpTarget] = useState<number | null>(null);
-  /* 问题目录渲染窗口锚点 */
-  const [questionVisibleTarget, setQuestionVisibleTarget] = useState<number | null>(null);
-  /* 问题目录跳转状态提示 */
-  const [questionJumpAnnouncement, setQuestionJumpAnnouncement] = useState('');
-  const messageRefs = useRef<Record<number, HTMLDivElement | null>>({});
-  const minLoading = useMinLoading(loading && messages.length > 0);
-  const { contentRef, scrollRef, scrollToBottom, isNearBottom } = useStickToBottomInstant(currentSessionKey, sending);
-
-  /* 组件卸载时清理空会话 */
-  useEffect(() => {
-    return () => {
-      cleanupEmptySession();
-    };
-  }, [cleanupEmptySession]);
-
-  /* 会话切换时恢复最新消息窗口 */
-  useEffect(() => {
-    setQuestionVisibleTarget(null);
-    setQuestionJumpTarget(null);
-  }, [currentSessionKey]);
-
-  /* 滚动位置变化时更新回到底部按钮 */
-  const handleMessagesScroll = useCallback(() => {
-    const scrollElement = scrollRef.current;
-    if (!scrollElement) return;
-    const distanceFromBottom = scrollElement.scrollHeight - scrollElement.scrollTop - scrollElement.clientHeight;
-    setShowScrollToBottom(messages.length > 0 && distanceFromBottom > 120);
-  }, [messages.length, scrollRef]);
-
-  /* 回到底部时恢复最新消息窗口 */
-  const handleResetQuestionWindow = useCallback(() => {
-    setQuestionVisibleTarget(null);
-    setQuestionJumpTarget(null);
-    setQuestionJumpAnnouncement('');
-  }, []);
-
-  /* 点击后回到底部并继续保持流式贴底 */
-  const handleScrollToBottom = useCallback(() => {
-    handleResetQuestionWindow();
-    void scrollToBottom({ animation: 'smooth', ignoreEscapes: true });
-    setShowScrollToBottom(false);
-  }, [handleResetQuestionWindow, scrollToBottom]);
-
-  /* 加载更早历史 */
-  const handleLoadMoreHistory = useCallback(() => {
-    const scrollElement = scrollRef.current;
-    const previousScrollHeight = scrollElement?.scrollHeight ?? 0;
-    const previousScrollTop = scrollElement?.scrollTop ?? 0;
-    void loadMoreHistory().then(() => {
-      window.requestAnimationFrame(() => {
-        if (!scrollElement) return;
-        const nextScrollHeight = scrollElement.scrollHeight;
-        scrollElement.scrollTop = previousScrollTop + nextScrollHeight - previousScrollHeight;
-      });
-    });
-  }, [loadMoreHistory, scrollRef]);
-
-  /* 跳转到指定问题消息 */
-  const handleQuestionJump = useCallback((index: number) => {
-    setQuestionVisibleTarget(index);
-    setQuestionJumpTarget(index);
-    setQuestionJumpAnnouncement(`正在跳转到第 ${index + 1} 条消息`);
-  }, []);
-
-  /* 处理问题目录跳转目标渲染 */
-  const activeVisibleStart = useMemo(() => {
-    if (questionVisibleTarget == null) {
-      return Math.max(0, messages.length - CHAT_RENDER_LIMIT);
-    }
-    return Math.max(0, Math.min(questionVisibleTarget - 3, messages.length - CHAT_RENDER_LIMIT));
-  }, [messages.length, questionVisibleTarget]);
-
-  /* Session 切换或贴底状态变化后同步按钮显隐 */
-  useEffect(() => {
-    setShowScrollToBottom(messages.length > 0 && !isNearBottom);
-    if (questionJumpTarget != null) {
-      const scrollElement = scrollRef.current;
-      const target = messageRefs.current[questionJumpTarget];
-      if (scrollElement && target) {
-        const targetRect = target.getBoundingClientRect();
-        const containerRect = scrollElement.getBoundingClientRect();
-        const nextScrollTop = scrollElement.scrollTop + targetRect.top - containerRect.top;
-        scrollElement.scrollTo({
-          top: Math.max(0, nextScrollTop),
-          behavior: 'smooth',
-        });
-        target.focus({ preventScroll: true });
-        setQuestionJumpAnnouncement(`已跳转到第 ${questionJumpTarget + 1} 条消息`);
-        setQuestionJumpTarget(null);
-      }
-    }
-  }, [messages.length, isNearBottom, currentSessionKey, questionJumpTarget, scrollRef]);
-
-  /* 流式消息时间戳同步 */
-  useEffect(() => {
-    if (sending && streamingTimestamp === 0) {
-      setStreamingTimestamp(Date.now() / 1000);
-    } else if (!sending && streamingTimestamp !== 0) {
-      setStreamingTimestamp(0);
-    }
-  }, [sending, streamingTimestamp]);
-
-  /* 会话切换时获取轮次计时数据 */
-  useEffect(() => {
-    if (!currentSessionKey) return;
-    setTurnTimings(new Map());
-    setTurnTimingStartMs(0);
-    hostApi.sessions.turnTimings({ sessionKey: currentSessionKey }).catch(() => {
-      // 后端暂未实现，静默忽略
-    });
-  }, [currentSessionKey]);
-
-  /* 监听 ACP 发送状态，管理实时轮次计时 */
-  useEffect(() => {
-    if (acpSending && turnTimingStartMs === 0) {
-      setTurnTimingStartMs(Date.now());
-    } else if (!acpSending && turnTimingStartMs !== 0) {
-      const durationMs = Date.now() - turnTimingStartMs;
-      setTurnTimingStartMs(0);
-      // 更新最新助理轮次的计时（标记为已完成）
-      setTurnTimings((prev) => {
-        const next = new Map(prev);
-        // 获取最新的 assistant turn group ID
-        const lastAssistantTurnId = acpTimeline.itemOrder
-          .map((id) => acpTimeline.itemsById[id])
-          .filter((item) => item?.kind === 'message-segment' && item.role === 'assistant')
-          .pop();
-        if (lastAssistantTurnId) {
-          const groupId = `assistant-turn:${lastAssistantTurnId.id}`;
-          next.set(groupId, {
-            source: 'live',
-            status: 'complete',
-            durationMs,
-          });
-        }
-        return next;
-      });
-    }
-  }, [acpSending, turnTimingStartMs, acpTimeline]);
-
-  /* 实时轮次计时更新（运行中每秒刷新） */
-  useEffect(() => {
-    if (!acpSending || turnTimingStartMs === 0) return;
-    const timer = window.setInterval(() => {
-      const lastAssistantTurnId = acpTimeline.itemOrder
-        .map((id) => acpTimeline.itemsById[id])
-        .filter((item) => item?.kind === 'message-segment' && item.role === 'assistant')
-        .pop();
-      if (lastAssistantTurnId) {
-        const groupId = `assistant-turn:${lastAssistantTurnId.id}`;
-        setTurnTimings((prev) => {
-          const next = new Map(prev);
-          next.set(groupId, {
-            source: 'live',
-            status: 'running',
-            startedAtMs: turnTimingStartMs,
-          });
-          return next;
-        });
-      }
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [acpSending, turnTimingStartMs, acpTimeline]);
-
-  const streamMsg =
-    streamingMessage && typeof streamingMessage === 'object'
-      ? (streamingMessage as unknown as {
-          role?: string;
-          content?: unknown;
-          timestamp?: number;
-        })
-      : null;
-  const streamText = streamMsg
-    ? extractText(streamMsg)
-    : typeof streamingMessage === 'string'
-      ? streamingMessage
-      : '';
-  const hasStreamText = streamText.trim().length > 0;
-  const streamThinking = streamMsg ? extractThinking(streamMsg) : null;
-  const hasStreamThinking =
-    showThinking && !!streamThinking && streamThinking.trim().length > 0;
-  const streamTools = streamMsg ? extractToolUse(streamMsg) : [];
-  const hasStreamTools = streamTools.length > 0;
-  const streamImages = streamMsg ? extractImages(streamMsg) : [];
-  // 流式附件图片（message 工具投递的 _attachedFiles，enrichWithToolResultFiles 注入）
-  const hasStreamAttachedImages = ((streamMsg as RawMessage | null)?._attachedFiles ?? [])
-    .some((file) => file.mimeType.startsWith('image/'));
-  const hasStreamImages = streamImages.length > 0 || hasStreamAttachedImages;
-  const hasStreamToolStatus = streamingTools.length > 0;
-  const hasRunningStreamToolStatus = streamingTools.some(
-    (tool) => tool.status === 'running',
-  );
-  const hasImageGenerateStreamToolStatus = streamingTools.some(
-    (tool) => tool.name === 'image_generate',
-  );
-  const shouldRenderStreaming =
-    sending &&
-    (hasStreamText ||
-      hasStreamThinking ||
-      hasStreamTools ||
-      hasStreamImages ||
-      hasStreamToolStatus);
-  const hasAnyStreamContent =
-    hasStreamText ||
-    hasStreamThinking ||
-    hasStreamTools ||
-    hasStreamImages ||
-    hasStreamToolStatus;
-  const hasHistoryCompletionBlockingStream = hasStreamText
-    || hasStreamImages
-    || hasRunningStreamToolStatus
-    || streamTools.length > 0;
-
-  const isEmpty = messages.length === 0 && !sending;
-
-  /* 判断是否为真实用户消息（非工具结果包装） */
-  const isRealUserMessage = useCallback((msg: RawMessage): boolean => {
-    if (msg.role !== 'user') return false;
-    const content = msg.content;
-    if (!Array.isArray(content)) return true;
-    const blocks = content as Array<{ type?: string }>;
-    return blocks.length === 0 || !blocks.some((b) => b.type === 'tool_result');
-  }, []);
-
-  /* 子代理完成信息 */
-  const subagentCompletionInfos = messages.map((message) =>
-    parseSubagentCompletionInfo(message),
-  );
-
-  /* 构建下一个用户消息索引 */
-  const nextUserMessageIndexes = new Array<number>(messages.length).fill(-1);
-  let nextUserMessageIndex = -1;
-  for (let idx = messages.length - 1; idx >= 0; idx -= 1) {
-    nextUserMessageIndexes[idx] = nextUserMessageIndex;
-    if (isRealUserMessage(messages[idx]) && !subagentCompletionInfos[idx]) {
-      nextUserMessageIndex = idx;
-    }
-  }
-
-  /* 被折叠的叙述消息索引 */
-  const foldedNarrationIndices = new Set<number>();
-
-  /* 问题目录列表 */
-  const questionDirectoryItems = useMemo<QuestionDirectoryItem[]>(() => {
-    const items: QuestionDirectoryItem[] = [];
-    messages.forEach((message, index) => {
-      if (!isRealUserMessage(message) || subagentCompletionInfos[index]) return;
-      const title = buildQuestionDirectoryTitle(extractText(message));
-      const key = message.id || `${currentSessionKey}:question-${index}`;
-      items.push({ key, index, title });
-    });
-    return items;
-  }, [currentSessionKey, isRealUserMessage, messages, subagentCompletionInfos]);
-
-  /* 构建用户运行卡片 */
-  const userRunCards: UserRunCard[] = messages.flatMap((message, idx) => {
-    if (!isRealUserMessage(message) || subagentCompletionInfos[idx]) return [];
-
-    const runKey = message.id
-      ? `msg-${message.id}`
-      : `${currentSessionKey}:trigger-${idx}`;
-    const nextUserIndex = nextUserMessageIndexes[idx];
-    const segmentEnd = nextUserIndex === -1 ? messages.length : nextUserIndex;
-    const segmentMessages = messages.slice(idx + 1, segmentEnd);
-
-    const hasToolActivity = segmentMessages.some(
-      (m) => m.role === 'assistant' && extractToolUse(m).length > 0,
-    );
-    const imagePendingKey = `${currentSessionKey}:image-generation:${runKey}`;
-    const localImageGenerationStartedAt = imageGenerationPendingStartStore.get(imagePendingKey) ?? Date.now();
-    const pendingImageGeneration = isImageGenerationPending(
-      segmentMessages,
-      nextUserIndex === -1 ? streamingTools : [],
-      Date.now(),
-      localImageGenerationStartedAt,
-    );
-    if (pendingImageGeneration) {
-      imageGenerationPendingStartStore.set(imagePendingKey, localImageGenerationStartedAt);
-      void imagePendingTick;
-    } else {
-      imageGenerationPendingStartStore.delete(imagePendingKey);
-    }
-    const hasFinalReply = segmentMessages.some((m) => {
-      if (m.role !== 'assistant') return false;
-      if (extractText(m).trim().length === 0) return false;
-      const content = m.content;
-      if (!Array.isArray(content)) return true;
-      return !(content as Array<{ type?: string }>).some(
-        (b) => b.type === 'tool_use' || b.type === 'toolCall',
-      );
-    });
-    const isLatestRunSegment = nextUserIndex === -1;
-    const imageGenerationSettledInHistory = isLatestRunSegment
-      && hasDeliveredImageGenerationResult(segmentMessages)
-      && !pendingImageGeneration;
-    const imageGenerationSettledInStream = isLatestRunSegment
-      && hasStreamImages
-      && (hasImageGenerateStreamToolStatus || segmentMessages.some((m) =>
-        m.role === 'assistant' && extractToolUse(m).some((tool) => tool.name === 'image_generate'),
-      ));
-    const imageGenerationSettled = imageGenerationSettledInHistory || imageGenerationSettledInStream;
-    const runStillExecutingTools = hasToolActivity && !hasFinalReply;
-    const streamBlocksHistoryCompletion = hasHistoryCompletionBlockingStream && !imageGenerationSettled;
-    const finalReplyCanSettleRun = hasToolActivity || !sending || !hasRunningStreamToolStatus;
-    const runCompletedInHistory = imageGenerationSettled || (hasFinalReply
-      && !pendingImageGeneration
-      && !streamBlocksHistoryCompletion
-      && finalReplyCanSettleRun);
-    const isLatestOpenRun = isLatestRunSegment
-      && !runError
-      && !runCompletedInHistory
-      && (sending || pendingFinal || pendingImageGeneration || hasAnyStreamContent || (runStillExecutingTools && !!activeRunId));
-    const replyIndexOffset = findReplyMessageIndex(
-      segmentMessages,
-      isLatestOpenRun,
-    );
-    const replyIndex =
-      replyIndexOffset === -1 ? null : idx + 1 + replyIndexOffset;
-
-    const buildSteps = (
-      omitLastStreamingMessageSegment: boolean,
-    ): TaskStep[] => {
-      return deriveTaskSteps({
-        messages: segmentMessages,
-        streamingMessage: isLatestOpenRun ? streamingMessage : null,
-        streamingTools: isLatestOpenRun ? streamingTools : [],
-        omitLastStreamingMessageSegment: isLatestOpenRun
-          ? omitLastStreamingMessageSegment
-          : false,
-      });
-    };
-
-    const allToolsCompleted =
-      streamingTools.length > 0 && !hasRunningStreamToolStatus;
-    const hasCompletedToolPhase = segmentMessages.some(
-      (msg) => msg.role === 'assistant' && extractToolUse(msg).length > 0,
-    );
-    const rawStreamingReplyCandidate =
-      isLatestOpenRun &&
-      (pendingFinal || allToolsCompleted || hasCompletedToolPhase) &&
-      (hasStreamText || hasStreamImages) &&
-      streamTools.length === 0 &&
-      !hasRunningStreamToolStatus;
-
-    let steps = buildSteps(rawStreamingReplyCandidate);
-    let streamingReplyText: string | null = null;
-    if (rawStreamingReplyCandidate) {
-      const trimmedReplyText = stripProcessMessagePrefix(
-        streamText,
-        getPrimaryMessageStepTexts(steps),
-      );
-      const hasReplyText = trimmedReplyText.trim().length > 0;
-      if (hasReplyText || hasStreamImages) {
-        streamingReplyText = trimmedReplyText;
-      } else {
-        steps = buildSteps(false);
-      }
-    }
-
-    const segmentAgentId = currentAgentId;
-    const segmentAgentLabel =
-      agents.find((agent) => agent.id === segmentAgentId)?.name ||
-      segmentAgentId;
-    const segmentSessionLabel =
-      sessionLabels[currentSessionKey] || currentSessionKey;
-
-    if (steps.length === 0) {
-      if (isLatestOpenRun && streamingReplyText == null) {
-        return [
-          {
-            triggerIndex: idx,
-            replyIndex,
-            active: true,
-            agentLabel: segmentAgentLabel,
-            sessionLabel: segmentSessionLabel,
-            segmentEnd:
-              nextUserIndex === -1 ? messages.length - 1 : nextUserIndex - 1,
-            steps: [],
-            messageStepTexts: [],
-            streamingReplyText: null,
-          },
-        ];
-      }
-      const cached = graphStepCache[runKey];
-      if (!cached) return [];
-      const cleanedSteps = cached.steps.filter(
-        (s) => !(s.kind === 'message' && s.id.startsWith('stream-message')),
-      );
-      return [
-        {
-          triggerIndex: idx,
-          replyIndex: cached.replyIndex,
-          active: false,
-          agentLabel: cached.agentLabel,
-          sessionLabel: cached.sessionLabel,
-          segmentEnd:
-            nextUserIndex === -1 ? messages.length - 1 : nextUserIndex - 1,
-          steps: cleanedSteps,
-          messageStepTexts: getPrimaryMessageStepTexts(cleanedSteps),
-          streamingReplyText: null,
-        },
-      ];
-    }
-
-    /* 标记应折叠到执行图中的中间助手消息 */
-    const segmentReplyOffset = findReplyMessageIndex(
-      segmentMessages,
-      isLatestOpenRun,
-    );
-    for (let offset = 0; offset < segmentMessages.length; offset += 1) {
-      if (offset === segmentReplyOffset) continue;
-      const candidate = segmentMessages[offset];
-      if (!candidate || candidate.role !== 'assistant') continue;
-      const hasNarrationText = extractText(candidate).trim().length > 0;
-      const hasThinkingContent = !!extractThinking(candidate);
-      if (!hasNarrationText && !hasThinkingContent) continue;
-      foldedNarrationIndices.add(idx + 1 + offset);
-    }
-
-    const cardActive = isLatestOpenRun;
-
-    return [
-      {
-        triggerIndex: idx,
-        replyIndex,
-        active: cardActive,
-        agentLabel: segmentAgentLabel,
-        sessionLabel: segmentSessionLabel,
-        segmentEnd:
-          nextUserIndex === -1 ? messages.length - 1 : nextUserIndex - 1,
-        steps,
-        messageStepTexts: getPrimaryMessageStepTexts(steps),
-        streamingReplyText,
-      },
-    ];
-  });
-
-  const hasActiveExecutionGraph = userRunCards.some((card) => card.active);
-
-  /* 全局结算判定：查找最后一段用户触发的 run 的终态 */
-  let latestRunSegmentCompletion = { hasFinalReply: false, hasToolActivity: false };
-  let pendingImageGeneration = false;
-  let imageGenerationSettledInHistory = false;
-  for (let idx = messages.length - 1; idx >= 0; idx -= 1) {
-    if (!isRealUserMessage(messages[idx]) || subagentCompletionInfos[idx]) continue;
-    const nextUserIndex = nextUserMessageIndexes[idx];
-    const postTriggerMessages = messages.slice(
-      idx + 1,
-      nextUserIndex === -1 ? messages.length : nextUserIndex,
-    );
-    latestRunSegmentCompletion = {
-      hasFinalReply: postTriggerMessages.some((m) => {
-        if (m.role !== 'assistant') return false;
-        if (extractText(m).trim().length === 0) return false;
-        const content = m.content;
-        if (!Array.isArray(content)) return true;
-        return !(content as Array<{ type?: string }>).some(
-          (b) => b.type === 'tool_use' || b.type === 'toolCall',
-        );
-      }),
-      hasToolActivity: postTriggerMessages.some(
-        (m) => m.role === 'assistant' && extractToolUse(m).length > 0,
+  const workspaceOptions = useMemo<ChatWorkspaceOption[]>(() => {
+    return allWorkspacePaths.map((normalized) => ({
+      path: normalized,
+      label: getWorkspaceDisplayLabel(
+        normalized,
+        '默认工作区',
+        workspaceLabels,
+        allWorkspacePaths,
       ),
-    };
-    pendingImageGeneration = isImageGenerationPending(
-      postTriggerMessages,
-      nextUserIndex === -1 ? streamingTools : [],
-    );
-    imageGenerationSettledInHistory = nextUserIndex === -1
-      && hasDeliveredImageGenerationResult(postTriggerMessages)
-      && !pendingImageGeneration;
-    break;
-  }
-  const imageGenerationSettledInStream = hasStreamImages
-    && hasImageGenerateStreamToolStatus;
-  const imageGenerationSettled = imageGenerationSettledInHistory || imageGenerationSettledInStream;
-  const streamBlocksHistoryCompletion = hasHistoryCompletionBlockingStream && !imageGenerationSettled;
-  const runSettledInHistory = imageGenerationSettled || (latestRunSegmentCompletion.hasFinalReply
-    && !pendingImageGeneration
-    && !streamBlocksHistoryCompletion
-    && (
-      latestRunSegmentCompletion.hasToolActivity
-      || !sending
-      || !hasRunningStreamToolStatus
-    ));
-  const shouldClearStoreLifecycleFromHistory = sending
-    && runSettledInHistory
-    && imageGenerationSettled;
-  const inputRunActive = (sending && !imageGenerationSettled)
-    || pendingImageGeneration
-    || (hasActiveExecutionGraph && !runSettledInHistory);
+    }));
+  }, [allWorkspacePaths, workspaceLabels]);
+  const currentAgent = useMemo(
+    () => (agents ?? []).find((agent) => agent.id === currentAgentId) ?? null,
+    [agents, currentAgentId],
+  );
 
-  /* 当 run 在历史中已结算但 store 生命周期标志未清除时进行清理 */
+  const acpTimeline = useAcpChatSessionStore((s) => s.timeline);
+  const renderedAcpTimeline = useDeferredValue(acpTimeline);
+  const emptyCurrentTimeline = useMemo(
+    () => createEmptyAcpTimeline(currentSessionKey ?? '', 0),
+    [currentSessionKey],
+  );
+  const visibleAcpTimeline = renderedAcpTimeline.sessionId === currentSessionKey
+    ? renderedAcpTimeline
+    : acpTimeline.sessionId === currentSessionKey
+      ? acpTimeline
+      : emptyCurrentTimeline;
+  const acpTurnTimings = useAcpChatSessionStore((s) => s.turnTimingsByUserMessageId);
+  const acpLoading = useAcpChatSessionStore((s) => s.loading);
+  const acpSending = useAcpChatSessionStore((s) => s.sending);
+  const imageGenerationPending = useAcpChatSessionStore(
+    (s) => Boolean(s.pendingImageGenerationTaskIds?.length),
+  );
+  const acpCancelling = useAcpChatSessionStore((s) => s.cancelling);
+  const acpError = useAcpChatSessionStore((s) => s.error);
+  const acpActiveSessionKey = useAcpChatSessionStore((s) => s.activeSessionKey);
+  const acpWorkspaceRoot = useAcpChatSessionStore((s) => s.workspaceRoot);
+  const acpCwd = useAcpChatSessionStore((s) => s.cwd);
+  const prepareLocalAcpSession = useAcpChatSessionStore((s) => s.prepareLocalSession);
+  const loadAcpSession = useAcpChatSessionStore((s) => s.loadSession);
+  const sendAcpPrompt = useAcpChatSessionStore((s) => s.sendPrompt);
+  const cancelAcp = useAcpChatSessionStore((s) => s.cancel);
+  const respondAcpPermission = useAcpChatSessionStore((s) => s.respondPermission);
+  const clearAcpError = useAcpChatSessionStore((s) => s.clearError);
+
+  const panelOpen = useArtifactPanelStore((s) => s.open);
+  const panelWidthPct = useArtifactPanelStore((s) => s.widthPct);
+  const setPanelWidthPct = useArtifactPanelStore((s) => s.setWidthPct);
+  const closeArtifactPanel = useArtifactPanelStore((s) => s.closePanel);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const acpLoadInFlightKeyRef = useRef<string | null>(null);
+  const { contentRef, scrollRef, scrollToBottom, isAtBottom } = useStickToBottomInstant(
+    currentSessionKey,
+    acpSending || acpCancelling,
+  );
+
   useEffect(() => {
-    if (!shouldClearStoreLifecycleFromHistory) return;
-    useChatStore.setState({
-      sending: false,
-      activeRunId: null,
-      pendingFinal: false,
-      lastUserMessageAt: null,
-      streamingText: '',
-      streamingMessage: null,
-      streamingTools: [],
-      pendingToolImages: [],
-      runError: null,
+    setVisibleSession(currentSessionKey);
+    return () => setVisibleSession(null);
+  }, [currentSessionKey, setVisibleSession]);
+
+  useEffect(() => {
+    void fetchAgents().catch(() => undefined);
+  }, [fetchAgents]);
+
+  useEffect(() => {
+    closeArtifactPanel();
+  }, [currentSessionKey, closeArtifactPanel]);
+
+  const projectionExecutionCwd = acpActiveSessionKey === currentSessionKey && acpCwd ? acpCwd : cwd;
+  const workspaceContextKey = currentSessionKey && cwd && projectionExecutionCwd
+    ? `${currentSessionKey}\0${cwd}\0${projectionExecutionCwd}`
+    : null;
+
+  useEffect(() => {
+    if (!workspaceContextKey || !currentSessionKey || !cwd || !projectionExecutionCwd) return;
+    let stale = false;
+    setWorkspaceContextCheck(null);
+    void hostApi.files.resolveWorkspaceContext({
+      workspaceRoot: cwd,
+      executionCwd: projectionExecutionCwd,
+    }).then((result) => {
+      if (stale) return;
+      if (!result.ok || !result.workspaceRoot || !result.executionCwd) {
+        setResolvedWorkspaceContext(null);
+        setWorkspaceContextCheck({ key: workspaceContextKey, available: false });
+        return;
+      }
+      setResolvedWorkspaceContext({
+        key: workspaceContextKey,
+        sessionKey: currentSessionKey,
+        workspaceRoot: result.workspaceRoot,
+        executionCwd: result.executionCwd,
+      });
+      setWorkspaceContextCheck({ key: workspaceContextKey, available: true });
+    }).catch(() => {
+      if (stale) return;
+      setResolvedWorkspaceContext(null);
+      setWorkspaceContextCheck({ key: workspaceContextKey, available: false });
     });
-  }, [shouldClearStoreLifecycleFromHistory]);
-
-  /* 执行图活跃期间定时重算时间驱动状态 */
-  useEffect(() => {
-    if (!hasActiveExecutionGraph) return undefined;
-    const timer = window.setTimeout(() => {
-      setImagePendingTick((value) => value + 1);
-    }, 5000);
-    return () => window.clearTimeout(timer);
-  }, [hasActiveExecutionGraph, imagePendingTick]);
-
-  /* 回复文本覆盖 */
-  const replyTextOverrides = useMemo(() => {
-    const map = new Map<number, string>();
-    for (const card of userRunCards) {
-      if (card.replyIndex == null) continue;
-      const replyMessage = messages[card.replyIndex];
-      if (!replyMessage || replyMessage.role !== 'assistant') continue;
-      const fullReplyText = extractText(replyMessage);
-      const trimmedReplyText = stripProcessMessagePrefix(
-        fullReplyText,
-        card.messageStepTexts,
-      );
-      if (trimmedReplyText !== fullReplyText) {
-        map.set(card.replyIndex, trimmedReplyText);
-      }
-    }
-    return map;
-  }, [userRunCards, messages]);
-
-  const streamingReplyText =
-    userRunCards.find((card) => card.streamingReplyText != null)
-      ?.streamingReplyText ?? null;
-
-  /* 自动折叠的运行键 */
-  const autoCollapsedRunKeys = useMemo(() => {
-    const keys = new Set<string>();
-    for (const card of userRunCards) {
-      const isStillStreaming = card.streamingReplyText != null;
-      const shouldCollapse =
-        !isStillStreaming && !card.active && card.replyIndex != null;
-      if (!shouldCollapse) continue;
-      const triggerMsg = messages[card.triggerIndex];
-      const runKey = triggerMsg?.id
-        ? `msg-${triggerMsg.id}`
-        : `${currentSessionKey}:trigger-${card.triggerIndex}`;
-      keys.add(runKey);
-    }
-    return keys;
-  }, [currentSessionKey, messages, userRunCards]);
-
-  /* 执行图步骤缓存更新 */
-  useEffect(() => {
-    if (userRunCards.length === 0) return;
-    const current = graphStepCacheStore.get(currentSessionKey) ?? {};
-    let changed = false;
-    const next = { ...current };
-    for (const card of userRunCards) {
-      if (card.steps.length === 0) continue;
-      const triggerMsg = messages[card.triggerIndex];
-      const runKey = triggerMsg?.id
-        ? `msg-${triggerMsg.id}`
-        : `${currentSessionKey}:trigger-${card.triggerIndex}`;
-      const existing = current[runKey];
-      const sameSteps =
-        !!existing &&
-        existing.steps.length === card.steps.length &&
-        existing.steps.every((step, index) => {
-          const nextStep = card.steps[index];
-          return (
-            nextStep &&
-            step.id === nextStep.id &&
-            step.label === nextStep.label &&
-            step.status === nextStep.status &&
-            step.kind === nextStep.kind &&
-            step.detail === nextStep.detail &&
-            step.depth === nextStep.depth &&
-            step.parentId === nextStep.parentId
-          );
-        });
-      if (
-        sameSteps &&
-        existing?.agentLabel === card.agentLabel &&
-        existing?.sessionLabel === card.sessionLabel &&
-        existing?.segmentEnd === card.segmentEnd &&
-        existing?.replyIndex === card.replyIndex &&
-        existing?.triggerIndex === card.triggerIndex
-      ) {
-        continue;
-      }
-      next[runKey] = {
-        steps: card.steps,
-        agentLabel: card.agentLabel,
-        sessionLabel: card.sessionLabel,
-        segmentEnd: card.segmentEnd,
-        replyIndex: card.replyIndex,
-        triggerIndex: card.triggerIndex,
-      };
-      changed = true;
-    }
-    if (changed) {
-      graphStepCacheStore.set(currentSessionKey, next);
-      evictOldestGraphCacheEntry();
-    }
-  }, [userRunCards, messages, currentSessionKey]);
-
-  /* 消息渲染限制：超出上限时只渲染最近的消息 */
-  const { visibleMessages, hiddenCount } = useMemo(() => {
-    if (messages.length <= CHAT_RENDER_LIMIT) {
-      return {
-        visibleMessages: messages.map((message, index) => ({ message, index })),
-        hiddenCount: 0,
-      };
-    }
-    const start = activeVisibleStart;
-    return {
-      visibleMessages: messages.slice(start, start + CHAT_RENDER_LIMIT).map((message, index) => ({
-        message,
-        index: start + index,
-      })),
-      hiddenCount: start,
+    return () => {
+      stale = true;
     };
-  }, [activeVisibleStart, messages]);
+  }, [currentSessionKey, cwd, projectionExecutionCwd, workspaceContextKey]);
+
+  const workspaceContextAvailable = !!workspaceContextKey
+    && workspaceContextCheck?.key === workspaceContextKey
+    && workspaceContextCheck.available;
+  const workspaceUnavailable = !!workspaceContextKey
+    && workspaceContextCheck?.key === workspaceContextKey
+    && !workspaceContextCheck.available;
+
+  useEffect(() => {
+    if (currentSessionKey !== DEFAULT_SESSION_KEY || sessions.length > 0 || sessionDiscoveryAttempted) return;
+    let cancelled = false;
+    void loadSessions()
+      .finally(() => {
+        if (!cancelled) setSessionDiscoveryAttempted(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [currentSessionKey, loadSessions, sessionDiscoveryAttempted, sessions.length]);
+
+  useEffect(() => {
+    if (!currentSessionKey || !cwd || !currentSession?.createdLocally) return;
+    acpLoadInFlightKeyRef.current = null;
+    const hasStaleTimeline = acpTimeline.sessionId !== currentSessionKey || acpTimeline.itemOrder.length > 0;
+    if (acpActiveSessionKey === currentSessionKey && acpWorkspaceRoot === cwd && acpCwd === cwd && !hasStaleTimeline) return;
+    prepareLocalAcpSession({ sessionKey: currentSessionKey, workspaceRoot: cwd, cwd });
+  }, [acpActiveSessionKey, acpCwd, acpTimeline.itemOrder.length, acpTimeline.sessionId, acpWorkspaceRoot, currentSession, currentSessionKey, cwd, prepareLocalAcpSession]);
+
+  useEffect(() => {
+    if (!currentSessionKey || !cwd || !workspaceContextAvailable) return;
+    if (currentSessionKey === DEFAULT_SESSION_KEY && sessions.length === 0 && acpActiveSessionKey == null && !sessionDiscoveryAttempted) return;
+    if (acpActiveSessionKey === currentSessionKey && acpWorkspaceRoot === cwd && acpCwd === cwd) return;
+    const acpLoadKey = `${currentSessionKey}\0${cwd}`;
+    if (acpLoadInFlightKeyRef.current === acpLoadKey) return;
+    const currentSession = sessions.find((session) => session.key === currentSessionKey);
+    if (currentSession?.createdLocally) return;
+    const createIfMissing = !currentSession;
+    acpLoadInFlightKeyRef.current = acpLoadKey;
+    if (createIfMissing) selectAcpSession(currentSessionKey, cwd);
+    void loadAcpSession({
+      sessionKey: currentSessionKey,
+      workspaceRoot: cwd,
+      cwd,
+      ...(createIfMissing ? { createIfMissing: true } : {}),
+    }).then((loaded) => {
+      if (loaded && createIfMissing) {
+        acknowledgeAcpSessionCreated(currentSessionKey, cwd);
+      }
+    }).finally(() => {
+      if (acpLoadInFlightKeyRef.current === acpLoadKey) {
+        acpLoadInFlightKeyRef.current = null;
+      }
+    });
+  }, [acknowledgeAcpSessionCreated, acpActiveSessionKey, acpCwd, acpWorkspaceRoot, currentSessionKey, cwd, loadAcpSession, selectAcpSession, sessionDiscoveryAttempted, sessions, workspaceContextAvailable]);
+
+  const platform = window.electron?.platform;
+  const isMac = platform === 'darwin';
+  const isWindows = platform === 'win32';
+  const composerBusy = acpSending || acpCancelling;
+  const showScrollToLatest = visibleAcpTimeline.itemOrder.length > 0 && !isAtBottom;
+  const hasAttemptedAcpPromptForCurrentSession = lastPromptAttemptSessionKey === currentSessionKey;
+  const visibleAcpError = !workspaceUnavailable && acpError
+    && !(acpTimeline.itemOrder.length === 0 && !hasAttemptedAcpPromptForCurrentSession && isRecoverableInitialAcpLoadError(acpError))
+    ? acpError
+    : null;
+  const chooseReplacementWorkspace = async () => {
+    try {
+      const result = await hostApi.dialog.open({
+        title: '选择工作区文件夹',
+        buttonLabel: '使用工作区',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      const selected = result.filePaths[0]?.trim();
+      if (!result.canceled && selected) setChatWorkspacePath(selected);
+    } catch {
+      toast.error('无法打开工作区选择器');
+    }
+  };
+  const fileActivity = useMemo(() => {
+    if (
+      !workspaceContextKey
+      || resolvedWorkspaceContext?.key !== workspaceContextKey
+      || resolvedWorkspaceContext.sessionKey !== currentSessionKey
+      || acpActiveSessionKey !== currentSessionKey
+      || visibleAcpTimeline.sessionId !== currentSessionKey
+    ) return EMPTY_FILE_ACTIVITY;
+    return projectOpenClawFileActivities({
+      timeline: visibleAcpTimeline,
+      workspaceRoot: resolvedWorkspaceContext.workspaceRoot,
+      executionCwd: resolvedWorkspaceContext.executionCwd,
+    });
+  }, [acpActiveSessionKey, currentSessionKey, resolvedWorkspaceContext, visibleAcpTimeline, workspaceContextKey]);
+  const questionDirectoryItems = useMemo(() => {
+    const userItems = visibleAcpTimeline.itemOrder
+      .map((itemId) => visibleAcpTimeline.itemsById[itemId])
+      .filter((item): item is MessageSegmentItem => item?.kind === 'message-segment' && item.role === 'user');
+    return userItems.map((item, index) => ({
+      itemId: item.id,
+      anchorId: getAcpUserMessageAnchorId(item.id),
+      title: buildQuestionDirectoryTitle(item, `问题 ${index + 1}`),
+    }));
+  }, [ visibleAcpTimeline]);
+  const questionDirectoryVisible = questionDirectoryOpenSessionKey === currentSessionKey
+    && questionDirectoryItems.length > 1;
 
   return (
-    <ChatLayoutRow>
-    <ChatContainer>
-      <ChatToolbar
-        questionDirectoryItems={questionDirectoryItems}
-        onQuestionJump={handleQuestionJump}
-      />
-
-      <MessagesContainer ref={scrollRef} onScroll={handleMessagesScroll}>
-        <ScreenReaderOnly aria-live="polite">{questionJumpAnnouncement}</ScreenReaderOnly>
-        <MessagesContent ref={contentRef}>
-          {isEmpty ? (
-            <WelcomeScreen />
-          ) : isAcpSession ? (
-            <>
-              {/* 工作区不可用提示 */}
-              {workspaceUnavailable && (
-                <WorkspaceUnavailableBanner
-                  path={cwd}
-                  readOnly={effectiveWorkspace.readOnly}
-                  onChooseWorkspace={effectiveWorkspace.readOnly ? undefined : chooseReplacementWorkspace}
-                />
-              )}
-              {/* ACP 时间线渲染 */}
-              {acpError && !workspaceUnavailable && (
-                <AcpErrorBanner message={acpError} onDismiss={clearAcpError} />
-              )}
-              {acpLoading ? (
-                <LoadingBox>
-                  <LoadingSpinner size="md" />
-                </LoadingBox>
-              ) : (
-                <AcpTimeline
-                  snapshot={acpTimeline}
-                  turnTimings={turnTimings}
-                  fileActivity={fileActivity}
-                  workspaceRoot={acpWorkspaceRoot ?? undefined}
-                  onPermissionSelect={respondAcpPermission}
-                />
-              )}
-            </>
-          ) : (
-            <>
-              {/* 历史分页 */}
-              {hasMoreHistory && (
-                <HistoryLoadMoreContainer>
-                  <HistoryLoadMoreButton
-                    onClick={handleLoadMoreHistory}
-                    disabled={loadingMoreHistory}
-                    data-testid="chat-load-more-history"
-                  >
-                    {loadingMoreHistory && <LoadingOutlined style={{ fontSize: 13 }} />}
-                    {loadingMoreHistory ? '正在加载更早消息...' : '加载更早消息'}
-                  </HistoryLoadMoreButton>
-                </HistoryLoadMoreContainer>
-              )}
-
-              {/* 消息截断提示 */}
-              {hiddenCount > 0 && (
-                <TruncationNotice>
-                  显示最近 {CHAT_RENDER_LIMIT} 条消息（{hiddenCount} 条已隐藏）
-                </TruncationNotice>
-              )}
-
-              {/* 消息渲染 */}
-              {visibleMessages.map(({ message, index: idx }) => {
-                if (foldedNarrationIndices.has(idx)) return null;
-                const suppressToolCards = userRunCards.some(
-                  (card) => idx > card.triggerIndex && idx <= card.segmentEnd,
-                );
-                return (
-                  <div
-                    key={message.id || `msg-${idx}`}
-                    ref={(element) => {
-                      messageRefs.current[idx] = element;
-                    }}
-                    tabIndex={-1}
-                  >
-                    <ChatMessage
-                      message={message}
-                      textOverride={replyTextOverrides.get(idx)}
-                      showThinking={showThinking}
-                      showTools={showTools}
-                      suppressToolCards={suppressToolCards}
-                    />
-                    {userRunCards
-                      .filter((card) => card.triggerIndex === idx)
-                      .map((card) => {
-                        const triggerMsg = messages[card.triggerIndex];
-                        const runKey = triggerMsg?.id
-                          ? `msg-${triggerMsg.id}`
-                          : `${currentSessionKey}:trigger-${card.triggerIndex}`;
-                        const userOverride = graphExpandedOverrides[runKey];
-                        const expanded =
-                          userOverride != null
-                            ? userOverride
-                            : !autoCollapsedRunKeys.has(runKey);
-                        return (
-                          <ExecutionGraphCard
-                            key={`graph-${currentSessionKey}:${card.triggerIndex}`}
-                            agentLabel={card.agentLabel}
-                            steps={card.steps}
-                            active={card.active}
-                            suppressThinking={card.streamingReplyText != null}
-                            expanded={expanded}
-                            onExpandedChange={(next) =>
-                              setGraphExpandedOverrides((prev) => ({
-                                ...prev,
-                                [runKey]: next,
-                              }))
-                            }
-                          />
-                        );
-                      })}
-                      {/* 本轮 AI 生成的文件列表 */}
-                      {userRunCards
-                        .filter((card) => card.triggerIndex === idx)
-                        .map((card) => {
-                          /* 计算当前 run 的基线 key，用于获取文件"修改前"内容 */
-                          const genRunKey = (() => {
-                            const userTurnOrdinal = messages
-                              .slice(0, card.triggerIndex + 1)
-                              .filter((msg) => msg.role === 'user' && (!Array.isArray(msg.content) || !(msg.content as Array<{ type?: string }>).every((b) => b.type === 'tool_result' || b.type === 'toolResult')))
-                              .length;
-                            return buildBaselineRunKey(currentSessionKey, userTurnOrdinal);
-                          })();
-                          const genFiles = extractGeneratedFiles(
-                            messages, card.triggerIndex, card.segmentEnd,
-                            genRunKey ? (filePath) => getBaseline(genRunKey, filePath) : undefined,
-                          );
-                          if (genFiles.length === 0) return null;
-                          return (
-                            <GeneratedFilesPanel
-                              key={`genfiles-${currentSessionKey}:${card.triggerIndex}`}
-                              files={genFiles}
-                            />
-                          );
-                        })}
-                  </div>
-                );
-              })}
-
-              {/* 流式消息渲染 */}
-              {shouldRenderStreaming &&
-                (streamingReplyText != null || !hasActiveExecutionGraph) && (
-                  <ChatMessage
-                    message={
-                      (streamMsg
-                        ? {
-                            ...(streamMsg as Record<string, unknown>),
-                            role: (typeof streamMsg.role === 'string'
-                              ? streamMsg.role
-                              : 'assistant') as RawMessage['role'],
-                            content: streamMsg.content ?? streamText,
-                            timestamp:
-                              streamMsg.timestamp ?? streamingTimestamp,
-                          }
-                        : {
-                            role: 'assistant',
-                            content: streamText,
-                            timestamp: streamingTimestamp,
-                          }) as RawMessage
-                    }
-                    textOverride={streamingReplyText ?? undefined}
-                    showThinking={showThinking}
-                    showTools={showTools}
-                    isStreaming
-                    streamingTools={
-                      streamingReplyText != null ? [] : streamingTools
-                    }
-                  />
-                )}
-
-              {/* 工具处理中指示器 */}
-              {inputRunActive &&
-                pendingFinal &&
-                !shouldRenderStreaming &&
-                !hasActiveExecutionGraph && (
-                  <ActivityIndicator phase="tool_processing" />
-                )}
-
-              {/* 打字指示器 */}
-              {inputRunActive &&
-                !pendingFinal &&
-                !hasAnyStreamContent &&
-                !hasActiveExecutionGraph &&
-                !pendingImageGeneration && <TypingIndicator />}
-            </>
+    <div
+      ref={splitContainerRef}
+      data-testid="chat-page"
+      className={cn(
+        'relative flex min-h-0 -m-6 overflow-hidden transition-colors duration-500',
+        'bg-background',
+        isMac && 'z-20 rounded-tl-2xl shadow-[inset_1px_1px_0_hsl(var(--border)/0.55)]',
+        isWindows && 'rounded-tl-2xl',
+      )}
+      style={{ height: isMac ? 'calc(100vh - 1px)' : 'calc(100vh - 2.5rem)' }}
+    >
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className={cn(
+          'relative flex shrink-0 items-center px-4 py-2',
+          isWindows ? 'gap-4' : 'justify-end',
+        )}>
+          <div data-testid="chat-toolbar-drag-region" className="drag-region absolute inset-0 z-0" aria-hidden="true" />
+          {isWindows && (
+            <div className="drag-region relative z-10 min-w-0 flex-1">
+              <h1
+                data-testid="chat-session-title"
+                title={currentSessionTitle}
+                className="truncate text-sm font-medium text-foreground"
+              >
+                {currentSessionTitle}
+              </h1>
+            </div>
           )}
-        </MessagesContent>
-      </MessagesContainer>
+          <div data-testid="chat-toolbar-actions" className="no-drag relative z-10">
+            <ChatToolbar
+              questionDirectoryOpen={questionDirectoryVisible}
+              questionDirectoryCount={questionDirectoryItems.length}
+              onToggleQuestionDirectory={() => setQuestionDirectoryOpenSessionKey((openSessionKey) => (
+                openSessionKey === currentSessionKey ? null : currentSessionKey
+              ))}
+              workspaceAvailable={!!cwd}
+            />
+          </div>
+        </div>
 
-      {showScrollToBottom && (
-        <ScrollToBottomButton
-          onClick={handleScrollToBottom}
-          title="回到底部"
-          aria-label="回到底部"
-        >
-          <DownOutlined />
-        </ScrollToBottomButton>
+        <div className="relative min-h-0 flex-1 overflow-hidden px-4 py-4">
+          <div className="relative mx-auto flex h-full min-h-0 w-full max-w-7xl flex-col">
+            <div data-testid="chat-scroll-column" className="relative min-h-0 min-w-0 flex-1">
+              <div ref={scrollRef} className="h-full min-h-0 min-w-0 overflow-y-auto" data-testid="chat-scroll-container">
+                <div ref={contentRef} className="mx-auto max-w-4xl space-y-4">
+                  {workspaceUnavailable && (
+                    <WorkspaceUnavailableBanner
+                      path={cwd}
+                      readOnly={effectiveWorkspace.readOnly}
+                      onChooseWorkspace={effectiveWorkspace.readOnly ? undefined : () => void chooseReplacementWorkspace()}
+                    />
+                  )}
+                  {visibleAcpError && <AcpErrorBanner message={visibleAcpError} onDismiss={clearAcpError} />}
+                  {acpLoading ? (
+                    <div className="flex min-h-[40vh] items-center justify-center" data-testid="acp-chat-loading">
+                      <LoadingSpinner size="md" />
+                    </div>
+                  ) : visibleAcpTimeline.itemOrder.length === 0 ? (
+                    <AcpEmptyState />
+                  ) : (
+                    <AcpTimeline
+                      snapshot={visibleAcpTimeline}
+                      isStreaming={acpSending || acpCancelling}
+                      turnTimingsByUserMessageId={acpTurnTimings}
+                      fileActivity={fileActivity}
+                      workspaceRoot={resolvedWorkspaceContext?.key === workspaceContextKey
+                        ? resolvedWorkspaceContext.workspaceRoot
+                        : undefined}
+                      onPermissionSelect={(requestId, optionId) => {
+                        void respondAcpPermission(requestId, optionId);
+                      }}
+                    />
+                  )}
+                </div>
+              </div>
+
+              {showScrollToLatest && (
+                <button
+                  type="button"
+                  onClick={() => void scrollToBottom({ animation: 'smooth', ignoreEscapes: true })}
+                  className="absolute bottom-4 right-4 z-20 inline-flex items-center gap-2 rounded-full border border-border bg-background/95 px-3 py-1.5 text-xs font-medium text-foreground shadow-lg shadow-black/10 backdrop-blur transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 dark:hover:bg-white/10 dark:shadow-black/30"
+                  aria-label={'回到底部'}
+                  title={'回到底部'}
+                  data-testid="chat-scroll-to-latest"
+                >
+                  <ArrowDownToLine className="h-3.5 w-3.5" />
+                  <span>{'回到底部'}</span>
+                </button>
+              )}
+            </div>
+
+            {questionDirectoryVisible && <QuestionDirectory items={questionDirectoryItems} />}
+          </div>
+        </div>
+
+        <ChatInput
+          onSend={(text: string, attachments?: FileAttachment[], targetAgentId?: string | null) => {
+            if (!currentSessionKey || !cwd || !workspaceContextAvailable) return;
+            const targetAgent = targetAgentId
+              ? agents.find((agent) => agent.id === targetAgentId) ?? null
+              : null;
+            const sessionKey = targetAgent
+              ? targetAgent.mainSessionKey || `agent:${targetAgent.id}:main`
+              : currentSessionKey;
+            const existingSession = sessions.find((session) => session.key === sessionKey);
+            setLastPromptAttemptSessionKey(sessionKey);
+            const promptCwd = targetAgent?.workspace || cwd;
+            const media = attachments
+              ?.filter((file) => file.status === 'ready')
+              .map((file) => ({
+                filePath: file.stagedPath,
+                stagingId: file.id,
+                fileName: file.fileName,
+                mimeType: file.mimeType,
+              }));
+            if (targetAgent || !existingSession) {
+              selectAcpSession(sessionKey, promptCwd);
+            }
+            void (async () => {
+              if (promptCwd !== cwd) {
+                const promptWorkspace = await hostApi.files.resolveWorkspaceContext({
+                  workspaceRoot: promptCwd,
+                  executionCwd: promptCwd,
+                }).catch(() => ({ ok: false }));
+                if (!promptWorkspace.ok) return;
+              }
+              const createIfMissing = !existingSession || !!existingSession.createdLocally;
+              if (
+                createIfMissing
+                || acpActiveSessionKey !== sessionKey
+                || acpWorkspaceRoot !== promptCwd
+                || acpCwd !== promptCwd
+              ) {
+                const acpLoadKey = `${sessionKey}\0${promptCwd}`;
+                acpLoadInFlightKeyRef.current = acpLoadKey;
+                const loaded = await (async () => {
+                  try {
+                    return await loadAcpSession({
+                      sessionKey,
+                      workspaceRoot: promptCwd,
+                      cwd: promptCwd,
+                      ...(createIfMissing ? { createIfMissing: true } : {}),
+                    });
+                  } finally {
+                    if (acpLoadInFlightKeyRef.current === acpLoadKey) {
+                      acpLoadInFlightKeyRef.current = null;
+                    }
+                  }
+                })();
+                if (loaded && createIfMissing) {
+                  acknowledgeAcpSessionCreated(sessionKey, promptCwd, text);
+                }
+                if (!loaded) return;
+              }
+              const sendPromise = sendAcpPrompt({
+                sessionKey,
+                cwd: promptCwd,
+                message: text,
+                media,
+              });
+              requestAnimationFrame(() => {
+                void scrollToBottom({ animation: 'instant', ignoreEscapes: true });
+              });
+              await sendPromise;
+            })();
+          }}
+          onStop={() => void cancelAcp()}
+          disabled={acpLoading || acpCancelling || !cwd || !workspaceContextAvailable}
+          sending={composerBusy}
+          imageGenerating={imageGenerationPending}
+          workspaceLabel={workspaceLabel}
+          workspacePath={cwd}
+          workspaceOptions={workspaceOptions}
+          workspaceReadOnly={effectiveWorkspace.readOnly}
+          onSelectWorkspace={setChatWorkspacePath}
+        />
+      </div>
+
+      {panelOpen && (
+        <>
+          <Suspense fallback={null}>
+            <PanelResizeDividerLazy
+              containerRef={splitContainerRef}
+              leftPct={100 - panelWidthPct}
+              onResize={(leftPct) => setPanelWidthPct(100 - leftPct)}
+            />
+          </Suspense>
+          <aside
+            data-testid="artifact-panel-aside"
+            className={cn(
+              'relative z-20 hidden shrink-0 border-l border-black/5 dark:border-white/10 lg:flex lg:flex-col',
+              isMac && 'no-drag',
+            )}
+            style={{ width: `${panelWidthPct}%` }}
+          >
+            <Suspense
+              fallback={(
+                <div className="flex h-full items-center justify-center">
+                  <LoadingSpinner size="md" />
+                </div>
+              )}
+            >
+              <ArtifactPanelLazy
+                fileGroups={fileActivity.fileGroups}
+                uniqueFileCount={fileActivity.uniqueFileCount}
+                agent={currentAgent}
+                workspacePath={cwd}
+                workspaceLabel={workspaceLabel}
+                runStartedAt={null}
+              />
+            </Suspense>
+          </aside>
+        </>
       )}
-
-      {/* 错误提示栏 */}
-      {runError && (
-        <ErrorBar>
-          <ErrorContent>
-            <ErrorText>
-              <ExclamationCircleOutlined style={{ fontSize: 16 }} />
-              {runError}
-            </ErrorText>
-            <CloseButton onClick={dismissRunError}>关闭</CloseButton>
-          </ErrorContent>
-        </ErrorBar>
-      )}
-      {error && (
-        <ErrorBar>
-          <ErrorContent>
-            <ErrorText>
-              <ExclamationCircleOutlined style={{ fontSize: 16 }} />
-              {error}
-            </ErrorText>
-            <CloseButton onClick={clearError}>关闭</CloseButton>
-          </ErrorContent>
-        </ErrorBar>
-      )}
-
-      <ChatInput
-        onSend={(params) => {
-          if (isAcpSession) {
-            sendAcpPrompt({ sessionKey: currentSessionKey, generation: acpGeneration, cwd, message: params.text });
-          } else {
-            sendMessage(params);
-          }
-        }}
-        onStop={isAcpSession ? cancelAcp : abortRun}
-        disabled={isAcpSession ? (acpLoading || acpCancelling || !cwd) : !isGatewayRunning}
-        sending={isAcpSession ? (acpSending || acpCancelling) : inputRunActive}
-        isEmpty={isEmpty}
-        workspaceLabel={workspaceLabel}
-        workspacePath={cwd}
-        workspaceReadOnly={effectiveWorkspace.readOnly}
-        onSelectWorkspace={setChatWorkspacePath}
-      />
-
-      {/* 最小加载遮罩 */}
-      {minLoading && !sending && (
-        <LoadingOverlay>
-          <LoadingBox>
-            <LoadingSpinner size="md" />
-          </LoadingBox>
-        </LoadingOverlay>
-      )}
-      </ChatContainer>
-      <ArtifactPanel />
-    </ChatLayoutRow>
-  );
-}
-
-/** 欢迎页面 */
-function WelcomeScreen() {
-  const quickActions = [
-    { key: 'askQuestions', label: '提出问题' },
-    { key: 'creativeTasks', label: '创意任务' },
-    { key: 'brainstorming', label: '头脑风暴' },
-  ];
-
-  return (
-    <WelcomeContainer>
-      <WelcomeTitle>有什么可以帮您？</WelcomeTitle>
-      <QuickActionsContainer>
-        {quickActions.map(({ key, label }) => (
-          <QuickActionButton key={key}>{label}</QuickActionButton>
-        ))}
-      </QuickActionsContainer>
-    </WelcomeContainer>
-  );
-}
-
-/** 打字指示器 */
-function TypingIndicator() {
-  return (
-    <MessageRow>
-      <AvatarContainer>
-        <StarFilled style={{ fontSize: 16 }} />
-      </AvatarContainer>
-      <MessageBubble>
-        <TypingDotsContainer>
-          <TypingDot $delay={0} />
-          <TypingDot $delay={150} />
-          <TypingDot $delay={300} />
-        </TypingDotsContainer>
-      </MessageBubble>
-    </MessageRow>
-  );
-}
-
-/** 工具处理中指示器 */
-function ActivityIndicator({ phase }: { phase: 'tool_processing' }) {
-  void phase;
-  return (
-    <MessageRow>
-      <AvatarContainer>
-        <StarFilled style={{ fontSize: 16 }} />
-      </AvatarContainer>
-      <MessageBubble>
-        <ActivityContent>
-          <LoadingOutlined
-            style={{ fontSize: 14, color: 'hsl(var(--primary))' }}
-          />
-          <span>正在处理工具结果…</span>
-        </ActivityContent>
-      </MessageBubble>
-    </MessageRow>
+    </div>
   );
 }
 

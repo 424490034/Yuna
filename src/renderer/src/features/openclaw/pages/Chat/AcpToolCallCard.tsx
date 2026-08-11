@@ -6,18 +6,18 @@ import { AcpRenderPart } from './AcpMessageSegment';
 
 const TOOL_AUTO_COLLAPSE_DELAY_MS = 1_000;
 
+const STATUS_LABELS: Record<ToolCallItem['status'], string> = {
+  running: '运行中',
+  pending: '待处理',
+  completed: '已完成',
+  failed: '失败',
+};
+
 type ExpansionState = {
   toolCallId: string;
   expanded: boolean;
   manualOverride: boolean;
 };
-
-function statusLabelKey(status: ToolCallItem['status']): string {
-  if (status === 'running') return '运行中';
-  if (status === 'completed') return '已完成';
-  if (status === 'failed') return '失败';
-  return '等待中';
-}
 
 function StatusIcon({ status }: { status: ToolCallItem['status'] }) {
   if (status === 'running') return <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />;
@@ -78,7 +78,7 @@ export function AcpToolCallCard({ item, grouped = false }: { item: ToolCallItem;
     return () => window.clearTimeout(timer);
   }, [hasDetails, item.historical, isFinished, item.toolCallId, manualOverride, shouldStartExpanded]);
 
-  const toggleLabel = expanded ? '收起工具调用' : '展开工具调用';
+  const toggleLabel = expanded ? '收起工具结果' : '展开工具结果';
 
   return (
     <div
@@ -109,7 +109,7 @@ export function AcpToolCallCard({ item, grouped = false }: { item: ToolCallItem;
           >
             {expanded ? <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" /> : <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
             {!grouped && (
-              <span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">{'工具'}</span>
+              <span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">工具</span>
             )}
             <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">{item.title}</span>
           </button>
@@ -117,14 +117,14 @@ export function AcpToolCallCard({ item, grouped = false }: { item: ToolCallItem;
           <div className={cn('flex min-w-0 flex-1 items-center gap-2 leading-5', grouped && 'px-1 py-1')}>
             {!grouped && <Wrench className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
             {!grouped && (
-              <span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">{'工具'}</span>
+              <span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">工具</span>
             )}
             <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">{item.title}</span>
           </div>
         )}
         <span className="inline-flex shrink-0 items-center gap-1 px-2 py-0.5 text-2xs font-medium uppercase tracking-wide text-muted-foreground">
           <StatusIcon status={item.status} />
-          {statusLabelKey(item.status)}
+          {STATUS_LABELS[item.status]}
         </span>
       </div>
 

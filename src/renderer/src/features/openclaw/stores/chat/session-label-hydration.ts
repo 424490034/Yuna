@@ -1,3 +1,7 @@
+import {
+  isAcpWorkingDirectoryTruncatedTitle,
+  isOpenClawSessionIdFallbackTitle,
+} from '../../../../../../main/utils/openclaw/shared/chat/session-title';
 import type { ChatSession } from './types';
 
 export const LABEL_FETCH_CONCURRENCY = 5;
@@ -16,9 +20,14 @@ type SessionLabelHydrationRecord = {
   outcome: SessionLabelHydrationOutcome;
 };
 
+type SessionLabelHydrationCandidateOptions = {
+  includeWorkspacePath?: boolean;
+};
+
 const sessionLabelHydrationInFlight = new Map<string, string>();
 const sessionLabelHydrationHandled = new Map<string, SessionLabelHydrationRecord>();
 const sessionLabelHydrationReadyByRuntime = new Set<string>();
+const sessionLabelHydrationIncarnation = new Map<string, number>();
 
 function normalizeLabelValue(value: string | undefined): string | null {
   if (typeof value !== 'string') return null;
@@ -39,27 +48,55 @@ export function isSessionLabelHydrationReady(runtimeKey: string, fallbackReady =
 }
 
 export function getSessionLabelHydrationVersion(
-  session: Pick<ChatSession, 'key' | 'updatedAt' | 'label' | 'displayName' | 'derivedTitle'>,
+  session: Pick<ChatSession, 'key' | 'sessionId' | 'updatedAt' | 'label' | 'displayName' | 'derivedTitle'>,
   sessionLastActivity: Record<string, number>,
 ): string {
+  const incarnation = sessionLabelHydrationIncarnation.get(session.key) ?? 0;
   const activityVersion = session.updatedAt ?? sessionLastActivity[session.key] ?? 'none';
   const backendLabel = normalizeLabelValue(session.label) ?? normalizeLabelValue(session.derivedTitle) ?? '';
-  return `${activityVersion}|${backendLabel}`;
+  return `${incarnation}|${activityVersion}|${backendLabel}`;
+}
+
+export function isSessionLabelHydrationVersionCurrent(sessionKey: string, version: string): boolean {
+  const incarnation = sessionLabelHydrationIncarnation.get(sessionKey) ?? 0;
+  return version.startsWith(`${incarnation}|`);
 }
 
 export function getSessionLabelHydrationCandidate(
-  session: Pick<ChatSession, 'key' | 'updatedAt' | 'label' | 'displayName' | 'derivedTitle'>,
+  session: Pick<ChatSession, 'key' | 'sessionId' | 'updatedAt' | 'label' | 'displayName' | 'derivedTitle' | 'workspacePath' | 'createdLocally'>,
   sessionLabels: Record<string, string>,
   sessionLastActivity: Record<string, number>,
+  options: SessionLabelHydrationCandidateOptions = {},
 ): { sessionKey: string; version: string } | null {
-  if (session.key.endsWith(':main')) return null;
-  if (normalizeLabelValue(sessionLabels[session.key])) return null;
-
   const version = getSessionLabelHydrationVersion(session, sessionLastActivity);
-  const backendLabel = normalizeLabelValue(session.label) ?? normalizeLabelValue(session.derivedTitle);
+  const hasWorkspacePath = normalizeLabelValue(session.workspacePath) != null;
+  const isMainSession = session.key.endsWith(':main');
+  const displayName = normalizeLabelValue(session.displayName);
+  const isLocalOrGhostMainSession = isMainSession
+    && (session.createdLocally || (typeof session.updatedAt !== 'number' && (!displayName || displayName === session.key)));
+  if (isLocalOrGhostMainSession) return null;
+  if (isMainSession && (hasWorkspacePath || !options.includeWorkspacePath)) return null;
+
+  const sidebarLabel = normalizeLabelValue(sessionLabels[session.key]);
+  const hasSidebarLabel = sidebarLabel != null
+    && !isOpenClawSessionIdFallbackTitle(sidebarLabel, session.sessionId);
+  const explicitLabel = isOpenClawSessionIdFallbackTitle(session.label || '', session.sessionId)
+    ? null
+    : normalizeLabelValue(session.label);
+  const derivedTitle = isAcpWorkingDirectoryTruncatedTitle(session.derivedTitle || '')
+    || isOpenClawSessionIdFallbackTitle(session.derivedTitle || '', session.sessionId)
+    ? null
+    : normalizeLabelValue(session.derivedTitle);
+  const backendLabel = explicitLabel ?? derivedTitle;
+  const needsWorkspacePath = options.includeWorkspacePath === true && !hasWorkspacePath;
+  const needsLabel = !hasSidebarLabel && !backendLabel;
+  if (!needsWorkspacePath && !needsLabel) return null;
+
   if (backendLabel) {
-    sessionLabelHydrationHandled.set(session.key, { version, outcome: 'backend-label' });
-    return null;
+    if (!needsWorkspacePath) {
+      sessionLabelHydrationHandled.set(session.key, { version, outcome: 'backend-label' });
+      return null;
+    }
   }
 
   if (sessionLabelHydrationInFlight.get(session.key) === version) return null;
@@ -69,6 +106,7 @@ export function getSessionLabelHydrationCandidate(
 }
 
 export function beginSessionLabelHydration(sessionKey: string, version: string): boolean {
+  if (!isSessionLabelHydrationVersionCurrent(sessionKey, version)) return false;
   if (sessionLabelHydrationInFlight.get(sessionKey) === version) return false;
   if (sessionLabelHydrationHandled.get(sessionKey)?.version === version) return false;
   sessionLabelHydrationInFlight.set(sessionKey, version);
@@ -80,9 +118,8 @@ export function finishSessionLabelHydration(
   version: string,
   outcome: SessionLabelHydrationOutcome,
 ): void {
-  if (sessionLabelHydrationInFlight.get(sessionKey) === version) {
-    sessionLabelHydrationInFlight.delete(sessionKey);
-  }
+  if (sessionLabelHydrationInFlight.get(sessionKey) !== version) return;
+  sessionLabelHydrationInFlight.delete(sessionKey);
   sessionLabelHydrationHandled.set(sessionKey, { version, outcome });
 }
 
@@ -93,6 +130,8 @@ export function abandonSessionLabelHydration(sessionKey: string, version: string
 }
 
 export function clearSessionLabelHydrationTracking(sessionKey: string): void {
+  const incarnation = sessionLabelHydrationIncarnation.get(sessionKey) ?? 0;
+  sessionLabelHydrationIncarnation.set(sessionKey, incarnation + 1);
   sessionLabelHydrationInFlight.delete(sessionKey);
   sessionLabelHydrationHandled.delete(sessionKey);
 }

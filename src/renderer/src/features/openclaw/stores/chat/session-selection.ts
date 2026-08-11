@@ -2,19 +2,21 @@ import { isCronSessionKey } from './cron-session-utils';
 import { isChannelSessionKey } from './session-key-utils';
 import type { ChatSession } from './types';
 
-/** 从会话 key 中解析 agent ID */
 function getAgentIdFromSessionKey(sessionKey: string): string {
   if (!sessionKey.startsWith('agent:')) return 'main';
   const [, agentId] = sessionKey.split(':');
   return agentId || 'main';
 }
 
-/** 按更新时间倒序排列会话 */
 function sortByUpdatedAtDesc(sessions: ChatSession[]): ChatSession[] {
   return [...sessions].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
 }
 
-/** 选择启动时更安全的 fallback 会话 */
+/**
+ * When the current session key is missing from `sessions.list`, pick a safer
+ * replacement than `sessions[0]`. Cron/heartbeat sessions must never become
+ * the implicit startup target just because they sort first in the gateway list.
+ */
 export function pickStartupSessionFallback(
   currentSessionKey: string,
   sessions: ChatSession[],
@@ -31,12 +33,12 @@ export function pickStartupSessionFallback(
       && !isCronSessionKey(session.key)
       && !isChannelSessionKey(session.key)),
   );
-  if (agentNonCron.length > 0) return agentNonCron[0].key;
+  if (agentNonCron.length > 0) return agentNonCron[0]!.key;
 
   const nonCron = sortByUpdatedAtDesc(
     sessions.filter((session) => !isCronSessionKey(session.key) && !isChannelSessionKey(session.key)),
   );
-  if (nonCron.length > 0) return nonCron[0].key;
+  if (nonCron.length > 0) return nonCron[0]!.key;
 
   return null;
 }

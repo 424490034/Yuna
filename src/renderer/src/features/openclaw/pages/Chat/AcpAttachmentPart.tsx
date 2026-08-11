@@ -8,7 +8,7 @@ import { attachmentOpenMode } from '../../lib/file-preview-capabilities';
 import { basenameOf, extnameOf } from '../../lib/generated-files';
 import { hostApi } from '../../lib/host-api';
 import { useArtifactPanelStore } from '../../stores/artifact-panel';
-import { AcpFileCard } from '../../components/AcpFileCard';
+import { AcpFileCard } from './AcpFileCard';
 
 type AttachmentTone = 'assistant' | 'user';
 
@@ -115,13 +115,21 @@ export function AcpAttachmentPart({ part, tone = 'assistant' }: { part: Attachme
         })
       : null;
   const actionLabel = pending
-    ? '加载中...'
+    ? '正在加载附件'
     : unavailable
       ? '附件不可用'
-      : mode === 'preview' ? `预览 ${name}` : `打开 ${name}`;
+      : mode === 'preview'
+        ? `预览 ${name}`
+        : `打开 ${name}`;
   const ariaLabel = disabled ? `${actionLabel}: ${name}` : actionLabel;
   const userDisplayPath = tone === 'user' ? part.reference.displayPath : undefined;
-
+  const openWithFileRef =
+    tone === 'assistant' &&
+    part.access.status === 'available' &&
+    part.access.target.kind === 'local' &&
+    mode === 'preview'
+      ? part.access.target.ref
+      : null;
   const activate = async () => {
     if (part.access.status !== 'available') return;
     if (mode === 'preview') {
@@ -130,9 +138,9 @@ export function AcpAttachmentPart({ part, tone = 'assistant' }: { part: Attachme
     }
     try {
       const result = await hostApi.files.openAttachment(part.access.target.ref);
-      if (!result.ok) toast.error('打开附件失败');
+      if (!result.ok) toast.error('无法打开附件');
     } catch {
-      toast.error('打开附件失败');
+      toast.error('无法打开附件');
     }
   };
 
@@ -154,29 +162,8 @@ export function AcpAttachmentPart({ part, tone = 'assistant' }: { part: Attachme
     );
   }
 
-  /* 计算 openWith 目标：仅当本地附件且预览模式时生效 */
-  const openWithFileRef =
-    part.access.status === 'available' &&
-    part.access.target.kind === 'local' &&
-    mode === 'preview'
-      ? part.access.target.ref
-      : null;
-
-  return (
-    <AcpFileCard
-      variant="standalone"
-      primaryAriaLabel={ariaLabel}
-      primaryTestId="acp-attachment-part"
-      primaryDisabled={disabled}
-      onPrimary={() => void activate()}
-      openWith={openWithFileRef
-        ? {
-            target: { kind: 'attachment', ref: openWithFileRef },
-            name,
-            previewTarget: buildAttachmentPreviewTarget(part),
-          }
-        : undefined}
-    >
+  const attachmentContent = (
+    <>
       <Paperclip data-testid="acp-attachment-icon" className="h-4 w-4 shrink-0" aria-hidden="true" />
       {userDisplayPath && !disabled ? (
         <span className="flex min-w-0 flex-1 items-baseline gap-2">
@@ -205,6 +192,24 @@ export function AcpAttachmentPart({ part, tone = 'assistant' }: { part: Attachme
           )}
         </span>
       )}
+    </>
+  );
+
+  return (
+    <AcpFileCard
+      variant="standalone"
+      primaryAriaLabel={ariaLabel}
+      primaryDisabled={disabled}
+      onPrimary={() => void activate()}
+      openWith={openWithFileRef
+        ? {
+            target: { kind: 'attachment', ref: openWithFileRef },
+            name,
+            previewTarget: buildAttachmentPreviewTarget(part),
+          }
+        : undefined}
+    >
+      {attachmentContent}
     </AcpFileCard>
   );
 }

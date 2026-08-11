@@ -10,17 +10,11 @@ export function AcpThoughtBlock({ item }: { item: ThoughtItem }) {
     >
       <div className="mb-2 flex items-center gap-2 text-muted-foreground">
         <Brain className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className="text-xs font-medium uppercase tracking-wide">
-          {'思考'}
-        </span>
+        <span className="text-xs font-medium uppercase tracking-wide">思考</span>
       </div>
       <div className="flex flex-col gap-2">
         {item.parts.map((part, index) => (
-          <AcpRenderPart
-            key={`${part.kind}:${index}`}
-            part={part}
-            tone="process"
-          />
+          <AcpRenderPart key={`${part.kind}:${index}`} part={part} tone="process" />
         ))}
       </div>
     </div>

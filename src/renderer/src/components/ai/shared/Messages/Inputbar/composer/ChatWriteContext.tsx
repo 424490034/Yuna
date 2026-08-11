@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useCallback, useMemo } from 'react';
 import { useChatStore } from '../../../../../../features/openclaw/stores/chat';
+import { useChatCompatStore } from '../../../../../../features/openclaw/stores/chat-compat';
 import type { CherryMessagePart } from './variants/chat/messageEditingDraft';
 
 // info 编辑消息选项
@@ -60,9 +61,11 @@ export function ChatWriteProvider({
   editMessage: injectedEditMessage,
   forkAndResend: injectedForkAndResend,
 }: ChatWriteProviderProps) {
-  const abortRun = useChatStore((s) => s.abortRun);
+  // info abortRun/sendMessage 走 compat store（委托 useAcpChatSessionStore）
+  const abortRun = useChatCompatStore((s) => s.abortRun);
+  // info newSession 仍在会话目录 store（v0.5.3 核心）
   const newSession = useChatStore((s) => s.newSession);
-  const sendMessage = useChatStore((s) => s.sendMessage);
+  const sendMessage = useChatCompatStore((s) => s.sendMessage);
 
   const pause = useCallback(() => {
     abortRun();

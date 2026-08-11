@@ -57,8 +57,8 @@ interface ArtifactPanelState {
   webBrowserNavigationId: number;
   /* WebBrowser 锚点 DOM 元素 */
   webBrowserAnchor: HTMLElement | null;
-  /* 打开面板并聚焦指定文件 */
-  openChanges: (file: FilePreviewTarget) => void;
+  /* 打开面板并聚焦指定文件，或通过变更焦点（v0.5.3 兼容）聚焦 Changes 标签页 */
+  openChanges: (fileOrFocus: FilePreviewTarget | ChangeFocus) => void;
   /* 打开面板并预览指定文件 */
   openPreview: (file: FilePreviewTarget) => void;
   /* 打开面板并聚焦到浏览器标签 */
@@ -135,7 +135,14 @@ export const useArtifactPanelStore = create<ArtifactPanelState>((set) => ({
   webBrowserNavigation: null,
   webBrowserNavigationId: 0,
   webBrowserAnchor: null,
-  openChanges: (file: FilePreviewTarget) => set({ open: true, focusedFile: file, tab: 'changes' }),
+  openChanges: (fileOrFocus: FilePreviewTarget | ChangeFocus) => {
+    const isFocus = typeof fileOrFocus === 'object' && fileOrFocus !== null && 'relativePath' in fileOrFocus && !('filePath' in fileOrFocus);
+    if (isFocus) {
+      set({ open: true, focusedChange: fileOrFocus as ChangeFocus, tab: 'changes' });
+    } else {
+      set({ open: true, focusedFile: fileOrFocus as FilePreviewTarget, tab: 'changes' });
+    }
+  },
   openPreview: (file: FilePreviewTarget) => set({ open: true, focusedFile: file, tab: 'preview' }),
   openBrowser: () => set({ open: true, tab: 'browser' }),
   setFocusedChange: (focus: ChangeFocus | null) => set({ focusedChange: focus }),

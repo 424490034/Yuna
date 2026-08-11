@@ -1,8 +1,14 @@
 import { FileDiff, FileText } from 'lucide-react';
-import { AcpFileCard } from '../../components/AcpFileCard';
 import { buildWorkspacePreviewTarget } from '../../components/file-preview/build-preview-target';
 import type { AcpTurnFileSummary } from '../../lib/acp/openclaw-file-activities';
 import { useArtifactPanelStore } from '../../stores/artifact-panel';
+import { AcpFileCard } from './AcpFileCard';
+
+const FILE_ACTION_LABELS: Record<AcpTurnFileSummary['action'], string> = {
+  created: '创建',
+  modified: '修改',
+  deleted: '删除',
+};
 
 export function AcpTurnFileActivity({
   summaries,
@@ -19,9 +25,8 @@ export function AcpTurnFileActivity({
   return (
     <div data-testid="acp-turn-file-activity" className="w-full space-y-2 rounded-xl border border-black/10 bg-surface-modal p-2 dark:border-white/10">
       {summaries.map((summary) => {
-        const focusTarget = buildWorkspacePreviewTarget({ workspaceRoot, relativePath: summary.relativePath });
-        const actionLabel = summary.action === 'created' ? '已创建' : summary.action === 'deleted' ? '已删除' : '已修改';
-        /* 工作区文件目标，供 openWith 使用 */
+        const focus = { relativePath: summary.relativePath, turnId: summary.turnId };
+        const actionLabel = FILE_ACTION_LABELS[summary.action] ?? summary.action;
         const workspaceTarget = {
           kind: 'workspace' as const,
           ref: { workspaceRoot, relativePath: summary.relativePath },
@@ -31,10 +36,10 @@ export function AcpTurnFileActivity({
             key={summary.relativePath}
             variant="grouped"
             primaryTestId="acp-file-button"
-            primaryAriaLabel={actionLabel}
+            primaryAriaLabel={`${actionLabel} ${summary.relativePath}`}
             onPrimary={() => {
               if (summary.action === 'deleted') {
-                openChanges(focusTarget);
+                openChanges(focus);
               } else {
                 openPreview(buildWorkspacePreviewTarget({ workspaceRoot, relativePath: summary.relativePath }));
               }
@@ -55,8 +60,8 @@ export function AcpTurnFileActivity({
               <button
                 type="button"
                 data-testid="acp-file-summary-row"
-                aria-label={'变更记录'}
-                onClick={() => openChanges(focusTarget)}
+                aria-label={`查看 ${summary.relativePath} 的变更记录`}
+                onClick={() => openChanges(focus)}
                 className="flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-black/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-white/5"
               >
                 <FileDiff className="h-3.5 w-3.5" />

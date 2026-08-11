@@ -1,5 +1,6 @@
 import { useMemo, useCallback, useEffect } from 'react';
 import { useChatStore } from '../../../../../../../features/openclaw/stores/chat';
+import { useChatCompatStore } from '../../../../../../../features/openclaw/stores/chat-compat';
 import { useProviderStore } from '../../../../../../../features/openclaw/stores/providers';
 import { useProviderSnapshot } from '../../../../../../../features/openclaw/hooks/useProviderSnapshot';
 import { useElectronStoreValue } from '../../../../../../../hooks/useElectronStoreValue';
@@ -75,10 +76,12 @@ export function useAssistant(
   agentId: string | null,
   _options?: { loadDefaultModel?: boolean },
 ): AssistantContext {
-  const modelCatalogLoading = useChatStore((s) => s.modelCatalogLoading);
-  const switchChatModel = useChatStore((s) => s.switchChatModel);
+  // info 模型目录/切换/覆盖：v0.5.3 后从 compat store 取（委托到 OpenClawSessionsPatch）
+  const modelCatalogLoading = useChatCompatStore((s) => s.modelCatalogLoading);
+  const switchChatModel = useChatCompatStore((s) => s.switchChatModel);
+  // info currentSessionKey 仍来自会话目录 store（v0.5.3 核心）
   const currentSessionKey = useChatStore((s) => s.currentSessionKey);
-  const chatModelOverrides = useChatStore((s) => s.chatModelOverrides);
+  const chatModelOverrides = useChatCompatStore((s) => s.chatModelOverrides);
   // info provider 账户快照（模型选择数据源，对齐旧版 Inputbar 的 useModelSelection）
   const providerAccounts = useProviderStore((s) => s.accounts);
   // info 刷新 provider 快照，确保模型列表有数据

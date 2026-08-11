@@ -3,11 +3,11 @@ import { Button } from '../../components/ui/button';
 import type { PermissionItem } from '../../lib/acp/timeline-types';
 import { cn } from '../../lib/utils';
 
-function permissionStatusKey(status: PermissionItem['status']): string {
-  if (status === 'selected') return '已完成';
-  if (status === 'cancelled') return '已取消';
-  return '等待中';
-}
+const PERMISSION_STATUS_LABELS: Record<PermissionItem['status'], string> = {
+  pending: '待处理',
+  selected: '已完成',
+  cancelled: '已取消',
+};
 
 function permissionStatusClasses(status: PermissionItem['status']): string {
   if (status === 'selected') return 'text-green-700 dark:text-green-400 bg-black/5 dark:bg-white/10';
@@ -32,11 +32,11 @@ export function AcpPermissionCard({
       <div className="flex min-w-0 items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           <ShieldQuestion className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
-          <span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">{'权限请求'}</span>
+          <span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">权限</span>
           <span className="min-w-0 truncate text-sm font-medium text-foreground">{item.title}</span>
         </div>
         <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-2xs font-medium uppercase tracking-wide', permissionStatusClasses(item.status))}>
-          {permissionStatusKey(item.status)}
+          {PERMISSION_STATUS_LABELS[item.status]}
         </span>
       </div>
 

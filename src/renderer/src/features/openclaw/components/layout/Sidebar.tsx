@@ -156,7 +156,6 @@ export function Sidebar({
   const sessionLastActivity = useChatStore(
     (state) => state.sessionLastActivity,
   );
-  const messages = useChatStore((state) => state.messages);
   const switchSession = useChatStore((state) => state.switchSession);
   const newSession = useChatStore((state) => state.newSession);
   const deleteSession = useChatStore((state) => state.deleteSession);
@@ -378,11 +377,9 @@ export function Sidebar({
 
   /* 新建对话并进入 Chat */
   const handleNewChat = useCallback(() => {
-    if (messages.length > 0) {
-      newSession();
-    }
+    newSession();
     onTabChange('chat');
-  }, [messages.length, newSession, onTabChange]);
+  }, [newSession, onTabChange]);
 
   /* 切换历史会话 */
   const handleSwitchHistorySession = useCallback(

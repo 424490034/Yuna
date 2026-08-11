@@ -9,7 +9,7 @@ import type { SubagentGenerateResult } from '../../../../../../apis/aiRuntime/su
 import { useMcpList } from '../../../../../../apis/aiRuntime/mcp';
 import type { McpServerConfig } from '../../../../../../../../main/utils/aiRuntime/mcp/types';
 import { useModelsCatalog } from '../../../../../openclaw/apis/model';
-import type { ModelCatalogItem } from '../../../../../openclaw/stores/chat/types';
+import type { ModelCatalogItem } from '../../../../../openclaw/apis/model';
 import styled from 'styled-components';
 import { Color } from '../../../../../../styles/Color';
 import type { AgentConfig, CreateCustomSubagentParams, PermissionMode } from '../../../../../../../../main/utils/aiRuntime/agents/subagents/types';

@@ -1,7 +1,3 @@
-/**
- * 会话运行状态投影
- * 用于判断会话当前是 busy / idle / unknown
- */
 import type { ChatSession } from './types';
 
 export type SessionRunProjection = 'busy' | 'idle' | 'unknown';

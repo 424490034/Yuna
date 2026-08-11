@@ -3,21 +3,19 @@
  * 纯状态管理：仅管理状态和同步 setter
  * API 调用通过 apis/gateway.ts 中的 hooks 完成
  * 事件订阅通过 initEventSubscriptions() 初始化
+ *
+ * v0.5.3 会话目录驱动模式：
+ * - 跳过 method === 'agent' 通知（chat store 不再由 agent 通知驱动）
+ * - method === 'sessions.changed' 转发到 useChatStore.handleSessionsChanged
+ * - runtime 事件已在 acp-chat-session.ts 订阅，gateway 不再重复处理
  */
 import { create } from 'zustand';
 import { invokeIpc } from '../lib/api-client';
 import { subscribeHostEvent } from '../lib/host-events';
-import type { GatewayStatus } from '../types/gateway';
-import type { ChatRuntimeEvent } from '../../../../../shared/chat-runtime-events';
-import { sessionKeysAreEquivalent } from './chat/cron-session-utils';
+import type { GatewayStatus, GatewayNotification } from '../types/gateway';
+import type { GatewaySessionsChangedPayload } from './chat/session-catalog';
 
 let gatewayEventUnsubscribers: Array<() => void> | null = null;
-const gatewayEventDedupe = new Map<string, number>();
-const GATEWAY_EVENT_DEDUPE_TTL_MS = 30_000;
-const LOAD_SESSIONS_MIN_INTERVAL_MS = 1_200;
-const LOAD_HISTORY_MIN_INTERVAL_MS = 800;
-let lastLoadSessionsAt = 0;
-let lastLoadHistoryAt = 0;
 
 /* Gateway 健康检查响应 */
 interface GatewayHealth {
@@ -34,7 +32,7 @@ interface GatewayActionResponse {
   error?: string;
 }
 
-/* Gateway 状态接口 */
+/* Gateway 状态接口（yuan 特有：保留 initEventSubscriptions / setHealth / setInitialized / setLastError） */
 interface GatewayState {
   status: GatewayStatus;
   health: GatewayHealth | null;
@@ -49,266 +47,33 @@ interface GatewayState {
   clearError: () => void;
 }
 
-/* 清理过期的去重键 */
-function pruneGatewayEventDedupe(now: number): void {
-  for (const [key, ts] of gatewayEventDedupe) {
-    if (now - ts > GATEWAY_EVENT_DEDUPE_TTL_MS) {
-      gatewayEventDedupe.delete(key);
-    }
-  }
+/* 安全转换为 Record（v0.5.3 风格） */
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
 }
 
-/* 构建事件去重键 */
-function buildGatewayEventDedupeKey(event: Record<string, unknown>): string | null {
-  const runId = event.runId != null ? String(event.runId) : '';
-  const sessionKey = event.sessionKey != null ? String(event.sessionKey) : '';
-  const seq = event.seq != null ? String(event.seq) : '';
-  const state = event.state != null ? String(event.state) : '';
-  if (runId || sessionKey || seq || state) {
-    return [runId, sessionKey, seq, state].join('|');
-  }
-  const message = event.message;
-  if (message && typeof message === 'object') {
-    const msg = message as Record<string, unknown>;
-    const messageId = msg.id != null ? String(msg.id) : '';
-    const stopReason = msg.stopReason ?? msg.stop_reason;
-    if (messageId || stopReason) {
-      return `msg|${messageId}|${String(stopReason ?? '')}`;
-    }
-  }
-  return null;
-}
-
-/* 构建 final 消息 ID 去重键 */
-function getMessageIdDedupeKey(event: Record<string, unknown>): string | null {
-  const state = event.state != null ? String(event.state) : '';
-  if (state !== 'final') return null;
-  const message = event.message;
-  if (message && typeof message === 'object') {
-    const msgId = (message as Record<string, unknown>).id;
-    if (msgId != null) return `final-msgid|${String(msgId)}`;
-  }
-  return null;
-}
-
-/* 判断事件是否需要处理（去重） */
-function shouldProcessGatewayEvent(event: Record<string, unknown>): boolean {
-  const key = buildGatewayEventDedupeKey(event);
-  const msgKey = getMessageIdDedupeKey(event);
-  if (!key && !msgKey) return true;
-  const now = Date.now();
-  pruneGatewayEventDedupe(now);
-  if ((key && gatewayEventDedupe.has(key)) || (msgKey && gatewayEventDedupe.has(msgKey))) {
-    return false;
-  }
-  if (key) gatewayEventDedupe.set(key, now);
-  if (msgKey) gatewayEventDedupe.set(msgKey, now);
-  return true;
-}
-
-/* 节流加载会话列表 */
-function maybeLoadSessions(
-  state: { loadSessions: () => Promise<void> },
-  force = false,
-): void {
-  const now = Date.now();
-  if (!force && now - lastLoadSessionsAt < LOAD_SESSIONS_MIN_INTERVAL_MS) return;
-  lastLoadSessionsAt = now;
-  void state.loadSessions();
-}
-
-/* 节流加载历史记录 */
-function maybeLoadHistory(
-  state: { loadHistory: (quiet?: boolean) => Promise<void> },
-  force = false,
-): void {
-  const now = Date.now();
-  if (!force && now - lastLoadHistoryAt < LOAD_HISTORY_MIN_INTERVAL_MS) return;
-  lastLoadHistoryAt = now;
-  void state.loadHistory(true);
-}
-
-/* 处理 Gateway 通知事件 */
-function handleGatewayNotification(notification: { method?: string; params?: Record<string, unknown> } | undefined): void {
+/**
+ * 处理 Gateway 通知事件（v0.5.3 语义）
+ * - method === 'agent'：直接 return，不再驱动 chat store（v0.5.3 chat store 由会话目录驱动）
+ * - method === 'sessions.changed'：转发到 useChatStore.handleSessionsChanged
+ */
+function handleGatewayNotification(notification: GatewayNotification | undefined): void {
   const payload = notification;
-  if (!payload || payload.method !== 'agent' || !payload.params || typeof payload.params !== 'object') {
+  if (!payload || payload.method === 'agent') {
     return;
   }
 
-  const p = payload.params;
-  const data = (p.data && typeof p.data === 'object') ? (p.data as Record<string, unknown>) : {};
-  const phase = data.phase ?? p.phase;
-  const hasChatData = (p.state ?? data.state) || (p.message ?? data.message);
-
-  if (hasChatData) {
-    const normalizedEvent: Record<string, unknown> = {
-      ...data,
-      runId: p.runId ?? data.runId,
-      sessionKey: p.sessionKey ?? data.sessionKey,
-      stream: p.stream ?? data.stream,
-      seq: p.seq ?? data.seq,
-      state: p.state ?? data.state,
-      message: p.message ?? data.message,
-    };
-    if (shouldProcessGatewayEvent(normalizedEvent)) {
-      import('./chat')
-        .then(({ useChatStore }) => {
-          useChatStore.getState().handleChatEvent(normalizedEvent);
-        })
-        .catch(() => {});
-    }
-  }
-
-  const runId = p.runId ?? data.runId;
-  const sessionKey = p.sessionKey ?? data.sessionKey;
-  if (phase === 'started' && runId != null && sessionKey != null) {
+  if (payload.method === 'sessions.changed') {
+    const changed = asRecord(payload.params) as GatewaySessionsChangedPayload;
     import('./chat')
       .then(({ useChatStore }) => {
-        const state = useChatStore.getState();
-        const resolvedSessionKey = String(sessionKey);
-        // cron run 在 run-scoped key 下推送；按等价判定是否为当前会话或已知会话
-        const matchesCurrentSession = sessionKeysAreEquivalent(resolvedSessionKey, state.currentSessionKey);
-        const isKnownSession = state.sessions.some(
-          (session) => sessionKeysAreEquivalent(session.key, resolvedSessionKey),
-        );
-        const shouldRefreshSessions = !matchesCurrentSession && !isKnownSession;
-        if (shouldRefreshSessions) {
-          maybeLoadSessions(state, true);
-        }
-        // 匹配当前会话时刷出刚写入的 cron 触发消息，为执行图提供 run 锚点
-        if (matchesCurrentSession) {
-          maybeLoadHistory(state, true);
-        }
-
-        state.handleChatEvent({
-          state: 'started',
-          runId,
-          sessionKey: resolvedSessionKey,
-        });
+        useChatStore.getState().handleSessionsChanged(changed);
       })
       .catch(() => {});
+    return;
   }
-
-  const isPerMessageEnd = phase === 'end';
-  const isRunCompletion = phase === 'completed' || phase === 'done' || phase === 'finished';
-  const isRunFailure = phase === 'error' || phase === 'failed' || phase === 'aborted' || phase === 'cancelled';
-  const isRunTerminal = isRunCompletion || isRunFailure;
-  if (isPerMessageEnd || isRunTerminal) {
-    import('./chat')
-      .then(({ useChatStore }) => {
-        const state = useChatStore.getState();
-        const resolvedSessionKey = sessionKey != null ? String(sessionKey) : null;
-        // cron run 在 run-scoped key 下推送；按等价判定是否为当前会话或已知会话
-        const matchesCurrentSession = resolvedSessionKey != null
-          && sessionKeysAreEquivalent(resolvedSessionKey, state.currentSessionKey);
-        const isKnownSession = resolvedSessionKey != null && state.sessions.some(
-          (session) => sessionKeysAreEquivalent(session.key, resolvedSessionKey),
-        );
-        const shouldRefreshSessions = resolvedSessionKey != null && !matchesCurrentSession && !isKnownSession;
-        if (shouldRefreshSessions) {
-          maybeLoadSessions(state);
-        }
-
-        const isCurrentSession = resolvedSessionKey == null || matchesCurrentSession;
-        const matchesActiveRun = runId != null && state.activeRunId != null && String(runId) === state.activeRunId;
-
-        if (isCurrentSession || matchesActiveRun) {
-          maybeLoadHistory(state);
-        }
-        if (isRunTerminal && (isCurrentSession || matchesActiveRun) && state.sending) {
-          useChatStore.setState({
-            sending: false,
-            activeRunId: null,
-            pendingFinal: false,
-            lastUserMessageAt: null,
-            error: isRunFailure ? state.error : null,
-            runError: isRunFailure ? state.runError : null,
-          });
-        }
-      })
-      .catch(() => {});
-  }
-}
-
-/* 处理 Gateway 聊天消息 */
-function handleGatewayChatMessage(data: unknown): void {
-  import('./chat').then(({ useChatStore }) => {
-    const chatData = data as Record<string, unknown>;
-    const payload = ('message' in chatData && typeof chatData.message === 'object')
-      ? chatData.message as Record<string, unknown>
-      : chatData;
-
-    if (payload.state) {
-      if (!shouldProcessGatewayEvent(payload)) return;
-      useChatStore.getState().handleChatEvent(payload);
-      return;
-    }
-
-    const normalized = {
-      state: 'final',
-      message: payload,
-      runId: chatData.runId ?? payload.runId,
-    };
-    if (!shouldProcessGatewayEvent(normalized)) return;
-    useChatStore.getState().handleChatEvent(normalized);
-  }).catch(() => {});
-}
-
-/* 将新版 ChatRuntimeEvent 转换为 handleChatEvent 旧格式 */
-function runtimeEventToOldFormat(event: ChatRuntimeEvent): Record<string, unknown> | null {
-  const base: Record<string, unknown> = {
-    runId: event.runId,
-    sessionKey: event.sessionKey ?? null,
-    seq: event.seq,
-  };
-
-  switch (event.type) {
-    case 'run.started':
-      return { ...base, state: 'started' };
-    case 'run.ended': {
-      if (event.status === 'error') {
-        return { ...base, state: 'error', error: event.error };
-      }
-      if (event.status === 'aborted') {
-        return { ...base, state: 'aborted', error: event.error };
-      }
-      /* completed → 空 message 触发历史重载 */
-      return { ...base, state: 'final' };
-    }
-    case 'assistant.delta':
-      return {
-        ...base,
-        state: 'delta',
-        message: {
-          role: 'assistant',
-          content: [{ type: 'text', text: event.text || event.delta || '' }],
-        },
-      };
-    case 'thinking.delta':
-      return {
-        ...base,
-        state: 'delta',
-        message: {
-          role: 'thinking',
-          content: event.text || event.delta || '',
-        },
-      };
-    default:
-      /* 其他事件类型仍由 legacy gateway:notification 管道处理 */
-      return null;
-  }
-}
-
-/* 处理新版归一化聊天运行时事件（渐进式：转为旧格式调用 handleChatEvent） */
-function handleChatRuntimeEvent(event: ChatRuntimeEvent): void {
-  /* 将 ChatRuntimeEvent 转换为 handleChatEvent 可处理的旧格式 */
-  const oldEvent = runtimeEventToOldFormat(event);
-  if (!oldEvent) return;
-  if (!shouldProcessGatewayEvent(oldEvent)) return;
-
-  import('./chat').then(({ useChatStore }) => {
-    useChatStore.getState().handleChatEvent(oldEvent);
-  }).catch(() => {});
 }
 
 /* 映射 Channel 状态 */
@@ -356,18 +121,12 @@ export const useGatewayStore = create<GatewayState>((set, _get) => ({
     unsubscribers.push(subscribeHostEvent<{ message?: string }>('gateway:error', (payload) => {
       set({ lastError: payload.message || 'Gateway error' });
     }));
-    unsubscribers.push(subscribeHostEvent<{ method?: string; params?: Record<string, unknown> }>(
+    unsubscribers.push(subscribeHostEvent<GatewayNotification>(
       'gateway:notification',
       (payload) => {
         handleGatewayNotification(payload);
       },
     ));
-    unsubscribers.push(subscribeHostEvent('gateway:chat-message', (payload) => {
-      handleGatewayChatMessage(payload);
-    }));
-    unsubscribers.push(subscribeHostEvent<ChatRuntimeEvent>('chat:runtime-event', (payload) => {
-      handleChatRuntimeEvent(payload);
-    }));
     unsubscribers.push(subscribeHostEvent<{ channelId?: string; status?: string }>(
       'gateway:channel-status',
       (update) => {
