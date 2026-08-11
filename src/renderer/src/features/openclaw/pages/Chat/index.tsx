@@ -625,17 +625,23 @@ export function Chat() {
 
       {panelOpen && (
         <>
-          <Suspense fallback={null}>
-            <PanelResizeDividerLazy
-              containerRef={splitContainerRef}
-              leftPct={100 - panelWidthPct}
-              onResize={(leftPct) => setPanelWidthPct(100 - leftPct)}
-            />
-          </Suspense>
+          {/* 面板为浮层抽屉，覆盖在对话之上（不挤压对话宽度）；分隔条随面板左缘定位 */}
+          <div
+            className="absolute top-0 z-[1200] hidden h-full lg:block"
+            style={{ left: `calc(${100 - panelWidthPct}% - 3px)` }}
+          >
+            <Suspense fallback={null}>
+              <PanelResizeDividerLazy
+                containerRef={splitContainerRef}
+                leftPct={100 - panelWidthPct}
+                onResize={(leftPct) => setPanelWidthPct(100 - leftPct)}
+              />
+            </Suspense>
+          </div>
           <aside
             data-testid="artifact-panel-aside"
             className={cn(
-              'relative z-20 hidden shrink-0 border-l border-black/5 dark:border-white/10 lg:flex lg:flex-col',
+              'absolute right-0 top-0 z-20 hidden h-full flex-col border-l border-black/5 dark:border-white/10 lg:flex',
               isMac && 'no-drag',
             )}
             style={{ width: `${panelWidthPct}%` }}

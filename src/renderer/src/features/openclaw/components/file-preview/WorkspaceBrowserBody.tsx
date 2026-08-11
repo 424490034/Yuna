@@ -2,7 +2,7 @@
  * 工作区浏览器主体
  * 左侧文件树与右侧文件预览的双栏布局
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileOutlined, FolderOutlined, FolderOpenOutlined, LoadingOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { Color } from '../../../../styles/Color';
@@ -228,7 +228,7 @@ export function WorkspaceBrowserBody({ rootPath }: WorkspaceBrowserBodyProps) {
   /* 左侧面板宽度百分比 */
   const [leftPct, setLeftPct] = useState(40);
   /* 容器引用（用于拖拽分隔条） */
-  const containerRef = { current: null as HTMLDivElement | null };
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
   /* 加载文件树 */
   useEffect(() => {

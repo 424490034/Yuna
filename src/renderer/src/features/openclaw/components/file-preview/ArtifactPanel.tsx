@@ -300,7 +300,8 @@ export function ArtifactPanel({
     setIsFullscreen((value) => !value);
   }, []);
 
-  if (!open || !focusedFile) return null;
+  /* browser 标签页无需 focusedFile（工作区浏览器独立于文件预览） */
+  if (!open || (tab !== 'browser' && !focusedFile)) return null;
 
   return (
     <Drawer
@@ -327,7 +328,7 @@ export function ArtifactPanel({
           aria-hidden="true"
           style={{ fontSize: 14, color: 'hsl(var(--muted-foreground))' }}
         />
-        <HeaderTitle>{focusedFile.fileName}</HeaderTitle>
+        <HeaderTitle>{focusedFile ? focusedFile.fileName : '工作区'}</HeaderTitle>
         {htmlExternalUrl && (
           <HeaderActionButton
             type="button"
@@ -448,18 +449,31 @@ export function ArtifactPanel({
             </EmptyState>
           )
         )}
-        {tab === 'source' && focusedFile && (
-          <FilePreviewBody file={focusedFile} tab="source" canShowDiff={false} />
+        {tab === 'source' && (
+          focusedFile ? (
+            <FilePreviewBody file={focusedFile} tab="source" canShowDiff={false} />
+          ) : (
+            <EmptyState>
+              <EmptyTitle>未选择文件</EmptyTitle>
+              <EmptyHint>点击对话中的文件卡片以选择文件查看源码</EmptyHint>
+            </EmptyState>
+          )
         )}
-        {tab === 'changes' && canShowDiff && focusedFile && (
-          <FilePreviewBody file={focusedFile} tab="changes" canShowDiff={true} />
-        )}
-        {tab === 'changes' && !canShowDiff && fileGroups && (
-          <AcpSessionChangesView
-            fileGroups={fileGroups}
-            uniqueFileCount={uniqueFileCount ?? 0}
-            focus={focusedChange ?? undefined}
-          />
+        {tab === 'changes' && (
+          canShowDiff && focusedFile ? (
+            <FilePreviewBody file={focusedFile} tab="changes" canShowDiff={true} />
+          ) : fileGroups && fileGroups.length > 0 ? (
+            <AcpSessionChangesView
+              fileGroups={fileGroups}
+              uniqueFileCount={uniqueFileCount ?? 0}
+              focus={focusedChange ?? undefined}
+            />
+          ) : (
+            <EmptyState>
+              <EmptyTitle>暂无修改记录</EmptyTitle>
+              <EmptyHint>对话中的文件变更会显示在这里</EmptyHint>
+            </EmptyState>
+          )
         )}
       </ContentArea>
       </PanelInner>
