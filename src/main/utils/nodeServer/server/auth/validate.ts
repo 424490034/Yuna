@@ -1,6 +1,8 @@
 import { LogicFuncProps } from '../../router';
 import { findBindByToken } from './totpManager';
 import { createSession } from './sessionManager';
+import { createWsToken } from '../../../remoteTerminal/wsTokenManager';
+import { isAccessEnabled } from '../../../remoteTerminal/accessConfig';
 
 /** 外部验证请求类型 */
 export type ValidateTotpRequest = {
@@ -12,6 +14,10 @@ export type ValidateTotpResponse = {
   success: boolean;
   expiresAt: number;
   bindLabel: string;
+  /** 外部终端 WS token（仅开关开启时颁发） */
+  wsToken?: string;
+  /** WS token 过期时间 */
+  wsTokenExpiresAt?: number;
 };
 
 type ValidateTotpProps = LogicFuncProps<ValidateTotpRequest, ValidateTotpResponse>;
@@ -49,9 +55,17 @@ export default async function ({
     maxAge: 6 * 60 * 60 * 1000,
   });
 
-  return {
+  // 外部终端开关开启时颁发 WS token（供 socket.io 握手鉴权）
+  const response: ValidateTotpResponse = {
     success: true,
     expiresAt: session.expiresAt,
     bindLabel: bind.label,
   };
+  if (isAccessEnabled()) {
+    const wsToken = createWsToken(bind.id);
+    response.wsToken = wsToken.token;
+    response.wsTokenExpiresAt = wsToken.expiresAt;
+  }
+
+  return response;
 }

@@ -64,6 +64,8 @@ import { nowPlayingRouter } from './nowPlaying';
 import { bluetoothRouter } from './bluetooth';
 import { dlnaRouter } from './dlna';
 import { wlanRouter } from './wlan';
+import { remoteTerminalRouter } from './remoteTerminal';
+import { remoteTerminalAccessRouter } from './remoteTerminalAccess';
 import VideoCollectionRouter from './videoCollection/basics';
 import VideoComposeRouter from './videoCompose/basics';
 import { taskbarRouter } from './taskbar';
@@ -528,6 +530,8 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...bluetoothRouter,
   ...wlanRouter,
   ...dlnaRouter,
+  ...remoteTerminalRouter,
+  ...remoteTerminalAccessRouter,
   ...VideoCollectionRouter,
   ...VideoComposeRouter,
   ...taskbarRouter,

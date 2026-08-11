@@ -18,6 +18,8 @@ import {
 import { MacContextMenuKeys } from '../../consts/contextMenu';
 import { ManageCommonFiles } from './ManageCommonFiles';
 import { ManageWallpaperGallery } from './ManageWallpaperGallery';
+import { RemoteTerminalPage } from '../../pages/RemoteTerminal';
+import { RemoteTerminalAccessPage } from '../../pages/RemoteTerminalAccess';
 
 // info MenuBar水平方向高度
 const MENU_BAR_HORIZONTAL_HEIGHT = 32;
@@ -351,6 +353,10 @@ export const ManageInternalAppWindow = ({
           return <ManageCommonFiles />;
         case DockInitMenuNames.WallpaperApp:
           return <ManageWallpaperGallery />;
+        case DockInitMenuNames.RemoteTerminal:
+          return <RemoteTerminalPage />;
+        case DockInitMenuNames.Settings:
+          return <RemoteTerminalAccessPage />;
         default:
           return children ?? null;
       }

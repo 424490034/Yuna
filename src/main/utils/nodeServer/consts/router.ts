@@ -1294,6 +1294,20 @@ export enum NodeIPCServerUrl {
   AuthTotpBindDelete = '/auth/totp/bind/delete',
   AuthTotpValidate = '/auth/totp/validate',
   AuthTotpStatus = '/auth/totp/status',
+
+  // info 远程终端 socket 专属路由（自动注册）
+  RemoteTerminalSessionCreate = '/socket/remoteTerminal/session/create',
+  RemoteTerminalSessionAttach = '/socket/remoteTerminal/session/attach',
+  RemoteTerminalSessionDetach = '/socket/remoteTerminal/session/detach',
+  RemoteTerminalSessionWrite = '/socket/remoteTerminal/session/write',
+  RemoteTerminalSessionResize = '/socket/remoteTerminal/session/resize',
+  RemoteTerminalSessionClose = '/socket/remoteTerminal/session/close',
+  RemoteTerminalOutput = '/socket/remoteTerminal/output',
+  RemoteTerminalExit = '/socket/remoteTerminal/exit',
+
+  // info 远程终端访问配置（manage-api）
+  RemoteTerminalAccessQuery = '/remoteTerminal/access/query',
+  RemoteTerminalAccessUpdate = '/remoteTerminal/access/update',
 }
 
 export enum RequestRequestEnum {

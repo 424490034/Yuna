@@ -453,4 +453,7 @@ export enum StoreStorageKey {
   AgentChannelStore = 'agent_channel',
   // info 渠道任务订阅存储（agent_channel_task 表）
   AgentChannelTaskStore = 'agent_channel_task',
+
+  // info 外部终端连接访问配置存储
+  RemoteTerminalAccessStore = 'REMOTE_TERMINAL_ACCESS_STORE',
 }

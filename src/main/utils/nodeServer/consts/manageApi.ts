@@ -40,4 +40,7 @@ export const ManageApiWhitelist: NodeIPCServerUrl[] = [
   NodeIPCServerUrl.ClipboardHistory,
   // info 任务栏信息（MenuBar 布局计算需要）
   NodeIPCServerUrl.TaskbarInfo,
+  // info 远程终端访问配置（开关 + IP 白名单）
+  NodeIPCServerUrl.RemoteTerminalAccessQuery,
+  NodeIPCServerUrl.RemoteTerminalAccessUpdate,
 ];

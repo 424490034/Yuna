@@ -2,6 +2,8 @@ export { StoreStorageKey } from '../../../main/consts';
 
 export enum StorageKey {
   Token = 'TOKEN',
+  /** 外部终端 WS token（TOTP 验证后颁发） */
+  WsToken = 'WS_TOKEN',
   ProjectFoldEnables = 'PROJECT_FOLDENABLES',
   MacOSTheme = 'MACOS_THEME',
   MacOSBrightness = 'MACOS_BRIGHTNESS',

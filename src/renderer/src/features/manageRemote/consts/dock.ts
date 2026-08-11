@@ -51,6 +51,7 @@ export enum DockInitMenuNames {
   WallpaperApp = 'WALLPAPER-APP',
   EdgeBrowser = 'EDGE-BROWSER',
   ImagePrewApp = 'IMAGE-PREW-APP',
+  RemoteTerminal = 'REMOTE-TERMINAL',
 }
 
 // info 图标尺寸枚举
@@ -91,6 +92,7 @@ export const DockInitMenuNameDict = {
   [DockInitMenuNames.EdgeBrowser]: '浏览器',
   [DockInitMenuNames.ScreenSetting]: '屏幕设置',
   [DockInitMenuNames.ImagePrewApp]: '乐享美图',
+  [DockInitMenuNames.RemoteTerminal]: '远程终端',
 };
 
 // info Dock初始化菜单Logo字典
@@ -107,6 +109,7 @@ export const DockInitMenuLogo = {
   [DockInitMenuNames.WallpaperApp]: 'desktops',
   [DockInitMenuNames.EdgeBrowser]: 'browser',
   [DockInitMenuNames.ImagePrewApp]: 'imageAndVideo',
+  [DockInitMenuNames.RemoteTerminal]: 'terminal',
 };
 
 // info Dock初始化菜单选项列表
@@ -124,6 +127,15 @@ export const DockInitMenuOptions = [
     id: DockInitMenuNames.CommonFiles,
     name: DockInitMenuNameDict[DockInitMenuNames.CommonFiles],
     icon: DockInitMenuLogo[DockInitMenuNames.CommonFiles],
+    isRunning: false,
+    isMinimized: false,
+    windowPosition: { x: 580, y: 340 },
+    type: SystemDockType.YuanApp,
+  },
+  {
+    id: DockInitMenuNames.RemoteTerminal,
+    name: DockInitMenuNameDict[DockInitMenuNames.RemoteTerminal],
+    icon: DockInitMenuLogo[DockInitMenuNames.RemoteTerminal],
     isRunning: false,
     isMinimized: false,
     windowPosition: { x: 580, y: 340 },

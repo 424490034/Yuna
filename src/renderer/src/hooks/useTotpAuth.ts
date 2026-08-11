@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { totpStatus, totpValidate } from '../apis/totp';
+import { StorageKey } from '../consts/storage';
+import { Storage } from '../utils/storage';
 
 /** TOTP 鉴权状态 */
 type TotpAuthState = {
@@ -72,7 +74,13 @@ export const useTotpAuth = () => {
   /** 提交 TOTP 验证码 */
   const verify = useCallback(async (token: string): Promise<VerifyResult> => {
     try {
-      await totpValidate({ token });
+      const res = await totpValidate({ token });
+
+      // 外部终端开关开启时，服务端会返回 wsToken，存储供 socket.io 握手鉴权
+      const wsToken = res.data?.wsToken;
+      if (wsToken) {
+        Storage.set(StorageKey.WsToken, wsToken);
+      }
 
       setState((prev) => ({ ...prev, isVerified: true }));
       return { success: true };
