@@ -92,6 +92,7 @@ export function attachmentOpenMode(input: {
   target: AttachmentAccessTarget;
 }): AttachmentOpenMode {
   if (input.target.kind === 'remote') return 'system';
+  if (input.target.entryKind === 'directory') return 'system';
   const kind = filePreviewKind(input);
   return kind && isFilePreviewWithinSizeLimit(kind, input.size) ? 'preview' : 'system';
 }

@@ -111,12 +111,36 @@ export type {
   QuickAccessSkillResponse,
 };
 
+/* ClawHub 能力探测结果 */
+export interface ClawHubCapabilityResult {
+  success: boolean;
+  capability?: {
+    mode: 'remote' | 'local-only' | 'unavailable';
+    canSearch: boolean;
+    canInstall: boolean;
+    reason?: string;
+    networkReachable?: boolean;
+    cliConfigured?: boolean;
+  };
+  error?: string;
+}
+
 /* 获取 ClawHub 技能列表（手动触发） */
 export const useSkillClawHubList = () =>
   useRequest<ClawHubListResponse>(
     {
       url: NodeIPCServerUrl.OpenClawSkillsList,
       method: 'get',
+    },
+    { manual: true },
+  );
+
+/* 获取 ClawHub 能力（手动触发） */
+export const useSkillClawHubCapability = () =>
+  useRequest<ClawHubCapabilityResult>(
+    {
+      url: NodeIPCServerUrl.OpenClawSkillsClawHubCapability,
+      method: 'post',
     },
     { manual: true },
   );

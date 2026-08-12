@@ -34,6 +34,7 @@ import { useRequest } from '../../../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../../../consts/request';
 import { cn } from '../../../lib/utils';
 import { useOpenClawThemeContext } from '../../../providers/OpenClawThemeProvider';
+import { UpdateSettings } from '../../../components/settings/UpdateSettings';
 
 /** 控制台UI信息类型 */
 type ControlUiInfo = {
@@ -1144,6 +1145,23 @@ function DeveloperSection() {
   );
 }
 
+/** 更新设置组件 */
+function UpdateSection() {
+  return (
+    <div>
+      <h2
+        className="text-3xl font-serif text-foreground mb-6 font-normal tracking-tight"
+        style={{
+          fontFamily: 'Georgia, Cambria, "Times New Roman", Times, serif',
+        }}
+      >
+        更新
+      </h2>
+      <UpdateSettings />
+    </div>
+  );
+}
+
 /** 关于组件 */
 function AboutSection() {
   return (
@@ -1235,6 +1253,10 @@ export function BasicSettings({ showHeader = false }: BasicSettingsProps) {
           <GatewaySection />
 
           <DeveloperSection />
+
+          <Separator className="bg-border" />
+
+          <UpdateSection />
 
           <Separator className="bg-border" />
 

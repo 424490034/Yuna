@@ -6,27 +6,23 @@
 /**
  * Supported channel types
  */
-export type ChannelType =
-  | 'whatsapp'
-  | 'wechat'
-  | 'dingtalk'
-  | 'telegram'
-  | 'discord'
-  | 'signal'
-  | 'feishu'
-  | 'wecom'
-  | 'imessage'
-  | 'matrix'
-  | 'line'
-  | 'msteams'
-  | 'googlechat'
-  | 'mattermost'
-  | 'qqbot';
+export const SUPPORTED_CHANNEL_TYPES = [
+  'telegram',
+  'discord',
+  'whatsapp',
+  'wechat',
+  'dingtalk',
+  'feishu',
+  'wecom',
+  'qqbot',
+] as const;
+
+export type ChannelType = (typeof SUPPORTED_CHANNEL_TYPES)[number];
 
 /**
  * Channel connection status
  */
-export type ChannelStatus = 'connected' | 'disconnected' | 'connecting' | 'error';
+export type ChannelStatus = 'connected' | 'disconnected' | 'connecting' | 'degraded' | 'error';
 
 /**
  * Channel connection type
@@ -86,15 +82,8 @@ export const CHANNEL_ICONS: Record<ChannelType, string> = {
   dingtalk: '💬',
   telegram: '✈️',
   discord: '🎮',
-  signal: '🔒',
   feishu: '🐦',
   wecom: '💼',
-  imessage: '💬',
-  matrix: '🔗',
-  line: '🟢',
-  msteams: '👔',
-  googlechat: '💭',
-  mattermost: '💠',
   qqbot: '🐧',
 };
 
@@ -107,15 +96,8 @@ export const CHANNEL_NAMES: Record<ChannelType, string> = {
   dingtalk: 'DingTalk',
   telegram: 'Telegram',
   discord: 'Discord',
-  signal: 'Signal',
   feishu: 'Feishu / Lark',
   wecom: 'WeCom',
-  imessage: 'iMessage',
-  matrix: 'Matrix',
-  line: 'LINE',
-  msteams: 'Microsoft Teams',
-  googlechat: 'Google Chat',
-  mattermost: 'Mattermost',
   qqbot: 'QQ Bot',
 };
 
@@ -321,28 +303,6 @@ export const CHANNEL_META: Record<ChannelType, ChannelMeta> = {
     ],
     isPlugin: true,
   },
-  signal: {
-    id: 'signal',
-    name: 'Signal',
-    icon: '🔒',
-    description: '使用 signal-cli 连接 Signal',
-    connectionType: 'token',
-    docsUrl: 'https://docs.openclaw.ai/zh-CN/channels/signal',
-    configFields: [
-      {
-        key: 'phoneNumber',
-        label: '手机号码',
-        type: 'text',
-        placeholder: '+1234567890',
-        required: true,
-      },
-    ],
-    instructions: [
-      '在您的系统上安装 signal-cli',
-      '注册或链接您的手机号码',
-      '在下方输入您的手机号码',
-    ],
-  },
   feishu: {
     id: 'feishu',
     name: 'Feishu / Lark',
@@ -377,195 +337,20 @@ export const CHANNEL_META: Record<ChannelType, ChannelMeta> = {
     ],
     isPlugin: true,
   },
-  imessage: {
-    id: 'imessage',
-    name: 'iMessage',
-    icon: '💬',
-    description: '通过 BlueBubbles (macOS) 连接 iMessage',
-    connectionType: 'token',
-    docsUrl: 'https://docs.openclaw.ai/zh-CN/channels/bluebubbles',
-    configFields: [
-      {
-        key: 'serverUrl',
-        label: 'BlueBubbles 服务器地址',
-        type: 'text',
-        placeholder: 'http://localhost:1234',
-        required: true,
-      },
-      {
-        key: 'password',
-        label: '服务器密码',
-        type: 'password',
-        placeholder: '您的服务器密码',
-        required: true,
-      },
-    ],
-    instructions: [
-      '在您的 Mac 上安装 BlueBubbles 服务器',
-      '记下服务器地址和密码',
-      '在下方输入连接详情',
-    ],
-  },
-  matrix: {
-    id: 'matrix',
-    name: 'Matrix',
-    icon: '🔗',
-    description: '连接到 Matrix 协议',
-    connectionType: 'token',
-    docsUrl: 'https://docs.openclaw.ai/zh-CN/channels/matrix',
-    configFields: [
-      {
-        key: 'homeserver',
-        label: 'Homeserver 地址',
-        type: 'text',
-        placeholder: 'https://matrix.org',
-        required: true,
-      },
-      {
-        key: 'accessToken',
-        label: '访问令牌 (Access Token)',
-        type: 'password',
-        placeholder: '您的访问令牌',
-        required: true,
-      },
-    ],
-    instructions: [
-      '创建一个 Matrix 账户或使用现有账户',
-      '从您的客户端获取访问令牌',
-      '在下方输入 Homeserver 地址和令牌',
-    ],
-    isPlugin: true,
-  },
-  line: {
-    id: 'line',
-    name: 'LINE',
-    icon: '🟢',
-    description: '连接 LINE Messaging API',
-    connectionType: 'token',
-    docsUrl: 'https://docs.openclaw.ai/channels/line',
-    configFields: [
-      {
-        key: 'channelAccessToken',
-        label: '频道访问令牌',
-        type: 'password',
-        placeholder: '您的 LINE 频道访问令牌',
-        required: true,
-        envVar: 'LINE_CHANNEL_ACCESS_TOKEN',
-      },
-      {
-        key: 'channelSecret',
-        label: '频道密钥',
-        type: 'password',
-        placeholder: '您的 LINE 频道密钥',
-        required: true,
-        envVar: 'LINE_CHANNEL_SECRET',
-      },
-    ],
-    instructions: [
-      '前往 LINE 开发者控制台',
-      '创建一个 Messaging API 频道',
-      '获取频道访问令牌和密钥',
-    ],
-    isPlugin: true,
-  },
-  msteams: {
-    id: 'msteams',
-    name: 'Microsoft Teams',
-    icon: '👔',
-    description: '通过 Bot Framework 连接 Microsoft Teams',
-    connectionType: 'token',
-    docsUrl: 'https://docs.openclaw.ai/channels/msteams',
-    configFields: [
-      {
-        key: 'appId',
-        label: '应用 ID',
-        type: 'text',
-        placeholder: '您的 Microsoft 应用 ID',
-        required: true,
-        envVar: 'MSTEAMS_APP_ID',
-      },
-      {
-        key: 'appPassword',
-        label: '应用密码',
-        type: 'password',
-        placeholder: '您的 Microsoft 应用密码',
-        required: true,
-        envVar: 'MSTEAMS_APP_PASSWORD',
-      },
-    ],
-    instructions: [
-      '前往 Azure 门户',
-      '注册一个新的 Bot 应用',
-      '获取应用 ID 并创建密码',
-      '配置 Teams 频道',
-    ],
-    isPlugin: true,
-  },
-  googlechat: {
-    id: 'googlechat',
-    name: 'Google Chat',
-    icon: '💭',
-    description: '通过 Webhook 连接 Google Chat',
-    connectionType: 'webhook',
-    docsUrl: 'https://docs.openclaw.ai/channels/googlechat',
-    configFields: [
-      {
-        key: 'serviceAccountKey',
-        label: '服务账号 JSON 路径',
-        type: 'text',
-        placeholder: '/path/to/service-account.json',
-        required: true,
-      },
-    ],
-    instructions: [
-      '创建 Google Cloud 项目',
-      '启用 Google Chat API',
-      '创建服务账号',
-      '下载 JSON 密钥文件',
-    ],
-  },
-  mattermost: {
-    id: 'mattermost',
-    name: 'Mattermost',
-    icon: '💠',
-    description: '通过 Bot API 连接 Mattermost',
-    connectionType: 'token',
-    docsUrl: 'https://docs.openclaw.ai/channels/mattermost',
-    configFields: [
-      {
-        key: 'serverUrl',
-        label: '服务器地址',
-        type: 'text',
-        placeholder: 'https://your-mattermost.com',
-        required: true,
-      },
-      {
-        key: 'botToken',
-        label: '机器人访问令牌',
-        type: 'password',
-        placeholder: '您的机器人访问令牌',
-        required: true,
-      },
-    ],
-    instructions: [
-      '前往 Mattermost 集成',
-      '创建一个新的 Bot 账户',
-      '复制访问令牌',
-    ],
-    isPlugin: true,
-  },
 };
 
 /**
- * Get primary supported channels (non-plugin, commonly used)
+ * 获取当前支持的渠道类型列表
  */
 export function getPrimaryChannels(): ChannelType[] {
-  return ['telegram', 'discord', 'whatsapp', 'wechat', 'dingtalk', 'feishu', 'wecom', 'qqbot'];
+  return [...SUPPORTED_CHANNEL_TYPES];
 }
 
 /**
- * Get all available channels including plugins
+ * 判断渠道类型是否为当前支持的渠道
+ * @param channelType - 渠道类型标识
+ * @returns 是否为受支持的渠道
  */
-export function getAllChannels(): ChannelType[] {
-  return Object.keys(CHANNEL_META) as ChannelType[];
+export function isSupportedChannelType(channelType: string): channelType is ChannelType {
+  return (SUPPORTED_CHANNEL_TYPES as readonly string[]).includes(channelType);
 }

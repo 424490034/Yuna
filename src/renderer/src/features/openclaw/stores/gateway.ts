@@ -16,6 +16,9 @@ import type { GatewayStatus, GatewayNotification } from '../types/gateway';
 import type { GatewaySessionsChangedPayload } from './chat/session-catalog';
 
 let gatewayEventUnsubscribers: Array<() => void> | null = null;
+let gatewayReconcileTimer: ReturnType<typeof setInterval> | null = null;
+let lastSynchronizedRuntimeIdentity: string | null = null;
+let gatewaySessionGeneration = 0;
 
 /* Gateway 健康检查响应 */
 interface GatewayHealth {
@@ -52,6 +55,57 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : {};
+}
+
+/* 获取 Gateway 运行标识（pid + 连接时间 + 端口），用于检测运行时是否重启 */
+function getGatewayRuntimeIdentity(status: GatewayStatus): string {
+  return `${status.pid ?? 'none'}:${status.connectedAt ?? 'none'}:${status.port}`;
+}
+
+/**
+ * 同步 Gateway 会话目录（v0.5.3 语义）
+ * 网关运行标识变化时：
+ * 1. 递增会话目录 generation，通知 chat store 使旧目录失效
+ * 2. 订阅会话变更事件（sessions.subscribe）
+ * 3. 强制重新加载会话列表（携带 generation 做守卫）
+ */
+function synchronizeGatewaySessionCatalog(status: GatewayStatus): void {
+  if (status.state !== 'running' || status.gatewayReady === false) {
+    lastSynchronizedRuntimeIdentity = null;
+    return;
+  }
+
+  const identity = getGatewayRuntimeIdentity(status);
+  if (identity === lastSynchronizedRuntimeIdentity) return;
+  lastSynchronizedRuntimeIdentity = identity;
+  gatewaySessionGeneration += 1;
+  const generation = gatewaySessionGeneration;
+
+  void (async () => {
+    const chatModulePromise = import('./chat');
+    try {
+      const { synchronizeGatewaySessionGeneration } = await chatModulePromise;
+      synchronizeGatewaySessionGeneration(generation);
+    } catch {
+      // 订阅失败不阻塞下方加载流程
+    }
+
+    try {
+      await useGatewayStore.getState().rpc('sessions.subscribe', {});
+    } catch (error) {
+      console.warn('Failed to subscribe to Gateway session changes:', error);
+    } finally {
+      try {
+        const { useChatStore } = await chatModulePromise;
+        await useChatStore.getState().loadSessions({
+          force: true,
+          gatewayGeneration: generation,
+        });
+      } catch (error) {
+        console.warn('Failed to hydrate Gateway session catalog:', error);
+      }
+    }
+  })();
 }
 
 /**
@@ -117,6 +171,7 @@ export const useGatewayStore = create<GatewayState>((set, _get) => ({
     const unsubscribers: Array<() => void> = [];
     unsubscribers.push(subscribeHostEvent<GatewayStatus>('gateway:status', (payload) => {
       set({ status: payload });
+      synchronizeGatewaySessionCatalog(payload);
     }));
     unsubscribers.push(subscribeHostEvent<{ message?: string }>('gateway:error', (payload) => {
       set({ lastError: payload.message || 'Gateway error' });
@@ -150,6 +205,26 @@ export const useGatewayStore = create<GatewayState>((set, _get) => ({
       },
     ));
     gatewayEventUnsubscribers = unsubscribers;
+
+    /* 周期性对账安全网：每 30 秒检查渲染层视图与主进程状态是否漂移 */
+    if (gatewayReconcileTimer !== null) {
+      clearInterval(gatewayReconcileTimer);
+    }
+    gatewayReconcileTimer = setInterval(() => {
+      invokeIpc<GatewayStatus>('gateway:status')
+        .then((latest) => {
+          const current = useGatewayStore.getState().status;
+          const stateChanged = latest.state !== current.state;
+          const runtimeChanged =
+            getGatewayRuntimeIdentity(latest) !== getGatewayRuntimeIdentity(current);
+          const readinessChanged = latest.gatewayReady !== current.gatewayReady;
+          if (stateChanged || runtimeChanged || readinessChanged) {
+            useGatewayStore.getState().setStatus(latest);
+          }
+          synchronizeGatewaySessionCatalog(latest);
+        })
+        .catch(() => { /* 忽略，事件订阅最终会对账 */ });
+    }, 30_000);
   },
 
   /* Gateway RPC 调用（保持 IPC 通信） */

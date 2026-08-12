@@ -681,6 +681,8 @@ export enum NodeIPCServerUrl {
   OpenClawSkillsOpenPath = '/openclaw/skills/openPath',
   // info 本地技能扫描(5 级来源,供 Composer 快速面板分组展示)
   OpenClawSkillsListLocal = '/openclaw/skills/list-local',
+  // info ClawHub 能力探测（网络可达性 + CLI 配置齐全性）
+  OpenClawSkillsClawHubCapability = '/openclaw/skills/clawhub-capability',
 
   // info Provider 管理
   OpenClawProvidersList = '/openclaw/providers/list',

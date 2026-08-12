@@ -44,6 +44,7 @@ export function Skills() {
     disableSkill,
     openSkillFolder,
     skillsDirPath,
+    clawHubCapability,
   } = useSkillActions();
 
   /* 网关状态 */
@@ -262,6 +263,26 @@ export function Skills() {
             />
             <span style={{ color: '#fbbf24' }} className="text-sm font-medium">
               网关未运行，技能功能可能不可用
+            </span>
+          </div>
+        )}
+
+        {/* ClawHub 市场不可达提示 */}
+        {clawHubCapability && !clawHubCapability.canSearch && (
+          <div
+            className="mb-6 p-4 rounded-xl flex items-center gap-3"
+            style={{
+              border: '1px solid #eab308',
+              background: 'rgba(234, 179, 8, 0.15)',
+            }}
+          >
+            <ExclamationCircleOutlined
+              style={{ fontSize: 20, color: '#fbbf24' }}
+            />
+            <span style={{ color: '#fbbf24' }} className="text-sm font-medium">
+              {clawHubCapability.reason === 'clawhub-cli-not-configured'
+                ? 'ClawHub CLI 未配置，市场搜索与安装不可用'
+                : 'ClawHub 市场不可达，搜索与安装功能暂不可用'}
             </span>
           </div>
         )}

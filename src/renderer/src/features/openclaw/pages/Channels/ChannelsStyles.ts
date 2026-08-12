@@ -189,6 +189,102 @@ export const WarningText = styled.span`
   font-weight: 500;
 `;
 
+/* 网关健康警示栏 */
+export const HealthBanner = styled.div`
+  position: relative;
+  margin-bottom: 1.5rem;
+  padding: 1rem;
+  border-radius: 0.75rem;
+  border: 1px solid hsl(var(--destructive) / 0.4);
+  background: linear-gradient(
+    135deg,
+    hsl(var(--destructive) / 0.1) 0%,
+    hsl(var(--destructive) / 0.05) 100%
+  );
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+`;
+
+/* 健康警示标题行 */
+export const HealthTitleRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+`;
+
+/* 健康警示标题文本 */
+export const HealthTitleText = styled.span`
+  color: hsl(var(--destructive));
+  font-size: 0.875rem;
+  font-weight: 600;
+  flex: 1;
+`;
+
+/* 健康警示原因 */
+export const HealthReasonText = styled.p`
+  margin: 0;
+  color: hsl(var(--muted-foreground));
+  font-size: 0.8125rem;
+  line-height: 1.5;
+`;
+
+/* 健康操作行 */
+export const HealthActionRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+`;
+
+/* 健康操作按钮 */
+export const HealthButton = styled.button<{ $variant?: 'primary' | 'ghost' }>`
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 30px;
+  padding: 0 0.875rem;
+  border-radius: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid hsl(var(--border));
+  background: ${(props) =>
+    props.$variant === 'primary'
+      ? 'hsl(var(--primary))'
+      : 'transparent'};
+  color: ${(props) =>
+    props.$variant === 'primary'
+      ? 'hsl(var(--primary-foreground))'
+      : 'hsl(var(--foreground))'};
+  transition: opacity 0.2s;
+
+  &:hover {
+    opacity: 0.85;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+`;
+
+/* 诊断信息展示区 */
+export const DiagnosticsPre = styled.pre`
+  margin-top: 0.75rem;
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--card));
+  font-size: 0.75rem;
+  font-family: monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 240px;
+  overflow: auto;
+  color: hsl(var(--muted-foreground));
+`;
+
 /* 错误提示栏 */
 export const ErrorBanner = styled.div`
   position: relative;

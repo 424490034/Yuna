@@ -7,6 +7,10 @@ import { create } from 'zustand';
 import { useGatewayStore } from './gateway';
 import { CHANNEL_NAMES, type Channel, type ChannelType } from '../types/channel';
 import { toOpenClawChannelType, toUiChannelType } from '../lib/channel-alias';
+import {
+  isChannelRuntimeConnected,
+  pickChannelRuntimeStatus,
+} from '../lib/channel-status';
 
 /* 添加 Channel 参数 */
 interface AddChannelParams {
@@ -67,24 +71,6 @@ function splitChannelId(channelId: string): { channelType: string; accountId?: s
     channelType: channelId.slice(0, separatorIndex),
     accountId: channelId.slice(separatorIndex + 1),
   };
-}
-
-/* 判断 Channel 运行时账户是否已连接 */
-function isChannelRuntimeConnected(account: ChannelRuntimeAccountSnapshot): boolean {
-  return account.connected === true || account.running === true;
-}
-
-/* 从账户列表中提取连接状态 */
-function pickChannelRuntimeStatus(
-  accounts: ChannelRuntimeAccountSnapshot[],
-  summary?: { error?: string; lastError?: string } | undefined,
-): Channel['status'] {
-  if (summary?.error || summary?.lastError) return 'error';
-  const hasConnected = accounts.some((a) => isChannelRuntimeConnected(a));
-  if (hasConnected) return 'connected';
-  const hasConnecting = accounts.some((a) => a.running === true);
-  if (hasConnecting) return 'connecting';
-  return 'disconnected';
 }
 
 export type { AddChannelParams, ChannelRuntimeAccountSnapshot, ChannelsStatusResult };

@@ -101,7 +101,7 @@ export function ChannelConfigModal({
   errorRef.current = error;
   const warningRef = useRef(warning);
   warningRef.current = warning;
-  const { channels, fetchChannels } = useChannelsStore();
+  const { channels } = useChannelsStore();
   /* 添加渠道 hook */
   const [, channelAddFetch] = useChannelAdd();
   /* channelAddFetch 的 ref */
@@ -288,8 +288,6 @@ export function ChannelConfigModal({
               : undefined,
           },
         });
-      } else {
-        await fetchChannels();
       }
 
       await onChannelSaved?.(channelType);
@@ -298,7 +296,6 @@ export function ChannelConfigModal({
       channelName,
       channels,
       configValues,
-      fetchChannels,
       meta?.configFields,
       onChannelSaved,
       showChannelName,
@@ -565,7 +562,6 @@ export function ChannelConfigModal({
 
       success(`${meta.name} 已保存`);
       success(`${meta.name} 正在连接`);
-      await new Promise((resolve) => setTimeout(resolve, 800));
       onClose();
     } catch (err) {
       error(`配置失败: ${String(err)}`);

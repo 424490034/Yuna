@@ -8,14 +8,20 @@ import {
   DeleteOutlined,
   PlusOutlined,
   ReloadOutlined,
+  CopyOutlined,
 } from '@ant-design/icons';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { useGatewayStore } from '../../stores/gateway';
 import { subscribeHostEvent } from '../../lib/host-events';
+import { useGatewayRestart } from '../../apis/gateway';
+import { openClawRequest } from '../../lib/openclaw-request';
+import { NodeIPCServerUrl } from '../../../../consts/request';
+import type { GatewayHealthSummary } from '../../types/gateway';
 import {
   CHANNEL_NAMES,
   CHANNEL_META,
   getPrimaryChannels,
+  isSupportedChannelType,
   type ChannelType,
 } from '../../types/channel';
 import { usesPluginManagedQrAccounts } from '../../lib/channel-alias';
@@ -82,6 +88,13 @@ import {
   SupportedDescription,
   LoadingContainer,
   ChannelList,
+  HealthBanner,
+  HealthTitleRow,
+  HealthTitleText,
+  HealthReasonText,
+  HealthActionRow,
+  HealthButton,
+  DiagnosticsPre,
 } from './ChannelsStyles';
 
 import telegramIcon from '../../assets/channels/telegram.svg';
@@ -142,6 +155,114 @@ export function Channels() {
   const gatewayStatus = useGatewayStore((state) => state.status);
   /* 上一次网关状态引用 */
   const lastGatewayStateRef = useRef(gatewayStatus.state);
+
+  /* 网关重启（手动触发） */
+  const [, gatewayRestartFetch] = useGatewayRestart();
+  /* 重启 fetch 函数引用 */
+  const gatewayRestartFetchRef = useRef(gatewayRestartFetch);
+  gatewayRestartFetchRef.current = gatewayRestartFetch;
+  /* 健康摘要（来自 capability snapshot） */
+  const [healthSummary, setHealthSummary] = useState<GatewayHealthSummary | null>(null);
+  /* 诊断快照原始 JSON（查看/复制用） */
+  const [diagnosticsSnapshot, setDiagnosticsSnapshot] = useState<unknown>(null);
+  /* 诊断 JSON 文本（供展示/复制） */
+  const diagnosticsText = useMemo(
+    () =>
+      diagnosticsSnapshot === null || typeof diagnosticsSnapshot === 'undefined'
+        ? ''
+        : JSON.stringify(diagnosticsSnapshot, null, 2),
+    [diagnosticsSnapshot],
+  );
+  /* 是否展示诊断信息 */
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
+  /* 诊断加载状态 */
+  const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
+
+  /* 拉取网关完整诊断快照（状态 + 健康 + 能力 + 日志尾部） */
+  const fetchHealthSnapshot = useCallback(async (): Promise<unknown> => {
+    const snapshot = await openClawRequest<unknown>({
+      url: NodeIPCServerUrl.OpenClawDiagnosticsSnapshot,
+      method: 'post',
+    });
+    setDiagnosticsSnapshot(snapshot);
+    /* 健康摘要取自快照的 gateway 段（已展开 summary 字段） */
+    const gateway = (snapshot as { gateway?: Record<string, unknown> } | undefined)?.gateway;
+    const state = (gateway as { state?: string } | undefined)?.state;
+    const reasons = (gateway as { reasons?: string[] } | undefined)?.reasons;
+    setHealthSummary(
+      state
+        ? {
+            state: state as GatewayHealthSummary['state'],
+            reasons: reasons ?? [],
+            consecutiveHeartbeatMisses:
+              (gateway as { consecutiveHeartbeatMisses?: number } | undefined)
+                ?.consecutiveHeartbeatMisses ?? 0,
+            lastAliveAt:
+              (gateway as { lastAliveAt?: number | null } | undefined)?.lastAliveAt ??
+              null,
+            lastRpcSuccessAt:
+              (gateway as { lastRpcSuccessAt?: number | null } | undefined)
+                ?.lastRpcSuccessAt ?? null,
+            lastRpcFailureAt:
+              (gateway as { lastRpcFailureAt?: number | null } | undefined)
+                ?.lastRpcFailureAt ?? null,
+            lastRpcFailureMethod:
+              (gateway as { lastRpcFailureMethod?: string | null } | undefined)
+                ?.lastRpcFailureMethod ?? null,
+          }
+        : null,
+    );
+    return snapshot;
+  }, []);
+
+  /* 拷贝诊断快照 */
+  const handleCopyDiagnostics = useCallback(async () => {
+    setDiagnosticsLoading(true);
+    try {
+      const snapshot = await fetchHealthSnapshot();
+      await navigator.clipboard.writeText(JSON.stringify(snapshot, null, 2));
+      success('诊断信息已复制');
+    } catch (copyError) {
+      error(`诊断信息复制失败: ${String(copyError)}`);
+    } finally {
+      setDiagnosticsLoading(false);
+    }
+  }, [fetchHealthSnapshot, success, error]);
+
+  /* 切换诊断信息展示 */
+  const handleToggleDiagnostics = useCallback(async () => {
+    if (showDiagnostics) {
+      setShowDiagnostics(false);
+      return;
+    }
+    setDiagnosticsLoading(true);
+    try {
+      await fetchHealthSnapshot();
+    } catch (diagnosticsError) {
+      error(`获取诊断信息失败: ${String(diagnosticsError)}`);
+      setDiagnosticsLoading(false);
+      return;
+    } finally {
+      setDiagnosticsLoading(false);
+    }
+    setShowDiagnostics(true);
+  }, [showDiagnostics, fetchHealthSnapshot, error]);
+
+  /* 重启网关 */
+  const handleRestartGateway = useCallback(async () => {
+    try {
+      const result = await gatewayRestartFetchRef.current();
+      if (result?.data?.success !== true) {
+        throw new Error('网关重启失败');
+      }
+      setDiagnosticsSnapshot(null);
+      setShowDiagnostics(false);
+      success('网关重启已触发');
+      void fetchPageDataRef.current();
+    } catch (restartError) {
+      error(`网关重启失败: ${String(restartError)}`);
+    }
+  }, [success, error]);
 
   /* API hooks：渠道账号列表 */
   const [, fetchChannelAccounts] = useChannelAccounts();
@@ -279,30 +400,45 @@ export function Channels() {
     }
   }, [gatewayStatus.state]);
 
+  /* 网关运行期间自动拉取健康快照（用于健康横幅展示） */
+  useEffect(() => {
+    if (gatewayStatus.state === 'running') {
+      void fetchHealthSnapshot().catch(() => {});
+    }
+  }, [gatewayStatus.state, fetchHealthSnapshot]);
+
+  /* 仅展示受支持的渠道（过滤后端可能返回的废弃渠道） */
+  const visibleChannelGroups = useMemo(
+    () =>
+      channelGroups.filter(
+        (group): group is ChannelGroupItem & { channelType: ChannelType } =>
+          isSupportedChannelType(group.channelType),
+      ),
+    [channelGroups],
+  );
+
   /* 已配置的渠道类型 */
   const configuredTypes = useMemo(
-    () => channelGroups.map((group) => group.channelType),
-    [channelGroups],
+    () => visibleChannelGroups.map((group) => group.channelType),
+    [visibleChannelGroups],
   );
 
   /* 按类型分组 */
   const groupedByType = useMemo(() => {
     return Object.fromEntries(
-      channelGroups.map((group) => [group.channelType, group]),
+      visibleChannelGroups.map((group) => [group.channelType, group]),
     );
-  }, [channelGroups]);
+  }, [visibleChannelGroups]);
 
-  /* 已配置的渠道组 */
+  /* 已配置的渠道组（仅支持类型，废弃渠道不再合并展示） */
   const configuredGroups = useMemo(() => {
-    const known = displayedChannelTypes
+    return displayedChannelTypes
       .map((type) => groupedByType[type])
-      .filter((group): group is ChannelGroupItem => Boolean(group));
-    const unknown = channelGroups.filter(
-      (group) =>
-        !displayedChannelTypes.includes(group.channelType as ChannelType),
-    );
-    return [...known, ...unknown];
-  }, [channelGroups, displayedChannelTypes, groupedByType]);
+      .filter(
+        (group): group is ChannelGroupItem & { channelType: ChannelType } =>
+          Boolean(group),
+      );
+  }, [displayedChannelTypes, groupedByType]);
 
   /* 未支持的渠道组 */
   const unsupportedGroups = displayedChannelTypes.filter(
@@ -336,25 +472,30 @@ export function Channels() {
     [success, error],
   );
 
-  /* 删除渠道/账号 */
+  /* 删除渠道/账号（乐观更新：先移除 UI，失败后重新拉取恢复） */
   const handleDelete = useCallback(async () => {
     if (!deleteTarget) return;
+    const target = deleteTarget;
+
+    /* 关闭弹窗并先移除列表项，等待后端协调配置投递 */
+    setDeleteTarget(null);
+    setChannelGroups((prev) => removeDeletedTarget(prev, target));
+
     try {
       await fetchChannelDeleteRef.current({
         data: {
-          channelType: deleteTarget.channelType,
-          accountId: deleteTarget.accountId,
+          channelType: target.channelType,
+          accountId: target.accountId,
         },
       });
-      setChannelGroups((prev) => removeDeletedTarget(prev, deleteTarget));
-      success(deleteTarget.accountId ? '账号已删除' : '渠道已删除');
+      success(target.accountId ? '账号已删除' : '渠道已删除');
       window.setTimeout(() => {
         void fetchPageDataRef.current();
       }, 1200);
     } catch (deleteError) {
       error(`配置失败: ${String(deleteError)}`);
-    } finally {
-      setDeleteTarget(null);
+      /* 失败后重新拉取文件视图，恢复实际状态 */
+      void fetchPageDataRef.current();
     }
   }, [deleteTarget, success, error]);
 
@@ -425,6 +566,54 @@ export function Channels() {
               />
               <WarningText>网关未运行，渠道功能不可用</WarningText>
             </WarningBanner>
+          )}
+
+          {/* 网关健康警示（运行中但非健康） */}
+          {gatewayStatus.state === 'running' && healthSummary && healthSummary.state !== 'healthy' && (
+            <HealthBanner>
+              <HealthTitleRow>
+                <ExclamationCircleOutlined
+                  style={{ fontSize: 18, color: 'hsl(var(--destructive))' }}
+                />
+                <HealthTitleText>
+                  网关状态异常（{healthSummary.state}）
+                </HealthTitleText>
+              </HealthTitleRow>
+              {healthSummary.reasons.length > 0 && (
+                <HealthReasonText>{healthSummary.reasons.join('；')}</HealthReasonText>
+              )}
+              <HealthActionRow>
+                <HealthButton
+                  $variant="primary"
+                  onClick={() => {
+                    void handleRestartGateway();
+                  }}
+                >
+                  <ReloadOutlined style={{ fontSize: 13 }} />
+                  重启网关
+                </HealthButton>
+                <HealthButton
+                  onClick={() => {
+                    void handleToggleDiagnostics();
+                  }}
+                  disabled={diagnosticsLoading}
+                >
+                  {showDiagnostics ? '隐藏诊断' : '查看诊断'}
+                </HealthButton>
+                <HealthButton
+                  onClick={() => {
+                    void handleCopyDiagnostics();
+                  }}
+                  disabled={diagnosticsLoading}
+                >
+                  <CopyOutlined style={{ fontSize: 13 }} />
+                  复制诊断
+                </HealthButton>
+              </HealthActionRow>
+              {showDiagnostics && diagnosticsText && (
+                <DiagnosticsPre>{diagnosticsText}</DiagnosticsPre>
+              )}
+            </HealthBanner>
           )}
 
           {/* 错误提示 */}
@@ -800,9 +989,8 @@ function ChannelLogo({ type }: { type: ChannelType }) {
         />
       );
     default:
-      return (
-        <span style={{ fontSize: 22 }}>{CHANNEL_META[type]?.icon || '💬'}</span>
-      );
+      /* 受支持渠道已在以上 case 穷尽，此处兜底展示通用图标 */
+      return <span style={{ fontSize: 22 }}>💬</span>;
   }
 }
 

@@ -9,12 +9,14 @@ import { useMessage } from '../../../../../hooks/useMessage';
 import { invokeIpc } from '../../../lib/api-client';
 import {
   useSkillClawHubList,
+  useSkillClawHubCapability,
   useSkillConfigGet,
   useSkillSearch,
   useSkillInstall,
   useSkillUninstall,
   useSkillOpenPath,
   useSkillOpenReadme,
+  type ClawHubCapabilityResult,
 } from '../../../apis/skill';
 import { combineSkillsData } from '../../../utils/skill-transform';
 import type { Skill, MarketplaceSkill } from '../../../types/skill';
@@ -53,6 +55,10 @@ interface UseSkillActionsReturn {
   openSkillReadme: (skill: Skill) => Promise<void>;
   /* 技能目录路径 */
   skillsDirPath: string;
+  /* ClawHub 市场能力（网络可达 / CLI 配置） */
+  clawHubCapability: ClawHubCapabilityResult['capability'] | null;
+  /* 刷新能力探测 */
+  refreshClawHubCapability: () => Promise<void>;
 }
 
 /* 技能操作 hook */
@@ -82,6 +88,7 @@ export function useSkillActions(): UseSkillActionsReturn {
 
   /* API hooks */
   const [, skillClawHubListFetch] = useSkillClawHubList();
+  const [, skillClawHubCapabilityFetch] = useSkillClawHubCapability();
   const [, skillConfigGetFetch] = useSkillConfigGet();
   const [, skillSearchFetch] = useSkillSearch();
   const [, skillInstallFetch] = useSkillInstall();
@@ -92,6 +99,8 @@ export function useSkillActions(): UseSkillActionsReturn {
   /* 使用 useRef 存储 fetch 函数引用，避免 useEffect 依赖问题 */
   const skillClawHubListFetchRef = useRef(skillClawHubListFetch);
   skillClawHubListFetchRef.current = skillClawHubListFetch;
+  const skillClawHubCapabilityFetchRef = useRef(skillClawHubCapabilityFetch);
+  skillClawHubCapabilityFetchRef.current = skillClawHubCapabilityFetch;
   const skillConfigGetFetchRef = useRef(skillConfigGetFetch);
   skillConfigGetFetchRef.current = skillConfigGetFetch;
   const fetchSkillsFromGatewayRef = useRef(fetchSkillsFromGateway);
@@ -141,6 +150,21 @@ export function useSkillActions(): UseSkillActionsReturn {
     }
   }, []);
 
+  /* ClawHub 市场能力状态 */
+  const [clawHubCapability, setClawHubCapability] = useState<
+    ClawHubCapabilityResult['capability'] | null
+  >(null);
+
+  /* 刷新 ClawHub 能力探测 */
+  const refreshClawHubCapability = useCallback(async () => {
+    try {
+      const response = await skillClawHubCapabilityFetchRef.current();
+      setClawHubCapability(response?.data?.capability ?? null);
+    } catch {
+      setClawHubCapability(null);
+    }
+  }, []);
+
   /* 搜索技能 */
   const doSearch = useCallback(
     async (query: string) => {
@@ -169,6 +193,15 @@ export function useSkillActions(): UseSkillActionsReturn {
   /* 安装技能 */
   const doInstall = useCallback(
     async (slug: string) => {
+      /* 能力门控：市场不可达时阻止安装 */
+      if (clawHubCapability && clawHubCapability.canInstall === false) {
+        errorMsg(
+          clawHubCapability.reason === 'clawhub-cli-not-configured'
+            ? 'ClawHub CLI 未配置，无法安装技能'
+            : 'ClawHub 市场不可达，无法安装技能',
+        );
+        return;
+      }
       setInstalling(slug, true);
       try {
         const response = await skillInstallFetch({ data: { slug } });
@@ -194,6 +227,7 @@ export function useSkillActions(): UseSkillActionsReturn {
       errorMsg,
       refreshSkills,
       setInstalling,
+      clawHubCapability,
     ],
   );
 
@@ -258,13 +292,48 @@ export function useSkillActions(): UseSkillActionsReturn {
   /* 网关运行状态 */
   const gatewayStatus = useGatewayStore((state) => state.status);
   const isGatewayRunning = gatewayStatus.state === 'running';
+  /* 网关是否已报告就绪（running 但未就绪时需重试拉取） */
+  const gatewayReportedReady = gatewayStatus.gatewayReady !== false;
+  /* 网关运行时标识（重启后重新加载） */
+  const gatewayRuntimeKey = `${gatewayStatus.pid ?? 'none'}:${gatewayStatus.connectedAt ?? 'none'}:${gatewayStatus.port}`;
 
-  /* 网关运行时自动加载技能 */
+  /* 网关运行时自动加载技能；running 但未就绪时每 5s 重试直到就绪 */
   useEffect(() => {
+    let cancelled = false;
+    let retryTimer: ReturnType<typeof setInterval> | null = null;
+
+    const attemptFetch = async () => {
+      try {
+        await refreshSkills();
+      } catch {
+        /* 重试中忽略单次失败 */
+      }
+      if (cancelled) return;
+      if (retryTimer) {
+        clearInterval(retryTimer);
+        retryTimer = null;
+      }
+    };
+
     if (isGatewayRunning) {
-      refreshSkills();
+      void attemptFetch();
+      /* 网关就绪后探测 ClawHub 能力（用于安装/搜索门控） */
+      void refreshClawHubCapability();
+      if (!gatewayReportedReady) {
+        retryTimer = setInterval(() => {
+          void attemptFetch();
+        }, 5_000);
+      }
     }
-  }, [isGatewayRunning, refreshSkills]);
+
+    return () => {
+      cancelled = true;
+      if (retryTimer) {
+        clearInterval(retryTimer);
+        retryTimer = null;
+      }
+    };
+  }, [isGatewayRunning, gatewayReportedReady, gatewayRuntimeKey, refreshSkills, refreshClawHubCapability]);
 
   return useMemo(
     () => ({
@@ -284,6 +353,8 @@ export function useSkillActions(): UseSkillActionsReturn {
       openSkillFolder,
       openSkillReadme,
       skillsDirPath,
+      clawHubCapability,
+      refreshClawHubCapability,
     }),
     [
       skills,
@@ -302,6 +373,8 @@ export function useSkillActions(): UseSkillActionsReturn {
       openSkillFolder,
       openSkillReadme,
       skillsDirPath,
+      clawHubCapability,
+      refreshClawHubCapability,
     ],
   );
 }

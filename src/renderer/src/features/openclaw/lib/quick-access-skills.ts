@@ -1,17 +1,23 @@
+/**
+ * 获取快捷技能列表（用于对话输入框 / 定时任务消息框的技能提示）
+ * 走后端 nodeServer 接口 /openclaw/skills/quick-access
+ */
+import { NodeIPCServerUrl } from '../../../consts/request';
+import { openClawRequest } from './openclaw-request';
 import type { QuickAccessSkill } from '../types/skill';
 
 /**
- * Fetch quick-access skills for the chat composer.
- *
- * v0.5.3 routes this through `hostApi.skills.quickAccess`, which yuan's IPC
- * layer does not yet wire. Until a yuan backend endpoint exists, this helper
- * resolves to an empty list so the composer renders without quick skills
- * rather than throwing. When the backend is wired, replace this body with
- * the real `hostApi.skills.quickAccess(input)` call.
+ * 获取快捷技能
+ * @param input - 可选的工作区 / Agent 目录限定
+ * @returns 快捷技能列表响应
  */
-export async function fetchQuickAccessSkills(_input: {
+export async function fetchQuickAccessSkills(input: {
   workspace?: string;
   agentDir?: string;
 }): Promise<{ success: boolean; skills?: QuickAccessSkill[]; error?: string }> {
-  return { success: true, skills: [] };
+  return openClawRequest<{ success: boolean; skills?: QuickAccessSkill[]; error?: string }>({
+    url: NodeIPCServerUrl.OpenClawSkillsQuickAccess,
+    method: 'post',
+    data: input,
+  });
 }

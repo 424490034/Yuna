@@ -48,3 +48,14 @@ export function normalizeOpenClawAccountId(value: string | null | undefined, fal
   }
   return normalized;
 }
+
+/**
+ * 判断账户 ID 是否为规范化的 OpenClaw 账户 ID
+ * @param value - 账户 ID 或 null/undefined
+ * @returns 是否与规范化结果一致
+ */
+export function isCanonicalOpenClawAccountId(value: string | null | undefined): boolean {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed) return false;
+  return normalizeOpenClawAccountId(trimmed, '') === trimmed;
+}

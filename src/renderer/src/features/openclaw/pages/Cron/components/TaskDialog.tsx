@@ -1,11 +1,13 @@
 /**
  * Cron 任务弹框组件
  */
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
+import type { ReactNode } from 'react';
 import {
   CheckCircleOutlined,
   LoadingOutlined,
   DownOutlined,
+  SearchOutlined,
 } from '@ant-design/icons';
 import { Modal } from '../../../../../components/Modal';
 import { Button } from '../../../components/ui/button';
@@ -18,6 +20,9 @@ import { useMessage } from '../../../../../hooks/useMessage';
 import { cn } from '../../../lib/utils';
 import { useChannelTargets } from '../../../apis/channel';
 import { useAgentsStore } from '../../../stores/agents';
+import { useChatStore } from '../../../stores/chat';
+import { fetchQuickAccessSkills } from '../../../lib/quick-access-skills';
+import type { QuickAccessSkill } from '../../../types/skill';
 import type {
   CronJob,
   CronJobCreateInput,
@@ -42,6 +47,7 @@ const TESTED_CRON_DELIVERY_CHANNELS = new Set<string>([
   'telegram',
   'qqbot',
   'wecom',
+  'wechat',
 ]);
 
 /* 周期类型中文标签 */
@@ -67,6 +73,79 @@ function isSupportedCronDeliveryChannel(channelType: string): boolean {
 /* 获取渠道显示名称 */
 function getChannelDisplayName(value: string): string {
   return value in CHANNEL_NAMES ? CHANNEL_NAMES[value as ChannelType] : value;
+}
+
+/* 技能 token 范围 */
+type SkillTokenRange = { start: number; end: number };
+
+/* 消息框最大高度，超过后内部滚动并同步高亮层滚动 */
+const CRON_MESSAGE_MAX_HEIGHT = 200;
+
+/* 生成技能插入前缀：/技能名 + 两个空格（与网关技能 token 语法一致） */
+function getSkillPrefix(skillName: string): string {
+  return `/${skillName}  `;
+}
+
+/* 插入位置前一位非空白时需补空格，避免与已有文本粘连 */
+function needsLeadingSkillSpace(value: string, position: number): boolean {
+  return position > 0 && !/\s/.test(value[position - 1] ?? '');
+}
+
+/* 查找消息中的技能 token 范围（/xxx + 双空格） */
+function findSkillTokenRanges(value: string): SkillTokenRange[] {
+  const ranges: SkillTokenRange[] = [];
+  const skillTokenPattern = /\/[^\s]+ {2}/g;
+  let match: RegExpExecArray | null;
+  while ((match = skillTokenPattern.exec(value)) !== null) {
+    ranges.push({ start: match.index, end: match.index + match[0].length });
+  }
+  return ranges;
+}
+
+/* 技能 token 高亮样式 */
+const SKILL_TOKEN_HIGHLIGHT_CLASS =
+  'rounded-md bg-skill-bg/14 text-skill-fg [-webkit-box-decoration-break:clone] [box-decoration-break:clone] [text-shadow:0_0_10px_rgba(47,107,255,0.38)] dark:bg-skill-bg/18 dark:text-skill-fg-dark dark:[text-shadow:0_0_12px_rgba(37,99,235,0.42)]';
+
+/* 渲染带高亮的消息文本（与 textarea 透明副本叠加显示） */
+function renderHighlightedCronMessage(value: string, tokenRanges: SkillTokenRange[]) {
+  if (tokenRanges.length === 0) {
+    return (
+      <>
+        {value}
+        {value.endsWith('\n') ? '\n' : '\u200b'}
+      </>
+    );
+  }
+
+  const chunks: ReactNode[] = [];
+  let cursor = 0;
+
+  for (const tokenRange of tokenRanges) {
+    const token = value.slice(tokenRange.start, tokenRange.end);
+    const tokenLabel = token.trimEnd();
+    const tokenTrailingSpace = token.slice(tokenLabel.length);
+
+    if (tokenRange.start > cursor) {
+      chunks.push(value.slice(cursor, tokenRange.start));
+    }
+    chunks.push(
+      <span
+        key={`skill-token-${tokenRange.start}`}
+        data-testid="cron-skill-token"
+        className={cn('align-baseline', SKILL_TOKEN_HIGHLIGHT_CLASS)}
+      >
+        {tokenLabel}
+      </span>,
+      tokenTrailingSpace,
+    );
+    cursor = tokenRange.end;
+  }
+
+  if (cursor < value.length) {
+    chunks.push(value.slice(cursor));
+  }
+  chunks.push('\u200b');
+  return <>{chunks}</>;
 }
 
 interface DeliveryChannelAccount {
@@ -134,6 +213,255 @@ export function TaskDialog({
     ChannelTargetOption[]
   >([]);
   const [loadingChannelTargets, setLoadingChannelTargets] = useState(false);
+
+  /* 上次打开状态引用：打开时重置表单，避免连续编辑不同任务残留上一个任务的值 */
+  const prevOpenRef = useRef(open);
+  useEffect(() => {
+    if (prevOpenRef.current === open) return;
+    prevOpenRef.current = open;
+    if (open) {
+      setName(job?.name || '');
+      setMessage(job?.message || '');
+      setAgentId(
+        job?.agentId || useChatStore.getState().currentAgentId || '',
+      );
+      setScheduleForm(parseScheduleToForm(job));
+      setEnabled(job?.enabled ?? true);
+      setDeliveryMode(job?.delivery?.mode === 'announce' ? 'announce' : 'none');
+      setDeliveryChannel(job?.delivery?.channel || '');
+      setDeliveryTarget(job?.delivery?.to || '');
+      setSelectedDeliveryAccountId(job?.delivery?.accountId || '');
+      setChannelTargetOptions([]);
+      setLoadingChannelTargets(false);
+      setSaving(false);
+      setSkillPickerOpen(false);
+      setSkillQuery('');
+      setQuickSkills([]);
+      setSkillsError(null);
+      setSkillsLoading(false);
+    }
+  }, [open, job]);
+
+  /* 技能选择器状态 */
+  const [skillPickerOpen, setSkillPickerOpen] = useState(false);
+  const [skillQuery, setSkillQuery] = useState('');
+  const [quickSkills, setQuickSkills] = useState<QuickAccessSkill[]>([]);
+  const [skillsLoading, setSkillsLoading] = useState(false);
+  const [skillsError, setSkillsError] = useState<string | null>(null);
+  const messageRef = useRef<HTMLTextAreaElement>(null);
+  const messageOverlayRef = useRef<HTMLDivElement>(null);
+  const skillPickerRef = useRef<HTMLDivElement>(null);
+
+  /* 选中的 Agent 对象（用于加载其快捷技能） */
+  const selectedAgent = useMemo(
+    () => agents.find((agent) => agent.id === agentId) ?? null,
+    [agents, agentId],
+  );
+  const skillTokenRanges = useMemo(() => findSkillTokenRanges(message), [message]);
+  const filteredQuickSkills = useMemo(() => {
+    const query = skillQuery.trim().toLowerCase();
+    if (!query) return quickSkills;
+    return quickSkills.filter(
+      (skill) =>
+        skill.name.toLowerCase().includes(query) ||
+        skill.description.toLowerCase().includes(query) ||
+        skill.sourceLabel.toLowerCase().includes(query),
+    );
+  }, [quickSkills, skillQuery]);
+
+  /* 按选中 Agent 加载快捷技能 */
+  const loadQuickSkills = useCallback(async () => {
+    if (!selectedAgent) {
+      setQuickSkills([]);
+      setSkillsError(null);
+      return;
+    }
+    setSkillsLoading(true);
+    setSkillsError(null);
+    try {
+      const result = await fetchQuickAccessSkills({
+        workspace: selectedAgent.workspace,
+        agentDir: selectedAgent.agentDir,
+      });
+      if (!result.success) {
+        throw new Error(result.error || '加载技能失败');
+      }
+      setQuickSkills(result.skills || []);
+    } catch (error) {
+      setQuickSkills([]);
+      setSkillsError(String(error));
+    } finally {
+      setSkillsLoading(false);
+    }
+  }, [selectedAgent]);
+
+  /* Agent 变化时清空技能列表，避免展示上一 Agent 的技能 */
+  useEffect(() => {
+    setSkillPickerOpen(false);
+    setSkillQuery('');
+    setQuickSkills([]);
+    setSkillsError(null);
+  }, [agentId]);
+
+  /* 打开选择器时加载技能 */
+  useEffect(() => {
+    if (!skillPickerOpen) return;
+    void loadQuickSkills();
+  }, [skillPickerOpen, loadQuickSkills]);
+
+  /* 点击选择器外部时关闭 */
+  useEffect(() => {
+    if (!skillPickerOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!skillPickerRef.current?.contains(event.target as Node)) {
+        setSkillPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+    };
+  }, [skillPickerOpen]);
+
+  /* 高亮层跟随 textarea 滚动同步 */
+  const syncMessageOverlayScroll = useCallback(() => {
+    const textarea = messageRef.current;
+    const overlay = messageOverlayRef.current;
+    if (!textarea || !overlay) return;
+    overlay.scrollTop = textarea.scrollTop;
+    overlay.scrollLeft = textarea.scrollLeft;
+  }, []);
+
+  /* 消息区高度自适应 + 高亮层滚动条宽度对齐 */
+  useLayoutEffect(() => {
+    const textarea = messageRef.current;
+    if (!textarea) return;
+    const previousScrollTop = textarea.scrollTop;
+    textarea.style.height = 'auto';
+    textarea.style.height = `${Math.min(textarea.scrollHeight, CRON_MESSAGE_MAX_HEIGHT)}px`;
+    textarea.scrollTop = previousScrollTop;
+    const overlay = messageOverlayRef.current;
+    if (overlay) {
+      overlay.style.paddingRight = `${Math.max(0, textarea.offsetWidth - textarea.clientWidth)}px`;
+    }
+    syncMessageOverlayScroll();
+  }, [message, open, syncMessageOverlayScroll]);
+
+  /* 移动光标到指定位置 */
+  const moveMessageCaretTo = useCallback(
+    (position: number) => {
+      const textarea = messageRef.current;
+      if (!textarea) return;
+      textarea.focus();
+      textarea.setSelectionRange(position, position);
+      syncMessageOverlayScroll();
+      requestAnimationFrame(() => {
+        messageRef.current?.focus();
+        messageRef.current?.setSelectionRange(position, position);
+        syncMessageOverlayScroll();
+      });
+    },
+    [syncMessageOverlayScroll],
+  );
+
+  /* 光标落入技能 token 内时跳到 token 末尾 */
+  const normalizeMessageSelection = useCallback(() => {
+    if (skillTokenRanges.length === 0) return;
+    const textarea = messageRef.current;
+    if (!textarea) return;
+    const selectionStart = textarea.selectionStart ?? 0;
+    const selectionEnd = textarea.selectionEnd ?? 0;
+    if (selectionStart !== selectionEnd) return;
+    const tokenRange = skillTokenRanges.find(
+      (range) => selectionStart > range.start && selectionStart < range.end,
+    );
+    if (tokenRange) {
+      moveMessageCaretTo(tokenRange.end);
+    }
+  }, [moveMessageCaretTo, skillTokenRanges]);
+
+  /* 消息框键盘处理：Backspace 整段删除 token、左右键跳过 token、Esc 关闭选择器 */
+  const handleMessageKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (e.key === 'Backspace') {
+        const textarea = messageRef.current;
+        const selectionStart = textarea?.selectionStart ?? 0;
+        const selectionEnd = textarea?.selectionEnd ?? 0;
+        const tokenRange = skillTokenRanges.find(
+          (range) =>
+            selectionStart === selectionEnd &&
+            selectionStart > range.start &&
+            selectionStart <= range.end,
+        );
+        if (tokenRange) {
+          e.preventDefault();
+          const nextValue = `${message.slice(0, tokenRange.start)}${message.slice(tokenRange.end)}`;
+          setMessage(nextValue);
+          moveMessageCaretTo(tokenRange.start);
+          return;
+        }
+      }
+      if (e.key === 'ArrowLeft' && skillTokenRanges.length > 0) {
+        const textarea = messageRef.current;
+        const selectionStart = textarea?.selectionStart ?? 0;
+        const selectionEnd = textarea?.selectionEnd ?? 0;
+        const tokenRange = skillTokenRanges.find(
+          (range) =>
+            selectionStart === selectionEnd && selectionStart === range.end,
+        );
+        if (tokenRange) {
+          e.preventDefault();
+          moveMessageCaretTo(tokenRange.start);
+          return;
+        }
+      }
+      if (e.key === 'ArrowRight' && skillTokenRanges.length > 0) {
+        const textarea = messageRef.current;
+        const selectionStart = textarea?.selectionStart ?? 0;
+        const selectionEnd = textarea?.selectionEnd ?? 0;
+        const tokenRange = skillTokenRanges.find(
+          (range) =>
+            selectionStart === selectionEnd && selectionStart === range.start,
+        );
+        if (tokenRange) {
+          e.preventDefault();
+          moveMessageCaretTo(tokenRange.end);
+          return;
+        }
+      }
+      if (e.key === 'Escape' && skillPickerOpen) {
+        e.preventDefault();
+        setSkillPickerOpen(false);
+      }
+    },
+    [message, moveMessageCaretTo, skillPickerOpen, skillTokenRanges],
+  );
+
+  /* 插入技能 token 到消息中 */
+  const handleInsertSkill = useCallback(
+    (skill: QuickAccessSkill) => {
+      const textarea = messageRef.current;
+      const nextToken = getSkillPrefix(skill.name);
+      const selectionStart = textarea?.selectionStart ?? message.length;
+      const selectionEnd = textarea?.selectionEnd ?? message.length;
+      const leadingSpace = needsLeadingSkillSpace(message, selectionStart)
+        ? ' '
+        : '';
+      const nextValue = `${message.slice(0, selectionStart)}${leadingSpace}${nextToken}${message.slice(selectionEnd)}`;
+      setMessage(nextValue);
+      setSkillPickerOpen(false);
+      setSkillQuery('');
+      requestAnimationFrame(() => {
+        messageRef.current?.focus();
+        const cursorPosition =
+          selectionStart + leadingSpace.length + nextToken.length;
+        messageRef.current?.setSelectionRange(cursorPosition, cursorPosition);
+        syncMessageOverlayScroll();
+      });
+    },
+    [message, syncMessageOverlayScroll],
+  );
+
   /* 局部更新调度表单 */
   const updateSchedule = useCallback(
     (patch: Partial<ScheduleFormState>) =>
@@ -415,14 +743,123 @@ export function TaskDialog({
           >
             消息内容
           </Label>
-          <Textarea
-            id="message"
-            placeholder="输入要发送的消息内容"
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            rows={3}
-            className="rounded-xl font-mono text-[13px] bg-muted border-border focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:border-primary shadow-sm transition-all text-foreground placeholder:text-foreground/40 resize-none"
-          />
+          <div className="relative rounded-xl border border-border bg-muted px-3 pt-2.5 pb-1.5 shadow-sm transition-all focus-within:ring-2 focus-within:ring-primary/50 focus-within:border-primary">
+            {/* 文本行：技能 token 高亮层 + 透明 textarea 叠加 */}
+            <div className="relative">
+              {skillTokenRanges.length > 0 && (
+                <div
+                  aria-hidden="true"
+                  ref={messageOverlayRef}
+                  data-testid="cron-message-highlight"
+                  className="pointer-events-none absolute inset-0 z-20 overflow-hidden whitespace-pre-wrap break-words font-mono text-[13px] leading-[18px] text-foreground"
+                >
+                  {renderHighlightedCronMessage(message, skillTokenRanges)}
+                </div>
+              )}
+              <Textarea
+                id="message"
+                ref={messageRef}
+                placeholder="输入要发送的消息内容"
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                onKeyDown={handleMessageKeyDown}
+                onSelect={normalizeMessageSelection}
+                onClick={normalizeMessageSelection}
+                onScroll={syncMessageOverlayScroll}
+                rows={3}
+                style={{ maxHeight: CRON_MESSAGE_MAX_HEIGHT }}
+                className={cn(
+                  'relative min-h-[60px] w-full resize-none border-0 bg-transparent p-0 font-mono text-[13px] leading-[18px] text-foreground placeholder:text-foreground/40 shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 [scrollbar-gutter:stable]',
+                  skillTokenRanges.length > 0
+                    ? 'z-0 text-transparent caret-foreground selection:bg-primary/20'
+                    : 'z-10',
+                )}
+              />
+            </div>
+
+            {/* 操作行：技能选择器按钮 */}
+            <div className="mt-1.5 flex items-center gap-1">
+              <div ref={skillPickerRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  data-testid="cron-skill-button"
+                  onClick={() => setSkillPickerOpen((isOpen) => !isOpen)}
+                  title="插入技能"
+                  className={cn(
+                    'inline-flex h-8 items-center gap-1 rounded-lg px-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-transparent hover:text-foreground focus-visible:outline-none focus-visible:ring-0',
+                    skillPickerOpen && 'text-foreground',
+                  )}
+                >
+                  <span>插入技能</span>
+                  <DownOutlined
+                    className={cn(
+                      'text-[12px] transition-transform',
+                      skillPickerOpen && 'rotate-180',
+                    )}
+                  />
+                </button>
+                {skillPickerOpen && (
+                  <div className="absolute left-0 top-full z-30 mt-2 w-80 overflow-hidden rounded-2xl border border-border bg-surface-modal p-1.5 shadow-xl">
+                    <div className="flex items-center gap-2 rounded-xl border border-border bg-black/[0.03] px-3 py-2 dark:bg-white/[0.04]">
+                      <SearchOutlined
+                        className="text-[14px] text-muted-foreground"
+                      />
+                      <input
+                        value={skillQuery}
+                        onChange={(event) => setSkillQuery(event.target.value)}
+                        placeholder="搜索技能..."
+                        className="w-full bg-transparent text-[12px] outline-none placeholder:text-muted-foreground/70"
+                        autoFocus
+                      />
+                    </div>
+                    <div className="px-3 py-2 text-[11px] font-medium text-muted-foreground/80">
+                      {selectedAgent
+                        ? `为 ${selectedAgent.name} 插入技能`
+                        : '选择 Agent 后可用'}
+                    </div>
+                    <div className="max-h-64 overflow-y-auto">
+                      {skillsLoading ? (
+                        <div className="px-3 py-4 text-[12px] text-muted-foreground">
+                          加载技能中...
+                        </div>
+                      ) : skillsError ? (
+                        <div className="px-3 py-4 text-[12px] text-destructive">
+                          {skillsError}
+                        </div>
+                      ) : filteredQuickSkills.length === 0 ? (
+                        <div className="px-3 py-4 text-[12px] text-muted-foreground">
+                          暂无可用技能
+                        </div>
+                      ) : (
+                        filteredQuickSkills.map((skill) => (
+                          <button
+                            key={`${skill.source}:${skill.name}`}
+                            type="button"
+                            data-testid={`cron-skill-option-${skill.name}`}
+                            onClick={() => handleInsertSkill(skill)}
+                            title={skill.description}
+                            className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate text-[12px] font-semibold text-foreground">
+                                <span className="font-mono">/{skill.name}</span>
+                              </div>
+                              <div className="truncate text-[11px] text-muted-foreground">
+                                {skill.description}
+                              </div>
+                            </div>
+                            <span className="rounded-full border border-border bg-black/[0.03] px-2 py-0.5 text-[10px] font-medium text-muted-foreground dark:bg-white/[0.04]">
+                              {skill.sourceLabel}
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* Agent 选择器 */}

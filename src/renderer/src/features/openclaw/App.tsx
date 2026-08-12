@@ -22,11 +22,13 @@ import { SubagentsMonitor } from './pages/SubagentsMonitor';
 import { useGatewayStore } from './stores/gateway';
 import { useChatStore } from './stores/chat';
 import { useChatCompatStore } from './stores/chat-compat';
+import { useUpdateStore } from './stores/update';
 import { useGatewayStatus } from './apis/gateway';
 import { useProviderSnapshot } from './hooks/useProviderSnapshot';
 import { useResizeDetector } from 'react-resize-detector';
 import { WindowWrapperConfigProvider } from '../../providers/windowWrapperConfig';
 import { ExecApprovalDialog } from './components/exec-approval';
+import { UpdateNotifier } from './components/update/UpdateNotifier';
 import {
   useExecApprovalSubscription,
   useExecApprovalDialog,
@@ -172,6 +174,12 @@ export function App() {
     initProviders();
   }, [initProviders]);
 
+  /* 初始化更新状态（版本 / 状态 / 事件监听） */
+  const initUpdate = useUpdateStore((state) => state.init);
+  useEffect(() => {
+    initUpdate().catch(() => {});
+  }, [initUpdate]);
+
   /** 订阅审批事件流 */
   useExecApprovalSubscription();
   /** 审批对话框控制 */
@@ -238,6 +246,8 @@ export function App() {
 
         {/* 全局执行审批对话框 */}
         <ExecApprovalDialog open={approvalOpen} />
+        {/* 全局更新提示 */}
+        <UpdateNotifier />
         {/* Web Browser 锚点容器 */}
         <WebBrowserAnchor />
         {/* Web Browser 覆盖层 */}

@@ -1,17 +1,11 @@
 /**
  * File preview client adapter.
  *
- * ClawX v0.5.3 exposes a richer `file-preview-client` that proxies through
- * `hostApi.files.*`. yuan's IPC layer only wires a subset of those calls
- * (workspace-scoped reads/writes, attachment resolution). The single current
- * consumer in the openclaw feature is `pages/Chat/copy-image.ts`, which needs
- * `readBinaryFile(absolutePath)` to copy a generated image to the clipboard.
- *
- * yuan has no raw-path binary read endpoint yet, so this returns a structured
- * `{ ok: false }` result. When a yuan endpoint is wired (e.g. on hostApi.files),
- * swap the body below to call it. The signature matches ClawX so the rest of
- * the v0.5.3 component code remains untouched.
+ * 通过 IPC file:readBinary 读取原始路径二进制文件（沙箱路径解析由主进程负责）。
+ * 当前唯一消费方是 pages/Chat/copy-image.ts（复制生成图片到剪贴板）。
  */
+import { invokeIpc } from './api-client';
+
 export type ReadBinaryFileOptions = {
   maxBytes?: number;
 };
@@ -22,11 +16,12 @@ export type ReadBinaryFileResult = {
   mimeType?: string;
   size?: number;
   readOnly?: boolean;
+  error?: string;
 };
 
 export function readBinaryFile(
-  _path: string,
-  _opts?: ReadBinaryFileOptions,
+  path: string,
+  opts?: ReadBinaryFileOptions,
 ): Promise<ReadBinaryFileResult> {
-  return Promise.resolve<ReadBinaryFileResult>({ ok: false });
+  return invokeIpc<ReadBinaryFileResult>('file:readBinary', path, opts);
 }

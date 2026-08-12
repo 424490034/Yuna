@@ -5,6 +5,9 @@
 import { create } from 'zustand';
 import { invokeIpc } from '../lib/api-client';
 
+/* 初始化 Promise 缓存，避免并发重复初始化 */
+let updateInitPromise: Promise<void> | null = null;
+
 export interface UpdateInfo {
   version: string;
   releaseDate?: string;
@@ -60,8 +63,13 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
 
   init: async () => {
     if (get().isInitialized) return;
+    if (updateInitPromise) {
+      await updateInitPromise;
+      return;
+    }
 
-    // Get current version
+    updateInitPromise = (async () => {
+      // Get current version
     try {
       const version = await invokeIpc<string>('update:version');
       set({ currentVersion: version as string });
@@ -114,6 +122,23 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
     });
 
     set({ isInitialized: true });
+
+    /* 强制提示优先模式：即使历史设置要求自动下载也保持关闭，改为弹窗提示 */
+    await invokeIpc('update:setAutoDownload', false).catch(() => {});
+
+    /* 启动 10 秒后自动检查更新（默认启用） */
+    setTimeout(() => {
+      get().checkForUpdates().catch(() => {});
+    }, 10_000);
+    })();
+
+    try {
+      await updateInitPromise;
+    } finally {
+      if (!get().isInitialized) {
+        updateInitPromise = null;
+      }
+    }
   },
 
   checkForUpdates: async () => {
@@ -207,7 +232,11 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
 
   setAutoDownload: async (enable) => {
     try {
-      await invokeIpc('update:setAutoDownload', enable);
+      /* 提示优先兼容：更新器保持自动下载关闭，即使旧设置要求开启也忽略 */
+      await invokeIpc('update:setAutoDownload', false);
+      if (enable) {
+        console.info('[Update] 自动下载偏好被忽略，改为弹窗提示');
+      }
     } catch (error) {
       console.error('Failed to set auto-download:', error);
     }

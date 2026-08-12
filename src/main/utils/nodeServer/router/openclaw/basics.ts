@@ -54,6 +54,7 @@ import OpenClawSkillsQuickAccessFunc from '../../server/openclaw/skills/quickAcc
 import OpenClawSkillsOpenReadmeFunc from '../../server/openclaw/skills/openReadme';
 import OpenClawSkillsOpenPathFunc from '../../server/openclaw/skills/openPath';
 import OpenClawSkillsListLocalFunc from '../../server/openclaw/skills/listLocal';
+import OpenClawSkillsClawHubCapabilityFunc from '../../server/openclaw/skills/capability';
 
 import OpenClawProvidersListFunc from '../../server/openclaw/providers/list';
 import OpenClawProvidersDetailFunc from '../../server/openclaw/providers/detail';
@@ -243,6 +244,7 @@ export default {
   [NodeIPCServerUrl.OpenClawSkillsOpenReadme]: OpenClawSkillsOpenReadmeFunc,
   [NodeIPCServerUrl.OpenClawSkillsOpenPath]: OpenClawSkillsOpenPathFunc,
   [NodeIPCServerUrl.OpenClawSkillsListLocal]: OpenClawSkillsListLocalFunc,
+  [NodeIPCServerUrl.OpenClawSkillsClawHubCapability]: OpenClawSkillsClawHubCapabilityFunc,
 
   // Providers
   [NodeIPCServerUrl.OpenClawProvidersList]: OpenClawProvidersListFunc,
