@@ -60,6 +60,11 @@ const Hint = styled.div`
   line-height: 1.6;
 `;
 
+// info 供应商/模型下拉（占满整行，显式 string 泛型保持 onChange 推断）
+const StyledSelect = styled(Select<string>)`
+  width: 100%;
+`;
+
 /** 本地 API 网关配置面板 */
 export function GatewayConfigModal({
   open,
@@ -177,8 +182,7 @@ export function GatewayConfigModal({
             message="暂无可用供应商，请先在「模型」页面配置供应商"
           />
         ) : (
-          <Select
-            style={{ width: '100%' }}
+          <StyledSelect
             placeholder="请选择底层供应商"
             value={selectedProviderId ?? undefined}
             onChange={handleProviderChange}
@@ -193,11 +197,10 @@ export function GatewayConfigModal({
         {isModelsLoading ? (
           <Spin size="small" />
         ) : (
-          <Select
-            style={{ width: '100%' }}
+          <StyledSelect
             placeholder={selectedProviderId ? '请选择模型' : '请先选择底层供应商'}
             value={selectedModelId ?? undefined}
-            onChange={(value) => {
+            onChange={(value: string) => {
               setSelectedModelId(value);
               setConfigError('');
             }}

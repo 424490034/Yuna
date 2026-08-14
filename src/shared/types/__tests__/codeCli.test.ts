@@ -43,7 +43,7 @@ describe('CODE_CLI_TOOL_PRESETS', () => {
 
   it('provider-less 工具无模型协议', () => {
     for (const id of PROVIDERLESS_CLI_TOOLS) {
-      expect(CODE_CLI_TOOL_PRESET_MAP[id].modelProtocol).toBeNull();
+      expect(CODE_CLI_TOOL_PRESET_MAP[id]!.modelProtocol).toBeNull();
     }
   });
 });

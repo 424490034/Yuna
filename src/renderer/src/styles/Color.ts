@@ -58,6 +58,12 @@ export const WhiteColor = {
   GlassHoverBackground: 'rgba(255, 255, 255, 0.75)',
   // info 成功状态标签背景
   SuccessBg: 'rgba(33, 201, 144, 0.12)',
+  // info 链路追踪启用提示条（背景/文字）
+  InfoBannerSuccessBg: 'rgba(33, 201, 144, 0.08)',
+  InfoBannerSuccessText: '#1a7a5a',
+  // info 链路追踪禁用提示条（背景/文字）
+  InfoBannerDisabledBg: 'rgba(249, 96, 87, 0.06)',
+  InfoBannerDisabledText: '#a52828',
   // info 静默状态标签背景
   MutedBg: 'rgba(156, 163, 175, 0.12)',
   // info 浮动卡片阴影
@@ -241,6 +247,12 @@ export const DarkColor: Record<keyof typeof WhiteColor, string> = {
   GlassHoverBackground: 'rgba(45, 45, 45, 0.7)',
   // info 成功状态标签背景
   SuccessBg: 'rgba(33, 201, 144, 0.12)',
+  // info 链路追踪启用提示条（背景/文字）
+  InfoBannerSuccessBg: 'rgba(33, 201, 144, 0.08)',
+  InfoBannerSuccessText: '#1a7a5a',
+  // info 链路追踪禁用提示条（背景/文字）
+  InfoBannerDisabledBg: 'rgba(249, 96, 87, 0.06)',
+  InfoBannerDisabledText: '#a52828',
   // info 静默状态标签背景
   MutedBg: 'rgba(156, 163, 175, 0.12)',
   // info 浮动卡片阴影
@@ -423,6 +435,12 @@ export const ThemeColor: Record<keyof typeof WhiteColor, string> = {
   GlassHoverBackground: 'hsl(var(--card) / 0.8)',
   // info 成功状态标签背景
   SuccessBg: 'hsl(var(--success) / 0.12)',
+  // info 链路追踪启用提示条（背景/文字）
+  InfoBannerSuccessBg: 'hsl(var(--success) / 0.08)',
+  InfoBannerSuccessText: 'hsl(var(--success))',
+  // info 链路追踪禁用提示条（背景/文字）
+  InfoBannerDisabledBg: 'hsl(var(--destructive) / 0.06)',
+  InfoBannerDisabledText: 'hsl(var(--destructive))',
   // info 静默状态标签背景
   MutedBg: 'hsl(var(--muted-foreground) / 0.12)',
   // info 浮动卡片阴影

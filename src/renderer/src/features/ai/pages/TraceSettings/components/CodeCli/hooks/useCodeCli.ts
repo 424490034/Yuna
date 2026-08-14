@@ -48,8 +48,14 @@ export function useCodeCli() {
   const configsRef = useRef(configs);
   configsRef.current = configs;
 
+  // info 写队列串行化，防止并发写相互覆盖（后端 setConfigs 接收全量值而非更新函数）
+  const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const [, saveConfigs] = useSaveCodeCliConfigs();
+
   // info 手动刷新配置（安装/升级/卸载后调用，同步后端最新 per-tool 状态）
   const refreshConfigs = useCallback(async () => {
+    // info 等待写队列排空，避免拉取结果覆盖未落盘写操作
+    await writeQueueRef.current;
     const res = await fetchConfigs();
     const loaded = res.data?.data;
     if (loaded) {
@@ -57,10 +63,6 @@ export function useCodeCli() {
       configsRef.current = loaded;
     }
   }, [fetchConfigs]);
-
-  // info 写队列串行化，防止并发写相互覆盖（后端 setConfigs 接收全量值而非更新函数）
-  const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const [, saveConfigs] = useSaveCodeCliConfigs();
 
   // info 后端配置加载完成后同步到本地状态
   useEffect(() => {
@@ -146,23 +148,6 @@ export function useCodeCli() {
     [patchToolState, selectedCliTool],
   );
 
-  // info 删除 provider 配置（同时清空 current 引用）
-  const deleteProviderConfig = useCallback(
-    async (providerId: string) => {
-      const toolId = selectedCliTool as CodeCliId;
-      await patchToolState(toolId, (prev) => {
-        const nextProviders = { ...prev.providers };
-        delete nextProviders[providerId];
-        return {
-          ...prev,
-          providers: nextProviders,
-          current: prev.current === providerId ? null : prev.current,
-        };
-      });
-    },
-    [patchToolState, selectedCliTool],
-  );
-
   // info 设置当前 provider
   const setCurrentProvider = useCallback(
     async (providerId: string | null) => {
@@ -236,7 +221,6 @@ export function useCodeCli() {
     directory,
     selectedTerminal,
     upsertProviderConfig,
-    deleteProviderConfig,
     setCurrentProvider,
     reorderProviders,
     selectTool,

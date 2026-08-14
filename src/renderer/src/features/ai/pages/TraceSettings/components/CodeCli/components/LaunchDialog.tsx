@@ -51,6 +51,11 @@ const DirectoryRow = styled.div`
   gap: 8px;
 `;
 
+// info 终端下拉（占满整行，显式 string 泛型保持 onChange 推断）
+const StyledSelect = styled(Select<string>)`
+  width: 100%;
+`;
+
 /** 编码 CLI 启动对话框 */
 export function LaunchDialog({
   open,
@@ -103,10 +108,9 @@ export function LaunchDialog({
         <FormSection>
           <FieldLabel>终端</FieldLabel>
           {/* info 终端选择下拉（默认推荐终端已自动选中） */}
-          <Select
-            style={{ width: '100%' }}
+          <StyledSelect
             value={selectedTerminal}
-            onChange={(value) => onSelectTerminal(value)}
+            onChange={(value: string) => onSelectTerminal(value)}
             options={terminals.map((terminal) => ({ label: terminal.name, value: terminal.id }))}
           />
         </FormSection>

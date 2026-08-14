@@ -98,17 +98,33 @@ const FeatureDesc = styled.span`
   line-height: 1.4;
 `;
 
-const InfoBanner = styled.div`
+// info 链路追踪启用提示条（绿色主题）
+const SuccessBanner = styled.div`
   margin-bottom: 12px;
   padding: 10px 16px;
   border-radius: 8px;
-  background: rgba(33, 201, 144, 0.08);
+  background: ${Color.InfoBannerSuccessBg};
   border: 1px solid ${Color.Success};
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: ${FontSize.Small};
-  color: #1a7a5a;
+  color: ${Color.InfoBannerSuccessText};
+  flex-shrink: 0;
+`;
+
+// info 链路追踪禁用提示条（红色主题）
+const DisabledBanner = styled.div`
+  margin-bottom: 12px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: ${Color.InfoBannerDisabledBg};
+  border: 1px solid ${Color.TextRed};
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: ${FontSize.Small};
+  color: ${Color.InfoBannerDisabledText};
   flex-shrink: 0;
 `;
 
@@ -166,23 +182,17 @@ const TraceSettingsContent: React.FC = () => {
 
       {isTraceEnabled ? (
         <>
-          <InfoBanner>
+          <SuccessBanner>
             <span>✓</span>
             链路追踪已启用，AI 请求的 span 数据将写入本地 trace 存储。
-          </InfoBanner>
+          </SuccessBanner>
           <TraceDebugCard />
         </>
       ) : (
-        <InfoBanner
-          style={{
-            background: 'rgba(249, 96, 87, 0.06)',
-            borderColor: Color.TextRed,
-            color: '#a52828',
-          }}
-        >
+        <DisabledBanner>
           <span>○</span>
           链路追踪已禁用，AI 请求不会产生 span 数据（零开销）。
-        </InfoBanner>
+        </DisabledBanner>
       )}
     </>
   );

@@ -51,6 +51,12 @@ const OneMWrapper = styled.div`
   color: ${Color.TextSecondary};
 `;
 
+// info 角色模型下拉（占满剩余宽度，显式 string 泛型保持 onChange 推断）
+const RoleSelect = styled(Select<string>)`
+  flex: 1;
+  min-width: 0;
+`;
+
 // info 从模型 id（provider/model）提取 raw 模型名
 function rawModelOf(modelId: string): string {
   const dot = modelId.lastIndexOf('/');
@@ -136,8 +142,7 @@ export function ClaudeRoleModelFields({
         return (
           <RoleRow key={role.roleKey}>
             <RoleLabel>{CLAUDE_ROLE_LABELS[role.roleKey] ?? role.roleKey}</RoleLabel>
-            <Select
-              style={{ flex: 1, minWidth: 0 }}
+            <RoleSelect
               placeholder="请选择模型"
               allowClear
               showSearch

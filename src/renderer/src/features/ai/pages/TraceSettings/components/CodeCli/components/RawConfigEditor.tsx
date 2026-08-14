@@ -60,6 +60,11 @@ const Toolbar = styled.div`
   margin-bottom: 8px;
 `;
 
+// info 错误提示容器
+const ErrorAlert = styled(Alert)`
+  margin-top: 12px;
+`;
+
 /** raw 配置文件多文件编辑器 */
 export function RawConfigEditor({ open, onClose, toolId, toolName }: RawConfigEditorProps) {
   // info 读取磁盘配置文件
@@ -212,14 +217,7 @@ export function RawConfigEditor({ open, onClose, toolId, toolName }: RawConfigEd
           }))}
         />
       )}
-      {error && (
-        <Alert
-          type="error"
-          showIcon
-          message={error}
-          style={{ marginTop: 12 }}
-        />
-      )}
+      {error && <ErrorAlert type="error" showIcon message={error} />}
     </Modal>
   );
 }

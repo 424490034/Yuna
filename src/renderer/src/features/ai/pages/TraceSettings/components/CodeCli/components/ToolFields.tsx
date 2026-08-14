@@ -63,6 +63,11 @@ const ToggleText = styled.span`
   color: ${Color.TextColor};
 `;
 
+// info 字段下拉（固定宽度，显式 string 泛型保持 onChange 推断）
+const ToolSelect = styled(Select<string>)`
+  width: 240px;
+`;
+
 // info 下拉字段（未选择显示占位）
 function SelectField({
   label,
@@ -80,12 +85,11 @@ function SelectField({
   return (
     <FieldGroup>
       <FieldLabel>{label}</FieldLabel>
-      <Select
-        style={{ width: 240 }}
+      <ToolSelect
         placeholder={placeholder}
         allowClear
         value={value}
-        onChange={(next) => onChange(next ?? undefined)}
+        onChange={(next: string) => onChange(next ?? undefined)}
         options={options}
       />
     </FieldGroup>

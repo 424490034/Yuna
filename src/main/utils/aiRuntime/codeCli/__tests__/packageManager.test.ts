@@ -75,14 +75,14 @@ describe('uninstallPackage', () => {
 describe('getInstalledVersion', () => {
   it('执行 <bin>/<executable> --version 并解析首行', async () => {
     mockExecFile.mockImplementation((_file, _args, _opts, cb) => cb(null, '2.0.1\n'));
-    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE];
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
     const version = await getInstalledVersion(preset);
     expect(version).toBe('2.0.1');
   });
 
   it('未安装时返回 null', async () => {
     mockExecFile.mockImplementation((_file, _args, _opts, cb) => cb({ code: 'ENOENT' }, ''));
-    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE];
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
     expect(await getInstalledVersion(preset)).toBeNull();
   });
 });

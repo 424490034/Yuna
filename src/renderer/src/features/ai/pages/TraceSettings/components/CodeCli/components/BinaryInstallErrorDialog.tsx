@@ -50,6 +50,8 @@ const ErrorPre = styled.pre`
 export function BinaryInstallErrorDialog({ error, onOpenChange }: BinaryInstallErrorDialogProps) {
   // info 复制成功标记（2s 后复位）
   const [copied, setCopied] = useState(false);
+  // info 复制标记复位定时器（卸载时清理，防止卸载后 setState）
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // info 保留最近一次错误，关闭动画期间对话框内容不空
   const lastErrorRef = useRef<BinaryOperationError>({ name: '', message: '', action: 'install' });
   if (error) lastErrorRef.current = error;
@@ -59,12 +61,21 @@ export function BinaryInstallErrorDialog({ error, onOpenChange }: BinaryInstallE
     setCopied(false);
   }, [error?.action, error?.message, error?.name]);
 
+  // info 组件卸载时清理复制标记复位定时器
+  useEffect(
+    () => () => {
+      if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
+    },
+    [],
+  );
+
   // info 复制错误内容到剪贴板
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(lastErrorRef.current.message);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = setTimeout(() => setCopied(false), 2000);
     } catch {
       message.error('复制失败');
     }

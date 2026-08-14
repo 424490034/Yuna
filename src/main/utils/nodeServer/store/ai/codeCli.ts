@@ -100,7 +100,13 @@ class CodeCliStoreClass extends ListModel {
     if (result.list.length === 0) {
       return createEmptyConfigs();
     }
-    const raw = JSON.parse(result.list[0].config) as unknown;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(result.list[0].config);
+    } catch {
+      // info 磁盘数据损坏时返回空配置，避免 getConfigs 崩溃阻塞后续写回自愈
+      return createEmptyConfigs();
+    }
     if (isLegacyConfigShape(raw)) {
       const migrated = migrateLegacyConfig(raw);
       await this.saveConfigs(migrated);

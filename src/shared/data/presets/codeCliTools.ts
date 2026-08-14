@@ -82,10 +82,9 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
   },
 ];
 
-// info 按工具 id 索引的 preset 映射
-export const CODE_CLI_TOOL_PRESET_MAP: Record<CodeCli, CodeCliToolPreset> = Object.freeze(
-  Object.fromEntries(CODE_CLI_TOOL_PRESETS.map((preset) => [preset.id, preset])) as Record<
-    CodeCli,
-    CodeCliToolPreset
+// info 按工具 id 索引的 preset 映射（OpenClaw 无 preset，走网关快捷卡片链路，故为 Partial）
+export const CODE_CLI_TOOL_PRESET_MAP: Partial<Record<CodeCli, CodeCliToolPreset>> = Object.freeze(
+  Object.fromEntries(CODE_CLI_TOOL_PRESETS.map((preset) => [preset.id, preset])) as Partial<
+    Record<CodeCli, CodeCliToolPreset>
   >,
 );

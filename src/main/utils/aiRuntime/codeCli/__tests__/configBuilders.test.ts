@@ -13,7 +13,7 @@ function contentOf(file: CliConfigWriteFile): string {
 describe('buildConfigFiles', () => {
   it('claude 生成 claude-settings（env 三键 + permissions）', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!,
       providerName: 'claude',
       resolved: { apiKey: 'sk-claude', baseUrl: 'https://api.example.com', model: 'claude-sonnet-4' },
       configBlob: { permissions: { defaultMode: 'default' } },
@@ -29,7 +29,7 @@ describe('buildConfigFiles', () => {
 
   it('claude 支持角色模型 env 注入（含 1M marker 与 name 键，非角色键剔除）', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!,
       providerName: 'claude',
       resolved: { apiKey: 'sk-claude', baseUrl: 'https://api.example.com', model: 'claude-sonnet-4' },
       configBlob: {
@@ -48,7 +48,7 @@ describe('buildConfigFiles', () => {
 
   it('claude 白名单 env 布尔开关写入字符串（启用保留、非法值剔除）', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!,
       providerName: 'claude',
       resolved: { apiKey: 'sk-claude', baseUrl: '', model: '' },
       configBlob: {
@@ -68,7 +68,7 @@ describe('buildConfigFiles', () => {
   it('claude 配置合并保留磁盘已有用户键，受管 env 键未提供时清理', () => {
     const files = buildConfigFiles(
       {
-        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE],
+        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!,
         providerName: 'claude',
         resolved: { apiKey: 'sk-claude', baseUrl: '', model: '' },
       },
@@ -91,7 +91,7 @@ describe('buildConfigFiles', () => {
   it('claude 读取带 JSONC 注释与尾逗号的 settings 保留用户键（不解析成 {}）', () => {
     const files = buildConfigFiles(
       {
-        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE],
+        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!,
         providerName: 'claude',
         resolved: { apiKey: 'sk-claude', baseUrl: '', model: 'claude-sonnet-4' },
       },
@@ -111,7 +111,7 @@ describe('buildConfigFiles', () => {
 
   it('claude baseUrl 带末尾 /v1 时去版本段写入（Claude 二进制自行追加）', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!,
       providerName: 'claude',
       resolved: { apiKey: 'sk-claude', baseUrl: 'https://api.example.com/v1', model: 'claude-sonnet-4' },
     });
@@ -121,7 +121,7 @@ describe('buildConfigFiles', () => {
 
   it('codex baseUrl 缺失 /v1 时补齐（Responses 端点需要完整 /v1）', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPENAI_CODEX],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPENAI_CODEX]!,
       providerName: 'openai',
       resolved: { apiKey: 'sk-codex', baseUrl: 'https://api.example.com', model: 'gpt-5' },
     });
@@ -130,7 +130,7 @@ describe('buildConfigFiles', () => {
 
   it('gemini baseUrl 带末尾 /v1beta 时去版本段写入（SDK 自行追加）', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!,
       providerName: 'gemini',
       resolved: { apiKey: 'sk-gemini', baseUrl: 'https://api.example.com/v1beta', model: 'gemini-2.5-pro' },
     });
@@ -139,7 +139,7 @@ describe('buildConfigFiles', () => {
 
   it('opencode baseUrl 缺失 /v1 时补齐（AI SDK 需要完整 /v1）', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
       providerName: 'openai',
       resolved: { apiKey: 'sk-open', baseUrl: 'https://api.example.com', model: 'gpt-5' },
     });
@@ -149,7 +149,7 @@ describe('buildConfigFiles', () => {
 
   it('opencode 按供应商协议推导 npm 包（anthropic/responses）', () => {
     const anthropicFiles = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
       providerName: 'anthropic',
       apiProtocol: 'anthropic-messages',
       resolved: { apiKey: 'sk-a', baseUrl: 'https://api.example.com/v1', model: 'claude-sonnet-4' },
@@ -158,7 +158,7 @@ describe('buildConfigFiles', () => {
     expect(anthropicObj.provider['cherry-anthropic'].npm).toBe('@ai-sdk/anthropic');
 
     const responsesFiles = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
       providerName: 'openai',
       apiProtocol: 'openai-responses',
       resolved: { apiKey: 'sk-r', baseUrl: 'https://api.example.com/v1', model: 'gpt-5' },
@@ -169,7 +169,7 @@ describe('buildConfigFiles', () => {
 
   it('pi 按供应商协议推导 api 类型（anthropic-messages，baseUrl 仅去尾斜杠）', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.PI],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.PI]!,
       providerName: 'anthropic',
       apiProtocol: 'anthropic-messages',
       resolved: { apiKey: 'sk-pi', baseUrl: 'https://api.example.com/v1', model: 'claude-sonnet-4' },
@@ -181,7 +181,7 @@ describe('buildConfigFiles', () => {
 
   it('codex 生成 codex-config（TOML wire_api）与 codex-auth（apikey）', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPENAI_CODEX],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPENAI_CODEX]!,
       providerName: 'openai',
       resolved: { apiKey: 'sk-codex', baseUrl: 'https://api.example.com/v1', model: 'gpt-5' },
     });
@@ -196,7 +196,7 @@ describe('buildConfigFiles', () => {
 
   it('opencode 生成 opencode-config（model 为 <key>/<model> + provider options）', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
       providerName: 'openai',
       resolved: { apiKey: 'sk-open', baseUrl: 'https://api.example.com/v1', model: 'gpt-5' },
     });
@@ -210,7 +210,7 @@ describe('buildConfigFiles', () => {
 
   it('opencode 写入模型元数据（modelLabel/limit.context/reasoning）', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
       providerName: 'anthropic',
       apiProtocol: 'anthropic-messages',
       resolved: {
@@ -233,7 +233,7 @@ describe('buildConfigFiles', () => {
 
   it('opencode 推理模型按 openai 协议写 reasoningEffort options', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
       providerName: 'openai',
       resolved: {
         apiKey: 'sk-o',
@@ -250,7 +250,7 @@ describe('buildConfigFiles', () => {
 
   it('gemini 生成 gemini-env（dotenv）与 gemini-settings（model.name）', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!,
       providerName: 'gemini',
       resolved: { apiKey: 'sk-gemini', baseUrl: 'https://api.example.com/v1beta', model: 'gemini-2.5-pro' },
     });
@@ -262,7 +262,7 @@ describe('buildConfigFiles', () => {
 
   it('gemini 网关模式 .env 强制注入 GOOGLE_GENAI_API_VERSION=v1beta', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!,
       providerName: 'gemini',
       resolved: { apiKey: '', baseUrl: 'http://127.0.0.1:9100', model: 'p1:gemini-2.5-pro' },
       gateway: true,
@@ -272,7 +272,7 @@ describe('buildConfigFiles', () => {
 
   it('qwen 生成 qwen-settings（modelProviders.openai + CHERRY_QWEN_API_KEY）', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.QWEN_CODE],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.QWEN_CODE]!,
       providerName: 'qwen',
       resolved: { apiKey: 'sk-qwen', baseUrl: 'https://api.example.com/v1', model: 'qwen-max' },
     });
@@ -285,7 +285,7 @@ describe('buildConfigFiles', () => {
 
   it('qwen 模型展示名写入 modelLabel（缺省回退 id）', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.QWEN_CODE],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.QWEN_CODE]!,
       providerName: 'qwen',
       resolved: {
         apiKey: 'sk-qwen',
@@ -300,7 +300,7 @@ describe('buildConfigFiles', () => {
 
   it('kimi 生成 kimi-config（providers/models/default_model）', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.KIMI_CODE],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.KIMI_CODE]!,
       providerName: 'kimi',
       resolved: { apiKey: 'sk-kimi', baseUrl: 'https://api.example.com/v1', model: 'kimi-k2' },
     });
@@ -314,7 +314,7 @@ describe('buildConfigFiles', () => {
 
   it('kimi max_context_size 优先模型目录 contextWindow', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.KIMI_CODE],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.KIMI_CODE]!,
       providerName: 'kimi',
       resolved: {
         apiKey: 'sk-kimi',
@@ -328,7 +328,7 @@ describe('buildConfigFiles', () => {
 
   it('pi 生成 pi-models 与 pi-settings（defaultProvider/defaultModel）', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.PI],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.PI]!,
       providerName: 'pi',
       resolved: { apiKey: 'sk-pi', baseUrl: 'https://api.example.com/v1', model: 'pi-mini' },
     });
@@ -344,7 +344,7 @@ describe('buildConfigFiles', () => {
 
   it('pi 写入模型元数据（name/contextWindow/reasoning）', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.PI],
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.PI]!,
       providerName: 'gemini',
       apiProtocol: 'google-gemini',
       resolved: {
@@ -367,7 +367,7 @@ describe('buildConfigFiles', () => {
   it('gemini 保留用户手动配置的非可写受管键（preferredEditor 等）', () => {
     const files = buildConfigFiles(
       {
-        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI],
+        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!,
         providerName: 'gemini',
         resolved: { apiKey: 'sk-gemini', baseUrl: 'https://api.example.com/v1beta', model: 'gemini-2.5-pro' },
       },
@@ -386,7 +386,7 @@ describe('buildConfigFiles', () => {
   it('qoder/copilot（provider-less）返回空数组', () => {
     for (const tool of [CodeCli.QODER_CLI, CodeCli.GITHUB_COPILOT_CLI]) {
       const files = buildConfigFiles({
-        preset: CODE_CLI_TOOL_PRESET_MAP[tool],
+        preset: CODE_CLI_TOOL_PRESET_MAP[tool]!,
         providerName: tool,
         resolved: { apiKey: 'x', baseUrl: 'https://api.example.com', model: 'm' },
       });
@@ -408,7 +408,7 @@ describe('buildConfigFiles', () => {
     const jsonTargets = new Set(['claude-settings', 'codex-auth', 'opencode-config', 'gemini-settings', 'qwen-settings', 'pi-models', 'pi-settings']);
     for (const tool of tools) {
       const files = buildConfigFiles({
-        preset: CODE_CLI_TOOL_PRESET_MAP[tool],
+        preset: CODE_CLI_TOOL_PRESET_MAP[tool]!,
         providerName: tool,
         resolved: { apiKey: 'sk-x', baseUrl: 'https://api.example.com', model: 'model-x' },
       });
@@ -426,7 +426,7 @@ describe('buildConfigFiles', () => {
 
 describe('clearConfigFiles', () => {
   it('claude 清理 managed env keys 保留用户 keys', () => {
-    const files = clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE], {
+    const files = clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!, {
       'claude-settings': JSON.stringify({
         env: { ANTHROPIC_AUTH_TOKEN: 'x', ANTHROPIC_MODEL: 'm', CUSTOM: 'keep' },
       }),
@@ -439,7 +439,7 @@ describe('clearConfigFiles', () => {
   });
 
   it('qwen 清理 platform 注入的 security.auth.selectedType 与 model（用户键保留）', () => {
-    const files = clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[CodeCli.QWEN_CODE], {
+    const files = clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[CodeCli.QWEN_CODE]!, {
       'qwen-settings': JSON.stringify({
         security: { auth: { selectedType: 'openai', userKey: 'keep' } },
         model: 'qwen-max',
@@ -454,7 +454,7 @@ describe('clearConfigFiles', () => {
   });
 
   it('codex 无现有 auth 时返回 codex-auth 删除指令', () => {
-    const files = clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPENAI_CODEX], {
+    const files = clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPENAI_CODEX]!, {
       'codex-auth': JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: 'x' }),
     });
     const auth = files.find((f) => f.target === 'codex-auth');
@@ -462,7 +462,7 @@ describe('clearConfigFiles', () => {
   });
 
   it('pi 清理 cherry- 前缀 provider', () => {
-    const files = clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[CodeCli.PI], {
+    const files = clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[CodeCli.PI]!, {
       'pi-models': JSON.stringify({ providers: { 'cherry-pi': { apiKey: 'x' }, user: { apiKey: 'y' } } }),
       'pi-settings': JSON.stringify({ defaultProvider: 'cherry-pi', defaultModel: 'm' }),
     });
@@ -475,7 +475,7 @@ describe('clearConfigFiles', () => {
 
   it('provider-less 工具 clear 返回空数组', () => {
     for (const tool of [CodeCli.QODER_CLI, CodeCli.GITHUB_COPILOT_CLI]) {
-      expect(clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[tool])).toEqual([]);
+      expect(clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[tool]!)).toEqual([]);
     }
   });
 });

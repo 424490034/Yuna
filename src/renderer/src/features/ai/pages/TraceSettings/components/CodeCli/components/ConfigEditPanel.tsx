@@ -99,6 +99,11 @@ const ConfigEditor = styled(Input.TextArea)`
   font-size: ${FontSize.XSmall};
 `;
 
+// info 模型下拉（占满整行，显式 string 泛型保持 onChange 推断）
+const StyledSelect = styled(Select<string>)`
+  width: 100%;
+`;
+
 // info 解析 raw 配置 JSON（空文本返回空对象，非法返回 null）
 function parseRawConfig(raw: string): Record<string, unknown> | null {
   const trimmed = raw.trim();
@@ -274,8 +279,7 @@ export function ConfigEditPanel({
             onChange={handleToolFieldsChange}
           />
         ) : (
-          <Select
-            style={{ width: '100%' }}
+          <StyledSelect
             placeholder="请选择模型"
             value={selectedModelId ?? undefined}
             onChange={(value) => {

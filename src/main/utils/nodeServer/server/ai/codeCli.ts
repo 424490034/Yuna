@@ -335,6 +335,11 @@ export async function launchToolHandler({
     return {
       data: { success: false, message: `未知的 CLI 工具: ${input.toolId}` },
     };
+  // info 可执行文件名白名单：拒绝绕过 preset 指定任意命令，防止注入执行
+  if (input.executable !== preset.executable)
+    return {
+      data: { success: false, message: `可执行文件名不匹配: ${input.executable}` },
+    };
   const resolved = await resolveToolProvider(input.toolId, input.providerId);
   let launchResolved = resolved;
   if (input.gateway) {

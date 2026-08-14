@@ -32,10 +32,10 @@ const presetFixture = (id: string, overrides: Partial<CodeCliToolPreset> = {}): 
 
 jest.mock('../../../../../../shared/data/presets/codeCliTools', () => ({
   CODE_CLI_TOOL_PRESET_MAP: {
-    'claude-code': presetFixture('claude-code', { modelProtocol: 'anthropic-messages', packageName: '@anthropic-ai/claude-code' }),
-    'openai-codex': presetFixture('openai-codex', { modelProtocol: 'openai-responses', packageName: '@openai/codex' }),
-    'gemini-cli': presetFixture('gemini-cli', { modelProtocol: 'gemini', packageName: '@google/gemini-cli' }),
-    'qoder-cli': presetFixture('qoder-cli', { loginHint: 'manual-login' }),
+    'claude-code': presetFixture('claude-code', { modelProtocol: 'anthropic-messages', packageName: '@anthropic-ai/claude-code', executable: 'claude' }),
+    'openai-codex': presetFixture('openai-codex', { modelProtocol: 'openai-responses', packageName: '@openai/codex', executable: 'codex' }),
+    'gemini-cli': presetFixture('gemini-cli', { modelProtocol: 'gemini', packageName: '@google/gemini-cli', executable: 'gemini' }),
+    'qoder-cli': presetFixture('qoder-cli', { loginHint: 'manual-login', executable: 'qoderclicn' }),
   },
 }));
 

@@ -17,7 +17,7 @@ describe('buildOwnLoginFiles - Claude', () => {
   it('剥离受管凭证/模型 env 键，保留工具参数与用户自定义键', () => {
     const files = buildOwnLoginFiles(
       {
-        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE],
+        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!,
         providerName: 'claude',
         configBlob: { permissions: { defaultMode: 'acceptEdits' }, effortLevel: 'high' },
       },
@@ -42,7 +42,7 @@ describe('buildOwnLoginFiles - Codex', () => {
   it('剥离受管顶层键与 cherry provider，注入工具参数', () => {
     const files = buildOwnLoginFiles(
       {
-        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPENAI_CODEX],
+        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPENAI_CODEX]!,
         providerName: 'openai',
         configBlob: { permissionMode: 'fullAccess', reasoningEffort: 'high', goalMode: true, disableResponseStorage: true },
       },
@@ -65,7 +65,7 @@ describe('buildOwnLoginFiles - Codex', () => {
   it('own-login 剥离 codex-auth 残留平台 apikey 凭证，恢复自有登录态', () => {
     const files = buildOwnLoginFiles(
       {
-        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPENAI_CODEX],
+        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPENAI_CODEX]!,
         providerName: 'openai',
         configBlob: { permissionMode: 'fullAccess' },
       },
@@ -93,7 +93,7 @@ describe('buildOwnLoginFiles - Gemini', () => {
   it('剥离受管 settings 与 model.name，仅保留可写工具参数', () => {
     const files = buildOwnLoginFiles(
       {
-        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI],
+        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!,
         providerName: 'gemini',
         configBlob: { general: { defaultApprovalMode: 'auto_edit' } },
       },
@@ -116,7 +116,7 @@ describe('buildOwnLoginFiles - Qwen', () => {
   it('剥离 CHERRY_ env/模型与 model 段，保留可写参数', () => {
     const files = buildOwnLoginFiles(
       {
-        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.QWEN_CODE],
+        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.QWEN_CODE]!,
         providerName: 'qwen',
         configBlob: { tools: { approvalMode: 'auto' } },
       },
@@ -146,7 +146,7 @@ describe('buildOwnLoginFiles - Kimi', () => {
   it('剥离 CHERRY_ providers/models 与 default_model，保留可写参数', () => {
     const files = buildOwnLoginFiles(
       {
-        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.KIMI_CODE],
+        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.KIMI_CODE]!,
         providerName: 'kimi',
         configBlob: { default_permission_mode: 'auto' },
       },
@@ -164,7 +164,7 @@ describe('buildOwnLoginFiles - Kimi', () => {
 
 describe('buildOwnLoginFiles - 无 own-login 工具', () => {
   it('OpenCode 返回空数组', () => {
-    const files = buildOwnLoginFiles({ preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE], providerName: 'opencode' });
+    const files = buildOwnLoginFiles({ preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!, providerName: 'opencode' });
     expect(files).toEqual([]);
   });
 });

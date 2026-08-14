@@ -160,10 +160,14 @@ export function useCliPanel() {
         continue;
       }
       const provider = accounts.find((account) => account.id === providerId);
-      // info 网关虚拟条目摘要（本地网关 / 模型名）
+      // info 网关虚拟条目摘要（本地网关 / 模型名）；其余不在账户列表的 provider 视为已删除
       if (!provider) {
-        const gatewayModel = toolState.providers[providerId]?.modelId;
-        next[tool.value] = gatewayModel ? `本地网关 / ${gatewayModel}` : '本地 API 网关';
+        if (providerId === CLI_API_GATEWAY_PROVIDER_ID) {
+          const gatewayModel = toolState.providers[providerId]?.modelId;
+          next[tool.value] = gatewayModel ? `本地网关 / ${gatewayModel}` : '本地 API 网关';
+        } else {
+          next[tool.value] = '供应商已删除';
+        }
         continue;
       }
       const meta = resolveProviderMeta(provider, toolState.providers[providerId]);

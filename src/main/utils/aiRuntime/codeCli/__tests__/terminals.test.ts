@@ -69,14 +69,19 @@ describe('getMacTerminalCommand（macOS 终端启动命令）', () => {
     expect(shell).toContain('claude');
   });
 
-  it('TABBY 用剪贴板 + 模拟粘贴执行脚本', () => {
+  it('TABBY 用 tabby run 命令执行脚本（--working-dir 指定工作目录）', () => {
     const { command: cmd, args } = getMacTerminalCommand(TerminalApp.TABBY, directory, command, envPrefix);
-    expect(cmd).toBe('/bin/sh');
-    const shell = args[1];
-    expect(shell).toContain('set the clipboard');
-    expect(shell).toContain('keystroke "v" using {command down}');
-    expect(shell).toContain('cd');
-    expect(shell).toContain('/Users/xu/projects/demo');
+    expect(cmd).toBe('tabby');
+    expect(args[0]).toBe('run');
+    expect(args).toContain('--working-dir');
+    expect(args).toContain(directory);
+    expect(args).toContain('zsh');
+    expect(args).toContain('-lc');
+    const script = args[args.length - 1];
+    expect(script).toContain('export ANTHROPIC_API_KEY=sk-123');
+    expect(script).toContain('cd');
+    expect(script).toContain('/Users/xu/projects/demo');
+    expect(script).toContain('claude');
   });
 });
 
