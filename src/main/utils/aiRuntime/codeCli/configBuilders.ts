@@ -2,6 +2,7 @@
 
 import {
   CodeCli,
+  CLI_CONFIG_FILE_SPECS,
   type CliConfigTarget,
   type CliConfigWriteFile,
   type CodeCliToolPreset,
@@ -27,7 +28,9 @@ import {
   omitKeysByPrefix,
   openCodeNpmPackage,
   parseJson,
+  parseJsonOrNull,
   parseTomlSafe,
+  parseTomlOrNull,
   piApiName,
   piBaseUrl,
   providerKey,
@@ -81,6 +84,26 @@ export interface BuildConfigContext {
 
 // info 现有磁盘文件内容（target -> 文本）
 export type ExistingContent = Partial<Record<CliConfigTarget, string>>;
+
+/**
+ * 校验磁盘已有配置均可解析：全部可解析返回 null，否则返回错误提示。
+ * 写回前调用，防止磁盘文件语法错误时静默解析为空对象、覆盖清空用户原有配置。
+ * dotenv 目标无结构语法，跳过校验。
+ */
+export function validateExistingConfigsParseable(existing: ExistingContent): string | null {
+  const entries = Object.entries(existing ?? {}) as [CliConfigTarget, string][];
+  for (const [target, text] of entries) {
+    if (!text || !text.trim()) continue;
+    const spec = CLI_CONFIG_FILE_SPECS[target];
+    if (!spec || spec.language === 'dotenv') continue;
+    const parsed =
+      spec.language === 'toml' ? parseTomlOrNull(text) : parseJsonOrNull(text);
+    if (parsed === null) {
+      return `配置文件 ${spec.label} 语法错误，已中止写入，请先在 Raw 编辑器中修复后重试`;
+    }
+  }
+  return null;
+}
 
 /** Codex provider 展示名：remoteCompaction 开启时必须为 "OpenAI"，否则避让同名规避误判 */
 function resolveCodexProviderDisplayName(
@@ -201,8 +224,14 @@ function buildCodexFiles(
 }
 
 // info OpenCode 模型 limit：contextWindow 为正整数时写 limit.context（无 maxOutputTokens 数据源，仅写 context）
-function buildOpenCodeModelLimit(contextWindow?: number): { context: number } | undefined {
-  if (typeof contextWindow === 'number' && Number.isInteger(contextWindow) && contextWindow > 0) {
+function buildOpenCodeModelLimit(
+  contextWindow?: number,
+): { context: number } | undefined {
+  if (
+    typeof contextWindow === 'number' &&
+    Number.isInteger(contextWindow) &&
+    contextWindow > 0
+  ) {
     return { context: contextWindow };
   }
   return undefined;
@@ -218,14 +247,18 @@ function buildOpenCodeModelOptions(
   if (protocol === 'anthropic-messages') {
     if (reasoning) {
       modelConfig.reasoning = true;
-      modelConfig.options = { thinking: { budgetTokens: 10000, type: 'enabled' } };
+      modelConfig.options = {
+        thinking: { budgetTokens: 10000, type: 'enabled' },
+      };
     }
     return;
   }
   if (protocol === 'google-gemini') {
     if (reasoning) {
       modelConfig.reasoning = true;
-      modelConfig.options = { thinkingConfig: { includeThoughts: true, thinkingBudget: -1 } };
+      modelConfig.options = {
+        thinkingConfig: { includeThoughts: true, thinkingBudget: -1 },
+      };
     }
     return;
   }
@@ -245,7 +278,11 @@ function buildOpenCodeModelConfig(
     name: resolved.modelLabel ?? resolved.model,
     ...(modelLimit !== undefined ? { limit: modelLimit } : {}),
   };
-  buildOpenCodeModelOptions(modelConfig, protocol, resolved.supportsReasoning === true);
+  buildOpenCodeModelOptions(
+    modelConfig,
+    protocol,
+    resolved.supportsReasoning === true,
+  );
   return modelConfig;
 }
 
@@ -289,7 +326,10 @@ function buildOpenCodeFiles(
         },
         // info 模型元数据：展示名回退 id，contextWindow 有效时写 limit.context，推理模型按协议写 options
         models: {
-          [resolved.model]: buildOpenCodeModelConfig(resolved, apiProtocol ?? preset.modelProtocol ?? undefined),
+          [resolved.model]: buildOpenCodeModelConfig(
+            resolved,
+            apiProtocol ?? preset.modelProtocol ?? undefined,
+          ),
         },
       },
     },
@@ -442,7 +482,8 @@ function buildPiFiles(
             name: resolved.modelLabel ?? resolved.model,
             reasoning: resolved.supportsReasoning === true,
             input: ['text'],
-            ...(typeof resolved.contextWindow === 'number' && resolved.contextWindow > 0
+            ...(typeof resolved.contextWindow === 'number' &&
+            resolved.contextWindow > 0
               ? { contextWindow: resolved.contextWindow }
               : {}),
           },

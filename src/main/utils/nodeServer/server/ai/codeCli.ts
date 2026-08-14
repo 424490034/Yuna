@@ -29,6 +29,7 @@ import {
 import {
   buildConfigFiles,
   clearConfigFiles,
+  validateExistingConfigsParseable,
 } from '../../../aiRuntime/codeCli/configBuilders';
 import { buildOwnLoginFiles } from '../../../aiRuntime/codeCli/configOwnLogin';
 import {
@@ -52,7 +53,10 @@ function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
 }
 
 // info 工具语义 provider 名（写入配置文件 provider key 段，与部署域无关；OpenClaw 不走配置写盘链路）
-const PROVIDER_NAME_BY_TOOL: Record<Exclude<CodeCli, CodeCli.OPENCLAW>, string> = {
+const PROVIDER_NAME_BY_TOOL: Record<
+  Exclude<CodeCli, CodeCli.OPENCLAW>,
+  string
+> = {
   [CodeCli.CLAUDE_CODE]: 'claude',
   [CodeCli.OPENAI_CODEX]: 'codex',
   [CodeCli.OPEN_CODE]: 'opencode',
@@ -71,7 +75,10 @@ function createEmptyState(): CodeCliToolState {
 
 // info 剥离模型目录 id 的 provider 前缀（"anthropic/claude-sonnet-4-5" → "claude-sonnet-4-5"）
 // info 前端模型目录 id 为 provider/model 完整格式，写盘/启动需裸模型名；无前缀时原样返回
-function stripModelProviderPrefix(modelId: string, providerId?: string): string {
+function stripModelProviderPrefix(
+  modelId: string,
+  providerId?: string,
+): string {
   if (!providerId) return modelId;
   const prefix = `${providerId}/`;
   return modelId.startsWith(prefix) ? modelId.slice(prefix.length) : modelId;
@@ -120,11 +127,13 @@ async function resolveToolProvider(
 }
 
 // info 解析网关运行时（懒加载避免循环依赖），返回网关地址/key
-async function resolveGatewayRuntime(): Promise<{ baseUrl: string; apiKey: string } | null> {
+async function resolveGatewayRuntime(): Promise<{
+  baseUrl: string;
+  apiKey: string;
+} | null> {
   try {
-    const { resolveApiGatewayRuntime } = await import(
-      '../../../aiRuntime/runtimes/claudeCode/settingsBuilder'
-    );
+    const { resolveApiGatewayRuntime } =
+      await import('../../../aiRuntime/runtimes/claudeCode/settingsBuilder');
     return await resolveApiGatewayRuntime();
   } catch {
     return null;
@@ -169,7 +178,8 @@ function buildLaunchEnv(
     case CodeCli.CLAUDE_CODE:
       if (resolved.apiKey) env.ANTHROPIC_AUTH_TOKEN = resolved.apiKey;
       // info 与配置写入一致：Claude 二进制自行追加 /v1/messages，启动 env 同样去掉末尾 /v1
-      if (resolved.baseUrl) env.ANTHROPIC_BASE_URL = withoutTrailingApiVersion(resolved.baseUrl);
+      if (resolved.baseUrl)
+        env.ANTHROPIC_BASE_URL = withoutTrailingApiVersion(resolved.baseUrl);
       if (model) env.ANTHROPIC_MODEL = model;
       break;
     case CodeCli.OPENAI_CODEX:
@@ -178,7 +188,10 @@ function buildLaunchEnv(
     case CodeCli.GEMINI_CLI:
       if (resolved.apiKey) env.GEMINI_API_KEY = resolved.apiKey;
       // info 与配置写入一致：@google/genai 自行追加 /v1beta，启动 env 去掉末尾版本段
-      if (resolved.baseUrl) env.GOOGLE_GEMINI_BASE_URL = withoutTrailingApiVersion(resolved.baseUrl);
+      if (resolved.baseUrl)
+        env.GOOGLE_GEMINI_BASE_URL = withoutTrailingApiVersion(
+          resolved.baseUrl,
+        );
       if (gateway) env.GOOGLE_GENAI_API_VERSION = 'v1beta';
       break;
     case CodeCli.QWEN_CODE:
@@ -338,7 +351,10 @@ export async function launchToolHandler({
   // info 可执行文件名白名单：拒绝绕过 preset 指定任意命令，防止注入执行
   if (input.executable !== preset.executable)
     return {
-      data: { success: false, message: `可执行文件名不匹配: ${input.executable}` },
+      data: {
+        success: false,
+        message: `可执行文件名不匹配: ${input.executable}`,
+      },
     };
   const resolved = await resolveToolProvider(input.toolId, input.providerId);
   let launchResolved = resolved;
@@ -351,10 +367,18 @@ export async function launchToolHandler({
     const gatewayRuntime = await resolveGatewayRuntime();
     if (!gatewayRuntime) {
       return {
-        data: { success: false, message: '本地网关启动失败，无法以网关模式启动' },
+        data: {
+          success: false,
+          message: '本地网关启动失败，无法以网关模式启动',
+        },
       };
     }
-    launchResolved = applyGatewayOverride(resolved, gatewayRuntime, input.providerId, input.modelId);
+    launchResolved = applyGatewayOverride(
+      resolved,
+      gatewayRuntime,
+      input.providerId,
+      input.modelId,
+    );
   }
   // info 非网关：modelId 可能为前端目录 id（provider/model），剥离前缀后透传，避免 ANTHROPIC_MODEL 带斜杠
   const rawModelId =
@@ -371,7 +395,12 @@ export async function launchToolHandler({
   return {
     data: await launchTool(
       launchInput,
-      buildLaunchEnv(preset, launchResolved, input.gateway ? undefined : rawModelId, input.gateway === true),
+      buildLaunchEnv(
+        preset,
+        launchResolved,
+        input.gateway ? undefined : rawModelId,
+        input.gateway === true,
+      ),
     ),
   };
 }
@@ -396,7 +425,11 @@ interface WriteConfigInput {
   model?: string;
   config?: Record<string, unknown>;
   // info 模型元数据（前端模型目录透传，builders 用于写 modelLabel/contextWindow/reasoning）
-  modelMeta?: { modelLabel?: string; contextWindow?: number; supportsReasoning?: boolean };
+  modelMeta?: {
+    modelLabel?: string;
+    contextWindow?: number;
+    supportsReasoning?: boolean;
+  };
   gateway?: boolean;
   ownLogin?: boolean;
   // info raw 多文件原样写回（仅允许受管目标路径）
@@ -410,8 +443,19 @@ export async function writeConfigFilesHandler({
 }: {
   requestBody: { body: WriteConfigInput };
 }): Promise<{ data: { success: boolean; message?: string } }> {
-  const { toolId, providerId, apiKey, baseUrl, model, modelMeta, config, gateway, ownLogin, rawWrite, files } =
-    requestBody.body;
+  const {
+    toolId,
+    providerId,
+    apiKey,
+    baseUrl,
+    model,
+    modelMeta,
+    config,
+    gateway,
+    ownLogin,
+    rawWrite,
+    files,
+  } = requestBody.body;
   const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCliId];
   if (!preset)
     return { data: { success: false, message: `未知的 CLI 工具: ${toolId}` } };
@@ -425,11 +469,19 @@ export async function writeConfigFilesHandler({
     const targets = getCliConfigTargets(preset.id);
     const allowedTargets = new Set<string>(targets);
     const rawWriteFiles: CliConfigWriteFile[] = (files ?? [])
-      .filter((file) => allowedTargets.has(file.target) && typeof file.content === 'string')
-      .map((file) => ({ target: file.target as CliConfigTarget, content: file.content }));
+      .filter(
+        (file) =>
+          allowedTargets.has(file.target) && typeof file.content === 'string',
+      )
+      .map((file) => ({
+        target: file.target as CliConfigTarget,
+        content: file.content,
+      }));
     if (rawWriteFiles.length === 0)
       return { data: { success: false, message: '没有可写入的受管配置文件' } };
-    const rawResult = await enqueueWrite(() => writeConfigFilesTx(preset.id, rawWriteFiles));
+    const rawResult = await enqueueWrite(() =>
+      writeConfigFilesTx(preset.id, rawWriteFiles),
+    );
     return {
       data: rawResult.ok
         ? { success: true }
@@ -441,6 +493,8 @@ export async function writeConfigFilesHandler({
   if (ownLogin) {
     const targets = getCliConfigTargets(preset.id);
     const existing = await readAllConfigFiles(targets);
+    const parseError = validateExistingConfigsParseable(existing);
+    if (parseError) return { data: { success: false, message: parseError } };
     const ownLoginFiles = buildOwnLoginFiles(
       {
         preset,
@@ -449,7 +503,9 @@ export async function writeConfigFilesHandler({
       },
       existing,
     );
-    const ownResult = await enqueueWrite(() => writeConfigFilesTx(preset.id, ownLoginFiles));
+    const ownResult = await enqueueWrite(() =>
+      writeConfigFilesTx(preset.id, ownLoginFiles),
+    );
     return {
       data: ownResult.ok
         ? { success: true }
@@ -480,7 +536,10 @@ export async function writeConfigFilesHandler({
     baseUrlValue = provider.baseUrl ?? '';
     // info 显式传入的 model 优先（网关模式用户所选模型），否则回退 provider 默认模型
     // info 前端 model 可能为目录 id（provider/model），剥离前缀后写盘
-    modelValue = stripModelProviderPrefix(model ?? provider.model ?? '', providerId);
+    modelValue = stripModelProviderPrefix(
+      model ?? provider.model ?? '',
+      providerId,
+    );
   }
   if (!apiKeyValue && !providerId)
     return {
@@ -511,7 +570,10 @@ export async function writeConfigFilesHandler({
     const gatewayRuntime = await resolveGatewayRuntime();
     if (!gatewayRuntime) {
       return {
-        data: { success: false, message: '本地网关启动失败，无法以网关模式写入配置' },
+        data: {
+          success: false,
+          message: '本地网关启动失败，无法以网关模式写入配置',
+        },
       };
     }
     apiKeyValue = gatewayRuntime.apiKey;
@@ -527,23 +589,31 @@ export async function writeConfigFilesHandler({
   // info 读取磁盘已有配置（合并保留用户自定义内容，与 own-login/clear 分支一致）
   const targets = getCliConfigTargets(preset.id);
   const existing = await readAllConfigFiles(targets);
-  const configFiles = buildConfigFiles({
-    preset,
-    providerName: PROVIDER_NAME_BY_TOOL[preset.id],
-    resolved: {
-      apiKey: apiKeyValue,
-      baseUrl: baseUrlValue,
-      model: modelValue,
-      // info 模型展示名/上下文窗口/推理能力由前端模型目录透传，缺省时 builders 回退 model id
-      modelLabel: modelMeta?.modelLabel,
-      contextWindow: modelMeta?.contextWindow,
-      supportsReasoning: modelMeta?.supportsReasoning,
+  // info 写回防护：磁盘配置语法错误时中止，避免解析为空后覆盖清空用户原有配置
+  const parseError = validateExistingConfigsParseable(existing);
+  if (parseError) return { data: { success: false, message: parseError } };
+  const configFiles = buildConfigFiles(
+    {
+      preset,
+      providerName: PROVIDER_NAME_BY_TOOL[preset.id],
+      resolved: {
+        apiKey: apiKeyValue,
+        baseUrl: baseUrlValue,
+        model: modelValue,
+        // info 模型展示名/上下文窗口/推理能力由前端模型目录透传，缺省时 builders 回退 model id
+        modelLabel: modelMeta?.modelLabel,
+        contextWindow: modelMeta?.contextWindow,
+        supportsReasoning: modelMeta?.supportsReasoning,
+      },
+      apiProtocol: apiProtocol ?? undefined,
+      configBlob: config,
+      gateway: gateway === true,
     },
-    apiProtocol: apiProtocol ?? undefined,
-    configBlob: config,
-    gateway: gateway === true,
-  }, existing);
-  const result = await enqueueWrite(() => writeConfigFilesTx(preset.id, configFiles));
+    existing,
+  );
+  const result = await enqueueWrite(() =>
+    writeConfigFilesTx(preset.id, configFiles),
+  );
   return {
     data: result.ok
       ? { success: true }
@@ -585,6 +655,9 @@ export async function clearConfigHandler({
     return { data: { success: true } };
   const targets = getCliConfigTargets(preset.id);
   const existing = await readAllConfigFiles(targets);
+  // info 写回防护：磁盘配置语法错误时中止，避免解析为空后覆盖清空用户原有配置
+  const parseError = validateExistingConfigsParseable(existing);
+  if (parseError) return { data: { success: false, message: parseError } };
   const files = clearConfigFiles(preset, existing);
   if (files.length === 0) return { data: { success: true } };
   const result = await enqueueWrite(() => writeConfigFilesTx(preset.id, files));

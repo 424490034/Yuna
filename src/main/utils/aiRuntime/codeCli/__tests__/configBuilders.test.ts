@@ -3,7 +3,7 @@
 import { CodeCli } from '../../../../../shared/types/codeCli';
 import type { CliConfigWriteFile } from '../../../../../shared/types/codeCli';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../shared/data/presets/codeCliTools';
-import { buildConfigFiles, clearConfigFiles } from '../configBuilders';
+import { buildConfigFiles, clearConfigFiles, validateExistingConfigsParseable } from '../configBuilders';
 
 // info 从写文件联合类型中取出必填 content
 function contentOf(file: CliConfigWriteFile): string {
@@ -477,5 +477,36 @@ describe('clearConfigFiles', () => {
     for (const tool of [CodeCli.QODER_CLI, CodeCli.GITHUB_COPILOT_CLI]) {
       expect(clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[tool]!)).toEqual([]);
     }
+  });
+});
+
+describe('validateExistingConfigsParseable', () => {
+  it('空/未定义输入视为可解析', () => {
+    expect(validateExistingConfigsParseable({})).toBeNull();
+    expect(validateExistingConfigsParseable(undefined as never)).toBeNull();
+  });
+
+  it('合法 JSON/TOML/JSONC 配置通过', () => {
+    expect(
+      validateExistingConfigsParseable({
+        'claude-settings': '// 注释\n{ "custom": 1, }',
+        'codex-config': 'model = "gpt-5"\n',
+        'gemini-env': 'GOOGLE_API_KEY=x',
+      }),
+    ).toBeNull();
+  });
+
+  it('坏 JSON 返回含文件名与修复指引的错误提示', () => {
+    const message = validateExistingConfigsParseable({
+      'claude-settings': '{ broken',
+    });
+    expect(message).toContain('Claude settings.json');
+    expect(message).toContain('Raw 编辑器');
+  });
+
+  it('坏 TOML（codex-config）返回错误提示', () => {
+    expect(
+      validateExistingConfigsParseable({ 'codex-config': 'model = "unterminated' }),
+    ).not.toBeNull();
   });
 });

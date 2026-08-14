@@ -49,6 +49,7 @@ jest.mock('../../../../aiRuntime/codeCli/packageManager', () => ({
 jest.mock('../../../../aiRuntime/codeCli/configBuilders', () => ({
   buildConfigFiles: jest.fn(),
   clearConfigFiles: jest.fn(),
+  validateExistingConfigsParseable: jest.fn(() => null),
 }));
 
 jest.mock('../../../../aiRuntime/codeCli/configOwnLogin', () => ({
@@ -77,7 +78,7 @@ jest.mock('../../../../aiRuntime/runtimes/claudeCode/settingsBuilder', () => ({
 import { getProviderService } from '../../../../openclaw/services/providers/provider-service';
 import { getApiKey } from '../../../../openclaw/utils/secure-storage';
 import { installPackage, uninstallPackage, getInstalledVersion, getLatestVersion } from '../../../../aiRuntime/codeCli/packageManager';
-import { buildConfigFiles, clearConfigFiles } from '../../../../aiRuntime/codeCli/configBuilders';
+import { buildConfigFiles, clearConfigFiles, validateExistingConfigsParseable } from '../../../../aiRuntime/codeCli/configBuilders';
 import { buildOwnLoginFiles } from '../../../../aiRuntime/codeCli/configOwnLogin';
 import { writeConfigFiles, readAllConfigFiles } from '../../../../aiRuntime/codeCli/configWriter';
 import { launchTool } from '../../../../aiRuntime/codeCli/launcher';
@@ -110,6 +111,7 @@ const mocked = {
   getLatestVersion: getLatestVersion as jest.Mock,
   buildConfigFiles: buildConfigFiles as jest.Mock,
   clearConfigFiles: clearConfigFiles as jest.Mock,
+  validateExistingConfigsParseable: validateExistingConfigsParseable as jest.Mock,
   buildOwnLoginFiles: buildOwnLoginFiles as jest.Mock,
   writeConfigFiles: writeConfigFiles as jest.Mock,
   readAllConfigFiles: readAllConfigFiles as jest.Mock,
@@ -367,6 +369,21 @@ describe('writeConfigFilesHandler', () => {
     const [buildCtx] = mocked.buildConfigFiles.mock.calls[0];
     expect(buildCtx).toEqual(expect.objectContaining({ preset: expect.objectContaining({ id: 'claude-code' }) }));
     expect(mocked.writeConfigFiles).toHaveBeenCalledWith('claude-code', [{ target: 'claude-settings', content: '{}' }]);
+  });
+
+  it('磁盘已有配置语法错误时中止写入，返回修复指引', async () => {
+    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: { p1: { modelId: 'claude-3' } }, current: 'p1', installStatus: 'installed' } });
+    mocked.getProviderService.mockReturnValue({
+      getAccount: jest.fn().mockResolvedValue({ id: 'p1', label: 'P', baseUrl: 'https://x', model: 'm1' }),
+      listAccounts: jest.fn().mockResolvedValue([]),
+    });
+    mocked.getApiKey.mockResolvedValue('sk');
+    mocked.validateExistingConfigsParseable.mockReturnValueOnce('配置文件 Claude settings.json 语法错误，已中止写入');
+    const result = await writeConfigFilesHandler(makeRequest({ toolId: 'claude-code', providerId: 'p1' }));
+    expect(result.data.success).toBe(false);
+    expect(result.data.message).toContain('语法错误');
+    expect(mocked.buildConfigFiles).not.toHaveBeenCalled();
+    expect(mocked.writeConfigFiles).not.toHaveBeenCalled();
   });
 
   it('providerId 未配置 API Key 返回失败', async () => {

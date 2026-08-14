@@ -3,6 +3,7 @@
 import { collectClaudeDetailedModels } from './claudeModels';
 import {
   CLAUDE_MANAGED_ENV_KEYS,
+  CLAUDE_MANAGED_TOP_LEVEL_KEYS,
   GEMINI_WRITABLE_SETTINGS_KEYS,
   KIMI_WRITABLE_SECTION_KEYS,
   KIMI_WRITABLE_TOP_LEVEL_KEYS,
@@ -46,7 +47,8 @@ function pickSectionFields(source: Record<string, unknown>, managedKeys: Managed
 
 export function sanitizeClaudeConfigBlob(configBlob: Record<string, unknown> | undefined): Record<string, unknown> {
   const blob = asRecord(configBlob);
-  const next: Record<string, unknown> = { ...blob };
+  // info 仅保留受管顶层键（attribution/effortLevel），其余由下方 permissions/env 白名单补充
+  const next = pickTopLevel(blob, CLAUDE_MANAGED_TOP_LEVEL_KEYS);
   const defaultMode = asRecord(blob.permissions).defaultMode;
   if (isClaudePermissionMode(defaultMode)) next.permissions = { defaultMode };
   else delete next.permissions;

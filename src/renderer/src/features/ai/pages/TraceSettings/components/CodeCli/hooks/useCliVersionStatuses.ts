@@ -24,12 +24,18 @@ export function useCliVersionStatuses(
   // info 已拉取最新版本的工具有序集合
   const fetchedRef = useRef<Set<string>>(new Set());
   const [, getLatest] = useGetLatestCodeCliVersion();
+  // info getLatest/toolIds 以 ref 持有：axios-hooks 每次渲染返回新函数、数组常量引用不稳定，
+  // info 直接放入依赖会导致 effect 反复清理重启，这里仅按稳定标识驱动
+  const getLatestRef = useRef(getLatest);
+  getLatestRef.current = getLatest;
+  const toolIdsRef = useRef(toolIds);
+  toolIdsRef.current = toolIds;
   const toolKey = toolIds.join('|');
 
   // info 对已安装工具拉取 npm 最新版本（一次性，失败静默保留 null）
   useEffect(() => {
     let cancelled = false;
-    const pending = toolIds.filter(
+    const pending = toolIdsRef.current.filter(
       (id) => configs[id]?.installStatus === 'installed' && !fetchedRef.current.has(id),
     );
     if (pending.length === 0) return;
@@ -37,7 +43,7 @@ export function useCliVersionStatuses(
       for (const toolId of pending) {
         fetchedRef.current.add(toolId);
         try {
-          const res = await getLatest({ data: { toolId } });
+          const res = await getLatestRef.current({ data: { toolId } });
           if (!cancelled) {
             setLatestMap((prev) => ({ ...prev, [toolId]: res.data?.data?.version ?? null }));
           }
@@ -51,7 +57,7 @@ export function useCliVersionStatuses(
     return () => {
       cancelled = true;
     };
-  }, [toolKey, configs, getLatest, toolIds]);
+  }, [toolKey, configs]);
 
   // info 派生每个工具的版本状态
   const statuses = useMemo(() => {

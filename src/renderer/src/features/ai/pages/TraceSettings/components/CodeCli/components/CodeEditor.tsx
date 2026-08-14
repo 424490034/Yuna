@@ -1,9 +1,12 @@
 // info 可编辑 Monaco 编辑器（受控组件，用于 raw 配置文件编辑）
 // info 复用本地自托管 monaco loader，避免外部 CDN
+// info 主题跟随应用主题（useUserThemeContext），避免硬编码 vs-dark 与全局不一致
 import { useCallback, useEffect, useRef } from 'react';
 import styled from 'styled-components';
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
 import { Color } from '../../../../../../../styles/Color';
+import { Theme } from '../../../../../../../consts/theme';
+import { useUserThemeContext } from '../../../../../../../providers/userThemeConfig';
 import { languageForExt } from '../../../../../../../features/openclaw/lib/monaco/loader';
 
 // info 编辑器容器
@@ -49,6 +52,13 @@ export function CodeEditor({
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
+  // info 应用主题（深色 vs-dark / 浅色 vs）
+  const { theme } = useUserThemeContext();
+  const monacoTheme = theme === Theme.Dark ? 'vs-dark' : 'vs';
+  // info 主题以 ref 持有：创建时取当前值，主题切换由下方 setTheme effect 实时更新，避免重建编辑器
+  const monacoThemeRef = useRef(monacoTheme);
+  monacoThemeRef.current = monacoTheme;
+
   // info 解析语言（显式 language > extension 推断）
   const resolvedLanguage = language ?? languageForExt(extension);
 
@@ -58,7 +68,7 @@ export function CodeEditor({
     const editor = monaco.editor.create(containerRef.current, {
       value: latestValueRef.current,
       language: resolvedLanguage,
-      theme: 'vs-dark',
+      theme: monacoThemeRef.current,
       readOnly: false,
       minimap: { enabled: false },
       scrollBeyondLastLine: false,
@@ -103,6 +113,11 @@ export function CodeEditor({
     if (model) monaco.editor.setModelLanguage(model, resolvedLanguage);
     externalUpdateRef.current = false;
   }, [resolvedLanguage]);
+
+  // info 主题变化时切换 Monaco 全局主题（无需重建编辑器）
+  useEffect(() => {
+    monaco.editor.setTheme(monacoTheme);
+  }, [monacoTheme]);
 
   // info 外部 value 变化时同步编辑器（用户编辑中不回写）
   useEffect(() => {

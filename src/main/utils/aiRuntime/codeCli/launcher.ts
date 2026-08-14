@@ -75,7 +75,8 @@ function writeWindowsBat(input: LaunchToolInput, env: Record<string, string>, ba
   const envPrefix = buildEnvPrefix(env, true);
   const extraParams = input.toolId === 'gemini-cli' ? buildGeminiParams(input.modelId) : [];
   const toolCommand = `${baseCommand}${extraParams.length ? ` ${extraParams.join(' ')}` : ''}`;
-  const content = `@echo off\r\nchcp 65001 > nul\r\ntitle Code CLI\r\n${envPrefix}pushd "${input.directory}"\r\n${toolCommand}\r\nif %errorlevel% neq 0 (\r\n  echo.命令执行失败，请检查配置后重试。\r\n  pause\r\n)\r\n`;
+  // info pushd 目录经 escapeBatchText 转义，防止 cmd 元字符（& | ^ 等）注入
+  const content = `@echo off\r\nchcp 65001 > nul\r\ntitle Code CLI\r\n${envPrefix}pushd "${escapeBatchText(input.directory)}"\r\n${toolCommand}\r\nif %errorlevel% neq 0 (\r\n  echo.命令执行失败，请检查配置后重试。\r\n  pause\r\n)\r\n`;
   writeFileSync(batPath, content, 'utf8');
   if (process.platform === 'win32') {
     chmodSync(batPath, 0o600);

@@ -136,6 +136,17 @@ export function parseJson(text: string): Record<string, unknown> {
   }
 }
 
+/** 严格解析 JSON：失败返回 null（写回路径识别坏语法，防止覆盖用户原文件） */
+export function parseJsonOrNull(text: string): Record<string, unknown> | null {
+  const trimmed = text.trim();
+  if (!trimmed) return {};
+  try {
+    return JSON.parse(stripJsonC(trimmed)) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
 /** 解析 TOML，失败回退空对象（错误信息可能内嵌源码，不做透出） */
 export function parseTomlSafe(text: string): Record<string, unknown> {
   if (!text) return {};
@@ -143,6 +154,17 @@ export function parseTomlSafe(text: string): Record<string, unknown> {
     return parseToml(text) as Record<string, unknown>;
   } catch {
     return {};
+  }
+}
+
+/** 严格解析 TOML：失败返回 null（写回路径识别坏语法，防止覆盖用户原文件） */
+export function parseTomlOrNull(text: string): Record<string, unknown> | null {
+  const trimmed = text.trim();
+  if (!trimmed) return {};
+  try {
+    return parseToml(trimmed) as Record<string, unknown>;
+  } catch {
+    return null;
   }
 }
 
