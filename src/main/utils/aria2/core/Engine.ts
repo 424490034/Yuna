@@ -59,7 +59,7 @@ export default class Engine {
   start() {
     // 获取进程ID文件路径
     const pidPath = getEnginePidPath();
-    aria2Logger.info('[Yuan-Aria2] Engie pid path:', pidPath);
+    aria2Logger.info('[Yuna-Aria2] Engie pid path:', pidPath);
 
     // 如果引擎已经在运行，直接返回
     if (this.instance) {
@@ -88,13 +88,13 @@ export default class Engine {
         unlink(pidPath, (err) => {
           if (err) {
             aria2Logger.warn(
-              `[Yuan-Aria2] Unlink engine process pid file failed: ${err}`,
+              `[Yuna-Aria2] Unlink engine process pid file failed: ${err}`,
             );
           }
         });
       } catch (err) {
         aria2Logger.warn(
-          `[Yuan-Aria2] Unlink engine process pid file failed: ${err}`,
+          `[Yuna-Aria2] Unlink engine process pid file failed: ${err}`,
         );
       }
     });
@@ -103,13 +103,13 @@ export default class Engine {
     if (is.dev()) {
       this.instance.stdout?.on('data', (data) => {
         if (is.production()) {
-          aria2Logger.log('[Yuan-Aria2] engine stdout===>', data.toString());
+          aria2Logger.log('[Yuna-Aria2] engine stdout===>', data.toString());
         }
       });
 
       this.instance.stderr?.on('data', (data) => {
         if (is.production()) {
-          aria2Logger.log('[Yuan-Aria2] engine stderr===>', data.toString());
+          aria2Logger.log('[Yuna-Aria2] engine stderr===>', data.toString());
         }
       });
     }
@@ -120,7 +120,7 @@ export default class Engine {
    * 终止引擎子进程并清理实例引用
    */
   stop() {
-    aria2Logger.info('[Yuan-Aria2] engine.stop.instance');
+    aria2Logger.info('[Yuna-Aria2] engine.stop.instance');
     if (this.instance) {
       this.instance.kill(); // 终止子进程
       this.instance = null; // 清理实例引用
@@ -136,7 +136,7 @@ export default class Engine {
     writeFile(pidPath, pid, (err) => {
       if (err) {
         aria2Logger.error(
-          `[Yuan-Aria2] Write engine process pid failed: ${err}`,
+          `[Yuna-Aria2] Write engine process pid failed: ${err}`,
         );
       }
     });
@@ -157,7 +157,7 @@ export default class Engine {
     // 检查文件是否存在
     const binIsExist = existsSync(result);
     if (!binIsExist) {
-      aria2Logger.error('[Yuan-Aria2] engine bin is not exist:', result);
+      aria2Logger.error('[Yuna-Aria2] engine bin is not exist:', result);
       throw new Error('引擎缺失，请重新安装 : (');
     }
 

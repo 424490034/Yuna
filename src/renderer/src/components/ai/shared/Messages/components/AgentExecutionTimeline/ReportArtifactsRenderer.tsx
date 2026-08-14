@@ -1,6 +1,6 @@
 // info ReportArtifactsRenderer — 报告/产出物渲染器
 // info 在时间线中展示子智能体生成的报告和产出物，包含结构化内容、摘要和详细视图
-import React, { useMemo, useState, useCallback } from 'react';
+import React, { useMemo, useState, useCallback, useRef, useEffect } from 'react';
 import styled from 'styled-components';
 import { FileTextOutlined, DownOutlined, RightOutlined, CopyOutlined } from '@ant-design/icons';
 // info 设计 token
@@ -161,13 +161,24 @@ const ReportArtifactsRendererComponent: React.FC<ReportArtifactsRendererProps> =
   // info 展开状态
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  // info 复制状态定时器引用（组件卸载时清理避免 setState on unmounted）
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleToggle = useCallback(() => setExpanded((prev) => !prev), []);
   const handleCopy = useCallback(() => {
     navigator.clipboard.writeText(content).then(() => {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      // info 清理上一次的定时器避免重叠
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
     }).catch(() => {});
   }, [content]);
+
+  // info 组件卸载时清理复制定时器
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   // info 是否有内容
   const hasContent = content.length > 0;

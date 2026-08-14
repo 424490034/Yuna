@@ -16,7 +16,7 @@ function closeKKDesktopWin(): void {
 /** 创建 KK 桌面窗口 */
 function createKKDesktopWin(bounds: AIKKDesktopBounds): BrowserWindow {
   kkDesktopWin = new BrowserWindow({
-    title: 'Yuan KK 桌面助手',
+    title: 'Yuna KK 桌面助手',
     show: false,
     useContentSize: false,
     thickFrame: false,

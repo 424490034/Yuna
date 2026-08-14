@@ -112,7 +112,7 @@ export const THUMBAR_FOLDER_PATH = path.join(
 
 export const DOCS_PATH = path.join(homedir(), 'Documents');
 
-export const PEAR_FILES_PATH = path.join(DOCS_PATH, 'YUAN Files');
+export const PEAR_FILES_PATH = path.join(DOCS_PATH, 'Yuna Files');
 
 export const LOG_PATH = path.join(PEAR_FILES_PATH, 'log');
 

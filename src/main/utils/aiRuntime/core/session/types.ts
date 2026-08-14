@@ -107,7 +107,7 @@ export type PersistentMessagePart =
       isError?: boolean;
     }
   // info 错误块
-  | { type: 'error'; message: string; code?: string; retryable?: boolean }
+  | { type: 'error'; message: string; code?: string; retryable?: boolean; statusCode?: number }
   // info 文件块（向后兼容 MessageFilePart）
   | MessageFilePart
   // info 引用/来源块

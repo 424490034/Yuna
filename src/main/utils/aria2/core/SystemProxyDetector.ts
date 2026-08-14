@@ -51,7 +51,7 @@ export default class SystemProxyDetector {
       return null;
     } catch (err) {
       aria2Logger.warn(
-        '[Yuan-Aria2] detect system proxy failed:',
+        '[Yuna-Aria2] detect system proxy failed:',
         (err as Error).message,
       );
       return null;
@@ -76,7 +76,7 @@ export default class SystemProxyDetector {
         const proxyUrl = this.parseElectronProxyString(proxyString);
         if (proxyUrl) {
           aria2Logger.info(
-            '[Yuan-Aria2] detected system proxy via Electron session:',
+            '[Yuna-Aria2] detected system proxy via Electron session:',
             proxyUrl,
           );
           return { proxyUrl };
@@ -86,7 +86,7 @@ export default class SystemProxyDetector {
       return null;
     } catch (err) {
       aria2Logger.info(
-        '[Yuan-Aria2] Electron session proxy detection skipped:',
+        '[Yuna-Aria2] Electron session proxy detection skipped:',
         (err as Error).message,
       );
       return null;
@@ -177,13 +177,13 @@ export default class SystemProxyDetector {
       }
 
       aria2Logger.info(
-        '[Yuan-Aria2] detected system proxy via Windows registry:',
+        '[Yuna-Aria2] detected system proxy via Windows registry:',
         proxyUrl,
       );
       return { proxyUrl };
     } catch (err) {
       aria2Logger.info(
-        '[Yuan-Aria2] Windows registry proxy detection skipped:',
+        '[Yuna-Aria2] Windows registry proxy detection skipped:',
         (err as Error).message,
       );
       return null;

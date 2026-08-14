@@ -27,7 +27,7 @@ function getMastraDbPath(): string {
 export function getMastraStorage(): LibSQLStore {
   if (!storageInstance) {
     storageInstance = new LibSQLStore({
-      id: 'yuan-mastra-storage',
+      id: 'yuna-mastra-storage',
       url: getMastraDbPath(),
     });
     aiLogger.info('[mastraInstance] LibSQLStore 已创建');

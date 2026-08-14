@@ -160,6 +160,8 @@ export interface AiRuntimeToolCallRecord {
   result?: Record<string, unknown>;
   // info 调用时间戳
   timestamp: number;
+  // info a7: AI SDK toolCallId — 用于按调用粒度去重审批，避免同工具多次调用被 toolName 去重误伤
+  toolCallId?: string;
 }
 
 // info OpenClaw Skill 解析结果

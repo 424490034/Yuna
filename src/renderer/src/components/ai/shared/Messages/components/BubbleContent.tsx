@@ -133,6 +133,8 @@ interface BubbleContentProps {
   createdAt?: number;
   /** 是否显示骨架屏占位块（流式无内容时在内容区渲染） */
   showPlaceholder?: boolean;
+  /** 重试回调（ErrorBlock 重试按钮） */
+  onRetry?: () => void;
 }
 
 /** BubbleContent 组件 — 消息气泡内容渲染（Process/Result 双区架构） */
@@ -148,6 +150,7 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
   isPending,
   createdAt,
   showPlaceholder,
+  onRetry,
 }) => {
   // Process/Result 双区投影 — 流式消息使用 projectLiveMessageParts，已完成消息使用 projectCompletedMessageParts
   const { processEntries, resultEntries } = useMemo(() => {
@@ -294,7 +297,7 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
       {errorParts.length > 0 && (
         <>
           {errorParts.map((part) => (
-            <ErrorBlock key={part.id} part={part} />
+            <ErrorBlock key={part.id} part={part} onRetry={onRetry} />
           ))}
         </>
       )}

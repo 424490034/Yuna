@@ -3,9 +3,9 @@ export enum ShortcutStartMap {
   // info 软件基础快捷方式映射
 
   // info 最大化/最小化
-  YuanMaxOrMin = 'YUAN-MAX-OR-MIN',
+  YuanMaxOrMin = 'YUNA-MAX-OR-MIN',
   // info 全屏
-  YuanFullScreen = 'YUAN-FULL-SCREEN',
+  YuanFullScreen = 'YUNA-FULL-SCREEN',
   // info 乐享壁纸快捷方式映射
 
   // info 开启/关闭乐享壁纸

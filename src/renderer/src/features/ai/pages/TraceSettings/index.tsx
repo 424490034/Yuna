@@ -11,7 +11,7 @@ import { useTraceSettings } from './hooks/useTraceSettings';
 import { TraceDebugCard } from './components/TraceDebugCard';
 import { AIKKSettings } from './components/AIKK/AIKKSettings';
 import { WebSearchSettings } from './components/WebSearchSettings';
-import { CodeCliSettings } from './components/CodeCliSettings';
+import { CodeCliPanel } from './components/CodeCli/CodeCliPanel';
 import { FileProcessingTabContent } from './components/FileProcessingTabContent';
 import { ScheduledTasksSettings } from './components/ScheduledTasksSettings';
 import { QuickAssistantSettings } from './components/QuickAssistantSettings';
@@ -208,7 +208,7 @@ const SETTINGS_TABS = [
   {
     key: 'codecli',
     label: '编码 CLI',
-    children: <CodeCliSettings />,
+    children: <CodeCliPanel />,
   },
   {
     key: 'fileprocessing',

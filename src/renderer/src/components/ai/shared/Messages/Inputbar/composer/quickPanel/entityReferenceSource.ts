@@ -29,20 +29,26 @@ interface SessionInfo {
   messageCount: number;
 }
 
-// info 运行时会话列表缓存
-let cachedSessions: SessionInfo[] = [];
-let sessionCacheTime = 0;
+// info 按 featureType 隔离的会话列表缓存（防止跨 Feature 数据泄漏）
+interface SessionCacheEntry {
+  sessions: SessionInfo[];
+  cacheTime: number;
+}
+
+// info 缓存 Map：key = featureType
+const sessionCacheMap = new Map<string, SessionCacheEntry>();
 
 // info 引用 token ID 生成
 function referenceTokenId(sessionId: string): string {
   return `reference:${sessionId}`;
 }
 
-// info 获取会话列表（带缓存）
+// info 获取会话列表（带缓存，按 featureType 隔离）
 async function fetchSessions(featureType: string): Promise<SessionInfo[]> {
   const now = Date.now();
-  if (cachedSessions.length > 0 && now - sessionCacheTime < CACHE_TTL) {
-    return cachedSessions;
+  const cached = sessionCacheMap.get(featureType);
+  if (cached && cached.sessions.length > 0 && now - cached.cacheTime < CACHE_TTL) {
+    return cached.sessions;
   }
 
   try {
@@ -53,18 +59,22 @@ async function fetchSessions(featureType: string): Promise<SessionInfo[]> {
     const sessions = response.data?.data?.sessions || [];
     // info 按最后活跃时间降序排列
     sessions.sort((a, b) => (b.lastActiveAt || 0) - (a.lastActiveAt || 0));
-    cachedSessions = sessions.slice(0, REFERENCE_LIST_FETCH_LIMIT);
-    sessionCacheTime = now;
-    return cachedSessions;
+    const limited = sessions.slice(0, REFERENCE_LIST_FETCH_LIMIT);
+    sessionCacheMap.set(featureType, { sessions: limited, cacheTime: now });
+    return limited;
   } catch {
-    return cachedSessions;
+    // info 失败时返回该 featureType 的旧缓存
+    return cached?.sessions ?? [];
   }
 }
 
-// info 清除缓存
-export function clearEntityReferenceCache(): void {
-  cachedSessions = [];
-  sessionCacheTime = 0;
+// info 清除缓存（全部或指定 featureType）
+export function clearEntityReferenceCache(featureType?: string): void {
+  if (featureType) {
+    sessionCacheMap.delete(featureType);
+  } else {
+    sessionCacheMap.clear();
+  }
 }
 
 // info 获取已插入编辑器的 token ID 集合（用于防重复插入）

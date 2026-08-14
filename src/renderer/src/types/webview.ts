@@ -44,7 +44,7 @@ export interface WebViewConfig {
 export const WEBVIEW_CONFIGS: Record<WebViewType, WebViewConfig> = {
   [WebViewType.GENERAL]: {
     type: WebViewType.GENERAL,
-    userAgentSuffix: 'YuanPlatform/General',
+    userAgentSuffix: 'YunaPlatform/General',
     idPrefix: 'general-webview',
     interceptNewWindow: true,
     newWindowAction: 'current',
@@ -54,7 +54,7 @@ export const WEBVIEW_CONFIGS: Record<WebViewType, WebViewConfig> = {
 
   [WebViewType.EDGE_BROWSER]: {
     type: WebViewType.EDGE_BROWSER,
-    userAgentSuffix: 'YuanPlatform/Edge',
+    userAgentSuffix: 'YunaPlatform/Edge',
     idPrefix: 'edge-webview',
     interceptNewWindow: true,
     newWindowAction: 'new-tab',
@@ -64,7 +64,7 @@ export const WEBVIEW_CONFIGS: Record<WebViewType, WebViewConfig> = {
 
   [WebViewType.CONSOLE]: {
     type: WebViewType.CONSOLE,
-    userAgentSuffix: 'YuanPlatform/Console',
+    userAgentSuffix: 'YunaPlatform/Console',
     idPrefix: 'console-webview',
     interceptNewWindow: false,
     newWindowAction: 'external',

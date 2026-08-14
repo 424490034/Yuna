@@ -6,9 +6,10 @@ import type { ModelMessage, PrepareStepFunction, ToolSet } from 'ai';
 import type { FeatureAgent, FeatureAgentConfig } from './shared/featureAgent';
 import { AiRuntimeCore, getAiRuntimeCore } from '../core/AiRuntimeCore';
 import { getSqliteBackend } from '../core/session';
-import { createToolAdapter } from '../core/toolAdapter';
+import { createToolAdapter, clearApprovedTools, clearAllApprovedTools } from '../core/toolAdapter';
 import type { AnyAgentTool } from '../../ai/tools/_shared/toolTypes';
 import type { OpenClawSkill } from '../core/types';
+import { AiRuntimeError } from '../core/types';
 import type { TerminalChatParams } from './terminal/types';
 import type { EdgeChatSseEvent } from './edge/types';
 import { assembleSystemPrompt } from '../core/promptAssembler';
@@ -273,13 +274,19 @@ export function createFeatureAgent(
           }
         } catch (err) {
           // info 异常时补发 error 事件，避免前端永远 loading
+          // info 从 AiRuntimeError 提取结构化字段（与主流程 catch 一致）
+          const runtimeError = err instanceof AiRuntimeError ? err : null;
+          const errorCode = runtimeError?.code ?? 'CLAUDE_CODE_STREAM_ERROR';
           const errorMsg =
             err instanceof Error ? err.message : 'Claude Code 流式异常';
           aiLogger.warn(`[featureAgent] Plan 模式流式异常: ${errorMsg}`);
           yield {
             type: 'error' as const,
             message: errorMsg,
-            code: 'CLAUDE_CODE_STREAM_ERROR',
+            code: errorCode,
+            statusCode: runtimeError?.statusCode,
+            retryable: runtimeError?.retryable,
+            retryAfterMs: runtimeError?.retryAfterMs,
           };
           streamManager.updateStatus(conversationId, 'error');
           return;
@@ -737,27 +744,51 @@ export function createFeatureAgent(
             // info P0: 空回复检测 — 无文本且无工具调用时视为 Provider 限流/服务繁忙
             // info 发 error 事件而非 done，让前端展示明确错误而非口袋模糊提示
             if (!fullResponse && !hasToolCall) {
-              aiLogger.warn(
-                `[${featureType}] AI 返回为空（无文本、无工具调用），视为 Provider 异常`,
+              if (params.signal?.aborted) {
+                // info M4: 用户取消且无任何输出 → 广播 paused 收口 StreamManager 状态
+                // info 避免将用户主动取消误报为 Provider 空回复错误
+                aiLogger.info(
+                  `[${featureType}] 用户取消且无输出，广播暂停: conversationId=${conversationId}`,
+                );
+                streamManager.broadcastPaused(conversationId, {
+                  topicId: conversationId,
+                  executionId: 'default',
+                  finalMessage: { role: 'assistant', content: '' },
+                });
+              } else {
+                aiLogger.warn(
+                  `[${featureType}] AI 返回为空（无文本、无工具调用），视为 Provider 异常`,
+                );
+                queue.push({
+                  type: 'error',
+                  message: 'AI 返回内容为空，可能为限流或服务繁忙，请稍后重试',
+                  code: 'AI_EMPTY_RESPONSE',
+                  retryable: true,
+                });
+                streamManager.broadcastError(conversationId, {
+                  topicId: conversationId,
+                  executionId: 'default',
+                  error: new Error('AI_EMPTY_RESPONSE'),
+                });
+                // info 同步更新 DB 中 assistant 消息状态为 error
+                if (streamingAssistantMessageId) {
+                  void sessionManager.updateMessageContent(
+                    streamingAssistantMessageId,
+                    '',
+                    'error',
+                  );
+                }
+              }
+            } else if (params.signal?.aborted) {
+              // info M4: 用户取消但已有部分输出 → 广播 paused 而非 done，避免取消后误报完成
+              aiLogger.info(
+                `[${featureType}] 用户取消，广播暂停: conversationId=${conversationId}`,
               );
-              queue.push({
-                type: 'error',
-                message: 'AI 返回内容为空，可能为限流或服务繁忙，请稍后重试',
-                code: 'AI_EMPTY_RESPONSE',
-              });
-              streamManager.broadcastError(conversationId, {
+              streamManager.broadcastPaused(conversationId, {
                 topicId: conversationId,
                 executionId: 'default',
-                error: new Error('AI_EMPTY_RESPONSE'),
+                finalMessage: { role: 'assistant', content: fullResponse },
               });
-              // info 同步更新 DB 中 assistant 消息状态为 error/aborted
-              if (streamingAssistantMessageId) {
-                void sessionManager.updateMessageContent(
-                  streamingAssistantMessageId,
-                  '',
-                  params.signal?.aborted ? 'aborted' : 'error',
-                );
-              }
             } else {
               queue.push({
                 type: 'done',
@@ -787,10 +818,19 @@ export function createFeatureAgent(
                 .catch(() => {});
             }
 
+            // info 从 AiRuntimeError 提取结构化字段（classifyStreamError 已分类过）
+            const runtimeError = error instanceof AiRuntimeError ? error : null;
+            const errorCode = runtimeError?.code ?? 'AI_CHAT_FAILED';
+            const errorMsg = error instanceof Error ? error.message : String(error);
+
             streamManager.broadcastError(conversationId, {
               topicId: conversationId,
               executionId: 'default',
               error: error instanceof Error ? error : new Error(String(error)),
+              errorCode,
+              statusCode: runtimeError?.statusCode,
+              retryable: runtimeError?.retryable,
+              retryAfterMs: runtimeError?.retryAfterMs,
             });
             const elapsed = Date.now() - startTime;
             aiLogger.error(
@@ -799,8 +839,11 @@ export function createFeatureAgent(
 
             queue.push({
               type: 'error',
-              message: error instanceof Error ? error.message : String(error),
-              code: 'AI_CHAT_FAILED',
+              message: errorMsg,
+              code: errorCode,
+              statusCode: runtimeError?.statusCode,
+              retryable: runtimeError?.retryable,
+              retryAfterMs: runtimeError?.retryAfterMs,
             });
           } finally {
             // info 对话流程结束（正常/异常），关闭队列让 chat generator 退出 yield*
@@ -835,6 +878,8 @@ export function createFeatureAgent(
       await sessionManager.clearSession(conversationId);
       // info 清理自动命名记录（允许后续同 ID 会话重新命名）
       clearNamingRecord(conversationId);
+      // info 清理会话级工具审批缓存（防止内存泄漏）
+      clearApprovedTools(conversationId);
       // info 调用 Feature 特定的会话清理钩子
       config.onClearSession?.(conversationId);
     },
@@ -843,6 +888,8 @@ export function createFeatureAgent(
       await sessionManager.clearAll();
       // info 清除所有命名记录（允许后续同 ID 会话重新命名）
       clearAllNamingRecords();
+      // info 清理全部会话级工具审批缓存（防止内存泄漏）
+      clearAllApprovedTools();
       // info 调用 Feature 特定的全部会话清理钩子
       config.onClearAllSessions?.();
     },

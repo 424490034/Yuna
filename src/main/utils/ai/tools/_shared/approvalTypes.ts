@@ -38,6 +38,10 @@ export interface ApprovalDecision {
   reason?: string;
   // info 更新后的工具输入（如 AskUserQuestion 的用户答案）
   updatedInput?: Record<string, unknown>;
+  // info 工具名称（continue-conversation 主动执行工具用，registry 路径注入）
+  toolName?: string;
+  // info 原始工具入参（审批通过后主动执行工具用）
+  toolArgs?: Record<string, unknown>;
 }
 
 // info dispatch 决策 — ToolApprovalRegistry.dispatch() 的参数（与 PermissionResult 相同语义）
@@ -49,6 +53,8 @@ export interface PendingApproval {
   approvalId: string;
   // info 工具调用 ID（AI SDK toolCallId）
   toolCallId: string;
+  // info 归属会话 ID（用于按会话批量中止审批）
+  topicId?: string;
   // info 工具名称
   toolName: string;
   // info 原始工具输入参数
@@ -75,4 +81,8 @@ export interface ToolApprovalRespondPayload {
   topicId?: string;
   // info 锚点消息 ID（MCP 路径需要）
   anchorId?: string;
+  // info 工具名称（registry 路径恢复对话时透传，供 continue-conversation 主动执行工具）
+  toolName?: string;
+  // info 原始工具入参（registry 路径恢复对话时透传）
+  toolArgs?: Record<string, unknown>;
 }

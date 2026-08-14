@@ -33,7 +33,7 @@ function findExecutableInPath(
 
     if (/[\u4e00-\u9fff]/.test(softwareName)) {
       const chineseToEnglish: Record<string, string[]> = {
-        Yuna: ['yuan', 'yuanplatform', 'ape', 'apeplatform'],
+        Yuna: ['yuna', 'yuan', 'yuanplatform', 'ape', 'apeplatform'],
         腾讯会议: ['tencent', 'wemeet', 'meeting'],
         微信: ['wechat', 'weixin'],
       };
@@ -94,6 +94,7 @@ function findExecutableInPath(
 
                 if (/[\u4e00-\u9fff]/.test(softwareName)) {
                   const possibleNames = [
+                    'yuna',
                     'yuan',
                     'ape',
                     'platform',

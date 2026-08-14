@@ -7,13 +7,16 @@ import { aiLogger } from '../../logger';
 // info 按字符数/2 估算 token 数（中英文混合场景下的粗糙近似）
 // info 中文 1 字符 ≈ 1-2 token，英文 1 字符 ≈ 0.25 token，取 0.5 作为折中
 export function estimateTokens(text: string): number {
-  let count = 0;
+  // info 空字符串不计 token（修复 Math.max(1, 0) 导致空内容被计 1 token）
+  if (!text) return 0;
+
   let chineseChars = 0;
   let otherChars = 0;
 
   for (const ch of text) {
-    const code = ch.charCodeAt(0);
-    // info 中文字符范围（含 CJK 扩展）：约 1.5 token/字
+    // info 使用 codePointAt 获取 Unicode 码点（正确处理 CJK 扩展 B/emoji 等代理对字符）
+    const code = ch.codePointAt(0) ?? 0;
+    // info 中文字符范围（含 CJK 扩展 B）：约 1.5 token/字
     if (
       (code >= 0x4e00 && code <= 0x9fff) ||
       (code >= 0x3400 && code <= 0x4dbf) ||
@@ -27,8 +30,7 @@ export function estimateTokens(text: string): number {
   }
 
   // info 中文按 1.5 token/字，英文/符号按 0.3 token/字符
-  count = Math.ceil(chineseChars * 1.5 + otherChars * 0.3);
-  return Math.max(1, count);
+  return Math.max(1, Math.ceil(chineseChars * 1.5 + otherChars * 0.3));
 }
 
 // info 估算单条 ModelMessage 的 token 数

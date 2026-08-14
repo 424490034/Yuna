@@ -1533,9 +1533,11 @@ export class AgentSessionRuntimeService {
       },
       cancel: () => {
         // info 流被取消时关闭当前轮次
+        // info M8: 调用 markTurnTerminal 收口会话状态，避免会话永久卡 active
         if (entry.currentTurn) {
           entry.currentTurn.terminalStatus = 'paused';
         }
+        this.markTurnTerminal(sessionId, 'paused');
       },
     });
   }
@@ -1846,14 +1848,9 @@ export class AgentSessionRuntimeService {
           saveRuntimeResumeToken(entry.sessionId, event.token);
         }
         break;
-      case 'turn-complete':
-        // info 通知 terminal listener
-        if (entry.currentTurn) {
-          entry.terminalListener?.onTurnComplete(
-            entry.sessionId,
-            entry.currentTurn.turnId,
-          );
-        }
+      case 'turn-complete': {
+        // info 捕获轮次 ID（terminalListener 触发 markTurnTerminal 清理前）
+        const turnId = entry.currentTurn?.turnId;
         // info 标记推理结束
         entry.persistenceListener?.onReasoningEnd();
         // info 持久化消息
@@ -1886,24 +1883,44 @@ export class AgentSessionRuntimeService {
           // info 持久化 assistant 消息
           this.saveAssistantMessage(entry);
         }
-        // info 通过 StreamManager 广播轮次完成事件
+        // info 通过 StreamManager 广播轮次完成事件（currentTurn 仍有效，executionId 正确）
         this.broadcastDoneViaStreamManager(entry);
-        break;
-      case 'steer-boundary':
-        // info 通知 terminal listener 轮次暂停
-        if (entry.currentTurn) {
-          entry.terminalListener?.onTurnPaused(
-            entry.sessionId,
-            entry.currentTurn.turnId,
-          );
+        // info 最后通知 terminal listener 触发 markTurnTerminal 收口并调度下一轮
+        if (turnId) {
+          entry.terminalListener?.onTurnComplete(entry.sessionId, turnId);
         }
-        // info 处理滚动状态：steer 注入后开始滚动，关闭当前轮次 A1a，调度延续轮次 A2
+        break;
+      }
+      case 'steer-boundary': {
+        // info 捕获当前轮次 A1a 的引用与 turnId（terminalListener 清理前）
+        const steerTurn = entry.currentTurn;
+        const steerTurnId = steerTurn?.turnId;
+        // info 关闭当前轮次 A1a 的 controller，使流消费者收到 done 并正确广播
+        if (steerTurn) {
+          steerTurn.terminalStatus = 'paused';
+          try {
+            (
+              steerTurn as unknown as {
+                controller?: ReadableStreamDefaultController<UIMessageChunk>;
+              }
+            ).controller?.close();
+          } catch {
+            // info 忽略已关闭的 controller 错误
+          }
+        }
+        // info 通过 StreamManager 广播 steer 边界（暂停事件），currentTurn 仍指向 A1a，executionId 正确
+        this.broadcastPausedViaStreamManager(entry);
+        // info 通知 terminal listener 触发 markTurnTerminal('paused') 收口轮次状态
+        if (steerTurnId) {
+          entry.terminalListener?.onTurnPaused(entry.sessionId, steerTurnId);
+        }
+        // info 进入滚动状态，缓冲 post-steer 块
         entry.rolling = true;
         entry.rollBuffer = [];
         entry.rollSteerInputs = event.inputs;
-        // info 判断是否保持 headless 模式：仅在 pre-steer 轮次为 headless 且所有 steer 输入都来自 headless 消息时保持
+        // info 判断是否保持 headless 模式（使用已捕获的 A1a 引用，避免 terminalListener 清理后丢失）
         entry.rollHeadless =
-          entry.currentTurn?.headless === true &&
+          steerTurn?.headless === true &&
           event.inputs?.every(
             (input) => entry.headlessMessageIds?.has(input.message) === true,
           ) === true;
@@ -1913,22 +1930,8 @@ export class AgentSessionRuntimeService {
             entry.headlessMessageIds.delete(input.message);
           }
         }
-        // info 关闭当前轮次 A1a（terminalStatus + controller close）
-        if (entry.currentTurn) {
-          entry.currentTurn.terminalStatus = 'success';
-          try {
-            (
-              entry.currentTurn as unknown as {
-                controller?: ReadableStreamDefaultController<UIMessageChunk>;
-              }
-            ).controller?.close();
-          } catch {
-            // info 忽略已关闭的 controller 错误
-          }
-        }
-        // info 通过 StreamManager 广播 steer 边界（暂停事件）
-        this.broadcastPausedViaStreamManager(entry);
         break;
+      }
       case 'steer-undelivered':
         // info 未送达的 steer 消息重新入队到 pendingTurns
         if (event.inputs) {
@@ -1967,15 +1970,9 @@ export class AgentSessionRuntimeService {
           commands: event.commands,
         });
         break;
-      case 'error':
-        // info 通知 terminal listener
-        if (entry.currentTurn) {
-          entry.terminalListener?.onTurnError(
-            entry.sessionId,
-            entry.currentTurn.turnId,
-            event.error,
-          );
-        }
+      case 'error': {
+        // info 捕获轮次 ID（terminalListener 触发 markTurnTerminal 清理前）
+        const errorTurnId = entry.currentTurn?.turnId;
         // info 通知 trace 监听器
         if (entry.currentTurn) {
           entry.traceFlushListener?.onError?.(
@@ -2002,9 +1999,18 @@ export class AgentSessionRuntimeService {
           entry.persistenceListener?.flush().catch(() => {});
           entry.persistenceListener?.reset();
         }
-        // info 通过 StreamManager 广播错误事件
+        // info 通过 StreamManager 广播错误事件（currentTurn 仍有效，executionId 正确）
         this.broadcastErrorViaStreamManager(entry, event.error);
+        // info 最后通知 terminal listener 触发 markTurnTerminal('error') 收口
+        if (errorTurnId) {
+          entry.terminalListener?.onTurnError(
+            entry.sessionId,
+            errorTurnId,
+            event.error,
+          );
+        }
         break;
+      }
     }
   }
 

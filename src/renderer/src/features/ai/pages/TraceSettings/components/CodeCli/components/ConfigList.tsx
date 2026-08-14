@@ -1,0 +1,167 @@
+// info 编码 CLI provider 配置列表组件（antd + styled-components 实现）
+// info 支持拖拽排序（@dnd-kit ReorderableList）
+import { useMemo } from 'react';
+import styled from 'styled-components';
+import { Empty } from 'antd';
+import { Color } from '../../../../../../../styles/Color';
+import { FontSize } from '../../../../../../../styles/FontSize';
+import type { CliProviderConfig } from '../../../../../../../../../shared/types/codeCli';
+import {
+  CLI_OWN_LOGIN_PROVIDER_ID,
+  isApiGatewayProviderId,
+} from '../../../../../../../../../shared/types/codeCli';
+import type { ProviderAccount } from '../../../../../../../features/openclaw/lib/providers';
+import { ProviderCard } from './ProviderCard';
+import { ReorderableList } from './ReorderableList';
+
+// info 配置列表接口
+export interface ConfigListProps {
+  // info 工具名称（own-login 标题文案使用）
+  toolName: string;
+  // info 供应商列表（已过滤 + 排序，含虚拟条目）
+  providers: ProviderAccount[];
+  // info provider 配置表
+  providerConfigs: Record<string, CliProviderConfig>;
+  // info 当前启用的 provider id
+  currentProviderId: string | null;
+  // info 当前启用的模型名
+  currentProviderModelName?: string;
+  // info 解析供应商/模型展示名称
+  resolveMeta: (provider: ProviderAccount, cfg?: CliProviderConfig) => {
+    providerName: string;
+    modelName?: string;
+  };
+  // info 配置回调
+  onConfigure: (provider: ProviderAccount) => void;
+  // info 启用/停用回调
+  onToggleCurrent: (provider: ProviderAccount) => void;
+  // info 排序回调
+  onReorder: (nextProviders: ProviderAccount[]) => void | Promise<void>;
+  // info 搜索关键字（按供应商展示名过滤）
+  searchTerm?: string;
+  // info 正在启用/停用的 provider id（对应行按钮展示 loading）
+  togglingProviderId?: string | null;
+}
+
+// info 无匹配结果提示
+const NoMatch = styled.div`
+  padding: 24px 0;
+  text-align: center;
+  font-size: ${FontSize.Small};
+  color: ${Color.TextSecondary};
+`;
+
+/** 编码 CLI provider 配置列表组件 */
+export function ConfigList({
+  toolName,
+  providers,
+  providerConfigs,
+  currentProviderId,
+  currentProviderModelName,
+  resolveMeta,
+  onConfigure,
+  onToggleCurrent,
+  onReorder,
+  searchTerm,
+  togglingProviderId,
+}: ConfigListProps) {
+  // info 归一化搜索关键字（转小写去空白）
+  const normalizedSearch = searchTerm?.trim().toLowerCase() ?? '';
+
+  // info 按搜索关键字过滤供应商列表（own-login 按自身标题匹配）
+  const displayedProviders = useMemo(() => {
+    if (!normalizedSearch) return providers;
+    return providers.filter((provider) => {
+      const name =
+        provider.id === CLI_OWN_LOGIN_PROVIDER_ID
+          ? `使用 ${toolName} 自身登录`
+          : resolveMeta(provider, providerConfigs[provider.id]).providerName;
+      return name.toLowerCase().includes(normalizedSearch);
+    });
+  }, [providers, normalizedSearch, resolveMeta, providerConfigs, toolName]);
+
+  // info 无可用供应商空态
+  if (providers.length === 0) {
+    return (
+      <Empty
+        image={Empty.PRESENTED_IMAGE_SIMPLE}
+        description="暂无可用供应商，请先在「模型」页面配置"
+      />
+    );
+  }
+
+  // info 搜索无匹配提示
+  if (displayedProviders.length === 0) {
+    return <NoMatch>未找到匹配的供应商</NoMatch>;
+  }
+
+  // info 将指定供应商移到顶部（保持其余顺序）
+  const moveToTop = (provider: ProviderAccount) => {
+    if (providers[0]?.id === provider.id) return;
+    const nextProviders = [
+      provider,
+      ...providers.filter((candidate) => candidate.id !== provider.id),
+    ];
+    void Promise.resolve(onReorder(nextProviders)).catch(() => undefined);
+  };
+
+  return (
+    <ReorderableList
+      items={providers}
+      visibleItems={displayedProviders}
+      getId={(provider) => provider.id}
+      onReorder={onReorder}
+      gap="8px"
+      renderItem={(provider, _index, { dragging, dragHandleProps }) => {
+        // info 已在顶部的供应商不展示移到顶部按钮
+        const isOnTop = providers[0]?.id === provider.id;
+        const moveToTopButton = isOnTop ? undefined : () => moveToTop(provider);
+        // info own-login 虚拟条目：无模型/无参数配置，仅启用/停用
+        if (provider.id === CLI_OWN_LOGIN_PROVIDER_ID) {
+          return (
+            <ProviderCard
+              key={provider.id}
+              provider={provider}
+              providerName={`使用 ${toolName} 自身登录`}
+              isCurrent={currentProviderId === provider.id}
+              ownLogin
+              dragging={dragging}
+              dragHandleProps={dragHandleProps}
+              onMoveToTop={moveToTopButton}
+              onToggleCurrent={() => onToggleCurrent(provider)}
+              toggleLoading={togglingProviderId === provider.id}
+            />
+          );
+        }
+        // info 普通供应商（含网关虚拟条目）
+        const cfg = providerConfigs[provider.id];
+        const meta = resolveMeta(provider, cfg);
+        // info 当前项优先展示当前模型名
+        const modelName =
+          currentProviderId === provider.id && currentProviderModelName
+            ? currentProviderModelName
+            : meta.modelName;
+        return (
+          <ProviderCard
+            key={provider.id}
+            provider={provider}
+            providerName={meta.providerName}
+            modelName={modelName}
+            description={
+              isApiGatewayProviderId(provider.id)
+                ? '通过本地 API 网关转发请求，真实 Key 不落盘'
+                : undefined
+            }
+            isCurrent={currentProviderId === provider.id}
+            dragging={dragging}
+            dragHandleProps={dragHandleProps}
+            onMoveToTop={moveToTopButton}
+            onConfigure={() => onConfigure(provider)}
+            onToggleCurrent={() => onToggleCurrent(provider)}
+            toggleLoading={togglingProviderId === provider.id}
+          />
+        );
+      }}
+    />
+  );
+}

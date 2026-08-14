@@ -21,7 +21,7 @@ export type App = {
 // info 系统Dock类型枚举
 export enum SystemDockType {
   System = 'SYSTEM',
-  YuanApp = 'YUAN-APP',
+  YuanApp = 'YUNA-APP',
   CustomApp = 'CUSTOM-APP',
 }
 

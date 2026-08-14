@@ -9,7 +9,7 @@ import crypto from 'crypto'
 
 /**
  * 获取 API Key 配置
- * 优先从环境变量读取，否则返回空字符串（无认证时全部放行，或由外部配置决定）
+ * 优先从环境变量读取，否则返回空字符串
  */
 function getApiKey(): string {
   return process.env.GATEWAY_API_KEY ?? ''
@@ -40,9 +40,10 @@ export const authorizeApiRequest = (
 
   const apiKey = getApiKey()
 
-  // 未配置 API Key 时，默认放行所有请求
+  // info fail-closed：未配置 API Key 时拒绝所有请求
+  // info 防止 Gateway 在无认证状态下暴露 AI 能力
   if (!apiKey) {
-    return undefined
+    return { status: 401, error: 'Unauthorized: gateway API key not configured' }
   }
 
   if (!token) {

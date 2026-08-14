@@ -177,7 +177,7 @@ class Aria2ApplicationClass {
         key as keyof SystemConfig,
         async (newValue: unknown, oldValue: unknown) => {
           aria2Logger.info(
-            '[Yuan-Aria2] detected port change event:',
+            '[Yuna-Aria2] detected port change event:',
             key,
             newValue,
             oldValue,
@@ -197,7 +197,7 @@ class Aria2ApplicationClass {
             await Promise.allSettled(promises);
           } catch (e) {
             aria2Logger.info(
-              '[Yuan-Aria2] change UPnP port mapping failed:',
+              '[Yuna-Aria2] change UPnP port mapping failed:',
               e,
             );
           }
@@ -224,7 +224,7 @@ class Aria2ApplicationClass {
     try {
       await Promise.allSettled(promises);
     } catch (e) {
-      aria2Logger.warn('[Yuan-Aria2] stop UPnP mapping fail', e);
+      aria2Logger.warn('[Yuna-Aria2] stop UPnP mapping fail', e);
     }
   }
 
@@ -243,7 +243,7 @@ class Aria2ApplicationClass {
       key,
       async (newValue: boolean | undefined, oldValue: boolean | undefined) => {
         aria2Logger.info(
-          '[Yuan-Aria2] detected enable-upnp value change event:',
+          '[Yuna-Aria2] detected enable-upnp value change event:',
           newValue,
           oldValue,
         );
@@ -277,7 +277,7 @@ class Aria2ApplicationClass {
       await Promise.allSettled(promises);
     } catch (e) {
       aria2Logger.warn(
-        '[Yuan-Aria2] start UPnP mapping fail',
+        '[Yuna-Aria2] start UPnP mapping fail',
         (e as ErrorType).message,
       );
     }
@@ -352,7 +352,7 @@ class Aria2ApplicationClass {
     } catch (err) {
       this.engineClientReady = false;
       aria2Logger.warn(
-        '[Yuan-Aria2] engine client health check failed:',
+        '[Yuna-Aria2] engine client health check failed:',
         (err as { message?: string }).message,
       );
       return false;
@@ -373,7 +373,7 @@ class Aria2ApplicationClass {
       await this.wait(500);
     }
 
-    aria2Logger.warn('[Yuan-Aria2] engine client is not ready after retries');
+    aria2Logger.warn('[Yuna-Aria2] engine client is not ready after retries');
     return false;
   }
 
@@ -444,7 +444,7 @@ class Aria2ApplicationClass {
    * 通过RPC客户端发送关闭命令，然后停止引擎进程
    */
   async stopEngine() {
-    aria2Logger.info('[Yuan-Aria2] stopEngine===>');
+    aria2Logger.info('[Yuna-Aria2] stopEngine===>');
     const currentProcess = this.engine?.instance;
     const waitForClose = currentProcess
       ? new Promise<void>((resolve) => {
@@ -468,7 +468,7 @@ class Aria2ApplicationClass {
       await waitForClose;
     } catch (err) {
       aria2Logger.warn(
-        '[Yuan-Aria2] shutdown engine fail: ',
+        '[Yuna-Aria2] shutdown engine fail: ',
         (err as ErrorType).message,
       );
       this.engine?.stop();
@@ -509,7 +509,7 @@ class Aria2ApplicationClass {
 
       return promises;
     } catch (err: unknown) {
-      aria2Logger.warn('[Yuan-Aria2] stop error: ', (err as ErrorType).message);
+      aria2Logger.warn('[Yuna-Aria2] stop error: ', (err as ErrorType).message);
       return [];
     }
   }
@@ -612,12 +612,12 @@ class Aria2ApplicationClass {
    * @param config 包含系统配置和用户配置的偏好设置对象
    */
   async savePreference(config: SavePreferenceConfig): Promise<void> {
-    aria2Logger.info('[Yuan-Aria2] save preference:', config);
+    aria2Logger.info('[Yuna-Aria2] save preference:', config);
     const { system, user } = config as SavePreferenceConfig;
 
     // 处理系统配置更新
     if (!isEmpty(system)) {
-      aria2Logger.info('[Yuan-Aria2] main save system config: ', system);
+      aria2Logger.info('[Yuna-Aria2] main save system config: ', system);
       // 保存到配置管理器
       this.configManager?.setSystemConfig<SystemConfig>(system as SystemConfig);
       // 通过RPC客户端更新Aria2引擎的全局选项
@@ -625,7 +625,7 @@ class Aria2ApplicationClass {
         await this.engineClient?.changeGlobalOption(system);
       } catch (err: unknown) {
         aria2Logger.warn(
-          '[Yuan-Aria2] runtime update system config failed:',
+          '[Yuna-Aria2] runtime update system config failed:',
           (err as { message?: string }).message,
         );
       }
@@ -633,7 +633,7 @@ class Aria2ApplicationClass {
 
     // 处理用户配置更新
     if (!isEmpty(user)) {
-      aria2Logger.info('[Yuan-Aria2] main save user config: ', user);
+      aria2Logger.info('[Yuna-Aria2] main save user config: ', user);
       this.configManager?.setUserConfig(user);
     }
   }
@@ -660,7 +660,7 @@ class Aria2ApplicationClass {
     this.trackerSyncTimer = setInterval(() => {
       this.syncTrackersAndUpdateConfig().catch((err: unknown) => {
         aria2Logger.warn(
-          '[Yuan-Aria2] auto sync trackers failed:',
+          '[Yuna-Aria2] auto sync trackers failed:',
           (err as { message?: string }).message,
         );
       });
@@ -728,7 +728,7 @@ class Aria2ApplicationClass {
     } catch (err) {
       // 忽略运行时更新失败，仅保证系统配置已写入
       aria2Logger.warn(
-        '[Yuan-Aria2] runtime update bt-tracker failed:',
+        '[Yuna-Aria2] runtime update bt-tracker failed:',
         (err as { message?: string }).message,
       );
     }
@@ -756,7 +756,7 @@ class Aria2ApplicationClass {
       autoDetectKey,
       async (newValue: boolean | undefined) => {
         aria2Logger.info(
-          '[Yuan-Aria2] detected auto-detect-proxy change:',
+          '[Yuna-Aria2] detected auto-detect-proxy change:',
           newValue,
         );
         if (newValue) {
@@ -771,7 +771,7 @@ class Aria2ApplicationClass {
             await this.engineClient?.changeGlobalOption({ 'all-proxy': '' });
           } catch (err) {
             aria2Logger.warn(
-              '[Yuan-Aria2] clear auto-detected proxy failed:',
+              '[Yuna-Aria2] clear auto-detected proxy failed:',
               (err as { message?: string }).message,
             );
           }
@@ -789,7 +789,7 @@ class Aria2ApplicationClass {
           server?: string;
         } | undefined;
         aria2Logger.info(
-          '[Yuan-Aria2] detected proxy config change:',
+          '[Yuna-Aria2] detected proxy config change:',
           proxyConfig,
         );
         if (proxyConfig?.enable && proxyConfig?.server) {
@@ -833,7 +833,7 @@ class Aria2ApplicationClass {
       proxy.scope.includes(PROXY_SCOPES.DOWNLOAD)
     ) {
       aria2Logger.info(
-        '[Yuan-Aria2] user manual proxy is enabled, skip auto-detect',
+        '[Yuna-Aria2] user manual proxy is enabled, skip auto-detect',
       );
       return;
     }
@@ -855,14 +855,14 @@ class Aria2ApplicationClass {
     const proxyInfo = await this.proxyDetector.detect();
     if (!proxyInfo) {
       aria2Logger.info(
-        '[Yuan-Aria2] no system proxy detected, clear all-proxy',
+        '[Yuna-Aria2] no system proxy detected, clear all-proxy',
       );
       this.configManager.setSystemConfig('all-proxy', '');
       return;
     }
 
     aria2Logger.info(
-      '[Yuan-Aria2] auto-detected system proxy:',
+      '[Yuna-Aria2] auto-detected system proxy:',
       proxyInfo.proxyUrl,
     );
     this.configManager.setSystemConfig('all-proxy', proxyInfo.proxyUrl);
@@ -910,13 +910,13 @@ class Aria2ApplicationClass {
     this.proxyMonitorTimer = setInterval(() => {
       this.checkAndUpdateProxy().catch((err: unknown) => {
         aria2Logger.warn(
-          '[Yuan-Aria2] proxy monitor check failed:',
+          '[Yuna-Aria2] proxy monitor check failed:',
           (err as { message?: string }).message,
         );
       });
     }, interval);
 
-    aria2Logger.info('[Yuan-Aria2] system proxy monitor started');
+    aria2Logger.info('[Yuna-Aria2] system proxy monitor started');
   }
 
   /**
@@ -927,7 +927,7 @@ class Aria2ApplicationClass {
     if (this.proxyMonitorTimer) {
       clearInterval(this.proxyMonitorTimer);
       this.proxyMonitorTimer = undefined;
-      aria2Logger.info('[Yuan-Aria2] system proxy monitor stopped');
+      aria2Logger.info('[Yuna-Aria2] system proxy monitor stopped');
     }
   }
 
@@ -960,7 +960,7 @@ class Aria2ApplicationClass {
     }
 
     aria2Logger.info(
-      '[Yuan-Aria2] system proxy changed:',
+      '[Yuna-Aria2] system proxy changed:',
       this.proxyDetector.getLastProxyUrl(),
       '→',
       currentProxyUrl,
@@ -976,12 +976,12 @@ class Aria2ApplicationClass {
         'all-proxy': newProxyUrl,
       });
       aria2Logger.info(
-        '[Yuan-Aria2] aria2 engine proxy updated to:',
+        '[Yuna-Aria2] aria2 engine proxy updated to:',
         newProxyUrl || '(no proxy)',
       );
     } catch (err) {
       aria2Logger.warn(
-        '[Yuan-Aria2] failed to update engine proxy:',
+        '[Yuna-Aria2] failed to update engine proxy:',
         (err as { message?: string }).message,
       );
     }

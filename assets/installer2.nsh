@@ -2,7 +2,7 @@
     ; 通用文件类型
     WriteRegStr HKCR "*\shell\Yuna" "" "通过 Yuna 打开"
     WriteRegStr HKCR "*\shell\Yuna" "MUIVerb" "Yuna"
-    WriteRegStr HKCR "*\shell\Yuna" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "*\shell\Yuna" "Icon" "$INSTDIR\yuna.exe"
     WriteRegStr HKCR "*\shell\Yuna" "SubCommands" ""
 
     ; 使用 ExtendedSubCommandsKey
@@ -10,120 +10,120 @@
 
     ; 子菜单项 - 通过智能识别打开
     WriteRegStr HKCR "Yuna_Extended\shell\智能识别" "" "智能识别打开"
-    WriteRegStr HKCR "Yuna_Extended\shell\智能识别" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "Yuna_Extended\shell\智能识别\command" "" '"$INSTDIR\yuan.exe" "open_auto" "%1"'
+    WriteRegStr HKCR "Yuna_Extended\shell\智能识别" "Icon" "$INSTDIR\yuna.exe"
+    WriteRegStr HKCR "Yuna_Extended\shell\智能识别\command" "" '"$INSTDIR\yuna.exe" "open_auto" "%1"'
 
     ; 子菜单项 - 通过项目管理创建
     WriteRegStr HKCR "Yuna_Extended\shell\项目管理创建" "" "通过项目管理创建"
-    WriteRegStr HKCR "Yuna_Extended\shell\项目管理创建" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "Yuna_Extended\shell\项目管理创建\command" "" '"$INSTDIR\yuan.exe" "create_project" "%1"'
+    WriteRegStr HKCR "Yuna_Extended\shell\项目管理创建" "Icon" "$INSTDIR\yuna.exe"
+    WriteRegStr HKCR "Yuna_Extended\shell\项目管理创建\command" "" '"$INSTDIR\yuna.exe" "create_project" "%1"'
 
     ; 子菜单项 - 通过视频打开
     WriteRegStr HKCR "Yuna_Extended\shell\视频打开" "" "通过视频打开"
-    WriteRegStr HKCR "Yuna_Extended\shell\视频打开" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "Yuna_Extended\shell\视频打开\command" "" '"$INSTDIR\yuan.exe" "open_video" "%1"'
+    WriteRegStr HKCR "Yuna_Extended\shell\视频打开" "Icon" "$INSTDIR\yuna.exe"
+    WriteRegStr HKCR "Yuna_Extended\shell\视频打开\command" "" '"$INSTDIR\yuna.exe" "open_video" "%1"'
 
     ; 子菜单项 - 通过音频打开
     WriteRegStr HKCR "Yuna_Extended\shell\音频打开" "" "通过音频打开"
-    WriteRegStr HKCR "Yuna_Extended\shell\音频打开" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "Yuna_Extended\shell\音频打开\command" "" '"$INSTDIR\yuan.exe" "open_audio" "%1"'
+    WriteRegStr HKCR "Yuna_Extended\shell\音频打开" "Icon" "$INSTDIR\yuna.exe"
+    WriteRegStr HKCR "Yuna_Extended\shell\音频打开\command" "" '"$INSTDIR\yuna.exe" "open_audio" "%1"'
 
     ; 子菜单项 - 通过软件终端打开
     WriteRegStr HKCR "Yuna_Extended\shell\软件终端打开" "" "通过软件终端打开"
-    WriteRegStr HKCR "Yuna_Extended\shell\软件终端打开" "Icon" "$INSTDIR\yuan.exe"
-    WriteRegStr HKCR "Yuna_Extended\shell\软件终端打开\command" "" '"$INSTDIR\yuan.exe" "open_terminal" "%1"'
+    WriteRegStr HKCR "Yuna_Extended\shell\软件终端打开" "Icon" "$INSTDIR\yuna.exe"
+    WriteRegStr HKCR "Yuna_Extended\shell\软件终端打开\command" "" '"$INSTDIR\yuna.exe" "open_terminal" "%1"'
 
     ; 文件夹
     WriteRegStr HKCR "Directory\shell\Yuna" "" "通过 Yuna 打开"
     WriteRegStr HKCR "Directory\shell\Yuna" "MUIVerb" "Yuna"
-    WriteRegStr HKCR "Directory\shell\Yuna" "Icon" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "Directory\shell\Yuna" "Icon" "$INSTDIR\yuna.exe"
     WriteRegStr HKCR "Directory\shell\Yuna" "SubCommands" ""
     WriteRegStr HKCR "Directory\shell\Yuna" "ExtendedSubCommandsKey" "Yuna_Extended"
 
     ; 打开方式菜单
-    WriteRegStr HKCR "Applications\yuan.exe\shell\open\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "Applications\yuan.exe\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "Applications\yuna.exe\shell\open\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    WriteRegStr HKCR "Applications\yuna.exe\DefaultIcon" "" "$INSTDIR\yuna.exe"
 
     ; 添加对特定文件类型的支持
     WriteRegStr HKCR ".ncm" "" "ncm_file"
     WriteRegStr HKCR "ncm_file\shell\Yuna" "" "通过 Yuna 解密到当前文件夹"
-    WriteRegStr HKCR "ncm_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "ncm_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "ncm_file\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    WriteRegStr HKCR "ncm_file\DefaultIcon" "" "$INSTDIR\yuna.exe"
 
     WriteRegStr HKCR ".flv" "" "flv_file"
     WriteRegStr HKCR "flv_file\shell\Yuna" "" "通过 Yuna 打开"
-    WriteRegStr HKCR "flv_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "flv_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "flv_file\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    WriteRegStr HKCR "flv_file\DefaultIcon" "" "$INSTDIR\yuna.exe"
 
     WriteRegStr HKCR ".mp4" "" "mp4_file"
     WriteRegStr HKCR "mp4_file\shell\Yuna" "" "通过 Yuna 打开"
-    WriteRegStr HKCR "mp4_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "mp4_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "mp4_file\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    WriteRegStr HKCR "mp4_file\DefaultIcon" "" "$INSTDIR\yuna.exe"
 
     WriteRegStr HKCR ".mkv" "" "mkv_file"
     WriteRegStr HKCR "mkv_file\shell\Yuna" "" "通过 Yuna 打开"
-    WriteRegStr HKCR "mkv_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "mkv_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "mkv_file\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    WriteRegStr HKCR "mkv_file\DefaultIcon" "" "$INSTDIR\yuna.exe"
 
     WriteRegStr HKCR ".ogv" "" "ogv_file"
     WriteRegStr HKCR "ogv_file\shell\Yuna" "" "通过 Yuna 打开"
-    WriteRegStr HKCR "ogv_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "ogv_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "ogv_file\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    WriteRegStr HKCR "ogv_file\DefaultIcon" "" "$INSTDIR\yuna.exe"
 
     WriteRegStr HKCR ".m3u8" "" "m3u8_file"
     WriteRegStr HKCR "m3u8_file\shell\Yuna" "" "通过 Yuna 打开"
-    WriteRegStr HKCR "m3u8_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "m3u8_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "m3u8_file\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    WriteRegStr HKCR "m3u8_file\DefaultIcon" "" "$INSTDIR\yuna.exe"
 
     WriteRegStr HKCR ".avi" "" "avi_file"
     WriteRegStr HKCR "avi_file\shell\Yuna" "" "通过 Yuna 打开"
-    WriteRegStr HKCR "avi_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "avi_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "avi_file\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    WriteRegStr HKCR "avi_file\DefaultIcon" "" "$INSTDIR\yuna.exe"
 
     WriteRegStr HKCR ".mp3" "" "mp3_file"
     WriteRegStr HKCR "mp3_file\shell\Yuna" "" "通过 Yuna 打开"
-    WriteRegStr HKCR "mp3_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "mp3_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "mp3_file\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    WriteRegStr HKCR "mp3_file\DefaultIcon" "" "$INSTDIR\yuna.exe"
 
     WriteRegStr HKCR ".wmv" "" "wmv_file"
     WriteRegStr HKCR "wmv_file\shell\Yuna" "" "通过 Yuna 打开"
-    WriteRegStr HKCR "wmv_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "wmv_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "wmv_file\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    WriteRegStr HKCR "wmv_file\DefaultIcon" "" "$INSTDIR\yuna.exe"
 
     WriteRegStr HKCR ".flav" "" "flav_file"
     WriteRegStr HKCR "flav_file\shell\Yuna" "" "通过 Yuna 打开"
-    WriteRegStr HKCR "flav_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "flav_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "flav_file\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    WriteRegStr HKCR "flav_file\DefaultIcon" "" "$INSTDIR\yuna.exe"
 
     WriteRegStr HKCR ".jpg" "" "jpg_file"
     WriteRegStr HKCR "jpg_file\shell\Yuna" "" "通过 Yuna 打开"
-    WriteRegStr HKCR "jpg_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "jpg_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "jpg_file\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    WriteRegStr HKCR "jpg_file\DefaultIcon" "" "$INSTDIR\yuna.exe"
 
     WriteRegStr HKCR ".png" "" "png_file"
     WriteRegStr HKCR "png_file\shell\Yuna" "" "通过 Yuna 打开"
-    WriteRegStr HKCR "png_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "png_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "png_file\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    WriteRegStr HKCR "png_file\DefaultIcon" "" "$INSTDIR\yuna.exe"
 
     WriteRegStr HKCR ".gif" "" "gif_file"
     WriteRegStr HKCR "gif_file\shell\Yuna" "" "通过 Yuna 打开"
-    WriteRegStr HKCR "gif_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "gif_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "gif_file\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    WriteRegStr HKCR "gif_file\DefaultIcon" "" "$INSTDIR\yuna.exe"
 
     WriteRegStr HKCR ".bmp" "" "bmp_file"
     WriteRegStr HKCR "bmp_file\shell\Yuna" "" "通过 Yuna 打开"
-    WriteRegStr HKCR "bmp_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "bmp_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "bmp_file\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    WriteRegStr HKCR "bmp_file\DefaultIcon" "" "$INSTDIR\yuna.exe"
 
     WriteRegStr HKCR ".svg" "" "svg_file"
     WriteRegStr HKCR "svg_file\shell\Yuna" "" "通过 Yuna 打开"
-    WriteRegStr HKCR "svg_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "svg_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "svg_file\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    WriteRegStr HKCR "svg_file\DefaultIcon" "" "$INSTDIR\yuna.exe"
 
     WriteRegStr HKCR ".webp" "" "webp_file"
     WriteRegStr HKCR "webp_file\shell\Yuna" "" "通过 Yuna 打开"
-    WriteRegStr HKCR "webp_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "webp_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    WriteRegStr HKCR "webp_file\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    WriteRegStr HKCR "webp_file\DefaultIcon" "" "$INSTDIR\yuna.exe"
 
     ; 获取安装目录
     SetOutPath "$INSTDIR"
@@ -140,7 +140,7 @@
     WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "System.ItemAuthors" "双击运行 Yuna"          ; 设置描述
     WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "InfoTip" "双击运行 Yuna"          ; 设置描述
     WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\InProcServer32" "" "$SYSDIR\shell32.dll"
-    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\Shell\Open\Command" "" '"$INSTDIR\yuan.exe"'
+    WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\Shell\Open\Command" "" '"$INSTDIR\yuna.exe"'
     WriteRegStr HKCR "CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\Shell\Delete" "" "请在应用中移除"
 
     ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "" "Yuna"
@@ -150,7 +150,7 @@
     ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "System.ItemAuthors" "双击运行 Yuna"          ; 设置描述
     ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "InfoTip" "双击运行 Yuna"          ; 设置描述
     ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\InProcServer32" "" "$SYSDIR\shell32.dll"
-    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\Shell\Open\Command" "" '"$INSTDIR\yuan.exe"'
+    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\Shell\Open\Command" "" '"$INSTDIR\yuna.exe"'
     ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\Shell\Delete" "" "请在应用中移除"
 !macroend
 

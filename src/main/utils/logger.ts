@@ -1,4 +1,4 @@
-﻿// logger.ts
+// logger.ts
 import { app } from 'electron';
 import log from 'electron-log';
 import is from 'electron-is';
@@ -38,29 +38,29 @@ const logFolder = path.join(LOG_PATH, dateStr);
 log.transports.file.fileName = `run_error_${dateStr}.log`;
 log.transports.file.resolvePathFn = (variables) =>
   path.join(logFolder, variables.fileName as string);
-log.info('[Yuan-basics] Logger init');
-log.warn('[Yuan-basics] Logger init');
+log.info('[Yuna-basics] Logger init');
+log.warn('[Yuna-basics] Logger init');
 
 // info 调试用日志文件
 const debugLogger = log.create({ logId: 'debugLogger' });
 debugLogger.transports.file.resolvePathFn = () =>
   path.join(logFolder, `debug_${dateStr}.log`);
-debugLogger.info('[Yuan-debug] debugLogger init');
-debugLogger.warn('[Yuan-debug] debugLogger init');
+debugLogger.info('[Yuna-debug] debugLogger init');
+debugLogger.warn('[Yuna-debug] debugLogger init');
 
 // info 其他错误的日志文件
 const errorLogger = log.create({ logId: 'errorLogger' });
 errorLogger.transports.file.resolvePathFn = () =>
   path.join(logFolder, 'error.log');
-errorLogger.info('[Yuan-error] errorLogger init');
-errorLogger.warn('[Yuan-error] errorLogger init');
+errorLogger.info('[Yuna-error] errorLogger init');
+errorLogger.warn('[Yuna-error] errorLogger init');
 
 // info ffmpeg的日志文件
 const ffmpegLogger = log.create({ logId: 'ffmpegLogger' });
 ffmpegLogger.transports.file.resolvePathFn = () =>
   path.join(logFolder, 'ffmpeg.log');
-ffmpegLogger.info('[Yuan-ffmpeg] ffmpegLogger init');
-ffmpegLogger.warn('[Yuan-ffmpeg] ffmpegLogger init');
+ffmpegLogger.info('[Yuna-ffmpeg] ffmpegLogger init');
+ffmpegLogger.warn('[Yuna-ffmpeg] ffmpegLogger init');
 
 // info aria2的日志文件
 const aria2Logger = log.create({ logId: 'aria2' });
@@ -68,22 +68,22 @@ const aria2Logger = log.create({ logId: 'aria2' });
 // aria2Logger.transports.console.level = false;
 aria2Logger.transports.file.resolvePathFn = () =>
   path.join(logFolder, 'aria2.log');
-aria2Logger.info('[Yuan-Aria2] aria2Logger init');
-aria2Logger.warn('[Yuan-Aria2] aria2Logger init');
+aria2Logger.info('[Yuna-Aria2] aria2Logger init');
+aria2Logger.warn('[Yuna-Aria2] aria2Logger init');
 
 // info ai的日志文件
 const aiLogger = log.create({ logId: 'ai' });
 aiLogger.transports.file.resolvePathFn = () => path.join(logFolder, 'ai.log');
-aiLogger.info('[Yuan-ai] aiLogger init');
-aiLogger.warn('[Yuan-ai] aiLogger init');
+aiLogger.info('[Yuna-ai] aiLogger init');
+aiLogger.warn('[Yuna-ai] aiLogger init');
 
 // info ai工具的日志文件
 const aiToolsLogger = log.create({ logId: 'aiTools' });
 aiToolsLogger.transports.console.level = false;
 aiToolsLogger.transports.file.resolvePathFn = () =>
   path.join(logFolder, 'aiTools.log');
-aiToolsLogger.info('[Yuan-aiTools] aiToolsLogger init');
-aiToolsLogger.warn('[Yuan-aiTools] aiToolsLogger init');
+aiToolsLogger.info('[Yuna-aiTools] aiToolsLogger init');
+aiToolsLogger.warn('[Yuna-aiTools] aiToolsLogger init');
 
 const electronLog = log;
 // info error 错误日志打印
@@ -111,8 +111,8 @@ export const dynamicLogCreate = (name: string) => {
 
   dynamicLogger.transports.file.resolvePathFn = () =>
     path.join(dynamicFolder, `${name}_${dateStr}.log`);
-  dynamicLogger.info(`[Yuan-${name}] ${name} init`);
-  dynamicLogger.warn(`[Yuan-${name}] ${name} init`);
+  dynamicLogger.info(`[Yuna-${name}] ${name} init`);
+  dynamicLogger.warn(`[Yuna-${name}] ${name} init`);
   return {
     info<T = unknown>(...param: (T | unknown)[]) {
       dynamicLogger.info(param);

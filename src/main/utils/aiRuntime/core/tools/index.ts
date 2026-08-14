@@ -146,7 +146,14 @@ export function getApprovalRegistry(): ToolApprovalRegistry {
 
           const systemPrompt = await agent.getSystemPrompt();
           const rawTools = agent.getTools() as AnyAgentTool[];
-          const tools = createToolAdapter(rawTools);
+          // info a6: 注入 conversationId，使 needsApproval 会话级审批缓存对后续同工具调用生效
+          // info 避免恢复对话后模型再次调用同工具时重复弹审批
+          const tools = createToolAdapter(
+            rawTools,
+            undefined,
+            undefined,
+            payload.topicId,
+          );
 
           await continueConversation({
             topicId: payload.topicId,
@@ -157,6 +164,9 @@ export function getApprovalRegistry(): ToolApprovalRegistry {
                 approved: payload.approved,
                 reason: payload.reason,
                 updatedInput: payload.updatedInput,
+                // info a6: 透传工具名与入参，供 continue-conversation 主动执行工具
+                toolName: payload.toolName,
+                toolArgs: payload.toolArgs,
               },
             ],
             tools,

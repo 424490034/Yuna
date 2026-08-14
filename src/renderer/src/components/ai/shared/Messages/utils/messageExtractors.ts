@@ -6,6 +6,7 @@ import type {
   ToolResultPart,
   TextPart,
 } from '../../types/parts';
+import { isToolCallPart, isToolResultPart } from '../../types/parts';
 
 /** 从 parts 中提取工具调用和工具结果 */
 export const extractToolParts = (
@@ -13,7 +14,7 @@ export const extractToolParts = (
 ): (ToolCallPart | ToolResultPart)[] => {
   return parts.filter(
     (p): p is ToolCallPart | ToolResultPart =>
-      p.type === 'tool-call' || p.type === 'tool-result',
+      isToolCallPart(p) || isToolResultPart(p),
   );
 };
 

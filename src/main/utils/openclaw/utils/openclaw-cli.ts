@@ -248,7 +248,7 @@ function getOpenClawEmbeddedExecPath(): { execPath: string; electronRunAsNode: b
   if (app.isPackaged && process.platform === 'darwin') {
     const helperPath = getPackagedMacOSHelperPath();
     if (!helperPath) {
-      throw new Error('YuanPlatform Helper executable not found for embedded OpenClaw launch');
+      throw new Error('Yuna Helper executable not found for embedded OpenClaw launch');
     }
     return { execPath: helperPath, electronRunAsNode: true };
   }
@@ -268,7 +268,7 @@ export function getOpenClawEmbeddedForkSpec(args: string[] = []): OpenClawEmbedd
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     OPENCLAW_NO_RESPAWN: '1',
-    OPENCLAW_EMBEDDED_IN: 'YuanPlatform',
+    OPENCLAW_EMBEDDED_IN: 'YunaPlatform',
     OPENCLAW_EXEC_SHELL_SNAPSHOT: '0',
   };
 
@@ -344,7 +344,7 @@ function createWindowsShim(): string {
     'setlocal',
     `set ELECTRON_RUN_AS_NODE=1`,
     `set OPENCLAW_NO_RESPAWN=1`,
-    `set OPENCLAW_EMBEDDED_IN=YuanPlatform`,
+    `set OPENCLAW_EMBEDDED_IN=YunaPlatform`,
     `set "_NODE_EXEC=${nodeExec}"`,
     `set "_ENTRY_PATH=${entryPath}"`,
     '"%_NODE_EXEC%" "%_ENTRY_PATH%" %*',
@@ -368,7 +368,7 @@ function createUnixShim(): string {
   mkdirSync(shimDir, { recursive: true });
 
   const envLine =
-    'export ELECTRON_RUN_AS_NODE=1\nexport OPENCLAW_NO_RESPAWN=1\nexport OPENCLAW_EMBEDDED_IN=YuanX\n';
+    'export ELECTRON_RUN_AS_NODE=1\nexport OPENCLAW_NO_RESPAWN=1\nexport OPENCLAW_EMBEDDED_IN=YunaPlatform\n';
   const content = [
     '#!/bin/bash',
     envLine,
@@ -832,7 +832,7 @@ export function generateCompletionCache(): void {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',
       OPENCLAW_NO_RESPAWN: '1',
-      OPENCLAW_EMBEDDED_IN: 'YuanX',
+      OPENCLAW_EMBEDDED_IN: 'YunaPlatform',
     },
     stdio: 'ignore',
     detached: false,
@@ -868,7 +868,7 @@ export function installCompletionToProfile(): void {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',
       OPENCLAW_NO_RESPAWN: '1',
-      OPENCLAW_EMBEDDED_IN: 'YuanX',
+      OPENCLAW_EMBEDDED_IN: 'YunaPlatform',
     },
     stdio: 'ignore',
     detached: false,

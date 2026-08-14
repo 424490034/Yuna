@@ -3,10 +3,12 @@
 // info  的 useChatWithHistory 架构
 // info F73: per-chatId 状态隔离 — 每个标签页/终端独立 Chat 实例，切换不丢消息、后台流不中断
 
-import { useEffect, useMemo, useCallback } from 'react';
+import { useEffect, useMemo, useCallback, useState } from 'react';
 import { Chat, useChat } from '@ai-sdk/react';
 import { IpcChatTransport } from '../transport/IpcChatTransport';
 import type { UIMessage } from 'ai';
+import { ipcRendererInvoke } from '../../../../utils/ipcRenderer/ipcBasics';
+import { IpcMainKey } from '../../../../consts/ipcRenderer';
 
 // info 消息类型（与 AiChatMessage 对齐）
 export interface ChatHistoryMessage {
@@ -15,6 +17,14 @@ export interface ChatHistoryMessage {
   content: string;
   thinking?: string;
   timestamp?: number;
+}
+
+// info 待审批工具信息（与 useAiChat 的 PendingApproval 对齐）
+export interface ChatPendingApproval {
+  approvalId: string;
+  toolCallId: string;
+  toolName: string;
+  toolArgs?: Record<string, unknown>;
 }
 
 // info 发送消息选项
@@ -31,6 +41,12 @@ export interface UseChatWithHistoryReturn {
   sendMessage: (text: string, options?: SendMessageOptions) => void;
   stop: () => void;
   setMessages: (messages: ChatHistoryMessage[]) => void;
+  // info 待审批工具列表（AI SDK 无法解析自定义审批 chunk，由 hook 维护）
+  pendingApprovals: ChatPendingApproval[];
+  // info 批准审批
+  approveApproval: (approvalId: string, updatedInput?: Record<string, unknown>) => void;
+  // info 拒绝审批
+  denyApproval: (approvalId: string) => void;
 }
 
 // info 传输实例（单例 — IPC 传输本身无状态，多 Chat 实例共享同一个传输层）
@@ -147,6 +163,69 @@ export function useChatWithHistory(
     [aiMessages],
   );
 
+  // info 待审批工具列表（由 transport 拦截回调填充）
+  const [pendingApprovals, setPendingApprovals] = useState<
+    ChatPendingApproval[]
+  >([]);
+
+  // info 注册审批请求回调（chatId 变化时重新绑定）
+  useEffect(() => {
+    transport.registerApprovalHandler(chatId, (approval) => {
+      setPendingApprovals((prev) => {
+        // info 去重（同一 approvalId 只保留一条）
+        if (prev.some((a) => a.approvalId === approval.approvalId)) return prev;
+        return [
+          ...prev,
+          {
+            approvalId: approval.approvalId,
+            toolCallId: approval.toolCallId,
+            toolName: approval.toolName,
+            toolArgs: approval.toolArgs,
+          },
+        ];
+      });
+    });
+    return () => {
+      transport.unregisterApprovalHandler(chatId);
+    };
+  }, [transport, chatId]);
+
+  // info 提交审批响应（批准/拒绝）并移除对应待审批项
+  const respondApproval = useCallback(
+    async (approvalId: string, approved: boolean, updatedInput?: Record<string, unknown>) => {
+      try {
+        await ipcRendererInvoke(IpcMainKey.AIToolApprovalRespond, {
+          approvalId,
+          approved,
+          topicId: chatId,
+          ...(updatedInput ? { updatedInput } : {}),
+        });
+        setPendingApprovals((prev) =>
+          prev.filter((a) => a.approvalId !== approvalId),
+        );
+      } catch (e) {
+        console.error('[useChatWithHistory] 审批提交失败:', e);
+      }
+    },
+    [chatId],
+  );
+
+  // info 批准审批
+  const approveApproval = useCallback(
+    (approvalId: string, updatedInput?: Record<string, unknown>) => {
+      void respondApproval(approvalId, true, updatedInput);
+    },
+    [respondApproval],
+  );
+
+  // info 拒绝审批
+  const denyApproval = useCallback(
+    (approvalId: string) => {
+      void respondApproval(approvalId, false);
+    },
+    [respondApproval],
+  );
+
   // info 发送消息包装
   const sendMessage = useCallback(
     (text: string, options?: SendMessageOptions) => {
@@ -194,5 +273,8 @@ export function useChatWithHistory(
     sendMessage,
     stop,
     setMessages,
+    pendingApprovals,
+    approveApproval,
+    denyApproval,
   };
 }

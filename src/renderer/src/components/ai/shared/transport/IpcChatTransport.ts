@@ -94,6 +94,23 @@ function buildTopicId(
   return `${EDGE_TOPIC_PREFIX}${chatId}`;
 }
 
+// info 审批请求载荷（后端 tool-approval-request chunk 的提取结构）
+export interface ToolApprovalRequestPayload {
+  // info 审批唯一 ID
+  approvalId: string;
+  // info 工具调用 ID
+  toolCallId: string;
+  // info 工具名称
+  toolName: string;
+  // info 工具参数（从 providerMetadata.args 提取）
+  toolArgs: Record<string, unknown>;
+}
+
+// info 审批请求回调（chatId 区分不同会话）
+export type ToolApprovalRequestHandler = (
+  approval: ToolApprovalRequestPayload,
+) => void;
+
 // info IpcChatTransport - 基于统一路由的 ChatTransport 实现
 export class IpcChatTransport implements ChatTransport<YuanUIMessage> {
   // info 活跃的 AbortController 映射（chatId -> controller）
@@ -101,6 +118,22 @@ export class IpcChatTransport implements ChatTransport<YuanUIMessage> {
 
   // info chatId -> topicId 映射（abort 时查找统一路由对应的 topicId）
   private chatTopicMap: Map<string, string> = new Map();
+
+  // info chatId -> 审批请求回调映射（AI SDK useChat 无法解析自定义 chunk 类型，需外部拦截）
+  private approvalHandlers: Map<string, ToolApprovalRequestHandler> = new Map();
+
+  // info 注册审批请求回调（组件挂载时调用）
+  registerApprovalHandler(
+    chatId: string,
+    handler: ToolApprovalRequestHandler,
+  ): void {
+    this.approvalHandlers.set(chatId, handler);
+  }
+
+  // info 移除审批请求回调（组件卸载时调用）
+  unregisterApprovalHandler(chatId: string): void {
+    this.approvalHandlers.delete(chatId);
+  }
 
   // info 发送消息 -> POST AIStreamOpen 启动流 + 订阅 IPC chunk 事件 -> 返回 ReadableStream
   async sendMessages(
@@ -241,6 +274,7 @@ export class IpcChatTransport implements ChatTransport<YuanUIMessage> {
     // info 引用 activeControllers/chatTopicMap 在 ReadableStream 内部使用
     const activeControllers = this.activeControllers;
     const chatTopicMap = this.chatTopicMap;
+    const approvalHandlers = this.approvalHandlers;
 
     return new ReadableStream<UIMessageChunk>({
       start(controller) {
@@ -251,6 +285,27 @@ export class IpcChatTransport implements ChatTransport<YuanUIMessage> {
             try {
               const payload = data as { topicId: string; chunk: UIMessageChunk };
               if (payload.topicId !== topicId) return;
+
+              // info 拦截自定义审批请求 chunk（AI SDK 无法解析，改为回调通知外部）
+              // info 后端透传结构：{ type: 'tool-approval-request', approvalId, toolCallId, toolName, providerMetadata }
+              const rawChunk = payload.chunk as unknown as {
+                type?: string;
+                approvalId?: string;
+                toolCallId?: string;
+                toolName?: string;
+                providerMetadata?: { args?: Record<string, unknown> };
+              };
+              if (rawChunk.type === 'tool-approval-request') {
+                const handler = approvalHandlers.get(chatId);
+                handler?.({
+                  approvalId: rawChunk.approvalId ?? '',
+                  toolCallId: rawChunk.toolCallId ?? '',
+                  toolName: rawChunk.toolName ?? '',
+                  toolArgs: rawChunk.providerMetadata?.args ?? {},
+                });
+                return;
+              }
+
               // info 将 chunk 转为 UIMessageChunk 格式
               controller.enqueue(payload.chunk);
             } catch {

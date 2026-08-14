@@ -18,7 +18,7 @@ export type App = {
 
 export enum SystemDockType {
   System = 'SYSTEM',
-  YuanApp = 'YUAN-APP',
+  YuanApp = 'YUNA-APP',
   CustomApp = 'CUSTOM-APP',
 }
 

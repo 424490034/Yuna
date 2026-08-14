@@ -33,6 +33,14 @@ const SOLUTION_MAP: Record<ErrorCategory, Solution[]> = {
     { description: '流式响应被中断，可能是用户取消或连接断开', actionLabel: '重新生成', actionType: 'retry' },
     { description: '检查网络稳定性后重试', actionLabel: '检查网络', actionType: 'network' },
   ],
+  auth: [
+    { description: 'API Key 无效或已过期，请检查配置', actionLabel: '打开设置', actionType: 'settings' },
+    { description: '确认账户是否有访问权限', actionLabel: '查看详情', actionType: 'custom' },
+  ],
+  server: [
+    { description: 'AI 服务暂时不可用，请稍后重试', actionLabel: '重试', actionType: 'retry' },
+    { description: '如持续报错，请检查服务状态页面', actionLabel: '检查网络', actionType: 'network' },
+  ],
   unknown: [
     { description: '发生未知错误，请重试', actionLabel: '重试', actionType: 'retry' },
     { description: '如问题持续，请检查系统日志', actionLabel: '查看详情', actionType: 'custom' },
@@ -76,6 +84,18 @@ const TROUBLESHOOTING_MAP: Record<ErrorCategory, string[]> = {
     '检查网络连接是否稳定',
     '尝试重新发送请求',
     '如频繁中断，检查系统资源使用情况',
+  ],
+  auth: [
+    '检查 API Key 是否正确配置',
+    '确认 API Key 是否已过期或被撤销',
+    '验证当前账户是否有对应模型的访问权限',
+    '如使用代理转发，确认代理认证配置正确',
+  ],
+  server: [
+    '确认 AI 服务是否在维护中',
+    '检查服务状态页面获取最新公告',
+    '稍后重试，避免在高峰期密集请求',
+    '如持续报 5xx，联系服务提供商技术支持',
   ],
   unknown: [
     '记录错误码和错误消息',

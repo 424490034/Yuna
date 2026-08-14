@@ -1,12 +1,17 @@
 // info 编码 CLI SQLite 持久层
+// info 单行模式（id=1）存储 CodeCliConfigs per-tool map，兼容旧 tools[] 结构迁移
+
 import { StoreStorageKey } from '../../../../consts';
 import { ListModel } from '../listModel';
-import type { CliToolConfig, CodeCliStoreConfig } from '../../../../../shared/types/codeCli';
+import type {
+  CliToolConfig,
+  CodeCliConfigs,
+  CodeCliStoreConfig,
+  CodeCliToolState,
+  InstallStatus,
+} from '../../../../../shared/types/codeCli';
 
-// info 重新导出共享类型，保持向后兼容
-export type { CliToolConfig, CodeCliStoreConfig };
-
-// 数据库行结构
+// info 数据库行结构
 interface CodeCliConfigRow {
   id: number;
   config: string;
@@ -14,16 +19,49 @@ interface CodeCliConfigRow {
   updateTime: number;
 }
 
-const DEFAULT_TOOLS: CliToolConfig[] = [
-  { id: 'claude-code', name: 'Claude Code', description: 'Anthropic 官方编码助手', status: 'not-installed', provider: 'anthropic', enabled: true },
-  { id: 'codex-cli', name: 'Codex CLI', description: 'OpenAI 编码助手', status: 'not-installed', provider: 'openai', enabled: false },
-  { id: 'opencode', name: 'OpenCode', description: '开源编码助手', status: 'not-installed', provider: 'custom', enabled: false },
-];
+// info 空配置：所有工具未安装
+export function createEmptyConfigs(): CodeCliConfigs {
+  return {};
+}
 
-const DEFAULT_CONFIG: CodeCliStoreConfig = {
-  tools: DEFAULT_TOOLS,
-  globalProvider: 'anthropic',
-};
+// info 旧状态 → 新安装状态映射
+function mapLegacyStatus(status: CliToolConfig['status']): InstallStatus {
+  if (status === 'installed') {
+    return 'installed';
+  }
+  if (status === 'updating') {
+    return 'installing';
+  }
+  return 'not-installed';
+}
+
+// info 旧结构 → 新结构迁移（纯函数，便于单测）
+export function migrateLegacyConfig(legacy: CodeCliStoreConfig): CodeCliConfigs {
+  const configs: CodeCliConfigs = {};
+  for (const tool of legacy.tools ?? []) {
+    const providers: Record<string, { modelId: string | null }> = {};
+    if (tool.providerId) {
+      providers[tool.providerId] = { modelId: tool.modelId ?? null };
+    }
+    const state: CodeCliToolState = {
+      providers,
+      current: tool.providerId ?? null,
+      version: tool.version,
+      installStatus: mapLegacyStatus(tool.status),
+    };
+    configs[tool.id as keyof CodeCliConfigs] = state;
+  }
+  return configs;
+}
+
+// info 判断是否为旧结构（含 tools 数组）
+export function isLegacyConfigShape(raw: unknown): raw is CodeCliStoreConfig {
+  if (typeof raw !== 'object' || raw === null) {
+    return false;
+  }
+  const candidate = raw as { tools?: unknown };
+  return Array.isArray(candidate.tools);
+}
 
 /**
  * 编码 CLI 配置 SQLite 存储
@@ -51,8 +89,8 @@ class CodeCliStoreClass extends ListModel {
     });
   }
 
-  /** 获取配置 */
-  async getConfig(): Promise<CodeCliStoreConfig> {
+  /** 获取配置（兼容迁移旧结构并回写） */
+  async getConfigs(): Promise<CodeCliConfigs> {
     const result = await this.querySql<CodeCliConfigRow>({
       name: this.modelKey,
       where: ['id', 1],
@@ -60,15 +98,21 @@ class CodeCliStoreClass extends ListModel {
       pageSize: 1,
     });
     if (result.list.length === 0) {
-      return { ...DEFAULT_CONFIG, tools: DEFAULT_CONFIG.tools.map((t) => ({ ...t })) };
+      return createEmptyConfigs();
     }
-    return JSON.parse(result.list[0].config) as CodeCliStoreConfig;
+    const raw = JSON.parse(result.list[0].config) as unknown;
+    if (isLegacyConfigShape(raw)) {
+      const migrated = migrateLegacyConfig(raw);
+      await this.saveConfigs(migrated);
+      return migrated;
+    }
+    return raw as CodeCliConfigs;
   }
 
-  /** 保存配置 */
-  async saveConfig(config: CodeCliStoreConfig): Promise<void> {
+  /** 保存配置（全量覆盖） */
+  async saveConfigs(configs: CodeCliConfigs): Promise<void> {
     const now = +new Date();
-    const configJson = JSON.stringify(config);
+    const configJson = JSON.stringify(configs);
 
     const existing = await this.querySql<CodeCliConfigRow>({
       name: this.modelKey,
@@ -89,6 +133,11 @@ class CodeCliStoreClass extends ListModel {
         data: { config: configJson, updateTime: now },
       });
     }
+  }
+
+  /** 旧结构迁移：首读时自动回写新结构（幂等） */
+  async migrateLegacyConfigIfNeeded(): Promise<void> {
+    await this.getConfigs();
   }
 }
 

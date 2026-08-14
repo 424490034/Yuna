@@ -59,9 +59,9 @@ export default class UPnPManager {
     this.init();
 
     return new Promise((resolve, reject) => {
-      aria2Logger.info('[Yuan-Aria2] UPnPManager port mapping: ', port);
+      aria2Logger.info('[Yuna-Aria2] UPnPManager port mapping: ', port);
       if (!port) {
-        reject(new Error('[Yuan-Aria2] port was not specified'));
+        reject(new Error('[Yuna-Aria2] port was not specified'));
         return;
       }
 
@@ -70,7 +70,7 @@ export default class UPnPManager {
         client?.map(port, (err) => {
           if (err) {
             aria2Logger.warn(
-              `[Yuan-Aria2] UPnPManager map ${port} failed, error: `,
+              `[Yuna-Aria2] UPnPManager map ${port} failed, error: `,
               err.message,
             );
             reject(err.message);
@@ -80,7 +80,7 @@ export default class UPnPManager {
           // 记录映射状态
           mappingStatus[port] = true;
           aria2Logger.info(
-            `[Yuan-Aria2] UPnPManager port ${port} mapping succeeded`,
+            `[Yuna-Aria2] UPnPManager port ${port} mapping succeeded`,
           );
           resolve(undefined);
         });
@@ -99,9 +99,9 @@ export default class UPnPManager {
     this.init();
 
     return new Promise((resolve, reject) => {
-      aria2Logger.info('[Yuan-Aria2] UPnPManager port unmapping: ', port);
+      aria2Logger.info('[Yuna-Aria2] UPnPManager port unmapping: ', port);
       if (!port) {
-        reject(new Error('[Yuan-Aria2] port was not specified'));
+        reject(new Error('[Yuna-Aria2] port was not specified'));
         return;
       }
 
@@ -116,7 +116,7 @@ export default class UPnPManager {
         client?.unmap(port, (err) => {
           if (err) {
             aria2Logger.warn(
-              `[Yuan-Aria2] UPnPManager unmap ${port} failed, error: `,
+              `[Yuna-Aria2] UPnPManager unmap ${port} failed, error: `,
               err,
             );
             reject(err.message);
@@ -124,7 +124,7 @@ export default class UPnPManager {
           }
 
           aria2Logger.info(
-            `[Yuan-Aria2] UPnPManager port ${port} unmapping succeeded`,
+            `[Yuna-Aria2] UPnPManager port ${port} unmapping succeeded`,
           );
           // 更新映射状态
           mappingStatus[port] = false;
@@ -151,7 +151,7 @@ export default class UPnPManager {
         client = null;
       });
     } catch (err) {
-      aria2Logger.warn('[Yuan-Aria2] close UPnP client fail', err);
+      aria2Logger.warn('[Yuna-Aria2] close UPnP client fail', err);
     }
   }
 }

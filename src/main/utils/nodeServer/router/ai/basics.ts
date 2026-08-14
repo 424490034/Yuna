@@ -372,13 +372,17 @@ export default {
   [NodeIPCServerUrl.CodeCliSaveConfig]: CodeCliFunc.saveConfigHandler,
   [NodeIPCServerUrl.CodeCliInstallTool]: CodeCliFunc.installToolHandler,
   [NodeIPCServerUrl.CodeCliRemoveTool]: CodeCliFunc.removeToolHandler,
+  [NodeIPCServerUrl.CodeCliUpgradeTool]: CodeCliFunc.upgradeToolHandler,
   // info 编码 CLI 启动管理
   [NodeIPCServerUrl.CodeCliLaunchTool]: CodeCliFunc.launchToolHandler,
   [NodeIPCServerUrl.CodeCliGetAvailableTerminals]: CodeCliFunc.getAvailableTerminalsHandler,
   // info 编码 CLI Provider 配置解析
   [NodeIPCServerUrl.CodeCliResolveProvider]: CodeCliFunc.resolveProviderHandler,
-  // info 编码 CLI 配置文件写入
+  // info 编码 CLI 配置文件读写与清除
   [NodeIPCServerUrl.CodeCliWriteConfigFiles]: CodeCliFunc.writeConfigFilesHandler,
+  [NodeIPCServerUrl.CodeCliReadConfigFiles]: CodeCliFunc.readConfigFilesHandler,
+  [NodeIPCServerUrl.CodeCliClearConfig]: CodeCliFunc.clearConfigHandler,
   // info 编码 CLI 版本检测
   [NodeIPCServerUrl.CodeCliCheckVersion]: CodeCliFunc.checkVersionHandler,
+  [NodeIPCServerUrl.CodeCliGetLatestVersion]: CodeCliFunc.getLatestVersionHandler,
 };

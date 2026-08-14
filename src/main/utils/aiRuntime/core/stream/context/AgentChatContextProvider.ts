@@ -113,11 +113,33 @@ export class AgentChatContextProvider implements ChatContextProvider {
       const streamManager = getStreamManager();
       const stream = service.openTurnStream(sessionId);
       const reader = stream.getReader();
+
+      // info H3: 单次 read 超时（毫秒）— driver 挂起时防止 start() 永久挂起导致应用退出卡死
+      const READ_TIMEOUT_MS = 30_000;
+
+      // info H3: 带超时的 read — 超时抛出错误，由 catch 分支取消底层流终止挂起的 turn
+      const readWithTimeout = async () => {
+        let timeoutId: ReturnType<typeof setTimeout> | undefined;
+        try {
+          return await Promise.race([
+            reader.read(),
+            new Promise<never>((_, reject) => {
+              timeoutId = setTimeout(() => {
+                reject(new Error('Agent 流响应超时（30 秒无数据）'));
+              }, READ_TIMEOUT_MS);
+              timeoutId.unref?.();
+            }),
+          ]);
+        } finally {
+          if (timeoutId !== undefined) clearTimeout(timeoutId);
+        }
+      };
+
       try {
         // info 消费流循环
         // eslint-disable-next-line no-constant-condition
         while (true) {
-          const { done, value } = await reader.read();
+          const { done, value } = await readWithTimeout();
           if (done) break;
           // info 转换 UIMessageChunk 到 ChatChunk 并广播
           const chatChunk = convertUIMessageChunkToChatChunk(value);
@@ -136,6 +158,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
           finalMessage: { role: 'assistant', content: '' },
         });
       } catch (error) {
+        // info H3: 超时/异常时取消底层流，触发 runtime 终止挂起的 turn（driver 进程回收）
+        await reader.cancel().catch(() => {});
         // info 流错误
         await streamManager.broadcastError(req.topicId, {
           topicId: req.topicId,

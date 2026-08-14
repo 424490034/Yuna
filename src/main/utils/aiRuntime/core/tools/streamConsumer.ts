@@ -59,10 +59,22 @@ export async function consumeStream(
   const textAcc = { text: '' };
   // info P0-D: 结构化累加器 — 维护 text + reasoning + toolCalls + error
   const accumulator = new FinalMessageAccumulator();
+  // info 记录流中已由 SDK needsApproval 广播过审批请求的工具调用 ID
+  // info 流结束 handleStreamCompletion 据此排除，避免同一工具调用双重审批（双卡片 + 重复恢复对话）
+  // info a7: 按 toolCallId 粒度记录，避免同一工具多次调用被 toolName 去重误伤
+  const alreadyApprovedToolCallIds = new Set<string>();
 
   try {
     // info 消费流式输出，广播每个 chunk 到 StreamManager
     for await (const event of adaptChatStream(streamResult, { signal }, textAcc, accumulator)) {
+      if (event.type === 'tool-approval-request') {
+        if (event.toolCallId) {
+          alreadyApprovedToolCallIds.add(event.toolCallId);
+        } else {
+          // info 事件缺失 toolCallId 时回退按 toolName 记录（兼容旧事件）
+          alreadyApprovedToolCallIds.add(event.toolName);
+        }
+      }
       streamManager.broadcastChunk(topicId, executionId, {
         topicId,
         executionId,
@@ -76,11 +88,13 @@ export async function consumeStream(
     // info P0-D: 把 finishReason 同步到累加器
     accumulator.setFinishReason(collectResult.finishReason);
 
-    // info 检测待审批工具
+    // info 检测待审批工具（排除已广播审批请求的工具调用，防止双重审批）
     const completionResult = handleStreamCompletion(
       topicId,
       executionId,
       collectResult,
+      undefined,
+      alreadyApprovedToolCallIds,
     );
 
     if (completionResult.hasPendingApprovals) {

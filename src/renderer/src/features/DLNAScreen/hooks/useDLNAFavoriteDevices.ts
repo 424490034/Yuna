@@ -2,7 +2,9 @@ import { useCallback, useState } from 'react';
 import { DLNADevice } from '../../../apis/dlna';
 import { DLNAFavoriteDevice } from '../types';
 
-const DLNA_FAVORITE_DEVICES_STORAGE_KEY = 'yuan:dlna:favorite-devices';
+const DLNA_FAVORITE_DEVICES_STORAGE_KEY = 'yuna:dlna:favorite-devices';
+// info 旧版本 key（历史数据兼容读取）
+const LEGACY_DLNA_FAVORITE_DEVICES_STORAGE_KEY = 'yuan:dlna:favorite-devices';
 const MAX_FAVORITE_DEVICE_COUNT = 8;
 
 const isFavoriteDevice = (value: unknown): value is DLNAFavoriteDevice => {
@@ -36,7 +38,10 @@ const sortFavoriteDevices = (devices: DLNAFavoriteDevice[]) =>
 
 const readFavoriteDevices = () => {
   try {
-    const rawValue = window.localStorage.getItem(DLNA_FAVORITE_DEVICES_STORAGE_KEY);
+    // 兼容旧版本 key：新 key 无数据时回退读取旧 key
+    const rawValue =
+      window.localStorage.getItem(DLNA_FAVORITE_DEVICES_STORAGE_KEY) ??
+      window.localStorage.getItem(LEGACY_DLNA_FAVORITE_DEVICES_STORAGE_KEY);
     if (!rawValue) {
       return [];
     }
@@ -49,6 +54,7 @@ const readFavoriteDevices = () => {
     return sortFavoriteDevices(parsedValue.filter(isFavoriteDevice));
   } catch {
     window.localStorage.removeItem(DLNA_FAVORITE_DEVICES_STORAGE_KEY);
+    window.localStorage.removeItem(LEGACY_DLNA_FAVORITE_DEVICES_STORAGE_KEY);
     return [];
   }
 };

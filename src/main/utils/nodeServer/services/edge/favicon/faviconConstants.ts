@@ -45,7 +45,7 @@ export const FAVICON_HTML_FETCH_MAX_BYTES = 5 * 1024 * 1024;
 // info 抓取时使用的 User-Agent
 export const FAVICON_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
-  '(KHTML, like Gecko) yuan-platform/1.0 Chrome/120.0.0.0 Safari/537.36';
+  '(KHTML, like Gecko) yuna-platform/1.0 Chrome/120.0.0.0 Safari/537.36';
 
 // info favicon 探测时按 link rel 优先级
 export const FAVICON_REL_PRIORITY = [

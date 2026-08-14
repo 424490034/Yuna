@@ -311,7 +311,8 @@ export const useMacContextAction = () => {
             return { type: 'handled' };
           }
 
-          if (source === 'yuan') {
+          // 兼容旧版本 source 标识 'yuan'
+          if (source === 'yuna' || source === 'yuan') {
             const dockItem = dockItems.find((dockItem) => dockItem.id === launchValue);
 
             if (dockItem) {

@@ -15,7 +15,7 @@ export default class EnergyManager {
    * 防止应用程序被系统挂起，确保下载任务持续运行
    */
   startPowerSaveBlocker() {
-    aria2Logger.info('[Yuan-Aria2] EnergyManager.startPowerSaveBlocker', psbId);
+    aria2Logger.info('[Yuna-Aria2] EnergyManager.startPowerSaveBlocker', psbId);
     // 如果阻止器已经启动，则跳过
     if (psbId && powerSaveBlocker.isStarted(psbId)) {
       return;
@@ -23,7 +23,7 @@ export default class EnergyManager {
 
     // 启动电源节能阻止器，防止应用挂起
     psbId = powerSaveBlocker.start('prevent-app-suspension');
-    aria2Logger.info('[Yuan-Aria2] start power save blocker:', psbId);
+    aria2Logger.info('[Yuna-Aria2] start power save blocker:', psbId);
   }
 
   /**
@@ -31,7 +31,7 @@ export default class EnergyManager {
    * 允许系统恢复正常的节能行为
    */
   stopPowerSaveBlocker() {
-    aria2Logger.info('[Yuan-Aria2] EnergyManager.stopPowerSaveBlocker', psbId);
+    aria2Logger.info('[Yuna-Aria2] EnergyManager.stopPowerSaveBlocker', psbId);
     // 如果阻止器未启动或已停止，则跳过
     if (typeof psbId === 'undefined' || !powerSaveBlocker.isStarted(psbId)) {
       return;
@@ -39,7 +39,7 @@ export default class EnergyManager {
 
     // 停止电源节能阻止器
     powerSaveBlocker.stop(psbId);
-    aria2Logger.info('[Yuan-Aria2] stop power save blocker:', psbId);
+    aria2Logger.info('[Yuna-Aria2] stop power save blocker:', psbId);
     psbId = undefined;
   }
 }

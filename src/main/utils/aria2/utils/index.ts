@@ -365,7 +365,7 @@ export const showItemInFolder = (fullPath: string) => {
   access(fullPath, constants.F_OK, (err) => {
     if (err) {
       aria2Logger.warn(
-        `[Yuan-Aria2] ${fullPath} ${err ? 'does not exist' : 'exists'}`,
+        `[Yuna-Aria2] ${fullPath} ${err ? 'does not exist' : 'exists'}`,
       );
       return;
     }

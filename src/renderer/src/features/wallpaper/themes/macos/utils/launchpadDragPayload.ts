@@ -1,6 +1,6 @@
 import { App, SystemDockType } from '../consts/dock';
 
-export type LaunchpadDragSource = 'system' | 'yuan' | 'desktop';
+export type LaunchpadDragSource = 'system' | 'yuna' | 'yuan' | 'desktop';
 
 export type LaunchpadDragPayload = {
   app: App;
@@ -8,7 +8,7 @@ export type LaunchpadDragPayload = {
   sessionId: string;
 };
 
-export const LAUNCHPAD_APP_DRAG_MIME = 'application/x-yuan-launchpad-app';
+export const LAUNCHPAD_APP_DRAG_MIME = 'application/x-yuna-launchpad-app';
 
 const createDragSessionId = (): string => {
   const cryptoApi = globalThis.crypto;
@@ -46,7 +46,7 @@ export const parseLaunchpadDragPayload = (params: {
     if (typeof app.name !== 'string' || app.name.length === 0 || app.name.length > 120) return null;
     if (typeof app.icon !== 'string' || app.icon.length > 500) return null;
     if (!isSystemDockType(String(app.type))) return null;
-    if (parsedPayload.source !== 'system' && parsedPayload.source !== 'yuan' && parsedPayload.source !== 'desktop') return null;
+    if (parsedPayload.source !== 'system' && parsedPayload.source !== 'yuna' && parsedPayload.source !== 'yuan' && parsedPayload.source !== 'desktop') return null;
 
     return {
       app: {

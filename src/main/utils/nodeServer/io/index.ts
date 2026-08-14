@@ -42,11 +42,6 @@ export const createSocketIo = async (
 
     console.log('A user connected', socket.id, main);
 
-    // 处理客户端发送的自定义事件
-    socket.on('chat message', (msg: string) => {
-      io.emit('chat message', msg); // 广播消息给所有连接的客户端
-    });
-
     // 进行socket注册
     await registerSocket({
       store,

@@ -5,6 +5,7 @@ import {
   RequestRequestEnum,
   SourceEnum,
 } from '../consts/router';
+import { Header } from '../../../../renderer/src/consts/request';
 import {
   LogicStrategyPattern,
   NeedCustomPostRequestUrl,
@@ -157,6 +158,30 @@ type RegisterRouterPostProps = {
   key: IpcKey;
 } & RegisterRouterProps;
 
+// info 从分页响应体中提取分页元数据
+// info 兼容多种响应形态：{ list, total, page?, pageSize? }、{ data: { list, total, ... } }、{ chunks, total, ... }
+// info 非分页响应返回 undefined，由调用方保持原有行为
+const extractPaginationMeta = (
+  data: unknown,
+): { total: number; page?: number; pageSize?: number } | undefined => {
+  const root = isRecord(data) ? data : undefined;
+  if (!root) return undefined;
+  const nested = isRecord(root.data) ? root.data : undefined;
+
+  const hasList =
+    Array.isArray(root.list) ||
+    Array.isArray(nested?.list) ||
+    Array.isArray(root.chunks);
+  const total = pickNumber(root.total) ?? pickNumber(nested?.total);
+  if (!hasList || total === undefined) return undefined;
+
+  return {
+    total,
+    page: pickNumber(root.page) ?? pickNumber(nested?.page),
+    pageSize: pickNumber(root.pageSize) ?? pickNumber(nested?.pageSize),
+  };
+};
+
 const registerFunc = async (
   { key, ...datas }: RegisterRouterPostProps,
   type: RequestRequestEnum,
@@ -198,6 +223,28 @@ const registerFunc = async (
               message: data?.message || '前置项未匹配',
             });
           } else {
+            // info 分页响应补充 x-pagination-* 响应头
+            // info 对齐前端 usePageRequest 按响应头读取分页元数据（page/pageSize/total）的契约
+            const pagination = extractPaginationMeta(data);
+            if (pagination) {
+              res.set(
+                Header.Page,
+                String(
+                  pagination.page ??
+                    req.header(Header.Page) ??
+                    1,
+                ),
+              );
+              res.set(
+                Header.Size,
+                String(
+                  pagination.pageSize ??
+                    req.header(Header.Size) ??
+                    20,
+                ),
+              );
+              res.set(Header.Total, String(pagination.total));
+            }
             res.status(200).json(data);
           }
         }
@@ -206,7 +253,10 @@ const registerFunc = async (
         console.log(e);
 
         const { statusCode, body } = toErrorResponse(e);
-        res.status(statusCode).json(body);
+        // info 防止 SSE 流式响应已发送后二次响应触发 ERR_HTTP_HEADERS_SENT
+        if (!res.headersSent) {
+          res.status(statusCode).json(body);
+        }
       }
     },
   );

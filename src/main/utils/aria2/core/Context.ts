@@ -72,7 +72,7 @@ export default class Context {
     };
 
     // 记录上下文初始化信息
-    aria2Logger.info('[Yuan-Aria2] Context.init===>', this.context);
+    aria2Logger.info('[Yuna-Aria2] Context.init===>', this.context);
   }
 
   /**

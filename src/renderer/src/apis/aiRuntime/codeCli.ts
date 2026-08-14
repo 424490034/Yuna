@@ -1,24 +1,57 @@
 // info 编码 CLI 配置前端 API hooks
+// info 新结构（per-tool map，CodeCli UI）与旧结构（tools 数组，旧页面迁移过渡）并存
 import { useRequest } from '../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../consts/request';
 import type {
   CliToolConfig,
   CodeCliStoreConfig,
+  CodeCliConfigs,
+  CliProviderConfig,
+  CodeCliToolState,
   TerminalInfo,
   LaunchToolInput,
   ResolvedProviderConfig,
 } from '../../../../shared/types/codeCli';
 
-// info 重新导出共享类型，保持向后兼容
+// info 重新导出共享类型（旧结构，T12 删除旧页面后清理）
+export type { CliToolConfig, CodeCliStoreConfig };
+
+// info 重新导出共享类型（新结构，CodeCli UI 使用）
 export type {
-  CliToolConfig,
-  CodeCliStoreConfig,
+  CodeCliConfigs,
+  CliProviderConfig,
+  CodeCliToolState,
   TerminalInfo,
   LaunchToolInput,
   ResolvedProviderConfig,
 };
 
-/** 获取编码 CLI 配置 */
+// info 配置写入入参（与后端 WriteConfigInput 对齐）
+export interface WriteCliConfigInput {
+  toolId: string;
+  providerId?: string;
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+  config?: Record<string, unknown>;
+  // info 模型元数据（模型目录透传，后端写入 modelLabel/contextWindow/reasoning）
+  modelMeta?: { modelLabel?: string; contextWindow?: number; supportsReasoning?: boolean };
+  // info 网关模式：baseUrl/apiKey 指向本地网关，真实 key 不落盘，model 转 providerId:model 地址格式
+  gateway?: boolean;
+  // info own-login：CLI 使用自身登录态，仅写入工具参数，剥离受管凭证/模型键
+  ownLogin?: boolean;
+  // info raw 多文件原样写回（仅允许受管目标路径）
+  rawWrite?: boolean;
+  files?: { target: string; content: string }[];
+}
+
+// info 读取磁盘配置文件返回项
+export interface CliConfigFileEntry {
+  target: string;
+  content: string | null;
+}
+
+/** 获取编码 CLI 配置（旧结构，T12 清理） */
 export const useCodeCliConfig = () =>
   useRequest<{ data: CodeCliStoreConfig }>(
     {
@@ -28,7 +61,7 @@ export const useCodeCliConfig = () =>
     { manual: false },
   );
 
-/** 保存编码 CLI 配置 */
+/** 保存编码 CLI 配置（旧结构，T12 清理） */
 export const useSaveCodeCliConfig = () =>
   useRequest<{ data: { ok: boolean } }, CodeCliStoreConfig>(
     {
@@ -38,9 +71,29 @@ export const useSaveCodeCliConfig = () =>
     { manual: true },
   );
 
+/** 获取编码 CLI 配置（per-tool map 新结构） */
+export const useGetCodeCliConfigs = () =>
+  useRequest<{ data: CodeCliConfigs }>(
+    {
+      url: NodeIPCServerUrl.CodeCliGetConfig,
+      method: 'post',
+    },
+    { manual: false },
+  );
+
+/** 保存编码 CLI 配置（全量覆盖） */
+export const useSaveCodeCliConfigs = () =>
+  useRequest<{ data: { ok: boolean } }, CodeCliConfigs>(
+    {
+      url: NodeIPCServerUrl.CodeCliSaveConfig,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
 /** 安装工具 */
 export const useInstallCodeCliTool = () =>
-  useRequest<{ data: { ok: boolean } }, { toolId: string; version?: string }>(
+  useRequest<{ data: { ok: boolean; message?: string; version?: string } }, { toolId: string }>(
     {
       url: NodeIPCServerUrl.CodeCliInstallTool,
       method: 'post',
@@ -48,11 +101,41 @@ export const useInstallCodeCliTool = () =>
     { manual: true },
   );
 
+/** 升级工具 */
+export const useUpgradeCodeCliTool = () =>
+  useRequest<{ data: { ok: boolean; message?: string; version?: string } }, { toolId: string }>(
+    {
+      url: NodeIPCServerUrl.CodeCliUpgradeTool,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
 /** 移除工具 */
 export const useRemoveCodeCliTool = () =>
-  useRequest<{ data: { ok: boolean } }, { toolId: string }>(
+  useRequest<{ data: { ok: boolean; message?: string } }, { toolId: string }>(
     {
       url: NodeIPCServerUrl.CodeCliRemoveTool,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 检测已安装版本 */
+export const useCheckCodeCliVersion = () =>
+  useRequest<{ data: { version: string | null } }, { toolId: string }>(
+    {
+      url: NodeIPCServerUrl.CodeCliCheckVersion,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 获取 npm 最新版本 */
+export const useGetLatestCodeCliVersion = () =>
+  useRequest<{ data: { version: string | null } }, { toolId: string }>(
+    {
+      url: NodeIPCServerUrl.CodeCliGetLatestVersion,
       method: 'post',
     },
     { manual: true },
@@ -90,7 +173,7 @@ export const useResolveProvider = () =>
 
 /** 写入 CLI 配置文件 */
 export const useWriteCodeCliConfig = () =>
-  useRequest<{ success: boolean; message?: string }, { toolId: string; providerId: string; modelId?: string }>(
+  useRequest<{ data: { success: boolean; message?: string } }, WriteCliConfigInput>(
     {
       url: NodeIPCServerUrl.CodeCliWriteConfigFiles,
       method: 'post',
@@ -98,11 +181,21 @@ export const useWriteCodeCliConfig = () =>
     { manual: true },
   );
 
-/** 检测 CLI 工具版本 */
-export const useCheckCodeCliVersion = () =>
-  useRequest<{ data: { version: string | null } }, { toolId: string }>(
+/** 读取磁盘上已生成的配置文件 */
+export const useReadCodeCliConfigFiles = () =>
+  useRequest<{ data: { files: CliConfigFileEntry[] } }, { toolId: string }>(
     {
-      url: NodeIPCServerUrl.CodeCliCheckVersion,
+      url: NodeIPCServerUrl.CodeCliReadConfigFiles,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 清除平台受管配置片段 */
+export const useClearCodeCliConfig = () =>
+  useRequest<{ data: { success: boolean; message?: string } }, { toolId: string }>(
+    {
+      url: NodeIPCServerUrl.CodeCliClearConfig,
       method: 'post',
     },
     { manual: true },

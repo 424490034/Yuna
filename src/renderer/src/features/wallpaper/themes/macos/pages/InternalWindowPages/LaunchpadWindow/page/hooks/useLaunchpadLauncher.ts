@@ -19,7 +19,8 @@ export const useLaunchpadLauncher = (): {
     async (params: { app: LaunchpadAppItem }) => {
       const { app } = params;
 
-      if (app.source === 'yuan') {
+      // 兼容旧版本 source 标识 'yuan'
+      if (app.source === 'yuna' || app.source === 'yuan') {
         const dockItem = app.dockItem ?? dockItemsRef.current.find((item) => item.id === app.id);
 
         if (dockItem) {

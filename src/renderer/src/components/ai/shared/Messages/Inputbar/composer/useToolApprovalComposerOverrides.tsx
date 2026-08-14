@@ -5,7 +5,10 @@
 import { useMemo } from 'react';
 
 import { PermissionRequestComposer } from './components/PermissionRequestComposer';
-import { AskUserQuestionComposer } from './components/AskUserQuestionComposer';
+import {
+  AskUserQuestionComposer,
+  type PendingQuestionInfo,
+} from './components/AskUserQuestionComposer';
 import type { ComposerOverride } from './ComposerContext';
 import type { PendingApproval } from '../../../hooks/useAiChat';
 
@@ -17,6 +20,22 @@ export interface ToolApprovalComposerOverridesOptions {
   approveApproval: (approvalId: string, updatedInput?: Record<string, unknown>) => void;
   // info 拒绝审批
   denyApproval: (approvalId: string) => void;
+}
+
+// info 提取 askUserQuestion 工具的全部问题与选项
+// info 工具 schema 为 { questions: [{ question, header, options: [{ label }] }] }
+// info 支持 1-4 个问题，逐项映射为 PendingQuestionInfo
+function extractAskQuestions(approval: PendingApproval): PendingQuestionInfo[] {
+  const questions = (approval.toolArgs?.questions as
+    | Array<{ header?: string; question?: string; options?: Array<{ label?: string }> }>
+    | undefined) ?? [];
+  return questions.map((q) => ({
+    header: q.header,
+    question: q.question ?? '',
+    answers: (q.options ?? [])
+      .map((o) => o.label)
+      .filter((label): label is string => typeof label === 'string'),
+  }));
 }
 
 // info 创建工具审批 Composer 覆盖层
@@ -32,16 +51,31 @@ export function useToolApprovalComposerOverrides({
       const isAskUserQuestion = approval.toolName === 'askUserQuestion';
 
       if (isAskUserQuestion) {
+        const pendingQuestions = extractAskQuestions(approval);
         return {
           id: `tool-approval:${approval.approvalId}`,
           priority: 100,
           render: () => (
             <AskUserQuestionComposer
-              pendingQuestion={{
-                question: String(approval.toolArgs?.question ?? ''),
-                answers: (approval.toolArgs?.answers as string[]) ?? [],
+              pendingQuestions={pendingQuestions}
+              onAnswer={(answerLabel, questionIndex = 0) => {
+                // info 用户答案回传为 { answers: { question_N: 选项索引 } }
+                // info 后端 buildContinueMessageFromDecision 按索引解析选项文本（支持 1-4 个问题）
+                const optionIndex = pendingQuestions[questionIndex]?.answers.findIndex(
+                  (label) => label === answerLabel,
+                ) ?? -1;
+                approveApproval(approval.approvalId, {
+                  // info 同时回传 questions（原始问题）与 answers（用户选择）
+                  // info 后端 buildContinueMessage(decisions) 需要从 updatedInput.questions 读取问题文本，
+                  // info 否则 continueConversation 路径下用户答案会丢失（SSE 路径从 toolArgs 读取不受影响）
+                  questions: approval.toolArgs?.questions,
+                  answers: {
+                    [`question_${questionIndex}`]: String(
+                      optionIndex >= 0 ? optionIndex : 0,
+                    ),
+                  },
+                });
               }}
-              onAnswer={(answer) => approveApproval(approval.approvalId, { answer })}
             />
           ),
         };
@@ -55,13 +89,14 @@ export function useToolApprovalComposerOverrides({
             pendingApproval={{
               toolName: approval.toolName,
               toolCallId: approval.toolCallId,
-              serverName: 'unknown',
+              serverName: '内置工具',
+              toolArgs: approval.toolArgs,
             }}
-            onRespond={(_toolCallId, action) => {
+            onRespond={async (_toolCallId, action) => {
               if (action === 'approve') {
-                approveApproval(approval.approvalId);
+                await approveApproval(approval.approvalId);
               } else {
-                denyApproval(approval.approvalId);
+                await denyApproval(approval.approvalId);
               }
             }}
           />

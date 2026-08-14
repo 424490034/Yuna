@@ -6,15 +6,16 @@ import type { TextPart, ReasoningPart, ToolCallPart, YuanMessagePart } from './p
 
 // info PersistentMessage 响应结构（来自 sessions.ts getSession API）
 // info 与主进程 PersistentMessagePart 结构兼容，但为避免跨进程 import 在此本地声明
-interface PersistentMessageResponse {
+// info parts 使用宽松类型 Record<string, unknown>[] 以兼容主进程 PersistentMessagePart（判别字符串不同）
+export interface PersistentMessageResponse {
   // info 消息 ID
   id: string;
   // info 角色
   role: string;
   // info 文本内容
   content: string;
-  // info 结构化 parts（与 YuanMessagePart 结构兼容）
-  parts?: YuanMessagePart[];
+  // info 结构化 parts（兼容主进程 PersistentMessagePart，载荷可能在顶层或 data 中）
+  parts?: Record<string, unknown>[];
   // info 创建时间戳
   createdAt: number;
   // info 消息状态（complete/error/aborted/pending）
@@ -23,8 +24,8 @@ interface PersistentMessageResponse {
   parentId?: string | null;
   // info 兄弟分组 ID（用于多模型并行/分支识别）
   siblingsGroupId?: string | null;
-  // info 是否为活跃分支（用于分支树高亮标识）
-  isActiveBranch?: boolean;
+  // info 是否为活跃分支（主进程为 number 0/1，渲染端转为 boolean）
+  isActiveBranch?: boolean | number;
   // info 模型 ID（用于节点标签显示）
   modelId?: string | null;
   // info Token 用量
@@ -92,7 +93,7 @@ export function persistentMessageToYuanUIMessage(
       updatedAt: String(msg.createdAt),
       parentId: msg.parentId ?? null,
       siblingsGroupId: msg.siblingsGroupId ? Number(msg.siblingsGroupId) : undefined,
-      isActiveBranch: msg.isActiveBranch ?? true,
+      isActiveBranch: typeof msg.isActiveBranch === 'number' ? msg.isActiveBranch !== 0 : (msg.isActiveBranch ?? true),
       modelId: msg.modelId ?? undefined,
       totalTokens: msg.tokenUsage?.totalTokens,
       promptTokens: msg.tokenUsage?.inputTokens,

@@ -1,0 +1,83 @@
+// info 编码 CLI 工具常量定义
+// info 对齐原版 src/renderer/pages/code/constants/cliTools.ts
+// info 10 个工具（含 OpenClaw 快捷卡片，不走二进制安装链路），label 为中文文案（原版为 i18n key），图标使用 antd 图标近似
+import {
+  ApiOutlined,
+  BugOutlined,
+  CloudOutlined,
+  CodeOutlined,
+  FireOutlined,
+  GithubOutlined,
+  RobotOutlined,
+  RocketOutlined,
+  StarOutlined,
+  ThunderboltOutlined,
+} from '@ant-design/icons';
+import {
+  CodeCli,
+  PROVIDERLESS_CLI_TOOLS,
+} from '../../../../../../../../../shared/types/codeCli';
+import type { ProviderAccount } from '../../../../../../../features/openclaw/lib/providers';
+import type { CliToolOption } from '../types';
+
+// info 工具 ID 列表（hooks 批量遍历用；OpenClaw 不走 npm 版本查询/安装链路，不纳入）
+export const CLI_TOOL_IDS: readonly CodeCli[] = [
+  CodeCli.CLAUDE_CODE,
+  CodeCli.OPENAI_CODEX,
+  CodeCli.GEMINI_CLI,
+  CodeCli.OPEN_CODE,
+  CodeCli.QWEN_CODE,
+  CodeCli.KIMI_CODE,
+  CodeCli.QODER_CLI,
+  CodeCli.GITHUB_COPILOT_CLI,
+  CodeCli.PI,
+];
+
+// info 10 个工具选项（value / 中文 label / 图标）
+export const CLI_TOOLS: readonly CliToolOption[] = [
+  { value: CodeCli.CLAUDE_CODE, label: 'Claude Code', icon: RobotOutlined },
+  { value: CodeCli.OPENAI_CODEX, label: 'OpenAI Codex', icon: ThunderboltOutlined },
+  { value: CodeCli.GEMINI_CLI, label: 'Gemini CLI', icon: StarOutlined },
+  { value: CodeCli.OPEN_CODE, label: 'OpenCode', icon: CodeOutlined },
+  { value: CodeCli.QWEN_CODE, label: 'Qwen Code', icon: CloudOutlined },
+  { value: CodeCli.KIMI_CODE, label: 'Kimi Code', icon: FireOutlined },
+  { value: CodeCli.QODER_CLI, label: 'Qoder CLI', icon: RocketOutlined },
+  { value: CodeCli.GITHUB_COPILOT_CLI, label: 'GitHub Copilot CLI', icon: GithubOutlined },
+  { value: CodeCli.PI, label: 'Pi', icon: BugOutlined },
+  { value: CodeCli.OPENCLAW, label: 'OpenClaw', icon: ApiOutlined },
+];
+
+// info 重新导出 provider-less 工具集合（Qoder/Copilot，CLI 内手动登录，无模型选择）
+export { PROVIDERLESS_CLI_TOOLS };
+
+// info 协议兼容判断（与后端 configBuilders 注入逻辑对齐）
+const hasAnthropic = (p: ProviderAccount): boolean => p.apiProtocol === 'anthropic-messages';
+const hasChat = (p: ProviderAccount): boolean => p.apiProtocol === 'openai-completions';
+const hasResponses = (p: ProviderAccount): boolean => p.apiProtocol === 'openai-responses';
+const hasOpenAILike = (p: ProviderAccount): boolean => hasChat(p) || hasResponses(p);
+const hasGemini = (p: ProviderAccount): boolean =>
+  p.apiProtocol === 'google-gemini' || p.vendorId === 'google';
+
+/**
+ * 工具 → 可用供应商过滤映射（基于 apiProtocol 判断）
+ * - Claude Code: 注入读取 anthropic-messages 端点
+ * - OpenAI Codex: 仅 openai-responses（Codex 二进制已拒绝 chat wire_api）
+ * - OpenCode: anthropic 或 openai 兼容端点
+ * - Gemini CLI: 仅 google 官方账户（其 baseUrl 由 vendor 元数据推导）
+ * - Qwen Code / Kimi Code: openai 兼容端点
+ * - Pi: anthropic 或 openai 兼容端点
+ * - Qoder / Copilot: provider-less（CLI 内登录）
+ */
+export const CLI_TOOL_PROVIDER_MAP: Record<string, (providers: ProviderAccount[]) => ProviderAccount[]> = {
+  [CodeCli.CLAUDE_CODE]: (providers) => providers.filter(hasAnthropic),
+  [CodeCli.OPENAI_CODEX]: (providers) => providers.filter(hasResponses),
+  [CodeCli.OPEN_CODE]: (providers) => providers.filter((p) => hasAnthropic(p) || hasOpenAILike(p)),
+  [CodeCli.GEMINI_CLI]: (providers) => providers.filter(hasGemini),
+  [CodeCli.QWEN_CODE]: (providers) => providers.filter(hasOpenAILike),
+  [CodeCli.KIMI_CODE]: (providers) => providers.filter(hasOpenAILike),
+  [CodeCli.QODER_CLI]: () => [],
+  [CodeCli.GITHUB_COPILOT_CLI]: () => [],
+  [CodeCli.PI]: (providers) => providers.filter((p) => hasAnthropic(p) || hasOpenAILike(p)),
+  // info OpenClaw：gateway 由独立服务管理，不接入供应商列表
+  [CodeCli.OPENCLAW]: () => [],
+};

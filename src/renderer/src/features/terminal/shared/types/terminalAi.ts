@@ -1,4 +1,4 @@
-﻿// info 终端 AI 面板前端类型定义
+// info 终端 AI 面板前端类型定义
 
 // info 终端 AI 对话请求参数
 export interface TerminalChatRequest {
@@ -43,7 +43,17 @@ export type TerminalChatSseEvent =
   | { type: 'tool-approval-request'; approvalId: string; toolCallId: string; toolName: string; providerMetadata?: Record<string, unknown> }
   | { type: 'token-usage'; inputTokens: number; outputTokens: number; cachedTokens: number; reasoningTokens: number; totalTokens: number }
   | { type: 'done'; finishReason?: string }
-  | { type: 'error'; message: string; code?: string };
+  | {
+      type: 'error';
+      message: string;
+      code?: string;
+      /** HTTP 状态码（如 429/401/503） */
+      statusCode?: number;
+      /** 是否可重试 */
+      retryable?: boolean;
+      /** 服务器建议重试等待（ms） */
+      retryAfterMs?: number;
+    };
 
 // info 终端 AI 对话响应
 export interface TerminalChatResponse {

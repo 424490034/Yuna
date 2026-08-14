@@ -132,11 +132,21 @@ export function useStreamEvents(
             case 'tool-result':
               return {
                 ...prev,
-                toolCalls: prev.toolCalls.map((tc, i) =>
-                  i === prev.toolCalls.length - 1
-                    ? { ...tc, result: event.result }
-                    : tc,
-                ),
+                toolCalls: (() => {
+                  // info 按 toolName 匹配最后一个同名工具调用，避免结果挂错工具
+                  const targetIndex = event.toolName
+                    ? prev.toolCalls
+                        .map((tc) => tc.toolName)
+                        .lastIndexOf(event.toolName)
+                    : prev.toolCalls.length - 1;
+                  // info 未找到匹配的工具调用时保持原状
+                  if (targetIndex === -1) return prev.toolCalls;
+                  return prev.toolCalls.map((tc, i) =>
+                    i === targetIndex
+                      ? { ...tc, result: event.result }
+                      : tc,
+                  );
+                })(),
               };
 
             case 'done':

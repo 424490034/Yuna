@@ -54,6 +54,8 @@ export interface ErrorPartData {
   code?: string;
   // info 是否可重试
   retryable?: boolean;
+  // info HTTP 状态码（如 429/401/503）
+  statusCode?: number;
   // info 创建时间戳
   timestamp?: number;
 }

@@ -180,7 +180,7 @@ export function projectLiveMessageParts(parts: YuanMessagePart[]): ProjectedPart
   if (parts.length === 0) return { processEntries: [], resultEntries: [] };
 
   // 从右向左扫描，找到最后一个 process part 的索引
-  // 跳过空 reasoning（流式标记器，无实际内容）和 tool-result（跟随 tool-call）
+  // 跳过空 reasoning（流式标记器，无实际内容）
   let lastProcessIdx = -1;
 
   for (let i = parts.length - 1; i >= 0; i--) {
@@ -188,8 +188,12 @@ export function projectLiveMessageParts(parts: YuanMessagePart[]): ProjectedPart
 
     // info 跳过空 reasoning（流式占位，无实际内容）
     if (part.type === 'reasoning' && !part.text?.trim()) continue;
-    // info 跳过 tool-result（跟随 tool-call，不作为独立 process 边界）
-    if (isToolResultPart(part)) continue;
+
+    // info tool-result 归入 process 区（跟随 tool-call，不作为独立 process 边界但需包含在 processEntries 中）
+    if (isToolResultPart(part)) {
+      lastProcessIdx = i;
+      break;
+    }
 
     // info 判定是否为 process part
     if (part.type === 'reasoning' ||

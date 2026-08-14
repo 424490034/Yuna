@@ -1,0 +1,150 @@
+// info 编码 CLI 面板（纯组装：读取状态 + 渲染 Sidebar/ContentPanel/配置编辑/启动对话框/网关配置）
+// info 编码 CLI 设置面板（工具侧栏 + 内容面板组装，业务逻辑收敛在 useCliPanel hook）
+import { useMemo } from 'react';
+import styled from 'styled-components';
+import { Color } from '../../../../../../styles/Color';
+import {
+  CLI_API_GATEWAY_PROVIDER_ID,
+  CLI_OWN_LOGIN_PROVIDER_ID,
+} from '../../../../../../../../shared/types/codeCli';
+import { useCliPanel } from './hooks/useCliPanel';
+import { CodeCliContentPanel } from './components/CodeCliContentPanel';
+import { CodeCliSidebar } from './components/CodeCliSidebar';
+import { ConfigEditPanel } from './components/ConfigEditPanel';
+import { GatewayConfigModal } from './components/GatewayConfigModal';
+import { LaunchDialog } from './components/LaunchDialog';
+import { CLI_TOOLS } from './constants/cliTools';
+
+// info 面板容器（左侧 Sidebar + 右侧 ContentPanel）
+const PanelWrapper = styled.div`
+  display: flex;
+  height: 62vh;
+  min-height: 460px;
+  border: 1px solid ${Color.BorderColorTwo};
+  border-radius: 12px;
+  overflow: hidden;
+  background: ${Color.WhiteBg};
+`;
+
+/** 编码 CLI 面板 */
+export function CodeCliPanel() {
+  // info 面板业务状态与操作句柄
+  const {
+    selectedCliTool,
+    activeMeta,
+    statuses,
+    isProviderless,
+    showSelectionHint,
+    currentProviderModelName,
+    providerSummaries,
+    installingTools,
+    upgradingTools,
+    currentInstallError,
+    versionCard,
+    supportedProviders,
+    providerConfigs,
+    currentProviderId,
+    resolveProviderMeta,
+    togglingProviderId,
+    editingProvider,
+    launchOpen,
+    gatewayConfigOpen,
+    terminals,
+    directory,
+    selectedTerminal,
+    models,
+    makeModelFilter,
+    modelsLoading,
+    handlers,
+  } = useCliPanel();
+
+  // info 网关候选底层供应商（排除 own-login / 网关虚拟条目）
+  const gatewayProviders = useMemo(
+    () =>
+      supportedProviders.filter(
+        (provider) =>
+          provider.id !== CLI_OWN_LOGIN_PROVIDER_ID && provider.id !== CLI_API_GATEWAY_PROVIDER_ID,
+      ),
+    [supportedProviders],
+  );
+
+  return (
+    <PanelWrapper>
+      <CodeCliSidebar
+        tools={CLI_TOOLS}
+        selectedCliTool={selectedCliTool}
+        onSelectTool={handlers.selectTool}
+        statuses={statuses}
+        installingTools={installingTools}
+        upgradingTools={upgradingTools}
+        providerSummaries={providerSummaries}
+      />
+      <CodeCliContentPanel
+        selectedCliTool={selectedCliTool}
+        activeMeta={activeMeta ?? { id: selectedCliTool, label: selectedCliTool, icon: null }}
+        versionStatus={
+          statuses[selectedCliTool] ?? {
+            installed: false,
+            current: null,
+            latest: null,
+            canUpgrade: false,
+          }
+        }
+        versionCard={versionCard}
+        installingTools={installingTools}
+        upgradingTools={upgradingTools}
+        installError={currentInstallError}
+        providerState={{ providerless: isProviderless, showSelectionHint }}
+        supportedProviders={supportedProviders}
+        providerConfigs={providerConfigs}
+        currentProviderId={currentProviderId}
+        currentProviderModelName={currentProviderModelName}
+        resolveProviderMeta={resolveProviderMeta}
+        onInstall={handlers.install}
+        onUpgrade={handlers.upgrade}
+        onRemove={handlers.remove}
+        onLaunch={handlers.start}
+        onStop={handlers.stop}
+        onConfigure={handlers.configure}
+        onToggleCurrent={handlers.toggleCurrent}
+        onReorder={handlers.reorder}
+        togglingProviderId={togglingProviderId}
+      />
+      <ConfigEditPanel
+        open={!!editingProvider}
+        onClose={handlers.closeEditing}
+        toolName={activeMeta?.label ?? selectedCliTool}
+        cliTool={selectedCliTool}
+        provider={editingProvider}
+        providerConfig={editingProvider ? providerConfigs[editingProvider.id] : undefined}
+        models={models}
+        modelFilter={makeModelFilter}
+        isModelsLoading={modelsLoading}
+        onSubmit={handlers.configSubmit}
+      />
+      <GatewayConfigModal
+        open={gatewayConfigOpen}
+        onClose={handlers.closeGatewayConfig}
+        toolName={activeMeta?.label ?? selectedCliTool}
+        providers={gatewayProviders}
+        providerConfig={providerConfigs[CLI_API_GATEWAY_PROVIDER_ID]}
+        models={models}
+        modelFilter={makeModelFilter}
+        isModelsLoading={modelsLoading}
+        onSubmit={handlers.gatewaySubmit}
+      />
+      <LaunchDialog
+        open={launchOpen}
+        onClose={handlers.closeLaunch}
+        toolName={activeMeta?.label ?? selectedCliTool}
+        directory={directory}
+        terminals={terminals}
+        selectedTerminal={selectedTerminal}
+        onSelectFolder={handlers.selectFolder}
+        onSelectTerminal={handlers.selectTerminal}
+        onLaunch={handlers.launch}
+        launching={versionCard.launching}
+      />
+    </PanelWrapper>
+  );
+}

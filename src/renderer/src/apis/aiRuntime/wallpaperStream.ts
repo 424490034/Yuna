@@ -1,4 +1,4 @@
-﻿// info 壁纸 AI SSE 流式对话 — 类型定义与 fetch 函数
+// info 壁纸 AI SSE 流式对话 — 类型定义与 fetch 函数
 // info 从 wallpaper.ts 拆分，保持主文件 ≤250 行
 
 import { NodeIPCServerUrl } from '../../consts/request';
@@ -55,7 +55,17 @@ export type WallpaperChatSseEvent =
       totalTokens: number;
     }
   | { type: 'done'; finishReason?: string }
-  | { type: 'error'; message: string; code?: string };
+  | {
+      type: 'error';
+      message: string;
+      code?: string;
+      /** HTTP 状态码（如 429/401/503） */
+      statusCode?: number;
+      /** 是否可重试 */
+      retryable?: boolean;
+      /** 服务器建议重试等待（ms） */
+      retryAfterMs?: number;
+    };
 
 // info 解析 SSE 数据行，转换为 WallpaperChatSseEvent 数组
 // info SSE 格式: event: <type>\ndata: <json>\n\n

@@ -25,7 +25,17 @@ export type ChatChunk =
   // info partId 可选 - 与 tool-input-start 的 partId 配对匹配
   | { type: 'tool-input-delta'; toolCallId: string; inputTextDelta: string; partId?: string }
   | { type: 'done'; finishReason: string }
-  | { type: 'error'; message: string; code: string }
+  | {
+      type: 'error';
+      message: string;
+      code: string;
+      /** HTTP 状态码（如 429/401/503） */
+      statusCode?: number;
+      /** 是否可重试 */
+      retryable?: boolean;
+      /** 服务器建议重试等待（ms） */
+      retryAfterMs?: number;
+    }
   | { type: 'compact'; status: 'start' | 'complete' | 'error'; summarizedMessageCount?: number; summaryPreview?: string; error?: string };
 
 // info 流 chunk 广播载荷

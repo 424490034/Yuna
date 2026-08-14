@@ -420,7 +420,7 @@ class McpClientRuntimeClass {
       // info 4. 带 authProvider 的 transport 尝试连接
       // info    SDK 会在检测到 401 时自动调用 provider.redirectToAuthorization → 打开浏览器 → 抛 UnauthorizedError
       const authClient = new Client(
-        { name: 'yuan-platform', version: '1.0.0' },
+        { name: 'yuna-platform', version: '1.0.0' },
         { capabilities: {} },
       );
       this.setupNotificationHandlers(authClient, config.id);
@@ -445,7 +445,7 @@ class McpClientRuntimeClass {
       const { createTransport } = await import('./transport/index');
       const finalTransport = await createTransport(config as unknown as McpServerConfig);
       const finalClient = new Client(
-        { name: 'yuan-platform', version: '1.0.0' },
+        { name: 'yuna-platform', version: '1.0.0' },
         { capabilities: {} },
       );
       this.setupNotificationHandlers(finalClient, config.id);
@@ -504,7 +504,7 @@ class McpClientRuntimeClass {
       );
 
       const client = new Client(
-        { name: 'yuan-platform', version: '1.0.0' },
+        { name: 'yuna-platform', version: '1.0.0' },
         { capabilities: {} },
       );
 

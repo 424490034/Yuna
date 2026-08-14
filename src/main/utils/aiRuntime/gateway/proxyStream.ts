@@ -96,6 +96,8 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
   // info 优先从自定义 header 读取 providerKey（SDK 通过 ANTHROPIC_CUSTOM_HEADERS 注入）
   // info fallback 到 body.model 解析（兼容旧格式 providerId:modelId）
   const headerProviderKey =
+    (config.headers?.['x-yuna-provider-key'] as string | undefined) ??
+    (config.headers?.['X-Yuna-Provider-Key'] as string | undefined) ??
     (config.headers?.['x-yuan-provider-key'] as string | undefined) ??
     (config.headers?.['X-Yuan-Provider-Key'] as string | undefined);
 
@@ -295,6 +297,8 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
 
           for await (const part of streamResult.fullStream) {
             if (part.type === 'text-delta') {
+              // info text-delta 紧跟 text-start 后到达，直接发送 delta（start 已在 text-start 分支发送）
+              // info 兼容 AI SDK 不发 text-start 直接发 text-delta 的场景
               if (!hasTextContent) {
                 hasTextContent = true;
                 // text-start
@@ -320,8 +324,17 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
                 write(formatter.formatEvent(event));
               }
             } else if (part.type === 'text-start') {
+              // info text-start 到达时直接发送 start chunk，避免 text-delta 重复补发
               textId = part.id;
-              hasTextContent = false;
+              hasTextContent = true;
+              const startChunk = { type: 'text-start' as const, id: textId };
+              if (isStartupCommitChunk(startChunk)) commit();
+              const startEvents = adapter.transformChunk(
+                startChunk as UIMessageChunk,
+              );
+              for (const event of startEvents) {
+                write(formatter.formatEvent(event));
+              }
             } else if (part.type === 'text-end') {
               if (hasTextContent) {
                 const endChunk = { type: 'text-end' as const, id: textId };

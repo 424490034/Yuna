@@ -18,6 +18,8 @@ export async function collectStreamResult(
             args: (tc as { args?: Record<string, unknown> }).args ?? {},
             result: undefined,
             timestamp: Date.now(),
+            // info a7: 透传 toolCallId 供审批按调用粒度去重
+            toolCallId: (tc as { toolCallId?: string }).toolCallId,
           });
         }
       }

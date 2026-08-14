@@ -18,6 +18,7 @@ import {
 import { markToolApproved } from '../../toolAdapter';
 import { aiLogger } from '../../../../logger';
 import { isAgentSessionTopic } from '../../../agentSession/topic';
+import { getStreamManager } from '../index';
 import type { StreamListener } from '../types';
 import type {
   ChatContextProvider,
@@ -132,6 +133,9 @@ export class EdgeChatContextProvider implements ChatContextProvider {
         );
       }
 
+      // info 终态是否已广播（拒绝/异常/abort 分支广播后置位，避免重复广播）
+      let terminalBroadcasted = false;
+
       try {
         let shouldContinue = true;
         // info while 循环支持多轮工具审批
@@ -166,6 +170,13 @@ export class EdgeChatContextProvider implements ChatContextProvider {
             aiLogger.error(
               `[EdgeChatContextProvider] 流异常: ${error instanceof Error ? error.name : 'unknown'}`,
             );
+            // info H5: 流异常 → 广播 error 终态，避免前端无收尾事件
+            await getStreamManager().broadcastError(req.topicId, {
+              topicId: req.topicId,
+              executionId,
+              error: error instanceof Error ? error : new Error(String(error)),
+            });
+            terminalBroadcasted = true;
             break;
           }
 
@@ -202,6 +213,16 @@ export class EdgeChatContextProvider implements ChatContextProvider {
                 continue;
               } else {
                 aiLogger.info('[EdgeChatContextProvider] 审批被拒绝，终止对话');
+                // info H5: 审批被拒绝 → 广播 done 终态，收口 StreamManager 状态并让前端关闭审批卡片
+                await getStreamManager().broadcastDone(req.topicId, {
+                  topicId: req.topicId,
+                  executionId,
+                  finalMessage: {
+                    role: 'assistant',
+                    content: '工具调用已被拒绝，本轮对话结束。',
+                  },
+                });
+                terminalBroadcasted = true;
                 break;
               }
             } catch (waitErr) {
@@ -209,6 +230,16 @@ export class EdgeChatContextProvider implements ChatContextProvider {
                 aiLogger.error(
                   `[EdgeChatContextProvider] 审批处理失败: ${waitErr instanceof Error ? waitErr.message : String(waitErr)}`,
                 );
+                // info H5: 审批等待异常（如超时）→ 广播 error 终态，避免前端审批卡片永久悬挂
+                await getStreamManager().broadcastError(req.topicId, {
+                  topicId: req.topicId,
+                  executionId,
+                  error:
+                    waitErr instanceof Error
+                      ? waitErr
+                      : new Error(String(waitErr)),
+                });
+                terminalBroadcasted = true;
               }
               break;
             }
@@ -218,6 +249,24 @@ export class EdgeChatContextProvider implements ChatContextProvider {
           }
         }
       } finally {
+        // info H5: 循环因 abort 结束且未广播终态时，广播 paused 收口 StreamManager 状态
+        // info 避免 topic 状态卡在 streaming/awaiting-approval，前端永久显示流式指示
+        if (abortController.signal.aborted && !terminalBroadcasted) {
+          try {
+            await getStreamManager().broadcastPaused(req.topicId, {
+              topicId: req.topicId,
+              executionId,
+              finalMessage: {
+                role: 'assistant',
+                content: '对话已停止。',
+              },
+            });
+          } catch (err) {
+            aiLogger.warn(
+              `[EdgeChatContextProvider] 广播 paused 失败（不阻塞）: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        }
         // info F37 对齐 page-agent：任务结束移除操作遮罩
         try {
           await getEdgeIpcBridge().setMask(req.topicId, false);

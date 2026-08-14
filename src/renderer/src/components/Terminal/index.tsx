@@ -142,6 +142,12 @@ export const TerminalCard = ({
   const onTerminalReadyRef = useRef(onTerminalReady);
   onTerminalReadyRef.current = onTerminalReady;
 
+  // info IPC 数据监听器引用（卸载时移除，避免监听器泄漏）
+  const ipcChannelRef = useRef<string | null>(null);
+  const ipcDataListenerRef = useRef<((data: unknown) => void) | null>(null);
+  // info 窗口 resize 处理器引用（卸载时移除，避免全局覆盖与泄漏）
+  const resizeHandlerRef = useRef<(() => void) | null>(null);
+
   // 搜索相关逻辑通过 Hook 管理
   const {
     visible: searchVisible,
@@ -272,16 +278,32 @@ export const TerminalCard = ({
       });
       // 剪贴板集成改由 ClipboardAddon 处理，避免与自定义按键重复触发
       // 接受后台返回数据写入xterm
-      window.electron?.ipcRenderer.on(channelsInit[0], (data) => {
+      const ipcDataListener = (data: unknown) => {
         if (data) {
           xtermInit.write(data as string);
         }
-      });
+      };
+      // info 先移除旧监听器（重复注册时防泄漏）
+      if (ipcDataListenerRef.current) {
+        window.electron?.ipcRenderer.off(
+          ipcChannelRef.current ?? '',
+          ipcDataListenerRef.current,
+        );
+      }
+      window.electron?.ipcRenderer.on(channelsInit[0], ipcDataListener);
+      ipcChannelRef.current = channelsInit[0];
+      ipcDataListenerRef.current = ipcDataListener;
 
-      // 监听窗口改变
-      window.onresize = function () {
+      // 监听窗口改变（使用 addEventListener，避免覆盖全局 onresize）
+      const resizeHandler = () => {
         safeFit(fitAddonInit);
       };
+      // info 先移除旧处理器（重复注册时防泄漏）
+      if (resizeHandlerRef.current) {
+        window.removeEventListener('resize', resizeHandlerRef.current);
+      }
+      window.addEventListener('resize', resizeHandler);
+      resizeHandlerRef.current = resizeHandler;
 
       // 调整终端大小
       safeFit(fitAddonInit);
@@ -368,6 +390,20 @@ export const TerminalCard = ({
     const pid = pidRef.current;
     if (pid && window.terminalHandle?.[pid]) {
       delete window.terminalHandle[pid];
+    }
+    // info 移除 IPC 数据监听器，避免泄漏（xterm 已 dispose 后仍在监听会写入报错）
+    if (ipcDataListenerRef.current) {
+      window.electron?.ipcRenderer.off(
+        ipcChannelRef.current ?? '',
+        ipcDataListenerRef.current,
+      );
+      ipcDataListenerRef.current = null;
+      ipcChannelRef.current = null;
+    }
+    // info 移除窗口 resize 监听器，避免泄漏与全局覆盖
+    if (resizeHandlerRef.current) {
+      window.removeEventListener('resize', resizeHandlerRef.current);
+      resizeHandlerRef.current = null;
     }
     if (xterm.current) {
       xterm.current.dispose();

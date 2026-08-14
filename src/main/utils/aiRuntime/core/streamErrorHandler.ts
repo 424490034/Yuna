@@ -1,30 +1,44 @@
 import { AiRuntimeError } from './types';
 import { aiLogger } from '../../logger';
 
+/** AI SDK 错误可能携带的 HTTP 结构化字段（类型安全替代 as any） */
+interface HttpErrorFields {
+  statusCode?: number;
+  status?: number;
+  retryAfter?: number | string;
+  retry_after?: number | string;
+}
+
+/** 从 Error 对象中安全提取 HTTP 结构化字段 */
+function extractHttpFields(error: unknown): HttpErrorFields {
+  if (error instanceof Error) {
+    const record = error as unknown as Record<string, unknown>;
+    return {
+      statusCode: typeof record.statusCode === 'number' ? record.statusCode : undefined,
+      status: typeof record.status === 'number' ? record.status : undefined,
+      retryAfter: typeof record.retryAfter === 'number' || typeof record.retryAfter === 'string' ? record.retryAfter : undefined,
+      retry_after: typeof record.retry_after === 'number' || typeof record.retry_after === 'string' ? record.retry_after : undefined,
+    };
+  }
+  return {};
+}
+
 // info 从 Error 对象中提取 HTTP 状态码
 function extractStatusCode(error: unknown): number | undefined {
-  if (error instanceof Error) {
-    // info AI SDK 将 HTTP 状态码放在 (error as any).statusCode
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const statusCode = (error as any).statusCode;
-    if (typeof statusCode === 'number') return statusCode;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const status = (error as any).status;
-    if (typeof status === 'number') return status;
-  }
+  const fields = extractHttpFields(error);
+  if (typeof fields.statusCode === 'number') return fields.statusCode;
+  if (typeof fields.status === 'number') return fields.status;
   return undefined;
 }
 
 // info 从 Error 对象中提取 Retry-After 头（ms）
 function extractRetryAfterMs(error: unknown): number | undefined {
-  if (error instanceof Error) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const retryAfter = (error as any).retryAfter ?? (error as any).retry_after;
-    if (typeof retryAfter === 'number') return retryAfter * 1000;
-    if (typeof retryAfter === 'string') {
-      const parsed = parseInt(retryAfter, 10);
-      if (!isNaN(parsed)) return parsed * 1000;
-    }
+  const fields = extractHttpFields(error);
+  const retryAfter = fields.retryAfter ?? fields.retry_after;
+  if (typeof retryAfter === 'number') return retryAfter * 1000;
+  if (typeof retryAfter === 'string') {
+    const parsed = parseInt(retryAfter, 10);
+    if (!isNaN(parsed)) return parsed * 1000;
   }
   return undefined;
 }

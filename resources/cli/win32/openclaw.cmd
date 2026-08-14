@@ -9,7 +9,7 @@ if /i "%1"=="update" (
     exit /b 0
 )
 
-set OPENCLAW_EMBEDDED_IN=YuanPlatform
+set OPENCLAW_EMBEDDED_IN=YunaPlatform
 set OPENCLAW_NO_RESPAWN=1
 set "NODE_EXE=%~dp0..\bin\node.exe"
 set "OPENCLAW_ENTRY=%~dp0..\openclaw\openclaw.mjs"
@@ -24,7 +24,7 @@ if "%_USE_BUNDLED_NODE%"=="1" (
     "%NODE_EXE%" "%OPENCLAW_ENTRY%" %*
 ) else (
     set ELECTRON_RUN_AS_NODE=1
-    "%~dp0..\..\yuan.exe" "%OPENCLAW_ENTRY%" %*
+    "%~dp0..\..\yuna.exe" "%OPENCLAW_ENTRY%" %*
 )
 set _EXIT=%ERRORLEVEL%
 

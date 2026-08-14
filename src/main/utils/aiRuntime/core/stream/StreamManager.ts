@@ -429,7 +429,19 @@ export class StreamManager {
     const stream = this.createStream(topicId);
     // info 已存在则返回
     const existing = stream.executions.get(executionId);
-    if (existing) return existing;
+    if (existing) {
+      // info M9: 终态 execution 不复用 — 新轮次重建，避免复用旧 buffer/abortController
+      // info 场景：审批通过后同 conversation 在宽限期内续接，复用 done 状态旧 execution 导致状态错乱
+      if (
+        existing.status === 'done' ||
+        existing.status === 'error' ||
+        existing.status === 'aborted'
+      ) {
+        stream.executions.delete(executionId);
+      } else {
+        return existing;
+      }
+    }
 
     // info P2-A: 创建流的根追踪 span
     const rootSpan = createRootSpan(topicId, { modelId: executionId });
@@ -604,6 +616,16 @@ export class StreamManager {
     }
   }
 
+  // info 从 AiRuntimeError 提取结构化字段到 payload（多处调用统一复用）
+  private enrichErrorPayload(payload: StreamErrorPayload): void {
+    if (payload.error instanceof AiRuntimeError) {
+      payload.errorCode = payload.error.code;
+      payload.retryable = payload.error.retryable;
+      payload.statusCode = payload.error.statusCode;
+      payload.retryAfterMs = payload.error.retryAfterMs;
+    }
+  }
+
   // info 推送错误事件到所有监听器
   async broadcastError(topicId: string, payload: StreamErrorPayload): Promise<void> {
     const stream = this.activeStreams.get(topicId);
@@ -622,12 +644,7 @@ export class StreamManager {
     stream.status = this.computeTopicStatus(stream, 'error');
 
     // info 从 AiRuntimeError 提取结构化字段填充到 payload
-    if (payload.error instanceof AiRuntimeError) {
-      payload.errorCode = payload.error.code;
-      payload.retryable = payload.error.retryable;
-      payload.statusCode = payload.error.statusCode;
-      payload.retryAfterMs = payload.error.retryAfterMs;
-    }
+    this.enrichErrorPayload(payload);
 
     const dispatches: Promise<void>[] = [];
     for (const [, listener] of stream.listeners) {
@@ -818,6 +835,8 @@ export class StreamManager {
       executionId: 'steer-continuation',
       error,
     };
+    // info 从 AiRuntimeError 提取结构化字段
+    this.enrichErrorPayload(payload);
     for (const [, listener] of previous.listeners) {
       if (listener.kind === 'persistence') continue;
       try {
@@ -846,7 +865,11 @@ export class StreamManager {
   // info 对 Agent Session topic：若 StreamManager 无活跃流，委托给 runtime 中止 pendingTurns
   abort(topicId: string, reason: string = 'user-requested'): void {
     const stream = this.activeStreams.get(topicId);
-    if (!stream || !isLiveStatus(stream.status)) {
+    // info M1: awaiting-approval 亦视为可中止状态，用户停止审批等待中的流时同样生效
+    if (
+      !stream ||
+      !(isLiveStatus(stream.status) || stream.status === 'awaiting-approval')
+    ) {
       // info Agent Session 的 steer 由 runtime.pendingTurns 管理，此处委托中止
       if (isAgentSessionTopic(topicId)) {
         void this.abortAgentSessionPendingTurns(topicId, reason);
@@ -856,7 +879,10 @@ export class StreamManager {
 
     aiLogger.info(`[StreamManager] 中止流`, { topicId, reason });
     for (const [, execution] of stream.executions) {
-      if (execution.status === 'streaming') {
+      if (
+        execution.status === 'streaming' ||
+        execution.status === 'awaiting-approval'
+      ) {
         execution.status = 'aborted';
         execution.abortController.abort(reason);
       }
@@ -1019,12 +1045,19 @@ export class StreamManager {
     const stream = this.activeStreams.get(topicId);
     if (!stream) return;
 
-    stream.status = 'streaming';
+    // info 状态前置校验：仅 awaiting-approval 状态允许 resume
+    // info 防止将 done/error/aborted 的流错误"复活"
+    if (stream.status !== 'awaiting-approval') {
+      return;
+    }
+
     const execution = stream.executions.get(executionId);
-    if (execution) {
+    if (execution && execution.awaitingApproval) {
       execution.status = 'streaming';
       execution.awaitingApproval = false;
     }
+
+    stream.status = 'streaming';
 
     // info P1-F: 离开 awaiting-approval 时清除空闲超时定时器
     this.clearApprovalIdleTimeout(topicId);
@@ -1046,6 +1079,8 @@ export class StreamManager {
       executionId,
       error,
     };
+    // info 从 AiRuntimeError 提取结构化字段
+    this.enrichErrorPayload(payload);
 
     for (const [, listener] of stream.listeners) {
       // info TD2: 跳过 persistence listener（显式 kind 契约，替代 ID 前缀匹配）
@@ -1226,7 +1261,7 @@ export class StreamManager {
           if (!execAbort.signal.aborted) {
             execAbort.abort('model-abort');
           }
-        });
+        }, { once: true });
       }
 
       // info 启动 model.start 获取 loopPromise
@@ -1285,7 +1320,7 @@ export class StreamManager {
           if (!execAbort.signal.aborted) {
             execAbort.abort('external-signal-aborted');
           }
-        });
+        }, { once: true });
       }
     }
 
@@ -1385,6 +1420,8 @@ export class StreamManager {
       executionId: executionId ?? 'default',
       error,
     };
+    // info 从 AiRuntimeError 提取结构化字段
+    this.enrichErrorPayload(payload);
 
     // info 通知所有非持久化监听器（持久化监听器跳过，避免循环）
     for (const [, listener] of stream.listeners) {

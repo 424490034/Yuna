@@ -7,18 +7,27 @@ import { WebViewType, NewTabRequestData, WindowOpenDisposition } from './types';
  * @returns WebView 类型，如果无法识别则返回 null
  */
 export function parseWebViewType(userAgent: string): WebViewType | null {
-  // 新版本：明确标识类型
-  if (userAgent.includes('YuanPlatform/Edge')) {
+  // 新版本：明确标识类型（兼容旧版本 YuanPlatform 标识）
+  if (
+    userAgent.includes('YunaPlatform/Edge') ||
+    userAgent.includes('YuanPlatform/Edge')
+  ) {
     return WebViewType.EDGE_BROWSER;
   }
-  if (userAgent.includes('YuanPlatform/General')) {
+  if (
+    userAgent.includes('YunaPlatform/General') ||
+    userAgent.includes('YuanPlatform/General')
+  ) {
     return WebViewType.GENERAL;
   }
-  if (userAgent.includes('YuanPlatform/Console')) {
+  if (
+    userAgent.includes('YunaPlatform/Console') ||
+    userAgent.includes('YuanPlatform/Console')
+  ) {
     return WebViewType.CONSOLE;
   }
 
-  // 兼容旧版本：仅有 YuanPlatform 标识
+  // 兼容旧版本：仅有 Yuna/YuanPlatform 标识
   if (userAgent.includes('Yuna') || userAgent.includes('YuanPlatform')) {
     return WebViewType.GENERAL;
   }

@@ -5,11 +5,15 @@ import {
   saveConfigHandler,
   installToolHandler,
   removeToolHandler,
+  upgradeToolHandler,
   getAvailableTerminalsHandler,
   launchToolHandler,
   resolveProviderHandler,
   writeConfigFilesHandler,
+  readConfigFilesHandler,
+  clearConfigHandler,
   checkVersionHandler,
+  getLatestVersionHandler,
 } from '../../server/ai/codeCli';
 
 export default {
@@ -17,9 +21,13 @@ export default {
   [NodeIPCServerUrl.CodeCliSaveConfig]: saveConfigHandler,
   [NodeIPCServerUrl.CodeCliInstallTool]: installToolHandler,
   [NodeIPCServerUrl.CodeCliRemoveTool]: removeToolHandler,
+  [NodeIPCServerUrl.CodeCliUpgradeTool]: upgradeToolHandler,
   [NodeIPCServerUrl.CodeCliGetAvailableTerminals]: getAvailableTerminalsHandler,
   [NodeIPCServerUrl.CodeCliLaunchTool]: launchToolHandler,
   [NodeIPCServerUrl.CodeCliResolveProvider]: resolveProviderHandler,
   [NodeIPCServerUrl.CodeCliWriteConfigFiles]: writeConfigFilesHandler,
+  [NodeIPCServerUrl.CodeCliReadConfigFiles]: readConfigFilesHandler,
+  [NodeIPCServerUrl.CodeCliClearConfig]: clearConfigHandler,
   [NodeIPCServerUrl.CodeCliCheckVersion]: checkVersionHandler,
+  [NodeIPCServerUrl.CodeCliGetLatestVersion]: getLatestVersionHandler,
 };

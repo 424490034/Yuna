@@ -82,7 +82,7 @@ export const markdownComponents = {
     // info 默认：使用 CodeHighlighter 渲染语法高亮
     return (
       <CodeHighlighter
-        lang={lang}
+        lang={lang || 'plaintext'}
         style={{ maxWidth: '100%', overflow: 'auto', margin: 0 }}
         {...props}
       >

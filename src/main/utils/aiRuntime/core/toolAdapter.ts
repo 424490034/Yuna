@@ -67,6 +67,11 @@ export function clearApprovedTools(conversationId: string): void {
   approvedToolsByConversation.delete(conversationId);
 }
 
+// info 清空全部会话的审批缓存（全部会话清理时调用，防止内存泄漏）
+export function clearAllApprovedTools(): void {
+  approvedToolsByConversation.clear();
+}
+
 // info 从 requestContext 中读取 conversationId（由 streamChat 调用方注入）
 function getConversationIdFromContext(): string {
   const ctx = getRequestContext();

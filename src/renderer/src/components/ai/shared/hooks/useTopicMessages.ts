@@ -8,7 +8,7 @@ import type { SWRInfiniteKeyedMutator } from 'swr/infinite';
 import type { YuanUIMessage } from '../types/message';
 import type { BranchMessagesResponse, BranchMessage } from '../utils/branch';
 import { flattenBranchMessages, buildSiblingsMap } from '../utils/branch';
-import { persistentMessageToYuanUIMessage } from '../types/compat';
+import { persistentMessageToYuanUIMessage, type PersistentMessageResponse } from '../types/compat';
 import { PersistentMessage } from '../../../../../../main/utils/aiRuntime/core/session/types';
 
 // info 分页参数
@@ -138,8 +138,7 @@ export function useTopicMessages(
   // info 将 DisplayBranchMessage[] 转换为 YuanUIMessage[]
   const uiMessages = useMemo<YuanUIMessage[]>(() => {
     return displayMessages.map((dm) =>
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      persistentMessageToYuanUIMessage(dm.message as any),
+      persistentMessageToYuanUIMessage(dm.message as unknown as PersistentMessageResponse),
     );
   }, [displayMessages]);
 
@@ -164,8 +163,7 @@ export function useTopicMessages(
     const allMessages = refreshed.flatMap((page) => page.messages);
     const flattened = flattenBranchMessages(allMessages);
     return flattened.map((dm) =>
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      persistentMessageToYuanUIMessage(dm.message as any),
+      persistentMessageToYuanUIMessage(dm.message as unknown as PersistentMessageResponse),
     );
   }, [mutate]);
 
@@ -176,10 +174,8 @@ export function useTopicMessages(
         (currentPages: BranchMessagesResponse[] | undefined) => {
           if (!currentPages || currentPages.length === 0) {
             // info 无现有页面：创建包含新消息的单页
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const newPage: BranchMessagesResponse = {
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              messages: [{ message: message as any, siblingsGroup: undefined }],
+              messages: [{ message: message as unknown as PersistentMessage, siblingsGroup: undefined }],
               activeNodeId: null,
               hasMore: false,
               total: 1,
@@ -190,10 +186,8 @@ export function useTopicMessages(
           // info 将新消息追加到最后一页（最新页是索引 0，即 pages 的最后一项）
           const lastIdx = nextPages.length - 1;
           const last = { ...nextPages[lastIdx] };
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const branchMessage: BranchMessage = {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            message: message as any,
+            message: message as unknown as PersistentMessage,
             siblingsGroup: undefined,
           };
           last.messages = [...last.messages, branchMessage];

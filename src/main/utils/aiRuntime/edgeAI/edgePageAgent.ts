@@ -14,6 +14,7 @@ import {
   assembleMultimodalContent,
 } from '../agents/shared/fileUtils';
 import type { AIAssistantRuntimeConfig } from '../core/types';
+import { AiRuntimeError } from '../core/types';
 import { resolveRuntimeConfigForAccount } from '../core/resolveAIAssistantRuntimeConfig';
 import { buildEdgeSystemPrompt } from '../agents/edge/edgePrompt';
 // info 统一提示词组装器（personality → basePrompt → skills → memory）
@@ -158,24 +159,40 @@ export async function* runEdgePageAgent(
           finalMessage: { role: 'assistant', content: '' },
         });
       } else if (event.type === 'error') {
+        // info 从 SSE error 事件中提取结构化字段，保留 AiRuntimeError 分类信息
+        const runtimeErr = new Error(event.message);
         streamManager.broadcastError(conversationId, {
           topicId: conversationId,
           executionId: 'default',
-          error: new Error(event.message),
+          error: runtimeErr,
+          errorCode: event.code,
+          statusCode: event.statusCode,
+          retryable: event.retryable,
+          retryAfterMs: event.retryAfterMs,
         });
       }
     }
   } catch (err) {
     aiLogger.error(`[edge-agent] 未捕获: ${String(err)}`);
+    // info 从 AiRuntimeError 提取结构化字段
+    const runtimeError = err instanceof AiRuntimeError ? err : null;
+    const errorCode = runtimeError?.code ?? 'UNCAUGHT_ERROR';
     const errorEvent = {
       type: 'error',
       message: `服务端异常: ${String(err)}`,
-      code: 'UNCAUGHT_ERROR',
+      code: errorCode,
+      statusCode: runtimeError?.statusCode,
+      retryable: runtimeError?.retryable,
+      retryAfterMs: runtimeError?.retryAfterMs,
     } as EdgeChatSseEvent;
     streamManager.broadcastError(conversationId, {
       topicId: conversationId,
       executionId: 'default',
       error: err instanceof Error ? err : new Error(String(err)),
+      errorCode,
+      statusCode: runtimeError?.statusCode,
+      retryable: runtimeError?.retryable,
+      retryAfterMs: runtimeError?.retryAfterMs,
     });
     yield errorEvent;
   } finally {

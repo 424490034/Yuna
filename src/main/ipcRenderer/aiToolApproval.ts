@@ -29,6 +29,11 @@ export function setContinueConversationHandler(handler: typeof continueConversat
   continueConversationHandler = handler;
 }
 
+// info 获取 continue-conversation 处理器（供 approvalCompletionHandler 注册条目的 resolve 回调使用）
+export function getContinueConversationHandler(): typeof continueConversationHandler {
+  return continueConversationHandler;
+}
+
 // info 验证审批响应载荷的完整性
 function validatePayload(raw: unknown): ToolApprovalRespondPayload | null {
   if (!raw || typeof raw !== 'object') return null;

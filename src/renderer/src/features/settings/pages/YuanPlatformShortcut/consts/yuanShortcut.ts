@@ -54,7 +54,7 @@ export const YuanShortcutData: SettingSubMenuType[] = [
     ...YuanShortcutDict[YuanShortcut.YuanPlatform],
     type: SettingMenuType.TileApp,
     menuKey: SettingsMenuKeys.YuanPlatformAppShortcutConfig,
-    icon: 'yuan',
+    icon: 'yuna',
     childMenu: [
       {
         name: '软件最大化/最小化',

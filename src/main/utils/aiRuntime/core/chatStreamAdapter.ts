@@ -2,6 +2,7 @@ import type { StreamTextResult, ToolSet } from 'ai';
 import type { EdgeChatSseEvent } from '../agents/edge/types';
 import { aiLogger } from '../../logger';
 import type { FinalMessageAccumulator } from './stream/finalMessageAccumulator';
+import { AiRuntimeError } from './types';
 
 // info 默认空闲超时 120 秒 — 防止 Provider 连接僵死导致流永远挂起
 const DEFAULT_IDLE_TIMEOUT_MS = 120_000;
@@ -72,6 +73,19 @@ async function* withIdleTimeout<T>(
   abortSignal?: AbortSignal,
 ): AsyncIterable<T> {
   const iterator = source[Symbol.asyncIterator]();
+
+  // info 当前轮次 abort 的 reject 函数 — abort 时仅触发当前挂起的一轮
+  let currentAbortReject: (() => void) | undefined;
+
+  // info abort 监听器在函数作用域只注册一次，避免每轮循环重复注册造成监听器泄漏
+  const onAbort = (): void => {
+    currentAbortReject?.();
+  };
+
+  if (abortSignal && !abortSignal.aborted) {
+    abortSignal.addEventListener('abort', onAbort, { once: true });
+  }
+
   try {
     while (true) {
       if (abortSignal?.aborted) break;
@@ -96,16 +110,13 @@ async function* withIdleTimeout<T>(
       ];
 
       if (abortSignal) {
-        racers[2] = new Promise<never>((_, reject) => {
-          const onAbort = () => {
-            reject(new Error('Stream aborted'));
-          };
-          if (abortSignal.aborted) {
-            onAbort();
-          } else {
-            abortSignal.addEventListener('abort', onAbort, { once: true });
-          }
+        const abortPromise = new Promise<never>((_, reject) => {
+          currentAbortReject = () => reject(new Error('Stream aborted'));
         });
+        if (abortSignal.aborted) {
+          currentAbortReject?.();
+        }
+        racers[2] = abortPromise;
       }
 
       try {
@@ -119,9 +130,14 @@ async function* withIdleTimeout<T>(
         throw err;
       } finally {
         if (timeoutId !== undefined) clearTimeout(timeoutId);
+        // info 本轮结束，解除与当前轮次 reject 的关联，防止下一轮误触发
+        currentAbortReject = undefined;
       }
     }
   } finally {
+    if (abortSignal) {
+      abortSignal.removeEventListener('abort', onAbort);
+    }
     if (iterator.return) {
       try {
         await iterator.return();
@@ -151,6 +167,8 @@ export async function* adaptChatStream(
   try {
     for await (const part of source) {
       if (options.signal?.aborted) {
+        // info abort 时标记 accumulator 错误状态，持久化保留部分输出 + 取消标记
+        accumulator?.setError('请求已取消', 'ABORTED');
         yield { type: 'error', message: '请求已取消', code: 'ABORTED' };
         break;
       }
@@ -177,15 +195,18 @@ export async function* adaptChatStream(
       if (part.type === 'tool-call') {
         const args = readToolArgs(part.input);
         // info P0-D: 累加器记录 tool-call（含 toolCallId 供后续 tool-result 关联）
+        const toolCallId = (part as unknown as { toolCallId?: string }).toolCallId;
         accumulator?.addToolCall({
           toolName: part.toolName,
           args,
-          toolCallId: (part as unknown as { toolCallId?: string }).toolCallId,
+          toolCallId,
         });
         yield {
           type: 'tool-call',
           toolName: part.toolName,
           args,
+          // info M5: 透传 toolCallId，供前端/持久化关联审批与结果
+          toolCallId,
         };
         continue;
       }
@@ -193,16 +214,15 @@ export async function* adaptChatStream(
       if (part.type === 'tool-result') {
         const result =
           part.output ?? (part as unknown as Record<string, unknown>).result;
+        const toolCallId = (part as unknown as { toolCallId?: string }).toolCallId;
         // info P0-D: 累加器关联 tool-result（按 toolCallId 或 toolName）
-        accumulator?.setToolResult(
-          part.toolName,
-          result,
-          (part as unknown as { toolCallId?: string }).toolCallId,
-        );
+        accumulator?.setToolResult(part.toolName, result, toolCallId);
         yield {
           type: 'tool-result',
           toolName: part.toolName,
           result,
+          // info M5: 透传 toolCallId，供前端/持久化关联审批与结果
+          toolCallId,
         };
         continue;
       }
@@ -230,7 +250,19 @@ export async function* adaptChatStream(
         const err = (part as { error?: unknown }).error;
         const msg = err instanceof Error ? err.message : String(err);
         accumulator?.setError(msg);
-        yield { type: 'error', message: msg, code: 'PROVIDER_ERROR' };
+        // info 从 AiRuntimeError 提取结构化字段（classifyStreamError 已分类过）
+        const errorCode = err instanceof AiRuntimeError ? err.code : 'PROVIDER_ERROR';
+        const statusCode = err instanceof AiRuntimeError ? err.statusCode : undefined;
+        const retryable = err instanceof AiRuntimeError ? err.retryable : undefined;
+        const retryAfterMs = err instanceof AiRuntimeError ? err.retryAfterMs : undefined;
+        yield {
+          type: 'error',
+          message: msg,
+          code: errorCode,
+          statusCode,
+          retryable,
+          retryAfterMs,
+        };
         return;
       }
     }
@@ -244,6 +276,7 @@ export async function* adaptChatStream(
         type: 'error',
         message: errMsg,
         code: 'STREAM_IDLE_TIMEOUT',
+        retryable: true,
       };
       return;
     }

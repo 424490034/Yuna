@@ -1,0 +1,128 @@
+// info 三平台终端启动命令拼装（env 前缀 / bat 启动 / macOS AppleScript / Linux 终端）
+
+import { posixQuote, escapeBatchText } from './shellQuote';
+import { TerminalApp } from '../../../../shared/types/codeCli';
+
+/** 生成环境变量注入命令块（win32 用 set，POSIX 用 export） */
+export function buildEnvPrefix(env: Record<string, string>, isWindows: boolean): string {
+  if (isWindows) {
+    const lines = Object.entries(env).map(([key, value]) => `set "${key}=${escapeBatchText(value)}"`);
+    return `${lines.join('\r\n')}\r\n`;
+  }
+  const lines = Object.entries(env).map(([key, value]) => `export ${key}=${posixQuote(value)}`);
+  return `${lines.join('\n')}\n`;
+}
+
+/** gemini-cli 启动附加参数（model 已通过 isShellSafeModelId 校验） */
+export function buildGeminiParams(modelId?: string): string[] {
+  const params = ['--experimental_use_gemini_cli', '--skip_update_check'];
+  if (modelId) params.push('--model', modelId);
+  return params;
+}
+
+/** 解析终端命令（win32，bat 文件方式启动） */
+export function getWindowsTerminalCommand(
+  terminal: string,
+  batPath: string,
+  directory: string
+): { command: string; args: string[] } {
+  switch (terminal) {
+    case TerminalApp.POWERSHELL:
+      return { command: 'powershell.exe', args: ['-NoExit', '-ExecutionPolicy', 'Bypass', '-File', batPath] };
+    case TerminalApp.WINDOWS_TERMINAL:
+      return { command: 'wt.exe', args: ['-d', directory, 'cmd.exe', '/k', batPath] };
+    case TerminalApp.WSL:
+      // info WSL 内经 cmd.exe interop 执行 Windows bat（bash 无法直接执行 .bat），执行后停留等待退出
+      return {
+        command: 'wsl.exe',
+        args: ['--cd', directory, '--', 'bash', '-lc', `cmd.exe /c "${batPath}" ; read -p 'Press Enter to exit'`],
+      };
+    case TerminalApp.ALACRITTY:
+      return { command: 'alacritty.exe', args: ['-e', 'cmd.exe', '/k', batPath] };
+    case TerminalApp.WEZTERM:
+      return { command: 'wezterm.exe', args: ['start', '--', 'cmd.exe', '/k', batPath] };
+    default:
+      return { command: 'cmd.exe', args: ['/k', batPath] };
+  }
+}
+
+/** macOS AppleScript 字符串字面量三层转义（反斜杠/双引号/单引号，兼容 sh -c 包裹 osascript -e） */
+function escapeAppleScriptLiteral(str: string): string {
+  return str
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/'/g, `'\\''`);
+}
+
+/** 内联脚本多行 env 声明转单行（export A=x\n → export A=x && ...），供 AppleScript write text 单行场景 */
+function inlineEnvScript(envPrefix: string): string {
+  const trimmed = envPrefix.trim();
+  if (!trimmed) return '';
+  return trimmed.split('\n').filter(Boolean).join(' && ');
+}
+
+/** 解析终端命令（macOS，完整命令内联脚本执行） */
+export function getMacTerminalCommand(
+  terminal: string,
+  directory: string,
+  command: string,
+  envPrefix: string
+): { command: string; args: string[] } {
+  // info 多行版本供 zsh -lc 等内联执行；单行版本供 AppleScript write text / 剪贴板场景
+  const script = `${envPrefix}cd ${posixQuote(directory)} && ${command}`;
+  const envInline = inlineEnvScript(envPrefix);
+  const scriptInline = `${envInline ? `${envInline} && ` : ''}cd ${posixQuote(directory)} && ${command}`;
+  switch (terminal) {
+    case TerminalApp.ITERM2:
+      // info iTerm2：open 唤醒后 osascript 等待进程并新建窗口/tab，write text 执行脚本
+      return {
+        command: '/bin/sh',
+        args: [
+          '-c',
+          `open -na iTerm && sleep 0.8 && osascript -e 'on waitUntilRunning()\n  repeat 50 times\n    tell application "System Events"\n      if (exists process "iTerm2") then exit repeat\n    end tell\n    delay 0.1\n  end repeat\nend waitUntilRunning\n\nwaitUntilRunning()\n\ntell application "iTerm2"\n  if (count of windows) = 0 then\n    create window with default profile\n    delay 0.3\n  else\n    tell current window\n      create tab with default profile\n    end tell\n    delay 0.3\n  end if\n  tell current session of current window to write text "${escapeAppleScriptLiteral(scriptInline)}"\n  activate\nend tell'`,
+        ],
+      };
+    case TerminalApp.KITTY:
+      return { command: 'kitty', args: ['-d', directory, 'zsh', '-lc', script] };
+    case TerminalApp.ALACRITTY:
+      return { command: 'alacritty', args: ['-d', directory, '-e', 'zsh', '-lc', script] };
+    case TerminalApp.WEZTERM:
+      return { command: 'wezterm', args: ['start', '--cwd', directory, '--', 'zsh', '-lc', script] };
+    case TerminalApp.GHOSTTY:
+      return { command: 'ghostty', args: ['-d', directory, '-e', 'zsh', '-lc', script] };
+    case TerminalApp.TABBY:
+      // info Tabby 无命令式启动参数，改用 tabby run 直接执行脚本（--working-dir 指定工作目录）
+      return { command: 'tabby', args: ['run', '--working-dir', directory, '--', 'zsh', '-lc', script] };
+    case TerminalApp.SYSTEM_DEFAULT:
+    default:
+      // info macOS 默认 Terminal：open 唤醒后 osascript do script 在活动窗口执行脚本
+      return {
+        command: '/bin/sh',
+        args: [
+          '-c',
+          `open -na Terminal && sleep 0.5 && osascript -e 'tell application "Terminal" to activate' -e 'tell application "Terminal" to do script "${escapeAppleScriptLiteral(scriptInline)}" in front window'`,
+        ],
+      };
+  }
+}
+
+/** 解析终端命令（Linux，bash -lc 执行脚本） */
+export function getLinuxTerminalCommand(
+  terminal: string,
+  directory: string,
+  script: string
+): { command: string; args: string[] } {
+  const cmd = `cd ${posixQuote(directory)} && ${script}`;
+  switch (terminal) {
+    case 'gnome-terminal':
+      return { command: 'gnome-terminal', args: ['--', 'bash', '-lc', cmd] };
+    case 'konsole':
+      return { command: 'konsole', args: ['-e', 'bash', '-lc', cmd] };
+    case 'xterm':
+      return { command: 'xterm', args: ['-e', 'bash', '-lc', cmd] };
+    case 'alacritty':
+      return { command: 'alacritty', args: ['-e', 'bash', '-lc', cmd] };
+    default:
+      return { command: 'xdg-terminal-exec', args: ['bash', '-lc', cmd] };
+  }
+}

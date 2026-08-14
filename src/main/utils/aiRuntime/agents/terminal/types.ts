@@ -34,8 +34,18 @@ export interface HistoryItem {
 export type TerminalChatSseEvent =
   | { type: 'text-delta'; content: string }
   | { type: 'think'; content: string }
-  | { type: 'tool-call'; toolName: string; args: Record<string, unknown> }
-  | { type: 'tool-result'; toolName: string; result: unknown }
+  | {
+      type: 'tool-call';
+      toolName: string;
+      args: Record<string, unknown>;
+      toolCallId?: string;
+    }
+  | {
+      type: 'tool-result';
+      toolName: string;
+      result: unknown;
+      toolCallId?: string;
+    }
   | { type: 'tool-approval-request'; approvalId: string; toolCallId: string; toolName: string; providerMetadata?: Record<string, unknown> }
   | { type: 'token-usage'; inputTokens: number; outputTokens: number; cachedTokens: number; reasoningTokens: number; totalTokens: number }
   | { type: 'done'; finishReason: string }

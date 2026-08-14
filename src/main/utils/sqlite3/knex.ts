@@ -30,8 +30,8 @@ export type KnexInsertProps<T> = {
 export type KnexQueryProps = PageTypeProps & {
   name: StoreStorageKey | string;
   select?: string[] | string;
-  where?: (string | number | boolean | number[])[];
-  andWhere?: (string | number | boolean | number[])[][];
+  where?: (string | number | boolean | (string | number)[])[];
+  andWhere?: (string | number | boolean | (string | number)[])[][];
   join?: ([string, string, string] | [string, () => void])[];
   leftJoin?: ([string, string, string] | [string, () => void])[];
   orderBy?: string[];
@@ -46,14 +46,14 @@ export type KnexUpdateProps<T> = {
   name: StoreStorageKey | string;
   data: T;
   id?: number | string;
-  where?: (string | number | boolean)[];
+  where?: (string | number | boolean | (string | number)[])[];
 };
 
 export type KnexDeleteProps = {
   name: StoreStorageKey | string;
   id?: number;
   where?: (string | number | boolean)[];
-  andWhere?: (string | number | boolean | number[])[][];
+  andWhere?: (string | number | boolean | (string | number)[])[][];
 };
 
 export type KnexTransactionHandler<T> = (trx: Knex.Transaction) => Promise<T>;
@@ -82,7 +82,7 @@ export type GetByIdQueryProps = {
   id?: number | string;
   join?: ([string, string, string] | [string, () => void])[];
   leftJoin?: ([string, string, string] | [string, () => void])[];
-  where?: (string | number | boolean)[];
+  where?: (string | number | boolean | (string | number)[])[];
   select?: string[] | string;
 };
 
@@ -408,13 +408,13 @@ class DatabaseService {
             .modify((queryBuilder) => {
               if (where) {
                 queryBuilder.andWhere(
-                  ...(where as [string, string | number | boolean]),
+                  ...(where as [string, string | number | boolean | (string | number)[]]),
                 );
               }
               if (andWhere !== undefined) {
                 andWhere.map((res) => {
                   queryBuilder.andWhere(
-                    ...(res as [string, string | number | boolean]),
+                    ...(res as [string, string | number | boolean | (string | number)[]]),
                   );
                 });
               }
@@ -474,13 +474,13 @@ class DatabaseService {
         .modify((queryBuilder) => {
           if (where) {
             queryBuilder.andWhere(
-              ...(where as [string, string | number | boolean]),
+              ...(where as [string, string | number | boolean | (string | number)[]]),
             );
           }
           if (andWhere !== undefined) {
             andWhere.map((res) => {
               queryBuilder.andWhere(
-                ...(res as [string, string | number | boolean]),
+                ...(res as [string, string | number | boolean | (string | number)[]]),
               );
             });
           }
@@ -532,7 +532,7 @@ class DatabaseService {
       .modify((queryBuilder) => {
         if (where) {
           queryBuilder.andWhere(
-            ...(where as [string, string | number | boolean]),
+            ...(where as [string, string | number | boolean | (string | number)[]]),
           );
         } else {
           if (id) queryBuilder.andWhere({ id });
@@ -557,7 +557,7 @@ class DatabaseService {
       .modify((queryBuilder) => {
         if (where) {
           queryBuilder.andWhere(
-            ...(where as [string, string | number | boolean]),
+            ...(where as [string, string | number | boolean | (string | number)[]]),
           );
         } else {
           if (id) queryBuilder.andWhere({ id });
@@ -579,12 +579,12 @@ class DatabaseService {
       .modify((queryBuilder) => {
         if (where) {
           queryBuilder.andWhere(
-            ...(where as [string, string | number | boolean]),
+            ...(where as [string, string | number | boolean | (string | number)[]]),
           );
           if (andWhere !== undefined) {
             andWhere.map((res) => {
               queryBuilder.andWhere(
-                ...(res as [string, string | number | boolean]),
+                ...(res as [string, string | number | boolean | (string | number)[]]),
               );
             });
           }

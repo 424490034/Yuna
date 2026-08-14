@@ -1,0 +1,137 @@
+// info 三平台终端启动器（env 注入 + shell 注入防护 + bat 0600/60s 清理）
+
+import { existsSync, writeFileSync, chmodSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import type { LaunchToolInput } from '../../../../shared/types/codeCli';
+import { getCliBinDir } from './bundledNode';
+import { isShellSafeModelId, posixQuote, escapeBatchText } from './shellQuote';
+import {
+  buildEnvPrefix,
+  buildGeminiParams,
+  getWindowsTerminalCommand,
+  getMacTerminalCommand,
+  getLinuxTerminalCommand,
+} from './terminalCommands';
+
+// info 启动结果（success 不表示命令成功，仅表示终端已拉起）
+export interface LaunchResult {
+  success: boolean
+  message?: string
+}
+
+const BAT_LIFETIME_MS = 60_000;
+const pendingBatCleanups = new Set<string>();
+let exitCleanupRegistered = false;
+
+/** 注册 bat 清理：60s 后删除，进程退出时兜底清理 */
+function scheduleBatCleanup(batPath: string): void {
+  pendingBatCleanups.add(batPath);
+  if (!exitCleanupRegistered) {
+    process.once('exit', () => {
+      for (const p of pendingBatCleanups) {
+        try {
+          unlinkSync(p);
+        } catch {
+          // 文件可能已被 60s 清理移除
+        }
+      }
+    });
+    exitCleanupRegistered = true;
+  }
+  setTimeout(() => {
+    pendingBatCleanups.delete(batPath);
+    try {
+      unlinkSync(batPath);
+    } catch {
+      // 忽略已删除
+    }
+  }, BAT_LIFETIME_MS);
+}
+
+/** 组装 CLI 基础命令（win32 用 call + %% 转义，POSIX 单引号包裹） */
+function buildBaseCommand(input: LaunchToolInput, platform: NodeJS.Platform): string {
+  const params = (input.parameters ?? '').trim();
+  if (platform === 'win32') {
+    const executable = input.executable.toLowerCase().endsWith('.cmd') ? input.executable : `${input.executable}.cmd`;
+    const exeEscaped = executable.replace(/%/g, '%%');
+    const paramsEscaped = params ? escapeBatchText(params) : '';
+    return `call "${exeEscaped}"${paramsEscaped ? ` ${paramsEscaped}` : ''}`;
+  }
+  const quoted = posixQuote(input.executable);
+  return params ? `${quoted} ${params}` : quoted;
+}
+
+/** POSIX 内联脚本中为 gemini-cli 追加 --model（model 已通过 isShellSafeModelId 校验） */
+function appendGeminiModelParam(input: LaunchToolInput, baseCommand: string): string {
+  if (input.toolId !== 'gemini-cli' || !input.modelId) return baseCommand;
+  return `${baseCommand} --model ${input.modelId}`;
+}
+
+/** 生成并清理 bat（0600 权限，含编码/目录/命令/失败提示） */
+function writeWindowsBat(input: LaunchToolInput, env: Record<string, string>, baseCommand: string): string {
+  const batPath = join(tmpdir(), `code-cli-${input.toolId}-${process.pid}-${Date.now()}.bat`);
+  const envPrefix = buildEnvPrefix(env, true);
+  const extraParams = input.toolId === 'gemini-cli' ? buildGeminiParams(input.modelId) : [];
+  const toolCommand = `${baseCommand}${extraParams.length ? ` ${extraParams.join(' ')}` : ''}`;
+  const content = `@echo off\r\nchcp 65001 > nul\r\ntitle Code CLI\r\n${envPrefix}pushd "${input.directory}"\r\n${toolCommand}\r\nif %errorlevel% neq 0 (\r\n  echo.命令执行失败，请检查配置后重试。\r\n  pause\r\n)\r\n`;
+  writeFileSync(batPath, content, 'utf8');
+  if (process.platform === 'win32') {
+    chmodSync(batPath, 0o600);
+  }
+  scheduleBatCleanup(batPath);
+  return batPath;
+}
+
+/** 拉起终端进程（detached，spawn 成功即返回） */
+function spawnTerminal(
+  command: string,
+  args: string[],
+  directory: string,
+  env: Record<string, string>
+): Promise<LaunchResult> {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { detached: true, stdio: 'ignore', cwd: directory, env });
+    child.once('spawn', () => resolve({ success: true }));
+    child.once('error', (error) => resolve({ success: false, message: error.message }));
+  });
+}
+
+/**
+ * 在指定终端中启动 CLI 工具
+ * - win32：生成 bat（0600）→ 终端命令拉起，60s 后清理 bat
+ * - macOS/Linux：内联脚本（env 注入 + 单引号引用）交给终端执行
+ */
+export async function launchTool(input: LaunchToolInput, env: Record<string, string>): Promise<LaunchResult> {
+  try {
+    if (!input.directory || !existsSync(input.directory)) {
+      return { success: false, message: `工作目录不存在: ${input.directory}` };
+    }
+    if (input.modelId && !isShellSafeModelId(input.modelId)) {
+      return { success: false, message: '模型 id 包含不安全字符，已拒绝启动' };
+    }
+    const cliBinDir = getCliBinDir();
+    const mergedEnv = { ...env, PATH: [cliBinDir, env.PATH].filter(Boolean).join(process.platform === 'win32' ? ';' : ':') };
+    const baseCommand = buildBaseCommand(input, process.platform);
+
+    if (process.platform === 'win32') {
+      const batPath = writeWindowsBat(input, mergedEnv, baseCommand);
+      const { command, args } = getWindowsTerminalCommand(input.terminal, batPath, input.directory);
+      return spawnTerminal(command, args, input.directory, mergedEnv);
+    }
+    if (process.platform === 'darwin') {
+      const envPrefix = buildEnvPrefix(mergedEnv, false);
+      const cliCommand = appendGeminiModelParam(input, baseCommand);
+      const { command, args } = getMacTerminalCommand(input.terminal, input.directory, cliCommand, envPrefix);
+      return spawnTerminal(command, args, input.directory, mergedEnv);
+    }
+    const envPrefix = buildEnvPrefix(mergedEnv, false);
+    const cliCommand = appendGeminiModelParam(input, baseCommand);
+    const script = `${envPrefix}${cliCommand}`;
+    const { command, args } = getLinuxTerminalCommand(input.terminal, input.directory, script);
+    return spawnTerminal(command, args, input.directory, mergedEnv);
+  } catch (error) {
+    return { success: false, message: error instanceof Error ? error.message : String(error) };
+  }
+}

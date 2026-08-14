@@ -1,579 +1,591 @@
-// info 编码 CLI 配置管理 + 启动管理 API handler
+// info 编码 CLI 后端 handler（配置/安装/升级/版本/终端/启动/配置读写与清除，写队列防并发）
+
 import { CodeCliStore } from '../../store/ai/codeCli';
-import type { CodeCliStoreConfig, CliToolConfig } from '../../store/ai/codeCli';
-import type { TerminalInfo, ResolvedProviderConfig, LaunchToolInput } from '../../../../../shared/types/codeCli';
-import { execSync, spawn } from 'child_process';
-import path from 'path';
-import fs from 'fs';
-import os from 'os';
-import { appPath, isDevelopment } from '../../../../config/config';
+import {
+  CodeCli,
+  getCliConfigTargets,
+  isFileConfiguredCli,
+} from '../../../../../shared/types/codeCli';
+import type {
+  CliConfigTarget,
+  CliConfigWriteFile,
+  CodeCliConfigs,
+  CodeCliId,
+  CodeCliToolPreset,
+  CodeCliToolState,
+  LaunchToolInput,
+  ResolvedProviderConfig,
+  TerminalInfo,
+} from '../../../../../shared/types/codeCli';
+import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../shared/data/presets/codeCliTools';
 import { getProviderService } from '../../../openclaw/services/providers/provider-service';
 import { getApiKey } from '../../../openclaw/utils/secure-storage';
-import { getProviderApiKeyFromOpenClaw } from '../../../openclaw/utils/openclaw-auth';
+import {
+  installPackage,
+  uninstallPackage,
+  getInstalledVersion,
+  getLatestVersion,
+} from '../../../aiRuntime/codeCli/packageManager';
+import {
+  buildConfigFiles,
+  clearConfigFiles,
+} from '../../../aiRuntime/codeCli/configBuilders';
+import { buildOwnLoginFiles } from '../../../aiRuntime/codeCli/configOwnLogin';
+import {
+  writeConfigFiles as writeConfigFilesTx,
+  readAllConfigFiles,
+} from '../../../aiRuntime/codeCli/configWriter';
+import { launchTool } from '../../../aiRuntime/codeCli/launcher';
+import { getAvailableTerminals } from '../../../aiRuntime/codeCli/terminals';
+import { withoutTrailingApiVersion } from '../../../aiRuntime/codeCli/configRender';
 
-// ====== 工具函数 ======
+// info 写队列：串行化所有写 store / 写磁盘操作，避免并发覆盖
+let configWriteQueue: Promise<unknown> = Promise.resolve();
 
-/** 获取内置 node.exe 所在目录 */
-function getBundledNodeDir(): string {
-  if (isDevelopment) {
-    return path.join(appPath, 'resources', 'bin', 'win32-x64');
-  }
-  // 打包后：resources/bin/ 目录下直接就是 node.exe
-  return path.join(process.resourcesPath, 'bin');
+function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+  const run = configWriteQueue.then(task, task);
+  configWriteQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
 }
 
-/** 获取 bat 临时目录 */
-function getTempDir(): string {
-  const dir = path.join(os.tmpdir(), 'yuan-platform', 'code-cli');
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-  return dir;
+// info 工具语义 provider 名（写入配置文件 provider key 段，与部署域无关；OpenClaw 不走配置写盘链路）
+const PROVIDER_NAME_BY_TOOL: Record<Exclude<CodeCli, CodeCli.OPENCLAW>, string> = {
+  [CodeCli.CLAUDE_CODE]: 'claude',
+  [CodeCli.OPENAI_CODEX]: 'codex',
+  [CodeCli.OPEN_CODE]: 'opencode',
+  [CodeCli.GEMINI_CLI]: 'gemini',
+  [CodeCli.QWEN_CODE]: 'qwen',
+  [CodeCli.KIMI_CODE]: 'kimi',
+  [CodeCli.PI]: 'pi',
+  [CodeCli.QODER_CLI]: 'qoder',
+  [CodeCli.GITHUB_COPILOT_CLI]: 'copilot',
+};
+
+// info 空工具状态
+function createEmptyState(): CodeCliToolState {
+  return { providers: {}, current: null, installStatus: 'not-installed' };
 }
 
-/** cmd.exe 元字符转义 (^ % & | > < ") */
-function escapeBatchText(value: string): string {
-  return value
-    .replace(/\^/g, '^^')
-    .replace(/%/g, '%%')
-    .replace(/&/g, '^&')
-    .replace(/\|/g, '^|')
-    .replace(/>/g, '^>')
-    .replace(/</g, '^<')
-    .replace(/"/g, '^"')
-    .replace(/\n/g, '^\n');
+// info 剥离模型目录 id 的 provider 前缀（"anthropic/claude-sonnet-4-5" → "claude-sonnet-4-5"）
+// info 前端模型目录 id 为 provider/model 完整格式，写盘/启动需裸模型名；无前缀时原样返回
+function stripModelProviderPrefix(modelId: string, providerId?: string): string {
+  if (!providerId) return modelId;
+  const prefix = `${providerId}/`;
+  return modelId.startsWith(prefix) ? modelId.slice(prefix.length) : modelId;
 }
 
-// ====== 终端检测 ======
-
-function detectAvailableTerminals(): TerminalInfo[] {
-  const terminals: TerminalInfo[] = [];
-
-  // CMD - 始终可用
-  terminals.push({ id: 'cmd', name: '命令提示符' });
-
-  // PowerShell - 尝试检测
-  try {
-    execSync('where powershell', { stdio: 'ignore' });
-    terminals.push({ id: 'powershell', name: 'PowerShell' });
-  } catch {
-    // 尝试 pwsh (PowerShell Core)
-    try {
-      execSync('where pwsh', { stdio: 'ignore' });
-      terminals.push({ id: 'powershell', name: 'PowerShell Core' });
-    } catch {
-      // 没有 PowerShell
-    }
-  }
-
-  // Windows Terminal
-  try {
-    execSync('where wt', { stdio: 'ignore' });
-    terminals.push({ id: 'windows-terminal', name: 'Windows Terminal' });
-  } catch {
-    // 未安装 Windows Terminal
-  }
-
-  return terminals;
-}
-
-// ====== Provider 配置解析 ======
-
-/** 从 OpenClaw ProviderService 解析指定 provider 的配置 */
-async function resolveProviderConfig(providerId: string): Promise<ResolvedProviderConfig | null> {
+// info 解析 openclaw 模型供应商账户（单一路径：providerService 账户 + secure-storage 密钥）
+async function resolveProviderConfig(
+  providerId: string,
+): Promise<ResolvedProviderConfig | null> {
   try {
     const providerService = getProviderService();
     if (!providerService) return null;
-
-    // 获取 provider 账户信息
-    const account = await providerService.getAccount(providerId);
+    let account = await providerService.getAccount(providerId);
     if (!account) {
-      // 尝试通过 listAccounts 查找
       const accounts = await providerService.listAccounts();
-      const found = accounts.find((a) => a.id === providerId || a.vendorId === providerId);
-      if (!found) return null;
-
-      // 尝试从 OpenClaw auth-profiles 获取 API Key
-      const apiKey = await getProviderApiKeyFromOpenClaw(providerId);
-      return {
-        apiKey,
-        baseUrl: found.baseUrl || null,
-        model: found.model || null,
-        providerName: found.label || providerId,
-      };
+      account =
+        accounts.find(
+          (item) => item.id === providerId || item.vendorId === providerId,
+        ) ?? null;
     }
-
-    // 从 secure storage 获取 API Key
+    if (!account) return null;
     const apiKey = await getApiKey(account.id);
-    // 如果 secure storage 没有，尝试从 OpenClaw auth-profiles 获取
-    const fallbackApiKey = apiKey || await getProviderApiKeyFromOpenClaw(providerId);
-
     return {
-      apiKey: fallbackApiKey,
+      apiKey: apiKey || null,
       baseUrl: account.baseUrl || null,
       model: account.model || null,
-      providerName: account.label || providerId,
+      providerName: account.label || account.id,
+      apiProtocol: account.apiProtocol,
     };
   } catch {
     return null;
   }
 }
 
-// ====== CLI 配置文件写入 ======
+// info 启动时解析工具当前 provider（入参优先，其次取 store 中的 current）
+async function resolveToolProvider(
+  toolId: string,
+  providerId?: string,
+): Promise<ResolvedProviderConfig | null> {
+  let pid = providerId;
+  if (!pid) {
+    const configs = await CodeCliStore.getConfigs();
+    pid = configs[toolId as CodeCliId]?.current ?? undefined;
+  }
+  return pid ? resolveProviderConfig(pid) : null;
+}
 
-/** 获取 CLI 配置文件的用户目录 */
-function getCliConfigDir(toolId: string): string {
-  const home = os.homedir();
-  switch (toolId) {
-    case 'claude-code':
-      return path.join(home, '.claude');
-    case 'codex-cli':
-      return path.join(home, '.codex');
-    case 'opencode':
-      return path.join(home, '.config', 'opencode');
-    default:
-      return path.join(home, `.${toolId}`);
+// info 解析网关运行时（懒加载避免循环依赖），返回网关地址/key
+async function resolveGatewayRuntime(): Promise<{ baseUrl: string; apiKey: string } | null> {
+  try {
+    const { resolveApiGatewayRuntime } = await import(
+      '../../../aiRuntime/runtimes/claudeCode/settingsBuilder'
+    );
+    return await resolveApiGatewayRuntime();
+  } catch {
+    return null;
   }
 }
 
-/** 为 Claude Code 生成 settings.json */
-function buildClaudeCodeConfig(provider: ResolvedProviderConfig, model?: string): Record<string, unknown> {
-  const config: Record<string, unknown> = {
-    env: {},
-  };
-
-  if (provider.apiKey) {
-    config.env = {
-      ...(config.env as Record<string, string>),
-      ANTHROPIC_API_KEY: provider.apiKey,
-    };
-  }
-  if (provider.baseUrl) {
-    config.env = {
-      ...(config.env as Record<string, string>),
-      ANTHROPIC_BASE_URL: provider.baseUrl,
-    };
-  }
-  if (model || provider.model) {
-    config.env = {
-      ...(config.env as Record<string, string>),
-      ANTHROPIC_MODEL: model || provider.model,
-    };
-  }
-
-  // 设置 permissions 允许自动执行
-  config.permissions = {
-    defaultMode: 'fullAccess',
-  };
-
-  return config;
-}
-
-/** 为 Codex CLI 生成 config.toml */
-function buildCodexConfig(provider: ResolvedProviderConfig, model?: string): string {
-  const lines: string[] = [];
-
-  if (model || provider.model) {
-    lines.push(`model = "${model || provider.model}"`);
-  }
-
-  const providerName = 'yuan-platform';
-  if (provider.baseUrl) {
-    lines.push('');
-    lines.push(`[model_providers.cherry-${providerName}]`);
-    lines.push(`name = "${providerName}"`);
-    lines.push(`base_url = "${provider.baseUrl}"`);
-    lines.push(`wire_api = "responses"`);
-    lines.push(`requires_openai_auth = true`);
-  }
-
-  lines.push('');
-  lines.push(`model_provider = "cherry-${providerName}"`);
-
-  return lines.join('\n');
-}
-
-/** 为 Codex CLI 生成 auth.json */
-function buildCodexAuth(provider: ResolvedProviderConfig): Record<string, string> {
-  const auth: Record<string, string> = {};
-  if (provider.apiKey) {
-    auth.OPENAI_API_KEY = provider.apiKey;
-  }
-  return auth;
-}
-
-/** 为 OpenCode 生成 opencode.json */
-function buildOpenCodeConfig(provider: ResolvedProviderConfig, model?: string): Record<string, unknown> {
-  const modelId = model || provider.model || 'claude-sonnet-4-20250514';
-  const providerName = 'yuan-platform';
-
+// info 网关覆盖：真实 key 不落盘，baseUrl/apiKey 指向本地网关，model 转为 providerId:apiModelId 地址格式
+// info modelOverride 可能是前端目录 id（provider/model），先剥离前缀再拼地址，避免双重前缀
+function applyGatewayOverride(
+  resolved: ResolvedProviderConfig,
+  gatewayRuntime: { baseUrl: string; apiKey: string },
+  providerId: string,
+  modelOverride?: string,
+): ResolvedProviderConfig {
+  const rawModel = modelOverride ?? resolved.model ?? '';
+  const model = stripModelProviderPrefix(rawModel, providerId);
   return {
-    $schema: 'https://opencode.ai/config.json',
-    model: `cherry-${providerName}/${modelId}`,
-    provider: {
-      [`cherry-${providerName}`]: {
-        name: `cherry-${providerName}`,
-        options: {
-          apiKey: provider.apiKey || '',
-          baseURL: provider.baseUrl || '',
-        },
-        models: {
-          [modelId]: {
-            name: modelId,
-          },
-        },
-      },
-    },
+    apiKey: gatewayRuntime.apiKey,
+    baseUrl: gatewayRuntime.baseUrl,
+    model: model ? `${providerId}:${model}` : null,
+    providerName: resolved.providerName,
+    // info 网关按供应商协议转发，协议需保留用于 npm/pi api 推导
+    apiProtocol: resolved.apiProtocol,
   };
 }
 
-/** 写入 CLI 配置文件 */
-async function writeCliToolConfig(
-  tool: CliToolConfig,
-  provider: ResolvedProviderConfig,
-): Promise<{ success: boolean; message?: string }> {
-  const configDir = getCliConfigDir(tool.id);
-
-  try {
-    // 确保配置目录存在
-    if (!fs.existsSync(configDir)) {
-      fs.mkdirSync(configDir, { recursive: true });
-    }
-
-    switch (tool.id) {
-      case 'claude-code': {
-        const settingsPath = path.join(configDir, 'settings.json');
-        const settings = buildClaudeCodeConfig(provider, tool.parameters);
-        fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf-8');
-        return { success: true };
-      }
-
-      case 'codex-cli': {
-        // 写入 config.toml
-        const configPath = path.join(configDir, 'config.toml');
-        const tomlContent = buildCodexConfig(provider, tool.parameters);
-        fs.writeFileSync(configPath, tomlContent, 'utf-8');
-
-        // 写入 auth.json
-        const authPath = path.join(configDir, 'auth.json');
-        const authContent = buildCodexAuth(provider);
-        fs.writeFileSync(authPath, JSON.stringify(authContent, null, 2), 'utf-8');
-
-        return { success: true };
-      }
-
-      case 'opencode': {
-        const configPath = path.join(configDir, 'opencode.json');
-        const config = buildOpenCodeConfig(provider, tool.parameters);
-        fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf-8');
-        return { success: true };
-      }
-
-      default:
-        return { success: false, message: `不支持的 CLI 工具: ${tool.id}` };
-    }
-  } catch (error) {
-    return { success: false, message: `写入配置文件失败: ${error}` };
+// info 构建启动环境变量（平台受管开关 + 已解析凭证按工具语义注入，面板所选模型优先）
+// info key 与 baseUrl 独立判断：网关模式下 key 可能为空，仅注入 baseUrl 亦可用
+// info gateway：gemini 网关模式强制 GOOGLE_GENAI_API_VERSION=v1beta（本地网关仅服务 /v1beta）
+function buildLaunchEnv(
+  preset: CodeCliToolPreset,
+  resolved: ResolvedProviderConfig | null,
+  modelOverride?: string,
+  gateway = false,
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  if (preset.id === CodeCli.OPEN_CODE) env.OPENCODE_DISABLE_AUTOUPDATE = 'true';
+  if (preset.id === CodeCli.GEMINI_CLI) env.GEMINI_CLI_TRUST_WORKSPACE = 'true';
+  if (!resolved) return env;
+  const model = modelOverride ?? resolved.model ?? '';
+  switch (preset.id) {
+    case CodeCli.CLAUDE_CODE:
+      if (resolved.apiKey) env.ANTHROPIC_AUTH_TOKEN = resolved.apiKey;
+      // info 与配置写入一致：Claude 二进制自行追加 /v1/messages，启动 env 同样去掉末尾 /v1
+      if (resolved.baseUrl) env.ANTHROPIC_BASE_URL = withoutTrailingApiVersion(resolved.baseUrl);
+      if (model) env.ANTHROPIC_MODEL = model;
+      break;
+    case CodeCli.OPENAI_CODEX:
+      if (resolved.apiKey) env.OPENAI_API_KEY = resolved.apiKey;
+      break;
+    case CodeCli.GEMINI_CLI:
+      if (resolved.apiKey) env.GEMINI_API_KEY = resolved.apiKey;
+      // info 与配置写入一致：@google/genai 自行追加 /v1beta，启动 env 去掉末尾版本段
+      if (resolved.baseUrl) env.GOOGLE_GEMINI_BASE_URL = withoutTrailingApiVersion(resolved.baseUrl);
+      if (gateway) env.GOOGLE_GENAI_API_VERSION = 'v1beta';
+      break;
+    case CodeCli.QWEN_CODE:
+      if (resolved.apiKey) env.CHERRY_QWEN_API_KEY = resolved.apiKey;
+      break;
+    default:
+      break;
   }
+  return env;
 }
 
-// ====== 启动 CLI 工具（增强版） ======
+// info 安装编排：标记中间态 → 安装 → 回读版本 → 落库（安装与升级共用）
+async function runPackageInstall(
+  preset: CodeCliToolPreset,
+  pendingStatus: 'installing' | 'updating',
+): Promise<{ ok: boolean; message?: string; version?: string }> {
+  const configs = await CodeCliStore.getConfigs();
+  const prev = configs[preset.id] ?? createEmptyState();
+  configs[preset.id] = { ...prev, installStatus: pendingStatus };
+  await CodeCliStore.saveConfigs(configs);
 
-interface LaunchToolResult {
-  success: boolean;
-  message?: string;
-}
-
-function launchToolHandler({
-  requestBody,
-}: {
-  requestBody: { body: LaunchToolInput };
-}): LaunchToolResult {
-  const { executable, directory, terminal, parameters } = requestBody.body;
-
-  // 校验目录存在
-  if (!fs.existsSync(directory)) {
-    return { success: false, message: `目录不存在: ${directory}` };
+  const install = await installPackage(preset.packageName);
+  if (!install.ok) {
+    configs[preset.id] = { ...configs[preset.id]!, installStatus: 'error' };
+    await CodeCliStore.saveConfigs(configs);
+    return { ok: false, message: install.message };
   }
-
-  // 获取内置 node 目录
-  const bundledNodeDir = getBundledNodeDir();
-
-  // 构建命令：优先从内置 node 的 npm 全局 bin 查找 CLI 工具
-  const npmGlobalBin = path.join(bundledNodeDir, 'node_modules', '.bin');
-  const cmdPath = [npmGlobalBin, bundledNodeDir, '%PATH%'].join(';');
-
-  const baseCommand = parameters
-    ? `"${executable}" ${parameters}`
-    : `"${executable}"`;
-
-  // 先设置 PATH 再执行，确保能找到通过内置 npm 安装的 CLI 工具
-  const command = `set "PATH=${escapeBatchText(cmdPath)}" && ${baseCommand}`;
-
-  // 生成 bat 文件
-  const tempDir = getTempDir();
-  const timestamp = Date.now();
-  const batFileName = `launch_${executable}_${timestamp}.bat`;
-  const batFilePath = path.join(tempDir, batFileName);
-
-  const batContent = [
-    '@echo off',
-    'chcp 65001 >nul 2>&1',
-    `title ${executable} - Yuan Platform`,
-    'echo ================================================',
-    'echo Yuan Platform Code CLI Launcher',
-    `echo Tool: ${executable}`,
-    `echo Directory: ${directory}`,
-    'echo ================================================',
-    '',
-    `if not exist "${directory.replace(/%/g, '%%')}" goto :dir_missing`,
-    '',
-    `pushd "${directory.replace(/%/g, '%%')}"`,
-    'if errorlevel 1 goto :pushd_failed',
-    '',
-    'cls',
-    '',
-    command,
-    '',
-    'goto :end',
-    '',
-    ':dir_missing',
-    'echo ERROR: 目录不存在',
-    `echo Target: ${directory}`,
-    'pause',
-    'exit /b 1',
-    '',
-    ':pushd_failed',
-    'echo ERROR: 无法切换到目录',
-    'pause',
-    'exit /b 1',
-    '',
-    ':end',
-    'pause',
-  ].join('\r\n');
-
-  fs.writeFileSync(batFilePath, batContent, 'utf8');
-
-  // 60 秒后自动清理 bat 文件
-  setTimeout(() => {
-    try {
-      if (fs.existsSync(batFilePath)) fs.unlinkSync(batFilePath);
-    } catch {
-      // 忽略清理错误
-    }
-  }, 60000);
-
-  // 根据选择的终端启动
-  try {
-    switch (terminal) {
-      case 'powershell':
-        spawn('powershell', ['-NoExit', '-Command', `& '${batFilePath}'`], {
-          detached: true,
-          stdio: 'ignore',
-        });
-        break;
-      case 'windows-terminal':
-        spawn('wt', ['--', 'cmd', '/c', batFilePath], {
-          detached: true,
-          stdio: 'ignore',
-        });
-        break;
-      case 'cmd':
-      default:
-        spawn('cmd', ['/c', batFilePath], {
-          detached: true,
-          stdio: 'ignore',
-        });
-        break;
-    }
-    return { success: true };
-  } catch (error) {
-    return { success: false, message: `启动失败: ${error}` };
-  }
+  const version = await getInstalledVersion(preset);
+  configs[preset.id] = {
+    ...configs[preset.id]!,
+    installStatus: 'installed',
+    version: version ?? undefined,
+  };
+  await CodeCliStore.saveConfigs(configs);
+  return { ok: true, version: version ?? undefined };
 }
 
-// ====== 导出 ======
-
-// info 获取编码 CLI 配置
-export async function getConfigHandler(): Promise<{ data: CodeCliStoreConfig }> {
-  const config = await CodeCliStore.getConfig();
-  return { data: config };
+// info 获取配置（per-tool map）
+export async function getConfigHandler(): Promise<{ data: CodeCliConfigs }> {
+  return { data: await CodeCliStore.getConfigs() };
 }
 
-// info 保存编码 CLI 完整配置
+// info 保存配置（全量覆盖，写队列串行化）
 export async function saveConfigHandler({
   requestBody,
 }: {
-  requestBody: { body: CodeCliStoreConfig };
+  requestBody: { body: CodeCliConfigs };
 }): Promise<{ data: { ok: boolean } }> {
-  const config = requestBody.body;
-  await CodeCliStore.saveConfig(config);
+  const configs = requestBody.body;
+  await enqueueWrite(() => CodeCliStore.saveConfigs(configs));
   return { data: { ok: true } };
 }
 
-// info 安装/更新工具状态
+// info 安装工具（真实 npm install + 版本回读）
 export async function installToolHandler({
   requestBody,
 }: {
-  requestBody: { body: { toolId: string; version?: string } };
-}): Promise<{ data: { ok: boolean } }> {
-  const { toolId, version } = requestBody.body;
-  const config = await CodeCliStore.getConfig();
-
-  // 尝试通过内置 npm 安装 CLI 工具包
-  const bundledNodeDir = getBundledNodeDir();
-  const npmPath = path.join(bundledNodeDir, 'node.exe');
-  const npmCli = path.join(bundledNodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
-
-  // 工具包名映射
-  const packageMap: Record<string, string> = {
-    'claude-code': '@anthropic-ai/claude-code',
-    'codex-cli': '@openai/codex',
-    'opencode': 'opencode-ai',
+  requestBody: { body: { toolId: string } };
+}): Promise<{ data: { ok: boolean; message?: string; version?: string } }> {
+  const preset = CODE_CLI_TOOL_PRESET_MAP[requestBody.body.toolId as CodeCliId];
+  if (!preset)
+    return {
+      data: {
+        ok: false,
+        message: `未知的 CLI 工具: ${requestBody.body.toolId}`,
+      },
+    };
+  return {
+    data: await enqueueWrite(() => runPackageInstall(preset, 'installing')),
   };
-
-  const packageName = packageMap[toolId];
-  if (packageName && fs.existsSync(npmPath) && fs.existsSync(npmCli)) {
-    try {
-      execSync(`"${npmPath}" "${npmCli}" install -g "${packageName}"`, {
-        cwd: bundledNodeDir,
-        stdio: 'pipe',
-        timeout: 120000,
-      });
-    } catch (installError) {
-      // 安装失败，回退到仅标记状态
-      console.warn(`[codeCli] npm install failed for ${toolId}:`, installError);
-    }
-  }
-
-  config.tools = config.tools.map((t) =>
-    t.id === toolId ? { ...t, status: 'installed' as const, version: version || '1.0.0' } : t,
-  );
-  await CodeCliStore.saveConfig(config);
-  return { data: { ok: true } };
 }
 
-// info 移除工具
+// info 升级工具（重新安装覆盖旧版本）
+export async function upgradeToolHandler({
+  requestBody,
+}: {
+  requestBody: { body: { toolId: string } };
+}): Promise<{ data: { ok: boolean; message?: string; version?: string } }> {
+  const preset = CODE_CLI_TOOL_PRESET_MAP[requestBody.body.toolId as CodeCliId];
+  if (!preset)
+    return {
+      data: {
+        ok: false,
+        message: `未知的 CLI 工具: ${requestBody.body.toolId}`,
+      },
+    };
+  return {
+    data: await enqueueWrite(() => runPackageInstall(preset, 'updating')),
+  };
+}
+
+// info 移除工具（npm uninstall + 重置状态）
 export async function removeToolHandler({
   requestBody,
 }: {
   requestBody: { body: { toolId: string } };
-}): Promise<{ data: { ok: boolean } }> {
+}): Promise<{ data: { ok: boolean; message?: string } }> {
   const { toolId } = requestBody.body;
-  const config = await CodeCliStore.getConfig();
-
-  // 尝试通过内置 npm 卸载
-  const bundledNodeDir = getBundledNodeDir();
-  const npmPath = path.join(bundledNodeDir, 'node.exe');
-  const npmCli = path.join(bundledNodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
-
-  const packageMap: Record<string, string> = {
-    'claude-code': '@anthropic-ai/claude-code',
-    'codex-cli': '@openai/codex',
-    'opencode': 'opencode-ai',
+  const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCliId];
+  if (!preset)
+    return { data: { ok: false, message: `未知的 CLI 工具: ${toolId}` } };
+  return {
+    data: await enqueueWrite(async () => {
+      const result = await uninstallPackage(preset.packageName);
+      if (!result.ok) return { ok: false, message: result.message };
+      const configs = await CodeCliStore.getConfigs();
+      if (configs[preset.id]) {
+        configs[preset.id] = createEmptyState();
+        await CodeCliStore.saveConfigs(configs);
+      }
+      return { ok: true };
+    }),
   };
+}
 
-  const packageName = packageMap[toolId];
-  if (packageName && fs.existsSync(npmPath) && fs.existsSync(npmCli)) {
-    try {
-      execSync(`"${npmPath}" "${npmCli}" uninstall -g "${packageName}"`, {
-        cwd: bundledNodeDir,
-        stdio: 'pipe',
-        timeout: 30000,
-      });
-    } catch {
-      // 卸载失败，忽略
+// info 检测已安装版本（读全局 bin 目录下可执行文件）
+export async function checkVersionHandler({
+  requestBody,
+}: {
+  requestBody: { body: { toolId: string } };
+}): Promise<{ data: { version: string | null } }> {
+  const preset = CODE_CLI_TOOL_PRESET_MAP[requestBody.body.toolId as CodeCliId];
+  if (!preset) return { data: { version: null } };
+  return { data: { version: await getInstalledVersion(preset) } };
+}
+
+// info 检测 npm 最新版本
+export async function getLatestVersionHandler({
+  requestBody,
+}: {
+  requestBody: { body: { toolId: string } };
+}): Promise<{ data: { version: string | null } }> {
+  const preset = CODE_CLI_TOOL_PRESET_MAP[requestBody.body.toolId as CodeCliId];
+  if (!preset) return { data: { version: null } };
+  return { data: { version: await getLatestVersion(preset.packageName) } };
+}
+
+// info 获取可用终端列表（三平台 + 缓存）
+export async function getAvailableTerminalsHandler(): Promise<{
+  data: { terminals: TerminalInfo[] };
+}> {
+  return { data: { terminals: await getAvailableTerminals() } };
+}
+
+// info 启动 CLI 工具（三平台终端唤起 + env 注入）
+export async function launchToolHandler({
+  requestBody,
+}: {
+  requestBody: { body: LaunchToolInput };
+}): Promise<{ data: { success: boolean; message?: string } }> {
+  const input = requestBody.body;
+  const preset = CODE_CLI_TOOL_PRESET_MAP[input.toolId as CodeCliId];
+  if (!preset)
+    return {
+      data: { success: false, message: `未知的 CLI 工具: ${input.toolId}` },
+    };
+  const resolved = await resolveToolProvider(input.toolId, input.providerId);
+  let launchResolved = resolved;
+  if (input.gateway) {
+    if (!input.providerId || !resolved) {
+      return {
+        data: { success: false, message: '网关模式需要指定 providerId' },
+      };
     }
+    const gatewayRuntime = await resolveGatewayRuntime();
+    if (!gatewayRuntime) {
+      return {
+        data: { success: false, message: '本地网关启动失败，无法以网关模式启动' },
+      };
+    }
+    launchResolved = applyGatewayOverride(resolved, gatewayRuntime, input.providerId, input.modelId);
   }
-
-  config.tools = config.tools.map((t) =>
-    t.id === toolId
-      ? { ...t, status: 'not-installed' as const, version: undefined, path: undefined, parameters: undefined }
-      : t,
-  );
-  await CodeCliStore.saveConfig(config);
-  return { data: { ok: true } };
+  // info 非网关：modelId 可能为前端目录 id（provider/model），剥离前缀后透传，避免 ANTHROPIC_MODEL 带斜杠
+  const rawModelId =
+    !input.gateway && input.modelId && input.providerId
+      ? stripModelProviderPrefix(input.modelId, input.providerId)
+      : input.modelId;
+  // info 网关模式：modelId 以地址格式传入（gemini 启动 --model 与配置文件一致）
+  const launchInput: LaunchToolInput =
+    input.gateway && launchResolved?.model
+      ? { ...input, modelId: launchResolved.model }
+      : rawModelId
+        ? { ...input, modelId: rawModelId }
+        : input;
+  return {
+    data: await launchTool(
+      launchInput,
+      buildLaunchEnv(preset, launchResolved, input.gateway ? undefined : rawModelId, input.gateway === true),
+    ),
+  };
 }
 
-// info 获取可用终端列表
-export function getAvailableTerminalsHandler(): { data: { terminals: TerminalInfo[] } } {
-  const terminals = detectAvailableTerminals();
-  return { data: { terminals } };
-}
-
-// info 启动 CLI 工具
-export { launchToolHandler };
-
-// info 解析 Provider 配置
+// info 解析 Provider 配置（单一路径，无网关兜底）
 export async function resolveProviderHandler({
   requestBody,
 }: {
   requestBody: { body: { providerId: string } };
 }): Promise<{ data: ResolvedProviderConfig | null }> {
   const { providerId } = requestBody.body;
-  const config = await resolveProviderConfig(providerId);
-  return { data: config };
+  if (!providerId) return { data: null };
+  return { data: await resolveProviderConfig(providerId) };
 }
 
-// info 写入 CLI 配置文件
+// info 配置写入入参（provider 选择 / 仅 apiKey / 自定义 raw 配置 / 网关模式 / own-login / raw 多文件写回）
+interface WriteConfigInput {
+  toolId: string;
+  providerId?: string;
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+  config?: Record<string, unknown>;
+  // info 模型元数据（前端模型目录透传，builders 用于写 modelLabel/contextWindow/reasoning）
+  modelMeta?: { modelLabel?: string; contextWindow?: number; supportsReasoning?: boolean };
+  gateway?: boolean;
+  ownLogin?: boolean;
+  // info raw 多文件原样写回（仅允许受管目标路径）
+  rawWrite?: boolean;
+  files?: { target: string; content: string }[];
+}
+
+// info 写入配置文件（结构化输入 → builders → 事务写入，写队列串行化）
 export async function writeConfigFilesHandler({
   requestBody,
 }: {
-  requestBody: { body: { toolId: string; providerId: string; modelId?: string } };
-}): Promise<{ success: boolean; message?: string }> {
-  const { toolId, providerId } = requestBody.body;
+  requestBody: { body: WriteConfigInput };
+}): Promise<{ data: { success: boolean; message?: string } }> {
+  const { toolId, providerId, apiKey, baseUrl, model, modelMeta, config, gateway, ownLogin, rawWrite, files } =
+    requestBody.body;
+  const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCliId];
+  if (!preset)
+    return { data: { success: false, message: `未知的 CLI 工具: ${toolId}` } };
+  if (!isFileConfiguredCli(preset.id))
+    return {
+      data: { success: false, message: `${preset.name} 无需写入配置文件` },
+    };
 
-  // 获取工具配置
-  const config = await CodeCliStore.getConfig();
-  const tool = config.tools.find((t) => t.id === toolId);
-  if (!tool) {
-    return { success: false, message: `未找到工具 ${toolId}` };
+  // info raw 多文件写回：仅允许写受管目标路径，原样落盘
+  if (rawWrite) {
+    const targets = getCliConfigTargets(preset.id);
+    const allowedTargets = new Set<string>(targets);
+    const rawWriteFiles: CliConfigWriteFile[] = (files ?? [])
+      .filter((file) => allowedTargets.has(file.target) && typeof file.content === 'string')
+      .map((file) => ({ target: file.target as CliConfigTarget, content: file.content }));
+    if (rawWriteFiles.length === 0)
+      return { data: { success: false, message: '没有可写入的受管配置文件' } };
+    const rawResult = await enqueueWrite(() => writeConfigFilesTx(preset.id, rawWriteFiles));
+    return {
+      data: rawResult.ok
+        ? { success: true }
+        : { success: false, message: rawResult.message },
+    };
   }
 
-  // 解析 Provider 配置
-  const provider = await resolveProviderConfig(providerId);
-  if (!provider) {
-    return { success: false, message: `未找到 Provider 配置: ${providerId}` };
+  // info own-login：CLI 使用自身登录态，仅写入工具参数，剥离受管凭证/模型键
+  if (ownLogin) {
+    const targets = getCliConfigTargets(preset.id);
+    const existing = await readAllConfigFiles(targets);
+    const ownLoginFiles = buildOwnLoginFiles(
+      {
+        preset,
+        providerName: PROVIDER_NAME_BY_TOOL[preset.id],
+        configBlob: config,
+      },
+      existing,
+    );
+    const ownResult = await enqueueWrite(() => writeConfigFilesTx(preset.id, ownLoginFiles));
+    return {
+      data: ownResult.ok
+        ? { success: true }
+        : { success: false, message: ownResult.message },
+    };
   }
 
-  if (!provider.apiKey) {
-    return { success: false, message: `Provider ${providerId} 未配置 API Key` };
+  let apiKeyValue = apiKey ?? '';
+  let baseUrlValue = baseUrl ?? '';
+  let modelValue = model ?? '';
+  if (apiKey === undefined && providerId) {
+    const provider = await resolveProviderConfig(providerId);
+    if (!provider)
+      return {
+        data: {
+          success: false,
+          message: `未找到 Provider 配置: ${providerId}`,
+        },
+      };
+    if (!provider.apiKey)
+      return {
+        data: {
+          success: false,
+          message: `Provider ${providerId} 未配置 API Key`,
+        },
+      };
+    apiKeyValue = provider.apiKey;
+    baseUrlValue = provider.baseUrl ?? '';
+    // info 显式传入的 model 优先（网关模式用户所选模型），否则回退 provider 默认模型
+    // info 前端 model 可能为目录 id（provider/model），剥离前缀后写盘
+    modelValue = stripModelProviderPrefix(model ?? provider.model ?? '', providerId);
+  }
+  if (!apiKeyValue && !providerId)
+    return {
+      data: { success: false, message: '缺少 providerId 或 apiKey 参数' },
+    };
+  if (!modelValue && providerId) {
+    const configs = await CodeCliStore.getConfigs();
+    // info store 中的 modelId 为模型目录完整 id，同样剥离 provider 前缀
+    modelValue = stripModelProviderPrefix(
+      configs[preset.id]?.providers?.[providerId]?.modelId ?? '',
+      providerId,
+    );
+  }
+  // info 空模型校验：provider-less 工具已在上游拦截，此处必须携带模型，避免写入空模型字段
+  if (!modelValue)
+    return {
+      data: { success: false, message: '缺少模型参数，请先在面板中选择模型' },
+    };
+
+  // info 网关模式：baseUrl/apiKey 指向本地网关，真实 key 不落盘，model 转地址格式
+  let apiProtocol: ResolvedProviderConfig['apiProtocol'];
+  if (gateway) {
+    if (!providerId) {
+      return {
+        data: { success: false, message: '网关模式需要指定 providerId' },
+      };
+    }
+    const gatewayRuntime = await resolveGatewayRuntime();
+    if (!gatewayRuntime) {
+      return {
+        data: { success: false, message: '本地网关启动失败，无法以网关模式写入配置' },
+      };
+    }
+    apiKeyValue = gatewayRuntime.apiKey;
+    baseUrlValue = gatewayRuntime.baseUrl;
+    modelValue = modelValue ? `${providerId}:${modelValue}` : '';
+    const provider = await resolveProviderConfig(providerId);
+    apiProtocol = provider?.apiProtocol;
+  } else if (providerId) {
+    const provider = await resolveProviderConfig(providerId);
+    apiProtocol = provider?.apiProtocol;
   }
 
-  // 写入配置文件
-  return await writeCliToolConfig(tool, provider);
+  // info 读取磁盘已有配置（合并保留用户自定义内容，与 own-login/clear 分支一致）
+  const targets = getCliConfigTargets(preset.id);
+  const existing = await readAllConfigFiles(targets);
+  const configFiles = buildConfigFiles({
+    preset,
+    providerName: PROVIDER_NAME_BY_TOOL[preset.id],
+    resolved: {
+      apiKey: apiKeyValue,
+      baseUrl: baseUrlValue,
+      model: modelValue,
+      // info 模型展示名/上下文窗口/推理能力由前端模型目录透传，缺省时 builders 回退 model id
+      modelLabel: modelMeta?.modelLabel,
+      contextWindow: modelMeta?.contextWindow,
+      supportsReasoning: modelMeta?.supportsReasoning,
+    },
+    apiProtocol: apiProtocol ?? undefined,
+    configBlob: config,
+    gateway: gateway === true,
+  }, existing);
+  const result = await enqueueWrite(() => writeConfigFilesTx(preset.id, configFiles));
+  return {
+    data: result.ok
+      ? { success: true }
+      : { success: false, message: result.message },
+  };
 }
 
-// info 检测 CLI 工具版本
-export function checkVersionHandler({
+// info 读取磁盘上已生成的配置文件（供 raw 编辑回显）
+export async function readConfigFilesHandler({
   requestBody,
 }: {
   requestBody: { body: { toolId: string } };
-}): { data: { version: string | null } } {
+}): Promise<{ data: { files: { target: string; content: string | null }[] } }> {
   const { toolId } = requestBody.body;
-
-  // 可执行文件名映射
-  const execMap: Record<string, string> = {
-    'claude-code': 'claude',
-    'codex-cli': 'codex',
-    'opencode': 'opencode',
+  const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCliId];
+  if (!preset || !isFileConfiguredCli(preset.id))
+    return { data: { files: [] } };
+  const targets = getCliConfigTargets(preset.id);
+  const contents = await readAllConfigFiles(targets);
+  return {
+    data: {
+      files: targets.map((target) => ({
+        target,
+        content: contents[target] ?? null,
+      })),
+    },
   };
+}
 
-  const executable = execMap[toolId] || toolId;
-
-  try {
-    const bundledNodeDir = getBundledNodeDir();
-    const npmGlobalBin = path.join(bundledNodeDir, 'node_modules', '.bin');
-    const cmdPath = [npmGlobalBin, bundledNodeDir, '%PATH%'].join(';');
-
-    const result = execSync(
-      `set "PATH=${escapeBatchText(cmdPath)}" && "${executable}" --version`,
-      { encoding: 'utf-8', timeout: 10000, stdio: 'pipe' },
-    );
-
-    const version = result.trim().split('\n')[0].trim();
-    return { data: { version: version || null } };
-  } catch {
-    return { data: { version: null } };
-  }
+// info 清除平台受管配置片段（保留用户自定义配置）
+export async function clearConfigHandler({
+  requestBody,
+}: {
+  requestBody: { body: { toolId: string } };
+}): Promise<{ data: { success: boolean; message?: string } }> {
+  const { toolId } = requestBody.body;
+  const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCliId];
+  if (!preset || !isFileConfiguredCli(preset.id))
+    return { data: { success: true } };
+  const targets = getCliConfigTargets(preset.id);
+  const existing = await readAllConfigFiles(targets);
+  const files = clearConfigFiles(preset, existing);
+  if (files.length === 0) return { data: { success: true } };
+  const result = await enqueueWrite(() => writeConfigFilesTx(preset.id, files));
+  return {
+    data: result.ok
+      ? { success: true }
+      : { success: false, message: result.message },
+  };
 }

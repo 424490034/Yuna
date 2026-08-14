@@ -58,11 +58,16 @@ export class SseListener implements StreamListener {
     this.alive = false;
   }
 
-  // info 流错误 — 发送错误 SSE 事件
+  // info 流错误 — 发送错误 SSE 事件（携带结构化字段供客户端分类和重试决策）
   onError(payload: StreamErrorPayload): void {
     if (!this.alive) return;
     const errorData = JSON.stringify({
-      error: payload.error.message,
+      type: 'error',
+      message: payload.error.message,
+      code: payload.errorCode ?? 'UNKNOWN',
+      statusCode: payload.statusCode,
+      retryable: payload.retryable,
+      retryAfterMs: payload.retryAfterMs,
       executionId: payload.executionId,
     });
     this.res.write(`event: error\ndata: ${errorData}\n\n`);

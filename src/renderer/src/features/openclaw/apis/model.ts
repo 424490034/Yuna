@@ -25,6 +25,8 @@ export interface ModelCatalogItem {
   inputPrice?: number;
   /* 输出价格（每百万 token） */
   outputPrice?: number;
+  /* 模型类型（text/embedding/rerank/image 等，网关透传） */
+  type?: string;
 }
 
 /* 模型列表参数 */

@@ -161,6 +161,7 @@ export class PersistenceListener implements StreamListener {
       this.accumulatedReasoning += payload.chunk.content;
     } else if (payload.chunk.type === 'tool-call') {
       // info 捕获工具调用，立即创建 tool-call part
+      // info toolCallId 使用 toolName + chunkCount 作为唯一标识（与 tool-result 配对）
       this.structuredParts.push({
         type: 'tool-call',
         toolCallId: `${payload.chunk.toolName}-${this.timings.chunkCount}`,
@@ -169,20 +170,34 @@ export class PersistenceListener implements StreamListener {
       });
     } else if (payload.chunk.type === 'tool-result') {
       // info 捕获工具结果，立即创建 tool-result part
+      // info toolCallId 必须与对应 tool-call 一致，使用 toolName 索引配对最近的 tool-call
+      const resultToolName = payload.chunk.toolName;
+      const lastCall = [...this.structuredParts]
+        .reverse()
+        .find(
+          (p): p is Extract<PersistentMessagePart, { type: 'tool-call' }> =>
+            p.type === 'tool-call' && p.toolName === resultToolName,
+        );
       this.structuredParts.push({
         type: 'tool-result',
-        toolCallId: `${payload.chunk.toolName}-result-${this.timings.chunkCount}`,
-        toolName: payload.chunk.toolName,
-        result: typeof payload.chunk.result === 'string'
-          ? payload.chunk.result
-          : JSON.stringify(payload.chunk.result),
+        toolCallId: lastCall?.toolCallId ?? `${resultToolName}-${this.timings.chunkCount}`,
+        toolName: resultToolName,
+        // info 持久化结果限制在 2000 字符内，超出截断并标记（避免超大工具输出导致 DB 膨胀）
+        result: (() => {
+          const raw = typeof payload.chunk.result === 'string'
+            ? payload.chunk.result
+            : JSON.stringify(payload.chunk.result);
+          return raw.length > 2000 ? raw.slice(0, 2000) + '\n...(结果已截断)' : raw;
+        })(),
       });
     } else if (payload.chunk.type === 'error') {
-      // info 捕获错误 chunk，立即创建 error part
+      // info 捕获错误 chunk，立即创建 error part（携带结构化字段）
       this.structuredParts.push({
         type: 'error',
         message: payload.chunk.message,
         code: payload.chunk.code,
+        retryable: payload.chunk.retryable,
+        statusCode: payload.chunk.statusCode,
       });
     }
     this.timings.chunkCount++;

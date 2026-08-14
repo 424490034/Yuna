@@ -2,7 +2,11 @@ import { StoreStorageKey } from '../../../../consts';
 import { PageTypeProps } from '../../types';
 import {
   EditShortcutSqlData,
+  getShortcutNameQueryValues,
+  getShortcutTypeQueryValues,
   InsertShortcutSqlData,
+  normalizeShortcutSourceType,
+  normalizeShortcutStartMap,
   ShortcutSourceType,
   ShortcutSqlModel,
 } from '../../types/desktopLnk/ShortcutSql';
@@ -171,7 +175,7 @@ class DesktopAppShortcutListClass extends ListModel {
     open?: number;
   }) {
     const whereFilter = [
-      type ? ['type', type] : undefined,
+      type ? ['type', getShortcutTypeQueryValues(type)] : undefined,
       open !== undefined ? ['open', open] : undefined,
     ].filter((item) => !!item);
 
@@ -184,7 +188,12 @@ class DesktopAppShortcutListClass extends ListModel {
     });
 
     return {
-      list: data.list,
+      // 兼容老数据：归一化历史持久化的旧枚举值
+      list: data.list.map((item) => ({
+        ...item,
+        type: normalizeShortcutSourceType(item.type),
+        name: normalizeShortcutStartMap(item.name),
+      })),
       page,
       pageSize,
       total: data.total,
@@ -205,7 +214,7 @@ class DesktopAppShortcutListClass extends ListModel {
   }) {
     const whereFilter = [
       global !== undefined ? ['global', global] : undefined,
-      type ? ['type', type] : undefined,
+      type ? ['type', getShortcutTypeQueryValues(type)] : undefined,
       open !== undefined ? ['open', open] : undefined,
     ].filter((item) => !!item);
 
@@ -217,7 +226,12 @@ class DesktopAppShortcutListClass extends ListModel {
       andWhere: whereFilter.length > 0 ? whereFilter : undefined,
     });
 
-    return data.list;
+    // 兼容老数据：归一化历史持久化的旧枚举值
+    return data.list.map((item) => ({
+      ...item,
+      type: normalizeShortcutSourceType(item.type),
+      name: normalizeShortcutStartMap(item.name),
+    }));
   }
 
   // info 删除数据
@@ -237,15 +251,26 @@ class DesktopAppShortcutListClass extends ListModel {
           id,
         })) || ({} as ShortcutSqlModel);
 
-      return data;
+      return {
+        ...data,
+        // 兼容老数据：归一化历史持久化的旧枚举值
+        type: normalizeShortcutSourceType(data.type),
+        name: normalizeShortcutStartMap(data.name),
+      };
     }
     const data =
       (await this.getSqlById<ShortcutSqlModel>({
         name: this.modelKey as StoreStorageKey,
-        where: ['name', name as string],
+        // 兼容老数据：新值查询时同时匹配旧值
+        where: name ? ['name', getShortcutNameQueryValues(name)] : undefined,
       })) || ({} as ShortcutSqlModel);
 
-    return data;
+    return {
+      ...data,
+      // 兼容老数据：归一化历史持久化的旧枚举值
+      type: normalizeShortcutSourceType(data.type),
+      name: normalizeShortcutStartMap(data.name),
+    };
   }
 }
 

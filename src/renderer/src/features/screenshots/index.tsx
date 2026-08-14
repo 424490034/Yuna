@@ -94,7 +94,7 @@ export const ScreenshotsPage = () => {
       await copyImg(blob);
       await cancel();
       setScreenShotImg('');
-      const fileName = `yuan_${Date.now()}.png`;
+      const fileName = `yuna_${Date.now()}.png`;
       const base64Data = await blobToBase64(blob);
       // 显示保存对话框进行保存，不钉图
       await save({
@@ -114,7 +114,7 @@ export const ScreenshotsPage = () => {
     async (blob: Blob, bounds: Bounds) => {
       await cancel();
       setScreenShotImg('');
-      const fileName = `yuan_${Date.now()}.png`;
+      const fileName = `yuna_${Date.now()}.png`;
       const base64Data = await blobToBase64(blob);
       // 钉图，不展示保存对话框
       await save({

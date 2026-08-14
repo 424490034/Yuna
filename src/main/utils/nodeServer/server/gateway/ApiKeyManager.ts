@@ -55,7 +55,7 @@ class ApiKeyManager {
   // info 生成新 API Key
   create(input: ApiKeyCreateInput): ApiKeyCreateResult {
     const keyId = `key-${uuidv4().slice(0, 8)}`;
-    const rawKey = `sk-yuan-${uuidv4().replace(/-/g, '')}`;
+    const rawKey = `sk-yuna-${uuidv4().replace(/-/g, '')}`;
     const hashedKey = this.hashKey(rawKey);
 
     const now = Date.now();

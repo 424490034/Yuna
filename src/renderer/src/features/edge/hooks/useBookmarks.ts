@@ -22,8 +22,11 @@ import { parseChromeBookmarkHtml } from '../utils/bookmarkHtmlParser';
 import { serializeBookmarkStoreToChromeHtml } from '../utils/bookmarkHtmlSerializer';
 import { useFaviconSync } from '../utils/faviconSync';
 
-const BOOKMARK_STORAGE_KEY = 'yuan:edge:bookmarks:v1';
-const BOOKMARK_MIGRATION_KEY = 'yuan:edge:bookmarks:migrated:v1';
+const BOOKMARK_STORAGE_KEY = 'yuna:edge:bookmarks:v1';
+const BOOKMARK_MIGRATION_KEY = 'yuna:edge:bookmarks:migrated:v1';
+// info 旧版本 key（历史存储/迁移标记数据兼容读取）
+const LEGACY_BOOKMARK_STORAGE_KEY = 'yuan:edge:bookmarks:v1';
+const LEGACY_BOOKMARK_MIGRATION_KEY = 'yuan:edge:bookmarks:migrated:v1';
 const BOOKMARK_STORE_VERSION = 1;
 const BOOKMARK_BAR_ID = 'edge-bookmarks-bar';
 const OTHER_BOOKMARKS_ID = 'edge-other-bookmarks';
@@ -152,7 +155,10 @@ const isBookmarkStore = (value: unknown): value is BookmarkStore => {
 
 const readLegacyBookmarkStore = (): BookmarkStore | null => {
   try {
-    const raw = window.localStorage.getItem(BOOKMARK_STORAGE_KEY);
+    // 兼容旧版本 key：新 key 无数据时回退读取旧 key
+    const raw =
+      window.localStorage.getItem(BOOKMARK_STORAGE_KEY) ??
+      window.localStorage.getItem(LEGACY_BOOKMARK_STORAGE_KEY);
 
     if (!raw) {
       return null;
@@ -281,7 +287,11 @@ export const useBookmarks = (): UseBookmarksReturn => {
 
   const migrateLegacyBookmarks = useCallback(
     async (nextStore: BookmarkStore) => {
-      if (window.localStorage.getItem(BOOKMARK_MIGRATION_KEY) === '1') {
+      // 兼容旧版本迁移标记：新 key 与旧 key 任一已迁移即跳过
+      if (
+        window.localStorage.getItem(BOOKMARK_MIGRATION_KEY) === '1' ||
+        window.localStorage.getItem(LEGACY_BOOKMARK_MIGRATION_KEY) === '1'
+      ) {
         return;
       }
 

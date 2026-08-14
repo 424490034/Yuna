@@ -3,7 +3,7 @@
 // info 对齐 TopicMessageFlowNode 视觉设计
 // info 支持 Popover hover 预览（300ms 延迟打开，120ms 延迟关闭）
 
-import React, { memo, useRef, useCallback } from 'react';
+import React, { memo, useRef, useCallback, useEffect } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { Popover } from 'antd';
 import * as S from './FlowNode.styles';
@@ -87,6 +87,13 @@ export const FlowNode = memo(({ data, selected }: NodeProps) => {
   const handleMouseLeave = useCallback(() => {
     if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
     hoverTimerRef.current = setTimeout(() => setOpen(false), POPOVER_CLOSE_DELAY * 1000);
+  }, []);
+
+  // info 组件卸载时清理 hover 定时器（避免 setState on unmounted）
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    };
   }, []);
 
   // info context boundary 和 draft 节点不触发预览

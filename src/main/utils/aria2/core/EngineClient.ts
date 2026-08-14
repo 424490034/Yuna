@@ -137,7 +137,7 @@ export default class EngineClient {
    * 使用配置的host、port、secret创建客户端连接
    */
   async connect() {
-    aria2Logger.info('[Yuan-Aria2] main engine client connect', this.options);
+    aria2Logger.info('[Yuna-Aria2] main engine client connect', this.options);
     const { host, port, secret } = this.options;
     // 创建Aria2 RPC客户端实例
     this.client = new Aria2({
@@ -160,7 +160,7 @@ export default class EngineClient {
 
     return this.client.call(method, ...args).catch((err: unknown) => {
       aria2Logger.warn(
-        '[Yuan-Aria2] call client fail:',
+        '[Yuna-Aria2] call client fail:',
         (err as { message?: string }).message,
       );
       throw err;
@@ -170,7 +170,7 @@ export default class EngineClient {
   // async changeGlobalOption(
   //   options: Record<string, string | boolean | unknown>,
   // ) {
-  //   aria2Logger.info('[Yuan-Aria2] change engine global option:', options);
+  //   aria2Logger.info('[Yuna-Aria2] change engine global option:', options);
   //   const args = formatOptionsForEngine(options);
 
   //   return this.call('changeGlobalOption', args);
@@ -252,20 +252,20 @@ export default class EngineClient {
 
     // 保存用户配置
     if (!isEmpty(user)) {
-      aria2Logger.info('[Yuan-Aria2] save user config: ', user);
+      aria2Logger.info('[Yuna-Aria2] save user config: ', user);
       config.user = user as UserConfig;
     }
 
     // 保存系统配置并更新活动任务选项
     if (!isEmpty(system)) {
-      aria2Logger.info('[Yuan-Aria2] save system config: ', system);
+      aria2Logger.info('[Yuna-Aria2] save system config: ', system);
       config.system = system as SystemConfig;
       this.updateActiveTaskOption(system);
     }
 
     // 记录非法配置键
     if (!isEmpty(others)) {
-      aria2Logger.info('[Yuan-Aria2] save config found illegal key: ', others);
+      aria2Logger.info('[Yuna-Aria2] save config found illegal key: ', others);
     }
 
     // 保存配置到应用程序
@@ -341,7 +341,7 @@ export default class EngineClient {
         if (result) {
           void (result as Promise<unknown>).catch((err: unknown) => {
             aria2Logger.warn(
-              '[Yuan-Aria2] update active task option failed:',
+              '[Yuna-Aria2] update active task option failed:',
               (err as { message?: string }).message,
             );
           });
@@ -349,7 +349,7 @@ export default class EngineClient {
       })
       .catch((err: unknown) => {
         aria2Logger.warn(
-          '[Yuan-Aria2] fetch active task list for option update failed:',
+          '[Yuna-Aria2] fetch active task list for option update failed:',
           (err as { message?: string }).message,
         );
       });
@@ -481,11 +481,11 @@ export default class EngineClient {
         ['aria2.tellWaiting', ...waitingArgs],
       ])
       .then((data: unknown) => {
-        aria2Logger.log('[Yuan-Aria2] fetch downloading task list data:', data);
+        aria2Logger.log('[Yuna-Aria2] fetch downloading task list data:', data);
         return Array.isArray(data) ? mergeTaskResult(data) : [];
       })
       .catch((err: unknown) => {
-        aria2Logger.log('[Yuan-Aria2] fetch downloading task list fail:', err);
+        aria2Logger.log('[Yuna-Aria2] fetch downloading task list fail:', err);
         return Promise.reject(err);
       });
   }
@@ -574,7 +574,7 @@ export default class EngineClient {
         ['aria2.getPeers', ...peersArgs],
       ])
       .then((data: unknown) => {
-        aria2Logger.log('[Yuan-Aria2] fetchTaskItemWithPeers:', data);
+        aria2Logger.log('[Yuna-Aria2] fetchTaskItemWithPeers:', data);
         const response = data as unknown[];
         const result = response[0] && (response[0] as unknown[])[0];
         const peers = response[1] && (response[1] as unknown[])[0];
@@ -585,12 +585,12 @@ export default class EngineClient {
             : [];
         }
 
-        aria2Logger.log('[Yuan-Aria2] fetchTaskItemWithPeers.result:', result);
-        aria2Logger.log('[Yuan-Aria2] fetchTaskItemWithPeers.peers:', peers);
+        aria2Logger.log('[Yuna-Aria2] fetchTaskItemWithPeers.result:', result);
+        aria2Logger.log('[Yuna-Aria2] fetchTaskItemWithPeers.peers:', peers);
         return result;
       })
       .catch((err: unknown) => {
-        aria2Logger.log('[Yuan-Aria2] fetchTaskItemWithPeers fail:', err);
+        aria2Logger.log('[Yuna-Aria2] fetchTaskItemWithPeers fail:', err);
         return Promise.reject(err);
       });
   }

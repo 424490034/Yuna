@@ -1,0 +1,34 @@
+// info 编码 CLI 前端 UI 类型定义
+// info 编码 CLI 面板公共类型定义
+import type { ComponentType } from 'react';
+import type { CodeCliId } from '../../../../../../../../shared/types/codeCli';
+
+// info 工具元信息（Sidebar / ContentPanel 展示用）
+export interface CodeToolMeta {
+  id: CodeCliId;
+  label: string;
+  icon: ComponentType | null | undefined;
+}
+
+// info 工具选项（CLI_TOOLS 元素，label 为中文展示文案）
+export interface CliToolOption {
+  value: CodeCliId;
+  label: string;
+  icon: ComponentType;
+}
+
+// info 工具安装/升级操作状态（提供即时 UI 反馈）
+export interface CliToolOperation {
+  action: 'install' | 'upgrade' | 'remove';
+  status: 'installing' | 'updating' | 'failed';
+  error?: string;
+}
+
+// info 工具版本状态（由 useCliVersionStatuses 聚合）
+export interface VersionStatus {
+  installed: boolean;
+  current: string | null;
+  latest: string | null;
+  canUpgrade: boolean;
+  operation?: CliToolOperation;
+}

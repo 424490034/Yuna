@@ -26,7 +26,7 @@ const edgeBrowserIconPath = path.join(
 /** 创建 Edge 浏览器窗口 */
 function createEdgeBrowserWin(): BrowserWindow {
   const edgeBrowserWin = new BrowserWindow({
-    title: 'Yuan Edge 浏览器',
+    title: 'Yuna Edge 浏览器',
     icon: edgeBrowserIconPath,
     show: false,
     width: 1200,

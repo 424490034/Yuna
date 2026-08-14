@@ -124,6 +124,13 @@ export const MessageItemRenderer: React.FC<MessageItemRendererProps> = ({
   });
 
   // Phase 2: 构建 BubbleContent 元素（用于 MessageFrame 的内容插槽）
+  // info 从 footerActions 获取 onRegenerate 包装为 ErrorBlock 的 onRetry
+  const { onRegenerate } = footerActions;
+  const handleRetry = useMemo(() => {
+    if (!onRegenerate) return undefined;
+    return () => onRegenerate(messageForBubble);
+  }, [onRegenerate, messageForBubble]);
+
   const bubbleContent = useMemo(() => {
     const bubbleContentRole: 'user' | 'assistant' =
       messageForBubble.role === 'user' ? 'user' : 'assistant';
@@ -138,10 +145,11 @@ export const MessageItemRenderer: React.FC<MessageItemRendererProps> = ({
           isPending={messageForBubble.metadata?.status === 'pending'}
           createdAt={messageForBubble.createdAt}
           showPlaceholder={showPlaceholder}
+          onRetry={handleRetry}
         />
       </MessageErrorBoundary>
     );
-  }, [messageForBubble, isStreaming, isLastAssistant, showPlaceholder]);
+  }, [messageForBubble, isStreaming, isLastAssistant, showPlaceholder, handleRetry]);
 
   // info 构建消息内容元素 — 根据 useMessageFrame 选择 XBubble 或 MessageFrame
   const content = useMemo(() => {

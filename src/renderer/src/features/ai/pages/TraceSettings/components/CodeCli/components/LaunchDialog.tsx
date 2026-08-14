@@ -1,0 +1,116 @@
+// info 编码 CLI 启动对话框组件
+// info 启动对话框（终端/目录选择 + 当前配置摘要）
+// info 差异：无 CurrentConfigPanel 的配置展示（配置展示由面板内嵌），无 vscode 终端特殊处理
+import styled from 'styled-components';
+import { Button, Input, Modal, Select } from 'antd';
+import { FolderOpenOutlined } from '@ant-design/icons';
+import { Color } from '../../../../../../../styles/Color';
+import { FontSize } from '../../../../../../../styles/FontSize';
+import type { TerminalInfo } from '../../../../../../../../../shared/types/codeCli';
+
+// info 启动对话框接口
+export interface LaunchDialogProps {
+  // info 是否可见
+  open: boolean;
+  // info 关闭回调
+  onClose: () => void;
+  // info 工具名称
+  toolName: string;
+  // info 工作目录
+  directory?: string;
+  // info 可用终端列表
+  terminals: TerminalInfo[];
+  // info 选中的终端 id
+  selectedTerminal?: string;
+  // info 选择文件夹回调
+  onSelectFolder: () => void;
+  // info 选择终端回调
+  onSelectTerminal: (terminalId: string) => void;
+  // info 启动回调
+  onLaunch: () => void;
+  // info 启动中
+  launching: boolean;
+}
+
+// info 表单区域容器
+const FormSection = styled.div`
+  margin-bottom: 16px;
+`;
+
+// info 字段标签
+const FieldLabel = styled.div`
+  margin-bottom: 6px;
+  font-size: ${FontSize.XSmall};
+  color: ${Color.TextSecondary};
+`;
+
+// info 目录输入 + 选择按钮行
+const DirectoryRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`;
+
+/** 编码 CLI 启动对话框 */
+export function LaunchDialog({
+  open,
+  onClose,
+  toolName,
+  directory,
+  terminals,
+  selectedTerminal,
+  onSelectFolder,
+  onSelectTerminal,
+  onLaunch,
+  launching,
+}: LaunchDialogProps) {
+  // info 是否可启动（需已选择工作目录）
+  const canLaunch = !!directory;
+
+  return (
+    <Modal
+      open={open}
+      onCancel={onClose}
+      title={`启动 ${toolName}`}
+      maskClosable={false}
+      footer={[
+        <Button key="cancel" onClick={onClose} disabled={launching}>
+          取消
+        </Button>,
+        <Button
+          key="launch"
+          type="primary"
+          onClick={onLaunch}
+          loading={launching}
+          disabled={!canLaunch}
+        >
+          启动
+        </Button>,
+      ]}
+      getContainer={() => document.getElementById('ai-content-wrapper')!}
+    >
+      <FormSection>
+        <FieldLabel>工作目录</FieldLabel>
+        <DirectoryRow>
+          <Input value={directory ?? ''} placeholder="请选择 CLI 工作目录" readOnly />
+          {/* info 选择目录按钮（调系统文件夹对话框） */}
+          <Button icon={<FolderOpenOutlined />} onClick={onSelectFolder}>
+            选择目录
+          </Button>
+        </DirectoryRow>
+      </FormSection>
+      {terminals.length > 0 && (
+        <FormSection>
+          <FieldLabel>终端</FieldLabel>
+          {/* info 终端选择下拉（默认推荐终端已自动选中） */}
+          <Select
+            style={{ width: '100%' }}
+            value={selectedTerminal}
+            onChange={(value) => onSelectTerminal(value)}
+            options={terminals.map((terminal) => ({ label: terminal.name, value: terminal.id }))}
+          />
+        </FormSection>
+      )}
+    </Modal>
+  );
+}

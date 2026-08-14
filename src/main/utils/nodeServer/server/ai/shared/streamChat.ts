@@ -101,6 +101,17 @@ export async function runFeatureChatStream(
         }
       } catch (error) {
         const errMsg = error instanceof Error ? error.message : String(error);
+        // info M3: 用户取消（AbortError）时不写错误 SSE，静默结束响应
+        // info 避免前端把"用户主动停止"误显示为对话异常
+        if (
+          abortController.signal.aborted ||
+          (error as Error).name === 'AbortError'
+        ) {
+          aiLogger.info(`[${logPrefix}] 用户取消（第 ${round} 轮），静默结束`);
+          if (!res.writableEnded) res.end();
+          conversationActive = false;
+          break;
+        }
         aiLogger.error(
           `[${logPrefix}] 对话异常（第 ${round} 轮）: ${errMsg}`,
         );

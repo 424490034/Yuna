@@ -1247,15 +1247,19 @@ export enum NodeIPCServerUrl {
   CodeCliSaveConfig = '/ai/code-cli/save-config',
   CodeCliInstallTool = '/ai/code-cli/install-tool',
   CodeCliRemoveTool = '/ai/code-cli/remove-tool',
+  CodeCliUpgradeTool = '/ai/code-cli/upgrade-tool',
   // info 编码 CLI 启动管理
   CodeCliLaunchTool = '/ai/code-cli/launch-tool',
   CodeCliGetAvailableTerminals = '/ai/code-cli/get-available-terminals',
   // info 编码 CLI Provider 配置解析
   CodeCliResolveProvider = '/ai/code-cli/resolve-provider',
-  // info 编码 CLI 配置文件写入
+  // info 编码 CLI 配置文件读写与清除
   CodeCliWriteConfigFiles = '/ai/code-cli/write-config-files',
+  CodeCliReadConfigFiles = '/ai/code-cli/read-config-files',
+  CodeCliClearConfig = '/ai/code-cli/clear-config',
   // info 编码 CLI 版本检测
   CodeCliCheckVersion = '/ai/code-cli/check-version',
+  CodeCliGetLatestVersion = '/ai/code-cli/get-latest-version',
 
   // info Web Browser 模块
   OpenClawWebBrowserNavigate = '/openclaw/webBrowser/navigate',

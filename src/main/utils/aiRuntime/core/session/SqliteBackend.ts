@@ -322,11 +322,13 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
     await this.updateSql<Partial<TopicRow>>({ name: TOPIC_TABLE, id: topicId, data });
   }
 
-  // info 删除 Topic（物理删除 Topic + 关联消息）
+  // info 删除 Topic（物理删除 Topic + 关联消息，事务保证原子性）
   async deleteTopic(topicId: string): Promise<void> {
     await this.ensureTables();
-    await this.deleteSql({ name: MESSAGE_TABLE, where: ['topicId', topicId] });
-    await this.deleteSql({ name: TOPIC_TABLE, where: ['id', topicId] });
+    await this.transaction(async (trx) => {
+      await trx(MESSAGE_TABLE).where({ topicId }).del();
+      await trx(TOPIC_TABLE).where({ id: topicId }).del();
+    });
     aiLogger.info(`[SqliteBackend] Topic 已删除: id=${topicId}`);
   }
 
@@ -460,7 +462,7 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
     }
   }
 
-  // info 创建兄弟分支消息
+  // info 创建兄弟分支消息（事务保证原子性）
   // info 以 sourceId 为父消息，新建一条同一父节点下的分支消息
   async createSibling(
     sourceId: string,
@@ -474,12 +476,6 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
     let siblingsGroupId = source.siblingsGroupId;
     if (!siblingsGroupId || siblingsGroupId === '0') {
       siblingsGroupId = Date.now().toString();
-      // info 回填源消息
-      await this.updateSql<Partial<MessageRow>>({
-        name: MESSAGE_TABLE,
-        id: sourceId,
-        data: { siblingsGroupId },
-      });
     }
 
     // info 创建新消息（继承源消息的 role、topicId、parentId）
@@ -502,19 +498,24 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
       completedAt: null,
       schemaVersion: null,
     };
-    await this.insertSql<MessageRow>({ name: MESSAGE_TABLE, data: row });
 
-    // info 旧消息标记为非活跃
-    await this.updateSql<Partial<MessageRow>>({
-      name: MESSAGE_TABLE,
-      id: sourceId,
-      data: { isActiveBranch: 0 },
+    // info 事务：插入新消息 + 回填源消息 siblingsGroupId + 旧消息标记为非活跃
+    await this.transaction(async (trx) => {
+      await trx<MessageRow>(MESSAGE_TABLE).insert(row);
+      if (!source.siblingsGroupId || source.siblingsGroupId === '0') {
+        await trx<MessageRow>(MESSAGE_TABLE)
+          .where({ id: sourceId })
+          .update({ siblingsGroupId });
+      }
+      await trx<MessageRow>(MESSAGE_TABLE)
+        .where({ id: sourceId })
+        .update({ isActiveBranch: 0 });
     });
 
     return this.rowToMessage(row);
   }
 
-  // info 设置活跃分支
+  // info 设置活跃分支（事务保证原子性）
   // info 将指定 topic 下的某个节点设为当前活跃分支路径，返回该路径上的所有消息
   async setActiveBranch(topicId: string, nodeId: string): Promise<PersistentMessage[]> {
     await this.ensureTables();
@@ -529,22 +530,21 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
       currentId = msg.parentId ?? null;
     }
 
-    // info 将该话题所有消息 isActiveBranch = 0
-    await this.updateSql<Partial<MessageRow>>({
-      name: MESSAGE_TABLE,
-      where: ['topicId', topicId],
-      data: { isActiveBranch: 0 },
-    });
-
-    // info 将路径上消息 isActiveBranch = 1
     const pathIds = path.map((m) => m.id);
-    for (const pid of pathIds) {
-      await this.updateSql<Partial<MessageRow>>({
-        name: MESSAGE_TABLE,
-        id: pid,
-        data: { isActiveBranch: 1 },
-      });
-    }
+
+    // info 事务：先全部置 0，再批量将路径上的消息置 1
+    await this.transaction(async (trx) => {
+      await trx<MessageRow>(MESSAGE_TABLE)
+        .where({ topicId })
+        .update({ isActiveBranch: 0 });
+
+      if (pathIds.length > 0) {
+        // info 批量更新，避免逐条 UPDATE 的 N 次数据库往返
+        await trx<MessageRow>(MESSAGE_TABLE)
+          .whereIn('id', pathIds)
+          .update({ isActiveBranch: 1 });
+      }
+    });
 
     return path;
   }

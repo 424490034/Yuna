@@ -1,0 +1,273 @@
+// info 编码 CLI 内容面板组件（版本状态卡 + 供应商配置列表 + 安装错误详情对话框）
+// info 差异：供应商管理位于 OpenClaw 应用内，添加供应商入口以提示引导（无跳转通道）
+import { useEffect, useState } from 'react';
+import styled from 'styled-components';
+import { Button, Input, message } from 'antd';
+import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
+import { Color } from '../../../../../../../styles/Color';
+import { FontSize } from '../../../../../../../styles/FontSize';
+import { FontWeight } from '../../../../../../../styles/FontWeight';
+import { CodeCli } from '../../../../../../../../../shared/types/codeCli';
+import type { CliProviderConfig } from '../../../../../../../../../shared/types/codeCli';
+import type { ProviderAccount } from '../../../../../../../features/openclaw/lib/providers';
+import type { CodeToolMeta, VersionStatus } from '../types';
+import { BinaryInstallErrorDialog } from './BinaryInstallErrorDialog';
+import { ConfigList } from './ConfigList';
+import { VersionStatusCard } from './VersionStatusCard';
+
+// info 内容面板接口
+export interface CodeCliContentPanelProps {
+  // info 当前选中的 CLI 工具
+  selectedCliTool: CodeCli;
+  // info 当前工具元信息（名称/图标）
+  activeMeta: CodeToolMeta;
+  // info 当前工具版本状态
+  versionStatus: VersionStatus;
+  // info 版本卡行为开关（启动/运行态；OpenClaw 走 gateway 模式）
+  versionCard: {
+    visible: boolean;
+    canLaunch: boolean;
+    launching: boolean;
+    running: boolean;
+    stopping: boolean;
+    // info gateway 模式（OpenClaw：启停 + 仪表盘）
+    gatewayMode?: boolean;
+    gatewayRunning?: boolean;
+    gatewayBusy?: boolean;
+    onOpenDashboard?: () => void;
+  };
+  // info 安装中的工具集合
+  installingTools: Set<string>;
+  // info 升级中的工具集合
+  upgradingTools: Set<string>;
+  // info 最近一次安装/升级错误
+  installError?: string;
+  // info 供应商区域状态（provider-less 提示 / 启动前需选模型提示）
+  providerState: {
+    providerless: boolean;
+    showSelectionHint: boolean;
+  };
+  // info 当前工具支持的供应商列表（已过滤 + 排序）
+  supportedProviders: ProviderAccount[];
+  // info 当前工具 provider 配置表
+  providerConfigs: Record<string, CliProviderConfig>;
+  // info 当前启用的 provider id
+  currentProviderId: string | null;
+  // info 当前启用的模型名
+  currentProviderModelName?: string;
+  // info 解析供应商/模型展示名称
+  resolveProviderMeta: (
+    provider: ProviderAccount,
+    cfg?: CliProviderConfig,
+  ) => { providerName: string; modelName?: string };
+  // info 安装回调
+  onInstall: () => void;
+  // info 升级回调
+  onUpgrade: () => void;
+  // info 卸载回调
+  onRemove?: () => void;
+  // info 启动回调
+  onLaunch: () => void;
+  // info 停止回调
+  onStop: () => void;
+  // info 配置回调
+  onConfigure: (provider: ProviderAccount) => void;
+  // info 启用/停用回调
+  onToggleCurrent: (provider: ProviderAccount) => void;
+  // info 排序回调
+  onReorder: (nextProviders: ProviderAccount[]) => void | Promise<void>;
+  // info 正在启用/停用的 provider id（对应行按钮展示 loading）
+  togglingProviderId?: string | null;
+}
+
+// info 内容面板滚动容器
+const PanelWrapper = styled.div`
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 24px;
+`;
+
+// info 内容最大宽度容器
+const Inner = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 640px;
+  margin: 0 auto;
+`;
+
+// info 供应商区域
+const ProviderSection = styled.div``;
+
+// info 供应商标题行（标题 + 搜索框）
+const SectionHeader = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+`;
+
+// info 供应商标题
+const SectionTitle = styled.h2`
+  margin: 0;
+  font-size: ${FontSize.Medium};
+  font-weight: ${FontWeight.Medium};
+  color: ${Color.TextColor};
+`;
+
+// info 搜索输入框
+const SearchInput = styled(Input)`
+  width: 200px;
+`;
+
+// info provider-less 提示
+const ProviderlessHint = styled.div`
+  padding: 12px 16px;
+  border-radius: 8px;
+  font-size: ${FontSize.Small};
+  color: ${Color.TextSecondary};
+  background: ${Color.PrimaryLight};
+`;
+
+// info 添加供应商入口按钮（虚线样式）
+const AddProviderButton = styled(Button)`
+  width: 100%;
+  border-style: dashed;
+  border-radius: 10px;
+  color: ${Color.TextSecondary};
+`;
+
+/** 编码 CLI 内容面板组件 */
+export function CodeCliContentPanel({
+  selectedCliTool,
+  activeMeta,
+  versionStatus,
+  versionCard,
+  installingTools,
+  upgradingTools,
+  installError,
+  providerState,
+  supportedProviders,
+  providerConfigs,
+  currentProviderId,
+  currentProviderModelName,
+  resolveProviderMeta,
+  onInstall,
+  onUpgrade,
+  onRemove,
+  onLaunch,
+  onStop,
+  onConfigure,
+  onToggleCurrent,
+  onReorder,
+  togglingProviderId,
+}: CodeCliContentPanelProps) {
+  // info 供应商搜索关键字
+  const [providerSearch, setProviderSearch] = useState('');
+  // info 安装错误详情对话框可见
+  const [showInstallError, setShowInstallError] = useState(false);
+
+  // info 切换工具时清空搜索与错误弹窗状态
+  useEffect(() => {
+    setProviderSearch('');
+    setShowInstallError(false);
+  }, [selectedCliTool]);
+
+  return (
+    <PanelWrapper>
+      <Inner>
+        {versionCard.visible && (
+          // info 版本状态卡
+          <VersionStatusCard
+            toolId={selectedCliTool}
+            toolName={activeMeta.label}
+            status={versionStatus}
+            onInstall={onInstall}
+            onUpgrade={onUpgrade}
+            onRemove={onRemove}
+            onLaunch={onLaunch}
+            onStop={onStop}
+            isInstalling={installingTools.has(selectedCliTool)}
+            isUpgrading={upgradingTools.has(selectedCliTool)}
+            canLaunch={versionCard.canLaunch}
+            launching={versionCard.launching}
+            running={versionCard.running}
+            stopping={versionCard.stopping}
+            launchDisabledHint={
+              providerState.showSelectionHint
+                ? `请先为「${activeMeta.label}」选择模型供应商后再启动`
+                : undefined
+            }
+            installError={installError}
+            onShowError={() => setShowInstallError(true)}
+            gatewayMode={versionCard.gatewayMode}
+            gatewayRunning={versionCard.gatewayRunning}
+            gatewayBusy={versionCard.gatewayBusy}
+            onOpenDashboard={versionCard.onOpenDashboard}
+          />
+        )}
+
+        {/* info 安装/卸载失败完整错误详情对话框 */}
+        <BinaryInstallErrorDialog
+          error={
+            showInstallError && installError
+              ? { name: activeMeta.label, message: installError, action: 'install' }
+              : null
+          }
+          onOpenChange={(open) => !open && setShowInstallError(false)}
+        />
+
+        {providerState.providerless || versionCard.gatewayMode ? (
+          // info provider-less / OpenClaw 工具提示（CLI 内登录或独立 gateway 管理）
+          <ProviderlessHint>
+            {versionCard.gatewayMode
+              ? 'OpenClaw 网关由独立服务管理，无需在此选择模型供应商。'
+              : '该工具由 CLI 内登录驱动，无需在此选择模型供应商。'}
+          </ProviderlessHint>
+        ) : (
+          <ProviderSection>
+            <SectionHeader>
+              <SectionTitle>模型供应商</SectionTitle>
+              {supportedProviders.length > 0 && (
+                // info 供应商搜索框
+                <SearchInput
+                  size="small"
+                  allowClear
+                  prefix={<SearchOutlined />}
+                  placeholder="搜索供应商"
+                  value={providerSearch}
+                  onChange={(event) => setProviderSearch(event.target.value)}
+                />
+              )}
+            </SectionHeader>
+            <ConfigList
+              providers={supportedProviders}
+              providerConfigs={providerConfigs}
+              currentProviderId={currentProviderId}
+              currentProviderModelName={currentProviderModelName}
+              resolveMeta={resolveProviderMeta}
+              onConfigure={onConfigure}
+              onToggleCurrent={onToggleCurrent}
+              onReorder={onReorder}
+              searchTerm={providerSearch}
+              togglingProviderId={togglingProviderId}
+              toolName={activeMeta.label}
+            />
+            {/* info 添加供应商入口（供应商管理位于 OpenClaw 应用内，以提示引导） */}
+            <AddProviderButton
+              size="small"
+              icon={<PlusOutlined />}
+              onClick={() =>
+                message.info('请在 OpenClaw 应用的供应商设置中添加供应商，添加后此处会自动出现')
+              }
+            >
+              添加供应商
+            </AddProviderButton>
+          </ProviderSection>
+        )}
+      </Inner>
+    </PanelWrapper>
+  );
+}

@@ -17,6 +17,9 @@ interface ApprovalWaiter {
   resolve: (result: ApprovalWaiterResult) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout> | null;
+  // info M6: 保存 abort 监听器引用，等待结束后移除，防止监听器泄漏
+  abortSignal?: AbortSignal;
+  onAbort?: () => void;
 }
 
 // info 全局 Map：conversationId → ApprovalWaiter
@@ -25,6 +28,13 @@ const waiterMap = new Map<string, ApprovalWaiter>();
 // info 默认超时 5 分钟
 const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
 
+// info 私有：移除等待器的 abort 监听器
+function removeWaiterAbortListener(waiter: ApprovalWaiter): void {
+  if (waiter.abortSignal && waiter.onAbort) {
+    waiter.abortSignal.removeEventListener('abort', waiter.onAbort);
+  }
+}
+
 // info 注册审批等待 — 返回 Promise，在审批完成或超时时 resolve/reject
 export function registerApprovalWaiter(
   conversationId: string,
@@ -32,6 +42,11 @@ export function registerApprovalWaiter(
 ): Promise<ApprovalWaiterResult> {
   // info 先清理旧等待器
   unregisterApprovalWaiter(conversationId);
+
+  // info 外部信号已中止：立即 reject，避免把已失效的 waiter 注册进 Map
+  if (abortSignal?.aborted) {
+    return Promise.reject(new DOMException('已取消', 'AbortError'));
+  }
 
   return new Promise<ApprovalWaiterResult>((resolve, reject) => {
     // info 超时自动拒绝
@@ -42,14 +57,16 @@ export function registerApprovalWaiter(
     }, DEFAULT_TIMEOUT_MS);
 
     // info 外部中止信号
+    let onAbort: (() => void) | undefined;
     if (abortSignal) {
-      abortSignal.addEventListener('abort', () => {
+      onAbort = () => {
         unregisterApprovalWaiter(conversationId);
         reject(new DOMException('已取消', 'AbortError'));
-      }, { once: true });
+      };
+      abortSignal.addEventListener('abort', onAbort, { once: true });
     }
 
-    waiterMap.set(conversationId, { resolve, reject, timer });
+    waiterMap.set(conversationId, { resolve, reject, timer, abortSignal, onAbort });
     aiLogger.info(`[approvalWaiter] 注册审批等待: conversationId=${conversationId}`);
   });
 }
@@ -66,6 +83,8 @@ export function notifyApprovalComplete(
   }
 
   if (waiter.timer) clearTimeout(waiter.timer);
+  // info M6: 正常完成后移除 abort 监听器，防止泄漏
+  removeWaiterAbortListener(waiter);
   waiter.resolve(result);
   waiterMap.delete(conversationId);
   aiLogger.info(
@@ -79,6 +98,8 @@ export function unregisterApprovalWaiter(conversationId: string): void {
   const waiter = waiterMap.get(conversationId);
   if (waiter) {
     if (waiter.timer) clearTimeout(waiter.timer);
+    // info M6: 取消等待时同步移除 abort 监听器，防止泄漏
+    removeWaiterAbortListener(waiter);
     waiterMap.delete(conversationId);
   }
 }

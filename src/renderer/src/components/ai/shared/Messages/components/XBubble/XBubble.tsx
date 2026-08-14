@@ -19,6 +19,8 @@ import { XBubbleHeader } from './XBubbleHeader';
 import { XBubbleFooter } from './XBubbleFooter';
 // 消息错误边界 - 包裹 BubbleContent 捕获渲染异常降级为错误卡片
 import { MessageErrorBoundary } from '../ErrorBlock/MessageErrorBoundary';
+// 操作回调 Context（获取 onRegenerate 用于 ErrorBlock 重试）
+import { useXBubbleFooterActions } from './XBubbleFooterActionContext';
 // 样式组件
 import {
   MessageRow,
@@ -41,6 +43,13 @@ export const XBubble: React.FC<XBubbleProps> = ({
 }) => {
   // info 是否为用户消息
   const isUser = message.role === 'user';
+
+  // info 从 Context 获取 onRegenerate，包装为 ErrorBlock 的 onRetry
+  const { onRegenerate } = useXBubbleFooterActions();
+  const handleRetry = useMemo(() => {
+    if (!onRegenerate) return undefined;
+    return () => onRegenerate(message);
+  }, [onRegenerate, message]);
 
   // info 根据 role 确定 placement 和 variant
   const placement = isUser ? 'end' : 'start';
@@ -123,6 +132,7 @@ export const XBubble: React.FC<XBubbleProps> = ({
           isPending={message.metadata?.status === 'pending'}
           createdAt={message.createdAt}
           showPlaceholder={showPlaceholder}
+          onRetry={handleRetry}
         />
       </MessageErrorBoundary>
     );
@@ -135,6 +145,7 @@ export const XBubble: React.FC<XBubbleProps> = ({
     bubbleContentRole,
     mentionedModels,
     showPlaceholder,
+    handleRetry,
   ]);
 
   // info header — 仅 assistant 消息显示头部（模型名 + 时间戳 + Token）

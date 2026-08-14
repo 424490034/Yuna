@@ -62,7 +62,7 @@ export const useLaunchpadApps = (): {
       id: app.id,
       name: app.name,
       icon: app.icon,
-      source: 'yuan',
+      source: 'yuna',
       dockType: app.type,
       launchValue: app.id,
       iconPath: app.icon,

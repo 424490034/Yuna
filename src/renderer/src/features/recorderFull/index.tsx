@@ -525,7 +525,7 @@ export const RecorderFullPage = () => {
   }
 
   async function saveFile(blob: Blob) {
-    const fileName = `yuan-platform_${Date.now()}.webm`;
+    const fileName = `yuna_${Date.now()}.webm`;
     try {
       const dataUrl = await blobToDataURL(blob);
       window.electron?.ipcRenderer.sendMessage(

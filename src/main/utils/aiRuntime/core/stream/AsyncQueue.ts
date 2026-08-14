@@ -26,9 +26,9 @@ export class AsyncQueue<T> {
   close(): void {
     if (this.closed) return;
     this.closed = true;
-    // info 唤醒所有等待者（done:true）
+    // info 唤醒所有等待者（done:true，value 为 null 消费者不读取）
     while (this.waiters.length > 0) {
-      this.waiters.shift()!({ value: undefined as unknown as T, done: true });
+      this.waiters.shift()!({ value: null as unknown as T, done: true });
     }
   }
 

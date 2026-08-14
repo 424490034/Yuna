@@ -1,5 +1,5 @@
 // info ErrorBlock 渲染器 - 错误图标 + 分类标签 + 错误消息 + 操作按钮 + 诊断入口
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 // antd 按钮
 import { Button } from 'antd';
 // antd 图标
@@ -47,6 +47,12 @@ export const ErrorBlock: React.FC<ErrorBlockProps> = ({ part, onRetry }) => {
   // info 诊断面板可见状态
   const [diagnosisVisible, setDiagnosisVisible] = useState(false);
 
+  // info part 变化时重置展开/诊断状态（避免旧错误的状态残留到新错误）
+  useEffect(() => {
+    setDetailExpanded(false);
+    setDiagnosisVisible(false);
+  }, [part]);
+
   // info 获取错误分类信息
   const categoryInfo = useMemo(() => classifyError(part), [part]);
 
@@ -56,8 +62,8 @@ export const ErrorBlock: React.FC<ErrorBlockProps> = ({ part, onRetry }) => {
   // info 是否显示重试按钮
   const showRetry = categoryInfo.retryable && onRetry !== undefined;
 
-  // info 是否有详情可展开（有 code 或 message 比标签更详细）
-  const hasDetail = part.data.code !== undefined;
+  // info 是否有详情可展开（有 code 或 statusCode）
+  const hasDetail = part.data.code !== undefined || part.data.statusCode !== undefined;
 
   // info 切换详情展开
   const handleToggleDetail = useCallback(() => {
@@ -114,6 +120,7 @@ export const ErrorBlock: React.FC<ErrorBlockProps> = ({ part, onRetry }) => {
         {detailExpanded && hasDetail && (
           <ErrorDetail>
             {part.data.code && `错误码: ${part.data.code}\n`}
+            {part.data.statusCode && `HTTP 状态: ${part.data.statusCode}\n`}
             {`错误消息: ${part.data.message}`}
           </ErrorDetail>
         )}

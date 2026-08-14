@@ -206,6 +206,9 @@ export function useConversationSessions(
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
 
+  // info 会话切换竞态防护：递增 ID 跟踪最新请求，响应到达后校验是否过期
+  const selectRequestIdRef = useRef(0);
+
   // info 保持 localList 的最新引用（供 remove 闭包使用，避免 localList 变化导致 remove 重建）
   const localListRef = useRef(localList);
   localListRef.current = localList;
@@ -219,6 +222,7 @@ export function useConversationSessions(
 
   // info 切换会话：拉主进程历史消息 → loadMessagesForSession 预加载到目标会话内存槽位 → 切换 activeSessionId
   // info 重构后：每个会话拥有独立 storeKey（featureType:conversationId），切换即切换内存槽位，不残留旧会话状态
+  // info 竞态防护：每次 select 递增 requestId，响应到达后校验是否为最新请求
   const select = useCallback(
     async (id: string) => {
       if (id === activeSessionIdRef.current) return;
@@ -229,8 +233,15 @@ export function useConversationSessions(
         c.stopGeneration();
       }
 
+      // info 分配请求 ID，用于竞态防护
+      const requestId = ++selectRequestIdRef.current;
+
       // info 从主进程拉历史消息
       const result = await getSession(featureType, id);
+
+      // info 竞态校验：如果这不是最新的请求，丢弃响应
+      if (requestId !== selectRequestIdRef.current) return;
+
       const rawMessages = (result?.data?.data?.messages ?? []) as SessionMessageResponse[];
 
       // info 转换为 AiChatMessage 格式，使用数据库真实 ID（废弃 hist-${id}-${i} 模板）

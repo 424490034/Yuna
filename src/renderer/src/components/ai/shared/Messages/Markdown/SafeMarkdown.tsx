@@ -28,7 +28,13 @@ const DEFAULT_MARKDOWN_CONFIG = {
         .toLowerCase()
         .replace(/[^a-z0-9\u4e00-\u9fa5\s-]/g, '')
         .replace(/\s+/g, '-')}`;
-      return `<h${depth} id="${id}">${text}</h${depth}>\n`;
+      // info 转义 HTML 特殊字符防止 XSS（标题内容来自模型输出，可能含恶意 HTML）
+      const escapedText = text
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+      return `<h${depth} id="${id}">${escapedText}</h${depth}>\n`;
     },
   },
 };

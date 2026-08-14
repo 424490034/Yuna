@@ -40,7 +40,7 @@ function createRecorderFullScreenWin(): BrowserWindow {
   const initialHeight = 120;
 
   recorderFullScreenWin = new BrowserWindow({
-    title: 'Yuan 录制控制栏',
+    title: 'Yuna 录制控制栏',
     show: false,
     useContentSize: false,
     thickFrame: false,

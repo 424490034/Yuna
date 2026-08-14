@@ -10,7 +10,7 @@ import cookieParser from 'cookie-parser';
 import logger from 'morgan';
 import windowClass from './mainWindow';
 import { setAcpChatServiceMainWindow } from './server/openclaw/instance';
-import { createSocketIo } from './io';
+import { createSocketIo, getSocketIo } from './io';
 import { initJobProgressBridge } from '../aiRuntime/job/jobProgressBridge';
 import { registerRouter } from './utils/registerRouter';
 import { checkPort } from '../checkPort';
@@ -287,7 +287,11 @@ export async function openServe(mainWindow: BrowserWindow) {
         (process as unknown as NodeJS.Process).env.NODE_ENV === 'development'
           ? 13114
           : 14520;
-      startServer(serverHttp, host);
+      // info 监听 listen 失败（端口被抢占等），避免 unhandled 'error' 事件崩溃主进程
+      serverHttp.on('error', (err: Error) => {
+        console.error('[nodeServer] 启动端口监听失败:', err.message);
+      });
+      await startServer(serverHttp, host);
     } else {
       console.log('express error >>>>>>>>>>>>>');
     }
@@ -328,6 +332,9 @@ export async function openServe(mainWindow: BrowserWindow) {
   ]);
 
   return () => {
+    // info 关闭 http server 与 socket.io，避免重复调用 openServe 时资源泄漏
+    serverHttp.close();
+    getSocketIo()?.close();
     app.removeAllListeners();
   };
 }

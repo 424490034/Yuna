@@ -154,7 +154,7 @@ async function approveViaOpenClawCli(requestId: string): Promise<boolean> {
         ...baseEnv,
         ...uvEnv,
         OPENCLAW_NO_RESPAWN: '1',
-        OPENCLAW_EMBEDDED_IN: 'YuanPlatform',
+        OPENCLAW_EMBEDDED_IN: 'YunaPlatform',
       } as NodeJS.ProcessEnv,
     });
 

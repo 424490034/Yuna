@@ -440,7 +440,7 @@ export const gatewayApiInfo = async (): Promise<{
   endpoints: Record<string, string>;
 }> => {
   return {
-    name: 'Yuan Platform API Gateway',
+    name: 'Yuna Platform API Gateway',
     version: '1.0.0',
     endpoints: {
       health: 'GET /health',

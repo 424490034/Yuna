@@ -28,7 +28,7 @@ struct ClipboardSnapshot {
 };
 
 static UINT GetIgnoreClipboardFormat() {
-    static UINT format = RegisterClipboardFormatW(L"YuanPlatform Clipboard Ignore");
+    static UINT format = RegisterClipboardFormatW(L"YunaPlatform Clipboard Ignore");
     return format;
 }
 

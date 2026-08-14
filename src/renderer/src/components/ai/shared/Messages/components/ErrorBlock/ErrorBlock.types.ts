@@ -1,8 +1,8 @@
 // info ErrorBlock 类型定义 - 错误分类与组件 Props
 import type { ErrorPart } from '../../../types/parts';
 
-/** 错误分类枚举 - 网络/超时/模型/配额/审核/中断/未知 */
-export type ErrorCategory = 'network' | 'timeout' | 'model' | 'quota' | 'moderation' | 'interrupt' | 'unknown';
+/** 错误分类枚举 - 网络/超时/模型/配额/审核/中断/认证/服务端/未知 */
+export type ErrorCategory = 'network' | 'timeout' | 'model' | 'quota' | 'moderation' | 'interrupt' | 'auth' | 'server' | 'unknown';
 
 /** 错误分类信息 - 分类标识、标签、图标、是否可重试 */
 export interface ErrorCategoryInfo {

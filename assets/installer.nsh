@@ -19,7 +19,10 @@ Function ${FUNCTION_NAME}
         Goto _yuan_check_product_done
     ${endIf}
 
-    IfFileExists "$R5\yuan.exe" 0 _yuan_check_product_done
+    IfFileExists "$R5\yuan.exe" 0 +2
+    Goto _yuan_check_product_valid
+    IfFileExists "$R5\yuna.exe" 0 _yuan_check_product_done
+    _yuan_check_product_valid:
     IfFileExists "$R5\resources\app.asar" 0 _yuan_check_product_done
     IfFileExists "$R5\resources\assets\icon.ico" 0 _yuan_check_product_done
         StrCpy $R4 1
@@ -279,90 +282,90 @@ FunctionEnd
     ; 文件夹专属====子菜单子菜单项 - 通过项目管理创建
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\a项目管理创建" "" "通过项目管理创建"
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\a项目管理创建" "Icon" "$INSTDIR\resources\assets\icon.ico"
-    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\a项目管理创建\command" "" '"$INSTDIR\yuan.exe" "create_project" "%1"'
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\a项目管理创建\command" "" '"$INSTDIR\yuna.exe" "create_project" "%1"'
 
     ; 文件夹专属====子菜单项 - 音视频和图片查看
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\b音视频和图片查看" "" "音视频和图片查看"
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\b音视频和图片查看" "Icon" "$INSTDIR\resources\assets\icon.ico"
-    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\b音视频和图片查看\command" "" '"$INSTDIR\yuan.exe" "look_imageAndVideo" "%1"'
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\b音视频和图片查看\command" "" '"$INSTDIR\yuna.exe" "look_imageAndVideo" "%1"'
 
     ; 文件夹专属====子菜单项 - 软件终端打开
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\c软件终端打开" "" "软件命令终端打开"
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\c软件终端打开" "Icon" "$INSTDIR\resources\assets\icon.ico"
-    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\c软件终端打开\command" "" '"$INSTDIR\yuan.exe" "open_terminal" "%1"'
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\c软件终端打开\command" "" '"$INSTDIR\yuna.exe" "open_terminal" "%1"'
 
     ; 文件夹专属====子菜单项 - 软件终端打开
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\d图片压缩" "" "压缩所有图片"
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\d图片压缩" "Icon" "$INSTDIR\resources\assets\icon.ico"
-    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\d图片压缩\command" "" '"$INSTDIR\yuan.exe" "folder_compress_image" "%1"'
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\d图片压缩\command" "" '"$INSTDIR\yuna.exe" "folder_compress_image" "%1"'
 
     ; 文件夹专属====子菜单项 - 软件终端打开
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e图片转码webp" "" "图片批量转换为WebP"
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e图片转码webp" "Icon" "$INSTDIR\resources\assets\icon.ico"
-    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e图片转码webp\command" "" '"$INSTDIR\yuan.exe" "folder_format_image_to_webp" "%1"'
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e图片转码webp\command" "" '"$INSTDIR\yuna.exe" "folder_format_image_to_webp" "%1"'
 
     ; 文件夹专属====子菜单项 - 软件终端打开
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\f图片合成pdf" "" "所有图片合成为pdf"
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\f图片合成pdf" "Icon" "$INSTDIR\resources\assets\icon.ico"
-    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\f图片合成pdf\command" "" '"$INSTDIR\yuan.exe" "folder_compound_image_to_pdf" "%1"'
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\f图片合成pdf\command" "" '"$INSTDIR\yuna.exe" "folder_compound_image_to_pdf" "%1"'
 
     ; 文件夹专属====子菜单项 - 局域网共享
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e局域网共享" "" "局域网共享"
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e局域网共享" "Icon" "$INSTDIR\resources\assets\icon.ico"
-    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e局域网共享\command" "" '"$INSTDIR\yuan.exe" "share_folder_to_serve" "%1"'
+    WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\e局域网共享\command" "" '"$INSTDIR\yuna.exe" "share_folder_to_serve" "%1"'
 
     ; 音频专属====子菜单项 - 查看
     WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\a查看" "" "查看"
     WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\a查看" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\a查看" "Position" "Top"
-    WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\a查看\command" "" '"$INSTDIR\yuan.exe" "look_imageAndVideo" "%1"'
+    WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\a查看\command" "" '"$INSTDIR\yuna.exe" "look_imageAndVideo" "%1"'
 
     ; 音频专属====子菜单项 - 格式转码
     WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\b格式转码" "" "格式转码"
     WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\b格式转码" "Icon" "$INSTDIR\resources\assets\icon.ico"
-    WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\b格式转码\command" "" '"$INSTDIR\yuan.exe" "format_video" "%1"'
+    WriteRegStr HKCR "{ec5bedf8-b6ab-442a-9bfc-14d7526d5e8f}\shell\b格式转码\command" "" '"$INSTDIR\yuna.exe" "format_video" "%1"'
 
     ; pdf专属====子菜单项 - 查看
     WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\a查看" "" "查看"
     WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\a查看" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\a查看" "Position" "Top"
-    WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\a查看\command" "" '"$INSTDIR\yuan.exe" "look_pdf_file" "%1"'
+    WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\a查看\command" "" '"$INSTDIR\yuna.exe" "look_pdf_file" "%1"'
 
     ; pdf专属====子菜单项 - 文件压缩
     WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\bpdf压缩" "" "文件压缩"
     WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\bpdf压缩" "Icon" "$INSTDIR\resources\assets\icon.ico"
-    WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\bpdf压缩\command" "" '"$INSTDIR\yuan.exe" "compress_pdf" "%1"'
+    WriteRegStr HKCR "{ee2e0046-a866-48dd-bef6-2e402a80bb5b}\shell\bpdf压缩\command" "" '"$INSTDIR\yuna.exe" "compress_pdf" "%1"'
 
     ; 图像专属====子菜单项 - 查看
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\a查看图片" "" "查看图片"
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\a查看图片" "Icon" "$INSTDIR\resources\assets\icon.ico"
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\a查看图片" "Position" "Top"
-    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\a查看图片\command" "" '"$INSTDIR\yuan.exe" "look_imageAndVideo" "%1"'
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\a查看图片\command" "" '"$INSTDIR\yuna.exe" "look_imageAndVideo" "%1"'
 
     ; 图像专属====子菜单项 - 压缩图片
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\b压缩图片" "" "压缩图片"
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\b压缩图片" "Icon" "$INSTDIR\resources\assets\icon.ico"
-    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\b压缩图片\command" "" '"$INSTDIR\yuan.exe" "compress_image" "%1"'
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\b压缩图片\command" "" '"$INSTDIR\yuna.exe" "compress_image" "%1"'
 
     ; 图像专属====子菜单项 - 转码为png
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\c转码为png" "" "转码为png"
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\c转码为png" "Icon" "$INSTDIR\resources\assets\icon.ico"
-    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\c转码为png\command" "" '"$INSTDIR\yuan.exe" "format_image_to_png" "%1"'
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\c转码为png\command" "" '"$INSTDIR\yuna.exe" "format_image_to_png" "%1"'
 
     ; 图像专属====子菜单项 - 转码为jpeg
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\d转码为jpeg" "" "转码为jpeg"
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\d转码为jpeg" "Icon" "$INSTDIR\resources\assets\icon.ico"
-    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\d转码为jpeg\command" "" '"$INSTDIR\yuan.exe" "format_image_to_jpeg" "%1"'
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\d转码为jpeg\command" "" '"$INSTDIR\yuna.exe" "format_image_to_jpeg" "%1"'
 
     ; 图像专属====子菜单项 - 转码为webp;
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\e转码为webp" "" "转码为webp"
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\e转码为webp" "Icon" "$INSTDIR\resources\assets\icon.ico"
-    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\e转码为webp\command" "" '"$INSTDIR\yuan.exe" "format_image_to_webp" "%1"'
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\e转码为webp\command" "" '"$INSTDIR\yuna.exe" "format_image_to_webp" "%1"'
 
     ; 图像专属====子菜单项 - 转码为gif;
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\f转码为gif" "" "转码为gif"
     WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\f转码为gif" "Icon" "$INSTDIR\resources\assets\icon.ico"
-    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\f转码为gif\command" "" '"$INSTDIR\yuan.exe" "format_image_to_gif" "%1"'
+    WriteRegStr HKCR "{f66783b9-afc3-4117-8594-7ccb2bd3667c}\shell\f转码为gif\command" "" '"$INSTDIR\yuna.exe" "format_image_to_gif" "%1"'
 
     ; 文件夹
     WriteRegStr HKCR "Directory\shell\Yuna" "" "通过 Yuna 打开"
@@ -394,14 +397,14 @@ FunctionEnd
     DeleteRegKey HKCR "SystemFileAssociations\.md\shell\猿平台"
 
     ; 打开方式菜单
-    WriteRegStr HKCR "Applications\yuan.exe\shell\open\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    WriteRegStr HKCR "Applications\yuan.exe\DefaultIcon" "" "$INSTDIR\resources\assets\icon.ico"
+    WriteRegStr HKCR "Applications\yuna.exe\shell\open\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    WriteRegStr HKCR "Applications\yuna.exe\DefaultIcon" "" "$INSTDIR\resources\assets\icon.ico"
 
     ; 添加对特定文件类型的支持
     ; ncm为默认操作方式注册
     WriteRegStr HKCR ".ncm" "" "ncm_file"
     WriteRegStr HKCR "ncm_file\shell\Yuna" "" "解密到当前文件夹"
-    WriteRegStr HKCR "ncm_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
+    WriteRegStr HKCR "ncm_file\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
     WriteRegStr HKCR "ncm_file\DefaultIcon" "" "$INSTDIR\resources\assets\icon.ico"
 
     ; 文件类型 .pdf
@@ -508,19 +511,19 @@ FunctionEnd
     WriteRegStr HKCR "SystemFileAssociations\.txt\shell\Yuna" "" "通过 Yuna 打开"
     WriteRegStr HKCR "SystemFileAssociations\.txt\shell\Yuna" "MUIVerb" "Yuna"
     WriteRegStr HKCR "SystemFileAssociations\.txt\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
-    WriteRegStr HKCR "SystemFileAssociations\.txt\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
+    WriteRegStr HKCR "SystemFileAssociations\.txt\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
 
     ; 文件类型 .md（通过记事本打开）
     WriteRegStr HKCR "SystemFileAssociations\.md\shell\Yuna" "" "通过 Yuna 打开"
     WriteRegStr HKCR "SystemFileAssociations\.md\shell\Yuna" "MUIVerb" "Yuna"
     WriteRegStr HKCR "SystemFileAssociations\.md\shell\Yuna" "Icon" "$INSTDIR\resources\assets\icon.ico"
-    WriteRegStr HKCR "SystemFileAssociations\.md\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
+    WriteRegStr HKCR "SystemFileAssociations\.md\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
 
 
     ;WriteRegStr HKCR ".svg" "" "svg_file"
     ;WriteRegStr HKCR "svg_file\shell\Yuna" "" "通过 Yuna 打开"
-    ;WriteRegStr HKCR "svg_file\shell\Yuna\command" "" '"$INSTDIR\yuan.exe" "read" "%1"'
-    ;WriteRegStr HKCR "svg_file\DefaultIcon" "" "$INSTDIR\yuan.exe"
+    ;WriteRegStr HKCR "svg_file\shell\Yuna\command" "" '"$INSTDIR\yuna.exe" "read" "%1"'
+    ;WriteRegStr HKCR "svg_file\DefaultIcon" "" "$INSTDIR\yuna.exe"
 
     ; 获取安装目录
     SetOutPath "$INSTDIR"
@@ -544,7 +547,7 @@ FunctionEnd
     ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "System.ItemAuthors" "双击运行Yuna"          ; 设置描述
     ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}" "InfoTip" "双击运行Yuna"          ; 设置描述
     ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\InProcServer32" "" "$SYSDIR\shell32.dll"
-    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\Shell\Open\Command" "" '"$INSTDIR\yuan.exe"'
+    ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\Shell\Open\Command" "" '"$INSTDIR\yuna.exe"'
     ; WriteRegStr HKCU "Software\Classes\CLSID\{3003502f-78af-46fc-b73f-481ab7ae1179}\Shell\Delete" "" "请在应用中移除"
 
     DetailPrint "Moving stale Yuan installations from previous install scopes..."
@@ -614,7 +617,7 @@ FunctionEnd
     DeleteRegKey HKCR "Directory\shell\Yuna"
 
     ; 删除打开方式支持
-    DeleteRegKey HKCR "Applications\yuan.exe"
+    DeleteRegKey HKCR "Applications\yuna.exe"
 
     ; 删除特定文件类型支持
 

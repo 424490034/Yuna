@@ -17,6 +17,8 @@ interface ModelCatalogItem {
   provider?: string;
   /* 上下文窗口大小 */
   contextWindow?: number;
+  /* 模型类型（text/embedding/rerank/image 等，网关透传） */
+  type?: string;
 }
 
 /* 将模型目录项的 id 规范化为 provider/model 格式 */
@@ -25,9 +27,10 @@ function normalizeModelId(item: Record<string, unknown>): ModelCatalogItem {
   const provider = typeof item.provider === 'string' ? item.provider : '';
   const name = typeof item.name === 'string' ? item.name : id;
   const contextWindow = typeof item.contextWindow === 'number' ? item.contextWindow : undefined;
+  const type = typeof item.type === 'string' ? item.type : undefined;
   /* 如果 id 不包含 /，则组合为 provider/model 格式 */
   const normalizedId = id.includes('/') ? id : (provider && id ? `${provider}/${id}` : id);
-  return { id: normalizedId, name, provider, contextWindow };
+  return { id: normalizedId, name, provider, contextWindow, type };
 }
 
 /* 将模型列表中的每个项规范化 id 格式 */

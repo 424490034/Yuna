@@ -1,6 +1,6 @@
 import { DockItem, SystemDockType } from '../../../../../consts/dock';
 
-export type LaunchpadAppSource = 'system' | 'yuan' | 'desktop';
+export type LaunchpadAppSource = 'system' | 'yuna' | 'yuan' | 'desktop';
 
 export type LaunchpadAppItem = {
   id: string;

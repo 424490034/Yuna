@@ -102,10 +102,14 @@ export class ToolApprovalRegistry {
 
   // info 按会话 ID 批量中止
   // info 用于会话终止时清理所有相关审批
+  // info M7: toolCallId 实际存储的是 approvalId（注册时故意替换），与 sessionId 不匹配
+  // info 因此优先按注册时记录的 topicId 精确匹配，兼容旧格式按 toolCallId 前缀匹配
   abort(sessionId: string, reason?: string): void {
     const abortReason = reason ?? '会话已中止';
     for (const [approvalId, entry] of this.pending) {
-      if (entry.toolCallId.startsWith(sessionId)) {
+      const matchByTopic = entry.topicId === sessionId;
+      const matchByToolCall = entry.toolCallId.startsWith(sessionId);
+      if (matchByTopic || matchByToolCall) {
         this.dispatch(approvalId, { approved: false, reason: abortReason });
       }
     }

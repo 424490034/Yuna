@@ -136,12 +136,12 @@ import { mainGlobalShortcut } from './utils/mainGlobalShortcut';
 app.commandLine.appendSwitch('force-color-profile', 'srgb');
 
 // 生产环境与开发环境使用不同的 AppUserModelId，避免 Windows 任务栏混叠
-// 生产: org.erb.yuanplatform → 关联安装路径的 yuan.exe
-// 开发: org.erb.yuanplatform.dev → 关联 node_modules 下的 electron.exe
+// 生产: org.erb.yuna → 关联安装路径的 yuna.exe
+// 开发: org.erb.yuna.dev → 关联 node_modules 下的 electron.exe
 app.setAppUserModelId(
   app.isPackaged
-    ? 'org.erb.yuanplatform'
-    : 'org.erb.yuanplatform.dev',
+    ? 'org.erb.yuna'
+    : 'org.erb.yuna.dev',
 );
 
 /**

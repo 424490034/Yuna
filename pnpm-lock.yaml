@@ -300,6 +300,9 @@ importers:
       simple-git:
         specifier: ^3.24.0
         version: 3.36.0
+      smol-toml:
+        specifier: ^1.8.0
+        version: 1.8.0
       socket.io:
         specifier: ^4.6.1
         version: 4.8.3
@@ -12177,6 +12180,10 @@ packages:
 
   slice-stream@1.0.0:
     resolution: {integrity: sha512-fJu1TYTr85OZEkT4lqcCW6oPWPIS5omPnIsB/dL7QWo2sNk03VQ6did4plhh0y3Sf0nJlq5QEUR3vMYevydn7w==}
+
+  smol-toml@1.8.0:
+    resolution: {integrity: sha512-kCZr2V3ch9i00x8zXRhjUNVcjG9ijES5dDudkXvUVCT5QlJNQWElSJdZqyPemffHoLNUYwOcou0Fy+ojN0uHSQ==}
+    engines: {node: '>= 18'}
 
   socket.io-adapter@2.5.8:
     resolution: {integrity: sha512-6Oy52pbg+kvdCVvjcN+FnY7BvxZ7cIHNScbvztT/It5d0vbwoJoVZmF2gjJmnV0/4WlXRfG15zc45ySk9Ah8bw==}
@@ -26258,6 +26265,8 @@ snapshots:
   slice-stream@1.0.0:
     dependencies:
       readable-stream: 1.0.34
+
+  smol-toml@1.8.0: {}
 
   socket.io-adapter@2.5.8:
     dependencies:

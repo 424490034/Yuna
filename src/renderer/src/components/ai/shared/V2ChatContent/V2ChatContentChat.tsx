@@ -9,7 +9,9 @@ import { V2ChatContent } from './index';
 import { useChatWithHistory } from '../hooks/useChatWithHistory';
 import type { V2ChatContentProps } from './index';
 import type { ChatHistoryMessage } from '../hooks/useChatWithHistory';
-import type { AiChatMessage, UseAiChatResult } from '../hooks/useAiChat';
+import type { AiChatMessage, UseAiChatResult, PendingApproval } from '../hooks/useAiChat';
+import { useToolApprovalComposerOverrides } from '../Messages/Inputbar/composer/useToolApprovalComposerOverrides';
+import type { ComposerContextValue } from '../Messages/Inputbar/composer/ComposerContext';
 
 // info V2ChatContentChat Props
 export interface V2ChatContentChatProps extends Omit<
@@ -124,6 +126,55 @@ export function V2ChatContentChat({
     }
   }, [hasChat, chat, chatWithHistory]);
 
+  // info 待审批工具列表（桥接/独立模式统一转换为 PendingApproval[]）
+  const chatPendingApprovals = useMemo<PendingApproval[]>(() => {
+    if (hasChat) {
+      return chat?.pendingApprovals ?? [];
+    }
+    return chatWithHistory.pendingApprovals.map((a) => ({
+      approvalId: a.approvalId,
+      toolCallId: a.toolCallId,
+      toolName: a.toolName,
+      toolArgs: a.toolArgs ?? {},
+    }));
+  }, [hasChat, chat, chatWithHistory.pendingApprovals]);
+
+  // info 批准审批（桥接/独立模式分发）
+  const handleApproveApproval = useCallback(
+    (approvalId: string, updatedInput?: Record<string, unknown>) => {
+      if (hasChat) {
+        chat?.approveApproval?.(approvalId, updatedInput);
+      } else {
+        chatWithHistory.approveApproval(approvalId, updatedInput);
+      }
+    },
+    [hasChat, chat, chatWithHistory],
+  );
+
+  // info 拒绝审批（桥接/独立模式分发）
+  const handleDenyApproval = useCallback(
+    (approvalId: string) => {
+      if (hasChat) {
+        chat?.denyApproval?.(approvalId);
+      } else {
+        chatWithHistory.denyApproval(approvalId);
+      }
+    },
+    [hasChat, chat, chatWithHistory],
+  );
+
+  // info 生成审批 Composer 覆盖层并注入 composerContext
+  const overrides = useToolApprovalComposerOverrides({
+    pendingApprovals: chatPendingApprovals,
+    approveApproval: handleApproveApproval,
+    denyApproval: handleDenyApproval,
+  });
+
+  const composerContext = useMemo<ComposerContextValue>(
+    () => ({ overrides }),
+    [overrides],
+  );
+
   return (
     <V2ChatContent
       config={config}
@@ -132,6 +183,7 @@ export function V2ChatContentChat({
       error={errorMessage}
       onSendMessage={handleSendMessage}
       onStopGeneration={handleStopGeneration}
+      composerContext={composerContext}
       {...rest}
     />
   );

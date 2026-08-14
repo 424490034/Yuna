@@ -77,7 +77,7 @@ export default class ProtocolManager extends EventEmitter {
    * @param url 要处理的URL字符串
    */
   handle(url: string) {
-    aria2Logger.info(`[Yuan-Aria2] protocol url: ${url}`);
+    aria2Logger.info(`[Yuna-Aria2] protocol url: ${url}`);
 
     // 处理资源协议（下载链接）
     if (
@@ -124,7 +124,7 @@ export default class ProtocolManager extends EventEmitter {
   handleMoProtocol(url: string) {
     const parsed = new URL(url);
     const { host } = parsed;
-    aria2Logger.info('[Yuan-Aria2] protocol parsed:', parsed, host);
+    aria2Logger.info('[Yuna-Aria2] protocol parsed:', parsed, host);
 
     // 从协议映射中获取对应的命令
     const command = (protocolMap as Record<string, string | undefined>)[host];

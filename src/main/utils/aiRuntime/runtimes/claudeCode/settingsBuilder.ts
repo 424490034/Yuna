@@ -614,7 +614,7 @@ const BLOCKED_ENV_KEYS: ReadonlySet<string> = new Set<string>([
 
 // info Gateway 自定义 header 常量：SDK 通过 ANTHROPIC_CUSTOM_HEADERS 携带到 Gateway
 // info Gateway 从此 header 读取真实 providerKey，用于解析 provider 配置
-export const GATEWAY_PROVIDER_KEY_HEADER = 'x-yuan-provider-key';
+export const GATEWAY_PROVIDER_KEY_HEADER = 'x-yuna-provider-key';
 
 // info 受限环境变量的安全默认值
 // info 强制禁用 Bedrock / Vertex 后端，统一走 Anthropic API 或网关路由

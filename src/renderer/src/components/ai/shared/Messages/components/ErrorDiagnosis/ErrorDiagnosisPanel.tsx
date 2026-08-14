@@ -106,7 +106,7 @@ export const ErrorDiagnosisPanel: React.FC<ErrorDiagnosisPanelProps> = ({
           <SectionTitle>建议解决方案</SectionTitle>
           <SolutionList role="list">
             {diagnosis.solutions.map((solution, idx) => (
-              <SolutionItem key={idx} role="listitem">
+              <SolutionItem key={`solution-${idx}-${solution.actionType}`} role="listitem">
                 <SolutionDesc>{solution.description}</SolutionDesc>
                 {solution.actionType === 'retry' && onRetry ? (
                   <Button size="small" type="primary" onClick={handleRetry}>
@@ -127,7 +127,7 @@ export const ErrorDiagnosisPanel: React.FC<ErrorDiagnosisPanelProps> = ({
           <SectionTitle>排查步骤</SectionTitle>
           <TroubleshootingList>
             {diagnosis.troubleshootingSteps.map((step, idx) => (
-              <TroubleshootingStep key={idx}>{step}</TroubleshootingStep>
+              <TroubleshootingStep key={`step-${idx}`}>{step}</TroubleshootingStep>
             ))}
           </TroubleshootingList>
         </Section>

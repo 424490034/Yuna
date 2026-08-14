@@ -41,8 +41,13 @@ export interface BookmarkMetaResult {
 export type EdgeChatSseEvent =
   | { type: 'text-delta'; content: string }
   | { type: 'think'; content: string }
-  | { type: 'tool-call'; toolName: string; args: Record<string, unknown> }
-  | { type: 'tool-result'; toolName: string; result: unknown }
+  | {
+      type: 'tool-call';
+      toolName: string;
+      args: Record<string, unknown>;
+      toolCallId?: string;
+    }
+  | { type: 'tool-result'; toolName: string; result: unknown; toolCallId?: string }
   | {
       type: 'tool-approval-request';
       approvalId: string;
@@ -60,7 +65,17 @@ export type EdgeChatSseEvent =
     }
   | { type: 'ask_user'; question: string; conversationId: string }
   | { type: 'done'; finishReason: string }
-  | { type: 'error'; message: string; code: string };
+  | {
+      type: 'error';
+      message: string;
+      code: string;
+      /** HTTP 状态码（如 429/401/503） */
+      statusCode?: number;
+      /** 是否可重试 */
+      retryable?: boolean;
+      /** 服务器建议重试等待（ms） */
+      retryAfterMs?: number;
+    };
 
 // info Edge 元素语义属性
 export interface EdgeElementSemanticAttributes {

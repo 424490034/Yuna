@@ -52,7 +52,8 @@ export interface ProviderConfig {
   apiProtocol?:
     | 'openai-completions'
     | 'openai-responses'
-    | 'anthropic-messages';
+    | 'anthropic-messages'
+    | 'google-gemini';
   headers?: Record<string, string>;
   model?: string;
   fallbackModels?: string[];
@@ -134,7 +135,8 @@ export interface ProviderAccount {
   apiProtocol?:
     | 'openai-completions'
     | 'openai-responses'
-    | 'anthropic-messages';
+    | 'anthropic-messages'
+    | 'google-gemini';
   headers?: Record<string, string>;
   model?: string;
   fallbackModels?: string[];

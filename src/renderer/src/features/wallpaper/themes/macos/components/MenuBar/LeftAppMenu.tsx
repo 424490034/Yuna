@@ -75,7 +75,7 @@ export const LeftAppMenu = ({ menuBarPosition }: LeftAppMenuProps) => {
   return (
     <Container $position={menuBarPosition}>
       <BrandIcon title="桌面应用" aria-label="桌面应用" data-icon-role="brand">
-        <Icon src="yuan" pr width={36} menu="app" />
+        <Icon src="yuna" pr width={36} menu="app" />
       </BrandIcon>
 
       <EntryGroup $position={menuBarPosition}>

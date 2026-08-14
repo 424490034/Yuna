@@ -50,6 +50,12 @@ export interface AiChatSseEvent {
   providerMetadata?: Record<string, unknown>;
   message?: string;
   code?: string;
+  /** HTTP 状态码（如 429/401/503） */
+  statusCode?: number;
+  /** 是否可重试 */
+  retryable?: boolean;
+  /** 服务器建议重试等待（ms） */
+  retryAfterMs?: number;
   finishReason?: string;
   inputTokens?: number;
   outputTokens?: number;
@@ -350,6 +356,10 @@ export function useAiChat<TParams = Record<string, unknown>>(
       s.pendingUserQuestion = null;
       s.pendingUserConversationId = null;
 
+      // info 新一轮对话开始时清空遗留的待审批项（防止上次会话残留审批 UI）
+      s.pendingApprovals = [];
+      s.lastToolCallArgs = null;
+
       s.lastUserMessage = message;
 
       const userMsg: AiChatMessage = {
@@ -478,7 +488,12 @@ export function useAiChat<TParams = Record<string, unknown>>(
                   }).catch(() => {});
                   cur.thinking += `\n\n[自动批准] ${event.toolName}\n`;
                 } else {
-                  const fromCache = cur.lastToolCallArgs;
+                  // info 优先取事件携带的工具参数（needsApproval 工具无前置 tool-call，lastToolCallArgs 为空）
+                  // info 兜底取最近一次 tool-call 的参数缓存
+                  const fromCache =
+                    (event.providerMetadata?.args as
+                      | Record<string, unknown>
+                      | undefined) ?? cur.lastToolCallArgs;
                   cur.pendingApprovals = [
                     ...cur.pendingApprovals,
                     {
@@ -525,8 +540,20 @@ export function useAiChat<TParams = Record<string, unknown>>(
                   !cur.chatError &&
                   !cur.toolParts?.length
                 ) {
+                  // info 空回复检测 — 同时设置横幅和嵌入 data-error part（与 error 事件路径一致）
                   cur.chatError =
                     '模型暂时无回复（账户限流或服务繁忙），请稍后重试';
+                  cur.toolParts.push({
+                    id: `${cur.streamingAssistantId ?? 'msg'}-error-${cur.toolParts.length}`,
+                    type: 'data-error',
+                    timestamp: Date.now(),
+                    data: {
+                      message: '模型暂时无回复（账户限流或服务繁忙），请稍后重试',
+                      code: 'AI_EMPTY_RESPONSE',
+                      retryable: true,
+                    },
+                  });
+                  flushStreamingMessage();
                 }
                 return;
               case 'compact': {
@@ -538,9 +565,25 @@ export function useAiChat<TParams = Record<string, unknown>>(
                 }
                 break;
               }
-              case 'error':
+              case 'error': {
+                // info 错误事件 — 同时设置会话级横幅和消息级 data-error part
+                // info 会话级横幅提供即时反馈，消息级 part 由 ErrorBlock 渲染为结构化卡片
                 cur.chatError = event.message ?? null;
+                // info 将错误嵌入流式 assistant 消息的 toolParts（作为 data-error part）
+                // info BubbleContent 会提取 errorParts 并渲染 ErrorBlock 组件
+                cur.toolParts.push({
+                  id: `${cur.streamingAssistantId ?? 'msg'}-error-${cur.toolParts.length}`,
+                  type: 'data-error',
+                  timestamp: Date.now(),
+                  data: {
+                    message: event.message ?? '未知错误',
+                    code: event.code,
+                    retryable: event.retryable,
+                    statusCode: event.statusCode,
+                  },
+                });
                 break;
+              }
             }
             flushStreamingMessage();
           },
@@ -550,7 +593,20 @@ export function useAiChat<TParams = Record<string, unknown>>(
           const msg = error instanceof Error ? error.message : '对话请求失败';
           if (sessionStore.has(storeKeyRef.current)) {
             const cur = sessionStore.get(storeKeyRef.current)!;
+            // info 会话级横幅即时反馈
             cur.chatError = msg;
+            // info 嵌入消息级 data-error part（与 SSE error 事件路径一致）
+            cur.toolParts.push({
+              id: `${cur.streamingAssistantId ?? 'msg'}-error-${cur.toolParts.length}`,
+              type: 'data-error',
+              timestamp: Date.now(),
+              data: {
+                message: msg,
+                code: 'NETWORK_ERROR',
+                retryable: true,
+              },
+            });
+            flushStreamingMessage();
           }
           triggerRerender(storeKeyRef.current);
         }
@@ -560,7 +616,9 @@ export function useAiChat<TParams = Record<string, unknown>>(
           const cur = sessionStore.get(storeKeyRef.current)!;
           cur.isStreaming = false;
           cur.abortController = null;
-          cur.pendingApprovals = [];
+          // info 保留未响应的待审批项：审批请求可能通过 IPC 异步到达，
+          // info 流结束后用户仍可操作（IPC 响应走 continueConversation 恢复）
+          // info 待审批项由 sendMessage 开头 / approve / deny 负责清理
           cur.lastToolCallArgs = null;
         }
         triggerRerender(storeKeyRef.current);

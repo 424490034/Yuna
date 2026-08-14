@@ -31,7 +31,7 @@ function createHiddenWindowForDisplay(
   display: Electron.Display,
 ): BrowserWindow {
   const win = new BrowserWindow({
-    title: 'Yuan 截图',
+    title: 'Yuna 截图',
     show: false,
     useContentSize: false,
     thickFrame: false,
@@ -260,7 +260,7 @@ function unmaximizeShotScreenWin() {
   shotScreenWin?.unmaximize();
 }
 
-// 保存图片到本地（默认到 YUAN Files/ss）
+// 保存图片到本地（默认到 Yuna Files/ss）
 async function downloadImg(file: {
   fileName: string;
   fileData: string;

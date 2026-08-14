@@ -233,6 +233,11 @@ export class IpcWebContentsListener implements StreamListener {
       this.textBufferTimer = null;
     }
     if (this.textBuffer.length === 0) return;
+    // info 定时器回调路径需检查 sender 是否已销毁
+    if (this.sender.isDestroyed()) {
+      this.textBuffer = '';
+      return;
+    }
 
     this.sender.send(STREAM_CHUNK_CHANNEL, {
       topicId,
@@ -281,6 +286,11 @@ export class IpcWebContentsListener implements StreamListener {
       this.reasoningBufferTimer = null;
     }
     if (this.reasoningBuffer.length === 0) return;
+    // info 定时器回调路径需检查 sender 是否已销毁
+    if (this.sender.isDestroyed()) {
+      this.reasoningBuffer = '';
+      return;
+    }
 
     this.sender.send(STREAM_CHUNK_CHANNEL, {
       topicId,
@@ -497,7 +507,11 @@ export class IpcWebContentsListener implements StreamListener {
 
       case 'tool-approval-request': {
         // info 使用与 tool-call 相同的 toolCallId，保证渲染端能匹配到正确 ToolUIPart
-        const toolId = this.textState.lastToolCallId;
+        // info needsApproval 工具无前置 tool-call（SDK 不执行），lastToolCallId 为空，
+        // info 此时按 toolName 生成稳定 ID 兜底，避免审批卡片 toolCallId 为空字符串
+        const toolId =
+          this.textState.lastToolCallId ||
+          `tool-${++this.textState.toolCounter}-${chunk.toolName}`;
         result.push({
           ...chunk,
           toolCallId: toolId,
