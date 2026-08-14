@@ -70,7 +70,7 @@ export function RawConfigEditor({ open, onClose, toolId, toolName }: RawConfigEd
   // info 读取磁盘配置文件
   const [, readFiles] = useReadCodeCliConfigFiles();
   // info 写回磁盘（raw 原样落盘）
-  const [, writeConfig] = useWriteCodeCliConfig();
+  const [writeRes, writeConfig] = useWriteCodeCliConfig();
   // info 文件草稿表（target → 内容）
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   // info 当前激活的 target
@@ -176,7 +176,7 @@ export function RawConfigEditor({ open, onClose, toolId, toolName }: RawConfigEd
         <Button key="cancel" onClick={onClose}>
           取消
         </Button>,
-        <Button key="save" type="primary" onClick={handleSave}>
+        <Button key="save" type="primary" loading={writeRes.loading} onClick={handleSave}>
           保存
         </Button>,
       ]}
