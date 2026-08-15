@@ -1,123 +1,26 @@
 // info 编码 CLI 配置编辑面板（模型选择 + 模型模式切换 + 工具参数可视化表单 + raw JSON 视图）
 import { useEffect, useMemo, useState } from 'react';
-import styled from 'styled-components';
-import { Alert, Button, Input, Modal, Segmented, Select, Spin } from 'antd';
+import { Alert, Button, Modal, Segmented, Spin } from 'antd';
 import { FileTextOutlined } from '@ant-design/icons';
-import { Color } from '../../../../../../../styles/Color';
-import { FontSize } from '../../../../../../../styles/FontSize';
-import type {
-  CliProviderConfig,
-  CodeCliId,
-} from '../../../../../../../../../shared/types/codeCli';
-import { PROVIDERLESS_CLI_TOOLS } from '../../../../../../../../../shared/types/codeCli';
-import type { ProviderAccount } from '../../../../../../../features/openclaw/lib/providers';
-import { hasToolFields } from '../constants/toolFields';
+import { PROVIDERLESS_CLI_TOOLS } from '../../../../../../../../../../shared/types/codeCli';
+import { hasToolFields } from '../../constants/toolFields';
 import {
   hasClaudeDetailedModels,
   stripClaudeDetailedModels,
-} from '../constants/claudeModels';
-import { RawConfigEditor } from './RawConfigEditor';
-import { ToolFields } from './ToolFields';
-import { ClaudeRoleModelFields } from './ClaudeRoleModelFields';
+} from '../../constants/claudeModels';
+import { RawConfigEditor } from '../RawConfigEditor';
+import { ToolFields } from '../ToolFields';
+import { ClaudeRoleModelFields } from '../ClaudeRoleModelFields';
+import { ConfigEditor, FieldLabel, FormSection, ModeHeader, StyledSelect } from './styles';
+import type { ClaudeModelMode, ConfigEditPanelProps } from './types';
+import { parseRawConfig } from './utils';
 
-// info Claude 模型模式（common 主模型 / detailed 角色模型）
-type ClaudeModelMode = 'common' | 'detailed';
-
-// info 模型元信息（模型选择器下拉项，来源 useConfigMetadata.models）
-export interface ConfigEditModelMeta {
-  id: string;
-  name: string;
-  providerId: string;
-  // info 模型类型（网关目录透传，非对话模型已由 makeModelFilter 排除）
-  type?: string;
-  // info 上下文窗口（提交时透传 modelMeta）
-  contextWindow?: number;
-  // info 是否支持推理（提交时透传 modelMeta）
-  supportsReasoning?: boolean;
-}
-
-// info 提交参数
-export interface ConfigEditSubmitInput {
-  // info 主模型 id（detailed 模式为 null，不写主模型）
-  modelId: string | null;
-  config: Record<string, unknown>;
-  // info 模型元数据（模型目录透传，后端写入 modelLabel/contextWindow/reasoning）
-  modelMeta?: { modelLabel?: string; contextWindow?: number; supportsReasoning?: boolean };
-}
-
-// info 配置编辑面板接口
-export interface ConfigEditPanelProps {
-  // info 是否可见
-  open: boolean;
-  // info 关闭回调
-  onClose: () => void;
-  // info 工具名称
-  toolName: string;
-  // info 当前 CLI 工具（工具参数表单按工具渲染）
-  cliTool: CodeCliId;
-  // info 正在编辑的供应商
-  provider: ProviderAccount | null;
-  // info 该供应商已有配置
-  providerConfig?: CliProviderConfig;
-  // info 模型列表（全量）
-  models: ConfigEditModelMeta[];
-  // info 模型过滤函数（按供应商生成过滤条件）
-  modelFilter: (providerId: string) => (model: ConfigEditModelMeta) => boolean;
-  // info 模型列表加载中
-  isModelsLoading: boolean;
-  // info 提交回调（上层负责持久化 + 写配置文件）
-  onSubmit: (input: ConfigEditSubmitInput) => Promise<void> | void;
-}
-
-// info 表单区域容器
-const FormSection = styled.div`
-  margin-bottom: 16px;
-`;
-
-// info 字段标签
-const FieldLabel = styled.div`
-  margin-bottom: 6px;
-  font-size: ${FontSize.XSmall};
-  color: ${Color.TextSecondary};
-`;
-
-// info 模型区域头部（标题 + 模式切换）
-const ModeHeader = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-
-  ${FieldLabel} {
-    margin-bottom: 0;
-  }
-`;
-
-// info 参数编辑文本框
-const ConfigEditor = styled(Input.TextArea)`
-  font-family: monospace;
-  font-size: ${FontSize.XSmall};
-`;
-
-// info 模型下拉（占满整行，显式 string 泛型保持 onChange 推断）
-const StyledSelect = styled(Select<string>)`
-  width: 100%;
-`;
-
-// info 解析 raw 配置 JSON（空文本返回空对象，非法返回 null）
-function parseRawConfig(raw: string): Record<string, unknown> | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return {};
-  try {
-    const parsed = JSON.parse(trimmed) as unknown;
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
+export type {
+  ConfigEditModelMeta,
+  ConfigEditSubmitInput,
+  ClaudeModelMode,
+  ConfigEditPanelProps,
+} from './types';
 
 /** 编码 CLI 配置编辑面板 */
 export function ConfigEditPanel({

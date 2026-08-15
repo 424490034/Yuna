@@ -1,0 +1,253 @@
+// info 编码 CLI 配置写入 handler（结构化输入 → builders → 事务写入，写队列串行化）
+
+import { CodeCliStore } from '../../../store/ai/codeCli';
+import {
+  getCliConfigTargets,
+  isFileConfiguredCli,
+} from '../../../../../../shared/types/codeCli';
+import type {
+  CliConfigTarget,
+  CliConfigWriteFile,
+  CodeCliId,
+  ResolvedProviderConfig,
+} from '../../../../../../shared/types/codeCli';
+import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../shared/data/presets/codeCliTools';
+import {
+  buildConfigFiles,
+  validateExistingConfigsParseable,
+} from '../../../../aiRuntime/codeCli/configBuilders';
+import { buildOwnLoginFiles } from '../../../../aiRuntime/codeCli/configOwnLogin';
+import {
+  writeConfigFiles as writeConfigFilesTx,
+  readAllConfigFiles,
+} from '../../../../aiRuntime/codeCli/configWriter';
+import {
+  enqueueWrite,
+  stripModelProviderPrefix,
+  resolveProviderConfig,
+  resolveGatewayRuntime,
+  PROVIDER_NAME_BY_TOOL,
+} from './runtime';
+
+// info 配置写入入参（provider 选择 / 仅 apiKey / 自定义 raw 配置 / 网关模式 / own-login / raw 多文件写回）
+export interface WriteConfigInput {
+  toolId: string;
+  providerId?: string;
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+  config?: Record<string, unknown>;
+  // info 模型元数据（前端模型目录透传，builders 用于写 modelLabel/contextWindow/reasoning）
+  modelMeta?: {
+    modelLabel?: string;
+    contextWindow?: number;
+    supportsReasoning?: boolean;
+  };
+  gateway?: boolean;
+  ownLogin?: boolean;
+  // info raw 多文件原样写回（仅允许受管目标路径）
+  rawWrite?: boolean;
+  files?: { target: string; content: string }[];
+}
+
+// info 写入配置文件（结构化输入 → builders → 事务写入，写队列串行化）
+export async function writeConfigFilesHandler({
+  requestBody,
+}: {
+  requestBody: { body: WriteConfigInput };
+}): Promise<{ data: { success: boolean; message?: string } }> {
+  const {
+    toolId,
+    providerId,
+    apiKey,
+    baseUrl,
+    model,
+    modelMeta,
+    config,
+    gateway,
+    ownLogin,
+    rawWrite,
+    files,
+  } = requestBody.body;
+  const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCliId];
+  if (!preset)
+    return { data: { success: false, message: `未知的 CLI 工具: ${toolId}` } };
+  if (!isFileConfiguredCli(preset.id))
+    return {
+      data: { success: false, message: `${preset.name} 无需写入配置文件` },
+    };
+
+  // info raw 多文件写回：仅允许写受管目标路径，原样落盘
+  if (rawWrite) {
+    const targets = getCliConfigTargets(preset.id);
+    const allowedTargets = new Set<string>(targets);
+    const rawWriteFiles: CliConfigWriteFile[] = (files ?? [])
+      .filter(
+        (file) =>
+          allowedTargets.has(file.target) && typeof file.content === 'string',
+      )
+      .map((file) => ({
+        target: file.target as CliConfigTarget,
+        content: file.content,
+      }));
+    if (rawWriteFiles.length === 0)
+      return { data: { success: false, message: '没有可写入的受管配置文件' } };
+    const rawResult = await enqueueWrite(() =>
+      writeConfigFilesTx(preset.id, rawWriteFiles),
+    );
+    return {
+      data: rawResult.ok
+        ? { success: true }
+        : { success: false, message: rawResult.message },
+    };
+  }
+
+  // info own-login：CLI 使用自身登录态，仅写入工具参数，剥离受管凭证/模型键
+  if (ownLogin) {
+    const targets = getCliConfigTargets(preset.id);
+    const existing = await readAllConfigFiles(targets);
+    const parseError = validateExistingConfigsParseable(existing);
+    if (parseError) return { data: { success: false, message: parseError } };
+    const ownLoginFiles = buildOwnLoginFiles(
+      {
+        preset,
+        providerName: PROVIDER_NAME_BY_TOOL[preset.id],
+        configBlob: config,
+      },
+      existing,
+    );
+    const ownResult = await enqueueWrite(() =>
+      writeConfigFilesTx(preset.id, ownLoginFiles),
+    );
+    return {
+      data: ownResult.ok
+        ? { success: true }
+        : { success: false, message: ownResult.message },
+    };
+  }
+
+  let apiKeyValue = apiKey ?? '';
+  let baseUrlValue = baseUrl ?? '';
+  let modelValue = model ?? '';
+  // info 空 key（含显式传空串）且带 providerId：一律走 provider 解析，避免 apiKey:'' 绕过空 key 拦截
+  if ((!apiKey || apiKey === '') && providerId) {
+    const provider = await resolveProviderConfig(providerId);
+    if (!provider)
+      return {
+        data: {
+          success: false,
+          message: `未找到 Provider 配置: ${providerId}`,
+        },
+      };
+    if (!provider.apiKey)
+      return {
+        data: {
+          success: false,
+          message: `Provider ${providerId} 未配置 API Key`,
+        },
+      };
+    apiKeyValue = provider.apiKey;
+    baseUrlValue = provider.baseUrl ?? '';
+    // info 显式传入的 model 优先（网关模式用户所选模型），否则回退 provider 默认模型
+    // info 前端 model 可能为目录 id（provider/model），剥离前缀后写盘
+    modelValue = stripModelProviderPrefix(
+      model ?? provider.model ?? '',
+      providerId,
+    );
+  }
+  if (!apiKeyValue && !providerId)
+    return {
+      data: { success: false, message: '缺少 providerId 或 apiKey 参数' },
+    };
+  if (!modelValue && providerId) {
+    const configs = await CodeCliStore.getConfigs();
+    // info store 中的 modelId 为模型目录完整 id，同样剥离 provider 前缀
+    modelValue = stripModelProviderPrefix(
+      configs[preset.id]?.providers?.[providerId]?.modelId ?? '',
+      providerId,
+    );
+  }
+  // info 空模型校验：provider-less 工具已在上游拦截，此处必须携带模型，避免写入空模型字段
+  if (!modelValue)
+    return {
+      data: { success: false, message: '缺少模型参数，请先在面板中选择模型' },
+    };
+
+  // info 网关模式：baseUrl/apiKey 指向本地网关，真实 key 不落盘，model 转地址格式
+  let apiProtocol: ResolvedProviderConfig['apiProtocol'];
+  if (gateway) {
+    if (!providerId) {
+      return {
+        data: { success: false, message: '网关模式需要指定 providerId' },
+      };
+    }
+    // info 网关模式同样要求账户存在真实 apiKey，与启动路径错误提示保持一致
+    const provider = await resolveProviderConfig(providerId);
+    if (!provider) {
+      return {
+        data: {
+          success: false,
+          message: `未找到 Provider 配置: ${providerId}`,
+        },
+      };
+    }
+    if (!provider.apiKey) {
+      return {
+        data: {
+          success: false,
+          message: `Provider ${providerId} 未配置 API Key`,
+        },
+      };
+    }
+    const gatewayRuntime = await resolveGatewayRuntime();
+    if (!gatewayRuntime) {
+      return {
+        data: {
+          success: false,
+          message: '本地网关启动失败，无法以网关模式写入配置',
+        },
+      };
+    }
+    apiKeyValue = gatewayRuntime.apiKey;
+    baseUrlValue = gatewayRuntime.baseUrl;
+    modelValue = modelValue ? `${providerId}:${modelValue}` : '';
+    apiProtocol = provider.apiProtocol;
+  } else if (providerId) {
+    const provider = await resolveProviderConfig(providerId);
+    apiProtocol = provider?.apiProtocol;
+  }
+
+  // info 读取磁盘已有配置（合并保留用户自定义内容，与 own-login/clear 分支一致）
+  const targets = getCliConfigTargets(preset.id);
+  const existing = await readAllConfigFiles(targets);
+  // info 写回防护：磁盘配置语法错误时中止，避免解析为空后覆盖清空用户原有配置
+  const parseError = validateExistingConfigsParseable(existing);
+  if (parseError) return { data: { success: false, message: parseError } };
+  const configFiles = buildConfigFiles(
+    {
+      preset,
+      providerName: PROVIDER_NAME_BY_TOOL[preset.id],
+      resolved: {
+        apiKey: apiKeyValue,
+        baseUrl: baseUrlValue,
+        model: modelValue,
+        // info 模型展示名/上下文窗口/推理能力由前端模型目录透传，缺省时 builders 回退 model id
+        modelLabel: modelMeta?.modelLabel,
+        contextWindow: modelMeta?.contextWindow,
+        supportsReasoning: modelMeta?.supportsReasoning,
+      },
+      apiProtocol: apiProtocol ?? undefined,
+      configBlob: config,
+      gateway: gateway === true,
+    },
+    existing,
+  );
+  const result = await enqueueWrite(() =>
+    writeConfigFilesTx(preset.id, configFiles),
+  );
+  return {
+    data: result.ok
+      ? { success: true }
+      : { success: false, message: result.message },
+  };
+}

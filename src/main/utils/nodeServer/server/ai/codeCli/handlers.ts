@@ -1,0 +1,178 @@
+// info 编码 CLI 后端 handler（配置/安装/升级/版本/终端/provider 解析）
+
+import { CodeCliStore } from '../../../store/ai/codeCli';
+import type {
+  CodeCliConfigs,
+  CodeCliId,
+  ResolvedProviderConfig,
+  TerminalInfo,
+} from '../../../../../../shared/types/codeCli';
+import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../shared/data/presets/codeCliTools';
+import {
+  uninstallPackage,
+  getInstalledVersion,
+  getLatestVersion,
+} from '../../../../aiRuntime/codeCli/packageManager';
+import { getAvailableTerminals } from '../../../../aiRuntime/codeCli/terminals';
+import {
+  enqueueWrite,
+  createEmptyState,
+  resolveProviderConfig,
+  runPackageInstall,
+  maskApiKey,
+} from './runtime';
+
+// info 启动 CLI 工具（拆分至 launch.ts 保持文件行数合规）
+export { launchToolHandler } from './launch';
+
+// info 获取配置（per-tool map）
+export async function getConfigHandler(): Promise<{ data: CodeCliConfigs }> {
+  return { data: await CodeCliStore.getConfigs() };
+}
+
+// info 保存配置（字段级合并：仅更新可写业务字段，保护 installStatus/version/current 等运行时状态不被前端旧快照覆盖，写队列串行化）
+export async function saveConfigHandler({
+  requestBody,
+}: {
+  requestBody: { body: CodeCliConfigs };
+}): Promise<{ data: { ok: boolean } }> {
+  const incoming = requestBody.body;
+  await enqueueWrite(async () => {
+    const existing = await CodeCliStore.getConfigs();
+    const merged: CodeCliConfigs = { ...existing };
+    for (const [toolId, incomingState] of Object.entries(incoming)) {
+      const prev = merged[toolId as CodeCliId];
+      if (!prev) {
+        merged[toolId as CodeCliId] = incomingState;
+        continue;
+      }
+      // info 可写字段：providers/terminal/directory/current（current 为前端显式选择的当前 provider，允许更新）；
+      // info 保护 installStatus/version/latestVersion 等后端维护的运行时状态不被前端旧快照覆盖
+      merged[toolId as CodeCliId] = {
+        ...prev,
+        providers: incomingState?.providers ?? prev.providers,
+        terminal: incomingState?.terminal ?? prev.terminal,
+        directory: incomingState?.directory ?? prev.directory,
+        current: incomingState?.current ?? prev.current,
+      };
+    }
+    await CodeCliStore.saveConfigs(merged);
+  });
+  return { data: { ok: true } };
+}
+
+// info 安装工具（真实 npm install + 版本回读，不持有写队列）
+export async function installToolHandler({
+  requestBody,
+}: {
+  requestBody: { body: { toolId: string } };
+}): Promise<{ data: { ok: boolean; message?: string; version?: string } }> {
+  const preset = CODE_CLI_TOOL_PRESET_MAP[requestBody.body.toolId as CodeCliId];
+  if (!preset)
+    return {
+      data: {
+        ok: false,
+        message: `未知的 CLI 工具: ${requestBody.body.toolId}`,
+      },
+    };
+  return {
+    data: await runPackageInstall(preset, 'installing'),
+  };
+}
+
+// info 升级工具（重新安装覆盖旧版本，不持有写队列）
+export async function upgradeToolHandler({
+  requestBody,
+}: {
+  requestBody: { body: { toolId: string } };
+}): Promise<{ data: { ok: boolean; message?: string; version?: string } }> {
+  const preset = CODE_CLI_TOOL_PRESET_MAP[requestBody.body.toolId as CodeCliId];
+  if (!preset)
+    return {
+      data: {
+        ok: false,
+        message: `未知的 CLI 工具: ${requestBody.body.toolId}`,
+      },
+    };
+  return {
+    data: await runPackageInstall(preset, 'updating'),
+  };
+}
+
+// info 移除工具（npm uninstall + 重置状态）
+export async function removeToolHandler({
+  requestBody,
+}: {
+  requestBody: { body: { toolId: string } };
+}): Promise<{ data: { ok: boolean; message?: string } }> {
+  const { toolId } = requestBody.body;
+  const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCliId];
+  if (!preset) {
+    return { data: { ok: false, message: `未知的 CLI 工具: ${toolId}` } };
+  }
+
+  // info 卸载（外部进程调用，不持有写队列）
+  const result = await uninstallPackage(preset.packageName);
+  if (!result.ok) {
+    return { data: { ok: false, message: result.message } };
+  }
+
+  // info 重置状态：在写队列内读取最新 configs 后落库
+  await enqueueWrite(async () => {
+    const configs = await CodeCliStore.getConfigs();
+    configs[preset.id] = {
+      ...createEmptyState(),
+      installStatus: 'not-installed',
+    };
+    await CodeCliStore.saveConfigs(configs);
+  });
+
+  return { data: { ok: true } };
+}
+
+// info 检测已安装版本（读全局 bin 目录下可执行文件）
+export async function checkVersionHandler({
+  requestBody,
+}: {
+  requestBody: { body: { toolId: string } };
+}): Promise<{ data: { version: string | null } }> {
+  const preset = CODE_CLI_TOOL_PRESET_MAP[requestBody.body.toolId as CodeCliId];
+  if (!preset) return { data: { version: null } };
+  return { data: { version: await getInstalledVersion(preset) } };
+}
+
+// info 检测 npm 最新版本
+export async function getLatestVersionHandler({
+  requestBody,
+}: {
+  requestBody: { body: { toolId: string } };
+}): Promise<{ data: { version: string | null } }> {
+  const preset = CODE_CLI_TOOL_PRESET_MAP[requestBody.body.toolId as CodeCliId];
+  if (!preset) return { data: { version: null } };
+  return { data: { version: await getLatestVersion(preset.packageName) } };
+}
+
+// info 获取可用终端列表（三平台 + 缓存）
+export async function getAvailableTerminalsHandler(): Promise<{
+  data: { terminals: TerminalInfo[] };
+}> {
+  return { data: { terminals: await getAvailableTerminals() } };
+}
+
+// info 解析 Provider 配置（单一路径，无网关兜底；apiKey 脱敏后返回，完整密钥仅在后端内部使用）
+export async function resolveProviderHandler({
+  requestBody,
+}: {
+  requestBody: { body: { providerId: string } };
+}): Promise<{ data: ResolvedProviderConfig | null }> {
+  const { providerId } = requestBody.body;
+  if (!providerId) return { data: null };
+  const resolved = await resolveProviderConfig(providerId);
+  if (!resolved) return { data: null };
+  return {
+    data: {
+      ...resolved,
+      apiKey: resolved.apiKey ? maskApiKey(resolved.apiKey) : null,
+    },
+  };
+}

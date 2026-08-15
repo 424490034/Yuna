@@ -1,0 +1,141 @@
+// info 版本状态卡样式（卡片容器 / 头部 / 名称 / 版本 / 按钮区 / 提示行）
+
+import styled from 'styled-components';
+import { Color } from '../../../../../../../../styles/Color';
+import { FontSize } from '../../../../../../../../styles/FontSize';
+import { FontWeight } from '../../../../../../../../styles/FontWeight';
+
+// info 卡片容器
+export const CardWrapper = styled.div`
+  border: 1px solid ${Color.BorderColorTwo};
+  border-radius: 12px;
+  background: ${Color.WhiteBg};
+  padding: 16px 20px;
+`;
+
+// info 卡片头部行
+export const CardHeader = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 12px;
+`;
+
+// info 工具图标容器
+export const ToolIcon = styled.span`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  color: ${Color.Primary};
+  font-size: ${FontSize.Large};
+`;
+
+// info 名称与版本信息区
+export const InfoArea = styled.div`
+  flex: 1;
+  min-width: 0;
+`;
+
+// info 工具名称行
+export const NameRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`;
+
+// info 工具名称
+export const ToolName = styled.span`
+  font-size: ${FontSize.Medium};
+  font-weight: ${FontWeight.SemiBold};
+  color: ${Color.TextColor};
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+`;
+
+// info 已是最新徽标
+export const UpToDateBadge = styled.span`
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: ${FontSize.XXSmall};
+  color: ${Color.Success};
+  background: ${Color.SuccessBg};
+`;
+
+// info 版本信息行
+export const VersionRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: ${FontSize.XSmall};
+  color: ${Color.TextSecondary};
+`;
+
+// info 版本号（等宽字体）
+export const VersionText = styled.span`
+  font-family: monospace;
+`;
+
+// info 可升级版本号（警告色高亮）
+export const UpgradeVersion = styled.span`
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-family: monospace;
+  color: ${Color.Warning};
+`;
+
+// info 操作按钮区
+export const Actions = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+`;
+
+// info 底部安装中提示
+export const InstallingRow = styled.div`
+  margin-top: 12px;
+  font-size: ${FontSize.Small};
+  color: ${Color.TextSecondary};
+`;
+
+// info 底部错误提示（点击查看完整详情）
+export const ErrorRow = styled.div`
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: ${FontSize.Small};
+  color: ${Color.Error};
+  background: ${Color.BackgroundRed};
+  cursor: pointer;
+`;
+
+// info 查看详情文字
+export const ViewDetail = styled.span`
+  margin-left: 8px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+`;
+
+// info gateway 状态文字（运行中高亮成功色）
+export const GatewayStatusText = styled.span<{ $running: boolean }>`
+  margin-top: 4px;
+  font-size: ${FontSize.XSmall};
+  color: ${(props) => (props.$running ? Color.Success : Color.TextSecondary)};
+`;
+
+// info gateway 说明行
+export const GatewayHint = styled.div`
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: ${FontSize.Small};
+  color: ${Color.TextSecondary};
+  background: ${Color.Background};
+  line-height: 1.6;
+`;

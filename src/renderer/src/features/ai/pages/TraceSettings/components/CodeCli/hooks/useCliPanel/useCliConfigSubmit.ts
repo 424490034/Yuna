@@ -1,0 +1,100 @@
+// info 编码 CLI 面板配置提交类操作（参数面板提交 + 网关配置提交）
+
+import { useCallback } from 'react';
+import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '../../../../../../../../../../shared/types/codeCli';
+import type { ProviderAccount } from '../../../../../../../../features/openclaw/lib/providers';
+import { useWriteCodeCliConfig } from '../../../../../../../../apis/aiRuntime/codeCli';
+import type { CliProviderConfig } from '../../../../../../../../../../shared/types/codeCli';
+import { stripModelPrefix } from './utils';
+
+// info 写配置请求函数类型（useWriteCodeCliConfig 返回的触发函数）
+type WriteConfigFn = ReturnType<typeof useWriteCodeCliConfig>[1];
+
+// info 配置提交类操作依赖集合
+interface UseCliConfigSubmitDeps {
+  selectedCliTool: CodeCli;
+  currentProviderId: string | null;
+  editingProvider: ProviderAccount | null;
+  upsertProviderConfig: (
+    providerId: string,
+    partial: Pick<CliProviderConfig, 'modelId'> & Partial<CliProviderConfig>,
+  ) => Promise<string>;
+  writeConfig: WriteConfigFn;
+}
+
+// info 配置提交类操作 hook
+export function useCliConfigSubmit(deps: UseCliConfigSubmitDeps) {
+  const { selectedCliTool, currentProviderId, editingProvider, upsertProviderConfig, writeConfig } =
+    deps;
+
+  // info 配置面板提交：保存配置，当前项同步写配置文件（detailed 模式 modelId 为 null，不写主模型）
+  const handleConfigSubmit = useCallback(
+    async (input: {
+      modelId: string | null;
+      config: Record<string, unknown>;
+      modelMeta?: {
+        modelLabel?: string;
+        contextWindow?: number;
+        supportsReasoning?: boolean;
+      };
+    }) => {
+      const { modelId, config, modelMeta } = input;
+      if (!editingProvider) return;
+      await upsertProviderConfig(editingProvider.id, { modelId, config });
+      if (currentProviderId === editingProvider.id) {
+        const res = await writeConfig({
+          data: {
+            toolId: selectedCliTool,
+            providerId: editingProvider.id,
+            // info 携带 configBlob，保证权限模式/推理开关等工具参数真实落盘
+            config,
+            // info 透传用户所选模型（剥离目录前缀），避免落盘回退账户默认模型
+            model: modelId ? stripModelPrefix(modelId, editingProvider.id) : undefined,
+            modelMeta,
+          },
+        });
+        if (!res.data?.data?.success) {
+          throw new Error(res.data?.data?.message ?? '配置写入失败');
+        }
+      }
+    },
+    [editingProvider, upsertProviderConfig, currentProviderId, selectedCliTool, writeConfig],
+  );
+
+  // info 网关配置提交：保存底层供应商 + 模型，若网关已是当前项则立即写配置启用
+  const handleGatewaySubmit = useCallback(
+    async (input: {
+      modelId: string;
+      providerId: string;
+      config: Record<string, unknown>;
+      modelMeta?: {
+        modelLabel?: string;
+        contextWindow?: number;
+        supportsReasoning?: boolean;
+      };
+    }) => {
+      await upsertProviderConfig(CLI_API_GATEWAY_PROVIDER_ID, {
+        modelId: input.modelId,
+        config: input.config,
+      });
+      if (currentProviderId === CLI_API_GATEWAY_PROVIDER_ID) {
+        const res = await writeConfig({
+          data: {
+            toolId: selectedCliTool,
+            providerId: input.providerId,
+            gateway: true,
+            // info 底层供应商前缀剥离，后端拼 providerId:model 地址时不再重复
+            model: stripModelPrefix(input.modelId, input.providerId),
+            modelMeta: input.modelMeta,
+          },
+        });
+        if (!res.data?.data?.success) {
+          throw new Error(res.data?.data?.message ?? '网关配置写入失败');
+        }
+      }
+    },
+    [upsertProviderConfig, currentProviderId, selectedCliTool, writeConfig],
+  );
+
+  return { handleConfigSubmit, handleGatewaySubmit };
+}

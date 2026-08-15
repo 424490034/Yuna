@@ -1,0 +1,157 @@
+// info 编码 CLI 面板安装/启动类操作（安装、升级、卸载、目录选择、启动工具）
+
+import { useCallback } from 'react';
+import { message, Modal } from 'antd';
+import {
+  CLI_OWN_LOGIN_PROVIDER_ID,
+  CodeCli,
+  CliProviderConfig,
+} from '../../../../../../../../../../shared/types/codeCli';
+import type { CodeCliId } from '../../../../../../../../../../shared/types/codeCli';
+import { useLaunchCodeCliTool } from '../../../../../../../../apis/aiRuntime/codeCli';
+import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../../../../shared/data/presets/codeCliTools';
+import type { CodeToolMeta } from '../../types';
+import { stripModelPrefix } from './utils';
+
+// info 启动请求函数类型（useLaunchCodeCliTool 返回的触发函数）
+type LaunchToolFn = ReturnType<typeof useLaunchCodeCliTool>[1];
+
+// info 安装/启动类操作依赖集合
+interface UseCliLaunchActionsDeps {
+  selectedCliTool: CodeCli;
+  activeMeta: CodeToolMeta | undefined;
+  directory: string | undefined;
+  selectedTerminal: string | undefined;
+  currentProviderId: string | null;
+  currentProviderConfig: CliProviderConfig | null;
+  isCurrentOwnLogin: boolean;
+  isCurrentGateway: boolean;
+  gatewayConfig: CliProviderConfig | undefined;
+  setLaunchOpen: (open: boolean) => void;
+  setDirectory: (dir: string) => Promise<void>;
+  selectFolder: () => Promise<string | null>;
+  refreshConfigs: () => Promise<void>;
+  install: (toolId: CodeCliId) => Promise<void>;
+  upgrade: (toolId: CodeCliId) => Promise<void>;
+  remove: (toolId: CodeCliId) => Promise<boolean>;
+  launchTool: LaunchToolFn;
+}
+
+// info 安装/启动类操作 hook
+export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
+  const {
+    selectedCliTool,
+    activeMeta,
+    directory,
+    selectedTerminal,
+    currentProviderId,
+    currentProviderConfig,
+    isCurrentOwnLogin,
+    isCurrentGateway,
+    gatewayConfig,
+    setLaunchOpen,
+    setDirectory,
+    selectFolder,
+    refreshConfigs,
+    install,
+    upgrade,
+    remove,
+    launchTool,
+  } = deps;
+
+  // info 安装工具并刷新配置
+  const handleInstall = useCallback(async () => {
+    await install(selectedCliTool);
+    await refreshConfigs();
+  }, [selectedCliTool, install, refreshConfigs]);
+
+  // info 升级工具并刷新配置
+  const handleUpgrade = useCallback(async () => {
+    await upgrade(selectedCliTool);
+    await refreshConfigs();
+  }, [selectedCliTool, upgrade, refreshConfigs]);
+
+  // info 卸载工具（确认后执行并刷新配置）
+  const handleRemove = useCallback(() => {
+    Modal.confirm({
+      title: `卸载 ${activeMeta?.label ?? selectedCliTool}`,
+      content: '卸载后需要重新安装才能使用该 CLI 工具，是否继续？',
+      okText: '卸载',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      getContainer: () => document.getElementById('ai-content-wrapper')!,
+      onOk: async () => {
+        const ok = await remove(selectedCliTool);
+        if (ok) {
+          await refreshConfigs();
+        }
+      },
+    });
+  }, [activeMeta?.label, selectedCliTool, remove, refreshConfigs]);
+
+  // info 选择工作目录
+  const handleSelectFolder = useCallback(async () => {
+    const folder = await selectFolder();
+    if (folder) {
+      await setDirectory(folder);
+    }
+  }, [selectFolder, setDirectory]);
+
+  // info 启动工具（组装启动参数并调用后端；gateway 走网关转发，own-login 不注入凭据）
+  const handleLaunch = useCallback(async () => {
+    if (!directory || !activeMeta) return;
+    const preset = CODE_CLI_TOOL_PRESET_MAP[selectedCliTool];
+    // info 网关模式：真实 key 不落盘，model 转 providerId:model 地址格式
+    const gatewayProviderId =
+      isCurrentGateway &&
+      typeof gatewayConfig?.config?.gatewayProviderId === 'string'
+        ? gatewayConfig.config.gatewayProviderId
+        : null;
+    const launchProviderId = isCurrentOwnLogin
+      ? CLI_OWN_LOGIN_PROVIDER_ID
+      : (gatewayProviderId ?? currentProviderId ?? undefined);
+    // info 启动模型传裸名（剥离目录前缀），避免 ANTHROPIC_MODEL 带斜杠；own-login 用 CLI 自身登录态不注入
+    const selectedModelId = currentProviderConfig?.modelId;
+    const launchModelId =
+      launchProviderId && selectedModelId && !isCurrentOwnLogin
+        ? stripModelPrefix(selectedModelId, launchProviderId)
+        : undefined;
+    const res = await launchTool({
+      data: {
+        toolId: selectedCliTool,
+        executable: preset?.executable ?? activeMeta.id,
+        directory,
+        terminal: selectedTerminal ?? '',
+        providerId: launchProviderId,
+        modelId: launchModelId,
+        gateway: isCurrentGateway && !!gatewayProviderId,
+      },
+    });
+    if (res.data?.data?.success) {
+      message.success(`${activeMeta.label} 已启动`);
+      setLaunchOpen(false);
+    } else {
+      message.error(res.data?.data?.message ?? '启动失败');
+    }
+  }, [
+    directory,
+    activeMeta,
+    selectedCliTool,
+    selectedTerminal,
+    currentProviderId,
+    currentProviderConfig,
+    launchTool,
+    isCurrentOwnLogin,
+    isCurrentGateway,
+    gatewayConfig,
+    setLaunchOpen,
+  ]);
+
+  return {
+    handleInstall,
+    handleUpgrade,
+    handleRemove,
+    handleSelectFolder,
+    handleLaunch,
+  };
+}

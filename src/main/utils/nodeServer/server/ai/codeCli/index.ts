@@ -1,0 +1,17 @@
+// info 编码 CLI 后端 handler 汇聚入口（保持 server/ai/codeCli 导出面兼容）
+
+export {
+  getConfigHandler,
+  saveConfigHandler,
+  installToolHandler,
+  upgradeToolHandler,
+  removeToolHandler,
+  checkVersionHandler,
+  getLatestVersionHandler,
+  getAvailableTerminalsHandler,
+  resolveProviderHandler,
+} from './handlers';
+export { launchToolHandler } from './launch';
+export { writeConfigFilesHandler } from './writeConfig';
+export type { WriteConfigInput } from './writeConfig';
+export { readConfigFilesHandler, clearConfigHandler } from './configReadClear';

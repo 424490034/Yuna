@@ -1,6 +1,6 @@
 // info 编码 CLI 后端 handler 收敛测试（配置/安装/升级/版本/终端/启动/配置写入）
 
-import type { CodeCliToolPreset } from '../../../../../../shared/types/codeCli';
+import type { CodeCliConfigs, CodeCliToolPreset } from '../../../../../../shared/types/codeCli';
 
 // 共享 mock 状态，便于各用例重置
 const mockStore = {
@@ -139,6 +139,70 @@ describe('getConfigHandler / saveConfigHandler', () => {
     expect(result.data.ok).toBe(true);
     expect(mockStore.saveConfigs).toHaveBeenCalledWith(configs);
   });
+
+  it('保存配置字段级合并：入参旧 installStatus/version 不覆盖 store 现值', async () => {
+    const existing = {
+      'claude-code': {
+        providers: { p1: { apiKey: 'k1' } },
+        current: 'p1',
+        terminal: 't1',
+        directory: 'd1',
+        installStatus: 'installed',
+        version: '2.0.0',
+      },
+    };
+    mockStore.getConfigs.mockResolvedValue(existing);
+
+    const result = await saveConfigHandler(
+      makeRequest({
+        'claude-code': {
+          installStatus: 'not-installed',
+          version: '1.0.0',
+          latestVersion: '9.9.9',
+        },
+      } as unknown as CodeCliConfigs),
+    );
+
+    expect(result.data.ok).toBe(true);
+    const saved = mockStore.saveConfigs.mock.calls[0][0]['claude-code'];
+    // info 后端维护字段（installStatus/version）保留 store 现值，不被前端旧快照覆盖
+    expect(saved.installStatus).toBe('installed');
+    expect(saved.version).toBe('2.0.0');
+    // info latestVersion 不在可写字段白名单中，被丢弃
+    expect(saved.latestVersion).toBeUndefined();
+    // info 未提交的可写字段同样保留 store 现值
+    expect(saved.current).toBe('p1');
+    expect(saved.terminal).toBe('t1');
+    expect(saved.directory).toBe('d1');
+    expect(saved.providers).toEqual({ p1: { apiKey: 'k1' } });
+  });
+
+  it('保存配置字段级合并：入参带新 current 时覆盖 store 现值', async () => {
+    const existing = {
+      'claude-code': {
+        providers: { p1: { apiKey: 'k1' } },
+        current: 'p1',
+        terminal: 't1',
+        directory: 'd1',
+        installStatus: 'installed',
+        version: '2.0.0',
+      },
+    };
+    mockStore.getConfigs.mockResolvedValue(existing);
+
+    await saveConfigHandler(
+      makeRequest({
+        'claude-code': { current: 'p2' },
+      } as unknown as CodeCliConfigs),
+    );
+
+    const saved = mockStore.saveConfigs.mock.calls[0][0]['claude-code'];
+    // info 可写字段 current 被新值覆盖，其余保留 store 现值
+    expect(saved.current).toBe('p2');
+    expect(saved.installStatus).toBe('installed');
+    expect(saved.version).toBe('2.0.0');
+    expect(saved.providers).toEqual({ p1: { apiKey: 'k1' } });
+  });
 });
 
 describe('resolveProviderHandler', () => {
@@ -149,7 +213,8 @@ describe('resolveProviderHandler', () => {
     });
     mocked.getApiKey.mockResolvedValue('sk-test');
     const result = await resolveProviderHandler(makeRequest({ providerId: 'p1' }));
-    expect(result.data).toEqual({ apiKey: 'sk-test', baseUrl: 'https://x', model: 'm1', providerName: 'Provider1' });
+    // info apiKey 脱敏（保留前 4 后 4 位，短 key 全掩码），完整密钥不随 HTTP 下发
+    expect(result.data).toEqual({ apiKey: '****', baseUrl: 'https://x', model: 'm1', providerName: 'Provider1' });
   });
 
   it('非法 providerId 返回 null 不抛出', async () => {
@@ -187,6 +252,21 @@ describe('installToolHandler / upgradeToolHandler / removeToolHandler', () => {
     expect(result.data.message).toBe('network error');
     const calls = mockStore.saveConfigs.mock.calls;
     expect(calls[calls.length - 1][0]['claude-code'].installStatus).toBe('error');
+  });
+
+  it('保存中间态失败时 installStatus 回退 error（状态机闭合）', async () => {
+    mocked.installPackage.mockResolvedValue({ ok: true });
+    // info 首次保存 installing 中间态失败（磁盘满），兜底重试成功
+    mockStore.saveConfigs.mockRejectedValueOnce(new Error('disk full'));
+    const result = await installToolHandler(makeRequest({ toolId: 'claude-code' }));
+    expect(result.data.ok).toBe(false);
+    expect(result.data.message).toBe('保存安装状态失败，请检查磁盘空间');
+    // info 兜底重试保存了 error 状态（installStatus 不再永久卡在 installing）
+    expect(mockStore.saveConfigs).toHaveBeenCalledTimes(2);
+    const calls = mockStore.saveConfigs.mock.calls;
+    expect(calls[calls.length - 1][0]['claude-code'].installStatus).toBe('error');
+    // info 中间态保存失败后不继续执行安装
+    expect(mocked.installPackage).not.toHaveBeenCalled();
   });
 
   it('升级复用安装编排并保存中间态与终态', async () => {
