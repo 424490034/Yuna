@@ -133,6 +133,23 @@ describe('launchTool', () => {
     expect(mockSpawn).not.toHaveBeenCalled();
   });
 
+  it('POSIX 参数含危险字符拒绝启动', async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    try {
+      const result = await launchTool(
+        { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'gnome-terminal', parameters: '--print; rm -rf /' },
+        { PATH: '' }
+      );
+      expect(result.success).toBe(false);
+      expect(result.message).toContain('不安全的启动参数');
+      expect(mockSpawn).not.toHaveBeenCalled();
+      expect(mockWriteFileSync).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
   it('工作目录不存在返回失败', async () => {
     (existsSync as jest.Mock).mockReturnValue(false);
     const result = await launchTool(
@@ -155,5 +172,37 @@ describe('launchTool', () => {
     );
     expect(result.success).toBe(false);
     expect(result.message).toContain('ENOENT');
+  });
+
+  it('合并 env 时 PATH 包含 systemPath + cliBinDir（P0-2 PATH 修复不回归）', async () => {
+    const originalPlatform = process.platform;
+    const originalPath = process.env.PATH;
+    // info 固定系统 PATH，便于精确断言 systemPath 注入
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    process.env.PATH = 'C:\\system-bin;C:\\system-bin2';
+    try {
+      await launchTool(
+        { toolId: 'claude-code', executable: 'claude', directory: 'D:\\work', terminal: 'CMD' },
+        { PATH: 'C:\\Windows' }
+      );
+      // info spawn 第三个参数 options.env 即 mergedEnv
+      const spawnOptions = mockSpawn.mock.calls[0][2] as {
+        env?: Record<string, string>;
+      };
+      const pathParts = (spawnOptions.env?.PATH ?? '').split(';');
+      // info 顺序：cliBinDir 在前（保证子进程优先找到 cli 二进制）
+      expect(pathParts[0]).toBe('/fake/home/.code-cli/bin');
+      // info 系统 PATH（process.env.PATH）与入参 env.PATH 均被保留
+      expect(pathParts).toContain('C:\\system-bin');
+      expect(pathParts).toContain('C:\\system-bin2');
+      expect(pathParts).toContain('C:\\Windows');
+    } finally {
+      if (originalPath === undefined) {
+        delete process.env.PATH;
+      } else {
+        process.env.PATH = originalPath;
+      }
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
   });
 });

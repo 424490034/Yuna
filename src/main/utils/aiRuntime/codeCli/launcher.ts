@@ -50,7 +50,15 @@ function scheduleBatCleanup(batPath: string): void {
   }, BAT_LIFETIME_MS);
 }
 
-/** 组装 CLI 基础命令（win32 用 call + %% 转义，POSIX 单引号包裹） */
+/** 启动参数安全正则（白名单：字母数字/空白/CLI 常见字符，不含换行与 shell 元字符，防命令注入） */
+const SAFE_PARAMETERS = /^[A-Za-z0-9 \t\-_.:/=@,]+$/;
+
+/** 判断启动参数是否仅含安全字符（参照 isShellSafeModelId 的白名单校验风格） */
+function isShellSafeParameters(value: string): boolean {
+  return SAFE_PARAMETERS.test(value);
+}
+
+/** 组装 CLI 基础命令（win32 用 call + %% 转义，POSIX 单引号包裹 + 参数白名单校验） */
 function buildBaseCommand(input: LaunchToolInput, platform: NodeJS.Platform): string {
   const params = (input.parameters ?? '').trim();
   if (platform === 'win32') {
@@ -58,6 +66,10 @@ function buildBaseCommand(input: LaunchToolInput, platform: NodeJS.Platform): st
     const exeEscaped = executable.replace(/%/g, '%%');
     const paramsEscaped = params ? escapeBatchText(params) : '';
     return `call "${exeEscaped}"${paramsEscaped ? ` ${paramsEscaped}` : ''}`;
+  }
+  // info POSIX 分支：参数原样拼接进 bash/zsh -lc 脚本，先做白名单校验，不合法直接拒绝（win32 分支已走 escapeBatchText）
+  if (params && !isShellSafeParameters(params)) {
+    throw new Error('不安全的启动参数');
   }
   const quoted = posixQuote(input.executable);
   return params ? `${quoted} ${params}` : quoted;
@@ -113,7 +125,12 @@ export async function launchTool(input: LaunchToolInput, env: Record<string, str
       return { success: false, message: '模型 id 包含不安全字符，已拒绝启动' };
     }
     const cliBinDir = getCliBinDir();
-    const mergedEnv = { ...env, PATH: [cliBinDir, env.PATH].filter(Boolean).join(process.platform === 'win32' ? ';' : ':') };
+    // info 合并系统 PATH（env 注入工具相关变量但不含 PATH），确保终端命令可被找到
+    const systemPath = process.env.PATH ?? '';
+    const mergedEnv = {
+      ...env,
+      PATH: [cliBinDir, systemPath, env.PATH].filter(Boolean).join(process.platform === 'win32' ? ';' : ':'),
+    };
     const baseCommand = buildBaseCommand(input, process.platform);
 
     if (process.platform === 'win32') {

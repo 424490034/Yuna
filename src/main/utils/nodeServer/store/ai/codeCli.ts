@@ -63,6 +63,17 @@ export function isLegacyConfigShape(raw: unknown): raw is CodeCliStoreConfig {
   return Array.isArray(candidate.tools);
 }
 
+// info 校验 parse 结果是否为合法的 per-tool map（顶层对象 + 各 toolId 值为对象）
+function isValidConfigsShape(raw: unknown): raw is CodeCliConfigs {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return false;
+  }
+  return Object.values(raw).every(
+    (state) =>
+      typeof state === 'object' && state !== null && !Array.isArray(state),
+  );
+}
+
 /**
  * 编码 CLI 配置 SQLite 存储
  * 使用单行模式（id=1）存储整个配置对象
@@ -112,33 +123,23 @@ class CodeCliStoreClass extends ListModel {
       await this.saveConfigs(migrated);
       return migrated;
     }
+    if (!isValidConfigsShape(raw)) {
+      // info parse 成功但结构非法（数组/字符串/字段类型错误）：按损坏路径返回空配置，避免前端崩溃
+      return createEmptyConfigs();
+    }
     return raw as CodeCliConfigs;
   }
 
-  /** 保存配置（全量覆盖） */
+  /** 保存配置（单条 upsert：INSERT ... ON CONFLICT(id) DO UPDATE，消除读-改-写竞态） */
   async saveConfigs(configs: CodeCliConfigs): Promise<void> {
     const now = +new Date();
     const configJson = JSON.stringify(configs);
-
-    const existing = await this.querySql<CodeCliConfigRow>({
-      name: this.modelKey,
-      where: ['id', 1],
-      page: 1,
-      pageSize: 1,
+    await this.transaction(async (trx) => {
+      await trx<CodeCliConfigRow>(this.modelKey)
+        .insert({ id: 1, config: configJson, createTime: now, updateTime: now })
+        .onConflict('id')
+        .merge({ config: configJson, updateTime: now });
     });
-
-    if (existing.list.length === 0) {
-      await this.insertSql({
-        name: this.modelKey,
-        data: { id: 1, config: configJson, createTime: now, updateTime: now },
-      });
-    } else {
-      await this.updateSql({
-        name: this.modelKey,
-        where: ['id', 1],
-        data: { config: configJson, updateTime: now },
-      });
-    }
   }
 
   /** 旧结构迁移：首读时自动回写新结构（幂等） */

@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import type { CodeCliToolPreset } from '../../../../shared/types/codeCli';
 import { getNodeExecutablePath, getNpmCliJsPath, getCliPrefixDir, getCliBinDir } from './bundledNode';
 
+// info 输出缓冲区上限（npm install 进度日志可能远超默认 1MB）
+const MAX_BUFFER = 16 * 1024 * 1024;
+
 /**
  * 执行内置 npm-cli（超时 120s，返回 stdout）
  * 失败时以 stderr 摘要（或错误消息）抛出
@@ -14,7 +17,7 @@ function runNpm(args: string[]): Promise<string> {
     execFile(
       getNodeExecutablePath(),
       [getNpmCliJsPath(), ...args],
-      { timeout: 120_000, windowsHide: true },
+      { timeout: 120_000, windowsHide: true, maxBuffer: MAX_BUFFER },
       (error, stdout, stderr) => {
         if (error) {
           const detail = (stderr ? String(stderr).trim() : '') || error.message;
@@ -32,13 +35,18 @@ function runNpm(args: string[]): Promise<string> {
  */
 function runExecutable(binPath: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(binPath, args, { timeout: 30_000, windowsHide: true }, (error, stdout) => {
-      if (error) {
-        reject(error);
-        return;
-      }
-      resolve(String(stdout));
-    });
+    execFile(
+      binPath,
+      args,
+      { timeout: 30_000, windowsHide: true, maxBuffer: MAX_BUFFER },
+      (error, stdout) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+        resolve(String(stdout));
+      },
+    );
   });
 }
 
