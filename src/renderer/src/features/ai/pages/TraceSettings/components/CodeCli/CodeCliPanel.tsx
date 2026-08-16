@@ -1,6 +1,6 @@
 // info 编码 CLI 面板（纯组装：读取状态 + 渲染 Sidebar/ContentPanel/配置编辑/启动对话框/网关配置）
 // info 编码 CLI 设置面板（工具侧栏 + 内容面板组装，业务逻辑收敛在 useCliPanel hook）
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import styled from 'styled-components';
 import { Color } from '../../../../../../styles/Color';
 import {
@@ -8,6 +8,8 @@ import {
   CLI_OWN_LOGIN_PROVIDER_ID,
 } from '../../../../../../../../shared/types/codeCli';
 import { useCliPanel } from './hooks/useCliPanel';
+import { useCliConnectionAudit } from './hooks/useCliConnectionAudit';
+import { useCheckClaudeLogin } from './hooks/useCheckClaudeLogin';
 import { CodeCliContentPanel } from './components/CodeCliContentPanel';
 import { CodeCliSidebar } from './components/CodeCliSidebar';
 import { ConfigEditPanel } from './components/ConfigEditPanel';
@@ -57,6 +59,38 @@ export function CodeCliPanel() {
     modelsLoading,
     handlers,
   } = useCliPanel();
+
+  // info 连接对账（磁盘配置 vs 面板所选，不一致驱动顶部警示条）
+  const { mismatch: connectionMismatch, refresh: auditRefresh } = useCliConnectionAudit(
+    selectedCliTool,
+    currentProviderId,
+  );
+
+  // info Claude own-login 登录探测（仅 claude-code 工具且列表含 own-login 条目时启用）
+  const hasOwnLoginEntry = useMemo(
+    () => supportedProviders.some((provider) => provider.id === CLI_OWN_LOGIN_PROVIDER_ID),
+    [supportedProviders],
+  );
+  const { loggedIn: claudeLoginStatus } = useCheckClaudeLogin(
+    selectedCliTool === 'claude-code' && hasOwnLoginEntry,
+  );
+
+  // info 配置保存成功后立即重对账（警示条即时同步，无需切换工具触发）
+  const handleConfigSaved = useCallback(
+    async (...args: Parameters<typeof handlers.configSubmit>) => {
+      await handlers.configSubmit(...args);
+      auditRefresh();
+    },
+    [handlers, auditRefresh],
+  );
+  // info 网关配置保存成功后立即重对账
+  const handleGatewaySaved = useCallback(
+    async (...args: Parameters<typeof handlers.gatewaySubmit>) => {
+      await handlers.gatewaySubmit(...args);
+      auditRefresh();
+    },
+    [handlers, auditRefresh],
+  );
 
   // info 网关候选底层供应商（排除 own-login / 网关虚拟条目）
   const gatewayProviders = useMemo(
@@ -109,6 +143,9 @@ export function CodeCliPanel() {
         onToggleCurrent={handlers.toggleCurrent}
         onReorder={handlers.reorder}
         togglingProviderId={togglingProviderId}
+        connectionMismatch={connectionMismatch}
+        claudeLoginStatus={claudeLoginStatus}
+        onLogin={handlers.login}
       />
       <ConfigEditPanel
         open={!!editingProvider}
@@ -120,7 +157,7 @@ export function CodeCliPanel() {
         models={models}
         modelFilter={makeModelFilter}
         isModelsLoading={modelsLoading}
-        onSubmit={handlers.configSubmit}
+        onSubmit={handleConfigSaved}
       />
       <GatewayConfigModal
         open={gatewayConfigOpen}
@@ -131,7 +168,7 @@ export function CodeCliPanel() {
         models={models}
         modelFilter={makeModelFilter}
         isModelsLoading={modelsLoading}
-        onSubmit={handlers.gatewaySubmit}
+        onSubmit={handleGatewaySaved}
       />
       <LaunchDialog
         open={launchOpen}

@@ -39,10 +39,16 @@ export const CLAUDE_MODEL_ROLES = [
   },
 ] as const;
 
-/** 角色模型 env 键全集（model + name） */
+/** 角色模型 env 键全集（model + name，含 subagent） */
 export const CLAUDE_MODEL_ENV_KEYS = CLAUDE_MODEL_ROLES.flatMap((role) =>
   'name' in role ? [role.model, role.name] : [role.model],
 );
+
+/** 详细角色模型 env 键全集（不含 subagent；detailed→common 切换仅剥这些键） */
+export const CLAUDE_DETAILED_MODEL_ENV_KEYS = CLAUDE_DETAILED_MODEL_ROLES.flatMap((role) => [
+  role.model,
+  role.name,
+]);
 
 /** 角色中文标签 */
 export const CLAUDE_ROLE_LABELS: Record<string, string> = {
@@ -92,12 +98,12 @@ export function hasClaudeDetailedModels(config: Record<string, unknown>): boolea
   });
 }
 
-/** 从配置中剥离全部角色模型 env 键（空 env 一并移除） */
+/** 从配置中剥离角色模型 env 键（detailed→common 切换用；保留 subagent 用户选择，对齐原版语义） */
 export function stripClaudeDetailedModels(config: Record<string, unknown>): Record<string, unknown> {
   const env = getEnv(config);
   if (Object.keys(env).length === 0) return config;
   const nextEnv: Record<string, unknown> = { ...env };
-  for (const key of CLAUDE_MODEL_ENV_KEYS) {
+  for (const key of CLAUDE_DETAILED_MODEL_ENV_KEYS) {
     delete nextEnv[key];
   }
   const nextConfig = { ...config };

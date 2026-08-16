@@ -53,6 +53,15 @@ export interface CodeCliToolState {
   installStatus: InstallStatus;
 }
 
+// info 连接对账结果（matches 为 null 表示无对账意义：无当前供应商 / own-login / 非文件配置工具）
+export interface CliConnectionAuditResult {
+  matches: boolean | null;
+  // info 面板当前所选连接（网关模式 model 为地址格式）
+  current?: { providerId: string; model: string; gateway: boolean };
+  // info 磁盘实际连接（null 表示磁盘无该字段）
+  onDisk?: { baseUrl: string | null; model: string | null };
+}
+
 // info 存储值：per-tool map
 export type CodeCliConfigs = Partial<Record<CodeCliId, CodeCliToolState>>;
 
@@ -249,6 +258,8 @@ export interface LaunchToolInput {
   modelId?: string;
   // info 网关模式：通过本地 ApiGateway 转发，真实 key 不落盘
   gateway?: boolean;
+  // info 登录流模式：启动命令固定追加 /login（不透传用户 parameters，防注入）
+  loginFlow?: boolean;
 }
 
 // info 解析后的 Provider 配置
@@ -259,4 +270,6 @@ export interface ResolvedProviderConfig {
   providerName: string;
   // info 供应商协议（OpenCode npm 包 / Pi api 类型按此推导，缺省按 openai-completions 处理）
   apiProtocol?: 'openai-completions' | 'openai-responses' | 'anthropic-messages' | 'google-gemini';
+  // info 供应商自定义请求头（OpenCode options.headers 透传用）
+  headers?: Record<string, string>;
 }

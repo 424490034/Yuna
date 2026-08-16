@@ -1,11 +1,16 @@
 /**
  * AgentChatContent TDD 测试
- * 覆盖: 聊天界面渲染、消息发送、AgentSession 会话接入
- * 单会话模式：复用 useAgentSessionSync + AgentComposer
+ * 覆盖: 聊天界面渲染、会话初始化、V2ChatContentChat 独立模式接入
+ * 单会话模式：resolve 获取 sessionId + V2ChatContentChat 渲染消息区与输入栏
  */
 import React from 'react';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
+
+// info mock 会话解析 fetch（resolve 成功返回确定性 sessionId）
+const mockResolveFetch = jest
+  .fn()
+  .mockResolvedValue({ data: { data: { sessionId: 'session-1' } } });
 
 // info mock ChatShell
 jest.mock('../../../../../../components/ai/shared/ChatShell/ChatShell', () => ({
@@ -17,44 +22,67 @@ jest.mock('../../../../../../components/ai/shared/ChatShell/ChatShell', () => ({
   ),
 }));
 
-// info mock AgentComposer（默认导出）
-jest.mock('../../../../../../components/ai/shared/Messages/Inputbar/composer/variants/AgentComposer', () => {
-  const MockAgentComposer = ({
-    agentId,
-    sessionId,
-    sendMessage,
-    stop,
-    isStreaming,
-  }: {
-    agentId: string;
-    sessionId: string;
-    sendMessage: (message?: { text: string }, options?: unknown) => void;
-    stop: () => void;
-    isStreaming: boolean;
-  }) => (
-    <div data-testid="agent-composer">
-      <span data-testid="composer-agent-id">{agentId}</span>
-      <span data-testid="composer-session-id">{sessionId}</span>
-      <button
-        data-testid="send-btn"
-        disabled={isStreaming}
-        onClick={() => sendMessage({ text: 'test message' })}
-      >
-        Send
-      </button>
-      <button data-testid="stop-btn" onClick={stop}>Stop</button>
-    </div>
-  );
-  MockAgentComposer.displayName = 'AgentComposer';
-  return { __esModule: true, default: MockAgentComposer };
-});
+// info mock V2ChatContentChat（捕获 chatId / sendExtraBody props）
+jest.mock(
+  '../../../../../../components/ai/shared/V2ChatContent/V2ChatContentChat',
+  () => {
+    const MockV2ChatContentChat = (props: {
+      chatId?: string;
+      sendExtraBody?: Record<string, unknown>;
+    }) => (
+      <div data-testid="v2-chat-content-chat">
+        <span data-testid="chat-chat-id">{props.chatId}</span>
+        <span data-testid="chat-agent-id">
+          {String(
+            (
+              props.sendExtraBody?.agentSessionParams as
+                | { agentId?: string }
+                | undefined
+            )?.agentId ?? '',
+          )}
+        </span>
+        <span data-testid="chat-agent-type">
+          {String(
+            (
+              props.sendExtraBody?.agentSessionParams as
+                | { agentType?: string }
+                | undefined
+            )?.agentType ?? '',
+          )}
+        </span>
+      </div>
+    );
+    MockV2ChatContentChat.displayName = 'V2ChatContentChat';
+    return { V2ChatContentChat: MockV2ChatContentChat };
+  },
+);
 
-// info mock useRequest（AgentSession API hooks 使用）
+// info mock AiSharedThemeProvider（透传 children）
+jest.mock(
+  '../../../../../../components/ai/shared/providers/AiSharedThemeProvider',
+  () => ({
+    AiSharedThemeProvider: ({ children }: { children: React.ReactNode }) => (
+      <div>{children}</div>
+    ),
+  }),
+);
+
+// info mock XProviderWrapper（透传 children）
+jest.mock(
+  '../../../../../../components/ai/shared/providers/XProviderWrapper',
+  () => ({
+    XProviderWrapper: ({ children }: { children: React.ReactNode }) => (
+      <div>{children}</div>
+    ),
+  }),
+);
+
+// info mock useRequest（AgentSession API hooks 使用，resolve/prewarm 均返回 sessionId）
 jest.mock('../../../../../../hooks/useRequest', () => ({
-  useRequest: jest.fn().mockReturnValue([
+  useRequest: () => [
     { data: null, loading: false, error: null },
-    jest.fn(),
-  ]),
+    mockResolveFetch,
+  ],
 }));
 
 // info mock styled-components — 支持 styled.div / styled(Component) 两种语法
@@ -98,44 +126,63 @@ jest.mock('styled-components', () => {
 // info 导入被测组件
 import { AgentChatContent } from '../AgentChatContent';
 
-describe('AgentChatContent — 界面渲染', () => {  it('应渲染 ChatShell 与导航栏', async () => {
+describe('AgentChatContent — 界面渲染', () => {
+  beforeEach(() => {
+    mockResolveFetch.mockClear();
+    mockResolveFetch.mockResolvedValue({
+      data: { data: { sessionId: 'session-1' } },
+    });
+  });
+
+  it('应渲染 ChatShell 与导航栏', async () => {
     render(<AgentChatContent agentId="agent-1" agentName="测试Agent" />);
     expect(screen.getByTestId('chat-shell')).toBeInTheDocument();
     expect(screen.getByText('测试Agent')).toBeInTheDocument();
   });
 
-  it('应渲染 AgentComposer 输入栏', async () => {
+  it('会话就绪后渲染 V2ChatContentChat 并传入 chatId=sessionId', async () => {
     render(<AgentChatContent agentId="agent-1" agentName="测试Agent" />);
-    expect(screen.getByTestId('agent-composer')).toBeInTheDocument();
-    expect(screen.getByTestId('composer-agent-id')).toHaveTextContent('agent-1');
+    await waitFor(() => {
+      expect(screen.getByTestId('v2-chat-content-chat')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('chat-chat-id')).toHaveTextContent('session-1');
   });
 
-  it('无消息时显示空状态', async () => {
+  it('sendExtraBody 透传 agentSessionParams（agentId/agentType 默认 claudeCode）', async () => {
     render(<AgentChatContent agentId="agent-1" agentName="测试Agent" />);
-    expect(screen.getByText('开始对话')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId('v2-chat-content-chat')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('chat-agent-id')).toHaveTextContent('agent-1');
+    expect(screen.getByTestId('chat-agent-type')).toHaveTextContent('claudeCode');
   });
-});
 
-describe('AgentChatContent — 消息发送', () => {
-  it('点击发送按钮应添加用户消息', async () => {
+  it('会话初始化失败时展示错误态与重试入口', async () => {
+    mockResolveFetch.mockRejectedValueOnce(new Error('resolve failed'));
     render(<AgentChatContent agentId="agent-1" agentName="测试Agent" />);
-    expect(screen.getByTestId('send-btn')).toBeInTheDocument();
-
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('send-btn'));
+    await waitFor(() => {
+      expect(screen.getByText('会话初始化失败，请重试')).toBeInTheDocument();
     });
 
-    // info 用户消息出现
-    expect(screen.getByText('test message')).toBeInTheDocument();
+    // info 点击重试后会话恢复
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '重 试' }));
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('v2-chat-content-chat')).toBeInTheDocument();
+    });
   });
 
-  it('生成中应禁用发送按钮', async () => {
-    render(<AgentChatContent agentId="agent-1" agentName="测试Agent" />);
-    expect(screen.getByTestId('send-btn')).toBeInTheDocument();
-    expect(screen.getByTestId('send-btn')).not.toBeDisabled();
-
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('send-btn'));
-    });
+  it('点击返回按钮触发 onBack 回调', async () => {
+    const onBack = jest.fn();
+    render(
+      <AgentChatContent
+        agentId="agent-1"
+        agentName="测试Agent"
+        onBack={onBack}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('back-btn'));
+    expect(onBack).toHaveBeenCalled();
   });
 });

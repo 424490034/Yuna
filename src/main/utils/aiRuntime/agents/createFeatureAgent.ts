@@ -609,6 +609,9 @@ export function createFeatureAgent(
                 aiLogger.info(
                   `[${featureType}] 审批请求（SDK 已结束本步）: toolName=${event.toolName}`,
                 );
+                // info 修复：纯工具审批回合 SDK 只产生 tool-approval-request part（不产生 tool-call part）
+                // info 若此处不置位，下方 !fullResponse && !hasToolCall 会把审批等待误判为 AI 空回复错误
+                hasToolCall = true;
               }
 
               if (event.type === 'done' || event.type === 'error') {

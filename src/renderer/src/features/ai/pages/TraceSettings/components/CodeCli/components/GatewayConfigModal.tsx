@@ -15,7 +15,7 @@ export interface GatewayConfigSubmitInput {
   providerId: string;
   config: Record<string, unknown>;
   // info 模型元数据（模型目录透传，后端写入 modelLabel/contextWindow/reasoning）
-  modelMeta?: { modelLabel?: string; contextWindow?: number; supportsReasoning?: boolean };
+  modelMeta?: { modelLabel?: string; contextWindow?: number; supportsReasoning?: boolean; supportsImage?: boolean };
 }
 
 // info 网关配置面板接口
@@ -144,6 +144,7 @@ export function GatewayConfigModal({
                 modelLabel: modelMeta.name,
                 contextWindow: modelMeta.contextWindow,
                 supportsReasoning: modelMeta.supportsReasoning,
+                supportsImage: modelMeta.supportsImage,
               },
             }
           : {}),

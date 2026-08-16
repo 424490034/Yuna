@@ -138,7 +138,7 @@ export function useExecutionOverlay(
   topicId: string,
   activeExecutions: readonly ActiveExecution[],
   uiMessages: YuanUIMessage[],
-  transport: SSEChatTransport,
+  transport: SSEChatTransport | null,
   options: UseExecutionOverlayOptions = {},
 ): ExecutionOverlayApi {
   // info executionId → 最新消息快照
@@ -173,6 +173,19 @@ export function useExecutionOverlay(
   // info 管理 activeExecutions 的读取器
   useEffect(() => {
     const readers = readersRef.current;
+
+    // info 无传输实例时取消所有读取器（transport 为 null 表示无流式覆盖层）
+    if (!transportRef.current) {
+      for (const [executionId, handle] of [...readers]) {
+        handle.cancel();
+        handle.unregister();
+        readers.delete(executionId);
+      }
+      return;
+    }
+    // info 提取当前传输实例供本 effect 闭包使用（ref 读取无法被 TS 收窄）
+    const transport = transportRef.current;
+
     const live = new Set(activeExecutions.map((e) => e.executionId));
 
     // info 清理不再活跃的执行
@@ -216,7 +229,7 @@ export function useExecutionOverlay(
 
         try {
           // info 通过 transport 获取流 — YuanUIMessage 继承 UIMessage，直接传递（零断言）
-          const stream = await transportRef.current.sendMessages({
+          const stream = await transport.sendMessages({
             trigger: 'regenerate-message',
             chatId: topicId,
             parentAnchorId: anchorMessageId,

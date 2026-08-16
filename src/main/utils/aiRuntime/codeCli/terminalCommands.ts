@@ -20,6 +20,16 @@ export function buildGeminiParams(modelId?: string): string[] {
   return params;
 }
 
+// info 转义 bash 双引号上下文内的字符串（反斜杠/双引号/美元符/反引号）
+// info Windows 路径含反斜杠，若不经转义会被 bash 双引号规则部分改写；$ 与反引号可被命令替换注入
+function escapeBashDoubleQuote(str: string): string {
+  return str
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\$/g, '\\$')
+    .replace(/`/g, '\\`');
+}
+
 /** 解析终端命令（win32，bat 文件方式启动） */
 export function getWindowsTerminalCommand(
   terminal: string,
@@ -33,9 +43,10 @@ export function getWindowsTerminalCommand(
       return { command: 'wt.exe', args: ['-d', directory, 'cmd.exe', '/k', batPath] };
     case TerminalApp.WSL:
       // info WSL 内经 cmd.exe interop 执行 Windows bat（bash 无法直接执行 .bat），执行后停留等待退出
+      // info P2-3: bat 路径处于 bash 双引号内，需转义反斜杠/引号/美元符/反引号，防止路径被改写或注入
       return {
         command: 'wsl.exe',
-        args: ['--cd', directory, '--', 'bash', '-lc', `cmd.exe /c "${batPath}" ; read -p 'Press Enter to exit'`],
+        args: ['--cd', directory, '--', 'bash', '-lc', `cmd.exe /c "${escapeBashDoubleQuote(batPath)}" ; read -p 'Press Enter to exit'`],
       };
     case TerminalApp.ALACRITTY:
       return { command: 'alacritty.exe', args: ['-e', 'cmd.exe', '/k', batPath] };
@@ -118,6 +129,10 @@ export function getLinuxTerminalCommand(
       return { command: 'gnome-terminal', args: ['--', 'bash', '-lc', cmd] };
     case 'konsole':
       return { command: 'konsole', args: ['-e', 'bash', '-lc', cmd] };
+    case 'deepin-terminal':
+      return { command: 'deepin-terminal', args: ['-e', 'bash', '-lc', cmd] };
+    case 'x-terminal-emulator':
+      return { command: 'x-terminal-emulator', args: ['-e', 'bash', '-lc', cmd] };
     case 'xterm':
       return { command: 'xterm', args: ['-e', 'bash', '-lc', cmd] };
     case 'alacritty':

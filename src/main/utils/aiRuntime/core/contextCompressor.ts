@@ -358,26 +358,39 @@ export function decideCompression(
   config: CompressionConfig,
 ): CompressionDecision {
   const cfg = { ...DEFAULT_COMPRESSION_CONFIG, ...config };
+  // info 兜底非法 contextWindow（0/负数会导致 triggerTokens=0 全量裁剪）
+  const effectiveWindow =
+    cfg.contextWindow > 0 ? cfg.contextWindow : DEFAULT_COMPRESSION_CONFIG.contextWindow;
   // info 自适应 triggerRatio：优先使用显式指定的值，否则根据 contextWindow 自动推算
   const adaptiveRatio =
-    config.triggerRatio ?? getAdaptiveTriggerRatio(cfg.contextWindow);
+    config.triggerRatio ?? getAdaptiveTriggerRatio(effectiveWindow);
   const currentTokens = estimateRequestTokens(
     systemPrompt,
     messages,
     userMessage,
   );
-  const triggerTokens = Math.floor(cfg.contextWindow * adaptiveRatio);
+  const triggerTokens = Math.floor(effectiveWindow * adaptiveRatio);
 
   // info compact 触发阈值：contextWindow 的 50%（比 trim 更早触发）
-  const compactThreshold = Math.floor(cfg.contextWindow * 0.5);
+  const compactThreshold = Math.floor(effectiveWindow * 0.5);
   const shouldCompact = currentTokens > compactThreshold && messages.length > 6;
 
   // info compact 范围：摘要最早的 60% 消息（保留最近 40% 原文）
   let compactRange: { startIndex: number; endIndex: number } | undefined;
   if (shouldCompact) {
     const keepRecentCount = Math.max(4, Math.ceil(messages.length * 0.4));
-    const compactEndIndex = messages.length - keepRecentCount - 1;
+    let compactEndIndex = messages.length - keepRecentCount - 1;
     if (compactEndIndex >= 1) {
+      // info B-P1-3: 向后扩展 compactEndIndex，避免拆散 tool-call/tool-result 配对
+      // info 若 compactEndIndex 后一条是 tool-result（role='tool'），说明 compactEndIndex
+      // info 处是含未闭合 tool-call 的 assistant 消息，把后续 tool 消息一并纳入压缩范围，
+      // info 否则被压缩的 tool-call 在保留区找不到对应结果，模型看到悬空工具调用
+      while (
+        compactEndIndex + 1 < messages.length &&
+        messages[compactEndIndex + 1].role === 'tool'
+      ) {
+        compactEndIndex += 1;
+      }
       compactRange = { startIndex: 0, endIndex: compactEndIndex };
     }
   }
@@ -389,7 +402,7 @@ export function decideCompression(
     currentTokens,
     adaptiveRatio,
     compactRange,
-    contextWindow: cfg.contextWindow,
+    contextWindow: effectiveWindow,
   };
 }
 
@@ -419,12 +432,28 @@ function buildSummaryPrompt(messages: ModelMessage[]): string {
         .map((part) => {
           if (typeof part === 'string') return part;
           if (part && typeof part === 'object' && 'type' in part) {
-            const p = part as { type: string; text?: string };
+            const p = part as {
+              type: string;
+              text?: string;
+              toolName?: string;
+              args?: unknown;
+              result?: unknown;
+            };
             if (p.type === 'text' && p.text) return p.text;
+            // info B-P1-3: 序列化工具调用/结果 part，此前被静默丢弃导致摘要丢失全部工具执行信息
+            if (p.type === 'tool-call' && p.toolName) {
+              const argsText = JSON.stringify(p.args ?? {}).slice(0, 500);
+              return `[工具调用 ${p.toolName}: ${argsText}]`;
+            }
+            if (p.type === 'tool-result' && p.toolName) {
+              const resultText = JSON.stringify(p.result ?? '').slice(0, 2000);
+              return `[工具结果 ${p.toolName}: ${resultText}]`;
+            }
           }
           return '';
         })
-        .join(' ');
+        .filter((line) => line.length > 0)
+        .join('\n');
     }
 
     lines.push(`[${role}]: ${content}`);

@@ -17,7 +17,6 @@ import { toolApprovalRegistry } from './ToolApprovalRegistry';
 import { with1mSuffix } from './contextWindowSuffix';
 import { askUserPreToolHook } from './askUserPreToolHook';
 import { normalizeClaudePermissionMode } from './normalizeClaudePermissionMode';
-import { triggerReconcile } from './reconcileTrigger';
 import type { PreToolUseHook } from './types';
 import {
   buildDynamicSystemPrompt,
@@ -34,6 +33,7 @@ import {
   CLI_TOOLS_AUTO_APPROVED,
   toBuiltinRuntimeName,
 } from './builtinApproval';
+import { ensureGatewayApiKey } from '../../gateway/apiKeyStore';
 
 const logger = aiLogger;
 
@@ -285,8 +285,9 @@ export async function resolveApiGatewayRuntime(): Promise<{
   const host = apiGatewayServiceInstance.getHost();
   const port = apiGatewayServiceInstance.getPort();
 
-  // info 网关 API Key（未配置 GATEWAY_API_KEY 时为空，网关中间件放行）
-  const apiKey = process.env.GATEWAY_API_KEY ?? '';
+  // info 网关 API Key：优先复用 GATEWAY_API_KEY，否则读取持久化 key（首次自动生成），
+  // info 与网关中间件 auth.ts 同源校验，避免未配置时网关模式全部 401
+  const apiKey = ensureGatewayApiKey();
 
   logger.info('[ClaudeCodeSettings] ApiGateway 已就绪', { host, port });
 
@@ -1697,16 +1698,21 @@ export async function buildClaudeCodeSessionSettings(
     const gatewayRuntime = await resolveApiGatewayRuntime();
     if (gatewayRuntime) {
       env.ANTHROPIC_BASE_URL = gatewayRuntime.baseUrl;
-      // info SDK 需要真实的 API Key 才会发出请求，空字符串会导致 SDK 卡住不发请求
-      // info 优先使用 routeFacts 中的真实 key（来自用户配置的 provider），fallback 到 gateway 的 key
-      env.ANTHROPIC_API_KEY = routeFacts.apiKey || gatewayRuntime.apiKey;
+      // info P0: 网关路由统一注入网关自生成 key（sk-yuna-*，与 auth 中间件同源校验），
+      // info 真实 provider key 不注入 SDK，由网关经 x-yuna-provider-key header 从账户配置解析上游
+      env.ANTHROPIC_API_KEY = gatewayRuntime.apiKey;
       // info 同时设置 ANTHROPIC_AUTH_TOKEN，双保险确保 SDK 使用指定凭据
       // info SDK 认证优先级：ANTHROPIC_API_KEY > ANTHROPIC_AUTH_TOKEN > ~/.claude/.credentials.json
       // info 但某些 SDK 版本会对 ANTHROPIC_API_KEY 做 Bearer 前缀处理，AUTH_TOKEN 更可靠
-      env.ANTHROPIC_AUTH_TOKEN = routeFacts.apiKey || gatewayRuntime.apiKey;
+      env.ANTHROPIC_AUTH_TOKEN = gatewayRuntime.apiKey;
     } else if (routeFacts.baseUrl) {
-      // info 网关启动失败时，使用预设的 baseUrl 作为降级
+      // info 网关启动失败时，使用预设的 baseUrl 作为降级直连 provider
       env.ANTHROPIC_BASE_URL = routeFacts.baseUrl;
+      // info 降级直连时必须注入真实 key，否则上游认证失败
+      if (routeFacts.apiKey) {
+        env.ANTHROPIC_API_KEY = routeFacts.apiKey;
+        env.ANTHROPIC_AUTH_TOKEN = routeFacts.apiKey;
+      }
     }
 
     // info 从 params 中提取 providerKey，通过自定义 header 传递给 Gateway
@@ -1846,11 +1852,6 @@ export async function buildClaudeCodeSessionSettings(
     )?.PreToolUse;
     if (hooksPreToolUse) {
       hooksPreToolUse.push(askUserHook);
-    }
-
-    // info 触发 reconcile 通知运行时加载最新权限模式
-    if (params.sessionId) {
-      triggerReconcile(params.sessionId, resolvedPermissionMode);
     }
   }
 

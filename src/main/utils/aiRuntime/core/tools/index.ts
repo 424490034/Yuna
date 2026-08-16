@@ -12,6 +12,11 @@ export type {
 import { ToolRegistry } from './ToolRegistry';
 import { registerBuiltinTools } from './builtins/index';
 import { registerLegacyTools } from './registerLegacyTools';
+import {
+  addAutoApproveTool,
+  removeAutoApproveTool,
+  listAutoApproveTools,
+} from './approvalPolicyStore';
 export { ToolRegistry } from './ToolRegistry';
 export { registerBuiltinTools } from './builtins/index';
 export { registerLegacyTools } from './registerLegacyTools';
@@ -42,21 +47,22 @@ export {
   META_TOOL_NAMES,
 } from './meta';
 
+// info isApprovalGated — 同步审批门禁（ToolPolicySnapshot，供 tool_invoke 等同步场景）
 // info isToolApprovalGated — 异步审批门禁（检查 Tool.needsApproval）
-export { isToolApprovalGated } from './isApprovalGated';
-export type { ToolApprovalContext } from './isApprovalGated';
+export { isApprovalGated, isToolApprovalGated } from './isApprovalGated';
+export type {
+  ToolApprovalContext,
+  ApprovalCheckResult,
+} from './isApprovalGated';
 
 // info F36 审批模块导出
 export { ToolPolicySnapshot } from './ToolPolicySnapshot';
 export { ToolApprovalRegistry } from './ToolApprovalRegistry';
-export { applyApprovalDecisions } from './applyApprovalDecisions';
 export {
   continueConversation,
   buildContinueMessageFromDecision,
 } from './continueConversation';
 export type { ContinueConversationParams } from './continueConversation';
-export { getPendingApprovalTracker } from './PendingApprovalTracker';
-export type { PendingApprovalEntry } from './PendingApprovalTracker';
 export { handleStreamCompletion } from './approvalCompletionHandler';
 export type { StreamCompletionResult } from './approvalCompletionHandler';
 export { consumeStream } from './streamConsumer';
@@ -78,12 +84,10 @@ import type {
   ToolApprovalRespondPayload,
 } from '../../../ai/tools/_shared/approvalTypes';
 import type { AnyAgentTool } from '../../../ai/tools/_shared/toolTypes';
+import type { ModelMessage } from 'ai';
 import { continueConversation } from './continueConversation';
 import { createToolAdapter } from '../toolAdapter';
 import { aiLogger } from '../../../logger';
-
-// info 默认策略规则（空，所有工具默认需审批）
-const DEFAULT_RULES: ToolPolicyRule[] = [];
 
 // info F36 审批模块单例
 let policySnapshotInstance: ToolPolicySnapshot | null = null;
@@ -92,10 +96,13 @@ let approvalRegistryInstance: ToolApprovalRegistry | null = null;
 // info 获取 ToolPolicySnapshot 单例
 export function getPolicySnapshot(): ToolPolicySnapshot {
   if (!policySnapshotInstance) {
-    policySnapshotInstance = new ToolPolicySnapshot(
-      DEFAULT_RULES,
-      'plan',
-    );
+    // info 加载持久化的始终允许工具（用户曾选择"始终允许"），合并进默认规则
+    // info 使审批策略跨进程生命周期生效（进程重启后仍自动批准）
+    const autoApproveRules: ToolPolicyRule[] = listAutoApproveTools().map((toolName) => ({
+      toolName,
+      approval: 'auto',
+    }));
+    policySnapshotInstance = new ToolPolicySnapshot(autoApproveRules, 'plan');
     // info 注入到 toolAdapter 供 needsApproval 回调使用
     setGlobalPolicySnapshot(policySnapshotInstance);
   }
@@ -130,6 +137,7 @@ export function getApprovalRegistry(): ToolApprovalRegistry {
           let agent: {
             getSystemPrompt(): Promise<string>;
             getTools(): AnyAgentTool[];
+            getSession(conversationId: string): Promise<ModelMessage[] | null>;
           };
           if (featureType === 'wallpaper') {
             const { getWallpaperAiAgent } =
@@ -155,6 +163,25 @@ export function getApprovalRegistry(): ToolApprovalRegistry {
             payload.topicId,
           );
 
+          // info B-P1-2: 从 DB 回读审批前的原始会话历史，恢复对话时透传给模型
+          // info 修复此前只传"继续消息"导致模型看不到用户原始问题与中间轮次的问题
+          // info 过滤空 content 的 pending 占位 assistant 消息（审批前刚创建的空记录）
+          let contextMessages: ModelMessage[] | undefined;
+          try {
+            const sessionHistory = await agent.getSession(payload.topicId);
+            if (sessionHistory && sessionHistory.length > 0) {
+              contextMessages = sessionHistory.filter((m) => {
+                const content = m.content;
+                if (typeof content === 'string') return content.length > 0;
+                return Array.isArray(content) && content.length > 0;
+              });
+            }
+          } catch (historyErr) {
+            aiLogger.warn(
+              `[continueConversationHandler] 回读会话历史失败（不阻塞恢复）: ${historyErr instanceof Error ? historyErr.message : String(historyErr)}`,
+            );
+          }
+
           await continueConversation({
             topicId: payload.topicId,
             executionId: payload.anchorId ?? 'default',
@@ -172,6 +199,7 @@ export function getApprovalRegistry(): ToolApprovalRegistry {
             tools,
             rawTools,
             systemPrompt,
+            contextMessages,
           });
         } catch (error) {
           aiLogger.error(
@@ -194,6 +222,28 @@ export function updateApprovalPolicy(
   // info 重新创建快照以应用新模式
   policySnapshotInstance = new ToolPolicySnapshot(rules, mode);
   setGlobalPolicySnapshot(policySnapshotInstance);
+}
+
+// info 持久化始终允许工具（用户选择"始终允许"后调用）
+// info 同时更新运行时快照与持久化存储，跨进程生命周期生效
+export function persistAutoApproveTool(toolName: string): void {
+  if (!toolName) return;
+  addAutoApproveTool(toolName);
+  const snapshot = getPolicySnapshot();
+  snapshot.updateRules([
+    ...snapshot.getRules(),
+    { toolName, approval: 'auto' },
+  ]);
+}
+
+// info 移除持久化的始终允许工具
+export function removePersistedAutoApproveTool(toolName: string): void {
+  if (!toolName) return;
+  removeAutoApproveTool(toolName);
+  const snapshot = getPolicySnapshot();
+  snapshot.updateRules(
+    snapshot.getRules().filter((rule) => rule.toolName !== toolName),
+  );
 }
 
 // info ToolRegistry 进程级单例

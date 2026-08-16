@@ -62,6 +62,8 @@ interface OtelSpan {
 
 // info Trace 刷新监听器接口
 // info 在轮次结束时触发，用于刷新 trace 数据
+// info 注意：此接口与 core/stream/listeners/TraceFlushListener 流监听器同名但职责不同，
+// info 前者桥接 runtime 轮次终态，后者监听流终态自动 flush span
 interface TraceFlushListener {
   onTurnComplete?(sessionId: string, turnId: string): void;
   onError?(sessionId: string, turnId: string, error: unknown): void;
@@ -2667,6 +2669,13 @@ export class AgentSessionRuntimeService {
   // info 防止磁盘空间被废弃的 workspace 占用
   private sweepSystemWorkspaceDirectories(): void {
     const liveSessionIds = new Set(this.entries.keys());
+    // info 构建活跃 resume token 索引，避免清扫误删仍被其他会话引用的 token 文件
+    const liveResumeTokens = new Set<string>();
+    for (const entry of this.entries.values()) {
+      if (entry.lastResumeToken) {
+        liveResumeTokens.add(entry.lastResumeToken);
+      }
+    }
     let removedCount = 0;
 
     // 遍历所有入口，检查是否有不再活跃的 workspace 需要清理
@@ -2678,7 +2687,8 @@ export class AgentSessionRuntimeService {
           void sweepClaudeSessionFiles(process.env.CLAUDE_CONFIG_DIR || '', {
             liveIndex: {
               isSessionLive: (id: string) => liveSessionIds.has(id),
-              isResumeTokenLive: () => false,
+              isResumeTokenLive: (token: string) =>
+                liveResumeTokens.has(token),
             },
             dryRun: false,
           }).then((count) => {

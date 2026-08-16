@@ -93,7 +93,16 @@ export const BUILTIN_SEED: BuiltinSeedRow[] = [
     serverId: buildServerId('browser'),
     name: 'browser',
     displayName: '浏览器',
-    autoApproveTools: ['tabs', 'snapshot', 'open'],
+    // info 通过 CDP 控制器驱动内置浏览器，默认注册可用
+    autoStart: true,
+    autoApproveTools: [
+      'open',
+      'list_tabs',
+      'switch_tab',
+      'close_tab',
+      'screenshot',
+      'snapshot',
+    ],
   },
   {
     builtinId: 'builtin.workspace-memory',

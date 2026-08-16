@@ -38,6 +38,14 @@ function extractAskQuestions(approval: PendingApproval): PendingQuestionInfo[] {
   }));
 }
 
+// info 解析工具所属服务器名称
+// info MCP 工具命名 mcp__{server}__{tool}，解析出服务器名；其余视为内置工具
+function resolveServerName(toolName: string, serverName?: string): string {
+  if (serverName) return serverName;
+  const match = /^mcp__(.+?)__(.+)$/.exec(toolName);
+  return match ? match[1] : '内置工具';
+}
+
 // info 创建工具审批 Composer 覆盖层
 export function useToolApprovalComposerOverrides({
   pendingApprovals,
@@ -89,7 +97,7 @@ export function useToolApprovalComposerOverrides({
             pendingApproval={{
               toolName: approval.toolName,
               toolCallId: approval.toolCallId,
-              serverName: '内置工具',
+              serverName: resolveServerName(approval.toolName, approval.serverName),
               toolArgs: approval.toolArgs,
             }}
             onRespond={async (_toolCallId, action) => {

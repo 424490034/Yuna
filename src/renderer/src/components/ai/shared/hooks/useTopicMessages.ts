@@ -201,10 +201,30 @@ export function useTopicMessages(
     [mutate],
   );
 
-  // info 回滚乐观消息 — 发送失败时触发 revalidate，回退到服务端权威数据
+  // info 回滚乐观消息 — 按 messageId 从 SWR 缓存移除该条乐观数据，并触发 revalidate
+  // info 与服务端权威数据对齐（乐观消息尚未持久化时，本地移除即可完成回滚）
   const rollbackOptimisticMessage = useCallback(
-    async (_messageId: string): Promise<void> => {
-      // info 触发 mutate() 不带参数 = 重新验证，覆盖乐观数据
+    async (messageId: string): Promise<void> => {
+      // info 本地按 ID 移除乐观消息，不触发立即 revalidate
+      await mutate(
+        (currentPages: BranchMessagesResponse[] | undefined) => {
+          if (!currentPages) return currentPages;
+          return currentPages.map((page) => {
+            const nextMessages = page.messages.filter(
+              (branch) => branch.message.id !== messageId,
+            );
+            const removedCount = page.messages.length - nextMessages.length;
+            if (removedCount === 0) return page;
+            return {
+              ...page,
+              messages: nextMessages,
+              total: Math.max(0, page.total - removedCount),
+            };
+          });
+        },
+        { revalidate: false },
+      );
+      // info 重新验证，确保与服务端权威数据一致（若消息已持久化则从服务端取回）
       await mutate();
     },
     [mutate],

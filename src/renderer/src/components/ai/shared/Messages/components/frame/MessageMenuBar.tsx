@@ -1,11 +1,12 @@
 // info MessageMenuBar — 消息菜单栏组件
 // info 使用 ActionRegistry 解析工具栏和菜单操作，渲染操作按钮
 
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Actions } from '@ant-design/x';
 import type { ActionsProps } from '@ant-design/x';
 import {
   CopyOutlined,
+  CheckOutlined,
   EditOutlined,
   ReloadOutlined,
   DeleteOutlined,
@@ -14,6 +15,7 @@ import {
 } from '@ant-design/icons';
 import styled from 'styled-components';
 import { FontSize } from '../../../../../../styles/FontSize';
+import { useChatContext } from '../../../context';
 import type { YuanUIMessage } from '../../../types/message';
 import type { XBubbleFooterActions } from '../XBubble/XBubbleFooterActionContext';
 import { getMessageMenuBarConfig } from './messageMenuBarConfig';
@@ -104,6 +106,29 @@ export const MessageMenuBar: React.FC<MessageMenuBarProps> = ({
     [message.createdAt],
   );
 
+  // info 多选模式上下文（未包裹 Provider 时为空，多选入口自动失效）
+  const chatContext = useChatContext();
+  // info 复制反馈状态（复制成功后短暂显示"已复制"）
+  const [copied, setCopied] = useState(false);
+  // info 复制反馈重置定时器
+  const copiedResetTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  // info 设置复制反馈并自动在 2 秒后复位
+  const handleCopied = useCallback((value: boolean) => {
+    setCopied(value);
+    if (copiedResetTimerRef.current) clearTimeout(copiedResetTimerRef.current);
+    if (value) {
+      copiedResetTimerRef.current = setTimeout(() => setCopied(false), 2000);
+    }
+  }, []);
+
+  // info 卸载时清理复制反馈定时器
+  useEffect(() => {
+    return () => {
+      if (copiedResetTimerRef.current) clearTimeout(copiedResetTimerRef.current);
+    };
+  }, []);
+
   // info 获取 scope 配置
   const scopeConfig = useMemo(() => getMessageMenuBarConfig(scope), [scope]);
 
@@ -120,7 +145,8 @@ export const MessageMenuBar: React.FC<MessageMenuBarProps> = ({
       toolbarButtonIds: new Set(scopeConfig.buttonIds),
       hasTranslationBlocks,
       startEditingMessage,
-      setCopied: () => {},
+      setCopied: handleCopied,
+      enterMultiSelectMode: chatContext?.enterMultiSelectMode,
       onExportMarkdown,
       onExportMarkdownWithReasoning,
     }),
@@ -135,6 +161,8 @@ export const MessageMenuBar: React.FC<MessageMenuBarProps> = ({
       scopeConfig.buttonIds,
       hasTranslationBlocks,
       startEditingMessage,
+      handleCopied,
+      chatContext,
       onExportMarkdown,
       onExportMarkdownWithReasoning,
     ],
@@ -173,6 +201,16 @@ export const MessageMenuBar: React.FC<MessageMenuBarProps> = ({
         continue;
       }
 
+      // info 复制按钮在复制成功后显示"已复制"反馈
+      if (action.id === 'copy' && copied) {
+        result.push({
+          key: 'copy',
+          icon: <CheckOutlined />,
+          label: '已复制',
+        });
+        continue;
+      }
+
       result.push({
         key: action.id,
         icon: TOOLBAR_ICON_MAP[action.id],
@@ -182,7 +220,7 @@ export const MessageMenuBar: React.FC<MessageMenuBarProps> = ({
     }
 
     return result;
-  }, [toolbarActions, menuActions]);
+  }, [toolbarActions, menuActions, copied]);
 
   // info 操作点击处理
   const handleClick = useCallback(

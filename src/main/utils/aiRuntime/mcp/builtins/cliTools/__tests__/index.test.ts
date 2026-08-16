@@ -1,5 +1,6 @@
 // info YunaCliTools 单元测试
-// info 覆盖 cli_list/cli_search/cli_install 三个工具的核心逻辑
+// info 覆盖 cli_list 工具的核心逻辑
+// info cli_search/cli_install 依赖 mise 注册表,当前未接入,不注册占位工具
 
 import { describe, it, expect } from '@jest/globals';
 
@@ -15,31 +16,11 @@ describe('YunaCliTools', () => {
     });
   });
 
-  describe('CLI_SEARCH_TOOL_NAME', () => {
-    it('常量值应为 cli_search', () => {
-      const CLI_SEARCH_TOOL_NAME = 'cli_search';
-      expect(CLI_SEARCH_TOOL_NAME).toBe('cli_search');
-    });
-  });
-
-  describe('CLI_INSTALL_TOOL_NAME', () => {
-    it('常量值应为 cli_install', () => {
-      const CLI_INSTALL_TOOL_NAME = 'cli_install';
-      expect(CLI_INSTALL_TOOL_NAME).toBe('cli_install');
-    });
-  });
-
   describe('YUNA_CLI_TOOL_NAMES', () => {
-    it('应包含全部 3 个工具名', () => {
-      const YUNA_CLI_TOOL_NAMES = [
-        'cli_list',
-        'cli_search',
-        'cli_install',
-      ] as const;
-      expect(YUNA_CLI_TOOL_NAMES).toHaveLength(3);
+    it('应只包含实际实现的 cli_list', async () => {
+      const { YUNA_CLI_TOOL_NAMES } = await import('../index');
+      expect(YUNA_CLI_TOOL_NAMES).toHaveLength(1);
       expect(YUNA_CLI_TOOL_NAMES).toContain('cli_list');
-      expect(YUNA_CLI_TOOL_NAMES).toContain('cli_search');
-      expect(YUNA_CLI_TOOL_NAMES).toContain('cli_install');
     });
   });
 
@@ -65,7 +46,7 @@ describe('YunaCliTools', () => {
   });
 
   describe('buildYunaCliToolsGuidance', () => {
-    it('应返回非空指导文本', async () => {
+    it('应返回非空指导文本且不提及占位工具', async () => {
       const { buildYunaCliToolsGuidance } = await import(
         '../index'
       );
@@ -73,8 +54,9 @@ describe('YunaCliTools', () => {
       expect(guidance).toBeDefined();
       expect(guidance.length).toBeGreaterThan(0);
       expect(guidance).toContain('cli_list');
-      expect(guidance).toContain('cli_search');
-      expect(guidance).toContain('cli_install');
+      // info 不包含已移除的占位工具
+      expect(guidance).not.toContain('cli_search');
+      expect(guidance).not.toContain('cli_install');
     });
   });
 });

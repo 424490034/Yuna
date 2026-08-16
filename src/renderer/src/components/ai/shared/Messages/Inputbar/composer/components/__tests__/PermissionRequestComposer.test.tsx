@@ -20,14 +20,14 @@ describe('PermissionRequestComposer', () => {
   });
 
   it('should call onRespond with approve on approve click', () => {
-    const onRespond = jest.fn();
+    const onRespond = jest.fn(async () => undefined);
     render(
       <PermissionRequestComposer
         pendingApproval={{ toolName: 'read', toolCallId: 'call-1', serverName: 'yuna-tools' }}
         onRespond={onRespond}
       />,
     );
-    fireEvent.click(screen.getByText('Approve'));
+    fireEvent.click(screen.getByText(/允\s*许/));
     expect(onRespond).toHaveBeenCalledWith('call-1', 'approve');
   });
 });

@@ -14,6 +14,8 @@ import {
   clearConfigHandler,
   checkVersionHandler,
   getLatestVersionHandler,
+  getConnectionHandler,
+  checkClaudeLoginHandler,
 } from '../../server/ai/codeCli';
 
 export default {
@@ -30,4 +32,6 @@ export default {
   [NodeIPCServerUrl.CodeCliClearConfig]: clearConfigHandler,
   [NodeIPCServerUrl.CodeCliCheckVersion]: checkVersionHandler,
   [NodeIPCServerUrl.CodeCliGetLatestVersion]: getLatestVersionHandler,
+  [NodeIPCServerUrl.CodeCliGetConnection]: getConnectionHandler,
+  [NodeIPCServerUrl.CodeCliCheckClaudeLogin]: checkClaudeLoginHandler,
 };

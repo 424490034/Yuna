@@ -83,11 +83,17 @@ export class ApiKeyRotator {
     }
   }
 
-  // info 标记当前 Key 失败 — 达到阈值时自动切换到下一个可用 Key
-  // info 返回 true 表示已切换到新 Key，false 表示所有 Key 均故障（已循环复用）
-  markFailureAndRotate(): boolean {
+  // info 标记某个 Key 失败 — 达到阈值时自动切换到下一个可用 Key
+  // info 返回 true 表示已切换到新 Key，false 表示未切换
+  // info B-P1-1: actualKey 指定本次请求实际使用的 Key 值，
+  // info 避免并发请求间失败被记到已轮转后的 Key 上（此前按 currentIndex 定位会错记健康 Key）
+  markFailureAndRotate(actualKey?: string): boolean {
     this.consecutiveSuccesses = 0;
-    const current = this.states[this.currentIndex];
+    const targetIndex = actualKey
+      ? this.states.findIndex((s) => s.key === actualKey)
+      : -1;
+    const target = targetIndex >= 0 ? targetIndex : this.currentIndex;
+    const current = this.states[target];
     current.failureCount++;
     current.lastFailedAt = Date.now();
 
@@ -96,18 +102,22 @@ export class ApiKeyRotator {
       return false;
     }
 
+    // info 失败的是非当前 Key（并发场景下其他请求已轮转）— 不切换，避免打乱当前选择
+    if (target !== this.currentIndex) {
+      return false;
+    }
+
     // info 找下一个可用 Key
     const nextIndex = this.findNextAvailableIndex();
     if (nextIndex === -1) {
-      // info 所有 Key 都在冷却期 → 重置所有 Key 的失败标记，回到当前位置（让调用方再试一次）
+      // info P2: 所有 Key 均故障或冷却中 — 不清零失败标记（保留冷却语义），
+      // info 轮转到下一个 Key，由 retryAsync 的退避延迟提供天然冷却时间，
+      // info 避免之前"清零全部失败计数"导致同一刚失败 Key 被反复命中
       aiLogger.warn(
-        `[ApiKeyRotator] 所有 ${this.states.length} 个 Key 均故障或冷却中，重置失败标记继续尝试`,
+        `[ApiKeyRotator] 所有 ${this.states.length} 个 Key 均故障或冷却中，轮转继续尝试`,
       );
-      for (const state of this.states) {
-        state.failureCount = 0;
-        state.lastFailedAt = 0;
-      }
-      return false;
+      this.currentIndex = (this.currentIndex + 1) % this.states.length;
+      return true;
     }
 
     if (nextIndex === this.currentIndex) {
@@ -149,6 +159,11 @@ export class ApiKeyRotator {
     return this.states.length;
   }
 
+  // info B2: 获取当前 Key 列表（原值顺序）— 供进程级缓存校验 Key 是否变更
+  getKeys(): string[] {
+    return this.states.map((s) => s.key);
+  }
+
   // info 获取当前可用 Key 数量（未故障或在冷却期的）
   getAvailableCount(): number {
     const now = Date.now();
@@ -174,11 +189,11 @@ export class ApiKeyRotator {
 export function isApiKeyQuotaError(err: unknown): boolean {
   if (!err) return false;
 
-  // info 状态码 429（Too Many Requests）
+  // info 状态码 429（Too Many Requests）或 401（Invalid API Key）
   const status =
     (err as { status?: number; statusCode?: number }).status ??
     (err as { statusCode?: number }).statusCode;
-  if (status === 429) return true;
+  if (status === 429 || status === 401) return true;
 
   // info 错误代码或消息匹配限流/配额关键词
   const message = err instanceof Error ? err.message : String(err);

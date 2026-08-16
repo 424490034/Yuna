@@ -64,7 +64,8 @@ function checkCommandSafety(command: string): string | null {
 }
 
 // info 工具：读取终端输出
-function createReadTerminalOutput(terminalKey: string): AnyAgentTool {
+// info terminalKey 未绑定时在调用时动态解析当前活跃终端，避免占位 key
+function createReadTerminalOutput(terminalKey?: string): AnyAgentTool {
   return {
     name: 'readTerminalOutput',
     description:
@@ -72,9 +73,10 @@ function createReadTerminalOutput(terminalKey: string): AnyAgentTool {
     parameters: readTerminalOutputSchema,
     execute: async (): Promise<unknown> => {
       const bridge = getTerminalIpcBridge();
-      const output = await bridge.readOutput(terminalKey);
+      const resolvedKey = terminalKey || bridge.getActiveTerminalKey();
+      const output = await bridge.readOutput(resolvedKey);
       aiLogger.info(
-        `[TerminalAI] readTerminalOutput: 读取了 ${output.length} 字符, terminalKey=${terminalKey}`,
+        `[TerminalAI] readTerminalOutput: 读取了 ${output.length} 字符, terminalKey=${resolvedKey}`,
       );
       return output;
     },
@@ -85,7 +87,8 @@ function createReadTerminalOutput(terminalKey: string): AnyAgentTool {
 const POST_COMMAND_DELAY_MS = 1500;
 
 // info 工具：在终端中执行命令
-function createWriteCommand(terminalKey: string): AnyAgentTool {
+// info terminalKey 未绑定时在调用时动态解析当前活跃终端，避免占位 key
+function createWriteCommand(terminalKey?: string): AnyAgentTool {
   return {
     name: 'writeCommand',
     description:
@@ -98,17 +101,20 @@ function createWriteCommand(terminalKey: string): AnyAgentTool {
       // info 实际提交用的回车由渲染层 writeCommand 函数自动追加（CRLF），主进程不再追加 \r
       const sanitizedCommand = command.replace(/[\r\n]+/g, '');
 
+      // info 调用时解析终端 key（子智能体继承工具未绑定 key 时动态绑定当前活跃终端）
+      const bridge = getTerminalIpcBridge();
+      const resolvedKey = terminalKey || bridge.getActiveTerminalKey();
+
       // info 空命令场景：用于在 TUI 应用中仅触发回车提交（如确认对话框 / claude TUI 提交被卡住时）
       // info 此时不走安全策略检查（无命令可检查），直接通过渲染层发送 CRLF
       if (!sanitizedCommand.trim()) {
         aiLogger.info(
-          `[TerminalAI] writeCommand: 发送空命令（触发回车）, terminalKey=${terminalKey}`,
+          `[TerminalAI] writeCommand: 发送空命令（触发回车）, terminalKey=${resolvedKey}`,
         );
-        const bridge = getTerminalIpcBridge();
         try {
-          await bridge.writeCommand(terminalKey, '');
+          await bridge.writeCommand(resolvedKey, '');
           await new Promise((resolve) => setTimeout(resolve, POST_COMMAND_DELAY_MS));
-          const output = await bridge.readOutput(terminalKey);
+          const output = await bridge.readOutput(resolvedKey);
           return output || '已触发回车（终端当前无新输出）';
         } catch (error) {
           const errorMsg = error instanceof Error ? error.message : String(error);
@@ -124,20 +130,18 @@ function createWriteCommand(terminalKey: string): AnyAgentTool {
       }
 
       aiLogger.info(
-        `[TerminalAI] writeCommand: 执行 "${sanitizedCommand}", terminalKey=${terminalKey}`,
+        `[TerminalAI] writeCommand: 执行 "${sanitizedCommand}", terminalKey=${resolvedKey}`,
       );
-
-      const bridge = getTerminalIpcBridge();
 
       try {
         // info 写入命令到终端（不含回车，由渲染层 writeCommand 自动追加 CRLF 提交）
-        await bridge.writeCommand(terminalKey, sanitizedCommand);
+        await bridge.writeCommand(resolvedKey, sanitizedCommand);
 
         // info 等待命令执行产生输出
         await new Promise((resolve) => setTimeout(resolve, POST_COMMAND_DELAY_MS));
 
         // info 自动读取执行后的终端输出
-        const output = await bridge.readOutput(terminalKey);
+        const output = await bridge.readOutput(resolvedKey);
         aiLogger.info(
           `[TerminalAI] writeCommand: 执行后读取了 ${output.length} 字符`,
         );
@@ -156,15 +160,15 @@ function createWriteCommand(terminalKey: string): AnyAgentTool {
 }
 
 // info 获取终端 AI 工具集（终端专有工具）
-// info 如果未提供 terminalKey，返回占位终端工具（仅用于 FeatureAgent.getTools() 验证）
+// info 未提供 terminalKey 时，工具在调用时动态解析当前活跃终端（子智能体继承场景）
 // info mode 参数用于按工作模式条件注入工具（claude/opencode 模式需 CLI 管理工具）
 export function getTerminalAiTools(
   terminalKey?: string,
   mode?: 'resident' | 'claude' | 'opencode',
 ): AnyAgentTool[] {
   const terminalSpecificTools: AnyAgentTool[] = [
-    createReadTerminalOutput(terminalKey || '__placeholder__'),
-    createWriteCommand(terminalKey || '__placeholder__'),
+    createReadTerminalOutput(terminalKey),
+    createWriteCommand(terminalKey),
   ];
 
   // info 非 resident 模式：额外注入 CLI 管理工具

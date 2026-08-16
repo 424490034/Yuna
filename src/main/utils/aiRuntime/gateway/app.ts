@@ -2,7 +2,6 @@
  * API Gateway 应用组装
  *
  * 适配：移除 @elysia/openapi、DataApiError 引用
- * 移除 knowledgeRoutes、geminiRoutes
  */
 
 import { bearer } from '@elysia/bearer'
@@ -11,23 +10,28 @@ import { node } from '@elysia/node'
 import { Elysia } from 'elysia'
 import { v4 as uuidv4 } from 'uuid'
 
-import { gatewayErrorHandler } from './errors'
+import { gatewayErrorHandler, buildAuthErrorResponse } from './errors'
 import { authorizeApiRequest } from './middleware/auth'
 import { chatRoutes } from './routes/chat'
+import { geminiRoutes } from './routes/gemini'
 import { messagesRoutes } from './routes/messages'
 import { modelsRoutes } from './routes/models'
 import { responsesRoutes } from './routes/responses'
+
+// info P2-6: 请求体大小上限（10MB），超过直接拒绝 413
+const MAX_BODY_BYTES = 10 * 1024 * 1024
 
 /** 受保护的 /v1 API 路由。 */
 const v1Routes = new Elysia({ prefix: '/v1' })
   .use(bearer())
   .guard({
     as: 'scoped',
-    beforeHandle: ({ bearer, headers, set }) => {
+    beforeHandle: ({ bearer, headers, set, request }) => {
       const failure = authorizeApiRequest(headers['x-api-key'], bearer)
       if (!failure) return undefined
       set.status = failure.status
-      return { error: failure.error }
+      // info P2-8: 按请求路径 dialect 输出规范错误信封，兼容 Anthropic/OpenAI SDK 解析
+      return buildAuthErrorResponse(request, failure.status, failure.error)
     },
   })
   .use(messagesRoutes)
@@ -49,8 +53,20 @@ export function buildApp() {
       }),
     )
     // 请求 ID 和时间戳
-    .onRequest(({ set }) => {
+    .onRequest(({ request, set }) => {
       set.headers['x-request-id'] = uuidv4()
+      // info P2-6: Content-Length 校验，超限拒绝 413（防止超大请求体拖垮网关）
+      const contentLength = Number(request.headers.get('content-length'))
+      if (!Number.isNaN(contentLength) && contentLength > MAX_BODY_BYTES) {
+        set.status = 413
+        return {
+          error: {
+            message: `Request body too large (max ${MAX_BODY_BYTES / 1024 / 1024}MB)`,
+            type: 'invalid_request_error',
+            code: 'payload_too_large',
+          },
+        }
+      }
     })
     .derive(() => ({ requestStartedAt: Date.now() }))
     .onAfterResponse(({ request, path, set, requestStartedAt }) => {
@@ -83,6 +99,7 @@ export function buildApp() {
       }),
       { detail: { tags: ['General'], summary: 'API information' } },
     )
+    .use(geminiRoutes)
     .use(v1Routes)
 
   return app

@@ -15,3 +15,5 @@ export { launchToolHandler } from './launch';
 export { writeConfigFilesHandler } from './writeConfig';
 export type { WriteConfigInput } from './writeConfig';
 export { readConfigFilesHandler, clearConfigHandler } from './configReadClear';
+export { getConnectionHandler } from './getConnection';
+export { checkClaudeLoginHandler } from './handlers';

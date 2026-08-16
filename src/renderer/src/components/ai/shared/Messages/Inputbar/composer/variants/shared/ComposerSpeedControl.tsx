@@ -50,8 +50,7 @@ const EFFORT_LABEL_KEYS: Record<ThinkingOption, string> = {
   auto: '自动',
 };
 
-// info 推导模型可用的推理选项（简化版）
-// info 后续与后端 Provider 集成后替换为真实实现
+// info 推导模型可用的推理选项（直接从模型 reasoning 配置读取）
 const deriveThinkingOptions = (model: Model): readonly ThinkingOption[] | undefined => {
   return model?.reasoning?.effortOptions as readonly ThinkingOption[] | undefined;
 };

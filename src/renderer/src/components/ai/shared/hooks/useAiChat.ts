@@ -6,6 +6,8 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { ipcRendererInvoke } from '../../../../utils/ipcRenderer/ipcBasics';
 import { IpcMainKey } from '../../../../consts/ipcRenderer';
+import { NodeIPCServerUrl } from '../../../../consts/request';
+import { request } from '../../../../utils/request';
 import type { YuanMessagePart } from '../types/parts';
 import type { FileUIPart } from '../Messages/Inputbar';
 import { ocrImagesToText } from '../utils/ocrImageToText';
@@ -47,6 +49,8 @@ export interface AiChatSseEvent {
   result?: unknown;
   approvalId?: string;
   toolCallId?: string;
+  // info 工具所属服务器名称（MCP 工具为服务器名，内置工具可为空）
+  serverName?: string;
   providerMetadata?: Record<string, unknown>;
   message?: string;
   code?: string;
@@ -76,6 +80,8 @@ export interface PendingApproval {
   toolCallId: string;
   toolName: string;
   toolArgs: Record<string, unknown>;
+  // info 工具所属服务器名称（可选，内置工具不传）
+  serverName?: string;
 }
 
 // info API 调用函数签名（泛型版，TParams 为具体请求参数类型）
@@ -147,8 +153,6 @@ interface AiChatSession {
   messages: AiChatMessage[];
   isStreaming: boolean;
   chatError: string | null;
-  // info compact 通知（上下文摘要压缩提示）
-  compactNotice?: string;
   abortController: AbortController | null;
   messageIdCounter: number;
   assistantIdCounter: number;
@@ -501,6 +505,7 @@ export function useAiChat<TParams = Record<string, unknown>>(
                       toolCallId: event.toolCallId ?? '',
                       toolName: event.toolName ?? '',
                       toolArgs: fromCache ?? {},
+                      serverName: event.serverName,
                     },
                   ];
                   cur.thinking += `\n\n[待审批] ${event.toolName}\n${safeStringify(fromCache)}\n`;
@@ -556,15 +561,6 @@ export function useAiChat<TParams = Record<string, unknown>>(
                   flushStreamingMessage();
                 }
                 return;
-              case 'compact': {
-                // info 上下文摘要压缩事件 — 更新状态供 UI 展示
-                if (event.compactStatus === 'complete' && event.summarizedMessageCount) {
-                  cur.compactNotice = `上下文已压缩（${event.summarizedMessageCount} 条消息 → 摘要）`;
-                } else if (event.compactStatus === 'error') {
-                  cur.compactNotice = '上下文压缩失败，已降级为裁剪模式';
-                }
-                break;
-              }
               case 'error': {
                 // info 错误事件 — 同时设置会话级横幅和消息级 data-error part
                 // info 会话级横幅提供即时反馈，消息级 part 由 ErrorBlock 渲染为结构化卡片
@@ -750,12 +746,19 @@ export function useAiChat<TParams = Record<string, unknown>>(
     async (approvalId: string, updatedInput?: Record<string, unknown>) => {
       const s = sessionStore.get(storeKeyRef.current);
       if (!s) return;
+      // info 从 pendingApprovals 查找对应条目，透传 toolName/toolArgs
+      // info 修复 B-P1-2：缺参导致续跑轮次不主动执行工具 → 结果不回填 → 重复弹审批
+      const approval = s.pendingApprovals.find(
+        (a) => a.approvalId === approvalId,
+      );
       try {
         await ipcRendererInvoke(IpcMainKey.AIToolApprovalRespond, {
           approvalId,
           approved: true,
           updatedInput,
           topicId: sessionKeyRef.current,
+          toolName: approval?.toolName,
+          toolArgs: approval?.toolArgs,
         });
         s.pendingApprovals = s.pendingApprovals.filter(
           (a) => a.approvalId !== approvalId,
@@ -772,11 +775,16 @@ export function useAiChat<TParams = Record<string, unknown>>(
     async (approvalId: string) => {
       const s = sessionStore.get(storeKeyRef.current);
       if (!s) return;
+      const approval = s.pendingApprovals.find(
+        (a) => a.approvalId === approvalId,
+      );
       try {
         await ipcRendererInvoke(IpcMainKey.AIToolApprovalRespond, {
           approvalId,
           approved: false,
           topicId: sessionKeyRef.current,
+          toolName: approval?.toolName,
+          toolArgs: approval?.toolArgs,
         });
         s.pendingApprovals = s.pendingApprovals.filter(
           (a) => a.approvalId !== approvalId,
@@ -798,6 +806,18 @@ export function useAiChat<TParams = Record<string, unknown>>(
       );
       if (approval) {
         s.alwaysAllowedTools.add(approval.toolName);
+      }
+      // info 持久化始终允许工具到后端（跨进程生命周期生效，重启后仍自动批准）
+      // info 非阻塞发送，失败不影响本次审批通过
+      if (approval?.toolName) {
+        request
+          .post(NodeIPCServerUrl.AIApprovalPolicyManage, {
+            action: 'add',
+            toolName: approval.toolName,
+          })
+          .catch((err: unknown) => {
+            console.error('[useAiChat] 持久化始终允许工具失败:', err);
+          });
       }
       try {
         await ipcRendererInvoke(IpcMainKey.AIToolApprovalRespond, {

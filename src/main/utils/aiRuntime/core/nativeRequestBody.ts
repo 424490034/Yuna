@@ -49,7 +49,7 @@ function stringifyToolOutput(output: unknown): string {
 
 // info 将图片 part 的 data 转为 OpenAI image_url 可用的 URL
 // info data 可能形态：纯 base64 字符串 / data URL / http(s) URL / URL 对象 / 二进制(Uint8Array|Buffer|ArrayBuffer)
-function toImageUrl(
+export function toImageUrl(
   data: LanguageModelV3DataContent,
   mediaType: string,
 ): string {
@@ -392,9 +392,10 @@ export function buildChatCompletionsBody(
         }
       }
     }
-    // info 对齐 page-agent toolChoice = 'required': 当 options.toolChoice 未传递时默认 required
+    // info 对齐 page-agent toolChoice 语义：options.toolChoice 未传递时默认 auto（模型自主决定是否调用工具）
+    // info 此前默认 required 会强制模型每轮必须调用工具，导致无需工具的场景也被迫选工具
     if (!body.tool_choice) {
-      body.tool_choice = 'required';
+      body.tool_choice = 'auto';
     }
   }
 

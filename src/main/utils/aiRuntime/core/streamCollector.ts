@@ -26,9 +26,16 @@ export async function collectStreamResult(
 
       if (step.toolResults) {
         for (const tr of step.toolResults) {
-          const existing = toolCallRecords.find(
-            (r) => r.toolName === tr.toolName && r.result === undefined,
-          );
+          // info B-P1-2: 优先按唯一 toolCallId 匹配，避免同一 step 内同名工具
+          // info 多次调用且完成顺序不一致时结果错配（此前仅按 toolName 匹配）
+          const trId = (tr as { toolCallId?: string }).toolCallId;
+          const existing =
+            (trId
+              ? toolCallRecords.find((r) => r.toolCallId === trId)
+              : undefined) ??
+            toolCallRecords.find(
+              (r) => r.toolName === tr.toolName && r.result === undefined,
+            );
           if (existing) {
             // info S3: 修复字段名 result → output（AI SDK 6.x 运行时字段为 output）
             // info 旧代码访问 tr.result 一直为 undefined，导致 toolCall 记录缺失结果

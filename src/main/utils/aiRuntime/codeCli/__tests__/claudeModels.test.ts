@@ -39,15 +39,21 @@ describe('hasClaudeDetailedModels', () => {
 });
 
 describe('stripClaudeDetailedModels', () => {
-  it('移除全部角色模型 env 键', () => {
+  it('移除 4 角色模型 env 键但保留 subagent 与主模型（对齐原版语义）', () => {
     const config = {
       env: {
         ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus',
         ANTHROPIC_DEFAULT_OPUS_MODEL_NAME: 'Opus',
+        CLAUDE_CODE_SUBAGENT_MODEL: 'claude-sonnet',
         ANTHROPIC_MODEL: 'claude-sonnet',
       },
     };
-    expect(stripClaudeDetailedModels(config)).toEqual({ env: { ANTHROPIC_MODEL: 'claude-sonnet' } });
+    expect(stripClaudeDetailedModels(config)).toEqual({
+      env: {
+        CLAUDE_CODE_SUBAGENT_MODEL: 'claude-sonnet',
+        ANTHROPIC_MODEL: 'claude-sonnet',
+      },
+    });
   });
 
   it('env 清空后整体移除 env 段', () => {

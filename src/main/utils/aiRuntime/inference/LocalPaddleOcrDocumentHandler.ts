@@ -3,7 +3,7 @@ import { FileProcessorFeature } from './FileProcessorHandler'
 
 /**
  * 本地 PaddleOCR 文档处理器
- * 复用现有 PaddleOCR 模型，增加 Markdown 格式转换层
+ * 仅支持图片文字识别（image_to_text），不支持文档转 Markdown
  */
 export class LocalPaddleOcrDocumentHandler implements FileProcessorHandler {
   readonly id = 'local-paddleocr'

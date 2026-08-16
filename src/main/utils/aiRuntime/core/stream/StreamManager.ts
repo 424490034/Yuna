@@ -578,7 +578,8 @@ export class StreamManager {
 
     // info 更新执行单元状态
     const execution = stream.executions.get(payload.executionId);
-    if (execution) {
+    // info 已中止/已报错的执行单元不覆盖终态（aborted 由 abort() 或广播方维护）
+    if (execution && execution.status !== 'aborted' && execution.status !== 'error') {
       execution.status = 'done';
       execution.finalMessage = payload.finalMessage;
       // info P2-A: 流正常完成时结束根 span（记录 success 状态）
@@ -895,6 +896,19 @@ export class StreamManager {
     if (reason !== 'approval-idle-timeout') {
       this.clearApprovalIdleTimeout(topicId);
     }
+
+    // info B-P1-5: 中止时同步拒绝该 topic 挂起的审批条目，前端审批卡片即时失效
+    // info 否则条目残留至超时（60s）才自动拒绝，期间用户批准会触发已中止的恢复流
+    // info 动态 import 避免循环依赖（approvalRegistry 位于 core/tools）
+    void import('../tools')
+      .then(({ getApprovalRegistry }) => {
+        getApprovalRegistry().abort(topicId, reason);
+      })
+      .catch((err: unknown) => {
+        aiLogger.warn(
+          `[StreamManager] 中止审批条目失败（不阻塞）: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
   }
 
   // info 私有：委托 AgentSessionRuntimeService 中止 pendingTurns
@@ -1036,31 +1050,6 @@ export class StreamManager {
     await Promise.allSettled(dispatches);
 
     this.cleanupDeadListeners(topicId);
-  }
-
-  // info 恢复流 — 审批通过后将 awaiting-approval 状态切换回 streaming
-  // info 缓冲策略：不清空缓冲区，保留已有 chunks 供 late-attach 重放
-  // info 后续 broadcastChunk 继续追加到同一执行单元的缓冲区
-  resumeStream(topicId: string, executionId: string): void {
-    const stream = this.activeStreams.get(topicId);
-    if (!stream) return;
-
-    // info 状态前置校验：仅 awaiting-approval 状态允许 resume
-    // info 防止将 done/error/aborted 的流错误"复活"
-    if (stream.status !== 'awaiting-approval') {
-      return;
-    }
-
-    const execution = stream.executions.get(executionId);
-    if (execution && execution.awaitingApproval) {
-      execution.status = 'streaming';
-      execution.awaitingApproval = false;
-    }
-
-    stream.status = 'streaming';
-
-    // info P1-F: 离开 awaiting-approval 时清除空闲超时定时器
-    this.clearApprovalIdleTimeout(topicId);
   }
 
   // info A9: 广播 topic 级错误到非持久化 Listener（持久化失败兜底）
@@ -1256,12 +1245,28 @@ export class StreamManager {
 
       // info 关联 abortController - model 的 abort 传播到 execution
       if (model.abortController) {
+        const modelAbort = model.abortController;
         const execAbort = execution.abortController;
-        model.abortController.signal.addEventListener('abort', () => {
-          if (!execAbort.signal.aborted) {
-            execAbort.abort('model-abort');
-          }
-        }, { once: true });
+        modelAbort.signal.addEventListener(
+          'abort',
+          () => {
+            if (!execAbort.signal.aborted) {
+              execAbort.abort('model-abort');
+            }
+          },
+          { once: true },
+        );
+        // info 反向关联 - execution 的 abort（用户停止/超时）传播到 model 的底层请求
+        // info 修复：Edge/Agent 路径此前只做 model→execution 单向关联,abort() 无法取消 LLM 请求
+        execAbort.signal.addEventListener(
+          'abort',
+          () => {
+            if (!modelAbort.signal.aborted) {
+              modelAbort.abort('execution-abort');
+            }
+          },
+          { once: true },
+        );
       }
 
       // info 启动 model.start 获取 loopPromise

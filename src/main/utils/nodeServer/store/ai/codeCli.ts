@@ -81,6 +81,18 @@ function isValidConfigsShape(raw: unknown): raw is CodeCliConfigs {
 class CodeCliStoreClass extends ListModel {
   modelKey = StoreStorageKey.CodeCliStore;
 
+  // info store 级写队列：串行化 legacy 迁移回写等读-改-写序列，防止与并发写交叉覆盖
+  private writeQueue: Promise<unknown> = Promise.resolve();
+
+  private enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.writeQueue.then(task, task);
+    this.writeQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
   constructor() {
     super();
     this.registerSqlCreate(async () => {
@@ -120,7 +132,8 @@ class CodeCliStoreClass extends ListModel {
     }
     if (isLegacyConfigShape(raw)) {
       const migrated = migrateLegacyConfig(raw);
-      await this.saveConfigs(migrated);
+      // info 迁移回写纳入 store 写队列，避免与并发迁移/写操作交叉覆盖
+      await this.enqueueWrite(() => this.saveConfigs(migrated));
       return migrated;
     }
     if (!isValidConfigsShape(raw)) {

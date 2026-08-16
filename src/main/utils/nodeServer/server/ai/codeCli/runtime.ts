@@ -1,5 +1,6 @@
 // info 编码 CLI 后端共享运行时：写队列 / provider 解析 / 网关覆盖 / 启动 env / 安装状态机
 
+import { aiLogger } from '../../../../logger';
 import { CodeCliStore } from '../../../store/ai/codeCli';
 import { CodeCli } from '../../../../../../shared/types/codeCli';
 import type {
@@ -16,6 +17,8 @@ import {
   getInstalledVersion,
 } from '../../../../aiRuntime/codeCli/packageManager';
 import { withoutTrailingApiVersion } from '../../../../aiRuntime/codeCli/configRender';
+// info gemini 网关哨兵地址格式化（网关解析侧统一剥离）
+import { formatGeminiGatewayModelId } from '../../../../../../shared/utils/apiGateway';
 
 // info 写队列：串行化所有写 store / 写磁盘操作，避免并发覆盖
 let configWriteQueue: Promise<unknown> = Promise.resolve();
@@ -27,6 +30,34 @@ export function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
     () => undefined,
   );
   return run;
+}
+
+// info 安装互斥锁：同一工具并发安装/升级时排队执行，
+// info 避免两个 npm install 并发写同一 prefix 互相踩踏（npm 自身锁冲突/状态机交错）
+const installLocks = new Map<CodeCliId, Promise<unknown>>();
+
+/**
+ * 在工具级安装锁内执行任务（后到者等待先到者完成后才执行）
+ * info 锁链始终吞错，排队者不被前一个失败影响；仅当自身是链尾时清理，避免误删后续排队者的锁
+ */
+async function withInstallLock<T>(
+  toolId: CodeCliId,
+  task: () => Promise<T>,
+): Promise<T> {
+  const prev = installLocks.get(toolId) ?? Promise.resolve();
+  const run = prev.then(task, task);
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  installLocks.set(toolId, tail);
+  try {
+    return await run;
+  } finally {
+    if (installLocks.get(toolId) === tail) {
+      installLocks.delete(toolId);
+    }
+  }
 }
 
 // info 工具语义 provider 名（写入配置文件 provider key 段，与部署域无关；OpenClaw 不走配置写盘链路）
@@ -71,10 +102,14 @@ export async function resolveProviderConfig(
     let account = await providerService.getAccount(providerId);
     if (!account) {
       const accounts = await providerService.listAccounts();
-      account =
-        accounts.find(
-          (item) => item.id === providerId || item.vendorId === providerId,
-        ) ?? null;
+      // info 精确 id 优先；vendorId 兜底仅在唯一匹配时采用，避免多账户共享 vendorId 时选错账户
+      account = accounts.find((item) => item.id === providerId) ?? null;
+      if (!account) {
+        const vendorMatches = accounts.filter(
+          (item) => item.vendorId === providerId,
+        );
+        if (vendorMatches.length === 1) account = vendorMatches[0];
+      }
     }
     if (!account) return null;
     const apiKey = await getApiKey(account.id);
@@ -84,8 +119,15 @@ export async function resolveProviderConfig(
       model: account.model || null,
       providerName: account.label || account.id,
       apiProtocol: account.apiProtocol,
+      headers: account.headers ?? undefined,
     };
-  } catch {
+  } catch (error) {
+    // info P2-4: 解析失败不能只吞错 — 记录错误便于排查 provider 配置/存储异常
+    aiLogger.warn(
+      `[codeCli] resolveProviderConfig 解析失败 providerId=${providerId}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
     return null;
   }
 }
@@ -109,17 +151,23 @@ export async function resolveGatewayRuntime(): Promise<{
   apiKey: string;
 } | null> {
   try {
-    const { resolveApiGatewayRuntime } = await import(
-      '../../../../aiRuntime/runtimes/claudeCode/settingsBuilder'
-    );
+    const { resolveApiGatewayRuntime } =
+      await import('../../../../aiRuntime/runtimes/claudeCode/settingsBuilder');
     return await resolveApiGatewayRuntime();
-  } catch {
+  } catch (error) {
+    // info P2-4: 网关运行时解析失败记录原因（懒加载/配置缺失均可能），避免静默降级
+    aiLogger.warn(
+      `[codeCli] resolveGatewayRuntime 解析失败: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
     return null;
   }
 }
 
 // info 网关覆盖：真实 key 不落盘，baseUrl/apiKey 指向本地网关，model 转为 providerId:apiModelId 地址格式
 // info modelOverride 可能是前端目录 id（provider/model），先剥离前缀再拼地址，避免双重前缀
+// info gemini 协议地址额外追加哨兵后缀，防止 gemini-cli 归一化改写 flash 尾缀模型
 export function applyGatewayOverride(
   resolved: ResolvedProviderConfig,
   gatewayRuntime: { baseUrl: string; apiKey: string },
@@ -128,10 +176,17 @@ export function applyGatewayOverride(
 ): ResolvedProviderConfig {
   const rawModel = modelOverride ?? resolved.model ?? '';
   const model = stripModelProviderPrefix(rawModel, providerId);
+  // info 依据协议分流：gemini 协议追加哨兵，其余协议保持裸地址
+  const finalModel =
+    model && resolved.apiProtocol === 'google-gemini'
+      ? formatGeminiGatewayModelId(providerId, model)
+      : model
+        ? `${providerId}:${model}`
+        : null;
   return {
     apiKey: gatewayRuntime.apiKey,
     baseUrl: gatewayRuntime.baseUrl,
-    model: model ? `${providerId}:${model}` : null,
+    model: finalModel,
     providerName: resolved.providerName,
     // info 网关按供应商协议转发，协议需保留用于 npm/pi api 推导
     apiProtocol: resolved.apiProtocol,
@@ -171,6 +226,8 @@ export function buildLaunchEnv(
           resolved.baseUrl,
         );
       if (gateway) env.GOOGLE_GENAI_API_VERSION = 'v1beta';
+      // info 网关哨兵地址透传给 CLI，解析侧由网关统一剥离
+      if (model) env.GEMINI_MODEL = model;
       break;
     case CodeCli.QWEN_CODE:
       if (resolved.apiKey) env.CHERRY_QWEN_API_KEY = resolved.apiKey;
@@ -218,22 +275,49 @@ export async function runPackageInstall(
   preset: CodeCliToolPreset,
   pendingStatus: 'installing' | 'updating',
 ): Promise<{ ok: boolean; message?: string; version?: string }> {
-  if (!(await saveInstallStatus(preset.id, pendingStatus))) {
-    return { ok: false, message: '保存安装状态失败，请检查磁盘空间' };
-  }
+  // info P1-4: 同工具安装/升级互斥 — 并发点击安装时排队执行，避免 npm 并发写 prefix 与状态机交错
+  return withInstallLock(preset.id, async () => {
+    if (!(await saveInstallStatus(preset.id, pendingStatus))) {
+      return { ok: false, message: '保存安装状态失败，请检查磁盘空间' };
+    }
 
-  const install = await installPackage(preset.packageName);
-  if (!install.ok) {
-    await saveInstallStatus(preset.id, 'error');
-    return { ok: false, message: install.message };
+    const install = await installPackage(preset.packageName);
+    if (!install.ok) {
+      await saveInstallStatus(preset.id, 'error');
+      return { ok: false, message: install.message };
+    }
+    const version = await getInstalledVersion(preset);
+    if (
+      !(await saveInstallStatus(preset.id, 'installed', version ?? undefined))
+    ) {
+      return { ok: false, message: '安装成功但保存状态失败，请检查磁盘空间' };
+    }
+    return { ok: true, version: version ?? undefined };
+  });
+}
+
+// info 懒安装前置校验：启动前探测磁盘可执行文件，未装则自动安装（磁盘是事实源）
+// info 严格 null 视为未装触发安装；探测异常（undefined/throw）时按 store 状态兜底，installed 不阻塞、其余触发安装
+export async function ensureToolInstalled(
+  preset: CodeCliToolPreset,
+): Promise<{ ok: boolean; message?: string }> {
+  let version: string | null | undefined;
+  try {
+    version = await getInstalledVersion(preset);
+  } catch {
+    version = undefined;
   }
-  const version = await getInstalledVersion(preset);
-  if (
-    !(await saveInstallStatus(preset.id, 'installed', version ?? undefined))
-  ) {
-    return { ok: false, message: '安装成功但保存状态失败，请检查磁盘空间' };
+  // info 已装（探测到版本）或探测异常但 store 记录已装：直接放行
+  if (version) return { ok: true };
+  if (version === undefined) {
+    const configs = await CodeCliStore.getConfigs();
+    if (configs[preset.id]?.installStatus === 'installed') return { ok: true };
   }
-  return { ok: true, version: version ?? undefined };
+  // info 未装：走既有安装编排（互斥锁 + 状态机 + 版本回读）
+  const result = await runPackageInstall(preset, 'installing');
+  return result.ok
+    ? { ok: true }
+    : { ok: false, message: `安装失败：${result.message ?? '未知错误'}` };
 }
 
 // info 掩码 API Key（保留前 4 后 4 位，防止经局域网/HTTP 明文下发完整密钥）

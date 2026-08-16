@@ -140,9 +140,9 @@ export class MemorySyncStorage<T = unknown> implements ISyncStorage<T> {
   // info 列出所有条目
   async list(options?: StorageQueryOptions): Promise<StorageEntry<T>[]> {
     const now = Date.now();
-    // info 过滤过期条目
+    // info 过滤过期条目（严格大于，与 read/cleanExpired 的 `<=` 过期判定对称）
     const entries = Array.from(this.store.values()).filter(
-      (e) => !e.expiresAt || e.expiresAt >= now,
+      (e) => !e.expiresAt || e.expiresAt > now,
     );
 
     // info 排序
@@ -188,7 +188,8 @@ export class MemorySyncStorage<T = unknown> implements ISyncStorage<T> {
     const now = Date.now();
     let count = 0;
     for (const entry of this.store.values()) {
-      if (!entry.expiresAt || entry.expiresAt >= now) {
+      // info 未过期判定与 read/cleanExpired 的 `<=` 过期判定对称（相等即过期）
+      if (!entry.expiresAt || entry.expiresAt > now) {
         count++;
       }
     }
@@ -428,7 +429,8 @@ export class FileSyncStorage<T = unknown> implements ISyncStorage<T> {
         );
         const entry: StorageEntry<T> = JSON.parse(content);
 
-        if (!entry.expiresAt || entry.expiresAt >= now) {
+        // info 未过期判定与 read/cleanExpired 的 `<=` 过期判定对称（相等即过期）
+        if (!entry.expiresAt || entry.expiresAt > now) {
           count++;
         }
       } catch {

@@ -5,6 +5,7 @@ import { tool as aiTool, jsonSchema } from 'ai';
 import { getToolRegistry } from '../core/tools';
 import { McpClientRuntime } from './McpClientRuntime';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
+import { isMcpToolForcePromptBySource } from './mcpSourcePolicy';
 import type { ToolEntry } from '../core/tools/types';
 import type { McpCallToolResponse, McpServerConfig, McpTool } from './types';
 import { aiLogger } from '../../logger';
@@ -51,10 +52,13 @@ export function isMcpToolForServer(
 // info 图片/资源等已交付给用户的内容用 [Image: ...] / [Resource: ...] 标注，模型据此理解上下文
 // info @param result MCP 工具调用完整响应
 // info @returns 模型可读的文本摘要（多 part 用换行连接）
+// info B-P1-4: 摘要最大长度上限 — 超大结果（大文件内容/长日志）截断，避免撑爆模型上下文
+const MAX_TOOL_RESULT_SUMMARY_LENGTH = 32 * 1024;
+
 function mcpResultToTextSummary(result: McpCallToolResponse): string {
   // info 响应异常时退化为 JSON 字符串，避免模型看到空内容
   if (!result || !result.content || !Array.isArray(result.content)) {
-    return JSON.stringify(result);
+    return JSON.stringify(result).slice(0, MAX_TOOL_RESULT_SUMMARY_LENGTH);
   }
 
   const parts: string[] = [];
@@ -84,7 +88,12 @@ function mcpResultToTextSummary(result: McpCallToolResponse): string {
         break;
     }
   }
-  return parts.join('\n');
+  const summary = parts.join('\n');
+  // info B-P1-4: 超出上限时截断并标注，保留模型决策所需的前缀信息
+  if (summary.length > MAX_TOOL_RESULT_SUMMARY_LENGTH) {
+    return `${summary.slice(0, MAX_TOOL_RESULT_SUMMARY_LENGTH)}\n...[MCP 工具结果过长已截断，原始长度 ${summary.length} 字符]`;
+  }
+  return summary;
 }
 
 // info 构建单个 MCP 工具的 ToolEntry
@@ -98,6 +107,8 @@ function buildMcpToolEntry(
 ): ToolEntry {
   const toolName = buildToolName(server.name, mcpTool.name);
   const isAutoApprove = (server.autoApproveTools || []).includes(mcpTool.name);
+  // info 源级强制审批：disabledAutoApproveTools 精确匹配的工具即使列在 autoApproveTools 也必须审批
+  const isForcePrompt = isMcpToolForcePromptBySource(server, mcpTool);
 
   return {
     name: toolName,
@@ -152,6 +163,10 @@ function buildMcpToolEntry(
         type: 'text' as const,
         value: mcpResultToTextSummary(output),
       }),
+      // info 审批门控：非 autoApprove 或源级强制审批的 MCP 工具触发审批弹窗
+      // info 恢复完整审批后,敏感 MCP 工具（读写文件/执行命令等）需用户确认后才执行
+      needsApproval:
+        isForcePrompt || !isAutoApprove ? async () => true : undefined,
     }),
   };
 }

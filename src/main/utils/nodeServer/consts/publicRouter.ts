@@ -124,8 +124,4 @@ export enum PublicNodeIPCServerUrl {
   ChannelTelegramWebhook = '/channels/telegram/webhook',
   ChannelFeishuWebhook = '/channels/feishu/webhook',
   ChannelWechatWebhook = '/channels/wechat/webhook',
-
-  // info API 网关端点
-  GatewayOpenAI = '/v1/chat/completions',
-  GatewayAnthropic = '/v1/messages',
 }

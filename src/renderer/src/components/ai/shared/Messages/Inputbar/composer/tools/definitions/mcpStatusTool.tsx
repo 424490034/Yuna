@@ -8,11 +8,15 @@ import type { ComposerToolLauncher } from '../../toolLauncher';
 import type { QuickPanelListItem } from '../../quickPanel/types';
 import { useMcpServers } from '../../adapter/useMcpServers';
 import { useMcpRuntimeStatusMap } from '../../adapter/useMcpRuntimeStatusMap';
+import { usePreference } from '../../adapter/usePreference';
 import type { McpServer } from '../../adapter/useMcpServers';
 import type { McpRuntimeStatus } from '../../adapter/useMcpRuntimeStatusMap';
 
 // info MCP 状态启动器 ID
 const MCP_STATUS_LAUNCHER_ID = 'mcp-status';
+
+// info 聊天默认 MCP 模式（与参考实现 DEFAULT_MCP_MODE 对齐）
+const DEFAULT_MCP_MODE = 'auto';
 
 // info 创建空 MCP 状态项
 const createEmptyMcpStatusItem = (label: string): QuickPanelListItem => {
@@ -154,8 +158,12 @@ const McpStatusToolRuntime = ({ context }: { context: McpStatusToolContext }) =>
   // 通过 useMcpRuntimeStatusMap(mcpServers) 获取运行时状态
   const mcpStatuses = useMcpRuntimeStatusMap(mcpServers);
 
-  // info 当前 chat 模式下默认 auto 模式，后续可接入 usePreference 配置化
-  const mode: string | undefined = scope === 'chat' ? 'auto' : undefined;
+  // info MCP 运行模式配置（chat 作用域从持久化偏好读取，未配置时默认 auto）
+  const [mcpMode] = usePreference<string>('mcpMode');
+
+  // info 计算 MCP 模式：chat 使用配置值，其他作用域不展示模式
+  const mode: string | undefined =
+    scope === 'chat' ? (mcpMode ?? DEFAULT_MCP_MODE) : undefined;
   const bindingPanelEditable = scope === 'agent' || mode === 'manual';
   const canEditBindings = scope === 'agent' || (scope === 'chat' && mode === 'manual');
 

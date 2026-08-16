@@ -29,7 +29,6 @@ const webSearchTool = defineTool({
       return (
         <WebSearchToolRuntime
           launcher={ctx.launcher}
-          assistantId=""
           webSearchEnabled={ctx.state.webSearchEnabled}
           setWebSearchEnabled={ctx.actions.setWebSearchEnabled}
         />

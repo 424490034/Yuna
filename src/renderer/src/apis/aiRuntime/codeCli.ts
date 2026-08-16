@@ -11,6 +11,7 @@ import type {
   TerminalInfo,
   LaunchToolInput,
   ResolvedProviderConfig,
+  CliConnectionAuditResult,
 } from '../../../../shared/types/codeCli';
 
 // info 重新导出共享类型（旧结构，T12 删除旧页面后清理）
@@ -24,6 +25,7 @@ export type {
   TerminalInfo,
   LaunchToolInput,
   ResolvedProviderConfig,
+  CliConnectionAuditResult,
 };
 
 // info 配置写入入参（与后端 WriteConfigInput 对齐）
@@ -43,6 +45,8 @@ export interface WriteCliConfigInput {
   // info raw 多文件原样写回（仅允许受管目标路径）
   rawWrite?: boolean;
   files?: { target: string; content: string }[];
+  // info Claude detailed 模式：不写主模型，角色模型写 env（区别于 model:undefined 的"未传"）
+  noPrimaryModel?: boolean;
 }
 
 // info 读取磁盘配置文件返回项
@@ -196,6 +200,26 @@ export const useClearCodeCliConfig = () =>
   useRequest<{ data: { success: boolean; message?: string } }, { toolId: string }>(
     {
       url: NodeIPCServerUrl.CodeCliClearConfig,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 连接对账（磁盘配置 vs 面板所选连接） */
+export const useGetCliConnection = () =>
+  useRequest<{ data: CliConnectionAuditResult }, { toolId: string }>(
+    {
+      url: NodeIPCServerUrl.CodeCliGetConnection,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** Claude OAuth 登录状态探测（只读不取值） */
+export const useCheckClaudeLogin = () =>
+  useRequest<{ data: { loggedIn: boolean; source: 'keychain' | 'file' | 'none' } }, undefined>(
+    {
+      url: NodeIPCServerUrl.CodeCliCheckClaudeLogin,
       method: 'post',
     },
     { manual: true },

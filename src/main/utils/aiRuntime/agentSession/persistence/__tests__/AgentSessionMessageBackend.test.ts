@@ -54,6 +54,9 @@ import {
   clearRuntimeResumeToken,
 } from '../AgentSessionMessageBackend';
 
+// info AgentSessionMessageEntity 类型（仅用于测试构造类型标注，不引入运行时依赖）
+import type { AgentSessionMessageEntity } from '../AgentSessionMessageBackend';
+
 describe('resumeToken 持久化（断裂点 5.1）', () => {
   beforeEach(() => {
     resetElectronStoreData();
@@ -146,6 +149,111 @@ describe('resumeToken 持久化（断裂点 5.1）', () => {
     jest.resetModules();
     const phase3 = await import('../AgentSessionMessageBackend');
     expect(phase3.getLastRuntimeResumeToken('sess-clear-restart')).toBeUndefined();
+  });
+});
+
+// info AgentSessionMessageBackend 消息落库单元测试（P0-1：消息真实持久化）
+// info 覆盖 saveMessage / saveMessageWithTimings / getSessionMessages / clearSessionMessages
+describe('AgentSessionMessageBackend 消息持久化', () => {
+  beforeEach(() => {
+    resetElectronStoreData();
+    jest.resetModules();
+  });
+
+  afterEach(() => {
+    resetElectronStoreData();
+    jest.resetModules();
+  });
+
+  // info 基础实体构造（显式标注返回类型，role 保持字面量联合）
+  function buildEntity(overrides: Partial<AgentSessionMessageEntity> = {}): AgentSessionMessageEntity {
+    return {
+      sessionId: 'sess-msg',
+      topicId: 'topic-1',
+      turnId: 'turn-1',
+      role: 'assistant',
+      content: 'hello',
+      createdAt: 123,
+      ...overrides,
+    };
+  }
+
+  it('saveMessage 后可通过 getSessionMessages 读取', async () => {
+    const module = await import('../AgentSessionMessageBackend');
+    const backend = new module.AgentSessionMessageBackend();
+    await backend.saveMessage(buildEntity());
+
+    const messages = module.getSessionMessages('sess-msg');
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({
+      sessionId: 'sess-msg',
+      turnId: 'turn-1',
+      role: 'assistant',
+      content: 'hello',
+    });
+  });
+
+  it('saveMessage 多次保存按顺序追加', async () => {
+    const module = await import('../AgentSessionMessageBackend');
+    const backend = new module.AgentSessionMessageBackend();
+    await backend.saveMessage(buildEntity({ turnId: 'turn-1' }));
+    await backend.saveMessage(buildEntity({ turnId: 'turn-2' }));
+
+    const messages = module.getSessionMessages('sess-msg');
+    expect(messages.map((m) => m.turnId)).toEqual(['turn-1', 'turn-2']);
+  });
+
+  it('saveMessageWithTimings 会附带语义时间', async () => {
+    const module = await import('../AgentSessionMessageBackend');
+    const backend = new module.AgentSessionMessageBackend();
+    await backend.saveMessageWithTimings(buildEntity(), {
+      firstTextAt: 10,
+      streamingEndedAt: 20,
+    });
+
+    const messages = module.getSessionMessages('sess-msg');
+    expect(messages[0]?.semanticTimings).toEqual({
+      firstTextAt: 10,
+      streamingEndedAt: 20,
+    });
+  });
+
+  it('进程重启后消息仍可从持久化存储恢复', async () => {
+    // info 第一阶段：写入消息
+    const phase1 = await import('../AgentSessionMessageBackend');
+    const backend = new phase1.AgentSessionMessageBackend();
+    await backend.saveMessage(buildEntity({ content: 'persist-me' }));
+
+    // info 第二阶段：模拟进程重启（模块缓存清除 + 单例重建，但不清理 storeData）
+    jest.resetModules();
+    const phase2 = await import('../AgentSessionMessageBackend');
+    const messages = phase2.getSessionMessages('sess-msg');
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.content).toBe('persist-me');
+  });
+
+  it('clearSessionMessages 清除后读取为空', async () => {
+    const module = await import('../AgentSessionMessageBackend');
+    const backend = new module.AgentSessionMessageBackend();
+    await backend.saveMessage(buildEntity());
+    expect(module.getSessionMessages('sess-msg')).toHaveLength(1);
+
+    module.clearSessionMessages('sess-msg');
+    expect(module.getSessionMessages('sess-msg')).toHaveLength(0);
+  });
+
+  it('不同会话的消息互不干扰', async () => {
+    const module = await import('../AgentSessionMessageBackend');
+    const backend = new module.AgentSessionMessageBackend();
+    await backend.saveMessage(buildEntity({ sessionId: 'sess-a' }));
+    await backend.saveMessage(buildEntity({ sessionId: 'sess-b' }));
+
+    expect(module.getSessionMessages('sess-a')).toHaveLength(1);
+    expect(module.getSessionMessages('sess-b')).toHaveLength(1);
+
+    module.clearSessionMessages('sess-a');
+    expect(module.getSessionMessages('sess-a')).toHaveLength(0);
+    expect(module.getSessionMessages('sess-b')).toHaveLength(1);
   });
 });
 

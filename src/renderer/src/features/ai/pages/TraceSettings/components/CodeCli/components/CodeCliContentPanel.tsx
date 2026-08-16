@@ -2,7 +2,7 @@
 // info 差异：供应商管理位于 OpenClaw 应用内，添加供应商入口以提示引导（无跳转通道）
 import { useEffect, useState } from 'react';
 import styled from 'styled-components';
-import { Button, Input, message } from 'antd';
+import { Alert, Button, Input, message } from 'antd';
 import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../../../styles/Color';
 import { FontSize } from '../../../../../../../styles/FontSize';
@@ -78,6 +78,12 @@ export interface CodeCliContentPanelProps {
   onReorder: (nextProviders: ProviderAccount[]) => void | Promise<void>;
   // info 正在启用/停用的 provider id（对应行按钮展示 loading）
   togglingProviderId?: string | null;
+  // info 连接对账不一致警示数据（null 不展示警示条）
+  connectionMismatch?: { currentModel: string; onDiskModel: string | null } | null;
+  // info Claude own-login 登录状态（null 未探测/不适用，行内 Tag 展示）
+  claudeLoginStatus?: boolean | null;
+  // info own-login 去登录回调（拉起终端执行 CLI 登录流）
+  onLogin?: () => void;
 }
 
 // info 内容面板滚动容器
@@ -122,6 +128,11 @@ const SearchInput = styled(Input)`
   width: 200px;
 `;
 
+// info 连接对账不一致警示条（常驻顶部，styled 替代内联样式）
+const ConnectionAlert = styled(Alert)`
+  margin-bottom: 12px;
+`;
+
 // info provider-less 提示
 const ProviderlessHint = styled.div`
   padding: 12px 16px;
@@ -163,6 +174,9 @@ export function CodeCliContentPanel({
   onToggleCurrent,
   onReorder,
   togglingProviderId,
+  connectionMismatch,
+  claudeLoginStatus,
+  onLogin,
 }: CodeCliContentPanelProps) {
   // info 供应商搜索关键字
   const [providerSearch, setProviderSearch] = useState('');
@@ -219,6 +233,16 @@ export function CodeCliContentPanel({
           onOpenChange={(open) => !open && setShowInstallError(false)}
         />
 
+        {connectionMismatch && (
+          // info 连接对账不一致警示条（磁盘配置与面板所选不一致时展示）
+          <ConnectionAlert
+            type="warning"
+            showIcon
+            message="磁盘配置与面板所选连接不一致"
+            description={`磁盘当前模型：${connectionMismatch.onDiskModel ?? '（无）'}，面板所选：${connectionMismatch.currentModel}。建议在下方重新保存配置以同步。`}
+          />
+        )}
+
         {providerState.providerless || versionCard.gatewayMode ? (
           // info provider-less / OpenClaw 工具提示（CLI 内登录或独立 gateway 管理）
           <ProviderlessHint>
@@ -254,6 +278,8 @@ export function CodeCliContentPanel({
               searchTerm={providerSearch}
               togglingProviderId={togglingProviderId}
               toolName={activeMeta.label}
+              claudeLoginStatus={claudeLoginStatus}
+              onLogin={onLogin}
             />
             {/* info 添加供应商入口（供应商管理位于 OpenClaw 应用内，以提示引导） */}
             <AddProviderButton

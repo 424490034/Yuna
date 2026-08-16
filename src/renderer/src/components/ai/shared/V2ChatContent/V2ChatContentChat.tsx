@@ -26,6 +26,8 @@ export interface V2ChatContentChatProps extends Omit<
   initialMessages?: ChatHistoryMessage[];
   // info 对话错误回调（可选，独立模式时使用）
   onChatError?: (error: Error) => void;
+  // info 发送消息时透传的请求体扩展字段（如 agentSessionParams，IpcChatTransport 据此走 Agent Session 路径）
+  sendExtraBody?: Record<string, unknown>;
 }
 
 /**
@@ -58,6 +60,7 @@ export function V2ChatContentChat({
   chat,
   initialMessages = [],
   onChatError,
+  sendExtraBody,
   config,
   ...rest
 }: V2ChatContentChatProps): JSX.Element {
@@ -79,6 +82,7 @@ export function V2ChatContentChat({
       role: m.role,
       content: m.content,
       ...(m.thinking ? { thinking: m.thinking } : {}),
+      ...(m.toolParts?.length ? { toolParts: m.toolParts } : {}),
       timestamp: m.timestamp ?? Date.now(),
     }));
   }, [hasChat, chat, chatWithHistory.messages]);
@@ -111,10 +115,13 @@ export function V2ChatContentChat({
       if (hasChat) {
         chat?.sendMessage?.(message, modelId, _capabilities as never);
       } else {
-        chatWithHistory.sendMessage(message, { modelId });
+        chatWithHistory.sendMessage(message, {
+          modelId,
+          ...(sendExtraBody ? { extraBody: sendExtraBody } : {}),
+        });
       }
     },
-    [hasChat, chat, chatWithHistory],
+    [hasChat, chat, chatWithHistory, sendExtraBody],
   );
 
   // info 停止生成

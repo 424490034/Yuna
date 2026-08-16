@@ -2,7 +2,7 @@ import type {
   LanguageModelV3CallOptions,
   LanguageModelV3Prompt,
 } from '@ai-sdk/provider';
-import { toOpenAiTools } from './nativeRequestBody';
+import { toOpenAiTools, toImageUrl } from './nativeRequestBody';
 
 // info 将工具返回输出转为 Responses API 可接收的字符串
 function stringifyToolOutput(output: unknown): string {
@@ -78,12 +78,23 @@ export function toResponsesInput(prompt: LanguageModelV3Prompt): {
     }
 
     if (message.role === 'user') {
+      // info 多模态支持：文本 → input_text，图片 file part → input_image
+      // info 此前仅提取文本，图片被静默丢弃导致视觉请求失效
+      const content: Array<Record<string, unknown>> = [];
       const text = readTextParts(message.content, 'text');
       if (text) {
-        input.push({
-          role: 'user',
-          content: [{ type: 'input_text', text }],
-        });
+        content.push({ type: 'input_text', text });
+      }
+      for (const part of message.content) {
+        if (part.type === 'file' && part.mediaType.startsWith('image/')) {
+          content.push({
+            type: 'input_image',
+            image_url: toImageUrl(part.data, part.mediaType),
+          });
+        }
+      }
+      if (content.length > 0) {
+        input.push({ role: 'user', content });
       }
       continue;
     }
@@ -226,11 +237,23 @@ export function buildResponsesBody(
   }
 
   if (options.temperature !== undefined) {
-    body.temperature = Math.min(options.temperature, 1);
+    // info 温度不钳位：Responses API 支持 0-2（gpt-4o/o 系列），
+    // info 此前 Math.min(…, 1) 限制上限导致高温度请求被静默改写
+    body.temperature = options.temperature;
   }
 
   if (options.topP !== undefined) {
     body.top_p = options.topP;
+  }
+
+  // info 推理力度透传（Responses API: reasoning.effort），来源与 chat/completions 一致：
+  // info providerOptions.openai.reasoningEffort
+  const providerOptions = options.providerOptions as
+    | Record<string, Record<string, unknown>>
+    | undefined;
+  const reasoningEffort = providerOptions?.openai?.reasoningEffort;
+  if (typeof reasoningEffort === 'string' && reasoningEffort) {
+    body.reasoning = { effort: reasoningEffort };
   }
 
   if (options.maxOutputTokens !== undefined) {

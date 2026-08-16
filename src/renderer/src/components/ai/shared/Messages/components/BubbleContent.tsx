@@ -115,10 +115,6 @@ interface BubbleContentProps {
   isStreaming: boolean;
   /** 消息角色 */
   role: 'user' | 'assistant';
-  /** 消息 ID */
-  messageId?: string;
-  /** 最后一条 assistant 消息的 ID */
-  lastAssistantId?: string | null;
   /** @提及的模型 ID 列表 */
   mentionedModels?: string[];
   /** Token 用量信息 */
@@ -143,8 +139,6 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
   content,
   isStreaming,
   role,
-  messageId: _messageId,
-  lastAssistantId: _lastAssistantId,
   mentionedModels,
   tokenUsage,
   isPending,

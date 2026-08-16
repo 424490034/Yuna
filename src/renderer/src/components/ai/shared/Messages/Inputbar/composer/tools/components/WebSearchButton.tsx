@@ -1,5 +1,5 @@
 // info 网络搜索按钮 — 注册网络搜索开关启动器，点击后切换助手联网搜索状态
-// info 参考 WebSearchButton 适配
+// info 启用状态由 Composer 本地状态驱动（webSearchEnabled），不依赖助手 ID 持久化
 
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { GlobalOutlined } from '@ant-design/icons';
@@ -9,8 +9,6 @@ import { useWebSearchProviders } from '../../adapter/useWebSearchProviders';
 
 // info 网络搜索按钮 Props
 interface WebSearchButtonProps {
-  // info 助手 ID
-  assistantId: string;
   // info 启动器 API
   launcher: ToolLauncherApi;
   // info 网络搜索启用状态
@@ -23,7 +21,7 @@ interface WebSearchButtonProps {
 // info 网络搜索工具运行时组件（Headless）
 // info 渲染 null，仅通过 useEffect 注册启动器
 export const WebSearchToolRuntime: React.FC<WebSearchButtonProps> = (props) => {
-  const { assistantId: _assistantId, launcher, webSearchEnabled, setWebSearchEnabled } = props;
+  const { launcher, webSearchEnabled, setWebSearchEnabled } = props;
 
   const canUseWebSearch = props.model?.supportsWebSearch ?? true;
 

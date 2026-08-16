@@ -1,4 +1,5 @@
-import type { ModelMessage, ToolSet, TextPart, ImagePart, FilePart, PrepareStepFunction, StopCondition, TelemetrySettings } from 'ai';
+import type { ModelMessage, ToolSet, TextPart, ImagePart, FilePart, PrepareStepFunction, StopCondition, TelemetrySettings, ToolChoice } from 'ai';
+import type { ProviderOptions } from '@ai-sdk/provider-utils';
 import type { AnyAgentTool } from '../../ai/tools/_shared/toolTypes';
 import type { AiRuntimeProviderCompatContext } from '../compat/providerCompatTypes';
 import type { HooksRunner } from '../../aiHelper/aiRuntime/core/hooks';
@@ -96,8 +97,14 @@ export interface AiRuntimeStreamParams {
   topP?: number;
   // info 最大输出 Token 数（默认取 Provider 默认值）
   maxTokens?: number;
+  // info C-P1-2: 工具选择策略（网关 tool_choice 参数映射而来，透传给 AI SDK streamText）
+  // info 'auto' | 'none' | 'required' 或 { type: 'tool', toolName }（指定强制调用某工具）
+  toolChoice?: ToolChoice<Record<string, unknown>>;
   // info 推理力度（仅 o-series/reasoning 模型有效：'none' | 'low' | 'medium' | 'high' | 'xhigh'）
   reasoningEffort?: string;
+  // info P0-3: 透传 provider-specific options（gateway 由 converter.extractProviderOptions 产出）
+  // info 覆盖 reasoningEffort 分支（已含各 provider 的 thinking/reasoning 映射）
+  providerOptions?: ProviderOptions;
   // info 运行时配置覆盖（按请求指定账户，跳过全局配置解析）
   runtimeConfigOverride?: AIAssistantRuntimeConfig;
 

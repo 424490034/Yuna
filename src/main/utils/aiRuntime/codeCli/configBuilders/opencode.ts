@@ -33,6 +33,25 @@ function buildOpenCodeModelLimit(
   return undefined;
 }
 
+// info OpenCode 供应商请求 options：headers 过滤出 string 值条目（对齐原版空对象不写）
+function buildOpenCodeProviderOptions(
+  resolved: BuildConfigContext['resolved'],
+): { apiKey: string; baseURL: string; headers?: Record<string, string> } {
+  const options: { apiKey: string; baseURL: string; headers?: Record<string, string> } = {
+    apiKey: resolved.apiKey,
+    // info OpenCode 的 AI SDK 会追加 /messages，baseURL 需要完整 /v1 端点
+    baseURL: formatApiHost(resolved.baseUrl),
+  };
+  // info headers 值逐项 typeof 过滤（resolved.headers 值类型宽，需收窄为 string）
+  const headers = Object.fromEntries(
+    Object.entries(resolved.headers ?? {})
+      .filter(([, value]) => typeof value === 'string')
+      .map(([key, value]) => [key, value as string]),
+  ) as Record<string, string>;
+  if (Object.keys(headers).length > 0) options.headers = headers;
+  return options;
+}
+
 // info OpenCode 推理模型 options（按供应商协议写对应协议字段，与 cherry 对齐）
 // info anthropic 写 thinking 预算、google 写 thinkingConfig、openai 兼容写 reasoningEffort
 function buildOpenCodeModelOptions(
@@ -115,11 +134,7 @@ export function buildOpenCodeFiles(
       [key]: {
         npm,
         name: key,
-        options: {
-          apiKey: resolved.apiKey,
-          // info OpenCode 的 AI SDK 会追加 /messages，baseURL 需要完整 /v1 端点
-          baseURL: formatApiHost(resolved.baseUrl),
-        },
+        options: buildOpenCodeProviderOptions(resolved),
         // info 模型元数据：展示名回退 id，contextWindow 有效时写 limit.context，推理模型按协议写 options
         models: {
           [resolved.model]: buildOpenCodeModelConfig(

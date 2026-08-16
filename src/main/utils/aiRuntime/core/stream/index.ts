@@ -3,7 +3,6 @@
 
 export { StreamBuffer } from './StreamBuffer';
 export { KeyedMutex } from './KeyedMutex';
-export { SseListener } from './listeners/SseListener';
 // info TraceFlushListener - 流终态时自动 flush trace span 到磁盘
 export { TraceFlushListener } from './listeners/TraceFlushListener';
 // info TD4: buildCompactReplay 从 StreamManager.ts 拆分至独立模块

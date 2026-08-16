@@ -177,26 +177,137 @@ export function __resetResumeTokenStoreForTesting(): void {
   ).store.set('tokens', {});
 }
 
+// info Agent Session 消息持久化存储结构
+// info 键为 sessionId，值为该会话的消息列表（按保存顺序追加）
+interface AgentSessionMessageStoreSchema {
+  // info sessionId -> 消息列表
+  messages: Record<string, AgentSessionMessageEntity[]>;
+}
+
+// info Agent Session 消息持久化存储单例
+// info 使用 electron-store 跨进程生命周期持久化（进程重启后消息仍可恢复）
+// info 同时维护内存 Map 作为读写缓存，避免频繁磁盘读写
+class AgentSessionMessagePersistence {
+  // info 单例实例
+  private static instance: AgentSessionMessagePersistence;
+  // info electron-store 实例（进程级单例，自动持久化到磁盘）
+  private readonly store: Store<AgentSessionMessageStoreSchema>;
+  // info 内存缓存层（读时优先命中缓存，未命中查询持久化）
+  private readonly cache = new Map<string, AgentSessionMessageEntity[]>();
+
+  private constructor() {
+    this.store = new Store<AgentSessionMessageStoreSchema>({
+      name: 'agent-session-messages',
+      defaults: { messages: {} },
+    });
+    // info 启动时将持久化数据加载到内存缓存
+    // info 防御 undefined/null（兼容测试 mock 或异常的持久化数据）
+    const persisted = this.store.get('messages', {}) ?? {};
+    for (const [sessionId, list] of Object.entries(persisted)) {
+      if (Array.isArray(list)) {
+        this.cache.set(sessionId, list);
+      }
+    }
+  }
+
+  // info 获取单例实例
+  static getInstance(): AgentSessionMessagePersistence {
+    if (!AgentSessionMessagePersistence.instance) {
+      AgentSessionMessagePersistence.instance = new AgentSessionMessagePersistence();
+    }
+    return AgentSessionMessagePersistence.instance;
+  }
+
+  // info 追加保存消息（同步写缓存 + 落盘）
+  save(entity: AgentSessionMessageEntity): void {
+    const list = this.cache.get(entity.sessionId) ?? [];
+    list.push(entity);
+    this.cache.set(entity.sessionId, list);
+    this.persistToStore();
+  }
+
+  // info 获取指定会话的消息列表（按保存顺序，优先命中缓存）
+  get(sessionId: string): AgentSessionMessageEntity[] {
+    if (this.cache.has(sessionId)) {
+      return [...(this.cache.get(sessionId) ?? [])];
+    }
+    // info 缓存未命中时回查持久化存储
+    const persisted = this.store.get('messages', {}) ?? {};
+    const list = persisted[sessionId];
+    if (Array.isArray(list)) {
+      this.cache.set(sessionId, list);
+      return [...list];
+    }
+    return [];
+  }
+
+  // info 清除指定会话的消息（同步删缓存 + 落盘）
+  clear(sessionId: string): void {
+    const persisted = this.store.get('messages', {}) ?? {};
+    if (this.cache.delete(sessionId) || persisted[sessionId] !== undefined) {
+      this.persistToStore();
+    }
+  }
+
+  // info 将内存缓存同步到持久化存储
+  // info 使用数组复制避免引用污染
+  private persistToStore(): void {
+    const snapshot: Record<string, AgentSessionMessageEntity[]> = {};
+    for (const [sessionId, list] of this.cache.entries()) {
+      snapshot[sessionId] = [...list];
+    }
+    this.store.set('messages', snapshot);
+  }
+
+  // info 重置全部消息存储（仅供测试使用）
+  __resetForTesting(): void {
+    this.cache.clear();
+    this.store.set('messages', {});
+  }
+}
+
+// info 模块级 Agent Session 消息持久化存储（单例）
+// info 跨进程生命周期保持（进程重启后消息仍可恢复）
+const agentSessionMessageStore = AgentSessionMessagePersistence.getInstance();
+
+// info 保存一条会话消息到持久化存储
+// info 在 AgentSessionMessageBackend.saveMessage 中调用
+export function saveAgentSessionMessage(entity: AgentSessionMessageEntity): void {
+  agentSessionMessageStore.save(entity);
+}
+
+// info 获取指定会话的全部消息
+// info 返回空数组表示该会话暂无持久化消息
+export function getSessionMessages(sessionId: string): AgentSessionMessageEntity[] {
+  return agentSessionMessageStore.get(sessionId);
+}
+
+// info 清除指定会话的全部消息
+export function clearSessionMessages(sessionId: string): void {
+  agentSessionMessageStore.clear(sessionId);
+}
+
+// info 重置 Agent Session 消息持久化存储（仅供测试使用）
+export function __resetAgentSessionMessageStoreForTesting(): void {
+  agentSessionMessageStore.__resetForTesting();
+}
+
 // info Agent Session 消息持久化后端实现
-// info 目前使用 TODO 占位实际的数据库存储，通过 aiLogger 记录日志
+// info 基于 electron-store 真实落库，消息保存后进程重启仍可恢复
 export class AgentSessionMessageBackend implements PersistenceBackend {
   /**
-   * 保存消息到数据库
+   * 保存消息到持久化存储
    * @param message - 消息实体
    */
   async saveMessage(message: AgentSessionMessageEntity): Promise<void> {
     try {
-      // TODO: 实现实际的数据库存储逻辑
-      // 当前使用日志记录占位，后续接入数据库后替换为真实存储
+      saveAgentSessionMessage(message);
       logger.info('[AgentSessionMessageBackend] 保存消息', {
         sessionId: message.sessionId,
         topicId: message.topicId,
         turnId: message.turnId,
         role: message.role,
         contentLength: message.content.length,
-        hasToolCalls: (message.toolCalls?.length ?? 0) > 0,
-        hasUsage: !!message.usage,
-        hasSemanticTimings: !!message.semanticTimings,
       });
     } catch (error) {
       // info 持久化失败不应影响主流程，记录错误日志
@@ -218,13 +329,6 @@ export class AgentSessionMessageBackend implements PersistenceBackend {
     timings?: AgentSessionMessageEntity['semanticTimings'],
   ): Promise<void> {
     const entity = timings ? { ...message, semanticTimings: timings } : message;
-    logger.info('[AgentSessionMessageBackend] 保存消息（带语义时间）', {
-      sessionId: message.sessionId,
-      turnId: message.turnId,
-      role: message.role,
-      contentLength: message.content.length,
-      timings: timings ? JSON.stringify(timings) : undefined,
-    });
     return this.saveMessage(entity);
   }
 }

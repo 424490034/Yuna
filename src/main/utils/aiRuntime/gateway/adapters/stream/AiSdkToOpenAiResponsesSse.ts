@@ -206,6 +206,10 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
         this.emitTextDelta(chunk.delta || '')
         break
 
+      case 'reasoning-delta':
+        this.emitReasoningDelta(chunk.delta || '')
+        break
+
       case 'tool-input-available':
         this.handleToolCall({
           toolCallId: chunk.toolCallId,
@@ -255,6 +259,24 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
       logprobs: [],
       sequence_number: this.nextSequence()
     }
+    this.emit(event)
+  }
+
+  /**
+   * Emit reasoning summary delta event (OpenAI Responses API)
+   * Maps AI SDK reasoning-delta → response.reasoning_summary_text.delta
+   */
+  private emitReasoningDelta(delta: string): void {
+    if (!delta) return
+
+    const event = {
+      type: 'response.reasoning_summary_text.delta',
+      item_id: `rs_${this.state.messageId}`,
+      output_index: 0,
+      delta,
+      logprobs: [],
+      sequence_number: this.nextSequence()
+    } as unknown as ResponseStreamEvent
     this.emit(event)
   }
 

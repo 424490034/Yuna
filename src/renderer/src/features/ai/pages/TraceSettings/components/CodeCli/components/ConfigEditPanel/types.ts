@@ -19,6 +19,8 @@ export interface ConfigEditModelMeta {
   contextWindow?: number;
   // info 是否支持推理（提交时透传 modelMeta）
   supportsReasoning?: boolean;
+  // info 是否支持图像输入（提交时透传 modelMeta，Pi input 数组标记）
+  supportsImage?: boolean;
 }
 
 // info 提交参数
@@ -26,8 +28,10 @@ export interface ConfigEditSubmitInput {
   // info 主模型 id（detailed 模式为 null，不写主模型）
   modelId: string | null;
   config: Record<string, unknown>;
-  // info 模型元数据（模型目录透传，后端写入 modelLabel/contextWindow/reasoning）
-  modelMeta?: { modelLabel?: string; contextWindow?: number; supportsReasoning?: boolean };
+  // info Claude detailed 模式：不写主模型（角色模型写 env）
+  noPrimaryModel?: boolean;
+  // info 模型元数据（模型目录透传，后端写入 modelLabel/contextWindow/reasoning/image）
+  modelMeta?: { modelLabel?: string; contextWindow?: number; supportsReasoning?: boolean; supportsImage?: boolean };
 }
 
 // info 配置编辑面板接口

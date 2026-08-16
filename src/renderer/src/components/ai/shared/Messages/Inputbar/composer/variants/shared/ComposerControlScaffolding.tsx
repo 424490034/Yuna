@@ -2,10 +2,11 @@
 // info 提供 Composer 工具栏、下方控件、工具菜单等共享布局组件
 // info 参考 ComposerControlScaffolding.tsx 适配
 
-import React, { useRef } from 'react';
+import React from 'react';
 import type { ReactNode } from 'react';
 
 import { ComposerActiveToolControls, ComposerToolMenu } from '../../ComposerToolRuntime';
+import { useOverflowIconOnly } from '../../../../../../../../hooks/useOverflowIconOnly';
 import type { QuickPanelInputAdapter } from '../../quickPanel/types';
 
 // info 统一面板控制接口
@@ -19,12 +20,6 @@ interface ComposerUnifiedPanelControl {
 // info 简易 class 名拼接工具
 const cn = (...classes: (string | false | null | undefined)[]): string =>
   classes.filter(Boolean).join(' ');
-
-// info 溢出图标模式 Hook（简化版）
-// info 当前项目暂不支持溢出检测，始终返回非图标模式
-const useOverflowIconOnly = () => {
-  return { iconOnly: false, containerRef: useRef<HTMLDivElement | null>(null) };
-};
 
 // info Composer 工具栏容器 class
 export const COMPOSER_TOOLBAR_CLASS = 'flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden';

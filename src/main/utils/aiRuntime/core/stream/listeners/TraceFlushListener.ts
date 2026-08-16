@@ -1,6 +1,6 @@
 // info TraceFlushListener - trace 自动 flush 监听器
-// info 流终态时调用 TraceStorageService.saveSpans 持久化内存中的 span 到磁盘
-// info 避免 trace 数据滞留在内存中（saveSpans 当前无调用方）
+// info 流终态（完成/暂停/错误）时调用 TraceStorageService.saveSpans 持久化内存中的 span 到磁盘
+// info 避免 trace 数据滞留在内存中
 // info flush 失败不阻断流（best-effort），仅记录警告日志
 
 import { aiLogger } from '../../../../logger';

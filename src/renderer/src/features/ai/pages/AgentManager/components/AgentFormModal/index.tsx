@@ -65,6 +65,8 @@ const envVarsRecordToArray = (record?: Record<string, string>): { key: string; v
 interface AgentFormModalProps {
   open: boolean;
   editAgent?: AgentConfig;
+  // info 初始激活 Tab（basic/prompt/tools/advanced），默认 basic
+  initialTab?: string;
   onClose: () => void;
   onSubmit: (values: CreateCustomSubagentParams, agentId?: string) => Promise<void>;
 }
@@ -72,12 +74,26 @@ interface AgentFormModalProps {
 export const AgentFormModal: React.FC<AgentFormModalProps> = ({
   open,
   editAgent,
+  initialTab = 'basic',
   onClose,
   onSubmit,
 }) => {
   const [form] = Form.useForm();
   const isEdit = !!editAgent;
   const [smartOpen, setSmartOpen] = useState(false);
+  // info 当前激活 Tab（受控，支持外部指定初始 Tab；tools.* 子页统一归一到 tools）
+  const [activeTab, setActiveTab] = useState(() => {
+    const requested = initialTab.split('.')[0];
+    if (
+      requested === 'basic' ||
+      requested === 'prompt' ||
+      requested === 'tools' ||
+      requested === 'advanced'
+    ) {
+      return requested;
+    }
+    return 'basic';
+  });
 
   // info 动态获取可用工具列表
   const [toolsResult] = useSubagentAvailableTools();
@@ -282,7 +298,11 @@ export const AgentFormModal: React.FC<AgentFormModalProps> = ({
     >
       <ContentWrapper>
         <Form form={form} layout="vertical" onFinish={handleFinish}>
-          <StyledTabs items={tabItems} />
+          <StyledTabs
+            activeKey={activeTab}
+            onChange={setActiveTab}
+            items={tabItems}
+          />
 
           {/* info 底部固定按钮栏 */}
           <FooterBar>

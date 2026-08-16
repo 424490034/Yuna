@@ -27,7 +27,7 @@ export function useCliConfigSubmit(deps: UseCliConfigSubmitDeps) {
   const { selectedCliTool, currentProviderId, editingProvider, upsertProviderConfig, writeConfig } =
     deps;
 
-  // info 配置面板提交：保存配置，当前项同步写配置文件（detailed 模式 modelId 为 null，不写主模型）
+  // info 配置面板提交：保存配置，当前项同步写配置文件（detailed 模式 noPrimaryModel，不写主模型）
   const handleConfigSubmit = useCallback(
     async (input: {
       modelId: string | null;
@@ -36,9 +36,12 @@ export function useCliConfigSubmit(deps: UseCliConfigSubmitDeps) {
         modelLabel?: string;
         contextWindow?: number;
         supportsReasoning?: boolean;
+        supportsImage?: boolean;
       };
+      // info Claude detailed 模式：不写主模型（角色模型写 env）
+      noPrimaryModel?: boolean;
     }) => {
-      const { modelId, config, modelMeta } = input;
+      const { modelId, config, modelMeta, noPrimaryModel } = input;
       if (!editingProvider) return;
       await upsertProviderConfig(editingProvider.id, { modelId, config });
       if (currentProviderId === editingProvider.id) {
@@ -50,6 +53,8 @@ export function useCliConfigSubmit(deps: UseCliConfigSubmitDeps) {
             config,
             // info 透传用户所选模型（剥离目录前缀），避免落盘回退账户默认模型
             model: modelId ? stripModelPrefix(modelId, editingProvider.id) : undefined,
+            // info detailed 模式显式传标志，后端跳过主模型回退/校验
+            noPrimaryModel,
             modelMeta,
           },
         });
@@ -71,6 +76,7 @@ export function useCliConfigSubmit(deps: UseCliConfigSubmitDeps) {
         modelLabel?: string;
         contextWindow?: number;
         supportsReasoning?: boolean;
+        supportsImage?: boolean;
       };
     }) => {
       await upsertProviderConfig(CLI_API_GATEWAY_PROVIDER_ID, {

@@ -67,7 +67,8 @@ function readToolArgs(input: unknown): Record<string, unknown> {
 
 // info 为异步迭代器添加空闲超时 — 若在 timeoutMs 内无新 chunk 则终止迭代
 // info 同时监听 abortSignal，中止时立即退出而非等待超时
-async function* withIdleTimeout<T>(
+// info EdgeChatContextProvider 等非 agent-session 提供方复用，防止 Provider 僵死导致流永久挂起
+export async function* withIdleTimeout<T>(
   source: AsyncIterable<T>,
   timeoutMs: number,
   abortSignal?: AbortSignal,
@@ -223,6 +224,34 @@ export async function* adaptChatStream(
           result,
           // info M5: 透传 toolCallId，供前端/持久化关联审批与结果
           toolCallId,
+        };
+        continue;
+      }
+
+      // info 工具执行失败（execute 抛错/超时）— AI SDK v6 生成 tool-error part
+      // info 必须显式处理：不消费会破坏工具循环，不转发则前端无法感知失败原因，
+      // info 且 collectStreamResult 中该调用无 tool-result → 会被误判为"待审批"
+      if (part.type === 'tool-error') {
+        const errorPart = part as unknown as {
+          toolName?: string;
+          toolCallId?: string;
+          error?: unknown;
+        };
+        const errMsg =
+          errorPart.error instanceof Error
+            ? errorPart.error.message
+            : String(errorPart.error ?? '未知错误');
+        // info P0-D: 把错误结果 fold 进累加器，避免 tool-call 在 finalMessage 中悬空
+        accumulator?.setToolResult(
+          errorPart.toolName ?? '',
+          { isError: true, message: errMsg },
+          errorPart.toolCallId,
+        );
+        yield {
+          type: 'tool-error',
+          toolName: errorPart.toolName ?? '',
+          toolCallId: errorPart.toolCallId,
+          error: errMsg,
         };
         continue;
       }

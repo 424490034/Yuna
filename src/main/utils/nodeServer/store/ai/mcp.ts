@@ -351,8 +351,8 @@ class McpServerStoreClass extends ListModel {
           env: null,
           baseUrl: null,
           headers: null,
-          // info 内置 server 恒自动连接
-          autoStart: 1,
+          // info 内置 server 默认自动连接（browser 等未实现控制器的默认不注册）
+          autoStart: def.autoStart === false ? 0 : 1,
           autoApproveTools: def.autoApproveTools.length > 0 ? JSON.stringify(def.autoApproveTools) : null,
           disabledTools: null,
           disabledAutoApproveTools: null,
@@ -384,10 +384,16 @@ class McpServerStoreClass extends ListModel {
         continue;
       }
 
-      // info builtinId 已存在:校验 name/serverId 是否与 seed 一致,不一致则修复
+      // info builtinId 已存在:校验 name/serverId/autoStart 是否与 seed 一致,不一致则修复
       // info 场景:旧版内置 server 名称为 cherry-tools,现统一为 yuna-tools,需迁移存量数据
-      // info 仅更新 name 与 serverId,保留 builtinId 与用户自定义字段(autoApproveTools 等)
-      if (current.name !== def.name || current.id !== def.serverId) {
+      // info 场景:browser 等未实现控制器的内置 server 需同步为不注册(autoStart=0)
+      // info 仅更新 name、serverId 与 autoStart,保留 builtinId 与用户自定义字段(autoApproveTools 等)
+      const expectedAutoStart = def.autoStart === false ? 0 : 1;
+      if (
+        current.name !== def.name ||
+        current.id !== def.serverId ||
+        current.autoStart !== (expectedAutoStart === 1)
+      ) {
         try {
           await this.updateSql({
             name: this.modelKey,
@@ -395,6 +401,7 @@ class McpServerStoreClass extends ListModel {
             data: {
               name: def.name,
               serverId: def.serverId,
+              autoStart: expectedAutoStart,
               updateTime: now,
             },
           });

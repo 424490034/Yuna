@@ -86,8 +86,6 @@ function getConversationIdFromContext(): string {
 // info 审批等待由 handleStreamCompletion + consumeStream + registerApprovalWaiter 协同实现
 // info conversationId 来源：createToolAdapter 调用方通过闭包注入（主路径，避免 streamText 惰性消费时 AsyncLocalStorage 上下文丢失）
 // info 后备：AsyncLocalStorage requestContext（用于未注入 conversationId 的旧调用方）
-// info [已停用] 统一审批回调 — 用户要求暂停，保留函数供后续恢复参考
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function createNeedsApproval(
   toolDef: AnyAgentTool,
   conversationIdFromAdapter?: string,
@@ -164,7 +162,7 @@ function createNeedsApproval(
 // info F36: 注入 needsApproval 回调，统一委托至 ToolPolicySnapshot
 // info conversationId 通过闭包注入 needsApproval，避免 streamText 惰性消费时 AsyncLocalStorage 上下文丢失
 // info D5: 透传 outputSchema / strict / toModelOutput（可选，不传时行为不变）
-function convertToAiTool(toolDef: AnyAgentTool, _conversationId?: string) {
+function convertToAiTool(toolDef: AnyAgentTool, conversationId?: string) {
   // info 统一用 resolveToolInputSchema 处理 parameters → AI SDK Schema 包装对象
   // info 确保所有形态（Zod/AI SDK Schema 包装/纯 JSON Schema）都转为带 schemaSymbol 的包装对象
   // info 避免 AI SDK 内部 asSchema() 在某些上下文下无法识别 Zod 的 ~standard getter，走到 schema() 分支抛 "schema is not a function"
@@ -202,8 +200,8 @@ function convertToAiTool(toolDef: AnyAgentTool, _conversationId?: string) {
           >,
         }
       : {}),
-    // info [已停用] 统一审批回调 — 用户因问题过多要求暂停注册，所有工具直接执行
-    // needsApproval: createNeedsApproval(toolDef, conversationId),
+    // info 统一审批回调 — 委托 ToolPolicySnapshot 判定（auto 放行 / 其余弹审批）
+    needsApproval: createNeedsApproval(toolDef, conversationId),
     execute: async (
       input: Record<string, unknown>,
       sdkOptions?: {
@@ -231,15 +229,18 @@ function convertToAiTool(toolDef: AnyAgentTool, _conversationId?: string) {
         : toolDef.execute(input);
 
       // info 工具执行超时保护：默认 60s，防止工具无限挂起
+      // info B-P2-5: 将 timer 句柄移出 Promise 构造，race 结束后显式 clearTimeout，
+      // info 避免高频工具调用累积大量到期后才触发的残留定时器
       const timeoutMs = TOOL_EXECUTION_TIMEOUT_MS;
+      let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
       const timeoutPromise = new Promise<never>((_, reject) => {
-        const timer = setTimeout(() => {
+        timeoutTimer = setTimeout(() => {
           reject(
             new Error(`工具 "${toolDef.name}" 执行超时 (${timeoutMs / 1000}s)`),
           );
         }, timeoutMs);
         // info N10: unref 防止定时器阻止进程退出
-        timer.unref?.();
+        (timeoutTimer as { unref?: () => void }).unref?.();
       });
 
       // info 若 SDK 提供了 abortSignal，将其作为第三个 racer — 用户取消时立即中断工具
@@ -260,7 +261,14 @@ function convertToAiTool(toolDef: AnyAgentTool, _conversationId?: string) {
         );
       }
 
-      return Promise.race(racers) as Promise<unknown>;
+      try {
+        return (await Promise.race(racers)) as unknown;
+      } finally {
+        // info B-P2-5: 无论谁胜出都清理超时定时器（超时胜出时清空已触发的 timer 为 no-op）
+        if (timeoutTimer) {
+          clearTimeout(timeoutTimer);
+        }
+      }
     },
   });
 }

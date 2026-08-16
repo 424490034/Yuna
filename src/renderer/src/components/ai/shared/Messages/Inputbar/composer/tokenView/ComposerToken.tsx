@@ -94,12 +94,34 @@ function BracesVariableIcon({ className }: { className?: string }): ReactNode {
   );
 }
 
-// info 网站 Favicon 图标组件（简化版）
-function Favicon({ hostname, alt: _alt }: { hostname: string; alt: string }): ReactNode {
+// info 网站 Favicon 图标组件（优先加载真实站点图标，加载失败回退到首字母占位）
+function Favicon({
+  hostname,
+  alt,
+}: {
+  hostname: string;
+  alt: string;
+}): ReactNode {
+  const [loadFailed, setLoadFailed] = useState(false);
+  const handleFaviconError = useCallback(() => setLoadFailed(true), []);
+
+  // info 加载失败时回退到首字母占位
+  if (loadFailed) {
+    return (
+      <span className="inline-flex h-4 w-4 items-center justify-center rounded-[4px] bg-primary/15 font-bold text-[10px] text-primary">
+        {hostname.charAt(0).toUpperCase()}
+      </span>
+    );
+  }
+
   return (
-    <span className="inline-flex h-4 w-4 items-center justify-center rounded-[4px] bg-primary/15 font-bold text-[10px] text-primary">
-      {hostname.charAt(0).toUpperCase()}
-    </span>
+    <img
+      src={`https://${hostname}/favicon.ico`}
+      alt={alt}
+      loading="lazy"
+      onError={handleFaviconError}
+      className="inline-flex h-4 w-4 items-center justify-center rounded-[4px] object-contain"
+    />
   );
 }
 

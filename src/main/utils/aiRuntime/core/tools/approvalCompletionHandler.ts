@@ -29,15 +29,25 @@ export interface StreamCompletionResult {
 // info 这些工具已通过 tool-approval-request 事件通知前端，避免流结束后重复注册与广播（双重审批）
 // info a7: 优先按 toolCallId 粒度去重（同一工具多次调用不互相误伤）；
 // info 若工具调用缺失 toolCallId 则回退到 toolName 匹配（兼容无 toolCallId 场景）
+// info B-P1-1: failedToolCallIds — 工具执行失败（tool-error）的调用 ID 集合，
+// info 失败工具不应弹审批卡片（模型会在后续 step 中收到错误并自行修正）
 export function handleStreamCompletion(
   topicId: string,
   executionId: string,
   result: AiRuntimeStreamResult,
   finalMessage?: ModelMessage,
   alreadyApprovedToolCallIds?: ReadonlySet<string>,
+  failedToolCallIds?: ReadonlySet<string>,
 ): StreamCompletionResult {
+  // info 门控：仅 finishReason === 'tool-calls' 才可能产生待审批
+  // info 工具全部执行成功（模型继续生成）或执行失败（finishReason=stop/error）均不属于待审批
+  if (result.finishReason !== 'tool-calls') {
+    return { hasPendingApprovals: false };
+  }
+
   // info 检测：finishReason 为 tool-calls 且有无结果工具调用的工具 → 待审批
   // info 排除已在流中广播过审批请求的工具调用，防止同一工具调用出现两条审批卡片
+  // info B-P1-1: 排除执行失败（tool-error）的工具调用，失败工具由模型自行修正而非等待审批
   const pendingToolCalls = result.toolCalls.filter((tc) => {
     if (tc.result !== undefined) return false;
     // info 优先按 toolCallId 精确匹配（同工具多次调用互不误伤）
@@ -46,6 +56,13 @@ export function handleStreamCompletion(
     }
     // info toolCallId 缺失时回退 toolName 匹配（兼容旧事件无 toolCallId 场景）
     if (!tc.toolCallId && alreadyApprovedToolCallIds?.has(tc.toolName)) {
+      return false;
+    }
+    // info 排除执行失败的工具调用（tool-error）
+    if (tc.toolCallId && failedToolCallIds?.has(tc.toolCallId)) {
+      return false;
+    }
+    if (!tc.toolCallId && failedToolCallIds?.has(tc.toolName)) {
       return false;
     }
     return true;

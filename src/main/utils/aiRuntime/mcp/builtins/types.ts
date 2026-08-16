@@ -58,6 +58,8 @@ export interface BuiltinSeedRow {
   displayName: string;
   // info 传输类型
   transport?: 'inMemory' | 'streamableHttp' | 'stdio';
+  // info 是否默认自动创建并连接（缺省 true；为 false 的内置 server 需用户显式启用）
+  autoStart?: boolean;
   // info 自动批准工具白名单
   autoApproveTools: string[];
   // info streamableHttp URL(非 inMemory 类型时使用)

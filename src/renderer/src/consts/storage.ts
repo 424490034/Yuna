@@ -36,4 +36,6 @@ export enum StorageKey {
   AiShowTools = 'AI_SHOW_TOOLS',
   /** Chat Composer 上次选择的模型 ID */
   ChatLastSelectedModel = 'CHAT_LAST_SELECTED_MODEL',
+  /** AI 助手运行时设置（按 agentId 索引的会话级偏好：Web 搜索/思考强度/知识库） */
+  AiAssistantRuntimeSettings = 'AI_ASSISTANT_RUNTIME_SETTINGS',
 }

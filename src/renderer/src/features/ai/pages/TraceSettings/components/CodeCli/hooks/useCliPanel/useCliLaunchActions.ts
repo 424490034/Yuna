@@ -147,11 +147,38 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
     setLaunchOpen,
   ]);
 
+  // info own-login 去登录：拉起终端执行 CLI 登录流（loginFlow 固定 /login，不注入凭据）
+  const handleLogin = useCallback(async () => {
+    const preset = CODE_CLI_TOOL_PRESET_MAP[selectedCliTool];
+    if (!preset || !activeMeta) return;
+    // info 登录流也需要有效工作目录（后端做存在性校验），未设置时引导用户先选择
+    if (!directory) {
+      message.warning('请先在启动设置中选择工作目录');
+      setLaunchOpen(true);
+      return;
+    }
+    const res = await launchTool({
+      data: {
+        toolId: selectedCliTool,
+        executable: preset.executable,
+        directory,
+        terminal: selectedTerminal ?? '',
+        loginFlow: true,
+      },
+    });
+    if (res.data?.data?.success) {
+      message.success(`已在终端打开 ${activeMeta.label} 登录流程，请按提示完成登录`);
+    } else {
+      message.error(res.data?.data?.message ?? '启动登录流程失败');
+    }
+  }, [selectedCliTool, activeMeta, directory, selectedTerminal, launchTool, setLaunchOpen]);
+
   return {
     handleInstall,
     handleUpgrade,
     handleRemove,
     handleSelectFolder,
     handleLaunch,
+    handleLogin,
   };
 }

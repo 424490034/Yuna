@@ -97,6 +97,7 @@ import {
   writeConfigFilesHandler,
   readConfigFilesHandler,
   clearConfigHandler,
+  getConnectionHandler,
 } from '../codeCli';
 
 // 构造统一请求体
@@ -325,6 +326,95 @@ describe('getAvailableTerminalsHandler', () => {
   });
 });
 
+describe('launchToolHandler loginFlow 登录流', () => {
+  it('loginFlow 时固定追加 /login 且不解析 provider', async () => {
+    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: {}, current: null, installStatus: 'installed' } });
+    mocked.getInstalledVersion.mockResolvedValue('1.2.3');
+    mocked.launchTool.mockResolvedValue({ success: true });
+    const input = {
+      toolId: 'claude-code',
+      executable: 'claude',
+      directory: '/work',
+      terminal: 'CMD',
+      loginFlow: true,
+    };
+    const result = await launchToolHandler(makeRequest(input));
+    expect(result.data.success).toBe(true);
+    // info 固定 /login 参数 + 清空 provider/model，不注入凭据
+    expect(mocked.launchTool).toHaveBeenCalledWith(
+      expect.objectContaining({
+        parameters: '/login',
+        providerId: undefined,
+        modelId: undefined,
+      }),
+      expect.any(Object),
+    );
+    // info 不走 provider 解析（providerService.getAccount 不被调用）
+    expect(mocked.getProviderService().getAccount).not.toHaveBeenCalled();
+  });
+});
+
+describe('launchToolHandler 懒安装', () => {
+  it('未安装时先走安装再拉起', async () => {
+    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: {}, current: null, installStatus: 'not-installed' } });
+    // info 探测返回 null 视为未装，触发 runPackageInstall（installPackage mock 成功）
+    mocked.getInstalledVersion.mockResolvedValue(null);
+    mocked.installPackage.mockResolvedValue({ ok: true });
+    mocked.launchTool.mockResolvedValue({ success: true });
+    const input = { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'CMD' };
+    const result = await launchToolHandler(makeRequest(input));
+    expect(result.data.success).toBe(true);
+    // info 先安装后拉起，安装后再次探测回读版本
+    expect(mocked.installPackage).toHaveBeenCalledWith('@anthropic-ai/claude-code');
+    expect(mocked.launchTool).toHaveBeenCalled();
+  });
+
+  it('未安装且安装失败时返回失败不拉起', async () => {
+    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: {}, current: null, installStatus: 'not-installed' } });
+    mocked.getInstalledVersion.mockResolvedValue(null);
+    mocked.installPackage.mockResolvedValue({ ok: false, message: 'npm registry 超时' });
+    const input = { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'CMD' };
+    const result = await launchToolHandler(makeRequest(input));
+    expect(result.data.success).toBe(false);
+    expect(result.data.message).toContain('安装失败');
+    expect(mocked.launchTool).not.toHaveBeenCalled();
+  });
+
+  it('已安装时跳过安装直接拉起', async () => {
+    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: {}, current: null, installStatus: 'installed' } });
+    mocked.getInstalledVersion.mockResolvedValue('1.2.3');
+    mocked.launchTool.mockResolvedValue({ success: true });
+    const input = { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'CMD' };
+    const result = await launchToolHandler(makeRequest(input));
+    expect(result.data.success).toBe(true);
+    expect(mocked.installPackage).not.toHaveBeenCalled();
+    expect(mocked.launchTool).toHaveBeenCalled();
+  });
+
+  it('探测抛异常但 store 为 installed 时不阻塞直接拉起', async () => {
+    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: {}, current: null, installStatus: 'installed' } });
+    mocked.getInstalledVersion.mockRejectedValueOnce(new Error('spawn 超时'));
+    mocked.launchTool.mockResolvedValue({ success: true });
+    const input = { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'CMD' };
+    const result = await launchToolHandler(makeRequest(input));
+    expect(result.data.success).toBe(true);
+    expect(mocked.installPackage).not.toHaveBeenCalled();
+    expect(mocked.launchTool).toHaveBeenCalled();
+  });
+
+  it('探测抛异常且 store 非 installed 时触发安装兜底', async () => {
+    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: {}, current: null, installStatus: 'not-installed' } });
+    // info 仅首次探测 reject（安装后版本回读正常），模拟一次性探测故障
+    mocked.getInstalledVersion.mockRejectedValueOnce(new Error('spawn 超时'));
+    mocked.installPackage.mockResolvedValue({ ok: true });
+    mocked.launchTool.mockResolvedValue({ success: true });
+    const input = { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'CMD' };
+    const result = await launchToolHandler(makeRequest(input));
+    expect(result.data.success).toBe(true);
+    expect(mocked.installPackage).toHaveBeenCalled();
+  });
+});
+
 describe('launchToolHandler', () => {
   it('转发启动结果并注入 env', async () => {
     mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: {}, current: null, installStatus: 'installed' } });
@@ -385,6 +475,41 @@ describe('launchToolHandler', () => {
       GOOGLE_GENAI_API_VERSION: 'v1beta',
     }));
     expect(env.GEMINI_API_KEY).not.toBe('sk-real');
+  });
+
+  it('网关模式启动 gemini 协议账户：modelId 追加哨兵后缀', async () => {
+    mockStore.getConfigs.mockResolvedValue({ 'gemini-cli': { providers: {}, current: 'p1', installStatus: 'installed' } });
+    mocked.getProviderService.mockReturnValue({
+      getAccount: jest.fn().mockResolvedValue({ id: 'p1', label: 'P', baseUrl: 'https://real.example', model: 'gemini-2.5-flash', apiProtocol: 'google-gemini' }),
+      listAccounts: jest.fn().mockResolvedValue([]),
+    });
+    mocked.getApiKey.mockResolvedValue('sk-real');
+    mockGatewayRuntime.mockResolvedValue({ baseUrl: 'http://127.0.0.1:9100', apiKey: 'gw-key' });
+    mocked.launchTool.mockResolvedValue({ success: true });
+    const input = { toolId: 'gemini-cli', executable: 'gemini', directory: '/work', terminal: 'CMD', providerId: 'p1', gateway: true };
+    const result = await launchToolHandler(makeRequest(input));
+    expect(result.data.success).toBe(true);
+    const [launchInput, env] = mocked.launchTool.mock.calls[0];
+    // info gemini 协议地址追加哨兵，防 flash 归一化；网关解析侧统一剥离
+    expect(launchInput.modelId).toBe('p1:gemini-2.5-flash@yuan');
+    expect(env.GEMINI_MODEL).toBe('p1:gemini-2.5-flash@yuan');
+  });
+
+  it('网关模式写入 gemini 协议账户：写盘 model 追加哨兵后缀', async () => {
+    mockStore.getConfigs.mockResolvedValue({ 'gemini-cli': { providers: { p1: { modelId: 'gemini-2.5-flash' } }, current: 'p1', installStatus: 'installed' } });
+    mocked.getProviderService.mockReturnValue({
+      getAccount: jest.fn().mockResolvedValue({ id: 'p1', label: 'P', baseUrl: 'https://real.example', model: 'gemini-2.5-flash', apiProtocol: 'google-gemini' }),
+      listAccounts: jest.fn().mockResolvedValue([]),
+    });
+    mocked.getApiKey.mockResolvedValue('sk-real');
+    mockGatewayRuntime.mockResolvedValue({ baseUrl: 'http://127.0.0.1:9100', apiKey: 'gw-key' });
+    mocked.buildConfigFiles.mockReturnValue([{ target: 'gemini-env', content: '' }]);
+    mocked.writeConfigFiles.mockResolvedValue({ ok: true });
+    const result = await writeConfigFilesHandler(makeRequest({ toolId: 'gemini-cli', providerId: 'p1', gateway: true }));
+    expect(result.data.success).toBe(true);
+    // info 写盘侧同为 gemini 协议地址，断言 builders 收到带哨兵的 model
+    const ctx = mocked.buildConfigFiles.mock.calls[0][0];
+    expect(ctx.resolved.model).toBe('p1:gemini-2.5-flash@yuan');
   });
 
   it('直连模式启动 gemini：modelId 保持原样，不注入 v1beta', async () => {
@@ -616,5 +741,70 @@ describe('readConfigFilesHandler / clearConfigHandler', () => {
     const result = await clearConfigHandler(makeRequest({ toolId: 'claude-code' }));
     expect(result.data.success).toBe(true);
     expect(mocked.writeConfigFiles).not.toHaveBeenCalled();
+  });
+});
+
+describe('getConnectionHandler 连接对账', () => {
+  it('网关模式：磁盘地址与面板合成地址一致时 matches 为 true', async () => {
+    mockStore.getConfigs.mockResolvedValue({
+      'gemini-cli': {
+        providers: {
+          'yuan:api-gateway': {
+            modelId: 'gemini-2.5-flash',
+            config: { gatewayProviderId: 'p1' },
+          },
+        },
+        current: 'yuan:api-gateway',
+        installStatus: 'installed',
+      },
+    });
+    mocked.getProviderService.mockReturnValue({
+      getAccount: jest.fn().mockResolvedValue({ id: 'p1', label: 'P', baseUrl: 'https://real.example', model: 'gemini-2.5-flash', apiProtocol: 'google-gemini' }),
+      listAccounts: jest.fn().mockResolvedValue([]),
+    });
+    mocked.getApiKey.mockResolvedValue('sk');
+    mocked.readAllConfigFiles.mockResolvedValue({
+      'gemini-env': 'GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:9100',
+      'gemini-settings': JSON.stringify({ model: { name: 'p1:gemini-2.5-flash@yuan' } }),
+    });
+    const result = await getConnectionHandler(makeRequest({ toolId: 'gemini-cli' }));
+    expect(result.data.matches).toBe(true);
+    expect(result.data.current?.model).toBe('p1:gemini-2.5-flash@yuan');
+  });
+
+  it('非网关模式：磁盘模型与所选裸模型不一致时 matches 为 false', async () => {
+    mockStore.getConfigs.mockResolvedValue({
+      'claude-code': {
+        providers: { p1: { modelId: 'claude-sonnet-4' } },
+        current: 'p1',
+        installStatus: 'installed',
+      },
+    });
+    mocked.getProviderService.mockReturnValue({
+      getAccount: jest.fn().mockResolvedValue({ id: 'p1', label: 'P', baseUrl: 'https://real.example', model: 'claude-sonnet-4' }),
+      listAccounts: jest.fn().mockResolvedValue([]),
+    });
+    mocked.getApiKey.mockResolvedValue('sk');
+    mocked.readAllConfigFiles.mockResolvedValue({
+      'claude-settings': JSON.stringify({
+        env: { ANTHROPIC_BASE_URL: 'https://real.example', ANTHROPIC_MODEL: 'other-model' },
+      }),
+    });
+    const result = await getConnectionHandler(makeRequest({ toolId: 'claude-code' }));
+    expect(result.data.matches).toBe(false);
+    expect(result.data.onDisk?.model).toBe('other-model');
+  });
+
+  it('无当前供应商或 own-login 时 matches 为 null', async () => {
+    mockStore.getConfigs.mockResolvedValue({
+      'claude-code': { providers: {}, current: null, installStatus: 'installed' },
+    });
+    const result = await getConnectionHandler(makeRequest({ toolId: 'claude-code' }));
+    expect(result.data.matches).toBeNull();
+  });
+
+  it('非文件配置工具（qoder-cli）matches 为 null', async () => {
+    const result = await getConnectionHandler(makeRequest({ toolId: 'qoder-cli' }));
+    expect(result.data.matches).toBeNull();
   });
 });

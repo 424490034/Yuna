@@ -20,6 +20,8 @@ export interface MessageMenuBarActionContext {
   hasTranslationBlocks: boolean;
   startEditingMessage?: (messageId: string) => void;
   setCopied?: (value: boolean) => void;
+  // info 进入多选模式回调
+  enterMultiSelectMode?: () => void;
   // info 导出 Markdown 回调
   onExportMarkdown?: (message: YuanUIMessage) => void;
   // info 导出 Markdown（含思维链）回调
@@ -86,8 +88,8 @@ messageMenuBarActionRegistry.registerCommand({
 // info 多选模式
 messageMenuBarActionRegistry.registerCommand({
   id: 'message.multiSelect',
-  run: (_context) => {
-    // info 多选模式由 ChatContext 管理，此处触发外部回调
+  run: (context) => {
+    context.enterMultiSelectMode?.();
   },
 });
 

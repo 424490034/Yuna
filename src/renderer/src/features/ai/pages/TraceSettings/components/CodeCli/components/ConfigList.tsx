@@ -41,6 +41,10 @@ export interface ConfigListProps {
   searchTerm?: string;
   // info 正在启用/停用的 provider id（对应行按钮展示 loading）
   togglingProviderId?: string | null;
+  // info Claude own-login 登录状态（null 未探测/不适用，行内 Tag 展示）
+  claudeLoginStatus?: boolean | null;
+  // info own-login 去登录回调（拉起终端执行 CLI 登录流）
+  onLogin?: () => void;
 }
 
 // info 无匹配结果提示
@@ -64,6 +68,8 @@ export function ConfigList({
   onReorder,
   searchTerm,
   togglingProviderId,
+  claudeLoginStatus,
+  onLogin,
 }: ConfigListProps) {
   // info 归一化搜索关键字（转小写去空白）
   const normalizedSearch = searchTerm?.trim().toLowerCase() ?? '';
@@ -125,6 +131,8 @@ export function ConfigList({
               providerName={`使用 ${toolName} 自身登录`}
               isCurrent={currentProviderId === provider.id}
               ownLogin
+              loginStatus={claudeLoginStatus}
+              onLogin={onLogin}
               dragging={dragging}
               dragHandleProps={dragHandleProps}
               onMoveToTop={moveToTopButton}

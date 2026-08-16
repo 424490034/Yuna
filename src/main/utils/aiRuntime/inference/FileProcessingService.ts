@@ -35,11 +35,11 @@ class FileProcessingService {
     fileProcessorRegistry.register(new SystemOcrHandler());
     fileProcessorRegistry.register(new LocalPaddleOcrDocumentHandler());
     fileProcessorRegistry.register(new RemotePaddleOcrHandler());
-    // 未实现的处理器（isAvailable 返回 false）
+    // 未接入的处理器（isAvailable 恒 false，getAvailable 会过滤掉）
     fileProcessorRegistry.register(new OvOcrService());
-    // 远程文档处理器
-    fileProcessorRegistry.register(new MineruService());
     fileProcessorRegistry.register(new OpenMineruService());
+    // 远程/本地文档处理器（isAvailable 按运行时能力检测）
+    fileProcessorRegistry.register(new MineruService());
     fileProcessorRegistry.register(new Doc2xService());
     fileProcessorRegistry.register(new MistralOcrService());
   }

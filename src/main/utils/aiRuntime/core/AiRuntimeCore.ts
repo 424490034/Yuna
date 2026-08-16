@@ -24,8 +24,9 @@ import { executeFeatureContributions } from './featureExecutor';
 import { aiLogger } from '../../logger';
 import type { AnyAgentTool } from '../../ai/tools/_shared/toolTypes';
 import { initializeAiHelper } from '../../aiHelper/ai/integration';
-import { getToolRegistry, resetToolRegistry } from './tools';
-import type { ToolApplyScope } from './tools/types';
+// info 同步版 isApprovalGated：延迟曝光过滤用（需要审批的工具保持 inline，避免 tool_invoke 死锁）
+import { getToolRegistry, resetToolRegistry, isApprovalGated } from './tools';
+import type { ToolApplyScope, ToolEntry } from './tools/types';
 import { AIControlModel } from '../../nodeServer/store/ai/control';
 import { applyDeferExposition } from './tools/exposition/applyDeferExposition';
 import { retryAsync } from '../../ai/infra/retry-enhanced';
@@ -33,13 +34,79 @@ import {
   ApiKeyRotator,
   isApiKeyQuotaError,
 } from '../../ai/infra/apiKeyRotator';
-import { runWithRequestContext } from './requestContext';
+import { runWithRequestContext, getRequestContextValue } from './requestContext';
+import { collectFileAttachments, type FileAttachmentRef } from './attachmentRouter';
 import { UsageAccumulator } from './usageObserver';
 import { buildTelemetry } from '../observability/runtime/buildTelemetry';
 import { prepareRuntime } from './prepareRuntime';
 
 // info AiRuntimeCore 统一 AI 运行时核心类
 // info 整合 Provider 配置解析、模型创建、ToolLoopAgent 调用、Skills 加载、工具适配
+
+// info P2: ApiKeyRotator 进程级缓存 — 按 providerKey:modelId 共享失败状态，
+// info 跨请求分担轮转，避免每次请求独立创建导致同一 Key 被并发打满
+const keyRotatorCache = new Map<string, ApiKeyRotator>();
+
+// info 生成 rotator 缓存 key，并复用或创建轮转器
+function getOrCreateKeyRotator(
+  providerKey: string,
+  modelId: string,
+  baseUrl: string | undefined,
+  keys: string[],
+): ApiKeyRotator | null {
+  if (keys.length <= 1) {
+    return null;
+  }
+  // info B-P2-2: 缓存 key 纳入 baseUrl — 端点变更后重建轮转器，
+  // info 避免旧端点的失败计数/冷却状态污染新端点的轮转决策
+  const cacheKey = `${providerKey}:${modelId}:${baseUrl ?? ''}`;
+  const cached = keyRotatorCache.get(cacheKey);
+  if (cached) {
+    // info B2: 校验 Key 值集合一致 — 用户更新 API Key 后（数量相同但值不同）需重建轮转器
+    // info 此前仅比较数量，导致缓存持有旧 Key 字符串，轮转始终打向已失效的 Key
+    const cachedKeys = cached.getKeys();
+    const sameKeys =
+      cachedKeys.length === keys.length &&
+      cachedKeys.every((k, i) => k === keys[i]);
+    if (sameKeys) {
+      return cached;
+    }
+    aiLogger.info(
+      `[AiRuntimeCore] API Key 列表已变更，重建轮转器: ${providerKey}:${modelId}`,
+    );
+    keyRotatorCache.delete(cacheKey);
+  }
+  const rotator = new ApiKeyRotator(keys);
+  keyRotatorCache.set(cacheKey, rotator);
+  return rotator;
+}
+
+// info P0-A: 探测流式结果首个 part — 让模型 HTTP 错误在 retryAsync 内部暴露
+// info AI SDK v6 streamText 同步返回，异步错误通过 DelayedPromise 暴露，await agent.stream() 永不 reject
+// info 此处消费 fullStream 首个 part：模型 doStream 抛错时迭代会 reject，错误在此抛出交由重试层决策
+// info fullStream 每次访问基于 tee 分支，peek 消耗/取消分支不影响调用方后续消费完整流
+async function peekFirstStreamPart(
+  streamResult: StreamTextResult<ToolSet, never>,
+): Promise<void> {
+  for await (const part of streamResult.fullStream) {
+    if (part.type === 'error') {
+      // info 流内 error part（如工具循环失败）携带原始错误，抛出以触发重试决策
+      throw part.error instanceof Error
+        ? part.error
+        : new Error(String(part.error));
+    }
+    return;
+  }
+  // info B-P2-4: 流结束且无任何 part（HTTP 200 但内容为空）— 与 generate 路径
+  // info 的空结果检查对齐，抛可重试错误避免静默返回空回复
+  throw new AiRuntimeError(
+    'model_empty_stream',
+    '[AiRuntimeCore] 流式调用返回空流（无任何 part），视为调用失败触发重试',
+    undefined,
+    true,
+  );
+}
+
 export class AiRuntimeCore {
   // info 当前运行时配置缓存
   private runtimeConfig: AIAssistantRuntimeConfig | null = null;
@@ -74,12 +141,18 @@ export class AiRuntimeCore {
   // info 构建工具作用域（ToolApplyScope）
   // info 从全局 AIControl 配置读取 paintingModel / enableGenerateImage，驱动 PaintingTool 双门控
   // info 未配置绘画模型或未启用图像生成时，门控保持 fail-closed
+  // info hasFileAttachments 由 streamChat 注入的请求上下文附件 allow-list 驱动 read_file 门控
   private buildToolScope(): ToolApplyScope {
     const control = AIControlModel.query();
+    const attachments =
+      getRequestContextValue<ReadonlyArray<FileAttachmentRef>>(
+        'fileAttachments',
+      ) ?? [];
     return {
       featureType: 'system',
       paintingModel: control.imageModelId || undefined,
       enableGenerateImage: control.enableGenerateImage ?? false,
+      hasFileAttachments: attachments.length > 0,
     };
   }
 
@@ -106,14 +179,25 @@ export class AiRuntimeCore {
       : undefined;
 
     // info 注册自定义工具到 ToolRegistry
+    // info 先构建 compat ToolSet（注入 conversationId 用于 needsApproval 闭包）
     const registry = getToolRegistry();
+    const compatToolSet = createToolAdapter(
+      tools,
+      compatContext,
+      undefined,
+      conversationId,
+    );
     for (const toolDef of tools) {
       registry.register({
         name: toolDef.name,
         namespace: 'custom',
         description: toolDef.description,
         defer: 'auto',
-        tool: undefined as never, // info 占位，实际由 compat 层生成
+        // info 自定义工具填入 compat 层生成的真实 tool 实例
+        // info 修复：此前 tool: undefined 导致延迟后 tool_invoke/tool_inspect 解析失败
+        tool: compatToolSet[toolDef.name] as
+          | (ToolEntry['tool'] & object)
+          | undefined,
       });
     }
 
@@ -133,12 +217,6 @@ export class AiRuntimeCore {
     }
 
     // info 自定义工具走现有 compat 转换（注入 conversationId 用于 needsApproval 闭包）
-    const compatToolSet = createToolAdapter(
-      tools,
-      compatContext,
-      undefined,
-      conversationId,
-    );
     Object.assign(fullToolSet, compatToolSet);
 
     // info 应用延迟曝光策略：大工具集自动将部分工具延迟到 tool_search/tool_invoke
@@ -146,7 +224,11 @@ export class AiRuntimeCore {
     if (contextWindow && contextWindow > 0 && activeEntries.length > 0) {
       const entriesWithTools = activeEntries
         .filter((e) => fullToolSet[e.name])
-        .map((e) => ({ ...e, tool: fullToolSet[e.name] }));
+        .map((e) => ({ ...e, tool: fullToolSet[e.name] }))
+        // info 需要审批的工具不延迟（保持 inline，由 SDK 原生审批门控处理）
+        // info 修复死锁：延迟工具只能经 tool_invoke 调用,而 tool_invoke 对审批工具 fail-closed
+        // info 此处必须使用同步版 isApprovalGated（异步版在 .filter 中恒真，会导致全部工具被过滤）
+        .filter((e) => !isApprovalGated(e.name).needsApproval);
 
       const { tools, deferredEntries } = applyDeferExposition(
         entriesWithTools,
@@ -194,6 +276,28 @@ export class AiRuntimeCore {
 
     // info N17: 整个流式调用（含 retryAsync + 工具 execute）置于 requestContext 上下文中
     // info 工具执行期间可通过 getRequestContext() 读取每请求注入的变量
+    // info 先从用户消息中提取文件附件 allow-list,供 read_file 工具门控与执行使用
+    // info 来源：userMessage（多模态内容）+ contextMessages 中最近一条 user 消息
+    const userAttachmentContent = params.userMessage ?? '';
+    const attachments = collectFileAttachments(userAttachmentContent);
+    if (attachments.length === 0) {
+      // info 历史上下文中的 user 消息附件（多轮对话透传场景）
+      const contextMessages = params.contextMessages ?? [];
+      for (let i = contextMessages.length - 1; i >= 0; i -= 1) {
+        const m = contextMessages[i];
+        if (m.role === 'user') {
+          const historyAttachments = collectFileAttachments(m.content);
+          attachments.push(...historyAttachments);
+          break;
+        }
+      }
+    }
+    if (attachments.length > 0) {
+      params.requestContext = {
+        ...params.requestContext,
+        fileAttachments: attachments,
+      };
+    }
     return runWithRequestContext(params.requestContext, async () => {
       // info L6: 解析初始 config 一次，用于决定是否启用 ApiKeyRotator
       // info rotator 在 retryAsync 外部创建（保持状态），内部每次重试读取当前 Key
@@ -205,24 +309,35 @@ export class AiRuntimeCore {
           : initialConfig.apiKey
             ? [initialConfig.apiKey]
             : [];
-      const keyRotator =
-        rotatorKeys.length > 1 ? new ApiKeyRotator(rotatorKeys) : null;
+      const keyRotator = getOrCreateKeyRotator(
+        initialConfig.providerKey ?? '',
+        initialConfig.modelId ?? '',
+        initialConfig.baseUrl,
+        rotatorKeys,
+      );
       if (keyRotator) {
         aiLogger.info(
           `[AiRuntimeCore] 启用 API Key 轮转: ${keyRotator.getTotalCount()} 个 Key`,
         );
       }
 
-      // info 使用 retryAsync 包裹核心流式调用，支持自动重试
-      return retryAsync(
-        async () => {
-          // info F14: 触发 onStart 钩子
-          if (hooks) {
-            await hooks.runOnStart();
-          }
-          // info P0-F: 每次开始（含重试）重置 usage 累加器
-          usageAccumulator.reset();
+      // info P2: onStart 仅在尝试序列开始时触发一次（重试不重复广播），
+      // info 同时重置 usage 累加器，保证重试期间 token 计数只增不减
+      if (hooks) {
+        await hooks.runOnStart();
+      }
+      usageAccumulator.reset();
 
+      // info B-P2-7: MCP 工具同步 + Skills 加载在重试循环外执行一次
+      // info 此前位于 retryAsync attempt 内，每次重试重复执行 I/O 密集操作（3 次重试重复 3 次）
+      await prepareRuntime();
+
+      // info 使用 retryAsync 包裹核心流式调用，支持自动重试
+      // info g3: 提为可复用函数，onError 返回 'retry' 时执行一轮有界额外重试
+      // info B-P1-1: 记录每次尝试实际使用的 Key，供轮转按 Key 值精确定位失败
+      let lastAttemptKey: string | undefined;
+      const attemptStream = () => retryAsync(
+        async () => {
           // info 解析运行时配置（优先使用请求级覆盖配置）
           const config =
             params.runtimeConfigOverride ?? (await this.resolveRuntimeConfig());
@@ -237,6 +352,12 @@ export class AiRuntimeCore {
           if (keyRotator) {
             runtimeConfig.apiKey = keyRotator.getCurrentKey();
           }
+          // info B-P1-1: 记录本次尝试实际使用的 Key
+          lastAttemptKey = runtimeConfig.apiKey;
+
+          // info B-P2-3: 记录本次尝试起始的 usage 基线 —
+          // info 若本尝试在 peek 阶段失败并重试，回滚其残留 usage，避免跨尝试双重累计
+          const attemptUsageBaseline = usageAccumulator.snapshot();
 
           // info L6: 执行 Feature 集成管线（构建 scope → 过滤 → 收集贡献）
           const { applicableFeatures, contributions } = runFeatureIntegration(
@@ -294,9 +415,6 @@ export class AiRuntimeCore {
                 : undefined,
           });
 
-          // info Fxx: 每次 AI 调用前同步 MCP 工具到 ToolRegistry
-          await prepareRuntime();
-
           // info D4: 延迟工具清单 collector — createToolAdapter 填充后注入 runtimeParams
           const deferredCollector: { deferredEntries?: DeferredToolEntry[] } =
             {};
@@ -313,14 +431,27 @@ export class AiRuntimeCore {
                     : undefined,
                   deferredCollector,
                 ),
+                // info B-P1-3: 注入已解析的模型能力（调用方未传 runtimeConfigOverride 时
+                // info 附件路由/媒体剥离仍能生效，此前默认配置路径 capabilities 恒为 undefined）
+                capabilities: runtimeConfig.capabilities,
                 // info D4: 非空清单由 assembleSystemPrompt 注入系统提示词
                 deferredToolEntries: deferredCollector.deferredEntries,
                 // info P0-OTel: 注入 telemetry（dev-only 启用 tracing）
                 telemetry,
                 // info A7: 注入合并后的 stopWhen（Feature 贡献 + 调用方注入）
                 customStopWhen: mergedStopWhen,
+                // info P1: 内层 SDK 重试交给外层 retryAsync 统一负责（避免 3×3 叠加），
+                // info 调用方显式指定 maxRetries 时尊重
+                maxRetries: params.maxRetries ?? 0,
               }
-            : { ...params, telemetry, customStopWhen: mergedStopWhen };
+            : {
+                ...params,
+                capabilities: runtimeConfig.capabilities,
+                telemetry,
+                customStopWhen: mergedStopWhen,
+                // info P1: 同上，默认关闭内层重试，由外层 retryAsync + Key 轮转统一处理
+                maxRetries: params.maxRetries ?? 0,
+              };
 
           const messages = await buildMessages(runtimeParams);
           // info [调试] 打印发往模型的完整消息列表摘要（含附件/文件路径详情）
@@ -386,30 +517,55 @@ export class AiRuntimeCore {
               `protocol=${runtimeConfig.apiProtocol}, elapsed=${elapsed}ms`,
           );
 
-          // info 返回 streamResult 和收集函数
-          const collectResult = async (): Promise<AiRuntimeStreamResult> => {
-            const result = await collectStreamResult(streamResult);
-            // info 记录 Token 用量
-            const usage = await streamResult.usage;
-            if (usage) {
-              aiLogger.info(
-                `[AiRuntimeCore] Token 用量: input=${usage.inputTokens ?? 0}, ` +
-                  `output=${usage.outputTokens ?? 0}, total=${usage.totalTokens ?? 0}`,
-              );
-            }
-            // info P2-2 / F14: 触发 onFinish 钩子（仅成功路径）
-            // info onFinish 是 success-only，
-            // info 仅在 collectResult（stream drain clean）时触发，错误路径走 onError
-            if (hooks) {
-              await hooks.runOnFinish();
-            }
-            return result;
-          };
+          // info P0-A: 探测首个 part — 模型 HTTP 错误在此暴露，外层 retryAsync 得以重试
+          // info AI SDK v6 streamText 同步返回，await agent.stream() 永不 reject，
+          // info 错误仅在消费 fullStream / DelayedPromise 时暴露，故需主动探测
+          try {
+            await peekFirstStreamPart(streamResult);
+          } catch (err) {
+            // info B-P2-3: 本尝试失败且将重试 — 回滚该尝试累积的 usage，
+            // info 保证重试新流从基线重新累计，不叠加失败尝试的 token 数
+            usageAccumulator.restoreTo(attemptUsageBaseline);
+            throw err;
+          }
 
-          // info L6: 流式调用成功后标记当前 Key 健康（用于健康窗口判定）
+          // info L6: 模型请求成功且首个响应到达，标记当前 Key 健康（用于健康窗口判定）
           if (keyRotator) {
             keyRotator.markSuccess();
           }
+
+          // info 返回 streamResult 和收集函数
+          const collectResult = async (): Promise<AiRuntimeStreamResult> => {
+            try {
+              const result = await collectStreamResult(streamResult);
+              // info 记录 Token 用量
+              const usage = await streamResult.usage;
+              if (usage) {
+                aiLogger.info(
+                  `[AiRuntimeCore] Token 用量: input=${usage.inputTokens ?? 0}, ` +
+                    `output=${usage.outputTokens ?? 0}, total=${usage.totalTokens ?? 0}`,
+                );
+              }
+              // info P2-2 / F14: 触发 onFinish 钩子（仅成功路径）
+              // info onFinish 是 success-only，
+              // info 仅在 collectResult（stream drain clean）时触发，错误路径走 onError
+              if (hooks) {
+                await hooks.runOnFinish();
+              }
+              return result;
+            } catch (error) {
+              // info P0-A: 流中途失败（首个 part 后断流/错误）— 配额类错误标记失败并轮转 Key
+              // info 避免失败 Key 在后续请求中继续命中（peek 前的调用错误已在重试层处理）
+              if (keyRotator && isApiKeyQuotaError(error)) {
+                const rotated = keyRotator.markFailureAndRotate(lastAttemptKey);
+                aiLogger.warn(
+                  `[AiRuntimeCore] 流中途配额错误，标记 Key 失败并轮转: rotated=${rotated}, ` +
+                    `currentIndex=#${keyRotator.getCurrentIndex()}`,
+                );
+              }
+              throw error;
+            }
+          };
 
           return { streamResult, collectResult };
         },
@@ -420,7 +576,16 @@ export class AiRuntimeCore {
           maxDelayMs: 60_000,
           jitter: 0.2,
           label: 'AiRuntimeCore.streamChat',
+          // info P1: 透传 abortSignal，重试等待期间用户取消可立即中断
+          abortSignal: params.abortSignal,
           shouldRetry: (err, attempt) => {
+            // info P1: 请求已中止则不再重试
+            if (params.abortSignal?.aborted) {
+              aiLogger.info(
+                `[AiRuntimeCore] 请求已中止，放弃重试 (attempt=${attempt})`,
+              );
+              return false;
+            }
             // info AiRuntimeError.retryable 决定是否重试
             if (err instanceof AiRuntimeError) {
               if (!err.retryable) {
@@ -431,13 +596,30 @@ export class AiRuntimeCore {
               }
               return true;
             }
+            // info P1: 带状态码的永久性错误（4xx 除 429/401）不重试，避免无效请求消耗配额
+            // info 429/401 可重试：429 限流可等退避，401 触发 onRetry 中的 Key 轮转
+            const status =
+              (err as { status?: number; statusCode?: number }).status ??
+              (err as { statusCode?: number }).statusCode;
+            if (
+              typeof status === 'number' &&
+              status >= 400 &&
+              status < 500 &&
+              status !== 429 &&
+              status !== 401
+            ) {
+              aiLogger.info(
+                `[AiRuntimeCore] HTTP ${status} 永久性错误，放弃重试 (attempt=${attempt})`,
+              );
+              return false;
+            }
             // info 未知错误保守重试（最多 3 次）
             return attempt < 3;
           },
           onRetry: ({ attempt, maxAttempts, delayMs, err }) => {
             // info L6: 429/配额错误时切换 Key
             if (keyRotator && isApiKeyQuotaError(err)) {
-              const rotated = keyRotator.markFailureAndRotate();
+              const rotated = keyRotator.markFailureAndRotate(lastAttemptKey);
               aiLogger.info(
                 `[AiRuntimeCore] API Key 配额错误触发轮转: rotated=${rotated}, ` +
                   `currentIndex=#${keyRotator.getCurrentIndex()}, available=${keyRotator.getAvailableCount()}/${keyRotator.getTotalCount()}`,
@@ -449,31 +631,42 @@ export class AiRuntimeCore {
             );
           },
         },
-      ).catch(async (error) => {
+      );
+
+      // info g3: 首轮由 retryAsync.shouldRetry 决策（可重试错误自动重试 3 次）
+      // info onError 仅在耗尽后咨询；返回 'retry' 时执行一轮有界额外重试，防止无限循环
+      return attemptStream().catch(async (error) => {
         const elapsed = Date.now() - startTime;
+
+        // info P1: 用户已中止请求时直接上抛原始错误，不做 onError 咨询与分类
+        if (params.abortSignal?.aborted) {
+          throw error;
+        }
 
         // info P2-2 / N5: onError 钩子链 — 通知外部观察者并咨询 retry/abort 决策
         // info   错误隔离：onError 自身抛错不影响后续分类与上抛
-        // info   - 错误隔离：onError 自身抛错不影响后续分类与上抛
-        // info   - retry 占位：onError 返回 'retry' 当前不实际触发额外重试
-        // info     重试已在 retryAsync.shouldRetry 阶段决策完毕，此处仅作最终通知
-        // info     未来若引入 onError 驱动的重试，应在此处接入（ TODO）
+        // info   'retry'：触发一轮有界额外重试（复用同一 retryAsync 配置，最多再重试 3 次）
+        // info   'abort' / 其他值：直接分类上抛
         if (hooks) {
           try {
             const action = await hooks.runOnError({
               error: error instanceof Error ? error : new Error(String(error)),
             });
-            // info P2-2: retry 决策当前为占位（重试已由 retryAsync.shouldRetry 决策完毕）
-            // info retry 未实现时 warn 而非 info，避免调用方误判
             if (action === 'retry') {
               aiLogger.warn(
-                `[AiRuntimeCore] onError 返回 retry，但 retry 占位未实现，重试由 retryAsync.shouldRetry 决策，elapsed=${elapsed}ms`,
+                `[AiRuntimeCore] onError 返回 retry，执行一轮额外重试，elapsed=${elapsed}ms`,
               );
-            } else {
-              aiLogger.info(
-                `[AiRuntimeCore] onError 钩子返回: ${action}, elapsed=${elapsed}ms`,
-              );
+              // info P2: 二次重试失败时保留原始错误摘要，避免根因丢失
+              return attemptStream().catch((error2) => {
+                aiLogger.warn(
+                  `[AiRuntimeCore] 额外重试仍失败: 原始错误=${String(error)}, 重试错误=${String(error2)}`,
+                );
+                return classifyStreamError(error2, elapsed);
+              });
             }
+            aiLogger.info(
+              `[AiRuntimeCore] onError 钩子返回: ${action}, elapsed=${elapsed}ms`,
+            );
           } catch (hookErr) {
             aiLogger.warn(
               `[AiRuntimeCore] onError 钩子执行异常: ${hookErr instanceof Error ? hookErr.message : String(hookErr)}`,
@@ -500,148 +693,331 @@ export class AiRuntimeCore {
 
     // info N17: 非流式调用同样包裹 requestContext，工具 execute 期间可读取
     return runWithRequestContext(params.requestContext, async () => {
-      try {
-        const config =
-          params.runtimeConfigOverride ?? (await this.resolveRuntimeConfig());
-        const compatContext =
-          config.compatContext ?? createProviderCompatContext(config);
-        const runtimeConfig: AIAssistantRuntimeConfig = {
-          ...config,
-          compatContext,
-        };
-        // info P0-OTel: 同时传入 traceContext，让 native model 包装 fetch 生成 http.request span
-        // info traceContext 仅包含 topicId + modelName，运行时根据 trace 偏好决定是否启用
-        const traceContext: NativeModelTraceContext | undefined =
-          typeof params.requestContext?.topicId === 'string'
-            ? {
-                topicId: params.requestContext.topicId,
-                modelName: runtimeConfig.modelId,
-              }
-            : undefined;
-        const model = this.createModel(runtimeConfig, traceContext);
+      const hooks = params.hooks;
 
-        // info P0-OTel: 构建 telemetry 配置（dev-only 启用）
-        const telemetry = buildTelemetry({
-          topicId:
-            typeof params.requestContext?.topicId === 'string'
-              ? params.requestContext.topicId
-              : undefined,
-          providerId: runtimeConfig.providerKey,
-          modelId: runtimeConfig.modelId,
-          modelName: runtimeConfig.modelId,
-          requestId:
-            typeof params.requestContext?.requestId === 'string'
-              ? params.requestContext.requestId
-              : undefined,
-        });
+      // info g2: 解析初始 config 一次，用于决定是否启用 ApiKeyRotator
+      // info rotator 在 retryAsync 外部创建（保持状态），内部每次重试读取当前 Key
+      const initialConfig =
+        params.runtimeConfigOverride ?? (await this.resolveRuntimeConfig());
+      const rotatorKeys =
+        initialConfig.apiKeys && initialConfig.apiKeys.length > 0
+          ? initialConfig.apiKeys
+          : initialConfig.apiKey
+            ? [initialConfig.apiKey]
+            : [];
+      const keyRotator = getOrCreateKeyRotator(
+        initialConfig.providerKey ?? '',
+        initialConfig.modelId ?? '',
+        initialConfig.baseUrl,
+        rotatorKeys,
+      );
+      if (keyRotator) {
+        aiLogger.info(
+          `[AiRuntimeCore] generate 启用 API Key 轮转: ${keyRotator.getTotalCount()} 个 Key`,
+        );
+      }
 
-        // info Fxx: 每次 AI 调用前准备运行时环境（MCP 同步 + Skills 加载）
-        // info Fxx: 每次 AI 调用前同步 MCP 工具到 ToolRegistry
-        await prepareRuntime();
+      // info B-P2-7: MCP 工具同步 + Skills 加载在重试循环外执行一次
+      // info 此前位于 retryAsync attempt 内，每次重试重复执行 I/O 密集操作
+      await prepareRuntime();
 
-        // info D4: 延迟工具清单 collector — createToolAdapter 填充后注入 runtimeParams
-        const deferredCollector: { deferredEntries?: DeferredToolEntry[] } = {};
-        const runtimeParams = params.rawTools
-          ? {
-              ...params,
-              tools: this.createToolAdapter(
-                params.rawTools,
-                runtimeConfig,
-                this.buildToolScope(),
-                runtimeConfig.capabilities?.contextWindow,
-                typeof params.requestContext?.conversationId === 'string'
-                  ? params.requestContext.conversationId
-                  : undefined,
-                deferredCollector,
-              ),
-              // info D4: 非空清单由 assembleSystemPrompt 注入系统提示词
-              deferredToolEntries: deferredCollector.deferredEntries,
-              // info P0-OTel: 注入 telemetry（dev-only 启用 tracing）
-              telemetry,
-            }
-          : { ...params, telemetry };
-
-        const messages = await buildMessages(runtimeParams);
-        const agent = createAgent(model, runtimeParams);
-
-        const result = await agent.generate({
-          messages,
-          abortSignal: params.abortSignal,
-        });
-
-        // info 收集工具调用记录
-        const toolCallRecords: AiRuntimeToolCallRecord[] = [];
-        const steps = await result.steps;
-        if (steps) {
-          for (const step of steps) {
-            if (step.toolCalls) {
-              for (const tc of step.toolCalls) {
-                toolCallRecords.push({
-                  toolName: tc.toolName,
-                  args: (tc as { args?: Record<string, unknown> }).args ?? {},
-                  timestamp: Date.now(),
-                });
-              }
-            }
-          }
-        }
-
-        const elapsed = Date.now() - startTime;
-        const usage = await result.usage;
-        if (usage) {
-          aiLogger.info(
-            `[AiRuntimeCore] 非流式调用完成: model=${runtimeConfig.modelId}, ` +
-              `elapsed=${elapsed}ms, inputTokens=${usage.inputTokens ?? 0}, ` +
-              `outputTokens=${usage.outputTokens ?? 0}`,
-          );
-          // info P0-F: 非流式调用同样推送 token 用量（按最终 usage 一次性推送）
-          if (params.onTokenUsage) {
-            const acc: AccumulatedUsage = {
-              inputTokens: Number(usage.inputTokens ?? 0) || 0,
-              outputTokens: Number(usage.outputTokens ?? 0) || 0,
-              totalTokens:
-                Number(
-                  usage.totalTokens ??
-                    Number(usage.inputTokens ?? 0) +
-                      Number(usage.outputTokens ?? 0),
-                ) || 0,
-              cachedTokens:
-                Number(usage.inputTokenDetails?.cacheReadTokens ?? 0) || 0,
-              reasoningTokens:
-                Number(usage.outputTokenDetails?.reasoningTokens ?? 0) || 0,
+      // info g2: 使用 retryAsync 包裹非流式调用，支持自动重试（与 streamChat 同配置）
+      // info 提为可复用函数，onError 返回 'retry' 时执行一轮有界额外重试
+      // info B-P1-1: 记录每次尝试实际使用的 Key，供轮转按 Key 值精确定位失败
+      let lastAttemptKey: string | undefined;
+      const attemptGenerate = () =>
+        retryAsync(
+          async () => {
+            const config =
+              params.runtimeConfigOverride ??
+              (await this.resolveRuntimeConfig());
+            const compatContext =
+              config.compatContext ?? createProviderCompatContext(config);
+            const runtimeConfig: AIAssistantRuntimeConfig = {
+              ...config,
+              compatContext,
             };
-            try {
-              params.onTokenUsage(acc);
-            } catch (err) {
+
+            // info L6: 若启用 ApiKeyRotator，用当前 Key 覆盖 runtimeConfig.apiKey
+            if (keyRotator) {
+              runtimeConfig.apiKey = keyRotator.getCurrentKey();
+            }
+            // info B-P1-1: 记录本次尝试实际使用的 Key
+            lastAttemptKey = runtimeConfig.apiKey;
+
+            // info P0-OTel: 同时传入 traceContext，让 native model 包装 fetch 生成 http.request span
+            // info traceContext 仅包含 topicId + modelName，运行时根据 trace 偏好决定是否启用
+            const traceContext: NativeModelTraceContext | undefined =
+              typeof params.requestContext?.topicId === 'string'
+                ? {
+                    topicId: params.requestContext.topicId,
+                    modelName: runtimeConfig.modelId,
+                  }
+                : undefined;
+            const model = this.createModel(runtimeConfig, traceContext);
+
+            // info P0-OTel: 构建 telemetry 配置（dev-only 启用）
+            const telemetry = buildTelemetry({
+              topicId:
+                typeof params.requestContext?.topicId === 'string'
+                  ? params.requestContext.topicId
+                  : undefined,
+              providerId: runtimeConfig.providerKey,
+              modelId: runtimeConfig.modelId,
+              modelName: runtimeConfig.modelId,
+              requestId:
+                typeof params.requestContext?.requestId === 'string'
+                  ? params.requestContext.requestId
+                  : undefined,
+            });
+
+            // info B-P2-7: MCP 工具同步 + Skills 加载移入重试循环前执行一次（见下方 attemptGenerate 之前）
+            // info D4: 延迟工具清单 collector — createToolAdapter 填充后注入 runtimeParams
+            const deferredCollector: {
+              deferredEntries?: DeferredToolEntry[];
+            } = {};
+            const runtimeParams = params.rawTools
+              ? {
+                  ...params,
+                  tools: this.createToolAdapter(
+                    params.rawTools,
+                    runtimeConfig,
+                    this.buildToolScope(),
+                    runtimeConfig.capabilities?.contextWindow,
+                    typeof params.requestContext?.conversationId === 'string'
+                      ? params.requestContext.conversationId
+                      : undefined,
+                    deferredCollector,
+                  ),
+                  // info B-P1-3: 注入已解析的模型能力（默认配置路径附件路由/媒体剥离生效）
+                  capabilities: runtimeConfig.capabilities,
+                  // info D4: 非空清单由 assembleSystemPrompt 注入系统提示词
+                  deferredToolEntries: deferredCollector.deferredEntries,
+                  // info P0-OTel: 注入 telemetry（dev-only 启用 tracing）
+                  telemetry,
+                  // info P1: 内层 SDK 重试交给外层 retryAsync 统一负责（避免 3×3 叠加），
+                  // info 调用方显式指定 maxRetries 时尊重
+                  maxRetries: params.maxRetries ?? 0,
+                }
+              : {
+                  ...params,
+                  capabilities: runtimeConfig.capabilities,
+                  telemetry,
+                  // info P1: 同上，默认关闭内层重试，由外层 retryAsync + Key 轮转统一处理
+                  maxRetries: params.maxRetries ?? 0,
+                };
+
+            const messages = await buildMessages(runtimeParams);
+            const agent = createAgent(model, runtimeParams);
+
+            const result = await agent.generate({
+              messages,
+              abortSignal: params.abortSignal,
+            });
+
+            // info P0-A: 非流式空结果检查 — provider 返回 HTTP 200 但内容为空或 finishReason=error 时视为失败
+            // info 触发外层 retryAsync 重试（此前 native model 吞错返回 error finishReason 空结果，generate 直接成功返回）
+            const rawFinishReason = (await result.finishReason) as
+              | { unified?: string }
+              | string
+              | undefined;
+            const unifiedReason =
+              typeof rawFinishReason === 'string'
+                ? rawFinishReason
+                : rawFinishReason?.unified;
+            const isEmptyResult =
+              (typeof result.text === 'string' ? result.text.length : 0) ===
+                0 &&
+              (result.toolCalls?.length ?? 0) === 0;
+            if (
+              unifiedReason === 'error' ||
+              (unifiedReason === 'other' && isEmptyResult)
+            ) {
               aiLogger.warn(
-                `[AiRuntimeCore] generate onTokenUsage 回调异常: ${err instanceof Error ? err.message : String(err)}`,
+                `[AiRuntimeCore] generate 返回空结果（finishReason=${String(unifiedReason)}），视为调用失败触发重试`,
+              );
+              throw new AiRuntimeError(
+                'model_empty_result',
+                `[AiRuntimeCore] generate 返回空结果（finishReason=${String(unifiedReason)}），视为调用失败触发重试`,
+                undefined,
+                true,
               );
             }
-          }
-        }
 
-        return {
-          text: result.text,
-          toolCalls: toolCallRecords,
-          finishReason:
-            (await result.finishReason) as AiRuntimeStreamResult['finishReason'],
-        };
-      } catch (error) {
-        const elapsed = Date.now() - startTime;
-        aiLogger.error(
-          `[AiRuntimeCore] 非流式调用失败: elapsed=${elapsed}ms, error=${String(error)}`,
+            // info 收集工具调用记录
+            const toolCallRecords: AiRuntimeToolCallRecord[] = [];
+            const steps = await result.steps;
+            if (steps) {
+              for (const step of steps) {
+                if (step.toolCalls) {
+                  for (const tc of step.toolCalls) {
+                    toolCallRecords.push({
+                      toolName: tc.toolName,
+                      // info B-P2-1: 透传 toolCallId — 与 streamChat 路径对齐，
+                      // info 供下游按调用粒度去重/审批（同 toolName 多次调用可区分）
+                      toolCallId: (tc as { toolCallId?: string }).toolCallId,
+                      args: (tc as { args?: Record<string, unknown> })
+                        .args ?? {},
+                      timestamp: Date.now(),
+                    });
+                  }
+                }
+              }
+            }
+
+            // info g2: 调用成功后标记当前 Key 健康（用于健康窗口判定）
+            if (keyRotator) {
+              keyRotator.markSuccess();
+            }
+
+            const elapsed = Date.now() - startTime;
+            const usage = await result.usage;
+            if (usage) {
+              aiLogger.info(
+                `[AiRuntimeCore] 非流式调用完成: model=${runtimeConfig.modelId}, ` +
+                  `elapsed=${elapsed}ms, inputTokens=${usage.inputTokens ?? 0}, ` +
+                  `outputTokens=${usage.outputTokens ?? 0}`,
+              );
+              // info P0-F: 非流式调用同样推送 token 用量（按最终 usage 一次性推送）
+              if (params.onTokenUsage) {
+                const acc: AccumulatedUsage = {
+                  inputTokens: Number(usage.inputTokens ?? 0) || 0,
+                  outputTokens: Number(usage.outputTokens ?? 0) || 0,
+                  totalTokens:
+                    Number(
+                      usage.totalTokens ??
+                        Number(usage.inputTokens ?? 0) +
+                          Number(usage.outputTokens ?? 0),
+                    ) || 0,
+                  cachedTokens:
+                    Number(usage.inputTokenDetails?.cacheReadTokens ?? 0) || 0,
+                  reasoningTokens:
+                    Number(usage.outputTokenDetails?.reasoningTokens ?? 0) ||
+                    0,
+                };
+                try {
+                  params.onTokenUsage(acc);
+                } catch (err) {
+                  aiLogger.warn(
+                    `[AiRuntimeCore] generate onTokenUsage 回调异常: ${err instanceof Error ? err.message : String(err)}`,
+                  );
+                }
+              }
+            }
+
+            return {
+              text: result.text,
+              toolCalls: toolCallRecords,
+              finishReason:
+                (await result.finishReason) as AiRuntimeStreamResult['finishReason'],
+            };
+          },
+          {
+            // info g2: 默认重试 3 次，openai/anthropic 平台延迟范围
+            attempts: 3,
+            minDelayMs: 1000,
+            maxDelayMs: 60_000,
+            jitter: 0.2,
+            label: 'AiRuntimeCore.generate',
+            // info P1: 透传 abortSignal，重试等待期间用户取消可立即中断
+            abortSignal: params.abortSignal,
+            shouldRetry: (err, attempt) => {
+              // info P1: 请求已中止则不再重试
+              if (params.abortSignal?.aborted) {
+                aiLogger.info(
+                  `[AiRuntimeCore] generate 请求已中止，放弃重试 (attempt=${attempt})`,
+                );
+                return false;
+              }
+              // info AiRuntimeError.retryable 决定是否重试
+              if (err instanceof AiRuntimeError) {
+                if (!err.retryable) {
+                  aiLogger.info(
+                    `[AiRuntimeCore] generate 非可重试错误 ${err.code}，放弃重试 (attempt=${attempt})`,
+                  );
+                  return false;
+                }
+                return true;
+              }
+              // info P1: 带状态码的永久性错误（4xx 除 429/401）不重试，避免无效请求消耗配额
+              // info 429/401 可重试：429 限流可等退避，401 触发 onRetry 中的 Key 轮转
+              const status =
+                (err as { status?: number; statusCode?: number }).status ??
+                (err as { statusCode?: number }).statusCode;
+              if (
+                typeof status === 'number' &&
+                status >= 400 &&
+                status < 500 &&
+                status !== 429 &&
+                status !== 401
+              ) {
+                aiLogger.info(
+                  `[AiRuntimeCore] generate HTTP ${status} 永久性错误，放弃重试 (attempt=${attempt})`,
+                );
+                return false;
+              }
+              // info 未知错误保守重试（最多 3 次）
+              return attempt < 3;
+            },
+            onRetry: ({ attempt, maxAttempts, delayMs, err }) => {
+              // info g2: 429/配额错误时切换 Key
+              if (keyRotator && isApiKeyQuotaError(err)) {
+                const rotated = keyRotator.markFailureAndRotate(lastAttemptKey);
+                aiLogger.info(
+                  `[AiRuntimeCore] generate API Key 配额错误触发轮转: rotated=${rotated}, ` +
+                    `currentIndex=#${keyRotator.getCurrentIndex()}, available=${keyRotator.getAvailableCount()}/${keyRotator.getTotalCount()}`,
+                );
+              }
+              aiLogger.warn(
+                `[AiRuntimeCore] generate 第 ${attempt}/${maxAttempts} 次重试，` +
+                  `延迟 ${delayMs}ms: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            },
+          },
         );
 
-        if (error instanceof AiRuntimeError) {
+      // info g3: 首轮由 retryAsync.shouldRetry 决策（可重试错误自动重试 3 次）
+      // info onError 仅在耗尽后咨询；返回 'retry' 时执行一轮有界额外重试，防止无限循环
+      return attemptGenerate().catch(async (error) => {
+        const elapsed = Date.now() - startTime;
+
+        // info P1: 用户已中止请求时直接上抛原始错误，不做 onError 咨询与分类
+        if (params.abortSignal?.aborted) {
           throw error;
         }
 
-        throw new AiRuntimeError(
-          'AIRUNTIME_TOOL_CALL_FAILED',
-          'AI 调用失败，请重试',
-          error instanceof Error ? error.message : String(error),
-        );
-      }
+        // info g3: onError 钩子链 — 通知外部观察者并咨询 retry/abort 决策
+        // info 'retry'：触发一轮有界额外重试；'abort' / 其他值：分类上抛
+        if (hooks) {
+          try {
+            const action = await hooks.runOnError({
+              error: error instanceof Error ? error : new Error(String(error)),
+            });
+            if (action === 'retry') {
+              aiLogger.warn(
+                `[AiRuntimeCore] generate onError 返回 retry，执行一轮额外重试，elapsed=${elapsed}ms`,
+              );
+              // info P2: 二次重试失败时保留原始错误摘要，避免根因丢失
+              return attemptGenerate().catch((error2) => {
+                aiLogger.warn(
+                  `[AiRuntimeCore] generate 额外重试仍失败: 原始错误=${String(error)}, 重试错误=${String(error2)}`,
+                );
+                return classifyStreamError(error2, elapsed, '非流式调用失败');
+              });
+            }
+            aiLogger.info(
+              `[AiRuntimeCore] generate onError 钩子返回: ${action}, elapsed=${elapsed}ms`,
+            );
+          } catch (hookErr) {
+            aiLogger.warn(
+              `[AiRuntimeCore] generate onError 钩子执行异常: ${hookErr instanceof Error ? hookErr.message : String(hookErr)}`,
+            );
+          }
+        }
+
+        // info retryAsync 耗尽重试次数后抛出，统一分类
+        classifyStreamError(error, elapsed, '非流式调用失败');
+      });
     }); // info N17: 结束 runWithRequestContext 包裹
   }
 }

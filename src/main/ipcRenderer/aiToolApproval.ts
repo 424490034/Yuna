@@ -49,6 +49,13 @@ function validatePayload(raw: unknown): ToolApprovalRespondPayload | null {
       : undefined,
     topicId: typeof p.topicId === 'string' ? p.topicId : undefined,
     anchorId: typeof p.anchorId === 'string' ? p.anchorId : undefined,
+    // info B-P1-2: 透传 toolName/toolArgs — 前端审批卡片持有调用信息，
+    // info 续跑轮次据此主动执行工具，避免"决策缺参 → 工具不执行 → 结果不回填 → 二次弹审批"
+    toolName: typeof p.toolName === 'string' ? p.toolName : undefined,
+    toolArgs:
+      typeof p.toolArgs === 'object' && p.toolArgs !== null
+        ? p.toolArgs as Record<string, unknown>
+        : undefined,
   };
 }
 

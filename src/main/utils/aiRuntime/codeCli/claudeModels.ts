@@ -62,7 +62,7 @@ export function hasClaudeDetailedModels(config: Record<string, unknown>): boolea
   });
 }
 
-/** 从配置中剥离全部角色模型 env 键（空 env 一并移除） */
+/** 从配置中剥离角色模型 env 键（detailed→common 切换用；保留 subagent 用户选择，对齐原版语义） */
 export function stripClaudeDetailedModels(config: Record<string, unknown>): Record<string, unknown> {
   const env = config.env && typeof config.env === 'object' && !Array.isArray(config.env)
     ? (config.env as Record<string, unknown>)
@@ -70,7 +70,7 @@ export function stripClaudeDetailedModels(config: Record<string, unknown>): Reco
   if (Object.keys(env).length === 0) return config;
 
   const nextEnv: Record<string, unknown> = { ...env };
-  for (const key of CLAUDE_MODEL_ENV_KEYS) {
+  for (const key of CLAUDE_DETAILED_MODEL_ENV_KEYS) {
     delete nextEnv[key];
   }
 

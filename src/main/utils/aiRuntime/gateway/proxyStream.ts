@@ -8,9 +8,9 @@
 
 import { aiLogger } from '../../logger';
 import { resolveRuntimeConfigForAccount } from '../core/resolveAIAssistantRuntimeConfig';
-import { SystemAiAgent } from '../agents/SystemAiAgent';
+import { SystemAiAgent, type SystemChatOptions } from '../agents/SystemAiAgent';
 import type { AnyAgentTool } from '../../ai/tools/_shared/toolTypes';
-import type { ModelMessage, UIMessage, UIMessageChunk } from 'ai';
+import type { ModelMessage, ToolSet, ToolChoice, UIMessage, UIMessageChunk } from 'ai';
 import { v4 as uuidv4 } from 'uuid';
 
 import type {
@@ -23,10 +23,25 @@ import type {
 import { MessageConverterFactory, StreamAdapterFactory } from './adapters';
 import { buildStreamErrorFrame } from './errors';
 import { resolveGatewayModelAddress } from './utils/models';
+// info P0-3: UIMessage → ModelMessage 正确结构转换（此前强转导致多轮历史被 sanitize 过滤）
+import {
+  uiMessagesToModelMessages,
+  uiMessageToUserContent,
+} from './utils/uiMessageConverter';
+
+// info gemini 哨兵后缀剥离（网关入口统一防线）
+import { stripGeminiGatewayModelSuffix } from '../../../../shared/utils/apiGateway';
 
 const logger = aiLogger;
 
 type StartupState = 'pending' | 'committed' | 'abandoned' | 'failed';
+
+// info 上游首包响应超时（60s）：超时后拒绝 startup 并中止上游请求，避免 HTTP 响应头永不发出
+const STARTUP_TIMEOUT_MS = 60_000;
+
+// info P2-5: SSE 心跳间隔（15s）：commit 后定期发送注释帧（SSE 规范注释行，客户端自动忽略）
+// info 防止中间代理（如 nginx 默认 60s 读超时）或客户端在长推理间隙无数据时误断连接
+const SSE_HEARTBEAT_INTERVAL_MS = 15_000;
 
 const STARTUP_COMMIT_CHUNK_TYPES: ReadonlySet<string> = new Set([
   'text-start',
@@ -41,6 +56,33 @@ const STARTUP_COMMIT_CHUNK_TYPES: ReadonlySet<string> = new Set([
 
 function isStartupCommitChunk(chunk: { type: string }): boolean {
   return STARTUP_COMMIT_CHUNK_TYPES.has(chunk.type);
+}
+
+// info C-P1-2: 从网关请求体提取 OpenAI 风格 tool_choice 参数（兼容对象/字符串两种形态）
+function getToolChoiceParam(params: unknown): unknown {
+  if (!params || typeof params !== 'object') return undefined;
+  return (params as Record<string, unknown>)['tool_choice'];
+}
+
+// info C-P1-2: 将网关 tool_choice 映射为 AI SDK ToolChoice
+// info OpenAI 形态：'auto' | 'none' | 'required' | { type: 'function', function: { name } }
+// info AI SDK 形态：'auto' | 'none' | 'required' | { type: 'tool', toolName }
+function mapGatewayToolChoice(
+  toolChoice: unknown,
+): ToolChoice<Record<string, unknown>> | undefined {
+  if (toolChoice === 'auto' || toolChoice === 'none' || toolChoice === 'required') {
+    return toolChoice;
+  }
+  if (toolChoice && typeof toolChoice === 'object') {
+    const obj = toolChoice as Record<string, unknown>;
+    if (obj.type === 'function' && obj.function && typeof obj.function === 'object') {
+      const fn = obj.function as Record<string, unknown>;
+      if (typeof fn.name === 'string' && fn.name.length > 0) {
+        return { type: 'tool', toolName: fn.name };
+      }
+    }
+  }
+  return undefined;
 }
 
 /** 所有支持的输入参数联合类型。 */
@@ -81,14 +123,30 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
     const err = (
       error instanceof Error ? error : new Error(String(error))
     ) as Error & { status: number };
-    err.status = 400;
+    // info P0-3 错误 5xx 化：上游已带状态码（>=400）时保留，网关自身错误默认 400
+    // info 此前固定 400，上游 5xx（配额/服务不可用）被错误归类为客户端参数错误
+    const upstreamStatus =
+      typeof (error as { status?: unknown })?.status === 'number'
+        ? (error as { status: number }).status
+        : typeof (error as { statusCode?: unknown })?.statusCode === 'number'
+          ? (error as { statusCode: number }).statusCode
+          : undefined;
+    err.status =
+      upstreamStatus !== undefined && upstreamStatus >= 400
+        ? upstreamStatus
+        : 400;
     return err;
   };
 
   // 1. 解析模型地址
-  const modelString =
+  // info gemini 入口统一剥离哨兵后缀：无论路由或兼容模式进入，解析侧只见真实地址
+  const rawModelString =
     config.modelString ??
     ('model' in params ? (params as { model?: string }).model : undefined);
+  const modelString =
+    typeof rawModelString === 'string'
+      ? stripGeminiGatewayModelSuffix(rawModelString)
+      : undefined;
   if (!modelString || typeof modelString !== 'string') {
     throw asClientError(new Error('Request is missing a "model" field'));
   }
@@ -101,7 +159,9 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
     (config.headers?.['x-yuan-provider-key'] as string | undefined) ??
     (config.headers?.['X-Yuan-Provider-Key'] as string | undefined);
 
-  let resolvedAddress: ReturnType<typeof resolveGatewayModelAddress>;
+  let resolvedAddress:
+    | Awaited<ReturnType<typeof resolveGatewayModelAddress>>
+    | undefined;
   try {
     if (headerProviderKey) {
       // info header 模式：providerKey 来自 header，modelId 来自 body.model（纯模型名）
@@ -112,11 +172,15 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
         provider: { id: headerProviderKey },
       };
     } else {
-      // info 兼容模式：从 body.model 解析 providerId:modelId
-      resolvedAddress = resolveGatewayModelAddress(modelString);
+      // info 兼容模式：从 body.model 解析 providerId:modelId（并校验 provider 真实存在）
+      resolvedAddress = await resolveGatewayModelAddress(modelString);
     }
   } catch (error) {
     throw asClientError(error);
+  }
+
+  if (!resolvedAddress) {
+    throw asClientError(new Error('Failed to resolve gateway model address'));
   }
 
   const { providerId, apiModelId: modelId } = resolvedAddress;
@@ -148,26 +212,47 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
   const messages = converter.toUIMessages(params);
 
   // 3. 提取系统提示词和用户消息
-  // 将 messages 转换为 SystemAiAgent.streamChat 所需的格式
   const systemMsg = messages.find((m) => m.role === 'system');
   const systemPrompt = systemMsg ? extractTextFromParts(systemMsg) : '';
   const nonSystemMessages = messages.filter((m) => m.role !== 'system');
 
-  // 构建用户消息和上下文消息
-  const lastUserMsg = nonSystemMessages.filter((m) => m.role === 'user').pop();
+  // info P0-3 多轮对话修复：最后一条 user 消息作为 userMessage，
+  // info 其余消息（含历史 user/assistant 消息）作为 contextMessages 完整透传
+  // info 此前仅保留 role!=='user' 且强转 ModelMessage，导致历史 user 消息和全部消息内容丢失
+  const lastUserIndex = nonSystemMessages.reduce(
+    (acc, m, i) => (m.role === 'user' ? i : acc),
+    -1,
+  );
+  const lastUserMsg =
+    lastUserIndex >= 0 ? nonSystemMessages[lastUserIndex] : undefined;
+  // info P0-3 多模态透传：保留用户消息的图片/文件 part（此前 extractTextFromParts 仅取文本）
   const userMessage = lastUserMsg
-    ? extractTextFromParts(lastUserMsg)
+    ? uiMessageToUserContent(lastUserMsg)
     : 'Continue';
-  const contextMessages = nonSystemMessages.filter(
-    (m) => m.role !== 'user',
-  ) as UIMessage[];
+  // info P0-3 历史消息正确转换为 ModelMessage（此前 as unknown 强转导致 sanitize 全部过滤）
+  const contextMessages: ModelMessage[] =
+    lastUserIndex > 0
+      ? uiMessagesToModelMessages(nonSystemMessages.slice(0, lastUserIndex))
+      : [];
+
+  // info P0-3 工具透传：converter 把客户端 tools 转为 AI SDK ToolSet（无 execute 的 client tools）
+  // info 模型产出 tool-call 后由 fullStream 的 tool-call part 转发回客户端
+  const clientToolSet: ToolSet | undefined = converter.toAiSdkTools?.(params);
+
+  // info P0-2 生成参数透传：temperature/topP/maxTokens/stopSequences
+  const streamOptions = converter.extractStreamOptions(params);
+  // info P0-2 provider-specific options（reasoning_effort/thinking 等按目标 provider 映射）
+  const providerOptions = converter.extractProviderOptions(
+    { id: providerId },
+    params,
+  );
 
   // 4. 调用 SystemAiAgent
   const agent = SystemAiAgent.getInstance();
 
-  // 构建工具适配器（网关场景不传入客户端工具，留空即可）
+  // 构建工具适配器（内置工具 + 客户端透传工具）
   const rawTools: AnyAgentTool[] = [];
-  const toolSet = agent.createToolAdapter(rawTools, {
+  const builtinToolSet = agent.createToolAdapter(rawTools, {
     ...providerRuntimeConfig,
     providerKey: providerId,
     modelId,
@@ -178,6 +263,21 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
     apiProtocol: providerRuntimeConfig.apiProtocol,
     vendorId: providerRuntimeConfig.vendorId,
   });
+  const toolSet: ToolSet = clientToolSet
+    ? { ...builtinToolSet, ...clientToolSet }
+    : builtinToolSet;
+
+  // info P0-2 组装透传给 SystemAiAgent 的生成参数
+  const chatOptions: SystemChatOptions = {
+    temperature: streamOptions.temperature,
+    topP: streamOptions.topP,
+    maxTokens: streamOptions.maxOutputTokens,
+    stopSequences: streamOptions.stopSequences,
+    providerOptions: providerOptions ?? undefined,
+    // info C-P1-2: 解析客户端 tool_choice 并映射为 AI SDK toolChoice
+    // info 此前被静默丢弃，客户端无法控制模型是否/强制调用工具
+    toolChoice: mapGatewayToolChoice(getToolChoiceParam(params)),
+  };
 
   // 5. 适配器和格式化器
   const adapter: IStreamAdapter = StreamAdapterFactory.createAdapter(
@@ -210,29 +310,66 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         let closed = false;
+        // info P2-3: 标记流是否因 error part 提前终止（终止后不再输出完成帧）
+        let streamFailed = false;
+        // info 上游首包超时定时器（startup 承诺不悬挂）
+        let startupTimeout: ReturnType<typeof setTimeout> | null = null;
+        // info P2-5: SSE 心跳定时器（commit 后启动，防止长推理间隙被中间代理断连）
+        let heartbeat: ReturnType<typeof setInterval> | null = null;
+
+        // info P2-5: commit 后定期发送 SSE 注释帧，客户端与中间代理均忽略注释行
+        const startHeartbeat = () => {
+          if (heartbeat) return;
+          heartbeat = setInterval(() => {
+            if (closed) return;
+            try {
+              controller.enqueue(encoder.encode(': keep-alive\n\n'));
+            } catch {
+              // 流已取消或关闭，忽略
+            }
+          }, SSE_HEARTBEAT_INTERVAL_MS);
+        };
 
         const commit = () => {
           if (startupState !== 'pending') return;
           startupState = 'committed';
-          for (const frame of bufferedFrames) controller.enqueue(frame);
+          for (const frame of bufferedFrames) {
+            try {
+              controller.enqueue(frame);
+            } catch {
+              // info 流已取消或关闭，停止输出缓冲帧
+              bufferedFrames.length = 0;
+              break;
+            }
+          }
           bufferedFrames.length = 0;
+          if (startupTimeout) clearTimeout(startupTimeout);
+          // info P2-5: 响应头已发出，启动心跳保活
+          startHeartbeat();
           resolveStartup();
         };
         const fail = (error: unknown) => {
           if (startupState !== 'pending') return;
           startupState = 'failed';
           bufferedFrames.length = 0;
+          if (startupTimeout) clearTimeout(startupTimeout);
           rejectStartup(error);
         };
         const abandon = () => {
           if (startupState !== 'pending') return;
           startupState = 'abandoned';
           bufferedFrames.length = 0;
+          if (startupTimeout) clearTimeout(startupTimeout);
           resolveStartup();
         };
         const safeClose = () => {
           if (closed) return;
           closed = true;
+          // info P2-5: 流关闭时停止心跳定时器
+          if (heartbeat) {
+            clearInterval(heartbeat);
+            heartbeat = null;
+          }
           signal?.removeEventListener('abort', onAbort);
           try {
             controller.close();
@@ -252,7 +389,13 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
           if (closed) return;
           const frame = encoder.encode(data);
           if (startupState === 'pending') bufferedFrames.push(frame);
-          else if (startupState === 'committed') controller.enqueue(frame);
+          else if (startupState === 'committed') {
+            try {
+              controller.enqueue(frame);
+            } catch {
+              // info P2-4: 流已被取消或关闭，忽略后续写入（避免 TypeError）
+            }
+          }
         };
 
         const onAbort = () => {
@@ -265,6 +408,21 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
           else signal.addEventListener('abort', onAbort, { once: true });
         }
 
+        // info P1-11: 上游首包超时保护，超时后中止上游请求并拒绝 startup
+        startupTimeout = setTimeout(() => {
+          if (startupState === 'pending') {
+            logger.warn(
+              `[GatewayProxy] 上游首包响应超时（${STARTUP_TIMEOUT_MS}ms），中止流`,
+            );
+            abortController.abort();
+            fail(
+              new Error(
+                `Gateway upstream timeout: no response within ${STARTUP_TIMEOUT_MS / 1000}s`,
+              ),
+            );
+          }
+        }, STARTUP_TIMEOUT_MS);
+
         try {
           // 调用 SystemAiAgent.streamChat，使用组合信号（HTTP 请求信号 + 流取消信号）
           const combinedSignal =
@@ -276,7 +434,7 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
             userMessage,
             toolSet,
             combinedSignal,
-            contextMessages as unknown as ModelMessage[],
+            contextMessages,
             {
               ...providerRuntimeConfig,
               providerKey: providerId,
@@ -289,6 +447,9 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
               vendorId: providerRuntimeConfig.vendorId,
             },
             rawTools,
+            undefined,
+            undefined,
+            chatOptions,
           );
 
           // 从 fullStream 读取并转换为 UIMessageChunk 格式
@@ -395,6 +556,9 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
                 toolCallId: part.toolCallId,
                 toolName: part.toolName,
                 input: part.input,
+                // info C-P1-1: 透传 providerMetadata — Gemini 3 思考签名依赖
+                // info tool-call 的 providerMetadata.google.thoughtSignature 回传下一轮
+                providerMetadata: part.providerMetadata,
               };
               if (isStartupCommitChunk(toolCallChunk)) commit();
               const events = adapter.transformChunk(
@@ -415,24 +579,52 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
               for (const event of events) {
                 write(formatter.formatEvent(event));
               }
+              // info P2-1: 将 AI SDK finish part 携带的 usage 以 message-metadata 写入适配器
+              // info 适配器仅在 finalize 前更新 state 才会输出非 0 用量，故须在完成帧前处理
+              // info AI SDK v6 LanguageModelUsage 字段为 inputTokens/outputTokens，映射为 legacy promptTokens/completionTokens
+              if (part.totalUsage) {
+                const metadataChunk = {
+                  type: 'message-metadata' as const,
+                  id: textId,
+                  messageMetadata: {
+                    promptTokens: part.totalUsage.inputTokens,
+                    completionTokens: part.totalUsage.outputTokens,
+                    ...(part.totalUsage.totalTokens !== undefined
+                      ? { totalTokens: part.totalUsage.totalTokens }
+                      : {}),
+                  },
+                } as unknown as UIMessageChunk;
+                adapter.transformChunk(metadataChunk);
+              }
             } else if (part.type === 'error') {
               onError?.(part.error);
               const errorFrame = buildStreamErrorFrame(
                 outputFormat,
                 part.error,
               );
+              // info P2-3: 先 commit 确保错误帧随响应头发出（避免缓冲帧被后续清理丢弃）
+              commit();
               write(errorFrame);
+              // info P2-3: 错误帧写出后立即终止流，不再输出完成帧（message_delta/message_stop/[DONE]）
+              streamFailed = true;
+              break;
             }
           }
 
-          // 发送完成事件
-          const finalEvents = adapter.finalizeEvents();
-          for (const event of finalEvents) {
-            write(formatter.formatEvent(event));
-          }
-          write(formatter.formatDone());
+          if (streamFailed) {
+            // info 确保 startup 承诺完成（error part 前可能尚未 commit，避免响应头悬挂）
+            abandon();
+            safeClose();
+          } else {
+            // 发送完成事件
+            const finalEvents = adapter.finalizeEvents();
+            for (const event of finalEvents) {
+              write(formatter.formatEvent(event));
+            }
+            write(formatter.formatDone());
 
-          complete();
+            complete();
+          }
         } catch (error) {
           if (startupState === 'pending') {
             fail(error);
@@ -467,7 +659,7 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
       userMessage,
       toolSet,
       signal,
-      contextMessages as unknown as ModelMessage[],
+      contextMessages,
       {
         ...providerRuntimeConfig,
         providerKey: providerId,
@@ -480,6 +672,9 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
         vendorId: providerRuntimeConfig.vendorId,
       },
       rawTools,
+      undefined,
+      undefined,
+      chatOptions,
     );
 
     // 消费流：将 fullStream 事件喂给适配器
@@ -490,18 +685,51 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
           id: 'text',
           delta: part.text,
         } as UIMessageChunk);
+      } else if (part.type === 'reasoning-start') {
+        // info P2-2: 非流式路径补充 reasoning part 处理（参考流式路径）
+        adapter.transformChunk({
+          type: 'reasoning-start',
+          id: part.id,
+        } as unknown as UIMessageChunk);
+      } else if (part.type === 'reasoning-delta') {
+        adapter.transformChunk({
+          type: 'reasoning-delta',
+          id: part.id,
+          delta: part.text,
+        } as unknown as UIMessageChunk);
+      } else if (part.type === 'reasoning-end') {
+        adapter.transformChunk({
+          type: 'reasoning-end',
+          id: part.id,
+        } as unknown as UIMessageChunk);
       } else if (part.type === 'tool-call') {
         adapter.transformChunk({
           type: 'tool-input-available',
           toolCallId: part.toolCallId,
           toolName: part.toolName,
           input: part.input,
+          // info C-P1-1: 透传 providerMetadata（非流式路径同流式路径保持一致）
+          providerMetadata: part.providerMetadata,
         } as UIMessageChunk);
       } else if (part.type === 'finish') {
         adapter.transformChunk({
           type: 'finish',
           finishReason: part.finishReason,
         } as UIMessageChunk);
+        // info P2-1: 非流式路径写入 usage，避免响应中用量恒 0（v6 usage 字段映射为 legacy 命名）
+        if (part.totalUsage) {
+          adapter.transformChunk({
+            type: 'message-metadata',
+            id: 'text',
+            messageMetadata: {
+              promptTokens: part.totalUsage.inputTokens,
+              completionTokens: part.totalUsage.outputTokens,
+              ...(part.totalUsage.totalTokens !== undefined
+                ? { totalTokens: part.totalUsage.totalTokens }
+                : {}),
+            },
+          } as unknown as UIMessageChunk);
+        }
       } else if (part.type === 'error') {
         onError?.(part.error);
         throw part.error;

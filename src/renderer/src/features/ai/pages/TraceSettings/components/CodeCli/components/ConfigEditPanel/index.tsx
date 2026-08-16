@@ -119,12 +119,15 @@ export function ConfigEditPanel({
       await onSubmit({
         modelId: isDetailed ? null : selectedModelId,
         config: nextConfig,
+        // info detailed 模式显式传 noPrimaryModel，后端跳过主模型回退/校验（角色模型写 env）
+        noPrimaryModel: isDetailed || undefined,
         ...(modelMeta
           ? {
               modelMeta: {
                 modelLabel: modelMeta.name,
                 contextWindow: modelMeta.contextWindow,
                 supportsReasoning: modelMeta.supportsReasoning,
+                supportsImage: modelMeta.supportsImage,
               },
             }
           : {}),

@@ -32,6 +32,8 @@ export interface UnifiedStreamChatRequest {
   };
   // info 推理力度（可选，仅 reasoning 模型有效）
   reasoningEffort?: string;
+  // info 分支消息父锚点 ID（regenerate/resend 时传入）
+  parentAnchorId?: string;
 }
 
 // info 统一流式对话成功结果
@@ -97,6 +99,7 @@ export async function handleUnifiedStreamChat(
       edgeParams: params.edgeParams,
       agentSessionParams: params.agentSessionParams,
       reasoningEffort: params.reasoningEffort,
+      parentAnchorId: params.parentAnchorId,
     };
 
     // info 调用统一调度

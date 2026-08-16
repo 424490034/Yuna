@@ -243,7 +243,8 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
     }
 
     const index = this.currentToolCallIndex++
-    const argsString = JSON.stringify(args)
+    // info P2-1: args 可能为 undefined（空入参工具），兜底为空对象避免 arguments 字段为 undefined
+    const argsString = JSON.stringify(args ?? {})
 
     this.toolCalls.set(toolCallId, {
       index,

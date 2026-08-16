@@ -85,6 +85,9 @@ export function isTransportFallbackError(error: unknown): boolean {
 // info Shell 环境获取超时(ms)
 const SHELL_ENV_TIMEOUT_MS = 15_000;
 
+// info Shell 环境输出最大长度(防无界内存占用)
+const MAX_SHELL_ENV_OUTPUT = 2 * 1024 * 1024;
+
 // info 命令查找超时(ms)
 const COMMAND_LOOKUP_TIMEOUT_MS = 5_000;
 
@@ -125,25 +128,53 @@ function getLoginShellEnvironment(): Promise<Record<string, string>> {
     const args = ['-ilc', 'env'];
     const child = spawn(shellPath, args, {
       cwd: home,
-      detached: false,
+      // info 独立进程组，超时可按组强杀 shell 及其子进程
+      detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: false,
     });
     let output = '';
     let errorOutput = '';
     let settled = false;
+    const append = (acc: string, chunk: Buffer): string => {
+      if (acc.length >= MAX_SHELL_ENV_OUTPUT) return acc;
+      return (acc + chunk.toString()).slice(0, MAX_SHELL_ENV_OUTPUT);
+    };
+    const killTree = (): void => {
+      if (!child.pid) return;
+      if (process.platform === 'win32') {
+        try {
+          spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+          return;
+        } catch {
+          // 回退到直接 kill
+        }
+      } else {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+          return;
+        } catch {
+          // 进程组不存在，回退到直接 kill
+        }
+      }
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // 进程已退出，忽略
+      }
+    };
     const timer = setTimeout(() => {
-      child.kill();
+      killTree();
       if (!settled) {
         settled = true;
         reject(new Error(`shell 环境获取超时(${SHELL_ENV_TIMEOUT_MS}ms)`));
       }
     }, SHELL_ENV_TIMEOUT_MS);
     child.stdout.on('data', (d) => {
-      output += d.toString();
+      output = append(output, d);
     });
     child.stderr.on('data', (d) => {
-      errorOutput += d.toString();
+      errorOutput = append(errorOutput, d);
     });
     child.on('error', (err) => {
       clearTimeout(timer);

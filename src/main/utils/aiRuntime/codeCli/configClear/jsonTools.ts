@@ -92,7 +92,10 @@ export function clearQwenFiles(
   const text = existing['qwen-settings'];
   if (text === undefined) return [];
   const next = parseJson(text);
-  next.env = omitKeysByPrefix(asRecord(next.env), 'CHERRY_');
+  // info env 段存在时才剥离 CHERRY_ 前缀键（无 env 键时避免产出空 "env": {}）
+  if (next.env && typeof next.env === 'object') {
+    next.env = omitKeysByPrefix(asRecord(next.env), 'CHERRY_');
+  }
   const openai = asRecord(next.modelProviders).openai;
   if (Array.isArray(openai)) {
     // info 仅移除平台注入的 CHERRY_ 前缀模型条目（envKey 非字符串时安全跳过）

@@ -1,28 +1,14 @@
-// info Agent 会话统计 hook
-// info 提供会话上下文用量与压缩状态（当前压缩状态固定 idle，等待后端压缩流程接入）
+// info Agent 会话压缩状态 hook
+// info 后端 Agent 会话（AgentSessionRuntimeService）在压缩开始/完成时更新 compacting 字段，
+// info 但渲染层 Agent 场景（AgentChatContent → AgentComposer）走 POST 语义，无流式事件订阅，
+// info 压缩状态无法实时到达前端，此处固定返回 idle 作为已知降级。
 
-import { useEffect, useState } from 'react';
-import { useAgentSession } from './useAgentSession';
-
-// info 会话上下文用量（基于会话消息数估算，token 统计由消息列表驱动）
-export function useAgentSessionContextUsage(
-  sessionId: string,
-): { percentage: number | null; messageCount: number } {
-  const { session } = useAgentSession(sessionId);
-  const [messageCount, setMessageCount] = useState(0);
-
-  // info 会话变化时重置计数
-  useEffect(() => {
-    if (!session) return;
-    setMessageCount(0);
-  }, [session]);
-
-  return { percentage: null, messageCount };
+export interface AgentSessionCompactionState {
+  // info 压缩状态：idle 空闲 / compacting 压缩中 / completed 已完成
+  status: 'idle' | 'compacting' | 'completed';
 }
 
-// info 会话压缩状态（当前无后端压缩流程接入，固定 idle）
-export function useAgentSessionCompaction(
-  _sessionId: string,
-): { status: 'idle' | 'compacting' | 'completed' } {
+// info 会话压缩状态（当前无事件源，恒 idle；待 Agent 会话流事件接入后补充订阅逻辑）
+export function useAgentSessionCompaction(): AgentSessionCompactionState {
   return { status: 'idle' };
 }

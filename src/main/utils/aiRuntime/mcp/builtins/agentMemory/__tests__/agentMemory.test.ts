@@ -153,9 +153,9 @@ describe('AgentMemoryServer', () => {
   // ===================== 错误处理 =====================
 
   it('Agent 数据目录不存在时返回错误', async () => {
-    // info 删除 Agent 目录使其不可用
-    await rm(agentDataPath, { recursive: true, force: true });
-    const result = await callTool(createServer(), {
+    // info 使用从未创建过的 Agent ID,其数据目录天然不存在
+    // info 不依赖 rm 递归删除(部分平台对非空目录删除不可靠)
+    const result = await callTool(new AgentMemoryServer('missing-agent', agentsDataRoot), {
       action: 'update',
       content: 'test',
     });

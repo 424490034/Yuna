@@ -168,10 +168,27 @@ export function trimComposerDraftBoundaryBlankLines(
   };
 }
 
-// info 附加知识库作用域部件（保留既有 parts，知识库范围由发送链路单独传递）
+// info 知识库作用域部件类型（隐藏数据部件，标记本轮可用的知识库 ID）
+const KNOWLEDGE_SCOPE_PART_TYPE = 'data-knowledge-scope';
+
+// info 合并知识库作用域部件（替换既有作用域部件，保留全部内容部件）
+// info 与 cherry-studio-main 的 uiParts.withKnowledgeScopePart 对齐：
+// info   有选中知识库时追加 data-knowledge-scope 部件；无选中时移除旧作用域部件
 export function withKnowledgeScopePart(
   parts: CherryMessagePart[],
-  _knowledgeBaseIds: string[],
+  knowledgeBaseIds: string[],
 ): CherryMessagePart[] {
-  return parts;
+  const contentParts = parts.filter(
+    (part) => part.type !== KNOWLEDGE_SCOPE_PART_TYPE,
+  );
+  const uniqueBaseIds = Array.from(new Set(knowledgeBaseIds.filter(Boolean)));
+  if (uniqueBaseIds.length === 0) return contentParts;
+
+  return [
+    ...contentParts,
+    {
+      type: KNOWLEDGE_SCOPE_PART_TYPE,
+      data: { baseIds: uniqueBaseIds },
+    } as CherryMessagePart,
+  ];
 }

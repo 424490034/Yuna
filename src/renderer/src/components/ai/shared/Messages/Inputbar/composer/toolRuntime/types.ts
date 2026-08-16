@@ -2,10 +2,12 @@
 // info 定义工具状态、动作、上下文、渲染器、启动器等核心类型
 
 import type React from 'react';
-import type { TFunction } from 'i18next';
 import type { ComposerToolLauncher, ComposerToolLauncherKind } from '../toolLauncher';
 import type { ComposerSerializedToken } from '../types';
 import type { ComposerToolContextValue } from './ComposerToolRuntimeProvider';
+
+// info 翻译函数类型（项目未集成 i18n 框架，key 即最终文案）
+export type ComposerToolTranslate = (key: string) => string;
 
 // info Composer 工具作用域
 export type ComposerToolScope = 'chat' | 'agent' | 'painting' | 'quick-assistant';
@@ -74,6 +76,8 @@ export interface ToolContext {
     agentType?: string;
     // info Feature Agent 类型（edge/app/terminal 等，独立于 openclaw 体系）
     featureType?: string;
+    // info 会话级斜杠命令列表（为空时工具回退到内置命令）
+    slashCommands?: readonly string[];
   };
 }
 
@@ -94,8 +98,8 @@ export type ToolRenderContext<
   actions: Pick<ToolActionMap, A[number]>;
   // info 启动器 API
   launcher: ToolLauncherApi;
-  // info 国际化翻译函数
-  t: TFunction;
+  // info 翻译函数（项目未集成 i18n，当前为恒等实现，key 即文案）
+  t: ComposerToolTranslate;
 };
 
 // info 工具菜单贡献
@@ -152,8 +156,8 @@ export interface ToolDefinition<
 > {
   // info 工具唯一标识
   key: string;
-  // info 工具标签
-  label: string | ((t: TFunction) => string);
+  // info 工具标签（字符串或翻译函数）
+  label: string | ((t: ComposerToolTranslate) => string);
   // info 可见性条件
   condition?: (context: ToolContext) => boolean;
   // info 可见作用域

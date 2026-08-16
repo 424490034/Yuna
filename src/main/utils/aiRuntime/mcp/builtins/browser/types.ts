@@ -62,6 +62,9 @@ export interface IBrowserController {
   // info 重置浏览器状态(关闭所有窗口/指定窗口/指定标签)
   reset(privateMode?: boolean, tabId?: string): Promise<void>;
 
+  // info 释放全部资源(关闭所有窗口并移除全局监听,server 关闭时调用)
+  dispose(): Promise<void>;
+
   // info 抓取页面内容(与 open+format 等价的独立方法)
   fetch(
     url: string,

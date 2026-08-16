@@ -30,6 +30,9 @@ export interface ContinueConversationParams {
   rawTools?: any[];
   // info 系统提示词
   systemPrompt?: string;
+  // info 审批恢复前的原始会话历史（原始 user/assistant 消息序列）
+  // info 缺失时恢复对话只剩继续消息，模型看不到用户最初的问题与中间轮次
+  contextMessages?: ModelMessage[];
   // info 上次响应的文本
   previousText?: string;
   // info 中止信号
@@ -237,6 +240,7 @@ export async function continueConversation(
     tools,
     rawTools,
     systemPrompt,
+    contextMessages,
     previousText,
     abortSignal,
   } = params;
@@ -319,23 +323,20 @@ export async function continueConversation(
       }
     }
 
-    // info 多轮审批循环：模型可能多次调用需审批的工具
-    // info 每轮审批通过后继续，直到无待审批项或对话自然结束
+    // info 审批恢复为单轮执行：每轮末尾必然 return
+    // info （有待审批则等待用户再次响应进入本函数，无待审批则广播 done）
+    // info 历史实现为 while 循环，但所有分支均 return，循环实为单轮伪循环，已简化消除歧义
     const currentSystemPrompt = systemPrompt;
     const currentAbortSignal = internalController.signal;
-    let round = 0;
-    let shouldContinue = true;
+    const round = 1; // info 审批恢复为单轮执行（见上方简化说明）
 
     try {
-    while (shouldContinue) {
       if (currentAbortSignal.aborted) {
-        aiLogger.info('[continueConversation] 已中止，退出循环');
-        shouldContinue = false;
-        break;
+        aiLogger.info('[continueConversation] 已中止，退出');
+        return;
       }
 
-      round++;
-      // info 每轮使用新的 executionId，让渲染进程创建新 UI 消息
+      // info 本轮使用新 executionId，让渲染进程创建新 UI 消息
       // info 避免新旧流的 toolCallId 冲突（AI SDK 要求 toolCallId 在同一消息内唯一）
       const currentExecutionId = `${executionId}-continue-${round}`;
 
@@ -362,9 +363,11 @@ export async function continueConversation(
       }
 
       try {
-        // info 构建消息历史（包含已累积的助手回复文本）
-        const messages: ModelMessage[] = [];
-        if (accumulatedText) {
+        // info 构建消息历史：优先使用审批前原始会话历史（contextMessages）
+        // info 修复 B-P1-2：此前只传 accumulatedText（assistant 回复），模型看不到用户原始问题与中间轮次
+        // info contextMessages 为空且 accumulatedText 非空时兜底追加 assistant 消息（兼容旧调用方）
+        const messages: ModelMessage[] = [...(contextMessages ?? [])];
+        if (accumulatedText && messages.length === 0) {
           messages.push({
             role: 'assistant',
             content: accumulatedText,
@@ -434,7 +437,6 @@ export async function continueConversation(
         });
         return;
       }
-    }
     } finally {
       // info 确保内部 AbortController 在退出时已中止，释放资源
       if (!internalController.signal.aborted) {

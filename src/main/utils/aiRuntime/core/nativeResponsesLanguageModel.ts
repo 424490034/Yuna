@@ -13,7 +13,7 @@ import { buildResponsesBody } from './nativeResponsesRequestBody';
 import { parseResponsesSseStream } from './nativeResponsesSseParser';
 import { aiLogger } from '../../logger';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
-import { resolveFetchFn } from './nativeLanguageModel';
+import { buildModelHttpError, resolveFetchFn } from './nativeLanguageModel';
 
 export interface OpenAIResponsesLanguageModelConfig {
   // info 模型 ID
@@ -253,17 +253,9 @@ export function createOpenAIResponsesLanguageModel(
         aiLogger.error(
           `[ResponsesModel/${config.provider}] doGenerate failed: status=${response.status}, body=${errorBody.substring(0, 500)}`,
         );
-        return {
-          content: [],
-          finishReason: { unified: 'error', raw: String(response.status) },
-          usage: buildUsage(),
-          warnings: [],
-          request: { body },
-          response: {
-            headers: responseHeaders,
-            body: errorBody,
-          },
-        };
+        // info P0-A: 抛错让外层 retryAsync + Key 轮转接管
+        // info 此前吞错返回空结果，导致 429/5xx/401 重试完全失效且失败 Key 被误标健康
+        throw buildModelHttpError('ResponsesModel', config, 'doGenerate', response, errorBody);
       }
 
       const data = (await response.json()) as ResponsesGenerateData;
@@ -305,6 +297,16 @@ export function createOpenAIResponsesLanguageModel(
       const responseHeaders: SharedV3Headers = Object.fromEntries(
         response.headers.entries(),
       );
+
+      if (!response.ok) {
+        const errorBody = await response.text().catch(() => '');
+        aiLogger.error(
+          `[ResponsesModel/${config.provider}] doStream failed: status=${response.status}, body=${errorBody.substring(0, 500)}`,
+        );
+        // info P0-A: 抛错让外层 retryAsync + Key 轮转接管
+        // info 此前直接解析错误响应（SSE 空流），错误被静默吞掉导致流式重试完全失效
+        throw buildModelHttpError('ResponsesModel', config, 'doStream', response, errorBody);
+      }
 
       return {
         stream: asyncIterableToStream(parseResponsesSseStream(response)),

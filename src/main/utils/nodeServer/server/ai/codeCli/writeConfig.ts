@@ -28,6 +28,8 @@ import {
   resolveGatewayRuntime,
   PROVIDER_NAME_BY_TOOL,
 } from './runtime';
+// info gemini 网关哨兵地址格式化（与启动链路共享）
+import { formatGeminiGatewayModelId } from '../../../../../../shared/utils/apiGateway';
 
 // info 配置写入入参（provider 选择 / 仅 apiKey / 自定义 raw 配置 / 网关模式 / own-login / raw 多文件写回）
 export interface WriteConfigInput {
@@ -37,17 +39,20 @@ export interface WriteConfigInput {
   baseUrl?: string;
   model?: string;
   config?: Record<string, unknown>;
-  // info 模型元数据（前端模型目录透传，builders 用于写 modelLabel/contextWindow/reasoning）
+  // info 模型元数据（前端模型目录透传，builders 用于写 modelLabel/contextWindow/reasoning/image）
   modelMeta?: {
     modelLabel?: string;
     contextWindow?: number;
     supportsReasoning?: boolean;
+    supportsImage?: boolean;
   };
   gateway?: boolean;
   ownLogin?: boolean;
   // info raw 多文件原样写回（仅允许受管目标路径）
   rawWrite?: boolean;
   files?: { target: string; content: string }[];
+  // info Claude detailed 模式：不写主模型，角色模型写 env（区别于 model:undefined 的"未传"）
+  noPrimaryModel?: boolean;
 }
 
 // info 写入配置文件（结构化输入 → builders → 事务写入，写队列串行化）
@@ -68,6 +73,8 @@ export async function writeConfigFilesHandler({
     ownLogin,
     rawWrite,
     files,
+    // info Claude detailed 模式标志：角色模型写 env、不写主模型（区别于 undefined 的"未传"）
+    noPrimaryModel,
   } = requestBody.body;
   const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCliId];
   if (!preset)
@@ -148,18 +155,19 @@ export async function writeConfigFilesHandler({
       };
     apiKeyValue = provider.apiKey;
     baseUrlValue = provider.baseUrl ?? '';
-    // info 显式传入的 model 优先（网关模式用户所选模型），否则回退 provider 默认模型
-    // info 前端 model 可能为目录 id（provider/model），剥离前缀后写盘
-    modelValue = stripModelProviderPrefix(
-      model ?? provider.model ?? '',
-      providerId,
-    );
+    // info detailed 模式（noPrimaryModel）跳过主模型回退，避免错误写入账户默认模型
+    modelValue = noPrimaryModel
+      ? ''
+      : stripModelProviderPrefix(
+          model ?? provider.model ?? '',
+          providerId,
+        );
   }
   if (!apiKeyValue && !providerId)
     return {
       data: { success: false, message: '缺少 providerId 或 apiKey 参数' },
     };
-  if (!modelValue && providerId) {
+  if (!modelValue && providerId && !noPrimaryModel) {
     const configs = await CodeCliStore.getConfigs();
     // info store 中的 modelId 为模型目录完整 id，同样剥离 provider 前缀
     modelValue = stripModelProviderPrefix(
@@ -167,8 +175,8 @@ export async function writeConfigFilesHandler({
       providerId,
     );
   }
-  // info 空模型校验：provider-less 工具已在上游拦截，此处必须携带模型，避免写入空模型字段
-  if (!modelValue)
+  // info 空模型校验：provider-less 工具已上游拦截；detailed 模式（noPrimaryModel）允许无主模型（角色模型写 env）
+  if (!modelValue && !noPrimaryModel)
     return {
       data: { success: false, message: '缺少模型参数，请先在面板中选择模型' },
     };
@@ -210,7 +218,12 @@ export async function writeConfigFilesHandler({
     }
     apiKeyValue = gatewayRuntime.apiKey;
     baseUrlValue = gatewayRuntime.baseUrl;
-    modelValue = modelValue ? `${providerId}:${modelValue}` : '';
+    // info gemini 协议地址追加哨兵（防 flash 归一化），与启动链路共享同一格式化函数
+    modelValue = modelValue
+      ? provider.apiProtocol === 'google-gemini'
+        ? formatGeminiGatewayModelId(providerId, modelValue)
+        : `${providerId}:${modelValue}`
+      : '';
     apiProtocol = provider.apiProtocol;
   } else if (providerId) {
     const provider = await resolveProviderConfig(providerId);
@@ -235,6 +248,7 @@ export async function writeConfigFilesHandler({
         modelLabel: modelMeta?.modelLabel,
         contextWindow: modelMeta?.contextWindow,
         supportsReasoning: modelMeta?.supportsReasoning,
+        supportsImage: modelMeta?.supportsImage,
       },
       apiProtocol: apiProtocol ?? undefined,
       configBlob: config,

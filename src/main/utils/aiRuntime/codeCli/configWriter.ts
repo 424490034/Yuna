@@ -83,7 +83,11 @@ export async function writeConfigFiles(
       const previousContent = await readOrNull(absPath);
       snapshots.push({ absPath, existed: previousContent !== null, previousContent: previousContent ?? '' });
       if ('delete' in file) {
-        await fs.unlink(absPath).catch(() => undefined);
+        // info P2-2: 仅忽略文件已不存在（ENOENT），权限等其他错误上抛以触发事务回滚
+        // info 此前 .catch(() => undefined) 会吞掉真实删除失败，导致事务报告成功但文件仍在
+        await fs.unlink(absPath).catch((err) => {
+          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+        });
       } else {
         await fs.mkdir(dirname(absPath), { recursive: true });
         await atomicWriteFile(absPath, file.content);

@@ -136,6 +136,16 @@ export class AgentChatContextProvider implements ChatContextProvider {
       };
 
       try {
+        // info 用户停止（execution abort 反向传播）时取消底层流,立即终止挂起的 turn
+        // info 避免 start() 继续消费空流直到 30s 读超时或 turn 自然结束
+        abortController.signal.addEventListener(
+          'abort',
+          () => {
+            void reader.cancel().catch(() => {});
+          },
+          { once: true },
+        );
+
         // info 消费流循环
         // eslint-disable-next-line no-constant-condition
         while (true) {

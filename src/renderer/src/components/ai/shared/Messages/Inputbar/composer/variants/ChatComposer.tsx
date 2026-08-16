@@ -122,7 +122,7 @@ import { ConversationTopBarPortal } from '../adapter';
 import { useConversationTopBarPortalLayout } from '../adapter';
 import { NewConversationIcon } from '../adapter';
 import { ResourceEditDialogEventHost } from '../adapter';
-import { useActiveComposerOverride } from '../adapter';
+import { useActiveComposerOverride } from '../ComposerContext';
 import { useModels } from '../adapter';
 import { useProviders } from '../adapter';
 import { useKnowledgeBases } from '../adapter';
@@ -130,7 +130,6 @@ import { useCache } from '../adapter';
 import { usePreference } from '../adapter';
 import { useTopicStreamStatus } from '../adapter';
 import { useTopicAwaitingApproval } from '../adapter';
-import { useTopicMutations } from '../adapter';
 import { useAssistant } from '../adapter';
 import { useUpdateAgent } from '../adapter';
 import { useCommandHandler } from '../adapter';
@@ -357,10 +356,10 @@ export interface ChatComposerProps {
   planModelId?: string;
   // info P1: Plan 模式专用 — 小模型 ID
   smallModelId?: string;
-  // info 计划模型变更回调
-  onPlanModelChange?: (modelId: string) => void;
-  // info 小模型变更回调
-  onSmallModelChange?: (modelId: string) => void;
+  // info 受控知识库选中 ID 列表（来自外层知识库选择器；未传时 Composer 内部自管理）
+  knowledgeBaseIds?: string[];
+  // info 受控知识库选中变化回调（外层状态与 Composer 选择双向同步）
+  onKnowledgeBaseIdsChange?: (ids: string[]) => void;
 }
 
 // info 已保存的草稿接口
@@ -693,8 +692,8 @@ const ChatComposerRoot: React.FC<ChatComposerRootProps> = ({
   featureType,
   planModelId: externalPlanModelId,
   smallModelId: externalSmallModelId,
-  onPlanModelChange,
-  onSmallModelChange,
+  knowledgeBaseIds,
+  onKnowledgeBaseIdsChange,
   renderControls,
   forceNarrowLayout = false,
   deferQuickPanel = false,
@@ -764,8 +763,8 @@ const ChatComposerRoot: React.FC<ChatComposerRootProps> = ({
             featureType={featureType}
             planModelId={externalPlanModelId}
             smallModelId={externalSmallModelId}
-            onPlanModelChange={onPlanModelChange}
-            onSmallModelChange={onSmallModelChange}
+            knowledgeBaseIds={knowledgeBaseIds}
+            onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
             renderControls={renderControls}
             forceNarrowLayout={forceNarrowLayout}
             deferQuickPanel={deferQuickPanel}
@@ -812,8 +811,8 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
   featureType,
   planModelId: planModelIdProp,
   smallModelId: smallModelIdProp,
-  onPlanModelChange: _onPlanModelChange,
-  onSmallModelChange: _onSmallModelChange,
+  knowledgeBaseIds,
+  onKnowledgeBaseIdsChange,
   renderControls,
   forceNarrowLayout = false,
   deferQuickPanel = false,
@@ -837,7 +836,8 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
   );
 
   const streamScopeKey = topicId ?? scopeKey;
-  const awaitingApproval = useTopicAwaitingApproval(streamScopeKey);
+  // info 审批状态由当前 Composer 实例的覆盖层派生，无需传会话标识
+  const awaitingApproval = useTopicAwaitingApproval();
   const scope = 'chat' as ComposerToolScope;
   const config = getComposerToolConfig(scope);
   const { files, mentionedModels, selectedKnowledgeBases, isExpanded, webSearchEnabled } =
@@ -872,13 +872,10 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     setModel,
     updateAssistantSettings,
   } = resolvedContext ?? loadedContext;
-  const { updateTopic } = useTopicMutations();
   const { bases: allKnowledgeBases, isLoading: isKnowledgeBasesLoading } =
     useKnowledgeBases();
   const { models: allModels } = useModels({ enabled: true });
-  const { providers: loadedProviders } = useProviders(undefined, {
-    enabled: !externalContextControls,
-  });
+  const { providers: loadedProviders } = useProviders();
   const providers = resolvedProviders ?? loadedProviders;
   const [enableSpellCheck] = usePreference<boolean>('app.spell_check.enabled');
   const {
@@ -1354,6 +1351,28 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     setSelectedKnowledgeBases,
   });
 
+  // info 受控知识库选中：外层状态 → Composer 选择（仅受控模式生效，保证外层选择器与 Composer 一致）
+  const externalKnowledgeBaseIdsKey = (knowledgeBaseIds ?? []).join(
+    '\u0000',
+  );
+  useEffect(() => {
+    if (!knowledgeBaseIds) return;
+    restoreKnowledgeBaseSelection(knowledgeBaseIds);
+  }, [externalKnowledgeBaseIdsKey, restoreKnowledgeBaseSelection, knowledgeBaseIds]);
+
+  // info 受控知识库选中：Composer 选择 → 外层状态（仅在实际变化时上报，避免双向同步死循环）
+  const inScopeKnowledgeBaseIdsKey = selectedKnowledgeBasesInScope
+    .map((base) => base.id)
+    .join('\u0000');
+  useEffect(() => {
+    if (!onKnowledgeBaseIdsChange) return;
+    if (inScopeKnowledgeBaseIdsKey === externalKnowledgeBaseIdsKey) return;
+    onKnowledgeBaseIdsChange(
+      selectedKnowledgeBasesInScope.map((base) => base.id),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inScopeKnowledgeBaseIdsKey]);
+
   // info 全局草稿缓存唯一写入者
   // info 在 ComposerSurface 的 effects 同步编辑器到当前文本后运行
   const persistedOnceRef = useRef(false);
@@ -1589,13 +1608,9 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
       if (!nextId || nextId === selectedAssistantId) return;
       if (onDraftAssistantChange) {
         await onDraftAssistantChange(nextId);
-        return;
-      }
-      if (topicId) {
-        await updateTopic(topicId, { assistantId: nextId });
       }
     },
-    [onDraftAssistantChange, selectedAssistantId, topicId, updateTopic],
+    [onDraftAssistantChange, selectedAssistantId],
   );
 
   // info 创建空话题

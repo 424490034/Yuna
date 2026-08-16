@@ -161,11 +161,19 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     builtinId: 'builtin.browser',
     name: 'browser',
     displayName: '浏览器',
-    description: '控制内置浏览器进行页面导航、截图、执行 JS 等操作',
+    description: '控制内置浏览器进行页面导航、内容抓取、截图、执行 JS 等操作，支持多标签与隐私模式',
     transport: 'inMemory',
     autoStart: true,
-    // info tabs/snapshot/open 为读操作自动批准，execute/screenshot/reset 需审批
-    defaultAutoApproveTools: ['tabs', 'snapshot', 'open'],
+    // info open/list_tabs/switch_tab/close_tab/screenshot/snapshot 为读/低风险操作自动批准
+    // info execute(任意 JS)/reset(破坏性)需审批
+    defaultAutoApproveTools: [
+      'open',
+      'list_tabs',
+      'switch_tab',
+      'close_tab',
+      'screenshot',
+      'snapshot',
+    ],
     factory: async () => createBrowserServer({ controller: new BrowserController() }),
   },
   {

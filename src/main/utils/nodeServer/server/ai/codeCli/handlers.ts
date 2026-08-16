@@ -14,6 +14,7 @@ import {
   getLatestVersion,
 } from '../../../../aiRuntime/codeCli/packageManager';
 import { getAvailableTerminals } from '../../../../aiRuntime/codeCli/terminals';
+import { checkClaudeLogin } from '../../../../aiRuntime/codeCli/claudeLogin';
 import {
   enqueueWrite,
   createEmptyState,
@@ -48,12 +49,16 @@ export async function saveConfigHandler({
       }
       // info 可写字段：providers/terminal/directory/current（current 为前端显式选择的当前 provider，允许更新）；
       // info 保护 installStatus/version/latestVersion 等后端维护的运行时状态不被前端旧快照覆盖
+      // info current 允许清空（置 null）：用属性存在性判断而非 ??，否则 null 会被 ?? 保留旧值
       merged[toolId as CodeCliId] = {
         ...prev,
         providers: incomingState?.providers ?? prev.providers,
         terminal: incomingState?.terminal ?? prev.terminal,
         directory: incomingState?.directory ?? prev.directory,
-        current: incomingState?.current ?? prev.current,
+        current:
+          incomingState && 'current' in incomingState
+            ? incomingState.current
+            : prev.current,
       };
     }
     await CodeCliStore.saveConfigs(merged);
@@ -157,6 +162,13 @@ export async function getAvailableTerminalsHandler(): Promise<{
   data: { terminals: TerminalInfo[] };
 }> {
   return { data: { terminals: await getAvailableTerminals() } };
+}
+
+// info 探测 Claude OAuth 登录状态（只读不取值：mac Keychain / 其余平台凭据文件）
+export async function checkClaudeLoginHandler(): Promise<{
+  data: { loggedIn: boolean; source: 'keychain' | 'file' | 'none' };
+}> {
+  return { data: await checkClaudeLogin() };
 }
 
 // info 解析 Provider 配置（单一路径，无网关兜底；apiKey 脱敏后返回，完整密钥仅在后端内部使用）

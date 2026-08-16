@@ -6,6 +6,9 @@ import type {
 } from '@ai-sdk/provider';
 import { aiLogger } from '../../logger';
 
+// info B-P2-13: SSE 分帧 buffer 上限（字符）— 超过后强制按行切分，防止无界增长
+const MAX_SSE_BUFFER_CHARS = 1024 * 1024;
+
 interface ResponsesUsage {
   input_tokens?: number;
   output_tokens?: number;
@@ -48,6 +51,9 @@ interface ResponsesStreamState {
   textId: string;
   textStarted: boolean;
   textEnded: boolean;
+  // info reasoning 输出状态（response.reasoning_summary_text 事件）
+  reasoningId: string;
+  reasoningStarted: boolean;
   toolCalls: Map<string, ResponsesToolCallState>;
   toolCallAliases: Map<string, string>;
   finishReason: LanguageModelV3FinishReason;
@@ -78,6 +84,8 @@ function createStreamState(): ResponsesStreamState {
     textId: 'text-0',
     textStarted: false,
     textEnded: false,
+    reasoningId: 'reasoning-0',
+    reasoningStarted: false,
     toolCalls: new Map(),
     toolCallAliases: new Map(),
     finishReason: { unified: 'other', raw: undefined },
@@ -389,9 +397,15 @@ export async function* parseResponsesSseStream(
     aiLogger.error(
       `[ResponsesSSE] HTTP ${response.status}: ${errorBody.substring(0, 500)}`,
     );
-    yield createErrorPart(
-      new Error(`HTTP ${response.status}: ${errorBody.substring(0, 200)}`),
+    const error = new Error(
+      `HTTP ${response.status}: ${errorBody.substring(0, 200)}`,
     );
+    // info B-P2-9: 附带 HTTP 状态码 — 与 nativeSseParser 对齐，
+    // info 使 429/401 能触发 Key 轮转、4xx 能被 shouldRetry 永久性排除（此前兜底分支无状态码，
+    // info 会被未知错误策略重试 3 次且轮转失效）
+    (error as unknown as Record<string, unknown>).statusCode = response.status;
+    (error as unknown as Record<string, unknown>).status = response.status;
+    yield createErrorPart(error);
     return;
   }
 
@@ -406,6 +420,45 @@ export async function* parseResponsesSseStream(
   const decoder = new TextDecoder();
   let buffer = '';
 
+  // info 处理一个完整 SSE 事件块（块间以空行分隔），多行 data 按规范以 \n 拼接后解析
+  function* handleEventBlock(block: string): Generator<LanguageModelV3StreamPart, void> {
+    const trimmed = block.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    // info 提取所有 data: 行（兼容 "data: " 与 "data:" 两种前缀）
+    const dataLines: string[] = [];
+    for (const rawLine of trimmed.split('\n')) {
+      if (rawLine.startsWith('data: ')) {
+        dataLines.push(rawLine.slice(6).replace(/\r$/, ''));
+      } else if (rawLine.startsWith('data:')) {
+        dataLines.push(rawLine.slice(5).replace(/\r$/, ''));
+      }
+    }
+
+    // info 多行 data 按 SSE 规范以 \n 拼接为一条
+    const joinedData = dataLines.join('\n');
+    if (!joinedData || joinedData === '[DONE]') {
+      return;
+    }
+
+    let parsed: ResponsesSseEvent;
+    try {
+      parsed = JSON.parse(joinedData) as ResponsesSseEvent;
+    } catch (error) {
+      aiLogger.warn(
+        `[ResponsesSSE] JSON 解析失败: ${String(error)}, data=${joinedData.substring(0, 200)}`,
+      );
+      return;
+    }
+
+    const parts = handleResponsesEvent(parsed, state);
+    for (const part of parts) {
+      yield part;
+    }
+  }
+
   yield {
     type: 'stream-start',
     warnings: [],
@@ -418,39 +471,33 @@ export async function* parseResponsesSseStream(
         break;
       }
 
-      buffer += decoder.decode(value, { stream: true });
+      // info 统一将 CRLF 规范化为 LF，避免 \r\n\r\n 无法按 \n\n 分割
+      const text = decoder.decode(value, { stream: true });
+      buffer += text.replace(/\r\n/g, '\n');
       const events = buffer.split('\n\n');
       buffer = events.pop() ?? '';
 
       for (const event of events) {
-        const trimmed = event.trim();
-        if (!trimmed) {
-          continue;
-        }
+        yield* handleEventBlock(event);
+      }
 
-        const dataLines = trimmed
-          .split('\n')
-          .filter((line) => line.startsWith('data: '))
-          .map((line) => line.slice(6));
-
-        for (const dataLine of dataLines) {
-          if (!dataLine || dataLine === '[DONE]') {
-            continue;
-          }
-
-          let parsed: ResponsesSseEvent;
-          try {
-            parsed = JSON.parse(dataLine) as ResponsesSseEvent;
-          } catch (error) {
-            aiLogger.warn(
-              `[ResponsesSSE] JSON 解析失败: ${String(error)}, data=${dataLine.substring(0, 200)}`,
-            );
-            continue;
-          }
-
-          yield* handleResponsesEvent(parsed, state);
+      // info B-P2-13: 分帧 buffer 无界增长防御 — 与 nativeSseParser 对齐
+      if (buffer.length > MAX_SSE_BUFFER_CHARS) {
+        aiLogger.warn(
+          `[ResponsesSSE] 分帧 buffer 超过 ${MAX_SSE_BUFFER_CHARS} 字符，强制按行切分（上游可能缺少空行分隔符）`,
+        );
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          yield* handleEventBlock(line);
         }
       }
+    }
+
+    // info 流结束 flush 尾部未以空行结尾的残留数据
+    if (buffer.trim()) {
+      yield* handleEventBlock(buffer);
+      buffer = '';
     }
   } catch (error) {
     yield createErrorPart(error);
@@ -464,6 +511,15 @@ export async function* parseResponsesSseStream(
       type: 'text-end',
       id: state.textId,
     };
+  }
+
+  // info flush 未闭合的 reasoning（流异常中断时兜底）
+  if (state.reasoningStarted) {
+    yield {
+      type: 'reasoning-end',
+      id: state.reasoningId,
+    };
+    state.reasoningStarted = false;
   }
 
   for (const toolCall of state.toolCalls.values()) {

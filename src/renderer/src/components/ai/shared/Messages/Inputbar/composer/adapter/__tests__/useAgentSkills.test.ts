@@ -35,9 +35,25 @@ describe('useAvailableSkills', () => {
 });
 
 describe('useAgentSessionSlashCommands', () => {
-  // info 返回内置斜杠命令
-  it('返回内置斜杠命令', () => {
-    const { result } = renderHook(() => useAgentSessionSlashCommands('sess-1'));
+  // info 未指定 Agent 类型时返回空命令列表
+  it('未指定 Agent 类型时返回空列表', () => {
+    const { result } = renderHook(() => useAgentSessionSlashCommands());
+    expect(result.current).toEqual([]);
+  });
+
+  // info claude-code 类型返回内置斜杠命令
+  it('claude-code 类型返回内置斜杠命令', () => {
+    const { result } = renderHook(() =>
+      useAgentSessionSlashCommands('claude-code'),
+    );
     expect(result.current).toEqual(['/clear', '/compact', '/context', '/usage']);
+  });
+
+  // info 其他类型不返回内置命令
+  it('其他类型不返回内置命令', () => {
+    const { result } = renderHook(() =>
+      useAgentSessionSlashCommands('opencode'),
+    );
+    expect(result.current).toEqual([]);
   });
 });

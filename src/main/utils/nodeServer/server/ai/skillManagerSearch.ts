@@ -1,5 +1,6 @@
-// info Skill 市场三源并发搜索
-// info 拉 claude-plugins.dev / skills.sh / clawhub,归一去重后返回
+// info Skill 市场双源并发搜索
+// info 拉 claude-plugins.dev / skills.sh,归一去重后返回
+// info clawhub 由独立 IPC(OpenClawSkillsSearch)提供,前端侧组合
 
 import { aiLogger } from '../../../../utils/logger';
 
@@ -80,13 +81,7 @@ function normalizeSkillsSh(raw: unknown): MarketSkill[] {
   });
 }
 
-// info 归一 clawhub 结果(走 ClawHub CLI 已有,此处简化为空数组占位,实际由前端原有 useSkillSearch 补充)
-// info clawhub 由独立 IPC(OpenClawSkillsSearch)提供,本函数返回空,三源由前端组合
-function normalizeClawhubPlaceholder(): MarketSkill[] {
-  return [];
-}
-
-// info 三源并发搜索
+// info 双源并发搜索
 export async function skillManagerSearchHandler({
   requestBody,
 }: {
@@ -103,7 +98,7 @@ export async function skillManagerSearchHandler({
     return { data: cached.result };
   }
 
-  // info 三源并发拉取,任一失败不影响其他
+  // info 双源并发拉取,任一失败不影响其他
   const [claudePluginsRes, skillsShRes] = await Promise.allSettled([
     fetchJson(`https://claude-plugins.dev/api/skills?q=${encodeURIComponent(query)}&limit=20`).then(normalizeClaudePlugins),
     fetchJson(`https://skills.sh/api/search?q=${encodeURIComponent(query)}&limit=20`).then(normalizeSkillsSh),
@@ -111,7 +106,6 @@ export async function skillManagerSearchHandler({
 
   const claudePlugins = claudePluginsRes.status === 'fulfilled' ? claudePluginsRes.value : [];
   const skillsSh = skillsShRes.status === 'fulfilled' ? skillsShRes.value : [];
-  const clawhub = normalizeClawhubPlaceholder();
 
   if (claudePluginsRes.status === 'rejected') {
     aiLogger.warn(`[SkillSearch] claude-plugins 拉取失败: ${String(claudePluginsRes.reason)}`);
@@ -123,7 +117,7 @@ export async function skillManagerSearchHandler({
   // info 合并 + 按 name 去重(首结果胜出)
   const seen = new Set<string>();
   const merged: MarketSkill[] = [];
-  for (const skill of [...claudePlugins, ...skillsSh, ...clawhub]) {
+  for (const skill of [...claudePlugins, ...skillsSh]) {
     const key = skill.name.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);

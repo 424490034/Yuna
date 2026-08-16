@@ -21,6 +21,12 @@ export function buildPiFiles(
   const key = providerKey(ctx.providerName);
   // info api 类型按供应商协议推导：anthropic 用 messages、gemini 用 generative-ai、responses 用 openai-responses
   const api = piApiName(apiProtocol ?? preset.modelProtocol ?? undefined);
+  // info 供应商自定义请求头（string 值过滤，空不写；部分代理供应商必须携带）
+  const providerHeaders = Object.fromEntries(
+    Object.entries(resolved.headers ?? {}).filter(
+      ([, v]) => typeof v === 'string' && v !== '',
+    ),
+  ) as Record<string, string>;
   const modelsBase = parseJson(existing['pi-models'] ?? '{}');
   const models: Record<string, unknown> = {
     ...modelsBase,
@@ -34,13 +40,16 @@ export function buildPiFiles(
         baseUrl: piBaseUrl(api, resolved.baseUrl),
         api,
         apiKey: resolved.apiKey,
+        // info 供应商自定义请求头（string 值过滤后非空才写）
+        ...(Object.keys(providerHeaders).length > 0 ? { headers: providerHeaders } : {}),
         // info 模型元数据：展示名回退 id，推理能力按模型目录标记，contextWindow 有效时写入
         models: [
           {
             id: resolved.model,
             name: resolved.modelLabel ?? resolved.model,
             reasoning: resolved.supportsReasoning === true,
-            input: ['text'],
+            // info 图像输入按模型目录标记（多模态模型写 ['text','image']）
+            input: resolved.supportsImage === true ? ['text', 'image'] : ['text'],
             ...(typeof resolved.contextWindow === 'number' &&
             resolved.contextWindow > 0
               ? { contextWindow: resolved.contextWindow }

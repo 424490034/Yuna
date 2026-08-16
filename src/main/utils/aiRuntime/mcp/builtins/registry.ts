@@ -33,8 +33,13 @@ class BuiltinMcpRegistryClass {
     for (const def of BUILTIN_SERVER_DEFS) {
       try {
         // info 非 inMemory 类型的不在进程内创建，由 MCP Client 运行时连接
+        // info autoStart=false 的内置 server 默认不创建（按需由运行时按需启动）
         if (def.transport !== 'inMemory' || !def.factory) {
           aiLogger.info(`[BuiltinMcpRegistry] 跳过进程内创建(非 inMemory): ${def.name}`);
+          continue;
+        }
+        if (!def.autoStart) {
+          aiLogger.info(`[BuiltinMcpRegistry] 跳过进程内创建(autoStart=false): ${def.name}`);
           continue;
         }
 

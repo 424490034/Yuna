@@ -6,8 +6,6 @@ import { useProviderSnapshot } from '../../../../../../../features/openclaw/hook
 import { useElectronStoreValue } from '../../../../../../../hooks/useElectronStoreValue';
 import { StorageKey } from '../../../../../../../consts/storage';
 import type { AdapterModel } from './types';
-import { NodeIPCServerUrl } from '../../../../../../../consts/request';
-import { useRequest } from '../../../../../../../hooks/useRequest';
 
 // info 从 provider 账户模型名中提取纯模型名（如 "glm-5-turbo" -> "glm-5-turbo"）
 function extractProviderModelName(modelRef: string): string {
@@ -48,6 +46,15 @@ function buildProviderModels(accounts: {
     });
 }
 
+// info 助手运行时设置（按 agentId 持久化到 electron-store 的会话级偏好）
+// info 当前架构无 assistant 专属配置接口，此处落盘本地偏好，避免误写全局 AI 控制配置
+interface AssistantRuntimeSettings {
+  enableWebSearch?: boolean;
+  enableGenerateImage?: boolean;
+  reasoning_effort?: string;
+  knowledgeBaseIds?: readonly string[];
+}
+
 export interface AssistantContext {
   assistant: {
     id: string;
@@ -69,7 +76,6 @@ export interface AssistantContext {
   isModelMissing: boolean;
   setModel: (nextModel: AdapterModel, extraSettings?: Record<string, unknown>) => Promise<void> | undefined;
   updateAssistantSettings: (settings: Record<string, unknown>) => Promise<void>;
-  updateAssistant: (patch: Record<string, unknown>) => Promise<void>;
 }
 
 export function useAssistant(
@@ -89,6 +95,11 @@ export function useAssistant(
   // info 上次选择的模型 ID（跨会话持久化缓存）
   const [cachedModelId, { update: updateCachedModelId }] =
     useElectronStoreValue<string>(StorageKey.ChatLastSelectedModel);
+  // info 助手运行时设置（按 agentId 索引，持久化会话级偏好）
+  const [runtimeSettings, { update: updateRuntimeSettings }] =
+    useElectronStoreValue<Record<string, AssistantRuntimeSettings>>(
+      StorageKey.AiAssistantRuntimeSettings,
+    );
 
   useEffect(() => {
     void refreshSnapshot().catch(() => {});
@@ -116,44 +127,45 @@ export function useAssistant(
     [models, currentModelId],
   );
 
+  // info 当前助手的运行时设置（无则回退默认值）
+  const settingsForAgent = useMemo(
+    () => (agentId ? (runtimeSettings?.[agentId] ?? {}) : {}),
+    [agentId, runtimeSettings],
+  );
+
   const setModel = useCallback(
-    (nextModel: AdapterModel, _extraSettings?: Record<string, unknown>): Promise<void> | undefined => {
+    (nextModel: AdapterModel, extraSettings?: Record<string, unknown>): Promise<void> | undefined => {
       switchChatModel(currentSessionKey, nextModel.id);
       // info 持久化缓存本次选择，下次进入自动选中
       updateCachedModelId(nextModel.id);
+      // info 合并模型切换附带设置（enableWebSearch / reasoning_effort）到助手偏好
+      if (agentId && extraSettings && Object.keys(extraSettings).length > 0) {
+        updateRuntimeSettings({
+          ...runtimeSettings,
+          [agentId]: {
+            ...(runtimeSettings?.[agentId] ?? {}),
+            ...extraSettings,
+          },
+        });
+      }
       return undefined;
     },
-    [switchChatModel, currentSessionKey, updateCachedModelId],
+    [agentId, currentSessionKey, runtimeSettings, switchChatModel, updateCachedModelId, updateRuntimeSettings],
   );
 
-  // info 通过 AIControlEdit 路由持久化配置
-  const [, editRun] = useRequest<string, Record<string, unknown>>({
-    url: NodeIPCServerUrl.AIControlEdit,
-    method: 'post',
-  }, { manual: true });
-
+  // info 更新助手运行时设置：写入本地持久化偏好（按 agentId），不触碰全局 AI 控制配置
   const updateAssistantSettings = useCallback(
     async (settings: Record<string, unknown>): Promise<void> => {
       if (!agentId) return;
-      try {
-        await editRun({ data: settings });
-      } catch {
-        // 静默失败，不影响用户体验
-      }
+      updateRuntimeSettings({
+        ...runtimeSettings,
+        [agentId]: {
+          ...(runtimeSettings?.[agentId] ?? {}),
+          ...settings,
+        },
+      });
     },
-    [agentId, editRun],
-  );
-
-  const updateAssistant = useCallback(
-    async (patch: Record<string, unknown>): Promise<void> => {
-      if (!agentId) return;
-      try {
-        await editRun({ data: patch });
-      } catch {
-        // 静默失败
-      }
-    },
-    [agentId, editRun],
+    [agentId, runtimeSettings, updateRuntimeSettings],
   );
 
   return {
@@ -164,12 +176,12 @@ export function useAssistant(
           emoji: undefined,
           modelId: currentModelId,
           settings: {
-            enableWebSearch: false,
-            enableGenerateImage: false,
-            reasoning_effort: undefined,
-            knowledgeBaseIds: undefined,
+            enableWebSearch: settingsForAgent.enableWebSearch ?? false,
+            enableGenerateImage: settingsForAgent.enableGenerateImage ?? false,
+            reasoning_effort: settingsForAgent.reasoning_effort,
+            knowledgeBaseIds: settingsForAgent.knowledgeBaseIds,
           },
-          knowledgeBaseIds: undefined,
+          knowledgeBaseIds: settingsForAgent.knowledgeBaseIds,
         }
       : null,
     isLoading: modelCatalogLoading,
@@ -179,6 +191,5 @@ export function useAssistant(
     isModelMissing: !model && !modelCatalogLoading,
     setModel,
     updateAssistantSettings,
-    updateAssistant,
   };
 }

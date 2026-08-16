@@ -86,6 +86,19 @@ export type CherryMessagePart =
       providerMetadata?: {
         cherry?: CherryProviderMetadata;
       };
+    }
+  | {
+      // info 部件类型：知识库作用域（隐藏数据部件，标记本轮可用的知识库 ID）
+      type: 'data-knowledge-scope';
+      // info 提供者元数据（可选，保持联合类型一致）
+      providerMetadata?: {
+        cherry?: CherryProviderMetadata;
+      };
+      // info 作用域数据
+      data: {
+        // info 知识库 ID 列表
+        baseIds: string[];
+      };
     };
 
 // info Cherry 提供者元数据

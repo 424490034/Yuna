@@ -8,7 +8,7 @@ import { useAgentWorkspaceWarning } from '../useAgentWorkspaceWarning';
 describe('useAgentSessionCompaction', () => {
   // info 初始返回 idle 状态
   it('返回 idle 状态', () => {
-    const { result } = renderHook(() => useAgentSessionCompaction('sess-1'));
+    const { result } = renderHook(() => useAgentSessionCompaction());
     expect(result.current.status).toBe('idle');
   });
 });

@@ -24,6 +24,10 @@ export interface BuildConfigContext {
     contextWindow?: number;
     // info 模型是否支持推理（OpenCode/Pi reasoning 标记）
     supportsReasoning?: boolean;
+    // info 模型是否支持图像输入（Pi input 数组写 ['text','image']）
+    supportsImage?: boolean;
+    // info 供应商自定义请求头（OpenCode 供应商 options.headers 数据源，网关转发时可选注入）
+    headers?: Record<string, string | string[] | undefined>;
   };
   // info 供应商协议：OpenCode npm 包 / Pi api 类型按此推导（缺省按 openai-completions 处理）
   apiProtocol?:

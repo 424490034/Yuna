@@ -172,13 +172,14 @@ export function useCliPanel() {
     writeConfig,
   });
 
-  // info 安装/启动类操作（安装、升级、卸载、目录选择、启动工具）
+  // info 安装/启动类操作（安装、升级、卸载、目录选择、启动工具、去登录）
   const {
     handleInstall,
     handleUpgrade,
     handleRemove,
     handleSelectFolder,
     handleLaunch,
+    handleLogin,
   } = useCliLaunchActions({
     selectedCliTool,
     activeMeta,
@@ -258,6 +259,7 @@ export function useCliPanel() {
       selectFolder: handleSelectFolder,
       selectTerminal: setTerminal,
       launch: handleLaunch,
+      login: handleLogin,
     },
   };
 }

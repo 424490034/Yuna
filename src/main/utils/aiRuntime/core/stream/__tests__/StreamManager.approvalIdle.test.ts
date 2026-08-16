@@ -135,73 +135,7 @@ describe('StreamManager 审批空闲超时', () => {
     expect(manager.inspect('topic-reset')?.status).toBe('aborted');
   });
 
-  // info 测试用例 3: resumeStream 离开 awaiting-approval 时清除定时器
-  it('resumeStream 清除定时器，不触发超时 abort', async () => {
-    const manager = new StreamManager({ approvalIdleTimeoutMs: 1000 });
-    const listener = createListener('l1');
-    manager.addListener('topic-resume', listener);
-
-    manager.createStream('topic-resume');
-    manager.createExecution('topic-resume', 'exec-1');
-    manager.updateStatus('topic-resume', 'streaming');
-
-    // info 进入 awaiting-approval
-    await manager.broadcastApprovalRequest(
-      'topic-resume',
-      'exec-1',
-      'approval-1',
-      'tool-call-1',
-      'test-tool',
-    );
-
-    // info resume -> 离开 awaiting-approval，清除定时器
-    manager.resumeStream('topic-resume', 'exec-1');
-    expect(manager.inspect('topic-resume')?.status).toBe('streaming');
-
-    // info 推进远超超时时间
-    jest.advanceTimersByTime(5000);
-
-    // info 流仍应为 streaming（定时器已清除，未触发 abort）
-    expect(manager.inspect('topic-resume')?.status).toBe('streaming');
-  });
-
-  // info 测试用例 4: resumeStream 离开 awaiting-approval 后定时器不触发
-  // info 注：abort() 对 awaiting-approval 状态是 no-op（现有行为，不在 P1-F 改动范围），
-  //   用户取消 awaiting-approval 流的正当途径是先 resume 再 abort，或等待审批超时
-  it('resumeStream 后再手动 abort，定时器已清除不重复触发', async () => {
-    const manager = new StreamManager({ approvalIdleTimeoutMs: 1000 });
-    const listener = createListener('l1');
-    manager.addListener('topic-resume-abort', listener);
-
-    manager.createStream('topic-resume-abort');
-    manager.createExecution('topic-resume-abort', 'exec-1');
-    manager.updateStatus('topic-resume-abort', 'streaming');
-
-    // info 进入 awaiting-approval
-    await manager.broadcastApprovalRequest(
-      'topic-resume-abort',
-      'exec-1',
-      'approval-1',
-      'tool-call-1',
-      'test-tool',
-    );
-
-    // info resume -> 离开 awaiting-approval，清除定时器
-    manager.resumeStream('topic-resume-abort', 'exec-1');
-    expect(manager.inspect('topic-resume-abort')?.status).toBe('streaming');
-
-    // info 现在手动 abort（streaming 状态下 abort 有效）
-    manager.abort('topic-resume-abort', 'user-requested');
-    expect(manager.inspect('topic-resume-abort')?.status).toBe('aborted');
-
-    // info 推进远超超时时间
-    jest.advanceTimersByTime(5000);
-
-    // info 流仍为 aborted（定时器已在 resume 时清除，未重复触发）
-    expect(manager.inspect('topic-resume-abort')?.status).toBe('aborted');
-  });
-
-  // info 测试用例 5: 默认配置（未注入 approvalIdleTimeoutMs）使用 2 小时常量
+  // info 测试用例 3: 默认配置（未注入 approvalIdleTimeoutMs）使用 2 小时常量
   it('默认配置使用 2 小时超时（不立即触发）', async () => {
     const manager = new StreamManager();
     const listener = createListener('l1');

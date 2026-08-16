@@ -141,7 +141,7 @@ export function createLanguageModel(
 export function createEmbeddingModel(
   config: AIAssistantRuntimeConfig,
 ): AnyEmbeddingModel {
-  const { apiProtocol, apiKey, baseUrl, modelId, headers } = config;
+  const { apiProtocol, apiKey, baseUrl, modelId, headers, vendorId } = config;
 
   switch (apiProtocol) {
     // info Google Gemini 原生的 text-embedding 接口
@@ -168,10 +168,12 @@ export function createEmbeddingModel(
         );
       }
 
-      // info 使用 @ai-sdk/openai 创建 embedding 模型
+      // info 使用 @ai-sdk/openai 创建 embedding 模型（端点回退链与 createLanguageModel 对齐）
+      const resolvedBaseUrl = resolveBaseUrlWithFallback(baseUrl, vendorId);
+
       const openai = createOpenAI({
         apiKey,
-        baseURL: baseUrl || undefined,
+        baseURL: resolvedBaseUrl,
         headers,
       });
       return openai.embedding(modelId) as unknown as EmbeddingModelV2<string>;

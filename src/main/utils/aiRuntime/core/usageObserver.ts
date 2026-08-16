@@ -107,4 +107,9 @@ export class UsageAccumulator {
   snapshot(): AccumulatedUsage {
     return { ...this.current };
   }
+
+  // info 回滚到指定快照（重试失败尝试后丢弃其残留 usage，避免双重累计）
+  restoreTo(snapshot: AccumulatedUsage): void {
+    this.current = { ...snapshot };
+  }
 }

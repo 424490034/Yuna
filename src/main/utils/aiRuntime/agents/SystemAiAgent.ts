@@ -1,7 +1,8 @@
-import type { ModelMessage } from 'ai';
+import type { ModelMessage, ToolChoice } from 'ai';
+import type { ProviderOptions } from '@ai-sdk/provider-utils';
 import { getAiRuntimeCore, AiRuntimeCore } from '../core/AiRuntimeCore';
 import { createToolAdapter } from '../core/toolAdapter';
-import type { AiRuntimeStreamResult } from '../core/types';
+import type { AiRuntimeStreamResult, UserMessageContent } from '../core/types';
 import { aiLogger } from '../../logger';
 import {
   buildAgentChatHooks,
@@ -46,6 +47,35 @@ function injectSpawnSubagentTool(
     ];
   }
   return tools;
+}
+
+// info 网关透传的生成参数（P0-2 修复：此前 proxyStream 未透传温度/最大 Token 等）
+export interface SystemChatOptions {
+  // info 采样温度（0-2，默认取 Provider 默认值）
+  temperature?: number;
+  // info Top-P 采样参数（0-1，默认取 Provider 默认值）
+  topP?: number;
+  // info 最大输出 Token 数（默认取 Provider 默认值）
+  maxTokens?: number;
+  // info 停止序列（模型生成到这些字符串时停止）
+  stopSequences?: string[];
+  // info 推理力度（仅 o-series/reasoning 模型有效：'none' | 'low' | 'medium' | 'high' | 'xhigh'）
+  reasoningEffort?: string;
+  // info provider-specific options（由 converter.extractProviderOptions 产出，已含 thinking/reasoning 映射）
+  providerOptions?: ProviderOptions;
+  // info C-P1-2: 工具选择策略（网关 tool_choice 参数映射）
+  toolChoice?: ToolChoice<Record<string, unknown>>;
+  // info 最大 Agent 步数（默认 10）
+  maxSteps?: number;
+}
+
+// info 从多模态用户内容提取纯文本（用于 token 估算 / 提示词组装）
+function extractUserContentText(userMessage: UserMessageContent): string {
+  if (typeof userMessage === 'string') return userMessage;
+  return userMessage
+    .filter((p) => p.type === 'text')
+    .map((p) => p.text)
+    .join('\n');
 }
 export class SystemAiAgent {
   private static instance: SystemAiAgent | null = null;
@@ -92,7 +122,7 @@ export class SystemAiAgent {
       (await this.core.resolveRuntimeConfig()).capabilities?.contextWindow ??
       32_000;
 
-    const decision = decideCompression(
+    let decision = decideCompression(
       contextMessages,
       systemPrompt ?? '',
       userMessage ?? '',
@@ -101,7 +131,6 @@ export class SystemAiAgent {
         minKeepPairs: 3,
       },
     );
-
     // info compact 摘要压缩：先于 trim 触发，用模型摘要替代旧消息
     if (decision.shouldCompact && decision.compactRange) {
       try {
@@ -174,6 +203,8 @@ export class SystemAiAgent {
         if (!reEvaluated.shouldTrim) {
           return contextMessages;
         }
+        // info 用重算结果覆盖决策，确保后续 trim 判断与压缩后状态一致
+        decision = reEvaluated;
       } catch (err) {
         aiLogger.warn(
           `[SystemAiAgent] compact 失败，降级为 trim: ${err instanceof Error ? err.message : String(err)}`,
@@ -231,7 +262,7 @@ export class SystemAiAgent {
   // info permissionMode 为可选参数，'plan' 时路由到 ClaudeCodeAgent
   async streamChat(
     systemPrompt: string,
-    userMessage: string,
+    userMessage: UserMessageContent,
     tools: ReturnType<typeof createToolAdapter>,
     signal?: AbortSignal,
     contextMessages?: ModelMessage[],
@@ -241,6 +272,7 @@ export class SystemAiAgent {
     rawTools?: Parameters<typeof createToolAdapter>[0],
     hooks?: HooksRunner,
     permissionMode?: string,
+    chatOptions?: SystemChatOptions,
   ): Promise<{
     streamResult: Awaited<
       ReturnType<AiRuntimeCore['streamChat']>
@@ -254,7 +286,8 @@ export class SystemAiAgent {
       // info 内层权限子模式从 agent 配置读取（持久化于 agentTable.configuration.claude_permission_mode）
       const claudePermissionMode = await readClaudePermissionMode('system');
       const result = await claudeCodeAgent.streamChat({
-        userMessage,
+        // info plan 路由目标为文本会话，多模态内容取纯文本
+        userMessage: extractUserContentText(userMessage),
         systemPrompt,
         reuseSession: true,
         sessionSettings: {
@@ -287,10 +320,12 @@ export class SystemAiAgent {
 
     // info P0-H: 发送前自动压缩超出上下文窗口的历史消息
     // info compact: 超过 50% 上下文窗口时先做摘要压缩，再评估是否需要 trim
+    // info 多模态内容在估算/组装时取纯文本（图片等非文本 part 不参与 token 估算）
+    const userMessageText = extractUserContentText(userMessage);
     const finalContextMessages = await this.maybeTrimContext(
       contextMessages,
       systemPrompt,
-      userMessage,
+      userMessageText,
       runtimeConfigOverride,
       undefined,
     );
@@ -299,7 +334,7 @@ export class SystemAiAgent {
     const enhancedSystemPrompt = await assembleSystemPrompt({
       basePrompt: systemPrompt,
       // info system 场景使用 global 命名空间（不按 feature 隔离 Skills/Memory）
-      userMessage,
+      userMessage: userMessageText,
     });
 
     // info F38: 注入 spawn_subagent 元工具，使主 Agent 能够调用子智能体
@@ -316,6 +351,16 @@ export class SystemAiAgent {
       contextMessages: finalContextMessages,
       runtimeConfigOverride,
       hooks,
+      // info P0-2: 透传网关生成参数（temperature/topP/maxTokens/stopSequences/reasoningEffort/maxSteps）
+      temperature: chatOptions?.temperature,
+      topP: chatOptions?.topP,
+      maxTokens: chatOptions?.maxTokens,
+      stopSequences: chatOptions?.stopSequences,
+      reasoningEffort: chatOptions?.reasoningEffort,
+      maxSteps: chatOptions?.maxSteps,
+      providerOptions: chatOptions?.providerOptions,
+      // info C-P1-2: 透传工具选择策略（网关 tool_choice 参数映射）
+      toolChoice: chatOptions?.toolChoice,
     });
   }
 

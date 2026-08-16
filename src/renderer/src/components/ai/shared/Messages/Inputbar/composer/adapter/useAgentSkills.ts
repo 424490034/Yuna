@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { NodeIPCServerUrl } from '../../../../../../../consts/request';
 import { useRequest } from '../../../../../../../hooks/useRequest';
+import { getBuiltinSlashCommands } from '../../../../../../../../../shared/ai/agentSlashCommands';
 
 // info Agent 技能实体
 export interface AgentSkill {
@@ -80,7 +81,8 @@ export function useAvailableSkills(
   return { skills, refresh, isLoading: res?.loading ?? false };
 }
 
-// info Agent 会话级斜杠命令（对齐 slashCommandsTool 数据源）
-export function useAgentSessionSlashCommands(_sessionId: string): string[] {
-  return ['/clear', '/compact', '/context', '/usage'];
+// info Agent 会话级斜杠命令
+// info 依据 Agent 类型从共享层获取内置斜杠命令（claude-code 提供 /clear /compact /context /usage，其他类型为空）
+export function useAgentSessionSlashCommands(agentType?: string): string[] {
+  return getBuiltinSlashCommands(agentType).map((cmd) => cmd.command);
 }

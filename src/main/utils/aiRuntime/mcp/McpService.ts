@@ -109,6 +109,11 @@ export async function connectBuiltinServers(): Promise<void> {
   const servers = await McpServerStore.getAll();
   const builtinServers = servers.filter((s) => s.isBuiltin);
   for (const server of builtinServers) {
+    // info 跳过 autoStart=false 的内置 server（如未实现 CDP 控制器的 browser，避免注册必失败工具）
+    if (!server.autoStart) {
+      aiLogger.info(`[McpService] 跳过内置 server 连接(autoStart=false): ${server.name}`);
+      continue;
+    }
     try {
       const result = await McpClientRuntime.connectBuiltin(server.id);
       if (result.status === 'connected') {

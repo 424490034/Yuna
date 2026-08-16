@@ -110,7 +110,6 @@ class LocalEmbeddingDownloadService extends LocalModelDownloadService {
     })
 
     // 第二阶段：加载 embedding 模型权重（通过 Worker）
-    // 注意：EmbeddingInferenceService 和注册逻辑在后续任务中实现
     const { embeddingInferenceService } = await import('./EmbeddingInferenceService')
     const { currentModelSource } = await import('./localEmbeddingProvider')
     const source = currentModelSource()

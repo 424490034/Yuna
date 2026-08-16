@@ -22,6 +22,8 @@ interface CodeCliModelMeta {
   contextWindow?: number;
   // info 是否支持推理（写入 CLI 配置时透传 modelMeta）
   supportsReasoning?: boolean;
+  // info 模型是否支持图像输入（Pi input 数组标记）
+  supportsImage?: boolean;
 }
 
 // info 非对话模型类型（不作为 CLI 启动模型）
@@ -59,6 +61,7 @@ export function useConfigMetadata(selectedCliTool: CodeCliId) {
         type: item.type,
         contextWindow: item.contextWindow,
         supportsReasoning: item.supportsReasoning,
+        supportsImage: item.supportsImage,
       })),
     [catalog],
   );

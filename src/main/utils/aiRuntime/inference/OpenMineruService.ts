@@ -4,13 +4,16 @@ import { FileProcessorFeature } from './FileProcessorHandler'
 /**
  * Open MinerU 文档解析服务
  * MinerU 开源版，轻量文档解析
+ * 注意：原版语义为自托管 HTTP 服务（apiHost + apiKey），当前未接入服务端配置，
+ * 故 isAvailable 恒返回 false，不向用户声明可用
  */
 export class OpenMineruService implements FileProcessorHandler {
   readonly id = 'open-mineru'
   readonly supportedFeatures: FileProcessorFeature[] = ['document_to_markdown']
 
+  // info 自托管服务未接入（需 apiHost + apiKey 配置与健康探测），恒不可用
   isAvailable(): boolean {
-    return true
+    return false
   }
 
   async imageToText(
@@ -23,17 +26,9 @@ export class OpenMineruService implements FileProcessorHandler {
   }
 
   async documentToMarkdown(
-    filePath: string,
+    _filePath: string,
     _options?: Record<string, unknown>,
   ): Promise<MarkdownResult> {
-    const { execFile } = await import('node:child_process')
-    const { promisify } = await import('node:util')
-    const execFileAsync = promisify(execFile)
-
-    const { stdout } = await execFileAsync('open-mineru', [filePath], {
-      maxBuffer: 50 * 1024 * 1024,
-    })
-
-    return { markdown: stdout }
+    throw new Error('Open MinerU self-hosted service is not yet configured')
   }
 }

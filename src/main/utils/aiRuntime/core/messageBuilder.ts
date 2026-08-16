@@ -10,7 +10,7 @@ import type { HooksRunner } from '../../aiHelper/aiRuntime/core/hooks';
 import { wrapToolsWithExecutionHooks } from './toolAdapter';
 import { resolveLocalFileParts } from './fileProcessor';
 import { resolveAttachments } from './messageAttachments';
-import type { ModelCapabilities } from './attachmentRouterTypes';
+import type { ModelCapabilities as RouterModelCapabilities } from './attachmentRouterTypes';
 import { stripUnsupportedMedia } from './messageCapabilities';
 import { fixMessages } from './messageRules';
 import { getDeferredToolsSystemPrompt } from './deferredToolsPrompt';
@@ -155,10 +155,12 @@ function sanitizeContextMessages(messages: ModelMessage[]): ModelMessage[] {
 // info 从运行时配置中提取附件路由所需的模型能力
 function extractRouterCapabilities(
   params: AiRuntimeStreamParams,
-): ModelCapabilities | undefined {
+): RouterModelCapabilities | undefined {
+  // info 读取运行时配置覆盖中的模型能力（AiRuntimeCore 解析配置后注入到 runtimeConfigOverride）
   const caps = params.runtimeConfigOverride?.capabilities;
   if (!caps) return undefined;
   return {
+    // info 视觉模型（supportsVision）视为支持图片与文件输入
     supportsImages: caps.supportsVision === true,
     supportsFiles: caps.supportsVision === true, // 视觉模型通常也支持文件
   };
@@ -376,7 +378,11 @@ export function buildAgentSettings(
     settings.prepareStep = externalPrepareStep;
   }
 
-  if (params.reasoningEffort !== undefined) {
+  // info P0-3: 透传 provider-specific options（gateway converter 产出，已含各 provider 的 thinking/reasoning 映射）
+  // info 未提供时回退到 reasoningEffort 的 openai 格式分支（行为不变）
+  if (params.providerOptions) {
+    settings.providerOptions = params.providerOptions;
+  } else if (params.reasoningEffort !== undefined) {
     settings.providerOptions = {
       openai: {
         reasoningEffort: params.reasoningEffort,
@@ -387,6 +393,11 @@ export function buildAgentSettings(
   // info 传递温度参数（0-2，控制生成随机性）
   if (params.temperature !== undefined) {
     settings.temperature = params.temperature;
+  }
+
+  // info C-P1-2: 传递工具选择策略（网关 tool_choice 参数映射而来）
+  if (params.toolChoice !== undefined) {
+    settings.toolChoice = params.toolChoice;
   }
 
   // info 传递 Top-P 采样参数（0-1，核采样阈值）

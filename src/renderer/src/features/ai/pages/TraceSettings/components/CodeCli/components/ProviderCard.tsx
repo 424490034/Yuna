@@ -26,6 +26,10 @@ export interface ProviderCardProps {
   isCurrent: boolean;
   // info 是否为 own-login 虚拟条目（无模型/无参数配置）
   ownLogin?: boolean;
+  // info own-login 登录状态（null 未探测/不适用，渲染行内 Tag）
+  loginStatus?: boolean | null;
+  // info own-login 去登录回调（拉起终端执行 /login 登录流）
+  onLogin?: () => void;
   // info 副标题描述（网关等虚拟条目）
   description?: string;
   // info 是否处于拖拽中（半透明反馈）
@@ -107,6 +111,18 @@ const ModelName = styled.span`
   color: ${Color.TextSecondary};
 `;
 
+// info own-login 登录状态徽标（已登录绿 / 未登录灰）
+const LoginTag = styled.span<{ $loggedIn?: boolean }>`
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: ${FontSize.XSmall};
+  color: ${({ $loggedIn }) => ($loggedIn ? Color.Success : Color.TextSecondary)};
+  background: ${({ $loggedIn }) => ($loggedIn ? Color.SuccessBg : Color.WhiteBg)};
+  border: 1px solid
+    ${({ $loggedIn }) => ($loggedIn ? Color.Success : Color.BorderColorTwo)};
+`;
+
 // info 副标题描述（网关等虚拟条目的补充说明）
 const Description = styled.div`
   margin-top: 2px;
@@ -136,6 +152,8 @@ export function ProviderCard({
   modelName,
   isCurrent,
   ownLogin = false,
+  loginStatus,
+  onLogin,
   description,
   dragging = false,
   dragHandleProps,
@@ -165,6 +183,10 @@ export function ProviderCard({
       <InfoArea>
         <ProviderName>{providerName}</ProviderName>
         {modelName && <ModelName>{modelName}</ModelName>}
+        {ownLogin && loginStatus !== undefined && loginStatus !== null && (
+          // info own-login 登录状态徽标（已登录绿色/未登录灰色）
+          <LoginTag $loggedIn={loginStatus}>{loginStatus ? '已登录' : '未登录'}</LoginTag>
+        )}
         {description && <Description>{description}</Description>}
       </InfoArea>
       <Actions>
@@ -179,6 +201,12 @@ export function ProviderCard({
           <Tooltip title="配置">
             <Button type="text" size="small" icon={<EditOutlined />} onClick={onConfigure} />
           </Tooltip>
+        )}
+        {/* info own-login 去登录按钮（拉起终端跑 CLI 登录流；未登录时突出显示） */}
+        {ownLogin && onLogin && (
+          <Button type="text" size="small" onClick={onLogin}>
+            去登录
+          </Button>
         )}
         {/* info 启用/停用按钮（当前项停用，非当前项启用） */}
         <Button

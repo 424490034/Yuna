@@ -50,6 +50,19 @@ jest.mock('../../../../nodeServer/store/ai/mcp', () => ({
   },
 }), { virtual: true });
 
+// info Mock ApiGatewayService（gateway 路由下 resolveApiGatewayRuntime 懒加载的类）
+const mockGatewayServiceInstance = {
+  isRunning: jest.fn(() => false),
+  start: jest.fn().mockResolvedValue(undefined),
+  getHost: jest.fn(() => '127.0.0.1'),
+  getPort: jest.fn(() => 9123),
+};
+jest.mock('../../../gateway/ApiGatewayService', () => ({
+  ApiGatewayService: jest
+    .fn()
+    .mockImplementation(() => mockGatewayServiceInstance),
+}));
+
 import {
   deriveRouteFacts,
   resolveClaudeExecutablePath,
@@ -1801,6 +1814,94 @@ describe('buildClaudeCodeSessionSettings 注入默认白名单', () => {
       });
 
       expect(result.allowedTools).toEqual(['Read']);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+// info P0: gateway 路由下 env 注入网关自生成 key（sk-yuna-*，与 auth 中间件同源，而非真实 provider key）
+describe('buildClaudeCodeSessionSettings gateway 路由 env 注入', () => {
+  afterEach(() => {
+    delete process.env.GATEWAY_API_KEY;
+  });
+
+  // info P0 修复：网关路由统一注入 ensureGatewayApiKey 返回的 sk-yuna key
+  it('gateway 路由下 ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN 等于 gatewayRuntime.apiKey（而非 routeFacts.apiKey）', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { buildClaudeCodeSessionSettings } = require('../settingsBuilder');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const os = require('os');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('fs');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const path = require('path');
+
+    // info 模拟 env 中已存在网关 key（ensureGatewayApiKey 优先复用，不触发 store 持久化）
+    process.env.GATEWAY_API_KEY = 'sk-yuna-gateway-runtime-key';
+
+    // info 创建临时工作目录（assertSystemWorkspacePath 要求目录存在）
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-gateway-test-'));
+
+    try {
+      const result = await buildClaudeCodeSessionSettings({
+        cwd,
+        routeFacts: {
+          routing: 'gateway',
+          apiKey: 'sk-provider-real-key',
+          baseUrl: 'http://preset-gateway:9999',
+          model: 'claude-sonnet-4',
+        } as never,
+        mcpConfigs: [],
+        permissionMode: 'default',
+      });
+
+      // info P0 修复：网关路由注入网关自生成 key，而不是 routeFacts 中的真实 provider key
+      expect(result.env?.ANTHROPIC_API_KEY).toBe('sk-yuna-gateway-runtime-key');
+      expect(result.env?.ANTHROPIC_AUTH_TOKEN).toBe(
+        'sk-yuna-gateway-runtime-key',
+      );
+      expect(result.env?.ANTHROPIC_API_KEY).not.toBe('sk-provider-real-key');
+      // info baseUrl 指向本地网关服务（mock 的 host/port）
+      expect(result.env?.ANTHROPIC_BASE_URL).toBe('http://127.0.0.1:9123');
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  // info P0: providerKey 透传为自定义 header（x-yuna-provider-key），保证网关转发携带真实 provider 凭据
+  it('gateway 路由下 providerKey 透传为自定义 header', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { buildClaudeCodeSessionSettings } = require('../settingsBuilder');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const os = require('os');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('fs');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const path = require('path');
+
+    process.env.GATEWAY_API_KEY = 'sk-yuna-gateway-runtime-key';
+
+    // info 创建临时工作目录（assertSystemWorkspacePath 要求目录存在）
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-gateway-test-'));
+
+    try {
+      const result = await buildClaudeCodeSessionSettings({
+        cwd,
+        routeFacts: {
+          routing: 'gateway',
+          apiKey: 'sk-provider-real-key',
+          baseUrl: 'http://preset-gateway:9999',
+          model: 'claude-sonnet-4',
+        } as never,
+        mcpConfigs: [],
+        permissionMode: 'default',
+        providerKey: 'provider-abc',
+      } as never);
+
+      expect(result.env?.ANTHROPIC_CUSTOM_HEADERS).toContain(
+        'x-yuna-provider-key: provider-abc',
+      );
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }

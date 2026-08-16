@@ -1260,6 +1260,13 @@ export enum NodeIPCServerUrl {
   // info 编码 CLI 版本检测
   CodeCliCheckVersion = '/ai/code-cli/check-version',
   CodeCliGetLatestVersion = '/ai/code-cli/get-latest-version',
+  // info 编码 CLI 连接对账（磁盘配置 vs 面板所选）
+  CodeCliGetConnection = '/ai/code-cli/get-connection',
+  // info 编码 CLI Claude 登录状态探测
+  CodeCliCheckClaudeLogin = '/ai/code-cli/check-claude-login',
+
+  // info 工具审批策略管理（始终允许工具持久化）
+  AIApprovalPolicyManage = '/ai/approval-policy/manage',
 
   // info Web Browser 模块
   OpenClawWebBrowserNavigate = '/openclaw/webBrowser/navigate',

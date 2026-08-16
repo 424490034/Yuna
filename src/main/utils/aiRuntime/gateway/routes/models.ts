@@ -14,7 +14,11 @@ const ApiModelsFilterSchema = z.object({
 })
 
 /** GET /v1/models 路由。 */
-export const modelsRoutes = new Elysia({ prefix: '/models' }).get('/', ({ query }) => getModels(query), {
-  query: ApiModelsFilterSchema,
-  detail: { tags: ['Models'], summary: 'List available models' },
-})
+export const modelsRoutes = new Elysia({ prefix: '/models' }).get(
+  '/',
+  async ({ query }) => getModels(query),
+  {
+    query: ApiModelsFilterSchema,
+    detail: { tags: ['Models'], summary: 'List available models' },
+  },
+)

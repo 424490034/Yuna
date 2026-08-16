@@ -4,6 +4,8 @@ export interface AdapterModel {
   id: string;
   name: string;
   providerId: string;
+  // info 模型类型（text/embedding/rerank/image 等，网关目录透传）
+  modelType?: string;
   supportsVision?: boolean;
   supportsAudio?: boolean;
   supportsVideo?: boolean;
@@ -38,7 +40,22 @@ export function toModel(item: ModelCatalogItem): AdapterModel {
     id: item.id,
     name: item.name ?? item.id,
     providerId: item.provider ?? '',
+    modelType: item.type,
     supportsVision: item.supportsImage ?? false,
+    // info 支持推理时声明默认推理强度档位（供推理强度控件/归并使用）
+    ...(item.supportsReasoning
+      ? {
+          reasoning: {
+            effortOptions: [
+              'none',
+              'minimal',
+              'low',
+              'medium',
+              'high',
+            ] as const,
+          },
+        }
+      : {}),
   };
 }
 

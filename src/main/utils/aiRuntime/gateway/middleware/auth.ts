@@ -7,12 +7,16 @@
 
 import crypto from 'crypto'
 
+import { ensureGatewayApiKey } from '../apiKeyStore'
+import { apiKeyManager } from '../../../nodeServer/server/gateway/ApiKeyManager'
+
 /**
  * 获取 API Key 配置
- * 优先从环境变量读取，否则返回空字符串
+ * 优先复用 GATEWAY_API_KEY 环境变量，否则读取持久化 key（首次自动生成），
+ * 与 settingsBuilder 注入 CLI env 的 key 同源，避免 fail-closed 导致网关模式全部 401。
  */
 function getApiKey(): string {
-  return process.env.GATEWAY_API_KEY ?? ''
+  return ensureGatewayApiKey()
 }
 
 const isValidToken = (token: string, apiKey: string): boolean => {
@@ -51,6 +55,13 @@ export const authorizeApiRequest = (
   }
 
   if (isValidToken(token, apiKey)) {
+    return undefined
+  }
+
+  // info P2-key: 明文 key 校验失败时，追加校验 nodeServer ApiKeyManager 管理的哈希 key
+  // info 双套 key 体系互斥兼容：ApiKeyManager 由 backgroundInit 完成 init，此处只读校验，
+  // info 不修改其状态，不影响 nodeServer 管理面（apiKeyList/Create/Revoke）
+  if (apiKeyManager.verify(token)?.valid) {
     return undefined
   }
 

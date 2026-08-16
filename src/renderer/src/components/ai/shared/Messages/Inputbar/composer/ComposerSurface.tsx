@@ -8,7 +8,7 @@ import { useEditor } from '@tiptap/react';
 import { EditorContent } from '@tiptap/react';
 import type { EditorView } from '@tiptap/pm/view';
 import type { Editor } from '@tiptap/react';
-import { Button, Tooltip } from 'antd';
+import { Button, Tooltip, message } from 'antd';
 import { ArrowUp, CirclePause, Maximize2, Minimize2, Pencil, X } from 'lucide-react';
 import styled from 'styled-components';
 
@@ -558,11 +558,10 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
     );
   }, [editingHighlightKey, setTimeoutTimer]);
 
-  // info 显示发送禁用原因
+  // info 显示发送禁用原因（toast 提示，与项目其他消息提示保持一致）
   const showBlockedSendReason = useCallback(() => {
     if (sendBlockedReasonRef.current) {
-      // info 使用简单的 toast 提示（暂时用 alert 替代，后续可替换为项目 toast 方案）
-      console.warn('发送被阻止:', sendBlockedReasonRef.current);
+      message.warning(sendBlockedReasonRef.current);
     }
   }, []);
 

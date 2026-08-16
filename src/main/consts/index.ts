@@ -430,6 +430,8 @@ export enum StoreStorageKey {
   ChannelSessionMapStore = 'CHANNEL_SESSION_MAP_STORE',
   // info API 网关 Key 存储
   GatewayApiKeysStore = 'GATEWAY_API_KEYS_STORE',
+  // info 网关自动生成 API Key 存储（明文，供中间件与 CLI env 同源校验）
+  GatewayAutoApiKeyStore = 'GATEWAY_AUTO_API_KEY_STORE',
   // info API 网关模型别名存储
   GatewayModelAliasesStore = 'GATEWAY_MODEL_ALIASES_STORE',
   // info API 网关用量存储

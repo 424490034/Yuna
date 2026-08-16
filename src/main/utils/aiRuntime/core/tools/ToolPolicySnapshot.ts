@@ -128,4 +128,9 @@ export class ToolPolicySnapshot {
   getPermissionMode(): PermissionMode {
     return this.permissionMode;
   }
+
+  // info 获取当前策略规则副本（避免外部修改内部数组）
+  getRules(): ToolPolicyRule[] {
+    return [...this.rules];
+  }
 }

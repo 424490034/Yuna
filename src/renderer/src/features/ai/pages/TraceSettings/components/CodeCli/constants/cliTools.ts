@@ -55,8 +55,13 @@ const hasAnthropic = (p: ProviderAccount): boolean => p.apiProtocol === 'anthrop
 const hasChat = (p: ProviderAccount): boolean => p.apiProtocol === 'openai-completions';
 const hasResponses = (p: ProviderAccount): boolean => p.apiProtocol === 'openai-responses';
 const hasOpenAILike = (p: ProviderAccount): boolean => hasChat(p) || hasResponses(p);
+// info 提供原生 gemini 端点的聚合商 vendorId 集合
+const GEMINI_AGGREGATOR_VENDOR_IDS = new Set(['aihubmix', 'dmxapi', 'new-api', 'cherryin']);
+// info gemini 支持判定：原生协议直连 + google 官方 + 聚合商提供的 gemini 端点
 const hasGemini = (p: ProviderAccount): boolean =>
-  p.apiProtocol === 'google-gemini' || p.vendorId === 'google';
+  p.apiProtocol === 'google-gemini' ||
+  p.vendorId === 'google' ||
+  GEMINI_AGGREGATOR_VENDOR_IDS.has(p.vendorId);
 
 /**
  * 工具 → 可用供应商过滤映射（基于 apiProtocol 判断）

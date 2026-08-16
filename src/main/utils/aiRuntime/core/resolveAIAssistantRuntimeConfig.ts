@@ -294,10 +294,9 @@ export async function resolveRuntimeConfigForAccount(
       const account = await findProviderAccount(parsed.providerKey);
       if (account) {
         resolvedAccount = account;
-        // info 优先用 modelRef 中的 modelId，再检查 customModels
-        resolvedModelId = account.metadata?.customModels?.includes(parsed.modelId)
-          ? parsed.modelId
-          : parsed.modelId;
+        // info B-P2-6: modelRef 已显式携带 modelId（如 zai/glm-5v-turbo），
+        // info 直接采用，无需 customModels 二次判定（此前恒等三元为死代码）
+        resolvedModelId = parsed.modelId;
       }
     }
   }

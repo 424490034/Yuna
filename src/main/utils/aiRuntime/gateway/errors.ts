@@ -261,6 +261,30 @@ function dialectForPath(request: Request): 'anthropic' | 'openai' | 'google' | '
 }
 
 /**
+ * P2-8: 构建认证失败（401/403）的方言错误信封。
+ * Anthropic 期望 { type:'error', error:{ type, message } }，OpenAI 期望 { error:{ message, type, code } }。
+ */
+export function buildAuthErrorResponse(
+  request: Request,
+  status: number,
+  message: string,
+): Record<string, unknown> {
+  const dialect = dialectForPath(request)
+  if (dialect === 'anthropic') {
+    const type = status === 401 ? 'authentication_error' : 'invalid_request_error'
+    return anthropicEnvelope(type, message)
+  }
+  if (dialect === 'google') {
+    return googleEnvelope(status, message)
+  }
+  if (dialect === 'openai') {
+    const { type, code } = openaiTypeAndCodeForStatus(status)
+    return openaiEnvelope(type, message, code)
+  }
+  return restEnvelope(status === 401 ? 'UNAUTHORIZED' : 'FORBIDDEN', message)
+}
+
+/**
  * 根错误处理器，根据请求路径选择方言。
  */
 export function gatewayErrorHandler(ctx: GatewayErrorContext) {

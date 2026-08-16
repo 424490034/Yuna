@@ -9,6 +9,7 @@ import {
   resolveGatewayRuntime,
   applyGatewayOverride,
   buildLaunchEnv,
+  ensureToolInstalled,
 } from './runtime';
 
 // info 启动 CLI 工具（三平台终端唤起 + env 注入）
@@ -31,6 +32,19 @@ export async function launchToolHandler({
         message: `可执行文件名不匹配: ${input.executable}`,
       },
     };
+  // info 懒安装前置：未装则自动安装（npm 全局装可达分钟级），失败时返回可读错误不拉起
+  const installCheck = await ensureToolInstalled(preset);
+  if (!installCheck.ok)
+    return { data: { success: false, message: installCheck.message } };
+  // info 登录流模式：CLI 自身登录态流程，不注入 provider/凭据，固定追加 /login（不透传用户 parameters，防注入）
+  if (input.loginFlow) {
+    return {
+      data: await launchTool(
+        { ...input, parameters: '/login', providerId: undefined, modelId: undefined },
+        buildLaunchEnv(preset, null, undefined, false),
+      ),
+    };
+  }
   const resolved = await resolveToolProvider(input.toolId, input.providerId);
   let launchResolved = resolved;
   if (input.gateway) {

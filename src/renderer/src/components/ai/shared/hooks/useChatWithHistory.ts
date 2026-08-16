@@ -6,9 +6,10 @@
 import { useEffect, useMemo, useCallback, useState } from 'react';
 import { Chat, useChat } from '@ai-sdk/react';
 import { IpcChatTransport } from '../transport/IpcChatTransport';
-import type { UIMessage } from 'ai';
+import type { UIMessage, DynamicToolUIPart } from 'ai';
 import { ipcRendererInvoke } from '../../../../utils/ipcRenderer/ipcBasics';
 import { IpcMainKey } from '../../../../consts/ipcRenderer';
+import type { YuanMessagePart } from '../types/parts';
 
 // info 消息类型（与 AiChatMessage 对齐）
 export interface ChatHistoryMessage {
@@ -16,7 +17,147 @@ export interface ChatHistoryMessage {
   role: 'user' | 'assistant';
   content: string;
   thinking?: string;
+  // info 工具调用/结果 part（流式消息映射时保留，历史消息回填时还原）
+  toolParts?: YuanMessagePart[];
   timestamp?: number;
+}
+
+// info AI SDK UI tool part 的统一读取结构（ToolUIPart 与 DynamicToolUIPart 共享字段）
+// info ToolUIPart 工具名编码在 type 前缀 tool-${NAME}，无独立 toolName 字段
+// info DynamicToolUIPart 则携带独立 toolName 字段
+interface SdkToolPartLike {
+  type: string;
+  toolCallId?: string;
+  toolName?: string;
+  input?: unknown;
+  output?: unknown;
+  errorText?: string;
+  state?: string;
+}
+
+// info 将 AI SDK tool part（ToolUIPart / DynamicToolUIPart）转为 YuanMessagePart（data-tool-call/data-tool-result）
+function toYuanToolParts(parts: UIMessage['parts'] | undefined): YuanMessagePart[] {
+  if (!parts) return [];
+  const result: YuanMessagePart[] = [];
+  for (const part of parts) {
+    // info v6 联合类型按具体 type 字面量收窄，统一经 unknown 过渡为通用结构读取
+    const toolPart = part as unknown as SdkToolPartLike;
+    // info 仅处理工具类 part：type 为 tool-${NAME}（ToolUIPart）或 dynamic-tool（DynamicToolUIPart）
+    if (!toolPart.type.startsWith('tool-') && toolPart.type !== 'dynamic-tool') {
+      continue;
+    }
+    // info 提取工具名：ToolUIPart 从 type 前缀解析，DynamicToolUIPart 直接读取 toolName
+    const toolName =
+      toolPart.type === 'dynamic-tool'
+        ? (toolPart.toolName ?? '')
+        : toolPart.type.slice('tool-'.length);
+    const toolCallId = toolPart.toolCallId ?? '';
+    // info 有输出/报错/拒绝状态视为工具结果，否则视为工具调用
+    const isResult =
+      toolPart.state === 'output-available' ||
+      toolPart.state === 'output-error' ||
+      toolPart.state === 'output-denied';
+    if (isResult) {
+      const isError = toolPart.state === 'output-error';
+      const rawResult = isError ? toolPart.errorText : toolPart.output;
+      const resultText =
+        typeof rawResult === 'string'
+          ? rawResult
+          : rawResult == null
+            ? ''
+            : safeStringify(rawResult);
+      result.push({
+        id: `${toolCallId}-tr`,
+        type: 'data-tool-result',
+        timestamp: Date.now(),
+        data: {
+          toolCallId,
+          toolName,
+          result: resultText,
+          isError,
+          timestamp: Date.now(),
+        },
+      });
+    } else {
+      result.push({
+        id: `${toolCallId}-tc`,
+        type: 'data-tool-call',
+        timestamp: Date.now(),
+        data: {
+          toolCallId,
+          toolName,
+          args: (toolPart.input as Record<string, unknown> | undefined) ?? {},
+          timestamp: Date.now(),
+        },
+      });
+    }
+  }
+  return result;
+}
+
+// info 将 YuanMessagePart（data-tool-call/data-tool-result）还原为 AI SDK dynamic-tool part
+// info 用于历史消息回填（setMessages / 初始化 messages）
+// info 统一使用 DynamicToolUIPart（含独立 toolName 字段），历史回填不绑定具体工具类型
+function toSdkToolParts(toolParts: YuanMessagePart[] | undefined): UIMessage['parts'] {
+  if (!toolParts?.length) return [];
+  const sdkParts: UIMessage['parts'] = [];
+  for (const part of toolParts) {
+    if (part.type === 'data-tool-call') {
+      const callPart: DynamicToolUIPart = {
+        type: 'dynamic-tool',
+        toolName: part.data.toolName,
+        toolCallId: part.data.toolCallId,
+        state: 'input-available',
+        input: part.data.args ?? {},
+      };
+      sdkParts.push(callPart);
+    } else if (part.type === 'data-tool-result') {
+      // info 错误结果映射为 output-error，正常结果映射为 output-available
+      const resultPart: DynamicToolUIPart = part.data.isError
+        ? {
+            type: 'dynamic-tool',
+            toolName: part.data.toolName,
+            toolCallId: part.data.toolCallId,
+            state: 'output-error',
+            input: {},
+            errorText: part.data.result,
+          }
+        : {
+            type: 'dynamic-tool',
+            toolName: part.data.toolName,
+            toolCallId: part.data.toolCallId,
+            state: 'output-available',
+            input: {},
+            output: part.data.result,
+          };
+      sdkParts.push(resultPart);
+    }
+  }
+  return sdkParts;
+}
+
+// info 将 ChatHistoryMessage[] 转为 AI SDK UIMessage[]（保留工具 part）
+function historyToUiMessages(messages: ChatHistoryMessage[]): UIMessage[] {
+  return messages.map(
+    (m) =>
+      ({
+        id: m.id,
+        role: m.role,
+        parts: [
+          ...([{ type: 'text' as const, text: m.content }] as UIMessage['parts']),
+          ...toSdkToolParts(m.toolParts),
+        ],
+      }) as UIMessage,
+  );
+}
+
+// info 值安全序列化（循环引用/undefined 保护）
+function safeStringify(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? '';
+  } catch {
+    return String(value);
+  }
 }
 
 // info 待审批工具信息（与 useAiChat 的 PendingApproval 对齐）
@@ -109,17 +250,9 @@ export function useChatWithHistory(
 ): UseChatWithHistoryReturn {
   const transport = useMemo(() => getTransport(), []);
 
-  // info 映射 ChatHistoryMessage[] → UIMessage[]
+  // info 映射 ChatHistoryMessage[] → UIMessage[]（保留工具 part）
   const uiMessages = useMemo<UIMessage[]>(
-    () =>
-      initialMessages.map(
-        (m) =>
-          ({
-            id: m.id,
-            role: m.role,
-            parts: [{ type: 'text' as const, text: m.content }],
-          }) as UIMessage,
-      ),
+    () => historyToUiMessages(initialMessages),
     [initialMessages],
   );
 
@@ -139,7 +272,7 @@ export function useChatWithHistory(
     experimental_throttle: 0,
   });
 
-  // info 映射 UIMessage[] → ChatHistoryMessage[]
+  // info 映射 UIMessage[] → ChatHistoryMessage[]（保留工具 part）
   const chatMessages = useMemo<ChatHistoryMessage[]>(
     () =>
       aiMessages.map((m: UIMessage) => {
@@ -157,6 +290,7 @@ export function useChatWithHistory(
           id: m.id,
           role: m.role as 'user' | 'assistant',
           content: messageText,
+          toolParts: toYuanToolParts(m.parts),
           timestamp: Date.now(),
         };
       }),
@@ -194,11 +328,17 @@ export function useChatWithHistory(
   const respondApproval = useCallback(
     async (approvalId: string, approved: boolean, updatedInput?: Record<string, unknown>) => {
       try {
+        // info 从待审批列表查找对应条目，透传 toolName/toolArgs（审批通过后主动执行工具所需）
+        const pending = pendingApprovals.find(
+          (a) => a.approvalId === approvalId,
+        );
         await ipcRendererInvoke(IpcMainKey.AIToolApprovalRespond, {
           approvalId,
           approved,
           topicId: chatId,
           ...(updatedInput ? { updatedInput } : {}),
+          ...(pending?.toolName ? { toolName: pending.toolName } : {}),
+          ...(pending?.toolArgs ? { toolArgs: pending.toolArgs } : {}),
         });
         setPendingApprovals((prev) =>
           prev.filter((a) => a.approvalId !== approvalId),
@@ -207,7 +347,7 @@ export function useChatWithHistory(
         console.error('[useChatWithHistory] 审批提交失败:', e);
       }
     },
-    [chatId],
+    [chatId, pendingApprovals],
   );
 
   // info 批准审批
@@ -248,12 +388,8 @@ export function useChatWithHistory(
   // info 设置消息
   const setMessages = useCallback(
     (messages: ChatHistoryMessage[]) => {
-      // info 将历史消息映射为 AI SDK UIMessage 格式
-      const ui = messages.map((m) => ({
-        id: m.id,
-        role: m.role,
-        parts: [{ type: 'text' as const, text: m.content }],
-      })) as UIMessage[];
+      // info 将历史消息映射为 AI SDK UIMessage 格式（保留工具 part）
+      const ui = historyToUiMessages(messages);
       aiSetMessages(ui);
     },
     [aiSetMessages],

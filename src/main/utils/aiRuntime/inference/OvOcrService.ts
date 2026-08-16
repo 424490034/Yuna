@@ -1,76 +1,18 @@
-import { execSync } from 'node:child_process'
-
 import { FileProcessorHandler, OcrResult, MarkdownResult, ProgressCallback } from './FileProcessorHandler'
 import { FileProcessorFeature } from './FileProcessorHandler'
-import { aiLogger } from '../../logger'
 
 /**
  * OpenVINO OCR 服务
  * 基于 OpenVINO 的本地 OCR 推理引擎
- * 自动检测 OpenVINO 运行时是否可用，不可用时不在页面显示
+ * 注意：OCR 推理能力尚未接入（imageToText 会抛错），故 isAvailable 恒返回 false，不向用户声明可用
  */
 export class OvOcrService implements FileProcessorHandler {
   readonly id = 'ovocr'
-  readonly supportedFeatures: FileProcessorFeature[] = [
-    'image_to_text',
-  ]
+  readonly supportedFeatures: FileProcessorFeature[] = []
 
-  // 缓存检测结果，避免重复调用
-  private _available: boolean | null = null
-
+  // info 推理能力未接入，恒不可用（避免用户选择后必然报错）
   isAvailable(): boolean {
-    if (this._available !== null) return this._available
-
-    // 尝试检测 OpenVINO 运行时
-    try {
-      // 1. 检查 Node.js 版 openvino-node 模块
-      try {
-        require.resolve('openvino-node')
-        this._available = true
-        aiLogger.info('[OvOcrService] OpenVINO Node.js bindings detected')
-        return true
-      } catch {
-        // openvino-node 模块未安装
-      }
-
-      // 2. 检查 Python 版 openvino 包
-      try {
-        execSync('python3 -c "import openvino; print(openvino.__version__)"', {
-          stdio: 'pipe',
-          timeout: 5000,
-          windowsHide: true,
-        })
-        this._available = true
-        aiLogger.info('[OvOcrService] OpenVINO Python package detected')
-        return true
-      } catch {
-        // Python 包也未安装
-      }
-
-      // 3. Windows 下检查系统安装的 OpenVINO
-      if (process.platform === 'win32') {
-        try {
-          execSync('where ovino_runtime_check 2>nul || echo not_found', {
-            stdio: 'pipe',
-            timeout: 3000,
-            windowsHide: true,
-          })
-          this._available = true
-          aiLogger.info('[OvOcrService] OpenVINO system installation detected')
-          return true
-        } catch {
-          // 系统安装也未找到
-        }
-      }
-
-      this._available = false
-      aiLogger.info('[OvOcrService] OpenVINO runtime not found, service unavailable')
-      return false
-    } catch (error) {
-      aiLogger.error('[OvOcrService] Error detecting OpenVINO runtime:', error)
-      this._available = false
-      return false
-    }
+    return false
   }
 
   async imageToText(

@@ -49,6 +49,12 @@ export type EdgeChatSseEvent =
     }
   | { type: 'tool-result'; toolName: string; result: unknown; toolCallId?: string }
   | {
+      type: 'tool-error';
+      toolName: string;
+      toolCallId?: string;
+      error: unknown;
+    }
+  | {
       type: 'tool-approval-request';
       approvalId: string;
       toolCallId: string;

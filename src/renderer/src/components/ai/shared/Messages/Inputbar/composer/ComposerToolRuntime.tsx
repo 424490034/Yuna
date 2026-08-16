@@ -28,6 +28,7 @@ import type {
 import { getAllTools, getToolsForScope } from './toolRuntime/builtinTools';
 import type {
   ComposerToolScope,
+  ComposerToolTranslate,
   ToolActionKey,
   ToolActionMap,
   ToolContext,
@@ -98,6 +99,9 @@ type AnyToolDefinition = ToolDefinition<
   readonly ToolStateKey[],
   readonly ToolActionKey[]
 >;
+
+// info 恒等翻译函数（项目未集成 i18n 框架，key 即最终文案）
+const IDENTITY_TRANSLATE: ComposerToolTranslate = (key: string) => key;
 
 // info 通用工具渲染上下文类型
 type AnyToolRenderContext = ToolRenderContext<
@@ -228,7 +232,7 @@ export const ComposerToolRuntimeHost: React.FC<
         state,
         actions: runtimeActions,
         launcher: getLauncherApiForTool(tool.key),
-        t: (key: string) => key,
+        t: IDENTITY_TRANSLATE,
       } as ToolRenderContext<S, A>;
     },
     [getLauncherApiForTool, model, provider, scope, session, toolActions, toolState],
@@ -345,13 +349,13 @@ export function useComposerTokenReconcile(
   const latestRef = useRef<ReconcileContextInputs>({
     toolState,
     dispatch,
-    t: (key: string) => key,
+    t: IDENTITY_TRANSLATE,
     ...inputs,
   });
   latestRef.current = {
     toolState,
     dispatch,
-    t: (key: string) => key,
+    t: IDENTITY_TRANSLATE,
     ...inputs,
   };
 

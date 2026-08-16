@@ -136,6 +136,7 @@ import {
 import type { AgentConfig, AdapterModel } from '../adapter';
 import { useAgentSession, useUpdateAgentSession } from '../adapter/useAgentSession';
 import { useAvailableSkills, useAgentSessionSlashCommands } from '../adapter/useAgentSkills';
+import { getBuiltinSlashCommands } from '../../../../../../../../../shared/ai/agentSlashCommands';
 import {
   useAgentSessionCompaction,
 } from '../adapter/useAgentSessionStats';
@@ -230,11 +231,30 @@ interface Model {
   providerId?: string;
   apiModelId?: string;
   supportsFastMode?: boolean;
+  // info 模型类型（text/embedding/rerank/image 等，网关目录透传）
+  modelType?: string;
   reasoning?: {
     effortOptions?: readonly ThinkingOption[];
     defaultEffort?: ThinkingOption;
   };
 }
+
+// info 非聊天模型类型集合（对齐原版 isNonChatModel：embedding/rerank/图片/语音生成等不可作为对话目标）
+const NON_CHAT_MODEL_TYPES = new Set([
+  'embedding',
+  'rerank',
+  'image',
+  'image-generation',
+  'video',
+  'video-generation',
+  'audio',
+  'audio-generation',
+  'tts',
+  'text-to-speech',
+  'stt',
+  'speech-to-text',
+  'ocr',
+]);
 
 // info 知识库类型
 interface KnowledgeBase {
@@ -377,15 +397,14 @@ const ipcApi = {
           | undefined;
         const metadata: Record<string, { kind: string; mime: string }> = {};
         items.forEach((item) => {
+          // info 后端以 filePath 为响应 key，缺失即文件不可访问，标记为缺失供上层拒绝
+          const lookupKey = item.handle ?? item.key;
           metadata[item.key] = {
-            kind: results?.[item.key] ? 'file' : 'file',
+            kind: results?.[lookupKey] != null ? 'file' : 'missing',
             mime: 'application/octet-stream',
           };
         });
         return metadata;
-      }
-      if (channel === 'ai.agent.session.refresh_context_usage') {
-        return {};
       }
       return {};
     } catch {
@@ -668,7 +687,7 @@ function AgentComposerContextUsage({
 }) {
   // info 基于消息列表计算上下文用量（复用真实统计工具）
   const usageData = useMemo(() => calculateContextUsage(messages), [messages]);
-  const compaction = useAgentSessionCompaction('agent');
+  const compaction = useAgentSessionCompaction();
   if (usageData.totalTokens <= 0) return null;
 
   const isCompacting = compaction.status === 'compacting';
@@ -990,9 +1009,13 @@ const AgentComposerInner = ({
     },
     [updateAgent],
   );
-  // info Agent 类型模型过滤（当前无类型约束，返回恒真过滤器）
+  // info 非聊天模型类型集合（对齐原版 isNonChatModel 语义：embedding/rerank/图片/语音生成等不可作为对话目标）
   const agentModelFilter = useCallback(
-    (_model: Model): boolean => true,
+    (model: Model): boolean => {
+      const modelType = model.modelType;
+      // info type 缺失时视为聊天模型放行；仅在明确命中非聊天类型时过滤
+      return !modelType || !NON_CHAT_MODEL_TYPES.has(modelType);
+    },
     [],
   );
   const scope = 'agent' as const;
@@ -1366,13 +1389,16 @@ const AgentComposerInner = ({
     [skillsLauncher, toolsRegistry],
   );
 
-  // info 会话级斜杠命令列表（来自 sessionData，缺省使用内置命令）
-  const sessionSlashCommandList = useMemo(
-    () =>
-      (sessionData as { slashCommands?: readonly string[] } | undefined)
-        ?.slashCommands ?? ['/clear', '/compact', '/context', '/usage'],
-    [sessionData],
-  );
+  // info 会话级斜杠命令列表（优先使用会话数据，缺省按 Agent 类型回退内置命令）
+  const sessionSlashCommandList = useMemo(() => {
+    const sessionDataValue = sessionData as
+      | { slashCommands?: readonly string[]; agentType?: string }
+      | undefined;
+    const slashCommands = sessionDataValue?.slashCommands;
+    return slashCommands?.length
+      ? slashCommands
+      : getBuiltinSlashCommands(sessionDataValue?.agentType).map((cmd) => cmd.command);
+  }, [sessionData]);
 
   // info 插入斜杠命令到输入框（优先 inputAdapter，回退 onTextChange）
   const insertSlashCommand = useCallback(
@@ -2290,10 +2316,15 @@ const AgentComposerRoot = ({
       if (externalContextControls || resolvedModel || !agent?.model) {
         return undefined;
       }
-      const found = allModels.find(
-        (m) => m.id === agent.model || m.id === agent.model,
-      );
-      return found ? { id: found.id, name: found.name, providerId: found.providerId } : undefined;
+      const found = allModels.find((m) => m.id === agent.model);
+      return found
+        ? {
+            id: found.id,
+            name: found.name,
+            providerId: found.providerId,
+            modelType: found.modelType,
+          }
+        : undefined;
     },
     [allModels, agent?.model, externalContextControls, resolvedModel],
   );
@@ -2311,7 +2342,7 @@ const AgentComposerRoot = ({
       isActiveTab && Boolean(session && agent && hasNewSessionShortcutAction),
   });
 
-  const sessionSlashCommands = useAgentSessionSlashCommands(sessionId);
+  const sessionSlashCommands = useAgentSessionSlashCommands(agent?.type);
   const sessionData = useMemo(() => {
     if (!session || !agent) return undefined;
     const accessiblePaths =

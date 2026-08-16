@@ -3,6 +3,7 @@
 // info 操作回调通过 XBubbleFooterActionContext 传递，在 V2ChatContent 层将 V2ChatOverrides 映射为 XBubbleFooterActions
 
 import { useCallback, useMemo, useState, type JSX } from 'react';
+import { message } from 'antd';
 import styled from 'styled-components';
 import { Messages } from '../Messages';
 import ConversationComposerSlot from '../Messages/Inputbar/composer/ConversationComposerSlot';
@@ -15,6 +16,7 @@ import type { ChatWriteEditOptions } from '../Messages/Inputbar/composer/ChatWri
 import { MessageEditingProvider } from '../Messages/Inputbar/composer/MessageEditingContext';
 import { QuickPanelProvider } from '../Messages/Inputbar/composer/quickPanel/QuickPanelProvider';
 import type { CherryMessagePart } from '../Messages/Inputbar/composer/variants/chat/messageEditingDraft';
+import { getKnowledgeBaseIdsFromParts } from '../Messages/Inputbar/composer/adapter/modelUtils';
 import type {
   PersistentMessage,
   PersistentMessagePart,
@@ -407,9 +409,9 @@ function V2ChatContentInner({
   onStopGeneration,
   messagesEndpoint,
   onDeleteMessage,
-  knowledgeBaseIds: _knowledgeBaseIds,
+  knowledgeBaseIds,
   knowledgeBaseOptions: _knowledgeBaseOptions,
-  onKnowledgeBaseIdsChange: _onKnowledgeBaseIdsChange,
+  onKnowledgeBaseIdsChange,
   showPermissionModeToggle,
   composerContext,
   activeExecutions,
@@ -425,8 +427,6 @@ function V2ChatContentInner({
     const aiMsgs = oldMessages.filter((m) => m.role === 'assistant');
     return aiMsgs.length > 0 ? aiMsgs[aiMsgs.length - 1].id : null;
   }, [oldMessages]);
-
-  // info P1: Plan 模式多模型选择状态
 
   // info 将旧 AiChatMessage 数组转换为 YuanUIMessage 数组
   // info 包含 thinking 字段的 assistant 消息会生成 reasoning part（用于思考链渲染）
@@ -564,7 +564,7 @@ function V2ChatContentInner({
     topic,
     activeExecutions ?? [],
     displayMessages,
-    transport ?? (null as unknown as SSEChatTransport),
+    transport ?? null,
     { onFinish: onExecutionFinish },
   );
   const streamingOverlay = useMemo<Record<string, YuanMessagePart[]>>(
@@ -605,8 +605,10 @@ function V2ChatContentInner({
   // info 通过 XBubbleFooterActionProvider 向下传递，避免 props 层层传递
   const footerActions = useMemo<XBubbleFooterActions>(
     () => ({
-      // info 复制 — 由 XBubbleFooter 内联实现（navigator.clipboard），此处仅作为日志/统计钩子
-      onCopy: () => {},
+      // info 复制 — 剪贴板写入由 XBubbleFooter/MessageMenuBar 内联完成，此处提供复制成功反馈
+      onCopy: () => {
+        message.success('已复制到剪贴板');
+      },
       // info 重新生成 — 映射到 V2ChatOverrides.regenerate
       onRegenerate: (msg: YuanUIMessage) => {
         overrides.regenerate(msg.id);
@@ -654,6 +656,11 @@ function V2ChatContentInner({
       // info 从 userMessageParts 提取文件附件，转为 FileUIPart（本地路径优先，base64 回退）
       const fileUIParts = extractFileUIParts(options?.userMessageParts ?? []);
 
+      // info 从 userMessageParts 提取知识库作用域 ID（withKnowledgeScopePart 注入 data-knowledge-scope 部件）
+      const knowledgeBaseIds = getKnowledgeBaseIdsFromParts(
+        options?.userMessageParts ?? [],
+      );
+
       // info 通过 body 传递能力标记
       const capabilities: Record<string, unknown> = {};
       if (options?.reasoningEffort)
@@ -666,6 +673,8 @@ function V2ChatContentInner({
       if (options?.smallModelId) capabilities.smallModelId = options.smallModelId;
       if (options?.cwd) capabilities.cwd = options.cwd;
       if (fileUIParts.length > 0) capabilities.files = fileUIParts;
+      // info 知识库 ID 进入请求 body（后端 knowledgeBaseIds 字段，限制知识库工具搜索范围）
+      if (knowledgeBaseIds?.length) capabilities.knowledgeBaseIds = knowledgeBaseIds;
       onSendMessage(
         text,
         config.sender.selectedModelId,
@@ -787,14 +796,17 @@ function V2ChatContentInner({
   );
 
   // info 新增话题回调 — 由 ChatHomeComposer 的 onNewTopic 触发
+  // info 调用 newSession 开启全新会话（与 ChatWriteProvider.startNewContext 行为一致）
+  const newSession = useChatStore((s) => s.newSession);
   const handleNewTopic = useCallback(async () => {
-    // info 由 ChatWriteProvider 的 startNewContext 处理
-  }, []);
+    newSession();
+  }, [newSession]);
 
   // info 创建空话题回调 — 由 ChatHomeComposer 的 onCreateEmptyTopic 触发
+  // info 调用 newSession 开启全新会话
   const handleCreateEmptyTopic = useCallback(async () => {
-    // info 由 ChatWriteProvider 的 startNewContext 处理
-  }, []);
+    newSession();
+  }, [newSession]);
 
   // info 助手切换回调 — 通过 switchSession 切换到新 agent 的会话
   const currentSessionKey = useChatStore((s) => s.currentSessionKey);
@@ -950,6 +962,14 @@ function V2ChatContentInner({
                                 featureType={featureType}
                                 showPermissionModeToggle={
                                   showPermissionModeToggle ?? true
+                                }
+                                knowledgeBaseIds={knowledgeBaseIds?.map(
+                                  (id) => String(id),
+                                )}
+                                onKnowledgeBaseIdsChange={(ids: string[]) =>
+                                  onKnowledgeBaseIdsChange?.(
+                                    ids.map((id) => Number(id)),
+                                  )
                                 }
                               />
                             </MessageEditingProvider>

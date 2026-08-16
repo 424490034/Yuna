@@ -13,7 +13,7 @@ import { buildChatCompletionsBody } from './nativeRequestBody';
 import { parseSseStream } from './nativeSseParser';
 import { aiLogger } from '../../logger';
 import type { AiRuntimeProviderCompatContext } from '../compat/providerCompatTypes';
-import type { ModelCapabilities } from './types';
+import { AiRuntimeError, type ModelCapabilities } from './types';
 import {
   prepareRuntimeExtraParams,
   resolveRuntimeThinkingProfile,
@@ -72,6 +72,53 @@ function asyncIterableToStream(
       await iterator.return?.();
     },
   });
+}
+
+// info P0-A: 判断 HTTP 状态码是否可重试 — 429/408/5xx 可重试
+// info 401/403 判定为 Key 无效或配额耗尽，同样可重试以触发外层 ApiKeyRotator 轮转
+function isRetryableHttpStatus(status: number): boolean {
+  return (
+    status === 429 ||
+    status === 408 ||
+    status >= 500 ||
+    status === 401 ||
+    status === 403
+  );
+}
+
+// info P0-A: 解析 Retry-After 响应头为毫秒（仅支持秒数形式；解析失败返回 undefined）
+function parseRetryAfterMs(headers: Headers): number | undefined {
+  const value = headers.get('retry-after');
+  if (!value) return undefined;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+  return undefined;
+}
+
+// info P0-A: 构建模型调用失败的 AiRuntimeError — 不再吞错返回空结果
+// info 401/403/429 时在消息中携带配额关键词，外层 isApiKeyQuotaError 据此触发 Key 轮转
+// info nativeResponsesLanguageModel 复用本函数（label 传入 'ResponsesModel' 区分日志前缀）
+export function buildModelHttpError(
+  label: string,
+  config: NativeLanguageModelConfig,
+  method: 'doGenerate' | 'doStream',
+  response: Response,
+  errorBody: string,
+): AiRuntimeError {
+  const status = response.status;
+  const retryable = isRetryableHttpStatus(status);
+  const quotaHint =
+    status === 401 || status === 403 || status === 429
+      ? ' (api key invalid or quota exceeded)'
+      : '';
+  return new AiRuntimeError(
+    `native_http_${status}`,
+    `[${label}/${config.provider}] ${method} failed: HTTP ${status}${quotaHint}: ${errorBody.substring(0, 200)}`,
+    errorBody.substring(0, 500),
+    retryable,
+    status,
+    parseRetryAfterMs(response.headers),
+  );
 }
 
 function mapFinishReason(
@@ -328,17 +375,9 @@ export function createNativeLanguageModel(
         aiLogger.error(
           `[NativeModel/${config.provider}] doGenerate failed: status=${response.status}, body=${errorBody.substring(0, 500)}`,
         );
-        return {
-          content: [],
-          finishReason: { unified: 'error', raw: String(response.status) },
-          usage: buildUsage({}),
-          warnings: [],
-          request: { body: finalBody },
-          response: {
-            headers: responseHeaders,
-            body: errorBody,
-          },
-        };
+        // info P0-A: 抛错让外层 retryAsync + Key 轮转接管
+        // info 此前吞错返回空结果，导致 429/5xx/401 重试完全失效且失败 Key 被误标健康
+        throw buildModelHttpError('NativeModel', config, 'doGenerate', response, errorBody);
       }
 
       const data = (await response.json()) as Record<string, unknown>;
@@ -400,6 +439,16 @@ export function createNativeLanguageModel(
       const responseHeaders: SharedV3Headers = Object.fromEntries(
         response.headers.entries(),
       );
+
+      if (!response.ok) {
+        const errorBody = await response.text().catch(() => '');
+        aiLogger.error(
+          `[NativeModel/${config.provider}] doStream failed: status=${response.status}, body=${errorBody.substring(0, 500)}`,
+        );
+        // info P0-A: 抛错让外层 retryAsync + Key 轮转接管
+        // info 此前直接解析错误响应（SSE 空流），错误被静默吞掉导致流式重试完全失效
+        throw buildModelHttpError('NativeModel', config, 'doStream', response, errorBody);
+      }
 
       const parsedStream = parseSseStream(response);
       const runtimeStream = config.compatContext

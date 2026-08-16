@@ -20,6 +20,7 @@ import { aiLogger } from '../../../../logger';
 import { isAgentSessionTopic } from '../../../agentSession/topic';
 import { getStreamManager } from '../index';
 import type { StreamListener } from '../types';
+import { withIdleTimeout } from '../../chatStreamAdapter';
 import type {
   ChatContextProvider,
   DispatchContext,
@@ -27,6 +28,10 @@ import type {
   PreparedModel,
   UnifiedStreamRequest,
 } from './ChatContextProvider';
+
+// info 单次 read 空闲超时（毫秒）— Provider 僵死无数据时终止迭代，防止流永久挂起
+// info 与 AgentChatContextProvider 的 30s 读超时对齐
+const EDGE_READ_IDLE_TIMEOUT_MS = 30_000;
 
 // info EdgeChatContextProvider 实现
 export class EdgeChatContextProvider implements ChatContextProvider {
@@ -101,17 +106,20 @@ export class EdgeChatContextProvider implements ChatContextProvider {
       temperature,
       maxTokens,
       reasoningEffort,
+      parentAnchorId: req.parentAnchorId,
     };
 
     // info 构造执行单元 ID
     const executionId = 'default';
 
+    // info AbortController 提升到 prepareDispatch 作用域
+    // info t4 修复: PreparedModel.abortController 透出需访问同一个实例, 不能只存在于 start 内部
+    const abortController = new AbortController();
+
     // info 构造启动函数 - 封装 agent.chat 循环（含审批等待、遮罩）
     const start = async (): Promise<void> => {
       const agent = getEdgeAiAgent();
 
-      // info AbortController 用于中止整个对话循环
-      const abortController = new AbortController();
       // info 对话轮次计数器
       let round = 0;
       // info 当前轮次的对话参数
@@ -148,7 +156,11 @@ export class EdgeChatContextProvider implements ChatContextProvider {
           let hasApprovalRequest = false;
 
           try {
-            for await (const event of agent.chat(currentParams)) {
+            for await (const event of withIdleTimeout(
+              agent.chat(currentParams),
+              EDGE_READ_IDLE_TIMEOUT_MS,
+              abortController.signal,
+            )) {
               if (abortController.signal.aborted) break;
               // info generator 持续推进，StreamManager 已广播事件到 IPC 监听器
               if (event.type === 'done' || event.type === 'error') {
@@ -283,6 +295,7 @@ export class EdgeChatContextProvider implements ChatContextProvider {
       modelId: modelId ?? 'edge-ai',
       executionId,
       start,
+      abortController,
     };
 
     return {

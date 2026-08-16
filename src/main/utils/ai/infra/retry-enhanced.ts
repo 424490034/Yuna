@@ -21,6 +21,8 @@ export interface RetryOptions extends Partial<RetryConfig> {
   shouldRetry?: (err: unknown, attempt: number) => boolean;
   retryAfterMs?: (err: unknown) => number | undefined;
   onRetry?: (info: RetryInfo) => void;
+  // info 中止信号：重试等待期间感知 abort，立即停止重试
+  abortSignal?: AbortSignal;
 }
 
 /**
@@ -174,6 +176,12 @@ export function extractRetryAfter(err: unknown): number | undefined {
     return undefined;
   }
 
+  // info B1: 检查 retryAfterMs 字段（毫秒，AiRuntimeError 等内部错误使用，无需二次换算）
+  const retryAfterMs = (err as { retryAfterMs?: number }).retryAfterMs;
+  if (typeof retryAfterMs === 'number' && retryAfterMs > 0) {
+    return retryAfterMs;
+  }
+
   // 检查 retryAfter 字段
   const retryAfter = (err as { retryAfter?: number }).retryAfter;
   if (typeof retryAfter === 'number' && retryAfter > 0) {
@@ -225,11 +233,30 @@ export function applyJitter(delay: number, jitter: number): number {
 }
 
 /**
- * 延迟函数
+ * 延迟函数（支持中止信号，abort 时立即 reject）
  * @param ms 延迟毫秒数
+ * @param signal 可选的中止信号
  */
-export function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new Error('请求已中止'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, ms);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      cleanup();
+      reject(signal?.reason ?? new Error('请求已中止'));
+    };
+    const cleanup = (): void => {
+      signal?.removeEventListener('abort', onAbort);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 /**
@@ -251,10 +278,15 @@ export async function retryAsync<T>(
 
   const shouldRetry = options.shouldRetry ?? isRecoverableError;
   const retryAfterMs = options.retryAfterMs ?? extractRetryAfter;
+  const abortSignal = options.abortSignal;
 
   let lastErr: unknown;
 
   for (let attempt = 1; attempt <= config.attempts; attempt++) {
+    // info P1: 请求已中止则不再发起重试，立即抛出
+    if (abortSignal?.aborted) {
+      throw abortSignal.reason ?? new Error('请求已中止');
+    }
     try {
       return await fn();
     } catch (err) {
@@ -276,10 +308,10 @@ export async function retryAsync<T>(
         attempt,
       );
 
-      // 如果服务器建议了重试时间，使用服务器建议
+      // 如果服务器建议了重试时间，使用服务器建议（封顶到 maxDelayMs，避免无界挂起）
       const serverRetryAfter = retryAfterMs(err);
       if (serverRetryAfter !== undefined) {
-        delay = Math.max(delay, serverRetryAfter);
+        delay = Math.min(Math.max(delay, serverRetryAfter), config.maxDelayMs);
       }
 
       // 调用重试回调
@@ -293,7 +325,7 @@ export async function retryAsync<T>(
         });
       }
 
-      await sleep(delay);
+      await sleep(delay, abortSignal);
     }
   }
 
@@ -373,11 +405,16 @@ export class ExponentialBackoffExecutor {
 
   /**
    * 执行带指数退避的函数
+   * info 首次尝试（attemptCount === 1）直接执行，避免无谓的初始延迟；
+   * info 仅从第 2 次起应用退避延迟
    */
   async execute<T>(fn: () => Promise<T>): Promise<T> {
+    const isFirstAttempt = this.attemptCount === 0;
     this.attemptCount++;
-    const delay = computeBackoff(this.policy, this.attemptCount);
-    await sleep(delay);
+    if (!isFirstAttempt) {
+      const delay = computeBackoff(this.policy, this.attemptCount);
+      await sleep(delay);
+    }
     return fn();
   }
 

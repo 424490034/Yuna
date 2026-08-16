@@ -50,6 +50,8 @@ interface TransportRequestBody {
   edgeParams?: Record<string, unknown>;
   // info 推理力度（reasoning 模型有效）
   reasoningEffort?: string;
+  // info 分支消息父锚点 ID（regenerate/resend 时传入）
+  parentAnchorId?: string;
   // info 其他透传字段
   [key: string]: unknown;
 }
@@ -73,6 +75,8 @@ interface UnifiedStreamChatRequestBody {
   };
   // info 推理力度（可选，仅 reasoning 模型有效）
   reasoningEffort?: string;
+  // info 分支消息父锚点 ID（regenerate/resend 时传入）
+  parentAnchorId?: string;
 }
 
 // info 获取 nodeServer base URL
@@ -167,7 +171,7 @@ export class IpcChatTransport implements ChatTransport<YuanUIMessage> {
 
     // info 解析 body 扩展参数
     const transportBody = (body as TransportRequestBody | undefined) ?? {};
-    const { agentSessionParams, edgeParams, reasoningEffort, modelId } =
+    const { agentSessionParams, edgeParams, reasoningEffort, modelId, parentAnchorId } =
       transportBody;
 
     // info 构造 topicId 并保存映射
@@ -200,6 +204,11 @@ export class IpcChatTransport implements ChatTransport<YuanUIMessage> {
       // info 透传推理力度
       if (reasoningEffort) {
         requestBody.reasoningEffort = reasoningEffort;
+      }
+
+      // info 透传 parentAnchorId（regenerate/resend 场景）
+      if (parentAnchorId) {
+        requestBody.parentAnchorId = parentAnchorId;
       }
 
       // info POST 到 AIStreamOpen 启动统一流
@@ -276,10 +285,15 @@ export class IpcChatTransport implements ChatTransport<YuanUIMessage> {
     const chatTopicMap = this.chatTopicMap;
     const approvalHandlers = this.approvalHandlers;
 
+    // info 提升到 ReadableStream 外层闭包，供 start/cancel 共享注销函数
+    let unsubChunk: (() => void) | undefined;
+    let unsubDone: (() => void) | undefined;
+    let unsubError: (() => void) | undefined;
+
     return new ReadableStream<UIMessageChunk>({
       start(controller) {
         // info 订阅 IPC chunk 事件
-        const unsubChunk = window.electron?.ipcRenderer?.on(
+        unsubChunk = window.electron?.ipcRenderer?.on(
           CHUNK_CHANNEL,
           (data: unknown) => {
             try {
@@ -315,7 +329,7 @@ export class IpcChatTransport implements ChatTransport<YuanUIMessage> {
         );
 
         // info 订阅 IPC done 事件
-        const unsubDone = window.electron?.ipcRenderer?.on(
+        unsubDone = window.electron?.ipcRenderer?.on(
           DONE_CHANNEL,
           (data: unknown) => {
             const payload = data as { topicId?: string; executionId?: string };
@@ -330,7 +344,7 @@ export class IpcChatTransport implements ChatTransport<YuanUIMessage> {
         );
 
         // info 订阅 IPC error 事件
-        const unsubError = window.electron?.ipcRenderer?.on(
+        unsubError = window.electron?.ipcRenderer?.on(
           ERROR_CHANNEL,
           (data: unknown) => {
             const payload = data as {
@@ -363,6 +377,15 @@ export class IpcChatTransport implements ChatTransport<YuanUIMessage> {
             { once: true },
           );
         }
+      },
+
+      // info 流被外部 cancel（组件卸载/useChat 取消）时注销 IPC 监听器，防止泄漏
+      cancel() {
+        unsubChunk?.();
+        unsubDone?.();
+        unsubError?.();
+        activeControllers.delete(chatId);
+        chatTopicMap.delete(chatId);
       },
     });
   }

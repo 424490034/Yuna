@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react';
 
-/** useCache 适配 — 内存缓存替代 useElectronStoreValue，避免 StorageKey 类型约束 */
+// info useCache 适配 — 进程内内存缓存（跨组件共享 UI 临时状态，如搜索面板、多选模式）
 const memoryStore = new Map<string, unknown>();
 
 export function useCache<T = unknown>(key: string): [T | undefined, (value: T) => void] {

@@ -12,6 +12,28 @@ import { type ApiGatewayApp, buildApp } from './app'
 const GLOBAL_REQUEST_TIMEOUT_MS = 5 * 60_000
 const GLOBAL_HEADERS_TIMEOUT_MS = GLOBAL_REQUEST_TIMEOUT_MS + 5_000
 const GLOBAL_KEEPALIVE_TIMEOUT_MS = 60_000
+// info P2-7: 服务 ready 超时（10s），防止 app.listen 回调后 ready 永不 resolve 导致 start 悬挂
+const READY_TIMEOUT_MS = 10_000
+
+// info 带超时的 Promise（超时后 reject）
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`Gateway ready timeout after ${ms}ms`)),
+      ms,
+    )
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error: unknown) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
+}
 
 type NodeServerInfo = Server & {
   raw?: {
@@ -49,14 +71,18 @@ export class ApiGateway {
 
           const ready = serverInfo.raw?.ready
           if (typeof ready === 'function') {
-            ready
-              .call(serverInfo.raw)
+            withTimeout(
+              Promise.resolve(ready.call(serverInfo.raw)),
+              READY_TIMEOUT_MS,
+            )
               .then(() => {
                 this.running = true
                 console.log(`[Gateway] API 服务已启动: ${listenHost}:${listenPort}`)
                 resolve()
               })
               .catch((error: unknown) => {
+                // info P2-7: 超时或失败时尽力停止已绑定的服务器，避免端口泄漏
+                void this.serverInfo?.stop?.().catch(() => {})
                 this.cleanupFailedStart()
                 reject(error instanceof Error ? error : new Error(String(error)))
               })

@@ -46,6 +46,10 @@ export function buildCodexFiles(
   const { resolved } = ctx;
   const options = sanitizeCodexConfigBlob(ctx.configBlob);
   const key = providerKey(ctx.providerName);
+  // info Codex 需要完整 /v1 端点；baseUrl 缺失时中止构建（避免落盘 base_url: '' 导致 CLI 请求空地址）
+  if (!resolved.baseUrl || resolved.baseUrl.trim() === '') {
+    throw new Error('Codex 供应商缺少 baseUrl，请先在供应商设置中配置');
+  }
   const existingToml = parseTomlSafe(existing['codex-config'] ?? '');
   const preservedProviders = omitKeysByPrefix(
     asRecord(existingToml.model_providers),
@@ -69,7 +73,7 @@ export function buildCodexFiles(
           ctx.providerName,
           options.remoteCompaction === true,
         ),
-        // info Codex 需要完整 /v1 端点，缺失时补齐（与 OpenAI Responses API 地址约定一致）
+        // info Codex 需要完整 /v1 端点，缺失时补齐（上方已校验非空）
         base_url: formatApiHost(resolved.baseUrl),
         wire_api: 'responses',
         requires_openai_auth: true,

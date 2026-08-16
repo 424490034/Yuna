@@ -8,7 +8,7 @@ import type {
   UITools,
 } from 'ai';
 
-// info 工具类型映射（当前无静态工具注册需求，保留空映射占位）
+// info 工具类型映射（直接复用 ai SDK 的 UITools 类型，当前无额外静态工具类型扩展）
 export type YuanTools = UITools;
 
 // info 工具调用载荷

@@ -30,6 +30,8 @@ export const LINUX_TERMINALS: TerminalConfig[] = [
   { id: 'xdg-terminal-exec', name: 'xdg-terminal-exec' },
   { id: 'gnome-terminal', name: 'GNOME Terminal' },
   { id: 'konsole', name: 'Konsole' },
+  { id: 'deepin-terminal', name: 'Deepin Terminal' },
+  { id: 'x-terminal-emulator', name: 'X Terminal Emulator' },
   { id: 'xterm', name: 'XTerm' },
   { id: 'alacritty', name: 'Alacritty' },
 ];

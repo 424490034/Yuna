@@ -16,8 +16,6 @@ import DLNARouter from './dlna/basics';
 import DLNARemoteRouter from './dlnaRemote/basics';
 // info 渠道 webhook 子路由
 import ChannelsWebhookRouter from './channels/basics';
-// info 网关公开路由
-import GatewayPublicRouter from './gateway/basics';
 
 export type InfoResponse = {
   status?: string;
@@ -72,5 +70,4 @@ export const PublicLogicStrategyPattern: Record<string, unknown> = {
   ...DLNARouter,
   ...DLNARemoteRouter,
   ...ChannelsWebhookRouter,
-  ...GatewayPublicRouter,
 };

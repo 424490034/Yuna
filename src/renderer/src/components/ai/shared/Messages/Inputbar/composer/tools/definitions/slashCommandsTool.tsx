@@ -1,21 +1,12 @@
 // info 斜杠命令工具定义
-// info 将 Agent Session 的斜杠命令集成到 Inputbar，提供 "/" 根建议条目
+// info 将 Agent 会话的斜杠命令集成到 Inputbar，提供 "/" 根建议条目
 
 import React from 'react';
 import { defineTool, type ToolRenderContext } from '../../toolRuntime/types';
+import { getBuiltinSlashCommands } from '../../../../../../../../../../shared/ai/agentSlashCommands';
 import { getQuickPanelSearchAliases } from '../../quickPanel/searchAliases';
 import type { ComposerToolLauncher } from '../../toolLauncher';
 import type { QuickPanelInputAdapter } from '../../quickPanel/types';
-
-// info 内置斜杠命令列表
-const getBuiltinSlashCommands = (): { command: string; description: string }[] => {
-  return [
-    { command: '/clear', description: '清理对话' },
-    { command: '/compact', description: '压缩对话' },
-    { command: '/context', description: '查看上下文信息' },
-    { command: '/usage', description: '查看 Token 用量' },
-  ];
-};
 
 // info 插入斜杠命令到编辑器
 const insertSlashCommand = (
@@ -56,11 +47,13 @@ const slashCommandsTool = defineTool({
   composer: {
     menuItems: {
       createItems: (context) => {
-        const { actions } = context;
+        const { session, actions } = context;
         const slashCommandsLabel = '斜杠命令';
 
-        // info 获取斜杠命令列表
-        const slashCommands = getBuiltinSlashCommands();
+        // info 优先使用会话级命令（来自 Agent 会话运行时），缺省按 Agent 类型回退内置命令
+        const slashCommands = session?.slashCommands?.length
+          ? session.slashCommands.map((command) => ({ command, description: '' }))
+          : getBuiltinSlashCommands(session?.agentType);
 
         if (slashCommands.length === 0) {
           return [];
@@ -68,7 +61,7 @@ const slashCommandsTool = defineTool({
 
         // info 扁平根面板启动器：每个斜杠命令是一条 "/" 根建议行
         const commandLaunchers: ComposerToolLauncher[] = slashCommands.map((cmd, index) => {
-          const description = cmd.description;
+          const description = cmd.description ?? '';
 
           return {
             id: `slash-command:${cmd.command}`,

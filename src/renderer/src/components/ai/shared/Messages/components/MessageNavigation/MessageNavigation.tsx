@@ -59,6 +59,16 @@ export const MessageNavigation: React.FC<MessageNavigationProps> = ({
     }
   }, [manuallyClosed]);
 
+  // info 卸载时清理悬停关闭定时器，防止卸载后 setState
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = undefined;
+      }
+    };
+  }, []);
+
   // info 当前消息索引
   const currentIndex = activeMessageId ? messageIds.indexOf(activeMessageId) : -1;
 

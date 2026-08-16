@@ -51,7 +51,11 @@ export function getCliPrefixDir(): string {
 
 /**
  * 获取 CLI 可执行文件目录（npm 全局 bin）
+ * - win32：npm 全局 bin 位于 prefix 根目录（claude.cmd 等 shim 直接生成在 prefix 下，无 bin 子目录）
+ * - darwin/linux：npm 全局 bin 位于 prefix/bin
  */
 export function getCliBinDir(): string {
-  return join(getCliPrefixDir(), 'bin');
+  return process.platform === 'win32'
+    ? getCliPrefixDir()
+    : join(getCliPrefixDir(), 'bin');
 }

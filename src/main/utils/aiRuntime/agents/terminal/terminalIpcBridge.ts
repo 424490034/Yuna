@@ -69,6 +69,19 @@ export class TerminalIpcBridge {
   }
 
   /**
+   * 获取当前活跃终端 key（第一个已注册的终端窗口）
+   * 用于子智能体继承终端工具时动态绑定真实终端，避免占位 key
+   * 无注册终端时抛出明确错误
+   */
+  getActiveTerminalKey(): string {
+    const keys = Array.from(this.terminalWindows.keys());
+    if (keys.length === 0) {
+      throw new Error('当前没有已注册的终端窗口，无法执行终端操作');
+    }
+    return keys[0];
+  }
+
+  /**
    * 读取终端输出
    * @param terminalKey 终端标识
    * @returns 终端缓冲区文本内容

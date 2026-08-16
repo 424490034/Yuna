@@ -3,14 +3,17 @@
  */
 
 import { Elysia } from 'elysia'
+import { encode } from 'gpt-tokenizer'
 
 import { processMessage } from '../proxyStream'
 import { CountTokensBodySchema, MessagesBodySchema } from './schemas'
 
-/** 粗略的 token 估算。 */
-function approximateTokenSize(text: string): number {
-  // 简单估算：中英文混合约 1 token/1.5 字符
-  return Math.ceil(text.length / 1.5)
+// info 真实 token 计数（gpt-tokenizer o200k_base BPE 编码，与 OpenAI/GPT-4o 精度一致）
+// info 此前为字符数/1.5 的粗略估算，与供应商 token 统计偏差大
+// info tokenizer 仅对文本有效，图片/工具调用开销由调用方单独估算
+function tokenCount(text: string): number {
+  if (!text) return 0
+  return encode(text).length
 }
 
 /** 估算图片 token 数。 */
@@ -31,11 +34,11 @@ export function estimateTokenCount(input: {
 
   if (system) {
     if (typeof system === 'string') {
-      totalTokens += approximateTokenSize(system)
+      totalTokens += tokenCount(system)
     } else if (Array.isArray(system)) {
       for (const block of system) {
         if (block && block.type === 'text' && typeof block.text === 'string') {
-          totalTokens += approximateTokenSize(block.text)
+          totalTokens += tokenCount(block.text)
         }
       }
     }
@@ -43,27 +46,27 @@ export function estimateTokenCount(input: {
 
   for (const msg of messages) {
     if (typeof msg.content === 'string') {
-      totalTokens += approximateTokenSize(msg.content)
+      totalTokens += tokenCount(msg.content)
     } else if (Array.isArray(msg.content)) {
       for (const block of msg.content) {
         if (!block || typeof block !== 'object') continue
         if (block.type === 'text' && typeof block.text === 'string') {
-          totalTokens += approximateTokenSize(block.text)
+          totalTokens += tokenCount(block.text)
         } else if (block.type === 'image') {
           totalTokens += estimateImageTokens(block.source)
         } else if (block.type === 'tool_use') {
-          if (typeof block.name === 'string') totalTokens += approximateTokenSize(block.name)
-          if (block.input !== undefined) totalTokens += approximateTokenSize(JSON.stringify(block.input))
+          if (typeof block.name === 'string') totalTokens += tokenCount(block.name)
+          if (block.input !== undefined) totalTokens += tokenCount(JSON.stringify(block.input))
           totalTokens += 10
         } else if (block.type === 'tool_result') {
           if (typeof block.content === 'string') {
-            totalTokens += approximateTokenSize(block.content)
+            totalTokens += tokenCount(block.content)
           } else if (Array.isArray(block.content)) {
             for (const item of block.content) {
               if (typeof item === 'string') {
-                totalTokens += approximateTokenSize(item)
+                totalTokens += tokenCount(item)
               } else if (item && typeof item === 'object' && item.type === 'text' && typeof item.text === 'string') {
-                totalTokens += approximateTokenSize(item.text)
+                totalTokens += tokenCount(item.text)
               } else if (item && typeof item === 'object' && item.type === 'image') {
                 totalTokens += estimateImageTokens(item.source)
               }

@@ -7,6 +7,8 @@ interface HttpErrorFields {
   status?: number;
   retryAfter?: number | string;
   retry_after?: number | string;
+  // info B-P2-11: 毫秒单位 Retry-After（AiRuntimeError 等内部错误使用）
+  retryAfterMs?: number;
 }
 
 /** 从 Error 对象中安全提取 HTTP 结构化字段 */
@@ -18,6 +20,7 @@ function extractHttpFields(error: unknown): HttpErrorFields {
       status: typeof record.status === 'number' ? record.status : undefined,
       retryAfter: typeof record.retryAfter === 'number' || typeof record.retryAfter === 'string' ? record.retryAfter : undefined,
       retry_after: typeof record.retry_after === 'number' || typeof record.retry_after === 'string' ? record.retry_after : undefined,
+      retryAfterMs: typeof record.retryAfterMs === 'number' ? record.retryAfterMs : undefined,
     };
   }
   return {};
@@ -34,6 +37,10 @@ function extractStatusCode(error: unknown): number | undefined {
 // info 从 Error 对象中提取 Retry-After 头（ms）
 function extractRetryAfterMs(error: unknown): number | undefined {
   const fields = extractHttpFields(error);
+  // info B-P2-11: 毫秒字段直接透传（与 retry-enhanced 口径一致，无需二次换算）
+  if (typeof fields.retryAfterMs === 'number' && fields.retryAfterMs > 0) {
+    return fields.retryAfterMs;
+  }
   const retryAfter = fields.retryAfter ?? fields.retry_after;
   if (typeof retryAfter === 'number') return retryAfter * 1000;
   if (typeof retryAfter === 'string') {
@@ -45,12 +52,14 @@ function extractRetryAfterMs(error: unknown): number | undefined {
 
 // info 对 streamChat 中的异常进行分类和包装
 // info 优先使用 HTTP 状态码分类，回退到文本匹配
+// info context 用于日志描述（流式/非流式调用），默认保持原语义
 export function classifyStreamError(
   error: unknown,
   elapsed: number,
+  context = '流式对话失败',
 ): never {
   aiLogger.error(
-    `[AiRuntimeCore] 流式对话失败: elapsed=${elapsed}ms, error=${String(error)}`,
+    `[AiRuntimeCore] ${context}: elapsed=${elapsed}ms, error=${String(error)}`,
   );
 
   if (error instanceof AiRuntimeError) {
@@ -93,6 +102,18 @@ export function classifyStreamError(
       true,
       statusCode,
       retryAfterMs,
+    );
+  }
+
+  // info B-P2-10: 明确的 4xx 状态码（非 429/401/403）直接分类为永久性参数错误，
+  // info 避免消息含 timeout/rate 等关键词时被下方文本匹配误分类为网络错误
+  if (statusCode && statusCode >= 400 && statusCode < 500) {
+    throw new AiRuntimeError(
+      'AIRUNTIME_BAD_REQUEST',
+      `AI 请求被拒绝（HTTP ${statusCode}）`,
+      errorMsg,
+      false,
+      statusCode,
     );
   }
 

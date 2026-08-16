@@ -4,7 +4,6 @@ import type {
   AiRuntimeProviderCompatContext,
   ProviderPrepareExtraParamsContext,
   ProviderResolveThinkingProfileContext,
-  ProviderToolCallArgumentsEncoding,
   ProviderWrapRequestBodyContext,
   ProviderWrapResponseStreamContext,
 } from './providerCompatTypes';
@@ -54,12 +53,4 @@ export function resolveRuntimeThinkingProfile(
 ): string | undefined {
   const hooks = resolveProviderCompatHooks(ctx.compatContext);
   return hooks.resolveThinkingProfile?.(ctx) ?? ctx.reasoningEffort;
-}
-
-// info 解析 tool-call 参数编码策略，供后续 stream/tool-call repair 使用
-export function resolveRuntimeToolCallArgumentsEncoding(
-  compatContext: AiRuntimeProviderCompatContext,
-): ProviderToolCallArgumentsEncoding {
-  const hooks = resolveProviderCompatHooks(compatContext);
-  return hooks.resolveToolCallArgumentsEncoding?.(compatContext);
 }
