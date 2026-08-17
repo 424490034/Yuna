@@ -491,13 +491,16 @@ function downloadTool(tool, platformKey, outputDir) {
   }
 }
 
-// ── 主入口 ────────────────────────────────────────────────────────────────────
-function main() {
-  const platform = process.argv[2] || process.platform;
-  const arch = process.argv[3] || process.arch;
+// ── 按平台下载入口 ─────────────────────────────────────────────────────────────
+/**
+ * 下载指定平台+架构的全部启用工具二进制。
+ * 每个工具已安装且版本一致时自动跳过（见 downloadTool 的 isUpToDate 检查）。
+ * 任一工具下载失败时聚合记录，全部尝试完成后统一抛出，便于调用方感知失败。
+ * 供 CLI 主入口与 before-pack.cjs 自动补齐共用。
+ */
+function downloadForPlatform(platform, arch) {
   const platformKey = `${platform}-${arch}`;
-
-  console.log(`Downloading binaries for ${platformKey}...`);
+  const failures = [];
 
   for (const tool of TOOLS) {
     if (!tool.enabled) {
@@ -509,11 +512,30 @@ function main() {
       downloadTool(tool, platformKey, outputDir);
     } catch (error) {
       console.error(`[${tool.name}] Download failed: ${error.message}`);
-      process.exitCode = 1;
+      failures.push(`${tool.name} (${error.message})`);
     }
   }
 
-  console.log('All binaries downloaded.');
+  if (failures.length > 0) {
+    throw new Error(`Binary download failed for ${platformKey}: ${failures.join('; ')}`);
+  }
+}
+
+// ── 主入口 ────────────────────────────────────────────────────────────────────
+function main() {
+  const platform = process.argv[2] || process.platform;
+  const arch = process.argv[3] || process.arch;
+  const platformKey = `${platform}-${arch}`;
+
+  console.log(`Downloading binaries for ${platformKey}...`);
+
+  try {
+    downloadForPlatform(platform, arch);
+    console.log('All binaries downloaded.');
+  } catch (error) {
+    console.error(`Download failed: ${error.message}`);
+    process.exitCode = 1;
+  }
 }
 
 // ── 打包校验 ───────────────────────────────────────────────────────────────────
@@ -549,7 +571,7 @@ function verifyBundledBinaries(platform, arch, options = {}) {
   console.log(`Verified all bundled binaries exist for ${platformKey}`);
 }
 
-module.exports = { verifyBundledBinaries, TOOLS };
+module.exports = { verifyBundledBinaries, downloadForPlatform, TOOLS };
 
 // Only auto-download when run directly
 if (require.main === module) {

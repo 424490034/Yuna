@@ -4,7 +4,7 @@
 // download-binaries.js 工具定义验证
 
 // @ts-expect-error - JS module without type declarations
-import { verifyBundledBinaries, TOOLS } from '../../../../../scripts/download-binaries';
+import { verifyBundledBinaries, downloadForPlatform, TOOLS } from '../../../../../scripts/download-binaries';
 
 describe('download-binaries tool definitions', () => {
   describe('rg version', () => {
@@ -47,6 +47,7 @@ describe('download-binaries tool definitions', () => {
   describe('verifyBundledBinaries', () => {
     it('should be importable from download-binaries.js', () => {
       expect(typeof verifyBundledBinaries).toBe('function');
+      expect(typeof downloadForPlatform).toBe('function');
       expect(Array.isArray(TOOLS)).toBe(true);
     });
   });

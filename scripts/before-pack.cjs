@@ -21,7 +21,7 @@
 const { Arch } = require('electron-builder');
 const { existsSync } = require('fs');
 const { join } = require('path');
-const { verifyBundledBinaries } = require('./download-binaries.js');
+const { verifyBundledBinaries, downloadForPlatform } = require('./download-binaries.js');
 
 // 所有支持的预构建平台包列表
 // 添加新的预构建包时，在此数组中添加即可
@@ -237,13 +237,22 @@ exports.default = async function (context) {
 
   console.log(`[before-pack] 目标平台: ${platform}-${arch}`);
 
-  // 1. 校验 bundled 二进制完整性
+  // 1. 校验 bundled 二进制完整性；缺失时自动下载补齐
   try {
     verifyBundledBinaries(platform, arch);
     console.log('[before-pack] ✅ Bundled binaries verified');
   } catch (error) {
-    console.error('[before-pack] ❌ Bundled binaries verification failed:', error.message);
-    throw error;
+    console.warn('[before-pack] ⚠️  Bundled binaries 缺失，开始自动下载补齐 …');
+    console.warn(`   原因: ${error.message.replace(/\n/g, '\n   ')}`);
+    try {
+      downloadForPlatform(platform, arch);
+      // 下载完成后二次校验，仍缺失则中断打包
+      verifyBundledBinaries(platform, arch);
+      console.log('[before-pack] ✅ 缺失的 bundled 二进制已自动下载并通过校验');
+    } catch (downloadError) {
+      console.error('[before-pack] ❌ bundled 二进制自动补齐失败:', downloadError.message);
+      throw downloadError;
+    }
   }
 
   // 2. 断言当前平台所需的包已安装
