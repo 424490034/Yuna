@@ -55,7 +55,10 @@ import {
   resolvePluginNpmPackagePath,
 } from '../utils/plugin-install';
 import { safeRmSync } from '../utils/safe-fs';
-import { ensureOpenClaw2026_7_1UpgradeSnapshot } from '../utils/openclaw-upgrade-snapshot';
+import {
+  ensureOpenClaw2026_7_1UpgradeSnapshot,
+  quarantineLegacyUpdateCheckState,
+} from '../utils/openclaw-upgrade-snapshot';
 import { stripSystemdSupervisorEnv } from './config-sync-env';
 
 function fsPath(filePath: string): string {
@@ -890,6 +893,22 @@ export async function prepareGatewayLaunchContext(
     // OpenClaw 也维护迁移专属备份，快照写入失败时仍保留启动能力
     logger.warn(
       '[upgrade] Failed to create OpenClaw 2026.7.1 pre-migration snapshot:',
+      error,
+    );
+  }
+
+  // info 隔离冲突的遗留 update-check 状态，避免状态迁移警告阻塞 Gateway 就绪
+  try {
+    const cleanup = await quarantineLegacyUpdateCheckState();
+    if (cleanup.status === 'quarantined') {
+      logger.info(
+        `[upgrade] Quarantined legacy update-check state: ${cleanup.sourcePath} → ${cleanup.backupPath}`,
+      );
+    }
+  } catch (error) {
+    // 隔离失败不阻断启动，OpenClaw 自身迁移会继续处理
+    logger.warn(
+      '[upgrade] Failed to quarantine legacy update-check state:',
       error,
     );
   }
