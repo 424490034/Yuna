@@ -18,9 +18,7 @@ import type { ToolRegistry } from '../ToolRegistry';
 import type { ToolEntry } from '../types';
 import { isToolApprovalGated } from '../isApprovalGated';
 import { buildToolStub } from './schemaStub';
-
-// info tool_invoke 工具名常量
-export const TOOL_INVOKE_TOOL_NAME = 'tool_invoke';
+import { TOOL_INVOKE_TOOL_NAME } from './metaNames';
 
 // info 创建 tool_invoke meta-tool（per-request 工厂）
 // info @param registry 进程级工具注册表（延迟工具通过名称解析）

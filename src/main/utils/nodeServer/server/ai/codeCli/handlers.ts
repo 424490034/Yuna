@@ -15,11 +15,13 @@ import {
 } from '../../../../aiRuntime/codeCli/packageManager';
 import { getAvailableTerminals } from '../../../../aiRuntime/codeCli/terminals';
 import { checkClaudeLogin } from '../../../../aiRuntime/codeCli/claudeLogin';
+import { probeSystemExecutable } from '../../../../aiRuntime/codeCli/systemProbe';
 import {
   enqueueWrite,
   createEmptyState,
   resolveProviderConfig,
   runPackageInstall,
+  saveInstallStatus,
   maskApiKey,
 } from './runtime';
 
@@ -27,7 +29,38 @@ import {
 export { launchToolHandler } from './launch';
 
 // info 获取配置（per-tool map）
+// info 返回前回填系统已有安装识别：仅对未托管安装（自家 bin 无）的工具探测系统 PATH，
+// info 命中则置为 installed-system（对齐原版 availability:system 语义，面板识别但不受托管）
 export async function getConfigHandler(): Promise<{ data: CodeCliConfigs }> {
+  const configs = await CodeCliStore.getConfigs();
+  const pending = (Object.keys(CODE_CLI_TOOL_PRESET_MAP) as CodeCliId[]).filter(
+    (id) => {
+      const st = configs[id];
+      return !st || st.installStatus === 'not-installed';
+    },
+  );
+  if (pending.length > 0) {
+    await Promise.all(
+      pending.map(async (id) => {
+        const preset = CODE_CLI_TOOL_PRESET_MAP[id];
+        if (!preset) return;
+        const sysPath = await probeSystemExecutable(preset.executable);
+        if (!sysPath) return;
+        await enqueueWrite(async () => {
+          const cur = await CodeCliStore.getConfigs();
+          const curState = cur[id];
+          if (!curState || curState.installStatus === 'not-installed') {
+            cur[id] = {
+              ...(curState ?? createEmptyState()),
+              installStatus: 'installed-system',
+            };
+            await CodeCliStore.saveConfigs(cur);
+          }
+        });
+      }),
+    );
+  }
+  // info 返回最新（含系统安装回填结果）
   return { data: await CodeCliStore.getConfigs() };
 }
 
@@ -80,6 +113,17 @@ export async function installToolHandler({
         message: `未知的 CLI 工具: ${requestBody.body.toolId}`,
       },
     };
+  // info 系统已有安装时跳过重复安装（对齐原版 External-satisfied no-op：绝不 lay down shadow copy）
+  const sysPath = await probeSystemExecutable(preset.executable);
+  if (sysPath) {
+    await saveInstallStatus(preset.id, 'installed-system');
+    return {
+      data: {
+        ok: true,
+        message: '检测到系统已安装该 CLI，跳过重复安装',
+      },
+    };
+  }
   return {
     data: await runPackageInstall(preset, 'installing'),
   };
@@ -114,6 +158,17 @@ export async function removeToolHandler({
   const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCliId];
   if (!preset) {
     return { data: { ok: false, message: `未知的 CLI 工具: ${toolId}` } };
+  }
+
+  // info 系统安装不受面板托管，拒绝卸载（对齐原版 system source 只读语义）
+  const currentConfigs = await CodeCliStore.getConfigs();
+  if (currentConfigs[preset.id]?.installStatus === 'installed-system') {
+    return {
+      data: {
+        ok: false,
+        message: '系统安装的 CLI 不支持在面板中卸载',
+      },
+    };
   }
 
   // info 卸载（外部进程调用，不持有写队列）

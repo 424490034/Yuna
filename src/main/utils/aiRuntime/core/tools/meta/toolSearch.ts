@@ -7,10 +7,7 @@ import { z } from 'zod';
 
 import type { ToolRegistry } from '../ToolRegistry';
 import { serializeToolSchema } from './schemaStub';
-
-// info tool_search 工具名常量
-// info 用于检测 ToolSet 是否启用了延迟曝光（tool_search 存在说明 meta-tools 已注册）
-export const TOOL_SEARCH_TOOL_NAME = 'tool_search';
+import { TOOL_SEARCH_TOOL_NAME } from './metaNames';
 
 // info 创建 tool_search meta-tool（per-request 工厂）
 // info @param registry 进程级工具注册表

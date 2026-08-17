@@ -13,6 +13,7 @@ import { z } from 'zod';
 import type { ToolEntry } from '../types';
 import { ToolExecRuntime } from './exec/ToolExecRuntime';
 import { aiLogger } from '../../../../logger';
+import { TOOL_EXEC_TOOL_NAME } from './metaNames';
 
 // info tool_exec 输入 Schema（保持不变以兼容现有调用方）
 const toolExecInputSchema = z.object({
@@ -59,9 +60,6 @@ export async function disposeToolExecRuntime(): Promise<void> {
     runtimeInstance = null;
   }
 }
-
-// info tool_exec 工具名常量（导出供 META_TOOL_NAMES 集合使用）
-export const TOOL_EXEC_TOOL_NAME = 'tool_exec';
 
 // info 创建 tool_exec meta-tool 的 ToolEntry
 // info 命名空间 'meta'，defer: 'never'（始终内联）

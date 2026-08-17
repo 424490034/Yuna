@@ -34,7 +34,8 @@ export const GlobalConfigProvider = ({
   const handleRefreshVolume = useCallback(
     async (needUpdateMuteIcon?: boolean) => {
       const { data } = await refreshVolume();
-      if (needUpdateMuteIcon) {
+      // 请求被取消（组件卸载/重复调用）时无返回数据，直接跳过
+      if (needUpdateMuteIcon && data) {
         const { volume, isMute } = data;
 
         if (isMute) {

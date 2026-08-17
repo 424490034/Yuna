@@ -1,7 +1,7 @@
 // info 编码 CLI 工具版本状态卡组件（安装/升级/卸载 + gateway 模式）
 // info 差异：无 mise source/applicationStatus 字段（简化），OpenClaw 工具以 gateway 模式渲染（启停 + 仪表盘）
 import { useMemo } from 'react';
-import { Button, Tooltip } from 'antd';
+import { Button, Tag, Tooltip } from 'antd';
 import {
   ArrowUpOutlined,
   CaretRightOutlined,
@@ -135,10 +135,21 @@ export function VersionStatusCard({
         <InfoArea>
           <NameRow>
             <ToolName>{toolName}</ToolName>
-            {isInstalled && !canUpgrade && <UpToDateBadge>已是最新</UpToDateBadge>}
+            {status.isSystemInstalled && (
+              // info 系统已有安装标签（只读：不升级/不卸载，title 说明来源）
+              <Tag color="default" title="系统 PATH 已有安装，由系统管理版本">
+                系统
+              </Tag>
+            )}
+            {isInstalled && !canUpgrade && !status.isSystemInstalled && (
+              <UpToDateBadge>已是最新</UpToDateBadge>
+            )}
           </NameRow>
           <VersionRow>
-            {isInstalled ? (
+            {status.isSystemInstalled ? (
+              // info 系统安装：不展示托管版本号，仅提示来源
+              <span>已安装（系统）</span>
+            ) : isInstalled ? (
               // info 已安装：展示当前版本号
               status.current && <VersionText>v{status.current}</VersionText>
             ) : (
@@ -171,8 +182,8 @@ export function VersionStatusCard({
               {isUpgrading ? '升级中' : '升级'}
             </Button>
           )}
-          {isInstalled && onRemove && (
-            // info 卸载按钮
+          {isInstalled && onRemove && !status.isSystemInstalled && (
+            // info 卸载按钮（系统安装不受托管，不渲染）
             <Button
               type="text"
               size="small"

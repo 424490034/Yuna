@@ -40,7 +40,14 @@ export interface CliProviderConfig {
 }
 
 // info 工具安装状态
-export type InstallStatus = 'not-installed' | 'installing' | 'installed' | 'updating' | 'error';
+// info installed-system：系统 PATH 已有安装（面板识别但不托管，不参与升级/卸载）
+export type InstallStatus =
+  | 'not-installed'
+  | 'installing'
+  | 'installed'
+  | 'installed-system'
+  | 'updating'
+  | 'error';
 
 // info per-tool 状态（对齐原版 CodeCliToolState）
 export interface CodeCliToolState {

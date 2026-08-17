@@ -16,6 +16,7 @@ import {
   installPackage,
   getInstalledVersion,
 } from '../../../../aiRuntime/codeCli/packageManager';
+import { probeSystemExecutable } from '../../../../aiRuntime/codeCli/systemProbe';
 import { withoutTrailingApiVersion } from '../../../../aiRuntime/codeCli/configRender';
 // info gemini 网关哨兵地址格式化（网关解析侧统一剥离）
 import { formatGeminiGatewayModelId } from '../../../../../../shared/utils/apiGateway';
@@ -312,6 +313,12 @@ export async function ensureToolInstalled(
   if (version === undefined) {
     const configs = await CodeCliStore.getConfigs();
     if (configs[preset.id]?.installStatus === 'installed') return { ok: true };
+  }
+  // info 未装：系统 PATH 已有安装时放行并回填来源（避免启动前再装一份，对齐原版 External-satisfied no-op）
+  const sysPath = await probeSystemExecutable(preset.executable);
+  if (sysPath) {
+    await saveInstallStatus(preset.id, 'installed-system');
+    return { ok: true };
   }
   // info 未装：走既有安装编排（互斥锁 + 状态机 + 版本回读）
   const result = await runPackageInstall(preset, 'installing');

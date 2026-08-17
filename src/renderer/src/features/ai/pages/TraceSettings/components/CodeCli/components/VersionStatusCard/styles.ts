@@ -10,14 +10,14 @@ export const CardWrapper = styled.div`
   border: 1px solid ${Color.BorderColorTwo};
   border-radius: 12px;
   background: ${Color.WhiteBg};
-  padding: 16px 20px;
+  padding: 18px 22px;
 `;
 
 // info 卡片头部行
 export const CardHeader = styled.div`
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
 `;
 
 // info 工具图标容器
@@ -42,7 +42,7 @@ export const InfoArea = styled.div`
 export const NameRow = styled.div`
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 `;
 
 // info 工具名称
@@ -69,8 +69,8 @@ export const UpToDateBadge = styled.span`
 export const VersionRow = styled.div`
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 4px;
+  gap: 8px;
+  margin-top: 6px;
   font-size: ${FontSize.XSmall};
   color: ${Color.TextSecondary};
 `;
@@ -93,22 +93,22 @@ export const UpgradeVersion = styled.span`
 export const Actions = styled.div`
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-shrink: 0;
 `;
 
 // info 底部安装中提示
 export const InstallingRow = styled.div`
-  margin-top: 12px;
+  margin-top: 14px;
   font-size: ${FontSize.Small};
   color: ${Color.TextSecondary};
 `;
 
 // info 底部错误提示（点击查看完整详情）
 export const ErrorRow = styled.div`
-  margin-top: 12px;
-  padding: 8px 12px;
-  border-radius: 6px;
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: 8px;
   font-size: ${FontSize.Small};
   color: ${Color.Error};
   background: ${Color.BackgroundRed};
@@ -131,9 +131,9 @@ export const GatewayStatusText = styled.span<{ $running: boolean }>`
 
 // info gateway 说明行
 export const GatewayHint = styled.div`
-  margin-top: 12px;
-  padding: 8px 12px;
-  border-radius: 6px;
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: 8px;
   font-size: ${FontSize.Small};
   color: ${Color.TextSecondary};
   background: ${Color.Background};

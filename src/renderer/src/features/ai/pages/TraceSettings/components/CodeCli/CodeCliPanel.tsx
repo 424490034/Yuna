@@ -181,6 +181,8 @@ export function CodeCliPanel() {
         onSelectTerminal={handlers.selectTerminal}
         onLaunch={handlers.launch}
         launching={versionCard.launching}
+        // info 未安装时禁用启动（引导先安装）
+        installed={statuses[selectedCliTool]?.installed}
       />
     </PanelWrapper>
   );

@@ -1,4 +1,4 @@
-import { AxiosPromise, AxiosRequestConfig } from 'axios';
+import axios, { AxiosPromise, AxiosRequestConfig, AxiosResponse } from 'axios';
 import useAxios, { Options, RefetchOptions, ResponseValues } from 'axios-hooks';
 import { useCallback, useMemo, useRef } from 'react';
 import { ErrorMessageRecord } from '../consts/errors';
@@ -66,7 +66,22 @@ export const useRequest = <
     return newRequestBody ?? (initialRequestBody.current as TBody);
   }, [res]);
 
-  /* 直接调用 initFetch，不做 debounce，避免组件卸载时 Promise 永不 resolve */
+  /* 用 ref 镜像最新请求体：fetch 内部读取 ref，避免 fetch 依赖 requestBody。
+   * requestBody 依赖 res（axios-hooks 每次请求完成后引用必变），
+   * 若 fetch 依赖 requestBody 会导致 run/fetch 每次请求后重建；
+   * 调用方将 run 放入 useEffect 依赖并调用时，将形成"请求 → run 变 → effect 重跑 → 再请求"死循环。
+   * 优化后：配置不变时 run/fetch 引用稳定，可安全放入 effect 依赖。 */
+  const requestBodyRef = useRef(requestBody);
+  requestBodyRef.current = requestBody;
+
+  /* 最近一次成功响应，取消请求时兜底返回，避免调用方 await 后解构崩溃 */
+  const lastResponseRef = useRef<AxiosResponse<TResponse> | undefined>(undefined);
+  lastResponseRef.current = res.response;
+
+  /* 直接调用 initFetch，不做 debounce，避免组件卸载时 Promise 永不 resolve。
+   * 取消类错误（组件卸载自动取消 / 新请求取代旧请求）视为正常流程：
+   * 优先返回上次成功响应，无历史响应时返回 undefined，
+   * 避免调用方产生未处理的 Promise 拒绝（控制台报错 / 误弹错误提示）。 */
   const fetch: (
     config?: AxiosRequestConfig<TBody>,
     options?: RefetchOptions,
@@ -74,17 +89,37 @@ export const useRequest = <
     (cfg?: AxiosRequestConfig<TBody>, newOptions?: RefetchOptions) => {
       const { headers: newHeader, ...rest } = (cfg ??
         {}) as AxiosRequestConfig<TBody>;
+      const body = requestBodyRef.current;
 
-      return initFetch(
+      const requestPromise = initFetch(
         {
-          data: trimSpaces ? trimConfigData(requestBody) : requestBody,
+          data: trimSpaces ? trimConfigData(body) : body,
           ...(trimSpaces ? trimConfigData(rest) : rest),
           headers: { ...(withAuth && getAuthHeader()), ...(newHeader ?? {}) },
         },
         newOptions,
       );
+
+      const resultPromise = requestPromise.then(
+        (response) => response,
+        (error: unknown) => {
+          if (
+            axios.isCancel(error) ||
+            (error as { code?: string })?.code === 'ERR_CANCELED'
+          ) {
+            return lastResponseRef.current as AxiosResponse<TResponse>;
+          }
+
+          throw error;
+        },
+      );
+
+      /* 附加空处理：防止调用方丢弃返回的 Promise（fire-and-forget）时产生未处理的拒绝 */
+      void resultPromise.catch(() => {});
+
+      return resultPromise;
     },
-    [initFetch, requestBody, withAuth, trimSpaces],
+    [initFetch, withAuth, trimSpaces],
   );
 
   /* 组装返回结果，包含 requestBody */

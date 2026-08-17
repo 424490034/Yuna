@@ -43,18 +43,19 @@ const ToolList = styled.div`
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px;
+  padding: 12px;
 `;
 
-// info 单个工具项按钮（选中态高亮）
+// info 单个工具项按钮（选中态高亮；项间留白避免紧贴）
 const ToolItem = styled.button<{ $selected?: boolean }>`
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  padding: 6px 8px;
+  margin-bottom: 6px;
+  padding: 10px 12px;
   border: none;
-  border-radius: 8px;
+  border-radius: 10px;
   background: ${({ $selected }) => ($selected ? Color.PrimaryLight : Color.Transparent)};
   cursor: pointer;
   text-align: left;
@@ -71,8 +72,8 @@ const ToolIcon = styled.span`
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   color: ${Color.Primary};
   font-size: ${FontSize.Large};
 `;
@@ -108,7 +109,7 @@ const StatusText = styled.span`
 // info 模型摘要文本
 const ModelSummary = styled.span`
   display: block;
-  margin-top: 2px;
+  margin-top: 4px;
   font-size: ${FontSize.XXSmall};
   font-family: monospace;
   color: ${Color.TextSecondary};

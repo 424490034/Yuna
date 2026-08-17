@@ -2,7 +2,7 @@
 // info 支持拖拽排序（@dnd-kit ReorderableList）
 import { useMemo } from 'react';
 import styled from 'styled-components';
-import { Empty } from 'antd';
+import { ApiOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../../../styles/Color';
 import { FontSize } from '../../../../../../../styles/FontSize';
 import type { CliProviderConfig } from '../../../../../../../../../shared/types/codeCli';
@@ -45,6 +45,8 @@ export interface ConfigListProps {
   claudeLoginStatus?: boolean | null;
   // info own-login 去登录回调（拉起终端执行 CLI 登录流）
   onLogin?: () => void;
+  // info 无匹配供应商时的协议缺失提示（按工具展示所需协议说明）
+  emptyHint?: string;
 }
 
 // info 无匹配结果提示
@@ -53,6 +55,40 @@ const NoMatch = styled.div`
   text-align: center;
   font-size: ${FontSize.Small};
   color: ${Color.TextSecondary};
+`;
+
+// info 无匹配供应商空态卡片（与供应商卡片同风格，明确告知缺失协议并引导配置）
+const EmptyStateCard = styled.div`
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 24px;
+  border: 1px dashed ${Color.BorderColor};
+  border-radius: 12px;
+  background: ${Color.WhiteBg};
+  text-align: center;
+`;
+
+// info 空态图标（协议缺失提示）
+const EmptyStateIcon = styled(ApiOutlined)`
+  font-size: 28px;
+  color: ${Color.BorderColor};
+  margin-bottom: 4px;
+`;
+
+// info 空态主标题
+const EmptyStateTitle = styled.div`
+  font-size: ${FontSize.Medium};
+  font-weight: 600;
+  color: ${Color.TextPrimary};
+`;
+
+// info 空态说明文字
+const EmptyStateDesc = styled.div`
+  font-size: ${FontSize.XSmall};
+  color: ${Color.TextSecondary};
+  line-height: 1.6;
 `;
 
 /** 编码 CLI provider 配置列表组件 */
@@ -70,6 +106,7 @@ export function ConfigList({
   togglingProviderId,
   claudeLoginStatus,
   onLogin,
+  emptyHint,
 }: ConfigListProps) {
   // info 归一化搜索关键字（转小写去空白）
   const normalizedSearch = searchTerm?.trim().toLowerCase() ?? '';
@@ -86,13 +123,18 @@ export function ConfigList({
     });
   }, [providers, normalizedSearch, resolveMeta, providerConfigs, toolName]);
 
-  // info 无可用供应商空态
+  // info 无可用供应商空态卡片（按工具展示缺失协议的引导说明）
   if (providers.length === 0) {
     return (
-      <Empty
-        image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description="暂无可用供应商，请先在「模型」页面配置"
-      />
+      <EmptyStateCard>
+        <EmptyStateIcon />
+        <EmptyStateTitle>缺少匹配的模型供应商</EmptyStateTitle>
+        <EmptyStateDesc>
+          {emptyHint
+            ? `${emptyHint}。请在下方点击「添加供应商」，配置对应协议的模型，添加后此处会自动出现。`
+            : '暂无可用供应商，请先在「模型」页面配置'}
+        </EmptyStateDesc>
+      </EmptyStateCard>
     );
   }
 
@@ -117,7 +159,7 @@ export function ConfigList({
       visibleItems={displayedProviders}
       getId={(provider) => provider.id}
       onReorder={onReorder}
-      gap="8px"
+      gap="14px"
       renderItem={(provider, _index, { dragging, dragHandleProps }) => {
         // info 已在顶部的供应商不展示移到顶部按钮
         const isOnTop = providers[0]?.id === provider.id;

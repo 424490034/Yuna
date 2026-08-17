@@ -4,36 +4,33 @@
 // info tool_exec（worker 沙箱）默认不注入 — 是相对渲染进程既有约束的实质权限升级面
 
 import type { ToolRegistry } from '../ToolRegistry';
-import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from './toolSearch';
-import { createToolInspectTool, TOOL_INSPECT_TOOL_NAME } from './toolInspect';
-import { createToolInvokeTool, TOOL_INVOKE_TOOL_NAME } from './toolInvoke';
-import { TOOL_EXEC_TOOL_NAME } from './toolExec';
-
-// info 重新导出 meta-tool 工厂（供 applyDeferExposition per-request 注入）
-export {
-  createToolSearchTool,
-  TOOL_SEARCH_TOOL_NAME,
-  createToolInspectTool,
-  TOOL_INSPECT_TOOL_NAME,
-  createToolInvokeTool,
-  TOOL_INVOKE_TOOL_NAME,
-};
-
-// info 重新导出 toolExec（仅在显式启用时使用，默认不注入）
-export { createToolExecEntry, TOOL_EXEC_TOOL_NAME } from './toolExec';
-
-// info 工具常量集合 — 用于 filterToolsByActiveNames 等场景的"始终保留"判定
-// info 语义说明：
-// info   - 包含全部 4 个 meta-tool 名（tool_search/tool_inspect/tool_invoke/tool_exec）
-// info   - tool_exec 默认不注入 ToolSet（见 line 4 注释），加入此集合仅用于命名一致性
-// info   - filterToolsByActiveNames 对未注入 ToolSet 的工具是 no-op（集合中有名但 ToolSet 中无对应工具时不会注入）
-// info   - 不应用于"检测 ToolSet 是否已注入 meta-tools"——tool_exec 默认不在 ToolSet 中
-export const META_TOOL_NAMES = new Set<string>([
+import { createToolSearchTool } from './toolSearch';
+import { createToolInspectTool } from './toolInspect';
+import { createToolInvokeTool } from './toolInvoke';
+import { createToolExecEntry } from './toolExec';
+import {
   TOOL_SEARCH_TOOL_NAME,
   TOOL_INSPECT_TOOL_NAME,
   TOOL_INVOKE_TOOL_NAME,
   TOOL_EXEC_TOOL_NAME,
-]);
+  META_TOOL_NAMES,
+} from './metaNames';
+
+// info 重新导出工具名常量与集合（供 tools/index、messageBuilder 等引用）
+// info 定义位于独立无依赖模块 metaNames，避免循环依赖导致的 TDZ 报错
+export {
+  TOOL_SEARCH_TOOL_NAME,
+  TOOL_INSPECT_TOOL_NAME,
+  TOOL_INVOKE_TOOL_NAME,
+  TOOL_EXEC_TOOL_NAME,
+  META_TOOL_NAMES,
+};
+
+// info 重新导出 meta-tool 工厂（供 applyDeferExposition per-request 注入）
+export { createToolSearchTool, createToolInspectTool, createToolInvokeTool };
+
+// info 重新导出 toolExec（仅在显式启用时使用，默认不注入）
+export { createToolExecEntry };
 
 // info 创建 per-request meta-tools 三件套（不含 tool_exec）
 // info 由 applyDeferExposition 调用，meta-tools 闭包捕获 allowedNames / inspectedNames

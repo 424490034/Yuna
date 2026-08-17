@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useClipboardHistory } from '../../../apis/clipboard';
 import type { MacMenuItem } from '../../../consts/contextMenu';
 
@@ -30,18 +30,22 @@ const getClipboardLabel = (
 export const useClipboardMenuItems = (visible: boolean): MacMenuItem[] => {
   // info 剪贴板历史请求
   const [{ data }, run] = useClipboardHistory();
+  // info 用 ref 稳定持有 run：useRequest 每次请求完成后重建引用，
+  // info 直接依赖 run 会让 effect 每次请求后重跑，形成剪贴板历史请求死循环
+  const runRef = useRef(run);
+  runRef.current = run;
 
   // info 组件挂载时获取剪贴板历史
   useEffect(() => {
-    run();
-  }, [run]);
+    runRef.current();
+  }, []);
 
   // info 菜单弹层打开时刷新，确保展示最新剪贴板内容
   useEffect(() => {
     if (visible) {
-      run();
+      runRef.current();
     }
-  }, [visible, run]);
+  }, [visible]);
 
   // info 将剪贴板历史转换为菜单项列表
   return useMemo<MacMenuItem[]>(() => {

@@ -50,6 +50,18 @@ export const CLI_TOOLS: readonly CliToolOption[] = [
 // info 重新导出 provider-less 工具集合（Qoder/Copilot，CLI 内手动登录，无模型选择）
 export { PROVIDERLESS_CLI_TOOLS };
 
+// info 工具 → 所需协议说明（无匹配供应商时的空态引导文案）
+// info 与上方 CLI_TOOL_PROVIDER_MAP 过滤条件一一对应
+export const CLI_TOOL_PROTOCOL_REQUIREMENT: Record<string, string> = {
+  [CodeCli.CLAUDE_CODE]: '缺少 Anthropic 兼容协议（anthropic-messages）的模型供应商',
+  [CodeCli.OPENAI_CODEX]: '缺少 OpenAI Responses 协议（openai-responses）的模型供应商',
+  [CodeCli.GEMINI_CLI]: '缺少 Google Gemini 协议或兼容聚合商的模型供应商',
+  [CodeCli.OPEN_CODE]: '缺少 Anthropic 或 OpenAI 兼容协议的模型供应商',
+  [CodeCli.QWEN_CODE]: '缺少 OpenAI 兼容协议（openai-completions / openai-responses）的模型供应商',
+  [CodeCli.KIMI_CODE]: '缺少 OpenAI 兼容协议（openai-completions / openai-responses）的模型供应商',
+  [CodeCli.PI]: '缺少 Anthropic 或 OpenAI 兼容协议的模型供应商',
+};
+
 // info 协议兼容判断（与后端 configBuilders 注入逻辑对齐）
 const hasAnthropic = (p: ProviderAccount): boolean => p.apiProtocol === 'anthropic-messages';
 const hasChat = (p: ProviderAccount): boolean => p.apiProtocol === 'openai-completions';

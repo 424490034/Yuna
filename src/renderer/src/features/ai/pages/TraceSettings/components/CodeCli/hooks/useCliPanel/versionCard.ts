@@ -5,6 +5,8 @@ export interface BuildVersionCardInput {
   isOpenClawTool: boolean;
   isProviderless: boolean;
   currentProviderId: string | null;
+  // info 工具是否已安装（未安装时启动类操作不可用）
+  installed: boolean;
   launchLoading: boolean;
   openclawGateway: {
     isRunning: boolean;
@@ -15,8 +17,14 @@ export interface BuildVersionCardInput {
 
 // info 构建版本卡片（OpenClaw 走 gateway 模式，其余走安装/启动模式）
 export function buildVersionCard(input: BuildVersionCardInput) {
-  const { isOpenClawTool, isProviderless, currentProviderId, launchLoading, openclawGateway } =
-    input;
+  const {
+    isOpenClawTool,
+    isProviderless,
+    currentProviderId,
+    installed,
+    launchLoading,
+    openclawGateway,
+  } = input;
   if (isOpenClawTool) {
     return {
       visible: true,
@@ -32,8 +40,8 @@ export function buildVersionCard(input: BuildVersionCardInput) {
   }
   return {
     visible: !isProviderless,
-    // info own-login / gateway 启用后同样可启动（own-login 用 CLI 自身登录态）
-    canLaunch: !isProviderless && !!currentProviderId,
+    // info 启动前置：非 provider-less + 已启用供应商 + 已安装（未安装先引导安装）
+    canLaunch: !isProviderless && !!currentProviderId && installed,
     launching: launchLoading,
     running: false,
     stopping: false,

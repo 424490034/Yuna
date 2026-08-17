@@ -1,5 +1,5 @@
 // info 连接对账 hook（磁盘配置 vs 面板所选连接，不一致时驱动警示条）
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useGetCliConnection } from '../../../../../../../apis/aiRuntime/codeCli';
 import type {
   CliConnectionAuditResult,
@@ -21,15 +21,19 @@ export function useCliConnectionAudit(
 ): { mismatch: ConnectionMismatch | null; refresh: () => void } {
   // info 对账请求触发函数（manual 模式，仅需 run）
   const [, run] = useGetCliConnection();
+  // info 用 ref 稳定持有 run：useRequest 每次请求完成后会因响应状态变化重建 fetch 引用，
+  // info 若直接在依赖数组中引用 run，会导致本 effect 每次请求后重跑，形成 get-connection 死循环轮询
+  const runRef = useRef(run);
+  runRef.current = run;
   // info 不一致警示数据（matches 为 true/null 时清空）
   const [mismatch, setMismatch] = useState<ConnectionMismatch | null>(null);
 
-  // info 工具/当前供应商变化时重新对账（请求触发在副作用内部引用，避免依赖回调函数）
+  // info 工具/当前供应商变化时重新对账（经 ref 调用，不依赖不稳定的 run 引用）
   useEffect(() => {
     let cancelled = false;
     const audit = async (): Promise<void> => {
       try {
-        const axiosRes = await run({ data: { toolId } });
+        const axiosRes = await runRef.current({ data: { toolId } });
         const result: CliConnectionAuditResult | undefined = axiosRes?.data?.data;
         if (cancelled) return;
         setMismatch(
@@ -50,11 +54,11 @@ export function useCliConnectionAudit(
     return () => {
       cancelled = true;
     };
-  }, [toolId, currentProviderId, run]);
+  }, [toolId, currentProviderId]);
 
   // info 保存配置后手动刷新入口（重放一次同参数对账）
   const refresh = useCallback(() => {
-    void run({ data: { toolId } }).then((axiosRes) => {
+    void runRef.current({ data: { toolId } }).then((axiosRes) => {
       const result: CliConnectionAuditResult | undefined = axiosRes?.data?.data;
       setMismatch(
         result && result.matches === false && result.current && result.onDisk
@@ -65,7 +69,7 @@ export function useCliConnectionAudit(
       // info 刷新失败静默
       setMismatch(null);
     });
-  }, [run, toolId]);
+  }, [toolId]);
 
   return { mismatch, refresh };
 }

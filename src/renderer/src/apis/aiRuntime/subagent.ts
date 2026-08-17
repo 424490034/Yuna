@@ -128,7 +128,8 @@ export function useSubagentUpdateBuiltin() {
   return useCallback(
     async (agentId: string, patch: Partial<AgentConfig>): Promise<AgentConfig> => {
       const result = await run({ data: { agentId, patch } });
-      return result.data;
+      // 请求被取消（组件卸载/重复调用）时无返回数据
+      return result?.data;
     },
     [run],
   );

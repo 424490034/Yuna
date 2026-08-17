@@ -27,6 +27,8 @@ export interface CliToolOperation {
 // info 工具版本状态（由 useCliVersionStatuses 聚合）
 export interface VersionStatus {
   installed: boolean;
+  // info 是否为系统 PATH 已有安装（面板识别但不受托管：不升级/不卸载）
+  isSystemInstalled?: boolean;
   current: string | null;
   latest: string | null;
   canUpgrade: boolean;

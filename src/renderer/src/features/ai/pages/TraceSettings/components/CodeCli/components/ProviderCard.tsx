@@ -50,10 +50,10 @@ export interface ProviderCardProps {
 const CardWrapper = styled.div<{ $isCurrent?: boolean; $dragging?: boolean }>`
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
+  gap: 14px;
+  padding: 16px 18px;
   border: 1px solid ${({ $isCurrent }) => ($isCurrent ? Color.Primary : Color.BorderColorTwo)};
-  border-radius: 10px;
+  border-radius: 12px;
   background: ${({ $isCurrent }) => ($isCurrent ? Color.PrimaryLight : Color.WhiteBg)};
   opacity: ${({ $dragging }) => ($dragging ? 0.5 : 1)};
   transition:

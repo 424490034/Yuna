@@ -74,9 +74,14 @@ export const useTaskPolling = ({
     loop();
   }, [pollOnce, taskId]);
 
+  // info 用 ref 稳定持有最新 run：pollOnce 若来自 useRequest（每次请求后重建引用），
+  // info 直接依赖 run 会让 effect 每帧重跑并重复启动轮询 loop，造成并发轮询风暴
+  const runRef = useRef(run);
+  runRef.current = run;
+
   useEffect(() => {
     if (!canPoll) return;
-    run();
-  }, [canPoll, run]);
+    void runRef.current();
+  }, [canPoll]);
 };
 

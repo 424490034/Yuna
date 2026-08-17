@@ -216,6 +216,8 @@ export function useCliPanel() {
       isOpenClawTool,
       isProviderless,
       currentProviderId,
+      // info 未安装时启动类操作不可用（引导先安装）
+      installed: statuses[selectedCliTool]?.installed ?? false,
       launchLoading: launchRes?.loading ?? false,
       openclawGateway,
     }),

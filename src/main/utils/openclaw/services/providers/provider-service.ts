@@ -33,6 +33,7 @@ import {
   getOpenClawProvidersConfig,
   getProviderApiKeyFromOpenClaw,
 } from '../../utils/openclaw-auth';
+import { CLAWX_OPENAI_IMAGE_PROVIDER_KEY } from '../../utils/openclaw-image-relay-constants';
 import {
   getAliasSourceTypes,
   getOpenClawProviderKeyForType,
@@ -102,6 +103,9 @@ export class ProviderService {
     if (activeProviders.size === 0) {
       return [];
     }
+
+    // info 过滤内部专用 provider（如图片生成转发），不参与对话供应商列表
+    activeProviders.delete(CLAWX_OPENAI_IMAGE_PROVIDER_KEY);
 
     // Read store accounts as a lookup cache (NOT as the source of what to display).
     const allStoreAccounts = await listProviderAccounts();

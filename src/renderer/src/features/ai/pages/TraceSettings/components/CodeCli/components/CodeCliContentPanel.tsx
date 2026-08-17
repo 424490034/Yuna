@@ -11,6 +11,7 @@ import { CodeCli } from '../../../../../../../../../shared/types/codeCli';
 import type { CliProviderConfig } from '../../../../../../../../../shared/types/codeCli';
 import type { ProviderAccount } from '../../../../../../../features/openclaw/lib/providers';
 import type { CodeToolMeta, VersionStatus } from '../types';
+import { CLI_TOOL_PROTOCOL_REQUIREMENT } from '../constants/cliTools';
 import { BinaryInstallErrorDialog } from './BinaryInstallErrorDialog';
 import { ConfigList } from './ConfigList';
 import { VersionStatusCard } from './VersionStatusCard';
@@ -91,15 +92,15 @@ const PanelWrapper = styled.div`
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 24px;
+  padding: 16px 28px;
 `;
 
 // info 内容最大宽度容器
 const Inner = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  max-width: 640px;
+  gap: 24px;
+  max-width: 680px;
   margin: 0 auto;
 `;
 
@@ -112,7 +113,7 @@ const SectionHeader = styled.div`
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 `;
 
 // info 供应商标题
@@ -130,23 +131,25 @@ const SearchInput = styled(Input)`
 
 // info 连接对账不一致警示条（常驻顶部，styled 替代内联样式）
 const ConnectionAlert = styled(Alert)`
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 `;
 
 // info provider-less 提示
 const ProviderlessHint = styled.div`
-  padding: 12px 16px;
-  border-radius: 8px;
+  padding: 16px 20px;
+  border-radius: 10px;
   font-size: ${FontSize.Small};
   color: ${Color.TextSecondary};
   background: ${Color.PrimaryLight};
 `;
 
-// info 添加供应商入口按钮（虚线样式）
+// info 添加供应商入口按钮（虚线样式；与列表保持上间距形成分区）
 const AddProviderButton = styled(Button)`
   width: 100%;
+  height: 44px;
+  margin-top: 16px;
   border-style: dashed;
-  border-radius: 10px;
+  border-radius: 12px;
   color: ${Color.TextSecondary};
 `;
 
@@ -280,6 +283,8 @@ export function CodeCliContentPanel({
               toolName={activeMeta.label}
               claudeLoginStatus={claudeLoginStatus}
               onLogin={onLogin}
+              // info 无匹配供应商时展示该工具所需的协议说明
+              emptyHint={CLI_TOOL_PROTOCOL_REQUIREMENT[selectedCliTool]}
             />
             {/* info 添加供应商入口（供应商管理位于 OpenClaw 应用内，以提示引导） */}
             <AddProviderButton

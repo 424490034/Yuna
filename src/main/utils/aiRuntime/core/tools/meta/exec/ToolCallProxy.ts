@@ -10,18 +10,31 @@ import type { Worker } from 'worker_threads';
 import type { Tool } from 'ai';
 import type { ToolCallProxyOptions, ToolExecContext } from './types';
 import type { WorkerToMainMessage } from './types';
-import { getToolRegistry } from '../../index';
 import { isToolApprovalGated } from '../../isApprovalGated';
 import { aiLogger } from '../../../../../logger';
 
+// info 懒加载全局工具注册表
+// info 动态 import 打破 meta/exec → tools/index 静态循环依赖：
+// info 原静态导入会让 esbuild 打乱环上模块初始化顺序，导致 index$2 在 const META_TOOL_NAMES
+// info 初始化前读取其值（CJS 下抛 "Cannot access 'META_TOOL_NAMES' before initialization"）
+// info 改为首次 handleCallTool 调用时解析，模块加载期不依赖 tools/index
+let registryLoaderPromise: Promise<ToolCallProxyOptions['registry']> | null = null;
+function getGlobalRegistryLoader(): Promise<ToolCallProxyOptions['registry']> {
+  if (!registryLoaderPromise) {
+    registryLoaderPromise = import('../../index').then(
+      (m) => m.getToolRegistry() as unknown as ToolCallProxyOptions['registry'],
+    );
+  }
+  return registryLoaderPromise;
+}
+
 // info 工具调用代理 — 主进程执行 worker 请求的工具调用
 export class ToolCallProxy {
-  // info 工具注册表（默认使用全局单例）
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private readonly registry: any;
+  // info 工具注册表（构造注入优先，未注入时首次调用懒加载全局单例）
+  private readonly registry: ToolCallProxyOptions['registry'] | null;
 
   constructor(options?: ToolCallProxyOptions) {
-    this.registry = options?.registry ?? getToolRegistry();
+    this.registry = options?.registry ?? null;
   }
 
   // info 处理 worker 的 callTool 消息
@@ -32,9 +45,11 @@ export class ToolCallProxy {
     ctx: ToolExecContext,
   ): Promise<void> {
     const { requestId, name, params } = message;
+    // info 首次调用时解析全局注册表（懒加载打破循环依赖）
+    const registry = this.registry ?? (await getGlobalRegistryLoader());
 
     try {
-      const entry = this.registry.getByName(name);
+      const entry = registry.getByName(name);
       if (!entry) {
         throw new Error(`Tool not found: ${name}`);
       }

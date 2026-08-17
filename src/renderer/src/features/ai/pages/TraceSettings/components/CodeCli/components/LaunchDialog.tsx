@@ -30,6 +30,8 @@ export interface LaunchDialogProps {
   onLaunch: () => void;
   // info 启动中
   launching: boolean;
+  // info 工具是否已安装（未安装时禁用启动，引导先安装）
+  installed?: boolean;
 }
 
 // info 表单区域容器
@@ -68,9 +70,10 @@ export function LaunchDialog({
   onSelectTerminal,
   onLaunch,
   launching,
+  installed = true,
 }: LaunchDialogProps) {
-  // info 是否可启动（需已选择工作目录）
-  const canLaunch = !!directory;
+  // info 是否可启动（需已选择工作目录 + 工具已安装；未安装需先完成安装）
+  const canLaunch = !!directory && installed;
 
   return (
     <Modal
@@ -88,8 +91,9 @@ export function LaunchDialog({
           onClick={onLaunch}
           loading={launching}
           disabled={!canLaunch}
+          title={!installed ? '请先安装该 CLI 工具后再启动' : undefined}
         >
-          启动
+          {installed ? '启动' : '未安装'}
         </Button>,
       ]}
       getContainer={() => document.getElementById('ai-content-wrapper')!}
