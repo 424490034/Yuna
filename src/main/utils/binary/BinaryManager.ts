@@ -14,6 +14,7 @@ import { join, resolve } from 'path';
 import { tmpdir } from 'os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { createRequire } from 'node:module';
 import { getBinaryName } from './binaryResolver';
 import {
   getRuntimeBinDir,
@@ -46,17 +47,31 @@ const BUNDLED_TOOLS: Array<{
  * 开发时：<projectRoot>/resources/binaries/<platform>/
  * 打包后：<resources>/binaries/<platform>/
  */
+// 编译为 CJS 后 __filename 可用（jest 与 electron-vite 构建均满足），避免 import.meta 在 jest 下转译失败
+const nodeRequire = createRequire(__filename);
+
+/**
+ * Electron app 最小访问器
+ * Electron 环境返回真实 app（dev: getAppPath=项目根 / packaged: isPackaged=true）
+ * 非 Electron（jest 单测）回退为 cwd（项目根），isPackaged=false
+ */
+function getElectronAppLike(): { isPackaged: boolean; getAppPath: () => string } {
+  if (process.versions?.electron) {
+    const { app } = nodeRequire('electron') as typeof import('electron');
+    return { isPackaged: app.isPackaged, getAppPath: () => app.getAppPath() };
+  }
+  return { isPackaged: false, getAppPath: () => process.cwd() };
+}
+
 function getBundledDir(): string {
   const platformDir = `${process.platform}-${process.arch}`;
-  try {
-    if (process.resourcesPath) {
-      return resolve(join(process.resourcesPath, 'binaries', platformDir));
-    }
-  } catch {
-    // 非 Electron 环境
+  const app = getElectronAppLike();
+  // 打包环境：extraResources 将 resources/binaries → <resources>/binaries
+  if (app.isPackaged && process.resourcesPath) {
+    return resolve(join(process.resourcesPath, 'binaries', platformDir));
   }
-  // 开发环境：从 main 目录回溯到项目根
-  return resolve(join(__dirname, '..', '..', '..', '..', 'resources', 'binaries', platformDir));
+  // 开发/测试环境：项目根 resources/binaries
+  return resolve(join(app.getAppPath(), 'resources', 'binaries', platformDir));
 }
 
 /**
@@ -74,33 +89,61 @@ function readVersionMarker(filePath: string): string | null {
 // promisify 化的 execFile，用于异步执行 mise 命令
 const execFileAsync = promisify(execFile);
 
+// mise node 就绪 promise 单例，多个消费入口并发调用时共享同一下载任务
+let miseNodeReadyPromise: Promise<void> | null = null;
+
+// 等待 initBinaryManager 解包 mise.exe 的超时与轮询间隔
+// 首次安装时 Gateway 自动启动（deploySkillsAndStartGateway）可能早于 initBinaryManager 完成，
+// 消费入口在 mise.exe 尚缺时轮询等待其出现，避免误判"缺失"而跳过 node 下载
+const MISE_BIN_WAIT_TIMEOUT_MS = 30_000;
+const MISE_BIN_POLL_INTERVAL_MS = 250;
+
 /**
- * 确保 mise node runtime 已安装（幂等）
- * 内置 node 移除后，OpenClaw 引擎启动/AI 命令执行均依赖 mise node，
- * 启动时缺失则自动安装，避免首次调用时意外失败
+ * 确保 mise node runtime 已安装（幂等单例）
+ * 内置 node 移除后，OpenClaw 引擎启动/CLI 终端/ACP 会话均依赖 mise node，
+ * 消费入口启动前 await 本函数，保证 node 下载完成后再启动 openclaw；
+ * 下载失败或 mise 二进制缺失时重置单例允许下次重试，永不 reject，调用方自行判断 node 是否可用
  */
-async function ensureMiseNodeRuntime(): Promise<void> {
-  try {
-    if (existsSync(getMiseNodeExecutablePath())) {
-      console.log(`${LOG_PREFIX} mise node ${MISE_NODE_VERSION} already installed`);
-      return;
-    }
-    const miseBin = getMiseExecutablePath();
-    if (!existsSync(miseBin)) {
-      console.log(`${LOG_PREFIX} mise binary missing, skip node runtime ensure`);
-      return;
-    }
-    console.log(`${LOG_PREFIX} Installing mise node ${MISE_NODE_VERSION}...`);
-    await execFileAsync(miseBin, ['use', '-g', `node@${MISE_NODE_VERSION}`], {
-      cwd: tmpdir(),
-      env: { ...process.env, ...getBinaryExecutionEnv() },
-      timeout: 900_000,
-      windowsHide: true,
-    });
-    console.log(`${LOG_PREFIX} mise node ${MISE_NODE_VERSION} installed`);
-  } catch (err) {
-    console.error(`${LOG_PREFIX} Failed to ensure mise node:`, err);
+export function ensureMiseNodeReady(): Promise<void> {
+  if (!miseNodeReadyPromise) {
+    miseNodeReadyPromise = (async () => {
+      try {
+        if (existsSync(getMiseNodeExecutablePath())) {
+          console.log(`${LOG_PREFIX} mise node ${MISE_NODE_VERSION} already installed`);
+          return;
+        }
+        const miseBin = getMiseExecutablePath();
+        if (!existsSync(miseBin)) {
+          // 首次安装时 initBinaryManager 可能尚未解包 mise.exe，轮询等待其出现
+          const deadline = Date.now() + MISE_BIN_WAIT_TIMEOUT_MS;
+          while (!existsSync(miseBin) && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, MISE_BIN_POLL_INTERVAL_MS));
+          }
+          if (!existsSync(miseBin)) {
+            // 等待超时仍未解包：不缓存 resolved，允许 initBinaryManager 完成后的下次调用重试
+            console.log(
+              `${LOG_PREFIX} mise binary missing after wait, skip node runtime ensure`,
+            );
+            miseNodeReadyPromise = null;
+            return;
+          }
+        }
+        console.log(`${LOG_PREFIX} Installing mise node ${MISE_NODE_VERSION}...`);
+        await execFileAsync(miseBin, ['use', '-g', `node@${MISE_NODE_VERSION}`], {
+          cwd: tmpdir(),
+          env: { ...process.env, ...getBinaryExecutionEnv() },
+          timeout: 900_000,
+          windowsHide: true,
+        });
+        console.log(`${LOG_PREFIX} mise node ${MISE_NODE_VERSION} installed`);
+      } catch (err) {
+        console.error(`${LOG_PREFIX} Failed to ensure mise node:`, err);
+        // 下载失败时重置单例，允许下次调用重试
+        miseNodeReadyPromise = null;
+      }
+    })();
   }
+  return miseNodeReadyPromise;
 }
 
 /**
@@ -176,8 +219,9 @@ export async function initBinaryManager(): Promise<void> {
     console.log(`${LOG_PREFIX} Bundled directory not found: ${bundledDir}, skipping extraction`);
   }
 
-  // 内置 node 迁移到 mise 后，启动时兜底预装 node runtime
-  await ensureMiseNodeRuntime();
+  // 内置 node 迁移到 mise 后，后台预热预装 node runtime（不阻塞启动；
+  // openclaw 各消费入口启动前会 await ensureMiseNodeReady 等待下载完成）
+  void ensureMiseNodeReady();
 }
 
 export default { initBinaryManager };

@@ -16,11 +16,13 @@ import {
 } from 'node:fs';
 import { spawn, type ForkOptions } from 'node:child_process';
 import { homedir } from 'node:os';
-import { delimiter, join, dirname } from 'node:path';
+import { join, dirname } from 'node:path';
 import { getOpenClawDir, getOpenClawEntryPath } from './paths';
 import { logger } from './logger';
 import { UPDATE_USER_PATH_SCRIPT_PATH } from '../../../config/config';
-import { getMiseNodeExecutablePath } from '../../binary/binaryEnv';
+import { getMiseNodeExecutablePath, getMiseNodeBinDir } from '../../binary/binaryEnv';
+import { ensureMiseNodeReady } from '../../binary/BinaryManager';
+import { prependPathEntry } from './env-path';
 
 // ── Quoting helpers ──────────────────────────────────────────────────────────
 
@@ -78,9 +80,8 @@ export function getOpenClawCliCommand(): string {
       return `& ${quoteForPowerShell(miseNode)} ${quoteForPowerShell(getOpenClawEntryPath())}`;
     }
 
-    const execPath = process.execPath;
     const entryPath = getOpenClawEntryPath();
-    return `$env:ELECTRON_RUN_AS_NODE=1; & ${quoteForPowerShell(execPath)} ${quoteForPowerShell(entryPath)}`;
+    return `node ${quoteForPowerShell(entryPath)}`;
   }
 
   /* macOS/Linux 检查 ~/.local/bin/openclaw */
@@ -128,12 +129,11 @@ export function getOpenClawCliCommand(): string {
       }
     }
 
-    const execPath = process.execPath;
     const entryPath = getOpenClawEntryPath();
     if (platform === 'win32') {
-      return `$env:ELECTRON_RUN_AS_NODE=1; & ${quoteForPowerShell(execPath)} ${quoteForPowerShell(entryPath)}`;
+      return `node ${quoteForPowerShell(entryPath)}`;
     }
-    return `ELECTRON_RUN_AS_NODE=1 ${quoteForPosix(execPath)} ${quoteForPosix(entryPath)}`;
+    return `node ${quoteForPosix(entryPath)}`;
   }
 
   /* 兜底：使用 node 直接执行入口文件 */
@@ -155,29 +155,28 @@ export type OpenClawCliSpawnSpec = {
 };
 
 /**
- * 解析「执行 OpenClaw CLI」的 spawn 规格（参考 ClawX openclaw-cli.ts）。
- * 优先级：
- *  ① mise node（mise 托管，版本固定且满足 openclaw 门槛）
- *  ② Electron 运行时（ELECTRON_RUN_AS_NODE=1，Electron 自带 Node 满足门槛）
- *  ③ 系统 node（兜底）
+ * 解析「执行 OpenClaw CLI」的 spawn 规格。
+ * openclaw 引擎不支持 Electron node，仅使用 mise 托管 node；
+ * node 缺失（未下载/下载失败）时抛明确错误，调用方应在启动前 await 确保就绪
  */
 export function getOpenClawCliSpawnSpec(): OpenClawCliSpawnSpec {
   const entryPath = getOpenClawEntryPath();
-
   const miseNode = getMiseNodePath();
-  if (miseNode) {
-    return { command: miseNode, args: [entryPath] };
+  if (!miseNode) {
+    throw new Error(
+      'mise node 未就绪，无法启动 OpenClaw CLI（请检查网络或镜像配置后重试）',
+    );
   }
+  return { command: miseNode, args: [entryPath] };
+}
 
-  if (process.versions?.electron) {
-    return {
-      command: process.execPath,
-      args: [entryPath],
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-    };
-  }
-
-  return { command: 'node', args: [entryPath] };
+/**
+ * 获取 OpenClaw CLI spawn 规格（异步版）
+ * 先等待 mise node 下载完成，再解析规格，保证 openclaw 使用托管 node
+ */
+export async function getOpenClawCliSpawnSpecAsync(): Promise<OpenClawCliSpawnSpec> {
+  await ensureMiseNodeReady();
+  return getOpenClawCliSpawnSpec();
 }
 
 type OpenClawEmbeddedForkOptions = ForkOptions & { windowsHide?: boolean };
@@ -188,54 +187,19 @@ export type OpenClawEmbeddedForkSpec = {
   options: OpenClawEmbeddedForkOptions;
 };
 
-function fileExists(path: string): boolean {
-  return existsSync(path);
-}
-
-function getExecutableFromPath(command: string): string | null {
-  const pathEnv = process.env.PATH || '';
-  for (const dir of pathEnv.split(delimiter)) {
-    if (!dir) continue;
-    const candidate = join(dir, command);
-    if (fileExists(candidate)) return candidate;
-  }
-  return null;
-}
-
-function getDevNodeExecPath(): string | null {
-  const nodeCommand = process.platform === 'win32' ? 'node.exe' : 'node';
-  return getExecutableFromPath(nodeCommand);
-}
-
 /**
  * 解析嵌入式启动 OpenClaw 时使用的可执行文件路径。
- *
- * - 优先 mise node（dev 与打包统一，版本固定且满足 openclaw 门槛）。
- * - 开发模式回退：从 PATH 解析独立的 node 可执行文件；纯 Node 环境回退到 process.execPath。
- * - 打包模式 + macOS：使用 ClawX Helper（ELECTRON_RUN_AS_NODE=1）。
- * - 其他：回退到当前进程的可执行文件（Electron 需要 ELECTRON_RUN_AS_NODE=1）。
+ * openclaw 引擎不支持 Electron node，仅使用 mise 托管 node；
+ * node 缺失（未下载/下载失败）时抛明确错误，调用方应在启动前 await 确保就绪
  */
 function getOpenClawEmbeddedExecPath(): { execPath: string; electronRunAsNode: boolean } {
   const miseNode = getMiseNodePath();
-  if (miseNode) return { execPath: miseNode, electronRunAsNode: false };
-
-  if (!app.isPackaged) {
-    const nodeExecPath = getDevNodeExecPath();
-    if (nodeExecPath) return { execPath: nodeExecPath, electronRunAsNode: false };
-    if (process.versions?.electron) {
-      throw new Error('Node executable not found on PATH for embedded OpenClaw launch');
-    }
+  if (!miseNode) {
+    throw new Error(
+      'mise node 未就绪，无法启动嵌入式 OpenClaw（请检查网络或镜像配置后重试）',
+    );
   }
-
-  if (app.isPackaged && process.platform === 'darwin') {
-    const helperPath = getPackagedMacOSHelperPath();
-    if (!helperPath) {
-      throw new Error('Yuna Helper executable not found for embedded OpenClaw launch');
-    }
-    return { execPath: helperPath, electronRunAsNode: true };
-  }
-
-  return { execPath: process.execPath, electronRunAsNode: Boolean(process.versions?.electron) };
+  return { execPath: miseNode, electronRunAsNode: false };
 }
 
 /**
@@ -253,6 +217,12 @@ export function getOpenClawEmbeddedForkSpec(args: string[] = []): OpenClawEmbedd
     OPENCLAW_EMBEDDED_IN: 'YunaPlatform',
     OPENCLAW_EXEC_SHELL_SNAPSHOT: '0',
   };
+
+  // 引擎内部 spawn node/npm/npx 时命中 mise 托管版本（与 Gateway 启动的 PATH 注入一致）
+  const miseNodeBinDir = getMiseNodeBinDir();
+  if (miseNodeBinDir && existsSync(miseNodeBinDir)) {
+    Object.assign(env, prependPathEntry(env, miseNodeBinDir).env);
+  }
 
   if (electronRunAsNode) {
     env.ELECTRON_RUN_AS_NODE = '1';
@@ -274,6 +244,17 @@ export function getOpenClawEmbeddedForkSpec(args: string[] = []): OpenClawEmbedd
   };
 }
 
+/**
+ * 获取嵌入式启动 OpenClaw 的 fork 规格（异步版）
+ * 先等待 mise node 下载完成，再解析规格，保证 openclaw 使用托管 node
+ */
+export async function getOpenClawEmbeddedForkSpecAsync(
+  args: string[] = [],
+): Promise<OpenClawEmbeddedForkSpec> {
+  await ensureMiseNodeReady();
+  return getOpenClawEmbeddedForkSpec(args);
+}
+
 // ── Shim-based CLI install (方案 C) ─────────────────────────────────────────
 
 /* shim 目录：~/.openclaw/bin */
@@ -281,27 +262,15 @@ function getShimDir(): string {
   return join(homedir(), '.openclaw', 'bin');
 }
 
-/* 获取 node 可执行文件路径（用于 shim 脚本）：优先 mise node，回退 Electron Helper / 当前进程 */
+/* 获取 node 可执行文件路径（用于 shim 脚本）：仅 mise node，缺失抛错 */
 function getNodeExecPath(): string {
   const miseNode = getMiseNodePath();
-  if (miseNode) return miseNode;
-
-  if (app.isPackaged) {
-    /* macOS/Linux 打包模式使用 Electron Helper */
-    if (process.platform === 'darwin') {
-      const appName = app.getName();
-      const helperName = `${appName} Helper`;
-      const helperPath = join(
-        dirname(process.execPath),
-        '../Frameworks',
-        `${helperName}.app`,
-        'Contents/MacOS',
-        helperName,
-      );
-      if (existsSync(helperPath)) return helperPath;
-    }
+  if (!miseNode) {
+    throw new Error(
+      'mise node 未就绪，无法创建 OpenClaw CLI shim（请检查网络或镜像配置后重试）',
+    );
   }
-  return process.execPath;
+  return miseNode;
 }
 
 /* 创建 Windows shim 脚本 (~/.openclaw/bin/openclaw.cmd) */
@@ -320,11 +289,10 @@ function createWindowsShim(): string {
     `nodeExec exists: ${existsSync(nodeExec)}, entryPath exists: ${existsSync(entryPath)}`,
   );
 
-  /* Windows cmd 脚本内容 */
+  /* Windows cmd 脚本内容（mise node 直跑，无需 ELECTRON_RUN_AS_NODE） */
   const content = [
     '@echo off',
     'setlocal',
-    `set ELECTRON_RUN_AS_NODE=1`,
     `set OPENCLAW_NO_RESPAWN=1`,
     `set OPENCLAW_EMBEDDED_IN=YunaPlatform`,
     `set "_NODE_EXEC=${nodeExec}"`,
@@ -350,7 +318,7 @@ function createUnixShim(): string {
   mkdirSync(shimDir, { recursive: true });
 
   const envLine =
-    'export ELECTRON_RUN_AS_NODE=1\nexport OPENCLAW_NO_RESPAWN=1\nexport OPENCLAW_EMBEDDED_IN=YunaPlatform\n';
+    'export OPENCLAW_NO_RESPAWN=1\nexport OPENCLAW_EMBEDDED_IN=YunaPlatform\n';
   const content = [
     '#!/bin/bash',
     envLine,
@@ -376,21 +344,6 @@ function getWindowsPowerShellPath(): string {
     'v1.0',
     'powershell.exe',
   );
-}
-
-/* 获取打包模式下 macOS Helper 可执行文件路径（用于以 ELECTRON_RUN_AS_NODE 方式启动 OpenClaw） */
-function getPackagedMacOSHelperPath(): string | null {
-  if (process.platform !== 'darwin' || !app.isPackaged) return null;
-  const appName = app.getName();
-  const helperName = `${appName} Helper`;
-  const helperPath = join(
-    dirname(process.execPath),
-    '../Frameworks',
-    `${helperName}.app`,
-    'Contents/MacOS',
-    helperName,
-  );
-  return existsSync(helperPath) ? helperPath : null;
 }
 
 /* 调用 update-user-path.ps1 脚本的安全封装（同步等待完成，确保 WM_SETTINGCHANGE 广播生效） */
@@ -795,11 +748,15 @@ export async function autoInstallCliIfNeeded(
 
 // ── Completion helpers ───────────────────────────────────────────────────────
 
-/* 获取用于 CLI 执行的 Node 可执行文件路径 */
+/* 获取用于 CLI 执行的 Node 可执行文件路径：仅 mise node，缺失抛错（openclaw 不支持 Electron node） */
 function getNodeExecForCli(): string {
-  const helperPath = getPackagedMacOSHelperPath();
-  if (helperPath) return helperPath;
-  return process.execPath;
+  const miseNode = getMiseNodePath();
+  if (!miseNode) {
+    throw new Error(
+      'mise node 未就绪，无法执行 OpenClaw completion（请检查网络或镜像配置后重试）',
+    );
+  }
+  return miseNode;
 }
 
 /* 生成 completion 缓存（后台执行，不阻塞主流程） */
@@ -812,7 +769,6 @@ export function generateCompletionCache(): void {
   const child = spawn(execPath, [entryPath, 'completion', '--write-state'], {
     env: {
       ...process.env,
-      ELECTRON_RUN_AS_NODE: '1',
       OPENCLAW_NO_RESPAWN: '1',
       OPENCLAW_EMBEDDED_IN: 'YunaPlatform',
     },
@@ -848,7 +804,6 @@ export function installCompletionToProfile(): void {
   const child = spawn(execPath, [entryPath, 'completion', '--install', '-y'], {
     env: {
       ...process.env,
-      ELECTRON_RUN_AS_NODE: '1',
       OPENCLAW_NO_RESPAWN: '1',
       OPENCLAW_EMBEDDED_IN: 'YunaPlatform',
     },

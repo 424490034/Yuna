@@ -22,7 +22,7 @@ import type {
   AcpPermissionRequestEnvelope,
   AcpSessionUpdateEnvelope,
 } from '../../shared/acp-chat/types';
-import { getOpenClawEmbeddedForkSpec } from '../../utils/openclaw-cli';
+import { getOpenClawEmbeddedForkSpecAsync } from '../../utils/openclaw-cli';
 import { type GatewayPairingRpcClient } from '../../utils/control-ui-device-pairing';
 import { logger } from '../../utils/logger';
 import { recordAcpTrace } from './acp-trace';
@@ -676,7 +676,8 @@ export class AcpChatService {
     // info ACP 子进程是本地 Gateway 客户端，必须显式注入启动此进程的 Gateway token，
     // 避免子进程回落到读取 openclaw.json 中的 fallback token（与运行时 Gateway 不一致）
     const gatewayToken = await getSetting('gatewayToken');
-    const spec = getOpenClawEmbeddedForkSpec(['acp']);
+    // 等待 mise node 就绪后再 fork ACP 子进程（openclaw 不支持 Electron node）
+    const spec = await getOpenClawEmbeddedForkSpecAsync(['acp']);
     const forked = fork(spec.modulePath, spec.args, {
       ...spec.options,
       env: { ...spec.options.env, OPENCLAW_GATEWAY_TOKEN: gatewayToken },

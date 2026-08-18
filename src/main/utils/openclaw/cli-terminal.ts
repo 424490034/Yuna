@@ -6,7 +6,7 @@ import { spawn, ChildProcess, execFile, execSync } from 'child_process';
 import { BrowserWindow } from 'electron';
 import { existsSync } from 'fs';
 import { getOpenClawEntryPath } from '../openclawPaths';
-import { getOpenClawCliSpawnSpec } from './utils/openclaw-cli';
+import { getOpenClawCliSpawnSpecAsync } from './utils/openclaw-cli';
 import { IpcMainKey } from '../../consts';
 import { logger } from './utils/logger';
 
@@ -59,8 +59,8 @@ export async function detectOpenClawEnv(): Promise<OpenClawEnvStatus> {
       };
     }
 
-    // 使用内置 node / Electron 运行时执行，避免依赖系统 node 版本
-    const spec = getOpenClawCliSpawnSpec();
+    // 等待 mise node 就绪后使用托管 node 执行，避免依赖系统 node 版本
+    const spec = await getOpenClawCliSpawnSpecAsync();
     const version = await new Promise<string>((resolve, reject) => {
       execFile(
         spec.command,
@@ -117,12 +117,23 @@ function forceKillProcessTree(pid: number): void {
  * @param sessionId 会话 ID
  * @param command 命令参数（如 "config list"）
  */
-export function executeCommand(
+export async function executeCommand(
   mainWindow: BrowserWindow,
   sessionId: string,
   command: string,
-): void {
-  const spec = getOpenClawCliSpawnSpec();
+): Promise<void> {
+  // 等待 mise node 就绪（下载失败时向终端反馈明确错误，不静默回退 Electron node）
+  const spec = await getOpenClawCliSpawnSpecAsync().catch((error) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(IpcMainKey.OpenClawCliSessionOutput, {
+        sessionId,
+        type: 'stderr',
+        content: `Error: ${error instanceof Error ? error.message : String(error)}\n`,
+      } as CliOutputEvent);
+    }
+    return null;
+  });
+  if (!spec) return;
 
   const commandArgs = command.trim().split(/\s+/);
   const fullArgs = [...spec.args, ...commandArgs];

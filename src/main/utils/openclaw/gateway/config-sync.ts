@@ -60,6 +60,7 @@ import {
   quarantineLegacyUpdateCheckState,
 } from '../utils/openclaw-upgrade-snapshot';
 import { stripSystemdSupervisorEnv } from './config-sync-env';
+import { getMiseNodeBinDir } from '../../binary/binaryEnv';
 
 function fsPath(filePath: string): string {
   if (process.platform !== 'win32') return filePath;
@@ -961,9 +962,18 @@ export async function prepareGatewayLaunchContext(
   const { NODE_OPTIONS: _ignoreNodeOptions, ...baseEnv } = process.env;
   void _ignoreNodeOptions;
   const baseEnvRecord = baseEnv as Record<string, string | undefined>;
-  const baseEnvPatched = binPathExists
-    ? prependPathEntry(baseEnvRecord, binPath).env
-    : baseEnvRecord;
+  // info PATH 前缀注入：先 uv（binPath），再 mise node 目录（openclaw 引擎内部
+  // spawn node/npm/npx 时命中 mise 托管版本；内置 node 移除后依赖此注入）
+  const pathPrefixes: string[] = [];
+  if (binPathExists) pathPrefixes.push(binPath);
+  const miseNodeBinDir = getMiseNodeBinDir();
+  if (miseNodeBinDir && existsSync(miseNodeBinDir)) {
+    pathPrefixes.push(miseNodeBinDir);
+  }
+  let baseEnvPatched = baseEnvRecord;
+  for (const dir of pathPrefixes) {
+    baseEnvPatched = prependPathEntry(baseEnvPatched, dir).env;
+  }
   const forkEnv: Record<string, string | undefined> = {
     ...stripSystemdSupervisorEnv(baseEnvPatched),
     ...providerEnv,

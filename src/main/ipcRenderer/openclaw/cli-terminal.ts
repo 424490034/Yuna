@@ -31,7 +31,10 @@ export function initCliTerminalIpc(window: BrowserWindow): void {
       if (!mainWindow || mainWindow.isDestroyed()) {
         return;
       }
-      executeCommand(mainWindow, sessionId, command);
+      executeCommand(mainWindow, sessionId, command).catch((error) => {
+        // 命令启动失败（如 mise node 未就绪）时记录日志，界面已由执行器反馈错误
+        console.error('[CliTerminal] executeCommand failed:', error);
+      });
     },
   );
 

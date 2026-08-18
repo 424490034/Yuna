@@ -70,6 +70,9 @@ import {
 import { runGatewayStartupSequence } from './startup-orchestrator';
 import { buildGatewayHealthSummary } from '../utils/gateway-health';
 import { DeployService } from '../../nodeServer/server/ai/aiKK/services/deployService';
+import { existsSync } from 'fs';
+import { ensureMiseNodeReady } from '../../binary/BinaryManager';
+import { getMiseNodeExecutablePath } from '../../binary/binaryEnv';
 
 export type GatewayHealthState = 'healthy' | 'degraded' | 'unresponsive';
 
@@ -1157,6 +1160,13 @@ export class GatewayManager extends EventEmitter {
    * Uses OpenClaw npm package from node_modules (dev) or resources (production)
    */
   private async startProcess(): Promise<void> {
+    // openclaw 引擎不支持 Electron node，必须等 mise node 就绪后再启动 Gateway
+    await ensureMiseNodeReady();
+    if (!existsSync(getMiseNodeExecutablePath())) {
+      throw new Error(
+        'mise node 未就绪，无法启动 OpenClaw Gateway（请检查网络或镜像配置后重试）',
+      );
+    }
     const launchContext = await prepareGatewayLaunchContext(this.status.port);
     await unloadLaunchctlGatewayService();
     this.processExitCode = null;
