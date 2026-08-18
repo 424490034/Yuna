@@ -4,15 +4,14 @@
 // info          cmd.exe 捕获不到这些输出，PowerShell 可以正确捕获
 // info 2. Node 18.20.2+ CVE-2024-27980 禁止直接 spawn .cmd/.bat，需用 cmd.exe /d /s /c 包装
 // info 3. node 解析策略（方案 D）：
-// info    - 全局 node 存在且版本 ≥ 18 → 自带 node 目录 append 到 PATH 末尾（全局优先）
-// info    - 全局 node 不存在 或 版本 < 18 → 自带 node 目录 prepend 到 PATH 头部（自带优先）
+// info    - 全局 node 存在且版本 ≥ 18 → mise node 目录 append 到 PATH 末尾（全局优先）
+// info    - 全局 node 不存在 或 版本 < 18 → mise node 目录 prepend 到 PATH 头部（mise node 兜底）
 // info    - npm.cmd/npx.cmd 内部通过 PATH 自动找到正确的 node，无需显式解析
-// info 路径解析参考 openclaw-cli.ts:getPackagedWindowsNodePath 与 uv-setup.ts:getBundledUvPath
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { app } from 'electron';
 import { resolvePowerShellPath, resolveShellFromPath } from '../../../shell';
+import { getMiseNodeBinDir } from '../../../binary/binaryEnv';
 
 /** shell 配置返回类型 */
 export type ShellConfig = {
@@ -169,31 +168,18 @@ export function getShellConfig(): ShellConfig {
 }
 
 /**
- * 获取项目自带 node 所在目录
- * 参考 uv-setup.ts:getBundledUvPath 与 openclaw-cli.ts:getPackagedWindowsNodePath
- * - 打包模式：process.resourcesPath/bin/
- * - 开发模式：app.getAppPath()/resources/bin/<platform-arch>/
+ * 获取 mise node 可执行文件所在目录（PATH 注入用）
+ * 内置 node 已迁移到 mise 托管（~/.yuan-platform/bin/mise/installs/node/<version>/），
+ * 由 BinaryManager.ensureMiseNodeRuntime 启动时幂等预装。
  * @returns 目录路径；不存在返回 null
  */
-export function getBundledNodeDir(): string | null {
-  const binName = process.platform === 'win32' ? 'node.exe' : 'node';
-  let bundledNodePath: string;
-  if (app.isPackaged) {
-    bundledNodePath = path.join(process.resourcesPath, 'bin', binName);
-  } else {
-    const target = `${process.platform}-${process.arch}`;
-    bundledNodePath = path.join(
-      app.getAppPath(),
-      'resources',
-      'bin',
-      target,
-      binName,
-    );
-  }
-  return fs.existsSync(bundledNodePath) ? path.dirname(bundledNodePath) : null;
+export function getMiseNodeDir(): string | null {
+  const binDir = getMiseNodeBinDir();
+  const nodeName = process.platform === 'win32' ? 'node.exe' : 'node';
+  return fs.existsSync(path.join(binDir, nodeName)) ? binDir : null;
 }
 
-/** 全局 node 最低可用版本（低于此版本则视为不可用，使用自带 node） */
+/** 全局 node 最低可用版本（低于此版本则视为不可用，使用 mise node 兜底） */
 export const MIN_GLOBAL_NODE_MAJOR_VERSION = 18;
 
 /** 全局 node 检测结果缓存 */

@@ -105,9 +105,12 @@ export const useInstallCodeCliTool = () =>
     { manual: true },
   );
 
-/** 升级工具 */
+/** 升级工具（支持指定版本定向升级；未传则重装 latest） */
 export const useUpgradeCodeCliTool = () =>
-  useRequest<{ data: { ok: boolean; message?: string; version?: string } }, { toolId: string }>(
+  useRequest<
+    { data: { ok: boolean; message?: string; version?: string } },
+    { toolId: string; targetVersion?: string }
+  >(
     {
       url: NodeIPCServerUrl.CodeCliUpgradeTool,
       method: 'post',

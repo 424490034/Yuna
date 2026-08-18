@@ -24,6 +24,7 @@ import {
   realpathSync,
 } from 'fs';
 import { fileURLToPath } from 'url';
+import { homedir } from 'os';
 import { cp as cpAsync } from 'fs/promises';
 import { createHash } from 'node:crypto';
 import { EXTRA_BUNDLED_PACKAGES } from './openclaw-bundle-config.mjs';
@@ -904,10 +905,23 @@ if (openclawSelfImportPatch.specifiersPatched > 0) {
 
 // 7c. 复制 npm-cli.js 到 openclaw 输出目录
 // electron-builder 的 extraResources 对 node_modules 有特殊过滤，打包后 npm-cli.js 可能丢失
-// 优先使用 resources/bin；如果本地还没预下载，就直接回退到当前 Node 安装目录
-const resourcesBinRoot = join(ROOT, 'resources', 'bin');
+// 优先使用 mise 托管的 node（内置 node 已迁移到 mise）；如果 mise node 未就绪，回退到当前 Node 安装目录
+const MISE_NODE_VERSION = '24.19.0';
+const miseNodeNpmCli = join(
+  homedir(),
+  '.yuan-platform',
+  'bin',
+  'mise',
+  'installs',
+  'node',
+  MISE_NODE_VERSION,
+  'node_modules',
+  'npm',
+  'bin',
+  'npm-cli.js',
+);
 const npmCliCandidates = [
-  join(resourcesBinRoot, `win32-${process.arch}`, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+  miseNodeNpmCli,
   join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
 ];
 const srcNpmCli = npmCliCandidates.find((candidate) => existsSync(candidate));
@@ -920,10 +934,10 @@ if (srcNpmCli) {
   if (existsSync(srcNpmPkg)) {
     cpSync(normWin(srcNpmPkg), normWin(join(OUTPUT, 'node_modules', 'npm', 'package.json')));
   }
-  const sourceLabel = srcNpmCli.startsWith(resourcesBinRoot) ? 'resources/bin' : '当前 Node 安装';
+  const sourceLabel = srcNpmCli === miseNodeNpmCli ? 'mise node' : '当前 Node 安装';
   console.log(`   复制了 npm-cli.js 到 openclaw/node_modules/npm/bin/（来源: ${sourceLabel}）`);
 } else {
-  console.warn('   ⚠️  npm-cli.js 在 resources/bin 和当前 Node 安装中都不存在，跳过复制');
+  console.warn('   ⚠️  npm-cli.js 在 mise node 和当前 Node 安装中都不存在，跳过复制');
 }
 
 // 8. 验证打包结果

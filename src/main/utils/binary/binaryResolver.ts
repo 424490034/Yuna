@@ -47,7 +47,7 @@ export function getBundledBinariesDir(): string {
  * 路径：resources/bin/<platform>/
  * 开发时：<appRoot>/resources/bin/<platform>/
  * 打包后：<resources>/bin/<platform>/
- * 对应工具：uv、node
+ * 对应工具：uv
  */
 export function getBundledBinDir(): string {
   const platformDir = `${process.platform}-${process.arch}`;

@@ -50,7 +50,6 @@
     "build:autopilot-iife": "node scripts/bundle-autopilot-iife.mjs",
     "skills:update": "node scripts/bundle-preinstalled-skills.mjs --update",
     "uv:download": "node scripts/download-binaries.js",
-    "node:download": "node scripts/download-binaries.js",
     "agent-browser:download": "node scripts/download-bundled-agent-browser.mjs",
     "binaries:download": "node scripts/download-binaries.js",
     "download:binaries": "node scripts/download-binaries.js && pnpm run install:exe",

@@ -531,18 +531,29 @@ module.exports = async function afterPack(context) {
 
   // 2. 复制 bundled npm 生态（node_modules/npm、node_modules/corepack）
   //    electron-builder 遵守 .gitignore 中的 "node_modules/" 规则，extraResources
-  //    复制时会静默跳过 node_modules 目录，因此必须在 afterPack 阶段手动复制
-  const binSrcNM = join(projectRoot, 'resources', 'bin', `${platform}-${arch}`, 'node_modules');
+  //    复制时会静默跳过 node_modules 目录，因此必须在 afterPack 阶段手动复制。
+  //    内置 node 已迁移到 mise，打包机从当前 Node 安装复制 npm 生态（保留旧残留目录兼容）。
+  const npmSourceCandidates = [
+    join(projectRoot, 'resources', 'bin', `${platform}-${arch}`, 'node_modules'),
+    join(dirname(process.execPath), 'node_modules'),
+  ];
+  const binSrcNM = npmSourceCandidates.find((c) => existsSync(join(c, 'npm')));
   const binDestNM = join(resourcesDir, 'bin', 'node_modules');
-  if (existsSync(binSrcNM)) {
-    const npmDepCount = readdirSync(binSrcNM, { withFileTypes: true })
-      .filter((d) => d.isDirectory())
-      .length;
-    console.log(`[after-pack] Copying ${npmDepCount} bundled npm packages to ${binDestNM} ...`);
-    cpSync(binSrcNM, binDestNM, { recursive: true });
+  if (binSrcNM) {
+    for (const pkg of ['npm', 'corepack']) {
+      const srcPkg = join(binSrcNM, pkg);
+      if (!existsSync(srcPkg)) {
+        if (pkg === 'npm') {
+          console.warn(`[after-pack] ⚠️  npm not found in ${binSrcNM} → bundled npm skipped.`);
+          break;
+        }
+        continue;
+      }
+      cpSync(srcPkg, join(binDestNM, pkg), { recursive: true });
+    }
     console.log('[after-pack] ✅ bundled npm ecosystem copied.');
   } else {
-    console.warn('[after-pack] ⚠️  resources/bin/<arch>/node_modules not found → bundled npm skipped. Run pnpm run node:download first.');
+    console.warn('[after-pack] ⚠️  npm not found in current Node installation or resources/bin → bundled npm skipped.');
   }
 
   const missingRuntimePackages = ELECTRON_MAIN_RUNTIME_PACKAGES.filter((pkgName) => {
@@ -688,7 +699,7 @@ module.exports = async function afterPack(context) {
     const asarUnpackedNM = join(asarUnpackedDir, 'node_modules');
     if (existsSync(asarUnpackedNM)) {
       const allNMdirs = [asarUnpackedNM];
-      function collectNestedNM(currentDir) {
+      const collectNestedNM = (currentDir) => {
         let entries;
         try { entries = readdirSync(normWin(currentDir), { withFileTypes: true }); } catch { return; }
         for (const entry of entries) {
@@ -699,7 +710,7 @@ module.exports = async function afterPack(context) {
           }
           collectNestedNM(fullPath);
         }
-      }
+      };
       collectNestedNM(asarUnpackedNM);
       console.log(`[after-pack] Found ${allNMdirs.length} node_modules directories in app.asar.unpacked`);
 

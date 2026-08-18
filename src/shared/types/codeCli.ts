@@ -58,6 +58,8 @@ export interface CodeCliToolState {
   version?: string;
   latestVersion?: string;
   installStatus: InstallStatus;
+  // info 安装失败错误消息（持久化，重启/刷新后失败原因仍可见）
+  installError?: string;
 }
 
 // info 连接对账结果（matches 为 null 表示无对账意义：无当前供应商 / own-login / 非文件配置工具）

@@ -35,10 +35,10 @@ describe('binaryEnv', () => {
     });
   });
   describe('getBinarySearchDirs', () => {
-    it('should return shims dir first, then runtime bin dir', () => {
+    it('should return mise shims dir first, then runtime bin dir', () => {
       const dirs = getBinarySearchDirs();
       expect(dirs).toHaveLength(2);
-      expect(dirs[0]).toBe(join(RUNTIME_BIN, 'shims'));
+      expect(dirs[0]).toBe(join(RUNTIME_BIN, 'mise', 'shims'));
       expect(dirs[1]).toBe(RUNTIME_BIN);
     });
   });
@@ -65,8 +65,12 @@ describe('binaryEnv', () => {
     });
   });
   describe('getBinaryExecutionEnv', () => {
-    it('should return empty object', () => {
-      expect(getBinaryExecutionEnv()).toEqual({});
+    it('should return MISE isolation env pointing to runtime bin/mise', () => {
+      const env = getBinaryExecutionEnv();
+      expect(env.MISE_DATA_DIR).toBe(join(RUNTIME_BIN, 'mise'));
+      expect(env.MISE_SHIMS_DIR).toBe(join(RUNTIME_BIN, 'mise', 'shims'));
+      expect(env.MISE_YES).toBe('1');
+      expect(env.MISE_NO_ANALYTICS).toBe('1');
     });
   });
   describe('dedupePathSegments', () => {
@@ -91,7 +95,7 @@ describe('binaryEnv', () => {
       const existingPath = '/usr/bin' + SEP + '/usr/local/bin';
       const merged = mergeBinaryExecutionEnv(existingPath);
       const segments = merged.split(SEP);
-      expect(segments[0]).toBe(join(RUNTIME_BIN, 'shims'));
+      expect(segments[0]).toBe(join(RUNTIME_BIN, 'mise', 'shims'));
       expect(segments[1]).toBe(RUNTIME_BIN);
     });
   });
@@ -100,7 +104,7 @@ describe('binaryEnv', () => {
       const env = getBinaryEnv();
       expect(env.PATH).toBeDefined();
       expect(env.PATH).toContain(RUNTIME_BIN);
-      expect(env.PATH).toContain(join(RUNTIME_BIN, 'shims'));
+      expect(env.PATH).toContain(join(RUNTIME_BIN, 'mise', 'shims'));
     });
   });
 });
