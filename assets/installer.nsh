@@ -254,11 +254,10 @@ FunctionEnd
 
         IfFileExists "$INSTDIR\resources\openclaw\skills\" 0 _openclaw_skills_clean
             DetailPrint "Removing stale bundled OpenClaw skills from previous install..."
+            nsExec::ExecToStack 'cmd.exe /c rd /s /q "$INSTDIR\resources\openclaw\skills"'
+            Pop $0
+            Pop $1
             RMDir /r "$INSTDIR\resources\openclaw\skills"
-            IfFileExists "$INSTDIR\resources\openclaw\skills\" 0 _openclaw_skills_clean
-                nsExec::ExecToStack 'cmd.exe /c rd /s /q "$INSTDIR\resources\openclaw\skills"'
-                Pop $0
-                Pop $1
         _openclaw_skills_clean:
     !endif
 !macroend
@@ -754,10 +753,14 @@ FunctionEnd
     DeleteRegKey HKCR ".webp"
     DeleteRegKey HKCR "webp_file"
 
-    ; 删除安装目录
+    ; 删除安装目录：先用系统原生 rd 快速删除 openclaw 及插件的大量小文件，再用 RMDir /r 兜底清理残留
     Push $INSTDIR
     Call un.YuanCheckProductInstallDir
     ${if} $R4 == 1
+        DetailPrint "Removing installation directory..."
+        nsExec::ExecToStack 'cmd.exe /c rd /s /q "$INSTDIR"'
+        Pop $0
+        Pop $1
         RMDir /r "$INSTDIR"
     ${else}
         DetailPrint "Skipping uninstall directory removal because it is not a Yuan installation: $INSTDIR"

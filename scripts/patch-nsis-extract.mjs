@@ -39,6 +39,9 @@ const PATCHED_EXTRACT_MACRO = [
   '    ; Clean stale chunk files from previous installs (resources/openclaw/dist)',
   '    ; This prevents runtime pollution from old runtime-*.js files',
   '    ; when skipUninstallOldVersion patch is enabled',
+  '    nsExec::ExecToStack \'cmd.exe /c rd /s /q "$INSTDIR\\resources\\openclaw\\dist"\'',
+  '    Pop $0',
+  '    Pop $1',
   '    RMDir /r "$INSTDIR\\resources\\openclaw\\dist"',
   '    ClearErrors',
   '    Nsis7z::Extract "${FILE}"',
@@ -99,7 +102,7 @@ function isTemplateHealthy(content) {
     && content.includes('$(decompressionFailed)')
     && content.includes('SetErrorLevel 2')
     && content.includes('Quit')
-    && content.includes('RMDir /r "$INSTDIR\\resources\\openclaw\\dist"')
+    && content.includes('rd /s /q "$INSTDIR\\resources\\openclaw\\dist"')
     && !content.includes('$(appCannotBeClosed)')
     && !content.includes(LEGACY_CONTINUE_ON_EXTRACT_FAILURE);
 }
