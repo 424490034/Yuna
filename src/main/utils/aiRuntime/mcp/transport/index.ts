@@ -10,7 +10,7 @@ import {
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { aiLogger } from '../../../logger';
@@ -214,26 +214,39 @@ function expandWindowsEnvVars(value: string, env: Record<string, string>): strin
   });
 }
 
+// info 读取注册表中 Path 值（基于内置 reg 命令，替代无法安装的原生依赖 registry-js）
+// info reg query 输出形如 `    Path    REG_EXPAND_SZ    C:\...`，值名大小写不敏感
+async function readRegistryPathValue(hive: string, subkey: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile(
+      'reg',
+      ['query', `${hive}\\${subkey}`, '/v', 'Path'],
+      { windowsHide: true, timeout: COMMAND_LOOKUP_TIMEOUT_MS },
+      (error, stdout) => {
+        if (error) {
+          resolve(null);
+          return;
+        }
+        const line = stdout
+          .split(/\r?\n/)
+          .map((item) => item.trim())
+          .find((item) => /^Path\s+REG_(?:SZ|EXPAND_SZ)\s+\S/.test(item));
+        resolve(line ? line.replace(/^Path\s+REG_(?:SZ|EXPAND_SZ)\s+/, '') : null);
+      },
+    );
+  });
+}
+
 // info 从 Windows 注册表重读系统+用户 PATH（含 %VAR% 展开）
 // info process.env 的 PATH 是 GUI 启动时快照，不含之后新增安装目录
 // info 注册表读取失败时返回 null，由调用方回退 process.env
 async function readWindowsRegistryPath(env: Record<string, string>): Promise<string | null> {
   try {
-    const { HKEY, RegistryValueType, enumerateValuesSafe } = await import('registry-js');
-    const readPathValue = (hive: (typeof HKEY)[keyof typeof HKEY], subkey: string): string | null => {
-      const pathValue = enumerateValuesSafe(hive, subkey).find(
-        (value) =>
-          value.name.toLowerCase() === 'path' &&
-          (value.type === RegistryValueType.REG_SZ || value.type === RegistryValueType.REG_EXPAND_SZ),
-      );
-      return typeof pathValue?.data === 'string' ? pathValue.data : null;
-    };
-
-    const systemPath = readPathValue(
-      HKEY.HKEY_LOCAL_MACHINE,
+    const systemPath = await readRegistryPathValue(
+      'HKLM',
       'SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment',
     );
-    const userPath = readPathValue(HKEY.HKEY_CURRENT_USER, 'Environment');
+    const userPath = await readRegistryPathValue('HKCU', 'Environment');
     if (!systemPath && !userPath) return null;
     return expandWindowsEnvVars([systemPath, userPath].filter(Boolean).join(';'), env);
   } catch (err) {
