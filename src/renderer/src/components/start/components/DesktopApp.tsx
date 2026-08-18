@@ -15,7 +15,7 @@ import {
 } from '../../../apis/desktop';
 import { AllReducers } from '../../../reducers';
 import { useSystemInfoConfigContext } from '../../../providers/systemInfo';
-import { filterUserInstalledApps } from '../../../utils/desktopAppFilter';
+import { isDesktopLnk } from '../../../utils/desktopAppFilter';
 import { Color } from '../../../styles/Color';
 
 type WinApp = {
@@ -128,8 +128,8 @@ export const DesktopApp: React.FC = () => {
 
   const winDesktopApps = useMemo(() => {
     if (Array.isArray(desktopInfo.lnkFiles)) {
-      // 过滤：仅保留桌面 .lnk 快捷方式 + 用户自己安装的应用
-      return filterUserInstalledApps(desktopInfo.lnkFiles).map((item) => {
+      // 仅展示桌面来源的快捷方式（用户桌面 + 公共桌面），开始菜单应用不混入
+      return desktopInfo.lnkFiles.filter(isDesktopLnk).map((item) => {
         return {
           icon: item.iconPath?.replaceAll('\\', '/') || 'home',
           name: item.name,
