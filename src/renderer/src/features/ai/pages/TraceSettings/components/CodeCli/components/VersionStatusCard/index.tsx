@@ -1,6 +1,6 @@
 // info 编码 CLI 工具版本状态卡组件（安装/升级/卸载 + gateway 模式）
 // info 差异：无 mise source/applicationStatus 字段（简化），OpenClaw 工具以 gateway 模式渲染（启停 + 仪表盘）
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
 import { Button, Tag, Tooltip } from 'antd';
 import {
   ArrowUpOutlined,
@@ -23,6 +23,7 @@ import {
   InfoArea,
   InstallingRow,
   NameRow,
+  SrOnly,
   ToolIcon,
   ToolName,
   UpToDateBadge,
@@ -115,6 +116,8 @@ export function VersionStatusCard({
   const canUpgrade = isInstalled && status.canUpgrade;
   // info 安装/升级忙态
   const busy = isInstalling || isUpgrading;
+  // info 启动按钮禁用提示文案的锚点 id（aria-describedby 关联读屏文本）
+  const launchDisabledHintId = useId();
   // info 启动按钮不可用（未运行且不可启动）
   const launchUnavailable = !running && !canLaunch;
 
@@ -191,7 +194,7 @@ export function VersionStatusCard({
             </Button>
           )}
           {isInstalled && onRemove && !status.isSystemInstalled && (
-            // info 卸载按钮（系统安装不受托管，不渲染）
+            // info 卸载按钮（系统安装不受托管，不渲染；aria-label 供读屏识别纯图标按钮）
             <Button
               type="text"
               size="small"
@@ -199,22 +202,32 @@ export function VersionStatusCard({
               icon={<DeleteOutlined />}
               onClick={onRemove}
               disabled={busy}
+              aria-label={`卸载 ${toolName}`}
+              title={`卸载 ${toolName}`}
             />
           )}
           {isInstalled && (
-            // info 启动/停止按钮（未选择模型时禁用并提示）
+            // info 启动/停止按钮（未选择模型时禁用并提示；有提示时用 aria-disabled 保持可聚焦供读屏读取）
             <Tooltip title={launchUnavailable && launchDisabledHint ? launchDisabledHint : undefined}>
               <Button
                 size="small"
                 type={running ? 'default' : 'primary'}
                 icon={running ? <StopOutlined /> : <CaretRightOutlined />}
-                onClick={running ? onStop : onLaunch}
+                onClick={launchUnavailable ? undefined : running ? onStop : onLaunch}
                 loading={running ? stopping : launching}
-                disabled={busy || launchUnavailable}
+                disabled={busy || (launchUnavailable && !launchDisabledHint)}
+                aria-disabled={launchUnavailable && launchDisabledHint ? true : undefined}
+                aria-describedby={
+                  launchUnavailable && launchDisabledHint ? launchDisabledHintId : undefined
+                }
               >
                 {running ? '停止' : '启动'}
               </Button>
             </Tooltip>
+          )}
+          {launchUnavailable && launchDisabledHint && (
+            // info 屏幕阅读器提示文案（视觉隐藏，读屏可读）
+            <SrOnly id={launchDisabledHintId}>{launchDisabledHint}</SrOnly>
           )}
           {isInstalled && running && onOpenWebUi && (
             // info 打开 Web UI 按钮（DSH 运行态）

@@ -1246,6 +1246,8 @@ export enum NodeIPCServerUrl {
 
   // info 编码 CLI 配置管理
   CodeCliGetConfig = '/ai/code-cli/get-config',
+  // info 编码 CLI 轻量配置读取（仅 store 快照，供面板活跃期轮询，避免高频系统探测）
+  CodeCliGetConfigLite = '/ai/code-cli/get-config-lite',
   CodeCliSaveConfig = '/ai/code-cli/save-config',
   CodeCliInstallTool = '/ai/code-cli/install-tool',
   CodeCliRemoveTool = '/ai/code-cli/remove-tool',

@@ -12,6 +12,9 @@ import {
   uninstallPackage,
   getInstalledVersion,
   getLatestVersion,
+  findDependentPackages,
+  prunePackage,
+  invalidateLatestVersionCache,
 } from '../../../../aiRuntime/codeCli/packageManager';
 import { getAvailableTerminals } from '../../../../aiRuntime/codeCli/terminals';
 import { checkClaudeLogin } from '../../../../aiRuntime/codeCli/claudeLogin';
@@ -82,6 +85,12 @@ export async function getConfigHandler(): Promise<{ data: CodeCliConfigs }> {
     );
   }
   // info 返回最新（含系统安装回填/降级结果）
+  return { data: await CodeCliStore.getConfigs() };
+}
+
+// info 轻量读取配置（仅返回 store 快照，不做系统探测/状态回填）
+// info 供面板活跃期轮询使用：getConfigHandler 每次清缓存并重探系统 PATH，不适合高频调用
+export async function getConfigsLiteHandler(): Promise<{ data: CodeCliConfigs }> {
   return { data: await CodeCliStore.getConfigs() };
 }
 
@@ -159,6 +168,8 @@ export async function installToolHandler({
   // info 安装成功后失效系统探测缓存并刷新 shell 环境，避免会话内仍按旧 PATH 判定未安装
   if (result.ok) {
     await refreshSystemProbe();
+    // info 安装后失效最新版本缓存，下次查询按需刷新
+    invalidateLatestVersionCache(preset.packageName);
   }
   return {
     data: result,
@@ -181,9 +192,13 @@ export async function upgradeToolHandler({
       },
     };
   const result = await runPackageInstall(preset, 'updating', targetVersion);
-  // info 升级成功后同样失效系统探测缓存并刷新 shell 环境
+  // info 升级成功后失效系统探测缓存并刷新 shell 环境
   if (result.ok) {
     await refreshSystemProbe();
+    // info 升级后清理废弃旧版本安装（尽力而为，失败不影响升级结果）
+    await prunePackage(preset.packageName).catch(() => undefined);
+    // info 升级后失效最新版本缓存，下次查询按需刷新
+    invalidateLatestVersionCache(preset.packageName);
   }
   return {
     data: result,
@@ -209,6 +224,30 @@ export async function removeToolHandler({
       data: {
         ok: false,
         message: '系统安装的 CLI 不支持在面板中卸载',
+      },
+    };
+  }
+
+  // info fail-closed 预检：卸载属破坏性操作，先确认 mise 后端可读且无依赖牵连；
+  // info 扫描失败（mise 不可读/输出异常）时拒绝卸载，避免在状态不可确认时盲目执行 unuse/uninstall
+  let dependents: string[];
+  try {
+    dependents = await findDependentPackages(preset.packageName);
+  } catch (error) {
+    return {
+      data: {
+        ok: false,
+        message: `无法确认安装状态，已阻止卸载：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      },
+    };
+  }
+  if (dependents.length > 0) {
+    return {
+      data: {
+        ok: false,
+        message: `存在依赖该 CLI 的已安装工具，无法安全卸载：${dependents.join('、')}`,
       },
     };
   }

@@ -38,3 +38,18 @@ export const ConfigEditor = styled(Input.TextArea)`
 export const StyledSelect = styled(Select<string>)`
   width: 100%;
 `;
+
+// info 工具参数锁定容器（foreign 模式：禁用原生表单控件 + 阻断 antd 非原生控件交互 + 视觉降透明度）
+export const LockedFields = styled.fieldset`
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0.6;
+  pointer-events: none;
+`;
+
+// info foreign 提示条容器（与锁定字段保持间距）
+export const ForeignAlertWrap = styled.div`
+  margin-bottom: 12px;
+`;

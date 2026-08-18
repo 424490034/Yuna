@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { IpcMainKey } from '../../../../../../../consts/ipcRenderer';
 import {
   useGetCodeCliConfigs,
+  useGetCodeCliConfigsLite,
   useSaveCodeCliConfigs,
 } from '../../../../../../../apis/aiRuntime/codeCli';
 import {
@@ -17,6 +18,9 @@ import {
 // info 默认选中的工具
 const DEFAULT_TOOL = CodeCli.CLAUDE_CODE;
 
+// info 配置轮询间隔（面板活跃期 5s，对齐 DSH/网关轮询模式）
+const CONFIG_POLL_MS = 5000;
+
 // info 空工具状态（installStatus 为必填字段，默认未安装）
 const EMPTY_TOOL_STATE: CodeCliToolState = {
   providers: {},
@@ -25,7 +29,10 @@ const EMPTY_TOOL_STATE: CodeCliToolState = {
 };
 
 // info 读取工具状态（旧版 '' sentinel 规范化：读时把空串 modelId 归一为 null，写时自愈）
-function getToolState(toolId: CodeCliId, configs: CodeCliConfigs): CodeCliToolState {
+function getToolState(
+  toolId: CodeCliId,
+  configs: CodeCliConfigs,
+): CodeCliToolState {
   const state = configs[toolId] ?? EMPTY_TOOL_STATE;
   const legacyIds = Object.keys(state.providers).filter(
     (id) => (state.providers[id].modelId as string) === '',
@@ -51,6 +58,8 @@ export function useCodeCli() {
   // info 写队列串行化，防止并发写相互覆盖（后端 setConfigs 接收全量值而非更新函数）
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [, saveConfigs] = useSaveCodeCliConfigs();
+  // info 轻量配置快照拉取（面板活跃期轮询用，不走系统探测）
+  const [, fetchConfigsLite] = useGetCodeCliConfigsLite();
 
   // info 手动刷新配置（安装/升级/卸载后调用，同步后端最新 per-tool 状态）
   const refreshConfigs = useCallback(async () => {
@@ -73,6 +82,31 @@ export function useCodeCli() {
     }
   }, [configsRes.data]);
 
+  // info 面板活跃期轻量轮询：每 5s 同步后端 store 快照（对齐 DSH/网关轮询模式），
+  // info 收敛安装/升级/卸载状态机、外部 mise 变更与其他窗口改动；面板卸载即停止
+  // info 拉取前等待写队列排空，避免未落盘写操作被旧快照覆盖
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = async () => {
+      await writeQueueRef.current;
+      try {
+        const res = await fetchConfigsLite();
+        if (!cancelled && res.data?.data) {
+          setConfigs(res.data.data);
+          configsRef.current = res.data.data;
+        }
+      } catch {
+        // info 轮询失败静默，下次轮询重试
+      }
+    };
+    void refresh();
+    const interval = window.setInterval(refresh, CONFIG_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [fetchConfigsLite]);
+
   // info 当前选中的 CLI 工具
   const [selectedCliTool, setSelectedCliTool] = useState<CodeCli>(DEFAULT_TOOL);
 
@@ -92,7 +126,10 @@ export function useCodeCli() {
 
   // info 当前 provider 的配置
   const currentProviderConfig = useMemo(
-    () => (currentProviderId ? (currentToolState.providers[currentProviderId] ?? null) : null),
+    () =>
+      currentProviderId
+        ? (currentToolState.providers[currentProviderId] ?? null)
+        : null,
     [currentToolState, currentProviderId],
   );
 
@@ -107,7 +144,10 @@ export function useCodeCli() {
 
   // info 函数式更新工具状态（写入队列串行化 + React state 同步 + 后端持久化）
   const patchToolState = useCallback(
-    (toolId: CodeCliId, patch: (prev: CodeCliToolState) => CodeCliToolState): Promise<void> => {
+    (
+      toolId: CodeCliId,
+      patch: (prev: CodeCliToolState) => CodeCliToolState,
+    ): Promise<void> => {
       const task = writeQueueRef.current.then(async () => {
         const latest = configsRef.current;
         const prev = getToolState(toolId, latest);
@@ -130,8 +170,11 @@ export function useCodeCli() {
       partial: Pick<CliProviderConfig, 'modelId'> & Partial<CliProviderConfig>,
     ): Promise<string> => {
       const toolId = selectedCliTool as CodeCliId;
-      const existing = getToolState(toolId, configsRef.current).providers[providerId];
-      const nextConfig = 'config' in partial ? partial.config : existing?.config;
+      const existing = getToolState(toolId, configsRef.current).providers[
+        providerId
+      ];
+      const nextConfig =
+        'config' in partial ? partial.config : existing?.config;
       const next: CliProviderConfig = {
         modelId: partial.modelId,
         ...(nextConfig !== undefined ? { config: nextConfig } : {}),
@@ -152,7 +195,10 @@ export function useCodeCli() {
   const setCurrentProvider = useCallback(
     async (providerId: string | null) => {
       const toolId = selectedCliTool as CodeCliId;
-      await patchToolState(toolId, (prev) => ({ ...prev, current: providerId }));
+      await patchToolState(toolId, (prev) => ({
+        ...prev,
+        current: providerId,
+      }));
     },
     [patchToolState, selectedCliTool],
   );
@@ -178,7 +224,10 @@ export function useCodeCli() {
   // info 设置终端
   const setTerminal = useCallback(
     async (terminal: string) => {
-      await patchToolState(selectedCliTool as CodeCliId, (prev) => ({ ...prev, terminal }));
+      await patchToolState(selectedCliTool as CodeCliId, (prev) => ({
+        ...prev,
+        terminal,
+      }));
     },
     [patchToolState, selectedCliTool],
   );
@@ -196,13 +245,16 @@ export function useCodeCli() {
 
   // info 打开系统目录选择器并写入工作目录（走主进程 dialog:open IPC）
   const selectFolder = useCallback(async (): Promise<string | null> => {
-    const result = (await window.electron?.ipcRenderer.invokeMessage(IpcMainKey.DialogOpen, [
-      {
-        title: '选择 CLI 工作目录',
-        buttonLabel: '选择目录',
-        properties: ['openDirectory', 'createDirectory'],
-      },
-    ])) as { canceled: boolean; filePaths: string[] } | undefined;
+    const result = (await window.electron?.ipcRenderer.invokeMessage(
+      IpcMainKey.DialogOpen,
+      [
+        {
+          title: '选择 CLI 工作目录',
+          buttonLabel: '选择目录',
+          properties: ['openDirectory', 'createDirectory'],
+        },
+      ],
+    )) as { canceled: boolean; filePaths: string[] } | undefined;
     if (!result?.canceled && result?.filePaths?.length) {
       const folderPath = result.filePaths[0];
       await setDirectory(folderPath);

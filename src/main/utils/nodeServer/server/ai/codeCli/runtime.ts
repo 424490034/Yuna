@@ -15,6 +15,7 @@ import { getApiKey } from '../../../../openclaw/utils/secure-storage';
 import {
   installPackage,
   getInstalledVersion,
+  invalidateLatestVersionCache,
 } from '../../../../aiRuntime/codeCli/packageManager';
 import { probeSystemExecutable } from '../../../../aiRuntime/codeCli/systemProbe';
 import { withoutTrailingApiVersion } from '../../../../aiRuntime/codeCli/configRender';
@@ -75,6 +76,7 @@ export const PROVIDER_NAME_BY_TOOL: Record<
   [CodeCli.PI]: 'pi',
   [CodeCli.QODER_CLI]: 'qoder',
   [CodeCli.GITHUB_COPILOT_CLI]: 'copilot',
+  [CodeCli.DEEPSEEK_HARNESS]: 'deepseek',
 };
 
 // info 空工具状态
@@ -339,9 +341,12 @@ export async function ensureToolInstalled(
   }
   // info 未装：走既有安装编排（互斥锁 + 状态机 + 版本回读）
   const result = await runPackageInstall(preset, 'installing');
-  return result.ok
-    ? { ok: true }
-    : { ok: false, message: `安装失败：${result.message ?? '未知错误'}` };
+  if (result.ok) {
+    // info 懒安装成功后失效最新版本缓存，保证面板后续查询为最新
+    invalidateLatestVersionCache(preset.packageName);
+    return { ok: true };
+  }
+  return { ok: false, message: `安装失败：${result.message ?? '未知错误'}` };
 }
 
 // info 掩码 API Key（保留前 4 后 4 位，防止经局域网/HTTP 明文下发完整密钥）

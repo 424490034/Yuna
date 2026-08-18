@@ -12,7 +12,7 @@ import { Modal } from '../../../../../../../../components/Modal';
 import { RawConfigEditor } from '../RawConfigEditor';
 import { ToolFields } from '../ToolFields';
 import { ClaudeRoleModelFields } from '../ClaudeRoleModelFields';
-import { ConfigEditor, FieldLabel, FormSection, ModeHeader, StyledSelect } from './styles';
+import { ConfigEditor, FieldLabel, ForeignAlertWrap, FormSection, LockedFields, ModeHeader, StyledSelect } from './styles';
 import type { ClaudeModelMode, ConfigEditPanelProps } from './types';
 import { parseRawConfig } from './utils';
 
@@ -35,6 +35,7 @@ export function ConfigEditPanel({
   modelFilter,
   isModelsLoading,
   onSubmit,
+  foreignLocked = false,
 }: ConfigEditPanelProps) {
   // info 选中的模型 id
   const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
@@ -198,11 +199,26 @@ export function ConfigEditPanel({
           />
         )}
       </FormSection>
-      {/* info 工具参数可视化表单（按工具渲染权限/推理/开关字段） */}
+      {/* info 工具参数可视化表单（按工具渲染权限/推理/开关字段；foreign 模式锁定，raw 编辑不受影响） */}
       {hasToolFields(cliTool) && (
         <FormSection>
           <FieldLabel>工具参数</FieldLabel>
-          <ToolFields cliTool={cliTool} config={config} onChange={handleToolFieldsChange} />
+          {foreignLocked && (
+            <ForeignAlertWrap>
+              <Alert
+                type="warning"
+                showIcon
+                message="磁盘配置与当前所选不一致，已锁定工具参数，选择模型后解锁"
+              />
+            </ForeignAlertWrap>
+          )}
+          {foreignLocked ? (
+            <LockedFields aria-disabled="true">
+              <ToolFields cliTool={cliTool} config={config} onChange={handleToolFieldsChange} />
+            </LockedFields>
+          ) : (
+            <ToolFields cliTool={cliTool} config={config} onChange={handleToolFieldsChange} />
+          )}
         </FormSection>
       )}
       <FormSection>

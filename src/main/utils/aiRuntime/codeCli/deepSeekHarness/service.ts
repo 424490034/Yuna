@@ -5,8 +5,8 @@
 import { spawn, execFile } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join, tmpdir } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { Mutex } from 'async-mutex';
 import type {
@@ -14,17 +14,17 @@ import type {
   DeepSeekHarnessStartInput,
   DeepSeekHarnessStatus,
   DeepSeekHarnessStatusResult,
-} from '../../../../shared/types/codeCli';
+} from '../../../../../shared/types/codeCli';
 import {
   DEFAULT_DEEPSEEK_HARNESS_SETTINGS,
   normalizeDeepSeekHarnessSettings,
-} from '../../../../shared/types/codeCli';
+} from '../../../../../shared/types/codeCli';
 import { getMiseShimsDir } from '../../../binary/binaryEnv';
 import { probeSystemExecutable } from '../systemProbe';
 import { getApiKey } from '../../../openclaw/utils/secure-storage';
 import { getProviderService } from '../../../openclaw/services/providers/provider-service';
 import type { ProviderAccount } from '../../../openclaw/shared/providers/types';
-import { formatGatewayModelId } from '../../../../shared/utils/apiGateway';
+import { formatGatewayModelId } from '../../../../../shared/utils/apiGateway';
 import { redactSecretsInMessage } from '../redact';
 import {
   createDeepSeekHarnessDirectIdentity,
@@ -88,7 +88,7 @@ function gatewayOriginFromBaseUrl(baseUrl: string): string {
 // info 解析网关运行时（懒加载避免循环依赖，与 runtime.ts 同源）
 async function resolveApiGatewayRuntimeLazy(): Promise<{ baseUrl: string; apiKey: string } | null> {
   try {
-    const { resolveApiGatewayRuntime } = await import('../../../runtimes/claudeCode/settingsBuilder');
+    const { resolveApiGatewayRuntime } = await import('../../runtimes/claudeCode/settingsBuilder');
     return await resolveApiGatewayRuntime();
   } catch {
     return null;
@@ -343,11 +343,10 @@ function spawnAndWaitForReady(
     windowsHide: true,
   });
   childProcess = spawned;
-  const handleTermination = (code: number | null, signalCode: NodeJS.Signals | null) =>
-    handleChildTermination(spawned, code, signalCode);
+  const handleTermination = () => handleChildTermination(spawned);
   spawned.once('exit', handleTermination);
   spawned.once('close', handleTermination);
-  spawned.on('error', (error) => {
+  spawned.on('error', () => {
     if (childProcess === spawned && currentStatus === 'running') currentStatus = 'error';
     // 启动失败细节经 waitForReady 的 error 监听捕获，此处不重复上报
   });
@@ -358,11 +357,7 @@ function spawnAndWaitForReady(
 }
 
 // info 子进程终止回调：running 期间意外退出标记 error，主动停止标记 stopped
-function handleChildTermination(
-  terminated: ChildProcess,
-  code: number | null,
-  signal: NodeJS.Signals | null,
-): void {
+function handleChildTermination(terminated: ChildProcess): void {
   if (childProcess !== terminated) return;
   childProcess = null;
   currentUrl = undefined;

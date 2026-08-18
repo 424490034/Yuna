@@ -56,4 +56,6 @@ export interface ConfigEditPanelProps {
   isModelsLoading: boolean;
   // info 提交回调（上层负责持久化 + 写配置文件）
   onSubmit: (input: ConfigEditSubmitInput) => Promise<void> | void;
+  // info foreign 模式：磁盘配置与面板所选连接不一致，锁定工具参数编辑（raw/模型选择不受影响）
+  foreignLocked?: boolean;
 }

@@ -158,7 +158,8 @@ async function acquireLock(filePath: string): Promise<HeldLock> {
   const startedAt = Date.now();
   let backoff = LOCK_INITIAL_DELAY_MS;
 
-  while (true) {
+  // info 无限循环：成功创建锁返回，超时抛错，其余争用退避重试
+  for (;;) {
     try {
       return await createLock(lockPath);
     } catch (error) {
@@ -215,7 +216,10 @@ async function readSnapshot(filePath: string): Promise<FileSnapshot> {
 
 // info 解析 YAML 文档（空/缺失 → 空 map；非法 YAML 抛可读错误）
 function parseMappingDocument(snapshot: FileSnapshot): Document {
-  const document = snapshot.content === undefined ? parseDocument('{}') : parseDocument(snapshot.content);
+  // info 空内容按空 mapping 解析（parseDocument 空串返回 null contents，改喂 {} 保持类型安全）
+  const source =
+    snapshot.content === undefined || snapshot.content.trim() === '' ? '{}' : snapshot.content;
+  const document = parseDocument(source);
   if (document.errors.length > 0) {
     throw new Error(
       `Invalid DeepSeek Harness YAML in ${path.basename(snapshot.filePath)}: ${describeYamlError(
@@ -223,7 +227,6 @@ function parseMappingDocument(snapshot: FileSnapshot): Document {
       )}`,
     );
   }
-  if (document.contents === null) document.contents = document.createNode({});
   if (!isMap(document.contents)) {
     throw new Error(`DeepSeek Harness ${path.basename(snapshot.filePath)} must contain a YAML mapping`);
   }

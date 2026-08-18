@@ -158,6 +158,8 @@ export function CodeCliPanel() {
         modelFilter={makeModelFilter}
         isModelsLoading={modelsLoading}
         onSubmit={handleConfigSaved}
+        // info foreign 模式：编辑的是当前供应商且磁盘配置与面板不一致时锁定工具参数（对齐 cherry 语义）
+        foreignLocked={!!connectionMismatch && editingProvider?.id === currentProviderId}
       />
       <GatewayConfigModal
         open={gatewayConfigOpen}

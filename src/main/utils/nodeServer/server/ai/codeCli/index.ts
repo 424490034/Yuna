@@ -2,6 +2,7 @@
 
 export {
   getConfigHandler,
+  getConfigsLiteHandler,
   saveConfigHandler,
   installToolHandler,
   upgradeToolHandler,

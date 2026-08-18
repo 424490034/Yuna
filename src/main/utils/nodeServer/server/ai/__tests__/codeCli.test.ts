@@ -44,6 +44,9 @@ jest.mock('../../../../aiRuntime/codeCli/packageManager', () => ({
   uninstallPackage: jest.fn(),
   getInstalledVersion: jest.fn(),
   getLatestVersion: jest.fn(),
+  findDependentPackages: jest.fn(),
+  prunePackage: jest.fn(),
+  invalidateLatestVersionCache: jest.fn(),
 }));
 
 jest.mock('../../../../aiRuntime/codeCli/configBuilders', () => ({
@@ -69,6 +72,13 @@ jest.mock('../../../../aiRuntime/codeCli/terminals', () => ({
   getAvailableTerminals: jest.fn(),
 }));
 
+// info DSH handler 收敛测试不覆盖 DeepSeek Harness 子系统，mock 该模块避免加载 yaml（browser ESM）导致套件失败
+jest.mock('../codeCli/deepSeekHarness', () => ({
+  startDeepSeekHarnessHandler: jest.fn(),
+  stopDeepSeekHarnessHandler: jest.fn(),
+  getDeepSeekHarnessStatusHandler: jest.fn(),
+}));
+
 const mockGatewayRuntime = jest.fn();
 
 jest.mock('../../../../aiRuntime/runtimes/claudeCode/settingsBuilder', () => ({
@@ -77,7 +87,7 @@ jest.mock('../../../../aiRuntime/runtimes/claudeCode/settingsBuilder', () => ({
 
 import { getProviderService } from '../../../../openclaw/services/providers/provider-service';
 import { getApiKey } from '../../../../openclaw/utils/secure-storage';
-import { installPackage, uninstallPackage, getInstalledVersion, getLatestVersion } from '../../../../aiRuntime/codeCli/packageManager';
+import { installPackage, uninstallPackage, getInstalledVersion, getLatestVersion, findDependentPackages, prunePackage, invalidateLatestVersionCache } from '../../../../aiRuntime/codeCli/packageManager';
 import { buildConfigFiles, clearConfigFiles, validateExistingConfigsParseable } from '../../../../aiRuntime/codeCli/configBuilders';
 import { buildOwnLoginFiles } from '../../../../aiRuntime/codeCli/configOwnLogin';
 import { writeConfigFiles, readAllConfigFiles } from '../../../../aiRuntime/codeCli/configWriter';
@@ -85,6 +95,7 @@ import { launchTool } from '../../../../aiRuntime/codeCli/launcher';
 import { getAvailableTerminals } from '../../../../aiRuntime/codeCli/terminals';
 import {
   getConfigHandler,
+  getConfigsLiteHandler,
   saveConfigHandler,
   installToolHandler,
   removeToolHandler,
@@ -110,6 +121,9 @@ const mocked = {
   uninstallPackage: uninstallPackage as jest.Mock,
   getInstalledVersion: getInstalledVersion as jest.Mock,
   getLatestVersion: getLatestVersion as jest.Mock,
+  findDependentPackages: findDependentPackages as jest.Mock,
+  prunePackage: prunePackage as jest.Mock,
+  invalidateLatestVersionCache: invalidateLatestVersionCache as jest.Mock,
   buildConfigFiles: buildConfigFiles as jest.Mock,
   clearConfigFiles: clearConfigFiles as jest.Mock,
   validateExistingConfigsParseable: validateExistingConfigsParseable as jest.Mock,
@@ -118,6 +132,18 @@ const mocked = {
   readAllConfigFiles: readAllConfigFiles as jest.Mock,
   launchTool: launchTool as jest.Mock,
   getAvailableTerminals: getAvailableTerminals as jest.Mock,
+};
+
+// info 预置已解析 Provider（store current=p1 + providerService 账户 + apiKey），
+// info 使非网关启动分支的 provider/model 校验通过（未显式传 providerId 时走 store current）
+const mockResolvedProvider = (): void => {
+  mocked.getProviderService.mockReturnValue({
+    getAccount: jest
+      .fn()
+      .mockResolvedValue({ id: 'p1', label: 'P', baseUrl: 'https://x', model: 'm1' }),
+    listAccounts: jest.fn().mockResolvedValue([]),
+  });
+  mocked.getApiKey.mockResolvedValue('sk');
 };
 
 beforeEach(() => {
@@ -132,6 +158,15 @@ describe('getConfigHandler / saveConfigHandler', () => {
     mockStore.getConfigs.mockResolvedValue(configs);
     const result = await getConfigHandler();
     expect(result.data).toEqual(configs);
+  });
+
+  it('轻量读取配置仅返回 store 快照，不触发系统探测写回', async () => {
+    const configs = { 'claude-code': { providers: {}, current: null, installStatus: 'not-installed' } };
+    mockStore.getConfigs.mockResolvedValue(configs);
+    const result = await getConfigsLiteHandler();
+    expect(result.data).toEqual(configs);
+    // info 轻量路径仅读不写（getConfigHandler 会清缓存并可能回填 installed-system 写库）
+    expect(mockStore.saveConfigs).not.toHaveBeenCalled();
   });
 
   it('保存配置全量覆盖并通过写队列', async () => {
@@ -240,7 +275,8 @@ describe('installToolHandler / upgradeToolHandler / removeToolHandler', () => {
     const result = await installToolHandler(makeRequest({ toolId: 'claude-code' }));
     expect(result.data.ok).toBe(true);
     expect(result.data.version).toBe('2.0.0');
-    expect(mocked.installPackage).toHaveBeenCalledWith('@anthropic-ai/claude-code');
+    // info installPackage 双参调用（第 2 参为 preset，透传安装特性）
+    expect(mocked.installPackage).toHaveBeenCalledWith('@anthropic-ai/claude-code', expect.objectContaining({ id: 'claude-code' }));
     const calls = mockStore.saveConfigs.mock.calls;
     expect(calls[calls.length - 1][0]['claude-code'].installStatus).toBe('installed');
     expect(calls[calls.length - 1][0]['claude-code'].version).toBe('2.0.0');
@@ -273,24 +309,57 @@ describe('installToolHandler / upgradeToolHandler / removeToolHandler', () => {
   it('升级复用安装编排并保存中间态与终态', async () => {
     mocked.installPackage.mockResolvedValue({ ok: true });
     mocked.getInstalledVersion.mockResolvedValue('3.0.0');
+    // info prune 为异步过程，默认解析 undefined（调用 .catch 需要返回 Promise）
+    mocked.prunePackage.mockResolvedValue(undefined);
     const result = await upgradeToolHandler(makeRequest({ toolId: 'claude-code' }));
     expect(result.data.ok).toBe(true);
     // 同一 configs 对象引用被多次保存，终态为 installed（保存次数 = 中间态 + 终态）
     expect(mockStore.saveConfigs).toHaveBeenCalledTimes(2);
     const calls = mockStore.saveConfigs.mock.calls;
     expect(calls[calls.length - 1][0]['claude-code'].installStatus).toBe('installed');
+    // info 升级成功后清理废弃旧版本（mise prune）
+    expect(mocked.prunePackage).toHaveBeenCalledWith('@anthropic-ai/claude-code');
+  });
+
+  it('升级后 prune 失败不影响升级结果（尽力而为）', async () => {
+    mocked.installPackage.mockResolvedValue({ ok: true });
+    mocked.getInstalledVersion.mockResolvedValue('3.0.0');
+    mocked.prunePackage.mockRejectedValue(new Error('prune failed'));
+    const result = await upgradeToolHandler(makeRequest({ toolId: 'claude-code' }));
+    expect(result.data.ok).toBe(true);
   });
 
   it('移除工具卸载并重置状态', async () => {
     mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: { p1: {} }, current: 'p1', installStatus: 'installed' } });
+    mocked.findDependentPackages.mockResolvedValue([]);
     mocked.uninstallPackage.mockResolvedValue({ ok: true });
     // info 卸载后验证：探测不到可执行文件视为清理完成（对齐原版 cleanup 语义）
     mocked.getInstalledVersion.mockResolvedValue(null);
     const result = await removeToolHandler(makeRequest({ toolId: 'claude-code' }));
     expect(result.data.ok).toBe(true);
+    expect(mocked.findDependentPackages).toHaveBeenCalledWith('@anthropic-ai/claude-code');
     expect(mocked.uninstallPackage).toHaveBeenCalledWith('@anthropic-ai/claude-code');
     const calls = mockStore.saveConfigs.mock.calls;
     expect(calls[calls.length - 1][0]['claude-code'].installStatus).toBe('not-installed');
+  });
+
+  it('移除工具预检失败（mise 不可读）时拒绝卸载，不执行卸载命令', async () => {
+    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: {}, current: null, installStatus: 'installed' } });
+    mocked.findDependentPackages.mockRejectedValue(new Error('mise is broken'));
+    const result = await removeToolHandler(makeRequest({ toolId: 'claude-code' }));
+    expect(result.data.ok).toBe(false);
+    expect(result.data.message).toContain('已阻止卸载');
+    expect(mocked.uninstallPackage).not.toHaveBeenCalled();
+    expect(mocked.getInstalledVersion).not.toHaveBeenCalled();
+  });
+
+  it('移除工具存在依赖牵连时拒绝卸载（dependency_blocked）', async () => {
+    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: {}, current: null, installStatus: 'installed' } });
+    mocked.findDependentPackages.mockResolvedValue(['@openai/codex']);
+    const result = await removeToolHandler(makeRequest({ toolId: 'claude-code' }));
+    expect(result.data.ok).toBe(false);
+    expect(result.data.message).toContain('无法安全卸载');
+    expect(mocked.uninstallPackage).not.toHaveBeenCalled();
   });
 
   it('未知工具安装返回错误', async () => {
@@ -310,7 +379,8 @@ describe('checkVersionHandler / getLatestVersionHandler', () => {
     mocked.getLatestVersion.mockResolvedValue('9.9.9');
     const result = await getLatestVersionHandler(makeRequest({ toolId: 'claude-code' }));
     expect(result.data.version).toBe('9.9.9');
-    expect(mocked.getLatestVersion).toHaveBeenCalledWith('@anthropic-ai/claude-code');
+    // info getLatestVersion 双参调用（第 2 参为 preset，透传 prerelease 查询特性）
+    expect(mocked.getLatestVersion).toHaveBeenCalledWith('@anthropic-ai/claude-code', expect.objectContaining({ id: 'claude-code' }));
   });
 
   it('未知工具版本返回 null', async () => {
@@ -358,16 +428,18 @@ describe('launchToolHandler loginFlow 登录流', () => {
 
 describe('launchToolHandler 懒安装', () => {
   it('未安装时先走安装再拉起', async () => {
-    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: {}, current: null, installStatus: 'not-installed' } });
+    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: { p1: {} }, current: 'p1', installStatus: 'not-installed' } });
     // info 首次探测 null 视为未装触发安装；安装后回读版本成功（对齐安装后验证产物语义）
     mocked.getInstalledVersion.mockResolvedValueOnce(null).mockResolvedValue('2.0.0');
     mocked.installPackage.mockResolvedValue({ ok: true });
     mocked.launchTool.mockResolvedValue({ success: true });
+    // info 启动分支走 store current 解析 provider（非网关分支要求 provider + model）
+    mockResolvedProvider();
     const input = { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'CMD' };
     const result = await launchToolHandler(makeRequest(input));
     expect(result.data.success).toBe(true);
-    // info 先安装后拉起，安装后再次探测回读版本
-    expect(mocked.installPackage).toHaveBeenCalledWith('@anthropic-ai/claude-code');
+    // info 先安装后拉起，安装后再次探测回读版本；installPackage 双参调用（preset 透传安装特性）
+    expect(mocked.installPackage).toHaveBeenCalledWith('@anthropic-ai/claude-code', expect.objectContaining({ id: 'claude-code' }));
     expect(mocked.launchTool).toHaveBeenCalled();
   });
 
@@ -383,9 +455,11 @@ describe('launchToolHandler 懒安装', () => {
   });
 
   it('已安装时跳过安装直接拉起', async () => {
-    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: {}, current: null, installStatus: 'installed' } });
+    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: { p1: {} }, current: 'p1', installStatus: 'installed' } });
     mocked.getInstalledVersion.mockResolvedValue('1.2.3');
     mocked.launchTool.mockResolvedValue({ success: true });
+    // info 启动分支走 store current 解析 provider（非网关分支要求 provider + model）
+    mockResolvedProvider();
     const input = { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'CMD' };
     const result = await launchToolHandler(makeRequest(input));
     expect(result.data.success).toBe(true);
@@ -394,9 +468,11 @@ describe('launchToolHandler 懒安装', () => {
   });
 
   it('探测抛异常但 store 为 installed 时不阻塞直接拉起', async () => {
-    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: {}, current: null, installStatus: 'installed' } });
+    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: { p1: {} }, current: 'p1', installStatus: 'installed' } });
     mocked.getInstalledVersion.mockRejectedValueOnce(new Error('spawn 超时'));
     mocked.launchTool.mockResolvedValue({ success: true });
+    // info 启动分支走 store current 解析 provider（非网关分支要求 provider + model）
+    mockResolvedProvider();
     const input = { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'CMD' };
     const result = await launchToolHandler(makeRequest(input));
     expect(result.data.success).toBe(true);
@@ -405,11 +481,13 @@ describe('launchToolHandler 懒安装', () => {
   });
 
   it('探测抛异常且 store 非 installed 时触发安装兜底', async () => {
-    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: {}, current: null, installStatus: 'not-installed' } });
+    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: { p1: {} }, current: 'p1', installStatus: 'not-installed' } });
     // info 仅首次探测 reject（安装后版本回读正常），模拟一次性探测故障
-    mocked.getInstalledVersion.mockRejectedValueOnce(new Error('spawn 超时'));
+    mocked.getInstalledVersion.mockRejectedValueOnce(new Error('spawn 超时')).mockResolvedValue('2.0.0');
     mocked.installPackage.mockResolvedValue({ ok: true });
     mocked.launchTool.mockResolvedValue({ success: true });
+    // info 启动分支走 store current 解析 provider（非网关分支要求 provider + model）
+    mockResolvedProvider();
     const input = { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'CMD' };
     const result = await launchToolHandler(makeRequest(input));
     expect(result.data.success).toBe(true);
@@ -419,8 +497,11 @@ describe('launchToolHandler 懒安装', () => {
 
 describe('launchToolHandler', () => {
   it('转发启动结果并注入 env', async () => {
-    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: {}, current: null, installStatus: 'installed' } });
+    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: { p1: {} }, current: 'p1', installStatus: 'installed' } });
+    mocked.getInstalledVersion.mockResolvedValue('1.2.3');
     mocked.launchTool.mockResolvedValue({ success: true });
+    // info 启动分支走 store current 解析 provider（非网关分支要求 provider + model）
+    mockResolvedProvider();
     const input = { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'CMD', parameters: '--continue' };
     const result = await launchToolHandler(makeRequest(input));
     expect(result.data.success).toBe(true);

@@ -2,6 +2,7 @@
 import { NodeIPCServerUrl } from '../../consts/router';
 import {
   getConfigHandler,
+  getConfigsLiteHandler,
   saveConfigHandler,
   installToolHandler,
   removeToolHandler,
@@ -23,6 +24,7 @@ import {
 
 export default {
   [NodeIPCServerUrl.CodeCliGetConfig]: getConfigHandler,
+  [NodeIPCServerUrl.CodeCliGetConfigLite]: getConfigsLiteHandler,
   [NodeIPCServerUrl.CodeCliSaveConfig]: saveConfigHandler,
   [NodeIPCServerUrl.CodeCliInstallTool]: installToolHandler,
   [NodeIPCServerUrl.CodeCliRemoveTool]: removeToolHandler,

@@ -87,6 +87,16 @@ export const useGetCodeCliConfigs = () =>
     { manual: false },
   );
 
+/** 轻量获取编码 CLI 配置（仅 store 快照，无系统探测；供面板活跃期轮询） */
+export const useGetCodeCliConfigsLite = () =>
+  useRequest<{ data: CodeCliConfigs }>(
+    {
+      url: NodeIPCServerUrl.CodeCliGetConfigLite,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
 /** 保存编码 CLI 配置（全量覆盖） */
 export const useSaveCodeCliConfigs = () =>
   useRequest<{ data: { ok: boolean } }, CodeCliConfigs>(
