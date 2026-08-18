@@ -18,11 +18,12 @@ import { aiLogger } from '../../../../../logger';
 // info 原静态导入会让 esbuild 打乱环上模块初始化顺序，导致 index$2 在 const META_TOOL_NAMES
 // info 初始化前读取其值（CJS 下抛 "Cannot access 'META_TOOL_NAMES' before initialization"）
 // info 改为首次 handleCallTool 调用时解析，模块加载期不依赖 tools/index
-let registryLoaderPromise: Promise<ToolCallProxyOptions['registry']> | null = null;
-function getGlobalRegistryLoader(): Promise<ToolCallProxyOptions['registry']> {
+// info 返回类型收窄为非空（getToolRegistry 实际返回非空 ToolRegistry），消除可选 registry 的 undefined
+let registryLoaderPromise: Promise<NonNullable<ToolCallProxyOptions['registry']>> | null = null;
+function getGlobalRegistryLoader(): Promise<NonNullable<ToolCallProxyOptions['registry']>> {
   if (!registryLoaderPromise) {
     registryLoaderPromise = import('../../index').then(
-      (m) => m.getToolRegistry() as unknown as ToolCallProxyOptions['registry'],
+      (m) => m.getToolRegistry() as unknown as NonNullable<ToolCallProxyOptions['registry']>,
     );
   }
   return registryLoaderPromise;

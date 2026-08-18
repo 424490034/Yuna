@@ -258,6 +258,12 @@ export enum IpcMainKey {
 
   // ! MCP 工具调用
   McpToolCallProgress = 'mcp-tool-call-progress',
+
+  // ! 桌面应用扫描
+  /** 扫描进度推送（主进程 -> 渲染进程） */
+  DesktopLnkScanProgress = 'desktop-lnk-scan-progress',
+  /** 查询扫描状态（渲染进程 invoke -> 主进程） */
+  DesktopLnkScanState = 'desktop-lnk-scan-state',
 }
 
 export enum StoreStorageKey {
@@ -358,6 +364,8 @@ export enum StoreStorageKey {
   WallpaperAttachConfig = 'WALLPAPER_ATTACH_CONFIG',
   // info 桌面托盘图标数据快照
   WindowDesktopTrayLnkStore = 'WINDOW_DESKTOP_TRAY_LNK_STORE',
+  // info 桌面应用扫描签名缓存
+  WindowDesktopScanCache = 'WINDOW_DESKTOP_SCAN_CACHE',
 
   // info 共享文件-任务数据库
   ShareFileTaskStore = 'SHARE_FILE_TASK_STORE',

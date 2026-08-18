@@ -14,6 +14,7 @@ import { LnkFiles } from './nodeServer/types/desktopLnk';
 import { v4 as uuidV4 } from 'uuid';
 import { isExistFile, readDirectoryRecursivelySync } from './node/utils';
 import { hasChineseCharacters } from './utils/isChinese';
+import { runLimit } from './nodeServer/utils/runLimit';
 
 const getWindowsShortcutProperties =
   shortcutProperties as WindowsShortcutPropertiesModule;
@@ -295,15 +296,18 @@ export const getDesktopShortcuts =
     };
   };
 
+// 主函数：并发解析 .lnk 图标，按 targetPath 桌面优先去重，并上报进度
 export const downloadDesktopLnkIcon = async (
   lnkFiles: LnkFiles[],
+  onProgress?: (p: { done: number; total: number; currentName: string }) => void,
 ): Promise<LnkFiles[]> => {
-  const lnkInfos = [];
+  const total = lnkFiles.length;
+  let done = 0;
+  const results: LnkFiles[] = new Array(total);
 
-  for (let i = 0; i < lnkFiles.length; i++) {
-    const lnkFile = lnkFiles[i];
-    let iconPath = '',
-      targetPath = '';
+  await runLimit(lnkFiles, 4, async (lnkFile, index) => {
+    let iconPath = '';
+    let targetPath = '';
 
     try {
       const { imagePath, targetPath: newTargetPath } =
@@ -314,14 +318,27 @@ export const downloadDesktopLnkIcon = async (
       iconPath = '';
     }
 
-    lnkInfos.push({
-      ...lnkFile,
-      iconPath,
-      targetPath,
+    results[index] = { ...lnkFile, iconPath, targetPath };
+    done += 1;
+    onProgress?.({
+      done,
+      total,
+      currentName: lnkFile.name ?? path.basename(lnkFile.lnkPath),
     });
-  }
+  });
 
-  return lnkInfos;
+  return dedupeByTarget(results);
+};
+
+// 按 targetPath 去重（桌面优先：保留首个出现项）；targetPath 为空不参与去重
+export const dedupeByTarget = (items: LnkFiles[]): LnkFiles[] => {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    if (!item.targetPath) return true;
+    if (seen.has(item.targetPath)) return false;
+    seen.add(item.targetPath);
+    return true;
+  });
 };
 
 const hasUnsafePathCharacters = (value: string): boolean => {

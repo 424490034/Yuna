@@ -7,7 +7,6 @@ import {
   KIMI_WRITABLE_SECTION_KEYS,
 } from '../constants';
 import {
-  asRecord,
   dropFeatureGoalsIfEmpty,
   omitKeysByPrefix,
   parseJson,

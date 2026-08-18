@@ -89,20 +89,10 @@ export function BoardPage() {
 
   window.onclick = afterMath;
 
-  window.onload = () => {
-    dispatch({ type: 'WALLBOOTED' });
-  };
-
   useEffect(() => {
-    if (!window.onstart) {
-      // window.electron.childIpcRenderer.sendSsStartWin();
-      onRegisterSystemOpenFile();
-      loadSettings();
-      window.onstart = setTimeout(() => {
-        // console.log("prematurely loading ( ﾉ ﾟｰﾟ)ﾉ");
-        dispatch({ type: 'WALLBOOTED' });
-      }, 2000);
-    }
+    // info 注册系统文件打开回调并加载设置（进入桌面由 BootScreen 门控触发）
+    onRegisterSystemOpenFile();
+    loadSettings();
   }, [dispatch, onRegisterSystemOpenFile]);
 
   if (window.location.search === '?hashRouter=wallpaper') {

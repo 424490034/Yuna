@@ -3,6 +3,12 @@ import { useDispatch, useSelector } from 'react-redux';
 import Battery from '../../Shared/Battery';
 import { Icon, Image } from '../../General';
 import { AllReducers } from '../../../reducers';
+import { IpcMainKey } from '../../../consts/ipcRenderer';
+import {
+  ipcRendererInvoke,
+  ipcRendererListener,
+} from '../../../utils/ipcRenderer/ipcBasics';
+import type { ScanProgressState } from '../../../../../main/utils/nodeServer/types/desktopLnk';
 import './back.scss';
 
 /** BootScreen组件的属性接口 */
@@ -40,6 +46,15 @@ export const BootScreen = (props: BootScreenProps): React.ReactElement => {
   const wall = useSelector((state: AllReducers) => state.wallpaper);
   /** 黑屏状态 */
   const [blackout, setBlackOut] = useState(false);
+  /** 扫描进度状态 */
+  const [progress, setProgress] = useState<ScanProgressState>({
+    status: 'idle',
+    phase: 'scan',
+    done: 0,
+    total: 0,
+    percent: 0,
+    currentName: '',
+  });
 
   /** 关机方向时延迟4秒进入黑屏 */
   useEffect(() => {
@@ -66,6 +81,45 @@ export const BootScreen = (props: BootScreenProps): React.ReactElement => {
     }
   }, [blackout, props.dir, wall.act, dispatch]);
 
+  // info 开机方向（非关机/重启）时执行扫描门控：等全部扫描完成或超时后进入桌面
+  useEffect(() => {
+    if (props.dir < 0) return;
+
+    let timeout: ReturnType<typeof setTimeout> | null = null;
+    let settled = false;
+
+    // info 放行进入桌面（幂等，仅触发一次）
+    const enterDesktop = (): void => {
+      if (settled) return;
+      settled = true;
+      if (timeout) clearTimeout(timeout);
+      dispatch({ type: 'WALLBOOTED' });
+    };
+
+    // info 20s 超时兜底，防扫描卡死阻塞开机
+    timeout = setTimeout(enterDesktop, 20000);
+
+    // info 挂载时先拉取当前状态，避免漏订阅 done 事件
+    ipcRendererInvoke<ScanProgressState, void>(IpcMainKey.DesktopLnkScanState).then((state) => {
+      if (state?.status === 'done') {
+        enterDesktop();
+        return;
+      }
+      if (state) setProgress(state);
+    });
+
+    // info 订阅扫描进度推送
+    ipcRendererListener<ScanProgressState>(IpcMainKey.DesktopLnkScanProgress, (_e, state) => {
+      setProgress(state);
+      if (state.status === 'done' || state.status === 'error') enterDesktop();
+    });
+
+    return () => {
+      if (timeout) clearTimeout(timeout);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.dir, dispatch]);
+
   return (
     <div className="bootscreen">
       <div className={blackout ? 'hidden' : ''}>
@@ -79,6 +133,18 @@ export const BootScreen = (props: BootScreenProps): React.ReactElement => {
           >
             <circle cx="8px" cy="8px" r="7px"></circle>
           </svg>
+        </div>
+        <div className="progress-info">
+          <div className="progress-main">
+            {progress.status === 'done'
+              ? '正在进入桌面'
+              : progress.status === 'error'
+                ? '应用加载失败，正在进入桌面'
+                : `正在加载桌面应用 ${progress.percent}%`}
+          </div>
+          {progress.currentName ? (
+            <div className="progress-sub">{progress.currentName}</div>
+          ) : null}
         </div>
       </div>
     </div>

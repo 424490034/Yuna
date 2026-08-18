@@ -7,7 +7,6 @@ import { z } from 'zod';
 
 import type { ToolRegistry } from '../ToolRegistry';
 import { serializeToolSchema } from './schemaStub';
-import { TOOL_SEARCH_TOOL_NAME } from './metaNames';
 
 // info 创建 tool_search meta-tool（per-request 工厂）
 // info @param registry 进程级工具注册表

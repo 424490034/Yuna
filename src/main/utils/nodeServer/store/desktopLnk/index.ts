@@ -10,13 +10,22 @@ class DesktopLnkClass extends ListModel {
     super();
   }
 
-  async init(lnkFiles: LnkFiles[]) {
+  async init(
+    lnkFiles: LnkFiles[],
+    options?: {
+      onProgress?: (p: { done: number; total: number; currentName: string }) => void;
+      skipExtract?: boolean;
+    },
+  ) {
     this.updateDesktopLnkStore({
       createTime: +new Date(),
       loading: true,
     });
 
-    const list = await downloadDesktopLnkIcon(lnkFiles);
+    // skipExtract=true 时直接落库（调用方已传入富化数据，避免重复提取图标）
+    const list = options?.skipExtract
+      ? lnkFiles
+      : await downloadDesktopLnkIcon(lnkFiles, options?.onProgress);
 
     this.updateDesktopLnkStore({
       createTime: +new Date(),
