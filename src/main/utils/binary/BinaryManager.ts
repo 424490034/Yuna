@@ -21,6 +21,7 @@ import {
   getMiseExecutablePath,
   getMiseNodeExecutablePath,
   getBinaryExecutionEnv,
+  getBinaryIsolatedHomeEnv,
   MISE_NODE_VERSION,
 } from './binaryEnv';
 
@@ -131,7 +132,8 @@ export function ensureMiseNodeReady(): Promise<void> {
         console.log(`${LOG_PREFIX} Installing mise node ${MISE_NODE_VERSION}...`);
         await execFileAsync(miseBin, ['use', '-g', `node@${MISE_NODE_VERSION}`], {
           cwd: tmpdir(),
-          env: { ...process.env, ...getBinaryExecutionEnv() },
+          // 叠加隔离 HOME/XDG：node runtime 下载属安装类操作，防止读取用户凭证配置
+          env: { ...process.env, ...getBinaryExecutionEnv(), ...getBinaryIsolatedHomeEnv() },
           timeout: 900_000,
           windowsHide: true,
         });

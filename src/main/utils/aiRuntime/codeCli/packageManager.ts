@@ -10,6 +10,7 @@ import type { CodeCliToolPreset } from '../../../../shared/types/codeCli';
 import {
   getMiseExecutablePath,
   getBinaryExecutionEnv,
+  getBinaryIsolatedHomeEnv,
   getMiseShimsDir,
   getMiseNodeExecutablePath,
   getMiseNodeBinDir,
@@ -149,6 +150,8 @@ function buildMiseEnv(): Record<string, string | undefined> {
   return {
     ...process.env,
     ...getBinaryExecutionEnv(),
+    // 叠加隔离 HOME/XDG：防止 mise 安装子进程读取用户 ~/.npmrc、~/.netrc 等凭证配置
+    ...getBinaryIsolatedHomeEnv(),
     // info 中国区 fallback：npm 走 npmmirror，node runtime 下载走 npmmirror 镜像
     ...(registry ? { NPM_CONFIG_REGISTRY: registry, npm_config_registry: registry } : {}),
     ...(registry?.includes('npmmirror') ? { NODEJS_ORG_MIRROR: 'https://npmmirror.com/mirrors/node' } : {}),
@@ -254,7 +257,7 @@ export async function installPackage(
       ['use', '-g', ...releaseAgeArgs, ...(shellOutNpm ? [] : [NODE_RUNTIME]), toolSpec],
       { timeoutMs: INSTALL_TIMEOUT_MS, includePrerelease, shellOutNpm, prependPath: runtimeBin },
     );
-    await runMise(['reshim'], INSTALL_TIMEOUT_MS);
+    await runMise(['reshim'], { timeoutMs: INSTALL_TIMEOUT_MS });
     return { ok: true };
   } catch (error) {
     return { ok: false, message: getErrorMessage(error) };
@@ -268,9 +271,9 @@ export async function installPackage(
 export async function uninstallPackage(pkg: string): Promise<{ ok: true } | { ok: false; message: string }> {
   try {
     const toolSpec = `npm:${pkg}`;
-    await runMise(['unuse', '-g', toolSpec], INSTALL_TIMEOUT_MS);
-    await runMise(['uninstall', '--all', toolSpec], INSTALL_TIMEOUT_MS);
-    await runMise(['reshim'], INSTALL_TIMEOUT_MS);
+    await runMise(['unuse', '-g', toolSpec], { timeoutMs: INSTALL_TIMEOUT_MS });
+    await runMise(['uninstall', '--all', toolSpec], { timeoutMs: INSTALL_TIMEOUT_MS });
+    await runMise(['reshim'], { timeoutMs: INSTALL_TIMEOUT_MS });
     return { ok: true };
   } catch (error) {
     return { ok: false, message: getErrorMessage(error) };
@@ -290,20 +293,107 @@ export async function getInstalledVersion(preset: CodeCliToolPreset): Promise<st
   }
 }
 
+// info 最新版本缓存：mise latest 为远程 registry 查询（慢且反复触发网络请求），TTL 10min
+const LATEST_VERSION_TTL_MS = 10 * 60 * 1000;
+const latestVersionCache = new Map<string, { version: string | null; expiresAt: number }>();
+
+// info 缓存键：包名 + 是否预发布（两条查询线分别缓存）
+function latestVersionCacheKey(pkg: string, includePrerelease: boolean): string {
+  return `${pkg}${includePrerelease ? '#prerelease' : ''}`;
+}
+
 /**
- * 获取 npm 包最新版本（mise latest <tool>，120s 超时）
+ * 失效指定包的最新版本缓存（安装/升级成功后调用，强制下次按需刷新）
+ * info 版本查询按需策略：无缓存则实时查询 registry，命中缓存则免网络往返
+ */
+export function invalidateLatestVersionCache(pkg: string): void {
+  latestVersionCache.delete(latestVersionCacheKey(pkg, false));
+  latestVersionCache.delete(latestVersionCacheKey(pkg, true));
+}
+
+/**
+ * 获取 npm 包最新版本（mise latest <tool>，120s 超时，TTL 10min 缓存）
  * info preset.misePrerelease：查询含预发布版本（--minimum-release-age 0s + MISE_PRERELEASES=1）
+ * info 失败不缓存 null：瞬时故障下次调用重试，避免缓存污染
  */
 export async function getLatestVersion(pkg: string, preset?: CodeCliToolPreset): Promise<string | null> {
+  const includePrerelease = preset?.misePrerelease ?? false;
+  const cacheKey = latestVersionCacheKey(pkg, includePrerelease);
+  const cached = latestVersionCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.version;
   try {
-    const includePrerelease = preset?.misePrerelease ?? false;
     const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : [];
     const stdout = await runMise(['latest', ...releaseAgeArgs, `npm:${pkg}`], { includePrerelease });
-    const version = stdout.trim();
-    return version || null;
+    const version = stdout.trim() || null;
+    latestVersionCache.set(cacheKey, { version, expiresAt: Date.now() + LATEST_VERSION_TTL_MS });
+    return version;
   } catch {
     return null;
   }
+}
+
+/**
+ * 清理工具不再使用的旧版本安装（升级后回收磁盘空间，对齐原版 upgrade 配方）
+ * info mise prune <tool>：仅保留当前 config 所需版本，删除其余废弃版本
+ * info 容错：prune 失败不影响升级结果（GC 属尽力而为，由调用方吞错）
+ */
+export async function prunePackage(pkg: string): Promise<void> {
+  await runMise(['prune', `npm:${pkg}`], { timeoutMs: QUERY_TIMEOUT_MS });
+}
+
+// info 依赖关系模型：工具 spec → 其依赖的裸包名
+// info 预留入口：未来若引入 core:node 等被多个 CLI 共享的运行时，在此登记依赖关系，
+// info 卸载被依赖的工具时将触发 dependency_blocked 拦截；当前目录内无 shared-runtime 型工具，恒为空
+const RUNTIME_DEPENDENCIES: Readonly<Record<string, string>> = {};
+
+// info 解析 npm 后端工具 spec 为裸包名（npm:@scope/pkg → @scope/pkg）
+function stripNpmPrefix(spec: string): string {
+  return spec.replace(/^npm:/, '');
+}
+
+/**
+ * 解析 mise ls --installed --json 为已安装工具 spec 列表
+ * 输出异常（非 JSON / 非对象 / 条目非数组）抛错 —— 卸载预检 fail-closed 的依据
+ */
+function parseInstalledToolSpecs(stdout: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    throw new Error('mise 返回了无效的已安装工具状态（JSON 解析失败）');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('mise 返回了无效的已安装工具状态（结构异常）');
+  }
+  const specs: string[] = [];
+  for (const [spec, entries] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!Array.isArray(entries)) {
+      throw new Error(`mise 返回了无效的已安装工具状态（条目 ${spec} 异常）`);
+    }
+    if (entries.length > 0) specs.push(spec);
+  }
+  return specs;
+}
+
+/**
+ * 卸载预检：扫描 mise 全量已安装工具，返回移除 packageName 后会被牵连的其他工具
+ * 语义对齐 cherry-studio installedRuntimeDependents 的 fail-closed：
+ * 1) 扫描即预检 —— mise 后端不可读（命令失败/输出异常）时抛错，调用方必须拒绝继续破坏性卸载，
+ *    避免在状态不可确认时盲目执行 mise unuse/uninstall 留下半途残留；
+ * 2) 依赖命中 —— 依据 RUNTIME_DEPENDENCIES 模型判定牵连工具（当前模型为空，恒返回空数组）
+ */
+export async function findDependentPackages(packageName: string): Promise<string[]> {
+  const stdout = await runMise(['ls', '--installed', '--json']);
+  const installed = parseInstalledToolSpecs(stdout);
+  const target = stripNpmPrefix(packageName);
+  const dependents = new Set<string>();
+  for (const [spec, dependency] of Object.entries(RUNTIME_DEPENDENCIES)) {
+    // info 仅当被卸载包是某工具依赖的运行时/包，且该依赖工具仍处于已安装状态时计入牵连
+    if (dependency === target && installed.includes(spec)) {
+      dependents.add(stripNpmPrefix(spec));
+    }
+  }
+  return [...dependents].sort();
 }
 
 /**

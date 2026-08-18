@@ -174,10 +174,38 @@ export function getBinaryExecutionEnv(): Record<string, string> {
     MISE_SHIMS_DIR: getMiseShimsDir(),
     MISE_YES: '1',
     MISE_NO_ANALYTICS: '1',
+    MISE_EXPERIMENTAL: '1',
   };
   // 预创建隔离目录，避免 mise 首启因目录缺失产生额外警告
   for (const [key, dir] of Object.entries(env)) {
     if (key.endsWith('_DIR')) mkdirSync(dir, { recursive: true });
+  }
+  return env;
+}
+
+/**
+ * 获取隔离的 HOME/XDG 环境变量（仅用于 mise 安装/管理子进程）
+ * mise 安装时若读取用户真实 HOME，可能命中 ~/.npmrc、~/.netrc 等凭证配置；
+ * 这里将 HOME/XDG_* 重定向到 mise 数据目录下，防止安装子进程读取用户级配置。
+ * Windows 下 aqua 的 Sigstore/TUF 校验从 %LOCALAPPDATA%/%APPDATA% 解析缓存/配置目录，
+ * 一并重定向避免校验失败。
+ * 注意：仅叠加到 mise 管理子进程环境；运行进程（OpenClaw 等）仍使用用户真实 HOME。
+ */
+export function getBinaryIsolatedHomeEnv(): Record<string, string> {
+  const miseDir = getMiseDir();
+  const env: Record<string, string> = {
+    HOME: join(miseDir, 'home'),
+    XDG_CONFIG_HOME: join(miseDir, 'xdg', 'config'),
+    XDG_CACHE_HOME: join(miseDir, 'xdg', 'cache'),
+    XDG_STATE_HOME: join(miseDir, 'xdg', 'state'),
+  };
+  if (process.platform === 'win32') {
+    env.LOCALAPPDATA = join(miseDir, 'localappdata');
+    env.APPDATA = join(miseDir, 'appdata');
+  }
+  // 预创建隔离目录，避免 npm/aqua 等子进程首启报目录缺失
+  for (const dir of Object.values(env)) {
+    mkdirSync(dir, { recursive: true });
   }
   return env;
 }

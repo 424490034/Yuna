@@ -16,6 +16,7 @@ import {
   getMinGitCmdDir,
   getMinGitUsrBinDir,
   getBinaryExecutionEnv,
+  getBinaryIsolatedHomeEnv,
   dedupePathSegments,
   mergeBinaryExecutionEnv,
   getBinaryEnv,
@@ -71,6 +72,26 @@ describe('binaryEnv', () => {
       expect(env.MISE_SHIMS_DIR).toBe(join(RUNTIME_BIN, 'mise', 'shims'));
       expect(env.MISE_YES).toBe('1');
       expect(env.MISE_NO_ANALYTICS).toBe('1');
+      expect(env.MISE_EXPERIMENTAL).toBe('1');
+    });
+  });
+  describe('getBinaryIsolatedHomeEnv', () => {
+    it('should redirect HOME/XDG into mise data dir', () => {
+      const env = getBinaryIsolatedHomeEnv();
+      expect(env.HOME).toBe(join(RUNTIME_BIN, 'mise', 'home'));
+      expect(env.XDG_CONFIG_HOME).toBe(join(RUNTIME_BIN, 'mise', 'xdg', 'config'));
+      expect(env.XDG_CACHE_HOME).toBe(join(RUNTIME_BIN, 'mise', 'xdg', 'cache'));
+      expect(env.XDG_STATE_HOME).toBe(join(RUNTIME_BIN, 'mise', 'xdg', 'state'));
+    });
+    it('should relocate LOCALAPPDATA/APPDATA on win32', () => {
+      const env = getBinaryIsolatedHomeEnv();
+      if (process.platform === 'win32') {
+        expect(env.LOCALAPPDATA).toBe(join(RUNTIME_BIN, 'mise', 'localappdata'));
+        expect(env.APPDATA).toBe(join(RUNTIME_BIN, 'mise', 'appdata'));
+      } else {
+        expect(env.LOCALAPPDATA).toBeUndefined();
+        expect(env.APPDATA).toBeUndefined();
+      }
     });
   });
   describe('dedupePathSegments', () => {

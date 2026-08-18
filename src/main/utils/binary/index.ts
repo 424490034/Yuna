@@ -6,6 +6,7 @@ export {
   getBinaryShimsDir,
   getBinarySearchDirs,
   getBinaryExecutionEnv,
+  getBinaryIsolatedHomeEnv,
   mergeBinaryExecutionEnv,
   getBinaryEnv,
   dedupePathSegments,

@@ -18,6 +18,13 @@ jest.mock('../../../binary/binaryEnv', () => ({
     MISE_SHIMS_DIR: '/fake/mise/shims',
     MISE_YES: '1',
     MISE_NO_ANALYTICS: '1',
+    MISE_EXPERIMENTAL: '1',
+  })),
+  getBinaryIsolatedHomeEnv: jest.fn(() => ({
+    HOME: '/fake/mise/home',
+    XDG_CONFIG_HOME: '/fake/mise/xdg/config',
+    XDG_CACHE_HOME: '/fake/mise/xdg/cache',
+    XDG_STATE_HOME: '/fake/mise/xdg/state',
   })),
 }));
 
@@ -31,7 +38,7 @@ import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
 import { CodeCli } from '../../../../../shared/types/codeCli';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../shared/data/presets/codeCliTools';
-import { installPackage, uninstallPackage, getInstalledVersion, getLatestVersion } from '../packageManager';
+import { installPackage, uninstallPackage, getInstalledVersion, getLatestVersion, findDependentPackages, prunePackage, invalidateLatestVersionCache } from '../packageManager';
 
 const mockSpawn = spawn as unknown as jest.Mock;
 
@@ -71,6 +78,9 @@ beforeEach(() => {
   jest.clearAllMocks();
   const fsMock = jest.requireMock('node:fs') as { existsSync: jest.Mock };
   fsMock.existsSync.mockReturnValue(true);
+  // info 清空模块级最新版本缓存，避免用例间泄漏
+  invalidateLatestVersionCache('@anthropic-ai/claude-code');
+  invalidateLatestVersionCache('@deepseek-ai/dsh');
 });
 
 describe('installPackage', () => {
@@ -175,6 +185,109 @@ describe('getLatestVersion', () => {
     expect(spawnCallArgs(0)).toEqual([
       '/fake/bin/mise.exe',
       ['latest', 'npm:@anthropic-ai/claude-code'],
+    ]);
+  });
+});
+
+describe('getLatestVersion 缓存', () => {
+  it('TTL 内重复查询命中缓存，不再执行 mise latest', async () => {
+    fakeChild({ stdout: '2.5.0\n' });
+    await getLatestVersion('@anthropic-ai/claude-code');
+    const second = await getLatestVersion('@anthropic-ai/claude-code');
+    expect(second).toBe('2.5.0');
+    expect(mockSpawn).toHaveBeenCalledTimes(1);
+  });
+
+  it('invalidate 后重新查询 registry', async () => {
+    fakeChild({ stdout: '2.5.0\n' });
+    await getLatestVersion('@anthropic-ai/claude-code');
+    invalidateLatestVersionCache('@anthropic-ai/claude-code');
+    fakeChild({ stdout: '2.6.0\n' });
+    expect(await getLatestVersion('@anthropic-ai/claude-code')).toBe('2.6.0');
+    expect(mockSpawn).toHaveBeenCalledTimes(2);
+  });
+
+  it('缓存过期后重新查询 registry', async () => {
+    const nowSpy = jest.spyOn(Date, 'now');
+    nowSpy.mockReturnValue(1_000);
+    fakeChild({ stdout: '2.5.0\n' });
+    await getLatestVersion('@anthropic-ai/claude-code');
+    // info 推进超过 TTL（10min）后再次查询应重新执行 mise latest
+    nowSpy.mockReturnValue(1_000 + 10 * 60 * 1000 + 1);
+    fakeChild({ stdout: '2.7.0\n' });
+    expect(await getLatestVersion('@anthropic-ai/claude-code')).toBe('2.7.0');
+    expect(mockSpawn).toHaveBeenCalledTimes(2);
+    nowSpy.mockRestore();
+  });
+
+  it('查询失败不缓存 null（下次调用重试）', async () => {
+    fakeChild({ stderr: 'network error', code: 1 });
+    expect(await getLatestVersion('@anthropic-ai/claude-code')).toBeNull();
+    fakeChild({ stdout: '2.8.0\n' });
+    expect(await getLatestVersion('@anthropic-ai/claude-code')).toBe('2.8.0');
+    expect(mockSpawn).toHaveBeenCalledTimes(2);
+  });
+
+  it('预发布与正式版本线分别缓存（DSH 预发布查询不污染正式线）', async () => {
+    const dshPreset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.DEEPSEEK_HARNESS]!;
+    fakeChild({ stdout: '1.0.0-rc.1\n' });
+    await getLatestVersion('@deepseek-ai/dsh', dshPreset);
+    // info 预发布线缓存命中，不再触发查询
+    await getLatestVersion('@deepseek-ai/dsh', dshPreset);
+    expect(mockSpawn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('findDependentPackages', () => {
+  it('后端可读且无依赖模型时返回空数组（不牵连平级工具）', async () => {
+    // info 多个独立 npm 包共存：平级工具互不依赖，预检通过
+    fakeChild({
+      stdout: JSON.stringify({
+        'npm:@anthropic-ai/claude-code': [{ version: '2.0.1', active: true }],
+        'npm:@openai/codex': [{ version: '1.0.0', active: true }],
+        'node@24.19.0': [{ version: '24.19.0', active: true }],
+      }),
+    });
+    const dependents = await findDependentPackages('@anthropic-ai/claude-code');
+    expect(dependents).toEqual([]);
+    expect(spawnCallArgs(0)).toEqual(['/fake/bin/mise.exe', ['ls', '--installed', '--json']]);
+  });
+
+  it('命令失败时抛错（fail-closed：后端不可读拒绝卸载）', async () => {
+    fakeChild({ stderr: 'mise is broken', code: 1 });
+    await expect(findDependentPackages('@anthropic-ai/claude-code')).rejects.toThrow('mise is broken');
+  });
+
+  it('JSON 解析失败时抛错', async () => {
+    fakeChild({ stdout: 'not-json' });
+    await expect(findDependentPackages('@anthropic-ai/claude-code')).rejects.toThrow('无效的已安装工具状态');
+  });
+
+  it('顶层结构非对象时抛错', async () => {
+    fakeChild({ stdout: '[1,2]' });
+    await expect(findDependentPackages('@anthropic-ai/claude-code')).rejects.toThrow('无效的已安装工具状态');
+  });
+
+  it('条目不合法（非数组）时抛错', async () => {
+    fakeChild({
+      stdout: JSON.stringify({ 'node@24.19.0': 'broken-entry' }),
+    });
+    await expect(findDependentPackages('@anthropic-ai/claude-code')).rejects.toThrow('无效的已安装工具状态');
+  });
+
+  it('空安装状态视为可读，返回空数组', async () => {
+    fakeChild({ stdout: '{}' });
+    expect(await findDependentPackages('@anthropic-ai/claude-code')).toEqual([]);
+  });
+});
+
+describe('prunePackage', () => {
+  it('执行 mise prune 清理废弃版本', async () => {
+    fakeChild({ stdout: '' });
+    await prunePackage('@anthropic-ai/claude-code');
+    expect(spawnCallArgs(0)).toEqual([
+      '/fake/bin/mise.exe',
+      ['prune', 'npm:@anthropic-ai/claude-code'],
     ]);
   });
 });
