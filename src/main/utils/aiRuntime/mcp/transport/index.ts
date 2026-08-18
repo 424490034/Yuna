@@ -206,12 +206,55 @@ function getLoginShellEnvironment(): Promise<Record<string, string>> {
   });
 }
 
+// info 展开 Windows 环境变量引用（%VAR%，大小写不敏感）
+function expandWindowsEnvVars(value: string, env: Record<string, string>): string {
+  return value.replace(/%([^%]+)%/g, (original, varName: string) => {
+    const key = Object.keys(env).find((k) => k.toLowerCase() === varName.toLowerCase());
+    return key ? env[key] : original;
+  });
+}
+
+// info 从 Windows 注册表重读系统+用户 PATH（含 %VAR% 展开）
+// info process.env 的 PATH 是 GUI 启动时快照，不含之后新增安装目录
+// info 注册表读取失败时返回 null，由调用方回退 process.env
+async function readWindowsRegistryPath(env: Record<string, string>): Promise<string | null> {
+  try {
+    const { HKEY, RegistryValueType, enumerateValuesSafe } = await import('registry-js');
+    const readPathValue = (hive: (typeof HKEY)[keyof typeof HKEY], subkey: string): string | null => {
+      const pathValue = enumerateValuesSafe(hive, subkey).find(
+        (value) =>
+          value.name.toLowerCase() === 'path' &&
+          (value.type === RegistryValueType.REG_SZ || value.type === RegistryValueType.REG_EXPAND_SZ),
+      );
+      return typeof pathValue?.data === 'string' ? pathValue.data : null;
+    };
+
+    const systemPath = readPathValue(
+      HKEY.HKEY_LOCAL_MACHINE,
+      'SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment',
+    );
+    const userPath = readPathValue(HKEY.HKEY_CURRENT_USER, 'Environment');
+    if (!systemPath && !userPath) return null;
+    return expandWindowsEnvVars([systemPath, userPath].filter(Boolean).join(';'), env);
+  } catch (err) {
+    aiLogger.warn(`[McpTransport] 读取注册表 PATH 失败: ${String(err)}`);
+    return null;
+  }
+}
+
 // info 实际获取 shell 环境(带失败回退)
 async function fetchShellEnv(): Promise<Record<string, string>> {
   try {
     if (isWin) {
-      // info Windows 直接返回 process.env 副本(避免 cmd.exe 继承陈旧 PATH)
-      return getProcessEnvCopy();
+      // info Windows 从注册表重读 PATH（process.env 是启动时快照，不含新装目录）
+      const env = getProcessEnvCopy();
+      const registryPath = await readWindowsRegistryPath(env);
+      if (registryPath) {
+        const pathKeys = Object.keys(env).filter((k) => k.toLowerCase() === 'path');
+        for (const key of pathKeys) env[key] = registryPath;
+        if (pathKeys.length === 0) env.Path = registryPath;
+      }
+      return env;
     }
     return await getLoginShellEnvironment();
   } catch (err) {

@@ -73,3 +73,19 @@ export function clearSystemProbeCache(): void {
   SYSTEM_PROBE_CACHE.clear();
   SYSTEM_PROBE_INFLIGHT.clear();
 }
+
+// info 失效系统探测缓存并刷新 shell 环境（安装/升级/卸载后调用）
+// info 防止本次会话复用旧 PATH 下的探测结果（如用户新装系统 CLI 后仍判定未安装）
+// info 延迟 require mcp/transport：避免 jest 环境顶层引入 undici/MessagePort 连锁问题
+export async function refreshSystemProbe(): Promise<void> {
+  clearSystemProbeCache();
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { refreshShellEnv } = require('../mcp/transport') as {
+      refreshShellEnv: () => Promise<Record<string, string>>;
+    };
+    await refreshShellEnv();
+  } catch {
+    /* 刷新失败不阻断：下一次探测会重新获取 shell 环境 */
+  }
+}

@@ -15,7 +15,7 @@ import {
 } from '../../../../aiRuntime/codeCli/packageManager';
 import { getAvailableTerminals } from '../../../../aiRuntime/codeCli/terminals';
 import { checkClaudeLogin } from '../../../../aiRuntime/codeCli/claudeLogin';
-import { probeSystemExecutable } from '../../../../aiRuntime/codeCli/systemProbe';
+import { probeSystemExecutable, refreshSystemProbe, clearSystemProbeCache } from '../../../../aiRuntime/codeCli/systemProbe';
 import {
   enqueueWrite,
   createEmptyState,
@@ -29,14 +29,21 @@ import {
 export { launchToolHandler } from './launch';
 
 // info 获取配置（per-tool map）
-// info 返回前回填系统已有安装识别：仅对未托管安装（自家 bin 无）的工具探测系统 PATH，
-// info 命中则置为 installed-system（对齐原版 availability:system 语义，面板识别但不受托管）
+// info 每次打开面板实时探测系统安装（对齐原版 availability 现场计算语义，不依赖持久化标记）：
+// info - 清空探测缓存：会话内外部新装/卸载系统 CLI 可被感知（PATH 字符串仍用 shell env 缓存）
+// info - not-installed 工具探测系统 PATH，命中则置为 installed-system（面板识别但不受托管）
+// info - installed-system 工具复查：系统安装已消失则降级 not-installed，允许面板重新安装
 export async function getConfigHandler(): Promise<{ data: CodeCliConfigs }> {
+  clearSystemProbeCache();
   const configs = await CodeCliStore.getConfigs();
   const pending = (Object.keys(CODE_CLI_TOOL_PRESET_MAP) as CodeCliId[]).filter(
     (id) => {
       const st = configs[id];
-      return !st || st.installStatus === 'not-installed';
+      return (
+        !st ||
+        st.installStatus === 'not-installed' ||
+        st.installStatus === 'installed-system'
+      );
     },
   );
   if (pending.length > 0) {
@@ -45,22 +52,36 @@ export async function getConfigHandler(): Promise<{ data: CodeCliConfigs }> {
         const preset = CODE_CLI_TOOL_PRESET_MAP[id];
         if (!preset) return;
         const sysPath = await probeSystemExecutable(preset.executable);
-        if (!sysPath) return;
-        await enqueueWrite(async () => {
-          const cur = await CodeCliStore.getConfigs();
-          const curState = cur[id];
-          if (!curState || curState.installStatus === 'not-installed') {
-            cur[id] = {
-              ...(curState ?? createEmptyState()),
-              installStatus: 'installed-system',
-            };
-            await CodeCliStore.saveConfigs(cur);
-          }
-        });
+        if (sysPath) {
+          // info 命中系统安装：仅对未托管安装（not-installed）标记 installed-system，installed 托管状态不受影响
+          await enqueueWrite(async () => {
+            const cur = await CodeCliStore.getConfigs();
+            const curState = cur[id];
+            if (!curState || curState.installStatus === 'not-installed') {
+              cur[id] = {
+                ...(curState ?? createEmptyState()),
+                installStatus: 'installed-system',
+              };
+              await CodeCliStore.saveConfigs(cur);
+            }
+          });
+          return;
+        }
+        // info 未命中系统安装：复查原 installed-system 标记，系统 CLI 已被外部卸载则降级为 not-installed
+        if (configs[id]?.installStatus === 'installed-system') {
+          await enqueueWrite(async () => {
+            const cur = await CodeCliStore.getConfigs();
+            const curState = cur[id];
+            if (curState?.installStatus === 'installed-system') {
+              cur[id] = { ...curState, installStatus: 'not-installed' };
+              await CodeCliStore.saveConfigs(cur);
+            }
+          });
+        }
       }),
     );
   }
-  // info 返回最新（含系统安装回填结果）
+  // info 返回最新（含系统安装回填/降级结果）
   return { data: await CodeCliStore.getConfigs() };
 }
 
@@ -134,8 +155,13 @@ export async function installToolHandler({
       },
     };
   }
+  const result = await runPackageInstall(preset, 'installing');
+  // info 安装成功后失效系统探测缓存并刷新 shell 环境，避免会话内仍按旧 PATH 判定未安装
+  if (result.ok) {
+    await refreshSystemProbe();
+  }
   return {
-    data: await runPackageInstall(preset, 'installing'),
+    data: result,
   };
 }
 
@@ -154,8 +180,13 @@ export async function upgradeToolHandler({
         message: `未知的 CLI 工具: ${toolId}`,
       },
     };
+  const result = await runPackageInstall(preset, 'updating', targetVersion);
+  // info 升级成功后同样失效系统探测缓存并刷新 shell 环境
+  if (result.ok) {
+    await refreshSystemProbe();
+  }
   return {
-    data: await runPackageInstall(preset, 'updating', targetVersion),
+    data: result,
   };
 }
 
@@ -208,6 +239,8 @@ export async function removeToolHandler({
     };
     await CodeCliStore.saveConfigs(configs);
   });
+  // info 卸载成功后失效系统探测缓存并刷新 shell 环境，避免残留旧探测结果
+  await refreshSystemProbe();
 
   return { data: { ok: true } };
 }

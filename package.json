@@ -316,6 +316,7 @@
     "querystring": "^0.2.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
+    "registry-js": "1.16.1",
     "semver": "^7.7.4",
     "sharp": "^0.34.5",
     "simple-git": "^3.24.0",
@@ -802,6 +803,7 @@
       "node-llama-cpp",
       "postinstall-postinstall",
       "protobufjs",
+      "registry-js",
       "sharp",
       "unrs-resolver"
     ],
