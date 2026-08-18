@@ -7,7 +7,7 @@
  * 3. 跨平台兼容
  *
  * 运行时目录：~/.yuan-platform/bin/
- * 打包资源目录：resources/binaries/<platform>/
+ * 打包资源目录：开发时 resources/binaries/<platform>/，打包后 win32 平铺至 <resources>/binaries/，其余平台保留 <platform>/ 子目录
  */
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
 import { join, resolve } from 'path';
@@ -44,9 +44,8 @@ const BUNDLED_TOOLS: Array<{
 ];
 
 /**
- * 获取打包资源目录
- * 开发时：<projectRoot>/resources/binaries/<platform>/
- * 打包后：<resources>/binaries/<platform>/
+ * 获取打包资源目录的说明（具体见 getBundledDir）
+ * 开发时：<projectRoot>/resources/binaries/<platform>/，打包后 win32 平铺、其余平台保留 <platform>/ 子目录
  */
 // 编译为 CJS 后 __filename 可用（jest 与 electron-vite 构建均满足），避免 import.meta 在 jest 下转译失败
 const nodeRequire = createRequire(__filename);
@@ -64,10 +63,15 @@ function getElectronAppLike(): { isPackaged: boolean; getAppPath: () => string }
   return { isPackaged: false, getAppPath: () => process.cwd() };
 }
 
+/**
+ * 获取打包资源目录
+ * 开发时：<projectRoot>/resources/binaries/<platform>/
+ * 打包后：优先 <resources>/binaries/<platform>/（macOS 保留子目录），win32 平铺时回退 <resources>/binaries/
+ */
 function getBundledDir(): string {
   const platformDir = `${process.platform}-${process.arch}`;
   const app = getElectronAppLike();
-  // 打包环境：extraResources 将 resources/binaries → <resources>/binaries
+  // 打包环境：extraResources 将 resources/binaries -> <resources>/binaries
   // win32 的 from 带尾斜杠会平铺内容（无 <platform> 子目录），优先 <platform> 子目录，缺失时回退平铺根目录
   if (app.isPackaged && process.resourcesPath) {
     const platformed = resolve(join(process.resourcesPath, 'binaries', platformDir));
@@ -76,7 +80,7 @@ function getBundledDir(): string {
     }
     return resolve(join(process.resourcesPath, 'binaries'));
   }
-  // 开发/测试环境：项目根 resources/binaries
+  // 开发/测试环境：项目根 resources/binaries/<platform>
   return resolve(join(app.getAppPath(), 'resources', 'binaries', platformDir));
 }
 

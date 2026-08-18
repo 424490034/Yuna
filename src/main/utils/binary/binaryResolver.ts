@@ -23,7 +23,7 @@ export function getBinaryName(name: string): string {
  */
 export function getBundledBinariesDir(): string {
   const platformDir = `${process.platform}-${process.arch}`;
-  // 尝试 Electron 打包环境
+  // 打包环境：优先 <platform> 子目录（macOS 保留平台子目录），缺失时回退平铺根目录（win32）
   if (process.resourcesPath) {
     const platformed = resolve(join(process.resourcesPath, 'binaries', platformDir));
     // win32 extraResources 的 from 带尾斜杠会平铺内容（无 <platform> 子目录），缺失时回退根目录
@@ -50,13 +50,18 @@ export function getBundledBinariesDir(): string {
  * 获取打包时的二进制资源目录（bin）
  * 路径：resources/bin/<platform>/
  * 开发时：<appRoot>/resources/bin/<platform>/
- * 打包后：<resources>/bin/<platform>/
+ * 打包后：<resources>/bin/<platform>/，win32 打包内容平铺在 <resources>/bin/ 根目录
  * 对应工具：uv
  */
 export function getBundledBinDir(): string {
   const platformDir = `${process.platform}-${process.arch}`;
+  // 打包环境：优先 <platform> 子目录（macOS 保留平台子目录），缺失时回退平铺根目录（win32）
   if (process.resourcesPath) {
-    return resolve(join(process.resourcesPath, 'bin', platformDir));
+    const platformed = resolve(join(process.resourcesPath, 'bin', platformDir));
+    // win32 extraResources 的 from 带尾斜杠会平铺内容（无 <platform> 子目录），缺失时回退根目录
+    return existsSync(platformed)
+      ? platformed
+      : resolve(join(process.resourcesPath, 'bin'));
   }
   return resolve(
     join(__dirname, '..', '..', '..', '..', 'resources', 'bin', platformDir),
