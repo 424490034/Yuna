@@ -64,16 +64,24 @@ export function useCliVersionStatuses(
     const next: Record<string, VersionStatus> = {};
     for (const toolId of toolIds) {
       const state = configs[toolId];
-      // info 托管安装（自家 ~/.code-cli）：参与版本/升级管理
-      const managed = state?.installStatus === 'installed';
-      // info 系统已有安装（识别但不受托管）
-      const isSystem = state?.installStatus === 'installed-system';
-      const installed = managed || isSystem;
+      const installStatus = state?.installStatus ?? 'not-installed';
+      // info 托管安装（mise 管理）：参与版本/升级管理
+      const managed = installStatus === 'installed';
+      // info 系统 PATH 已有安装：面板识别但不受托管（不升级/不卸载）
+      const isSystem = installStatus === 'installed-system';
+      // info 操作中（installing/updating/error-已装过）：旧产物仍在，视为已安装避免按钮态翻转
+      const managing =
+        installStatus === 'installing' ||
+        installStatus === 'updating' ||
+        (installStatus === 'error' && !!state?.version);
+      const installed = managed || isSystem || managing;
       const current = managed && state?.version ? state.version : null;
       const latest = managed ? (latestMap[toolId] ?? null) : null;
       next[toolId] = {
         installed,
         isSystemInstalled: isSystem,
+        installStatus,
+        installError: installStatus === 'error' ? state?.installError : undefined,
         current,
         latest,
         canUpgrade:

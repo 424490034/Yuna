@@ -245,6 +245,7 @@ export async function saveInstallStatus(
   toolId: CodeCliId,
   status: InstallStatus,
   version?: string,
+  errorMessage?: string,
 ): Promise<boolean> {
   return enqueueWrite(async () => {
     const configs = await CodeCliStore.getConfigs();
@@ -252,6 +253,12 @@ export async function saveInstallStatus(
     configs[toolId] = { ...prev, installStatus: status };
     if (version !== undefined) {
       configs[toolId].version = version;
+    }
+    // info 持久化安装失败原因：进入 error 时记录 message，其余状态清空历史错误
+    if (errorMessage !== undefined) {
+      configs[toolId].installError = errorMessage;
+    } else if (status !== 'error') {
+      configs[toolId].installError = undefined;
     }
     try {
       await CodeCliStore.saveConfigs(configs);
@@ -271,10 +278,12 @@ export async function saveInstallStatus(
 }
 
 // info 安装编排：标记中间态 → 安装 → 回读版本 → 落库（安装与升级共用）
-// info 仅状态落库进入写队列，npm install（最长 120s）不持有写队列，避免阻塞其他配置写操作
+// info 仅状态落库进入写队列，npm install（最长 15min）不持有写队列，避免阻塞其他配置写操作
+// info targetVersion：定向安装版本（升级/重试时保留原目标），未指定则 latest
 export async function runPackageInstall(
   preset: CodeCliToolPreset,
   pendingStatus: 'installing' | 'updating',
+  targetVersion?: string,
 ): Promise<{ ok: boolean; message?: string; version?: string }> {
   // info P1-4: 同工具安装/升级互斥 — 并发点击安装时排队执行，避免 npm 并发写 prefix 与状态机交错
   return withInstallLock(preset.id, async () => {
@@ -282,18 +291,25 @@ export async function runPackageInstall(
       return { ok: false, message: '保存安装状态失败，请检查磁盘空间' };
     }
 
-    const install = await installPackage(preset.packageName);
+    const pkgSpec = targetVersion ? `${preset.packageName}@${targetVersion}` : preset.packageName;
+    const install = await installPackage(pkgSpec);
     if (!install.ok) {
-      await saveInstallStatus(preset.id, 'error');
+      // info 持久化失败原因（重启后错误行仍在，对齐原版 failed operation）
+      await saveInstallStatus(preset.id, 'error', undefined, install.message);
       return { ok: false, message: install.message };
     }
     const version = await getInstalledVersion(preset);
-    if (
-      !(await saveInstallStatus(preset.id, 'installed', version ?? undefined))
-    ) {
+    if (!version) {
+      // info 安装后版本回读为空（bin 缺失/损坏/超时）：标记 error 而非 installed
+      // info （对齐原版“安装后必须验证产物”语义，避免“装完但不可运行”被误报成功）
+      const msg = '安装完成但未检测到可执行文件，请重试';
+      await saveInstallStatus(preset.id, 'error', undefined, msg);
+      return { ok: false, message: msg };
+    }
+    if (!(await saveInstallStatus(preset.id, 'installed', version))) {
       return { ok: false, message: '安装成功但保存状态失败，请检查磁盘空间' };
     }
-    return { ok: true, version: version ?? undefined };
+    return { ok: true, version };
   });
 }
 

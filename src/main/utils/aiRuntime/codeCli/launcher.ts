@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { LaunchToolInput } from '../../../../shared/types/codeCli';
-import { getCliBinDir } from './bundledNode';
+import { getMiseShimsDir } from '../../binary/binaryEnv';
 import { isShellSafeModelId, posixQuote, escapeBatchText } from './shellQuote';
 import {
   buildEnvPrefix,
@@ -66,9 +66,10 @@ function buildBaseCommand(
 ): string {
   const params = (input.parameters ?? '').trim();
   if (platform === 'win32') {
-    const executable = input.executable.toLowerCase().endsWith('.cmd')
+    // info mise 生成的 shim 为 .exe（claude.exe 等），不再强制 .cmd
+    const executable = input.executable.toLowerCase().endsWith('.exe')
       ? input.executable
-      : `${input.executable}.cmd`;
+      : `${input.executable}.exe`;
     const exeEscaped = executable.replace(/%/g, '%%');
     const paramsEscaped = params ? escapeBatchText(params) : '';
     return `call "${exeEscaped}"${paramsEscaped ? ` ${paramsEscaped}` : ''}`;
@@ -155,9 +156,9 @@ export async function launchTool(
     if (input.modelId && !isShellSafeModelId(input.modelId)) {
       return { success: false, message: '模型 id 包含不安全字符，已拒绝启动' };
     }
-    const cliBinDir = getCliBinDir();
+    const cliBinDir = getMiseShimsDir();
     // info 合并环境变量：先保留 process.env 全量（SystemRoot/System32 等系统变量），
-    // info 再覆盖工具注入变量，最后拼装 PATH（内置 bin + 系统 PATH + 工具自带 PATH）
+    // info 再覆盖工具注入变量，最后拼装 PATH（mise shims 前置 + 系统 PATH + 工具自带 PATH）
     // info 此前仅 { ...env, PATH } 会整体替换子进程环境，丢失系统变量导致终端/命令无法启动
     const systemPath = process.env.PATH ?? '';
     const mergedEnv = {

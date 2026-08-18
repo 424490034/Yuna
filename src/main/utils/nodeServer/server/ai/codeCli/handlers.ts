@@ -124,27 +124,38 @@ export async function installToolHandler({
       },
     };
   }
+  // info 面板幂等：自家已托管安装时再次点击安装 → no-op 返回成功（避免无谓重装导致版本漂移）
+  const currentConfigs = await CodeCliStore.getConfigs();
+  if (currentConfigs[preset.id]?.installStatus === 'installed') {
+    return {
+      data: {
+        ok: true,
+        message: '该 CLI 已安装，无需重复安装',
+      },
+    };
+  }
   return {
     data: await runPackageInstall(preset, 'installing'),
   };
 }
 
-// info 升级工具（重新安装覆盖旧版本，不持有写队列）
+// info 升级工具（支持指定版本定向升级；未指定则重装 latest，不持有写队列）
 export async function upgradeToolHandler({
   requestBody,
 }: {
-  requestBody: { body: { toolId: string } };
+  requestBody: { body: { toolId: string; targetVersion?: string } };
 }): Promise<{ data: { ok: boolean; message?: string; version?: string } }> {
-  const preset = CODE_CLI_TOOL_PRESET_MAP[requestBody.body.toolId as CodeCliId];
+  const { toolId, targetVersion } = requestBody.body;
+  const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCliId];
   if (!preset)
     return {
       data: {
         ok: false,
-        message: `未知的 CLI 工具: ${requestBody.body.toolId}`,
+        message: `未知的 CLI 工具: ${toolId}`,
       },
     };
   return {
-    data: await runPackageInstall(preset, 'updating'),
+    data: await runPackageInstall(preset, 'updating', targetVersion),
   };
 }
 
@@ -175,6 +186,17 @@ export async function removeToolHandler({
   const result = await uninstallPackage(preset.packageName);
   if (!result.ok) {
     return { data: { ok: false, message: result.message } };
+  }
+
+  // info 卸载后验证：产物仍可探测 → 视为清理失败（对齐原版 cleanup_failed 语义）
+  const residual = await getInstalledVersion(preset);
+  if (residual) {
+    return {
+      data: {
+        ok: false,
+        message: '卸载未完全生效，仍检测到可执行文件，请稍后重试',
+      },
+    };
   }
 
   // info 重置状态：在写队列内读取最新 configs 后落库

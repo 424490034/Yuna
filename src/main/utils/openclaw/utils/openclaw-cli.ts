@@ -20,6 +20,7 @@ import { delimiter, join, dirname } from 'node:path';
 import { getOpenClawDir, getOpenClawEntryPath } from './paths';
 import { logger } from './logger';
 import { UPDATE_USER_PATH_SCRIPT_PATH } from '../../../config/config';
+import { getMiseNodeExecutablePath } from '../../binary/binaryEnv';
 
 // ── Quoting helpers ──────────────────────────────────────────────────────────
 
@@ -38,30 +39,13 @@ function quoteForPowerShell(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
-/* 获取打包模式下 Windows Node.exe 路径 */
-function getPackagedWindowsNodePath(): string | null {
-  if (!app.isPackaged || process.platform !== 'win32') return null;
-  const nodePath = join(process.resourcesPath, 'bin', 'node.exe');
-  return existsSync(nodePath) ? nodePath : null;
-}
-
 /**
- * 内置 Node 完整路径（dev 与打包双模式）。
- * - 打包：resourcesPath/bin/node[.exe]
- * - 开发：appPath/resources/bin/<platform>-<arch>/node[.exe]
- * 内置 node 版本固定且满足 openclaw 运行时门槛，优先于系统 node。
+ * mise node 完整路径（dev 与打包双模式统一）。
+ * 内置 node 已迁移到 mise 托管（~/.yuan-platform/bin/mise/installs/node/<version>/），
+ * 启动时由 BinaryManager.ensureMiseNodeRuntime 幂等预装；缺失时返回 null，由调用方决定回退策略。
  */
-function getBundledNodePath(): string | null {
-  const binName = process.platform === 'win32' ? 'node.exe' : 'node';
-  const nodePath = app.isPackaged
-    ? join(process.resourcesPath, 'bin', binName)
-    : join(
-        app.getAppPath(),
-        'resources',
-        'bin',
-        `${process.platform}-${process.arch}`,
-        binName,
-      );
+function getMiseNodePath(): string | null {
+  const nodePath = getMiseNodeExecutablePath();
   return existsSync(nodePath) ? nodePath : null;
 }
 
@@ -89,9 +73,9 @@ export function getOpenClawCliCommand(): string {
       return `& ${quoteForPowerShell(cmdPath)}`;
     }
 
-    const bundledNode = getPackagedWindowsNodePath();
-    if (bundledNode) {
-      return `& ${quoteForPowerShell(bundledNode)} ${quoteForPowerShell(getOpenClawEntryPath())}`;
+    const miseNode = getMiseNodePath();
+    if (miseNode) {
+      return `& ${quoteForPowerShell(miseNode)} ${quoteForPowerShell(getOpenClawEntryPath())}`;
     }
 
     const execPath = process.execPath;
@@ -138,9 +122,9 @@ export function getOpenClawCliCommand(): string {
         return `& ${quoteForPowerShell(cmdPath)}`;
       }
 
-      const bundledNode = getPackagedWindowsNodePath();
-      if (bundledNode) {
-        return `& ${quoteForPowerShell(bundledNode)} ${quoteForPowerShell(getOpenClawEntryPath())}`;
+      const miseNode = getMiseNodePath();
+      if (miseNode) {
+        return `& ${quoteForPowerShell(miseNode)} ${quoteForPowerShell(getOpenClawEntryPath())}`;
       }
     }
 
@@ -173,16 +157,16 @@ export type OpenClawCliSpawnSpec = {
 /**
  * 解析「执行 OpenClaw CLI」的 spawn 规格（参考 ClawX openclaw-cli.ts）。
  * 优先级：
- *  ① 内置 node（resources/bin，版本固定且满足 openclaw 门槛）
+ *  ① mise node（mise 托管，版本固定且满足 openclaw 门槛）
  *  ② Electron 运行时（ELECTRON_RUN_AS_NODE=1，Electron 自带 Node 满足门槛）
  *  ③ 系统 node（兜底）
  */
 export function getOpenClawCliSpawnSpec(): OpenClawCliSpawnSpec {
   const entryPath = getOpenClawEntryPath();
 
-  const bundledNode = getBundledNodePath();
-  if (bundledNode) {
-    return { command: bundledNode, args: [entryPath] };
+  const miseNode = getMiseNodePath();
+  if (miseNode) {
+    return { command: miseNode, args: [entryPath] };
   }
 
   if (process.versions?.electron) {
@@ -226,23 +210,21 @@ function getDevNodeExecPath(): string | null {
 /**
  * 解析嵌入式启动 OpenClaw 时使用的可执行文件路径。
  *
- * - 开发模式：从 PATH 解析独立的 node 可执行文件；纯 Node 环境回退到 process.execPath。
- * - 打包模式 + Windows：优先使用打包的 node.exe。
+ * - 优先 mise node（dev 与打包统一，版本固定且满足 openclaw 门槛）。
+ * - 开发模式回退：从 PATH 解析独立的 node 可执行文件；纯 Node 环境回退到 process.execPath。
  * - 打包模式 + macOS：使用 ClawX Helper（ELECTRON_RUN_AS_NODE=1）。
  * - 其他：回退到当前进程的可执行文件（Electron 需要 ELECTRON_RUN_AS_NODE=1）。
  */
 function getOpenClawEmbeddedExecPath(): { execPath: string; electronRunAsNode: boolean } {
+  const miseNode = getMiseNodePath();
+  if (miseNode) return { execPath: miseNode, electronRunAsNode: false };
+
   if (!app.isPackaged) {
     const nodeExecPath = getDevNodeExecPath();
     if (nodeExecPath) return { execPath: nodeExecPath, electronRunAsNode: false };
     if (process.versions?.electron) {
       throw new Error('Node executable not found on PATH for embedded OpenClaw launch');
     }
-  }
-
-  if (app.isPackaged && process.platform === 'win32') {
-    const bundledNode = getPackagedWindowsNodePath();
-    if (bundledNode) return { execPath: bundledNode, electronRunAsNode: false };
   }
 
   if (app.isPackaged && process.platform === 'darwin') {
@@ -299,12 +281,12 @@ function getShimDir(): string {
   return join(homedir(), '.openclaw', 'bin');
 }
 
-/* 获取 node 可执行文件路径（用于 shim 脚本） */
+/* 获取 node 可执行文件路径（用于 shim 脚本）：优先 mise node，回退 Electron Helper / 当前进程 */
 function getNodeExecPath(): string {
-  if (app.isPackaged) {
-    const bundledNode = getPackagedWindowsNodePath();
-    if (bundledNode) return bundledNode;
+  const miseNode = getMiseNodePath();
+  if (miseNode) return miseNode;
 
+  if (app.isPackaged) {
     /* macOS/Linux 打包模式使用 Electron Helper */
     if (process.platform === 'darwin') {
       const appName = app.getName();

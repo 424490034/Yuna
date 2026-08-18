@@ -1,95 +1,180 @@
-// info npm 全局安装/卸载/版本检测测试（mock 内置 node 与 child_process）
+// info 编码 CLI 安装/卸载/版本检测测试（mise 托管，mock spawn 与 binaryEnv）
 
-// info Mock 子进程执行（不真实运行 npm）
+// info Mock 子进程执行（不真实运行 mise）
 jest.mock('node:child_process', () => ({
-  execFile: jest.fn(),
+  spawn: jest.fn(),
 }));
 
-// info Mock 内置 node 路径（隔离真实文件系统）
-jest.mock('../bundledNode', () => ({
-  getNodeExecutablePath: jest.fn(() => '/fake/node/node.exe'),
-  getNpmCliJsPath: jest.fn(() => '/fake/node/node_modules/npm/bin/npm-cli.js'),
-  getCliPrefixDir: jest.fn(() => '/fake/home/.code-cli'),
-  getCliBinDir: jest.fn(() => '/fake/home/.code-cli/bin'),
+// info Mock binaryEnv（隔离真实文件系统，避免测试创建 ~/.yuan-platform/bin 目录）
+jest.mock('../../../binary/binaryEnv', () => ({
+  getMiseExecutablePath: jest.fn(() => '/fake/bin/mise.exe'),
+  getMiseShimsDir: jest.fn(() => '/fake/mise/shims'),
+  MISE_NODE_VERSION: '24.19.0',
+  getBinaryExecutionEnv: jest.fn(() => ({
+    MISE_DATA_DIR: '/fake/mise',
+    MISE_CONFIG_DIR: '/fake/mise/config',
+    MISE_CACHE_DIR: '/fake/mise/cache',
+    MISE_STATE_DIR: '/fake/mise/state',
+    MISE_SHIMS_DIR: '/fake/mise/shims',
+    MISE_YES: '1',
+    MISE_NO_ANALYTICS: '1',
+  })),
 }));
 
-import { execFile } from 'node:child_process';
+// info Mock fs.existsSync：默认返回 true（mise 二进制已就绪）
+jest.mock('node:fs', () => {
+  const actual = jest.requireActual('node:fs');
+  return { ...actual, existsSync: jest.fn(() => true) };
+});
+
+import { EventEmitter } from 'node:events';
+import { spawn } from 'node:child_process';
 import { CodeCli } from '../../../../../shared/types/codeCli';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../shared/data/presets/codeCliTools';
 import { installPackage, uninstallPackage, getInstalledVersion, getLatestVersion } from '../packageManager';
 
-const mockExecFile = execFile as unknown as jest.Mock;
+const mockSpawn = spawn as unknown as jest.Mock;
+
+/**
+ * 构造假 child 进程：按结果依次触发 stdout/stderr 与 close 事件
+ */
+function fakeChild(result: { stdout?: string; stderr?: string; code?: number } = {}): EventEmitter {
+  const child = new EventEmitter() as EventEmitter & {
+    pid: number;
+    stdout: EventEmitter;
+    stderr: EventEmitter;
+  };
+  child.pid = 999;
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  mockSpawn.mockImplementationOnce(() => {
+    if (result.stdout) {
+      queueMicrotask(() => child.stdout.emit('data', Buffer.from(result.stdout ?? '')));
+    }
+    if (result.stderr) {
+      queueMicrotask(() => child.stderr.emit('data', Buffer.from(result.stderr ?? '')));
+    }
+    queueMicrotask(() => child.emit('close', result.code ?? 0));
+    return child;
+  });
+  return child;
+}
+
+/** 收集一次执行的全部 spawn 参数（file + args） */
+function spawnCallArgs(callIndex = 0): [string, string[]] {
+  const call = mockSpawn.mock.calls[callIndex] as [string, string[]];
+  return [call[0], call[1]];
+}
+
+// info 每个用例前清空 mock 调用与 once 队列，并恢复 existsSync 默认 true
+beforeEach(() => {
+  jest.clearAllMocks();
+  const fsMock = jest.requireMock('node:fs') as { existsSync: jest.Mock };
+  fsMock.existsSync.mockReturnValue(true);
+});
 
 describe('installPackage', () => {
-  it('使用内置 node 执行 npm install -g --save-exact --prefix', async () => {
-    mockExecFile.mockImplementation((_file, _args, _opts, cb) => cb(null, ''));
+  it('执行 mise use -g node@24.19.0 npm:<pkg>@latest + reshim', async () => {
+    fakeChild({ stdout: '' });
+    fakeChild({ stdout: '' });
     const result = await installPackage('@anthropic-ai/claude-code');
     expect(result).toEqual({ ok: true });
-    expect(mockExecFile).toHaveBeenCalledWith(
-      '/fake/node/node.exe',
-      [
-        '/fake/node/node_modules/npm/bin/npm-cli.js',
-        'install',
-        '-g',
-        '--save-exact',
-        '--prefix',
-        '/fake/home/.code-cli',
-        '@anthropic-ai/claude-code',
-      ],
-      expect.anything(),
-      expect.anything(),
-    );
+    expect(mockSpawn).toHaveBeenCalledTimes(2);
+    expect(spawnCallArgs(0)).toEqual([
+      '/fake/bin/mise.exe',
+      ['use', '-g', 'node@24.19.0', 'npm:@anthropic-ai/claude-code@latest'],
+    ]);
+    expect(spawnCallArgs(1)).toEqual(['/fake/bin/mise.exe', ['reshim']]);
   });
 
-  it('非零退出返回 ok:false 与错误消息', async () => {
-    mockExecFile.mockImplementation((_file, _args, _opts, cb) => cb(new Error('EPERM: operation not permitted')));
+  it('支持 name@version 定向安装（不追加 latest）', async () => {
+    fakeChild({ stdout: '' });
+    fakeChild({ stdout: '' });
+    const result = await installPackage('@anthropic-ai/claude-code@2.3.4');
+    expect(result).toEqual({ ok: true });
+    expect(spawnCallArgs(0)[1]).toContain('npm:@anthropic-ai/claude-code@2.3.4');
+  });
+
+  it('mise 命令非零退出返回 ok:false 与 stderr 摘要', async () => {
+    fakeChild({ stderr: 'EPERM: operation not permitted', code: 1 });
     const result = await installPackage('@anthropic-ai/claude-code');
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.message).toContain('EPERM');
     }
   });
+
+  it('mise 二进制缺失时返回可读错误', async () => {
+    // info 重置 existsSync 为 false，模拟 mise 未解包
+    const fsMock = jest.requireMock('node:fs') as { existsSync: jest.Mock };
+    fsMock.existsSync.mockReturnValue(false);
+    const result = await installPackage('@anthropic-ai/claude-code');
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.message).toContain('mise');
+    }
+  });
 });
 
 describe('uninstallPackage', () => {
-  it('执行 npm uninstall -g --prefix', async () => {
-    mockExecFile.mockImplementation((_file, _args, _opts, cb) => cb(null, { stdout: '' }));
+  it('执行 mise unuse -g + uninstall --all + reshim', async () => {
+    fakeChild({ stdout: '' });
+    fakeChild({ stdout: '' });
+    fakeChild({ stdout: '' });
     const result = await uninstallPackage('@anthropic-ai/claude-code');
     expect(result).toEqual({ ok: true });
-    expect(mockExecFile).toHaveBeenCalledWith(
-      '/fake/node/node.exe',
-      [
-        '/fake/node/node_modules/npm/bin/npm-cli.js',
-        'uninstall',
-        '-g',
-        '--prefix',
-        '/fake/home/.code-cli',
-        '@anthropic-ai/claude-code',
-      ],
-      expect.anything(),
-      expect.anything(),
-    );
+    expect(mockSpawn).toHaveBeenCalledTimes(3);
+    expect(spawnCallArgs(0)).toEqual([
+      '/fake/bin/mise.exe',
+      ['unuse', '-g', 'npm:@anthropic-ai/claude-code'],
+    ]);
+    expect(spawnCallArgs(1)).toEqual([
+      '/fake/bin/mise.exe',
+      ['uninstall', '--all', 'npm:@anthropic-ai/claude-code'],
+    ]);
+    expect(spawnCallArgs(2)).toEqual(['/fake/bin/mise.exe', ['reshim']]);
   });
 });
 
 describe('getInstalledVersion', () => {
-  it('执行 <bin>/<executable> --version 并解析首行', async () => {
-    mockExecFile.mockImplementation((_file, _args, _opts, cb) => cb(null, '2.0.1\n'));
+  it('解析 mise ls --json 的 active entry 版本', async () => {
+    fakeChild({
+      stdout: JSON.stringify({ 'npm:@anthropic-ai/claude-code': [{ version: '2.0.1', active: true }] }),
+    });
     const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
     const version = await getInstalledVersion(preset);
     expect(version).toBe('2.0.1');
+    expect(spawnCallArgs(0)).toEqual(['/fake/bin/mise.exe', ['ls', '--json', 'npm:@anthropic-ai/claude-code']]);
   });
 
-  it('未安装时返回 null', async () => {
-    mockExecFile.mockImplementation((_file, _args, _opts, cb) => cb({ code: 'ENOENT' }, ''));
+  it('无 active entry 时取唯一 entry 版本', async () => {
+    fakeChild({
+      stdout: JSON.stringify({ 'npm:@anthropic-ai/claude-code': [{ version: '2.0.1' }] }),
+    });
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
+    expect(await getInstalledVersion(preset)).toBe('2.0.1');
+  });
+
+  it('命令失败返回 null', async () => {
+    fakeChild({ stderr: 'tool not found', code: 1 });
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
+    expect(await getInstalledVersion(preset)).toBeNull();
+  });
+
+  it('JSON 解析异常返回 null', async () => {
+    fakeChild({ stdout: 'not-json' });
     const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
     expect(await getInstalledVersion(preset)).toBeNull();
   });
 });
 
 describe('getLatestVersion', () => {
-  it('执行 npm view <pkg> version 获取最新版本', async () => {
-    mockExecFile.mockImplementation((_file, _args, _opts, cb) => cb(null, '2.5.0\n'));
+  it('执行 mise latest <pkg> 获取最新版本', async () => {
+    fakeChild({ stdout: '2.5.0\n' });
     expect(await getLatestVersion('@anthropic-ai/claude-code')).toBe('2.5.0');
+    expect(spawnCallArgs(0)).toEqual([
+      '/fake/bin/mise.exe',
+      ['latest', 'npm:@anthropic-ai/claude-code'],
+    ]);
   });
 });

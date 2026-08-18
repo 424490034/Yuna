@@ -19,8 +19,8 @@ jest.mock('node:os', () => ({
   tmpdir: () => '/fake/tmp',
 }));
 
-jest.mock('../bundledNode', () => ({
-  getCliBinDir: () => '/fake/home/.code-cli/bin',
+jest.mock('../../../binary/binaryEnv', () => ({
+  getMiseShimsDir: () => '/fake/mise/shims',
 }));
 
 import { EventEmitter } from 'node:events';
@@ -35,14 +35,20 @@ describe('launchTool', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockSpawn.mockImplementation(() => {
-      const emitter = new EventEmitter();
+      const emitter = new EventEmitter() as EventEmitter & { unref: () => void };
+      // info jsdom 环境的 EventEmitter 无 unref，补一个空实现（detached 句柄释放语义无关断言）
+      emitter.unref = () => undefined;
       process.nextTick(() => emitter.emit('spawn'));
       return emitter;
     });
+    // info jsdom 的 setTimeout 返回 number 无 unref，替换为返回带 unref 的句柄且不真实计时
+    global.setTimeout = jest.fn((_fn: () => void) => {
+      return { unref: () => undefined } as unknown as NodeJS.Timeout;
+    }) as unknown as typeof setTimeout;
     (existsSync as jest.Mock).mockReturnValue(true);
   });
 
-  it('win32 生成 bat：chcp 65001 + PATH 注入 ~/.code-cli/bin + 0600，拉起 cmd', async () => {
+  it('win32 生成 bat：chcp 65001 + PATH 注入 mise shims + 0600，拉起 cmd', async () => {
     const result = await launchTool(
       { toolId: 'claude-code', executable: 'claude', directory: 'D:\\work', terminal: 'CMD' },
       { PATH: 'C:\\Windows' }
@@ -52,7 +58,7 @@ describe('launchTool', () => {
     const [batPath, content] = mockWriteFileSync.mock.calls[0];
     expect(String(content)).toContain('chcp 65001');
     expect(String(content)).toContain('set "PATH=');
-    expect(String(content)).toContain('/fake/home/.code-cli/bin');
+    expect(String(content)).toContain('/fake/mise/shims');
     expect(chmodSync).toHaveBeenCalledWith(batPath, 0o600);
     expect(mockSpawn).toHaveBeenCalled();
     expect(mockSpawn.mock.calls[0][0]).toBe('cmd.exe');
@@ -162,7 +168,8 @@ describe('launchTool', () => {
 
   it('spawn 报错时返回失败消息', async () => {
     mockSpawn.mockImplementation(() => {
-      const emitter = new EventEmitter();
+      const emitter = new EventEmitter() as EventEmitter & { unref: () => void };
+      emitter.unref = () => undefined;
       process.nextTick(() => emitter.emit('error', new Error('ENOENT')));
       return emitter;
     });
@@ -190,8 +197,8 @@ describe('launchTool', () => {
         env?: Record<string, string>;
       };
       const pathParts = (spawnOptions.env?.PATH ?? '').split(';');
-      // info 顺序：cliBinDir 在前（保证子进程优先找到 cli 二进制）
-      expect(pathParts[0]).toBe('/fake/home/.code-cli/bin');
+      // info 顺序：mise shims 在前（保证子进程优先找到 cli shim）
+      expect(pathParts[0]).toBe('/fake/mise/shims');
       // info 系统 PATH（process.env.PATH）与入参 env.PATH 均被保留
       expect(pathParts).toContain('C:\\system-bin');
       expect(pathParts).toContain('C:\\system-bin2');

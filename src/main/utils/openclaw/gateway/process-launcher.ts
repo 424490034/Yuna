@@ -5,6 +5,7 @@ import type { GatewayLaunchContext } from './config-sync';
 import type { GatewayLifecycleState } from './process-policy';
 import { logger } from '../utils/logger';
 import { appendNodeRequireToNodeOptions } from '../utils/paths';
+import { getMiseNodeDir } from '../../binary/binaryEnv';
 
 const GATEWAY_FETCH_PRELOAD_SOURCE = `'use strict';
 (function () {
@@ -143,11 +144,10 @@ export async function launchGatewayProcess(options: {
   // 这会导致 yuan.exe 作为新实例启动而非执行 npm，触发 second-instance 风暴
   // 打包模式下依赖由 bundle-openclaw.mjs step 5b 预填充，sentinel 检查应通过
   if (!app.isPackaged) {
-    const binTarget = `${process.platform}-${process.arch}`;
-    const binDir = path.join(app.getAppPath(), 'resources', 'bin', binTarget);
+    const miseNodeDir = getMiseNodeDir();
     const npmCliCandidates = [
       path.join(openclawDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
-      path.join(binDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+      path.join(miseNodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
     ];
     const npmCliJsPath = npmCliCandidates.find((p) => existsSync(p));
     if (npmCliJsPath) {

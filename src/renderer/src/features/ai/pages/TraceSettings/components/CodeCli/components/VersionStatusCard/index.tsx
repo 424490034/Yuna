@@ -7,6 +7,7 @@ import {
   CaretRightOutlined,
   DeleteOutlined,
   DownloadOutlined,
+  ExclamationCircleOutlined,
   StopOutlined,
 } from '@ant-design/icons';
 import { CodeCli } from '../../../../../../../../../../shared/types/codeCli';
@@ -113,7 +114,7 @@ export function VersionStatusCard({
   // info 启动按钮不可用（未运行且不可启动）
   const launchUnavailable = !running && !canLaunch;
 
-  // info gateway 模式（OpenClaw）：渲染启停 + 仪表盘，不走安装/版本链路
+  // info gateway 模式（OpenClaw 工具：不走安装/版本链路，渲染启停 + 仪表盘）
   if (gatewayMode) {
     return (
       <GatewayCard
@@ -128,6 +129,9 @@ export function VersionStatusCard({
     );
   }
 
+  // info 展示错误：内存态优先（本次操作实时失败），否则取后端持久化的 installError（重启后仍可见）
+  const displayError = installError ?? status.installError;
+
   return (
     <CardWrapper>
       <CardHeader>
@@ -141,7 +145,7 @@ export function VersionStatusCard({
                 系统
               </Tag>
             )}
-            {isInstalled && !canUpgrade && !status.isSystemInstalled && (
+            {isInstalled && !canUpgrade && !status.isSystemInstalled && !displayError && (
               <UpToDateBadge>已是最新</UpToDateBadge>
             )}
           </NameRow>
@@ -209,7 +213,7 @@ export function VersionStatusCard({
             </Tooltip>
           )}
           {!isInstalled && (
-            // info 安装按钮（未安装时展示，失败后变为重试）
+            // info 安装/重试按钮（未安装或安装失败时展示；失败后文案为重试）
             <Button
               type="primary"
               size="small"
@@ -218,16 +222,17 @@ export function VersionStatusCard({
               loading={isInstalling}
               disabled={isUpgrading}
             >
-              {installError ? '重试' : '安装'}
+              {displayError ? '重试' : '安装'}
             </Button>
           )}
         </Actions>
       </CardHeader>
       {isInstalling && <InstallingRow>正在安装，请稍候…</InstallingRow>}
-      {installError && !busy && (
-        // info 安装失败提示（点击打开完整错误详情）
+      {isUpgrading && <InstallingRow>正在升级，请稍候…</InstallingRow>}
+      {displayError && !busy && (
+        // info 安装失败提示（点击打开完整错误详情；内容来自后端持久化失败原因）
         <ErrorRow onClick={onShowError} title="查看完整错误详情">
-          安装失败：{installError}
+          <ExclamationCircleOutlined /> 安装失败：{displayError}
           <ViewDetail>查看详情</ViewDetail>
         </ErrorRow>
       )}

@@ -284,6 +284,8 @@ describe('installToolHandler / upgradeToolHandler / removeToolHandler', () => {
   it('移除工具卸载并重置状态', async () => {
     mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: { p1: {} }, current: 'p1', installStatus: 'installed' } });
     mocked.uninstallPackage.mockResolvedValue({ ok: true });
+    // info 卸载后验证：探测不到可执行文件视为清理完成（对齐原版 cleanup 语义）
+    mocked.getInstalledVersion.mockResolvedValue(null);
     const result = await removeToolHandler(makeRequest({ toolId: 'claude-code' }));
     expect(result.data.ok).toBe(true);
     expect(mocked.uninstallPackage).toHaveBeenCalledWith('@anthropic-ai/claude-code');
@@ -357,8 +359,8 @@ describe('launchToolHandler loginFlow 登录流', () => {
 describe('launchToolHandler 懒安装', () => {
   it('未安装时先走安装再拉起', async () => {
     mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: {}, current: null, installStatus: 'not-installed' } });
-    // info 探测返回 null 视为未装，触发 runPackageInstall（installPackage mock 成功）
-    mocked.getInstalledVersion.mockResolvedValue(null);
+    // info 首次探测 null 视为未装触发安装；安装后回读版本成功（对齐安装后验证产物语义）
+    mocked.getInstalledVersion.mockResolvedValueOnce(null).mockResolvedValue('2.0.0');
     mocked.installPackage.mockResolvedValue({ ok: true });
     mocked.launchTool.mockResolvedValue({ success: true });
     const input = { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'CMD' };

@@ -4,7 +4,7 @@
 // info 3. 字节级预算截断（保留尾部 maxBytes），避免多字节字符被截断后整体乱码
 // info 4. 支持 AbortSignal 外部取消
 // info 5. 超时后正确清理子进程
-// info 6. 方案 D PATH 注入：全局 node ≥ 18 时末尾追加（全局优先），否则头部 prepend（自带兜底）
+// info 6. 方案 D PATH 注入：全局 node ≥ 18 时末尾追加（全局优先），否则头部 prepend（mise node 兜底）
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import {
@@ -15,7 +15,7 @@ import {
 } from './executeCommandEncoding';
 import {
   detectGlobalNodeInfo,
-  getBundledNodeDir,
+  getMiseNodeDir,
   getShellConfig,
   resolveChildProcessInvocation,
 } from './executeCommandShell';
@@ -197,12 +197,12 @@ function injectDirToPath(
 }
 
 /**
- * 决定自带 node 目录的 PATH 注入位置（方案 D）
+ * 决定 mise node 目录的 PATH 注入位置（方案 D）
  * - 全局 node 可用（存在且版本 ≥ 18）→ 'append' 末尾（让全局优先，npm prefix 跟随全局）
- * - 全局 node 不可用 → 'prepend' 头部（让自带 node 兜底）
+ * - 全局 node 不可用 → 'prepend' 头部（让 mise node 兜底）
  * @returns 'prepend' | 'append'
  */
-function resolveBundledNodePathPosition(): 'prepend' | 'append' {
+function resolveMiseNodePathPosition(): 'prepend' | 'append' {
   return detectGlobalNodeInfo()?.usable ? 'append' : 'prepend';
 }
 
@@ -233,14 +233,14 @@ export async function runCommandWithTimeout(
     };
   }
 
-  // info 方案 D：注入自带 node 目录到 PATH
+  // info 方案 D：注入 mise node 目录到 PATH
   // info - 全局 node 可用（版本 ≥ 18）→ append 末尾，让全局优先（用户全局包可用）
-  // info - 全局 node 不可用 → prepend 头部，让自带 node 兜底
+  // info - 全局 node 不可用 → prepend 头部，让 mise node 兜底
   // info npm.cmd/npx.cmd 内部通过 PATH 自动找到正确的 node
-  const bundledNodeDir = getBundledNodeDir();
+  const miseNodeDir = getMiseNodeDir();
   const baseEnv = env ?? process.env;
-  const finalEnv = bundledNodeDir
-    ? injectDirToPath(baseEnv, bundledNodeDir, resolveBundledNodePathPosition())
+  const finalEnv = miseNodeDir
+    ? injectDirToPath(baseEnv, miseNodeDir, resolveMiseNodePathPosition())
     : baseEnv;
 
   const child = spawn(invocation.command, invocation.args, {

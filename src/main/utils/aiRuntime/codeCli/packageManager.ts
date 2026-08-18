@@ -1,15 +1,45 @@
-// info npm 全局安装/卸载/版本检测（基于内置 node + npm-cli.js）
+// info 编码 CLI 安装/卸载/版本检测（mise 托管：隔离环境 ~/.yuan-platform/bin/mise）
+// info 对齐原版：mise use -g <runtime> npm:<pkg>@<ver> + reshim，所有 CLI 经 mise 统一管理
+// info 版本检测不再执行 <bin> --version，改为 mise ls --json 查询 active 版本（事实源为 mise installs）
 
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
 import type { CodeCliToolPreset } from '../../../../shared/types/codeCli';
-import { getNodeExecutablePath, getNpmCliJsPath, getCliPrefixDir, getCliBinDir } from './bundledNode';
+import {
+  getMiseExecutablePath,
+  getBinaryExecutionEnv,
+  getMiseShimsDir,
+  MISE_NODE_VERSION,
+} from '../../binary/binaryEnv';
 
-// info 输出缓冲区上限（npm install 进度日志可能远超默认 1MB）
+// info 输出缓冲区上限（mise install 下载/编译日志可能远超默认 1MB）
 const MAX_BUFFER = 16 * 1024 * 1024;
 
-// info 超时后杀整个进程树：POSIX 通过 detached 进程组，Windows 用 taskkill /T，避免 npm 子进程残留成孤儿
+// info 安装/卸载超时（15min）：claude-code/codex 等大包 + runtime 首次下载常超 2min，
+// info 对齐原版超时预算（install 15min），避免慢网络误杀
+const INSTALL_TIMEOUT_MS = 900_000;
+// info 查询类命令超时（mise ls / mise latest）
+const QUERY_TIMEOUT_MS = 120_000;
+
+// info mise 自动安装的 node runtime（npm backend 解释器，随首次安装一并下载）
+// info 与内置绑定 node 同版本（binaryEnv.MISE_NODE_VERSION），平台内版本统一
+const NODE_RUNTIME = `node@${MISE_NODE_VERSION}`;
+
+/**
+ * 默认 npm registry：用户显式配置优先；否则中国区默认 npmmirror（对齐 OnnxRuntimeBinaryService 判定）
+ * info 透传给 mise 的 npm backend 与 node runtime 下载镜像
+ */
+function resolveNpmRegistry(): string | null {
+  const configured = process.env.NPM_CONFIG_REGISTRY ?? process.env.npm_config_registry;
+  if (configured) return configured;
+  const locale = (process.env.LC_ALL ?? process.env.LANG ?? '').toLowerCase();
+  const inChina = locale.startsWith('zh');
+  return inChina ? 'https://registry.npmmirror.com' : null;
+}
+
+// info 超时后杀整个进程树：POSIX 通过 detached 进程组，Windows 用 taskkill /T，避免 mise 子进程残留成孤儿
 function killProcessTree(child: ChildProcess): void {
   if (!child.pid) return;
   if (process.platform === 'win32') {
@@ -48,15 +78,21 @@ function appendOutput(acc: string, chunk: Buffer): string {
  * 执行子进程（超时后杀整个进程树，返回 stdout）
  * 失败时以 stderr 摘要（或错误消息）抛出
  */
-function runChild(file: string, args: string[], timeoutMs: number): Promise<string> {
+function runChild(
+  file: string,
+  args: string[],
+  timeoutMs: number,
+  env: Record<string, string | undefined>,
+): Promise<string> {
   return new Promise((resolve, reject) => {
-    // info Windows 的 .cmd/.bat 包装脚本需经 shell 启动
-    const shell = /\.(cmd|bat)$/i.test(file);
     const child = spawn(file, args, {
-      shell,
+      shell: false,
       windowsHide: true,
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
+      // info cwd 固定 tmpdir：防止主进程工作目录下的项目级 mise.toml 被误读
+      cwd: tmpdir(),
+      env,
     });
     let stdout = '';
     let stderr = '';
@@ -66,7 +102,7 @@ function runChild(file: string, args: string[], timeoutMs: number): Promise<stri
       if (settled) return;
       settled = true;
       killProcessTree(child);
-      reject(new Error(`命令执行超时（${timeoutMs / 1000}s）`));
+      reject(new Error(`mise 命令执行超时（${timeoutMs / 1000}s）`));
     }, timeoutMs);
     // info 统一结算：首个事件（错误/退出）到达时清理定时器并执行回调
     const settle = (fn: () => void): void => {
@@ -99,18 +135,117 @@ function runChild(file: string, args: string[], timeoutMs: number): Promise<stri
 }
 
 /**
- * 执行内置 npm-cli（超时 120s，返回 stdout）
- * 失败时以 stderr 摘要（或错误消息）抛出
+ * 构造 mise 隔离执行环境
+ * 保留进程基础环境（PATH/代理等），叠加 MISE_* 隔离目录与 npm/node 镜像变量；
+ * PATH 前置 mise shims 目录，保证 shim 命中托管版本
  */
-function runNpm(args: string[]): Promise<string> {
-  return runChild(getNodeExecutablePath(), [getNpmCliJsPath(), ...args], 120_000);
+function buildMiseEnv(): Record<string, string | undefined> {
+  const registry = resolveNpmRegistry();
+  const shimsDir = getMiseShimsDir();
+  const systemPath = process.env.PATH ?? '';
+  return {
+    ...process.env,
+    ...getBinaryExecutionEnv(),
+    // info 中国区 fallback：npm 走 npmmirror，node runtime 下载走 npmmirror 镜像
+    ...(registry ? { NPM_CONFIG_REGISTRY: registry, npm_config_registry: registry } : {}),
+    ...(registry?.includes('npmmirror') ? { NODEJS_ORG_MIRROR: 'https://npmmirror.com/mirrors/node' } : {}),
+    PATH: [shimsDir, systemPath].filter(Boolean).join(process.platform === 'win32' ? ';' : ':'),
+  };
 }
 
 /**
- * 直接执行外部可执行文件（超时 30s，返回 stdout）
+ * 执行 mise 命令（隔离环境 + 超时）
+ * 返回 stdout；失败以 stderr 摘要抛出。mise 二进制未就绪时抛出可读错误
  */
-function runExecutable(binPath: string, args: string[]): Promise<string> {
-  return runChild(binPath, args, 30_000);
+async function runMise(args: string[], timeoutMs = QUERY_TIMEOUT_MS): Promise<string> {
+  const miseBin = getMiseExecutablePath();
+  if (!existsSync(miseBin)) {
+    throw new Error('mise 运行时未就绪（bundled 二进制缺失），请重新安装应用');
+  }
+  return runChild(miseBin, args, timeoutMs, buildMiseEnv());
+}
+
+/**
+ * 将 npm 包名转换为 mise npm backend 工具 spec（`name@version` → `npm:name@version`）
+ * 无版本号时显式 `@latest`（对齐原版 requested 默认值）
+ */
+function toMiseToolSpec(pkgSpec: string): string {
+  const hasVersion = /@\d/.test(pkgSpec);
+  return hasVersion ? `npm:${pkgSpec}` : `npm:${pkgSpec}@latest`;
+}
+
+/**
+ * 解析 mise ls --json 输出，返回 active 版本（无 active 时唯一 entry；空/异常返回 null）
+ * 输出为 { backend: [{version, active?}] } 形式的映射，按 cherry 相同展平逻辑
+ */
+function parseInstalledVersion(stdout: string): string | null {
+  try {
+    const parsed = JSON.parse(stdout) as Record<string, Array<{ version?: string; active?: boolean }>>;
+    const entries = Object.values(parsed).flat();
+    const active = entries.find((entry) => entry.active);
+    const target = active ?? (entries.length === 1 ? entries[0] : undefined);
+    return target?.version ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 安装/升级 npm 全局包（mise 托管）
+ * pkg 支持 `name@version` 定向版本（未指定则 latest）
+ * info 命令序列：mise use -g <runtime> npm:<pkg> + mise reshim（对齐原版安装配方）
+ */
+export async function installPackage(pkg: string): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    const toolSpec = toMiseToolSpec(pkg);
+    await runMise(['use', '-g', NODE_RUNTIME, toolSpec], INSTALL_TIMEOUT_MS);
+    await runMise(['reshim'], INSTALL_TIMEOUT_MS);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/**
+ * 卸载 npm 全局包（mise 托管）
+ * info 命令序列：mise unuse -g + mise uninstall --all + mise reshim（对齐原版清理）
+ */
+export async function uninstallPackage(pkg: string): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    const toolSpec = `npm:${pkg}`;
+    await runMise(['unuse', '-g', toolSpec], INSTALL_TIMEOUT_MS);
+    await runMise(['uninstall', '--all', toolSpec], INSTALL_TIMEOUT_MS);
+    await runMise(['reshim'], INSTALL_TIMEOUT_MS);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/**
+ * 获取已安装 CLI 的当前版本（mise ls --json 查询 active entry）
+ * 未安装/查询失败返回 null（作为磁盘事实源：ensureToolInstalled 据此判断是否触发安装）
+ */
+export async function getInstalledVersion(preset: CodeCliToolPreset): Promise<string | null> {
+  try {
+    const stdout = await runMise(['ls', '--json', `npm:${preset.packageName}`]);
+    return parseInstalledVersion(stdout);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 获取 npm 包最新版本（mise latest <tool>，120s 超时）
+ */
+export async function getLatestVersion(pkg: string): Promise<string | null> {
+  try {
+    const stdout = await runMise(['latest', `npm:${pkg}`]);
+    const version = stdout.trim();
+    return version || null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -118,57 +253,4 @@ function runExecutable(binPath: string, args: string[]): Promise<string> {
  */
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/**
- * 安装 npm 全局包（安装到用户目录前缀）
- */
-export async function installPackage(pkg: string): Promise<{ ok: true } | { ok: false; message: string }> {
-  try {
-    await runNpm(['install', '-g', '--save-exact', '--prefix', getCliPrefixDir(), pkg]);
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, message: getErrorMessage(error) };
-  }
-}
-
-/**
- * 卸载 npm 全局包
- */
-export async function uninstallPackage(pkg: string): Promise<{ ok: true } | { ok: false; message: string }> {
-  try {
-    await runNpm(['uninstall', '-g', '--prefix', getCliPrefixDir(), pkg]);
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, message: getErrorMessage(error) };
-  }
-}
-
-/**
- * 获取已安装 CLI 的真实版本（执行 <bin>/<executable> --version 解析首行）
- * win32 使用 npm 生成的 .cmd 包装脚本
- */
-export async function getInstalledVersion(preset: CodeCliToolPreset): Promise<string | null> {
-  const binName = process.platform === 'win32' ? `${preset.executable}.cmd` : preset.executable;
-  const binPath = join(getCliBinDir(), binName);
-  try {
-    const stdout = await runExecutable(binPath, ['--version']);
-    const firstLine = stdout.split(/\r?\n/)[0].trim();
-    return firstLine || null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * 获取 npm 包最新版本（npm view <pkg> version）
- */
-export async function getLatestVersion(pkg: string): Promise<string | null> {
-  try {
-    const stdout = await runNpm(['view', pkg, 'version']);
-    const version = stdout.trim();
-    return version || null;
-  } catch {
-    return null;
-  }
 }

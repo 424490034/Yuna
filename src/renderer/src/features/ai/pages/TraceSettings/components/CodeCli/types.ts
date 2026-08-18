@@ -29,6 +29,10 @@ export interface VersionStatus {
   installed: boolean;
   // info 是否为系统 PATH 已有安装（面板识别但不受托管：不升级/不卸载）
   isSystemInstalled?: boolean;
+  // info 原始安装状态（供卡片渲染 error/updating 等分支）
+  installStatus?: string;
+  // info 安装失败错误消息（后端持久化）
+  installError?: string;
   current: string | null;
   latest: string | null;
   canUpgrade: boolean;

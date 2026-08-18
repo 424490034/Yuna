@@ -3,7 +3,7 @@
  * download-binaries.js
  *
  * 统一管理所有 bundled 二进制下载。
- * 合并了原有 download-bundled-uv.mjs、download-bundled-node.mjs 的功能。
+ * 合并了原有 download-bundled-uv.mjs 的功能。
  * 参考 Cherry Studio 的 scripts/download-binaries.js 实现。
  *
  * 用法：
@@ -18,7 +18,6 @@ const { execFileSync } = require('child_process');
 // ── 版本定义 ─────────────────────────────────────────────────────────────────
 const RG_VERSION = '14.1.1';
 const UV_VERSION = '0.10.0';
-const NODE_VERSION = '24.19.0';
 
 // ── URL 构建函数 ─────────────────────────────────────────────────────────────
 function rgUrl(asset, ext) {
@@ -26,9 +25,6 @@ function rgUrl(asset, ext) {
 }
 function uvUrl(asset, ext) {
   return `https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${asset}.${ext}`;
-}
-function nodeUrl(asset) {
-  return `https://nodejs.org/dist/v${NODE_VERSION}/${asset}`;
 }
 function miseUrl(file) {
   return `https://github.com/jdx/mise/releases/download/v2026.7.14/${file}`;
@@ -135,64 +131,11 @@ const TOOLS = [
     },
   },
   {
-    // node — 下载到 resources/bin/<platform>/，保持现有路径不变
-    name: 'node',
-    version: NODE_VERSION,
-    versionFile: '.node-version',
-    enabled: true,
-    packages: {
-      'win32-x64': {
-        url: nodeUrl(`node-v${NODE_VERSION}-win-x64.zip`),
-        archive: 'zip',
-        strip: `node-v${NODE_VERSION}-win-x64`,
-        sourceDir: `node-v${NODE_VERSION}-win-x64`,
-        binaries: ['node.exe'],
-        sha256: '57f71ab3652e797d84acddc79c81cc9ff1c6ddb2a1974cdb83f00fee9bff4c73',
-      },
-      'win32-arm64': {
-        url: nodeUrl(`node-v${NODE_VERSION}-win-arm64.zip`),
-        archive: 'zip',
-        strip: `node-v${NODE_VERSION}-win-arm64`,
-        sourceDir: `node-v${NODE_VERSION}-win-arm64`,
-        binaries: ['node.exe'],
-        sha256: '8502f4a50b458d4cc38ed8f2001556c2cd239d464920f74017926ccb1e1c157f',
-      },
-      'darwin-x64': {
-        url: nodeUrl(`node-v${NODE_VERSION}-darwin-x64.tar.gz`),
-        archive: 'tar.gz',
-        sourceDir: `node-v${NODE_VERSION}-darwin-x64`,
-        binaries: ['bin/node'],
-        sha256: 'd1b5e999db158c62fe8f7267a4476b035d8bd93b1a605bac24a3f0dd166e3316',
-      },
-      'darwin-arm64': {
-        url: nodeUrl(`node-v${NODE_VERSION}-darwin-arm64.tar.gz`),
-        archive: 'tar.gz',
-        sourceDir: `node-v${NODE_VERSION}-darwin-arm64`,
-        binaries: ['bin/node'],
-        sha256: '8294b7aa9b03997481c06babf1e8b270c859358f27da57a11509afe537ac381d',
-      },
-      'linux-x64': {
-        url: nodeUrl(`node-v${NODE_VERSION}-linux-x64.tar.gz`),
-        archive: 'tar.gz',
-        sourceDir: `node-v${NODE_VERSION}-linux-x64`,
-        binaries: ['bin/node'],
-        sha256: 'f625d97cd707df4ff96254916fbc5ff014f09c09effe5a1e0ca8f6d41a8789d4',
-      },
-      'linux-arm64': {
-        url: nodeUrl(`node-v${NODE_VERSION}-linux-arm64.tar.gz`),
-        archive: 'tar.gz',
-        sourceDir: `node-v${NODE_VERSION}-linux-arm64`,
-        binaries: ['bin/node'],
-        sha256: 'd28c8a5bf0a808f0ed434a1dce8c54ae98f0371c0bd86ac58abc613f73e6643f',
-      },
-    },
-  },
-  {
-    // mise — 预留，默认关闭下载
+    // mise — 编码 CLI 安装运行时，参与下载和打包校验
     name: 'mise',
     version: '2026.7.14',
     versionFile: '.mise-version',
-    enabled: false,
+    enabled: true,
     packages: {
       'darwin-arm64': {
         url: miseUrl('mise-v2026.7.14-macos-arm64'),
@@ -266,11 +209,11 @@ const PROJECT_ROOT = path.resolve(SCRIPT_DIR, '..');
 
 /**
  * 获取工具的输出目录
+ * uv → resources/bin/<platform>/
  * rg/mise/MinGit → resources/binaries/<platform>/
- * uv/node → resources/bin/<platform>/
  */
 function getToolOutputDir(tool, platformKey) {
-  if (tool.name === 'uv' || tool.name === 'node') {
+  if (tool.name === 'uv') {
     return path.join(PROJECT_ROOT, 'resources', 'bin', platformKey);
   }
   // rg, mise, MinGit
@@ -369,47 +312,6 @@ function extract(archivePath, archiveType, outputDir, pkg) {
   }
 }
 
-// ── npm 生态补全（node 专属） ──────────────────────────────────────────────
-const NPM_PACKAGES = ['npm', 'corepack'];
-
-function copyNpmEcosystem(sourceRoot, targetDir, targetPlatform) {
-  if (targetPlatform === 'win32') {
-    for (const shim of ['npm.cmd', 'npx.cmd', 'npm', 'npx']) {
-      const src = path.join(sourceRoot, shim);
-      if (fs.existsSync(src)) {
-        fs.copyFileSync(src, path.join(targetDir, shim));
-      }
-    }
-    copyNpmPackages(sourceRoot, targetDir, ['node_modules']);
-  } else if (targetPlatform === 'darwin' || targetPlatform === 'linux') {
-    copyNpmPackages(sourceRoot, targetDir, ['lib', 'node_modules']);
-    for (const shim of ['npm', 'npx']) {
-      const src = path.join(sourceRoot, 'bin', shim);
-      if (fs.existsSync(src)) {
-        const dst = path.join(targetDir, 'bin', shim);
-        const dstDir = path.dirname(dst);
-        if (!fs.existsSync(dstDir)) fs.mkdirSync(dstDir, { recursive: true });
-        fs.copyFileSync(src, dst);
-        fs.chmodSync(dst, 0o755);
-      }
-    }
-  }
-}
-
-function copyNpmPackages(sourceRoot, targetDir, subPathSegments) {
-  for (const pkg of NPM_PACKAGES) {
-    const src = path.join(sourceRoot, ...subPathSegments, pkg);
-    const dst = path.join(targetDir, ...subPathSegments, pkg);
-    if (!fs.existsSync(src)) {
-      if (pkg === 'npm') throw new Error(`npm package missing in Node distribution: ${src}`);
-      console.warn(`  ⚠️  ${pkg} missing in Node distribution, skipping: ${src}`);
-      continue;
-    }
-    fs.rmSync(dst, { recursive: true, force: true });
-    fs.cpSync(src, dst, { recursive: true });
-  }
-}
-
 // ── 下载工具 ─────────────────────────────────────────────────────────────────
 function downloadTool(tool, platformKey, outputDir) {
   const pkg = tool.packages[platformKey];
@@ -455,40 +357,6 @@ function downloadTool(tool, platformKey, outputDir) {
   fs.writeFileSync(path.join(versionFileDir, tool.versionFile), tool.version, 'utf8');
 
   console.log(`[${tool.name}] Installed ${pkg.binaries.join(', ')} ${tool.version}`);
-
-  // node 额外补全 npm 生态
-  if (tool.name === 'node' && pkg.sourceDir) {
-    // 需要重新下载并解压 node 发行包，以获取 npm 生态文件
-    // 由于 extract 只提取了二进制，需要另做处理
-    const ext = pkg.archive === 'tar.gz' ? 'tar.gz' : 'zip';
-    const archivePath = path.join(outputDir, `${tool.name}-full.${ext}`);
-    download(pkg.url, archivePath);
-
-    const tmpExtract = path.join(outputDir, '__npm_extract_tmp');
-    fs.mkdirSync(tmpExtract, { recursive: true });
-    try {
-      if (pkg.archive === 'zip') {
-        if (process.platform === 'win32') {
-          execFileSync(
-            'powershell',
-            ['-NoProfile', '-Command', `Expand-Archive -Path '${archivePath}' -DestinationPath '${tmpExtract}' -Force`],
-            { stdio: 'inherit' }
-          );
-        } else {
-          execFileSync('unzip', ['-o', '-q', archivePath, '-d', tmpExtract], { stdio: 'inherit' });
-        }
-      } else {
-        execFileSync('tar', ['xzf', archivePath, '-C', tmpExtract], { stdio: 'inherit' });
-      }
-
-      const sourceRoot = path.join(tmpExtract, pkg.sourceDir);
-      const platformName = platformKey.split('-')[0];
-      copyNpmEcosystem(sourceRoot, outputDir, platformName);
-    } finally {
-      fs.rmSync(tmpExtract, { recursive: true, force: true });
-      fs.unlinkSync(archivePath);
-    }
-  }
 }
 
 // ── 按平台下载入口 ─────────────────────────────────────────────────────────────
