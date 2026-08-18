@@ -12,11 +12,14 @@
 - `github` → `https://github.com/424490034/yuan-platform.git`（CI 主平台）
 - `all` → 上述两者的聚合 push url（一次 push 两边都推）
 
-### 1.2 推送规范
+### 1.2 推送规范（双向同步）
 
-- 日常推送：`git push all`（同时推送 GitHub 与 Gitee）
-- 单平台推送：`git push github` / `git push gitee`
-- Tag 推送：`git push all --tags`
+> 项目要求 **GitHub 与 Gitee 的代码始终一致**。`git push all` / `pnpm push` 会在推送前自动拉取两侧、检测分叉并统一，推送后校验双端一致。
+
+- 日常推送：`git push all` / `pnpm push`（双向同步后同时推 GitHub 与 Gitee）
+- 单平台推送：`pnpm push github` / `pnpm push gitee`（同步后仍推两侧，保证双端一致）
+- Tag 推送：`git push all --tags` / `pnpm push --tags`
+- 紧急绕过：`pnpm push --no-sync`（跳过同步/校验，仅推指定目标，**会破坏双端一致**，仅限应急）
 
 ### 1.3 CI 门控差异（Gitee 放宽、GitHub 严格）
 
@@ -33,6 +36,14 @@
 - **GitHub 为 CI 强制平台**：所有 PR 必须通过 `docs-lint` 与 `test` 状态检查方可合并
 - **Gitee 由 Husky 本地强制**：通过 `.husky/pre-commit` 在提交前自动执行 `rules:check` + `docs:lint`，未通过则阻止提交
 - `.github/` 目录配置在 Gitee 虽不生效，但保留不删除（便于平台切换与未来 GitHub 优先策略）
+
+### 1.4 服务端镜像（GitHub → Gitee，保险层）
+
+`pnpm push` 的本地同步只覆盖本机推送。为避免**其他机器 / 网页端直接推送到 GitHub 而 Gitee 未同步**，配置了 GitHub Actions 镜像 workflow（`.github/workflows/sync-gitee.yml`）：
+
+- 触发条件：GitHub 收到任意分支 push 后，自动将全部分支与标签镜像到 Gitee
+- 前置条件：在 GitHub 仓库 **Settings → Secrets and variables → Actions** 中添加 `GITEE_TOKEN`（Gitee 私人令牌，需 `projects` 写入权限）
+- 未配置 `GITEE_TOKEN` 时该 job 会跳过并给出 warning，不影响其他 CI
 
 ## 二、团队协作指南
 
@@ -86,14 +97,19 @@ pnpm run proxy:status           # 查看代理状态
 ### 2.4 智能推送（推荐）
 
 ```bash
-pnpm push                 # 智能推送（默认推 all，两边都推）
-pnpm push github          # 推 GitHub（自动设置/重置代理）
-pnpm push gitee           # 推 Gitee（无需代理）
-pnpm push github main     # 推 GitHub 的 main 分支
+pnpm push                 # 双向同步 + 推送两边（默认）
+pnpm push github          # 双向同步 + 推送两边（GitHub 自动设置/重置代理）
+pnpm push gitee           # 双向同步 + 推送两边（GitHub 腿走代理）
+pnpm push github main     # 双向同步 main 分支 + 推送两边
 pnpm push github --port 7890  # 自定义代理端口
-pnpm push --tags          # 推送标签
+pnpm push --tags          # 同步并推送标签到两边
+pnpm push --no-sync       # 紧急：跳过同步/校验，仅推指定目标（会破坏双端一致）
 ```
 
+> 💡 智能推送默认执行「双向同步」三阶段：**① 拉取 github/gitee 检测分叉并自动 merge 统一 → ② 推送到两个远程（无论指定 all/github/gitee 都推两边）→ ③ 重新拉取校验 `github/<分支> == gitee/<分支> == 本地`**。
+>
+> 分叉自动处理策略：某侧领先本地或分叉时自动 `git merge --no-edit` 合并（不重写历史、无需强推），合并冲突则回滚并提示。
+>
 > 💡 `pnpm push` 推 GitHub 时会自动：设置代理 → 推送 → 重置代理（无论成功失败都重置），无需手动操作。
 
 ### 2.5 git push 自动拦截（可选）
@@ -108,7 +124,7 @@ pnpm run setup:unalias    # 卸载
 安装后效果（需重启终端）：
 
 - `git push` → 自动转为 `pnpm push`（**仅在本项目内生效**，其他项目不受影响）
-- `git push github` → 自动代理推送 GitHub
+- `git push github` / `git push gitee` → 同步后仍推送两边（保证双端一致）
 - `git commit` / `git pull` 等其他命令不受影响
 - 可通过 `git.exe push` 或 `command git push` 绕过（紧急情况）
 
@@ -127,3 +143,5 @@ git push github           # 仅推 GitHub
 git push gitee            # 仅推 Gitee
 git push all --tags       # 推送标签
 ```
+
+> ⚠️ 原生 `git push`（未走 `pnpm push`）**不执行双向同步与一致性校验**，单侧推送可能导致双端分叉。日常请优先使用 `git push all` 或 `pnpm push`；若必须单侧推送，建议随后补一次 `pnpm push` 恢复双端一致（GitHub 侧也会由服务端镜像自动补齐）。
