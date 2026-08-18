@@ -87,35 +87,27 @@ function cleanupFilePath(p?: string): string | undefined {
 }
 
 async function exeCacheCopyAndGetIcon(lnkPath: string): Promise<CopyReturn> {
-  const parsed = (await new Promise((resolve) => {
-    lnkParser(lnkPath, 936)
-      .then((data: { targetPath: string; iconLocation?: string }) =>
-        resolve(data),
-      )
-      .catch(() => {
-        const windowConfig = getWindowsShortcutProperties.sync([lnkPath])?.[0];
-        resolve({
-          targetPath: windowConfig?.TargetPath || '',
-          iconLocation: windowConfig?.IconLocation,
-        });
-      });
-  })) as { targetPath: string; iconLocation?: string };
+  // 1) 异步解析 .lnk（cscript，不阻塞主线程）；失败时置空，稍后按需兜底
+  let parsed: {
+    targetPath: string;
+    iconLocation?: string;
+    workingDirectory?: string;
+  } | null = null;
+  try {
+    parsed = await lnkParser(lnkPath, 936);
+  } catch {
+    parsed = null;
+  }
 
-  const windowConfig = getWindowsShortcutProperties.sync([lnkPath])?.[0];
-  const iconLocParsed = parseIconLocation(
-    parsed.iconLocation ?? windowConfig?.IconLocation,
-    windowConfig?.IconIndex,
-  );
-  const workingDir = windowConfig?.WorkingDirectory as string | undefined;
+  // 2) 依据 lnkParser 结果定位图标源（此阶段不触发任何同步外部进程）
+  let iconLocParsed = parseIconLocation(parsed?.iconLocation, undefined);
   const candidateFromIconLoc = normalizeIconCandidate(
     iconLocParsed.iconPath,
     lnkPath,
-    parsed.targetPath,
-    workingDir,
+    parsed?.targetPath,
+    parsed?.workingDirectory,
   );
-  const cleanedTargetPath = cleanupFilePath(
-    parsed.targetPath || windowConfig?.TargetPath,
-  );
+  let cleanedTargetPath = cleanupFilePath(parsed?.targetPath);
   let iconSourcePath =
     candidateFromIconLoc && isExistFile(candidateFromIconLoc)
       ? candidateFromIconLoc
@@ -123,6 +115,7 @@ async function exeCacheCopyAndGetIcon(lnkPath: string): Promise<CopyReturn> {
         ? cleanedTargetPath
         : undefined;
 
+  // 按 target 目录探测同名 ico/png
   if (!iconSourcePath && cleanedTargetPath) {
     const dir = path.dirname(cleanedTargetPath);
     const base = path.basename(cleanedTargetPath).replace(/\.[^.]+$/, '');
@@ -139,22 +132,84 @@ async function exeCacheCopyAndGetIcon(lnkPath: string): Promise<CopyReturn> {
       iconSourcePath = path.join(dir, resolved);
     }
   }
-  if (!iconSourcePath && workingDir) {
+
+  // 按 workingDir 探测（lnkParser 已提供，无需 powershell）
+  if (!iconSourcePath && parsed?.workingDirectory) {
     try {
-      const dir = workingDir;
-      const files = fs.readdirSync(dir).filter((f) => /\.(ico|png)$/i.test(f));
+      const files = fs
+        .readdirSync(parsed.workingDirectory)
+        .filter((f) => /\.(ico|png)$/i.test(f));
       const resolved = files[0];
       if (resolved) {
-        iconSourcePath = path.join(dir, resolved);
+        iconSourcePath = path.join(parsed.workingDirectory, resolved);
       }
     } catch {
       iconSourcePath = undefined;
     }
   }
 
+  // 3) 按需兜底：仅当上述定位均失败时才同步解析一次（非无条件，避免阻塞主线程）
+  if (!iconSourcePath) {
+    let windowConfig: {
+      TargetPath?: string;
+      IconLocation?: string;
+      IconIndex?: number;
+      WorkingDirectory?: string;
+    } | undefined;
+    try {
+      windowConfig = getWindowsShortcutProperties.sync([lnkPath])?.[0];
+    } catch {
+      windowConfig = undefined;
+    }
+    if (windowConfig) {
+      const wd = windowConfig.WorkingDirectory as string | undefined;
+      const fallbackIcon = parseIconLocation(
+        windowConfig.IconLocation,
+        windowConfig.IconIndex,
+      );
+      const fallbackCandidate = normalizeIconCandidate(
+        fallbackIcon.iconPath,
+        lnkPath,
+        windowConfig.TargetPath,
+        wd,
+      );
+      if (fallbackCandidate && isExistFile(fallbackCandidate)) {
+        iconSourcePath = fallbackCandidate;
+        iconLocParsed = fallbackIcon;
+      } else if (windowConfig.TargetPath) {
+        const fallbackTarget = cleanupFilePath(windowConfig.TargetPath);
+        if (fallbackTarget && isExistFile(fallbackTarget)) {
+          iconSourcePath = fallbackTarget;
+        }
+      }
+      if (!iconSourcePath && wd) {
+        try {
+          const files = fs
+            .readdirSync(wd)
+            .filter((f) => /\.(ico|png)$/i.test(f));
+          const resolved = files[0];
+          if (resolved) {
+            iconSourcePath = path.join(wd, resolved);
+          }
+        } catch {
+          iconSourcePath = undefined;
+        }
+      }
+      // 兜底结果回填 parsed，供 targetPath / workingDirectory 使用
+      if (windowConfig.TargetPath) {
+        parsed = {
+          targetPath: windowConfig.TargetPath,
+          iconLocation: windowConfig.IconLocation,
+          workingDirectory: wd,
+        };
+        cleanedTargetPath = cleanupFilePath(windowConfig.TargetPath);
+      }
+    }
+  }
+
   const baseName = iconSourcePath
     ? path.basename(iconSourcePath).replace(/\.[^.]+$/, '')
-    : parsed.targetPath.match(/\\([^\\]+)\.exe$/)?.[1] || '';
+    : parsed?.targetPath.match(/\\([^\\]+)\.exe$/)?.[1] || '';
 
   const ICON_SIZE = 256;
   const hashInput = iconSourcePath
@@ -170,15 +225,16 @@ async function exeCacheCopyAndGetIcon(lnkPath: string): Promise<CopyReturn> {
   const invalid =
     !iconSourcePath || isLikelyGarbage(iconSourcePath) || baseName === 'Yuna';
 
+  if (invalid) {
+    return { imagePath: '', targetPath: cleanedTargetPath || '' };
+  }
+
+  // cache-first：图标已缓存直接返回，不再触发任何外部进程
+  if (isExistFile(imagePath)) {
+    return { imagePath, targetPath: cleanedTargetPath || '' };
+  }
+
   return new Promise((resolve, reject) => {
-    if (invalid) {
-      resolve({ imagePath: '', targetPath: cleanedTargetPath || '' });
-      return;
-    }
-    if (isExistFile(imagePath)) {
-      resolve({ imagePath, targetPath: cleanedTargetPath || '' });
-      return;
-    }
     icon(
       iconSourcePath as string,
       EXE_ICON_PATH,
