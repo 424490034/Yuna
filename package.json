@@ -40,7 +40,7 @@
   "main": "./dist-electron/main/main.js",
   "scripts": {
     "dev": "vite",
-    "start": "vite",
+    "start": "vite > output.txt 2>&1",
     "build": "node --max-old-space-size=8192 node_modules/vite/bin/vite.js build",
     "lint": "cross-env NODE_ENV=development node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js . --ext .js,.jsx,.ts,.tsx --cache --cache-location node_modules/.cache/eslint/",
     "lint:fix": "cross-env NODE_ENV=development node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js . --ext .js,.jsx,.ts,.tsx --fix --cache --cache-location node_modules/.cache/eslint/",
