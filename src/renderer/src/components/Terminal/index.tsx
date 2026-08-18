@@ -53,7 +53,9 @@ const termOptions: ITerminalOptions = {
   fontFamily: "'Cascadia Code', 'Consolas', 'Courier New', monospace",
   theme: {
     foreground: '#ffffff',
-    background: 'rgba(0,0,0,0)',
+    // info 必须使用不透明背景：透明背景(rgba alpha<1)会触发 xterm WebGL 渲染器残留/重影（xtermjs#5847）
+    // info 取色与 feature/terminal 的 TerminalWrapper 背景 #0c0c0c 保持一致
+    background: '#0c0c0c',
     cursor: '#ffffff',
     black: '#000000',
     red: '#e06c75',
@@ -92,6 +94,21 @@ const safeFit = (addon: FitAddon): void => {
         // info 忽略二次失败
       }
     });
+  }
+};
+
+// info 安全加载 WebGL 渲染插件
+// info WebGL 上下文丢失或初始化失败时自动回退到 canvas 渲染器，避免旧帧残留（xtermjs#5847）
+const loadWebglRenderer = (xtermInit: Terminal): void => {
+  try {
+    const webglAddon = new WebglAddon();
+    webglAddon.onContextLoss(() => {
+      // info 销毁 WebGL 插件后 xterm 自动回退到默认 canvas 渲染器
+      webglAddon.dispose();
+    });
+    xtermInit.loadAddon(webglAddon);
+  } catch {
+    // info WebGL2 不可用时忽略，保持默认 canvas 渲染器
   }
 };
 
@@ -221,8 +238,8 @@ export const TerminalCard = ({
         return;
       }
       xtermInit.open(containerEl);
-      // WebGL 加速
-      xtermInit.loadAddon(new WebglAddon());
+      // WebGL 加速（含上下文丢失自动降级到 canvas 渲染器）
+      loadWebglRenderer(xtermInit);
 
       xtermInit.attachCustomKeyEventHandler((e) => {
         const isCopy = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c';
