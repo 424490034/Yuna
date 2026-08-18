@@ -14,8 +14,6 @@ import { WebSearchSettings } from './components/WebSearchSettings';
 import { CodeCliPanel } from './components/CodeCli/CodeCliPanel';
 import { FileProcessingTabContent } from './components/FileProcessingTabContent';
 import { ScheduledTasksSettings } from './components/ScheduledTasksSettings';
-import { QuickAssistantSettings } from './components/QuickAssistantSettings';
-import { ShortcutSettings } from './components/ShortcutSettings';
 
 const Wrapper = styled.div`
   display: flex;
@@ -201,6 +199,11 @@ const TraceSettingsContent: React.FC = () => {
 /** 设置页面 Tab 配置 */
 const SETTINGS_TABS = [
   {
+    key: 'codecli',
+    label: '编码 CLI',
+    children: <CodeCliPanel />,
+  },
+  {
     key: 'aikk',
     label: '精灵球配置',
     children: <AIKKSettings />,
@@ -216,11 +219,6 @@ const SETTINGS_TABS = [
     children: <WebSearchSettings />,
   },
   {
-    key: 'codecli',
-    label: '编码 CLI',
-    children: <CodeCliPanel />,
-  },
-  {
     key: 'fileprocessing',
     label: '文档处理',
     children: <FileProcessingTabContent />,
@@ -230,22 +228,12 @@ const SETTINGS_TABS = [
     label: '定时任务',
     children: <ScheduledTasksSettings />,
   },
-  {
-    key: 'quickassistant',
-    label: '快捷助手',
-    children: <QuickAssistantSettings />,
-  },
-  {
-    key: 'shortcuts',
-    label: '快捷键',
-    children: <ShortcutSettings />,
-  },
 ] as const;
 
 /** 设置页面主组件 */
 export const TraceSettingsPage: React.FC = () => {
   /** 当前激活的 Tab */
-  const [activeTab, setActiveTab] = useState<string>('aikk');
+  const [activeTab, setActiveTab] = useState<string>('codecli');
 
   return (
     <Wrapper>
