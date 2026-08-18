@@ -83,6 +83,7 @@ import { KnexDatabase } from './utils/sqlite3/knex';
 // info agent/agent_channel 表建表注册（副作用加载：必须在 KnexDatabase.connect 前完成静态加载）
 import './utils/nodeServer/store/ai/agentStore';
 import { DesktopTrayLnk } from './utils/nodeServer/store/desktopLnk/trayLnk';
+import { registerScanProgressIpc } from './utils/nodeServer/utils/desktopLnkScanProgress';
 import { StoreCacheManager } from './utils/nodeServer/utils/cacheStore';
 import { ncmDecode } from './utils/ncmDecode';
 import { VideoInfoCacheModel } from './utils/nodeServer/store/video/info/videoInfoCache';
@@ -451,6 +452,9 @@ const createWindow = async () => {
   } catch (err) {
     log.warn('[main] OTel tracer 初始化失败（非阻断）:', err instanceof Error ? err.message : String(err));
   }
+
+  // info 注册桌面扫描进度 invoke 通道（渲染侧 BootScreen 拉取状态用）
+  registerScanProgressIpc();
 
   DesktopTrayLnk.init();
   await KnexDatabase.connect();

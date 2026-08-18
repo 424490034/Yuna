@@ -7,7 +7,6 @@ import { z } from 'zod';
 
 import type { ToolRegistry } from '../ToolRegistry';
 import { buildToolStub } from './schemaStub';
-import { TOOL_INSPECT_TOOL_NAME } from './metaNames';
 
 // info 创建 tool_inspect meta-tool（per-request 工厂）
 // info @param registry 进程级工具注册表

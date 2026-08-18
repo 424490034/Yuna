@@ -1,7 +1,14 @@
 import { DesktopLnk } from '.';
 import { StoreStorageKey } from '../../../../consts';
-import { getDesktopShortcuts, getDeskLnkList } from '../../../desktopLnk';
-import { DesktopTrayLnkModel, LnkFiles } from '../../types/desktopLnk';
+import {
+  getScanSignature,
+  listLnkEntries,
+  resolveScanSources,
+} from '../../../desktopLnkScan';
+import { downloadDesktopLnkIcon } from '../../../desktopLnk';
+import { scanProgress } from '../../utils/desktopLnkScanProgress';
+import { scanCache, buildLnkDiff, mergeScanResult } from './scanCache';
+import { DesktopTrayLnkModel, LnkFiles, ScanEntry } from '../../types/desktopLnk';
 import { ListModel } from '../listModel';
 
 class DesktopTrayLnkClass extends ListModel {
@@ -15,31 +22,60 @@ class DesktopTrayLnkClass extends ListModel {
 
     this.initPromise = (async () => {
       try {
-        // 获取最新桌面lnk文件列表
-        const currentLnkFiles = (await getDeskLnkList()) || [];
-        // 获取缓存中的lnk文件列表
-        const { lnkFiles: cachedLnkFiles = [] } = this.getDesktopTrayLnk();
-        const cachedLnkPaths = cachedLnkFiles.map((item) => item.lnkPath);
+        // 1. 解析 4 来源并异步列取 .lnk 条目
+        scanProgress.report({
+          status: 'running',
+          phase: 'scan',
+          done: 0,
+          total: 0,
+          currentName: '正在扫描应用',
+        });
+        const sources = await resolveScanSources();
+        const entryGroups = await Promise.all(sources.map((s) => listLnkEntries(s)));
+        const entries: ScanEntry[] = [
+          ...new Map(entryGroups.flat().map((e) => [e.path, e])).values(),
+        ];
+        const signature = getScanSignature(entries);
+        scanProgress.report({ done: entries.length, total: entries.length, currentName: '' });
 
-        // 比较两者是否一致
-        const isSame =
-          currentLnkFiles.length === cachedLnkPaths.length &&
-          currentLnkFiles
-            .sort()
-            .every((path, index) => path === cachedLnkPaths.sort()[index]);
-
-        if (isSame) {
+        // 2. 签名比对：一致则直接复用缓存富化数据（免重复扫描）
+        const cached = scanCache.getCachedScan();
+        if (cached?.signature === signature && cached.lnkFiles?.length) {
+          await this.applyResult(cached.lnkFiles);
+          scanProgress.report({
+            status: 'done',
+            phase: 'scan',
+            done: cached.lnkFiles.length,
+            total: cached.lnkFiles.length,
+            currentName: '',
+          });
           return;
         }
 
-        const list = (await getDesktopShortcuts()).lnkFiles || [];
+        // 3. 不一致 → 增量 diff，仅处理新增/变更项
+        const diff = buildLnkDiff(cached?.lnkFiles, entries);
+        const pending = diff.toProcess;
+        const total = pending.length;
+        scanProgress.report({ status: 'running', phase: 'icon', done: 0, total, currentName: '' });
+        const processed = await downloadDesktopLnkIcon(pending, (p) => {
+          scanProgress.report({
+            phase: 'icon',
+            done: p.done,
+            total: p.total,
+            currentName: p.currentName,
+          });
+        });
 
-        DesktopLnk.init(list);
-
-        this.updateDesktopTrayLnkStore({
-          createTime: +new Date(),
-          updateTime: +new Date(),
-          lnkFiles: list,
+        // 4. 合并 reused + processed，剔除删除项；targetPath 桌面优先去重已在提取层完成
+        const merged = mergeScanResult(diff, processed);
+        scanCache.setCachedScan({ signature, lnkFiles: merged, updatedAt: +new Date() });
+        await this.applyResult(merged);
+        scanProgress.report({ status: 'done', phase: 'icon', done: total, total, currentName: '' });
+      } catch (err) {
+        // 5. 失败兜底：保留现有 store（不阻塞启动），仅上报 error
+        scanProgress.report({
+          status: 'error',
+          error: err instanceof Error ? err.message : String(err),
         });
       } finally {
         this.initPromise = null;
@@ -47,6 +83,16 @@ class DesktopTrayLnkClass extends ListModel {
     })();
 
     return this.initPromise;
+  }
+
+  // 统一写入 DesktopTrayLnk 与 DesktopLnk 两套 store（缓存唯一权威，store 派生）
+  private async applyResult(list: LnkFiles[]): Promise<void> {
+    this.updateDesktopTrayLnkStore({
+      createTime: +new Date(),
+      updateTime: +new Date(),
+      lnkFiles: list,
+    });
+    await DesktopLnk.init(list, { skipExtract: true });
   }
 
   async get(id: string) {
