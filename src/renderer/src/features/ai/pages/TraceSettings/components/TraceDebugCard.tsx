@@ -2,11 +2,13 @@
 // info 仅在 trace 启用时由父页面挂载（Q1 修复：移除恒为 true 的 isTraceEnabled 死逻辑 prop）
 import React, { useCallback, useState } from 'react';
 import styled from 'styled-components';
-import { Button, Input, Modal, message } from 'antd';
+import { Button, Input, message } from 'antd';
 import { EyeOutlined, DeleteOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../styles/FontWeight';
+import { confirm } from '../../../../../components/confirm';
+import { useWindowWrapperConfigContext } from '../../../../../providers/windowWrapperConfig';
 import { useCleanTraceData } from '../../../../../apis/systemGlobal/trace';
 import { TracePane, type TracePanePayload } from './TracePane';
 
@@ -88,6 +90,8 @@ const EmptyHint = styled.div`
 // info TraceDebugCard — 输入 topicId/traceId + 查看按钮 + 清空按钮 + TracePane 渲染
 // info Q1 修复：父页面仅在 trace 启用时挂载本组件，无需重复传递 isTraceEnabled
 export const TraceDebugCard: React.FC = () => {
+  // info 当前窗口容器 id（确认框挂载到窗口内，避免被其他窗口遮挡）
+  const { containerId } = useWindowWrapperConfigContext();
   const [topicId, setTopicId] = useState('');
   const [traceId, setTraceId] = useState('');
   const [payload, setPayload] = useState<TracePanePayload | null>(null);
@@ -107,12 +111,13 @@ export const TraceDebugCard: React.FC = () => {
   // info 点击「清空本地数据」— 弹确认 Modal，确认后调用 cleanLocalData
   // info Q2 修复：失败时 throw err 让 Modal 保持打开可重试（antd onOk reject 行为）
   const handleClean = useCallback(() => {
-    Modal.confirm({
+    confirm({
       title: '确认清空本地 trace 数据？',
       content: '此操作会清空内存中的 span 数据以及磁盘上的 trace 文件，不可恢复。',
       okText: '清空',
       okType: 'danger',
       cancelText: '取消',
+      containerId,
       onOk: async () => {
         try {
           await cleanLocalDataFetch({});
@@ -126,7 +131,7 @@ export const TraceDebugCard: React.FC = () => {
         }
       },
     });
-  }, [cleanLocalDataFetch]);
+  }, [cleanLocalDataFetch, containerId]);
 
   return (
     <Card>

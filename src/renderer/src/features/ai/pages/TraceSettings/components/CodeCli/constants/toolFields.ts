@@ -60,5 +60,13 @@ export const REASONING_EFFORT_OPTIONS: Record<string, string> = {
 
 // info 是否支持工具参数可视化表单（basic 区）
 export function hasToolFields(cliTool: CodeCliId): boolean {
-  return new Set(['claude-code', 'openai-codex', 'gemini-cli', 'qwen-code', 'kimi-code', 'opencode']).has(cliTool);
+  return new Set([
+    'claude-code',
+    'openai-codex',
+    'gemini-cli',
+    'qwen-code',
+    'kimi-code',
+    'opencode',
+    'deepseek-harness',
+  ]).has(cliTool);
 }

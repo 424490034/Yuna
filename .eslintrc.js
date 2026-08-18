@@ -19,7 +19,8 @@ module.exports = {
     },
     "ecmaVersion": "latest",
     "sourceType": "module",
-    "project": './tsconfig.json',
+    // 移除 project：当前规则集不依赖类型信息（type-aware），
+    // 开启 project 会触发每次全量类型推导，严重拖慢 lint。如后续引入类型规则，按文件局部开启。
     "tsconfigRootDir": __dirname,
   },
   "plugins": ["react", "react-hooks", "@typescript-eslint"],

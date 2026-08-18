@@ -292,7 +292,8 @@ export async function runPackageInstall(
     }
 
     const pkgSpec = targetVersion ? `${preset.packageName}@${targetVersion}` : preset.packageName;
-    const install = await installPackage(pkgSpec);
+    // info preset 透传安装特性（DSH 需 prerelease/shell-out）
+    const install = await installPackage(pkgSpec, preset);
     if (!install.ok) {
       // info 持久化失败原因（重启后错误行仍在，对齐原版 failed operation）
       await saveInstallStatus(preset.id, 'error', undefined, install.message);

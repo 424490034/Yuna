@@ -23,6 +23,8 @@ type ClearConfigFn = ReturnType<typeof useClearCodeCliConfig>[1];
 // info 启用/切换类操作依赖集合
 interface UseCliActionsDeps {
   selectedCliTool: CodeCli;
+  // info 是否 DSH 工具（配置由 DSH 服务自身管理，停用不清理受管配置文件）
+  isDeepSeekHarnessTool: boolean;
   currentProviderId: string | null;
   providerConfigs: Record<string, CliProviderConfig>;
   accounts: ProviderAccount[];
@@ -43,6 +45,7 @@ interface UseCliActionsDeps {
 export function useCliActions(deps: UseCliActionsDeps) {
   const {
     selectedCliTool,
+    isDeepSeekHarnessTool,
     currentProviderId,
     providerConfigs,
     accounts,
@@ -96,11 +99,13 @@ export function useCliActions(deps: UseCliActionsDeps) {
   // info 启用/停用供应商（写/清配置文件 + 更新 current；own-login/gateway 走专属分支）
   const handleToggleCurrent = useCallback(
     async (provider: ProviderAccount) => {
-      // info 停用：清除受管配置片段并取消选中
+      // info 停用：清除受管配置片段并取消选中（DSH 配置由服务自身管理，跳过文件清理）
       if (currentProviderId === provider.id) {
         setTogglingProviderId(provider.id);
         try {
-          await clearConfig({ data: { toolId: selectedCliTool } });
+          if (!isDeepSeekHarnessTool) {
+            await clearConfig({ data: { toolId: selectedCliTool } });
+          }
           setCurrentProvider(null);
         } catch {
           message.error('停用失败');
@@ -153,6 +158,7 @@ export function useCliActions(deps: UseCliActionsDeps) {
       currentProviderId,
       providerConfigs,
       selectedCliTool,
+      isDeepSeekHarnessTool,
       clearConfig,
       setCurrentProvider,
       enableProvider,

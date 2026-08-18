@@ -1,10 +1,11 @@
 // info 二进制工具安装/卸载失败详情对话框（完整错误输出 + 一键复制）
 import { useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
-import { Button, Modal, Typography, message } from 'antd';
+import { Button, Typography, message } from 'antd';
 import { CheckOutlined, CopyOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../../../styles/Color';
 import { FontSize } from '../../../../../../../styles/FontSize';
+import { Modal } from '../../../../../../../components/Modal';
 
 // info 二进制操作错误信息
 export interface BinaryOperationError {
@@ -98,7 +99,6 @@ export function BinaryInstallErrorDialog({ error, onOpenChange }: BinaryInstallE
           </Button>
         </>
       }
-      getContainer={() => document.getElementById('ai-content-wrapper')!}
     >
       <ErrorHint type="secondary">
         {isRemove ? '工具卸载失败，请检查错误输出后重试。' : '工具安装失败，请检查错误输出后重试。'}

@@ -1,6 +1,6 @@
 // info 编码 CLI 配置编辑面板（模型选择 + 模型模式切换 + 工具参数可视化表单 + raw JSON 视图）
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Modal, Segmented, Spin } from 'antd';
+import { Alert, Button, Segmented, Spin } from 'antd';
 import { FileTextOutlined } from '@ant-design/icons';
 import { PROVIDERLESS_CLI_TOOLS } from '../../../../../../../../../../shared/types/codeCli';
 import { hasToolFields } from '../../constants/toolFields';
@@ -8,6 +8,7 @@ import {
   hasClaudeDetailedModels,
   stripClaudeDetailedModels,
 } from '../../constants/claudeModels';
+import { Modal } from '../../../../../../../../components/Modal';
 import { RawConfigEditor } from '../RawConfigEditor';
 import { ToolFields } from '../ToolFields';
 import { ClaudeRoleModelFields } from '../ClaudeRoleModelFields';
@@ -154,7 +155,6 @@ export function ConfigEditPanel({
           保存
         </Button>,
       ]}
-      getContainer={() => document.getElementById('ai-content-wrapper')!}
     >
       <FormSection>
         {/* info Claude 模型模式切换（common 主模型 / detailed 角色模型） */}

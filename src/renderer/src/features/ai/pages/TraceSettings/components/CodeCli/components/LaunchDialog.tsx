@@ -2,10 +2,11 @@
 // info 启动对话框（终端/目录选择 + 当前配置摘要）
 // info 差异：无 CurrentConfigPanel 的配置展示（配置展示由面板内嵌），无 vscode 终端特殊处理
 import styled from 'styled-components';
-import { Button, Input, Modal, Select } from 'antd';
+import { Button, Input, Select } from 'antd';
 import { FolderOpenOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../../../styles/Color';
 import { FontSize } from '../../../../../../../styles/FontSize';
+import { Modal } from '../../../../../../../components/Modal';
 import type { TerminalInfo } from '../../../../../../../../../shared/types/codeCli';
 
 // info 启动对话框接口
@@ -96,7 +97,6 @@ export function LaunchDialog({
           {installed ? '启动' : '未安装'}
         </Button>,
       ]}
-      getContainer={() => document.getElementById('ai-content-wrapper')!}
     >
       <FormSection>
         <FieldLabel>工作目录</FieldLabel>

@@ -52,6 +52,8 @@ export function useCliDerived(input: UseCliDerivedInput) {
   const isProviderless = PROVIDERLESS_CLI_TOOLS.has(selectedCliTool);
   // info 是否 OpenClaw 工具（gateway 快捷卡片，不走安装/版本/供应商链路）
   const isOpenClawTool = selectedCliTool === CodeCli.OPENCLAW;
+  // info 是否 DeepSeek Harness 工具（托管 Web 服务，启停/打开 UI 走专属控制器）
+  const isDeepSeekHarnessTool = selectedCliTool === CodeCli.DEEPSEEK_HARNESS;
   // info 当前启用的是否 own-login 虚拟条目（CLI 自身登录，无需模型）
   const isCurrentOwnLogin = currentProviderId === CLI_OWN_LOGIN_PROVIDER_ID;
   // info 当前启用的是否网关虚拟条目
@@ -87,6 +89,7 @@ export function useCliDerived(input: UseCliDerivedInput) {
     activeMeta,
     isProviderless,
     isOpenClawTool,
+    isDeepSeekHarnessTool,
     isCurrentOwnLogin,
     isCurrentGateway,
     gatewayConfig,

@@ -6,6 +6,7 @@ import {
   BugOutlined,
   CloudOutlined,
   CodeOutlined,
+  DeploymentUnitOutlined,
   FireOutlined,
   GithubOutlined,
   RobotOutlined,
@@ -31,9 +32,10 @@ export const CLI_TOOL_IDS: readonly CodeCli[] = [
   CodeCli.QODER_CLI,
   CodeCli.GITHUB_COPILOT_CLI,
   CodeCli.PI,
+  CodeCli.DEEPSEEK_HARNESS,
 ];
 
-// info 10 个工具选项（value / 中文 label / 图标）
+// info 11 个工具选项（value / 中文 label / 图标）
 export const CLI_TOOLS: readonly CliToolOption[] = [
   { value: CodeCli.CLAUDE_CODE, label: 'Claude Code', icon: RobotOutlined },
   { value: CodeCli.OPENAI_CODEX, label: 'OpenAI Codex', icon: ThunderboltOutlined },
@@ -44,6 +46,7 @@ export const CLI_TOOLS: readonly CliToolOption[] = [
   { value: CodeCli.QODER_CLI, label: 'Qoder CLI', icon: RocketOutlined },
   { value: CodeCli.GITHUB_COPILOT_CLI, label: 'GitHub Copilot CLI', icon: GithubOutlined },
   { value: CodeCli.PI, label: 'Pi', icon: BugOutlined },
+  { value: CodeCli.DEEPSEEK_HARNESS, label: 'DeepSeek Harness', icon: DeploymentUnitOutlined },
   { value: CodeCli.OPENCLAW, label: 'OpenClaw', icon: ApiOutlined },
 ];
 
@@ -56,10 +59,11 @@ export const CLI_TOOL_PROTOCOL_REQUIREMENT: Record<string, string> = {
   [CodeCli.CLAUDE_CODE]: '缺少 Anthropic 兼容协议（anthropic-messages）的模型供应商',
   [CodeCli.OPENAI_CODEX]: '缺少 OpenAI Responses 协议（openai-responses）的模型供应商',
   [CodeCli.GEMINI_CLI]: '缺少 Google Gemini 协议或兼容聚合商的模型供应商',
-  [CodeCli.OPEN_CODE]: '缺少 Anthropic 或 OpenAI 兼容协议的模型供应商',
+  [CodeCli.OPEN_CODE]: '缺少 Anthropic、OpenAI 或 Gemini 兼容协议的模型供应商',
   [CodeCli.QWEN_CODE]: '缺少 OpenAI 兼容协议（openai-completions / openai-responses）的模型供应商',
   [CodeCli.KIMI_CODE]: '缺少 OpenAI 兼容协议（openai-completions / openai-responses）的模型供应商',
-  [CodeCli.PI]: '缺少 Anthropic 或 OpenAI 兼容协议的模型供应商',
+  [CodeCli.PI]: '缺少 Anthropic、OpenAI 或 Gemini 兼容协议的模型供应商',
+  [CodeCli.DEEPSEEK_HARNESS]: '缺少 Anthropic 或 OpenAI 兼容协议的模型供应商',
 };
 
 // info 协议兼容判断（与后端 configBuilders 注入逻辑对齐）
@@ -83,18 +87,27 @@ const hasGemini = (p: ProviderAccount): boolean =>
  * - Gemini CLI: 仅 google 官方账户（其 baseUrl 由 vendor 元数据推导）
  * - Qwen Code / Kimi Code: openai 兼容端点
  * - Pi: anthropic 或 openai 兼容端点
+ * - DeepSeek Harness: anthropic 或 openai 兼容端点 + 可注入凭据（api_key/local；OAuth 已由 useConfigMetadata 全局过滤）
  * - Qoder / Copilot: provider-less（CLI 内登录）
  */
 export const CLI_TOOL_PROVIDER_MAP: Record<string, (providers: ProviderAccount[]) => ProviderAccount[]> = {
   [CodeCli.CLAUDE_CODE]: (providers) => providers.filter(hasAnthropic),
   [CodeCli.OPENAI_CODEX]: (providers) => providers.filter(hasResponses),
-  [CodeCli.OPEN_CODE]: (providers) => providers.filter((p) => hasAnthropic(p) || hasOpenAILike(p)),
+  [CodeCli.OPEN_CODE]: (providers) =>
+    providers.filter((p) => hasAnthropic(p) || hasOpenAILike(p) || hasGemini(p)),
   [CodeCli.GEMINI_CLI]: (providers) => providers.filter(hasGemini),
   [CodeCli.QWEN_CODE]: (providers) => providers.filter(hasOpenAILike),
   [CodeCli.KIMI_CODE]: (providers) => providers.filter(hasOpenAILike),
   [CodeCli.QODER_CLI]: () => [],
   [CodeCli.GITHUB_COPILOT_CLI]: () => [],
-  [CodeCli.PI]: (providers) => providers.filter((p) => hasAnthropic(p) || hasOpenAILike(p)),
+  [CodeCli.PI]: (providers) =>
+    providers.filter((p) => hasAnthropic(p) || hasOpenAILike(p) || hasGemini(p)),
+  [CodeCli.DEEPSEEK_HARNESS]: (providers) =>
+    providers.filter(
+      (p) =>
+        (hasAnthropic(p) || hasOpenAILike(p)) &&
+        (p.authMode === 'api_key' || p.authMode === 'local'),
+    ),
   // info OpenClaw：gateway 由独立服务管理，不接入供应商列表
   [CodeCli.OPENCLAW]: () => [],
 };

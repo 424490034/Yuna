@@ -24,6 +24,7 @@ import { useCliToolInstall } from '../useCliToolInstall';
 import { useCliVersionStatuses } from '../useCliVersionStatuses';
 import { useCodeCli } from '../useCodeCli';
 import { useConfigMetadata } from '../useConfigMetadata';
+import { useDeepSeekHarnessController } from '../useDeepSeekHarnessController';
 import { useOpenClawGatewayController } from '../useOpenClawGatewayController';
 import { useSortedSupportedProviders } from '../useSortedSupportedProviders';
 import { useProviderSummaries } from './useProviderSummaries';
@@ -108,11 +109,18 @@ export function useCliPanel() {
 
   // info OpenClaw gateway 控制器（状态轮询 + 启停 + 打开控制台）
   const openclawGateway = useOpenClawGatewayController();
+  // info DeepSeek Harness 控制器（状态轮询 + 启停 + 系统浏览器打开 Web UI）
+  const deepSeekHarness = useDeepSeekHarnessController({
+    selectedCliTool,
+    currentProviderId,
+    currentProviderConfig,
+  });
   // info 派生状态（activeMeta / 工具分类 / 网关与 own-login 判定 / 当前模型名）
   const {
     activeMeta,
     isProviderless,
     isOpenClawTool,
+    isDeepSeekHarnessTool,
     isCurrentOwnLogin,
     isCurrentGateway,
     gatewayConfig,
@@ -147,6 +155,7 @@ export function useCliPanel() {
     handleStart,
   } = useCliActions({
     selectedCliTool,
+    isDeepSeekHarnessTool,
     currentProviderId,
     providerConfigs,
     accounts,
@@ -182,6 +191,8 @@ export function useCliPanel() {
     handleLogin,
   } = useCliLaunchActions({
     selectedCliTool,
+    isDeepSeekHarnessTool,
+    deepSeekHarnessStop: deepSeekHarness.onStop,
     activeMeta,
     directory,
     selectedTerminal,
@@ -214,12 +225,15 @@ export function useCliPanel() {
     currentInstallError,
     versionCard: buildVersionCard({
       isOpenClawTool,
+      isDeepSeekHarnessTool,
       isProviderless,
       currentProviderId,
+      currentProviderConfig,
       // info 未安装时启动类操作不可用（引导先安装）
       installed: statuses[selectedCliTool]?.installed ?? false,
       launchLoading: launchRes?.loading ?? false,
       openclawGateway,
+      deepSeekHarness,
     }),
     supportedProviders,
     providerConfigs,
@@ -240,9 +254,19 @@ export function useCliPanel() {
       install: handleInstall,
       upgrade: handleUpgrade,
       remove: handleRemove,
-      // info OpenClaw 走 gateway 启停，其余按常规启动逻辑
-      start: isOpenClawTool ? openclawGateway.start : handleStart,
-      stop: isOpenClawTool ? openclawGateway.stop : () => undefined,
+      // info OpenClaw 走 gateway 启停，DSH 走托管服务启停，其余按常规启动逻辑
+      start: isOpenClawTool
+        ? openclawGateway.start
+        : isDeepSeekHarnessTool
+          ? deepSeekHarness.onLaunch
+          : handleStart,
+      stop: isOpenClawTool
+        ? openclawGateway.stop
+        : isDeepSeekHarnessTool
+          ? deepSeekHarness.onStop
+          : () => undefined,
+      // info DSH Web UI 打开入口（系统浏览器）
+      openWebUi: isDeepSeekHarnessTool ? deepSeekHarness.onOpenWebUi : undefined,
       // info 配置入口：网关条目打开网关配置面板，其余打开参数配置面板
       configure: (provider: ProviderAccount) => {
         if (provider.id === CLI_API_GATEWAY_PROVIDER_ID) {

@@ -2,9 +2,10 @@
 // info 网关模式将 baseUrl/apiKey 指向本地网关，真实 key 不落盘；底层供应商 id 记录于 config
 import { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
-import { Alert, Button, Modal, Select, Spin } from 'antd';
+import { Alert, Button, Select, Spin } from 'antd';
 import { Color } from '../../../../../../../styles/Color';
 import { FontSize } from '../../../../../../../styles/FontSize';
+import { Modal } from '../../../../../../../components/Modal';
 import type { CliProviderConfig } from '../../../../../../../../../shared/types/codeCli';
 import type { ProviderAccount } from '../../../../../../../features/openclaw/lib/providers';
 import type { ConfigEditModelMeta } from './ConfigEditPanel';
@@ -171,7 +172,6 @@ export function GatewayConfigModal({
           保存
         </Button>,
       ]}
-      getContainer={() => document.getElementById('ai-content-wrapper')!}
     >
       <Hint>通过本地 API 网关转发请求：真实 API Key 不会写入 CLI 配置文件，所有请求经网关按供应商协议转换后回源。</Hint>
       <FormSection>

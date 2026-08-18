@@ -6,6 +6,7 @@ import {
   ArrowUpOutlined,
   CaretRightOutlined,
   DeleteOutlined,
+  DesktopOutlined,
   DownloadOutlined,
   ExclamationCircleOutlined,
   StopOutlined,
@@ -49,6 +50,8 @@ export interface VersionStatusCardProps {
   onLaunch?: () => void;
   // info 停止回调
   onStop?: () => void;
+  // info 打开 Web UI 回调（DSH 运行态展示；若无则不渲染该按钮）
+  onOpenWebUi?: () => void;
   // info 是否安装中
   isInstalling?: boolean;
   // info 是否升级中
@@ -87,6 +90,7 @@ export function VersionStatusCard({
   onRemove,
   onLaunch,
   onStop,
+  onOpenWebUi,
   isInstalling = false,
   isUpgrading = false,
   canLaunch = false,
@@ -211,6 +215,12 @@ export function VersionStatusCard({
                 {running ? '停止' : '启动'}
               </Button>
             </Tooltip>
+          )}
+          {isInstalled && running && onOpenWebUi && (
+            // info 打开 Web UI 按钮（DSH 运行态）
+            <Button size="small" icon={<DesktopOutlined />} onClick={onOpenWebUi}>
+              打开 Web UI
+            </Button>
           )}
           {!isInstalled && (
             // info 安装/重试按钮（未安装或安装失败时展示；失败后文案为重试）

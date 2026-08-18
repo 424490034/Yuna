@@ -1,6 +1,11 @@
 // info 编码 CLI 启动 handler（三平台终端唤起 + env 注入）
 
 import type { CodeCliId, LaunchToolInput } from '../../../../../../shared/types/codeCli';
+import {
+  CodeCli,
+  CLI_OWN_LOGIN_PROVIDER_ID,
+  PROVIDERLESS_CLI_TOOLS,
+} from '../../../../../../shared/types/codeCli';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../shared/data/presets/codeCliTools';
 import { launchTool } from '../../../../aiRuntime/codeCli/launcher';
 import {
@@ -32,6 +37,15 @@ export async function launchToolHandler({
         message: `可执行文件名不匹配: ${input.executable}`,
       },
     };
+  // info DSH 不走终端启动：托管 Web 服务经 deepseek-harness start 接口拉起，这里防御性拦截
+  if (input.toolId === CodeCli.DEEPSEEK_HARNESS) {
+    return {
+      data: {
+        success: false,
+        message: 'DeepSeek Harness 通过 Web UI 启动，请使用面板中的启动按钮',
+      },
+    };
+  }
   // info 懒安装前置：未装则自动安装（npm 全局装可达分钟级），失败时返回可读错误不拉起
   const installCheck = await ensureToolInstalled(preset);
   if (!installCheck.ok)
@@ -85,6 +99,41 @@ export async function launchToolHandler({
       input.providerId,
       input.modelId,
     );
+  }
+  // info 非网关常规启动校验（对齐原版：provider-less / own-login / 网关 豁免，其余要求 provider + model）
+  // info 避免缺 provider/model 时静默无凭据拉起终端，用户误以为配置已生效
+  if (!input.gateway) {
+    const isProviderless = PROVIDERLESS_CLI_TOOLS.has(input.toolId as CodeCliId);
+    const isOwnLogin = input.providerId === CLI_OWN_LOGIN_PROVIDER_ID;
+    if (!isProviderless && !isOwnLogin) {
+      if (!input.providerId && !resolved) {
+        return {
+          data: {
+            success: false,
+            message: `未指定模型供应商，请先在「${preset.name}」面板启用供应商`,
+          },
+        };
+      }
+      if (!resolved) {
+        return {
+          data: {
+            success: false,
+            message: `未找到 Provider 配置: ${input.providerId ?? '（未指定）'}`,
+          },
+        };
+      }
+      const launchModel = input.modelId
+        ? stripModelProviderPrefix(input.modelId, input.providerId)
+        : resolved.model;
+      if (!launchModel) {
+        return {
+          data: {
+            success: false,
+            message: `未指定模型，请先在「${preset.name}」面板选择模型`,
+          },
+        };
+      }
+    }
   }
   // info 非网关：modelId 可能为前端目录 id（provider/model），剥离前缀后透传，避免 ANTHROPIC_MODEL 带斜杠
   const rawModelId =

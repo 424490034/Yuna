@@ -2,6 +2,10 @@
 
 import { collectClaudeDetailedModels } from './claudeModels';
 import {
+  DEEPSEEK_HARNESS_AGENT_PRESETS,
+  DEEPSEEK_HARNESS_PERMISSION_MODES,
+} from '../../../../shared/types/codeCli';
+import {
   CLAUDE_MANAGED_ENV_KEYS,
   CLAUDE_MANAGED_TOP_LEVEL_KEYS,
   GEMINI_WRITABLE_SETTINGS_KEYS,
@@ -132,6 +136,23 @@ export function applyWritableTomlSettings(target: Record<string, unknown>, sourc
   applyManagedJsonSettings(target, source, KIMI_WRITABLE_SECTION_KEYS, KIMI_WRITABLE_TOP_LEVEL_KEYS);
 }
 
+/** DeepSeek Harness configBlob 白名单（agentPreset / permissionMode 枚举校验，非法值剔除） */
+export function sanitizeDeepSeekHarnessConfigBlob(
+  configBlob: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const blob = asRecord(configBlob);
+  const next: Record<string, unknown> = {};
+  if ((DEEPSEEK_HARNESS_AGENT_PRESETS as readonly string[]).includes(blob.agentPreset as string)) {
+    next.agentPreset = blob.agentPreset;
+  }
+  if (
+    (DEEPSEEK_HARNESS_PERMISSION_MODES as readonly string[]).includes(blob.permissionMode as string)
+  ) {
+    next.permissionMode = blob.permissionMode;
+  }
+  return next;
+}
+
 /** 按工具执行 configBlob 白名单过滤 */
 export function sanitizeCliConfigBlob(cliTool: string, configBlob: Record<string, unknown> | undefined): Record<string, unknown> {
   switch (cliTool) {
@@ -147,6 +168,8 @@ export function sanitizeCliConfigBlob(cliTool: string, configBlob: Record<string
       return sanitizeQwenConfigBlob(configBlob);
     case 'kimi-code':
       return sanitizeKimiConfigBlob(configBlob);
+    case 'deepseek-harness':
+      return sanitizeDeepSeekHarnessConfigBlob(configBlob);
     default:
       return asRecord(configBlob);
   }

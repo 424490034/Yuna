@@ -1,10 +1,11 @@
 // info raw 配置文件多文件编辑器（读取磁盘受管文件 → monaco 编辑 → 原样写回）
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
-import { Alert, Button, Empty, Modal, Spin, Tabs, Tooltip } from 'antd';
+import { Alert, Button, Empty, Spin, Tabs, Tooltip } from 'antd';
 import { FormatPainterOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../../../styles/Color';
 import { FontSize } from '../../../../../../../styles/FontSize';
+import { Modal } from '../../../../../../../components/Modal';
 import {
   useReadCodeCliConfigFiles,
   useWriteCodeCliConfig,
@@ -169,6 +170,7 @@ export function RawConfigEditor({ open, onClose, toolId, toolName }: RawConfigEd
       title={`编辑 ${toolName} 配置文件`}
       width={720}
       maskClosable={false}
+      zIndex={1005}
       footer={[
         <Button key="reload" icon={<ReloadOutlined />} onClick={handleReload}>
           重新加载
@@ -180,7 +182,6 @@ export function RawConfigEditor({ open, onClose, toolId, toolName }: RawConfigEd
           保存
         </Button>,
       ]}
-      getContainer={() => document.getElementById('ai-content-wrapper')!}
     >
       <Toolbar>
         {files.find((file) => file.target === activeTarget)?.language === 'json' && (

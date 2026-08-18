@@ -1,7 +1,7 @@
 // info 编码 CLI 面板安装/启动类操作（安装、升级、卸载、目录选择、启动工具）
 
 import { useCallback } from 'react';
-import { message, Modal } from 'antd';
+import { message } from 'antd';
 import {
   CLI_OWN_LOGIN_PROVIDER_ID,
   CodeCli,
@@ -11,6 +11,8 @@ import type { CodeCliId } from '../../../../../../../../../../shared/types/codeC
 import { useLaunchCodeCliTool } from '../../../../../../../../apis/aiRuntime/codeCli';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../../../../shared/data/presets/codeCliTools';
 import type { CodeToolMeta } from '../../types';
+import { confirm } from '../../../../../../../../components/confirm';
+import { useWindowWrapperConfigContext } from '../../../../../../../../providers/windowWrapperConfig';
 import { stripModelPrefix } from './utils';
 
 // info 启动请求函数类型（useLaunchCodeCliTool 返回的触发函数）
@@ -19,6 +21,10 @@ type LaunchToolFn = ReturnType<typeof useLaunchCodeCliTool>[1];
 // info 安装/启动类操作依赖集合
 interface UseCliLaunchActionsDeps {
   selectedCliTool: CodeCli;
+  // info 是否 DSH 工具（卸载前先停止托管服务）
+  isDeepSeekHarnessTool: boolean;
+  // info DSH 停止回调（返回是否停止成功；失败则中止卸载）
+  deepSeekHarnessStop: () => Promise<boolean>;
   activeMeta: CodeToolMeta | undefined;
   directory: string | undefined;
   selectedTerminal: string | undefined;
@@ -39,8 +45,13 @@ interface UseCliLaunchActionsDeps {
 
 // info 安装/启动类操作 hook
 export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
+  // info 当前窗口容器 id（确认框挂载到窗口内，避免被其他窗口遮挡）
+  const { containerId } = useWindowWrapperConfigContext();
+
   const {
     selectedCliTool,
+    isDeepSeekHarnessTool,
+    deepSeekHarnessStop,
     activeMeta,
     directory,
     selectedTerminal,
@@ -71,23 +82,35 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
     await refreshConfigs();
   }, [selectedCliTool, upgrade, refreshConfigs]);
 
-  // info 卸载工具（确认后执行并刷新配置）
+  // info 卸载工具（确认后执行并刷新配置；DSH 卸载前先停止托管服务）
   const handleRemove = useCallback(() => {
-    Modal.confirm({
+    confirm({
       title: `卸载 ${activeMeta?.label ?? selectedCliTool}`,
       content: '卸载后需要重新安装才能使用该 CLI 工具，是否继续？',
       okText: '卸载',
-      okButtonProps: { danger: true },
+      okType: 'danger',
       cancelText: '取消',
-      getContainer: () => document.getElementById('ai-content-wrapper')!,
+      containerId,
       onOk: async () => {
+        // info DSH 卸载前先停止服务，停止失败（服务仍占用）则中止卸载，避免残留进程
+        if (isDeepSeekHarnessTool && !(await deepSeekHarnessStop())) {
+          return;
+        }
         const ok = await remove(selectedCliTool);
         if (ok) {
           await refreshConfigs();
         }
       },
     });
-  }, [activeMeta?.label, selectedCliTool, remove, refreshConfigs]);
+  }, [
+    activeMeta?.label,
+    selectedCliTool,
+    isDeepSeekHarnessTool,
+    deepSeekHarnessStop,
+    remove,
+    refreshConfigs,
+    containerId,
+  ]);
 
   // info 选择工作目录
   const handleSelectFolder = useCallback(async () => {

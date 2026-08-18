@@ -121,19 +121,19 @@ describe('listLnkEntries', () => {
 describe('getScanSignature', () => {
   test('对输入顺序不敏感（排序后哈希）', () => {
     const a = getScanSignature([
-      { path: 'p2', mtimeMs: 2 },
-      { path: 'p1', mtimeMs: 1 },
+      { path: 'p2', mtimeMs: 2, source: 'userDesktop' },
+      { path: 'p1', mtimeMs: 1, source: 'userDesktop' },
     ]);
     const b = getScanSignature([
-      { path: 'p1', mtimeMs: 1 },
-      { path: 'p2', mtimeMs: 2 },
+      { path: 'p1', mtimeMs: 1, source: 'userDesktop' },
+      { path: 'p2', mtimeMs: 2, source: 'userDesktop' },
     ]);
     expect(a).toBe(b);
   });
 
   test('mtime 不同则签名不同', () => {
-    const a = getScanSignature([{ path: 'p1', mtimeMs: 1 }]);
-    const b = getScanSignature([{ path: 'p1', mtimeMs: 2 }]);
+    const a = getScanSignature([{ path: 'p1', mtimeMs: 1, source: 'userDesktop' }]);
+    const b = getScanSignature([{ path: 'p1', mtimeMs: 2, source: 'userDesktop' }]);
     expect(a).not.toBe(b);
   });
 });

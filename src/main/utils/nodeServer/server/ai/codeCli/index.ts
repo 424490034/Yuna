@@ -17,3 +17,8 @@ export type { WriteConfigInput } from './writeConfig';
 export { readConfigFilesHandler, clearConfigHandler } from './configReadClear';
 export { getConnectionHandler } from './getConnection';
 export { checkClaudeLoginHandler } from './handlers';
+export {
+  startDeepSeekHarnessHandler,
+  stopDeepSeekHarnessHandler,
+  getDeepSeekHarnessStatusHandler,
+} from './deepSeekHarness';

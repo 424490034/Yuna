@@ -1,10 +1,13 @@
-// info 编码 CLI 版本卡片构建（纯函数：OpenClaw gateway 模式 / 常规安装启动模式）
+// info 编码 CLI 版本卡片构建（纯函数：OpenClaw gateway 模式 / DSH 托管服务 / 常规安装启动模式）
 
 // info versionCard 构建输入
 export interface BuildVersionCardInput {
   isOpenClawTool: boolean;
+  isDeepSeekHarnessTool: boolean;
   isProviderless: boolean;
   currentProviderId: string | null;
+  // info 当前启用的 provider 配置（DSH 启动前需选模型）
+  currentProviderConfig: { modelId: string | null } | null;
   // info 工具是否已安装（未安装时启动类操作不可用）
   installed: boolean;
   launchLoading: boolean;
@@ -13,17 +16,29 @@ export interface BuildVersionCardInput {
     busy: boolean;
     openDashboard: () => void;
   };
+  // info DSH 控制器状态与操作
+  deepSeekHarness?: {
+    launching: boolean;
+    running: boolean;
+    starting: boolean;
+    stopping: boolean;
+    onStop: () => Promise<boolean>;
+    onOpenWebUi: () => Promise<void>;
+  };
 }
 
-// info 构建版本卡片（OpenClaw 走 gateway 模式，其余走安装/启动模式）
+// info 构建版本卡片（OpenClaw 走 gateway 模式，DSH 走托管服务模式，其余走安装/启动模式）
 export function buildVersionCard(input: BuildVersionCardInput) {
   const {
     isOpenClawTool,
+    isDeepSeekHarnessTool,
     isProviderless,
     currentProviderId,
+    currentProviderConfig,
     installed,
     launchLoading,
     openclawGateway,
+    deepSeekHarness,
   } = input;
   if (isOpenClawTool) {
     return {
@@ -38,10 +53,23 @@ export function buildVersionCard(input: BuildVersionCardInput) {
       stopping: false,
     };
   }
+  if (isDeepSeekHarnessTool && deepSeekHarness) {
+    return {
+      visible: true,
+      // info DSH 启动前置：已安装 + 已选模型（gateway/direct 均需模型投影）
+      canLaunch: installed && !!currentProviderConfig?.modelId,
+      launching: deepSeekHarness.launching || deepSeekHarness.starting,
+      running: deepSeekHarness.running,
+      stopping: deepSeekHarness.stopping,
+      onStop: deepSeekHarness.onStop,
+      onOpenWebUi: deepSeekHarness.onOpenWebUi,
+    };
+  }
   return {
-    visible: !isProviderless,
-    // info 启动前置：非 provider-less + 已启用供应商 + 已安装（未安装先引导安装）
-    canLaunch: !isProviderless && !!currentProviderId && installed,
+    // info 版本卡恒可见：provider-less（Qoder/Copilot）同样展示安装/升级/卸载/启动入口
+    visible: true,
+    // info 启动前置：已安装 + （provider-less 无需模型供应商直接可启动；常规工具需已启用供应商）
+    canLaunch: installed && (isProviderless || !!currentProviderId),
     launching: launchLoading,
     running: false,
     stopping: false,

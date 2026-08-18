@@ -36,6 +36,8 @@ export interface CodeCliContentPanelProps {
     gatewayRunning?: boolean;
     gatewayBusy?: boolean;
     onOpenDashboard?: () => void;
+    // info 打开 Web UI（DSH 运行态展示入口）
+    onOpenWebUi?: () => void;
   };
   // info 安装中的工具集合
   installingTools: Set<string>;
@@ -223,6 +225,7 @@ export function CodeCliContentPanel({
             gatewayRunning={versionCard.gatewayRunning}
             gatewayBusy={versionCard.gatewayBusy}
             onOpenDashboard={versionCard.onOpenDashboard}
+            onOpenWebUi={versionCard.onOpenWebUi}
           />
         )}
 

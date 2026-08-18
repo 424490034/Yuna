@@ -13,6 +13,7 @@ export enum CodeCli {
   QODER_CLI = 'qoder-cli',
   GITHUB_COPILOT_CLI = 'github-copilot-cli',
   PI = 'pi',
+  DEEPSEEK_HARNESS = 'deepseek-harness',
   OPENCLAW = 'openclaw',
 }
 
@@ -30,6 +31,10 @@ export interface CodeCliToolPreset {
   modelProtocol: 'anthropic-messages' | 'openai-responses' | 'chat' | 'gemini' | null;
   // info provider-less 工具的手动登录引导文案
   loginHint?: string;
+  // info mise 安装是否启用预发布版本（DSH 需 MISE_PRERELEASES=1 --minimum-release-age 0s）
+  misePrerelease?: boolean;
+  // info mise 安装是否启用 npm shell-out（DSH 需 MISE_NPM_SHELL_OUT=1 + MISE_NPM_PACKAGE_MANAGER=npm）
+  miseNpmShellOut?: boolean;
 }
 
 // info per-provider 配置（对齐原版 CliProviderConfig）
@@ -37,6 +42,87 @@ export interface CliProviderConfig {
   modelId: string | null;
   config?: Record<string, unknown>;
   sortIndex?: number;
+}
+
+// ====== DeepSeek Harness（DSH）专属类型 ======
+
+// info DSH Agent 预设枚举（配置写入 ~/.dsh/settings.yaml 的 agent-presets.default）
+export const DEEPSEEK_HARNESS_AGENT_PRESETS = [
+  'inherit',
+  'standard',
+  'code',
+  'minimal',
+] as const;
+export type DeepSeekHarnessAgentPreset = (typeof DEEPSEEK_HARNESS_AGENT_PRESETS)[number];
+
+// info DSH 权限模式枚举（映射 DSH_PERMISSION_MODE 环境变量）
+export const DEEPSEEK_HARNESS_PERMISSION_MODES = [
+  'read-only',
+  'workspace-write',
+  'danger-full-access',
+] as const;
+export type DeepSeekHarnessPermissionMode = (typeof DEEPSEEK_HARNESS_PERMISSION_MODES)[number];
+
+// info DSH 运行设置（随 provider 存于 CliProviderConfig.config）
+export interface DeepSeekHarnessSettings {
+  agentPreset: DeepSeekHarnessAgentPreset;
+  permissionMode: DeepSeekHarnessPermissionMode;
+}
+
+// info DSH 默认设置（对齐原版默认值）
+export const DEFAULT_DEEPSEEK_HARNESS_SETTINGS: DeepSeekHarnessSettings = {
+  agentPreset: 'inherit',
+  permissionMode: 'workspace-write',
+};
+
+// info 校验 + 归一化 DSH 设置（非法值回退默认，保证写盘安全）
+export function normalizeDeepSeekHarnessSettings(
+  value: unknown,
+): DeepSeekHarnessSettings {
+  const source = (value ?? {}) as Partial<DeepSeekHarnessSettings>;
+  return {
+    agentPreset: isDeepSeekHarnessAgentPreset(source.agentPreset)
+      ? source.agentPreset
+      : DEFAULT_DEEPSEEK_HARNESS_SETTINGS.agentPreset,
+    permissionMode: isDeepSeekHarnessPermissionMode(source.permissionMode)
+      ? source.permissionMode
+      : DEFAULT_DEEPSEEK_HARNESS_SETTINGS.permissionMode,
+  };
+}
+
+// info DSH 状态枚举（运行状态机，对齐原版 useDeepSeekHarnessController）
+export type DeepSeekHarnessStatus = 'stopped' | 'starting' | 'running' | 'error';
+
+// info DSH 启动模式（direct：直连供应商端点；gateway：经由本地 API 网关转发）
+export type DeepSeekHarnessLaunchMode = 'direct' | 'gateway';
+
+// info DSH 启动入参
+export interface DeepSeekHarnessStartInput {
+  mode: DeepSeekHarnessLaunchMode;
+  // info 模型目录完整 id（provider/model），后端解析 provider + 剥离前缀
+  uniqueModelId: string;
+  agentPreset?: DeepSeekHarnessAgentPreset;
+  permissionMode?: DeepSeekHarnessPermissionMode;
+}
+
+// info DSH 状态查询结果
+export interface DeepSeekHarnessStatusResult {
+  status: DeepSeekHarnessStatus;
+  url?: string;
+}
+
+function isDeepSeekHarnessAgentPreset(value: unknown): value is DeepSeekHarnessAgentPreset {
+  return (
+    typeof value === 'string' &&
+    (DEEPSEEK_HARNESS_AGENT_PRESETS as readonly string[]).includes(value)
+  );
+}
+
+function isDeepSeekHarnessPermissionMode(value: unknown): value is DeepSeekHarnessPermissionMode {
+  return (
+    typeof value === 'string' &&
+    (DEEPSEEK_HARNESS_PERMISSION_MODES as readonly string[]).includes(value)
+  );
 }
 
 // info 工具安装状态
@@ -214,7 +300,7 @@ export const LOGIN_CAPABLE_CLI_TOOLS: ReadonlySet<CodeCliId> = new Set([
   CodeCli.PI,
 ]);
 
-// info 可接入本地 API 网关的工具（显示「本地 API 网关」虚拟条目）
+// info 可接入本地 API 网关的工具（显示「本地 API 网关」虚拟条目；DSH 支持 gateway/direct 双模式）
 export const GATEWAY_CAPABLE_CLI_TOOLS: ReadonlySet<CodeCliId> = new Set([
   CodeCli.CLAUDE_CODE,
   CodeCli.OPENAI_CODEX,
@@ -223,6 +309,7 @@ export const GATEWAY_CAPABLE_CLI_TOOLS: ReadonlySet<CodeCliId> = new Set([
   CodeCli.QWEN_CODE,
   CodeCli.KIMI_CODE,
   CodeCli.PI,
+  CodeCli.DEEPSEEK_HARNESS,
 ]);
 
 // ====== yuan-platform 业务层类型（跨进程共享） ======

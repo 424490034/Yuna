@@ -12,6 +12,8 @@ import type {
   LaunchToolInput,
   ResolvedProviderConfig,
   CliConnectionAuditResult,
+  DeepSeekHarnessStartInput,
+  DeepSeekHarnessStatusResult,
 } from '../../../../shared/types/codeCli';
 
 // info 重新导出共享类型（旧结构，T12 删除旧页面后清理）
@@ -223,6 +225,48 @@ export const useCheckClaudeLogin = () =>
   useRequest<{ data: { loggedIn: boolean; source: 'keychain' | 'file' | 'none' } }, undefined>(
     {
       url: NodeIPCServerUrl.CodeCliCheckClaudeLogin,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// ====== DeepSeek Harness（DSH）托管服务 ======
+
+/** 启动 DSH Web 服务（gateway/direct 双模式，成功返回可用 URL） */
+export const useStartDeepSeekHarness = () =>
+  useRequest<{ data: { success: boolean; url?: string; message?: string } }, DeepSeekHarnessStartInput>(
+    {
+      url: NodeIPCServerUrl.CodeCliDeepSeekHarnessStart,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 停止 DSH Web 服务（幂等） */
+export const useStopDeepSeekHarness = () =>
+  useRequest<{ data: { ok: boolean } }, undefined>(
+    {
+      url: NodeIPCServerUrl.CodeCliDeepSeekHarnessStop,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 查询 DSH 运行状态（渲染层 5s 轮询） */
+export const useGetDeepSeekHarnessStatus = () =>
+  useRequest<{ data: DeepSeekHarnessStatusResult }, undefined>(
+    {
+      url: NodeIPCServerUrl.CodeCliDeepSeekHarnessGetStatus,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 在系统默认浏览器中打开外部链接（DSH Web UI 打开通道） */
+export const useOpenExternal = () =>
+  useRequest<{ data: { success: boolean; error?: string } }, { url: string }>(
+    {
+      url: NodeIPCServerUrl.OpenClawWebBrowserOpenExternal,
       method: 'post',
     },
     { manual: true },

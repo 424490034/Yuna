@@ -81,7 +81,7 @@ export async function listLnkEntries(source: ScanSource): Promise<ScanEntry[]> {
       } else if (d.isFile() && path.extname(d.name).toLowerCase() === '.lnk') {
         try {
           const st = await fs.promises.stat(full);
-          result.push({ path: full, mtimeMs: st.mtimeMs });
+          result.push({ path: full, mtimeMs: st.mtimeMs, source: source.id });
         } catch {
           /* 单项 stat 失败跳过，不中断整体扫描 */
         }

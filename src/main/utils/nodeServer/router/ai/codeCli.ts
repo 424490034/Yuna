@@ -16,6 +16,9 @@ import {
   getLatestVersionHandler,
   getConnectionHandler,
   checkClaudeLoginHandler,
+  startDeepSeekHarnessHandler,
+  stopDeepSeekHarnessHandler,
+  getDeepSeekHarnessStatusHandler,
 } from '../../server/ai/codeCli';
 
 export default {
@@ -34,4 +37,7 @@ export default {
   [NodeIPCServerUrl.CodeCliGetLatestVersion]: getLatestVersionHandler,
   [NodeIPCServerUrl.CodeCliGetConnection]: getConnectionHandler,
   [NodeIPCServerUrl.CodeCliCheckClaudeLogin]: checkClaudeLoginHandler,
+  [NodeIPCServerUrl.CodeCliDeepSeekHarnessStart]: startDeepSeekHarnessHandler,
+  [NodeIPCServerUrl.CodeCliDeepSeekHarnessStop]: stopDeepSeekHarnessHandler,
+  [NodeIPCServerUrl.CodeCliDeepSeekHarnessGetStatus]: getDeepSeekHarnessStatusHandler,
 };

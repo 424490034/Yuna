@@ -32,6 +32,8 @@ function toSkeleton(entry: ScanEntry, cached?: LnkFiles): LnkFiles {
     id: cached?.id ?? uuidV4(),
     targetPath: '',
     mtimeMs: entry.mtimeMs,
+    // 来源以当前扫描为准（旧缓存无 source 字段时补全）
+    source: entry.source,
   };
 }
 

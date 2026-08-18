@@ -2,7 +2,7 @@
 // info mock electron-store 避免持久化依赖（scanCache 继承 BasicsModel）
 
 import { buildLnkDiff, mergeScanResult } from '../scanCache';
-import { LnkFiles } from '../../../types/desktopLnk';
+import { LnkFiles, ScanEntry, ScanSourceId } from '../../../types/desktopLnk';
 
 jest.mock('electron-store', () =>
   jest.fn().mockImplementation(() => ({
@@ -23,12 +23,20 @@ const f = (p: string, m = 1): LnkFiles => ({
   mtimeMs: m,
 });
 
+// 构造 ScanEntry 测试对象（source 标注来源，供 toSkeleton 透传）
+const e = (p: string, m = 1, source: ScanSourceId = 'userDesktop'): ScanEntry => ({
+  path: p,
+  mtimeMs: m,
+  source,
+});
+
 describe('buildLnkDiff', () => {
   // info 首次全量：全部 toProcess，无复用无删除
   it('首次全量：全部 toProcess', () => {
-    const entries = [{ path: 'C:\\a.lnk', mtimeMs: 1 }];
+    const entries = [e('C:\\a.lnk', 1)];
     const d = buildLnkDiff(undefined, entries);
     expect(d.toProcess.map((i) => i.lnkPath)).toEqual(['C:\\a.lnk']);
+    expect(d.toProcess[0].source).toBe('userDesktop');
     expect(d.reused).toEqual([]);
     expect(d.removedPaths).toEqual([]);
   });
@@ -36,7 +44,7 @@ describe('buildLnkDiff', () => {
   // info 一致：全部 reused，无 toProcess 无删除
   it('一致：全部 reused，无 toProcess', () => {
     const cached = [f('C:\\a.lnk', 1)];
-    const entries = [{ path: 'C:\\a.lnk', mtimeMs: 1 }];
+    const entries = [e('C:\\a.lnk', 1)];
     const d = buildLnkDiff(cached, entries);
     expect(d.toProcess).toEqual([]);
     expect(d.reused.map((i) => i.lnkPath)).toEqual(['C:\\a.lnk']);
@@ -46,7 +54,7 @@ describe('buildLnkDiff', () => {
   // info 旧缓存缺 mtimeMs 记录：视为未变化复用（兼容历史数据）
   it('旧缓存无 mtime 记录视为复用', () => {
     const legacy = { ...f('C:\\a.lnk', 1), mtimeMs: undefined };
-    const entries = [{ path: 'C:\\a.lnk', mtimeMs: 7 }];
+    const entries = [e('C:\\a.lnk', 7)];
     const d = buildLnkDiff([legacy], entries);
     expect(d.toProcess).toEqual([]);
     expect(d.reused.map((i) => i.lnkPath)).toEqual(['C:\\a.lnk']);
@@ -56,12 +64,15 @@ describe('buildLnkDiff', () => {
   it('增量：新增+变更 toProcess，复用不变项', () => {
     const cached = [f('C:\\a.lnk', 1), f('C:\\b.lnk', 1)];
     const entries = [
-      { path: 'C:\\a.lnk', mtimeMs: 9 }, // 变更 → 重新解析
-      { path: 'C:\\b.lnk', mtimeMs: 1 }, // 未变 → 复用
-      { path: 'C:\\c.lnk', mtimeMs: 5 }, // 新增 → 解析
+      e('C:\\a.lnk', 9), // 变更 → 重新解析
+      e('C:\\b.lnk', 1), // 未变 → 复用
+      e('C:\\c.lnk', 5, 'userStartMenu'), // 新增 → 解析（透传来源）
     ];
     const d = buildLnkDiff(cached, entries);
     expect(d.toProcess.map((i) => i.lnkPath)).toEqual(['C:\\a.lnk', 'C:\\c.lnk']);
+    expect(d.toProcess.find((i) => i.lnkPath === 'C:\\c.lnk')?.source).toBe(
+      'userStartMenu',
+    );
     expect(d.reused.map((i) => i.lnkPath)).toEqual(['C:\\b.lnk']);
     expect(d.removedPaths).toEqual([]); // a/b 均在当前集合，无删除
   });
@@ -69,7 +80,7 @@ describe('buildLnkDiff', () => {
   // info 删除：缓存中存在但当前缺失的 lnkPath 进入 removedPaths
   it('删除：缓存中存在但当前缺失的 lnkPath 进入 removedPaths', () => {
     const cached = [f('C:\\a.lnk', 1), f('C:\\b.lnk', 1)];
-    const entries = [{ path: 'C:\\a.lnk', mtimeMs: 1 }]; // b 已删除
+    const entries = [e('C:\\a.lnk', 1)]; // b 已删除
     const d = buildLnkDiff(cached, entries);
     expect(d.toProcess).toEqual([]);
     expect(d.reused.map((i) => i.lnkPath)).toEqual(['C:\\a.lnk']);

@@ -1266,6 +1266,10 @@ export enum NodeIPCServerUrl {
   CodeCliGetConnection = '/ai/code-cli/get-connection',
   // info 编码 CLI Claude 登录状态探测
   CodeCliCheckClaudeLogin = '/ai/code-cli/check-claude-login',
+  // info DeepSeek Harness（DSH）托管服务（Web UI 启动/停止/状态轮询）
+  CodeCliDeepSeekHarnessStart = '/ai/code-cli/deepseek-harness/start',
+  CodeCliDeepSeekHarnessStop = '/ai/code-cli/deepseek-harness/stop',
+  CodeCliDeepSeekHarnessGetStatus = '/ai/code-cli/deepseek-harness/get-status',
 
   // info 工具审批策略管理（始终允许工具持久化）
   AIApprovalPolicyManage = '/ai/approval-policy/manage',

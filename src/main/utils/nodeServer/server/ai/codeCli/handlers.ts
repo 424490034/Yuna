@@ -264,7 +264,8 @@ export async function getLatestVersionHandler({
 }): Promise<{ data: { version: string | null } }> {
   const preset = CODE_CLI_TOOL_PRESET_MAP[requestBody.body.toolId as CodeCliId];
   if (!preset) return { data: { version: null } };
-  return { data: { version: await getLatestVersion(preset.packageName) } };
+  // info preset 透传 prerelease 查询特性（DSH 最新版本可能为预发布）
+  return { data: { version: await getLatestVersion(preset.packageName, preset) } };
 }
 
 // info 获取可用终端列表（三平台 + 缓存）

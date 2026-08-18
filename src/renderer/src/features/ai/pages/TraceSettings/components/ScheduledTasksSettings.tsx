@@ -1,11 +1,12 @@
 // info 定时任务设置页面
 import React, { useState, useCallback, useEffect } from 'react';
 import styled from 'styled-components';
-import { Card, Switch, Select, Input, Button, Tag, message, Space, Modal, Empty, Spin } from 'antd';
+import { Card, Switch, Select, Input, Button, Tag, message, Space, Empty, Spin } from 'antd';
 import { PlusOutlined, DeleteOutlined, EditOutlined, PlayCircleOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../styles/FontWeight';
+import { Modal } from '../../../../../components/Modal';
 import { useScheduledTaskList, useScheduledTaskCreate, useScheduledTaskUpdate, useScheduledTaskDelete, useScheduledTaskToggle, useScheduledTaskTrigger } from '../../../../../apis/aiRuntime/scheduledTask';
 import type { ScheduledTaskConfig } from '../../../../../apis/aiRuntime/scheduledTask';
 

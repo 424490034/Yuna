@@ -80,6 +80,18 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     packageName: '@earendil-works/pi-coding-agent',
     modelProtocol: 'chat',
   },
+  {
+    id: CodeCli.DEEPSEEK_HARNESS,
+    name: 'DeepSeek Harness',
+    description: 'DeepSeek 官方 Web 托管编码代理（DSH）',
+    executable: 'dsh',
+    packageName: '@deepseek-ai/dsh',
+    modelProtocol: 'chat',
+    // info DSH 当前走预发布版本安装
+    misePrerelease: true,
+    // info DSH npm 包需 shell-out 方式包装为可执行文件
+    miseNpmShellOut: true,
+  },
 ];
 
 // info 按工具 id 索引的 preset 映射（OpenClaw 无 preset，走网关快捷卡片链路，故为 Partial）

@@ -6,6 +6,8 @@ export type LnkFiles = {
   targetPath: string;
   // 扫描缓存中记录 .lnk 修改时间，用于增量 diff（渲染模型忽略此字段）
   mtimeMs?: number;
+  // 来源标识（渲染层据此区分桌面快捷方式与开始菜单应用；旧缓存可能缺失）
+  source?: ScanSourceId;
 };
 
 export type DesktopLnkModel = {
@@ -36,10 +38,11 @@ export type ScanSource = {
   depth: number;
 };
 
-// 扫描到的 .lnk 条目（path + 修改时间，用于签名比对）
+// 扫描到的 .lnk 条目（path + 修改时间，用于签名比对；source 标注来源）
 export type ScanEntry = {
   path: string;
   mtimeMs: number;
+  source: ScanSourceId;
 };
 
 // 扫描签名缓存（electron-store 持久化，二次启动免重复扫描）

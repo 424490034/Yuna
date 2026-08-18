@@ -4,6 +4,7 @@
 import type { CodeCliId } from '../../../../../../../../../../shared/types/codeCli';
 import { ClaudeFields } from './ClaudeFields';
 import { CodexFields } from './CodexFields';
+import { DeepSeekHarnessFields } from './DeepSeekHarnessFields';
 import { GeminiFields } from './GeminiFields';
 import { QwenFields } from './QwenFields';
 import { KimiFields } from './KimiFields';
@@ -35,6 +36,8 @@ export function ToolFields({ cliTool, config, onChange }: ToolFieldsProps) {
       return <QwenFields config={config} onChange={onChange} />;
     case 'kimi-code':
       return <KimiFields config={config} onChange={onChange} />;
+    case 'deepseek-harness':
+      return <DeepSeekHarnessFields config={config} onChange={onChange} />;
     default:
       return null;
   }

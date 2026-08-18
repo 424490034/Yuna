@@ -10,10 +10,20 @@ export interface ClaudeLoginStatus {
   source: 'keychain' | 'file' | 'none';
 }
 
-// info 凭据文件路径（与终端启动 CLI 的实际读取路径对齐：环境变量优先，回退 ~/.claude）
-function credentialsPath(): string {
-  const configDir = process.env.CLAUDE_CONFIG_DIR;
-  return configDir ? join(configDir, '.credentials.json') : join(homedir(), '.claude', '.credentials.json');
+// info 凭据文件路径（与终端启动 CLI 的实际读取路径对齐）
+// info GUI 进程不继承 shell rc 导出的变量，须经 getShellEnv（登录 shell 环境）解析，否则会误报未登录（对齐原版）
+async function credentialsPath(): Promise<string> {
+  let configDir: string | undefined;
+  try {
+    const { getShellEnv } = await import('../mcp/transport');
+    configDir =
+      (await getShellEnv()).CLAUDE_CONFIG_DIR || process.env.CLAUDE_CONFIG_DIR;
+  } catch {
+    configDir = process.env.CLAUDE_CONFIG_DIR;
+  }
+  return configDir
+    ? join(configDir, '.credentials.json')
+    : join(homedir(), '.claude', '.credentials.json');
 }
 
 // info mac Keychain 存在性探测（不带 -w，只看退出码，不读取秘密避免触发 ACL）
@@ -41,7 +51,7 @@ export async function checkClaudeLogin(): Promise<ClaudeLoginStatus> {
       const loggedIn = await probeKeychain();
       return { loggedIn, source: 'keychain' };
     }
-    return { loggedIn: existsSync(credentialsPath()), source: 'file' };
+    return { loggedIn: existsSync(await credentialsPath()), source: 'file' };
   } catch {
     return { loggedIn: false, source: 'none' };
   }

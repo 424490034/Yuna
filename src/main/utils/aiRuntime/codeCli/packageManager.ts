@@ -11,6 +11,9 @@ import {
   getMiseExecutablePath,
   getBinaryExecutionEnv,
   getMiseShimsDir,
+  getMiseNodeExecutablePath,
+  getMiseNodeBinDir,
+  dedupePathSegments,
   MISE_NODE_VERSION,
 } from '../../binary/binaryEnv';
 
@@ -156,13 +159,39 @@ function buildMiseEnv(): Record<string, string | undefined> {
 /**
  * 执行 mise 命令（隔离环境 + 超时）
  * 返回 stdout；失败以 stderr 摘要抛出。mise 二进制未就绪时抛出可读错误
+ * info opts.includePrerelease：启用预发布版本（MISE_PRERELEASES=1，对齐原版 DSH 安装）
+ * info opts.shellOutNpm：npm 包以 shell-out 包装（MISE_NPM_SHELL_OUT=1 + MISE_NPM_PACKAGE_MANAGER=npm）
+ * info opts.prependPath：将指定目录前置到 PATH（shell-out 场景注入 node runtime bin）
  */
-async function runMise(args: string[], timeoutMs = QUERY_TIMEOUT_MS): Promise<string> {
+async function runMise(
+  args: string[],
+  opts?: {
+    timeoutMs?: number;
+    includePrerelease?: boolean;
+    shellOutNpm?: boolean;
+    prependPath?: string;
+  },
+): Promise<string> {
   const miseBin = getMiseExecutablePath();
   if (!existsSync(miseBin)) {
     throw new Error('mise 运行时未就绪（bundled 二进制缺失），请重新安装应用');
   }
-  return runChild(miseBin, args, timeoutMs, buildMiseEnv());
+  let env = buildMiseEnv();
+  if (opts?.includePrerelease || opts?.shellOutNpm || opts?.prependPath) {
+    env = { ...env };
+    if (opts.includePrerelease) env.MISE_PRERELEASES = '1';
+    if (opts.shellOutNpm) {
+      env.MISE_NPM_SHELL_OUT = '1';
+      env.MISE_NPM_PACKAGE_MANAGER = 'npm';
+    }
+    if (opts.prependPath) {
+      const separator = process.platform === 'win32' ? ';' : ':';
+      env.PATH = dedupePathSegments(
+        [opts.prependPath, ...(env.PATH ?? '').split(separator)].join(separator),
+      );
+    }
+  }
+  return runChild(miseBin, args, opts?.timeoutMs ?? QUERY_TIMEOUT_MS, env);
 }
 
 /**
@@ -191,14 +220,40 @@ function parseInstalledVersion(stdout: string): string | null {
 }
 
 /**
+ * shell-out 安装前置：确保 node runtime 已安装并返回其 bin 目录
+ * info MISE_NPM_SHELL_OUT=1 时 mise 生成的 npm shim 依赖 PATH 中可用的 node/npm，
+ * info 故需先将 runtime 单独就绪（对齐原版 prepareNpmRuntime 的 prependPath 语义）
+ */
+async function ensureNodeRuntimeForShellOut(): Promise<string> {
+  if (!existsSync(getMiseNodeExecutablePath())) {
+    await runMise(['use', '-g', '--pin', NODE_RUNTIME], { timeoutMs: INSTALL_TIMEOUT_MS });
+  }
+  // info node/npm 同目录（win32 根目录，posix bin/），shell-out 包装器可同时解析两者
+  return getMiseNodeBinDir();
+}
+
+/**
  * 安装/升级 npm 全局包（mise 托管）
  * pkg 支持 `name@version` 定向版本（未指定则 latest）
  * info 命令序列：mise use -g <runtime> npm:<pkg> + mise reshim（对齐原版安装配方）
+ * info preset.misePrerelease：安装预发布版本（--minimum-release-age 0s + MISE_PRERELEASES=1）
+ * info preset.miseNpmShellOut：npm 包以 shell-out 包装，node runtime 单独就绪并前置 PATH
  */
-export async function installPackage(pkg: string): Promise<{ ok: true } | { ok: false; message: string }> {
+export async function installPackage(
+  pkg: string,
+  preset?: CodeCliToolPreset,
+): Promise<{ ok: true } | { ok: false; message: string }> {
   try {
     const toolSpec = toMiseToolSpec(pkg);
-    await runMise(['use', '-g', NODE_RUNTIME, toolSpec], INSTALL_TIMEOUT_MS);
+    const includePrerelease = preset?.misePrerelease ?? false;
+    const shellOutNpm = preset?.miseNpmShellOut ?? false;
+    const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : [];
+    // info shell-out 场景 runtime 不进 use 命令（与包分开处理），避免 npm 包装 shim 无法解析 node/npm
+    const runtimeBin = shellOutNpm ? await ensureNodeRuntimeForShellOut() : undefined;
+    await runMise(
+      ['use', '-g', ...releaseAgeArgs, ...(shellOutNpm ? [] : [NODE_RUNTIME]), toolSpec],
+      { timeoutMs: INSTALL_TIMEOUT_MS, includePrerelease, shellOutNpm, prependPath: runtimeBin },
+    );
     await runMise(['reshim'], INSTALL_TIMEOUT_MS);
     return { ok: true };
   } catch (error) {
@@ -237,10 +292,13 @@ export async function getInstalledVersion(preset: CodeCliToolPreset): Promise<st
 
 /**
  * 获取 npm 包最新版本（mise latest <tool>，120s 超时）
+ * info preset.misePrerelease：查询含预发布版本（--minimum-release-age 0s + MISE_PRERELEASES=1）
  */
-export async function getLatestVersion(pkg: string): Promise<string | null> {
+export async function getLatestVersion(pkg: string, preset?: CodeCliToolPreset): Promise<string | null> {
   try {
-    const stdout = await runMise(['latest', `npm:${pkg}`]);
+    const includePrerelease = preset?.misePrerelease ?? false;
+    const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : [];
+    const stdout = await runMise(['latest', ...releaseAgeArgs, `npm:${pkg}`], { includePrerelease });
     const version = stdout.trim();
     return version || null;
   } catch {
