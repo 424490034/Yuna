@@ -4,13 +4,22 @@ import { posixQuote, escapeBatchText } from './shellQuote';
 import { TerminalApp } from '../../../../shared/types/codeCli';
 
 /** 生成环境变量注入命令块（win32 用 set，POSIX 用 export） */
-export function buildEnvPrefix(env: Record<string, string>, isWindows: boolean): string {
+// info clearAmbientMise：仅托管安装的 POSIX 终端生效，先清空用户 shell 重新导出的 ambient MISE_*，
+// info 再 export 注入值，防止用户自己的 mise 配置干扰平台隔离安装目录
+export function buildEnvPrefix(
+  env: Record<string, string>,
+  isWindows: boolean,
+  clearAmbientMise = false,
+): string {
   if (isWindows) {
     const lines = Object.entries(env).map(([key, value]) => `set "${key}=${escapeBatchText(value)}"`);
     return `${lines.join('\r\n')}\r\n`;
   }
   const lines = Object.entries(env).map(([key, value]) => `export ${key}=${posixQuote(value)}`);
-  return `${lines.join('\n')}\n`;
+  const clearBlock = clearAmbientMise
+    ? 'for _yuan_mise_key in $(env | sed -n \'s/^\\(MISE_[A-Za-z0-9_]*\\)=.*/\\1/p\'); do unset "$_yuan_mise_key"; done'
+    : '';
+  return `${[clearBlock, lines.join('\n')].filter(Boolean).join('\n')}\n`;
 }
 
 /** gemini-cli 启动附加参数（model 已通过 isShellSafeModelId 校验） */

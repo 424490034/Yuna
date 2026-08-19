@@ -70,6 +70,14 @@ jest.mock('../../../../aiRuntime/codeCli/launcher', () => ({
   launchTool: jest.fn(),
 }));
 
+// info 系统安装判定来源（launch handler 据此透传 isSystemInstall）；默认 null=托管，保持既有启动语义
+// info handlers 亦依赖 clearSystemProbeCache/refreshSystemProbe，一并 mock 避免真实模块加载
+jest.mock('../../../../aiRuntime/codeCli/systemProbe', () => ({
+  probeSystemExecutable: jest.fn(),
+  clearSystemProbeCache: jest.fn(),
+  refreshSystemProbe: jest.fn(),
+}));
+
 jest.mock('../../../../aiRuntime/codeCli/terminals', () => ({
   getAvailableTerminals: jest.fn(),
 }));
@@ -94,6 +102,7 @@ import { buildConfigFiles, clearConfigFiles, validateExistingConfigsParseable } 
 import { buildOwnLoginFiles } from '../../../../aiRuntime/codeCli/configOwnLogin';
 import { writeConfigFiles, readAllConfigFiles } from '../../../../aiRuntime/codeCli/configWriter';
 import { launchTool } from '../../../../aiRuntime/codeCli/launcher';
+import { probeSystemExecutable } from '../../../../aiRuntime/codeCli/systemProbe';
 import { getAvailableTerminals } from '../../../../aiRuntime/codeCli/terminals';
 import {
   getConfigHandler,
@@ -133,6 +142,7 @@ const mocked = {
   writeConfigFiles: writeConfigFiles as jest.Mock,
   readAllConfigFiles: readAllConfigFiles as jest.Mock,
   launchTool: launchTool as jest.Mock,
+  probeSystemExecutable: probeSystemExecutable as jest.Mock,
   getAvailableTerminals: getAvailableTerminals as jest.Mock,
 };
 
@@ -152,6 +162,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockStore.getConfigs.mockResolvedValue({});
   mockStore.saveConfigs.mockResolvedValue(undefined);
+  // info 默认判定为托管安装（probe 未命中系统路径），保持既有启动语义
+  mocked.probeSystemExecutable.mockResolvedValue(null);
 });
 
 describe('getConfigHandler / saveConfigHandler', () => {
@@ -420,7 +432,7 @@ describe('launchToolHandler loginFlow 登录流', () => {
     };
     const result = await launchToolHandler(makeRequest(input));
     expect(result.data.success).toBe(true);
-    // info 固定 /login 参数 + 清空 provider/model，不注入凭据
+    // info 固定 /login 参数 + 清空 provider/model，不注入凭据；默认托管判定透传 isSystemInstall=false
     expect(mocked.launchTool).toHaveBeenCalledWith(
       expect.objectContaining({
         parameters: '/login',
@@ -428,6 +440,7 @@ describe('launchToolHandler loginFlow 登录流', () => {
         modelId: undefined,
       }),
       expect.any(Object),
+      { isSystemInstall: false },
     );
     // info 不走 provider 解析（providerService.getAccount 不被调用）
     expect(mocked.getProviderService().getAccount).not.toHaveBeenCalled();
@@ -516,6 +529,57 @@ describe('launchToolHandler', () => {
     expect(mocked.launchTool).toHaveBeenCalled();
     const [, env] = mocked.launchTool.mock.calls[0];
     expect(env).toBeDefined();
+  });
+
+  it('系统 PATH 已有安装时常规启动透传 isSystemInstall=true', async () => {
+    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: { p1: {} }, current: 'p1', installStatus: 'installed-system' } });
+    // info 纯系统安装：托管探测无版本，仅系统 PATH 命中 → source=system
+    mocked.getInstalledVersion.mockResolvedValue(null);
+    mocked.probeSystemExecutable.mockResolvedValue('/usr/local/bin/claude');
+    mocked.launchTool.mockResolvedValue({ success: true });
+    // info 启动分支走 store current 解析 provider（非网关分支要求 provider + model）
+    mockResolvedProvider();
+    const input = { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'CMD' };
+    const result = await launchToolHandler(makeRequest(input));
+    expect(result.data.success).toBe(true);
+    expect(mocked.launchTool).toHaveBeenCalledWith(
+      expect.any(Object),
+      expect.any(Object),
+      { isSystemInstall: true },
+    );
+  });
+
+  it('系统 PATH 已有安装时 loginFlow 同样透传 isSystemInstall=true', async () => {
+    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: {}, current: null, installStatus: 'installed-system' } });
+    // info 纯系统安装：托管探测无版本，仅系统 PATH 命中 → source=system
+    mocked.getInstalledVersion.mockResolvedValue(null);
+    mocked.probeSystemExecutable.mockResolvedValue('/usr/local/bin/claude');
+    mocked.launchTool.mockResolvedValue({ success: true });
+    const input = { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'CMD', loginFlow: true };
+    const result = await launchToolHandler(makeRequest(input));
+    expect(result.data.success).toBe(true);
+    expect(mocked.launchTool).toHaveBeenCalledWith(
+      expect.objectContaining({ parameters: '/login' }),
+      expect.any(Object),
+      { isSystemInstall: true },
+    );
+  });
+
+  it('双装（托管 + 系统 PATH）时托管优先，isSystemInstall=false', async () => {
+    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: { p1: {} }, current: 'p1', installStatus: 'installed' } });
+    // info 托管探测命中版本，即使系统 PATH 也命中，仍判定托管（对齐 availability.source 托管优先）
+    mocked.getInstalledVersion.mockResolvedValue('1.2.3');
+    mocked.probeSystemExecutable.mockResolvedValue('/usr/local/bin/claude');
+    mocked.launchTool.mockResolvedValue({ success: true });
+    mockResolvedProvider();
+    const input = { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'CMD' };
+    const result = await launchToolHandler(makeRequest(input));
+    expect(result.data.success).toBe(true);
+    expect(mocked.launchTool).toHaveBeenCalledWith(
+      expect.any(Object),
+      expect.any(Object),
+      { isSystemInstall: false },
+    );
   });
 
   it('未知工具启动返回失败', async () => {

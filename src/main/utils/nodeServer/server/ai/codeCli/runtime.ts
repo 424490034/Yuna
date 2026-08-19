@@ -317,36 +317,40 @@ export async function runPackageInstall(
 }
 
 // info 懒安装前置校验：启动前探测磁盘可执行文件，未装则自动安装（磁盘是事实源）
+// info 返回 source 标注命中来源：托管安装（隔离目录/自动安装）为 managed，系统 PATH 命中为 system
+// info 优先级对齐原版 availability.source 语义：托管安装优先于系统 PATH（双装时启动托管版）
 // info 严格 null 视为未装触发安装；探测异常（undefined/throw）时按 store 状态兜底，installed 不阻塞、其余触发安装
 export async function ensureToolInstalled(
   preset: CodeCliToolPreset,
-): Promise<{ ok: boolean; message?: string }> {
+): Promise<{ ok: boolean; message?: string; source: 'managed' | 'system' }> {
   let version: string | null | undefined;
   try {
     version = await getInstalledVersion(preset);
   } catch {
     version = undefined;
   }
-  // info 已装（探测到版本）或探测异常但 store 记录已装：直接放行
-  if (version) return { ok: true };
+  // info 已装（探测到版本）或探测异常但 store 记录已装：直接放行（隔离安装 → 托管）
+  if (version) return { ok: true, source: 'managed' };
   if (version === undefined) {
     const configs = await CodeCliStore.getConfigs();
-    if (configs[preset.id]?.installStatus === 'installed') return { ok: true };
+    if (configs[preset.id]?.installStatus === 'installed')
+      return { ok: true, source: 'managed' };
   }
   // info 未装：系统 PATH 已有安装时放行并回填来源（避免启动前再装一份，对齐原版 External-satisfied no-op）
   const sysPath = await probeSystemExecutable(preset.executable);
   if (sysPath) {
     await saveInstallStatus(preset.id, 'installed-system');
-    return { ok: true };
+    return { ok: true, source: 'system' };
   }
-  // info 未装：走既有安装编排（互斥锁 + 状态机 + 版本回读）
+  // info 未装：走既有安装编排（互斥锁 + 状态机 + 版本回读），产物为托管安装
   const result = await runPackageInstall(preset, 'installing');
   if (result.ok) {
     // info 懒安装成功后失效最新版本缓存，保证面板后续查询为最新
     invalidateLatestVersionCache(preset.packageName);
-    return { ok: true };
+    return { ok: true, source: 'managed' };
   }
-  return { ok: false, message: `安装失败：${result.message ?? '未知错误'}` };
+  // info 安装失败：ok=false 时 source 无实际语义，补全类型占位
+  return { ok: false, message: `安装失败：${result.message ?? '未知错误'}`, source: 'managed' };
 }
 
 // info 掩码 API Key（保留前 4 后 4 位，防止经局域网/HTTP 明文下发完整密钥）

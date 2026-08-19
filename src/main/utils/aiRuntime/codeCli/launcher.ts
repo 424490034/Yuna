@@ -6,7 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { LaunchToolInput } from '../../../../shared/types/codeCli';
-import { getMiseShimsDir, getMiseBinDir, getBinaryExecutionEnv } from '../../binary/binaryEnv';
+import {
+  getMiseShimsDir,
+  getMiseBinDir,
+  getBinaryExecutionEnv,
+} from '../../binary/binaryEnv';
 import { isShellSafeModelId, posixQuote, escapeBatchText } from './shellQuote';
 import {
   buildEnvPrefix,
@@ -144,7 +148,9 @@ function spawnTerminal(
 // info fs.existsSync 无法识别，故按固定路径构造，spawn 失败时由调用方回退）
 function getWindowsTerminalExePath(): string {
   const localAppData = process.env.LOCALAPPDATA;
-  return localAppData ? join(localAppData, 'Microsoft', 'WindowsApps', 'wt.exe') : '';
+  return localAppData
+    ? join(localAppData, 'Microsoft', 'WindowsApps', 'wt.exe')
+    : '';
 }
 
 // info 不自带控制台窗口的裸终端（stdio:ignore + detached 下无 TTY，交互 CLI 检测不到 TTY 而退出）
@@ -193,13 +199,52 @@ async function spawnWindowsTerminal(
 }
 
 /**
+ * 大小写不敏感提取环境对象的 PATH 键值
+ * Windows 下 process.env 键名可能为 Path/PATH（Node 代理访问大小写不敏感，但 getProcessEnvCopy
+ * 复制为普通对象后大小写敏感），统一按 key.toLowerCase() === 'path' 匹配（对齐 transport 既有模式）
+ */
+function pickPathValue(env: Record<string, string>): string | undefined {
+  const key = Object.keys(env).find((k) => k.toLowerCase() === 'path');
+  return key ? env[key] : undefined;
+}
+
+/**
+ * 获取登录 shell 环境作为启动基底（Windows 注册表重读 PATH / Unix 登录 shell），
+ * 对齐原版 getRawShellEnv 语义；GUI 进程 env 是启动时快照，不含用户之后新增的 PATH 目录。
+ * 失败时回退 GUI 进程 env。
+ * info 延迟 require mcp/transport：其依赖 undici，jest 环境缺少 MessagePort，
+ * info 顶层引入会连锁拖垮测试套件；运行时调用实际执行时才加载（模块级缓存，无性能损失）。
+ */
+async function getBaseEnv(): Promise<Record<string, string>> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { getShellEnv } = require('../mcp/transport') as {
+      getShellEnv: () => Promise<Record<string, string>>;
+    };
+    const env = await getShellEnv();
+    if (Object.keys(env).length > 0) return env;
+  } catch {
+    // 回退 GUI 进程 env
+  }
+  // info process.env 的值为 string | undefined，过滤后转为纯字符串映射
+  const fallback: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) fallback[key] = value;
+  }
+  return fallback;
+}
+
+/**
  * 在指定终端中启动 CLI 工具
  * - win32：生成 bat（0600）→ 终端命令拉起，60s 后清理 bat
  * - macOS/Linux：内联脚本（env 注入 + 单引号引用）交给终端执行
+ * - options.isSystemInstall：系统 PATH 已有安装时仅用登录 shell 环境，不注入平台隔离 MISE_*、
+ *   不前置 mise shims（避免 redirect 用户自己的 mise shim，对齐原版 availability.source=system 语义）
  */
 export async function launchTool(
   input: LaunchToolInput,
   env: Record<string, string>,
+  options?: { isSystemInstall?: boolean },
 ): Promise<LaunchResult> {
   try {
     if (!input.directory || !existsSync(input.directory)) {
@@ -208,38 +253,67 @@ export async function launchTool(
     if (input.modelId && !isShellSafeModelId(input.modelId)) {
       return { success: false, message: '模型 id 包含不安全字符，已拒绝启动' };
     }
-    const cliBinDir = getMiseShimsDir();
-    const miseBinDir = getMiseBinDir();
-    // info 合并环境变量：先保留 process.env 全量（SystemRoot/System32 等系统变量），
-    // info 再注入 MISE_* 隔离目录（shim 解析真实二进制必需），然后覆盖工具注入变量，
-    // info 最后拼装 PATH（mise shims 前置 + mise bin 目录 + 系统 PATH + 工具自带 PATH）
-    // info 此前缺 MISE_* 与 mise bin 目录导致 shim 报 program not found / 解析错乱
-    const systemPath = process.env.PATH ?? '';
-    const mergedEnv = {
-      ...process.env,
-      ...getBinaryExecutionEnv(),
-      ...env,
-      PATH: [cliBinDir, miseBinDir, systemPath, env.PATH]
-        .filter(Boolean)
-        .join(process.platform === 'win32' ? ';' : ':'),
-    };
+    const isSystemInstall = options?.isSystemInstall === true;
+    const isWin = process.platform === 'win32';
+    const delimiter = isWin ? ';' : ':';
+    // info 基底环境：登录 shell 完整环境（含用户新装 PATH 目录），而非 GUI 进程启动快照
+    const baseEnv = await getBaseEnv();
+    let mergedEnv: Record<string, string>;
+    if (isSystemInstall) {
+      // info 系统安装：不注入隔离 MISE_* 变量、不前置 mise shims，保留用户 shell 的 ambient 环境
+      mergedEnv = {
+        ...baseEnv,
+        ...env,
+        PATH: [pickPathValue(baseEnv), pickPathValue(env)]
+          .filter(Boolean)
+          .join(delimiter),
+      };
+    } else {
+      // info 托管安装：剥离用户 shell 的 ambient MISE_*（防其干扰隔离目录），
+      // info 再注入隔离 MISE_* 环境 + mise shims 前置 PATH（shim 依赖 MISE_DATA_DIR 解析安装目录）
+      const ambientFiltered = Object.fromEntries(
+        Object.entries(baseEnv).filter(
+          ([key]) => !(isWin ? key.toUpperCase() : key).startsWith('MISE_'),
+        ),
+      );
+      mergedEnv = {
+        ...ambientFiltered,
+        ...env,
+        ...getBinaryExecutionEnv(),
+        // info 托管 PATH：mise shims 前置 + mise bin 目录（真实二进制/内置工具）+ 登录 shell PATH + 工具 PATH
+        PATH: [
+          getMiseShimsDir(),
+          getMiseBinDir(),
+          pickPathValue(ambientFiltered),
+          pickPathValue(env),
+        ]
+          .filter(Boolean)
+          .join(delimiter),
+      };
+    }
     // info 剔除仅安装期需要的镜像配置：MISE_URL_REPLACEMENTS 为 JSON 值，win32 bat 中
     // info 经 set 转义后双引号不还原，mise shim 解析 settings 时 JSON 非法直接 panic（exit 101）；
     // info 运行时解析真实二进制无需该变量，且 launch 场景注入它纯属有害（已在端到端实测确认）
     delete mergedEnv.MISE_URL_REPLACEMENTS;
     const baseCommand = buildBaseCommand(input, process.platform);
 
-    if (process.platform === 'win32') {
+    if (isWin) {
       const batPath = writeWindowsBat(input, mergedEnv, baseCommand);
       const { command, args } = getWindowsTerminalCommand(
         input.terminal,
         batPath,
         input.directory,
       );
-      return spawnWindowsTerminal(command, args, batPath, input.directory, mergedEnv);
+      return spawnWindowsTerminal(
+        command,
+        args,
+        batPath,
+        input.directory,
+        mergedEnv,
+      );
     }
+    const envPrefix = buildEnvPrefix(mergedEnv, false, !isSystemInstall);
     if (process.platform === 'darwin') {
-      const envPrefix = buildEnvPrefix(mergedEnv, false);
       const cliCommand = appendGeminiModelParam(input, baseCommand);
       const { command, args } = getMacTerminalCommand(
         input.terminal,
@@ -249,7 +323,6 @@ export async function launchTool(
       );
       return spawnTerminal(command, args, input.directory, mergedEnv);
     }
-    const envPrefix = buildEnvPrefix(mergedEnv, false);
     const cliCommand = appendGeminiModelParam(input, baseCommand);
     const script = `${envPrefix}${cliCommand}`;
     const { command, args } = getLinuxTerminalCommand(

@@ -22,21 +22,42 @@ jest.mock('node:os', () => ({
 jest.mock('../../../binary/binaryEnv', () => ({
   getMiseShimsDir: () => '/fake/mise/shims',
   getMiseBinDir: () => '/fake/mise/bin',
-  getBinaryExecutionEnv: () => ({}),
+  getBinaryExecutionEnv: () => ({
+    MISE_DATA_DIR: '/fake/mise/data',
+    MISE_CONFIG_DIR: '/fake/mise/config',
+    MISE_CACHE_DIR: '/fake/mise/cache',
+    MISE_STATE_DIR: '/fake/mise/state',
+    MISE_SHIMS_DIR: '/fake/mise/shims',
+    MISE_YES: '1',
+    MISE_NO_ANALYTICS: '1',
+    MISE_EXPERIMENTAL: '1',
+  }),
+}));
+
+// info mock 登录 shell 环境来源（launcher 延迟 require mcp/transport，避免 jest 环境缺 MessagePort 连锁加载失败）
+jest.mock('../../mcp/transport', () => ({
+  getShellEnv: jest.fn(),
 }));
 
 import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { existsSync, writeFileSync, chmodSync } from 'node:fs';
+import { getShellEnv } from '../../mcp/transport';
 import { launchTool } from '../launcher';
 
 const mockSpawn = spawn as unknown as jest.Mock;
 const mockWriteFileSync = writeFileSync as unknown as jest.Mock;
+const mockGetShellEnv = getShellEnv as unknown as jest.Mock;
 
 describe('launchTool', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    // info 默认登录 shell 环境：含用户 PATH 与 ambient MISE_*（验证托管剥离/系统保留）
+    mockGetShellEnv.mockResolvedValue({
+      PATH: 'C:\\shell-bin;C:\\shell-bin2',
+      MISE_FOO: 'ambient-foo',
+    });
     mockSpawn.mockImplementation(() => {
       const emitter = new EventEmitter() as EventEmitter & { unref: () => void };
       // info jsdom 环境的 EventEmitter 无 unref，补一个空实现（detached 句柄释放语义无关断言）
@@ -245,12 +266,10 @@ describe('launchTool', () => {
     expect(result.message).toContain('ENOENT');
   });
 
-  it('合并 env 时 PATH 包含 systemPath + cliBinDir（P0-2 PATH 修复不回归）', async () => {
+  it('合并 env 时 PATH 包含登录 shell PATH + env.PATH + shims 前置（P0-2 PATH 修复不回归）', async () => {
     const originalPlatform = process.platform;
-    const originalPath = process.env.PATH;
-    // info 固定系统 PATH，便于精确断言 systemPath 注入
+    // info 固定 win32，便于精确断言分隔符与 PATH 顺序
     Object.defineProperty(process, 'platform', { value: 'win32' });
-    process.env.PATH = 'C:\\system-bin;C:\\system-bin2';
     try {
       await launchTool(
         { toolId: 'claude-code', executable: 'claude', directory: 'D:\\work', terminal: 'CMD' },
@@ -261,18 +280,169 @@ describe('launchTool', () => {
         env?: Record<string, string>;
       };
       const pathParts = (spawnOptions.env?.PATH ?? '').split(';');
-      // info 顺序：mise shims 在前（保证子进程优先找到 cli shim）
+      // info 顺序：mise shims 在前（保证子进程优先找到托管 cli shim）
       expect(pathParts[0]).toBe('/fake/mise/shims');
-      // info 系统 PATH（process.env.PATH）与入参 env.PATH 均被保留
-      expect(pathParts).toContain('C:\\system-bin');
-      expect(pathParts).toContain('C:\\system-bin2');
+      // info 登录 shell PATH（getShellEnv 返回）与入参 env.PATH 均被保留
+      expect(pathParts).toContain('C:\\shell-bin');
+      expect(pathParts).toContain('C:\\shell-bin2');
       expect(pathParts).toContain('C:\\Windows');
     } finally {
-      if (originalPath === undefined) {
-        delete process.env.PATH;
-      } else {
-        process.env.PATH = originalPath;
-      }
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
+  it('托管安装注入隔离 MISE_* 并剥离用户 ambient MISE_*（win32 bat + spawn env）', async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    // info 模拟用户 shell 携带 ambient MISE_*（含同名 MISE_DATA_DIR 干扰值）
+    mockGetShellEnv.mockResolvedValue({
+      PATH: 'C:\\shell-bin',
+      MISE_FOO: 'ambient-foo',
+      MISE_DATA_DIR: 'user-mise-data',
+    });
+    try {
+      await launchTool(
+        { toolId: 'claude-code', executable: 'claude', directory: 'D:\\work', terminal: 'CMD' },
+        {}
+      );
+      const spawnOptions = mockSpawn.mock.calls[0][2] as {
+        env?: Record<string, string>;
+      };
+      // info 隔离 MISE_* 已注入（覆盖 ambient 同名变量）
+      expect(spawnOptions.env).toEqual(
+        expect.objectContaining({
+          MISE_DATA_DIR: '/fake/mise/data',
+          MISE_SHIMS_DIR: '/fake/mise/shims',
+          MISE_YES: '1',
+          MISE_NO_ANALYTICS: '1',
+        }),
+      );
+      // info 其余 ambient MISE_* 被剥离，不泄漏进启动环境
+      expect(spawnOptions.env?.MISE_FOO).toBeUndefined();
+      // info bat 内 env 前缀同步注入（终端内 set 覆盖）
+      const batContent = String(mockWriteFileSync.mock.calls[0][1]);
+      expect(batContent).toContain('set "MISE_DATA_DIR=/fake/mise/data"');
+      expect(batContent).not.toContain('user-mise-data');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
+  it('系统安装不注入 MISE_*、不前置 shims、保留用户 ambient 环境', async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    mockGetShellEnv.mockResolvedValue({
+      PATH: 'C:\\shell-bin',
+      MISE_DATA_DIR: 'user-mise-data',
+    });
+    try {
+      await launchTool(
+        { toolId: 'claude-code', executable: 'claude', directory: 'D:\\work', terminal: 'CMD' },
+        { PATH: 'C:\\Windows' },
+        { isSystemInstall: true }
+      );
+      const spawnOptions = mockSpawn.mock.calls[0][2] as {
+        env?: Record<string, string>;
+      };
+      // info 不注入隔离 MISE_*：用户 shell 的 mise 环境保留（系统 CLI 依赖用户自己的 mise shim）
+      expect(spawnOptions.env?.MISE_DATA_DIR).toBe('user-mise-data');
+      expect(spawnOptions.env?.MISE_SHIMS_DIR).toBeUndefined();
+      // info 不前置 mise shims：PATH 以登录 shell PATH 开头，env.PATH 仍保留
+      const pathParts = (spawnOptions.env?.PATH ?? '').split(';');
+      expect(pathParts[0]).not.toBe('/fake/mise/shims');
+      expect(pathParts[0]).toBe('C:\\shell-bin');
+      expect(pathParts).toContain('C:\\Windows');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
+  it('POSIX 托管安装终端脚本先 unset ambient MISE_* 再 export 注入值（clearAmbientMise）', async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    try {
+      await launchTool(
+        { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'gnome-terminal' },
+        {}
+      );
+      const args = mockSpawn.mock.calls[0][1] as string[];
+      const script = args[args.length - 1] as string;
+      // info clearAmbientMise 片段：终端 shell 重新导出 ambient MISE_* 前被 unset
+      expect(script).toContain('for _yuan_mise_key in $(env | sed -n');
+      expect(script).toContain('unset "$_yuan_mise_key"');
+      // info 注入的隔离 MISE_* 仍被 export（clearAmbientMise 不影响注入值）
+      expect(script).toContain("export MISE_DATA_DIR='/fake/mise/data'");
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
+  it('POSIX 系统安装终端脚本不注入 clearAmbientMise 片段', async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    try {
+      await launchTool(
+        { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'gnome-terminal' },
+        {},
+        { isSystemInstall: true }
+      );
+      const args = mockSpawn.mock.calls[0][1] as string[];
+      const script = args[args.length - 1] as string;
+      expect(script).not.toContain('unset');
+      expect(script).not.toContain("export MISE_DATA_DIR");
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
+  it('P1：Windows 登录 shell 环境 PATH 键名为小写 Path 时系统安装仍正确合并（大小写不敏感）', async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    // info 真实 Windows 下 getProcessEnvCopy 保留原始键名，可能为 'Path'；若按全大写 PATH 访问会取到 undefined
+    mockGetShellEnv.mockResolvedValue({
+      Path: 'C:\\shell-bin',
+      MISE_DATA_DIR: 'user-mise-data',
+    });
+    try {
+      await launchTool(
+        { toolId: 'claude-code', executable: 'claude', directory: 'D:\\work', terminal: 'CMD' },
+        { PATH: 'C:\\Windows' },
+        { isSystemInstall: true }
+      );
+      const spawnOptions = mockSpawn.mock.calls[0][2] as {
+        env?: Record<string, string>;
+      };
+      // info 系统分支 PATH = 登录 shell Path + env.PATH，不得为空也不得丢失用户 PATH
+      const pathParts = (spawnOptions.env?.PATH ?? '').split(';');
+      expect(pathParts).toContain('C:\\shell-bin');
+      expect(pathParts).toContain('C:\\Windows');
+      expect(pathParts[0]).toBe('C:\\shell-bin');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
+  it('P1：Windows 登录 shell 环境 PATH 键名为小写 Path 时托管安装保留用户 PATH 并前置 shims', async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    mockGetShellEnv.mockResolvedValue({
+      Path: 'C:\\shell-bin',
+      MISE_FOO: 'ambient-foo',
+    });
+    try {
+      await launchTool(
+        { toolId: 'claude-code', executable: 'claude', directory: 'D:\\work', terminal: 'CMD' },
+        { PATH: 'C:\\Windows' }
+      );
+      const spawnOptions = mockSpawn.mock.calls[0][2] as {
+        env?: Record<string, string>;
+      };
+      const pathParts = (spawnOptions.env?.PATH ?? '').split(';');
+      // info 托管分支 PATH = mise shims + 登录 shell Path + env.PATH
+      expect(pathParts[0]).toBe('/fake/mise/shims');
+      expect(pathParts).toContain('C:\\shell-bin');
+      expect(pathParts).toContain('C:\\Windows');
+    } finally {
       Object.defineProperty(process, 'platform', { value: originalPlatform });
     }
   });

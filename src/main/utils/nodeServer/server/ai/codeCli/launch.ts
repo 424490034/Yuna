@@ -50,12 +50,16 @@ export async function launchToolHandler({
   const installCheck = await ensureToolInstalled(preset);
   if (!installCheck.ok)
     return { data: { success: false, message: installCheck.message } };
+  // info 判定来源：系统 PATH 命中时不注入平台隔离 env（对齐原版 availability.source=system 语义）
+  // info ensureToolInstalled 已按托管优先判定 source（双装时托管版优先），此处直接复用不重复探测
+  const isSystemInstall = installCheck.source === 'system';
   // info 登录流模式：CLI 自身登录态流程，不注入 provider/凭据，固定追加 /login（不透传用户 parameters，防注入）
   if (input.loginFlow) {
     return {
       data: await launchTool(
         { ...input, parameters: '/login', providerId: undefined, modelId: undefined },
         buildLaunchEnv(preset, null, undefined, false),
+        { isSystemInstall },
       ),
     };
   }
@@ -156,6 +160,7 @@ export async function launchToolHandler({
         input.gateway ? undefined : rawModelId,
         input.gateway === true,
       ),
+      { isSystemInstall },
     ),
   };
 }
