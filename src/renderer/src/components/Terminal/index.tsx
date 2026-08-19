@@ -494,6 +494,8 @@ export const TerminalCard = ({
         projectId,
         params: {
           pid: pidRef.current,
+          // info 应用内终端标识（切换编码 CLI 时用于重启会话）
+          terminalId: id,
         },
       };
 
@@ -502,7 +504,7 @@ export const TerminalCard = ({
         payload: data,
       });
     },
-    [dispatch, projectId],
+    [dispatch, id, projectId],
   );
 
   // 切换逻辑由 Hook 提供

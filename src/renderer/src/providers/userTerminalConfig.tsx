@@ -37,6 +37,8 @@ type UserTerminalConfigConfig = {
   addTerminal: (data: TerminalType) => void;
   nodeAddTerminal: (data: TerminalType) => void;
   delTerminal: (id: string) => void;
+  // info 重启会话：删除指定终端并追加新终端（一次更新，避免 del+add 闭包过期）
+  replaceTerminal: (id: string, data: TerminalType) => void;
   clearTerminal: () => void;
   terminalKey: string;
   setTerminalKey: (data: string) => void;
@@ -47,6 +49,7 @@ const InitialUserTerminalConfigConfig: UserTerminalConfigConfig = {
   nodeAddTerminal: () => null,
   addTerminal: () => null,
   delTerminal: () => null,
+  replaceTerminal: () => null,
   clearTerminal: () => null,
   terminalKey: 'init-key',
   setTerminalKey: () => null,
@@ -120,6 +123,25 @@ export const UserTerminalConfigProvider = ({
     [terminalGlobalList],
   );
 
+  // info 重启会话：基于 ref 最新列表一次替换（删除目标终端 + 追加新终端）
+  const replaceTerminal = useCallback((id: string, data: TerminalType) => {
+    const list = terminalGlobalListRef.current.filter(
+      (item) => item.id !== id,
+    );
+    const uid = data.id ?? uuidV4();
+    const newList = [
+      ...list,
+      {
+        ...data,
+        id: uid,
+        projectName: data.projectName || '默认终端',
+      },
+    ];
+    setTerminalGlobalList(newList);
+    terminalGlobalListRef.current = newList;
+    setTerminalKey(uid);
+  }, []);
+
   // info 重置终端列表为默认状态（含一个默认终端）
   const clearTerminal = useCallback(() => {
     setTerminalGlobalList([DEFAULT_TERMINAL]);
@@ -160,6 +182,7 @@ export const UserTerminalConfigProvider = ({
         addTerminal,
         nodeAddTerminal,
         delTerminal,
+        replaceTerminal,
         clearTerminal,
         terminalKey,
         setTerminalKey,

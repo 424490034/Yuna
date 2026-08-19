@@ -170,6 +170,16 @@ export const useGetAvailableTerminals = () =>
     { manual: false },
   );
 
+/** 构建终端内启动编码 CLI 的命令串（供两个终端右键菜单切换使用） */
+export const useBuildCodeCliTerminalOrder = () =>
+  useRequest<{ data: { order: string; title: string } | null }, { toolId: string }>(
+    {
+      url: NodeIPCServerUrl.TerminalCodeCliBuildOrder,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
 /** 启动 CLI 工具 */
 export const useLaunchCodeCliTool = () =>
   useRequest<{ data: { success: boolean; message?: string } }, LaunchToolInput>(

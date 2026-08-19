@@ -8,6 +8,13 @@ import { useTerminalContextMenu } from './useTerminalContextMenu';
 import { useQueryProjectOrderOptions } from '../../apis/contextMenu/project';
 import { useWinAppContextMenu } from './useWinAppContextMenus';
 import { useDesktopContextMenu } from './useDesktopContextMenu';
+import { useGetCodeCliConfigsLite } from '../../apis/aiRuntime/codeCli';
+import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../shared/data/presets/codeCliTools';
+import type { CodeCli, CodeCliConfigs } from '../../../../shared/types/codeCli';
+import {
+  TerminalMenuActionType,
+  TerminalMenuCodeCliLabel,
+} from '../../consts/contextMenu/terminal';
 
 export type ContextMenuPayloadType = string | Record<string, string | number>;
 
@@ -35,6 +42,28 @@ type ContextmenuFunc = {
 
 type ContextmenuHookReturn = [ContextmenuData, ContextmenuFunc];
 
+// info 构建已安装编码 CLI 子菜单项（仅展示已安装工具名称，payload 为 toolId）
+const buildCodeCliOpts = (
+  configs: CodeCliConfigs,
+): NonNullable<MenuDef['opts']> => {
+  return Object.entries(configs)
+    .filter(([, state]) => {
+      return (
+        state &&
+        (state.installStatus === 'installed' ||
+          state.installStatus === 'installed-system')
+      );
+    })
+    .map(([toolId]) => {
+      const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCli];
+      return {
+        name: preset?.name ?? toolId,
+        action: TerminalMenuActionType.SwitchCodeCli,
+        payload: toolId,
+      };
+    });
+};
+
 export const useContextmenuHook = (): ContextmenuHookReturn => {
   const menu: MenuDefState = useSelector((state: AllReducers) => state.menus);
 
@@ -42,6 +71,13 @@ export const useContextmenuHook = (): ContextmenuHookReturn => {
     useQueryProjectOrderOptions(true);
 
   const [customMenus, setCustomMenus] = useState<MenuDef[]>([]);
+
+  // info 已安装编码 CLI 子菜单项（打开 Terminal 菜单时从 get-config-lite 动态拉取）
+  const [codeCliOpts, setCodeCliOpts] = useState<NonNullable<MenuDef['opts']>>(
+    [],
+  );
+
+  const [, fetchCodeCliConfigsLite] = useGetCodeCliConfigsLite();
 
   const menuData = menu.data[menu.opts as keyof typeof menu.menus] ?? [];
 
@@ -108,13 +144,37 @@ export const useContextmenuHook = (): ContextmenuHookReturn => {
     }
   }, [handleGetCustomMenus, menu.hide, menu.opts, menu.projectId]);
 
+  // info 打开 Terminal 右键菜单时拉取已安装编码 CLI，注入「编码 CLI」子菜单
+  useEffect(() => {
+    if (!menu.hide && menu.opts === ContextMenuKeys.Terminal) {
+      void (async () => {
+        try {
+          const res = await fetchCodeCliConfigsLite();
+          const configs = res.data?.data;
+          if (configs) {
+            setCodeCliOpts(buildCodeCliOpts(configs));
+          }
+        } catch {
+          // info 拉取失败保留上次已安装列表，下次打开菜单重试
+        }
+      })();
+    }
+  }, [fetchCodeCliConfigsLite, menu.hide, menu.opts]);
+
   const menus = useMemo(() => {
     if (menu.opts === ContextMenuKeys.Terminal) {
-      return [...customMenus, ...initMenus];
+      // info 将已安装编码 CLI 注入「编码 CLI」菜单项的子菜单
+      const injected = initMenus.map((item) =>
+        item.name === TerminalMenuCodeCliLabel
+          ? { ...item, opts: codeCliOpts }
+          : item,
+      );
+
+      return [...customMenus, ...injected];
     }
 
     return initMenus;
-  }, [customMenus, initMenus, menu.opts]);
+  }, [codeCliOpts, customMenus, initMenus, menu.opts]);
 
   const loading = useMemo(() => {
     return getOrderLoading;
