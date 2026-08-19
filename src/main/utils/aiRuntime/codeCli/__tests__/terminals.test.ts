@@ -94,7 +94,8 @@ describe('getWindowsTerminalCommand（Windows/WSL 终端启动命令）', () => 
     expect(args).toContain('--cd');
     const joined = args.join(' ');
     expect(joined).toContain('cmd.exe /c');
-    expect(joined).toContain(batPath);
+    // info bash 双引号内反斜杠需转义（\\ → \），实现按此规则输出，断言同步期望转义后路径
+    expect(joined).toContain(batPath.replace(/\\/g, '\\\\'));
     expect(joined).toContain('Press Enter to exit');
   });
 });

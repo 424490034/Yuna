@@ -294,7 +294,7 @@ export async function launchTool(
     // info 剔除仅安装期需要的镜像配置：MISE_URL_REPLACEMENTS 为 JSON 值，win32 bat 中
     // info 经 set 转义后双引号不还原，mise shim 解析 settings 时 JSON 非法直接 panic（exit 101）；
     // info 运行时解析真实二进制无需该变量，且 launch 场景注入它纯属有害（已在端到端实测确认）
-    delete mergedEnv.MISE_URL_REPLACEMENTS;
+    Reflect.deleteProperty(mergedEnv, 'MISE_URL_REPLACEMENTS');
     const baseCommand = buildBaseCommand(input, process.platform);
 
     if (isWin) {

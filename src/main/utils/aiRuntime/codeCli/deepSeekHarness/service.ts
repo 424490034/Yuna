@@ -19,7 +19,11 @@ import {
   DEFAULT_DEEPSEEK_HARNESS_SETTINGS,
   normalizeDeepSeekHarnessSettings,
 } from '../../../../../shared/types/codeCli';
-import { getMiseShimsDir } from '../../../binary/binaryEnv';
+import {
+  getMiseShimsDir,
+  getMiseBinDir,
+  getBinaryExecutionEnv,
+} from '../../../binary/binaryEnv';
 import { probeSystemExecutable } from '../systemProbe';
 import { getApiKey } from '../../../openclaw/utils/secure-storage';
 import { getProviderService } from '../../../openclaw/services/providers/provider-service';
@@ -327,9 +331,18 @@ function spawnAndWaitForReady(
 ): Promise<string> {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    // info 注入隔离 mise 环境：dsh 经 mise shim 启动，缺 MISE_* 时 shim 无法解析
+    // info 托管版本（报 No version is set for shim: dsh），对齐 launcher 的 mergedEnv 语义
+    ...getBinaryExecutionEnv(),
     DSH_HOME: deepSeekHarnessConfigDir(),
     DSH_PERMISSION_MODE: permissionMode,
   };
+  // info PATH 前置 mise shims + mise bin：shim 解析真实二进制与 node runtime 依赖这些目录
+  const shimsDir = getMiseShimsDir();
+  const miseBinDir = getMiseBinDir();
+  env.PATH = [shimsDir, miseBinDir, process.env.PATH ?? '']
+    .filter(Boolean)
+    .join(process.platform === 'win32' ? ';' : ':');
   // info 清理本应用注入的受管凭据 env，防止子进程继承旧密钥
   for (const name of Object.keys(env)) {
     if (MANAGED_CREDENTIAL_ENV.test(name)) delete env[name];

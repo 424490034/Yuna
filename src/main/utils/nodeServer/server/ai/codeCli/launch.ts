@@ -53,11 +53,15 @@ export async function launchToolHandler({
   // info 判定来源：系统 PATH 命中时不注入平台隔离 env（对齐原版 availability.source=system 语义）
   // info ensureToolInstalled 已按托管优先判定 source（双装时托管版优先），此处直接复用不重复探测
   const isSystemInstall = installCheck.source === 'system';
-  // info 登录流模式：CLI 自身登录态流程，不注入 provider/凭据，固定追加 /login（不透传用户 parameters，防注入）
+  // info 登录流模式：CLI 自身登录态流程，不注入 provider/凭据（不透传用户 parameters，防注入）
   if (input.loginFlow) {
+    // info 登录参数按工具区分：copilot 的登录是子命令（copilot login），
+    // info claude/qoder 等接受 /login flag，统一在此映射
+    const loginParam =
+      input.toolId === CodeCli.GITHUB_COPILOT_CLI ? 'login' : '/login';
     return {
       data: await launchTool(
-        { ...input, parameters: '/login', providerId: undefined, modelId: undefined },
+        { ...input, parameters: loginParam, providerId: undefined, modelId: undefined },
         buildLaunchEnv(preset, null, undefined, false),
         { isSystemInstall },
       ),

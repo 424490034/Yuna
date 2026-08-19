@@ -29,7 +29,7 @@ describe('binaryResolver', () => {
       value: originalPlatform,
       configurable: true,
     });
-    delete (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+    Reflect.deleteProperty(process, 'resourcesPath');
     (existsSync as jest.Mock).mockImplementation(jest.requireActual('fs').existsSync);
   });
 
