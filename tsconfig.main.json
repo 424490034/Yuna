@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "jest"],
+    "tsBuildInfoFile": "node_modules/.cache/tsc/main.tsbuildinfo.json"
+  },
+  "include": [
+    "src/main/**/*.ts",
+    "src/main/**/*.tsx",
+    "src/types/**/*.ts",
+    "src/**/*.d.ts",
+    "shared/**/*.ts",
+    "typings.d.ts"
+  ]
+}

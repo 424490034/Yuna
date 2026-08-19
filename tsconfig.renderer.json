@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "jest"],
+    "tsBuildInfoFile": "node_modules/.cache/tsc/renderer.tsbuildinfo.json"
+  },
+  "include": [
+    "src/renderer/preload.d.ts",
+    "src/renderer/**/*.ts",
+    "src/renderer/**/*.tsx",
+    "src/types/**/*.ts",
+    "src/**/*.d.ts",
+    "shared/**/*.ts",
+    "typings.d.ts"
+  ]
+}
