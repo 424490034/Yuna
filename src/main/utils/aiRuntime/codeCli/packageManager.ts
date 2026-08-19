@@ -7,6 +7,10 @@ import type { ChildProcess } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { existsSync } from 'node:fs';
 import type { CodeCliToolPreset } from '../../../../shared/types/codeCli';
+import type { BinaryInstallSettings } from '../../../../shared/types/binary';
+import { BINARY_INSTALL_PREFERENCE_KEY } from '../../../../shared/data/presets/binaryTools';
+import { AIControlModel } from '../../nodeServer/store/ai/control';
+import { isInChina } from '../inference/regionUtils';
 import {
   getMiseExecutablePath,
   getBinaryExecutionEnv,
@@ -32,16 +36,61 @@ const QUERY_TIMEOUT_MS = 120_000;
 // info 与内置绑定 node 同版本（binaryEnv.MISE_NODE_VERSION），平台内版本统一
 const NODE_RUNTIME = `node@${MISE_NODE_VERSION}`;
 
-/**
- * 默认 npm registry：用户显式配置优先；否则中国区默认 npmmirror（对齐 OnnxRuntimeBinaryService 判定）
- * info 透传给 mise 的 npm backend 与 node runtime 下载镜像
- */
-function resolveNpmRegistry(): string | null {
-  const configured = process.env.NPM_CONFIG_REGISTRY ?? process.env.npm_config_registry;
-  if (configured) return configured;
-  const locale = (process.env.LC_ALL ?? process.env.LANG ?? '').toLowerCase();
-  const inChina = locale.startsWith('zh');
-  return inChina ? 'https://registry.npmmirror.com' : null;
+// info mise 子进程白名单透传（对齐 cherry MISE_PASSTHROUGH_ENV）
+// info 故意排除认证 token（GITHUB_TOKEN/GH_TOKEN/NPM_TOKEN 等）：
+// info 安装失败时 mise 错误输出会进入渲染可见日志与磁盘日志，透传 token 会造成泄漏
+const MISE_PASSTHROUGH_ENV = [
+  'PATH',
+  'SystemRoot',
+  'WINDIR',
+  'ComSpec',
+  'PATHEXT',
+  'TMPDIR',
+  'TMP',
+  'TEMP',
+  'LANG',
+  'LC_ALL',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'ALL_PROXY',
+  'NO_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'all_proxy',
+  'no_proxy',
+  'NPM_CONFIG_REGISTRY',
+  'PIP_INDEX_URL',
+] as const;
+
+// info 从主进程环境按白名单透传（仅透传已设置键）
+function buildPassthroughEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const key of MISE_PASSTHROUGH_ENV) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
+  }
+  return env;
+}
+
+// info 读取用户二进制安装下载源设置（AIControl.feature.binary.install_settings）
+// info 字段缺失/非法时回退默认：镜像留空（走自动选择），verifySignatures 默认 false
+// info （默认不校验签名，保持现状——隔离 Windows 环境 aqua 签名校验常失败，仅显式开启才恢复校验）
+function getBinaryInstallSettings(): BinaryInstallSettings {
+  const raw = AIControlModel.query()[BINARY_INSTALL_PREFERENCE_KEY];
+  return {
+    npmRegistry: typeof raw?.npmRegistry === 'string' ? raw.npmRegistry : '',
+    githubMirror: typeof raw?.githubMirror === 'string' ? raw.githubMirror : '',
+    pipIndexUrl: typeof raw?.pipIndexUrl === 'string' ? raw.pipIndexUrl : '',
+    githubToken: typeof raw?.githubToken === 'string' ? raw.githubToken : '',
+    verifySignatures: raw?.verifySignatures === true,
+  };
+}
+
+// info pip index URL 转 pipx registry 格式（pipx backend 需要 `{}/` 后缀派生 UV_INDEX/PIP_INDEX_URL）
+function toPipxRegistryUrl(indexUrl: string): string {
+  return `${indexUrl.replace(/\/+$/, '')}/{}/`;
 }
 
 // info 超时后杀整个进程树：POSIX 通过 detached 进程组，Windows 用 taskkill /T，避免 mise 子进程残留成孤儿
@@ -102,12 +151,12 @@ function runChild(
     let stdout = '';
     let stderr = '';
     let settled = false;
-    // info 超时兜底：超时后杀整个进程树并拒绝
+    // info 超时兜底：超时后杀整个进程树并拒绝（提示配置镜像，对齐 cherry 超时引导）
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
       killProcessTree(child);
-      reject(new Error(`mise 命令执行超时（${timeoutMs / 1000}s）`));
+      reject(new Error(`mise 命令执行超时（${timeoutMs / 1000}s），可能是网络较慢或正在下载运行时；可重试，或在「下载源设置」中配置国内镜像加速`));
     }, timeoutMs);
     // info 统一结算：首个事件（错误/退出）到达时清理定时器并执行回调
     const settle = (fn: () => void): void => {
@@ -141,33 +190,70 @@ function runChild(
 
 /**
  * 构造 mise 隔离执行环境
- * 保留进程基础环境（PATH/代理等），叠加 MISE_* 隔离目录与 npm/node 镜像变量；
- * PATH 前置 mise shims 目录 + mise bin 目录（mise 重新 exec 自身/子进程解析），保证 shim 命中托管版本
+ * 白名单透传用户 shell 环境（PATH/代理等，排除认证 token），叠加 MISE_* 隔离目录；
+ * 注入用户配置/中国区兜底的 npm、pip 镜像与 GitHub 下载加速（MISE_URL_REPLACEMENTS）；
+ * PATH 前置 mise shims 目录 + mise bin 目录，保证 shim 命中托管版本
  */
 function buildMiseEnv(): Record<string, string | undefined> {
-  const registry = resolveNpmRegistry();
+  const settings = getBinaryInstallSettings();
   const shimsDir = getMiseShimsDir();
   const miseBinDir = getMiseBinDir();
   const systemPath = process.env.PATH ?? '';
-  return {
-    ...process.env,
+  const env: Record<string, string | undefined> = {
+    // info 白名单透传用户 shell 环境（PATH/代理/registry 等，排除认证 token）
+    ...buildPassthroughEnv(),
     ...getBinaryExecutionEnv(),
     // 叠加隔离 HOME/XDG：防止 mise 安装子进程读取用户 ~/.npmrc、~/.netrc 等凭证配置
     ...getBinaryIsolatedHomeEnv(),
-    // info aqua（registry 后端）在隔离 Windows 环境常因 TUF/Sigstore 校验失败，统一关闭签名验证
-    // info （对齐原版 buildIsolatedEnv；产物 checksum 仍由 aqua registry 校验保障）
-    MISE_AQUA_COSIGN: 'false',
-    MISE_AQUA_SLSA: 'false',
-    MISE_AQUA_MINISIGN: 'false',
-    MISE_AQUA_GITHUB_ATTESTATIONS: 'false',
-    // info 中国区 fallback：npm 走 npmmirror，node runtime 下载走 npmmirror 镜像
-    ...(registry ? { NPM_CONFIG_REGISTRY: registry, npm_config_registry: registry } : {}),
-    ...(registry?.includes('npmmirror') ? { NODEJS_ORG_MIRROR: 'https://npmmirror.com/mirrors/node' } : {}),
     // info PATH：mise shims（CLI shim）→ mise bin 目录（shim 解析真实二进制需定位 mise 本体）→ 系统 PATH
     PATH: [shimsDir, miseBinDir, systemPath]
       .filter(Boolean)
       .join(process.platform === 'win32' ? ';' : ':'),
   };
+  // info 用户显式配置的 npm registry（最高优先级，覆盖 ambient）
+  if (settings.npmRegistry) {
+    env.NPM_CONFIG_REGISTRY = settings.npmRegistry;
+    env.npm_config_registry = settings.npmRegistry;
+  }
+  // info 用户显式配置的 pip index（覆盖 ambient，同时派生 pipx registry URL）
+  if (settings.pipIndexUrl) {
+    env.PIP_INDEX_URL = settings.pipIndexUrl;
+    env.MISE_PIPX_REGISTRY_URL = toPipxRegistryUrl(settings.pipIndexUrl);
+  }
+  // info GitHub token（仅显式配置注入，提升 releases API 限额；不透传 ambient token）
+  if (settings.githubToken) {
+    env.GITHUB_TOKEN = settings.githubToken;
+  }
+  // info GitHub releases 下载镜像（MISE_URL_REPLACEMENTS 前缀替换下载地址，API 仍直连）
+  if (settings.githubMirror) {
+    env.MISE_URL_REPLACEMENTS = JSON.stringify({
+      'https://github.com': `${settings.githubMirror}/https://github.com`,
+    });
+  }
+  // info 签名校验关闭时（默认）：禁用 aqua 签名验证（隔离 Windows 环境 TUF/Sigstore 常校验失败）
+  // info 用户开启校验（verifySignatures=true）则不注入，恢复 aqua 默认签名验证
+  if (!settings.verifySignatures) {
+    env.MISE_AQUA_COSIGN = 'false';
+    env.MISE_AQUA_SLSA = 'false';
+    env.MISE_AQUA_MINISIGN = 'false';
+    env.MISE_AQUA_GITHUB_ATTESTATIONS = 'false';
+  }
+  // info 中国区自动兜底：npm 走 npmmirror、pip 走清华（仅当两者均未设置时）
+  if (isInChina()) {
+    if (!env.NPM_CONFIG_REGISTRY) {
+      env.NPM_CONFIG_REGISTRY = 'https://registry.npmmirror.com';
+      env.npm_config_registry = env.NPM_CONFIG_REGISTRY;
+    }
+    if (!env.PIP_INDEX_URL) {
+      env.PIP_INDEX_URL = 'https://pypi.tuna.tsinghua.edu.cn/simple';
+      env.MISE_PIPX_REGISTRY_URL = toPipxRegistryUrl(env.PIP_INDEX_URL);
+    }
+  }
+  // info npm registry 为 npmmirror 时联动 node runtime 下载镜像
+  if ((env.NPM_CONFIG_REGISTRY ?? '').includes('npmmirror')) {
+    env.NODEJS_ORG_MIRROR = 'https://npmmirror.com/mirrors/node';
+  }
+  return env;
 }
 
 /**

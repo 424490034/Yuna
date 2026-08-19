@@ -29,8 +29,12 @@ describe('binaryResolver', () => {
       value: originalPlatform,
       configurable: true,
     });
-    delete (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-    (existsSync as jest.Mock).mockImplementation(jest.requireActual('fs').existsSync);
+    // NodeJS.Process 已声明必选 resourcesPath，需 Partial 化后 delete 才满足类型要求
+    delete (process as Partial<NodeJS.Process> & { resourcesPath?: string })
+      .resourcesPath;
+    (existsSync as jest.Mock).mockImplementation(
+      jest.requireActual('fs').existsSync,
+    );
   });
 
   describe('getBinaryName', () => {
@@ -86,7 +90,9 @@ describe('binaryResolver', () => {
       });
       // 模拟 <platform> 子目录不存在（win32 打包平铺到 binaries/ 根目录）
       (existsSync as jest.Mock).mockReturnValue(false);
-      expect(getBundledBinariesDir()).toBe(resolve('C:/fake/resources/binaries'));
+      expect(getBundledBinariesDir()).toBe(
+        resolve('C:/fake/resources/binaries'),
+      );
     });
   });
 
