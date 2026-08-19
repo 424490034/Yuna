@@ -68,8 +68,13 @@ function getBundledDir(): string {
   const platformDir = `${process.platform}-${process.arch}`;
   const app = getElectronAppLike();
   // 打包环境：extraResources 将 resources/binaries → <resources>/binaries
+  // win32 的 from 带尾斜杠会平铺内容（无 <platform> 子目录），优先 <platform> 子目录，缺失时回退平铺根目录
   if (app.isPackaged && process.resourcesPath) {
-    return resolve(join(process.resourcesPath, 'binaries', platformDir));
+    const platformed = resolve(join(process.resourcesPath, 'binaries', platformDir));
+    if (existsSync(platformed)) {
+      return platformed;
+    }
+    return resolve(join(process.resourcesPath, 'binaries'));
   }
   // 开发/测试环境：项目根 resources/binaries
   return resolve(join(app.getAppPath(), 'resources', 'binaries', platformDir));

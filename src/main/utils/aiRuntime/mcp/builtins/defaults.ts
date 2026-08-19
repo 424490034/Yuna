@@ -123,7 +123,8 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     defaultEnv: { BRAVE_API_KEY: '' },
     factory: async () => {
       const settings = getBuiltinMcpSettings();
-      const key = settings.braveSearch?.apiKey ?? '';
+      // info 优先级：UI 配置 > 环境变量 BRAVE_API_KEY > 空字符串
+      const key = settings.braveSearch?.apiKey || process.env.BRAVE_API_KEY || '';
       return createBraveSearchServer({ BRAVE_API_KEY: key });
     },
   },

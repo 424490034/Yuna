@@ -27,6 +27,11 @@ export interface CodeCliToolPreset {
   description: string;
   executable: string;
   packageName: string;
+  // info mise 安装后端：registry（aqua 原生二进制，claude/codex/opencode）或 npm（npm 包）
+  // info npm 后端不执行 postinstall，claude-code 等需下载原生二进制的包必须走 registry（对齐原版）
+  install: 'registry' | 'npm';
+  // info mise 安装 recipe 工具 spec（npm 后端为 npm:<pkg>，registry 后端为可执行名）
+  miseTool: string;
   // info 模型协议：anthropic-messages / openai-responses / chat / gemini；provider-less 工具为 null
   modelProtocol: 'anthropic-messages' | 'openai-responses' | 'chat' | 'gemini' | null;
   // info provider-less 工具的手动登录引导文案

@@ -36,13 +36,15 @@ export default async function providerSnapshotHandler({
       return { success: false, error: 'Provider 服务未初始化' };
     }
 
-    /* 并行获取所有数据 */
-    const [accounts, statuses, vendors, defaultAccountId] = await Promise.all([
+    /* 并行获取除 statuses 外的数据 */
+    const [accounts, vendors, defaultAccountId] = await Promise.all([
       providerService.listAccounts(),
-      providerService.listLegacyProvidersWithKeyInfo(),
       OpenClawProvidersVendorsFunc(),
       providerService.getDefaultAccountId(),
     ]);
+
+    /* 复用已获取的 accounts 生成 key 富化列表，避免重复调用 listAccounts() */
+    const statuses = await providerService.listAccountsWithKeyInfo(accounts);
 
     return {
       success: true,

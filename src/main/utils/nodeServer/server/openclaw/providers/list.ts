@@ -4,7 +4,7 @@ import { getProviderService } from '../../../../openclaw/services/providers/prov
 export default async function () {
   try {
     const providerService = getProviderService();
-    const providers = await providerService.listLegacyProvidersWithKeyInfo();
+    const providers = await providerService.listAccountsWithKeyInfo();
     return providers;
   } catch {
     return [];

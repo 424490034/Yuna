@@ -3,6 +3,7 @@
 
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { McpClientRuntime } from './McpClientRuntime';
+import { BuiltinMcpRegistry } from './builtins/registry';
 import {
   registerMcpTools,
   unregisterMcpTools,
@@ -112,6 +113,11 @@ export async function connectBuiltinServers(): Promise<void> {
     // info 跳过 autoStart=false 的内置 server（如未实现 CDP 控制器的 browser，避免注册必失败工具）
     if (!server.autoStart) {
       aiLogger.info(`[McpService] 跳过内置 server 连接(autoStart=false): ${server.name}`);
+      continue;
+    }
+    // info 内置 server 未在 registry 中创建(未实现工厂或 createAll 未创建),跳过连接避免误报
+    if (!BuiltinMcpRegistry.has(server.builtinId!)) {
+      aiLogger.info(`[McpService] 跳过内置 server 连接(未创建): ${server.name}`);
       continue;
     }
     try {

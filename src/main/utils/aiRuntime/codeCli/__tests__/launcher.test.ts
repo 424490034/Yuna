@@ -21,9 +21,12 @@ jest.mock('node:os', () => ({
 
 jest.mock('../../../binary/binaryEnv', () => ({
   getMiseShimsDir: () => '/fake/mise/shims',
+  getMiseBinDir: () => '/fake/mise/bin',
+  getBinaryExecutionEnv: () => ({}),
 }));
 
 import { EventEmitter } from 'node:events';
+import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { existsSync, writeFileSync, chmodSync } from 'node:fs';
 import { launchTool } from '../launcher';
@@ -46,9 +49,11 @@ describe('launchTool', () => {
       return { unref: () => undefined } as unknown as NodeJS.Timeout;
     }) as unknown as typeof setTimeout;
     (existsSync as jest.Mock).mockReturnValue(true);
+    // info 默认提供 LOCALAPPDATA，使 win32 裸终端走 wt.exe 借道分支（真实控制台提供 TTY）
+    process.env.LOCALAPPDATA = '/fake/localappdata';
   });
 
-  it('win32 生成 bat：chcp 65001 + PATH 注入 mise shims + 0600，拉起 cmd', async () => {
+  it('win32 生成 bat：chcp 65001 + PATH 注入 mise shims + 0600，借道 wt.exe 拉起 cmd', async () => {
     const result = await launchTool(
       { toolId: 'claude-code', executable: 'claude', directory: 'D:\\work', terminal: 'CMD' },
       { PATH: 'C:\\Windows' }
@@ -61,8 +66,67 @@ describe('launchTool', () => {
     expect(String(content)).toContain('/fake/mise/shims');
     expect(chmodSync).toHaveBeenCalledWith(batPath, 0o600);
     expect(mockSpawn).toHaveBeenCalled();
+    // info CMD 借道 wt.exe 提供真实 TTY（此前直接 spawn cmd.exe 无 TTY，交互 CLI 会退出）
+    const wtPath = join('/fake/localappdata', 'Microsoft', 'WindowsApps', 'wt.exe');
+    expect(mockSpawn.mock.calls[0][0]).toBe(wtPath);
+    expect(mockSpawn.mock.calls[0][1]).toEqual(['-d', 'D:\\work', 'cmd.exe', '/k', batPath]);
+  });
+
+  it('win32 PowerShell 借道 wt.exe 以 -Command 内联调用 bat（-File 无法执行 .bat）', async () => {
+    const result = await launchTool(
+      { toolId: 'claude-code', executable: 'claude', directory: 'D:\\work', terminal: 'PowerShell' },
+      { PATH: 'C:\\Windows' }
+    );
+    expect(result.success).toBe(true);
+    const wtPath = join('/fake/localappdata', 'Microsoft', 'WindowsApps', 'wt.exe');
+    expect(mockSpawn.mock.calls[0][0]).toBe(wtPath);
+    const [batPath] = mockWriteFileSync.mock.calls[0];
+    const args = mockSpawn.mock.calls[0][1] as string[];
+    expect(args).toEqual([
+      '-d',
+      'D:\\work',
+      'powershell.exe',
+      '-NoExit',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-Command',
+      `& '${batPath}'`,
+    ]);
+  });
+
+  it('win32 无 LOCALAPPDATA（wt 不可用）时回退直接 spawn cmd.exe', async () => {
+    delete process.env.LOCALAPPDATA;
+    const result = await launchTool(
+      { toolId: 'claude-code', executable: 'claude', directory: 'D:\\work', terminal: 'CMD' },
+      { PATH: 'C:\\Windows' }
+    );
+    expect(result.success).toBe(true);
+    expect(mockSpawn).toHaveBeenCalledTimes(1);
     expect(mockSpawn.mock.calls[0][0]).toBe('cmd.exe');
     expect(mockSpawn.mock.calls[0][1]).toContain('/k');
+  });
+
+  it('win32 wt.exe spawn 失败时回退直接 spawn cmd.exe', async () => {
+    const wtPath = join('/fake/localappdata', 'Microsoft', 'WindowsApps', 'wt.exe');
+    mockSpawn.mockImplementation((cmd: string) => {
+      const emitter = new EventEmitter() as EventEmitter & { unref: () => void };
+      emitter.unref = () => undefined;
+      // info 仅 wt 路径 spawn 失败，回退路径正常 emit spawn
+      if (cmd === wtPath) {
+        process.nextTick(() => emitter.emit('error', new Error('ENOENT')));
+      } else {
+        process.nextTick(() => emitter.emit('spawn'));
+      }
+      return emitter;
+    });
+    const result = await launchTool(
+      { toolId: 'claude-code', executable: 'claude', directory: 'D:\\work', terminal: 'CMD' },
+      { PATH: 'C:\\Windows' }
+    );
+    expect(result.success).toBe(true);
+    expect(mockSpawn).toHaveBeenCalledTimes(2);
+    expect(mockSpawn.mock.calls[0][0]).toBe(wtPath);
+    expect(mockSpawn.mock.calls[1][0]).toBe('cmd.exe');
   });
 
   it('gemini-cli 附带 --model 参数（安全模型 id）', async () => {
@@ -208,6 +272,32 @@ describe('launchTool', () => {
         delete process.env.PATH;
       } else {
         process.env.PATH = originalPath;
+      }
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
+  it('运行时 env 剔除 MISE_URL_REPLACEMENTS（避免 bat set 转义后 mise shim panic）', async () => {
+    const originalPlatform = process.platform;
+    const originalValue = process.env.MISE_URL_REPLACEMENTS;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    process.env.MISE_URL_REPLACEMENTS =
+      '{"https://github.com":"https://ghfast.top/https://github.com"}';
+    try {
+      await launchTool(
+        { toolId: 'claude-code', executable: 'claude', directory: 'D:\\work', terminal: 'CMD' },
+        { PATH: 'C:\\Windows' }
+      );
+      const spawnOptions = mockSpawn.mock.calls[0][2] as {
+        env?: Record<string, string>;
+      };
+      // info 关键：该变量不得进入运行时 bat 环境（实测其 JSON 值经 set 转义后致 mise panic exit 101）
+      expect(spawnOptions.env).not.toHaveProperty('MISE_URL_REPLACEMENTS');
+    } finally {
+      if (originalValue === undefined) {
+        delete process.env.MISE_URL_REPLACEMENTS;
+      } else {
+        process.env.MISE_URL_REPLACEMENTS = originalValue;
       }
       Object.defineProperty(process, 'platform', { value: originalPlatform });
     }

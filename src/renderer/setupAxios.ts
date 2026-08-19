@@ -2,6 +2,7 @@ import { message } from 'antd';
 import axios, { AxiosError } from 'axios';
 import { configure } from 'axios-hooks';
 import { StoreStorageKey } from './src/consts/storage';
+import { waitBackendReady } from './src/utils/backendReady';
 
 export const getServePort = (): number => {
   const portUnknown = window.electron?.store?.get(
@@ -84,6 +85,10 @@ axiosInstance.interceptors.response.use(
 
 axiosInstance.interceptors.request.use(
   async (config) => {
+    // info 冷启动门控：Electron 环境下等待后端就绪，避免请求撞上后端未初始化窗口
+    if (typeof window !== 'undefined' && window.electron?.ipcRenderer) {
+      await waitBackendReady();
+    }
     // 确保每次请求都使用最新 baseURL（端口可能在启动时动态变化）
     config.baseURL = getBaseURL();
 

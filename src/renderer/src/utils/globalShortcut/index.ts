@@ -70,12 +70,13 @@ const convertPressedKeys = (
 };
 
 export async function globalShortcut() {
-  const { data } = await globalShortcutQuery({
+  const res = await globalShortcutQuery({
     global: 0,
     open: 1,
   });
 
-  const list = data.list || [];
+  // 后端未就绪或查询失败时无返回数据，跳过快捷键注册
+  const list = res?.data?.list ?? [];
 
   // 定义事件处理函数
   const handleKeyDown = (event: KeyboardEvent) => {

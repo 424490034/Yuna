@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { LaunchToolInput } from '../../../../shared/types/codeCli';
-import { getMiseShimsDir } from '../../binary/binaryEnv';
+import { getMiseShimsDir, getMiseBinDir, getBinaryExecutionEnv } from '../../binary/binaryEnv';
 import { isShellSafeModelId, posixQuote, escapeBatchText } from './shellQuote';
 import {
   buildEnvPrefix,
@@ -140,6 +140,58 @@ function spawnTerminal(
   });
 }
 
+// info 标准 wt.exe 绝对路径（Win11 默认安装位；App Execution Alias 为 0 字节 ReparsePoint，
+// info fs.existsSync 无法识别，故按固定路径构造，spawn 失败时由调用方回退）
+function getWindowsTerminalExePath(): string {
+  const localAppData = process.env.LOCALAPPDATA;
+  return localAppData ? join(localAppData, 'Microsoft', 'WindowsApps', 'wt.exe') : '';
+}
+
+// info 不自带控制台窗口的裸终端（stdio:ignore + detached 下无 TTY，交互 CLI 检测不到 TTY 而退出）
+const BARE_WINDOWS_TERMINALS: ReadonlySet<string> = new Set([
+  'cmd',
+  'cmd.exe',
+  'powershell',
+  'powershell.exe',
+]);
+
+/**
+ * win32 终端拉起：CMD/PowerShell 借道 wt.exe 创建真实控制台，让 claude 等交互 CLI
+ * 检测到 TTY 并驻留（此前直接 spawn 无 TTY，claude 自动切 print 模式后因无输入退出）。
+ * PowerShell 用 -Command 内联调用 bat（-File 无法执行 .bat 文件）；wt 不可用时回退直接 spawn。
+ */
+async function spawnWindowsTerminal(
+  command: string,
+  args: string[],
+  batPath: string,
+  directory: string,
+  env: Record<string, string>,
+): Promise<LaunchResult> {
+  const base = command.toLowerCase();
+  if (!BARE_WINDOWS_TERMINALS.has(base)) {
+    return spawnTerminal(command, args, directory, env);
+  }
+  const wtPath = getWindowsTerminalExePath();
+  if (wtPath) {
+    const wtArgs =
+      base === 'powershell' || base === 'powershell.exe'
+        ? [
+            '-d',
+            directory,
+            'powershell.exe',
+            '-NoExit',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-Command',
+            `& '${batPath}'`,
+          ]
+        : ['-d', directory, 'cmd.exe', '/k', batPath];
+    const viaWt = await spawnTerminal(wtPath, wtArgs, directory, env);
+    if (viaWt.success) return viaWt;
+  }
+  return spawnTerminal(command, args, directory, env);
+}
+
 /**
  * 在指定终端中启动 CLI 工具
  * - win32：生成 bat（0600）→ 终端命令拉起，60s 后清理 bat
@@ -157,17 +209,24 @@ export async function launchTool(
       return { success: false, message: '模型 id 包含不安全字符，已拒绝启动' };
     }
     const cliBinDir = getMiseShimsDir();
+    const miseBinDir = getMiseBinDir();
     // info 合并环境变量：先保留 process.env 全量（SystemRoot/System32 等系统变量），
-    // info 再覆盖工具注入变量，最后拼装 PATH（mise shims 前置 + 系统 PATH + 工具自带 PATH）
-    // info 此前仅 { ...env, PATH } 会整体替换子进程环境，丢失系统变量导致终端/命令无法启动
+    // info 再注入 MISE_* 隔离目录（shim 解析真实二进制必需），然后覆盖工具注入变量，
+    // info 最后拼装 PATH（mise shims 前置 + mise bin 目录 + 系统 PATH + 工具自带 PATH）
+    // info 此前缺 MISE_* 与 mise bin 目录导致 shim 报 program not found / 解析错乱
     const systemPath = process.env.PATH ?? '';
     const mergedEnv = {
       ...process.env,
+      ...getBinaryExecutionEnv(),
       ...env,
-      PATH: [cliBinDir, systemPath, env.PATH]
+      PATH: [cliBinDir, miseBinDir, systemPath, env.PATH]
         .filter(Boolean)
         .join(process.platform === 'win32' ? ';' : ':'),
     };
+    // info 剔除仅安装期需要的镜像配置：MISE_URL_REPLACEMENTS 为 JSON 值，win32 bat 中
+    // info 经 set 转义后双引号不还原，mise shim 解析 settings 时 JSON 非法直接 panic（exit 101）；
+    // info 运行时解析真实二进制无需该变量，且 launch 场景注入它纯属有害（已在端到端实测确认）
+    delete mergedEnv.MISE_URL_REPLACEMENTS;
     const baseCommand = buildBaseCommand(input, process.platform);
 
     if (process.platform === 'win32') {
@@ -177,7 +236,7 @@ export async function launchTool(
         batPath,
         input.directory,
       );
-      return spawnTerminal(command, args, input.directory, mergedEnv);
+      return spawnWindowsTerminal(command, args, batPath, input.directory, mergedEnv);
     }
     if (process.platform === 'darwin') {
       const envPrefix = buildEnvPrefix(mergedEnv, false);

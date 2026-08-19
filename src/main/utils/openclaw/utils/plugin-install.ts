@@ -17,6 +17,7 @@ import {
   readFileSync,
   writeFileSync,
   readdirSync,
+  readlinkSync,
   realpathSync,
   symlinkSync,
   unlinkSync,
@@ -457,6 +458,42 @@ function canonicalComparablePath(filePath: string): string {
   return process.platform === 'win32' ? withoutLongPathPrefix.toLowerCase() : withoutLongPathPrefix;
 }
 
+/** 将符号链接读取到的相对目标解析为绝对路径（相对链接所在目录） */
+function resolveSymlinkTarget(linkPath: string, target: string): string {
+  return path.isAbsolute(target) ? target : path.resolve(path.dirname(linkPath), target);
+}
+
+/**
+ * 判断 openclaw peer 链接是否指向目标运行时目录。
+ * 对 junction/符号链接使用 readlinkSync 读取目标再解析比较，
+ * 避免对带 \\?\ 前缀的链接路径调用 realpathSync 导致解析失败。
+ */
+function openClawPeerLinkPointsTo(linkPath: string, openclawDir: string): boolean {
+  try {
+    const linkStat = lstatSync(fsPath(linkPath));
+    if (linkStat.isSymbolicLink()) {
+      const target = readlinkSync(fsPath(linkPath));
+      const resolvedTarget = resolveSymlinkTarget(linkPath, target);
+      return canonicalComparablePath(resolvedTarget) === canonicalComparablePath(openclawDir);
+    }
+    if (linkStat.isDirectory()) {
+      try {
+        const packageJson = JSON.parse(
+          readFileSync(fsPath(join(linkPath, 'package.json')), 'utf-8'),
+        ) as { name?: unknown };
+        if (packageJson.name === 'openclaw') {
+          return canonicalComparablePath(linkPath) === canonicalComparablePath(openclawDir);
+        }
+      } catch {
+        return false;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 /**
  * 物化的镜像位于捆绑的 OpenClaw 包树之外，因此 Node 正常的包查找无法解析
  * 其声明的 `openclaw` peer。OpenClaw 2026.7.1 在报告 Gateway 就绪前也会审计此链接。
@@ -497,12 +534,8 @@ export function repairPluginOpenClawPeerLink(
       return false;
     }
 
-    try {
-      if (canonicalComparablePath(linkPath) === canonicalComparablePath(openclawDir)) {
-        return true;
-      }
-    } catch {
-      // Fall through to lstat/creation for a missing or broken link.
+    if (openClawPeerLinkPointsTo(linkPath, openclawDir)) {
+      return true;
     }
 
     let existing: ReturnType<typeof lstatSync> | null = null;
@@ -534,8 +567,9 @@ export function repairPluginOpenClawPeerLink(
       }
     }
 
-    symlinkSync(openclawDir, fsPath(linkPath), 'junction');
-    if (canonicalComparablePath(linkPath) !== canonicalComparablePath(openclawDir)) {
+    const junctionTarget = path.resolve(openclawDir);
+    symlinkSync(fsPath(junctionTarget), fsPath(linkPath), 'junction');
+    if (!openClawPeerLinkPointsTo(linkPath, openclawDir)) {
       logger.warn(`[plugin] OpenClaw peer link audit failed after creating ${linkPath}`);
       return false;
     }

@@ -18,14 +18,18 @@ export function getBinaryName(name: string): string {
  * 获取打包时的二进制资源目录（binaries）
  * 路径：resources/binaries/<platform>/
  * 开发时：<appRoot>/resources/binaries/<platform>/
- * 打包后：<resources>/binaries/<platform>/
+ * 打包后：<resources>/binaries/<platform>/，win32 打包内容平铺在 <resources>/binaries/ 根目录
  * 对应工具：rg、mise、MinGit
  */
 export function getBundledBinariesDir(): string {
   const platformDir = `${process.platform}-${process.arch}`;
   // 尝试 Electron 打包环境
   if (process.resourcesPath) {
-    return resolve(join(process.resourcesPath, 'binaries', platformDir));
+    const platformed = resolve(join(process.resourcesPath, 'binaries', platformDir));
+    // win32 extraResources 的 from 带尾斜杠会平铺内容（无 <platform> 子目录），缺失时回退根目录
+    return existsSync(platformed)
+      ? platformed
+      : resolve(join(process.resourcesPath, 'binaries'));
   }
   // 开发环境
   return resolve(

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @jest-environment node
  */
 // binaryResolver 二进制路径解析单元测试
@@ -11,6 +11,8 @@ jest.mock('fs', () => {
   };
 });
 
+import { existsSync } from 'fs';
+import { resolve } from 'path';
 import {
   getBinaryName,
   getBinaryPath,
@@ -27,6 +29,8 @@ describe('binaryResolver', () => {
       value: originalPlatform,
       configurable: true,
     });
+    delete (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+    (existsSync as jest.Mock).mockImplementation(jest.requireActual('fs').existsSync);
   });
 
   describe('getBinaryName', () => {
@@ -74,6 +78,15 @@ describe('binaryResolver', () => {
     it('should include platform-arch in the path', () => {
       const dir = getBundledBinariesDir();
       expect(dir).toContain(process.platform + '-' + process.arch);
+    });
+    it('should fall back to binaries root when platform subdir missing (win32 packaged flattened)', () => {
+      Object.defineProperty(process, 'resourcesPath', {
+        value: resolve('C:/fake/resources'),
+        configurable: true,
+      });
+      // 模拟 <platform> 子目录不存在（win32 打包平铺到 binaries/ 根目录）
+      (existsSync as jest.Mock).mockReturnValue(false);
+      expect(getBundledBinariesDir()).toBe(resolve('C:/fake/resources/binaries'));
     });
   });
 

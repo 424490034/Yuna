@@ -381,8 +381,13 @@ class SkillServiceClass {
         await this.enableForAllAgents(skill.id);
       }
 
-      // info 同步镜像链接（对齐 cherry-studio syncBuiltinSkill 中的 linkMirror）
-      await linkMirror(folderName);
+      // info 同步镜像链接
+      // info 仅当源目录为用户技能库时才创建镜像;内置 inherited 技能存放在
+      // info AI_RUNTIME_SKILLS_PATH,不在用户技能库,若在此调用 linkMirror 会因
+      // info 在用户库找不到 SKILL.md 而误报"源文件缺失"并误删镜像,故内置技能跳过镜像创建
+      if (path.resolve(sourceRoot) === path.resolve(SKILLS_STORAGE_DIR)) {
+        await linkMirror(folderName);
+      }
 
       syncedCount++;
     }

@@ -9,6 +9,7 @@ jest.mock('node:child_process', () => ({
 jest.mock('../../../binary/binaryEnv', () => ({
   getMiseExecutablePath: jest.fn(() => '/fake/bin/mise.exe'),
   getMiseShimsDir: jest.fn(() => '/fake/mise/shims'),
+  getMiseBinDir: jest.fn(() => '/fake/bin'),
   MISE_NODE_VERSION: '24.19.0',
   getBinaryExecutionEnv: jest.fn(() => ({
     MISE_DATA_DIR: '/fake/mise',
@@ -84,30 +85,47 @@ beforeEach(() => {
 });
 
 describe('installPackage', () => {
-  it('执行 mise use -g node@24.19.0 npm:<pkg>@latest + reshim', async () => {
+  it('registry 后端（claude）：mise use -g claude@latest，不带 node runtime + reshim', async () => {
     fakeChild({ stdout: '' });
     fakeChild({ stdout: '' });
-    const result = await installPackage('@anthropic-ai/claude-code');
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
+    const result = await installPackage('@anthropic-ai/claude-code', preset);
     expect(result).toEqual({ ok: true });
     expect(mockSpawn).toHaveBeenCalledTimes(2);
     expect(spawnCallArgs(0)).toEqual([
       '/fake/bin/mise.exe',
-      ['use', '-g', 'node@24.19.0', 'npm:@anthropic-ai/claude-code@latest'],
+      ['use', '-g', 'claude@latest'],
     ]);
     expect(spawnCallArgs(1)).toEqual(['/fake/bin/mise.exe', ['reshim']]);
   });
 
-  it('支持 name@version 定向安装（不追加 latest）', async () => {
+  it('npm 后端（gemini）：mise use -g node@24.19.0 npm:<pkg>@latest + reshim', async () => {
     fakeChild({ stdout: '' });
     fakeChild({ stdout: '' });
-    const result = await installPackage('@anthropic-ai/claude-code@2.3.4');
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!;
+    const result = await installPackage('@google/gemini-cli', preset);
     expect(result).toEqual({ ok: true });
-    expect(spawnCallArgs(0)[1]).toContain('npm:@anthropic-ai/claude-code@2.3.4');
+    expect(mockSpawn).toHaveBeenCalledTimes(2);
+    expect(spawnCallArgs(0)).toEqual([
+      '/fake/bin/mise.exe',
+      ['use', '-g', 'node@24.19.0', 'npm:@google/gemini-cli@latest'],
+    ]);
+    expect(spawnCallArgs(1)).toEqual(['/fake/bin/mise.exe', ['reshim']]);
+  });
+
+  it('registry 后端支持 name@version 定向安装（版本号从包 spec 尾部提取）', async () => {
+    fakeChild({ stdout: '' });
+    fakeChild({ stdout: '' });
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
+    const result = await installPackage('@anthropic-ai/claude-code@2.3.4', preset);
+    expect(result).toEqual({ ok: true });
+    expect(spawnCallArgs(0)[1]).toContain('claude@2.3.4');
   });
 
   it('mise 命令非零退出返回 ok:false 与 stderr 摘要', async () => {
     fakeChild({ stderr: 'EPERM: operation not permitted', code: 1 });
-    const result = await installPackage('@anthropic-ai/claude-code');
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
+    const result = await installPackage('@anthropic-ai/claude-code', preset);
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.message).toContain('EPERM');
@@ -118,7 +136,8 @@ describe('installPackage', () => {
     // info 重置 existsSync 为 false，模拟 mise 未解包
     const fsMock = jest.requireMock('node:fs') as { existsSync: jest.Mock };
     fsMock.existsSync.mockReturnValue(false);
-    const result = await installPackage('@anthropic-ai/claude-code');
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
+    const result = await installPackage('@anthropic-ai/claude-code', preset);
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.message).toContain('mise');
@@ -127,39 +146,52 @@ describe('installPackage', () => {
 });
 
 describe('uninstallPackage', () => {
-  it('执行 mise unuse -g + uninstall --all + reshim', async () => {
+  it('registry 后端：mise unuse -g claude + uninstall --all claude + reshim', async () => {
     fakeChild({ stdout: '' });
     fakeChild({ stdout: '' });
     fakeChild({ stdout: '' });
-    const result = await uninstallPackage('@anthropic-ai/claude-code');
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
+    const result = await uninstallPackage('@anthropic-ai/claude-code', preset);
     expect(result).toEqual({ ok: true });
     expect(mockSpawn).toHaveBeenCalledTimes(3);
     expect(spawnCallArgs(0)).toEqual([
       '/fake/bin/mise.exe',
-      ['unuse', '-g', 'npm:@anthropic-ai/claude-code'],
+      ['unuse', '-g', 'claude'],
     ]);
     expect(spawnCallArgs(1)).toEqual([
       '/fake/bin/mise.exe',
-      ['uninstall', '--all', 'npm:@anthropic-ai/claude-code'],
+      ['uninstall', '--all', 'claude'],
     ]);
     expect(spawnCallArgs(2)).toEqual(['/fake/bin/mise.exe', ['reshim']]);
   });
 });
 
 describe('getInstalledVersion', () => {
-  it('解析 mise ls --json 的 active entry 版本', async () => {
+  it('解析 mise ls --json 的 active entry 版本（registry 后端按可执行名查询）', async () => {
     fakeChild({
-      stdout: JSON.stringify({ 'npm:@anthropic-ai/claude-code': [{ version: '2.0.1', active: true }] }),
+      stdout: JSON.stringify({ claude: [{ version: '2.0.1', active: true }] }),
     });
     const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
     const version = await getInstalledVersion(preset);
     expect(version).toBe('2.0.1');
-    expect(spawnCallArgs(0)).toEqual(['/fake/bin/mise.exe', ['ls', '--json', 'npm:@anthropic-ai/claude-code']]);
+    expect(spawnCallArgs(0)).toEqual(['/fake/bin/mise.exe', ['ls', '--json', 'claude']]);
+  });
+
+  it('npm 后端按 miseTool（npm:<pkg>）查询', async () => {
+    fakeChild({
+      stdout: JSON.stringify({ 'npm:@google/gemini-cli': [{ version: '1.2.3', active: true }] }),
+    });
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!;
+    expect(await getInstalledVersion(preset)).toBe('1.2.3');
+    expect(spawnCallArgs(0)).toEqual([
+      '/fake/bin/mise.exe',
+      ['ls', '--json', 'npm:@google/gemini-cli'],
+    ]);
   });
 
   it('无 active entry 时取唯一 entry 版本', async () => {
     fakeChild({
-      stdout: JSON.stringify({ 'npm:@anthropic-ai/claude-code': [{ version: '2.0.1' }] }),
+      stdout: JSON.stringify({ claude: [{ version: '2.0.1' }] }),
     });
     const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
     expect(await getInstalledVersion(preset)).toBe('2.0.1');
@@ -179,52 +211,64 @@ describe('getInstalledVersion', () => {
 });
 
 describe('getLatestVersion', () => {
-  it('执行 mise latest <pkg> 获取最新版本', async () => {
+  it('npm 后端执行 mise latest npm:<pkg> 获取最新版本', async () => {
     fakeChild({ stdout: '2.5.0\n' });
-    expect(await getLatestVersion('@anthropic-ai/claude-code')).toBe('2.5.0');
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!;
+    expect(await getLatestVersion('@google/gemini-cli', preset)).toBe('2.5.0');
     expect(spawnCallArgs(0)).toEqual([
       '/fake/bin/mise.exe',
-      ['latest', 'npm:@anthropic-ai/claude-code'],
+      ['latest', 'npm:@google/gemini-cli'],
     ]);
+  });
+
+  it('registry 后端按可执行名查询最新版本', async () => {
+    fakeChild({ stdout: '2.5.0\n' });
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
+    expect(await getLatestVersion('@anthropic-ai/claude-code', preset)).toBe('2.5.0');
+    expect(spawnCallArgs(0)).toEqual(['/fake/bin/mise.exe', ['latest', 'claude']]);
   });
 });
 
 describe('getLatestVersion 缓存', () => {
   it('TTL 内重复查询命中缓存，不再执行 mise latest', async () => {
+    const claudePreset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
     fakeChild({ stdout: '2.5.0\n' });
-    await getLatestVersion('@anthropic-ai/claude-code');
-    const second = await getLatestVersion('@anthropic-ai/claude-code');
+    await getLatestVersion('@anthropic-ai/claude-code', claudePreset);
+    const second = await getLatestVersion('@anthropic-ai/claude-code', claudePreset);
     expect(second).toBe('2.5.0');
     expect(mockSpawn).toHaveBeenCalledTimes(1);
   });
 
   it('invalidate 后重新查询 registry', async () => {
+    const claudePreset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
     fakeChild({ stdout: '2.5.0\n' });
-    await getLatestVersion('@anthropic-ai/claude-code');
+    await getLatestVersion('@anthropic-ai/claude-code', claudePreset);
     invalidateLatestVersionCache('@anthropic-ai/claude-code');
     fakeChild({ stdout: '2.6.0\n' });
-    expect(await getLatestVersion('@anthropic-ai/claude-code')).toBe('2.6.0');
+    expect(await getLatestVersion('@anthropic-ai/claude-code', claudePreset)).toBe('2.6.0');
     expect(mockSpawn).toHaveBeenCalledTimes(2);
   });
 
   it('缓存过期后重新查询 registry', async () => {
+    const claudePreset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
     const nowSpy = jest.spyOn(Date, 'now');
     nowSpy.mockReturnValue(1_000);
     fakeChild({ stdout: '2.5.0\n' });
-    await getLatestVersion('@anthropic-ai/claude-code');
+    await getLatestVersion('@anthropic-ai/claude-code', claudePreset);
     // info 推进超过 TTL（10min）后再次查询应重新执行 mise latest
     nowSpy.mockReturnValue(1_000 + 10 * 60 * 1000 + 1);
     fakeChild({ stdout: '2.7.0\n' });
-    expect(await getLatestVersion('@anthropic-ai/claude-code')).toBe('2.7.0');
+    expect(await getLatestVersion('@anthropic-ai/claude-code', claudePreset)).toBe('2.7.0');
     expect(mockSpawn).toHaveBeenCalledTimes(2);
     nowSpy.mockRestore();
   });
 
   it('查询失败不缓存 null（下次调用重试）', async () => {
+    const claudePreset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
     fakeChild({ stderr: 'network error', code: 1 });
-    expect(await getLatestVersion('@anthropic-ai/claude-code')).toBeNull();
+    expect(await getLatestVersion('@anthropic-ai/claude-code', claudePreset)).toBeNull();
     fakeChild({ stdout: '2.8.0\n' });
-    expect(await getLatestVersion('@anthropic-ai/claude-code')).toBe('2.8.0');
+    expect(await getLatestVersion('@anthropic-ai/claude-code', claudePreset)).toBe('2.8.0');
     expect(mockSpawn).toHaveBeenCalledTimes(2);
   });
 
@@ -282,12 +326,23 @@ describe('findDependentPackages', () => {
 });
 
 describe('prunePackage', () => {
-  it('执行 mise prune 清理废弃版本', async () => {
+  it('registry 后端执行 mise prune <可执行名> 清理废弃版本', async () => {
     fakeChild({ stdout: '' });
-    await prunePackage('@anthropic-ai/claude-code');
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
+    await prunePackage('@anthropic-ai/claude-code', preset);
     expect(spawnCallArgs(0)).toEqual([
       '/fake/bin/mise.exe',
-      ['prune', 'npm:@anthropic-ai/claude-code'],
+      ['prune', 'claude'],
+    ]);
+  });
+
+  it('npm 后端执行 mise prune npm:<pkg> 清理废弃版本', async () => {
+    fakeChild({ stdout: '' });
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!;
+    await prunePackage('@google/gemini-cli', preset);
+    expect(spawnCallArgs(0)).toEqual([
+      '/fake/bin/mise.exe',
+      ['prune', 'npm:@google/gemini-cli'],
     ]);
   });
 });

@@ -12,6 +12,7 @@ import {
   getBinaryExecutionEnv,
   getBinaryIsolatedHomeEnv,
   getMiseShimsDir,
+  getMiseBinDir,
   getMiseNodeExecutablePath,
   getMiseNodeBinDir,
   dedupePathSegments,
@@ -141,21 +142,31 @@ function runChild(
 /**
  * 构造 mise 隔离执行环境
  * 保留进程基础环境（PATH/代理等），叠加 MISE_* 隔离目录与 npm/node 镜像变量；
- * PATH 前置 mise shims 目录，保证 shim 命中托管版本
+ * PATH 前置 mise shims 目录 + mise bin 目录（mise 重新 exec 自身/子进程解析），保证 shim 命中托管版本
  */
 function buildMiseEnv(): Record<string, string | undefined> {
   const registry = resolveNpmRegistry();
   const shimsDir = getMiseShimsDir();
+  const miseBinDir = getMiseBinDir();
   const systemPath = process.env.PATH ?? '';
   return {
     ...process.env,
     ...getBinaryExecutionEnv(),
     // 叠加隔离 HOME/XDG：防止 mise 安装子进程读取用户 ~/.npmrc、~/.netrc 等凭证配置
     ...getBinaryIsolatedHomeEnv(),
+    // info aqua（registry 后端）在隔离 Windows 环境常因 TUF/Sigstore 校验失败，统一关闭签名验证
+    // info （对齐原版 buildIsolatedEnv；产物 checksum 仍由 aqua registry 校验保障）
+    MISE_AQUA_COSIGN: 'false',
+    MISE_AQUA_SLSA: 'false',
+    MISE_AQUA_MINISIGN: 'false',
+    MISE_AQUA_GITHUB_ATTESTATIONS: 'false',
     // info 中国区 fallback：npm 走 npmmirror，node runtime 下载走 npmmirror 镜像
     ...(registry ? { NPM_CONFIG_REGISTRY: registry, npm_config_registry: registry } : {}),
     ...(registry?.includes('npmmirror') ? { NODEJS_ORG_MIRROR: 'https://npmmirror.com/mirrors/node' } : {}),
-    PATH: [shimsDir, systemPath].filter(Boolean).join(process.platform === 'win32' ? ';' : ':'),
+    // info PATH：mise shims（CLI shim）→ mise bin 目录（shim 解析真实二进制需定位 mise 本体）→ 系统 PATH
+    PATH: [shimsDir, miseBinDir, systemPath]
+      .filter(Boolean)
+      .join(process.platform === 'win32' ? ';' : ':'),
   };
 }
 
@@ -198,11 +209,16 @@ async function runMise(
 }
 
 /**
- * 将 npm 包名转换为 mise npm backend 工具 spec（`name@version` → `npm:name@version`）
- * 无版本号时显式 `@latest`（对齐原版 requested 默认值）
+ * 将 npm 包 spec（`name` 或 `name@version`）转换为 mise 安装工具 spec
+ * info registry（aqua）后端：以 preset.executable 为工具名，版本号从包 spec 尾部提取（无版本时 latest）
+ * info npm 后端：保留 `npm:` 前缀（无版本号显式 `@latest`，对齐原版 requested 默认值）
  */
-function toMiseToolSpec(pkgSpec: string): string {
+function toMiseToolSpec(pkgSpec: string, preset?: CodeCliToolPreset): string {
   const hasVersion = /@\d/.test(pkgSpec);
+  if (preset?.install === 'registry') {
+    const version = hasVersion ? pkgSpec.slice(pkgSpec.lastIndexOf('@') + 1) : 'latest';
+    return `${preset.executable}@${version}`;
+  }
   return hasVersion ? `npm:${pkgSpec}` : `npm:${pkgSpec}@latest`;
 }
 
@@ -236,9 +252,10 @@ async function ensureNodeRuntimeForShellOut(): Promise<string> {
 }
 
 /**
- * 安装/升级 npm 全局包（mise 托管）
+ * 安装/升级 CLI 工具（mise 托管）
  * pkg 支持 `name@version` 定向版本（未指定则 latest）
- * info 命令序列：mise use -g <runtime> npm:<pkg> + mise reshim（对齐原版安装配方）
+ * info 命令序列：mise use -g <runtime> <toolSpec> + mise reshim（对齐原版安装配方）
+ * info preset.install === 'registry'：aqua 原生二进制安装（miseTool 为可执行名，无需 node runtime）
  * info preset.misePrerelease：安装预发布版本（--minimum-release-age 0s + MISE_PRERELEASES=1）
  * info preset.miseNpmShellOut：npm 包以 shell-out 包装，node runtime 单独就绪并前置 PATH
  */
@@ -247,14 +264,17 @@ export async function installPackage(
   preset?: CodeCliToolPreset,
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   try {
-    const toolSpec = toMiseToolSpec(pkg);
+    const toolSpec = toMiseToolSpec(pkg, preset);
     const includePrerelease = preset?.misePrerelease ?? false;
     const shellOutNpm = preset?.miseNpmShellOut ?? false;
+    const isRegistry = preset?.install === 'registry';
     const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : [];
     // info shell-out 场景 runtime 不进 use 命令（与包分开处理），避免 npm 包装 shim 无法解析 node/npm
+    // info registry（aqua）后端为原生二进制，同样无需 node runtime（避免下载无用 node）
     const runtimeBin = shellOutNpm ? await ensureNodeRuntimeForShellOut() : undefined;
+    const runtimeArgs = !isRegistry && !shellOutNpm ? [NODE_RUNTIME] : [];
     await runMise(
-      ['use', '-g', ...releaseAgeArgs, ...(shellOutNpm ? [] : [NODE_RUNTIME]), toolSpec],
+      ['use', '-g', ...releaseAgeArgs, ...runtimeArgs, toolSpec],
       { timeoutMs: INSTALL_TIMEOUT_MS, includePrerelease, shellOutNpm, prependPath: runtimeBin },
     );
     await runMise(['reshim'], { timeoutMs: INSTALL_TIMEOUT_MS });
@@ -265,12 +285,16 @@ export async function installPackage(
 }
 
 /**
- * 卸载 npm 全局包（mise 托管）
+ * 卸载 CLI 工具（mise 托管）
  * info 命令序列：mise unuse -g + mise uninstall --all + mise reshim（对齐原版清理）
+ * info registry 后端同样以 preset.miseTool（可执行名）作为 spec
  */
-export async function uninstallPackage(pkg: string): Promise<{ ok: true } | { ok: false; message: string }> {
+export async function uninstallPackage(
+  pkg: string,
+  preset?: CodeCliToolPreset,
+): Promise<{ ok: true } | { ok: false; message: string }> {
   try {
-    const toolSpec = `npm:${pkg}`;
+    const toolSpec = preset?.miseTool ?? `npm:${pkg}`;
     await runMise(['unuse', '-g', toolSpec], { timeoutMs: INSTALL_TIMEOUT_MS });
     await runMise(['uninstall', '--all', toolSpec], { timeoutMs: INSTALL_TIMEOUT_MS });
     await runMise(['reshim'], { timeoutMs: INSTALL_TIMEOUT_MS });
@@ -286,7 +310,7 @@ export async function uninstallPackage(pkg: string): Promise<{ ok: true } | { ok
  */
 export async function getInstalledVersion(preset: CodeCliToolPreset): Promise<string | null> {
   try {
-    const stdout = await runMise(['ls', '--json', `npm:${preset.packageName}`]);
+    const stdout = await runMise(['ls', '--json', preset.miseTool]);
     return parseInstalledVersion(stdout);
   } catch {
     return null;
@@ -312,8 +336,9 @@ export function invalidateLatestVersionCache(pkg: string): void {
 }
 
 /**
- * 获取 npm 包最新版本（mise latest <tool>，120s 超时，TTL 10min 缓存）
+ * 获取 CLI 工具最新版本（mise latest <tool>，120s 超时，TTL 10min 缓存）
  * info preset.misePrerelease：查询含预发布版本（--minimum-release-age 0s + MISE_PRERELEASES=1）
+ * info registry（aqua）后端以可执行名查询 latest，npm 后端保留 npm: 前缀
  * info 失败不缓存 null：瞬时故障下次调用重试，避免缓存污染
  */
 export async function getLatestVersion(pkg: string, preset?: CodeCliToolPreset): Promise<string | null> {
@@ -323,7 +348,8 @@ export async function getLatestVersion(pkg: string, preset?: CodeCliToolPreset):
   if (cached && cached.expiresAt > Date.now()) return cached.version;
   try {
     const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : [];
-    const stdout = await runMise(['latest', ...releaseAgeArgs, `npm:${pkg}`], { includePrerelease });
+    const toolSpec = preset?.install === 'registry' ? preset.executable : `npm:${pkg}`;
+    const stdout = await runMise(['latest', ...releaseAgeArgs, toolSpec], { includePrerelease });
     const version = stdout.trim() || null;
     latestVersionCache.set(cacheKey, { version, expiresAt: Date.now() + LATEST_VERSION_TTL_MS });
     return version;
@@ -337,8 +363,9 @@ export async function getLatestVersion(pkg: string, preset?: CodeCliToolPreset):
  * info mise prune <tool>：仅保留当前 config 所需版本，删除其余废弃版本
  * info 容错：prune 失败不影响升级结果（GC 属尽力而为，由调用方吞错）
  */
-export async function prunePackage(pkg: string): Promise<void> {
-  await runMise(['prune', `npm:${pkg}`], { timeoutMs: QUERY_TIMEOUT_MS });
+export async function prunePackage(pkg: string, preset?: CodeCliToolPreset): Promise<void> {
+  const toolSpec = preset?.miseTool ?? `npm:${pkg}`;
+  await runMise(['prune', toolSpec], { timeoutMs: QUERY_TIMEOUT_MS });
 }
 
 // info 依赖关系模型：工具 spec → 其依赖的裸包名

@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { usePageHandOut } from '../../hook/usePageHandOut';
 import { BoardPage } from '../Board';
 import { BootScreen } from '../../../../components/containers/background';
 import { SystemInfoConfigProvider } from '../../../../providers/systemInfo';
 import { IpcMainKey } from '../../../../consts/ipcRenderer';
 import { globalShortcut } from '../../../../utils/globalShortcut';
+import { markBackendReady } from '../../../../utils/backendReady';
 
 let removeFunc: () => void;
 
@@ -14,12 +15,15 @@ export const HomePage = () => {
 
   const Comp = usePageHandOut();
 
-  const handleRegisterShortcut = useCallback(async () => {
-    removeFunc = await globalShortcut();
-  }, []);
-
   useEffect(() => {
-    handleRegisterShortcut();
+    // info 注册全局快捷键；后端未就绪导致查询失败时静默跳过，不阻断启动流程
+    globalShortcut()
+      .then((remove) => {
+        removeFunc = remove;
+      })
+      .catch(() => {
+        // 忽略快捷键注册失败，启动流程不受影响
+      });
 
     return () => {
       removeFunc?.();
@@ -41,6 +45,8 @@ export const HomePage = () => {
     const markReady = () => {
       if (cancelled) return;
       setBackendReady(true);
+      // 通知全局请求门控：后续 axios / IPC 请求可立即放行
+      markBackendReady();
 
       // 移除 index.html 中的静态开机动画 DOM（已被 React BootScreen 或真实界面覆盖）
       const bootEl = document.getElementById('bootscreen');

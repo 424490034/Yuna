@@ -194,7 +194,17 @@ export function useRegisterListen({
   const handleVolumeAdjust = useCallback(() => {
     return window.electron?.ipcRenderer.on(
       IpcMainKey.WallpaperVideoMuted,
-      async () => {
+      async (arg) => {
+        const firstParam = (arg as unknown[])?.[0];
+
+        // info 兜底通道:主进程重试耗尽后直接下发0-1音量，不依赖store音量值
+        if (typeof firstParam === 'number') {
+          controlTheVolume({
+            playVolume: firstParam * 100,
+          } as DesktopVideoPlayControlType);
+          return;
+        }
+
         const { data: control } = await refreshControl();
 
         controlTheVolume(control);

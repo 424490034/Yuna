@@ -79,6 +79,8 @@ export const BUILTIN_SEED: BuiltinSeedRow[] = [
     serverId: buildServerId('dify-knowledge'),
     name: 'dify-knowledge',
     displayName: 'Dify 知识库',
+    // info 需配置 DIFY_KEY 等密钥,默认不注册,由用户显式启用
+    autoStart: false,
     autoApproveTools: [],
   },
   {
@@ -86,6 +88,8 @@ export const BUILTIN_SEED: BuiltinSeedRow[] = [
     serverId: buildServerId('didi-mcp'),
     name: 'didi-mcp',
     displayName: '滴滴出行',
+    // info 需配置 DIDI_API_KEY 密钥,默认不注册,由用户显式启用
+    autoStart: false,
     autoApproveTools: [],
   },
   {

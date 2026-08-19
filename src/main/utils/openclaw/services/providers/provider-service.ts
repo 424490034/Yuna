@@ -436,22 +436,17 @@ export class ProviderService {
   }
 
   /**
-   * @deprecated Use listAccounts() and map account data in callers.
+   * 基于 listAccounts() 返回的账户列表生成 ProviderWithKeyInfo 输出
+   * 输出契约与废弃的 listLegacyProvidersWithKeyInfo 完全一致（含 hasKey / keyMasked）
+   * @param accounts 可选：调用方已获取的账户列表，传入时复用避免重复调用 listAccounts()
    */
-  async listLegacyProviders(): Promise<ProviderConfig[]> {
-    logLegacyProviderApiUsage('listLegacyProviders', 'listAccounts');
-    const accounts = await this.listAccounts();
-    return accounts.map(providerAccountToConfig);
-  }
-
-  /**
-   * @deprecated Use listAccounts() + secret-store based key summary.
-   */
-  async listLegacyProvidersWithKeyInfo(): Promise<ProviderWithKeyInfo[]> {
-    logLegacyProviderApiUsage('listLegacyProvidersWithKeyInfo', 'listAccounts');
-    const providers = await this.listLegacyProviders();
+  async listAccountsWithKeyInfo(
+    accounts?: ProviderAccount[],
+  ): Promise<ProviderWithKeyInfo[]> {
+    const providerList = accounts ?? (await this.listAccounts());
     const results: ProviderWithKeyInfo[] = [];
-    for (const provider of providers) {
+    for (const account of providerList) {
+      const provider = providerAccountToConfig(account);
       const runtimeProviderKey = getOpenClawProviderKeyForType(
         provider.type,
         provider.id,

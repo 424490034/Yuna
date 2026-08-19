@@ -110,6 +110,8 @@ export const BootScreen = (props: BootScreenProps): React.ReactElement => {
 
     // info 订阅扫描进度推送
     ipcRendererListener<ScanProgressState>(IpcMainKey.DesktopLnkScanProgress, (_e, state) => {
+      // 兜底：payload 为空时忽略，避免渲染路径读 status 崩溃
+      if (!state) return;
       setProgress(state);
       if (state.status === 'done' || state.status === 'error') enterDesktop();
     });

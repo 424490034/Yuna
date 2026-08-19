@@ -66,6 +66,10 @@ export function dynamicCreateDownloadRouter({
     return;
   }
   const normalizedPrefix = normalizeRoutePath(routeServePath);
+  // 同名路由前缀已注册过（如 store 自启动注册后又经全量注册），直接跳过避免重复注册与重复日志
+  if (registeredRoutePrefixes.has(routePrefix)) {
+    return;
+  }
   debugLogger.info(`共享路径: ${absolutePath}`);
   if (isMessage) {
     sendNotification({

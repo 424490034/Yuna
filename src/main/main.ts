@@ -456,6 +456,10 @@ const createWindow = async () => {
   // info 注册桌面扫描进度 invoke 通道（渲染侧 BootScreen 拉取状态用）
   registerScanProgressIpc();
 
+  // info 提前注册全部 IPC 处理器（handler 均在调用时才执行，不依赖后端初始化），
+  // info 缩小渲染进程冷启动竞态窗口，避免 handler 未注册时 invoke 返回空值导致崩溃
+  registerIpcRendererEvent(mainWindow);
+
   DesktopTrayLnk.init();
   await KnexDatabase.connect();
   const closeExpress = await openServe(mainWindow);
@@ -520,9 +524,6 @@ const createWindow = async () => {
       err instanceof Error ? err.message : String(err),
     );
   }
-
-  // info 注册 IPC 处理器（在发 backend:ready 前完成）
-  registerIpcRendererEvent(mainWindow);
 
   // info 标记后端已就绪，并通知渲染进程（渲染进程收到后关闭开机动画，显示真实界面）
   isBackendReady = true;

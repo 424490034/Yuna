@@ -46,10 +46,8 @@ interface BravePoiLocation {
 
 // info 创建 Brave Search MCP Server 实例
 export async function createBraveSearchServer(envs?: Record<string, unknown>): Promise<McpServer> {
+  // info 缺少 apiKey 时仍创建 server，调用工具时再返回 isError 提示
   const apiKey = (envs?.BRAVE_API_KEY as string) || '';
-  if (!apiKey) {
-    throw new Error('BRAVE_API_KEY is required for Brave Search MCP server');
-  }
 
   const server = new McpServer({
     name: 'brave-search-server',

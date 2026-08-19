@@ -26,6 +26,8 @@ const presetFixture = (id: string, overrides: Partial<CodeCliToolPreset> = {}): 
   description: '',
   executable: id,
   packageName: `pkg-${id}`,
+  install: 'npm',
+  miseTool: `npm:pkg-${id}`,
   modelProtocol: null,
   ...overrides,
 });
@@ -317,8 +319,11 @@ describe('installToolHandler / upgradeToolHandler / removeToolHandler', () => {
     expect(mockStore.saveConfigs).toHaveBeenCalledTimes(2);
     const calls = mockStore.saveConfigs.mock.calls;
     expect(calls[calls.length - 1][0]['claude-code'].installStatus).toBe('installed');
-    // info 升级成功后清理废弃旧版本（mise prune）
-    expect(mocked.prunePackage).toHaveBeenCalledWith('@anthropic-ai/claude-code');
+    // info 升级成功后清理废弃旧版本（mise prune，透传 preset 适配后端）
+    expect(mocked.prunePackage).toHaveBeenCalledWith(
+      '@anthropic-ai/claude-code',
+      expect.objectContaining({ id: 'claude-code' }),
+    );
   });
 
   it('升级后 prune 失败不影响升级结果（尽力而为）', async () => {
@@ -338,7 +343,10 @@ describe('installToolHandler / upgradeToolHandler / removeToolHandler', () => {
     const result = await removeToolHandler(makeRequest({ toolId: 'claude-code' }));
     expect(result.data.ok).toBe(true);
     expect(mocked.findDependentPackages).toHaveBeenCalledWith('@anthropic-ai/claude-code');
-    expect(mocked.uninstallPackage).toHaveBeenCalledWith('@anthropic-ai/claude-code');
+    expect(mocked.uninstallPackage).toHaveBeenCalledWith(
+      '@anthropic-ai/claude-code',
+      expect.objectContaining({ id: 'claude-code' }),
+    );
     const calls = mockStore.saveConfigs.mock.calls;
     expect(calls[calls.length - 1][0]['claude-code'].installStatus).toBe('not-installed');
   });

@@ -33,10 +33,12 @@ export const GlobalConfigProvider = ({
 
   const handleRefreshVolume = useCallback(
     async (needUpdateMuteIcon?: boolean) => {
-      const { data } = await refreshVolume();
-      // 请求被取消（组件卸载/重复调用）时无返回数据，直接跳过
-      if (needUpdateMuteIcon && data) {
-        const { volume, isMute } = data;
+      const res = await refreshVolume();
+      // 请求被取消（组件卸载/重复调用）或后端未就绪时无返回数据，直接跳过
+      if (!res) return;
+      // 仅在需要更新静音图标且存在数据时刷新音量档位
+      if (needUpdateMuteIcon && res.data) {
+        const { volume, isMute } = res.data;
 
         if (isMute) {
           dispatch({ type: 'TASKAUDO', payload: 0 });

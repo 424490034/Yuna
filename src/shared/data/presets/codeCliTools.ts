@@ -4,94 +4,118 @@
 
 import { CodeCli, CodeCliToolPreset } from '../../types/codeCli';
 
+// info 除派生字段 miseTool 外的工具定义（install 为必填，miseTool 由推导填充）
+type CodeCliToolDefinition = Omit<CodeCliToolPreset, 'miseTool'>;
+
+// info 推导 mise 安装 recipe：npm 后端为 npm:<pkg>，registry 后端为可执行名（对齐原版 defineCodeCliTool）
+function defineCodeCliTool(definition: CodeCliToolDefinition): Readonly<CodeCliToolPreset> {
+  return Object.freeze({
+    ...definition,
+    miseTool: definition.install === 'npm' ? `npm:${definition.packageName}` : definition.executable,
+  });
+}
+
 // info 9 个编码 CLI 工具（不含 OpenClaw，qoder/copilot 为 provider-less 登录型）
 export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
-  {
+  defineCodeCliTool({
     id: CodeCli.CLAUDE_CODE,
     name: 'Claude Code',
     description: 'Anthropic 官方终端编码代理',
     executable: 'claude',
     packageName: '@anthropic-ai/claude-code',
+    // info npm 后端不跑 postinstall（原生二进制缺失），必须走 registry 下载原生发行
+    install: 'registry',
     modelProtocol: 'anthropic-messages',
-  },
-  {
+  }),
+  defineCodeCliTool({
     id: CodeCli.OPENAI_CODEX,
     name: 'OpenAI Codex',
     description: 'OpenAI 官方终端编码代理',
     executable: 'codex',
     packageName: '@openai/codex',
+    // info 同 claude：原生二进制经 registry（aqua）安装
+    install: 'registry',
     modelProtocol: 'openai-responses',
-  },
-  {
+  }),
+  defineCodeCliTool({
     id: CodeCli.OPEN_CODE,
     name: 'OpenCode',
     description: '开源终端编码代理',
     executable: 'opencode',
     packageName: 'opencode-ai',
+    // info 同 claude：原生二进制经 registry（aqua）安装
+    install: 'registry',
     modelProtocol: 'chat',
-  },
-  {
+  }),
+  defineCodeCliTool({
     id: CodeCli.GEMINI_CLI,
     name: 'Gemini CLI',
     description: 'Google 官方终端编码代理',
     executable: 'gemini',
     packageName: '@google/gemini-cli',
+    install: 'npm',
     modelProtocol: 'gemini',
-  },
-  {
+  }),
+  defineCodeCliTool({
     id: CodeCli.QWEN_CODE,
     name: 'Qwen Code',
     description: '通义千问终端编码代理',
     executable: 'qwen',
     packageName: '@qwen-code/qwen-code',
+    install: 'npm',
     modelProtocol: 'chat',
-  },
-  {
+  }),
+  defineCodeCliTool({
     id: CodeCli.KIMI_CODE,
     name: 'Kimi Code',
     description: 'Kimi 终端编码代理',
     executable: 'kimi',
     packageName: '@moonshot-ai/kimi-code',
+    install: 'npm',
     modelProtocol: 'chat',
-  },
-  {
+  }),
+  defineCodeCliTool({
     id: CodeCli.QODER_CLI,
     name: 'Qoder CLI',
     description: 'Qoder 终端编码代理',
     executable: 'qoderclicn',
     packageName: '@qodercn-ai/qoderclicn',
+    install: 'npm',
     modelProtocol: null,
     loginHint: '请在该 CLI 内手动登录 Qoder 账号后使用',
-  },
-  {
+  }),
+  defineCodeCliTool({
     id: CodeCli.GITHUB_COPILOT_CLI,
     name: 'GitHub Copilot CLI',
     description: 'GitHub Copilot 终端编码代理',
     executable: 'copilot',
     packageName: '@github/copilot',
+    install: 'npm',
     modelProtocol: null,
     loginHint: '请在该 CLI 内执行 copilot login 登录 GitHub 账号后使用',
-  },
-  {
+  }),
+  defineCodeCliTool({
     id: CodeCli.PI,
     name: 'Pi',
     description: '开源终端编码代理',
     executable: 'pi',
     packageName: '@earendil-works/pi-coding-agent',
+    install: 'npm',
     modelProtocol: 'chat',
-  },
-  {
+  }),
+  defineCodeCliTool({
     id: CodeCli.DEEPSEEK_HARNESS,
     name: 'DeepSeek Harness',
     description: 'DeepSeek 官方 Web 托管编码代理（DSH）',
     executable: 'dsh',
     packageName: '@deepseek-ai/dsh',
+    install: 'npm',
     modelProtocol: 'chat',
     // info DSH 当前走预发布版本安装
     misePrerelease: true,
     // info DSH npm 包需 shell-out 方式包装为可执行文件
     miseNpmShellOut: true,
-  },
+  }),
 ];
 
 // info 按工具 id 索引的 preset 映射（OpenClaw 无 preset，走网关快捷卡片链路，故为 Partial）

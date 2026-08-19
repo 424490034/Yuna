@@ -39,28 +39,24 @@ log.transports.file.fileName = `run_error_${dateStr}.log`;
 log.transports.file.resolvePathFn = (variables) =>
   path.join(logFolder, variables.fileName as string);
 log.info('[Yuna-basics] Logger init');
-log.warn('[Yuna-basics] Logger init');
 
 // info 调试用日志文件
 const debugLogger = log.create({ logId: 'debugLogger' });
 debugLogger.transports.file.resolvePathFn = () =>
   path.join(logFolder, `debug_${dateStr}.log`);
 debugLogger.info('[Yuna-debug] debugLogger init');
-debugLogger.warn('[Yuna-debug] debugLogger init');
 
 // info 其他错误的日志文件
 const errorLogger = log.create({ logId: 'errorLogger' });
 errorLogger.transports.file.resolvePathFn = () =>
   path.join(logFolder, 'error.log');
 errorLogger.info('[Yuna-error] errorLogger init');
-errorLogger.warn('[Yuna-error] errorLogger init');
 
 // info ffmpeg的日志文件
 const ffmpegLogger = log.create({ logId: 'ffmpegLogger' });
 ffmpegLogger.transports.file.resolvePathFn = () =>
   path.join(logFolder, 'ffmpeg.log');
 ffmpegLogger.info('[Yuna-ffmpeg] ffmpegLogger init');
-ffmpegLogger.warn('[Yuna-ffmpeg] ffmpegLogger init');
 
 // info aria2的日志文件
 const aria2Logger = log.create({ logId: 'aria2' });
@@ -69,13 +65,11 @@ const aria2Logger = log.create({ logId: 'aria2' });
 aria2Logger.transports.file.resolvePathFn = () =>
   path.join(logFolder, 'aria2.log');
 aria2Logger.info('[Yuna-Aria2] aria2Logger init');
-aria2Logger.warn('[Yuna-Aria2] aria2Logger init');
 
 // info ai的日志文件
 const aiLogger = log.create({ logId: 'ai' });
 aiLogger.transports.file.resolvePathFn = () => path.join(logFolder, 'ai.log');
 aiLogger.info('[Yuna-ai] aiLogger init');
-aiLogger.warn('[Yuna-ai] aiLogger init');
 
 // info ai工具的日志文件
 const aiToolsLogger = log.create({ logId: 'aiTools' });
@@ -83,7 +77,6 @@ aiToolsLogger.transports.console.level = false;
 aiToolsLogger.transports.file.resolvePathFn = () =>
   path.join(logFolder, 'aiTools.log');
 aiToolsLogger.info('[Yuna-aiTools] aiToolsLogger init');
-aiToolsLogger.warn('[Yuna-aiTools] aiToolsLogger init');
 
 const electronLog = log;
 // info error 错误日志打印
@@ -103,7 +96,26 @@ export {
   aiToolsLogger,
 };
 
+// 动态 logger 的对外调用接口
+type DynamicLogApi = {
+  info<T = unknown>(...param: (T | unknown)[]): void;
+  warn<T = unknown>(...param: (T | unknown)[]): void;
+  error<T = unknown>(...param: (T | unknown)[]): void;
+  debug<T = unknown>(...param: (T | unknown)[]): void;
+  verbose<T = unknown>(...param: (T | unknown)[]): void;
+  silly<T = unknown>(...param: (T | unknown)[]): void;
+};
+
+// 动态 logger 缓存，按 name 去重，同名只创建一个实例
+const dynamicLogCache = new Map<string, DynamicLogApi>();
+
 export const dynamicLogCreate = (name: string) => {
+  // 同名 logger 已创建过，直接返回既有实例，避免重复 log.create() 与重复打印 init 日志
+  const cached = dynamicLogCache.get(name);
+  if (cached) {
+    return cached;
+  }
+
   // info aria2的日志文件
   const dynamicLogger = log.create({ logId: name });
 
@@ -112,8 +124,7 @@ export const dynamicLogCreate = (name: string) => {
   dynamicLogger.transports.file.resolvePathFn = () =>
     path.join(dynamicFolder, `${name}_${dateStr}.log`);
   dynamicLogger.info(`[Yuna-${name}] ${name} init`);
-  dynamicLogger.warn(`[Yuna-${name}] ${name} init`);
-  return {
+  const wrapper: DynamicLogApi = {
     info<T = unknown>(...param: (T | unknown)[]) {
       dynamicLogger.info(param);
     },
@@ -133,6 +144,9 @@ export const dynamicLogCreate = (name: string) => {
       dynamicLogger.silly(param);
     },
   };
+  // 缓存当前 logger 实例，后续同名调用直接复用
+  dynamicLogCache.set(name, wrapper);
+  return wrapper;
 };
 
 export const processErrorListen = () => {

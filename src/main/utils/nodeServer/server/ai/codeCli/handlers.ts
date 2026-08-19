@@ -196,7 +196,7 @@ export async function upgradeToolHandler({
   if (result.ok) {
     await refreshSystemProbe();
     // info 升级后清理废弃旧版本安装（尽力而为，失败不影响升级结果）
-    await prunePackage(preset.packageName).catch(() => undefined);
+    await prunePackage(preset.packageName, preset).catch(() => undefined);
     // info 升级后失效最新版本缓存，下次查询按需刷新
     invalidateLatestVersionCache(preset.packageName);
   }
@@ -253,7 +253,7 @@ export async function removeToolHandler({
   }
 
   // info 卸载（外部进程调用，不持有写队列）
-  const result = await uninstallPackage(preset.packageName);
+  const result = await uninstallPackage(preset.packageName, preset);
   if (!result.ok) {
     return { data: { ok: false, message: result.message } };
   }
