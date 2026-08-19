@@ -55,6 +55,22 @@ export type BinaryApplication =
   | { status: 'conflict' }
   | { status: 'unknown'; reason: 'backend_unavailable' | 'query_failed' };
 
+// info 二进制/编码 CLI 安装下载源设置（镜像源 + GitHub 加速 + 签名校验开关）
+// info 存储于 AIControl.feature.binary.install_settings（BINARY_INSTALL_PREFERENCE_KEY）
+// info 与 cherry-studio 的 BinaryInstallSettings 对齐，字段留空表示不覆盖、走自动选择
+export interface BinaryInstallSettings {
+  // npm registry 镜像（如 https://registry.npmmirror.com；留空自动选择）
+  npmRegistry: string;
+  // GitHub releases 下载镜像前缀（如 https://ghfast.top；留空不加速，GitHub API 仍直连）
+  githubMirror: string;
+  // pip index 镜像（如 https://pypi.tuna.tsinghua.edu.cn/simple；留空自动选择）
+  pipIndexUrl: string;
+  // GitHub API token（提升未认证 60 req/h 限额；仅在显式配置时注入，不透传 ambient）
+  githubToken: string;
+  // 是否校验下载签名（关闭时注入 MISE_AQUA_*=false）
+  verifySignatures: boolean;
+}
+
 // info 主进程计算的单个二进制运行时事实
 export type BinaryToolSnapshot = {
   name: string;

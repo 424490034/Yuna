@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import styled from 'styled-components';
 import { Alert, Button, Input, message } from 'antd';
-import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
+import { PlusOutlined, SearchOutlined, SettingOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../../../styles/Color';
 import { FontSize } from '../../../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../../../styles/FontWeight';
@@ -14,6 +14,7 @@ import type { CodeToolMeta, VersionStatus } from '../types';
 import { CLI_TOOL_PROTOCOL_REQUIREMENT } from '../constants/cliTools';
 import { BinaryInstallErrorDialog } from './BinaryInstallErrorDialog';
 import { ConfigList } from './ConfigList';
+import { InstallSettingsDialog } from './InstallSettingsDialog';
 import { VersionStatusCard } from './VersionStatusCard';
 
 // info 内容面板接口
@@ -155,6 +156,37 @@ const AddProviderButton = styled(Button)`
   color: ${Color.TextSecondary};
 `;
 
+// info 下载源设置入口条（全局影响所有 CLI 安装下载，独立于当前选中工具）
+const InstallSettingsBar = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: ${Color.Background};
+`;
+
+// info 下载源设置说明区
+const InstallSettingsText = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+`;
+
+// info 下载源设置标题
+const InstallSettingsTitle = styled.div`
+  font-size: ${FontSize.Medium};
+  font-weight: ${FontWeight.Medium};
+  color: ${Color.TextColor};
+`;
+
+// info 下载源设置描述
+const InstallSettingsDesc = styled.div`
+  font-size: ${FontSize.XSmall};
+  color: ${Color.TextSecondary};
+`;
+
 /** 编码 CLI 内容面板组件 */
 export function CodeCliContentPanel({
   selectedCliTool,
@@ -187,6 +219,8 @@ export function CodeCliContentPanel({
   const [providerSearch, setProviderSearch] = useState('');
   // info 安装错误详情对话框可见
   const [showInstallError, setShowInstallError] = useState(false);
+  // info 下载源设置对话框可见
+  const [showInstallSettings, setShowInstallSettings] = useState(false);
 
   // info 切换工具时清空搜索与错误弹窗状态
   useEffect(() => {
@@ -197,6 +231,27 @@ export function CodeCliContentPanel({
   return (
     <PanelWrapper>
       <Inner>
+        {/* info 下载源设置入口（全局影响所有 CLI 安装下载，独立于当前选中工具） */}
+        <InstallSettingsBar>
+          <InstallSettingsText>
+            <InstallSettingsTitle>下载源设置</InstallSettingsTitle>
+            <InstallSettingsDesc>配置国内镜像与签名校验，加速或绕开受限网络下的 CLI 安装下载</InstallSettingsDesc>
+          </InstallSettingsText>
+          <Button
+            size="small"
+            icon={<SettingOutlined />}
+            onClick={() => setShowInstallSettings(true)}
+          >
+            设置
+          </Button>
+        </InstallSettingsBar>
+
+        {/* info 下载源设置对话框 */}
+        <InstallSettingsDialog
+          open={showInstallSettings}
+          onClose={() => setShowInstallSettings(false)}
+        />
+
         {versionCard.visible && (
           // info 版本状态卡
           <VersionStatusCard

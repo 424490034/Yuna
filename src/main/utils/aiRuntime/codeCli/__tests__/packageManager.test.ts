@@ -29,6 +29,18 @@ jest.mock('../../../binary/binaryEnv', () => ({
   })),
 }));
 
+// info Mock AIControlModel（下载源设置在 AIControl.feature.binary.install_settings）
+jest.mock('../../../nodeServer/store/ai/control', () => ({
+  AIControlModel: {
+    query: jest.fn(() => ({})),
+  },
+}));
+
+// info Mock 区域判定（默认非中国区，用例内按需切换）
+jest.mock('../../inference/regionUtils', () => ({
+  isInChina: jest.fn(() => false),
+}));
+
 // info Mock fs.existsSync：默认返回 true（mise 二进制已就绪）
 jest.mock('node:fs', () => {
   const actual = jest.requireActual('node:fs');
@@ -39,9 +51,14 @@ import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
 import { CodeCli } from '../../../../../shared/types/codeCli';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../shared/data/presets/codeCliTools';
+import { BINARY_INSTALL_PREFERENCE_KEY } from '../../../../../shared/data/presets/binaryTools';
+import { AIControlModel } from '../../../nodeServer/store/ai/control';
+import { isInChina } from '../../inference/regionUtils';
 import { installPackage, uninstallPackage, getInstalledVersion, getLatestVersion, findDependentPackages, prunePackage, invalidateLatestVersionCache } from '../packageManager';
 
 const mockSpawn = spawn as unknown as jest.Mock;
+const mockAIControlQuery = AIControlModel.query as jest.Mock;
+const mockIsInChina = isInChina as jest.Mock;
 
 /**
  * 构造假 child 进程：按结果依次触发 stdout/stderr 与 close 事件
@@ -74,11 +91,27 @@ function spawnCallArgs(callIndex = 0): [string, string[]] {
   return [call[0], call[1]];
 }
 
+/** 收集一次执行的 spawn 环境变量（第三个参数 options.env） */
+function spawnCallEnv(callIndex = 0): Record<string, string | undefined> {
+  const call = mockSpawn.mock.calls[callIndex] as [string, string[], { env?: Record<string, string | undefined> }];
+  return call[2]?.env ?? {};
+}
+
+/** 设置 AIControl 中的下载源设置（覆盖/清空默认） */
+function mockInstallSettings(settings?: Record<string, unknown>): void {
+  mockAIControlQuery.mockReturnValue(
+    settings === undefined ? {} : { [BINARY_INSTALL_PREFERENCE_KEY]: settings },
+  );
+}
+
 // info 每个用例前清空 mock 调用与 once 队列，并恢复 existsSync 默认 true
 beforeEach(() => {
   jest.clearAllMocks();
   const fsMock = jest.requireMock('node:fs') as { existsSync: jest.Mock };
   fsMock.existsSync.mockReturnValue(true);
+  // info 下载源默认：无用户设置、非中国区
+  mockInstallSettings();
+  mockIsInChina.mockReturnValue(false);
   // info 清空模块级最新版本缓存，避免用例间泄漏
   invalidateLatestVersionCache('@anthropic-ai/claude-code');
   invalidateLatestVersionCache('@deepseek-ai/dsh');
@@ -344,5 +377,151 @@ describe('prunePackage', () => {
       '/fake/bin/mise.exe',
       ['prune', 'npm:@google/gemini-cli'],
     ]);
+  });
+});
+
+describe('buildMiseEnv 下载源注入', () => {
+  const claudePreset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!;
+
+  // info 白名单会透传 ambient registry 环境变量（机器/user 级 npm 配置可能已注入，
+  // info 如 NPM_CONFIG_REGISTRY=npmmirror）；用例期望"干净环境"基线，故在每个用例前屏蔽并恢复
+  const REGISTRY_ENV_KEYS = ['NPM_CONFIG_REGISTRY', 'npm_config_registry', 'PIP_INDEX_URL'];
+  let ambientRegistryEnv: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    ambientRegistryEnv = {};
+    for (const key of REGISTRY_ENV_KEYS) {
+      ambientRegistryEnv[key] = process.env[key];
+      delete process.env[key];
+    }
+  });
+  afterEach(() => {
+    for (const key of REGISTRY_ENV_KEYS) {
+      if (ambientRegistryEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = ambientRegistryEnv[key]!;
+    }
+  });
+
+  /** 临时覆盖主进程环境变量，返回恢复函数（保证用例间不泄漏） */
+  function setProcessEnv(key: string, value: string | undefined): () => void {
+    const prev = process.env[key];
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+    return () => {
+      if (prev === undefined) delete process.env[key];
+      else process.env[key] = prev;
+    };
+  }
+
+  it('默认（无设置、非中国区）：npm/pip 镜像不注入，签名校验默认关闭', async () => {
+    fakeChild({ stdout: '2.5.0\n' });
+    await getLatestVersion('@anthropic-ai/claude-code', claudePreset);
+    const env = spawnCallEnv(0);
+    expect(env.NPM_CONFIG_REGISTRY).toBeUndefined();
+    expect(env.PIP_INDEX_URL).toBeUndefined();
+    expect(env.MISE_URL_REPLACEMENTS).toBeUndefined();
+    // verifySignatures 默认 false → 注入 aqua 禁用标记
+    expect(env.MISE_AQUA_COSIGN).toBe('false');
+    expect(env.MISE_AQUA_SLSA).toBe('false');
+    expect(env.MISE_AQUA_MINISIGN).toBe('false');
+    expect(env.MISE_AQUA_GITHUB_ATTESTATIONS).toBe('false');
+  });
+
+  it('用户显式 npmRegistry 覆盖 ambient 与中国区兜底（pip 兜底仍生效）', async () => {
+    mockInstallSettings({ npmRegistry: 'https://registry.example.com' });
+    const restore = setProcessEnv('NPM_CONFIG_REGISTRY', 'https://ambient.example.com');
+    mockIsInChina.mockReturnValue(true);
+    fakeChild({ stdout: '2.5.0\n' });
+    await getLatestVersion('@anthropic-ai/claude-code', claudePreset);
+    const env = spawnCallEnv(0);
+    expect(env.NPM_CONFIG_REGISTRY).toBe('https://registry.example.com');
+    expect(env.npm_config_registry).toBe('https://registry.example.com');
+    // pip 未显式配置 → 中国区兜底清华源
+    expect(env.PIP_INDEX_URL).toBe('https://pypi.tuna.tsinghua.edu.cn/simple');
+    restore();
+  });
+
+  it('githubMirror 生成 MISE_URL_REPLACEMENTS 前缀替换（API 仍直连）', async () => {
+    mockInstallSettings({ githubMirror: 'https://ghfast.top' });
+    fakeChild({ stdout: '2.5.0\n' });
+    await getLatestVersion('@anthropic-ai/claude-code', claudePreset);
+    expect(spawnCallEnv(0).MISE_URL_REPLACEMENTS).toBe(
+      JSON.stringify({ 'https://github.com': 'https://ghfast.top/https://github.com' }),
+    );
+  });
+
+  it('githubToken 仅显式配置注入；ambient GITHUB_TOKEN/GH_TOKEN/NPM_TOKEN 不透传', async () => {
+    mockInstallSettings({ githubToken: 'ghp_explicit' });
+    const restoreToken = setProcessEnv('GITHUB_TOKEN', 'ambient-secret');
+    const restoreGh = setProcessEnv('GH_TOKEN', 'ambient-gh');
+    const restoreNpm = setProcessEnv('NPM_TOKEN', 'ambient-npm');
+    fakeChild({ stdout: '2.5.0\n' });
+    await getLatestVersion('@anthropic-ai/claude-code', claudePreset);
+    const env = spawnCallEnv(0);
+    expect(env.GITHUB_TOKEN).toBe('ghp_explicit');
+    expect(env.GH_TOKEN).toBeUndefined();
+    expect(env.NPM_TOKEN).toBeUndefined();
+    restoreToken(); restoreGh(); restoreNpm();
+  });
+
+  it('pipIndexUrl 注入 PIP_INDEX_URL 并派生 pipx registry URL（{}/ 后缀）', async () => {
+    mockInstallSettings({ pipIndexUrl: 'https://pypi.tuna.tsinghua.edu.cn/simple' });
+    fakeChild({ stdout: '2.5.0\n' });
+    await getLatestVersion('@anthropic-ai/claude-code', claudePreset);
+    const env = spawnCallEnv(0);
+    expect(env.PIP_INDEX_URL).toBe('https://pypi.tuna.tsinghua.edu.cn/simple');
+    expect(env.MISE_PIPX_REGISTRY_URL).toBe('https://pypi.tuna.tsinghua.edu.cn/simple/{}/');
+  });
+
+  it('中国区且未设置镜像：npm 走 npmmirror、pip 走清华，npmmirror 联动 node runtime 镜像', async () => {
+    mockIsInChina.mockReturnValue(true);
+    fakeChild({ stdout: '2.5.0\n' });
+    await getLatestVersion('@anthropic-ai/claude-code', claudePreset);
+    const env = spawnCallEnv(0);
+    expect(env.NPM_CONFIG_REGISTRY).toBe('https://registry.npmmirror.com');
+    expect(env.npm_config_registry).toBe('https://registry.npmmirror.com');
+    expect(env.PIP_INDEX_URL).toBe('https://pypi.tuna.tsinghua.edu.cn/simple');
+    expect(env.MISE_PIPX_REGISTRY_URL).toBe('https://pypi.tuna.tsinghua.edu.cn/simple/{}/');
+    expect(env.NODEJS_ORG_MIRROR).toBe('https://npmmirror.com/mirrors/node');
+  });
+
+  it('中国区已显式配置 npmRegistry：不覆盖用户设置，也不触发 node 镜像联动', async () => {
+    mockInstallSettings({ npmRegistry: 'https://registry.example.com' });
+    mockIsInChina.mockReturnValue(true);
+    fakeChild({ stdout: '2.5.0\n' });
+    await getLatestVersion('@anthropic-ai/claude-code', claudePreset);
+    const env = spawnCallEnv(0);
+    expect(env.NPM_CONFIG_REGISTRY).toBe('https://registry.example.com');
+    expect(env.NODEJS_ORG_MIRROR).toBeUndefined();
+  });
+
+  it('verifySignatures=true：恢复 aqua 默认签名校验（不注入 MISE_AQUA_*）', async () => {
+    mockInstallSettings({ verifySignatures: true });
+    fakeChild({ stdout: '2.5.0\n' });
+    await getLatestVersion('@anthropic-ai/claude-code', claudePreset);
+    const env = spawnCallEnv(0);
+    expect(env.MISE_AQUA_COSIGN).toBeUndefined();
+    expect(env.MISE_AQUA_SLSA).toBeUndefined();
+    expect(env.MISE_AQUA_MINISIGN).toBeUndefined();
+    expect(env.MISE_AQUA_GITHUB_ATTESTATIONS).toBeUndefined();
+  });
+
+  it('白名单透传代理环境变量，且 PATH 前置 mise shims 与 bin 目录', async () => {
+    const restoreProxy = setProcessEnv('HTTPS_PROXY', 'http://proxy:8080');
+    fakeChild({ stdout: '2.5.0\n' });
+    await getLatestVersion('@anthropic-ai/claude-code', claudePreset);
+    const env = spawnCallEnv(0);
+    expect(env.HTTPS_PROXY).toBe('http://proxy:8080');
+    expect(env.PATH).toContain('/fake/mise/shims');
+    expect(env.PATH).toContain('/fake/bin');
+    restoreProxy();
+  });
+
+  it('设置字段非法（非字符串）时回退默认空串，不崩溃', async () => {
+    mockInstallSettings({ npmRegistry: 123, verifySignatures: 'yes' });
+    fakeChild({ stdout: '2.5.0\n' });
+    await getLatestVersion('@anthropic-ai/claude-code', claudePreset);
+    const env = spawnCallEnv(0);
+    expect(env.NPM_CONFIG_REGISTRY).toBeUndefined();
+    expect(env.MISE_AQUA_COSIGN).toBe('false');
   });
 });

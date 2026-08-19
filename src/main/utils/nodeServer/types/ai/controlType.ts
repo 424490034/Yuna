@@ -1,4 +1,5 @@
 import { ControlInitData } from '..';
+import { BinaryInstallSettings } from '../../../../../shared/types/binary';
 
 export interface ToolPolicyConfig {
   profile?: string;
@@ -96,4 +97,7 @@ export type AIControl = {
   //                     为空时回退到旧的 apiKey/aiUrl/modelId 配置
   //                     使用位置: AiRuntimeCore 配置解析
   aiAssistantModelRef?: string;
+  // feature.binary.install_settings: 编码 CLI/二进制工具安装下载源设置（镜像 + GitHub 加速 + 签名）
+  //                                 使用位置: codeCli/packageManager.buildMiseEnv 安装环境注入
+  'feature.binary.install_settings'?: BinaryInstallSettings;
 } & ControlInitData;
