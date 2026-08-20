@@ -102,7 +102,7 @@ import { buildConfigFiles, clearConfigFiles, validateExistingConfigsParseable } 
 import { buildOwnLoginFiles } from '../../../../aiRuntime/codeCli/configOwnLogin';
 import { writeConfigFiles, readAllConfigFiles } from '../../../../aiRuntime/codeCli/configWriter';
 import { launchTool } from '../../../../aiRuntime/codeCli/launcher';
-import { probeSystemExecutable } from '../../../../aiRuntime/codeCli/systemProbe';
+import { probeSystemExecutable, refreshSystemProbe } from '../../../../aiRuntime/codeCli/systemProbe';
 import { getAvailableTerminals } from '../../../../aiRuntime/codeCli/terminals';
 import {
   getConfigHandler,
@@ -143,6 +143,7 @@ const mocked = {
   readAllConfigFiles: readAllConfigFiles as jest.Mock,
   launchTool: launchTool as jest.Mock,
   probeSystemExecutable: probeSystemExecutable as jest.Mock,
+  refreshSystemProbe: refreshSystemProbe as jest.Mock,
   getAvailableTerminals: getAvailableTerminals as jest.Mock,
 };
 
@@ -283,6 +284,28 @@ describe('resolveProviderHandler', () => {
 });
 
 describe('installToolHandler / upgradeToolHandler / removeToolHandler', () => {
+  it('安装前刷新系统探测缓存，命中系统安装则跳过 mise 安装并标记 installed-system', async () => {
+    mocked.probeSystemExecutable.mockResolvedValue('/usr/local/bin/claude');
+    const result = await installToolHandler(makeRequest({ toolId: 'claude-code' }));
+    expect(result.data.ok).toBe(true);
+    expect(result.data.message).toContain('系统已安装');
+    // info 安装前必须刷新缓存（面板打开期间外部新装系统 CLI 可被感知，避免误装 mise 副本）
+    expect(mocked.refreshSystemProbe).toHaveBeenCalled();
+    // info 不产生 shadow copy：绝不 lay down managed 副本
+    expect(mocked.installPackage).not.toHaveBeenCalled();
+    const calls = mockStore.saveConfigs.mock.calls;
+    expect(calls[calls.length - 1][0]['claude-code'].installStatus).toBe('installed-system');
+  });
+
+  it('系统安装的 CLI 拒绝升级（不产生影子安装）', async () => {
+    mockStore.getConfigs.mockResolvedValue({ 'claude-code': { providers: {}, current: null, installStatus: 'installed-system' } });
+    const result = await upgradeToolHandler(makeRequest({ toolId: 'claude-code' }));
+    expect(result.data.ok).toBe(false);
+    expect(result.data.message).toContain('系统安装');
+    expect(mocked.installPackage).not.toHaveBeenCalled();
+    expect(mocked.getInstalledVersion).not.toHaveBeenCalled();
+  });
+
   it('安装成功回读版本并落库为 installed', async () => {
     mocked.installPackage.mockResolvedValue({ ok: true });
     mocked.getInstalledVersion.mockResolvedValue('2.0.0');

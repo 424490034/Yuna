@@ -144,6 +144,9 @@ export async function installToolHandler({
       },
     };
   // info 系统已有安装时跳过重复安装（对齐原版 External-satisfied no-op：绝不 lay down shadow copy）
+  // info 安装前刷新系统探测缓存与 shell 环境：面板打开期间外部新装系统 CLI 可被感知，
+  // info 避免基于 stale PATH 判定未安装而误装 mise 副本（对齐 cherry installByNameImpl 前置 refreshShellEnv）
+  await refreshSystemProbe();
   const sysPath = await probeSystemExecutable(preset.executable);
   if (sysPath) {
     await saveInstallStatus(preset.id, 'installed-system');
@@ -191,6 +194,16 @@ export async function upgradeToolHandler({
         message: `未知的 CLI 工具: ${toolId}`,
       },
     };
+  // info 系统安装不受面板托管：拒绝升级（对齐原版 system source 只读语义，避免 lay down shadow copy）
+  const currentConfigs = await CodeCliStore.getConfigs();
+  if (currentConfigs[preset.id]?.installStatus === 'installed-system') {
+    return {
+      data: {
+        ok: false,
+        message: '系统安装的 CLI 不支持在面板中升级',
+      },
+    };
+  }
   const result = await runPackageInstall(preset, 'updating', targetVersion);
   // info 升级成功后失效系统探测缓存并刷新 shell 环境
   if (result.ok) {
