@@ -208,6 +208,14 @@ export function buildLaunchEnv(
   const env: Record<string, string> = {};
   if (preset.id === CodeCli.OPEN_CODE) env.OPENCODE_DISABLE_AUTOUPDATE = 'true';
   if (preset.id === CodeCli.GEMINI_CLI) env.GEMINI_CLI_TRUST_WORKSPACE = 'true';
+  // info 禁用 Claude Code 自动更新：版本由本应用 mise 托管统一更新，
+  // info 避免用户运行中 exe 被占用时自动更新改名 .old 后中断导致工具不可用
+  if (preset.id === CodeCli.CLAUDE_CODE) {
+    env.DISABLE_AUTOUPDATER = '1';
+    // info 自定义模型名（如 deepseek-v4-flash）不被 Claude Code 识别时会强制按 200k 窗口 auto-compact，
+    // info 关闭未知模型窗口强制，恢复等待 API 返回真实上下文窗口的行为
+    env.CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT = '1';
+  }
   if (!resolved) return env;
   const model = modelOverride ?? resolved.model ?? '';
   switch (preset.id) {

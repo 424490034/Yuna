@@ -234,6 +234,7 @@ export const WnTerminal = () => {
                         path={item.projectPath}
                         command={item.order}
                         autoexec={!!item.autoExec}
+                        env={item.env}
                         wnappKey="terminal"
                         projectId={item.projectId}
                         contentWidth={width}

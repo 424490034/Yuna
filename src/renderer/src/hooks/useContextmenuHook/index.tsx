@@ -83,6 +83,11 @@ export const useContextmenuHook = (): ContextmenuHookReturn => {
 
   const initMenus = menu.menus[menu.opts as keyof typeof menu.menus];
 
+  // info 应用内终端标识（仅 features/terminal 右键菜单携带 terminalId，用于区分项目页右键菜单）
+  const terminalParams = (menu.params ?? undefined) as
+    | { terminalId?: string }
+    | undefined;
+
   const [{ onTerminalContextMenuChange }] = useTerminalContextMenu();
 
   const [{ onWinAppContextMenuChange }] = useWinAppContextMenu();
@@ -144,9 +149,14 @@ export const useContextmenuHook = (): ContextmenuHookReturn => {
     }
   }, [handleGetCustomMenus, menu.hide, menu.opts, menu.projectId]);
 
-  // info 打开 Terminal 右键菜单时拉取已安装编码 CLI，注入「编码 CLI」子菜单
+  // info 打开应用内终端右键菜单时拉取已安装编码 CLI，注入「编码 CLI」子菜单；
+  // info 项目页右键菜单无 terminalId，不拉取不注入
   useEffect(() => {
-    if (!menu.hide && menu.opts === ContextMenuKeys.Terminal) {
+    if (
+      !menu.hide &&
+      menu.opts === ContextMenuKeys.Terminal &&
+      terminalParams?.terminalId
+    ) {
       void (async () => {
         try {
           const res = await fetchCodeCliConfigsLite();
@@ -159,22 +169,34 @@ export const useContextmenuHook = (): ContextmenuHookReturn => {
         }
       })();
     }
-  }, [fetchCodeCliConfigsLite, menu.hide, menu.opts]);
+  }, [fetchCodeCliConfigsLite, menu.hide, menu.opts, terminalParams?.terminalId]);
 
   const menus = useMemo(() => {
     if (menu.opts === ContextMenuKeys.Terminal) {
-      // info 将已安装编码 CLI 注入「编码 CLI」菜单项的子菜单
-      const injected = initMenus.map((item) =>
-        item.name === TerminalMenuCodeCliLabel
-          ? { ...item, opts: codeCliOpts }
-          : item,
+      // info 应用内终端（带 terminalId）将已安装编码 CLI 注入「编码 CLI」菜单项的子菜单
+      if (terminalParams?.terminalId) {
+        const injected = initMenus.map((item) =>
+          item.name === TerminalMenuCodeCliLabel
+            ? { ...item, opts: codeCliOpts }
+            : item,
+        );
+        return [...customMenus, ...injected];
+      }
+      // info 项目页右键菜单无应用内终端标识，「编码 CLI」仅应用内终端可用，直接过滤掉该菜单项
+      const withoutCodeCli = initMenus.filter(
+        (item) => item.name !== TerminalMenuCodeCliLabel,
       );
-
-      return [...customMenus, ...injected];
+      return [...customMenus, ...withoutCodeCli];
     }
 
     return initMenus;
-  }, [codeCliOpts, customMenus, initMenus, menu.opts]);
+  }, [
+    codeCliOpts,
+    customMenus,
+    initMenus,
+    menu.opts,
+    terminalParams?.terminalId,
+  ]);
 
   const loading = useMemo(() => {
     return getOrderLoading;

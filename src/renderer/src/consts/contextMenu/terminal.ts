@@ -53,6 +53,15 @@ export const TerminalMenus: MenuDef[] = [
   {
     type: 'hr',
   },
+  // info 编码 CLI 子菜单（已安装工具由 useContextmenuHook 动态注入 opts）
+  {
+    name: TerminalMenuCodeCliLabel,
+    action: TerminalMenuActionType.SwitchCodeCli,
+    opts: [],
+  },
+  {
+    type: 'hr',
+  },
   {
     name: 'Visual Studio Code 打开项目',
     action: TerminalMenuActionType.OpenVscode,
@@ -80,14 +89,5 @@ export const TerminalMenus: MenuDef[] = [
     name: '系统 Power Shell 打开',
     action: TerminalMenuActionType.OpenPowerShell,
     icon: 'powershell',
-  },
-  {
-    type: 'hr',
-  },
-  // info 编码 CLI 子菜单（已安装工具由 useContextmenuHook 动态注入 opts）
-  {
-    name: TerminalMenuCodeCliLabel,
-    action: TerminalMenuActionType.SwitchCodeCli,
-    opts: [],
   },
 ];

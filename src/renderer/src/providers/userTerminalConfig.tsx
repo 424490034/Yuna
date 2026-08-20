@@ -24,6 +24,7 @@ export type TerminalType = {
   projectName: string; // 执行简述
   projectPath?: string; // 执行地址
   autoExec?: boolean; // 是否自动执行
+  env?: Record<string, string>; // 终端进程注入环境变量（编码 CLI 启动用）
 };
 
 // info 默认终端（初始时即存在，避免首次"新增"覆盖占位终端）

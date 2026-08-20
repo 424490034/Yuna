@@ -40,6 +40,10 @@ export interface CodeCliToolPreset {
   misePrerelease?: boolean;
   // info mise 安装是否启用 npm shell-out（DSH 需 MISE_NPM_SHELL_OUT=1 + MISE_NPM_PACKAGE_MANAGER=npm）
   miseNpmShellOut?: boolean;
+  // info npm 后端装 wrapper 后需补装平台原生二进制的包（如 claude-code）：
+  // info npm 后端强制 --ignore-scripts=true 跳过 postinstall，wrapper 的 bin 为 stub，
+  // info 安装完成后从 npm registry 下载平台二进制包（npmmirror 可达）解压覆盖，绕开 GCS 慢源
+  npmNativeBinary?: boolean;
 }
 
 // info per-provider 配置（对齐原版 CliProviderConfig）

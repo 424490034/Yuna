@@ -258,6 +258,7 @@ export enum NodeIPCServerUrl {
   ContextMenuOpenCmd = '/contextMenu/basicsOrder/openCmd',
   ContextMenuOpenExplorer = '/contextMenu/basicsOrder/openExplorer',
   ContextMenuOpenPowerShell = '/contextMenu/basicsOrder/openPowerShell',
+  ContextMenuOpenCodeCli = '/contextMenu/basicsOrder/openCodeCli',
   ContextMenuOpenVscode = '/contextMenu/basicsOrder/openVscode',
   ContextMenuOpenWeChat = '/contextMenu/basicsOrder/openWeChat',
   ContextMenuOpenIdea = '/contextMenu/basicsOrder/openIdea',

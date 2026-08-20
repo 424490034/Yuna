@@ -19,10 +19,14 @@ import {
 
 // info 会话内启动编码 CLI 的命令结果
 export type CodeCliTerminalOrder = {
-  // info 写入终端的命令串（PowerShell / bash）
+  // info 完整命令串（含 env 赋值，供新窗口 EncodedCommand 等无 env 注入场景使用）
   order: string;
   // info 工具展示名（菜单标题）
   title: string;
+  // info 完整执行环境（供应用内终端创建时注入 pty 进程，避免长命令回显）
+  env: Record<string, string>;
+  // info 短启动命令（env 已注入进程后仅执行工具启动，无长 env 赋值回显）
+  execOrder: string;
 };
 
 // info 构建终端内启动编码 CLI 的命令串，未命中 preset 或解析失败返回 null
@@ -35,20 +39,41 @@ export async function buildCodeCliTerminalOrder(
     return null;
   }
   const resolved = await resolveToolProvider(preset.id);
-  const env: Record<string, string> = {
+  // info 基础执行 env：MISE 隔离目录 + provider 凭据 + 显式抑制 mise 日志级别（避免继承用户 debug 刷屏）
+  const baseEnv: Record<string, string> = {
     ...getBinaryExecutionEnv(),
     ...buildLaunchEnv(preset, resolved),
+    MISE_LOG_LEVEL: 'info',
   };
-  // info PATH 前置 shims + mise bin（仅托管段），原会话 PATH 由 shell 侧 $env:PATH 追加，
+  // info 命令串内 PATH 仅保留托管段（shims + mise bin），原会话 PATH 由 shell 侧 $env:PATH 追加，
   // info 避免把完整系统 PATH 展开进命令串导致超长/中文乱码段随 pty 传输被破坏
-  env.PATH = dedupePathSegments(
-    [getMiseShimsDir(), getMiseBinDir()].join(delimiter),
-  );
+  const cmdEnv: Record<string, string> = {
+    ...baseEnv,
+    PATH: dedupePathSegments(
+      [getMiseShimsDir(), getMiseBinDir()].join(delimiter),
+    ),
+  };
+  // info 注入终端进程的完整 PATH：shims + mise bin + 当前进程 PATH，工具可经 PATH 直接解析
+  const env: Record<string, string> = {
+    ...baseEnv,
+    PATH: dedupePathSegments(
+      [getMiseShimsDir(), getMiseBinDir(), process.env.PATH ?? ''].join(
+        delimiter,
+      ),
+    ),
+  };
   const order =
     process.platform === 'win32'
-      ? buildPowerShellOrder(env, preset.executable)
-      : buildBashOrder(env, preset.executable);
-  return { order, title: preset.name };
+      ? buildPowerShellOrder(cmdEnv, preset.executable)
+      : buildBashOrder(cmdEnv, preset.executable);
+  // info 短启动命令：env 已注入进程，仅执行 mise exec 启动工具，消除长 env 命令回显；
+  // info 与完整命令串一致用绝对路径调用 mise，规避 PowerShell 5.1 命令发现缓存与 profile 篡改 PATH
+  const execOrder =
+    process.platform === 'win32'
+      ? '& "$env:USERPROFILE\\.yuan-platform\\bin\\mise.exe" exec -- ' +
+        preset.executable
+      : `"$HOME/.yuan-platform/bin/mise" exec -- ${preset.executable}`;
+  return { order, title: preset.name, env, execOrder };
 }
 
 // info 转义 PowerShell 双引号字符串内的特殊字符（反引号/双引号/$ 用反引号转义）

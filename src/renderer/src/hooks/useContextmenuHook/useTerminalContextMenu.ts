@@ -289,9 +289,12 @@ export const useTerminalContextMenu = (): TerminalContextMenuProps => {
       if (!orderInfo) {
         return;
       }
-      // info 重启会话：删除当前终端并新增终端，自动执行编码 CLI 启动命令
+      // info 重启会话：删除当前终端并新增终端，自动执行编码 CLI 启动命令；
+      // info 优先使用短启动命令 + 进程 env 注入（避免长 env 赋值命令回显），
+      // info 未返回 env 时回退完整命令串（order）
       replaceTerminal(params.terminalId, {
-        order: orderInfo.order,
+        order: orderInfo.execOrder || orderInfo.order,
+        env: orderInfo.env,
         autoExec: true,
         projectName: orderInfo.title,
         projectPath: terminal?.projectPath,

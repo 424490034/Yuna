@@ -6,7 +6,10 @@ import {
   type RemoteTerminalSessionSnapshot,
   type RemoteTerminalSessionSummary,
 } from '../../../remoteTerminal/manager';
-import { buildCodeCliTerminalOrder } from '../../../aiRuntime/codeCli/terminalSwitch';
+import {
+  buildCodeCliTerminalOrder,
+  type CodeCliTerminalOrder,
+} from '../../../aiRuntime/codeCli/terminalSwitch';
 
 // info 创建会话入参
 export type TerminalSessionCreateBody = {
@@ -77,12 +80,12 @@ export async function terminalSessionDestroyHandler({
   return { data: { ok } };
 }
 
-// info 构建终端内启动编码 CLI 的命令串（供两个终端右键菜单与外部调用）
+// info 构建终端内启动编码 CLI 的命令结果（含完整命令串、注入 env 与短启动命令）
 export async function terminalCodeCliBuildOrderHandler({
   requestBody,
 }: {
   requestBody: { body: { toolId: string } };
-}): Promise<{ data: { order: string; title: string } | null }> {
+}): Promise<{ data: CodeCliTerminalOrder | null }> {
   const { toolId } = requestBody.body;
   return { data: await buildCodeCliTerminalOrder(toolId) };
 }

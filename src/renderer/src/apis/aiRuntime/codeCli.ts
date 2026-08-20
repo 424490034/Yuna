@@ -157,7 +157,9 @@ export const useGetLatestCodeCliVersion = () =>
       url: NodeIPCServerUrl.CodeCliGetLatestVersion,
       method: 'post',
     },
-    { manual: true },
+    // info autoCancel 关闭：面板对多工具顺序查询时，新请求不得取消上一个未完成请求，
+    // info 否则慢网络下前一请求被取消、fetch 返回 undefined（axios-hooks 自动取消默认开启）
+    { manual: true, autoCancel: false },
   );
 
 /** 获取可用终端列表 */
@@ -170,9 +172,21 @@ export const useGetAvailableTerminals = () =>
     { manual: false },
   );
 
-/** 构建终端内启动编码 CLI 的命令串（供两个终端右键菜单切换使用） */
+// info 构建终端内启动编码 CLI 的命令结果（与后端 terminalSwitch.CodeCliTerminalOrder 对齐）
+export interface CodeCliTerminalOrderResult {
+  // info 完整命令串（含 env 赋值，新窗口 EncodedCommand 等无 env 注入场景使用）
+  order: string;
+  // info 工具展示名（菜单标题）
+  title: string;
+  // info 完整执行环境（应用内终端创建时注入 pty 进程，避免长命令回显）
+  env?: Record<string, string>;
+  // info 短启动命令（env 注入后仅执行工具启动）
+  execOrder?: string;
+}
+
+/** 构建终端内启动编码 CLI 的命令串（供应用内终端右键菜单切换使用） */
 export const useBuildCodeCliTerminalOrder = () =>
-  useRequest<{ data: { order: string; title: string } | null }, { toolId: string }>(
+  useRequest<{ data: CodeCliTerminalOrderResult | null }, { toolId: string }>(
     {
       url: NodeIPCServerUrl.TerminalCodeCliBuildOrder,
       method: 'post',

@@ -31,6 +31,15 @@ import {
 import { MacContextActionKeys } from './consts/contextMenu/contextMenuKeys';
 import { InternalAppWindow } from './components/InternalAppWindow';
 import { useRouteData } from '../../../../hooks/useRouteData';
+import { useGetCodeCliConfigsLite } from '../../../../apis/aiRuntime/codeCli';
+import { useProjectList } from '../../../../features/project/apis/project';
+import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../shared/data/presets/codeCliTools';
+import type {
+  CodeCli,
+  CodeCliConfigs,
+} from '../../../../../../shared/types/codeCli';
+import type { ProjectModel } from '../../../../../../main/utils/nodeServer/types/project/basicsTypes';
+import type { MacMenuItem } from './providers';
 
 function AppWindows() {
   const { apps } = useDesktop();
@@ -48,6 +57,43 @@ function AppWindows() {
 type MacOSThemeProps = {
   bottom: number;
 };
+
+// info 编码 CLI 二级/三级子菜单的最大滚动高度（项目多时菜单过长滚动展示）
+const CODE_CLI_SUB_MENU_MAX_HEIGHT = 450;
+
+// info 从编码 CLI 配置快照与项目列表构建已安装工具三级菜单：
+// info 每个工具下第一项为「直接打开」，其余为项目列表（在对应项目目录打开）
+function buildCodeCliMenuItems(
+  configs: CodeCliConfigs,
+  projects: ProjectModel[],
+): MacMenuItem[] {
+  return Object.entries(configs)
+    .filter(
+      ([, state]) =>
+        state &&
+        (state.installStatus === 'installed' ||
+          state.installStatus === 'installed-system'),
+    )
+    .map(([toolId]) => {
+      const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCli];
+      return {
+        label: preset?.name ?? toolId,
+        maxHeight: CODE_CLI_SUB_MENU_MAX_HEIGHT,
+        children: [
+          {
+            label: '直接打开',
+            action: MacContextActionKeys.OpenCodeCli,
+            params: { toolId },
+          },
+          ...projects.map((project) => ({
+            label: project.projectName,
+            action: MacContextActionKeys.OpenCodeCli,
+            params: { toolId, projectId: project.id },
+          })),
+        ],
+      };
+    });
+}
 
 const MACOS_DESKTOP_SHELL_DELAY_MS = 600;
 const MACOS_DESKTOP_DOCK_DELAY_MS = 1200;
@@ -81,6 +127,7 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
   const [visualReady, setVisualReady] = React.useState(false);
   const {
     showAt,
+    setItems,
     showDesktopIcons,
     iconSize,
     macOSPerformanceMonitorEnabled,
@@ -91,6 +138,10 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
     macOSKKOrbVoiceEnabled,
     macOSKKOrbVoiceEngine,
   } = useContextMenu();
+  const [, fetchCodeCliConfigsLite] = useGetCodeCliConfigsLite();
+  const [codeCliList, fetchProjectList] = useProjectList(500);
+  const [installedCodeCliItems, setInstalledCodeCliItems] =
+    React.useState<MacMenuItem[]>([]);
   const { isPureWallpaperMode } = useDesktop();
   const { brightness } = useTheme();
   const { setDockVisible, setDockMetrics } = useDockMetrics();
@@ -99,6 +150,18 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
     menuBarPosition,
     loading: settingsLoading,
   } = useMacOSSettings();
+
+  React.useEffect(() => {
+    // info 壁纸挂载时拉取一次已安装编码 CLI，项目列表加载完成后构建完整三级子菜单
+    void fetchCodeCliConfigsLite().then((res) => {
+      const configs = res.data?.data;
+      const projects = codeCliList.data?.list ?? [];
+      if (configs) {
+        setInstalledCodeCliItems(buildCodeCliMenuItems(configs, projects));
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetchCodeCliConfigsLite, codeCliList.data]);
 
   React.useEffect(() => {
     setDockVisible(
@@ -194,7 +257,16 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
         ? (Object.assign({}, menuTarget.dataset) as Record<string, string>)
         : undefined;
 
-      const srcItems = MacContextMenuData[menuKey];
+      const rawItems = MacContextMenuData[menuKey];
+      // info 桌面右键时注入已安装编码 CLI 子菜单（children 动态生成）
+      const srcItems =
+        menuKey === MacContextMenuKeys.Desktop
+          ? rawItems.map((it) =>
+              it.label === '编码 CLI'
+                ? { ...it, children: installedCodeCliItems }
+                : it,
+            )
+          : rawItems;
       const processItems = (data: typeof srcItems): typeof srcItems => {
         const mapItems = (list: typeof srcItems): typeof srcItems =>
           list.map((it) => {
@@ -271,9 +343,30 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
         items,
         MacContextMenuConfigs[menuKey],
       );
+
+      // info 后台刷新已安装编码 CLI 列表与项目列表，菜单打开时同步更新「编码 CLI」子菜单
+      void Promise.all([fetchCodeCliConfigsLite(), fetchProjectList()]).then(
+        ([cliRes, projRes]) => {
+          const configs = cliRes.data?.data;
+          const list = projRes.data?.list;
+          if (configs && Array.isArray(list)) {
+            const next = buildCodeCliMenuItems(configs, list);
+            setInstalledCodeCliItems(next);
+            setItems(
+              items.map((it) =>
+                it.label === '编码 CLI' ? { ...it, children: next } : it,
+              ),
+            );
+          }
+        },
+      );
     },
     [
       showAt,
+      setItems,
+      installedCodeCliItems,
+      fetchCodeCliConfigsLite,
+      fetchProjectList,
       isPureWallpaperMode,
       showDesktopIcons,
       iconSize,

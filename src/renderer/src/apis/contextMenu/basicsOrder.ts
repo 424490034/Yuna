@@ -38,6 +38,18 @@ export const useContextMenuOpenPowerShell = () =>
     }
   );
 
+// info 用系统 PowerShell 打开编码 CLI 窗口（toolId 必填，projectId 可选指定项目目录）
+export const useContextMenuOpenCodeCli = () =>
+  useRequest<void, { toolId: string; projectId?: number }>(
+    {
+      url: NodeIPCServerUrl.ContextMenuOpenCodeCli,
+      method: 'post',
+    },
+    {
+      manual: true,
+    }
+  );
+
 // info 启动Vscode
 export const useContextMenuOpenVscode = () =>
   useRequest<void, ContextMenuOpenBasicsOrderRequest>(

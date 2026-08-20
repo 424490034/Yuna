@@ -32,6 +32,7 @@ type TerminalBoardProps = {
   command?: string;
   id?: string;
   autoexec?: boolean;
+  env?: Record<string, string>;
   wnappKey?: string;
   projectId?: string;
   terminalRef?: React.MutableRefObject<FitAddon | null>;
@@ -117,6 +118,7 @@ export const TerminalCard = ({
   command,
   id = '1',
   autoexec = false,
+  env,
   wnappKey,
   projectId,
   terminalRef,
@@ -396,11 +398,11 @@ export const TerminalCard = ({
   const initConnect = useCallback(async () => {
     const pid = (await window.electron?.ipcRenderer.invokeMessage(
       IpcMainKey.TerminalCreate,
-      [path],
+      [path, env],
     )) as unknown as number;
     registerXterm(pid);
     return;
-  }, [path, registerXterm]);
+  }, [env, path, registerXterm]);
 
   const destoryTerm = useCallback(() => {
     // 删除基于 pid 的上下文句柄，避免泄漏（之前误用 projectId）
