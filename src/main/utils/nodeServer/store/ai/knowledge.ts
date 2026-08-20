@@ -247,6 +247,58 @@ class AIKnowledgeStoreClass extends ListModel implements ILifecycle {
         table.index(['baseId'], 'idx_knowledge_item_base_id');
         table.index(['status'], 'idx_knowledge_item_status');
       },
+      // info 存量数据库迁移：补齐后续版本新增的列（已存在列自动跳过）
+      columns: [
+        {
+          name: StoreStorageKey.AIKnowledgeItemStore,
+          columnName: 'data',
+          definition: (table) => {
+            table.text('data').nullable();
+          },
+        },
+        {
+          name: StoreStorageKey.AIKnowledgeItemStore,
+          columnName: 'source',
+          definition: (table) => {
+            table.string('source').notNullable().defaultTo('file');
+          },
+        },
+        {
+          name: StoreStorageKey.AIKnowledgeItemStore,
+          columnName: 'type',
+          definition: (table) => {
+            table.string('type').notNullable().defaultTo('file');
+          },
+        },
+        {
+          name: StoreStorageKey.AIKnowledgeItemStore,
+          columnName: 'status',
+          definition: (table) => {
+            table.string('status').notNullable().defaultTo('idle');
+          },
+        },
+        {
+          name: StoreStorageKey.AIKnowledgeItemStore,
+          columnName: 'error',
+          definition: (table) => {
+            table.string('error').nullable();
+          },
+        },
+        {
+          name: StoreStorageKey.AIKnowledgeItemStore,
+          columnName: 'errorCode',
+          definition: (table) => {
+            table.string('errorCode').nullable();
+          },
+        },
+        {
+          name: StoreStorageKey.AIKnowledgeItemStore,
+          columnName: 'updatedAt',
+          definition: (table) => {
+            table.integer('updatedAt').notNullable().defaultTo(0);
+          },
+        },
+      ],
     });
 
     // info 知识块表创建

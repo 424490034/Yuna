@@ -5,6 +5,7 @@ import { app } from 'electron';
 import { AIControlModel } from '../nodeServer/store/ai/control';
 import { randomUUID } from 'crypto';
 import { GPTAudioAgent } from './gptAudio';
+import { createError } from '../ai/errors/errors';
 
 export interface TTSOptions {
   model?: string; // tts-1 or tts-1-hd
@@ -73,6 +74,16 @@ export class AIAudioAgent {
     options: TTSOptions = {},
   ): Promise<string> {
     const { baseUrl, apiKey } = this.getConfig();
+
+    // info 未配置 API Key 时返回结构化错误（401），避免退化为 500 服务异常
+    if (!apiKey) {
+      throw createError(
+        'AUTH_ERROR',
+        '未配置 AI API Key，无法使用语音合成，请先在设置中完成 AI 服务配置',
+        { statusCode: 401 },
+      );
+    }
+
     const url = `${baseUrl}/audio/speech`;
 
     const body = {

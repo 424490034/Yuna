@@ -30,6 +30,8 @@ type ErrorResponseBody = {
 
 type ErrorWithMeta = {
   statusCode?: unknown;
+  // info 兼容 SyncError 的 HTTP 状态字段
+  httpStatus?: unknown;
   errorCode?: unknown;
   message?: unknown;
 };
@@ -53,7 +55,9 @@ const toErrorResponse = (
 
   // 使用标准化的错误处理
   if (isAppError(err)) {
-    const statusCode = err.statusCode ?? 500;
+    // info 兼容 SyncError 的 httpStatus 字段与 AppError 的 statusCode 字段
+    const statusCode =
+      pickNumber((err as ErrorWithMeta).httpStatus) ?? err.statusCode ?? 500;
     const errorCode = err.code;
     const message = redactSensitiveInfo(err.message || defaultBody.message);
 

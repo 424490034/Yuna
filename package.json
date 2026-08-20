@@ -768,7 +768,8 @@
   "electronmon": {
     "patterns": [
       "!**/**",
-      "src/main/**"
+      "dist-electron/main/main.js",
+      "dist-electron/preload/preload.js"
     ],
     "logLevel": "quiet"
   },
