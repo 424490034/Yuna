@@ -23,6 +23,6 @@ verification_report: docs/superpowers/reports/2026-08-20-ai-runtime-rest-endpoin
 branch_status: handled
 created_at: 2026-08-20
 verified_at: 2026-08-20
-archived: false
+archived: true
 handoff_context: openspec/changes/ai-runtime-rest-endpoint-testing/.pulse/handoff/spec-context.json
 handoff_hash: 1e98e6e17c61779fbcf3b80698ed785ae33691296bf9058103e7e2384cceb0ab
