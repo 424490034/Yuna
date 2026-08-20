@@ -18,7 +18,7 @@ npx jest --config tests/rest/jest.config.cjs
 | 套件 | 覆盖域 | 用例数 | 结果 |
 |------|--------|-------:|------|
 | 01-endpoints | L1 全部 259 个 REST 端点存活探测（断言非 404） | 259 | PASS |
-| 02-special-chars | `+ / @ # $` 特殊字符单独/合并输入 + 注入样串 | 39 | PASS |
+| 02-special-chars | `+ / @ # $` 特殊字符单独/合并输入 + 边界输入（空串/纯空白/超长/emoji）+ 注入样串 | 55 | PASS |
 | 03-stream | 对话流状态机（SSE 序列、abort、stream/open、审批流） | 5 | PASS |
 | 04-agent-session | prewarm/begin-turn/enqueue/mark-turn-terminal/close-session 等运行时 | 9 | PASS |
 | 05-sessions-messages | 会话 CRUD + 消息 edit/fork/undo + edge 分支 | 8 | PASS |
