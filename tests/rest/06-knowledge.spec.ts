@@ -177,6 +177,48 @@ describe('知识库全流程 /ai/knowledge', () => {
     expect(deleted.status).toBe(200);
   }, 120_000);
 
+  it('item add 严格 baseId 校验（空串/null/缺失返回 400）', async () => {
+    if (serviceDown || port === null) {
+      return;
+    }
+    // 空串 baseId：严格类型校验拦截，不得穿透为 0 进入业务层
+    const empty = await postApi(port, '/ai/knowledge/item/add', {
+      baseId: '',
+      name: 'TEST_非法baseId',
+      source: 'note',
+      noteContent: 'x',
+    }, 15_000);
+    expect(empty.status).toBe(400);
+
+    // null baseId
+    const nil = await postApi(port, '/ai/knowledge/item/add', {
+      baseId: null,
+      name: 'TEST_非法baseId',
+      source: 'note',
+      noteContent: 'x',
+    }, 15_000);
+    expect(nil.status).toBe(400);
+
+    // 缺失 baseId
+    const missing = await postApi(port, '/ai/knowledge/item/add', {
+      name: 'TEST_非法baseId',
+      source: 'note',
+      noteContent: 'x',
+    }, 15_000);
+    expect(missing.status).toBe(400);
+
+    // 合法数字 baseId（存在时）应正常通过校验
+    if (baseId > 0) {
+      const ok = await postApi(port, '/ai/knowledge/item/add', {
+        baseId,
+        name: 'TEST_合法baseId',
+        source: 'note',
+        noteContent: 'x',
+      }, 30_000);
+      expect(ok.status).toBe(200);
+    }
+  }, 60_000);
+
   it('chunk/list 返回结构', async () => {
     if (serviceDown || port === null) {
       return;

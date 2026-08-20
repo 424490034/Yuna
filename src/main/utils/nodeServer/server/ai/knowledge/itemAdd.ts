@@ -30,8 +30,8 @@ export default async function (requestData: AIKnowledgeItemAddProps) {
 
   const { baseId, source, name, url, noteContent } = body;
 
-  // info 参数校验：baseId 必填数字
-  if (!Number.isFinite(Number(baseId))) {
+  // info 参数校验：baseId 必填数字（严格类型校验，拦截空串/null 穿透为 0）
+  if (typeof baseId !== 'number' || !Number.isFinite(baseId)) {
     throw createError('INVALID_INPUT', '参数缺失: baseId', { statusCode: 400 });
   }
 

@@ -16,6 +16,11 @@ import { resolveServerPort } from './helpers/serverEnv';
 import { postApi } from './helpers/http';
 import { SOLO_INPUTS, MERGED_INPUTS, INJECTION_INPUTS } from './helpers/fixtures';
 
+// 字符集输入 = SOLO_INPUTS 前 10 项（特殊字符本体：单字符/组合）
+const CHAR_SET_INPUTS: string[] = SOLO_INPUTS.slice(0, 10);
+// 边界输入 = SOLO_INPUTS 后 4 项（空串 / 纯空白 / 超长 / emoji 混合）
+const BOUNDARY_INPUTS: string[] = SOLO_INPUTS.slice(10);
+
 describe('L2 特殊字符输入测试', () => {
   let port: number | null = null;
   let serviceDown = false;
@@ -33,7 +38,8 @@ describe('L2 特殊字符输入测试', () => {
   // 对话流（stream:false 快速批量验证终止事件）
   describe('对话流 /app/ai/chat（stream=false）', () => {
     const cases: Array<[string, string]> = [
-      ...SOLO_INPUTS.slice(0, 6).map((s): [string, string] => [`单独:${JSON.stringify(s)}`, s]),
+      ...CHAR_SET_INPUTS.slice(0, 6).map((s): [string, string] => [`单独:${JSON.stringify(s)}`, s]),
+      ...BOUNDARY_INPUTS.map((s): [string, string] => [`边界:${JSON.stringify(s)}`, s]),
       ...MERGED_INPUTS.slice(0, 3).map((s): [string, string] => [`合并:${JSON.stringify(s)}`, s]),
     ];
 
@@ -56,7 +62,8 @@ describe('L2 特殊字符输入测试', () => {
   // 翻译端点（特殊字符文本不崩溃）
   describe('翻译 /app/ai/translate', () => {
     const cases: Array<[string, string]> = [
-      ...SOLO_INPUTS.slice(0, 6).map((s): [string, string] => [`单独:${JSON.stringify(s)}`, s]),
+      ...CHAR_SET_INPUTS.slice(0, 6).map((s): [string, string] => [`单独:${JSON.stringify(s)}`, s]),
+      ...BOUNDARY_INPUTS.map((s): [string, string] => [`边界:${JSON.stringify(s)}`, s]),
       ...MERGED_INPUTS.slice(0, 4).map((s): [string, string] => [`合并:${JSON.stringify(s)}`, s]),
     ];
 
@@ -75,9 +82,9 @@ describe('L2 特殊字符输入测试', () => {
 
   // 知识库搜索移到 06（依赖真实知识库上下文），此处用会话管理承载注入专项
 
-  // TTS（特殊字符文本）
+  // TTS（特殊字符 + 边界文本）
   describe('TTS /ai/audio/tts', () => {
-    const texts: string[] = SOLO_INPUTS.slice(0, 4);
+    const texts: string[] = [...CHAR_SET_INPUTS.slice(0, 4), ...BOUNDARY_INPUTS];
 
     it.each(texts)('TTS 文本: %s', async (text) => {
       if (serviceDown || port === null) {
@@ -88,9 +95,9 @@ describe('L2 特殊字符输入测试', () => {
     }, 35_000);
   });
 
-  // OCR process-chat（特殊字符文本）
+  // OCR process-chat（特殊字符 + 边界文本）
   describe('OCR /ai/ocr/process-chat', () => {
-    const texts: string[] = SOLO_INPUTS.slice(0, 4);
+    const texts: string[] = [...CHAR_SET_INPUTS.slice(0, 4), ...BOUNDARY_INPUTS];
 
     it.each(texts)('OCR 文本: %s', async (text) => {
       if (serviceDown || port === null) {
