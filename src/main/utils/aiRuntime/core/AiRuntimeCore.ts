@@ -11,7 +11,7 @@ import {
 } from './types';
 import type { AccumulatedUsage } from './usageObserver';
 import { loadOpenClawSkills, buildSkillsPromptFragment } from './skillLoader';
-import { createToolAdapter } from './toolAdapter';
+import { createToolAdapter, createNeedsApproval } from './toolAdapter';
 import type { LanguageModelV3 } from '@ai-sdk/provider';
 import { createLanguageModel } from './modelFactory';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
@@ -210,8 +210,28 @@ export class AiRuntimeCore {
     const fullToolSet: Record<string, any> = {};
 
     // info 添加内置工具（直接从 Registry entry.tool 获取）
+    // info 审批完整性修复：legacy 内置工具（legacyToEntry 包装）未注入 needsApproval，
+    // info   AI SDK 将其视为无需审批直接执行，绕过 tool-approval-request 弹窗。
+    // info   对需审批且无 needsApproval 的内置工具注入 createNeedsApproval 回调，
+    // info   复用会话缓存（批准后同会话自动放行）+ 全局策略快照判定，与自定义工具一致。
+    // info   已有 needsApproval 的工具（如 MCP 工具）保持原样不被覆盖。
     for (const entry of activeEntries) {
-      if (entry.namespace !== 'custom' && entry.tool) {
+      if (entry.namespace === 'custom' || !entry.tool) {
+        continue;
+      }
+      const rawTool = entry.tool as { needsApproval?: unknown };
+      if (
+        isApprovalGated(entry.name).needsApproval &&
+        typeof rawTool.needsApproval === 'undefined'
+      ) {
+        fullToolSet[entry.name] = {
+          ...entry.tool,
+          needsApproval: createNeedsApproval(
+            { name: entry.name },
+            conversationId,
+          ),
+        };
+      } else {
         fullToolSet[entry.name] = entry.tool;
       }
     }
