@@ -124,25 +124,47 @@ export class ClaudeCodeAgent {
     } = params;
 
     // info 1. 检查是否可复用现有会话
+    // info 修复：复用前校验底层 driver 真实状态，仅 streaming/connected 可复用，
+    // info 否则（idle/disconnected/error，如清理过期会话后）回退新建连接，避免 sendToExistingSession 静默挂起
     if (reuseSession && this.driver && this.state === 'connected') {
-      logger.info('[ClaudeCodeAgent] 复用现有会话', {
+      const driverState = this.driver.getState();
+      if (driverState === 'streaming' || driverState === 'connected') {
+        logger.info('[ClaudeCodeAgent] 复用现有会话', {
+          sessionId: this.sessionId,
+        });
+        // info 直接发送消息到现有连接
+        return this.sendToExistingSession(userMessage, abortSignal);
+      }
+      // info 驱动已失效，丢弃并回退新建连接
+      logger.warn('[ClaudeCodeAgent] 现有驱动不可复用，回退新建连接', {
         sessionId: this.sessionId,
+        state: driverState,
       });
-      // info 直接发送消息到现有连接
-      return this.sendToExistingSession(userMessage, abortSignal);
+      this.driver = null;
+      this.currentResumeToken = undefined;
+      this.state = 'idle';
     }
 
     // info 2. 检查会话池中是否有可用驱动
     const poolEntry = sessionPool.get(this.sessionId);
     if (reuseSession && poolEntry) {
-      this.driver = poolEntry.driver;
-      this.currentResumeToken = poolEntry.resumeToken;
-      this.state = 'connected';
-      logger.info('[ClaudeCodeAgent] 从会话池恢复驱动', {
+      const poolState = poolEntry.driver.getState();
+      if (poolState === 'streaming' || poolState === 'connected') {
+        this.driver = poolEntry.driver;
+        this.currentResumeToken = poolEntry.resumeToken;
+        this.state = 'connected';
+        logger.info('[ClaudeCodeAgent] 从会话池恢复驱动', {
+          sessionId: this.sessionId,
+          hasResumeToken: !!this.currentResumeToken,
+        });
+        return this.sendToExistingSession(userMessage, abortSignal);
+      }
+      // info 池中驱动已失效，移除并回退新建连接
+      logger.warn('[ClaudeCodeAgent] 会话池驱动不可复用，回退新建连接', {
         sessionId: this.sessionId,
-        hasResumeToken: !!this.currentResumeToken,
+        state: poolState,
       });
-      return this.sendToExistingSession(userMessage, abortSignal);
+      sessionPool.delete(this.sessionId);
     }
 
     // info 3. 构建会话设置
@@ -316,6 +338,17 @@ export class ClaudeCodeAgent {
         message: userMessage,
         systemReminder: false,
       });
+    }
+
+    // info 修复：发送后校验驱动是否真正进入可发送状态，
+    // info 若仍不可用（状态竞争/连接已断），主动终止流，避免 SSE 静默挂起
+    const stateAfterSend = this.driver!.getState();
+    if (stateAfterSend !== 'streaming' && stateAfterSend !== 'connected') {
+      logger.error(
+        '[ClaudeCodeAgent] 复用会话发送未生效（驱动状态不可用），主动终止流',
+        { sessionId: this.sessionId, state: stateAfterSend },
+      );
+      writer.close().catch(() => {});
     }
 
     // info 如果是首次复用，需要启动驱动循环

@@ -227,8 +227,12 @@ export class AiRuntimeCore {
         .map((e) => ({ ...e, tool: fullToolSet[e.name] }))
         // info 需要审批的工具不延迟（保持 inline，由 SDK 原生审批门控处理）
         // info 修复死锁：延迟工具只能经 tool_invoke 调用,而 tool_invoke 对审批工具 fail-closed
-        // info 此处必须使用同步版 isApprovalGated（异步版在 .filter 中恒真，会导致全部工具被过滤）
-        .filter((e) => !isApprovalGated(e.name).needsApproval);
+        // info 修复：此前用 filter 将需审批工具整体剔除,导致 MCP 等工具对模型完全不可见
+        // info 现改为强制 defer='never' 保持 inline（对齐 cherry-studio 参考实现）
+        // info 自动审批工具（needsApproval=undefined）内联后由 SDK 直接执行；需审批工具内联后由 SDK 弹审批
+        .map((e) =>
+          isApprovalGated(e.name).needsApproval ? { ...e, defer: 'never' as const } : e,
+        );
 
       const { tools, deferredEntries } = applyDeferExposition(
         entriesWithTools,

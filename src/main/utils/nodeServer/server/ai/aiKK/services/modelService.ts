@@ -1,5 +1,9 @@
 import { AIKKEventBroadcastService } from '../../../../../aiKK/services/AIKKEventBroadcastService';
 import { getGatewayManager } from '../../../openclaw/instance';
+import {
+  mutateOpenClawConfig,
+  readOpenClawConfigSnapshot,
+} from '../../../../../openclaw/gateway/config-delivery';
 import type { ModelInfo, ModelSwitchResult } from '../../../../types/ai/aikkTypes';
 
 /** 模型切换服务 - 单例模式，负责与 Gateway 通信进行模型切换和查询 */
@@ -31,10 +35,15 @@ export class ModelSwitchService {
       if (!manager.isConnected()) {
         return { success: false, model: null, error: 'Gateway 未连接' };
       }
-      /** 调用 RPC 获取当前模型 */
-      const result = await manager.rpc('models.current', {});
-      /** 解析模型信息 */
-      const model = this.parseModelInfo(result);
+      /** 从配置读取默认模型引用 */
+      const { config } = await readOpenClawConfigSnapshot();
+      const primary = this.getPrimaryModelRef(config);
+      /** 未设置默认模型时返回错误 */
+      if (!primary) {
+        return { success: false, model: null, error: '未设置默认模型' };
+      }
+      /** 从模型列表匹配当前模型 */
+      const model = await this.resolveModelByRef(primary);
       /** 缓存当前模型 */
       this.currentModel = model;
       return { success: true, model, error: null };
@@ -54,10 +63,29 @@ export class ModelSwitchService {
       if (!manager.isConnected()) {
         return { success: false, model: null, error: 'Gateway 未连接' };
       }
-      /** 调用 RPC 切换模型 */
-      const result = await manager.rpc('models.switch', { modelId });
-      /** 解析模型信息 */
-      const model = this.parseModelInfo(result);
+      /** 校验模型 ID 非空 */
+      if (!modelId) {
+        return { success: false, model: null, error: '模型 ID 不能为空' };
+      }
+      /** 解析目标模型的 provider/model 引用 */
+      const modelRef = this.resolveModelRef(modelId);
+      /** 写入配置默认模型 */
+      await mutateOpenClawConfig((config) => {
+        const agents = (config.agents || {}) as Record<string, unknown>;
+        const defaults = (agents.defaults || {}) as Record<string, unknown>;
+        const modelConfig =
+          defaults.model && typeof defaults.model === 'object'
+            ? (defaults.model as Record<string, unknown>)
+            : {};
+        modelConfig.primary = modelRef;
+        defaults.model = modelConfig;
+        agents.defaults = defaults;
+        config.agents = agents;
+      });
+      /** 刷新模型列表缓存 */
+      await this.list();
+      /** 解析目标模型信息 */
+      const model = await this.resolveModelByRef(modelRef);
       /** 缓存当前模型 */
       this.currentModel = model;
       /** 通知渲染进程模型变更 */
@@ -119,6 +147,56 @@ export class ModelSwitchService {
       const errorMessage = error instanceof Error ? error.message : String(error);
       return { success: false, models: [], error: errorMessage };
     }
+  }
+
+  /** 从配置中读取默认模型引用 */
+  private getPrimaryModelRef(config: Record<string, unknown>): string | undefined {
+    /** 解析 agents.defaults.model 配置 */
+    const agents = config.agents as Record<string, unknown> | undefined;
+    const defaults = agents?.defaults as Record<string, unknown> | undefined;
+    const modelConfig = defaults?.model as Record<string, unknown> | undefined;
+    /** 返回 primary 字段 */
+    return typeof modelConfig?.primary === 'string' ? modelConfig.primary : undefined;
+  }
+
+  /** 将模型 ID 规范化为 provider/model 引用 */
+  private resolveModelRef(modelId: string): string {
+    /** 已含 provider 前缀时直接返回 */
+    if (modelId.includes('/')) return modelId;
+    /** 从模型列表查找匹配项并拼接 provider 前缀 */
+    const item = this.modelList.find((m) => m.id === modelId);
+    if (item && item.provider && item.provider !== 'unknown') {
+      return `${item.provider}/${modelId}`;
+    }
+    return modelId;
+  }
+
+  /** 根据模型引用从列表匹配模型信息，未匹配时构造最小信息 */
+  private async resolveModelByRef(ref: string): Promise<ModelInfo> {
+    /** 模型列表为空时先加载 */
+    if (this.modelList.length === 0) {
+      await this.list();
+    }
+    /** 拆分 provider 与裸模型 ID */
+    const slash = ref.indexOf('/');
+    const provider = slash > 0 ? ref.slice(0, slash) : '';
+    const bareId = slash > 0 ? ref.slice(slash + 1) : ref;
+    /** 优先精确匹配 provider + id */
+    const found = this.modelList.find(
+      (m) => m.provider === provider && m.id === bareId,
+    );
+    if (found) return found;
+    /** 兜底匹配裸 id */
+    const byBare = this.modelList.find((m) => m.id === bareId);
+    if (byBare) return byBare;
+    /** 构造最小模型信息 */
+    return {
+      id: ref,
+      shortName: bareId || ref,
+      icon: (bareId || ref).substring(0, 2).toUpperCase(),
+      color: '#888',
+      provider: provider || 'unknown',
+    };
   }
 
   /** 解析模型信息 */

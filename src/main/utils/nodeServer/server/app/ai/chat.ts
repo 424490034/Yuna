@@ -36,6 +36,8 @@ interface AppChatRequest {
   knowledgeBaseIds?: number[];
   // info 实体引用列表（@ 面板选择的对话引用）
   references?: { id: string; promptText: string }[];
+  // info 分支消息父锚点 ID（regenerate/resend 时传入，告知后端将新响应关联到此消息为父节点）
+  parentAnchorId?: string;
 }
 
 // info 通用助手对话响应（非流式兼容格式）
@@ -76,6 +78,8 @@ function buildAppChatParams(
     // info 透传知识库 ID 列表和实体引用
     knowledgeBaseIds: body.knowledgeBaseIds,
     references: body.references,
+    // info 透传分支父锚点 ID（regenerate/resend 分支关联）
+    parentAnchorId: body.parentAnchorId,
   };
 }
 

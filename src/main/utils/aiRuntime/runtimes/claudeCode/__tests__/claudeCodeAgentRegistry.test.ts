@@ -46,7 +46,9 @@ describe('claudeCodeAgentRegistry', () => {
       });
       const mod = await reloadRegistry();
 
-      expect(mod.readClaudePermissionMode('edge')).toBe('acceptEdits');
+      await expect(mod.readClaudePermissionMode('edge')).resolves.toBe(
+        'acceptEdits',
+      );
       expect(getAgentMock).toHaveBeenCalledWith('edge');
     });
 
@@ -54,7 +56,9 @@ describe('claudeCodeAgentRegistry', () => {
       getAgentMock.mockReturnValue(undefined);
       const mod = await reloadRegistry();
 
-      expect(mod.readClaudePermissionMode('edge')).toBe('default');
+      await expect(mod.readClaudePermissionMode('edge')).resolves.toBe(
+        'default',
+      );
     });
 
     it('非法值降级到 default', async () => {
@@ -63,14 +67,18 @@ describe('claudeCodeAgentRegistry', () => {
       });
       const mod = await reloadRegistry();
 
-      expect(mod.readClaudePermissionMode('edge')).toBe('default');
+      await expect(mod.readClaudePermissionMode('edge')).resolves.toBe(
+        'default',
+      );
     });
 
     it('缺失字段时降级到 default', async () => {
       getAgentMock.mockReturnValue({ configuration: {} });
       const mod = await reloadRegistry();
 
-      expect(mod.readClaudePermissionMode('edge')).toBe('default');
+      await expect(mod.readClaudePermissionMode('edge')).resolves.toBe(
+        'default',
+      );
     });
   });
 

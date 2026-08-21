@@ -9,6 +9,8 @@ export const ManageApiWhitelist: NodeIPCServerUrl[] = [
   // info macOS 壁纸设置
   NodeIPCServerUrl.MacOSWallpaperSettingsQuery,
   NodeIPCServerUrl.MacOSWallpaperSettingsUpdate,
+  NodeIPCServerUrl.MacOSWallpaperSettingsReset,
+  NodeIPCServerUrl.MacOSWallpaperSettingsSyncToggle,
   // info macOS 快捷栏（Dock 快捷方式）
   NodeIPCServerUrl.MacOSQuickDockQuery,
   NodeIPCServerUrl.MacOSQuickDockAdd,
