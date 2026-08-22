@@ -12,9 +12,6 @@ import { postApi } from './helpers/http';
 // 由 scripts/extract-endpoints.mjs 生成
 import endpoints from './endpoints.json';
 
-// 并发探测批次大小
-const BATCH_SIZE = 8;
-
 describe('L1 端点存活探测', () => {
   let port: number | null = null;
   let serviceDown = false;

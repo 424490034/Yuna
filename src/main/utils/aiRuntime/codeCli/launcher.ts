@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
+import { aiLogger } from '../../logger';
 import type { LaunchToolInput } from '../../../../shared/types/codeCli';
 import {
   getMiseShimsDir,
@@ -212,19 +213,19 @@ function pickPathValue(env: Record<string, string>): string | undefined {
  * 获取登录 shell 环境作为启动基底（Windows 注册表重读 PATH / Unix 登录 shell），
  * 对齐原版 getRawShellEnv 语义；GUI 进程 env 是启动时快照，不含用户之后新增的 PATH 目录。
  * 失败时回退 GUI 进程 env。
- * info 延迟 require mcp/transport：其依赖 undici，jest 环境缺少 MessagePort，
+ * info 动态 import mcp/transport：其依赖 undici，jest 环境缺少 MessagePort，
  * info 顶层引入会连锁拖垮测试套件；运行时调用实际执行时才加载（模块级缓存，无性能损失）。
+ * info 必须用动态 import 而非 require：require 路径会被打包工具原样保留，
+ * info 产物中相对 chunk 解析失败（MODULE_NOT_FOUND）导致取不到 shell 环境而静默回退。
  */
 async function getBaseEnv(): Promise<Record<string, string>> {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { getShellEnv } = require('../mcp/transport') as {
-      getShellEnv: () => Promise<Record<string, string>>;
-    };
+    const { getShellEnv } = await import('../mcp/transport');
     const env = await getShellEnv();
     if (Object.keys(env).length > 0) return env;
-  } catch {
-    // 回退 GUI 进程 env
+  } catch (err) {
+    // info 回退 GUI 进程 env，失败留痕便于排查
+    aiLogger.warn(`[Launcher] 获取登录 shell 环境失败，回退 GUI 进程 env: ${String(err)}`);
   }
   // info process.env 的值为 string | undefined，过滤后转为纯字符串映射
   const fallback: Record<string, string> = {};

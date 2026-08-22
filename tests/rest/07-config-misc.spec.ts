@@ -139,7 +139,6 @@ describe('输入历史 /ai/input-history', () => {
 describe('快捷短语 /ai/quick-phrases', () => {
   let port: number | null = null;
   let serviceDown = false;
-  const phraseId = `TEST_phrase_${Date.now()}`;
 
   beforeAll(async () => {
     port = await resolveServerPort();
