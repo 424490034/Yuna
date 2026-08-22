@@ -6,7 +6,6 @@ import type { ModelCatalogItem } from '../../../../../../../features/openclaw/ap
 import type { ProviderAccount } from '../../../../../../../features/openclaw/lib/providers';
 import type {
   CliProviderConfig,
-  CodeCliId,
 } from '../../../../../../../../../shared/types/codeCli';
 import { CLI_API_GATEWAY_PROVIDER_ID } from '../../../../../../../../../shared/types/codeCli';
 import { CLI_TOOL_PROVIDER_MAP } from '../constants/cliTools';
@@ -34,7 +33,7 @@ const isOAuthAccount = (p: ProviderAccount): boolean =>
   p.authMode === 'oauth_device' || p.authMode === 'oauth_browser';
 
 /** 编码 CLI 配置元信息 hook */
-export function useConfigMetadata(selectedCliTool: CodeCliId) {
+export function useConfigMetadata(selectedCliTool: string) {
   // info 拉取模型目录（provider/model 格式 id）
   const [res, run] = useModelsCatalog();
   const [catalog, setCatalog] = useState<ModelCatalogItem[]>([]);

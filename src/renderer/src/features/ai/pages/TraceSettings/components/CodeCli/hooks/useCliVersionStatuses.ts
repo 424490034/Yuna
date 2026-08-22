@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { gt as semverGt, valid as semverValid } from 'semver';
 import { useGetLatestCodeCliVersion } from '../../../../../../../apis/aiRuntime/codeCli';
-import type { CodeCliConfigs, CodeCliId } from '../../../../../../../../../shared/types/codeCli';
+import { useToolSnapshots } from '../../../../../../../apis/aiRuntime/binary';
+import type { CodeCliConfigs } from '../../../../../../../../../shared/types/codeCli';
+import type { BinaryApplication } from '../../../../../../../../../shared/types/binary';
 import type { VersionStatus } from '../types';
 
 /** 版本比较：合法 semver 用 gt 判定，非法版本退化为字符串不等 */
@@ -16,7 +18,7 @@ function isNewerVersion(latest: string, current: string): boolean {
 
 /** 编码 CLI 工具版本状态聚合 hook */
 export function useCliVersionStatuses(
-  toolIds: readonly CodeCliId[],
+  toolIds: readonly string[],
   configs: CodeCliConfigs,
 ): Record<string, VersionStatus> {
   // info npm 最新版本缓存（已拉取过的工具不再重复请求）
@@ -59,6 +61,30 @@ export function useCliVersionStatuses(
     };
   }, [toolKey, configs]);
 
+  // info 应用事实快照（全链路接入 useToolSnapshots：applied/absent/broken/conflict）
+  const [snapshots, setSnapshots] = useState<Record<string, { fact: BinaryApplication }>>({});
+  const [, getSnapshots] = useToolSnapshots();
+  const getSnapshotsRef = useRef(getSnapshots);
+  getSnapshotsRef.current = getSnapshots;
+
+  // info 拉取全量应用事实快照（一次性；失败静默保留空）
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await getSnapshotsRef.current();
+        if (!cancelled) {
+          setSnapshots((res.data?.data ?? {}) as Record<string, { fact: BinaryApplication }>);
+        }
+      } catch {
+        if (!cancelled) setSnapshots({});
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [toolKey, configs]);
+
   // info 派生每个工具的版本状态
   const statuses = useMemo(() => {
     const next: Record<string, VersionStatus> = {};
@@ -84,6 +110,8 @@ export function useCliVersionStatuses(
         installError: installStatus === 'error' ? state?.installError : undefined,
         current,
         latest,
+        // info 应用事实（snapshot key = CodeCliId 值，直接索引；无快照则为 undefined）
+        applicationFact: snapshots[toolId]?.fact,
         canUpgrade:
           managed &&
           latest !== null &&
@@ -92,7 +120,7 @@ export function useCliVersionStatuses(
       };
     }
     return next;
-  }, [toolIds, configs, latestMap]);
+  }, [toolIds, configs, latestMap, snapshots]);
 
   return statuses;
 }

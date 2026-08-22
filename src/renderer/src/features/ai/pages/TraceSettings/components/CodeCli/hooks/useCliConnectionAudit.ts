@@ -1,10 +1,7 @@
 // info 连接对账 hook（磁盘配置 vs 面板所选连接，不一致时驱动警示条）
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useGetCliConnection } from '../../../../../../../apis/aiRuntime/codeCli';
-import type {
-  CliConnectionAuditResult,
-  CodeCliId,
-} from '../../../../../../../../../shared/types/codeCli';
+import type { CliConnectionAuditResult } from '../../../../../../../../../shared/types/codeCli';
 
 // info 对账不一致警示数据（展示磁盘与面板两侧摘要）
 export interface ConnectionMismatch {
@@ -16,7 +13,7 @@ export interface ConnectionMismatch {
 
 /** 连接对账 hook：工具或当前供应商变化时重拉 */
 export function useCliConnectionAudit(
-  toolId: CodeCliId,
+  toolId: string,
   currentProviderId: string | null,
 ): { mismatch: ConnectionMismatch | null; refresh: () => void } {
   // info 对账请求触发函数（manual 模式，仅需 run）

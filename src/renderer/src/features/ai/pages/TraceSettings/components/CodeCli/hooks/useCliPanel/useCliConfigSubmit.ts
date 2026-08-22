@@ -1,7 +1,7 @@
 // info 编码 CLI 面板配置提交类操作（参数面板提交 + 网关配置提交）
 
 import { useCallback } from 'react';
-import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '../../../../../../../../../../shared/types/codeCli';
+import { CLI_API_GATEWAY_PROVIDER_ID } from '../../../../../../../../../../shared/types/codeCli';
 import type { ProviderAccount } from '../../../../../../../../features/openclaw/lib/providers';
 import { useWriteCodeCliConfig } from '../../../../../../../../apis/aiRuntime/codeCli';
 import type { CliProviderConfig } from '../../../../../../../../../../shared/types/codeCli';
@@ -12,7 +12,7 @@ type WriteConfigFn = ReturnType<typeof useWriteCodeCliConfig>[1];
 
 // info 配置提交类操作依赖集合
 interface UseCliConfigSubmitDeps {
-  selectedCliTool: CodeCli;
+  selectedCliTool: string;
   currentProviderId: string | null;
   editingProvider: ProviderAccount | null;
   upsertProviderConfig: (

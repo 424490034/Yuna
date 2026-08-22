@@ -1,19 +1,20 @@
 // info 编码 CLI 工具常量定义
 // info 对齐原版 src/renderer/pages/code/constants/cliTools.ts
-// info 10 个工具（含 OpenClaw 快捷卡片，不走二进制安装链路），label 为中文文案（原版为 i18n key），图标使用 antd 图标近似
+// info 10 个工具（含 OpenClaw 快捷卡片，不走二进制安装链路），label 为中文文案（原版为 i18n key），图标使用 @lobehub/icons 品牌图标
 import {
-  ApiOutlined,
-  BugOutlined,
-  CloudOutlined,
-  CodeOutlined,
-  DeploymentUnitOutlined,
-  FireOutlined,
-  GithubOutlined,
-  RobotOutlined,
-  RocketOutlined,
-  StarOutlined,
-  ThunderboltOutlined,
-} from '@ant-design/icons';
+  ClaudeCode,
+  Codex,
+  GeminiCLI,
+  OpenCode,
+  Qwen,
+  Kimi,
+  Qoder,
+  GithubCopilot,
+  Pi,
+  DeepSeek,
+  OpenClaw,
+} from '@lobehub/icons';
+import { ToolOutlined } from '@ant-design/icons';
 import {
   CodeCli,
   PROVIDERLESS_CLI_TOOLS,
@@ -21,8 +22,12 @@ import {
 import type { ProviderAccount } from '../../../../../../../features/openclaw/lib/providers';
 import type { CliToolOption } from '../types';
 
+// info 自定义工具通用图标（侧栏/版本卡兜底展示，无品牌图标时复用）
+export const CUSTOM_TOOL_ICON = ToolOutlined;
+
 // info 工具 ID 列表（hooks 批量遍历用；OpenClaw 不走 npm 版本查询/安装链路，不纳入）
-export const CLI_TOOL_IDS: readonly CodeCli[] = [
+// info 类型放宽 readonly string[]：useCliPanel 动态并入自定义工具名
+export const CLI_TOOL_IDS: readonly string[] = [
   CodeCli.CLAUDE_CODE,
   CodeCli.OPENAI_CODEX,
   CodeCli.GEMINI_CLI,
@@ -37,17 +42,17 @@ export const CLI_TOOL_IDS: readonly CodeCli[] = [
 
 // info 11 个工具选项（value / 中文 label / 图标）
 export const CLI_TOOLS: readonly CliToolOption[] = [
-  { value: CodeCli.CLAUDE_CODE, label: 'Claude Code', icon: RobotOutlined },
-  { value: CodeCli.OPENAI_CODEX, label: 'OpenAI Codex', icon: ThunderboltOutlined },
-  { value: CodeCli.GEMINI_CLI, label: 'Gemini CLI', icon: StarOutlined },
-  { value: CodeCli.OPEN_CODE, label: 'OpenCode', icon: CodeOutlined },
-  { value: CodeCli.QWEN_CODE, label: 'Qwen Code', icon: CloudOutlined },
-  { value: CodeCli.KIMI_CODE, label: 'Kimi Code', icon: FireOutlined },
-  { value: CodeCli.QODER_CLI, label: 'Qoder CLI', icon: RocketOutlined },
-  { value: CodeCli.GITHUB_COPILOT_CLI, label: 'GitHub Copilot CLI', icon: GithubOutlined },
-  { value: CodeCli.PI, label: 'Pi', icon: BugOutlined },
-  { value: CodeCli.DEEPSEEK_HARNESS, label: 'DeepSeek Harness', icon: DeploymentUnitOutlined },
-  { value: CodeCli.OPENCLAW, label: 'OpenClaw', icon: ApiOutlined },
+  { value: CodeCli.CLAUDE_CODE, label: 'Claude Code', icon: ClaudeCode },
+  { value: CodeCli.OPENAI_CODEX, label: 'OpenAI Codex', icon: Codex },
+  { value: CodeCli.GEMINI_CLI, label: 'Gemini CLI', icon: GeminiCLI },
+  { value: CodeCli.OPEN_CODE, label: 'OpenCode', icon: OpenCode },
+  { value: CodeCli.QWEN_CODE, label: 'Qwen Code', icon: Qwen },
+  { value: CodeCli.KIMI_CODE, label: 'Kimi Code', icon: Kimi },
+  { value: CodeCli.QODER_CLI, label: 'Qoder CLI', icon: Qoder },
+  { value: CodeCli.GITHUB_COPILOT_CLI, label: 'GitHub Copilot CLI', icon: GithubCopilot },
+  { value: CodeCli.PI, label: 'Pi', icon: Pi },
+  { value: CodeCli.DEEPSEEK_HARNESS, label: 'DeepSeek Harness', icon: DeepSeek },
+  { value: CodeCli.OPENCLAW, label: 'OpenClaw', icon: OpenClaw },
 ];
 
 // info 重新导出 provider-less 工具集合（Qoder/Copilot，CLI 内手动登录，无模型选择）

@@ -10,7 +10,6 @@ import {
 import {
   CodeCli,
   CodeCliConfigs,
-  CodeCliId,
   CodeCliToolState,
   CliProviderConfig,
 } from '../../../../../../../../../shared/types/codeCli';
@@ -30,9 +29,10 @@ const EMPTY_TOOL_STATE: CodeCliToolState = {
 
 // info 读取工具状态（旧版 '' sentinel 规范化：读时把空串 modelId 归一为 null，写时自愈）
 function getToolState(
-  toolId: CodeCliId,
+  toolId: string,
   configs: CodeCliConfigs,
 ): CodeCliToolState {
+  // info CodeCliConfigs 键已放宽 string，直接索引
   const state = configs[toolId] ?? EMPTY_TOOL_STATE;
   const legacyIds = Object.keys(state.providers).filter(
     (id) => (state.providers[id].modelId as string) === '',
@@ -107,11 +107,11 @@ export function useCodeCli() {
     };
   }, [fetchConfigsLite]);
 
-  // info 当前选中的 CLI 工具
-  const [selectedCliTool, setSelectedCliTool] = useState<CodeCli>(DEFAULT_TOOL);
+  // info 当前选中的 CLI 工具（内置 preset id 或自定义工具名）
+  const [selectedCliTool, setSelectedCliTool] = useState<string>(DEFAULT_TOOL);
 
   // info 切换工具
-  const selectTool = useCallback((tool: CodeCli) => {
+  const selectTool = useCallback((tool: string) => {
     setSelectedCliTool(tool);
   }, []);
 
@@ -145,7 +145,7 @@ export function useCodeCli() {
   // info 函数式更新工具状态（写入队列串行化 + React state 同步 + 后端持久化）
   const patchToolState = useCallback(
     (
-      toolId: CodeCliId,
+      toolId: string,
       patch: (prev: CodeCliToolState) => CodeCliToolState,
     ): Promise<void> => {
       const task = writeQueueRef.current.then(async () => {
@@ -169,7 +169,7 @@ export function useCodeCli() {
       providerId: string,
       partial: Pick<CliProviderConfig, 'modelId'> & Partial<CliProviderConfig>,
     ): Promise<string> => {
-      const toolId = selectedCliTool as CodeCliId;
+      const toolId = selectedCliTool;
       const existing = getToolState(toolId, configsRef.current).providers[
         providerId
       ];
@@ -194,7 +194,7 @@ export function useCodeCli() {
   // info 设置当前 provider
   const setCurrentProvider = useCallback(
     async (providerId: string | null) => {
-      const toolId = selectedCliTool as CodeCliId;
+      const toolId = selectedCliTool;
       await patchToolState(toolId, (prev) => ({
         ...prev,
         current: providerId,
@@ -206,7 +206,7 @@ export function useCodeCli() {
   // info 拖拽排序 provider（跳过未配置的 provider，无虚拟登录条目）
   const reorderProviders = useCallback(
     async (orderedIds: string[]) => {
-      const toolId = selectedCliTool as CodeCliId;
+      const toolId = selectedCliTool;
       await patchToolState(toolId, (prev) => {
         const nextProviders = { ...prev.providers };
         for (let i = 0; i < orderedIds.length; i++) {
@@ -224,7 +224,7 @@ export function useCodeCli() {
   // info 设置终端
   const setTerminal = useCallback(
     async (terminal: string) => {
-      await patchToolState(selectedCliTool as CodeCliId, (prev) => ({
+      await patchToolState(selectedCliTool, (prev) => ({
         ...prev,
         terminal,
       }));
@@ -235,7 +235,7 @@ export function useCodeCli() {
   // info 设置工作目录
   const setDirectory = useCallback(
     async (directoryValue: string) => {
-      await patchToolState(selectedCliTool as CodeCliId, (prev) => ({
+      await patchToolState(selectedCliTool, (prev) => ({
         ...prev,
         directory: directoryValue,
       }));

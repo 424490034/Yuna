@@ -263,7 +263,7 @@ function buildMiseEnv(): Record<string, string | undefined> {
  * info opts.shellOutNpm：npm 包以 shell-out 包装（MISE_NPM_SHELL_OUT=1 + MISE_NPM_PACKAGE_MANAGER=npm）
  * info opts.prependPath：将指定目录前置到 PATH（shell-out 场景注入 node runtime bin）
  */
-async function runMise(
+export async function runMise(
   args: string[],
   opts?: {
     timeoutMs?: number;

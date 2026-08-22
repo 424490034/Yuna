@@ -7,7 +7,6 @@ import { PlusOutlined, SearchOutlined, SettingOutlined } from '@ant-design/icons
 import { Color } from '../../../../../../../styles/Color';
 import { FontSize } from '../../../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../../../styles/FontWeight';
-import { CodeCli } from '../../../../../../../../../shared/types/codeCli';
 import type { CliProviderConfig } from '../../../../../../../../../shared/types/codeCli';
 import type { ProviderAccount } from '../../../../../../../features/openclaw/lib/providers';
 import type { CodeToolMeta, VersionStatus } from '../types';
@@ -16,11 +15,12 @@ import { BinaryInstallErrorDialog } from './BinaryInstallErrorDialog';
 import { ConfigList } from './ConfigList';
 import { InstallSettingsDialog } from './InstallSettingsDialog';
 import { VersionStatusCard } from './VersionStatusCard';
+import { CustomToolManager } from './CustomToolManager';
 
 // info 内容面板接口
 export interface CodeCliContentPanelProps {
   // info 当前选中的 CLI 工具
-  selectedCliTool: CodeCli;
+  selectedCliTool: string;
   // info 当前工具元信息（名称/图标）
   activeMeta: CodeToolMeta;
   // info 当前工具版本状态
@@ -88,6 +88,8 @@ export interface CodeCliContentPanelProps {
   claudeLoginStatus?: boolean | null;
   // info own-login 去登录回调（拉起终端执行 CLI 登录流）
   onLogin?: () => void;
+  // info 自定义工具增删改完成回调（联动侧栏刷新；可选，无副作用）
+  onCustomToolsChanged?: () => void;
 }
 
 // info 内容面板滚动容器
@@ -214,6 +216,7 @@ export function CodeCliContentPanel({
   connectionMismatch,
   claudeLoginStatus,
   onLogin,
+  onCustomToolsChanged,
 }: CodeCliContentPanelProps) {
   // info 供应商搜索关键字
   const [providerSearch, setProviderSearch] = useState('');
@@ -356,6 +359,9 @@ export function CodeCliContentPanel({
             </AddProviderButton>
           </ProviderSection>
         )}
+
+        {/* info 自定义工具管理区（全局：添加/编辑/删除自定义工具，独立于当前选中工具） */}
+        <CustomToolManager onCustomToolsChanged={onCustomToolsChanged} />
       </Inner>
     </PanelWrapper>
   );

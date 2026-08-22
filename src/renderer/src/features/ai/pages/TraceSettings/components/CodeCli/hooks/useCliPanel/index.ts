@@ -1,6 +1,6 @@
 // info 编码 CLI 面板业务逻辑 hook（状态组装 + 操作编排，适配 yuan 供应商体系）
 
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { message } from 'antd';
 import {
   CLI_API_GATEWAY_PROVIDER_ID,
@@ -15,7 +15,8 @@ import {
   useLaunchCodeCliTool,
   useWriteCodeCliConfig,
 } from '../../../../../../../../apis/aiRuntime/codeCli';
-import { CLI_TOOL_IDS } from '../../constants/cliTools';
+import { useToolDependents, useBinaryPreferenceQuery } from '../../../../../../../../apis/aiRuntime/binary';
+import { CLI_TOOL_IDS, CLI_TOOLS, CUSTOM_TOOL_ICON } from '../../constants/cliTools';
 import {
   OWN_LOGIN_PROVIDER,
   buildGatewayProviderAccount,
@@ -33,6 +34,7 @@ import { useCliActions } from './useCliActions';
 import { useCliConfigSubmit } from './useCliConfigSubmit';
 import { useCliLaunchActions } from './useCliLaunchActions';
 import { buildVersionCard } from './versionCard';
+import type { CliToolOption } from '../../types';
 
 // info 编码 CLI 面板业务逻辑 hook
 export function useCliPanel() {
@@ -58,14 +60,63 @@ export function useCliPanel() {
 
   // info 供应商账户列表
   const accounts = useProviderStore((state) => state.accounts);
+  // info 二进制偏好查询（customTools 数据源；manual:false 自动首查，增删改后 refreshBinary 联动）
+  const [{ data: binaryData }, refreshBinary] = useBinaryPreferenceQuery();
+  // info 自定义工具列表（后端偏好数据，无数据时回退空数组；useMemo 稳定引用，避免下游 useMemo 每渲染重建）
+  const customTools = useMemo(() => binaryData?.data?.customTools ?? [], [binaryData]);
   // info 工具安装/升级/卸载操作
   const { install, upgrade, remove, installingTools, upgradingTools, installError } =
     useCliToolInstall();
-  // info 当前工具的安装错误（仅展示归属当前工具的失败信息，避免串到其他工具）
+  // info 当前工具的安装错误（仅展示归属当前工具的错误信息，避免串到其他工具）
   const currentInstallError =
     installError?.toolId === selectedCliTool ? installError.message : undefined;
-  // info 工具版本状态聚合
-  const statuses = useCliVersionStatuses(CLI_TOOL_IDS, configs);
+  // info 工具版本状态聚合（内置工具 + 自定义工具名一并纳入，保证自定义工具状态卡可用）
+  const statuses = useCliVersionStatuses(
+    [...CLI_TOOL_IDS, ...customTools.map((tool) => tool.name)],
+    configs,
+  );
+  // info 侧栏工具选项（内置工具 + 自定义工具行，自定义行用通用图标）
+  const sidebarTools = useMemo<readonly CliToolOption[]>(() => {
+    const customRows = customTools.map<CliToolOption>((tool) => ({
+      value: tool.name,
+      label: tool.name,
+      icon: CUSTOM_TOOL_ICON,
+    }));
+    return [...CLI_TOOLS, ...customRows];
+  }, [customTools]);
+  // info 自定义工具增删改完成后刷新（联动侧栏自定义工具行；传参可选，无副作用）
+  const onCustomToolsChanged = useCallback(() => {
+    void refreshBinary();
+  }, [refreshBinary]);
+  // info 当前选中工具依赖者（卸载阻断预展示；切换工具时重置）
+  const [, getDependents] = useToolDependents();
+  const getDependentsRef = useRef(getDependents);
+  getDependentsRef.current = getDependents;
+  const [dependents, setDependents] = useState<string[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    setDependents([]);
+    getDependentsRef
+      .current({ data: { name: selectedCliTool } })
+      .then((res) => {
+        if (!cancelled) setDependents(res.data?.data?.dependents ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setDependents([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCliTool]);
+  // info 合并卸载阻断原因到选中工具（文案对齐后端 removeTool 阻断 message）
+  const statusesWithBlock = useMemo(() => {
+    if (dependents.length === 0) return statuses;
+    const blockReason = `存在依赖该工具的已安装工具，无法安全卸载：${dependents.join('、')}`;
+    return {
+      ...statuses,
+      [selectedCliTool]: { ...statuses[selectedCliTool], uninstallBlockReason: blockReason },
+    };
+  }, [statuses, dependents, selectedCliTool]);
   // info 配置元信息（模型目录 + 协议过滤 + 展示名称）
   const {
     models,
@@ -214,7 +265,7 @@ export function useCliPanel() {
   return {
     selectedCliTool,
     activeMeta,
-    statuses,
+    statuses: statusesWithBlock,
     isProviderless,
     isOpenClawTool,
     showSelectionHint,
@@ -249,6 +300,8 @@ export function useCliPanel() {
     models,
     makeModelFilter,
     modelsLoading,
+    sidebarTools,
+    onCustomToolsChanged,
     handlers: {
       selectTool: handleSelectTool,
       install: handleInstall,

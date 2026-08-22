@@ -2,7 +2,6 @@
 import { useMemo } from 'react';
 import { Button } from 'antd';
 import { CaretRightOutlined, DesktopOutlined, StopOutlined } from '@ant-design/icons';
-import { CodeCli } from '../../../../../../../../../../shared/types/codeCli';
 import { CLI_TOOLS } from '../../constants/cliTools';
 import {
   Actions,
@@ -19,7 +18,7 @@ import {
 // info gateway 版本状态卡接口
 export interface GatewayCardProps {
   // info 工具 ID
-  toolId: CodeCli;
+  toolId: string;
   // info 工具名称
   toolName: string;
   // info 启动回调

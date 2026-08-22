@@ -1,234 +1,405 @@
-/**
- * BinaryManager — 二进制文件管理服务
- *
- * 功能：
- * 1. 启动时将 bundled 二进制（rg）从打包资源目录解包到运行时目录
- * 2. 版本标记校验，避免重复解包
- * 3. 跨平台兼容
- *
- * 运行时目录：~/.yuan-platform/bin/
- * 打包资源目录：resources/binaries/<platform>/
- */
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
-import { join, resolve } from 'path';
-import { tmpdir } from 'os';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { createRequire } from 'node:module';
-import { getBinaryName } from './binaryResolver';
-import {
-  getRuntimeBinDir,
-  getMiseExecutablePath,
-  getMiseNodeExecutablePath,
-  getBinaryExecutionEnv,
-  getBinaryIsolatedHomeEnv,
-  MISE_NODE_VERSION,
-} from './binaryEnv';
+// src/main/utils/binary/BinaryManager.ts
+// info 统一二进制工具生命周期管理器（首期接管编码 CLI 安装/升级/卸载/版本）
+// info 以应用事实为唯一决策依据；解包器已改名 binaryUnpacker.ts（Task 1.5），本文件不与解包器重名
+import { existsSync } from 'node:fs';
+import { CODE_CLI_TOOL_PRESETS } from '../../../shared/data/presets/codeCliTools';
+import { validateBinaryToolDefinition } from '../../../shared/data/presets/binaryTools';
+import type { BinaryApplication, CustomToolDefinition } from '../../../shared/types/binary';
+import { BinaryPreferenceStore } from '../nodeServer/store/ai/binaryPreference';
+import { runMise } from '../aiRuntime/codeCli/packageManager';
+import { installedRuntimeDependents } from './binaryDeps';
+import { isValidSemver } from './binarySemver';
+import { computeApplicationFact } from './binaryFacts';
+import { MISE_NODE_VERSION, getMiseNodeExecutablePath, getMiseNodeBinDir } from './binaryEnv';
 
-// 日志前缀
-const LOG_PREFIX = '[BinaryManager]';
-
-// Bundled 工具定义列表
-// 与 download-binaries.js 的 TOOLS 定义保持一致
-const BUNDLED_TOOLS: Array<{
+// info 工具 recipe：统一抽象（preset 映射 + 自定义工具并集）
+export interface ToolRecipe {
   name: string;
-  binaries: string[];
-  versionFile: string;
-  internal?: boolean;
-}> = [
-  { name: 'rg', binaries: ['rg'], versionFile: '.rg-version' },
-  // mise — 编码 CLI 安装运行时，解包到运行时目录；win32 含 mise-shim.exe
-  // MinGit 仍为预留，注册但不参与启动解包
-  { name: 'mise', binaries: ['mise', 'mise-shim'], versionFile: '.mise-version' },
-  { name: 'mingit', binaries: ['git/cmd/git.exe'], versionFile: '.mingit-version', internal: true },
-];
-
-/**
- * 获取打包资源目录
- * 开发时：<projectRoot>/resources/binaries/<platform>/
- * 打包后：<resources>/binaries/<platform>/
- */
-// 编译为 CJS 后 __filename 可用（jest 与 electron-vite 构建均满足），避免 import.meta 在 jest 下转译失败
-const nodeRequire = createRequire(__filename);
-
-/**
- * Electron app 最小访问器
- * Electron 环境返回真实 app（dev: getAppPath=项目根 / packaged: isPackaged=true）
- * 非 Electron（jest 单测）回退为 cwd（项目根），isPackaged=false
- */
-function getElectronAppLike(): { isPackaged: boolean; getAppPath: () => string } {
-  if (process.versions?.electron) {
-    const { app } = nodeRequire('electron') as typeof import('electron');
-    return { isPackaged: app.isPackaged, getAppPath: () => app.getAppPath() };
-  }
-  return { isPackaged: false, getAppPath: () => process.cwd() };
+  tool: string;
+  requestedVersion?: string;
+  // info preset 安装特性（preset 映射填充；自定义工具默认 npm 后端，三字段缺省）
+  install?: 'npm' | 'registry';
+  misePrerelease?: boolean;
+  miseNpmShellOut?: boolean;
 }
 
-function getBundledDir(): string {
-  const platformDir = `${process.platform}-${process.arch}`;
-  const app = getElectronAppLike();
-  // 打包环境：extraResources 将 resources/binaries → <resources>/binaries
-  // win32 的 from 带尾斜杠会平铺内容（无 <platform> 子目录），优先 <platform> 子目录，缺失时回退平铺根目录
-  if (app.isPackaged && process.resourcesPath) {
-    const platformed = resolve(join(process.resourcesPath, 'binaries', platformDir));
-    if (existsSync(platformed)) {
-      return platformed;
+// info mise 执行参数（透传 packageManager.runMise：超时 + 预发布 + shell-out + PATH 前置）
+interface MiseRunOptions {
+  timeoutMs?: number;
+  includePrerelease?: boolean;
+  shellOutNpm?: boolean;
+  prependPath?: string;
+}
+
+// info preset 安装超时（对齐 packageManager.INSTALL_TIMEOUT_MS：大包 + runtime 首次下载）
+const INSTALL_TIMEOUT_MS = 900_000;
+
+// info 内部结构：安装查询结果
+interface InstalledSnapshot {
+  entries: { version: string; active?: boolean }[];
+  runnable: boolean;
+}
+
+// info 已有 preset id 集合（自定义工具命名冲突校验用；显式 string 避免 Set<CodeCli> 与 string 入参 TS2345）
+const PRESET_IDS = new Set<string>(CODE_CLI_TOOL_PRESETS.map((p) => p.id));
+
+class BinaryManagerClass {
+  // info 操作互斥链：串行化 install/upgrade/remove 等破坏性操作
+  private opQueue: Promise<unknown> = Promise.resolve();
+
+  // info 最新版本缓存 TTL（10min，对齐原版）
+  private static readonly LATEST_TTL_MS = 10 * 60 * 1000;
+
+  private latestCache = new Map<string, { version: string | null; expiresAt: number }>();
+
+  // info 互斥执行：同一时刻仅一个破坏性操作运行
+  runExclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.opQueue.then(fn, fn);
+    this.opQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  // info 工具定义并集：固定 preset（miseTool + requestedVersion 缺省） + 自定义工具
+  async getToolDefinitions(): Promise<ToolRecipe[]> {
+    const presets: ToolRecipe[] = CODE_CLI_TOOL_PRESETS.map((preset) => ({
+      name: preset.id,
+      tool: preset.miseTool,
+      requestedVersion: undefined,
+      install: preset.install,
+      misePrerelease: preset.misePrerelease,
+      miseNpmShellOut: preset.miseNpmShellOut,
+    }));
+    const custom = await BinaryPreferenceStore.getCustomTools();
+    const customRecipes: ToolRecipe[] = custom.map((c) => ({
+      name: c.name,
+      tool: c.tool,
+      requestedVersion: c.requestedVersion,
+    }));
+    return [...presets, ...customRecipes];
+  }
+
+  // info 新增自定义工具（名称唯一且不与 preset id 冲突；复用 validateBinaryToolDefinition 语法校验）
+  async addCustomTool(definition: CustomToolDefinition): Promise<void> {
+    if (PRESET_IDS.has(definition.name)) {
+      throw new Error(`自定义工具名称与内置工具冲突: ${definition.name}`);
     }
-    return resolve(join(process.resourcesPath, 'binaries'));
-  }
-  // 开发/测试环境：项目根 resources/binaries
-  return resolve(join(app.getAppPath(), 'resources', 'binaries', platformDir));
-}
-
-/**
- * 读取版本标记文件
- */
-function readVersionMarker(filePath: string): string | null {
-  try {
-    const content = readFileSync(filePath, 'utf-8').trim();
-    return content || null;
-  } catch {
-    return null;
-  }
-}
-
-// promisify 化的 execFile，用于异步执行 mise 命令
-const execFileAsync = promisify(execFile);
-
-// mise node 就绪 promise 单例，多个消费入口并发调用时共享同一下载任务
-let miseNodeReadyPromise: Promise<void> | null = null;
-
-// 等待 initBinaryManager 解包 mise.exe 的超时与轮询间隔
-// 首次安装时 Gateway 自动启动（deploySkillsAndStartGateway）可能早于 initBinaryManager 完成，
-// 消费入口在 mise.exe 尚缺时轮询等待其出现，避免误判"缺失"而跳过 node 下载
-const MISE_BIN_WAIT_TIMEOUT_MS = 30_000;
-const MISE_BIN_POLL_INTERVAL_MS = 250;
-
-/**
- * 确保 mise node runtime 已安装（幂等单例）
- * 内置 node 移除后，OpenClaw 引擎启动/CLI 终端/ACP 会话均依赖 mise node，
- * 消费入口启动前 await 本函数，保证 node 下载完成后再启动 openclaw；
- * 下载失败或 mise 二进制缺失时重置单例允许下次重试，永不 reject，调用方自行判断 node 是否可用
- */
-export function ensureMiseNodeReady(): Promise<void> {
-  if (!miseNodeReadyPromise) {
-    miseNodeReadyPromise = (async () => {
-      try {
-        if (existsSync(getMiseNodeExecutablePath())) {
-          console.log(`${LOG_PREFIX} mise node ${MISE_NODE_VERSION} already installed`);
-          return;
-        }
-        const miseBin = getMiseExecutablePath();
-        if (!existsSync(miseBin)) {
-          // 首次安装时 initBinaryManager 可能尚未解包 mise.exe，轮询等待其出现
-          const deadline = Date.now() + MISE_BIN_WAIT_TIMEOUT_MS;
-          while (!existsSync(miseBin) && Date.now() < deadline) {
-            await new Promise((resolve) => setTimeout(resolve, MISE_BIN_POLL_INTERVAL_MS));
-          }
-          if (!existsSync(miseBin)) {
-            // 等待超时仍未解包：不缓存 resolved，允许 initBinaryManager 完成后的下次调用重试
-            console.log(
-              `${LOG_PREFIX} mise binary missing after wait, skip node runtime ensure`,
-            );
-            miseNodeReadyPromise = null;
-            return;
-          }
-        }
-        console.log(`${LOG_PREFIX} Installing mise node ${MISE_NODE_VERSION}...`);
-        await execFileAsync(miseBin, ['use', '-g', `node@${MISE_NODE_VERSION}`], {
-          cwd: tmpdir(),
-          // 叠加隔离 HOME/XDG：node runtime 下载属安装类操作，防止读取用户凭证配置
-          env: { ...process.env, ...getBinaryExecutionEnv(), ...getBinaryIsolatedHomeEnv() },
-          timeout: 900_000,
-          windowsHide: true,
-        });
-        console.log(`${LOG_PREFIX} mise node ${MISE_NODE_VERSION} installed`);
-      } catch (err) {
-        console.error(`${LOG_PREFIX} Failed to ensure mise node:`, err);
-        // 下载失败时重置单例，允许下次调用重试
-        miseNodeReadyPromise = null;
-      }
-    })();
-  }
-  return miseNodeReadyPromise;
-}
-
-/**
- * 初始化 BinaryManager
- * 将 bundled 二进制解包到运行时目录
- * 在应用启动时调用
- */
-export async function initBinaryManager(): Promise<void> {
-  const bundledDir = getBundledDir();
-  const binDir = getRuntimeBinDir();
-
-  if (existsSync(bundledDir)) {
-    mkdirSync(binDir, { recursive: true });
-
-    for (const tool of BUNDLED_TOOLS) {
-      if (tool.internal) continue;
-
-      try {
-        const binaries = tool.binaries.map((bin) => getBinaryName(bin));
-        const versionPath = join(bundledDir, tool.versionFile);
-        const bundledVersion = readVersionMarker(versionPath);
-
-        if (!bundledVersion) {
-          console.log(`${LOG_PREFIX} Version marker missing for ${tool.name}: ${versionPath}, skipping`);
-          continue;
-        }
-
-        // 检查是否已是最新版本
-        const installedVersion = readVersionMarker(join(binDir, tool.versionFile));
-        const allExist = binaries.every((bin) => existsSync(join(binDir, bin)));
-
-        if (allExist && bundledVersion === installedVersion) {
-          console.log(`${LOG_PREFIX} ${tool.name} ${bundledVersion} already up to date`);
-          continue;
-        }
-
-        // 解包二进制
-        for (const bin of binaries) {
-          const src = join(bundledDir, bin);
-          const dest = join(binDir, bin);
-
-          if (!existsSync(src)) {
-            console.log(`${LOG_PREFIX} Missing bundled binary for ${tool.name}: ${src}`);
-            continue;
-          }
-
-          // 使用 .tmp 后缀然后 rename，避免 Windows 上文件被占用时的写入失败
-          const tmp = `${dest}.tmp-${process.pid}`;
-          copyFileSync(src, tmp);
-          if (process.platform !== 'win32') {
-            chmodSync(tmp, 0o755);
-          }
-          rmSync(dest, { force: true });
-          try {
-            renameSync(tmp, dest);
-          } catch {
-            // rename 跨设备可能失败，使用 copy 替代
-            copyFileSync(tmp, dest);
-            rmSync(tmp, { force: true });
-          }
-
-          console.log(`${LOG_PREFIX} Extracted ${tool.name} binary to ${dest}`);
-        }
-
-        // 写入版本标记
-        writeFileSync(join(binDir, tool.versionFile), bundledVersion, 'utf-8');
-        console.log(`${LOG_PREFIX} ${tool.name} ${bundledVersion} extracted successfully`);
-      } catch (err) {
-        console.error(`${LOG_PREFIX} Failed to extract ${tool.name}:`, err);
-      }
+    // info 语法校验（name/tool/requestedVersion 正则，复用既有资产 binaryTools.validateBinaryToolDefinition）
+    validateBinaryToolDefinition(definition);
+    const existing = await BinaryPreferenceStore.getCustomTools();
+    if (existing.some((t) => t.name === definition.name)) {
+      throw new Error(`自定义工具已存在: ${definition.name}`);
     }
-  } else {
-    console.log(`${LOG_PREFIX} Bundled directory not found: ${bundledDir}, skipping extraction`);
+    await BinaryPreferenceStore.setCustomTools([...existing, definition]);
   }
 
-  // 内置 node 迁移到 mise 后，后台预热预装 node runtime（不阻塞启动；
-  // openclaw 各消费入口启动前会 await ensureMiseNodeReady 等待下载完成）
-  void ensureMiseNodeReady();
+  // info 删除自定义工具（按名称）
+  async removeCustomTool(name: string): Promise<void> {
+    const existing = await BinaryPreferenceStore.getCustomTools();
+    await BinaryPreferenceStore.setCustomTools(existing.filter((t) => t.name !== name));
+  }
+
+  // info 默认查询已安装（mise ls --json + 可运行探测）
+  private async queryInstalled(tool: string): Promise<InstalledSnapshot> {
+    try {
+      const stdout = await this.execMise(['ls', '--json', tool]);
+      const parsed = JSON.parse(stdout) as Record<string, Array<{ version?: string; active?: boolean }>>;
+      const entries = Object.values(parsed).flat().filter((e) => e.version).map((e) => ({
+        version: e.version as string,
+        active: e.active,
+      }));
+      return { entries, runnable: entries.length > 0 };
+    } catch {
+      return { entries: [], runnable: false };
+    }
+  }
+
+  // info 默认 mise 执行（复用 packageManager.runMise 既有封装：隔离环境 + 超时 + 进程树清理 + 镜像注入）
+  private execMise(args: string[], opts?: MiseRunOptions): Promise<string> {
+    return runMise(args, opts);
+  }
+
+  // info 计算 requested：targetVersion ?? definition.requestedVersion ?? 'latest'
+  private computeRequested(def: ToolRecipe, targetVersion?: string): string {
+    return targetVersion ?? def.requestedVersion ?? 'latest';
+  }
+
+  // info 安装/升级前置：requested 严格 semver 校验（latest 除外），非法版本拒绝（spec 版本感知契约）
+  private assertValidRequested(requested: string): void {
+    if (requested !== 'latest' && !isValidSemver(requested)) {
+      throw new Error(`非法版本号: ${requested}`);
+    }
+  }
+
+  // info 安装工具（applied 且无 target → no-op；applied 但 target 不同 → 定向安装）
+  async installTool(
+    name: string,
+    opts?: {
+      targetVersion?: string;
+      inject?: {
+        runMise?: (args: string[], opts?: MiseRunOptions) => Promise<string>;
+        getInstalled?: (tool: string) => Promise<InstalledSnapshot>;
+      };
+    },
+  ): Promise<{ ok: boolean; message?: string; version?: string }> {
+    return this.runExclusive(async () => {
+      const def = (await this.getToolDefinitions()).find((d) => d.name === name);
+      if (!def) return { ok: false, message: `未知的工具: ${name}` };
+      const runMise = opts?.inject?.runMise ?? ((args: string[], mopts?: MiseRunOptions) => this.execMise(args, mopts));
+      const getInstalled = opts?.inject?.getInstalled ?? ((tool: string) => this.queryInstalled(tool));
+      const requested = this.computeRequested(def, opts?.targetVersion);
+      // info requested 严格 semver 校验（latest 除外）
+      try {
+        this.assertValidRequested(requested);
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+      }
+      const snapshot = await getInstalled(def.tool);
+      const fact = computeApplicationFact({ requestedVersion: requested === 'latest' ? undefined : requested, installedEntries: snapshot.entries, runnable: snapshot.runnable });
+      // info applied 且无定向 target → no-op
+      if (fact.status === 'applied' && !opts?.targetVersion) {
+        return { ok: true, message: '该工具已安装，无需重复安装' };
+      }
+      // info 执行安装：mise use -g <runtime> <tool>@<requested> + reshim
+      try {
+        // info preset 安装特性：npm 后端注入 node runtime；shell-out 单独就绪 runtime；prerelease 加 releaseAge 标志
+        const includePrerelease = def.misePrerelease ?? false;
+        const shellOutNpm = def.miseNpmShellOut ?? false;
+        const isRegistry = def.install === 'registry';
+        const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : [];
+        // info shell-out / registry 后端不进 use 命令的 runtime 参数（npm 包装 shim 或原生二进制）
+        let runtimeBin: string | undefined;
+        if (shellOutNpm) {
+          // info 先确保 node runtime 就绪并返回其 bin 目录（prependPath 供 shell-out shim 解析 node/npm）
+          if (!existsSync(getMiseNodeExecutablePath())) {
+            await runMise(['use', '-g', '--pin', `node@${MISE_NODE_VERSION}`], { timeoutMs: INSTALL_TIMEOUT_MS });
+          }
+          runtimeBin = getMiseNodeBinDir();
+        }
+        const runtimeArgs = !isRegistry && !shellOutNpm ? [`node@${MISE_NODE_VERSION}`] : [];
+        const spec = `${def.tool}@${requested}`;
+        await runMise(
+          ['use', '-g', ...releaseAgeArgs, ...runtimeArgs, spec],
+          { timeoutMs: INSTALL_TIMEOUT_MS, includePrerelease, shellOutNpm, prependPath: runtimeBin },
+        );
+        await runMise(['reshim']);
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+      }
+      // info 安装后复验：requested 命中
+      const after = await getInstalled(def.tool);
+      const afterFact = computeApplicationFact({ requestedVersion: requested === 'latest' ? undefined : requested, installedEntries: after.entries, runnable: after.runnable });
+      if (afterFact.status !== 'applied') {
+        return { ok: false, message: `安装验证失败：${name} 未按 ${requested} 就绪` };
+      }
+      // info 安装成功使 own latest 缓存失效（委托后 handler 不再调 packageManager.invalidateLatestVersionCache）
+      this.latestCache.delete(def.tool);
+      return { ok: true, version: after.entries[0]?.version };
+    });
+  }
+
+  // info 升级工具（仅显式 targetVersion 时执行 mise prune 清理旧版本；无 target 时按 requested 安装最新或定向版本）
+  async upgradeTool(
+    name: string,
+    opts?: {
+      targetVersion?: string;
+      inject?: {
+        runMise?: (args: string[], opts?: MiseRunOptions) => Promise<string>;
+        getInstalled?: (tool: string) => Promise<InstalledSnapshot>;
+      };
+    },
+  ): Promise<{ ok: boolean; message?: string; version?: string }> {
+    return this.runExclusive(async () => {
+      const def = (await this.getToolDefinitions()).find((d) => d.name === name);
+      if (!def) return { ok: false, message: `未知的工具: ${name}` };
+      const runMise = opts?.inject?.runMise ?? ((args: string[], mopts?: MiseRunOptions) => this.execMise(args, mopts));
+      const getInstalled = opts?.inject?.getInstalled ?? ((tool: string) => this.queryInstalled(tool));
+      const requested = this.computeRequested(def, opts?.targetVersion);
+      // info requested 严格 semver 校验（latest 除外）
+      try {
+        this.assertValidRequested(requested);
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+      }
+      // info 执行升级：mise use -g <runtime> <tool>@<requested> + 显式 target 时 prune 旧版本 + reshim
+      try {
+        // info preset 安装特性：npm 后端注入 node runtime；shell-out 单独就绪 runtime；prerelease 加 releaseAge 标志
+        const includePrerelease = def.misePrerelease ?? false;
+        const shellOutNpm = def.miseNpmShellOut ?? false;
+        const isRegistry = def.install === 'registry';
+        const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : [];
+        // info shell-out / registry 后端不进 use 命令的 runtime 参数（npm 包装 shim 或原生二进制）
+        let runtimeBin: string | undefined;
+        if (shellOutNpm) {
+          // info 先确保 node runtime 就绪并返回其 bin 目录（prependPath 供 shell-out shim 解析 node/npm）
+          if (!existsSync(getMiseNodeExecutablePath())) {
+            await runMise(['use', '-g', '--pin', `node@${MISE_NODE_VERSION}`], { timeoutMs: INSTALL_TIMEOUT_MS });
+          }
+          runtimeBin = getMiseNodeBinDir();
+        }
+        const runtimeArgs = !isRegistry && !shellOutNpm ? [`node@${MISE_NODE_VERSION}`] : [];
+        const spec = `${def.tool}@${requested}`;
+        await runMise(
+          ['use', '-g', ...releaseAgeArgs, ...runtimeArgs, spec],
+          { timeoutMs: INSTALL_TIMEOUT_MS, includePrerelease, shellOutNpm, prependPath: runtimeBin },
+        );
+        if (opts?.targetVersion) {
+          await runMise(['prune', def.tool]);
+        }
+        await runMise(['reshim']);
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+      }
+      // info 升级后复验：requested 命中
+      const after = await getInstalled(def.tool);
+      const afterFact = computeApplicationFact({ requestedVersion: requested === 'latest' ? undefined : requested, installedEntries: after.entries, runnable: after.runnable });
+      if (afterFact.status !== 'applied') {
+        return { ok: false, message: `升级验证失败：${name} 未按 ${requested} 就绪` };
+      }
+      // info 升级成功使 own latest 缓存失效（委托后 handler 不再调 packageManager.invalidateLatestVersionCache）
+      this.latestCache.delete(def.tool);
+      return { ok: true, version: after.entries[0]?.version };
+    });
+  }
+
+  // info 卸载工具（fail-closed：unknown/conflict 拒绝；依赖命中阻断；清理后复验 absent）
+  async removeTool(
+    name: string,
+    opts?: {
+      inject?: {
+        runMise?: (args: string[]) => Promise<string>;
+        getInstalled?: (tool: string) => Promise<InstalledSnapshot>;
+        findDependents?: (tool: string) => Promise<string[]>;
+      };
+    },
+  ): Promise<{ ok: boolean; message?: string }> {
+    return this.runExclusive(async () => {
+      const def = (await this.getToolDefinitions()).find((d) => d.name === name);
+      if (!def) return { ok: false, message: `未知的工具: ${name}` };
+      const runMise = opts?.inject?.runMise ?? ((args: string[]) => this.execMise(args));
+      const getInstalled = opts?.inject?.getInstalled ?? ((tool: string) => this.queryInstalled(tool));
+      const findDependents = opts?.inject?.findDependents ?? installedRuntimeDependents;
+
+      // info 实时应用事实决策
+      const snapshot = await getInstalled(def.tool);
+      const fact = computeApplicationFact({ installedEntries: snapshot.entries, runnable: snapshot.runnable });
+
+      // info conflict → 拒绝（多版本并存，无法安全确定卸载目标）
+      if (fact.status === 'conflict') {
+        return { ok: false, message: '检测到多个版本并存，无法安全卸载，请先手动清理' };
+      }
+      // info unknown → 拒绝（状态不可确认，fail-closed）
+      if (fact.status === 'unknown') {
+        return { ok: false, message: '无法确认安装状态，已阻止卸载' };
+      }
+      // info absent → 直接成功
+      if (fact.status === 'absent') {
+        return { ok: true };
+      }
+
+      // info 依赖扫描：有依赖者阻断（fail-closed，扫描异常也拒绝）
+      let dependents: string[];
+      try {
+        dependents = await findDependents(def.tool);
+      } catch (error) {
+        return { ok: false, message: `无法确认安装状态，已阻止卸载：${error instanceof Error ? error.message : String(error)}` };
+      }
+      if (dependents.length > 0) {
+        return { ok: false, message: `存在依赖该工具的已安装工具，无法安全卸载：${dependents.join('、')}` };
+      }
+
+      // info 清理序列：mise unuse -g + mise uninstall --all + mise reshim
+      try {
+        await runMise(['unuse', '-g', def.tool]);
+        await runMise(['uninstall', '--all', def.tool]);
+        await runMise(['reshim']);
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+      }
+
+      // info 复验 absent：产物仍可探测 → 清理失败
+      const after = await getInstalled(def.tool);
+      if (after.entries.length > 0 || after.runnable) {
+        return { ok: false, message: '卸载未完全生效，仍检测到残留，请稍后重试' };
+      }
+      return { ok: true };
+    });
+  }
+
+  // info 获取已安装版本（mise ls --json 按 requested 匹配；返回 active 或唯一版本）
+  async getInstalledVersion(
+    name: string,
+    opts?: { inject?: { getInstalled?: (tool: string) => Promise<InstalledSnapshot> } },
+  ): Promise<string | null> {
+    const def = (await this.getToolDefinitions()).find((d) => d.name === name);
+    if (!def) return null;
+    const getInstalled = opts?.inject?.getInstalled ?? ((tool: string) => this.queryInstalled(tool));
+    const snapshot = await getInstalled(def.tool);
+    const active = snapshot.entries.find((e) => e.active);
+    return active?.version ?? snapshot.entries[0]?.version ?? null;
+  }
+
+  // info 获取最新版本（mise latest，TTL 缓存；失败不缓存 null）
+  async getLatestVersion(
+    name: string,
+    opts?: { inject?: { runMise?: (args: string[], opts?: MiseRunOptions) => Promise<string> } },
+  ): Promise<string | null> {
+    const def = (await this.getToolDefinitions()).find((d) => d.name === name);
+    if (!def) return null;
+    const cached = this.latestCache.get(def.tool);
+    if (cached && cached.expiresAt > Date.now()) return cached.version;
+    const runMise = opts?.inject?.runMise ?? ((args: string[], mopts?: MiseRunOptions) => this.execMise(args, mopts));
+    try {
+      // info prerelease 查询线：latest 加 releaseAge 标志（对齐 packageManager.getLatestVersion）
+      const includePrerelease = def.misePrerelease ?? false;
+      const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : [];
+      const stdout = await runMise(['latest', ...releaseAgeArgs, def.tool], { includePrerelease });
+      const version = stdout.trim() || null;
+      this.latestCache.set(def.tool, { version, expiresAt: Date.now() + BinaryManagerClass.LATEST_TTL_MS });
+      return version;
+    } catch {
+      return null;
+    }
+  }
+
+  // info 查询工具的运行时依赖者（卸载阻断预展示；未知 name 返回空）
+  async getDependents(
+    name: string,
+    opts?: { inject?: { findDependents?: (tool: string) => Promise<string[]> } },
+  ): Promise<string[]> {
+    const def = (await this.getToolDefinitions()).find((d) => d.name === name);
+    if (!def) return [];
+    const findDependents = opts?.inject?.findDependents ?? installedRuntimeDependents;
+    return findDependents(def.tool);
+  }
+
+  // info 全量工具应用事实快照（渲染层轮询用）
+  async getToolSnapshots(opts?: {
+    inject?: {
+      getInstalled?: (tool: string) => Promise<InstalledSnapshot>;
+      getLatest?: (tool: string) => Promise<string | null>;
+    };
+  }): Promise<Record<string, { fact: BinaryApplication; version?: string; latestVersion?: string }>> {
+    const defs = await this.getToolDefinitions();
+    const result: Record<string, { fact: BinaryApplication; version?: string; latestVersion?: string }> = {};
+    const getInstalled = opts?.inject?.getInstalled ?? ((tool: string) => this.queryInstalled(tool));
+    for (const def of defs) {
+      const snapshot = await getInstalled(def.tool);
+      const fact = computeApplicationFact({
+        requestedVersion: def.requestedVersion,
+        installedEntries: snapshot.entries,
+        runnable: snapshot.runnable,
+      });
+      const active = snapshot.entries.find((e) => e.active);
+      result[def.name] = {
+        fact,
+        version: active?.version ?? snapshot.entries[0]?.version,
+      };
+    }
+    return result;
+  }
 }
 
-export default { initBinaryManager };
+export const BinaryManager = new BinaryManagerClass();

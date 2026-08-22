@@ -1272,6 +1272,16 @@ export enum NodeIPCServerUrl {
   CodeCliDeepSeekHarnessStart = '/ai/code-cli/deepseek-harness/start',
   CodeCliDeepSeekHarnessStop = '/ai/code-cli/deepseek-harness/stop',
   CodeCliDeepSeekHarnessGetStatus = '/ai/code-cli/deepseek-harness/get-status',
+  // info 二进制偏好存储
+  BinaryPreferenceQuery = '/binary/preference/query',
+  BinaryPreferenceEdit = '/binary/preference/edit',
+  BinaryPreferenceReset = '/binary/preference/reset',
+  // info 二进制工具快照与自定义工具管理
+  BinaryToolSnapshots = '/binary/tool-snapshots',
+  BinaryCustomToolAdd = '/binary/custom-tool/add',
+  BinaryCustomToolRemove = '/binary/custom-tool/remove',
+  // info 查询工具运行时依赖者（卸载阻断预展示）
+  BinaryToolDependents = '/binary/tool-dependents',
 
   // info 工具审批策略管理（始终允许工具持久化）
   AIApprovalPolicyManage = '/ai/approval-policy/manage',

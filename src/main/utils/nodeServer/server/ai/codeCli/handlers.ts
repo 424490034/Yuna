@@ -1,21 +1,15 @@
 // info 编码 CLI 后端 handler（配置/安装/升级/版本/终端/provider 解析）
 
-import { CodeCliStore } from '../../../store/ai/codeCli';
+import { BinaryPreferenceStore } from '../../../store/ai/binaryPreference';
 import type {
   CodeCliConfigs,
   CodeCliId,
+  CodeCliToolState,
   ResolvedProviderConfig,
   TerminalInfo,
 } from '../../../../../../shared/types/codeCli';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../shared/data/presets/codeCliTools';
-import {
-  uninstallPackage,
-  getInstalledVersion,
-  getLatestVersion,
-  findDependentPackages,
-  prunePackage,
-  invalidateLatestVersionCache,
-} from '../../../../aiRuntime/codeCli/packageManager';
+import { BinaryManager } from '../../../../binary/BinaryManager';
 import { getAvailableTerminals } from '../../../../aiRuntime/codeCli/terminals';
 import { checkClaudeLogin } from '../../../../aiRuntime/codeCli/claudeLogin';
 import { probeSystemExecutable, refreshSystemProbe, clearSystemProbeCache } from '../../../../aiRuntime/codeCli/systemProbe';
@@ -23,9 +17,9 @@ import {
   enqueueWrite,
   createEmptyState,
   resolveProviderConfig,
-  runPackageInstall,
   saveInstallStatus,
   maskApiKey,
+  runPackageInstall,
 } from './runtime';
 
 // info 启动 CLI 工具（拆分至 launch.ts 保持文件行数合规）
@@ -38,10 +32,10 @@ export { launchToolHandler } from './launch';
 // info - installed-system 工具复查：系统安装已消失则降级 not-installed，允许面板重新安装
 export async function getConfigHandler(): Promise<{ data: CodeCliConfigs }> {
   clearSystemProbeCache();
-  const configs = await CodeCliStore.getConfigs();
+  const states = await BinaryPreferenceStore.getToolStates();
   const pending = (Object.keys(CODE_CLI_TOOL_PRESET_MAP) as CodeCliId[]).filter(
     (id) => {
-      const st = configs[id];
+      const st = states[id];
       return (
         !st ||
         st.installStatus === 'not-installed' ||
@@ -58,26 +52,27 @@ export async function getConfigHandler(): Promise<{ data: CodeCliConfigs }> {
         if (sysPath) {
           // info 命中系统安装：仅对未托管安装（not-installed）标记 installed-system，installed 托管状态不受影响
           await enqueueWrite(async () => {
-            const cur = await CodeCliStore.getConfigs();
+            const cur = await BinaryPreferenceStore.getToolStates();
             const curState = cur[id];
             if (!curState || curState.installStatus === 'not-installed') {
-              cur[id] = {
+              await BinaryPreferenceStore.setToolState(id, {
                 ...(curState ?? createEmptyState()),
                 installStatus: 'installed-system',
-              };
-              await CodeCliStore.saveConfigs(cur);
+              });
             }
           });
           return;
         }
         // info 未命中系统安装：复查原 installed-system 标记，系统 CLI 已被外部卸载则降级为 not-installed
-        if (configs[id]?.installStatus === 'installed-system') {
+        if (states[id]?.installStatus === 'installed-system') {
           await enqueueWrite(async () => {
-            const cur = await CodeCliStore.getConfigs();
+            const cur = await BinaryPreferenceStore.getToolStates();
             const curState = cur[id];
             if (curState?.installStatus === 'installed-system') {
-              cur[id] = { ...curState, installStatus: 'not-installed' };
-              await CodeCliStore.saveConfigs(cur);
+              await BinaryPreferenceStore.setToolState(id, {
+                ...curState,
+                installStatus: 'not-installed',
+              });
             }
           });
         }
@@ -85,13 +80,13 @@ export async function getConfigHandler(): Promise<{ data: CodeCliConfigs }> {
     );
   }
   // info 返回最新（含系统安装回填/降级结果）
-  return { data: await CodeCliStore.getConfigs() };
+  return { data: await BinaryPreferenceStore.getToolStates() };
 }
 
 // info 轻量读取配置（仅返回 store 快照，不做系统探测/状态回填）
 // info 供面板活跃期轮询使用：getConfigHandler 每次清缓存并重探系统 PATH，不适合高频调用
 export async function getConfigsLiteHandler(): Promise<{ data: CodeCliConfigs }> {
-  return { data: await CodeCliStore.getConfigs() };
+  return { data: await BinaryPreferenceStore.getToolStates() };
 }
 
 // info 保存配置（字段级合并：仅更新可写业务字段，保护 installStatus/version/current 等运行时状态不被前端旧快照覆盖，写队列串行化）
@@ -102,7 +97,7 @@ export async function saveConfigHandler({
 }): Promise<{ data: { ok: boolean } }> {
   const incoming = requestBody.body;
   await enqueueWrite(async () => {
-    const existing = await CodeCliStore.getConfigs();
+    const existing = await BinaryPreferenceStore.getToolStates();
     const merged: CodeCliConfigs = { ...existing };
     for (const [toolId, incomingState] of Object.entries(incoming)) {
       const prev = merged[toolId as CodeCliId];
@@ -124,28 +119,31 @@ export async function saveConfigHandler({
             : prev.current,
       };
     }
-    await CodeCliStore.saveConfigs(merged);
+    // info 归一化为全值 Record：CodeCliConfigs 键放宽 string 后为 Partial，存储层需完整映射
+    const toolStates: Record<string, CodeCliToolState> = {};
+    for (const [toolId, state] of Object.entries(merged)) {
+      if (state) toolStates[toolId] = state;
+    }
+    await BinaryPreferenceStore.edit({ toolStates });
   });
   return { data: { ok: true } };
 }
 
-// info 安装工具（真实 npm install + 版本回读，不持有写队列）
+// info 安装工具（mise 执行委托 BinaryManager；系统跳过/幂等/状态机保留）
 export async function installToolHandler({
   requestBody,
 }: {
   requestBody: { body: { toolId: string } };
 }): Promise<{ data: { ok: boolean; message?: string; version?: string } }> {
-  const preset = CODE_CLI_TOOL_PRESET_MAP[requestBody.body.toolId as CodeCliId];
-  if (!preset)
-    return {
-      data: {
-        ok: false,
-        message: `未知的 CLI 工具: ${requestBody.body.toolId}`,
-      },
-    };
-  // info 系统已有安装时跳过重复安装（对齐原版 External-satisfied no-op：绝不 lay down shadow copy）
-  // info 安装前刷新系统探测缓存与 shell 环境：面板打开期间外部新装系统 CLI 可被感知，
-  // info 避免基于 stale PATH 判定未安装而误装 mise 副本（对齐 cherry installByNameImpl 前置 refreshShellEnv）
+  const toolId = requestBody.body.toolId;
+  const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCliId];
+  // info 自定义工具（非 preset）：按 name 薄委托（BinaryManager.installTool 对已装无 target 内建 no-op），
+  // info 不做系统跳过/面板幂等——系统 PATH 命中与否由 BinaryManager 事实决策
+  if (!preset) {
+    const result = await runPackageInstall(toolId, 'installing');
+    return { data: result };
+  }
+  // info 系统已有安装时跳过重复安装（保留）：安装前刷新系统探测缓存，命中则标记 installed-system 并返回
   await refreshSystemProbe();
   const sysPath = await probeSystemExecutable(preset.executable);
   if (sysPath) {
@@ -157,9 +155,9 @@ export async function installToolHandler({
       },
     };
   }
-  // info 面板幂等：自家已托管安装时再次点击安装 → no-op 返回成功（避免无谓重装导致版本漂移）
-  const currentConfigs = await CodeCliStore.getConfigs();
-  if (currentConfigs[preset.id]?.installStatus === 'installed') {
+  // info 面板幂等（保留）：自家已托管安装时再次点击安装 → no-op 返回成功
+  const currentStates = await BinaryPreferenceStore.getToolStates();
+  if (currentStates[preset.id]?.installStatus === 'installed') {
     return {
       data: {
         ok: true,
@@ -167,19 +165,16 @@ export async function installToolHandler({
       },
     };
   }
-  const result = await runPackageInstall(preset, 'installing');
-  // info 安装成功后失效系统探测缓存并刷新 shell 环境，避免会话内仍按旧 PATH 判定未安装
+  // info 实际安装委托 runPackageInstall（互斥锁 + installing/installed/error 状态机 + installed 复验 + own latest 缓存失效内建）
+  const result = await runPackageInstall(preset.id, 'installing');
+  // info 安装成功后刷新系统探测缓存，避免会话内按 stale PATH 判定未装
   if (result.ok) {
     await refreshSystemProbe();
-    // info 安装后失效最新版本缓存，下次查询按需刷新
-    invalidateLatestVersionCache(preset.packageName);
   }
-  return {
-    data: result,
-  };
+  return { data: result };
 }
 
-// info 升级工具（支持指定版本定向升级；未指定则重装 latest，不持有写队列）
+// info 升级工具（mise 执行委托 BinaryManager；installed-system 拒绝保留；updating/installed/error 状态机）
 export async function upgradeToolHandler({
   requestBody,
 }: {
@@ -187,16 +182,17 @@ export async function upgradeToolHandler({
 }): Promise<{ data: { ok: boolean; message?: string; version?: string } }> {
   const { toolId, targetVersion } = requestBody.body;
   const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCliId];
-  if (!preset)
-    return {
-      data: {
-        ok: false,
-        message: `未知的 CLI 工具: ${toolId}`,
-      },
-    };
-  // info 系统安装不受面板托管：拒绝升级（对齐原版 system source 只读语义，避免 lay down shadow copy）
-  const currentConfigs = await CodeCliStore.getConfigs();
-  if (currentConfigs[preset.id]?.installStatus === 'installed-system') {
+  // info 自定义工具（非 preset）：按 name 薄委托，不做 installed-system 拒绝（自定义工具无系统探测）
+  if (!preset) {
+    const result = await runPackageInstall(toolId, 'updating', targetVersion);
+    if (result.ok) {
+      await refreshSystemProbe();
+    }
+    return { data: result };
+  }
+  // info 系统安装不受面板托管（保留）：拒绝升级，避免 lay down shadow copy
+  const currentStates = await BinaryPreferenceStore.getToolStates();
+  if (currentStates[preset.id]?.installStatus === 'installed-system') {
     return {
       data: {
         ok: false,
@@ -204,21 +200,15 @@ export async function upgradeToolHandler({
       },
     };
   }
-  const result = await runPackageInstall(preset, 'updating', targetVersion);
-  // info 升级成功后失效系统探测缓存并刷新 shell 环境
+  // info 升级委托 runPackageInstall（互斥锁 + updating/installed/error 状态机；显式 target 时 upgradeTool 内建 mise prune 清理旧版本；含 installed 复验 + own latest 缓存失效）
+  const result = await runPackageInstall(preset.id, 'updating', targetVersion);
   if (result.ok) {
     await refreshSystemProbe();
-    // info 升级后清理废弃旧版本安装（尽力而为，失败不影响升级结果）
-    await prunePackage(preset.packageName, preset).catch(() => undefined);
-    // info 升级后失效最新版本缓存，下次查询按需刷新
-    invalidateLatestVersionCache(preset.packageName);
   }
-  return {
-    data: result,
-  };
+  return { data: result };
 }
 
-// info 移除工具（npm uninstall + 重置状态）
+// info 移除工具（mise 执行委托 BinaryManager；installed-system 拒绝保留；卸载后状态重置）
 export async function removeToolHandler({
   requestBody,
 }: {
@@ -226,13 +216,22 @@ export async function removeToolHandler({
 }): Promise<{ data: { ok: boolean; message?: string } }> {
   const { toolId } = requestBody.body;
   const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCliId];
+  // info 自定义工具（非 preset）：按 name 薄委托，不做 installed-system 拒绝；
+  // info 卸载后仅重置状态，不刷新系统探测缓存（自定义工具无系统探测）
   if (!preset) {
-    return { data: { ok: false, message: `未知的 CLI 工具: ${toolId}` } };
+    const result = await BinaryManager.removeTool(toolId);
+    if (!result.ok) {
+      return { data: result };
+    }
+    await BinaryPreferenceStore.setToolState(toolId, {
+      ...createEmptyState(),
+      installStatus: 'not-installed',
+    });
+    return { data: { ok: true } };
   }
-
-  // info 系统安装不受面板托管，拒绝卸载（对齐原版 system source 只读语义）
-  const currentConfigs = await CodeCliStore.getConfigs();
-  if (currentConfigs[preset.id]?.installStatus === 'installed-system') {
+  // info 系统安装不受面板托管（保留）：拒绝卸载，避免 lay down shadow copy
+  const currentStates = await BinaryPreferenceStore.getToolStates();
+  if (currentStates[preset.id]?.installStatus === 'installed-system') {
     return {
       data: {
         ok: false,
@@ -240,84 +239,46 @@ export async function removeToolHandler({
       },
     };
   }
-
-  // info fail-closed 预检：卸载属破坏性操作，先确认 mise 后端可读且无依赖牵连；
-  // info 扫描失败（mise 不可读/输出异常）时拒绝卸载，避免在状态不可确认时盲目执行 unuse/uninstall
-  let dependents: string[];
-  try {
-    dependents = await findDependentPackages(preset.packageName);
-  } catch (error) {
-    return {
-      data: {
-        ok: false,
-        message: `无法确认安装状态，已阻止卸载：${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      },
-    };
-  }
-  if (dependents.length > 0) {
-    return {
-      data: {
-        ok: false,
-        message: `存在依赖该 CLI 的已安装工具，无法安全卸载：${dependents.join('、')}`,
-      },
-    };
-  }
-
-  // info 卸载（外部进程调用，不持有写队列）
-  const result = await uninstallPackage(preset.packageName, preset);
+  // info 卸载委托 BinaryManager（fail-closed 预检 / 依赖扫描 / 清理 / 复验残留全部内建）
+  const result = await BinaryManager.removeTool(preset.id);
   if (!result.ok) {
-    return { data: { ok: false, message: result.message } };
+    return { data: result };
   }
-
-  // info 卸载后验证：产物仍可探测 → 视为清理失败（对齐原版 cleanup_failed 语义）
-  const residual = await getInstalledVersion(preset);
-  if (residual) {
-    return {
-      data: {
-        ok: false,
-        message: '卸载未完全生效，仍检测到可执行文件，请稍后重试',
-      },
-    };
-  }
-
-  // info 重置状态：在写队列内读取最新 configs 后落库
-  await enqueueWrite(async () => {
-    const configs = await CodeCliStore.getConfigs();
-    configs[preset.id] = {
-      ...createEmptyState(),
-      installStatus: 'not-installed',
-    };
-    await CodeCliStore.saveConfigs(configs);
+  // info 重置状态（保留）：卸载后置 not-installed（setToolState 内部写队列串行化，与安装状态写天然互斥）
+  await BinaryPreferenceStore.setToolState(preset.id, {
+    ...createEmptyState(),
+    installStatus: 'not-installed',
   });
-  // info 卸载成功后失效系统探测缓存并刷新 shell 环境，避免残留旧探测结果
   await refreshSystemProbe();
-
   return { data: { ok: true } };
 }
 
-// info 检测已安装版本（读全局 bin 目录下可执行文件）
+// info 检测已安装版本（委托 BinaryManager，mise ls --json 实时查询）
+// info 无条件按 name 查询：preset 命中时 preset.id === toolId 行为等价；自定义工具同样按 name 查询
 export async function checkVersionHandler({
   requestBody,
 }: {
   requestBody: { body: { toolId: string } };
 }): Promise<{ data: { version: string | null } }> {
-  const preset = CODE_CLI_TOOL_PRESET_MAP[requestBody.body.toolId as CodeCliId];
-  if (!preset) return { data: { version: null } };
-  return { data: { version: await getInstalledVersion(preset) } };
+  return {
+    data: {
+      version: await BinaryManager.getInstalledVersion(requestBody.body.toolId),
+    },
+  };
 }
 
-// info 检测 npm 最新版本
+// info 检测 npm 最新版本（委托 BinaryManager，preset prerelease 特性内建）
+// info 无条件按 name 查询：preset 命中时 preset.id === toolId 行为等价；自定义工具同样按 name 查询
 export async function getLatestVersionHandler({
   requestBody,
 }: {
   requestBody: { body: { toolId: string } };
 }): Promise<{ data: { version: string | null } }> {
-  const preset = CODE_CLI_TOOL_PRESET_MAP[requestBody.body.toolId as CodeCliId];
-  if (!preset) return { data: { version: null } };
-  // info preset 透传 prerelease 查询特性（DSH 最新版本可能为预发布）
-  return { data: { version: await getLatestVersion(preset.packageName, preset) } };
+  return {
+    data: {
+      version: await BinaryManager.getLatestVersion(requestBody.body.toolId),
+    },
+  };
 }
 
 // info 获取可用终端列表（三平台 + 缓存）

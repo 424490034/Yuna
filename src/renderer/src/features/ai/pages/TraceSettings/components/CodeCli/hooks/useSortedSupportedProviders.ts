@@ -2,13 +2,13 @@
 // info 支持供应商排序 hook（虚拟条目置前 + 按 sortIndex 升序）
 import { useCallback, useMemo, useState } from 'react';
 import type { ProviderAccount } from '../../../../../../../features/openclaw/lib/providers';
-import type { CodeCliId, CodeCliToolState } from '../../../../../../../../../shared/types/codeCli';
+import type { CodeCliToolState } from '../../../../../../../../../shared/types/codeCli';
 
 // info hook 入参
 interface UseSortedSupportedProvidersOptions {
   providers: ProviderAccount[];
   currentToolState: CodeCliToolState;
-  selectedCliTool: CodeCliId;
+  selectedCliTool: string;
   filterProviders: (providers: ProviderAccount[]) => ProviderAccount[];
   reorderProviders: (providerIds: string[]) => Promise<void>;
   onReorderError: (error: unknown) => void;
@@ -31,7 +31,7 @@ export function useSortedSupportedProviders({
 } {
   // info 乐观排序（拖拽立即生效，持久化失败时回滚）
   const [optimisticProviderOrder, setOptimisticProviderOrder] = useState<{
-    toolId: CodeCliId;
+    toolId: string;
     ids: string[];
   } | null>(null);
 

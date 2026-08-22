@@ -96,6 +96,8 @@ import FeatureRouter from './ai/feature';
 import ScheduledTaskRouter from './ai/scheduledTask';
 // info 编码 CLI 配置管理 - 子路由
 import CodeCliRouter from './ai/codeCli';
+// info 二进制偏好存储 - 子路由
+import BinaryPreferenceRouter from './ai/binaryPreference';
 // info Agent Session 会话管理 - 子路由
 import AgentSessionRouter from './ai/agentSession';
 
@@ -554,6 +556,7 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...FeatureRouter,
   ...ScheduledTaskRouter,
   ...CodeCliRouter,
+  ...BinaryPreferenceRouter,
   ...AgentSessionRouter,
   ...ChannelsRouter,
   ...GatewayRouter,

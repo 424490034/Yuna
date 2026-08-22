@@ -4,7 +4,6 @@
 import type { ReactNode } from 'react';
 import styled from 'styled-components';
 import { LoadingOutlined } from '@ant-design/icons';
-import { CodeCli } from '../../../../../../../../../shared/types/codeCli';
 import { Color } from '../../../../../../../styles/Color';
 import { FontSize } from '../../../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../../../styles/FontWeight';
@@ -15,9 +14,9 @@ export interface CodeCliSidebarProps {
   // info 工具选项列表
   tools: readonly CliToolOption[];
   // info 当前选中的工具
-  selectedCliTool: CodeCli;
+  selectedCliTool: string;
   // info 切换工具回调
-  onSelectTool: (tool: CodeCli) => void;
+  onSelectTool: (tool: string) => void;
   // info 工具版本状态表
   statuses: Record<string, VersionStatus>;
   // info 安装中的工具集合
@@ -174,6 +173,7 @@ export function CodeCliSidebar({
                 key={tool.value}
                 type="button"
                 $selected={isSelected}
+                aria-selected={isSelected}
                 onClick={() => onSelectTool(tool.value)}
               >
                 <ToolIcon>

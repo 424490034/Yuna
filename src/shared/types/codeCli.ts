@@ -162,8 +162,8 @@ export interface CliConnectionAuditResult {
   onDisk?: { baseUrl: string | null; model: string | null };
 }
 
-// info 存储值：per-tool map
-export type CodeCliConfigs = Partial<Record<CodeCliId, CodeCliToolState>>;
+// info 存储值：per-tool map（键放宽 string：自定义工具名为非枚举值，5.4 起运行链路已 string 化）
+export type CodeCliConfigs = Partial<Record<string, CodeCliToolState>>;
 
 // info 终端应用枚举
 export enum TerminalApp {
@@ -273,7 +273,8 @@ export function getCliConfigTargets(cliTool: string): readonly CliConfigTarget[]
 }
 
 // info provider-less 工具（无模型选择，引导 CLI 内手动登录）
-export const PROVIDERLESS_CLI_TOOLS: ReadonlySet<CodeCliId> = new Set([
+// info 放宽 ReadonlySet<string>：自定义工具亦视为 provider-less，可被 string 入参命中
+export const PROVIDERLESS_CLI_TOOLS: ReadonlySet<string> = new Set([
   CodeCli.QODER_CLI,
   CodeCli.GITHUB_COPILOT_CLI,
 ]);
@@ -296,7 +297,8 @@ export function isApiGatewayProviderId(id: string): boolean {
 }
 
 // info 可走自身登录（own-login）的工具（显示「使用 CLI 自身登录」虚拟条目）
-export const LOGIN_CAPABLE_CLI_TOOLS: ReadonlySet<CodeCliId> = new Set([
+// info 放宽 ReadonlySet<string>：selectedCliTool 放宽 string 后 .has 参数类型对齐
+export const LOGIN_CAPABLE_CLI_TOOLS: ReadonlySet<string> = new Set([
   CodeCli.CLAUDE_CODE,
   CodeCli.OPENAI_CODEX,
   CodeCli.GEMINI_CLI,
@@ -306,7 +308,8 @@ export const LOGIN_CAPABLE_CLI_TOOLS: ReadonlySet<CodeCliId> = new Set([
 ]);
 
 // info 可接入本地 API 网关的工具（显示「本地 API 网关」虚拟条目；DSH 支持 gateway/direct 双模式）
-export const GATEWAY_CAPABLE_CLI_TOOLS: ReadonlySet<CodeCliId> = new Set([
+// info 放宽 ReadonlySet<string>：selectedCliTool 放宽 string 后 .has 参数类型对齐
+export const GATEWAY_CAPABLE_CLI_TOOLS: ReadonlySet<string> = new Set([
   CodeCli.CLAUDE_CODE,
   CodeCli.OPENAI_CODEX,
   CodeCli.GEMINI_CLI,

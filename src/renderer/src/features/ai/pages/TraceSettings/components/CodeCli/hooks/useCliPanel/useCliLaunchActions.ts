@@ -7,7 +7,6 @@ import {
   CodeCli,
   CliProviderConfig,
 } from '../../../../../../../../../../shared/types/codeCli';
-import type { CodeCliId } from '../../../../../../../../../../shared/types/codeCli';
 import { useLaunchCodeCliTool } from '../../../../../../../../apis/aiRuntime/codeCli';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../../../../shared/data/presets/codeCliTools';
 import type { CodeToolMeta } from '../../types';
@@ -20,7 +19,7 @@ type LaunchToolFn = ReturnType<typeof useLaunchCodeCliTool>[1];
 
 // info 安装/启动类操作依赖集合
 interface UseCliLaunchActionsDeps {
-  selectedCliTool: CodeCli;
+  selectedCliTool: string;
   // info 是否 DSH 工具（卸载前先停止托管服务）
   isDeepSeekHarnessTool: boolean;
   // info DSH 停止回调（返回是否停止成功；失败则中止卸载）
@@ -37,9 +36,9 @@ interface UseCliLaunchActionsDeps {
   setDirectory: (dir: string) => Promise<void>;
   selectFolder: () => Promise<string | null>;
   refreshConfigs: () => Promise<void>;
-  install: (toolId: CodeCliId) => Promise<void>;
-  upgrade: (toolId: CodeCliId) => Promise<void>;
-  remove: (toolId: CodeCliId) => Promise<boolean>;
+  install: (toolId: string) => Promise<void>;
+  upgrade: (toolId: string) => Promise<void>;
+  remove: (toolId: string) => Promise<boolean>;
   launchTool: LaunchToolFn;
 }
 
@@ -123,7 +122,8 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
   // info 启动工具（组装启动参数并调用后端；gateway 走网关转发，own-login 不注入凭据）
   const handleLaunch = useCallback(async () => {
     if (!directory || !activeMeta) return;
-    const preset = CODE_CLI_TOOL_PRESET_MAP[selectedCliTool];
+    // info preset 映射键为 CodeCli 枚举，string 入参索引需适配
+    const preset = CODE_CLI_TOOL_PRESET_MAP[selectedCliTool as CodeCli];
     // info 网关模式：真实 key 不落盘，model 转 providerId:model 地址格式
     const gatewayProviderId =
       isCurrentGateway &&
@@ -172,7 +172,7 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
 
   // info own-login 去登录：拉起终端执行 CLI 登录流（loginFlow 固定 /login，不注入凭据）
   const handleLogin = useCallback(async () => {
-    const preset = CODE_CLI_TOOL_PRESET_MAP[selectedCliTool];
+    const preset = CODE_CLI_TOOL_PRESET_MAP[selectedCliTool as CodeCli];
     if (!preset || !activeMeta) return;
     // info 登录流也需要有效工作目录（后端做存在性校验），未设置时引导用户先选择
     if (!directory) {

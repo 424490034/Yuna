@@ -7,6 +7,7 @@ import {
   PROVIDERLESS_CLI_TOOLS,
 } from '../../../../../../shared/types/codeCli';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../shared/data/presets/codeCliTools';
+import { TOOL_NAME_RE } from '../../../../../../shared/data/presets/binaryTools';
 import { launchTool } from '../../../../aiRuntime/codeCli/launcher';
 import {
   stripModelProviderPrefix,
@@ -25,12 +26,23 @@ export async function launchToolHandler({
 }): Promise<{ data: { success: boolean; message?: string } }> {
   const input = requestBody.body;
   const preset = CODE_CLI_TOOL_PRESET_MAP[input.toolId as CodeCliId];
-  if (!preset)
-    return {
-      data: { success: false, message: `未知的 CLI 工具: ${input.toolId}` },
-    };
-  // info 可执行文件名白名单：拒绝绕过 preset 指定任意命令，防止注入执行
-  if (input.executable !== preset.executable)
+  // info 自定义工具（非 preset）：toolId 即 customDef.name（前端 selectedCliTool），
+  // info 校验 executable 与 toolId 一致防注入；同时拒绝既非 preset 也非合法自定义 name 的未知工具名
+  if (!preset) {
+    if (input.executable !== input.toolId)
+      return {
+        data: {
+          success: false,
+          message: `可执行文件名不匹配: ${input.executable}`,
+        },
+      };
+    if (!TOOL_NAME_RE.test(input.toolId))
+      return {
+        data: { success: false, message: `未知的 CLI 工具: ${input.toolId}` },
+      };
+  }
+  // info 可执行文件名白名单：拒绝绕过 preset 指定任意命令，防止注入执行（preset 分支保留原校验）
+  if (preset && input.executable !== preset.executable)
     return {
       data: {
         success: false,
@@ -47,7 +59,8 @@ export async function launchToolHandler({
     };
   }
   // info 懒安装前置：未装则自动安装（npm 全局装可达分钟级），失败时返回可读错误不拉起
-  const installCheck = await ensureToolInstalled(preset);
+  // info 自定义工具 executable fallback = name（ensureToolInstalled 内 probeSystemExecutable(name)）
+  const installCheck = await ensureToolInstalled(input.toolId, preset?.executable);
   if (!installCheck.ok)
     return { data: { success: false, message: installCheck.message } };
   // info 判定来源：系统 PATH 命中时不注入平台隔离 env（对齐原版 availability.source=system 语义）
@@ -62,7 +75,7 @@ export async function launchToolHandler({
     return {
       data: await launchTool(
         { ...input, parameters: loginParam, providerId: undefined, modelId: undefined },
-        buildLaunchEnv(preset, null, undefined, false),
+        buildLaunchEnv(preset ?? null, null, undefined, false),
         { isSystemInstall },
       ),
     };
@@ -111,14 +124,15 @@ export async function launchToolHandler({
   // info 非网关常规启动校验（对齐原版：provider-less / own-login / 网关 豁免，其余要求 provider + model）
   // info 避免缺 provider/model 时静默无凭据拉起终端，用户误以为配置已生效
   if (!input.gateway) {
-    const isProviderless = PROVIDERLESS_CLI_TOOLS.has(input.toolId as CodeCliId);
+    // info 自定义工具视为 provider-less：跳过 provider/model 校验，直接走 LaunchDialog 启动
+    const isProviderless = PROVIDERLESS_CLI_TOOLS.has(input.toolId) || !preset;
     const isOwnLogin = input.providerId === CLI_OWN_LOGIN_PROVIDER_ID;
     if (!isProviderless && !isOwnLogin) {
       if (!input.providerId && !resolved) {
         return {
           data: {
             success: false,
-            message: `未指定模型供应商，请先在「${preset.name}」面板启用供应商`,
+            message: `未指定模型供应商，请先在「${preset?.name ?? input.toolId}」面板启用供应商`,
           },
         };
       }
@@ -137,7 +151,7 @@ export async function launchToolHandler({
         return {
           data: {
             success: false,
-            message: `未指定模型，请先在「${preset.name}」面板选择模型`,
+            message: `未指定模型，请先在「${preset?.name ?? input.toolId}」面板选择模型`,
           },
         };
       }
@@ -159,7 +173,7 @@ export async function launchToolHandler({
     data: await launchTool(
       launchInput,
       buildLaunchEnv(
-        preset,
+        preset ?? null,
         launchResolved,
         input.gateway ? undefined : rawModelId,
         input.gateway === true,

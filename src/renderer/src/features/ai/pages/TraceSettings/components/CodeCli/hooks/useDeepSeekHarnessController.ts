@@ -17,7 +17,7 @@ const STATUS_POLL_MS = 5000;
 // info 控制器入参
 interface UseDeepSeekHarnessControllerOptions {
   // info 当前选中的 CLI 工具
-  selectedCliTool: CodeCli;
+  selectedCliTool: string;
   // info 当前启用的 provider id（网关虚拟条目判断模式）
   currentProviderId: string | null;
   // info 当前启用的 provider 配置（含 modelId 与 DSH 设置）

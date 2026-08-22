@@ -75,8 +75,10 @@ function isValidConfigsShape(raw: unknown): raw is CodeCliConfigs {
 }
 
 /**
- * 编码 CLI 配置 SQLite 存储
- * 使用单行模式（id=1）存储整个配置对象
+ * 编码 CLI 配置 SQLite 存储（降级为一次性兼容读）
+ * 业务读写已全部迁移至 BinaryPreferenceStore（Task 4.3）
+ * 本类仅保留 getConfigs 作为迁移源（migrateFromCodeCliStoreIfNeeded）
+ * saveConfigs 仅供 getConfigs 内部 legacy 自改写与测试种子数据使用
  */
 class CodeCliStoreClass extends ListModel {
   modelKey = StoreStorageKey.CodeCliStore;
@@ -153,11 +155,6 @@ class CodeCliStoreClass extends ListModel {
         .onConflict('id')
         .merge({ config: configJson, updateTime: now });
     });
-  }
-
-  /** 旧结构迁移：首读时自动回写新结构（幂等） */
-  async migrateLegacyConfigIfNeeded(): Promise<void> {
-    await this.getConfigs();
   }
 }
 

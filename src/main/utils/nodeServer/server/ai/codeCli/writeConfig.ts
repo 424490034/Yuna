@@ -1,6 +1,6 @@
 // info 编码 CLI 配置写入 handler（结构化输入 → builders → 事务写入，写队列串行化）
 
-import { CodeCliStore } from '../../../store/ai/codeCli';
+import { BinaryPreferenceStore } from '../../../store/ai/binaryPreference';
 import {
   getCliConfigTargets,
   isFileConfiguredCli,
@@ -168,7 +168,7 @@ export async function writeConfigFilesHandler({
       data: { success: false, message: '缺少 providerId 或 apiKey 参数' },
     };
   if (!modelValue && providerId && !noPrimaryModel) {
-    const configs = await CodeCliStore.getConfigs();
+    const configs = await BinaryPreferenceStore.getToolStates();
     // info store 中的 modelId 为模型目录完整 id，同样剥离 provider 前缀
     modelValue = stripModelProviderPrefix(
       configs[preset.id]?.providers?.[providerId]?.modelId ?? '',

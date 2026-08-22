@@ -1,10 +1,10 @@
 // info 编码 CLI 后端共享运行时：写队列 / provider 解析 / 网关覆盖 / 启动 env / 安装状态机
 
 import { aiLogger } from '../../../../logger';
-import { CodeCliStore } from '../../../store/ai/codeCli';
+import { BinaryManager } from '../../../../binary/BinaryManager';
+import { BinaryPreferenceStore } from '../../../store/ai/binaryPreference';
 import { CodeCli } from '../../../../../../shared/types/codeCli';
 import type {
-  CodeCliId,
   CodeCliToolPreset,
   CodeCliToolState,
   InstallStatus,
@@ -12,11 +12,6 @@ import type {
 } from '../../../../../../shared/types/codeCli';
 import { getProviderService } from '../../../../openclaw/services/providers/provider-service';
 import { getApiKey } from '../../../../openclaw/utils/secure-storage';
-import {
-  installPackage,
-  getInstalledVersion,
-  invalidateLatestVersionCache,
-} from '../../../../aiRuntime/codeCli/packageManager';
 import { probeSystemExecutable } from '../../../../aiRuntime/codeCli/systemProbe';
 import { withoutTrailingApiVersion } from '../../../../aiRuntime/codeCli/configRender';
 // info gemini 网关哨兵地址格式化（网关解析侧统一剥离）
@@ -36,14 +31,14 @@ export function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
 
 // info 安装互斥锁：同一工具并发安装/升级时排队执行，
 // info 避免两个 npm install 并发写同一 prefix 互相踩踏（npm 自身锁冲突/状态机交错）
-const installLocks = new Map<CodeCliId, Promise<unknown>>();
+const installLocks = new Map<string, Promise<unknown>>();
 
 /**
  * 在工具级安装锁内执行任务（后到者等待先到者完成后才执行）
  * info 锁链始终吞错，排队者不被前一个失败影响；仅当自身是链尾时清理，避免误删后续排队者的锁
  */
 async function withInstallLock<T>(
-  toolId: CodeCliId,
+  toolId: string,
   task: () => Promise<T>,
 ): Promise<T> {
   const prev = installLocks.get(toolId) ?? Promise.resolve();
@@ -142,8 +137,8 @@ export async function resolveToolProvider(
 ): Promise<ResolvedProviderConfig | null> {
   let pid = providerId;
   if (!pid) {
-    const configs = await CodeCliStore.getConfigs();
-    pid = configs[toolId as CodeCliId]?.current ?? undefined;
+    const states = await BinaryPreferenceStore.getToolStates();
+    pid = states[toolId]?.current ?? undefined;
   }
   return pid ? resolveProviderConfig(pid) : null;
 }
@@ -200,12 +195,14 @@ export function applyGatewayOverride(
 // info key 与 baseUrl 独立判断：网关模式下 key 可能为空，仅注入 baseUrl 亦可用
 // info gateway：gemini 网关模式强制 GOOGLE_GENAI_API_VERSION=v1beta（本地网关仅服务 /v1beta）
 export function buildLaunchEnv(
-  preset: CodeCliToolPreset,
+  preset: CodeCliToolPreset | null,
   resolved: ResolvedProviderConfig | null,
   modelOverride?: string,
   gateway = false,
 ): Record<string, string> {
   const env: Record<string, string> = {};
+  // info 自定义工具无 preset：不注入 provider 凭证/平台开关，返回空 env（null 短路避免 preset.id 崩溃）
+  if (!preset) return env;
   if (preset.id === CodeCli.OPEN_CODE) env.OPENCODE_DISABLE_AUTOUPDATE = 'true';
   if (preset.id === CodeCli.GEMINI_CLI) env.GEMINI_CLI_TRUST_WORKSPACE = 'true';
   if (!resolved) return env;
@@ -242,34 +239,34 @@ export function buildLaunchEnv(
 }
 
 // info 落库安装状态：保存失败（磁盘满等）时回退 error 状态再保存一次，避免 installStatus 永久卡在 installing/updating
-// info 在写队列内读取最新 configs，避免旧快照覆盖其他并发写操作
+// info 在写队列内读取最新 states，避免旧快照覆盖其他并发写操作
 export async function saveInstallStatus(
-  toolId: CodeCliId,
+  toolId: string,
   status: InstallStatus,
   version?: string,
   errorMessage?: string,
 ): Promise<boolean> {
   return enqueueWrite(async () => {
-    const configs = await CodeCliStore.getConfigs();
-    const prev = configs[toolId] ?? createEmptyState();
-    configs[toolId] = { ...prev, installStatus: status };
+    const states = await BinaryPreferenceStore.getToolStates();
+    const prev = states[toolId] ?? createEmptyState();
+    const next: CodeCliToolState = { ...prev, installStatus: status };
     if (version !== undefined) {
-      configs[toolId].version = version;
+      next.version = version;
     }
     // info 持久化安装失败原因：进入 error 时记录 message，其余状态清空历史错误
     if (errorMessage !== undefined) {
-      configs[toolId].installError = errorMessage;
+      next.installError = errorMessage;
     } else if (status !== 'error') {
-      configs[toolId].installError = undefined;
+      next.installError = undefined;
     }
     try {
-      await CodeCliStore.saveConfigs(configs);
+      await BinaryPreferenceStore.setToolState(toolId, next);
       return true;
     } catch {
       // info 保存失败：回退 error 状态后重试保存一次，保证状态机闭合
-      configs[toolId] = { ...configs[toolId]!, installStatus: 'error' };
+      next.installStatus = 'error';
       try {
-        await CodeCliStore.saveConfigs(configs);
+        await BinaryPreferenceStore.setToolState(toolId, next);
         return false;
       } catch {
         // info 磁盘持续不可写，放弃兜底交由上层感知失败
@@ -279,40 +276,40 @@ export async function saveInstallStatus(
   });
 }
 
-// info 安装编排：标记中间态 → 安装 → 回读版本 → 落库（安装与升级共用）
-// info 仅状态落库进入写队列，npm install（最长 15min）不持有写队列，避免阻塞其他配置写操作
+// info 安装编排：标记中间态 → 安装 → 落库（安装与升级共用）
+// info 仅状态落库进入写队列，安装（最长 15min）不持有写队列，避免阻塞其他配置写操作
 // info targetVersion：定向安装版本（升级/重试时保留原目标），未指定则 latest
+// info name 通用化：preset 传 preset.id，自定义工具传 customDef.name（均按 name 委托 BinaryManager）
 export async function runPackageInstall(
-  preset: CodeCliToolPreset,
+  name: string,
   pendingStatus: 'installing' | 'updating',
   targetVersion?: string,
 ): Promise<{ ok: boolean; message?: string; version?: string }> {
   // info P1-4: 同工具安装/升级互斥 — 并发点击安装时排队执行，避免 npm 并发写 prefix 与状态机交错
-  return withInstallLock(preset.id, async () => {
-    if (!(await saveInstallStatus(preset.id, pendingStatus))) {
+  return withInstallLock(name, async () => {
+    if (!(await saveInstallStatus(name, pendingStatus))) {
       return { ok: false, message: '保存安装状态失败，请检查磁盘空间' };
     }
-
-    const pkgSpec = targetVersion ? `${preset.packageName}@${targetVersion}` : preset.packageName;
-    // info preset 透传安装特性（DSH 需 prerelease/shell-out）
-    const install = await installPackage(pkgSpec, preset);
+    // info 按 pendingStatus 分流：installing → installTool；updating → upgradeTool（显式 target 时其内建 mise prune 清理旧版本）
+    const install =
+      pendingStatus === 'updating'
+        ? targetVersion
+          ? await BinaryManager.upgradeTool(name, { targetVersion })
+          : await BinaryManager.upgradeTool(name)
+        : targetVersion
+          ? await BinaryManager.installTool(name, { targetVersion })
+          : await BinaryManager.installTool(name);
     if (!install.ok) {
       // info 持久化失败原因（重启后错误行仍在，对齐原版 failed operation）
-      await saveInstallStatus(preset.id, 'error', undefined, install.message);
+      await saveInstallStatus(name, 'error', undefined, install.message);
       return { ok: false, message: install.message };
     }
-    const version = await getInstalledVersion(preset);
-    if (!version) {
-      // info 安装后版本回读为空（bin 缺失/损坏/超时）：标记 error 而非 installed
-      // info （对齐原版“安装后必须验证产物”语义，避免“装完但不可运行”被误报成功）
-      const msg = '安装完成但未检测到可执行文件，请重试';
-      await saveInstallStatus(preset.id, 'error', undefined, msg);
-      return { ok: false, message: msg };
-    }
-    if (!(await saveInstallStatus(preset.id, 'installed', version))) {
+    // info 版本取 installTool 返回值：其内建 afterFact 复验已保证 requested 命中（applied），
+    // info 无 version 为已装 no-op（磁盘已装且无 target），亦视为就绪放行
+    if (!(await saveInstallStatus(name, 'installed', install.version))) {
       return { ok: false, message: '安装成功但保存状态失败，请检查磁盘空间' };
     }
-    return { ok: true, version };
+    return { ok: true, version: install.version };
   });
 }
 
@@ -320,33 +317,35 @@ export async function runPackageInstall(
 // info 返回 source 标注命中来源：托管安装（隔离目录/自动安装）为 managed，系统 PATH 命中为 system
 // info 优先级对齐原版 availability.source 语义：托管安装优先于系统 PATH（双装时启动托管版）
 // info 严格 null 视为未装触发安装；探测异常（undefined/throw）时按 store 状态兜底，installed 不阻塞、其余触发安装
+// info name 通用化：preset 传 preset.id + preset.executable；自定义工具传 customDef.name（executable fallback = name）
 export async function ensureToolInstalled(
-  preset: CodeCliToolPreset,
+  name: string,
+  executable?: string,
 ): Promise<{ ok: boolean; message?: string; source: 'managed' | 'system' }> {
   let version: string | null | undefined;
   try {
-    version = await getInstalledVersion(preset);
+    // info 版本判断改用 BinaryManager.getInstalledVersion：内部走 mise ls --json 实时事实查询，
+    // info 不再依赖持久化版本做决策（磁盘是事实源）
+    version = await BinaryManager.getInstalledVersion(name);
   } catch {
     version = undefined;
   }
-  // info 已装（探测到版本）或探测异常但 store 记录已装：直接放行（隔离安装 → 托管）
+  // info 已装（实时探测到版本）或探测异常但 store 记录已装：直接放行（隔离安装 → 托管）
   if (version) return { ok: true, source: 'managed' };
   if (version === undefined) {
-    const configs = await CodeCliStore.getConfigs();
-    if (configs[preset.id]?.installStatus === 'installed')
+    const states = await BinaryPreferenceStore.getToolStates();
+    if (states[name]?.installStatus === 'installed')
       return { ok: true, source: 'managed' };
   }
   // info 未装：系统 PATH 已有安装时放行并回填来源（避免启动前再装一份，对齐原版 External-satisfied no-op）
-  const sysPath = await probeSystemExecutable(preset.executable);
+  const sysPath = await probeSystemExecutable(executable ?? name);
   if (sysPath) {
-    await saveInstallStatus(preset.id, 'installed-system');
+    await saveInstallStatus(name, 'installed-system');
     return { ok: true, source: 'system' };
   }
-  // info 未装：走既有安装编排（互斥锁 + 状态机 + 版本回读），产物为托管安装
-  const result = await runPackageInstall(preset, 'installing');
+  // info 未装：走既有安装编排（互斥锁 + 状态机），产物为托管安装
+  const result = await runPackageInstall(name, 'installing');
   if (result.ok) {
-    // info 懒安装成功后失效最新版本缓存，保证面板后续查询为最新
-    invalidateLatestVersionCache(preset.packageName);
     return { ok: true, source: 'managed' };
   }
   // info 安装失败：ok=false 时 source 无实际语义，补全类型占位

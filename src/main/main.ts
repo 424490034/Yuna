@@ -122,7 +122,7 @@ import { KnowledgeSearchService } from './utils/ai/tools/repository/KnowledgeSea
 // info 知识库存储（生命周期管理）
 import { AIKnowledgeStore } from './utils/nodeServer/store/ai/knowledge';
 // info 二进制文件管理服务
-import { initBinaryManager } from './utils/binary/BinaryManager';
+import { initBinaryManager } from './utils/binary/binaryUnpacker';
 import { warmupNetworkOptimization } from './utils/openclaw/utils/uv-env';
 import {
   createMainWindowFocusState,
@@ -231,6 +231,11 @@ export const getAssetPath = (...paths: string[]): string => {
 
   return path.join(RESOURCES_PATH, ...paths);
 };
+
+// 调试专用：允许通过环境变量隔离 userData，避免与运行中的实例产生单实例锁冲突
+if (process.env.YUNA_DEBUG_USER_DATA) {
+  app.setPath('userData', path.resolve(process.cwd(), process.env.YUNA_DEBUG_USER_DATA));
+}
 
 // 请求单实例锁
 const gotTheLock = app.requestSingleInstanceLock();

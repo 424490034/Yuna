@@ -8,6 +8,7 @@ import {
   CliProviderConfig,
   PROVIDERLESS_CLI_TOOLS,
 } from '../../../../../../../../../../shared/types/codeCli';
+import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../../../../shared/data/presets/codeCliTools';
 import type { ProviderAccount } from '../../../../../../../../features/openclaw/lib/providers';
 import { CLI_TOOLS } from '../../constants/cliTools';
 import { useOpenClawGatewayController } from '../useOpenClawGatewayController';
@@ -21,7 +22,7 @@ type ProviderMetaResolver = (
 
 // info 派生状态输入
 interface UseCliDerivedInput {
-  selectedCliTool: CodeCli;
+  selectedCliTool: string;
   currentProviderId: string | null;
   currentProviderConfig: CliProviderConfig | null;
   providerConfigs: Record<string, CliProviderConfig>;
@@ -42,16 +43,19 @@ export function useCliDerived(input: UseCliDerivedInput) {
     openclawGateway,
   } = input;
 
-  // info 当前工具元信息（转为 CodeToolMeta 结构）
+  // info 当前工具元信息（转为 CodeToolMeta 结构；自定义工具无 CLI_TOOLS 条目，构造通用 meta）
   const activeMeta = useMemo<CodeToolMeta | undefined>(() => {
     const tool = CLI_TOOLS.find((candidate) => candidate.value === selectedCliTool);
-    if (!tool) return undefined;
-    return { id: tool.value, label: tool.label, icon: tool.icon };
+    if (tool) return { id: tool.value, label: tool.label, icon: tool.icon };
+    // info 自定义工具：id/label = customDef.name，无品牌图标（侧栏/版本卡兜底图标展示）
+    return { id: selectedCliTool, label: selectedCliTool, icon: null };
   }, [selectedCliTool]);
-  // info 是否 provider-less 工具（Qoder/Copilot，CLI 内登录）
-  const isProviderless = PROVIDERLESS_CLI_TOOLS.has(selectedCliTool);
   // info 是否 OpenClaw 工具（gateway 快捷卡片，不走安装/版本/供应商链路）
   const isOpenClawTool = selectedCliTool === CodeCli.OPENCLAW;
+  // info 是否自定义工具（非 preset 即自定义；DSH 等 preset 命中为 false）
+  const isCustomTool = !isOpenClawTool && !CODE_CLI_TOOL_PRESET_MAP[selectedCliTool as CodeCli];
+  // info 是否 provider-less 工具（Qoder/Copilot 或自定义工具，跳过 provider/model 校验）
+  const isProviderless = PROVIDERLESS_CLI_TOOLS.has(selectedCliTool) || isCustomTool;
   // info 是否 DeepSeek Harness 工具（托管 Web 服务，启停/打开 UI 走专属控制器）
   const isDeepSeekHarnessTool = selectedCliTool === CodeCli.DEEPSEEK_HARNESS;
   // info 当前启用的是否 own-login 虚拟条目（CLI 自身登录，无需模型）

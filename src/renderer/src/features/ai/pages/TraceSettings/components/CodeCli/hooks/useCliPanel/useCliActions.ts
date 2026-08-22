@@ -5,7 +5,6 @@ import { message } from 'antd';
 import {
   CLI_API_GATEWAY_PROVIDER_ID,
   CLI_OWN_LOGIN_PROVIDER_ID,
-  CodeCli,
   CliProviderConfig,
 } from '../../../../../../../../../../shared/types/codeCli';
 import type { ProviderAccount } from '../../../../../../../../features/openclaw/lib/providers';
@@ -22,7 +21,7 @@ type ClearConfigFn = ReturnType<typeof useClearCodeCliConfig>[1];
 
 // info 启用/切换类操作依赖集合
 interface UseCliActionsDeps {
-  selectedCliTool: CodeCli;
+  selectedCliTool: string;
   // info 是否 DSH 工具（配置由 DSH 服务自身管理，停用不清理受管配置文件）
   isDeepSeekHarnessTool: boolean;
   currentProviderId: string | null;
@@ -36,7 +35,7 @@ interface UseCliActionsDeps {
   setEditingProvider: (provider: ProviderAccount | null) => void;
   setGatewayConfigOpen: (open: boolean) => void;
   setLaunchOpen: (open: boolean) => void;
-  selectTool: (tool: CodeCli) => void;
+  selectTool: (tool: string) => void;
   writeConfig: WriteConfigFn;
   clearConfig: ClearConfigFn;
 }
@@ -170,7 +169,7 @@ export function useCliActions(deps: UseCliActionsDeps) {
 
   // info 切换工具：清理弹窗/编辑态，避免配置错写入其他工具
   const handleSelectTool = useCallback(
-    (tool: CodeCli) => {
+    (tool: string) => {
       setEditingProvider(null);
       setLaunchOpen(false);
       setGatewayConfigOpen(false);

@@ -282,6 +282,8 @@ export enum StoreStorageKey {
   AIAuthProfilesStore = 'AI_AUTH_PROFILES_STORE',
   // info OpenClaw配置
   OpenClawControlStore = 'OPENCLAW_CONTROL_STORE',
+  // info Binary 工具偏好存储（customTools / toolStates）
+  BinaryPreferenceStore = 'BINARY_PREFERENCE_STORE',
   // info AI对话主表
   AIConversationStore = 'AI_CONVERSATION_STORE',
   // info AI对话消息子表

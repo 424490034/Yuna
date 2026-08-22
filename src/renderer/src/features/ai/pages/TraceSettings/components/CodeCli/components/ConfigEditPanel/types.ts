@@ -1,8 +1,5 @@
 // info 配置编辑面板类型定义（Claude 模式 / 模型元信息 / 提交参数 / 面板接口）
-import type {
-  CliProviderConfig,
-  CodeCliId,
-} from '../../../../../../../../../../shared/types/codeCli';
+import type { CliProviderConfig } from '../../../../../../../../../../shared/types/codeCli';
 import type { ProviderAccount } from '../../../../../../../../features/openclaw/lib/providers';
 
 // info Claude 模型模式（common 主模型 / detailed 角色模型）
@@ -43,7 +40,7 @@ export interface ConfigEditPanelProps {
   // info 工具名称
   toolName: string;
   // info 当前 CLI 工具（工具参数表单按工具渲染）
-  cliTool: CodeCliId;
+  cliTool: string;
   // info 正在编辑的供应商
   provider: ProviderAccount | null;
   // info 该供应商已有配置

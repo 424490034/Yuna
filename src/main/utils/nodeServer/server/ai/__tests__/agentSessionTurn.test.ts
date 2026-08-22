@@ -179,12 +179,16 @@ describe('agentSessionTurn IPC handlers', () => {
         buildRequest({
           sessionId: 'session-6',
           message: 'Steer 消息',
+          skills: ['skill-1', 'sub-agent'],
+          cwd: '/workspace',
         }) as never,
       );
 
       expect(mockService.enqueueUserMessage).toHaveBeenCalledWith(
         'session-6',
         'Steer 消息',
+        ['skill-1', 'sub-agent'],
+        '/workspace',
       );
       expect(result.data).toEqual({ success: true });
     });

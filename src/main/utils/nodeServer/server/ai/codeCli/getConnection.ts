@@ -14,7 +14,7 @@ import {
   piApiName,
   withoutTrailingApiVersion,
 } from '../../../../aiRuntime/codeCli/configRender';
-import { CodeCliStore } from '../../../store/ai/codeCli';
+import { BinaryPreferenceStore } from '../../../store/ai/binaryPreference';
 import {
   resolveProviderConfig,
   stripModelProviderPrefix,
@@ -48,7 +48,7 @@ export async function getConnectionHandler({
   const { toolId } = requestBody.body;
   if (!toolId || !isFileConfiguredCli(toolId)) return { data: { matches: null } };
 
-  const configs = await CodeCliStore.getConfigs();
+  const configs = await BinaryPreferenceStore.getToolStates();
   const state = configs[toolId];
   const currentProviderId = state?.current ?? null;
   if (!currentProviderId || currentProviderId === CLI_OWN_LOGIN_PROVIDER_ID) {

@@ -11,8 +11,7 @@ import {
   ExclamationCircleOutlined,
   StopOutlined,
 } from '@ant-design/icons';
-import { CodeCli } from '../../../../../../../../../../shared/types/codeCli';
-import { CLI_TOOLS } from '../../constants/cliTools';
+import { CLI_TOOLS, CUSTOM_TOOL_ICON } from '../../constants/cliTools';
 import type { VersionStatus } from '../../types';
 import { GatewayCard } from './GatewayCard';
 import {
@@ -20,6 +19,9 @@ import {
   CardHeader,
   CardWrapper,
   ErrorRow,
+  FactBadgeDanger,
+  FactBadgeWarning,
+  FactHintRow,
   InfoArea,
   InstallingRow,
   NameRow,
@@ -36,7 +38,7 @@ import {
 // info 版本状态卡接口
 export interface VersionStatusCardProps {
   // info 工具 ID
-  toolId: CodeCli;
+  toolId: string;
   // info 工具名称
   toolName: string;
   // info 版本状态
@@ -106,8 +108,11 @@ export function VersionStatusCard({
   gatewayBusy = false,
   onOpenDashboard,
 }: VersionStatusCardProps) {
-  // info 工具图标组件（按工具 ID 从常量表查找）
-  const toolIcon = useMemo(() => CLI_TOOLS.find((tool) => tool.value === toolId)?.icon, [toolId]);
+  // info 工具图标组件（按工具 ID 从常量表查找；自定义工具无条目时兜底通用图标）
+  const toolIcon = useMemo(
+    () => CLI_TOOLS.find((tool) => tool.value === toolId)?.icon ?? CUSTOM_TOOL_ICON,
+    [toolId],
+  );
   // info 图标组件大写命名，满足 JSX 组件渲染要求
   const IconComponent = toolIcon;
   // info 是否已安装
@@ -120,6 +125,11 @@ export function VersionStatusCard({
   const launchDisabledHintId = useId();
   // info 启动按钮不可用（未运行且不可启动）
   const launchUnavailable = !running && !canLaunch;
+  // info 卸载阻断：conflict 多版本并存或存在依赖者时禁用（阻断文案优先依赖说明）
+  const blockRemove = status.applicationFact?.status === 'conflict' || !!status.uninstallBlockReason;
+  const removeBlockReason =
+    status.uninstallBlockReason ??
+    (status.applicationFact?.status === 'conflict' ? '检测到多版本并存，无法安全卸载，请手动清理' : undefined);
 
   // info gateway 模式（OpenClaw 工具：不走安装/版本链路，渲染启停 + 仪表盘）
   if (gatewayMode) {
@@ -154,6 +164,14 @@ export function VersionStatusCard({
             )}
             {isInstalled && !canUpgrade && !status.isSystemInstalled && !displayError && (
               <UpToDateBadge>已是最新</UpToDateBadge>
+            )}
+            {status.applicationFact?.status === 'broken' && (
+              // info 安装异常徽标（应用事实：安装残留/二进制损坏）
+              <FactBadgeWarning>安装异常</FactBadgeWarning>
+            )}
+            {status.applicationFact?.status === 'conflict' && (
+              // info 多版本并存徽标（应用事实：多版本残留，需手动清理）
+              <FactBadgeDanger>多版本并存</FactBadgeDanger>
             )}
           </NameRow>
           <VersionRow>
@@ -194,17 +212,19 @@ export function VersionStatusCard({
             </Button>
           )}
           {isInstalled && onRemove && !status.isSystemInstalled && (
-            // info 卸载按钮（系统安装不受托管，不渲染；aria-label 供读屏识别纯图标按钮）
-            <Button
-              type="text"
-              size="small"
-              danger
-              icon={<DeleteOutlined />}
-              onClick={onRemove}
-              disabled={busy}
-              aria-label={`卸载 ${toolName}`}
-              title={`卸载 ${toolName}`}
-            />
+            // info 卸载按钮（系统安装不受托管，不渲染；阻断时禁用并展示 tooltip 说明）
+            <Tooltip title={blockRemove ? removeBlockReason : undefined}>
+              <Button
+                type="text"
+                size="small"
+                danger
+                icon={<DeleteOutlined />}
+                onClick={onRemove}
+                disabled={busy || blockRemove}
+                aria-label={`卸载 ${toolName}`}
+                title={blockRemove ? removeBlockReason : `卸载 ${toolName}`}
+              />
+            </Tooltip>
           )}
           {isInstalled && (
             // info 启动/停止按钮（未选择模型时禁用并提示；有提示时用 aria-disabled 保持可聚焦供读屏读取）
@@ -258,6 +278,14 @@ export function VersionStatusCard({
           <ExclamationCircleOutlined /> 安装失败：{displayError}
           <ViewDetail>查看详情</ViewDetail>
         </ErrorRow>
+      )}
+      {status.applicationFact?.status === 'broken' && (
+        // info 安装异常提示（应用事实：安装残留，建议重装恢复完整功能）
+        <FactHintRow>检测到安装残留，建议重装以恢复完整功能</FactHintRow>
+      )}
+      {status.applicationFact?.status === 'conflict' && (
+        // info 多版本并存提示（应用事实：需手动清理）
+        <FactHintRow $danger>检测到多版本并存，请手动清理</FactHintRow>
       )}
     </CardWrapper>
   );

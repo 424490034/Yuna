@@ -1,18 +1,18 @@
 // info 编码 CLI 前端 UI 类型定义
 // info 编码 CLI 面板公共类型定义
 import type { ComponentType } from 'react';
-import type { CodeCliId } from '../../../../../../../../shared/types/codeCli';
+import type { BinaryApplication } from '../../../../../../../../shared/types/binary';
 
-// info 工具元信息（Sidebar / ContentPanel 展示用）
+// info 工具元信息（Sidebar / ContentPanel 展示用；id 支持自定义工具名）
 export interface CodeToolMeta {
-  id: CodeCliId;
+  id: string;
   label: string;
   icon: ComponentType | null | undefined;
 }
 
-// info 工具选项（CLI_TOOLS 元素，label 为中文展示文案）
+// info 工具选项（CLI_TOOLS 元素，label 为中文展示文案；value 支持自定义工具名）
 export interface CliToolOption {
-  value: CodeCliId;
+  value: string;
   label: string;
   icon: ComponentType;
 }
@@ -37,4 +37,8 @@ export interface VersionStatus {
   latest: string | null;
   canUpgrade: boolean;
   operation?: CliToolOperation;
+  // info 应用事实（实时观察：applied/absent/broken/conflict/unknown，安装残留/多版本并存检测）
+  applicationFact?: BinaryApplication;
+  // info 卸载阻断原因（依赖命中说明；存在时卸载按钮禁用）
+  uninstallBlockReason?: string;
 }

@@ -21,7 +21,7 @@ import { getOpenClawDir, getOpenClawEntryPath } from './paths';
 import { logger } from './logger';
 import { UPDATE_USER_PATH_SCRIPT_PATH } from '../../../config/config';
 import { getMiseNodeExecutablePath, getMiseNodeBinDir } from '../../binary/binaryEnv';
-import { ensureMiseNodeReady } from '../../binary/BinaryManager';
+import { ensureMiseNodeReady } from '../../binary/binaryUnpacker';
 import { prependPathEntry } from './env-path';
 
 // ── Quoting helpers ──────────────────────────────────────────────────────────

@@ -65,6 +65,26 @@ export const UpToDateBadge = styled.span`
   background: ${Color.SuccessBg};
 `;
 
+// info 事实徽标（警示色：broken 安装异常，背景复用警示橙半透明底）
+export const FactBadgeWarning = styled.span`
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: ${FontSize.XXSmall};
+  color: ${Color.Warning};
+  background: ${Color.StampPendingBg};
+`;
+
+// info 事实徽标（危险色：conflict 多版本并存，背景复用危险红半透明底）
+export const FactBadgeDanger = styled.span`
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: ${FontSize.XXSmall};
+  color: ${Color.Error};
+  background: ${Color.BackgroundRed};
+`;
+
 // info 版本信息行
 export const VersionRow = styled.div`
   display: flex;
@@ -120,6 +140,17 @@ export const ViewDetail = styled.span`
   margin-left: 8px;
   text-decoration: underline;
   text-underline-offset: 2px;
+`;
+
+// info 应用事实提示行（broken 警示 / conflict 危险，非点击）
+export const FactHintRow = styled.div<{ $danger?: boolean }>`
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: ${FontSize.Small};
+  line-height: 1.6;
+  color: ${(props) => (props.$danger ? Color.Error : Color.Warning)};
+  background: ${(props) => (props.$danger ? Color.BackgroundRed : Color.StampPendingBg)};
 `;
 
 // info gateway 状态文字（运行中高亮成功色）

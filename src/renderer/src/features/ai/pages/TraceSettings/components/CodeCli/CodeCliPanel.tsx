@@ -15,7 +15,6 @@ import { CodeCliSidebar } from './components/CodeCliSidebar';
 import { ConfigEditPanel } from './components/ConfigEditPanel';
 import { GatewayConfigModal } from './components/GatewayConfigModal';
 import { LaunchDialog } from './components/LaunchDialog';
-import { CLI_TOOLS } from './constants/cliTools';
 
 // info 面板容器（左侧 Sidebar + 右侧 ContentPanel）
 const PanelWrapper = styled.div`
@@ -57,6 +56,8 @@ export function CodeCliPanel() {
     models,
     makeModelFilter,
     modelsLoading,
+    sidebarTools,
+    onCustomToolsChanged,
     handlers,
   } = useCliPanel();
 
@@ -105,7 +106,7 @@ export function CodeCliPanel() {
   return (
     <PanelWrapper>
       <CodeCliSidebar
-        tools={CLI_TOOLS}
+        tools={sidebarTools}
         selectedCliTool={selectedCliTool}
         onSelectTool={handlers.selectTool}
         statuses={statuses}
@@ -146,6 +147,7 @@ export function CodeCliPanel() {
         connectionMismatch={connectionMismatch}
         claudeLoginStatus={claudeLoginStatus}
         onLogin={handlers.login}
+        onCustomToolsChanged={onCustomToolsChanged}
       />
       <ConfigEditPanel
         open={!!editingProvider}

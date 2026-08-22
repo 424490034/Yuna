@@ -71,7 +71,7 @@ import { runGatewayStartupSequence } from './startup-orchestrator';
 import { buildGatewayHealthSummary } from '../utils/gateway-health';
 import { DeployService } from '../../nodeServer/server/ai/aiKK/services/deployService';
 import { existsSync } from 'fs';
-import { ensureMiseNodeReady } from '../../binary/BinaryManager';
+import { ensureMiseNodeReady } from '../../binary/binaryUnpacker';
 import { getMiseNodeExecutablePath } from '../../binary/binaryEnv';
 
 export type GatewayHealthState = 'healthy' | 'degraded' | 'unresponsive';

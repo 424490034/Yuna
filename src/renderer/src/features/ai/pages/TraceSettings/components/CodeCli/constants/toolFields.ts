@@ -1,5 +1,4 @@
 // info 编码 CLI 工具参数表单字段定义（枚举值与后端 configBuilders/sanitize 白名单保持一致）
-import type { CodeCliId } from '../../../../../../../../../shared/types/codeCli';
 
 // info 权限/审批模式枚举（取值与后端 src/main/utils/aiRuntime/codeCli/permissionModes.ts 一致）
 export const CLAUDE_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'] as const;
@@ -59,7 +58,7 @@ export const REASONING_EFFORT_OPTIONS: Record<string, string> = {
 };
 
 // info 是否支持工具参数可视化表单（basic 区）
-export function hasToolFields(cliTool: CodeCliId): boolean {
+export function hasToolFields(cliTool: string): boolean {
   return new Set([
     'claude-code',
     'openai-codex',

@@ -8,7 +8,6 @@ import {
   useRemoveCodeCliTool,
   useUpgradeCodeCliTool,
 } from '../../../../../../../apis/aiRuntime/codeCli';
-import type { CodeCliId } from '../../../../../../../../../shared/types/codeCli';
 
 // info 安装/升级操作模式
 type InstallMode = 'install' | 'upgrade';
@@ -28,7 +27,7 @@ export function useCliToolInstall() {
   // info 安装/升级共用流程：标记 busy → 调后端 → 成功 toast → 清理 busy
   // info targetVersion：升级定向版本（失败重试保留原目标，对齐原版 Retry 语义）
   const runInstallTool = useCallback(
-    async (toolId: CodeCliId, mode: InstallMode, targetVersion?: string) => {
+    async (toolId: string, mode: InstallMode, targetVersion?: string) => {
       const setBusy = mode === 'upgrade' ? setUpgradingTools : setInstallingTools;
       const label = mode === 'upgrade' ? '升级' : '安装';
       setBusy((prev) => new Set(prev).add(toolId));
@@ -59,17 +58,17 @@ export function useCliToolInstall() {
   );
 
   // info 安装工具
-  const install = useCallback((toolId: CodeCliId) => runInstallTool(toolId, 'install'), [runInstallTool]);
+  const install = useCallback((toolId: string) => runInstallTool(toolId, 'install'), [runInstallTool]);
 
   // info 升级工具（定向升级到指定目标版本；失败重试沿用同一目标）
   const upgrade = useCallback(
-    (toolId: CodeCliId, targetVersion?: string) => runInstallTool(toolId, 'upgrade', targetVersion),
+    (toolId: string, targetVersion?: string) => runInstallTool(toolId, 'upgrade', targetVersion),
     [runInstallTool],
   );
 
   // info 卸载工具（失败返回 false，由调用方决定是否保留 provider 配置）
   const remove = useCallback(
-    async (toolId: CodeCliId): Promise<boolean> => {
+    async (toolId: string): Promise<boolean> => {
       try {
         const res = await removeTool({ data: { toolId } });
         if (!res.data?.data?.ok) {
