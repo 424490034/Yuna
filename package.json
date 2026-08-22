@@ -41,6 +41,7 @@
   "scripts": {
     "dev": "vite",
     "start": "vite > output.txt 2>&1",
+    "start:debug": "cross-env YUNA_DEBUG_CDP_PORT=9222 YUNA_DEBUG_USER_DATA=node_modules/.cache/yuna-debug-userdata vite",
     "build": "node --max-old-space-size=8192 node_modules/vite/bin/vite.js build",
     "lint": "cross-env NODE_ENV=development node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js . --ext .js,.jsx,.ts,.tsx --cache --cache-location node_modules/.cache/eslint/",
     "lint:fix": "cross-env NODE_ENV=development node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js . --ext .js,.jsx,.ts,.tsx --fix --cache --cache-location node_modules/.cache/eslint/",
@@ -134,7 +135,8 @@
       "^electron$": "<rootDir>/.erb/mocks/electron.cjs",
       "^@ant-design/colors/es/generate$": "<rootDir>/node_modules/.pnpm/@ant-design+colors@8.0.1/node_modules/@ant-design/colors/lib/generate.js",
       "^@ant-design/colors$": "<rootDir>/node_modules/.pnpm/@ant-design+colors@8.0.1/node_modules/@ant-design/colors/lib/index.js",
-      "^pkce-challenge$": "<rootDir>/node_modules/.pnpm/pkce-challenge@5.0.1/node_modules/pkce-challenge/dist/index.node.cjs"
+      "^pkce-challenge$": "<rootDir>/node_modules/.pnpm/pkce-challenge@5.0.1/node_modules/pkce-challenge/dist/index.node.cjs",
+      "^@lobehub/icons$": "<rootDir>/.erb/mocks/lobehub-icons.tsx"
     },
     "setupFiles": [
       "./.erb/scripts/check-build-exists.ts",
@@ -360,6 +362,7 @@
     "@fortawesome/free-solid-svg-icons": "^6.4.2",
     "@fortawesome/react-fontawesome": "^0.2.0",
     "@larksuite/openclaw-lark": "2026.7.9",
+    "@lobehub/icons": "^5.16.0",
     "@napi-rs/canvas": "^1.0.0",
     "@openclaw/codex": "2026.7.1",
     "@openclaw/discord": "2026.7.1",

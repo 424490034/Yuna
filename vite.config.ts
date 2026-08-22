@@ -45,7 +45,18 @@ export default defineConfig({
       {
         entry: resolve(__dirname, 'src/main/main.ts'),
         onstart(options) {
-          options.startup();
+          // info 调试专用：当设置了 YUNA_DEBUG_CDP_PORT 时，向 Electron 注入远程调试端口，
+          // info 供外部 agent 通过 CDP 连接驱动真实页面（配合 pnpm start:debug 使用）
+          const debugPort = process.env.YUNA_DEBUG_CDP_PORT;
+          if (debugPort) {
+            options.startup([
+              '.',
+              '--no-sandbox',
+              `--remote-debugging-port=${debugPort}`,
+            ]);
+          } else {
+            options.startup();
+          }
         },
         vite: {
           customLogger,
