@@ -36,6 +36,11 @@ export interface BuildConfigContext {
     | 'anthropic-messages'
     | 'google-gemini';
   configBlob?: Record<string, unknown>;
+  // info 平台 MCP 目录注入产物（异步 handler 读取 store 后注入；map=对象映射方言、list=数组方言，builder 内与用户配置合并，用户优先）
+  platformMcp?: {
+    map?: Record<string, unknown>;
+    list?: unknown[];
+  };
   // info 网关模式：真实 key 不落盘，gemini 需强制 v1beta
   gateway?: boolean;
 }

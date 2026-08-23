@@ -19,8 +19,9 @@
  */
 
 const { Arch } = require('electron-builder');
-const { existsSync } = require('fs');
+const { existsSync, readFileSync, realpathSync } = require('fs');
 const { join } = require('path');
+const { createRequire } = require('module');
 const { verifyBundledBinaries, downloadForPlatform } = require('./download-binaries.js');
 
 // 所有支持的预构建平台包列表
@@ -223,6 +224,77 @@ function assertPrebuiltPackages(platform, arch) {
 }
 
 /**
+ * 解析包的 package.json 清单（沿 require 解析路径逐级查找）
+ */
+function resolvePackageManifest(packageName, require_) {
+  const paths = require_.resolve.paths(packageName) ?? [];
+  for (const searchPath of paths) {
+    const candidate = join(searchPath, ...packageName.split('/'), 'package.json');
+    if (!existsSync(candidate)) continue;
+    const manifestPath = realpathSync(candidate);
+    return { manifest: JSON.parse(readFileSync(manifestPath, 'utf8')), manifestPath };
+  }
+  return null;
+}
+
+/**
+ * 收集 DSH 运行时完整依赖闭包
+ * 从 @yuan-platform/dsh-bridge 出发递归遍历 dependencies/optionalDependencies/peerDependencies，
+ * 非可选 peer 缺失时直接报错（DSH 子进程运行时加载需要完整闭包）
+ */
+function collectDshRuntimePackageNames(projectRoot) {
+  const rootRequire = createRequire(join(projectRoot, 'package.json'));
+  const packageNames = new Set();
+  const requiredPeers = new Set();
+  const visitedManifests = new Set();
+
+  const visit = (packageName, require_, optional = false) => {
+    const resolved = resolvePackageManifest(packageName, require_);
+    if (!resolved) {
+      if (optional) return;
+      throw new Error(`Missing DSH runtime package ${packageName}`);
+    }
+
+    packageNames.add(packageName);
+    if (visitedManifests.has(resolved.manifestPath)) return;
+    visitedManifests.add(resolved.manifestPath);
+
+    const packageRequire = createRequire(resolved.manifestPath);
+    for (const dependency of Object.keys(resolved.manifest.dependencies ?? {})) {
+      visit(dependency, packageRequire);
+    }
+    for (const dependency of Object.keys(resolved.manifest.optionalDependencies ?? {})) {
+      visit(dependency, packageRequire, true);
+    }
+    for (const peer of Object.keys(resolved.manifest.peerDependencies ?? {})) {
+      if (!resolved.manifest.peerDependenciesMeta?.[peer]?.optional) requiredPeers.add(peer);
+    }
+  };
+
+  visit('@yuan-platform/dsh-bridge', rootRequire);
+
+  const missingPeers = [...requiredPeers].filter((peer) => !packageNames.has(peer)).sort();
+  if (missingPeers.length) {
+    throw new Error(`Missing production DSH peer dependencies: ${missingPeers.join(', ')}`);
+  }
+
+  return [...packageNames].sort();
+}
+exports.collectDshRuntimePackageNames = collectDshRuntimePackageNames;
+
+/**
+ * 生成 DSH 依赖闭包的 asarUnpack 通配模式
+ * 覆盖顶层 node_modules 与 pnpm 嵌套 node_modules 两种位置
+ */
+function buildDshAsarUnpackPatterns(projectRoot) {
+  return collectDshRuntimePackageNames(projectRoot).flatMap((packageName) => [
+    `node_modules/${packageName}/**`,
+    `node_modules/**/node_modules/${packageName}/**`,
+  ]);
+}
+exports.buildDshAsarUnpackPatterns = buildDshAsarUnpackPatterns;
+
+/**
  * 默认导出：electron-builder beforePack hook
  */
 exports.default = async function (context) {
@@ -290,6 +362,21 @@ exports.default = async function (context) {
     // 没有 files 配置时，创建默认配置
     context.packager.config.files = [{ filter: ['**/*', ...excludePatterns] }];
   }
+
+  // 5. 注入 DSH 运行时依赖闭包的 asarUnpack 规则
+  // DSH 子进程需要从文件系统直接 require 完整依赖闭包，必须解包到 app.asar.unpacked
+  const projectRoot = join(__dirname, '..');
+  const configuredAsarUnpack = context.packager.config.asarUnpack;
+  const dshAsarUnpack = buildDshAsarUnpackPatterns(projectRoot);
+  context.packager.config.asarUnpack = [
+    ...(Array.isArray(configuredAsarUnpack)
+      ? configuredAsarUnpack
+      : configuredAsarUnpack
+        ? [configuredAsarUnpack]
+        : []),
+    ...dshAsarUnpack,
+  ];
+  console.log(`[before-pack] ✅ 已注入 ${dshAsarUnpack.length / 2} 个 DSH 运行时依赖包的 asarUnpack 规则`);
 
   console.log(`[before-pack] ✅ 已添加 ${excludePatterns.length} 条排除规则`);
 };

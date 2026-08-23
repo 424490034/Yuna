@@ -16,6 +16,7 @@ import {
   buildConfigFiles,
   validateExistingConfigsParseable,
 } from '../../../../aiRuntime/codeCli/configBuilders';
+import { buildPlatformMcpForCli } from '../../../../aiRuntime/codeCli/configBuilders/mcp';
 import { buildOwnLoginFiles } from '../../../../aiRuntime/codeCli/configOwnLogin';
 import {
   writeConfigFiles as writeConfigFilesTx,
@@ -236,6 +237,8 @@ export async function writeConfigFilesHandler({
   // info 写回防护：磁盘配置语法错误时中止，避免解析为空后覆盖清空用户原有配置
   const parseError = validateExistingConfigsParseable(existing);
   if (parseError) return { data: { success: false, message: parseError } };
+  // info 平台 MCP 目录分方言投影（读取失败返回空不影响写入），所有文件型受管 CLI 均注入
+  const platformMcp = await buildPlatformMcpForCli(preset.id);
   const configFiles = buildConfigFiles(
     {
       preset,
@@ -252,6 +255,7 @@ export async function writeConfigFilesHandler({
       },
       apiProtocol: apiProtocol ?? undefined,
       configBlob: config,
+      platformMcp,
       gateway: gateway === true,
     },
     existing,

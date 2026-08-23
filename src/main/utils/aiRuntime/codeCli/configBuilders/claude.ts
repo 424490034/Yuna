@@ -12,6 +12,7 @@ import {
   withoutTrailingApiVersion,
 } from '../configRender';
 import { sanitizeClaudeConfigBlob } from '../sanitize';
+import { mergeMcpServers } from './mcp';
 import type { BuildConfigContext, ExistingContent } from './context';
 import type { CliConfigWriteFile } from './context';
 
@@ -54,5 +55,18 @@ export function buildClaudeFiles(
     merged.permissions = nextPermissions;
   else delete merged.permissions;
   merged.env = { ...existingEnv, ...envBlock };
+  // info mcpServers 合并：磁盘已有 → 平台 MCP 目录投影 → 用户 blob（优先级递增），保留用户在 CLI 侧手写的非冲突 server
+  const baseMcpServers = asRecord(base.mcpServers);
+  const userMcpServers = asRecord(userBlob.mcpServers);
+  const platformMcpServers = asRecord(ctx.platformMcp?.map);
+  const mergedMcpServers = mergeMcpServers(
+    Object.keys(userMcpServers).length > 0 ? userMcpServers : undefined,
+    {
+      ...baseMcpServers,
+      ...platformMcpServers,
+    },
+  );
+  if (mergedMcpServers) merged.mcpServers = mergedMcpServers;
+  else delete merged.mcpServers;
   return [{ target: 'claude-settings', content: renderJson(merged) }];
 }

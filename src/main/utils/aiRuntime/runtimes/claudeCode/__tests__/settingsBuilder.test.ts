@@ -69,6 +69,7 @@ import {
   buildSystemPrompt,
   buildToolPermissions,
   resetApiKeyRotatorRegistry,
+  buildMcpServers,
 } from '../settingsBuilder';
 
 // info M5: workspace 技能发现（静态导入避免 require）
@@ -1905,5 +1906,86 @@ describe('buildClaudeCodeSessionSettings gateway 路由 env 注入', () => {
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }
+  });
+});
+
+// info MCP 投影修复: buildMcpServers 传输类型/名称清洗/重名处理
+describe('buildMcpServers MCP 服务器投影', () => {
+  // info 辅助：构造 MCP 配置
+  const makeConfig = (overrides: Record<string, unknown>): never =>
+    ({
+      id: 'test-id',
+      name: 'test-server',
+      transport: 'stdio',
+      autoStart: false,
+      autoApproveTools: [],
+      disabledTools: [],
+      disabledAutoApproveTools: [],
+      isTrusted: true,
+      sortOrder: 0,
+      isActive: true,
+      ...overrides,
+    }) as never;
+
+  // info 测试用例 1: stdio 传输显式声明 type: 'stdio'
+  it('stdio 传输输出 type: stdio', async () => {
+    const result = await buildMcpServers([
+      makeConfig({ name: 'fs', transport: 'stdio', command: 'npx' }),
+    ]);
+    expect(result?.fs).toEqual({ type: 'stdio', command: 'npx' });
+  });
+
+  // info 测试用例 2: streamableHttp 传输映射为 type: 'http'（不再误用 sse）
+  it('streamableHttp 传输输出 type: http', async () => {
+    const result = await buildMcpServers([
+      makeConfig({
+        name: 'remote',
+        transport: 'streamableHttp',
+        baseUrl: 'https://example.com/mcp',
+      }),
+    ]);
+    expect(result?.remote).toEqual({
+      type: 'http',
+      url: 'https://example.com/mcp',
+    });
+  });
+
+  // info 测试用例 3: sse 传输保持 type: 'sse'
+  it('sse 传输输出 type: sse', async () => {
+    const result = await buildMcpServers([
+      makeConfig({
+        name: 'legacy',
+        transport: 'sse',
+        baseUrl: 'https://example.com/sse',
+      }),
+    ]);
+    expect(result?.legacy).toEqual({ type: 'sse', url: 'https://example.com/sse' });
+  });
+
+  // info 测试用例 4: 含特殊字符的名称被清洗为合法键
+  it('特殊字符名称被清洗', async () => {
+    const result = await buildMcpServers([
+      makeConfig({ name: 'my server (1)!', transport: 'stdio', command: 'npx' }),
+    ]);
+    expect(Object.keys(result ?? {})).toEqual(['my-server-1']);
+  });
+
+  // info 测试用例 5: 清洗后重名追加序号后缀，不静默覆盖
+  it('重名服务器追加序号后缀', async () => {
+    const result = await buildMcpServers([
+      makeConfig({ name: 'a b', transport: 'stdio', command: 'cmd1' }),
+      makeConfig({ name: 'a/b', transport: 'stdio', command: 'cmd2' }),
+    ]);
+    expect(Object.keys(result ?? {}).sort()).toEqual(['a-b', 'a-b-2']);
+    expect(result?.['a-b']).toMatchObject({ command: 'cmd1' });
+    expect(result?.['a-b-2']).toMatchObject({ command: 'cmd2' });
+  });
+
+  // info 测试用例 6: 无任何可用传输信息时跳过该 server（不再静默产出空配置）
+  it('缺传输配置的 server 被跳过', async () => {
+    const result = await buildMcpServers([
+      makeConfig({ name: 'broken', transport: 'stdio', command: undefined }),
+    ]);
+    expect(result).toBeUndefined();
   });
 });

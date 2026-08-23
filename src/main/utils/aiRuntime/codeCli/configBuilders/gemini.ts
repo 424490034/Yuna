@@ -13,6 +13,7 @@ import {
 } from '../configRender';
 import { parseDotenv, renderDotenvFile } from '../dotenv';
 import { sanitizeGeminiConfigBlob } from '../sanitize';
+import { mergeMcpServerList } from './mcp';
 import type { BuildConfigContext, ExistingContent } from './context';
 import type { CliConfigWriteFile } from './context';
 
@@ -45,6 +46,12 @@ export function buildGeminiFiles(
     ...security,
     auth: { ...asRecord(security.auth), selectedType: 'gemini-api-key' },
   };
+  // info 平台 MCP 注入：mcpServers 数组按 name 去重合并（磁盘已有优先，平台同名让步）
+  settings.mcpServers = mergeMcpServerList(
+    Array.isArray(settingsBase.mcpServers) ? settingsBase.mcpServers : undefined,
+    ctx.platformMcp?.list,
+  );
+  if ((settings.mcpServers as unknown[]).length === 0) delete settings.mcpServers;
   return [
     { target: 'gemini-env', content: renderDotenvFile(envMap, envText) },
     { target: 'gemini-settings', content: renderJson(settings) },

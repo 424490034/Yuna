@@ -17,6 +17,7 @@ import {
 } from '../configRender';
 import { sanitizeCodexConfigBlob } from '../sanitize';
 import { codexPermissionModeToConfig } from '../permissionModes';
+import { mergeMcpServers } from './mcp';
 import type { BuildConfigContext, ExistingContent } from './context';
 import type { CliConfigWriteFile } from './context';
 
@@ -96,6 +97,15 @@ export function buildCodexFiles(
   }
   if (typeof options.reasoningEffort === 'string')
     merged.model_reasoning_effort = options.reasoningEffort;
+  // info 平台 MCP 注入：mcp_servers 表合并（磁盘已有 → 平台目录，平台同名让步已有）
+  const baseMcpServers = asRecord(existingToml.mcp_servers);
+  const platformMcpServers = asRecord(ctx.platformMcp?.map);
+  const mergedMcpServers = mergeMcpServers(
+    Object.keys(baseMcpServers).length > 0 ? baseMcpServers : undefined,
+    platformMcpServers,
+  );
+  if (mergedMcpServers) merged.mcp_servers = mergedMcpServers;
+  else delete merged.mcp_servers;
 
   const authBase = parseJson(existing['codex-auth'] ?? '{}');
   const authText = renderJson({

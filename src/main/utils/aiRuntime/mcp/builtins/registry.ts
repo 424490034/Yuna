@@ -69,6 +69,13 @@ class BuiltinMcpRegistryClass {
     return this.entries.has(builtinId);
   }
 
+  // info 获取已连接的 server 实例（供运行时桥接复用）
+  getServer(
+    builtinId: string,
+  ): import('@modelcontextprotocol/sdk/server/mcp.js').McpServer | undefined {
+    return this.entries.get(builtinId)?.server;
+  }
+
   // info 获取 client 侧 transport(供 createTransport inMemory 分支注入)
   getClientTransport(builtinId: string): Transport {
     const entry = this.entries.get(builtinId);

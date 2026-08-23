@@ -105,7 +105,8 @@ export async function assertAgentStoragePath(agentsDataRoot: string, targetPath:
 }
 
 // info 确保 Agent 存储路径是根目录下的真实目录
-async function ensureAgentStorageDirectory(agentsDataRoot: string, targetPath: string): Promise<void> {
+// info 导出供 dsh 工具结果投影等模块复用（二进制附件物化）
+export async function ensureAgentStorageDirectory(agentsDataRoot: string, targetPath: string): Promise<void> {
   // info 确保根目录存在
   await mkdir(path.resolve(agentsDataRoot), { recursive: true });
   // info 验证目标路径安全性
