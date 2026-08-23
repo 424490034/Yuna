@@ -1,7 +1,0 @@
-feat(mcp): 外部 MCP server 桥接与编码 CLI 分方言 MCP 注入
-
-- 新增 createExternalMcpBridgeServer：外部 server（stdio/sse/http）进程内代理，ListTools 只读共享缓存、冷缓存非阻塞连接、tools/list_changed 通知、进度/取消透传
-- buildAgentMcpServers 扩展支持外部 server 桥接（未信任 stdio 跳过、重名让步）
-- 7 个编码 CLI（claude/codex/opencode/gemini/qwen/kimi/pi）按各方言投影注入平台 MCP 目录
-- claudeCode settingsBuilder 的 MCP server 构建修复
-- 补充 externalMcpBridge/configBuilders/settingsBuilder 测试
