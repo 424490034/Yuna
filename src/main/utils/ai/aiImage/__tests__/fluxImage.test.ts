@@ -66,7 +66,8 @@ describe('FluxImageAgent - 上游状态码透传', () => {
 
   // info 上游 2xx 应正常返回 JSON 数据
   it('getTask 上游 200 应返回数据', async () => {
-    global.fetch = jest.fn().mockResolvedValue({
+    // info 使用 spyOn 替代直接赋值，保持 fetch 类型完整（含 preconnect 等属性）
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
       status: 200,
       statusText: 'OK',
