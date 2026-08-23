@@ -13,6 +13,7 @@ import { readFileSync, existsSync, mkdirSync, rmSync, cpSync, writeFileSync, rea
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
@@ -106,6 +107,42 @@ function shouldCopySkillFile(srcPath) {
   if (base === '.git') return false;
   if (base === '.subset.tar') return false;
   return true;
+}
+
+/**
+ * 计算技能目录内容哈希（sha256），用于运行时检测技能内容变更
+ * 递归收集所有文件的相对路径与内容，按路径排序后统一哈希
+ * 文件的新增、删除、修改均可被感知
+ */
+function computeSkillContentHash(dir) {
+  const hash = createHash('sha256');
+  const files = [];
+
+  // info 递归收集文件列表，跳过无关目录
+  const walk = (current, relative) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      if (entry.name === '.git' || entry.name === '.subset.tar') continue;
+      const rel = relative ? `${relative}/${entry.name}` : entry.name;
+      const abs = join(current, entry.name);
+      if (entry.isDirectory()) {
+        walk(abs, rel);
+      } else if (entry.isFile()) {
+        files.push({ rel, abs });
+      }
+    }
+  };
+
+  walk(dir, '');
+  files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+
+  // info 路径与内容一起参与哈希，确保结构性变更也能感知
+  for (const file of files) {
+    hash.update(file.rel);
+    hash.update('\0');
+    hash.update(readFileSync(file.abs));
+    hash.update('\0');
+  }
+  return hash.digest('hex');
 }
 
 /**
@@ -296,7 +333,11 @@ function copyRemoteSkillsFromCache(manifestSkills, outputLock) {
       throw new Error(`Missing cache lock entry for skill "${entry.slug}". Run "pnpm run skills:update" first.`);
     }
 
-    outputLock.skills.push(lockedSkill);
+    outputLock.skills.push({
+      ...lockedSkill,
+      // info 内容哈希供运行时「差异即更新」比对
+      contentHash: computeSkillContentHash(targetDir),
+    });
     console.log(`   OK (cache) ${entry.slug}`);
   }
 }
@@ -324,6 +365,8 @@ function copyLocalSkillsToOutput(outputLock) {
       version: 'local',
       source: 'local',
       sourceDir,
+      // info 内容哈希供运行时「差异即更新」比对
+      contentHash: computeSkillContentHash(targetDir),
     });
 
     console.log(`   OK (local) ${slug}`);
