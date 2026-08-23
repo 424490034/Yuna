@@ -123,16 +123,35 @@ function cleanupKnownRuntimeJunk(rootDir, platform, arch) {
 }
 
 // ── General cleanup ──────────────────────────────────────────────────────────
+// 运行时无关文件清理规则（复制过滤与目录清理共用，保证最终产物状态一致）
+const REMOVE_DIRS = new Set([
+  'test', 'tests', '__tests__', '.github', 'examples', 'example',
+]);
+const REMOVE_FILE_EXTS = ['.d.ts', '.d.ts.map', '.js.map', '.mjs.map', '.ts.map', '.markdown'];
+const REMOVE_FILE_NAMES = new Set([
+  '.DS_Store', 'README.md', 'CHANGELOG.md', 'LICENSE.md', 'CONTRIBUTING.md',
+  'tsconfig.json', '.npmignore', '.eslintrc', '.prettierrc', '.editorconfig',
+]);
+
+// cpSync 过滤器：复制阶段直接跳过运行时无关文件
+// 与 cleanupUnnecessaryFiles 规则完全一致，省去「全量写入再删除」的双倍 I/O
+function runtimeCopyFilter(src) {
+  const base = basename(src);
+  let isDir = false;
+  try {
+    isDir = statSync(src).isDirectory();
+  } catch {
+    return false;
+  }
+  if (isDir) {
+    return !REMOVE_DIRS.has(base);
+  }
+  if (REMOVE_FILE_NAMES.has(base)) return false;
+  return !REMOVE_FILE_EXTS.some((ext) => base.endsWith(ext));
+}
+
 function cleanupUnnecessaryFiles(dir) {
   let removedCount = 0;
-  const REMOVE_DIRS = new Set([
-    'test', 'tests', '__tests__', '.github', 'examples', 'example',
-  ]);
-  const REMOVE_FILE_EXTS = ['.d.ts', '.d.ts.map', '.js.map', '.mjs.map', '.ts.map', '.markdown'];
-  const REMOVE_FILE_NAMES = new Set([
-    '.DS_Store', 'README.md', 'CHANGELOG.md', 'LICENSE.md', 'CONTRIBUTING.md',
-    'tsconfig.json', '.npmignore', '.eslintrc', '.prettierrc', '.editorconfig',
-  ]);
   function walk(currentDir) {
     let entries;
     try { entries = readdirSync(currentDir, { withFileTypes: true }); } catch { return; }
@@ -437,7 +456,7 @@ function bundlePlugin(nodeModulesRoot, npmName, destDir) {
   // 复制插件包本身
   if (existsSync(normWin(destDir))) rmSync(normWin(destDir), { recursive: true, force: true });
   mkdirSync(normWin(destDir), { recursive: true });
-  cpSync(normWin(realPluginPath), normWin(destDir), { recursive: true, dereference: true });
+  cpSync(normWin(realPluginPath), normWin(destDir), { recursive: true, dereference: true, filter: runtimeCopyFilter });
   // 通过 pnpm virtual store BFS 收集传递依赖
   const collected = new Map();
   const queue = [];
@@ -482,7 +501,7 @@ function bundlePlugin(nodeModulesRoot, npmName, destDir) {
     const d = join(destNM, pkgName);
     try {
       mkdirSync(normWin(dirname(d)), { recursive: true });
-      cpSync(normWin(rp), normWin(d), { recursive: true, dereference: true });
+      cpSync(normWin(rp), normWin(d), { recursive: true, dereference: true, filter: runtimeCopyFilter });
       count++;
     } catch (e) {
       console.warn(`[after-pack]   Skipped dep ${pkgName}: ${e.message}`);
@@ -526,7 +545,7 @@ module.exports = async function afterPack(context) {
   // 复制到 resources/openclaw/node_modules
   // 注意：openclaw 通过 extraResources 复制，不在 asar 中，所以不需要复制到 app.asar.unpacked
   console.log(`[after-pack] Copying ${depCount} openclaw dependencies to ${dest} ...`);
-  cpSync(src, dest, { recursive: true });
+  cpSync(src, dest, { recursive: true, filter: runtimeCopyFilter });
   console.log('[after-pack] ✅ openclaw node_modules copied.');
 
   // 2. 复制 bundled npm 生态（node_modules/npm、node_modules/corepack）
@@ -638,7 +657,7 @@ module.exports = async function afterPack(context) {
       // Copy to extension's own node_modules (for direct requires from extension code)
       const destExtNM = join(packExtDir, extEntry.name, 'node_modules');
       if (!existsSync(destExtNM)) {
-        cpSync(srcNM, destExtNM, { recursive: true });
+        cpSync(srcNM, destExtNM, { recursive: true, filter: runtimeCopyFilter });
       }
       extNMCount++;
 
@@ -656,13 +675,13 @@ module.exports = async function afterPack(context) {
             const destScoped = join(destPkg, scopeEntry.name);
             if (!existsSync(destScoped)) {
               mkdirSync(dirname(destScoped), { recursive: true });
-              cpSync(srcScoped, destScoped, { recursive: true });
+              cpSync(srcScoped, destScoped, { recursive: true, filter: runtimeCopyFilter });
               mergedPkgCount++;
             }
           }
         } else {
           if (!existsSync(destPkg)) {
-            cpSync(srcPkg, destPkg, { recursive: true });
+            cpSync(srcPkg, destPkg, { recursive: true, filter: runtimeCopyFilter });
             mergedPkgCount++;
           }
         }
