@@ -44,7 +44,11 @@ export function useCliConfigSubmit(deps: UseCliConfigSubmitDeps) {
       const { modelId, config, modelMeta, noPrimaryModel } = input;
       if (!editingProvider) return;
       await upsertProviderConfig(editingProvider.id, { modelId, config });
-      if (currentProviderId === editingProvider.id) {
+      // info DSH 配置由托管服务自身管理，保存仅落 preference，不写配置文件
+      if (
+        currentProviderId === editingProvider.id &&
+        selectedCliTool !== CodeCli.DEEPSEEK_HARNESS
+      ) {
         const res = await writeConfig({
           data: {
             toolId: selectedCliTool,
@@ -83,7 +87,11 @@ export function useCliConfigSubmit(deps: UseCliConfigSubmitDeps) {
         modelId: input.modelId,
         config: input.config,
       });
-      if (currentProviderId === CLI_API_GATEWAY_PROVIDER_ID) {
+      // info DSH 配置由托管服务自身管理，保存仅落 preference，不写配置文件
+      if (
+        currentProviderId === CLI_API_GATEWAY_PROVIDER_ID &&
+        selectedCliTool !== CodeCli.DEEPSEEK_HARNESS
+      ) {
         const res = await writeConfig({
           data: {
             toolId: selectedCliTool,

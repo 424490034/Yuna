@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Segmented, Spin } from 'antd';
 import { FileTextOutlined } from '@ant-design/icons';
-import { PROVIDERLESS_CLI_TOOLS } from '../../../../../../../../../../shared/types/codeCli';
+import { isFileConfiguredCli } from '../../../../../../../../../../shared/types/codeCli';
 import { hasToolFields } from '../../constants/toolFields';
 import {
   hasClaudeDetailedModels,
@@ -231,8 +231,8 @@ export function ConfigEditPanel({
           placeholder='例如：{"dangerouslySkipPermissions": true}'
         />
       </FormSection>
-      {/* info raw 多文件编辑入口（文件配置类工具） */}
-      {!PROVIDERLESS_CLI_TOOLS.has(cliTool) && (
+      {/* info raw 多文件编辑入口（仅文件配置类工具；DSH 等托管服务无受管配置文件） */}
+      {isFileConfiguredCli(cliTool) && (
         <Button size="small" icon={<FileTextOutlined />} onClick={() => setRawEditorOpen(true)}>
           编辑配置文件
         </Button>
