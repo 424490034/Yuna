@@ -72,6 +72,11 @@ const LOCK_TIMEOUT_MS = 2000;
 const LOCK_INITIAL_DELAY_MS = 20;
 const LOCK_MAX_DELAY_MS = 200;
 
+// info 本应用注入的受管凭据引用模式（hex 直连身份 + gateway，与 service.ts 前缀一致）
+// info 用于 .credentials.yaml 嵌套布局下清理遗留的顶层受管 key，避免 DSH 0.1.1 拒绝未知顶层键
+const MANAGED_CREDENTIAL_REF_RE =
+  /^YUAN_CODEMATE_(?:[A-F0-9]{12}|GATEWAY)_API_KEY$/i;
+
 // info 支持的协议端点（对应供应商 apiProtocol，openai-completions 为缺省协议）
 const DIRECT_PROTOCOLS = [
   'anthropic-messages',
@@ -322,6 +327,8 @@ function renderSettings(
 }
 
 // info 渲染 .credentials.yaml（credentialRef 校验 + 写入密钥）
+// info DSH 0.1.1 将条目嵌套到 version:1 + refs: 且拒绝未知顶层键；
+// info 已有 version:1 文档走嵌套布局并清理本应用遗留的顶层受管 key，其余文档保持平铺（旧版可读）
 function renderCredentials(
   snapshot: FileSnapshot,
   credentialRef: string,
@@ -333,7 +340,22 @@ function renderCredentials(
       `DeepSeek Harness credential reference ${JSON.stringify(credentialRef)} is invalid`,
     );
   }
-  document.setIn([credentialRef], credentialValue);
+  if (document.get('version') === 1) {
+    if (document.getIn(['refs']) == null) {
+      document.setIn(['refs'], document.createNode({}));
+    }
+    // info 清理被旧版本本应用写脏的顶层受管 key：DSH 0.1.1 拒绝任何未知顶层键
+    if (isMap(document.contents)) {
+      for (const pair of [...document.contents.items]) {
+        const rawKey = (pair.key as { value?: unknown })?.value;
+        const key = typeof rawKey === 'string' ? rawKey : String(pair.key);
+        if (MANAGED_CREDENTIAL_REF_RE.test(key)) document.delete(key);
+      }
+    }
+    document.setIn(['refs', credentialRef], credentialValue);
+  } else {
+    document.setIn([credentialRef], credentialValue);
+  }
   return document.toString();
 }
 
