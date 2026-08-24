@@ -10,6 +10,7 @@ import {
   providerKey,
   renderJson,
 } from '../configRender';
+import { mergeMcpServers } from './mcp';
 import type { BuildConfigContext, ExistingContent } from './context';
 import type { CliConfigWriteFile } from './context';
 
@@ -60,8 +61,16 @@ export function buildPiFiles(
     },
   };
   const settingsBase = parseJson(existing['pi-settings'] ?? '{}');
+  // info 平台 MCP 注入：settings.json mcpServers 映射合并（磁盘已有 → 平台目录，平台同名让步已有）
+  const baseMcpServers = asRecord(settingsBase.mcpServers);
+  const platformMcpServers = asRecord(ctx.platformMcp?.map);
+  const mergedMcpServers = mergeMcpServers(
+    Object.keys(baseMcpServers).length > 0 ? baseMcpServers : undefined,
+    platformMcpServers,
+  );
   const settings = {
     ...settingsBase,
+    ...(mergedMcpServers ? { mcpServers: mergedMcpServers } : {}),
     defaultProvider: key,
     defaultModel: resolved.model,
   };

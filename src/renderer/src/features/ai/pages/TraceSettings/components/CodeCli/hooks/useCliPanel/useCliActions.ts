@@ -74,9 +74,12 @@ export function useCliActions(deps: UseCliActionsDeps) {
     }) => {
       setTogglingProviderId(payload.providerId ?? CLI_OWN_LOGIN_PROVIDER_ID);
       try {
-        const res = await writeConfig({ data: { toolId: selectedCliTool, ...payload } });
-        if (!res.data?.data?.success) {
-          throw new Error(res.data?.data?.message ?? '启用失败');
+        // info DSH 配置由托管服务自身管理（启停走专属链路），启用仅切换选中条目，不写配置文件
+        if (!isDeepSeekHarnessTool) {
+          const res = await writeConfig({ data: { toolId: selectedCliTool, ...payload } });
+          if (!res.data?.data?.success) {
+            throw new Error(res.data?.data?.message ?? '启用失败');
+          }
         }
         // info 启用后选中对应条目（own-login 选中虚拟条目；gateway 选中网关虚拟条目；其余按 payload.providerId）
         setCurrentProvider(
@@ -92,7 +95,13 @@ export function useCliActions(deps: UseCliActionsDeps) {
         setTogglingProviderId(null);
       }
     },
-    [selectedCliTool, writeConfig, setCurrentProvider, setTogglingProviderId],
+    [
+      selectedCliTool,
+      isDeepSeekHarnessTool,
+      writeConfig,
+      setCurrentProvider,
+      setTogglingProviderId,
+    ],
   );
 
   // info 启用/停用供应商（写/清配置文件 + 更新 current；own-login/gateway 走专属分支）

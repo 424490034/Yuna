@@ -55,6 +55,20 @@ describe('sanitizeClaudeConfigBlob', () => {
       CLAUDE_CODE_ATTRIBUTION_HEADER: '0',
     });
   });
+
+  // info mcpServers 透传修复：不再被白名单剥离
+  it('保留 mcpServers 用户配置（不再剥离）', () => {
+    const mcpServers = {
+      filesystem: { type: 'stdio', command: 'npx', args: ['-y', 'fs-mcp'] },
+    };
+    const result = sanitizeClaudeConfigBlob({ mcpServers });
+    expect(result.mcpServers).toEqual(mcpServers);
+  });
+
+  it('mcpServers 非对象或空对象时不产出该键', () => {
+    expect(sanitizeClaudeConfigBlob({ mcpServers: 'bad' }).mcpServers).toBeUndefined();
+    expect(sanitizeClaudeConfigBlob({ mcpServers: {} }).mcpServers).toBeUndefined();
+  });
 });
 
 // info OpenCode configBlob 白名单（autoCompact/permissionMode/env.OPENCODE_REASONING）

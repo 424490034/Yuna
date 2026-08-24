@@ -188,7 +188,16 @@ export type RuntimeEventType =
   | 'resume-token'
   | 'turn-complete'
   | 'context-usage'
-  | 'supported-commands';
+  | 'supported-commands'
+  // info 以下为 dsh 运行时扩展事件（由 DshRuntimeConnection 发出）
+  | 'background-tasks'
+  | 'background-task-event'
+  | 'background-work-state'
+  | 'background-flow-chunk'
+  | 'api-retry'
+  | 'autonomous-turn-state'
+  | 'usage'
+  | 'tool-approval-request';
 
 // info 扩展的运行时事件（包含 Steer 事件和 Compaction 事件）
 export interface RuntimeEventExt {

@@ -69,7 +69,7 @@
     "install:exe": "node scripts/download-bundled-ffmpeg.mjs",
     "install:all": "node scripts/install-all.mjs",
     "preinstall": "node ./.erb/scripts/cache-ripgrep.js",
-    "postinstall": "node scripts/postinstall-better-sqlite3.cjs",
+    "postinstall": "node scripts/postinstall-better-sqlite3.cjs && pnpm --filter @yuan-platform/dsh-bridge build",
     "test": "jest",
     "test:coverage": "jest --coverage",
     "test:watch": "jest --watch",
@@ -136,7 +136,12 @@
       "^@ant-design/colors/es/generate$": "<rootDir>/node_modules/.pnpm/@ant-design+colors@8.0.1/node_modules/@ant-design/colors/lib/generate.js",
       "^@ant-design/colors$": "<rootDir>/node_modules/.pnpm/@ant-design+colors@8.0.1/node_modules/@ant-design/colors/lib/index.js",
       "^pkce-challenge$": "<rootDir>/node_modules/.pnpm/pkce-challenge@5.0.1/node_modules/pkce-challenge/dist/index.node.cjs",
-      "^@lobehub/icons$": "<rootDir>/.erb/mocks/lobehub-icons.tsx"
+      "^@lobehub/icons$": "<rootDir>/.erb/mocks/lobehub-icons.tsx",
+      "^yaml$": "<rootDir>/node_modules/yaml/dist/index.js",
+      "^streamdown$": "<rootDir>/node_modules/streamdown/dist/index.js",
+      "^@streamdown/cjk$": "<rootDir>/node_modules/@streamdown/cjk/dist/index.js",
+      "^@streamdown/code$": "<rootDir>/node_modules/@streamdown/code/dist/index.js",
+      "^@streamdown/math$": "<rootDir>/node_modules/@streamdown/math/dist/index.js"
     },
     "setupFiles": [
       "./.erb/scripts/check-build-exists.ts",
@@ -150,7 +155,7 @@
       "url": "http://localhost/"
     },
     "transformIgnorePatterns": [
-      "node_modules/(?!(?:@ant-design/icons|@ant-design/icons-svg|refractor)/)"
+      "node_modules/(?:\\.pnpm/[^/]+/node_modules/)?(?!(?:@ant-design/icons|@ant-design/icons-svg|refractor|@yuan-platform/dsh-bridge|yaml)/)"
     ],
     "testPathIgnorePatterns": [
       "dist",
@@ -227,6 +232,15 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "~0.17.0",
+    "@yuan-platform/dsh-bridge": "workspace:*",
+    "@deepseek-ai/dsh-llm": "0.1.0-rc.7",
+    "@deepseek-ai/dsh-sdk-client": "0.1.0-rc.7",
+    "@deepseek-ai/dsh-sdk-protocol": "0.1.0-rc.7",
+    "@deepseek-ai/dsh-session": "0.1.0-rc.7",
+    "@deepseek-ai/dsh-compaction-basic": "0.1.0-rc.7",
+    "@deepseek-ai/dsh-llm-retry": "0.1.0-rc.7",
+    "@deepseek-ai/dsh-plan-mode": "0.1.0-rc.7",
+    "@deepseek-ai/dsh-user-approval": "0.1.0-rc.7",
     "@ai-sdk/amazon-bedrock": "^4.0.114",
     "@ai-sdk/anthropic": "^3.0.81",
     "@ai-sdk/azure": "^3.0.71",

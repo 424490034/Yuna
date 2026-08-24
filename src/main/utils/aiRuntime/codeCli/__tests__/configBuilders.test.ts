@@ -27,6 +27,140 @@ describe('buildConfigFiles', () => {
     expect(obj.permissions.defaultMode).toBe('default');
   });
 
+  // info MCP 注入修复：平台目录投影与用户 blob 合并（用户优先）
+  it('claude 合并平台 MCP 投影与用户 mcpServers（用户优先）', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!,
+      providerName: 'claude',
+      resolved: { apiKey: 'sk-claude', baseUrl: 'https://api.example.com', model: 'claude-sonnet-4' },
+      configBlob: {
+        mcpServers: { custom: { type: 'stdio', command: 'user-cmd' } },
+      },
+      platformMcp: {
+        map: {
+          'platform-fs': { type: 'stdio', command: 'npx', args: ['-y', 'fs-mcp'] },
+          custom: { type: 'stdio', command: 'platform-cmd' },
+        },
+      },
+    });
+    const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
+    expect(obj.mcpServers).toEqual({
+      'platform-fs': { type: 'stdio', command: 'npx', args: ['-y', 'fs-mcp'] },
+      custom: { type: 'stdio', command: 'user-cmd' },
+    });
+  });
+
+  // info 无 MCP 内容时保留磁盘已有 mcpServers（不删除）
+  it('claude 无 MCP 内容时不产出 mcpServers 键', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!,
+      providerName: 'claude',
+      resolved: { apiKey: 'sk-claude', baseUrl: 'https://api.example.com', model: 'claude-sonnet-4' },
+    });
+    const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
+    expect(obj.mcpServers).toBeUndefined();
+  });
+
+  // info MCP 分方言注入：codex TOML mcp_servers 表（无 type 字段、http_headers）
+  it('codex 合并平台 MCP 投影到 mcp_servers 表', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPENAI_CODEX]!,
+      providerName: 'openai',
+      resolved: { apiKey: 'sk', baseUrl: 'https://api.example.com/v1', model: 'gpt-5' },
+      platformMcp: {
+        map: {
+          'remote-svc': { url: 'https://mcp.example.com/sse', http_headers: { Authorization: 'Bearer x' } },
+          'local-svc': { command: 'npx', args: ['-y', 'svc'] },
+        },
+      },
+    });
+    const toml = contentOf(files.find((f) => f.target === 'codex-config') as CliConfigWriteFile);
+    expect(toml).toContain('[mcp_servers.remote-svc]');
+    expect(toml).toContain('http_headers');
+    expect(toml).toContain('[mcp_servers.local-svc]');
+  });
+
+  // info MCP 分方言注入：opencode 顶层 mcp（local/remote 类型）
+  it('opencode 合并平台 MCP 投影到顶层 mcp', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
+      providerName: 'test',
+      resolved: { apiKey: 'sk', baseUrl: 'https://api.example.com/v1', model: 'm-1' },
+      platformMcp: {
+        map: {
+          'local-svc': { type: 'local', command: 'npx', args: [] },
+          'remote-svc': { type: 'remote', url: 'https://mcp.example.com' },
+        },
+      },
+    });
+    const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
+    expect(obj.mcp).toEqual({
+      'local-svc': { type: 'local', command: 'npx', args: [] },
+      'remote-svc': { type: 'remote', url: 'https://mcp.example.com' },
+    });
+  });
+
+  // info MCP 分方言注入：gemini settings.json mcpServers 数组（按 name 去重，已有优先）
+  it('gemini 合并平台 MCP 数组到 settings.mcpServers（name 去重）', () => {
+    const files = buildConfigFiles(
+      {
+        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!,
+        providerName: 'google',
+        resolved: { apiKey: 'sk', baseUrl: 'https://api.example.com', model: 'gemini-2.5-pro' },
+        platformMcp: {
+          list: [
+            { name: 'platform-svc', url: 'https://mcp.example.com' },
+            { name: 'dup', url: 'https://platform.example.com' },
+          ],
+        },
+      },
+      {
+        'gemini-settings': JSON.stringify({
+          mcpServers: [{ name: 'dup', url: 'https://existing.example.com' }],
+        }),
+      },
+    );
+    const settings = JSON.parse(
+      contentOf(files.find((f) => f.target === 'gemini-settings') as CliConfigWriteFile),
+    );
+    expect(settings.mcpServers).toEqual([
+      { name: 'dup', url: 'https://existing.example.com' },
+      { name: 'platform-svc', url: 'https://mcp.example.com' },
+    ]);
+  });
+
+  // info MCP 分方言注入：kimi TOML mcp_servers 表
+  it('kimi 合并平台 MCP 投影到 mcp_servers 表', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.KIMI_CODE]!,
+      providerName: 'moonshot',
+      resolved: { apiKey: 'sk', baseUrl: 'https://api.example.com/v1', model: 'kimi-k2' },
+      platformMcp: {
+        map: { 'local-svc': { command: 'npx', args: [] } },
+      },
+    });
+    const toml = contentOf(files[0] as CliConfigWriteFile);
+    expect(toml).toContain('[mcp_servers.local-svc]');
+  });
+
+  // info MCP 分方言注入：pi settings.json mcpServers 映射
+  it('pi 合并平台 MCP 投影到 settings.mcpServers', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.PI]!,
+      providerName: 'test',
+      resolved: { apiKey: 'sk', baseUrl: 'https://api.example.com', model: 'm-1' },
+      platformMcp: {
+        map: { 'local-svc': { type: 'stdio', command: 'npx', args: [] } },
+      },
+    });
+    const settings = JSON.parse(
+      contentOf(files.find((f) => f.target === 'pi-settings') as CliConfigWriteFile),
+    );
+    expect(settings.mcpServers).toEqual({
+      'local-svc': { type: 'stdio', command: 'npx', args: [] },
+    });
+  });
+
   it('claude 支持角色模型 env 注入（含 1M marker 与 name 键，非角色键剔除）', () => {
     const files = buildConfigFiles({
       preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.CLAUDE_CODE]!,

@@ -47,6 +47,8 @@ interface PreinstalledManifest {
 interface PreinstalledLockEntry {
   slug: string;
   version?: string;
+  /** 技能目录内容哈希，优先于 version 用于变更比对 */
+  contentHash?: string;
 }
 
 interface PreinstalledLockFile {
@@ -379,17 +381,12 @@ export async function ensureBuiltinSkillsInstalled(): Promise<void> {
 const PREINSTALLED_MANIFEST_NAME = 'preinstalled-manifest.json';
 const PREINSTALLED_MARKER_NAME = '.yuanx-preinstalled.json';
 
-async function readPreinstalledManifest(): Promise<PreinstalledSkillSpec[]> {
-  const candidates = [
-    join(getResourcesDir(), 'skills', PREINSTALLED_MANIFEST_NAME),
-    join(app.getAppPath(), 'resources', 'skills', PREINSTALLED_MANIFEST_NAME),
-  ];
-
-  const manifestPath = candidates.find((p) => existsSync(p));
-  if (!manifestPath) {
-    return [];
-  }
-
+/**
+ * 解析指定路径的预装技能清单文件
+ */
+async function readPreinstalledManifestFrom(
+  manifestPath: string,
+): Promise<PreinstalledSkillSpec[]> {
   try {
     const raw = await readFile(manifestPath, 'utf-8');
     const parsed = JSON.parse(raw) as PreinstalledManifest;
@@ -403,6 +400,19 @@ async function readPreinstalledManifest(): Promise<PreinstalledSkillSpec[]> {
     logger.warn('Failed to read preinstalled-skills manifest:', error);
     return [];
   }
+}
+
+async function readPreinstalledManifest(): Promise<PreinstalledSkillSpec[]> {
+  const candidates = [
+    join(getResourcesDir(), 'skills', PREINSTALLED_MANIFEST_NAME),
+    join(app.getAppPath(), 'resources', 'skills', PREINSTALLED_MANIFEST_NAME),
+  ];
+
+  const manifestPath = candidates.find((p) => existsSync(p));
+  if (!manifestPath) {
+    return [];
+  }
+  return readPreinstalledManifestFrom(manifestPath);
 }
 
 function resolvePreinstalledSkillsSourceRoot(): string | null {
@@ -436,8 +446,12 @@ async function readPreinstalledLockVersions(
     const versions = new Map<string, string>();
     for (const entry of parsed.skills || []) {
       const slug = entry.slug?.trim();
-      const version = entry.version?.trim();
-      if (slug && version) {
+      if (!slug) {
+        continue;
+      }
+      // info 优先使用内容哈希（差异即更新的比对依据），回退到 version
+      const version = entry.contentHash?.trim() || entry.version?.trim();
+      if (version) {
         versions.set(slug, version);
       }
     }
@@ -466,6 +480,16 @@ async function tryReadMarker(
   }
 }
 
+/** 预装技能部署选项（生产路径使用默认值，测试可注入临时目录） */
+export interface EnsurePreinstalledOptions {
+  /** 预装技能清单文件路径，默认读取安装包内 manifest */
+  manifestPath?: string;
+  /** 技能源目录（含各技能子目录），默认按候选顺序解析 */
+  sourceRoot?: string;
+  /** 技能部署目标根目录，默认 ~/.openclaw/skills */
+  targetRoot?: string;
+}
+
 /**
  * Ensure third-party preinstalled skills (bundled in app resources) are
  * deployed to ~/.openclaw/skills/<slug>/ as full directories.
@@ -474,15 +498,23 @@ async function tryReadMarker(
  * - If skill is missing locally, install it.
  * - If local skill exists without our marker, treat as user-managed and never overwrite.
  * - If marker exists with same version, skip.
- * - If marker exists with a different version, skip by default to avoid overwriting edits.
+ * - If marker exists with a different version (content hash), update by
+ *   replacing the directory, keeping the user's enable/disable config.
  */
-export async function ensurePreinstalledSkillsInstalled(): Promise<void> {
-  const skills = await readPreinstalledManifest();
+export async function ensurePreinstalledSkillsInstalled(
+  options: EnsurePreinstalledOptions = {},
+): Promise<void> {
+  // info 清单：默认读取安装包内 manifest，测试可注入指定路径
+  const skills = options.manifestPath
+    ? await readPreinstalledManifestFrom(options.manifestPath)
+    : await readPreinstalledManifest();
   if (skills.length === 0) {
     return;
   }
 
-  const sourceRoot = resolvePreinstalledSkillsSourceRoot();
+  // info 源目录：默认按候选顺序解析，测试可注入指定目录
+  const sourceRoot =
+    options.sourceRoot ?? resolvePreinstalledSkillsSourceRoot();
   if (!sourceRoot) {
     logger.warn(
       'Preinstalled skills source root not found; skipping preinstall.',
@@ -491,7 +523,9 @@ export async function ensurePreinstalledSkillsInstalled(): Promise<void> {
   }
   const lockVersions = await readPreinstalledLockVersions(sourceRoot);
 
-  const targetRoot = join(homedir(), '.openclaw', 'skills');
+  // info 目标目录：默认 ~/.openclaw/skills，测试可注入临时目录
+  const targetRoot =
+    options.targetRoot ?? join(homedir(), '.openclaw', 'skills');
   await mkdir(targetRoot, { recursive: true });
   const toEnable: string[] = [];
 
@@ -513,8 +547,9 @@ export async function ensurePreinstalledSkillsInstalled(): Promise<void> {
       (spec.version || 'unknown').trim() ||
       'unknown';
     const marker = await tryReadMarker(markerPath);
+    const targetExists = existsSync(targetManifest);
 
-    if (existsSync(targetManifest)) {
+    if (targetExists) {
       if (!marker) {
         logger.info(`Skipping user-managed skill: ${spec.slug}`);
         continue;
@@ -523,12 +558,15 @@ export async function ensurePreinstalledSkillsInstalled(): Promise<void> {
         continue;
       }
       logger.info(
-        `Skipping preinstalled skill update for ${spec.slug} (local marker version=${marker.version}, desired=${desiredVersion})`,
+        `Preinstalled skill content changed, updating: ${spec.slug} (${marker.version} -> ${desiredVersion})`,
       );
-      continue;
     }
 
     try {
+      // info 更新场景先清理旧目录，避免残留已删除的文件
+      if (targetExists) {
+        await rm(targetDir, { recursive: true, force: true });
+      }
       await mkdir(targetDir, { recursive: true });
       await cpAsyncSafe(sourceDir, targetDir);
       const markerPayload: PreinstalledMarker = {
@@ -542,7 +580,8 @@ export async function ensurePreinstalledSkillsInstalled(): Promise<void> {
         `${JSON.stringify(markerPayload, null, 2)}\n`,
         'utf-8',
       );
-      if (spec.autoEnable) {
+      // info 仅首次安装时按 autoEnable 启用，更新时保留用户现有启停配置
+      if (!targetExists && spec.autoEnable) {
         toEnable.push(spec.slug);
       }
       logger.info(`Installed preinstalled skill: ${spec.slug} -> ${targetDir}`);

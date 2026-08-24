@@ -11,6 +11,7 @@ import {
   renderJson,
 } from '../configRender';
 import { sanitizeQwenConfigBlob } from '../sanitize';
+import { mergeMcpServerList } from './mcp';
 import type { BuildConfigContext, ExistingContent } from './context';
 import type { CliConfigWriteFile } from './context';
 
@@ -41,7 +42,7 @@ export function buildQwenFiles(
   existingEnv[envKey] = resolved.apiKey;
 
   const security = asRecord(base.security);
-  const merged = {
+  const merged: Record<string, unknown> = {
     ...base,
     modelProviders: { ...baseModelProviders, openai: userModels },
     env: existingEnv,
@@ -52,5 +53,12 @@ export function buildQwenFiles(
     model: { name: resolved.model },
   };
   applyManagedJsonSettings(merged, options, QWEN_WRITABLE_SETTINGS_KEYS);
+  // info 平台 MCP 注入：mcpServers 数组按 name 去重合并（磁盘已有优先，平台同名让步）
+  const mergedMcpList = mergeMcpServerList(
+    Array.isArray(base.mcpServers) ? base.mcpServers : undefined,
+    ctx.platformMcp?.list,
+  );
+  if (mergedMcpList.length > 0) merged.mcpServers = mergedMcpList;
+  else delete merged.mcpServers;
   return [{ target: 'qwen-settings', content: renderJson(merged) }];
 }

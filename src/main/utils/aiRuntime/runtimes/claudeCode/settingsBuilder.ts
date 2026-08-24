@@ -417,8 +417,20 @@ ${parts.join('\n')}
 使用系统 PATH 中的标准运行时执行命令。如果遇到 "command not found" 错误，请使用绝对路径重试。`;
 }
 
+// info 清洗 MCP 服务器名：仅保留字母数字、下划线、连字符，其余替换为连字符
+// info 防止含特殊字符的名称生成非法的 mcp__{server}__{tool} 工具名
+function sanitizeMcpServerName(name: string): string {
+  const sanitized = name
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '');
+  return sanitized.length > 0 ? sanitized : `mcp-${Date.now()}`;
+}
+
 // info 构建 MCP 服务器配置映射
 // info 遍历 Agent 的 MCP 配置列表，为每个配置创建 SDK 内联 MCP 服务器
+// info 传输类型修正：stdio 显式声明 type；streamableHttp 使用 http 类型而非 sse
+// info 重名处理：清洗后的名称重复时追加序号后缀，避免静默覆盖
 export async function buildMcpServers(
   mcpConfigs?: McpServerConfig[],
 ): Promise<Record<string, unknown> | undefined> {
@@ -437,30 +449,53 @@ export async function buildMcpServers(
     }
 
     try {
+      // info 清洗服务器名并处理重名（追加序号后缀）
+      let serverKey = sanitizeMcpServerName(config.name);
+      if (serverKey in servers) {
+        const baseKey = serverKey;
+        let suffix = 2;
+        while (serverKey in servers) {
+          serverKey = `${baseKey}-${suffix}`;
+          suffix += 1;
+        }
+        logger.warn(
+          `[ClaudeCodeSettings] MCP 服务器名称冲突，已重命名: ${config.name} → ${serverKey}`,
+        );
+      }
+
       if (config.transport === 'inMemory' || config.builtinId) {
         // info 内存传输：创建 SDK 内联 MCP 桥接服务器
         const mcpId = config.id;
         const mcpServer: McpServer = await createSdkMcpServerInstance(mcpId);
-        servers[config.name] = {
+        servers[serverKey] = {
           type: 'sdk',
           name: config.name,
           instance: mcpServer,
         };
       } else if (config.transport === 'stdio' && config.command) {
-        // info stdio 传输：直接传递命令和参数
-        servers[config.name] = {
+        // info stdio 传输：显式声明 type 字段，直接传递命令和参数
+        servers[serverKey] = {
+          type: 'stdio',
           command: config.command,
           args: config.args,
           env: config.env,
           ...(config.timeout ? { timeout: config.timeout } : {}),
         };
       } else if (config.baseUrl) {
-        // info SSE/HTTP 传输：传递 baseUrl
-        servers[config.name] = {
-          type: 'sse',
+        // info SSE/streamableHttp 传输：按配置的实际传输类型声明，默认 sse
+        const urlType =
+          config.transport === 'streamableHttp' ? 'http' : 'sse';
+        servers[serverKey] = {
+          type: urlType,
           url: config.baseUrl,
           ...(config.headers ? { headers: config.headers } : {}),
         };
+      } else {
+        // info 无可用传输信息时记录并跳过，不再静默 continue
+        logger.warn(
+          `[ClaudeCodeSettings] MCP 服务器缺少传输配置，已跳过: ${config.name}（transport=${config.transport}）`,
+        );
+        continue;
       }
 
       logger.info(`[ClaudeCodeSettings] 已添加 MCP 服务器: ${config.name}`);

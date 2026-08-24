@@ -37,6 +37,14 @@ jest.mock('../../../openclaw/gateway/clawhub', () => ({
   })),
 }));
 
+// 模拟 SkillService：setSkillInheritOpenclaw 会调用 syncBundledSkills，
+// 真实实现会写入 AI_RUNTIME 技能目录（C:\ProgramData\...），jest 环境不应触发
+jest.mock('../SkillService', () => ({
+  SkillService: {
+    syncBundledSkills: jest.fn(),
+  },
+}));
+
 import {
   getSkillManagerList,
   getSkillInheritOpenclaw,

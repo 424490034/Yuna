@@ -6,13 +6,13 @@ import React from 'react';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
-// 模拟 react-markdown 避免 ESM 解析问题
+// 模拟 streamdown 避免 ESM 解析问题
 // 该模拟保留原始的 code/pre 组件逻辑，便于测试组件的渲染行为
-jest.mock('react-markdown', () => {
+jest.mock('streamdown', () => {
   const React = jest.requireActual('react');
   return {
     __esModule: true,
-    default: ({ children, components }: {
+    Streamdown: ({ children, components }: {
       children: string;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       components?: Record<string, React.ComponentType<any>>;
@@ -116,10 +116,27 @@ jest.mock('react-markdown', () => {
         i++;
       }
 
-      return React.createElement('div', { className: 'mock-react-markdown' }, ...elements);
+      return React.createElement('div', { className: 'mock-streamdown' }, ...elements);
     },
+    defaultRehypePlugins: {},
   };
 });
+
+// 模拟 @streamdown 子包（纯 ESM 包，jest CJS 运行时无法直接加载）
+jest.mock('@streamdown/cjk', () => ({
+  __esModule: true,
+  cjk: {},
+}));
+
+jest.mock('@streamdown/code', () => ({
+  __esModule: true,
+  createCodePlugin: () => ({}),
+}));
+
+jest.mock('@streamdown/math', () => ({
+  __esModule: true,
+  createMathPlugin: () => ({}),
+}));
 
 // 模拟 rehype-katex（jest 中 ESM 模块需要 mock）
 jest.mock('rehype-katex', () => {

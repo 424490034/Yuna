@@ -14,8 +14,8 @@
 
 import { aiLogger } from '../../logger';
 import type { UIMessageChunk } from 'ai';
-import { ClaudeCodeRuntimeDriver } from '../runtimes/claudeCode/ClaudeCodeRuntimeDriver';
-import { buildClaudeCodeQueryRequestForAgentSession } from '../runtimes/claudeCode/agentSessionWarmup';
+import { runtimeDriverRegistry } from '../runtimes/registry';
+import { registerRuntimeDrivers } from '../runtimes/registerDrivers';
 import { resolveSubagentPermissionMode } from './subagentPermissionMode';
 import {
   removeSteerHolder,
@@ -23,6 +23,10 @@ import {
   type RuntimeEventExt,
 } from '../runtimes/claudeCode/types';
 import { toolApprovalRegistry } from '../runtimes/claudeCode/ToolApprovalRegistry';
+import type {
+  AgentRuntimeDriverInstance,
+  AgentRuntimeConnectContext,
+} from '../runtimes/types';
 import { cleanupSession } from '../runtimes/claudeCode/queryOptions';
 import {
   sweepClaudeSessionFiles,
@@ -118,9 +122,9 @@ export interface AgentSessionRuntimeEntry {
   skills?: string[];
   // info 参考项目路径(cwd,来自 $ workspace token,限制 Claude Code 执行范围)
   cwd?: string;
-  driver: ClaudeCodeRuntimeDriver | null;
+  driver: AgentRuntimeDriverInstance | null;
   /** 实际运行时连接（驱动实例） */
-  connection: ClaudeCodeRuntimeDriver | null;
+  connection: AgentRuntimeDriverInstance | null;
   /** 连接事件循环 promise */
   connectionLoop: Promise<void> | null;
   /** 共享连接 promise（防止并发重入） */
@@ -1278,11 +1282,7 @@ export class AgentSessionRuntimeService {
     try {
       result = await connection.reconcile(params.permissionMode, {
         disabledTools: params.disabledTools,
-        sdkOptions: params.sdkOptions as unknown as Parameters<
-          ClaudeCodeRuntimeDriver['reconcile']
-        >[1] extends { sdkOptions?: infer S }
-          ? S
-          : never,
+        sdkOptions: params.sdkOptions as Record<string, unknown> | undefined,
       });
     } catch (error) {
       logger.warn(
@@ -1597,8 +1597,19 @@ export class AgentSessionRuntimeService {
       // info 创建事件队列，用于桥接驱动回调
       const eventQueue = new AsyncEventQueue<ServiceRuntimeEvent>();
 
+      // info 按运行时类型获取驱动描述符（未注册时回退 claude-code）
+      registerRuntimeDrivers();
+      const runtimeDriver =
+        runtimeDriverRegistry.get(entry.agentType) ??
+        runtimeDriverRegistry.get('claude-code');
+      if (!runtimeDriver) {
+        throw new Error(
+          `[AgentSessionRuntimeService] 未找到可用的运行时驱动: ${entry.agentType}`,
+        );
+      }
+
       // info 创建驱动实例
-      const driver = new ClaudeCodeRuntimeDriver({
+      const driver = runtimeDriver.createInstance({
         sessionId: entry.sessionId,
         onChunk: (chunk: UIMessageChunk) => {
           eventQueue.push({ type: 'chunk', chunk });
@@ -1658,23 +1669,25 @@ export class AgentSessionRuntimeService {
       // info 确保 sdkOptions.mcpServers 包含完整 MCP 配置
       const mcpConfigs = await this.loadMcpServerConfigs();
 
-      // info 通过 buildClaudeCodeQueryRequestForAgentSession 构建完整 SDK Options
+      // info 通过 runtime 中立的 buildConnectOptions 构建完整连接选项
       // info 包含 canUseTool/hooks/mcpServers/systemPrompt/env/resume 等完整字段
-      // info skills: 注入技能白名单（由 enqueueUserMessage 携带，供 Claude Code SDK 加载）
+      // info skills: 注入技能白名单（由 enqueueUserMessage 携带，供运行时加载）
       // info permissionMode: 冷启动时从 subagent 配置读取（featureType 内置 Agent 走独立链路由调用方传入）
-      const { sdkOptions } = await buildClaudeCodeQueryRequestForAgentSession({
+      const connectContext: AgentRuntimeConnectContext = {
         sessionId: entry.sessionId,
         agentId: entry.agentId,
         cwd: entry.cwd ?? process.cwd(),
         permissionMode: resolveSubagentPermissionMode(entry.agentId),
-        model: entry.connectionTarget?.modelId,
+        modelId: entry.connectionTarget?.modelId,
         mcpConfigs,
-        resume: entry.lastResumeToken,
+        resumeToken: entry.lastResumeToken,
         skills: entry.skills,
-      });
+      };
+      const { options: connectOptions } =
+        await runtimeDriver.buildConnectOptions(connectContext);
 
       // info 连接驱动
-      await driver.connect(sdkOptions);
+      await driver.connect?.(connectOptions);
 
       // info 存储连接引用
       entry.connection = driver;
@@ -2501,11 +2514,11 @@ export class AgentSessionRuntimeService {
   // info 刷新上下文使用情况
   private refreshContextUsage(
     entry: AgentSessionRuntimeEntry,
-    driver: ClaudeCodeRuntimeDriver,
+    driver: AgentRuntimeDriverInstance,
   ): void {
     void driver
       .getContextUsage()
-      .then((usage) => {
+      .then((usage: Record<string, unknown> | null) => {
         if (usage) {
           logger.info('[AgentSessionRuntimeService] 上下文使用情况', {
             sessionId: entry.sessionId,
@@ -2524,7 +2537,7 @@ export class AgentSessionRuntimeService {
   // info 刷新支持的命令列表
   private refreshSupportedCommands(
     entry: AgentSessionRuntimeEntry,
-    driver: ClaudeCodeRuntimeDriver,
+    driver: AgentRuntimeDriverInstance,
   ): void {
     void driver
       .getSupportedCommands()

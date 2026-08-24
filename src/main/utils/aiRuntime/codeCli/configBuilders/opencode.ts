@@ -16,6 +16,7 @@ import {
 } from '../configRender';
 import { isOpenCodePermissionMode } from '../permissionModes';
 import { sanitizeOpenCodeConfigBlob } from '../sanitize';
+import { mergeMcpServers } from './mcp';
 import type { BuildConfigContext, ExistingContent } from './context';
 import type { CliConfigWriteFile } from './context';
 
@@ -148,5 +149,14 @@ export function buildOpenCodeFiles(
   if (Object.keys(compaction).length > 0) merged.compaction = compaction;
   if (isOpenCodePermissionMode(options.permissionMode))
     merged.permission = options.permissionMode;
+  // info 平台 MCP 注入：顶层 mcp 映射合并（磁盘已有 → 平台目录，平台同名让步已有）
+  const baseMcp = asRecord(base.mcp);
+  const platformMcp = asRecord(ctx.platformMcp?.map);
+  const mergedMcp = mergeMcpServers(
+    Object.keys(baseMcp).length > 0 ? baseMcp : undefined,
+    platformMcp,
+  );
+  if (mergedMcp) merged.mcp = mergedMcp;
+  else delete merged.mcp;
   return [{ target: 'opencode-config', content: renderJson(merged) }];
 }

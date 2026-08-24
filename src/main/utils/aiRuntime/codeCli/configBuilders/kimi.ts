@@ -11,6 +11,7 @@ import {
 } from '../configRender';
 import { applyWritableTomlSettings } from '../sanitize';
 import { sanitizeKimiConfigBlob } from '../sanitize';
+import { mergeMcpServers } from './mcp';
 import type { BuildConfigContext, ExistingContent } from './context';
 import type { CliConfigWriteFile } from './context';
 
@@ -42,12 +43,21 @@ export function buildKimiFiles(
     model: resolved.model,
     max_context_size: resolved.contextWindow ?? 128000,
   };
-  const merged = {
+  const merged: Record<string, unknown> = {
     ...base,
     default_model: key,
     providers: providerTable,
     models: modelsTable,
   };
   applyWritableTomlSettings(merged, options);
+  // info 平台 MCP 注入：mcp_servers 表合并（磁盘已有 → 平台目录，平台同名让步已有）
+  const baseMcpServers = asRecord(base.mcp_servers);
+  const platformMcpServers = asRecord(ctx.platformMcp?.map);
+  const mergedMcpServers = mergeMcpServers(
+    Object.keys(baseMcpServers).length > 0 ? baseMcpServers : undefined,
+    platformMcpServers,
+  );
+  if (mergedMcpServers) merged.mcp_servers = mergedMcpServers;
+  else delete merged.mcp_servers;
   return [{ target: 'kimi-config', content: renderToml(merged) }];
 }

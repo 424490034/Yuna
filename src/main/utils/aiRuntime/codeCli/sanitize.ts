@@ -71,6 +71,9 @@ export function sanitizeClaudeConfigBlob(configBlob: Record<string, unknown> | u
   const mergedEnv = { ...detailedEnv, ...toggleEnv };
   if (Object.keys(mergedEnv).length > 0) next.env = mergedEnv;
   else delete next.env;
+  // info mcpServers 透传：仅要求值为普通对象（每项为 server 配置），不在此处逐项校验字段
+  const mcpServers = asRecord(blob.mcpServers);
+  if (Object.keys(mcpServers).length > 0) next.mcpServers = mcpServers;
   return next;
 }
 

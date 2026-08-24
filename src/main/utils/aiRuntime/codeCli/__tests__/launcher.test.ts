@@ -15,9 +15,14 @@ jest.mock('node:fs', () => {
   };
 });
 
-jest.mock('node:os', () => ({
-  tmpdir: () => '/fake/tmp',
-}));
+// info 部分mock node:os：仅覆盖 tmpdir，保留 homedir 等真实 API（logger 链上的 folderAssets 依赖 homedir）
+jest.mock('node:os', () => {
+  const actual = jest.requireActual('node:os');
+  return {
+    ...actual,
+    tmpdir: () => '/fake/tmp',
+  };
+});
 
 jest.mock('../../../binary/binaryEnv', () => ({
   getMiseShimsDir: () => '/fake/mise/shims',

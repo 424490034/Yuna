@@ -54,7 +54,8 @@ function findAllPnpmCollectorFiles() {
  * Patch 单个 pnpmNodeModulesCollector.js
  */
 function patchSinglePnpmCollector(filePath) {
-  let content = readFileSync(filePath, 'utf8');
+  const original = readFileSync(filePath, 'utf8');
+  let content = original;
 
   if (content.includes(PATCH_MARKER)) {
     console.log(`[patch-electron-builder] ⏭️  Already patched: ${filePath}`);
@@ -88,8 +89,13 @@ function patchSinglePnpmCollector(filePath) {
     console.log(`[patch-electron-builder] 🧹 Removed short-circuit patch: ${filePath}`);
   }
 
-  writeFileSync(filePath, content, 'utf8');
-  console.log(`[patch-electron-builder] ✅ Patched: ${filePath}`);
+  // info 内容无实际变化时跳过写回，避免不必要的 node_modules 写操作
+  if (content !== original) {
+    writeFileSync(filePath, content, 'utf8');
+    console.log(`[patch-electron-builder] ✅ Patched: ${filePath}`);
+  } else {
+    console.log(`[patch-electron-builder] ⏭️  No changes needed: ${filePath}`);
+  }
   return true;
 }
 

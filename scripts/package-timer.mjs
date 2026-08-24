@@ -193,12 +193,16 @@ const records = [];
 const startedAt = Date.now();
 
 try {
-  // 阶段 1：清理构建目录（串行，必须先完成）
-  records.push(runSerial('清理构建目录', 'pnpm exec rimraf release/build'));
+  // 阶段 1+2 合并并行执行
+  // 清理目标为 release/build，与 Vite/OpenClaw/技能构建的输出目录（dist/、build/）互不重叠，可安全并行
+  // 清理命令使用平台原生命令：Windows 下 rd /s /q 批量删除海量小文件比 rimraf 快数倍
+  const cleanCmd =
+    process.platform === 'win32'
+      ? 'if exist "release\\build" rd /s /q "release\\build"'
+      : 'rm -rf release/build';
 
-  // 阶段 2：并行执行独立构建任务
-  // Vite 构建、OpenClaw 打包、预装技能打包输出到不同目录，互不依赖
   const parallelTasks = [
+    { name: '清理构建目录', cmd: cleanCmd },
     { name: 'Vite 构建', cmd: 'pnpm run build' },
   ];
 
