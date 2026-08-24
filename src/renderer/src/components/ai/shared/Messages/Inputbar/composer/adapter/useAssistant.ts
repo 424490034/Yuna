@@ -2,6 +2,14 @@ import { useMemo, useCallback, useEffect } from 'react';
 import { useChatStore } from '../../../../../../../features/openclaw/stores/chat';
 import { useChatCompatStore } from '../../../../../../../features/openclaw/stores/chat-compat';
 import { useProviderStore } from '../../../../../../../features/openclaw/stores/providers';
+import {
+  formatProviderDisplayName,
+  resolveRuntimeProviderKey,
+} from '../../../../../../../features/openclaw/lib/model-options';
+import type {
+  ProviderAccount,
+  ProviderVendorInfo,
+} from '../../../../../../../features/openclaw/lib/providers';
 import { useProviderSnapshot } from '../../../../../../../features/openclaw/hooks/useProviderSnapshot';
 import { useElectronStoreValue } from '../../../../../../../hooks/useElectronStoreValue';
 import { StorageKey } from '../../../../../../../consts/storage';
@@ -19,30 +27,63 @@ function buildProviderModelKey(accountId: string, modelId: string): string {
 }
 
 // info 从 provider 账户快照构建模型列表（对齐旧版 Inputbar 的 useModelSelection 数据源）
-// info 仅展开已启用且配置了模型的账户，优先 customModels，回退到单个 model
-function buildProviderModels(accounts: {
-  id: string;
-  vendorId: string;
-  enabled: boolean;
-  model?: string;
-  metadata?: { customModels?: string[] };
-}[]): AdapterModel[] {
+// info 展开主模型 + 备用模型 + customModels，所有供应商开放单账户多模型
+function buildProviderModels(
+  accounts: ProviderAccount[],
+  vendors: ProviderVendorInfo[],
+): AdapterModel[] {
+  // info 供应商 id → 元数据映射（用于归属提供商展示名）
+  const vendorMap = new Map<string, ProviderVendorInfo>(
+    (Array.isArray(vendors) ? vendors : []).map((vendor) => [
+      vendor.id,
+      vendor,
+    ]),
+  );
   return accounts
-    .filter((account) => account.enabled && (account.model || account.metadata?.customModels?.length))
+    .filter(
+      (account) =>
+        account.enabled &&
+        (account.model ||
+          account.fallbackModels?.length ||
+          account.metadata?.customModels?.length),
+    )
     .flatMap((account) => {
-      const modelIds = account.metadata?.customModels?.length
-        ? account.metadata.customModels
-        : account.model
-          ? [account.model]
-          : [];
-      return modelIds.map((modelId) => {
-        const name = extractProviderModelName(modelId);
-        return {
-          id: buildProviderModelKey(account.id, name),
-          name,
-          providerId: account.vendorId,
-        } satisfies AdapterModel;
-      });
+      // info 当前账户对应的运行时 provider key（判断备用引用归属）
+      const runtimeProviderKey = resolveRuntimeProviderKey(account);
+      // info 归属提供商展示名（内置=供应商名，custom/ollama=账户名），供选择器 label 区分同模型 ID
+      const providerName = formatProviderDisplayName(account, vendorMap);
+      const modelIds = [
+        ...(account.model ? [account.model] : []),
+        ...(account.fallbackModels ?? []).filter((modelId) => {
+          const value = modelId.trim();
+          // info 跳过明确归属其他 provider 的模型引用（由各自 provider 条目展示）
+          if (
+            value.includes('/') &&
+            !value.startsWith(`${runtimeProviderKey}/`)
+          ) {
+            return false;
+          }
+          return true;
+        }),
+        ...(account.metadata?.customModels ?? []),
+      ];
+      // info 提取纯模型名并去重（保持 主 → 备用 → custom 顺序）
+      const seen = new Set<string>();
+      return modelIds
+        .map((modelId) => extractProviderModelName(modelId))
+        .filter((name) => {
+          if (!name || seen.has(name)) return false;
+          seen.add(name);
+          return true;
+        })
+        .map((name) => {
+          return {
+            id: buildProviderModelKey(account.id, name),
+            name,
+            providerId: account.vendorId,
+            providerName,
+          } satisfies AdapterModel;
+        });
     });
 }
 
@@ -74,7 +115,10 @@ export interface AssistantContext {
   models: AdapterModel[];
   isModelPending: boolean;
   isModelMissing: boolean;
-  setModel: (nextModel: AdapterModel, extraSettings?: Record<string, unknown>) => Promise<void> | undefined;
+  setModel: (
+    nextModel: AdapterModel,
+    extraSettings?: Record<string, unknown>,
+  ) => Promise<void> | undefined;
   updateAssistantSettings: (settings: Record<string, unknown>) => Promise<void>;
 }
 
@@ -90,6 +134,8 @@ export function useAssistant(
   const chatModelOverrides = useChatCompatStore((s) => s.chatModelOverrides);
   // info provider 账户快照（模型选择数据源，对齐旧版 Inputbar 的 useModelSelection）
   const providerAccounts = useProviderStore((s) => s.accounts);
+  // info 供应商元数据（用于模型选择器归属提供商展示名）
+  const providerVendors = useProviderStore((s) => s.vendors);
   // info 刷新 provider 快照，确保模型列表有数据
   const { refreshSnapshot } = useProviderSnapshot();
   // info 上次选择的模型 ID（跨会话持久化缓存）
@@ -108,8 +154,8 @@ export function useAssistant(
 
   // info 模型列表：直接由 provider 账户构建（旧版 Inputbar 模型数据源）
   const models = useMemo(
-    () => buildProviderModels(providerAccounts),
-    [providerAccounts],
+    () => buildProviderModels(providerAccounts, providerVendors),
+    [providerAccounts, providerVendors],
   );
 
   // info 当前模型 ID：会话 override > 持久化缓存 > 默认选中第一个模型
@@ -134,7 +180,10 @@ export function useAssistant(
   );
 
   const setModel = useCallback(
-    (nextModel: AdapterModel, extraSettings?: Record<string, unknown>): Promise<void> | undefined => {
+    (
+      nextModel: AdapterModel,
+      extraSettings?: Record<string, unknown>,
+    ): Promise<void> | undefined => {
       switchChatModel(currentSessionKey, nextModel.id);
       // info 持久化缓存本次选择，下次进入自动选中
       updateCachedModelId(nextModel.id);
@@ -150,7 +199,14 @@ export function useAssistant(
       }
       return undefined;
     },
-    [agentId, currentSessionKey, runtimeSettings, switchChatModel, updateCachedModelId, updateRuntimeSettings],
+    [
+      agentId,
+      currentSessionKey,
+      runtimeSettings,
+      switchChatModel,
+      updateCachedModelId,
+      updateRuntimeSettings,
+    ],
   );
 
   // info 更新助手运行时设置：写入本地持久化偏好（按 agentId），不触碰全局 AI 控制配置

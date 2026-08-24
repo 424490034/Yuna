@@ -29,6 +29,13 @@ interface UseCliLaunchActionsDeps {
   selectedTerminal: string | undefined;
   currentProviderId: string | null;
   currentProviderConfig: CliProviderConfig | null;
+  // info 启动对话框本次选择的模型 id（完整 provider/model 格式；null 使用配置默认）
+  launchModelId: string | null;
+  // info 更新 provider 配置（启动所选模型写回默认）
+  upsertProviderConfig: (
+    providerId: string,
+    partial: Pick<CliProviderConfig, 'modelId'> & Partial<CliProviderConfig>,
+  ) => Promise<string>;
   isCurrentOwnLogin: boolean;
   isCurrentGateway: boolean;
   gatewayConfig: CliProviderConfig | undefined;
@@ -56,6 +63,8 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
     selectedTerminal,
     currentProviderId,
     currentProviderConfig,
+    launchModelId,
+    upsertProviderConfig,
     isCurrentOwnLogin,
     isCurrentGateway,
     gatewayConfig,
@@ -144,8 +153,9 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
       ? CLI_OWN_LOGIN_PROVIDER_ID
       : (gatewayProviderId ?? currentProviderId ?? undefined);
     // info 启动模型传裸名（剥离目录前缀），避免 ANTHROPIC_MODEL 带斜杠；own-login 用 CLI 自身登录态不注入
-    const selectedModelId = currentProviderConfig?.modelId;
-    const launchModelId =
+    // info 优先使用启动对话框本次选择的模型，未选择时回退配置默认模型
+    const selectedModelId = launchModelId ?? currentProviderConfig?.modelId;
+    const resolvedLaunchModelId =
       launchProviderId && selectedModelId && !isCurrentOwnLogin
         ? stripModelPrefix(selectedModelId, launchProviderId)
         : undefined;
@@ -156,12 +166,26 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
         directory,
         terminal: selectedTerminal ?? '',
         providerId: launchProviderId,
-        modelId: launchModelId,
+        modelId: resolvedLaunchModelId,
         gateway: isCurrentGateway && !!gatewayProviderId,
       },
     });
     if (res.data?.data?.success) {
       message.success(`${activeMeta.label} 已启动`);
+      // info 启动所选模型写回默认（下次启动默认使用该模型），写回失败不阻断启动流程
+      if (
+        launchModelId &&
+        currentProviderId &&
+        !isCurrentOwnLogin &&
+        launchModelId !== currentProviderConfig?.modelId
+      ) {
+        try {
+          await upsertProviderConfig(currentProviderId, { modelId: launchModelId });
+          void refreshConfigs().catch(() => undefined);
+        } catch {
+          // info 写回失败仅静默，不阻断已成功的启动
+        }
+      }
       setLaunchOpen(false);
     } else {
       message.error(res.data?.data?.message ?? '启动失败');
@@ -173,6 +197,9 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
     selectedTerminal,
     currentProviderId,
     currentProviderConfig,
+    launchModelId,
+    upsertProviderConfig,
+    refreshConfigs,
     launchTool,
     isCurrentOwnLogin,
     isCurrentGateway,

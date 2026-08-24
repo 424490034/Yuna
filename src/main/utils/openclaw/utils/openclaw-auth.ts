@@ -69,12 +69,16 @@ interface OAuthPluginRegistration {
 }
 
 function getOAuthPluginRegistration(provider: string): OAuthPluginRegistration {
-  if (provider === OPENCLAW_PROVIDER_KEY_MINIMAX || provider === 'minimax-portal-cn') {
+  if (
+    provider === OPENCLAW_PROVIDER_KEY_MINIMAX ||
+    provider === 'minimax-portal-cn'
+  ) {
     return {
       canonicalPluginId: MERGED_MINIMAX_PLUGIN_ID,
-      stalePluginIds: [LEGACY_MINIMAX_OAUTH_PLUGIN_ID, `${provider}-auth`].filter(
-        (pluginId) => pluginId !== MERGED_MINIMAX_PLUGIN_ID,
-      ),
+      stalePluginIds: [
+        LEGACY_MINIMAX_OAUTH_PLUGIN_ID,
+        `${provider}-auth`,
+      ].filter((pluginId) => pluginId !== MERGED_MINIMAX_PLUGIN_ID),
     };
   }
 
@@ -84,11 +88,16 @@ function getOAuthPluginRegistration(provider: string): OAuthPluginRegistration {
   };
 }
 
-function ensureOAuthPluginEnabled(config: Record<string, unknown>, provider: string): void {
+function ensureOAuthPluginEnabled(
+  config: Record<string, unknown>,
+  provider: string,
+): void {
   const registration = getOAuthPluginRegistration(provider);
   const plugins = isPlainRecord(config.plugins) ? config.plugins : {};
   const allow = Array.isArray(plugins.allow)
-    ? (plugins.allow as unknown[]).filter((value): value is string => typeof value === 'string')
+    ? (plugins.allow as unknown[]).filter(
+        (value): value is string => typeof value === 'string',
+      )
     : [];
   const entries = isPlainRecord(plugins.entries) ? plugins.entries : {};
   const stalePluginIds = new Set(registration.stalePluginIds);
@@ -112,7 +121,10 @@ function ensureOAuthPluginEnabled(config: Record<string, unknown>, provider: str
   config.plugins = plugins;
 }
 
-function removePluginRegistrations(config: Record<string, unknown>, pluginIds: string[]): boolean {
+function removePluginRegistrations(
+  config: Record<string, unknown>,
+  pluginIds: string[],
+): boolean {
   const plugins = isPlainRecord(config.plugins) ? config.plugins : null;
   if (!plugins) return false;
   let modified = false;
@@ -310,7 +322,11 @@ function getAuthProfilesPath(agentId = 'main'): string {
 async function readAuthProfiles(agentId = 'main'): Promise<AuthProfilesStore> {
   // SQLite 优先：OpenClaw 2026.6+ gateway 读取 SQLite
   const sqliteStore = readAuthProfilesFromSqlite(agentId);
-  if (sqliteStore && sqliteStore.profiles && typeof sqliteStore.profiles === 'object') {
+  if (
+    sqliteStore &&
+    sqliteStore.profiles &&
+    typeof sqliteStore.profiles === 'object'
+  ) {
     return sqliteStore as AuthProfilesStore;
   }
   // 回填 JSON：兼容旧 gateway 或迁移前数据
@@ -339,7 +355,10 @@ async function writeAuthProfiles(
   try {
     await writeJsonFile(getAuthProfilesPath(agentId), store);
   } catch (error) {
-    console.warn(`Failed to update compatibility auth-profiles.json for agent "${agentId}":`, error);
+    console.warn(
+      `Failed to update compatibility auth-profiles.json for agent "${agentId}":`,
+      error,
+    );
   }
 }
 
@@ -352,9 +371,13 @@ export async function migrateAllAgentAuthProfilesToSqlite(): Promise<void> {
   let migrated = false;
   for (const agentId of agentIds) {
     try {
-      migrated = (await migrateAuthProfilesJsonToSqliteIfNeeded(agentId)) || migrated;
+      migrated =
+        (await migrateAuthProfilesJsonToSqliteIfNeeded(agentId)) || migrated;
     } catch (error) {
-      console.warn(`Failed to migrate auth profiles for agent "${agentId}":`, error);
+      console.warn(
+        `Failed to migrate auth profiles for agent "${agentId}":`,
+        error,
+      );
     }
   }
   // info 任何 agent 发生迁移后都需要刷新运行中 gateway 的 secrets 缓存
@@ -465,8 +488,13 @@ function normalizeAuthProfileProviderKey(provider: string): string {
 
 /** 从 provider 推导可用于 auth-profile 匹配的所有 key */
 function expandProviderKeysForLookup(provider: string): string[] {
-  const keys = new Set<string>([provider, normalizeAuthProfileProviderKey(provider)]);
-  for (const [raw, normalized] of Object.entries(AUTH_PROFILE_PROVIDER_KEY_MAP)) {
+  const keys = new Set<string>([
+    provider,
+    normalizeAuthProfileProviderKey(provider),
+  ]);
+  for (const [raw, normalized] of Object.entries(
+    AUTH_PROFILE_PROVIDER_KEY_MAP,
+  )) {
     if (provider === normalized || provider === raw) {
       keys.add(raw);
       keys.add(normalized);
@@ -476,19 +504,33 @@ function expandProviderKeysForLookup(provider: string): string[] {
 }
 
 /** 判断 auth-profile 条目是否匹配指定 provider */
-function isAuthProfileForProvider(profile: AuthProfileEntry | OAuthProfileEntry | undefined, providerKeys: Set<string>): boolean {
+function isAuthProfileForProvider(
+  profile: AuthProfileEntry | OAuthProfileEntry | undefined,
+  providerKeys: Set<string>,
+): boolean {
   if (!profile?.provider) return false;
-  return providerKeys.has(profile.provider) || providerKeys.has(normalizeAuthProfileProviderKey(profile.provider));
+  return (
+    providerKeys.has(profile.provider) ||
+    providerKeys.has(normalizeAuthProfileProviderKey(profile.provider))
+  );
 }
 
 /** 按优先级从 auth-profile store 中读取 API Key */
-function getApiKeyFromAuthProfileStore(store: AuthProfilesStore, provider: string): string | null {
+function getApiKeyFromAuthProfileStore(
+  store: AuthProfilesStore,
+  provider: string,
+): string | null {
   const providerKeys = expandProviderKeysForLookup(provider);
   const providerKeySet = new Set(providerKeys);
   for (const key of providerKeys) {
     const lastGoodProfileId = store.lastGood?.[key];
-    const lastGoodProfile = lastGoodProfileId ? store.profiles[lastGoodProfileId] : undefined;
-    if (lastGoodProfile?.type === 'api_key' && isAuthProfileForProvider(lastGoodProfile, providerKeySet)) {
+    const lastGoodProfile = lastGoodProfileId
+      ? store.profiles[lastGoodProfileId]
+      : undefined;
+    if (
+      lastGoodProfile?.type === 'api_key' &&
+      isAuthProfileForProvider(lastGoodProfile, providerKeySet)
+    ) {
       return lastGoodProfile.key;
     }
   }
@@ -497,14 +539,20 @@ function getApiKeyFromAuthProfileStore(store: AuthProfilesStore, provider: strin
     const orderedProfileIds = store.order?.[key] ?? [];
     for (const profileId of orderedProfileIds) {
       const profile = store.profiles[profileId];
-      if (profile?.type === 'api_key' && isAuthProfileForProvider(profile, providerKeySet)) {
+      if (
+        profile?.type === 'api_key' &&
+        isAuthProfileForProvider(profile, providerKeySet)
+      ) {
         return profile.key;
       }
     }
   }
 
   for (const profile of Object.values(store.profiles)) {
-    if (profile?.type === 'api_key' && isAuthProfileForProvider(profile, providerKeySet)) {
+    if (
+      profile?.type === 'api_key' &&
+      isAuthProfileForProvider(profile, providerKeySet)
+    ) {
       return profile.key;
     }
   }
@@ -540,9 +588,9 @@ function addProvidersFromProfileEntries(
 }
 
 /** 从所有 agent 的 auth-profiles 中获取 provider 集合 */
-async function getProvidersFromAuthProfileStores(
-  options?: { includeRawKeys?: boolean },
-): Promise<Set<string>> {
+async function getProvidersFromAuthProfileStores(options?: {
+  includeRawKeys?: boolean;
+}): Promise<Set<string>> {
   const providers = new Set<string>();
   const agentIds = await discoverAgentIds();
 
@@ -555,7 +603,9 @@ async function getProvidersFromAuthProfileStores(
 }
 
 /** 从 OpenClaw auth-profiles 中读取指定 provider 的 API Key */
-export async function getProviderApiKeyFromOpenClaw(provider: string): Promise<string | null> {
+export async function getProviderApiKeyFromOpenClaw(
+  provider: string,
+): Promise<string | null> {
   const agentIds = await discoverAgentIds();
   for (const agentId of agentIds) {
     const store = await readAuthProfiles(agentId);
@@ -654,7 +704,11 @@ async function discoverInstalledExtensionPluginIds(): Promise<Set<string>> {
 
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    const manifestPath = join(extensionRoot, entry.name, 'openclaw.plugin.json');
+    const manifestPath = join(
+      extensionRoot,
+      entry.name,
+      'openclaw.plugin.json',
+    );
     const manifest = await readJsonFile<{ id?: unknown }>(manifestPath);
     if (typeof manifest?.id === 'string' && manifest.id.trim()) {
       ids.add(manifest.id.trim());
@@ -1084,7 +1138,9 @@ export async function removeProviderFromOpenClaw(
 
       if (
         typeof modelCfg.primary === 'string' &&
-        allPrefixes.some((prefix) => (modelCfg.primary as string).startsWith(prefix))
+        allPrefixes.some((prefix) =>
+          (modelCfg.primary as string).startsWith(prefix),
+        )
       ) {
         delete modelCfg.primary;
         modified = true;
@@ -1218,7 +1274,8 @@ export async function setOpenClawDefaultModel(
         headers: providerCfg.headers,
         modelIds: [modelId, ...fallbackModelIds],
         includeRegistryModels: true,
-        mergeExistingModels: true,
+        // info replace：models[] 仅保留 registry + 当前主/备用模型，用户删除备用模型后旧 id 即被清理
+        mergeExistingModels: false,
       });
       providerConfiguredLog = `Configured models.providers.${provider} with baseUrl=${providerCfg.baseUrl}, model=${modelId}`;
     } else {
@@ -1255,6 +1312,8 @@ interface RuntimeProviderConfigOverride {
   apiKeyEnv?: string;
   headers?: Record<string, string>;
   authHeader?: boolean;
+  /** 备用模型 id 列表（不含 provider 前缀），与主模型一起写入 models.providers.models[] */
+  fallbackModelIds?: string[];
 }
 
 type ProviderEntryBuildOptions = {
@@ -1322,7 +1381,11 @@ function applyPinnedAgentRuntime(
   if (!pinnedRuntimeId) return;
 
   const existing = nextProvider.agentRuntime;
-  if (isPlainRecord(existing) && typeof existing.id === 'string' && existing.id.trim()) {
+  if (
+    isPlainRecord(existing) &&
+    typeof existing.id === 'string' &&
+    existing.id.trim()
+  ) {
     return;
   }
 
@@ -1356,7 +1419,9 @@ function applyOpenClawProviderAgentRuntimePinsToConfig(
   return pinned;
 }
 
-export async function ensureOpenClawProviderAgentRuntimePins(): Promise<string[]> {
+export async function ensureOpenClawProviderAgentRuntimePins(): Promise<
+  string[]
+> {
   let pinned: string[] = [];
 
   await mutateOpenClawConfig((config) => {
@@ -1484,10 +1549,11 @@ function backfillCustomProviderModelContextWindows(
     if (!providerKey.startsWith('custom-') || !isPlainRecord(entry)) continue;
     const rows = Array.isArray(entry.models) ? entry.models : [];
     for (const row of rows) {
-      if (!isPlainRecord(row) || typeof row.id !== 'string' || !row.id) continue;
+      if (!isPlainRecord(row) || typeof row.id !== 'string' || !row.id)
+        continue;
       if (
-        typeof row.contextWindow === 'number'
-        || typeof row.contextTokens === 'number'
+        typeof row.contextWindow === 'number' ||
+        typeof row.contextTokens === 'number'
       ) {
         continue;
       }
@@ -1536,8 +1602,11 @@ function deleteModelConfigIfEmpty(parent: Record<string, unknown>): void {
   const modelCfg = parent.model;
   if (!isPlainRecord(modelCfg)) return;
 
-  const hasPrimary = typeof modelCfg.primary === 'string' && modelCfg.primary.trim();
-  const hasFallbacks = Array.isArray(modelCfg.fallbacks) && (modelCfg.fallbacks as unknown[]).length > 0;
+  const hasPrimary =
+    typeof modelCfg.primary === 'string' && modelCfg.primary.trim();
+  const hasFallbacks =
+    Array.isArray(modelCfg.fallbacks) &&
+    (modelCfg.fallbacks as unknown[]).length > 0;
   if (!hasPrimary && !hasFallbacks) {
     delete parent.model;
   }
@@ -1558,13 +1627,14 @@ function pruneStaleRuntimeModelConfig(
   activeProviders: Set<string>,
 ): boolean {
   let modified = false;
-  const primary = typeof modelCfg.primary === 'string' ? modelCfg.primary.trim() : '';
+  const primary =
+    typeof modelCfg.primary === 'string' ? modelCfg.primary.trim() : '';
   if (primary) {
     const providerKey = getModelRefProviderKey(primary);
     if (
-      providerKey
-      && isRuntimeGeneratedProviderKey(providerKey)
-      && !activeProviders.has(providerKey)
+      providerKey &&
+      isRuntimeGeneratedProviderKey(providerKey) &&
+      !activeProviders.has(providerKey)
     ) {
       delete modelCfg.primary;
       modified = true;
@@ -1658,11 +1728,15 @@ function applyControlUiAllowedOrigins(
 }
 
 /** 同步 web_fetch SSRF 默认策略，兼容 fake-IP 代理 DNS 场景 */
-function ensureWebFetchSsrfPolicyInConfig(config: Record<string, unknown>): boolean {
+function ensureWebFetchSsrfPolicyInConfig(
+  config: Record<string, unknown>,
+): boolean {
   const tools = isPlainRecord(config.tools) ? { ...config.tools } : {};
   const web = isPlainRecord(tools.web) ? { ...tools.web } : {};
   const fetch = isPlainRecord(web.fetch) ? { ...web.fetch } : {};
-  const ssrfPolicy = isPlainRecord(fetch.ssrfPolicy) ? { ...fetch.ssrfPolicy } : {};
+  const ssrfPolicy = isPlainRecord(fetch.ssrfPolicy)
+    ? { ...fetch.ssrfPolicy }
+    : {};
   let changed = false;
 
   if (ssrfPolicy.allowRfc2544BenchmarkRange === undefined) {
@@ -1786,8 +1860,12 @@ export async function syncProviderConfigToOpenClaw(
         api: override.api,
         apiKeyEnv: override.apiKeyEnv,
         headers: override.headers,
-        modelIds: modelId ? [modelId] : [],
-        mergeExistingModels: true,
+        modelIds: [
+          ...(modelId ? [modelId] : []),
+          ...(override.fallbackModelIds ?? []),
+        ],
+        // info replace：models[] 仅保留当前主/备用模型，用户删除备用模型后旧 id 即被清理
+        mergeExistingModels: false,
         inferRuntimeModelInputs: true,
       });
     }
@@ -1838,7 +1916,8 @@ export async function setOpenClawDefaultModelWithOverride(
         headers: override.headers,
         authHeader: override.authHeader,
         modelIds: [modelId, ...fallbackModelIds],
-        mergeExistingModels: true,
+        // info replace：models[] 仅保留当前主/备用模型，用户删除备用模型后旧 id 即被清理
+        mergeExistingModels: false,
         inferRuntimeModelInputs: true,
       });
     }
@@ -1906,9 +1985,7 @@ function collectActiveProviderIdsFromConfig(
   const defaults = agents?.defaults as Record<string, unknown> | undefined;
   const modelConfig = defaults?.model as Record<string, unknown> | undefined;
   const primaryModel =
-    typeof modelConfig?.primary === 'string'
-      ? modelConfig.primary
-      : undefined;
+    typeof modelConfig?.primary === 'string' ? modelConfig.primary : undefined;
   if (primaryModel?.includes('/')) {
     activeProviders.add(primaryModel.split('/')[0]);
   }
@@ -2020,7 +2097,8 @@ export async function getOpenClawProvidersConfig(): Promise<{
 const OFFICIAL_OPENAI_API_BASE_URL = 'https://api.openai.com/v1';
 
 /** Codex OAuth 后端 API 基础地址 */
-export const OPENAI_CODEX_OAUTH_BASE_URL = 'https://chatgpt.com/backend-api/codex';
+export const OPENAI_CODEX_OAUTH_BASE_URL =
+  'https://chatgpt.com/backend-api/codex';
 
 /** Codex OAuth 运行时 Provider 配置 */
 export const OPENAI_CODEX_OAUTH_PROVIDER_CONFIG = {
@@ -2046,7 +2124,9 @@ function _resolveOpenAiCodexOAuthBaseUrl(baseUrl: string, api: string): string {
 }
 
 /** 修复 openai-chatgpt-responses provider 条目中指向 api.openai.com 的 baseUrl */
-function repairOpenAiCodexOAuthProviderEntriesInConfig(config: Record<string, unknown>): string[] {
+function repairOpenAiCodexOAuthProviderEntriesInConfig(
+  config: Record<string, unknown>,
+): string[] {
   const repaired: string[] = [];
   const models = (config.models || {}) as Record<string, unknown>;
   const providers = (models.providers || {}) as Record<string, unknown>;
@@ -2054,9 +2134,10 @@ function repairOpenAiCodexOAuthProviderEntriesInConfig(config: Record<string, un
   for (const [key, entry] of Object.entries(providers)) {
     if (!isPlainRecord(entry)) continue;
     const entryObj = entry as Record<string, unknown>;
-    const normalizedApi = typeof entryObj.api === 'string'
-      ? entryObj.api.toLowerCase().replace(/[_-]/g, '-')
-      : undefined;
+    const normalizedApi =
+      typeof entryObj.api === 'string'
+        ? entryObj.api.toLowerCase().replace(/[_-]/g, '-')
+        : undefined;
     if (normalizedApi !== 'openai-chatgpt-responses') continue;
     if (!isOpenAiPlatformBaseUrl(entryObj.baseUrl)) continue;
     entryObj.baseUrl = OPENAI_CODEX_OAUTH_BASE_URL;
@@ -2073,19 +2154,22 @@ function rewriteOpenAiCodexModelRef(modelRef: unknown): string | undefined {
 }
 
 /** 将遗留的 openai-codex OAuth 运行时配置迁移到规范的 openai */
-function migrateOpenAiCodexOAuthRuntimeToOpenAiInConfig(config: Record<string, unknown>): string[] {
+function migrateOpenAiCodexOAuthRuntimeToOpenAiInConfig(
+  config: Record<string, unknown>,
+): string[] {
   const migrated: string[] = [];
   const models = (config.models || {}) as Record<string, unknown>;
   const providers = (models.providers || {}) as Record<string, unknown>;
   const codexEntry = providers['openai-codex'];
 
   if (isPlainRecord(codexEntry)) {
-    const codexApi = typeof codexEntry.api === 'string'
-      ? codexEntry.api.toLowerCase().replace(/[_-]/g, '-')
-      : undefined;
+    const codexApi =
+      typeof codexEntry.api === 'string'
+        ? codexEntry.api.toLowerCase().replace(/[_-]/g, '-')
+        : undefined;
     if (codexApi === 'openai-chatgpt-responses') {
       const existingOpenAi = isPlainRecord(providers.openai)
-        ? providers.openai as Record<string, unknown>
+        ? (providers.openai as Record<string, unknown>)
         : {};
       providers.openai = {
         ...existingOpenAi,
@@ -2114,7 +2198,9 @@ function migrateOpenAiCodexOAuthRuntimeToOpenAiInConfig(config: Record<string, u
     const nextFallbacks = fallbacks.map(
       (fallback) => rewriteOpenAiCodexModelRef(fallback) ?? fallback,
     );
-    if (nextFallbacks.some((fallback, index) => fallback !== fallbacks[index])) {
+    if (
+      nextFallbacks.some((fallback, index) => fallback !== fallbacks[index])
+    ) {
       modelDefaults.fallbacks = nextFallbacks;
       migrated.push('default-model-fallbacks');
     }
@@ -2145,7 +2231,8 @@ function readModelsProvider(
   providerKey: string,
 ): Record<string, unknown> | null {
   const models = isPlainRecord(config.models) ? config.models : null;
-  const providers = models && isPlainRecord(models.providers) ? models.providers : null;
+  const providers =
+    models && isPlainRecord(models.providers) ? models.providers : null;
   const provider = providers ? providers[providerKey] : null;
   return isPlainRecord(provider) ? provider : null;
 }
@@ -2163,7 +2250,9 @@ function ensurePluginRegistrationEnabled(
   const entries = isPlainRecord(plugins.entries) ? plugins.entries : {};
   const entry = isPlainRecord(entries[pluginId]) ? entries[pluginId] : {};
   const allow = Array.isArray(plugins.allow)
-    ? (plugins.allow as unknown[]).filter((value): value is string => typeof value === 'string')
+    ? (plugins.allow as unknown[]).filter(
+        (value): value is string => typeof value === 'string',
+      )
     : [];
 
   entry.enabled = true;
@@ -2188,9 +2277,11 @@ export async function syncOpenAiCompatibleImageRelay(params: {
   const enabledBaseUrl = params.enabled
     ? normalizeOpenAiRelayBaseUrl(params.baseUrl ?? '')
     : '';
-  const enabledModelIds = [...new Set((params.imageModelIds ?? [])
-    .map((id) => id.trim())
-    .filter(Boolean))];
+  const enabledModelIds = [
+    ...new Set(
+      (params.imageModelIds ?? []).map((id) => id.trim()).filter(Boolean),
+    ),
+  ];
   if (params.enabled && enabledModelIds.length === 0) {
     enabledModelIds.push(CLAWX_OPENAI_IMAGE_DEFAULT_MODEL);
   }
@@ -2206,22 +2297,31 @@ export async function syncOpenAiCompatibleImageRelay(params: {
       }
 
       const agents = isPlainRecord(config.agents) ? config.agents : null;
-      const defaults = agents && isPlainRecord(agents.defaults) ? agents.defaults : null;
-      const imageGenerationModel = defaults && isPlainRecord(defaults.imageGenerationModel)
-        ? defaults.imageGenerationModel
-        : null;
-      const primary = typeof imageGenerationModel?.primary === 'string'
-        ? imageGenerationModel.primary.trim().toLowerCase()
-        : '';
+      const defaults =
+        agents && isPlainRecord(agents.defaults) ? agents.defaults : null;
+      const imageGenerationModel =
+        defaults && isPlainRecord(defaults.imageGenerationModel)
+          ? defaults.imageGenerationModel
+          : null;
+      const primary =
+        typeof imageGenerationModel?.primary === 'string'
+          ? imageGenerationModel.primary.trim().toLowerCase()
+          : '';
       // info v0.5.3：当 primary 指向 relay provider 时，保留 fallbacks 中非 relay 的条目，
       // 仅移除 primary 并降级到第一个剩余 fallback，避免误删用户配置的其他图片生成后端
-      if (defaults && imageGenerationModel && primary.startsWith(`${CLAWX_OPENAI_IMAGE_PROVIDER_KEY}/`)) {
+      if (
+        defaults &&
+        imageGenerationModel &&
+        primary.startsWith(`${CLAWX_OPENAI_IMAGE_PROVIDER_KEY}/`)
+      ) {
         const remainingFallbacks = Array.isArray(imageGenerationModel.fallbacks)
           ? (imageGenerationModel.fallbacks as unknown[]).filter(
-              (fallback): fallback is string => (
-                typeof fallback === 'string'
-                && !fallback.trim().toLowerCase().startsWith(`${CLAWX_OPENAI_IMAGE_PROVIDER_KEY}/`)
-              ),
+              (fallback): fallback is string =>
+                typeof fallback === 'string' &&
+                !fallback
+                  .trim()
+                  .toLowerCase()
+                  .startsWith(`${CLAWX_OPENAI_IMAGE_PROVIDER_KEY}/`),
             )
           : [];
         if (remainingFallbacks.length > 0) {
@@ -2241,10 +2341,16 @@ export async function syncOpenAiCompatibleImageRelay(params: {
 
     // info 启用分支：保留 relay provider 上已有的 model 级 override（contextWindow 等），
     // 在 upsert 后用 existingModelsById 合并回去，避免覆盖用户自定义字段
-    const existingModels = readModelsProvider(config, CLAWX_OPENAI_IMAGE_PROVIDER_KEY)?.models;
+    const existingModels = readModelsProvider(
+      config,
+      CLAWX_OPENAI_IMAGE_PROVIDER_KEY,
+    )?.models;
     const existingModelsById = new Map(
       (Array.isArray(existingModels) ? existingModels : [])
-        .filter((model): model is Record<string, unknown> => isPlainRecord(model) && typeof model.id === 'string')
+        .filter(
+          (model): model is Record<string, unknown> =>
+            isPlainRecord(model) && typeof model.id === 'string',
+        )
         .map((model) => [model.id as string, model]),
     );
     upsertOpenClawProviderEntry(config, CLAWX_OPENAI_IMAGE_PROVIDER_KEY, {
@@ -2254,7 +2360,10 @@ export async function syncOpenAiCompatibleImageRelay(params: {
       mergeExistingModels: false,
       request: { allowPrivateNetwork: true },
     });
-    const relayProvider = readModelsProvider(config, CLAWX_OPENAI_IMAGE_PROVIDER_KEY);
+    const relayProvider = readModelsProvider(
+      config,
+      CLAWX_OPENAI_IMAGE_PROVIDER_KEY,
+    );
     if (relayProvider && Array.isArray(relayProvider.models)) {
       relayProvider.models = relayProvider.models.map((model) => {
         if (!isPlainRecord(model) || typeof model.id !== 'string') return model;
@@ -2270,7 +2379,10 @@ export async function syncOpenAiCompatibleImageRelay(params: {
   // （与 ClawX v0.5.3 不同：ClawX 在 disable 时会 removeProviderKeyFromOpenClaw，
   //  yuan 选择保留 API Key 以便用户下次重新启用时无需重新输入）
   if (params.apiKey?.trim()) {
-    await saveProviderKeyToOpenClaw(CLAWX_OPENAI_IMAGE_PROVIDER_KEY, params.apiKey.trim());
+    await saveProviderKeyToOpenClaw(
+      CLAWX_OPENAI_IMAGE_PROVIDER_KEY,
+      params.apiKey.trim(),
+    );
   }
 }
 
@@ -2278,8 +2390,12 @@ export async function syncOpenAiCompatibleImageRelay(params: {
 export function readOpenAiCompatibleImageRelayState(
   config: Record<string, unknown>,
 ): { enabled: boolean; baseUrl: string; providerKey?: string } {
-  const clawxRelay = readModelsProvider(config, CLAWX_OPENAI_IMAGE_PROVIDER_KEY);
-  const relayBaseUrl = typeof clawxRelay?.baseUrl === 'string' ? clawxRelay.baseUrl.trim() : '';
+  const clawxRelay = readModelsProvider(
+    config,
+    CLAWX_OPENAI_IMAGE_PROVIDER_KEY,
+  );
+  const relayBaseUrl =
+    typeof clawxRelay?.baseUrl === 'string' ? clawxRelay.baseUrl.trim() : '';
   if (relayBaseUrl) {
     return {
       enabled: true,
@@ -2289,7 +2405,8 @@ export function readOpenAiCompatibleImageRelayState(
   }
 
   const openai = readModelsProvider(config, 'openai');
-  const baseUrl = typeof openai?.baseUrl === 'string' ? openai.baseUrl.trim() : '';
+  const baseUrl =
+    typeof openai?.baseUrl === 'string' ? openai.baseUrl.trim() : '';
   if (!baseUrl || baseUrl === OFFICIAL_OPENAI_API_BASE_URL) {
     return { enabled: false, baseUrl: '', providerKey: undefined };
   }
@@ -2349,18 +2466,21 @@ export async function batchSyncConfigFields(token: string): Promise<void> {
   const DEFAULT_IDLE_MINUTES = 10_080; // 7 days
 
   // info 预读取外部状态（mutator 内禁止 IO / 读取可能随重放变化的外部状态）
-  const gatewayPort = (await getSetting('gatewayPort')) || PORTS.OPENCLAW_GATEWAY;
-  const memorySearchMigrationVersion = Number(
-    await getSetting('memorySearchFtsMigrationVersion'),
-  ) || 0;
+  const gatewayPort =
+    (await getSetting('gatewayPort')) || PORTS.OPENCLAW_GATEWAY;
+  const memorySearchMigrationVersion =
+    Number(await getSetting('memorySearchFtsMigrationVersion')) || 0;
   const shouldMigrateLegacyMemorySearch =
     memorySearchMigrationVersion < MEMORY_SEARCH_FTS_MIGRATION_VERSION;
-  const hasOpenAiEmbeddingKey = Boolean(await getProviderApiKeyFromOpenClaw('openai'));
+  const hasOpenAiEmbeddingKey = Boolean(
+    await getProviderApiKeyFromOpenClaw('openai'),
+  );
 
   // info mutator 内部产生、外部输出的日志缓冲（闭包变量）
   let pinnedProviderRuntimes: string[] = [];
   let compactionLog: string | undefined;
-  let memorySearchDefaultResult: 'migrated' | 'seeded' | 'unchanged' = 'unchanged';
+  let memorySearchDefaultResult: 'migrated' | 'seeded' | 'unchanged' =
+    'unchanged';
   let backfilledContextWindows: string[] = [];
 
   const changed = await mutateOpenClawConfig((config) => {
@@ -2434,7 +2554,8 @@ export async function batchSyncConfigFields(token: string): Promise<void> {
       modified = true;
     }
 
-    pinnedProviderRuntimes = applyOpenClawProviderAgentRuntimePinsToConfig(config);
+    pinnedProviderRuntimes =
+      applyOpenClawProviderAgentRuntimePinsToConfig(config);
     if (pinnedProviderRuntimes.length > 0) {
       modified = true;
     }
@@ -2469,14 +2590,16 @@ export async function batchSyncConfigFields(token: string): Promise<void> {
     // OpenClaw 2026.7.1 supports provider=none as an explicit FTS-only mode.
     // Migrate YuanX's exact legacy disabled default once, and otherwise seed
     // FTS only when the user has no memorySearch config or OpenAI embedding key.
-    memorySearchDefaultResult = shouldMigrateLegacyMemorySearch
-      && hasUserMemorySearchConfig(config)
-      ? ensureMemorySearchFtsDefault(config, true)
-      : 'unchanged';
+    memorySearchDefaultResult =
+      shouldMigrateLegacyMemorySearch && hasUserMemorySearchConfig(config)
+        ? ensureMemorySearchFtsDefault(config, true)
+        : 'unchanged';
 
-    if (memorySearchDefaultResult === 'unchanged'
-      && !hasUserMemorySearchConfig(config)
-      && !hasOpenAiEmbeddingKey) {
+    if (
+      memorySearchDefaultResult === 'unchanged' &&
+      !hasUserMemorySearchConfig(config) &&
+      !hasOpenAiEmbeddingKey
+    ) {
       memorySearchDefaultResult = ensureMemorySearchFtsDefault(config);
     }
 
@@ -2487,7 +2610,8 @@ export async function batchSyncConfigFields(token: string): Promise<void> {
     // ── Custom provider contextWindow backfill (v0.5.3) ──
     // info 为 models.providers.custom-* 中缺 contextWindow/contextTokens 的模型行
     // 回填推断值，使 OpenClaw 嵌入式 runner 可为 custom provider 做 compaction 预算
-    backfilledContextWindows = backfillCustomProviderModelContextWindows(config);
+    backfilledContextWindows =
+      backfillCustomProviderModelContextWindows(config);
     if (backfilledContextWindows.length > 0) {
       modified = true;
     }
@@ -2508,8 +2632,8 @@ export async function batchSyncConfigFields(token: string): Promise<void> {
   }
   if (memorySearchDefaultResult !== 'unchanged') {
     console.log(
-      `[batch-sync] ${memorySearchDefaultResult === 'migrated' ? 'Migrated' : 'Seeded'} `
-      + 'agents.defaults.memorySearch to FTS-only mode',
+      `[batch-sync] ${memorySearchDefaultResult === 'migrated' ? 'Migrated' : 'Seeded'} ` +
+        'agents.defaults.memorySearch to FTS-only mode',
     );
   }
   if (backfilledContextWindows.length > 0) {
@@ -2583,14 +2707,15 @@ async function updateModelsJsonProviderEntriesForAgents(
       // 否则嵌入式 runner 无法为 custom provider 预算 compaction
       // （与 backfillCustomProviderModelContextWindows 配对）
       if (
-        providerType.startsWith('custom-')
-        && typeof (base as Record<string, unknown>).contextWindow !== 'number'
-        && typeof (base as Record<string, unknown>).contextTokens !== 'number'
+        providerType.startsWith('custom-') &&
+        typeof (base as Record<string, unknown>).contextWindow !== 'number' &&
+        typeof (base as Record<string, unknown>).contextTokens !== 'number'
       ) {
-        (base as Record<string, unknown>).contextWindow = inferCustomModelContextWindow(m.id, {
-          providerKey: providerType,
-          apiProtocol: entry.api,
-        });
+        (base as Record<string, unknown>).contextWindow =
+          inferCustomModelContextWindow(m.id, {
+            providerKey: providerType,
+            apiProtocol: entry.api,
+          });
       }
       return {
         ...base,
@@ -2701,11 +2826,15 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
   try {
     sourceExists = (await readOpenClawConfigSnapshot()).exists;
   } catch {
-    console.log('[sanitize] openclaw.json could not be parsed, skipping sanitization to preserve data');
+    console.log(
+      '[sanitize] openclaw.json could not be parsed, skipping sanitization to preserve data',
+    );
     return;
   }
   if (!sourceExists) {
-    console.log('[sanitize] openclaw.json does not exist yet, skipping sanitization');
+    console.log(
+      '[sanitize] openclaw.json does not exist yet, skipping sanitization',
+    );
     return;
   }
 
@@ -2855,8 +2984,7 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
     // any inline apiKey so auth-profiles/env remain the single source of truth.
     const providers =
       ((config.models as Record<string, unknown> | undefined)?.providers as
-        | Record<string, unknown>
-        | undefined) || {};
+        Record<string, unknown> | undefined) || {};
     if (providers[OPENCLAW_PROVIDER_KEY_MOONSHOT]) {
       const tools = isPlainRecord(config.tools) ? config.tools : null;
       const web = tools && isPlainRecord(tools.web) ? tools.web : null;
@@ -2971,7 +3099,10 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
       console.log(
         '[sanitize] Added "skill_workshop" to tools.deny for YuanX desktop',
       );
-    } else if (!Array.isArray(toolsConfig.deny) || toolsConfig.deny.length !== denyResult.deny.length) {
+    } else if (
+      !Array.isArray(toolsConfig.deny) ||
+      toolsConfig.deny.length !== denyResult.deny.length
+    ) {
       toolsConfig.deny = denyResult.deny;
       toolsModified = true;
     }
@@ -2987,10 +3118,12 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
     if (webSearchDenyResult.modified) {
       toolsConfig.deny = webSearchDenyResult.deny;
       toolsModified = true;
-      console.log('[sanitize] Added "web_search" to tools.deny for YuanX desktop');
+      console.log(
+        '[sanitize] Added "web_search" to tools.deny for YuanX desktop',
+      );
     } else if (
-      !Array.isArray(toolsConfig.deny)
-      || toolsConfig.deny.length !== webSearchDenyResult.deny.length
+      !Array.isArray(toolsConfig.deny) ||
+      toolsConfig.deny.length !== webSearchDenyResult.deny.length
     ) {
       toolsConfig.deny = webSearchDenyResult.deny;
       toolsModified = true;
@@ -3010,11 +3143,16 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
     // 设置 "per-channel-peer" 使每个频道+对方获得独立会话 key
     // （如 agent:main:feishu:direct:ou_xxx），侧边栏能显示为带频道标识的独立会话。
     const sessionConfig = (
-      config.session && typeof config.session === 'object' && !Array.isArray(config.session)
+      config.session &&
+      typeof config.session === 'object' &&
+      !Array.isArray(config.session)
         ? { ...(config.session as Record<string, unknown>) }
         : {}
     ) as Record<string, unknown>;
-    if (sessionConfig.dmScope !== 'per-channel-peer' && sessionConfig.dmScope !== 'per-account-channel-peer') {
+    if (
+      sessionConfig.dmScope !== 'per-channel-peer' &&
+      sessionConfig.dmScope !== 'per-account-channel-peer'
+    ) {
       sessionConfig.dmScope = 'per-channel-peer';
       config.session = sessionConfig;
       modified = true;
@@ -3044,7 +3182,10 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
       console.log(
         '[sanitize] Added "skill_workshop" to gateway.tools.deny for YuanX desktop',
       );
-    } else if (!Array.isArray(gatewayTools.deny) || gatewayTools.deny.length !== gatewayDenyResult.deny.length) {
+    } else if (
+      !Array.isArray(gatewayTools.deny) ||
+      gatewayTools.deny.length !== gatewayDenyResult.deny.length
+    ) {
       gatewayTools.deny = gatewayDenyResult.deny;
       gatewayModified = true;
     }
@@ -3056,10 +3197,12 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
     if (gatewayWebSearchDenyResult.modified) {
       gatewayTools.deny = gatewayWebSearchDenyResult.deny;
       gatewayModified = true;
-      console.log('[sanitize] Added "web_search" to gateway.tools.deny for YuanX desktop');
+      console.log(
+        '[sanitize] Added "web_search" to gateway.tools.deny for YuanX desktop',
+      );
     } else if (
-      !Array.isArray(gatewayTools.deny)
-      || gatewayTools.deny.length !== gatewayWebSearchDenyResult.deny.length
+      !Array.isArray(gatewayTools.deny) ||
+      gatewayTools.deny.length !== gatewayWebSearchDenyResult.deny.length
     ) {
       gatewayTools.deny = gatewayWebSearchDenyResult.deny;
       gatewayModified = true;
@@ -3072,7 +3215,9 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
 
     // ── skills.workshop.autonomous 禁用 + skill-creator 启用 ──────
     const skillsObj = (
-      config.skills && typeof config.skills === 'object' && !Array.isArray(config.skills)
+      config.skills &&
+      typeof config.skills === 'object' &&
+      !Array.isArray(config.skills)
         ? { ...(config.skills as Record<string, unknown>) }
         : {}
     ) as Record<string, unknown>;
@@ -3099,7 +3244,9 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
     }
 
     const skillEntries = (
-      skillsObj.entries && typeof skillsObj.entries === 'object' && !Array.isArray(skillsObj.entries)
+      skillsObj.entries &&
+      typeof skillsObj.entries === 'object' &&
+      !Array.isArray(skillsObj.entries)
         ? { ...(skillsObj.entries as Record<string, unknown>) }
         : {}
     ) as Record<string, Record<string, unknown>>;
@@ -3415,8 +3562,7 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
       // info 清理 qwen-portal OAuth auth profile（已不再可用）
       const authConfig = config.auth as Record<string, unknown> | undefined;
       const authProfiles = authConfig?.profiles as
-        | Record<string, unknown>
-        | undefined;
+        Record<string, unknown> | undefined;
       if (authProfiles?.[LEGACY_QWEN_PROVIDER]) {
         delete authProfiles[LEGACY_QWEN_PROVIDER];
         console.log(
@@ -3471,8 +3617,7 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
       // blocked on restart. If the allowlist only contains built-ins, drop it.
       const configuredBuiltIns = new Set<string>();
       const channelsObj = config.channels as
-        | Record<string, Record<string, unknown>>
-        | undefined;
+        Record<string, Record<string, unknown>> | undefined;
       if (channelsObj && typeof channelsObj === 'object') {
         for (const [channelId, section] of Object.entries(channelsObj)) {
           if (!BUILTIN_CHANNEL_IDS.has(channelId)) continue;
@@ -3642,8 +3787,7 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
     // reject the `accounts` / `defaultAccount` keys entirely — strip them
     // so the Gateway doesn't crash on startup.
     const channelsObj = config.channels as
-      | Record<string, Record<string, unknown>>
-      | undefined;
+      Record<string, Record<string, unknown>> | undefined;
     const CHANNELS_OMIT_DEFAULT_ACCOUNT_KEY = new Set(['dingtalk']);
 
     if (channelsObj && typeof channelsObj === 'object') {
@@ -3668,8 +3812,7 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
         }
 
         const accounts = section.accounts as
-          | Record<string, Record<string, unknown>>
-          | undefined;
+          Record<string, Record<string, unknown>> | undefined;
         const defaultAccountId =
           typeof section.defaultAccount === 'string' &&
           section.defaultAccount.trim()
@@ -3694,7 +3837,10 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
           }
         }
 
-        if (CHANNELS_OMIT_DEFAULT_ACCOUNT_KEY.has(channelType) && 'defaultAccount' in section) {
+        if (
+          CHANNELS_OMIT_DEFAULT_ACCOUNT_KEY.has(channelType) &&
+          'defaultAccount' in section
+        ) {
           delete section.defaultAccount;
           modified = true;
           console.log(
@@ -3783,8 +3929,7 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
     };
 
     const channelsConfig = config.channels as
-      | Record<string, Record<string, unknown>>
-      | undefined;
+      Record<string, Record<string, unknown>> | undefined;
     if (channelsConfig && typeof channelsConfig === 'object') {
       for (const [channelId, pluginDirNames] of Object.entries(
         PLUGIN_CHANNEL_MAP,
@@ -3860,10 +4005,13 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
 
     // ── OpenAI Codex OAuth 迁移 ──────────────────────────────────
     // 修复 openai-chatgpt-responses provider 条目中指向 api.openai.com 的 baseUrl
-    const repairedCodexBaseUrls = repairOpenAiCodexOAuthProviderEntriesInConfig(config);
+    const repairedCodexBaseUrls =
+      repairOpenAiCodexOAuthProviderEntriesInConfig(config);
     if (repairedCodexBaseUrls.length > 0) {
       modified = true;
-      console.log(`[sanitize] Repaired OpenAI Codex OAuth baseUrl for: ${repairedCodexBaseUrls.join(', ')}`);
+      console.log(
+        `[sanitize] Repaired OpenAI Codex OAuth baseUrl for: ${repairedCodexBaseUrls.join(', ')}`,
+      );
     }
 
     // 将遗留的 openai-codex OAuth 运行时配置迁移到规范 openai
@@ -3871,13 +4019,18 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
     if (config.mcpServers != null) {
       delete config.mcpServers;
       modified = true;
-      console.log('[sanitize] Removed top-level "mcpServers" from openclaw.json');
+      console.log(
+        '[sanitize] Removed top-level "mcpServers" from openclaw.json',
+      );
     }
 
-    const migratedCodexRuntime = migrateOpenAiCodexOAuthRuntimeToOpenAiInConfig(config);
+    const migratedCodexRuntime =
+      migrateOpenAiCodexOAuthRuntimeToOpenAiInConfig(config);
     if (migratedCodexRuntime.length > 0) {
       modified = true;
-      console.log(`[sanitize] Migrated legacy OpenAI Codex OAuth runtime: ${migratedCodexRuntime.join(', ')}`);
+      console.log(
+        `[sanitize] Migrated legacy OpenAI Codex OAuth runtime: ${migratedCodexRuntime.join(', ')}`,
+      );
     }
 
     if (modified) {

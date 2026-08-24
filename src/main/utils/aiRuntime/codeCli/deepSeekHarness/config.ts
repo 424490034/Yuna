@@ -68,9 +68,18 @@ interface LockOwner {
 const SETTINGS_FILE = 'settings.yaml';
 const CREDENTIALS_FILE = '.credentials.yaml';
 const FILE_MODE = 0o600;
+// info 受管凭据顶层 key 模式（识别并清理旧版污染的顶层条目，对齐 DSH 0.1.1 格式）
+const MANAGED_CREDENTIAL_REF_RE =
+  /^YUAN_CODEMATE_(?:[A-F0-9]{12}|GATEWAY)_API_KEY$/i;
 const LOCK_TIMEOUT_MS = 2000;
 const LOCK_INITIAL_DELAY_MS = 20;
 const LOCK_MAX_DELAY_MS = 200;
+
+// info DSH home 层 patch 文件名（dsh web 每次启动作为 home patch 注入 host composition）
+const HOME_PATCH_FILE = 'cordis.patch.yml';
+// info code-runtime 条目 id 与插件（提供 ctx.codeRuntime 服务，PTC/code 预设依赖）
+const CODE_RUNTIME_ENTRY_ID = 'code-runtime';
+const CODE_RUNTIME_SPECIFIER = '@deepseek-ai/dsh-code-runtime-worker-thread';
 
 // info 支持的协议端点（对应供应商 apiProtocol，openai-completions 为缺省协议）
 const DIRECT_PROTOCOLS = [
@@ -333,7 +342,24 @@ function renderCredentials(
       `DeepSeek Harness credential reference ${JSON.stringify(credentialRef)} is invalid`,
     );
   }
-  document.setIn([credentialRef], credentialValue);
+  // info DSH 0.1.1 要求凭据嵌套在 version: 1 + refs 下，且拒绝任何未知顶层 key。
+  // info 若文件已是 version-1 布局：写入 refs 并清理旧版写入的顶层受管 key；
+  // info 若仍为旧 flat 布局：保持顶层写入，由 DSH 0.1.1 启动时自行迁移。
+  if (document.get('version') === 1) {
+    if (document.getIn(['refs']) == null) {
+      document.setIn(['refs'], document.createNode({}));
+    }
+    if (isMap(document.contents)) {
+      for (const pair of [...document.contents.items]) {
+        const rawKey = (pair.key as { value?: unknown })?.value;
+        const key = typeof rawKey === 'string' ? rawKey : String(pair.key);
+        if (MANAGED_CREDENTIAL_REF_RE.test(key)) document.delete(key);
+      }
+    }
+    document.setIn(['refs', credentialRef], credentialValue);
+  } else {
+    document.setIn([credentialRef], credentialValue);
+  }
   return document.toString();
 }
 
@@ -508,4 +534,42 @@ export async function rollbackDeepSeekHarnessConfig(
   } finally {
     await releaseLocks(locks);
   }
+}
+
+/**
+ * 确保 DSH home patch（~/.dsh/cordis.patch.yml）含 code-runtime 条目
+ * info PTC/code 预设依赖 host 的 ctx.codeRuntime 服务；home patch 每次 dsh 启动
+ * info 由 profile-boot 注入所有 profile，注入 code-runtime 对其它预设无副作用。
+ * info 仅当文件缺失/为空或为合法序列时写入；其它格式（如手写 map）保持原样不覆盖。
+ */
+export async function ensureDshHomePatch(configDir: string): Promise<void> {
+  const patchPath = path.join(configDir, HOME_PATCH_FILE);
+  const snapshot = await readSnapshot(patchPath);
+  const source =
+    snapshot.content === undefined || snapshot.content.trim() === ''
+      ? '[]'
+      : snapshot.content;
+  const document = parseDocument(source);
+  if (document.errors.length > 0) {
+    throw new Error(
+      `Invalid DeepSeek Harness home patch YAML in ${path.basename(patchPath)}: ${describeYamlError(
+        document.errors[0],
+      )}`,
+    );
+  }
+  // info 非序列内容视为用户手写格式，不覆盖
+  const entries = document.getIn([], true);
+  if (!isSeq(entries)) return;
+  const alreadyRegistered = entries.items.some(
+    (item) => isMap(item) && item.get('id') === CODE_RUNTIME_ENTRY_ID,
+  );
+  if (alreadyRegistered) return;
+  entries.add(
+    document.createNode({
+      id: CODE_RUNTIME_ENTRY_ID,
+      name: CODE_RUNTIME_SPECIFIER,
+    }),
+  );
+  await fs.mkdir(configDir, { recursive: true, mode: 0o700 });
+  await atomicWriteFile(patchPath, document.toString(), FILE_MODE);
 }

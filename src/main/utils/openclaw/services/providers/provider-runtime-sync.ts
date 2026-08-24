@@ -161,6 +161,38 @@ async function getProviderFallbackModelRefs(config: ProviderConfig): Promise<str
   return results;
 }
 
+/**
+ * 提取当前 provider 自身的备用模型 id 列表（去除 runtime provider key 前缀），
+ * 供 models.providers.models[] 数组写入，保证单账户多模型在运行时层完整注册。
+ * 跳过明确归属其他 provider 的模型引用（fallbackProviderIds 由默认模型链处理）。
+ */
+function getProviderFallbackModelIds(
+  config: ProviderConfig,
+  runtimeProviderKey: string,
+): string[] {
+  const prefix = `${runtimeProviderKey}/`;
+  const seen = new Set<string>();
+  const results: string[] = [];
+
+  for (const fallbackModel of config.fallbackModels ?? []) {
+    const normalized = fallbackModel.trim();
+    if (!normalized) continue;
+
+    // 跳过明确归属其他 provider 的模型引用（例如 "anthropic/xxx"）
+    if (normalized.includes('/') && !normalized.startsWith(prefix)) continue;
+
+    const modelId = normalized.startsWith(prefix)
+      ? normalized.slice(prefix.length)
+      : normalized;
+    if (!modelId || seen.has(modelId)) continue;
+
+    seen.add(modelId);
+    results.push(modelId);
+  }
+
+  return results;
+}
+
 // info 同步 Provider API Key 到运行时（预留）
 async function _syncProviderApiKeyToRuntime(
   providerType: string,
@@ -272,11 +304,16 @@ async function syncRuntimeProviderConfig(
   context: RuntimeProviderSyncContext,
 ): Promise<void> {
   const modelId = normalizeRuntimeModelId(context.runtimeProviderKey, config.model);
+  const fallbackModelIds = getProviderFallbackModelIds(
+    config,
+    context.runtimeProviderKey,
+  );
   await syncProviderConfigToOpenClaw(context.runtimeProviderKey, modelId, {
     baseUrl: normalizeProviderBaseUrl(config, config.baseUrl || context.meta?.baseUrl, context.api),
     api: context.api,
     apiKeyEnv: context.meta?.apiKeyEnv,
     headers: config.headers ?? context.meta?.headers,
+    fallbackModelIds,
   });
 }
 

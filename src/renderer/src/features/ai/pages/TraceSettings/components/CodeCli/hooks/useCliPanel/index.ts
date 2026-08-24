@@ -33,6 +33,7 @@ import { useCliDerived } from './useCliDerived';
 import { useCliActions } from './useCliActions';
 import { useCliConfigSubmit } from './useCliConfigSubmit';
 import { useCliLaunchActions } from './useCliLaunchActions';
+import { stripModelPrefix } from './utils';
 import { buildVersionCard } from './versionCard';
 import type { CliToolOption } from '../../types';
 
@@ -193,10 +194,41 @@ export function useCliPanel() {
   const [editingProvider, setEditingProvider] = useState<ProviderAccount | null>(null);
   // info 启动对话框可见
   const [launchOpen, setLaunchOpen] = useState(false);
+  // info 启动对话框本次选择的模型 id（完整 provider/model 格式；null 使用配置默认）
+  const [launchModelId, setLaunchModelId] = useState<string | null>(null);
   // info 网关配置面板可见（选底层供应商 + 模型）
   const [gatewayConfigOpen, setGatewayConfigOpen] = useState(false);
   // info 启用/停用操作中的 provider id
   const [togglingProviderId, setTogglingProviderId] = useState<string | null>(null);
+
+  // info 当前供应商/配置变化时重置启动模型为配置默认模型
+  useEffect(() => {
+    setLaunchModelId(currentProviderConfig?.modelId ?? null);
+  }, [currentProviderConfig?.modelId]);
+
+  // info 当前 provider 账户（启动模型选项来源：主模型 + 备用模型）
+  const currentLaunchProvider = useMemo(
+    () => accounts.find((account) => account.id === currentProviderId) ?? null,
+    [accounts, currentProviderId],
+  );
+  // info 启动对话框可选模型（当前 provider 配置的主模型 + 备用模型，构造完整 id 并去重）
+  const launchModelOptions = useMemo(() => {
+    if (!currentLaunchProvider) return [];
+    const seen = new Set<string>();
+    const options: { id: string; name: string }[] = [];
+    for (const rawModel of [
+      currentLaunchProvider.model,
+      ...(currentLaunchProvider.fallbackModels ?? []),
+    ]) {
+      const model = rawModel?.trim();
+      if (!model) continue;
+      const bare = stripModelPrefix(model, currentLaunchProvider.id);
+      if (!bare || seen.has(bare)) continue;
+      seen.add(bare);
+      options.push({ id: `${currentLaunchProvider.id}/${bare}`, name: bare });
+    }
+    return options;
+  }, [currentLaunchProvider]);
 
   // info 启用/切换类操作（供应商切换、工具切换、启动入口）
   const {
@@ -248,6 +280,8 @@ export function useCliPanel() {
     selectedTerminal,
     currentProviderId,
     currentProviderConfig,
+    launchModelId,
+    upsertProviderConfig,
     isCurrentOwnLogin,
     isCurrentGateway,
     gatewayConfig,
@@ -291,6 +325,10 @@ export function useCliPanel() {
     togglingProviderId,
     editingProvider,
     launchOpen,
+    // info 启动对话框本次选择的模型 id + 可选模型列表 + 选择回调（由 CodeCliPanel 传入 LaunchDialog）
+    launchModelId,
+    launchModelOptions,
+    setLaunchModelId,
     gatewayConfigOpen,
     terminals,
     directory,

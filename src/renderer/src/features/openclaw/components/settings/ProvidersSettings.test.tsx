@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * ProvidersSettings 测试
- * 验证 ProviderCard 编辑模式下 model ID 输入框的 disabled 状态
+ * 验证 ProviderCard 编辑模式下 model ID 输入框可编辑（主模型支持编辑，配合多模型配置）
  */
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
@@ -159,7 +159,7 @@ jest.mock('../../lib/api-client', () => ({
 /* ------------------------------------------------------------------ */
 
 describe('ProvidersSettings - ProviderCard 编辑模式', () => {
-  it('编辑模式下 model ID 输入框为 disabled', async () => {
+  it('编辑模式下 model ID 输入框可编辑（主模型编辑放开）', async () => {
     render(<ProvidersSettings />);
 
     // info 等待组件渲染完成
@@ -169,10 +169,10 @@ describe('ProvidersSettings - ProviderCard 编辑模式', () => {
     const editButton = screen.getByTitle('编辑密钥');
     fireEvent.click(editButton);
 
-    // info 验证模型 ID 输入框出现且为 disabled
+    // info 验证模型 ID 输入框出现且可编辑
     const modelIdInput = screen.getByPlaceholderText('your-provider/model-id');
     expect(modelIdInput).toBeInTheDocument();
-    expect(modelIdInput).toBeDisabled();
+    expect(modelIdInput).toBeEnabled();
   });
 
   it('非编辑模式下 model ID 输入框不存在（即不为 disabled）', () => {

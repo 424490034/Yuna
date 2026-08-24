@@ -25,6 +25,8 @@ interface Model {
   name: string;
   // info 提供者 ID
   providerId?: string;
+  // info 归属提供商展示名（优先于 providerId 映射，用于区分 custom/ollama 多账户）
+  providerName?: string;
 }
 
 // info 提供者接口
@@ -53,7 +55,10 @@ function getLeadingEmoji(name: string): string | undefined {
 }
 
 // info 显示 Emoji 图标组件
-const EmojiIcon: React.FC<{ emoji: string; size?: number }> = ({ emoji, size = 20 }) => {
+const EmojiIcon: React.FC<{ emoji: string; size?: number }> = ({
+  emoji,
+  size = 20,
+}) => {
   return (
     <span
       style={{
@@ -64,14 +69,18 @@ const EmojiIcon: React.FC<{ emoji: string; size?: number }> = ({ emoji, size = 2
         height: size,
         fontSize: size - 4,
         flexShrink: 0,
-      }}>
+      }}
+    >
       {emoji}
     </span>
   );
 };
 
 // info 模型头像组件
-const ModelAvatar: React.FC<{ model: Model; size?: number }> = ({ model, size = 20 }) => {
+const ModelAvatar: React.FC<{ model: Model; size?: number }> = ({
+  model,
+  size = 20,
+}) => {
   const initial = model.name.charAt(0).toUpperCase();
   return (
     <span
@@ -87,7 +96,8 @@ const ModelAvatar: React.FC<{ model: Model; size?: number }> = ({ model, size = 
         fontWeight: 600,
         color: '#666',
         flexShrink: 0,
-      }}>
+      }}
+    >
       {initial}
     </span>
   );
@@ -117,7 +127,11 @@ const SelectedModelsTrigger: React.FC<{
   onRestore,
 }) => {
   const singleModel = models.length === 1 ? models[0] : undefined;
-  const label = singleModel ? singleModel.name : (models.length > 1 ? `${models.length} models` : fallbackLabel);
+  const label = singleModel
+    ? singleModel.name
+    : models.length > 1
+      ? `${models.length} models`
+      : fallbackLabel;
   const hasVisibleIcon = models.length > 0;
 
   return (
@@ -125,11 +139,22 @@ const SelectedModelsTrigger: React.FC<{
       type="text"
       size="small"
       disabled={disabled}
-      className={cn(className, iconOnly && hasVisibleIcon && 'w-8 justify-center px-0')}
+      className={cn(
+        className,
+        iconOnly && hasVisibleIcon && 'w-8 justify-center px-0',
+      )}
       style={{ minWidth: 0 }}
-      onClick={onRestore}>
+      onClick={onRestore}
+    >
       {models.length > 1 ? (
-        <span style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+        <span
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 2,
+            flexShrink: 0,
+          }}
+        >
           {models.map((model) => (
             <span key={model.id} style={{ flexShrink: 0 }}>
               <ModelAvatar model={model} size={20} />
@@ -139,7 +164,12 @@ const SelectedModelsTrigger: React.FC<{
       ) : (
         <>
           {singleModel ? <ModelAvatar model={singleModel} size={20} /> : null}
-          <span className={cn('truncate', iconOnly && singleModel && COMPOSER_ICON_ONLY_LABEL_CLASS)}>
+          <span
+            className={cn(
+              'truncate',
+              iconOnly && singleModel && COMPOSER_ICON_ONLY_LABEL_CLASS,
+            )}
+          >
             {label}
           </span>
         </>
@@ -147,7 +177,10 @@ const SelectedModelsTrigger: React.FC<{
       <ChevronDown
         size={14}
         aria-hidden
-        className={cn('text-muted-foreground', iconOnly && hasVisibleIcon && 'hidden')}
+        className={cn(
+          'text-muted-foreground',
+          iconOnly && hasVisibleIcon && 'hidden',
+        )}
       />
     </Button>
   );
@@ -205,12 +238,15 @@ export interface ChatConversationControlsProps {
 
 // info Chat 对话控件组件
 // info 提供助手选择器、模型选择器、已提及模型触发器等上下文控件
-export const ChatConversationControls: React.FC<ChatConversationControlsProps> = ({
+export const ChatConversationControls: React.FC<
+  ChatConversationControlsProps
+> = ({
   assistantName,
   assistantEmoji,
   assistantOptions,
   model,
   modelPending,
+  providers,
   mentionedModels,
   mentionedModelSelectorValue,
   lockedMentionedModels,
@@ -228,15 +264,30 @@ export const ChatConversationControls: React.FC<ChatConversationControlsProps> =
   // info 助手选择器打开状态
   const [assistantSelectorOpen, setAssistantSelectorOpen] = useState(false);
   // info 触发器样式
-  const triggerClassName = side === 'bottom' ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS : COMPOSER_SELECTOR_BUTTON_CLASS;
+  const triggerClassName =
+    side === 'bottom'
+      ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS
+      : COMPOSER_SELECTOR_BUTTON_CLASS;
   // info 紧凑触发器样式
-  const compactTriggerClassName = cn(triggerClassName, iconOnly && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS);
+  const compactTriggerClassName = cn(
+    triggerClassName,
+    iconOnly && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS,
+  );
   // info 标签样式
-  const labelClassName = cn('truncate', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS);
+  const labelClassName = cn(
+    'truncate',
+    iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS,
+  );
   // info 模型触发器样式
-  const modelTriggerClassName = cn(triggerClassName, iconOnly && model && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS);
+  const modelTriggerClassName = cn(
+    triggerClassName,
+    iconOnly && model && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS,
+  );
   // info 模型标签样式
-  const modelLabelClassName = cn('truncate', iconOnly && model && COMPOSER_ICON_ONLY_LABEL_CLASS);
+  const modelLabelClassName = cn(
+    'truncate',
+    iconOnly && model && COMPOSER_ICON_ONLY_LABEL_CLASS,
+  );
   // info 是否锁定提及模型选择器
   const isMentionedModelSelectorLocked = lockedMentionedModels.length > 1;
   // info 已选提及模型
@@ -248,12 +299,23 @@ export const ChatConversationControls: React.FC<ChatConversationControlsProps> =
   // info 提及模型触发器样式
   const mentionedModelTriggerClassName = cn(
     triggerClassName,
-    iconOnly && selectedMentionedModels.length > 0 && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS,
+    iconOnly &&
+      selectedMentionedModels.length > 0 &&
+      COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS,
   );
   // info 模型标签
   const modelLabel = model ? model.name : selectModelLabel;
   // info 提及模型选择器打开状态
-  const [mentionedModelSelectorOpen, setMentionedModelSelectorOpen] = useState(false);
+  const [mentionedModelSelectorOpen, setMentionedModelSelectorOpen] =
+    useState(false);
+  // info 供应商 id → 名称映射（供模型选择器 label 展示归属提供商，避免不同供应商同模型 ID 混淆）
+  const providerNameById = useMemo(
+    () =>
+      new Map(
+        (providers ?? []).map((provider) => [provider.id, provider.name]),
+      ),
+    [providers],
+  );
 
   // info 处理模型选择
   const handleMentionedModelSelect = useCallback(
@@ -285,22 +347,28 @@ export const ChatConversationControls: React.FC<ChatConversationControlsProps> =
     return (
       <div className="max-h-72 w-52 overflow-y-auto p-1">
         {options.map((option) => {
-          const isCurrent = option.id === assistantName || option.name === assistantName;
+          const isCurrent =
+            option.id === assistantName || option.name === assistantName;
           const icon = option.avatar || getLeadingEmoji(option.name);
           return (
             <button
               key={option.id}
               type="button"
               className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm ${
-                isCurrent ? 'bg-[var(--ant-color-fill-secondary)] font-medium' : ''
+                isCurrent
+                  ? 'bg-[var(--ant-color-fill-secondary)] font-medium'
+                  : ''
               } hover:bg-[var(--ant-color-bg-text-hover)]`}
-              onClick={() => handleAssistantSelect(option.id)}>
+              onClick={() => handleAssistantSelect(option.id)}
+            >
               <span className="flex size-5 shrink-0 items-center justify-center text-sm">
                 {icon}
               </span>
               <span className="min-w-0 flex-1 truncate">{option.name}</span>
               {isCurrent ? (
-                <span className="shrink-0 text-xs text-[var(--ant-color-primary)]">✓</span>
+                <span className="shrink-0 text-xs text-[var(--ant-color-primary)]">
+                  ✓
+                </span>
               ) : null}
             </button>
           );
@@ -317,7 +385,8 @@ export const ChatConversationControls: React.FC<ChatConversationControlsProps> =
         placement="bottomLeft"
         content={assistantSelectorContent}
         trigger="click"
-        arrow={false}>
+        arrow={false}
+      >
         <Tooltip title={assistantName}>
           <Button
             type="text"
@@ -329,9 +398,16 @@ export const ChatConversationControls: React.FC<ChatConversationControlsProps> =
               ) : iconOnly ? (
                 <Bot size={16} aria-hidden />
               ) : undefined
-            }>
-            <span className={cn('max-w-40', labelClassName)}>{assistantName}</span>
-            <ChevronDown size={14} aria-hidden className={cn(iconOnly && 'hidden')} />
+            }
+          >
+            <span className={cn('max-w-40', labelClassName)}>
+              {assistantName}
+            </span>
+            <ChevronDown
+              size={14}
+              aria-hidden
+              className={cn(iconOnly && 'hidden')}
+            />
           </Button>
         </Tooltip>
       </Popover>
@@ -362,14 +438,18 @@ export const ChatConversationControls: React.FC<ChatConversationControlsProps> =
             onChange={(value) => {
               if (Array.isArray(value)) {
                 const models = value
-                  .map((id) => mentionedModelSelectorValue.find((m) => m.id === id))
+                  .map((id) =>
+                    mentionedModelSelectorValue.find((m) => m.id === id),
+                  )
                   .filter((m): m is Model => m !== undefined);
                 handleMentionedModelSelect(models);
               }
             }}
             options={(modelOptions ?? mentionedModelSelectorValue).map((m) => ({
               value: m.id,
-              label: m.name,
+              label: m.providerId
+                ? `${m.name} (${m.providerName ?? providerNameById.get(m.providerId) ?? m.providerId})`
+                : m.name,
             }))}
             style={{ minWidth: 120 }}
             size="small"
@@ -384,8 +464,11 @@ export const ChatConversationControls: React.FC<ChatConversationControlsProps> =
             size="small"
             className={modelTriggerClassName}
             disabled={modelPending}
-            icon={model ? <ModelAvatar model={model} size={20} /> : undefined}>
-            <span className={cn('max-w-52', modelLabelClassName)}>{modelLabel}</span>
+            icon={model ? <ModelAvatar model={model} size={20} /> : undefined}
+          >
+            <span className={cn('max-w-52', modelLabelClassName)}>
+              {modelLabel}
+            </span>
             <ChevronDown
               size={14}
               aria-hidden

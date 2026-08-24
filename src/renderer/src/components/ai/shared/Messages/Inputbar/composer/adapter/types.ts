@@ -4,6 +4,8 @@ export interface AdapterModel {
   id: string;
   name: string;
   providerId: string;
+  // info 归属提供商展示名（内置=供应商名，custom/ollama=账户名），供选择器 label 区分同模型 ID
+  providerName?: string;
   // info 模型类型（text/embedding/rerank/image 等，网关目录透传）
   modelType?: string;
   supportsVision?: boolean;
@@ -27,7 +29,16 @@ export interface AdapterKnowledgeBase {
   name: string;
 }
 
-export type ReasoningEffortOption = 'default' | 'none' | 'auto' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type ReasoningEffortOption =
+  | 'default'
+  | 'none'
+  | 'auto'
+  | 'minimal'
+  | 'low'
+  | 'medium'
+  | 'high'
+  | 'xhigh'
+  | 'max';
 
 export interface AssistantSettings {
   name?: string;
@@ -59,14 +70,22 @@ export function toModel(item: ModelCatalogItem): AdapterModel {
   };
 }
 
-export function toProvider(item: { id: string; name: string }): AdapterProvider {
+export function toProvider(item: {
+  id: string;
+  name: string;
+  type?: string;
+}): AdapterProvider {
   return {
-    id: item.id,
+    // info id 使用供应商标识（type），与 AdapterModel.providerId（vendorId）对齐，便于按供应商匹配
+    id: item.type ?? item.id,
     name: item.name,
   };
 }
 
-export function toKnowledgeBase(item: { id: number; name: string }): AdapterKnowledgeBase {
+export function toKnowledgeBase(item: {
+  id: number;
+  name: string;
+}): AdapterKnowledgeBase {
   return {
     id: String(item.id),
     name: item.name,

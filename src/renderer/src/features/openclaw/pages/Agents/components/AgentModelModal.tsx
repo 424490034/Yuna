@@ -84,6 +84,8 @@ export function AgentModelModal({
     runtimeProviderOptions.find(
       (option) => option.runtimeProviderKey === selectedRuntimeProviderKey,
     ) || null;
+  // info 当前提供商可选的全部模型 id（主 + 备用 + custom，供输入框下拉联想）
+  const providerModelOptions = selectedProvider?.modelOptions ?? [];
   const trimmedModelId = modelIdInput.trim();
   const nextModelRef =
     selectedRuntimeProviderKey && trimmedModelId
@@ -249,6 +251,7 @@ export function AgentModelModal({
             </Label>
             <Input
               id="agent-model-id"
+              list="agent-model-options"
               value={modelIdInput}
               onChange={(event) => setModelIdInput(event.target.value)}
               placeholder={
@@ -258,6 +261,13 @@ export function AgentModelModal({
               }
               className={inputClasses}
             />
+            {providerModelOptions.length > 0 && (
+              <datalist id="agent-model-options">
+                {providerModelOptions.map((modelId) => (
+                  <option key={modelId} value={modelId} />
+                ))}
+              </datalist>
+            )}
           </div>
           {!!nextModelRef && (
             <p className="text-[12px] font-mono text-foreground/70 break-all">

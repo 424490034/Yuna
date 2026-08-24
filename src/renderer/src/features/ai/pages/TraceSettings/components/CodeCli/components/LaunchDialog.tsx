@@ -23,6 +23,12 @@ export interface LaunchDialogProps {
   terminals: TerminalInfo[];
   // info 选中的终端 id
   selectedTerminal?: string;
+  // info 可选模型列表（当前 Provider 配置的主模型 + 备用模型）
+  models?: { id: string; name: string }[];
+  // info 选中的模型 id（完整 provider/model 格式）
+  selectedModelId?: string | null;
+  // info 选择模型回调
+  onSelectModel?: (modelId: string) => void;
   // info 选择文件夹回调
   onSelectFolder: () => void;
   // info 选择终端回调
@@ -67,6 +73,9 @@ export function LaunchDialog({
   directory,
   terminals,
   selectedTerminal,
+  models,
+  selectedModelId,
+  onSelectModel,
   onSelectFolder,
   onSelectTerminal,
   onLaunch,
@@ -116,6 +125,18 @@ export function LaunchDialog({
             value={selectedTerminal}
             onChange={(value: string) => onSelectTerminal(value)}
             options={terminals.map((terminal) => ({ label: terminal.name, value: terminal.id }))}
+          />
+        </FormSection>
+      )}
+      {models && models.length > 0 && (
+        <FormSection>
+          <FieldLabel>本次启动模型</FieldLabel>
+          {/* info 本次启动模型选择下拉（来源：当前 Provider 配置的主模型 + 备用模型） */}
+          <StyledSelect
+            value={selectedModelId ?? undefined}
+            onChange={(value: string) => onSelectModel?.(value)}
+            options={models.map((model) => ({ label: model.name, value: model.id }))}
+            placeholder="使用默认模型"
           />
         </FormSection>
       )}

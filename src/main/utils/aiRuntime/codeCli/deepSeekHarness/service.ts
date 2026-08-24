@@ -31,6 +31,7 @@ import { formatGatewayModelId } from '../../../../../shared/utils/apiGateway';
 import { redactSecretsInMessage } from '../redact';
 import {
   createDeepSeekHarnessDirectIdentity,
+  ensureDshHomePatch,
   resolveDeepSeekHarnessEndpoint,
   rollbackDeepSeekHarnessConfig,
   writeDeepSeekHarnessConfig,
@@ -234,6 +235,8 @@ export async function startDeepSeekHarness(
         if (startupAbortController.signal.aborted) {
           throw new Error('DeepSeek Harness 启动已取消');
         }
+        // info 确保 home patch 含 code-runtime 条目（PTC/code 预设依赖 host codeRuntime 服务）
+        await ensureDshHomePatch(deepSeekHarnessConfigDir());
         const readyUrl = await spawnAndWaitForReady(
           runtime,
           projection,

@@ -48,6 +48,9 @@ export function CodeCliPanel() {
     togglingProviderId,
     editingProvider,
     launchOpen,
+    launchModelId,
+    launchModelOptions,
+    setLaunchModelId,
     gatewayConfigOpen,
     terminals,
     directory,
@@ -184,6 +187,10 @@ export function CodeCliPanel() {
         onSelectTerminal={handlers.selectTerminal}
         onLaunch={handlers.launch}
         launching={versionCard.launching}
+        // info 启动模型多选（Provider 配置的主模型 + 备用模型），未选时使用配置默认
+        models={launchModelOptions}
+        selectedModelId={launchModelId}
+        onSelectModel={setLaunchModelId}
         // info 未安装时禁用启动（引导先安装）
         installed={statuses[selectedCliTool]?.installed}
       />

@@ -1,4 +1,8 @@
-import type { ProviderAccount, ProviderVendorInfo, ProviderWithKeyInfo } from './providers';
+import type {
+  ProviderAccount,
+  ProviderVendorInfo,
+  ProviderWithKeyInfo,
+} from './providers';
 
 /** 运行时 Provider 选项（用于模型选择器下拉） */
 export interface RuntimeProviderOption {
@@ -9,6 +13,8 @@ export interface RuntimeProviderOption {
   configuredModelId?: string;
   // info 从 openclaw.json 同步的自定义模型列表（供模型选择器展开）
   customModels?: string[];
+  // info 该提供商可选的全部模型 id（主 + 备用 + custom，去重后供 Agent 弹框下拉/联想选择）
+  modelOptions?: string[];
 }
 
 /** 已配置模型选项（用于 composer 模型切换器） */
@@ -24,7 +30,7 @@ export interface ConfiguredModelOption {
  * @param account - Provider 账户信息
  * @returns 运行时 Provider 键，用于 Gateway 的 modelRef 前缀
  */
-function resolveRuntimeProviderKey(account: ProviderAccount): string {
+export function resolveRuntimeProviderKey(account: ProviderAccount): string {
   if (account.authMode === 'oauth_browser') {
     if (account.vendorId === 'google') return 'google-gemini-cli';
     if (account.vendorId === 'openai') return 'openai';
@@ -56,7 +62,9 @@ function resolveRuntimeProviderKey(account: ProviderAccount): string {
  * @param modelRef - 格式为 "providerKey/modelId" 的字符串
  * @returns 拆分后的 providerKey 和 modelId，格式无效时返回 null
  */
-export function splitModelRef(modelRef: string | null | undefined): { providerKey: string; modelId: string } | null {
+export function splitModelRef(
+  modelRef: string | null | undefined,
+): { providerKey: string; modelId: string } | null {
   const value = (modelRef || '').trim();
   if (!value) return null;
   const separatorIndex = value.indexOf('/');
@@ -84,6 +92,48 @@ export function normalizeModelIdForRuntimeProvider(
 }
 
 /**
+ * 收集单个账户在指定 runtime provider 下的全部可选模型 id
+ * 按 主 → 备用 → custom 顺序合并去重，返回裸模型 id（不含 provider 前缀）
+ */
+function collectProviderModelIds(
+  account: ProviderAccount,
+  runtimeProviderKey: string,
+): string[] {
+  const selectedModelId = normalizeModelIdForRuntimeProvider(
+    account.model,
+    runtimeProviderKey,
+  );
+  // 备用模型：所有供应商开放，跳过明确归属其他 provider 的模型引用
+  const fallbackIds = (account.fallbackModels ?? [])
+    .filter((modelId) => {
+      const value = modelId.trim();
+      if (value.includes('/') && !value.startsWith(`${runtimeProviderKey}/`))
+        return false;
+      return true;
+    })
+    .map((modelId) =>
+      normalizeModelIdForRuntimeProvider(modelId, runtimeProviderKey),
+    )
+    .filter(Boolean);
+  // custom/ollama 保留历史 customModels 展开行为
+  const customIds =
+    account.vendorId === 'custom' || account.vendorId === 'ollama'
+      ? (account.metadata?.customModels ?? [])
+          .map((modelId) =>
+            normalizeModelIdForRuntimeProvider(modelId, runtimeProviderKey),
+          )
+          .filter(Boolean)
+      : [];
+  // 按 主 → 备用 → custom 顺序合并并去重
+  const seen = new Set<string>();
+  return [selectedModelId, ...fallbackIds, ...customIds].filter((modelId) => {
+    if (!modelId || seen.has(modelId)) return false;
+    seen.add(modelId);
+    return true;
+  });
+}
+
+/**
  * 检查 Provider 账户是否已配置有效凭证
  * @param account - Provider 账户信息
  * @param statusById - 账户 ID 到凭证状态的映射
@@ -93,7 +143,11 @@ function hasConfiguredProviderCredentials(
   account: ProviderAccount,
   statusById: Map<string, ProviderWithKeyInfo>,
 ): boolean {
-  if (account.authMode === 'oauth_device' || account.authMode === 'oauth_browser' || account.authMode === 'local') {
+  if (
+    account.authMode === 'oauth_device' ||
+    account.authMode === 'oauth_browser' ||
+    account.authMode === 'local'
+  ) {
     return true;
   }
   return statusById.get(account.id)?.hasKey ?? false;
@@ -116,14 +170,25 @@ export function buildRuntimeProviderOptions(
   const safeAccounts = Array.isArray(providerAccounts) ? providerAccounts : [];
   const safeStatuses = Array.isArray(providerStatuses) ? providerStatuses : [];
   const safeVendors = Array.isArray(providerVendors) ? providerVendors : [];
-  const vendorMap = new Map<string, ProviderVendorInfo>(safeVendors.map((vendor) => [vendor.id, vendor]));
-  const statusById = new Map<string, ProviderWithKeyInfo>(safeStatuses.map((status) => [status.id, status]));
+  const vendorMap = new Map<string, ProviderVendorInfo>(
+    safeVendors.map((vendor) => [vendor.id, vendor]),
+  );
+  const statusById = new Map<string, ProviderWithKeyInfo>(
+    safeStatuses.map((status) => [status.id, status]),
+  );
   const entries = safeAccounts
     .filter((account) => {
       // info 账户需有 model 或 customModels 才会在选择器中展示
-      const hasModel = Boolean(account.model?.trim())
-        || Boolean(account.metadata?.customModels?.some((modelId) => modelId.trim()));
-      return account.enabled && hasModel && hasConfiguredProviderCredentials(account, statusById);
+      const hasModel =
+        Boolean(account.model?.trim()) ||
+        Boolean(
+          account.metadata?.customModels?.some((modelId) => modelId.trim()),
+        );
+      return (
+        account.enabled &&
+        hasModel &&
+        hasConfiguredProviderCredentials(account, statusById)
+      );
     })
     .sort((left, right) => {
       if (left.id === providerDefaultAccountId) return -1;
@@ -151,6 +216,7 @@ export function buildRuntimeProviderOptions(
           modelIdPlaceholder: vendor?.modelIdPlaceholder,
           configuredModelId: oauthModelId,
           customModels: account.metadata?.customModels,
+          modelOptions: collectProviderModelIds(account, runtimeProviderKey),
         });
       }
       continue;
@@ -167,6 +233,7 @@ export function buildRuntimeProviderOptions(
       modelIdPlaceholder: vendor?.modelIdPlaceholder,
       configuredModelId,
       customModels: account.metadata?.customModels,
+      modelOptions: collectProviderModelIds(account, runtimeProviderKey),
     });
   }
 
@@ -177,15 +244,18 @@ export function buildRuntimeProviderOptions(
  * 格式化 modelRef 的显示标签（仅返回 modelId 部分）
  * 对齐 ClawX v0.5.3 `formatModelRefLabel`
  */
-export function formatModelRefLabel(modelRef: string | null | undefined): string {
+export function formatModelRefLabel(
+  modelRef: string | null | undefined,
+): string {
   const parsed = splitModelRef(modelRef);
   return parsed?.modelId || (modelRef || '').trim() || '模型';
 }
 
 /**
  * 格式化 Provider 显示名称
+ * 内置供应商返回厂商名，custom/ollama 返回账户名（用于区分同模型 ID 的归属）
  */
-function formatProviderDisplayName(
+export function formatProviderDisplayName(
   account: ProviderAccount,
   vendorMap: Map<string, ProviderVendorInfo>,
 ): string {
@@ -218,13 +288,24 @@ export function buildConfiguredModelOptions(
   const safeAccounts = Array.isArray(providerAccounts) ? providerAccounts : [];
   const safeStatuses = Array.isArray(providerStatuses) ? providerStatuses : [];
   const safeVendors = Array.isArray(providerVendors) ? providerVendors : [];
-  const vendorMap = new Map<string, ProviderVendorInfo>(safeVendors.map((vendor) => [vendor.id, vendor]));
-  const statusById = new Map<string, ProviderWithKeyInfo>(safeStatuses.map((status) => [status.id, status]));
+  const vendorMap = new Map<string, ProviderVendorInfo>(
+    safeVendors.map((vendor) => [vendor.id, vendor]),
+  );
+  const statusById = new Map<string, ProviderWithKeyInfo>(
+    safeStatuses.map((status) => [status.id, status]),
+  );
   const entries = safeAccounts
     .filter((account) => {
-      const hasModel = Boolean(account.model?.trim())
-        || Boolean(account.metadata?.customModels?.some((modelId) => modelId.trim()));
-      return account.enabled && hasModel && hasConfiguredProviderCredentials(account, statusById);
+      const hasModel =
+        Boolean(account.model?.trim()) ||
+        Boolean(
+          account.metadata?.customModels?.some((modelId) => modelId.trim()),
+        );
+      return (
+        account.enabled &&
+        hasModel &&
+        hasConfiguredProviderCredentials(account, statusById)
+      );
     })
     .sort((left, right) => {
       if (left.id === providerDefaultAccountId) return -1;
@@ -235,18 +316,7 @@ export function buildConfiguredModelOptions(
   const deduped = new Map<string, ConfiguredModelOption>();
   for (const account of entries) {
     const runtimeProviderKey = resolveRuntimeProviderKey(account);
-    const modelIds = (() => {
-      const selectedModelId = normalizeModelIdForRuntimeProvider(account.model, runtimeProviderKey);
-      const supportsMultipleModels = account.vendorId === 'custom' || account.vendorId === 'ollama';
-      if (!supportsMultipleModels && selectedModelId) {
-        return [selectedModelId];
-      }
-      const configured = (account.metadata?.customModels ?? [])
-        .map((modelId) => normalizeModelIdForRuntimeProvider(modelId, runtimeProviderKey))
-        .filter(Boolean);
-      if (configured.length > 0) return configured;
-      return selectedModelId ? [selectedModelId] : [];
-    })();
+    const modelIds = collectProviderModelIds(account, runtimeProviderKey);
     for (const modelId of modelIds) {
       const modelRef = `${runtimeProviderKey}/${modelId}`;
       if (deduped.has(modelRef)) continue;
@@ -288,7 +358,10 @@ export function resolveConfiguredModelRef(
   }
 
   const fallbackDefault = (defaultModelRef || '').trim();
-  if (fallbackDefault && isConfiguredModelRefAvailable(fallbackDefault, modelOptions)) {
+  if (
+    fallbackDefault &&
+    isConfiguredModelRefAvailable(fallbackDefault, modelOptions)
+  ) {
     return fallbackDefault;
   }
 
