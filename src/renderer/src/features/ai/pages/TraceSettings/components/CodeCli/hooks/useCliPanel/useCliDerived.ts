@@ -66,9 +66,6 @@ export function useCliDerived(input: UseCliDerivedInput) {
   const gatewayConfig = currentProviderId
     ? providerConfigs[currentProviderId]
     : undefined;
-  // info 启动前需选择模型提示（已启用但未选模型；own-login 无需模型不提示）
-  const showSelectionHint =
-    !!currentProviderId && !!currentProviderConfig && !currentProviderConfig.modelId;
   // info 当前模型展示名称
   const currentProviderModelName = useMemo(() => {
     if (!currentProviderId || !currentProviderConfig?.modelId) return undefined;
@@ -97,7 +94,6 @@ export function useCliDerived(input: UseCliDerivedInput) {
     isCurrentOwnLogin,
     isCurrentGateway,
     gatewayConfig,
-    showSelectionHint,
     currentProviderModelName,
   };
 }

@@ -35,7 +35,6 @@ export function CodeCliPanel() {
     activeMeta,
     statuses,
     isProviderless,
-    showSelectionHint,
     currentProviderModelName,
     providerSummaries,
     installingTools,
@@ -129,7 +128,7 @@ export function CodeCliPanel() {
         installingTools={installingTools}
         upgradingTools={upgradingTools}
         installError={currentInstallError}
-        providerState={{ providerless: isProviderless, showSelectionHint }}
+        providerState={{ providerless: isProviderless }}
         supportedProviders={supportedProviders}
         providerConfigs={providerConfigs}
         currentProviderId={currentProviderId}

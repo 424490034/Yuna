@@ -109,7 +109,7 @@ export const UpgradeVersion = styled.span`
   color: ${Color.Warning};
 `;
 
-// info 操作按钮区
+// info 按钮区
 export const Actions = styled.div`
   display: flex;
   align-items: center;
@@ -117,12 +117,23 @@ export const Actions = styled.div`
   flex-shrink: 0;
 `;
 
-// info 底部安装中提示
+// info 启动按钮外层包裹（disabled 按钮不触发 pointer 事件，用 span 承载 tooltip hover）
+export const LaunchBtnWrap = styled.span`
+  display: inline-flex;
+`;
+
+// info 底部安装中提示（进度条 + 文案纵向排列）
 export const InstallingRow = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   margin-top: 14px;
   font-size: ${FontSize.Small};
   color: ${Color.TextSecondary};
 `;
+
+// info 底部安装中提示文案
+export const InstallingText = styled.div``;
 
 // info 底部错误提示（点击查看完整详情）
 export const ErrorRow = styled.div`

@@ -175,7 +175,6 @@ export function useCliPanel() {
     isCurrentOwnLogin,
     isCurrentGateway,
     gatewayConfig,
-    showSelectionHint,
     currentProviderModelName,
   } = useCliDerived({
     selectedCliTool,
@@ -268,7 +267,6 @@ export function useCliPanel() {
     statuses: statusesWithBlock,
     isProviderless,
     isOpenClawTool,
-    showSelectionHint,
     currentProviderModelName,
     providerSummaries,
     installingTools,

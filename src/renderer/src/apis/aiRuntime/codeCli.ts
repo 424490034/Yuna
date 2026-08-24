@@ -30,6 +30,11 @@ export type {
   CliConnectionAuditResult,
 };
 
+// info 安装/升级请求超时（略大于后端 mise 安装超时 15min）：
+// info axios 实例默认 30s 超时会在后端未完成时提前断开，造成"前端报错 + 后端继续安装"的卡死状态，
+// info 此处按后端上限放宽，保证请求能等到安装真实完成/失败后再结算
+const CODE_CLI_INSTALL_TIMEOUT_MS = 960_000;
+
 // info 配置写入入参（与后端 WriteConfigInput 对齐）
 export interface WriteCliConfigInput {
   toolId: string;
@@ -113,6 +118,8 @@ export const useInstallCodeCliTool = () =>
     {
       url: NodeIPCServerUrl.CodeCliInstallTool,
       method: 'post',
+      // info 安装长超时：等待后端 mise 安装真实完成/失败，避免 30s 提前断开造成卡死态
+      timeout: CODE_CLI_INSTALL_TIMEOUT_MS,
     },
     { manual: true },
   );
@@ -126,6 +133,8 @@ export const useUpgradeCodeCliTool = () =>
     {
       url: NodeIPCServerUrl.CodeCliUpgradeTool,
       method: 'post',
+      // info 升级长超时：与安装一致，等待后端 mise 升级真实完成/失败后再结算
+      timeout: CODE_CLI_INSTALL_TIMEOUT_MS,
     },
     { manual: true },
   );

@@ -2,8 +2,13 @@
 // info 差异：供应商管理位于 OpenClaw 应用内，添加供应商入口以提示引导（无跳转通道）
 import { useEffect, useState } from 'react';
 import styled from 'styled-components';
-import { Alert, Button, Input, message } from 'antd';
-import { PlusOutlined, SearchOutlined, SettingOutlined } from '@ant-design/icons';
+import { Alert, Button, Input, Popover, message } from 'antd';
+import {
+  PlusOutlined,
+  QuestionCircleOutlined,
+  SearchOutlined,
+  SettingOutlined,
+} from '@ant-design/icons';
 import { Color } from '../../../../../../../styles/Color';
 import { FontSize } from '../../../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../../../styles/FontWeight';
@@ -46,10 +51,9 @@ export interface CodeCliContentPanelProps {
   upgradingTools: Set<string>;
   // info 最近一次安装/升级错误
   installError?: string;
-  // info 供应商区域状态（provider-less 提示 / 启动前需选模型提示）
+  // info 供应商区域状态（provider-less 提示）
   providerState: {
     providerless: boolean;
-    showSelectionHint: boolean;
   };
   // info 当前工具支持的供应商列表（已过滤 + 排序）
   supportedProviders: ProviderAccount[];
@@ -129,6 +133,41 @@ const SectionTitle = styled.h2`
   color: ${Color.TextColor};
 `;
 
+// info 供应商标题行（标题 + 功能提示图标 横向组合）
+const SectionTitleWrap = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`;
+
+// info 供应商功能提示图标（hover 展示说明 popover）
+const ProviderHintIcon = styled.span`
+  display: inline-flex;
+  align-items: center;
+  font-size: ${FontSize.Medium};
+  color: ${Color.TextSecondary};
+  cursor: help;
+`;
+
+// info 供应商功能 popover 内容容器（数字排列功能与优缺点说明）
+const ProviderPopover = styled.div`
+  max-width: 340px;
+  font-size: ${FontSize.Small};
+  color: ${Color.TextSecondary};
+  line-height: 1.7;
+  p {
+    margin: 0 0 8px;
+  }
+  ol {
+    margin: 0;
+    padding-left: 18px;
+  }
+  ul {
+    margin: 2px 0 0;
+    padding-left: 16px;
+  }
+`;
+
 // info 搜索输入框
 const SearchInput = styled(Input)`
   width: 200px;
@@ -188,6 +227,36 @@ const InstallSettingsDesc = styled.div`
   font-size: ${FontSize.XSmall};
   color: ${Color.TextSecondary};
 `;
+
+// info 模型供应商 / 本地 API 网关功能说明（数字排列功能点与优缺点）
+const PROVIDER_INTRO_CONTENT = (
+  <ProviderPopover>
+    <p>为当前工具选择提供模型的供应商，启动前需启用一个供应商并选择模型。</p>
+    <ol>
+      <li>
+        真实供应商：直连所选供应商的模型服务
+        <ul>
+          <li>优点：直连延迟低，配置直观</li>
+          <li>缺点：API Key 需写入 CLI 配置文件</li>
+        </ul>
+      </li>
+      <li>
+        本地 API 网关：请求经本机网关按供应商协议转换后回源
+        <ul>
+          <li>优点：真实 Key 不落盘更安全；协议转换后任意对话模型可路由</li>
+          <li>缺点：依赖网关服务运行；多一跳本地转发，略有延迟</li>
+        </ul>
+      </li>
+      <li>
+        own-login（适用工具）：由 CLI 内部登录驱动
+        <ul>
+          <li>优点：无需配置 API Key，登录态即用</li>
+          <li>缺点：仅部分工具支持，需在 CLI 内完成登录</li>
+        </ul>
+      </li>
+    </ol>
+  </ProviderPopover>
+);
 
 /** 编码 CLI 内容面板组件 */
 export function CodeCliContentPanel({
@@ -273,8 +342,8 @@ export function CodeCliContentPanel({
             running={versionCard.running}
             stopping={versionCard.stopping}
             launchDisabledHint={
-              providerState.showSelectionHint
-                ? `请先为「${activeMeta.label}」选择模型供应商后再启动`
+              versionCard.visible && !versionCard.canLaunch
+                ? `请先在下方为「${activeMeta.label}」配置模型供应商，再启动`
                 : undefined
             }
             installError={installError}
@@ -317,7 +386,15 @@ export function CodeCliContentPanel({
         ) : (
           <ProviderSection>
             <SectionHeader>
-              <SectionTitle>模型供应商</SectionTitle>
+              <SectionTitleWrap>
+                <SectionTitle>模型供应商</SectionTitle>
+                {/* info 模型供应商 / 本地 API 网关功能提示（hover 触发） */}
+                <Popover content={PROVIDER_INTRO_CONTENT} title="模型供应商说明" trigger="hover">
+                  <ProviderHintIcon>
+                    <QuestionCircleOutlined />
+                  </ProviderHintIcon>
+                </Popover>
+              </SectionTitleWrap>
               {supportedProviders.length > 0 && (
                 // info 供应商搜索框
                 <SearchInput

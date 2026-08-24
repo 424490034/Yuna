@@ -69,16 +69,26 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
     launchTool,
   } = deps;
 
-  // info 安装工具并刷新配置
+  // info 安装工具并刷新配置（无论成败都刷新：成功 → installed；失败 → error；超时后端仍装 → installing 供卡片展示）
   const handleInstall = useCallback(async () => {
-    await install(selectedCliTool);
-    await refreshConfigs();
+    try {
+      await install(selectedCliTool);
+    } catch {
+      // info 错误已由 installError 内存态 + 版本卡持久错误行展示，不再向上冒泡
+    } finally {
+      void refreshConfigs().catch(() => undefined);
+    }
   }, [selectedCliTool, install, refreshConfigs]);
 
-  // info 升级工具并刷新配置
+  // info 升级工具并刷新配置（无论成败都刷新，与安装保持一致）
   const handleUpgrade = useCallback(async () => {
-    await upgrade(selectedCliTool);
-    await refreshConfigs();
+    try {
+      await upgrade(selectedCliTool);
+    } catch {
+      // info 错误已由 installError 内存态 + 版本卡持久错误行展示，不再向上冒泡
+    } finally {
+      void refreshConfigs().catch(() => undefined);
+    }
   }, [selectedCliTool, upgrade, refreshConfigs]);
 
   // info 卸载工具（确认后执行并刷新配置；DSH 卸载前先停止托管服务）

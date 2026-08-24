@@ -1,7 +1,7 @@
 // info 编码 CLI 工具版本状态卡组件（安装/升级/卸载 + gateway 模式）
 // info 差异：无 mise source/applicationStatus 字段（简化），OpenClaw 工具以 gateway 模式渲染（启停 + 仪表盘）
-import { useId, useMemo } from 'react';
-import { Button, Tag, Tooltip } from 'antd';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Button, Progress, Tag, Tooltip } from 'antd';
 import {
   ArrowUpOutlined,
   CaretRightOutlined,
@@ -9,6 +9,7 @@ import {
   DesktopOutlined,
   DownloadOutlined,
   ExclamationCircleOutlined,
+  InfoCircleOutlined,
   StopOutlined,
 } from '@ant-design/icons';
 import { CLI_TOOLS, CUSTOM_TOOL_ICON } from '../../constants/cliTools';
@@ -24,6 +25,8 @@ import {
   FactHintRow,
   InfoArea,
   InstallingRow,
+  InstallingText,
+  LaunchBtnWrap,
   NameRow,
   SrOnly,
   ToolIcon,
@@ -121,6 +124,49 @@ export function VersionStatusCard({
   const canUpgrade = isInstalled && status.canUpgrade;
   // info 安装/升级忙态
   const busy = isInstalling || isUpgrading;
+  // info 安装中模拟进度（本窗口发起；0→90% 封顶）；完成瞬间收尾到 100% 短暂停留，失败复位
+  const [installPercent, setInstallPercent] = useState(0);
+  // info 安装完成短暂停留标记（成功时进度条走到 100% 后延时消失）
+  const [justCompleted, setJustCompleted] = useState(false);
+  // info 上一次 busy 值（识别安装/升级从进行到结束的边界）
+  const prevBusyRef = useRef(busy);
+  // info 最近一次操作模式（完成态文案区分安装/升级）
+  const lastOpModeRef = useRef<'install' | 'upgrade'>('install');
+  useEffect(() => {
+    const prevBusy = prevBusyRef.current;
+    prevBusyRef.current = busy;
+    if (busy) {
+      if (!prevBusy) {
+        // info 本次安装/升级开始：记录操作模式并初始化进度
+        lastOpModeRef.current = isUpgrading ? 'upgrade' : 'install';
+        setInstallPercent(8);
+        setJustCompleted(false);
+      }
+      const timer = setInterval(() => {
+        setInstallPercent((prev) =>
+          prev >= 90 ? 90 : Math.min(90, prev + 4 + Math.random() * 8),
+        );
+      }, 1200);
+      return () => clearInterval(timer);
+    }
+    if (prevBusy) {
+      if (installError) {
+        // info 本次操作失败：进度复位，由错误行展示失败信息
+        setInstallPercent(0);
+        setJustCompleted(false);
+      } else {
+        // info 本次操作成功：进度收尾到 100%，短暂停留后复位
+        setInstallPercent(100);
+        setJustCompleted(true);
+        const resetTimer = setTimeout(() => {
+          setInstallPercent(0);
+          setJustCompleted(false);
+        }, 1500);
+        return () => clearTimeout(resetTimer);
+      }
+    }
+    return undefined;
+  }, [busy, isUpgrading, installError]);
   // info 启动按钮禁用提示文案的锚点 id（aria-describedby 关联读屏文本）
   const launchDisabledHintId = useId();
   // info 启动按钮不可用（未运行且不可启动）
@@ -148,6 +194,9 @@ export function VersionStatusCard({
 
   // info 展示错误：内存态优先（本次操作实时失败），否则取后端持久化的 installError（重启后仍可见）
   const displayError = installError ?? status.installError;
+  // info 后台安装中：非本窗口发起但后端仍处于 installing/updating（如上次请求超时遗留），提供重试入口修正状态
+  const backgroundInstalling =
+    !busy && (status.installStatus === 'installing' || status.installStatus === 'updating');
 
   return (
     <CardWrapper>
@@ -211,6 +260,17 @@ export function VersionStatusCard({
               {isUpgrading ? '升级中' : '升级'}
             </Button>
           )}
+          {isInstalled && launchUnavailable && launchDisabledHint && (
+            // info 启动不可用原因提示 icon（hover 展示；位于删除按钮左侧）
+            <Tooltip title={launchDisabledHint}>
+              <Button
+                type="text"
+                size="small"
+                icon={<InfoCircleOutlined />}
+                aria-label={`启动提示：${launchDisabledHint}`}
+              />
+            </Tooltip>
+          )}
           {isInstalled && onRemove && !status.isSystemInstalled && (
             // info 卸载按钮（系统安装不受托管，不渲染；阻断时禁用并展示 tooltip 说明）
             <Tooltip title={blockRemove ? removeBlockReason : undefined}>
@@ -227,22 +287,20 @@ export function VersionStatusCard({
             </Tooltip>
           )}
           {isInstalled && (
-            // info 启动/停止按钮（未选择模型时禁用并提示；有提示时用 aria-disabled 保持可聚焦供读屏读取）
+            // info 启动/停止按钮（不可启动时置灰；disabled 按钮外层包裹 span，使 tooltip 可 hover 触发）
             <Tooltip title={launchUnavailable && launchDisabledHint ? launchDisabledHint : undefined}>
-              <Button
-                size="small"
-                type={running ? 'default' : 'primary'}
-                icon={running ? <StopOutlined /> : <CaretRightOutlined />}
-                onClick={launchUnavailable ? undefined : running ? onStop : onLaunch}
-                loading={running ? stopping : launching}
-                disabled={busy || (launchUnavailable && !launchDisabledHint)}
-                aria-disabled={launchUnavailable && launchDisabledHint ? true : undefined}
-                aria-describedby={
-                  launchUnavailable && launchDisabledHint ? launchDisabledHintId : undefined
-                }
-              >
-                {running ? '停止' : '启动'}
-              </Button>
+              <LaunchBtnWrap>
+                <Button
+                  size="small"
+                  type={running ? 'default' : 'primary'}
+                  icon={running ? <StopOutlined /> : <CaretRightOutlined />}
+                  onClick={running ? onStop : onLaunch}
+                  loading={running ? stopping : launching}
+                  disabled={busy || launchUnavailable}
+                >
+                  {running ? '停止' : '启动'}
+                </Button>
+              </LaunchBtnWrap>
             </Tooltip>
           )}
           {launchUnavailable && launchDisabledHint && (
@@ -255,7 +313,7 @@ export function VersionStatusCard({
               打开 Web UI
             </Button>
           )}
-          {!isInstalled && (
+          {!isInstalled && !backgroundInstalling && (
             // info 安装/重试按钮（未安装或安装失败时展示；失败后文案为重试）
             <Button
               type="primary"
@@ -268,10 +326,53 @@ export function VersionStatusCard({
               {displayError ? '重试' : '安装'}
             </Button>
           )}
+          {backgroundInstalling && (
+            // info 后台安装中重试按钮（后端 installing/updating 残留时提供；重试经后端互斥锁排队修正状态）
+            <Button
+              type="primary"
+              size="small"
+              icon={<DownloadOutlined />}
+              onClick={onInstall}
+            >
+              重试
+            </Button>
+          )}
         </Actions>
       </CardHeader>
-      {isInstalling && <InstallingRow>正在安装，请稍候…</InstallingRow>}
-      {isUpgrading && <InstallingRow>正在升级，请稍候…</InstallingRow>}
+      {isInstalling && (
+        // info 本窗口安装中：模拟进度条 + 提示文案
+        <InstallingRow>
+          <Progress percent={Math.round(installPercent)} status="active" size="small" />
+          <InstallingText>正在安装，请稍候…</InstallingText>
+        </InstallingRow>
+      )}
+      {isUpgrading && (
+        // info 本窗口升级中：模拟进度条 + 提示文案
+        <InstallingRow>
+          <Progress percent={Math.round(installPercent)} status="active" size="small" />
+          <InstallingText>正在升级，请稍候…</InstallingText>
+        </InstallingRow>
+      )}
+      {justCompleted && (
+        // info 本次安装/升级成功收尾：进度条走到 100%，短暂展示完成文案后消失
+        <InstallingRow>
+          <Progress percent={100} status="success" size="small" />
+          <InstallingText>
+            {lastOpModeRef.current === 'upgrade' ? '升级完成' : '安装完成'}
+          </InstallingText>
+        </InstallingRow>
+      )}
+      {backgroundInstalling && (
+        // info 后台安装/升级中：活动条纹进度条（无明确百分比），提示任务仍在进行并提供重试
+        <InstallingRow>
+          <Progress percent={100} status="active" showInfo={false} size="small" />
+          <InstallingText>
+            {status.installStatus === 'updating'
+              ? '检测到后台升级任务，请稍候或点击重试…'
+              : '检测到后台安装任务，请稍候或点击重试…'}
+          </InstallingText>
+        </InstallingRow>
+      )}
       {displayError && !busy && (
         // info 安装失败提示（点击打开完整错误详情；内容来自后端持久化失败原因）
         <ErrorRow onClick={onShowError} title="查看完整错误详情">
