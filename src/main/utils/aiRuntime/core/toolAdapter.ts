@@ -80,14 +80,23 @@ function getConversationIdFromContext(): string {
   return typeof v === 'string' ? v : '';
 }
 
+// info 审批回调所需的最小工具定义（createNeedsApproval 的入参契约）
+// info 仅需 name + 可选 needsApprovalInput/forceApproval，AnyAgentTool 天然满足该结构
+// info 供 AiRuntimeCore 对未注入审批的 legacy 内置工具复用完整审批判定
+export interface NeedsApprovalToolDef {
+  name: string;
+  needsApprovalInput?: AnyAgentTool['needsApprovalInput'];
+  forceApproval?: boolean;
+}
+
 // info 创建 needsApproval 回调 — F36 统一审批入口
 // info 对齐 AI SDK v6 isApprovalNeeded 语义：返回 boolean，true → SDK 不执行工具并 emit tool-approval-request
 // info 严禁返回永不 resolve 的 Promise —— AI SDK 内部 await 此 Promise 会阻塞整个 ToolLoopAgent（旧版 bug 根因）
 // info 审批等待由 handleStreamCompletion + consumeStream + registerApprovalWaiter 协同实现
 // info conversationId 来源：createToolAdapter 调用方通过闭包注入（主路径，避免 streamText 惰性消费时 AsyncLocalStorage 上下文丢失）
 // info 后备：AsyncLocalStorage requestContext（用于未注入 conversationId 的旧调用方）
-function createNeedsApproval(
-  toolDef: AnyAgentTool,
+export function createNeedsApproval(
+  toolDef: NeedsApprovalToolDef,
   conversationIdFromAdapter?: string,
 ) {
   const toolName = toolDef.name;

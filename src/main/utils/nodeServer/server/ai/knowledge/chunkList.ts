@@ -1,6 +1,7 @@
 import { LogicFuncProps } from '../../../router';
 import { AIKnowledgeStore } from '../../../store/ai/knowledge';
 import { AIKnowledgeChunk } from '../../../types/ai/knowledgeType';
+import { createError } from '../../../../ai/errors/errors';
 
 type AIKnowledgeChunkListResponse = {
   chunks: AIKnowledgeChunk[];
@@ -21,6 +22,11 @@ export default async function (requestData: AIKnowledgeChunkListProps) {
       body: { itemId, page = 1, pageSize = 10 },
     },
   } = requestData;
+
+  // info 参数校验：itemId 必填，缺失时返回结构化错误（400），避免 knex 编译错误退化为 500
+  if (!itemId || typeof itemId !== 'string') {
+    throw createError('INVALID_INPUT', '参数缺失: itemId', { statusCode: 400 });
+  }
 
   const result = await AIKnowledgeStore.getChunksByItemIdPaginated(itemId, page, pageSize);
 

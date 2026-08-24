@@ -5,6 +5,9 @@ export const TerminalMenuDataConfig: MenuData = {
   secwid: '200px',
 };
 
+// info 编码 CLI 菜单项标签（useContextmenuHook 动态注入已安装工具时按此匹配）
+export const TerminalMenuCodeCliLabel = '编码 CLI';
+
 export enum TerminalMenuActionType {
   OpenProject = 'OPEN-PROJECT',
   OpenVscode = 'OPEN-VSCODE',
@@ -20,6 +23,7 @@ export enum TerminalMenuActionType {
   CopyTerminalSelectText = 'COPY-TERMINAL-SELECT-TEXT',
   PasteTerminalText = 'PASTE-TERMINAL-TEXT',
   ProjectTop = 'PROJECT-TOP',
+  SwitchCodeCli = 'SWITCH-CODE-CLI',
 }
 
 export const TerminalMenus: MenuDef[] = [
@@ -45,6 +49,15 @@ export const TerminalMenus: MenuDef[] = [
     name: '资源管理器打开',
     action: TerminalMenuActionType.OpenExplorer,
     icon: 'explorer',
+  },
+  {
+    type: 'hr',
+  },
+  // info 编码 CLI 子菜单（已安装工具由 useContextmenuHook 动态注入 opts）
+  {
+    name: TerminalMenuCodeCliLabel,
+    action: TerminalMenuActionType.SwitchCodeCli,
+    opts: [],
   },
   {
     type: 'hr',

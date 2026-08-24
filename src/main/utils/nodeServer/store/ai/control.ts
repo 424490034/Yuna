@@ -2,6 +2,37 @@ import { StoreStorageKey } from '../../../../consts';
 import { ListModel } from '../listModel';
 import { AIControl } from '../../types/ai/controlType';
 
+// info AI 全局配置默认字段值
+const AICONTROL_DEFAULTS: AIControl = {
+  apiKey: '',
+  modelId: 'deepseek-v3.2',
+  maxSteps: 15,
+  aiUrl: 'https://api.deepseek.com',
+  aiHelperUrl: '',
+  aiHelperApiKey: '',
+  modelProvider: 'openai',
+  authProfileId: '',
+  piProvider: 'openai',
+  piModelId: '',
+  piWorkspace: '',
+  zhipuCodingPlan: false,
+  imageModelId: 'gpt-4o-image-vip',
+  videoModelId: 'sora-2',
+  musicModelId: 'suno-v3',
+};
+
+// info 计算补齐默认字段后的完整 AI 配置
+// info 仅补充缺失字段，已有键（含下载源设置等扩展配置）一律保留，防止 init 整体覆盖丢配置
+export function mergeAIControlDefaults(config?: AIControl): AIControl {
+  const merged: AIControl = { ...AICONTROL_DEFAULTS, ...config };
+
+  if (merged.createTime === undefined) {
+    merged.createTime = +new Date();
+  }
+
+  return merged;
+}
+
 /**
  * @deprecated AIControl 全局配置已废弃，请使用 OpenClaw Provider 配置。
  * 模型选择现在通过输入框选择模型 → 匹配 Provider Account → 解析 API 地址。
@@ -19,126 +50,15 @@ class AIControlModelClass extends ListModel {
   public init() {
     const config = this.getAIControl();
 
-    // info 不存在默认数据 默认生成
-    if (!config || !config.apiKey) {
-      const initData: AIControl = {
-        apiKey: '',
-        modelId: 'deepseek-v3.2',
-        maxSteps: 15,
-        createTime: +new Date(),
-        aiUrl: 'https://api.deepseek.com',
-        aiHelperUrl: '',
-        aiHelperApiKey: '',
-        modelProvider: 'openai',
-        authProfileId: '',
-        piProvider: 'openai',
-        piModelId: '',
-        piWorkspace: '',
-        zhipuCodingPlan: false,
-        imageModelId: '',
-        videoModelId: '',
-        musicModelId: '',
-      };
+    // info 计算补齐默认字段后的完整配置
+    const merged = mergeAIControlDefaults(config);
 
-      this.updateAIControlStore(initData);
-    } else {
-      // info 检查对应参数是否存在
-      const defaults: AIControl = {
-        apiKey: '',
-        modelId: 'deepseek-v3.2',
-        maxSteps: 15,
-        aiUrl: 'https://api.deepseek.com',
-        aiHelperUrl: '',
-        aiHelperApiKey: '',
-        modelProvider: 'openai',
-        authProfileId: '',
-        piProvider: 'openai',
-        piModelId: '',
-        piWorkspace: '',
-        zhipuCodingPlan: false,
-        imageModelId: 'gpt-4o-image-vip',
-        videoModelId: 'sora-2',
-        musicModelId: 'suno-v3',
-      };
-
-      let needsUpdate = false;
-      const newConfig = { ...config };
-
-      if (!newConfig.apiKey) {
-        newConfig.apiKey = defaults.apiKey;
-        needsUpdate = true;
-      }
-      if (!newConfig.modelId) {
-        newConfig.modelId = defaults.modelId;
-        needsUpdate = true;
-      }
-      if (newConfig.maxSteps === undefined) {
-        newConfig.maxSteps = defaults.maxSteps;
-        needsUpdate = true;
-      }
-
-      if (newConfig.aiUrl === undefined) {
-        newConfig.aiUrl = defaults.aiUrl;
-        needsUpdate = true;
-      }
-
-      if (newConfig.aiHelperUrl === undefined) {
-        newConfig.aiHelperUrl = defaults.aiHelperUrl;
-        needsUpdate = true;
-      }
-
-      if (newConfig.aiHelperApiKey === undefined) {
-        newConfig.aiHelperApiKey = defaults.aiHelperApiKey;
-        needsUpdate = true;
-      }
-
-      if (newConfig.modelProvider === undefined) {
-        newConfig.modelProvider = defaults.modelProvider;
-        needsUpdate = true;
-      }
-
-      if (newConfig.authProfileId === undefined) {
-        newConfig.authProfileId = defaults.authProfileId;
-        needsUpdate = true;
-      }
-      if (newConfig.piProvider === undefined) {
-        newConfig.piProvider = defaults.piProvider;
-        needsUpdate = true;
-      }
-      if (newConfig.piModelId === undefined) {
-        newConfig.piModelId = defaults.piModelId;
-        needsUpdate = true;
-      }
-      if (newConfig.piWorkspace === undefined) {
-        newConfig.piWorkspace = defaults.piWorkspace;
-        needsUpdate = true;
-      }
-      if (newConfig.zhipuCodingPlan === undefined) {
-        newConfig.zhipuCodingPlan = defaults.zhipuCodingPlan;
-        needsUpdate = true;
-      }
-
-      if (newConfig.imageModelId === undefined) {
-        newConfig.imageModelId = defaults.imageModelId;
-        needsUpdate = true;
-      }
-
-      if (newConfig.videoModelId === undefined) {
-        newConfig.videoModelId = defaults.videoModelId;
-        needsUpdate = true;
-      }
-
-      if (newConfig.musicModelId === undefined) {
-        newConfig.musicModelId = defaults.musicModelId;
-        needsUpdate = true;
-      }
-
-      if (needsUpdate) {
-        this.updateAIControlStore({
-          ...newConfig,
-          updateTime: +new Date(),
-        });
-      }
+    // info 仅当存在缺失字段时写回，已有键（含下载源设置等扩展配置）一律保留
+    if (JSON.stringify(merged) !== JSON.stringify(config)) {
+      this.updateAIControlStore({
+        ...merged,
+        updateTime: +new Date(),
+      });
     }
 
     return;

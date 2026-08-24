@@ -102,8 +102,10 @@ export const ActMenu = () => {
         [ContextMenuKeys.Terminal]: menu.projectId,
       };
 
+      // info 子菜单项携带自身 payload（如编码 CLI 的 toolId）时优先自身，
+      // info 避免被 menu.projectId（数字）覆盖导致对应 handler 判型失败无反应
       const payload =
-        customPayload[menu.opts as keyof typeof customPayload] || opt.payload;
+        opt.payload ?? customPayload[menu.opts as keyof typeof customPayload];
 
       if (opt.type == 'hr') {
         mNode.push(<div key={i} className="menuhr"></div>);

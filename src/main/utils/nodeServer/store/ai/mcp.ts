@@ -250,7 +250,8 @@ class McpServerStoreClass extends ListModel {
       baseUrl: params.baseUrl || null,
       headers: params.headers ? JSON.stringify(params.headers) : null,
       autoStart: params.autoStart ? 1 : 0,
-      autoApproveTools: params.autoApproveTools.length > 0 ? JSON.stringify(params.autoApproveTools) : null,
+      // info autoApproveTools 缺省为空数组，避免 undefined.length 抛错退化为 500
+      autoApproveTools: (params.autoApproveTools ?? []).length > 0 ? JSON.stringify(params.autoApproveTools ?? []) : null,
       disabledTools: params.disabledTools && params.disabledTools.length > 0 ? JSON.stringify(params.disabledTools) : null,
       disabledAutoApproveTools: params.disabledAutoApproveTools && params.disabledAutoApproveTools.length > 0 ? JSON.stringify(params.disabledAutoApproveTools) : null,
       isTrusted: params.isTrusted ? 1 : 0,

@@ -2,10 +2,21 @@
 // info 对齐原版：mise use -g <runtime> npm:<pkg>@<ver> + reshim，所有 CLI 经 mise 统一管理
 // info 版本检测不再执行 <bin> --version，改为 mise ls --json 查询 active 版本（事实源为 mise installs）
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { existsSync } from 'node:fs';
+import {
+  existsSync,
+  copyFileSync,
+  createWriteStream,
+  cpSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
+import { get as httpsGet } from 'node:https';
+import { join } from 'node:path';
 import type { CodeCliToolPreset } from '../../../../shared/types/codeCli';
 import type { BinaryInstallSettings } from '../../../../shared/types/binary';
 import { BINARY_INSTALL_PREFERENCE_KEY } from '../../../../shared/data/presets/binaryTools';
@@ -19,6 +30,7 @@ import {
   getMiseBinDir,
   getMiseNodeExecutablePath,
   getMiseNodeBinDir,
+  getMiseInstallsDir,
   dedupePathSegments,
   MISE_NODE_VERSION,
 } from '../../binary/binaryEnv';
@@ -74,15 +86,36 @@ function buildPassthroughEnv(): Record<string, string> {
   return env;
 }
 
+// info 归一化下载源 URL：trim → 校验 http/https → 去尾斜杠（对齐 cherry parseInstallUrl）
+// info 非法/空值返回空串（回退默认：镜像留空走自动选择，避免畸形 URL 破坏安装）
+function normalizeInstallUrl(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return '';
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+  return url.toString().replace(/\/$/, '');
+}
+
 // info 读取用户二进制安装下载源设置（AIControl.feature.binary.install_settings）
 // info 字段缺失/非法时回退默认：镜像留空（走自动选择），verifySignatures 默认 false
 // info （默认不校验签名，保持现状——隔离 Windows 环境 aqua 签名校验常失败，仅显式开启才恢复校验）
 function getBinaryInstallSettings(): BinaryInstallSettings {
   const raw = AIControlModel.query()[BINARY_INSTALL_PREFERENCE_KEY];
   return {
-    npmRegistry: typeof raw?.npmRegistry === 'string' ? raw.npmRegistry : '',
-    githubMirror: typeof raw?.githubMirror === 'string' ? raw.githubMirror : '',
-    pipIndexUrl: typeof raw?.pipIndexUrl === 'string' ? raw.pipIndexUrl : '',
+    npmRegistry: normalizeInstallUrl(
+      typeof raw?.npmRegistry === 'string' ? raw.npmRegistry : '',
+    ),
+    githubMirror: normalizeInstallUrl(
+      typeof raw?.githubMirror === 'string' ? raw.githubMirror : '',
+    ),
+    pipIndexUrl: normalizeInstallUrl(
+      typeof raw?.pipIndexUrl === 'string' ? raw.pipIndexUrl : '',
+    ),
     githubToken: typeof raw?.githubToken === 'string' ? raw.githubToken : '',
     verifySignatures: raw?.verifySignatures === true,
   };
@@ -156,7 +189,11 @@ function runChild(
       if (settled) return;
       settled = true;
       killProcessTree(child);
-      reject(new Error(`mise 命令执行超时（${timeoutMs / 1000}s），可能是网络较慢或正在下载运行时；可重试，或在「下载源设置」中配置国内镜像加速`));
+      reject(
+        new Error(
+          `mise 命令执行超时（${timeoutMs / 1000}s），可能是网络较慢或正在下载运行时；可重试，或在「下载源设置」中配置国内镜像加速`,
+        ),
+      );
     }, timeoutMs);
     // info 统一结算：首个事件（错误/退出）到达时清理定时器并执行回调
     const settle = (fn: () => void): void => {
@@ -287,7 +324,9 @@ export async function runMise(
     if (opts.prependPath) {
       const separator = process.platform === 'win32' ? ';' : ':';
       env.PATH = dedupePathSegments(
-        [opts.prependPath, ...(env.PATH ?? '').split(separator)].join(separator),
+        [opts.prependPath, ...(env.PATH ?? '').split(separator)].join(
+          separator,
+        ),
       );
     }
   }
@@ -302,7 +341,9 @@ export async function runMise(
 function toMiseToolSpec(pkgSpec: string, preset?: CodeCliToolPreset): string {
   const hasVersion = /@\d/.test(pkgSpec);
   if (preset?.install === 'registry') {
-    const version = hasVersion ? pkgSpec.slice(pkgSpec.lastIndexOf('@') + 1) : 'latest';
+    const version = hasVersion
+      ? pkgSpec.slice(pkgSpec.lastIndexOf('@') + 1)
+      : 'latest';
     return `${preset.executable}@${version}`;
   }
   return hasVersion ? `npm:${pkgSpec}` : `npm:${pkgSpec}@latest`;
@@ -314,7 +355,10 @@ function toMiseToolSpec(pkgSpec: string, preset?: CodeCliToolPreset): string {
  */
 function parseInstalledVersion(stdout: string): string | null {
   try {
-    const parsed = JSON.parse(stdout) as Record<string, Array<{ version?: string; active?: boolean }>>;
+    const parsed = JSON.parse(stdout) as Record<
+      string,
+      Array<{ version?: string; active?: boolean }>
+    >;
     const entries = Object.values(parsed).flat();
     const active = entries.find((entry) => entry.active);
     const target = active ?? (entries.length === 1 ? entries[0] : undefined);
@@ -331,7 +375,9 @@ function parseInstalledVersion(stdout: string): string | null {
  */
 async function ensureNodeRuntimeForShellOut(): Promise<string> {
   if (!existsSync(getMiseNodeExecutablePath())) {
-    await runMise(['use', '-g', '--pin', NODE_RUNTIME], { timeoutMs: INSTALL_TIMEOUT_MS });
+    await runMise(['use', '-g', '--pin', NODE_RUNTIME], {
+      timeoutMs: INSTALL_TIMEOUT_MS,
+    });
   }
   // info node/npm 同目录（win32 根目录，posix bin/），shell-out 包装器可同时解析两者
   return getMiseNodeBinDir();
@@ -354,19 +400,288 @@ export async function installPackage(
     const includePrerelease = preset?.misePrerelease ?? false;
     const shellOutNpm = preset?.miseNpmShellOut ?? false;
     const isRegistry = preset?.install === 'registry';
-    const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : [];
+    const releaseAgeArgs = includePrerelease
+      ? ['--minimum-release-age', '0s']
+      : [];
     // info shell-out 场景 runtime 不进 use 命令（与包分开处理），避免 npm 包装 shim 无法解析 node/npm
     // info registry（aqua）后端为原生二进制，同样无需 node runtime（避免下载无用 node）
-    const runtimeBin = shellOutNpm ? await ensureNodeRuntimeForShellOut() : undefined;
+    const runtimeBin = shellOutNpm
+      ? await ensureNodeRuntimeForShellOut()
+      : undefined;
     const runtimeArgs = !isRegistry && !shellOutNpm ? [NODE_RUNTIME] : [];
-    await runMise(
-      ['use', '-g', ...releaseAgeArgs, ...runtimeArgs, toolSpec],
-      { timeoutMs: INSTALL_TIMEOUT_MS, includePrerelease, shellOutNpm, prependPath: runtimeBin },
-    );
+    await runMise(['use', '-g', ...releaseAgeArgs, ...runtimeArgs, toolSpec], {
+      timeoutMs: INSTALL_TIMEOUT_MS,
+      includePrerelease,
+      shellOutNpm,
+      prependPath: runtimeBin,
+    });
     await runMise(['reshim'], { timeoutMs: INSTALL_TIMEOUT_MS });
+    // info npmNativeBinary：mise npm 后端强制 --ignore-scripts=true 且不装 optionalDependencies，
+    // info wrapper 的 bin 为 stub，需从 npm registry 下载平台原生二进制包（npmmirror 快源）解压覆盖
+    if (preset?.npmNativeBinary) {
+      await patchNpmNativeBinary(preset);
+    }
     return { ok: true };
   } catch (error) {
     return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+// info 平台二进制包名后缀（claude-code 的 optionalDependencies 平台包按 平台-架构 命名，如 win32-x64）
+function getNativeBinaryPlatformKey(): string {
+  const platform =
+    process.platform === 'win32'
+      ? 'win32'
+      : process.platform === 'darwin'
+        ? 'darwin'
+        : 'linux';
+  const arch =
+    process.arch === 'x64'
+      ? 'x64'
+      : process.arch === 'arm64'
+        ? 'arm64'
+        : process.arch;
+  return `${platform}-${arch}`;
+}
+
+// info 下载文件到本地（跟随重定向，非 200 抛错）
+function downloadToFile(url: string, destPath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = (currentUrl: string, redirects: number): void => {
+      const req = httpsGet(currentUrl, (res) => {
+        if (
+          res.statusCode &&
+          res.statusCode >= 300 &&
+          res.statusCode < 400 &&
+          res.headers.location &&
+          redirects < 5
+        ) {
+          res.resume();
+          request(
+            new URL(res.headers.location, currentUrl).toString(),
+            redirects + 1,
+          );
+          return;
+        }
+        if (!res.statusCode || res.statusCode !== 200) {
+          res.resume();
+          reject(
+            new Error(
+              `平台二进制下载失败（HTTP ${res.statusCode ?? 'unknown'}）`,
+            ),
+          );
+          return;
+        }
+        const file = createWriteStream(destPath);
+        res.pipe(file);
+        file.on('finish', () => {
+          file.close(() => resolve());
+        });
+        file.on('error', (error) => {
+          file.close(() => reject(error));
+        });
+      });
+      req.on('error', reject);
+    };
+    request(url, 0);
+  });
+}
+
+// info 解压 .tgz（Windows 自带 bsdtar，POSIX 自带 tar）
+function extractTarGz(tgzPath: string, destDir: string): void {
+  const result = spawnSync('tar', ['-xzf', tgzPath, '-C', destDir], {
+    encoding: 'utf8',
+  });
+  if (result.status !== 0) {
+    throw new Error(
+      `平台二进制解压失败：${(result.stderr ?? '').trim() || 'tar 解压异常'}`,
+    );
+  }
+}
+
+// info 从 npm registry 拉取包元数据 JSON（跟随重定向，用于解析平台二进制版本）
+function getRegistryJson(url: string): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const request = (currentUrl: string, redirects: number): void => {
+      const req = httpsGet(currentUrl, (res) => {
+        if (
+          res.statusCode &&
+          res.statusCode >= 300 &&
+          res.statusCode < 400 &&
+          res.headers.location &&
+          redirects < 5
+        ) {
+          res.resume();
+          request(
+            new URL(res.headers.location, currentUrl).toString(),
+            redirects + 1,
+          );
+          return;
+        }
+        if (!res.statusCode || res.statusCode !== 200) {
+          res.resume();
+          reject(
+            new Error(
+              `registry 元数据请求失败（HTTP ${res.statusCode ?? 'unknown'}）`,
+            ),
+          );
+          return;
+        }
+        let data = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => {
+          data += chunk;
+        });
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(data));
+          } catch {
+            reject(new Error('registry 元数据解析失败'));
+          }
+        });
+      });
+      req.on('error', reject);
+    };
+    request(url, 0);
+  });
+}
+
+/**
+ * 解析平台原生二进制补装信息，兼容两种平台包发布形态：
+ * info A. 独立平台包（claude-code）：optionalDependencies 值为纯版本号（如 "2.1.235"），平台包独立发布
+ * info B. 主包 tag（codex）：optionalDependencies 值为 npm alias（如 "npm:@openai/codex@0.148.0-win32-x64"），
+ * info    平台二进制作为主包的 tag 版本发布（含平台后缀），tarball 在主包名下
+ * info 返回 tarball 下载地址与补装模式：bin（覆盖 wrapper bin）/ vendor（整体复制 vendor 目录）
+ * info 平台版本解析优先按实际安装版本（mainVersion）命中元数据条目，保证 wrapper 与原生二进制版本一致，
+ * info 避免 dist-tags.latest 漂移（registry 元数据更新后，旧版本安装被补装成新二进制）；
+ * info 实际版本条目缺失时回退 latest，元数据查询失败则回退独立平台包形态（用主版本兜底）
+ */
+async function resolveNativeBinaryPatch(
+  preset: CodeCliToolPreset,
+  mainVersion: string,
+  registry: string,
+  platformKey: string,
+): Promise<{ tarballUrl: string; mode: 'bin' | 'vendor' }> {
+  const scope = preset.packageName.slice(0, preset.packageName.indexOf('/'));
+  const name = preset.packageName.slice(preset.packageName.indexOf('/') + 1);
+  const platformPkgName = `${name}-${platformKey}`;
+  let platformSpec: unknown;
+  try {
+    const meta = (await getRegistryJson(`${registry}/${scope}/${name}`)) as {
+      'dist-tags'?: Record<string, string>;
+      versions?: Record<
+        string,
+        { optionalDependencies?: Record<string, string> }
+      >;
+    };
+    // info 优先实际安装版本对应的元数据条目（对齐 wrapper 版本），缺失时回退 dist-tags.latest
+    const versionEntry =
+      meta.versions?.[mainVersion] ??
+      meta.versions?.[meta['dist-tags']?.latest ?? ''];
+    platformSpec =
+      versionEntry?.optionalDependencies?.[`${scope}/${platformPkgName}`];
+  } catch {
+    platformSpec = undefined;
+  }
+  if (typeof platformSpec === 'string' && platformSpec.startsWith('npm:')) {
+    // info codex 形态：alias 尾部为平台版本（含平台后缀），tarball 在主包名下
+    const platformVersion = platformSpec.slice(
+      platformSpec.lastIndexOf('@') + 1,
+    );
+    return {
+      tarballUrl: `${registry}/${scope}/${name}/-/${name}-${platformVersion}.tgz`,
+      mode: 'vendor',
+    };
+  }
+  // info claude 形态：平台包独立发布，tarball 在平台包名下（元数据缺失时用主版本兜底）
+  const platformVersion =
+    typeof platformSpec === 'string' ? platformSpec : mainVersion;
+  return {
+    tarballUrl: `${registry}/${scope}/${platformPkgName}/-/${platformPkgName}-${platformVersion}.tgz`,
+    mode: 'bin',
+  };
+}
+
+// info 在 vendor 目录内定位目标可执行文件（vendor/<triple>/bin/<executable>，triple 平台目录名不固定）
+function findVendorExecutable(vendorDir: string, binName: string): string {
+  const tripleDir = readdirSync(vendorDir, { withFileTypes: true }).find(
+    (entry) => entry.isDirectory(),
+  );
+  if (!tripleDir) throw new Error(`vendor 目录结构异常：${vendorDir}`);
+  const candidate = join(vendorDir, tripleDir.name, 'bin', binName);
+  if (!existsSync(candidate)) {
+    throw new Error(`vendor 内未找到原生二进制：${candidate}`);
+  }
+  return candidate;
+}
+
+/**
+ * npmNativeBinary 补装：npm 后端装完 wrapper 后，从 npm registry 下载平台原生二进制包，
+ * 解压补全真实二进制（绕过 mise npm 后端 --ignore-scripts=true 跳过的 postinstall）
+ * info 场景：claude-code/codex 的 aqua 定义指向 GitHub releases / GCS 直连极慢且镜像难以稳定覆盖；
+ * info 平台二进制经 npmmirror 分发（实测远快于 GitHub 直连），且避免大文件走镜像代理卡死
+ */
+export async function patchNpmNativeBinary(
+  preset: CodeCliToolPreset,
+): Promise<void> {
+  const version = await getInstalledVersion(preset);
+  if (!version) throw new Error('安装完成但未检测到版本，无法补装原生二进制');
+  const platformKey = getNativeBinaryPlatformKey();
+  const binName =
+    process.platform === 'win32'
+      ? `${preset.executable}.exe`
+      : preset.executable;
+  // info wrapper 安装目录：installs/npm-<pkg>/<version>/node_modules/<pkg>（mise npm 后端目录命名规则）
+  const installDirName = `npm-${preset.packageName.replace(/^@/, '').replace(/\//g, '-')}`;
+  const wrapperDir = join(
+    getMiseInstallsDir(),
+    installDirName,
+    version,
+    'node_modules',
+    preset.packageName,
+  );
+  const registry =
+    getBinaryInstallSettings().npmRegistry || 'https://registry.npmmirror.com';
+  // info 解析平台二进制发布形态（独立平台包 / 主包 tag），得出 tarball 与补装方式
+  const patch = await resolveNativeBinaryPatch(
+    preset,
+    version,
+    registry,
+    platformKey,
+  );
+  // info 下载 + 解压平台包到临时目录，按形态补装
+  const tempRoot = mkdtempSync(join(tmpdir(), 'yuan-cli-native-'));
+  try {
+    const tgzPath = join(tempRoot, 'pkg.tgz');
+    await downloadToFile(patch.tarballUrl, tgzPath);
+    extractTarGz(tgzPath, tempRoot);
+    if (patch.mode === 'vendor') {
+      // info codex 形态：整体复制 vendor 目录到 wrapper，stub 按 fallback 路径解析真实二进制
+      const vendorSrc = join(tempRoot, 'package', 'vendor');
+      if (!existsSync(vendorSrc))
+        throw new Error(`平台包内未找到 vendor 目录：${vendorSrc}`);
+      const vendorDest = join(wrapperDir, 'vendor');
+      cpSync(vendorSrc, vendorDest, { recursive: true, force: true });
+      // info 校验产物为真实二进制（wrapper stub 仅数百字节）
+      const size = statSync(findVendorExecutable(vendorDest, binName)).size;
+      if (size < 1024 * 1024)
+        throw new Error(`原生二进制校验失败（大小异常 ${size} 字节）`);
+      return;
+    }
+    // info claude 形态：复制原生二进制覆盖 wrapper bin
+    const destPath = join(wrapperDir, 'bin', binName);
+    if (!existsSync(destPath))
+      throw new Error(`wrapper 安装目录异常：${destPath}`);
+    const nativeBin = join(tempRoot, 'package', binName);
+    if (!existsSync(nativeBin))
+      throw new Error(`平台包内未找到原生二进制：${nativeBin}`);
+    copyFileSync(nativeBin, destPath);
+    const size = statSync(destPath).size;
+    // info 校验产物为真实二进制（wrapper stub 仅数百字节）
+    if (size < 1024 * 1024)
+      throw new Error(`原生二进制校验失败（大小异常 ${size} 字节）`);
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true });
   }
 }
 
@@ -382,7 +697,9 @@ export async function uninstallPackage(
   try {
     const toolSpec = preset?.miseTool ?? `npm:${pkg}`;
     await runMise(['unuse', '-g', toolSpec], { timeoutMs: INSTALL_TIMEOUT_MS });
-    await runMise(['uninstall', '--all', toolSpec], { timeoutMs: INSTALL_TIMEOUT_MS });
+    await runMise(['uninstall', '--all', toolSpec], {
+      timeoutMs: INSTALL_TIMEOUT_MS,
+    });
     await runMise(['reshim'], { timeoutMs: INSTALL_TIMEOUT_MS });
     return { ok: true };
   } catch (error) {
@@ -394,7 +711,9 @@ export async function uninstallPackage(
  * 获取已安装 CLI 的当前版本（mise ls --json 查询 active entry）
  * 未安装/查询失败返回 null（作为磁盘事实源：ensureToolInstalled 据此判断是否触发安装）
  */
-export async function getInstalledVersion(preset: CodeCliToolPreset): Promise<string | null> {
+export async function getInstalledVersion(
+  preset: CodeCliToolPreset,
+): Promise<string | null> {
   try {
     const stdout = await runMise(['ls', '--json', preset.miseTool]);
     return parseInstalledVersion(stdout);
@@ -405,10 +724,16 @@ export async function getInstalledVersion(preset: CodeCliToolPreset): Promise<st
 
 // info 最新版本缓存：mise latest 为远程 registry 查询（慢且反复触发网络请求），TTL 10min
 const LATEST_VERSION_TTL_MS = 10 * 60 * 1000;
-const latestVersionCache = new Map<string, { version: string | null; expiresAt: number }>();
+const latestVersionCache = new Map<
+  string,
+  { version: string | null; expiresAt: number }
+>();
 
 // info 缓存键：包名 + 是否预发布（两条查询线分别缓存）
-function latestVersionCacheKey(pkg: string, includePrerelease: boolean): string {
+function latestVersionCacheKey(
+  pkg: string,
+  includePrerelease: boolean,
+): string {
   return `${pkg}${includePrerelease ? '#prerelease' : ''}`;
 }
 
@@ -427,17 +752,28 @@ export function invalidateLatestVersionCache(pkg: string): void {
  * info registry（aqua）后端以可执行名查询 latest，npm 后端保留 npm: 前缀
  * info 失败不缓存 null：瞬时故障下次调用重试，避免缓存污染
  */
-export async function getLatestVersion(pkg: string, preset?: CodeCliToolPreset): Promise<string | null> {
+export async function getLatestVersion(
+  pkg: string,
+  preset?: CodeCliToolPreset,
+): Promise<string | null> {
   const includePrerelease = preset?.misePrerelease ?? false;
   const cacheKey = latestVersionCacheKey(pkg, includePrerelease);
   const cached = latestVersionCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cached.version;
   try {
-    const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : [];
-    const toolSpec = preset?.install === 'registry' ? preset.executable : `npm:${pkg}`;
-    const stdout = await runMise(['latest', ...releaseAgeArgs, toolSpec], { includePrerelease });
+    const releaseAgeArgs = includePrerelease
+      ? ['--minimum-release-age', '0s']
+      : [];
+    const toolSpec =
+      preset?.install === 'registry' ? preset.executable : `npm:${pkg}`;
+    const stdout = await runMise(['latest', ...releaseAgeArgs, toolSpec], {
+      includePrerelease,
+    });
     const version = stdout.trim() || null;
-    latestVersionCache.set(cacheKey, { version, expiresAt: Date.now() + LATEST_VERSION_TTL_MS });
+    latestVersionCache.set(cacheKey, {
+      version,
+      expiresAt: Date.now() + LATEST_VERSION_TTL_MS,
+    });
     return version;
   } catch {
     return null;
@@ -449,7 +785,10 @@ export async function getLatestVersion(pkg: string, preset?: CodeCliToolPreset):
  * info mise prune <tool>：仅保留当前 config 所需版本，删除其余废弃版本
  * info 容错：prune 失败不影响升级结果（GC 属尽力而为，由调用方吞错）
  */
-export async function prunePackage(pkg: string, preset?: CodeCliToolPreset): Promise<void> {
+export async function prunePackage(
+  pkg: string,
+  preset?: CodeCliToolPreset,
+): Promise<void> {
   const toolSpec = preset?.miseTool ?? `npm:${pkg}`;
   await runMise(['prune', toolSpec], { timeoutMs: QUERY_TIMEOUT_MS });
 }
@@ -479,7 +818,9 @@ function parseInstalledToolSpecs(stdout: string): string[] {
     throw new Error('mise 返回了无效的已安装工具状态（结构异常）');
   }
   const specs: string[] = [];
-  for (const [spec, entries] of Object.entries(parsed as Record<string, unknown>)) {
+  for (const [spec, entries] of Object.entries(
+    parsed as Record<string, unknown>,
+  )) {
     if (!Array.isArray(entries)) {
       throw new Error(`mise 返回了无效的已安装工具状态（条目 ${spec} 异常）`);
     }
@@ -495,7 +836,9 @@ function parseInstalledToolSpecs(stdout: string): string[] {
  *    避免在状态不可确认时盲目执行 mise unuse/uninstall 留下半途残留；
  * 2) 依赖命中 —— 依据 RUNTIME_DEPENDENCIES 模型判定牵连工具（当前模型为空，恒返回空数组）
  */
-export async function findDependentPackages(packageName: string): Promise<string[]> {
+export async function findDependentPackages(
+  packageName: string,
+): Promise<string[]> {
   const stdout = await runMise(['ls', '--installed', '--json']);
   const installed = parseInstalledToolSpecs(stdout);
   const target = stripNpmPrefix(packageName);

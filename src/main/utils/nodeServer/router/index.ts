@@ -80,6 +80,8 @@ import WallpaperAIRouter from './wallpaper/ai';
 import DesktopAIRouter from './desktop/ai';
 import TerminalAIRouter from './terminal/ai';
 import TerminalAISessionsRouter from './terminal/sessions';
+// info 终端会话管理 REST 路由（外部 API 调用测试）
+import TerminalSessionManageRouter from './terminal/sessionManage';
 import AppAIRouter from './app/ai';
 
 // info Composer 同步端点 - 子路由
@@ -549,6 +551,8 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...AppAIRouter,
   ...TerminalAIRouter,
   ...TerminalAISessionsRouter,
+  // info 终端会话管理 REST 路由（外部 API 调用测试）
+  ...TerminalSessionManageRouter,
   ...ComposerRouter,
   ...SkillManagerRouter,
   ...PromptRouter,

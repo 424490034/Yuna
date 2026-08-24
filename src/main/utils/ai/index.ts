@@ -1,8 +1,7 @@
-import { createOpenAI } from '@ai-sdk/openai';
 import { generateText, stepCountIs } from 'ai';
 import { z } from 'zod';
-import { AIControlModel } from '../nodeServer/store/ai/control';
-import { AIAuthProfilesModel } from '../nodeServer/store/ai/authProfiles';
+import { resolveAIAssistantRuntimeConfig } from '../aiRuntime/core/resolveAIAssistantRuntimeConfig';
+import { createLanguageModel } from '../aiRuntime/core/modelFactory';
 
 // ─── 类型 ───
 
@@ -50,72 +49,14 @@ export interface EnhancedAudioPromptResult {
 // ─── 内部工具 ───
 
 /**
- * 从旧 AIControl 配置获取 OpenAI client（仅媒体增强链路使用）
+ * 获取媒体增强链路的语言模型实例（异步）
+ * 统一走 resolveAIAssistantRuntimeConfig 解析 OpenClaw Provider 配置，
+ * 与对话链路（AiRuntimeCore）共用同一模型环境，避免旧 AIControl 空 Key 导致 401。
  */
-function getClient() {
-  const config = AIControlModel.query();
-  const profileId = (config.authProfileId || '').trim();
-  const profile = profileId ? AIAuthProfilesModel.get(profileId) : undefined;
-  const aiUrl = profile?.aiSdk?.baseUrl?.trim() || config.aiUrl;
-  const apiKey =
-    profile?.aiSdk?.apiKeys?.[0]?.trim() ||
-    profile?.aiSdk?.apiKey?.trim() ||
-    config.apiKey;
-  const modelId = profile?.aiSdk?.modelIds?.[0]?.trim() || config.modelId;
-
-  // info 智谱 API 路径已包含版本号，无需添加 /v1 后缀
-  const trimmedAiUrl = (aiUrl || '').replace(/\/+$/, '');
-  const isZhipuUrl =
-    trimmedAiUrl.includes('bigmodel.cn') || trimmedAiUrl.includes('api.z.ai');
-  const BASE_URL =
-    isZhipuUrl || trimmedAiUrl.endsWith('/v1')
-      ? trimmedAiUrl
-      : `${trimmedAiUrl}/v1`;
-  const baseFetch = globalThis.fetch.bind(globalThis);
-  const fetchMiddleware = async (
-    input: RequestInfo | URL,
-    init?: RequestInit,
-  ): Promise<Response> => {
-    const body = init?.body;
-    if (typeof body !== 'string') {
-      return baseFetch(input, init);
-    }
-
-    try {
-      const parsedUnknown: unknown = JSON.parse(body);
-      if (typeof parsedUnknown !== 'object' || parsedUnknown === null) {
-        return baseFetch(input, init);
-      }
-
-      const parsed = parsedUnknown as Record<string, unknown>;
-      const maybeMessages = parsed.messages;
-      if (!Array.isArray(maybeMessages)) {
-        return baseFetch(input, init);
-      }
-
-      const nextMessages = maybeMessages.map((m) => {
-        if (typeof m !== 'object' || m === null) return m;
-        const role = (m as Record<string, unknown>).role;
-        if (role !== 'developer') return m;
-        return { ...(m as Record<string, unknown>), role: 'system' };
-      });
-
-      const nextBody = JSON.stringify({ ...parsed, messages: nextMessages });
-      return baseFetch(input, { ...init, body: nextBody });
-    } catch {
-      return baseFetch(input, init);
-    }
-  };
-  const openai = createOpenAI({
-    baseURL: BASE_URL,
-    apiKey,
-    fetch: fetchMiddleware as typeof fetch,
-  });
-  return {
-    openai,
-    modelId,
-    maxSteps: 60,
-  };
+async function getModel() {
+  const config = await resolveAIAssistantRuntimeConfig();
+  const model = createLanguageModel(config);
+  return { model, modelId: config.modelId, maxSteps: 60 };
 }
 
 /**
@@ -141,10 +82,10 @@ async function generateStructured<T>(
   userPrompt: string,
   schema: z.ZodType<T>,
 ): Promise<T> {
-  const { openai, modelId } = getClient();
+  const { model } = await getModel();
 
   const result = await generateText({
-    model: openai.chat(modelId),
+    model,
     messages: [
       { role: 'user' as const, content: systemPrompt },
       { role: 'user' as const, content: userPrompt },

@@ -553,17 +553,24 @@ export function createFeatureAgent(
                 customStopWhen: customStopWhenHook?.(),
               });
 
-            // info 追加用户消息到会话历史
-            await sessionManager.appendMessage(conversationId, {
-              role: 'user',
-              content: userMessage,
-            });
+            // info 分支场景（regenerate/resend）：前端已通过 createSibling 创建用户消息分支
+            // info 此处跳过用户消息写入，仅将 assistant 关联到 parentAnchorId（对齐 cherry-studio/Edge 语义）
+            const hasParentAnchor = !!params.parentAnchorId;
+            if (!hasParentAnchor) {
+              // info 追加用户消息到会话历史
+              await sessionManager.appendMessage(conversationId, {
+                role: 'user',
+                content: userMessage,
+              });
+            }
 
             // info 流开始前创建空 assistant 记录（status=pending），确保无论流如何结束 DB 中都有占位
+            // info 分支场景下将 assistant 的 parentId 设为 parentAnchorId 建立父关联
             streamingAssistantMessageId = await sessionManager.appendMessage(
               conversationId,
               { role: 'assistant', content: '' },
               'pending',
+              hasParentAnchor ? { parentId: params.parentAnchorId } : undefined,
             );
             aiLogger.info(
               `[${featureType}] 创建空 assistant 记录: conversationId=${conversationId}, messageId=${streamingAssistantMessageId ?? 'undefined'}`,

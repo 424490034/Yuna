@@ -8,6 +8,7 @@ import {
 import {
   useContextMenuOpenCmd,
   useContextMenuOpenPowerShell,
+  useContextMenuOpenCodeCli,
 } from '../../../../../apis/contextMenu/basicsOrder';
 import { useNavActionHandlers } from './navMenu/useNavActionHandlers';
 import { getNavMenuComponent } from '../components/MenuBar/NavMenu/Registry';
@@ -90,6 +91,7 @@ export const useMacContextAction = () => {
 
   const [, openCmd] = useContextMenuOpenCmd();
   const [, openPowerShell] = useContextMenuOpenPowerShell();
+  const [, openCodeCli] = useContextMenuOpenCodeCli();
 
   const [, { getRouteData }] = useRouteData();
   const wallpaperId = getRouteData('wallpaperId') as string;
@@ -203,6 +205,18 @@ export const useMacContextAction = () => {
             openPowerShell({ data: { projectId: Number(projectId) } });
           } else {
             openPowerShell({ data: {} });
+          }
+          return { type: 'handled' };
+        }
+
+        case MacContextActionKeys.OpenCodeCli: {
+          const toolId = item.params?.toolId;
+          const projectId =
+            typeof item.params?.projectId === 'number'
+              ? item.params.projectId
+              : undefined;
+          if (typeof toolId === 'string' && toolId.length > 0) {
+            openCodeCli({ data: { toolId, projectId } });
           }
           return { type: 'handled' };
         }
@@ -566,6 +580,7 @@ export const useMacContextAction = () => {
       dockItems,
       openCmd,
       openPowerShell,
+      openCodeCli,
       voiceToggleFetch,
       voiceEngineSetFetch,
       screenshotFetch,

@@ -9,9 +9,9 @@
  * equivalents could stall for 500 ms – 2 s+ per call, causing "Not
  * Responding" hangs.
  */
-import { access, mkdir, readFile, writeFile } from 'fs/promises';
+import { access, mkdir, readFile, readdir, writeFile } from 'fs/promises';
 import { constants, existsSync, readdirSync, readFileSync } from 'fs';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { homedir } from 'os';
 import { listConfiguredAgentIds } from './agent-config';
 import {
@@ -403,6 +403,26 @@ const BUILTIN_CHANNEL_IDS = new Set([
   'qqbot',
 ]);
 
+/** OpenClaw 2026.7.1 捆绑的"provider-like"插件：无 providers 字段但仍作为 provider 生效 */
+const OPTIONAL_PROVIDER_LIKE_BUNDLED_PLUGIN_IDS = new Set([
+  'alibaba',
+  'deepgram',
+  'elevenlabs',
+  'groq',
+  'microsoft',
+  'phone-control',
+  'runway',
+  'talk-voice',
+  'voyage',
+]);
+
+/** 关键捆绑插件：allowlist 非空时也必须保留，防止核心能力被 allowlist 阻止 */
+const BUNDLED_ALLOWLIST_PRESERVE_IDS = new Set([
+  'browser',
+  'acpx',
+  'memory-core',
+]);
+
 /** auth-profile provider key 别名映射（如 openai-codex → openai） */
 const AUTH_PROFILE_PROVIDER_KEY_MAP: Record<string, string> = {
   'openai-codex': 'openai',
@@ -547,6 +567,13 @@ export async function getProviderApiKeyFromOpenClaw(provider: string): Promise<s
   return null;
 }
 
+/** 捆绑插件 manifest 摘要（allowlist 保留逻辑需要 providers 判断 provider 插件） */
+interface BundledPluginManifest {
+  id: string;
+  enabledByDefault: boolean;
+  providers: string[];
+}
+
 /**
  * 扫描 OpenClaw 内置扩展目录，找出所有 enabledByDefault: true 的插件
  * 当 plugins.allow 被显式设置时，OpenClaw 会阻止所有不在列表中的插件
@@ -555,18 +582,21 @@ export async function getProviderApiKeyFromOpenClaw(provider: string): Promise<s
 let _bundledPluginCache: {
   all: Set<string>;
   enabledByDefault: string[];
+  manifestsById: Map<string, BundledPluginManifest>;
 } | null = null;
 function discoverBundledPlugins(): {
   all: Set<string>;
   enabledByDefault: string[];
+  manifestsById: Map<string, BundledPluginManifest>;
 } {
   if (_bundledPluginCache) return _bundledPluginCache;
   const all = new Set<string>();
   const enabledByDefault: string[] = [];
+  const manifestsById = new Map<string, BundledPluginManifest>();
   try {
     const extensionsDir = join(getOpenClawResolvedDir(), 'dist', 'extensions');
     if (!existsSync(extensionsDir)) {
-      _bundledPluginCache = { all, enabledByDefault };
+      _bundledPluginCache = { all, enabledByDefault, manifestsById };
       return _bundledPluginCache;
     }
     for (const entry of readdirSync(extensionsDir, { withFileTypes: true })) {
@@ -581,6 +611,16 @@ function discoverBundledPlugins(): {
         const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8'));
         if (typeof manifest.id === 'string') {
           all.add(manifest.id);
+          const providers = Array.isArray(manifest.providers)
+            ? (manifest.providers as string[]).filter(
+                (p): p is string => typeof p === 'string',
+              )
+            : [];
+          manifestsById.set(manifest.id, {
+            id: manifest.id,
+            enabledByDefault: manifest.enabledByDefault === true,
+            providers,
+          });
           if (manifest.enabledByDefault === true) {
             enabledByDefault.push(manifest.id);
           }
@@ -592,8 +632,100 @@ function discoverBundledPlugins(): {
   } catch {
     // 扩展目录未找到或不可读 — 返回空
   }
-  _bundledPluginCache = { all, enabledByDefault };
+  _bundledPluginCache = { all, enabledByDefault, manifestsById };
   return _bundledPluginCache;
+}
+
+/**
+ * 扫描 ~/.openclaw/extensions 目录，收集已安装的外部插件 id。
+ * 用于 allowlist 调和：未安装的外部插件不应继续留在 plugins.allow 中，
+ * 否则会产生 "plugin not installed" 警告。
+ */
+async function discoverInstalledExtensionPluginIds(): Promise<Set<string>> {
+  const ids = new Set<string>();
+  const extensionRoot = join(homedir(), '.openclaw', 'extensions');
+
+  let entries: Array<{ isDirectory: () => boolean; name: string }>;
+  try {
+    entries = await readdir(extensionRoot, { withFileTypes: true });
+  } catch {
+    return ids;
+  }
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const manifestPath = join(extensionRoot, entry.name, 'openclaw.plugin.json');
+    const manifest = await readJsonFile<{ id?: unknown }>(manifestPath);
+    if (typeof manifest?.id === 'string' && manifest.id.trim()) {
+      ids.add(manifest.id.trim());
+    }
+  }
+
+  return ids;
+}
+
+/** 从 plugins 配置中收集所有插件路径（支持数组 / load 数组 / load.paths 三种形态） */
+function collectPluginLoadPathsFromConfig(plugins: unknown): string[] {
+  const paths: string[] = [];
+  const pushPath = (value: unknown): void => {
+    if (typeof value === 'string' && value.trim()) {
+      paths.push(value);
+    }
+  };
+
+  if (Array.isArray(plugins)) {
+    for (const value of plugins) pushPath(value);
+    return paths;
+  }
+
+  if (!isPlainRecord(plugins)) {
+    return paths;
+  }
+
+  const load = plugins.load;
+  if (Array.isArray(load)) {
+    for (const value of load) pushPath(value);
+  } else if (isPlainRecord(load) && Array.isArray(load.paths)) {
+    for (const value of load.paths) pushPath(value);
+  }
+
+  return paths;
+}
+
+/** 从插件路径读取 manifest 中的插件 id（兼容目录或直接指向 manifest 文件两种形态） */
+async function readPluginManifestIdFromPath(
+  pluginPath: string,
+): Promise<string | null> {
+  const candidates = [
+    join(pluginPath, 'openclaw.plugin.json'),
+    join(dirname(pluginPath), 'openclaw.plugin.json'),
+  ];
+
+  for (const manifestPath of candidates) {
+    const manifest = await readJsonFile<{ id?: unknown }>(manifestPath);
+    if (typeof manifest?.id === 'string' && manifest.id.trim()) {
+      return manifest.id.trim();
+    }
+  }
+
+  return null;
+}
+
+/** 从配置的 plugins.load 路径中发现当前已加载的外部插件 id */
+async function discoverLoadedPluginIdsFromConfig(
+  config: Record<string, unknown>,
+): Promise<Set<string>> {
+  const ids = new Set<string>();
+  const pluginPaths = collectPluginLoadPathsFromConfig(config.plugins);
+
+  for (const pluginPath of pluginPaths) {
+    const pluginId = await readPluginManifestIdFromPath(pluginPath);
+    if (pluginId) {
+      ids.add(pluginId);
+    }
+  }
+
+  return ids;
 }
 
 async function readOpenClawJson(): Promise<Record<string, unknown>> {
@@ -2577,9 +2709,9 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
     return;
   }
 
-  // info v0.5.3 在此处预取 authProfileProviders 供后续 collectActiveProviderIdsFromConfig 使用。
-  // yuan 当前 sanitize 未引入 discoverLoadedPluginIdsFromConfig 等 ClawX 专属清理块，
-  // 因此暂不需要该预取；保留注释以便后续同步时定位。
+  // info 预取 authProfileProviders 供后续 collectActiveProviderIdsFromConfig 使用，
+  // 避免在 mutateOpenClawConfig mutator 内重复读取 auth-profiles 造成 IO 开销
+  const authProfileProviders = await getActiveAuthProfileProviders();
 
   await mutateOpenClawConfig(async (config) => {
     let modified = false;
@@ -3197,16 +3329,13 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
           );
           modified = true;
         }
-        // info 显式禁用内置 feishu 扩展，防止与官方 openclaw-lark 插件冲突
-        // 仅删除条目不够 — dist/extensions/feishu/ 中的内置扩展（enabledByDefault: true）
-        // 仍会加载，除非显式标记为禁用
-        if (
-          !pEntries.feishu ||
-          (pEntries.feishu as Record<string, unknown>).enabled !== false
-        ) {
-          pEntries.feishu = { enabled: false };
+        // info OpenClaw 2026.7.1 已删除内置 dist/extensions/feishu 扩展树，
+        // 保留 plugins.entries.feishu（即使 enabled:false）会被 channel 启动
+        // 规划器视为显式阻塞，且触发 "plugin not installed" 警告，直接删除条目
+        if (pEntries.feishu) {
+          delete pEntries.feishu;
           console.log(
-            '[sanitize] Disabled built-in feishu plugin (openclaw-lark plugin is configured)',
+            '[sanitize] Removed legacy plugins.entries.feishu (openclaw-lark plugin is configured)',
           );
           modified = true;
         }
@@ -3364,15 +3493,93 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
 
       // info 发现所有捆绑扩展 ID 和 enabledByDefault 列表
       // 用于 (a) 从"外部"集合中排除它们（防止跨 OpenClaw 升级的过期条目存活）
-      // (b) 重新添加 enabledByDefault 的插件，防止 allowlist 阻止它们
+      // (b) 仅重新添加必需的捆绑插件（核心能力 / 活跃 provider / 显式启用），
+      //     而非全部 enabledByDefault provider 插件，避免恢复未安装 provider 的白名单噪音
       const bundled = discoverBundledPlugins();
-
-      const externalPluginIds = allowArr2.filter(
-        (pluginId) =>
-          !BUILTIN_CHANNEL_IDS.has(pluginId) && !bundled.all.has(pluginId),
+      const installedExtensionIds = await discoverInstalledExtensionPluginIds();
+      const loadedPluginIds = await discoverLoadedPluginIdsFromConfig(config);
+      const activeProviderIds = collectActiveProviderIdsFromConfig(
+        config,
+        authProfileProviders,
       );
-      const nextAllow = [...externalPluginIds];
-      if (externalPluginIds.length > 0) {
+
+      // 显式启用的捆绑插件（plugins.entries.<id>.enabled === true）
+      const explicitlyEnabledBundledPluginIds = Object.keys(pEntries).filter(
+        (pluginId) => {
+          if (!bundled.all.has(pluginId)) return false;
+          const entry = isPlainRecord(pEntries[pluginId])
+            ? (pEntries[pluginId] as Record<string, unknown>)
+            : {};
+          if (entry.enabled === false) return false;
+          if (pluginId === 'feishu' && canonicalFeishuId !== 'feishu') {
+            return false;
+          }
+          return entry.enabled === true;
+        },
+      );
+
+      // 活跃的 provider 捆绑插件：用户正在使用的 provider 对应的插件必须保留，
+      // 否则 allowlist 会阻止其加载导致 provider 不可用
+      const activeBundledProviderPluginIds = bundled.enabledByDefault.filter(
+        (pluginId) => {
+          if (pluginId === 'feishu' && canonicalFeishuId !== 'feishu') {
+            return false;
+          }
+          const manifest = bundled.manifestsById.get(pluginId);
+          const providerIds = manifest?.providers ?? [];
+          const isProviderPlugin =
+            providerIds.length > 0 ||
+            OPTIONAL_PROVIDER_LIKE_BUNDLED_PLUGIN_IDS.has(pluginId);
+          if (!isProviderPlugin) return false;
+          return (
+            providerIds.some((providerId) =>
+              activeProviderIds.has(providerId),
+            ) || activeProviderIds.has(pluginId)
+          );
+        },
+      );
+
+      // 必需的捆绑插件：核心能力 + 活跃 provider + 显式启用
+      const requiredBundledPluginIds = Array.from(
+        new Set([
+          ...BUNDLED_ALLOWLIST_PRESERVE_IDS,
+          ...activeBundledProviderPluginIds,
+          ...explicitlyEnabledBundledPluginIds,
+        ]),
+      ).filter((pluginId) => bundled.all.has(pluginId));
+
+      // 外部插件：仅保留已配置 / 已安装 / 已加载的，
+      // 其余移除以消除 "plugin not installed" 警告
+      const externalPluginIds: string[] = [];
+      for (const pluginId of allowArr2) {
+        if (BUILTIN_CHANNEL_IDS.has(pluginId) || bundled.all.has(pluginId)) {
+          continue;
+        }
+        const isConfiguredExternal = Boolean(pEntries[pluginId]);
+        const isInstalledExternal = installedExtensionIds.has(pluginId);
+        const isLoadedExternal = loadedPluginIds.has(pluginId);
+        if (
+          !isConfiguredExternal &&
+          !isInstalledExternal &&
+          !isLoadedExternal
+        ) {
+          console.log(
+            `[sanitize] Removed missing external plugin from plugins.allow: ${pluginId}`,
+          );
+          modified = true;
+          continue;
+        }
+        externalPluginIds.push(pluginId);
+      }
+
+      // 保留仍有效的捆绑插件条目（属于 requiredBundledPluginIds 的）
+      const retainedBundledPluginIds = allowArr2.filter((pluginId) =>
+        requiredBundledPluginIds.includes(pluginId),
+      );
+      const nextAllow = [
+        ...new Set([...externalPluginIds, ...retainedBundledPluginIds]),
+      ];
+      if (nextAllow.length > 0) {
         for (const channelId of configuredBuiltIns) {
           if (!nextAllow.includes(channelId)) {
             nextAllow.push(channelId);
@@ -3382,24 +3589,13 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
             );
           }
         }
-      }
-
-      // ── Ensure enabledByDefault built-in plugins survive restrictive allowlists ──
-      // OpenClaw 的插件启用逻辑会先检查 allowlist，再检查 enabledByDefault
-      // 所以任何 enabledByDefault: true 的捆绑插件（如 browser, diffs 等）
-      // 在 plugins.allow 非空时会被阻止。我们在这里把它们加回去。
-      // 升级时，从 enabledByDefault 中移除的插件也会从 allowlist 中移除，
-      // 因为上面已从 externalPluginIds 中排除了它们。
-      if (nextAllow.length > 0) {
-        for (const pluginId of bundled.enabledByDefault) {
-          // info 当官方 openclaw-lark（或类似）插件替代内置 'feishu' 扩展时，
-          // 跳过重新添加 'feishu' — 否则 enabledByDefault 逻辑会撤销上面的
-          // 冲突解决，内置扩展会在每次 gateway 重启时重新出现在 plugins.allow 中
-          if (pluginId === 'feishu' && canonicalFeishuId !== 'feishu') {
-            continue;
-          }
+        for (const pluginId of requiredBundledPluginIds) {
           if (!nextAllow.includes(pluginId)) {
             nextAllow.push(pluginId);
+            modified = true;
+            console.log(
+              `[sanitize] Preserved required bundled plugin "${pluginId}" in plugins.allow`,
+            );
           }
         }
       }

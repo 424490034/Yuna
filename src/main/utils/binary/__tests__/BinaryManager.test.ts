@@ -73,6 +73,8 @@ describe('BinaryManager', () => {
         miseCalls.push(args);
         return '';
       },
+      // info claude-code 为 npmNativeBinary preset：注入 no-op 补装（默认走真实补装会查真实 mise 环境）
+      patchNativeBinary: async () => undefined,
     };
     const result = await BinaryManager.installTool('claude-code', { targetVersion: '2.0.0', inject });
     expect(result.ok).toBe(true);
@@ -172,6 +174,8 @@ describe('BinaryManager', () => {
         calls.push(args);
         return '';
       },
+      // info claude-code 为 npmNativeBinary preset：升级后触发补装，注入 no-op
+      patchNativeBinary: async () => undefined,
     };
     const result = await BinaryManager.upgradeTool('claude-code', { targetVersion: '2.0.0', inject });
     expect(result.ok).toBe(true);
@@ -189,6 +193,8 @@ describe('BinaryManager', () => {
           ? { entries: [], runnable: false }
           : { entries: [{ version: '1.0.0', active: true }], runnable: true },
       findDependents: async () => [],
+      // info openai-codex 为 npmNativeBinary preset：注入 no-op 补装（默认走真实补装会查真实 mise 环境）
+      patchNativeBinary: async () => undefined,
       runMise: async () => {
         inflight += 1;
         maxInflight = Math.max(maxInflight, inflight);
@@ -235,7 +241,7 @@ describe('BinaryManager', () => {
     ).toBe(true);
   });
 
-  it('installTool registry 后端不加 node runtime（openai-codex）', async () => {
+  it('installTool registry 后端不加 node runtime（opencode）', async () => {
     const miseCalls: string[][] = [];
     let snapshotCount = 0;
     const inject = {
@@ -251,14 +257,72 @@ describe('BinaryManager', () => {
         return '';
       },
     };
-    const result = await BinaryManager.installTool('openai-codex', { inject });
+    const result = await BinaryManager.installTool('opencode', { inject });
     expect(result.ok).toBe(true);
     const useCall = miseCalls.find((args) => args[0] === 'use');
     expect(useCall).toBeDefined();
     // info registry（aqua）后端：use 命令不含 node@ runtime 参数
     expect(useCall?.some((a) => a.startsWith('node@'))).toBe(false);
-    // info spec 为可执行名 codex@<requested>
-    expect(useCall?.some((a) => a.startsWith('codex@'))).toBe(true);
+    // info spec 为可执行名 opencode@<requested>
+    expect(useCall?.some((a) => a.startsWith('opencode@'))).toBe(true);
+  });
+
+  it('installTool npm 后端 + npmNativeBinary → 安装成功后调用补装', async () => {
+    const patchNativeBinary = jest.fn(async () => undefined);
+    let snapshotCount = 0;
+    const inject = {
+      // info 首次 absent 触发安装；安装后复验为 applied
+      getInstalled: async () => {
+        snapshotCount += 1;
+        return snapshotCount === 1
+          ? { entries: [], runnable: false }
+          : { entries: [{ version: '2.0.0', active: true }], runnable: true };
+      },
+      runMise: async () => '',
+      patchNativeBinary,
+    };
+    const result = await BinaryManager.installTool('claude-code', { inject });
+    expect(result.ok).toBe(true);
+    // info npmNativeBinary preset：安装完成后触发平台原生二进制补装
+    expect(patchNativeBinary).toHaveBeenCalledTimes(1);
+  });
+
+  it('installTool npmNativeBinary 补装失败 → 返回失败结果', async () => {
+    const patchNativeBinary = jest.fn(async () => {
+      throw new Error('download failed');
+    });
+    let snapshotCount = 0;
+    const inject = {
+      getInstalled: async () => {
+        snapshotCount += 1;
+        return snapshotCount === 1
+          ? { entries: [], runnable: false }
+          : { entries: [{ version: '2.0.0', active: true }], runnable: true };
+      },
+      runMise: async () => '',
+      patchNativeBinary,
+    };
+    const result = await BinaryManager.installTool('claude-code', { inject });
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/原生二进制补装失败/);
+  });
+
+  it('installTool 非 npmNativeBinary preset 不触发补装（gemini-cli）', async () => {
+    const patchNativeBinary = jest.fn(async () => undefined);
+    let snapshotCount = 0;
+    const inject = {
+      getInstalled: async () => {
+        snapshotCount += 1;
+        return snapshotCount === 1
+          ? { entries: [], runnable: false }
+          : { entries: [{ version: '0.1.0', active: true }], runnable: true };
+      },
+      runMise: async () => '',
+      patchNativeBinary,
+    };
+    const result = await BinaryManager.installTool('gemini-cli', { inject });
+    expect(result.ok).toBe(true);
+    expect(patchNativeBinary).not.toHaveBeenCalled();
   });
 
   it('installTool DSH shell-out：先就绪 node runtime 且 use 传 shellOutNpm/prependPath/prerelease', async () => {
@@ -352,8 +416,8 @@ describe('BinaryManager', () => {
     const inject = { findDependents };
     const dependents = await BinaryManager.getDependents('claude-code', { inject });
     expect(dependents).toEqual(['npm:x']);
-    // info 断言 findDependents 收到 def.tool（claude-code registry 后端 → executable 'claude'）
-    expect(findDependents).toHaveBeenCalledWith('claude');
+    // info 断言 findDependents 收到 def.tool（claude-code npm 后端 → npm:@anthropic-ai/claude-code）
+    expect(findDependents).toHaveBeenCalledWith('npm:@anthropic-ai/claude-code');
   });
 
   it('getDependents 未知 name 返回空数组', async () => {

@@ -6,7 +6,8 @@ import { CODE_CLI_TOOL_PRESETS } from '../../../shared/data/presets/codeCliTools
 import { validateBinaryToolDefinition } from '../../../shared/data/presets/binaryTools';
 import type { BinaryApplication, CustomToolDefinition } from '../../../shared/types/binary';
 import { BinaryPreferenceStore } from '../nodeServer/store/ai/binaryPreference';
-import { runMise } from '../aiRuntime/codeCli/packageManager';
+import { runMise, patchNpmNativeBinary } from '../aiRuntime/codeCli/packageManager';
+import type { CodeCliToolPreset } from '../../../shared/types/codeCli';
 import { installedRuntimeDependents } from './binaryDeps';
 import { isValidSemver } from './binarySemver';
 import { computeApplicationFact } from './binaryFacts';
@@ -21,6 +22,8 @@ export interface ToolRecipe {
   install?: 'npm' | 'registry';
   misePrerelease?: boolean;
   miseNpmShellOut?: boolean;
+  // info 原 preset 引用（npmNativeBinary 补装等 preset 级特性用；自定义工具无 preset）
+  preset?: CodeCliToolPreset;
 }
 
 // info mise 执行参数（透传 packageManager.runMise：超时 + 预发布 + shell-out + PATH 前置）
@@ -71,6 +74,7 @@ class BinaryManagerClass {
       install: preset.install,
       misePrerelease: preset.misePrerelease,
       miseNpmShellOut: preset.miseNpmShellOut,
+      preset,
     }));
     const custom = await BinaryPreferenceStore.getCustomTools();
     const customRecipes: ToolRecipe[] = custom.map((c) => ({
@@ -141,6 +145,7 @@ class BinaryManagerClass {
       inject?: {
         runMise?: (args: string[], opts?: MiseRunOptions) => Promise<string>;
         getInstalled?: (tool: string) => Promise<InstalledSnapshot>;
+        patchNativeBinary?: (preset: CodeCliToolPreset) => Promise<void>;
       };
     },
   ): Promise<{ ok: boolean; message?: string; version?: string }> {
@@ -149,6 +154,7 @@ class BinaryManagerClass {
       if (!def) return { ok: false, message: `未知的工具: ${name}` };
       const runMise = opts?.inject?.runMise ?? ((args: string[], mopts?: MiseRunOptions) => this.execMise(args, mopts));
       const getInstalled = opts?.inject?.getInstalled ?? ((tool: string) => this.queryInstalled(tool));
+      const patchNativeBinary = opts?.inject?.patchNativeBinary ?? patchNpmNativeBinary;
       const requested = this.computeRequested(def, opts?.targetVersion);
       // info requested 严格 semver 校验（latest 除外）
       try {
@@ -185,6 +191,14 @@ class BinaryManagerClass {
           { timeoutMs: INSTALL_TIMEOUT_MS, includePrerelease, shellOutNpm, prependPath: runtimeBin },
         );
         await runMise(['reshim']);
+        // info npm 后端 + npmNativeBinary：wrapper 的 bin 为 stub，需补装平台原生二进制（真实 CLI 才可运行）
+        if (def.install === 'npm' && def.preset?.npmNativeBinary) {
+          try {
+            await patchNativeBinary(def.preset);
+          } catch (error) {
+            return { ok: false, message: `原生二进制补装失败：${error instanceof Error ? error.message : String(error)}` };
+          }
+        }
       } catch (error) {
         return { ok: false, message: error instanceof Error ? error.message : String(error) };
       }
@@ -208,6 +222,7 @@ class BinaryManagerClass {
       inject?: {
         runMise?: (args: string[], opts?: MiseRunOptions) => Promise<string>;
         getInstalled?: (tool: string) => Promise<InstalledSnapshot>;
+        patchNativeBinary?: (preset: CodeCliToolPreset) => Promise<void>;
       };
     },
   ): Promise<{ ok: boolean; message?: string; version?: string }> {
@@ -216,6 +231,7 @@ class BinaryManagerClass {
       if (!def) return { ok: false, message: `未知的工具: ${name}` };
       const runMise = opts?.inject?.runMise ?? ((args: string[], mopts?: MiseRunOptions) => this.execMise(args, mopts));
       const getInstalled = opts?.inject?.getInstalled ?? ((tool: string) => this.queryInstalled(tool));
+      const patchNativeBinary = opts?.inject?.patchNativeBinary ?? patchNpmNativeBinary;
       const requested = this.computeRequested(def, opts?.targetVersion);
       // info requested 严格 semver 校验（latest 除外）
       try {
@@ -249,6 +265,14 @@ class BinaryManagerClass {
           await runMise(['prune', def.tool]);
         }
         await runMise(['reshim']);
+        // info npm 后端 + npmNativeBinary：升级后同样需补装平台原生二进制（wrapper bin 被 npm 重装覆盖为 stub）
+        if (def.install === 'npm' && def.preset?.npmNativeBinary) {
+          try {
+            await patchNativeBinary(def.preset);
+          } catch (error) {
+            return { ok: false, message: `原生二进制补装失败：${error instanceof Error ? error.message : String(error)}` };
+          }
+        }
       } catch (error) {
         return { ok: false, message: error instanceof Error ? error.message : String(error) };
       }

@@ -1,0 +1,307 @@
+{
+  "passed": 60,
+  "total": 60,
+  "results": [
+    {
+      "name": "n-1 读取不存在的文件（错误路径）",
+      "ok": true,
+      "detail": "error=文件不存在"
+    },
+    {
+      "name": "n-2 写入文件",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "n-3 读取写入的文件",
+      "ok": true,
+      "detail": "content=hello-notepad-1787280630004"
+    },
+    {
+      "name": "n-4 清理临时文件",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "e-1 书签树查询",
+      "ok": true,
+      "detail": "barChildren=1"
+    },
+    {
+      "name": "e-2 新增书签",
+      "ok": true,
+      "detail": "id=bookmark-1787280630047-zj86vy0"
+    },
+    {
+      "name": "e-3 新增书签文件夹",
+      "ok": true,
+      "detail": "id=bookmark-1787280630059-cgo5ksg"
+    },
+    {
+      "name": "e-4 重命名书签文件夹",
+      "ok": true,
+      "detail": "title=rest-folder-1787280630004-v2"
+    },
+    {
+      "name": "e-5 书签排序",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "e-6 导入书签",
+      "ok": true,
+      "detail": "bm=2 folder=1 skip=0"
+    },
+    {
+      "name": "e-7 删除书签（清理）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "e-8 删除书签文件夹（清理）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "e-9 非法书签 URL 拒绝",
+      "ok": true,
+      "detail": "status=500 raw={\"code\":\"UNKNOWN\",\"message\":\"书签URL无效\"}"
+    },
+    {
+      "name": "h-1 写入历史记录",
+      "ok": true,
+      "detail": "id=history-aHR0cHM6Ly9oaXN0b3J5LmV4YW1wbGUuY29tLzE3ODcyODA2MzAwMDQ"
+    },
+    {
+      "name": "h-2 查询历史记录",
+      "ok": true,
+      "detail": "count=1"
+    },
+    {
+      "name": "h-3 删除历史记录（清理）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "h-4 清空历史记录（破坏性）",
+      "ok": true,
+      "detail": "已清空全部历史记录"
+    },
+    {
+      "name": "f-1 缓存统计",
+      "ok": true,
+      "detail": "total=2"
+    },
+    {
+      "name": "f-2 单条缓存查询",
+      "ok": true,
+      "detail": "hit=有"
+    },
+    {
+      "name": "f-3 批量缓存查询",
+      "ok": true,
+      "detail": "hit=1 miss=1"
+    },
+    {
+      "name": "f-4 触发单条抓取",
+      "ok": true,
+      "detail": "queued=true skip=-"
+    },
+    {
+      "name": "f-5 触发批量抓取",
+      "ok": true,
+      "detail": "taskId=favicon-batch-3f624eb2-ad48-439f-bee2-965a00cbd237 total=2"
+    },
+    {
+      "name": "f-6 取消批量任务",
+      "ok": true,
+      "detail": "success=true"
+    },
+    {
+      "name": "f-7 LRU 清理",
+      "ok": true,
+      "detail": "before=2 after=2"
+    },
+    {
+      "name": "ee-1 设置查询",
+      "ok": true,
+      "detail": "homeUrl=https://www.bing.com"
+    },
+    {
+      "name": "ee-2 设置修改",
+      "ok": true,
+      "detail": "limit=5"
+    },
+    {
+      "name": "ee-3 设置还原",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ee-4 设置重置",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ee-5 搜索建议",
+      "ok": true,
+      "detail": "count=0"
+    },
+    {
+      "name": "d-1 服务端 IP",
+      "ok": true,
+      "detail": "ip=10.153.154.58"
+    },
+    {
+      "name": "d-2 发现 DLNA 设备",
+      "ok": true,
+      "detail": "count=0"
+    },
+    {
+      "name": "d-3 设备列表",
+      "ok": true,
+      "detail": "count=0"
+    },
+    {
+      "name": "d-4 设备在线检测（无效设备）",
+      "ok": true,
+      "detail": "online=false"
+    },
+    {
+      "name": "d-5 媒体 URL 解析",
+      "ok": true,
+      "detail": "url=http://10.153.154.58:13114/dlna-media-path-616085536/rest-test-media-1787280630004.mp4"
+    },
+    {
+      "name": "d-6 播放状态（无设备容错）",
+      "ok": true,
+      "detail": "status=500"
+    },
+    {
+      "name": "d-7 获取音量（无设备容错）",
+      "ok": true,
+      "detail": "status=500"
+    },
+    {
+      "name": "d-8 播放列表状态（无设备容错）",
+      "ok": true,
+      "detail": "hasPlaylist=false"
+    },
+    {
+      "name": "d-9 设置音量（无设备容错）",
+      "ok": true,
+      "detail": "status=500"
+    },
+    {
+      "name": "d-10 播放控制（无设备容错）",
+      "ok": true,
+      "detail": "status=500"
+    },
+    {
+      "name": "d-11 空播放列表校验",
+      "ok": true,
+      "detail": "status=500"
+    },
+    {
+      "name": "d-12 下一曲（无列表容错）",
+      "ok": true,
+      "detail": "status=500 raw={\"code\":\"UNKNOWN\",\"message\":\"未找到该设备的播放列表\"}"
+    },
+    {
+      "name": "d-13 真实设备播放控制",
+      "ok": true,
+      "detail": "无 DLNA 设备，跳过"
+    },
+    {
+      "name": "d-14 上传配置查询",
+      "ok": true,
+      "detail": "maxFileSizeMB=3000"
+    },
+    {
+      "name": "d-15 上传配置修改",
+      "ok": true,
+      "detail": "maxFileSizeMB=100"
+    },
+    {
+      "name": "d-16 上传配置还原",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "r-1 连接码查询",
+      "ok": true,
+      "detail": "code=236137"
+    },
+    {
+      "name": "r-2 连接码修改",
+      "ok": true,
+      "detail": "code=430004"
+    },
+    {
+      "name": "r-3 连接码交换会话",
+      "ok": true,
+      "detail": "token=有"
+    },
+    {
+      "name": "r-4 会话校验",
+      "ok": true,
+      "detail": "expiresAt=1787302250625"
+    },
+    {
+      "name": "r-5 会话续期",
+      "ok": true,
+      "detail": "renewCount=1"
+    },
+    {
+      "name": "r-6 上传记录查询",
+      "ok": true,
+      "detail": "count=0"
+    },
+    {
+      "name": "r-7 远程配置查询",
+      "ok": true,
+      "detail": "allowSystemOpen=false"
+    },
+    {
+      "name": "r-8 上传文件",
+      "ok": true,
+      "detail": "id=6cc8c566-85b4-433e-82f6-47644cd7e19a1787280650699"
+    },
+    {
+      "name": "r-9 删除上传记录（清理）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "r-10 上传记录已清理",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "r-11 远程配置修改",
+      "ok": true,
+      "detail": "allowSystemOpen=true"
+    },
+    {
+      "name": "r-12 远程配置还原",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "r-13 连接码重置",
+      "ok": true,
+      "detail": "code=718290"
+    },
+    {
+      "name": "r-14 连接码还原",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "r-15 无效连接码拒绝",
+      "ok": true,
+      "detail": "status=401"
+    }
+  ],
+  "knownDefects": []
+}

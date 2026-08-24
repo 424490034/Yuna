@@ -135,14 +135,27 @@ export const userMessage = (event: Electron.IpcMainEvent, arg: unknown) => {
 
 /**
  * cmd终端窗口
+ * @param targetWebContents - 目标 webContents
+ * @param path - 工作目录
+ * @param extraEnv - 注入的进程环境变量（编码 CLI 启动时注入 MISE 隔离目录与凭据，避免长命令回显）
  */
-export const terminalCreate = (targetWebContents: Electron.WebContents, path?: string) => {
+export const terminalCreate = (
+  targetWebContents: Electron.WebContents,
+  path?: string,
+  extraEnv?: Record<string, string>,
+) => {
   const shell = os.platform() === 'win32' ? 'powershell.exe' : 'bash';
+
+  // info 合并注入 env 到终端进程（未传时仅继承主进程 env，兼容普通终端）
+  const env = {
+    ...(process as unknown as NodeJS.Process).env,
+    ...(extraEnv ?? {}),
+  };
 
   const term = pty.spawn(shell, [], {
     name: 'xterm-color',
     cwd: path || (process as unknown as NodeJS.Process).env.PWD,
-    env: (process as unknown as NodeJS.Process).env,
+    env,
     cols: 200,
   });
 
@@ -380,8 +393,8 @@ export function registerIpcRendererEvent(mainWindow: BrowserWindow) {
   );
 
   // 注册终端命令创建管道
-  ipcMainHandle(IpcMainKey.TerminalCreate, async (event, arg) => {
-    return terminalCreate(event.sender, arg);
+  ipcMainHandle(IpcMainKey.TerminalCreate, async (event, arg, extraEnv) => {
+    return terminalCreate(event.sender, arg, extraEnv);
   });
 
   // 创建共享终端会话

@@ -21,6 +21,8 @@ import {
   useProjectOpenCursor,
   useProjectOpenTrae,
 } from '../../apis/basicsOrder';
+import { useUserTerminalConfigContext } from '../../providers/userTerminalConfig';
+import { useBuildCodeCliTerminalOrder } from '../../apis/aiRuntime/codeCli';
 
 type TerminalContextMenuProps = [
   {
@@ -36,6 +38,8 @@ type ActionFuncType = {
   title?: string;
   params: {
     pid: string;
+    // info 应用内终端标识（编码 CLI 切换重启会话用）
+    terminalId?: string;
   };
 };
 
@@ -52,6 +56,9 @@ export const useTerminalContextMenu = (): TerminalContextMenuProps => {
   const [, editProjectTop] = useProjectTop();
   const [, openTrae] = useProjectOpenTrae();
   const [, openCursor] = useProjectOpenCursor();
+  const { terminalGlobalList, replaceTerminal } =
+    useUserTerminalConfigContext();
+  const [, buildOrder] = useBuildCodeCliTerminalOrder();
 
   const handleOpenCmd = useCallback(
     async ({ projectId }: ActionFuncType) => {
@@ -268,6 +275,34 @@ export const useTerminalContextMenu = (): TerminalContextMenuProps => {
     [editProjectTop],
   );
 
+  // info 切换当前终端为编码 CLI：重启会话并自动执行对应工具命令
+  const handleSwitchCodeCli = useCallback(
+    async ({ projectId, params }: ActionFuncType) => {
+      if (typeof projectId !== 'string' || !params?.terminalId) {
+        return;
+      }
+      const terminal = terminalGlobalList.find(
+        (item) => item.id === params.terminalId,
+      );
+      const res = await buildOrder({ data: { toolId: projectId } });
+      const orderInfo = res.data?.data;
+      if (!orderInfo) {
+        return;
+      }
+      // info 重启会话：删除当前终端并新增终端，自动执行编码 CLI 启动命令；
+      // info 优先使用短启动命令 + 进程 env 注入（避免长 env 赋值命令回显），
+      // info 未返回 env 时回退完整命令串（order）
+      replaceTerminal(params.terminalId, {
+        order: orderInfo.execOrder || orderInfo.order,
+        env: orderInfo.env,
+        autoExec: true,
+        projectName: orderInfo.title,
+        projectPath: terminal?.projectPath,
+      });
+    },
+    [buildOrder, replaceTerminal, terminalGlobalList],
+  );
+
   const handleTerminalContextMenuChange = useCallback(
     async (data: ContextMenuActionType): Promise<boolean> => {
       const type = data.type as TerminalMenuActionType;
@@ -293,6 +328,7 @@ export const useTerminalContextMenu = (): TerminalContextMenuProps => {
         [TerminalMenuActionType.ProjectTop]: handleProjectTop,
         [TerminalMenuActionType.OpenTrae]: handleOpenTrae,
         [TerminalMenuActionType.OpenCursor]: handleOpenCursor,
+        [TerminalMenuActionType.SwitchCodeCli]: handleSwitchCodeCli,
       };
       const func = typeFunc[type];
 
@@ -324,6 +360,7 @@ export const useTerminalContextMenu = (): TerminalContextMenuProps => {
       handlePasteTerminal,
       handleProjectTop,
       handleSelectCopy,
+      handleSwitchCodeCli,
     ],
   );
 

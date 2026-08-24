@@ -60,9 +60,13 @@ export class FluxImageAgent {
 
       if (!response.ok) {
         const errorText = await response.text();
-        throw new Error(
+        // 附加上游 HTTP 状态码，便于 nodeServer router 按 err.statusCode 返回对应状态码，
+        // 避免无效任务/鉴权失败等被统一包装成裸 500
+        const error = new Error(
           `Flux API Error: ${response.status} ${response.statusText} - ${errorText}`,
-        );
+        ) as Error & { statusCode?: number };
+        error.statusCode = response.status;
+        throw error;
       }
 
       const data = await response.json();

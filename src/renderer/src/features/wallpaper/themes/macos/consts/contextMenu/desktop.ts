@@ -52,6 +52,13 @@ export const MacDesktopMenus: MacMenuItem[] = [
       },
     ],
   },
+  // info 编码 CLI 子菜单，children 由桌面运行时按已安装工具动态注入，
+  // info maxHeight 限制二级 CLI 列表滚动高度
+  {
+    label: '编码 CLI',
+    children: [],
+    maxHeight: 450,
+  },
   { label: '', type: 'hr' },
   {
     label: '乐享壁纸',

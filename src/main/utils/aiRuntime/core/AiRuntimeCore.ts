@@ -11,7 +11,7 @@ import {
 } from './types';
 import type { AccumulatedUsage } from './usageObserver';
 import { loadOpenClawSkills, buildSkillsPromptFragment } from './skillLoader';
-import { createToolAdapter } from './toolAdapter';
+import { createToolAdapter, createNeedsApproval } from './toolAdapter';
 import type { LanguageModelV3 } from '@ai-sdk/provider';
 import { createLanguageModel } from './modelFactory';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
@@ -210,8 +210,28 @@ export class AiRuntimeCore {
     const fullToolSet: Record<string, any> = {};
 
     // info 添加内置工具（直接从 Registry entry.tool 获取）
+    // info 审批完整性修复：legacy 内置工具（legacyToEntry 包装）未注入 needsApproval，
+    // info   AI SDK 将其视为无需审批直接执行，绕过 tool-approval-request 弹窗。
+    // info   对需审批且无 needsApproval 的内置工具注入 createNeedsApproval 回调，
+    // info   复用会话缓存（批准后同会话自动放行）+ 全局策略快照判定，与自定义工具一致。
+    // info   已有 needsApproval 的工具（如 MCP 工具）保持原样不被覆盖。
     for (const entry of activeEntries) {
-      if (entry.namespace !== 'custom' && entry.tool) {
+      if (entry.namespace === 'custom' || !entry.tool) {
+        continue;
+      }
+      const rawTool = entry.tool as { needsApproval?: unknown };
+      if (
+        isApprovalGated(entry.name).needsApproval &&
+        typeof rawTool.needsApproval === 'undefined'
+      ) {
+        fullToolSet[entry.name] = {
+          ...entry.tool,
+          needsApproval: createNeedsApproval(
+            { name: entry.name },
+            conversationId,
+          ),
+        };
+      } else {
         fullToolSet[entry.name] = entry.tool;
       }
     }
@@ -227,8 +247,12 @@ export class AiRuntimeCore {
         .map((e) => ({ ...e, tool: fullToolSet[e.name] }))
         // info 需要审批的工具不延迟（保持 inline，由 SDK 原生审批门控处理）
         // info 修复死锁：延迟工具只能经 tool_invoke 调用,而 tool_invoke 对审批工具 fail-closed
-        // info 此处必须使用同步版 isApprovalGated（异步版在 .filter 中恒真，会导致全部工具被过滤）
-        .filter((e) => !isApprovalGated(e.name).needsApproval);
+        // info 修复：此前用 filter 将需审批工具整体剔除,导致 MCP 等工具对模型完全不可见
+        // info 现改为强制 defer='never' 保持 inline（对齐 cherry-studio 参考实现）
+        // info 自动审批工具（needsApproval=undefined）内联后由 SDK 直接执行；需审批工具内联后由 SDK 弹审批
+        .map((e) =>
+          isApprovalGated(e.name).needsApproval ? { ...e, defer: 'never' as const } : e,
+        );
 
       const { tools, deferredEntries } = applyDeferExposition(
         entriesWithTools,

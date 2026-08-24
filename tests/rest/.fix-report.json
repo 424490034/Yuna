@@ -1,0 +1,42 @@
+{
+  "passed": 7,
+  "total": 7,
+  "generatedAt": "2026-08-21T03:09:09.069Z",
+  "results": [
+    {
+      "name": "m-5 壁纸设置重置",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "m-6 壁纸设置同步开关",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "前置 Gateway 运行",
+      "ok": true,
+      "detail": "running"
+    },
+    {
+      "name": "k-7 获取当前模型",
+      "ok": true,
+      "detail": "id=deepseek-v4-flash provider=custom-customb2"
+    },
+    {
+      "name": "k-8 切换到下一个模型",
+      "ok": true,
+      "detail": "id=deepseek-v4-flash provider=custom-custom54"
+    },
+    {
+      "name": "k-9 切换指定模型",
+      "ok": true,
+      "detail": "id=deepseek-v4-flash error=无"
+    },
+    {
+      "name": "恢复默认模型 primary",
+      "ok": true,
+      "detail": "primary=custom-customb2/deepseek-v4-flash"
+    }
+  ]
+}

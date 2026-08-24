@@ -22,6 +22,12 @@ import type {
   TerminalPaneInfo,
   TerminalProjectOption,
 } from '../types/terminalPane';
+import {
+  useGetCodeCliConfigsLite,
+  useBuildCodeCliTerminalOrder,
+} from '../../../apis/aiRuntime/codeCli';
+import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../shared/data/presets/codeCliTools';
+import type { CodeCli } from '../../../../../shared/types/codeCli';
 
 // 终端右键菜单宽度
 const TerminalContextMenuWidth = 180;
@@ -62,7 +68,8 @@ type TerminalContextSubMenuType =
   | 'project'
   | 'editor'
   | 'externalTerminal'
-  | 'order';
+  | 'order'
+  | 'codeCli';
 
 type TerminalEditorOpenType = 'vscode' | 'trae' | 'cursor';
 
@@ -71,6 +78,12 @@ type TerminalExternalOpenType = 'cmd' | 'powershell';
 type TerminalProjectOrderOption = {
   name: string;
   order: string;
+};
+
+// 已安装编码 CLI 工具选项
+type CodeCliOption = {
+  toolId: string;
+  name: string;
 };
 
 // 计算菜单收敛坐标
@@ -144,6 +157,15 @@ export const TerminalPaneContextMenu = memo<TerminalPaneContextMenuProps>(
     const [{ data: projectOrderMenus }, queryProjectOrderOptions] =
       useQueryProjectOrderOptions(true);
 
+    // 已安装编码 CLI 工具列表
+    const [codeCliOptions, setCodeCliOptions] = useState<CodeCliOption[]>([]);
+
+    // 编码 CLI 配置查询请求
+    const [, fetchCodeCliConfigsLite] = useGetCodeCliConfigsLite();
+
+    // 编码 CLI 终端命令构建请求
+    const [, buildCodeCliOrder] = useBuildCodeCliTerminalOrder();
+
     // VS Code 打开请求
     const [, openVscode] = useProjectOpenVscode();
 
@@ -202,7 +224,9 @@ export const TerminalPaneContextMenu = memo<TerminalPaneContextMenuProps>(
             ? 3
             : subMenuType === 'externalTerminal'
               ? 2
-              : projectOrderOptions.length;
+              : subMenuType === 'order'
+                ? projectOrderOptions.length
+                : codeCliOptions.length;
       const height = Math.max(
         TerminalContextMenuRowHeight,
         subMenuItemCount * TerminalContextMenuRowHeight + 8,
@@ -223,6 +247,7 @@ export const TerminalPaneContextMenu = memo<TerminalPaneContextMenuProps>(
         height,
       });
     }, [
+      codeCliOptions.length,
       projectOptions.length,
       projectOrderOptions.length,
       subMenuAnchor,
@@ -285,8 +310,33 @@ export const TerminalPaneContextMenu = memo<TerminalPaneContextMenuProps>(
             },
           });
         }
+
+        if (type === 'codeCli') {
+          void fetchCodeCliConfigsLite().then((res) => {
+            const configs = res.data?.data;
+            if (configs) {
+              // info 仅展示已安装的编码 CLI 工具名称
+              const options = Object.entries(configs)
+                .filter(([, state]) => {
+                  return (
+                    state &&
+                    (state.installStatus === 'installed' ||
+                      state.installStatus === 'installed-system')
+                  );
+                })
+                .map(([toolId]) => {
+                  const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCli];
+                  return {
+                    toolId,
+                    name: preset?.name ?? toolId,
+                  };
+                });
+              setCodeCliOptions(options);
+            }
+          });
+        }
       },
-      [pane.projectId, queryProjectOrderOptions],
+      [fetchCodeCliConfigsLite, pane.projectId, queryProjectOrderOptions],
     );
 
     // 处理编辑器打开
@@ -380,6 +430,21 @@ export const TerminalPaneContextMenu = memo<TerminalPaneContextMenuProps>(
         handleCloseMenu();
       },
       [handleCloseMenu, onRunProjectOrder, paneId],
+    );
+
+    // 处理编码 CLI 切换：构建命令后重启当前 Pane 会话并自动执行
+    const handleRunCodeCli = useCallback(
+      async (toolId: string, name: string) => {
+        const res = await buildCodeCliOrder({ data: { toolId } });
+        const orderInfo = res.data?.data;
+        if (!orderInfo) {
+          return;
+        }
+
+        onRunProjectOrder(paneId, orderInfo.order, orderInfo.title || name);
+        handleCloseMenu();
+      },
+      [buildCodeCliOrder, handleCloseMenu, onRunProjectOrder, paneId],
     );
 
     // 处理重新排列
@@ -544,6 +609,21 @@ export const TerminalPaneContextMenu = memo<TerminalPaneContextMenuProps>(
                   </MenuItem>
                   <MenuItem
                     type="button"
+                    onMouseEnter={(event) =>
+                      handleOpenSubMenu(event, 'codeCli')
+                    }
+                    data-macos-context-menu
+                  >
+                    <MenuItemContent>
+                      <CheckMark />
+                      <MenuLabel>编码 CLI</MenuLabel>
+                    </MenuItemContent>
+                    <SubMenuArrow>
+                      <CaretRightOutlined />
+                    </SubMenuArrow>
+                  </MenuItem>
+                  <MenuItem
+                    type="button"
                     onClick={handleResetLayout}
                     data-macos-context-menu
                   >
@@ -672,6 +752,36 @@ export const TerminalPaneContextMenu = memo<TerminalPaneContextMenuProps>(
                           </MenuItem>
                         ))
                       : null}
+                    {subMenuType === 'codeCli' ? (
+                      codeCliOptions.length > 0 ? (
+                        codeCliOptions.map((option) => (
+                          <MenuItem
+                            key={option.toolId}
+                            type="button"
+                            onClick={() =>
+                              handleRunCodeCli(option.toolId, option.name)
+                            }
+                            data-macos-context-menu
+                          >
+                            <MenuItemContent>
+                              <CheckMark />
+                              <MenuLabel>{option.name}</MenuLabel>
+                            </MenuItemContent>
+                          </MenuItem>
+                        ))
+                      ) : (
+                        <MenuItem
+                          type="button"
+                          disabled
+                          data-macos-context-menu
+                        >
+                          <MenuItemContent>
+                            <CheckMark />
+                            <MenuLabel>暂无已安装编码 CLI 工具</MenuLabel>
+                          </MenuItemContent>
+                        </MenuItem>
+                      )
+                    ) : null}
                   </MenuSubContent>
                 ) : null}
               </>,

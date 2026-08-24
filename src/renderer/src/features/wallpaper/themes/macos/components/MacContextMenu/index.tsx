@@ -53,6 +53,124 @@ const getBoundedMenuPosition = (params: {
   return { left, top, maxHeight };
 };
 
+// info 递归子菜单层级参数
+type SubMenuLayerProps = {
+  item: MacMenuItem;
+  anchor: MacMenuItemRect;
+  width: number;
+  onItemClick: (item: MacMenuItem, element?: HTMLElement) => void;
+  onMouseEnter: () => void;
+  onMouseLeave: () => void;
+  onContextMenu: (event: React.MouseEvent<HTMLDivElement>) => void;
+};
+
+// info 递归子菜单层级组件：每层自管理定位与下一层展开状态，支持三级及以上
+const SubMenuLayer = ({
+  item,
+  anchor,
+  width,
+  onItemClick,
+  onMouseEnter,
+  onMouseLeave,
+  onContextMenu,
+}: SubMenuLayerProps) => {
+  const [activeItem, setActiveItem] = useState<MacMenuItem | null>(null);
+  const [activeAnchor, setActiveAnchor] = useState<MacMenuItemRect | null>(null);
+  const [measuredTop, setMeasuredTop] = useState<number | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  // info 当前层定位：优先右侧展开，空间不足时左侧
+  const position = useMemo(() => {
+    if (!anchor) return null;
+
+    const height = item.maxHeight ?? getMenuHeight(item.children ?? []);
+    const canOpenRight =
+      anchor.right + width + MenuSafeMargin <= window.innerWidth;
+    const x = canOpenRight ? anchor.right + 4 : anchor.left - width - 4;
+    const pos = getBoundedMenuPosition({ x, y: anchor.top, width, height });
+
+    return { ...pos, maxHeight: item.maxHeight };
+  }, [anchor, item.maxHeight, item.children, width]);
+
+  // info 根据实际渲染高度修正顶部，避免溢出屏幕底部
+  useLayoutEffect(() => {
+    if (!position || !menuRef.current) return;
+
+    const rect = menuRef.current.getBoundingClientRect();
+    const safeBottom = window.innerHeight - MenuBottomSafeGap;
+    const nextTop = Math.max(
+      MenuSafeMargin,
+      Math.min(position.top, safeBottom - rect.height),
+    );
+    setMeasuredTop((currentTop) => (currentTop === nextTop ? currentTop : nextTop));
+  }, [position, item]);
+
+  if (!position) return null;
+
+  return (
+    <>
+      <MenuContent
+        ref={menuRef}
+        $left={position.left}
+        $top={measuredTop ?? position.top}
+        $width={width}
+        $maxHeight={item.maxHeight}
+        $zIndex={10001}
+        data-macos-context-menu
+        onContextMenu={onContextMenu}
+        onMouseEnter={onMouseEnter}
+        onMouseLeave={onMouseLeave}
+      >
+        {item.children?.map((child, index) => {
+          const key = child.key ?? `${child.action ?? child.label}-${index}`;
+
+          if (child.type === 'hr') {
+            return <div key={key} className="menuhr" />;
+          }
+
+          return (
+            <button
+              key={key}
+              type="button"
+              className="menuopt"
+              disabled={child.disabled}
+              data-macos-context-menu
+              onMouseEnter={(event) => {
+                if (child.children?.length) {
+                  setActiveItem(child);
+                  setActiveAnchor(getElementRect(event.currentTarget));
+                } else {
+                  setActiveItem(null);
+                  setActiveAnchor(null);
+                }
+              }}
+              onClick={(event) => onItemClick(child, event.currentTarget)}
+            >
+              <span className="ckopt">{child.checked ? '✓' : ''}</span>
+              <span className="nopt">{child.label}</span>
+              {child.children?.length ? (
+                <CaretRightOutlined className="sub-arrow" />
+              ) : null}
+            </button>
+          );
+        })}
+      </MenuContent>
+      {activeItem && activeAnchor ? (
+        <SubMenuLayer
+          key={`${activeItem.key ?? activeItem.action ?? activeItem.label}-${activeAnchor.top}`}
+          item={activeItem}
+          anchor={activeAnchor}
+          width={width}
+          onItemClick={onItemClick}
+          onMouseEnter={onMouseEnter}
+          onMouseLeave={onMouseLeave}
+          onContextMenu={onContextMenu}
+        />
+      ) : null}
+    </>
+  );
+};
+
 // info 统一右键菜单组件
 export const MacContextMenu = () => {
   const { visible, lastClick, items, hide, config, animKey, actionHandler } =
@@ -66,9 +184,7 @@ export const MacContextMenu = () => {
     null,
   );
   const [measuredMenuTop, setMeasuredMenuTop] = useState<number | null>(null);
-  const [measuredSubMenuTop, setMeasuredSubMenuTop] = useState<number | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const subMenuRef = useRef<HTMLDivElement | null>(null);
   const closeSubMenuTimerRef = useRef<number | null>(null);
 
   // info 菜单定位坐标
@@ -88,30 +204,6 @@ export const MacContextMenu = () => {
       maxHeight: config.maxHeight,
     };
   }, [config.maxHeight, config.width, items, lastClick]);
-
-  // info 子菜单定位坐标
-  const subMenuPosition = useMemo(() => {
-    if (!subMenuItem?.children?.length || !subMenuAnchor) return null;
-
-    const width = config.secwid;
-    const height = subMenuItem.maxHeight ?? getMenuHeight(subMenuItem.children);
-    const canOpenRight =
-      subMenuAnchor.right + width + MenuSafeMargin <= window.innerWidth;
-    const x = canOpenRight
-      ? subMenuAnchor.right + 4
-      : subMenuAnchor.left - width - 4;
-    const position = getBoundedMenuPosition({
-      x,
-      y: subMenuAnchor.top,
-      width,
-      height,
-    });
-
-    return {
-      ...position,
-      maxHeight: subMenuItem.maxHeight,
-    };
-  }, [config.secwid, subMenuAnchor, subMenuItem]);
 
   // info 菜单项点击处理
   const handleClick = useCallback(
@@ -156,7 +248,6 @@ export const MacContextMenu = () => {
       cancelSubMenuClose();
       setComponentItem(null);
       setComponentAnchor(null);
-      setMeasuredSubMenuTop(null);
       setSubMenuItem(item);
       setSubMenuAnchor(getElementRect(element));
     },
@@ -197,7 +288,6 @@ export const MacContextMenu = () => {
     setSubMenuItem(null);
     setSubMenuAnchor(null);
     setMeasuredMenuTop(null);
-    setMeasuredSubMenuTop(null);
   }, [animKey, cancelSubMenuClose, visible]);
 
   // info 根据实际渲染高度修正菜单顶部
@@ -209,16 +299,6 @@ export const MacContextMenu = () => {
     const nextTop = Math.max(MenuSafeMargin, Math.min(menuPosition.top, safeBottom - rect.height));
     setMeasuredMenuTop((currentTop) => (currentTop === nextTop ? currentTop : nextTop));
   }, [menuPosition.top, visible, items]);
-
-  // info 根据实际渲染高度修正子菜单顶部
-  useLayoutEffect(() => {
-    if (!subMenuPosition || !subMenuRef.current) return;
-
-    const rect = subMenuRef.current.getBoundingClientRect();
-    const safeBottom = window.innerHeight - MenuBottomSafeGap;
-    const nextTop = Math.max(MenuSafeMargin, Math.min(subMenuPosition.top, safeBottom - rect.height));
-    setMeasuredSubMenuTop((currentTop) => (currentTop === nextTop ? currentTop : nextTop));
-  }, [subMenuPosition, subMenuItem]);
 
   useEffect(() => {
     return () => cancelSubMenuClose();
@@ -271,41 +351,17 @@ export const MacContextMenu = () => {
           );
         })}
       </MenuContent>
-      {subMenuItem?.children?.length && subMenuPosition ? (
-        <MenuContent
-          ref={subMenuRef}
-          $left={subMenuPosition.left}
-          $top={measuredSubMenuTop ?? subMenuPosition.top}
-          $width={config.secwid}
-          $maxHeight={subMenuPosition.maxHeight}
-          $zIndex={10001}
-          data-macos-context-menu
-          onContextMenu={handleContentContextMenu}
+      {subMenuItem?.children?.length && subMenuAnchor ? (
+        <SubMenuLayer
+          key={subMenuItem.key ?? subMenuItem.action ?? subMenuItem.label}
+          item={subMenuItem}
+          anchor={subMenuAnchor}
+          width={config.secwid}
+          onItemClick={handleClick}
           onMouseEnter={cancelSubMenuClose}
           onMouseLeave={scheduleSubMenuClose}
-        >
-          {subMenuItem.children.map((item, index) => {
-            const key = item.key ?? `${item.action ?? item.label}-${index}`;
-
-            if (item.type === 'hr') {
-              return <div key={key} className="menuhr" />;
-            }
-
-            return (
-              <button
-                key={key}
-                type="button"
-                className="menuopt"
-                disabled={item.disabled}
-                data-macos-context-menu
-                onClick={(event) => handleClick(item, event.currentTarget)}
-              >
-                <span className="ckopt">{item.checked ? '✓' : ''}</span>
-                <span className="nopt">{item.label}</span>
-              </button>
-            );
-          })}
-        </MenuContent>
+          onContextMenu={handleContentContextMenu}
+        />
       ) : null}
       <ComponentPanel
         item={componentItem}

@@ -258,6 +258,7 @@ export enum NodeIPCServerUrl {
   ContextMenuOpenCmd = '/contextMenu/basicsOrder/openCmd',
   ContextMenuOpenExplorer = '/contextMenu/basicsOrder/openExplorer',
   ContextMenuOpenPowerShell = '/contextMenu/basicsOrder/openPowerShell',
+  ContextMenuOpenCodeCli = '/contextMenu/basicsOrder/openCodeCli',
   ContextMenuOpenVscode = '/contextMenu/basicsOrder/openVscode',
   ContextMenuOpenWeChat = '/contextMenu/basicsOrder/openWeChat',
   ContextMenuOpenIdea = '/contextMenu/basicsOrder/openIdea',
@@ -1337,6 +1338,15 @@ export enum NodeIPCServerUrl {
   // info 远程终端访问配置（manage-api）
   RemoteTerminalAccessQuery = '/remoteTerminal/access/query',
   RemoteTerminalAccessUpdate = '/remoteTerminal/access/update',
+
+  // info 终端会话管理 REST 路由（复用 remoteTerminalManager，支持外部 API 调用测试）
+  TerminalSessionCreate = '/terminal/session/create',
+  TerminalSessionList = '/terminal/session/list',
+  TerminalSessionRead = '/terminal/session/read',
+  TerminalSessionWrite = '/terminal/session/write',
+  TerminalSessionDestroy = '/terminal/session/destroy',
+  // info 终端内启动编码 CLI 命令构建
+  TerminalCodeCliBuildOrder = '/terminal/code-cli/build-order',
 }
 
 export enum RequestRequestEnum {

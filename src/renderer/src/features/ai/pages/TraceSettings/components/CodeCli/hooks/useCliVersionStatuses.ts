@@ -46,8 +46,11 @@ export function useCliVersionStatuses(
         fetchedRef.current.add(toolId);
         try {
           const res = await getLatestRef.current({ data: { toolId } });
+          // info 请求被取消（新请求取代旧请求/组件卸载）时 fetch 可能返回 undefined，此处兜底为 null
+          // info 值在 setState 之外计算，避免在 React 渲染阶段读取 res.data 抛错
+          const version = res?.data?.data?.version ?? null;
           if (!cancelled) {
-            setLatestMap((prev) => ({ ...prev, [toolId]: res.data?.data?.version ?? null }));
+            setLatestMap((prev) => ({ ...prev, [toolId]: version }));
           }
         } catch {
           if (!cancelled) {

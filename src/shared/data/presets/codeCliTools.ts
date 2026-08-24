@@ -23,9 +23,11 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     description: 'Anthropic 官方终端编码代理',
     executable: 'claude',
     packageName: '@anthropic-ai/claude-code',
-    // info npm 后端不跑 postinstall（原生二进制缺失），必须走 registry 下载原生发行
-    install: 'registry',
+    // info aqua 的 claude 定义指向 storage.googleapis.com（GCS）直连极慢（150KB/s）且镜像无法覆盖，
+    // info 改走 npm 后端装 wrapper + npmNativeBinary 补装平台原生二进制（npmmirror 13MB/s 快源）
+    install: 'npm',
     modelProtocol: 'anthropic-messages',
+    npmNativeBinary: true,
   }),
   defineCodeCliTool({
     id: CodeCli.OPENAI_CODEX,
@@ -33,9 +35,11 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     description: 'OpenAI 官方终端编码代理',
     executable: 'codex',
     packageName: '@openai/codex',
-    // info 同 claude：原生二进制经 registry（aqua）安装
-    install: 'registry',
+    // info 同 claude：registry（aqua）后端下载 100MB 原生二进制经 GitHub 镜像（ghfast.top）
+    // info 回源极慢且易卡死，改走 npm 后端装 wrapper + npmNativeBinary 补装平台二进制（npmmirror 快源）
+    install: 'npm',
     modelProtocol: 'openai-responses',
+    npmNativeBinary: true,
   }),
   defineCodeCliTool({
     id: CodeCli.OPEN_CODE,

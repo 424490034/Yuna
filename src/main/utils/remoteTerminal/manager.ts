@@ -22,6 +22,10 @@ export type RemoteTerminalSession = {
   outputBuffer: string[];
   bufferLength: number;
   exitCode: number | null;
+  // info 会话工作目录（创建入参，用于外部会话管理展示）
+  cwd?: string;
+  // info 会话创建时间戳
+  createdAt: number;
 };
 
 /** 会话创建参数 */
@@ -29,6 +33,29 @@ export type RemoteTerminalCreateParams = {
   cwd?: string;
   cols: number;
   rows: number;
+  // info 可选自动执行命令（创建会话后立即写入，用于编码 CLI 启动等场景）
+  order?: string;
+};
+
+/** 会话摘要（外部会话管理列表展示） */
+export type RemoteTerminalSessionSummary = {
+  sessionId: string;
+  pid: number;
+  cwd?: string;
+  exitCode: number | null;
+  createdAt: number;
+  // info 输出尾部截断（供外部快速感知会话状态）
+  outputTail: string;
+};
+
+/** 会话快照（外部读取完整输出） */
+export type RemoteTerminalSessionSnapshot = {
+  sessionId: string;
+  pid: number;
+  cwd?: string;
+  exitCode: number | null;
+  createdAt: number;
+  output: string;
 };
 
 /** 会话输入参数 */
@@ -62,7 +89,7 @@ export class RemoteTerminalManager {
   private sessions = new Map<string, RemoteTerminalSession>();
 
   /** 创建本机命令会话 */
-  create(params: RemoteTerminalCreateParams): { sessionId: string } {
+  create(params: RemoteTerminalCreateParams): { sessionId: string; pid: number; cwd?: string; createdAt: number } {
     const sessionId = randomUUID();
     const shell = os.platform() === 'win32' ? resolvePowerShellPath() : 'bash';
     const term = pty.spawn(shell, [], {
@@ -79,6 +106,8 @@ export class RemoteTerminalManager {
       outputBuffer: [],
       bufferLength: 0,
       exitCode: null,
+      cwd: params.cwd,
+      createdAt: Date.now(),
     };
     // 输出回流：累加缓冲并广播给所有附着 socket
     term.onData((data) => {
@@ -101,7 +130,48 @@ export class RemoteTerminalManager {
       });
     });
     this.sessions.set(session.sessionId, session);
-    return { sessionId: session.sessionId };
+    // info 可选自动执行命令（等 shell 就绪后写入，避免命令先于提示符）
+    if (params.order) {
+      setTimeout(() => {
+        const alive = this.sessions.get(sessionId);
+        if (alive && alive.exitCode === null) {
+          alive.term.write(`${params.order}\r`);
+        }
+      }, 400);
+    }
+    return { sessionId: session.sessionId, pid: term.pid, cwd: params.cwd, createdAt: session.createdAt };
+  }
+
+  /** 列出所有会话（外部会话管理） */
+  list(): RemoteTerminalSessionSummary[] {
+    const summaries: RemoteTerminalSessionSummary[] = [];
+    this.sessions.forEach((session) => {
+      summaries.push({
+        sessionId: session.sessionId,
+        pid: session.term.pid,
+        cwd: session.cwd,
+        exitCode: session.exitCode,
+        createdAt: session.createdAt,
+        outputTail: createSnapshot(session).slice(-2000),
+      });
+    });
+    return summaries;
+  }
+
+  /** 读取会话快照（外部会话管理，完整输出） */
+  read(sessionId: string): RemoteTerminalSessionSnapshot | null {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      return null;
+    }
+    return {
+      sessionId: session.sessionId,
+      pid: session.term.pid,
+      cwd: session.cwd,
+      exitCode: session.exitCode,
+      createdAt: session.createdAt,
+      output: createSnapshot(session),
+    };
   }
 
   /** 附着 socket 到会话（回放缓冲快照） */

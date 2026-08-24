@@ -1,0 +1,132 @@
+{
+  "title": "前端页面功能点全量 REST 自动化测试汇总报告",
+  "generatedAt": "2026-08-21",
+  "environment": {
+    "nodeServer": "dev 模式，端口 13114",
+    "app": "yuan-platform (Yuna) React + TypeScript + Electron",
+    "strategy": "REST 自动化优先；纯 UI 页面静态核验；完整读写含破坏性（用后即删/还原原值）"
+  },
+  "summary": {
+    "passed": 356,
+    "total": 356,
+    "knownDefects": 0,
+    "fixedDefects": 3
+  },
+  "batches": [
+    {
+      "id": "b1",
+      "name": "ai feature 扩展功能测试",
+      "script": "tests/rest/ai-features.rest-test.mjs",
+      "passed": 38,
+      "total": 38,
+      "pages": [
+        "Media 媒体库",
+        "KnowledgeBase 知识库",
+        "PromptManager 提示词管理",
+        "AgentManager 智能体管理",
+        "SkillManager 技能管理",
+        "McpManager MCP 管理",
+        "FeatureSettings 功能设置",
+        "Channels 渠道",
+        "Gateway 网关",
+        "Translate 翻译",
+        "LocalModel 本地模型"
+      ]
+    },
+    {
+      "id": "b2",
+      "name": "openclaw feature 测试",
+      "script": "tests/rest/openclaw-features.rest-test.mjs",
+      "passed": 61,
+      "total": 61,
+      "pages": [
+        "Chat 对话",
+        "Models 模型",
+        "Agents 智能体",
+        "Channels 渠道",
+        "Skills 技能",
+        "Cron 定时任务",
+        "Settings 设置",
+        "Bindings 绑定",
+        "GroupChat 群聊"
+      ]
+    },
+    {
+      "id": "b3",
+      "name": "桌面/工具类测试",
+      "script": "tests/rest/desktop-tools.rest-test.mjs",
+      "passed": 86,
+      "total": 86,
+      "knownDefects": 0,
+      "pages": [
+        "settings 设置",
+        "fileBrowser 文件浏览",
+        "manageRemote 远程管理",
+        "kkDesktop 桌面控制",
+        "home 首页",
+        "screenshots 截图",
+        "recorderFull 录屏",
+        "wallpaper 壁纸"
+      ]
+    },
+    {
+      "id": "b4",
+      "name": "浏览器/文档类测试",
+      "script": "tests/rest/browser-docs.rest-test.mjs",
+      "passed": 60,
+      "total": 60,
+      "pages": [
+        "notepad 记事本",
+        "edge 书签/历史/favicon",
+        "edgeElectron 浏览器设置",
+        "DLNAScreen DLNA 投屏 + 手机遥控器"
+      ]
+    },
+    {
+      "id": "b5",
+      "name": "媒体/下载/项目类测试",
+      "script": "tests/rest/media-project.rest-test.mjs",
+      "passed": 104,
+      "total": 104,
+      "pages": [
+        "downloadFiles 下载（aria2）",
+        "shareFolder 共享文件夹",
+        "project 项目仪表盘",
+        "ltc 字幕下载",
+        "videoDesktop 视频桌面壁纸",
+        "video 视频剪辑",
+        "imageVideo 图片视频工具"
+      ]
+    }
+  ],
+  "knownDefects": [],
+  "fixedDefects": [
+    {
+      "id": "m-5",
+      "api": "/manage-api/wallpaper/macos-settings/reset",
+      "previous": "404（manageApi 白名单缺失 reset 路由）",
+      "fix": "manageApi.ts 白名单加入 MacOSWallpaperSettingsReset / MacOSWallpaperSettingsSyncToggle",
+      "result": "200（已修复）"
+    },
+    {
+      "id": "k-7",
+      "api": "/api/ai/aiKK/model/current",
+      "previous": "unknown method: models.current",
+      "fix": "modelService.getCurrent 改用 readOpenClawConfigSnapshot 读取 agents.defaults.model.primary 并匹配模型列表",
+      "result": "success=true（已修复）"
+    },
+    {
+      "id": "k-8",
+      "api": "/api/ai/aiKK/model/next",
+      "previous": "unknown method: models.switch",
+      "fix": "modelService.switchTo 改用 mutateOpenClawConfig 写入 agents.defaults.model.primary",
+      "result": "success=true（已修复）"
+    }
+  ],
+  "notes": [
+    "b5 downloadFiles：开发模式下 Aria2Application 单例未在启动时初始化（main.ts 仅生产调用 init），测试通过 /api/aria2/app/init 惰性引导（与前端进入下载页/quickStart 触发路径一致）后引擎正常启动。",
+    "b4 DLNA：无设备时播放列表状态返回 HTTP 200 默认空快照（hasPlaylist:false），属正常契约。",
+    "b4 书签排序：reorderNodes 要求 orderedIds 与父级全部子节点一致（数量+成员），测试按契约修正。",
+    "所有写操作均自带清理（临时文件/记录/项目/任务用后即删，配置类还原原值），测试后无残留 aria2 进程。"
+  ]
+}

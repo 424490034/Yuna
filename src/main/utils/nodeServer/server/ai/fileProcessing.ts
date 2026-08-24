@@ -1,6 +1,7 @@
 import { AIFileProcessorStore } from '../../../nodeServer/store/ai/fileProcessor'
 import { fileProcessingService } from '../../../aiRuntime/inference/FileProcessingService'
 import type { FileProcessorOverride, FileProcessorCapabilityOverride } from '../../../../../shared/fileProcessingPresets'
+import { createError } from '../../../ai/errors/errors'
 
 // 设置默认处理器
 export async function setDefault(requestData: { requestBody: { body: { feature: string; processorId: string } } }) {
@@ -12,12 +13,20 @@ export async function setDefault(requestData: { requestBody: { body: { feature: 
 // 执行 OCR
 export async function ocrProcess(requestData: { requestBody: { body: { filePath: string } } }) {
   const { filePath } = requestData.requestBody.body
+  // 参数校验：filePath 必填，缺失时返回结构化错误（400），避免内部 TypeError 退化为 500
+  if (!filePath || typeof filePath !== 'string') {
+    throw createError('INVALID_INPUT', '参数缺失: filePath', { statusCode: 400 })
+  }
   return fileProcessingService.processImage(filePath)
 }
 
 /** 执行 OCR（带缓存，用于聊天附件流程） */
 export async function ocrProcessChat(requestData: { requestBody: { body: { filePath: string } } }) {
   const { filePath } = requestData.requestBody.body
+  // 参数校验：filePath 必填
+  if (!filePath || typeof filePath !== 'string') {
+    throw createError('INVALID_INPUT', '参数缺失: filePath', { statusCode: 400 })
+  }
   const { ocrImageToText } = await import('../../../aiRuntime/core/ocrImageToText')
   const text = await ocrImageToText(filePath)
   return { text }
@@ -26,6 +35,10 @@ export async function ocrProcessChat(requestData: { requestBody: { body: { fileP
 /** 文档转 Markdown */
 export async function documentToMarkdown(requestData: { requestBody: { body: { filePath: string; processorId?: string; config?: Record<string, unknown> } } }) {
   const { filePath, processorId, config } = requestData.requestBody.body
+  // 参数校验：filePath 必填，缺失时返回结构化错误（400），避免缺参后内部校验退化为 500
+  if (!filePath || typeof filePath !== 'string') {
+    throw createError('INVALID_INPUT', '参数缺失: filePath', { statusCode: 400 })
+  }
   const result = await fileProcessingService.documentToMarkdown(filePath, processorId, config)
   return { markdown: result.markdown }
 }

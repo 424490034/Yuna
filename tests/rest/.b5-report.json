@@ -1,0 +1,527 @@
+{
+  "passed": 104,
+  "total": 104,
+  "results": [
+    {
+      "name": "df-1 引擎状态查询",
+      "ok": true,
+      "detail": "isRunning=false rpcReady=false"
+    },
+    {
+      "name": "df-0 惰性初始化引导（dev 模式）",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "df-0b 引擎 RPC 就绪轮询",
+      "ok": true,
+      "detail": "waited=500ms"
+    },
+    {
+      "name": "df-2 引擎启动（幂等）",
+      "ok": true,
+      "detail": "pid=14988 port=16800"
+    },
+    {
+      "name": "df-3 引擎版本",
+      "ok": true,
+      "detail": "version=1.36.0"
+    },
+    {
+      "name": "df-4 会话信息",
+      "ok": true,
+      "detail": "sessionId=f00be1945094a353f6445fff65d5956e74fd5762"
+    },
+    {
+      "name": "df-5 全局统计",
+      "ok": true,
+      "detail": "active=0 waiting=0"
+    },
+    {
+      "name": "df-6 添加 URI 任务",
+      "ok": true,
+      "detail": "gid=5bf29265bbc4921a"
+    },
+    {
+      "name": "df-7 任务状态查询",
+      "ok": true,
+      "detail": "status=active"
+    },
+    {
+      "name": "df-8 暂停任务",
+      "ok": true,
+      "detail": "ret=5bf29265bbc4921a"
+    },
+    {
+      "name": "df-9 恢复任务",
+      "ok": true,
+      "detail": "ret=5bf29265bbc4921a"
+    },
+    {
+      "name": "df-10 移除任务（清理）",
+      "ok": true,
+      "detail": "ret=5bf29265bbc4921a"
+    },
+    {
+      "name": "df-11 清理任务结果",
+      "ok": true,
+      "detail": "ret=OK"
+    },
+    {
+      "name": "df-12 全局配置查询",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "df-13 已完成任务列表",
+      "ok": true,
+      "detail": "count=0"
+    },
+    {
+      "name": "df-14 停止引擎（还原）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sf-1 分享任务列表",
+      "ok": true,
+      "detail": "total=1"
+    },
+    {
+      "name": "sf-2 创建分享",
+      "ok": true,
+      "detail": "raw=\"success\""
+    },
+    {
+      "name": "sf-3 列表定位分享",
+      "ok": true,
+      "detail": "id=5"
+    },
+    {
+      "name": "sf-4 分享详情",
+      "ok": true,
+      "detail": "status=WAIT"
+    },
+    {
+      "name": "sf-5 编辑分享",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sf-6 开启分享（OPEN）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sf-7 停止分享（STOP）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sf-8 修改自动启动",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sf-9 还原自动启动",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sf-10 修改目录监听",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sf-11 修改扩展配置",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sf-12 全量启动任务",
+      "ok": true,
+      "detail": "用户存在 OPEN 任务，跳过"
+    },
+    {
+      "name": "sf-13 全量停止任务",
+      "ok": true,
+      "detail": "用户存在 OPEN 任务，跳过"
+    },
+    {
+      "name": "sf-14 删除分享（清理）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sf-15 清理临时目录",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p-1 全局控制配置查询",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p-2 修改终端打开方式",
+      "ok": true,
+      "detail": "target=CMD"
+    },
+    {
+      "name": "p-3 还原终端打开方式",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p-4 统计看板（WEEK）",
+      "ok": true,
+      "detail": "total=2"
+    },
+    {
+      "name": "p-4 统计看板（MONTH）",
+      "ok": true,
+      "detail": "total=2"
+    },
+    {
+      "name": "p-4 统计看板（ALL）",
+      "ok": true,
+      "detail": "total=2"
+    },
+    {
+      "name": "p-5 创建项目",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p-6 项目列表定位",
+      "ok": true,
+      "detail": "id=6"
+    },
+    {
+      "name": "p-7 项目详情",
+      "ok": true,
+      "detail": "isGit=true"
+    },
+    {
+      "name": "p-8 编辑项目",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p-9 项目置顶",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p-10 取消置顶",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p-11 查询指令选项",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p-12 查询 package.json",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p-13 git 基础信息",
+      "ok": true,
+      "detail": "branch=vite commits=207"
+    },
+    {
+      "name": "p-14 git 提交列表",
+      "ok": true,
+      "detail": "count=20"
+    },
+    {
+      "name": "p-15 git 提交统计",
+      "ok": true,
+      "detail": "count=3"
+    },
+    {
+      "name": "p-16 git 文件树",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p-17 本地项目探测",
+      "ok": true,
+      "detail": "type=WEB branches=14"
+    },
+    {
+      "name": "p-18 删除项目（清理）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "l-1 配置查询",
+      "ok": true,
+      "detail": "format=srt"
+    },
+    {
+      "name": "l-2 修改配置",
+      "ok": true,
+      "detail": "format=ass"
+    },
+    {
+      "name": "l-3 还原配置",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "l-4 获取版本",
+      "ok": true,
+      "detail": "output=LrcToCaptions(ltc) version: \"0.3.4\" (bui"
+    },
+    {
+      "name": "l-5 获取帮助",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "l-6 工具调用缺参容错",
+      "ok": true,
+      "detail": "error=LTC工具调用异常: 输出文件路径不能为空"
+    },
+    {
+      "name": "vd-1 壁纸列表查询",
+      "ok": true,
+      "detail": "total=1"
+    },
+    {
+      "name": "vd-2 新增壁纸",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "vd-3 壁纸列表定位",
+      "ok": true,
+      "detail": "id=5"
+    },
+    {
+      "name": "vd-4 壁纸详情",
+      "ok": true,
+      "detail": "type=video"
+    },
+    {
+      "name": "vd-5 编辑壁纸",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "vd-6 播放列表查询",
+      "ok": true,
+      "detail": "total=0"
+    },
+    {
+      "name": "vd-7 新增播放列表",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "vd-8 播放列表定位",
+      "ok": true,
+      "detail": "id=9"
+    },
+    {
+      "name": "vd-9 编辑播放列表",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "vd-10 绑定壁纸到播放列表",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "vd-11 解绑壁纸",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "vd-12 播放控制查询",
+      "ok": true,
+      "detail": "volume=100"
+    },
+    {
+      "name": "vd-13 修改播放音量",
+      "ok": true,
+      "detail": "volume=50"
+    },
+    {
+      "name": "vd-14 还原播放音量",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "vd-15 附加配置查询",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "vd-16 修改附加配置",
+      "ok": true,
+      "detail": "idlePause=true"
+    },
+    {
+      "name": "vd-17 还原附加配置",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "vd-18 附加配置诊断",
+      "ok": true,
+      "detail": "keys=action,data"
+    },
+    {
+      "name": "vd-19 系统版本查询",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "vd-20 删除播放列表（清理）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "vd-21 删除壁纸（清理）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "v-1 转码配置查询",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "v-2 修改转码配置",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "v-3 还原转码配置",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "v-4 新增转码任务",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "v-5 转码任务列表定位",
+      "ok": true,
+      "detail": "id=b4a49a1c-1ff2-4269-8cce-f2d873537a721787280394877"
+    },
+    {
+      "name": "v-6 编辑转码任务",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "v-7 启动转码（源文件缺失容错）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "v-8 删除转码任务（清理）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "v-9 拼接配置查询",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "v-10 修改拼接配置",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "v-11 还原拼接配置",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "v-12 新增拼接任务",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "v-13 拼接任务列表定位",
+      "ok": true,
+      "detail": "id=086013bf-3c97-4c2c-ba88-7c75fcb64ee71787280395035"
+    },
+    {
+      "name": "v-14 编辑拼接任务",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "v-15 启动拼接（源文件缺失容错）",
+      "ok": true,
+      "detail": "uuid=9b5c1e933a264e2f9c8bbfa9f945eda8"
+    },
+    {
+      "name": "v-16 拼接进度查询",
+      "ok": true,
+      "detail": "progress=0 status=formating"
+    },
+    {
+      "name": "v-17 删除拼接任务（清理）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "iv-1 目录校验（folder）",
+      "ok": true,
+      "detail": "result=true"
+    },
+    {
+      "name": "iv-2 文件校验（file）",
+      "ok": true,
+      "detail": "result=true"
+    },
+    {
+      "name": "iv-3 存在性校验（have）",
+      "ok": true,
+      "detail": "result=false"
+    },
+    {
+      "name": "iv-4 目录扫描",
+      "ok": true,
+      "detail": "count=2"
+    },
+    {
+      "name": "iv-5 目录扫描（不存在容错）",
+      "ok": true,
+      "detail": "status=500"
+    },
+    {
+      "name": "iv-0 生成真实测试视频",
+      "ok": true,
+      "detail": "status=0 exists=true"
+    },
+    {
+      "name": "iv-6 视频信息获取",
+      "ok": true,
+      "detail": "id=23080948091085308 size=0.00 MB"
+    },
+    {
+      "name": "iv-7 批量视频信息获取（容错）",
+      "ok": true,
+      "detail": "count=2"
+    },
+    {
+      "name": "iv-8 清理临时目录",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "knownDefects": []
+}
