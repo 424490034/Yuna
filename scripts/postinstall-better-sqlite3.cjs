@@ -138,11 +138,32 @@ function fixBetterSqlite3() {
     }
   }
 
+  // 判断 build/Release 下的产物是否针对当前 Electron ABI 编译
+  // better-sqlite3 的 install 脚本会下载系统 Node 的 prebuilt（ABI 与 Electron 不同），
+  // 只有当前系统 Node 的 ABI 与 Electron ABI 一致时，build/Release 产物才可直接复用
+  function isBuildReleaseAbiCompatible(filePath) {
+    if (!filePath.includes('build')) {
+      // lib/binding/node-v{abi}-... 路径本身已携带 ABI，postinstall 生成时即按 Electron ABI 写入
+      return true;
+    }
+    const nodeAbiVersion = process.versions.modules;
+    const compatible = nodeAbiVersion === String(abi);
+    console.log(
+      `[postinstall] build/Release 产物 ABI 校验: 系统 Node ABI=${nodeAbiVersion}, Electron ABI=${abi}, ${compatible ? '兼容' : '不兼容（prebuilt 为系统 Node 编译，不可复用）'}`
+    );
+    return compatible;
+  }
+
   const targetFile = path.join(targetDir, 'better_sqlite3.node');
 
-  if (sourceFile && fs.existsSync(targetFile) && fs.statSync(sourceFile).mtimeMs <= fs.statSync(targetFile).mtimeMs) {
+  if (
+    sourceFile &&
+    isBuildReleaseAbiCompatible(sourceFile) &&
+    fs.existsSync(targetFile) &&
+    fs.statSync(sourceFile).mtimeMs <= fs.statSync(targetFile).mtimeMs
+  ) {
     console.log('[postinstall] 编译产物已存在且最新，跳过编译');
-  } else if (sourceFile) {
+  } else if (sourceFile && isBuildReleaseAbiCompatible(sourceFile)) {
     // 复制已有的编译产物到目标位置
     fs.copyFileSync(sourceFile, targetFile);
     console.log('[postinstall] 已有编译产物已复制到目标位置');
