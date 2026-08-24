@@ -331,6 +331,8 @@ function renderSettings(
 }
 
 // info 渲染 .credentials.yaml（credentialRef 校验 + 写入密钥）
+// info DSH 0.1.1 将条目嵌套到 version:1 + refs: 且拒绝未知顶层键；
+// info 已有 version:1 文档走嵌套布局并清理本应用遗留的顶层受管 key，其余文档保持平铺（旧版可读）
 function renderCredentials(
   snapshot: FileSnapshot,
   credentialRef: string,
@@ -349,6 +351,7 @@ function renderCredentials(
     if (document.getIn(['refs']) == null) {
       document.setIn(['refs'], document.createNode({}));
     }
+    // info 清理被旧版本本应用写脏的顶层受管 key：DSH 0.1.1 拒绝任何未知顶层键
     if (isMap(document.contents)) {
       for (const pair of [...document.contents.items]) {
         const rawKey = (pair.key as { value?: unknown })?.value;
