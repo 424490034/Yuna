@@ -1,6 +1,5 @@
 // info flowLayout - 消息流图自动布局算法
 // info 使用 dagre 进行 TB（自上而下）分层布局
-// info 对齐 布局参数 + 同层节点按 createdAt 排序
 
 import dagre from '@dagrejs/dagre';
 import type { Edge, Node } from '@xyflow/react';
@@ -43,7 +42,12 @@ function getNodeCreatedAt(node: Node): number {
 export function computeLayout(
   nodes: Node[],
   edges: Edge[],
-): { layoutedNodes: Node[]; layoutedEdges: Edge[]; width: number; height: number } {
+): {
+  layoutedNodes: Node[];
+  layoutedEdges: Edge[];
+  width: number;
+  height: number;
+} {
   const g = new dagre.graphlib.Graph();
 
   // info 设置图配置

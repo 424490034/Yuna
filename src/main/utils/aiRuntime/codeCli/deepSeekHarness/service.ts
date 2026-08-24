@@ -1,5 +1,4 @@
 // info DeepSeek Harness（DSH）托管服务：spawn dsh web + gateway/direct 双模式 + 幂等 start/stop
-// info 对齐 cherry 原版 DeepSeekHarnessService：Mutex 串行化、AbortController 取消、
 // info stdout URL 解析 + HTTP 健康检查、Windows taskkill /T 停止、5s 状态轮询由渲染层驱动
 
 import { spawn, execFile } from 'node:child_process';
@@ -49,7 +48,8 @@ const DIAGNOSTIC_LIMIT = 2000;
 const NO_KEY_PLACEHOLDER = 'no-key-required';
 const GATEWAY_ROUTE = 'yuan-codemate-gateway';
 const GATEWAY_CREDENTIAL_REF = 'YUAN_CODEMATE_GATEWAY_API_KEY';
-const MANAGED_CREDENTIAL_ENV = /^YUAN_CODEMATE_(?:[A-F0-9]{12}|GATEWAY)_API_KEY$/i;
+const MANAGED_CREDENTIAL_ENV =
+  /^YUAN_CODEMATE_(?:[A-F0-9]{12}|GATEWAY)_API_KEY$/i;
 
 // info DSH 配置目录（~/.dsh，对齐原版 external.deepseek_harness.config）
 function deepSeekHarnessConfigDir(): string {
@@ -58,7 +58,9 @@ function deepSeekHarnessConfigDir(): string {
 
 // info 判断是否为 OAuth 账户（OAuth 无 API Key 可注入 CLI，须走本地网关转发）
 function isOAuthAccount(account: ProviderAccount): boolean {
-  return account.authMode === 'oauth_device' || account.authMode === 'oauth_browser';
+  return (
+    account.authMode === 'oauth_device' || account.authMode === 'oauth_browser'
+  );
 }
 
 // info 剥离模型目录 id 的 provider 前缀（"anthropic/claude-sonnet-4-5" → "claude-sonnet-4-5"）
@@ -68,7 +70,10 @@ function stripModelProviderPrefix(modelId: string, providerId: string): string {
 }
 
 // info 解析唯一模型 id（provider/model 格式，缺分隔符即拒绝）
-function parseUniqueModelId(uniqueModelId: string): { providerId: string; modelId: string } {
+function parseUniqueModelId(uniqueModelId: string): {
+  providerId: string;
+  modelId: string;
+} {
   const slashIndex = uniqueModelId.indexOf('/');
   if (slashIndex <= 0 || slashIndex === uniqueModelId.length - 1) {
     throw new Error(`无效的模型 id：${uniqueModelId}`);
@@ -83,16 +88,23 @@ function parseUniqueModelId(uniqueModelId: string): { providerId: string; modelI
 function gatewayOriginFromBaseUrl(baseUrl: string): string {
   const parsed = new URL(baseUrl);
   const host = parsed.hostname;
-  const reachableHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
-  const formattedHost = reachableHost.includes(':') ? `[${reachableHost}]` : reachableHost;
+  const reachableHost =
+    host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
+  const formattedHost = reachableHost.includes(':')
+    ? `[${reachableHost}]`
+    : reachableHost;
   const port = parsed.port || '80';
   return `${parsed.protocol}//${formattedHost}:${port}`;
 }
 
 // info 解析网关运行时（懒加载避免循环依赖，与 runtime.ts 同源）
-async function resolveApiGatewayRuntimeLazy(): Promise<{ baseUrl: string; apiKey: string } | null> {
+async function resolveApiGatewayRuntimeLazy(): Promise<{
+  baseUrl: string;
+  apiKey: string;
+} | null> {
   try {
-    const { resolveApiGatewayRuntime } = await import('../../runtimes/claudeCode/settingsBuilder');
+    const { resolveApiGatewayRuntime } =
+      await import('../../runtimes/claudeCode/settingsBuilder');
     return await resolveApiGatewayRuntime();
   } catch {
     return null;
@@ -148,7 +160,9 @@ export async function stopDeepSeekHarness(): Promise<void> {
  */
 export async function startDeepSeekHarness(
   input: DeepSeekHarnessStartInput,
-): Promise<{ success: true; url: string } | { success: false; message: string }> {
+): Promise<
+  { success: true; url: string } | { success: false; message: string }
+> {
   // info 归一化可选设置，保证 permissionMode/agentPreset 有确定值
   const settings = normalizeDeepSeekHarnessSettings({
     agentPreset: input.agentPreset,
@@ -169,7 +183,12 @@ export async function startDeepSeekHarness(
         return { success: false, message: 'DeepSeek Harness 启动已取消' };
       }
       // info 幂等分支：已 running 且权限模式一致，仅同步配置
-      if (childProcess && currentStatus === 'running' && currentUrl && runningPermissionMode === settings.permissionMode) {
+      if (
+        childProcess &&
+        currentStatus === 'running' &&
+        currentUrl &&
+        runningPermissionMode === settings.permissionMode
+      ) {
         const running = childProcess;
         try {
           const { receipt } = await syncConfig(effectiveInput);
@@ -188,7 +207,10 @@ export async function startDeepSeekHarness(
           }
           return { success: true, url: currentUrl };
         } catch (error) {
-          const message = error instanceof Error ? error.message : 'DeepSeek Harness 配置更新失败';
+          const message =
+            error instanceof Error
+              ? error.message
+              : 'DeepSeek Harness 配置更新失败';
           return { success: false, message: sanitizeDiagnostic(message) };
         }
       }
@@ -218,7 +240,11 @@ export async function startDeepSeekHarness(
           settings.permissionMode,
           startupAbortController.signal,
         );
-        if (!childProcess || childProcess.exitCode !== null || childProcess.signalCode !== null) {
+        if (
+          !childProcess ||
+          childProcess.exitCode !== null ||
+          childProcess.signalCode !== null
+        ) {
           throw new Error('DeepSeek Harness 就绪后立即退出');
         }
         currentStatus = 'running';
@@ -230,7 +256,8 @@ export async function startDeepSeekHarness(
         if (receipt) await rollbackLaunchConfig(receipt);
         currentStatus = 'error';
         currentUrl = undefined;
-        const message = error instanceof Error ? error.message : 'DeepSeek Harness 启动失败';
+        const message =
+          error instanceof Error ? error.message : 'DeepSeek Harness 启动失败';
         return { success: false, message: sanitizeDiagnostic(message) };
       }
     });
@@ -240,7 +267,9 @@ export async function startDeepSeekHarness(
 }
 
 // info 启动失败/取消时回滚配置（磁盘已被他方修改则跳过）
-async function rollbackLaunchConfig(receipt: DeepSeekHarnessConfigReceipt): Promise<void> {
+async function rollbackLaunchConfig(
+  receipt: DeepSeekHarnessConfigReceipt,
+): Promise<void> {
   try {
     await rollbackDeepSeekHarnessConfig(receipt);
   } catch {
@@ -250,7 +279,10 @@ async function rollbackLaunchConfig(receipt: DeepSeekHarnessConfigReceipt): Prom
 
 // info 定位 dsh 二进制：mise shim 优先，其次系统 PATH 安装
 async function resolveRuntime(): Promise<DeepSeekHarnessRuntime> {
-  const shimPath = join(getMiseShimsDir(), process.platform === 'win32' ? 'dsh.exe' : 'dsh');
+  const shimPath = join(
+    getMiseShimsDir(),
+    process.platform === 'win32' ? 'dsh.exe' : 'dsh',
+  );
   if (existsSync(shimPath)) return { path: shimPath };
   const systemPath = await probeSystemExecutable('dsh');
   if (systemPath) return { path: systemPath };
@@ -263,14 +295,20 @@ async function syncConfig(input: DeepSeekHarnessStartInput): Promise<{
   receipt: DeepSeekHarnessConfigReceipt;
 }> {
   const projection = await resolveProjection(input);
-  const receipt = await writeDeepSeekHarnessConfig(deepSeekHarnessConfigDir(), projection);
+  const receipt = await writeDeepSeekHarnessConfig(
+    deepSeekHarnessConfigDir(),
+    projection,
+  );
   return { projection, receipt };
 }
 
 // info 解析配置投影（gateway 走本地网关 /v1，direct 走供应商端点 + 独立身份）
-async function resolveProjection(input: DeepSeekHarnessStartInput): Promise<DeepSeekHarnessProjection> {
+async function resolveProjection(
+  input: DeepSeekHarnessStartInput,
+): Promise<DeepSeekHarnessProjection> {
   const { providerId, modelId } = parseUniqueModelId(input.uniqueModelId);
-  const agentPreset = input.agentPreset ?? DEFAULT_DEEPSEEK_HARNESS_SETTINGS.agentPreset;
+  const agentPreset =
+    input.agentPreset ?? DEFAULT_DEEPSEEK_HARNESS_SETTINGS.agentPreset;
 
   if (input.mode === 'gateway') {
     const gateway = await resolveApiGatewayRuntimeLazy();
@@ -283,7 +321,10 @@ async function resolveProjection(input: DeepSeekHarnessStartInput): Promise<Deep
       protocol: 'openai-completions',
       baseUrl: `${gatewayOriginFromBaseUrl(gateway.baseUrl)}/v1`,
       model: { id: modelId },
-      modelId: formatGatewayModelId(providerId, stripModelProviderPrefix(modelId, providerId)),
+      modelId: formatGatewayModelId(
+        providerId,
+        stripModelProviderPrefix(modelId, providerId),
+      ),
       agentPreset,
     };
   }
@@ -296,17 +337,27 @@ async function resolveProjection(input: DeepSeekHarnessStartInput): Promise<Deep
     const accounts = await providerService.listAccounts();
     account = accounts.find((item) => item.id === providerId) ?? null;
     if (!account) {
-      const vendorMatches = accounts.filter((item) => item.vendorId === providerId);
+      const vendorMatches = accounts.filter(
+        (item) => item.vendorId === providerId,
+      );
       if (vendorMatches.length === 1) account = vendorMatches[0];
     }
   }
   if (!account) throw new Error(`未找到 Provider：${providerId}`);
   if (!account.enabled) throw new Error(`Provider ${providerId} 已禁用`);
   if (isOAuthAccount(account)) {
-    throw new Error(`Provider ${providerId} 为 OAuth 登录，必须使用本地 API 网关`);
+    throw new Error(
+      `Provider ${providerId} 为 OAuth 登录，必须使用本地 API 网关`,
+    );
   }
-  const { protocol, baseUrl } = resolveDeepSeekHarnessEndpoint(account, providerId);
-  const { route, credentialRef } = createDeepSeekHarnessDirectIdentity(providerId, protocol);
+  const { protocol, baseUrl } = resolveDeepSeekHarnessEndpoint(
+    account,
+    providerId,
+  );
+  const { route, credentialRef } = createDeepSeekHarnessDirectIdentity(
+    providerId,
+    protocol,
+  );
   const apiKey = await getApiKey(account.id);
   if (!apiKey) throw new Error(`Provider ${providerId} 未配置 API Key`);
   return {
@@ -348,25 +399,34 @@ function spawnAndWaitForReady(
     if (MANAGED_CREDENTIAL_ENV.test(name)) delete env[name];
   }
 
-  const spawned = spawn(runtime.path, ['web', '--host', '127.0.0.1', '--port', '0'], {
-    cwd: tmpdir(),
-    env,
-    detached: process.platform !== 'win32',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
+  const spawned = spawn(
+    runtime.path,
+    ['web', '--host', '127.0.0.1', '--port', '0'],
+    {
+      cwd: tmpdir(),
+      env,
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    },
+  );
   childProcess = spawned;
   const handleTermination = () => handleChildTermination(spawned);
   spawned.once('exit', handleTermination);
   spawned.once('close', handleTermination);
   spawned.on('error', () => {
-    if (childProcess === spawned && currentStatus === 'running') currentStatus = 'error';
+    if (childProcess === spawned && currentStatus === 'running')
+      currentStatus = 'error';
     // 启动失败细节经 waitForReady 的 error 监听捕获，此处不重复上报
   });
 
-  return waitForReady(spawned, projection.credentialValue, signal).catch((error) => {
-    throw error instanceof Error ? error : new Error('DeepSeek Harness 启动失败');
-  });
+  return waitForReady(spawned, projection.credentialValue, signal).catch(
+    (error) => {
+      throw error instanceof Error
+        ? error
+        : new Error('DeepSeek Harness 启动失败');
+    },
+  );
 }
 
 // info 子进程终止回调：running 期间意外退出标记 error，主动停止标记 stopped
@@ -400,15 +460,20 @@ async function stopOwnedProcessLocked(): Promise<void> {
 }
 
 // info 终止进程树：POSIX 负 pid 信号，Windows taskkill /T（含 /F 强制）
-async function terminateOwnedProcess(owned: ChildProcess, force: boolean): Promise<void> {
+async function terminateOwnedProcess(
+  owned: ChildProcess,
+  force: boolean,
+): Promise<void> {
   if (!owned.pid) return;
   if (process.platform === 'win32') {
     const args = ['/PID', String(owned.pid), '/T', ...(force ? ['/F'] : [])];
-    await execFileAsync('taskkill', args, { windowsHide: true }).catch((error) => {
-      if (owned.exitCode !== null || owned.signalCode !== null) return;
-      if (force) throw error;
-      // 优雅停止失败由上层转强制停止
-    });
+    await execFileAsync('taskkill', args, { windowsHide: true }).catch(
+      (error) => {
+        if (owned.exitCode !== null || owned.signalCode !== null) return;
+        if (force) throw error;
+        // 优雅停止失败由上层转强制停止
+      },
+    );
     return;
   }
   try {
@@ -419,8 +484,12 @@ async function terminateOwnedProcess(owned: ChildProcess, force: boolean): Promi
 }
 
 // info 等待子进程退出（超时返回 false）
-function waitForTermination(owned: ChildProcess, timeoutMs: number): Promise<boolean> {
-  if (owned.exitCode !== null || owned.signalCode !== null) return Promise.resolve(true);
+function waitForTermination(
+  owned: ChildProcess,
+  timeoutMs: number,
+): Promise<boolean> {
+  if (owned.exitCode !== null || owned.signalCode !== null)
+    return Promise.resolve(true);
   return new Promise((resolve) => {
     const timeout = setTimeout(() => {
       owned.off('exit', onClosed);
@@ -446,18 +515,26 @@ function appendBounded(current: string, chunk: Buffer | string): string {
 // info 脱敏诊断消息（字面密钥替换 + 模式脱敏 + 长度截断）
 function sanitizeDiagnostic(value: string, secret?: string): string {
   const redactedLiteral =
-    secret && secret !== NO_KEY_PLACEHOLDER ? value.split(secret).join('<redacted>') : value;
+    secret && secret !== NO_KEY_PLACEHOLDER
+      ? value.split(secret).join('<redacted>')
+      : value;
   return redactSecretsInMessage(redactedLiteral).slice(0, DIAGNOSTIC_LIMIT);
 }
 
 // info 解析就绪 URL（dsh web 首行输出，含端口合法性校验）
 function parseReadyUrl(output: string): string | undefined {
-  const match = /^dsh web: (http:\/\/127\.0\.0\.1:(\d{1,5}))(?:\s|$)/m.exec(output);
+  const match = /^dsh web: (http:\/\/127\.0\.0\.1:(\d{1,5}))(?:\s|$)/m.exec(
+    output,
+  );
   if (!match) return undefined;
   const port = Number(match[2]);
   if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
   const parsed = new URL(match[1]);
-  if (parsed.protocol !== 'http:' || parsed.hostname !== '127.0.0.1' || parsed.pathname !== '/') {
+  if (
+    parsed.protocol !== 'http:' ||
+    parsed.hostname !== '127.0.0.1' ||
+    parsed.pathname !== '/'
+  ) {
     return undefined;
   }
   return parsed.toString().replace(/\/$/, '');
@@ -521,7 +598,11 @@ function waitForReady(
           resolve(readyUrl);
         })
         .catch((error) =>
-          fail(error instanceof Error ? error : new Error('DeepSeek Harness Web UI 不可用')),
+          fail(
+            error instanceof Error
+              ? error
+              : new Error('DeepSeek Harness Web UI 不可用'),
+          ),
         );
     };
     const onStderr = (chunk: Buffer) => {
@@ -535,7 +616,10 @@ function waitForReady(
           `DeepSeek Harness 就绪前已退出（code ${String(code)}, signal ${String(signalCode)}）`,
         ),
       );
-    const timeout = setTimeout(() => fail(new Error('DeepSeek Harness 启动超时')), START_TIMEOUT_MS);
+    const timeout = setTimeout(
+      () => fail(new Error('DeepSeek Harness 启动超时')),
+      START_TIMEOUT_MS,
+    );
 
     spawned.stdout?.on('data', onStdout);
     spawned.stderr?.on('data', onStderr);

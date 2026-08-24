@@ -14,10 +14,18 @@ export const AI_TOOL_APPROVAL_RESPOND = 'ai:tool-approval:respond';
 
 // info 审批注册表引用（延迟注入，避免循环依赖）
 let approvalRegistry: {
-  dispatch: (approvalId: string, decision: { approved: boolean; reason?: string; updatedInput?: Record<string, unknown> }) => boolean;
+  dispatch: (
+    approvalId: string,
+    decision: {
+      approved: boolean;
+      reason?: string;
+      updatedInput?: Record<string, unknown>;
+    },
+  ) => boolean;
 } | null = null;
 
-let continueConversationHandler: ((payload: ToolApprovalRespondPayload) => Promise<void>) | null = null;
+let continueConversationHandler:
+  ((payload: ToolApprovalRespondPayload) => Promise<void>) | null = null;
 
 // info 注入审批注册表实例（由 tools/index.ts 初始化时调用）
 export function setApprovalRegistry(registry: typeof approvalRegistry): void {
@@ -25,7 +33,9 @@ export function setApprovalRegistry(registry: typeof approvalRegistry): void {
 }
 
 // info 注入 continue-conversation 处理器
-export function setContinueConversationHandler(handler: typeof continueConversationHandler): void {
+export function setContinueConversationHandler(
+  handler: typeof continueConversationHandler,
+): void {
   continueConversationHandler = handler;
 }
 
@@ -44,9 +54,10 @@ function validatePayload(raw: unknown): ToolApprovalRespondPayload | null {
     approvalId: p.approvalId,
     approved: p.approved,
     reason: typeof p.reason === 'string' ? p.reason : undefined,
-    updatedInput: typeof p.updatedInput === 'object' && p.updatedInput !== null
-      ? p.updatedInput as Record<string, unknown>
-      : undefined,
+    updatedInput:
+      typeof p.updatedInput === 'object' && p.updatedInput !== null
+        ? (p.updatedInput as Record<string, unknown>)
+        : undefined,
     topicId: typeof p.topicId === 'string' ? p.topicId : undefined,
     anchorId: typeof p.anchorId === 'string' ? p.anchorId : undefined,
     // info B-P1-2: 透传 toolName/toolArgs — 前端审批卡片持有调用信息，
@@ -54,7 +65,7 @@ function validatePayload(raw: unknown): ToolApprovalRespondPayload | null {
     toolName: typeof p.toolName === 'string' ? p.toolName : undefined,
     toolArgs:
       typeof p.toolArgs === 'object' && p.toolArgs !== null
-        ? p.toolArgs as Record<string, unknown>
+        ? (p.toolArgs as Record<string, unknown>)
         : undefined,
   };
 }
@@ -80,7 +91,6 @@ export function registerAIToolApprovalHandler(): void {
       );
 
       // info 优先通知 SSE 流等待器（Terminal/Edge SSE handler 的 while 循环）
-      // info 对齐 AI SDK v6 isApprovalNeeded 语义：needsApproval 立即返回 true 后，SSE handler 主动 registerApprovalWaiter
       // info 此路径下不依赖 ToolApprovalRegistry 注册条目（consumeStream 未走时也能正常 resume）
       if (payload.topicId) {
         const waiterResolved = notifyApprovalComplete(payload.topicId, {

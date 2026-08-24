@@ -1,9 +1,15 @@
 // info DeepSeek Harness（DSH）控制器（状态轮询 + 启停 + 系统浏览器打开 Web UI）
-// info 对齐原版 useDeepSeekHarnessController；Web UI 打开方式按用户决策走系统浏览器（经 nodeServer shell.openExternal）
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { message } from 'antd';
-import { CodeCli, isApiGatewayProviderId, normalizeDeepSeekHarnessSettings } from '../../../../../../../../../shared/types/codeCli';
-import type { CliProviderConfig, DeepSeekHarnessStatus } from '../../../../../../../../../shared/types/codeCli';
+import {
+  CodeCli,
+  isApiGatewayProviderId,
+  normalizeDeepSeekHarnessSettings,
+} from '../../../../../../../../../shared/types/codeCli';
+import type {
+  CliProviderConfig,
+  DeepSeekHarnessStatus,
+} from '../../../../../../../../../shared/types/codeCli';
 import {
   useGetDeepSeekHarnessStatus,
   useOpenExternal,
@@ -76,7 +82,9 @@ export function useDeepSeekHarnessController({
       setStatus('starting');
       const res = await startHarness({
         data: {
-          mode: isApiGatewayProviderId(currentProviderId) ? 'gateway' : 'direct',
+          mode: isApiGatewayProviderId(currentProviderId)
+            ? 'gateway'
+            : 'direct',
           uniqueModelId: currentProviderConfig.modelId,
           ...settings,
         },
@@ -98,7 +106,13 @@ export function useDeepSeekHarnessController({
     } finally {
       setLaunching(false);
     }
-  }, [currentProviderId, currentProviderConfig?.modelId, settings, startHarness, openWebUi]);
+  }, [
+    currentProviderId,
+    currentProviderConfig?.modelId,
+    settings,
+    startHarness,
+    openWebUi,
+  ]);
 
   // info 停止 DSH
   const handleStop = useCallback(async (): Promise<boolean> => {

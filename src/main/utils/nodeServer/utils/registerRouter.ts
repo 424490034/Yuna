@@ -210,16 +210,14 @@ const registerFunc = async (
 
       try {
         const logic = LogicStrategyPattern[NodeIPCServerUrl[key]];
-        const data = await (
-          typeof logic === 'function'
-            ? logic({
-                ...datas,
-                source: SourceEnum.Request,
-                requestBody: req,
-                responseBody: res,
-              })
-            : undefined
-        );
+        const data = await (typeof logic === 'function'
+          ? logic({
+              ...datas,
+              source: SourceEnum.Request,
+              requestBody: req,
+              responseBody: res,
+            })
+          : undefined);
 
         if (!res.headersSent) {
           if (data?.status === 'info') {
@@ -228,24 +226,15 @@ const registerFunc = async (
             });
           } else {
             // info 分页响应补充 x-pagination-* 响应头
-            // info 对齐前端 usePageRequest 按响应头读取分页元数据（page/pageSize/total）的契约
             const pagination = extractPaginationMeta(data);
             if (pagination) {
               res.set(
                 Header.Page,
-                String(
-                  pagination.page ??
-                    req.header(Header.Page) ??
-                    1,
-                ),
+                String(pagination.page ?? req.header(Header.Page) ?? 1),
               );
               res.set(
                 Header.Size,
-                String(
-                  pagination.pageSize ??
-                    req.header(Header.Size) ??
-                    20,
-                ),
+                String(pagination.pageSize ?? req.header(Header.Size) ?? 20),
               );
               res.set(Header.Total, String(pagination.total));
             }

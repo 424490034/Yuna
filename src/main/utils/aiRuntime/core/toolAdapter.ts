@@ -90,7 +90,6 @@ export interface NeedsApprovalToolDef {
 }
 
 // info 创建 needsApproval 回调 — F36 统一审批入口
-// info 对齐 AI SDK v6 isApprovalNeeded 语义：返回 boolean，true → SDK 不执行工具并 emit tool-approval-request
 // info 严禁返回永不 resolve 的 Promise —— AI SDK 内部 await 此 Promise 会阻塞整个 ToolLoopAgent（旧版 bug 根因）
 // info 审批等待由 handleStreamCompletion + consumeStream + registerApprovalWaiter 协同实现
 // info conversationId 来源：createToolAdapter 调用方通过闭包注入（主路径，避免 streamText 惰性消费时 AsyncLocalStorage 上下文丢失）

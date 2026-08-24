@@ -52,8 +52,15 @@ import { PersistenceListener } from './listeners/PersistenceListener';
 import type { McpServerConfig } from '../mcp/types';
 import { getStreamManager } from '../core/stream';
 import { convertUIMessageChunkToChatChunk } from '../core/stream/chunkConverter';
-import { startAiChildTurnSpan, deriveRootSpanId, getNodeTraceService } from '../observability';
-import type { AiTurnTraceHandle, AgentRuntimeTraceContext } from '../observability';
+import {
+  startAiChildTurnSpan,
+  deriveRootSpanId,
+  getNodeTraceService,
+} from '../observability';
+import type {
+  AiTurnTraceHandle,
+  AgentRuntimeTraceContext,
+} from '../observability';
 
 // info OTel span 追踪接口
 // info 用于在关键操作中记录追踪信息
@@ -236,13 +243,8 @@ export function reconcileSnapshotModel(
 }
 
 // info reconcile 协调结果类型
-// info 对齐 ClaudeCodeRuntimeDriver.reconcile 返回值
 export type ReconcileResult =
-  | 'current'
-  | 'patched'
-  | 'rebuild'
-  | 'invalid'
-  | 'failed';
+  'current' | 'patched' | 'rebuild' | 'invalid' | 'failed';
 
 // info reconcile 透传给 driver 的 SDK 选项类型
 // info 此处使用宽松结构，仅约束热更新需要比较的字段，避免直接耦合 SDK Options 类型
@@ -785,7 +787,12 @@ export class AgentSessionRuntimeService {
   }
 
   // info 排队用户消息（用于 mid-turn steer）
-  enqueueUserMessage(sessionId: string, message: string, skills?: string[], cwd?: string): void {
+  enqueueUserMessage(
+    sessionId: string,
+    message: string,
+    skills?: string[],
+    cwd?: string,
+  ): void {
     const entry = this.entries.get(sessionId);
     if (!entry) {
       logger.warn('[AgentSessionRuntimeService] 会话不存在，无法排队消息', {
@@ -916,7 +923,8 @@ export class AgentSessionRuntimeService {
 
     // info 结束 trace span（根据终端状态设置 span 状态）
     if (entry.currentTurnTrace) {
-      const traceStatus = status === 'success' ? 'ok' : status === 'error' ? 'error' : 'aborted';
+      const traceStatus =
+        status === 'success' ? 'ok' : status === 'error' ? 'error' : 'aborted';
       entry.currentTurnTrace.end(traceStatus);
       entry.currentTurnTrace = undefined;
     }
@@ -1378,27 +1386,22 @@ export class AgentSessionRuntimeService {
       (entry.currentTurn !== null && !entry.currentTurn.terminalStatus);
 
     if (hasActiveTurn) {
-      logger.info(
-        '[AgentSessionRuntimeService] 检测到活跃轮次，尝试重建连接',
-        {
-          sessionId,
-          hasCurrentTurn: entry.currentTurn !== null,
-          pendingCount: entry.pendingTurns.length,
-        },
-      );
+      logger.info('[AgentSessionRuntimeService] 检测到活跃轮次，尝试重建连接', {
+        sessionId,
+        hasCurrentTurn: entry.currentTurn !== null,
+        pendingCount: entry.pendingTurns.length,
+      });
 
       try {
         const reconnected = await this.ensureConnection(entry);
         if (reconnected) {
-          logger.info(
-            '[AgentSessionRuntimeService] rebuild 后自动重连成功',
-            { sessionId },
-          );
+          logger.info('[AgentSessionRuntimeService] rebuild 后自动重连成功', {
+            sessionId,
+          });
         } else {
-          logger.warn(
-            '[AgentSessionRuntimeService] rebuild 后自动重连失败',
-            { sessionId },
-          );
+          logger.warn('[AgentSessionRuntimeService] rebuild 后自动重连失败', {
+            sessionId,
+          });
         }
       } catch (error) {
         // info 重连异常不崩溃，仅记录错误
@@ -1747,9 +1750,7 @@ export class AgentSessionRuntimeService {
   // info 确保 sdkOptions.mcpServers 包含完整 MCP 配置
   private async loadMcpServerConfigs(): Promise<McpServerConfig[]> {
     try {
-      const { McpServerStore } = await import(
-        '../../nodeServer/store/ai/mcp'
-      );
+      const { McpServerStore } = await import('../../nodeServer/store/ai/mcp');
       const allServers = await McpServerStore.getAll();
       // info 仅返回活跃的 MCP 服务器配置
       const activeServers = allServers.filter(
@@ -2058,9 +2059,7 @@ export class AgentSessionRuntimeService {
   }
 
   // info 通过 StreamManager 广播轮次完成事件
-  private broadcastDoneViaStreamManager(
-    entry: AgentSessionRuntimeEntry,
-  ): void {
+  private broadcastDoneViaStreamManager(entry: AgentSessionRuntimeEntry): void {
     const topicId = buildAgentSessionTopicId(entry.sessionId);
     const executionId = this.getStreamExecutionId(entry);
 
@@ -2169,11 +2168,14 @@ export class AgentSessionRuntimeService {
           const nodeTraceService = getNodeTraceService();
           if (nodeTraceService.isInitialized()) {
             void nodeTraceService.flushSpans(topicId).catch((flushError) => {
-              logger.warn('[AgentSessionRuntimeService] 错误后刷新 trace span 失败', {
-                sessionId,
-                turnId,
-                error: flushError,
-              });
+              logger.warn(
+                '[AgentSessionRuntimeService] 错误后刷新 trace span 失败',
+                {
+                  sessionId,
+                  turnId,
+                  error: flushError,
+                },
+              );
             });
           }
         } catch {
@@ -2700,8 +2702,7 @@ export class AgentSessionRuntimeService {
           void sweepClaudeSessionFiles(process.env.CLAUDE_CONFIG_DIR || '', {
             liveIndex: {
               isSessionLive: (id: string) => liveSessionIds.has(id),
-              isResumeTokenLive: (token: string) =>
-                liveResumeTokens.has(token),
+              isResumeTokenLive: (token: string) => liveResumeTokens.has(token),
             },
             dryRun: false,
           }).then((count) => {

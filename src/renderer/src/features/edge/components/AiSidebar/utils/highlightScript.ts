@@ -1,5 +1,4 @@
 // info F37-AI浏览器智能体 元素索引高亮脚本（注入 webview 内部页面）
-// info 对齐 page-agent highlight：在页面上给可交互元素贴 [index] 视觉标签
 // info 模型操作时用户可见哪些元素被索引、当前操作哪个元素
 
 // info 高亮容器 ID（用于移除时定位）

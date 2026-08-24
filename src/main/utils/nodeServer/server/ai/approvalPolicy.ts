@@ -1,6 +1,5 @@
 // info 工具审批策略管理 — 始终允许工具列表的持久化读写
 // info 用户在审批弹窗选择"始终允许"后，由前端调用本接口持久化，跨进程生命周期生效
-// info 对齐参考实现 MCP disabledAutoApproveTools 的持久化语义
 import type { LogicFuncProps } from '../../router';
 // info B-P2: 使用带运行时快照同步的版本（store + 运行时策略快照双写）
 // info 修复此前仅写持久化 store 导致"当前进程内同工具仍弹审批"的问题

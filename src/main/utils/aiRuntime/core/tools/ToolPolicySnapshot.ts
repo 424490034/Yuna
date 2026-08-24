@@ -13,7 +13,9 @@ function matchWildcard(pattern: string, toolName: string): boolean {
   if (!pattern.includes('*')) {
     return pattern === toolName;
   }
-  const regexStr = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  const regexStr = pattern
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*');
   return new RegExp(`^${regexStr}$`).test(toolName);
 }
 
@@ -106,16 +108,17 @@ export class ToolPolicySnapshot {
   }
 
   // info 运行时切换权限模式（不重建快照，仅更新 permissionMode 字段）
-  // info 对齐参考实现 ClaudeAgentToolPolicySnapshot.setPermissionMode
   // info 用于 Agent 编辑后热应用 permissionMode 变更，无需重建快照或重连会话
   setPermissionMode(permissionMode: PermissionMode): void {
     this.permissionMode = permissionMode;
   }
 
   // info 运行时综合更新策略（rules 和/或 permissionMode）
-  // info 对齐参考实现 ClaudeAgentToolPolicySnapshot.update
   // info 仅更新传入的字段，未传入字段保持原值
-  update(params: { rules?: ToolPolicyRule[]; permissionMode?: PermissionMode }): void {
+  update(params: {
+    rules?: ToolPolicyRule[];
+    permissionMode?: PermissionMode;
+  }): void {
     if (params.rules !== undefined) {
       this.rules = params.rules;
     }

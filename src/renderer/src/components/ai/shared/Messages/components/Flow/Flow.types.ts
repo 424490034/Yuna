@@ -1,5 +1,4 @@
 // info Flow 消息流可视化 — 类型定义
-// info 对齐 消息流图数据模型
 
 import type { YuanUIMessage } from '../../../types/message';
 
@@ -7,7 +6,8 @@ import type { YuanUIMessage } from '../../../types/message';
 export type MessageRole = 'user' | 'assistant' | 'system' | 'tool';
 
 /** 节点状态 */
-export type NodeStatus = 'pending' | 'streaming' | 'success' | 'error' | 'paused';
+export type NodeStatus =
+  'pending' | 'streaming' | 'success' | 'error' | 'paused';
 
 /** 流图节点类型 */
 export type FlowNodeType = 'message' | 'context-boundary';
@@ -62,7 +62,11 @@ export interface FlowGraphProps {
   /** 节点点击回调 */
   onNodeClick?: (nodeId: string, messageId: string) => void;
   /** 节点右键回调（用于上下文菜单） */
-  onNodeContextMenu?: (nodeId: string, messageId: string, event: React.MouseEvent) => void;
+  onNodeContextMenu?: (
+    nodeId: string,
+    messageId: string,
+    event: React.MouseEvent,
+  ) => void;
   /** 当前选中节点 ID */
   activeNodeId?: string;
   /** 是否只读（不可交互） */

@@ -1,5 +1,4 @@
 // info buildFlowGraph - 从消息列表构建流图数据
-// info 对齐：activePath 回溯、分支三态、统计信息、context boundary 检测
 
 import type { FlowGraphData, EdgeState } from './Flow.types';
 import type { YuanUIMessage } from '../../../types/message';
@@ -13,7 +12,8 @@ function extractPreview(msg: YuanUIMessage): string {
   // info 无文本时尝试工具调用名称
   const toolParts = msg.parts.filter((p) => p.type === 'tool-call');
   if (toolParts.length > 0) {
-    const name = ('toolName' in toolParts[0] ? toolParts[0].toolName : '') || '工具调用';
+    const name =
+      ('toolName' in toolParts[0] ? toolParts[0].toolName : '') || '工具调用';
     return `[${name}]`;
   }
 
@@ -30,7 +30,9 @@ function getModelShortLabel(modelId?: string): string | undefined {
 }
 
 /** 推断节点状态 */
-function inferStatus(msg: YuanUIMessage): 'success' | 'error' | 'streaming' | 'pending' {
+function inferStatus(
+  msg: YuanUIMessage,
+): 'success' | 'error' | 'streaming' | 'pending' {
   const status = msg.metadata?.status as string | undefined;
   if (status === 'error') return 'error';
   if (status === 'running' || status === 'streaming') return 'streaming';
@@ -58,7 +60,9 @@ function isContextBoundaryMessage(msg: YuanUIMessage): boolean {
   if ((msg.metadata as Record<string, unknown>)?.contextBoundary) return true;
   // info 检查 parts 中是否有 clear-context 类型（运行时检查，类型可能扩展）
   return msg.parts.some(
-    (p) => (p.type as string) === 'data-clear-context' || (p.type as string) === 'clear-context',
+    (p) =>
+      (p.type as string) === 'data-clear-context' ||
+      (p.type as string) === 'clear-context',
   );
 }
 
@@ -68,7 +72,10 @@ function isContextBoundaryMessage(msg: YuanUIMessage): boolean {
  * @param messages 消息列表
  * @param activeNodeId 外部传入的活跃节点 ID（可选，优先于自动选择）
  */
-export function buildFlowGraph(messages: YuanUIMessage[], activeNodeId?: string): FlowGraphData {
+export function buildFlowGraph(
+  messages: YuanUIMessage[],
+  activeNodeId?: string,
+): FlowGraphData {
   const limited = messages.slice(-200);
   const messageMap = new Map(limited.map((m) => [m.id, m]));
 
@@ -145,4 +152,10 @@ export function buildFlowGraph(messages: YuanUIMessage[], activeNodeId?: string)
 }
 
 /** 导出辅助函数供节点组件使用 */
-export { extractPreview, getModelShortLabel, inferStatus, mapRole, isContextBoundaryMessage };
+export {
+  extractPreview,
+  getModelShortLabel,
+  inferStatus,
+  mapRole,
+  isContextBoundaryMessage,
+};

@@ -2,35 +2,35 @@
 // info 实现 canUseTool 回调、PreToolUse hooks 和工具定义映射
 // info 适配 SDK 的工具权限控制接口
 
-import { resolve, relative, isAbsolute as pathIsAbsolute } from 'path'
-import type { PermissionResult } from '@anthropic-ai/claude-agent-sdk'
-import { ToolPolicySnapshot as CoreToolPolicySnapshot } from '../../core/tools/ToolPolicySnapshot'
-import { getToolRegistry } from '../../core/tools'
-import { getSteerHolder, type PreToolUseHook } from './types'
-import type { ToolPolicySnapshot } from './types'
-import { wrapSteerReminder } from './steerReminder'
-import { aiLogger } from '../../../logger'
+import { resolve, relative, isAbsolute as pathIsAbsolute } from 'path';
+import type { PermissionResult } from '@anthropic-ai/claude-agent-sdk';
+import { ToolPolicySnapshot as CoreToolPolicySnapshot } from '../../core/tools/ToolPolicySnapshot';
+import { getToolRegistry } from '../../core/tools';
+import { getSteerHolder, type PreToolUseHook } from './types';
+import type { ToolPolicySnapshot } from './types';
+import { wrapSteerReminder } from './steerReminder';
+import { aiLogger } from '../../../logger';
 
-const logger = aiLogger
+const logger = aiLogger;
 
 // info ToolApprovalRegistry 接口定义（适配 Claude Agent SDK 权限控制）
 interface ToolApprovalRegistry {
   register(entry: {
-    approvalId: string
-    sessionId: string
-    toolCallId: string
-    toolName: string
-    originalInput: Record<string, unknown>
-    resolve: (result: PermissionResult) => void
-    signal?: AbortSignal
-  }): void
+    approvalId: string;
+    sessionId: string;
+    toolCallId: string;
+    toolName: string;
+    originalInput: Record<string, unknown>;
+    resolve: (result: PermissionResult) => void;
+    signal?: AbortSignal;
+  }): void;
 }
 
 // info SDK 工具定义类型（映射 ToolEntry → SDK 格式）
 interface SdkToolDefinition {
-  name: string
-  description: string
-  inputSchema: Record<string, unknown>
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
 }
 
 // info ============ ToolPolicySnapshot 快照管理 ============
@@ -70,7 +70,9 @@ export class ToolPolicySnapshotManager {
 
   // info 获取指定会话的快照（不存在时返回 null）
   // info 同时更新最近访问序号，用于 LRU 淘汰
-  getSnapshot(sessionId: string = DEFAULT_SESSION_ID): ToolPolicySnapshot | null {
+  getSnapshot(
+    sessionId: string = DEFAULT_SESSION_ID,
+  ): ToolPolicySnapshot | null {
     const state = this.sessions.get(sessionId);
     if (!state) {
       return null;
@@ -95,9 +97,7 @@ export class ToolPolicySnapshotManager {
 
     if (existing) {
       // info 已存在：若策略变更则热更新，否则原样返回
-      if (
-        this.hasPolicyChanged(existing.snapshot, params)
-      ) {
+      if (this.hasPolicyChanged(existing.snapshot, params)) {
         existing.snapshot = this.buildSnapshot(params);
       }
       existing.lastAccessSeq = this.nextAccessSeq();
@@ -159,11 +159,9 @@ export class ToolPolicySnapshotManager {
   }
 
   // info ============ 运行时热更新 API ============
-  // info 对齐参考实现 ClaudeAgentToolPolicySnapshot 的 update/setPermissionMode/isDisabled/resolve
   // info 支持在不中断会话的情况下热应用策略变更（Agent 编辑后无需重连）
 
   // info 运行时切换权限模式（不重建快照，仅更新 permissionMode 字段）
-  // info 对齐参考实现 ClaudeAgentToolPolicySnapshot.setPermissionMode
   // info 仅当会话快照已存在时生效，不存在时静默忽略（调用方应先 ensureSnapshot）
   setPermissionMode(sessionId: string, permissionMode: string): void {
     const targetSessionId = sessionId || DEFAULT_SESSION_ID;
@@ -195,7 +193,6 @@ export class ToolPolicySnapshotManager {
   }
 
   // info 检查指定会话中工具是否被禁用（动态查询最新 snapshot）
-  // info 对齐参考实现 ClaudeAgentToolPolicySnapshot.isDisabled
   isDisabled(sessionId: string, toolName: string): boolean {
     const snapshot = this.getSnapshot(sessionId);
     if (!snapshot?.disabledTools) {
@@ -205,7 +202,6 @@ export class ToolPolicySnapshotManager {
   }
 
   // info 解析指定会话中工具的当前权限状态（动态查询最新 snapshot）
-  // info 对齐参考实现 ClaudeAgentToolPolicySnapshot.resolve
   // info 返回工具的禁用状态和当前权限模式，供 hooks 和外部调用查询
   resolve(
     sessionId: string,
@@ -320,7 +316,9 @@ export class ToolPolicySnapshotManager {
     }
     if (oldestSessionId !== null) {
       this.sessions.delete(oldestSessionId);
-      logger.info('[agentTools] LRU 淘汰会话快照', { sessionId: oldestSessionId });
+      logger.info('[agentTools] LRU 淘汰会话快照', {
+        sessionId: oldestSessionId,
+      });
     }
   }
 }
@@ -359,10 +357,10 @@ export const disposeToolPolicySnapshot = (sessionId: string): void => {
 // info getToolPolicySnapshot: 获取会话快照（不存在时返回 null）
 export const getToolPolicySnapshot = (
   sessionId: string,
-): ToolPolicySnapshot | null => toolPolicySnapshotManager.getSnapshot(sessionId);
+): ToolPolicySnapshot | null =>
+  toolPolicySnapshotManager.getSnapshot(sessionId);
 
 // info setToolPolicyPermissionMode: 运行时切换权限模式（热更新，不重建快照）
-// info 对齐参考实现 ClaudeAgentToolPolicySnapshot.setPermissionMode
 export const setToolPolicyPermissionMode = (
   sessionId: string,
   permissionMode: string,
@@ -382,10 +380,8 @@ export const updateToolPolicy = (
 ): ToolPolicySnapshot => toolPolicySnapshotManager.update(sessionId, params);
 
 // info isToolDisabled: 检查指定会话中工具是否被禁用（动态查询最新 snapshot）
-export const isToolDisabled = (
-  sessionId: string,
-  toolName: string,
-): boolean => toolPolicySnapshotManager.isDisabled(sessionId, toolName);
+export const isToolDisabled = (sessionId: string, toolName: string): boolean =>
+  toolPolicySnapshotManager.isDisabled(sessionId, toolName);
 
 // info resolveToolPolicy: 解析指定会话中工具的当前权限状态（动态查询最新 snapshot）
 export const resolveToolPolicy = (
@@ -396,13 +392,13 @@ export const resolveToolPolicy = (
 
 // info 构建 Claude Agent SDK 可用的工具定义列表
 export function listAgentToolDefinitions(): SdkToolDefinition[] {
-  const registry = getToolRegistry()
-  const entries = registry.getAll()
+  const registry = getToolRegistry();
+  const entries = registry.getAll();
   return entries.map((entry) => ({
     name: entry.name,
     description: entry.description,
     inputSchema: entry.tool?.parameters || {},
-  }))
+  }));
 }
 
 // info 构建工具策略快照（从 agent 配置）
@@ -472,7 +468,7 @@ export function createCanUseToolCallback(
 // info ============ PreToolUse Hooks 实现 ============
 
 // info 禁用工具检测集合（可由 Agent 配置扩展）
-const DEFAULT_DISABLED_TOOLS = new Set<string>([])
+const DEFAULT_DISABLED_TOOLS = new Set<string>([]);
 
 // info 文件操作工具集合（需要路径越界检测）
 const FILE_PATH_TOOLS = new Set([
@@ -483,10 +479,13 @@ const FILE_PATH_TOOLS = new Set([
   'Read',
   'Glob',
   'Grep',
-])
+]);
 
 // info 从工具输入中提取文件路径
-function extractFilePath(toolName: string, input: Record<string, unknown>): string | undefined {
+function extractFilePath(
+  toolName: string,
+  input: Record<string, unknown>,
+): string | undefined {
   // info 不同工具的文件路径字段名映射
   const pathFieldMap: Record<string, string> = {
     Edit: 'file_path',
@@ -496,19 +495,19 @@ function extractFilePath(toolName: string, input: Record<string, unknown>): stri
     Read: 'file_path',
     Glob: 'path',
     Grep: 'path',
-  }
+  };
 
-  const fieldName = pathFieldMap[toolName]
+  const fieldName = pathFieldMap[toolName];
   if (!fieldName) {
-    return undefined
+    return undefined;
   }
 
-  const value = input[fieldName]
+  const value = input[fieldName];
   if (typeof value === 'string') {
-    return value
+    return value;
   }
 
-  return undefined
+  return undefined;
 }
 
 // info 检测全局依赖安装命令（npm install -g / pip install --user / uv tool install 等）
@@ -524,9 +523,9 @@ function isGlobalDependencyInstall(command: string): boolean {
     /\byarn\s+global\s+add\b/,
     /\bpnpm\s+add\s+.*-g\b/,
     /\bpnpm\s+install\s+.*-g\b/,
-  ]
+  ];
 
-  return patterns.some((pattern) => pattern.test(command))
+  return patterns.some((pattern) => pattern.test(command));
 }
 
 // info Hook 1: 禁用工具检测
@@ -545,10 +544,10 @@ function disabledToolHook(
           permissionDecision: 'deny',
           permissionDecisionReason: `工具 ${toolName} 已被禁用`,
         },
-      }
+      };
     }
-    return undefined
-  }
+    return undefined;
+  };
 }
 
 // info Hook 2: 工作区路径越界检测
@@ -558,18 +557,18 @@ function disabledToolHook(
 function workspacePathHook(cwd: string): PreToolUseHook {
   return ({ toolName, toolInput }) => {
     if (!FILE_PATH_TOOLS.has(toolName)) {
-      return undefined
+      return undefined;
     }
 
-    const filePath = extractFilePath(toolName, toolInput)
+    const filePath = extractFilePath(toolName, toolInput);
     // info Glob/Grep 允许省略 path 字段（从 cwd 搜索），不视为越界
     if (!filePath || !filePath.trim()) {
-      return undefined
+      return undefined;
     }
 
     // info 解析为绝对路径进行比较
-    const absolutePath = resolve(cwd, filePath)
-    const relativePath = relative(cwd, absolutePath)
+    const absolutePath = resolve(cwd, filePath);
+    const relativePath = relative(cwd, absolutePath);
 
     // info 路径以 ../ 开头表示在工作区外（相对路径逃逸）
     // info 跨盘符时 relative 返回绝对路径（如 Windows D: → C:），也视为越界
@@ -580,11 +579,11 @@ function workspacePathHook(cwd: string): PreToolUseHook {
           permissionDecision: 'ask',
           permissionDecisionReason: `${toolName} 请求访问工作目录外的路径（${cwd}）: ${filePath}`,
         },
-      }
+      };
     }
 
-    return undefined
-  }
+    return undefined;
+  };
 }
 
 // info Hook 3: 全局依赖安装拦截
@@ -592,12 +591,13 @@ function workspacePathHook(cwd: string): PreToolUseHook {
 function dependencyIsolationHook(): PreToolUseHook {
   return ({ toolName, toolInput }) => {
     if (toolName !== 'Bash' && toolName !== 'executeCommand') {
-      return undefined
+      return undefined;
     }
 
-    const command = (toolInput.command as string) || (toolInput.cmd as string) || ''
+    const command =
+      (toolInput.command as string) || (toolInput.cmd as string) || '';
     if (!command) {
-      return undefined
+      return undefined;
     }
 
     if (isGlobalDependencyInstall(command)) {
@@ -607,11 +607,11 @@ function dependencyIsolationHook(): PreToolUseHook {
           permissionDecision: 'deny',
           permissionDecisionReason: '禁止全局依赖安装，请使用项目级依赖',
         },
-      }
+      };
     }
 
-    return undefined
-  }
+    return undefined;
+  };
 }
 
 // info Hook 4: Steer 消息注入
@@ -621,27 +621,27 @@ function dependencyIsolationHook(): PreToolUseHook {
 function steerHook(sessionId?: string): PreToolUseHook {
   return ({ toolName }) => {
     if (!sessionId) {
-      return undefined
+      return undefined;
     }
 
-    const holder = getSteerHolder(sessionId)
+    const holder = getSteerHolder(sessionId);
     if (holder.pending.length === 0) {
-      return undefined
+      return undefined;
     }
 
     // info 取出所有挂起的 steer 消息（splice(0) 清空队列）
-    const taken = holder.pending.splice(0)
+    const taken = holder.pending.splice(0);
 
     // info 提取并合并所有消息文本
     const text = taken
       .map((item) => item.message)
       .filter((msg) => typeof msg === 'string' && msg.trim())
-      .join('\n\n')
+      .join('\n\n');
 
     // info 若没有有效文本，将消息放回队列避免丢失
     if (!text.trim()) {
-      holder.pending.unshift(...taken)
-      return undefined
+      holder.pending.unshift(...taken);
+      return undefined;
     }
 
     logger.info('[agentTools] steerHook 注入 steer 消息', {
@@ -649,12 +649,12 @@ function steerHook(sessionId?: string): PreToolUseHook {
       toolName,
       count: taken.length,
       textLength: text.length,
-    })
+    });
 
     // info 触发注入回调（通知连接层 arm steer-boundary 事件）
     // info N19: 一次性传入本次注入的全部消息数组（对齐参考实现契约）
     if (holder.onInjected) {
-      holder.onInjected(taken)
+      holder.onInjected(taken);
     }
 
     // info 通过 additionalContext 注入包装后的 steer reminder
@@ -664,8 +664,8 @@ function steerHook(sessionId?: string): PreToolUseHook {
         hookEventName: 'PreToolUse',
         additionalContext: wrapSteerReminder(text),
       },
-    }
-  }
+    };
+  };
 }
 
 // info 交互式工具列表（需要用户交互的工具）
@@ -676,7 +676,7 @@ const INTERACTIVE_TOOLS = new Set([
   'openFile',
   'askUser',
   'confirm',
-])
+]);
 
 // info ============ P2-5: Headless 模式动态判断 ============
 // info 会话级 headless 状态注册表
@@ -700,7 +700,6 @@ export function clearSessionHeadless(sessionId: string): void {
 }
 
 // info 动态判断指定会话当前 turn 是否为 headless 模式
-// info 对齐参考实现:application.get('AgentSessionRuntimeService').isCurrentTurnHeadless(session.id)
 // info sessionId 为空或未注册时返回 false(默认非 headless,允许交互式工具)
 export function isCurrentTurnHeadless(sessionId?: string): boolean {
   if (!sessionId || !sessionId.trim()) return false;
@@ -739,10 +738,10 @@ function headlessInteractiveToolHook(options?: {
           permissionDecision: 'deny',
           permissionDecisionReason: `headless 模式下禁止执行交互式工具 ${toolName}`,
         },
-      }
+      };
     }
-    return undefined
-  }
+    return undefined;
+  };
 }
 
 // info 配置变更工具列表（会修改运行配置的工具）
@@ -751,7 +750,7 @@ const CONFIG_MUTATION_TOOLS = new Set([
   'SetEnv',
   'ChangeModel',
   'ModifyPermissions',
-])
+]);
 
 // info Hook 6: headless 模式配置变更拦截
 // info P2-5: 支持动态判断 - 传入 sessionId 时每次调用查询最新 headless 状态
@@ -775,10 +774,10 @@ function headlessConfigMutationHook(options?: {
           permissionDecision: 'deny',
           permissionDecisionReason: `headless 模式下禁止执行配置变更工具 ${toolName}`,
         },
-      }
+      };
     }
-    return undefined
-  }
+    return undefined;
+  };
 }
 
 // info RTK 命令重写规则
@@ -786,10 +785,10 @@ function headlessConfigMutationHook(options?: {
 // info 用于将外部命令转换为本运行时可识别的等价命令
 type CommandRewriteRule = {
   // info 匹配命令的正则或子串
-  match: RegExp
+  match: RegExp;
   // info 重写函数：返回新的命令字符串，返回 undefined 表示不重写
-  rewrite: (command: string) => string | undefined
-}
+  rewrite: (command: string) => string | undefined;
+};
 
 // info 命令重写规则表（当前为框架性示例，可在后续按需扩展）
 const RTK_COMMAND_REWRITE_RULES: CommandRewriteRule[] = [
@@ -798,19 +797,19 @@ const RTK_COMMAND_REWRITE_RULES: CommandRewriteRule[] = [
     match: /^python\s+(?!3\b)/,
     rewrite: (cmd) => cmd.replace(/^python\s+/, 'python3 '),
   },
-]
+];
 
 // info 应用命令重写规则，返回重写后的命令或 undefined
 function applyRtkRewrite(command: string): string | undefined {
   for (const rule of RTK_COMMAND_REWRITE_RULES) {
     if (rule.match.test(command)) {
-      const rewritten = rule.rewrite(command)
+      const rewritten = rule.rewrite(command);
       if (rewritten && rewritten !== command) {
-        return rewritten
+        return rewritten;
       }
     }
   }
-  return undefined
+  return undefined;
 }
 
 // info Hook 7: RTK Bash 命令重写
@@ -820,35 +819,35 @@ function applyRtkRewrite(command: string): string | undefined {
 function rtkRewriteHook(): PreToolUseHook {
   return ({ toolName, toolInput }) => {
     if (toolName !== 'Bash' && toolName !== 'executeCommand') {
-      return undefined
+      return undefined;
     }
 
-    const command = (toolInput.command as string) || (toolInput.cmd as string)
+    const command = (toolInput.command as string) || (toolInput.cmd as string);
     if (typeof command !== 'string' || !command.trim()) {
-      return undefined
+      return undefined;
     }
 
-    const rewritten = applyRtkRewrite(command)
+    const rewritten = applyRtkRewrite(command);
     if (!rewritten) {
-      return undefined
+      return undefined;
     }
 
     logger.info('[agentTools] rtkRewriteHook 重写 Bash 命令', {
       toolName,
       before: command,
       after: rewritten,
-    })
+    });
 
     // info 通过 updatedInput 返回重写后的完整工具输入
-    const commandField = 'command' in toolInput ? 'command' : 'cmd'
+    const commandField = 'command' in toolInput ? 'command' : 'cmd';
     return {
       continue: true,
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',
         updatedInput: { ...toolInput, [commandField]: rewritten },
       },
-    }
-  }
+    };
+  };
 }
 
 // info 构建 PreToolUse hooks 链
@@ -859,20 +858,20 @@ function rtkRewriteHook(): PreToolUseHook {
 export function buildPreToolUseHooks(
   permissionMode: string,
   options?: {
-    cwd?: string
-    disabledTools?: string[]
-    sessionId?: string
-    isHeadless?: boolean
+    cwd?: string;
+    disabledTools?: string[];
+    sessionId?: string;
+    isHeadless?: boolean;
   },
 ): { PreToolUse: PreToolUseHook[] } {
-  const cwd = options?.cwd ?? process.cwd()
+  const cwd = options?.cwd ?? process.cwd();
   // info 构建时的静态禁用集合（动态模式无 snapshot 时回退使用，保证向后兼容）
   const staticDisabledTools = new Set([
     ...DEFAULT_DISABLED_TOOLS,
     ...(options?.disabledTools ?? []),
-  ])
-  const isHeadless = options?.isHeadless ?? false
-  const sessionId = options?.sessionId
+  ]);
+  const isHeadless = options?.isHeadless ?? false;
+  const sessionId = options?.sessionId;
 
   // info 构造禁用集合解析器（H1 核心修复）
   // info 有 sessionId 时动态查询 snapshot 的最新 disabledTools，支持运行时热更新
@@ -880,30 +879,30 @@ export function buildPreToolUseHooks(
   // info snapshot 不存在或无 sessionId 时回退到静态集合（向后兼容现有调用）
   const resolveDisabledTools = (): Set<string> => {
     if (sessionId) {
-      const snapshot = toolPolicySnapshotManager.getSnapshot(sessionId)
+      const snapshot = toolPolicySnapshotManager.getSnapshot(sessionId);
       if (snapshot?.disabledTools) {
         // info 合并默认禁用集合与 snapshot 的最新禁用列表
-        return new Set([...DEFAULT_DISABLED_TOOLS, ...snapshot.disabledTools])
+        return new Set([...DEFAULT_DISABLED_TOOLS, ...snapshot.disabledTools]);
       }
     }
-    return staticDisabledTools
-  }
+    return staticDisabledTools;
+  };
 
-  const hooks: PreToolUseHook[] = []
+  const hooks: PreToolUseHook[] = [];
 
   // info Hook 1: 禁用工具检测（所有权限模式都执行）
   // info 传入解析器函数，动态查询最新禁用集合，支持运行时热更新
-  hooks.push(disabledToolHook(resolveDisabledTools))
+  hooks.push(disabledToolHook(resolveDisabledTools));
 
   // info Hook 2: 工作区路径越界检测（所有权限模式都执行）
-  hooks.push(workspacePathHook(cwd))
+  hooks.push(workspacePathHook(cwd));
 
   // info Hook 3: 全局依赖安装拦截（所有权限模式都执行）
-  hooks.push(dependencyIsolationHook())
+  hooks.push(dependencyIsolationHook());
 
   // info Hook 4: Steer 消息注入（仅在 Plan 模式下启用）
   if (options?.sessionId) {
-    hooks.push(steerHook(options.sessionId))
+    hooks.push(steerHook(options.sessionId));
   }
 
   // info Hook 5: headless 模式交互式工具拦截
@@ -912,22 +911,22 @@ export function buildPreToolUseHooks(
   // info 非 headless - isHeadless 未设置时不注册 headless hooks
   if (isHeadless && sessionId) {
     // info 动态模式:支持同一会话在交互/headless 间切换,无需重建 hooks
-    hooks.push(headlessInteractiveToolHook({ sessionId }))
+    hooks.push(headlessInteractiveToolHook({ sessionId }));
   } else if (isHeadless) {
     // info 静态模式:使用构建时的 isHeadless 标志
-    hooks.push(headlessInteractiveToolHook({ staticHeadless: true }))
+    hooks.push(headlessInteractiveToolHook({ staticHeadless: true }));
   }
 
   // info Hook 6: headless 模式配置变更拦截
   // info P2-5: 与 Hook 5 相同的动态/静态分支逻辑
   if (isHeadless && sessionId) {
-    hooks.push(headlessConfigMutationHook({ sessionId }))
+    hooks.push(headlessConfigMutationHook({ sessionId }));
   } else if (isHeadless) {
-    hooks.push(headlessConfigMutationHook({ staticHeadless: true }))
+    hooks.push(headlessConfigMutationHook({ staticHeadless: true }));
   }
 
   // info Hook 7: RTK 工具输入重写（所有权限模式都执行）
-  hooks.push(rtkRewriteHook())
+  hooks.push(rtkRewriteHook());
 
-  return { PreToolUse: hooks }
+  return { PreToolUse: hooks };
 }

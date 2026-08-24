@@ -1,6 +1,5 @@
 // info FlowNode — 流图节点组件
 // info 富信息卡片：角色徽标 + 模型名 + 预览文本 + 状态点 + 时间戳
-// info 对齐 TopicMessageFlowNode 视觉设计
 // info 支持 Popover hover 预览（300ms 延迟打开，120ms 延迟关闭）
 
 import React, { memo, useRef, useCallback, useEffect } from 'react';
@@ -80,13 +79,19 @@ export const FlowNode = memo(({ data, selected }: NodeProps) => {
   // info 鼠标进入节点 — 延迟打开预览
   const handleMouseEnter = useCallback(() => {
     if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
-    hoverTimerRef.current = setTimeout(() => setOpen(true), POPOVER_OPEN_DELAY * 1000);
+    hoverTimerRef.current = setTimeout(
+      () => setOpen(true),
+      POPOVER_OPEN_DELAY * 1000,
+    );
   }, []);
 
   // info 鼠标离开节点 — 延迟关闭预览
   const handleMouseLeave = useCallback(() => {
     if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
-    hoverTimerRef.current = setTimeout(() => setOpen(false), POPOVER_CLOSE_DELAY * 1000);
+    hoverTimerRef.current = setTimeout(
+      () => setOpen(false),
+      POPOVER_CLOSE_DELAY * 1000,
+    );
   }, []);
 
   // info 组件卸载时清理 hover 定时器（避免 setState on unmounted）
@@ -133,7 +138,12 @@ export const FlowNode = memo(({ data, selected }: NodeProps) => {
       onMouseLeave={enablePreview ? handleMouseLeave : undefined}
     >
       {/* React Flow 连接点 — 顶部 target */}
-      <Handle type="target" position={Position.Top} style={{ opacity: 0 }} isConnectable={false} />
+      <Handle
+        type="target"
+        position={Position.Top}
+        style={{ opacity: 0 }}
+        isConnectable={false}
+      />
 
       {/* 角色徽标 + 模型名 */}
       <S.NodeHeader>
@@ -146,9 +156,7 @@ export const FlowNode = memo(({ data, selected }: NodeProps) => {
       </S.NodeHeader>
 
       {/* 预览文本 */}
-      <S.PreviewText>
-        {nodeData.preview || '(空消息)'}
-      </S.PreviewText>
+      <S.PreviewText>{nodeData.preview || '(空消息)'}</S.PreviewText>
 
       {/* 状态点 + 状态文案 + 时间戳 */}
       <S.NodeFooter>
@@ -160,7 +168,12 @@ export const FlowNode = memo(({ data, selected }: NodeProps) => {
       </S.NodeFooter>
 
       {/* React Flow 连接点 — 底部 source */}
-      <Handle type="source" position={Position.Bottom} style={{ opacity: 0 }} isConnectable={false} />
+      <Handle
+        type="source"
+        position={Position.Bottom}
+        style={{ opacity: 0 }}
+        isConnectable={false}
+      />
     </S.NodeCard>
   );
 

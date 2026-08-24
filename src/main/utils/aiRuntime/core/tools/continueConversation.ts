@@ -50,11 +50,13 @@ export function buildContinueMessageFromDecision(
 ): string {
   // info askUserQuestion：提取问题和答案，构造结构化消息
   if (toolName === 'askUserQuestion') {
-    const questions = toolArgs.questions as Array<{
-      header: string;
-      question: string;
-      options: Array<{ label: string }>;
-    }> | undefined;
+    const questions = toolArgs.questions as
+      | Array<{
+          header: string;
+          question: string;
+          options: Array<{ label: string }>;
+        }>
+      | undefined;
     const answers = updatedInput?.answers as Record<string, string> | undefined;
 
     if (questions && answers && Object.keys(answers).length > 0) {
@@ -92,7 +94,6 @@ export function buildContinueMessageFromDecision(
 }
 
 // info 执行单个工具并把结果格式化为继续消息（超时保护 60s）
-// info 对齐 toolExecutor.executeToolAndBuildResumeMessage 的文案，避免重复实现
 async function runToolAndBuildMessage(
   toolName: string,
   input: Record<string, unknown>,
@@ -109,9 +110,7 @@ async function runToolAndBuildMessage(
     });
     const result = await Promise.race([execPromise, timeoutPromise]);
     const resultText =
-      typeof result === 'string'
-        ? result
-        : JSON.stringify(result, null, 2);
+      typeof result === 'string' ? result : JSON.stringify(result, null, 2);
     return [
       `工具 ${toolName} 已执行完成。`,
       '',
@@ -217,7 +216,9 @@ async function buildContinueMessage(
   // info 被拒绝工具：告知模型，防止其再次调用
   for (const decision of rejectedDecisions) {
     if (!decision.toolName) continue;
-    parts.push(`用户拒绝了工具 ${decision.toolName} 的调用，请勿再次调用该工具。`);
+    parts.push(
+      `用户拒绝了工具 ${decision.toolName} 的调用，请勿再次调用该工具。`,
+    );
   }
 
   // info 无任何可处理决策时的通用回退
@@ -279,7 +280,10 @@ export async function continueConversation(
       await streamManager.broadcastDone(topicId, {
         topicId,
         executionId,
-        finalMessage: { role: 'assistant', content: '用户已拒绝工具调用，本轮对话结束。' },
+        finalMessage: {
+          role: 'assistant',
+          content: '用户已拒绝工具调用，本轮对话结束。',
+        },
       });
       return;
     }
@@ -305,11 +309,17 @@ export async function continueConversation(
       .getStream(topicId)
       ?.executions.get(executionId);
     if (anchorAbortSource) {
-      anchorAbortSource.abortController.signal.addEventListener('abort', () => {
-        if (!internalController.signal.aborted) {
-          internalController.abort(anchorAbortSource.abortController.signal.reason);
-        }
-      }, { once: true });
+      anchorAbortSource.abortController.signal.addEventListener(
+        'abort',
+        () => {
+          if (!internalController.signal.aborted) {
+            internalController.abort(
+              anchorAbortSource.abortController.signal.reason,
+            );
+          }
+        },
+        { once: true },
+      );
     }
 
     // info 外部信号联动：外部 abort 时同步中止内部 controller
@@ -317,9 +327,13 @@ export async function continueConversation(
       if (abortSignal.aborted) {
         internalController.abort(abortSignal.reason);
       } else {
-        abortSignal.addEventListener('abort', () => {
-          internalController.abort(abortSignal.reason);
-        }, { once: true });
+        abortSignal.addEventListener(
+          'abort',
+          () => {
+            internalController.abort(abortSignal.reason);
+          },
+          { once: true },
+        );
       }
     }
 
@@ -355,11 +369,17 @@ export async function continueConversation(
         .getStream(topicId)
         ?.executions.get(currentExecutionId);
       if (currentExecution) {
-        currentExecution.abortController.signal.addEventListener('abort', () => {
-          if (!internalController.signal.aborted) {
-            internalController.abort(currentExecution.abortController.signal.reason);
-          }
-        }, { once: true });
+        currentExecution.abortController.signal.addEventListener(
+          'abort',
+          () => {
+            if (!internalController.signal.aborted) {
+              internalController.abort(
+                currentExecution.abortController.signal.reason,
+              );
+            }
+          },
+          { once: true },
+        );
       }
 
       try {

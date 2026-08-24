@@ -1,13 +1,15 @@
 // info 资源编辑对话框事件宿主
 // info 监听 AgentComposer 发出的 resource:edit-dialog 事件，承载 Agent 编辑弹窗
-// info 对齐 cherry-studio-main 的 ResourceEditDialogEventHost（事件总线 + 按需挂载编辑弹窗）
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { message } from 'antd';
 import { EventEmitter } from './EventEmitter';
 import { useRequest } from '../../../../../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../../../../../consts/request';
-import { useSubagentUpdate, useSubagentUpdateBuiltin } from '../../../../../../../apis/aiRuntime/subagent';
+import {
+  useSubagentUpdate,
+  useSubagentUpdateBuiltin,
+} from '../../../../../../../apis/aiRuntime/subagent';
 import type {
   AgentConfig,
   CreateCustomSubagentParams,
@@ -27,9 +29,8 @@ interface ResourceEditDialogTarget {
 
 // info 懒加载 Agent 编辑弹窗（保持 composer 首屏包体积，仅在收到请求后加载）
 const AgentFormModalLazy = React.lazy(async () => {
-  const module = await import(
-    '../../../../../../../features/ai/pages/AgentManager/components/AgentFormModal'
-  );
+  const module =
+    await import('../../../../../../../features/ai/pages/AgentManager/components/AgentFormModal');
   return { default: module.AgentFormModal };
 });
 

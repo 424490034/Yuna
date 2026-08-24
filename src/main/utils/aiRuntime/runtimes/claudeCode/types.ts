@@ -80,7 +80,6 @@ export function getSteerHolderCount(): number {
 // info ============ 工具审批相关类型 ============
 
 // info PreToolUse hook 返回值（控制工具是否继续执行）
-// info 对齐 Claude Agent SDK 的 PreToolUse hook 输出契约
 export interface PreToolUseHookResult {
   continue?: boolean;
   hookSpecificOutput?: {
@@ -96,12 +95,11 @@ export interface PreToolUseHookResult {
 }
 
 // info PreToolUse hook 函数签名
-export type PreToolUseHook = (
-  payload: {
-    toolName: string;
-    toolInput: Record<string, unknown>;
-  },
-) => Promise<PreToolUseHookResult | undefined> | PreToolUseHookResult | undefined;
+export type PreToolUseHook = (payload: {
+  toolName: string;
+  toolInput: Record<string, unknown>;
+}) =>
+  Promise<PreToolUseHookResult | undefined> | PreToolUseHookResult | undefined;
 
 // info ============ 连接配置签名相关类型 ============
 

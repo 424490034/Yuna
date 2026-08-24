@@ -7,7 +7,10 @@ import type { FeatureAgent } from '../../../../aiRuntime/agents/shared/featureAg
 import type { FeatureChatParams } from '../../../../aiRuntime/agents/shared/featureChatParams';
 import type { EdgeChatSseEvent } from '../../../../aiRuntime/agents/edge/types';
 import { aiLogger } from '../../../../logger';
-import { registerApprovalWaiter, unregisterApprovalWaiter } from '../../../../aiRuntime/core/tools/approvalWaiter';
+import {
+  registerApprovalWaiter,
+  unregisterApprovalWaiter,
+} from '../../../../aiRuntime/core/tools/approvalWaiter';
 import { executeToolAndBuildResumeMessage } from '../../../../aiRuntime/core/tools/toolExecutor';
 import { markToolApproved } from '../../../../aiRuntime/core/toolAdapter';
 
@@ -19,7 +22,6 @@ function formatSseEvent(event: EdgeChatSseEvent): string {
 
 // info 共享 SSE 流式对话处理器
 // info 各 Feature 调用前应已完成：SSE 响应头设置、AbortController 创建、feature 特有初始化
-// info 对齐 AI SDK v6 isApprovalNeeded 语义：needsApproval 返回 true 后 SDK 立即结束本步并 emit tool-approval-request
 // info 审批等待通过 registerApprovalWaiter 实现，审批通过后用新的 user message 进入下一轮 agent.chat
 // info 多轮循环直到无审批请求或对话自然结束（done/error）
 // info initialParams 类型为 FeatureChatParams（通用基类型），终端/Edge/Desktop/Wallpaper 均兼容
@@ -84,16 +86,22 @@ export async function runFeatureChatStream(
 
         // info 流自然结束且无审批触发（无 done/error）→ 模型返回为空（限流/配额耗尽）
         // info 写 fallback error SSE，避免前端永远挂起
-        if (!hasApprovalRequest && !receivedDoneOrError && !abortController.signal.aborted) {
+        if (
+          !hasApprovalRequest &&
+          !receivedDoneOrError &&
+          !abortController.signal.aborted
+        ) {
           aiLogger.warn(
             `[${logPrefix}] 第 ${round} 轮流自然结束，无 done/error 事件，注入 fallback error`,
           );
           if (!res.writableEnded) {
-            res.write(formatSseEvent({
-              type: 'error',
-              message: 'AI 回复为空，请检查账户状态后重试',
-              code: 'AI_EMPTY_RESPONSE',
-            }));
+            res.write(
+              formatSseEvent({
+                type: 'error',
+                message: 'AI 回复为空，请检查账户状态后重试',
+                code: 'AI_EMPTY_RESPONSE',
+              }),
+            );
             res.end();
           }
           conversationActive = false;
@@ -112,15 +120,15 @@ export async function runFeatureChatStream(
           conversationActive = false;
           break;
         }
-        aiLogger.error(
-          `[${logPrefix}] 对话异常（第 ${round} 轮）: ${errMsg}`,
-        );
+        aiLogger.error(`[${logPrefix}] 对话异常（第 ${round} 轮）: ${errMsg}`);
         if (!res.writableEnded) {
-          res.write(formatSseEvent({
-            type: 'error',
-            message: errMsg,
-            code: 'AI_CHAT_FAILED',
-          }));
+          res.write(
+            formatSseEvent({
+              type: 'error',
+              message: errMsg,
+              code: 'AI_CHAT_FAILED',
+            }),
+          );
           res.end();
         }
         conversationActive = false;
@@ -151,11 +159,13 @@ export async function runFeatureChatStream(
           }
           unregisterApprovalWaiter(conversationId);
           if (!res.writableEnded) {
-            res.write(formatSseEvent({
-              type: 'error',
-              message: '审批等待异常，请重试',
-              code: 'APPROVAL_WAIT_FAILED',
-            }));
+            res.write(
+              formatSseEvent({
+                type: 'error',
+                message: '审批等待异常，请重试',
+                code: 'APPROVAL_WAIT_FAILED',
+              }),
+            );
             res.end();
           }
           conversationActive = false;
@@ -188,11 +198,13 @@ export async function runFeatureChatStream(
         // info 审批被拒绝：写入 SSE 后结束
         aiLogger.info(`[${logPrefix}] 审批被拒绝，终止对话`);
         if (!res.writableEnded) {
-          res.write(formatSseEvent({
-            type: 'error',
-            message: '用户已拒绝工具执行',
-            code: 'TOOL_APPROVAL_DENIED',
-          }));
+          res.write(
+            formatSseEvent({
+              type: 'error',
+              message: '用户已拒绝工具执行',
+              code: 'TOOL_APPROVAL_DENIED',
+            }),
+          );
           res.end();
         }
         conversationActive = false;
@@ -201,7 +213,9 @@ export async function runFeatureChatStream(
 
       // info 无审批请求、无 done/error 且未 abort → 流意外结束（不应发生但兜底关闭 SSE）
       if (!receivedDoneOrError) {
-        aiLogger.warn(`[${logPrefix}] 第 ${round} 轮流自然结束，无 done/error 事件`);
+        aiLogger.warn(
+          `[${logPrefix}] 第 ${round} 轮流自然结束，无 done/error 事件`,
+        );
         if (!res.writableEnded) {
           res.end();
         }
@@ -218,15 +232,18 @@ export async function runFeatureChatStream(
       res.end();
     }
   } catch (outerError) {
-    const errMsg = outerError instanceof Error ? outerError.message : String(outerError);
+    const errMsg =
+      outerError instanceof Error ? outerError.message : String(outerError);
     aiLogger.error(`[${logPrefix}] 外层异常: ${errMsg}`);
     unregisterApprovalWaiter(conversationId);
     if (!res.writableEnded) {
-      res.write(formatSseEvent({
-        type: 'error',
-        message: errMsg,
-        code: 'AI_CHAT_FAILED',
-      }));
+      res.write(
+        formatSseEvent({
+          type: 'error',
+          message: errMsg,
+          code: 'AI_CHAT_FAILED',
+        }),
+      );
       res.end();
     }
   }

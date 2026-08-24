@@ -1,6 +1,9 @@
 // info App AI 面板状态管理 Hook — 直接使用共享 useAiChat（SSE 流式 + 审批）
 import { useState, useCallback, useMemo, useRef } from 'react';
-import { useAiChat, type UseAiChatResult } from '../../../../../components/ai/shared/hooks/useAiChat';
+import {
+  useAiChat,
+  type UseAiChatResult,
+} from '../../../../../components/ai/shared/hooks/useAiChat';
 import { useEnsureActiveSessionSend } from '../../../../../components/ai/shared/hooks/useEnsureActiveSessionSend';
 import { fetchAppAiStream } from '../../../../../apis/aiRuntime/app';
 import { useConversationSessions } from '../../../../../components/ai/shared/hooks/useConversationSessions';
@@ -8,8 +11,20 @@ import type { ChatMessage } from '../../../../../components/ai/shared/types';
 import type { FileUIPart } from '../../../../../components/ai/shared/Messages/Inputbar/types';
 
 // info 将 AiChatMessage 转为 ChatMessage（兼容现有类型）
-function toChatMessage(msg: { id: string; role: string; content: string; thinking?: string; timestamp: number }): ChatMessage {
-  return { id: msg.id, role: msg.role as 'user' | 'assistant', content: msg.content, thinking: msg.thinking, timestamp: msg.timestamp };
+function toChatMessage(msg: {
+  id: string;
+  role: string;
+  content: string;
+  thinking?: string;
+  timestamp: number;
+}): ChatMessage {
+  return {
+    id: msg.id,
+    role: msg.role as 'user' | 'assistant',
+    content: msg.content,
+    thinking: msg.thinking,
+    timestamp: msg.timestamp,
+  };
 }
 
 export interface UseAppAiPanelResult {
@@ -24,7 +39,12 @@ export interface UseAppAiPanelResult {
   isStreaming: boolean;
   chat: UseAiChatResult;
   // info 包装后的发送（首问自动建会），供适配层透传给 UnifiedAiChatPanel
-  handleSendMessage: (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>) => void;
+  handleSendMessage: (
+    message: string,
+    modelId?: string,
+    files?: FileUIPart[],
+    capabilities?: Record<string, unknown>,
+  ) => void;
   chatError: string | null;
 }
 
@@ -44,30 +64,50 @@ export function useAppAiPanel(): UseAppAiPanelResult {
     featureType: 'app',
     sessionKey,
     apiCall: fetchAppAiStream,
-    buildParams: (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>) => {
+    buildParams: (
+      message: string,
+      modelId?: string,
+      files?: FileUIPart[],
+      capabilities?: Record<string, unknown>,
+    ) => {
       return {
         message,
         conversationId: activeSessionIdRef.current,
         modelId,
         stream: true,
         ...(files?.length ? { files } : {}),
-        ...(capabilities?.knowledgeBaseIds ? { knowledgeBaseIds: capabilities.knowledgeBaseIds } : {}),
-        ...(capabilities?.references ? { references: capabilities.references } : {}),
-        ...(capabilities?.permissionMode ? { permissionMode: capabilities.permissionMode as 'default' | 'plan' } : {}),
+        ...(capabilities?.knowledgeBaseIds
+          ? { knowledgeBaseIds: capabilities.knowledgeBaseIds }
+          : {}),
+        ...(capabilities?.references
+          ? { references: capabilities.references }
+          : {}),
+        ...(capabilities?.permissionMode
+          ? {
+              permissionMode: capabilities.permissionMode as 'default' | 'plan',
+            }
+          : {}),
         // info P1: Plan 模式多模型参数
-        ...(capabilities?.planModelId ? { planModelId: capabilities.planModelId as string } : {}),
-        ...(capabilities?.smallModelId ? { smallModelId: capabilities.smallModelId as string } : {}),
+        ...(capabilities?.planModelId
+          ? { planModelId: capabilities.planModelId as string }
+          : {}),
+        ...(capabilities?.smallModelId
+          ? { smallModelId: capabilities.smallModelId as string }
+          : {}),
         // info 分支消息父锚点 ID（regenerate/resend 时使用，告知后端将新响应关联到新分支）
-        ...(capabilities?.parentAnchorId ? { parentAnchorId: capabilities.parentAnchorId as string } : {}),
+        ...(capabilities?.parentAnchorId
+          ? { parentAnchorId: capabilities.parentAnchorId as string }
+          : {}),
         // info 透传网络搜索开关
-        ...(capabilities?.webSearch ? { webSearch: capabilities.webSearch as boolean } : {}),
+        ...(capabilities?.webSearch
+          ? { webSearch: capabilities.webSearch as boolean }
+          : {}),
       };
     },
   });
 
   // info 通用会话状态管理器（按 featureType='app' 分发到 AppAiAgent）
   // info 开启 refreshAfterStream：流结束后自动刷新会话列表，同步主进程占位标题（首问前 40 字）与 AI 摘要标题
-  // info 对齐 terminal feature 配置，避免 localList 停留在创建时的 '新会话' 不更新
   const conversationSessions = useConversationSessions('app', chat, {
     defaultTitle: '新会话',
     refreshAfterStream: true,
@@ -80,21 +120,30 @@ export function useAppAiPanel(): UseAppAiPanelResult {
   activeSessionIdRef.current = conversationSessions.activeSessionId ?? '';
 
   // info 统一首问自动建会 + 发送包装（公共 hook，避免重复实现）
-  const { handleSendMessage: rawHandleSendMessage } = useEnsureActiveSessionSend({
-    chat,
-    conversationSessions,
-    activeSessionIdRef,
-  });
+  const { handleSendMessage: rawHandleSendMessage } =
+    useEnsureActiveSessionSend({
+      chat,
+      conversationSessions,
+      activeSessionIdRef,
+    });
 
   // info 包装 handleSendMessage
   const handleSendMessage = useCallback(
-    (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>) => {
+    (
+      message: string,
+      modelId?: string,
+      files?: FileUIPart[],
+      capabilities?: Record<string, unknown>,
+    ) => {
       rawHandleSendMessage(message, modelId, files, capabilities);
     },
     [rawHandleSendMessage],
   );
 
-  const messages = useMemo<ChatMessage[]>(() => chat.messages.map(toChatMessage), [chat.messages]);
+  const messages = useMemo<ChatMessage[]>(
+    () => chat.messages.map(toChatMessage),
+    [chat.messages],
+  );
 
   const togglePanel = useCallback(() => setIsPanelOpen((p) => !p), []);
   const closePanel = useCallback(() => setIsPanelOpen(false), []);

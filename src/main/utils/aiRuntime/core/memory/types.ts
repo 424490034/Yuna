@@ -1,6 +1,4 @@
 // info 记忆类型定义与常量
-// info 对齐 Claude Code 记忆分类 + 本系统 feature namespace 隔离
-
 // info 记忆作用域命名空间（统一记忆库，用 namespace 区分）
 // info 'global' 对所有 feature 可见；其余仅对对应 feature 可见
 export const MEMORY_NAMESPACES = [

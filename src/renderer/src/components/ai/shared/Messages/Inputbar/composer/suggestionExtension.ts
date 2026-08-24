@@ -73,9 +73,7 @@ function hasTriggerBoundary(editor: Editor, range: Range): boolean {
 // info 创建 headless render 函数
 // info 不创建 DOM 元素，通过 onActiveChange 回调桥接到 React 状态
 function createSuggestionRender(source: ComposerSuggestionSource) {
-  const notifyActiveChange = (
-    props: SuggestionProps<QuickPanelItem>,
-  ) => {
+  const notifyActiveChange = (props: SuggestionProps<QuickPanelItem>) => {
     source.onActiveChange?.(createActiveChangeOptions(props, source));
   };
 
@@ -116,17 +114,25 @@ export function createComposerSuggestionExtension(
             !transaction.getMeta(COMPOSER_SUPPRESS_SUGGESTION_META),
           // info P1: items 异常处理（防止 API 失败导致面板崩溃）
           // info 传入 editor 供 items 读取编辑器中的项目上下文（如 $ workspace token）
-          items: async ({ query, editor }: { query: string; editor: Editor }) => {
+          items: async ({
+            query,
+            editor,
+          }: {
+            query: string;
+            editor: Editor;
+          }) => {
             try {
               return await source.items(query, editor);
             } catch {
-              return [{
-                id: `${source.pluginKey}-error`,
-                kind: 'command',
-                label: '加载失败',
-                disabled: true,
-                promptText: '',
-              }];
+              return [
+                {
+                  id: `${source.pluginKey}-error`,
+                  kind: 'command',
+                  label: '加载失败',
+                  disabled: true,
+                  promptText: '',
+                },
+              ];
             }
           },
           command: ({ editor: cmdEditor, range, props }) => {
@@ -198,7 +204,8 @@ function extractWorkspacePathFromEditor(editor: Editor): string | undefined {
       const attrs = current.attrs as Record<string, unknown> | undefined;
       const kind = attrs?.kind;
       if (kind === 'workspace') {
-        const payload = attrs?.payload as { projectLocalPath?: string } | undefined;
+        const payload = attrs?.payload as
+          { projectLocalPath?: string } | undefined;
         const projectPath = payload?.projectLocalPath;
         if (projectPath) return projectPath;
       }
@@ -259,7 +266,11 @@ function handleWorkspaceCommand(
   if (positions.length > 0) {
     // info 从后往前删,避免位置偏移
     for (const pos of positions.reverse()) {
-      editor.chain().focus().deleteRange({ from: pos, to: pos + 1 }).run();
+      editor
+        .chain()
+        .focus()
+        .deleteRange({ from: pos, to: pos + 1 })
+        .run();
     }
   }
 
@@ -268,7 +279,6 @@ function handleWorkspaceCommand(
 }
 
 // info 处理实体引用（@）选择：删除触发范围，插入引用 token 并异步加载 transcript
-// info 对齐：先删除触发字符范围，再委托 insertEntityReference 处理
 function handleEntityReferenceCommand(
   editor: Editor,
   range: Range,
@@ -278,7 +288,8 @@ function handleEntityReferenceCommand(
   // info 禁用的空状态项不执行操作
   if (props.disabled) return;
 
-  const payload = props.payload as { conversationId?: string; title?: string } | undefined;
+  const payload = props.payload as
+    { conversationId?: string; title?: string } | undefined;
   const sessionId = payload?.conversationId;
   const title = payload?.title || props.label;
 
@@ -288,16 +299,29 @@ function handleEntityReferenceCommand(
   editor.chain().focus().deleteRange(range).run();
 
   // info 动态导入避免循环依赖
-  void import('./quickPanel/entityReferenceSource').then(({ insertEntityReference }) => {
-    insertEntityReference(editor, sessionId, typeof title === 'string' ? title : '', featureType);
-  });
+  void import('./quickPanel/entityReferenceSource').then(
+    ({ insertEntityReference }) => {
+      insertEntityReference(
+        editor,
+        sessionId,
+        typeof title === 'string' ? title : '',
+        featureType,
+      );
+    },
+  );
 }
 
 // info 创建默认的三个建议源（返回工厂函数，接受 onActiveChange 回调注入）
 export function createDefaultSuggestionSources(
-  onActiveChange?: (source: ComposerSuggestionSource) => (options: SuggestionActiveChangeOptions) => void,
-  onExit?: (source: ComposerSuggestionSource) => (options: SuggestionActiveChangeOptions) => void,
-  onKeyDown?: (source: ComposerSuggestionSource) => (props: SuggestionKeyDownProps) => boolean,
+  onActiveChange?: (
+    source: ComposerSuggestionSource,
+  ) => (options: SuggestionActiveChangeOptions) => void,
+  onExit?: (
+    source: ComposerSuggestionSource,
+  ) => (options: SuggestionActiveChangeOptions) => void,
+  onKeyDown?: (
+    source: ComposerSuggestionSource,
+  ) => (props: SuggestionKeyDownProps) => boolean,
   featureType?: string,
 ): ComposerSuggestionSource[] {
   const sources: ComposerSuggestionSource[] = [
@@ -308,15 +332,19 @@ export function createDefaultSuggestionSources(
       items: async (query: string, editor?: Editor) => {
         // info 合并命令模板与本地技能(按来源分组展示)
         // info 若编辑器存在 $ workspace token,提取项目路径用于过滤项目级 skills
-        const [{ getCommandItems }, { fetchLocalSkillPanelItems }] = await Promise.all([
-          import('./quickPanel/commandItems'),
-          import('./quickPanel/skillItems'),
-        ]);
+        const [{ getCommandItems }, { fetchLocalSkillPanelItems }] =
+          await Promise.all([
+            import('./quickPanel/commandItems'),
+            import('./quickPanel/skillItems'),
+          ]);
         const commandItems = getCommandItems(query);
         const workspacePath = editor
           ? extractWorkspacePathFromEditor(editor)
           : undefined;
-        const skillItems = await fetchLocalSkillPanelItems(query, workspacePath);
+        const skillItems = await fetchLocalSkillPanelItems(
+          query,
+          workspacePath,
+        );
         return [...commandItems, ...skillItems];
       },
       command: handleSuggestionCommand,
@@ -327,11 +355,17 @@ export function createDefaultSuggestionSources(
       allowedPrefixes: [' ', '\n'],
       items: async (query: string) => {
         // info @ 面板：实体引用（对话引用）
-        const { getEntityReferenceItems } = await import('./quickPanel/entityReferenceSource');
+        const { getEntityReferenceItems } =
+          await import('./quickPanel/entityReferenceSource');
         return getEntityReferenceItems(query, featureType ?? 'edge');
       },
       command: (editor: Editor, range: Range, props: QuickPanelItem) => {
-        handleEntityReferenceCommand(editor, range, props, featureType ?? 'edge');
+        handleEntityReferenceCommand(
+          editor,
+          range,
+          props,
+          featureType ?? 'edge',
+        );
       },
     },
     {
@@ -340,7 +374,8 @@ export function createDefaultSuggestionSources(
       allowedPrefixes: [' ', '\n'],
       items: async (query: string) => {
         // info # 面板：知识库选择
-        const { getKnowledgeItems } = await import('./quickPanel/knowledgeBaseSource');
+        const { getKnowledgeItems } =
+          await import('./quickPanel/knowledgeBaseSource');
         return getKnowledgeItems(query);
       },
       command: handleSuggestionCommand,
@@ -351,7 +386,8 @@ export function createDefaultSuggestionSources(
       allowedPrefixes: [' ', '\n'],
       items: async (query: string) => {
         // info $ 面板：项目工作区选择
-        const { getProjectListItems } = await import('./quickPanel/projectListSource');
+        const { getProjectListItems } =
+          await import('./quickPanel/projectListSource');
         return getProjectListItems(query);
       },
       // info $ 单选:选择项目前先移除已有 workspace token,再插入新 token

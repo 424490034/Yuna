@@ -1,5 +1,4 @@
 // info 编码 CLI 工具常量定义
-// info 对齐原版 src/renderer/pages/code/constants/cliTools.ts
 // info 10 个工具（含 OpenClaw 快捷卡片，不走二进制安装链路），label 为中文文案（原版为 i18n key），图标使用 @lobehub/icons 品牌图标
 import {
   ClaudeCode,
@@ -49,9 +48,17 @@ export const CLI_TOOLS: readonly CliToolOption[] = [
   { value: CodeCli.QWEN_CODE, label: 'Qwen Code', icon: Qwen },
   { value: CodeCli.KIMI_CODE, label: 'Kimi Code', icon: Kimi },
   { value: CodeCli.QODER_CLI, label: 'Qoder CLI', icon: Qoder },
-  { value: CodeCli.GITHUB_COPILOT_CLI, label: 'GitHub Copilot CLI', icon: GithubCopilot },
+  {
+    value: CodeCli.GITHUB_COPILOT_CLI,
+    label: 'GitHub Copilot CLI',
+    icon: GithubCopilot,
+  },
   { value: CodeCli.PI, label: 'Pi', icon: Pi },
-  { value: CodeCli.DEEPSEEK_HARNESS, label: 'DeepSeek Harness', icon: DeepSeek },
+  {
+    value: CodeCli.DEEPSEEK_HARNESS,
+    label: 'DeepSeek Harness',
+    icon: DeepSeek,
+  },
   { value: CodeCli.OPENCLAW, label: 'OpenClaw', icon: OpenClaw },
 ];
 
@@ -61,23 +68,36 @@ export { PROVIDERLESS_CLI_TOOLS };
 // info 工具 → 所需协议说明（无匹配供应商时的空态引导文案）
 // info 与上方 CLI_TOOL_PROVIDER_MAP 过滤条件一一对应
 export const CLI_TOOL_PROTOCOL_REQUIREMENT: Record<string, string> = {
-  [CodeCli.CLAUDE_CODE]: '缺少 Anthropic 兼容协议（anthropic-messages）的模型供应商',
-  [CodeCli.OPENAI_CODEX]: '缺少 OpenAI Responses 协议（openai-responses）的模型供应商',
+  [CodeCli.CLAUDE_CODE]:
+    '缺少 Anthropic 兼容协议（anthropic-messages）的模型供应商',
+  [CodeCli.OPENAI_CODEX]:
+    '缺少 OpenAI Responses 协议（openai-responses）的模型供应商',
   [CodeCli.GEMINI_CLI]: '缺少 Google Gemini 协议或兼容聚合商的模型供应商',
   [CodeCli.OPEN_CODE]: '缺少 Anthropic、OpenAI 或 Gemini 兼容协议的模型供应商',
-  [CodeCli.QWEN_CODE]: '缺少 OpenAI 兼容协议（openai-completions / openai-responses）的模型供应商',
-  [CodeCli.KIMI_CODE]: '缺少 OpenAI 兼容协议（openai-completions / openai-responses）的模型供应商',
+  [CodeCli.QWEN_CODE]:
+    '缺少 OpenAI 兼容协议（openai-completions / openai-responses）的模型供应商',
+  [CodeCli.KIMI_CODE]:
+    '缺少 OpenAI 兼容协议（openai-completions / openai-responses）的模型供应商',
   [CodeCli.PI]: '缺少 Anthropic、OpenAI 或 Gemini 兼容协议的模型供应商',
   [CodeCli.DEEPSEEK_HARNESS]: '缺少 Anthropic 或 OpenAI 兼容协议的模型供应商',
 };
 
 // info 协议兼容判断（与后端 configBuilders 注入逻辑对齐）
-const hasAnthropic = (p: ProviderAccount): boolean => p.apiProtocol === 'anthropic-messages';
-const hasChat = (p: ProviderAccount): boolean => p.apiProtocol === 'openai-completions';
-const hasResponses = (p: ProviderAccount): boolean => p.apiProtocol === 'openai-responses';
-const hasOpenAILike = (p: ProviderAccount): boolean => hasChat(p) || hasResponses(p);
+const hasAnthropic = (p: ProviderAccount): boolean =>
+  p.apiProtocol === 'anthropic-messages';
+const hasChat = (p: ProviderAccount): boolean =>
+  p.apiProtocol === 'openai-completions';
+const hasResponses = (p: ProviderAccount): boolean =>
+  p.apiProtocol === 'openai-responses';
+const hasOpenAILike = (p: ProviderAccount): boolean =>
+  hasChat(p) || hasResponses(p);
 // info 提供原生 gemini 端点的聚合商 vendorId 集合
-const GEMINI_AGGREGATOR_VENDOR_IDS = new Set(['aihubmix', 'dmxapi', 'new-api', 'cherryin']);
+const GEMINI_AGGREGATOR_VENDOR_IDS = new Set([
+  'aihubmix',
+  'dmxapi',
+  'new-api',
+  'cherryin',
+]);
 // info gemini 支持判定：原生协议直连 + google 官方 + 聚合商提供的 gemini 端点
 const hasGemini = (p: ProviderAccount): boolean =>
   p.apiProtocol === 'google-gemini' ||
@@ -95,18 +115,25 @@ const hasGemini = (p: ProviderAccount): boolean =>
  * - DeepSeek Harness: anthropic 或 openai 兼容端点 + 可注入凭据（api_key/local；OAuth 已由 useConfigMetadata 全局过滤）
  * - Qoder / Copilot: provider-less（CLI 内登录）
  */
-export const CLI_TOOL_PROVIDER_MAP: Record<string, (providers: ProviderAccount[]) => ProviderAccount[]> = {
+export const CLI_TOOL_PROVIDER_MAP: Record<
+  string,
+  (providers: ProviderAccount[]) => ProviderAccount[]
+> = {
   [CodeCli.CLAUDE_CODE]: (providers) => providers.filter(hasAnthropic),
   [CodeCli.OPENAI_CODEX]: (providers) => providers.filter(hasResponses),
   [CodeCli.OPEN_CODE]: (providers) =>
-    providers.filter((p) => hasAnthropic(p) || hasOpenAILike(p) || hasGemini(p)),
+    providers.filter(
+      (p) => hasAnthropic(p) || hasOpenAILike(p) || hasGemini(p),
+    ),
   [CodeCli.GEMINI_CLI]: (providers) => providers.filter(hasGemini),
   [CodeCli.QWEN_CODE]: (providers) => providers.filter(hasOpenAILike),
   [CodeCli.KIMI_CODE]: (providers) => providers.filter(hasOpenAILike),
   [CodeCli.QODER_CLI]: () => [],
   [CodeCli.GITHUB_COPILOT_CLI]: () => [],
   [CodeCli.PI]: (providers) =>
-    providers.filter((p) => hasAnthropic(p) || hasOpenAILike(p) || hasGemini(p)),
+    providers.filter(
+      (p) => hasAnthropic(p) || hasOpenAILike(p) || hasGemini(p),
+    ),
   [CodeCli.DEEPSEEK_HARNESS]: (providers) =>
     providers.filter(
       (p) =>

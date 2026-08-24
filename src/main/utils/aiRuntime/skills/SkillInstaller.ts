@@ -59,7 +59,11 @@ export class SkillInstaller {
     } catch (error) {
       if (hasBackup) {
         await this.safeRemove(destPath);
-        try { fs.renameSync(backupPath, destPath); } catch { /* info 回滚失败，忽略 */ }
+        try {
+          fs.renameSync(backupPath, destPath);
+        } catch {
+          /* info 回滚失败，忽略 */
+        }
       }
       throw error;
     }
@@ -85,7 +89,6 @@ export class SkillInstaller {
   }
 
   // info 计算整个技能目录的哈希（排除指定相对路径文件）
-  // info 对齐 cherry-studio computeBuiltinDirectoryHash，用于内置技能变更检测
   async computeDirectoryHash(
     skillDir: string,
     options?: { ignoredRelativePaths?: string[] },
@@ -158,10 +161,10 @@ export class SkillInstaller {
       // info 回退：无分支指定
     }
     try {
-      execSync(
-        `${gitCmd} clone --depth 1 -- "${repoUrl}" "${destDir}"`,
-        { stdio: 'pipe', timeout: 120_000 },
-      );
+      execSync(`${gitCmd} clone --depth 1 -- "${repoUrl}" "${destDir}"`, {
+        stdio: 'pipe',
+        timeout: 120_000,
+      });
     } catch {
       // info 回退到 master 分支
       execSync(
@@ -200,7 +203,10 @@ export class SkillInstaller {
   private findGit(): string | null {
     const envPath = process.env.PATH || '';
     for (const dir of envPath.split(path.delimiter)) {
-      const gitPath = path.join(dir, process.platform === 'win32' ? 'git.exe' : 'git');
+      const gitPath = path.join(
+        dir,
+        process.platform === 'win32' ? 'git.exe' : 'git',
+      );
       if (fs.existsSync(gitPath)) return gitPath;
     }
     // info Windows 常见位置
@@ -215,7 +221,10 @@ export class SkillInstaller {
   }
 
   // info 解析仓库默认分支
-  private async resolveDefaultBranch(git: string, repoUrl: string): Promise<string | null> {
+  private async resolveDefaultBranch(
+    git: string,
+    repoUrl: string,
+  ): Promise<string | null> {
     try {
       const output = execSync(
         `${git} ls-remote --symref -- "${repoUrl}" HEAD`,
@@ -236,7 +245,10 @@ export class SkillInstaller {
       entries = await fs.promises.readdir(storageRoot, { withFileTypes: true });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
-      aiLogger.error('[SkillInstaller] 恢复中断安装失败: 无法读取存储目录', error);
+      aiLogger.error(
+        '[SkillInstaller] 恢复中断安装失败: 无法读取存储目录',
+        error,
+      );
       return;
     }
 
@@ -252,7 +264,9 @@ export class SkillInstaller {
           if (fs.existsSync(originalPath)) {
             // info 原目录已存在,清理 .bak(已有更新版本)
             await this.safeRemove(entryPath);
-            aiLogger.info(`[SkillInstaller] 原目录已存在,清理备份: ${entry.name}`);
+            aiLogger.info(
+              `[SkillInstaller] 原目录已存在,清理备份: ${entry.name}`,
+            );
             continue;
           }
 

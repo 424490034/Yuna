@@ -122,7 +122,6 @@ function buildMcpToolEntry(
     },
     // info D3: 显式声明 INPUT=unknown / OUTPUT=McpCallToolResponse
     // info 让 toModelOutput 的 output 参数自动推断为 McpCallToolResponse，消除 as 断言
-    // info 对齐 AI SDK v6 tool<INPUT, OUTPUT> 泛型重载（provider-utils index.d.ts:1198）
     tool: aiTool<unknown, McpCallToolResponse>({
       description: mcpTool.description || mcpTool.name,
       // info D2: 用 jsonSchema() 显式包装 MCP inputSchema 为 AI SDK Schema

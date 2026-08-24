@@ -1,7 +1,6 @@
 // info F37-AI浏览器智能体 Renderer 端 IPC 监听 Hook
 // info 负责：注册会话、监听 main process 的页面操作/截图请求、调用 PageOperator 执行并回传结果
 // info 感知逻辑已统一到主进程的 PageControllerBridge（page-agent IIFE），不走 IPC/renderer
-// info 对齐架构设计文档 2.4 节 renderer 端实现要求
 // info 通过 preload 暴露的 window.electron.ipcRenderer 与主进程通信，渲染进程禁止直接 import 'electron'
 
 import { useEffect, useRef } from 'react';

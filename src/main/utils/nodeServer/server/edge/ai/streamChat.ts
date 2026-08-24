@@ -96,114 +96,115 @@ export async function handleEdgeStreamChat(
   };
 
   // info 后台异步驱动 generator（不阻塞响应）
-  // info 对齐终端方案：while 循环支持多轮工具审批，审批等待期间流保持活跃
   void (async () => {
     // info F37 对齐 page-agent：任务开始显示操作遮罩，阻止用户同时操作页面
     try {
       await getEdgeIpcBridge().setMask(topicId, true);
     } catch (err) {
-      aiLogger.warn(`[edge/AI/streamChat] 显示遮罩失败（不阻塞）: ${err instanceof Error ? err.message : String(err)}`);
+      aiLogger.warn(
+        `[edge/AI/streamChat] 显示遮罩失败（不阻塞）: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
 
     try {
-    // info AbortController 用于中止整个对话循环
-    const abortController = new AbortController();
-    // info 对话轮次计数器（用于生成唯一 executionId）
-    let round = 0;
-    // info 当前轮次的对话参数，每轮审批通过后更新
-    let currentParams: EdgeChatParams = {
-      ...chatParams,
-      signal: abortController.signal,
-      streamExecutionId: 'default',
-    };
-    // info 当前待审批的工具信息
-    let pendingToolName = '';
-    let pendingToolArgs: Record<string, unknown> = {};
+      // info AbortController 用于中止整个对话循环
+      const abortController = new AbortController();
+      // info 对话轮次计数器（用于生成唯一 executionId）
+      let round = 0;
+      // info 当前轮次的对话参数，每轮审批通过后更新
+      let currentParams: EdgeChatParams = {
+        ...chatParams,
+        signal: abortController.signal,
+        streamExecutionId: 'default',
+      };
+      // info 当前待审批的工具信息
+      let pendingToolName = '';
+      let pendingToolArgs: Record<string, unknown> = {};
 
-    let shouldContinue = true;
-    while (shouldContinue) {
-      if (abortController.signal.aborted) break;
+      let shouldContinue = true;
+      while (shouldContinue) {
+        if (abortController.signal.aborted) break;
 
-      round++;
+        round++;
 
-      let hasApprovalRequest = false;
+        let hasApprovalRequest = false;
 
-      try {
-        for await (const event of agent.chat(currentParams)) {
-          if (abortController.signal.aborted) break;
-          // info generator 持续推进，StreamManager 已广播事件到 IPC 监听器
-          if (event.type === 'done' || event.type === 'error') {
-            shouldContinue = false;
-            break;
-          }
-          if (event.type === 'tool-approval-request') {
-            hasApprovalRequest = true;
-            pendingToolName = event.toolName;
-            pendingToolArgs =
-              (event.providerMetadata?.args as Record<string, unknown>) ?? {};
-            aiLogger.info(
-              `[edge/AI/streamChat] 审批请求: toolName=${pendingToolName}`,
-            );
-            break;
-          }
-        }
-      } catch (error) {
-        aiLogger.error(
-          `[edge/AI/streamChat] 流异常: ${error instanceof Error ? error.name : 'unknown'}`,
-        );
-        break;
-      }
-
-      if (abortController.signal.aborted) break;
-
-      // info 有新的工具审批请求 → 等待用户审批
-      if (hasApprovalRequest) {
-        aiLogger.info('[edge/AI/streamChat] 进入审批等待');
         try {
-          const approvalResult = await registerApprovalWaiter(
-            topicId,
-            abortController.signal,
+          for await (const event of agent.chat(currentParams)) {
+            if (abortController.signal.aborted) break;
+            // info generator 持续推进，StreamManager 已广播事件到 IPC 监听器
+            if (event.type === 'done' || event.type === 'error') {
+              shouldContinue = false;
+              break;
+            }
+            if (event.type === 'tool-approval-request') {
+              hasApprovalRequest = true;
+              pendingToolName = event.toolName;
+              pendingToolArgs =
+                (event.providerMetadata?.args as Record<string, unknown>) ?? {};
+              aiLogger.info(
+                `[edge/AI/streamChat] 审批请求: toolName=${pendingToolName}`,
+              );
+              break;
+            }
+          }
+        } catch (error) {
+          aiLogger.error(
+            `[edge/AI/streamChat] 流异常: ${error instanceof Error ? error.name : 'unknown'}`,
           );
-          if (approvalResult.approved) {
-            // info 审批通过：标记会话级缓存 + 主动执行工具并把结果作为继续消息
-            // info 主动执行避免"模型不知道工具状态、反复调用同工具"的死循环
-            markToolApproved(topicId, pendingToolName);
-            const continueMessage = await executeToolAndBuildResumeMessage(
-              agent,
-              currentParams as unknown as Record<string, unknown>,
-              pendingToolName,
-              pendingToolArgs,
-              approvalResult.updatedInput,
-            );
-            aiLogger.info(
-              `[edge/AI/streamChat] 审批通过，继续消息: ${continueMessage.slice(0, 100)}`,
-            );
-            currentParams = {
-              ...currentParams,
-              message: continueMessage,
-              signal: abortController.signal,
-              // info 每轮使用唯一 executionId，避免新旧 toolCallId 冲突
-              streamExecutionId: `default-round-${round}`,
-            };
-            // info 继续 while 循环，发起下一轮 agent.chat
-            continue;
-          } else {
-            aiLogger.info('[edge/AI/streamChat] 审批被拒绝，终止对话');
-            break;
-          }
-        } catch (waitErr) {
-          if ((waitErr as Error).name !== 'AbortError') {
-            aiLogger.error(
-              `[edge/AI/streamChat] 审批处理失败: ${waitErr instanceof Error ? waitErr.message : String(waitErr)}`,
-            );
-          }
           break;
         }
-      } else {
-        // info 无审批请求 → 对话正常结束（done/error 已由 agent.chat 处理）
-        break;
+
+        if (abortController.signal.aborted) break;
+
+        // info 有新的工具审批请求 → 等待用户审批
+        if (hasApprovalRequest) {
+          aiLogger.info('[edge/AI/streamChat] 进入审批等待');
+          try {
+            const approvalResult = await registerApprovalWaiter(
+              topicId,
+              abortController.signal,
+            );
+            if (approvalResult.approved) {
+              // info 审批通过：标记会话级缓存 + 主动执行工具并把结果作为继续消息
+              // info 主动执行避免"模型不知道工具状态、反复调用同工具"的死循环
+              markToolApproved(topicId, pendingToolName);
+              const continueMessage = await executeToolAndBuildResumeMessage(
+                agent,
+                currentParams as unknown as Record<string, unknown>,
+                pendingToolName,
+                pendingToolArgs,
+                approvalResult.updatedInput,
+              );
+              aiLogger.info(
+                `[edge/AI/streamChat] 审批通过，继续消息: ${continueMessage.slice(0, 100)}`,
+              );
+              currentParams = {
+                ...currentParams,
+                message: continueMessage,
+                signal: abortController.signal,
+                // info 每轮使用唯一 executionId，避免新旧 toolCallId 冲突
+                streamExecutionId: `default-round-${round}`,
+              };
+              // info 继续 while 循环，发起下一轮 agent.chat
+              continue;
+            } else {
+              aiLogger.info('[edge/AI/streamChat] 审批被拒绝，终止对话');
+              break;
+            }
+          } catch (waitErr) {
+            if ((waitErr as Error).name !== 'AbortError') {
+              aiLogger.error(
+                `[edge/AI/streamChat] 审批处理失败: ${waitErr instanceof Error ? waitErr.message : String(waitErr)}`,
+              );
+            }
+            break;
+          }
+        } else {
+          // info 无审批请求 → 对话正常结束（done/error 已由 agent.chat 处理）
+          break;
+        }
       }
-    }
     } finally {
       // info F37 对齐 page-agent：任务结束（含异常/中止）移除操作遮罩，恢复用户操作
       try {
@@ -211,7 +212,9 @@ export async function handleEdgeStreamChat(
         // info 同时清理元素高亮
         await getEdgeIpcBridge().clearHighlight(topicId);
       } catch (err) {
-        aiLogger.warn(`[edge/AI/streamChat] 移除遮罩失败（不阻塞）: ${err instanceof Error ? err.message : String(err)}`);
+        aiLogger.warn(
+          `[edge/AI/streamChat] 移除遮罩失败（不阻塞）: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
     }
   })();
@@ -231,7 +234,9 @@ export async function handleEdgeAbort(
   try {
     await getEdgeIpcBridge().clearHighlight(topicId);
   } catch (err) {
-    aiLogger.warn(`[edge/AI/streamChat] 清理高亮失败（不阻塞）: ${err instanceof Error ? err.message : String(err)}`);
+    aiLogger.warn(
+      `[edge/AI/streamChat] 清理高亮失败（不阻塞）: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
 
   return { data: { ok: true } };

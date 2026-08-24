@@ -1,12 +1,17 @@
 // info DeepSeek Harness（DSH）配置写盘：~/.dsh/settings.yaml + .credentials.yaml
-// info 对齐 cherry-studio 原版：文件锁（2s 超时指数退避 + 孤儿锁回收）、0600 权限、
 // info 快照回滚、route 所有权保护、direct 身份派生与端点解析
 
 import crypto from 'node:crypto';
 import type { FileHandle } from 'node:fs/promises';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { parseDocument, isMap, isSeq, type Document, type YAMLError } from 'yaml';
+import {
+  parseDocument,
+  isMap,
+  isSeq,
+  type Document,
+  type YAMLError,
+} from 'yaml';
 import type { DeepSeekHarnessAgentPreset } from '../../../../../shared/types/codeCli';
 
 // info DSH 启动模式（direct：直连供应商端点；gateway：经由本地 API 网关转发）
@@ -14,9 +19,7 @@ export type DeepSeekHarnessMode = 'direct' | 'gateway';
 
 // info DSH 兼容协议（映射到 settings.yaml 的 api 字段与凭据环境变量约定）
 export type DeepSeekHarnessProtocol =
-  | 'anthropic-messages'
-  | 'openai-responses'
-  | 'openai-completions';
+  'anthropic-messages' | 'openai-responses' | 'openai-completions';
 
 // info 投影到 settings.yaml 的极简模型信息（yuan 无完整模型目录元数据，仅写 id/name）
 export interface DeepSeekHarnessModelProjection {
@@ -142,7 +145,11 @@ async function reclaimOrphanedLock(lockPath: string): Promise<boolean> {
 async function createLock(lockPath: string): Promise<HeldLock> {
   const handle = await fs.open(lockPath, 'wx', FILE_MODE);
   try {
-    const owner: LockOwner = { version: 1, pid: process.pid, token: crypto.randomUUID() };
+    const owner: LockOwner = {
+      version: 1,
+      pid: process.pid,
+      token: crypto.randomUUID(),
+    };
     await handle.writeFile(JSON.stringify(owner), 'utf8');
     return { lockPath, handle };
   } catch (error) {
@@ -167,7 +174,9 @@ async function acquireLock(filePath: string): Promise<HeldLock> {
       if (await reclaimOrphanedLock(lockPath)) continue;
       const elapsed = Date.now() - startedAt;
       if (elapsed >= LOCK_TIMEOUT_MS) {
-        throw new Error(`Timed out waiting for DeepSeek Harness config lock: ${path.basename(lockPath)}`);
+        throw new Error(
+          `Timed out waiting for DeepSeek Harness config lock: ${path.basename(lockPath)}`,
+        );
       }
       await delay(Math.min(backoff, LOCK_TIMEOUT_MS - elapsed));
       backoff = Math.min(backoff * 2, LOCK_MAX_DELAY_MS);
@@ -218,7 +227,9 @@ async function readSnapshot(filePath: string): Promise<FileSnapshot> {
 function parseMappingDocument(snapshot: FileSnapshot): Document {
   // info 空内容按空 mapping 解析（parseDocument 空串返回 null contents，改喂 {} 保持类型安全）
   const source =
-    snapshot.content === undefined || snapshot.content.trim() === '' ? '{}' : snapshot.content;
+    snapshot.content === undefined || snapshot.content.trim() === ''
+      ? '{}'
+      : snapshot.content;
   const document = parseDocument(source);
   if (document.errors.length > 0) {
     throw new Error(
@@ -228,7 +239,9 @@ function parseMappingDocument(snapshot: FileSnapshot): Document {
     );
   }
   if (!isMap(document.contents)) {
-    throw new Error(`DeepSeek Harness ${path.basename(snapshot.filePath)} must contain a YAML mapping`);
+    throw new Error(
+      `DeepSeek Harness ${path.basename(snapshot.filePath)} must contain a YAML mapping`,
+    );
   }
   return document;
 }
@@ -240,21 +253,31 @@ function describeYamlError(error: YAMLError): string {
 }
 
 // info 更新受管模型的 models 段（id/name/input 固定写，其余可选字段清理避免残留）
-function updateManagedModel(document: Document, projection: DeepSeekHarnessProjection): void {
+function updateManagedModel(
+  document: Document,
+  projection: DeepSeekHarnessProjection,
+): void {
   const modelsPath = ['llm-pi-ai', 'providers', projection.route, 'models'];
-  if (!document.hasIn(modelsPath)) document.setIn(modelsPath, document.createNode([]));
+  if (!document.hasIn(modelsPath))
+    document.setIn(modelsPath, document.createNode([]));
   const models = document.getIn(modelsPath, true);
   if (!isSeq(models)) {
-    throw new Error(`DeepSeek Harness route ${projection.route} has a non-list models field`);
+    throw new Error(
+      `DeepSeek Harness route ${projection.route} has a non-list models field`,
+    );
   }
 
-  let model = models.items.find((item) => isMap(item) && item.get('id') === projection.modelId);
+  let model = models.items.find(
+    (item) => isMap(item) && item.get('id') === projection.modelId,
+  );
   if (!model) {
     model = document.createNode({ id: projection.modelId });
     models.add(model);
   }
   if (!isMap(model)) {
-    throw new Error(`DeepSeek Harness route ${projection.route} contains an invalid model entry`);
+    throw new Error(
+      `DeepSeek Harness route ${projection.route} contains an invalid model entry`,
+    );
   }
 
   model.set('id', projection.modelId);
@@ -268,13 +291,18 @@ function updateManagedModel(document: Document, projection: DeepSeekHarnessProje
 }
 
 // info 渲染 settings.yaml（含 route 所有权保护：已存在但 apiKeyEnv 不符则拒写）
-function renderSettings(snapshot: FileSnapshot, projection: DeepSeekHarnessProjection): string {
+function renderSettings(
+  snapshot: FileSnapshot,
+  projection: DeepSeekHarnessProjection,
+): string {
   const document = parseMappingDocument(snapshot);
   const routePath = ['llm-pi-ai', 'providers', projection.route];
   if (document.hasIn(routePath)) {
     const credentialRef = document.getIn([...routePath, 'apiKeyEnv']);
     if (credentialRef !== projection.credentialRef) {
-      throw new Error(`DeepSeek Harness route ${projection.route} is not owned by Yuan Platform`);
+      throw new Error(
+        `DeepSeek Harness route ${projection.route} is not owned by Yuan Platform`,
+      );
     }
   }
 
@@ -301,14 +329,20 @@ function renderCredentials(
 ): string {
   const document = parseMappingDocument(snapshot);
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(credentialRef)) {
-    throw new Error(`DeepSeek Harness credential reference ${JSON.stringify(credentialRef)} is invalid`);
+    throw new Error(
+      `DeepSeek Harness credential reference ${JSON.stringify(credentialRef)} is invalid`,
+    );
   }
   document.setIn([credentialRef], credentialValue);
   return document.toString();
 }
 
 // info 原子写文件：tmp + rename，避免中途崩溃留下半截文件
-async function atomicWriteFile(filePath: string, content: string, mode: number): Promise<void> {
+async function atomicWriteFile(
+  filePath: string,
+  content: string,
+  mode: number,
+): Promise<void> {
   const tmpPath = `${filePath}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
   await fs.writeFile(tmpPath, content, { mode });
   try {
@@ -330,17 +364,26 @@ async function restoreSnapshot(snapshot: FileSnapshot): Promise<void> {
   }
 }
 
-async function restoreSnapshots(settings: FileSnapshot, credentials: FileSnapshot): Promise<void> {
+async function restoreSnapshots(
+  settings: FileSnapshot,
+  credentials: FileSnapshot,
+): Promise<void> {
   const failures: unknown[] = [];
   for (const snapshot of [settings, credentials]) {
     await restoreSnapshot(snapshot).catch((error) => failures.push(error));
   }
   if (failures.length > 0) {
-    throw new AggregateError(failures, 'Failed to restore DeepSeek Harness config files');
+    throw new AggregateError(
+      failures,
+      'Failed to restore DeepSeek Harness config files',
+    );
   }
 }
 
-function sameSnapshotContent(snapshot: FileSnapshot, expected: string): boolean {
+function sameSnapshotContent(
+  snapshot: FileSnapshot,
+  expected: string,
+): boolean {
   return snapshot.content === expected;
 }
 
@@ -353,14 +396,16 @@ export function resolveDeepSeekHarnessEndpoint(
   account: { apiProtocol?: string; baseUrl?: string },
   providerId: string,
 ): { protocol: DeepSeekHarnessProtocol; baseUrl: string } {
-  const protocol = (
-    DIRECT_PROTOCOLS as readonly string[]
-  ).includes(account.apiProtocol ?? '')
+  const protocol = (DIRECT_PROTOCOLS as readonly string[]).includes(
+    account.apiProtocol ?? '',
+  )
     ? (account.apiProtocol as DeepSeekHarnessProtocol)
     : 'openai-completions';
   const rawBaseUrl = account.baseUrl;
   if (!rawBaseUrl) {
-    throw new Error(`Provider ${providerId} has no API host configured for DeepSeek Harness`);
+    throw new Error(
+      `Provider ${providerId} has no API host configured for DeepSeek Harness`,
+    );
   }
   const normalized = rawBaseUrl.trim().replace(/\/+$/, '');
   const baseUrl =
@@ -407,7 +452,11 @@ export async function writeDeepSeekHarnessConfig(
   try {
     const credentials = await readSnapshot(credentialsPath);
     const settings = await readSnapshot(settingsPath);
-    const writtenCredentials = renderCredentials(credentials, projection.credentialRef, projection.credentialValue);
+    const writtenCredentials = renderCredentials(
+      credentials,
+      projection.credentialRef,
+      projection.credentialValue,
+    );
     const writtenSettings = renderSettings(settings, projection);
 
     try {
@@ -441,7 +490,10 @@ export async function writeDeepSeekHarnessConfig(
 export async function rollbackDeepSeekHarnessConfig(
   receipt: DeepSeekHarnessConfigReceipt,
 ): Promise<boolean> {
-  const locks = await acquireConfigLocks(receipt.credentials.filePath, receipt.settings.filePath);
+  const locks = await acquireConfigLocks(
+    receipt.credentials.filePath,
+    receipt.settings.filePath,
+  );
   try {
     const currentCredentials = await readSnapshot(receipt.credentials.filePath);
     const currentSettings = await readSnapshot(receipt.settings.filePath);

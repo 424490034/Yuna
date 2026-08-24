@@ -1,6 +1,5 @@
 // info 工具审批策略持久化存储 — always-allow 工具跨进程生命周期持久化
 // info 用户在审批弹窗选择"始终允许"后，工具名写入此存储，重启后仍自动批准
-// info 对齐参考实现 MCP disabledAutoApproveTools 的持久化语义
 
 import Store from 'electron-store';
 

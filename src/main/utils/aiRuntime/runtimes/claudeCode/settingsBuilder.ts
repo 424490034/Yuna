@@ -483,8 +483,7 @@ export async function buildMcpServers(
         };
       } else if (config.baseUrl) {
         // info SSE/streamableHttp 传输：按配置的实际传输类型声明，默认 sse
-        const urlType =
-          config.transport === 'streamableHttp' ? 'http' : 'sse';
+        const urlType = config.transport === 'streamableHttp' ? 'http' : 'sse';
         servers[serverKey] = {
           type: urlType,
           url: config.baseUrl,
@@ -661,7 +660,6 @@ const BLOCKED_ENV_DEFAULTS: Record<string, string> = {
 
 // info 用户自定义环境变量禁止覆盖的黑名单
 // info 这些键由会话运行时统一管理或涉及凭据安全，禁止从 userEnvVars 注入
-// info 对齐参考实现的 18+ 敏感 key 清单，额外补齐 OAuth/headers/helper 类
 // info 包含三类：
 // info 1. 会话凭据类（API Key/Token/Auth）— 防止用户覆盖路由决策的认证信息
 // info 2. 会话控制类（base URL/model/headers）— 防止用户绕过网关或注入恶意端点
@@ -1037,7 +1035,6 @@ export interface PluginConfig {
 
 // info 判断是否需要注入私有 Skill 插件目录
 // info 外部 CLI 提供者或内置角色需要访问托管 skill，需注入私有插件目录
-// info 对齐参考实现：isExternalCliProvider(provider) || Boolean(builtin_role)
 export function needsPrivateSkillPlugin(
   isExternalCli: boolean,
   builtinRole?: string,
@@ -1499,7 +1496,6 @@ function addMcpToolMetadataAlias(
 }
 
 // info 为单个工具生成多种别名并写入映射
-// info 对齐参考实现：id/name 与 camelCase 名称的笛卡尔积，共 5 个候选 key
 // info 用于 UI 工具卡片元数据匹配（不同来源使用不同命名风格）
 function addMcpToolMetadataAliases(
   metadataByName: Record<string, McpToolDisplayMetadata>,
@@ -2017,10 +2013,8 @@ export function buildEnvironment(options?: {
     env.ANTHROPIC_DEFAULT_OPUS_MODEL = options.model;
     // info P2-4: 多模型路由
     // info sonnet 映射到 planModel(计划模型,用于中等复杂度任务),缺省回退到主模型
-    // info 对齐参考实现:agent?.planModel ?? agent.model
     env.ANTHROPIC_DEFAULT_SONNET_MODEL = options.planModel ?? options.model;
     // info haiku 映射到 smallModel(小模型,用于轻量快速任务),缺省回退到主模型
-    // info 对齐参考实现:agent?.smallModel ?? agent.model
     env.ANTHROPIC_DEFAULT_HAIKU_MODEL = options.smallModel ?? options.model;
   }
 

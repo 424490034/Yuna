@@ -1,5 +1,4 @@
 // info 编码 CLI 安装/卸载/版本检测（mise 托管：隔离环境 ~/.yuan-platform/bin/mise）
-// info 对齐原版：mise use -g <runtime> npm:<pkg>@<ver> + reshim，所有 CLI 经 mise 统一管理
 // info 版本检测不再执行 <bin> --version，改为 mise ls --json 查询 active 版本（事实源为 mise installs）
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -39,7 +38,6 @@ import {
 const MAX_BUFFER = 16 * 1024 * 1024;
 
 // info 安装/卸载超时（15min）：claude-code/codex 等大包 + runtime 首次下载常超 2min，
-// info 对齐原版超时预算（install 15min），避免慢网络误杀
 const INSTALL_TIMEOUT_MS = 900_000;
 // info 查询类命令超时（mise ls / mise latest）
 const QUERY_TIMEOUT_MS = 120_000;

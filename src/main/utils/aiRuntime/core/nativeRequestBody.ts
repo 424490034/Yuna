@@ -392,7 +392,6 @@ export function buildChatCompletionsBody(
         }
       }
     }
-    // info 对齐 page-agent toolChoice 语义：options.toolChoice 未传递时默认 auto（模型自主决定是否调用工具）
     // info 此前默认 required 会强制模型每轮必须调用工具，导致无需工具的场景也被迫选工具
     if (!body.tool_choice) {
       body.tool_choice = 'auto';
