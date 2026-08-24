@@ -1,5 +1,5 @@
 import type { GatewayManager } from '../../gateway/manager';
-import { getProviderAccount, listProviderAccounts } from './provider-store';
+import { getDefaultProviderAccountId, getProviderAccount, listProviderAccounts } from './provider-store';
 import { getProviderSecret } from '../secrets/secret-store';
 import type { ProviderConfig } from '../../utils/secure-storage';
 import { getAllProviders, getApiKey, getDefaultProvider, getProvider } from '../../utils/secure-storage';
@@ -17,6 +17,7 @@ import {
   syncProviderConfigToOpenClaw,
   updateAgentModelProvider,
   updateSingleAgentModelProvider,
+  getOpenClawProvidersConfig,
 } from '../../utils/openclaw-auth';
 import { logger } from '../../utils/logger';
 import { listAgentsSnapshot } from '../../utils/agent-config';
@@ -247,6 +248,10 @@ export async function syncAllProviderAuthToRuntime(): Promise<void> {
       });
     }
   }
+
+  // info 启动同步链末端自愈：确保 agents.defaults.model.primary 对齐 store 默认账户，
+  // 避免历史或异常路径把非默认 provider 错绑为主模型导致渠道无响应
+  await reconcileDefaultModelToStoreDefault();
 }
 
 async function syncProviderSecretToRuntime(
@@ -697,4 +702,123 @@ export async function syncDefaultProviderToRuntime(
   }
 
   await syncAgentModelsToRuntime();
+}
+
+/**
+ * 判断某 runtime provider key 是否归属于 store 中的任一账户
+ * 用于识别"孤儿" provider：不属于任何账户却残留了默认绑定
+ */
+async function isProviderOwnedByAnyAccount(runtimeProviderKey: string): Promise<boolean> {
+  const accounts = await listProviderAccounts();
+  for (const account of accounts) {
+    const key = await resolveRuntimeProviderKey({
+      id: account.id,
+      name: account.label,
+      type: account.vendorId,
+      baseUrl: account.baseUrl,
+      model: account.model,
+      fallbackModels: account.fallbackModels,
+      fallbackProviderIds: account.fallbackAccountIds,
+      enabled: account.enabled,
+      createdAt: account.createdAt,
+      updatedAt: account.updatedAt,
+    });
+    if (key === runtimeProviderKey) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 默认主模型对齐动作
+ * - noop：当前 primary 已与默认账户一致（幂等）
+ * - declared-default：primary 偏离默认账户，需纠正为默认账户
+ * - remove-orphan：无默认账户时，primary 指向孤儿 provider，需清除其默认绑定
+ */
+type DefaultModelReconcileAction =
+  | { type: 'noop' }
+  | { type: 'declared-default'; providerId: string }
+  | { type: 'remove-orphan'; orphanProviderKey: string };
+
+/**
+ * 纯决策函数：根据默认账户 ock、当前 primary provider 段、孤儿归属，决定自愈动作。
+ * 与 I/O 解耦，便于单元测试。
+ */
+export function decidePrimaryReconcileDefault(config: {
+  defaultOck?: string;
+  currentPrimaryKey?: string;
+  isCurrentPrimaryOwned: boolean;
+}): DefaultModelReconcileAction {
+  const { defaultOck, currentPrimaryKey, isCurrentPrimaryOwned } = config;
+
+  // info 存在默认账户：primary 未指向默认账户时需纠正
+  if (defaultOck) {
+    if (currentPrimaryKey === defaultOck) {
+      return { type: 'noop' };
+    }
+    return { type: 'declared-default', providerId: defaultOck };
+  }
+
+  // info 无默认账户：移除指向孤儿 provider 的悬挂 primary
+  if (currentPrimaryKey && !isCurrentPrimaryOwned) {
+    return { type: 'remove-orphan', orphanProviderKey: currentPrimaryKey };
+  }
+
+  return { type: 'noop' };
+}
+
+/**
+ * 启动/默认同步后的自愈校验：将 agents.defaults.model.primary 对齐 store 真正的默认账户。
+ *
+ * 背景：历史或异常路径可能把非默认 provider（例如用户为 Claude Code 新增的 anthropic
+ * custom 账户）错绑为主模型，导致 main agent 走错协议、渠道消息无响应。此函数是
+ * 产品级防御，随每次启动同步自动纠正，无需用户手工改 openclaw.json。
+ */
+export async function reconcileDefaultModelToStoreDefault(): Promise<void> {
+  const defaultAccountId = await getDefaultProviderAccountId();
+  const provider = defaultAccountId ? await getProvider(defaultAccountId) : undefined;
+
+  const { defaultModel: currentPrimary } = await getOpenClawProvidersConfig();
+  const currentPrimaryKey = currentPrimary ? parseModelRef(currentPrimary)?.providerKey : undefined;
+
+  const defaultOck = provider && defaultAccountId
+    ? await resolveRuntimeProviderKey(provider)
+    : undefined;
+
+  const isCurrentPrimaryOwned = currentPrimaryKey
+    ? await isProviderOwnedByAnyAccount(currentPrimaryKey)
+    : true;
+
+  const action = decidePrimaryReconcileDefault({
+    defaultOck,
+    currentPrimaryKey,
+    isCurrentPrimaryOwned,
+  });
+
+  switch (action.type) {
+    case 'declared-default': {
+      await syncDefaultProviderToRuntime(action.providerId);
+      logger.warn(
+        `[provider-runtime] Reconciled agents.defaults.model.primary ${currentPrimaryKey ?? '(none)'} -> ${action.providerId}`,
+      );
+      // info 被替换的旧 primary 若为孤儿（不属于任何账户），清理其残留默认绑定
+      if (currentPrimaryKey && !isCurrentPrimaryOwned) {
+        await removeProviderFromOpenClaw(currentPrimaryKey);
+        logger.warn(
+          `[provider-runtime] Removed orphan provider "${currentPrimaryKey}" default binding`,
+        );
+      }
+      break;
+    }
+    case 'remove-orphan': {
+      await removeProviderFromOpenClaw(action.orphanProviderKey);
+      logger.warn(
+        `[provider-runtime] Removed orphan provider "${action.orphanProviderKey}" default binding (no default account)`,
+      );
+      break;
+    }
+    default:
+      break;
+  }
 }
