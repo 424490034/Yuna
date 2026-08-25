@@ -4,43 +4,64 @@ export type GatewayStderrClassification = {
 };
 
 const MAX_STDERR_LINES = 120;
+// info ANSI 颜色码清洗，避免带色日志无法匹配降噪规则
+const ANSI_ESCAPE_PATTERN = new RegExp(String.raw`\u001B\[[0-?]*[ -/]*[@-~]`, 'g');
 
 export function classifyGatewayStderrMessage(message: string): GatewayStderrClassification {
   const msg = message.trim();
   if (!msg) {
     return { level: 'drop', normalized: msg };
   }
+  // info 清洗 ANSI 转义后再匹配，原始内容原样透出
+  const plain = msg.replace(ANSI_ESCAPE_PATTERN, '');
 
-  // startup trace 行：如 "startup trace: gateway 1500ms total=3000ms"，降为 info 级别
-  if (/^startup trace:\s+\S+\s+\d+ms\s+total=\d+ms/.test(msg)) {
+  // startup trace 行：启动阶段耗时诊断，降为 info 级别
+  if (plain.includes('startup trace:')) {
     return { level: 'info', normalized: msg };
   }
 
   // Known noisy lines that are not actionable for Gateway lifecycle debugging.
-  if (msg.includes('openclaw-control-ui') && msg.includes('token_mismatch')) {
+  if (plain.includes('openclaw-control-ui') && plain.includes('token_mismatch')) {
     return { level: 'drop', normalized: msg };
   }
-  if (msg.includes('closed before connect') && msg.includes('token mismatch')) {
+  if (plain.includes('closed before connect') && plain.includes('token mismatch')) {
     return { level: 'drop', normalized: msg };
   }
-  if (msg.includes('[ws] closed before connect') && msg.includes('code=1005')) {
+  if (plain.includes('[ws] closed before connect') && plain.includes('code=1005')) {
     return { level: 'debug', normalized: msg };
   }
-  // code=1006 包含 ws_upgrade 的行降为 debug
-  if (msg.includes('code=1006') && msg.includes('ws_upgrade')) {
+  // info 仅 ws_upgrade_started 阶段且 ua=n/a 的 1006 属启动期客户端探测断开，可降噪；
+  // 其他 1006 可能是真实异常，保持 warn
+  if (
+    plain.includes('[ws] closed before connect')
+    && plain.includes('code=1006')
+    && plain.includes('phase=ws_upgrade_started')
+    && plain.includes('ua=n/a')
+  ) {
     return { level: 'debug', normalized: msg };
   }
-  if (msg.includes('security warning: dangerous config flags enabled')) {
+  if (plain.includes('security warning: dangerous config flags enabled')) {
     return { level: 'debug', normalized: msg };
   }
 
   // Downgrade frequent non-fatal noise.
-  if (msg.includes('ExperimentalWarning')) return { level: 'debug', normalized: msg };
-  if (msg.includes('DeprecationWarning')) return { level: 'debug', normalized: msg };
-  if (msg.includes('Debugger attached')) return { level: 'debug', normalized: msg };
+  if (plain.includes('ExperimentalWarning')) return { level: 'debug', normalized: msg };
+  if (plain.includes('DeprecationWarning')) return { level: 'debug', normalized: msg };
+  // info 旧前缀环境变量改名提示（DeprecationWarning 附带说明行）
+  if (plain.includes('Rename them by replacing the legacy prefix with OPENCLAW_')) {
+    return { level: 'debug', normalized: msg };
+  }
+  // info --trace-deprecation 使用提示行
+  if (plain.includes('--trace-deprecation') && plain.includes('show where the warning was created')) {
+    return { level: 'debug', normalized: msg };
+  }
+  if (plain.includes('Debugger attached')) return { level: 'debug', normalized: msg };
+
+  // info 旧插件残留配置告警为提示性信息
+  if (plain.includes('Config warnings:')) return { level: 'debug', normalized: msg };
 
   // Electron restricts NODE_OPTIONS in packaged apps; this is expected and harmless.
-  if (msg.includes('node: --require is not allowed in NODE_OPTIONS')) {
+  if (plain.includes('node: --require is not allowed in NODE_OPTIONS')) {
     return { level: 'debug', normalized: msg };
   }
 

@@ -70,6 +70,25 @@ function isBaseHashConflict(error: unknown): boolean {
   return /config changed since last load; re-run config\.get and retry/i.test(message);
 }
 
+// info 判定 config.set 的 RPC 响应是否丢失（而非写入失败）：
+// Gateway 可能已持久化配置后以 close 1012 关闭连接，或重连期间响应超时
+function isConfigSetResponseLost(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    message.includes('RPC timeout: config.set') ||
+    message.includes('Gateway stopped') ||
+    message.includes('Gateway not connected') ||
+    message.includes('Gateway service restart') ||
+    message.includes('Failed to send RPC request:')
+  );
+}
+
+// info 读盘校验：若磁盘配置与期望写入一致，说明 config.set 实际已持久化成功
+async function acceptPersistedConfigSetCommitIfMatched(config: OpenClawConfig): Promise<boolean> {
+  const persisted = await readFileConfig(resolveOpenClawConfigPath());
+  return isDeepStrictEqual(persisted.config, config);
+}
+
 async function mutateRunningConfig(
   manager: ConfigDeliveryGatewayManager,
   mutator: OpenClawConfigMutator,
@@ -92,6 +111,13 @@ async function mutateRunningConfig(
       return true;
     } catch (error) {
       if (attempt === 0 && isBaseHashConflict(error)) continue;
+
+      // info config.set 可能在持久化成功后、RPC 响应到达前以 close 1012 断开
+      // （重连恢复运行态也可能早于 RPC 超时触发），响应丢失时读盘校验是否已提交，
+      // 避免实际成功的写入被误报失败导致上层重复写或假错误
+      if (manager.getStatus().state !== 'running' || isConfigSetResponseLost(error)) {
+        if (await acceptPersistedConfigSetCommitIfMatched(config)) return true;
+      }
       throw error;
     }
   }

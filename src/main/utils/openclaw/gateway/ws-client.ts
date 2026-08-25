@@ -333,7 +333,9 @@ export function buildGatewayConnectFrame(options: {
         auth: {
           token: options.token,
         },
-        caps: [],
+        // info 声明 tool-events 能力：Gateway 按能力协商推送 tool.started/updated/completed
+        // 生命周期事件，缺失声明会导致渲染层工具调用过程不可见
+        caps: ['tool-events'],
         role,
         scopes,
         device,
