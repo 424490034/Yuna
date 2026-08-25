@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { MouseEvent } from 'react';
 import {
   useContextMenu,
@@ -12,6 +12,51 @@ import {
   MacContextActionKeys,
   type MacMenuItem,
 } from '../../../consts';
+import { useGetCodeCliConfigsLite } from '../../../../../apis/aiRuntime/codeCli';
+import { useProjectList } from '../../../../../features/project/apis/project';
+import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../shared/data/presets/codeCliTools';
+import type {
+  CodeCli,
+  CodeCliConfigs,
+} from '../../../../../../../shared/types/codeCli';
+import type { ProjectModel } from '../../../../../../../main/utils/nodeServer/types/project/basicsTypes';
+
+// info 编码 CLI 三级子菜单的最大滚动高度（项目多时菜单过长滚动展示）
+const CODE_CLI_SUB_MENU_MAX_HEIGHT = 450;
+
+// info 从编码 CLI 配置快照与项目列表构建已安装工具三级菜单：
+// info 每个工具下第一项为「直接打开」，其余为项目列表（在对应项目目录打开）
+function buildCodeCliMenuItems(
+  configs: CodeCliConfigs,
+  projects: ProjectModel[],
+): MacMenuItem[] {
+  return Object.entries(configs)
+    .filter(
+      ([, state]) =>
+        state &&
+        (state.installStatus === 'installed' ||
+          state.installStatus === 'installed-system'),
+    )
+    .map(([toolId]) => {
+      const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCli];
+      return {
+        label: preset?.name ?? toolId,
+        maxHeight: CODE_CLI_SUB_MENU_MAX_HEIGHT,
+        children: [
+          {
+            label: '直接打开',
+            action: MacContextActionKeys.OpenCodeCli,
+            params: { toolId },
+          },
+          ...projects.map((project) => ({
+            label: project.projectName,
+            action: MacContextActionKeys.OpenCodeCli,
+            params: { toolId, projectId: project.id },
+          })),
+        ],
+      };
+    });
+}
 
 /**
  * 综合管理页面桌面右键菜单处理钩子
@@ -21,6 +66,7 @@ export const useManageContextMenu = () => {
   // info 右键菜单上下文：菜单显隐与各项开关状态
   const {
     showAt,
+    setItems,
     showDesktopIcons,
     iconSize,
     macOSAudioVisualizationEnabled,
@@ -33,6 +79,29 @@ export const useManageContextMenu = () => {
 
   // info 设置上下文：Dock 与菜单栏位置
   const { dockPosition, menuBarPosition } = useManageSettings();
+
+  // info 已安装编码 CLI 配置快照（轻量，无系统探测）
+  const [, fetchCodeCliConfigsLite] = useGetCodeCliConfigsLite();
+  // info 项目列表（用于在项目目录打开编码 CLI）
+  const [, fetchProjectList] = useProjectList(500);
+  // info 已安装编码 CLI 三级子菜单（桌面右键时动态注入）
+  const [installedCodeCliItems, setInstalledCodeCliItems] = useState<
+    MacMenuItem[]
+  >([]);
+
+  // info 挂载时拉取一次已安装编码 CLI 与项目列表，构建完整三级子菜单
+  useEffect(() => {
+    void Promise.all([fetchCodeCliConfigsLite(), fetchProjectList()]).then(
+      ([cliRes, projRes]) => {
+        const configs = cliRes.data?.data;
+        const list = projRes.data?.list;
+        if (configs && Array.isArray(list)) {
+          setInstalledCodeCliItems(buildCodeCliMenuItems(configs, list));
+        }
+      },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetchCodeCliConfigsLite, fetchProjectList]);
 
   // info 在指定坐标和目标元素处触发右键菜单
   const triggerMenuAtPoint = useCallback(
@@ -55,8 +124,17 @@ export const useManageContextMenu = () => {
         : undefined;
 
       // info 桌面菜单使用白名单，其他菜单暂不支持
-      const srcItems: MacMenuItem[] =
+      let srcItems: MacMenuItem[] =
         menuKey === MacContextMenuKeys.Desktop ? ManageDesktopMenus : [];
+
+      // info 桌面右键时注入已安装编码 CLI 子菜单（children 动态生成）
+      if (menuKey === MacContextMenuKeys.Desktop) {
+        srcItems = srcItems.map((it) =>
+          it.label === '编码 CLI'
+            ? { ...it, children: installedCodeCliItems }
+            : it,
+        );
+      }
 
       // info 递归处理菜单项，注入 checked 状态
       const processItems = (data: MacMenuItem[]): MacMenuItem[] => {
@@ -128,9 +206,30 @@ export const useManageContextMenu = () => {
         items,
         MacContextMenuConfigs[menuKey],
       );
+
+      // info 后台刷新已安装编码 CLI 列表与项目列表，菜单打开时同步更新「编码 CLI」子菜单
+      void Promise.all([fetchCodeCliConfigsLite(), fetchProjectList()]).then(
+        ([cliRes, projRes]) => {
+          const configs = cliRes.data?.data;
+          const list = projRes.data?.list;
+          if (configs && Array.isArray(list)) {
+            const next = buildCodeCliMenuItems(configs, list);
+            setInstalledCodeCliItems(next);
+            setItems(
+              items.map((it) =>
+                it.label === '编码 CLI' ? { ...it, children: next } : it,
+              ),
+            );
+          }
+        },
+      );
     },
     [
       showAt,
+      setItems,
+      installedCodeCliItems,
+      fetchCodeCliConfigsLite,
+      fetchProjectList,
       isPureWallpaperMode,
       showDesktopIcons,
       iconSize,

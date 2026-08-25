@@ -6,6 +6,13 @@ import { Color } from '../../../../../styles/Color';
 import { TerminalSessionView, type TerminalSocketSessionApi } from './TerminalSessionView';
 import type { TerminalPaneInfo } from '../types/terminalPane';
 
+/** Pane 内容区右键菜单回调 */
+export type TerminalPaneContextMenuHandler = (
+  event: React.MouseEvent<HTMLDivElement>,
+  sessionId: string | undefined,
+  socketApi: TerminalSocketSessionApi,
+) => void;
+
 /** 终端 Pane 属性 */
 interface TerminalPaneProps {
   pane: TerminalPaneInfo;
@@ -19,6 +26,8 @@ interface TerminalPaneProps {
   onSessionReady: (paneId: string, sessionId: string) => void;
   onClose: (paneId: string) => void;
   onOpenInNewWindow: () => void;
+  /** 内容区右键菜单回调（会话启动后由上层注入当前会话） */
+  onContextMenu?: TerminalPaneContextMenuHandler;
   /** 会话退出后重启回调（10s 延迟自动触发） */
   onRestartRequest?: () => void;
 }
@@ -35,6 +44,7 @@ export const TerminalPane = memo<TerminalPaneProps>(({
   onSessionReady,
   onClose,
   onOpenInNewWindow,
+  onContextMenu,
   onRestartRequest,
 }) => {
   // Pane 内容区域尺寸
@@ -71,6 +81,14 @@ export const TerminalPane = memo<TerminalPaneProps>(({
       onOpenInNewWindow();
     },
     [handleActionEvent, onOpenInNewWindow],
+  );
+
+  // 处理内容区右键菜单（注入当前会话 sessionId 与 socket 能力）
+  const handleContentContextMenu = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      onContextMenu?.(event, pane.sessionId, socketApi);
+    },
+    [onContextMenu, pane.sessionId, socketApi],
   );
 
   return (
@@ -112,7 +130,7 @@ export const TerminalPane = memo<TerminalPaneProps>(({
           </PaneActions>
         </PaneHeader>
       ) : null}
-      <PaneContent ref={ref}>
+      <PaneContent ref={ref} onContextMenu={handleContentContextMenu}>
         <TerminalSessionView
           key={`${pane.id}-${pane.sessionVersion || 0}`}
           sessionId={pane.sessionId}

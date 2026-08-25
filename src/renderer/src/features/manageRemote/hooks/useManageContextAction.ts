@@ -17,6 +17,7 @@ import {
 } from '../consts/audioConsts';
 import { useWallpaperMediaConfigContext } from '../providers/WallpaperMediaConfigContext';
 import { DesktopPlayKeys } from '../../videoDesktop/consts/desktopPlay';
+import { useContextMenuOpenCodeCliWithFeedback } from '../../../apis/contextMenu/basicsOrder';
 
 // info 右键菜单动作处理结果类型
 export type ManageContextActionResult = {
@@ -46,6 +47,9 @@ export const useManageContextAction = () => {
     wallpaperList,
     control: localControl,
   } = useWallpaperMediaConfigContext();
+
+  // info 打开编码 CLI 并带上启动反馈（Web 托管型工具显示 loading toast）
+  const openCodeCli = useContextMenuOpenCodeCliWithFeedback();
 
   // info 解析布局设置（Dock位置与菜单栏位置互斥，避免重叠）
   const resolveLayoutSettings = useCallback(
@@ -259,6 +263,19 @@ export const useManageContextAction = () => {
           return { type: 'handled' };
         }
 
+        // info 打开编码 CLI（直接打开或指定项目目录）
+        case MacContextActionKeys.OpenCodeCli: {
+          const toolId = item.params?.toolId;
+          if (typeof toolId === 'string' && toolId) {
+            const projectId =
+              typeof item.params?.projectId === 'number'
+                ? item.params.projectId
+                : undefined;
+            await openCodeCli(toolId, projectId);
+          }
+          return { type: 'handled' };
+        }
+
         // info 刷新（关闭菜单即可，无额外操作）
         case MacContextActionKeys.Refresh:
           return { type: 'handled' };
@@ -282,6 +299,7 @@ export const useManageContextAction = () => {
       wallpaperList,
       localControl.playId,
       localControl.playStatus,
+      openCodeCli,
     ],
   );
 

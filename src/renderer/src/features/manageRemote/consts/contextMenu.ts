@@ -74,6 +74,14 @@ export const ManageDesktopMenus: MacMenuItem[] = [
   // info 刷新
   { label: '刷新', action: MacContextActionKeys.Refresh },
   { label: '', type: 'hr' },
+  // info 编码 CLI 子菜单，children 由桌面运行时按已安装工具动态注入，
+  // info maxHeight 限制二级 CLI 列表滚动高度
+  {
+    label: '编码 CLI',
+    children: [],
+    maxHeight: 450,
+  },
+  { label: '', type: 'hr' },
   // info 乐享壁纸
   {
     label: '乐享壁纸',

@@ -1,7 +1,10 @@
 import { memo, useCallback, useMemo } from 'react';
 import RGL, { WidthProvider } from 'react-grid-layout';
 import styled from 'styled-components';
-import { TerminalPane } from './TerminalPane';
+import {
+  TerminalPane,
+  type TerminalPaneContextMenuHandler,
+} from './TerminalPane';
 import type { TerminalSocketSessionApi } from './TerminalSessionView';
 import type { TerminalPaneInfo } from '../types/terminalPane';
 import { TERMINAL_GRID_COLS, TERMINAL_GRID_ROWS } from '../utils/terminalPane';
@@ -34,6 +37,8 @@ interface TerminalGridLayoutProps {
   onSessionReady: (paneId: string, sessionId: string) => void;
   onClosePane: (paneId: string) => void;
   onAddPane: () => void;
+  /** 内容区右键菜单回调 */
+  onTerminalContextMenu?: TerminalPaneContextMenuHandler;
   /** 会话退出后重启回调（接收 paneId 由 Grid 布局注入） */
   onRestartRequest?: (paneId: string) => void;
 }
@@ -50,6 +55,7 @@ export const TerminalGridLayout = memo<TerminalGridLayoutProps>(({
   onSessionReady,
   onClosePane,
   onAddPane,
+  onTerminalContextMenu,
   onRestartRequest,
 }) => {
   // Grid 行高
@@ -123,6 +129,7 @@ export const TerminalGridLayout = memo<TerminalGridLayoutProps>(({
                 onSessionReady={onSessionReady}
                 onClose={onClosePane}
                 onOpenInNewWindow={onAddPane}
+                onContextMenu={onTerminalContextMenu}
                 onRestartRequest={
                   onRestartRequest ? () => onRestartRequest(pane.id) : undefined
                 }

@@ -45,4 +45,9 @@ export const ManageApiWhitelist: NodeIPCServerUrl[] = [
   // info 远程终端访问配置（开关 + IP 白名单）
   NodeIPCServerUrl.RemoteTerminalAccessQuery,
   NodeIPCServerUrl.RemoteTerminalAccessUpdate,
+  // info 编码 CLI（已安装工具轻量快照 + 项目列表 + 项目目录打开 + 终端内启动命令构建）
+  NodeIPCServerUrl.CodeCliGetConfigLite,
+  NodeIPCServerUrl.ProjectList,
+  NodeIPCServerUrl.ContextMenuOpenCodeCli,
+  NodeIPCServerUrl.TerminalCodeCliBuildOrder,
 ];

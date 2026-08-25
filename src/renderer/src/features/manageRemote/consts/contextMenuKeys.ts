@@ -7,6 +7,7 @@ export const MacContextActionKeys = {
   OpenTerminal: 'mac-open-terminal',
   OpenPershell: 'mac-open-pershell',
   OpenTerminalIntegration: 'mac-open-terminal-integration',
+  OpenCodeCli: 'mac-open-code-cli',
   WallpaperPrev: 'mac-wallpaper-prev',
   WallpaperNext: 'mac-wallpaper-next',
   WallpaperPlayPause: 'mac-wallpaper-play-pause',

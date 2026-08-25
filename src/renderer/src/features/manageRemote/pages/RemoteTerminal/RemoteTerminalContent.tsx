@@ -17,6 +17,7 @@ import {
 } from './utils/terminalPane';
 import { useWsConnection } from './hooks/useWsConnection';
 import { useRemoteTerminalSession } from './hooks/useRemoteTerminalSession';
+import { useTerminalContextMenu } from './hooks/useTerminalContextMenu';
 
 /** WS token 类错误码（刷新令牌后自愈重试） */
 const WS_TOKEN_ERRORS = ['TOKEN_REQUIRED', 'TOKEN_INVALID', 'TOKEN_EXPIRED', 'TOKEN_STALE'];
@@ -33,6 +34,8 @@ export const RemoteTerminalContent = (props: {
   const { socketRef, connected, refreshWsToken } = useWsConnection();
   // 会话能力（create/write/resize/close + 事件订阅）
   const sessionApi = useRemoteTerminalSession(socketRef.current);
+  // 内容区右键菜单（编码 CLI 写入当前激活会话）
+  const { handleTerminalContextMenu } = useTerminalContextMenu();
 
   // 终端布局模式
   const [layoutMode, setLayoutMode] = useState<TerminalIntegrationLayoutMode>('tab');
@@ -246,6 +249,7 @@ export const RemoteTerminalContent = (props: {
             onSessionReady={handleSessionReady}
             onClosePane={handleClosePane}
             onOpenPaneInNewWindow={handleAddPane}
+            onTerminalContextMenu={handleTerminalContextMenu}
             onRestartRequest={() => handleRestartPane(activePaneId)}
           />
         ) : (
@@ -260,6 +264,7 @@ export const RemoteTerminalContent = (props: {
             onSessionReady={handleSessionReady}
             onClosePane={handleClosePane}
             onAddPane={handleAddPane}
+            onTerminalContextMenu={handleTerminalContextMenu}
             onRestartRequest={handleRestartPane}
           />
         ))}

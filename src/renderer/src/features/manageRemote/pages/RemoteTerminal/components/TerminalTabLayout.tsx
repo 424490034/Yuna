@@ -1,6 +1,9 @@
 import { memo, useMemo } from 'react';
 import styled from 'styled-components';
-import { TerminalPane } from './TerminalPane';
+import {
+  TerminalPane,
+  type TerminalPaneContextMenuHandler,
+} from './TerminalPane';
 import type { TerminalSocketSessionApi } from './TerminalSessionView';
 import type { TerminalPaneInfo } from '../types/terminalPane';
 
@@ -15,6 +18,8 @@ interface TerminalTabLayoutProps {
   onSessionReady: (paneId: string, sessionId: string) => void;
   onClosePane: (paneId: string) => void;
   onOpenPaneInNewWindow: () => void;
+  /** 内容区右键菜单回调 */
+  onTerminalContextMenu?: TerminalPaneContextMenuHandler;
   /** 会话退出后重启回调 */
   onRestartRequest?: () => void;
 }
@@ -29,6 +34,7 @@ export const TerminalTabLayout = memo<TerminalTabLayoutProps>(({
   onSessionReady,
   onClosePane,
   onOpenPaneInNewWindow,
+  onTerminalContextMenu,
   onRestartRequest,
 }) => {
   // 当前激活 Pane
@@ -53,6 +59,7 @@ export const TerminalTabLayout = memo<TerminalTabLayoutProps>(({
           onSessionReady={onSessionReady}
           onClose={onClosePane}
           onOpenInNewWindow={onOpenPaneInNewWindow}
+          onContextMenu={onTerminalContextMenu}
           onRestartRequest={onRestartRequest}
         />
       </TabPaneContent>
