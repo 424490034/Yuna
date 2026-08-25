@@ -60,8 +60,14 @@ import {
 } from './SidebarStyles';
 import { useSettingsStore } from '../../stores/settings';
 import { useChatStore, type ChatSession } from '../../stores/chat';
-import { projectSessionRunState, type SessionRunState } from '../../stores/session-status';
-import { useSessionAttentionStore, isRecentlyActive } from '../../stores/session-attention';
+import {
+  projectSessionRunState,
+  type SessionRunProjection,
+} from '../../stores/chat/session-status';
+import {
+  useSessionAttentionStore,
+  isRecentlyActive,
+} from '../../stores/session-attention';
 import { useAgentsStore } from '../../stores/agents';
 import { useSettingsEdit } from '../../apis/settings';
 import { CHANNEL_NAMES } from '../../types/channel';
@@ -70,7 +76,10 @@ import type { MenuProps } from 'antd';
 import { useMessage } from '../../../../hooks/useMessage';
 import { hostApi } from '../../lib/host-api';
 import { shouldIncludeSessionInSidebarList } from '../../stores/chat/session-key-utils';
-import { groupSessionsByTime, type SessionCatalogEntry } from '../../stores/session-catalog';
+import {
+  groupSessionsByTime,
+  type SessionCatalogEntry,
+} from '../../stores/chat/session-catalog';
 import {
   isDefaultWorkspacePath,
   resolveEffectiveWorkspace,
@@ -123,13 +132,17 @@ function getHistorySessionLabel(
 }
 
 /* 状态圆点渲染 */
-const renderStatusDot = (runState: SessionRunState) => {
-  const colorMap: Record<SessionRunState, string> = {
-    busy: '#52c41a',    // 绿色
-    idle: '#d9d9d9',   // 灰色
+const renderStatusDot = (runState: SessionRunProjection) => {
+  const colorMap: Record<SessionRunProjection, string> = {
+    busy: '#52c41a', // 绿色
+    idle: '#d9d9d9', // 灰色
     unknown: '#8c8c8c', // 浅灰
   };
-  return <span style={{ color: colorMap[runState], fontSize: 8, marginRight: 4 }}>●</span>;
+  return (
+    <span style={{ color: colorMap[runState], fontSize: 8, marginRight: 4 }}>
+      ●
+    </span>
+  );
 };
 
 /* 主侧边栏组件 */
@@ -207,8 +220,12 @@ export function Sidebar({
   }, [collapsed, setSidebarCollapsed]);
 
   const workspaceLabels = useSettingsStore((state) => state.workspaceLabels);
-  const setWorkspaceLabel = useSettingsStore((state) => state.setWorkspaceLabel);
-  const recentWorkspacePaths = useSettingsStore((state) => state.recentWorkspacePaths);
+  const setWorkspaceLabel = useSettingsStore(
+    (state) => state.setWorkspaceLabel,
+  );
+  const recentWorkspacePaths = useSettingsStore(
+    (state) => state.recentWorkspacePaths,
+  );
 
   /* Agent 名称映射 */
   const agentNameById = useMemo(
@@ -252,30 +269,37 @@ export function Sidebar({
       groups.get(workspacePath)!.sessions.push(session);
     }
 
-    return Array.from(groups.entries())
-      .map(([workspacePath, group]) => ({
-        workspacePath,
-        sessions: group.sessions
-          .map((s) => ({
-            session: s,
-            activityMs: sessionLastActivity[s.key] ?? 0,
-          }))
-          // 按活跃时间降序排列
-          .sort((a, b) => b.activityMs - a.activityMs),
-        label: group.label,
-      }))
-      // 默认工作区排在前面，其余按标签排序
-      .sort((a, b) => {
-        const aDefault = isDefaultWorkspacePath(a.workspacePath);
-        const bDefault = isDefaultWorkspacePath(b.workspacePath);
-        if (aDefault && !bDefault) return -1;
-        if (!aDefault && bDefault) return 1;
-        return a.label.localeCompare(b.label, 'zh-CN', {
-          numeric: true,
-          sensitivity: 'base',
-        });
-      });
-  }, [filteredSessions, sessionLastActivity, workspaceLabels, recentWorkspacePaths]);
+    return (
+      Array.from(groups.entries())
+        .map(([workspacePath, group]) => ({
+          workspacePath,
+          sessions: group.sessions
+            .map((s) => ({
+              session: s,
+              activityMs: sessionLastActivity[s.key] ?? 0,
+            }))
+            // 按活跃时间降序排列
+            .sort((a, b) => b.activityMs - a.activityMs),
+          label: group.label,
+        }))
+        // 默认工作区排在前面，其余按标签排序
+        .sort((a, b) => {
+          const aDefault = isDefaultWorkspacePath(a.workspacePath);
+          const bDefault = isDefaultWorkspacePath(b.workspacePath);
+          if (aDefault && !bDefault) return -1;
+          if (!aDefault && bDefault) return 1;
+          return a.label.localeCompare(b.label, 'zh-CN', {
+            numeric: true,
+            sensitivity: 'base',
+          });
+        })
+    );
+  }, [
+    filteredSessions,
+    sessionLastActivity,
+    workspaceLabels,
+    recentWorkspacePaths,
+  ]);
 
   /* 收集所有非默认工作区路径进行可用性检查 */
   const nonDefaultWorkspacePaths = useMemo(
@@ -285,8 +309,9 @@ export function Sidebar({
         .filter((p) => !isDefaultWorkspacePath(p)),
     [workspaceSessionGroups],
   );
-  const workspaceAvailability =
-    useWorkspaceAvailability(nonDefaultWorkspacePaths);
+  const workspaceAvailability = useWorkspaceAvailability(
+    nonDefaultWorkspacePaths,
+  );
 
   /* 切换工作区分组展开状态 */
   const toggleWorkspaceGroup = useCallback((workspacePath: string) => {
@@ -764,136 +789,257 @@ export function Sidebar({
                     <HistoryList>
                       {(() => {
                         /* 计算当前工作区可见会话的时间目录分组 */
-                        const catalogEntries: SessionCatalogEntry[] = visibleSessions.map(({ session: s }) => ({
-                          sessionKey: s.key,
-                          title: getHistorySessionLabel(s, sessionLabels),
-                          lastInteractedAt: new Date(
-                            sessionLastActivity[s.key] ?? s.updatedAt ?? Date.now(),
-                          ).toISOString(),
-                          status: s.status,
-                        }));
-                        const catalogGroups = groupSessionsByTime(catalogEntries);
-                        return Array.from(catalogGroups.entries()).map(([label, groupSessions]) =>
-                          groupSessions.length > 0 ? (
-                            <div key={label}>
-                              <div
-                                style={{
-                                  fontSize: 12,
-                                  color: '#8c8c8c',
-                                  padding: '4px 16px',
-                                }}
-                              >
-                                {label}
-                              </div>
-                              {groupSessions.map((entry) => {
-                                const found = visibleSessions.find(
-                                  (vs) => vs.session.key === entry.sessionKey,
-                                );
-                                if (!found) return null;
-                                const { session: s, activityMs: _activityMs } = found;
-                                const agentId = getAgentIdFromSessionKey(s.key);
-                                const agentName = agentNameById[agentId] || agentId;
-                                const channelName = getSessionChannelName(s);
-                                const sessionLabel = getHistorySessionLabel(
-                                  s,
-                                  sessionLabels,
-                                );
-                                const runState = projectSessionRunState(
-                                  s.status,
-                                  s.hasActiveRun ?? false,
-                                );
-                                const editing = editingSessionKey === s.key;
-                                const active =
-                                  activeTab === 'chat' && currentSessionKey === s.key;
+                        const catalogEntries: SessionCatalogEntry[] =
+                          visibleSessions.map(({ session: s }) => ({
+                            sessionKey: s.key,
+                            title: getHistorySessionLabel(s, sessionLabels),
+                            lastInteractedAt: new Date(
+                              sessionLastActivity[s.key] ??
+                                s.updatedAt ??
+                                Date.now(),
+                            ).toISOString(),
+                            status: s.status,
+                          }));
+                        const catalogGroups =
+                          groupSessionsByTime(catalogEntries);
+                        return Array.from(catalogGroups.entries()).map(
+                          ([label, groupSessions]) =>
+                            groupSessions.length > 0 ? (
+                              <div key={label}>
+                                <div
+                                  style={{
+                                    fontSize: 12,
+                                    color: '#8c8c8c',
+                                    padding: '4px 16px',
+                                  }}
+                                >
+                                  {label}
+                                </div>
+                                {groupSessions.map((entry) => {
+                                  const found = visibleSessions.find(
+                                    (vs) => vs.session.key === entry.sessionKey,
+                                  );
+                                  if (!found) return null;
+                                  const {
+                                    session: s,
+                                    activityMs: _activityMs,
+                                  } = found;
+                                  const agentId = getAgentIdFromSessionKey(
+                                    s.key,
+                                  );
+                                  const agentName =
+                                    agentNameById[agentId] || agentId;
+                                  const channelName = getSessionChannelName(s);
+                                  const sessionLabel = getHistorySessionLabel(
+                                    s,
+                                    sessionLabels,
+                                  );
+                                  const runState = projectSessionRunState(s);
+                                  const editing = editingSessionKey === s.key;
+                                  const active =
+                                    activeTab === 'chat' &&
+                                    currentSessionKey === s.key;
 
-                                const hasWorkspacePath = Boolean(s.workspacePath);
-                                const contextMenuItems: MenuProps['items'] = [
-                                  {
-                                    key: 'open-with',
-                                    label: '用外部应用打开',
-                                    onClick: async () => {
-                                      try {
-                                        await hostApi.files.openWith(
-                                          s.workspacePath!,
-                                        );
-                                      } catch {
-                                        message.error('打开文件失败');
-                                      }
+                                  const hasWorkspacePath = Boolean(
+                                    s.workspacePath,
+                                  );
+                                  const contextMenuItems: MenuProps['items'] = [
+                                    {
+                                      key: 'open-with',
+                                      label: '用外部应用打开',
+                                      onClick: async () => {
+                                        try {
+                                          await hostApi.files.openWith(
+                                            s.workspacePath!,
+                                          );
+                                        } catch {
+                                          message.error('打开文件失败');
+                                        }
+                                      },
                                     },
-                                  },
-                                  {
-                                    key: 'reveal',
-                                    label: '在文件管理器中显示',
-                                    onClick: async () => {
-                                      try {
-                                        await hostApi.files.revealInFolder(
-                                          s.workspacePath!,
-                                        );
-                                      } catch {
-                                        message.error(
-                                          '在文件管理器中显示失败',
-                                        );
-                                      }
+                                    {
+                                      key: 'reveal',
+                                      label: '在文件管理器中显示',
+                                      onClick: async () => {
+                                        try {
+                                          await hostApi.files.revealInFolder(
+                                            s.workspacePath!,
+                                          );
+                                        } catch {
+                                          message.error(
+                                            '在文件管理器中显示失败',
+                                          );
+                                        }
+                                      },
                                     },
-                                  },
-                                ];
+                                  ];
 
-                                return (
-                                  <HistoryItemRow key={s.key}>
-                                    {editing ? (
-                                      <HistoryEditRow>
-                                        <HistoryEditInput
-                                          autoFocus
-                                          aria-label="会话名称"
-                                          value={editingLabel}
-                                          onChange={(event) =>
-                                            setEditingLabel(event.target.value)
-                                          }
-                                          onKeyDown={handleRenameKeyDown}
-                                          onBlur={() => void handleSubmitRename()}
-                                          maxLength={50}
-                                        />
-                                        <HistoryActionButton
-                                          title="保存"
-                                          aria-label="保存会话名称"
-                                          onMouseDown={(event) => {
-                                            event.preventDefault();
-                                            void handleSubmitRename();
-                                          }}
+                                  return (
+                                    <HistoryItemRow key={s.key}>
+                                      {editing ? (
+                                        <HistoryEditRow>
+                                          <HistoryEditInput
+                                            autoFocus
+                                            aria-label="会话名称"
+                                            value={editingLabel}
+                                            onChange={(event) =>
+                                              setEditingLabel(
+                                                event.target.value,
+                                              )
+                                            }
+                                            onKeyDown={handleRenameKeyDown}
+                                            onBlur={() =>
+                                              void handleSubmitRename()
+                                            }
+                                            maxLength={50}
+                                          />
+                                          <HistoryActionButton
+                                            title="保存"
+                                            aria-label="保存会话名称"
+                                            onMouseDown={(event) => {
+                                              event.preventDefault();
+                                              void handleSubmitRename();
+                                            }}
+                                          >
+                                            <CheckOutlined
+                                              style={{ fontSize: 12 }}
+                                            />
+                                          </HistoryActionButton>
+                                          <HistoryActionButton
+                                            title="取消"
+                                            aria-label="取消重命名"
+                                            onMouseDown={(event) => {
+                                              event.preventDefault();
+                                              handleCancelRename();
+                                            }}
+                                          >
+                                            <CloseOutlined
+                                              style={{ fontSize: 12 }}
+                                            />
+                                          </HistoryActionButton>
+                                        </HistoryEditRow>
+                                      ) : hasWorkspacePath ? (
+                                        <Dropdown
+                                          menu={{ items: contextMenuItems }}
+                                          trigger={['contextMenu']}
                                         >
-                                          <CheckOutlined style={{ fontSize: 12 }} />
-                                        </HistoryActionButton>
-                                        <HistoryActionButton
-                                          title="取消"
-                                          aria-label="取消重命名"
-                                          onMouseDown={(event) => {
-                                            event.preventDefault();
-                                            handleCancelRename();
-                                          }}
-                                        >
-                                          <CloseOutlined style={{ fontSize: 12 }} />
-                                        </HistoryActionButton>
-                                      </HistoryEditRow>
-                                    ) : hasWorkspacePath ? (
-                                      <Dropdown
-                                        menu={{ items: contextMenuItems }}
-                                        trigger={['contextMenu']}
-                                      >
-                                        <div
-                                          style={{
-                                            display: 'flex',
-                                            flex: 1,
-                                            minWidth: 0,
-                                            alignItems: 'stretch',
-                                          }}
-                                        >
+                                          <div
+                                            style={{
+                                              display: 'flex',
+                                              flex: 1,
+                                              minWidth: 0,
+                                              alignItems: 'stretch',
+                                            }}
+                                          >
+                                            <HistoryItemButton
+                                              $active={active}
+                                              onClick={() =>
+                                                handleSwitchHistorySession(
+                                                  s.key,
+                                                )
+                                              }
+                                              onDoubleClick={() =>
+                                                handleStartRename(s)
+                                              }
+                                              aria-current={
+                                                active ? 'page' : undefined
+                                              }
+                                            >
+                                              <HistoryItemMeta>
+                                                <HistoryAgentBadge>
+                                                  {agentName}
+                                                </HistoryAgentBadge>
+                                                {channelName && (
+                                                  <HistoryChannelBadge
+                                                    title={channelName}
+                                                  >
+                                                    {channelName}
+                                                  </HistoryChannelBadge>
+                                                )}
+                                                <HistoryItemTitle>
+                                                  {renderStatusDot(runState)}
+                                                  {sessionLabel}
+                                                  {/* 专注度指示器：固定图标或最近活跃圆点 */}
+                                                  {isPinned(s.key) ? (
+                                                    <PushpinFilled
+                                                      style={{
+                                                        color: '#1890ff',
+                                                        fontSize: 12,
+                                                        marginLeft: 4,
+                                                        cursor: 'pointer',
+                                                      }}
+                                                      onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        togglePin(s.key);
+                                                      }}
+                                                    />
+                                                  ) : isRecentlyActive(
+                                                      sessionLastActivity[
+                                                        s.key
+                                                      ],
+                                                    ) ? (
+                                                    <span
+                                                      style={{
+                                                        color: '#52c41a',
+                                                        fontSize: 8,
+                                                        marginLeft: 4,
+                                                      }}
+                                                    >
+                                                      ●
+                                                    </span>
+                                                  ) : null}
+                                                </HistoryItemTitle>
+                                              </HistoryItemMeta>
+                                              {s.lastMessagePreview && (
+                                                <HistoryItemPreview>
+                                                  {s.lastMessagePreview}
+                                                </HistoryItemPreview>
+                                              )}
+                                            </HistoryItemButton>
+                                            <HistoryItemActions>
+                                              <HistoryActionButton
+                                                title="重命名"
+                                                aria-label={`重命名 ${sessionLabel}`}
+                                                onClick={(event) => {
+                                                  event.stopPropagation();
+                                                  handleStartRename(s);
+                                                }}
+                                              >
+                                                <EditOutlined
+                                                  style={{ fontSize: 12 }}
+                                                />
+                                              </HistoryActionButton>
+                                              <HistoryActionButton
+                                                title="删除"
+                                                aria-label={`删除 ${sessionLabel}`}
+                                                onClick={(event) => {
+                                                  event.stopPropagation();
+                                                  handleDeleteHistorySession(
+                                                    s,
+                                                    sessionLabel,
+                                                  );
+                                                }}
+                                              >
+                                                <DeleteOutlined
+                                                  style={{ fontSize: 12 }}
+                                                />
+                                              </HistoryActionButton>
+                                            </HistoryItemActions>
+                                          </div>
+                                        </Dropdown>
+                                      ) : (
+                                        <>
                                           <HistoryItemButton
                                             $active={active}
                                             onClick={() =>
                                               handleSwitchHistorySession(s.key)
                                             }
-                                            onDoubleClick={() => handleStartRename(s)}
-                                            aria-current={active ? 'page' : undefined}
+                                            onDoubleClick={() =>
+                                              handleStartRename(s)
+                                            }
+                                            aria-current={
+                                              active ? 'page' : undefined
+                                            }
                                           >
                                             <HistoryItemMeta>
                                               <HistoryAgentBadge>
@@ -912,14 +1058,29 @@ export function Sidebar({
                                                 {/* 专注度指示器：固定图标或最近活跃圆点 */}
                                                 {isPinned(s.key) ? (
                                                   <PushpinFilled
-                                                    style={{ color: '#1890ff', fontSize: 12, marginLeft: 4, cursor: 'pointer' }}
+                                                    style={{
+                                                      color: '#1890ff',
+                                                      fontSize: 12,
+                                                      marginLeft: 4,
+                                                      cursor: 'pointer',
+                                                    }}
                                                     onClick={(e) => {
                                                       e.stopPropagation();
                                                       togglePin(s.key);
                                                     }}
                                                   />
-                                                ) : isRecentlyActive(sessionLastActivity[s.key]) ? (
-                                                  <span style={{ color: '#52c41a', fontSize: 8, marginLeft: 4 }}>●</span>
+                                                ) : isRecentlyActive(
+                                                    sessionLastActivity[s.key],
+                                                  ) ? (
+                                                  <span
+                                                    style={{
+                                                      color: '#52c41a',
+                                                      fontSize: 8,
+                                                      marginLeft: 4,
+                                                    }}
+                                                  >
+                                                    ●
+                                                  </span>
                                                 ) : null}
                                               </HistoryItemTitle>
                                             </HistoryItemMeta>
@@ -938,7 +1099,9 @@ export function Sidebar({
                                                 handleStartRename(s);
                                               }}
                                             >
-                                              <EditOutlined style={{ fontSize: 12 }} />
+                                              <EditOutlined
+                                                style={{ fontSize: 12 }}
+                                              />
                                             </HistoryActionButton>
                                             <HistoryActionButton
                                               title="删除"
@@ -956,86 +1119,13 @@ export function Sidebar({
                                               />
                                             </HistoryActionButton>
                                           </HistoryItemActions>
-                                        </div>
-                                      </Dropdown>
-                                    ) : (
-                                      <>
-                                        <HistoryItemButton
-                                          $active={active}
-                                          onClick={() =>
-                                            handleSwitchHistorySession(s.key)
-                                          }
-                                          onDoubleClick={() => handleStartRename(s)}
-                                          aria-current={active ? 'page' : undefined}
-                                        >
-                                          <HistoryItemMeta>
-                                            <HistoryAgentBadge>
-                                              {agentName}
-                                            </HistoryAgentBadge>
-                                            {channelName && (
-                                              <HistoryChannelBadge
-                                                title={channelName}
-                                              >
-                                                {channelName}
-                                              </HistoryChannelBadge>
-                                            )}
-                                            <HistoryItemTitle>
-                                              {renderStatusDot(runState)}
-                                              {sessionLabel}
-                                              {/* 专注度指示器：固定图标或最近活跃圆点 */}
-                                              {isPinned(s.key) ? (
-                                                <PushpinFilled
-                                                  style={{ color: '#1890ff', fontSize: 12, marginLeft: 4, cursor: 'pointer' }}
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    togglePin(s.key);
-                                                  }}
-                                                />
-                                              ) : isRecentlyActive(sessionLastActivity[s.key]) ? (
-                                                <span style={{ color: '#52c41a', fontSize: 8, marginLeft: 4 }}>●</span>
-                                              ) : null}
-                                            </HistoryItemTitle>
-                                          </HistoryItemMeta>
-                                          {s.lastMessagePreview && (
-                                            <HistoryItemPreview>
-                                              {s.lastMessagePreview}
-                                            </HistoryItemPreview>
-                                          )}
-                                        </HistoryItemButton>
-                                        <HistoryItemActions>
-                                          <HistoryActionButton
-                                            title="重命名"
-                                            aria-label={`重命名 ${sessionLabel}`}
-                                            onClick={(event) => {
-                                              event.stopPropagation();
-                                              handleStartRename(s);
-                                            }}
-                                          >
-                                            <EditOutlined style={{ fontSize: 12 }} />
-                                          </HistoryActionButton>
-                                          <HistoryActionButton
-                                            title="删除"
-                                            aria-label={`删除 ${sessionLabel}`}
-                                            onClick={(event) => {
-                                              event.stopPropagation();
-                                              handleDeleteHistorySession(
-                                                s,
-                                                sessionLabel,
-                                              );
-                                            }}
-                                          >
-                                            <DeleteOutlined
-                                              style={{ fontSize: 12 }}
-                                            />
-                                          </HistoryActionButton>
-                                        </HistoryItemActions>
-                                      </>
-                                    )}
-                                  </HistoryItemRow>
-                                );
-                              })}
-                            </div>
-                          ) : null,
+                                        </>
+                                      )}
+                                    </HistoryItemRow>
+                                  );
+                                })}
+                              </div>
+                            ) : null,
                         );
                       })()}
                       {hiddenCount > 0 && (

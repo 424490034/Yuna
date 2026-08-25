@@ -4,6 +4,52 @@ import { shouldIncludeSessionInSidebarList } from './session-key-utils';
 
 export type { GatewaySessionsChangedPayload } from './types';
 
+/* ── 会话目录条目 ── */
+
+export type SessionCatalogEntry = {
+  sessionKey: string;
+  title: string;
+  lastInteractedAt: string;
+  status?: string;
+};
+
+/* 按时间分组会话（今天/昨天/本周/上周/本月/更早） */
+export function groupSessionsByTime(entries: SessionCatalogEntry[]): Map<string, SessionCatalogEntry[]> {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const yesterday = today - 86_400_000;
+  const thisWeek = today - now.getDay() * 86_400_000;
+  const lastWeek = thisWeek - 7 * 86_400_000;
+  const thisMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+
+  const groups = new Map<string, SessionCatalogEntry[]>();
+
+  for (const entry of entries) {
+    const ts = new Date(entry.lastInteractedAt).getTime();
+    let label: string;
+
+    if (ts >= today) {
+      label = '今天';
+    } else if (ts >= yesterday) {
+      label = '昨天';
+    } else if (ts >= thisWeek) {
+      label = '本周';
+    } else if (ts >= lastWeek) {
+      label = '上周';
+    } else if (ts >= thisMonth) {
+      label = '本月';
+    } else {
+      label = '更早';
+    }
+
+    const group = groups.get(label) ?? [];
+    group.push(entry);
+    groups.set(label, group);
+  }
+
+  return groups;
+}
+
 export type NormalizedSessionPatch = {
   key: string;
   values: Partial<ChatSession>;
