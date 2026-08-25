@@ -143,6 +143,11 @@ function toErrorDiagnostic(error: unknown): {
 // patch both the manifest AND the compiled JS so the Gateway accepts them.
 const MANIFEST_ID_FIXES: Record<string, string> = {
   'wecom-openclaw-plugin': 'wecom',
+  // @larksuite/openclaw-lark 上游以 "openclaw-lark" 发布，YuanX 以
+  // "feishu-openclaw-plugin" 作为规范 id（清单/JS 入口/package.json channel.id 统一）。
+  // 运行时校验 plugin id mismatch 时要求三者一致，漏改 package.json 会导致
+  // startup migration 的 missing-plugin 修复尝试重装而失败。
+  'openclaw-lark': 'feishu-openclaw-plugin',
 };
 
 /**
@@ -214,6 +219,21 @@ export function fixupPluginManifest(targetDir: string): void {
     if (install?.npmSpec === '@wecom/wecom') {
       install.npmSpec = '@wecom/wecom-openclaw-plugin';
       modified = true;
+    }
+
+    // Unify the npm package's channel.id with the canonical plugin id.
+    // The Gateway reads package.json channel metadata when validating/repairing
+    // configured channel plugins; a leftover upstream id (e.g. "openclaw-lark")
+    // vs the effective id ("feishu-openclaw-plugin") triggers a plugin id
+    // mismatch during startup migration's missing-plugin repair.
+    const pkgOpenClaw = pkg.openclaw as Record<string, unknown> | undefined;
+    const channel = pkgOpenClaw?.channel as { id?: string } | undefined;
+    const fixedChannelId =
+      typeof channel?.id === 'string' ? MANIFEST_ID_FIXES[channel.id] : undefined;
+    if (pkgOpenClaw && channel && typeof channel.id === 'string' && fixedChannelId) {
+      pkgOpenClaw.channel = { ...channel, id: fixedChannelId };
+      modified = true;
+      logger.info(`[plugin] Unified package.json channel id: ${channel.id} → ${fixedChannelId}`);
     }
 
     if (modified) {
@@ -329,11 +349,13 @@ const TRUSTED_OFFICIAL_EXTENSION_PLUGINS: Record<string, TrustedOfficialExtensio
   // @larksuite/openclaw-lark 2026.7.9 声明 ./dist/index.js 为 `main`，
   // 但运行时入口发布为 ./index.js。OpenClaw 2026.7.1 在 post-core 冒烟检查中
   // 拒绝旧的受管 npm 记录。让 YuanX 的完整镜像成为规范的 path-owned payload。
+  // 规范 id 统一为 feishu-openclaw-plugin（与配置/manifest/清单一致），
+  // 上游 openclaw-lark 降级为 legacy 别名，保证 SQLite 记录 key 与配置一致。
   'feishu-openclaw-plugin': {
     npmName: '@larksuite/openclaw-lark',
-    pluginId: 'openclaw-lark',
+    pluginId: 'feishu-openclaw-plugin',
     recordSource: 'path',
-    legacyPluginIds: ['feishu-openclaw-plugin', 'feishu'],
+    legacyPluginIds: ['openclaw-lark', 'feishu'],
   },
   whatsapp: { npmName: '@openclaw/whatsapp' },
   discord: { npmName: '@openclaw/discord' },

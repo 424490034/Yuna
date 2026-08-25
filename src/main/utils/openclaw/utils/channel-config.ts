@@ -26,7 +26,8 @@ const WECOM_PLUGIN_ID = 'wecom';
 const DINGTALK_PLUGIN_ID = 'dingtalk';
 const WECHAT_PLUGIN_ID = OPENCLAW_WECHAT_CHANNEL_TYPE;
 // info 飞书插件 ID 候选列表，用于动态解析实际安装的飞书插件 ID
-const FEISHU_PLUGIN_ID_CANDIDATES = ['openclaw-lark', 'feishu-openclaw-plugin'] as const;
+// 规范 id 统一为 feishu-openclaw-plugin，openclaw-lark 仅为历史/上游别名
+const FEISHU_PLUGIN_ID_CANDIDATES = ['feishu-openclaw-plugin', 'openclaw-lark'] as const;
 const DEFAULT_ACCOUNT_ID = 'default';
 // info 顶层 schema (additionalProperties:false) 不包含 `defaultAccount` 的渠道集合。
 // 这些渠道仍使用多账号 `accounts` 映射，但在持久化前剥离 `defaultAccount`，

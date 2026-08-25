@@ -404,9 +404,10 @@ async function discoverAgentIds(): Promise<string[]> {
 // config 读写统一走 config-delivery（mutateOpenClawConfig / readOpenClawConfigSnapshot），
 // 文件路径解析收敛到 gateway/config-delivery.ts 内部，本模块不再直接拼路径写盘。
 // info feishu 插件 ID 候选列表（使用外部 @larksuite/openclaw-lark，不使用内置 feishu）
+// 规范 id 统一为 feishu-openclaw-plugin，openclaw-lark 仅为历史/上游别名
 const FEISHU_PLUGIN_ID_CANDIDATES = [
-  'openclaw-lark',
   'feishu-openclaw-plugin',
+  'openclaw-lark',
 ] as const;
 const VALID_COMPACTION_MODES = new Set(['default', 'safeguard']);
 /** Matches OpenClaw's 200k+ context-window recommendation (see backfillCompactionReserveTokensFloor). */

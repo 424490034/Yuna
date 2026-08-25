@@ -243,6 +243,22 @@ function patchPluginId(pluginDir, expectedId) {
       fs.writeFileSync(entryPath, content, 'utf8');
     }
   }
+
+  // Patch package.json openclaw.channel.id so the npm package's channel metadata
+  // matches the canonical plugin id. The Gateway reads this when validating /
+  // repairing configured channel plugins, so a leftover upstream id (e.g.
+  // "openclaw-lark") vs the effective id ("feishu-openclaw-plugin") breaks startup.
+  const channel = pkg.openclaw?.channel;
+  if (channel && typeof channel.id === 'string') {
+    for (const [wrongId, correctId] of Object.entries(ID_FIXES)) {
+      if (correctId !== expectedId) continue;
+      if (channel.id === wrongId) {
+        channel.id = correctId;
+        fs.writeFileSync(pkgJsonPath, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
+        echo`   🩹 Patching package.json channel id: "${wrongId}" → "${correctId}"`;
+      }
+    }
+  }
 }
 
 echo`📦 Bundling OpenClaw plugin mirrors...`;
