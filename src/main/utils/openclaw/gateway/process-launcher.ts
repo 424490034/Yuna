@@ -133,7 +133,8 @@ export async function launchGatewayProcess(options: {
   );
   const lastSpawnSummary = `mode=${mode}, entry="${entryScript}", args="${options.sanitizeSpawnArgs(gatewayArgs).join(' ')}", cwd="${openclawDir}"`;
 
-  const runtimeEnv = { ...buildGatewayRuntimeEnv(), ...forkEnv };
+  // info 运行时环境变量优先级最高（不可被用户 forkEnv 覆盖），再叠加用户配置
+  const runtimeEnv = { ...forkEnv, ...buildGatewayRuntimeEnv() };
 
   // 为 OpenClaw bundled-runtime-deps 机制提供 npm 路径
   // OpenClaw 从 process.execPath 推算 npm 位置，Electron 环境下全部失败

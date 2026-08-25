@@ -211,6 +211,8 @@ export class GatewayManager extends EventEmitter {
   private static readonly GATEWAY_READY_FALLBACK_PROBE_DELAYS_MS = [1_500, 3_000, 5_000, 8_000, 12_000, 30_000] as const;
   private lastRestartAt = 0;
   private watchdogTimer: NodeJS.Timeout | null = null;
+  // info watchdog 首次探测延迟句柄，stop 时需要取消防止幽灵探测
+  private watchdogStartupTimer: NodeJS.Timeout | null = null;
   private watchdogConsecutiveFailures = 0;
   private watchdogLastHealthyAt = Date.now();
   private watchdogRestartPending = false;
@@ -229,6 +231,10 @@ export class GatewayManager extends EventEmitter {
   private gatewayReadyFallbackTimer: NodeJS.Timeout | null = null;
   private gatewayReadyFallbackAttempt = 0;
   private upgradeSnapshotCleanupAttempted = false;
+  // info 本次 start() 内最近一次 spawn 时间（0 表示尚未 spawn，用于识别 1012 恢复场景）
+  private startSpawnedAt = 0;
+  // info 最近一条已记录的 stderr 内容，用于相邻重复行去重
+  private lastStderrLine = '';
   // info 系统睡眠唤醒宽限期：唤醒后 Gateway 需要恢复时间，期间暂停探针判死
   private static readonly RESUME_GRACE_MS = 120_000;
   private powerListenersRegistered = false;
@@ -421,6 +427,8 @@ export class GatewayManager extends EventEmitter {
     logger.info(`Gateway start requested (port=${this.status.port})`);
     this.lastSpawnSummary = null;
     this.shouldReconnect = true;
+    // info 重置 spawn 时间戳，用于区分冷启动与 1012 进程内恢复场景
+    this.startSpawnedAt = 0;
 
     // Lazily load device identity (async file I/O + key generation).
     // Must happen before connect() which uses the identity for the handshake.
@@ -443,7 +451,8 @@ export class GatewayManager extends EventEmitter {
     this.capabilityMonitor.reset();
     this.setStatus({
       state: 'starting',
-      reconnectAttempts: 0,
+      // info 展示真实重连计数而非恒 0，避免状态误导
+      reconnectAttempts: this.reconnectAttempts,
       gatewayReady: false,
     });
     this.resetGatewayReadyFallback();
@@ -484,7 +493,8 @@ export class GatewayManager extends EventEmitter {
           this.lifecycleController.assert(startEpoch, phase);
         },
         findExistingGateway: async (port) => {
-          return await findExistingGatewayProcess({ port });
+          // info 动态读取当前进程 pid，重试迭代中刚 spawn 的 Gateway 不会被误判为孤儿杀掉
+          return await findExistingGatewayProcess({ port, ownedPid: this.process?.pid });
         },
         connect: async (port, externalToken) => {
           await this.connect(port, externalToken);
@@ -494,6 +504,10 @@ export class GatewayManager extends EventEmitter {
           // (e.g. after a self-restart code=1012), keep ownership so that
           // stop() can still terminate the process during a restart() cycle.
           const isOwnProcess = this.process?.pid != null && this.ownsProcess;
+          if (isOwnProcess) {
+            // info 1012 自恢复成功等价于完成一次重启，记录时间供 deferred-restart 丢弃过期请求
+            this.restartController.recordRestartCompleted();
+          }
           if (!isOwnProcess) {
             this.ownsProcess = false;
             this.setStatus({ pid: undefined });
@@ -502,17 +516,33 @@ export class GatewayManager extends EventEmitter {
           this.startHealthCheck();
         },
         waitForPortFree: async (port) => {
-          await waitForPortFree(port);
+          // info 启动路径超时抛错，端口被占时受控重试而非 spawn 后 EADDRINUSE 崩溃
+          await waitForPortFree(port, 30000, { throwOnTimeout: true });
         },
         startProcess: async () => {
           await this.startProcess();
+          this.startSpawnedAt = Date.now();
         },
         /** 等待 Gateway 进程就绪，独立于 connect 步骤 */
         waitForReady: async (port) => {
+          // info 1012 进程内重启通常数秒内恢复：自有进程存活时不占用冷启动 2400 次预算
+          const recoveringOwnedProcess =
+            this.startSpawnedAt === 0 && this.process?.pid != null && this.ownsProcess;
           await waitForGatewayReady({
             port,
             getProcessExitCode: () => this.processExitCode,
+            ...(recoveringOwnedProcess ? { retries: 50 } : {}),
           });
+        },
+        // info 1012 恢复失败时终止僵死自有进程（进程存活但不再服务 WS）
+        terminateStaleOwnedProcess: async () => {
+          const shouldReconnect = this.shouldReconnect;
+          this.shouldReconnect = false;
+          try {
+            await this.forceTerminateOwnedProcessForQuit();
+          } finally {
+            this.shouldReconnect = shouldReconnect;
+          }
         },
         onConnectedToManagedGateway: () => {
           this.startHealthCheck();
@@ -729,11 +759,20 @@ export class GatewayManager extends EventEmitter {
     try {
       await this.restartInFlight;
       this.restartGovernor.recordExecuted();
+      // info 记录重启完成时间，供 deferred-restart 丢弃过期请求
+      this.restartController.recordRestartCompleted();
       const observability = this.restartGovernor.getObservability();
       logger.info(
         `[gateway-refresh] mode=restart result=applied pidBefore=${pidBefore ?? 'n/a'} pidAfter=${this.status.pid ?? 'n/a'} ` +
           `suppressed=${observability.suppressed_total} executed=${observability.executed_total} circuitOpenUntil=${observability.circuit_open_until}`,
       );
+    } catch (error) {
+      // info restart 中 start 失败时恢复自愈能力：stop() 已置 shouldReconnect=false，
+      // 不恢复会导致 Gateway 永久停留在 error 态不再自动恢复
+      logger.error('Gateway restart failed, restoring auto-reconnect recovery:', error);
+      this.shouldReconnect = true;
+      this.scheduleReconnect();
+      throw error;
     } finally {
       this.restartInFlight = null;
       this.restartController.flushDeferredRestart(
@@ -967,7 +1006,9 @@ export class GatewayManager extends EventEmitter {
 
     // info 首次探测延迟 30 秒，避免与 Gateway 初始化竞争
     const initialDelay = 30_000;
-    setTimeout(() => {
+    // info 保存延迟句柄：stop() 发生在延迟窗口内时必须取消，否则幽灵 watchdog 会在 stopped 态持续探测
+    this.watchdogStartupTimer = setTimeout(() => {
+      this.watchdogStartupTimer = null;
       void this.runWatchdogProbe();
       this.watchdogTimer = setInterval(
         () => void this.runWatchdogProbe(),
@@ -987,10 +1028,18 @@ export class GatewayManager extends EventEmitter {
       this.watchdogRestartTimer = null;
     }
 
+    // info 清除启动延迟句柄，防止 stop 后 watchdog 仍被拉起
+    if (this.watchdogStartupTimer) {
+      clearTimeout(this.watchdogStartupTimer);
+      this.watchdogStartupTimer = null;
+    }
+
     if (this.watchdogTimer) {
       clearInterval(this.watchdogTimer);
       this.watchdogTimer = null;
     }
+    // info 重置失败计数，避免下次启动继承旧计数立即触发重启
+    this.watchdogConsecutiveFailures = 0;
   }
 
   /**
@@ -1239,6 +1288,9 @@ export class GatewayManager extends EventEmitter {
         recordGatewayStartupStderrLine(this.recentStartupStderrLines, line);
         const classified = classifyGatewayStderrMessage(line);
         if (classified.level === 'drop') return;
+        // info 相邻重复行去重，避免 Gateway 报错刷屏产生日志洪水
+        if (classified.normalized === this.lastStderrLine) return;
+        this.lastStderrLine = classified.normalized;
         if (classified.level === 'debug') {
           logger.debug(`[Gateway stderr] ${classified.normalized}`);
           return;
@@ -1311,6 +1363,8 @@ export class GatewayManager extends EventEmitter {
       pendingRequests: this.pendingRequests,
       /** 传入进程退出码检测，避免 Gateway 进程已退出时仍无效重试 */
       getProcessExitCode: () => this.processExitCode,
+      /** info 内层重试前校验生命周期：stop() 置为 stopped 后 stale 连接流程立即中止 */
+      shouldAbortRetry: () => this.status.state === 'stopped',
       /**
        * waitForGatewayReady 已经确认 Gateway 在监听，跳过连接前的额外探测
        * 避免探测超时增加不必要的延迟
@@ -1379,9 +1433,21 @@ export class GatewayManager extends EventEmitter {
       },
       onCloseAfterHandshake: (code) => {
         this.connectionMonitor.clear();
+        // info WS 关闭时同步停止 watchdog，避免 stopped 态探测触发多余重启
+        this.stopWatchdog();
         this.lastSocketCloseAt = Date.now();
         this.lastSocketCloseCode = code;
         this.capabilityMonitor.reset();
+        // info 1012 = Gateway 进程内重启，在途 RPC 不可能收到响应，立即拒绝避免批量 30s 超时卡顿
+        if (code === 1012) {
+          for (const id of [...this.pendingRequests.keys()]) {
+            rejectPendingGatewayRequest(
+              this.pendingRequests,
+              id,
+              new Error('Gateway service restart'),
+            );
+          }
+        }
         if (this.status.state === 'running') {
           this.setStatus({ state: 'stopped' });
           // 在 Windows 上，跳过 WS 关闭触发的重连。Gateway 是本地子进程，
@@ -1403,7 +1469,8 @@ export class GatewayManager extends EventEmitter {
   private handleMessage(message: unknown): void {
     this.connectionMonitor.markAlive('message');
     this.lastAliveAt = Date.now();
-    this.consecutiveRpcFailures = 0;
+    // info consecutiveRpcFailures 仅在真实 RPC 成功（recordRpcSuccess）时清零，
+    // 任意 WS 消息（含 tick）不应清零，否则 RPC 故障诊断字段失真
 
     if (typeof message !== 'object' || message === null) {
       logger.debug('Received non-object Gateway message');

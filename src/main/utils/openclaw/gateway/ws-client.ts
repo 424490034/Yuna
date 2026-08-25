@@ -468,6 +468,8 @@ export async function connectGatewaySocket(options: {
   totalTimeoutMs?: number;
   /** 获取 Gateway 进程退出码，用于在重试时检测进程是否已退出 */
   getProcessExitCode?: () => number | null;
+  /** info 每次内层重试前调用，返回 true 表示生命周期已被取代（如 stop()），应中止连接 */
+  shouldAbortRetry?: () => boolean;
 }): Promise<WebSocket> {
   const maxRetries = options.maxRetries ?? 1000;
   // info 增加重试间隔到 1000ms，避免连接风暴淹没 Gateway
@@ -481,6 +483,11 @@ export async function connectGatewaySocket(options: {
       throw new Error(
         `Gateway connection timed out after ${totalTimeoutMs}ms (${attempt - 1} attempts)`,
       );
+    }
+
+    // info 内层重试也校验生命周期：stop() 后 stale 连接流程须立即中止，不能等满 120s 预算
+    if (options.shouldAbortRetry?.()) {
+      throw new Error('Gateway connection aborted: lifecycle superseded');
     }
 
     /** 检查 Gateway 进程是否已退出，避免无效重试 */
