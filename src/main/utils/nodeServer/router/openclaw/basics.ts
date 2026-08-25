@@ -177,6 +177,9 @@ import {
   setWorkspaceLabel,
 } from '../../server/openclaw/settings/workspaceLabels';
 
+// Diagnostics
+import OpenClawDiagnosticsAcpTraceFunc, { snapshot as OpenClawDiagnosticsAcpTraceSnapshotFunc } from '../../server/openclaw/diagnostics/acpTrace';
+
 export default {
   // Gateway
   [NodeIPCServerUrl.OpenClawGatewayStart]: OpenClawGatewayStartFunc,
@@ -404,4 +407,8 @@ export default {
   // Settings
   [NodeIPCServerUrl.OpenClawSettingsWorkspaceLabels]: getWorkspaceLabels,
   [NodeIPCServerUrl.OpenClawSettingsSetWorkspaceLabel]: setWorkspaceLabel,
+
+  // Diagnostics
+  [NodeIPCServerUrl.OpenClawDiagnosticsRecordAcpTrace]: OpenClawDiagnosticsAcpTraceFunc,
+  [NodeIPCServerUrl.OpenClawDiagnosticsAcpTraceSnapshot]: OpenClawDiagnosticsAcpTraceSnapshotFunc,
 };

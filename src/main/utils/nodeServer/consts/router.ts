@@ -1317,6 +1317,10 @@ export enum NodeIPCServerUrl {
   OpenClawSettingsWorkspaceLabels = '/openclaw/settings/workspaceLabels',
   OpenClawSettingsSetWorkspaceLabel = '/openclaw/settings/setWorkspaceLabel',
 
+  // info 诊断 ACP 链路追踪（渲染侧上报与快照查询）
+  OpenClawDiagnosticsRecordAcpTrace = '/openclaw/diagnostics/recordAcpTrace',
+  OpenClawDiagnosticsAcpTraceSnapshot = '/openclaw/diagnostics/acpTraceSnapshot',
+
   // info TOTP 鉴权模块
   AuthTotpBind = '/auth/totp/bind',
   AuthTotpBindVerify = '/auth/totp/bind/verify',

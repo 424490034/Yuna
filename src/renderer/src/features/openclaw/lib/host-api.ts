@@ -328,7 +328,7 @@ export function getHostApiBase(): string {
  *   - ACP chat ops → POST `/openclaw/acp/*` (NodeIPCServerUrl.ACPLoadSession & co.)
  *   - sessions.history → POST `/openclaw/sessions/history`
  *   - media.thumbnails / media.saveImage → POST `/openclaw/files/thumbnails|saveImage`
- *   - diagnostics.recordAcpTrace → not yet wired (throws HostApiNotImplementedError)
+ *   - diagnostics.recordAcpTrace / acpTrace → POST `/openclaw/diagnostics/recordAcpTrace|acpTraceSnapshot`
  *   - files.resolveAttachment / openAttachment → POST `/openclaw/files/resolveAttachment|openAttachment`
  *
  * The not-yet-wired methods make the gap explicit so that compilation succeeds
@@ -432,13 +432,10 @@ export const hostApi = {
       ),
   },
   diagnostics: {
-    recordAcpTrace: (_input: AcpTraceRecordPayload): Promise<void> => {
-      // No yuan IPC endpoint yet — surface a typed error if invoked.
-      notImplemented('diagnostics', 'recordAcpTrace');
-    },
-    acpTrace: (): Promise<AcpTraceSnapshot> => {
-      notImplemented('diagnostics', 'acpTrace');
-    },
+    recordAcpTrace: (input: AcpTraceRecordPayload): Promise<void> =>
+      postIpcHttp('/openclaw/diagnostics/recordAcpTrace', input),
+    acpTrace: (): Promise<AcpTraceSnapshot> =>
+      postIpcHttp<AcpTraceSnapshot>('/openclaw/diagnostics/acpTraceSnapshot', {}),
   },
   files: {
     resolveWorkspaceContext: (
