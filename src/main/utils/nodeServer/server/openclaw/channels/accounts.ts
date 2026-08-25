@@ -5,6 +5,7 @@ import {
   type ConfiguredChannelAccounts,
 } from '../../../../openclaw/utils/channel-config';
 import { listAgentsSnapshot } from '../../../../openclaw/utils/agent-config';
+import type { LogicFuncProps } from '../../../router';
 
 /** 渠道连接状态类型 */
 type ChannelConnectionStatus = 'connected' | 'connecting' | 'degraded' | 'disconnected' | 'error';
@@ -95,8 +96,18 @@ function pickOverallStatus(accounts: RuntimeAccount[]): ChannelConnectionStatus 
   return 'disconnected';
 }
 
-/** 获取渠道账户信息（混合实现：本地配置 + Gateway RPC，参考 YuanX） */
-export default async function () {
+/** 获取渠道账户信息（混合实现：本地配置 + Gateway RPC，参考 YuanX）
+ * 支持 GET query 参数 mode=config（仅读文件配置，不 probe 运行时）与 probe=true/false */
+export default async function ({
+  requestBody,
+}: LogicFuncProps<Record<string, unknown>, unknown>) {
+  const query = (requestBody.query || {}) as {
+    mode?: string;
+    probe?: string;
+  };
+  const configOnly = query.mode === 'config';
+  const probe = !configOnly && query.probe === 'true';
+
   const [configuredChannels, configuredAccounts, agentsSnapshot] = await Promise.all([
     listConfiguredChannels().catch(() => [] as string[]),
     listConfiguredChannelAccounts().catch(() => ({} as Record<string, ConfiguredChannelAccounts>)),
@@ -104,13 +115,16 @@ export default async function () {
   ]);
 
   let gatewayStatus: GatewayChannelStatus | null = null;
-  try {
-    const manager = getGatewayManager();
-    if (manager.isConnected()) {
-      gatewayStatus = await manager.rpc('channels.status', { probe: true }) as GatewayChannelStatus;
+  /* config 模式跳过运行时 probe，避免保存后 Gateway 重启期间读取到过时运行时状态 */
+  if (!configOnly) {
+    try {
+      const manager = getGatewayManager();
+      if (manager.isConnected()) {
+        gatewayStatus = await manager.rpc('channels.status', { probe }) as GatewayChannelStatus;
+      }
+    } catch {
+      gatewayStatus = null;
     }
-  } catch {
-    gatewayStatus = null;
   }
 
   const channelTypes = new Set<string>([

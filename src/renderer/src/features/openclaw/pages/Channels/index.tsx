@@ -147,6 +147,27 @@ function removeDeletedTarget(
   return groups.filter((group) => group.channelType !== target.channelType);
 }
 
+/* 页面数据获取选项 */
+type FetchPageDataOptions = {
+  /* 是否强制探活运行时状态 */
+  probe?: boolean;
+  /* 仅读取文件配置视图（跳过运行时 probe），保存/删除后用于快速收敛 */
+  configOnly?: boolean;
+};
+
+/* 合并并发拉取选项：probe 任一为 true 则探活；configOnly 需全部为 true 才生效 */
+function mergeFetchOptions(
+  base?: FetchPageDataOptions | null,
+  incoming?: FetchPageDataOptions,
+): FetchPageDataOptions {
+  if (!base) return incoming ?? {};
+  if (!incoming) return base;
+  return {
+    probe: Boolean(base?.probe) || Boolean(incoming?.probe),
+    configOnly: Boolean(base?.configOnly) && Boolean(incoming?.configOnly),
+  };
+}
+
 /* 主页面组件 */
 export function Channels() {
   /* 消息提示 */
@@ -258,7 +279,7 @@ export function Channels() {
       setDiagnosticsSnapshot(null);
       setShowDiagnostics(false);
       success('网关重启已触发');
-      void fetchPageDataRef.current();
+      void fetchPageDataRef.current({ probe: true });
     } catch (restartError) {
       error(`网关重启失败: ${String(restartError)}`);
     }
@@ -301,6 +322,12 @@ export function Channels() {
   const [channelGroups, setChannelGroups] = useState<ChannelGroupItem[]>([]);
   /* Agent 列表 */
   const [agents, setAgents] = useState<AgentItem[]>([]);
+  /* 渠道分组数据 ref（供 fetchPageData 判断是否有数据，避免依赖） */
+  const channelGroupsRef = useRef<ChannelGroupItem[]>([]);
+  channelGroupsRef.current = channelGroups;
+  /* Agent 列表 ref */
+  const agentsRef = useRef<AgentItem[]>([]);
+  agentsRef.current = agents;
   /* 是否显示配置弹窗 */
   const [showConfigModal, setShowConfigModal] = useState(false);
   /* 选中的渠道类型 */
@@ -329,65 +356,157 @@ export function Channels() {
   /* 支持的渠道类型列表 */
   const displayedChannelTypes = getPrimaryChannels();
 
-  /* 获取页面数据 */
-  const fetchPageData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [channelsRes, agentsRes] = await Promise.all([
-        fetchChannelAccountsRef.current() as Promise<{
-          data: ChannelAccountsResponse;
-        }>,
-        fetchAgentListRef.current() as Promise<{ data: AgentsListResponse }>,
-      ]);
+  /* 页面数据拉取是否进行中（用于并发调用合并） */
+  const fetchInFlightRef = useRef(false);
+  /* 并发期间的排队选项（合并后待当前请求完成再执行） */
+  const queuedFetchOptionsRef = useRef<FetchPageDataOptions | null>(null);
+  /* 收敛刷新定时器列表（卸载时清理） */
+  const convergenceRefreshTimersRef = useRef<number[]>([]);
 
-      const channelsData = channelsRes.data;
-      const agentsData = agentsRes.data;
-
-      if (!channelsData.success) {
-        throw new Error(channelsData.error || 'Failed to load channels');
+  /* 获取页面数据（支持 configOnly/probe 选项；并发调用自动合并选项；有数据时不闪 loading） */
+  const fetchPageData = useCallback(
+    async (options?: FetchPageDataOptions) => {
+      if (fetchInFlightRef.current) {
+        queuedFetchOptionsRef.current = mergeFetchOptions(
+          queuedFetchOptionsRef.current,
+          options,
+        );
+        return;
       }
-
-      if (!agentsData.success) {
-        throw new Error(agentsData.error || 'Failed to load agents');
+      fetchInFlightRef.current = true;
+      const probe = options?.probe === true;
+      const configOnly = options?.configOnly === true;
+      /* 仅首次加载显示 loading（stale-while-revalidate，收敛刷新不闪屏） */
+      const hasData =
+        channelGroupsRef.current.length > 0 || agentsRef.current.length > 0;
+      if (!hasData) {
+        setLoading(true);
       }
+      setError(null);
+      try {
+        const [channelsRes, agentsRes] = await Promise.all([
+          fetchChannelAccountsRef.current({
+            params: { mode: configOnly ? 'config' : 'runtime', probe },
+          }) as Promise<{
+            data: ChannelAccountsResponse;
+          }>,
+          fetchAgentListRef.current() as Promise<{ data: AgentsListResponse }>,
+        ]);
 
-      setChannelGroups(channelsData.channels || []);
-      setAgents(
-        (agentsData.agents || []).map((agent) => ({
-          id: agent.id,
-          name: agent.name,
-        })),
-      );
-    } catch (fetchError) {
-      setError(String(fetchError));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+        const channelsData = channelsRes.data;
+        const agentsData = agentsRes.data;
+
+        if (!channelsData.success) {
+          throw new Error(channelsData.error || 'Failed to load channels');
+        }
+
+        if (!agentsData.success) {
+          throw new Error(agentsData.error || 'Failed to load agents');
+        }
+
+        setChannelGroups(channelsData.channels || []);
+        setAgents(
+          (agentsData.agents || []).map((agent) => ({
+            id: agent.id,
+            name: agent.name,
+          })),
+        );
+      } catch (fetchError) {
+        /* 拉取失败保留既有数据，仅记录错误 */
+        setError(String(fetchError));
+      } finally {
+        fetchInFlightRef.current = false;
+        setLoading(false);
+        const queued = queuedFetchOptionsRef.current;
+        if (queued) {
+          queuedFetchOptionsRef.current = null;
+          void fetchPageData(queued);
+        }
+      }
+    },
+    [],
+  );
 
   /* 存储刷新函数引用，避免 useEffect 依赖 useCallback */
   const fetchPageDataRef = useRef(fetchPageData);
   fetchPageDataRef.current = fetchPageData;
 
-  /* 初始化数据 */
+  /* 清除收敛刷新定时器 */
+  const clearConvergenceRefreshTimers = useCallback(() => {
+    convergenceRefreshTimersRef.current.forEach((timerId) => {
+      window.clearTimeout(timerId);
+    });
+    convergenceRefreshTimersRef.current = [];
+  }, []);
+
+  /* 调度渐进收敛刷新：保存/删除后先以文件配置视图快速收敛，再逐步探活运行时状态 */
+  const scheduleConvergenceRefresh = useCallback(() => {
+    clearConvergenceRefreshTimers();
+    /* 渠道适配器在网关重启后需要时间重连，前几轮强制探活，后续轮次降低负载 */
+    [
+      { delay: 1200, probe: true },
+      { delay: 2600, probe: false },
+      { delay: 4500, probe: false },
+      { delay: 7000, probe: false },
+      { delay: 10500, probe: false },
+    ].forEach(({ delay, probe }) => {
+      const timerId = window.setTimeout(() => {
+        void fetchPageDataRef.current({ probe });
+      }, delay);
+      convergenceRefreshTimersRef.current.push(timerId);
+    });
+  }, [clearConvergenceRefreshTimers]);
+
+  /* 收敛刷新函数引用（供 useEffect 使用，避免依赖 useCallback） */
+  const scheduleConvergenceRefreshRef = useRef(scheduleConvergenceRefresh);
+  scheduleConvergenceRefreshRef.current = scheduleConvergenceRefresh;
+
+  /* 初始化数据：先读文件配置视图快速展示，再拉取运行时状态覆盖 */
   useEffect(() => {
+    void fetchPageDataRef.current({ configOnly: true });
     void fetchPageDataRef.current();
   }, []);
 
-  /* 订阅渠道状态变化 */
+  /* 卸载时清理收敛刷新定时器 */
   useEffect(() => {
+    return () => {
+      convergenceRefreshTimersRef.current.forEach((timerId) => {
+        window.clearTimeout(timerId);
+      });
+      convergenceRefreshTimersRef.current = [];
+    };
+  }, []);
+
+  /* 订阅渠道状态变化（2s 节流，避免 AI 任务期间高频刷新） */
+  useEffect(() => {
+    let throttleTimer: ReturnType<typeof setTimeout> | null = null;
+    let pending = false;
+
     const unsubscribe = subscribeHostEvent('gateway:channel-status', () => {
+      if (throttleTimer) {
+        pending = true;
+        return;
+      }
       void fetchPageDataRef.current();
+      throttleTimer = setTimeout(() => {
+        throttleTimer = null;
+        if (pending) {
+          pending = false;
+          void fetchPageDataRef.current();
+        }
+      }, 2000);
     });
     return () => {
       if (typeof unsubscribe === 'function') {
         unsubscribe();
       }
+      if (throttleTimer) {
+        clearTimeout(throttleTimer);
+      }
     };
   }, []);
 
-  /* 网关状态变化时刷新数据 */
+  /* 网关状态变化时刷新数据（运行后触发收敛刷新） */
   useEffect(() => {
     const previousGatewayState = lastGatewayStateRef.current;
     lastGatewayStateRef.current = gatewayStatus.state;
@@ -397,6 +516,7 @@ export function Channels() {
       gatewayStatus.state === 'running'
     ) {
       void fetchPageDataRef.current();
+      scheduleConvergenceRefreshRef.current();
     }
   }, [gatewayStatus.state]);
 
@@ -445,9 +565,9 @@ export function Channels() {
     (type) => !configuredTypes.includes(type),
   );
 
-  /* 刷新数据 */
+  /* 刷新数据（强制探活运行时状态） */
   const handleRefresh = useCallback(() => {
-    void fetchPageDataRef.current();
+    void fetchPageDataRef.current({ probe: true });
   }, []);
 
   /* 绑定 Agent */
@@ -495,7 +615,7 @@ export function Channels() {
     } catch (deleteError) {
       error(`配置失败: ${String(deleteError)}`);
       /* 失败后重新拉取文件视图，恢复实际状态 */
-      void fetchPageDataRef.current();
+      void fetchPageDataRef.current({ configOnly: true });
     }
   }, [deleteTarget, success, error]);
 
@@ -857,7 +977,10 @@ export function Channels() {
           setInitialConfigValuesForModal(undefined);
         }}
         onChannelSaved={async () => {
-          await fetchPageDataRef.current();
+          /* 网关可能仍在为插件激活重启，先读已提交的文件配置视图，
+           * 再由收敛循环异步刷新运行时状态 */
+          await fetchPageDataRef.current({ configOnly: true });
+          scheduleConvergenceRefreshRef.current();
           setShowConfigModal(false);
           setSelectedChannelType(null);
           setSelectedAccountId(undefined);

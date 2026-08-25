@@ -20,7 +20,6 @@ import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Separator } from '../ui/separator';
 import { Badge } from '../ui/badge';
-import { useChannelsStore } from '../../stores/channels';
 import {
   useChannelForm,
   useChannelFormUpdate,
@@ -28,7 +27,6 @@ import {
   useChannelCredentialsValidate,
   useChannelCancel,
   useChannelStart,
-  useChannelAdd,
 } from '../../apis/channel';
 import { subscribeHostEvent } from '../../lib/host-events';
 import { cn } from '../../lib/utils';
@@ -101,12 +99,6 @@ export function ChannelConfigModal({
   errorRef.current = error;
   const warningRef = useRef(warning);
   warningRef.current = warning;
-  const { channels } = useChannelsStore();
-  /* 添加渠道 hook */
-  const [, channelAddFetch] = useChannelAdd();
-  /* channelAddFetch 的 ref */
-  const channelAddFetchRef = useRef(channelAddFetch);
-  channelAddFetchRef.current = channelAddFetch;
 
   /* 渠道表单查询 hook（获取已有配置值） */
   const [, channelFormFetch] = useChannelForm();
@@ -270,36 +262,9 @@ export function ChannelConfigModal({
 
   const finishSave = useCallback(
     async (channelType: ChannelType) => {
-      const displayName =
-        showChannelName && channelName.trim()
-          ? channelName.trim()
-          : CHANNEL_NAMES[channelType];
-      const existingChannel = channels.find(
-        (channel) => channel.type === channelType,
-      );
-
-      if (!existingChannel) {
-        await channelAddFetchRef.current({
-          data: {
-            type: channelType,
-            name: displayName,
-            token: meta?.configFields[0]?.key
-              ? configValues[meta.configFields[0].key]
-              : undefined,
-          },
-        });
-      }
-
       await onChannelSaved?.(channelType);
     },
-    [
-      channelName,
-      channels,
-      configValues,
-      meta?.configFields,
-      onChannelSaved,
-      showChannelName,
-    ],
+    [onChannelSaved],
   );
 
   const finishSaveRef = useRef(finishSave);

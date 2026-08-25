@@ -84,6 +84,14 @@ type ChannelAccountsResponse = {
   error?: string;
 };
 
+/* 渠道账号列表查询参数 */
+type ChannelAccountsParams = {
+  /* 模式：config 仅读文件配置视图，runtime 读取运行时状态（默认） */
+  mode?: 'config' | 'runtime';
+  /* 是否强制探活运行时状态 */
+  probe?: boolean;
+};
+
 /* 渠道目标选项 */
 type ChannelTargetOption = {
   value: string;
@@ -274,7 +282,7 @@ export const useChannelQRCode = () =>
 
 /* 获取渠道账号列表（手动触发） */
 export const useChannelAccounts = () =>
-  useRequest<ChannelAccountsResponse>({
+  useRequest<ChannelAccountsResponse, ChannelAccountsParams>({
     url: NodeIPCServerUrl.OpenClawChannelsAccounts,
     method: 'get',
   }, { manual: true });
