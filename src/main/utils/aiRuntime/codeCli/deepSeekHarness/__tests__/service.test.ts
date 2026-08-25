@@ -244,6 +244,18 @@ describe('DeepSeek Harness service', () => {
     expect(getDeepSeekHarnessStatus()).toEqual({ status: 'running', url: READY_URL });
   });
 
+  it('传入 workspaceDir 时以项目目录作为 dsh web 的启动 cwd', async () => {
+    readyChild();
+    const result = await startDeepSeekHarness({
+      ...directInput,
+      workspaceDir: '/mock/project/a',
+    });
+
+    expect(result).toEqual({ success: true, url: READY_URL });
+    const spawnOpts = mockSpawn.mock.calls[0][2] as { cwd: string };
+    expect(spawnOpts.cwd).toBe('/mock/project/a');
+  });
+
   it('direct 模式解析供应商端点并注入 API Key，受管凭据 env 被清理', async () => {
     readyChild();
     const result = await startDeepSeekHarness(directInput);

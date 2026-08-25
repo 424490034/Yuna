@@ -241,6 +241,7 @@ export async function startDeepSeekHarness(
           runtime,
           projection,
           settings.permissionMode,
+          input.workspaceDir,
           startupAbortController.signal,
         );
         if (
@@ -377,10 +378,12 @@ async function resolveProjection(
 }
 
 // info 拉起 dsh web 子进程（环境注入 + 受管凭据 env 清理 + 就绪等待）
+// info workspaceDir：指定项目目录时作为启动 cwd（DSH Web 工作区），缺省回退系统临时目录
 function spawnAndWaitForReady(
   runtime: DeepSeekHarnessRuntime,
   projection: DeepSeekHarnessProjection,
   permissionMode: DeepSeekHarnessPermissionMode,
+  workspaceDir: string | undefined,
   signal: AbortSignal,
 ): Promise<string> {
   const env: NodeJS.ProcessEnv = {
@@ -406,7 +409,7 @@ function spawnAndWaitForReady(
     runtime.path,
     ['web', '--host', '127.0.0.1', '--port', '0'],
     {
-      cwd: tmpdir(),
+      cwd: workspaceDir ?? tmpdir(),
       env,
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],

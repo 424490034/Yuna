@@ -34,6 +34,8 @@ export interface CodeCliToolPreset {
   miseTool: string;
   // info 模型协议：anthropic-messages / openai-responses / chat / gemini；provider-less 工具为 null
   modelProtocol: 'anthropic-messages' | 'openai-responses' | 'chat' | 'gemini' | null;
+  // info 启动方式：terminal 目录型终端 CLI（在项目目录终端运行）｜web 托管型（启动 Web 服务打开网页操作，无项目目录启动概念）
+  launchKind: 'terminal' | 'web';
   // info provider-less 工具的手动登录引导文案
   loginHint?: string;
   // info mise 安装是否启用预发布版本（DSH 需 MISE_PRERELEASES=1 --minimum-release-age 0s）
@@ -112,6 +114,8 @@ export interface DeepSeekHarnessStartInput {
   uniqueModelId: string;
   agentPreset?: DeepSeekHarnessAgentPreset;
   permissionMode?: DeepSeekHarnessPermissionMode;
+  // info 可选工作区目录：给定时以该目录作为 dsh web 的启动 cwd（项目目录作 DSH 工作区）
+  workspaceDir?: string;
 }
 
 // info DSH 状态查询结果

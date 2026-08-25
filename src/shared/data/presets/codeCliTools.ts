@@ -27,6 +27,7 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     // info 改走 npm 后端装 wrapper + npmNativeBinary 补装平台原生二进制（npmmirror 13MB/s 快源）
     install: 'npm',
     modelProtocol: 'anthropic-messages',
+    launchKind: 'terminal',
     npmNativeBinary: true,
   }),
   defineCodeCliTool({
@@ -39,6 +40,7 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     // info 回源极慢且易卡死，改走 npm 后端装 wrapper + npmNativeBinary 补装平台二进制（npmmirror 快源）
     install: 'npm',
     modelProtocol: 'openai-responses',
+    launchKind: 'terminal',
     npmNativeBinary: true,
   }),
   defineCodeCliTool({
@@ -50,6 +52,7 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     // info 同 claude：原生二进制经 registry（aqua）安装
     install: 'registry',
     modelProtocol: 'chat',
+    launchKind: 'terminal',
   }),
   defineCodeCliTool({
     id: CodeCli.GEMINI_CLI,
@@ -59,6 +62,7 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     packageName: '@google/gemini-cli',
     install: 'npm',
     modelProtocol: 'gemini',
+    launchKind: 'terminal',
   }),
   defineCodeCliTool({
     id: CodeCli.QWEN_CODE,
@@ -68,6 +72,7 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     packageName: '@qwen-code/qwen-code',
     install: 'npm',
     modelProtocol: 'chat',
+    launchKind: 'terminal',
   }),
   defineCodeCliTool({
     id: CodeCli.KIMI_CODE,
@@ -77,6 +82,7 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     packageName: '@moonshot-ai/kimi-code',
     install: 'npm',
     modelProtocol: 'chat',
+    launchKind: 'terminal',
   }),
   defineCodeCliTool({
     id: CodeCli.QODER_CLI,
@@ -86,6 +92,7 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     packageName: '@qodercn-ai/qoderclicn',
     install: 'npm',
     modelProtocol: null,
+    launchKind: 'terminal',
     loginHint: '请在该 CLI 内手动登录 Qoder 账号后使用',
   }),
   defineCodeCliTool({
@@ -96,6 +103,7 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     packageName: '@github/copilot',
     install: 'npm',
     modelProtocol: null,
+    launchKind: 'terminal',
     loginHint: '请在该 CLI 内执行 copilot login 登录 GitHub 账号后使用',
   }),
   defineCodeCliTool({
@@ -106,6 +114,7 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     packageName: '@earendil-works/pi-coding-agent',
     install: 'npm',
     modelProtocol: 'chat',
+    launchKind: 'terminal',
   }),
   defineCodeCliTool({
     id: CodeCli.DEEPSEEK_HARNESS,
@@ -115,6 +124,8 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     packageName: '@deepseek-ai/dsh',
     install: 'npm',
     modelProtocol: 'chat',
+    // info Web 托管型：启动 dsh web 服务打开网页操作，无项目目录终端启动语义
+    launchKind: 'web',
     // info DSH 当前走预发布版本安装
     misePrerelease: true,
     // info DSH npm 包需 shell-out 方式包装为可执行文件

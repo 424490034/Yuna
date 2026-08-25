@@ -42,12 +42,14 @@ type ContextmenuFunc = {
 
 type ContextmenuHookReturn = [ContextmenuData, ContextmenuFunc];
 
-// info 构建已安装编码 CLI 子菜单项（仅展示已安装工具名称，payload 为 toolId）
+// info 构建已安装编码 CLI 子菜单项（仅展示目录型终端 CLI；web 托管工具如 DSH 走网页打开的 route 不适配终端切换，过滤掉）
 const buildCodeCliOpts = (
   configs: CodeCliConfigs,
 ): NonNullable<MenuDef['opts']> => {
   return Object.entries(configs)
-    .filter(([, state]) => {
+    .filter(([toolId, state]) => {
+      const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as CodeCli];
+      if (preset?.launchKind === 'web') return false;
       return (
         state &&
         (state.installStatus === 'installed' ||

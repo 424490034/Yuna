@@ -8,7 +8,7 @@ import {
 import {
   useContextMenuOpenCmd,
   useContextMenuOpenPowerShell,
-  useContextMenuOpenCodeCli,
+  useContextMenuOpenCodeCliWithFeedback,
 } from '../../../../../apis/contextMenu/basicsOrder';
 import { useNavActionHandlers } from './navMenu/useNavActionHandlers';
 import { getNavMenuComponent } from '../components/MenuBar/NavMenu/Registry';
@@ -91,7 +91,7 @@ export const useMacContextAction = () => {
 
   const [, openCmd] = useContextMenuOpenCmd();
   const [, openPowerShell] = useContextMenuOpenPowerShell();
-  const [, openCodeCli] = useContextMenuOpenCodeCli();
+  const openCodeCli = useContextMenuOpenCodeCliWithFeedback();
 
   const [, { getRouteData }] = useRouteData();
   const wallpaperId = getRouteData('wallpaperId') as string;
@@ -216,7 +216,7 @@ export const useMacContextAction = () => {
               ? item.params.projectId
               : undefined;
           if (typeof toolId === 'string' && toolId.length > 0) {
-            openCodeCli({ data: { toolId, projectId } });
+            openCodeCli(toolId, projectId);
           }
           return { type: 'handled' };
         }

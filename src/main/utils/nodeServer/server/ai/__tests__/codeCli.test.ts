@@ -39,6 +39,7 @@ const presetFixture = (id: string, overrides: Partial<CodeCliToolPreset> = {}): 
   install: 'npm',
   miseTool: `npm:pkg-${id}`,
   modelProtocol: null,
+  launchKind: 'terminal',
   ...overrides,
 });
 

@@ -46,6 +46,14 @@ describe('CODE_CLI_TOOL_PRESETS', () => {
       expect(CODE_CLI_TOOL_PRESET_MAP[id]!.modelProtocol).toBeNull();
     }
   });
+
+  it('launchKind 区分启动方式：DeepSeek Harness 为 web 托管，其余目录型工具为 terminal', () => {
+    for (const preset of CODE_CLI_TOOL_PRESETS) {
+      const expected =
+        preset.id === CodeCli.DEEPSEEK_HARNESS ? 'web' : 'terminal';
+      expect(preset.launchKind).toBe(expected);
+    }
+  });
 });
 
 describe('CLI 配置 target', () => {
