@@ -4,6 +4,9 @@ import { logger } from '../utils/logger';
 type HealthResult = { ok: boolean; error?: string };
 type HeartbeatAliveReason = 'pong' | 'message' | 'rpc' | 'port';
 
+// info RPC 探针结果：skipped 表示 WS 断连等非故障场景，不计失败
+type RpcProbeResult = { ok: boolean; skipped?: boolean; error?: string };
+
 type PingOptions = {
   sendPing: () => void;
   onHeartbeatTimeout: (context: { consecutiveMisses: number; timeoutMs: number }) => void;
@@ -23,7 +26,7 @@ export type PortProbeOptions = {
 };
 
 export type RpcProbeOptions = {
-  sendRpc: () => Promise<{ ok: boolean; error?: string }>;
+  sendRpc: () => Promise<RpcProbeResult>;
   intervalMs?: number;
   timeoutMs?: number;
   maxConsecutiveFailures?: number;
@@ -44,6 +47,34 @@ export class GatewayConnectionMonitor {
   private consecutiveRpcFailures = 0;
   private portProbeRunning = false;
   private rpcProbeRunning = false;
+  // info 每个探针上次触发时间，用于检测系统睡眠/挂钟导致的定时器跳变
+  private lastPingTickAt = 0;
+  private lastPortProbeTickAt = 0;
+  private lastRpcProbeTickAt = 0;
+
+  // info 检测定时器跳变（间隔远大于周期说明发生睡眠/系统挂起），跳变时重置失败计数
+  // info 返回 true 表示本次跳变已处理，调用方应跳过本轮探测
+  private detectTimerJump(lastTickAt: number, intervalMs: number, label: string): boolean {
+    const now = Date.now();
+    if (lastTickAt > 0 && now - lastTickAt > intervalMs * 3) {
+      logger.info(
+        `Gateway ${label} detected timer jump (gap=${now - lastTickAt}ms > 3x interval=${intervalMs}ms), ` +
+          'likely system sleep/resume, resetting failure counters and skipping this round',
+      );
+      this.resetAllFailureCounters();
+      return true;
+    }
+    return false;
+  }
+
+  // info 重置全部失败计数（任一存活信号互通：进程活着时不应有多路累计失败）
+  private resetAllFailureCounters(): void {
+    this.consecutiveMisses = 0;
+    this.consecutivePortFailures = 0;
+    this.consecutiveRpcFailures = 0;
+    this.timeoutTriggered = false;
+    this.waitingForAlive = false;
+  }
 
   startPing(options: PingOptions): void {
     const intervalMs = options.intervalMs ?? 30000;
@@ -57,6 +88,13 @@ export class GatewayConnectionMonitor {
 
     this.pingInterval = setInterval(() => {
       const now = Date.now();
+
+      // info 睡眠/挂钟跳变检测：跳过本轮并重置计数，避免唤醒后立即误判 miss
+      if (this.detectTimerJump(this.lastPingTickAt, intervalMs, 'heartbeat')) {
+        this.lastPingTickAt = now;
+        return;
+      }
+      this.lastPingTickAt = now;
 
       if (this.waitingForAlive && now - this.lastPingAt >= timeoutMs) {
         this.waitingForAlive = false;
@@ -87,6 +125,9 @@ export class GatewayConnectionMonitor {
     this.waitingForAlive = false;
     this.consecutiveMisses = 0;
     this.timeoutTriggered = false;
+    // info 三路探针监测同一进程，任一路存活即互通重置其余失败计数，避免单路抖动累计误判
+    this.consecutivePortFailures = 0;
+    this.consecutiveRpcFailures = 0;
   }
 
   handlePong(): void {
@@ -139,6 +180,13 @@ export class GatewayConnectionMonitor {
     this.consecutivePortFailures = 0;
 
     this.portProbeInterval = setInterval(() => {
+      // info 睡眠/挂钟跳变检测：唤醒后 Gateway 需要恢复时间，跳过本轮并重置计数
+      if (this.detectTimerJump(this.lastPortProbeTickAt, intervalMs, 'port probe')) {
+        this.lastPortProbeTickAt = Date.now();
+        return;
+      }
+      this.lastPortProbeTickAt = Date.now();
+
       if (this.portProbeRunning) return;
       this.portProbeRunning = true;
 
@@ -190,11 +238,23 @@ export class GatewayConnectionMonitor {
     this.consecutiveRpcFailures = 0;
 
     this.rpcProbeInterval = setInterval(async () => {
+      // info 睡眠/挂钟跳变检测：唤醒后跳过本轮并重置计数
+      if (this.detectTimerJump(this.lastRpcProbeTickAt, intervalMs, 'rpc probe')) {
+        this.lastRpcProbeTickAt = Date.now();
+        return;
+      }
+      this.lastRpcProbeTickAt = Date.now();
+
       if (this.rpcProbeRunning) return;
       this.rpcProbeRunning = true;
 
       try {
         const result = await options.sendRpc();
+        // info WS 断连等场景标记 skipped，不计失败（断连由专门的重连机制负责）
+        if (result.skipped) {
+          logger.debug('Gateway RPC probe skipped (transport not ready)');
+          return;
+        }
         if (result.ok) {
           if (this.consecutiveRpcFailures > 0) {
             logger.info(`Gateway RPC probe recovered after ${this.consecutiveRpcFailures} failures`);
@@ -274,6 +334,9 @@ export class GatewayConnectionMonitor {
     this.resetHeartbeatState();
     this.consecutivePortFailures = 0;
     this.consecutiveRpcFailures = 0;
+    this.lastPingTickAt = 0;
+    this.lastPortProbeTickAt = 0;
+    this.lastRpcProbeTickAt = 0;
   }
 
   private resetHeartbeatState(): void {

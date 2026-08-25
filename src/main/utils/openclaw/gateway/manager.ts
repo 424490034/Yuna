@@ -2,7 +2,7 @@
  * Gateway Process Manager
  * Manages the OpenClaw Gateway process lifecycle
  */
-import { app } from 'electron';
+import { app, powerMonitor } from 'electron';
 import path from 'path';
 import net from 'net';
 import { EventEmitter } from 'events';
@@ -229,6 +229,12 @@ export class GatewayManager extends EventEmitter {
   private gatewayReadyFallbackTimer: NodeJS.Timeout | null = null;
   private gatewayReadyFallbackAttempt = 0;
   private upgradeSnapshotCleanupAttempted = false;
+  // info 系统睡眠唤醒宽限期：唤醒后 Gateway 需要恢复时间，期间暂停探针判死
+  private static readonly RESUME_GRACE_MS = 120_000;
+  private powerListenersRegistered = false;
+  private resumeGraceTimer: NodeJS.Timeout | null = null;
+  // info 系统唤醒宽限截止时间戳，期间抑制探针触发的重启
+  private resumeGraceUntil = 0;
 
   constructor(config?: Partial<ReconnectConfig>) {
     super();
@@ -273,6 +279,45 @@ export class GatewayManager extends EventEmitter {
     });
     // Device identity is loaded lazily in start() — not in the constructor —
     // so that async file I/O and key generation don't block module loading.
+    this.registerPowerMonitorListeners();
+  }
+
+  // info 注册系统电源事件监听，睡眠/唤醒时抑制探针误判触发的 Gateway 重启
+  private registerPowerMonitorListeners(): void {
+    if (this.powerListenersRegistered) return;
+    this.powerListenersRegistered = true;
+
+    // info powerMonitor 须在 app ready 后使用，未 ready 时延迟注册
+    void app.whenReady().then(() => this.attachPowerMonitorListeners());
+  }
+
+  // info 实际挂接 powerMonitor suspend/resume 监听
+  private attachPowerMonitorListeners(): void {
+    // info 睡眠：重置探针失败计数，避免唤醒后基于睡眠前的累计误判
+    powerMonitor.on('suspend', () => {
+      logger.info('[powerMonitor] System suspending, resetting Gateway probe failure counters');
+      this.resumeGraceUntil = Date.now() + GatewayManager.RESUME_GRACE_MS;
+    });
+
+    // info 唤醒：进入宽限期，Gateway 恢复期间不触发探针重启
+    powerMonitor.on('resume', () => {
+      logger.info(
+        `[powerMonitor] System resumed, granting ${GatewayManager.RESUME_GRACE_MS}ms grace before probe-triggered restarts`,
+      );
+      this.resumeGraceUntil = Date.now() + GatewayManager.RESUME_GRACE_MS;
+      if (this.resumeGraceTimer) {
+        clearTimeout(this.resumeGraceTimer);
+      }
+      this.resumeGraceTimer = setTimeout(() => {
+        this.resumeGraceTimer = null;
+        logger.info('[powerMonitor] Resume grace period ended, probe-triggered restarts re-enabled');
+      }, GatewayManager.RESUME_GRACE_MS);
+    });
+  }
+
+  // info 判断当前是否处于唤醒宽限期内（抑制探针触发的重启）
+  private isInResumeGrace(): boolean {
+    return Date.now() < this.resumeGraceUntil;
   }
 
   private async initDeviceIdentity(): Promise<void> {
@@ -730,6 +775,11 @@ export class GatewayManager extends EventEmitter {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    // info 清除唤醒宽限定时器（stop 场景无需保留宽限状态）
+    if (this.resumeGraceTimer) {
+      clearTimeout(this.resumeGraceTimer);
+      this.resumeGraceTimer = null;
+    }
     this.connectionMonitor.clear();
     this.restartController.clearDebounceTimer();
     this.resetGatewayReadyFallback();
@@ -989,6 +1039,11 @@ export class GatewayManager extends EventEmitter {
     if (
       this.watchdogConsecutiveFailures >= GatewayManager.WATCHDOG_MAX_FAILURES
     ) {
+      // info 系统唤醒宽限期内不触发重启，等待 Gateway 自行恢复
+      if (this.isInResumeGrace()) {
+        logger.warn('[gateway-watchdog] Restart deferred (system resume grace period active)');
+        return;
+      }
       logger.error(
         `[gateway-watchdog] Gateway unhealthy after ${this.watchdogConsecutiveFailures} consecutive failures, requesting restart`,
       );
@@ -1460,6 +1515,11 @@ export class GatewayManager extends EventEmitter {
           logger.warn('Gateway heartbeat recovery skipped (lifecycle is not in auto-recoverable running state)');
           return;
         }
+        // info 系统唤醒宽限期内不触发重启，等待 Gateway 自行恢复
+        if (this.isInResumeGrace()) {
+          logger.warn('Gateway heartbeat recovery deferred (system resume grace period active)');
+          return;
+        }
         logger.warn('Gateway heartbeat recovery: restarting persistently unresponsive gateway process');
         void this.restart().catch((error) => {
           logger.warn('Gateway heartbeat recovery failed:', error);
@@ -1480,6 +1540,11 @@ export class GatewayManager extends EventEmitter {
           `Gateway port probe: ${consecutiveFailures} consecutive failures on port ${port}. ` +
             `Gateway may be unresponsive, triggering restart.`,
         );
+        // info 系统唤醒宽限期内不触发重启，等待 Gateway 自行恢复
+        if (this.isInResumeGrace()) {
+          logger.warn('Port-probe-triggered restart deferred (system resume grace period active)');
+          return;
+        }
         void this.restart().catch((err) => {
           logger.warn('Port-probe-triggered Gateway restart failed:', err);
         });
@@ -1494,8 +1559,9 @@ export class GatewayManager extends EventEmitter {
     this.connectionMonitor.startRpcProbe({
       sendRpc: async () => {
         try {
+          // info WS 未连接时跳过而非计失败，断连恢复由专门的重连机制负责
           if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-            return { ok: false, error: 'WebSocket not connected' };
+            return { ok: false, skipped: true, error: 'WebSocket not connected' };
           }
           await this.rpc(
             'health',
@@ -1515,6 +1581,11 @@ export class GatewayManager extends EventEmitter {
           `Gateway RPC probe: ${consecutiveFailures} consecutive failures (last: ${error ?? 'unknown'}). ` +
             `Gateway may be unresponsive, triggering restart.`,
         );
+        // info 系统唤醒宽限期内不触发重启，等待 Gateway 自行恢复
+        if (this.isInResumeGrace()) {
+          logger.warn('RPC-probe-triggered restart deferred (system resume grace period active)');
+          return;
+        }
         void this.restart().catch((err) => {
           logger.warn('RPC-probe-triggered Gateway restart failed:', err);
         });
