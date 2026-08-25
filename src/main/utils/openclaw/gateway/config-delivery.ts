@@ -70,6 +70,22 @@ function isBaseHashConflict(error: unknown): boolean {
   return /config changed since last load; re-run config\.get and retry/i.test(message);
 }
 
+// info 判断 config.set 的 RPC 响应是否丢失（超时/网关停止/连接断开/服务重启）
+function isConfigSetResponseLost(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes('RPC timeout: config.set')
+    || message.includes('Gateway stopped')
+    || message.includes('Gateway not connected')
+    || message.includes('Gateway service restart')
+    || message.includes('Failed to send RPC request:');
+}
+
+// info 响应丢失时回读磁盘持久化配置，若与目标配置深比较一致则视为提交成功
+async function acceptPersistedConfigSetCommitIfMatched(config: OpenClawConfig): Promise<boolean> {
+  const persisted = await readFileConfig(resolveOpenClawConfigPath());
+  return isDeepStrictEqual(persisted.config, config);
+}
+
 async function mutateRunningConfig(
   manager: ConfigDeliveryGatewayManager,
   mutator: OpenClawConfigMutator,
@@ -92,6 +108,12 @@ async function mutateRunningConfig(
       return true;
     } catch (error) {
       if (attempt === 0 && isBaseHashConflict(error)) continue;
+
+      // info config.set 可能在持久化落盘后才以 1012 关闭连接，响应未送达。
+      // 重连可在 RPC 超时前恢复运行态，因此响应丢失时校验持久化快照而非直接抛错。
+      if (manager.getStatus().state !== 'running' || isConfigSetResponseLost(error)) {
+        if (await acceptPersistedConfigSetCommitIfMatched(config)) return true;
+      }
       throw error;
     }
   }

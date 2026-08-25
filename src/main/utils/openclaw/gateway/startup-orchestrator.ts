@@ -26,6 +26,8 @@ type StartupHooks = {
   waitForPortFree: (port: number) => Promise<void>;
   startProcess: () => Promise<void>;
   waitForReady: (port: number) => Promise<void>;
+  /** 进程内重启后自有进程未能恢复就绪时，强制终止僵死进程 */
+  terminateStaleOwnedProcess: () => Promise<void>;
   onConnectedToManagedGateway: () => void;
   runDoctorRepair: () => Promise<boolean>;
   onDoctorRepairSuccess: () => void;
@@ -83,7 +85,14 @@ export async function runGatewayStartupSequence(hooks: StartupHooks): Promise<vo
        */
       if (hooks.hasOwnedProcess()) {
         logger.info('Owned Gateway process still alive (likely in-process restart); waiting for it to become ready');
-        await hooks.waitForReady(hooks.port);
+        try {
+          await hooks.waitForReady(hooks.port);
+        } catch (error) {
+          // info 进程内重启后进程未恢复就绪：先终止僵死进程再抛错，交由上层重启流程接管
+          logger.warn('Owned Gateway process did not recover after an in-process restart; terminating the stale process');
+          await hooks.terminateStaleOwnedProcess();
+          throw new Error('Gateway process exited before becoming ready after an in-process restart', { cause: error });
+        }
         hooks.assertLifecycle('start/wait-ready-owned');
         await connectWithStartupRetry(hooks, hooks.port);
         hooks.assertLifecycle('start/connect-owned');

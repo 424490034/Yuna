@@ -411,20 +411,9 @@ const FEISHU_PLUGIN_ID_CANDIDATES = [
 const VALID_COMPACTION_MODES = new Set(['default', 'safeguard']);
 /** Matches OpenClaw's 200k+ context-window recommendation (see backfillCompactionReserveTokensFloor). */
 const DEFAULT_COMPACTION_RESERVE_TOKENS_FLOOR = 50_000;
-const BUILTIN_CHANNEL_IDS = new Set([
-  'discord',
-  'telegram',
-  'whatsapp',
-  'slack',
-  'signal',
-  'imessage',
-  'matrix',
-  'line',
-  'msteams',
-  'googlechat',
-  'mattermost',
-  'qqbot',
-]);
+// info OpenClaw 2026.7.1-2 仅内置以下渠道扩展；discord/whatsapp/qqbot
+// 及其余目录渠道均为外部插件，其显式 allowlist 注册必须保留
+const BUILTIN_CHANNEL_IDS = new Set(['telegram', 'imessage']);
 
 /** OpenClaw 2026.7.1 捆绑的"provider-like"插件：无 providers 字段但仍作为 provider 生效 */
 const OPTIONAL_PROVIDER_LIKE_BUNDLED_PLUGIN_IDS = new Set([
@@ -2797,7 +2786,14 @@ const SKILL_WORKSHOP_TOOL_DENY_ENTRY = 'skill_workshop';
  */
 const WEB_SEARCH_TOOL_DENY_ENTRY = 'web_search';
 
-/** skill-creator 内置技能的配置 key */
+/** info 控制平面工具 deny 列表条目（桌面端不向 agent 暴露 gateway/nodes/goal 工具） */
+const CONTROL_PLANE_TOOL_DENY_ENTRIES = [
+  'gateway',
+  'nodes',
+  'create_goal',
+  'get_goal',
+  'update_goal',
+] as const;
 const SKILL_CREATOR_SKILL_KEY = 'skill-creator';
 
 /** 规范化 tools.deny 为字符串数组 */
@@ -2816,6 +2812,21 @@ function ensureToolDenyIncludes(
     return { deny, modified: false };
   }
   return { deny: [...deny, entry], modified: true };
+}
+
+/** info 确保 deny 列表包含全部指定条目，返回更新后的列表和是否变更 */
+function ensureToolDenyIncludesAll(
+  deny: string[],
+  entries: readonly string[],
+): { deny: string[]; modified: boolean } {
+  let current = deny;
+  let modified = false;
+  for (const entry of entries) {
+    const result = ensureToolDenyIncludes(current, entry);
+    current = result.deny;
+    modified ||= result.modified;
+  }
+  return { deny: current, modified };
 }
 
 export async function sanitizeOpenClawConfig(): Promise<void> {
@@ -2894,8 +2905,27 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
     }
 
     // ── plugins section ──────────────────────────────────────────────
-    // Remove absolute paths in plugins that no longer exist or are bundled (preventing hardlink validation errors)
-    const plugins = config.plugins;
+    // info OpenClaw 2026.7.1-2 将 discord/whatsapp/qqbot 从内置渠道迁移为外部插件，
+    // 在插件清理前先基于 channels 配置自动恢复旧的 channels-only 配置
+    let plugins = config.plugins;
+    if (!plugins && isPlainRecord(config.channels)) {
+      const channels = config.channels as Record<string, unknown>;
+      const externalChannelIds = ['discord', 'whatsapp', 'qqbot'].filter((channelId) => {
+        const section = channels[channelId];
+        return isPlainRecord(section) && section.enabled !== false && Object.keys(section).length > 0;
+      });
+      if (externalChannelIds.length > 0) {
+        plugins = {
+          enabled: true,
+          allow: externalChannelIds,
+          entries: Object.fromEntries(externalChannelIds.map((channelId) => [channelId, { enabled: true }])),
+        };
+        config.plugins = plugins;
+        modified = true;
+      }
+    }
+
+    // info 移除已不存在或已内置的插件绝对路径（防止硬链接校验失败）
     if (plugins) {
       if (Array.isArray(plugins)) {
         const validPlugins: unknown[] = [];
@@ -3129,6 +3159,25 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
       toolsModified = true;
     }
 
+    // info 控制平面工具（gateway/nodes/goal）加入顶层 tools.deny，桌面端不向 agent 暴露
+    const controlPlaneToolDenyResult = ensureToolDenyIncludesAll(
+      normalizeToolDenyList(toolsConfig.deny),
+      CONTROL_PLANE_TOOL_DENY_ENTRIES,
+    );
+    if (controlPlaneToolDenyResult.modified) {
+      toolsConfig.deny = controlPlaneToolDenyResult.deny;
+      toolsModified = true;
+      console.log(
+        '[sanitize] Added control-plane tools to tools.deny for YuanX desktop',
+      );
+    } else if (
+      !Array.isArray(toolsConfig.deny) ||
+      toolsConfig.deny.length !== controlPlaneToolDenyResult.deny.length
+    ) {
+      toolsConfig.deny = controlPlaneToolDenyResult.deny;
+      toolsModified = true;
+    }
+
     if (toolsModified) {
       config.tools = toolsConfig;
       modified = true;
@@ -3207,6 +3256,26 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
       gatewayTools.deny = gatewayWebSearchDenyResult.deny;
       gatewayModified = true;
     }
+
+    // info 控制平面工具（gateway/nodes/goal）加入 gateway.tools.deny，与顶层 tools.deny 对齐
+    const gatewayControlPlaneToolDenyResult = ensureToolDenyIncludesAll(
+      normalizeToolDenyList(gatewayTools.deny),
+      CONTROL_PLANE_TOOL_DENY_ENTRIES,
+    );
+    if (gatewayControlPlaneToolDenyResult.modified) {
+      gatewayTools.deny = gatewayControlPlaneToolDenyResult.deny;
+      gatewayModified = true;
+      console.log(
+        '[sanitize] Added control-plane tools to gateway.tools.deny for YuanX desktop',
+      );
+    } else if (
+      !Array.isArray(gatewayTools.deny) ||
+      gatewayTools.deny.length !== gatewayControlPlaneToolDenyResult.deny.length
+    ) {
+      gatewayTools.deny = gatewayControlPlaneToolDenyResult.deny;
+      gatewayModified = true;
+    }
+
     if (gatewayModified) {
       gateway.tools = gatewayTools;
       config.gateway = gateway;
@@ -3509,18 +3578,100 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
         }
       }
 
-      // ── qqbot built-in channel cleanup ──────────────────────────
-      // OpenClaw 3.31 将 qqbot 从第三方插件移为内置渠道。
-      // 清理旧的插件条目（包括 bare "qqbot" 和 manifest 声明的 "openclaw-qqbot"）。
-      // plugins.allow 保持不变 — 有 openclaw-qqbot 在那里是无害的。
-      // channels.qqbot 下的渠道配置保留，与内置渠道功能相同。
-      const QQBOT_PLUGIN_IDS = ['qqbot', 'openclaw-qqbot'] as const;
-      for (const qqbotId of QQBOT_PLUGIN_IDS) {
-        if (pEntries?.[qqbotId]) {
-          delete pEntries[qqbotId];
-          console.log(
-            `[sanitize] Removed built-in channel plugin from plugins.entries: ${qqbotId}`,
-          );
+      // ── 外部渠道插件注册清理 ─────────────────────────────────────
+      // info 渠道账号配置归属 channels.<id>，OpenClaw 的 PluginEntryConfig
+      // 会拒绝旧的 accounts/defaultAccount 镜像。先做迁移（部分旧配置
+      // 没有 channels.<id> 副本，直接删除会丢失凭据），再删除插件侧字段。
+      for (const pluginId of ['discord', 'whatsapp', 'qqbot'] as const) {
+        const pluginEntry = pEntries[pluginId];
+        if (!pluginEntry) continue;
+
+        const legacyAccounts = isPlainRecord(pluginEntry.accounts)
+          ? (pluginEntry.accounts as Record<string, Record<string, unknown>>)
+          : null;
+        if (legacyAccounts && Object.keys(legacyAccounts).length > 0) {
+          const channels = isPlainRecord(config.channels)
+            ? (config.channels as Record<string, Record<string, unknown>>)
+            : {};
+          const existingSection = isPlainRecord(channels[pluginId])
+            ? channels[pluginId]
+            : {};
+          const channelAccounts = isPlainRecord(existingSection.accounts)
+            ? (existingSection.accounts as Record<string, Record<string, unknown>>)
+            : {};
+          let migratedAccount = false;
+
+          for (const [accountId, accountConfig] of Object.entries(legacyAccounts)) {
+            if (!isPlainRecord(accountConfig) || channelAccounts[accountId]) continue;
+            channelAccounts[accountId] = structuredClone(accountConfig);
+            migratedAccount = true;
+          }
+
+          if (migratedAccount) {
+            existingSection.accounts = channelAccounts;
+            if (existingSection.enabled === undefined) {
+              existingSection.enabled = pluginEntry.enabled !== false;
+            }
+            if (typeof existingSection.defaultAccount !== 'string' || !existingSection.defaultAccount.trim()) {
+              const legacyDefaultAccount =
+                typeof pluginEntry.defaultAccount === 'string' &&
+                channelAccounts[pluginEntry.defaultAccount]
+                  ? pluginEntry.defaultAccount
+                  : Object.keys(channelAccounts).sort((a, b) => {
+                      if (a === 'default') return -1;
+                      if (b === 'default') return 1;
+                      return a.localeCompare(b);
+                    })[0];
+              if (legacyDefaultAccount) {
+                existingSection.defaultAccount = legacyDefaultAccount;
+              }
+            }
+            channels[pluginId] = existingSection;
+            config.channels = channels;
+            modified = true;
+            console.log(
+              `[sanitize] Migrated legacy plugins.entries.${pluginId}.accounts to channels.${pluginId}.accounts`,
+            );
+          }
+        }
+
+        if ('accounts' in pluginEntry) {
+          delete pluginEntry.accounts;
+          modified = true;
+        }
+        if ('defaultAccount' in pluginEntry) {
+          delete pluginEntry.defaultAccount;
+          modified = true;
+        }
+      }
+
+      // info QQBot 在 OpenClaw 2026.7.1-2 中是外部 @openclaw/qqbot 插件。
+      // 迁移旧 manifest id，并为已配置的渠道保留唯一规范启用条目。
+      const legacyQQBotId = 'openclaw-qqbot';
+      const legacyQQBotAllowIndex = allowArr.indexOf(legacyQQBotId);
+      if (legacyQQBotAllowIndex !== -1) {
+        allowArr.splice(legacyQQBotAllowIndex, 1);
+        modified = true;
+      }
+      if (pEntries[legacyQQBotId]) {
+        delete pEntries[legacyQQBotId];
+        modified = true;
+      }
+      const qqbotChannel = (
+        config.channels as Record<string, Record<string, unknown>> | undefined
+      )?.qqbot;
+      const isQQBotConfigured = Boolean(
+        qqbotChannel &&
+          qqbotChannel.enabled !== false &&
+          Object.keys(qqbotChannel).length > 0,
+      );
+      if (isQQBotConfigured) {
+        if (!allowArr.includes('qqbot')) {
+          allowArr.push('qqbot');
+          modified = true;
+        }
+        if (!pEntries.qqbot || pEntries.qqbot.enabled !== true) {
+          pEntries.qqbot = { ...(pEntries.qqbot || {}), enabled: true };
           modified = true;
         }
       }
@@ -3626,14 +3777,6 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
             configuredBuiltIns.add(channelId);
           }
         }
-      }
-
-      if (pEntries.whatsapp) {
-        delete pEntries.whatsapp;
-        console.log(
-          '[sanitize] Removed legacy plugins.entries.whatsapp for built-in channel',
-        );
-        modified = true;
       }
 
       // info 发现所有捆绑扩展 ID 和 enabledByDefault 列表

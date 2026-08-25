@@ -194,7 +194,7 @@ export class GatewayManager extends EventEmitter {
   private reconnectSuccessTotal = 0;
   private static readonly HEARTBEAT_INTERVAL_MS = 30_000;
   private static readonly HEARTBEAT_TIMEOUT_MS = 12_000;
-  private static readonly HEARTBEAT_MAX_MISSES = 10;
+  private static readonly HEARTBEAT_MAX_MISSES = 4;
   private static readonly HEARTBEAT_INTERVAL_MS_WIN = 60_000;
   private static readonly HEARTBEAT_TIMEOUT_MS_WIN = 25_000;
   private static readonly HEARTBEAT_MAX_MISSES_WIN = 5;
@@ -408,6 +408,8 @@ export class GatewayManager extends EventEmitter {
     warmupManagedPythonReadiness();
 
     try {
+      /** 记录进程 spawn 完成时间戳，用于区分冷启动与进程内重载恢复 */
+      let tSpawned = 0;
       /** 确保 aiKK skills 已部署（首次启动时自动生成人设文件） */
       try {
         const deployService = DeployService.getInstance();
@@ -461,13 +463,30 @@ export class GatewayManager extends EventEmitter {
         },
         startProcess: async () => {
           await this.startProcess();
+          tSpawned = Date.now();
         },
         /** 等待 Gateway 进程就绪，独立于 connect 步骤 */
         waitForReady: async (port) => {
+          // info 1012 进程内重载通常数秒内恢复；自有进程存活但不再服务 WS 时
+          // 不占用 2400 次尝试的冷启动预算
+          const recoveringOwnedProcess = tSpawned === 0
+            && this.process?.pid != null
+            && this.ownsProcess;
           await waitForGatewayReady({
             port,
             getProcessExitCode: () => this.processExitCode,
+            ...(recoveringOwnedProcess ? { retries: 50 } : {}),
           });
+        },
+        // info 进程内重启后自有进程未能恢复就绪时，强制终止僵死进程
+        terminateStaleOwnedProcess: async () => {
+          const shouldReconnect = this.shouldReconnect;
+          this.shouldReconnect = false;
+          try {
+            await this.forceTerminateOwnedProcessForQuit();
+          } finally {
+            this.shouldReconnect = shouldReconnect;
+          }
         },
         onConnectedToManagedGateway: () => {
           this.startHealthCheck();
@@ -785,6 +804,9 @@ export class GatewayManager extends EventEmitter {
         logger.info('Gateway ready fallback RPC router probe succeeded');
         this.resetGatewayReadyFallback();
         this.setStatus({ gatewayReady: true });
+        // info 快速 Gateway 可能在 WS 客户端挂载前就发出 gateway.ready；
+        // router 探测成功等价就绪，同样需要完成一次性的升级快照清理生命周期
+        void this.cleanupOpenClawUpgradeSnapshot();
       }
     } catch (error) {
       this.capabilityMonitor.recordCoreProbe({
@@ -1327,6 +1349,12 @@ export class GatewayManager extends EventEmitter {
         this.lastSocketCloseAt = Date.now();
         this.lastSocketCloseCode = code;
         this.capabilityMonitor.reset();
+        // info 1012 服务重启时立即拒绝所有挂起请求，避免调用方等到 RPC 超时
+        if (code === 1012) {
+          for (const id of [...this.pendingRequests.keys()]) {
+            rejectPendingGatewayRequest(this.pendingRequests, id, new Error('Gateway service restart'));
+          }
+        }
         if (this.status.state === 'running') {
           this.setStatus({ state: 'stopped' });
           // 在 Windows 上，跳过 WS 关闭触发的重连。Gateway 是本地子进程，

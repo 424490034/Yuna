@@ -3,6 +3,7 @@ import { assignChannelAccountToAgent, listAgentsSnapshot } from '../../../../ope
 import { broadcastToAllWindows } from '../../../utils/ipcBroadcast';
 import { getGatewayManager } from '../instance';
 import type { LogicFuncProps } from '../../../router';
+import { dynamicLogCreate } from '../../../../logger';
 import { toOpenClawChannelType, OPENCLAW_WECHAT_CHANNEL_TYPE } from '../../../../openclaw/utils/channel-alias';
 import {
   ensureDingTalkPluginInstalled,
@@ -10,44 +11,54 @@ import {
   ensureQQBotPluginInstalled,
   ensureFeishuPluginInstalled,
   ensureWeChatPluginInstalled,
+  type PluginInstallResult,
 } from '../../../../openclaw/utils/plugin-install';
 
-/* 需要全量重启 Gateway 的渠道类型（与 YuanX FORCE_RESTART_CHANNELS 一致） */
-const FORCE_RESTART_CHANNELS = new Set([
-  'dingtalk', 'wecom', 'whatsapp', 'feishu', 'qqbot',
-  OPENCLAW_WECHAT_CHANNEL_TYPE,
-  'discord', 'telegram', 'signal', 'imessage', 'matrix',
-  'line', 'msteams', 'googlechat', 'mattermost',
-]);
+/* 渠道模块专用 logger */
+const logger = dynamicLogCreate('channels');
 
-/** 根据渠道类型选择正确的 Gateway 刷新策略（与 YuanX scheduleGatewayChannelSaveRefresh 一致） */
-function scheduleGatewayChannelSaveRefresh(channelType: string): void {
-  const manager = getGatewayManager();
-  if (manager.getStatus().state === 'stopped') return;
-  const storedChannelType = toOpenClawChannelType(channelType);
-  if (FORCE_RESTART_CHANNELS.has(storedChannelType)) {
-    manager.debouncedRestart();
-  }
+/* 插件渠道安装器映射表：命中即视为插件承载渠道 */
+const CHANNEL_PLUGIN_INSTALLERS: Record<string, () => Promise<PluginInstallResult>> = {
+  dingtalk: ensureDingTalkPluginInstalled,
+  wecom: ensureWeComPluginInstalled,
+  qqbot: ensureQQBotPluginInstalled,
+  feishu: ensureFeishuPluginInstalled,
+  [OPENCLAW_WECHAT_CHANNEL_TYPE]: ensureWeChatPluginInstalled,
+};
+
+/** 判断渠道是否由外部插件承载 */
+function isPluginBackedChannel(storedChannelType: string): boolean {
+  return Object.hasOwn(CHANNEL_PLUGIN_INSTALLERS, storedChannelType);
 }
 
-/** 保存配置前检查插件是否已安装（与 YuanX /api/channels/config POST 一致） */
-async function ensureChannelPluginInstalled(storedChannelType: string): Promise<{ installed: boolean; warning?: string }> {
-  if (storedChannelType === 'dingtalk') {
-    return await ensureDingTalkPluginInstalled();
+/** Gateway 处于运行态且渠道为插件承载时，保存后需要重启才能激活插件 */
+function shouldRestartRunningGateway(storedChannelType: string): boolean {
+  return isPluginBackedChannel(storedChannelType)
+    && getGatewayManager().getStatus().state === 'running';
+}
+
+/** 调度 Gateway 立即重启以激活插件渠道（配置已提交，宿主请求先行返回） */
+function scheduleGatewayRestartForPluginChannel(
+  storedChannelType: string,
+  reason: 'noChange' | 'peerLinkRepairFailed' = 'noChange',
+): void {
+  const manager = getGatewayManager();
+  // 配置与作用域绑定已提交，由 GatewayManager 负责错误日志、状态传播与重启合并
+  logger.info(
+    `[channels.saveConfig] scheduling Gateway restart to activate plugin channel=${storedChannelType} reason=${reason}`,
+  );
+  manager.debouncedRestart(0);
+}
+
+/** 保存配置前检查插件是否已安装，并返回 openclaw peer 链接审计结果 */
+async function ensureChannelPluginInstalled(storedChannelType: string): Promise<{ peerLinkOk: boolean }> {
+  const install = CHANNEL_PLUGIN_INSTALLERS[storedChannelType];
+  if (!install) return { peerLinkOk: true };
+  const result = await install();
+  if (!result.installed) {
+    throw new Error(result.warning || '插件安装失败');
   }
-  if (storedChannelType === 'wecom') {
-    return await ensureWeComPluginInstalled();
-  }
-  if (storedChannelType === 'qqbot') {
-    return await ensureQQBotPluginInstalled();
-  }
-  if (storedChannelType === 'feishu') {
-    return await ensureFeishuPluginInstalled();
-  }
-  if (storedChannelType === OPENCLAW_WECHAT_CHANNEL_TYPE) {
-    return await ensureWeChatPluginInstalled();
-  }
-  return { installed: true };
+  return { peerLinkOk: result.peerLinkOk !== false };
 }
 
 /** 渠道配置管理（本地配置读写，与 YuanX 一致） */
@@ -64,18 +75,30 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
       if (!channelType || !config) {
         return { success: false, error: '缺少 channelType 或 config 参数' };
       }
-      /* 保存前检查插件安装（与 YuanX 一致） */
       const storedChannelType = toOpenClawChannelType(channelType);
-      const pluginResult = await ensureChannelPluginInstalled(storedChannelType);
-      if (!pluginResult.installed) {
-        return { success: false, error: pluginResult.warning || '插件安装失败' };
+      const restartGateway = shouldRestartRunningGateway(storedChannelType);
+      /* 插件安装检查与现有配置读取并行执行，降低保存延迟 */
+      const [installResult, existingValues] = await Promise.all([
+        ensureChannelPluginInstalled(storedChannelType).catch((error: unknown) => ({
+          error: true,
+          message: error instanceof Error ? error.message : String(error),
+          peerLinkOk: true,
+        })),
+        getChannelFormValues(channelType, accountId),
+      ]);
+      if ('error' in installResult && installResult.error) {
+        return { success: false, error: installResult.message || '插件安装失败' };
       }
-      const existingValues = await getChannelFormValues(channelType, accountId);
       if (existingValues && isSameConfigValues(existingValues, config)) {
         const snapshotBefore = await ensureScopedChannelBinding(channelType, accountId);
         if (snapshotBefore) {
           broadcastToAllWindows(null, 'gateway:binding-changed', snapshotBefore);
           broadcastToAllWindows(null, 'gateway:channel-status', snapshotBefore);
+        }
+        /* 无配置变更时无 config.set 原生重载可依赖，需显式重启让新复制插件被发现 */
+        if (restartGateway) {
+          scheduleGatewayRestartForPluginChannel(storedChannelType, 'noChange');
+          return { success: true, noChange: true, activationPending: true };
         }
         return { success: true, noChange: true };
       }
@@ -85,8 +108,14 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
         broadcastToAllWindows(null, 'gateway:binding-changed', snapshot);
         broadcastToAllWindows(null, 'gateway:channel-status', snapshot);
       }
-      scheduleGatewayChannelSaveRefresh(channelType);
-      return { success: true };
+      /* peer 链接修复失败时插件可能不可用，需显式重启兜底 */
+      if (restartGateway && !installResult.peerLinkOk) {
+        scheduleGatewayRestartForPluginChannel(storedChannelType, 'peerLinkRepairFailed');
+        return { success: true, activationPending: true };
+      }
+      /* 配置已变更时由 config.set 原生重载激活插件；
+         再调度全量重启会与 code-1012 重载竞争，触发 OpenClaw 重启环路熔断，故不再重启 */
+      return { success: true, ...(restartGateway ? { activationPending: true } : {}) };
     }
     const channelType = body.channelType as string;
     const accountId = body.accountId as string | undefined;

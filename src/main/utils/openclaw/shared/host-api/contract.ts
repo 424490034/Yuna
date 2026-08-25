@@ -244,6 +244,8 @@ export type ChannelSaveConfigPayload = ChannelTypePayload & {
 export type ChannelSaveConfigResult = HostSuccess & {
   noChange?: boolean;
   warning?: string;
+  // info 配置保存触发异步重启/激活流程时为 true，前端据此提示"激活进行中"
+  activationPending?: boolean;
 };
 export type ChannelConfiguredResult = HostSuccess & { channels?: Array<string | JsonRecord> };
 

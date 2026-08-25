@@ -545,7 +545,7 @@
     "node-machine-id": "^1.1.12",
     "node-powershell": "^4.0.0",
     "nplayer": "^1.0.15",
-    "openclaw": "2026.7.1",
+    "openclaw": "2026.7.1-2",
     "opusscript": "^0.1.1",
     "partial-json": "^0.1.7",
     "pino": "^10.3.1",

@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { DesktopLnkQueryResponse, useDesktopLnk } from '../../../../../../../../../apis/desktop';
+import { isDesktopLnk } from '../../../../../../../../../utils/desktopAppFilter';
 import {
   DockInitMenuLogo,
   DockInitMenuNames,
@@ -71,7 +72,10 @@ export const useLaunchpadApps = (): {
       dockItem: dockItemMap.get(app.id),
     }));
 
-    const desktopApps = (resp?.lnkFiles ?? []).map<LaunchpadAppItem>((app) => {
+    // 仅展示桌面来源的快捷方式（用户桌面 + 公共桌面），开始菜单应用不混入
+    const desktopApps = (resp?.lnkFiles ?? [])
+      .filter(isDesktopLnk)
+      .map<LaunchpadAppItem>((app) => {
       const name = getDesktopAppName(app.lnkPath, app.name);
       const iconPath = app.iconPath ?? DockInitMenuLogo.SETTINGS;
 

@@ -63,22 +63,9 @@ const LEGACY_WECHAT_SYNC_DIR = join(OPENCLAW_DIR, 'agents', 'default', 'sessions
 // info OpenClaw 2026.7.1 将 discord/qqbot/whatsapp 作为插件 (plugins.entries.<id>)，
 // yuan 需同时写 channels.<type>（账户列表 UI 源）与 plugins.entries.<type>（运行时插件源）。
 const PLUGIN_CHANNELS: string[] = ['discord', 'qqbot', 'whatsapp'];
-const LEGACY_BUILTIN_CHANNEL_PLUGIN_IDS = new Set(['whatsapp']);
-const BUILTIN_CHANNEL_IDS = new Set([
-    'discord',
-    'telegram',
-    'whatsapp',
-    'slack',
-    'signal',
-    'imessage',
-    'matrix',
-    'line',
-    'msteams',
-    'googlechat',
-    'mattermost',
-    'feishu',
-    'qqbot',
-]);
+const LEGACY_BUILTIN_CHANNEL_PLUGIN_IDS = new Set<string>();
+// info OpenClaw 2026.7.1-2 仅内置以下渠道扩展，其余渠道一律保留显式外部插件 allowlist 条目
+const BUILTIN_CHANNEL_IDS = new Set(['telegram', 'imessage']);
 
 // Unique credential key per channel type – used for duplicate bot detection.
 // Maps each channel type to the field that uniquely identifies a bot/account.
@@ -157,6 +144,14 @@ function sanitizeDiscordGuilds(config: unknown): void {
  * 持久化前剥离 `defaultAccount`。在每次提交 channel-config 变更前调用。
  */
 function sanitizeChannelSectionsBeforeWrite(config: OpenClawConfig): void {
+    // info PluginEntryConfig 仅允许激活元数据，先剥离插件条目上的旧账号镜像
+    for (const pluginId of PLUGIN_CHANNELS) {
+        const pluginEntry = config.plugins?.entries?.[pluginId];
+        if (!pluginEntry) continue;
+        delete pluginEntry.accounts;
+        delete pluginEntry.defaultAccount;
+    }
+
     if (!config.channels) return;
     for (const channelType of CHANNELS_OMIT_DEFAULT_ACCOUNT_KEY) {
         const section = config.channels[channelType];
@@ -365,56 +360,25 @@ function ensurePluginRegistration(currentConfig: OpenClawConfig, pluginId: strin
     if (!currentConfig.plugins.entries[pluginId]) {
         currentConfig.plugins.entries[pluginId] = {};
     }
-    currentConfig.plugins.entries[pluginId].enabled = true;
+    const pluginEntry = currentConfig.plugins.entries[pluginId];
+    // info PluginEntryConfig 只承载激活/配置元数据，不承载渠道账号；
+    // 旧版本在此镜像凭据，OpenClaw 2026.7.1-2 会拒绝该非法形态
+    delete pluginEntry.accounts;
+    delete pluginEntry.defaultAccount;
+    pluginEntry.enabled = true;
 }
 
-// info 将插件型频道（PLUGIN_CHANNELS）的账号/启用状态镜像到 plugins.entries，
-// 让 OpenClaw 运行时既能从 channels.<id> 读取账号列表，又能从 plugins.entries.<id>
-// 激活插件。频道无账号时移除插件注册以避免 doctor 校验失败。
-function syncPluginChannelAccountMirror(currentConfig: OpenClawConfig, channelType: string): void {
+// info 将插件型频道（PLUGIN_CHANNELS）的激活状态同步到 plugins.entries：
+// 渠道存在则确保注册并镜像 enabled，渠道缺失则移除插件注册（避免 doctor 校验失败）
+function syncPluginChannelRegistration(currentConfig: OpenClawConfig, channelType: string): void {
     if (!PLUGIN_CHANNELS.includes(channelType)) return;
     const channelSection = currentConfig.channels?.[channelType];
     if (!channelSection) {
         removePluginRegistration(currentConfig, channelType);
         return;
     }
-    const pluginEntry = currentConfig.plugins?.entries?.[channelType];
-    if (!pluginEntry) return;
-    const accounts = getChannelAccountsMap(channelSection);
-    pluginEntry.enabled = channelSection.enabled;
-    pluginEntry.defaultAccount = channelSection.defaultAccount;
-    if (accounts && Object.keys(accounts).length > 0) {
-        pluginEntry.accounts = structuredClone(accounts);
-    } else {
-        delete pluginEntry.accounts;
-    }
-}
-
-// info 删除插件型频道镜像中指定账号；账号清空时一并清掉 defaultAccount。
-function deletePluginChannelAccountMirror(
-    currentConfig: OpenClawConfig,
-    channelType: string,
-    accountId: string,
-): boolean {
-    if (!PLUGIN_CHANNELS.includes(channelType)) return false;
-    const pluginEntry = currentConfig.plugins?.entries?.[channelType];
-    if (!pluginEntry) return false;
-    const accounts = getChannelAccountsMap(pluginEntry);
-    if (!accounts?.[accountId]) return false;
-
-    delete accounts[accountId];
-    const remainingAccountIds = Object.keys(accounts).sort((a, b) => {
-        if (a === DEFAULT_ACCOUNT_ID) return -1;
-        if (b === DEFAULT_ACCOUNT_ID) return 1;
-        return a.localeCompare(b);
-    });
-    if (remainingAccountIds.length === 0) {
-        delete pluginEntry.accounts;
-        delete pluginEntry.defaultAccount;
-    } else if (pluginEntry.defaultAccount === accountId) {
-        pluginEntry.defaultAccount = remainingAccountIds[0];
-    }
-    return true;
+    ensurePluginRegistration(currentConfig, channelType);
+    currentConfig.plugins!.entries![channelType].enabled = channelSection.enabled !== false;
 }
 
 function cleanupLegacyBuiltInChannelPluginRegistration(
@@ -902,19 +866,8 @@ export async function saveChannelConfig(
         // info 显式保持 channel-level enabled，让读取 channels.<type>.enabled 的调用方/测试仍能工作。
         channelSection.enabled = transformedConfig.enabled ?? channelSection.enabled ?? true;
 
-        // info 插件型频道包从 plugins.entries.<id> 读取激活/配置。
-        // 在此镜像 enabled 与 account map，同时保留 channels.<id> 作为 yuan 账号列表 UI 源。
-        if (PLUGIN_CHANNELS.includes(resolvedChannelType)) {
-            ensurePluginRegistration(currentConfig, resolvedChannelType);
-            const pluginEntry = currentConfig.plugins!.entries![resolvedChannelType];
-            const pluginAccounts = ensureChannelAccountsMap(pluginEntry);
-            pluginEntry.defaultAccount = channelSection.defaultAccount;
-            pluginEntry.enabled = channelSection.enabled;
-            pluginAccounts[resolvedAccountId] = {
-                ...pluginAccounts[resolvedAccountId],
-                ...accounts[resolvedAccountId],
-            };
-        }
+        // info 渠道凭据始终归属 channels.<id>；外部插件条目只承载激活元数据
+        syncPluginChannelRegistration(currentConfig, resolvedChannelType);
 
         // Most OpenClaw channel plugins read the default account's credentials
         // from the top level of `channels.<type>` (e.g. channels.feishu.appId),
@@ -1029,22 +982,13 @@ export async function deleteChannelAccountConfig(channelType: string, accountId:
         deleteWeChatAccount = false;
         deletedAccount = false;
         const currentConfig = snapshot as OpenClawConfig;
-        // info 删除插件型频道镜像中的账号（discord/qqbot/whatsapp）
-        const deletedPluginAccount = deletePluginChannelAccountMirror(
-            currentConfig,
-            resolvedChannelType,
-            accountId,
-        );
         const channelSection = currentConfig.channels?.[resolvedChannelType];
         if (!channelSection) {
             if (isWechatChannelType(resolvedChannelType)) {
                 removePluginRegistration(currentConfig, WECHAT_PLUGIN_ID);
                 deleteWeChatAccount = true;
-            }
-            if (deletedPluginAccount) {
-                deletedAccount = true;
-                syncBuiltinChannelsWithPluginAllowlist(currentConfig);
-                sanitizeChannelSectionsBeforeWrite(currentConfig);
+            } else if (PLUGIN_CHANNELS.includes(resolvedChannelType)) {
+                removePluginRegistration(currentConfig, resolvedChannelType);
             }
             return;
         }
@@ -1053,14 +997,7 @@ export async function deleteChannelAccountConfig(channelType: string, accountId:
         // info 兼容旧版默认账号：当删除 default 且顶层仍残留旧字段时一并迁移
         const targetsLegacyDefault = accountId === DEFAULT_ACCOUNT_ID
             && Object.keys(getLegacyChannelPayload(channelSection)).length > 0;
-        if (!existingAccounts?.[accountId] && !targetsLegacyDefault) {
-            if (deletedPluginAccount) {
-                deletedAccount = true;
-                syncBuiltinChannelsWithPluginAllowlist(currentConfig);
-                sanitizeChannelSectionsBeforeWrite(currentConfig);
-            }
-            return;
-        }
+        if (!existingAccounts?.[accountId] && !targetsLegacyDefault) return;
         const currentDefaultAccountId = typeof channelSection.defaultAccount === 'string'
             && channelSection.defaultAccount.trim()
             ? channelSection.defaultAccount.trim()
@@ -1076,6 +1013,8 @@ export async function deleteChannelAccountConfig(channelType: string, accountId:
             delete currentConfig.channels![resolvedChannelType];
             if (isWechatChannelType(resolvedChannelType)) {
                 removePluginRegistration(currentConfig, WECHAT_PLUGIN_ID);
+            } else if (PLUGIN_CHANNELS.includes(resolvedChannelType)) {
+                removePluginRegistration(currentConfig, resolvedChannelType);
             }
         } else {
             if (channelSection.defaultAccount === accountId) {
@@ -1102,7 +1041,7 @@ export async function deleteChannelAccountConfig(channelType: string, accountId:
             }
         }
 
-        syncPluginChannelAccountMirror(currentConfig, resolvedChannelType);
+        syncPluginChannelRegistration(currentConfig, resolvedChannelType);
         syncBuiltinChannelsWithPluginAllowlist(currentConfig);
         sanitizeChannelSectionsBeforeWrite(currentConfig);
         if (isWechatChannelType(resolvedChannelType)) {
@@ -1137,6 +1076,9 @@ export async function deleteChannelConfig(channelType: string): Promise<void> {
             }
             if (resolvedChannelType === 'wecom') {
                 removePluginRegistration(currentConfig, WECOM_PLUGIN_ID);
+            }
+            if (PLUGIN_CHANNELS.includes(resolvedChannelType)) {
+                removePluginRegistration(currentConfig, resolvedChannelType);
             }
             if (resolvedChannelType === 'dingtalk') {
                 removePluginRegistration(currentConfig, DINGTALK_PLUGIN_ID);
@@ -1339,6 +1281,39 @@ export async function deleteAgentChannelAccounts(agentId: string, ownedChannelAc
         modified = false;
         const currentConfig = snapshot as OpenClawConfig;
         const channels = currentConfig.channels ?? {};
+
+        // info 旧版本可能将 discord/qqbot/whatsapp 的唯一凭据副本留在
+        // plugins.entries.<id> 下。先将其迁移到 channels.<id> 再删除归属账号，
+        // 保证兄弟账号存活且 PluginEntryConfig 恢复为仅激活元数据。
+        const legacyPluginChannelTypes = ownedChannelAccounts
+            ? [...ownedChannelAccounts]
+                .filter((channelAccountKey) => channelAccountKey.endsWith(`:${accountId}`))
+                .map((channelAccountKey) => channelAccountKey.slice(0, -accountId.length - 1))
+            : PLUGIN_CHANNELS;
+        for (const channelType of legacyPluginChannelTypes) {
+            if (!PLUGIN_CHANNELS.includes(channelType)) continue;
+            const pluginEntry = currentConfig.plugins?.entries?.[channelType];
+            const pluginAccounts = pluginEntry ? getChannelAccountsMap(pluginEntry) : undefined;
+            if (!pluginEntry || !pluginAccounts?.[accountId]) continue;
+
+            const section = channels[channelType] ?? {
+                enabled: pluginEntry.enabled !== false,
+            };
+            const channelAccounts = ensureChannelAccountsMap(section);
+            for (const [legacyAccountId, legacyAccountConfig] of Object.entries(pluginAccounts)) {
+                if (!channelAccounts[legacyAccountId]) {
+                    channelAccounts[legacyAccountId] = structuredClone(legacyAccountConfig);
+                }
+            }
+            if (typeof section.defaultAccount !== 'string' || !section.defaultAccount.trim()) {
+                section.defaultAccount = typeof pluginEntry.defaultAccount === 'string'
+                    ? pluginEntry.defaultAccount
+                    : DEFAULT_ACCOUNT_ID;
+            }
+            channels[channelType] = section;
+            currentConfig.channels = channels;
+        }
+
         for (const channelType of Object.keys(channels)) {
             // info 跳过非归属账号（仅清理 agent 拥有的渠道账号）
             if (ownedChannelAccounts && !ownedChannelAccounts.has(`${channelType}:${accountId}`)) continue;
@@ -1384,21 +1359,9 @@ export async function deleteAgentChannelAccounts(agentId: string, ownedChannelAc
                     }
                 }
             }
-            // info 同步插件型频道镜像（discord/qqbot/whatsapp）
-            syncPluginChannelAccountMirror(currentConfig, channelType);
+            // info 同步插件型频道注册（discord/qqbot/whatsapp）
+            syncPluginChannelRegistration(currentConfig, channelType);
             modified = true;
-        }
-
-        // info 二次扫描：清理纯插件型频道镜像中的账号
-        const pluginChannelTypes = ownedChannelAccounts
-            ? [...ownedChannelAccounts]
-                .filter((channelAccountKey) => channelAccountKey.endsWith(`:${accountId}`))
-                .map((channelAccountKey) => channelAccountKey.slice(0, -accountId.length - 1))
-            : Object.keys(currentConfig.plugins?.entries ?? {});
-        for (const channelType of pluginChannelTypes) {
-            if (deletePluginChannelAccountMirror(currentConfig, channelType, accountId)) {
-                modified = true;
-            }
         }
 
         if (modified) {
@@ -1430,16 +1393,8 @@ export async function setChannelEnabled(channelType: string, enabled: boolean): 
 
         if (PLUGIN_CHANNELS.includes(resolvedChannelType)) {
             pluginChannel = true;
-            if (enabled) {
-                ensurePluginRegistration(currentConfig, resolvedChannelType);
-            } else {
-                if (!currentConfig.plugins) currentConfig.plugins = {};
-                if (!currentConfig.plugins.entries) currentConfig.plugins.entries = {};
-                if (!currentConfig.plugins.entries[resolvedChannelType]) currentConfig.plugins.entries[resolvedChannelType] = {};
-            }
+            ensurePluginRegistration(currentConfig, resolvedChannelType);
             currentConfig.plugins!.entries![resolvedChannelType].enabled = enabled;
-            syncBuiltinChannelsWithPluginAllowlist(currentConfig);
-            return;
         }
 
         if (!currentConfig.channels) currentConfig.channels = {};

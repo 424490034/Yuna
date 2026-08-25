@@ -892,11 +892,18 @@ export function copyPluginFromNodeModules(
 // feishu 使用外部 @larksuite/openclaw-lark，不在此列表中
 const BUILTIN_OPENCLAW_PLUGINS = new Set(['qqbot', 'discord', 'telegram']);
 
+/** info 插件安装结果：installed 是否成功、warning 提示、peerLinkOk 表示 openclaw peer 链接审计结果 */
+export type PluginInstallResult = {
+  installed: boolean;
+  warning?: string;
+  peerLinkOk?: boolean;
+};
+
 export async function ensurePluginInstalled(
   pluginDirName: string,
   candidateSources: string[],
   pluginLabel: string,
-): Promise<{ installed: boolean; warning?: string }> {
+): Promise<PluginInstallResult> {
   // 检查是否是 OpenClaw 捆绑的内置插件
   if (BUILTIN_OPENCLAW_PLUGINS.has(pluginDirName)) {
     // 检查 OpenClaw 捆绑目录中是否存在该插件
@@ -924,11 +931,16 @@ export async function ensurePluginInstalled(
     existsSync(join(dir, 'openclaw.plugin.json')),
   );
 
+  // info 安装/校验成功后的统一收尾：记录信任安装记录并修复 openclaw peer 链接
+  async function finalizeInstalledMirror(): Promise<{ installed: true; peerLinkOk: boolean }> {
+    await syncTrustedOfficialPluginInstallRecord(pluginDirName, targetDir);
+    return { installed: true, peerLinkOk: repairPluginOpenClawPeerLink(targetDir) };
+  }
+
   // If already installed, check whether an upgrade is available
   if (existsSync(targetManifest)) {
     if (!sourceDir) {
-      await syncTrustedOfficialPluginInstallRecord(pluginDirName, targetDir);
-      return { installed: true }; // no bundled source to compare, keep existing
+      return await finalizeInstalledMirror(); // no bundled source to compare, keep existing
     }
     const installedVersion = readPluginVersion(targetPkgJson);
     const sourceVersion = readPluginVersion(join(sourceDir, 'package.json'));
@@ -937,8 +949,7 @@ export async function ensurePluginInstalled(
       !installedVersion ||
       sourceVersion === installedVersion
     ) {
-      await syncTrustedOfficialPluginInstallRecord(pluginDirName, targetDir);
-      return { installed: true }; // same version or unable to compare
+      return await finalizeInstalledMirror(); // same version or unable to compare
     }
     // Version differs — fall through to overwrite install
     logger.info(
@@ -969,11 +980,11 @@ export async function ensurePluginInstalled(
           };
         }
         fixupPluginManifest(targetDir);
-        await syncTrustedOfficialPluginInstallRecord(pluginDirName, targetDir);
+        const installed = await finalizeInstalledMirror();
         logger.info(
           `Installed ${pluginLabel} plugin from bundled mirror: ${sourceDir}`,
         );
-        return { installed: true };
+        return installed;
       } catch (error) {
         const diagnostic = toErrorDiagnostic(error);
         attempts.push({ attempt, ...diagnostic });
@@ -1029,8 +1040,7 @@ export async function ensurePluginInstalled(
             copyPluginFromNodeModules(npmPkgPath, targetDir, npmName);
             fixupPluginManifest(targetDir);
             if (existsSync(join(targetDir, 'openclaw.plugin.json'))) {
-              await syncTrustedOfficialPluginInstallRecord(pluginDirName, targetDir);
-              return { installed: true };
+              return await finalizeInstalledMirror();
             }
           } catch (err) {
             logger.warn(
@@ -1047,8 +1057,7 @@ export async function ensurePluginInstalled(
             );
           }
         } else if (existsSync(targetManifest)) {
-          await syncTrustedOfficialPluginInstallRecord(pluginDirName, targetDir);
-          return { installed: true }; // same version, already installed
+          return await finalizeInstalledMirror(); // same version, already installed
         }
       }
     }
@@ -1105,10 +1114,7 @@ export function buildCandidateSources(pluginDirName: string): string[] {
 
 // ── Per-channel plugin helpers ───────────────────────────────────────────────
 
-export function ensureDingTalkPluginInstalled(): Promise<{
-  installed: boolean;
-  warning?: string;
-}> {
+export function ensureDingTalkPluginInstalled(): Promise<PluginInstallResult> {
   return ensurePluginInstalled(
     'dingtalk',
     buildCandidateSources('dingtalk'),
@@ -1116,10 +1122,7 @@ export function ensureDingTalkPluginInstalled(): Promise<{
   );
 }
 
-export function ensureWeComPluginInstalled(): Promise<{
-  installed: boolean;
-  warning?: string;
-}> {
+export function ensureWeComPluginInstalled(): Promise<PluginInstallResult> {
   return ensurePluginInstalled(
     'wecom',
     buildCandidateSources('wecom'),
@@ -1139,10 +1142,7 @@ export function ensureFeishuPluginInstalled(): Promise<{
   );
 }
 
-export function ensureQQBotPluginInstalled(): Promise<{
-  installed: boolean;
-  warning?: string;
-}> {
+export function ensureQQBotPluginInstalled(): Promise<PluginInstallResult> {
   return ensurePluginInstalled(
     'qqbot',
     buildCandidateSources('qqbot'),
@@ -1161,10 +1161,7 @@ export function ensureWeChatPluginInstalled(): Promise<{
   );
 }
 
-export function ensureClawXOpenAiImagePluginInstalled(): Promise<{
-  installed: boolean;
-  warning?: string;
-}> {
+export function ensureClawXOpenAiImagePluginInstalled(): Promise<PluginInstallResult> {
   return ensurePluginInstalled(
     'clawx-openai-image',
     buildCandidateSources('clawx-openai-image'),

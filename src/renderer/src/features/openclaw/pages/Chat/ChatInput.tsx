@@ -287,6 +287,8 @@ export function ChatInput({
   const chatComposerStatusComponents = rendererExtensionRegistry.getChatComposerStatusComponents();
   const isGatewayUsable = gatewayStatus.state === 'running' && gatewayStatus.gatewayReady !== false;
   const inputDisabled = disabled;
+  /* 网关不可用时才显示断连占位文案，其他禁用场景保持原占位 */
+  const gatewayUnavailable = !isGatewayUsable;
   const workspaceSelectorDisabled = workspaceReadOnly || inputDisabled || sending || !onSelectWorkspace;
   const skillTokenRanges = useMemo(() => findSkillTokenRanges(input), [input]);
   const openArtifactPreview = useArtifactPanelStore((s) => s.openPreview);
@@ -975,7 +977,7 @@ export function ChatInput({
                 isComposingRef.current = false;
               }}
               onPaste={handlePaste}
-              placeholder={inputDisabled ? '网关未连接…' : ''}
+              placeholder={inputDisabled && gatewayUnavailable ? '网关未连接…' : ''}
               disabled={inputDisabled}
               data-testid="chat-composer-input"
               className={cn(
