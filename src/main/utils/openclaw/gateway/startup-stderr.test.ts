@@ -40,10 +40,18 @@ describe('classifyGatewayStderrMessage', () => {
     expect(result.level).toBe('debug');
   });
 
-  // code=1006 包含 ws_upgrade 的行降为 debug
-  it('将 code=1006 ws_upgrade 降级为 debug', () => {
-    const result = classifyGatewayStderrMessage('code=1006 ws_upgrade connection closed');
+  // code=1006 仅在 ws_upgrade_started 阶段且 ua=n/a 时降为 debug（启动期探测断开）
+  it('将 ws_upgrade_started 阶段 ua=n/a 的 code=1006 降级为 debug', () => {
+    const result = classifyGatewayStderrMessage(
+      '[ws] closed before connect code=1006 phase=ws_upgrade_started ua=n/a',
+    );
     expect(result.level).toBe('debug');
+  });
+
+  // 其他 code=1006 可能是真实异常，保持 warn
+  it('将其他 code=1006 保持为 warn', () => {
+    const result = classifyGatewayStderrMessage('code=1006 ws_upgrade connection closed');
+    expect(result.level).toBe('warn');
   });
 
   // 保留现有的 ExperimentalWarning -> debug

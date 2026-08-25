@@ -36,6 +36,21 @@ export function dispatchProtocolEvent(
         maybeEmitter.recordPresence?.(payload);
       }
       break;
+    case 'channel.status_changed':
+      emitter.emit('channel:status', payload as { channelId: string; status: string });
+      break;
+    // info 恢复就绪/健康/在场事件路由：manager 监听 gateway:ready 等事件驱动
+    // gatewayReady 状态与 capability 记录，缺失路由会导致链路整体失效
+    case 'gateway.ready':
+    case 'ready':
+      emitter.emit('gateway:ready', payload);
+      break;
+    case 'health':
+      emitter.emit('gateway:health', payload);
+      break;
+    case 'presence':
+      emitter.emit('gateway:presence', payload);
+      break;
     case 'exec.approval.requested': {
       const approvalManager = getApprovalManager();
       approvalManager.handleRequested(payload as import('../approval/types').ExecApprovalRequest);

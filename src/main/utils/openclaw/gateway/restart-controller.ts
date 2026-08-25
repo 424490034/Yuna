@@ -16,6 +16,9 @@ type DeferredRestartContext = RestartDeferralState & {
 
 export class GatewayRestartController {
   private deferredRestartPending = false;
+  // info 记录 deferred 请求时间与最近一次重启完成时间，防止"刚重启完又重启"冗余循环
+  private deferredRestartRequestedAt = 0;
+  private lastRestartCompletedAt = 0;
   private restartDebounceTimer: NodeJS.Timeout | null = null;
 
   isRestartDeferred(context: RestartDeferralState): boolean {
@@ -33,6 +36,14 @@ export class GatewayRestartController {
       );
     }
     this.deferredRestartPending = true;
+    if (this.deferredRestartRequestedAt === 0) {
+      this.deferredRestartRequestedAt = Date.now();
+    }
+  }
+
+  // info 记录重启完成时间，供 flush 时丢弃过期 deferred 请求
+  recordRestartCompleted(): void {
+    this.lastRestartCompletedAt = Date.now();
   }
 
   flushDeferredRestart(
@@ -55,10 +66,20 @@ export class GatewayRestartController {
       return;
     }
 
+    const requestedAt = this.deferredRestartRequestedAt;
     this.deferredRestartPending = false;
+    this.deferredRestartRequestedAt = 0;
     if (action === 'drop') {
       logger.info(
         `Dropping deferred Gateway restart (${trigger}) because lifecycle already recovered (state=${context.state}, shouldReconnect=${context.shouldReconnect})`,
+      );
+      return;
+    }
+
+    // info 若请求之后已有重启完成，当前进程已是最新配置，跳过冗余重启避免循环
+    if (requestedAt > 0 && this.lastRestartCompletedAt >= requestedAt) {
+      logger.info(
+        `Dropping deferred Gateway restart (${trigger}): a restart already completed after the request (requested=${requestedAt}, completed=${this.lastRestartCompletedAt})`,
       );
       return;
     }
@@ -87,5 +108,6 @@ export class GatewayRestartController {
 
   resetDeferredRestart(): void {
     this.deferredRestartPending = false;
+    this.deferredRestartRequestedAt = 0;
   }
 }

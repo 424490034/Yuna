@@ -159,6 +159,7 @@ export async function unloadLaunchctlGatewayService(): Promise<void> {
 export async function waitForPortFree(
   port: number,
   timeoutMs = 30000,
+  options?: { throwOnTimeout?: boolean },
 ): Promise<void> {
   const net = await import('net');
   const start = Date.now();
@@ -192,6 +193,11 @@ export async function waitForPortFree(
     await new Promise((resolve) => setTimeout(resolve, pollInterval));
   }
 
+  // info 启动路径（throwOnTimeout）超时必须抛错：端口被占时继续 spawn 会 EADDRINUSE 崩溃，
+  // 抛错后由启动编排的 transient 错误重试机制受控处理
+  if (options?.throwOnTimeout) {
+    throw new Error(`Port ${port} still occupied after ${timeoutMs}ms`);
+  }
   logger.warn(
     `Port ${port} still occupied after ${timeoutMs}ms, proceeding anyway`,
   );
@@ -294,8 +300,10 @@ async function terminateOrphanedProcessIds(
 
 export async function findExistingGatewayProcess(options: {
   port: number;
+  /** info 当前自有 Gateway 进程 pid，端口被该 pid 占用时视为非孤儿，避免误杀刚启动的进程 */
+  ownedPid?: number;
 }): Promise<{ port: number; externalToken?: string } | null> {
-  const { port } = options;
+  const { port, ownedPid } = options;
 
   // 开发环境：复用已有的健康 Gateway（可能是生产环境启动的）
   // 生产环境：保持原有逻辑，杀掉孤儿进程后启动新的
@@ -303,6 +311,8 @@ export async function findExistingGatewayProcess(options: {
 
   try {
     // 开发环境：先尝试 WebSocket 连接，如果成功则复用
+    // info 必须等到 connect.challenge 事件才算健康：socket open 仅代表 TCP 握手成功，
+    // Gateway 可能在发出 challenge 前就接受了连接，此时复用会导致后续连接长时间挂起
     if (isDev) {
       const existingGateway = await new Promise<{
         port: number;
@@ -310,13 +320,15 @@ export async function findExistingGatewayProcess(options: {
       } | null>((resolve) => {
         const testWs = new WebSocket(`ws://localhost:${port}/ws`);
         const timeout = setTimeout(() => {
-          testWs.close();
+          // info 用 terminate（RST）关闭，避免 Windows TIME_WAIT 累积
+          testWs.terminate();
           resolve(null);
         }, 2000);
 
-        testWs.on('open', () => {
+        testWs.on('message', () => {
+          // info 收到任意服务端消息（含 connect.challenge）即视为健康
           clearTimeout(timeout);
-          testWs.close();
+          testWs.terminate();
           resolve({ port });
         });
 
@@ -337,7 +349,9 @@ export async function findExistingGatewayProcess(options: {
     // 检查端口占用情况
     try {
       const pids = await getListeningProcessIds(port);
-      if (pids.length > 0) {
+      // info 排除自有进程 pid：重试迭代中刚 spawn 的 Gateway 监听同端口，不是孤儿
+      const orphanPids = pids.filter((pid) => parseInt(pid, 10) !== ownedPid);
+      if (orphanPids.length > 0) {
         if (isDev) {
           // 开发环境：端口被占用但无法连接，说明是僵死进程，杀掉它
           logger.info(
@@ -347,11 +361,17 @@ export async function findExistingGatewayProcess(options: {
           // 生产环境：发现孤儿进程，直接杀掉（与 YuanX 一致）
           logger.info(`Found orphaned process on port ${port}, terminating...`);
         }
-        await terminateOrphanedProcessIds(port, pids);
+        await terminateOrphanedProcessIds(port, orphanPids);
         if (process.platform === 'win32') {
           await waitForPortFree(port, 10000);
         }
         return null;
+      }
+      // info 端口仅被自有进程占用：直接返回 null 让外层走连接复用路径
+      if (pids.length > 0 && ownedPid != null) {
+        logger.info(
+          `Port ${port} is occupied by our own Gateway process (pid=${ownedPid}), skipping orphan cleanup`,
+        );
       }
     } catch (err) {
       logger.warn('Error checking for existing process on port:', err);
