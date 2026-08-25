@@ -1,5 +1,6 @@
 // info 编码 CLI 终端切换命令构建：在既有终端会话内启动编码 CLI
-// info 生成含 MISE 隔离执行 env + provider 凭据 + PATH 前置 shims 的 shell 命令串，
+// info 托管安装：注入 MISE 隔离执行 env + provider 凭据 + PATH 前置 shims，经 mise exec 启动；
+// info 系统安装：仅注入 provider 凭据，保持 ambient PATH，直接调用系统可执行文件
 // info 供两个终端右键菜单「重启会话再启动 CLI」与外部会话管理 create(order) 使用
 
 import { delimiter } from 'node:path';
@@ -15,6 +16,7 @@ import {
 import {
   buildLaunchEnv,
   resolveToolProvider,
+  detectToolSource,
 } from '../../nodeServer/server/ai/codeCli/runtime';
 
 // info 会话内启动编码 CLI 的命令结果
@@ -31,6 +33,8 @@ export type CodeCliTerminalOrder = {
 
 // info 构建终端内启动编码 CLI 的命令串，未命中 preset 或解析失败返回 null
 // info 注意：不注入隔离 HOME/XDG（仅安装子进程使用），避免污染用户真实终端环境
+// info 安装来源感知：系统 PATH 命中（非 mise 托管）时不注入隔离 MISE_*、不前置 mise shims、
+// info 不走 mise exec，直接调用系统可执行文件（对齐 launchTool isSystemInstall 语义）
 export async function buildCodeCliTerminalOrder(
   toolId: string,
 ): Promise<CodeCliTerminalOrder | null> {
@@ -39,37 +43,47 @@ export async function buildCodeCliTerminalOrder(
     return null;
   }
   const resolved = await resolveToolProvider(preset.id);
-  // info 基础执行 env：MISE 隔离目录 + provider 凭据 + 显式抑制 mise 日志级别（避免继承用户 debug 刷屏）
-  const baseEnv: Record<string, string> = {
-    ...getBinaryExecutionEnv(),
-    ...buildLaunchEnv(preset, resolved),
-    MISE_LOG_LEVEL: 'info',
-  };
-  // info 命令串内 PATH 仅保留托管段（shims + mise bin），原会话 PATH 由 shell 侧 $env:PATH 追加，
-  // info 避免把完整系统 PATH 展开进命令串导致超长/中文乱码段随 pty 传输被破坏
-  const cmdEnv: Record<string, string> = {
-    ...baseEnv,
-    PATH: dedupePathSegments(
-      [getMiseShimsDir(), getMiseBinDir()].join(delimiter),
-    ),
-  };
-  // info 注入终端进程的完整 PATH：shims + mise bin + 当前进程 PATH，工具可经 PATH 直接解析
-  const env: Record<string, string> = {
-    ...baseEnv,
-    PATH: dedupePathSegments(
-      [getMiseShimsDir(), getMiseBinDir(), process.env.PATH ?? ''].join(
-        delimiter,
-      ),
-    ),
-  };
+  // info 判定安装来源（只读探测，不触发安装）；未命中（工具未装）时兜底托管，保持既有启动语义
+  const source = (await detectToolSource(preset.id, preset.executable)) ?? 'managed';
+  const isSystemInstall = source === 'system';
+  // info 基础执行 env：provider 凭据 + 平台开关；托管安装额外叠加隔离 MISE_* 并显式抑制 mise 日志级别
+  // info （避免继承用户 debug 刷屏）；系统安装保持最小环境，不注入任何 MISE_* 变量
+  const launchEnv = buildLaunchEnv(preset, resolved);
+  const baseEnv: Record<string, string> = isSystemInstall
+    ? { ...launchEnv }
+    : { ...getBinaryExecutionEnv(), ...launchEnv, MISE_LOG_LEVEL: 'info' };
+  // info 命令串内 PATH：托管安装仅保留托管段（shims + mise bin），原会话 PATH 由 shell 侧 $env:PATH 追加，
+  // info 避免把完整系统 PATH 展开进命令串导致超长/中文乱码段随 pty 传输被破坏；
+  // info 系统安装不覆盖 PATH，交由 shell 的 ambient PATH 直接解析系统可执行文件
+  const cmdEnv: Record<string, string> = isSystemInstall
+    ? { ...baseEnv }
+    : {
+        ...baseEnv,
+        PATH: dedupePathSegments(
+          [getMiseShimsDir(), getMiseBinDir()].join(delimiter),
+        ),
+      };
+  // info 注入终端进程的完整 PATH：托管安装 shims + mise bin + 当前进程 PATH，工具可经 PATH 直接解析；
+  // info 系统安装保持 ambient PATH（系统可执行文件已在其上，无 shims 可前置）
+  const env: Record<string, string> = isSystemInstall
+    ? { ...baseEnv, PATH: process.env.PATH ?? '' }
+    : {
+        ...baseEnv,
+        PATH: dedupePathSegments(
+          [getMiseShimsDir(), getMiseBinDir(), process.env.PATH ?? ''].join(
+            delimiter,
+          ),
+        ),
+      };
   const order =
     process.platform === 'win32'
-      ? buildPowerShellOrder(cmdEnv, preset.executable)
-      : buildBashOrder(cmdEnv, preset.executable);
-  // info 短启动命令：env 已注入进程，仅执行 mise exec 启动工具，消除长 env 命令回显；
-  // info 与完整命令串一致用绝对路径调用 mise，规避 PowerShell 5.1 命令发现缓存与 profile 篡改 PATH
-  const execOrder =
-    process.platform === 'win32'
+      ? buildPowerShellOrder(cmdEnv, preset.executable, isSystemInstall)
+      : buildBashOrder(cmdEnv, preset.executable, isSystemInstall);
+  // info 短启动命令：env 已注入进程，托管安装仅执行 mise exec 启动工具，系统安装直接调用可执行文件，
+  // info 消除长 env 命令回显；与完整命令串一致用绝对路径调用 mise，规避 PowerShell 5.1 命令发现缓存与 profile 篡改 PATH
+  const execOrder = isSystemInstall
+    ? preset.executable
+    : process.platform === 'win32'
       ? '& "$env:USERPROFILE\\.yuan-platform\\bin\\mise.exe" exec -- ' +
         preset.executable
       : `"$HOME/.yuan-platform/bin/mise" exec -- ${preset.executable}`;
@@ -81,11 +95,16 @@ function escapePowerShell(value: string): string {
   return value.replace(/[`"$]/g, '`$&');
 }
 
-// info 生成 Windows PowerShell 命令：逐项设置 $env（用户目录前缀变量化），最后经 mise exec 启动工具
+// info 生成 Windows PowerShell 命令：逐项设置 $env（用户目录前缀变量化），最后启动工具
 // info 变量化顺序必须在转义之后：转义后的值再替换 homedir，注入的 $env:USERPROFILE 保留展开语义
 // info PATH 以 $env:PATH 追加原会话路径，避免展开完整系统 PATH 导致超长/乱码
-// info 用 & "$env:USERPROFILE\...\mise.exe" 绝对路径调用，绕过 PowerShell 5.1 命令发现缓存
-function buildPowerShellOrder(env: Record<string, string>, executable: string): string {
+// info 托管安装用 & "$env:USERPROFILE\...\mise.exe" 绝对路径调用，绕过 PowerShell 5.1 命令发现缓存；
+// info 系统安装直接执行可执行文件（ambient $env:PATH 已可解析）
+function buildPowerShellOrder(
+  env: Record<string, string>,
+  executable: string,
+  isSystemInstall: boolean,
+): string {
   const homeDir = homedir();
   const homeVar = '$env:USERPROFILE';
   const assignments = Object.entries(env).map(([key, value]) => {
@@ -94,8 +113,10 @@ function buildPowerShellOrder(env: Record<string, string>, executable: string): 
       ? `$env:${key}="${escaped};$env:PATH"`
       : `$env:${key}="${escaped}"`;
   });
-  const misePath = '"$env:USERPROFILE\\.yuan-platform\\bin\\mise.exe"';
-  return `${assignments.join('; ')}; & ${misePath} exec -- ${executable}`;
+  const launch = isSystemInstall
+    ? executable
+    : `& "$env:USERPROFILE\\.yuan-platform\\bin\\mise.exe" exec -- ${executable}`;
+  return `${assignments.join('; ')}; ${launch}`;
 }
 
 // info 转义 bash 单引号字符串内的单引号
@@ -103,8 +124,13 @@ function escapeBashSingle(value: string): string {
   return value.replace(/'/g, `'\\''`);
 }
 
-// info 生成 POSIX bash 命令：逐项设置环境变量（用户目录前缀变量化），PATH 保留原值追加，最后经 mise exec 启动工具
-function buildBashOrder(env: Record<string, string>, executable: string): string {
+// info 生成 POSIX bash 命令：逐项设置环境变量（用户目录前缀变量化），PATH 保留原值追加，最后启动工具
+// info 托管安装经 "$HOME/.yuan-platform/bin/mise" exec 启动；系统安装直接执行可执行文件（ambient PATH 已可解析）
+function buildBashOrder(
+  env: Record<string, string>,
+  executable: string,
+  isSystemInstall: boolean,
+): string {
   const homeDir = homedir();
   const homeVar = '$HOME';
   const assignments: string[] = [];
@@ -119,6 +145,8 @@ function buildBashOrder(env: Record<string, string>, executable: string): string
       );
     }
   }
-  const misePath = '"$HOME/.yuan-platform/bin/mise"';
-  return `${assignments.join('; ')}; ${misePath} exec -- ${executable}`;
+  const launch = isSystemInstall
+    ? executable
+    : `"$HOME/.yuan-platform/bin/mise" exec -- ${executable}`;
+  return `${assignments.join('; ')}; ${launch}`;
 }

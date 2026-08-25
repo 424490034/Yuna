@@ -144,7 +144,7 @@ import {
   getConnectionHandler,
 } from '../codeCli';
 // info 直接调用共享运行时（install/upgrade 分流契约锁定，Task 4.5 回归）
-import { runPackageInstall } from '../codeCli/runtime';
+import { runPackageInstall, detectToolSource } from '../codeCli/runtime';
 
 // 构造统一请求体
 const makeRequest = <T>(body: T) => ({ requestBody: { body } });
@@ -858,6 +858,49 @@ describe('launchToolHandler', () => {
     expect(result.data.success).toBe(false);
     expect(result.data.message).toContain('可执行文件名不匹配');
     expect(mocked.launchTool).not.toHaveBeenCalled();
+  });
+});
+
+describe('detectToolSource 安装来源探测（只读，不触发安装）', () => {
+  it('托管：mise 探测命中版本 → managed，不触发系统 PATH 探测', async () => {
+    mockedBinary.getInstalledVersion.mockResolvedValue('1.2.3');
+    const source = await detectToolSource('claude-code', 'claude');
+    expect(source).toBe('managed');
+    expect(mocked.probeSystemExecutable).not.toHaveBeenCalled();
+  });
+
+  it('系统：mise 无版本 + 系统 PATH 命中 → system', async () => {
+    mockedBinary.getInstalledVersion.mockResolvedValue(null);
+    mocked.probeSystemExecutable.mockResolvedValue('/usr/local/bin/claude');
+    const source = await detectToolSource('claude-code', 'claude');
+    expect(source).toBe('system');
+    expect(mocked.probeSystemExecutable).toHaveBeenCalledWith('claude');
+  });
+
+  it('未装：mise 无版本 + 系统 PATH 未命中 + store 无记录 → null', async () => {
+    mockedBinary.getInstalledVersion.mockResolvedValue(null);
+    mocked.probeSystemExecutable.mockResolvedValue(null);
+    const source = await detectToolSource('claude-code', 'claude');
+    expect(source).toBeNull();
+  });
+
+  it('探测异常 + store 记录 installed → 按持久化状态兜底 managed', async () => {
+    mockedBinary.getInstalledVersion.mockRejectedValue(new Error('mise down'));
+    mockBinaryPreferenceStore.getToolStates.mockResolvedValue({
+      'claude-code': { providers: {}, current: null, installStatus: 'installed' },
+    });
+    const source = await detectToolSource('claude-code', 'claude');
+    expect(source).toBe('managed');
+    // info store 兜底命中后不再探测系统 PATH
+    expect(mocked.probeSystemExecutable).not.toHaveBeenCalled();
+  });
+
+  it('探测异常 + store 无记录 + 系统 PATH 命中 → system', async () => {
+    mockedBinary.getInstalledVersion.mockRejectedValue(new Error('mise down'));
+    mockBinaryPreferenceStore.getToolStates.mockResolvedValue({});
+    mocked.probeSystemExecutable.mockResolvedValue('C:\\bin\\claude.exe');
+    const source = await detectToolSource('claude-code', 'claude');
+    expect(source).toBe('system');
   });
 });
 

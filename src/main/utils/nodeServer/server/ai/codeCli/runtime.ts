@@ -321,6 +321,34 @@ export async function runPackageInstall(
   });
 }
 
+// info 非安装型来源探测：识别工具当前安装来源（托管/系统/未装），不触发安装
+// info 语义与 ensureToolInstalled 的来源判定保持一致（磁盘事实源 → store 兜底 → 系统 PATH 探测）
+// info 供终端内启动（buildCodeCliTerminalOrder）等只读场景复用，避免启动构建命令时触发安装
+export async function detectToolSource(
+  name: string,
+  executable?: string,
+): Promise<'managed' | 'system' | null> {
+  let version: string | null | undefined;
+  try {
+    // info 实时托管版本查询（mise ls --json），磁盘是事实源
+    version = await BinaryManager.getInstalledVersion(name);
+  } catch {
+    version = undefined;
+  }
+  // info 已装（实时探测到版本）→ 托管
+  if (version) return 'managed';
+  // info 探测异常（undefined）但 store 记录已装：按持久化状态兜底判定托管
+  if (version === undefined) {
+    const states = await BinaryPreferenceStore.getToolStates();
+    if (states[name]?.installStatus === 'installed') return 'managed';
+  }
+  // info 系统 PATH 命中（排除自家前缀）→ 系统
+  const sysPath = await probeSystemExecutable(executable ?? name);
+  if (sysPath) return 'system';
+  // info 均未命中 → 未装
+  return null;
+}
+
 // info 懒安装前置校验：启动前探测磁盘可执行文件，未装则自动安装（磁盘是事实源）
 // info 返回 source 标注命中来源：托管安装（隔离目录/自动安装）为 managed，系统 PATH 命中为 system
 // info 优先级对齐原版 availability.source 语义：托管安装优先于系统 PATH（双装时启动托管版）
