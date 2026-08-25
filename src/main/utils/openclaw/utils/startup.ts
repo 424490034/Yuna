@@ -24,6 +24,9 @@ import { ensureAllBundledPluginsInstalled } from './plugin-install';
 export async function deploySkillsAndStartGateway(
   mainWindow: BrowserWindow | null,
 ): Promise<void> {
+  // info 初始化 OpenClaw logger，确保 Gateway 诊断日志落盘（未初始化时日志会静默丢弃）
+  logger.init();
+
   // info 预装技能部署（非阻塞，不延迟 Gateway 启动）
   void ensurePreinstalledSkillsInstalled()
     .then(() => {
