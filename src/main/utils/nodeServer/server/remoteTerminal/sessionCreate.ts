@@ -24,9 +24,13 @@ export default async function (props: SessionCreateProps): Promise<RemoteTermina
   }
 
   const body = requestBody;
-  return remoteTerminalManager.create({
-    cwd: body.cwd,
-    cols: body.cols,
-    rows: body.rows,
-  });
+  return remoteTerminalManager.create(
+    {
+      cwd: body.cwd,
+      cols: body.cols,
+      rows: body.rows,
+    },
+    // 传入发起方 socket，创建后自动附着，保证输出回流
+    socket,
+  );
 }

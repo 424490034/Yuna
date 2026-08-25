@@ -89,7 +89,7 @@ export class RemoteTerminalManager {
   private sessions = new Map<string, RemoteTerminalSession>();
 
   /** 创建本机命令会话 */
-  create(params: RemoteTerminalCreateParams): { sessionId: string; pid: number; cwd?: string; createdAt: number } {
+  create(params: RemoteTerminalCreateParams, socket?: Socket): { sessionId: string; pid: number; cwd?: string; createdAt: number } {
     const sessionId = randomUUID();
     const shell = os.platform() === 'win32' ? resolvePowerShellPath() : 'bash';
     const term = pty.spawn(shell, [], {
@@ -130,6 +130,10 @@ export class RemoteTerminalManager {
       });
     });
     this.sessions.set(session.sessionId, session);
+    // 创建后立即附着发起方 socket，否则新会话输出无法回流（onData 仅广播给 attachedSockets）
+    if (socket) {
+      this.attach(socket, session.sessionId);
+    }
     // info 可选自动执行命令（等 shell 就绪后写入，避免命令先于提示符）
     if (params.order) {
       setTimeout(() => {
