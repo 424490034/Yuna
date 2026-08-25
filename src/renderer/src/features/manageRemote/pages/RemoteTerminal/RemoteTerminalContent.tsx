@@ -18,12 +18,19 @@ import {
 import { useWsConnection } from './hooks/useWsConnection';
 import { useRemoteTerminalSession } from './hooks/useRemoteTerminalSession';
 
+/** WS token 类错误码（刷新令牌后自愈重试） */
+const WS_TOKEN_ERRORS = ['TOKEN_REQUIRED', 'TOKEN_INVALID', 'TOKEN_EXPIRED', 'TOKEN_STALE'];
+
+/** 判断是否为 WS token 类错误 */
+const isWsTokenError = (error: unknown): boolean =>
+  error instanceof Error && WS_TOKEN_ERRORS.includes(error.message);
+
 /** 远程终端内容组件（状态管理 + socket 桥接） */
 export const RemoteTerminalContent = (props: {
   initialParams?: Record<string, unknown>;
 }) => {
   // socket.io 连接（携带 WS token）
-  const { socketRef, connected } = useWsConnection();
+  const { socketRef, connected, refreshWsToken } = useWsConnection();
   // 会话能力（create/write/resize/close + 事件订阅）
   const sessionApi = useRemoteTerminalSession(socketRef.current);
 
@@ -58,11 +65,27 @@ export const RemoteTerminalContent = (props: {
   // 会话 API 引用（避免 useRemoteTerminalSession 每次重渲染返回新函数导致子组件重挂）
   const sessionApiRef = useRef(sessionApi);
   sessionApiRef.current = sessionApi;
+  // 令牌刷新方法引用（供 useMemo 内稳定调用）
+  const refreshWsTokenRef = useRef(refreshWsToken);
+  refreshWsTokenRef.current = refreshWsToken;
 
   /** 组装 socket 会话能力（注入 TerminalSessionView） */
   const socketApi = useMemo<TerminalSocketSessionApi>(
     () => ({
-      createSession: (params) => sessionApiRef.current.createSession(params),
+      // 创建会话：WS token 失效时刷新令牌并重试一次，自愈恢复终端连接
+      createSession: async (params) => {
+        try {
+          return await sessionApiRef.current.createSession(params);
+        } catch (error) {
+          if (isWsTokenError(error)) {
+            const refreshed = await refreshWsTokenRef.current();
+            if (refreshed) {
+              return await sessionApiRef.current.createSession(params);
+            }
+          }
+          throw error;
+        }
+      },
       attachSession: (sessionId) => sessionApiRef.current.attachSession(sessionId),
       detachSession: (sessionId) => sessionApiRef.current.detachSession(sessionId),
       writeSession: (sessionId, data) => sessionApiRef.current.writeSession(sessionId, data),
@@ -213,7 +236,7 @@ export const RemoteTerminalContent = (props: {
         onAddPane={handleAddPane}
       />
       <TerminalContent ref={ref}>
-        {layoutMode === 'tab' ? (
+        {connected && (layoutMode === 'tab' ? (
           <TerminalTabLayout
             panes={panes}
             activePaneId={activePaneId}
@@ -239,7 +262,7 @@ export const RemoteTerminalContent = (props: {
             onAddPane={handleAddPane}
             onRestartRequest={handleRestartPane}
           />
-        )}
+        ))}
       </TerminalContent>
       {!connected ? (
         <ConnectionBanner>正在连接远程终端服务…</ConnectionBanner>

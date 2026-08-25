@@ -173,7 +173,24 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
       const handleCopy = () => {
         const selection = terminal.getSelection();
         if (selection) {
-          void navigator.clipboard.writeText(selection);
+          // 安全上下文（https/localhost）可直接使用 Clipboard API
+          if (navigator.clipboard?.writeText) {
+            void navigator.clipboard.writeText(selection);
+          } else {
+            // 非安全上下文（局域网 http）navigator.clipboard 不可用，降级为 execCommand 复制
+            try {
+              const textarea = document.createElement('textarea');
+              textarea.value = selection;
+              textarea.style.position = 'fixed';
+              textarea.style.opacity = '0';
+              document.body.appendChild(textarea);
+              textarea.select();
+              document.execCommand('copy');
+              document.body.removeChild(textarea);
+            } catch {
+              // 降级复制失败时静默忽略，避免崩溃
+            }
+          }
           terminal.clearSelection();
           return true;
         }
@@ -181,6 +198,10 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
       };
 
       const handlePaste = async () => {
+        // 非安全上下文（局域网 http）navigator.clipboard 不可用，无法读取剪贴板，静默跳过
+        if (!navigator.clipboard?.readText) {
+          return;
+        }
         const text = await navigator.clipboard.readText();
         const currentSessionId = currentSessionIdRef.current;
         if (!text || !currentSessionId) {

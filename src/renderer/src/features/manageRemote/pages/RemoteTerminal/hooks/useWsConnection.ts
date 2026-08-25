@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
+import { totpStatus } from '../../../../../apis/totp';
 import { StorageKey } from '../../../../../consts/storage';
 import { Storage } from '../../../../../utils/storage';
 
@@ -28,5 +29,24 @@ export const useWsConnection = () => {
     };
   }, []);
 
-  return { socketRef, connected };
+  /**
+   * 刷新 WS token（令牌失效时调用）：
+   * 通过 status 接口按有效会话补发新 token，落盘后绑定到当前 socket，无需断开重连
+   */
+  const refreshWsToken = useCallback(async (): Promise<boolean> => {
+    try {
+      const res = await totpStatus();
+      const wsToken = res.data?.wsToken;
+      if (!wsToken) {
+        return false;
+      }
+      Storage.set(StorageKey.WsToken, wsToken);
+      socketRef.current?.emit('auth:updateToken', { wsToken });
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  return { socketRef, connected, refreshWsToken };
 };

@@ -43,7 +43,7 @@ const LoginShell = styled.div`
   align-items: center;
   justify-content: center;
   width: 100%;
-  min-height: 100%;
+  min-height: 100vh;
   overflow: hidden;
   background:
     radial-gradient(ellipse 80% 60% at 20% 0%, ${Color.TotpBackgroundGlow}, transparent 60%),

@@ -48,14 +48,17 @@ export const useTotpAuth = () => {
         return;
       }
 
-      // 已配置 TOTP，检查 cookie 是否存在
-      const hasCookie = document.cookie
-        .split(';')
-        .some((c) => c.trim().startsWith('totp_session='));
-
+      // 已配置 TOTP：totp_session 为 httpOnly Cookie，前端无法通过 document.cookie 读取，
+      // 由服务端校验并返回 sessionValid 判断当前是否已验证
+      // 会话有效且远程终端开关开启时，服务端随状态颁发新 WS token：先落盘再放行内容，
+      // 确保 socket 连接携带新鲜 token，避免旧 token 失效导致 TOKEN_INVALID
+      const wsToken = res.data?.wsToken;
+      if (wsToken) {
+        Storage.set(StorageKey.WsToken, wsToken);
+      }
       setState({
         isChecking: false,
-        isVerified: hasCookie,
+        isVerified: res.data.sessionValid,
         hasActiveBinds: true,
       });
     } catch {

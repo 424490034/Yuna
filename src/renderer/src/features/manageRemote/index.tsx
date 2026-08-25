@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import styled from 'styled-components';
 import { XProvider } from '@ant-design/x';
 import { ConfigProvider, theme } from 'antd';
 import './styles/index.css';
@@ -15,6 +16,7 @@ import {
   WallpaperMediaConfigProvider,
 } from './providers';
 import { useRouteData } from '../../hooks/useRouteData';
+import { getAllColorRegister } from '../../utils/color';
 import { ManageDesktopShell } from './components/ManageDesktopShell';
 import { TotpVerifyGate } from '../../components/TotpVerify/TotpVerifyGate';
 
@@ -73,10 +75,34 @@ export const ManagePage = () => {
   return (
     <ManageSettingsProvider wallpaperId={wallpaperId}>
       <ThemeProvider>
-        <TotpVerifyGate>
-          <ManageThemeWrapper />
-        </TotpVerifyGate>
+        <ManageThemeRoot />
       </ThemeProvider>
     </ManageSettingsProvider>
   );
 };
+
+/**
+ * 主题变量根组件
+ * 在 ThemeProvider 内部读取主题，并注入全局主题 CSS 变量（theme-dark / theme-white）
+ * 使 Color.* 等 token 编译出的 var(--xxx) 在独立浏览器入口中也能正确生效
+ */
+const ManageThemeRoot = () => {
+  // info 当前主题模式
+  const { theme: currentTheme } = useTheme();
+
+  // info 映射为全局主题类名：light → theme-white，dark/blue → theme-dark
+  const themeClassName = currentTheme === 'light' ? 'theme-white' : 'theme-dark';
+
+  return (
+    <ThemeVarsWrapper className={themeClassName}>
+      <TotpVerifyGate>
+        <ManageThemeWrapper />
+      </TotpVerifyGate>
+    </ThemeVarsWrapper>
+  );
+};
+
+// info 全局主题 CSS 变量注册容器
+const ThemeVarsWrapper = styled.div`
+  ${() => getAllColorRegister()}
+`;

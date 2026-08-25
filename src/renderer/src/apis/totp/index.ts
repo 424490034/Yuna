@@ -15,10 +15,19 @@ import type { VerifyTotpBindRequest } from '../../../../main/utils/nodeServer/se
 import type { ListTotpBindsResponse } from '../../../../main/utils/nodeServer/server/auth/listBinds';
 import type { DeleteTotpBindRequest } from '../../../../main/utils/nodeServer/server/auth/deleteBind';
 
+// info 判断是否为外部浏览器环境（manage 页无 window.electron，主入口浏览器模式由 browserMock 标记）
+const isExternalBrowser = (): boolean =>
+  typeof window !== 'undefined' &&
+  (!window.electron || window.electron.platform === 'browser');
+
 // info TOTP 状态/验证端点为根路径公开接口（不经过 localNetworkCheck 与 totpGateway）
-// info 使用 getPublicApiBaseURL 构建完整地址，兼容 Electron 渲染进程与外部浏览器访问
-const buildTotpApiUrl = (url: NodeIPCServerUrl) =>
-  `${getPublicApiBaseURL()}${url}`;
+// info 外部浏览器访问时与页面同源，避免 getPublicApiBaseURL 回退 localhost 导致局域网 IP 访问失败
+const buildTotpApiUrl = (url: NodeIPCServerUrl) => {
+  if (isExternalBrowser()) {
+    return `${window.location.origin}${url}`;
+  }
+  return `${getPublicApiBaseURL()}${url}`;
+};
 
 /** 查询 TOTP 状态（公开接口，检测是否需要验证） */
 export const useTotpStatus = () =>

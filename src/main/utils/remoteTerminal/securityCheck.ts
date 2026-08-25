@@ -7,6 +7,24 @@ export type RemoteTerminalAccessCheck =
   | { allowed: true }
   | { allowed: false; code: 'DISABLED' | 'IP_NOT_ALLOWED' | 'TOKEN_INVALID' | 'TOKEN_STALE' };
 
+/** 按 socket.id 记录连接时按会话补发 / 客户端刷新绑定的 WS token（避免旧 token 漂移导致 TOKEN_INVALID） */
+const socketWsTokens = new Map<string, string>();
+
+/** 绑定 socket 的 WS token */
+export const bindSocketWsToken = (socketId: string, wsToken: string): void => {
+  socketWsTokens.set(socketId, wsToken);
+};
+
+/** 获取 socket 当前绑定的 WS token */
+export const getBoundWsToken = (socketId: string): string | undefined => {
+  return socketWsTokens.get(socketId);
+};
+
+/** 解绑 socket 的 WS token（断开时清理） */
+export const unbindSocketWsToken = (socketId: string): void => {
+  socketWsTokens.delete(socketId);
+};
+
 /** 统一安全校验：开关 + IP 白名单 + WS token */
 export const checkRemoteTerminalAccess = (socket: Socket): RemoteTerminalAccessCheck => {
   // 开关未开启直接拒绝
@@ -17,11 +35,12 @@ export const checkRemoteTerminalAccess = (socket: Socket): RemoteTerminalAccessC
   if (!isIpAllowed(socket.handshake.address)) {
     return { allowed: false, code: 'IP_NOT_ALLOWED' };
   }
-  // WS token 校验（握手 query 携带）
-  const wsToken = socket.handshake.query.wsToken as string | undefined;
+  // 优先使用连接时按会话补发 / 客户端刷新绑定的 token，回退到握手 query
+  const wsToken =
+    getBoundWsToken(socket.id) ?? (socket.handshake.query.wsToken as string | undefined);
   const result = validateWsToken(wsToken);
   if (!result.valid) {
-    return { allowed: false, code: 'TOKEN_INVALID' };
+    return { allowed: false, code: result.code };
   }
   return { allowed: true };
 };
