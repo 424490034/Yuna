@@ -5,7 +5,16 @@ import { validateWsToken } from './wsTokenManager';
 /** 安全校验结果类型 */
 export type RemoteTerminalAccessCheck =
   | { allowed: true }
-  | { allowed: false; code: 'DISABLED' | 'IP_NOT_ALLOWED' | 'TOKEN_INVALID' | 'TOKEN_STALE' };
+  | {
+      allowed: false;
+      code:
+        | 'DISABLED'
+        | 'IP_NOT_ALLOWED'
+        | 'TOKEN_REQUIRED'
+        | 'TOKEN_INVALID'
+        | 'TOKEN_EXPIRED'
+        | 'TOKEN_STALE';
+    };
 
 /** 按 socket.id 记录连接时按会话补发 / 客户端刷新绑定的 WS token（避免旧 token 漂移导致 TOKEN_INVALID） */
 const socketWsTokens = new Map<string, string>();
