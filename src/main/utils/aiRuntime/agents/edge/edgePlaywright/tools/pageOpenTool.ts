@@ -12,7 +12,8 @@ import {
 } from './types';
 
 // info 导航函数定义：等待 domcontentloaded 后回传最终 URL
-const PAGE_OPEN_FN = `async (page, [url]) => {
+// info 参数按 invokeFunction 的 (page, ...args) spread 契约传入（对齐 VS Code）
+const PAGE_OPEN_FN = `async (page, url) => {
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
   return page.url();
 }`;

@@ -10,8 +10,9 @@ import {
 } from './types';
 
 // info 截图函数定义：元素截图优先于视口截图，统一输出 JPEG base64
-const PAGE_SCREENSHOT_FN = `async (page, [selector, quality]) => {
-  const qualityValue = quality && quality > 0 && quality <= 100 ? quality : 80;
+// info 参数按 invokeFunction 的 (page, ...args) spread 契约传入（对齐 VS Code）
+const PAGE_SCREENSHOT_FN = `async (page, selector) => {
+  const qualityValue = 80;
   if (selector) {
     const locator = page.locator(selector);
     const count = await locator.count();

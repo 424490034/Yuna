@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, webContents, type WebContents } from 'electron';
+import { BrowserWindow, ipcMain, webContents, type IpcMainEvent, type WebContents } from 'electron';
 import { v4 as uuidv4 } from 'uuid';
 import { aiLogger } from '../../../../logger';
 import { EDGE_IPC_CHANNEL, EDGE_CONTROL_CHANNEL } from './edgeIpcTypes';
@@ -6,6 +6,21 @@ import type { SessionMapping } from './edgeIpcTypes';
 import { ensureControlHandler } from './edgeIpcControlHandler';
 // info 新内核：自有页面注册表（接收 edge:view-register 上报，零旧代码）
 import { getEdgeViewRegistry } from '../edgePlaywright/edgeViewRegistry';
+
+// info 校验视图注册来源：仅接受宿主 Edge 窗口渲染进程主 frame 的上报，且目标为真实 webview。
+// info 拒绝 iframe/内嵌页面伪造与任意 webContentsId，避免污染视图注册表或诱导 audience 授予。
+function isTrustedViewRegisterSender(event: IpcMainEvent, webContentsId: number): boolean {
+  if (!event.sender || event.sender.isDestroyed()) {
+    return false;
+  }
+  // info 仅接受主 frame 上报（拒绝 iframe/内嵌页面伪造）
+  if (event.senderFrame !== event.sender.mainFrame) {
+    return false;
+  }
+  // info 目标必须解析为真实存在的 webview webContents（防止注册任意内容）
+  const target = webContents.fromId(webContentsId);
+  return Boolean(target && !target.isDestroyed() && target.getType() === 'webview');
+}
 
 /** EdgeIpcBridge — Edge 页面 IPC 桥接单例，对齐 TerminalIpcBridge 设计模式 */
 export class EdgeIpcBridge {
@@ -176,7 +191,7 @@ export class EdgeIpcBridge {
     ipcMain.on(
       EDGE_CONTROL_CHANNEL.VIEW_REGISTER,
       (
-        _event,
+        event,
         payload: {
           tabId: string;
           webContentsId: number;
@@ -184,6 +199,13 @@ export class EdgeIpcBridge {
           url?: string;
         },
       ) => {
+        // info 安全校验：仅接受受信宿主渲染进程主 frame 对真实 webview 的注册
+        if (!isTrustedViewRegisterSender(event, payload.webContentsId)) {
+          aiLogger.warn(
+            `[EdgeIpcBridge] 拒绝非受信视图注册来源: tabId=${payload.tabId}, senderUrl=${event.senderFrame?.url ?? 'unknown'}`,
+          );
+          return;
+        }
         try {
           getEdgeViewRegistry().registerView(payload.tabId, payload.webContentsId, {
             title: payload.title,

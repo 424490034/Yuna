@@ -10,7 +10,8 @@ import {
 } from './types';
 
 // info 导航函数定义：按 type 分发到后退/前进/刷新/goto
-const PAGE_NAVIGATE_FN = `async (page, [type, url]) => {
+// info 参数按 invokeFunction 的 (page, ...args) spread 契约传入（对齐 VS Code）
+const PAGE_NAVIGATE_FN = `async (page, type, url) => {
   switch (type) {
     case 'back':
       await page.goBack({ waitUntil: 'domcontentloaded', timeout: 30000 });

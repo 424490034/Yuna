@@ -1,4 +1,4 @@
-// info page_drag_element 工具：把元素拖放到另一元素（只读定位，无需审批）（零旧代码）
+// info page_drag_element 工具：把元素拖放到另一元素（拖拽为破坏性操作，需要审批）（零旧代码）
 // info 定位：模型把 from（ref/selector）拖到 to（ref/selector），用于排序、移动卡片等交互。
 
 import * as z from 'zod';
@@ -6,7 +6,8 @@ import type { AnyAgentTool } from '../../../../../ai/tools/_shared/toolTypes';
 import { EdgeBrowserToolDeps, elementSelector, formatInvokeResult } from './types';
 
 // info 拖拽函数定义：从源定位拖放到目标定位
-const PAGE_DRAG_FN = `async (page, [fromSelector, toSelector]) => {
+// info 参数按 invokeFunction 的 (page, ...args) spread 契约传入（对齐 VS Code）
+const PAGE_DRAG_FN = `async (page, fromSelector, toSelector) => {
   await page.dragAndDrop(fromSelector, toSelector);
   return 'dragged';
 }`;
@@ -43,8 +44,10 @@ export function createPageDragTool(deps: EdgeBrowserToolDeps): AnyAgentTool<Page
     name: 'page_drag_element',
     description:
       '把页面中的一个元素拖放到另一个元素上（通过 fromRef/toRef 或选择器定位）。' +
-      '用于排序、拖动卡片等交互。',
+      '用于排序、拖动卡片等交互。执行前会提交用户确认。',
     parameters: pageDragSchema,
+    // info 拖拽为破坏性操作，始终需要审批（与 click/type 一致）
+    forceApproval: true,
     execute: async (params) => {
       const conversationId = deps.getConversationId();
       const viewId = deps.getActiveViewId();

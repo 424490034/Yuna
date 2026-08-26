@@ -64,6 +64,34 @@ function isNavigationTimeoutError(error: unknown): boolean {
   return error.name === 'TimeoutError' || /navigation timeout/i.test(error.message);
 }
 
+// info vm 沙箱逃逸阻断键：对象元属性会暴露主进程 realm 的 Object/Function 构造器，
+// info 模型代码若经 page.constructor.constructor 构造 Function 即可逃逸访问 Node API
+const SANDBOX_BLOCKED_KEYS = new Set(['constructor', '__proto__', 'prototype']);
+
+// info 创建沙箱化 page 代理：拦截元属性访问（阻断经典 vm 逃逸链）、禁止写入，方法调用绑定原对象
+function createSandboxedPage(page: Page): Page {
+  return new Proxy(page, {
+    get(target, prop) {
+      if (typeof prop === 'string' && SANDBOX_BLOCKED_KEYS.has(prop)) {
+        throw new Error(`[EdgePlaywrightService] 沙箱内禁止访问 page.${prop}`);
+      }
+      const value = (target as unknown as Record<PropertyKey, unknown>)[prop];
+      return typeof value === 'function'
+        ? (value as (...args: unknown[]) => unknown).bind(target)
+        : value;
+    },
+    set() {
+      throw new Error('[EdgePlaywrightService] 沙箱内 page 对象只读');
+    },
+    has(target, prop) {
+      if (typeof prop === 'string' && SANDBOX_BLOCKED_KEYS.has(prop)) {
+        return false;
+      }
+      return Reflect.has(target, prop);
+    },
+  }) as Page;
+}
+
 // info 单个会话：Playwright 浏览器连接 + 页面跟踪 + Page↔viewId 匹配
 class EdgePlaywrightSession {
   private readonly browser: Browser;
@@ -259,14 +287,20 @@ class EdgePlaywrightSession {
     if (!tab) {
       throw new Error(`Failed to execute function against view ${viewId}`);
     }
-    return tab.safeRunAgainstPage(async () => fn(page, args) as T);
+    // info 以沙箱化 page 代理注入 vm，阻断模型代码经元属性逃逸主进程
+    return tab.safeRunAgainstPage(async () => fn(createSandboxedPage(page), args) as T);
   }
 
-  // info 编译函数定义
+  // info 编译函数定义（受限沙箱）
+  // info 隔离边界：空 context + 冻结全局 → 模型代码不可见 require/process/Buffer/global 等主进程 API；
+  // info 仅注入 page/args 两个入参，且 page 为沙箱代理（见 createSandboxedPage）
   private async _compileFunction(fnDef: string): Promise<(page: Page, args: unknown[]) => unknown> {
     const vm = await import('node:vm');
+    // info 显式受限 context：空沙箱对象 + 冻结全局，防止模型代码挂载/读取额外全局
+    const context = vm.createContext({}) as Record<string, unknown>;
+    Object.freeze(context);
     const fn = vm.compileFunction(`return (${fnDef})(page, ...args)`, ['page', 'args'], {
-      parsingContext: vm.createContext(),
+      parsingContext: context,
     });
     return fn as (page: Page, args: unknown[]) => unknown;
   }

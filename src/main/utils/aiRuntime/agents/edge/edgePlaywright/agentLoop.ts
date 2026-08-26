@@ -102,6 +102,8 @@ export async function* runEdgePlaywrightLoop(
   let repeatCount = 0;
   let repeatWarned = false;
   let sawActionableTool = false;
+  // info 步数上限是否已触发（触发后结束本轮，跳过后续处理）
+  let stepLimitReached = false;
 
   const llmTimeoutController = new AbortController();
   const llmTimer = setTimeout(() => llmTimeoutController.abort(), LLM_STREAM_TIMEOUT_MS);
@@ -164,17 +166,30 @@ export async function* runEdgePlaywrightLoop(
             };
           }
         }
-        // info 步数上限：达到后结束本轮，避免无限循环
-        if (stepCount >= EDGE_PLAYWRIGHT_MAX_STEPS) {
-          yield {
-            type: 'text-delta',
-            content: `\n[提示] 已达到本任务最大步数上限（${EDGE_PLAYWRIGHT_MAX_STEPS}），已停止继续执行。\n`,
-          };
-        }
       }
       yield event;
+      // info 步数上限：最后一步工具调用已交付执行后结束本轮，避免无限循环
+      if (stepCount >= EDGE_PLAYWRIGHT_MAX_STEPS) {
+        stepLimitReached = true;
+        yield {
+          type: 'text-delta',
+          content: `\n[提示] 已达到本任务最大步数上限（${EDGE_PLAYWRIGHT_MAX_STEPS}），已停止继续执行。\n`,
+        };
+        break;
+      }
     }
     cumulativeStepByConversation.set(conversationId, stepCount);
+
+    if (stepLimitReached) {
+      // info 步数上限终止：跳过页面变化检测，直接广播完成并结束本轮
+      streamManager.broadcastDone(conversationId, {
+        topicId: conversationId,
+        executionId: 'default',
+        finalMessage: { role: 'assistant', content: '' },
+      });
+      yield { type: 'done', finishReason: 'length' };
+      return;
+    }
 
     // info 页面变化检测：存在动作工具但观察快照与动作前一致 → 提示可能未生效
     const collect = await collectStreamResult(streamResult);
@@ -214,10 +229,8 @@ export async function* runEdgePlaywrightLoop(
     return;
   } finally {
     clearTimeout(llmTimer);
-    cumulativeStepByConversation.delete(conversationId);
-    // info 会话释放（工具执行完毕触发清理）
-    if (streamResult) {
-      void deps.service.disposeSession(conversationId).catch(() => undefined);
-    }
+    // info 保留累计步数（跨审批轮次生效）：下次进入循环从上次累计值继续，防止每轮重置绕过步数上限
+    cumulativeStepByConversation.set(conversationId, stepCount);
+    // info 不在此每轮销毁会话：由 EdgePlaywrightService 的 30 分钟不活动清理回收，组级 CDP 连接得以跨轮复用
   }
 }

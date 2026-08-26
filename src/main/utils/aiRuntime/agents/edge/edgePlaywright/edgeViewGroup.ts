@@ -66,10 +66,6 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
 
   private readonly onDidDestroyListeners = new Set<GenericListener>();
   private readonly onCDPMessageListeners = new Set<MessageListener>();
-  private readonly pendingResponses = new Map<
-    number,
-    { resolve: (response: EdgeCdpResponse) => void; timer: NodeJS.Timeout }
-  >();
   private isActive = false;
   private disposed = false;
 
@@ -124,7 +120,13 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
     if (!isEdgeCdpRequest(message)) {
       throw new Error(EDGE_CDP_MESSAGE_INVALID);
     }
-    void this._dispatch(message);
+    // info 异步分发不阻断发送方，但需捕获异常记录日志，避免未处理的 Promise rejection
+    this._dispatch(message).catch((err) =>
+      aiLogger.warn(
+        '[EdgeViewGroup] CDP 消息分发失败',
+        err instanceof Error ? err.message : String(err),
+      ),
+    );
   }
 
   // info 依据过滤条件动态纳入/移除某视图
@@ -646,7 +648,6 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
     this.pendingViewAdditions.clear();
     this.knownContextIds.clear();
     this.ownedContextIds.clear();
-    this.pendingResponses.clear();
     for (const listener of Array.from(this.onDidDestroyListeners)) {
       listener();
     }

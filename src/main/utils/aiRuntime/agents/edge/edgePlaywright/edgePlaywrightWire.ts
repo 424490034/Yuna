@@ -61,12 +61,17 @@ export function configureEdgePlaywrightInfra(): void {
   aiLogger.info('[EdgePlaywrightWire] group service infra configured');
 }
 
-// info 为全部已注册视图授予指定会话的 agent audience（使视图进入该会话的组）
+// info 为指定视图授予某会话的 agent audience（使视图进入该会话的组）
 // info @param conversationId 模型会话 ID（组过滤条件 audience.sessionId）
-export function grantAgentAudience(conversationId: string): void {
+// info @param tabIds 该会话应拥有的视图集合；省略时默认授予会话自身活跃视图（conversationId）
+export function grantAgentAudience(conversationId: string, tabIds?: readonly string[]): void {
   const registry = getEdgeViewRegistry();
-  for (const view of registry.getAllViews()) {
-    registry.setAudience(view.tabId, { type: 'agent', sessionId: conversationId });
+  // info 会话隔离：仅向该会话应拥有的视图授予 audience，避免跨会话越权访问其他标签页
+  const ids = tabIds && tabIds.length > 0 ? tabIds : [conversationId];
+  for (const tabId of ids) {
+    if (registry.getWebContents(tabId)) {
+      registry.setAudience(tabId, { type: 'agent', sessionId: conversationId });
+    }
   }
 }
 

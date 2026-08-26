@@ -234,7 +234,7 @@ Title / URL / [Active dialog|File chooser] / Recent events / Snapshot(ariaSnapsh
 | page_click_element       | ref?/selector?, element, dbl_click?, button? | forceApproval  |
 | page_type_in_page        | text?/key?, submit?, ref?/selector?          | forceApproval  |
 | page_hover_element       | ref?/selector?, element                      | 否             |
-| page_drag_element        | from(ref/selector), to(ref/selector)         | 否             |
+| page_drag_element        | from(ref/selector), to(ref/selector)         | forceApproval  |
 | page_handle_dialog       | accept_modal?, prompt_text?, select_files?   | 否             |
 | page_run_playwright_code | code?, deferred_result_id?, timeout_ms?      | 首次确认后放行 |
 

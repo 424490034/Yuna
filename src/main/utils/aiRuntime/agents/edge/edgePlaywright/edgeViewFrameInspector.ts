@@ -98,15 +98,20 @@ export class EdgeViewFrameInspector {
   }
 
   // info 登记节点及其子节点/伪元素，记录父节点关系
+  // info 子/伪元素 nodeId 为 CDP 返回的不可信数据，缺失时跳过，避免以 undefined 作 Map 键
   private ingestNode(node: CdpNode): void {
     if (node.nodeId !== undefined) {
       this.discoveredNodesByNodeId.set(node.nodeId, node);
     }
     for (const child of node.children ?? []) {
-      this.discoveredNodesByNodeId.set(child.nodeId!, { ...child, parentId: node.nodeId });
+      if (child.nodeId !== undefined) {
+        this.discoveredNodesByNodeId.set(child.nodeId, { ...child, parentId: node.nodeId });
+      }
     }
     for (const pseudo of node.pseudoElements ?? []) {
-      this.discoveredNodesByNodeId.set(pseudo.nodeId!, { ...pseudo, parentId: node.nodeId });
+      if (pseudo.nodeId !== undefined) {
+        this.discoveredNodesByNodeId.set(pseudo.nodeId, { ...pseudo, parentId: node.nodeId });
+      }
     }
   }
 

@@ -40,6 +40,13 @@ type AudienceListener = (info: { readonly tabId: string; readonly audiences: rea
 type TitleListener = (info: { readonly tabId: string } & EdgeViewTitleChangeEvent) => void;
 type UrlListener = (info: { readonly tabId: string } & EdgeViewNavigationEvent) => void;
 
+// info 单个 webContents 上已挂接的事件监听引用（重新挂接前先解绑，避免重复广播与泄漏）
+interface WiredHandlers {
+  readonly onTitle: (event: Electron.Event, title: string) => void;
+  readonly onNavigate: (event: Electron.Event, url: string) => void;
+  readonly onNavigateInPage: (event: Electron.Event, url: string) => void;
+}
+
 // info 自有页面注册表：以 tabId 为键管理 Edge webview 视图
 export class EdgeViewRegistry {
   private readonly entries = new Map<string, EdgeRegistryEntry>();
@@ -48,6 +55,8 @@ export class EdgeViewRegistry {
   private readonly audienceListeners = new Set<AudienceListener>();
   private readonly titleListeners = new Set<TitleListener>();
   private readonly urlListeners = new Set<UrlListener>();
+  // info 已挂接事件监听的 webContents（按 webContents.id 索引，解绑时取引用）
+  private readonly wiredHandlersByContents = new Map<number, WiredHandlers>();
   private initialized = false;
 
   // info 绑定 app.web-contents-created，自动识别 Edge webview 视图（webview 类型 + 宿主为 Edge 窗口）
@@ -84,6 +93,8 @@ export class EdgeViewRegistry {
     if (existing) {
       // info 已存在则仅更新 webContents 与触发导航/标题变更
       if (existing.webContents !== contents) {
+        // info 先解绑旧 webContents 上的监听，避免重建后重复广播标题/导航事件
+        this.unwireWebContents(existing.webContents);
         existing.webContents = contents;
         this.wireWebContents(tabId, contents);
       }
@@ -195,19 +206,39 @@ export class EdgeViewRegistry {
     this.urlListeners.add(listener);
   }
 
-  // info 挂接 webContents 生命周期事件（标题/导航/销毁）
+  // info 挂接 webContents 生命周期事件（标题/导航/销毁），保存监听引用供解绑
   private wireWebContents(tabId: string, contents: WebContents): void {
-    contents.on('page-title-updated', (event, title) => {
+    // info 同一 webContents 已挂接过则跳过（幂等去重）
+    if (this.wiredHandlersByContents.has(contents.id)) {
+      return;
+    }
+    const onTitle = (_event: Electron.Event, title: string) => {
       for (const listener of Array.from(this.titleListeners)) {
         listener({ tabId, title });
       }
-    });
-    contents.on('did-navigate', (_event, url) => {
+    };
+    const onNavigate = (_event: Electron.Event, url: string) => {
       this.emitUrlChanged(tabId, url);
-    });
-    contents.on('did-navigate-in-page', (_event, url) => {
+    };
+    const onNavigateInPage = (_event: Electron.Event, url: string) => {
       this.emitUrlChanged(tabId, url);
-    });
+    };
+    contents.on('page-title-updated', onTitle);
+    contents.on('did-navigate', onNavigate);
+    contents.on('did-navigate-in-page', onNavigateInPage);
+    this.wiredHandlersByContents.set(contents.id, { onTitle, onNavigate, onNavigateInPage });
+  }
+
+  // info 解绑 webContents 上已挂接的事件监听（视图重建/销毁时清理，避免重复广播与泄漏）
+  private unwireWebContents(contents: WebContents): void {
+    const handlers = this.wiredHandlersByContents.get(contents.id);
+    if (!handlers) {
+      return;
+    }
+    contents.removeListener('page-title-updated', handlers.onTitle);
+    contents.removeListener('did-navigate', handlers.onNavigate);
+    contents.removeListener('did-navigate-in-page', handlers.onNavigateInPage);
+    this.wiredHandlersByContents.delete(contents.id);
   }
 
   private emitUrlChanged(tabId: string, url: string): void {
@@ -237,6 +268,13 @@ export class EdgeViewRegistry {
 
   // info 清空全部状态（回收释放用）
   dispose(): void {
+    for (const contents of this.wiredHandlersByContents.keys()) {
+      const contentsRef = webContents.fromId(contents);
+      if (contentsRef && !contentsRef.isDestroyed()) {
+        this.unwireWebContents(contentsRef);
+      }
+    }
+    this.wiredHandlersByContents.clear();
     this.entries.clear();
     this.createListeners.clear();
     this.destroyListeners.clear();

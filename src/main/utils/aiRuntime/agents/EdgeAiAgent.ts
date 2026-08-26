@@ -132,9 +132,10 @@ async function* wrapEdgeChatWithSession(
   // info 用 DB 历史覆盖前端注入的 params.history，确保 Edge 自循环使用权威历史
   const enrichedParams: EdgeChatParams = { ...params, history: dbHistory };
 
-  // info 装配 Playwright 内核接线，并向已注册视图授予该会话的 agent audience
+  // info 装配 Playwright 内核接线，并向该会话自身活跃视图授予 agent audience
+  // info 会话隔离：仅授权本会话所属标签页，不越权访问其他标签页（多会话并发时互不可见）
   configureEdgePlaywrightInfra();
-  grantAgentAudience(conversationId);
+  grantAgentAudience(conversationId, params.tabId ? [params.tabId] : undefined);
 
   // info 收集助手回复文本
   let assistantText = '';

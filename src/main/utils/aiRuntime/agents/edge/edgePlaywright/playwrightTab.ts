@@ -13,9 +13,14 @@ import {
 
 // info 单类事件环形缓冲容量（每类最多保留 10 条）
 const EVENT_BUFFER_CAPACITY = 10;
+// info 全量 console 日志缓冲容量（有界，防止长会话/高日志页面内存无限增长）
+const CONSOLE_LOG_BUFFER_CAPACITY = 500;
 // info 行动后稳定等待：有导航时等待 load，无导航时等待关键请求 finish 的上限
 const STABLE_WAIT_LOAD_MS = 10_000;
 const STABLE_WAIT_REQUEST_MS = 5_000;
+
+// info ariaSnapshot 的 AI 模式引用参数为实验性 API（官方类型未含 ref），声明准确的运行时选项类型
+type AriaSnapshotAiOptions = Parameters<Page['ariaSnapshot']>[0] & { ref?: boolean };
 
 // info 对话框中断信号：动作执行期间对话框先达时抛出，由调用方挂起为 deferred result
 export class DialogInterruptedError extends Error {
@@ -80,7 +85,8 @@ export class PlaywrightTab implements PlaywrightTabLike {
   private readonly pageErrors = new RingBuffer(EVENT_BUFFER_CAPACITY);
   private readonly failedRequests = new RingBuffer(EVENT_BUFFER_CAPACITY);
   private readonly downloads = new RingBuffer(EVENT_BUFFER_CAPACITY);
-  private readonly consoleLogs: string[] = [];
+  // info 全量 console 日志（有界环形缓冲，防止无界增长）
+  private readonly consoleLogs = new RingBuffer(CONSOLE_LOG_BUFFER_CAPACITY);
 
   private activeDialog: Dialog | undefined;
   private activeFileChooser: FileChooser | undefined;
@@ -156,6 +162,7 @@ export class PlaywrightTab implements PlaywrightTabLike {
         this.pageErrors.clear();
         this.failedRequests.clear();
         this.downloads.clear();
+        this.consoleLogs.clear();
       }
     });
   }
@@ -214,10 +221,8 @@ export class PlaywrightTab implements PlaywrightTabLike {
     try {
       // info 仅在需要完整快照时执行 aria 快照（首轮 true；常规轮次 false 跳过以省 token）
       if (full) {
-        ariaSnapshot = await this.page.ariaSnapshot({
-          mode: 'ai',
-          ref: true,
-        } as never);
+        const ariaOptions: AriaSnapshotAiOptions = { mode: 'ai', ref: true };
+        ariaSnapshot = await this.page.ariaSnapshot(ariaOptions);
       }
     } catch {
       ariaSnapshot = undefined;
@@ -295,9 +300,9 @@ export class PlaywrightTab implements PlaywrightTabLike {
     await chooser.setFiles(files);
   }
 
-  // info 获取全量控制台日志（不含环形截断）
+  // info 获取最近 console 日志（有界缓冲快照，最多保留 CONSOLE_LOG_BUFFER_CAPACITY 条）
   getConsoleLogs(): string[] {
-    return Array.from(this.consoleLogs);
+    return Array.from(this.consoleLogs.snapshot());
   }
 
   // info 释放全部页面监听

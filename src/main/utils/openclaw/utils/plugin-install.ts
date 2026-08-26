@@ -221,11 +221,10 @@ export function fixupPluginManifest(targetDir: string): void {
       modified = true;
     }
 
-    // Unify the npm package's channel.id with the canonical plugin id.
-    // The Gateway reads package.json channel metadata when validating/repairing
-    // configured channel plugins; a leftover upstream id (e.g. "openclaw-lark")
-    // vs the effective id ("feishu-openclaw-plugin") triggers a plugin id
-    // mismatch during startup migration's missing-plugin repair.
+    // 将 npm 包的 channel.id 统一为规范插件 id。
+    // Gateway 校验/修复已配置 channel 插件时读取 package.json channel 元数据；
+    // 若残留上游 id（如 openclaw-lark）与有效 id（feishu-openclaw-plugin）不一致，
+    // 会在启动迁移的 missing-plugin 修复中触发插件 id mismatch。
     const pkgOpenClaw = pkg.openclaw as Record<string, unknown> | undefined;
     const channel = pkgOpenClaw?.channel as { id?: string } | undefined;
     const fixedChannelId =
