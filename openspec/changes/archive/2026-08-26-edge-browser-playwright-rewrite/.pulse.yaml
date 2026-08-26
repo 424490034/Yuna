@@ -23,6 +23,6 @@ verification_report: docs/superpowers/reports/2026-08-26-edge-browser-playwright
 branch_status: handled
 created_at: 2026-08-25
 verified_at: 2026-08-26
-archived: false
+archived: true
 handoff_context: openspec\changes\edge-browser-playwright-rewrite\.pulse\handoff\spec-context.json
 handoff_hash: 1e6ab0b9682e76c159631661ed39cb0eb3bce47142d69320187a995c507da4db

@@ -1,4 +1,5 @@
----
+﻿---
+archived-with: 2026-08-26-edge-browser-playwright-rewrite
 pulse_change: edge-browser-playwright-rewrite
 role: technical-design
 canonical_spec: openspec
