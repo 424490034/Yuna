@@ -221,7 +221,9 @@ Title / URL / [Active dialog|File chooser] / Recent events / Snapshot(ariaSnapsh
 - 复用 EdgeAiAgent 外壳（wrapEdgeChatWithSession：DB 会话历史/流式转发/自动命名）。
 - 防卡死（新形式）：步数上限 50、同工具连续重复 3 次告警、快照 diff 无效动作检测（ariaSnapshot 输出对比）、LLM 120s 超时保护（沿用）。
 - 后台 tab：url+title 列表注入；switch_tab/open_tab/close_tab 仍走 edgeIpcBridge tab 管理（UI 侧能力）。
-- finally：disposeSession + 释放 per-tab 占用。
+- finally：释放 per-tab 占用；**不再每轮 disposeSession**——组级 CDP 连接跨审批轮次复用，由 §5.3 的 30 分钟不活动清理与会话结束统一回收（实现与 §5.3 对齐，审查门禁 f3 修复）。
+
+> Implementation Divergence：原稿此处为「finally：disposeSession」，审查门禁（f3）指出每轮销毁会阻断组级连接复用、与 §5.3 的 30 分钟不活动清理机制相悖；修复后 agentLoop 不再调用 disposeSession，累计步数与 per-tab 占用照常释放，会话回收交由服务层统一处理。
 
 ## 11. 工具面（tools/）
 
