@@ -1,0 +1,689 @@
+// info edgePlaywrightService：Playwright 连接服务（对齐 VS Code PlaywrightService，零旧代码）
+// info 定位：为每个模型会话（conversationId）惰性创建一个组级 CDP browser 端点并
+// info 通过 playwright-core 的 connectOverCDP 建立独立 Playwright 连接。
+// info 职责：会话惰性初始化 + 并发去重、Page↔viewId 匹配、invokeFunction(vm)/deferred 续等、
+// info 30 分钟不活动清理与会话销毁。
+
+import { randomUUID } from 'node:crypto';
+import type {
+  Browser,
+  BrowserContext,
+  ConnectOverCDPTransport,
+  Page,
+} from 'playwright-core';
+import { aiLogger } from '../../../../logger';
+import {
+  EdgeCdpRequest,
+  EdgeInvokeFunctionResult,
+  EdgeNetworkFilterLike,
+  EdgeSummaryResult,
+  EdgeViewGroupServiceLike,
+  isEdgeCdpRequest,
+} from './types';
+import { PlaywrightTab, DialogInterruptedError } from './playwrightTab';
+
+// info 会话不活动清理周期（30 分钟无动作则销毁）
+const SESSION_INACTIVITY_MS = 30 * 60_000;
+// info deferred result 5 分钟清理周期
+const DEFERRED_RESULT_CLEANUP_MS = 5 * 60_000;
+// info 打开新页导航超时
+const OPEN_PAGE_NAVIGATION_TIMEOUT_MS = 30_000;
+// info Page↔viewId 匹配轮询间隔与截止
+const PAGE_MATCH_POLL_MS = 50;
+const PAGE_MATCH_DEADLINE_MS = 5_000;
+
+// info 语义化等待竞态工具：在 timeout 内等待 promise，超时调用 onTimeout
+async function raceTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  onTimeout?: () => void,
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          onTimeout?.();
+          reject(new Error(`Timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+// info 判断是否导航超时错误
+function isNavigationTimeoutError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  return error.name === 'TimeoutError' || /navigation timeout/i.test(error.message);
+}
+
+// info 单个会话：Playwright 浏览器连接 + 页面跟踪 + Page↔viewId 匹配
+class EdgePlaywrightSession {
+  private readonly browser: Browser;
+  private readonly groupId: string;
+  private readonly networkFilter?: EdgeNetworkFilterLike;
+  private readonly viewIdToPage = new Map<string, Page>();
+  private readonly pageToViewId = new WeakMap<Page, string>();
+  private readonly tabs = new WeakMap<Page, PlaywrightTab>();
+  private readonly pageDiscoveryPromises = new Map<Page, Promise<string>>();
+  private readonly deferredResults = new Map<string, DeferredEntry>();
+  private readonly watchedContexts = new WeakSet<BrowserContext>();
+  lastActivityAt = Date.now();
+  private disposed = false;
+
+  constructor(
+    readonly conversationId: string,
+    browser: Browser,
+    groupId: string,
+    private readonly groupService: EdgeViewGroupServiceLike,
+    networkFilter?: EdgeNetworkFilterLike,
+  ) {
+    this.browser = browser;
+    this.groupId = groupId;
+    this.networkFilter = networkFilter;
+    this._attachContextListeners();
+    this._scanForNewContexts();
+  }
+
+  // info 会话不活动心跳（调用方在每次工具执行时刷新）
+  touch(): void {
+    this.lastActivityAt = Date.now();
+  }
+
+  // info 订阅浏览器各 context 的新 page 事件并解析为视图
+  private _attachContextListeners(): void {
+    // info browser context 由组级接收集合；这里对现有全部 context 做监听
+    this._scanForNewContexts();
+  }
+
+  // info 扫描当前浏览器已有 context 与新 page
+  private _scanForNewContexts(): void {
+    for (const context of this.browser.contexts()) {
+      if (this.watchedContexts.has(context)) {
+        continue;
+      }
+      this.watchedContexts.add(context);
+      context.on('page', (page) => {
+        void this._onPageAdded(page).catch((error) => {
+          aiLogger.warn(`[EdgePlaywrightService] Failed to resolve page: ${String(error)}`);
+        });
+      });
+      context.on('close', () => {
+        this.watchedContexts.delete(context);
+      });
+      for (const page of context.pages()) {
+        void this._onPageAdded(page).catch((error) => {
+          aiLogger.warn(`[EdgePlaywrightService] Failed to resolve page: ${String(error)}`);
+        });
+      }
+    }
+  }
+
+  // info 新 page 发现：解析 viewId 并绑定
+  private _onPageAdded(page: Page): Promise<string> {
+    const resolved = this.pageToViewId.get(page);
+    if (resolved) {
+      return Promise.resolve(resolved);
+    }
+    const existing = this.pageDiscoveryPromises.get(page);
+    if (existing) {
+      return existing;
+    }
+    const promise = this._resolvePage(page).finally(() => {
+      if (this.pageDiscoveryPromises.get(page) === promise) {
+        this.pageDiscoveryPromises.delete(page);
+      }
+    });
+    this.pageDiscoveryPromises.set(page, promise);
+    return promise;
+  }
+
+  // info 解析单页的 viewId 并建立映射与感知层
+  private async _resolvePage(page: Page): Promise<string> {
+    page.once('close', () => this._onPageRemoved(page));
+    page.setDefaultTimeout(10_000);
+    this.tabs.set(page, new PlaywrightTab(page, this.networkFilter));
+
+    const viewId = await this._getPageViewId(page);
+    if (page.isClosed()) {
+      throw new Error(`Page closed before view id resolved`);
+    }
+    this.viewIdToPage.set(viewId, page);
+    this.pageToViewId.set(page, viewId);
+    aiLogger.info(`[EdgePlaywrightService] Resolved page to view ${viewId}`);
+    return viewId;
+  }
+
+  // info 通过 CDP target 信息中的 edgeViewId 自有字段反解视图
+  private async _getPageViewId(page: Page): Promise<string> {
+    // info 开启 newCDPSession 读取 targetInfo；不匹配则轮询至 deadline
+    const deadline = Date.now() + PAGE_MATCH_DEADLINE_MS;
+    let lastError = 'unknown';
+    while (Date.now() < deadline) {
+      try {
+        const session = await page.context().newCDPSession(page);
+        try {
+          const response = (await session.send('Target.getTargetInfo')) as {
+            targetInfo?: { edgeViewId?: string };
+          };
+          const viewId = response.targetInfo?.edgeViewId ?? '';
+          if (viewId) {
+            return viewId;
+          }
+          lastError = `No edgeViewId in targetInfo`;
+        } finally {
+          await session.detach().catch(() => undefined);
+        }
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : String(error);
+      }
+      await new Promise((resolve) => setTimeout(resolve, PAGE_MATCH_POLL_MS));
+    }
+    throw new Error(`Timed out matching page to view: ${lastError}`);
+  }
+
+  // info 页面移除时摘除映射
+  private _onPageRemoved(page: Page): void {
+    this.pageDiscoveryPromises.delete(page);
+    const viewId = this.pageToViewId.get(page);
+    if (viewId) {
+      this.viewIdToPage.delete(viewId);
+    }
+    this.pageToViewId.delete(page);
+  }
+
+  // info 获取或等待指定视图的 Page
+  private async _getPage(viewId: string): Promise<Page> {
+    const deadline = Date.now() + PAGE_MATCH_DEADLINE_MS;
+    let last = this.viewIdToPage.get(viewId);
+    while (!last && Date.now() < deadline) {
+      this._scanForNewContexts();
+      await Promise.allSettled(Array.from(this.pageDiscoveryPromises.values()));
+      last = this.viewIdToPage.get(viewId);
+      if (!last) {
+        await new Promise((resolve) => setTimeout(resolve, PAGE_MATCH_POLL_MS));
+      }
+    }
+    if (!last) {
+      throw new Error(`Page "${viewId}" not found`);
+    }
+    return last;
+  }
+
+  // info 获取页概要（感知层）
+  async getSummary(viewId: string, full = false): Promise<EdgeSummaryResult> {
+    const page = await this._getPage(viewId);
+    const tab = this.tabs.get(page);
+    if (!tab) {
+      throw new Error(`Failed to get page summary for view ${viewId}`);
+    }
+    return tab.getSummary(full);
+  }
+
+  // info 等待页面导航到期望地址后返回概要
+  async waitForPageAndGetSummary(viewId: string, expectedUrl: string): Promise<EdgeSummaryResult> {
+    const page = await this._getPage(viewId);
+    try {
+      if (expectedUrl !== 'about:blank' && page.url() === 'about:blank') {
+        await page.waitForURL(
+          (url) => url.toString() !== 'about:blank',
+          { waitUntil: 'domcontentloaded', timeout: OPEN_PAGE_NAVIGATION_TIMEOUT_MS },
+        );
+      } else {
+        await page.waitForLoadState('domcontentloaded', { timeout: OPEN_PAGE_NAVIGATION_TIMEOUT_MS });
+      }
+    } catch (error) {
+      if (!isNavigationTimeoutError(error)) {
+        throw error;
+      }
+      throw new Error(`Timed out waiting for browser page to navigate to "${expectedUrl}". The page is open and can be reused.`);
+    }
+    return this.getSummary(viewId, true);
+  }
+
+  // info 在页面内执行已编译函数（page API + args）
+  private async _runAgainstPage<T>(
+    viewId: string,
+    fn: (page: Page, args: unknown[]) => unknown,
+    args: unknown[] = [],
+  ): Promise<T> {
+    const page = await this._getPage(viewId);
+    const tab = this.tabs.get(page);
+    if (!tab) {
+      throw new Error(`Failed to execute function against view ${viewId}`);
+    }
+    return tab.safeRunAgainstPage(async () => fn(page, args) as T);
+  }
+
+  // info 编译函数定义
+  private async _compileFunction(fnDef: string): Promise<(page: Page, args: unknown[]) => unknown> {
+    const vm = await import('node:vm');
+    const fn = vm.compileFunction(`return (${fnDef})(page, ...args)`, ['page', 'args'], {
+      parsingContext: vm.createContext(),
+    });
+    return fn as (page: Page, args: unknown[]) => unknown;
+  }
+
+  // info 同步执行函数（无超时限制）
+  private async _invokeSync(
+    viewId: string,
+    fn: (page: Page, args: unknown[]) => unknown,
+    args: unknown[],
+  ): Promise<{ result?: unknown; error?: string; summary: string }> {
+    let result: unknown;
+    let error: string | undefined;
+    try {
+      result = await this._runAgainstPage(viewId, fn, args);
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+    const summaryResult = await this.getSummary(viewId);
+    return {
+      result,
+      error,
+      summary: this._formatSummary(summaryResult),
+    };
+  }
+
+  // info 格式化概要为纯文本（注入 ai 快照或网络拦截提示）
+  private _formatSummary(result: EdgeSummaryResult): string {
+    const lines: string[] = [];
+    if (result.networkPolicyError) {
+      lines.push(`[Network policy] ${result.networkPolicyError}`);
+      return lines.join('\n');
+    }
+    lines.push(`Title: ${result.title}`);
+    lines.push(`URL: ${result.url}`);
+    if (result.activeDialog) {
+      lines.push(`Active dialog: ${result.activeDialog}`);
+    }
+    if (result.fileChooserActive) {
+      lines.push(`File chooser is active`);
+    }
+    lines.push(`Console errors (${result.events.consoleErrors.length}): ${result.events.consoleErrors.join(' | ')}`);
+    lines.push(`Console warnings: ${result.events.consoleWarnings.join(' | ')}`);
+    lines.push(`Page errors: ${result.events.pageErrors.join(' | ')}`);
+    lines.push(`Failed requests: ${result.events.failedRequests.join(' | ')}`);
+    if (result.ariaSnapshot) {
+      lines.push('--- ARIA snapshot ---');
+      lines.push(result.ariaSnapshot);
+    }
+    return lines.join('\n');
+  }
+
+  // info 执行函数，支持超时续等（deferred）
+  async invokeFunction(
+    viewId: string,
+    fnDef: string,
+    args: unknown[] = [],
+    timeoutMs?: number,
+  ): Promise<EdgeInvokeFunctionResult> {
+    this.touch();
+    const logId = randomUUID();
+    aiLogger.info(`[EdgePlaywrightService] Invoke fn ${logId} on view ${viewId}`);
+    let fn: (page: Page, args: unknown[]) => unknown;
+    try {
+      fn = await this._compileFunction(fnDef);
+    } catch (err) {
+      const summaryResult = await this.getSummary(viewId);
+      return { error: err instanceof Error ? err.message : String(err), summary: this._formatSummary(summaryResult) };
+    }
+
+    // info 带超时：竞态 + deferred
+    if (timeoutMs !== undefined) {
+      return this._runWithDeferral(viewId, async (page, a) => fn(page, a), args, timeoutMs);
+    }
+
+    return this._invokeSync(viewId, fn, args);
+  }
+
+  // info deferred 续等：取回被挂起的结果并继续等待
+  async waitForDeferredResult(deferredResultId: string, timeoutMs: number): Promise<EdgeInvokeFunctionResult> {
+    const entry = this.deferredResults.get(deferredResultId);
+    if (!entry) {
+      throw new Error(`No deferred result found with ID "${deferredResultId}". It may have been cleaned up or consumed.`);
+    }
+    const { viewId, promise } = entry;
+    this.deferredResults.delete(deferredResultId);
+    return this._awaitWithSummary(viewId, promise, timeoutMs, deferredResultId);
+  }
+
+  // info 超时执行：超时则挂起为 deferred result
+  private async _runWithDeferral(
+    viewId: string,
+    fn: (page: Page, args: unknown[]) => Promise<unknown>,
+    args: unknown[],
+    timeoutMs: number,
+  ): Promise<EdgeInvokeFunctionResult> {
+    const deferredPromise = this._runAgainstPage(viewId, fn, args);
+    let interrupted = false;
+    let result: unknown;
+    let error: string | undefined;
+    try {
+      result = await raceTimeout(deferredPromise, timeoutMs, () => {
+        interrupted = true;
+      });
+    } catch (err) {
+      if (err instanceof DialogInterruptedError) {
+        interrupted = true;
+      }
+      error = err instanceof Error ? err.message : String(err);
+    }
+
+    let deferredResultId: string | undefined;
+    if (interrupted) {
+      deferredResultId = randomUUID();
+      this._registerDeferred(deferredResultId, viewId, deferredPromise);
+      aiLogger.info(`[EdgePlaywrightService] Execution interrupted, deferred as ${deferredResultId}`);
+    }
+
+    const summary = this._formatSummary(await this.getSummary(viewId));
+    return { result, error, summary, deferredResultId };
+  }
+
+  // info 登记 deferred result 并设 5 分钟清理
+  private _registerDeferred(id: string, viewId: string, promise: Promise<unknown>): void {
+    const timer = setTimeout(() => {
+      this.deferredResults.delete(id);
+    }, DEFERRED_RESULT_CLEANUP_MS);
+    this.deferredResults.set(id, {
+      viewId,
+      promise,
+      timer,
+    });
+  }
+
+  // info 续等挂起结果并附概要
+  private async _awaitWithSummary(
+    viewId: string,
+    promise: Promise<unknown>,
+    timeoutMs: number,
+    deferredResultId: string,
+  ): Promise<EdgeInvokeFunctionResult> {
+    const state: { result?: unknown; error?: string; interrupted?: boolean } = {};
+    try {
+      state.result = await raceTimeout(promise, timeoutMs, () => {
+        state.interrupted = true;
+        // info 仍被中断则重新挂起同一 promise，沿用原 id 可继续续等
+        this._registerDeferred(deferredResultId, viewId, promise);
+      });
+    } catch (err) {
+      state.error = err instanceof Error ? err.message : String(err);
+    }
+    const summary = this._formatSummary(await this.getSummary(viewId));
+    return {
+      result: state.result,
+      error: state.error,
+      summary,
+      deferredResultId: state.interrupted ? deferredResultId : undefined,
+    };
+  }
+
+  // info 回复页面对话框
+  async replyToDialog(viewId: string, accept: boolean, promptText?: string): Promise<string> {
+    const page = await this._getPage(viewId);
+    const tab = this.tabs.get(page);
+    if (!tab) {
+      throw new Error(`Failed to reply to dialog on view ${viewId}`);
+    }
+    await tab.replyToDialog(accept, promptText);
+    return this._formatSummary(await tab.getSummary());
+  }
+
+  // info 应答文件选择器：向活动文件选择器注入文件路径列表
+  async replyToFileChooser(viewId: string, files: string[]): Promise<string> {
+    const page = await this._getPage(viewId);
+    const tab = this.tabs.get(page);
+    if (!tab) {
+      throw new Error(`Failed to reply to file chooser on view ${viewId}`);
+    }
+    await tab.replyToFileChooser(files);
+    return this._formatSummary(await tab.getSummary());
+  }
+
+  // info 销毁会话：关闭浏览器连接与全部监听
+  dispose(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.disposed = true;
+    for (const { timer } of Array.from(this.deferredResults.values())) {
+      clearTimeout(timer);
+    }
+    this.deferredResults.clear();
+    this.viewIdToPage.clear();
+    try {
+      void this.browser.close().catch(() => undefined);
+    } catch {
+      /* 关闭失败忽略 */
+    }
+    // info 销毁本会话对应组（组级 browser 端点摘除全部视图）
+    void this.groupService.destroyGroup(this.groupId).catch(() => undefined);
+  }
+}
+
+// info deferred result 内部条目
+interface DeferredEntry {
+  readonly viewId: string;
+  readonly promise: Promise<unknown>;
+  timer: NodeJS.Timeout;
+}
+
+// info 全局 Playwright 连接服务
+export class EdgePlaywrightService {
+  private readonly sessions = new Map<string, EdgePlaywrightSession>();
+  private readonly pendingInits = new Map<string, Promise<EdgePlaywrightSession>>();
+  private readonly _messages = new Map<string, ConnectOverCDPTransport>();
+  private readonly inactivityTimers = new Map<string, NodeJS.Timeout>();
+  private readonly groupService: EdgeViewGroupServiceLike;
+  private readonly networkFilter?: EdgeNetworkFilterLike;
+  private disposed = false;
+
+  constructor(deps: { groupService: EdgeViewGroupServiceLike; networkFilter?: EdgeNetworkFilterLike }) {
+    this.groupService = deps.groupService;
+    this.networkFilter = deps.networkFilter;
+  }
+
+  // info 获取或创建会话（惰性 + 并发去重）
+  private async _getOrCreateSession(conversationId: string): Promise<EdgePlaywrightSession> {
+    const existing = this.sessions.get(conversationId);
+    if (existing) {
+      this._touchSession(conversationId);
+      return existing;
+    }
+    const pending = this.pendingInits.get(conversationId);
+    if (pending) {
+      return pending;
+    }
+    const initPromise = this._initSession(conversationId);
+    this.pendingInits.set(conversationId, initPromise);
+    try {
+      return await initPromise;
+    } finally {
+      this.pendingInits.delete(conversationId);
+    }
+  }
+
+  // info 刷新会话不活动计时（30 分钟无动作则清理）
+  private _touchSession(conversationId: string): void {
+    const existing = this.inactivityTimers.get(conversationId);
+    if (existing) {
+      clearTimeout(existing);
+    }
+    const timer = setTimeout(() => {
+      aiLogger.info(`[EdgePlaywrightService] Session ${conversationId} inactive, disposing`);
+      this.inactivityTimers.delete(conversationId);
+      this._disposeSessionInternal(conversationId);
+    }, SESSION_INACTIVITY_MS);
+    timer.unref?.();
+    this.inactivityTimers.set(conversationId, timer);
+  }
+
+  // info 初始化会话：创建组 + connectOverCDP + 页面发现
+  private async _initSession(conversationId: string): Promise<EdgePlaywrightSession> {
+    const groupId = await this.groupService.createGroup({ audience: { type: 'agent', sessionId: conversationId } });
+
+    let browser: Browser;
+    try {
+      const playwright = await import('playwright-core');
+      const transport = this._createTransport(groupId);
+      browser = await playwright.chromium.connectOverCDP(transport);
+    } catch (error) {
+      await this.groupService.destroyGroup(groupId).catch(() => undefined);
+      throw error;
+    }
+
+    if (this.disposed) {
+      void browser.close().catch(() => undefined);
+      await this.groupService.destroyGroup(groupId).catch(() => undefined);
+      throw new Error('EdgePlaywrightService was disposed during initialization');
+    }
+
+    const session = new EdgePlaywrightSession(
+      conversationId,
+      browser,
+      groupId,
+      this.groupService,
+      this.networkFilter,
+    );
+
+    // info browser 断开即销毁会话（下次工具调用会重建）
+    browser.on('disconnected', () => {
+      aiLogger.info(`[EdgePlaywrightService] Browser disconnected for session ${conversationId}`);
+      this._disposeSessionInternal(conversationId);
+    });
+
+    this.sessions.set(conversationId, session);
+    this._touchSession(conversationId);
+    return session;
+  }
+
+  // info 内部销毁会话（取消不活动计时并释放）
+  private _disposeSessionInternal(conversationId: string): void {
+    this.inactivityTimers.delete(conversationId);
+    this._messages.delete(conversationId);
+    const session = this.sessions.get(conversationId);
+    if (session) {
+      this.sessions.delete(conversationId);
+      session.dispose();
+    }
+  }
+
+  // info 构造组级 CDP transport：桥接组消息面到 Playwright
+  private _createTransport(groupId: string): ConnectOverCDPTransport {
+    // info 组级 CDP 消息透传给 Playwright 的 onmessage（连接建立后由 Playwright 赋值）
+    this.groupService.onDynamicCDPMessage(groupId, (msg) => {
+      aiLogger.info(
+        `[EdgePlaywrightService][transport] deliver id=${(msg as { id?: number }).id} method=${(msg as { method?: string }).method} sessionId=${(msg as { sessionId?: string }).sessionId}`,
+      );
+      // info 必须异步投递（setImmediate）：Playwright 的 CRSession.send 先经 _rawSend 同步进入
+      // info transport.send，随后才注册 callback；若响应同步回传，_onMessage 会在 callback 注册前
+      // info 执行并触发 assert(!object.id)，导致请求 promise 永久挂起、connectOverCDP 超时
+      setImmediate(() => {
+        const tt = this._messages.get(groupId);
+        tt?.onmessage?.(msg as never);
+      });
+    });
+    // info onclose/onmessage 为连续字段，由 Playwright 在赋值 onmessage 后原子写入
+    const transport: ConnectOverCDPTransport = {
+      close: () => {
+        this._messages.get(groupId)?.onclose?.();
+      },
+      send: (rawMessage: object) => {
+        aiLogger.info(
+          `[EdgePlaywrightService][transport] send id=${(rawMessage as { id?: number }).id} method=${(rawMessage as { method?: string }).method} sessionId=${(rawMessage as { sessionId?: string }).sessionId}`,
+        );
+        // info Playwright 传结构化的 CDP 消息（非 JSON 字符串）
+        if (!isEdgeCdpRequest(rawMessage)) {
+          throw new Error(`[EdgePlaywrightService] Unexpected CDP transport payload (type: ${typeof rawMessage})`);
+        }
+        const message = rawMessage as EdgeCdpRequest;
+        void this.groupService.sendCDPMessage(groupId, message);
+      },
+    };
+    this._messages.set(groupId, transport);
+    return transport;
+  }
+
+  // info 等待页面导航并获取概要
+  async waitForPageAndGetSummary(conversationId: string, viewId: string, expectedUrl: string): Promise<EdgeSummaryResult> {
+    const session = await this._getOrCreateSession(conversationId);
+    return session.waitForPageAndGetSummary(viewId, expectedUrl);
+  }
+
+  // info 获取页概要
+  async getSummary(conversationId: string, viewId: string, full = false): Promise<EdgeSummaryResult> {
+    const session = await this._getOrCreateSession(conversationId);
+    return session.getSummary(viewId, full);
+  }
+
+  // info 在页面内执行函数（支持超时续等）
+  async invokeFunction(
+    conversationId: string,
+    viewId: string,
+    fnDef: string,
+    args: unknown[] = [],
+    timeoutMs?: number,
+  ): Promise<EdgeInvokeFunctionResult> {
+    const session = await this._getOrCreateSession(conversationId);
+    return session.invokeFunction(viewId, fnDef, args, timeoutMs);
+  }
+
+  // info 续等 deferred result
+  async waitForDeferredResult(
+    conversationId: string,
+    deferredResultId: string,
+    timeoutMs: number,
+  ): Promise<EdgeInvokeFunctionResult> {
+    const session = await this._getOrCreateSession(conversationId);
+    return session.waitForDeferredResult(deferredResultId, timeoutMs);
+  }
+
+  // info 回复对话框
+  async replyToDialog(
+    conversationId: string,
+    viewId: string,
+    accept: boolean,
+    promptText?: string,
+  ): Promise<string> {
+    const session = await this._getOrCreateSession(conversationId);
+    return session.replyToDialog(viewId, accept, promptText);
+  }
+
+  // info 应答文件选择器
+  async replyToFileChooser(
+    conversationId: string,
+    viewId: string,
+    files: string[],
+  ): Promise<string> {
+    const session = await this._getOrCreateSession(conversationId);
+    return session.replyToFileChooser(viewId, files);
+  }
+
+  // info 销毁会话
+  async disposeSession(conversationId: string): Promise<void> {
+    this._disposeSessionInternal(conversationId);
+  }
+
+  // info 释放全部会话
+  dispose(): void {
+    this.disposed = true;
+    for (const sessionId of Array.from(this.inactivityTimers.keys())) {
+      clearTimeout(this.inactivityTimers.get(sessionId)!);
+    }
+    this.inactivityTimers.clear();
+    for (const session of Array.from(this.sessions.values())) {
+      session.dispose();
+    }
+    this.sessions.clear();
+    this.pendingInits.clear();
+    this._messages.clear();
+  }
+}

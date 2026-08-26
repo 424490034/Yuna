@@ -95,8 +95,8 @@ async function handleStreamChat(
   });
 
   const abortController = new AbortController();
-  // info 客户端断开（用户暂停/停止）→ 中止 agent（对齐 page-agent stop 机制）
-  // info abortSignal 传入 edgePageAgent 的 streamText，LLM 调用和工具执行都会中止
+  // info 客户端断开（用户暂停/停止）→ 中止 agent
+  // info abortSignal 传入 streamText，LLM 调用和工具执行都会中止
   res.on('close', () => {
     aiLogger.info('[edge/AI/chat] 客户端断开连接，中止 Agent');
     abortController.abort('client-disconnected');

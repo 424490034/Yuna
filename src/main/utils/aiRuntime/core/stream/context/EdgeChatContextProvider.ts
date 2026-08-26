@@ -3,7 +3,6 @@
 // info 封装现有 handleEdgeStreamChat 的核心循环逻辑
 
 import { getEdgeAiAgent } from '../../../agents/EdgeAiAgent';
-import { getEdgeIpcBridge } from '../../../agents/edge/edgeIpcBridge';
 import type {
   EdgeChatParams,
   EdgeElementContext,
@@ -131,15 +130,6 @@ export class EdgeChatContextProvider implements ChatContextProvider {
       // info 当前待审批的工具信息
       let pendingToolName = '';
       let pendingToolArgs: Record<string, unknown> = {};
-
-      // info F37 对齐 page-agent：任务开始显示操作遮罩
-      try {
-        await getEdgeIpcBridge().setMask(req.topicId, true);
-      } catch (err) {
-        aiLogger.warn(
-          `[EdgeChatContextProvider] 显示遮罩失败（不阻塞）: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
 
       // info 终态是否已广播（拒绝/异常/abort 分支广播后置位，避免重复广播）
       let terminalBroadcasted = false;
@@ -278,15 +268,6 @@ export class EdgeChatContextProvider implements ChatContextProvider {
               `[EdgeChatContextProvider] 广播 paused 失败（不阻塞）: ${err instanceof Error ? err.message : String(err)}`,
             );
           }
-        }
-        // info F37 对齐 page-agent：任务结束移除操作遮罩
-        try {
-          await getEdgeIpcBridge().setMask(req.topicId, false);
-          await getEdgeIpcBridge().clearHighlight(req.topicId);
-        } catch (err) {
-          aiLogger.warn(
-            `[EdgeChatContextProvider] 移除遮罩失败（不阻塞）: ${err instanceof Error ? err.message : String(err)}`,
-          );
         }
       }
     };

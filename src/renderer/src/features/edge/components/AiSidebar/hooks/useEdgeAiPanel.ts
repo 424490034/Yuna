@@ -9,7 +9,6 @@ import {
 } from '../../../../../components/ai/shared/hooks/useAiChat';
 import { useEnsureActiveSessionSend } from '../../../../../components/ai/shared/hooks/useEnsureActiveSessionSend';
 import { fetchEdgeAiStream } from '../../../../../apis/aiRuntime/edge';
-import { useEdgePageActionIpc } from './useEdgePageActionIpc';
 import { useEdgeConversationSessions } from './useEdgeConversationSessions';
 import type { FileUIPart } from '../../../../../components/ai/shared/Messages/Inputbar/types';
 import { createHighlightRemoveScript } from '../utils/highlightScript';
@@ -81,13 +80,6 @@ export function useEdgeAiPanel(
 
   // info 会话内存槽位 Key（由会话管理器驱动切换，确保新建/切换会话时 useAiChat 使用独立 storeKey）
   const [sessionKey, setSessionKey] = useState('default');
-
-  // info 注册 Renderer 端 IPC 监听（按 tabId 路由页面操作，与会话历史解耦）
-  // info 当 tabInfo 为 null（无活跃标签页）时传空字符串，useEdgePageActionIpc 内部通过 !conversationId 守卫跳过
-  useEdgePageActionIpc({
-    conversationId: tabInfo?.id ?? '',
-    getWebViewRef: getWebViewRef ?? (() => null),
-  });
 
   // info 用 ref 持有 activeSessionId，供 buildParams 闭包引用（避免 TDZ 风险）
   const activeSessionIdRef = useRef<string>('default');

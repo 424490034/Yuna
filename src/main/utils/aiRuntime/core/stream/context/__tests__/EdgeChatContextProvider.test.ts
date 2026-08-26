@@ -23,16 +23,6 @@ jest.mock('../../../../agents/EdgeAiAgent', () => ({
   getEdgeAiAgent: jest.fn(() => mockAgent),
 }));
 
-// info mock edgeIpcBridge
-const mockEdgeIpcBridge = {
-  setMask: jest.fn().mockResolvedValue(undefined),
-  clearHighlight: jest.fn().mockResolvedValue(undefined),
-};
-
-jest.mock('../../../../agents/edge/edgeIpcBridge', () => ({
-  getEdgeIpcBridge: jest.fn(() => mockEdgeIpcBridge),
-}));
-
 // info mock approvalWaiter
 jest.mock('../../../tools/approvalWaiter', () => ({
   registerApprovalWaiter: jest.fn(),
@@ -270,7 +260,7 @@ describe('EdgeChatContextProvider', () => {
       expect(chatCall.reasoningEffort).toBe('high');
     });
 
-    it('start 函数正常完成时显示和移除遮罩', async () => {
+    it('start 函数正常完成', async () => {
       const subscriber = createSubscriber();
       const prepared = await edgeChatContextProvider.prepareDispatch(
         subscriber,
@@ -283,16 +273,9 @@ describe('EdgeChatContextProvider', () => {
       );
 
       await prepared.models[0].start();
-
-      // info 应显示遮罩
-      expect(mockEdgeIpcBridge.setMask).toHaveBeenCalledWith('edge-test-123', true);
-      // info 应移除遮罩
-      expect(mockEdgeIpcBridge.setMask).toHaveBeenCalledWith('edge-test-123', false);
-      // info 应清除高亮
-      expect(mockEdgeIpcBridge.clearHighlight).toHaveBeenCalledWith('edge-test-123');
     });
 
-    it('start 函数流错误时仍移除遮罩', async () => {
+    it('start 函数流错误时不抛异常', async () => {
       const subscriber = createSubscriber();
       const prepared = await edgeChatContextProvider.prepareDispatch(
         subscriber,
@@ -305,11 +288,6 @@ describe('EdgeChatContextProvider', () => {
       });
 
       await prepared.models[0].start();
-
-      // info 应显示遮罩
-      expect(mockEdgeIpcBridge.setMask).toHaveBeenCalledWith('edge-test-123', true);
-      // info 应移除遮罩（finally 块）
-      expect(mockEdgeIpcBridge.setMask).toHaveBeenCalledWith('edge-test-123', false);
     });
 
     it('start 函数处理工具审批请求', async () => {

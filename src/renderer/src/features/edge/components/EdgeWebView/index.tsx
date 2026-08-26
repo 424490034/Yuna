@@ -109,10 +109,10 @@ export interface EdgeWebViewRef {
   isPageCaptureSupported: () => boolean;
 
   /**
-   * 执行页面操作（F37 新增，供 AiSidebar 的 pageOperator/pagePerceiver 调用）
+   * 执行页面操作
    * 通过 webview.executeJavaScript() 注入操作脚本到 WebView 内部页面
    * @param action 操作类型（perceive/click/type/scroll/select/hover/press/get_element_detail）
-   * @param script 要注入的脚本字符串（由 pageOperator/pagePerceiver 构建完成）
+   * @param script 要注入的脚本字符串
    * @returns 脚本执行结果
    */
   executePageAction: (
@@ -131,18 +131,18 @@ export interface EdgeWebViewRef {
   ) => Promise<unknown>;
 
   /**
-   * 捕获 WebView 当前可视区域截图（F37 新增，供 page_screenshot 工具调用）
+   * 捕获 WebView 当前可视区域截图
    * @returns 成功返回 dataUrl + 尺寸，失败返回 error + errorCode
    */
   captureScreenshot: () => Promise<WebViewScreenshotResult>;
 
   /**
-   * 获取 WebView DOM 元素（F37 新增，供 useEdgePageActionIpc 监听导航/销毁事件）
+   * 获取 WebView DOM 元素
    * @returns WebviewElement 或 null
    */
   getWebviewElement: () => Element | null;
 
-  /** 获取 webview 的 webContentsId（用于 PageControllerBridge 注入到正确的 webContents） */
+  /** 获取 webview 的 webContentsId */
   getWebContentsId: () => number;
 }
 
@@ -167,7 +167,7 @@ interface WebviewElement extends HTMLElement {
   executeJavaScript: (code: string) => Promise<unknown>;
   // info 整页截图（Electron webview 原生 API）
   capturePage?: () => Promise<ElectronNativeImage>;
-  /** 获取 webview 的 webContentsId（用于 PageControllerBridge 注入到正确的 webContents） */
+  /** 获取 webview 的 webContentsId */
   getWebContentsId: () => number;
 }
 
@@ -1724,10 +1724,9 @@ export const EdgeWebView = memo(
             // info 与 captureFullPage 使用相同的 executeJavaScript 机制
             return webview.executeJavaScript(script);
           },
-          // info F37 新增：捕获 WebView 截图（供 page_screenshot 工具调用）
+          // info 捕获 WebView 截图
           captureScreenshot,
-          // info F37 BLK-4 修复：获取 WebView DOM 元素（供 useEdgePageActionIpc 监听导航/销毁事件）
-          // info F37 BLK-4 修复：获取 WebView DOM 元素（供 useEdgePageActionIpc 监听导航/销毁事件）
+          // info 获取 WebView DOM 元素
           getWebviewElement: (): Element | null => {
             return webviewRef.current;
           },

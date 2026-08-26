@@ -1,27 +1,14 @@
 import { BrowserWindow, ipcMain, webContents, type WebContents } from 'electron';
 import { v4 as uuidv4 } from 'uuid';
 import { aiLogger } from '../../../../logger';
-import { EDGE_IPC_CHANNEL, IPC_TIMEOUT_MS_BY_ACTION } from './edgeIpcTypes';
-import type {
-  EdgeIpcRequest,
-  EdgeIpcActionResponse,
-  EdgeIpcScreenshotResponse,
-  EdgeIpcResponse,
-  PendingRequest,
-  SessionMapping,
-} from './edgeIpcTypes';
-import type {
-  InteractiveElementEntry,
-  PageActionResponse,
-} from '../types';
+import { EDGE_IPC_CHANNEL, EDGE_CONTROL_CHANNEL } from './edgeIpcTypes';
+import type { SessionMapping } from './edgeIpcTypes';
 import { ensureControlHandler } from './edgeIpcControlHandler';
-// info F41: AutoPilot 桥接（替代 PageControllerBridge 的注入缓存清理）
-import { autoPilotBridge } from '../autoPilotBridge';
+// info 新内核：自有页面注册表（接收 edge:view-register 上报，零旧代码）
+import { getEdgeViewRegistry } from '../edgePlaywright/edgeViewRegistry';
 
-/** EdgeIpcBridge — Edge 页面操作 IPC 桥接单例，对齐 TerminalIpcBridge 设计模式 */
+/** EdgeIpcBridge — Edge 页面 IPC 桥接单例，对齐 TerminalIpcBridge 设计模式 */
 export class EdgeIpcBridge {
-  // info 待处理请求映射（requestId → PendingRequest）
-  private pendingRequests = new Map<string, PendingRequest>();
   // info 会话 → 标签页映射（conversationId → SessionMapping）
   private sessionMappings = new Map<string, SessionMapping>();
   // info 已注册 IPC 监听器标志（懒注册，避免重复）
@@ -105,203 +92,13 @@ export class EdgeIpcBridge {
     });
   }
 
-  /** 注销会话（清理相关待处理请求、映射与注入缓存） */
+  /** 注销会话（清理相关映射与注入缓存） */
   unregisterSession(conversationId: string): void {
-    const mapping = this.sessionMappings.get(conversationId);
-    // info 清理 PageController 注入缓存（避免 webContents id 复用时误判为已注入）
-    if (mapping?.webviewWebContentsId) {
-      autoPilotBridge.removeInjected(mapping.webviewWebContentsId);
-    }
+    // info 新内核无 IIFE 注入缓存（零旧代码），无需 removeInjected
     this.sessionMappings.delete(conversationId);
-    // info 清理该会话的待处理请求
-    for (const [requestId, pending] of this.pendingRequests) {
-      if (requestId.startsWith(`${conversationId}-`)) {
-        clearTimeout(pending.timer);
-        pending.reject(new Error('Edge 会话已关闭'));
-        this.pendingRequests.delete(requestId);
-      }
-    }
     aiLogger.info(
       `[EdgeIpcBridge] 会话已注销: conversationId=${conversationId}`,
     );
-  }
-
-  /** 执行页面操作（点击/输入/滚动/选择/悬停/按键/文本提取/元素详情获取） */
-  async executeAction(
-    conversationId: string,
-    payload: Omit<EdgeIpcRequest, 'requestId'>,
-    abortSignal?: AbortSignal,
-  ): Promise<{
-    result: PageActionResponse;
-    perceivedElements?: InteractiveElementEntry[];
-  }> {
-    const mapping = this.sessionMappings.get(conversationId);
-    if (!mapping || mapping.window.isDestroyed()) {
-      throw new Error(`会话 ${conversationId} 对应的 Edge 窗口不可用`);
-    }
-
-    const targetWebContents = mapping.activeWebContents;
-    if (targetWebContents.isDestroyed()) {
-      throw new Error(`会话 ${conversationId} 对应的 webContents 已销毁`);
-    }
-
-    const requestId = `${conversationId}-${uuidv4()}`;
-    // info 按操作类型选择超时
-    const timeoutMs = IPC_TIMEOUT_MS_BY_ACTION[payload.action] ?? 5_000;
-
-    return new Promise((resolve, reject) => {
-      // info 设置超时
-      const timer = setTimeout(() => {
-        this.pendingRequests.delete(requestId);
-        reject(
-          new Error(
-            `页面操作超时 (${timeoutMs / 1000}s, action=${payload.action})`,
-          ),
-        );
-      }, timeoutMs);
-
-      // info abortSignal 支持：用户取消时立即 reject + 清理（B4 修复）
-      const onAbort = () => {
-        clearTimeout(timer);
-        this.pendingRequests.delete(requestId);
-        reject(new Error(`页面操作已取消 (action=${payload.action})`));
-      };
-      if (abortSignal) {
-        if (abortSignal.aborted) {
-          onAbort();
-          return;
-        }
-        abortSignal.addEventListener('abort', onAbort, { once: true });
-      }
-
-      this.pendingRequests.set(requestId, {
-        resolve: (value: unknown) => {
-          clearTimeout(timer);
-          if (abortSignal) abortSignal.removeEventListener('abort', onAbort);
-          (resolve as (value: unknown) => void)(value);
-        },
-        reject: (err: unknown) => {
-          clearTimeout(timer);
-          if (abortSignal) abortSignal.removeEventListener('abort', onAbort);
-          reject(err);
-        },
-        timer,
-        targetWebContentsId: targetWebContents.id,
-      });
-
-      // info 发送操作请求到 renderer（使用字符串字面量，对齐 TerminalIpcBridge）
-      mapping.window.webContents.send(EDGE_IPC_CHANNEL.ACTION_REQUEST, {
-        ...payload,
-        requestId,
-      } as EdgeIpcRequest);
-    });
-  }
-
-  /** 捕获 WebView 当前可视区域截图（F37 新增，供 page_screenshot 工具调用） */
-  async captureScreenshot(
-    conversationId: string,
-    abortSignal?: AbortSignal,
-  ): Promise<{ dataUrl: string; width: number; height: number }> {
-    const mapping = this.sessionMappings.get(conversationId);
-    if (!mapping || mapping.window.isDestroyed()) {
-      throw new Error(`会话 ${conversationId} 对应的 Edge 窗口不可用`);
-    }
-
-    const targetWebContents = mapping.activeWebContents;
-    if (targetWebContents.isDestroyed()) {
-      throw new Error(`会话 ${conversationId} 对应的 webContents 已销毁`);
-    }
-
-    const requestId = `${conversationId}-${uuidv4()}`;
-    const timeoutMs = IPC_TIMEOUT_MS_BY_ACTION.screenshot;
-
-    return new Promise((resolve, reject) => {
-      // info 设置超时
-      const timer = setTimeout(() => {
-        this.pendingRequests.delete(requestId);
-        reject(new Error(`页面截图超时 (${timeoutMs / 1000}s)`));
-      }, timeoutMs);
-
-      // info abortSignal 支持：用户取消时立即 reject + 清理（B4 修复）
-      const onAbort = () => {
-        clearTimeout(timer);
-        this.pendingRequests.delete(requestId);
-        reject(new Error('页面截图已取消'));
-      };
-      if (abortSignal) {
-        if (abortSignal.aborted) {
-          onAbort();
-          return;
-        }
-        abortSignal.addEventListener('abort', onAbort, { once: true });
-      }
-
-      this.pendingRequests.set(requestId, {
-        resolve: (value: unknown) => {
-          clearTimeout(timer);
-          if (abortSignal) abortSignal.removeEventListener('abort', onAbort);
-          (resolve as (value: unknown) => void)(value);
-        },
-        reject: (err: unknown) => {
-          clearTimeout(timer);
-          if (abortSignal) abortSignal.removeEventListener('abort', onAbort);
-          reject(err);
-        },
-        timer,
-        targetWebContentsId: targetWebContents.id,
-      });
-
-      // info 发送截图请求到 renderer
-      mapping.window.webContents.send(EDGE_IPC_CHANNEL.SCREENSHOT_REQUEST, {
-        requestId,
-        action: 'screenshot',
-      } as EdgeIpcRequest);
-    });
-  }
-
-  /** 设置/移除 AI 操作遮罩（已弃用，现为空操作） */
-  async setMask(_conversationId: string, _visible: boolean): Promise<void> {
-    // info 遮罩功能已移除（遮挡了页面点击），保留空方法避免调用方报错
-  }
-
-  /** 高亮元素索引标签（在页面上贴 [index] 标签，对齐 page-agent highlight） */
-  async highlightElements(
-    conversationId: string,
-    elements: Array<{
-      index: number;
-      selector?: string;
-      boundingRect?: { x: number; y: number; width: number; height: number };
-      isDangerous?: boolean;
-    }>,
-  ): Promise<void> {
-    const { result } = await this.executeAction(conversationId, {
-      action: 'highlight',
-      highlightElements: elements,
-      highlightRemove: false,
-    });
-    if (!result || (result as { success?: boolean }).success === false) {
-      aiLogger.warn(`[EdgeIpcBridge] highlightElements 未成功`);
-    }
-  }
-
-  /** 移除元素高亮（webview 已卸载时静默跳过 — 页面都没了高亮自然不存在） */
-  async clearHighlight(conversationId: string): Promise<void> {
-    try {
-      const { result } = await this.executeAction(conversationId, {
-        action: 'highlight',
-        highlightRemove: true,
-      });
-      if (!result || (result as { success?: boolean }).success === false) {
-        aiLogger.warn(`[EdgeIpcBridge] clearHighlight 未成功`);
-      }
-    } catch (err) {
-      // info WEBVIEW_NOT_READY / 窗口不可用 = webview 已卸载，高亮已随 DOM 消失，静默跳过
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('WEBVIEW_NOT_READY') || msg.includes('不可用')) {
-        return;
-      }
-      throw err;
-    }
   }
 
   // ===== P2-3 新增：Tab 管理 =====
@@ -370,104 +167,37 @@ export class EdgeIpcBridge {
     return { tabId };
   }
 
-  /** 处理来自 renderer 的 IPC 响应（单一监听器，通过 requestId 分发） */
-  private handleIpcResponse(
-    event: Electron.IpcMainEvent,
-    response: EdgeIpcResponse,
-  ): void {
-    const { requestId, success, error } = response;
-    const pending = this.pendingRequests.get(requestId);
-
-    if (!pending) {
-      return; // info 可能已超时被清理
-    }
-
-    // info 安全校验：验证响应来源 webContents 是否匹配请求的目标 webContents
-    if (event.sender.id !== pending.targetWebContentsId) {
-      aiLogger.warn(
-        `[EdgeIpcBridge] IPC 响应来源 webContents 不匹配: ` +
-          `expected webContentsId=${pending.targetWebContentsId}, got webContentsId=${event.sender.id}, requestId=${requestId}`,
-      );
-      return; // info 忽略来自非目标 webContents 的响应
-    }
-
-    clearTimeout(pending.timer);
-    this.pendingRequests.delete(requestId);
-
-    if (!success) {
-      pending.reject(new Error(error || '页面操作失败'));
-      return;
-    }
-
-    // info 分发操作结果（PERCEIVE_RESULT 已移除，统一走 action 响应）
-    // info EdgeIpcActionResponse
-    const actionResponse = response as EdgeIpcActionResponse;
-    pending.resolve({
-      result: actionResponse.result,
-      perceivedElements: actionResponse.perceivedElements,
-    });
-  }
-
-  /** 处理来自 renderer 的截图 IPC 响应（F37 新增，独立分发避免影响 action/perceive 分发逻辑） */
-  private handleScreenshotResponse(
-    event: Electron.IpcMainEvent,
-    response: EdgeIpcScreenshotResponse,
-  ): void {
-    const { requestId, success, error } = response;
-    const pending = this.pendingRequests.get(requestId);
-
-    if (!pending) {
-      return; // info 可能已超时被清理
-    }
-
-    // info 安全校验：响应来源 webContents 必须匹配请求的目标 webContents
-    if (event.sender.id !== pending.targetWebContentsId) {
-      aiLogger.warn(
-        `[EdgeIpcBridge] 截图响应来源 webContents 不匹配: ` +
-          `expected webContentsId=${pending.targetWebContentsId}, got webContentsId=${event.sender.id}, requestId=${requestId}`,
-      );
-      return;
-    }
-
-    clearTimeout(pending.timer);
-    this.pendingRequests.delete(requestId);
-
-    if (!success) {
-      pending.reject(new Error(error || '页面截图失败'));
-      return;
-    }
-
-    if (!response.filePath) {
-      pending.reject(new Error('页面截图返回空结果'));
-      return;
-    }
-
-    pending.resolve({
-      filePath: response.filePath,
-      width: response.width ?? 0,
-      height: response.height ?? 0,
-    });
-  }
-
-  /** 确保 IPC 响应监听器已注册（懒注册，单一监听器 + Map 分发） */
+  /** 确保 IPC 监听器已注册（懒注册，仅视图注册上报） */
   private ensureListener(): void {
     if (this.listenerRegistered) {
       return;
     }
-    // info 单一监听器：所有响应通过 pendingRequests Map 分发
+    // info 新内核：视图注册上报（edge:view-register）→ 转发至 EdgeViewRegistry
     ipcMain.on(
-      EDGE_IPC_CHANNEL.ACTION_RESULT,
-      this.handleIpcResponse.bind(this),
-    );
-    // info 截图响应走独立 handler（F37 新增）
-    ipcMain.on(
-      EDGE_IPC_CHANNEL.SCREENSHOT_RESULT,
-      this.handleScreenshotResponse.bind(this),
+      EDGE_CONTROL_CHANNEL.VIEW_REGISTER,
+      (
+        _event,
+        payload: {
+          tabId: string;
+          webContentsId: number;
+          title?: string;
+          url?: string;
+        },
+      ) => {
+        try {
+          getEdgeViewRegistry().registerView(payload.tabId, payload.webContentsId, {
+            title: payload.title,
+            url: payload.url,
+          });
+        } catch (err) {
+          aiLogger.warn(
+            `[EdgeIpcBridge] 视图注册失败: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      },
     );
     this.listenerRegistered = true;
-    aiLogger.info(
-      '[EdgeIpcBridge] IPC 响应监听器已注册（单一监听器 + Map 分发）',
-    );
+    aiLogger.info('[EdgeIpcBridge] IPC 监听器已注册（视图注册上报）');
   }
 
   /** 确保控制通道 handler 已注册（委托给 edgeIpcControlHandler 模块） */
@@ -527,18 +257,28 @@ export class EdgeIpcBridge {
     const mapping = this.sessionMappings.get(tabId);
     if (!mapping) return;
 
-    // info 清理旧的 webContentsId 注入缓存（webview 重建场景）
-    if (mapping.webviewWebContentsId && mapping.webviewWebContentsId !== webContentsId) {
-      autoPilotBridge.removeInjected(mapping.webviewWebContentsId);
-    }
+    // info 新内核无 IIFE 注入缓存，无需 removeInjected（webview 重建无需清理）
 
     mapping.webviewWebContentsId = webContentsId;
 
-    // info 监听 webview webContents 销毁，自动清理注入缓存
+    // info 新内核：同步注册到自有页面注册表（供组机制按 audience 纳入模型会话）
+    // info 渲染层在 dom-ready 上报 webContentsId 时一并完成注册，无需额外通道
+    try {
+      getEdgeViewRegistry().registerView(tabId, webContentsId, {
+        title: mapping.window.isDestroyed()
+          ? undefined
+          : mapping.window.getTitle(),
+      });
+    } catch (err) {
+      aiLogger.warn(
+        `[EdgeIpcBridge] 注册视图失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    // info 监听 webview webContents 销毁（新内核由注册表自动清理视图）
     const wc = webContents.fromId(webContentsId);
     if (wc && !wc.isDestroyed()) {
       wc.once('destroyed', () => {
-        autoPilotBridge.removeInjected(webContentsId);
         if (mapping.webviewWebContentsId === webContentsId) {
           mapping.webviewWebContentsId = undefined;
         }
@@ -546,13 +286,8 @@ export class EdgeIpcBridge {
     }
   }
 
-  /** 销毁桥接实例（清理所有待处理请求与会话映射） */
+  /** 销毁桥接实例（清理等待 createTab 的 pending 与会话映射） */
   destroy(): void {
-    for (const [, pending] of this.pendingRequests) {
-      clearTimeout(pending.timer);
-      pending.reject(new Error('IPC 桥接已销毁'));
-    }
-    this.pendingRequests.clear();
     // info F41 修复：清理等待 createTab session 注册的 pending promise
     for (const [, pending] of this.pendingCreateTabs) {
       clearTimeout(pending.timer);

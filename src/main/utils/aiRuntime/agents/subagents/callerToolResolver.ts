@@ -5,8 +5,9 @@
 import type { AnyAgentTool } from '../../../ai/tools/_shared/toolTypes';
 import type { FeatureAgentType } from '../../core/agentLifecycle';
 import { getTerminalAiTools } from '../terminal/terminalTools';
-import { getEdgeAiTools } from '../edge/edgeTools';
 import { getAppAiTools } from '../app/appTools';
+import { createEdgeBrowserTools } from '../edge/edgePlaywright/tools';
+import { getEdgePlaywrightService } from '../edge/edgePlaywright/edgePlaywrightWire';
 import { aiLogger } from '../../../logger';
 
 // info 按 callerAgentType 返回主 Agent 工具池
@@ -17,8 +18,12 @@ export function getCallerAgentTools(callerAgentType: FeatureAgentType): AnyAgent
       // info resident 模式全量工具（base + 终端特定）
       return getTerminalAiTools();
     case 'edge':
-      // info edge 全量工具（base + 网页搜索/页面操作）
-      return getEdgeAiTools();
+      // info edge 全量工具：新 Playwright 10 工具（默认会话实例化，供子智能体继承名称发现）
+      return createEdgeBrowserTools({
+        service: getEdgePlaywrightService(),
+        getConversationId: () => 'default',
+        getActiveViewId: () => 'default',
+      });
     case 'app':
       // info app 全量工具（base，跨域通过子智能体委派）
       return getAppAiTools();

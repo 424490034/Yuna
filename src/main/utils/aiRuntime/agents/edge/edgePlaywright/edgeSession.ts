@@ -1,0 +1,201 @@
+// info edgeSession：会话安全配置（对齐 VS Code browserSession/browserSessionTrust+Permissions，零旧代码）
+// info 定位：把证书信任、页面权限、file:// 信任根三大 handler 统一安装到 Electron session 上，
+// info 使集成浏览器对自签名证书、敏感权限与本地文件访问具备可控的真实安全策略（非 mock）。
+
+// info 安全权限分类：仅在显式允许时放行，其余一律拒绝
+type EdgePermissionState = 'allow' | 'deny';
+
+// info 权限配置项（供会话外部设置）
+export interface EdgeSessionPermissionConfig {
+  readonly states: Record<string, EdgePermissionState>;
+}
+
+// info 创建一个受控会话配置对象：持有证书信任表/权限表/信任根
+export class EdgeSessionConfig {
+  private readonly trustedCertificates = new Map<string, Map<string, number>>();
+  private readonly permissionStates = new Map<string, EdgePermissionState>();
+  private readonly certErrors = new Map<string, { certificate: Electron.Certificate; error: string }>();
+  private readonly trustRoots = new Set<string>();
+  private configured = false;
+
+  // info 管理实际 Electron session 上的三个 handler 的安装
+  private sessionRef: Electron.Session | undefined;
+
+  // info 安装全部安全 handler（幂等）
+  configure(session: Electron.Session): void {
+    this.sessionRef = session;
+    if (this.configured) {
+      return;
+    }
+    this.configured = true;
+
+    // info ① 证书校验：记录错误证书并放行用户信任的指纹
+    session.setCertificateVerifyProc((request, callback) => {
+      const { hostname, errorCode, certificate, verificationResult } = request;
+      if (errorCode !== 0) {
+        this.certErrors.set(hostname, { certificate, error: verificationResult });
+      } else {
+        this.certErrors.delete(hostname);
+      }
+      // info 已被用户显式信任的指纹直接放行
+      if (errorCode !== 0 && this.isCertificateTrusted(hostname, certificate.fingerprint)) {
+        return callback(0);
+      }
+      return callback(-3); // info 其余走 Chromium 默认处理
+    });
+
+    // info ② 权限请求：仅归类为允许才放行
+    session.setPermissionRequestHandler((_webContents, permission, callback, _details) => {
+      callback(this.permissionStates.get(permission) === 'allow');
+    });
+
+    // info ③ 权限检查（Blink 前置预检 / permissions.query 同步门）
+    session.setPermissionCheckHandler((_webContents, permission, _requestingOrigin, _details) => {
+      return this.permissionStates.get(permission) === 'allow';
+    });
+
+    // info ④ file:// 信任根拦截：仅放行位于信任根内的本地文件
+    session.webRequest.onBeforeRequest((details, callback) => {
+      const url = this.normalizeUrl(details.url);
+      if (url?.protocol === 'file:' && !this.isTrustedFileUrl(url)) {
+        callback({ cancel: true });
+        return;
+      }
+      callback({});
+    });
+  }
+
+  // info 显式信任某主机+指纹的证书（过期一周）
+  trustCertificate(host: string, fingerprint: string): void {
+    let entries = this.trustedCertificates.get(host);
+    if (!entries) {
+      entries = new Map();
+      this.trustedCertificates.set(host, entries);
+    }
+    entries.set(fingerprint, Date.now() + TRUST_DURATION_MS);
+  }
+
+  // info 撤销证书信任
+  untrustCertificate(host: string, fingerprint: string): void {
+    const entries = this.trustedCertificates.get(host);
+    if (entries) {
+      entries.delete(fingerprint);
+      if (entries.size === 0) {
+        this.trustedCertificates.delete(host);
+      }
+    }
+  }
+
+  // info 查询主机指纹是否受信任
+  isCertificateTrusted(host: string, fingerprint: string): boolean {
+    const expiresAt = this.trustedCertificates.get(host)?.get(fingerprint);
+    return expiresAt !== undefined && Date.now() <= expiresAt;
+  }
+
+  // info 查询某 URL 的证书错误信息（自签名等）
+  getCertificateError(rawUrl: string): EdgeCertificateError | undefined {
+    const parsed = this.normalizeUrl(rawUrl);
+    if (!parsed || parsed.protocol !== 'https:') {
+      return undefined;
+    }
+    const host = parsed.hostname;
+    const known = this.certErrors.get(host);
+    if (!known) {
+      return undefined;
+    }
+    return {
+      host,
+      fingerprint: known.certificate.fingerprint,
+      error: known.error,
+      url: rawUrl,
+      hasTrustedException: this.isCertificateTrusted(host, known.certificate.fingerprint),
+      issuerName: known.certificate.issuerName,
+      subjectName: known.certificate.subjectName,
+      validStart: known.certificate.validStart,
+      validExpiry: known.certificate.validExpiry,
+    };
+  }
+
+  // info 批量设置权限状态（整体替换，含持久化键分层）
+  setPermissions(permissionStates: Record<string, EdgePermissionState>): void {
+    for (const [permission, state] of Object.entries(permissionStates)) {
+      this.permissionStates.set(permission, state);
+    }
+  }
+
+  // info 查询某个权限的当前状态（未配置视为拒绝）
+  getPermission(permission: string): EdgePermissionState {
+    return this.permissionStates.get(permission) ?? 'deny';
+  }
+
+  // info 添加本地文件信任根目录
+  addTrustRoot(dirPath: string): void {
+    this.trustRoots.add(this.normalizePath(dirPath));
+  }
+
+  // info 是否放行某 file URL
+  private isTrustedFileUrl(url: URL): boolean {
+    if (this.trustRoots.size === 0) {
+      return false;
+    }
+    const pathname = this.normalizePath(url.pathname);
+    for (const root of this.trustRoots) {
+      if (pathname === root || pathname.startsWith(root + this.sep())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // info 清空全部安全状态（回收释放用）
+  clear(): void {
+    this.trustedCertificates.clear();
+    this.certErrors.clear();
+    this.permissionStates.clear();
+    this.trustRoots.clear();
+    this.configured = false;
+    this.sessionRef = undefined;
+  }
+
+  // info 归一化 URL 字符串 → URL 对象（解析失败返回 undefined）
+  private normalizeUrl(raw: string): URL | undefined {
+    try {
+      return new URL(raw);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private normalizePath(p: string): string {
+    return p.replace(/\\/g, '/').replace(/\/+$/, '');
+  }
+
+  private sep(): string {
+    return '/';
+  }
+}
+
+// info 证书错误信息（供 UI/安全提示展示）
+export interface EdgeCertificateError {
+  readonly host: string;
+  readonly fingerprint: string;
+  readonly error: string;
+  readonly url: string;
+  readonly hasTrustedException: boolean;
+  readonly issuerName: string;
+  readonly subjectName: string;
+  readonly validStart: number;
+  readonly validExpiry: number;
+}
+
+// info 证书信任有效期：一周
+const TRUST_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
+
+// info 便捷入口：为指定 session 创建并安装安全配置
+// info @param session Electron session
+// info @returns 已配置的 EdgeSessionConfig（可继续 trustCertificate/setPermissions/addTrustRoot）
+export function configureEdgeSession(session: Electron.Session): EdgeSessionConfig {
+  const config = new EdgeSessionConfig();
+  config.configure(session);
+  return config;
+}

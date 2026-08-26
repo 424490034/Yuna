@@ -61,8 +61,6 @@ export function ensureControlHandler(getBridge: () => EdgeIpcBridge): void {
   );
 
   // info 监听 WebView 销毁事件，清理会话映射资源
-  // info 元素索引体系（elementIndexStore）已废弃移除：体系A 的 PageController 注入缓存
-  // info 由 injectPageController 自愈机制管理（导航后自动校验存活并重注入），无需在此清空
   ipcMain.on(EDGE_CONTROL_CHANNEL.WEBVIEW_DESTROYED, (_event, params: { conversationId: string }) => {
     const { conversationId } = params;
     // info WebView 销毁时清理该会话的桥接映射

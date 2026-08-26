@@ -44,13 +44,6 @@ jest.mock('../../../../agents/EdgeAiAgent', () => ({
   getEdgeAiAgent: jest.fn(),
 }));
 
-jest.mock('../../../../agents/edge/edgeIpcBridge', () => ({
-  getEdgeIpcBridge: jest.fn(() => ({
-    setMask: jest.fn().mockResolvedValue(undefined),
-    clearHighlight: jest.fn().mockResolvedValue(undefined),
-  })),
-}));
-
 jest.mock('../../../tools/approvalWaiter', () => ({
   registerApprovalWaiter: jest.fn(),
 }));

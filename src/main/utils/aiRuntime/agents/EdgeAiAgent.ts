@@ -1,7 +1,4 @@
-import type { OpenClawSkill } from '../core/types';
 import { loadOpenClawSkills } from '../core/skillLoader';
-import { buildEdgeSystemPrompt } from './edge/edgePrompt';
-import { getEdgeAiTools } from './edge/edgeTools';
 import {
   type EdgeChatSseEvent,
   type EdgeChatParams,
@@ -10,50 +7,49 @@ import {
 import type { FeatureAgent, FeatureAgentConfig } from './shared/featureAgent';
 import { createFeatureAgent } from './createFeatureAgent';
 import { createSingleton } from './shared/singleton';
-import { runEdgePageAgent, EDGE_MAX_STEPS } from '../edgeAI/edgePageAgent';
+import {
+  runEdgePlaywrightLoop,
+  EDGE_PLAYWRIGHT_MAX_STEPS,
+} from './edge/edgePlaywright/agentLoop';
+import { buildEdgePlaywrightSystemPrompt } from './edge/edgePlaywright/promptTemplates';
+import {
+  configureEdgePlaywrightInfra,
+  getEdgePlaywrightService,
+  grantAgentAudience,
+} from './edge/edgePlaywright/edgePlaywrightWire';
+import { createEdgeBrowserTools } from './edge/edgePlaywright/tools';
 import { createSpawnSubagentTool } from '../../../ai/tools/builtins/SpawnSubagentTool';
 import { getSubagentRegistry } from './subagents/SubagentRegistry';
-import { registerExtraEdgeTool } from './edge/edgeTools';
 
-// info 按请求选择过滤 Skills
-function filterSkillsBySelection(
-  skills: OpenClawSkill[],
-  skillFilter: string[] | undefined,
-): OpenClawSkill[] {
-  if (!skillFilter || skillFilter.length === 0) {
-    return skills;
-  }
-
-  const selectedSlugs = new Set(skillFilter);
-  return skills.filter((skill) => selectedSlugs.has(skill.slug));
-}
-
-
-// info 创建 EdgeAI FeatureAgent（自循环模式，page-agent 架构）
-// info chat() 使用自研 edgePageAgent 循环（observe→think→act），替代共享 createFeatureAgent.chat()
+// info 创建 EdgeAI FeatureAgent（VS Code 架构 Playwright 自循环模式）
+// info chat() 使用新 runEdgePlaywrightLoop 循环（10 工具直调），替代共享 createFeatureAgent.chat()
 // info 其余功能（getSystemPrompt/getTools/session）复用 createFeatureAgent 基建
 export function createEdgeAiAgent(): FeatureAgent {
-  // info F38 注册 spawn_subagent 工具到 Edge 额外工具池（edge 自循环通过 getEdgeAiTools 获得）
+  // info F38 spawn_subagent 工具：供主循环外的通用工具发现路径（子智能体继承/MCP 注入）使用
   const spawnTool = createSpawnSubagentTool({
     callerAgentType: 'edge',
     resourceId: 'default-user',
     conversationId: 'default',
     modelRef: null,
   });
-  registerExtraEdgeTool(spawnTool);
 
   const edgeConfig: FeatureAgentConfig = {
     featureType: 'edge',
-    maxSteps: EDGE_MAX_STEPS,
+    maxSteps: EDGE_PLAYWRIGHT_MAX_STEPS,
     buildSystemPrompt: async (params?: Record<string, unknown>) => {
       const tabUrl = params?.tabUrl as string | undefined;
-      const skillFilter = params?.skillFilter as string[] | undefined;
-      const skills = await loadOpenClawSkills();
-      const edgeSkills = filterSkillsByFeature(skills, 'edge');
-      const selectedSkills = filterSkillsBySelection(edgeSkills, skillFilter);
-      return buildEdgeSystemPrompt(selectedSkills, tabUrl);
+      return buildEdgePlaywrightSystemPrompt(tabUrl);
     },
-    getTools: () => getEdgeAiTools(),
+    // info 工具发现路径返回新 10 工具（默认会话实例化）+ spawn_subagent
+    // info 真实执行路径（agentLoop）内部会用当前会话重新实例化工具，此处供 lifecycle/子智能体名称发现
+    getTools: () => [
+      ...createEdgeBrowserTools({
+        service: getEdgePlaywrightService(),
+        getConversationId: () => 'default',
+        getActiveViewId: () => 'default',
+      }),
+      spawnTool,
+    ],
     getAvailableSkills: async () => {
       const skills = await loadOpenClawSkills();
       return filterSkillsByFeature(skills, 'edge');
@@ -92,7 +88,7 @@ export function resetEdgeAiAgent(): void {
   edgeAiAgentSingleton.reset();
 }
 
-// info 包装 runEdgePageAgent，在流层面写入会话历史（user/assistant）并触发自动命名
+// info 包装 runEdgePlaywrightLoop，在流层面写入会话历史（user/assistant）并触发自动命名
 // info 解决 Edge 自循环不经过 createFeatureAgent.appendMessage 导致会话历史不持久化的问题
 // info 重构：历史来源统一为后端 DB（单一权威源），不再信任前端注入的 params.history
 // info 多轮审批时每轮 agent.chat 调用都会写入 user 消息，已知设计权衡（后续可基于 streamExecutionId 去重）
@@ -126,7 +122,7 @@ async function* wrapEdgeChatWithSession(
   }
 
   // info 从后端 DB 回读历史消息（单一权威源），排除刚写入的当前用户消息
-  // info runEdgePageAgent 内部会单独拼接 currentUserMsg，此处只提供历史前缀
+  // info runEdgePlaywrightLoop 内部会单独拼接 currentUserMsg，此处只提供历史前缀
   const allDbMessages = (await agent.getSession(conversationId)) ?? [];
   const dbHistory = allDbMessages.slice(0, -1).map((m) => ({
     role: m.role as 'user' | 'assistant',
@@ -136,11 +132,17 @@ async function* wrapEdgeChatWithSession(
   // info 用 DB 历史覆盖前端注入的 params.history，确保 Edge 自循环使用权威历史
   const enrichedParams: EdgeChatParams = { ...params, history: dbHistory };
 
+  // info 装配 Playwright 内核接线，并向已注册视图授予该会话的 agent audience
+  configureEdgePlaywrightInfra();
+  grantAgentAudience(conversationId);
+
   // info 收集助手回复文本
   let assistantText = '';
   let streamError: Error | undefined;
   try {
-    for await (const event of runEdgePageAgent(enrichedParams)) {
+    for await (const event of runEdgePlaywrightLoop(enrichedParams, {
+      service: getEdgePlaywrightService(),
+    })) {
       if (event.type === 'text-delta' && event.content) {
         assistantText += event.content;
       }

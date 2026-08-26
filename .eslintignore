@@ -46,7 +46,6 @@ public/prism.min.js
 public/react-pwa.js
 src/renderer/src/components/audioPlayer/lib/**
 resources/page-controller-iife.js
-resources/autopilot-v2-web-rpc.js
 
 # eslint ignores hidden directories by default:
 # https://github.com/eslint/eslint/issues/8429
