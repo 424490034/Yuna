@@ -229,6 +229,37 @@ describe('EdgePlaywrightService（会话生命周期）', () => {
     expect(connectOverCDP).toHaveBeenCalledTimes(2);
   });
 
+  test('disposeAllSessions 批量回收所有会话且服务仍可用（对齐 VS Code onDidDisposeSession）', async () => {
+    const { service, groupService } = createService();
+    const graph1 = setupPlaywrightGraph('tab-1');
+    const browser2 = new FakeBrowser();
+    const context2 = new FakeContext();
+    const page2 = new FakePage('tab-1');
+    page2.ctx = context2;
+    browser2.addContext(context2);
+    context2.addPage(page2);
+    connectOverCDP
+      .mockReturnValueOnce(Promise.resolve(graph1.browser))
+      .mockReturnValueOnce(Promise.resolve(browser2));
+
+    await service.getSummary('conv-1', 'tab-1');
+    await service.getSummary('conv-2', 'tab-1');
+    expect(connectOverCDP).toHaveBeenCalledTimes(2);
+
+    // info 一次性回收全部会话：browser 关闭 + 组销毁 + 计时清理
+    service.disposeAllSessions();
+    expect(graph1.browser.close).toHaveBeenCalled();
+    expect(browser2.close).toHaveBeenCalled();
+    expect(groupService.destroyGroup).toHaveBeenCalledWith('group-1');
+    expect(groupService.destroyGroup.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    // info 服务未 disposed，回收后可继续创建新会话
+    const graph3 = setupPlaywrightGraph('tab-1');
+    connectOverCDP.mockReturnValue(Promise.resolve(graph3.browser));
+    await service.getSummary('conv-3', 'tab-1');
+    expect(connectOverCDP).toHaveBeenCalledTimes(3);
+  });
+
   test('30 分钟不活动后自动清理会话', async () => {
     jest.useFakeTimers();
     const { service, groupService } = createService();

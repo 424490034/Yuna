@@ -713,6 +713,10 @@ export class EdgePlaywrightService {
 
   // info 内部销毁会话（取消不活动计时并释放）
   private _disposeSessionInternal(conversationId: string): void {
+    const timer = this.inactivityTimers.get(conversationId);
+    if (timer) {
+      clearTimeout(timer);
+    }
     this.inactivityTimers.delete(conversationId);
     this._messages.delete(conversationId);
     const session = this.sessions.get(conversationId);
@@ -832,6 +836,13 @@ export class EdgePlaywrightService {
   // info 销毁会话
   async disposeSession(conversationId: string): Promise<void> {
     this._disposeSessionInternal(conversationId);
+  }
+
+  // info 销毁全部会话（对齐 VS Code onDidDisposeSession 批量回收，不释放服务本身）
+  disposeAllSessions(): void {
+    for (const conversationId of Array.from(this.sessions.keys())) {
+      this._disposeSessionInternal(conversationId);
+    }
   }
 
   // info 释放全部会话

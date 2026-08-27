@@ -1,5 +1,6 @@
 // info Edge Electron 设置处理器单元测试：网络策略校验、规范化与 wire 下发
 
+import type { EdgeElectronSettingsResetProps, EdgeElectronSettingsUpdateProps } from '../settings';
 import { updateSettings, resetSettings } from '../settings';
 
 // info mock 设置存储：隔离数据库层，聚焦策略校验与下发逻辑
@@ -20,9 +21,9 @@ jest.mock(
   () => ({ setEdgeNetworkConfigProvider: (...args: unknown[]) => setEdgeNetworkConfigProvider(...args) }),
 );
 
-// info 构造请求体辅助
-function makeRequest(data: unknown) {
-  return { requestBody: { body: { data } } };
+// info 构造请求体辅助（handler 仅消费 requestBody.body.data，Express 附加字段以类型断言省略）
+function makeRequest(data: unknown): EdgeElectronSettingsUpdateProps {
+  return { requestBody: { body: { data } } } as unknown as EdgeElectronSettingsUpdateProps;
 }
 
 beforeEach(() => {
@@ -78,7 +79,7 @@ describe('resetSettings 网络策略', () => {
       deniedDomains: [],
     });
 
-    await resetSettings({} as never);
+    await resetSettings({} as unknown as EdgeElectronSettingsResetProps);
 
     const lastProvider = setEdgeNetworkConfigProvider.mock.calls.at(-1)?.[0] as () => unknown;
     expect(lastProvider()).toEqual({ allowed: [], denied: [], enabled: false });

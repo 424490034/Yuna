@@ -13,7 +13,7 @@ import {
   EdgeSearchSuggestRequest,
   EdgeSearchSuggestResponse,
 } from '../../types/edge/settings';
-import { aiLogger } from '../../../../logger';
+import { aiLogger } from '../../../logger';
 
 // info 域名列表最大条目数
 const MAX_DOMAIN_ENTRIES = 100;
@@ -40,13 +40,13 @@ type EdgeElectronSettingsQueryProps = LogicFuncProps<
 >;
 
 // info 设置更新入参
-type EdgeElectronSettingsUpdateProps = LogicFuncProps<
+export type EdgeElectronSettingsUpdateProps = LogicFuncProps<
   EdgeElectronSettingsResponse,
   EdgeElectronSettingsUpdateRequest
 >;
 
 // info 设置重置入参
-type EdgeElectronSettingsResetProps = LogicFuncProps<
+export type EdgeElectronSettingsResetProps = LogicFuncProps<
   EdgeElectronSettingsResponse,
   EdgeElectronSettingsResetRequest
 >;

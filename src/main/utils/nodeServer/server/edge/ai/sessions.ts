@@ -1,5 +1,6 @@
 import type { LogicFuncProps } from '../../../router';
 import { getEdgeAiAgent } from '../../../../aiRuntime/agents/EdgeAiAgent';
+import { getEdgePlaywrightService } from '../../../../aiRuntime/agents/edge/edgePlaywright/edgePlaywrightWire';
 import type { SessionMeta } from '../../../../aiRuntime/core/sessionManager';
 import { aiLogger } from '../../../../logger';
 import { getSqliteBackend } from '../../../../aiRuntime/core/session';
@@ -130,6 +131,10 @@ export async function clearSession(requestData: EdgeSessionClearProps) {
   } = requestData;
   const agent = getEdgeAiAgent();
   await agent.clearSession(body.conversationId);
+  // info 对齐 VS Code onDidDisposeSession：会话删除即回收浏览器 Playwright 会话（失败不阻塞删除）
+  await getEdgePlaywrightService()
+    .disposeSession(body.conversationId)
+    .catch(() => undefined);
   aiLogger.info(`[edge/AI/sessions/clear] 已清除会话: ${body.conversationId}`);
   return { data: { success: true } };
 }
@@ -140,6 +145,8 @@ export async function clearAllSessions(
 ) {
   const agent = getEdgeAiAgent();
   await agent.clearAllSessions();
+  // info 同步回收全部浏览器会话
+  getEdgePlaywrightService().disposeAllSessions();
   aiLogger.info('[edge/AI/sessions/clearAll] 已清除所有会话');
   return { data: { success: true } };
 }

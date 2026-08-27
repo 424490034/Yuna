@@ -5,6 +5,7 @@
 import type { LogicFuncProps } from '../../../router';
 import { getSqliteBackend } from '../../../../aiRuntime/core/session';
 import { getEdgeAiAgent } from '../../../../aiRuntime/agents/EdgeAiAgent';
+import { getEdgePlaywrightService } from '../../../../aiRuntime/agents/edge/edgePlaywright/edgePlaywrightWire';
 import { aiLogger } from '../../../../logger';
 
 // ─── 删除消息 ───
@@ -108,6 +109,10 @@ export async function handleClearTopic(
 
   const agent = getEdgeAiAgent();
   await agent.clearSession(topicId);
+  // info 对齐 VS Code onDidDisposeSession：话题清空即回收浏览器 Playwright 会话（失败不阻塞清空）
+  await getEdgePlaywrightService()
+    .disposeSession(topicId)
+    .catch(() => undefined);
   aiLogger.info(
     `[edge/AI/messages/clear] 已清空话题: ${topicId}`,
   );
