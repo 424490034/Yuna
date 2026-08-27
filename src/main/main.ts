@@ -40,6 +40,7 @@ import {
   MERGE_CONFIG_TOOL_FFPROBE_PATH,
 } from './config/config';
 import { openServe } from './utils/nodeServer';
+import { clearDebugReadyFile, isDebugMode } from './utils/debugReady';
 import { registerIpcRendererEvent } from './ipcRenderer';
 import { ipcMainHandle } from './ipcRenderer/ipcMain';
 import { IpcMainKey } from './consts';
@@ -235,6 +236,13 @@ export const getAssetPath = (...paths: string[]): string => {
 // 调试专用：允许通过环境变量隔离 userData，避免与运行中的实例产生单实例锁冲突
 if (process.env.YUNA_DEBUG_USER_DATA) {
   app.setPath('userData', path.resolve(process.cwd(), process.env.YUNA_DEBUG_USER_DATA));
+}
+
+// info 调试专用：启动时清理上次会话残留的就绪标记，退出时同步删除，
+// info 保证 ready.json 存在即代表当前存在存活调试会话（配合 pnpm start:debug 使用）
+if (isDebugMode()) {
+  clearDebugReadyFile();
+  app.on('will-quit', () => clearDebugReadyFile());
 }
 
 // 请求单实例锁
