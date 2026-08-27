@@ -21,6 +21,7 @@ import type { EdgeNetworkFilterLike } from './types';
 import type { EdgePlaywrightServiceLike } from './tools/types';
 import { createEdgeBrowserTools } from './tools';
 import { buildSharedPagesContext, formatSummary } from './tools/types';
+import { getElementContext, formatElementContext } from './elementContext';
 import { getEdgeViewElementResolver } from './edgePlaywrightWire';
 import { getEdgeViewRegistry } from './edgeViewRegistry';
 import { EdgeSharingState } from './types';
@@ -96,7 +97,6 @@ export async function* runEdgePlaywrightLoop(
   const browserTools = createEdgeBrowserTools({
     service: deps.service,
     networkFilter: deps.networkFilter,
-    resolver: getEdgeViewElementResolver(),
     getConversationId: () => conversationId,
     getActiveViewId: () => viewId,
     // info 视图清单（供 page_open_page 同 host 复用检测与共享清单展示）
@@ -109,7 +109,7 @@ export async function* runEdgePlaywrightLoop(
     ? ((await resolveRuntimeConfigForAccount(params.modelId)) ?? undefined)
     : undefined;
 
-  // info 注入首轮观察（页面概要）
+  // info 注入首轮观察（页面概要 + 用户选中元素富上下文）
   let observation = '';
   let lastAriaSnapshot: string | undefined;
   try {
@@ -121,6 +121,26 @@ export async function* runEdgePlaywrightLoop(
       `[edge-loop] 获取页面观察失败: ${err instanceof Error ? err.message : String(err)}`,
     );
     observation = '(无法获取当前页面观察，可先尝试 page_open_page 打开页面)';
+  }
+
+  // info 用户选中元素接入：前端拾取元素携带 selector，经 resolver 跨 frame 提取富上下文，
+  // info 追加到首轮观察，让模型感知用户关心的元素（ref/htmlPath/样式/位置），可据此定向操作。
+  const selectedSelector = params.elementContext?.selector;
+  if (typeof selectedSelector === 'string' && selectedSelector.length > 0) {
+    try {
+      const elementContext = await getElementContext(
+        getEdgeViewElementResolver(),
+        viewId,
+        { selector: selectedSelector },
+      );
+      const elementBlock = `【用户选中元素】\n${formatElementContext(elementContext)}\n` +
+        '（上述为前端选中的页面元素；如需操作请优先使用其中的引用 ref：page_click_element / page_type_in_page 等工具）';
+      observation = observation ? `${observation}\n\n${elementBlock}` : elementBlock;
+    } catch (err) {
+      aiLogger.warn(
+        `[edge-loop] 用户选中元素上下文提取失败（降级为仅使用页面观察）: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   // info 步数 / 重复 / 页面变化检测状态

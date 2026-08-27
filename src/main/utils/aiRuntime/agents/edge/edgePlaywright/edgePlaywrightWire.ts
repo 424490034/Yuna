@@ -21,13 +21,14 @@ import {
 import { EdgeNetworkFilter, EdgeNetworkFilterConfig } from './networkFilter';
 import { EdgePlaywrightService } from './edgePlaywrightService';
 
-// info 网络过滤配置提供者（对接应用设置；缺省两列表空 = 全部拒绝的安全默认）
+// info 网络过滤配置提供者（对接应用设置；缺省 enabled=false = 放行一切，对齐 VS Code 行为）
+// info 仅当调用方显式配置 enabled 且设置 allow/deny 后才启用过滤，避免默认拦截所有导航
 export type EdgeNetworkConfigProvider = () => EdgeNetworkFilterConfig;
 
 // info 全局装配状态
 let infrastructureConfigured = false;
 let serviceInstance: EdgePlaywrightService | undefined;
-let networkConfigProvider: EdgeNetworkConfigProvider = () => ({ allowed: [], denied: [] });
+let networkConfigProvider: EdgeNetworkConfigProvider = () => ({ allowed: [], denied: [], enabled: false });
 // info 会话安全配置缓存（按 Session 对象复用同一实例，避免重复注册 handler 覆盖信任/权限状态）
 const sessionConfigs = new Map<Electron.Session, EdgeSessionConfig>();
 // info 视图检查器实例（按 webContents.id 索引，供元素解析器按 viewId 取用）

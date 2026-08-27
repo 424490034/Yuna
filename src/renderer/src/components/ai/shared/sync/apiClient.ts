@@ -271,6 +271,12 @@ export interface WebBrowserSettingsData {
   searchEngine: string;
   // info 主页 URL
   homepage: string;
+  // info 是否启用 AI 浏览器网络过滤（默认关闭 = 放行一切）
+  networkFilterEnabled?: boolean;
+  // info 允许访问的域名列表（非空时未命中域名一律拒绝）
+  allowedDomains?: string[];
+  // info 拒绝访问的域名列表（deny 优先于 allow）
+  deniedDomains?: string[];
   // info 最后修改时间
   updatedAt: number;
 }
@@ -291,6 +297,12 @@ export interface WebBrowserSettingsSaveRequest {
   searchEngine?: string;
   // info 主页 URL
   homepage?: string;
+  // info 是否启用 AI 浏览器网络过滤
+  networkFilterEnabled?: boolean;
+  // info 允许访问的域名列表
+  allowedDomains?: string[];
+  // info 拒绝访问的域名列表
+  deniedDomains?: string[];
 }
 
 // info Web Browser 会话标签页快照

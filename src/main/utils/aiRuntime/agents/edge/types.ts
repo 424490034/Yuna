@@ -269,88 +269,10 @@ export interface EdgeElementContext {
   };
 }
 
-// info Edge 整页元信息
-export interface EdgePageMeta {
-  // info 页面标题
-  title: string;
-  // info 页面 URL
-  url: string;
-  // info meta description
-  description?: string;
-  // info html lang
-  language?: string;
-}
-
-// info Edge 整页标题项
-export interface EdgePageHeading {
-  // info 标题层级 1-6
-  level: number;
-  // info 标题文本
-  text: string;
-}
-
-// info Edge 整页表单项
-export interface EdgePageForm {
-  // info 表单 action
-  action?: string;
-  // info 表单 method
-  method?: string;
-  // info 字段 name 列表
-  fieldNames: string[];
-}
-
-// info Edge 整页主要区域
-export interface EdgePageRegion {
-  // info 标签名
-  tag: string;
-  // info 文本预览
-  textPreview: string;
-}
-
-// info Edge 整页结构大纲
-export interface EdgePageOutline {
-  // info 标题层级
-  headings: EdgePageHeading[];
-  // info 表单列表
-  forms: EdgePageForm[];
-  // info 主要区域摘要
-  mainRegions: EdgePageRegion[];
-}
-
-// info Edge 整页资源清单
-export interface EdgePageResources {
-  // info 图片列表
-  images: Array<{ src: string; alt?: string }>;
-  // info 链接列表
-  links: Array<{ href: string; text: string }>;
-  // info iframe 数量
-  iframeCount: number;
-  // info 样式表数量
-  stylesheetCount: number;
-}
-
-// info Edge 整页上下文（与前端 CapturedPageContext 对齐）
-export interface EdgePageContext {
-  // info 页面元信息
-  meta: EdgePageMeta;
-  // info 页面正文（截断 10KB）
-  mainText: string;
-  // info 页面结构大纲
-  outline: EdgePageOutline;
-  // info 资源清单
-  resources: EdgePageResources;
-  // info 完整 HTML（截断 50KB）
-  fullHtml: string;
-  // info 页面截图（base64）
-  screenshot?: string;
-}
-
 // info Edge AI 对话请求参数（继承通用基类型，追加 Edge 特有字段）
 export interface EdgeChatParams extends FeatureChatParams {
   // info 选中元素上下文
   elementContext?: EdgeElementContext;
-  // info 整页上下文（F8 新增）
-  pageContext?: EdgePageContext;
   // info 技能过滤（按 slug 匹配，为空则全部启用）
   skillFilter?: string[];
   // info 当前标签页 URL

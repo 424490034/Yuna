@@ -18,7 +18,7 @@ export interface UnifiedStreamRequest {
   // info 用户消息内容（submit-message 必填，其余 trigger 可选）
   // info Edge AI 为纯文本，Agent Session 为纯文本
   userMessage?: string;
-  // info Edge AI 扩展参数（elementContext/pageContext/skillFilter 等）
+  // info Edge AI 扩展参数（elementContext/skillFilter 等）
   edgeParams?: Record<string, unknown>;
   // info Agent Session 扩展参数
   agentSessionParams?: {

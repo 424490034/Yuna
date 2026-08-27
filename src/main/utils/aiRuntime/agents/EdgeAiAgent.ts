@@ -15,7 +15,6 @@ import { buildEdgePlaywrightSystemPrompt } from './edge/edgePlaywright/promptTem
 import {
   configureEdgePlaywrightInfra,
   getEdgePlaywrightService,
-  getEdgeViewElementResolver,
   grantAgentAudience,
 } from './edge/edgePlaywright/edgePlaywrightWire';
 import { createEdgeBrowserTools } from './edge/edgePlaywright/tools';
@@ -46,7 +45,6 @@ export function createEdgeAiAgent(): FeatureAgent {
     getTools: () => [
       ...createEdgeBrowserTools({
         service: getEdgePlaywrightService(),
-        resolver: getEdgeViewElementResolver(),
         getConversationId: () => 'default',
         getActiveViewId: () => 'default',
       }),

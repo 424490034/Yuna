@@ -2,7 +2,6 @@
 // info 定位：统一 10 个浏览器工具所需的服务层最小面、网络过滤前置校验、aria-ref/选择器解析与
 // info invoke 结果格式化，避免各工具文件重复实现相同逻辑。AnyAgentTool 协议来自 ai/tools/_shared。
 
-import { EdgeElementResolverLike } from '../edgeViewInspector';
 import {
   EdgeInvokeFunctionResult,
   EdgeNetworkFilterLike,
@@ -48,7 +47,6 @@ export interface EdgeBrowserViewLike {
 export interface EdgeBrowserToolDeps {
   readonly service: EdgePlaywrightServiceLike;
   readonly networkFilter?: EdgeNetworkFilterLike;
-  readonly resolver?: EdgeElementResolverLike;
   readonly getConversationId: () => string;
   readonly getActiveViewId: () => string;
   // info 当前会话可见的浏览器视图清单（wire 注入 registry 快照；缺省为空）

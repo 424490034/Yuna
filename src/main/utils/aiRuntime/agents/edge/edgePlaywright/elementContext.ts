@@ -70,3 +70,30 @@ export async function getElementContext(
     hidden: !!data.hidden,
   };
 }
+
+// info 元素上下文到面向模型的纯文本（供 agentLoop 注入首轮观察）：
+// info 输出 ref（页面工具用其定位操作）→ html 路径 → 位置 → 外 HTML → 压缩样式。
+// info @param element getElementContext 产出的富元素上下文
+// info @param maxOuterHTML 外 HTML 截断长度（默认 1200，避免观察超长）
+// info @returns 供模型感知的紧凑元素描述字符串
+export function formatElementContext(element: EdgeElementContext, maxOuterHTML = 1200): string {
+  const lines: string[] = [];
+  lines.push(`引用 (ref)：${element.ref || '(无)'}`);
+  lines.push(`HTML 路径：${element.htmlPath || '(无)'}`);
+  lines.push(
+    `位置：x=${element.bounds.x.toFixed(0)}, y=${element.bounds.y.toFixed(0)}, ` +
+      `宽=${element.bounds.width.toFixed(0)}, 高=${element.bounds.height.toFixed(0)}`,
+  );
+  if (element.hidden) {
+    lines.push('可见性：隐藏 (hidden)');
+  }
+  const outer = element.outerHTML?.trim();
+  if (outer) {
+    lines.push(`外 HTML：${outer.length > maxOuterHTML ? `${outer.slice(0, maxOuterHTML)}…(截断)` : outer}`);
+  }
+  const css = element.css?.trim();
+  if (css) {
+    lines.push(`样式：${css}`);
+  }
+  return lines.join('\n');
+}

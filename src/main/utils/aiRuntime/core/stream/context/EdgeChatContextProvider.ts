@@ -6,7 +6,6 @@ import { getEdgeAiAgent } from '../../../agents/EdgeAiAgent';
 import type {
   EdgeChatParams,
   EdgeElementContext,
-  EdgePageContext,
 } from '../../../agents/edge/types';
 import {
   registerApprovalWaiter,
@@ -78,7 +77,6 @@ export class EdgeChatContextProvider implements ChatContextProvider {
     // info 从 edgeParams 提取参数
     const edgeParams = req.edgeParams ?? {};
     const elementContext = edgeParams.elementContext as EdgeElementContext | undefined;
-    const pageContext = edgeParams.pageContext as EdgePageContext | undefined;
     const skillFilter = edgeParams.skillFilter as string[] | undefined;
     const tabUrl = edgeParams.tabUrl as string | undefined;
     const history = edgeParams.history as EdgeChatParams['history'] | undefined;
@@ -94,7 +92,6 @@ export class EdgeChatContextProvider implements ChatContextProvider {
     const chatParams: EdgeChatParams = {
       message: req.userMessage,
       elementContext,
-      pageContext,
       skillFilter,
       tabUrl,
       history,

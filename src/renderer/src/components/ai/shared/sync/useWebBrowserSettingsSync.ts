@@ -20,6 +20,9 @@ const DEFAULT_SETTINGS: WebBrowserSettingsData = {
   imagesEnabled: true,
   searchEngine: 'https://www.google.com/search?q=',
   homepage: '',
+  networkFilterEnabled: false,
+  allowedDomains: [],
+  deniedDomains: [],
   updatedAt: 0,
 };
 

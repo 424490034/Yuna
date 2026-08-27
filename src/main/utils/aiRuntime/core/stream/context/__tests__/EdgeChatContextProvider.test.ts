@@ -216,7 +216,6 @@ describe('EdgeChatContextProvider', () => {
         ...baseReq,
         edgeParams: {
           elementContext: { selector: '#btn' },
-          pageContext: { url: 'http://example.com' },
           skillFilter: ['skill1'],
           tabUrl: 'http://tab.com',
           conversationId: 'conv-1',
@@ -248,7 +247,6 @@ describe('EdgeChatContextProvider', () => {
       const chatCall = mockAgent.chat.mock.calls[0][0];
       expect(chatCall.message).toBe('hello');
       expect(chatCall.elementContext).toEqual({ selector: '#btn' });
-      expect(chatCall.pageContext).toEqual({ url: 'http://example.com' });
       expect(chatCall.skillFilter).toEqual(['skill1']);
       expect(chatCall.tabUrl).toBe('http://tab.com');
       expect(chatCall.conversationId).toBe('conv-1');

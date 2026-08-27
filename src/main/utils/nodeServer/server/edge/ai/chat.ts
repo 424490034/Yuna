@@ -1,5 +1,5 @@
 // info Edge AI SSE 流式对话 — 对齐终端方案，使用共享 SSE 处理器
-// info Edge 特有差异：elementContext / pageContext / tabUrl / skillFilter → 构造 chatParams
+// info Edge 特有差异：elementContext / tabUrl / skillFilter → 构造 chatParams
 
 import type { LogicFuncProps } from '../../../router';
 import { getEdgeAiAgent } from '../../../../aiRuntime/agents/EdgeAiAgent';
@@ -10,11 +10,10 @@ import { aiLogger } from '../../../../logger';
 import { runSubagentChat } from '../../ai/subagent/subagentChat';
 import type { AttachmentFile } from '../../../../aiRuntime/agents/shared/fileUtils';
 
-// info Edge AI 对话请求（支持元素上下文 + 整页分析）
+// info Edge AI 对话请求（支持元素上下文）
 export interface EdgeChatRequest {
   message: string;
   elementContext?: unknown;
-  pageContext?: unknown;
   skillFilter?: string[];
   tabUrl?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
@@ -50,9 +49,6 @@ export interface EdgeChatResponse {
 
 type EdgeChatProps = LogicFuncProps<EdgeChatResponse, EdgeChatRequest>;
 
-// info 整页上下文允许的最大字节数（256KB）
-const MAX_PAGE_CONTEXT_BYTES = 256 * 1024;
-
 // info Edge AI SSE 流式对话
 async function handleStreamChat(
   requestData: EdgeChatProps,
@@ -62,28 +58,11 @@ async function handleStreamChat(
     responseBody: res,
   } = requestData;
 
-  // info 安全检查：限制 pageContext 大小
-  let pageContextBytes = 0;
-  if (body.pageContext) {
-    try {
-      pageContextBytes = Buffer.byteLength(JSON.stringify(body.pageContext), 'utf8');
-    } catch { /* ignore */ }
-    if (pageContextBytes > MAX_PAGE_CONTEXT_BYTES) {
-      aiLogger.warn(`[edge/AI/chat] pageContext 过大 (${pageContextBytes} bytes), 拒绝请求`);
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({
-        events: [{ type: 'error', message: '页面上下文过大，请刷新页面后重试', code: 'PAGE_CONTEXT_TOO_LARGE' }],
-      }));
-      return;
-    }
-  }
-
   const agent = getEdgeAiAgent();
   const conversationId = body.conversationId || 'default';
 
   aiLogger.info(
-    `[edge/AI/chat] SSE 流式请求: conversationId=${conversationId}, modelId=${body.modelId || '未指定'}, ` +
-      `pageContextBytes=${pageContextBytes}`,
+    `[edge/AI/chat] SSE 流式请求: conversationId=${conversationId}, modelId=${body.modelId || '未指定'}`,
   );
 
   // info 设置 SSE 响应头
@@ -116,7 +95,6 @@ async function handleStreamChat(
   const chatParams = {
     message: body.message,
     elementContext: body.elementContext,
-    pageContext: body.pageContext,
     skillFilter: body.skillFilter,
     tabUrl: body.tabUrl,
     history: body.history,
@@ -150,7 +128,6 @@ async function handleBatchChat(
   const chatParams = {
     message: body.message,
     elementContext: body.elementContext,
-    pageContext: body.pageContext,
     skillFilter: body.skillFilter,
     tabUrl: body.tabUrl,
     history: body.history,

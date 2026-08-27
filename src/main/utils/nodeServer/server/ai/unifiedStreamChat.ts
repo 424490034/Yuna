@@ -21,7 +21,7 @@ export interface UnifiedStreamChatRequest {
   userMessage: string;
   // info 触发类型（默认 submit-message）
   trigger?: 'submit-message';
-  // info Edge AI 扩展参数（elementContext/pageContext/skillFilter 等）
+  // info Edge AI 扩展参数（elementContext/skillFilter 等）
   edgeParams?: Record<string, unknown>;
   // info Agent Session 扩展参数
   agentSessionParams?: {

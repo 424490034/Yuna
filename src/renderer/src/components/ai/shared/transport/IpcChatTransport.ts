@@ -46,7 +46,7 @@ interface TransportRequestBody {
   modelId?: string;
   // info Agent Session 扩展参数（存在时走 Agent Session 路径）
   agentSessionParams?: AgentSessionTransportParams;
-  // info Edge AI 扩展参数（elementContext/pageContext/skillFilter 等）
+  // info Edge AI 扩展参数（elementContext/skillFilter 等）
   edgeParams?: Record<string, unknown>;
   // info 推理力度（reasoning 模型有效）
   reasoningEffort?: string;

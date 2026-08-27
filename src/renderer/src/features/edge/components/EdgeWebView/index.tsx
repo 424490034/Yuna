@@ -9,17 +9,13 @@ import React, {
 } from 'react';
 import styled from 'styled-components';
 import { NewTabRequestData } from '../../types';
-import type { CapturedElement, CapturedPageContext } from '../AiSidebar/types';
+import type { CapturedElement } from '../AiSidebar/types';
 import {
   createDisableElementSelectionScript,
   createElementSelectionScript,
   ElementSelectionMessagePrefix,
   type ElementSelectionScriptMessage,
 } from '../AiSidebar/utils/elementSelectionScript';
-import {
-  createPageCaptureScript,
-  type PageCaptureScriptResult,
-} from '../AiSidebar/utils/pageCaptureScript';
 
 /**
  * EdgeWebView 组件属性
@@ -102,12 +98,6 @@ export interface EdgeWebViewRef {
 
   /** 当前页面是否支持元素选择 */
   isElementSelectionSupported: () => boolean;
-
-  /** 捕获整页内容（含截图） */
-  captureFullPage: () => Promise<CapturedPageContext | null>;
-
-  /** 当前页面是否支持整页分析 */
-  isPageCaptureSupported: () => boolean;
 
   /**
    * 执行页面操作
@@ -1135,149 +1125,6 @@ export const EdgeWebView = memo(
       }, [canUseWebview]);
 
       /**
-       * 当前页面是否支持整页分析
-       */
-      const isPageCaptureSupported = useCallback(() => {
-        const webview = webviewRef.current;
-
-        // info webview 未挂载或未 dom-ready 时直接返回 false
-        if (!webview || !canUseWebview(webview)) {
-          return false;
-        }
-
-        // info getURL 在 dom-ready 前调用会抛错，使用 try-catch 防御
-        let currentUrl = '';
-        try {
-          currentUrl =
-            webview.getURL?.() || webview.src || loadedUrlRef.current;
-        } catch {
-          // info dom-ready 前调用 getURL 会抛错，降级使用 src 或已加载 URL
-          currentUrl = webview.src || loadedUrlRef.current;
-        }
-
-        if (!currentUrl) {
-          return false;
-        }
-
-        // info 仅支持 http/https 协议
-        return /^https?:/i.test(currentUrl);
-      }, [canUseWebview]);
-
-      /**
-       * 捕获整页内容（DOM 提取 + 截图）
-       * 返回 null 表示页面不支持，抛出 Error 表示提取失败
-       */
-      const captureFullPage =
-        useCallback(async (): Promise<CapturedPageContext | null> => {
-          const webview = webviewRef.current;
-
-          if (
-            !webview ||
-            !canUseWebview(webview) ||
-            !isPageCaptureSupported()
-          ) {
-            return null;
-          }
-
-          // info 超时包装：防止脚本注入或截图永久挂起
-          function withTimeout<T>(
-            promise: Promise<T>,
-            ms: number,
-            errorCode: string,
-          ): Promise<T> {
-            let timer: ReturnType<typeof setTimeout> | undefined;
-            return Promise.race([
-              promise,
-              new Promise<never>((_, reject) => {
-                timer = setTimeout(() => reject(new Error(errorCode)), ms);
-              }),
-            ]).finally(() => {
-              if (timer) clearTimeout(timer);
-            });
-          }
-
-          // info 1. 执行 DOM 提取脚本（10 秒超时）
-          const scriptResultRaw = await withTimeout(
-            webview.executeJavaScript(createPageCaptureScript()),
-            10000,
-            'CAPTURE_TIMEOUT',
-          );
-
-          // info 类型守卫：判断脚本返回值是否包含错误标记
-          const hasCaptureError = (
-            value: unknown,
-          ): value is { __error: string } => {
-            return Boolean(
-              value && typeof value === 'object' && '__error' in value,
-            );
-          };
-
-          // info 类型守卫：判断脚本返回值是否为有效的提取结果
-          const isValidPageCaptureData = (
-            value: unknown,
-          ): value is PageCaptureScriptResult => {
-            if (!value || typeof value !== 'object') return false;
-            const obj = value as Record<string, unknown>;
-            return (
-              typeof obj.meta === 'object' &&
-              obj.meta !== null &&
-              typeof obj.mainText === 'string' &&
-              typeof obj.fullHtml === 'string'
-            );
-          };
-
-          if (hasCaptureError(scriptResultRaw)) {
-            throw new Error(
-              `CAPTURE_DOM_EXTRACTION_FAILED: ${scriptResultRaw.__error}`,
-            );
-          }
-
-          if (!isValidPageCaptureData(scriptResultRaw)) {
-            throw new Error('CAPTURE_DOM_EXTRACTION_FAILED: invalid_result');
-          }
-
-          // info 解构剔除可能的 __error 字段（避免修改外部对象）
-          const { __error: _ignored, ...pageData } = scriptResultRaw;
-
-          // info 2. 尝试截图（15 秒超时，失败时降级为 undefined）
-          let screenshot: string | undefined;
-          try {
-            if (typeof webview.capturePage === 'function') {
-              const image = await withTimeout(
-                webview.capturePage(),
-                15000,
-                'CAPTURE_SCREENSHOT_TIMEOUT',
-              );
-              if (image && !image.isEmpty()) {
-                const size = image.getSize();
-                let target = image;
-                // info 宽度超过 1920 时按比例缩放
-                if (size.width > 1920) {
-                  target = image.resize({ width: 1920 });
-                }
-                // info 使用 JPEG 0.7 质量压缩（与设计文档对齐，约 200-500KB）
-                const jpegBuffer = target.toJPEG(70);
-                screenshot = jpegBuffer.toString('base64');
-              }
-            }
-          } catch {
-            // info 截图失败不阻塞主流程
-          }
-
-          // info 3. 组装完整上下文
-          const context: CapturedPageContext = {
-            meta: pageData.meta,
-            mainText: pageData.mainText,
-            outline: pageData.outline,
-            resources: pageData.resources,
-            fullHtml: pageData.fullHtml,
-            screenshot,
-          };
-
-          return context;
-        }, [canUseWebview, isPageCaptureSupported]);
-
-      /**
        * 等待 WebView 加载完成（isLoading=false）
        * 覆盖"页面导航中调用 executeJavaScript"竞态：导航期间 guest 可能无法执行脚本
        * @param webview WebView 元素
@@ -1769,8 +1616,6 @@ export const EdgeWebView = memo(
           enableElementSelection,
           disableElementSelection,
           isElementSelectionSupported,
-          captureFullPage,
-          isPageCaptureSupported,
           // info F37 新增：执行页面操作（注入脚本到 WebView）
           executePageAction: async (
             _action:
@@ -1805,8 +1650,7 @@ export const EdgeWebView = memo(
             if (!idle) {
               // info 仍在加载：不阻断，仍尝试执行（部分页面永不触发 did-stop）
             }
-            // info 通过 webview.executeJavaScript 注入操作脚本
-            // info 与 captureFullPage 使用相同的 executeJavaScript 机制
+            // info 通过 webview.executeJavaScript 注入操作脚本（与元素选择脚本相同机制）
             return webview.executeJavaScript(script);
           },
           // info 捕获 WebView 截图
@@ -1831,8 +1675,6 @@ export const EdgeWebView = memo(
           enableElementSelection,
           disableElementSelection,
           isElementSelectionSupported,
-          captureFullPage,
-          isPageCaptureSupported,
           canUseWebview,
           captureScreenshot,
           waitForWebviewIdle,

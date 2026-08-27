@@ -639,6 +639,17 @@ app.on('before-quit', async (event) => {
       log.error(`[shutdown] 停止 StreamManager 出错: ${streamErr}`);
     }
 
+    // info Edge 内核复位：释放仿真器/检查器等 wire 级资源，避免退出时拦截器残留
+    try {
+      log.info('[shutdown] 复位 Edge Playwright wire');
+      const { resetEdgePlaywrightWire } = await import(
+        './utils/aiRuntime/agents/edge/edgePlaywright/edgePlaywrightWire'
+      );
+      resetEdgePlaywrightWire();
+    } catch (edgeWireErr) {
+      log.error(`[shutdown] 复位 Edge Playwright wire 出错: ${edgeWireErr}`);
+    }
+
     // info P0-OTel: 停止 OTel tracer（flush 未写入的 span）
     // info 顶部已静态 import getNodeTraceService，此处直接调用工厂函数返回缓存的实例
     try {

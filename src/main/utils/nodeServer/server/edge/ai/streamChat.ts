@@ -3,7 +3,6 @@ import { getEdgeAiAgent } from '../../../../aiRuntime/agents/EdgeAiAgent';
 import type {
   EdgeChatParams,
   EdgeElementContext,
-  EdgePageContext,
 } from '../../../../aiRuntime/agents/edge/types';
 import { IpcWebContentsListener } from '../../../../aiRuntime/core/stream/listeners/IpcWebContentsListener';
 import { getStreamManager } from '../../../../aiRuntime/core/stream';
@@ -18,8 +17,6 @@ export interface EdgeChatRequest {
   message: string;
   // info 选中元素上下文
   elementContext?: EdgeElementContext;
-  // info 整页上下文（F8 新增）
-  pageContext?: EdgePageContext;
   // info 技能过滤（按 slug）
   skillFilter?: string[];
   // info 当前标签页 URL
@@ -80,7 +77,6 @@ export async function handleEdgeStreamChat(
   const chatParams: EdgeChatParams = {
     message: params.message,
     elementContext: params.elementContext,
-    pageContext: params.pageContext,
     skillFilter: params.skillFilter,
     tabUrl: params.tabUrl,
     history: params.history,
