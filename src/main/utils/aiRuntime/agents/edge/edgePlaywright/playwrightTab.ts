@@ -145,6 +145,9 @@ export class PlaywrightTab implements PlaywrightTabLike {
       }
       // info 有新对话框：记录当前对话框，会话层通过 replyToDialog 应答
       this.activeDialog = dialog;
+      // info 自动关闭检测：对话框打开期间阻塞页面 JS 执行，waitForFunction 无法成功；
+      // info 当对话框被 accept/dismiss 后 JS 恢复执行，waitForFunction 立即返回，据此清空
+      void this._detectDialogClose(dialog);
     });
 
     this.page.on('filechooser', (fileChooser) => {
@@ -175,6 +178,23 @@ export class PlaywrightTab implements PlaywrightTabLike {
       }
     } catch {
       /* 页面未加载时忽略（安全导航由 safeRunAgainstPage 兜底） */
+    }
+  }
+
+  // info 检测对话框关闭（对齐 VS Code：waitForFunction 在对话框关闭、JS 恢复执行后立即成功）
+  // info @param dialog 已记录的对话框实例，仅当仍是当前活动对话框时清空（避免误清后续对话框）
+  private async _detectDialogClose(dialog: Dialog): Promise<void> {
+    try {
+      // info timeout:0 = 永不超时；对话框打开期间 JS 被阻塞，无法求值，关闭后即返回
+      await this.page.waitForFunction(() => true, undefined, { timeout: 0 });
+    } catch {
+      // info 页面导航/关闭等场景下 waitForFunction 可能抛错，忽略即可
+    }
+    if (this.disposed) {
+      return;
+    }
+    if (this.activeDialog === dialog) {
+      this.activeDialog = undefined;
     }
   }
 

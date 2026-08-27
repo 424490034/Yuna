@@ -5,6 +5,7 @@ import { aiLogger } from '../../../../logger';
 import { EDGE_CONTROL_CHANNEL } from './edgeIpcTypes';
 import type { RegisterSessionParams, UnregisterSessionParams } from './edgeIpcTypes';
 import type { EdgeIpcBridge } from './edgeIpcBridge';
+import { getEdgePreloadPath, getEdgeViewEmulator } from '../edgePlaywright/edgePlaywrightWire';
 import { CACHE_PATH } from '../../../../../config/folderAssets';
 
 // info 控制通道 handler 注册标志
@@ -73,6 +74,41 @@ export function ensureControlHandler(getBridge: () => EdgeIpcBridge): void {
     const key = getBridge().reserveTabKey();
     return { success: true, tabId: key };
   });
+
+  // info 查询 webview preload 脚本路径（渲染端创建 webview 时注入到 webview.preload）
+  ipcMain.handle('edge:get-preload-path', () => {
+    try {
+      return { success: true, preloadPath: getEdgePreloadPath() };
+    } catch (err) {
+      return { success: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  // info 渲染端布局上报：webview 容器尺寸/缩放变化时驱动设备仿真重放
+  // info 对齐 VS Code browserView.layout：emulator.applyScreenEmulation(容器尺寸, emulation.scale, hostZoom)
+  ipcMain.on(
+    'edge:apply-screen-emulation',
+    (
+      _event,
+      params: {
+        webContentsId: number;
+        containerWidth: number;
+        containerHeight: number;
+        scale: number;
+        hostZoom: number;
+      },
+    ) => {
+      const { webContentsId, containerWidth, containerHeight, scale, hostZoom } = params;
+      if (!webContentsId) {
+        return;
+      }
+      const emulator = getEdgeViewEmulator(webContentsId);
+      if (!emulator) {
+        return;
+      }
+      emulator.applyScreenEmulation(containerWidth, containerHeight, scale, hostZoom);
+    },
+  );
 
   // info F37 调试：转发注入脚本的 console.log（[F37-INJECT] 前缀）到主日志，排查 executeJavaScript 失败
   ipcMain.on('edge:debug-log', (_event, msg: string) => {

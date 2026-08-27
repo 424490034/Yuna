@@ -7,7 +7,10 @@ import type { FeatureAgentType } from '../../core/agentLifecycle';
 import { getTerminalAiTools } from '../terminal/terminalTools';
 import { getAppAiTools } from '../app/appTools';
 import { createEdgeBrowserTools } from '../edge/edgePlaywright/tools';
-import { getEdgePlaywrightService } from '../edge/edgePlaywright/edgePlaywrightWire';
+import {
+  getEdgePlaywrightService,
+  getEdgeViewElementResolver,
+} from '../edge/edgePlaywright/edgePlaywrightWire';
 import { aiLogger } from '../../../logger';
 
 // info 按 callerAgentType 返回主 Agent 工具池
@@ -21,6 +24,7 @@ export function getCallerAgentTools(callerAgentType: FeatureAgentType): AnyAgent
       // info edge 全量工具：新 Playwright 10 工具（默认会话实例化，供子智能体继承名称发现）
       return createEdgeBrowserTools({
         service: getEdgePlaywrightService(),
+        resolver: getEdgeViewElementResolver(),
         getConversationId: () => 'default',
         getActiveViewId: () => 'default',
       });

@@ -20,7 +20,10 @@ import { buildEdgePlaywrightSystemPrompt } from './promptTemplates';
 import type { EdgeNetworkFilterLike } from './types';
 import type { EdgePlaywrightServiceLike } from './tools/types';
 import { createEdgeBrowserTools } from './tools';
-import { formatSummary } from './tools/types';
+import { buildSharedPagesContext, formatSummary } from './tools/types';
+import { getEdgeViewElementResolver } from './edgePlaywrightWire';
+import { getEdgeViewRegistry } from './edgeViewRegistry';
+import { EdgeSharingState } from './types';
 
 // info 单次任务最大步数上限
 export const EDGE_PLAYWRIGHT_MAX_STEPS = 50;
@@ -59,8 +62,29 @@ export async function* runEdgePlaywrightLoop(
   // info 运行时准备（MCP 同步 + Skills 加载）
   await prepareRuntime();
 
+  // info 当前会话可见视图清单（wire 注入 registry 快照；供共享页面上下文与 page_open_page 复用检测）
+  const listViews = () => {
+    const registry = getEdgeViewRegistry();
+    return registry
+      .getAllViews()
+      .filter((view) => view.audiences.some((aud) => aud.sessionId === conversationId))
+      .map((view) => {
+        const contents = view.webContents;
+        return {
+          tabId: view.tabId,
+          url: contents.getURL() || 'about:blank',
+          title: contents.getTitle() || '',
+          shared: registry.getSharingState(view.tabId).state === EdgeSharingState.Shared,
+          // info 活动页提示：聚焦的 webContents 视为当前活动视图（对齐 VS Code (active)）
+          active: contents.isFocused(),
+        };
+      });
+  };
+
   // info 组装系统提示词（basePrompt + personality/skills/memory）
-  const basePrompt = buildEdgePlaywrightSystemPrompt(params.tabUrl);
+  // info 注入共享页面清单上下文（对齐 VS Code Browser Pages 上下文，模型无需先调工具即可感知共享页面）
+  const sharedPagesContext = buildSharedPagesContext(listViews(), true, deps.networkFilter);
+  const basePrompt = buildEdgePlaywrightSystemPrompt(params.tabUrl, sharedPagesContext);
   const systemPrompt = await assembleSystemPrompt({
     basePrompt,
     featureType: 'edge',
@@ -72,8 +96,11 @@ export async function* runEdgePlaywrightLoop(
   const browserTools = createEdgeBrowserTools({
     service: deps.service,
     networkFilter: deps.networkFilter,
+    resolver: getEdgeViewElementResolver(),
     getConversationId: () => conversationId,
     getActiveViewId: () => viewId,
+    // info 视图清单（供 page_open_page 同 host 复用检测与共享清单展示）
+    listViews,
   });
   const toolSet = createToolAdapter(browserTools, undefined, undefined, conversationId);
 

@@ -5,7 +5,13 @@ import * as z from 'zod';
 import type { AnyAgentTool } from '../../../../../ai/tools/_shared/toolTypes';
 import { EdgeBrowserToolDeps, formatSummary } from './types';
 
-const pageReadSchema = z.object({});
+// info 参数：includeConsoleLogs 为 true 时额外返回全量 console 日志（含 info/debug 与 pageerror）
+const pageReadSchema = z.object({
+  includeConsoleLogs: z
+    .boolean()
+    .describe('是否额外返回全量 console 日志（含 info/debug 与页面错误），默认 false。')
+    .optional(),
+});
 
 type PageReadParams = z.infer<typeof pageReadSchema>;
 
@@ -17,13 +23,21 @@ export function createPageReadTool(deps: EdgeBrowserToolDeps): AnyAgentTool<Page
     name: 'page_read_page',
     description:
       '读取当前页面的概要：标题、URL、活动对话框、控制台错误/警告、页面错误与完整可访问性快照。' +
-      '在每次需要观察页面最新状态时调用。',
+      '在每次需要观察页面最新状态时调用。设置 includeConsoleLogs=true 可额外获取全量控制台日志。',
     parameters: pageReadSchema,
-    execute: async () => {
+    execute: async (params) => {
       const conversationId = deps.getConversationId();
       const viewId = deps.getActiveViewId();
       const summary = await deps.service.getSummary(conversationId, viewId, true);
-      return formatSummary(summary);
+      const base = formatSummary(summary);
+      if (!params.includeConsoleLogs) {
+        return base;
+      }
+      const logs = await deps.service.getConsoleLogs(conversationId, viewId);
+      if (logs.length === 0) {
+        return base;
+      }
+      return `${base}\n--- Console logs (full) ---\n${logs.join('\n')}`;
     },
   };
 }

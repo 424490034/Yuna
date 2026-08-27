@@ -23,8 +23,8 @@ const TOOL_USAGE_FRAGMENT = `
    - 截图：page_screenshot_page（视口或指定元素，JPEG）。
    - 点击：page_click_element；输入/按键：page_type_in_page；悬停：page_hover_element；
      拖拽：page_drag_element。
-   - 对话框：page_handle_dialog（模态框用 accept_modal/prompt_text，文件选择器用 select_files）。
-   - 特殊需求：page_run_playwright_code（仅当其他工具不足时；结果可能异步，用 deferred_result_id 续等）。
+   - 对话框：page_handle_dialog（模态框用 acceptModal/promptText，文件选择器用 selectFiles）。
+   - 特殊需求：page_run_playwright_code（仅当其他工具不足时；结果可能异步，用 deferredResultId 续等）。
 
 4. 完成判定
    - 达到用户目标后直接以自然语言给出最终答复，不再调用工具。
@@ -40,15 +40,25 @@ function buildTabContext(tabUrl?: string): string {
     : '';
 }
 
+// info 共享页面清单上下文片段（对齐 VS Code workspace context "Browser Pages" 注入）：
+// info 模型无需先调工具即可知道当前与其共享的页面，避免盲目新建标签页
+function buildSharedPagesContextFragment(sharedPagesContext?: string): string {
+  return sharedPagesContext
+    ? `\n\n<shared_pages>\n${sharedPagesContext}\n</shared_pages>`
+    : '';
+}
+
 // info 构建 Edge Playwright 浏览器内核的系统提示词主体（不含 personality/skills/memory）
 // info @param tabUrl 当前标签页 URL（可选）
+// info @param sharedPagesContext 当前会话共享页面清单文本（可选，对齐 VS Code Browser Pages 上下文）
 // info @returns 可直接作为 assembleSystemPrompt basePrompt 使用的提示词字符串
-export function buildEdgePlaywrightSystemPrompt(tabUrl?: string): string {
+export function buildEdgePlaywrightSystemPrompt(tabUrl?: string, sharedPagesContext?: string): string {
   return [
     '你是浏览器操作智能体，通过 Playwright 内核操作一个真实浏览器页面以完成用户的浏览、查询或操作任务。',
     '你的每次行动都是真实的浏览器操作，操作结果会通过工具结果回传给你。',
     TOOL_USAGE_FRAGMENT,
     buildTabContext(tabUrl),
+    buildSharedPagesContextFragment(sharedPagesContext),
     '',
   ].join('\n');
 }

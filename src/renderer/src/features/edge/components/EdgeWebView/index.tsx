@@ -3,6 +3,7 @@ import React, {
   useEffect,
   useRef,
   useCallback,
+  useState,
   forwardRef,
   useImperativeHandle,
 } from 'react';
@@ -283,6 +284,8 @@ export const EdgeWebView = memo(
       ref,
     ) => {
       const webviewContainerRef = useRef<HTMLDivElement>(null);
+      // info 容器布局监听（ResizeObserver），卸载时断开避免泄漏
+      const layoutObserverRef = useRef<ResizeObserver | null>(null);
       const webviewRef = useRef<WebviewElement | null>(null);
       const onTitleChangeRef = useRef(onTitleChange);
       const onFaviconChangeRef = useRef(onFaviconChange);
@@ -310,6 +313,33 @@ export const EdgeWebView = memo(
       const retryCountRef = useRef(0);
       const lastRetryUrlRef = useRef('');
       const MAX_RETRY_COUNT = 3;
+
+      // 注入 webview 的 preload 脚本路径（undefined = 尚未就绪，'' = 无 preload）
+      const [edgePreloadPath, setEdgePreloadPath] = useState<string | undefined>(
+        undefined,
+      );
+
+      // 挂载时从主进程拉取 preload 脚本路径（供检查器建立帧 token 绑定）
+      useEffect(() => {
+        let cancelled = false;
+        const promise = window.electron?.ipcRenderer.invokeMessage(
+          'edge:get-preload-path',
+        ) as Promise<{ preloadPath?: string }> | undefined;
+        promise
+          ?.then((res) => {
+            if (!cancelled) {
+              setEdgePreloadPath(res?.preloadPath ?? '');
+            }
+          })
+          .catch(() => {
+            if (!cancelled) {
+              setEdgePreloadPath('');
+            }
+          });
+        return () => {
+          cancelled = true;
+        };
+      }, []);
 
       // WebView ID（基于 tabId）
       const webviewId = `edge-webview-${tabId}`;
@@ -421,12 +451,25 @@ export const EdgeWebView = memo(
           return;
         }
 
+        // 等待 preload 路径就绪后再创建（避免 webview 加载时错过 preload 注入）
+        if (edgePreloadPath === undefined) {
+          return;
+        }
+
         // 创建 WebView 元素
         const webview = document.createElement('webview') as WebviewElement;
         webview.id = webviewId;
         webview.setAttribute('webpreferences', '');
         webview.setAttribute('title', '网页');
         webview.setAttribute('allowpopups', '');
+        // info 注入主进程生成的 preload 脚本（帧 token 供检查器绑定元素上下文）
+        // info file:// URL 需编码：Windows userData 可能含中文/空格（如 C:/Users/徐立/...）
+        if (edgePreloadPath) {
+          webview.setAttribute(
+            'preload',
+            `file://${encodeURI(edgePreloadPath.replace(/\\/g, '/'))}`,
+          );
+        }
 
         // 设置 Edge 专用的 UserAgent
         const userAgent =
@@ -610,6 +653,42 @@ export const EdgeWebView = memo(
         };
 
         /**
+         * 布局上报：读取 webview 容器尺寸与缩放，驱动主进程设备仿真重放
+         * scale 取 devicePixelRatio（宿主 HiDPI 缩放），作为仿真缩放系数的一部分
+         */
+        const reportLayout = (webContentsId: number) => {
+          const container = webviewContainerRef.current;
+          if (!container) {
+            return;
+          }
+          const rect = container.getBoundingClientRect();
+          const hostZoom = window.devicePixelRatio || 1;
+          window.electron?.ipcRenderer.sendMessage('edge:apply-screen-emulation', [
+            {
+              webContentsId,
+              containerWidth: Math.round(rect.width),
+              containerHeight: Math.round(rect.height),
+              // info 布局无额外 zoom 时取 1（设备画像负责 emulation 视口缩放）
+              scale: 1,
+              hostZoom,
+            },
+          ]);
+        };
+
+        /**
+         * 监听容器尺寸变化并持续上报布局（容器 resize/缩放下驱动仿真重放）
+         */
+        const observeContainerLayout = (webContentsId: number) => {
+          const container = webviewContainerRef.current;
+          if (!container || typeof ResizeObserver === 'undefined') {
+            return;
+          }
+          const observer = new ResizeObserver(() => reportLayout(webContentsId));
+          observer.observe(container);
+          layoutObserverRef.current = observer;
+        };
+
+        /**
          * DOM 就绪事件
          * 安装 addEventListener 代理追踪交互事件（方案一）：捕获页面初始化后
          * 动态创建的交互元素的 addEventListener 调用，配合 FlatDomTree 的
@@ -630,6 +709,9 @@ export const EdgeWebView = memo(
                 'edge:update-webview-contents',
                 [{ conversationId: tabId, webContentsId: wcId }],
               );
+              // info 布局上报：立即上报一次并注册容器尺寸监听（驱动设备仿真重放）
+              reportLayout(wcId);
+              observeContainerLayout(wcId);
             }
           } catch {
             // info 上报失败不影响主流程
@@ -791,6 +873,9 @@ export const EdgeWebView = memo(
         // 清理事件监听
         return () => {
           isDomReadyRef.current = false;
+          // info 断开容器布局监听（卸载时释放 ResizeObserver）
+          layoutObserverRef.current?.disconnect();
+          layoutObserverRef.current = null;
           if (loadingFallbackTimerRef.current) {
             clearTimeout(loadingFallbackTimerRef.current);
             loadingFallbackTimerRef.current = null;
@@ -846,7 +931,7 @@ export const EdgeWebView = memo(
           webviewRef.current = null;
           loadedUrlRef.current = '';
         };
-      }, [webviewId, tabId]);
+      }, [webviewId, tabId, edgePreloadPath]);
 
       /**
        * 更新 URL

@@ -3,10 +3,16 @@
 // info EdgePlaywrightService；同时提供「向视图授予 agent audience」与「网络过滤配置」入口。
 // info 挂载点：EdgeAiAgent 挂载新循环前调用 configureEdgePlaywrightInfra() 完成装配。
 
-import type { WebContents } from 'electron';
+import * as fs from 'node:fs';
+import path from 'node:path';
+import { app, type WebContents } from 'electron';
 import { aiLogger } from '../../../../logger';
 import { EdgeViewDebugger } from './edgeViewDebugger';
 import { ElectronEdgeDebuggerTransport } from './electronDebuggerTransport';
+import { EdgeViewEmulator, registerEmulatorInterceptors } from './edgeViewEmulator';
+import { configureEdgeSession, EdgeSessionConfig } from './edgeSession';
+import { getEdgePreloadScript } from './edgePreload';
+import { EdgeElementResolverLike, EdgeViewInspector } from './edgeViewInspector';
 import { getEdgeViewRegistry } from './edgeViewRegistry';
 import {
   EdgeViewGroupServiceDeps,
@@ -22,11 +28,129 @@ export type EdgeNetworkConfigProvider = () => EdgeNetworkFilterConfig;
 let infrastructureConfigured = false;
 let serviceInstance: EdgePlaywrightService | undefined;
 let networkConfigProvider: EdgeNetworkConfigProvider = () => ({ allowed: [], denied: [] });
+// info 会话安全配置缓存（按 Session 对象复用同一实例，避免重复注册 handler 覆盖信任/权限状态）
+const sessionConfigs = new Map<Electron.Session, EdgeSessionConfig>();
+// info 视图检查器实例（按 webContents.id 索引，供元素解析器按 viewId 取用）
+const inspectors = new Map<number, EdgeViewInspector>();
+// info 视图仿真器实例（按 webContents.id 索引，供布局驱动与截图换算取用）
+const emulators = new Map<number, EdgeViewEmulator>();
+// info preload 脚本文件路径（首次装配时写入 userData）
+let edgePreloadPath: string | undefined;
 
 // info 注册网络过滤配置提供者（设置变更时更新默认过滤器）
 // info @param provider 返回 allow/deny 列表的配置读取函数
 export function setEdgeNetworkConfigProvider(provider: EdgeNetworkConfigProvider): void {
   networkConfigProvider = provider;
+}
+
+// info 确保 preload 脚本文件已写入 userData（幂等；失败返回 undefined）
+function ensureEdgePreloadFile(): string | undefined {
+  if (edgePreloadPath) {
+    return edgePreloadPath;
+  }
+  const p = path.join(app.getPath('userData'), 'edge-preload.js');
+  try {
+    fs.writeFileSync(p, getEdgePreloadScript(), 'utf8');
+    edgePreloadPath = p;
+  } catch (error) {
+    aiLogger.warn(`[EdgePlaywrightWire] Failed to write preload script: ${String(error)}`);
+    edgePreloadPath = undefined;
+  }
+  return edgePreloadPath;
+}
+
+// info 获取 webview preload 脚本文件路径（未写入时惰性生成，消除渲染端装配时序竞态）
+// info @returns preload 脚本绝对路径
+export function getEdgePreloadPath(): string {
+  const p = ensureEdgePreloadFile();
+  if (!p) {
+    throw new Error('[EdgePlaywrightWire] preload not configured yet');
+  }
+  return p;
+}
+
+// info 元素解析器：按 viewId 取对应检查器并定位元素（未绑定 frame 时返回 undefined）
+export function getEdgeViewElementResolver(): EdgeElementResolverLike {
+  return {
+    resolveElement: (viewId: string, selector: string) => {
+      const contents = getEdgeViewRegistry().getWebContents(viewId);
+      if (!contents) {
+        return Promise.resolve(undefined);
+      }
+      const inspector = inspectors.get(contents.id);
+      if (!inspector) {
+        return Promise.resolve(undefined);
+      }
+      return inspector.resolveElement(viewId, selector);
+    },
+  };
+}
+
+// info 获取视图仿真器（按 webContents.id；未接线返回 undefined）
+// info @param webContentsId webContents 标识
+export function getEdgeViewEmulator(webContentsId: number): EdgeViewEmulator | undefined {
+  return emulators.get(webContentsId);
+}
+
+// info 获取视图仿真缩放系数（布局缩放 × 宿主缩放；无仿真器回退 1）
+// info @param webContentsId webContents 标识
+export function getEdgeViewEmulationScale(webContentsId: number): number {
+  return emulators.get(webContentsId)?.emulatedScaleFactor ?? 1;
+}
+
+// info 获取页面视觉视口缩放（CDP Page.getLayoutMetrics；无检查器回退 1）
+// info @param webContentsId webContents 标识
+export function getEdgeViewVisualViewportScale(webContentsId: number): Promise<number> {
+  const inspector = inspectors.get(webContentsId);
+  return inspector ? inspector.getVisualViewportScale() : Promise.resolve(1);
+}
+
+// info 为单个 webContents 建立 debugger 专属封装，并接线设备仿真/会话安全/元素检查
+// info @param webContents 目标 webContents
+// info @returns 已配置的 EdgeViewDebugger
+function createDebugger(webContents: WebContents): EdgeViewDebugger {
+  const debuggerOwner = new EdgeViewDebugger(new ElectronEdgeDebuggerTransport(webContents));
+  // info 设备仿真：注册 Emulation/Input 命令拦截器（拦截器生命周期绑定 debuggerOwner）
+  // info 用适配对象把 webContents 收窄到 EdgeEmulatorWebContentsLike 最小依赖面（避免签名逆变冲突）
+  const emulator = registerEmulatorInterceptors(debuggerOwner, {
+    webContents: {
+      isDestroyed: () => webContents.isDestroyed(),
+      getURL: () => webContents.getURL(),
+      getUserAgent: () => webContents.getUserAgent(),
+      setUserAgent: (ua) => webContents.setUserAgent(ua),
+      disableDeviceEmulation: () => webContents.disableDeviceEmulation(),
+      enableDeviceEmulation: (params) => {
+        (webContents.enableDeviceEmulation as unknown as (p: Record<string, unknown>) => void)(params);
+      },
+      on: (event, listener) => {
+        webContents.on(event, listener);
+      },
+    },
+  });
+  // info 保存仿真器实例：供渲染端布局驱动（applyScreenEmulation）与截图换算（emulatedScaleFactor）
+  emulators.set(webContents.id, emulator);
+  // info 会话安全：安装证书信任/权限/file 信任根 handler（同 session 复用同一配置实例）
+  const session = webContents.session;
+  if (!sessionConfigs.has(session)) {
+    sessionConfigs.set(session, configureEdgeSession(session));
+  }
+  // info 元素检查：实例化跨 frame 检查器（CDP 探测 preload token 建立 frame 绑定）
+  const inspector = new EdgeViewInspector(debuggerOwner);
+  inspectors.set(webContents.id, inspector);
+  // info 清理策略（与 webContents destroyed 幂等）：
+  // info ① debugger 被 release（组销毁/视图移出）时同步释放 emulator/inspector 并移除映射
+  // info ② webContents 销毁时兜底清理（覆盖 debugger 未显式 release 的路径）
+  debuggerOwner.onDispose(() => {
+    emulator.dispose();
+    emulators.delete(webContents.id);
+    inspectors.delete(webContents.id);
+  });
+  webContents.once('destroyed', () => {
+    emulator.dispose();
+    emulators.delete(webContents.id);
+    inspectors.delete(webContents.id);
+  });
+  return debuggerOwner;
 }
 
 // info 装配组服务与 Playwright 服务（幂等，首次调用建立全局接线）
@@ -36,15 +160,17 @@ export function configureEdgePlaywrightInfra(): void {
   }
   infrastructureConfigured = true;
 
+  // info 生成 webview preload 脚本文件（供渲染端注入，检查器据此建立帧 token 绑定）
+  ensureEdgePreloadFile();
+
   // info 校验组服务当前是否已装配（如已装配其他来源则跳过，避免冲突）
   const registry = getEdgeViewRegistry();
   // info 初始化注册表：绑定 web-contents-created 自动识别 webview 并在销毁时清理
   registry.initialize();
   const deps: EdgeViewGroupServiceDeps = {
     registry,
-    // info 为单个 webContents 建立 Electron debugger 专属封装
-    createDebugger: (webContents: WebContents): EdgeViewDebugger =>
-      new EdgeViewDebugger(new ElectronEdgeDebuggerTransport(webContents)),
+    // info 为单个 webContents 建立 Electron debugger 专属封装（含 emulator/session 接线）
+    createDebugger,
     // info 组内新建视图：走 UI 侧 tab 管理（createTab 后经 VIEW_REGISTER 上报注册表）
     createView: async (url: string): Promise<string> => {
       const { getEdgeIpcBridge } = await import('../edgeIpc/edgeIpcBridge');
@@ -88,6 +214,11 @@ export function getEdgePlaywrightService(): EdgePlaywrightService {
     serviceInstance = new EdgePlaywrightService({
       groupService: getEdgeViewGroupService(),
       networkFilter,
+      // info 截图换算三因子：visualViewportScale × zoomFactor × emulationScale（zoomFactor 在服务内取）
+      screenshotScaleProvider: {
+        getEmulationScale: (webContentsId) => getEdgeViewEmulationScale(webContentsId),
+        getVisualViewportScale: (webContentsId) => getEdgeViewVisualViewportScale(webContentsId),
+      },
     });
   }
   return serviceInstance;
@@ -97,4 +228,15 @@ export function getEdgePlaywrightService(): EdgePlaywrightService {
 export function resetEdgePlaywrightWire(): void {
   infrastructureConfigured = false;
   serviceInstance = undefined;
+  // info 逐个释放仿真器（移除拦截器）与清空会话安全内部状态（避免 handler 状态残留）
+  for (const emulator of Array.from(emulators.values())) {
+    emulator.dispose();
+  }
+  emulators.clear();
+  for (const config of sessionConfigs.values()) {
+    config.clear();
+  }
+  sessionConfigs.clear();
+  inspectors.clear();
+  edgePreloadPath = undefined;
 }

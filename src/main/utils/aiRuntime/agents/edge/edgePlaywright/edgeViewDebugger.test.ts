@@ -112,3 +112,48 @@ describe('EdgeViewDebugger', () => {
     expect(created).toEqual(['s-1']);
   });
 });
+
+describe('EdgeViewDebugger（根会话分发）', () => {
+  test('attachMainSession 返回空串 sessionId 的页面根会话且缓存复用', async () => {
+    const transport = createFakeTransport();
+    transport.isAttached = () => false;
+    const dbg = new EdgeViewDebugger(transport);
+    const session = await dbg.attachMainSession();
+    expect(session).toBeDefined();
+    // info 根会话代表页面自身：sessionId 为空串（匹配无 sessionId 的根消息）
+    expect(session!.sessionId).toBe('');
+    // info 再次调用返回同一实例（缓存复用）
+    const again = await dbg.attachMainSession();
+    expect(again).toBe(session);
+  });
+
+  test('根消息（无 sessionId）分发到主会话并触发 rootMessage 监听', async () => {
+    const transport = createFakeTransport();
+    transport.isAttached = () => false;
+    const dbg = new EdgeViewDebugger(transport);
+    const events: string[] = [];
+    const roots: string[] = [];
+    const session = await dbg.attachMainSession();
+    session!.onEvent((event) => events.push(`${event.method}:${event.sessionId}`));
+    dbg.onRootMessage((method) => roots.push(method));
+
+    transport.emitMessage('Runtime.executionContextCreated', { id: 1 }, undefined);
+    expect(events).toEqual(['Runtime.executionContextCreated:']);
+    expect(roots).toEqual(['Runtime.executionContextCreated']);
+  });
+
+  test('dispose 后根消息不再分发且 attachMainSession 返回 undefined', async () => {
+    const transport = createFakeTransport();
+    transport.isAttached = () => false;
+    const dbg = new EdgeViewDebugger(transport);
+    const roots: string[] = [];
+    const session = await dbg.attachMainSession();
+    session!.onEvent(() => roots.push('event'));
+    dbg.onRootMessage((method) => roots.push(method));
+
+    dbg.dispose();
+    transport.emitMessage('Runtime.executionContextCreated', { id: 1 }, undefined);
+    expect(roots).toHaveLength(0);
+    await expect(dbg.attachMainSession()).resolves.toBeUndefined();
+  });
+});

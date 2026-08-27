@@ -199,23 +199,14 @@ export interface EdgeCDPBrowserVersion {
 // info 错误码
 // ---------------------------------------------------------------------------
 
-// info debugger 已由他人（如用户 DevTools）占用，无法 attach
-export const EDGE_CDP_ATTACH_CONFLICT = 'EDGE_CDP_ATTACH_CONFLICT';
 // info 收到的结构化 CDP 请求非法（id/method 缺失或类型错误）
 export const EDGE_CDP_MESSAGE_INVALID = 'EDGE_CDP_MESSAGE_INVALID';
-// info 新创建页面在超时窗口内未能匹配到 Playwright Page
-export const EDGE_PAGE_MATCH_TIMEOUT = 'EDGE_PAGE_MATCH_TIMEOUT';
-// info 目标页面未被共享给该智能体，拒绝操作
-export const EDGE_PAGE_NOT_SHARED = 'EDGE_PAGE_NOT_SHARED';
 // info 目标 URL 命中网络过滤拒绝策略
 export const EDGE_NETWORK_DENIED = 'EDGE_NETWORK_DENIED';
 
 // info 统一错误码集合（供协作方常量引用）
 export const EdgeErrorCode = {
-  ATTACH_CONFLICT: EDGE_CDP_ATTACH_CONFLICT,
   MESSAGE_INVALID: EDGE_CDP_MESSAGE_INVALID,
-  PAGE_MATCH_TIMEOUT: EDGE_PAGE_MATCH_TIMEOUT,
-  PAGE_NOT_SHARED: EDGE_PAGE_NOT_SHARED,
   NETWORK_DENIED: EDGE_NETWORK_DENIED,
 } as const;
 
@@ -341,6 +332,29 @@ export interface EdgePlaywrightSession {
   browser: unknown;
   context: unknown;
   lastActivityAt: number;
+}
+
+// info 截图目标矩形（CSS 像素坐标，对齐 VS Code IBrowserViewCaptureScreenshotOptions.pageRect）
+export interface EdgePageRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+// info 截图产出（模式 + JPEG base64 数据，供工具层拼装 data URI）
+export interface EdgeScreenshotResult {
+  readonly mode: 'element' | 'viewport';
+  readonly base64: string;
+}
+
+// info 截图换算所需的仿真信息提供者（wire 注入，避免服务与 wire 循环依赖）
+// info 对齐 VS Code：screenRect = pageRect × visualViewportScale × zoomFactor × emulationScale
+export interface EdgeScreenshotScaleProvider {
+  // info 仿真缩放系数（布局缩放 × 宿主缩放；无仿真器回退 1）
+  getEmulationScale(webContentsId: number): number;
+  // info 页面视觉视口缩放（CDP Page.getLayoutMetrics，失败回退 1）
+  getVisualViewportScale(webContentsId: number): Promise<number>;
 }
 
 // ---------------------------------------------------------------------------

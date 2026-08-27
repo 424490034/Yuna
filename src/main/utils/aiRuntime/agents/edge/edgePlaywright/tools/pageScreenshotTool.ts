@@ -1,40 +1,40 @@
 // info page_screenshot_page 工具：截图当前视图或指定元素，返回 JPEG Base64（零旧代码）
 // info 定位：ref/selector 指向元素则截元素框，否则截视口；`element` 仅作人类描述（审批展示）使用。
+// info 对齐 VS Code：先用 locator.boundingBox() 定位元素（可先滚动），再走服务层 webContents 捕获
+// info （规避 Playwright 截图闪烁并支持 zoomFactor 换算），webContents 未注册时回退 Playwright。
 
 import * as z from 'zod';
 import type { AnyAgentTool } from '../../../../../ai/tools/_shared/toolTypes';
+import { EdgePageRect, EdgeScreenshotResult } from '../types';
 import {
   EdgeBrowserToolDeps,
   elementSelector,
   formatInvokeResult,
 } from './types';
 
-// info 截图函数定义：元素截图优先于视口截图，统一输出 JPEG base64
-// info 参数按 invokeFunction 的 (page, ...args) spread 契约传入（对齐 VS Code）
-const PAGE_SCREENSHOT_FN = `async (page, selector) => {
-  const qualityValue = 80;
-  if (selector) {
-    const locator = page.locator(selector);
-    const count = await locator.count();
-    if (count === 0) throw new Error('Element not found for screenshot');
-    const bb = await locator.first().boundingBox();
-    if (!bb) throw new Error('Element has no visible bounding box');
-    const buf = await page.screenshot({
-      type: 'jpeg',
-      quality: qualityValue,
-      clip: { x: bb.x, y: bb.y, width: bb.width, height: bb.height },
-    });
-    return { mode: 'element', base64: buf.toString('base64') };
+// info 定位函数定义：返回元素 CSS 像素框（scrollIntoViewIfNeeded 先滚动）；无 selector 返回 null（视口截图）
+// info 参数按 invokeFunction 的 (page, ...args) spread 契约传入（对齐 VS Code playwrightInvokeRaw）
+const PAGE_SCREENSHOT_FN = `async (page, selector, scrollIntoViewIfNeeded) => {
+  if (!selector) return null;
+  const locator = page.locator(selector);
+  const count = await locator.count();
+  if (count === 0) throw new Error('Element not found for screenshot');
+  const target = locator.first();
+  if (scrollIntoViewIfNeeded) {
+    await target.scrollIntoViewIfNeeded();
   }
-  const buf = await page.screenshot({ type: 'jpeg', quality: qualityValue });
-  return { mode: 'viewport', base64: buf.toString('base64') };
+  return target.boundingBox();
 }`;
 
-// info 参数：ref/selector 二选一定位元素；element 为人类可读描述
+// info 参数：ref/selector 二选一定位元素；element 为人类可读描述；scrollIntoViewIfNeeded 控制滚动
 const pageScreenshotSchema = z.object({
   ref: z.string().describe('aria-ref，指定要截图的元素。').optional(),
   selector: z.string().describe('CSS 选择器，指定要截图的元素（ref 优先）。').optional(),
   element: z.string().describe('目标元素的人类可读描述（供审批展示）。').optional(),
+  scrollIntoViewIfNeeded: z
+    .boolean()
+    .describe('截图前是否将目标元素滚动到可视区域，默认 false。')
+    .optional(),
 });
 
 type PageScreenshotParams = z.infer<typeof pageScreenshotSchema>;
@@ -53,20 +53,33 @@ export function createPageScreenshotTool(deps: EdgeBrowserToolDeps): AnyAgentToo
       const conversationId = deps.getConversationId();
       const viewId = deps.getActiveViewId();
       const selector = elementSelector(params.ref, params.selector);
-      const result = await deps.service.invokeFunction(
+      // info 第一步：定位元素框（CSS 像素）；无 selector 返回 null 表示视口截图
+      const boundsResult = await deps.service.invokeFunction(
         conversationId,
         viewId,
         PAGE_SCREENSHOT_FN,
-        [selector],
+        [selector, params.scrollIntoViewIfNeeded ?? false],
       );
-      if (result.error) {
-        return formatInvokeResult(result);
+      if (boundsResult.error) {
+        return formatInvokeResult(boundsResult);
       }
-      const data = result.result as { mode?: string; base64?: string } | undefined;
-      if (!data?.base64) {
-        return formatInvokeResult(result);
+      const bounds = boundsResult.result as { x?: number; y?: number; width?: number; height?: number } | null | undefined;
+      const pageRect: EdgePageRect | undefined =
+        bounds &&
+        bounds.x !== undefined &&
+        bounds.y !== undefined &&
+        bounds.width !== undefined &&
+        bounds.height !== undefined
+          ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }
+          : undefined;
+      // info 第二步：服务层 webContents 捕获（内部换算 zoomFactor 并回退 Playwright）
+      let shot: EdgeScreenshotResult;
+      try {
+        shot = await deps.service.captureScreenshot(conversationId, viewId, pageRect);
+      } catch (error) {
+        return `Screenshot failed: ${error instanceof Error ? error.message : String(error)}`;
       }
-      return `Screenshot (${data.mode ?? 'viewport'}) captured.\n${`data:image/jpeg;base64,${data.base64}`}`;
+      return `Screenshot (${shot.mode}) captured.\n${`data:image/jpeg;base64,${shot.base64}`}`;
     },
   };
 }

@@ -34,7 +34,10 @@ const pageNavigateSchema = z.object({
   type: z
     .enum(['url', 'back', 'forward', 'reload'])
     .describe('导航类型：url 跳转 / back 后退 / forward 前进 / reload 刷新。'),
-  url: z.string().describe('type 为 url 时目标地址。').optional(),
+  url: z
+    .string()
+    .describe('type 为 url 时目标地址，必须是以 file:/http:/https: 等 scheme 开头的绝对 URI。')
+    .optional(),
 });
 
 type PageNavigateParams = z.infer<typeof pageNavigateSchema>;

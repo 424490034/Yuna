@@ -56,6 +56,8 @@ function sessionToFrameInspectorDeps(session: EdgeDebugSessionLike): EdgeFrameIn
 // info 跨 frame 检查编排器：发现/绑定各 frame 并对外提供元素解析
 export class EdgeViewInspector implements EdgeElementResolverLike {
   private readonly registry = new FrameInspectorRegistry();
+  // info 页面根会话句柄（sessionId 为空串，供视觉视口缩放等页面域 CDP 查询）
+  private mainSession: EdgeDebugSessionLike | undefined;
   private disposed = false;
 
   constructor(private readonly debuggerOwner: EdgeInspectorDebuggerLike) {
@@ -74,10 +76,35 @@ export class EdgeViewInspector implements EdgeElementResolverLike {
     // info 附加主会话并监听执行上下文
     void this.debuggerOwner
       .attachMainSession()
-      .then((session) => session && this.watchSession(session))
+      .then((session) => {
+        if (session) {
+          this.mainSession = session;
+          this.watchSession(session);
+        }
+      })
       .catch(() => {
         /* 附加失败预期 */
       });
+  }
+
+  // info 获取页面视觉视口缩放（对齐 VS Code：Page.getLayoutMetrics → cssVisualViewport.scale）
+  // info @returns 缩放系数（页面加载中/查询失败回退 1）
+  async getVisualViewportScale(): Promise<number> {
+    if (!this.mainSession) {
+      return 1;
+    }
+    try {
+      const { result } = (await this.mainSession.sendCommand('Page.getLayoutMetrics')) as {
+        result?: { cssVisualViewport?: { scale?: unknown } };
+      };
+      const scale = result?.cssVisualViewport?.scale;
+      if (typeof scale === 'number' && Number.isFinite(scale) && scale > 0) {
+        return scale;
+      }
+    } catch {
+      // info 页面加载中忽略，使用默认 1
+    }
+    return 1;
   }
 
   // info 监听单个会话：解析执行上下文 → 探测 token → 绑定；frameDetached/上下文清除 → 清理

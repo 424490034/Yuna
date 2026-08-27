@@ -3,17 +3,24 @@
 
 import { chromium } from 'playwright-core';
 import { EdgePlaywrightService } from './edgePlaywrightService';
+import { getEdgeViewRegistry } from './edgeViewRegistry';
 import {
   EdgeViewGroupServiceLike,
   EdgeCdpRequest,
   EdgeMessageListener,
   EdgeGenericListener,
+  EdgeScreenshotScaleProvider,
 } from './types';
 
 jest.mock('playwright-core', () => ({
   chromium: {
     connectOverCDP: jest.fn(),
   },
+}));
+
+jest.mock('./edgeViewRegistry', () => ({
+  getEdgeViewRegistry: jest.fn(),
+  resetEdgeViewRegistry: jest.fn(),
 }));
 
 const connectOverCDP = chromium.connectOverCDP as unknown as jest.Mock;
@@ -361,5 +368,119 @@ describe('EdgePlaywrightService（vm 沙箱加固）', () => {
 
     const res = await service.invokeFunction('conv-1', 'tab-1', '(page) => { page.foo = 1; return 1; }', []);
     expect(res.error).toContain('沙箱内 page 对象只读');
+  });
+});
+
+describe('EdgePlaywrightService（截图重试）', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.clearAllMocks();
+  });
+
+  // info 让注册表返回给定的伪 webContents（getZoomFactor + capturePage）
+  function stubRegistryWithWebContents(webContents: unknown): void {
+    (getEdgeViewRegistry as unknown as jest.Mock).mockReturnValue({
+      getWebContents: jest.fn(() => webContents),
+    });
+  }
+
+  test('UnknownVizError 瞬时错误重试后成功返回 viewport 截图', async () => {
+    jest.useFakeTimers();
+    const { service } = createService();
+    const { browser } = setupPlaywrightGraph('tab-1');
+    connectOverCDP.mockReturnValue(Promise.resolve(browser));
+
+    let attempts = 0;
+    const capturePage = jest.fn(async () => {
+      attempts += 1;
+      // info 前两次为渲染管线未就绪的瞬时错误，第三次恢复
+      if (attempts < 3) {
+        throw new Error('UnknownVizError');
+      }
+      return { toJPEG: () => ({ toString: () => 'aGVsbG8=' }) };
+    });
+    stubRegistryWithWebContents({ getZoomFactor: () => 1, capturePage });
+
+    const promise = service.captureScreenshot('conv-1', 'tab-1');
+    await jest.advanceTimersByTimeAsync(16 * 5);
+    const result = await promise;
+
+    expect(result.mode).toBe('viewport');
+    expect(result.base64).toBe('aGVsbG8=');
+    expect(capturePage).toHaveBeenCalledTimes(3);
+    expect(capturePage).toHaveBeenCalledWith(undefined, { stayHidden: true });
+  });
+
+  test('持续 UnknownVizError 时重试 5 次后放弃并抛错', async () => {
+    jest.useFakeTimers();
+    const { service } = createService();
+    const { browser } = setupPlaywrightGraph('tab-1');
+    connectOverCDP.mockReturnValue(Promise.resolve(browser));
+
+    const capturePage = jest.fn(async () => {
+      throw new Error('UnknownVizError');
+    });
+    stubRegistryWithWebContents({ getZoomFactor: () => 1, capturePage });
+
+    const promise = service.captureScreenshot('conv-1', 'tab-1');
+    // info 先挂接拒绝断言，避免定时器推进期间触发未处理拒绝
+    const assertion = expect(promise).rejects.toThrow(/Failed to capture screenshot after 5 attempts/);
+    await jest.advanceTimersByTimeAsync(16 * 5);
+
+    await assertion;
+    expect(capturePage).toHaveBeenCalledTimes(5);
+  });
+
+  test('非 UnknownVizError 错误立即抛出不重试', async () => {
+    const { service } = createService();
+    const { browser } = setupPlaywrightGraph('tab-1');
+    connectOverCDP.mockReturnValue(Promise.resolve(browser));
+
+    const capturePage = jest.fn(async () => {
+      throw new Error('generic failure');
+    });
+    stubRegistryWithWebContents({ getZoomFactor: () => 1, capturePage });
+
+    await expect(service.captureScreenshot('conv-1', 'tab-1')).rejects.toThrow('generic failure');
+    expect(capturePage).toHaveBeenCalledTimes(1);
+  });
+
+  test('元素截图按 三因子（visualViewportScale×zoom×emulation）换算 screenRect', async () => {
+    const { browser } = setupPlaywrightGraph('tab-1');
+    connectOverCDP.mockReturnValue(Promise.resolve(browser));
+
+    const capturePage = jest.fn(async () => ({
+      toJPEG: () => ({ toString: () => 'aGVsbG8=' }),
+    }));
+    // info webContents.id=7；provider 按该 id 提供 emulation=2、visualViewport=1.5
+    const screenshotScaleProvider: EdgeScreenshotScaleProvider = {
+      getEmulationScale: (id) => (id === 7 ? 2 : 1),
+      getVisualViewportScale: (id) => Promise.resolve(id === 7 ? 1.5 : 1),
+    };
+    const svc = new EdgePlaywrightService({
+      groupService: createFakeGroupService(),
+      screenshotScaleProvider,
+    });
+    // info 复用已解析的连接：让新服务也走同一 browser 映射
+    stubRegistryWithWebContents({
+      id: 7,
+      getZoomFactor: () => 2,
+      capturePage,
+    });
+
+    await svc.getSummary('conv-1', 'tab-1');
+    const result = await svc.captureScreenshot('conv-1', 'tab-1', {
+      x: 10,
+      y: 20,
+      width: 30,
+      height: 40,
+    });
+
+    expect(result.mode).toBe('element');
+    // info factor = 1.5 × 2 × 2 = 6
+    expect(capturePage).toHaveBeenCalledWith(
+      { x: 60, y: 120, width: 180, height: 240 },
+      { stayHidden: true },
+    );
   });
 });

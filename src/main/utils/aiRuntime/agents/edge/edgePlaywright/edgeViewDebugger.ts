@@ -117,12 +117,15 @@ export class EdgeViewDebugger {
   private readonly interceptors = new Set<EdgeCommandInterceptor>();
   private readonly sessions = new Map<string, EdgeDebugSession>();
   private readonly _knownTargets = new Map<string, EdgeCDPTargetInfo>();
+  // info 页面根会话：代表页面自身（sessionId 为空串），供检查器监听页面域事件
+  private mainSession: EdgeDebugSession | undefined;
 
   private readonly sessionCreatedListeners = new Set<(info: EdgeSessionCreatedInfo) => void>();
   private readonly rootMessageListeners = new Set<EdgeRootMessageListener>();
   private readonly targetDiscoveredListeners = new Set<(info: EdgeCDPTargetInfo) => void>();
   private readonly targetDestroyedListeners = new Set<(targetId: string) => void>();
   private readonly targetInfoChangedListeners = new Set<(info: EdgeCDPTargetInfo) => void>();
+  private readonly disposeListeners = new Set<() => void>();
 
   private readonly messageHandler: (method: string, params: unknown, sessionId?: string) => void;
   private disposed = false;
@@ -162,9 +165,36 @@ export class EdgeViewDebugger {
     this.rootMessageListeners.add(listener);
   }
 
+  // info 销毁通知：组/上层在 debugger 被释放时同步清理其挂接的资源（emulator/inspector）
+  // info @param listener 销毁回调
+  // info @returns 解除注册函数
+  onDispose(listener: () => void): () => void {
+    this.disposeListeners.add(listener);
+    return () => this.disposeListeners.delete(listener);
+  }
+
   // info 附加到 webContents 并配置自动附加与目标发现
   async attach(): Promise<void> {
     this.ensureAttached();
+  }
+
+  // info 附加主调试会话并返回页面根会话（供检查器监听页面域事件）
+  // info @returns 页面根会话（已销毁或附加失败返回 undefined）
+  async attachMainSession(): Promise<EdgeDebugSessionLike | undefined> {
+    if (this.disposed) {
+      return undefined;
+    }
+    if (this.mainSession) {
+      return this.mainSession;
+    }
+    try {
+      this.ensureAttached();
+    } catch {
+      return undefined;
+    }
+    // info 根会话代表页面自身：sessionId 为空串（匹配无 sessionId 的根消息）
+    this.mainSession = new EdgeDebugSession('', 'main', undefined, this);
+    return this.mainSession;
   }
 
   // info 附加到指定子目标，返回其会话（Electron 中的 Target.attachToTarget 由组代理合成会话）
@@ -270,10 +300,14 @@ export class EdgeViewDebugger {
     }
 
     // info 无 sessionId 的根消息（Electron 根 session 即页面 session）：
-    // info 页面域事件由组桥接层统一改写主 frame id 后广播，生命周期事件不转发
+    // info 页面域事件由组桥接层统一改写主 frame id 后广播，生命周期事件不转发；
+    // info 同时分发到主会话供检查器监听执行上下文等页面域事件
     if (!sessionId) {
       for (const listener of Array.from(this.rootMessageListeners)) {
         listener(method, params);
+      }
+      if (this.mainSession) {
+        this.mainSession.emitEvent({ method, params, sessionId: '' });
       }
       return;
     }
@@ -343,6 +377,8 @@ export class EdgeViewDebugger {
       return;
     }
     this.disposed = true;
+    this.mainSession?.dispose();
+    this.mainSession = undefined;
     this.transport.detach();
     this.sessionCreatedListeners.clear();
     this.rootMessageListeners.clear();
@@ -352,5 +388,9 @@ export class EdgeViewDebugger {
     this.interceptors.clear();
     this.sessions.clear();
     this._knownTargets.clear();
+    for (const listener of Array.from(this.disposeListeners)) {
+      listener();
+    }
+    this.disposeListeners.clear();
   }
 }

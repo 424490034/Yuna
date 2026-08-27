@@ -1,12 +1,16 @@
 // info page_open_page 工具：打开/导航 URL，成功后返回页面概要（零旧代码）
-// info 定位：模型在当前共享视图内导航到目标 URL（或仅读取当前页概要）；导航前经网络过滤前置校验。
+// info 定位：对齐 VS Code open_browser_page 核心行为 —— 同 host 已共享页面复用检测、
+// info forceNew 强制新建、url 省略时返回当前会话共享页面清单；导航前经网络过滤前置校验。
 // info 审批：携带 url 时需确认（确认后执行）。
 
 import * as z from 'zod';
 import type { AnyAgentTool } from '../../../../../ai/tools/_shared/toolTypes';
 import {
   EdgeBrowserToolDeps,
+  buildSharedPagesContext,
   ensureNavigationAllowed,
+  findViewsByHost,
+  formatBrowserViewList,
   formatInvokeResult,
   formatSummary,
 } from './types';
@@ -18,15 +22,18 @@ const PAGE_OPEN_FN = `async (page, url) => {
   return page.url();
 }`;
 
-// info 参数：url 可选（省略则只读当前页），force_new 为兼容整理解析（当前模型中仍沿当前视图导航）
+// info 参数：url 可选（省略则返回当前会话共享页面清单），forceNew 强制新建标签页
 const pageOpenSchema = z.object({
   url: z
     .string()
-    .describe('要打开的目标 URL（http/https 与自定义协议）。省略则不导航，仅返回当前页面概要。')
+    .describe(
+      '要打开的目标 URL，必须是以 file:/http:/https: 等 scheme 开头的绝对 URI。' +
+      '省略则返回当前与你共享的页面清单。',
+    )
     .optional(),
-  force_new: z
+  forceNew: z
     .boolean()
-    .describe('是否强制使用新标签页打开。默认在当前标签页导航。')
+    .describe('是否强制打开新页面，即使已存在同 host 的共享页面。默认 false。')
     .optional(),
 });
 
@@ -40,18 +47,42 @@ export function createPageOpenTool(deps: EdgeBrowserToolDeps): AnyAgentTool<Page
     name: 'page_open_page',
     description:
       '打开或导航到指定 URL，并返回页面标题/地址/事件与可访问性快照。' +
-      '省略 url 时仅读取当前页面的概要。打开前会校验网络访问策略。',
+      '省略 url 时返回当前与你共享的页面清单。' +
+      '重要：只要可能应优先复用已有页面，仅当你无法复用已有标签页时才调用本工具。' +
+      '打开前会校验网络访问策略。',
     parameters: pageOpenSchema,
     // info 携带 url 时触发确认审批
     needsApprovalInput: (input) => typeof input.url === 'string' && input.url.length > 0,
     execute: async (params) => {
       const conversationId = deps.getConversationId();
       const viewId = deps.getActiveViewId();
+      const views = deps.listViews?.() ?? [];
+
+      // info url 省略：返回当前会话共享页面清单（对齐 VS Code 无 url 分支）
       if (!params.url) {
+        const context = buildSharedPagesContext(views, true, deps.networkFilter);
+        if (context) {
+          return context;
+        }
         const summary = await deps.service.getSummary(conversationId, viewId, true);
         return formatSummary(summary);
       }
+
       const url = ensureNavigationAllowed(deps, params.url);
+
+      // info 同 host 复用检测（对齐 VS Code findExistingPagesByHost + getExistingPagesResult）：
+      // info 非 forceNew 且已存在同 host 共享页面时，返回复用提示，避免模型盲目新建标签页
+      if (!params.forceNew) {
+        const shared = findViewsByHost(views, url, { includeBlank: true, sharedOnly: true });
+        if (shared.length > 0) {
+          return (
+            `已存在同 host 的共享页面，建议复用其中一个而非打开新页面：\n` +
+            `${formatBrowserViewList(shared, { networkFilter: deps.networkFilter })}\n\n` +
+            `如确实需要打开新页面，请携带 forceNew: true 重新调用。`
+          );
+        }
+      }
+
       const result = await deps.service.invokeFunction(conversationId, viewId, PAGE_OPEN_FN, [url]);
       return formatInvokeResult(result);
     },

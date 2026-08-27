@@ -5,17 +5,16 @@
 // info 30 分钟不活动清理与会话销毁。
 
 import { randomUUID } from 'node:crypto';
-import type {
-  Browser,
-  BrowserContext,
-  ConnectOverCDPTransport,
-  Page,
-} from 'playwright-core';
+import type { Browser, BrowserContext, ConnectOverCDPTransport, Page } from 'playwright-core';
 import { aiLogger } from '../../../../logger';
+import { getEdgeViewRegistry } from './edgeViewRegistry';
 import {
   EdgeCdpRequest,
   EdgeInvokeFunctionResult,
   EdgeNetworkFilterLike,
+  EdgePageRect,
+  EdgeScreenshotResult,
+  EdgeScreenshotScaleProvider,
   EdgeSummaryResult,
   EdgeViewGroupServiceLike,
   isEdgeCdpRequest,
@@ -31,6 +30,11 @@ const OPEN_PAGE_NAVIGATION_TIMEOUT_MS = 30_000;
 // info Page↔viewId 匹配轮询间隔与截止
 const PAGE_MATCH_POLL_MS = 50;
 const PAGE_MATCH_DEADLINE_MS = 5_000;
+// info 截图 JPEG 质量（对齐 VS Code captureScreenshot 默认 quality=80）
+const SCREENSHOT_QUALITY = 80;
+// info webContents 捕获瞬时错误重试次数与间隔（UnknownVizError 渲染管线未就绪）
+const CAPTURE_RETRY_ATTEMPTS = 5;
+const CAPTURE_RETRY_INTERVAL_MS = 16;
 
 // info 语义化等待竞态工具：在 timeout 内等待 promise，超时调用 onTimeout
 async function raceTimeout<T>(
@@ -112,6 +116,8 @@ class EdgePlaywrightSession {
     groupId: string,
     private readonly groupService: EdgeViewGroupServiceLike,
     networkFilter?: EdgeNetworkFilterLike,
+    // info 截图换算仿真信息提供者（wire 注入；缺省退化为仅 zoomFactor）
+    private readonly screenshotScaleProvider?: EdgeScreenshotScaleProvider,
   ) {
     this.browser = browser;
     this.groupId = groupId;
@@ -482,6 +488,104 @@ class EdgePlaywrightSession {
     return this._formatSummary(await tab.getSummary());
   }
 
+  // info 捕获视图截图（对齐 VS Code：优先 webContents.capturePage，未注册时回退 Playwright）
+  // info @param viewId 目标视图
+  // info @param pageRect 元素 CSS 像素框（可选，缺省截视口）
+  // info @returns JPEG base64 数据与捕获模式
+  async captureScreenshot(viewId: string, pageRect?: EdgePageRect): Promise<EdgeScreenshotResult> {
+    // info 先确保会话页已解析（viewId→page 映射就绪），再取注册表 webContents
+    await this._getPage(viewId);
+    const webContents = getEdgeViewRegistry().getWebContents(viewId);
+    if (!webContents) {
+      // info 回退：webContents 未注册（如页面刚创建）时退化为 Playwright 截图
+      return this._screenshotViaPlaywright(viewId, pageRect);
+    }
+    return this._captureWebContents(webContents, pageRect);
+  }
+
+  // info 经 webContents.capturePage 捕获：规避 Playwright 截图闪烁、支持三因子换算
+  private async _captureWebContents(
+    webContents: Electron.WebContents,
+    pageRect?: EdgePageRect,
+  ): Promise<EdgeScreenshotResult> {
+    // info 对齐 VS Code 意图：capturePage 的 stayHidden:true 会强制隐藏页渲染一帧，
+    // info 无需（也无法）对 webview webContents 调用 setVisible；配合下方重试兜底瞬时未就绪
+    // info pageRect 为 CSS 像素，需按 visualViewportScale × zoomFactor × emulationScale
+    // info 换算为屏幕像素后交给 capturePage（缺省仿真取 1，退化为仅 zoomFactor）
+    let screenRect: Electron.Rectangle | undefined;
+    if (pageRect) {
+      const zoomFactor = webContents.getZoomFactor();
+      const emulationScale = this.screenshotScaleProvider?.getEmulationScale(webContents.id) ?? 1;
+      const visualViewportScale =
+        (await this.screenshotScaleProvider?.getVisualViewportScale(webContents.id)) ?? 1;
+      const factor = visualViewportScale * zoomFactor * emulationScale;
+      screenRect = {
+        x: pageRect.x * factor,
+        y: pageRect.y * factor,
+        width: pageRect.width * factor,
+        height: pageRect.height * factor,
+      };
+    }
+    const image = await this._captureWithRetry(webContents, screenRect);
+    const jpeg = image.toJPEG(SCREENSHOT_QUALITY);
+    return {
+      mode: pageRect ? 'element' : 'viewport',
+      base64: jpeg.toString('base64'),
+    };
+  }
+
+  // info capturePage 重试：UnknownVizError 为渲染管线未就绪的瞬时错误，重试后恢复
+  private async _captureWithRetry(
+    webContents: Electron.WebContents,
+    screenRect?: Electron.Rectangle,
+  ): Promise<Electron.NativeImage> {
+    let lastError: Error | undefined;
+    for (let attempt = 0; attempt < CAPTURE_RETRY_ATTEMPTS; attempt += 1) {
+      try {
+        // info stayHidden:true 保证后台/隐藏视图也能稳定捕获（对齐 VS Code）
+        return await webContents.capturePage(screenRect, { stayHidden: true });
+      } catch (error) {
+        if (error instanceof Error && error.message === 'UnknownVizError') {
+          lastError = error;
+          await new Promise((resolve) => setTimeout(resolve, CAPTURE_RETRY_INTERVAL_MS));
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw new Error(`Failed to capture screenshot after ${CAPTURE_RETRY_ATTEMPTS} attempts`, {
+      cause: lastError,
+    });
+  }
+
+  // info Playwright 截图回退（webContents 未注册时使用，无闪烁规避与缩放换算）
+  private async _screenshotViaPlaywright(
+    viewId: string,
+    pageRect?: EdgePageRect,
+  ): Promise<EdgeScreenshotResult> {
+    const page = await this._getPage(viewId);
+    if (pageRect) {
+      const buf = await page.screenshot({
+        type: 'jpeg',
+        quality: SCREENSHOT_QUALITY,
+        clip: pageRect,
+      });
+      return { mode: 'element', base64: buf.toString('base64') };
+    }
+    const buf = await page.screenshot({ type: 'jpeg', quality: SCREENSHOT_QUALITY });
+    return { mode: 'viewport', base64: buf.toString('base64') };
+  }
+
+  // info 获取全量 console 日志（含 pageerror，有界缓冲快照；供模型排查运行时报错）
+  async getConsoleLogs(viewId: string): Promise<string[]> {
+    const page = await this._getPage(viewId);
+    const tab = this.tabs.get(page);
+    if (!tab) {
+      return [];
+    }
+    return tab.getConsoleLogs();
+  }
+
   // info 销毁会话：关闭浏览器连接与全部监听
   dispose(): void {
     if (this.disposed) {
@@ -518,11 +622,18 @@ export class EdgePlaywrightService {
   private readonly inactivityTimers = new Map<string, NodeJS.Timeout>();
   private readonly groupService: EdgeViewGroupServiceLike;
   private readonly networkFilter?: EdgeNetworkFilterLike;
+  // info 截图换算仿真信息提供者（wire 注入；缺省时退化为仅 zoomFactor）
+  private readonly screenshotScaleProvider?: EdgeScreenshotScaleProvider;
   private disposed = false;
 
-  constructor(deps: { groupService: EdgeViewGroupServiceLike; networkFilter?: EdgeNetworkFilterLike }) {
+  constructor(deps: {
+    groupService: EdgeViewGroupServiceLike;
+    networkFilter?: EdgeNetworkFilterLike;
+    screenshotScaleProvider?: EdgeScreenshotScaleProvider;
+  }) {
     this.groupService = deps.groupService;
     this.networkFilter = deps.networkFilter;
+    this.screenshotScaleProvider = deps.screenshotScaleProvider;
   }
 
   // info 获取或创建会话（惰性 + 并发去重）
@@ -586,6 +697,7 @@ export class EdgePlaywrightService {
       groupId,
       this.groupService,
       this.networkFilter,
+      this.screenshotScaleProvider,
     );
 
     // info browser 断开即销毁会话（下次工具调用会重建）
@@ -699,6 +811,22 @@ export class EdgePlaywrightService {
   ): Promise<string> {
     const session = await this._getOrCreateSession(conversationId);
     return session.replyToFileChooser(viewId, files);
+  }
+
+  // info 捕获视图截图（优先 webContents.capturePage，未注册时回退 Playwright）
+  async captureScreenshot(
+    conversationId: string,
+    viewId: string,
+    pageRect?: EdgePageRect,
+  ): Promise<EdgeScreenshotResult> {
+    const session = await this._getOrCreateSession(conversationId);
+    return session.captureScreenshot(viewId, pageRect);
+  }
+
+  // info 获取全量 console 日志（含 pageerror，供模型排查运行时报错）
+  async getConsoleLogs(conversationId: string, viewId: string): Promise<string[]> {
+    const session = await this._getOrCreateSession(conversationId);
+    return session.getConsoleLogs(viewId);
   }
 
   // info 销毁会话
