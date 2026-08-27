@@ -254,8 +254,8 @@ const InputArea = styled.div`
 // info 错误提示横幅（限流/服务端错误时展示，显眼且可关闭性质的视觉）
 const ErrorBanner = styled.div`
   padding: 10px 16px;
-  background: rgba(255, 77, 79, 0.85);
-  color: #fff;
+  background: var(--error);
+  color: var(--text-on-primary, #ffffff);
   font-size: 13px;
   text-align: center;
   font-weight: 600;

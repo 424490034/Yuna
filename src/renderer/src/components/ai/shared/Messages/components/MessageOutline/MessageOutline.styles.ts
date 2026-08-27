@@ -13,7 +13,7 @@ export const OutlineContainer = styled.div<{ $visible: boolean }>`
   background: var(--card);
   border: 1px solid var(--border-color);
   border-radius: ${Radius.Medium};
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 8px 24px var(--shadow-color);
   display: ${({ $visible }) => ($visible ? 'block' : 'none')};
 `;
 

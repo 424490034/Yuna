@@ -13,6 +13,8 @@ import {
   WarningOutlined,
 } from '@ant-design/icons';
 import { Drawer } from '../../../../../Drawer';
+// info 局部主题上下文（获取主题类名，供 Drawer Portal 携带以解析 CSS 变量）
+import { useAiSharedThemeContext } from '../../../../providers/AiSharedThemeProvider';
 import { getErrorDiagnosis } from './diagnosisService';
 import type { ErrorDiagnosisPanelProps } from './types';
 import {
@@ -62,6 +64,9 @@ export const ErrorDiagnosisPanel: React.FC<ErrorDiagnosisPanelProps> = ({
   // info 获取诊断结果
   const diagnosis = useMemo(() => getErrorDiagnosis(part), [part]);
 
+  // info 主题类名（供 Drawer Portal 解析主题 CSS 变量）
+  const { themeClassName } = useAiSharedThemeContext();
+
   // info 获取图标组件
   const IconComponent = useMemo(
     () => ICON_MAP[diagnosis.category.icon],
@@ -88,6 +93,9 @@ export const ErrorDiagnosisPanel: React.FC<ErrorDiagnosisPanelProps> = ({
       open={visible}
       onClose={onClose}
       size="480"
+      rootClassName={themeClassName}
+      titleColor="var(--text-primary)"
+      selectionBg="var(--primary)"
     >
       <PanelBody>
         {/* 错误摘要 */}

@@ -339,7 +339,7 @@ export const ChatConversationControls: React.FC<
     const options = assistantOptions ?? [];
     if (options.length === 0) {
       return (
-        <div className="px-3 py-2 text-sm text-[var(--ant-color-text-quaternary)]">
+        <div className="px-3 py-2 text-sm text-[var(--text-quaternary)]">
           暂无可用助手
         </div>
       );
@@ -356,9 +356,9 @@ export const ChatConversationControls: React.FC<
               type="button"
               className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm ${
                 isCurrent
-                  ? 'bg-[var(--ant-color-fill-secondary)] font-medium'
+                  ? 'bg-[var(--muted)] font-medium'
                   : ''
-              } hover:bg-[var(--ant-color-bg-text-hover)]`}
+              } hover:bg-[var(--hover-bg)]`}
               onClick={() => handleAssistantSelect(option.id)}
             >
               <span className="flex size-5 shrink-0 items-center justify-center text-sm">
@@ -366,7 +366,7 @@ export const ChatConversationControls: React.FC<
               </span>
               <span className="min-w-0 flex-1 truncate">{option.name}</span>
               {isCurrent ? (
-                <span className="shrink-0 text-xs text-[var(--ant-color-primary)]">
+                <span className="shrink-0 text-xs text-[var(--primary)]">
                   ✓
                 </span>
               ) : null}

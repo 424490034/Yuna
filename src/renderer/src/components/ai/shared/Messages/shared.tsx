@@ -94,13 +94,13 @@ export const MenubarContainer = styled.div`
   }
 `;
 
-// info 代码块容器
+// info 代码块容器（背景用 muted 中性色，保证两套主题下头部文字对比度）
 export const CodeBlockContainer = styled.div`
   position: relative;
   margin: 8px 0;
   border-radius: 10px;
   overflow: hidden;
-  background: var(--text-color);
+  background: var(--muted);
   border: 0.5px solid var(--border-color);
 `;
 
@@ -200,7 +200,7 @@ export const ScrollToBottomButton = styled.button`
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 1px 5px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 1px 5px var(--shadow-color);
 
   &:hover {
     background: var(--background-secondary);

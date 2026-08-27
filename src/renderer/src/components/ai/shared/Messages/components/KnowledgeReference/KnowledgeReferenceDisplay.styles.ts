@@ -60,6 +60,6 @@ export const KnowledgeRefLabel = styled.span`
 export const ScoreBadge = styled.span<{ $score: number }>`
   font-size: ${FontSize.XSmall};
   font-weight: ${FontWeight.SemiBold};
-  color: ${({ $score }) => ($score >= 0.7 ? 'var(--success-color, #52c41a)' : $score >= 0.4 ? 'var(--warning-color, #faad14)' : 'var(--text-secondary)')};
+  color: ${({ $score }) => ($score >= 0.7 ? 'var(--success)' : $score >= 0.4 ? 'var(--warning)' : 'var(--text-secondary)')};
   flex-shrink: 0;
 `;

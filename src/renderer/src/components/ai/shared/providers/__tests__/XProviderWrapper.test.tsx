@@ -15,12 +15,24 @@ jest.mock('@ant-design/x', () => ({
   XProvider: mockXProvider,
 }));
 
+// info App stub：提供 useApp 返回的 modal/message（StaticFeedbackBinder 消费）
+const MockAntdApp = Object.assign(
+  ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+  {
+    useApp: () => ({
+      modal: {},
+      message: {},
+    }),
+  },
+);
+
 jest.mock('antd', () => ({
   ConfigProvider: mockConfigProvider,
   theme: {
     darkAlgorithm: 'dark',
     defaultAlgorithm: 'default',
   },
+  App: MockAntdApp,
 }));
 
 // info Mock useAiSharedThemeContext — 默认浅色主题
@@ -31,6 +43,9 @@ const mockUseAiSharedThemeContext = jest.fn(() => ({
 }));
 
 jest.mock('../AiSharedThemeProvider', () => ({
+  // info 主色输出与真实实现保持同源（浅色 hsl(217 91% 59%) / 深色 hsl(217 91% 65%)）
+  getAiSharedPrimaryColor: (isDark: boolean) =>
+    `hsl(217 91% ${isDark ? 65 : 59}%)`,
   useAiSharedThemeContext: () => mockUseAiSharedThemeContext(),
 }));
 
@@ -124,7 +139,8 @@ describe('测试 XProviderWrapper 组件', () => {
     const props = mockXProvider.mock.calls[0][0] as Record<string, unknown>;
     expect(props.theme).toMatchObject({
       token: expect.objectContaining({
-        colorPrimary: '#2c68ff',
+        // info 浅色主题主色与 CSS 变量 --primary 同源
+        colorPrimary: 'hsl(217 91% 59%)',
       }),
     });
     expect(props).toHaveProperty('children');

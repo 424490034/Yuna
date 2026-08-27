@@ -26,7 +26,7 @@ const ActionBarContainer = styled.div`
   background: var(--card);
   border: 0.5px solid var(--border-color);
   border-radius: 99px;
-  box-shadow: 0 1px 5px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 1px 5px var(--shadow-color);
   z-index: 10;
 `;
 

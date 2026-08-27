@@ -28,16 +28,17 @@ const DiffContent = styled.div`
   overflow-x: auto;
 `;
 
+// info 差异行（新增/删除行底色与文字取自主题状态色）
 const DiffLine = styled.div<{ type?: 'add' | 'remove' | 'context' }>`
   padding: 0 12px;
   white-space: pre;
   background: ${(props) =>
-    props.type === 'add' ? 'rgba(40, 167, 69, 0.1)' :
-    props.type === 'remove' ? 'rgba(220, 53, 69, 0.1)' :
+    props.type === 'add' ? 'var(--success-bg)' :
+    props.type === 'remove' ? 'var(--error-bg)' :
     'transparent'};
   color: ${(props) =>
-    props.type === 'add' ? '#28a745' :
-    props.type === 'remove' ? '#dc3545' :
+    props.type === 'add' ? 'var(--success)' :
+    props.type === 'remove' ? 'var(--error)' :
     'var(--text-primary)'};
 `;
 

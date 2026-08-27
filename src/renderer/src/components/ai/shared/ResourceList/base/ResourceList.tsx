@@ -526,7 +526,7 @@ const ItemActionElement = styled.button<{ $danger?: boolean }>`
   border: none;
   background-color: transparent;
   color: ${({ $danger }) =>
-    $danger ? 'var(--text-red)' : 'color-mix(in srgb, var(--sidebar-foreground) 70%, transparent)'};
+    $danger ? 'var(--error)' : 'color-mix(in srgb, var(--sidebar-foreground) 70%, transparent)'};
   cursor: pointer;
   font-size: ${FontSize.XSmall};
   flex-shrink: 0;
@@ -542,7 +542,7 @@ const ItemActionElement = styled.button<{ $danger?: boolean }>`
   &:hover {
     background-color: var(--sidebar-accent);
     color: ${({ $danger }) =>
-      $danger ? 'var(--text-red)' : 'var(--sidebar-foreground)'};
+      $danger ? 'var(--error)' : 'var(--sidebar-foreground)'};
   }
 `;
 

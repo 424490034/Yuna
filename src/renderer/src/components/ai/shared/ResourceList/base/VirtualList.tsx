@@ -79,7 +79,7 @@ const GroupFooterWrapper = styled.div`
 // info 拖拽预览容器 - 半透明、带阴影、圆角
 const DragOverlayWrapper = styled.div`
   opacity: 0.8;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  box-shadow: 0 4px 12px var(--shadow-color);
   border-radius: 6px;
 `;
 

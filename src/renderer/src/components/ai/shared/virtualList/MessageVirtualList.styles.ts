@@ -59,7 +59,7 @@ export const ScrollToBottomBtn = styled.button`
   background-color: var(--card);
   color: var(--text-primary);
   cursor: pointer;
-  box-shadow: 0 1px 5px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 1px 5px var(--shadow-color);
   backdrop-filter: blur(4px);
   transition:
     background-color 0.2s ease-out,
@@ -69,7 +69,7 @@ export const ScrollToBottomBtn = styled.button`
   &:hover {
     background-color: var(--card);
     color: var(--text-primary);
-    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+    box-shadow: 0 4px 12px var(--shadow-color);
   }
 
   & svg {

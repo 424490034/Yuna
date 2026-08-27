@@ -5,6 +5,8 @@
 import { useEffect, useMemo } from 'react';
 import { XProvider } from '@ant-design/x';
 import { App as AntdApp, ConfigProvider, theme as antdTheme } from 'antd';
+// info 主题主色出口（保证 antd token 与 CSS 变量 --primary 同源）
+import { getAiSharedPrimaryColor } from './AiSharedThemeProvider';
 import type { ThemeConfig } from 'antd';
 import type { ReactNode } from 'react';
 import { Theme } from '../../../../consts/theme';
@@ -42,18 +44,18 @@ export const XProviderWrapper: React.FC<XProviderWrapperProps> = ({ children }) 
     [theme],
   );
 
-  // info 动态构建主题配置：algorithm 会让 antd/x 组件自动适配深浅色
+  // info 动态构建主题配置：algorithm 让 antd/x 组件自动适配深浅色，主色与 CSS 变量同源
   const themeConfig = useMemo<ThemeConfig>(
     () => ({
       algorithm,
       token: {
-        // info 主色保持一致
-        colorPrimary: '#2c68ff',
+        // info 主色保持一致（源自 AiSharedThemeProvider 主色基准分量）
+        colorPrimary: getAiSharedPrimaryColor(theme === Theme.Dark),
         // info 圆角
         borderRadius: 8,
       },
     }),
-    [algorithm],
+    [algorithm, theme],
   );
 
   return (

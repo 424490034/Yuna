@@ -76,7 +76,7 @@ export const XBubble: React.FC<XBubbleProps> = ({
           backgroundColor: 'var(--primary)',
           color: '#ffffff',
           padding: '10px 14px',
-          boxShadow: '0 2px 6px rgba(0, 0, 0, 0.2)',
+          boxShadow: '0 2px 6px var(--shadow-color)',
         } as React.CSSProperties,
         avatar: avatarStyle,
       };
@@ -86,7 +86,7 @@ export const XBubble: React.FC<XBubbleProps> = ({
         backgroundColor: 'var(--card)',
         border: '1px solid var(--border)',
         padding: '10px 14px',
-        boxShadow: '0 2px 8px rgba(0, 0, 0, 0.06)',
+        boxShadow: '0 2px 8px var(--shadow-color)',
       } as React.CSSProperties,
       avatar: avatarStyle,
     };

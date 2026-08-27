@@ -103,7 +103,7 @@ export const MessageHeader: React.FC<MessageHeaderProps> = ({
     message.role === 'user'
       ? { backgroundColor: 'var(--primary)', color: '#fff' }
       : {
-          backgroundColor: 'var(--tag-default-bg)',
+          backgroundColor: 'var(--background-secondary)',
           color: 'var(--text-primary)',
         };
 

@@ -43,7 +43,7 @@ const ScrollButton = styled.button`
   cursor: pointer;
   opacity: 0;
   transition: opacity 0.2s;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 2px 6px var(--shadow-color);
   padding: 0;
   font-size: 12px;
 

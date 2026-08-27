@@ -48,6 +48,14 @@ const AiSharedThemeContext = createContext<AiSharedThemeContextType>(
   InitialAiSharedThemeContext,
 );
 
+// info 主色 HSL 基准分量（唯一来源：buildCssVars 与 getAiSharedPrimaryColor 共用）
+const PRIMARY_H = 217;
+const PRIMARY_S = 91;
+
+// info 输出与 shared 主题主色一致的 antd colorPrimary（供 ConfigProvider token 使用）
+export const getAiSharedPrimaryColor = (isDark: boolean): string =>
+  `hsl(${PRIMARY_H} ${PRIMARY_S}% ${isDark ? 65 : 59}%)`;
+
 /**
  * 根据主题计算 CSS 变量集。
  *
@@ -59,9 +67,9 @@ const AiSharedThemeContext = createContext<AiSharedThemeContextType>(
  * 覆盖 ChatShell 三栏 + ResourceList + RightPanel + Messages 全部消费点。
  */
 function buildCssVars(isDark: boolean): CSSProperties {
-  // info 主色 HSL 分量（用于构造各种完整值）
-  const primaryH = 217;
-  const primaryS = 91;
+  // info 主色亮度分量（暗色提亮、亮色压深）
+  const primaryH = PRIMARY_H;
+  const primaryS = PRIMARY_S;
   const primaryL = isDark ? 65 : 59;
   const primaryFull = `hsl(${primaryH} ${primaryS}% ${primaryL}%)`;
 
@@ -112,11 +120,15 @@ function buildCssVars(isDark: boolean): CSSProperties {
     '--sidebar-foreground': isDark ? 'hsl(220 15% 90%)' : 'hsl(220 15% 20%)',
     '--sidebar-background': isDark ? 'hsl(220 15% 9%)' : 'hsl(220 15% 97%)',
     '--sidebar-accent': isDark ? 'hsl(220 15% 16%)' : 'hsl(220 20% 92%)',
-    '--sidebar-accent-foreground': isDark ? 'hsl(220 15% 95%)' : 'hsl(220 15% 15%)',
+    '--sidebar-accent-foreground': isDark
+      ? 'hsl(220 15% 95%)'
+      : 'hsl(220 15% 15%)',
     '--sidebar-border': isDark ? 'hsl(220 15% 22%)' : 'hsl(220 15% 88%)',
     '--sidebar-ring': primaryFull,
     '--sidebar-primary': primaryFull,
-    '--sidebar-primary-foreground': isDark ? 'hsl(220 15% 6%)' : 'hsl(0 0% 100%)',
+    '--sidebar-primary-foreground': isDark
+      ? 'hsl(220 15% 6%)'
+      : 'hsl(0 0% 100%)',
     '--sidebar-active-bg': isDark ? 'hsl(220 15% 16%)' : 'hsl(220 20% 92%)',
     '--sidebar-active-border': primaryFull,
 
@@ -137,23 +149,62 @@ function buildCssVars(isDark: boolean): CSSProperties {
 
     // info 状态色背景（低透明度，用于节点/标签底色）
     '--error-bg': isDark ? 'hsla(0 72% 60% / 0.12)' : 'hsla(0 84% 60% / 0.10)',
-    '--warning-bg': isDark ? 'hsla(38 92% 55% / 0.12)' : 'hsla(38 92% 45% / 0.10)',
-    '--info-bg': isDark ? 'hsla(217 91% 65% / 0.10)' : 'hsla(217 91% 59% / 0.08)',
-    '--success-bg': isDark ? 'hsla(142 71% 45% / 0.10)' : 'hsla(142 71% 40% / 0.08)',
-    '--purple-bg': isDark ? 'hsla(271 81% 66% / 0.10)' : 'hsla(271 81% 56% / 0.08)',
+    '--warning-bg': isDark
+      ? 'hsla(38 92% 55% / 0.12)'
+      : 'hsla(38 92% 45% / 0.10)',
+    '--info-bg': isDark
+      ? 'hsla(217 91% 65% / 0.10)'
+      : 'hsla(217 91% 59% / 0.08)',
+    '--success-bg': isDark
+      ? 'hsla(142 71% 45% / 0.10)'
+      : 'hsla(142 71% 40% / 0.08)',
+    '--purple-bg': isDark
+      ? 'hsla(271 81% 66% / 0.10)'
+      : 'hsla(271 81% 56% / 0.08)',
 
     // info 透明色阶
-    '--edge-white-alpha-82': isDark ? 'rgba(255,255,255,0.82)' : 'rgba(0,0,0,0.82)',
-    '--edge-white-alpha-55': isDark ? 'rgba(255,255,255,0.55)' : 'rgba(0,0,0,0.55)',
-    '--edge-white-alpha-45': isDark ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.45)',
-    '--edge-white-alpha-20': isDark ? 'rgba(255,255,255,0.20)' : 'rgba(0,0,0,0.20)',
-    '--edge-white-alpha-10': isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.10)',
-    '--edge-white-alpha-08': isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)',
-    '--edge-white-alpha-06': isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)',
+    '--edge-white-alpha-82': isDark
+      ? 'rgba(255,255,255,0.82)'
+      : 'rgba(0,0,0,0.82)',
+    '--edge-white-alpha-55': isDark
+      ? 'rgba(255,255,255,0.55)'
+      : 'rgba(0,0,0,0.55)',
+    '--edge-white-alpha-45': isDark
+      ? 'rgba(255,255,255,0.45)'
+      : 'rgba(0,0,0,0.45)',
+    '--edge-white-alpha-20': isDark
+      ? 'rgba(255,255,255,0.20)'
+      : 'rgba(0,0,0,0.20)',
+    '--edge-white-alpha-10': isDark
+      ? 'rgba(255,255,255,0.10)'
+      : 'rgba(0,0,0,0.10)',
+    '--edge-white-alpha-08': isDark
+      ? 'rgba(255,255,255,0.08)'
+      : 'rgba(0,0,0,0.08)',
+    '--edge-white-alpha-06': isDark
+      ? 'rgba(255,255,255,0.06)'
+      : 'rgba(0,0,0,0.06)',
 
     // info 滚动条
     '--scrollbar-thumb': isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.18)',
-    '--scrollbar-thumb-hover': isDark ? 'rgba(255,255,255,0.32)' : 'rgba(0,0,0,0.28)',
+    '--scrollbar-thumb-hover': isDark
+      ? 'rgba(255,255,255,0.32)'
+      : 'rgba(0,0,0,0.28)',
+
+    // info 浮层投影色（暗色加深、亮色保持浅灰蓝）
+    '--shadow-color': isDark ? 'rgba(0, 0, 0, 0.45)' : 'rgba(15, 23, 42, 0.08)',
+
+    // info 四级文本色（最弱层级：时间戳、编号、来源标签）
+    '--text-quaternary': isDark ? 'hsl(220 10% 45%)' : 'hsl(220 10% 70%)',
+
+    // info 三级背景（次级背景之上更弱一档，用于标签底色）
+    '--background-tertiary': isDark ? 'hsl(220 15% 20%)' : 'hsl(220 15% 91%)',
+
+    // info 主色派生态（hover 加深/提亮 + 聚焦投影）
+    '--primary-hover': isDark
+      ? `hsl(${primaryH} ${primaryS}% ${Math.min(primaryL + 10, 92)}%)`
+      : `hsl(${primaryH} ${primaryS}% ${Math.max(primaryL - 6, 20)}%)`,
+    '--primary-shadow': `hsla(${primaryH} ${primaryS}% ${primaryL}% / 0.2)`,
 
     // info 常量
     '--white': '#ffffff',
@@ -219,9 +270,7 @@ export const AiSharedThemeProvider: React.FC<AiSharedThemeProviderProps> = ({
         el.classList.remove('theme-transition');
       }, THEME_TRANSITION_DURATION + 50); // 略长于 transition 时长，确保动画完整
     }
-    updateThemeStorage(
-      theme === Theme.Dark ? Theme.White : Theme.Dark,
-    );
+    updateThemeStorage(theme === Theme.Dark ? Theme.White : Theme.Dark);
   }, [theme, updateThemeStorage]);
 
   // info 计算主题类名

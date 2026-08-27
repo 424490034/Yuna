@@ -354,12 +354,12 @@ export const ComposerToolbarShortcuts: React.FC<ComposerToolbarShortcutsProps> =
             return (
               <div
                 key={row.id}
-                className="flex h-8 items-center gap-1.5 rounded-md px-1.5 hover:bg-[var(--ant-color-bg-text-hover)]"
+                className="flex h-8 items-center gap-1.5 rounded-md px-1.5 hover:bg-[var(--hover-bg)]"
               >
-                <span className="flex size-5 shrink-0 cursor-grab items-center justify-center text-[var(--ant-color-text-quaternary)]">
+                <span className="flex size-5 shrink-0 cursor-grab items-center justify-center text-[var(--text-quaternary)]">
                   <MenuOutlined className="text-xs" />
                 </span>
-                <span className="flex size-5 shrink-0 items-center justify-center text-[var(--ant-color-text-secondary)]">
+                <span className="flex size-5 shrink-0 items-center justify-center text-[var(--text-secondary)]">
                   {candidate.icon}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-sm">{candidate.label}</span>
@@ -373,11 +373,11 @@ export const ComposerToolbarShortcuts: React.FC<ComposerToolbarShortcutsProps> =
             );
           })}
         </div>
-        <div className="mx-1.5 mt-1 border-t border-[var(--ant-color-border-secondary)] pt-1">
+        <div className="mx-1.5 mt-1 border-t border-[var(--border-subtle)] pt-1">
           <Button
             type="text"
             size="small"
-            className="h-7 w-full justify-start px-1.5 text-sm text-[var(--ant-color-text-secondary)] hover:text-[var(--ant-color-text)]"
+            className="h-7 w-full justify-start px-1.5 text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             disabled={isDefault}
             onClick={resetPinnedIds}
             icon={<UndoOutlined className="text-xs" />}
@@ -417,7 +417,7 @@ export const ComposerToolbarShortcuts: React.FC<ComposerToolbarShortcutsProps> =
               type="text"
               size="small"
               className={
-                shortcut.active ? 'bg-[var(--ant-color-fill-secondary)]' : ''
+                shortcut.active ? 'bg-[var(--muted)]' : ''
               }
               aria-label={typeof shortcut.label === 'string' ? shortcut.label : undefined}
               disabled={!blockedByMissingModel && shortcut.disabled}

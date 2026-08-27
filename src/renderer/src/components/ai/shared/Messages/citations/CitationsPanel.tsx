@@ -5,6 +5,8 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { Input, Empty } from 'antd';
 import { LinkOutlined, RobotOutlined, UserOutlined, DatabaseOutlined } from '@ant-design/icons';
 import { Drawer } from '../../../../../components/Drawer';
+// info 局部主题上下文（获取主题类名，供 Drawer Portal 携带以解析 CSS 变量）
+import { useAiSharedThemeContext } from '../../../providers/AiSharedThemeProvider';
 import type { CitationsPanelProps, NormalizedCitation, CitationGroup } from './types';
 import {
   PanelWrapper,
@@ -128,6 +130,9 @@ export const CitationsPanel: React.FC<CitationsPanelProps> = ({
   // info 搜索文本状态
   const [searchText, setSearchText] = useState('');
 
+  // info 主题类名（供 Drawer Portal 解析主题 CSS 变量）
+  const { themeClassName } = useAiSharedThemeContext();
+
   // info 过滤后的引用组
   const filteredGroups = useMemo(
     () => filterGroupsBySearch(groups, searchText),
@@ -155,6 +160,9 @@ export const CitationsPanel: React.FC<CitationsPanelProps> = ({
       open={visible}
       onClose={onClose}
       width={480}
+      rootClassName={themeClassName}
+      titleColor="var(--text-primary)"
+      selectionBg="var(--primary)"
     >
       <PanelWrapper>
         {/* 搜索框 */}
