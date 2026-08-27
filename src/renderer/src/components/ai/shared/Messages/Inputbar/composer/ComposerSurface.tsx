@@ -418,13 +418,13 @@ const SendButton = styled.button<{ disabled?: boolean }>`
   justify-content: center;
   border-radius: 50%;
   border: none;
-  background: ${({ disabled }) => (disabled ? 'var(--bg-tertiary, rgba(0,0,0,0.04))' : 'var(--primary, #1677ff)')};
+  background: ${({ disabled }) => (disabled ? 'var(--muted, rgba(0,0,0,0.04))' : 'var(--primary, #1677ff)')};
   color: ${({ disabled }) => (disabled ? 'var(--text-tertiary, rgba(0,0,0,0.25))' : '#fff')};
   cursor: ${({ disabled }) => (disabled ? 'not-allowed' : 'pointer')};
   transition: background-color 0.2s, color 0.2s;
 
   &:hover {
-    background: ${({ disabled }) => (disabled ? 'var(--bg-tertiary, rgba(0,0,0,0.04))' : 'var(--primary-hover, #4096ff)')};
+    background: ${({ disabled }) => (disabled ? 'var(--muted, rgba(0,0,0,0.04))' : 'var(--primary-hover, #4096ff)')};
   }
 `;
 
@@ -1559,8 +1559,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
                 whiteSpace: 'nowrap',
                 color:
                   text.length >= maxLength
-                    ? 'var(--color-error, #ff4d4f)'
-                    : 'var(--color-text-tertiary, rgba(0,0,0,0.35))',
+                    ? 'var(--error, #ff4d4f)'
+                    : 'var(--text-tertiary, rgba(0,0,0,0.35))',
               }}
               title={text.length >= maxLength ? `已达到最大长度 ${maxLength}` : undefined}
             >

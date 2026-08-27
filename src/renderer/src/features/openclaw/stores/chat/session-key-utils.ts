@@ -9,6 +9,31 @@ import type { ChatSession } from './types';
 
 const CHANNEL_SESSION_SEGMENTS = new Set<string>(Object.keys(CHANNEL_NAMES));
 const NON_USER_SESSION_LABELS = new Set(['clawx', 'main']);
+// info 子智能体 ID 前缀（ID 本身含冒号，如 builtin:search / custom:slug，解析 session key 需拼回完整 ID）
+const SUBAGENT_ID_PREFIXES = new Set(['builtin', 'custom']);
+
+/**
+ * 从 session key（agent:<agentId>:<sessionPart>）解析 Agent ID。
+ * 子智能体 ID 含冒号，不能简单 split(':')[1]；
+ * 识别 builtin/custom 前缀时拼回完整 ID（如 agent:builtin:search:main → builtin:search）。
+ */
+export function getAgentIdFromSessionKey(sessionKey: string): string {
+  if (!sessionKey.startsWith('agent:')) return 'main';
+  const parts = sessionKey.split(':');
+  const first = parts[1] || 'main';
+  if (SUBAGENT_ID_PREFIXES.has(first) && parts[2]) {
+    return `${first}:${parts[2]}`;
+  }
+  return first;
+}
+
+/**
+ * 从 session key 解析规范化前缀（agent:<agentId>），用于同一 Agent 下新建会话保持归属。
+ */
+export function getCanonicalPrefixFromSessionKey(sessionKey: string): string | null {
+  if (!sessionKey.startsWith('agent:')) return null;
+  return `agent:${getAgentIdFromSessionKey(sessionKey)}`;
+}
 
 function stripHeartbeatSentinel(value: string | undefined): string {
   return (value ?? '').replaceAll(OPENCLAW_HEARTBEAT_POLL_SENTINEL, '').trim();

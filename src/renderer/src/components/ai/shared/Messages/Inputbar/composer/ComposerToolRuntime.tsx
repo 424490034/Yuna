@@ -235,7 +235,15 @@ export const ComposerToolRuntimeHost: React.FC<
         t: IDENTITY_TRANSLATE,
       } as ToolRenderContext<S, A>;
     },
-    [getLauncherApiForTool, model, provider, scope, session, toolActions, toolState],
+    [
+      getLauncherApiForTool,
+      model,
+      provider,
+      scope,
+      session,
+      toolActions,
+      toolState,
+    ],
   );
 
   // info 工具运行时条目
@@ -656,14 +664,14 @@ const MenuButton = styled.button`
   border-radius: 9999px;
   border: none;
   background: transparent;
-  color: rgba(0, 0, 0, 0.45);
+  color: var(--text-tertiary, hsl(220 10% 65%));
   cursor: pointer;
   transition:
     background-color 0.2s,
     color 0.2s;
 
   &:hover {
-    background-color: rgba(0, 0, 0, 0.04);
-    color: rgba(0, 0, 0, 0.88);
+    background-color: var(--hover-bg, hsl(220 20% 92%));
+    color: var(--card-foreground, hsl(220 15% 15%));
   }
 `;

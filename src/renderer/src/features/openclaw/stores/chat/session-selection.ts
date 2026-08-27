@@ -1,12 +1,9 @@
 import { isCronSessionKey } from './cron-session-utils';
-import { isChannelSessionKey } from './session-key-utils';
+import {
+  getAgentIdFromSessionKey,
+  isChannelSessionKey,
+} from './session-key-utils';
 import type { ChatSession } from './types';
-
-function getAgentIdFromSessionKey(sessionKey: string): string {
-  if (!sessionKey.startsWith('agent:')) return 'main';
-  const [, agentId] = sessionKey.split(':');
-  return agentId || 'main';
-}
 
 function sortByUpdatedAtDesc(sessions: ChatSession[]): ChatSession[] {
   return [...sessions].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));

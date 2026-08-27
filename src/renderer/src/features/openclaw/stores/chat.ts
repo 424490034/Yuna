@@ -18,6 +18,8 @@ import {
 } from './chat/session-catalog';
 import {
   findHiddenOpenClawHeartbeatSession,
+  getAgentIdFromSessionKey,
+  getCanonicalPrefixFromSessionKey,
   isClawXDesktopSessionKey,
   isOpenClawHeartbeatOnlySession,
   shouldIncludeSessionInSidebarList,
@@ -260,21 +262,9 @@ async function fetchSessionLabelSummaries(sessionKeys: string[]): Promise<Sessio
   return Array.isArray(response?.summaries) ? response.summaries : [];
 }
 
-function getCanonicalPrefixFromSessionKey(sessionKey: string): string | null {
-  if (!sessionKey.startsWith('agent:')) return null;
-  const parts = sessionKey.split(':');
-  if (parts.length < 2) return null;
-  return `${parts[0]}:${parts[1]}`;
-}
-
 function getCanonicalPrefixFromSessions(sessions: ChatSession[]): string | null {
   const canonical = sessions.find((session) => session.key.startsWith('agent:'))?.key;
   return canonical ? getCanonicalPrefixFromSessionKey(canonical) : null;
-}
-
-function getAgentIdFromSessionKey(sessionKey: string): string {
-  if (!sessionKey.startsWith('agent:')) return 'main';
-  return sessionKey.split(':')[1] || 'main';
 }
 
 function ensureSessionEntry(

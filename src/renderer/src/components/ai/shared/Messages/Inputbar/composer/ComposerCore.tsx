@@ -5,7 +5,20 @@
 
 import type React from 'react';
 import { useLayoutEffect, useRef } from 'react';
+import styled from 'styled-components';
 import { useActiveComposerOverride } from './ComposerContext';
+
+// info 覆盖层卡片容器（复用 ComposerSurface 输入栏的视觉风格）
+const OverrideCard = styled.div`
+  position: relative;
+  width: 100%;
+  border-radius: 20px;
+  border: 0.5px solid var(--border-color, rgba(0, 0, 0, 0.08));
+  box-shadow: 0 1px 3px var(--shadow-color, rgba(0, 0, 0, 0.04));
+  padding: 12px 12px 8px;
+  margin-bottom: 12px;
+  background-color: var(--card, #fff);
+`;
 
 // info ComposerCore Props
 interface ComposerCoreProps {
@@ -96,14 +109,13 @@ export default function ComposerCore({ fallback, className: _className }: Compos
 
       {/* info 覆盖层 */}
       {activeOverride ? (
-        <div
+        <OverrideCard
           key={activeOverride.id}
           data-composer-override-layer=""
           data-composer-active-layer=""
-          className="relative w-full"
         >
           {activeOverride.render({})}
-        </div>
+        </OverrideCard>
       ) : null}
     </div>
   );

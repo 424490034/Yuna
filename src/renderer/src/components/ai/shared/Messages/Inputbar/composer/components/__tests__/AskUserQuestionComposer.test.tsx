@@ -1,67 +1,147 @@
-import { render, screen, cleanup } from '@testing-library/react';
+// info AskUserQuestionComposer 分步问答交互测试
+import { fireEvent, render, screen } from '@testing-library/react';
+import React from 'react';
+
 import { AskUserQuestionComposer } from '../AskUserQuestionComposer';
 
-// info 每个用例结束后清理 DOM，避免跨用例文本累积导致查询冲突
-afterEach(cleanup);
+// info 构造多问题样例数据
+const multiQuestions = [
+  {
+    header: '修复范围',
+    question: '采用哪种修复范围？',
+    answers: ['完整修复', '仅补卡片容器'],
+  },
+  {
+    header: '验证方式',
+    question: '如何验证效果？',
+    answers: ['CDP 实测', '单测覆盖'],
+  },
+];
 
 describe('AskUserQuestionComposer', () => {
-  it('should render null when no pending question', () => {
+  // info 空问题列表不渲染
+  it('renders nothing when no pendingQuestion', () => {
     const { container } = render(
-      <AskUserQuestionComposer pendingQuestion={null} onAnswer={jest.fn()} />,
+      <AskUserQuestionComposer pendingQuestion={null} onSubmitAll={jest.fn()} onCancel={jest.fn()} />,
     );
-    expect(container.innerHTML).toBe('');
+    expect(container).toBeEmptyDOMElement();
   });
 
-  it('should render question UI when pending', () => {
+  // info 单问题：展示进度 1 of 1 与选项
+  it('renders single question with progress indicator', () => {
     render(
       <AskUserQuestionComposer
-        pendingQuestion={{ question: 'What is your name?', answers: ['Alice', 'Bob'] }}
-        onAnswer={jest.fn()}
+        pendingQuestion={{ header: 'H1', question: 'Q1?', answers: ['A1', 'A2'] }}
+        onSubmitAll={jest.fn()}
+        onCancel={jest.fn()}
       />,
     );
-    expect(screen.getByText('What is your name?')).toBeInTheDocument();
+    expect(screen.getByText('1 of 1')).toBeInTheDocument();
+    expect(screen.getByText('A1')).toBeInTheDocument();
+    expect(screen.getByText('A2')).toBeInTheDocument();
   });
 
-  it('should render all questions in multi-question mode', () => {
+  // info 多问题：初始只显示第一题与总进度
+  it('renders first question only with total progress for multi questions', () => {
     render(
       <AskUserQuestionComposer
-        pendingQuestions={[
-          {
-            header: '平台',
-            question: '选择平台？',
-            answers: ['Windows', 'macOS'],
-          },
-          {
-            header: '模式',
-            question: '选择模式？',
-            answers: ['快速', '深度'],
-          },
-        ]}
-        onAnswer={jest.fn()}
+        pendingQuestions={multiQuestions}
+        onSubmitAll={jest.fn()}
+        onCancel={jest.fn()}
       />,
     );
-    expect(screen.getByText('[平台] 选择平台？')).toBeInTheDocument();
-    expect(screen.getByText('[模式] 选择模式？')).toBeInTheDocument();
+    expect(screen.getByText('1 of 2')).toBeInTheDocument();
+    expect(screen.getByText(/采用哪种修复范围/)).toBeInTheDocument();
+    expect(screen.queryByText(/如何验证效果/)).not.toBeInTheDocument();
   });
 
-  it('should pass question index when answering in multi-question mode', () => {
-    const onAnswer = jest.fn();
-    const { container } = render(
+  // info 第一题点选后自动前进到第二题，第二题（末题）点选触发整体提交且携带全部答案
+  it('advances after answering and submits all answers on last question', () => {
+    const onSubmitAll = jest.fn();
+    render(
       <AskUserQuestionComposer
-        pendingQuestions={[
-          { header: '平台', question: '选择平台？', answers: ['Windows', 'macOS'] },
-          { header: '模式', question: '选择模式？', answers: ['快速', '深度'] },
-        ]}
-        onAnswer={onAnswer}
+        pendingQuestions={multiQuestions}
+        onSubmitAll={onSubmitAll}
+        onCancel={jest.fn()}
       />,
     );
-    // info 第 1 个问题 2 个选项 + 第 2 个问题 2 个选项 = 4 个按钮
-    const buttons = container.querySelectorAll('button');
-    expect(buttons.length).toBe(4);
-    // info 点击第 2 个问题（索引 1）的选项按钮
-    buttons[3].click();
-    // info 多问题模式下回调携带问题索引 1（文本字节匹配依赖终端编码，此处只验证索引）
-    expect(onAnswer).toHaveBeenCalledTimes(1);
-    expect(onAnswer.mock.calls[0][1]).toBe(1);
+    fireEvent.click(screen.getByText('完整修复'));
+    expect(screen.getByText('2 of 2')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('单测覆盖'));
+    expect(onSubmitAll).toHaveBeenCalledTimes(1);
+    expect(onSubmitAll).toHaveBeenCalledWith({ 0: '完整修复', 1: '单测覆盖' });
+  });
+
+  // info 回退修改已答题目后，末题提交携带最新答案
+  it('supports going back to modify earlier answer before final submit', () => {
+    const onSubmitAll = jest.fn();
+    render(
+      <AskUserQuestionComposer
+        pendingQuestions={multiQuestions}
+        onSubmitAll={onSubmitAll}
+        onCancel={jest.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByText('完整修复'));
+    fireEvent.click(screen.getByLabelText('上一题'));
+    expect(screen.getByText('1 of 2')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('仅补卡片容器'));
+    expect(screen.getByText('2 of 2')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('CDP 实测'));
+    expect(onSubmitAll).toHaveBeenCalledWith({ 0: '仅补卡片容器', 1: 'CDP 实测' });
+  });
+
+  // info 全部答完后底部提交按钮可用并触发提交；未答完时禁用
+  it('enables footer submit only after all questions answered', () => {
+    const onSubmitAll = jest.fn();
+    render(
+      <AskUserQuestionComposer
+        pendingQuestions={multiQuestions}
+        onSubmitAll={onSubmitAll}
+        onCancel={jest.fn()}
+      />,
+    );
+    const submitButton = screen.getByText('提交 ↵').closest('button');
+    expect(submitButton).toBeDisabled();
+    fireEvent.click(screen.getByText('完整修复'));
+    // info 第二题答完会直接自动提交，此处验证提交按钮在第一题后仍未用过大提交路径
+    expect(onSubmitAll).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('单测覆盖'));
+    expect(onSubmitAll).toHaveBeenCalledTimes(1);
+    expect(submitButton).not.toBeDisabled();
+  });
+
+  // info 「其他」输入非空时自动选中其他项，末题回车触发提交并回传自定义文本
+  it('auto-selects other option when typing and submits custom text via enter', () => {
+    const onSubmitAll = jest.fn();
+    render(
+      <AskUserQuestionComposer
+        pendingQuestions={multiQuestions}
+        onSubmitAll={onSubmitAll}
+        onCancel={jest.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByText('完整修复'));
+    const input = screen.getByPlaceholderText('请输入补充内容');
+    fireEvent.change(input, { target: { value: '自定义方案' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSubmitAll).toHaveBeenCalledTimes(1);
+    expect(onSubmitAll).toHaveBeenCalledWith({ 0: '完整修复', 1: '其他' });
+  });
+
+  // info 点击 ✕ 或取消按钮触发 onCancel
+  it('calls onCancel via close icon or cancel button', () => {
+    const onCancel = jest.fn();
+    render(
+      <AskUserQuestionComposer
+        pendingQuestions={multiQuestions}
+        onSubmitAll={jest.fn()}
+        onCancel={onCancel}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText('取消提问'));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText('取消 ESC'));
+    expect(onCancel).toHaveBeenCalledTimes(2);
   });
 });

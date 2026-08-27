@@ -1,25 +1,84 @@
 // info 工具权限请求 Composer 组件
-// info 在 Claude Plan 模式下替换主 Inputbar，展示工具审批 UI
-// info 展示工具名称、参数明细与批准/拒绝操作，满足"审批内容可见可操作"要求
+// info 在 Composer 覆盖层中替换主 Inputbar，展示工具审批 UI
+// info 布局对齐 AskUserQuestionComposer 分步问答卡片：卡片容器 + 头部 + 参数内容 + 右下角操作按钮
 
 import React, { useState } from 'react';
-import { Button, Descriptions, Space, Typography } from 'antd';
+import { Button, Typography } from 'antd';
 import styled from 'styled-components';
 
-// info 参数明细表格（上边距）
-const ArgsDescriptions = styled(Descriptions)`
-  margin-top: 8px;
+// info 根容器卡片（背景使用主题卡片色）
+const Wrapper = styled.div`
+  padding: 16px;
+  border-radius: 12px;
+  border: 0.5px solid var(--border-color, hsl(220 15% 80%));
+  background: var(--card, #ffffff);
 `;
 
-// info 参数值文本（保留换行）
-const ArgText = styled(Typography.Text)`
-  white-space: pre-wrap;
+// info 审批标题
+const ApprovalTitle = styled(Typography.Text)`
   display: block;
+  margin-bottom: 4px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--card-foreground, hsl(220 15% 15%));
 `;
 
-// info 操作按钮区（上边距）
-const ActionSpace = styled(Space)`
-  margin-top: 8px;
+// info 审批副标题（工具名与服务器）
+const ApprovalSubtitle = styled(Typography.Text)`
+  display: block;
+  margin-bottom: 12px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-tertiary, hsl(220 10% 65%));
+`;
+
+// info 参数列表容器
+const ArgsList = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 14px;
+`;
+
+// info 参数行
+const ArgsRow = styled.div`
+  display: flex;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--muted, hsl(220 15% 94%));
+  font-size: 12px;
+  line-height: 18px;
+`;
+
+// info 参数名
+const ArgsKey = styled.span`
+  flex-shrink: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--text-secondary, hsl(220 15% 30%));
+`;
+
+// info 参数值
+const ArgsValue = styled.pre`
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--card-foreground, hsl(220 15% 15%));
+  font-family: inherit;
+`;
+
+// info 底部操作行：右下角按钮组
+const FooterRow = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 `;
 
 // info 待审批工具信息
@@ -35,7 +94,10 @@ export interface PendingApprovalInfo {
 interface PermissionRequestComposerProps {
   pendingApproval: PendingApprovalInfo | null;
   // info 返回 Promise，审批成功后组件由父级移除，失败时组件保留可重试
-  onRespond: (toolCallId: string, action: 'approve' | 'deny') => Promise<unknown>;
+  onRespond: (
+    toolCallId: string,
+    action: 'approve' | 'deny',
+  ) => Promise<unknown>;
 }
 
 // info 将参数值格式化为可读文本（对象/数组 JSON 序列化）
@@ -53,10 +115,9 @@ function formatArgValue(value: unknown): string {
   }
 }
 
-export const PermissionRequestComposer: React.FC<PermissionRequestComposerProps> = ({
-  pendingApproval,
-  onRespond,
-}) => {
+export const PermissionRequestComposer: React.FC<
+  PermissionRequestComposerProps
+> = ({ pendingApproval, onRespond }) => {
   // info 审批提交中的 loading 状态（防止重复点击）
   const [responding, setResponding] = useState(false);
 
@@ -74,38 +135,40 @@ export const PermissionRequestComposer: React.FC<PermissionRequestComposerProps>
   };
 
   return (
-    <div>
-      <Typography.Title level={5}>工具调用审批</Typography.Title>
-      <Typography.Text type="secondary">
-        工具「{pendingApproval.toolName}」（{pendingApproval.serverName}）请求执行权限
-      </Typography.Text>
+    <Wrapper>
+      <ApprovalTitle strong>工具调用审批</ApprovalTitle>
+      <ApprovalSubtitle>
+        工具「{pendingApproval.toolName}」（{pendingApproval.serverName}
+        ）请求执行权限
+      </ApprovalSubtitle>
       {argsEntries.length > 0 && (
-        <ArgsDescriptions column={1} size="small" bordered>
+        <ArgsList>
           {argsEntries.map(([key, value]) => (
-            <Descriptions.Item key={key} label={key}>
-              <ArgText code>{formatArgValue(value)}</ArgText>
-            </Descriptions.Item>
+            <ArgsRow key={key}>
+              <ArgsKey title={key}>{key}</ArgsKey>
+              <ArgsValue>{formatArgValue(value)}</ArgsValue>
+            </ArgsRow>
           ))}
-        </ArgsDescriptions>
+        </ArgsList>
       )}
-      <ActionSpace>
+      <FooterRow>
+        <Button
+          size="small"
+          disabled={responding}
+          onClick={() => handleRespond('deny')}
+        >
+          拒绝执行 ESC
+        </Button>
         <Button
           type="primary"
+          size="small"
           loading={responding}
           disabled={responding}
           onClick={() => handleRespond('approve')}
         >
-          允许
+          允许执行 ↵
         </Button>
-        <Button
-          danger
-          loading={responding}
-          disabled={responding}
-          onClick={() => handleRespond('deny')}
-        >
-          拒绝
-        </Button>
-      </ActionSpace>
-    </div>
+      </FooterRow>
+    </Wrapper>
   );
 };

@@ -66,23 +66,30 @@ export function useToolApprovalComposerOverrides({
           render: () => (
             <AskUserQuestionComposer
               pendingQuestions={pendingQuestions}
-              onAnswer={(answerLabel, questionIndex = 0) => {
-                // info 用户答案回传为 { answers: { question_N: 选项索引 } }
-                // info 后端 buildContinueMessageFromDecision 按索引解析选项文本（支持 1-4 个问题）
-                const optionIndex = pendingQuestions[questionIndex]?.answers.findIndex(
-                  (label) => label === answerLabel,
-                ) ?? -1;
-                approveApproval(approval.approvalId, {
+              onSubmitAll={(answerDrafts) => {
+                // info 分步问答完成后一次性提交：答案草稿为「选项文本 或 其他自定义文本」
+                // info 后端 buildContinueMessageFromDecision 按索引解析选项文本，无法解析时回显原值（支持 1-4 个问题）
+                const answers: Record<string, string> = {};
+                Object.entries(answerDrafts).forEach(([key, answerLabel]) => {
+                  const questionIndex = Number(key);
+                  const optionIndex = pendingQuestions[questionIndex]?.answers.findIndex(
+                    (label) => label === answerLabel,
+                  ) ?? -1;
                   // info 同时回传 questions（原始问题）与 answers（用户选择）
                   // info 后端 buildContinueMessage(decisions) 需要从 updatedInput.questions 读取问题文本，
                   // info 否则 continueConversation 路径下用户答案会丢失（SSE 路径从 toolArgs 读取不受影响）
-                  questions: approval.toolArgs?.questions,
-                  answers: {
-                    [`question_${questionIndex}`]: String(
-                      optionIndex >= 0 ? optionIndex : 0,
-                    ),
-                  },
+                  answers[`question_${questionIndex}`] = String(
+                    optionIndex >= 0 ? optionIndex : answerLabel,
+                  );
                 });
+                approveApproval(approval.approvalId, {
+                  questions: approval.toolArgs?.questions,
+                  answers,
+                });
+              }}
+              onCancel={() => {
+                // info 用户取消：整体拒绝本次提问工具，AI 收到取消消息后可自行推进
+                denyApproval(approval.approvalId);
               }}
             />
           ),
