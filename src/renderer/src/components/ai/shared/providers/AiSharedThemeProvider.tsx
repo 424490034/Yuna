@@ -160,6 +160,16 @@ function buildCssVars(isDark: boolean): CSSProperties {
   } as CSSProperties;
 }
 
+// info 将 CSS 变量集序列化为指定选择器下的样式文本
+// info 用于让挂载到 body 的弹层 Portal（Modal/Dropdown 等）通过主题类名同样解析变量
+function cssVarsToStyleText(selector: string, cssVars: CSSProperties): string {
+  // 拼接变量声明
+  const declarations = Object.entries(cssVars)
+    .map(([key, value]) => `${key}: ${value};`)
+    .join('');
+  return `${selector} { ${declarations} }`;
+}
+
 // info 主题切换过渡动画 CSS 规则
 // info 在主题切换时注入到 DOM 中，使所有颜色/背景/边框等属性平滑过渡
 const themeTransitionCss = `
@@ -221,6 +231,12 @@ export const AiSharedThemeProvider: React.FC<AiSharedThemeProviderProps> = ({
   const isDark = theme === Theme.Dark;
   const cssVars = useMemo(() => buildCssVars(isDark), [isDark]);
 
+  // info 生成按主题类名生效的变量规则，供挂载到 body 的弹层 Portal 携带主题类名时解析变量
+  const themeClassCssText = useMemo(
+    () => cssVarsToStyleText(`.${themeClassName}`, cssVars),
+    [themeClassName, cssVars],
+  );
+
   const value = useMemo<AiSharedThemeContextType>(
     () => ({
       theme,
@@ -246,6 +262,8 @@ export const AiSharedThemeProvider: React.FC<AiSharedThemeProviderProps> = ({
       >
         {/* info 注入主题切换过渡动画样式 */}
         <style>{themeTransitionCss}</style>
+        {/* info 注入按主题类名生效的变量规则（弹层 Portal 通过 overlayClassName/rootClassName 携带主题类名） */}
+        <style>{themeClassCssText}</style>
         {children}
       </div>
     </AiSharedThemeContext.Provider>

@@ -57,10 +57,10 @@ const TooltipSourceTag = styled.span`
   align-items: center;
   gap: 3px;
   font-size: 10px;
-  color: var(--text-quaternary);
+  color: var(--text-tertiary);
   padding: 1px 6px;
   border-radius: 4px;
-  background: var(--background-tertiary);
+  background: var(--background-secondary);
   align-self: flex-start;
 `;
 
@@ -111,6 +111,7 @@ export const CitationTooltip: React.FC<CitationTooltipProps> = ({
       }
       placement="top"
       mouseEnterDelay={0.3}
+      overlayClassName={themeClassName}
     >
       <span>
         {children}

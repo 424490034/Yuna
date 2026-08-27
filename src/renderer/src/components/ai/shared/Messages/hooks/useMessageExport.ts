@@ -1,6 +1,7 @@
 // info 消息导出 hook - 将 ExportService 纯函数与 nodeServer API 连接
 import { useCallback, useMemo } from 'react';
-import { message } from 'antd';
+// info 主题化反馈实例（message 跟随局部主题）
+import { getAiSharedStatic } from '../../providers/useAiSharedStatic';
 import { NodeIPCServerUrl } from '../../../../../consts/request';
 import { useRequest } from '../../../../../hooks/useRequest';
 import type { MessageExportView } from '../utils/messageSelection';
@@ -65,7 +66,7 @@ export function useMessageExport() {
     ): Promise<void> => {
       // info 互斥锁检查
       if (getExportState()) {
-        message.warning('正在导出中，请稍候');
+        getAiSharedStatic().message.warning('正在导出中，请稍候');
         return;
       }
       setExportingState(true);
@@ -85,13 +86,13 @@ export function useMessageExport() {
 
         const result = response?.data;
         if (result?.success) {
-          message.success('导出成功');
+          getAiSharedStatic().message.success('导出成功');
         } else if (result?.error) {
-          message.error(`导出失败: ${result.error}`);
+          getAiSharedStatic().message.error(`导出失败: ${result.error}`);
         }
         // info 用户取消保存时 success 为 false 但无 error，不提示
       } catch (error) {
-        message.error(`导出失败: ${(error as Error).message}`);
+        getAiSharedStatic().message.error(`导出失败: ${(error as Error).message}`);
       } finally {
         setExportingState(false);
       }
@@ -106,11 +107,11 @@ export function useMessageExport() {
       options?: { includeReasoning?: boolean },
     ): Promise<void> => {
       if (getExportState()) {
-        message.warning('正在导出中，请稍候');
+        getAiSharedStatic().message.warning('正在导出中，请稍候');
         return;
       }
       if (msgs.length === 0) {
-        message.warning('没有可导出的消息');
+        getAiSharedStatic().message.warning('没有可导出的消息');
         return;
       }
       setExportingState(true);
@@ -130,12 +131,12 @@ export function useMessageExport() {
 
         const result = response?.data;
         if (result?.success) {
-          message.success('导出成功');
+          getAiSharedStatic().message.success('导出成功');
         } else if (result?.error) {
-          message.error(`导出失败: ${result.error}`);
+          getAiSharedStatic().message.error(`导出失败: ${result.error}`);
         }
       } catch (error) {
-        message.error(`导出失败: ${(error as Error).message}`);
+        getAiSharedStatic().message.error(`导出失败: ${(error as Error).message}`);
       } finally {
         setExportingState(false);
       }

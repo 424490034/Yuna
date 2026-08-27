@@ -5,6 +5,8 @@ import React, { useCallback, useState } from 'react';
 import { Modal, Radio, Space, Typography } from 'antd';
 import styled from 'styled-components';
 import { SyncEventType } from './syncEventBus';
+// info 局部主题上下文（获取主题类名，供弹层 Portal 携带以解析 CSS 变量）
+import { useAiSharedThemeContext } from '../providers/AiSharedThemeProvider';
 
 const { Text, Paragraph } = Typography;
 
@@ -58,21 +60,21 @@ const ConflictContent = styled.div`
 // info 样式：版本对比区
 const VersionPanel = styled.div<{ $selected: boolean }>`
   padding: 12px;
-  border: 2px solid ${({ $selected }) => ($selected ? '#1890ff' : '#d9d9d9')};
+  border: 2px solid ${({ $selected }) => ($selected ? 'var(--primary)' : 'var(--border-color)')};
   border-radius: 8px;
-  background-color: ${({ $selected }) => ($selected ? '#e6f7ff' : '#fafafa')};
+  background-color: ${({ $selected }) => ($selected ? 'var(--primary-light)' : 'var(--muted)')};
   cursor: pointer;
   transition: border-color 0.2s, background-color 0.2s;
 
   &:hover {
-    border-color: #1890ff;
+    border-color: var(--primary);
   }
 `;
 
 // info 样式：版本标签
 const VersionLabel = styled.div`
   font-size: 12px;
-  color: #8c8c8c;
+  color: var(--text-tertiary);
   margin-bottom: 8px;
 `;
 
@@ -80,23 +82,24 @@ const VersionLabel = styled.div`
 const VersionContent = styled.pre`
   margin: 0;
   font-size: 13px;
+  color: var(--text-primary);
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 200px;
   overflow-y: auto;
-  background-color: #fff;
+  background-color: var(--card);
   padding: 8px;
   border-radius: 4px;
-  border: 1px solid #f0f0f0;
+  border: 1px solid var(--border-subtle);
 `;
 
 // info 样式：差异高亮
 const DiffHighlight = styled.span<{ $type: 'added' | 'removed' | 'unchanged' }>`
   background-color: ${({ $type }) =>
     $type === 'added'
-      ? '#e6ffed'
+      ? 'var(--success-bg)'
       : $type === 'removed'
-        ? '#ffeef0'
+        ? 'var(--error-bg)'
         : 'transparent'};
   text-decoration: ${({ $type }) =>
     $type === 'removed' ? 'line-through' : 'none'};
@@ -120,6 +123,9 @@ export function SyncConflictResolver<T = unknown>({
   formatValue,
   containerId,
 }: SyncConflictResolverProps<T>): React.ReactElement {
+  // info 主题类名（供弹层 Portal 携带，使 CSS 变量在挂载到 body 时仍可解析）
+  const { themeClassName } = useAiSharedThemeContext();
+  // info 冲突解决策略
   const [strategy, setStrategy] = useState<ConflictResolveStrategy>(
     ConflictResolveStrategy.KEEP_LOCAL,
   );
@@ -152,6 +158,7 @@ export function SyncConflictResolver<T = unknown>({
       open={visible}
       onOk={handleResolve}
       onCancel={onCancel}
+      rootClassName={themeClassName}
       getContainer={
         containerId
           ? () => document.getElementById(containerId) ?? document.body

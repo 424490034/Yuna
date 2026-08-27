@@ -17,12 +17,12 @@ export interface SyncStatusIndicatorProps {
   onClick?: () => void;
 }
 
-// info 状态颜色映射
+// info 状态颜色映射（使用主题状态色变量，跟随深浅色）
 const STATUS_COLORS: Record<SyncOperationState, string> = {
-  [SyncOperationState.IDLE]: '#8c8c8c',
-  [SyncOperationState.LOADING]: '#1890ff',
-  [SyncOperationState.SUCCESS]: '#52c41a',
-  [SyncOperationState.ERROR]: '#ff4d4f',
+  [SyncOperationState.IDLE]: 'var(--text-tertiary)',
+  [SyncOperationState.LOADING]: 'var(--primary)',
+  [SyncOperationState.SUCCESS]: 'var(--success)',
+  [SyncOperationState.ERROR]: 'var(--error)',
 };
 
 // info 状态标签

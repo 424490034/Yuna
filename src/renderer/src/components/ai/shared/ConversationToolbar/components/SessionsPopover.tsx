@@ -229,7 +229,7 @@ export function SessionsPopover(props: SessionsPopoverProps): JSX.Element {
                         placement="left"
                       >
                         <span
-                          style={{ cursor: 'pointer', fontSize: 12, padding: '0 2px', color: '#ff4d4f' }}
+                          style={{ cursor: 'pointer', fontSize: 12, padding: '0 2px', color: 'var(--error)' }}
                           onClick={(e) => e.stopPropagation()}
                           title="删除"
                         >
@@ -260,7 +260,7 @@ export function SessionsPopover(props: SessionsPopoverProps): JSX.Element {
               style={{
                 cursor: 'pointer',
                 fontSize: 12,
-                color: '#ff4d4f',
+                color: 'var(--error)',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 4,

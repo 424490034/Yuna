@@ -30,6 +30,12 @@ export interface EdgeElectronSettingsModel {
   defaultSearchProvider: EdgeSearchProvider;
   // info 候选展示数量
   suggestionLimit: number;
+  // info AI 浏览器网络过滤开关（0 关闭=放行一切，1 开启）
+  networkFilterEnabled: number;
+  // info 允许访问的域名列表（JSON 数组文本，非空时未命中一律拒绝）
+  allowedDomainsJson: string;
+  // info 拒绝访问的域名列表（JSON 数组文本，deny 优先于 allow）
+  deniedDomainsJson: string;
   // info 创建时间
   createTime: number;
   // info 更新时间
@@ -54,6 +60,12 @@ export interface EdgeElectronSettingsDTO {
   defaultSearchProvider: EdgeSearchProvider;
   // info 候选展示数量
   suggestionLimit: number;
+  // info AI 浏览器网络过滤开关（关闭=放行一切）
+  networkFilterEnabled: boolean;
+  // info 允许访问的域名列表（非空时未命中一律拒绝）
+  allowedDomains: string[];
+  // info 拒绝访问的域名列表（deny 优先于 allow）
+  deniedDomains: string[];
 }
 
 // info Edge Electron 设置查询请求
@@ -94,4 +106,7 @@ export const EDGE_ELECTRON_DEFAULT_SETTINGS: EdgeElectronSettingsDTO = {
   enableSearchSuggestions: false,
   defaultSearchProvider: 'bing',
   suggestionLimit: EDGE_ELECTRON_DEFAULT_SUGGESTION_LIMIT,
+  networkFilterEnabled: false,
+  allowedDomains: [],
+  deniedDomains: [],
 };

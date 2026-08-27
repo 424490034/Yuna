@@ -8,7 +8,9 @@ import { useEditor } from '@tiptap/react';
 import { EditorContent } from '@tiptap/react';
 import type { EditorView } from '@tiptap/pm/view';
 import type { Editor } from '@tiptap/react';
-import { Button, Tooltip, message } from 'antd';
+import { Button, Tooltip } from 'antd';
+// info 主题化反馈实例（message 跟随局部主题）
+import { useAiSharedStatic } from '../../../providers/useAiSharedStatic';
 import { ArrowUp, CirclePause, Maximize2, Minimize2, Pencil, X } from 'lucide-react';
 import styled from 'styled-components';
 
@@ -480,6 +482,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
   maxLength = 2000,
 }) => {
   const { setTimeoutTimer } = useSimpleTimer();
+  // info 主题化消息提示实例（跟随局部主题）
+  const { message } = useAiSharedStatic();
 
   // info 编辑器引用
   const editorRef = useRef<Editor | null>(null);
@@ -563,7 +567,7 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
     if (sendBlockedReasonRef.current) {
       message.warning(sendBlockedReasonRef.current);
     }
-  }, []);
+  }, [message]);
 
   // info 新增附件到列表（统一入口，供粘贴/拖放回调使用）
   const addAttachment = useCallback(
@@ -1295,7 +1299,7 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
           alignItems: 'center',
           justifyContent: 'center',
           borderRadius: '50%',
-          color: '#ff4d4f',
+          color: 'var(--error)',
           background: 'transparent',
           border: 'none',
           cursor: 'pointer',
@@ -1352,7 +1356,7 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
               type="text"
               size="small"
               onClick={editingState.onLocate}
-              style={{ borderRadius: '50%', color: 'rgba(0,0,0,0.45)' }}
+              style={{ borderRadius: '50%', color: 'var(--text-secondary)' }}
               aria-label={'定位原消息'}>
               定位
             </Button>
@@ -1363,7 +1367,7 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
             type="text"
             size="small"
             onClick={editingState.onCancel}
-            style={{ borderRadius: '50%', color: 'rgba(0,0,0,0.45)' }}
+            style={{ borderRadius: '50%', color: 'var(--text-secondary)' }}
             aria-label={'取消编辑'}>
             <X size={14} />
           </Button>
@@ -1457,7 +1461,7 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
                   padding: 0,
                   opacity: 0,
                   transition: 'opacity 200ms',
-                  color: 'rgba(0,0,0,0.45)',
+                  color: 'var(--text-secondary)',
                 }}>
                 <ExpandIcon size={12} />
               </Button>

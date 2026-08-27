@@ -102,7 +102,7 @@ function QueuedFollowupRow({
         alignItems: 'center',
         gap: 6,
         borderRadius: 12,
-        backgroundColor: 'rgba(0,0,0,0.03)',
+        backgroundColor: 'var(--muted)',
         padding: '6px 8px',
       }}>
       <span
@@ -114,7 +114,7 @@ function QueuedFollowupRow({
           cursor: 'grab',
           alignItems: 'center',
           justifyContent: 'center',
-          color: 'rgba(0,0,0,0.25)',
+          color: 'var(--text-tertiary)',
           opacity: dragging ? 1 : 0,
           transition: 'opacity 150ms',
         }}>
@@ -129,6 +129,7 @@ function QueuedFollowupRow({
               WebkitBoxOrient: 'vertical',
               overflow: 'hidden',
               fontSize: 14,
+              color: 'var(--text-primary)',
             }}>
             {previewText}
           </span>
@@ -141,7 +142,7 @@ function QueuedFollowupRow({
           flexShrink: 0,
           alignItems: 'center',
           gap: 2,
-          color: 'rgba(0,0,0,0.25)',
+          color: 'var(--text-tertiary)',
           opacity: 0,
           transition: 'opacity 150ms',
         }}>
@@ -198,10 +199,10 @@ export function QueuedFollowupsDock({
       style={{
         margin: '0 8px 6px 8px',
         borderRadius: 16,
-        border: '0.5px solid rgba(0,0,0,0.08)',
+        border: '0.5px solid var(--border-subtle)',
         padding: 6,
         backdropFilter: 'blur(8px)',
-        backgroundColor: 'rgba(255,255,255,0.88)',
+        backgroundColor: 'var(--card)',
       }}>
       <div
         style={{
@@ -210,7 +211,7 @@ export function QueuedFollowupsDock({
           justifyContent: 'space-between',
           padding: '0 6px 4px 6px',
         }}>
-        <span style={{ color: 'rgba(0,0,0,0.45)', fontSize: 12 }}>
+        <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>
           {`排队中 (${items.length})`}
         </span>
         <Tooltip

@@ -57,7 +57,7 @@ export function ConversationToolbar(props: ConversationToolbarProps): JSX.Elemen
   } = props;
 
   // info 主题切换
-  const { theme, updateTheme } = useAiSharedThemeContext();
+  const { theme, themeClassName, updateTheme } = useAiSharedThemeContext();
   const isDark = theme === Theme.Dark;
 
   // info 历史会话 popover 内容
@@ -93,12 +93,13 @@ export function ConversationToolbar(props: ConversationToolbarProps): JSX.Elemen
           {isDark ? <SunOutlined /> : <MoonOutlined />}
         </IconButton>
 
-        {/* info 历史会话（Popover） */}
+        {/* info 历史会话（Popover）— overlayClassName 携带主题类名，使挂载到 body 的浮层同样解析 CSS 变量 */}
         <Popover
           content={popoverContent}
           trigger="click"
           placement="bottomRight"
           arrow={false}
+          overlayClassName={themeClassName}
           overlayStyle={{ padding: 0 }}
           overlayInnerStyle={{ padding: 0, borderRadius: 8 }}
         >

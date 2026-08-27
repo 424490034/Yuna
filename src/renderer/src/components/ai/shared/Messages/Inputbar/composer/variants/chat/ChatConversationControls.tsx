@@ -91,10 +91,10 @@ const ModelAvatar: React.FC<{ model: Model; size?: number }> = ({
         width: size,
         height: size,
         borderRadius: '50%',
-        backgroundColor: '#f0f0f0',
+        backgroundColor: 'var(--muted)',
         fontSize: size * 0.55,
         fontWeight: 600,
-        color: '#666',
+        color: 'var(--text-secondary)',
         flexShrink: 0,
       }}
     >

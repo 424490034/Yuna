@@ -2,13 +2,29 @@
 // info 根据 useAiSharedThemeContext 动态切换 darkAlgorithm / defaultAlgorithm，保证 AI 对话 UI 适配深色/浅色主题
 // info 参考实现：features/wallpaper/themes/macos/index.tsx MacOSThemeWrapper
 
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { XProvider } from '@ant-design/x';
-import { ConfigProvider, theme as antdTheme } from 'antd';
+import { App as AntdApp, ConfigProvider, theme as antdTheme } from 'antd';
 import type { ThemeConfig } from 'antd';
 import type { ReactNode } from 'react';
 import { Theme } from '../../../../consts/theme';
 import { useAiSharedThemeContext } from './AiSharedThemeProvider';
+// info 主题化反馈实例桥（将 App 上下文实例绑定给非组件模块使用）
+import { bindAiSharedFeedback } from './useAiSharedStatic';
+
+// info 反馈实例绑定器 — 将 antd App 上下文的 modal/message 绑定到模块级桥
+const StaticFeedbackBinder: React.FC = () => {
+  // 读取 App 上下文的主题化实例
+  const app = AntdApp.useApp();
+
+  // info 挂载时绑定，卸载时解绑（回退静态方法）
+  useEffect(() => {
+    bindAiSharedFeedback(app.modal, app.message);
+    return () => bindAiSharedFeedback();
+  }, [app]);
+
+  return null;
+};
 
 // info 组件 Props 定义
 export interface XProviderWrapperProps {
@@ -43,7 +59,12 @@ export const XProviderWrapper: React.FC<XProviderWrapperProps> = ({ children }) 
   return (
     <ConfigProvider theme={themeConfig}>
       <XProvider theme={themeConfig}>
-        {children}
+        {/* info 注入 antd App 上下文，使 useApp 的 modal/message/notification 跟随当前主题算法 */}
+        <AntdApp component={false}>
+          {/* info 将主题化实例绑定到模块级桥，供非组件模块通过 getAiSharedStatic 使用 */}
+          <StaticFeedbackBinder />
+          {children}
+        </AntdApp>
       </XProvider>
     </ConfigProvider>
   );

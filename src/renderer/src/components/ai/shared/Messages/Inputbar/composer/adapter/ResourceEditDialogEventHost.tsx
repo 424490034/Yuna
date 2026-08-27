@@ -2,7 +2,8 @@
 // info 监听 AgentComposer 发出的 resource:edit-dialog 事件，承载 Agent 编辑弹窗
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { message } from 'antd';
+// info 主题化反馈实例（message 跟随局部主题）
+import { useAiSharedStatic } from '../../../../../providers/useAiSharedStatic';
 import { EventEmitter } from './EventEmitter';
 import { useRequest } from '../../../../../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../../../../../consts/request';
@@ -38,6 +39,8 @@ const AgentFormModalLazy = React.lazy(async () => {
 // info 渲染空节点，直到收到 resource:edit-dialog 请求才挂载 Agent 编辑弹窗
 export function ResourceEditDialogEventHost(): React.ReactElement | null {
   const [target, setTarget] = useState<ResourceEditDialogTarget | null>(null);
+  // info 主题化消息提示实例（跟随局部主题）
+  const { message } = useAiSharedStatic();
 
   // info 按需拉取子智能体列表（仅收到请求时触发，避免常驻请求）
   const [listResult, listRun] = useRequest<SubagentListResponse>(
@@ -101,7 +104,7 @@ export function ResourceEditDialogEventHost(): React.ReactElement | null {
       message.success('更新成功');
       setTarget(null);
     },
-    [updateAgent, updateBuiltinAgent],
+    [updateAgent, updateBuiltinAgent, message],
   );
 
   // info 无请求时渲染空节点；收到请求后加载并挂载编辑弹窗

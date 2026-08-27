@@ -5,6 +5,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FileSearchOutlined } from '@ant-design/icons';
 import { Modal, Checkbox } from 'antd';
 import { KNOWLEDGE_BASE_TOOLBAR_MANIFEST } from '../../toolRuntime/toolbarManifests';
+// info 局部主题上下文（获取主题类名，供弹层 Portal 携带以解析 CSS 变量）
+import { useAiSharedThemeContext } from '../../../../../providers/AiSharedThemeProvider';
 import type { ToolLauncherApi } from '../../toolRuntime/types';
 import type { KnowledgeBase } from '../../toolRuntime/ComposerToolRuntimeProvider';
 
@@ -128,6 +130,9 @@ const KnowledgeBasePickerModal: React.FC<KnowledgeBasePickerModalProps> = ({
   onSelect,
   onClose,
 }) => {
+  // info 主题类名（弹层挂载到 body 时携带，保证 CSS 变量可解析）
+  const { themeClassName } = useAiSharedThemeContext();
+
   const selectedIds = useMemo(
     () => new Set(selectedBases.map((b) => b.id)),
     [selectedBases],
@@ -173,9 +178,10 @@ const KnowledgeBasePickerModal: React.FC<KnowledgeBasePickerModalProps> = ({
       okText="确定"
       cancelText="取消"
       width={400}
+      rootClassName={themeClassName}
     >
       {availableBases.length === 0 ? (
-        <div style={{ color: '#999', textAlign: 'center', padding: '24px 0' }}>
+        <div style={{ color: 'var(--text-tertiary)', textAlign: 'center', padding: '24px 0' }}>
           暂无可用知识库
         </div>
       ) : (

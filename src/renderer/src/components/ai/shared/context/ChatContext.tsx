@@ -8,9 +8,10 @@
 
 import { createContext, useContext, useState, useMemo, useCallback, type JSX } from 'react';
 import type { ReactNode } from 'react';
-import { Modal, message } from 'antd';
 import type { YuanUIMessage } from '../types/message';
 import type { YuanMessagePart } from '../types/parts';
+// info 主题化反馈实例（modal/message 跟随局部主题，避免静态调用逃逸 Provider）
+import { useAiSharedStatic } from '../providers/useAiSharedStatic';
 import {
   getSelectedMessagesPlainText,
   createSelectedMessageExportViews,
@@ -95,6 +96,9 @@ export function ChatContextProvider({
   // info 已选数量
   const selectedCount = selectedIds.size;
 
+  // info 主题化反馈实例（跟随局部主题）
+  const { modal, message } = useAiSharedStatic();
+
   // info 删除已选消息
   const deleteSelectedMessages = useCallback(
     async (deleteFn: (ids: string[]) => Promise<void>) => {
@@ -102,7 +106,7 @@ export function ChatContextProvider({
 
       // info 确认弹窗
       const confirmed = await new Promise<boolean>((resolve) => {
-        Modal.confirm({
+        modal.confirm({
           title: '确认删除',
           content: `确定要删除选中的 ${selectedIds.size} 条消息吗？此操作不可撤销。`,
           okButtonProps: { danger: true },
@@ -120,7 +124,7 @@ export function ChatContextProvider({
       message.success('删除成功');
       exitMultiSelectMode();
     },
-    [selectedIds, exitMultiSelectMode],
+    [selectedIds, exitMultiSelectMode, modal, message],
   );
 
   // info 复制选中消息为纯文本
@@ -146,7 +150,7 @@ export function ChatContextProvider({
         message.error('复制失败');
       }
     },
-    [selectedIds, exitMultiSelectMode],
+    [selectedIds, exitMultiSelectMode, message],
   );
 
   // info 保存选中消息为 Markdown 文件
@@ -194,7 +198,7 @@ export function ChatContextProvider({
       message.success('保存成功');
       exitMultiSelectMode();
     },
-    [selectedIds, exitMultiSelectMode],
+    [selectedIds, exitMultiSelectMode, message],
   );
 
   // info 上下文值

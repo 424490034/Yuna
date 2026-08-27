@@ -607,8 +607,8 @@ const ActiveControlChip = styled.button`
   padding: 0 8px;
   font-size: 12px;
   font-weight: 500;
-  background-color: rgba(0, 0, 0, 0.04);
-  color: rgba(0, 0, 0, 0.45);
+  background-color: var(--muted);
+  color: var(--text-secondary);
   border: none;
   cursor: pointer;
   transition:
@@ -616,8 +616,8 @@ const ActiveControlChip = styled.button`
     color 0.2s;
 
   &:hover {
-    background-color: rgba(0, 0, 0, 0.08);
-    color: rgba(0, 0, 0, 0.88);
+    background-color: var(--hover-bg);
+    color: var(--text-primary);
   }
 
   &:disabled {
@@ -631,7 +631,7 @@ const ActiveControlIcon = styled.span`
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  color: rgba(0, 0, 0, 0.45);
+  color: var(--text-secondary);
 
   svg {
     width: 16px;
@@ -656,14 +656,14 @@ const MenuButton = styled.button`
   border-radius: 9999px;
   border: none;
   background: transparent;
-  color: rgba(0, 0, 0, 0.45);
+  color: var(--text-secondary);
   cursor: pointer;
   transition:
     background-color 0.2s,
     color 0.2s;
 
   &:hover {
-    background-color: rgba(0, 0, 0, 0.04);
-    color: rgba(0, 0, 0, 0.88);
+    background-color: var(--muted);
+    color: var(--text-primary);
   }
 `;

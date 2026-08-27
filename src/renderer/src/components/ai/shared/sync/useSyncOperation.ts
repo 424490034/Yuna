@@ -2,7 +2,8 @@
 // info 提供 useSyncOperation hook，管理异步操作的状态（loading/success/error）
 // info 集成 Toast 通知、超时处理
 
-import { message } from 'antd';
+// info 主题化反馈实例（message 跟随局部主题）
+import { getAiSharedStatic } from '../providers/useAiSharedStatic';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { ApiError, SyncOperationOptions, SyncOperationResult, SyncOperationState } from './types';
 
@@ -89,7 +90,7 @@ export function useSyncOperation<TData = void>(): {
 
         // info 显示成功 Toast
         if (!options?.silent && options?.successMessage) {
-          message.success(options.successMessage);
+          getAiSharedStatic().message.success(options.successMessage);
         }
 
         return {
@@ -122,7 +123,7 @@ export function useSyncOperation<TData = void>(): {
         // info 显示错误 Toast
         if (!options?.silent) {
           const prefix = options?.errorMessagePrefix ?? '操作失败';
-          message.error(`${prefix}: ${apiError.message}`);
+          getAiSharedStatic().message.error(`${prefix}: ${apiError.message}`);
         }
 
         return {

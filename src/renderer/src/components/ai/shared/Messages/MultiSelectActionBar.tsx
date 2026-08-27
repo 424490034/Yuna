@@ -7,11 +7,12 @@
  */
 
 import React, { useCallback, type JSX } from 'react';
-import { Modal } from 'antd';
 import styled from 'styled-components';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 import { SaveOutlined, CopyOutlined } from '@ant-design/icons';
+// info 主题化反馈实例（modal 跟随局部主题，避免静态调用逃逸 Provider）
+import { useAiSharedStatic } from '../providers/useAiSharedStatic';
 
 // info 操作栏容器 — 固定在底部，圆角药丸风格
 const ActionBarContainer = styled.div`
@@ -93,11 +94,14 @@ export function MultiSelectActionBar({
   onSaveSelected,
   onCopySelected,
 }: MultiSelectActionBarProps): JSX.Element {
+  // info 主题化弹框实例（跟随局部主题）
+  const { modal } = useAiSharedStatic();
+
   // info 删除处理 — 先弹出确认弹窗
   const handleDelete = useCallback(() => {
     if (selectedCount === 0) return;
 
-    Modal.confirm({
+    modal.confirm({
       title: '确认删除',
       content: `确定要删除选中的 ${selectedCount} 条消息吗？此操作不可撤销。`,
       okButtonProps: { danger: true },
@@ -108,7 +112,7 @@ export function MultiSelectActionBar({
         onDelete();
       },
     });
-  }, [selectedCount, onDelete]);
+  }, [selectedCount, onDelete, modal]);
 
   return (
     <ActionBarContainer>

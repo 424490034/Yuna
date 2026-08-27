@@ -3,8 +3,10 @@
 // info 主题跟随 OperatingFloor 层级的 XProviderWrapper 自动切换深浅色
 import React, { useMemo, useCallback, useRef } from 'react';
 import { Conversations } from '@ant-design/x';
-import { Modal, Input, Popconfirm } from 'antd';
+import { Input, Popconfirm } from 'antd';
 import type { InputRef } from 'antd';
+// info 主题化弹框实例（modal 跟随局部主题，避免静态调用逃逸 Provider）
+import { useAiSharedStatic } from '../providers/useAiSharedStatic';
 import {
   DeleteOutlined,
   EditOutlined,
@@ -214,14 +216,15 @@ export const ConversationsResourceList: React.FC<
   const canRename = onRename !== undefined;
   const canDelete = onDelete !== undefined;
 
-  // info 重命名弹窗——使用 ref 在 Modal.confirm 中获取 Input 值
+  // info 重命名弹窗——使用 ref 在主题化 modal.confirm 中获取 Input 值
+  const { modal } = useAiSharedStatic();
   const handleRename = useCallback(
     (itemKey: string) => {
       const session = sessions.find((s) => s.id === itemKey);
       const currentTitle = session?.title || '';
       let inputRef: InputRef | null = null;
 
-      Modal.confirm({
+      modal.confirm({
         title: '重命名会话',
         icon: null,
         content: (
@@ -234,7 +237,7 @@ export const ConversationsResourceList: React.FC<
               // info 回车确认
               const newTitle = inputRef?.input?.value?.trim() || currentTitle;
               onRename?.(itemKey, newTitle);
-              Modal.destroyAll();
+              modal.destroyAll();
             }}
           />
         ),
@@ -246,7 +249,7 @@ export const ConversationsResourceList: React.FC<
         cancelText: '取消',
       });
     },
-    [sessions, onRename],
+    [sessions, onRename, modal],
   );
 
   // info 菜单配置

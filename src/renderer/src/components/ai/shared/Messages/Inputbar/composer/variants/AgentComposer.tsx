@@ -368,11 +368,11 @@ const openResourceEditDialog = (options: {
 const buildAgentSessionTopicId = (sessionId: string): string =>
   `agent-session:${sessionId}`;
 
-// info 上下文使用颜色（按百分比映射）
+// info 上下文使用颜色（按百分比映射到主题状态色变量）
 const getAgentContextUsageColor = (percentage: number): string => {
-  if (percentage >= 80) return '#ef4444';
-  if (percentage >= 60) return '#f59e0b';
-  return '#3b82f6';
+  if (percentage >= 80) return 'var(--error)';
+  if (percentage >= 60) return 'var(--warning)';
+  return 'var(--primary)';
 };
 
 // info IPC 请求封装（file.batch_get_metadata 走真实缩略图端点）
@@ -720,7 +720,7 @@ function AgentComposerContextUsage({
             position: 'absolute',
             inset: '2px',
             borderRadius: '50%',
-            background: 'var(--card-bg, #fff)',
+            background: 'var(--card)',
           }}
         />
       </span>

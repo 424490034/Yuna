@@ -60,8 +60,48 @@ class EdgeElectronSettingsStoreClass extends ListModel {
             table.integer('suggestionLimit').notNullable().defaultTo(8);
           },
         },
+        {
+          name: this.modelKey,
+          columnName: 'networkFilterEnabled',
+          type: 'integer',
+          nullable: false,
+          definition: (table) => {
+            table.integer('networkFilterEnabled').notNullable().defaultTo(0);
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'allowedDomainsJson',
+          type: 'string',
+          nullable: false,
+          definition: (table) => {
+            table.string('allowedDomainsJson').notNullable().defaultTo('[]');
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'deniedDomainsJson',
+          type: 'string',
+          nullable: false,
+          definition: (table) => {
+            table.string('deniedDomainsJson').notNullable().defaultTo('[]');
+          },
+        },
       ],
     });
+  }
+
+  // info 安全解析域名列表 JSON 文本（损坏数据兜底为空列表）
+  private parseDomainList(json: string): string[] {
+    try {
+      const value = JSON.parse(json) as unknown;
+      if (!Array.isArray(value)) {
+        return [];
+      }
+      return value.filter((item): item is string => typeof item === 'string');
+    } catch {
+      return [];
+    }
   }
 
   // info 转换数据库模型为传输模型
@@ -75,6 +115,9 @@ class EdgeElectronSettingsStoreClass extends ListModel {
       enableSearchSuggestions: fromDbBoolean(model.enableSearchSuggestions),
       defaultSearchProvider: model.defaultSearchProvider,
       suggestionLimit: model.suggestionLimit,
+      networkFilterEnabled: fromDbBoolean(model.networkFilterEnabled),
+      allowedDomains: this.parseDomainList(model.allowedDomainsJson),
+      deniedDomains: this.parseDomainList(model.deniedDomainsJson),
     };
   }
 
@@ -114,6 +157,11 @@ class EdgeElectronSettingsStoreClass extends ListModel {
           ),
           defaultSearchProvider: EDGE_ELECTRON_DEFAULT_SETTINGS.defaultSearchProvider,
           suggestionLimit: EDGE_ELECTRON_DEFAULT_SETTINGS.suggestionLimit,
+          networkFilterEnabled: toDbBoolean(
+            EDGE_ELECTRON_DEFAULT_SETTINGS.networkFilterEnabled,
+          ),
+          allowedDomainsJson: '[]',
+          deniedDomainsJson: '[]',
           createTime: now,
           updateTime: now,
         },
@@ -180,6 +228,19 @@ class EdgeElectronSettingsStoreClass extends ListModel {
 
     if (data.suggestionLimit !== undefined) {
       modelPatch.suggestionLimit = data.suggestionLimit;
+    }
+
+    // info 网络策略字段：布尔转数字，域名数组序列化为 JSON 文本
+    if (data.networkFilterEnabled !== undefined) {
+      modelPatch.networkFilterEnabled = toDbBoolean(data.networkFilterEnabled);
+    }
+
+    if (data.allowedDomains !== undefined) {
+      modelPatch.allowedDomainsJson = JSON.stringify(data.allowedDomains);
+    }
+
+    if (data.deniedDomains !== undefined) {
+      modelPatch.deniedDomainsJson = JSON.stringify(data.deniedDomains);
     }
 
     await this.updateSql<Partial<EdgeElectronSettingsModel>>({

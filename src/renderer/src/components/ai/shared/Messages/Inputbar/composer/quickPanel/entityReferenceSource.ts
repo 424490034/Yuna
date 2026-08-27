@@ -3,7 +3,8 @@
 // info 支持：查询最近对话、异步加载 transcript、自引用排除、重复插入防护、空状态展示
 import type { Editor } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
-import { message } from 'antd';
+// info 主题化反馈实例（message 跟随局部主题）
+import { getAiSharedStatic } from '../../../../providers/useAiSharedStatic';
 import type { QuickPanelItem } from '../quickPanel/suggestionItem';
 import { NodeIPCServerUrl } from '../../../../../../../consts/request';
 import { axiosInstance } from '../../../../../../../../setupAxios';
@@ -240,7 +241,7 @@ export function insertEntityReference(
   // info 输入长度预算检查
   const remainingChars = COMPOSER_INPUT_MAX_LENGTH - getEditorTextLength(editor);
   if (remainingChars < REFERENCE_MIN_ROOM_CHARS) {
-    void message.warning('输入内容过长，无法插入引用对话');
+    void getAiSharedStatic().message.warning('输入内容过长，无法插入引用对话');
     return;
   }
 
@@ -284,7 +285,7 @@ export function insertEntityReference(
         settlePendingReferenceToken(editor, tokenId, promptText);
       } else {
         settlePendingReferenceToken(editor, tokenId, null);
-        void message.error('加载引用对话失败');
+        void getAiSharedStatic().message.error('加载引用对话失败');
       }
     } catch {
       settlePendingReferenceToken(editor, tokenId, null);

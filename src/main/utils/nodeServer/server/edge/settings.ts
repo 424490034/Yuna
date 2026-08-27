@@ -1,5 +1,6 @@
 import type { LogicFuncProps } from '../../router';
 import { EdgeElectronSettingsStore } from '../../store/edge/settings';
+import { setEdgeNetworkConfigProvider } from '../../../aiRuntime/agents/edge/edgePlaywright/edgePlaywrightWire';
 import {
   EDGE_ELECTRON_DEFAULT_HOME_URL,
   EDGE_ELECTRON_DEFAULT_SETTINGS,
@@ -12,6 +13,13 @@ import {
   EdgeSearchSuggestRequest,
   EdgeSearchSuggestResponse,
 } from '../../types/edge/settings';
+import { aiLogger } from '../../../../logger';
+
+// info 域名列表最大条目数
+const MAX_DOMAIN_ENTRIES = 100;
+
+// info 域名最大长度
+const MAX_DOMAIN_LENGTH = 253;
 
 // info 设置建议数量下限
 const MIN_SUGGESTION_LIMIT = 1;
@@ -103,6 +111,58 @@ const normalizeBoolean = (value: boolean | undefined, fieldName: string) => {
   return value;
 };
 
+// info 规范化域名列表：去协议/路径/端口，仅保留主机名（支持 *.example.com 通配），去重限量
+const normalizeDomainList = (value: string[] | undefined, fieldName: string) => {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  if (!Array.isArray(value)) {
+    throw new Error(`${fieldName}必须是字符串数组`);
+  }
+
+  const seen = new Set<string>();
+  for (const raw of value) {
+    if (typeof raw !== 'string') {
+      throw new Error(`${fieldName}必须是字符串数组`);
+    }
+    let domain = raw.trim().toLowerCase();
+    // info 剥离协议前缀与路径，保留纯主机名或通配域名
+    domain = domain.replace(/^[a-z][a-z0-9+.-]*:\/\//, '').split('/')[0];
+    // info 去端口
+    domain = domain.split(':')[0];
+    if (!domain) {
+      throw new Error(`${fieldName}存在空域名`);
+    }
+    if (domain.length > MAX_DOMAIN_LENGTH) {
+      throw new Error(`${fieldName}域名过长: ${domain.slice(0, 20)}…`);
+    }
+    seen.add(domain);
+    if (seen.size > MAX_DOMAIN_ENTRIES) {
+      throw new Error(`${fieldName}最多 ${MAX_DOMAIN_ENTRIES} 条`);
+    }
+  }
+
+  return Array.from(seen);
+};
+
+// info 把当前落盘的网络策略同步到 edgePlaywright wire（读库 → 注册 provider）
+export async function applyEdgeNetworkPolicyFromStore(): Promise<void> {
+  try {
+    const settings = await EdgeElectronSettingsStore.queryOrCreate();
+    const dto = EdgeElectronSettingsStore.toDTO(settings);
+    setEdgeNetworkConfigProvider(() => ({
+      allowed: dto.allowedDomains,
+      denied: dto.deniedDomains,
+      enabled: dto.networkFilterEnabled,
+    }));
+  } catch (err) {
+    aiLogger.warn(
+      `[edge/settings] 网络策略加载失败（保持默认放行）: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
 // info 校验设置更新数据
 const normalizeSettingsPatch = (
   data: Partial<EdgeElectronSettingsDTO>,
@@ -142,6 +202,20 @@ const normalizeSettingsPatch = (
     patch.suggestionLimit = clampSuggestionLimit(data.suggestionLimit);
   }
 
+  // info 网络策略字段
+  patch.networkFilterEnabled = normalizeBoolean(
+    data.networkFilterEnabled,
+    '网络过滤开关',
+  );
+  const allowedDomains = normalizeDomainList(data.allowedDomains, '允许域名列表');
+  if (allowedDomains !== undefined) {
+    patch.allowedDomains = allowedDomains;
+  }
+  const deniedDomains = normalizeDomainList(data.deniedDomains, '拒绝域名列表');
+  if (deniedDomains !== undefined) {
+    patch.deniedDomains = deniedDomains;
+  }
+
   return Object.fromEntries(
     Object.entries(patch).filter(([, value]) => value !== undefined),
   ) as Partial<EdgeElectronSettingsDTO>;
@@ -165,6 +239,9 @@ const parseBingSuggestions = (value: unknown, limit: number) => {
 export const querySettings = async (_: EdgeElectronSettingsQueryProps) => {
   const settings = await EdgeElectronSettingsStore.queryOrCreate();
 
+  // info 每次查询顺带刷新策略（覆盖启动时加载失败的场景）
+  void applyEdgeNetworkPolicyFromStore();
+
   return {
     data: EdgeElectronSettingsStore.toDTO(settings),
   };
@@ -178,6 +255,9 @@ export const updateSettings = async (requestData: EdgeElectronSettingsUpdateProp
   const patch = normalizeSettingsPatch(body.data || {});
   const settings = await EdgeElectronSettingsStore.updateSettings(patch);
 
+  // info 网络策略即时生效
+  await applyEdgeNetworkPolicyFromStore();
+
   return {
     data: EdgeElectronSettingsStore.toDTO(settings),
   };
@@ -186,6 +266,9 @@ export const updateSettings = async (requestData: EdgeElectronSettingsUpdateProp
 // info 重置Edge Electron设置
 export const resetSettings = async (_: EdgeElectronSettingsResetProps) => {
   const settings = await EdgeElectronSettingsStore.resetSettings();
+
+  // info 重置后策略回到默认（关闭=放行一切）
+  await applyEdgeNetworkPolicyFromStore();
 
   return {
     data: EdgeElectronSettingsStore.toDTO(settings),

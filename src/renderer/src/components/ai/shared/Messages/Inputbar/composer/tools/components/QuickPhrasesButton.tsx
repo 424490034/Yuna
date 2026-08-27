@@ -6,6 +6,8 @@ import { Spin } from 'antd';
 import { ThunderboltOutlined } from '@ant-design/icons';
 import { Modal } from 'antd';
 import { QUICK_PHRASES_TOOLBAR_MANIFEST } from '../../toolRuntime/toolbarManifests';
+// info 局部主题上下文（获取主题类名，供弹层 Portal 携带以解析 CSS 变量）
+import { useAiSharedThemeContext } from '../../../../../providers/AiSharedThemeProvider';
 import type { ToolLauncherApi } from '../../toolRuntime/types';
 import { usePrompts } from '../../adapter/usePrompts';
 import type { QuickPhraseItem } from '../../adapter/usePrompts';
@@ -105,6 +107,20 @@ const QuickPhrasePickerModal: React.FC<QuickPhrasePickerModalProps> = ({
   onSelect,
   onClose,
 }) => {
+  // info 主题类名（弹层挂载到 body 时携带，保证 CSS 变量可解析）
+  const { themeClassName } = useAiSharedThemeContext();
+
+  // info 短语项悬停 — 使用主题变量填充高亮背景
+  const handleItemMouseEnter = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    (e.currentTarget as HTMLElement).style.backgroundColor = 'var(--primary-light)';
+  }, []);
+
+  // info 短语项离开悬停 — 恢复透明背景
+  const handleItemMouseLeave = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    (e.currentTarget as HTMLElement).style.backgroundColor = 'transparent';
+  }, []);
+
+  // info 选择短语
   const handleSelect = useCallback(
     (phrase: QuickPhraseItem) => {
       onSelect(phrase);
@@ -119,13 +135,14 @@ const QuickPhrasePickerModal: React.FC<QuickPhrasePickerModalProps> = ({
       onCancel={onClose}
       footer={null}
       width={420}
+      rootClassName={themeClassName}
     >
       {loading ? (
         <div style={{ textAlign: 'center', padding: '24px 0' }}>
           <Spin />
         </div>
       ) : phrases.length === 0 ? (
-        <div style={{ color: '#999', textAlign: 'center', padding: '24px 0' }}>
+        <div style={{ color: 'var(--text-tertiary)', textAlign: 'center', padding: '24px 0' }}>
           暂无快捷短语
         </div>
       ) : (
@@ -144,20 +161,16 @@ const QuickPhrasePickerModal: React.FC<QuickPhrasePickerModalProps> = ({
                 marginBottom: '4px',
                 transition: 'background-color 0.2s',
               }}
-              onMouseEnter={(e) => {
-                (e.currentTarget as HTMLElement).style.backgroundColor = 'rgba(44, 104, 255, 0.06)';
-              }}
-              onMouseLeave={(e) => {
-                (e.currentTarget as HTMLElement).style.backgroundColor = 'transparent';
-              }}
+              onMouseEnter={handleItemMouseEnter}
+              onMouseLeave={handleItemMouseLeave}
             >
-              <ThunderboltOutlined style={{ color: '#999', fontSize: '14px' }} />
+              <ThunderboltOutlined style={{ color: 'var(--text-tertiary)', fontSize: '14px' }} />
               <div>
                 <div style={{ fontSize: '14px', fontWeight: 500 }}>{phrase.title}</div>
                 <div
                   style={{
                     fontSize: '12px',
-                    color: '#999',
+                    color: 'var(--text-tertiary)',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
                     whiteSpace: 'nowrap',

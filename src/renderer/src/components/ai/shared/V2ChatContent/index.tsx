@@ -3,7 +3,6 @@
 // info 操作回调通过 XBubbleFooterActionContext 传递，在 V2ChatContent 层将 V2ChatOverrides 映射为 XBubbleFooterActions
 
 import { useCallback, useMemo, useState, type JSX } from 'react';
-import { message } from 'antd';
 import styled from 'styled-components';
 import { Messages } from '../Messages';
 import ConversationComposerSlot from '../Messages/Inputbar/composer/ConversationComposerSlot';
@@ -17,6 +16,8 @@ import { MessageEditingProvider } from '../Messages/Inputbar/composer/MessageEdi
 import { QuickPanelProvider } from '../Messages/Inputbar/composer/quickPanel/QuickPanelProvider';
 import type { CherryMessagePart } from '../Messages/Inputbar/composer/variants/chat/messageEditingDraft';
 import { getKnowledgeBaseIdsFromParts } from '../Messages/Inputbar/composer/adapter/modelUtils';
+// info 主题化反馈实例（message 跟随局部主题）
+import { useAiSharedStatic } from '../providers/useAiSharedStatic';
 import type {
   PersistentMessage,
   PersistentMessagePart,
@@ -601,6 +602,9 @@ function V2ChatContentInner({
   // info 分支创建 API（编辑用户消息后 forkAndResend 使用）
   const { createSibling: createSiblingApi } = useEdgeAIMessagesCreateSibling();
 
+  // info 主题化消息提示实例（跟随局部主题，避免静态调用逃逸 Provider）
+  const { message } = useAiSharedStatic();
+
   // info 构建 XBubbleFooterActions — 将 V2ChatOverrides 映射为 XBubbleFooter 操作回调
   // info 通过 XBubbleFooterActionProvider 向下传递，避免 props 层层传递
   const footerActions = useMemo<XBubbleFooterActions>(
@@ -633,7 +637,7 @@ function V2ChatContentInner({
         overrides.regenerate(messageId);
       },
     }),
-    [overrides],
+    [overrides, message],
   );
 
   // info 发送消息处理 — 适配 ChatHomeComposer onSend 签名（文本 + 可选 options）
