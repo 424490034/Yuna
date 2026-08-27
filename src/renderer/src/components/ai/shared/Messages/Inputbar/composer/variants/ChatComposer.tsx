@@ -1328,7 +1328,12 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
   // info 操控模式：流式输出中（非等待审批）时，新消息作为跟进消息排队而非阻塞
   const canSteer = isPending && !awaitingApproval;
   const selectedKnowledgeBasesScopeKey = `${scopeKey}:${selectedAssistantId ?? 'no-assistant'}`;
+  // info 助手显示名：优先取助手列表友好名（如「通用任务代理」），回退 useAssistant 返回的原始 agentId
+  const selectedAssistantDisplayName = assistantOptions?.find(
+    (option) => option.id === selectedAssistantId,
+  )?.name;
   const assistantName =
+    selectedAssistantDisplayName ??
     displayAssistant?.name ??
     (isAssistantLoading ? '加载中...' : selectAssistantMessage);
 

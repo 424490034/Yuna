@@ -420,8 +420,8 @@ const SendButton = styled.button<{ disabled?: boolean }>`
   justify-content: center;
   border-radius: 50%;
   border: none;
-  background: ${({ disabled }) => (disabled ? 'var(--background-secondary)' : 'var(--primary, #1677ff)')};
-  color: ${({ disabled }) => (disabled ? 'var(--text-tertiary)' : '#fff')};
+  background: ${({ disabled }) => (disabled ? 'var(--background-secondary)' : 'var(--primary)')};
+  color: ${({ disabled }) => (disabled ? 'var(--text-tertiary)' : 'var(--text-on-primary)')};
   cursor: ${({ disabled }) => (disabled ? 'not-allowed' : 'pointer')};
   transition: background-color 0.2s, color 0.2s;
 

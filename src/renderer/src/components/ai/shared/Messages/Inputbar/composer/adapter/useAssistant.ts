@@ -6,9 +6,11 @@ import {
   formatProviderDisplayName,
   resolveRuntimeProviderKey,
 } from '../../../../../../../features/openclaw/lib/model-options';
+import { hasConfiguredCredentials } from '../../../../../../../features/openclaw/lib/provider-accounts';
 import type {
   ProviderAccount,
   ProviderVendorInfo,
+  ProviderWithKeyInfo,
 } from '../../../../../../../features/openclaw/lib/providers';
 import { useProviderSnapshot } from '../../../../../../../features/openclaw/hooks/useProviderSnapshot';
 import { useElectronStoreValue } from '../../../../../../../hooks/useElectronStoreValue';
@@ -28,9 +30,11 @@ function buildProviderModelKey(accountId: string, modelId: string): string {
 
 // info 从 provider 账户快照构建模型列表（对齐旧版 Inputbar 的 useModelSelection 数据源）
 // info 展开主模型 + 备用模型 + customModels，所有供应商开放单账户多模型
+// info 过滤未配置凭证的账户（API Key 模式必须有 hasKey，OAuth/本地模式直接放行），避免选中后发送报错
 function buildProviderModels(
   accounts: ProviderAccount[],
   vendors: ProviderVendorInfo[],
+  statuses: ProviderWithKeyInfo[],
 ): AdapterModel[] {
   // info 供应商 id → 元数据映射（用于归属提供商展示名）
   const vendorMap = new Map<string, ProviderVendorInfo>(
@@ -39,10 +43,18 @@ function buildProviderModels(
       vendor,
     ]),
   );
+  // info 账户 id → 凭证状态映射（判断 API Key 是否已配置）
+  const statusMap = new Map<string, ProviderWithKeyInfo>(
+    (Array.isArray(statuses) ? statuses : []).map((status) => [
+      status.id,
+      status,
+    ]),
+  );
   return accounts
     .filter(
       (account) =>
         account.enabled &&
+        hasConfiguredCredentials(account, statusMap.get(account.id)) &&
         (account.model ||
           account.fallbackModels?.length ||
           account.metadata?.customModels?.length),
@@ -136,6 +148,8 @@ export function useAssistant(
   const providerAccounts = useProviderStore((s) => s.accounts);
   // info 供应商元数据（用于模型选择器归属提供商展示名）
   const providerVendors = useProviderStore((s) => s.vendors);
+  // info 账户凭证状态（含 hasKey，用于过滤未配置 Key 的账户）
+  const providerStatuses = useProviderStore((s) => s.statuses);
   // info 刷新 provider 快照，确保模型列表有数据
   const { refreshSnapshot } = useProviderSnapshot();
   // info 上次选择的模型 ID（跨会话持久化缓存）
@@ -152,16 +166,20 @@ export function useAssistant(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // info 模型列表：直接由 provider 账户构建（旧版 Inputbar 模型数据源）
+  // info 模型列表：由 provider 账户构建，并过滤未配置凭证的账户（旧版 Inputbar 模型数据源）
   const models = useMemo(
-    () => buildProviderModels(providerAccounts, providerVendors),
-    [providerAccounts, providerVendors],
+    () => buildProviderModels(providerAccounts, providerVendors, providerStatuses),
+    [providerAccounts, providerVendors, providerStatuses],
   );
 
   // info 当前模型 ID：会话 override > 持久化缓存 > 默认选中第一个模型
+  // info override 需校验仍在可用列表中：历史会话残留的无效引用（如账户 Key 已清除被过滤）
+  // info 回退到缓存或首项，避免发送时主进程抛"无法解析模型"错误
   const currentModelId = useMemo(() => {
     const overrideModelId = chatModelOverrides[currentSessionKey];
-    if (overrideModelId) return overrideModelId;
+    if (overrideModelId && models.some((m) => m.id === overrideModelId)) {
+      return overrideModelId;
+    }
     if (cachedModelId && models.some((m) => m.id === cachedModelId)) {
       return cachedModelId;
     }

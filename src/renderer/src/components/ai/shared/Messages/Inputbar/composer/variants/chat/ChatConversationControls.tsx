@@ -437,12 +437,19 @@ export const ChatConversationControls: React.FC<
             onDropdownVisibleChange={setMentionedModelSelectorOpen}
             onChange={(value) => {
               if (Array.isArray(value)) {
+                // 多选模式：value 为数组，逐项映射为模型对象
                 const models = value
                   .map((id) =>
                     mentionedModelSelectorValue.find((m) => m.id === id),
                   )
                   .filter((m): m is Model => m !== undefined);
                 handleMentionedModelSelect(models);
+              } else if (typeof value === 'string') {
+                // 单选模式：value 为字符串，直接命中模型
+                const nextModel = (modelOptions ?? mentionedModelSelectorValue).find(
+                  (m) => m.id === value,
+                );
+                if (nextModel) handleMentionedModelSelect([nextModel]);
               }
             }}
             options={(modelOptions ?? mentionedModelSelectorValue).map((m) => ({

@@ -39,6 +39,7 @@ import { useV2RenderingPipeline } from '../hooks/useV2RenderingPipeline';
 import { useV2ChatOverrides } from '../hooks/useV2ChatOverrides';
 import { useTopicMessagesCache } from '../hooks/useTopicMessagesCache';
 import { useChatStore } from '../../../../features/openclaw/stores/chat';
+import { getAgentIdFromSessionKey } from '../../../../features/openclaw/stores/chat/session-key-utils';
 import { useExecutionOverlay } from '../hooks/useExecutionOverlay';
 import type {
   ExecutionOverlayApi,
@@ -814,17 +815,20 @@ function V2ChatContentInner({
 
   // info 助手切换回调 — 通过 switchSession 切换到新 agent 的会话
   const currentSessionKey = useChatStore((s) => s.currentSessionKey);
+  const currentAgentId = useChatStore((s) => s.currentAgentId);
   const switchSession = useChatStore((s) => s.switchSession);
   const handleDraftAssistantChange = useCallback(
     async (assistantId: string | null) => {
       if (!assistantId) return;
       try {
         // info 在会话 key 中替换 agent ID（agent:<agentId>:<sessionPart>）
-        const parts = currentSessionKey.split(':');
-        if (parts.length >= 2 && parts[0] === 'agent') {
-          const sessionPart = parts.slice(2).join(':') || 'main';
-          switchSession(`agent:${assistantId}:${sessionPart}`);
-        }
+        // info agentId 可能含冒号（builtin:xxx / custom:xxx），需用共享解析函数定位前缀长度
+        const currentAgent = getAgentIdFromSessionKey(currentSessionKey);
+        const prefix = `agent:${currentAgent}:`;
+        const sessionPart = currentSessionKey.startsWith(prefix)
+          ? currentSessionKey.slice(prefix.length) || 'main'
+          : 'main';
+        switchSession(`agent:${assistantId}:${sessionPart}`);
       } catch {
         // 静默失败
       }
@@ -843,6 +847,10 @@ function V2ChatContentInner({
       avatar: agent.avatar,
     }));
   }, [subagentListResult]);
+
+  // info 当前会话选中的助手 ID（主 agent 不传入 composer，保持默认「选择助手」无助手模式）
+  const activeAssistantId =
+    currentAgentId && currentAgentId !== 'main' ? currentAgentId : undefined;
 
   // info V2 模式已在 V2ChatContent 外层判断，这里始终渲染 V2
 
@@ -956,6 +964,7 @@ function V2ChatContentInner({
                             <MessageEditingProvider>
                               <ChatHomeComposer
                                 topicId={topic}
+                                assistantId={activeAssistantId}
                                 onSend={handleSend}
                                 onNewTopic={handleNewTopic}
                                 onCreateEmptyTopic={handleCreateEmptyTopic}

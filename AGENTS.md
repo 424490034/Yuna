@@ -1,4 +1,4 @@
-﻿# AGENTS.md
+# AGENTS.md
 
 - 本项目为 React + TypeScript 前端应用（含 Electron 渲染进程/主进程架构）
 - 包管理器：pnpm
@@ -30,6 +30,7 @@ src/
 
 - pnpm run install:all # 安装全部依赖
 - pnpm run start # 启动开发服务器
+- pnpm start:debug # 模型自主调试模式（CDP/Inspector 端口 + ready.json 就绪探测，SOP 见 docs/agent-debug.md）
 - pnpm run package # 生产打包
 - pnpm run lint # ESLint 检查
 - pnpm run typecheck # TypeScript 类型检查

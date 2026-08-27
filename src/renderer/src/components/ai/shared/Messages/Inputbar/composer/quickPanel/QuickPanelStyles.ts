@@ -31,7 +31,7 @@ export const PanelWrapper = styled.div<{ $isVisible: boolean; $maxHeight: number
   ${({ $isVisible }) =>
     $isVisible
       ? css`
-          visibility: visible;
+          visibility: inherit;
           pointer-events: auto;
         `
       : css`

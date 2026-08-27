@@ -27,7 +27,7 @@ npm-debug.log.*
 *.sass.d.ts
 *.scss.d.ts
 .yarn
-
+.cache/*
 # 第三方二进制与个人资源
 assets/ffprobe.exe
 assets/tts/*
@@ -42,7 +42,7 @@ build/.preinstalled-skills-cache
 dist-electron
 resources/bin
 resources/binaries
-
+docs/*.png
 # 环境变量与密钥（防止误提交）
 .env
 .env.*
@@ -55,6 +55,7 @@ resources/binaries
 
 # 调试与运行时输出
 output.txt
+output-debug.txt
 scripts/aihelper/*.txt
 
 # 构建缓存

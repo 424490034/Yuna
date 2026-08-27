@@ -235,7 +235,15 @@ export const ComposerToolRuntimeHost: React.FC<
         t: IDENTITY_TRANSLATE,
       } as ToolRenderContext<S, A>;
     },
-    [getLauncherApiForTool, model, provider, scope, session, toolActions, toolState],
+    [
+      getLauncherApiForTool,
+      model,
+      provider,
+      scope,
+      session,
+      toolActions,
+      toolState,
+    ],
   );
 
   // info 工具运行时条目

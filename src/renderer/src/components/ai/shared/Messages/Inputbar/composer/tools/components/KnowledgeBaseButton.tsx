@@ -1,9 +1,10 @@
 // info 知识库按钮 — 注册知识库选择启动器，点击后打开知识库选择面板
-// info 参考 KnowledgeBaseButton 适配
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileSearchOutlined } from '@ant-design/icons';
-import { Modal, Checkbox } from 'antd';
+import { Checkbox } from 'antd';
+import styled from 'styled-components';
+import { Modal } from '../../../../../../../../components/Modal';
 import { KNOWLEDGE_BASE_TOOLBAR_MANIFEST } from '../../toolRuntime/toolbarManifests';
 // info 局部主题上下文（获取主题类名，供弹层 Portal 携带以解析 CSS 变量）
 import { useAiSharedThemeContext } from '../../../../../providers/AiSharedThemeProvider';
@@ -27,7 +28,7 @@ interface KnowledgeBaseButtonProps {
 }
 
 // info 知识库工具运行时组件（Headless）
-// info 渲染 null，仅通过 useEffect 注册启动器
+// info 渲染弹窗本体，通过 useEffect 注册启动器
 export const KnowledgeBaseToolRuntime: React.FC<KnowledgeBaseButtonProps> = (
   props,
 ) => {
@@ -46,7 +47,7 @@ export const KnowledgeBaseToolRuntime: React.FC<KnowledgeBaseButtonProps> = (
   // info 是否已启用知识库
   const isEnabled = (selectedBases?.length ?? 0) > 0;
 
-  // info 可用知识库列表（优先使用 selectableKnowledgeBases，否则使用 selectedBases）
+  // info 可用知识库列表（优先使用可选范围，否则退回当前选中项）
   const availableBases = useMemo<KnowledgeBase[]>(() => {
     if (selectableKnowledgeBases && selectableKnowledgeBases.length > 0) {
       return selectableKnowledgeBases;
@@ -97,19 +98,20 @@ export const KnowledgeBaseToolRuntime: React.FC<KnowledgeBaseButtonProps> = (
   ]);
 
   return (
-    <>
-      <KnowledgeBasePickerModal
-        visible={pickerVisible}
-        availableBases={availableBases}
-        selectedBases={selectedBases ?? []}
-        onSelect={onSelect}
-        onClose={() => setPickerVisible(false)}
-      />
-    </>
+    <KnowledgeBasePickerModal
+      visible={pickerVisible}
+      availableBases={availableBases}
+      selectedBases={selectedBases ?? EMPTY_KNOWLEDGE_BASES}
+      onSelect={onSelect}
+      onClose={() => setPickerVisible(false)}
+    />
   );
 };
 
-// info 知识库选择 Modal
+// info 稳定的空数组常量（避免每次渲染产生新引用导致下游状态被重置）
+const EMPTY_KNOWLEDGE_BASES: KnowledgeBase[] = [];
+
+// info 知识库选择 Modal Props
 interface KnowledgeBasePickerModalProps {
   // info 是否可见
   visible: boolean;
@@ -123,6 +125,7 @@ interface KnowledgeBasePickerModalProps {
   onClose: () => void;
 }
 
+// info 知识库选择弹窗（基于项目统一 Modal 封装，挂载到窗口容器内并自适应高度）
 const KnowledgeBasePickerModal: React.FC<KnowledgeBasePickerModalProps> = ({
   visible,
   availableBases,
@@ -133,23 +136,28 @@ const KnowledgeBasePickerModal: React.FC<KnowledgeBasePickerModalProps> = ({
   // info 主题类名（弹层挂载到 body 时携带，保证 CSS 变量可解析）
   const { themeClassName } = useAiSharedThemeContext();
 
+  // info 当前已选中知识库 ID 集合
   const selectedIds = useMemo(
-    () => new Set(selectedBases.map((b) => b.id)),
+    () => new Set(selectedBases.map((base) => base.id)),
     [selectedBases],
   );
 
-  // info 临时选中状态（确认前暂存）
+  // info 临时选中状态（确认前暂存，避免直接写入全局）
   const [tempSelectedIds, setTempSelectedIds] =
     useState<Set<string>>(selectedIds);
 
-  // info 打开时同步临时状态
+  // info 记录上一次可见性（仅在「关闭 -> 打开」跳变时重置临时状态）
+  const prevVisibleRef = useRef(visible);
+
+  // info 打开瞬间同步临时选中集合，弹窗期间不被外部渲染干扰
   useEffect(() => {
-    if (visible) {
-      setTempSelectedIds(new Set(selectedBases.map((b) => b.id)));
+    if (visible && !prevVisibleRef.current) {
+      setTempSelectedIds(new Set(selectedBases.map((base) => base.id)));
     }
+    prevVisibleRef.current = visible;
   }, [visible, selectedBases]);
 
-  // info 切换选中
+  // info 切换某一项的选中态
   const handleToggle = useCallback((id: string) => {
     setTempSelectedIds((prev) => {
       const next = new Set(prev);
@@ -162,9 +170,11 @@ const KnowledgeBasePickerModal: React.FC<KnowledgeBasePickerModalProps> = ({
     });
   }, []);
 
-  // info 确认选择
+  // info 确认选择并写回外部状态
   const handleConfirm = useCallback(() => {
-    const nextBases = availableBases.filter((b) => tempSelectedIds.has(b.id));
+    const nextBases = availableBases.filter((base) =>
+      tempSelectedIds.has(base.id),
+    );
     onSelect(nextBases);
     onClose();
   }, [availableBases, onClose, onSelect, tempSelectedIds]);
@@ -181,32 +191,62 @@ const KnowledgeBasePickerModal: React.FC<KnowledgeBasePickerModalProps> = ({
       rootClassName={themeClassName}
     >
       {availableBases.length === 0 ? (
-        <div style={{ color: 'var(--text-tertiary)', textAlign: 'center', padding: '24px 0' }}>
-          暂无可用知识库
-        </div>
+        <EmptyText>暂无可用知识库</EmptyText>
       ) : (
-        <div style={{ maxHeight: 300, overflowY: 'auto' }}>
+        <BaseListWrapper>
           {availableBases.map((base) => (
-            <div
-              key={base.id}
-              onClick={() => handleToggle(base.id)}
-              style={{
-                padding: '8px 12px',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                borderRadius: '6px',
-                marginBottom: '4px',
-              }}
-            >
-              <Checkbox checked={tempSelectedIds.has(base.id)} />
+            <BaseItemRow key={base.id} onClick={() => handleToggle(base.id)}>
+              <CheckboxSlot>
+                <Checkbox checked={tempSelectedIds.has(base.id)} />
+              </CheckboxSlot>
               <FileSearchOutlined />
               <span>{base.name}</span>
-            </div>
+            </BaseItemRow>
           ))}
-        </div>
+        </BaseListWrapper>
       )}
     </Modal>
   );
 };
+
+// info 空态提示文案
+const EmptyText = styled.div`
+  width: 100%;
+
+  color: var(--text-tertiary, #999);
+  text-align: center;
+  padding: 24px 0;
+`;
+
+// info 知识库列表滚动容器
+const BaseListWrapper = styled.div`
+  width: 100%;
+  max-height: 300px;
+  overflow-y: auto;
+`;
+
+// info 知识库条目行
+const BaseItemRow = styled.div`
+  display: flex;
+  gap: 8px;
+  align-items: center;
+
+  margin-bottom: 4px;
+  padding: 8px 12px;
+  border-radius: 6px;
+
+  cursor: pointer;
+
+  color: var(--text-primary, #1a1a1a);
+  transition: background-color 0.2s ease;
+
+  &:hover {
+    background-color: var(--hover-bg, rgba(0, 0, 0, 0.06));
+  }
+`;
+
+// info 复选框挂载点（屏蔽自身事件，统一交给行处理点击）
+const CheckboxSlot = styled.span`
+  display: inline-flex;
+  pointer-events: none;
+`;

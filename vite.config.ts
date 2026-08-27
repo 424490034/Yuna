@@ -3,7 +3,47 @@ import react from '@vitejs/plugin-react';
 import electron from 'vite-plugin-electron';
 import renderer from 'vite-plugin-electron-renderer';
 import { resolve } from 'path';
+import fs from 'fs';
+import net from 'net';
 import electronmon from 'electronmon';
+
+// info 开发链路 socket 错误兜底：
+// info electronmon 的 restart() 在 Windows 上以硬终止方式结束 Electron 进程，
+// info 渲染层与开发服务器之间的 TCP 连接随即被内核重置（RST），
+// info 开发进程内对应 socket 的 'error' 事件若无监听者，Node 会因未处理错误直接崩溃，
+// info 整个开发环境随之退出（上游生态已知同类缺陷模式）。
+// info 此处仅对连接中断类错误（ECONNRESET/EPIPE 等）在无监听者时挂空处理器并记录日志，
+// info 其他类型错误仍按 Node 默认行为崩溃，不影响业务代码与交付产物；
+// info patch 位于模块顶层，生产构建进程同样会被包装，但构建进程无渲染连接场景，无实际影响。
+const HARMLESS_SOCKET_ERROR_CODES = new Set([
+  'ECONNRESET',
+  'EPIPE',
+  'ECONNABORTED',
+  'ETIMEDOUT',
+]);
+
+// info 原始 Socket.emit 引用，包装函数内透传调用
+const originalSocketEmit = net.Socket.prototype.emit;
+
+// info 包装 Socket.emit：拦截无监听者的连接中断类错误，防止开发进程崩溃
+net.Socket.prototype.emit = function patchedSocketEmit(
+  this: net.Socket,
+  event: string | symbol,
+  ...args: unknown[]
+): boolean {
+  if (event === 'error' && this.listenerCount('error') === 0) {
+    const err = args[0] as { code?: string } | undefined;
+    if (err && HARMLESS_SOCKET_ERROR_CODES.has(err.code ?? '')) {
+      console.warn(
+        `[yuna-dev-guard] 忽略连接中断错误 ${err.code}` +
+          ` (local=${this.localAddress}:${this.localPort}` +
+          ` remote=${this.remoteAddress}:${this.remotePort})`
+      );
+      this.on('error', () => {});
+    }
+  }
+  return originalSocketEmit.call(this, event, ...args);
+};
 
 // electronmon 为 CJS 模块且无 TS 类型声明，此处补充最小类型声明
 interface ElectronMonOptions {
@@ -29,21 +69,21 @@ let electronMon: ElectronMonInstance | null = null;
 // electronmon 只需在首次构建完成后启动一次（vite-plugin-electron 的 onstart 每次构建都会触发）
 let electronMonStarted = false;
 
-// 启动 electronmon：负责 Electron 进程的启动与优雅重启。
-// 相比 vite-plugin-electron 的 taskkill 强杀重启（Windows 上会导致单实例互斥量残留、
-// 新实例启动失败进而整个开发环境退出），electronmon 通过 IPC 让应用走 app.quit() 优雅退出，
-// 等退出事件后重新拉起新进程，从根上消除强杀带来的锁竞争问题。
-function startElectronMon() {
+// 启动 electronmon：负责 Electron 进程的托管启动与重启。
+// 相比 vite-plugin-electron 的 taskkill 强杀重启（Windows 上新实例启动与旧进程终止
+// 存在单实例互斥量竞争，导致新实例启动失败进而整个开发环境退出），electronmon
+// 重启时会等待旧进程 exit 事件后才拉起新进程，消除竞争窗口。
+// args 允许调用方注入额外启动参数（调试模式传入 CDP/Inspector 端口）。
+function startElectronMon(args: string[]) {
   if (electronMonStarted) return;
   electronMonStarted = true;
 
-  // 仅监听构建产物 main.js（主进程文件，触发优雅重启）与 preload.js（刷新窗口）。
-  // 不监听源码：确保 vite 构建完成后产物变化才触发重启，避免加载半成品产物。
-  // main.js 是 rollup 入口、最后一个写入的文件，触发重启时新产物已完整生成。
+  // 不监听任何文件：主进程重启时序完全由 onstart（构建完成后触发）驱动，
+  // 避免 rollup 构建中途写入产物时触发重启、加载到未写完整的 chunk 导致应用崩溃挂死
   electronmon({
     cwd: __dirname,
-    args: ['.', '--no-sandbox'],
-    patterns: ['!**/**', 'dist-electron/main/main.js', 'dist-electron/preload/preload.js'],
+    args,
+    patterns: ['!**/**'],
   })
     .then((instance) => {
       electronMon = instance;
@@ -53,10 +93,55 @@ function startElectronMon() {
     });
 }
 
-// vite 进程退出时关闭 electronmon 托管的 Electron，避免残留开发窗口
+// 主进程优雅重启互斥标志：防止连续构建完成事件并发触发 restart 造成进程管理混乱
+let mainRestartInProgress = false;
+
+// 主进程产物重建完成后优雅重启应用（closeApp 后重新拉起进程）。
+// 此时 rollup 产物已完整落盘，彻底规避构建中途重启加载半成品 chunk 的竞态；
+// 若应用此前已崩溃退出，restart 内部的 init 也会重新拉起进程，兼具自愈能力
+function restartElectronMon() {
+  if (!electronMon || mainRestartInProgress) return;
+  mainRestartInProgress = true;
+  electronMon
+    .restart()
+    .catch((err) => {
+      console.error('[electronmon] 优雅重启失败:', err);
+    })
+    .finally(() => {
+      mainRestartInProgress = false;
+    });
+}
+
+// 调试就绪标记文件路径（与 src/main/utils/debugReady.ts 中的约定路径保持一致）
+const DEBUG_READY_FILE = resolve(__dirname, 'node_modules/.cache/yuna-debug/ready.json');
+
+// 是否处于调试模式（与 start:debug 脚本注入的环境变量对应）
+const isDebugSession = Boolean(process.env.YUNA_DEBUG_CDP_PORT);
+
+// info 调试模式下 vite 启动即清理上次会话残留的就绪标记：
+// info 上次会话若被外部硬杀（强制终止进程树），退出钩子不会执行，残留文件会误导本次轮询；
+// info 仅调试模式清理，避免误删并行普通 dev 会话无关文件
+if (isDebugSession) {
+  try {
+    fs.rmSync(DEBUG_READY_FILE, { force: true });
+  } catch {
+    // 清理失败不影响启动流程
+  }
+}
+
+// vite 进程退出时关闭 electronmon 托管的 Electron，避免残留开发窗口；
+// 同时兜底清理就绪标记文件：electronmon 的 close 在 Windows 上为硬终止，
+// 不会触发 Electron 的 will-quit 清理钩子，残留文件会误导下次会话的就绪轮询
 process.on('exit', () => {
   if (electronMon) {
     void electronMon.close();
+  }
+  if (isDebugSession) {
+    try {
+      fs.rmSync(DEBUG_READY_FILE, { force: true });
+    } catch {
+      // 清理失败不影响退出流程，下次会话启动时亦会清除残留
+    }
   }
 });
 
@@ -100,20 +185,24 @@ export default defineConfig({
     electron([
       {
         entry: resolve(__dirname, 'src/main/main.ts'),
-        onstart(options) {
-          // info 调试专用：当设置了 YUNA_DEBUG_CDP_PORT 时，向 Electron 注入远程调试端口，
-          // info 供外部 agent 通过 CDP 连接驱动真实页面（配合 pnpm start:debug 使用）。
-          // info 调试模式下不走 electronmon，直接由 vite-plugin-electron 启动进程注入调试端口
+        onstart() {
+          // info 调试专用：当设置了 YUNA_DEBUG_CDP_PORT 时，注入渲染进程 CDP 端口与主进程 Inspector 端口，
+          // info 供外部 agent 通过 CDP 驱动真实页面、通过 Inspector 调试主进程（配合 pnpm start:debug 使用）。
+          // info 调试与普通模式统一走 electronmon：主进程产物变化时优雅重启，
+          // info 避免 vite-plugin-electron 的 taskkill 强杀在 Windows 上引发单实例互斥量残留。
+          const args = ['.', '--no-sandbox'];
           const debugPort = process.env.YUNA_DEBUG_CDP_PORT;
           if (debugPort) {
-            options.startup([
-              '.',
-              '--no-sandbox',
-              `--remote-debugging-port=${debugPort}`,
-            ]);
+            const inspectPort = process.env.YUNA_DEBUG_INSPECT_PORT || '9229';
+            args.push(`--remote-debugging-port=${debugPort}`, `--inspect=${inspectPort}`);
+          }
+
+          // info 首次构建完成后启动 electronmon 托管应用；
+          // info 后续重建完成时产物已完整落盘，直接优雅重启加载新主进程代码
+          if (!electronMonStarted) {
+            startElectronMon(args);
           } else {
-            // 首次构建完成后启动 electronmon，之后由 electronmon 监听产物自动优雅重启
-            startElectronMon();
+            restartElectronMon();
           }
         },
         vite: {
@@ -161,8 +250,9 @@ export default defineConfig({
       {
         entry: resolve(__dirname, 'src/main/preload.ts'),
         onstart() {
-          // preload 重建后由 electronmon 监听 dist-electron/preload/preload.js 变化自动刷新窗口。
-          // 此处保持空实现：提供 onstart 可防止 vite-plugin-electron 回退到 startup() 强杀重启
+          // info preload 重建完成后刷新所有窗口以加载新脚本（无需重启主进程）。
+          // info 提供空启动逻辑可防止 vite-plugin-electron 回退到 startup() 强杀重启
+          if (electronMon) void electronMon.reload();
         },
         vite: {
           customLogger,

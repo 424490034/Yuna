@@ -23,6 +23,7 @@ import { registerPageRouter } from './utils/registerPageRouter';
 import { appPath, isDevelopment } from '../../config/config';
 import { registerManageRoutes } from './shareHtml';
 import { isSharedFolderRoute } from './utils/staticResourceHost';
+import { writeDebugReadyFile } from '../debugReady';
 import ShareFolderStartAllTaskFunc from './server/shareFolder/taskList/startAllTask';
 import { totpGateway } from './middleware/totpGateway';
 import { registerTotpAuthRouter } from './utils/registerTotpAuthRouter';
@@ -88,6 +89,8 @@ const startServer = async (serverHttp: Server, port: number): Promise<void> => {
   if (isAvailable) {
     serverHttp.listen(port, () => console.log(`open serve ${port}!`));
     store.set(StoreStorageKey.LocalServePort, port);
+    // info 调试模式：监听成功后写入就绪标记文件，供外部 agent 发现实际服务端口
+    writeDebugReadyFile(port);
   } else {
     console.log(`Port ${port} is already in use, trying port ${port + 1}`);
     await startServer(serverHttp, port + 1); // 递归尝试下一个端口

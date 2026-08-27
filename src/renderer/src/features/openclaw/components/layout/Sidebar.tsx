@@ -75,7 +75,10 @@ import { Dropdown, Modal, message } from 'antd';
 import type { MenuProps } from 'antd';
 import { useMessage } from '../../../../hooks/useMessage';
 import { hostApi } from '../../lib/host-api';
-import { shouldIncludeSessionInSidebarList } from '../../stores/chat/session-key-utils';
+import {
+  getAgentIdFromSessionKey,
+  shouldIncludeSessionInSidebarList,
+} from '../../stores/chat/session-key-utils';
 import {
   groupSessionsByTime,
   type SessionCatalogEntry,
@@ -107,12 +110,7 @@ interface NavItem {
 const INITIAL_WORKSPACE_SESSION_LIMIT = 5;
 const WORKSPACE_SESSION_LIMIT_INCREMENT = 5;
 
-/* 从会话 key 获取 Agent ID */
-function getAgentIdFromSessionKey(sessionKey: string): string {
-  if (!sessionKey.startsWith('agent:')) return 'main';
-  const [, agentId] = sessionKey.split(':');
-  return agentId || 'main';
-}
+/* 从会话 key 获取 Agent ID（共享工具，兼容含冒号的子智能体 ID） */
 
 /* 获取会话的频道显示名（排除 webchat 桌面端默认频道） */
 function getSessionChannelName(session: ChatSession): string | null {
