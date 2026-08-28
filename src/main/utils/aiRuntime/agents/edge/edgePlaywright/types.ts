@@ -332,14 +332,6 @@ export interface EdgeInvokeFunctionResult {
   deferredResultId?: string;
 }
 
-// info 单个模型的 Playwright 会话（惰性创建，30 分钟不活动清理）
-export interface EdgePlaywrightSession {
-  readonly conversationId: string;
-  browser: unknown;
-  context: unknown;
-  lastActivityAt: number;
-}
-
 // info 截图目标矩形（CSS 像素坐标，对齐 VS Code IBrowserViewCaptureScreenshotOptions.pageRect）
 export interface EdgePageRect {
   readonly x: number;
@@ -377,19 +369,6 @@ export interface EdgeNetworkCheckResult {
 export interface EdgeNetworkFilterLike {
   // info 判断某个 URL 是否允许访问（网络侧校验，供导航与动作前置拦截）
   checkUrl(url: URL): EdgeNetworkCheckResult;
-}
-
-// ---------------------------------------------------------------------------
-// info deferred result（deferredResults.ts Task 10 契约）
-// ---------------------------------------------------------------------------
-
-// info 一条被挂起的执行结果：超时未完成时生成，供 waitForDeferredResult 续等
-export interface EdgeDeferredResultEntry {
-  readonly id: string;
-  readonly createdAt: number;
-  resumeCount: number;
-  // info 底层 promise（一旦 settle 即作为最终结果返回）
-  readonly promise: Promise<unknown>;
 }
 
 // ---------------------------------------------------------------------------

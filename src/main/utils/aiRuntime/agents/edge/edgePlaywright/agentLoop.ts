@@ -281,6 +281,7 @@ export async function* runEdgePlaywrightLoop(
 
     if (stepLimitReached) {
       // info 步数上限终止：跳过页面变化检测，直接广播完成并结束本轮
+      cumulativeStepByConversation.delete(conversationId);
       streamManager.broadcastDone(conversationId, {
         topicId: conversationId,
         executionId: 'default',
@@ -311,7 +312,8 @@ export async function* runEdgePlaywrightLoop(
           /* 观察失败时忽略该提示 */
         }
       }
-      // info 正常完成：广播并返回 done
+      // info 正常完成：广播并返回 done（任务结束，清理累计步数预算）
+      cumulativeStepByConversation.delete(conversationId);
       streamManager.broadcastDone(conversationId, {
         topicId: conversationId,
         executionId: 'default',
@@ -326,6 +328,7 @@ export async function* runEdgePlaywrightLoop(
     aiLogger.warn(
       `[edge-loop] 循环以 finishReason=${collect.finishReason} 结束，显式广播完成`,
     );
+    cumulativeStepByConversation.delete(conversationId);
     streamManager.broadcastDone(conversationId, {
       topicId: conversationId,
       executionId: 'default',

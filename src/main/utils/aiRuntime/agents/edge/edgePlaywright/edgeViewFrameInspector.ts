@@ -90,23 +90,25 @@ export class EdgeViewFrameInspector {
       if (method !== 'DOM.setChildNodes') {
         return;
       }
-      const { nodes } = params as { nodes?: CdpNode[] };
+      // info setChildNodes 事件自身携带父节点 parentId（节点对象内不冗余），
+      // info fix：此前忽略 parentId 导致事件树登记的节点无父链，祖先链常只含元素自身
+      const { parentId, nodes } = params as { parentId?: number; nodes?: CdpNode[] };
       for (const node of nodes ?? []) {
-        this.ingestNode(node);
+        this.ingestNode(parentId !== undefined ? { ...node, parentId } : node);
       }
     });
   }
 
-  // info 登记节点及其子节点/伪元素，记录父节点关系
+  // info 登记节点及其子节点/伪元素，记录父节点关系（递归登记子节点，支持完整内联树）
   // info 子/伪元素 nodeId 为 CDP 返回的不可信数据，缺失时跳过，避免以 undefined 作 Map 键
   private ingestNode(node: CdpNode): void {
     if (node.nodeId !== undefined) {
       this.discoveredNodesByNodeId.set(node.nodeId, node);
     }
     for (const child of node.children ?? []) {
-      if (child.nodeId !== undefined) {
-        this.discoveredNodesByNodeId.set(child.nodeId, { ...child, parentId: node.nodeId });
-      }
+      // info 递归登记孙辈（携带 parentId：getDocument depth:-1 返回完整内联树，
+      // info 若以原始 child 递归会覆盖上面刚登记的父链，祖先链仍只含元素自身）
+      this.ingestNode(child.nodeId !== undefined ? { ...child, parentId: node.nodeId } : child);
     }
     for (const pseudo of node.pseudoElements ?? []) {
       if (pseudo.nodeId !== undefined) {
@@ -115,20 +117,24 @@ export class EdgeViewFrameInspector {
     }
   }
 
-  // info 获取文档根（DOM.getDocument）
-  async getDocument(): Promise<void> {
-    await this.deps.sendCommand('DOM.getDocument', { depth: -1, pierce: true });
+  // info 获取文档根并登记完整内联树（DOM.getDocument depth:-1）
+  // info @returns 文档根节点（含 nodeId 供 querySelector 使用）
+  async getDocument(): Promise<CdpNode | undefined> {
+    const { root } = (await this.deps.sendCommand('DOM.getDocument', {
+      depth: -1,
+      pierce: true,
+    })) as { root?: CdpNode };
+    if (root?.nodeId !== undefined) {
+      this.ingestNode(root);
+    }
+    return root;
   }
 
   // info 在当前 frame 内按 CSS 选择器定位元素，返回可提取的节点目标
   // info @param selector CSS 选择器（支持 aria-ref 等任何合法选择器）
   // info @returns 定位成功返回 { backendNodeId }，未命中返回 undefined
   async findSelector(selector: string): Promise<EdgeNodeTarget | undefined> {
-    await this.getDocument();
-    const { root } = (await this.deps.sendCommand('DOM.getDocument', {
-      depth: 0,
-      pierce: true,
-    })) as { root?: { nodeId?: number } };
+    const root = await this.getDocument();
     if (!root?.nodeId) {
       return undefined;
     }
