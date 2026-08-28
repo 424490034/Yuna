@@ -4,6 +4,11 @@
 // info 注意：Electron 要求 attach 前必须存在至少一个 message 监听，否则抛错，故 attach 前强制校验。
 
 import type { WebContents } from 'electron';
+import { winNotification } from '../../../../ElectronNotification';
+import {
+  EDGE_CDP_ATTACH_CONFLICT,
+  EDGE_CDP_ATTACH_CONFLICT_MESSAGE,
+} from './types';
 import { EdgeDebuggerTransport } from './edgeViewDebugger';
 
 // info 底层回流消息监听签名（对齐 Electron debugger message 事件：method/params/sessionId）
@@ -12,6 +17,8 @@ type TransportMessageListener = (method: string, params: unknown, sessionId?: st
 // info 基于 Electron WebContents.debugger 的真实传输实现
 export class ElectronEdgeDebuggerTransport implements EdgeDebuggerTransport {
   private readonly listeners = new Set<TransportMessageListener>();
+  // info F4: 附加冲突用户提示限频（避免重试期间反复弹通知）
+  private lastConflictNotifyAt = 0;
   // info 桥接 Electron message 事件 → 转发给全部监听（sessionId 由底层透传）
   private readonly onDebuggerMessage = (
     _event: Electron.Event,
@@ -38,6 +45,19 @@ export class ElectronEdgeDebuggerTransport implements EdgeDebuggerTransport {
     }
   }
 
+  // info F4: 附加冲突检测与用户提示——DevTools 等占用调试器时不得强制 detach 让渡，
+  // info 否则会断开用户正在使用的开发者工具；改为抛出明确错误 + 用户可感知提示
+  private throwAttachConflict(reason: string): never {
+    if (Date.now() - this.lastConflictNotifyAt > 10_000) {
+      this.lastConflictNotifyAt = Date.now();
+      winNotification({
+        title: '浏览器 AI 助手',
+        body: EDGE_CDP_ATTACH_CONFLICT_MESSAGE,
+      });
+    }
+    throw new Error(`${EDGE_CDP_ATTACH_CONFLICT}: ${EDGE_CDP_ATTACH_CONFLICT_MESSAGE}（${reason}）`);
+  }
+
   // info 附加到 webContents（Electron 使用 '1.3' 协议版本）
   attach(protocolVersion: string): void {
     if (this.webContents.isDestroyed()) {
@@ -46,11 +66,21 @@ export class ElectronEdgeDebuggerTransport implements EdgeDebuggerTransport {
     if (this.listeners.size === 0) {
       throw new Error('Cannot attach debugger: register an onMessage listener first');
     }
+    // info F4: 附加时已被占用（DevTools 或其他实例持有）→ 冲突，不强制 detach 他人
     if (this.isAttached()) {
-      this.webContents.debugger.detach();
+      this.throwAttachConflict('调试器已被占用');
     }
     this.webContents.debugger.on('message', this.onDebuggerMessage);
-    this.webContents.debugger.attach(protocolVersion);
+    try {
+      this.webContents.debugger.attach(protocolVersion);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      // info Electron 对重复附加抛出 "Another debugger is already attached" 之类错误
+      if (/debugger.*already|already.*attached|占用/i.test(msg)) {
+        this.throwAttachConflict(msg);
+      }
+      throw err;
+    }
   }
 
   // info 分离并移除消息回流监听

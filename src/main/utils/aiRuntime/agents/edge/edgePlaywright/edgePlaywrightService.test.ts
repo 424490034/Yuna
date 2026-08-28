@@ -126,6 +126,11 @@ class FakePage {
     return '<aria-snapshot>';
   }
 
+  // info 交互元素轻量快照桩：真实 Playwright Page 必有 locator().ariaSnapshot()
+  locator(): { ariaSnapshot: () => Promise<string> } {
+    return { ariaSnapshot: () => Promise.resolve('') };
+  }
+
   mainFrame(): unknown {
     return this;
   }

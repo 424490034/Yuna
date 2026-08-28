@@ -203,11 +203,17 @@ export interface EdgeCDPBrowserVersion {
 export const EDGE_CDP_MESSAGE_INVALID = 'EDGE_CDP_MESSAGE_INVALID';
 // info 目标 URL 命中网络过滤拒绝策略
 export const EDGE_NETWORK_DENIED = 'EDGE_NETWORK_DENIED';
+// info CDP 附加冲突：调试器已被其他方（如用户 F12 开发者工具）占用，无法附加
+export const EDGE_CDP_ATTACH_CONFLICT = 'EDGE_CDP_ATTACH_CONFLICT';
+// info 附加冲突时面向模型/用户的友好提示文案（F4：DevTools 冲突显式处理）
+export const EDGE_CDP_ATTACH_CONFLICT_MESSAGE =
+  '无法附加浏览器调试器：检测到开发者工具（F12）已打开。请关闭开发者工具后重试。';
 
 // info 统一错误码集合（供协作方常量引用）
 export const EdgeErrorCode = {
   MESSAGE_INVALID: EDGE_CDP_MESSAGE_INVALID,
   NETWORK_DENIED: EDGE_NETWORK_DENIED,
+  ATTACH_CONFLICT: EDGE_CDP_ATTACH_CONFLICT,
 } as const;
 
 // ---------------------------------------------------------------------------
