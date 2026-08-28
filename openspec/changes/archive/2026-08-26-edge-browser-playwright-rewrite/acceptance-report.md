@@ -191,3 +191,23 @@
 - [x] 验收清单 A1-G4 逐条勾选（第三节，A1-G4 全部完成）
 - [x] 新增/修改单元测试与运行结果（第四节）
 - [x] 遗留问题与建议（第五节）
+
+## 七、收尾对齐批次（2026-08-29，对比 VS Code 实现达 98% 以上后收尾）
+
+> 归档后继续按 VS Code 参考实现逐项对齐并补全的差距项，全部经 `edgePlaywright` 全量单测、
+> lint、typecheck 验证（当前 12 套件 / 104 测试全绿）。
+
+| 批次 | 提交 | 内容 |
+|------|------|------|
+| 1 | `9755b0e` | **vm 沙箱深度代理**（对齐 VS Code `createPageApiProxy`：PAGE_PROXY_MAX_DEPTH=3 + ignored props，阻断 `page.context().browser().close()` / `newPage` 等破坏性调用）；**disposeBrowserContext 作用域修复**（按 browserContextId 精确摘除，不误伤默认上下文视图）；**agentLoop finishReason 非 stop/length 显式广播 done**（修复话题悬挂）；**网络过滤子域后缀匹配**（对齐 VS Code domainMatcher，example.com 覆盖子域） |
+| 2 | `db9d99f` | **元素祖先链重建修复**（setChildNodes 捕获 parentId + getDocument 完整内联树递归登记，htmlPath 不再只含元素自身）；**删除死类型契约**（`EdgePlaywrightSession`/`EdgeDeferredResultEntry`）；**累计步数泄漏清理**（任务结束重置预算） |
+| 3 | `a3f1ef5` | **formatSummary / elementSelector 去重**（服务层与工具层单一实现）；**Target.setDiscoverTargets 浏览器级握手**（对齐 VS Code ensureAttached） |
+| 4 | `f0143c7` | **browserContext 序号单调递增防冲突**；**元素样式截断防观察膨胀**（maxCss=3000） |
+
+### 已评估为「不处理」的差距（理由）
+
+- **`_rewriteInbound` 深拷贝性能**：高频 CDP 事件下 `JSON.parse(JSON.stringify())` 有开销，但定向浅克隆改动触及核心帧改写路径，风险高于收益，保持现状（应用场景事件量低）。
+- **键盘输入翻译跨平台**：`windowsVirtualKeyCode` 为主，目标平台为 Windows，无需跨平台。
+- **preload 接线**：依赖 webview 实际注入 preload + 主进程 IPC handler，属架构既有约定，运行已验证可用。
+- **page_handle_dialog 审批**：VS Code 参考实现同样不强制审批，保持对齐。
+- **WebContentsView 内核切换**：briefing 阶段 3 为可选、需用户明确同意，当前保留 `<webview>`。
