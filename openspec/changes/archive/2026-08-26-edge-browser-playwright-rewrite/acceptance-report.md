@@ -195,7 +195,7 @@
 ## 七、收尾对齐批次（2026-08-29，对比 VS Code 实现达 98% 以上后收尾）
 
 > 归档后继续按 VS Code 参考实现逐项对齐并补全的差距项，全部经 `edgePlaywright` 全量单测、
-> lint、typecheck 验证（当前 12 套件 / 107 测试全绿）。
+> lint、typecheck 验证（当前 15 套件 / 128 测试全绿）。
 
 | 批次 | 提交 | 内容 |
 |------|------|------|
@@ -205,11 +205,13 @@
 | 4 | `f0143c7` | **browserContext 序号单调递增防冲突**；**元素样式截断防观察膨胀**（maxCss=3000） |
 | 5 | `f2a59d4` | **动作级网络策略阻断**（对齐 VS Code safeRunAgainstPage：被拒页面阻断一切 agent 动作，与 getSummary 掩码形成双层防护；默认 enabled=false 放行不受影响） |
 | 6 | `2f7d9c7` | **audience 留档容量上限**（tabId 唯一不复用，留档只增不删会随会话增长；限制最近 64 条防内存泄漏） |
+| 7 | `79e0409` | **审批挂起保留步数预算**（修复此前 delete 使 continueConversation 恢复后步数归零、50 步上限被审批轮次绕过的缺陷；`shouldResetStepBudget` 纯函数判定任务终点才清理，对齐 VS Code onDidDisposeSession 会话终点释放语义） |
+| 8 | `ce3b8b6` | **入站帧 id 改写零拷贝**（此前每个页面域事件 JSON 深拷贝；现快速路径未命中原样返回 + 命中才定向浅克隆，`frameIdRewrite` 纯函数 + 单测） |
+| 9 | `c71cd4c` | **键盘翻译跨平台 + Enter 隐式提交**（keyCode 兜底链 `windowsVirtualKeyCode ?? nativeVirtualKeyCode ?? keyCode`；Enter 优先触发 form 内 submit 按钮，对齐 Chromium 隐式提交） |
+| 10 | `9a98417` | **元素上下文检查器 CDP 路径直接绑定**（此前悬挂等待 preload IPC 侧 notifyFrameReady，而主进程未接线 `edge:preload:*` 通道 → 检查器永不建立、元素上下文整体失效；现 CDP 探测路径自洽直接绑定） |
 
 ### 已评估为「不处理」的差距（理由）
 
-- **`_rewriteInbound` 深拷贝性能**：高频 CDP 事件下 `JSON.parse(JSON.stringify())` 有开销，但定向浅克隆改动触及核心帧改写路径，风险高于收益，保持现状（应用场景事件量低）。
-- **键盘输入翻译跨平台**：`windowsVirtualKeyCode` 为主，目标平台为 Windows，无需跨平台。
-- **preload 接线**：依赖 webview 实际注入 preload + 主进程 IPC handler，属架构既有约定，运行已验证可用。
-- **page_handle_dialog 审批**：VS Code 参考实现同样不强制审批，保持对齐。
+- **page_handle_dialog 审批**：VS Code 参考实现同样不强制审批（仅 open/navigate/run_playwright_code 带 confirmationMessages），保持对齐，非限制。
 - **WebContentsView 内核切换**：briefing 阶段 3 为可选、需用户明确同意，当前保留 `<webview>`。
+- **preload IPC 通道接线**（`edge:preload:*`）：元素上下文已改由 CDP 探测路径直接绑定，功能不再依赖该通道；IPC 上报保留为未来接线预留（`reportFrameToken`/`notifyFrameReady` 入口仍在）。
