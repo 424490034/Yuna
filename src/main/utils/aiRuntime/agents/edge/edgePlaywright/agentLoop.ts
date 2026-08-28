@@ -320,6 +320,19 @@ export async function* runEdgePlaywrightLoop(
       yield { type: 'done', finishReason: collect.finishReason };
       return;
     }
+
+    // info 其余 finishReason（error/tool-calls/other 等）：必须显式广播 done 并结束本轮，
+    // info fix：此前非 stop/length 结束时不 yield done，前端 SSE 流静默终止、话题状态悬挂
+    aiLogger.warn(
+      `[edge-loop] 循环以 finishReason=${collect.finishReason} 结束，显式广播完成`,
+    );
+    streamManager.broadcastDone(conversationId, {
+      topicId: conversationId,
+      executionId: 'default',
+      finalMessage: { role: 'assistant', content: '' },
+    });
+    yield { type: 'done', finishReason: collect.finishReason };
+    return;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     aiLogger.error(`[edge-loop] 循环异常: ${msg}`);

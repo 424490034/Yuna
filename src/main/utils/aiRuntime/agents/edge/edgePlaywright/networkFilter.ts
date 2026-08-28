@@ -1,7 +1,8 @@
 // info networkFilter：网络访问过滤（对齐 VS Code browser 网络策略简化版，零旧代码）
 // info 定位：以「允许/拒绝」两个域名数组 + 总开关控制视图可访问的站点。
 // info 语义：deny 优先于 allow；file:// 与无 authority 的 URL 始终放行；若 allow 列表非空则
-// info 未命中的域名一律拒绝（含两列表都空的情况）。域名按小写缓存于定长 LRU 以加速重复判断。
+// info 未命中的域名一律拒绝（含两列表都空的情况）。域名匹配支持子域后缀（example.com 覆盖
+// info www.example.com / api.example.com，对齐 VS Code domainMatcher），结果按域名缓存于定长 LRU。
 
 import { EdgeNetworkCheckResult } from './types';
 
@@ -67,13 +68,13 @@ export class EdgeNetworkFilter {
       return this.cached(url, { allowed: true });
     }
 
-    // info deny 优先
-    if (this.denySet.has(host)) {
+    // info deny 优先（含子域后缀匹配：example.com 覆盖 www.example.com / api.example.com）
+    if (this._hitAnyRule(host, this.denySet)) {
       return this.cached(url, { allowed: false, reason: `blocked by deny list: ${host}` });
     }
 
-    // info allow 命中放行
-    if (this.allowSet.has(host)) {
+    // info allow 命中放行（含子域后缀匹配）
+    if (this._hitAnyRule(host, this.allowSet)) {
       return this.cached(url, { allowed: true });
     }
 
@@ -86,9 +87,27 @@ export class EdgeNetworkFilter {
     });
   }
 
+  // info 域名命中判定：精确相等或子域后缀匹配（对齐 VS Code domainMatcher 语义）
+  // info @param host 待判断的小写 hostname
+  // info @param rules 小写规则集合
+  // info @returns 是否命中任一规则（精确或子域）
+  private _hitAnyRule(host: string, rules: ReadonlySet<string>): boolean {
+    if (rules.has(host)) {
+      return true;
+    }
+    for (const rule of rules) {
+      // info 子域后缀：host 以 "." + rule 结尾即视为命中（rule 自身已在上面精确匹配）
+      if (host.endsWith(`.${rule}`)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   // info 写入 LRU 缓存并返回；命中 cache 时直接返回同一对象
+  // info 缓存键为 hostname（判定只依赖域名与协议，与路径/查询无关），跨路径共享命中
   private cached(url: URL, fresh: EdgeNetworkCheckResult): EdgeNetworkCheckResult {
-    const key = url.href;
+    const key = url.hostname.toLowerCase();
     const hit = this.cache.get(key);
     if (hit) {
       // info 命中则刷新到最近使用的末尾

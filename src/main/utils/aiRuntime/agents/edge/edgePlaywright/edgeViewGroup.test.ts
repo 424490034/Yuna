@@ -150,4 +150,37 @@ describe('EdgeViewGroup', () => {
       warnSpy.mockRestore();
     }
   });
+
+  test('disposeBrowserContext 仅销毁所属上下文视图，不误伤默认上下文视图', async () => {
+    const { group } = createGroup(['tab-1', 'tab-2']);
+    await group.addView('tab-1');
+    await group.addView('tab-2');
+    const messages: Array<EdgeCdpResponse | EdgeCdpEventMessage> = [];
+    group.onCDPMessage((message) => messages.push(message));
+
+    // info 创建独立 browser context（视图均属默认上下文）
+    group.sendCDPMessage({ id: 10, method: 'Target.createBrowserContext' });
+    await flush();
+    const createResp = messages[messages.length - 1] as EdgeCdpResponse;
+    const ctxId = (createResp.result as { browserContextId: string }).browserContextId;
+    expect(ctxId).toMatch(/^edge-ctx-/);
+
+    // info 销毁该独立 context：默认上下文视图应全部保留
+    group.sendCDPMessage({
+      id: 11,
+      method: 'Target.disposeBrowserContext',
+      params: { browserContextId: ctxId },
+    });
+    await flush();
+
+    expect(group.getTargetInfos().map((t) => t.targetId).sort()).toEqual(['tab-1', 'tab-2']);
+  });
+
+  test('disposeBrowserContext 对非组自有 context 抛错', async () => {
+    const { group } = createGroup(['tab-1']);
+    await group.addView('tab-1');
+    await expect(
+      group.disposeBrowserContext('default'),
+    ).rejects.toThrow(/Can only dispose browser contexts created by this group/);
+  });
 });

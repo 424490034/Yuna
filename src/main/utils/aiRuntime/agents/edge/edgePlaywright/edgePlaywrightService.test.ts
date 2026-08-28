@@ -85,6 +85,16 @@ class FakeContext {
       listener(page);
     }
   }
+
+  // info 返回所属 browser（深度代理用例：page.context().browser() 链）
+  browser(): FakeBrowser {
+    return this.owner;
+  }
+
+  // info newPage 桩：真实 Playwright context 具备该破坏性方法，沙箱须拦截
+  newPage = jest.fn(async () => undefined);
+
+  owner!: FakeBrowser;
 }
 
 class FakePage {
@@ -149,7 +159,6 @@ class FakePage {
 
   ctx!: FakeContext;
 }
-
 // ---------------------------------------------------------------------------
 // info 伪组服务
 // ---------------------------------------------------------------------------
@@ -354,6 +363,7 @@ describe('EdgePlaywrightService（vm 沙箱加固）', () => {
     const browser = new FakeBrowser();
     const context = new FakeContext();
     browser.addContext(context);
+    context.owner = browser;
     const page = new FakePage('tab-1');
     page.ctx = context;
     context.addPage(page);
@@ -395,7 +405,7 @@ describe('EdgePlaywrightService（vm 沙箱加固）', () => {
     setupWithPage();
 
     const res = await service.invokeFunction('conv-1', 'tab-1', '(page) => page.constructor', []);
-    expect(res.error).toContain('沙箱内禁止访问 page.constructor');
+    expect(res.error).toContain('沙箱内禁止访问 constructor');
   });
 
   test('沙箱 page 对象只读（禁止写入）', async () => {
@@ -404,6 +414,61 @@ describe('EdgePlaywrightService（vm 沙箱加固）', () => {
 
     const res = await service.invokeFunction('conv-1', 'tab-1', '(page) => { page.foo = 1; return 1; }', []);
     expect(res.error).toContain('沙箱内 page 对象只读');
+  });
+
+  test('沙箱阻断 page.context().browser().close() 等破坏性浏览器级调用（深度代理）', async () => {
+    const { service } = createService();
+    setupWithPage();
+
+    const res = await service.invokeFunction(
+      'conv-1',
+      'tab-1',
+      '(page) => page.context().browser().close()',
+      [],
+    );
+    expect(res.error).toContain('沙箱内禁止调用 close');
+  });
+
+  test('沙箱阻断 context.newPage 创建不受控目标', async () => {
+    const { service } = createService();
+    setupWithPage();
+
+    const res = await service.invokeFunction(
+      'conv-1',
+      'tab-1',
+      '(page) => page.context().newPage()',
+      [],
+    );
+    expect(res.error).toContain('沙箱内禁止调用 newPage');
+  });
+
+  test('深度代理下方法链仍可用（page.locator().ariaSnapshot() 返回值可达）', async () => {
+    const { service } = createService();
+    setupWithPage();
+
+    // info locator().ariaSnapshot() 是真实 Playwright 方法链（depth 2），应可正常调用
+    const res = await service.invokeFunction(
+      'conv-1',
+      'tab-1',
+      'async (page) => { const s = await page.locator("input").ariaSnapshot(); return String(s).slice(0, 20); }',
+      [],
+    );
+    expect(res.error).toBeUndefined();
+    expect(res.result).toBeDefined();
+  });
+
+  test('深度代理下 page 顶层属性透传（page.url() 返回原始值）', async () => {
+    const { service } = createService();
+    setupWithPage();
+
+    const res = await service.invokeFunction(
+      'conv-1',
+      'tab-1',
+      'async (page) => ({ url: await page.url(), title: await page.title() })',
+      [],
+    );
+    expect(res.error).toBeUndefined();
+    expect(res.result).toEqual({ url: 'https://example.com/', title: 'Example Page' });
   });
 });
 

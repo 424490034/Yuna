@@ -307,11 +307,15 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
   }
 
   // info 销毁组自有的 browser context（同时摘除所属视图）
+  // info fix：此前遍历 viewTargets 全部摘除——销毁任一自有 context 会误伤同组其他视图；
+  // info 现按视图的 browserContextId 精确过滤，仅销毁属于该 context 的视图（对齐 VS Code 语义）
   async disposeBrowserContext(browserContextId: string): Promise<void> {
     if (!this.ownedContextIds.has(browserContextId)) {
       throw new Error(`Can only dispose browser contexts created by this group`);
     }
-    const tabIds = Array.from(this.viewTargets.keys());
+    const tabIds = Array.from(this.viewTargets.entries())
+      .filter(([, target]) => target.targetInfo.browserContextId === browserContextId)
+      .map(([tabId]) => tabId);
     for (const tabId of tabIds) {
       await this.removeView(tabId);
       if (this.deps.destroyView) {

@@ -53,6 +53,26 @@ describe('EdgeNetworkFilter', () => {
     expect(filter.isAllowed(u('https://EXAMPLE.com/'))).toBe(true);
   });
 
+  test('子域后缀命中 allow（example.com 覆盖 www.example.com / api.example.com）', () => {
+    const filter = new EdgeNetworkFilter({ allowed: ['example.com'], denied: [] });
+    expect(filter.isAllowed(u('https://www.example.com/'))).toBe(true);
+    expect(filter.isAllowed(u('https://api.example.com/v1'))).toBe(true);
+    // info 非子域的同后缀域名不误伤（xexample.com 不以 ".example.com" 结尾）
+    expect(filter.isAllowed(u('https://xexample.com/'))).toBe(false);
+  });
+
+  test('子域后缀命中 deny（deny example.com 时其子域同样被拒）', () => {
+    const filter = new EdgeNetworkFilter({ allowed: ['good.com'], denied: ['bad.com'] });
+    expect(filter.isAllowed(u('https://mail.bad.com/'))).toBe(false);
+    expect(filter.isAllowed(u('https://blog.bad.com/'))).toBe(false);
+  });
+
+  test('子域不满足 allow 精确白名单时仍拒绝（未配置父域规则）', () => {
+    const filter = new EdgeNetworkFilter({ allowed: ['www.example.com'], denied: [] });
+    expect(filter.isAllowed(u('https://www.example.com/'))).toBe(true);
+    expect(filter.isAllowed(u('https://api.example.com/'))).toBe(false);
+  });
+
   test('LRU 缓存命中不重复计算（二次查询返回同一结果对象）', () => {
     const filter = new EdgeNetworkFilter({ allowed: ['example.com'], denied: listSpy() });
     const first = filter.checkUrl(u('https://example.com/'));

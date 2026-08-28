@@ -71,29 +71,68 @@ function isNavigationTimeoutError(error: unknown): boolean {
 // info vm 沙箱逃逸阻断键：对象元属性会暴露主进程 realm 的 Object/Function 构造器，
 // info 模型代码若经 page.constructor.constructor 构造 Function 即可逃逸访问 Node API
 const SANDBOX_BLOCKED_KEYS = new Set(['constructor', '__proto__', 'prototype']);
+// info 对齐 VS Code PAGE_PROXY_IGNORED_PROPS：Promise 语义与对象元属性一律不透传（含逃逸链三键）
+const PAGE_PROXY_IGNORED_PROPS = new Set([
+  'then',
+  'catch',
+  'finally',
+  'toJSON',
+  'toString',
+  'valueOf',
+  ...SANDBOX_BLOCKED_KEYS,
+]);
+// info 对齐 VS Code PAGE_PROXY_MAX_DEPTH：最多嵌套代理 3 层（page.locator().xxx 场景足够）
+const PAGE_PROXY_MAX_DEPTH = 3;
+// info 沙箱内禁止触达的破坏性浏览器级方法：close/disconnect 可断开会话，
+// info newPage/newContext 可创建不受控目标、stopCDPSession 可中断调试连接
+const SANDBOX_BLOCKED_METHODS = new Set(['close', 'disconnect', 'newPage', 'newContext', 'stopCDPSession']);
 
-// info 创建沙箱化 page 代理：拦截元属性访问（阻断经典 vm 逃逸链）、禁止写入，方法调用绑定原对象
-function createSandboxedPage(page: Page): Page {
-  return new Proxy(page, {
-    get(target, prop) {
-      if (typeof prop === 'string' && SANDBOX_BLOCKED_KEYS.has(prop)) {
-        throw new Error(`[EdgePlaywrightService] 沙箱内禁止访问 page.${prop}`);
+// info 深度受限的对象代理：对象/函数返回值按深度继续代理，深层裸对象直接透传
+// info 对齐 VS Code createPageApiProxy：page.context().browser().close() 等深层链
+// info 在 SANDBOX_BLOCKED_METHODS 命中即抛错，阻断模型代码断开会话/创建不受控页面
+function proxyDepth(target: unknown, depth: number): unknown {
+  if (typeof target !== 'object' || target === null) {
+    return target;
+  }
+  return new Proxy(target as object, {
+    get(obj, prop) {
+      if (typeof prop === 'string' && PAGE_PROXY_IGNORED_PROPS.has(prop)) {
+        throw new Error(`[EdgePlaywrightService] 沙箱内禁止访问 ${String(prop)}`);
       }
-      const value = (target as unknown as Record<PropertyKey, unknown>)[prop];
-      return typeof value === 'function'
-        ? (value as (...args: unknown[]) => unknown).bind(target)
-        : value;
+      const value = (obj as Record<PropertyKey, unknown>)[prop];
+      if (typeof value === 'function') {
+        if (typeof prop === 'string' && SANDBOX_BLOCKED_METHODS.has(prop)) {
+          throw new Error(`[EdgePlaywrightService] 沙箱内禁止调用 ${String(prop)}`);
+        }
+        const bound = (value as (...args: unknown[]) => unknown).bind(obj);
+        // info 方法调用包装：返回值（含 Promise 解析值）按深度继续代理
+        return (...args: unknown[]): unknown => {
+          const result = (bound as (...a: unknown[]) => unknown)(...args);
+          if (result && typeof (result as Promise<unknown>).then === 'function') {
+            return (result as Promise<unknown>).then((resolved) =>
+              depth < PAGE_PROXY_MAX_DEPTH ? proxyDepth(resolved, depth + 1) : resolved,
+            );
+          }
+          return depth < PAGE_PROXY_MAX_DEPTH ? proxyDepth(result, depth + 1) : result;
+        };
+      }
+      return depth < PAGE_PROXY_MAX_DEPTH ? proxyDepth(value, depth + 1) : value;
+    },
+    has(obj, prop) {
+      if (typeof prop === 'string' && PAGE_PROXY_IGNORED_PROPS.has(prop)) {
+        return false;
+      }
+      return Reflect.has(obj, prop);
     },
     set() {
       throw new Error('[EdgePlaywrightService] 沙箱内 page 对象只读');
     },
-    has(target, prop) {
-      if (typeof prop === 'string' && SANDBOX_BLOCKED_KEYS.has(prop)) {
-        return false;
-      }
-      return Reflect.has(target, prop);
-    },
-  }) as Page;
+  });
+}
+
+// info 创建沙箱化 page 代理：深度受限 + 破坏性浏览器方法拦截 + 只读
+function createSandboxedPage(page: Page): Page {
+  return proxyDepth(page, 0) as Page;
 }
 
 // info 单个会话：Playwright 浏览器连接 + 页面跟踪 + Page↔viewId 匹配
