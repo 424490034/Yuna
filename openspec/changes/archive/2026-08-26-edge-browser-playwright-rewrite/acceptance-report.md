@@ -195,7 +195,7 @@
 ## 七、收尾对齐批次（2026-08-29，对比 VS Code 实现达 98% 以上后收尾）
 
 > 归档后继续按 VS Code 参考实现逐项对齐并补全的差距项，全部经 `edgePlaywright` 全量单测、
-> lint、typecheck 验证（当前 12 套件 / 104 测试全绿）。
+> lint、typecheck 验证（当前 12 套件 / 107 测试全绿）。
 
 | 批次 | 提交 | 内容 |
 |------|------|------|
@@ -203,6 +203,8 @@
 | 2 | `db9d99f` | **元素祖先链重建修复**（setChildNodes 捕获 parentId + getDocument 完整内联树递归登记，htmlPath 不再只含元素自身）；**删除死类型契约**（`EdgePlaywrightSession`/`EdgeDeferredResultEntry`）；**累计步数泄漏清理**（任务结束重置预算） |
 | 3 | `a3f1ef5` | **formatSummary / elementSelector 去重**（服务层与工具层单一实现）；**Target.setDiscoverTargets 浏览器级握手**（对齐 VS Code ensureAttached） |
 | 4 | `f0143c7` | **browserContext 序号单调递增防冲突**；**元素样式截断防观察膨胀**（maxCss=3000） |
+| 5 | `f2a59d4` | **动作级网络策略阻断**（对齐 VS Code safeRunAgainstPage：被拒页面阻断一切 agent 动作，与 getSummary 掩码形成双层防护；默认 enabled=false 放行不受影响） |
+| 6 | `2f7d9c7` | **audience 留档容量上限**（tabId 唯一不复用，留档只增不删会随会话增长；限制最近 64 条防内存泄漏） |
 
 ### 已评估为「不处理」的差距（理由）
 
