@@ -290,10 +290,17 @@ export class PlaywrightTab implements PlaywrightTabLike {
     };
   }
 
-  // info 安全执行动作：对话框/文件选择器/竞态/稳定等待守护
+  // info 安全执行动作：网络策略/对话框/竞态/稳定等待守护（对齐 VS Code safeRunAgainstPage）
   async safeRunAgainstPage<T>(fn: () => Promise<T>): Promise<T> {
-    // info ① 若有待办对话框，本次动作可能有竞态，交给会话层决定是否 defer
-    // info ② 网络校验依赖 URL（在会话层按 view 校验），此处保持纯动作保护
+    // info ① 网络策略：当前 URL 被拒绝时阻断一切 agent 动作。
+    // info fix：对齐 VS Code——getSummary 仅掩盖摘要不足以防绕过（模型仍可直接操作被拒页面），
+    // info 此处与感知层掩码形成双层防护；默认 enabled=false 放行一切，仅显式配置策略后生效。
+    const policyError = this._policyError(this.page.url());
+    if (policyError) {
+      throw new Error(policyError);
+    }
+
+    // info ② 若有待办对话框，本次动作可能有竞态，交给会话层决定是否 defer
     // info ③ 竞态：动作期间若对话框先达则抛出中断信号
     if (this.activeDialog) {
       throw new DialogInterruptedError();

@@ -4,6 +4,7 @@
 
 import { PlaywrightTab } from './playwrightTab';
 import type { Page, Dialog } from 'playwright-core';
+import type { EdgeNetworkFilterLike } from './types';
 
 // info 伪页面：记录事件监听，waitForFunction 返回由测试控制的可待决 Promise
 class FakePage {
@@ -108,5 +109,28 @@ describe('PlaywrightTab（对话框自动关闭检测）', () => {
     page.waitForFunctionCalls[0].reject(new Error('navigation interrupted'));
     await flush();
     expect((await tab.getSummary()).activeDialog).toBeUndefined();
+  });
+});
+
+describe('PlaywrightTab（动作级网络策略阻断）', () => {
+  test('网络策略拒绝的页面阻断 agent 动作（对齐 VS Code safeRunAgainstPage）', async () => {
+    const page = new FakePage();
+    const filter: EdgeNetworkFilterLike = {
+      checkUrl: () => ({ allowed: false, reason: 'blocked by deny list: example.com' }),
+    };
+    const tab = new PlaywrightTab(page as unknown as Page, filter);
+    await expect(tab.safeRunAgainstPage(async () => 'ok')).rejects.toThrow(
+      /blocked by deny list/,
+    );
+  });
+
+  test('网络策略放行的页面动作正常执行', async () => {
+    const page = new FakePage();
+    const filter: EdgeNetworkFilterLike = {
+      checkUrl: () => ({ allowed: true }),
+    };
+    const tab = new PlaywrightTab(page as unknown as Page, filter);
+    const result = await tab.safeRunAgainstPage(async () => 'ok');
+    expect(result).toBe('ok');
   });
 });
