@@ -1,7 +1,7 @@
 import * as pty from '@lydell/node-pty';
 import * as os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { resolvePowerShellPath } from '../shell';
+import { buildPtyEnv, resolvePowerShellPath } from '../shell';
 import { NodeIPCServerUrl } from '../nodeServer/consts/router';
 import type { Socket } from 'socket.io';
 
@@ -93,11 +93,11 @@ export class RemoteTerminalManager {
     const sessionId = randomUUID();
     const shell = os.platform() === 'win32' ? resolvePowerShellPath() : 'bash';
     const term = pty.spawn(shell, [], {
-      name: 'xterm-color',
+      name: 'xterm-256color',
       cols: params.cols || DEFAULT_TERMINAL_COLS,
       rows: params.rows || DEFAULT_TERMINAL_ROWS,
       cwd: params.cwd,
-      env: process.env as Record<string, string>,
+      env: buildPtyEnv(),
     });
     const session: RemoteTerminalSession = {
       sessionId,

@@ -91,3 +91,27 @@ export function resolvePowerShellPath(): string {
   // 最终兜底
   return 'powershell.exe';
 }
+
+/**
+ * 构建 PTY 进程环境变量
+ * 在继承父进程环境的基础上注入终端能力声明：
+ * - TERM=xterm-256color：声明 256 色终端类型
+ * - COLORTERM=truecolor：声明真彩色（24bit）支持
+ * - TERM_PROGRAM：部分 CLI（如 Claude Code）依赖此变量识别宿主终端能力
+ * 缺失时 TUI 程序会判定宿主无色彩能力，降级单色渲染并关闭交互高亮
+ * @param baseEnv - 基础环境变量（通常为 process.env）
+ * @returns 注入终端能力声明后的环境变量副本
+ */
+export function buildPtyEnv(
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  // 拷贝父进程环境变量，避免污染原对象
+  const env: Record<string, string> = { ...baseEnv } as Record<string, string>;
+
+  // 终端能力声明覆盖
+  env.TERM = 'xterm-256color';
+  env.COLORTERM = 'truecolor';
+  env.TERM_PROGRAM = 'yuan-terminal';
+
+  return env;
+}

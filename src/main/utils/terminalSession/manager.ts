@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import kill from 'tree-kill';
-import { resolvePowerShellPath } from '../shell';
+import { buildPtyEnv, resolvePowerShellPath } from '../shell';
 import { IpcMainKey } from '../../consts';
 import type {
   TerminalSessionCreateParams,
@@ -90,9 +90,9 @@ class TerminalSessionManager {
     const shell = os.platform() === 'win32' ? resolvePowerShellPath() : 'bash';
     const cwd = resolveTerminalCwd(params.cwd);
     const term = pty.spawn(shell, [], {
-      name: 'xterm-color',
+      name: 'xterm-256color',
       cwd,
-      env: (process as unknown as NodeJS.Process).env,
+      env: buildPtyEnv(),
       cols: params.cols || DEFAULT_TERMINAL_COLS,
       rows: params.rows || DEFAULT_TERMINAL_ROWS,
     });
