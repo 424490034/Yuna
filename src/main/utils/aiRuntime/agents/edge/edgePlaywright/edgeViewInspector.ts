@@ -214,6 +214,8 @@ interface FrameInspectorEntry {
 }
 
 // info frame 待绑定状态：一端已到达，等待对侧（preload token ↔ CDP 上下文）
+// info 当前 CDP 探测路径已直接绑定（见 notifyContextDiscovered），本表为 preload IPC
+// info 侧接线（edge:preload:* 通道）预留——notifyFrameReady 匹配 CDP 先到场景时使用
 interface PendingSession {
   readonly session: EdgeDebugSessionLike;
   readonly uniqueContextId: string;
@@ -248,7 +250,10 @@ export class FrameInspectorRegistry {
     }
   }
 
-  // info CDP 上下文侧发现：若对侧 preload 帧已到则立即绑定，否则缓存在待绑定上下文表
+  // info CDP 上下文侧发现：若对侧 preload 帧已到则用其 frameId 绑定，否则直接用 CDP frameId 绑定
+  // info fix：此前无 pendingFrames 匹配时悬挂等待 preload IPC 侧 notifyFrameReady，
+  // info 但主进程未接线 edge:preload:* 通道，notifyFrameReady 永不触发 → 检查器永不建立，
+  // info 元素上下文功能整体失效。CDP 探测路径已持有 token + frameId（经组桥层改写为 tabId），自洽直接绑定。
   notifyContextDiscovered(
     session: EdgeDebugSessionLike,
     uniqueContextId: string,
@@ -260,9 +265,9 @@ export class FrameInspectorRegistry {
       this.pendingFrames.delete(token);
       // info 使用 preload 上报的 frameId 保证一致
       this.adopt(session, uniqueContextId, frameId, candidateFrameId);
-    } else {
-      this.pendingSessions.set(token, { session, uniqueContextId, frameId });
+      return;
     }
+    this.adopt(session, uniqueContextId, frameId, frameId);
   }
 
   // info 绑定：建立检查器并登记到 frameId/session 索引
