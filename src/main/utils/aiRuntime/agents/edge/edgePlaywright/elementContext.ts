@@ -75,8 +75,13 @@ export async function getElementContext(
 // info 输出 ref（页面工具用其定位操作）→ html 路径 → 位置 → 外 HTML → 压缩样式。
 // info @param element getElementContext 产出的富元素上下文
 // info @param maxOuterHTML 外 HTML 截断长度（默认 1200，避免观察超长）
+// info @param maxCss 压缩样式截断长度（默认 3000，复杂元素样式可能撑爆观察文本）
 // info @returns 供模型感知的紧凑元素描述字符串
-export function formatElementContext(element: EdgeElementContext, maxOuterHTML = 1200): string {
+export function formatElementContext(
+  element: EdgeElementContext,
+  maxOuterHTML = 1200,
+  maxCss = 3000,
+): string {
   const lines: string[] = [];
   lines.push(`引用 (ref)：${element.ref || '(无)'}`);
   lines.push(`HTML 路径：${element.htmlPath || '(无)'}`);
@@ -93,7 +98,7 @@ export function formatElementContext(element: EdgeElementContext, maxOuterHTML =
   }
   const css = element.css?.trim();
   if (css) {
-    lines.push(`样式：${css}`);
+    lines.push(`样式：${css.length > maxCss ? `${css.slice(0, maxCss)}…(截断)` : css}`);
   }
   return lines.join('\n');
 }

@@ -201,4 +201,14 @@ describe('EdgeViewGroup', () => {
       group.disposeBrowserContext('default'),
     ).rejects.toThrow(/Can only dispose browser contexts created by this group/);
   });
+
+  test('createBrowserContext 序号单调递增，销毁后不复用 id', async () => {
+    const { group } = createGroup(['tab-1']);
+    const first = group.createBrowserContext();
+    await group.disposeBrowserContext(first);
+    const second = group.createBrowserContext();
+    // info 基于 size+1 的旧实现在销毁后可能复用序号导致冲突；单调计数器保证不重复
+    expect(first).not.toBe(second);
+    expect(second).toMatch(/^edge-ctx-\d+$/);
+  });
 });

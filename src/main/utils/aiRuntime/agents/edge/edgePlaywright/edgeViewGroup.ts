@@ -67,6 +67,8 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
   private readonly mainContextIdsByTab = new Map<string, Set<number>>();
   private readonly knownContextIds = new Set<string>();
   private readonly ownedContextIds = new Set<string>();
+  // info 自增上下文序号：销毁后不复用序号，避免 id 冲突（基于 size+1 在销毁后可能重复）
+  private contextSeq = 0;
 
   private readonly onDidDestroyListeners = new Set<GenericListener>();
   private readonly onCDPMessageListeners = new Set<MessageListener>();
@@ -298,9 +300,10 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
     };
   }
 
-  // info 新建 browser context（记录为组自有 context）
+  // info 新建 browser context（记录为组自有 context，序号单调递增防销毁后冲突）
   createBrowserContext(): string {
-    const contextId = `edge-ctx-${(this.knownContextIds.size + 1)}`;
+    this.contextSeq += 1;
+    const contextId = `edge-ctx-${this.contextSeq}`;
     this.knownContextIds.add(contextId);
     this.ownedContextIds.add(contextId);
     return contextId;

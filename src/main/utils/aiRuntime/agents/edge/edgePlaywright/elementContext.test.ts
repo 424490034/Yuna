@@ -65,6 +65,14 @@ describe('formatElementContext', () => {
     expect(text).toContain('(截断)');
   });
 
+  test('过长压缩样式截断超过 maxCss', () => {
+    const longCss = { ...element, css: 'y'.repeat(5000) };
+    const text = formatElementContext(longCss, 1200, 200);
+    expect(text).not.toContain('y'.repeat(5000));
+    expect(text).toContain('(截断)');
+    expect(text).toContain('样式：yyy');
+  });
+
   test('bounds 为小数时四舍五入为整数', () => {
     const text = formatElementContext({
       ...element,
