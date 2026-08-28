@@ -26,6 +26,7 @@ import { getElementContext, formatElementContext } from './elementContext';
 import { getEdgeViewElementResolver } from './edgePlaywrightWire';
 import { getEdgeViewRegistry } from './edgeViewRegistry';
 import { EdgeSharingState } from './types';
+import { shouldResetStepBudget } from './stepBudget';
 
 // info 单次任务最大步数上限
 export const EDGE_PLAYWRIGHT_MAX_STEPS = 50;
@@ -185,6 +186,11 @@ export async function* runEdgePlaywrightLoop(
   let repeatCount = 0;
   let repeatWarned = false;
   let sawActionableTool = false;
+  // info 本轮是否发生审批挂起（tool-approval-request）：
+  // info 对齐 VS Code onDidDisposeSession 语义——资源/预算只在任务真正结束时释放；
+  // info 审批挂起时任务未完成，必须保留累计步数供 continueConversation 恢复后继续，
+  // info 否则 continue 每轮重置预算，50 步上限可被审批轮次绕过
+  let sawApprovalRequest = false;
   // info 步数上限是否已触发（触发后结束本轮，跳过后续处理）
   let stepLimitReached = false;
 
@@ -265,6 +271,9 @@ export async function* runEdgePlaywrightLoop(
             };
           }
         }
+      } else if (event.type === 'tool-approval-request') {
+        // info 审批挂起标记：本轮模型触发了需用户确认的动作，任务尚未完成
+        sawApprovalRequest = true;
       }
       yield event;
       // info 步数上限：最后一步工具调用已交付执行后结束本轮，避免无限循环
@@ -281,7 +290,10 @@ export async function* runEdgePlaywrightLoop(
 
     if (stepLimitReached) {
       // info 步数上限终止：跳过页面变化检测，直接广播完成并结束本轮
-      cumulativeStepByConversation.delete(conversationId);
+      // info 任务终止 → 清理步数预算（shouldResetStepBudget 判定）
+      if (shouldResetStepBudget(true, '', sawApprovalRequest)) {
+        cumulativeStepByConversation.delete(conversationId);
+      }
       streamManager.broadcastDone(conversationId, {
         topicId: conversationId,
         executionId: 'default',
@@ -313,7 +325,15 @@ export async function* runEdgePlaywrightLoop(
         }
       }
       // info 正常完成：广播并返回 done（任务结束，清理累计步数预算）
-      cumulativeStepByConversation.delete(conversationId);
+      if (
+        shouldResetStepBudget(
+          stepLimitReached,
+          collect.finishReason,
+          sawApprovalRequest,
+        )
+      ) {
+        cumulativeStepByConversation.delete(conversationId);
+      }
       streamManager.broadcastDone(conversationId, {
         topicId: conversationId,
         executionId: 'default',
@@ -328,7 +348,21 @@ export async function* runEdgePlaywrightLoop(
     aiLogger.warn(
       `[edge-loop] 循环以 finishReason=${collect.finishReason} 结束，显式广播完成`,
     );
-    cumulativeStepByConversation.delete(conversationId);
+    // info 清理步数预算仅在任务真正终止时：审批挂起（tool-approval-request）时任务未完成，
+    // info 保留累计值供 continueConversation 恢复后继续（对齐 VS Code 会话结束才释放资源）
+    if (
+      shouldResetStepBudget(
+        stepLimitReached,
+        collect.finishReason,
+        sawApprovalRequest,
+      )
+    ) {
+      cumulativeStepByConversation.delete(conversationId);
+    } else {
+      aiLogger.info(
+        `[edge-loop] 审批挂起，保留步数预算 ${stepCount}/${EDGE_PLAYWRIGHT_MAX_STEPS} 供恢复继续`,
+      );
+    }
     streamManager.broadcastDone(conversationId, {
       topicId: conversationId,
       executionId: 'default',
