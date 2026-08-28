@@ -154,4 +154,27 @@ describe('EdgeViewRegistry', () => {
     expect(app.on).toHaveBeenCalledTimes(1);
     expect(app.on).toHaveBeenCalledWith('web-contents-created', expect.any(Function));
   });
+
+  test('audience 留档容量受限，超出后最旧条目重建不再恢复授权', () => {
+    const registry = new EdgeViewRegistry();
+    // info tabId 唯一不复用，留档 65 条触发容量上限（64）逐出最旧
+    for (let i = 0; i < 65; i += 1) {
+      const contents = new FakeWebContents(1000 + i);
+      fakeContentsById.set(1000 + i, contents);
+      const tabId = `tab-${i}`;
+      registry.registerView(tabId, 1000 + i);
+      registry.setAudience(tabId, { type: 'agent', sessionId: 's1' });
+      registry.unregisterView(tabId);
+    }
+    // info tab-0 为最早留档：重建时不再恢复授权（NotShared）
+    const rebuilt = new FakeWebContents(2000);
+    fakeContentsById.set(2000, rebuilt);
+    registry.registerView('tab-0', 2000);
+    expect(registry.getSharingState('tab-0').state).toBe(EdgeSharingState.NotShared);
+    // info 最新留档仍在：重建时恢复授权（Shared）
+    const newest = new FakeWebContents(2001);
+    fakeContentsById.set(2001, newest);
+    registry.registerView('tab-64', 2001);
+    expect(registry.getSharingState('tab-64').state).toBe(EdgeSharingState.Shared);
+  });
 });

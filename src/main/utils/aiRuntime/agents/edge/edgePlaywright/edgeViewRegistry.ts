@@ -34,6 +34,9 @@ interface EdgeRegistryEntry {
   audiences: EdgeViewAudience[];
 }
 
+// info audience 留档容量上限：tabId 唯一且不复用，留档仅需保留最近关闭的共享视图授权
+const MAX_LAST_AUDIENCES_BY_TAB = 64;
+
 // info 事件监听别名
 type CreateListener = (view: EdgeRegistryView) => void;
 type DestroyListener = (tabId: string) => void;
@@ -143,8 +146,16 @@ export class EdgeViewRegistry {
     // info E2E 诊断：输出调用栈定位注销来源（destroyed handler / 显式清理）
     aiLogger.warn(`[EdgeViewRegistry] unregisterView tabId=${tabId} stack=${new Error().stack}`);
     // info 留档销毁前的 audience，供同 tabId 重建时恢复
+    // info tabId 为前端唯一值（Date.now+随机，永不复用），留档只增不删会随会话增长；
+    // info 此处限制容量，仅保留最近关闭的共享视图授权，超出时逐出最旧条目
     if (entry.audiences.length > 0) {
       this.lastAudiencesByTab.set(tabId, [...entry.audiences]);
+      if (this.lastAudiencesByTab.size > MAX_LAST_AUDIENCES_BY_TAB) {
+        const oldest = this.lastAudiencesByTab.keys().next().value;
+        if (oldest !== undefined) {
+          this.lastAudiencesByTab.delete(oldest as string);
+        }
+      }
     }
     this.entries.delete(tabId);
     for (const listener of Array.from(this.destroyListeners)) {
