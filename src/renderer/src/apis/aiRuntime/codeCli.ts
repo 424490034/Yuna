@@ -14,6 +14,7 @@ import type {
   CliConnectionAuditResult,
   DeepSeekHarnessStartInput,
   DeepSeekHarnessStatusResult,
+  HermesDashboardStatusResult,
 } from '../../../../shared/types/codeCli';
 
 // info 重新导出共享类型（旧结构，T12 删除旧页面后清理）
@@ -300,6 +301,48 @@ export const useGetDeepSeekHarnessStatus = () =>
   useRequest<{ data: DeepSeekHarnessStatusResult }, undefined>(
     {
       url: NodeIPCServerUrl.CodeCliDeepSeekHarnessGetStatus,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// ====== Hermes Dashboard 托管服务 ======
+
+/** 启动 Hermes Dashboard（使用 ~/.hermes 默认配置，成功返回可用 URL） */
+export const useStartHermesDashboard = () =>
+  useRequest<
+    {
+      data: {
+        success: boolean;
+        url?: string;
+        reason?: string;
+        message?: string;
+      };
+    },
+    undefined
+  >(
+    {
+      url: NodeIPCServerUrl.CodeCliHermesDashboardStart,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 停止 Hermes Dashboard（幂等） */
+export const useStopHermesDashboard = () =>
+  useRequest<{ data: { ok: boolean } }, undefined>(
+    {
+      url: NodeIPCServerUrl.CodeCliHermesDashboardStop,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 查询 Hermes Dashboard 运行状态（渲染层 5s 轮询） */
+export const useGetHermesDashboardStatus = () =>
+  useRequest<{ data: HermesDashboardStatusResult }, undefined>(
+    {
+      url: NodeIPCServerUrl.CodeCliHermesDashboardGetStatus,
       method: 'post',
     },
     { manual: true },

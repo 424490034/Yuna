@@ -58,6 +58,8 @@ export function useCliDerived(input: UseCliDerivedInput) {
   const isProviderless = PROVIDERLESS_CLI_TOOLS.has(selectedCliTool) || isCustomTool;
   // info 是否 DeepSeek Harness 工具（托管 Web 服务，启停/打开 UI 走专属控制器）
   const isDeepSeekHarnessTool = selectedCliTool === CodeCli.DEEPSEEK_HARNESS;
+  // info 是否 Hermes 工具（Dashboard 托管服务，启停/打开 UI 走专属控制器）
+  const isHermesTool = selectedCliTool === CodeCli.HERMES;
   // info 当前启用的是否 own-login 虚拟条目（CLI 自身登录，无需模型）
   const isCurrentOwnLogin = currentProviderId === CLI_OWN_LOGIN_PROVIDER_ID;
   // info 当前启用的是否网关虚拟条目
@@ -91,6 +93,7 @@ export function useCliDerived(input: UseCliDerivedInput) {
     isProviderless,
     isOpenClawTool,
     isDeepSeekHarnessTool,
+    isHermesTool,
     isCurrentOwnLogin,
     isCurrentGateway,
     gatewayConfig,

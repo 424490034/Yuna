@@ -30,6 +30,7 @@ import {
 import { parseDotenv, renderDotenvFile } from './dotenv';
 import { buildConfigFiles, type BuildConfigContext, type ExistingContent } from './configBuilders';
 import { clearCodexApiKeyAuth } from './configClear';
+import { clearHermesFiles } from './configClear/hermesTools';
 
 // info 剥离 security.auth.selectedType（own-login 时 CLI 使用自身登录，不应残留平台选中的鉴权方式），空段一并删除
 function dropSecurityAuthSelectedType(config: Record<string, unknown>): void {
@@ -189,6 +190,9 @@ export function buildOwnLoginFiles(
       return buildKimiOwnLoginFiles(ctx, existing);
     case CodeCli.PI:
       return buildPiOwnLoginFiles(ctx, existing);
+    // info Hermes own-login：剥离受管 model 段与 .env 密钥（无交互式登录，复用清理逻辑）
+    case CodeCli.HERMES:
+      return clearHermesFiles(existing);
     default:
       return [];
   }

@@ -24,6 +24,10 @@ interface UseCliLaunchActionsDeps {
   isDeepSeekHarnessTool: boolean;
   // info DSH 停止回调（返回是否停止成功；失败则中止卸载）
   deepSeekHarnessStop: () => Promise<boolean>;
+  // info 是否 Hermes 工具（卸载前先停止 Dashboard 服务）
+  isHermesTool: boolean;
+  // info Hermes 停止回调（返回是否停止成功；失败则中止卸载）
+  hermesDashboardStop: () => Promise<boolean>;
   activeMeta: CodeToolMeta | undefined;
   directory: string | undefined;
   selectedTerminal: string | undefined;
@@ -58,6 +62,8 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
     selectedCliTool,
     isDeepSeekHarnessTool,
     deepSeekHarnessStop,
+    isHermesTool,
+    hermesDashboardStop,
     activeMeta,
     directory,
     selectedTerminal,
@@ -100,7 +106,7 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
     }
   }, [selectedCliTool, upgrade, refreshConfigs]);
 
-  // info 卸载工具（确认后执行并刷新配置；DSH 卸载前先停止托管服务）
+  // info 卸载工具（确认后执行并刷新配置；DSH/Hermes 卸载前先停止托管服务）
   const handleRemove = useCallback(() => {
     confirm({
       title: `卸载 ${activeMeta?.label ?? selectedCliTool}`,
@@ -110,8 +116,11 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
       cancelText: '取消',
       containerId,
       onOk: async () => {
-        // info DSH 卸载前先停止服务，停止失败（服务仍占用）则中止卸载，避免残留进程
+        // info DSH/Hermes 卸载前先停止服务，停止失败（服务仍占用）则中止卸载，避免残留进程
         if (isDeepSeekHarnessTool && !(await deepSeekHarnessStop())) {
+          return;
+        }
+        if (isHermesTool && !(await hermesDashboardStop())) {
           return;
         }
         const ok = await remove(selectedCliTool);
@@ -125,6 +134,8 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
     selectedCliTool,
     isDeepSeekHarnessTool,
     deepSeekHarnessStop,
+    isHermesTool,
+    hermesDashboardStop,
     remove,
     refreshConfigs,
     containerId,

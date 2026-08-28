@@ -10,6 +10,7 @@ import { buildGeminiFiles } from './gemini';
 import { buildQwenFiles } from './qwen';
 import { buildKimiFiles } from './kimi';
 import { buildPiFiles } from './pi';
+import { buildHermesFiles } from './hermes';
 
 export type { CliConfigWriteFile, BuildConfigContext, ExistingContent };
 export { validateExistingConfigsParseable } from './context';
@@ -38,6 +39,8 @@ export function buildConfigFiles(
       return buildKimiFiles(ctx, existing);
     case CodeCli.PI:
       return buildPiFiles(ctx, existing);
+    case CodeCli.HERMES:
+      return buildHermesFiles(ctx, existing);
     default:
       return [];
   }

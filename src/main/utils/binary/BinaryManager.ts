@@ -2,16 +2,37 @@
 // info 统一二进制工具生命周期管理器（首期接管编码 CLI 安装/升级/卸载/版本）
 // info 以应用事实为唯一决策依据；解包器已改名 binaryUnpacker.ts（Task 1.5），本文件不与解包器重名
 import { existsSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
 import { CODE_CLI_TOOL_PRESETS } from '../../../shared/data/presets/codeCliTools';
 import { validateBinaryToolDefinition } from '../../../shared/data/presets/binaryTools';
-import type { BinaryApplication, CustomToolDefinition } from '../../../shared/types/binary';
+import type {
+  BinaryApplication,
+  BinaryToolChangeEvent,
+  CustomToolDefinition,
+} from '../../../shared/types/binary';
 import { BinaryPreferenceStore } from '../nodeServer/store/ai/binaryPreference';
-import { runMise, patchNpmNativeBinary } from '../aiRuntime/codeCli/packageManager';
+import {
+  runMise,
+  patchNpmNativeBinary,
+  getBinaryInstallSettings,
+} from '../aiRuntime/codeCli/packageManager';
 import type { CodeCliToolPreset } from '../../../shared/types/codeCli';
 import { installedRuntimeDependents } from './binaryDeps';
 import { isValidSemver } from './binarySemver';
 import { computeApplicationFact } from './binaryFacts';
 import { MISE_NODE_VERSION, getMiseNodeExecutablePath, getMiseNodeBinDir } from './binaryEnv';
+import { provideManagedPython, buildPipxToolEnv } from './pythonRuntime';
+import { isInChina } from '../aiRuntime/inference/regionUtils';
+
+// info 中国区未配置 pip index 时依序尝试的镜像链（清华主源同步滞后时由腾讯独立同步兜底）
+const CHINA_PIP_INDEXES = [
+  'https://pypi.tuna.tsinghua.edu.cn/simple',
+  'https://mirrors.cloud.tencent.com/pypi/simple',
+] as const;
+// info 官方源兜底（镜像全部失败或非中国区最终回退目标）
+const OFFICIAL_PIP_INDEX = 'https://pypi.org/simple';
+// info pipx 后端 RUNTIME_DEPS：安装前需由应用自供的 Python 解释器（版本语义对齐 cherry RUNTIME_DEPS.pipx）
+const PIPX_PYTHON_RUNTIME = '3.12';
 
 // info 工具 recipe：统一抽象（preset 映射 + 自定义工具并集）
 export interface ToolRecipe {
@@ -19,19 +40,37 @@ export interface ToolRecipe {
   tool: string;
   requestedVersion?: string;
   // info preset 安装特性（preset 映射填充；自定义工具默认 npm 后端，三字段缺省）
-  install?: 'npm' | 'registry';
+  install?: 'npm' | 'registry' | 'pipx';
   misePrerelease?: boolean;
   miseNpmShellOut?: boolean;
   // info 原 preset 引用（npmNativeBinary 补装等 preset 级特性用；自定义工具无 preset）
   preset?: CodeCliToolPreset;
 }
 
-// info mise 执行参数（透传 packageManager.runMise：超时 + 预发布 + shell-out + PATH 前置）
+// info mise 执行参数（透传 packageManager.runMise：超时 + 预发布 + shell-out + PATH 前置 + 附加环境）
 interface MiseRunOptions {
   timeoutMs?: number;
   includePrerelease?: boolean;
   shellOutNpm?: boolean;
   prependPath?: string;
+  // info 附加子进程环境（pipx 后端注入 UV_PYTHON 等解释器指定与 pip 镜像变量）
+  extraEnv?: Record<string, string>;
+}
+
+// info pip index URL 转 pipx registry 格式（pipx backend 需要 `{}/` 后缀派生 UV_INDEX/PIP_INDEX_URL）
+function toPipxRegistryUrl(indexUrl: string): string {
+  return `${indexUrl.replace(/\/+$/, '')}/{}/`;
+}
+
+// info 指名镜像仅当各层同步生效：mise 解析版本走 MISE_PIPX_REGISTRY_URL，下载交给 uv 时只认 extra index
+// info （UV_DEFAULT_INDEX 替代 pypi.org，PIP_INDEX_URL 覆盖 pipx fallback），对齐 cherry pipIndexEnv
+function pipIndexEnv(index: string): Record<string, string> {
+  return {
+    PIP_INDEX_URL: index,
+    MISE_PIPX_REGISTRY_URL: toPipxRegistryUrl(index),
+    UV_DEFAULT_INDEX: index,
+    UV_INDEX_URL: index,
+  };
 }
 
 // info preset 安装超时（对齐 packageManager.INSTALL_TIMEOUT_MS：大包 + runtime 首次下载）
@@ -46,14 +85,36 @@ interface InstalledSnapshot {
 // info 已有 preset id 集合（自定义工具命名冲突校验用；显式 string 避免 Set<CodeCli> 与 string 入参 TS2345）
 const PRESET_IDS = new Set<string>(CODE_CLI_TOOL_PRESETS.map((p) => p.id));
 
+// info mise registry --json 单条目（short 为可执行名，backends 为可用安装配方列表）
+interface MiseRegistryRawEntry {
+  short?: string;
+  backends?: string[];
+}
+
+// info searchRegistry 返回条目：可执行名 + 首选安装配方（backends 首个）
+export interface RegistryEntry {
+  name: string;
+  tool: string;
+}
+
 class BinaryManagerClass {
   // info 操作互斥链：串行化 install/upgrade/remove 等破坏性操作
   private opQueue: Promise<unknown> = Promise.resolve();
 
+  // info 变更通知器：install/upgrade/remove 成功后广播（nodeServer 层订阅转发到渲染进程）
+  private readonly changeEmitter = new EventEmitter();
+  private static readonly CHANGE_EVENT = 'tool-change';
+
   // info 最新版本缓存 TTL（10min，对齐原版）
   private static readonly LATEST_TTL_MS = 10 * 60 * 1000;
 
+  // info mise registry 缓存 TTL（10min，对齐 cherry REGISTRY_CACHE_TTL_MS）
+  private static readonly REGISTRY_TTL_MS = 10 * 60 * 1000;
+
   private latestCache = new Map<string, { version: string | null; expiresAt: number }>();
+
+  // info mise registry 查询结果条目（可执行名 → 首选安装配方）
+  private registryCache: { entries: RegistryEntry[]; expiresAt: number } | null = null;
 
   // info 互斥执行：同一时刻仅一个破坏性操作运行
   runExclusive<T>(fn: () => Promise<T>): Promise<T> {
@@ -63,6 +124,25 @@ class BinaryManagerClass {
       () => undefined,
     );
     return run;
+  }
+
+  // info 订阅工具变更事件（install/upgrade/remove 成功后回调），返回取消订阅函数
+  onChange(listener: (event: BinaryToolChangeEvent) => void): () => void {
+    this.changeEmitter.on(BinaryManagerClass.CHANGE_EVENT, listener);
+    return () => {
+      this.changeEmitter.off(BinaryManagerClass.CHANGE_EVENT, listener);
+    };
+  }
+
+  // info 广播工具变更事件（仅成功路径触发；nodeServer 层订阅后转发渲染进程）
+  private emitChange(event: BinaryToolChangeEvent): void {
+    this.changeEmitter.emit(BinaryManagerClass.CHANGE_EVENT, event);
+  }
+
+  // info 测试隔离：清空内部 TTL 缓存（仅测试引用，业务代码不消费）
+  resetCachesForTests(): void {
+    this.latestCache.clear();
+    this.registryCache = null;
   }
 
   // info 工具定义并集：固定 preset（miseTool + requestedVersion 缺省） + 自定义工具
@@ -125,6 +205,151 @@ class BinaryManagerClass {
     return runMise(args, opts);
   }
 
+  // info 拉取 mise registry 并展平为可执行名条目（TTL 缓存；失败向调用方抛错，不静默吞掉）
+  private async loadRegistry(
+    runMiseFn: (args: string[], opts?: MiseRunOptions) => Promise<string>,
+  ): Promise<RegistryEntry[]> {
+    if (this.registryCache && this.registryCache.expiresAt > Date.now()) {
+      return this.registryCache.entries;
+    }
+    const stdout = await runMiseFn(['registry', '--json']);
+    const parsed = JSON.parse(stdout) as MiseRegistryRawEntry[];
+    const entries = parsed.flatMap((e) =>
+      e.short && e.backends?.length ? [{ name: e.short, tool: e.backends[0] }] : [],
+    );
+    this.registryCache = { entries, expiresAt: Date.now() + BinaryManagerClass.REGISTRY_TTL_MS };
+    return entries;
+  }
+
+  // info 按可执行名搜索 mise registry（空查询返回空数组；首条 backends 作为推荐安装配方）
+  async searchRegistry(
+    query: string,
+    opts?: { inject?: { runMise?: (args: string[], opts?: MiseRunOptions) => Promise<string> } },
+  ): Promise<RegistryEntry[]> {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const runMise = opts?.inject?.runMise ?? ((args: string[], mopts?: MiseRunOptions) => this.execMise(args, mopts));
+    let registry: RegistryEntry[];
+    try {
+      registry = await this.loadRegistry(runMise);
+    } catch (error) {
+      // info registry 查询失败必须让调用方感知（静默返回空会让 AI 误判无可装工具）
+      console.warn('[BinaryManager] 加载 mise registry 失败:', error);
+      throw error;
+    }
+    const q = trimmed.toLowerCase();
+    return registry.filter((entry) => entry.name.toLowerCase().includes(q)).slice(0, 50);
+  }
+
+  // info 按工具名安装（fail-closed 决策树：未知名/conflict/unknown 状态拒绝；applied 无 target 直接成功；其余委托 installTool）
+  async installByName(
+    name: string,
+    targetVersion?: string,
+    opts?: {
+      inject?: {
+        getInstalled?: (tool: string) => Promise<InstalledSnapshot>;
+        runMise?: (args: string[], opts?: MiseRunOptions) => Promise<string>;
+      };
+    },
+  ): Promise<{ ok: boolean; message?: string; version?: string }> {
+    const def = (await this.getToolDefinitions()).find((d) => d.name === name);
+    if (!def) return { ok: false, message: `未知的工具: ${name}` };
+    const getInstalled = opts?.inject?.getInstalled ?? ((tool: string) => this.queryInstalled(tool));
+    const requested = targetVersion ?? def.requestedVersion ?? 'latest';
+    try {
+      this.assertValidRequested(requested);
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) };
+    }
+    const snapshot = await getInstalled(def.tool);
+    const fact = computeApplicationFact({
+      requestedVersion: requested === 'latest' ? undefined : requested,
+      installedEntries: snapshot.entries,
+      runnable: snapshot.runnable,
+    });
+    // info 多版本并存：无法安全确定安装目标，拒绝
+    if (fact.status === 'conflict') {
+      return { ok: false, message: '检测到多个版本并存，请先手动清理后再安装' };
+    }
+    // info 安装状态不可确认：fail-closed 拒绝
+    if (fact.status === 'unknown') {
+      return { ok: false, message: '无法确认当前安装状态，已阻止安装' };
+    }
+    // info 已按 requested 就绪且无定向版本 → 无需重复安装
+    if (fact.status === 'applied' && !targetVersion) {
+      return { ok: true, message: '该工具已安装，无需重复安装', version: fact.version };
+    }
+    // info absent/broken 或显式 pin 版本 → 委托 installTool 执行（内部串行锁 + 安装后复验）
+    return this.installTool(name, {
+      ...(targetVersion ? { targetVersion } : {}),
+      ...(opts?.inject ? { inject: {
+        ...(opts.inject.getInstalled ? { getInstalled: opts.inject.getInstalled } : {}),
+        ...(opts.inject.runMise ? { runMise: opts.inject.runMise } : {}),
+      } } : {}),
+    });
+  }
+
+  // info pipx 后端安装执行：mise pipx shell-out 到 uv，解释器由 UV_PYTHON 指定（不向 mise use 传 python runtime）
+  // info 镜像策略对齐 cherry installPipxTool：用户显式配置 pip index 单次直用（重试他源会静默改换下载来源）；
+  // info 中国区无配置时依序尝试镜像链 + 官方兜底；非中国区无配置时直连官方
+  private async installPipxTool(
+    args: string[],
+    pythonPath: string,
+    includePrerelease: boolean,
+    runMiseFn: (args: string[], opts?: MiseRunOptions) => Promise<string>,
+  ): Promise<void> {
+    const userPipIndex = getBinaryInstallSettings().pipIndexUrl;
+    // info 用户显式配置 pip index 时按配置执行一次（尊重用户选择，不回退其他源）
+    if (userPipIndex) {
+      await runMiseFn(args, {
+        timeoutMs: INSTALL_TIMEOUT_MS,
+        includePrerelease,
+        extraEnv: { ...buildPipxToolEnv(pythonPath), ...pipIndexEnv(userPipIndex) },
+      });
+      return;
+    }
+    if (!isInChina()) {
+      await runMiseFn(args, {
+        timeoutMs: INSTALL_TIMEOUT_MS,
+        includePrerelease,
+        extraEnv: buildPipxToolEnv(pythonPath),
+      });
+      return;
+    }
+    // info 中国区无配置：依序尝试镜像链，全部失败再回退官方源（新发布版本可能尚未同步到镜像）
+    const failures: string[] = [];
+    for (const index of [...CHINA_PIP_INDEXES, OFFICIAL_PIP_INDEX]) {
+      try {
+        await runMiseFn(args, {
+          timeoutMs: INSTALL_TIMEOUT_MS,
+          includePrerelease,
+          extraEnv: { ...buildPipxToolEnv(pythonPath), ...pipIndexEnv(index) },
+        });
+        return;
+      } catch (error) {
+        failures.push(`${new URL(index).host}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    throw new Error(`所有 PyPI 镜像均安装失败\n${failures.join('\n')}`);
+  }
+
+  // info 释放 mise 全局 python 选择（pipx 后端已由应用自供 Python，残留选择会使 mise 报告未托管 runtime）
+  // info --no-prune 仅移除全局 config 记录保留安装目录：早前工具的 pyvenv.cfg 指向其中，卸载会破坏 venv 引用
+  private async releaseMisePythonSelection(
+    runMiseFn: (args: string[], opts?: MiseRunOptions) => Promise<string>,
+  ): Promise<void> {
+    // info 用户以自定义工具显式管理 python 时不动其选择（仅自定义工具视为用户所有权，preset 不含 python）
+    const customs = await BinaryPreferenceStore.getCustomTools();
+    const userOwned = customs.some((c) => c.tool.split('@')[0].replace(/^core:/, '') === 'python');
+    if (userOwned) return;
+    try {
+      await runMiseFn(['unuse', '-g', '--no-prune', 'python'], {});
+    } catch (error) {
+      // info 工具本体已装好，残留选择清理失败不影响结果，仅告警
+      console.warn('[BinaryManager] 清理 mise python 选择失败（忽略）:', error);
+    }
+  }
+
   // info 计算 requested：targetVersion ?? definition.requestedVersion ?? 'latest'
   private computeRequested(def: ToolRecipe, targetVersion?: string): string {
     return targetVersion ?? def.requestedVersion ?? 'latest';
@@ -146,6 +371,7 @@ class BinaryManagerClass {
         runMise?: (args: string[], opts?: MiseRunOptions) => Promise<string>;
         getInstalled?: (tool: string) => Promise<InstalledSnapshot>;
         patchNativeBinary?: (preset: CodeCliToolPreset) => Promise<void>;
+        providePython?: (version: string) => Promise<string>;
       };
     },
   ): Promise<{ ok: boolean; message?: string; version?: string }> {
@@ -155,6 +381,8 @@ class BinaryManagerClass {
       const runMise = opts?.inject?.runMise ?? ((args: string[], mopts?: MiseRunOptions) => this.execMise(args, mopts));
       const getInstalled = opts?.inject?.getInstalled ?? ((tool: string) => this.queryInstalled(tool));
       const patchNativeBinary = opts?.inject?.patchNativeBinary ?? patchNpmNativeBinary;
+      // info pipx 后端 Python 解释器供应（默认走 provideManagedPython 公共模块，可注入 mock）
+      const providePython = opts?.inject?.providePython ?? provideManagedPython;
       const requested = this.computeRequested(def, opts?.targetVersion);
       // info requested 严格 semver 校验（latest 除外）
       try {
@@ -174,23 +402,34 @@ class BinaryManagerClass {
         const includePrerelease = def.misePrerelease ?? false;
         const shellOutNpm = def.miseNpmShellOut ?? false;
         const isRegistry = def.install === 'registry';
+        const isPipx = def.install === 'pipx';
         const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : [];
-        // info shell-out / registry 后端不进 use 命令的 runtime 参数（npm 包装 shim 或原生二进制）
-        let runtimeBin: string | undefined;
-        if (shellOutNpm) {
-          // info 先确保 node runtime 就绪并返回其 bin 目录（prependPath 供 shell-out shim 解析 node/npm）
-          if (!existsSync(getMiseNodeExecutablePath())) {
-            await runMise(['use', '-g', '--pin', `node@${MISE_NODE_VERSION}`], { timeoutMs: INSTALL_TIMEOUT_MS });
+        // info pipx 分支：应用自供 Python（UV_PYTHON 指定解释器），不进 use 命令的 runtime 参数
+        if (isPipx) {
+          const pythonPath = await providePython(PIPX_PYTHON_RUNTIME);
+          const spec = `${def.tool}@${requested}`;
+          await this.installPipxTool(['use', '-g', ...releaseAgeArgs, spec], pythonPath, includePrerelease, runMise);
+          // info 安装后释放 mise 全局 python 选择（应用自供，不留 runtime 残留）
+          await this.releaseMisePythonSelection(runMise);
+          await runMise(['reshim']);
+        } else {
+          // info shell-out / registry 后端不进 use 命令的 runtime 参数（npm 包装 shim 或原生二进制）
+          let runtimeBin: string | undefined;
+          if (shellOutNpm) {
+            // info 先确保 node runtime 就绪并返回其 bin 目录（prependPath 供 shell-out shim 解析 node/npm）
+            if (!existsSync(getMiseNodeExecutablePath())) {
+              await runMise(['use', '-g', '--pin', `node@${MISE_NODE_VERSION}`], { timeoutMs: INSTALL_TIMEOUT_MS });
+            }
+            runtimeBin = getMiseNodeBinDir();
           }
-          runtimeBin = getMiseNodeBinDir();
+          const runtimeArgs = !isRegistry && !shellOutNpm ? [`node@${MISE_NODE_VERSION}`] : [];
+          const spec = `${def.tool}@${requested}`;
+          await runMise(
+            ['use', '-g', ...releaseAgeArgs, ...runtimeArgs, spec],
+            { timeoutMs: INSTALL_TIMEOUT_MS, includePrerelease, shellOutNpm, prependPath: runtimeBin },
+          );
+          await runMise(['reshim']);
         }
-        const runtimeArgs = !isRegistry && !shellOutNpm ? [`node@${MISE_NODE_VERSION}`] : [];
-        const spec = `${def.tool}@${requested}`;
-        await runMise(
-          ['use', '-g', ...releaseAgeArgs, ...runtimeArgs, spec],
-          { timeoutMs: INSTALL_TIMEOUT_MS, includePrerelease, shellOutNpm, prependPath: runtimeBin },
-        );
-        await runMise(['reshim']);
         // info npm 后端 + npmNativeBinary：wrapper 的 bin 为 stub，需补装平台原生二进制（真实 CLI 才可运行）
         if (def.install === 'npm' && def.preset?.npmNativeBinary) {
           try {
@@ -210,6 +449,7 @@ class BinaryManagerClass {
       }
       // info 安装成功使 own latest 缓存失效（委托后 handler 不再调 packageManager.invalidateLatestVersionCache）
       this.latestCache.delete(def.tool);
+      this.emitChange({ toolId: name, action: 'install', version: after.entries[0]?.version });
       return { ok: true, version: after.entries[0]?.version };
     });
   }
@@ -223,6 +463,7 @@ class BinaryManagerClass {
         runMise?: (args: string[], opts?: MiseRunOptions) => Promise<string>;
         getInstalled?: (tool: string) => Promise<InstalledSnapshot>;
         patchNativeBinary?: (preset: CodeCliToolPreset) => Promise<void>;
+        providePython?: (version: string) => Promise<string>;
       };
     },
   ): Promise<{ ok: boolean; message?: string; version?: string }> {
@@ -232,6 +473,8 @@ class BinaryManagerClass {
       const runMise = opts?.inject?.runMise ?? ((args: string[], mopts?: MiseRunOptions) => this.execMise(args, mopts));
       const getInstalled = opts?.inject?.getInstalled ?? ((tool: string) => this.queryInstalled(tool));
       const patchNativeBinary = opts?.inject?.patchNativeBinary ?? patchNpmNativeBinary;
+      // info pipx 后端 Python 解释器供应（默认走 provideManagedPython 公共模块，可注入 mock）
+      const providePython = opts?.inject?.providePython ?? provideManagedPython;
       const requested = this.computeRequested(def, opts?.targetVersion);
       // info requested 严格 semver 校验（latest 除外）
       try {
@@ -245,26 +488,37 @@ class BinaryManagerClass {
         const includePrerelease = def.misePrerelease ?? false;
         const shellOutNpm = def.miseNpmShellOut ?? false;
         const isRegistry = def.install === 'registry';
+        const isPipx = def.install === 'pipx';
         const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : [];
-        // info shell-out / registry 后端不进 use 命令的 runtime 参数（npm 包装 shim 或原生二进制）
-        let runtimeBin: string | undefined;
-        if (shellOutNpm) {
-          // info 先确保 node runtime 就绪并返回其 bin 目录（prependPath 供 shell-out shim 解析 node/npm）
-          if (!existsSync(getMiseNodeExecutablePath())) {
-            await runMise(['use', '-g', '--pin', `node@${MISE_NODE_VERSION}`], { timeoutMs: INSTALL_TIMEOUT_MS });
+        // info pipx 分支：应用自供 Python（UV_PYTHON 指定解释器），不进 use 命令的 runtime 参数
+        if (isPipx) {
+          const pythonPath = await providePython(PIPX_PYTHON_RUNTIME);
+          const spec = `${def.tool}@${requested}`;
+          await this.installPipxTool(['use', '-g', ...releaseAgeArgs, spec], pythonPath, includePrerelease, runMise);
+          // info 安装后释放 mise 全局 python 选择（应用自供，不留 runtime 残留）
+          await this.releaseMisePythonSelection(runMise);
+          await runMise(['reshim']);
+        } else {
+          // info shell-out / registry 后端不进 use 命令的 runtime 参数（npm 包装 shim 或原生二进制）
+          let runtimeBin: string | undefined;
+          if (shellOutNpm) {
+            // info 先确保 node runtime 就绪并返回其 bin 目录（prependPath 供 shell-out shim 解析 node/npm）
+            if (!existsSync(getMiseNodeExecutablePath())) {
+              await runMise(['use', '-g', '--pin', `node@${MISE_NODE_VERSION}`], { timeoutMs: INSTALL_TIMEOUT_MS });
+            }
+            runtimeBin = getMiseNodeBinDir();
           }
-          runtimeBin = getMiseNodeBinDir();
+          const runtimeArgs = !isRegistry && !shellOutNpm ? [`node@${MISE_NODE_VERSION}`] : [];
+          const spec = `${def.tool}@${requested}`;
+          await runMise(
+            ['use', '-g', ...releaseAgeArgs, ...runtimeArgs, spec],
+            { timeoutMs: INSTALL_TIMEOUT_MS, includePrerelease, shellOutNpm, prependPath: runtimeBin },
+          );
+          await runMise(['reshim']);
         }
-        const runtimeArgs = !isRegistry && !shellOutNpm ? [`node@${MISE_NODE_VERSION}`] : [];
-        const spec = `${def.tool}@${requested}`;
-        await runMise(
-          ['use', '-g', ...releaseAgeArgs, ...runtimeArgs, spec],
-          { timeoutMs: INSTALL_TIMEOUT_MS, includePrerelease, shellOutNpm, prependPath: runtimeBin },
-        );
-        if (opts?.targetVersion) {
+        if (opts?.targetVersion && !isPipx) {
           await runMise(['prune', def.tool]);
         }
-        await runMise(['reshim']);
         // info npm 后端 + npmNativeBinary：升级后同样需补装平台原生二进制（wrapper bin 被 npm 重装覆盖为 stub）
         if (def.install === 'npm' && def.preset?.npmNativeBinary) {
           try {
@@ -284,6 +538,7 @@ class BinaryManagerClass {
       }
       // info 升级成功使 own latest 缓存失效（委托后 handler 不再调 packageManager.invalidateLatestVersionCache）
       this.latestCache.delete(def.tool);
+      this.emitChange({ toolId: name, action: 'upgrade', version: after.entries[0]?.version });
       return { ok: true, version: after.entries[0]?.version };
     });
   }
@@ -348,6 +603,7 @@ class BinaryManagerClass {
       if (after.entries.length > 0 || after.runnable) {
         return { ok: false, message: '卸载未完全生效，仍检测到残留，请稍后重试' };
       }
+      this.emitChange({ toolId: name, action: 'remove' });
       return { ok: true };
     });
   }

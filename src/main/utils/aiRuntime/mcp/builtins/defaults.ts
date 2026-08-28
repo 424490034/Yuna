@@ -216,8 +216,8 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     description: 'CLI 工具清单查看、搜索和安装管理',
     transport: 'inMemory',
     autoStart: true,
-    // info cli_list 为读操作自动批准, cli_search/cli_install 需审批
-    defaultAutoApproveTools: ['cli_list'],
+    // info cli_list/cli_search 为读操作自动批准(与运行时 builtinApproval 白名单一致), cli_install 需审批
+    defaultAutoApproveTools: ['cli_list', 'cli_search'],
     factory: async () => createYunaCliToolsServer(),
   },
 ];

@@ -6,7 +6,7 @@ import {
   type CliConfigWriteFile,
   type CodeCliToolPreset,
 } from '../../../../../shared/types/codeCli';
-import { parseTomlOrNull, parseJsonOrNull } from '../configRender';
+import { parseTomlOrNull, parseJsonOrNull, parseYamlOrNull } from '../configRender';
 
 export type { CliConfigWriteFile };
 
@@ -62,7 +62,11 @@ export function validateExistingConfigsParseable(
     const spec = CLI_CONFIG_FILE_SPECS[target];
     if (!spec || spec.language === 'dotenv') continue;
     const parsed =
-      spec.language === 'toml' ? parseTomlOrNull(text) : parseJsonOrNull(text);
+      spec.language === 'toml'
+        ? parseTomlOrNull(text)
+        : spec.language === 'yaml'
+          ? parseYamlOrNull(text)
+          : parseJsonOrNull(text);
     if (parsed === null) {
       return `配置文件 ${spec.label} 语法错误，已中止写入，请先在 Raw 编辑器中修复后重试`;
     }

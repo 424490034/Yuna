@@ -37,6 +37,8 @@ jest.mock('../../../binary/binaryEnv', () => ({
     MISE_NO_ANALYTICS: '1',
     MISE_EXPERIMENTAL: '1',
   }),
+  getMinGitCmdDirIfExists: () => '/fake/mingit/cmd',
+  dedupePathSegments: (p: string) => p,
 }));
 
 // info mock 登录 shell 环境来源（launcher 延迟 require mcp/transport，避免 jest 环境缺 MessagePort 连锁加载失败）
@@ -447,6 +449,68 @@ describe('launchTool', () => {
       expect(pathParts[0]).toBe('/fake/mise/shims');
       expect(pathParts).toContain('C:\\shell-bin');
       expect(pathParts).toContain('C:\\Windows');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
+  it('win32 托管安装将 MinGit cmd 目录追加到 PATH 尾部（last-resort git）', async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      await launchTool(
+        { toolId: 'claude-code', executable: 'claude', directory: 'D:\\work', terminal: 'CMD' },
+        { PATH: 'C:\\Windows' }
+      );
+      const spawnOptions = mockSpawn.mock.calls[0][2] as {
+        env?: Record<string, string>;
+      };
+      const pathParts = (spawnOptions.env?.PATH ?? '').split(';');
+      // info MinGit 位于尾部：shims 前置 + 用户 PATH 均在其之前
+      expect(pathParts[pathParts.length - 1]).toBe('/fake/mingit/cmd');
+      expect(pathParts[0]).toBe('/fake/mise/shims');
+      expect(pathParts).toContain('C:\\Windows');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
+  it('win32 系统安装同样追加 MinGit cmd 目录到 PATH 尾部', async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    mockGetShellEnv.mockResolvedValue({
+      PATH: 'C:\\shell-bin',
+      MISE_DATA_DIR: 'user-mise-data',
+    });
+    try {
+      await launchTool(
+        { toolId: 'claude-code', executable: 'claude', directory: 'D:\\work', terminal: 'CMD' },
+        { PATH: 'C:\\Windows' },
+        { isSystemInstall: true }
+      );
+      const spawnOptions = mockSpawn.mock.calls[0][2] as {
+        env?: Record<string, string>;
+      };
+      const pathParts = (spawnOptions.env?.PATH ?? '').split(';');
+      expect(pathParts[pathParts.length - 1]).toBe('/fake/mingit/cmd');
+      expect(pathParts[0]).toBe('C:\\shell-bin');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
+  it('POSIX 平台不追加 MinGit cmd 目录到 PATH 尾部', async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    try {
+      await launchTool(
+        { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'gnome-terminal' },
+        { PATH: '' }
+      );
+      const spawnOptions = mockSpawn.mock.calls[0][2] as {
+        env?: Record<string, string>;
+      };
+      expect(spawnOptions.env?.PATH).not.toContain('/fake/mingit/cmd');
     } finally {
       Object.defineProperty(process, 'platform', { value: originalPlatform });
     }

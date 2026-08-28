@@ -11,6 +11,8 @@ import {
   getMiseShimsDir,
   getMiseBinDir,
   getBinaryExecutionEnv,
+  getMinGitCmdDirIfExists,
+  dedupePathSegments,
 } from '../../binary/binaryEnv';
 import { isShellSafeModelId, posixQuote, escapeBatchText } from './shellQuote';
 import {
@@ -296,6 +298,20 @@ export async function launchTool(
     // info 经 set 转义后双引号不还原，mise shim 解析 settings 时 JSON 非法直接 panic（exit 101）；
     // info 运行时解析真实二进制无需该变量，且 launch 场景注入它纯属有害（已在端到端实测确认）
     Reflect.deleteProperty(mergedEnv, 'MISE_URL_REPLACEMENTS');
+    // info Windows 下将解包 MinGit 的 cmd 目录追加到 PATH 尾部（last-resort git）：
+    // info 无系统 git 时 CLI 仍能解析 bare git，系统/mise/PATH 已有 git 始终优先（对齐 cherry #16402）
+    // info 直接基于 mergedEnv.PATH（两分支均显式设置的大写键），不可用 pickPathValue：
+    // info 小写 Path 场景下它可能命中 ambient 残留键而丢失 shims/env.PATH
+    if (isWin) {
+      const minGitCmdDir = getMinGitCmdDirIfExists();
+      if (minGitCmdDir) {
+        mergedEnv.PATH = dedupePathSegments(
+          [...(mergedEnv.PATH ?? '').split(delimiter), minGitCmdDir]
+            .filter(Boolean)
+            .join(delimiter),
+        );
+      }
+    }
     const baseCommand = buildBaseCommand(input, process.platform);
 
     if (isWin) {

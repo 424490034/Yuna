@@ -1,6 +1,7 @@
-// info 配置渲染 helper（JSON/TOML/dotenv 序列化与通用工具）
+// info 配置渲染 helper（JSON/TOML/YAML/dotenv 序列化与通用工具）
 
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
+import { parse as parseYaml } from 'yaml';
 import { redactSecretsInMessage } from './redact';
 import { CHERRY_PROVIDER_PREFIX } from './constants';
 
@@ -163,6 +164,20 @@ export function parseTomlOrNull(text: string): Record<string, unknown> | null {
   if (!trimmed) return {};
   try {
     return parseToml(trimmed) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+/** 严格解析 YAML：失败返回 null（写回路径识别坏语法，防止覆盖用户原文件） */
+export function parseYamlOrNull(text: string): Record<string, unknown> | null {
+  const trimmed = text.trim();
+  if (!trimmed) return {};
+  try {
+    const parsed = parseYaml(trimmed);
+    // 空文件解析为 null（合法但无内容），归一为空对象
+    if (parsed === null || parsed === undefined) return {};
+    return typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
   } catch {
     return null;
   }

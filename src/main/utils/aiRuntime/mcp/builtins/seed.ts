@@ -134,7 +134,8 @@ export const BUILTIN_SEED: BuiltinSeedRow[] = [
     serverId: buildServerId('cli-tools'),
     name: 'cli-tools',
     displayName: 'CLI 工具',
-    autoApproveTools: ['cli_list'],
+    // info 与 defaults.ts defaultAutoApproveTools 一致：读操作自动批准，cli_install 需审批
+    autoApproveTools: ['cli_list', 'cli_search'],
   },
 ];
 

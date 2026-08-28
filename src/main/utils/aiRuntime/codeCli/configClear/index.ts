@@ -11,6 +11,7 @@ import { clearGeminiFiles } from './jsonTools';
 import { clearQwenFiles } from './jsonTools';
 import { clearPiFiles } from './jsonTools';
 import { clearCodexFiles, clearKimiFiles } from './tomlTools';
+import { clearHermesFiles } from './hermesTools';
 import type { ExistingContent } from './shared';
 
 export { clearCodexApiKeyAuth } from './shared';
@@ -38,6 +39,8 @@ export function clearConfigFiles(
       return clearKimiFiles(existing);
     case CodeCli.PI:
       return clearPiFiles(existing);
+    case CodeCli.HERMES:
+      return clearHermesFiles(existing);
     default:
       return [];
   }

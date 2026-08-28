@@ -4,8 +4,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { gt as semverGt, valid as semverValid } from 'semver';
 import { useGetLatestCodeCliVersion } from '../../../../../../../apis/aiRuntime/codeCli';
 import { useToolSnapshots } from '../../../../../../../apis/aiRuntime/binary';
+import { IpcMainKey } from '../../../../../../../consts/ipcRenderer';
 import type { CodeCliConfigs } from '../../../../../../../../../shared/types/codeCli';
-import type { BinaryApplication } from '../../../../../../../../../shared/types/binary';
+import type {
+  BinaryApplication,
+  BinaryToolChangeEvent,
+} from '../../../../../../../../../shared/types/binary';
 import type { VersionStatus } from '../types';
 
 /** 版本比较：合法 semver 用 gt 判定，非法版本退化为字符串不等 */
@@ -63,6 +67,39 @@ export function useCliVersionStatuses(
       cancelled = true;
     };
   }, [toolKey, configs]);
+
+  // info 订阅二进制工具变更广播（IpcMainKey.BinaryToolChanged）：安装/升级后刷新该工具 latest，卸载后清除缓存
+  // info 载荷为主进程 BinaryToolChangeEvent（跨进程共享类型）；仅对已拉取过的工具直接刷新，
+  // info 未拉取过的工具由上方 configs 驱动的初次拉取 effect 接管，避免与一次性拉取分支互相覆盖
+  useEffect(() => {
+    const unsubscribe = window.electron?.ipcRenderer.on(
+      IpcMainKey.BinaryToolChanged,
+      (payload: unknown) => {
+        const event = payload as BinaryToolChangeEvent;
+        if (event.action === 'install' || event.action === 'upgrade') {
+          if (!fetchedRef.current.has(event.toolId)) return;
+          (async () => {
+            try {
+              const res = await getLatestRef.current({ data: { toolId: event.toolId } });
+              const version = res?.data?.data?.version ?? null;
+              setLatestMap((prev) => ({ ...prev, [event.toolId]: version }));
+            } catch {
+              setLatestMap((prev) => ({ ...prev, [event.toolId]: null }));
+            }
+          })();
+        } else if (event.action === 'remove') {
+          fetchedRef.current.delete(event.toolId);
+          setLatestMap((prev) => {
+            if (!(event.toolId in prev)) return prev;
+            const next = { ...prev };
+            delete next[event.toolId];
+            return next;
+          });
+        }
+      },
+    );
+    return () => unsubscribe?.();
+  }, []);
 
   // info 应用事实快照（全链路接入 useToolSnapshots：applied/absent/broken/conflict）
   const [snapshots, setSnapshots] = useState<Record<string, { fact: BinaryApplication }>>({});

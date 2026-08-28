@@ -22,7 +22,7 @@ type ClearConfigFn = ReturnType<typeof useClearCodeCliConfig>[1];
 // info 启用/切换类操作依赖集合
 interface UseCliActionsDeps {
   selectedCliTool: string;
-  // info 是否 DSH 工具（配置由 DSH 服务自身管理，停用不清理受管配置文件）
+  // info 是否 DSH 工具（配置由 DSH 服务自身管理，启用/停用不写受管配置文件）
   isDeepSeekHarnessTool: boolean;
   currentProviderId: string | null;
   providerConfigs: Record<string, CliProviderConfig>;
@@ -74,7 +74,8 @@ export function useCliActions(deps: UseCliActionsDeps) {
     }) => {
       setTogglingProviderId(payload.providerId ?? CLI_OWN_LOGIN_PROVIDER_ID);
       try {
-        // info DSH 配置由托管服务自身管理（启停走专属链路），启用仅切换选中条目，不写配置文件
+        // info DSH 配置不走平台写盘（DSH 由托管服务在启动时注入环境变量），
+        // info 启用仅切换选中条目，不写配置文件
         if (!isDeepSeekHarnessTool) {
           const res = await writeConfig({ data: { toolId: selectedCliTool, ...payload } });
           if (!res.data?.data?.success) {

@@ -162,6 +162,27 @@ describe('buildOwnLoginFiles - Kimi', () => {
   });
 });
 
+describe('buildOwnLoginFiles - Hermes', () => {
+  it('剥离受管 model 段与 .env 密钥，保留用户自定义段', () => {
+    const files = buildOwnLoginFiles(
+      {
+        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.HERMES]!,
+        providerName: 'openai',
+      },
+      {
+        'hermes-config': `telemetry:\n  enabled: true\nmodel:\n  provider: custom\n  default: m\n  base_url: https://api.example.com/v1\n  api_key: \${YUNA_HERMES_API_KEY}\n  api_mode: chat_completions\n`,
+        'hermes-env': `YUNA_HERMES_API_KEY=sk-h\nOTHER=keep\n`,
+      },
+    );
+    const configText = contentOf(files, 'hermes-config');
+    expect(configText).toContain('telemetry:');
+    expect(configText).not.toContain('model');
+    const envText = contentOf(files, 'hermes-env');
+    expect(envText).not.toContain('YUNA_HERMES_API_KEY');
+    expect(envText).toContain('OTHER=keep');
+  });
+});
+
 describe('buildOwnLoginFiles - 无 own-login 工具', () => {
   it('OpenCode 返回空数组', () => {
     const files = buildOwnLoginFiles({ preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!, providerName: 'opencode' });

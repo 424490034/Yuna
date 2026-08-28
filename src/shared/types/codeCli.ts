@@ -13,6 +13,7 @@ export enum CodeCli {
   QODER_CLI = 'qoder-cli',
   GITHUB_COPILOT_CLI = 'github-copilot-cli',
   PI = 'pi',
+  HERMES = 'hermes',
   DEEPSEEK_HARNESS = 'deepseek-harness',
   OPENCLAW = 'openclaw',
 }
@@ -27,9 +28,9 @@ export interface CodeCliToolPreset {
   description: string;
   executable: string;
   packageName: string;
-  // info mise 安装后端：registry（aqua 原生二进制，claude/codex/opencode）或 npm（npm 包）
+  // info mise 安装后端：registry（aqua 原生二进制）、npm（npm 包）或 pipx（uv 安装 Python 包）
   // info npm 后端不执行 postinstall，claude-code 等需下载原生二进制的包必须走 registry（对齐原版）
-  install: 'registry' | 'npm';
+  install: 'registry' | 'npm' | 'pipx';
   // info mise 安装 recipe 工具 spec（npm 后端为 npm:<pkg>，registry 后端为可执行名）
   miseTool: string;
   // info 模型协议：anthropic-messages / openai-responses / chat / gemini；provider-less 工具为 null
@@ -47,6 +48,12 @@ export interface CodeCliToolPreset {
   // info 安装完成后从 npm registry 下载平台二进制包（npmmirror 可达）解压覆盖，绕开 GCS 慢源
   npmNativeBinary?: boolean;
 }
+
+// info 工具定义（除派生字段 miseTool 外），pipx extras 由推导消费后不落入 preset
+export type CodeCliToolDefinition = Omit<CodeCliToolPreset, 'miseTool'> & {
+  // info pipx 安装所需 extras（如 hermes 的 web 内置能力）
+  pipxExtras?: readonly string[];
+};
 
 // info per-provider 配置（对齐原版 CliProviderConfig）
 export interface CliProviderConfig {
@@ -138,6 +145,29 @@ function isDeepSeekHarnessPermissionMode(value: unknown): value is DeepSeekHarne
   );
 }
 
+// ====== Hermes（Dashboard 托管）专属类型 ======
+
+// info Hermes 状态枚举（运行状态机，对齐原版 Hermes Dashboard 控制器）
+export type HermesDashboardStatus = 'stopped' | 'starting' | 'running' | 'error';
+
+// info Hermes 启动失败原因枚举
+export type HermesDashboardStartFailureReason =
+  | 'not_installed'
+  | 'dashboard_dependencies_missing'
+  | 'cancelled'
+  | 'startup_failed';
+
+// info Hermes 启动结果（成功返回 dashboard URL，失败返回原因与消息）
+export type HermesDashboardStartResult =
+  | { success: true; url: string }
+  | { success: false; reason: HermesDashboardStartFailureReason; message: string };
+
+// info Hermes 状态查询结果
+export interface HermesDashboardStatusResult {
+  status: HermesDashboardStatus;
+  url?: string;
+}
+
 // info 工具安装状态
 // info installed-system：系统 PATH 已有安装（面板识别但不托管，不参与升级/卸载）
 export type InstallStatus =
@@ -215,13 +245,15 @@ export const CLI_CONFIG_TARGET_IDS = [
   'kimi-config',
   'pi-models',
   'pi-settings',
+  'hermes-config',
+  'hermes-env',
 ] as const;
 
 // info 配置文件 target 类型
 export type CliConfigTarget = (typeof CLI_CONFIG_TARGET_IDS)[number];
 
 // info 配置文件语言类型
-export type CliConfigLanguage = 'json' | 'toml' | 'dotenv';
+export type CliConfigLanguage = 'json' | 'toml' | 'dotenv' | 'yaml';
 
 // info 单次事务性文件变更
 export type CliConfigWriteFile =
@@ -237,6 +269,7 @@ export const FILE_CONFIGURED_CLI_TOOL_IDS = [
   CodeCli.QWEN_CODE,
   CodeCli.KIMI_CODE,
   CodeCli.PI,
+  CodeCli.HERMES,
 ] as const;
 
 // info 配置文件工具类型
@@ -257,6 +290,8 @@ export const CLI_CONFIG_FILE_SPECS: Record<
   'kimi-config': { label: 'Kimi config.toml', path: '~/.kimi-code/config.toml', language: 'toml' },
   'pi-models': { label: 'Pi models.json', path: '~/.pi/agent/models.json', language: 'json' },
   'pi-settings': { label: 'Pi settings.json', path: '~/.pi/agent/settings.json', language: 'json' },
+  'hermes-config': { label: 'Hermes config.yaml', path: '~/.hermes/config.yaml', language: 'yaml' },
+  'hermes-env': { label: 'Hermes .env', path: '~/.hermes/.env', language: 'dotenv' },
 };
 
 // info 各工具对应的配置文件 target 列表
@@ -268,6 +303,7 @@ const CLI_CONFIG_TARGETS: Record<FileConfiguredCli, readonly CliConfigTarget[]> 
   [CodeCli.QWEN_CODE]: ['qwen-settings'],
   [CodeCli.KIMI_CODE]: ['kimi-config'],
   [CodeCli.PI]: ['pi-models', 'pi-settings'],
+  [CodeCli.HERMES]: ['hermes-config', 'hermes-env'],
 };
 
 // info 判断工具是否可通过配置文件配置
@@ -313,6 +349,7 @@ export const LOGIN_CAPABLE_CLI_TOOLS: ReadonlySet<string> = new Set([
   CodeCli.QWEN_CODE,
   CodeCli.KIMI_CODE,
   CodeCli.PI,
+  CodeCli.HERMES,
 ]);
 
 // info 可接入本地 API 网关的工具（显示「本地 API 网关」虚拟条目；DSH 支持 gateway/direct 双模式）
@@ -325,6 +362,7 @@ export const GATEWAY_CAPABLE_CLI_TOOLS: ReadonlySet<string> = new Set([
   CodeCli.QWEN_CODE,
   CodeCli.KIMI_CODE,
   CodeCli.PI,
+  CodeCli.HERMES,
   CodeCli.DEEPSEEK_HARNESS,
 ]);
 

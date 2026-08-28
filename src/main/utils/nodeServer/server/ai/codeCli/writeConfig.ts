@@ -19,11 +19,10 @@ import {
 import { buildPlatformMcpForCli } from '../../../../aiRuntime/codeCli/configBuilders/mcp';
 import { buildOwnLoginFiles } from '../../../../aiRuntime/codeCli/configOwnLogin';
 import {
-  writeConfigFiles as writeConfigFilesTx,
   readAllConfigFiles,
 } from '../../../../aiRuntime/codeCli/configWriter';
 import {
-  enqueueWrite,
+  persistConfigFiles,
   stripModelProviderPrefix,
   resolveProviderConfig,
   resolveGatewayRuntime,
@@ -100,9 +99,7 @@ export async function writeConfigFilesHandler({
       }));
     if (rawWriteFiles.length === 0)
       return { data: { success: false, message: '没有可写入的受管配置文件' } };
-    const rawResult = await enqueueWrite(() =>
-      writeConfigFilesTx(preset.id, rawWriteFiles),
-    );
+    const rawResult = await persistConfigFiles(preset, rawWriteFiles);
     return {
       data: rawResult.ok
         ? { success: true }
@@ -124,9 +121,7 @@ export async function writeConfigFilesHandler({
       },
       existing,
     );
-    const ownResult = await enqueueWrite(() =>
-      writeConfigFilesTx(preset.id, ownLoginFiles),
-    );
+    const ownResult = await persistConfigFiles(preset, ownLoginFiles);
     return {
       data: ownResult.ok
         ? { success: true }
@@ -260,9 +255,7 @@ export async function writeConfigFilesHandler({
     },
     existing,
   );
-  const result = await enqueueWrite(() =>
-    writeConfigFilesTx(preset.id, configFiles),
-  );
+  const result = await persistConfigFiles(preset, configFiles);
   return {
     data: result.ok
       ? { success: true }

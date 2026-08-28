@@ -1,32 +1,28 @@
 // src/main/utils/binary/__tests__/BinaryManager.test.ts
-import path from 'path';
-import os from 'os';
-import fs from 'fs';
-import { KnexDatabase } from '../../sqlite3/knex';
 import { BinaryManager } from '../BinaryManager';
 import { BinaryPreferenceStore } from '../../nodeServer/store/ai/binaryPreference';
 import { MISE_NODE_VERSION } from '../binaryEnv';
 
-// info 测试隔离：将 SQLite 落盘路径重定向到系统临时目录（避免污染真实库 + 规避沙箱 EPERM）
-jest.mock('../../../config/folderAssets', () => {
-  const actual = jest.requireActual('../../../config/folderAssets');
+// info 测试隔离：node runtime 存在性探测走真实文件系统（开发机可能已装 mise node 致 shell-out 前置分支短路），恒定视为缺失
+jest.mock('node:fs', () => ({ existsSync: () => false }));
+
+// info 测试隔离：better-sqlite3 原生模块按 Electron ABI 编译，系统 Node 下 jest 无法加载（NODE_MODULE_VERSION 失配）。
+// info 直接以内存实现替换 BinaryPreferenceStore（BinaryManager 仅消费 customTools 读写），绕开 SQLite 依赖链。
+jest.mock('../../nodeServer/store/ai/binaryPreference', () => {
+  let customTools: unknown[] = [];
   return {
-    ...actual,
-    DATABASE_PATH: jest.requireActual('path').join(jest.requireActual('os').tmpdir(), 'yuan-platform-binary-manager-test'),
+    BinaryPreferenceStore: {
+      getCustomTools: async () => [...customTools],
+      setCustomTools: async (tools: unknown[]) => {
+        customTools = [...tools];
+      },
+      getToolStates: async () => ({}),
+      setToolState: async () => undefined,
+    },
   };
 });
 
-// info 测试专用 DB 目录（与上方 jest.mock 保持一致）
-const TEST_DB_DIR = path.join(os.tmpdir(), 'yuan-platform-binary-manager-test');
-
 describe('BinaryManager', () => {
-  // info 与主进程启动一致：先清空并初始化 SQLite 连接（触发 store 建表注册），否则 querySql 抛 not have database
-  beforeAll(async () => {
-    fs.rmSync(TEST_DB_DIR, { recursive: true, force: true });
-    fs.mkdirSync(TEST_DB_DIR, { recursive: true });
-    await KnexDatabase.connect();
-  });
-
   it('getToolDefinitions 返回 preset 并集自定义工具', async () => {
     await BinaryPreferenceStore.setCustomTools([
       { name: 'my-cli', tool: 'npm:my-cli' },
@@ -411,6 +407,60 @@ describe('BinaryManager', () => {
     expect(calls[0].opts.includePrerelease).toBe(true);
   });
 
+  it('installTool pipx 后端：自供 Python + 不注入 node runtime + 释放全局 python 选择（hermes）', async () => {
+    interface MiseCall {
+      args: string[];
+      opts?: { extraEnv?: Record<string, string> };
+    }
+    const calls: MiseCall[] = [];
+    const providePython = jest.fn(async () => '/fake/python');
+    let snapshotCount = 0;
+    const inject = {
+      // info 首次 absent 触发安装；安装后复验为 applied
+      getInstalled: async () => {
+        snapshotCount += 1;
+        return snapshotCount === 1
+          ? { entries: [], runnable: false }
+          : { entries: [{ version: '0.1.0', active: true }], runnable: true };
+      },
+      runMise: async (args: string[], opts?: { extraEnv?: Record<string, string> }) => {
+        calls.push({ args, opts });
+        return '';
+      },
+      providePython,
+    };
+    const result = await BinaryManager.installTool('hermes', { inject });
+    expect(result.ok).toBe(true);
+    // info 自供 Python 解释器按 pipx 后端所需版本请求
+    expect(providePython).toHaveBeenCalledWith('3.12');
+    const useCall = calls.find((c) => c.args[0] === 'use');
+    // info pipx 后端 use 命令不注入 node runtime，spec 为 pipx: 前缀
+    expect(useCall?.args.some((a) => a.startsWith('node@'))).toBe(false);
+    expect(useCall?.args.some((a) => a.startsWith('pipx:'))).toBe(true);
+    // info 子进程环境注入 UV_PYTHON（解释器指定走 extraEnv）
+    expect(useCall?.opts?.extraEnv?.UV_PYTHON).toBe('/fake/python');
+    // info 安装后释放 mise 全局 python 选择（--no-prune 仅移除记录保留目录）
+    expect(calls.some((c) => c.args[0] === 'unuse' && c.args.includes('--no-prune'))).toBe(true);
+  });
+
+  it('upgradeTool pipx 后端显式 target 不执行 prune（pyvenv.cfg 引用保留）', async () => {
+    const calls: string[][] = [];
+    const inject = {
+      // info 复验恒 applied（命中 requested）
+      getInstalled: async () => ({ entries: [{ version: '0.1.1', active: true }], runnable: true }),
+      runMise: async (args: string[]) => {
+        calls.push(args);
+        return '';
+      },
+      providePython: async () => '/fake/python',
+    };
+    const result = await BinaryManager.upgradeTool('hermes', { targetVersion: '0.1.1', inject });
+    expect(result.ok).toBe(true);
+    // info pipx 工具的安装目录被 venv 引用，prune 卸载会破坏依赖链，跳过清理
+    expect(calls.some((args) => args[0] === 'prune')).toBe(false);
+    expect(calls.some((args) => args[0] === 'use' && args.some((a) => a.startsWith('pipx:')))).toBe(true);
+  });
+
   it('getDependents 返回依赖列表', async () => {
     const findDependents = jest.fn(async () => ['npm:x']);
     const inject = { findDependents };
@@ -427,5 +477,257 @@ describe('BinaryManager', () => {
     expect(dependents).toEqual([]);
     // info 未知 name 不解析 def，findDependents 不应被调用
     expect(findDependents).not.toHaveBeenCalled();
+  });
+
+  describe('searchRegistry', () => {
+    it('空查询直接返回空数组（不触发 mise）', async () => {
+      const runMise = jest.fn(async () => '[]');
+      const results = await BinaryManager.searchRegistry('   ', { inject: { runMise } });
+      expect(results).toEqual([]);
+      expect(runMise).not.toHaveBeenCalled();
+    });
+
+    it('解析 registry --json 并按名称模糊过滤', async () => {
+      BinaryManager.resetCachesForTests();
+      const runMise = jest.fn(async () =>
+        JSON.stringify([
+          { short: 'uv', backends: ['pipx:uv', 'cargo:uv'] },
+          { short: 'uvx', backends: ['pipx:uv'] },
+          { short: null, backends: ['npm:x'] },
+          { short: 'weird' },
+        ]),
+      );
+      const results = await BinaryManager.searchRegistry('UV', {
+        inject: { runMise },
+      });
+      // info 大小写不敏感命中 uv/uvx；short 缺失或 backends 为空的条目被剔除
+      expect(results).toEqual([
+        { name: 'uv', tool: 'pipx:uv' },
+        { name: 'uvx', tool: 'pipx:uv' },
+      ]);
+      expect(runMise).toHaveBeenCalledWith(['registry', '--json']);
+    });
+
+    it('registry 查询失败时抛错（fail-visible 不静默返回空）', async () => {
+      BinaryManager.resetCachesForTests();
+      const runMise = jest.fn(async () => {
+        throw new Error('mise not found');
+      });
+      await expect(
+        BinaryManager.searchRegistry('uv', { inject: { runMise } }),
+      ).rejects.toThrow('mise not found');
+    });
+
+    it('TTL 缓存生效：第二次查询不重复触发 mise registry', async () => {
+      BinaryManager.resetCachesForTests();
+      const runMise = jest.fn(async () =>
+        JSON.stringify([{ short: 'uv', backends: ['pipx:uv'] }]),
+      );
+      await BinaryManager.searchRegistry('uv', { inject: { runMise } });
+      await BinaryManager.searchRegistry('u', { inject: { runMise } });
+      // info 10 分钟 TTL 内仅首查触发 mise，第二次命中缓存
+      expect(runMise).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('installByName', () => {
+    it('未知工具名 → 拒绝', async () => {
+      const result = await BinaryManager.installByName('no-such-tool');
+      expect(result.ok).toBe(false);
+      expect(result.message).toMatch(/未知/);
+    });
+
+    it('applied 且无 target → 直接成功不触发安装', async () => {
+      let snapshotCount = 0;
+      const inject = {
+        getInstalled: async () => {
+          snapshotCount += 1;
+          return { entries: [{ version: '1.2.3', active: true }], runnable: true };
+        },
+        runMise: jest.fn(async () => ''),
+      };
+      const result = await BinaryManager.installByName('claude-code', undefined, { inject });
+      expect(result.ok).toBe(true);
+      expect(result.message).toMatch(/无需重复安装/);
+      expect((inject.runMise as jest.Mock).mock.calls.length).toBe(0);
+      // info 决策仅消费一次快照，未进 installTool 安装序列
+      expect(snapshotCount).toBe(1);
+    });
+
+    it('applied 但显式 pin 其他版本 → 委托 installTool 定向安装', async () => {
+      const miseCalls: string[][] = [];
+      let snapshotCount = 0;
+      const inject = {
+        getInstalled: async () => {
+          snapshotCount += 1;
+          // info 首次快照为旧版本；installTool 复验为新版本
+          return snapshotCount === 1
+            ? { entries: [{ version: '1.2.3', active: true }], runnable: true }
+            : { entries: [{ version: '2.0.0', active: true }], runnable: true };
+        },
+        runMise: async (args: string[]) => {
+          miseCalls.push(args);
+          return '';
+        },
+      };
+      const result = await BinaryManager.installByName('gemini-cli', '2.0.0', { inject });
+      expect(result.ok).toBe(true);
+      expect(miseCalls.some((args) => args[0] === 'use')).toBe(true);
+    });
+
+    it('conflict 状态 → fail-closed 拒绝且不执行 mise', async () => {
+      const runMise = jest.fn(async () => '');
+      const inject = {
+        getInstalled: async () => ({
+          entries: [{ version: '1.0.0' }, { version: '2.0.0' }],
+          runnable: true,
+        }),
+        runMise,
+      };
+      const result = await BinaryManager.installByName('claude-code', undefined, { inject });
+      expect(result.ok).toBe(false);
+      expect(result.message).toMatch(/并存|清理/);
+      expect(runMise).not.toHaveBeenCalled();
+    });
+
+    it('unknown 状态 → fail-closed 拒绝', async () => {
+      const runMise = jest.fn(async () => '');
+      const inject = {
+        getInstalled: async () => ({ entries: [], runnable: true }),
+        runMise,
+      };
+      const result = await BinaryManager.installByName('claude-code', undefined, { inject });
+      expect(result.ok).toBe(false);
+      expect(result.message).toMatch(/无法确认/);
+      expect(runMise).not.toHaveBeenCalled();
+    });
+
+    it('非法 targetVersion → 拒绝且不执行 mise', async () => {
+      const runMise = jest.fn(async () => '');
+      const inject = {
+        getInstalled: async () => ({ entries: [], runnable: false }),
+        runMise,
+      };
+      const result = await BinaryManager.installByName('claude-code', '1.2', { inject });
+      expect(result.ok).toBe(false);
+      expect(result.message).toMatch(/非法版本号/);
+      expect(runMise).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('变更通知（onChange）', () => {
+    it('installTool 成功广播 install 事件（含版本）', async () => {
+      const listener = jest.fn();
+      const unsubscribe = BinaryManager.onChange(listener);
+      let snapshotCount = 0;
+      const inject = {
+        // info 首次 absent 触发安装；安装后复验为 applied
+        getInstalled: async () => {
+          snapshotCount += 1;
+          return snapshotCount === 1
+            ? { entries: [], runnable: false }
+            : { entries: [{ version: '2.0.0', active: true }], runnable: true };
+        },
+        runMise: async () => '',
+        patchNativeBinary: async () => undefined,
+      };
+      const result = await BinaryManager.installTool('claude-code', { inject });
+      expect(result.ok).toBe(true);
+      expect(listener).toHaveBeenCalledWith({
+        toolId: 'claude-code',
+        action: 'install',
+        version: '2.0.0',
+      });
+      unsubscribe();
+    });
+
+    it('upgradeTool 成功广播 upgrade 事件（含版本）', async () => {
+      const listener = jest.fn();
+      const unsubscribe = BinaryManager.onChange(listener);
+      const inject = {
+        // info 复验恒 applied（命中 requested）
+        getInstalled: async () => ({ entries: [{ version: '2.0.0', active: true }], runnable: true }),
+        runMise: async () => '',
+        patchNativeBinary: async () => undefined,
+      };
+      const result = await BinaryManager.upgradeTool('claude-code', { inject });
+      expect(result.ok).toBe(true);
+      expect(listener).toHaveBeenCalledWith({
+        toolId: 'claude-code',
+        action: 'upgrade',
+        version: '2.0.0',
+      });
+      unsubscribe();
+    });
+
+    it('removeTool 成功广播 remove 事件', async () => {
+      const listener = jest.fn();
+      const unsubscribe = BinaryManager.onChange(listener);
+      let snapshotCount = 0;
+      const inject = {
+        // info 首次返回已装，清理后返回 absent（复验）
+        getInstalled: async () => {
+          snapshotCount += 1;
+          return snapshotCount === 1
+            ? { entries: [{ version: '1.0.0', active: true }], runnable: true }
+            : { entries: [], runnable: false };
+        },
+        findDependents: async () => [],
+        runMise: async () => '',
+      };
+      const result = await BinaryManager.removeTool('claude-code', { inject });
+      expect(result.ok).toBe(true);
+      expect(listener).toHaveBeenCalledWith({ toolId: 'claude-code', action: 'remove' });
+      unsubscribe();
+    });
+
+    it('onChange 返回的取消订阅函数可停止接收事件', async () => {
+      const listener = jest.fn();
+      const unsubscribe = BinaryManager.onChange(listener);
+      unsubscribe();
+      let snapshotCount = 0;
+      const inject = {
+        getInstalled: async () => {
+          snapshotCount += 1;
+          return snapshotCount === 1
+            ? { entries: [], runnable: false }
+            : { entries: [{ version: '2.0.0', active: true }], runnable: true };
+        },
+        runMise: async () => '',
+        patchNativeBinary: async () => undefined,
+      };
+      const result = await BinaryManager.installTool('claude-code', { inject });
+      expect(result.ok).toBe(true);
+      expect(listener).not.toHaveBeenCalled();
+    });
+
+    it('installTool 失败（复验未命中）不广播', async () => {
+      const listener = jest.fn();
+      const unsubscribe = BinaryManager.onChange(listener);
+      const inject = {
+        // info 复验仍 absent：安装验证失败 → 不广播
+        getInstalled: async () => ({ entries: [], runnable: false }),
+        runMise: async () => '',
+        patchNativeBinary: async () => undefined,
+      };
+      const result = await BinaryManager.installTool('claude-code', { inject });
+      expect(result.ok).toBe(false);
+      expect(listener).not.toHaveBeenCalled();
+      unsubscribe();
+    });
+
+    it('installTool no-op（已 applied 且无 target）不广播', async () => {
+      const listener = jest.fn();
+      const unsubscribe = BinaryManager.onChange(listener);
+      const inject = {
+        getInstalled: async () => ({ entries: [{ version: '1.2.3', active: true }], runnable: true }),
+        runMise: async () => '',
+        patchNativeBinary: async () => undefined,
+      };
+      const result = await BinaryManager.installTool('claude-code', { inject });
+      expect(result.ok).toBe(true);
+      expect(listener).not.toHaveBeenCalled();
+      unsubscribe();
+    });
   });
 });

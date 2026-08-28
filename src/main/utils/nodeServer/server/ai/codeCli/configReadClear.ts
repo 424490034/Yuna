@@ -11,10 +11,9 @@ import {
   validateExistingConfigsParseable,
 } from '../../../../aiRuntime/codeCli/configBuilders';
 import {
-  writeConfigFiles as writeConfigFilesTx,
   readAllConfigFiles,
 } from '../../../../aiRuntime/codeCli/configWriter';
-import { enqueueWrite } from './runtime';
+import { persistConfigFiles } from './runtime';
 
 // info 读取磁盘上已生成的配置文件（供 raw 编辑回显）
 export async function readConfigFilesHandler({
@@ -55,7 +54,7 @@ export async function clearConfigHandler({
   if (parseError) return { data: { success: false, message: parseError } };
   const files = clearConfigFiles(preset, existing);
   if (files.length === 0) return { data: { success: true } };
-  const result = await enqueueWrite(() => writeConfigFilesTx(preset.id, files));
+  const result = await persistConfigFiles(preset, files);
   return {
     data: result.ok
       ? { success: true }

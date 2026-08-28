@@ -5,9 +5,11 @@ import type { CliConfigTarget, FileConfiguredCli } from '../../../../../../share
 import {
   parseJsonOrNull,
   parseTomlOrNull,
+  parseYamlOrNull,
   providerKey,
 } from '../../../../aiRuntime/codeCli/configRender';
 import { parseDotenv } from '../../../../aiRuntime/codeCli/dotenv';
+import { isHermesManagedRef } from '../../../../aiRuntime/codeCli/configBuilders/hermes';
 import { stripGeminiGatewayModelSuffix } from '../../../../../../shared/utils/apiGateway';
 
 // info 磁盘连接快照（null 表示磁盘无该字段或解析失败）
@@ -159,6 +161,21 @@ function extractOpenCode(files: Partial<Record<CliConfigTarget, string>>): DiskC
   };
 }
 
+// info 提取 hermes 磁盘连接（config.yaml model 段 + .env 真实密钥）
+function extractHermes(files: Partial<Record<CliConfigTarget, string>>): DiskConnection {
+  const yamlText = files['hermes-config'];
+  const config = yamlText ? parseYamlOrNull(yamlText) : null;
+  if (!config) return { baseUrl: null, model: null };
+  const modelSection =
+    config.model && typeof config.model === 'object' ? (config.model as Record<string, unknown>) : null;
+  // info 受管判据与清理侧一致：api_key 为平台 env 引用才参与对账，用户手填密钥视为自有配置
+  if (!modelSection || !isHermesManagedRef(modelSection.api_key)) return { baseUrl: null, model: null };
+  return {
+    baseUrl: typeof modelSection.base_url === 'string' ? modelSection.base_url : null,
+    model: typeof modelSection.default === 'string' ? modelSection.default : null,
+  };
+}
+
 /**
  * 从磁盘配置文件内容提取当前连接（baseUrl/model）
  * 非文件配置工具或全部文件缺失时返回 null 字段快照，不抛错
@@ -182,6 +199,8 @@ export function extractConnectionFromFiles(
       return extractPi(files);
     case 'opencode':
       return extractOpenCode(files);
+    case 'hermes':
+      return extractHermes(files);
     default:
       return { baseUrl: null, model: null };
   }

@@ -5,6 +5,7 @@ import { BinaryManager } from '../../../../binary/BinaryManager';
 import { BinaryPreferenceStore } from '../../../store/ai/binaryPreference';
 import { CodeCli } from '../../../../../../shared/types/codeCli';
 import type {
+  CliConfigWriteFile,
   CodeCliToolPreset,
   CodeCliToolState,
   InstallStatus,
@@ -14,6 +15,8 @@ import { getProviderService } from '../../../../openclaw/services/providers/prov
 import { getApiKey } from '../../../../openclaw/utils/secure-storage';
 import { probeSystemExecutable } from '../../../../aiRuntime/codeCli/systemProbe';
 import { withoutTrailingApiVersion } from '../../../../aiRuntime/codeCli/configRender';
+import { writeConfigFiles as writeConfigFilesTx } from '../../../../aiRuntime/codeCli/configWriter';
+import { writeHermesConfigFiles } from '../../../../aiRuntime/codeCli/hermesDashboard/service';
 // info gemini 网关哨兵地址格式化（网关解析侧统一剥离）
 import { formatGeminiGatewayModelId } from '../../../../../../shared/utils/apiGateway';
 
@@ -27,6 +30,15 @@ export function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
     () => undefined,
   );
   return run;
+}
+
+// info 配置写盘统一入口：Hermes 与 Dashboard 启停共用互斥锁，其余工具走全局写队列
+export function persistConfigFiles(
+  preset: CodeCliToolPreset,
+  files: CliConfigWriteFile[],
+): Promise<{ ok: true; path?: string } | { ok: false; message: string }> {
+  if (preset.id === CodeCli.HERMES) return writeHermesConfigFiles(files);
+  return enqueueWrite(() => writeConfigFilesTx(preset.id, files));
 }
 
 // info 安装互斥锁：同一工具并发安装/升级时排队执行，
@@ -69,6 +81,7 @@ export const PROVIDER_NAME_BY_TOOL: Record<
   [CodeCli.QWEN_CODE]: 'qwen',
   [CodeCli.KIMI_CODE]: 'kimi',
   [CodeCli.PI]: 'pi',
+  [CodeCli.HERMES]: 'hermes',
   [CodeCli.QODER_CLI]: 'qoder',
   [CodeCli.GITHUB_COPILOT_CLI]: 'copilot',
   [CodeCli.DEEPSEEK_HARNESS]: 'deepseek',

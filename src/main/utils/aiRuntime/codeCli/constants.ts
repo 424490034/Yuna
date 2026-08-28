@@ -131,3 +131,9 @@ export const KIMI_MANAGED_SECTION_KEYS: Record<string, readonly string[]> = {
   background: ['max_running_tasks', 'keep_alive_on_exit'],
   experimental: ['micro_compaction'],
 };
+
+// info Hermes api_key 走环境变量引用（真实密钥写在 .env，配置文件仅持引用防泄漏）
+export const HERMES_API_KEY_ENV = 'YUNA_HERMES_API_KEY';
+
+// info Hermes config.yaml model 段受管 keys（api_key 为 env 引用值）
+export const HERMES_MANAGED_MODEL_KEYS = ['provider', 'default', 'base_url', 'api_key', 'api_mode'] as const;

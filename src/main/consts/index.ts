@@ -264,6 +264,10 @@ export enum IpcMainKey {
   DesktopLnkScanProgress = 'desktop-lnk-scan-progress',
   /** 查询扫描状态（渲染进程 invoke -> 主进程） */
   DesktopLnkScanState = 'desktop-lnk-scan-state',
+
+  // ! 编码 CLI 工具变更广播
+  /** 二进制工具安装/升级/卸载变更推送（主进程 -> 渲染进程刷新版本状态） */
+  BinaryToolChanged = 'binary-tool-changed',
 }
 
 export enum StoreStorageKey {

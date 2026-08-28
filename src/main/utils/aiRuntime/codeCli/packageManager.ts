@@ -102,7 +102,8 @@ function normalizeInstallUrl(value: string): string {
 // info 读取用户二进制安装下载源设置（AIControl.feature.binary.install_settings）
 // info 字段缺失/非法时回退默认：镜像留空（走自动选择），verifySignatures 默认 false
 // info （默认不校验签名，保持现状——隔离 Windows 环境 aqua 签名校验常失败，仅显式开启才恢复校验）
-function getBinaryInstallSettings(): BinaryInstallSettings {
+// info 导出供 BinaryManager pipx 后端读取用户 pip index 配置
+export function getBinaryInstallSettings(): BinaryInstallSettings {
   const raw = AIControlModel.query()[BINARY_INSTALL_PREFERENCE_KEY];
   return {
     npmRegistry: normalizeInstallUrl(
@@ -297,6 +298,7 @@ function buildMiseEnv(): Record<string, string | undefined> {
  * info opts.includePrerelease：启用预发布版本（MISE_PRERELEASES=1，对齐原版 DSH 安装）
  * info opts.shellOutNpm：npm 包以 shell-out 包装（MISE_NPM_SHELL_OUT=1 + MISE_NPM_PACKAGE_MANAGER=npm）
  * info opts.prependPath：将指定目录前置到 PATH（shell-out 场景注入 node runtime bin）
+ * info opts.extraEnv：附加子进程环境（pipx 后端注入 UV_PYTHON 解释器指定等，覆盖同名默认变量）
  */
 export async function runMise(
   args: string[],
@@ -305,6 +307,7 @@ export async function runMise(
     includePrerelease?: boolean;
     shellOutNpm?: boolean;
     prependPath?: string;
+    extraEnv?: Record<string, string>;
   },
 ): Promise<string> {
   const miseBin = getMiseExecutablePath();
@@ -312,7 +315,12 @@ export async function runMise(
     throw new Error('mise 运行时未就绪（bundled 二进制缺失），请重新安装应用');
   }
   let env = buildMiseEnv();
-  if (opts?.includePrerelease || opts?.shellOutNpm || opts?.prependPath) {
+  if (
+    opts?.includePrerelease ||
+    opts?.shellOutNpm ||
+    opts?.prependPath ||
+    opts?.extraEnv
+  ) {
     env = { ...env };
     if (opts.includePrerelease) env.MISE_PRERELEASES = '1';
     if (opts.shellOutNpm) {
@@ -326,6 +334,10 @@ export async function runMise(
           separator,
         ),
       );
+    }
+    // info extraEnv 最后合并（最高优先级）：pipx 镜像重试链按次覆盖 PIP_INDEX_URL 等变量
+    if (opts.extraEnv) {
+      Object.assign(env, opts.extraEnv);
     }
   }
   return runChild(miseBin, args, opts?.timeoutMs ?? QUERY_TIMEOUT_MS, env);

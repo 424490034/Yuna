@@ -13,6 +13,7 @@ import { setAcpChatServiceMainWindow } from './server/openclaw/instance';
 import { createSocketIo, getSocketIo } from './io';
 import { initJobProgressBridge } from '../aiRuntime/job/jobProgressBridge';
 import { registerRouter } from './utils/registerRouter';
+import { registerBinaryChangeBroadcast } from './utils/binaryChangeBroadcast';
 import { checkPort } from '../checkPort';
 import { Server } from 'net';
 import { StoreStorageKey } from '../../consts';
@@ -248,6 +249,9 @@ export async function openServe(mainWindow: BrowserWindow) {
   // info 初始化 JobManager 进度事件广播（socket.io）
   initJobProgressBridge();
 
+  // info 注册二进制工具变更广播（install/upgrade/remove → 渲染层刷新版本状态）
+  const unregisterBinaryChangeBroadcast = registerBinaryChangeBroadcast();
+
   // info 开发环境：代理 Vite HMR WebSocket 连接到 Vite Dev Server
   if (isDevelopment) {
     serverHttp.on('upgrade', (req, socket, _head) => {
@@ -336,6 +340,7 @@ export async function openServe(mainWindow: BrowserWindow) {
 
   return () => {
     // info 关闭 http server 与 socket.io，避免重复调用 openServe 时资源泄漏
+    unregisterBinaryChangeBroadcast();
     serverHttp.close();
     getSocketIo()?.close();
     app.removeAllListeners();

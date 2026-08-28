@@ -15,9 +15,10 @@ import { tmpdir } from 'os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createRequire } from 'node:module';
-import { getBinaryName } from './binaryResolver';
+import { getBinaryName, getBundledBinDir } from './binaryResolver';
 import {
   getRuntimeBinDir,
+  getMinGitDir,
   getMiseExecutablePath,
   getMiseNodeExecutablePath,
   getBinaryExecutionEnv,
@@ -34,13 +35,16 @@ const BUNDLED_TOOLS: Array<{
   name: string;
   binaries: string[];
   versionFile: string;
-  internal?: boolean;
+  // info 资源位于 resources/bin/<platform>/（uv），缺省为 resources/binaries/<platform>/
+  bundledBinDir?: boolean;
 }> = [
   { name: 'rg', binaries: ['rg'], versionFile: '.rg-version' },
   // mise — 编码 CLI 安装运行时，解包到运行时目录；win32 含 mise-shim.exe
-  // MinGit 仍为预留，注册但不参与启动解包
   { name: 'mise', binaries: ['mise', 'mise-shim'], versionFile: '.mise-version' },
-  { name: 'mingit', binaries: ['git/cmd/git.exe'], versionFile: '.mingit-version', internal: true },
+  // uv — pipx 后端托管 Python 供给（pythonRuntime），资源位于 resources/bin/<platform>/
+  { name: 'uv', binaries: ['uv'], versionFile: '.uv-version', bundledBinDir: true },
+  // MinGit — Windows 平台 git 生效路径（launcher 启动 PATH 尾部追加 cmd 目录，见 binaryEnv.getMinGitCmdDirIfExists）
+  { name: 'mingit', binaries: ['git/cmd/git.exe'], versionFile: '.mingit-version' },
 ];
 
 /**
@@ -160,17 +164,22 @@ export function ensureMiseNodeReady(): Promise<void> {
  */
 export async function initBinaryManager(): Promise<void> {
   const bundledDir = getBundledDir();
+  const bundledBinDir = getBundledBinDir();
   const binDir = getRuntimeBinDir();
 
-  if (existsSync(bundledDir)) {
+  if (existsSync(bundledDir) || existsSync(bundledBinDir)) {
     mkdirSync(binDir, { recursive: true });
 
     for (const tool of BUNDLED_TOOLS) {
-      if (tool.internal) continue;
-
       try {
+        // info uv 资源位于 resources/bin/<platform>/，其余工具位于 resources/binaries/<platform>/
+        const toolBundledDir = tool.bundledBinDir ? bundledBinDir : bundledDir;
+        if (!existsSync(toolBundledDir)) {
+          console.log(`${LOG_PREFIX} Bundled directory not found for ${tool.name}: ${toolBundledDir}, skipping`);
+          continue;
+        }
         const binaries = tool.binaries.map((bin) => getBinaryName(bin));
-        const versionPath = join(bundledDir, tool.versionFile);
+        const versionPath = join(toolBundledDir, tool.versionFile);
         const bundledVersion = readVersionMarker(versionPath);
 
         if (!bundledVersion) {
@@ -178,9 +187,10 @@ export async function initBinaryManager(): Promise<void> {
           continue;
         }
 
-        // 检查是否已是最新版本
-        const installedVersion = readVersionMarker(join(binDir, tool.versionFile));
-        const allExist = binaries.every((bin) => existsSync(join(binDir, bin)));
+        // 检查是否已是最新版本（MinGit 解包到 mingit 子目录，版本标记落在子目录内）
+        const destRoot = tool.name === 'mingit' ? getMinGitDir() : binDir;
+        const installedVersion = readVersionMarker(join(destRoot, tool.versionFile));
+        const allExist = binaries.every((bin) => existsSync(join(destRoot, bin)));
 
         if (allExist && bundledVersion === installedVersion) {
           console.log(`${LOG_PREFIX} ${tool.name} ${bundledVersion} already up to date`);
@@ -189,8 +199,8 @@ export async function initBinaryManager(): Promise<void> {
 
         // 解包二进制
         for (const bin of binaries) {
-          const src = join(bundledDir, bin);
-          const dest = join(binDir, bin);
+          const src = join(toolBundledDir, bin);
+          const dest = join(destRoot, bin);
 
           if (!existsSync(src)) {
             console.log(`${LOG_PREFIX} Missing bundled binary for ${tool.name}: ${src}`);
@@ -198,6 +208,7 @@ export async function initBinaryManager(): Promise<void> {
           }
 
           // 使用 .tmp 后缀然后 rename，避免 Windows 上文件被占用时的写入失败
+          mkdirSync(join(dest, '..'), { recursive: true });
           const tmp = `${dest}.tmp-${process.pid}`;
           copyFileSync(src, tmp);
           if (process.platform !== 'win32') {
@@ -216,14 +227,14 @@ export async function initBinaryManager(): Promise<void> {
         }
 
         // 写入版本标记
-        writeFileSync(join(binDir, tool.versionFile), bundledVersion, 'utf-8');
+        writeFileSync(join(destRoot, tool.versionFile), bundledVersion, 'utf-8');
         console.log(`${LOG_PREFIX} ${tool.name} ${bundledVersion} extracted successfully`);
       } catch (err) {
         console.error(`${LOG_PREFIX} Failed to extract ${tool.name}:`, err);
       }
     }
   } else {
-    console.log(`${LOG_PREFIX} Bundled directory not found: ${bundledDir}, skipping extraction`);
+    console.log(`${LOG_PREFIX} Bundled directories not found: ${bundledDir}, skipping extraction`);
   }
 
   // 内置 node 迁移到 mise 后，后台预热预装 node runtime（不阻塞启动；

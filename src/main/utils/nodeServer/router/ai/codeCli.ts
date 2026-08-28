@@ -20,6 +20,9 @@ import {
   startDeepSeekHarnessHandler,
   stopDeepSeekHarnessHandler,
   getDeepSeekHarnessStatusHandler,
+  startHermesDashboardHandler,
+  stopHermesDashboardHandler,
+  getHermesDashboardStatusHandler,
 } from '../../server/ai/codeCli';
 
 export default {
@@ -42,4 +45,7 @@ export default {
   [NodeIPCServerUrl.CodeCliDeepSeekHarnessStart]: startDeepSeekHarnessHandler,
   [NodeIPCServerUrl.CodeCliDeepSeekHarnessStop]: stopDeepSeekHarnessHandler,
   [NodeIPCServerUrl.CodeCliDeepSeekHarnessGetStatus]: getDeepSeekHarnessStatusHandler,
+  [NodeIPCServerUrl.CodeCliHermesDashboardStart]: startHermesDashboardHandler,
+  [NodeIPCServerUrl.CodeCliHermesDashboardStop]: stopHermesDashboardHandler,
+  [NodeIPCServerUrl.CodeCliHermesDashboardGetStatus]: getHermesDashboardStatusHandler,
 };

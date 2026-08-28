@@ -1,5 +1,5 @@
 // info 编码 CLI 工具常量定义
-// info 10 个工具（含 OpenClaw 快捷卡片，不走二进制安装链路），label 为中文文案（原版为 i18n key），图标使用 @lobehub/icons 品牌图标
+// info 11 个工具（含 OpenClaw 快捷卡片，不走二进制安装链路），label 为中文文案（原版为 i18n key），图标使用 @lobehub/icons 品牌图标
 import {
   ClaudeCode,
   Codex,
@@ -12,6 +12,7 @@ import {
   Pi,
   DeepSeek,
   OpenClaw,
+  HermesAgent,
 } from '@lobehub/icons';
 import { ToolOutlined } from '@ant-design/icons';
 import {
@@ -36,10 +37,11 @@ export const CLI_TOOL_IDS: readonly string[] = [
   CodeCli.QODER_CLI,
   CodeCli.GITHUB_COPILOT_CLI,
   CodeCli.PI,
+  CodeCli.HERMES,
   CodeCli.DEEPSEEK_HARNESS,
 ];
 
-// info 11 个工具选项（value / 中文 label / 图标）
+// info 12 个工具选项（value / 中文 label / 图标）
 export const CLI_TOOLS: readonly CliToolOption[] = [
   { value: CodeCli.CLAUDE_CODE, label: 'Claude Code', icon: ClaudeCode },
   { value: CodeCli.OPENAI_CODEX, label: 'OpenAI Codex', icon: Codex },
@@ -54,6 +56,7 @@ export const CLI_TOOLS: readonly CliToolOption[] = [
     icon: GithubCopilot,
   },
   { value: CodeCli.PI, label: 'Pi', icon: Pi },
+  { value: CodeCli.HERMES, label: 'Hermes', icon: HermesAgent },
   {
     value: CodeCli.DEEPSEEK_HARNESS,
     label: 'DeepSeek Harness',
@@ -79,6 +82,7 @@ export const CLI_TOOL_PROTOCOL_REQUIREMENT: Record<string, string> = {
   [CodeCli.KIMI_CODE]:
     '缺少 OpenAI 兼容协议（openai-completions / openai-responses）的模型供应商',
   [CodeCli.PI]: '缺少 Anthropic、OpenAI 或 Gemini 兼容协议的模型供应商',
+  [CodeCli.HERMES]: '缺少 Anthropic 或 OpenAI 兼容协议的模型供应商',
   [CodeCli.DEEPSEEK_HARNESS]: '缺少 Anthropic 或 OpenAI 兼容协议的模型供应商',
 };
 
@@ -113,6 +117,7 @@ const hasGemini = (p: ProviderAccount): boolean =>
  * - Qwen Code / Kimi Code: openai 兼容端点
  * - Pi: anthropic 或 openai 兼容端点
  * - DeepSeek Harness: anthropic 或 openai 兼容端点 + 可注入凭据（api_key/local；OAuth 已由 useConfigMetadata 全局过滤）
+ * - Hermes: anthropic 或 openai 兼容端点 + 可注入凭据（api_key/local；OAuth 已由 useConfigMetadata 全局过滤）
  * - Qoder / Copilot: provider-less（CLI 内登录）
  */
 export const CLI_TOOL_PROVIDER_MAP: Record<
@@ -133,6 +138,13 @@ export const CLI_TOOL_PROVIDER_MAP: Record<
   [CodeCli.PI]: (providers) =>
     providers.filter(
       (p) => hasAnthropic(p) || hasOpenAILike(p) || hasGemini(p),
+    ),
+  // info Hermes：与 DSH 同形（anthropic/openai 兼容 + 可注入凭据）
+  [CodeCli.HERMES]: (providers) =>
+    providers.filter(
+      (p) =>
+        (hasAnthropic(p) || hasOpenAILike(p)) &&
+        (p.authMode === 'api_key' || p.authMode === 'local'),
     ),
   [CodeCli.DEEPSEEK_HARNESS]: (providers) =>
     providers.filter(

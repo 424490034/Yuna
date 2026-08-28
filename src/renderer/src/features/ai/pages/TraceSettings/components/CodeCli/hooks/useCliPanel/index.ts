@@ -26,6 +26,7 @@ import { useCliVersionStatuses } from '../useCliVersionStatuses';
 import { useCodeCli } from '../useCodeCli';
 import { useConfigMetadata } from '../useConfigMetadata';
 import { useDeepSeekHarnessController } from '../useDeepSeekHarnessController';
+import { useHermesDashboardController } from '../useHermesDashboardController';
 import { useOpenClawGatewayController } from '../useOpenClawGatewayController';
 import { useSortedSupportedProviders } from '../useSortedSupportedProviders';
 import { useProviderSummaries } from './useProviderSummaries';
@@ -167,12 +168,15 @@ export function useCliPanel() {
     currentProviderId,
     currentProviderConfig,
   });
+  // info Hermes Dashboard 控制器（状态轮询 + 启停 + 系统浏览器打开 Web UI）
+  const hermesDashboard = useHermesDashboardController({ selectedCliTool });
   // info 派生状态（activeMeta / 工具分类 / 网关与 own-login 判定 / 当前模型名）
   const {
     activeMeta,
     isProviderless,
     isOpenClawTool,
     isDeepSeekHarnessTool,
+    isHermesTool,
     isCurrentOwnLogin,
     isCurrentGateway,
     gatewayConfig,
@@ -274,7 +278,9 @@ export function useCliPanel() {
   } = useCliLaunchActions({
     selectedCliTool,
     isDeepSeekHarnessTool,
+    isHermesTool,
     deepSeekHarnessStop: deepSeekHarness.onStop,
+    hermesDashboardStop: hermesDashboard.onStop,
     activeMeta,
     directory,
     selectedTerminal,
@@ -309,6 +315,7 @@ export function useCliPanel() {
     versionCard: buildVersionCard({
       isOpenClawTool,
       isDeepSeekHarnessTool,
+      isHermesTool,
       isProviderless,
       currentProviderId,
       currentProviderConfig,
@@ -317,6 +324,7 @@ export function useCliPanel() {
       launchLoading: launchRes?.loading ?? false,
       openclawGateway,
       deepSeekHarness,
+      hermesDashboard,
     }),
     supportedProviders,
     providerConfigs,
@@ -343,19 +351,27 @@ export function useCliPanel() {
       install: handleInstall,
       upgrade: handleUpgrade,
       remove: handleRemove,
-      // info OpenClaw 走 gateway 启停，DSH 走托管服务启停，其余按常规启动逻辑
+      // info OpenClaw 走 gateway 启停，DSH/Hermes 走托管服务启停，其余按常规启动逻辑
       start: isOpenClawTool
         ? openclawGateway.start
         : isDeepSeekHarnessTool
           ? deepSeekHarness.onLaunch
-          : handleStart,
+          : isHermesTool
+            ? hermesDashboard.onLaunch
+            : handleStart,
       stop: isOpenClawTool
         ? openclawGateway.stop
         : isDeepSeekHarnessTool
           ? deepSeekHarness.onStop
-          : () => undefined,
-      // info DSH Web UI 打开入口（系统浏览器）
-      openWebUi: isDeepSeekHarnessTool ? deepSeekHarness.onOpenWebUi : undefined,
+          : isHermesTool
+            ? hermesDashboard.onStop
+            : () => undefined,
+      // info DSH/Hermes Web UI 打开入口（系统浏览器）
+      openWebUi: isDeepSeekHarnessTool
+        ? deepSeekHarness.onOpenWebUi
+        : isHermesTool
+          ? hermesDashboard.onOpenWebUi
+          : undefined,
       // info 配置入口：网关条目打开网关配置面板，其余打开参数配置面板
       configure: (provider: ProviderAccount) => {
         if (provider.id === CLI_API_GATEWAY_PROVIDER_ID) {

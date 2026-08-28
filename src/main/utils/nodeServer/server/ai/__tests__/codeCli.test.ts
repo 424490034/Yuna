@@ -48,6 +48,7 @@ jest.mock('../../../../../../shared/data/presets/codeCliTools', () => ({
     'claude-code': presetFixture('claude-code', { modelProtocol: 'anthropic-messages', packageName: '@anthropic-ai/claude-code', executable: 'claude' }),
     'openai-codex': presetFixture('openai-codex', { modelProtocol: 'openai-responses', packageName: '@openai/codex', executable: 'codex' }),
     'gemini-cli': presetFixture('gemini-cli', { modelProtocol: 'gemini', packageName: '@google/gemini-cli', executable: 'gemini' }),
+    'hermes': presetFixture('hermes', { modelProtocol: 'anthropic-messages', packageName: 'hermes-agent', executable: 'hermes' }),
     'qoder-cli': presetFixture('qoder-cli', { loginHint: 'manual-login', executable: 'qoderclicn' }),
   },
 }));
@@ -91,6 +92,11 @@ jest.mock('../../../../aiRuntime/codeCli/launcher', () => ({
   launchTool: jest.fn(),
 }));
 
+// info Hermes 配置写盘路由 mock：断言 writeConfig/clearConfig 接线经互斥入口而非全局写队列
+jest.mock('../../../../aiRuntime/codeCli/hermesDashboard/service', () => ({
+  writeHermesConfigFiles: jest.fn(),
+}));
+
 // info 系统安装判定来源（launch handler 据此透传 isSystemInstall）；默认 null=托管，保持既有启动语义
 // info handlers 亦依赖 clearSystemProbeCache/refreshSystemProbe，一并 mock 避免真实模块加载
 jest.mock('../../../../aiRuntime/codeCli/systemProbe', () => ({
@@ -123,6 +129,7 @@ import { BinaryManager } from '../../../../binary/BinaryManager';
 import { buildConfigFiles, clearConfigFiles, validateExistingConfigsParseable } from '../../../../aiRuntime/codeCli/configBuilders';
 import { buildOwnLoginFiles } from '../../../../aiRuntime/codeCli/configOwnLogin';
 import { writeConfigFiles, readAllConfigFiles } from '../../../../aiRuntime/codeCli/configWriter';
+import { writeHermesConfigFiles } from '../../../../aiRuntime/codeCli/hermesDashboard/service';
 import { launchTool } from '../../../../aiRuntime/codeCli/launcher';
 import { probeSystemExecutable, refreshSystemProbe } from '../../../../aiRuntime/codeCli/systemProbe';
 import { getAvailableTerminals } from '../../../../aiRuntime/codeCli/terminals';
@@ -160,6 +167,7 @@ const mocked = {
   buildOwnLoginFiles: buildOwnLoginFiles as jest.Mock,
   writeConfigFiles: writeConfigFiles as jest.Mock,
   readAllConfigFiles: readAllConfigFiles as jest.Mock,
+  writeHermesConfigFiles: writeHermesConfigFiles as jest.Mock,
   launchTool: launchTool as jest.Mock,
   probeSystemExecutable: probeSystemExecutable as jest.Mock,
   refreshSystemProbe: refreshSystemProbe as jest.Mock,
@@ -1057,6 +1065,29 @@ describe('writeConfigFilesHandler', () => {
     expect(result.data.success).toBe(false);
     expect(result.data.message).toBe('own-login 写入失败');
   });
+
+  it('Hermes 写入经 writeHermesConfigFiles 路由（与 Dashboard 启停互斥，不走全局写队列）', async () => {
+    mockBinaryPreferenceStore.getToolStates.mockResolvedValue({ hermes: { providers: { p1: { modelId: 'hermes-3' } }, current: 'p1', installStatus: 'installed' } });
+    mocked.getProviderService.mockReturnValue({
+      getAccount: jest.fn().mockResolvedValue({ id: 'p1', label: 'P', baseUrl: 'https://x', model: 'm1' }),
+      listAccounts: jest.fn().mockResolvedValue([]),
+    });
+    mocked.getApiKey.mockResolvedValue('sk');
+    mocked.buildConfigFiles.mockReturnValue([
+      { target: 'hermes-config', content: 'x' },
+      { target: 'hermes-env', content: 'y' },
+    ]);
+    mocked.writeHermesConfigFiles.mockResolvedValue({ ok: true });
+    const result = await writeConfigFilesHandler(makeRequest({ toolId: 'hermes', providerId: 'p1' }));
+    expect(result.data.success).toBe(true);
+    // info Hermes 配置写盘必须经互斥入口，直接断言调用方与入参
+    expect(mocked.writeHermesConfigFiles).toHaveBeenCalledTimes(1);
+    expect(mocked.writeHermesConfigFiles).toHaveBeenCalledWith([
+      { target: 'hermes-config', content: 'x' },
+      { target: 'hermes-env', content: 'y' },
+    ]);
+    expect(mocked.writeConfigFiles).not.toHaveBeenCalled();
+  });
 });
 
 describe('readConfigFilesHandler / clearConfigHandler', () => {
@@ -1086,6 +1117,16 @@ describe('readConfigFilesHandler / clearConfigHandler', () => {
     mocked.clearConfigFiles.mockReturnValue([]);
     const result = await clearConfigHandler(makeRequest({ toolId: 'claude-code' }));
     expect(result.data.success).toBe(true);
+    expect(mocked.writeConfigFiles).not.toHaveBeenCalled();
+  });
+
+  it('Hermes 清除经 writeHermesConfigFiles 路由（与 Dashboard 启停互斥）', async () => {
+    mocked.readAllConfigFiles.mockResolvedValue({ 'hermes-config': 'x', 'hermes-env': 'y' });
+    mocked.clearConfigFiles.mockReturnValue([{ target: 'hermes-config', content: '{}' }]);
+    mocked.writeHermesConfigFiles.mockResolvedValue({ ok: true });
+    const result = await clearConfigHandler(makeRequest({ toolId: 'hermes' }));
+    expect(result.data.success).toBe(true);
+    expect(mocked.writeHermesConfigFiles).toHaveBeenCalledTimes(1);
     expect(mocked.writeConfigFiles).not.toHaveBeenCalled();
   });
 });

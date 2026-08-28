@@ -23,3 +23,8 @@ export {
   stopDeepSeekHarnessHandler,
   getDeepSeekHarnessStatusHandler,
 } from './deepSeekHarness';
+export {
+  startHermesDashboardHandler,
+  stopHermesDashboardHandler,
+  getHermesDashboardStatusHandler,
+} from './hermesDashboard';

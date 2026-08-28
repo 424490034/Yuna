@@ -30,7 +30,7 @@ export function getBinaryShimsDir(): string {
  * 获取二进制搜索路径列表（按优先级顺序）
  * 1. mise shims 目录（mise reshim 生成的工具 shim，PATH 最前保证命中托管版本）
  * 2. 运行时二进制目录
- * 3. MinGit cmd 目录（仅 Windows，暂未启用）
+ * info MinGit 不在此列：作为 last-resort git 由 launcher 追加到启动 PATH 尾部（见 getMinGitCmdDirIfExists）
  */
 export function getBinarySearchDirs(): string[] {
   return [getMiseShimsDir(), getRuntimeBinDir()];
@@ -138,7 +138,7 @@ export function getMiseNodeExecutablePath(): string {
 /**
  * 获取 MinGit 运行时目录
  * 路径：~/.yuan-platform/bin/mingit
- * 仅 Windows 平台，暂未启用
+ * 由 initBinaryManager 解包（Windows 平台，last-resort git 生效路径）
  */
 export function getMinGitDir(): string {
   return join(getRuntimeBinDir(), 'mingit');
@@ -150,6 +150,17 @@ export function getMinGitDir(): string {
  */
 export function getMinGitCmdDir(): string {
   return join(getMinGitDir(), 'cmd');
+}
+
+/**
+ * 获取 MinGit cmd 目录（仅 Windows 且 git.exe 已解包存在时返回）
+ * 作为 last-resort git 追加到启动 PATH 尾部（launcher 消费）：无系统 git 时让
+ * CLI 仍能解析 bare git，系统/mise/PATH 已有 git 始终优先；非 Windows 或未解包返回 null
+ */
+export function getMinGitCmdDirIfExists(): string | null {
+  if (process.platform !== 'win32') return null;
+  const cmdDir = getMinGitCmdDir();
+  return existsSync(join(cmdDir, 'git.exe')) ? cmdDir : null;
 }
 
 /**

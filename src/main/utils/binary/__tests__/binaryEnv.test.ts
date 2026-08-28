@@ -5,6 +5,19 @@
 
 import { delimiter, resolve, join } from 'path';
 import { homedir } from 'os';
+
+// info 顶层 mock fs：命名空间对象属性不可配置，无法 spyOn existsSync，改用工厂替换
+// info 默认 existsSync 返回 true（未解包场景由用例内 mockReturnValue(false) 覆盖）
+jest.mock('fs', () => {
+  const actual = jest.requireActual('fs');
+  return {
+    ...actual,
+    existsSync: jest.fn(() => true),
+    mkdirSync: jest.fn(),
+  };
+});
+
+import { existsSync } from 'fs';
 import {
   getRuntimeBinDir,
   getBinaryShimsDir,
@@ -14,6 +27,7 @@ import {
   getMiseInstallsDir,
   getMinGitDir,
   getMinGitCmdDir,
+  getMinGitCmdDirIfExists,
   getMinGitUsrBinDir,
   getBinaryExecutionEnv,
   getBinaryIsolatedHomeEnv,
@@ -63,6 +77,38 @@ describe('binaryEnv', () => {
     });
     it('getMinGitUsrBinDir should return mingit/usr/bin', () => {
       expect(getMinGitUsrBinDir()).toBe(join(RUNTIME_BIN, 'mingit', 'usr', 'bin'));
+    });
+    it('getMinGitCmdDirIfExists returns cmd dir on win32 when git.exe unpacked', () => {
+      const originalPlatform = process.platform;
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      // info 默认 mock 返回 true：git.exe 存在即返回 cmd 目录（不 mockImplementation，避免 getMinGitCmdDir 触发 existsSync 递归）
+      (existsSync as jest.Mock).mockReturnValue(true);
+      try {
+        expect(getMinGitCmdDirIfExists()).toBe(join(RUNTIME_BIN, 'mingit', 'cmd'));
+      } finally {
+        (existsSync as jest.Mock).mockReturnValue(true);
+        Object.defineProperty(process, 'platform', { value: originalPlatform });
+      }
+    });
+    it('getMinGitCmdDirIfExists returns null on win32 when git.exe missing', () => {
+      const originalPlatform = process.platform;
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      (existsSync as jest.Mock).mockReturnValue(false);
+      try {
+        expect(getMinGitCmdDirIfExists()).toBeNull();
+      } finally {
+        (existsSync as jest.Mock).mockReturnValue(true);
+        Object.defineProperty(process, 'platform', { value: originalPlatform });
+      }
+    });
+    it('getMinGitCmdDirIfExists returns null on non-win32 platforms', () => {
+      const originalPlatform = process.platform;
+      Object.defineProperty(process, 'platform', { value: 'linux' });
+      try {
+        expect(getMinGitCmdDirIfExists()).toBeNull();
+      } finally {
+        Object.defineProperty(process, 'platform', { value: originalPlatform });
+      }
     });
   });
   describe('getBinaryExecutionEnv', () => {

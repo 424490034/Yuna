@@ -23,8 +23,8 @@ describe('CodeCli 枚举', () => {
 });
 
 describe('CODE_CLI_TOOL_PRESETS', () => {
-  it('共 10 个工具', () => {
-    expect(CODE_CLI_TOOL_PRESETS).toHaveLength(10);
+  it('共 11 个工具', () => {
+    expect(CODE_CLI_TOOL_PRESETS).toHaveLength(11);
   });
 
   it('preset map 覆盖全部 preset 键', () => {

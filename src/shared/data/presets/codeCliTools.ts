@@ -3,19 +3,23 @@
 // info 可执行文件名、npm 包和模型协议的单一事实来源
 
 import { CodeCli, CodeCliToolPreset } from '../../types/codeCli';
+import type { CodeCliToolDefinition } from '../../types/codeCli';
 
-// info 除派生字段 miseTool 外的工具定义（install 为必填，miseTool 由推导填充）
-type CodeCliToolDefinition = Omit<CodeCliToolPreset, 'miseTool'>;
-
-// info 推导 mise 安装 recipe：npm 后端为 npm:<pkg>，registry 后端为可执行名（对齐原版 defineCodeCliTool）
+// info 推导 mise 安装 recipe：npm 后端为 npm:<pkg>，registry 后端为可执行名，
+// info pipx 后端为 pipx:<pkg>[extras=a,b]（extras 由 pipxExtras 提供并对齐原版 defineCodeCliTool）
 function defineCodeCliTool(definition: CodeCliToolDefinition): Readonly<CodeCliToolPreset> {
+  const { pipxExtras, ...rest } = definition;
+  const packageTool =
+    rest.install === 'registry' ? rest.executable : `${rest.install}:${rest.packageName}`;
+  const extras =
+    rest.install === 'pipx' && pipxExtras?.length ? pipxExtras.join(',') : '';
   return Object.freeze({
-    ...definition,
-    miseTool: definition.install === 'npm' ? `npm:${definition.packageName}` : definition.executable,
+    ...rest,
+    miseTool: extras ? `${packageTool}[extras=${extras}]` : packageTool,
   });
 }
 
-// info 9 个编码 CLI 工具（不含 OpenClaw，qoder/copilot 为 provider-less 登录型）
+// info 11 个编码 CLI 工具（不含 OpenClaw，qoder/copilot 为 provider-less 登录型，hermes 为 pipx Python 工具）
 export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
   defineCodeCliTool({
     id: CodeCli.CLAUDE_CODE,
@@ -115,6 +119,19 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     install: 'npm',
     modelProtocol: 'chat',
     launchKind: 'terminal',
+  }),
+  defineCodeCliTool({
+    id: CodeCli.HERMES,
+    name: 'Hermes',
+    description: 'Python 终端编码代理（内置 Web Dashboard）',
+    executable: 'hermes',
+    packageName: 'hermes-agent',
+    install: 'pipx',
+    modelProtocol: 'chat',
+    // info Hermes 支持 terminal 启动 + Web Dashboard 托管双形态，launchKind 取 terminal，
+    // info Dashboard 由独立的 hermes_dashboard 链路启动（pipx extras=web 提供 web 能力）
+    launchKind: 'terminal',
+    pipxExtras: ['web'],
   }),
   defineCodeCliTool({
     id: CodeCli.DEEPSEEK_HARNESS,

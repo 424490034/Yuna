@@ -446,6 +446,65 @@ describe('buildConfigFiles', () => {
     expect(configText).toContain('[models.cherry-kimi]');
   });
 
+  it('hermes 生成 hermes-config（yaml model 段）与 hermes-env（真实密钥）', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.HERMES]!,
+      providerName: 'anthropic',
+      apiProtocol: 'anthropic-messages',
+      resolved: { apiKey: 'sk-hermes', baseUrl: 'https://api.example.com/v1', model: 'claude-sonnet-4' },
+    });
+    expect(files.map((f) => f.target)).toEqual(['hermes-config', 'hermes-env']);
+    expect(contentOf(files[0] as CliConfigWriteFile)).toContain('provider: custom');
+    expect(contentOf(files[0] as CliConfigWriteFile)).toContain('default: claude-sonnet-4');
+    // info anthropic 协议 baseUrl 仅裸 host（无版本段，CLI 自行追加）
+    expect(contentOf(files[0] as CliConfigWriteFile)).toContain('base_url: https://api.example.com');
+    expect(contentOf(files[0] as CliConfigWriteFile)).toContain('api_key: ${YUNA_HERMES_API_KEY}');
+    expect(contentOf(files[0] as CliConfigWriteFile)).toContain('api_mode: anthropic_messages');
+    expect(contentOf(files[1] as CliConfigWriteFile)).toContain('YUNA_HERMES_API_KEY=sk-hermes');
+  });
+
+  // info 网关模式 config.yaml api_key 直填（非 env 引用）+ openai 兼容协议 /v1 保留
+  it('hermes 网关模式直填密钥，openai 协议 base_url 补 /v1', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.HERMES]!,
+      providerName: 'openai',
+      resolved: { apiKey: 'sk-x', baseUrl: 'https://gw.example.com', model: 'm-1' },
+      gateway: true,
+    });
+    const configText = contentOf(files.find((f) => f.target === 'hermes-config') as CliConfigWriteFile);
+    expect(configText).toContain('base_url: https://gw.example.com/v1');
+    expect(configText).toContain('api_key: sk-x');
+
+    const files2 = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.HERMES]!,
+      providerName: 'openai',
+      resolved: { apiKey: 'sk-y', baseUrl: 'https://api.example.com', model: 'm-2' },
+    });
+    expect(contentOf(files2[0] as CliConfigWriteFile)).toContain('base_url: https://api.example.com/v1');
+  });
+
+  // info 已有 config.yaml 用户自定义段保留（model 外其他 keys 不动）
+  it('hermes 合并保留用户自定义 yaml 段与 .env 既有条目', () => {
+    const files = buildConfigFiles(
+      {
+        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.HERMES]!,
+        providerName: 'openai',
+        resolved: { apiKey: 'sk-h', baseUrl: 'https://api.example.com/v1', model: 'm-3' },
+      },
+      {
+        'hermes-config': `telemetry:\n  enabled: true\nmodel:\n  provider: custom\n  default: old-model\n`,
+        'hermes-env': `OTHER_VAR=keep\n`,
+      },
+    );
+    const configText = contentOf(files.find((f) => f.target === 'hermes-config') as CliConfigWriteFile);
+    expect(configText).toContain('telemetry:');
+    expect(configText).toContain('enabled: true');
+    expect(configText).toContain('default: m-3');
+    const envText = contentOf(files.find((f) => f.target === 'hermes-env') as CliConfigWriteFile);
+    expect(envText).toContain('OTHER_VAR=keep');
+    expect(envText).toContain('YUNA_HERMES_API_KEY=sk-h');
+  });
+
   it('kimi max_context_size 优先模型目录 contextWindow', () => {
     const files = buildConfigFiles({
       preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.KIMI_CODE]!,
@@ -537,8 +596,9 @@ describe('buildConfigFiles', () => {
       CodeCli.QWEN_CODE,
       CodeCli.KIMI_CODE,
       CodeCli.PI,
+      CodeCli.HERMES,
     ];
-    // info TOML/dotenv 格式文件不做 JSON 解析
+    // info TOML/dotenv/yaml 格式文件不做 JSON 解析
     const jsonTargets = new Set(['claude-settings', 'codex-auth', 'opencode-config', 'gemini-settings', 'qwen-settings', 'pi-models', 'pi-settings']);
     for (const tool of tools) {
       const files = buildConfigFiles({
@@ -595,6 +655,27 @@ describe('clearConfigFiles', () => {
     expect(auth && 'delete' in auth && auth.delete).toBe(true);
   });
 
+  // info 清理仅当 api_key 为平台受管 env 引用才动 config（用户手填密钥不动）
+  it('hermes 清理受管 model 段与 .env 密钥', () => {
+    const files = clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[CodeCli.HERMES]!, {
+      'hermes-config': `telemetry:\n  enabled: true\nmodel:\n  provider: custom\n  default: m\n  base_url: https://api.example.com/v1\n  api_key: \${YUNA_HERMES_API_KEY}\n  api_mode: chat_completions\n`,
+      'hermes-env': `YUNA_HERMES_API_KEY=sk-h\nOTHER=keep\n`,
+    });
+    const configText = contentOf(files.find((f) => f.target === 'hermes-config') as CliConfigWriteFile);
+    expect(configText).toContain('telemetry:');
+    expect(configText).not.toContain('model');
+    const envText = contentOf(files.find((f) => f.target === 'hermes-env') as CliConfigWriteFile);
+    expect(envText).not.toContain('YUNA_HERMES_API_KEY');
+    expect(envText).toContain('OTHER=keep');
+
+    // info 用户手填密钥：不清理 model 段
+    const untouched = clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[CodeCli.HERMES]!, {
+      'hermes-config': `model:\n  provider: custom\n  api_key: sk-user-own\n`,
+      'hermes-env': '',
+    });
+    expect(untouched.find((f) => f.target === 'hermes-config')).toBeUndefined();
+  });
+
   it('pi 清理 cherry- 前缀 provider', () => {
     const files = clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[CodeCli.PI]!, {
       'pi-models': JSON.stringify({ providers: { 'cherry-pi': { apiKey: 'x' }, user: { apiKey: 'y' } } }),
@@ -641,6 +722,22 @@ describe('validateExistingConfigsParseable', () => {
   it('坏 TOML（codex-config）返回错误提示', () => {
     expect(
       validateExistingConfigsParseable({ 'codex-config': 'model = "unterminated' }),
+    ).not.toBeNull();
+  });
+
+  it('合法 YAML（hermes-config）通过', () => {
+    expect(
+      validateExistingConfigsParseable({
+        'hermes-config': `model:\n  provider: custom\n  default: m\n`,
+      }),
+    ).toBeNull();
+  });
+
+  it('坏 YAML（hermes-config）返回错误提示', () => {
+    expect(
+      validateExistingConfigsParseable({
+        'hermes-config': 'model:\n  - broken: [unclosed',
+      }),
     ).not.toBeNull();
   });
 });

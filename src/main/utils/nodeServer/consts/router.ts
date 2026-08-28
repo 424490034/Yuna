@@ -1273,6 +1273,10 @@ export enum NodeIPCServerUrl {
   CodeCliDeepSeekHarnessStart = '/ai/code-cli/deepseek-harness/start',
   CodeCliDeepSeekHarnessStop = '/ai/code-cli/deepseek-harness/stop',
   CodeCliDeepSeekHarnessGetStatus = '/ai/code-cli/deepseek-harness/get-status',
+  // info Hermes Dashboard 托管服务（启动/停止/状态轮询）
+  CodeCliHermesDashboardStart = '/ai/code-cli/hermes-dashboard/start',
+  CodeCliHermesDashboardStop = '/ai/code-cli/hermes-dashboard/stop',
+  CodeCliHermesDashboardGetStatus = '/ai/code-cli/hermes-dashboard/get-status',
   // info 二进制偏好存储
   BinaryPreferenceQuery = '/binary/preference/query',
   BinaryPreferenceEdit = '/binary/preference/edit',

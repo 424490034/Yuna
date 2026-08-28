@@ -49,12 +49,20 @@ export async function launchToolHandler({
         message: `可执行文件名不匹配: ${input.executable}`,
       },
     };
-  // info DSH 不走终端启动：托管 Web 服务经 deepseek-harness start 接口拉起，这里防御性拦截
+  // info DSH/Hermes 不走终端启动：分别经 deepseek-harness / hermes_dashboard 托管服务拉起，这里防御性拦截
   if (input.toolId === CodeCli.DEEPSEEK_HARNESS) {
     return {
       data: {
         success: false,
         message: 'DeepSeek Harness 通过 Web UI 启动，请使用面板中的启动按钮',
+      },
+    };
+  }
+  if (input.toolId === CodeCli.HERMES) {
+    return {
+      data: {
+        success: false,
+        message: 'Hermes 通过 Web Dashboard 启动，请使用面板中的启动按钮',
       },
     };
   }

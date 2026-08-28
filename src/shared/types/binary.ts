@@ -55,6 +55,14 @@ export type BinaryApplication =
   | { status: 'conflict' }
   | { status: 'unknown'; reason: 'backend_unavailable' | 'query_failed' };
 
+// info 二进制工具变更事件载荷（install/upgrade/remove 成功后主进程广播，渲染层据此刷新版本状态）
+// info 跨进程契约类型：主进程 BinaryManager 广播、渲染层 useCliVersionStatuses 订阅，双方共引
+export interface BinaryToolChangeEvent {
+  toolId: string;
+  action: 'install' | 'upgrade' | 'remove';
+  version?: string;
+}
+
 // info 二进制/编码 CLI 安装下载源设置（镜像源 + GitHub 加速 + 签名校验开关）
 // info 存储于 AIControl.feature.binary.install_settings（BINARY_INSTALL_PREFERENCE_KEY）
 // info 与 cherry-studio 的 BinaryInstallSettings 对齐，字段留空表示不覆盖、走自动选择
