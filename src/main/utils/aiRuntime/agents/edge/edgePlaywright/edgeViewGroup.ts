@@ -21,6 +21,7 @@ import {
 import { EdgeViewDebugger } from './edgeViewDebugger';
 import { EdgeViewCDPTarget } from './edgeViewCDPTarget';
 import { EdgeViewRegistry, EdgeRegistryView } from './edgeViewRegistry';
+import { rewriteInboundEventParams } from './frameIdRewrite';
 
 // info 组依赖注入：注册表 + 视图 debugger 工厂 + 视图创建/销毁（由服务层或调用方提供）
 export interface EdgeViewGroupDeps {
@@ -660,6 +661,7 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
   // info 同时补齐 Electron 缺陷：JS 触发导航时 webContents.debugger 不发 Page.lifecycleEvent 与
   // info Runtime.executionContextDestroyed，导致 Playwright 等不到 commit/load、残留已销毁上下文，
   // info 后续动作（如键盘提交）落在失效上下文上被静默丢弃。此处依据真实事件合成缺失协议事件。
+  // info 改写逻辑委托 frameIdRewrite 纯函数：快速路径未命中零拷贝，命中才定向浅克隆
   private _rewriteInbound(tabId: string, method: string, params: unknown): unknown {
     if (!this._isPageDomainEvent(method)) {
       return undefined;
@@ -667,26 +669,10 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
     // info 生命周期合成先行（基于原始事件），再走统一改写广播
     this._synthesizeLifecycle(tabId, method, params);
     const realFrameId = this.mainFrameIdByTab.get(tabId);
-    if (!realFrameId || !params || typeof params !== 'object') {
+    if (!realFrameId) {
       return params;
     }
-    const p = JSON.parse(JSON.stringify(params)) as Record<string, unknown>;
-    const frame = p.frame as Record<string, unknown> | undefined;
-    const context = p.context as Record<string, unknown> | undefined;
-    const auxData = context?.auxData as Record<string, unknown> | undefined;
-    if (typeof p.frameId === 'string' && p.frameId === realFrameId) {
-      p.frameId = tabId;
-    }
-    if (frame && frame.id === realFrameId) {
-      frame.id = tabId;
-    }
-    if (frame && typeof frame.parentId === 'string' && frame.parentId === realFrameId) {
-      frame.parentId = tabId;
-    }
-    if (auxData && typeof auxData.frameId === 'string' && auxData.frameId === realFrameId) {
-      auxData.frameId = tabId;
-    }
-    return p;
+    return rewriteInboundEventParams(tabId, realFrameId, params);
   }
 
   // info 生命周期事件合成：依据 Page.frameNavigated / domContentEventFired / loadEventFired /
