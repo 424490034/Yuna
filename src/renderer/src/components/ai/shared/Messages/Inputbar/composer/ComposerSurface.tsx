@@ -3,7 +3,14 @@
 // info 提供 Tiptap 编辑器实例、Token 管理、拖拽/粘贴处理、发送/暂停等核心功能
 
 import type React from 'react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useEditor } from '@tiptap/react';
 import { EditorContent } from '@tiptap/react';
 import type { EditorView } from '@tiptap/pm/view';
@@ -11,10 +18,22 @@ import type { Editor } from '@tiptap/react';
 import { Button, Tooltip } from 'antd';
 // info 主题化反馈实例（message 跟随局部主题）
 import { useAiSharedStatic } from '../../../providers/useAiSharedStatic';
-import { ArrowUp, CirclePause, Maximize2, Minimize2, Pencil, X } from 'lucide-react';
+import {
+  ArrowUp,
+  CirclePause,
+  Maximize2,
+  Minimize2,
+  Pencil,
+  X,
+} from 'lucide-react';
 import styled from 'styled-components';
 
-import type { ComposerDraftToken, ComposerSerializedDraft, ComposerSerializedToken, ComposerTokenAttrs } from './types';
+import type {
+  ComposerDraftToken,
+  ComposerSerializedDraft,
+  ComposerSerializedToken,
+  ComposerTokenAttrs,
+} from './types';
 import type { ComposerAttachment } from './toolRuntime/ComposerToolRuntimeProvider';
 import { createComposerEditorPreset } from './composerPreset';
 import { serializeComposerDocument } from './draft/serialize';
@@ -64,7 +83,8 @@ const COMPOSER_INPUT_MAX_LENGTH = 100000;
 const COMPOSER_EDITING_BORDER_HIGHLIGHT_MS = 900;
 
 // info 发送快捷键类型
-type SendMessageShortcut = 'Enter' | 'Ctrl+Enter' | 'Command+Enter' | 'Alt+Enter' | 'Shift+Enter';
+type SendMessageShortcut =
+  'Enter' | 'Ctrl+Enter' | 'Command+Enter' | 'Alt+Enter' | 'Shift+Enter';
 
 // info Composer 编辑器表面动作接口
 export interface ComposerSurfaceActions {
@@ -182,7 +202,9 @@ export interface ComposerSurfaceProps {
     unifiedPanelControl?: ComposerSurfaceUnifiedPanelControl,
   ) => React.ReactNode;
   // info 渲染底部控件（ChatComposer 传入）
-  renderBelowControls?: (inputAdapter?: QuickPanelInputAdapter) => React.ReactNode;
+  renderBelowControls?: (
+    inputAdapter?: QuickPanelInputAdapter,
+  ) => React.ReactNode;
   // info 建议来源（ChatComposer 传入：/ @ # $ 触发面板）
   suggestionSources?: readonly ComposerSuggestionSource[];
   // info 知识库标记解析器（ChatComposer 传入）
@@ -220,15 +242,25 @@ function isComposerSendKeyPressed(
 ): boolean {
   switch (shortcut) {
     case 'Enter':
-      return !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+      return (
+        !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
+      );
     case 'Ctrl+Enter':
-      return event.ctrlKey && !event.shiftKey && !event.metaKey && !event.altKey;
+      return (
+        event.ctrlKey && !event.shiftKey && !event.metaKey && !event.altKey
+      );
     case 'Command+Enter':
-      return event.metaKey && !event.shiftKey && !event.ctrlKey && !event.altKey;
+      return (
+        event.metaKey && !event.shiftKey && !event.ctrlKey && !event.altKey
+      );
     case 'Alt+Enter':
-      return event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey;
+      return (
+        event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey
+      );
     case 'Shift+Enter':
-      return event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+      return (
+        event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
+      );
   }
 }
 
@@ -254,9 +286,20 @@ function toQuickPanelListItem(
 }
 
 // info 获取追踪用 Token 签名
-function getTrackedTokenSignature(tokens: readonly ComposerSerializedToken[]): string {
+function getTrackedTokenSignature(
+  tokens: readonly ComposerSerializedToken[],
+): string {
   const inputKinds = new Set([
-    'file', 'model', 'knowledge', 'promptVariable', 'quote', 'folder', 'skill', 'agent', 'link', 'reference',
+    'file',
+    'model',
+    'knowledge',
+    'promptVariable',
+    'quote',
+    'folder',
+    'skill',
+    'agent',
+    'link',
+    'reference',
   ]);
   return tokens
     .filter((token) => inputKinds.has(token.kind))
@@ -289,13 +332,17 @@ function removeComposerTokens(
     const attrs = node.attrs as Record<string, unknown>;
     const token: ComposerSerializedToken = {
       id: typeof attrs.id === 'string' ? attrs.id : '',
-      kind: (typeof attrs.kind === 'string' ? attrs.kind : 'file') as ComposerSerializedToken['kind'],
+      kind: (typeof attrs.kind === 'string'
+        ? attrs.kind
+        : 'file') as ComposerSerializedToken['kind'],
       textOffset: 0,
       index: 0,
       label: typeof attrs.label === 'string' ? attrs.label : '',
-      promptText: typeof attrs.promptText === 'string' ? attrs.promptText : undefined,
+      promptText:
+        typeof attrs.promptText === 'string' ? attrs.promptText : undefined,
       icon: typeof attrs.icon === 'string' ? attrs.icon : undefined,
-      description: typeof attrs.description === 'string' ? attrs.description : undefined,
+      description:
+        typeof attrs.description === 'string' ? attrs.description : undefined,
       payload: attrs.payload,
     };
     if (shouldRemove(token)) {
@@ -319,10 +366,13 @@ function insertComposerTokenAtCursor(
   options: { insertSeparator?: boolean } = {},
 ): void {
   // info 确保 promptText 为字符串（tiptap attrs 要求 string 类型）
-  const chain = editor.chain().focus().insertComposerToken({
-    ...token,
-    promptText: token.promptText ?? '',
-  } as ComposerTokenAttrs);
+  const chain = editor
+    .chain()
+    .focus()
+    .insertComposerToken({
+      ...token,
+      promptText: token.promptText ?? '',
+    } as ComposerTokenAttrs);
   if (options.insertSeparator === false) {
     chain.run();
     return;
@@ -344,7 +394,8 @@ function addMissingToken(
 // info 检查光标前是否有 Token 节点
 function hasComposerTokenBeforeSelection(editor: Editor): boolean {
   const selection = editor.state.selection;
-  const selectedNode = (selection as { node?: { type?: { name?: string } } }).node;
+  const selectedNode = (selection as { node?: { type?: { name?: string } } })
+    .node;
   if (selectedNode?.type?.name === COMPOSER_TOKEN_NODE_NAME) return true;
   if (!selection.empty) return false;
 
@@ -359,7 +410,8 @@ function getComposerSelectionState(
 ): { isAllSelected: boolean; isCursorAtHistoryBoundary: boolean } {
   const { doc, selection } = view.state;
   const lastSelectablePosition = Math.max(1, doc.content.size - 1);
-  const isCursorAtEnd = selection.empty && selection.from === lastSelectablePosition;
+  const isCursorAtEnd =
+    selection.empty && selection.from === lastSelectablePosition;
   let isCursorAtHistoryBoundary = false;
 
   if (isCursorAtEnd) {
@@ -369,20 +421,28 @@ function getComposerSelectionState(
   } else {
     const topLevelBlockIndex = selection.$head.index(0);
     const isAtDocumentEdgeBlock =
-      key === 'ArrowUp' ? topLevelBlockIndex === 0 : topLevelBlockIndex === doc.childCount - 1;
+      key === 'ArrowUp'
+        ? topLevelBlockIndex === 0
+        : topLevelBlockIndex === doc.childCount - 1;
     const direction = key === 'ArrowUp' ? 'up' : 'down';
-    isCursorAtHistoryBoundary = isAtDocumentEdgeBlock && view.endOfTextblock(direction);
+    isCursorAtHistoryBoundary =
+      isAtDocumentEdgeBlock && view.endOfTextblock(direction);
   }
 
   return {
-    isAllSelected: !selection.empty && selection.from <= 1 && selection.to >= lastSelectablePosition,
+    isAllSelected:
+      !selection.empty &&
+      selection.from <= 1 &&
+      selection.to >= lastSelectablePosition,
     isCursorAtHistoryBoundary,
   };
 }
 
 // info 简化的超时定时器管理
 function useSimpleTimer() {
-  const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+    new Map(),
+  );
 
   const setTimeoutTimer = useCallback(
     (key: string, callback: () => void, ms: number) => {
@@ -423,7 +483,9 @@ const SendButton = styled.button<{ disabled?: boolean }>`
   background: ${({ disabled }) => (disabled ? 'var(--background-secondary)' : 'var(--primary)')};
   color: ${({ disabled }) => (disabled ? 'var(--text-tertiary)' : 'var(--text-on-primary)')};
   cursor: ${({ disabled }) => (disabled ? 'not-allowed' : 'pointer')};
-  transition: background-color 0.2s, color 0.2s;
+  transition:
+    background-color 0.2s,
+    color 0.2s;
 
   &:hover {
     background: ${({ disabled }) => (disabled ? 'var(--background-secondary)' : 'var(--primary-hover)')};
@@ -489,6 +551,9 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
   const editorRef = useRef<Editor | null>(null);
   const textRef = useRef(text);
   const pendingLocalTextEchoRef = useRef<string | null>(null);
+  // info 本地输入回显渲染标记：onUpdate 触发后本次渲染的 text 来自用户输入（编辑器已最新），
+  // info 同步 effect 读到该标记时跳过 setContent——避免外部受控 text 回写重建文档重置光标
+  const isLocalEchoRenderRef = useRef(false);
   const isSyncingTokensRef = useRef(false);
   const trackedTokenSignatureRef = useRef('');
   const tokenByIdRef = useRef(new Map<string, ComposerDraftToken>());
@@ -501,10 +566,14 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
   const onSendDraftRef = useRef(onSendDraft);
   const setFilesRef = useRef(setFiles);
   const pointerDownVersionRef = useRef(0);
-  const managedTokenKindSet = useMemo(() => new Set(managedTokenKinds), [managedTokenKinds]);
+  const managedTokenKindSet = useMemo(
+    () => new Set(managedTokenKinds),
+    [managedTokenKinds],
+  );
 
   // info 编辑边框高亮
-  const [isEditingBorderHighlighted, setEditingBorderHighlighted] = useState(false);
+  const [isEditingBorderHighlighted, setEditingBorderHighlighted] =
+    useState(false);
   const editingHighlightKey = editingState?.highlightKey;
 
   // info 同步 refs
@@ -543,7 +612,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
     };
 
     document.addEventListener('pointerdown', handlePointerDown, true);
-    return () => document.removeEventListener('pointerdown', handlePointerDown, true);
+    return () =>
+      document.removeEventListener('pointerdown', handlePointerDown, true);
   }, []);
 
   // info 编辑高亮动画
@@ -570,12 +640,12 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
   }, [message]);
 
   // info 新增附件到列表（统一入口，供粘贴/拖放回调使用）
-  const addAttachment = useCallback(
-    (attachment: ComposerAttachment) => {
-      setFilesRef.current((prev) => [...(prev as ComposerAttachment[]), attachment]);
-    },
-    [],
-  );
+  const addAttachment = useCallback((attachment: ComposerAttachment) => {
+    setFilesRef.current((prev) => [
+      ...(prev as ComposerAttachment[]),
+      attachment,
+    ]);
+  }, []);
 
   // info 文件粘贴/拖放处理：解析本地路径生成附件
   const handleAddFile = useCallback(
@@ -643,12 +713,16 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
       const limitedText = nextText.slice(0, COMPOSER_INPUT_MAX_LENGTH);
       const editor = editorRef.current;
       const currentText =
-        editor && !editor.isDestroyed ? serializeComposerDocument(editor).text : textRef.current;
+        editor && !editor.isDestroyed
+          ? serializeComposerDocument(editor).text
+          : textRef.current;
       if (limitedText === currentText) return;
       textRef.current = limitedText;
       pendingLocalTextEchoRef.current = limitedText;
       onTextChange(limitedText);
-      editor?.commands.setContent(createPromptVariableContent(limitedText), { emitUpdate: false });
+      editor?.commands.setContent(createPromptVariableContent(limitedText), {
+        emitUpdate: false,
+      });
     },
     [onTextChange],
   );
@@ -752,7 +826,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
       const currentText = editorRef.current
         ? serializeComposerDocument(editorRef.current).text
         : textRef.current;
-      const nextText = typeof updater === 'function' ? updater(currentText) : updater;
+      const nextText =
+        typeof updater === 'function' ? updater(currentText) : updater;
       applyComposerText(nextText);
     },
     [applyComposerText],
@@ -784,7 +859,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
   // info 获取草稿
   const getDraft = useCallback((): ComposerSerializedDraft => {
     const editor = editorRef.current;
-    if (!editor || editor.isDestroyed) return { text: textRef.current, tokens: [] };
+    if (!editor || editor.isDestroyed)
+      return { text: textRef.current, tokens: [] };
 
     return serializeComposerDocument(editor);
   }, []);
@@ -796,9 +872,12 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
 
     textRef.current = draft.text;
     pendingLocalTextEchoRef.current = null;
-    editor.commands.setContent(createComposerDocumentContent(draft.text, draft), {
-      emitUpdate: false,
-    });
+    editor.commands.setContent(
+      createComposerDocumentContent(draft.text, draft),
+      {
+        emitUpdate: false,
+      },
+    );
     trackedTokenSignatureRef.current = getTrackedTokenSignature(draft.tokens);
   }, []);
 
@@ -845,15 +924,16 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
           toQuickPanelListItem(item, options.command),
         );
         // info 建议面板标题：根据触发字符区分（/ 命令与技能、@ 引用、# 知识库、$ 项目）
-        const panelTitle = source.char === '/'
-          ? '命令与技能'
-          : source.char === '#'
-            ? '知识库'
-            : source.char === '@'
-              ? '引用'
-              : source.char === '$'
-                ? '项目'
-                : undefined;
+        const panelTitle =
+          source.char === '/'
+            ? '命令与技能'
+            : source.char === '#'
+              ? '知识库'
+              : source.char === '@'
+                ? '引用'
+                : source.char === '$'
+                  ? '项目'
+                  : undefined;
         if (
           panel.isVisible &&
           suggestionPanelSymbolRef.current === source.char
@@ -912,7 +992,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
         }
 
         const isEnterPressed =
-          (event.key === 'Enter' || event.key === 'NumpadEnter') && !event.isComposing;
+          (event.key === 'Enter' || event.key === 'NumpadEnter') &&
+          !event.isComposing;
 
         // info 输入历史导航
         if (
@@ -922,15 +1003,21 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
           !event.altKey &&
           !event.shiftKey &&
           shouldHandleInputHistoryNavigation({
-            ...getComposerSelectionState(view, event.key, isInputHistoryActiveRef.current),
+            ...getComposerSelectionState(
+              view,
+              event.key,
+              isInputHistoryActiveRef.current,
+            ),
             isComposing: event.isComposing,
             isQuickPanelVisible: false,
             key: event.key,
             text: textRef.current,
           })
         ) {
-          const direction: InputHistoryDirection = event.key === 'ArrowUp' ? 'up' : 'down';
-          const handled = onInputHistoryNavigateRef.current?.(direction) ?? false;
+          const direction: InputHistoryDirection =
+            event.key === 'ArrowUp' ? 'up' : 'down';
+          const handled =
+            onInputHistoryNavigateRef.current?.(direction) ?? false;
           if (handled) {
             event.preventDefault();
             event.stopPropagation();
@@ -948,13 +1035,19 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
         // info Tab 切换提示变量 Token
         if (event.key === 'Tab' && !event.isComposing) {
           const targetToken = editorRef.current
-            ? selectPromptVariableToken(editorRef.current, event.shiftKey ? -1 : 1)
+            ? selectPromptVariableToken(
+                editorRef.current,
+                event.shiftKey ? -1 : 1,
+              )
             : null;
 
           if (targetToken) {
             event.preventDefault();
             event.stopPropagation();
-            promptVariableEditRef.current = { tokenId: targetToken.id, started: false };
+            promptVariableEditRef.current = {
+              tokenId: targetToken.id,
+              started: false,
+            };
             return true;
           }
         }
@@ -985,7 +1078,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
           event.key === 'Backspace' &&
           textRef.current.trim().length === 0 &&
           filesCountRef.current > 0 &&
-          (!editorRef.current || !hasComposerTokenBeforeSelection(editorRef.current))
+          (!editorRef.current ||
+            !hasComposerTokenBeforeSelection(editorRef.current))
         ) {
           setFilesRef.current((prev) => prev.slice(0, -1));
           event.preventDefault();
@@ -994,7 +1088,12 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
 
         return false;
       },
-      handleTextInput: (view: EditorView, from: number, to: number, insertedText: string) => {
+      handleTextInput: (
+        view: EditorView,
+        from: number,
+        to: number,
+        insertedText: string,
+      ) => {
         const editor = editorRef.current;
         if (!editor || editor.isDestroyed) return false;
         const selectedPromptVariable = getSelectedPromptVariableToken(editor);
@@ -1004,8 +1103,11 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
 
         const editState = promptVariableEditRef.current;
         const shouldAppend =
-          editState?.tokenId === selectedPromptVariable.token.id && editState.started;
-        const baseText = shouldAppend ? (selectedPromptVariable.token.promptText ?? '') : '';
+          editState?.tokenId === selectedPromptVariable.token.id &&
+          editState.started;
+        const baseText = shouldAppend
+          ? (selectedPromptVariable.token.promptText ?? '')
+          : '';
         const nextPromptText = `${baseText}${insertedText}`;
         if (!nextPromptText) return true;
         updateSelectedPromptVariableToken(editor, nextPromptText);
@@ -1039,10 +1141,12 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
 
           if (!editor || editor.isDestroyed || !composingToken) return false;
           const selectedPromptVariable = getSelectedPromptVariableToken(editor);
-          if (selectedPromptVariable?.token.id !== composingToken.tokenId) return false;
+          if (selectedPromptVariable?.token.id !== composingToken.tokenId)
+            return false;
 
           const data =
-            'data' in event && typeof (event as CompositionEvent).data === 'string'
+            'data' in event &&
+            typeof (event as CompositionEvent).data === 'string'
               ? (event as CompositionEvent).data
               : '';
           const nextValue = data || composingToken.text;
@@ -1100,8 +1204,14 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
   );
 
   // info 提示变量编辑引用
-  const promptVariableEditRef = useRef<{ tokenId: string; started: boolean } | null>(null);
-  const promptVariableCompositionRef = useRef<{ tokenId: string; text: string } | null>(null);
+  const promptVariableEditRef = useRef<{
+    tokenId: string;
+    started: boolean;
+  } | null>(null);
+  const promptVariableCompositionRef = useRef<{
+    tokenId: string;
+    text: string;
+  } | null>(null);
 
   // info 创建编辑器实例
   const editor = useEditor({
@@ -1132,6 +1242,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
       const nextText = draft.text;
       textRef.current = nextText;
       pendingLocalTextEchoRef.current = nextText;
+      // info 标记本次 text 更新源自本地输入（同步 effect 据此跳过 setContent）
+      isLocalEchoRenderRef.current = true;
       onTextChange(nextText);
 
       const nextTrackedTokenSignature = getTrackedTokenSignature(draft.tokens);
@@ -1165,6 +1277,12 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
   // info 同步外部文本到编辑器
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
+    // info 本地输入回显：本次渲染的 text 来自用户输入，编辑器内容已最新，跳过 setContent
+    // info （setContent 会重建文档重置光标，连续/快速输入时每个字符插到文档起点 → 文本倒序）
+    if (isLocalEchoRenderRef.current) {
+      isLocalEchoRenderRef.current = false;
+      return;
+    }
     const currentText = serializeComposerDocument(editor).text;
     if (currentText === text) {
       pendingLocalTextEchoRef.current = null;
@@ -1176,7 +1294,10 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
     }
     pendingLocalTextEchoRef.current = null;
     editor.commands.setContent(
-      createComposerDocumentContent(text, { text, tokens: draftTokens ? [...draftTokens] : [] }),
+      createComposerDocumentContent(text, {
+        text,
+        tokens: draftTokens ? [...draftTokens] : [],
+      }),
       { emitUpdate: false },
     );
   }, [draftTokens, editor, text]);
@@ -1201,7 +1322,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
 
       removeComposerTokens(
         editor,
-        (token) => managedTokenKindSet.has(token.kind) && !desiredTokenIds.has(token.id),
+        (token) =>
+          managedTokenKindSet.has(token.kind) && !desiredTokenIds.has(token.id),
       );
     } finally {
       isSyncingTokensRef.current = false;
@@ -1227,7 +1349,15 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
     void Promise.resolve(onSendDraft(draft)).finally(() => {
       focusEditor();
     });
-  }, [editor, focusEditor, maxLength, onSendDraft, sendDisabled, showBlockedSendReason, text.length]);
+  }, [
+    editor,
+    focusEditor,
+    maxLength,
+    onSendDraft,
+    sendDisabled,
+    showBlockedSendReason,
+    text.length,
+  ]);
 
   // info 展开/折叠按钮点击
   const handleExpandControlClick = useCallback(() => {
@@ -1265,7 +1395,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
       open: (options) => {
         const launcherId = options?.launcherId;
         if (launcherId) {
-          const launchers = (getToolLaunchers?.() ?? []) as ComposerToolLauncher[];
+          const launchers = (getToolLaunchers?.() ??
+            []) as ComposerToolLauncher[];
           const launcher = launchers.find((entry) => entry.id === launcherId);
           if (launcher) {
             onToolLauncherSelect?.(launcher, {
@@ -1279,7 +1410,13 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
         onQuickPanelOpen?.();
       },
     }),
-    [getToolLaunchers, inputAdapter, onQuickPanelOpen, onToolLauncherSelect, quickPanelEnabled],
+    [
+      getToolLaunchers,
+      inputAdapter,
+      onQuickPanelOpen,
+      onToolLauncherSelect,
+      quickPanelEnabled,
+    ],
   );
 
   // info 渲染自定义控件
@@ -1305,7 +1442,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
           cursor: 'pointer',
         }}
         aria-label={'暂停'}
-        onClick={() => void onPause()}>
+        onClick={() => void onPause()}
+      >
         <CirclePause size={20} />
       </button>
     </Tooltip>
@@ -1319,7 +1457,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
           return;
         }
         sendDraft();
-      }}>
+      }}
+    >
       <ArrowUp size={20} />
     </SendButton>
   );
@@ -1342,14 +1481,27 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
         padding: '0 12px',
         color: 'var(--text-secondary, rgba(0,0,0,0.45))',
         fontSize: 12,
-      }}>
-      <div style={{ display: 'flex', minWidth: 0, alignItems: 'center', gap: 6 }}>
+      }}
+    >
+      <div
+        style={{ display: 'flex', minWidth: 0, alignItems: 'center', gap: 6 }}
+      >
         <Pencil aria-hidden="true" data-composer-editing-icon="" size={14} />
-        <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 500 }}>
+        <span
+          style={{
+            minWidth: 0,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            fontWeight: 500,
+          }}
+        >
           {'编辑中'}
         </span>
       </div>
-      <div style={{ display: 'flex', flexShrink: 0, alignItems: 'center', gap: 4 }}>
+      <div
+        style={{ display: 'flex', flexShrink: 0, alignItems: 'center', gap: 4 }}
+      >
         {editingState.onLocate ? (
           <Tooltip title={'定位原消息'}>
             <Button
@@ -1357,7 +1509,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
               size="small"
               onClick={editingState.onLocate}
               style={{ borderRadius: '50%', color: 'var(--text-secondary)' }}
-              aria-label={'定位原消息'}>
+              aria-label={'定位原消息'}
+            >
               定位
             </Button>
           </Tooltip>
@@ -1368,7 +1521,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
             size="small"
             onClick={editingState.onCancel}
             style={{ borderRadius: '50%', color: 'var(--text-secondary)' }}
-            aria-label={'取消编辑'}>
+            aria-label={'取消编辑'}
+          >
             <X size={14} />
           </Button>
         </Tooltip>
@@ -1399,9 +1553,12 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
         marginBottom: 12,
         backgroundColor: 'var(--card, #fff)',
         position: 'relative',
-      }}>
+      }}
+    >
       {/* info QuickPanel 建议面板（/ @ # $ 触发，悬浮于输入栏上方） */}
-      {optionalQuickPanel ? <QuickPanelView inputAdapter={inputAdapter} /> : null}
+      {optionalQuickPanel ? (
+        <QuickPanelView inputAdapter={inputAdapter} />
+      ) : null}
       {/* info 非紧凑模式：拖拽调整手柄 + 展开/折叠按钮 */}
       {!isCompact ? (
         <>
@@ -1426,7 +1583,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
               height: 8,
               cursor: 'row-resize',
               outline: 'none',
-            }}>
+            }}
+          >
             <div
               style={{
                 position: 'absolute',
@@ -1444,7 +1602,15 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
           {!editingState ? (
             <div
               data-composer-expand-corner=""
-              style={{ position: 'absolute', top: 1, right: 1, zIndex: 4, width: 32, height: 32 }}>
+              style={{
+                position: 'absolute',
+                top: 1,
+                right: 1,
+                zIndex: 4,
+                width: 32,
+                height: 32,
+              }}
+            >
               <Button
                 type="text"
                 size="small"
@@ -1462,7 +1628,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
                   opacity: 0,
                   transition: 'opacity 200ms',
                   color: 'var(--text-secondary)',
-                }}>
+                }}
+              >
                 <ExpandIcon size={12} />
               </Button>
             </div>
@@ -1486,10 +1653,13 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
                 padding: '4px 8px',
               }
             : {}
-        }>
+        }
+      >
         {/* info 紧凑模式：工具菜单占位 */}
         {isCompact ? (
-          <div style={{ display: 'flex', width: 30, height: 30, flexShrink: 0 }} />
+          <div
+            style={{ display: 'flex', width: 30, height: 30, flexShrink: 0 }}
+          />
         ) : null}
 
         {/* info 编辑器框架 */}
@@ -1505,7 +1675,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
             marginTop: editingState ? 8 : 0,
             ...(isCompact ? compactFrameStyle : frameStyle),
           }}
-          onTransitionEnd={handleTransitionEnd}>
+          onTransitionEnd={handleTransitionEnd}
+        >
           <EditorContent
             editor={editor}
             style={isCompact ? compactEditorContentStyle : editorContentStyle}
@@ -1525,7 +1696,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
               flexDirection: 'row',
               alignItems: 'center',
               gap: 6,
-            }}>
+            }}
+          >
             {compactControls}
             {sendAccessory}
             {sendAction}
@@ -1548,11 +1720,27 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
             justifyContent: 'space-between',
             gap: 16,
             padding: '0 8px 5px 8px',
-          }}>
-          <div style={{ display: 'flex', minWidth: 0, flex: 1, alignItems: 'center', overflow: 'hidden' }}>
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              minWidth: 0,
+              flex: 1,
+              alignItems: 'center',
+              overflow: 'hidden',
+            }}
+          >
             {leftControls}
           </div>
-          <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
+            }}
+          >
             {sendAccessory}
             {/* info 字符计数（超出 maxLength 时高亮红色提示） */}
             <span
@@ -1566,7 +1754,11 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
                     ? 'var(--error)'
                     : 'var(--text-tertiary)',
               }}
-              title={text.length >= maxLength ? `已达到最大长度 ${maxLength}` : undefined}
+              title={
+                text.length >= maxLength
+                  ? `已达到最大长度 ${maxLength}`
+                  : undefined
+              }
             >
               {text.length} / {maxLength}
             </span>
@@ -1580,7 +1772,8 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
           data-composer-below-controls=""
           style={{
             padding: '0 8px 8px 8px',
-          }}>
+          }}
+        >
           {belowControls}
         </div>
       ) : null}
@@ -1591,7 +1784,14 @@ const ComposerSurface: React.FC<ComposerSurfaceProps> = ({
     <div style={{ width: '100%', pointerEvents: 'auto' }}>
       <div style={{ width: '100%' }}>
         <div
-          style={{ position: 'relative', zIndex: 2, display: 'flex', flexDirection: 'column', paddingTop: 0 }}>
+          style={{
+            position: 'relative',
+            zIndex: 2,
+            display: 'flex',
+            flexDirection: 'column',
+            paddingTop: 0,
+          }}
+        >
           {queueContent}
           {inputbarElement}
         </div>

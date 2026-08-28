@@ -268,3 +268,25 @@ export async function getSessionDetail(servePort: number, conversationId: string
 export async function clearSession(servePort: number, conversationId: string): Promise<void> {
   await postApi(servePort, '/edge/ai/sessions/clear', { conversationId });
 }
+
+// info Edge 会话列表条目（id + 标题 + 时间，按需扩展）
+export interface EdgeSessionMetaLite {
+  id?: string;
+  conversationId?: string;
+  title?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  [key: string]: unknown;
+}
+
+// info 列出全部 Edge AI 会话（UI 模式用例定位新会话用）
+export async function listEdgeSessions(
+  servePort: number,
+): Promise<EdgeSessionMetaLite[]> {
+  const result = await postApi<{ data?: { sessions?: EdgeSessionMetaLite[] } }>(
+    servePort,
+    '/edge/ai/sessions/list',
+    {},
+  );
+  return result?.data?.sessions ?? [];
+}

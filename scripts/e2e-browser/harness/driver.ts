@@ -80,6 +80,11 @@ export class AppDriver {
     return pages.length > 0 ? pages[pages.length - 1] : null;
   }
 
+  // info 渲染进程 console 缓冲（openAiDrawer 期间捕获，定位引导执行真相）
+  private rendererLogs: string[] = [];
+  // info 已挂 console 监听的页面（WeakSet 防重复）
+  private readonly consoleHookedPages = new WeakSet<Page>();
+
   // info 连接 Electron 并定位 Edge 浏览器窗口页；窗口未开时通过主窗口桥接 API 打开
   async connect(cdpPort: number): Promise<void> {
     const browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`);
@@ -90,6 +95,16 @@ export class AppDriver {
     // info 禁用本连接的 Playwright 自动 dismiss，避免与应用内连接竞速 dismiss 对话框（C11）
     this.suppressAutoDialogDismiss();
     this.subscribeContextPages();
+    // info 捕获全部页面的渲染进程 console（含引导日志，供诊断上报）
+    this.rendererLogs = [];
+    for (const p of this.collectPages()) {
+      if (this.consoleHookedPages.has(p)) continue;
+      this.consoleHookedPages.add(p);
+      p.on('console', (msg) => {
+        this.rendererLogs.push(`[${msg.type()}] ${msg.text()}`);
+        if (this.rendererLogs.length > 500) this.rendererLogs.shift();
+      });
+    }
 
     // info 先收尾本次连接前已存在的 Edge 窗口，避免连接到上一次运行的僵尸窗口
     for (const p of this.findEdgePages()) {
@@ -255,6 +270,142 @@ export class AppDriver {
       await new Promise((r) => setTimeout(r, 800));
     }
     return null;
+  }
+
+  // info ── UI 级驱动（模拟真实用户操作 AI 抽屉）──
+
+  // info 打开 Edge AI 抽屉（点击工具栏 ✨ 按钮），已打开时跳过
+  // info E2E 引导标记：打开前在渲染进程注入 window.__YUNA_E2E_UI_PROBE__，
+  // info 应用内部引导逻辑（edge/index.tsx）检测到该标记 + 抽屉打开后会自动发起对话，
+  // info 发消息走应用真实发送 API（handleSendMessage），不依赖 CDP 合成输入
+  // info 返回引导实际使用的会话 id（发送成功后由应用写入 window），供用例定位轮询目标
+  async openAiDrawer(modelId?: string): Promise<string> {
+    if (!this.edgePage) throw new Error('driver 未连接');
+    const page = this.edgePage;
+    // info 补挂渲染进程 console 监听（Edge 窗口页在 connect 后才创建，需在使用前补挂）
+    if (!this.consoleHookedPages.has(page)) {
+      this.consoleHookedPages.add(page);
+      page.on('console', (msg) => {
+        this.rendererLogs.push(`[${msg.type()}] ${msg.text()}`);
+        if (this.rendererLogs.length > 500) this.rendererLogs.shift();
+      });
+    }
+    // info 注入 E2E 引导标记并重置已发送标记（确保本轮引导触发，防跨运行残留误命中）
+    // info 信号走 <body> data 属性（DOM 跨执行世界共享，规避 evaluate 落入隔离世界的问题）
+    await page
+      .evaluate((mid) => {
+        const b = document.body;
+        b.setAttribute('data-yuna-e2e-probe', '1');
+        b.setAttribute('data-yuna-e2e-sent', '');
+        b.setAttribute('data-yuna-e2e-error', '');
+        b.setAttribute('data-yuna-e2e-session', '');
+        b.setAttribute('data-yuna-e2e-model', mid ?? '');
+      }, modelId ?? '')
+      .catch(() => undefined);
+    // info 判断抽屉是否真正打开：AiPanelLayout 折叠态为 width:0（内部 composer 仍有
+    // info 盒尺寸，isVisible 会误判可见），须以 AIPanel 的 data-e2e 打开态标记为准
+    const openVisible = await page
+      .locator('[data-e2e="ai-panel-open"]')
+      .count()
+      .then((c) => c > 0)
+      .catch(() => false);
+    // eslint-disable-next-line no-console
+    console.log(
+      `[e2e][driver] 打开抽屉前 ai-panel-open=${openVisible}（false=需点击 ✨）`,
+    );
+    if (openVisible) {
+      await this.waitProbeSent(page);
+      return this.readProbeSession(page);
+    }
+    // info 点击工具栏 AI 按钮（aria-label=Tooltip 文本「Edge AI 助手」）
+    const toggle = page.locator('button[aria-label="Edge AI 助手"]');
+    await toggle.waitFor({ state: 'visible', timeout: 30000 });
+    await toggle.click();
+    // info 等待抽屉真正展开（AIPanel 打开态标记出现；composer visible 对 width:0 折叠态误判）
+    await page
+      .locator('[data-e2e="ai-panel-open"]')
+      .waitFor({ state: 'attached', timeout: 30000 });
+    // info 等待应用引导逻辑自动发起对话（edge/index.tsx 检测标记 + 抽屉打开后经
+    // info handleSendMessage 发出；轮询 window.__YUNA_E2E_PROBE_SENT__ 确认生效）
+    await this.waitProbeSent(page);
+    return this.readProbeSession(page);
+  }
+
+  // info 轮询引导发送结果：sent=1 表示发送已提交；error 非空则上报失败详情
+  // info 附带 trace 引导执行轨迹，精确定位卡点（信号走 <body> data 属性）
+  private async waitProbeSent(page: Page): Promise<void> {
+    const sentDeadline = Date.now() + 20000;
+    let lastError = '';
+    let lastTrace = '';
+    while (Date.now() < sentDeadline) {
+      const snap = await page
+        .evaluate(() => {
+          const b = document.body;
+          return {
+            sent: b.getAttribute('data-yuna-e2e-sent') === '1',
+            error: b.getAttribute('data-yuna-e2e-error') ?? '',
+            trace: b.getAttribute('data-yuna-e2e-trace') ?? '',
+          };
+        })
+        .catch(() => ({ sent: false, error: '', trace: '' }));
+      if (snap.error) lastError = snap.error;
+      if (snap.trace) lastTrace = snap.trace;
+      if (snap.sent) return;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    throw new Error(
+      `AI 抽屉引导未自动发起对话（应用内 E2E 引导逻辑未触发）${lastError ? `：${lastError}` : ''}${lastTrace ? `；引导轨迹=${lastTrace}` : ''}\n${await this.diagnoseProbe(page)}`,
+    );
+  }
+
+  // info 探针诊断快照：列出全部页面与 edgePage 上的关键标记/信号值，定位引导未触发原因
+  private async diagnoseProbe(page: Page): Promise<string> {
+    const urls = this.collectPages().map((p) => p.url());
+    const snap = await page
+      .evaluate(() => {
+        const b = document.body;
+        const w = window as unknown as {
+          __YUNA_EDGE_PAGE_MODULE_LOADED__?: number;
+        };
+        return {
+          probe: b.getAttribute('data-yuna-e2e-probe') ?? '',
+          sent: b.getAttribute('data-yuna-e2e-sent') ?? '',
+          error: b.getAttribute('data-yuna-e2e-error') ?? '',
+          trace: b.getAttribute('data-yuna-e2e-trace') ?? '',
+          session: b.getAttribute('data-yuna-e2e-session') ?? '',
+          diag: b.getAttribute('data-yuna-e2e-diag') ?? '',
+          moduleLoaded: w.__YUNA_EDGE_PAGE_MODULE_LOADED__ ?? 0,
+          aiOpen: document.querySelectorAll('[data-e2e="ai-panel-open"]').length,
+          aiClosed: document.querySelectorAll(
+            '[data-e2e="ai-panel-closed"]',
+          ).length,
+          composer: document.querySelectorAll('[data-ui="chat.composer"]').length,
+          toggleBtn: document.querySelectorAll(
+            'button[aria-label="Edge AI 助手"]',
+          ).length,
+        };
+      })
+      .catch((e) => `evaluate 失败: ${String(e)}`);
+    return `--- 探针诊断 ---\n页面=${JSON.stringify(urls)}\nedgePage=${JSON.stringify(snap)}`;
+  }
+
+  // info 读取引导写入的会话 id（SENT 后由应用写入 <body> data 属性）
+  private async readProbeSession(page: Page): Promise<string> {
+    const sid = await page
+      .evaluate(
+        () => document.body.getAttribute('data-yuna-e2e-session') ?? '',
+      )
+      .catch(() => '');
+    if (!sid) {
+      // eslint-disable-next-line no-console
+      console.warn('[e2e][driver] 引导未写入会话 id，UI 用例将回退到最新会话定位');
+    }
+    return sid;
+  }
+
+  // info 返回渲染进程 console 缓冲（失败诊断用）
+  rendererLog(): string[] {
+    return this.rendererLogs.slice();
   }
 
   // info 结束连接

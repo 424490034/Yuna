@@ -52,7 +52,8 @@ interface UseEdgeAiPanelResult {
     message: string,
     modelId?: string,
     files?: FileUIPart[],
-  ) => void;
+    capabilities?: Record<string, unknown>,
+  ) => Promise<void>;
   chatError: string | null;
   selectionMode: 'idle' | 'selecting' | 'selected';
   selectedElement: CapturedElement | null;

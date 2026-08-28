@@ -121,7 +121,13 @@ export function AiPanelLayout(props: AiPanelLayoutProps): JSX.Element {
         {/* info 拖拽期间渲染遮罩 — 阻止 webview 捕获鼠标事件 */}
         <DragOverlay $isDragging={isDragging} />
       </MainContent>
-      <AIPanel $isOpen={isPanelOpen} $panelWidth={panelWidth} $isDragging={isDragging}>
+      {/* info E2E 测试钩子：打开态信号（关闭态 width:0 内部元素仍可能被误判可见） */}
+      <AIPanel
+        data-e2e={isPanelOpen ? 'ai-panel-open' : 'ai-panel-closed'}
+        $isOpen={isPanelOpen}
+        $panelWidth={panelWidth}
+        $isDragging={isDragging}
+      >
         {/* info 拖拽分隔条 — 位于面板左边缘（分隔主内容区与 AI 面板） */}
         <ResizeHandle
           $isOpen={isPanelOpen}

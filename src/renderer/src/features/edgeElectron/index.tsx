@@ -24,6 +24,120 @@ import { useEdgeAiPanel } from '../edge/components/AiSidebar/hooks/useEdgeAiPane
 import { useTabContext } from '../edge/components/AiSidebar/hooks/useTabContext';
 import type { EdgeWebViewRef } from '../edge/components/EdgeWebView';
 
+// ─── E2E UI 自检引导（模块级，仅检测到 <body data-yuna-e2e-probe> 标记时启用；生产零影响）───
+// info 与 React 生命周期解耦：Edge 窗口路由 import 本文件即开始轮询，避免 effect 挂载时序/
+// info 守卫值未满足导致引导不触发。检测到「标记 + 抽屉真正展开（AIPanel data-e2e=ai-panel-open）」
+// info 即经应用真实发送 API 自动发起对话（等价用户打开抽屉→输入→发送），供 E2E 在真实网页验证。
+interface E2EGuideSender {
+  // info 真实发送（handleSendMessage，首问自动建会）；capabilities 透传（如 permissionMode）
+  send: (
+    message: string,
+    capabilities?: Record<string, unknown>,
+  ) => Promise<void>;
+  // info 取当前活跃会话 id（发送成功后写回供 driver 轮询）
+  getActiveSessionId: () => string;
+  // info 发送前诊断快照（chat.isStreaming 等，定位 sendMessage 静默失败）
+  getDiagnostics: () => string;
+}
+
+// info 模块级引导状态（单例）
+const e2eGuideState: {
+  sender: E2EGuideSender | null;
+  fired: boolean;
+  interval: number | null;
+} = { sender: null, fired: false, interval: null };
+
+// info 注册引导发送器（组件每次渲染调用，覆盖为最新引用）并启动轮询 watcher（仅首次）
+function installE2EGuideSender(sender: E2EGuideSender): void {
+  // info 模块加载标记：确认本文件被 Edge 窗口路由实际执行（供 E2E 诊断）
+  const mw = window as unknown as {
+    __YUNA_EDGE_PAGE_MODULE_LOADED__?: number;
+  };
+  mw.__YUNA_EDGE_PAGE_MODULE_LOADED__ =
+    (mw.__YUNA_EDGE_PAGE_MODULE_LOADED__ ?? 0) + 1;
+
+  // info E2E 探针信号统一走 <body> data 属性（DOM 跨执行世界共享，规避页面 evaluate
+  // info 落入隔离世界导致 window 标记互不可见的问题）
+  const probeAttr = (): string =>
+    document.body.getAttribute('data-yuna-e2e-probe') ?? '';
+  const setAttr = (name: string, value: string): void => {
+    document.body.setAttribute(name, value);
+  };
+
+  e2eGuideState.sender = sender;
+  if (e2eGuideState.interval) return;
+  e2eGuideState.interval = window.setInterval(() => {
+    if (e2eGuideState.fired) return;
+    const probe = probeAttr() === '1';
+    const drawerOpen =
+      document.querySelector('[data-e2e="ai-panel-open"]') !== null;
+    if (!probe || !drawerOpen || !e2eGuideState.sender) {
+      setAttr(
+        'data-yuna-e2e-trace',
+        `module-guide:probe=${probe}:open=${drawerOpen}:sender=${e2eGuideState.sender !== null}`,
+      );
+      return;
+    }
+    e2eGuideState.fired = true;
+    setAttr('data-yuna-e2e-trace', 'module-guide:firing');
+    // info 组合调用指令：打开百度 → 定位搜索输入框输入关键词 → 提交搜索 → 读取结果 → 总结。
+    // info 明确要求必须完成输入与提交，避免模型只打开页面不搜索
+    const message =
+      '请按以下步骤操作真实网页并最终用中文总结：\n' +
+      '1. 打开 https://www.baidu.com（若当前不在百度，请先导航到百度首页）。\n' +
+      '2. 等待页面加载后，在页面顶部的搜索输入框中输入关键词 "Edge浏览器 E2E测试"（使用输入工具，不要用代码注入）。\n' +
+      '3. 点击搜索框旁的"百度一下"按钮或按回车提交搜索。\n' +
+      '4. 等待搜索结果加载，读取结果页。\n' +
+      '5. 最后总结前 3 条搜索结果的标题，每条一行。\n' +
+      '请务必完成第 2 步的输入与第 3 步的提交，不要只打开页面不搜索。';
+    const senderRef = e2eGuideState.sender;
+    // info 发送前复位诊断标记，避免跨运行残留误命中
+    setAttr('data-yuna-e2e-sent', '');
+    setAttr('data-yuna-e2e-error', '');
+    setAttr('data-yuna-e2e-session', '');
+    setAttr('data-yuna-e2e-diag', senderRef.getDiagnostics());
+    // info 透传 permissionMode=auto：模型调用工具时自动放行（与 E2E L1 一致）。
+    // info 缺省无权限模式会触发工具审批，无人审批则流挂起 → 「正在连接服务器/长时间未响应」
+    void senderRef
+      .send(message, { permissionMode: 'auto' })
+      .then(() => {
+        setAttr('data-yuna-e2e-trace', 'module-guide:resolved');
+        // info 发送已提交：activeSessionId 状态异步落定，轮询读取（最多 3s）后记录会话 id
+        // info 每次读 e2eGuideState.sender 取最新注册的闭包（避免捕获到发送前的陈旧引用）
+        const deadline = Date.now() + 3000;
+        const pollSession = (): void => {
+          const sid = e2eGuideState.sender?.getActiveSessionId() ?? '';
+          if (sid) {
+            setAttr('data-yuna-e2e-session', sid);
+            setAttr('data-yuna-e2e-sent', '1');
+            setAttr('data-yuna-e2e-trace', 'module-guide:sent');
+            // eslint-disable-next-line no-console
+            console.log('[e2e-ui-probe] 已发起对话, 会话=', sid);
+            return;
+          }
+          if (Date.now() < deadline) {
+            window.setTimeout(pollSession, 200);
+          } else {
+            setAttr('data-yuna-e2e-sent', '1');
+            setAttr('data-yuna-e2e-trace', 'module-guide:sent:no-session');
+            // eslint-disable-next-line no-console
+            console.warn('[e2e-ui-probe] 已发起但未取到会话 id');
+          }
+        };
+        window.setTimeout(pollSession, 200);
+      })
+      .catch((err: unknown) => {
+        setAttr('data-yuna-e2e-trace', 'module-guide:rejected');
+        setAttr(
+          'data-yuna-e2e-error',
+          err instanceof Error ? err.message : String(err),
+        );
+        // eslint-disable-next-line no-console
+        console.warn('[e2e-ui-probe] 发起对话失败:', err);
+      });
+  }, 500);
+}
+
 /** Edge Electron 浏览器页面 */
 export const EdgeElectronPage = () => {
   // info 主题切换
@@ -94,6 +208,7 @@ export const EdgeElectronPage = () => {
     cancelElementSelection,
     captureElement,
     clearElement,
+    handleSendMessage,
     handleManualScreenshot,
   } = useEdgeAiPanel({
     tabInfo,
@@ -101,6 +216,25 @@ export const EdgeElectronPage = () => {
       // info 返回完整 EdgeWebViewRef，供 AiSidebar 的页面操作/感知 IPC 使用
       return getWebViewRefRef.current();
     },
+  });
+
+  // info 注册 E2E 引导发送器（模块级 watcher 已启动；每次渲染覆盖为最新引用）
+  installE2EGuideSender({
+    // info 发送时读取 body 上的真实模型 id（driver 注入）与权限模式，确保模型真实可用且不卡审批
+    send: (message, capabilities) =>
+      handleSendMessage(
+        message,
+        document.body.getAttribute('data-yuna-e2e-model') ?? undefined,
+        undefined,
+        capabilities,
+      ),
+    getActiveSessionId: () => conversationSessions.activeSessionId ?? '',
+    getDiagnostics: () =>
+      JSON.stringify({
+        isStreaming: chat.isStreaming,
+        activeSessionId: conversationSessions.activeSessionId ?? '',
+        localListLen: conversationSessions.list?.length ?? -1,
+      }),
   });
 
   /** 创建新标签页 */

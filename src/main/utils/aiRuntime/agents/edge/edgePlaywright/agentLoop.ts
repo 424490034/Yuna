@@ -69,14 +69,18 @@ export async function* runEdgePlaywrightLoop(
     const registry = getEdgeViewRegistry();
     return registry
       .getAllViews()
-      .filter((view) => view.audiences.some((aud) => aud.sessionId === conversationId))
+      .filter((view) =>
+        view.audiences.some((aud) => aud.sessionId === conversationId),
+      )
       .map((view) => {
         const contents = view.webContents;
         return {
           tabId: view.tabId,
           url: contents.getURL() || 'about:blank',
           title: contents.getTitle() || '',
-          shared: registry.getSharingState(view.tabId).state === EdgeSharingState.Shared,
+          shared:
+            registry.getSharingState(view.tabId).state ===
+            EdgeSharingState.Shared,
           // info 活动页提示：聚焦的 webContents 视为当前活动视图（对齐 VS Code (active)）
           active: contents.isFocused(),
         };
@@ -85,8 +89,15 @@ export async function* runEdgePlaywrightLoop(
 
   // info 组装系统提示词（basePrompt + personality/skills/memory）
   // info 注入共享页面清单上下文（对齐 VS Code Browser Pages 上下文，模型无需先调工具即可感知共享页面）
-  const sharedPagesContext = buildSharedPagesContext(listViews(), true, deps.networkFilter);
-  const basePrompt = buildEdgePlaywrightSystemPrompt(params.tabUrl, sharedPagesContext);
+  const sharedPagesContext = buildSharedPagesContext(
+    listViews(),
+    true,
+    deps.networkFilter,
+  );
+  const basePrompt = buildEdgePlaywrightSystemPrompt(
+    params.tabUrl,
+    sharedPagesContext,
+  );
   const systemPrompt = await assembleSystemPrompt({
     basePrompt,
     featureType: 'edge',
@@ -103,7 +114,12 @@ export async function* runEdgePlaywrightLoop(
     // info 视图清单（供 page_open_page 同 host 复用检测与共享清单展示）
     listViews,
   });
-  const toolSet = createToolAdapter(browserTools, undefined, undefined, conversationId);
+  const toolSet = createToolAdapter(
+    browserTools,
+    undefined,
+    undefined,
+    conversationId,
+  );
   // info Edge 权限模式注入：auto 全免审批 / explore 只读放行 / ask 维持原审批
   applyEdgePermissionMode(toolSet, params.permissionMode);
 
@@ -113,10 +129,24 @@ export async function* runEdgePlaywrightLoop(
     : undefined;
 
   // info 注入首轮观察（页面概要 + 用户选中元素富上下文）
+  // info P0: 观察调用必须限时且轻量——视图未就绪/ariaSnapshot 挂起时若无限等待，agent 会在
+  // info 调用模型前卡死（现象：抽屉「正在连接服务器 / 长时间未响应」）。
+  // info 首轮用 full=false（跳过 ariaSnapshot，仅取标题/URL/事件），更快且不易挂起；
+  // info 完整快照由模型按需调用 page_read_page 获取。
   let observation = '';
   let lastAriaSnapshot: string | undefined;
+  const OBSERVATION_TIMEOUT_MS = 15000;
   try {
-    const summary = await deps.service.getSummary(conversationId, viewId, true);
+    const summary = await Promise.race([
+      deps.service.getSummary(conversationId, viewId, false),
+      new Promise<never>((_, reject) =>
+        setTimeout(
+          () =>
+            reject(new Error(`页面观察超时（>${OBSERVATION_TIMEOUT_MS}ms）`)),
+          OBSERVATION_TIMEOUT_MS,
+        ),
+      ),
+    ]);
     observation = formatSummary(summary);
     lastAriaSnapshot = summary.ariaSnapshot;
   } catch (err) {
@@ -136,9 +166,12 @@ export async function* runEdgePlaywrightLoop(
         viewId,
         { selector: selectedSelector },
       );
-      const elementBlock = `【用户选中元素】\n${formatElementContext(elementContext)}\n` +
+      const elementBlock =
+        `【用户选中元素】\n${formatElementContext(elementContext)}\n` +
         '（上述为前端选中的页面元素；如需操作请优先使用其中的引用 ref：page_click_element / page_type_in_page 等工具）';
-      observation = observation ? `${observation}\n\n${elementBlock}` : elementBlock;
+      observation = observation
+        ? `${observation}\n\n${elementBlock}`
+        : elementBlock;
     } catch (err) {
       aiLogger.warn(
         `[edge-loop] 用户选中元素上下文提取失败（降级为仅使用页面观察）: ${err instanceof Error ? err.message : String(err)}`,
@@ -156,7 +189,10 @@ export async function* runEdgePlaywrightLoop(
   let stepLimitReached = false;
 
   const llmTimeoutController = new AbortController();
-  const llmTimer = setTimeout(() => llmTimeoutController.abort(), LLM_STREAM_TIMEOUT_MS);
+  const llmTimer = setTimeout(
+    () => llmTimeoutController.abort(),
+    LLM_STREAM_TIMEOUT_MS,
+  );
   llmTimer.unref?.();
   const combinedAbort = abortSignal
     ? AbortSignal.any([abortSignal, llmTimeoutController.signal])
@@ -174,11 +210,17 @@ export async function* runEdgePlaywrightLoop(
       system: systemPrompt,
       messages: [
         ...(params.history ?? []).map((h) => ({
-          role: (h.role === 'assistant' ? 'assistant' : 'user') as 'assistant' | 'user',
+          role: (h.role === 'assistant' ? 'assistant' : 'user') as
+            'assistant' | 'user',
           content: h.content,
         })),
         ...(observation
-          ? [{ role: 'user' as const, content: `【当前页面观察】\n${observation}` }]
+          ? [
+              {
+                role: 'user' as const,
+                content: `【当前页面观察】\n${observation}`,
+              },
+            ]
           : []),
         { role: 'user' as const, content: params.message ?? '' },
       ],
@@ -188,8 +230,12 @@ export async function* runEdgePlaywrightLoop(
       stopWhen: stepCountIs(EDGE_PLAYWRIGHT_MAX_STEPS),
       abortSignal: combinedAbort,
       maxRetries: 3,
-      ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
-      ...(params.maxTokens !== undefined ? { maxOutputTokens: params.maxTokens } : {}),
+      ...(params.temperature !== undefined
+        ? { temperature: params.temperature }
+        : {}),
+      ...(params.maxTokens !== undefined
+        ? { maxOutputTokens: params.maxTokens }
+        : {}),
     };
 
     streamResult = streamText(streamParams);
@@ -249,7 +295,11 @@ export async function* runEdgePlaywrightLoop(
     if (collect.finishReason === 'stop' || collect.finishReason === 'length') {
       if (sawActionableTool && lastAriaSnapshot !== undefined) {
         try {
-          const fresh = await deps.service.getSummary(conversationId, viewId, true);
+          const fresh = await deps.service.getSummary(
+            conversationId,
+            viewId,
+            true,
+          );
           if (fresh.ariaSnapshot === lastAriaSnapshot) {
             yield {
               type: 'text-delta',

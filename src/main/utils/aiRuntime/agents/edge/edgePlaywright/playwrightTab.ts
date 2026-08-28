@@ -19,6 +19,12 @@ const CONSOLE_LOG_BUFFER_CAPACITY = 500;
 const STABLE_WAIT_LOAD_MS = 10_000;
 const STABLE_WAIT_REQUEST_MS = 5_000;
 
+// info P0: 页面观测限时——ariaSnapshot / title 对未就绪或大页面可能挂起（webview 未响应 CDP），
+// info 无限等待会卡死整个 agent 链路（现象：抽屉「正在连接服务器 / 长时间未响应」），须限时降级
+const ARIA_SNAPSHOT_TIMEOUT_MS = 12_000;
+const LIGHT_SNAPSHOT_TIMEOUT_MS = 8_000;
+const TITLE_TIMEOUT_MS = 5_000;
+
 // info ariaSnapshot 的 AI 模式引用参数为实验性 API（官方类型未含 ref），声明准确的运行时选项类型
 type AriaSnapshotAiOptions = Parameters<Page['ariaSnapshot']>[0] & { ref?: boolean };
 
@@ -237,19 +243,45 @@ export class PlaywrightTab implements PlaywrightTabLike {
       };
     }
 
+    // info P0: 页面快照限时 + 轻量降级（对齐 VS Code playwrightTab：快照始终提供给模型，
+    // info 完整 ariaSnapshot 对复杂页面可能挂起/超时，降级为「可交互元素」轻量快照，
+    // info 让模型仍能感知输入框/按钮等元素完成操作，而非拿到空快照无从下手）
+    const runTimed = <T>(p: Promise<T>, ms: number): Promise<T | undefined> =>
+      Promise.race([
+        p,
+        new Promise<T | undefined>((resolve) =>
+          setTimeout(() => resolve(undefined), ms),
+        ),
+      ]).catch(() => undefined);
+
     let ariaSnapshot: string | undefined;
-    try {
-      // info 仅在需要完整快照时执行 aria 快照（首轮 true；常规轮次 false 跳过以省 token）
-      if (full) {
-        const ariaOptions: AriaSnapshotAiOptions = { mode: 'ai', ref: true };
-        ariaSnapshot = await this.page.ariaSnapshot(ariaOptions);
-      }
-    } catch {
-      ariaSnapshot = undefined;
+    if (full) {
+      // info 完整快照（含全部可访问元素），带超时；超时/失败降级到下面的交互元素快照
+      const fullOptions: AriaSnapshotAiOptions = { mode: 'ai', ref: true };
+      ariaSnapshot = await runTimed(
+        this.page.ariaSnapshot(fullOptions),
+        ARIA_SNAPSHOT_TIMEOUT_MS,
+      );
+    }
+    if (!ariaSnapshot) {
+      // info 轻量快照：仅关键可交互元素（input/textarea/select/button/链接等），
+      // info 比整页快照快得多，保证模型始终能定位到搜索框/按钮等操作目标
+      const lightOptions: AriaSnapshotAiOptions = { mode: 'ai', ref: true };
+      ariaSnapshot = await runTimed(
+        this.page
+          .locator(
+            'input, textarea, select, button, [contenteditable="true"], [role="searchbox"], [role="button"], a[href]',
+          )
+          .ariaSnapshot(lightOptions),
+        LIGHT_SNAPSHOT_TIMEOUT_MS,
+      );
     }
 
+    // info P0: page.title 同样限时，页面无响应时返回空标题继续
+    const title = await runTimed(this.page.title(), TITLE_TIMEOUT_MS) ?? '';
+
     return {
-      title: await this.page.title(),
+      title,
       url,
       activeDialog: this.activeDialog?.message() ?? (this.activeDialog ? 'dialog-open' : undefined),
       fileChooserActive: this.activeFileChooser !== undefined,
