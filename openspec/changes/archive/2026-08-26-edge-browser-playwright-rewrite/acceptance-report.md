@@ -136,9 +136,9 @@
   - 实现：click（forceApproval）、type（forceApproval）、run_code（needsApprovalInput）、navigate-url（needsApprovalInput）；经 `createToolAdapter` 注入 F36 审批链（agentLoop.ts:78）。
   - 验证：工具审批字段核对；审批 UI 复用现有 F36 通道。
 
-- [ ] **F4 模型动作与用户 F12 DevTools 冲突有明确处理（互斥/降级）**（部分实现）
-  - 实现：定义了 `EDGE_CDP_ATTACH_CONFLICT` 错误码；`electronDebuggerTransport.attach` 对已附加先 detach 再 attach（让渡重连）。
-  - 遗留：未实现「提示关闭 DevTools」的显式互斥文案；用户开 DevTools 时 Electron 会抛 attach 冲突，当前让渡 detach 后重连，属降级但缺友好提示。见「五、遗留问题」。
+- [x] **F4 模型动作与用户 F12 DevTools 冲突有明确处理（互斥/降级）**
+  - 实现：`electronDebuggerTransport.attach()` 不再盲目 `detach()` 他人调试器——检测到已附加时抛 `EDGE_CDP_ATTACH_CONFLICT` 冲突错误，且不再强制打断用户 DevTools 会话；Electron 原生 attach 报错若匹配 `/debugger.*already|already.*attached|占用/i` 亦转冲突错误。冲突时经 `winNotification` 弹出「关闭开发者工具后重试」的用户提示（10s 限频），错误消息向模型/调用方透传，模型侧感知为可处理的明确失败。
+  - 验证：`electronDebuggerTransport.test.ts` 3 用例覆盖（已附加→抛冲突+通知且不强制 detach；Electron 重复附加报错→转冲突；正常附加成功）；`edgePlaywright` 全量 11 套件 90 测试全绿。
 
 ### G 组 · 回归
 
@@ -177,16 +177,17 @@
 
 ## 五、遗留问题与后续建议
 
-1. **F4 DevTools 冲突显式处理**（部分实现）：当前已定义 `EDGE_CDP_ATTACH_CONFLICT` 错误码并在传输层 detach 让渡重连，但未在模型侧提供「请关闭 DevTools」的友好提示文案。建议：在 attach 冲突时向模型返回明确错误信息 + 用户可感知的提示。
+1. **F4 DevTools 冲突显式处理**（已完成）：`EDGE_CDP_ATTACH_CONFLICT` 错误码 + `electronDebuggerTransport` 冲突检测（不强制 detach 他人调试器）+ `winNotification` 用户提示（10s 限频）+ 模型侧错误透传，单测覆盖（3 用例）。~~当前已定义~~（本次补全，见第三节 F4）。
 2. **better-sqlite3 原生模块版本失配**（环境问题）：NODE_MODULE_VERSION 145（编译）vs 137（当前 Node 需要），导致 2 个非 Edge 测试套件失败。建议 `pnpm rebuild better-sqlite3` 或升级 Node 对齐。
 3. **streamdown shiki 类型不兼容**（既有问题）：非本改动引入，建议后续统一 streamdown/@streamdown/code 版本。
 4. **playwright-core 升级注意事项**：固定 1.62.1；`ariaSnapshot({mode:'ai',ref:true})` 为实验 API（`as never` 断言），升级需回归（见 G4）。
 5. **多轮审批历史去重**（已知设计权衡）：每轮 agent.chat 写入 user 消息，后续可基于 streamExecutionId 去重。
+6. **WebContentsView 内核切换**（待确认项）：briefing 阶段 3 将 `<webview>` 切换为 `WebContentsView` 标记为可选、需用户明确同意后执行；当前保留 `<webview>` 内核。
 
 ## 六、交付物完成度
 
 - [x] 阶段 0 PoC 结果（poc-report.md，PASS）
 - [x] 各阶段实现摘要（本报告第二节）
-- [x] 验收清单 A1-G4 逐条勾选（第三节，F4 部分实现）
+- [x] 验收清单 A1-G4 逐条勾选（第三节，A1-G4 全部完成）
 - [x] 新增/修改单元测试与运行结果（第四节）
 - [x] 遗留问题与建议（第五节）
