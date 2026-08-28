@@ -289,7 +289,7 @@ export function insertEntityReference(
       }
     } catch {
       settlePendingReferenceToken(editor, tokenId, null);
-      void message.error('加载引用对话失败');
+      void getAiSharedStatic().message.error('加载引用对话失败');
     } finally {
       pendingReferenceCount -= 1;
       notifyPendingReferenceChange();

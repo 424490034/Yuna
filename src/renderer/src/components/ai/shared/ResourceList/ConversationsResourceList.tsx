@@ -224,7 +224,8 @@ export const ConversationsResourceList: React.FC<
       const currentTitle = session?.title || '';
       let inputRef: InputRef | null = null;
 
-      modal.confirm({
+      // info 持有确认框句柄：Hook 实例无 destroyAll，回车场景用返回的 destroy 关闭
+      const dialog = modal.confirm({
         title: '重命名会话',
         icon: null,
         content: (
@@ -237,7 +238,7 @@ export const ConversationsResourceList: React.FC<
               // info 回车确认
               const newTitle = inputRef?.input?.value?.trim() || currentTitle;
               onRename?.(itemKey, newTitle);
-              modal.destroyAll();
+              dialog.destroy();
             }}
           />
         ),

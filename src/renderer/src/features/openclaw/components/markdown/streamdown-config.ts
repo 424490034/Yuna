@@ -10,7 +10,10 @@ import {
 } from 'streamdown';
 
 export const streamdownPlugins: PluginConfig = {
-  code: createCodePlugin({ themes: ['github-light', 'github-dark'] }),
+  // info @streamdown/code 内置 shiki 版本与 streamdown 不一致导致插件类型冲突，此处断言对齐
+  code: createCodePlugin({
+    themes: ['github-light', 'github-dark'],
+  }) as PluginConfig['code'],
   math: createMathPlugin({ singleDollarTextMath: true }),
   cjk,
 };

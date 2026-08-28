@@ -77,6 +77,25 @@ describe('EdgeNetworkFilter', () => {
     const filter = new EdgeNetworkFilter({ allowed: [], denied: [], enabled: false });
     expect(filter.isAllowed(u('https://anything.com/'))).toBe(true);
   });
+
+  test('update() 热更新列表后旧判定缓存失效并按新配置计算', () => {
+    const filter = new EdgeNetworkFilter({ allowed: ['example.com'], denied: [] });
+    expect(filter.isAllowed(u('https://example.com/'))).toBe(true);
+    // info 热更新：切换为仅允许 other.com（原地复用同一实例）
+    filter.update({ allowed: ['other.com'], denied: [] });
+    expect(filter.isAllowed(u('https://example.com/'))).toBe(false);
+    expect(filter.isAllowed(u('https://other.com/'))).toBe(true);
+  });
+
+  test('update() 可切换 enabled 开关（关→开：拒绝未命中域名；开→关：全部放行）', () => {
+    const filter = new EdgeNetworkFilter({ allowed: [], denied: [], enabled: false });
+    expect(filter.isAllowed(u('https://a.com/'))).toBe(true);
+    filter.update({ allowed: ['b.com'], denied: [] });
+    expect(filter.isAllowed(u('https://a.com/'))).toBe(false);
+    expect(filter.isAllowed(u('https://b.com/'))).toBe(true);
+    filter.update({ allowed: ['b.com'], denied: [], enabled: false });
+    expect(filter.isAllowed(u('https://a.com/'))).toBe(true);
+  });
 });
 
 // info 帮助测试 LRU 独立于实际列表：返回一个空拒绝列表（避免与 allow 冲突）

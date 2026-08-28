@@ -62,8 +62,18 @@ function createEdgeBrowserWin(): BrowserWindow {
   return edgeBrowserWin;
 }
 
-/** 打开新的 Edge 浏览器窗口 */
+/** 打开 Edge 浏览器窗口（单例复用：已有存活窗口时置前聚焦，避免多窗口造成视图/状态分裂） */
 function openEdgeBrowserWin(): BrowserWindow {
+  for (const win of edgeBrowserWins) {
+    if (!win.isDestroyed()) {
+      if (win.isMinimized()) {
+        win.restore();
+      }
+      win.show();
+      win.focus();
+      return win;
+    }
+  }
   return createEdgeBrowserWin();
 }
 

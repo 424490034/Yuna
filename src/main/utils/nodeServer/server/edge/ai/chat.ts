@@ -61,10 +61,6 @@ async function handleStreamChat(
   const agent = getEdgeAiAgent();
   const conversationId = body.conversationId || 'default';
 
-  aiLogger.info(
-    `[edge/AI/chat] SSE 流式请求: conversationId=${conversationId}, modelId=${body.modelId || '未指定'}`,
-  );
-
   // info 设置 SSE 响应头
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',

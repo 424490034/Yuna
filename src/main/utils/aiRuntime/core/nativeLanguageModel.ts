@@ -310,7 +310,20 @@ function resolveReasoningEffort(
 export function createNativeLanguageModel(
   config: NativeLanguageModelConfig,
 ): LanguageModelV3 {
-  const cleanBaseUrl = config.baseUrl.replace(/\/+$/, '');
+  // info baseUrl 规范化（对齐 VS Code Copilot customEndpointProvider 规则）：
+  // info 1) 已含显式 API 路径（/chat/completions、/responses、/messages）→ 原样保留
+  // info 2) 已含版本段（/v1、/v1beta、/2024-02-01 等）→ 直接拼 /chat/completions
+  // info 3) 裸域名或无版本段 → 补 /v1 后再拼，避免请求打到网关 SPA 首页得到 200 + HTML 空流
+  const trimmedBaseUrl = config.baseUrl.replace(/\/+$/, '');
+  const hasExplicitApiPath =
+    /\/(chat\/completions|responses|messages)(\/|$)/.test(trimmedBaseUrl);
+  const hasVersionSegment =
+    /\/v\d+([a-z.]*)?(\/|$)/.test(trimmedBaseUrl) ||
+    /\/v\d{4}-\d{2}-\d{2}(\/|$)/.test(trimmedBaseUrl);
+  const cleanBaseUrl =
+    hasExplicitApiPath || hasVersionSegment
+      ? trimmedBaseUrl
+      : `${trimmedBaseUrl}/v1`;
   const chatUrl = `${cleanBaseUrl}/chat/completions`;
 
   // info 解析 fetch 实现 — 当 traceContext 存在时包装为 traced fetch

@@ -1,7 +1,7 @@
 import type { ModelMessage } from 'ai';
 import { aiLogger } from '../../logger';
 import type { PersistenceBackend } from './session/PersistenceBackend';
-import type { SessionMeta, Session, PersistentMessage } from './session/types';
+import type { SessionMeta, Session, PersistentMessage, PersistentMessagePart } from './session/types';
 
 // info 重新导出 SessionMeta 和 Session 类型（向后兼容）
 export type { SessionMeta, Session };
@@ -205,6 +205,19 @@ export class SessionManager {
     const patch: Partial<Pick<PersistentMessage, 'content' | 'status'>> = { content };
     if (status) patch.status = status;
     await this.backend.updateMessage(messageId, patch);
+  }
+
+  // info 更新消息结构化 parts（工具调用/结果/错误等）
+  // info Edge 自循环不走 PersistenceListener，由 wrapEdgeChatWithSession 收集事件后统一回填
+  async updateMessageParts(
+    messageId: string,
+    parts: PersistentMessagePart[],
+  ): Promise<void> {
+    if (!this.backend) return;
+    aiLogger.info(
+      `[SessionManager] updateMessageParts: id=${messageId}, parts=${parts.length}`,
+    );
+    await this.backend.updateMessage(messageId, { parts });
   }
 
   // info 清除指定会话（软删）

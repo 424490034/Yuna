@@ -227,7 +227,8 @@ class EdgePlaywrightSession {
   private _onPageRemoved(page: Page): void {
     this.pageDiscoveryPromises.delete(page);
     const viewId = this.pageToViewId.get(page);
-    if (viewId) {
+    // info 守卫删除：仅当映射仍指向本页时摘除，防止旧页 close 事件迟到误删重建页的新映射
+    if (viewId && this.viewIdToPage.get(viewId) === page) {
       this.viewIdToPage.delete(viewId);
     }
     this.pageToViewId.delete(page);
@@ -236,11 +237,11 @@ class EdgePlaywrightSession {
   // info 获取或等待指定视图的 Page
   private async _getPage(viewId: string): Promise<Page> {
     const deadline = Date.now() + PAGE_MATCH_DEADLINE_MS;
-    let last = this.viewIdToPage.get(viewId);
+    let last = this._livePage(viewId);
     while (!last && Date.now() < deadline) {
       this._scanForNewContexts();
       await Promise.allSettled(Array.from(this.pageDiscoveryPromises.values()));
-      last = this.viewIdToPage.get(viewId);
+      last = this._livePage(viewId);
       if (!last) {
         await new Promise((resolve) => setTimeout(resolve, PAGE_MATCH_POLL_MS));
       }
@@ -249,6 +250,16 @@ class EdgePlaywrightSession {
       throw new Error(`Page "${viewId}" not found`);
     }
     return last;
+  }
+
+  // info 取视图映射的存活 Page：缓存命中但已关闭（webview 重建后旧页 close 事件未达）时自愈清理
+  private _livePage(viewId: string): Page | undefined {
+    const page = this.viewIdToPage.get(viewId);
+    if (page && page.isClosed()) {
+      this.viewIdToPage.delete(viewId);
+      return undefined;
+    }
+    return page ?? undefined;
   }
 
   // info 获取页概要（感知层）
@@ -324,11 +335,11 @@ class EdgePlaywrightSession {
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     }
-    const summaryResult = await this.getSummary(viewId);
+    const summaryResult = await this._summarySafe(viewId);
     return {
       result,
       error,
-      summary: this._formatSummary(summaryResult),
+      summary: summaryResult,
     };
   }
 
@@ -358,6 +369,17 @@ class EdgePlaywrightSession {
     return lines.join('\n');
   }
 
+  // info 安全获取概要：视图不存在等异常时降级为提示文本，不向调用方抛错
+  // info 场景：工具执行失败后仍需返回 error+summary 结构化结果，概要缺失不应掩盖原始错误
+  private async _summarySafe(viewId: string): Promise<string> {
+    try {
+      return this._formatSummary(await this.getSummary(viewId));
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      return `(无法获取页面概要: ${reason})`;
+    }
+  }
+
   // info 执行函数，支持超时续等（deferred）
   async invokeFunction(
     viewId: string,
@@ -372,8 +394,8 @@ class EdgePlaywrightSession {
     try {
       fn = await this._compileFunction(fnDef);
     } catch (err) {
-      const summaryResult = await this.getSummary(viewId);
-      return { error: err instanceof Error ? err.message : String(err), summary: this._formatSummary(summaryResult) };
+      const summaryResult = await this._summarySafe(viewId);
+      return { error: err instanceof Error ? err.message : String(err), summary: summaryResult };
     }
 
     // info 带超时：竞态 + deferred
@@ -424,7 +446,7 @@ class EdgePlaywrightSession {
       aiLogger.info(`[EdgePlaywrightService] Execution interrupted, deferred as ${deferredResultId}`);
     }
 
-    const summary = this._formatSummary(await this.getSummary(viewId));
+    const summary = await this._summarySafe(viewId);
     return { result, error, summary, deferredResultId };
   }
 
@@ -457,7 +479,7 @@ class EdgePlaywrightSession {
     } catch (err) {
       state.error = err instanceof Error ? err.message : String(err);
     }
-    const summary = this._formatSummary(await this.getSummary(viewId));
+    const summary = await this._summarySafe(viewId);
     return {
       result: state.result,
       error: state.error,
@@ -545,7 +567,12 @@ class EdgePlaywrightSession {
         // info stayHidden:true 保证后台/隐藏视图也能稳定捕获（对齐 VS Code）
         return await webContents.capturePage(screenRect, { stayHidden: true });
       } catch (error) {
-        if (error instanceof Error && error.message === 'UnknownVizError') {
+        // info UnknownVizError / display surface 未就绪均为渲染管线瞬时错误，重试后恢复
+        const isTransient =
+          error instanceof Error &&
+          (error.message === 'UnknownVizError' ||
+            error.message.includes('display surface not available'));
+        if (isTransient) {
           lastError = error;
           await new Promise((resolve) => setTimeout(resolve, CAPTURE_RETRY_INTERVAL_MS));
           continue;

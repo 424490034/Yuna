@@ -8,6 +8,8 @@ import styled from 'styled-components';
 import { FontSize } from '../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../styles/FontWeight';
 import type { CitationTooltipProps } from './types';
+// info 局部主题上下文（获取主题类名，让 Tooltip 挂载内容携带主题类以解析 CSS 变量）
+import { useAiSharedThemeContext } from '../../providers/AiSharedThemeProvider';
 
 // info 引用编号标记
 const CitationBadge = styled.sup`
@@ -81,6 +83,9 @@ export const CitationTooltip: React.FC<CitationTooltipProps> = ({
   citation,
   children,
 }) => {
+  // info 主题类名（跟随局部主题深浅色）
+  const { themeClassName } = useAiSharedThemeContext();
+
   return (
     <Tooltip
       title={

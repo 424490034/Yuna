@@ -21,6 +21,8 @@ export interface EdgeChatRequest {
   skillFilter?: string[];
   // info 当前标签页 URL
   tabUrl?: string;
+  // info 页面操作目标 Tab ID（Edge 自循环按此定位视图；缺省回退 conversationId）
+  tabId?: string;
   // info 历史消息
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   // info 会话 ID
@@ -79,6 +81,7 @@ export async function handleEdgeStreamChat(
     elementContext: params.elementContext,
     skillFilter: params.skillFilter,
     tabUrl: params.tabUrl,
+    tabId: params.tabId,
     history: params.history,
     conversationId: params.conversationId,
     permissionMode: params.permissionMode,

@@ -3,7 +3,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 // info 主题化反馈实例（message 跟随局部主题）
-import { useAiSharedStatic } from '../../../../../providers/useAiSharedStatic';
+import { useAiSharedStatic } from '../../../../providers/useAiSharedStatic';
 import { EventEmitter } from './EventEmitter';
 import { useRequest } from '../../../../../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../../../../../consts/request';

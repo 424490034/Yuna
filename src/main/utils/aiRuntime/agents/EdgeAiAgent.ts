@@ -7,6 +7,7 @@ import {
 import type { FeatureAgent, FeatureAgentConfig } from './shared/featureAgent';
 import { createFeatureAgent } from './createFeatureAgent';
 import { createSingleton } from './shared/singleton';
+import type { PersistentMessagePart } from '../core/session/types';
 import {
   runEdgePlaywrightLoop,
   EDGE_PLAYWRIGHT_MAX_STEPS,
@@ -14,6 +15,7 @@ import {
 import { buildEdgePlaywrightSystemPrompt } from './edge/edgePlaywright/promptTemplates';
 import {
   configureEdgePlaywrightInfra,
+  getEdgeNetworkFilter,
   getEdgePlaywrightService,
   grantAgentAudience,
 } from './edge/edgePlaywright/edgePlaywrightWire';
@@ -88,6 +90,10 @@ export function resetEdgeAiAgent(): void {
   edgeAiAgentSingleton.reset();
 }
 
+// info Edge 工具结果持久化截断上限（32KB，与 McpToolAdapter.MAX_TOOL_RESULT_SUMMARY_LENGTH 对齐）
+// info 需容纳 page_screenshot_page 的完整 base64（viewport JPEG 实测 20~60KB）
+const EDGE_TOOL_RESULT_MAX_PERSIST_CHARS = 32 * 1024;
+
 // info 包装 runEdgePlaywrightLoop，在流层面写入会话历史（user/assistant）并触发自动命名
 // info 解决 Edge 自循环不经过 createFeatureAgent.appendMessage 导致会话历史不持久化的问题
 // info 重构：历史来源统一为后端 DB（单一权威源），不再信任前端注入的 params.history
@@ -140,12 +146,61 @@ async function* wrapEdgeChatWithSession(
   // info 收集助手回复文本
   let assistantText = '';
   let streamError: Error | undefined;
+  // info 结构化 parts 累积（工具调用/结果/错误），流结束后与文本一并落库
+  const structuredParts: PersistentMessagePart[] = [];
   try {
     for await (const event of runEdgePlaywrightLoop(enrichedParams, {
       service: getEdgePlaywrightService(),
+      // info 共享网络过滤器：工具层前置拦截与共享清单展示与服务内判定同源
+      networkFilter: getEdgeNetworkFilter(),
     })) {
       if (event.type === 'text-delta' && event.content) {
         assistantText += event.content;
+      } else if (event.type === 'tool-call') {
+        // info 工具调用 part（toolCallId 与后续 tool-result 按名配对）
+        structuredParts.push({
+          type: 'tool-call',
+          toolCallId: event.toolCallId ?? `${event.toolName}-${structuredParts.length}`,
+          toolName: event.toolName,
+          args: event.args,
+        });
+      } else if (event.type === 'tool-result') {
+        // info 工具结果 part：向前配对最近的同名 tool-call；结果截断至 32KB 防 DB 膨胀
+        // info 与 McpToolAdapter 的 MAX_TOOL_RESULT_SUMMARY_LENGTH 对齐（截图等 base64 产物 ~几十 KB）
+        const lastCall = [...structuredParts]
+          .reverse()
+          .find(
+            (p): p is Extract<PersistentMessagePart, { type: 'tool-call' }> =>
+              p.type === 'tool-call' && p.toolName === event.toolName,
+          );
+        const raw = typeof event.result === 'string'
+          ? event.result
+          : JSON.stringify(event.result);
+        structuredParts.push({
+          type: 'tool-result',
+          toolCallId: event.toolCallId ?? lastCall?.toolCallId ?? `${event.toolName}-${structuredParts.length}`,
+          toolName: event.toolName,
+          result: raw.length > EDGE_TOOL_RESULT_MAX_PERSIST_CHARS
+            ? `${raw.slice(0, EDGE_TOOL_RESULT_MAX_PERSIST_CHARS)}\n...(结果已截断)`
+            : raw,
+        });
+      } else if (event.type === 'tool-error') {
+        // info 工具错误 part
+        structuredParts.push({
+          type: 'error',
+          message: typeof event.error === 'string'
+            ? event.error
+            : JSON.stringify(event.error),
+        });
+      } else if (event.type === 'error') {
+        // info 流级错误 part（异常中断也保留证据）
+        structuredParts.push({
+          type: 'error',
+          message: event.message,
+          code: event.code,
+          retryable: event.retryable,
+          statusCode: event.statusCode,
+        });
       }
       yield event;
       if (event.type === 'done' || event.type === 'error') {
@@ -174,6 +229,12 @@ async function* wrapEdgeChatWithSession(
         assistantText || '',
         finalStatus,
       );
+      // info 工具证据回填：Edge 自循环不经过 PersistenceListener，parts 需在此显式持久化
+      if (structuredParts.length > 0 && agent.updateMessageParts) {
+        void agent
+          .updateMessageParts(assistantMessageId, structuredParts)
+          .catch(() => undefined);
+      }
     }
     // info 有内容且无异常时异步触发命名
     if (assistantText && !streamError) {

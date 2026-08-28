@@ -74,6 +74,11 @@ export interface FeatureAgent {
     content: string,
     status?: string,
   ): Promise<void>;
+  // info 会话管理：更新消息结构化 parts（工具调用/结果/错误；Edge 自循环持久化用，可选）
+  updateMessageParts?(
+    messageId: string,
+    parts: PersistentMessage['parts'],
+  ): Promise<void>;
   // info 会话管理：触发 AI 自动命名（对话结束后调用，含手动锁定与防重复守卫）
   triggerAutoNaming(conversationId: string, modelId?: string): Promise<void>;
 }

@@ -3,6 +3,7 @@ import { getProviderSecret } from '../../openclaw/services/secrets/secret-store'
 import { getProviderDefinition } from '../../openclaw/shared/providers/registry';
 import { getProviderService } from '../../openclaw/services/providers/provider-service';
 import { getOpenClawProviderKeyForType } from '../../openclaw/utils/provider-keys';
+import { getProviderApiKeyFromOpenClaw } from '../../openclaw/utils/openclaw-auth';
 import { aiLogger } from '../../logger';
 import {
   AiRuntimeError,
@@ -11,6 +12,24 @@ import {
 import { parseModelRef, findProviderAccount } from './providerResolver';
 import { normalizeZhipuBaseUrl } from './zhipuTransport';
 import { resolveModelCapabilities, prewarmModelCache } from './modelCapabilities';
+
+// info 读取账户有效 API Key：electron-store（账户 id）优先，miss 时回退 openclaw auth-profiles（runtime key）
+// info 与 listAccountsWithKeyInfo 的 hasKey 判定保持一致，避免 UI 显示已配置但运行时读不到
+async function resolveAccountApiKey(accountId: string, vendorId: string): Promise<string> {
+  const secret = await getProviderSecret(accountId);
+  if (secret?.type === 'api_key' && secret.apiKey) {
+    return secret.apiKey;
+  }
+  if (secret?.type === 'oauth' && secret.accessToken) {
+    return secret.accessToken;
+  }
+  if (secret?.type === 'local' && secret.apiKey) {
+    return secret.apiKey;
+  }
+  // info electron-store miss → 回退 openclaw auth-profiles（openclaw.json key 可能与账户 id 不一致）
+  const runtimeKey = getOpenClawProviderKeyForType(vendorId, accountId);
+  return (await getProviderApiKeyFromOpenClaw(runtimeKey)) ?? '';
+}
 
 // info 解析安全的 baseUrl
 // info 对智谱按模型族自动选择标准端点或 coding 端点，其他厂商保持原样
@@ -155,36 +174,12 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
     );
   }
 
-  // info 获取 API Key
-  const secret = await getProviderSecret(account.id);
-  if (!secret || secret.type === 'local') {
-    const fallbackApiKey =
-      secret?.type === 'local' ? (secret.apiKey ?? '') : '';
-    const hasKey = Boolean(fallbackApiKey);
-    if (!hasKey) {
-      throw new AiRuntimeError(
-        'AIRUNTIME_PROVIDER_NOT_READY',
-        `Provider "${account.label || providerKey}" 未配置 API Key`,
-      );
-    }
-  }
-
-  // info 获取 API Key 字符串
-  let apiKey = '';
-  if (secret) {
-    if (secret.type === 'api_key') {
-      apiKey = secret.apiKey;
-    } else if (secret.type === 'oauth') {
-      apiKey = secret.accessToken;
-    } else if (secret.type === 'local') {
-      apiKey = secret.apiKey ?? '';
-    }
-  }
-
+  // info 获取 API Key（store 优先，miss 时回退 openclaw auth-profiles）
+  const apiKey = await resolveAccountApiKey(account.id, account.vendorId);
   if (!apiKey) {
     throw new AiRuntimeError(
       'AIRUNTIME_PROVIDER_NOT_READY',
-      `Provider "${account.label || providerKey}" 未配置有效的 API Key`,
+      `Provider "${account.label || providerKey}" 未配置 API Key`,
     );
   }
 
@@ -309,35 +304,11 @@ export async function resolveRuntimeConfigForAccount(
     return null;
   }
 
-  // info 获取 API Key
-  const secret = await getProviderSecret(account.id);
-  if (!secret || secret.type === 'local') {
-    const fallbackApiKey =
-      secret?.type === 'local' ? (secret.apiKey ?? '') : '';
-    const hasKey = Boolean(fallbackApiKey);
-    if (!hasKey) {
-      aiLogger.warn(
-        `[aiRuntime] Account "${account.label || input}" has no API key configured`,
-      );
-      return null;
-    }
-  }
-
-  // info 获取 API Key 字符串
-  let apiKey = '';
-  if (secret) {
-    if (secret.type === 'api_key') {
-      apiKey = secret.apiKey;
-    } else if (secret.type === 'oauth') {
-      apiKey = secret.accessToken;
-    } else if (secret.type === 'local') {
-      apiKey = secret.apiKey ?? '';
-    }
-  }
-
+  // info 获取 API Key（store 优先，miss 时回退 openclaw auth-profiles）
+  const apiKey = await resolveAccountApiKey(account.id, account.vendorId);
   if (!apiKey) {
     aiLogger.warn(
-      `[aiRuntime] Account "${account.label || input}" has no valid API key`,
+      `[aiRuntime] Account "${account.label || input}" has no API key configured`,
     );
     return null;
   }

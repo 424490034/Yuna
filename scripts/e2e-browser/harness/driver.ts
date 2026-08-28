@@ -1,0 +1,266 @@
+// info CDP 驱动器：连接 Electron 调试端口，定位（必要时打开）Edge 浏览器窗口并确保存在已注册视图
+import { chromium, type Page } from 'playwright-core';
+
+// info 渲染进程 window.electron 的最小类型面（仅声明 E2E 用到的能力）
+interface ElectronBridge {
+  edge?: { openWindow?: () => Promise<void> };
+}
+
+export class AppDriver {
+  private browser: import('playwright-core').Browser | null = null;
+  private edgePage: Page | null = null;
+
+  // info 遍历所有 context 的页面（新窗口可能落在任一 context）
+  private collectPages(): Page[] {
+    return this.browser ? this.browser.contexts().flatMap((c) => c.pages()) : [];
+  }
+
+  // info 按 URL 特征识别 Edge 浏览器窗口（dev 态为 index.html?hashRouter=edgeBrowserRoute）
+  private isEdgeUrl(url: string): boolean {
+    return url.includes('hashRouter=edgeBrowserRoute') || /edgewindow|edge-browse/i.test(url);
+  }
+
+  // info 按 URL 特征找出全部 Edge 窗口页（按创建顺序，越靠后越新）
+  private findEdgePages(): Page[] {
+    return this.collectPages().filter((p) => this.isEdgeUrl(p.url()));
+  }
+
+  // info 对本连接的全部页面挂 no-op dialog 监听
+  // info Playwright 对没有 dialog 监听器的 CDP 连接会自动 dismiss 对话框，
+  // info 这会与应用内 edgePlaywrightService 的连接竞速，抢先把对话框 dismiss
+  // info （现象：page_handle_dialog 返回成功但页面回显 DISMISSED），必须禁用
+  // info 关键：对话框发生在 webview guest target 上（独立 CDP target → 独立 page 对象），
+  // info 必须对所有 page 挂监听，仅挂 Edge 宿主窗口页无效
+  // info 注意：Edge 宿主窗口是现有 context 中的新 page，不触发 browser 的 context 事件；
+  // info webview guest 同理，因此除 context.on('page') 外还需轮询补挂（WeakSet 防重复）
+  private readonly dialogHookedPages = new WeakSet<Page>();
+
+  // info 为单个页面挂 no-op dialog 监听（幂等）
+  private hookDialog(page: Page): void {
+    if (this.dialogHookedPages.has(page)) {
+      return;
+    }
+    this.dialogHookedPages.add(page);
+    page.on('dialog', () => {
+      /* no-op：仅注册监听以禁用本连接的 Playwright 自动 dismiss */
+    });
+  }
+
+  // info 对当前全部 context 的全部 page 补挂 dialog 监听
+  private suppressAutoDialogDismiss(): void {
+    if (!this.browser) {
+      return;
+    }
+    for (const context of this.browser.contexts()) {
+      for (const p of context.pages()) {
+        this.hookDialog(p);
+      }
+    }
+  }
+
+  // info 公开补挂入口：供编排层在关键节点（用例执行前）显式调用
+  rehookDialogSuppression(): void {
+    this.suppressAutoDialogDismiss();
+  }
+
+  // info 订阅全部 context 的新 page 事件：webview guest / 新窗口出现时立即补挂，
+  // info 消除轮询间隔内对话框抢先被本连接自动 dismiss 的窗口期
+  private subscribeContextPages(): void {
+    if (!this.browser) {
+      return;
+    }
+    for (const context of this.browser.contexts()) {
+      context.on('page', (p) => this.hookDialog(p));
+    }
+  }
+
+  // info 取最新一个 Edge 窗口页（旧运行遗留的僵尸窗口排在前面，跳过）
+  private findEdgePage(): Page | null {
+    const pages = this.findEdgePages();
+    return pages.length > 0 ? pages[pages.length - 1] : null;
+  }
+
+  // info 连接 Electron 并定位 Edge 浏览器窗口页；窗口未开时通过主窗口桥接 API 打开
+  async connect(cdpPort: number): Promise<void> {
+    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`);
+    this.browser = browser;
+    if (browser.contexts().length === 0) {
+      throw new Error('Electron contexts 为空');
+    }
+    // info 禁用本连接的 Playwright 自动 dismiss，避免与应用内连接竞速 dismiss 对话框（C11）
+    this.suppressAutoDialogDismiss();
+    this.subscribeContextPages();
+
+    // info 先收尾本次连接前已存在的 Edge 窗口，避免连接到上一次运行的僵尸窗口
+    for (const p of this.findEdgePages()) {
+      await p.close().catch(() => undefined);
+    }
+
+    const deadline = Date.now() + 45000;
+    while (Date.now() < deadline && !this.edgePage) {
+      // info Edge 窗口作为新 page 出现在现有 context 中，发现后立即补挂 dialog 监听
+      this.suppressAutoDialogDismiss();
+      this.edgePage = this.findEdgePage();
+      if (this.edgePage) break;
+
+      // info Edge 窗口按需创建：通过任意已存在页面的 preload 桥接调起 openWindow IPC
+      const host = this.collectPages()[0];
+      if (host) {
+        try {
+          await host.evaluate(() => {
+            const bridge = (window as unknown as { electron?: ElectronBridge }).electron;
+            return bridge?.edge?.openWindow?.() ?? null;
+          });
+        } catch {
+          // 主窗口尚未就绪，稍后重试
+        }
+      }
+      await new Promise((r) => setTimeout(r, 800));
+    }
+    if (!this.edgePage) {
+      // info 未找到时列出所有页面便于诊断
+      const urls = this.collectPages().map((p) => p.url());
+      throw new Error(`未找到 Edge 浏览器窗口页。现有页面: ${urls.join(' | ')}`);
+    }
+  }
+
+  // info 确保存在已加载 fixture 首页的注册视图：
+  // info 冷启动时 Edge 窗口首载要等 vite 冷编译整条懒加载路由模块图（实测 1~3 分钟）+
+  // info waitBackendReady(15s 兜底) 才会挂载并按 homeUrl 建默认标签，预算放宽到 6 分钟；
+  // info 期间若渲染层长时间空白才按 SOP 重载恢复（阈值需大于 vite 冷编译耗时，
+  // info 过早 reload 会中断在途模块转换，导致冷编译反复推倒、页面永不完成）
+  async ensureView(fixtureBase: string): Promise<void> {
+    if (!this.edgePage) {
+      throw new Error('driver 未连接');
+    }
+
+    const page = this.edgePage;
+    // info 二次补挂 dialog 监听（ensureView 前新出现的页面，如重开窗口）
+    this.suppressAutoDialogDismiss();
+    await page.reload().catch(() => undefined);
+
+    const deadline = Date.now() + 360000;
+    let blankSince: number | null = null;
+
+    while (Date.now() < deadline) {
+      // info 轮询中持续补挂：webview guest page 随时可能出现，context.on('page')
+      // info 在 auto-attach 时序上可能晚于 guest target 创建，轮询兜底消除窗口期
+      this.suppressAutoDialogDismiss();
+      const snap = await page
+        .evaluate((base) => ({
+          bodyLen: document.body.innerText.length,
+          hit: Array.from(document.querySelectorAll('webview, iframe')).some((v) => {
+            const src =
+              v.getAttribute('src') ??
+              (v as unknown as { src?: string }).src ??
+              '';
+            return src.startsWith(base);
+          }),
+        }), fixtureBase)
+        .catch(() => null);
+
+      // info 已出现指向 fixture 的 webview 即成功
+      if (snap?.hit) {
+        return;
+      }
+
+      // info 渲染层空白超过 90 秒才重载一次（SOP：冷编译期间重载会打断在途模块请求）
+      const now = Date.now();
+      if (!snap || snap.bodyLen === 0) {
+        blankSince ??= now;
+        if (now - blankSince > 90000) {
+          await page.reload().catch(() => undefined);
+          blankSince = null;
+        }
+      } else {
+        blankSince = null;
+      }
+
+      await new Promise((r) => setTimeout(r, 800));
+    }
+    // info 超时附带窗口现场快照（全部 webview/iframe src、默认页 URL、正文摘要）加速定位
+    const diag = await page
+      .evaluate(() => ({
+        views: Array.from(document.querySelectorAll('webview, iframe')).map(
+          (v) => v.getAttribute('src') ?? (v as unknown as { src?: string }).src ?? '(无src)',
+        ),
+        url: location.href,
+        bodyText: document.body.innerText.slice(0, 200),
+      }))
+      .catch((e) => `evaluate 失败: ${String(e)}`);
+    throw new Error(`fixture 视图未加载（未发现指向 fixture 的 webview）。现场: ${JSON.stringify(diag)}`);
+  }
+
+  // info 清理渲染层 Composer 跨运行残留状态（草稿缓存 / 跟进消息队列）
+  // info 不清理会导致上一轮 e2e 输入的文本在本轮挂载时被恢复甚至自动提交（污染用例与视图路由）
+  async clearComposerState(): Promise<void> {
+    if (!this.edgePage) return;
+    await this.edgePage
+      .evaluate(() => {
+        // info 浏览器上下文内无法使用渲染层 Storage 封装，直接操作 localStorage（通过 window 引用绕开 lint 限制）
+        const ls = window.localStorage;
+        const doomed: string[] = [];
+        for (let i = 0; i < ls.length; i++) {
+          const key = ls.key(i);
+          if (key) doomed.push(key);
+        }
+        doomed
+          .filter(
+            (key) =>
+              key === 'inputbar-draft' ||
+              key.startsWith('composer.followup_queue') ||
+              key.startsWith('agent-session-draft-'),
+          )
+          .forEach((key) => ls.removeItem(key));
+      })
+      .catch(() => undefined);
+  }
+
+  // info Plan-B：审批卡片自动放行（在聊天 UI 中点击「允许」类按钮）
+  async approvePendingApproval(): Promise<boolean> {
+    if (!this.edgePage) return false;
+    const allowSelectors = [
+      '[data-e2e="approval-allow"]',
+      'button:has-text("允许")',
+      'button:has-text("同意")',
+      'button:has-text("Allow")',
+      '[class*="approve"] button',
+    ];
+    for (const sel of allowSelectors) {
+      try {
+        const btn = this.edgePage.locator(sel).last();
+        if ((await btn.count()) > 0 && (await btn.isVisible())) {
+          await btn.click({ timeout: 2000 });
+          return true;
+        }
+      } catch {
+        continue;
+      }
+    }
+    return false;
+  }
+
+  // info 读取首个已挂载 webview 的 tabId（EdgeWebView 以 edge-webview-<tabId> 作为元素 id）
+  // info 该 tabId 即会话对话中的视图路由键（chat/stream 的 tabId 参数）
+  async getActiveTabId(): Promise<string | null> {
+    if (!this.edgePage) return null;
+    for (let i = 0; i < 20; i++) {
+      const id = await this.edgePage
+        .evaluate(() => {
+          const el = document.querySelector('webview[id^="edge-webview-"]');
+          return el?.id ?? null;
+        })
+        .catch(() => null);
+      if (id) return id.replace(/^edge-webview-/, '');
+      await new Promise((r) => setTimeout(r, 800));
+    }
+    return null;
+  }
+
+  // info 结束连接
+  async close(): Promise<void> {
+    // info 断开 CDP 连接即可（不关闭应用本身）
+    this.browser = null;
+    this.edgePage = null;
+  }
+}

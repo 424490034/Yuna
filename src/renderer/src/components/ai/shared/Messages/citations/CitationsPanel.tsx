@@ -6,7 +6,7 @@ import { Input, Empty } from 'antd';
 import { LinkOutlined, RobotOutlined, UserOutlined, DatabaseOutlined } from '@ant-design/icons';
 import { Drawer } from '../../../../../components/Drawer';
 // info 局部主题上下文（获取主题类名，供 Drawer Portal 携带以解析 CSS 变量）
-import { useAiSharedThemeContext } from '../../../providers/AiSharedThemeProvider';
+import { useAiSharedThemeContext } from '../../providers/AiSharedThemeProvider';
 import type { CitationsPanelProps, NormalizedCitation, CitationGroup } from './types';
 import {
   PanelWrapper,

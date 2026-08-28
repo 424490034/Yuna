@@ -2,7 +2,7 @@
 // info 定位：每轮注入页面观察 → AI SDK streamText 标准工具调用 → F36 审批链 → 直到完成/ask_user/50 步上限。
 // info 复用 aiRuntime 基建（createToolAdapter 审批注入 + adaptChatStream 流映射），模型循环结束后释放会话。
 
-import { streamText } from 'ai';
+import { stepCountIs, streamText } from 'ai';
 import type { LanguageModel } from 'ai';
 import { aiLogger } from '../../../../logger';
 import type { AiRuntimeCore } from '../../../core/AiRuntimeCore';
@@ -13,6 +13,7 @@ import { assembleSystemPrompt } from '../../../core/promptAssembler';
 import { prepareRuntime } from '../../../core/prepareRuntime';
 import { createProviderCompatContext } from '../../../compat/providerCompatRegistry';
 import { createToolAdapter } from '../../../core/toolAdapter';
+import { applyEdgePermissionMode } from './permissionMode';
 import { getStreamManager } from '../../../core/stream';
 import { collectStreamResult } from '../../../core/streamCollector';
 import { adaptChatStream } from '../../../core/chatStreamAdapter';
@@ -103,6 +104,8 @@ export async function* runEdgePlaywrightLoop(
     listViews,
   });
   const toolSet = createToolAdapter(browserTools, undefined, undefined, conversationId);
+  // info Edge 权限模式注入：auto 全免审批 / explore 只读放行 / ask 维持原审批
+  applyEdgePermissionMode(toolSet, params.permissionMode);
 
   // info 按模型名解析运行时配置覆盖
   const runtimeConfigOverride = params.modelId
@@ -180,6 +183,9 @@ export async function* runEdgePlaywrightLoop(
         { role: 'user' as const, content: params.message ?? '' },
       ],
       tools: toolSet,
+      // info 多步自循环：工具执行后 SDK 自动携带结果续轮，直到模型给出最终回答或步数耗尽
+      // info （缺省 stopWhen 仅单步 —— 工具调用后即结束且无 done 广播，话题状态会永久悬挂）
+      stopWhen: stepCountIs(EDGE_PLAYWRIGHT_MAX_STEPS),
       abortSignal: combinedAbort,
       maxRetries: 3,
       ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),

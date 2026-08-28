@@ -14,7 +14,7 @@ import {
 } from '@ant-design/icons';
 import { Drawer } from '../../../../../Drawer';
 // info 局部主题上下文（获取主题类名，供 Drawer Portal 携带以解析 CSS 变量）
-import { useAiSharedThemeContext } from '../../../../providers/AiSharedThemeProvider';
+import { useAiSharedThemeContext } from '../../../providers/AiSharedThemeProvider';
 import { getErrorDiagnosis } from './diagnosisService';
 import type { ErrorDiagnosisPanelProps } from './types';
 import {

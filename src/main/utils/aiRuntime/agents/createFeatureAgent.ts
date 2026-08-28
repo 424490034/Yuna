@@ -967,6 +967,14 @@ export function createFeatureAgent(
       );
     },
 
+    // info 回填结构化 parts（Edge 自循环工具调用证据持久化）
+    async updateMessageParts(
+      messageId: string,
+      parts: NonNullable<PersistentMessage['parts']>,
+    ): Promise<void> {
+      await sessionManager.updateMessageParts(messageId, parts);
+    },
+
     async triggerAutoNaming(
       conversationId: string,
       modelId?: string,

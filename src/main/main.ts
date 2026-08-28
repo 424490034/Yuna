@@ -27,6 +27,7 @@ import { initializeWebViewListener } from './utils/webview';
 // info 启动时即初始化 EdgeIpcBridge 单例，注册 edge:register-session 等控制通道 handler
 // info 否则渲染进程在 AI 工具执行前 invoke('edge:register-session') 会因 handler 未注册而失败
 import { getEdgeIpcBridge } from './utils/aiRuntime/agents/edge/edgeIpcBridge';
+import { getEdgeViewRegistry } from './utils/aiRuntime/agents/edge/edgePlaywright/edgeViewRegistry';
 import ffmpeg from 'fluent-ffmpeg';
 import Store from 'electron-store';
 import log from 'electron-log';
@@ -265,6 +266,9 @@ if (!gotTheLock) {
     // info 预初始化 EdgeIpcBridge 单例，触发控制通道 handler 注册（register/unregister/navigation/destroy）
     // info 确保渲染进程 invoke('edge:register-session') 时 handler 已就绪
     getEdgeIpcBridge();
+    // info 提前初始化 Edge 视图注册表：web-contents-created 钩子必须先于任何 webview 创建，
+    // info 否则首个 agent 会话前创建的 webview 销毁时无法自动注销（视图丢失 → 组内目标失效）
+    getEdgeViewRegistry().initialize();
     createWindow();
   });
 }

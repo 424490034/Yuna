@@ -294,6 +294,10 @@ export const EdgeWebView = memo(
       >(() => false);
       const startLoadingRef = useRef<() => void>(() => undefined);
       const loadedUrlRef = useRef('');
+      // info 当前标签 URL 镜像：供创建副作用取首屏 URL
+      // info （[url] 副作用首跑时元素可能尚未随 preload 路径异步创建，错过赋 src 后不会重跑）
+      const urlRef = useRef(url);
+      urlRef.current = url;
       // 追踪 WebView 内部导航产生的 URL（如 pushState/hashChange/navigate）
       // 用于阻止 useEffect([url]) 将同一 URL 回写为 webview.src，避免 SPA pushState 后触发全页刷新 -> 死循环
       const internalNavigatedUrlRef = useRef('');
@@ -512,6 +516,16 @@ export const EdgeWebView = memo(
             finishCurrentLoading();
           }, 15000);
         };
+
+        // info 首建即按当前标签 URL 挂载首屏：
+        // info 若 [url] 副作用在本元素创建前已跑过（首渲染 webviewRef 为 null 提前返回），
+        // info 它不会因元素创建而重跑，这里必须补挂一次 src，否则标签页永远空白
+        const initialUrl = urlRef.current;
+        if (initialUrl) {
+          loadedUrlRef.current = initialUrl;
+          startCurrentLoading();
+          webview.src = initialUrl;
+        }
 
         /**
          * 同步 WebView 加载状态

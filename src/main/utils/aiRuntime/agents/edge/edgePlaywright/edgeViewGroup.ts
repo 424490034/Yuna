@@ -61,6 +61,10 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
   private readonly syntheticSessionByTab = new Map<string, string>();
   // info 真实主 frame id 表：getFrameTree 捕获后用于帧 id 改写（Playwright 侧主 frame id == tabId）
   private readonly mainFrameIdByTab = new Map<string, string>();
+  // info 主 frame 当前 loader id 表：JS 导航时据此合成 commit/DOMContentLoaded/load 生命周期事件
+  private readonly mainLoaderIdByTab = new Map<string, string>();
+  // info 主 frame 已创建执行上下文表：JS 导航时据此合成旧上下文销毁事件
+  private readonly mainContextIdsByTab = new Map<string, Set<number>>();
   private readonly knownContextIds = new Set<string>();
   private readonly ownedContextIds = new Set<string>();
 
@@ -100,8 +104,15 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
       return;
     }
     this.isActive = true;
+    const views = this.deps.registry.getAllViews();
+    // info E2E 诊断：启动对账时各视图的 audience 快照（确认过滤命中）
+    for (const v of views) {
+      aiLogger.info(
+        `[EdgeViewGroup][activate] id=${this.id} view=${v.tabId} audiences=${JSON.stringify(v.audiences)} matched=${matchesEdgeViewGroupFilter(v.tabId, v.audiences, this.filter)}`,
+      );
+    }
     await Promise.all(
-      this.deps.registry.getAllViews().map((view) => this._reconcileView(view)),
+      views.map((view) => this._reconcileView(view)),
     );
   }
 
@@ -191,28 +202,57 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
       this.sessionTargets.set(info.targetId, target);
     }
 
-    // info 目标关闭即摘除
+    // info 目标关闭即摘除（摘除过程会向 CDP 客户端广播销毁事件，幂等安全）
     target.onClose(() => {
-      this.viewTargets.delete(tabId);
-      this.debuggerByTab.delete(tabId);
+      this._detachTarget(tabId);
     });
+
+    // info 对齐真实 CDP：目标加入后广播 attachedToTarget，让已连接的 CDP 客户端（Playwright）
+    // info 感知新目标并建立 Page。连接建立前广播会被 transport 丢弃（无监听），连接后
+    // info 重建的视图（webview 重挂载/同 tabId 重建）依赖此事件恢复 Page↔viewId 映射。
+    this._emit({
+      method: 'Target.attachedToTarget',
+      params: {
+        sessionId: syntheticSessionId,
+        waitingForDebugger: false,
+        targetInfo: this._buildPlaywrightTargetInfo(target),
+      },
+    });
+  }
+
+  // info 从组内摘除目标并向 CDP 客户端广播销毁事件（幂等；对齐真实 CDP 的 detached/destroyed）
+  // info 不广播的后果：Playwright 的 Page 对象不知目标已死，沦为僵尸（url 缓存/命令报
+  // info "webContents is destroyed"），会话侧 viewIdToPage 映射永不失效。
+  private _detachTarget(tabId: string): void {
+    const target = this.viewTargets.get(tabId);
+    if (!target) {
+      return;
+    }
+    this.viewTargets.delete(tabId);
+    this.debuggerByTab.delete(tabId);
+    const syntheticSessionId = this.syntheticSessionByTab.get(tabId);
+    if (syntheticSessionId) {
+      this.sessionTargets.delete(syntheticSessionId);
+      this.syntheticSessionByTab.delete(tabId);
+      // info 先解绑会话再销毁目标：Playwright 收到 detached 后关闭对应 Page 触发 close 事件
+      this._emit({ method: 'Target.detachedFromTarget', params: { sessionId: syntheticSessionId } });
+    }
+    this._emit({ method: 'Target.targetDestroyed', params: { targetId: tabId } });
+    target.dispose();
   }
 
   // info 从组移除视图（不销毁视图本身，仅解绑）
   async removeView(tabId: string): Promise<void> {
-    const target = this.viewTargets.get(tabId);
-    if (target) {
-      this.viewTargets.delete(tabId);
-      this.debuggerByTab.delete(tabId);
-      target.dispose();
-    }
-    // info 清理合成会话与帧映射
+    this._detachTarget(tabId);
+    // info 无目标但残留的合成会话/帧映射兜底清理
     const syntheticSessionId = this.syntheticSessionByTab.get(tabId);
     if (syntheticSessionId) {
       this.sessionTargets.delete(syntheticSessionId);
       this.syntheticSessionByTab.delete(tabId);
     }
     this.mainFrameIdByTab.delete(tabId);
+    this.mainLoaderIdByTab.delete(tabId);
+    this.mainContextIdsByTab.delete(tabId);
   }
 
   // info 生成目标信息（attach 前的初始快照）
@@ -455,6 +495,12 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
       const debuggerOwner = this.debuggerByTab.get(target.edgeViewId);
       if (debuggerOwner) {
         try {
+          // info 键盘类输入命令翻译：Electron 的 Input.insertText/dispatchKeyEvent 按窗口键盘焦点
+          // info 路由（焦点在渲染层聊天框时事件错落），改为目标视图内 Runtime.evaluate 合成等价输入
+          if (await this._translateKeyboardInput(target.edgeViewId, debuggerOwner, method, params)) {
+            this._emit({ id: message.id, result: {}, sessionId: message.sessionId });
+            return;
+          }
           // info 合成会话走根 session（Electron 根 session 即页面 session），真实子会话保留原 sessionId
           const isSynthetic = this._isSyntheticSession(message.sessionId);
           const realSessionId = isSynthetic ? undefined : message.sessionId;
@@ -490,6 +536,86 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
     return Array.from(this.viewTargets.values())[0];
   }
 
+  // info 键盘类输入命令翻译：Electron 的 webContents.debugger 会把 Input.insertText /
+  // info dispatchKeyEvent 交给窗口当前持有键盘焦点的 webContents（E2E 中焦点常在渲染层聊天框），
+  // info 且 sendInputEvent 需要宿主窗口持有 OS 级系统焦点，后台运行时事件被静默丢弃。
+  // info 此处改为在目标视图主 frame 内 Runtime.evaluate 合成等价 DOM 输入，彻底不依赖焦点路由。
+  // info @returns 是否已翻译处理（true 时调用方直接回成功响应）
+  private async _translateKeyboardInput(
+    tabId: string,
+    debuggerOwner: EdgeViewDebugger,
+    method: string,
+    params: Record<string, unknown>,
+  ): Promise<boolean> {
+    void tabId;
+    if (method !== 'Input.insertText' && method !== 'Input.dispatchKeyEvent') {
+      return false;
+    }
+    // info insertText 语义：向 guest 内当前聚焦元素插入文本，等价 execCommand（产生 input 事件，框架可感知）
+    if (method === 'Input.insertText') {
+      const text = typeof params.text === 'string' ? params.text : '';
+      if (!text) {
+        return true;
+      }
+      await this._evalInView(
+        debuggerOwner,
+        `document.execCommand('insertText', false, ${JSON.stringify(text)})`,
+      );
+      return true;
+    }
+    // info dispatchKeyEvent：按 CDP 事件类型合成对应 DOM KeyboardEvent 派发到当前聚焦元素
+    const type = String(params.type ?? '');
+    const key = String(params.key ?? params.text ?? '');
+    const code = String(params.code ?? '');
+    const keyCode = Number(params.windowsVirtualKeyCode ?? params.keyCode ?? 0);
+    const modifiers = typeof params.modifiers === 'number' ? params.modifiers : 0;
+    const keyJson = JSON.stringify(key);
+    const opts = [
+      `key: ${keyJson}`,
+      `code: ${JSON.stringify(code || key)}`,
+      `keyCode: ${keyCode}`,
+      `which: ${keyCode}`,
+      'bubbles: true',
+      'cancelable: true',
+      `altKey: ${modifiers & 1 ? 'true' : 'false'}`,
+      `ctrlKey: ${modifiers & 2 ? 'true' : 'false'}`,
+      `shiftKey: ${modifiers & 4 ? 'true' : 'false'}`,
+      `metaKey: ${modifiers & 8 ? 'true' : 'false'}`,
+    ].join(', ');
+    // info CDP type → DOM 事件名映射（rawKeyDown/keyDown→keydown，char→keypress，keyUp→keyup）
+    const domType = type === 'char' ? 'keypress' : type === 'keyUp' ? 'keyup' : 'keydown';
+    // info 可打印文本（keyDown 携带 text / char 单字符）：CDP 依赖 Chromium 合成 char，
+    // info 此处绕过了 Input 域，需要自行用 execCommand 写入文本产生 input 事件
+    const text = typeof params.text === 'string' ? params.text : type === 'char' && key.length === 1 ? key : '';
+    const textExpr = text
+      ? `document.execCommand('insertText', false, ${JSON.stringify(text)});`
+      : '';
+    // info Enter 无修饰键时补浏览器默认行为：聚焦元素所属表单隐式提交（页面 preventDefault 时跳过）
+    const submitExpr =
+      key === 'Enter' && type !== 'keyUp' && !modifiers
+        ? `if (!ev.defaultPrevented) { var f = el.closest && el.closest('form'); if (f) { f.requestSubmit(); } }`
+        : '';
+    const expr = `(function() {
+  var el = document.activeElement || document.body;
+  var ev = new KeyboardEvent('${domType}', { ${opts} });
+  el.dispatchEvent(ev);
+  ${textExpr}
+  ${submitExpr}
+  return true;
+})()`;
+    await this._evalInView(debuggerOwner, expr);
+    return true;
+  }
+
+  // info 在目标视图主 frame 执行 JS（经该视图 debugger 的 Runtime.evaluate，不依赖窗口焦点）
+  private async _evalInView(debuggerOwner: EdgeViewDebugger, expression: string): Promise<void> {
+    await debuggerOwner.sendCommand(
+      'Runtime.evaluate',
+      { expression, awaitPromise: true, returnByValue: true },
+      undefined,
+    );
+  }
+
   // info 是否为组桥接层分配的合成会话 id（edge-view- / edge-browser- / edge-cdp-）
   private _isSyntheticSession(sessionId: string | undefined): boolean {
     return sessionId !== undefined && sessionId.startsWith('edge-');
@@ -519,10 +645,15 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
   }
 
   // info 入站消息主 frame id 改写：真实 frameId → tabId（对齐 Playwright 主 frame id == target id 假设）
+  // info 同时补齐 Electron 缺陷：JS 触发导航时 webContents.debugger 不发 Page.lifecycleEvent 与
+  // info Runtime.executionContextDestroyed，导致 Playwright 等不到 commit/load、残留已销毁上下文，
+  // info 后续动作（如键盘提交）落在失效上下文上被静默丢弃。此处依据真实事件合成缺失协议事件。
   private _rewriteInbound(tabId: string, method: string, params: unknown): unknown {
     if (!this._isPageDomainEvent(method)) {
       return undefined;
     }
+    // info 生命周期合成先行（基于原始事件），再走统一改写广播
+    this._synthesizeLifecycle(tabId, method, params);
     const realFrameId = this.mainFrameIdByTab.get(tabId);
     if (!realFrameId || !params || typeof params !== 'object') {
       return params;
@@ -544,6 +675,83 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
       auxData.frameId = tabId;
     }
     return p;
+  }
+
+  // info 生命周期事件合成：依据 Page.frameNavigated / domContentEventFired / loadEventFired /
+  // info Runtime.executionContextCreated 真实事件，补发缺失的 Page.lifecycleEvent 与旧上下文销毁事件。
+  // info Chromium 真实顺序：commit → frameNavigated → DOMContentLoaded → load；上下文随 commit 销毁重建。
+  private _synthesizeLifecycle(tabId: string, method: string, params: unknown): void {
+    const sessionId = this.syntheticSessionByTab.get(tabId);
+    if (!sessionId) {
+      return;
+    }
+    const p = (params ?? {}) as {
+      frame?: { loaderId?: unknown; timestamp?: unknown };
+      timestamp?: unknown;
+      context?: { id?: unknown; auxData?: { frameId?: unknown } };
+    };
+    if (method === 'Page.frameNavigated') {
+      const newLoader = typeof p.frame?.loaderId === 'string' ? p.frame.loaderId : '';
+      if (newLoader && newLoader !== this.mainLoaderIdByTab.get(tabId)) {
+        // info 先发 commit，再销毁旧文档主 frame 上下文（上下文随文档销毁）
+        this._emit({
+          method: 'Page.lifecycleEvent',
+          params: {
+            frameId: tabId,
+            loaderId: newLoader,
+            name: 'commit',
+            timestamp: typeof p.frame?.timestamp === 'number' ? p.frame.timestamp : 0,
+          },
+          sessionId,
+        });
+        const contexts = this.mainContextIdsByTab.get(tabId);
+        if (contexts) {
+          for (const cid of contexts) {
+            this._emit({
+              method: 'Runtime.executionContextDestroyed',
+              params: { executionContextId: cid, executionContextUniqueId: '' },
+              sessionId,
+            });
+          }
+          contexts.clear();
+        }
+        this.mainLoaderIdByTab.set(tabId, newLoader);
+      }
+    } else if (method === 'Page.domContentEventFired' && this.mainLoaderIdByTab.has(tabId)) {
+      this._emit({
+        method: 'Page.lifecycleEvent',
+        params: {
+          frameId: tabId,
+          loaderId: this.mainLoaderIdByTab.get(tabId) ?? '',
+          name: 'DOMContentLoaded',
+          timestamp: typeof p.timestamp === 'number' ? p.timestamp : 0,
+        },
+        sessionId,
+      });
+    } else if (method === 'Page.loadEventFired' && this.mainLoaderIdByTab.has(tabId)) {
+      this._emit({
+        method: 'Page.lifecycleEvent',
+        params: {
+          frameId: tabId,
+          loaderId: this.mainLoaderIdByTab.get(tabId) ?? '',
+          name: 'load',
+          timestamp: typeof p.timestamp === 'number' ? p.timestamp : 0,
+        },
+        sessionId,
+      });
+    } else if (
+      method === 'Runtime.executionContextCreated' &&
+      typeof p.context?.id === 'number' &&
+      p.context?.auxData?.frameId === this.mainFrameIdByTab.get(tabId)
+    ) {
+      // info 记录主 frame 新上下文：下次导航时合成销毁
+      let contexts = this.mainContextIdsByTab.get(tabId);
+      if (!contexts) {
+        contexts = new Set<number>();
+        this.mainContextIdsByTab.set(tabId, contexts);
+      }
+      contexts.add(p.context.id);
+    }
   }
 
   // info 出站命令 frameId 反写：Playwright 侧 tabId → Electron 真实 frame id
@@ -645,6 +853,8 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
     this.sessionTargets.clear();
     this.syntheticSessionByTab.clear();
     this.mainFrameIdByTab.clear();
+    this.mainLoaderIdByTab.clear();
+    this.mainContextIdsByTab.clear();
     this.pendingViewAdditions.clear();
     this.knownContextIds.clear();
     this.ownedContextIds.clear();

@@ -4,6 +4,7 @@
 // info 注册入口：渲染进程通过 edgeIpcBridge 的 edge:view-register 通道上报 tabId+webContentsId。
 
 import { webContents, app, type WebContents } from 'electron';
+import { aiLogger } from '../../../../logger';
 import {
   EdgeSharingState,
   EdgeViewAudience,
@@ -57,6 +58,9 @@ export class EdgeViewRegistry {
   private readonly urlListeners = new Set<UrlListener>();
   // info 已挂接事件监听的 webContents（按 webContents.id 索引，解绑时取引用）
   private readonly wiredHandlersByContents = new Map<number, WiredHandlers>();
+  // info tabId 销毁前的 audience 留档：同 tabId 重建（渲染层重载/webview 重挂载）时恢复授权，
+  // info 否则重建视图 audiences 清空 → 组过滤不命中 → 模型会话对重建后的视图静默失联
+  private readonly lastAudiencesByTab = new Map<string, EdgeViewAudience[]>();
   private initialized = false;
 
   // info 绑定 app.web-contents-created，自动识别 Edge webview 视图（webview 类型 + 宿主为 Edge 窗口）
@@ -68,13 +72,28 @@ export class EdgeViewRegistry {
     app.on('web-contents-created', (_event, contents) => {
       // info 仅识别 webview 类型的 webContents，其宿主渲染进程会在就绪后主动上报 tabId
       if (contents.getType() === 'webview') {
-        contents.on('destroyed', () => {
-          for (const [tabId] of this.entries) {
-            if (this.entries.get(tabId)?.webContents.id === contents.id) {
-              this.unregisterView(tabId);
-            }
-          }
-        });
+        this.wireDestroyed(contents);
+      }
+    });
+    // info 补挂：初始化前已注册的条目（webview 先于本注册表初始化创建的场景）
+    // info 缺少销毁监听会导致 webview 死亡后条目残留，模型侧视图永久失效
+    for (const entry of this.entries.values()) {
+      this.wireDestroyed(entry.webContents);
+    }
+  }
+
+  // info 挂接 webview 销毁监听：命中注册条目时自动注销并广播组内移除
+  private wireDestroyed(contents: WebContents): void {
+    contents.on('destroyed', () => {
+      // info E2E 诊断：webview 销毁必须留痕（注销/跳过两条路径都要可追溯）
+      const matched = Array.from(this.entries.entries()).find(
+        ([, entry]) => entry.webContents.id === contents.id,
+      );
+      aiLogger.warn(
+        `[EdgeViewRegistry] webview destroyed id=${contents.id} matchedTab=${matched?.[0] ?? 'none'}`,
+      );
+      if (matched) {
+        this.unregisterView(matched[0]);
       }
     });
   }
@@ -87,6 +106,10 @@ export class EdgeViewRegistry {
   ): void {
     const contents = webContents.fromId(webContentsId);
     if (!contents || contents.isDestroyed()) {
+      // info E2E 诊断：注册时取不到有效 webContents 必须留痕（静默丢弃会掩盖视图丢失根因）
+      aiLogger.warn(
+        `[EdgeViewRegistry] registerView 跳过: tabId=${tabId} webContentsId=${webContentsId} fromId=${contents ? 'hit' : 'miss'} destroyed=${contents?.isDestroyed() ?? 'n/a'}`,
+      );
       return;
     }
     const existing = this.entries.get(tabId);
@@ -101,11 +124,13 @@ export class EdgeViewRegistry {
       this.notifyLifecycleChanges(tabId, contents, meta);
       return;
     }
-    this.entries.set(tabId, { webContents: contents, audiences: [] });
+    // info 同 tabId 重建视图：恢复销毁前的 audience 授权（保持模型会话对重建视图的可见性）
+    const restoredAudiences = this.lastAudiencesByTab.get(tabId) ?? [];
+    this.entries.set(tabId, { webContents: contents, audiences: [...restoredAudiences] });
     this.wireWebContents(tabId, contents);
     this.notifyLifecycleChanges(tabId, contents, meta);
     for (const listener of Array.from(this.createListeners)) {
-      listener({ tabId, webContents: contents, audiences: [] });
+      listener({ tabId, webContents: contents, audiences: [...restoredAudiences] });
     }
   }
 
@@ -114,6 +139,12 @@ export class EdgeViewRegistry {
     const entry = this.entries.get(tabId);
     if (!entry) {
       return;
+    }
+    // info E2E 诊断：输出调用栈定位注销来源（destroyed handler / 显式清理）
+    aiLogger.warn(`[EdgeViewRegistry] unregisterView tabId=${tabId} stack=${new Error().stack}`);
+    // info 留档销毁前的 audience，供同 tabId 重建时恢复
+    if (entry.audiences.length > 0) {
+      this.lastAudiencesByTab.set(tabId, [...entry.audiences]);
     }
     this.entries.delete(tabId);
     for (const listener of Array.from(this.destroyListeners)) {
@@ -124,7 +155,12 @@ export class EdgeViewRegistry {
   // info 获取指定视图的 webContents
   getWebContents(tabId: string): WebContents | undefined {
     const entry = this.entries.get(tabId);
-    if (!entry || entry.webContents.isDestroyed()) {
+    if (!entry) {
+      return undefined;
+    }
+    // info 自愈：条目尚存但 webContents 已销毁（未走注销路径）→ 补一次注销并返回空
+    if (entry.webContents.isDestroyed()) {
+      this.unregisterView(tabId);
       return undefined;
     }
     return entry.webContents;
@@ -135,6 +171,9 @@ export class EdgeViewRegistry {
     const views: EdgeRegistryView[] = [];
     for (const [tabId, entry] of this.entries) {
       if (entry.webContents.isDestroyed()) {
+        // info 自愈：陈旧销毁条目就地注销（广播组内移除），避免模型侧引用僵尸视图
+        aiLogger.warn(`[EdgeViewRegistry] getAllViews 自愈注销已销毁条目 tabId=${tabId} wcId=${entry.webContents.id}`);
+        this.unregisterView(tabId);
         continue;
       }
       views.push({ tabId, webContents: entry.webContents, audiences: entry.audiences });
@@ -276,6 +315,7 @@ export class EdgeViewRegistry {
     }
     this.wiredHandlersByContents.clear();
     this.entries.clear();
+    this.lastAudiencesByTab.clear();
     this.createListeners.clear();
     this.destroyListeners.clear();
     this.audienceListeners.clear();
@@ -285,13 +325,21 @@ export class EdgeViewRegistry {
 }
 
 // info 全局单例（供 edgeIpcBridge 上报与组/服务层引用）
+// info 跨块单例：主进程打包时 IPC 桥与 AI 运行时可能落在不同 chunk，模块级变量会各持一份副本，
+// info 导致「渲染端注册进 A 副本、agent 侧读 B 副本」的静默失联。挂到 globalThis 保证全应用唯一。
+const EDGE_REGISTRY_GLOBAL_KEY = '__yunaEdgeViewRegistry__' as const;
 let registryInstance: EdgeViewRegistry | null = null;
 
 // info 获取 EdgeViewRegistry 单例
 export function getEdgeViewRegistry(): EdgeViewRegistry {
-  if (!registryInstance) {
-    registryInstance = new EdgeViewRegistry();
+  if (registryInstance) {
+    return registryInstance;
   }
+  // info 优先复用其他 chunk 已创建的实例（globalThis 生命周期覆盖整个主进程）
+  const holder = globalThis as unknown as Record<string, unknown>;
+  const existing = holder[EDGE_REGISTRY_GLOBAL_KEY] as EdgeViewRegistry | undefined;
+  registryInstance = existing ?? new EdgeViewRegistry();
+  holder[EDGE_REGISTRY_GLOBAL_KEY] = registryInstance;
   return registryInstance;
 }
 
@@ -300,5 +348,7 @@ export function resetEdgeViewRegistry(): void {
   if (registryInstance) {
     registryInstance.dispose();
   }
+  // info 同步摘除 globalThis 挂载，避免下次 get 复用已 dispose 的实例
+  delete (globalThis as unknown as Record<string, unknown>)[EDGE_REGISTRY_GLOBAL_KEY];
   registryInstance = null;
 }

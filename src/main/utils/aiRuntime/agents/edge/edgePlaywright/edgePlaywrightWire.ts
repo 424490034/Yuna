@@ -29,6 +29,9 @@ export type EdgeNetworkConfigProvider = () => EdgeNetworkFilterConfig;
 let infrastructureConfigured = false;
 let serviceInstance: EdgePlaywrightService | undefined;
 let networkConfigProvider: EdgeNetworkConfigProvider = () => ({ allowed: [], denied: [], enabled: false });
+// info 共享网络过滤器（唯一实例热更新：设置变更时 update() 原地刷新，已建服务/Tab 引用同步生效）
+// info 始终存在；enabled=false 时放行一切（语义等价于不过滤，对齐 VS Code 默认行为）
+let sharedNetworkFilter: EdgeNetworkFilter | undefined;
 // info 会话安全配置缓存（按 Session 对象复用同一实例，避免重复注册 handler 覆盖信任/权限状态）
 const sessionConfigs = new Map<Electron.Session, EdgeSessionConfig>();
 // info 视图检查器实例（按 webContents.id 索引，供元素解析器按 viewId 取用）
@@ -42,6 +45,17 @@ let edgePreloadPath: string | undefined;
 // info @param provider 返回 allow/deny 列表的配置读取函数
 export function setEdgeNetworkConfigProvider(provider: EdgeNetworkConfigProvider): void {
   networkConfigProvider = provider;
+  // info 热更新：策略变更立即原地刷新共享过滤器，避免服务创建时快照滞后
+  sharedNetworkFilter?.update(networkConfigProvider());
+}
+
+// info 获取共享网络过滤器（惰性创建；全局唯一实例，供服务与工具层引用同一判定状态）
+// info @returns 网络过滤器实例
+export function getEdgeNetworkFilter(): EdgeNetworkFilter {
+  if (!sharedNetworkFilter) {
+    sharedNetworkFilter = new EdgeNetworkFilter(networkConfigProvider());
+  }
+  return sharedNetworkFilter;
 }
 
 // info 确保 preload 脚本文件已写入 userData（幂等；失败返回 undefined）
@@ -195,9 +209,16 @@ export function grantAgentAudience(conversationId: string, tabIds?: readonly str
   const registry = getEdgeViewRegistry();
   // info 会话隔离：仅向该会话应拥有的视图授予 audience，避免跨会话越权访问其他标签页
   const ids = tabIds && tabIds.length > 0 ? tabIds : [conversationId];
+  // info E2E 诊断：确认授予时的注册表可见性（注册视图总数与目标是否存在）
+  aiLogger.info(
+    `[grantAgentAudience] conv=${conversationId} ids=${ids.join(',')} registryViews=${registry.getAllViews().length}`,
+  );
   for (const tabId of ids) {
     if (registry.getWebContents(tabId)) {
       registry.setAudience(tabId, { type: 'agent', sessionId: conversationId });
+      aiLogger.info(`[grantAgentAudience] 已授予 ${tabId}`);
+    } else {
+      aiLogger.warn(`[grantAgentAudience] 注册表中未找到 ${tabId}，授予跳过`);
     }
   }
 }
@@ -208,13 +229,10 @@ export function getEdgePlaywrightService(): EdgePlaywrightService {
     configureEdgePlaywrightInfra();
   }
   if (!serviceInstance) {
-    const config = networkConfigProvider();
-    const networkFilter = config.enabled === false
-      ? undefined
-      : new EdgeNetworkFilter(config);
     serviceInstance = new EdgePlaywrightService({
       groupService: getEdgeViewGroupService(),
-      networkFilter,
+      // info 共享过滤器唯一实例：设置热更新经 update() 同步到所有已建 Tab
+      networkFilter: getEdgeNetworkFilter(),
       // info 截图换算三因子：visualViewportScale × zoomFactor × emulationScale（zoomFactor 在服务内取）
       screenshotScaleProvider: {
         getEmulationScale: (webContentsId) => getEdgeViewEmulationScale(webContentsId),
@@ -229,6 +247,7 @@ export function getEdgePlaywrightService(): EdgePlaywrightService {
 export function resetEdgePlaywrightWire(): void {
   infrastructureConfigured = false;
   serviceInstance = undefined;
+  sharedNetworkFilter = undefined;
   // info 逐个释放仿真器（移除拦截器）与清空会话安全内部状态（避免 handler 状态残留）
   for (const emulator of Array.from(emulators.values())) {
     emulator.dispose();

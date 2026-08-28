@@ -14,23 +14,36 @@ export interface EdgeNetworkFilterConfig {
 
 // info 网络过滤器：按 allow/deny 列表 + LRU 域名缓存判定 URL 是否允许
 export class EdgeNetworkFilter {
-  private readonly allowSet = new Set<string>();
-  private readonly denySet = new Set<string>();
-  private readonly enabled: boolean;
+  private allowSet = new Set<string>();
+  private denySet = new Set<string>();
+  private enabled: boolean;
 
   /** info LRU 缓存：url → 判定结果（Map 迭代序即访问序，最新在后） */
   private readonly cache = new Map<string, EdgeNetworkCheckResult>();
   private readonly cacheCapacity: number;
 
   constructor(config: EdgeNetworkFilterConfig, cacheCapacity = 256) {
-    for (const host of config.allowed) {
-      this.allowSet.add(host.toLowerCase());
-    }
-    for (const host of config.denied) {
-      this.denySet.add(host.toLowerCase());
-    }
-    this.enabled = config.enabled ?? true;
     this.cacheCapacity = cacheCapacity;
+    this.enabled = true;
+    this.update(config);
+  }
+
+  // info 热更新配置（原地重建列表并清缓存；复用同一实例使已建服务/Tab 引用同步生效）
+  // info @param config 最新的 allow/deny/enabled 配置
+  update(config: EdgeNetworkFilterConfig): void {
+    const allowSet = new Set<string>();
+    for (const host of config.allowed) {
+      allowSet.add(host.toLowerCase());
+    }
+    const denySet = new Set<string>();
+    for (const host of config.denied) {
+      denySet.add(host.toLowerCase());
+    }
+    this.allowSet = allowSet;
+    this.denySet = denySet;
+    this.enabled = config.enabled ?? true;
+    // info 列表变更后旧判定全部失效
+    this.cache.clear();
   }
 
   // info 判断 URL 是否允许访问（布尔形式）

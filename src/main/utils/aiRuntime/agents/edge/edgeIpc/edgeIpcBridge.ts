@@ -277,7 +277,18 @@ export class EdgeIpcBridge {
   /** 更新会话的 webview 真实 webContentsId（渲染进程确认 webview 就绪后调用） */
   updateWebviewWebContentsId(tabId: string, webContentsId: number): void {
     const mapping = this.sessionMappings.get(tabId);
-    if (!mapping) return;
+    // info 映射缺失时（如渲染端本地生成的 tabId 未走预分配）不再静默丢弃：
+    // info 模型可见性只依赖注册表（audience 授予后组可发现该视图），与 UI 会话映射解耦
+    if (!mapping) {
+      try {
+        getEdgeViewRegistry().registerView(tabId, webContentsId);
+      } catch (err) {
+        aiLogger.warn(
+          `[EdgeIpcBridge] 无映射视图注册失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      return;
+    }
 
     // info 新内核无 IIFE 注入缓存，无需 removeInjected（webview 重建无需清理）
 
