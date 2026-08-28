@@ -132,30 +132,33 @@ export async function writeConfigFilesHandler({
   let apiKeyValue = apiKey ?? '';
   let baseUrlValue = baseUrl ?? '';
   let modelValue = model ?? '';
+  // info 非网关直连时缓存的 provider 解析结果（凭证解析 / apiProtocol / fallbackModels 透传共用）
+  let directProvider: ResolvedProviderConfig | null = null;
   // info 空 key（含显式传空串）且带 providerId：一律走 provider 解析，避免 apiKey:'' 绕过空 key 拦截
+  // info 解析结果缓存到 directProvider，后续 apiProtocol/fallbackModels 透传复用，避免重复解析
   if ((!apiKey || apiKey === '') && providerId) {
-    const provider = await resolveProviderConfig(providerId);
-    if (!provider)
+    directProvider = await resolveProviderConfig(providerId);
+    if (!directProvider)
       return {
         data: {
           success: false,
           message: `未找到 Provider 配置: ${providerId}`,
         },
       };
-    if (!provider.apiKey)
+    if (!directProvider.apiKey)
       return {
         data: {
           success: false,
           message: `Provider ${providerId} 未配置 API Key`,
         },
       };
-    apiKeyValue = provider.apiKey;
-    baseUrlValue = provider.baseUrl ?? '';
+    apiKeyValue = directProvider.apiKey;
+    baseUrlValue = directProvider.baseUrl ?? '';
     // info detailed 模式（noPrimaryModel）跳过主模型回退，避免错误写入账户默认模型
     modelValue = noPrimaryModel
       ? ''
       : stripModelProviderPrefix(
-          model ?? provider.model ?? '',
+          model ?? directProvider.model ?? '',
           providerId,
         );
   }
@@ -221,9 +224,12 @@ export async function writeConfigFilesHandler({
         : `${providerId}:${modelValue}`
       : '';
     apiProtocol = provider.apiProtocol;
-  } else if (providerId) {
-    const provider = await resolveProviderConfig(providerId);
-    apiProtocol = provider?.apiProtocol;
+  } else if (providerId && !directProvider) {
+    // info 空 key 路径已缓存 provider 时直接复用，避免重复解析
+    directProvider = await resolveProviderConfig(providerId);
+    apiProtocol = directProvider?.apiProtocol;
+  } else if (providerId && directProvider) {
+    apiProtocol = directProvider.apiProtocol;
   }
 
   // info 读取磁盘已有配置（合并保留用户自定义内容，与 own-login/clear 分支一致）
@@ -247,6 +253,8 @@ export async function writeConfigFilesHandler({
         contextWindow: modelMeta?.contextWindow,
         supportsReasoning: modelMeta?.supportsReasoning,
         supportsImage: modelMeta?.supportsImage,
+        // info 供应商多模型列表（非网关直连时透传，OpenCode/Pi builder 展开写入）
+        fallbackModels: !gateway ? directProvider?.fallbackModels : undefined,
       },
       apiProtocol: apiProtocol ?? undefined,
       configBlob: config,

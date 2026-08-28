@@ -212,6 +212,7 @@ export function ProvidersSettings() {
     options?: {
       baseUrl?: string;
       model?: string;
+      fallbackModels?: string[];
       authMode?: ProviderAccount['authMode'];
       apiProtocol?: ProviderAccount['apiProtocol'];
       headers?: Record<string, string>;
@@ -239,6 +240,7 @@ export function ProvidersSettings() {
             apiProtocol: options?.apiProtocol,
             headers: options?.headers,
             model: options?.model,
+            fallbackModels: options?.fallbackModels,
             metadata: options?.metadata,
             enabled: true,
             isDefault: false,
@@ -799,29 +801,41 @@ function ProviderCard({
                   </>
                 )}
               </span>
-              {((account.fallbackModels?.length ?? 0) > 0 ||
-                (account.fallbackAccountIds?.length ?? 0) > 0) && (
+              {(account.fallbackModels?.length ?? 0) > 0 && (
                 <>
                   <span className="w-1 h-1 rounded-full bg-muted-foreground" />
                   <span
                     className="truncate max-w-[150px] text-foreground font-medium"
-                    title="备用方案"
+                    title="多模型"
+                  >
+                    模型数:{' '}
+                    {
+                      normalizeFallbackModels([
+                        account.model ?? '',
+                        ...(account.fallbackModels ?? []),
+                      ]).length
+                    }
+                  </span>
+                </>
+              )}
+              {(account.fallbackAccountIds?.length ?? 0) > 0 && (
+                <>
+                  <span className="w-1 h-1 rounded-full bg-muted-foreground" />
+                  <span
+                    className="truncate max-w-[150px] text-foreground font-medium"
+                    title="备用提供商"
                   >
                     备用:{' '}
-                    {[
-                      ...normalizeFallbackModels(account.fallbackModels),
-                      ...normalizeFallbackProviderIds(
-                        account.fallbackAccountIds,
+                    {normalizeFallbackProviderIds(account.fallbackAccountIds)
+                      .map(
+                        (fallbackId) =>
+                          allProviders.find(
+                            (candidate) =>
+                              candidate.account.id === fallbackId,
+                          )?.account.label,
                       )
-                        .map(
-                          (fallbackId) =>
-                            allProviders.find(
-                              (candidate) =>
-                                candidate.account.id === fallbackId,
-                            )?.account.label,
-                        )
-                        .filter(Boolean),
-                    ].join(', ')}
+                      .filter(Boolean)
+                      .join(', ')}
                   </span>
                 </>
               )}
@@ -1060,13 +1074,34 @@ function ProviderCard({
               className="rounded border-border text-blue-500 focus:ring-blue-500/50"
             />
           </label>
+          {/* 多模型配置区块：主模型 + 模型列表显式展示，备用提供商保留折叠 */}
           <div className="space-y-3">
+            <p className={currentSectionLabelClasses}>多模型配置</p>
+            <div className="space-y-1.5">
+              <Label htmlFor="providerModelsList" className={currentLabelClasses}>
+                模型列表
+              </Label>
+              <textarea
+                id="providerModelsList"
+                value={fallbackModelsText}
+                onChange={(e) => setFallbackModelsText(e.target.value)}
+                placeholder={'每行一个模型 ID（可选）'}
+                className={
+                  isDefault
+                    ? 'min-h-24 w-full rounded-xl border border-border bg-white dark:bg-card px-3 py-2 text-[13px] font-mono outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 shadow-sm'
+                    : 'min-h-24 w-full rounded-xl border border-border bg-muted px-3 py-2 text-[13px] font-mono outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 focus-visible:border-blue-500 shadow-sm transition-all text-foreground placeholder:text-foreground/40'
+                }
+              />
+              <p className="text-[12px] text-muted-foreground">
+                该供应商账户可用的全部模型，全部会出现在模型选择器中；与上方主模型 ID 合并去重
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => setShowFallback(!showFallback)}
               className="flex items-center justify-between w-full text-[14px] font-bold text-foreground/80 hover:text-foreground transition-colors"
             >
-              <span>备用方案</span>
+              <span>备用提供商</span>
               <DownOutlined
                 style={{ fontSize: 16 }}
                 className={cn(
@@ -1076,64 +1111,46 @@ function ProviderCard({
               />
             </button>
             {showFallback && (
-              <div className="space-y-3 pt-2">
-                <div className="space-y-1.5">
-                  <Label className={currentLabelClasses}>备用模型 ID</Label>
-                  <textarea
-                    value={fallbackModelsText}
-                    onChange={(e) => setFallbackModelsText(e.target.value)}
-                    placeholder="每行一个模型 ID"
-                    className={
-                      isDefault
-                        ? 'min-h-24 w-full rounded-xl border border-border bg-white dark:bg-card px-3 py-2 text-[13px] font-mono outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 shadow-sm'
-                        : 'min-h-24 w-full rounded-xl border border-border bg-muted px-3 py-2 text-[13px] font-mono outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 focus-visible:border-blue-500 shadow-sm transition-all text-foreground placeholder:text-foreground/40'
-                    }
-                  />
-                  <p className="text-[12px] text-muted-foreground">
-                    当主模型不可用时使用的备用模型
+              <div className="space-y-2 pt-1">
+                <Label className={currentLabelClasses}>备用提供商</Label>
+                {fallbackOptions.length === 0 ? (
+                  <p className="text-[13px] text-muted-foreground">
+                    无可用备用提供商
                   </p>
-                </div>
-                <div className="space-y-2 pt-1">
-                  <Label className={currentLabelClasses}>备用提供商</Label>
-                  {fallbackOptions.length === 0 ? (
-                    <p className="text-[13px] text-muted-foreground">
-                      无可用备用提供商
-                    </p>
-                  ) : (
-                    <div
-                      className={cn(
-                        'space-y-2 rounded-xl border border-border p-3 shadow-sm',
-                        isDefault ? 'bg-white dark:bg-card' : 'bg-muted',
-                      )}
-                    >
-                      {fallbackOptions.map((candidate) => (
-                        <label
-                          key={candidate.account.id}
-                          className="flex items-center gap-3 text-[13px] cursor-pointer group/label"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={fallbackProviderIds.includes(
-                              candidate.account.id,
-                            )}
-                            onChange={() =>
-                              toggleFallbackProvider(candidate.account.id)
-                            }
-                            className="rounded border-border text-blue-500 focus:ring-blue-500/50"
-                          />
-                          <span className="font-medium group-hover/label:text-blue-500 transition-colors">
-                            {candidate.account.label}
-                          </span>
-                          <span className="text-[12px] text-muted-foreground">
-                            {candidate.account.model ||
-                              candidate.vendor?.name ||
-                              candidate.account.vendorId}
-                          </span>
-                        </label>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                ) : (
+                  <div
+                    className={cn(
+                      'space-y-2 rounded-xl border border-border p-3 shadow-sm',
+                      isDefault ? 'bg-white dark:bg-card' : 'bg-muted',
+                    )}
+                  >
+                    {fallbackOptions.map((candidate) => (
+                      <label
+                        key={candidate.account.id}
+                        className="flex items-center gap-3 text-[13px] cursor-pointer group/label"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={fallbackProviderIds.includes(
+                            candidate.account.id,
+                          )}
+                          onChange={() =>
+                            toggleFallbackProvider(candidate.account.id)
+                          }
+                          className="rounded border-border text-blue-500 focus:ring-blue-500/50"
+                        />
+                        <span className="font-medium group-hover/label:text-blue-500 transition-colors">
+                          {candidate.account.label}
+                        </span>
+                        <span className="text-[12px] text-muted-foreground">
+                          {candidate.account.model ||
+                            candidate.vendor?.name ||
+                            candidate.account.vendorId}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1296,6 +1313,7 @@ interface AddProviderDialogProps {
     options?: {
       baseUrl?: string;
       model?: string;
+      fallbackModels?: string[];
       authMode?: ProviderAccount['authMode'];
       apiProtocol?: ProviderAccount['apiProtocol'];
       headers?: Record<string, string>;
@@ -1337,6 +1355,8 @@ function AddProviderDialog({
   const [apiKey, setApiKey] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
   const [modelId, setModelId] = useState('');
+  /* 多模型列表（每行一个模型 ID，复用 fallbackModels 存储） */
+  const [modelsText, setModelsText] = useState('');
   const [apiProtocol, setApiProtocol] =
     useState<ProviderAccount['apiProtocol']>('openai-completions');
   const [showAdvancedConfig, setShowAdvancedConfig] = useState(false);
@@ -1720,6 +1740,8 @@ function AddProviderDialog({
             modelId,
             devModeUnlocked,
           ),
+          /* 多模型列表：每行一个模型 ID，与主模型在运行时合并去重 */
+          fallbackModels: normalizeFallbackModels(modelsText.split('\n')),
           authMode: useOAuthFlow
             ? preferredOAuthMode || 'oauth_device'
             : selectedType === 'ollama'
@@ -1768,6 +1790,7 @@ function AddProviderDialog({
                 setName(type.id === 'custom' ? '自定义' : type.name);
                 setBaseUrl(type.defaultBaseUrl || '');
                 setModelId(type.defaultModelId || '');
+                setModelsText('');
                 setUserAgent('');
                 setHideOAuth(false);
                 setShowAdvancedConfig(false);
@@ -1822,6 +1845,7 @@ function AddProviderDialog({
                   setValidationError(null);
                   setBaseUrl('');
                   setModelId('');
+                  setModelsText('');
                   setUserAgent('');
                   setHideOAuth(false);
                   setShowAdvancedConfig(false);
@@ -2034,6 +2058,22 @@ function AddProviderDialog({
                 />
               </div>
             )}
+            {/* 多模型配置区块：该供应商账户可配置多个模型，复用 fallbackModels 存储 */}
+            <div className="space-y-2.5">
+              <Label htmlFor="modelsList" className={labelClasses}>
+                多模型配置
+              </Label>
+              <textarea
+                id="modelsList"
+                value={modelsText}
+                onChange={(e) => setModelsText(e.target.value)}
+                placeholder={'每行一个模型 ID（可选）\n示例:\nmodel-a\nmodel-b'}
+                className="min-h-24 w-full rounded-xl border border-border bg-muted px-3 py-2 text-[13px] font-mono outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 focus-visible:border-blue-500 shadow-sm transition-all text-foreground placeholder:text-foreground/40"
+              />
+              <p className="text-[12px] text-muted-foreground">
+                该供应商账户可用的全部模型，全部会出现在模型选择器中{showModelIdField ? '；与上方模型 ID 合并去重' : ''}
+              </p>
+            </div>
             {codePlanPreset && (
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">

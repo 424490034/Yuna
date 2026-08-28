@@ -137,10 +137,21 @@ export function buildOpenCodeFiles(
         name: key,
         options: buildOpenCodeProviderOptions(resolved),
         // info 模型元数据：展示名回退 id，contextWindow 有效时写 limit.context，推理模型按协议写 options
+        // info 多模型展开：主模型携带模型目录元数据，备用模型按主模型能力兜底（同一供应商账户共用元数据）
         models: {
           [resolved.model]: buildOpenCodeModelConfig(
             resolved,
             apiProtocol ?? preset.modelProtocol ?? undefined,
+          ),
+          ...Object.fromEntries(
+            (resolved.fallbackModels ?? []).map((fallbackModel) => [
+              fallbackModel,
+              // info 备用模型清空 modelLabel，name 回退裸模型 id，避免与主模型同名无法区分
+              buildOpenCodeModelConfig(
+                { ...resolved, model: fallbackModel, modelLabel: undefined },
+                apiProtocol ?? preset.modelProtocol ?? undefined,
+              ),
+            ]),
           ),
         },
       },

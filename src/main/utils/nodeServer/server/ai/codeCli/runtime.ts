@@ -124,6 +124,18 @@ export async function resolveProviderConfig(
     }
     if (!account) return null;
     const apiKey = await getApiKey(account.id);
+    // info 供应商多模型列表：去前缀去重并排除主模型，供 OpenCode/Pi builder 展开写入
+    const primaryModel = stripModelProviderPrefix(
+      account.model ?? '',
+      account.id,
+    );
+    const fallbackModels = Array.from(
+      new Set(
+        (account.fallbackModels ?? [])
+          .map((raw) => stripModelProviderPrefix(raw.trim(), account.id))
+          .filter((raw) => raw && raw !== primaryModel),
+      ),
+    );
     return {
       apiKey: apiKey || null,
       baseUrl: account.baseUrl || null,
@@ -131,6 +143,7 @@ export async function resolveProviderConfig(
       providerName: account.label || account.id,
       apiProtocol: account.apiProtocol,
       headers: account.headers ?? undefined,
+      fallbackModels,
     };
   } catch (error) {
     // info P2-4: 解析失败不能只吞错 — 记录错误便于排查 provider 配置/存储异常

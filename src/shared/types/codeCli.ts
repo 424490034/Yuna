@@ -422,4 +422,6 @@ export interface ResolvedProviderConfig {
   apiProtocol?: 'openai-completions' | 'openai-responses' | 'anthropic-messages' | 'google-gemini';
   // info 供应商自定义请求头（OpenCode options.headers 透传用）
   headers?: Record<string, string>;
+  // info 供应商配置的备用模型列表（OpenCode/Pi 多模型写入展开用，裸模型 id 已去前缀去重）
+  fallbackModels?: string[];
 }

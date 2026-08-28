@@ -365,6 +365,39 @@ describe('buildConfigFiles', () => {
     expect(model.options).toEqual({ thinking: { budgetTokens: 10000, type: 'enabled' } });
   });
 
+  it('opencode 多模型展开：models 映射写入主模型 + 全部备用模型', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
+      providerName: 'openai',
+      resolved: {
+        apiKey: 'sk-open',
+        baseUrl: 'https://api.example.com/v1',
+        model: 'gpt-5',
+        modelLabel: 'GPT-5',
+        fallbackModels: ['gpt-5-mini', 'o3-mini'],
+      },
+    });
+    const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
+    const models = obj.provider['cherry-openai'].models;
+    expect(Object.keys(models).sort()).toEqual(['gpt-5', 'gpt-5-mini', 'o3-mini']);
+    // info 主模型携带展示名，备用模型 name 回退裸 id 避免同名无法区分
+    expect(models['gpt-5'].name).toBe('GPT-5');
+    expect(models['gpt-5-mini'].name).toBe('gpt-5-mini');
+    expect(models['o3-mini'].name).toBe('o3-mini');
+    // info 顶层 model 仍指向主模型，默认启动行为不变
+    expect(obj.model).toBe('cherry-openai/gpt-5');
+  });
+
+  it('opencode 未配置 fallbackModels 时仅写主模型（行为不回归）', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
+      providerName: 'openai',
+      resolved: { apiKey: 'sk-open', baseUrl: 'https://api.example.com/v1', model: 'gpt-5' },
+    });
+    const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
+    expect(Object.keys(obj.provider['cherry-openai'].models)).toEqual(['gpt-5']);
+  });
+
   it('opencode 推理模型按 openai 协议写 reasoningEffort options', () => {
     const files = buildConfigFiles({
       preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
@@ -555,6 +588,37 @@ describe('buildConfigFiles', () => {
     expect(model.contextWindow).toBe(1048576);
     expect(model.reasoning).toBe(true);
     expect(models.providers['cherry-gemini'].api).toBe('google-generative-ai');
+  });
+
+  it('pi 多模型展开：models 数组主模型置首 + 全部备用模型，defaultModel 仍为主模型', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.PI]!,
+      providerName: 'pi',
+      resolved: {
+        apiKey: 'sk-pi',
+        baseUrl: 'https://api.example.com/v1',
+        model: 'pi-mini',
+        fallbackModels: ['pi-flash', 'pi-pro'],
+      },
+    });
+    const models = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
+    const modelIds = models.providers['cherry-pi'].models.map(
+      (model: { id: string }) => model.id,
+    );
+    expect(modelIds).toEqual(['pi-mini', 'pi-flash', 'pi-pro']);
+    const settings = JSON.parse(contentOf(files[1] as CliConfigWriteFile));
+    expect(settings.defaultModel).toBe('pi-mini');
+  });
+
+  it('pi 未配置 fallbackModels 时仅写主模型（行为不回归）', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.PI]!,
+      providerName: 'pi',
+      resolved: { apiKey: 'sk-pi', baseUrl: 'https://api.example.com/v1', model: 'pi-mini' },
+    });
+    const models = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
+    expect(models.providers['cherry-pi'].models).toHaveLength(1);
+    expect(models.providers['cherry-pi'].models[0].id).toBe('pi-mini');
   });
 
   it('gemini 保留用户手动配置的非可写受管键（preferredEditor 等）', () => {

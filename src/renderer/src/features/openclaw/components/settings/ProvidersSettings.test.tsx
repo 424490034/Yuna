@@ -175,6 +175,30 @@ describe('ProvidersSettings - ProviderCard 编辑模式', () => {
     expect(modelIdInput).toBeEnabled();
   });
 
+  it('编辑模式下显示多模型配置区块且模型列表可直接编辑', async () => {
+    render(<ProvidersSettings />);
+
+    // info 等待组件渲染完成
+    expect(screen.getByText('Test Provider')).toBeInTheDocument();
+
+    // info 点击编辑按钮进入编辑模式
+    const editButton = screen.getByTitle('编辑密钥');
+    fireEvent.click(editButton);
+
+    // info 验证多模型配置区块标题出现
+    expect(screen.getByText('多模型配置')).toBeInTheDocument();
+
+    // info 验证模型列表 textarea 出现且可直接编辑（无需展开折叠面板）
+    const modelsTextarea = screen.getByLabelText(/模型列表/);
+    expect(modelsTextarea).toBeInTheDocument();
+    expect(modelsTextarea).toBeEnabled();
+
+    // info 验证占位符文案
+    expect(
+      screen.getByPlaceholderText('每行一个模型 ID（可选）'),
+    ).toBeInTheDocument();
+  });
+
   it('非编辑模式下 model ID 输入框不存在（即不为 disabled）', () => {
     render(<ProvidersSettings />);
 

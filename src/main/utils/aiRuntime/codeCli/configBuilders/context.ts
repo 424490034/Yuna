@@ -28,6 +28,8 @@ export interface BuildConfigContext {
     supportsImage?: boolean;
     // info 供应商自定义请求头（OpenCode 供应商 options.headers 数据源，网关转发时可选注入）
     headers?: Record<string, string | string[] | undefined>;
+    // info 供应商配置的备用模型列表（OpenCode/Pi 多模型展开写入；裸模型 id 已去前缀去重且不含主模型）
+    fallbackModels?: string[];
   };
   // info 供应商协议：OpenCode npm 包 / Pi api 类型按此推导（缺省按 openai-completions 处理）
   apiProtocol?:

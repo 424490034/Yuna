@@ -44,6 +44,7 @@ export function buildPiFiles(
         // info 供应商自定义请求头（string 值过滤后非空才写）
         ...(Object.keys(providerHeaders).length > 0 ? { headers: providerHeaders } : {}),
         // info 模型元数据：展示名回退 id，推理能力按模型目录标记，contextWindow 有效时写入
+        // info 多模型展开：主模型置首并携带模型目录元数据，备用模型复用同一份账户级元数据
         models: [
           {
             id: resolved.model,
@@ -56,6 +57,17 @@ export function buildPiFiles(
               ? { contextWindow: resolved.contextWindow }
               : {}),
           },
+          ...(resolved.fallbackModels ?? []).map((fallbackModel) => ({
+            id: fallbackModel,
+            name: fallbackModel,
+            reasoning: resolved.supportsReasoning === true,
+            input:
+              resolved.supportsImage === true ? ['text', 'image'] : ['text'],
+            ...(typeof resolved.contextWindow === 'number' &&
+            resolved.contextWindow > 0
+              ? { contextWindow: resolved.contextWindow }
+              : {}),
+          })),
         ],
       },
     },
