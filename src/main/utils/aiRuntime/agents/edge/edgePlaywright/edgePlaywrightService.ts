@@ -20,6 +20,7 @@ import {
   isEdgeCdpRequest,
 } from './types';
 import { PlaywrightTab, DialogInterruptedError } from './playwrightTab';
+import { formatSummary } from './tools/types';
 
 // info 会话不活动清理周期（30 分钟无动作则销毁）
 const SESSION_INACTIVITY_MS = 30 * 60_000;
@@ -382,37 +383,11 @@ class EdgePlaywrightSession {
     };
   }
 
-  // info 格式化概要为纯文本（注入 ai 快照或网络拦截提示）
-  private _formatSummary(result: EdgeSummaryResult): string {
-    const lines: string[] = [];
-    if (result.networkPolicyError) {
-      lines.push(`[Network policy] ${result.networkPolicyError}`);
-      return lines.join('\n');
-    }
-    lines.push(`Title: ${result.title}`);
-    lines.push(`URL: ${result.url}`);
-    if (result.activeDialog) {
-      lines.push(`Active dialog: ${result.activeDialog}`);
-    }
-    if (result.fileChooserActive) {
-      lines.push(`File chooser is active`);
-    }
-    lines.push(`Console errors (${result.events.consoleErrors.length}): ${result.events.consoleErrors.join(' | ')}`);
-    lines.push(`Console warnings: ${result.events.consoleWarnings.join(' | ')}`);
-    lines.push(`Page errors: ${result.events.pageErrors.join(' | ')}`);
-    lines.push(`Failed requests: ${result.events.failedRequests.join(' | ')}`);
-    if (result.ariaSnapshot) {
-      lines.push('--- ARIA snapshot ---');
-      lines.push(result.ariaSnapshot);
-    }
-    return lines.join('\n');
-  }
-
   // info 安全获取概要：视图不存在等异常时降级为提示文本，不向调用方抛错
   // info 场景：工具执行失败后仍需返回 error+summary 结构化结果，概要缺失不应掩盖原始错误
   private async _summarySafe(viewId: string): Promise<string> {
     try {
-      return this._formatSummary(await this.getSummary(viewId));
+      return formatSummary(await this.getSummary(viewId));
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       return `(无法获取页面概要: ${reason})`;
@@ -535,7 +510,7 @@ class EdgePlaywrightSession {
       throw new Error(`Failed to reply to dialog on view ${viewId}`);
     }
     await tab.replyToDialog(accept, promptText);
-    return this._formatSummary(await tab.getSummary());
+    return formatSummary(await tab.getSummary());
   }
 
   // info 应答文件选择器：向活动文件选择器注入文件路径列表
@@ -546,7 +521,7 @@ class EdgePlaywrightSession {
       throw new Error(`Failed to reply to file chooser on view ${viewId}`);
     }
     await tab.replyToFileChooser(files);
-    return this._formatSummary(await tab.getSummary());
+    return formatSummary(await tab.getSummary());
   }
 
   // info 捕获视图截图（对齐 VS Code：优先 webContents.capturePage，未注册时回退 Playwright）

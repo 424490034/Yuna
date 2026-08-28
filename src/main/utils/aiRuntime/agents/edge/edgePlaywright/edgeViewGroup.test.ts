@@ -136,6 +136,24 @@ describe('EdgeViewGroup', () => {
     expect((messages[0] as EdgeCdpResponse).error).toMatchObject({ code: -32601 });
   });
 
+  test('Target.setDiscoverTargets 浏览器级静默接受（对齐 VS Code ensureAttached）', async () => {
+    const { group } = createGroup(['tab-1']);
+    await group.addView('tab-1');
+    const messages: Array<EdgeCdpResponse | EdgeCdpEventMessage> = [];
+    group.onCDPMessage((message) => messages.push(message));
+
+    group.sendCDPMessage({
+      id: 5,
+      method: 'Target.setDiscoverTargets',
+      params: { discover: true },
+    });
+    await flush();
+
+    const response = messages.find((m) => (m as EdgeCdpResponse).id === 5) as EdgeCdpResponse;
+    expect(response.error).toBeUndefined();
+    expect(response.result).toEqual({});
+  });
+
   test('sendCDPMessage 捕获 _dispatch 异常并记录日志（fire-and-forget 修复）', async () => {
     const { group } = createGroup([]);
     const warnSpy = jest.spyOn(aiLogger, 'warn').mockImplementation(() => undefined);

@@ -10,6 +10,7 @@ import {
   EdgeSummaryResult,
   EDGE_NETWORK_DENIED,
 } from '../types';
+import { refToSelector } from '../elementContext';
 
 // info Playwright 服务最小面（工具层可见的公开方法）
 export interface EdgePlaywrightServiceLike {
@@ -53,13 +54,13 @@ export interface EdgeBrowserToolDeps {
   readonly listViews?: () => EdgeBrowserViewLike[];
 }
 
-// info 把 aria-ref 或 CSS 选择器折叠为工具可用的内部选择器
+// info 把 aria-ref 或 CSS 选择器折叠为工具可用的内部选择器（ref 复用 refToSelector 单一实现）
 // info @param ref aria-ref（优先）
 // info @param selector CSS 选择器
 // info @returns 最终选择器，两者均无返回 undefined
 export function elementSelector(ref?: string, selector?: string): string | undefined {
   if (ref) {
-    return `[aria-ref="${ref.replace(/"/g, '\\"')}"]`;
+    return refToSelector(ref);
   }
   return selector;
 }
@@ -229,7 +230,7 @@ export function assertElementLocated(selector: string | undefined): void {
   }
 }
 
-// info 把 EdgeSummaryResult 格式化为面向模型的纯文本（对齐服务层 _formatSummary）
+// info 把 EdgeSummaryResult 格式化为面向模型的纯文本（服务层 _formatSummary 也复用此实现）
 export function formatSummary(summary: EdgeSummaryResult): string {
   const lines: string[] = [];
   if (summary.networkPolicyError) {
@@ -247,6 +248,7 @@ export function formatSummary(summary: EdgeSummaryResult): string {
   lines.push(`Console errors (${summary.events.consoleErrors.length}): ${summary.events.consoleErrors.join(' | ')}`);
   lines.push(`Console warnings: ${summary.events.consoleWarnings.join(' | ')}`);
   lines.push(`Page errors: ${summary.events.pageErrors.join(' | ')}`);
+  lines.push(`Failed requests: ${summary.events.failedRequests.join(' | ')}`);
   if (summary.ariaSnapshot) {
     lines.push('--- ARIA snapshot ---\n' + summary.ariaSnapshot);
   }

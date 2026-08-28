@@ -421,6 +421,11 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
         setImmediate(() => this._emitSyntheticAttached());
         return;
       }
+      if (method === 'Target.setDiscoverTargets') {
+        // info Electron 无浏览器级目标发现：静默接受，目标由组按视图协调（对齐 VS Code ensureAttached）
+        this._emit({ id: message.id, result: {}, sessionId: message.sessionId });
+        return;
+      }
       if (method === 'Target.getTargetInfo') {
         const targetId = String((params as { targetId?: unknown }).targetId ?? '');
         const target = targetId ? this.viewTargets.get(targetId) : this._firstTarget();
