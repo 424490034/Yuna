@@ -57,6 +57,21 @@ function resolveBaseUrlWithFallback(
   return 'https://api.openai.com/v1';
 }
 
+// info Anthropic baseURL 规范化：@ai-sdk/anthropic 在 baseURL 后拼 /messages，
+// info baseURL 必须含版本段（官方为 https://api.anthropic.com/v1）；裸域名会打到
+// info 网关 SPA 首页得到 200+HTML，SDK 表现为流立即结束且无 finish chunk（静默失败）
+function resolveAnthropicBaseUrl(
+  baseUrl: string | undefined,
+  vendorId: string,
+): string {
+  const resolved = resolveBaseUrlWithFallback(baseUrl, vendorId);
+  const trimmed = resolved.replace(/\/+$/, '');
+  // info 已含版本段（/v1、/v1beta 等）或显式 /messages 路径 → 原样保留
+  if (/\/v\d+([a-z.]*)?(\/|$)/.test(trimmed)) return trimmed;
+  if (/\/messages(\/|$)/.test(trimmed)) return trimmed;
+  return `${trimmed}/v1`;
+}
+
 // info EmbeddingModel 联合类型
 type AnyEmbeddingModel = EmbeddingModelV2<string> | EmbeddingModelV3;
 
@@ -74,10 +89,37 @@ export function createLanguageModel(
 
   switch (apiProtocol) {
     case 'anthropic-messages': {
+      const resolvedBaseUrl = resolveAnthropicBaseUrl(baseUrl, vendorId);
+      // info 调试开关：YUNA_DEBUG_ANTHROPIC_FETCH=1 时包装 fetch，dump 4xx 响应对应的请求体
+      // info 用于定位网关 400（如 missing *.text 参数）的具体消息 block 形态；生产默认关闭零开销
+      // info Bun 类型污染全局 fetch（preconnect 缺失），用宽松签名 + 断言绕开
+      const debugFetch =
+        process.env.YUNA_DEBUG_ANTHROPIC_FETCH === '1'
+          ? (async (input: string | URL | globalThis.Request, init?: RequestInit): Promise<Response> => {
+              const res = await fetch(input, init);
+              if (!res.ok) {
+                const bodyText = typeof init?.body === 'string' ? init.body : '';
+                const messages = (() => {
+                  try {
+                    const parsed = JSON.parse(bodyText) as { messages?: unknown[] };
+                    return parsed.messages ?? [];
+                  } catch {
+                    return [];
+                  }
+                })();
+                aiLogger.error(
+                  `[modelFactory][anthropic-debug] HTTP ${res.status} url=${String(input)}\n` +
+                    `messagesDump=${JSON.stringify(messages, null, 2).slice(0, 8000)}`,
+                );
+              }
+              return res;
+            }) as unknown as typeof fetch
+          : undefined;
       const anthropic = createAnthropic({
         apiKey,
-        baseURL: baseUrl || undefined,
+        baseURL: resolvedBaseUrl,
         headers,
+        ...(debugFetch ? { fetch: debugFetch } : {}),
       });
       return anthropic(modelId) as unknown as LanguageModelV3;
     }

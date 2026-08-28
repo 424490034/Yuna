@@ -184,13 +184,19 @@ export class ProviderService {
             const nextModel = shouldSyncSelectedModel
               ? syncedAccount.model
               : kept.model;
+            // info 协议同步：openclaw.json 声明了 api 且与 store 不一致时以声明为准
+            // info （修复历史 seed 丢协议的存量数据；未声明时保留 store 现值不动）
+            const nextApiProtocol =
+              syncedAccount.apiProtocol ?? kept.apiProtocol;
             const shouldSyncModelState =
               kept.model !== nextModel ||
+              kept.apiProtocol !== nextApiProtocol ||
               !providerMetadataEquals(kept.metadata, nextMetadata);
             if (shouldSyncModelState) {
               kept = {
                 ...kept,
                 model: nextModel,
+                apiProtocol: nextApiProtocol,
                 metadata: nextMetadata,
                 updatedAt: new Date().toISOString(),
               };
@@ -224,13 +230,18 @@ export class ProviderService {
               const nextModel = shouldSyncSelectedModel
                 ? account.model
                 : existingAccount.model;
+              // info 协议同步：openclaw.json 声明了 api 且与 store 不一致时以声明为准
+              const nextApiProtocol =
+                account.apiProtocol ?? existingAccount.apiProtocol;
               const shouldSyncModelState =
                 existingAccount.model !== nextModel ||
+                existingAccount.apiProtocol !== nextApiProtocol ||
                 !providerMetadataEquals(existingAccount.metadata, nextMetadata);
               if (shouldSyncModelState) {
                 const updated: ProviderAccount = {
                   ...existingAccount,
                   model: nextModel,
+                  apiProtocol: nextApiProtocol,
                   metadata: nextMetadata,
                   updatedAt: new Date().toISOString(),
                 };
@@ -306,6 +317,20 @@ export class ProviderService {
           ? entry.baseUrl
           : definition?.providerConfig?.baseUrl;
 
+      // info 从 openclaw.json 的 api 字段恢复协议声明（custom/ollama 等无内置定义的供应商
+      // info 唯一协议来源就是 entry.api；丢弃会导致 resolve 阶段兜底成 openai-completions，
+      // info 使声明 anthropic-messages 的裸域名账户被错误路由到 chat/completions 端点）
+      const KNOWN_PROTOCOLS: readonly string[] = [
+        'openai-completions',
+        'openai-responses',
+        'anthropic-messages',
+        'google-gemini',
+      ];
+      const entryApi =
+        typeof entry.api === 'string' && KNOWN_PROTOCOLS.includes(entry.api)
+          ? (entry.api as ProviderAccount['apiProtocol'])
+          : undefined;
+
       // info 从 openclaw.json 的 models 数组解析自定义模型列表
       // info 剥离 provider 前缀（如 "zai/GLM-5V-Turbo" → "GLM-5V-Turbo"），避免累积前缀
       const modelPrefix = `${key}/`;
@@ -345,7 +370,8 @@ export class ProviderService {
         label: definition?.name ?? key.charAt(0).toUpperCase() + key.slice(1),
         authMode: definition?.defaultAuthMode ?? 'api_key',
         baseUrl,
-        apiProtocol: definition?.providerConfig?.api,
+        // info 协议优先取 openclaw.json 显式声明，缺省时回退厂商定义模板
+        apiProtocol: entryApi ?? definition?.providerConfig?.api,
         headers:
           entry.headers && typeof entry.headers === 'object'
             ? (entry.headers as Record<string, string>)

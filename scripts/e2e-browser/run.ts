@@ -24,9 +24,13 @@ const args = process.argv.slice(2);
 const includeL2 = args.includes('--l2');
 const noLaunch = args.includes('--no-launch');
 const keepApp = args.includes('--keep-app');
-// info 用例过滤：E2E_CASES=C01,C07 仅跑指定用例（调试期快速迭代）
+// info 用例过滤：E2E_CASES=C01,C07 仅跑指定 L1 用例（调试期快速迭代）
 const caseFilter = process.env.E2E_CASES
   ? new Set(process.env.E2E_CASES.split(',').map((s) => s.trim()))
+  : null;
+// info L2 用例过滤：E2E_L2_CASES=R4 仅跑指定真实模型用例（调试期快速迭代）
+const l2CaseFilter = process.env.E2E_L2_CASES
+  ? new Set(process.env.E2E_L2_CASES.split(',').map((s) => s.trim()))
   : null;
 
 // info 产物目录（报告 + 截图证据，不入库）
@@ -135,6 +139,7 @@ async function main(): Promise<number> {
       }
       console.log(`[e2e] L2 真实模型账户=${realAccount.id} (${realAccount.label ?? ''} ${realAccount.model ?? ''})`);
       for (const def of buildL2Cases()) {
+        if (l2CaseFilter && !l2CaseFilter.has(def.id)) continue;
         process.stdout.write(`[e2e][L2] ${def.id} ${def.name} ... `);
         resetMockAndState();
         const r = await runL2Case(ctx, def, realAccount.id);

@@ -70,6 +70,27 @@ export function buildL2Cases(): L2Case[] {
       },
       softKeywords: ['A', 'B', 'C'],
     },
+    {
+      id: 'R4',
+      name: '真实模型 · 真实网页百度搜索并总结',
+      message: `打开 https://www.baidu.com，在搜索框输入 "Edge浏览器 E2E测试" 并点击"百度一下"按钮进行搜索。` +
+        `等待搜索结果加载后，读取结果页并总结前 3 条搜索结果的标题，每条一行。`,
+      hard: async (a, ctx, baseline, topicId) => {
+        const dump = await waitQuiet(ctx, baseline, topicId, 420000);
+        // info 硬断言 1：发生了导航（真实网页打开）
+        const navCount = (dump.match(/page_navigate_page/g) ?? []).length
+          + (dump.match(/page_open_page/g) ?? []).length;
+        a.that(navCount >= 1, `应至少打开/导航 1 次（真实网页），实际工具调用计数=${navCount}`);
+        // info 硬断言 2：发生了输入操作（搜索词输入）
+        a.that(dump.includes('page_type_in_page'), '应存在 page_type_in_page 输入工具调用');
+        // info 硬断言 3：最终回答包含搜索结果特征（百度结果页标题/链接或总结文本）
+        a.that(
+          /百度|baidu|搜索结果|Edge/i.test(dump),
+          '最终回答应包含搜索相关内容（百度/搜索结果关键词）',
+        );
+      },
+      softKeywords: ['总结', '标题'],
+    },
   ];
 }
 
