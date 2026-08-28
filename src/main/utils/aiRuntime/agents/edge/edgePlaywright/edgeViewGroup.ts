@@ -580,7 +580,11 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
     const type = String(params.type ?? '');
     const key = String(params.key ?? params.text ?? '');
     const code = String(params.code ?? '');
-    const keyCode = Number(params.windowsVirtualKeyCode ?? params.keyCode ?? 0);
+    // info keyCode 跨平台兜底：CDP Windows 用 windowsVirtualKeyCode、macOS 用 nativeVirtualKeyCode，
+    // info 部分客户端仅带 keyCode；依次回退避免非 Windows 平台拿到 0（fix：此前仅取 Windows 字段）
+    const keyCode = Number(
+      params.windowsVirtualKeyCode ?? params.nativeVirtualKeyCode ?? params.keyCode ?? 0,
+    );
     const modifiers = typeof params.modifiers === 'number' ? params.modifiers : 0;
     const keyJson = JSON.stringify(key);
     const opts = [
@@ -603,10 +607,18 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
     const textExpr = text
       ? `document.execCommand('insertText', false, ${JSON.stringify(text)});`
       : '';
-    // info Enter 无修饰键时补浏览器默认行为：聚焦元素所属表单隐式提交（页面 preventDefault 时跳过）
+    // info Enter 无修饰键时补浏览器默认行为（对齐 Chromium 隐式提交）：
+    // info 聚焦元素所属表单 → 触发其首个 submit 按钮（input/button[type=submit]）点击，
+    // info 无显式提交按钮才 requestSubmit()；页面 preventDefault 时跳过
     const submitExpr =
       key === 'Enter' && type !== 'keyUp' && !modifiers
-        ? `if (!ev.defaultPrevented) { var f = el.closest && el.closest('form'); if (f) { f.requestSubmit(); } }`
+        ? `if (!ev.defaultPrevented) {
+             var f = el.closest && el.closest('form');
+             if (f) {
+               var btn = f.querySelector('input[type=submit], button[type=submit]');
+               if (btn) { btn.click(); } else { f.requestSubmit(); }
+             }
+           }`
         : '';
     const expr = `(function() {
   var el = document.activeElement || document.body;

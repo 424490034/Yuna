@@ -211,4 +211,59 @@ describe('EdgeViewGroup', () => {
     expect(first).not.toBe(second);
     expect(second).toMatch(/^edge-ctx-\d+$/);
   });
+
+  test('键盘翻译：nativeVirtualKeyCode 跨平台回退（非 Windows 平台）', async () => {
+    const { group, transport } = createGroup(['tab-1']);
+    await group.addView('tab-1');
+
+    group.sendCDPMessage({
+      id: 30,
+      method: 'Input.dispatchKeyEvent',
+      params: { type: 'rawKeyDown', key: 'A', code: 'KeyA', nativeVirtualKeyCode: 65 },
+      sessionId: 'edge-view-tab-1',
+    });
+    await flush();
+
+    const evalCall = transport.sent.find((s) => s.method === 'Runtime.evaluate');
+    expect(evalCall).toBeDefined();
+    const expression = (evalCall?.params as { expression: string }).expression;
+    expect(expression).toContain('keyCode: 65');
+    expect(expression).toContain('key: "A"');
+  });
+
+  test('键盘翻译：Enter 隐式提交优先触发 form 内 submit 按钮', async () => {
+    const { group, transport } = createGroup(['tab-1']);
+    await group.addView('tab-1');
+
+    group.sendCDPMessage({
+      id: 31,
+      method: 'Input.dispatchKeyEvent',
+      params: { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 0 },
+      sessionId: 'edge-view-tab-1',
+    });
+    await flush();
+
+    const evalCall = transport.sent.find((s) => s.method === 'Runtime.evaluate');
+    expect(evalCall).toBeDefined();
+    const expression = (evalCall?.params as { expression: string }).expression;
+    expect(expression).toContain('input[type=submit], button[type=submit]');
+    expect(expression).toContain('btn.click()');
+  });
+
+  test('键盘翻译：无 keyCode 字段时回退为 0 不崩溃', async () => {
+    const { group, transport } = createGroup(['tab-1']);
+    await group.addView('tab-1');
+
+    group.sendCDPMessage({
+      id: 32,
+      method: 'Input.dispatchKeyEvent',
+      params: { type: 'char', key: 'x', code: 'KeyX' },
+      sessionId: 'edge-view-tab-1',
+    });
+    await flush();
+
+    const evalCall = transport.sent.find((s) => s.method === 'Runtime.evaluate');
+    expect(evalCall).toBeDefined();
+    expect((evalCall?.params as { expression: string }).expression).toContain('keyCode: 0');
+  });
 });
