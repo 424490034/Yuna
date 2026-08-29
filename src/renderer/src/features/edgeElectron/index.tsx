@@ -188,6 +188,16 @@ export const EdgeElectronPage = () => {
 
   createTabRef.current = createTab;
 
+  /** 关闭标签页引用（主进程 edge:close-tab 联动） */
+  const closeTabRef = React.useRef(closeTab);
+
+  closeTabRef.current = closeTab;
+
+  /** 切换标签页引用（主进程 edge:switch-tab 联动） */
+  const switchTabRef = React.useRef(switchTab);
+
+  switchTabRef.current = switchTab;
+
   // info AI 面板状态
   const { tabInfo } = useTabContext({ activeTab });
 
@@ -314,20 +324,50 @@ export const EdgeElectronPage = () => {
     }
   }, [settings.homeUrl, settingsReady, tabs.length]);
 
-  /** 监听主进程发来的 edge:create-tab IPC（AI agent 通过 open_tab 工具创建标签页时触发） */
+  // info 主进程原生视图内核：AI agent 建视图后通知渲染层 Redux 新增占位 tab
+  // info 注意：agent 建视图走主进程 createTab（含 tabId），渲染层直接采用该 tabId 建 Redux 条目
   useEffect(() => {
     const cleanup = window.electron?.ipcRenderer.on<{
       tabId: string;
       url: string;
       background: boolean;
     }>('edge:create-tab', (data) => {
+      const exists = tabs.some((tab) => tab.id === data.tabId);
+      if (exists) {
+        return;
+      }
       createTabRef.current({
         url: data.url,
         background: data.background,
         tabId: data.tabId,
       });
     });
+    return () => {
+      cleanup?.();
+    };
+  }, [tabs]);
 
+  // info 主进程销毁视图（agent close_tab）后同步移除渲染层 Redux tab
+  useEffect(() => {
+    const cleanup = window.electron?.ipcRenderer.on<{ tabId: string }>(
+      'edge:close-tab',
+      (data) => {
+        closeTabRef.current(data.tabId);
+      },
+    );
+    return () => {
+      cleanup?.();
+    };
+  }, []);
+
+  // info 主进程切换视图（agent switch_tab）后同步渲染层激活态
+  useEffect(() => {
+    const cleanup = window.electron?.ipcRenderer.on<{ tabId: string }>(
+      'edge:switch-tab',
+      (data) => {
+        switchTabRef.current(data.tabId);
+      },
+    );
     return () => {
       cleanup?.();
     };

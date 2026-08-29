@@ -26,7 +26,7 @@ let lruCleanupTimer: NodeJS.Timeout | null = null;
 // info LRU 启动延迟 timer(便于 stop 时清理)
 let lruStartupTimer: NodeJS.Timeout | null = null;
 
-// info 处理单个 favicon 抓取任务(返回成败,通知批量任务进度)
+// info 处理单个 favicon 抓取任务(返回成败,通知队列层是否重试)
 const processSingleTask = async (task: FaviconTaskItem): Promise<{ success: boolean }> => {
   try {
     // info 非强制刷新时,先检查缓存有效性

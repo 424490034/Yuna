@@ -22,6 +22,7 @@ import {
   screen,
   session,
   dialog,
+  crashReporter,
 } from 'electron';
 import { initializeWebViewListener } from './utils/webview';
 // info 启动时即初始化 EdgeIpcBridge 单例，注册 edge:register-session 等控制通道 handler
@@ -136,7 +137,18 @@ import { mainGlobalShortcut } from './utils/mainGlobalShortcut';
 
 (process as unknown as NodeJS.Process).env.ELECTRON_DISABLE_SECURITY_WARNINGS =
   'true';
+// info 主进程/渲染进程/工具进程 native crash 本地转储（不上传）；
+// info 用于排查 Edge WebContentsView 场景 exit 4294930435 崩溃，产出 %APPDATA%/Yuna/crashDumps 下的 .dmp
 app.commandLine.appendSwitch('force-color-profile', 'srgb');
+// info 诊断开关 YUNA_DISABLE_GPU=1：禁用硬件加速（二分定位 WebContentsView 合成崩溃是否 GPU 相关）
+if (process.env.YUNA_DISABLE_GPU === '1') {
+  app.disableHardwareAcceleration();
+}
+crashReporter.start({
+  uploadToServer: false,
+  compress: false,
+  submitURL: '',
+});
 
 // 生产环境与开发环境使用不同的 AppUserModelId，避免 Windows 任务栏混叠
 // 生产: org.erb.yuna → 关联安装路径的 yuna.exe

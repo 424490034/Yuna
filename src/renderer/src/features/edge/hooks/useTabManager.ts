@@ -26,24 +26,26 @@ export const useTabManager = () => {
    * 优先从后端获取预分配 tabId（消除注册延迟），失败则回退前端生成
    */
   const createTab = useCallback(async (params?: CreateTabParams) => {
-    const { url, background } = params || {};
+    const { url, background, tabId: reservedTabId } = params || {};
 
     // 检查标签页数量限制
     if (isTabLimitReached(tabs.length)) {
       return null;
     }
 
-    // info 从后端获取预分配 tabKey（前端创建 tab 前调用，后端提前知晓，消除 _blank 等注册延迟）
-    let reservedTabId: string | undefined;
-    try {
-      const result = await window.electron?.ipcRenderer.invokeMessage('edge:reserve-tab-key');
-      reservedTabId = (result as { tabId?: string }).tabId;
-    } catch {
-      // info 后端预分配失败，回退前端本地生成
+    // info 未携带主进程预分配 tabId 时（用户手动建 tab）向后端预分配，失败回退本地生成
+    let backendTabId: string | undefined = reservedTabId;
+    if (!backendTabId) {
+      try {
+        const result = await window.electron?.ipcRenderer.invokeMessage('edge:reserve-tab-key');
+        backendTabId = (result as { tabId?: string }).tabId;
+      } catch {
+        // info 后端预分配失败，回退前端本地生成
+      }
     }
 
-    // 创建新标签页数据（使用后端预分配 tabId）
-    const newTab = createNewTabData(url, reservedTabId);
+    // 创建新标签页数据（使用主进程 tabId，保证与原生视图一一对应）
+    const newTab = createNewTabData(url, backendTabId);
 
     // 判断新标签页是否需要激活
     const shouldActiveNewTab = !background || !activeTabId;
@@ -63,6 +65,12 @@ export const useTabManager = () => {
         activeTabId: shouldActiveNewTab ? newTab.id : activeTabId,
       },
     });
+
+    // info 通知主进程为该 tab 创建原生 WebContentsView（UI 为源头的建 tab 链路；
+    // info 主进程回发的 TAB_CREATE 由 edgeElectron 侧 exists 去重，不会环）
+    window.electron?.ipcRenderer.sendMessage('edge:ui-create-tab', [
+      { tabId: newTab.id, url: newTab.url, background: !shouldActiveNewTab },
+    ]);
 
     return newTab.id;
   }, [tabs, activeTabId, dispatch]);

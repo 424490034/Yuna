@@ -92,6 +92,16 @@ function getCurrentEdgeBrowserWin(webContents: Electron.WebContents): BrowserWin
   return targetWindow;
 }
 
+/** 获取任一存活的 Edge 浏览器窗口（主进程原生视图宿主用，通常只有一个） */
+function getEdgeBrowserWin(): BrowserWindow | undefined {
+  for (const win of edgeBrowserWins) {
+    if (!win.isDestroyed()) {
+      return win;
+    }
+  }
+  return undefined;
+}
+
 /** 判断 Edge 窗口边界是否有效 */
 function isValidEdgeWindowBounds(bounds: EdgeWindowBounds): boolean {
   return (
@@ -169,6 +179,7 @@ function setCurrentEdgeBrowserWinBounds(
 export {
   closeCurrentEdgeBrowserWin,
   getCurrentEdgeBrowserWinBounds,
+  getEdgeBrowserWin,
   isCurrentEdgeBrowserWinMaximized,
   minimizeCurrentEdgeBrowserWin,
   openEdgeBrowserWin,
