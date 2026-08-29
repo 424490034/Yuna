@@ -6,6 +6,7 @@ import { EDGE_CONTROL_CHANNEL } from './edgeIpcTypes';
 import type { RegisterSessionParams, UnregisterSessionParams } from './edgeIpcTypes';
 import type { EdgeIpcBridge } from './edgeIpcBridge';
 import { getEdgePreloadPath, getEdgeViewEmulator } from '../edgePlaywright/edgePlaywrightWire';
+import { ensureWebViewHostHandler } from './edgeWebViewHost';
 import { CACHE_PATH } from '../../../../../config/folderAssets';
 
 // info 控制通道 handler 注册标志
@@ -114,6 +115,9 @@ export function ensureControlHandler(getBridge: () => EdgeIpcBridge): void {
   ipcMain.on('edge:debug-log', (_event, msg: string) => {
     aiLogger.info(`[edge-guest] ${msg}`);
   });
+
+  // info WebContentsView 内核 PoC：bounds 上报与视图托管控制通道
+  ensureWebViewHostHandler();
 
   // info 截图保存：渲染进程已生成 JPEG，主进程直接提取 base64 写文件（不经 nativeImage 重新解码，避免 JPEG dataUrl 解码失败）
   ipcMain.handle('edge:save-screenshot-file', async (_event, dataUrl: string, fileName: string) => {

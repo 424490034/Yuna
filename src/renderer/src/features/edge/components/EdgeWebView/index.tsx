@@ -308,6 +308,34 @@ export const EdgeWebView = memo(
       const lastRetryUrlRef = useRef('');
       const MAX_RETRY_COUNT = 3;
 
+      // info WebContentsView PoC：isActive 切换时同步视图可见态（隐藏时上报零尺寸 bounds）
+      useEffect(() => {
+        const webview = webviewRef.current;
+        if (!webview || !isDomReadyRef.current) {
+          return;
+        }
+        try {
+          const wcId = (
+            webview as unknown as { getWebContentsId?: () => number }
+          ).getWebContentsId?.();
+          if (wcId) {
+            window.electron?.ipcRenderer.sendMessage('edge:set-view-bounds', [
+              {
+                tabId,
+                webContentsId: wcId,
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+                visible: isActive,
+              },
+            ]);
+          }
+        } catch {
+          // info 上报失败不影响主流程
+        }
+      }, [isActive, tabId]);
+
       // 注入 webview 的 preload 脚本路径（undefined = 尚未就绪，'' = 无 preload）
       const [edgePreloadPath, setEdgePreloadPath] = useState<string | undefined>(
         undefined,
@@ -680,14 +708,42 @@ export const EdgeWebView = memo(
         };
 
         /**
+         * WebContentsView 内核 PoC：容器 bounds + 可见态上报
+         * 主进程据此托管 WebContentsView（setBounds + setVisible），webview 标签保留 DOM 占位
+         * 触发时机：dom-ready 首报 / 容器 ResizeObserver / isActive 切换（隐藏时上报零尺寸）
+         */
+        const reportViewBounds = (webContentsId: number, active: boolean) => {
+          const container = webviewContainerRef.current;
+          if (!container || !webContentsId) {
+            return;
+          }
+          const rect = container.getBoundingClientRect();
+          window.electron?.ipcRenderer.sendMessage('edge:set-view-bounds', [
+            {
+              tabId,
+              webContentsId,
+              x: Math.round(rect.x),
+              y: Math.round(rect.y),
+              width: active ? Math.round(rect.width) : 0,
+              height: active ? Math.round(rect.height) : 0,
+              visible: active,
+            },
+          ]);
+        };
+
+        /**
          * 监听容器尺寸变化并持续上报布局（容器 resize/缩放下驱动仿真重放）
+         * 同时同步 WebContentsView PoC 的 bounds 上报（容器随 AI 面板/窗口缩放变化）
          */
         const observeContainerLayout = (webContentsId: number) => {
           const container = webviewContainerRef.current;
           if (!container || typeof ResizeObserver === 'undefined') {
             return;
           }
-          const observer = new ResizeObserver(() => reportLayout(webContentsId));
+          const observer = new ResizeObserver(() => {
+            reportLayout(webContentsId);
+            reportViewBounds(webContentsId, true);
+          });
           observer.observe(container);
           layoutObserverRef.current = observer;
         };
@@ -716,6 +772,8 @@ export const EdgeWebView = memo(
               // info 布局上报：立即上报一次并注册容器尺寸监听（驱动设备仿真重放）
               reportLayout(wcId);
               observeContainerLayout(wcId);
+              // info WebContentsView PoC：dom-ready 首报视图 bounds（激活态）
+              reportViewBounds(wcId, true);
             }
           } catch {
             // info 上报失败不影响主流程
