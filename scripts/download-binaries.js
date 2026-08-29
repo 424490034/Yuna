@@ -17,7 +17,7 @@ const { execFileSync } = require('child_process');
 
 // ── 版本定义 ─────────────────────────────────────────────────────────────────
 const RG_VERSION = '14.1.1';
-const UV_VERSION = '0.10.0';
+const UV_VERSION = '0.11.16';
 
 // ── URL 构建函数 ─────────────────────────────────────────────────────────────
 function rgUrl(asset, ext) {
@@ -96,37 +96,37 @@ const TOOLS = [
         url: uvUrl('uv-aarch64-apple-darwin', 'tar.gz'),
         archive: 'tar.gz',
         binaries: ['uv'],
-        sha256: '82d4b99dc6ea686695b5ee142ceba03dd3e3eda2b414e94215ab7bce94972fbb',
+        sha256: '2b25be1af546be330b340b0a76b99f989daa6d92678fdffb87438e661e9d88fb',
       },
       'darwin-x64': {
         url: uvUrl('uv-x86_64-apple-darwin', 'tar.gz'),
         archive: 'tar.gz',
         binaries: ['uv'],
-        sha256: '664aed584c276f8d79cdc3b7685cd48f5d64657bd6840b06b4b2b0db731b9c99',
+        sha256: '6b91ae3de155f51bd1f5b74814821c79f016a176561f252cd9ddfb976939af2e',
       },
       'linux-arm64': {
         url: uvUrl('uv-aarch64-unknown-linux-gnu', 'tar.gz'),
         archive: 'tar.gz',
         binaries: ['uv'],
-        sha256: 'c300afd5f2d31df039fe6a26a2d68a76b62832098c272a43e1e74ab9efd4fbd7',
+        sha256: '8c9d0f0ee98166ae6ab198747519ba6f25db29d185bd2ae5960ecebc91a5c22a',
       },
       'linux-x64': {
         url: uvUrl('uv-x86_64-unknown-linux-gnu', 'tar.gz'),
         archive: 'tar.gz',
         binaries: ['uv'],
-        sha256: '230e328948c92dd1ebad83949c4d56e83813dfe9c6362a4c519e6a227973f1ae',
+        sha256: '74947fe2c03315cf07e82ab3acc703eddef01aba4d5232a98e4c6825ec116131',
       },
       'win32-x64': {
         url: uvUrl('uv-x86_64-pc-windows-msvc', 'zip'),
         archive: 'zip',
         binaries: ['uv.exe'],
-        sha256: '4037b444541f695cd2eb93188a9346de3e334af562381411deade0a31c7bf898',
+        sha256: 'dd9d6d6554bfab265bfa98aa8e8a406c5c3a7b97582f93de1f4d48d9154a0395',
       },
       'win32-arm64': {
         url: uvUrl('uv-aarch64-pc-windows-msvc', 'zip'),
         archive: 'zip',
         binaries: ['uv.exe'],
-        sha256: '614dd3c409d7fb5a98b516d532c98db9b7799a23fb450150e3784338a9ebd903',
+        sha256: 'e4f8e70eb21f0f4efd2eeb159ab289f9a16057d59881a4475758be4ce39bc8c5',
       },
     },
   },
