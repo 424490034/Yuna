@@ -37,8 +37,7 @@ export function ensureControlHandler(getBridge: () => EdgeIpcBridge): void {
     },
   );
 
-  // info 更新 webview 的真实 webContentsId（渲染进程在 did-attach/dom-ready 后调用）
-  // info webview 的 webContents 是异步创建的，注册会话时可能还没 attach
+  // info 更新 webview 的真实 webContentsId（兼容保留：原生视图路径下无渲染层调用方）
   // info 渲染进程通过 sendMessage（ipcRenderer.send）发送，此处用 ipcMain.on 接收
   ipcMain.on(
     'edge:update-webview-contents',

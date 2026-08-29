@@ -268,7 +268,8 @@ export const Content = memo<ContentProps>(
     );
 
     /**
-     * 处理地址栏 URL 变更
+     * 处理地址栏 URL 变更（用户提交导航）
+     * 原生视图内核：除更新 Redux 外，必须驱动主进程视图 loadURL（渲染层无 <webview> 可自动跟随）
      */
     const handleUrlChange = useCallback(
       (url: string) => {
@@ -281,8 +282,9 @@ export const Content = memo<ContentProps>(
         }
 
         updateTab(activeTabId, { url });
+        getActiveWebviewRef()?.loadURL(url);
       },
-      [activeTab?.url, activeTabId, updateTab],
+      [activeTab?.url, activeTabId, getActiveWebviewRef, updateTab],
     );
 
     /**
@@ -348,6 +350,7 @@ export const Content = memo<ContentProps>(
 
     /**
      * 处理主页
+     * 原生视图内核：同步驱动主进程视图 loadURL
      */
     const handleHome = useCallback(() => {
       if (activeTab?.url === homeUrl) {
@@ -356,8 +359,9 @@ export const Content = memo<ContentProps>(
 
       if (activeTabId) {
         updateTab(activeTabId, { url: homeUrl });
+        getActiveWebviewRef()?.loadURL(homeUrl);
       }
-    }, [activeTab?.url, activeTabId, homeUrl, updateTab]);
+    }, [activeTab?.url, activeTabId, getActiveWebviewRef, homeUrl, updateTab]);
 
     /**
      * 处理打开开发者工具
@@ -368,6 +372,7 @@ export const Content = memo<ContentProps>(
 
     /**
      * 打开书签
+     * 原生视图内核：current 态同步驱动主进程视图 loadURL（new-tab/background 走 createTab 主进程建视图）
      */
     const handleOpenBookmark = useCallback(
       (bookmark: { url: string }, disposition: BookmarkOpenDisposition) => {
@@ -381,9 +386,10 @@ export const Content = memo<ContentProps>(
 
         if (activeTabId) {
           updateTab(activeTabId, { url: bookmark.url });
+          getActiveWebviewRef()?.loadURL(bookmark.url);
         }
       },
-      [activeTabId, createTab, updateTab],
+      [activeTabId, createTab, getActiveWebviewRef, updateTab],
     );
 
     /**
@@ -461,6 +467,18 @@ export const Content = memo<ContentProps>(
     const shouldShowWebViewCloseLayer = useMemo(() => {
       return isBookmarkPopoverOpen || isBookmarkBarMenuOpen;
     }, [isBookmarkBarMenuOpen, isBookmarkPopoverOpen]);
+
+    // info 浮层让位宽度：书签管理(368px)/历史管理(420px)打开时收窄原生视图占位区，
+    // info 原生 WebContentsView 经 bounds 上报同步让位，避免盖住浮层
+    const webviewRightInset = useMemo(() => {
+      if (isBookmarkManagerOpen) {
+        return 368;
+      }
+      if (isHistoryManagerOpen) {
+        return 420;
+      }
+      return 0;
+    }, [isBookmarkManagerOpen, isHistoryManagerOpen]);
 
     // info AI 面板标题（动态显示当前网页标题）
     const aiPanelTitle = useMemo(() => {
@@ -637,6 +655,7 @@ export const Content = memo<ContentProps>(
                   tabId={tab.id}
                   url={tab.url}
                   isActive={tab.id === activeTabId}
+                  rightInset={webviewRightInset}
                   onTitleChange={handleTitleChange(tab.id)}
                   onFaviconChange={handleFaviconChange(tab.id)}
                   onLoadingChange={handleLoadingChange(tab.id)}
@@ -694,6 +713,7 @@ export const Content = memo<ContentProps>(
                 tabId={tab.id}
                 url={tab.url}
                 isActive={tab.id === activeTabId}
+                rightInset={webviewRightInset}
                 onTitleChange={handleTitleChange(tab.id)}
                 onFaviconChange={handleFaviconChange(tab.id)}
                 onLoadingChange={handleLoadingChange(tab.id)}

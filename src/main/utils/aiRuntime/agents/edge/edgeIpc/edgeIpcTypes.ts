@@ -1,11 +1,12 @@
 import type { WebContents } from 'electron';
 
 // info Edge 页面 IPC 通道常量（不注册到 IpcMainKey，对齐 TerminalIpcBridge）
+// info 主进程原生视图内核：create/switch/close 的 tab 生命周期已收归主进程，仅保留 UI 联动通知
 export const EDGE_IPC_CHANNEL = {
   // info main → renderer 通道
-  TAB_SWITCH: 'edge:switch-tab',      // info P2-3 新增：切换到指定 tab
-  TAB_CLOSE: 'edge:close-tab',        // info P2-3 新增：关闭指定 tab
-  TAB_CREATE: 'edge:create-tab',      // info P2-3 新增：创建新 tab
+  TAB_SWITCH: 'edge:switch-tab',      // info 切换到指定 tab（渲染层 Redux 同步激活态）
+  TAB_CLOSE: 'edge:close-tab',        // info 关闭指定 tab（渲染层 Redux 同步移除）
+  TAB_CREATE: 'edge:create-tab',      // info 创建新 tab（渲染层 Redux 同步新增占位）
 } as const;
 
 // info 控制通道（register/unregister，使用 invoke/handle）
@@ -25,8 +26,7 @@ export interface SessionMapping {
   window: import('electron').BrowserWindow;
   // info 当前活跃标签页的 webContents（conversationId === tabId，1:1 对应）
   activeWebContents: WebContents;
-  // info webview 的真实 webContentsId
-  // info 由渲染进程在 webview 就绪后通过 edge:update-webview-contents 更新
+  // info 视图的 webContentsId（主进程 createTab 时直接写入，无渲染层上报）
   webviewWebContentsId?: number;
 }
 
