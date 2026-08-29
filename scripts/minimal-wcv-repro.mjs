@@ -96,6 +96,27 @@ const createWindow = () => {
         () => console.log('[repro] loadURL resolved'),
         (err) => console.log('[repro] loadURL rejected:', String(err)),
       );
+      // info REPRO_CRASH=1：复刻应用崩溃组合——guest 导航事件订阅（回调内执行 JS handler）+ 独立 timer 定期向宿主 send
+      // info 机理（Electron 41/42 Windows，35 组二分实验收敛）：guest 事件回调链内执行过任一 JS handler 后，
+      // info 主进程后续在独立 timer 中向其他 webContents send 会触发 v8_inspector 路径确定性 native crash
+      if (process.env.REPRO_CRASH === '1') {
+        const wc = view.webContents;
+        wc.on('did-navigate', (_e, url) => {
+          // info 事件回调链内执行 JS handler（纯 JS，模拟应用 payload 组装）
+          const marker = url.length;
+          console.log('[repro] guest did-navigate handler:', marker);
+        });
+        wc.on('did-fail-load', (_e, code, desc, url) => {
+          const marker = `${code}:${desc}:${url.length}`;
+          console.log('[repro] guest did-fail-load handler:', marker);
+        });
+        // info 独立 timer：向宿主窗口 webContents send（复刻应用 emitGuestEvent 转发）
+        const flushTimer = setInterval(() => {
+          if (win.isDestroyed() || win.webContents.isDestroyed()) { return; }
+          win.webContents.send('repro-crash-flush', { t: Date.now() });
+        }, 300);
+        app.on('will-quit', () => clearInterval(flushTimer));
+      }
       // info 模拟应用时序：~1.5s 后 bounds 上报触发 setBounds + setVisible(true)
       setTimeout(() => {
         try {
@@ -175,6 +196,24 @@ app.whenReady().then(() => {
           () => console.log('[repro] loadURL resolved'),
           (err) => console.log('[repro] loadURL rejected:', String(err)),
         );
+        // info REPRO_CRASH=1（edge-win 模式）：复刻应用崩溃组合——guest 导航事件订阅（回调内执行 JS handler）+ 独立 timer 定期向主窗口 send
+        if (process.env.REPRO_CRASH === '1') {
+          const wc = view.webContents;
+          wc.on('did-navigate', (_e, url) => {
+            const marker = url.length;
+            console.log('[repro] guest did-navigate handler:', marker);
+          });
+          wc.on('did-fail-load', (_e, code, desc, url) => {
+            const marker = `${code}:${desc}:${url.length}`;
+            console.log('[repro] guest did-fail-load handler:', marker);
+          });
+          const flushTimer = setInterval(() => {
+            const targetWin = win1.isDestroyed() ? null : win1;
+            if (!targetWin || targetWin.webContents.isDestroyed()) { return; }
+            targetWin.webContents.send('repro-crash-flush', { t: Date.now() });
+          }, 300);
+          app.on('will-quit', () => clearInterval(flushTimer));
+        }
         setTimeout(() => {
           try {
             view.setBounds({ x: 0, y: 0, width: 1200, height: 760 });

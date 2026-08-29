@@ -55,7 +55,11 @@ type GuestEventPayload = {
 };
 
 // info guest 事件 → 渲染层转发（事件名对齐 webview DOM 事件，渲染层按同一命名处理）
-function emitGuestEvent(tabId: string, type: GuestEventType, data: Record<string, unknown>): void {
+function emitGuestEvent(
+  tabId: string,
+  type: GuestEventType,
+  data: Record<string, unknown>,
+): void {
   const entry = hostEntries.get(tabId);
   const win = entry?.currentWindow;
   if (!win || win.isDestroyed()) {
@@ -121,11 +125,13 @@ export function createEdgeView(
   // info native crash（0xC0000005）；单独的 handler 执行或单独的 timer send 均安全。
   // info 修复：导航/元数据事件不订阅，flushTimer 在解耦上下文中「主动拉取」guest 当前状态
   // info （URL/title/loading/favicon）对比缓存后投递——事件参数不经过事件回调链。
-  // info 上次拉取快照（URL/title/loading/favicon，变化检测用）
+  // info 上次拉取快照（URL/title/loading/favicon + 导航态，变化检测用）
   const lastUrlRef = { current: '' };
   const lastTitleRef = { current: '' };
   const lastLoadingRef = { current: false };
   const lastFaviconRef = { current: '' };
+  // info 上次导航态快照（canGoBack/canGoForward，变化时补发 did-navigate 刷新按钮可用性）
+  const lastNavRef = { canGoBack: false, canGoForward: false };
   // info 已完成 favicon 查询的 URL（每 URL 仅查询一轮，失败时重置重试）
   const faviconQueriedUrlRef = { current: '' };
   // info favicon 拉取中标志（防止 executeJavaScript 异步结果未返回时重复下发）
@@ -143,13 +149,31 @@ export function createEdgeView(
     if (consoleQueue.length > 0) {
       const batch = consoleQueue.splice(0, consoleQueue.length);
       for (const item of batch) {
-        emitGuestEvent(tabId, 'console-message', { level: item.level, message: item.message });
+        emitGuestEvent(tabId, 'console-message', {
+          level: item.level,
+          message: item.message,
+        });
       }
     }
     const url = wc.getURL();
-    if (url !== lastUrlRef.current) {
+    // info 读取真实导航栈状态（navigationHistory 为 timer 上下文同步 getter，
+    // info 与 getURL/getTitle 同属实验证实的安全调用类，不触碰事件回调链）
+    const canGoBack = wc.navigationHistory.canGoBack();
+    const canGoForward = wc.navigationHistory.canGoForward();
+    // info URL 变化或导航态变化均补发 did-navigate（导航态驱动地址栏前进/后退按钮可用性）
+    if (
+      url !== lastUrlRef.current ||
+      canGoBack !== lastNavRef.canGoBack ||
+      canGoForward !== lastNavRef.canGoForward
+    ) {
       lastUrlRef.current = url;
-      emitGuestEvent(tabId, 'did-navigate', { url, canGoBack: false, canGoForward: false });
+      lastNavRef.canGoBack = canGoBack;
+      lastNavRef.canGoForward = canGoForward;
+      emitGuestEvent(tabId, 'did-navigate', {
+        url,
+        canGoBack,
+        canGoForward,
+      });
     }
     const title = wc.getTitle();
     if (title && title !== lastTitleRef.current) {
@@ -161,10 +185,17 @@ export function createEdgeView(
       const prevLoading = lastLoadingRef.current;
       lastLoadingRef.current = isLoading;
       // info 加载态翻转按 webview 事件语义补发 start/stop
-      emitGuestEvent(tabId, isLoading ? 'did-start-loading' : 'did-stop-loading', {});
+      emitGuestEvent(
+        tabId,
+        isLoading ? 'did-start-loading' : 'did-stop-loading',
+        {},
+      );
       if (!isLoading && prevLoading) {
         // info 加载完成补发 finish-load（渲染层据此记录访问历史）
-        emitGuestEvent(tabId, 'did-finish-load', { url, title: title || lastTitleRef.current });
+        emitGuestEvent(tabId, 'did-finish-load', {
+          url,
+          title: title || lastTitleRef.current,
+        });
       }
     }
     // info favicon 拉取：加载完成 + http(s) 页面 + URL 变化后首轮时查询页面内 link[rel~=icon]
@@ -186,7 +217,9 @@ export function createEdgeView(
           const favicon = typeof href === 'string' ? href : '';
           if (favicon && favicon !== lastFaviconRef.current) {
             lastFaviconRef.current = favicon;
-            emitGuestEvent(tabId, 'page-favicon-updated', { favicons: [favicon] });
+            emitGuestEvent(tabId, 'page-favicon-updated', {
+              favicons: [favicon],
+            });
           }
         })
         .catch(() => {
@@ -208,7 +241,9 @@ export function createEdgeView(
       emitGuestEvent(tabId, 'render-process-gone', { reason: details?.reason });
     };
     wc.on('render-process-gone', listener);
-    entry.guestListeners.push(() => wc.removeListener('render-process-gone', listener));
+    entry.guestListeners.push(() =>
+      wc.removeListener('render-process-gone', listener),
+    );
   }
   // info console-message — 高频事件，回调链内仅入队（纯 JS），随 pollState 轮询节拍统一投递
   {
@@ -216,7 +251,9 @@ export function createEdgeView(
       consoleQueue.push({ level, message });
     };
     wc.on('console-message', listener);
-    entry.guestListeners.push(() => wc.removeListener('console-message', listener));
+    entry.guestListeners.push(() =>
+      wc.removeListener('console-message', listener),
+    );
   }
 
   // info setWindowOpenHandler 替代 webview new-window：拦截弹窗转交渲染层决策（后台开 tab）
@@ -329,7 +366,10 @@ export function setEdgeViewVisible(tabId: string, visible: boolean): void {
 }
 
 // info 将指定 tab 的视图挂载到目标窗口（浮层/多窗口防御性支持，当前单窗口场景近似 no-op）
-export function attachEdgeViewToWindow(tabId: string, win: BrowserWindow): void {
+export function attachEdgeViewToWindow(
+  tabId: string,
+  win: BrowserWindow,
+): void {
   const entry = hostEntries.get(tabId);
   if (!entry || win.isDestroyed()) {
     return;
@@ -342,7 +382,9 @@ export function attachEdgeViewToWindow(tabId: string, win: BrowserWindow): void 
   }
   win.contentView.addChildView(entry.view);
   entry.currentWindow = win;
-  aiLogger.info(`[EdgeWebViewHost] 视图迁移窗口: tabId=${tabId}, windowId=${win.id}`);
+  aiLogger.info(
+    `[EdgeWebViewHost] 视图迁移窗口: tabId=${tabId}, windowId=${win.id}`,
+  );
 }
 
 // info 同步 bounds 与可见态（对齐 VS Code layout：未 layout 不显示；隐藏时归还焦点到窗口）
@@ -430,7 +472,11 @@ export function ensureWebViewHostHandler(): void {
         return;
       }
       void import('./edgeIpcBridge').then(({ getEdgeIpcBridge }) =>
-        getEdgeIpcBridge().adoptUiTab(params.tabId, params.url, params.background),
+        getEdgeIpcBridge().adoptUiTab(
+          params.tabId,
+          params.url,
+          params.background,
+        ),
       );
     },
   );
@@ -473,7 +519,8 @@ export function ensureWebViewHostHandler(): void {
           );
         case 'disableElementSelection':
           return import('../../../../../../renderer/src/features/edge/components/AiSidebar/utils/elementSelectionScript').then(
-            (m) => wc.executeJavaScript(m.createDisableElementSelectionScript()),
+            (m) =>
+              wc.executeJavaScript(m.createDisableElementSelectionScript()),
           );
         case 'executeJavaScript':
           if (!arg) {
@@ -499,9 +546,12 @@ export function ensureWebViewHostHandler(): void {
 
   // info 截图通道：主进程整页分段截图（对齐旧渲染层滚动分段 + 拼接逻辑，拼接改主进程完成）
   // info preload invokeMessage(channel, ...args) 展开约定：主进程直接收 (payload) 单参数
-  ipcMain.handle('edge:view-screenshot', async (_event, payload: { tabId: string }) => {
-    return captureViewScreenshot(payload?.tabId ?? '');
-  });
+  ipcMain.handle(
+    'edge:view-screenshot',
+    async (_event, payload: { tabId: string }) => {
+      return captureViewScreenshot(payload?.tabId ?? '');
+    },
+  );
 
   aiLogger.info('[EdgeWebViewHost] bounds 控制通道已注册');
 }
@@ -541,7 +591,9 @@ function delay(ms: number): Promise<void> {
 }
 
 // info 整页分段截图：滚动探测（自动发现 SPA 滚动容器）→ 分段 capturePage → nativeImage 拼接
-async function captureViewScreenshot(tabId: string): Promise<ViewScreenshotResult> {
+async function captureViewScreenshot(
+  tabId: string,
+): Promise<ViewScreenshotResult> {
   const entry = hostEntries.get(tabId);
   const wc = entry?.view.webContents;
   if (!entry || !wc || wc.isDestroyed()) {
@@ -683,8 +735,13 @@ async function captureViewScreenshot(tabId: string): Promise<ViewScreenshotResul
 
     // 立刻回到顶部
     if (pageInfo && typeof pageInfo === 'object') {
-      const scrollSelector = (pageInfo as Record<string, unknown>).scrollSelector;
-      if (scrollSelector && typeof scrollSelector === 'string' && scrollSelector.length > 0) {
+      const scrollSelector = (pageInfo as Record<string, unknown>)
+        .scrollSelector;
+      if (
+        scrollSelector &&
+        typeof scrollSelector === 'string' &&
+        scrollSelector.length > 0
+      ) {
         wc.executeJavaScript(
           '(function(){ var el = document.querySelector("' +
             scrollSelector +
