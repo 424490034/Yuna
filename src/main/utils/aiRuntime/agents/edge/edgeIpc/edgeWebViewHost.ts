@@ -12,7 +12,10 @@ import {
   WebContentsView,
 } from 'electron';
 import { aiLogger } from '../../../../logger';
-import { getEdgePreloadPath } from '../edgePlaywright/edgePlaywrightWire';
+import {
+  getEdgePreloadPath,
+  getEdgeSessionCertificateError,
+} from '../edgePlaywright/edgePlaywrightWire';
 
 // info guest 视图专用持久 session 分区（对齐 VS Code persist:vscode-browser）：
 // info 与宿主应用窗口的默认 session 隔离，浏览网站的 cookie/storage/缓存不污染主应用登录态
@@ -27,6 +30,25 @@ function tryParseHost(rawUrl: string): string {
   }
 }
 
+// info 页面加载/进程崩溃的lastError快照（随 loading 事件与导航事件携带，驱动渲染层错误页）
+interface ViewLastError {
+  url: string;
+  errorCode: number;
+  errorDescription: string;
+}
+
+// info guest 键盘命令 payload（preload/before-input-event 双通道转发，回放进宿主快捷键系统）
+interface KeyCommandPayload {
+  [key: string]: unknown;
+  key: string;
+  code: string;
+  keyCode: string;
+  ctrlKey: boolean;
+  altKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+}
+
 // info 单个宿主条目：WebContentsView + 当前挂载窗口 + 生命周期状态
 interface WebViewHostEntry {
   readonly view: WebContentsView;
@@ -38,6 +60,10 @@ interface WebViewHostEntry {
   hasBeenLaidOut: boolean;
   // info guest 事件监听器集合（destroy 清理时逐个 removeListener，防止重复投递）
   readonly guestListeners: Array<() => void>;
+  // info 最近一次加载/崩溃错误（did-start-loading 清空，随 loading 事件携带，对齐 VS Code _lastError）
+  lastError: ViewLastError | undefined;
+  // info 最近一次用户输入手势时间戳（弹窗门控：new-window 需 1s 内手势，对齐 VS Code）
+  lastUserGestureAt: number;
 }
 
 // info tabId → 宿主条目
@@ -65,7 +91,10 @@ type GuestEventType =
   | 'found-in-page'
   | 'dom-ready'
   | 'new-window'
-  | 'console-message';
+  | 'console-message'
+  | 'key-command'
+  | 'devtools-state'
+  | 'focus-state';
 
 type GuestEventPayload = {
   tabId: string;
@@ -134,6 +163,8 @@ export function createEdgeView(
     wantsVisible: false,
     hasBeenLaidOut: false,
     guestListeners: [],
+    lastError: undefined,
+    lastUserGestureAt: -Infinity,
   };
   hostEntries.set(tabId, entry);
 
@@ -160,16 +191,28 @@ export function createEdgeView(
 
   // info 导航事件：回调内直接推送（payload 由事件参数 + webContents 同步属性组装，对齐 VS Code）
   {
-    // info 组装并发送导航事件（url/title/canGoBack/canGoForward 一次带全，渲染层单事件即可恢复状态）
+    // info 查询 URL 的证书错误详情（自签名等；guest 分区 session 的证书信任表）
+    const getCertError = (rawUrl: string): unknown => {
+      try {
+        return getEdgeSessionCertificateError(wc.session, rawUrl);
+      } catch {
+        return undefined;
+      }
+    };
+    // info 组装并发送导航事件（url/title/canGoBack/canGoForward/certificateError 一次带全）
     const fireNavigation = (navUrl: string): void => {
       emitGuestEvent(tabId, 'did-navigate', {
         url: navUrl,
         title: wc.getTitle(),
         canGoBack: wc.navigationHistory.canGoBack(),
         canGoForward: wc.navigationHistory.canGoForward(),
+        certificateError: getCertError(navUrl),
+        lastError: entry.lastError,
       });
     };
     const onNavigate = (_e: unknown, navUrl: string): void => {
+      // info 导航后重启用捏合缩放（Chromium 导航会重置视觉缩放限制，对齐 VS Code）
+      wc.setVisualZoomLevelLimits(1, 3).catch(() => {});
       fireNavigation(navUrl);
     };
     wc.on('did-navigate', onNavigate);
@@ -192,22 +235,29 @@ export function createEdgeView(
       wc.removeListener('did-navigate-in-page', onNavigateInPage),
     );
 
-    // info 加载失败：-3（ERR_ABORTED，用户点停止）仅结束 loading 不算错误；其余附带错误码/描述供渲染层展示
+    // info 加载失败：-3（ERR_ABORTED，用户点停止）仅结束 loading 不算错误；其余记录 lastError 并附带详情
     const onFailLoad = (
       _e: unknown,
       errorCode: number,
       errorDescription: string,
-      _validatedURL: string,
+      validatedURL: string,
       isMainFrame: boolean,
     ): void => {
       if (!isMainFrame) {
         return;
       }
       if (errorCode === -3) {
+        entry.lastError = undefined;
         emitGuestEvent(tabId, 'did-stop-loading', {});
         return;
       }
-      emitGuestEvent(tabId, 'did-fail-load', { errorCode, errorDescription });
+      // info 记录错误快照（随本次失败事件与后续导航事件携带，驱动渲染层错误页）
+      entry.lastError = { url: validatedURL, errorCode, errorDescription };
+      emitGuestEvent(tabId, 'did-fail-load', {
+        errorCode,
+        errorDescription,
+        url: validatedURL,
+      });
     };
     wc.on('did-fail-load', onFailLoad);
     entry.guestListeners.push(() =>
@@ -227,6 +277,7 @@ export function createEdgeView(
 
     // info 加载开始：仅主帧导航才推 loading=true（过滤 SPA 同文档导航误闪，对齐 VS Code isLoadingMainFrame）
     const onStartLoading = (): void => {
+      entry.lastError = undefined;
       if (!wc.isLoadingMainFrame()) {
         return;
       }
@@ -286,21 +337,133 @@ export function createEdgeView(
   }
 
   // info 进程与控制台事件（纯推送形态）：
-  // info render-process-gone — 无替代信号源，进程死亡必须即时投递（exitCode/reason 供渲染层展示崩溃态）
+  // info render-process-gone — 无替代信号源，进程死亡必须即时投递（记录 lastError 驱动渲染层崩溃页）
   {
     const listener = (
       _e: unknown,
       details: { exitCode?: number; reason?: string },
     ): void => {
+      entry.lastError = {
+        url: wc.getURL(),
+        errorCode: details?.exitCode ?? 0,
+        errorDescription: `Render process gone: ${details?.reason ?? 'unknown'}`,
+      };
       emitGuestEvent(tabId, 'render-process-gone', {
-        exitCode: details?.exitCode ?? 0,
+        exitCode: entry.lastError.errorCode,
         reason: details?.reason ?? 'unknown',
+        lastError: entry.lastError,
       });
     };
     wc.on('render-process-gone', listener);
     entry.guestListeners.push(() =>
       wc.removeListener('render-process-gone', listener),
     );
+  }
+
+  // info 焦点状态事件：guest 获得或失去焦点时同步给渲染层（驱动宿主焦点管理）
+  {
+    const onFocus = (): void => {
+      emitGuestEvent(tabId, 'focus-state', { focused: true });
+    };
+    const onBlur = (): void => {
+      emitGuestEvent(tabId, 'focus-state', { focused: false });
+    };
+    wc.on('focus', onFocus);
+    wc.on('blur', onBlur);
+    entry.guestListeners.push(() => {
+      wc.removeListener('focus', onFocus);
+      wc.removeListener('blur', onBlur);
+    });
+  }
+
+  // info 输入手势跟踪：记录最近一次用户输入时间（弹窗门控依据，对齐 VS Code input-event）
+  {
+    const onInputEvent = (_e: unknown, details: { type?: string }): void => {
+      if (
+        details?.type === 'rawKeyDown' ||
+        details?.type === 'keyDown' ||
+        details?.type === 'mouseDown' ||
+        details?.type === 'pointerDown'
+      ) {
+        entry.lastUserGestureAt = Date.now();
+      }
+    };
+    wc.on('input-event', onInputEvent);
+    entry.guestListeners.push(() =>
+      wc.removeListener('input-event', onInputEvent),
+    );
+  }
+
+  // info 键盘兜底转发通道：页面不可用（隐藏/崩溃/DevTools 暂停）时 preload 无法转发，
+  // info 主进程在 before-input-event 拦截带修饰键/功能键并转发（对齐 VS Code before-input-event）
+  {
+    // info 判定是否为宿主级按键：带修饰键，或功能键（key 长度 >1 如 F5/Esc/Tab）
+    const isHostKey = (input: {
+      control: boolean;
+      alt: boolean;
+      meta: boolean;
+      key: string;
+    }): boolean => {
+      if (input.control || input.alt || input.meta) {
+        return true;
+      }
+      return input.key.length > 1;
+    };
+    const onBeforeInput = (
+      e: { preventDefault: () => void },
+      input: Electron.Input,
+    ): void => {
+      if (input.type !== 'keyDown') {
+        return;
+      }
+      // info 页面可见且存活时交给页面与 preload 处理，不拦截
+      if (
+        entry.view.getVisible() &&
+        !wc.isCrashed() &&
+        !isHostKey({
+          control: input.control,
+          alt: input.alt,
+          meta: input.meta,
+          key: input.key,
+        })
+      ) {
+        return;
+      }
+      if (!isHostKey(input)) {
+        return;
+      }
+      e.preventDefault();
+      const payload: KeyCommandPayload = {
+        key: input.key,
+        code: input.code ?? '',
+        keyCode: '',
+        ctrlKey: input.control,
+        altKey: input.alt,
+        metaKey: input.meta,
+        shiftKey: input.shift,
+      };
+      emitGuestEvent(tabId, 'key-command', payload);
+    };
+    wc.on('before-input-event', onBeforeInput);
+    entry.guestListeners.push(() =>
+      wc.removeListener('before-input-event', onBeforeInput),
+    );
+  }
+
+  // info DevTools 开关状态事件：同步给渲染层（F12 后 UI 状态联动）
+  {
+    const onDevToolsOpened = (): void => {
+      emitGuestEvent(tabId, 'devtools-state', { isDevToolsOpen: true });
+    };
+    const onDevToolsClosed = (): void => {
+      emitGuestEvent(tabId, 'devtools-state', { isDevToolsOpen: false });
+    };
+    wc.on('devtools-opened', onDevToolsOpened);
+    wc.on('devtools-closed', onDevToolsClosed);
+    entry.guestListeners.push(() => {
+      wc.removeListener('devtools-opened', onDevToolsOpened);
+      wc.removeListener('devtools-closed', onDevToolsClosed);
+    });
   }
   // info console-message — 渲染层元素选择链路依赖即时消息，回调内直接推送。
   // info 采用 Electron 42 新签名（details 对象含 level/message/lineNumber/sourceId），
@@ -346,8 +509,17 @@ export function createEdgeView(
     wc.removeListener('context-menu', onContextMenu),
   );
 
-  // info setWindowOpenHandler 替代 webview new-window：拦截弹窗转交渲染层决策（后台开 tab）
+  // info setWindowOpenHandler 替代 webview new-window：拦截弹窗转交渲染层决策（后台开 tab）。
+  // info 弹窗手势门控（对齐 VS Code）：new-window 型弹窗要求 1 秒内有用户输入手势，防恶意页面刷弹窗；
+  // info background-tab/foreground-tab（链接 target=_blank 类）直接放行转交
   wc.setWindowOpenHandler(({ url: targetUrl, disposition }) => {
+    if (disposition === 'new-window') {
+      if (Date.now() - entry.lastUserGestureAt > 1000) {
+        return { action: 'deny' };
+      }
+      // info 一次手势只允许一个弹窗（消费手势配额）
+      entry.lastUserGestureAt = -Infinity;
+    }
     emitGuestEvent(tabId, 'new-window', { url: targetUrl, disposition });
     return { action: 'deny' };
   });
@@ -803,6 +975,19 @@ export function ensureWebViewHostHandler(): void {
     'edge:view-screenshot',
     async (_event, payload: { tabId: string }) => {
       return captureViewScreenshot(payload?.tabId ?? '');
+    },
+  );
+
+  // info 键盘主通道：preload keydown 转发的宿主级按键 → 按来源 webContents 反查 tabId 转渲染层。
+  // info preload sendMessage(channel, payload) 展开约定：主进程直接收 (payload) 单参数
+  ipcMain.on(
+    'edge:preload:key-command',
+    (event, payload: KeyCommandPayload) => {
+      const senderTabId = tabIdByContentsId.get(event.sender.id);
+      if (!senderTabId || !payload?.key) {
+        return;
+      }
+      emitGuestEvent(senderTabId, 'key-command', payload);
     },
   );
 

@@ -97,6 +97,17 @@ export function ensureEdgeSessionConfigured(session: Electron.Session): EdgeSess
   return config;
 }
 
+// info 查询指定 session 上某 URL 的证书错误信息（未安装配置的 session 返回 undefined）
+// info @param session 目标 Electron session
+// info @param rawUrl 目标 URL
+// info @returns 证书错误详情（自签名等），无错误时 undefined
+export function getEdgeSessionCertificateError(
+  session: Electron.Session,
+  rawUrl: string,
+): ReturnType<EdgeSessionConfig['getCertificateError']> {
+  return sessionConfigs.get(session)?.getCertificateError(rawUrl);
+}
+
 // info 元素解析器：按 viewId 取对应检查器并定位元素（未绑定 frame 时返回 undefined）
 export function getEdgeViewElementResolver(): EdgeElementResolverLike {
   return {

@@ -1,5 +1,13 @@
-import React, { memo, useCallback, useMemo, useRef, useState } from 'react';
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import styled from 'styled-components';
+import { Color } from '../../../../styles/Color';
 import { AiPanelLayout } from '../../../../components/ai/shared';
 import type { CapturedElement } from '../../components/AiSidebar/types';
 import { useWebViewControl } from '../../hooks/useWebViewControl';
@@ -105,6 +113,59 @@ const WebViewCloseLayer = styled.div`
   background: transparent;
 `;
 
+// info 页内查找条容器（顶部悬浮，与 VS Code find bar 定位一致）
+const FindBar = styled.div`
+  position: absolute;
+  top: 8px;
+  right: 16px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: ${Color.BackgroundPrimary};
+  border: 1px solid ${Color.BorderColor};
+  box-shadow: 0 2px 8px ${Color.CardShadow};
+`;
+
+// info 查找输入框
+const FindInput = styled.input`
+  width: 200px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid ${Color.BorderColor};
+  border-radius: 4px;
+  outline: none;
+  font-size: 13px;
+  color: ${Color.TextColor};
+  background: ${Color.BackgroundPrimary};
+
+  &:focus {
+    border-color: ${Color.Primary};
+  }
+`;
+
+// info 查找条关闭按钮
+const FindCloseButton = styled.button`
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: ${Color.TextGray};
+  font-size: 16px;
+  cursor: pointer;
+
+  &:hover {
+    background: ${Color.DisableBackground};
+    color: ${Color.TextColor};
+  }
+`;
+
 /**
  * 内容组件
  * 负责渲染浏览器的主要内容区域
@@ -132,6 +193,12 @@ export const Content = memo<ContentProps>(
     const [isBookmarkBarMenuOpen, setIsBookmarkBarMenuOpen] = useState(false);
     const [bookmarkBarCloseSignal, setBookmarkBarCloseSignal] = useState(0);
     const [isHistoryManagerOpen, setIsHistoryManagerOpen] = useState(false);
+
+    // info 页内查找条状态
+    const [isFindBarOpen, setIsFindBarOpen] = useState(false);
+    const [findKeyword, setFindKeyword] = useState('');
+    // info DevTools 开关状态（同步 AddressBar 按钮激活态）
+    const [isDevToolsOpen, setIsDevToolsOpen] = useState(false);
 
     // 初始化书签管理
     const {
@@ -370,6 +437,64 @@ export const Content = memo<ContentProps>(
       getActiveWebviewRef()?.openDevTools();
     }, [getActiveWebviewRef]);
 
+    // info 查找条关闭回调：隐藏查找条并停止页内查找
+    const handleCloseFindBar = useCallback(() => {
+      setIsFindBarOpen(false);
+      getActiveWebviewRef()?.stopFindInPage();
+    }, [getActiveWebviewRef]);
+
+    // info Ctrl+F / Esc 全局监听（捕获阶段）：
+    // info guest 页按键已被 EdgeWebView 回放为 document 合成 keydown（isTrusted=false），
+    // info 本监听同时接收宿主与 guest 按键，实现 Ctrl+F 打开查找条、Esc 关闭
+    useEffect(() => {
+      // info keydown 事件处理器
+      const handleKeyDown = (event: KeyboardEvent): void => {
+        // info Ctrl+F（排除 Alt/Meta 组合）打开查找条
+        if (
+          event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey &&
+          (event.key === 'f' || event.key === 'F')
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          setIsFindBarOpen(true);
+          return;
+        }
+
+        // info Esc 关闭查找条并停止查找
+        if (event.key === 'Escape' && isFindBarOpen) {
+          event.preventDefault();
+          event.stopPropagation();
+          handleCloseFindBar();
+        }
+      };
+
+      document.addEventListener('keydown', handleKeyDown, true);
+      return () => {
+        document.removeEventListener('keydown', handleKeyDown, true);
+      };
+    }, [handleCloseFindBar, isFindBarOpen]);
+
+    // info 查找输入/提交：非空执行页内查找，空值停止查找
+    const handleFindInput = useCallback(
+      (value: string) => {
+        setFindKeyword(value);
+
+        if (value) {
+          getActiveWebviewRef()?.findInPage(value);
+        } else {
+          getActiveWebviewRef()?.stopFindInPage();
+        }
+      },
+      [getActiveWebviewRef],
+    );
+
+    // info DevTools 开关状态回调（驱动 AddressBar 按钮激活态）
+    const handleDevToolsStateChange = useCallback((isOpen: boolean) => {
+      setIsDevToolsOpen(isOpen);
+    }, []);
+
     /**
      * 打开书签
      * 原生视图内核：current 态同步驱动主进程视图 loadURL（new-tab/background 走 createTab 主进程建视图）
@@ -607,6 +732,7 @@ export const Content = memo<ContentProps>(
             onOpenBookmarkManager={handleOpenBookmarkManager}
             onOpenHistoryManager={handleOpenHistoryManager}
             onOpenDevTools={handleOpenDevTools}
+            isDevToolsOpen={isDevToolsOpen}
           />
         )}
 
@@ -665,6 +791,7 @@ export const Content = memo<ContentProps>(
                   onRecordVisit={handleRecordVisit}
                   onElementSelected={onElementSelected}
                   onElementSelectionCancel={onElementSelectionCancel}
+                  onDevToolsStateChange={handleDevToolsStateChange}
                   ref={(ref) => {
                     if (ref) {
                       webviewRefs.current.set(tab.id, ref);
@@ -674,6 +801,23 @@ export const Content = memo<ContentProps>(
                   }}
                 />
               ))}
+              {isFindBarOpen && (
+                <FindBar>
+                  <FindInput
+                    autoFocus
+                    value={findKeyword}
+                    placeholder="在页面中查找"
+                    onChange={(e) => handleFindInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        handleCloseFindBar();
+                      }
+                    }}
+                  />
+                  <FindCloseButton onClick={handleCloseFindBar}>×</FindCloseButton>
+                </FindBar>
+              )}
               <BookmarkManager
                 open={isBookmarkManagerOpen}
                 bookmarkBarId={store.bookmarkBarId}
@@ -721,6 +865,7 @@ export const Content = memo<ContentProps>(
                 onUrlChange={handleWebViewUrlChange(tab.id)}
                 onNewTabRequest={handleNewTabRequest}
                 onRecordVisit={handleRecordVisit}
+                onDevToolsStateChange={handleDevToolsStateChange}
                 ref={(ref) => {
                   if (ref) {
                     webviewRefs.current.set(tab.id, ref);
@@ -730,6 +875,23 @@ export const Content = memo<ContentProps>(
                 }}
               />
             ))}
+            {isFindBarOpen && (
+              <FindBar>
+                <FindInput
+                  autoFocus
+                  value={findKeyword}
+                  placeholder="在页面中查找"
+                  onChange={(e) => handleFindInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.stopPropagation();
+                      handleCloseFindBar();
+                    }
+                  }}
+                />
+                <FindCloseButton onClick={handleCloseFindBar}>×</FindCloseButton>
+              </FindBar>
+            )}
             <BookmarkManager
               open={isBookmarkManagerOpen}
               bookmarkBarId={store.bookmarkBarId}

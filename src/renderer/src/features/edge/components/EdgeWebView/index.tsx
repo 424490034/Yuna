@@ -8,11 +8,13 @@ import React, {
   memo,
   useEffect,
   useRef,
+  useState,
   useCallback,
   forwardRef,
   useImperativeHandle,
 } from 'react';
 import styled from 'styled-components';
+import { Color } from '../../../../styles/Color';
 import { NewTabRequestData } from '../../types';
 import type { CapturedElement } from '../AiSidebar/types';
 
@@ -62,6 +64,15 @@ interface EdgeWebViewProps {
 
   /** 元素选择取消事件 */
   onElementSelectionCancel?: () => void;
+
+  /** 宿主级按键命令（guest 内按键经主进程转发，宿主回放进快捷键系统） */
+  onKeyCommand?: (payload: GuestKeyCommand) => void;
+
+  /** DevTools 开关状态变更 */
+  onDevToolsStateChange?: (isOpen: boolean) => void;
+
+  /** 加载失败/渲染进程崩溃（携带错误详情供错误页展示） */
+  onLoadError?: (payload: GuestLoadError) => void;
 }
 
 /**
@@ -83,8 +94,14 @@ export interface EdgeWebViewRef {
   /** 加载 URL */
   loadURL: (url: string) => void;
 
-  /** 打开开发者工具 */
+  /** 打开开发者工具（toggle 语义） */
   openDevTools: () => void;
+
+  /** 页内查找（返回 requestId） */
+  findInPage: (text: string) => void;
+
+  /** 停止页内查找（保留选区） */
+  stopFindInPage: () => void;
 
   /** 获取当前 URL */
   getURL: () => string;
@@ -156,6 +173,23 @@ interface GuestEventPayload {
   data: Record<string, unknown>;
 }
 
+// info 宿主级按键命令负载（对齐 edgeWebViewHost 的 KeyCommandPayload）
+export interface GuestKeyCommand {
+  key: string;
+  code: string;
+  ctrlKey: boolean;
+  altKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+}
+
+// info 加载失败/崩溃错误负载（对齐 edgeWebViewHost 的 ViewLastError）
+export interface GuestLoadError {
+  url: string;
+  errorCode: number;
+  errorDescription: string;
+}
+
 // info bounds 上报负载
 interface ViewBoundsPayload {
   tabId: string;
@@ -174,6 +208,57 @@ const WebViewWrapper = styled.div<{ $isActive: boolean; $rightInset: number }>`
   height: 100%;
   display: ${(props) => (props.$isActive ? 'block' : 'none')};
   position: relative;
+`;
+
+// info 错误页浮层容器（覆盖原生视图上方，加载失败/进程崩溃时展示）
+const ErrorOverlay = styled.div`
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: ${Color.BackgroundPrimary};
+`;
+
+// info 错误图标
+const ErrorIcon = styled.div`
+  font-size: 48px;
+  line-height: 1;
+`;
+
+// info 错误标题
+const ErrorTitle = styled.div`
+  font-size: 18px;
+  color: ${Color.TextColor};
+  font-weight: 600;
+`;
+
+// info 错误详情（错误描述 + 错误码）
+const ErrorDetail = styled.div`
+  font-size: 13px;
+  color: ${Color.TextGray};
+  max-width: 480px;
+  text-align: center;
+  word-break: break-all;
+`;
+
+// info 重试按钮
+const RetryButton = styled.button`
+  margin-top: 8px;
+  padding: 8px 24px;
+  border: none;
+  border-radius: 4px;
+  background: ${Color.Primary};
+  color: ${Color.TextOnPrimary};
+  font-size: 14px;
+  cursor: pointer;
+
+  &:hover {
+    opacity: 0.9;
+  }
 `;
 
 // info 主进程 guest 事件通道（对齐 edgeWebViewHost 的 GUEST_EVENT_CHANNEL）
@@ -202,6 +287,9 @@ export const EdgeWebView = memo(
         onRecordVisit,
         onElementSelected,
         onElementSelectionCancel,
+        onKeyCommand,
+        onDevToolsStateChange,
+        onLoadError,
       },
       ref,
     ) => {
@@ -219,6 +307,9 @@ export const EdgeWebView = memo(
       const onRecordVisitRef = useRef(onRecordVisit);
       const onElementSelectedRef = useRef(onElementSelected);
       const onElementSelectionCancelRef = useRef(onElementSelectionCancel);
+      const onKeyCommandRef = useRef(onKeyCommand);
+      const onDevToolsStateChangeRef = useRef(onDevToolsStateChange);
+      const onLoadErrorRef = useRef(onLoadError);
 
       // info 每次渲染同步回调镜像
       onTitleChangeRef.current = onTitleChange;
@@ -230,10 +321,16 @@ export const EdgeWebView = memo(
       onRecordVisitRef.current = onRecordVisit;
       onElementSelectedRef.current = onElementSelected;
       onElementSelectionCancelRef.current = onElementSelectionCancel;
+      onKeyCommandRef.current = onKeyCommand;
+      onDevToolsStateChangeRef.current = onDevToolsStateChange;
+      onLoadErrorRef.current = onLoadError;
 
       // info 页面当前 URL/标题镜像（getURL/getTitle 代理返回值；guest 事件驱动更新）
       const currentUrlRef = useRef('');
       const currentTitleRef = useRef('');
+
+      // info 当前加载错误快照（非空时渲染错误页 overlay）
+      const [loadError, setLoadError] = useState<GuestLoadError | null>(null);
 
       // info 上报容器 bounds 与可见态（渲染层 getBoundingClientRect → 主进程 setBounds/setVisible）
       const reportViewBounds = useCallback(
@@ -328,12 +425,14 @@ export const EdgeWebView = memo(
               }
               // info 加载状态
               case 'did-start-loading':
+                setLoadError(null);
                 onLoadingChangeRef.current?.(true);
                 break;
               case 'did-stop-loading':
                 onLoadingChangeRef.current?.(false);
                 break;
               case 'did-finish-load': {
+                setLoadError(null);
                 onLoadingChangeRef.current?.(false);
                 // info 加载完成记录访问历史（主进程附带 url/title 元信息）
                 onRecordVisitRef.current?.({
@@ -342,10 +441,25 @@ export const EdgeWebView = memo(
                 });
                 break;
               }
-              case 'did-fail-load':
+              case 'did-fail-load': {
                 // info 加载失败不同步 URL/元信息（防 did-fail-load 回写死循环）
                 onLoadingChangeRef.current?.(false);
+                // info 主帧失败展示错误页（errorCode 非零时；-3 已在主进程过滤）
+                const failCode = typeof data.errorCode === 'number' ? data.errorCode : 0;
+                if (failCode !== 0) {
+                  const failError: GuestLoadError = {
+                    url: typeof data.url === 'string' ? data.url : currentUrlRef.current,
+                    errorCode: failCode,
+                    errorDescription:
+                      typeof data.errorDescription === 'string'
+                        ? data.errorDescription
+                        : '加载失败',
+                  };
+                  setLoadError(failError);
+                  onLoadErrorRef.current?.(failError);
+                }
                 break;
+              }
               // info 导航与 URL 同步
               case 'did-navigate': {
                 if (typeof data.url === 'string' && data.url) {
@@ -401,6 +515,55 @@ export const EdgeWebView = memo(
                 }
                 break;
               }
+              // info 渲染进程崩溃 → 错误页（对齐 VS Code render-process-gone 错误态）
+              case 'render-process-gone': {
+                const crashError: GuestLoadError = {
+                  url: typeof data.url === 'string' ? data.url : currentUrlRef.current,
+                  errorCode:
+                    typeof data.exitCode === 'number' ? data.exitCode : 0,
+                  errorDescription:
+                    typeof data.reason === 'string'
+                      ? `渲染进程崩溃: ${data.reason}`
+                      : '渲染进程崩溃',
+                };
+                setLoadError(crashError);
+                onLoadErrorRef.current?.(crashError);
+                break;
+              }
+              // info DevTools 开关状态（驱动宿主 UI 联动，如地址栏按钮态）
+              case 'devtools-state': {
+                onDevToolsStateChangeRef.current?.(Boolean(data.isDevToolsOpen));
+                break;
+              }
+              // info guest 内按键命令 → 回放进宿主全局快捷键系统
+              case 'key-command': {
+                const keyPayload: GuestKeyCommand = {
+                  key: typeof data.key === 'string' ? data.key : '',
+                  code: typeof data.code === 'string' ? data.code : '',
+                  ctrlKey: Boolean(data.ctrlKey),
+                  altKey: Boolean(data.altKey),
+                  metaKey: Boolean(data.metaKey),
+                  shiftKey: Boolean(data.shiftKey),
+                };
+                if (!keyPayload.key) {
+                  break;
+                }
+                // info 回放：派发合成 KeyboardEvent 到 document（供宿主全局快捷键 hook 捕获）
+                document.dispatchEvent(
+                  new KeyboardEvent('keydown', {
+                    key: keyPayload.key,
+                    code: keyPayload.code,
+                    ctrlKey: keyPayload.ctrlKey,
+                    altKey: keyPayload.altKey,
+                    metaKey: keyPayload.metaKey,
+                    shiftKey: keyPayload.shiftKey,
+                    bubbles: true,
+                    cancelable: true,
+                  }),
+                );
+                onKeyCommandRef.current?.(keyPayload);
+                break;
+              }
               default:
                 break;
             }
@@ -452,6 +615,19 @@ export const EdgeWebView = memo(
               'toggleDevTools',
             ]);
           },
+          findInPage: (text: string) => {
+            void window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
+              tabId,
+              'findInPage',
+              text,
+            ]);
+          },
+          stopFindInPage: () => {
+            void window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
+              tabId,
+              'stopFindInPage',
+            ]);
+          },
           getURL: () => currentUrlRef.current,
           getTitle: () => currentTitleRef.current,
           enableElementSelection: () => {
@@ -495,9 +671,28 @@ export const EdgeWebView = memo(
         [tabId],
       );
 
+      // info 重试当前 URL（错误页按钮触发）
+      const handleRetry = useCallback(() => {
+        setLoadError(null);
+        void window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
+          tabId,
+          'reload',
+        ]);
+      }, [tabId]);
+
       return (
         <WebViewWrapper $isActive={isActive} $rightInset={rightInset}>
           <div ref={webviewContainerRef} className="w-full h-full" />
+          {loadError ? (
+            <ErrorOverlay>
+              <ErrorIcon>⚠️</ErrorIcon>
+              <ErrorTitle>无法访问此页面</ErrorTitle>
+              <ErrorDetail>
+                {loadError.errorDescription}（{loadError.errorCode}）
+              </ErrorDetail>
+              <RetryButton onClick={handleRetry}>重新加载</RetryButton>
+            </ErrorOverlay>
+          ) : null}
         </WebViewWrapper>
       );
     },

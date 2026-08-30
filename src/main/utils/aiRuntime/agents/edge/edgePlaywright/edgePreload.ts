@@ -11,7 +11,18 @@ export const EDGE_PRELOAD_CHANNEL = {
   PICK_STOP: 'edge:preload:pick-stop',
   ELEMENT_PICKED: 'edge:preload:element-picked',
   COMMENT_REMOVED: 'edge:preload:element-comment-removed',
+  KEY_COMMAND: 'edge:preload:key-command',
 } as const;
+
+// info 原生编辑快捷键白名单（放行给页面处理，不转发宿主，对齐 VS Code nativeCtrlCmdKeybindings）
+const NATIVE_EDIT_KEYBINDINGS = [
+  'KeyC',
+  'KeyV',
+  'KeyX',
+  'KeyA',
+  'KeyZ',
+  'KeyY',
+];
 
 // info 生成注入到 webview 的 preload 脚本源码
 // info @returns 可直接作为 webPreferences.preload 的脚本（自执行 IIFE 字符串）
@@ -116,6 +127,34 @@ export function getEdgePreloadScript(): string {
     '  try {',
     "    require('electron').ipcRenderer.send(CH.FRAME_READY, { token });",
     '  } catch (e) { /* 忽略 */ }',
+    '  // 键盘主通道转发：页面未消费的宿主级按键（带修饰键/功能键）上报主进程，',
+    '  // 主进程经 edge:guest-event 转渲染层回放进宿主快捷键系统（对齐 VS Code preload keydown）',
+    '  const NATIVE_EDIT = ' + JSON.stringify(NATIVE_EDIT_KEYBINDINGS) + ';',
+    '  function isHostKeydown(ev) {',
+    '    if (!ev.isTrusted) return false;',
+    '    if (ev.defaultPrevented) return false;',
+    '    const hasModifier = ev.ctrlKey || ev.altKey || ev.metaKey;',
+    '    const isFunctional = ev.key.length > 1;',
+    '    if (!hasModifier && !isFunctional) return false;',
+    '    // 原生编辑快捷键（Ctrl+C/V/X/A/Z/Y）放行页面，不转发',
+    '    if (ev.ctrlKey && !ev.altKey && !ev.metaKey && NATIVE_EDIT.indexOf(ev.code) !== -1) return false;',
+    '    return true;',
+    '  }',
+    '  window.addEventListener("keydown", function (ev) {',
+    '    try {',
+    '      if (!isHostKeydown(ev)) return;',
+    '      ev.preventDefault();',
+    "      require('electron').ipcRenderer.send(CH.KEY_COMMAND, {",
+    '        key: ev.key,',
+    '        code: ev.code || "",',
+    '        keyCode: "",',
+    '        ctrlKey: ev.ctrlKey || false,',
+    '        altKey: ev.altKey || false,',
+    '        metaKey: ev.metaKey || false,',
+    '        shiftKey: ev.shiftKey || false,',
+    '      });',
+    '    } catch (e) { /* 忽略 */ }',
+    '  }, true);',
     '})();',
   ].join('\n');
 }

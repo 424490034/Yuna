@@ -83,6 +83,9 @@ interface AddressBarProps {
 
   /** 打开开发者工具 */
   onOpenDevTools: () => void;
+
+  /** DevTools 是否已打开（驱动按钮激活态） */
+  isDevToolsOpen?: boolean;
 }
 
 /**
@@ -168,11 +171,12 @@ const LoadingIcon = styled(ReloadOutlined)<{ $isLoading: boolean }>`
   }
 `;
 
-const ToolButton = styled.button`
+const ToolButton = styled.button<{ $active?: boolean }>`
   width: ${ADDRESS_BAR_CONFIG.NAV_BUTTON_SIZE}px;
   height: ${ADDRESS_BAR_CONFIG.NAV_BUTTON_SIZE}px;
   border-radius: 6px;
-  background-color: transparent;
+  background-color: ${(props) =>
+    props.$active ? Color.EdgeWhiteAlpha20 : 'transparent'};
   color: ${Color.White};
   display: flex;
   align-items: center;
@@ -209,6 +213,7 @@ export const AddressBar = memo<AddressBarProps>(
     onOpenBookmarkManager,
     onOpenHistoryManager,
     onOpenDevTools,
+    isDevToolsOpen = false,
   }) => {
     // 输入框值
     const [inputValue, setInputValue] = useState(url);
@@ -595,7 +600,7 @@ export const AddressBar = memo<AddressBarProps>(
         </ToolButton>
 
         {/* 开发者工具按钮 */}
-        <ToolButton onClick={handleOpenDevTools} title="开发者工具">
+        <ToolButton onClick={handleOpenDevTools} title="开发者工具" $active={isDevToolsOpen}>
           <ApiOutlined style={{ fontSize: 14 }} />
         </ToolButton>
       </AddressBarWrapper>
