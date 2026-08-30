@@ -17,6 +17,7 @@ import styled from 'styled-components';
 import { Color } from '../../../../styles/Color';
 import { NewTabRequestData } from '../../types';
 import type { CapturedElement } from '../AiSidebar/types';
+import type { DeviceRequestPayload } from '../DevicePicker';
 
 /**
  * EdgeWebView 组件属性
@@ -73,6 +74,12 @@ interface EdgeWebViewProps {
 
   /** 加载失败/渲染进程崩溃（携带错误详情供错误页展示） */
   onLoadError?: (payload: GuestLoadError) => void;
+
+  /** 设备选择请求（USB/串口/HID/蓝牙；渲染层弹选择浮层） */
+  onDeviceRequest?: (payload: DeviceRequestPayload) => void;
+
+  /** 设备候选列表热插拔刷新（请求进行中设备插拔） */
+  onDeviceListUpdate?: (payload: DeviceRequestPayload) => void;
 }
 
 /**
@@ -261,6 +268,19 @@ const RetryButton = styled.button`
   }
 `;
 
+// info 占位截图铺底层（切 tab 时防白屏：主进程隐藏前留档的最近一帧作背景）
+const PlaceholderLayer = styled.div<{ $visible: boolean; $image: string }>`
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: ${(props) => (props.$visible && props.$image ? 'block' : 'none')};
+  background-color: ${Color.BackgroundPrimary};
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  background-image: url(${(props) => props.$image});
+  pointer-events: none;
+`;
+
 // info 主进程 guest 事件通道（对齐 edgeWebViewHost 的 GUEST_EVENT_CHANNEL）
 const GUEST_EVENT_CHANNEL = 'edge:guest-event';
 
@@ -290,6 +310,8 @@ export const EdgeWebView = memo(
         onKeyCommand,
         onDevToolsStateChange,
         onLoadError,
+        onDeviceRequest,
+        onDeviceListUpdate,
       },
       ref,
     ) => {
@@ -310,6 +332,8 @@ export const EdgeWebView = memo(
       const onKeyCommandRef = useRef(onKeyCommand);
       const onDevToolsStateChangeRef = useRef(onDevToolsStateChange);
       const onLoadErrorRef = useRef(onLoadError);
+      const onDeviceRequestRef = useRef(onDeviceRequest);
+      const onDeviceListUpdateRef = useRef(onDeviceListUpdate);
 
       // info 每次渲染同步回调镜像
       onTitleChangeRef.current = onTitleChange;
@@ -324,6 +348,8 @@ export const EdgeWebView = memo(
       onKeyCommandRef.current = onKeyCommand;
       onDevToolsStateChangeRef.current = onDevToolsStateChange;
       onLoadErrorRef.current = onLoadError;
+      onDeviceRequestRef.current = onDeviceRequest;
+      onDeviceListUpdateRef.current = onDeviceListUpdate;
 
       // info 页面当前 URL/标题镜像（getURL/getTitle 代理返回值；guest 事件驱动更新）
       const currentUrlRef = useRef('');
@@ -331,6 +357,43 @@ export const EdgeWebView = memo(
 
       // info 当前加载错误快照（非空时渲染错误页 overlay）
       const [loadError, setLoadError] = useState<GuestLoadError | null>(null);
+
+      // info 占位截图 dataUrl（挂载时从主进程缓存拉取；null 时无铺底）
+      const [placeholderImage, setPlaceholderImage] = useState<string | null>(
+        null,
+      );
+
+      // info 挂载时拉取主进程占位截图缓存（切回 tab 立即铺底防白屏，对齐 VS Code lastScreenshot 初始化）
+      useEffect(() => {
+        let cancelled = false;
+        void window.electron?.ipcRenderer
+          .invokeMessage('edge:view-op', [tabId, 'getPlaceholderScreenshot'])
+          .then((dataUrl: unknown) => {
+            if (!cancelled && typeof dataUrl === 'string' && dataUrl) {
+              setPlaceholderImage(dataUrl);
+            }
+          })
+          .catch(() => {
+            // info 视图未就绪（UI 建 tab 异步补建中）时无缓存可拉，静默跳过
+          });
+        return () => {
+          cancelled = true;
+        };
+      }, [tabId]);
+
+      // info 首帧渲染完成后清除铺底（原生视图接管显示；保留一帧防闪烁）
+      useEffect(() => {
+        if (!isActive) {
+          return;
+        }
+        const clearTimer = window.setTimeout(
+          () => setPlaceholderImage(null),
+          150,
+        );
+        return () => {
+          window.clearTimeout(clearTimer);
+        };
+      }, [isActive]);
 
       // info 上报容器 bounds 与可见态（渲染层 getBoundingClientRect → 主进程 setBounds/setVisible）
       const reportViewBounds = useCallback(
@@ -535,6 +598,38 @@ export const EdgeWebView = memo(
                 onDevToolsStateChangeRef.current?.(Boolean(data.isDevToolsOpen));
                 break;
               }
+              // info 设备选择请求（USB/串口/HID/蓝牙 → 渲染层弹选择浮层）
+              case 'device-request': {
+                const devices = Array.isArray(data.devices)
+                  ? (data.devices as DeviceRequestPayload['devices'])
+                  : [];
+                onDeviceRequestRef.current?.({
+                  deviceType:
+                    typeof data.deviceType === 'string'
+                      ? (data.deviceType as DeviceRequestPayload['deviceType'])
+                      : 'usb',
+                  requestId:
+                    typeof data.requestId === 'string' ? data.requestId : tabId,
+                  devices,
+                });
+                break;
+              }
+              // info 设备候选列表热插拔刷新（浮层打开中设备插拔）
+              case 'device-list-update': {
+                const devices = Array.isArray(data.devices)
+                  ? (data.devices as DeviceRequestPayload['devices'])
+                  : [];
+                onDeviceListUpdateRef.current?.({
+                  deviceType:
+                    typeof data.deviceType === 'string'
+                      ? (data.deviceType as DeviceRequestPayload['deviceType'])
+                      : 'usb',
+                  requestId:
+                    typeof data.requestId === 'string' ? data.requestId : tabId,
+                  devices,
+                });
+                break;
+              }
               // info guest 内按键命令 → 回放进宿主全局快捷键系统
               case 'key-command': {
                 const keyPayload: GuestKeyCommand = {
@@ -683,6 +778,10 @@ export const EdgeWebView = memo(
       return (
         <WebViewWrapper $isActive={isActive} $rightInset={rightInset}>
           <div ref={webviewContainerRef} className="w-full h-full" />
+          <PlaceholderLayer
+            $visible={isActive}
+            $image={placeholderImage ?? ''}
+          />
           {loadError ? (
             <ErrorOverlay>
               <ErrorIcon>⚠️</ErrorIcon>

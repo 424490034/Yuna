@@ -17,6 +17,8 @@ import { AddressBar } from '../../components/AddressBar';
 import { BookmarkBar } from '../../components/BookmarkBar';
 import { BookmarkManager } from '../../components/BookmarkManager';
 import { BookmarkPopover } from '../../components/BookmarkPopover';
+import { DevicePicker } from '../../components/DevicePicker';
+import type { DeviceRequestPayload } from '../../components/DevicePicker';
 import { EdgeWebView, EdgeWebViewRef } from '../../components/EdgeWebView';
 import { HistoryManager } from '../../components/HistoryManager';
 import {
@@ -199,6 +201,10 @@ export const Content = memo<ContentProps>(
     const [findKeyword, setFindKeyword] = useState('');
     // info DevTools 开关状态（同步 AddressBar 按钮激活态）
     const [isDevToolsOpen, setIsDevToolsOpen] = useState(false);
+
+    // info 设备选择请求（主进程 device-request 事件驱动；非空时展示 DevicePicker 浮层）
+    const [deviceRequest, setDeviceRequest] =
+      useState<DeviceRequestPayload | null>(null);
 
     // 初始化书签管理
     const {
@@ -494,6 +500,41 @@ export const Content = memo<ContentProps>(
     const handleDevToolsStateChange = useCallback((isOpen: boolean) => {
       setIsDevToolsOpen(isOpen);
     }, []);
+
+    // info 设备选择请求回调（主进程 device-request 事件 → 打开 DevicePicker 浮层）
+    const handleDeviceRequest = useCallback(
+      (payload: DeviceRequestPayload) => {
+        setDeviceRequest(payload);
+      },
+      [],
+    );
+
+    // info 设备候选热插拔刷新回调（浮层打开中列表更新）
+    const handleDeviceListUpdate = useCallback(
+      (payload: DeviceRequestPayload) => {
+        setDeviceRequest(payload);
+      },
+      [],
+    );
+
+    // info 用户选中设备/取消（deviceId 空串 = 取消）：回传主进程 selectDevice op 并关浮层
+    const handleDeviceSelect = useCallback((deviceId: string) => {
+      setDeviceRequest((current) => {
+        if (current) {
+          void window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
+            current.requestId,
+            'selectDevice',
+            deviceId,
+          ]);
+        }
+        return null;
+      });
+    }, []);
+
+    // info 关闭 DevicePicker 浮层（等价取消请求）
+    const handleDevicePickerClose = useCallback(() => {
+      handleDeviceSelect('');
+    }, [handleDeviceSelect]);
 
     /**
      * 打开书签
@@ -792,6 +833,8 @@ export const Content = memo<ContentProps>(
                   onElementSelected={onElementSelected}
                   onElementSelectionCancel={onElementSelectionCancel}
                   onDevToolsStateChange={handleDevToolsStateChange}
+                  onDeviceRequest={handleDeviceRequest}
+                  onDeviceListUpdate={handleDeviceListUpdate}
                   ref={(ref) => {
                     if (ref) {
                       webviewRefs.current.set(tab.id, ref);
@@ -844,6 +887,11 @@ export const Content = memo<ContentProps>(
                 onClearHistory={clearHistory}
                 onClose={handleCloseHistoryManager}
               />
+              <DevicePicker
+                request={deviceRequest}
+                onSelect={handleDeviceSelect}
+                onClose={handleDevicePickerClose}
+              />
             </WebViewContainer>
           </AiPanelLayout>
         ) : (
@@ -866,6 +914,8 @@ export const Content = memo<ContentProps>(
                 onNewTabRequest={handleNewTabRequest}
                 onRecordVisit={handleRecordVisit}
                 onDevToolsStateChange={handleDevToolsStateChange}
+                onDeviceRequest={handleDeviceRequest}
+                onDeviceListUpdate={handleDeviceListUpdate}
                 ref={(ref) => {
                   if (ref) {
                     webviewRefs.current.set(tab.id, ref);
@@ -917,6 +967,11 @@ export const Content = memo<ContentProps>(
               onDeleteHistoryItem={deleteHistoryItem}
               onClearHistory={clearHistory}
               onClose={handleCloseHistoryManager}
+            />
+            <DevicePicker
+              request={deviceRequest}
+              onSelect={handleDeviceSelect}
+              onClose={handleDevicePickerClose}
             />
           </WebViewContainer>
         )}

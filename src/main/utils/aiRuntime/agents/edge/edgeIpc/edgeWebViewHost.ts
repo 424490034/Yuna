@@ -64,10 +64,37 @@ interface WebViewHostEntry {
   lastError: ViewLastError | undefined;
   // info 最近一次用户输入手势时间戳（弹窗门控：new-window 需 1s 内手势，对齐 VS Code）
   lastUserGestureAt: number;
+  // info console 缓冲（对齐 VS Code _consoleLogs：字符串数组，上限 1000，did-navigate 清空）
+  readonly consoleLogs: string[];
+  // info 切 tab 占位截图缓存（隐藏前 capturePage 留档，渲染层铺底防白屏，对齐 VS Code _lastScreenshot）
+  lastScreenshot: string | undefined;
+}
+
+// info console 缓冲上限（对齐 VS Code MAX_CONSOLE_LOG_ENTRIES）
+const MAX_CONSOLE_LOG_ENTRIES = 1000;
+
+// info 设备候选（设备选择器推送给渲染层 QuickPick 的数据契约，对齐 VS Code IBrowserDeviceCandidate）
+interface BrowserDeviceCandidate {
+  deviceId: string;
+  label: string;
+  detail?: string;
+}
+
+// info 设备选择请求（pending 管理：callback 暂存 + 候选列表 + 设备类型，对齐 VS Code _pendingDevices）
+interface PendingDeviceRequest {
+  readonly deviceType: 'usb' | 'serial' | 'hid' | 'bluetooth';
+  // info Electron 事件回调（用户决策后调用；取消时蓝牙传 ''、其余传 null）
+  readonly resolve: (deviceId: string | null) => void;
+  // info 当前候选列表（热插拔事件刷新后更新并重推 device-request）
+  devices: BrowserDeviceCandidate[];
 }
 
 // info tabId → 宿主条目
 const hostEntries = new Map<string, WebViewHostEntry>();
+// info tabId → 待决策的设备选择请求（selectDevice op 消费；视图销毁时自动取消）
+const pendingDeviceRequests = new Map<string, PendingDeviceRequest>();
+// info session → 设备选择事件已安装标志（session 级事件只装一次；蓝牙为 webContents 级随视图安装）
+const deviceEventsInstalled = new WeakSet<Electron.Session>();
 // info webContentsId → tabId（destroyed 清理反查）
 const tabIdByContentsId = new Map<number, string>();
 
@@ -94,7 +121,9 @@ type GuestEventType =
   | 'console-message'
   | 'key-command'
   | 'devtools-state'
-  | 'focus-state';
+  | 'focus-state'
+  | 'device-request'
+  | 'device-list-update';
 
 type GuestEventPayload = {
   tabId: string;
@@ -165,6 +194,8 @@ export function createEdgeView(
     guestListeners: [],
     lastError: undefined,
     lastUserGestureAt: -Infinity,
+    consoleLogs: [],
+    lastScreenshot: undefined,
   };
   hostEntries.set(tabId, entry);
 
@@ -213,6 +244,8 @@ export function createEdgeView(
     const onNavigate = (_e: unknown, navUrl: string): void => {
       // info 导航后重启用捏合缩放（Chromium 导航会重置视觉缩放限制，对齐 VS Code）
       wc.setVisualZoomLevelLimits(1, 3).catch(() => {});
+      // info 主帧导航清空 console 缓冲（per-page 语义，对齐 VS Code did-navigate 清 _consoleLogs）
+      entry.consoleLogs.length = 0;
       fireNavigation(navUrl);
     };
     wc.on('did-navigate', onNavigate);
@@ -469,11 +502,21 @@ export function createEdgeView(
   // info 采用 Electron 42 新签名（details 对象含 level/message/lineNumber/sourceId），
   // info 旧位置参数（level, message, line, sourceId）已 @deprecated，未来版本将移除。
   // info 对齐 VS Code「低频大体积才缓存-拉取」的分工，元素选择属低频即时场景。
+  // info 同时缓冲到 entry.consoleLogs（对齐 VS Code console-message 捕获：[level] message 拼接，
+  // info 上限 MAX_CONSOLE_LOG_ENTRIES，did-navigate 清空，getConsoleLogs 拉取式查询）
   {
     // info 新签名：首参为 Event<WebContentsConsoleMessageEventParams>（交叉类型，level/message 直读）
     const listener = (
       details: Electron.Event<Electron.WebContentsConsoleMessageEventParams>,
     ): void => {
+      // info 缓冲追加（对齐 VS Code `${level} ${message}` 拼接格式）
+      entry.consoleLogs.push(`[${details.level}] ${details.message}`);
+      if (entry.consoleLogs.length > MAX_CONSOLE_LOG_ENTRIES) {
+        entry.consoleLogs.splice(
+          0,
+          entry.consoleLogs.length - MAX_CONSOLE_LOG_ENTRIES,
+        );
+      }
       emitGuestEvent(tabId, 'console-message', {
         level: details.level,
         message: details.message,
@@ -539,10 +582,42 @@ export function createEdgeView(
     wc.removeListener('found-in-page', onFoundInPage),
   );
 
-  // info webContents 销毁（tab 关闭/渲染进程崩溃）时同步清理宿主
+  // info webContents 销毁（tab 关闭/渲染进程崩溃）时同步清理宿主；
+  // info 未决策的设备选择请求自动取消（对齐 VS Code resolveDevice(requestId, null)）
   wc.once('destroyed', () => {
+    const pending = pendingDeviceRequests.get(tabId);
+    if (pending) {
+      pendingDeviceRequests.delete(tabId);
+      pending.resolve(pending.deviceType === 'bluetooth' ? '' : null);
+    }
     releaseEntry(tabId);
   });
+
+  // info 设备选择事件安装：session 级（USB/串口/HID）幂等安装一次 + 蓝牙 wc 级随视图安装。
+  // info 蓝牙扫描期 Electron 会重复触发 select-bluetooth-device（beginDeviceRequest 折叠刷新）。
+  // info 异步 import 规避与 35 组二分实验收敛的「guest 事件回调链内 import」风险（安装期非回调链）
+  void ensureDeviceEventsInstalled(wc.session).catch((error) => {
+    aiLogger.warn(`[EdgeWebViewHost] 设备选择事件安装失败: ${String(error)}`);
+  });
+  {
+    const onBluetoothDevice = (
+      _e: unknown,
+      devices: Electron.BluetoothDevice[],
+      callback: (deviceId: string) => void,
+    ): void => {
+      const candidates: BrowserDeviceCandidate[] = devices.map((device) => ({
+        deviceId: device.deviceId,
+        label: device.deviceName || '蓝牙设备',
+      }));
+      beginDeviceRequest(tabId, 'bluetooth', candidates, (deviceId) => {
+        callback(deviceId ?? '');
+      });
+    };
+    wc.on('select-bluetooth-device', onBluetoothDevice);
+    entry.guestListeners.push(() =>
+      wc.removeListener('select-bluetooth-device', onBluetoothDevice),
+    );
+  }
 
   // info 挂载到宿主窗口并加载目标 URL
   hostWindow.contentView.addChildView(view);
@@ -555,7 +630,225 @@ export function createEdgeView(
   return { webContentsId: wc.id };
 }
 
-// info 构建 guest 右键菜单：按 ContextMenuParams 动态组装（链接/图片/选区/可编辑/导航兜底）
+// info 发起设备选择请求：登记 pending + 推送 device-request 到渲染层（渲染层弹 QuickPick 风格选择器）。
+// info 权限门控（对齐 VS Code）：Devices 类权限未允许时直接 callback 取消，不弹 UI。
+// info 蓝牙特殊：Electron 会对同一 chooser 重复触发 select-bluetooth-device，需折叠（已有 pending 直接刷新列表）
+function beginDeviceRequest(
+  tabId: string,
+  deviceType: PendingDeviceRequest['deviceType'],
+  devices: BrowserDeviceCandidate[],
+  resolve: (deviceId: string | null) => void,
+): void {
+  const wc = hostEntries.get(tabId)?.view.webContents;
+  if (!wc || wc.isDestroyed()) {
+    // info 视图未挂载即请求（对齐 VS Code view 未 claim 立即 cancel）
+    resolve(deviceType === 'bluetooth' ? '' : null);
+    return;
+  }
+  const existing = pendingDeviceRequests.get(tabId);
+  if (existing && existing.deviceType === deviceType) {
+    // info 蓝牙重复事件折叠：仅刷新候选列表并重推
+    existing.devices = devices;
+    emitGuestEvent(tabId, 'device-request', {
+      deviceType,
+      requestId: tabId,
+      devices,
+    });
+    return;
+  }
+  if (existing) {
+    // info 不同类型的新请求到达：取消旧请求（Electron 单 chooser 语义）
+    pendingDeviceRequests.delete(tabId);
+    existing.resolve(deviceType === 'bluetooth' ? '' : null);
+  }
+  pendingDeviceRequests.set(tabId, { deviceType, resolve, devices });
+  emitGuestEvent(tabId, 'device-request', {
+    deviceType,
+    requestId: tabId,
+    devices,
+  });
+}
+
+// info 安装 session 级设备选择事件（USB/串口/HID）+ 热插拔刷新（幂等：同 session 只装一次）。
+// info 热插拔事件（usb-device-added/removed 等）刷新 pending 列表并重推 device-request（对齐 VS Code）。
+// info 权限检查走 EdgeSessionConfig 的 permissionStates（Devices 类权限默认 deny，显式 allow 后弹 UI）
+async function ensureDeviceEventsInstalled(
+  session: Electron.Session,
+): Promise<void> {
+  if (deviceEventsInstalled.has(session)) {
+    return;
+  }
+  deviceEventsInstalled.add(session);
+  // info 权限配置查询（设备类权限默认 deny，用户/设置放行后才弹选择器）
+  const { ensureEdgeSessionConfigured } =
+    await import('../edgePlaywright/edgePlaywrightWire');
+  const isDeviceAllowed = (permission: string): boolean => {
+    try {
+      return (
+        ensureEdgeSessionConfigured(session).getPermission(permission) ===
+        'allow'
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  // info select-usb-device：navigator.usb.requestDevice 触发
+  session.on(
+    'select-usb-device',
+    (event, details: Electron.SelectUsbDeviceDetails, callback) => {
+      event.preventDefault();
+      const candidates: BrowserDeviceCandidate[] = details.deviceList.map(
+        (device) => ({
+          deviceId: device.deviceId,
+          label: device.productName || 'USB 设备',
+          detail: device.manufacturerName,
+        }),
+      );
+      const tabId = findTabIdBySession(session);
+      if (!tabId || !isDeviceAllowed('usb')) {
+        callback();
+        return;
+      }
+      beginDeviceRequest(tabId, 'usb', candidates, (deviceId) => {
+        callback(deviceId ?? undefined);
+      });
+    },
+  );
+
+  // info select-serial-port：navigator.serial.requestPort 触发（callback 必须收 string，'' 取消）
+  session.on(
+    'select-serial-port',
+    (
+      event,
+      portList: Electron.SerialPort[],
+      webContents: Electron.WebContents,
+      callback,
+    ) => {
+      event.preventDefault();
+      const tabId = tabIdByContentsId.get(webContents.id);
+      if (!tabId || !isDeviceAllowed('serial')) {
+        callback('');
+        return;
+      }
+      const candidates: BrowserDeviceCandidate[] = portList.map((port) => ({
+        deviceId: port.portId,
+        label: port.displayName || port.portName,
+        detail: port.vendorId
+          ? `VID ${port.vendorId} PID ${port.productId ?? '-'}`
+          : undefined,
+      }));
+      beginDeviceRequest(tabId, 'serial', candidates, (deviceId) => {
+        callback(deviceId ?? '');
+      });
+    },
+  );
+
+  // info select-hid-device：navigator.hid.requestDevice 触发
+  session.on(
+    'select-hid-device',
+    (event, details: Electron.SelectHidDeviceDetails, callback) => {
+      event.preventDefault();
+      const candidates: BrowserDeviceCandidate[] = details.deviceList.map(
+        (device) => ({
+          deviceId: device.deviceId,
+          label: device.name || 'HID 设备',
+          detail: device.serialNumber,
+        }),
+      );
+      const wcFrame = details.frame;
+      // info 发起方 frame → webContents 反查：匹配主帧 processId+routingId（processId 非 wc.id）
+      let tabId: string | undefined;
+      if (wcFrame) {
+        for (const [candidateTabId, entry] of hostEntries) {
+          const candidateWc = entry.view.webContents;
+          if (
+            candidateWc.mainFrame.processId === wcFrame.processId &&
+            candidateWc.mainFrame.routingId === wcFrame.routingId
+          ) {
+            tabId = candidateTabId;
+            break;
+          }
+        }
+      }
+      tabId = tabId ?? findTabIdByAnyHost();
+      if (!tabId || !isDeviceAllowed('hid')) {
+        callback();
+        return;
+      }
+      beginDeviceRequest(tabId, 'hid', candidates, (deviceId) => {
+        callback(deviceId ?? undefined);
+      });
+    },
+  );
+
+  // info 热插拔：USB 设备插拔时刷新 pending 列表（对齐 VS Code usb-device-added/removed）
+  const refreshUsbPending = (device: Electron.USBDevice): void => {
+    for (const [tabId, pending] of pendingDeviceRequests) {
+      if (pending.deviceType !== 'usb') {
+        continue;
+      }
+      const list = new Map(pending.devices.map((d) => [d.deviceId, d]));
+      if (!list.has(device.deviceId)) {
+        list.set(device.deviceId, {
+          deviceId: device.deviceId,
+          label: device.productName || 'USB 设备',
+          detail: device.manufacturerName,
+        });
+      } else if (device.productName) {
+        list.set(device.deviceId, {
+          ...list.get(device.deviceId)!,
+          label: device.productName,
+        });
+      }
+      pending.devices = [...list.values()];
+      emitGuestEvent(tabId, 'device-list-update', {
+        deviceType: 'usb',
+        requestId: tabId,
+        devices: pending.devices,
+      });
+    }
+  };
+  session.on('usb-device-added', (_e, device: Electron.USBDevice) =>
+    refreshUsbPending(device),
+  );
+  session.on('usb-device-removed', (_e, device: Electron.USBDevice) => {
+    for (const [tabId, pending] of pendingDeviceRequests) {
+      if (pending.deviceType !== 'usb') {
+        continue;
+      }
+      pending.devices = pending.devices.filter(
+        (d) => d.deviceId !== device.deviceId,
+      );
+      emitGuestEvent(tabId, 'device-list-update', {
+        deviceType: 'usb',
+        requestId: tabId,
+        devices: pending.devices,
+      });
+    }
+  });
+}
+
+// info 反查 device 请求所属 tab：USB 事件 frame 无直接 webContents 引用时按 session 匹配。
+// info 单 guest 分区下同一 session 可能挂多个视图，优先取首个（当前单窗口近似语义）
+function findTabIdBySession(session: Electron.Session): string | undefined {
+  for (const [tabId, entry] of hostEntries) {
+    if (entry.view.webContents.session === session) {
+      return tabId;
+    }
+  }
+  return undefined;
+}
+
+// info HID 反查兜底：frame.processId 是进程 ID 非 webContents.id，无法直接映射时取首个 host
+function findTabIdByAnyHost(): string | undefined {
+  return hostEntries.keys().next().value;
+}
+
+// info 构建 guest 右键菜单：对齐 VS Code showContextMenu 完整结构：
+// info 链接 → 后台新 tab / 外部浏览器 / 复制链接（text+html）；图片 → 新 tab / 复制图片 / 复制地址；
+// info 可编辑 → 剪切/复制/粘贴/粘贴并匹配样式/全选（editFlags 绑定可用性）；只读选区 → 复制；
+// info 空白区域 → 后退/前进/刷新兜底；Inspect 恒显（inspectElement）
 // info 菜单点击的「新标签打开」复用渲染层 new-window 事件流（emitGuestEvent 转渲染层建 tab）
 function showGuestContextMenu(
   tabId: string,
@@ -564,7 +857,7 @@ function showGuestContextMenu(
 ): void {
   const menuItems: Electron.MenuItemConstructorOptions[] = [];
 
-  // info 链接菜单：新标签打开（走渲染层 onNewTabRequest）+ 复制链接
+  // info 链接菜单：后台新标签打开（走渲染层 onNewTabRequest）+ 外部浏览器 + 复制链接
   if (params.linkURL) {
     menuItems.push(
       {
@@ -577,16 +870,28 @@ function showGuestContextMenu(
         },
       },
       {
+        label: '在系统默认浏览器中打开',
+        click: () => {
+          void import('electron').then(({ shell }) =>
+            shell.openExternal(params.linkURL),
+          );
+        },
+      },
+      {
         label: '复制链接地址',
         click: () => {
-          clipboard.writeText(params.linkURL);
+          // info 对齐 VS Code Copy Link：剪贴板同时写 text 与 html（粘贴富文本可点击）
+          clipboard.write({
+            text: params.linkURL,
+            html: `<a href="${params.linkURL}">${params.linkText || params.linkURL}</a>`,
+          });
         },
       },
       { type: 'separator' },
     );
   }
 
-  // info 图片菜单：新标签打开 + 复制图片地址
+  // info 图片菜单：新标签打开 + 复制图片（copyImageAt）+ 复制图片地址
   if (params.mediaType === 'image' && params.srcURL) {
     menuItems.push(
       {
@@ -599,6 +904,13 @@ function showGuestContextMenu(
         },
       },
       {
+        label: '复制图片',
+        click: () => {
+          // info 按右键坐标抓取图像位图写入剪贴板（对齐 VS Code Copy Image）
+          wc.copyImageAt(params.x, params.y);
+        },
+      },
+      {
         label: '复制图片地址',
         click: () => {
           clipboard.writeText(params.srcURL.toString());
@@ -608,7 +920,8 @@ function showGuestContextMenu(
     );
   }
 
-  // info 选区/可编辑菜单：复制/剪切/粘贴等编辑项（editFlags 判定可用性；只读选区仅复制）
+  // info 可编辑元素：剪切/复制/粘贴/粘贴并匹配样式/全选（role 菜单，editFlags 绑定可用性，对齐 VS Code）
+  // info 只读选区：仅复制（对齐 VS Code 非 editable + selectionText 分支）
   if (params.isEditable || params.selectionText) {
     const { editFlags } = params;
     if (params.selectionText && !params.isEditable) {
@@ -645,6 +958,13 @@ function showGuestContextMenu(
           },
         },
         {
+          label: '粘贴并匹配样式',
+          enabled: editFlags.canPaste,
+          click: () => {
+            wc.pasteAndMatchStyle();
+          },
+        },
+        {
           label: '全选',
           enabled: editFlags.canSelectAll,
           click: () => {
@@ -656,35 +976,61 @@ function showGuestContextMenu(
     }
   }
 
-  // info 兜底导航菜单：后退/前进/刷新/另存图片区（始终有菜单可弹，避免右键无响应）
-  menuItems.push(
-    {
-      label: '后退',
-      enabled: wc.navigationHistory.canGoBack(),
-      click: () => {
-        wc.goBack();
+  // info 空白区域兜底导航项：仅当链接/图片/编辑项均未产生菜单时追加（对齐 VS Code
+  // info menu.items.length === 0 分支：Back/Forward/Reload 附快捷键标签）
+  if (menuItems.length === 0) {
+    menuItems.push(
+      {
+        label: '后退',
+        enabled: wc.navigationHistory.canGoBack(),
+        accelerator: 'Alt+Left',
+        click: () => {
+          wc.goBack();
+        },
       },
-    },
-    {
-      label: '前进',
-      enabled: wc.navigationHistory.canGoForward(),
-      click: () => {
-        wc.goForward();
+      {
+        label: '前进',
+        enabled: wc.navigationHistory.canGoForward(),
+        accelerator: 'Alt+Right',
+        click: () => {
+          wc.goForward();
+        },
       },
-    },
-    {
-      label: '刷新',
-      click: () => {
-        wc.reload();
+      {
+        label: '刷新',
+        accelerator: 'Ctrl+R',
+        click: () => {
+          wc.reload();
+        },
       },
-    },
-    {
-      label: '另存为...',
-      enabled: false,
-    },
-  );
+      { type: 'separator' },
+    );
+  }
 
-  Menu.buildFromTemplate(menuItems).popup();
+  // info Inspect 恒显：按右键坐标打开 DevTools 元素检查（对齐 VS Code Inspect Element）
+  menuItems.push({
+    label: '检查',
+    click: () => {
+      if (!wc.isDevToolsOpened()) {
+        wc.openDevTools();
+      }
+      wc.inspectElement(params.x, params.y);
+    },
+  });
+
+  // info popup 定位到 guest 内右键坐标（对齐 VS Code：viewBounds 偏移 + sourceType 透传）
+  const entryForPopup = hostEntries.get(tabId);
+  const popupWindow = entryForPopup?.currentWindow;
+  Menu.buildFromTemplate(menuItems).popup(
+    popupWindow && !popupWindow.isDestroyed()
+      ? {
+          window: popupWindow,
+          x: entryForPopup.view.getBounds().x + params.x,
+          y: entryForPopup.view.getBounds().y + params.y,
+          sourceType: params.menuSourceType,
+        }
+      : undefined,
+  );
 }
 
 // info 销毁指定 tab 的原生视图（closeTab 主动路径；destroyed 事件兜底路径共用 releaseEntry）。
@@ -734,9 +1080,17 @@ function releaseEntry(tabId: string): void {
     /* 视图可能已随 webContents 销毁 */
   }
   hostEntries.delete(tabId);
-  const contentsId = entry.view.webContents.id;
-  if (tabIdByContentsId.get(contentsId) === tabId) {
-    tabIdByContentsId.delete(contentsId);
+  // info webContents 销毁后 view.webContents 变 undefined，需防御性读取（crash 修复）
+  try {
+    const contentsId = entry.view.webContents?.id;
+    if (
+      contentsId !== undefined &&
+      tabIdByContentsId.get(contentsId) === tabId
+    ) {
+      tabIdByContentsId.delete(contentsId);
+    }
+  } catch {
+    // info 视图已随 webContents 销毁时读 id 失败可忽略
   }
   aiLogger.info(`[EdgeWebViewHost] 释放视图: tabId=${tabId}`);
 }
@@ -750,8 +1104,69 @@ export function getEdgeViewWebContentsId(tabId: string): number | undefined {
   return entry.view.webContents.id;
 }
 
-// info 按 tabId 切换视图可见态（switchTab 主进程路径；渲染层 bounds 通道仍可收窄几何）
-export function setEdgeViewVisible(tabId: string, visible: boolean): void {
+// info 隐藏前抓取占位截图：await 完成后才允许隐藏（调用方配合）。
+// info 关键时序：setVisible(false)/setBounds(0,0) 会立即释放合成表面，异步 capturePage 若在
+// info 隐藏动作之后完成会报「Current display surface not available for capture」，
+// info 因此必须等截图 resolve 再隐藏（VS Code capturePage({stayHidden:true}) 在 Electron
+// info 无 stayHidden 参数下的等价实现：可见状态下完成快照）。
+// info UnknownVizError 重试（对齐 VS Code：合成器尚未就绪时最多 5 次间隔 16ms）
+const CAPTURE_RETRY_MAX = 5;
+const CAPTURE_RETRY_DELAY_MS = 16;
+
+async function capturePlaceholderScreenshot(tabId: string): Promise<void> {
+  const entry = hostEntries.get(tabId);
+  const wc = entry?.view.webContents;
+  if (!entry || !wc || wc.isDestroyed()) {
+    return;
+  }
+  const bounds = entry.view.getBounds();
+  if (bounds.width <= 0 || bounds.height <= 0) {
+    return;
+  }
+  // info 重试循环：UnknownVizError（合成器未就绪）时短暂等待后重试
+  for (let attempt = 0; attempt < CAPTURE_RETRY_MAX; attempt++) {
+    try {
+      const image = await wc.capturePage({
+        x: 0,
+        y: 0,
+        width: bounds.width,
+        height: bounds.height,
+      });
+      if (image.isEmpty()) {
+        return;
+      }
+      entry.lastScreenshot = `data:image/png;base64,${image
+        .toPNG()
+        .toString('base64')}`;
+      return;
+    } catch (error) {
+      // info 仅合成器未就绪类错误重试，其余立即放弃
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/UnknownVizError|display surface/i.test(message)) {
+        aiLogger.warn(
+          `[EdgeWebViewHost] 占位截图失败: tabId=${tabId}, error=${message}`,
+        );
+        return;
+      }
+      if (attempt === CAPTURE_RETRY_MAX - 1) {
+        aiLogger.warn(
+          `[EdgeWebViewHost] 占位截图重试耗尽: tabId=${tabId}, error=${message}`,
+        );
+        return;
+      }
+      await new Promise((resolve) =>
+        setTimeout(resolve, CAPTURE_RETRY_DELAY_MS),
+      );
+    }
+  }
+}
+
+// info 按 tabId 切换视图可见态（switchTab 主进程路径；渲染层 bounds 通道仍可收窄几何）。
+// info async：隐藏前需等待占位截图完成（合成表面在 setVisible(false) 后不可用）
+export async function setEdgeViewVisible(
+  tabId: string,
+  visible: boolean,
+): Promise<void> {
   const entry = hostEntries.get(tabId);
   if (!entry || entry.view.webContents.isDestroyed()) {
     return;
@@ -767,6 +1182,8 @@ export function setEdgeViewVisible(tabId: string, visible: boolean): void {
     }
     return;
   }
+  // info 隐藏前留档占位截图（等待截图完成再隐藏，防止合成表面提前释放）
+  await capturePlaceholderScreenshot(tabId);
   const win = entry.currentWindow;
   if (win && !win.isDestroyed() && entry.view.webContents.isFocused()) {
     win.webContents.focus();
@@ -796,15 +1213,22 @@ export function attachEdgeViewToWindow(
   );
 }
 
-// info 同步 bounds 与可见态（对齐 VS Code layout：未 layout 不显示；隐藏时归还焦点到窗口）
-function applyBounds(
+// info 同步 bounds 与可见态（对齐 VS Code layout：未 layout 不显示；隐藏时归还焦点到窗口）。
+// info async：隐藏路径需先等待占位截图完成（见 capturePlaceholderScreenshot）
+async function applyBounds(
   tabId: string,
   bounds: { x: number; y: number; width: number; height: number },
   visible: boolean,
-): void {
+): Promise<void> {
   const entry = hostEntries.get(tabId);
   if (!entry || entry.view.webContents.isDestroyed()) {
     return;
+  }
+
+  // info 隐藏时先在旧 bounds 下截图留档并等待完成（渲染层隐藏上报为零尺寸，
+  // info setBounds(0,0) 后合成表面不可用，必须在缩尺寸前完成快照）
+  if (!visible) {
+    await capturePlaceholderScreenshot(tabId);
   }
 
   // info 坐标系：渲染层 getBoundingClientRect 相对渲染视口（DIP），渲染层铺满窗口内容区时
@@ -858,7 +1282,7 @@ export function ensureWebViewHostHandler(): void {
       if (!tabId || !hostEntries.has(tabId)) {
         return;
       }
-      applyBounds(tabId, { x, y, width, height }, visible);
+      void applyBounds(tabId, { x, y, width, height }, visible);
     },
   );
 
@@ -937,6 +1361,23 @@ export function ensureWebViewHostHandler(): void {
           // info 关闭查找条时保留选区（对齐 VS Code stopFindInPage(keepSelection=true) 语义）
           wc.stopFindInPage('keepSelection');
           return Promise.resolve(true);
+        case 'getConsoleLogs':
+          // info console 缓冲拉取（对齐 VS Code getConsoleLogs：join('\n') 字符串）
+          return Promise.resolve(entry.consoleLogs.join('\n'));
+        case 'getPlaceholderScreenshot':
+          // info 切 tab 占位截图拉取（隐藏前留档的最近一帧；无缓存返回 null）
+          return Promise.resolve(entry.lastScreenshot ?? null);
+        case 'selectDevice': {
+          // info 设备选择器决策回传：arg 为设备 ID（取消传 null/空）
+          const pending = pendingDeviceRequests.get(tabId);
+          if (!pending) {
+            return Promise.resolve(false);
+          }
+          pendingDeviceRequests.delete(tabId);
+          const deviceId = typeof arg === 'string' && arg ? arg : null;
+          pending.resolve(deviceId);
+          return Promise.resolve(true);
+        }
         case 'enableElementSelection':
           // info 元素选择脚本复用渲染层同源模块（跨层引用同 bundle，无运行时依赖）
           return import('../../../../../../renderer/src/features/edge/components/AiSidebar/utils/elementSelectionScript').then(
