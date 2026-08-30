@@ -119,95 +119,115 @@ export function createEdgeView(
   const wc = view.webContents;
   tabIdByContentsId.set(wc.id, tabId);
 
-  // info guest 事件转发（拉取式方案，35 组二分实验收敛）：
+  // info guest 事件转发（VS Code 式纯推送，35 组二分实验收敛 + VS Code 架构对齐）：
   // info 崩溃机理（Electron 41/42 Windows，v8_inspector 路径）：guest 事件回调链内「执行过任一
   // info JS handler」之后，主进程后续在独立 timer 中向其他 webContents send 会触发确定性
   // info native crash（0xC0000005）；单独的 handler 执行或单独的 timer send 均安全。
-  // info 修复：导航/元数据事件不订阅，flushTimer 在解耦上下文中「主动拉取」guest 当前状态
-  // info （URL/title/loading/favicon）对比缓存后投递——事件参数不经过事件回调链。
-  // info 上次拉取快照（URL/title/loading/favicon + 导航态，变化检测用）
-  const lastUrlRef = { current: '' };
-  const lastTitleRef = { current: '' };
-  const lastLoadingRef = { current: false };
-  const lastFaviconRef = { current: '' };
-  // info 上次导航态快照（canGoBack/canGoForward，变化时补发 did-navigate 刷新按钮可用性）
-  const lastNavRef = { canGoBack: false, canGoForward: false };
-  // info 已完成 favicon 查询的 URL（每 URL 仅查询一轮，失败时重置重试）
-  const faviconQueriedUrlRef = { current: '' };
-  // info favicon 拉取中标志（防止 executeJavaScript 异步结果未返回时重复下发）
-  let faviconFetching = false;
-  // info console-message 安全队列：事件回调链内仅入队（纯 JS 零外部调用），随轮询节拍统一投递
-  const consoleQueue: Array<{ level: number; message: string }> = [];
+  // info VS Code（Electron 42.9.3）同场景不崩的架构原因：纯推送式——事件回调内直接组装
+  // info payload 并 fire，全链路无独立 timer send（对齐 browserView.ts setupEventListeners）。
+  // info 本实现采用同一形态：全部 guest 事件在回调内直接 emitGuestEvent 推送，无 flushTimer。
+  // info 例外：favicon 为异步查询（executeJavaScript），在 Promise 回调（非 guest 事件回调链）
+  // info 中投递；失败加载的 URL 不同步（防渲染层地址栏回写死循环，对齐渲染层 did-fail-load 语义）。
+
+  // info 导航事件：回调内直接推送（payload 由事件参数 + webContents 同步属性组装，对齐 VS Code）
+  {
+    const fireNavigation = (navUrl: string): void => {
+      emitGuestEvent(tabId, 'did-navigate', {
+        url: navUrl,
+        canGoBack: wc.navigationHistory.canGoBack(),
+        canGoForward: wc.navigationHistory.canGoForward(),
+      });
+    };
+    const onNavigate = (_e: unknown, navUrl: string): void => {
+      fireNavigation(navUrl);
+    };
+    wc.on('did-navigate', onNavigate);
+    entry.guestListeners.push(() =>
+      wc.removeListener('did-navigate', onNavigate),
+    );
+
+    // info 页内导航（SPA pushState/hash 跳转）：仅同步 URL，导航态与主帧导航一致
+    const onNavigateInPage = (
+      _e: unknown,
+      navUrl: string,
+      isMainFrame: boolean,
+    ): void => {
+      if (isMainFrame) {
+        fireNavigation(navUrl);
+      }
+    };
+    wc.on('did-navigate-in-page', onNavigateInPage);
+    entry.guestListeners.push(() =>
+      wc.removeListener('did-navigate-in-page', onNavigateInPage),
+    );
+
+    // info 加载失败：只同步 loading 状态，不同步失败 URL（防渲染层地址栏回写死循环）
+    const onFailLoad = (
+      _e: unknown,
+      _errorCode: number,
+      _errorDescription: string,
+      _validatedURL: string,
+      isMainFrame: boolean,
+    ): void => {
+      if (isMainFrame) {
+        emitGuestEvent(tabId, 'did-fail-load', {});
+      }
+    };
+    wc.on('did-fail-load', onFailLoad);
+    entry.guestListeners.push(() =>
+      wc.removeListener('did-fail-load', onFailLoad),
+    );
+  }
+
+  // info 页面元数据：标题/加载态/完成事件，回调内直接推送
+  {
+    const onTitleUpdated = (_e: unknown, title: string): void => {
+      emitGuestEvent(tabId, 'page-title-updated', { title });
+    };
+    wc.on('page-title-updated', onTitleUpdated);
+    entry.guestListeners.push(() =>
+      wc.removeListener('page-title-updated', onTitleUpdated),
+    );
+
+    const onStartLoading = (): void => {
+      emitGuestEvent(tabId, 'did-start-loading', {});
+    };
+    wc.on('did-start-loading', onStartLoading);
+    entry.guestListeners.push(() =>
+      wc.removeListener('did-start-loading', onStartLoading),
+    );
+
+    const onStopLoading = (): void => {
+      emitGuestEvent(tabId, 'did-stop-loading', {});
+      // info 加载完成补发 finish-load（渲染层据此记录访问历史，附带最新 url/title）
+      emitGuestEvent(tabId, 'did-finish-load', {
+        url: wc.getURL(),
+        title: wc.getTitle(),
+      });
+    };
+    wc.on('did-stop-loading', onStopLoading);
+    entry.guestListeners.push(() =>
+      wc.removeListener('did-stop-loading', onStopLoading),
+    );
+  }
+
   // info 页面内 favicon 查询脚本：取 link[rel~=icon] 第一条 href（相对路径自动解析为绝对 URL）
   const FAVICON_QUERY_SCRIPT =
     '(function(){var l=document.querySelector("link[rel~=icon]");return l?l.href:"";})()';
-  const pollState = (): void => {
-    if (wc.isDestroyed()) {
-      return;
-    }
-    // info console-message 队列优先投递（与状态投递同一解耦上下文，保持消息顺序）
-    if (consoleQueue.length > 0) {
-      const batch = consoleQueue.splice(0, consoleQueue.length);
-      for (const item of batch) {
-        emitGuestEvent(tabId, 'console-message', {
-          level: item.level,
-          message: item.message,
-        });
+  // info favicon：加载完成后异步查询页面内 icon（executeJavaScript 在 dom-ready 后的
+  // info Promise 回调中调用，非 guest 事件回调链；对齐 VS Code 用异步 fetch 延迟 fire 的模式）
+  {
+    // info 已查询 favicon 的 URL（每 URL 每轮加载仅查询一次）
+    let faviconQueriedUrl = '';
+    const onDomReady = (): void => {
+      const url = wc.getURL();
+      if (!url.startsWith('http://') && !url.startsWith('https://')) {
+        return;
       }
-    }
-    const url = wc.getURL();
-    // info 读取真实导航栈状态（navigationHistory 为 timer 上下文同步 getter，
-    // info 与 getURL/getTitle 同属实验证实的安全调用类，不触碰事件回调链）
-    const canGoBack = wc.navigationHistory.canGoBack();
-    const canGoForward = wc.navigationHistory.canGoForward();
-    // info URL 变化或导航态变化均补发 did-navigate（导航态驱动地址栏前进/后退按钮可用性）
-    if (
-      url !== lastUrlRef.current ||
-      canGoBack !== lastNavRef.canGoBack ||
-      canGoForward !== lastNavRef.canGoForward
-    ) {
-      lastUrlRef.current = url;
-      lastNavRef.canGoBack = canGoBack;
-      lastNavRef.canGoForward = canGoForward;
-      emitGuestEvent(tabId, 'did-navigate', {
-        url,
-        canGoBack,
-        canGoForward,
-      });
-    }
-    const title = wc.getTitle();
-    if (title && title !== lastTitleRef.current) {
-      lastTitleRef.current = title;
-      emitGuestEvent(tabId, 'page-title-updated', { title });
-    }
-    const isLoading = wc.isLoading();
-    if (isLoading !== lastLoadingRef.current) {
-      const prevLoading = lastLoadingRef.current;
-      lastLoadingRef.current = isLoading;
-      // info 加载态翻转按 webview 事件语义补发 start/stop
-      emitGuestEvent(
-        tabId,
-        isLoading ? 'did-start-loading' : 'did-stop-loading',
-        {},
-      );
-      if (!isLoading && prevLoading) {
-        // info 加载完成补发 finish-load（渲染层据此记录访问历史）
-        emitGuestEvent(tabId, 'did-finish-load', {
-          url,
-          title: title || lastTitleRef.current,
-        });
+      if (url === faviconQueriedUrl) {
+        return;
       }
-    }
-    // info favicon 拉取：加载完成 + http(s) 页面 + URL 变化后首轮时查询页面内 link[rel~=icon]
-    // info （executeJavaScript 在轮询上下文中调用，与事件回调链解耦）
-    if (
-      !isLoading &&
-      !faviconFetching &&
-      (url.startsWith('http://') || url.startsWith('https://')) &&
-      url !== faviconQueriedUrlRef.current
-    ) {
-      faviconQueriedUrlRef.current = url;
-      faviconFetching = true;
+      faviconQueriedUrl = url;
       void wc
         .executeJavaScript(FAVICON_QUERY_SCRIPT)
         .then((href) => {
@@ -215,27 +235,23 @@ export function createEdgeView(
             return;
           }
           const favicon = typeof href === 'string' ? href : '';
-          if (favicon && favicon !== lastFaviconRef.current) {
-            lastFaviconRef.current = favicon;
+          if (favicon) {
             emitGuestEvent(tabId, 'page-favicon-updated', {
               favicons: [favicon],
             });
           }
         })
         .catch(() => {
-          // info 页面尚未就绪/跨域受限时查询失败，重置已查标记让下轮轮询重试
-          faviconQueriedUrlRef.current = '';
-        })
-        .finally(() => {
-          faviconFetching = false;
+          // info 页面尚未就绪/跨域受限时查询失败，重置标记允许下次 dom-ready 重试
+          faviconQueriedUrl = '';
         });
-    }
-  };
-  const flushTimer = setInterval(pollState, 300);
-  entry.guestListeners.push(() => clearInterval(flushTimer));
+    };
+    wc.on('dom-ready', onDomReady);
+    entry.guestListeners.push(() => wc.removeListener('dom-ready', onDomReady));
+  }
 
-  // info 订阅白名单（崩溃组合规避：事件回调链内禁止 emitGuestEvent，只允许纯 JS 入队）：
-  // info render-process-gone — 无替代信号源，进程死亡必须即时投递（实验证其同步 IPC 安全）
+  // info 进程与控制台事件（纯推送形态）：
+  // info render-process-gone — 无替代信号源，进程死亡必须即时投递
   {
     const listener = (_e: unknown, details: { reason?: string }) => {
       emitGuestEvent(tabId, 'render-process-gone', { reason: details?.reason });
@@ -245,10 +261,11 @@ export function createEdgeView(
       wc.removeListener('render-process-gone', listener),
     );
   }
-  // info console-message — 高频事件，回调链内仅入队（纯 JS），随 pollState 轮询节拍统一投递
+  // info console-message — 渲染层元素选择链路依赖即时消息，回调内直接推送
+  // info （对齐 VS Code「低频大体积才缓存-拉取」的分工，元素选择属低频即时场景）
   {
     const listener = (_e: unknown, level: number, message: string) => {
-      consoleQueue.push({ level, message });
+      emitGuestEvent(tabId, 'console-message', { level, message });
     };
     wc.on('console-message', listener);
     entry.guestListeners.push(() =>
