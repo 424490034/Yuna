@@ -21,6 +21,8 @@ import { DevicePicker } from '../../components/DevicePicker';
 import type { DeviceRequestPayload } from '../../components/DevicePicker';
 import { EdgeWebView, EdgeWebViewRef } from '../../components/EdgeWebView';
 import { HistoryManager } from '../../components/HistoryManager';
+import { PermissionDialog } from '../../components/PermissionDialog';
+import type { PermissionRequestPayload } from '../../components/PermissionDialog';
 import {
   BrowserTab,
   BookmarkLinkNode,
@@ -168,6 +170,56 @@ const FindCloseButton = styled.button`
   }
 `;
 
+// info 查找区分大小写开关（Aa 切换，对齐 VS Code match case toggle）
+const FindCaseToggle = styled.button<{ $active: boolean }>`
+  min-width: 26px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid
+    ${(props) => (props.$active ? Color.Primary : 'transparent')};
+  border-radius: 4px;
+  background: ${(props) =>
+    props.$active ? Color.DisableBackground : 'transparent'};
+  color: ${(props) => (props.$active ? Color.Primary : Color.TextGray)};
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    background: ${Color.DisableBackground};
+  }
+`;
+
+// info 查找上/下一条按钮
+const FindNavButton = styled.button`
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: ${Color.TextGray};
+  font-size: 14px;
+  cursor: pointer;
+
+  &:hover {
+    background: ${Color.DisableBackground};
+    color: ${Color.TextColor};
+  }
+`;
+
+// info 页内查找计数（N/M 显示，对齐 VS Code FindBar 计数）
+const FindMatchCount = styled.span`
+  font-size: 12px;
+  color: ${Color.TextGray};
+  white-space: nowrap;
+  padding: 0 4px;
+`;
+
 /**
  * 内容组件
  * 负责渲染浏览器的主要内容区域
@@ -199,12 +251,25 @@ export const Content = memo<ContentProps>(
     // info 页内查找条状态
     const [isFindBarOpen, setIsFindBarOpen] = useState(false);
     const [findKeyword, setFindKeyword] = useState('');
+    // info 查找区分大小写开关（对齐 VS Code showCommonFindToggles）
+    const [findMatchCase, setFindMatchCase] = useState(false);
     // info DevTools 开关状态（同步 AddressBar 按钮激活态）
     const [isDevToolsOpen, setIsDevToolsOpen] = useState(false);
 
     // info 设备选择请求（主进程 device-request 事件驱动；非空时展示 DevicePicker 浮层）
     const [deviceRequest, setDeviceRequest] =
       useState<DeviceRequestPayload | null>(null);
+
+    // info 站点权限请求（主进程 permission-request 事件驱动；非空时展示 PermissionDialog）
+    const [permissionRequest, setPermissionRequest] =
+      useState<PermissionRequestPayload | null>(null);
+
+    // info 页内查找计数（N/M 显示；-1 表示尚未有结果）
+    const [findMatchCount, setFindMatchCount] = useState(0);
+    const [findMatchOrdinal, setFindMatchOrdinal] = useState(0);
+
+    // info 当前缩放档位（-1 表示 100% 不显示指示；主进程 zoom-change/快捷键驱动）
+    const [zoomIndex, setZoomIndexState] = useState(-1);
 
     // 初始化书签管理
     const {
@@ -227,6 +292,7 @@ export const Content = memo<ContentProps>(
       loading: historyLoading,
       keyword: historyKeyword,
       setKeyword: setHistoryKeyword,
+      historyItems,
       refreshHistory,
       recordVisit,
       deleteHistoryItem,
@@ -321,13 +387,33 @@ export const Content = memo<ContentProps>(
     );
 
     /**
-     * 处理历史记录写入
+     * 处理历史记录写入（explicit：地址栏/后退等用户主动导航，对齐 VS Code）
      */
     const handleRecordVisit = useCallback(
-      (params: { url: string; title?: string; favicon?: string }) => {
+      (params: {
+        url: string;
+        title?: string;
+        favicon?: string;
+        explicit?: boolean;
+      }) => {
         void recordVisit(params);
       },
       [recordVisit],
+    );
+
+    // info 证书信任/撤销（EdgeWebView 错误页「继续访问」与 Not Secure 撤销触发）
+    const handleTrustCertificate = useCallback(
+      (params: { trust: boolean; host: string; fingerprint: string }) => {
+        if (!activeTabId) {
+          return;
+        }
+        void window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
+          activeTabId,
+          params.trust ? 'trustCertificate' : 'untrustCertificate',
+          { host: params.host, fingerprint: params.fingerprint },
+        ]);
+      },
+      [activeTabId],
     );
 
     /**
@@ -449,13 +535,63 @@ export const Content = memo<ContentProps>(
       getActiveWebviewRef()?.stopFindInPage();
     }, [getActiveWebviewRef]);
 
+    // info 查找输入/提交：非空执行页内查找（recompute 从头匹配），空值停止查找
+    const handleFindInput = useCallback(
+      (value: string, matchCase?: boolean) => {
+        setFindKeyword(value);
+
+        if (value) {
+          getActiveWebviewRef()?.findInPage(value, {
+            matchCase,
+            forward: true,
+            recompute: true,
+          });
+        } else {
+          getActiveWebviewRef()?.stopFindInPage();
+        }
+      },
+      [getActiveWebviewRef],
+    );
+
+    // info 查找下一条/上一条（Enter/Shift+Enter/F3/Shift+F3；recompute=false 继续上次查找）
+    const handleFindNext = useCallback(
+      (forward: boolean) => {
+        if (!findKeyword) {
+          return;
+        }
+        getActiveWebviewRef()?.findInPage(findKeyword, {
+          matchCase: findMatchCase,
+          forward,
+          recompute: false,
+        });
+      },
+      [findKeyword, findMatchCase, getActiveWebviewRef],
+    );
+
+    // info 打开查找条（选中文本预填，对齐 VS Code showFind → getSelectedText）
+    const handleOpenFindBar = useCallback(() => {
+      setIsFindBarOpen(true);
+      // info 有选中文本且无换行时预填输入框（异步拉取，加载中返回空串）
+      void getActiveWebviewRef()?.getSelectedText().then((selected) => {
+        if (selected && !selected.includes('\n')) {
+          setFindKeyword(selected);
+          // info 预填后立即执行首次查找（recompute 全量匹配）
+          getActiveWebviewRef()?.findInPage(selected, {
+            matchCase: findMatchCase,
+            forward: true,
+            recompute: true,
+          });
+        }
+      });
+    }, [findMatchCase, getActiveWebviewRef]);
+
     // info Ctrl+F / Esc 全局监听（捕获阶段）：
     // info guest 页按键已被 EdgeWebView 回放为 document 合成 keydown（isTrusted=false），
     // info 本监听同时接收宿主与 guest 按键，实现 Ctrl+F 打开查找条、Esc 关闭
     useEffect(() => {
       // info keydown 事件处理器
       const handleKeyDown = (event: KeyboardEvent): void => {
-        // info Ctrl+F（排除 Alt/Meta 组合）打开查找条
+        // info Ctrl+F（排除 Alt/Meta 组合）打开查找条（选中文本预填）
         if (
           event.ctrlKey &&
           !event.altKey &&
@@ -464,7 +600,9 @@ export const Content = memo<ContentProps>(
         ) {
           event.preventDefault();
           event.stopPropagation();
-          setIsFindBarOpen(true);
+          if (!isFindBarOpen) {
+            handleOpenFindBar();
+          }
           return;
         }
 
@@ -480,21 +618,25 @@ export const Content = memo<ContentProps>(
       return () => {
         document.removeEventListener('keydown', handleKeyDown, true);
       };
-    }, [handleCloseFindBar, isFindBarOpen]);
+    }, [handleCloseFindBar, handleOpenFindBar, isFindBarOpen]);
 
-    // info 查找输入/提交：非空执行页内查找，空值停止查找
-    const handleFindInput = useCallback(
-      (value: string) => {
-        setFindKeyword(value);
-
-        if (value) {
-          getActiveWebviewRef()?.findInPage(value);
-        } else {
-          getActiveWebviewRef()?.stopFindInPage();
+    // info 查找条打开期间 Enter/Shift+Enter/F3/Shift+F3（document 级捕获：输入框聚焦时仍可触发）
+    useEffect(() => {
+      if (!isFindBarOpen) {
+        return;
+      }
+      const handleFindKeyDown = (event: KeyboardEvent): void => {
+        if (event.key === 'Enter' || event.key === 'F3') {
+          event.preventDefault();
+          event.stopPropagation();
+          handleFindNext(!event.shiftKey);
         }
-      },
-      [getActiveWebviewRef],
-    );
+      };
+      document.addEventListener('keydown', handleFindKeyDown, true);
+      return () => {
+        document.removeEventListener('keydown', handleFindKeyDown, true);
+      };
+    }, [handleFindNext, isFindBarOpen]);
 
     // info DevTools 开关状态回调（驱动 AddressBar 按钮激活态）
     const handleDevToolsStateChange = useCallback((isOpen: boolean) => {
@@ -535,6 +677,113 @@ export const Content = memo<ContentProps>(
     const handleDevicePickerClose = useCallback(() => {
       handleDeviceSelect('');
     }, [handleDeviceSelect]);
+
+    // info 站点权限请求回调（主进程 permission-request 事件 → 打开 PermissionDialog）
+    // info 空请求 = 主进程超时 settle 信号：关闭弹窗不回传决策
+    const handlePermissionRequest = useCallback(
+      (permission: string, requestingOrigin: string) => {
+        if (!permission && !requestingOrigin) {
+          setPermissionRequest(null);
+          return;
+        }
+        setPermissionRequest({ permission, requestingOrigin });
+      },
+      [],
+    );
+
+    // info 权限决策回传（setPermissionDecision op → 主进程 callback；remember=true 按站点记忆）
+    // info 主进程按请求来源 tab 存 pending；permission-request 由激活 tab 推送，此处经 activeTabId 回传
+    const handlePermissionDecide = useCallback(
+      (granted: boolean, remember?: boolean) => {
+        setPermissionRequest((current) => {
+          if (current) {
+            void window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
+              activeTabId ?? '',
+              'setPermissionDecision',
+              {
+                granted,
+                remember,
+                permission: current.permission,
+                requestingOrigin: current.requestingOrigin,
+              },
+            ]);
+          }
+          return null;
+        });
+      },
+      [activeTabId],
+    );
+
+    // info 页内查找计数回调（found-in-page 事件 → 更新 N/M 计数）
+    const handleFoundInPage = useCallback(
+      (ordinal: number, matches: number) => {
+        setFindMatchOrdinal(ordinal);
+        setFindMatchCount(matches);
+      },
+      [],
+    );
+
+    // info 缩放档位变更回调（zoom-change 事件 → 更新 AddressBar 缩放指示）
+    const handleZoomChange = useCallback((index: number) => {
+      setZoomIndexState(index);
+    }, []);
+
+    // info 缩放步进（Ctrl+= / Ctrl+- 快捷键共用；direction 1 放大 / -1 缩小 / 0 重置）
+    const handleZoomStep = useCallback(
+      (direction: number) => {
+        const webviewRef = getActiveWebviewRef();
+        if (!webviewRef) {
+          return;
+        }
+        if (direction === 0) {
+          webviewRef.setZoomIndex(7);
+          setZoomIndexState(7);
+          return;
+        }
+        void webviewRef.getZoomIndex().then((current) => {
+          // info VS Code 语义：放大/缩小在 17 档表内移动，边界停住
+          const next = Math.min(
+            16,
+            Math.max(0, current + (direction > 0 ? 1 : -1)),
+          );
+          webviewRef.setZoomIndex(next);
+          setZoomIndexState(next);
+        });
+      },
+      [getActiveWebviewRef],
+    );
+
+    // info 缩放重置（AddressBar pill 点击 → 恢复 100%）
+    const handleZoomReset = useCallback(() => {
+      handleZoomStep(0);
+    }, [handleZoomStep]);
+
+    // info Ctrl+= / Ctrl+- / Ctrl+Numpad0 全局监听（捕获阶段；guest 按键已回放为合成 keydown）
+    useEffect(() => {
+      // info keydown 事件处理器（缩放快捷键）
+      const handleZoomKeyDown = (event: KeyboardEvent): void => {
+        if (!event.ctrlKey || event.altKey || event.metaKey) {
+          return;
+        }
+        if (event.key === '=' || event.key === '+') {
+          event.preventDefault();
+          event.stopPropagation();
+          handleZoomStep(1);
+        } else if (event.key === '-' || event.key === '_') {
+          event.preventDefault();
+          event.stopPropagation();
+          handleZoomStep(-1);
+        } else if (event.key === '0' || event.code === 'Numpad0') {
+          event.preventDefault();
+          event.stopPropagation();
+          handleZoomStep(0);
+        }
+      };
+      document.addEventListener('keydown', handleZoomKeyDown, true);
+      return () => {
+        document.removeEventListener('keydown', handleZoomKeyDown, true);
+      };
+    }, [handleZoomStep]);
 
     /**
      * 打开书签
@@ -652,6 +901,47 @@ export const Content = memo<ContentProps>(
       return `Edge AI - ${pageTitle}`;
     }, [activeTab?.title, activeTab?.url]);
 
+    // info 地址栏历史候选（本地全量 historyItems 过滤交给 AddressBar；上限 20 条避免全量传输）
+    const addressHistoryItems = useMemo(() => {
+      return historyItems.slice(0, 20).map((item) => ({
+        id: item.id,
+        url: item.url,
+        title: item.title,
+        favicon: item.favicon,
+      }));
+    }, [historyItems]);
+
+    // info 地址栏历史候选选择（当前页打开）
+    const handleAddressHistorySelect = useCallback(
+      (item: { url: string }) => {
+        handleOpenBookmark(item, 'current');
+      },
+      [handleOpenBookmark],
+    );
+
+    // info 证书不可信态（激活 tab 的 guest 推送 did-navigate certificateError 驱动；驱动地址栏「不安全」指示）
+    const [isCertificateInsecure, setIsCertificateInsecure] = useState(false);
+
+    // info 证书不可信态回调（仅激活 tab 生效；非激活 tab 事件忽略）
+    const handleCertificateInsecureChange = useCallback(
+      (tabId: string) => (insecure: boolean) => {
+        if (tabId === activeTabId) {
+          setIsCertificateInsecure(insecure);
+        }
+      },
+      [activeTabId],
+    );
+
+    // info 切 tab 时重置不可信态（新 tab 的 did-navigate 会重新推送）
+    useEffect(() => {
+      setIsCertificateInsecure(false);
+    }, [activeTabId]);
+
+    // info 加载历史（地址栏历史候选数据源；keyword 变化时随 refreshHistory 稳定性自动重查）
+    useEffect(() => {
+      void refreshHistory();
+    }, [refreshHistory]);
+
     /**
      * 元素选择控制器
      */
@@ -761,6 +1051,8 @@ export const Content = memo<ContentProps>(
             canGoForward={activeTab.canGoForward}
             isLoading={activeTab.isLoading}
             bookmarkItems={bookmarkItems}
+            historyItems={addressHistoryItems}
+            onSelectHistory={handleAddressHistorySelect}
             omniboxSettings={omniboxSettings}
             isBookmarked={Boolean(activeBookmark)}
             onGoBack={handleGoBack}
@@ -774,6 +1066,9 @@ export const Content = memo<ContentProps>(
             onOpenHistoryManager={handleOpenHistoryManager}
             onOpenDevTools={handleOpenDevTools}
             isDevToolsOpen={isDevToolsOpen}
+            zoomIndex={zoomIndex}
+            onZoomReset={handleZoomReset}
+            isCertificateInsecure={isCertificateInsecure}
           />
         )}
 
@@ -830,11 +1125,16 @@ export const Content = memo<ContentProps>(
                   onUrlChange={handleWebViewUrlChange(tab.id)}
                   onNewTabRequest={handleNewTabRequest}
                   onRecordVisit={handleRecordVisit}
+                  onTrustCertificate={handleTrustCertificate}
+                  onCertificateInsecureChange={handleCertificateInsecureChange(tab.id)}
                   onElementSelected={onElementSelected}
                   onElementSelectionCancel={onElementSelectionCancel}
                   onDevToolsStateChange={handleDevToolsStateChange}
                   onDeviceRequest={handleDeviceRequest}
                   onDeviceListUpdate={handleDeviceListUpdate}
+                  onPermissionRequest={handlePermissionRequest}
+                  onFoundInPage={handleFoundInPage}
+                  onZoomChange={handleZoomChange}
                   ref={(ref) => {
                     if (ref) {
                       webviewRefs.current.set(tab.id, ref);
@@ -846,11 +1146,18 @@ export const Content = memo<ContentProps>(
               ))}
               {isFindBarOpen && (
                 <FindBar>
+                  <FindCaseToggle
+                    $active={findMatchCase}
+                    onClick={() => setFindMatchCase((v) => !v)}
+                    title="区分大小写"
+                  >
+                    Aa
+                  </FindCaseToggle>
                   <FindInput
                     autoFocus
                     value={findKeyword}
                     placeholder="在页面中查找"
-                    onChange={(e) => handleFindInput(e.target.value)}
+                    onChange={(e) => handleFindInput(e.target.value, findMatchCase)}
                     onKeyDown={(e) => {
                       if (e.key === 'Escape') {
                         e.stopPropagation();
@@ -858,6 +1165,23 @@ export const Content = memo<ContentProps>(
                       }
                     }}
                   />
+                  {findKeyword && findMatchCount > 0 ? (
+                    <FindMatchCount>
+                      {findMatchOrdinal || 1}/{findMatchCount}
+                    </FindMatchCount>
+                  ) : null}
+                  <FindNavButton
+                    onClick={() => handleFindNext(false)}
+                    title="上一个（Shift+Enter）"
+                  >
+                    ↑
+                  </FindNavButton>
+                  <FindNavButton
+                    onClick={() => handleFindNext(true)}
+                    title="下一个（Enter）"
+                  >
+                    ↓
+                  </FindNavButton>
                   <FindCloseButton onClick={handleCloseFindBar}>×</FindCloseButton>
                 </FindBar>
               )}
@@ -892,6 +1216,10 @@ export const Content = memo<ContentProps>(
                 onSelect={handleDeviceSelect}
                 onClose={handleDevicePickerClose}
               />
+              <PermissionDialog
+                request={permissionRequest}
+                onDecide={handlePermissionDecide}
+              />
             </WebViewContainer>
           </AiPanelLayout>
         ) : (
@@ -913,9 +1241,14 @@ export const Content = memo<ContentProps>(
                 onUrlChange={handleWebViewUrlChange(tab.id)}
                 onNewTabRequest={handleNewTabRequest}
                 onRecordVisit={handleRecordVisit}
+                onTrustCertificate={handleTrustCertificate}
+                onCertificateInsecureChange={handleCertificateInsecureChange(tab.id)}
                 onDevToolsStateChange={handleDevToolsStateChange}
                 onDeviceRequest={handleDeviceRequest}
                 onDeviceListUpdate={handleDeviceListUpdate}
+                onPermissionRequest={handlePermissionRequest}
+                onFoundInPage={handleFoundInPage}
+                onZoomChange={handleZoomChange}
                 ref={(ref) => {
                   if (ref) {
                     webviewRefs.current.set(tab.id, ref);
@@ -927,11 +1260,18 @@ export const Content = memo<ContentProps>(
             ))}
             {isFindBarOpen && (
               <FindBar>
+                <FindCaseToggle
+                  $active={findMatchCase}
+                  onClick={() => setFindMatchCase((v) => !v)}
+                  title="区分大小写"
+                >
+                  Aa
+                </FindCaseToggle>
                 <FindInput
                   autoFocus
                   value={findKeyword}
                   placeholder="在页面中查找"
-                  onChange={(e) => handleFindInput(e.target.value)}
+                  onChange={(e) => handleFindInput(e.target.value, findMatchCase)}
                   onKeyDown={(e) => {
                     if (e.key === 'Escape') {
                       e.stopPropagation();
@@ -939,6 +1279,23 @@ export const Content = memo<ContentProps>(
                     }
                   }}
                 />
+                {findKeyword && findMatchCount > 0 ? (
+                  <FindMatchCount>
+                    {findMatchOrdinal || 1}/{findMatchCount}
+                  </FindMatchCount>
+                ) : null}
+                <FindNavButton
+                  onClick={() => handleFindNext(false)}
+                  title="上一个（Shift+Enter）"
+                >
+                  ↑
+                </FindNavButton>
+                <FindNavButton
+                  onClick={() => handleFindNext(true)}
+                  title="下一个（Enter）"
+                >
+                  ↓
+                </FindNavButton>
                 <FindCloseButton onClick={handleCloseFindBar}>×</FindCloseButton>
               </FindBar>
             )}
@@ -972,6 +1329,10 @@ export const Content = memo<ContentProps>(
               request={deviceRequest}
               onSelect={handleDeviceSelect}
               onClose={handleDevicePickerClose}
+            />
+            <PermissionDialog
+              request={permissionRequest}
+              onDecide={handlePermissionDecide}
             />
           </WebViewContainer>
         )}

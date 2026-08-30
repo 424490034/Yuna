@@ -10,6 +10,7 @@ import {
   StarFilled,
   StarOutlined,
   UnorderedListOutlined,
+  SafetyCertificateOutlined,
 } from '@ant-design/icons';
 import { useEdgeSearchSuggest } from '../../../../apis/edge/settings';
 import { Color } from '../../../../styles/Color';
@@ -18,6 +19,14 @@ import { ADDRESS_BAR_CONFIG } from '../../consts/tabConfig';
 import { BookmarkLinkNode, EdgeOmniboxSettings } from '../../types';
 import { processUrl } from '../../utils/urlUtils';
 import { AddressBookmarkSuggestions } from './components/AddressBookmarkSuggestions';
+
+/** 地址栏历史候选（对齐 VS Code History 建议项） */
+export interface AddressHistorySuggestion {
+  id: string;
+  url: string;
+  title: string;
+  favicon?: string;
+}
 
 /** 默认地址栏候选设置 */
 const DEFAULT_OMNIBOX_SETTINGS: EdgeOmniboxSettings = {
@@ -28,6 +37,12 @@ const DEFAULT_OMNIBOX_SETTINGS: EdgeOmniboxSettings = {
   enableSearchSuggestions: false,
   suggestionLimit: 8,
 };
+
+// info 浏览器缩放档位表（对齐 VS Code browserZoomFactors / 主进程 BROWSER_ZOOM_FACTORS）
+const BROWSER_ZOOM_FACTORS = [
+  0.25, 1 / 3, 0.5, 2 / 3, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3,
+  4, 5,
+];
 
 /**
  * AddressBar 组件属性
@@ -63,6 +78,12 @@ interface AddressBarProps {
   /** 书签快捷选择数据 */
   bookmarkItems: BookmarkLinkNode[];
 
+  /** 历史候选数据（输入匹配时展示，对齐 VS Code History suggestions） */
+  historyItems?: AddressHistorySuggestion[];
+
+  /** 选择历史候选 */
+  onSelectHistory?: (item: AddressHistorySuggestion) => void;
+
   /** 地址栏候选设置 */
   omniboxSettings?: EdgeOmniboxSettings;
 
@@ -86,6 +107,18 @@ interface AddressBarProps {
 
   /** DevTools 是否已打开（驱动按钮激活态） */
   isDevToolsOpen?: boolean;
+
+  /** 当前缩放档位（-1 或 7 = 100% 不显示指示；对齐 VS Code URL 栏缩放 pill） */
+  zoomIndex?: number;
+
+  /** 点击缩放指示（重置为 100%，对齐 VS Code pill 点击重置） */
+  onZoomReset?: () => void;
+
+  /** 证书不可信态（https 且证书错误未恢复时显示 Not Secure 指示，对齐 VS Code CertUrlRenderer） */
+  isCertificateInsecure?: boolean;
+
+  /** 点击安全指示（Not Secure 弹说明） */
+  onSecurityIndicatorClick?: () => void;
 }
 
 /**
@@ -98,6 +131,25 @@ const AddressBarWrapper = styled.div`
   padding: ${ADDRESS_BAR_CONFIG.PADDING};
   background-color: ${Color.EdgeToolbarBackground};
   gap: ${ADDRESS_BAR_CONFIG.NAV_BUTTON_GAP}px;
+`;
+
+/**
+ * 缩放指示 pill（缩放 ≠ 100% 时显示在 URL 栏内右侧，点击重置；对齐 VS Code 缩放指示）
+ */
+const ZoomPill = styled.button`
+  position: absolute;
+  right: 8px;
+  padding: 2px 8px;
+  border: none;
+  border-radius: 10px;
+  background-color: ${Color.EdgeWhiteAlpha10};
+  color: ${Color.White};
+  font-size: 11px;
+  cursor: pointer;
+
+  &:hover {
+    background-color: ${Color.EdgeWhiteAlpha30};
+  }
 `;
 
 /**
@@ -136,10 +188,11 @@ const UrlInputContainer = styled.div`
 /**
  * URL 输入框
  */
-const UrlInput = styled.input`
+const UrlInput = styled.input<{ $insecure?: boolean }>`
   width: 100%;
   height: ${ADDRESS_BAR_CONFIG.INPUT_HEIGHT}px;
   padding: 0 12px;
+  padding-left: ${(props) => (props.$insecure ? 76 : 12)}px;
   background-color: ${Color.EdgeWhiteAlpha10};
   border: none;
   border-radius: 6px;
@@ -154,6 +207,29 @@ const UrlInput = styled.input`
 
   &::placeholder {
     color: ${Color.EdgeWhiteAlpha50};
+  }
+`;
+
+/**
+ * 安全指示（证书不可信时显示在 URL 栏内左侧，对齐 VS Code Not Secure）
+ */
+const SecurityIndicator = styled.button`
+  position: absolute;
+  left: 6px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: ${Color.Warning};
+  font-size: 11px;
+  cursor: pointer;
+
+  &:hover {
+    background-color: ${Color.EdgeWhiteAlpha10};
   }
 `;
 
@@ -206,6 +282,8 @@ export const AddressBar = memo<AddressBarProps>(
     onHome,
     onUrlChange,
     bookmarkItems,
+    historyItems = [],
+    onSelectHistory,
     omniboxSettings,
     onSelectBookmark,
     isBookmarked,
@@ -214,6 +292,10 @@ export const AddressBar = memo<AddressBarProps>(
     onOpenHistoryManager,
     onOpenDevTools,
     isDevToolsOpen = false,
+    zoomIndex = -1,
+    onZoomReset,
+    isCertificateInsecure = false,
+    onSecurityIndicatorClick,
   }) => {
     // 输入框值
     const [inputValue, setInputValue] = useState(url);
@@ -229,6 +311,31 @@ export const AddressBar = memo<AddressBarProps>(
 
     // 搜索建议列表
     const [searchSuggestions, setSearchSuggestions] = useState<string[]>([]);
+
+    // info 缩放 pill 可见态（命令触发显示，750ms 自动隐藏；对齐 VS Code BrowserZoomPill）
+    const [zoomPillVisible, setZoomPillVisible] = useState(false);
+    const zoomPillTimerRef = useRef<number | undefined>(undefined);
+
+    // info zoomIndex 变化且非默认档时显示 pill 并 750ms 后自动隐藏
+    useEffect(() => {
+      if (zoomIndex < 0 || zoomIndex === 7) {
+        setZoomPillVisible(false);
+        return;
+      }
+      setZoomPillVisible(true);
+      if (zoomPillTimerRef.current) {
+        window.clearTimeout(zoomPillTimerRef.current);
+      }
+      zoomPillTimerRef.current = window.setTimeout(() => {
+        setZoomPillVisible(false);
+      }, 750);
+      return () => {
+        if (zoomPillTimerRef.current) {
+          window.clearTimeout(zoomPillTimerRef.current);
+          zoomPillTimerRef.current = undefined;
+        }
+      };
+    }, [zoomIndex]);
 
     // 查询搜索建议
     const [, querySearchSuggest] = useEdgeSearchSuggest();
@@ -257,6 +364,9 @@ export const AddressBar = memo<AddressBarProps>(
       return omniboxSettings || DEFAULT_OMNIBOX_SETTINGS;
     }, [omniboxSettings]);
 
+    // info 搜索服务商（决定搜索词跳转目标，对齐 VS Code searchEngine 设置）
+    const searchProvider = currentOmniboxSettings.searchProvider ?? 'bing';
+
     /**
      * 匹配的书签候选
      */
@@ -278,11 +388,38 @@ export const AddressBar = memo<AddressBarProps>(
     }, [bookmarkItems, currentOmniboxSettings, inputValue]);
 
     /**
+     * 匹配的历史候选（对齐 VS Code：按 url/title 匹配，最多 6 条）
+     */
+    const matchedHistory = useMemo(() => {
+      const keyword = inputValue.trim().toLowerCase();
+
+      if (!keyword || !currentOmniboxSettings.enableHistorySuggestions) {
+        return [];
+      }
+
+      return historyItems
+        .filter(
+          (item) =>
+            item.title.toLowerCase().includes(keyword) ||
+            item.url.toLowerCase().includes(keyword),
+        )
+        .slice(0, 6);
+    }, [historyItems, currentOmniboxSettings, inputValue]);
+
+    /**
      * 合并候选数量
      */
     const suggestionCount = useMemo(() => {
-      return matchedBookmarks.length + searchSuggestions.length;
-    }, [matchedBookmarks.length, searchSuggestions.length]);
+      return (
+        matchedBookmarks.length +
+        matchedHistory.length +
+        searchSuggestions.length
+      );
+    }, [
+      matchedBookmarks.length,
+      matchedHistory.length,
+      searchSuggestions.length,
+    ]);
 
     /**
      * 是否显示地址栏候选
@@ -366,7 +503,7 @@ export const AddressBar = memo<AddressBarProps>(
      */
     const handleSelectSearchSuggestion = useCallback(
       (keyword: string) => {
-        const processedUrl = processUrl(keyword);
+        const processedUrl = processUrl(keyword, searchProvider);
         setInputValue(processedUrl);
         setIsTyping(false);
         setIsFocused(false);
@@ -374,7 +511,22 @@ export const AddressBar = memo<AddressBarProps>(
         setSearchSuggestions([]);
         onUrlChange(processedUrl);
       },
-      [onUrlChange],
+      [onUrlChange, searchProvider],
+    );
+
+    /**
+     * 选择历史候选
+     */
+    const handleSelectHistory = useCallback(
+      (item: AddressHistorySuggestion) => {
+        setInputValue(item.url);
+        setIsTyping(false);
+        setIsFocused(false);
+        setActiveSuggestionIndex(-1);
+        setSearchSuggestions([]);
+        onSelectHistory?.(item);
+      },
+      [onSelectHistory],
     );
 
     /**
@@ -414,10 +566,22 @@ export const AddressBar = memo<AddressBarProps>(
 
         if (e.key === 'Enter') {
           const activeBookmark = matchedBookmarks[activeSuggestionIndex];
-          const activeSearchSuggestion = searchSuggestions[activeSuggestionIndex - matchedBookmarks.length];
+          const activeHistory =
+            matchedHistory[activeSuggestionIndex - matchedBookmarks.length];
+          const activeSearchSuggestion =
+            searchSuggestions[
+              activeSuggestionIndex -
+                matchedBookmarks.length -
+                matchedHistory.length
+            ];
 
           if (activeBookmark) {
             handleSelectBookmark(activeBookmark);
+            return;
+          }
+
+          if (activeHistory) {
+            handleSelectHistory(activeHistory);
             return;
           }
 
@@ -426,7 +590,7 @@ export const AddressBar = memo<AddressBarProps>(
             return;
           }
 
-          const processedUrl = processUrl(inputValue);
+          const processedUrl = processUrl(inputValue, searchProvider);
           setInputValue(processedUrl);
           setIsTyping(false);
           setActiveSuggestionIndex(-1);
@@ -437,10 +601,13 @@ export const AddressBar = memo<AddressBarProps>(
       [
         activeSuggestionIndex,
         handleSelectBookmark,
+        handleSelectHistory,
         handleSelectSearchSuggestion,
         inputValue,
         matchedBookmarks,
+        matchedHistory,
         onUrlChange,
+        searchProvider,
         searchSuggestions,
         suggestionCount,
         url,
@@ -557,6 +724,16 @@ export const AddressBar = memo<AddressBarProps>(
 
         {/* URL 输入框 */}
         <UrlInputContainer>
+          {/* info 安全指示：证书不可信时显示 Not Secure（对齐 VS Code SiteInfoIndicator） */}
+          {isCertificateInsecure ? (
+            <SecurityIndicator
+              onClick={onSecurityIndicatorClick}
+              title="证书不受信任，点击查看详情"
+            >
+              <SafetyCertificateOutlined />
+              <span>不安全</span>
+            </SecurityIndicator>
+          ) : null}
           <UrlInput
             aria-expanded={shouldShowSuggestions}
             aria-haspopup="listbox"
@@ -568,13 +745,25 @@ export const AddressBar = memo<AddressBarProps>(
             onKeyDown={handleInputKeyDown}
             placeholder="输入网址或搜索关键词"
             type="text"
+            $insecure={isCertificateInsecure}
           />
+          {/* 缩放指示（命令触发后 750ms 自动隐藏；点击重置为 100%） */}
+          {zoomPillVisible && zoomIndex >= 0 && zoomIndex !== 7 ? (
+            <ZoomPill
+              onClick={onZoomReset}
+              title="重置缩放（Ctrl+0）"
+            >
+              {Math.round((BROWSER_ZOOM_FACTORS[zoomIndex] ?? 1) * 100)}%
+            </ZoomPill>
+          ) : null}
           {shouldShowSuggestions ? (
             <AddressBookmarkSuggestions
               activeIndex={activeSuggestionIndex}
               bookmarks={matchedBookmarks}
+              historyItems={matchedHistory}
               searchSuggestions={searchSuggestions}
               onSelectBookmark={handleSelectBookmark}
+              onSelectHistory={handleSelectHistory}
               onSelectSearchSuggestion={handleSelectSearchSuggestion}
             />
           ) : null}

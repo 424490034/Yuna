@@ -11,6 +11,7 @@ import {
   getEdgeViewWebContentsId,
 } from './edgeWebViewHost';
 import { getEdgeBrowserWin } from '../../../../routerWin/edge/win';
+import mainWindowHolder from '../../../../nodeServer/mainWindow';
 // info 新内核：自有页面注册表（接收 edge:view-register 上报，零旧代码）
 import { getEdgeViewRegistry } from '../edgePlaywright/edgeViewRegistry';
 
@@ -204,14 +205,23 @@ export class EdgeIpcBridge {
     }
   }
 
-  // info 解析视图宿主窗口：优先复用既有会话窗口，否则取任一存活 Edge 窗口
+  // info 解析视图宿主窗口：优先复用既有会话窗口，否则取任一存活 Edge 窗口，最后兜底桌面主窗口（内嵌 EdgePage 模式）
   private resolveHostWindow(): BrowserWindow | undefined {
     for (const [, mapping] of this.sessionMappings) {
       if (!mapping.window.isDestroyed()) {
         return mapping.window;
       }
     }
-    return getEdgeBrowserWin();
+    const edgeWin = getEdgeBrowserWin();
+    if (edgeWin) {
+      return edgeWin;
+    }
+    // info 内嵌模式（桌面 EdgePage）无独立 Edge 窗口，兜底使用桌面主窗口作为视图宿主
+    const mainWin = mainWindowHolder.getMainWindow();
+    if (mainWin && !mainWin.isDestroyed()) {
+      return mainWin;
+    }
+    return undefined;
   }
 
   /** 确保控制通道 handler 已注册（委托给 edgeIpcControlHandler 模块） */

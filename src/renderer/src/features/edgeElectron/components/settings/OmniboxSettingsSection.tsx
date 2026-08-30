@@ -26,6 +26,17 @@ export const OmniboxSettingsSection = memo<SettingsSectionProps>(({
     [onSettingsChange],
   );
 
+  // info 更新搜索引擎
+  const handleSearchProviderChange = useCallback(
+    (event: ChangeEvent<HTMLSelectElement>) => {
+      const value = event.target.value;
+      if (value === 'bing' || value === 'google') {
+        void onSettingsChange({ defaultSearchProvider: value });
+      }
+    },
+    [onSettingsChange],
+  );
+
   // info 更新候选数量
   const handleSuggestionLimitChange = useCallback(
     (event: ChangeEvent<HTMLSelectElement>) => {
@@ -38,6 +49,20 @@ export const OmniboxSettingsSection = memo<SettingsSectionProps>(({
     <SectionWrapper>
       <SectionTitle>搜索引擎和地址栏</SectionTitle>
       <SettingsCard description="配置地址栏候选来源和搜索建议行为。" title="地址栏候选">
+        <SettingsRow
+          title="搜索引擎"
+          description="地址栏输入搜索词时使用的搜索引擎。"
+          action={(
+            <LimitSelect
+              value={settings.defaultSearchProvider}
+              disabled={saving}
+              onChange={handleSearchProviderChange}
+            >
+              <option value="bing">Bing</option>
+              <option value="google">Google</option>
+            </LimitSelect>
+          )}
+        />
         <SettingsRow
           title="书签建议"
           description="输入地址或关键词时显示本地书签匹配项。"

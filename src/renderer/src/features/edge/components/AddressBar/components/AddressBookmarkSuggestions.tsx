@@ -1,14 +1,18 @@
 import React, { memo, useCallback } from 'react';
 import styled from 'styled-components';
-import { SearchOutlined } from '@ant-design/icons';
+import { ClockCircleOutlined, SearchOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { BookmarkLinkNode } from '../../../types';
 import { BookmarkFavicon } from '../../BookmarkFavicon';
+import type { AddressHistorySuggestion } from '../index';
 
 interface AddressBookmarkSuggestionsProps {
   /** 匹配的书签列表 */
   bookmarks: BookmarkLinkNode[];
+
+  /** 匹配的历史候选列表 */
+  historyItems: AddressHistorySuggestion[];
 
   /** 搜索建议列表 */
   searchSuggestions: string[];
@@ -18,6 +22,9 @@ interface AddressBookmarkSuggestionsProps {
 
   /** 选择书签 */
   onSelectBookmark: (bookmark: BookmarkLinkNode) => void;
+
+  /** 选择历史候选 */
+  onSelectHistory: (item: AddressHistorySuggestion) => void;
 
   /** 选择搜索建议 */
   onSelectSearchSuggestion: (keyword: string) => void;
@@ -109,7 +116,15 @@ const BookmarkUrl = styled.span`
  * 地址栏书签候选组件
  */
 export const AddressBookmarkSuggestions = memo<AddressBookmarkSuggestionsProps>(
-  ({ bookmarks, searchSuggestions, activeIndex, onSelectBookmark, onSelectSearchSuggestion }) => {
+  ({
+    bookmarks,
+    historyItems,
+    searchSuggestions,
+    activeIndex,
+    onSelectBookmark,
+    onSelectHistory,
+    onSelectSearchSuggestion,
+  }) => {
     /**
      * 处理书签鼠标选择
      */
@@ -119,6 +134,17 @@ export const AddressBookmarkSuggestions = memo<AddressBookmarkSuggestionsProps>(
         onSelectBookmark(bookmark);
       },
       [onSelectBookmark],
+    );
+
+    /**
+     * 处理历史候选鼠标选择
+     */
+    const handleSelectHistory = useCallback(
+      (item: AddressHistorySuggestion) => (event: React.MouseEvent<HTMLButtonElement>) => {
+        event.preventDefault();
+        onSelectHistory(item);
+      },
+      [onSelectHistory],
     );
 
     /**
@@ -157,8 +183,35 @@ export const AddressBookmarkSuggestions = memo<AddressBookmarkSuggestionsProps>(
             </BookmarkInfo>
           </SuggestionItem>
         ))}
+        {historyItems.map((item, index) => {
+          const itemIndex = bookmarks.length + index;
+
+          return (
+            <SuggestionItem
+              $active={activeIndex === itemIndex}
+              aria-selected={activeIndex === itemIndex}
+              key={item.id}
+              onMouseDown={handleSelectHistory(item)}
+              role="option"
+              title={item.url}
+              type="button"
+            >
+              <BookmarkIcon>
+                {item.favicon ? (
+                  <img alt="" height={16} src={item.favicon} width={16} />
+                ) : (
+                  <ClockCircleOutlined />
+                )}
+              </BookmarkIcon>
+              <BookmarkInfo>
+                <BookmarkTitle>{item.title || item.url}</BookmarkTitle>
+                <BookmarkUrl>{item.url}</BookmarkUrl>
+              </BookmarkInfo>
+            </SuggestionItem>
+          );
+        })}
         {searchSuggestions.map((suggestion, index) => {
-          const suggestionIndex = bookmarks.length + index;
+          const suggestionIndex = bookmarks.length + historyItems.length + index;
 
           return (
             <SuggestionItem

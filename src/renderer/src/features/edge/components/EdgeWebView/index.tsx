@@ -58,7 +58,18 @@ interface EdgeWebViewProps {
     url: string;
     title?: string;
     favicon?: string;
+    explicit?: boolean;
   }) => void;
+
+  /** 证书信任/撤销操作（错误页「继续访问」与 Not Secure「撤销并关闭」触发） */
+  onTrustCertificate?: (params: {
+    trust: boolean;
+    host: string;
+    fingerprint: string;
+  }) => void;
+
+  /** 证书不可信态变更（did-navigate certificateError.hasTrustedException=false 时 true，驱动地址栏「不安全」指示） */
+  onCertificateInsecureChange?: (insecure: boolean) => void;
 
   /** 元素选择完成事件 */
   onElementSelected?: (element: CapturedElement) => void;
@@ -80,6 +91,15 @@ interface EdgeWebViewProps {
 
   /** 设备候选列表热插拔刷新（请求进行中设备插拔） */
   onDeviceListUpdate?: (payload: DeviceRequestPayload) => void;
+
+  /** 站点权限请求（渲染层弹 PermissionDialog，决策经 setPermissionDecision 回传） */
+  onPermissionRequest?: (permission: string, requestingOrigin: string) => void;
+
+  /** 页内查找结果计数（N/M 计数；finalUpdate=true 表示查找完成） */
+  onFoundInPage?: (activeMatchOrdinal: number, matches: number, finalUpdate: boolean) => void;
+
+  /** 缩放档位变更（did-navigate 重放后同步渲染层指示） */
+  onZoomChange?: (zoomIndex: number) => void;
 }
 
 /**
@@ -104,11 +124,29 @@ export interface EdgeWebViewRef {
   /** 打开开发者工具（toggle 语义） */
   openDevTools: () => void;
 
-  /** 页内查找（返回 requestId） */
-  findInPage: (text: string) => void;
+  /** 页内查找（返回 requestId；options 支持 matchCase/forward/recompute，对齐 VS Code） */
+  findInPage: (text: string, options?: FindInPageOptions) => void;
 
   /** 停止页内查找（保留选区） */
   stopFindInPage: () => void;
+
+  /** 信任证书（错误页「继续访问」触发，主进程信任后自动 reload） */
+  trustCertificate: (host: string, fingerprint: string) => void;
+
+  /** 撤销证书信任（Not Secure 指示器触发） */
+  untrustCertificate: (host: string, fingerprint: string) => void;
+
+  /** 设置缩放档位（17 档离散缩放，对齐 VS Code setBrowserZoomIndex） */
+  setZoomIndex: (index: number) => void;
+
+  /** 获取当前缩放档位 */
+  getZoomIndex: () => Promise<number>;
+
+  /** 获取当前选中文本 */
+  getSelectedText: () => Promise<string>;
+
+  /** 获取视图状态快照 */
+  getState: () => Promise<Record<string, unknown>>;
 
   /** 获取当前 URL */
   getURL: () => string;
@@ -190,11 +228,32 @@ export interface GuestKeyCommand {
   shiftKey: boolean;
 }
 
+// info 页内查找选项（对齐 VS Code IBrowserViewFindInPageOptions）
+export interface FindInPageOptions {
+  // info 区分大小写
+  matchCase?: boolean;
+  // info 查找方向（true=向下）
+  forward?: boolean;
+  // info true=重新计算全部匹配（新关键词）；false=继续上次查找（Enter 下一处）
+  recompute?: boolean;
+}
+
 // info 加载失败/崩溃错误负载（对齐 edgeWebViewHost 的 ViewLastError）
 export interface GuestLoadError {
   url: string;
   errorCode: number;
   errorDescription: string;
+  // info 证书类错误详情（-200~-220 时附，对齐 VS Code certificateError 语义）
+  certificateError?: {
+    host: string;
+    fingerprint: string;
+    error: string;
+    hasTrustedException: boolean;
+    issuerName: string;
+    subjectName: string;
+    validStart?: number;
+    validExpiry?: number;
+  };
 }
 
 // info bounds 上报负载
@@ -268,6 +327,50 @@ const RetryButton = styled.button`
   }
 `;
 
+// info 错误页按钮组（证书页主/次按钮横排）
+const ErrorActions = styled.div`
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+`;
+
+// info 错误页次按钮（返回上一页）
+const SecondaryButton = styled.button`
+  padding: 8px 20px;
+  border: 1px solid ${Color.BorderColor};
+  border-radius: 4px;
+  background: transparent;
+  color: ${Color.TextColor};
+  font-size: 14px;
+  cursor: pointer;
+
+  &:hover {
+    background: ${Color.DisableBackground};
+  }
+`;
+
+// info 证书详情表（错误/颁发者/使用者/有效期/指纹，对齐 VS Code cert-details-table）
+const CertDetailsTable = styled.table`
+  margin-top: 4px;
+  max-width: 520px;
+  border-collapse: collapse;
+  font-size: 12px;
+  color: ${Color.TextColor};
+
+  td {
+    padding: 4px 10px;
+    border: 1px solid ${Color.BorderColor};
+    word-break: break-all;
+  }
+
+  td:first-child {
+    font-weight: 600;
+    color: ${Color.TextGray};
+    white-space: nowrap;
+  }
+`;
+
 // info 占位截图铺底层（切 tab 时防白屏：主进程隐藏前留档的最近一帧作背景）
 const PlaceholderLayer = styled.div<{ $visible: boolean; $image: string }>`
   position: absolute;
@@ -283,6 +386,39 @@ const PlaceholderLayer = styled.div<{ $visible: boolean; $image: string }>`
 
 // info 主进程 guest 事件通道（对齐 edgeWebViewHost 的 GUEST_EVENT_CHANNEL）
 const GUEST_EVENT_CHANNEL = 'edge:guest-event';
+
+// info 欢迎页容器（about:blank 新 tab 引导，对齐 VS Code browserWelcomeFeature）
+const WelcomeLayer = styled.div`
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: ${Color.BackgroundPrimary};
+  pointer-events: none;
+`;
+
+// info 欢迎页图标
+const WelcomeIcon = styled.div`
+  font-size: 56px;
+  line-height: 1;
+`;
+
+// info 欢迎页标题
+const WelcomeTitle = styled.div`
+  font-size: 20px;
+  font-weight: 600;
+  color: ${Color.TextColor};
+`;
+
+// info 欢迎页副标题
+const WelcomeSubtitle = styled.div`
+  font-size: 13px;
+  color: ${Color.TextGray};
+`;
 
 // info 元素选择消息前缀（与 AiSidebar 元素选择脚本约定一致，主进程 console-message 转发）
 const ElementSelectionMessagePrefix = '__YUAN_ELEMENT_SELECTION__:';
@@ -305,6 +441,8 @@ export const EdgeWebView = memo(
         onUrlChange,
         onNewTabRequest,
         onRecordVisit,
+        onTrustCertificate,
+        onCertificateInsecureChange,
         onElementSelected,
         onElementSelectionCancel,
         onKeyCommand,
@@ -312,6 +450,9 @@ export const EdgeWebView = memo(
         onLoadError,
         onDeviceRequest,
         onDeviceListUpdate,
+        onPermissionRequest,
+        onFoundInPage,
+        onZoomChange,
       },
       ref,
     ) => {
@@ -327,6 +468,8 @@ export const EdgeWebView = memo(
       const onUrlChangeRef = useRef(onUrlChange);
       const onNewTabRequestRef = useRef(onNewTabRequest);
       const onRecordVisitRef = useRef(onRecordVisit);
+      const onTrustCertificateRef = useRef(onTrustCertificate);
+      const onCertInsecureChangeRef = useRef(onCertificateInsecureChange);
       const onElementSelectedRef = useRef(onElementSelected);
       const onElementSelectionCancelRef = useRef(onElementSelectionCancel);
       const onKeyCommandRef = useRef(onKeyCommand);
@@ -334,6 +477,9 @@ export const EdgeWebView = memo(
       const onLoadErrorRef = useRef(onLoadError);
       const onDeviceRequestRef = useRef(onDeviceRequest);
       const onDeviceListUpdateRef = useRef(onDeviceListUpdate);
+      const onPermissionRequestRef = useRef(onPermissionRequest);
+      const onFoundInPageRef = useRef(onFoundInPage);
+      const onZoomChangeRef = useRef(onZoomChange);
 
       // info 每次渲染同步回调镜像
       onTitleChangeRef.current = onTitleChange;
@@ -343,6 +489,8 @@ export const EdgeWebView = memo(
       onUrlChangeRef.current = onUrlChange;
       onNewTabRequestRef.current = onNewTabRequest;
       onRecordVisitRef.current = onRecordVisit;
+      onTrustCertificateRef.current = onTrustCertificate;
+      onCertInsecureChangeRef.current = onCertificateInsecureChange;
       onElementSelectedRef.current = onElementSelected;
       onElementSelectionCancelRef.current = onElementSelectionCancel;
       onKeyCommandRef.current = onKeyCommand;
@@ -350,6 +498,9 @@ export const EdgeWebView = memo(
       onLoadErrorRef.current = onLoadError;
       onDeviceRequestRef.current = onDeviceRequest;
       onDeviceListUpdateRef.current = onDeviceListUpdate;
+      onPermissionRequestRef.current = onPermissionRequest;
+      onFoundInPageRef.current = onFoundInPage;
+      onZoomChangeRef.current = onZoomChange;
 
       // info 页面当前 URL/标题镜像（getURL/getTitle 代理返回值；guest 事件驱动更新）
       const currentUrlRef = useRef('');
@@ -497,11 +648,6 @@ export const EdgeWebView = memo(
               case 'did-finish-load': {
                 setLoadError(null);
                 onLoadingChangeRef.current?.(false);
-                // info 加载完成记录访问历史（主进程附带 url/title 元信息）
-                onRecordVisitRef.current?.({
-                  url: typeof data.url === 'string' ? data.url : currentUrlRef.current,
-                  title: typeof data.title === 'string' ? data.title : undefined,
-                });
                 break;
               }
               case 'did-fail-load': {
@@ -518,6 +664,11 @@ export const EdgeWebView = memo(
                         ? data.errorDescription
                         : '加载失败',
                   };
+                  // info 证书类错误透传证书详情（驱动信任提示 UI）
+                  if (data.certificateError && typeof data.certificateError === 'object') {
+                    failError.certificateError =
+                      data.certificateError as GuestLoadError['certificateError'];
+                  }
                   setLoadError(failError);
                   onLoadErrorRef.current?.(failError);
                 }
@@ -528,11 +679,33 @@ export const EdgeWebView = memo(
                 if (typeof data.url === 'string' && data.url) {
                   currentUrlRef.current = data.url;
                   onUrlChangeRef.current?.(data.url);
+                  // info 导航即记录访问历史（对齐 VS Code did-navigate 记录时机）
+                  // info explicit：地址栏/goBack 等用户主动导航（主进程标记，随事件消费）
+                  onRecordVisitRef.current?.({
+                    url: data.url,
+                    title:
+                      typeof data.title === 'string' ? data.title : undefined,
+                    explicit: Boolean(data.explicit),
+                  });
                 }
                 onNavigationChangeRef.current?.(
                   Boolean(data.canGoBack),
                   Boolean(data.canGoForward),
                 );
+                // info 缓存 canGoBack（错误页「返回上一页」按钮可用性）
+                canGoBackRef.current = Boolean(data.canGoBack);
+                // info 证书不可信态：https 且证书错误未恢复（对齐 VS Code Not Secure 指示数据源）
+                {
+                  const navCert = data.certificateError as
+                    | { hasTrustedException?: boolean }
+                    | undefined;
+                  const insecure =
+                    typeof data.url === 'string' &&
+                    data.url.startsWith('https://') &&
+                    Boolean(navCert) &&
+                    navCert?.hasTrustedException === false;
+                  onCertInsecureChangeRef.current?.(insecure);
+                }
                 break;
               }
               case 'did-navigate-in-page': {
@@ -596,6 +769,35 @@ export const EdgeWebView = memo(
               // info DevTools 开关状态（驱动宿主 UI 联动，如地址栏按钮态）
               case 'devtools-state': {
                 onDevToolsStateChangeRef.current?.(Boolean(data.isDevToolsOpen));
+                break;
+              }
+              // info 站点权限请求 → 渲染层弹 PermissionDialog（决策经 setPermissionDecision 回传）
+              // info 空请求 = 主进程超时 settle 信号（渲染层同步关闭弹窗）
+              case 'permission-request': {
+                onPermissionRequestRef.current?.(
+                  typeof data.permission === 'string' ? data.permission : '',
+                  typeof data.requestingOrigin === 'string'
+                    ? data.requestingOrigin
+                    : '',
+                );
+                break;
+              }
+              // info 页内查找结果计数（FindBar N/M 显示；finalUpdate=true 查找完成）
+              case 'found-in-page': {
+                onFoundInPageRef.current?.(
+                  typeof data.activeMatchOrdinal === 'number'
+                    ? data.activeMatchOrdinal
+                    : 0,
+                  typeof data.matches === 'number' ? data.matches : 0,
+                  data.finalUpdate !== false,
+                );
+                break;
+              }
+              // info 缩放档位变更（did-navigate 重放后同步渲染层缩放指示 pill）
+              case 'zoom-change': {
+                if (typeof data.zoomIndex === 'number') {
+                  onZoomChangeRef.current?.(data.zoomIndex);
+                }
                 break;
               }
               // info 设备选择请求（USB/串口/HID/蓝牙 → 渲染层弹选择浮层）
@@ -710,12 +912,22 @@ export const EdgeWebView = memo(
               'toggleDevTools',
             ]);
           },
-          findInPage: (text: string) => {
+          findInPage: (text: string, options?: FindInPageOptions) => {
             void window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
               tabId,
               'findInPage',
-              text,
+              options ? { text, ...options } : text,
             ]);
+          },
+          trustCertificate: (host: string, fingerprint: string) => {
+            onTrustCertificateRef.current?.({ trust: true, host, fingerprint });
+          },
+          untrustCertificate: (host: string, fingerprint: string) => {
+            onTrustCertificateRef.current?.({
+              trust: false,
+              host,
+              fingerprint,
+            });
           },
           stopFindInPage: () => {
             void window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
@@ -723,6 +935,28 @@ export const EdgeWebView = memo(
               'stopFindInPage',
             ]);
           },
+          setZoomIndex: (index: number) => {
+            void window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
+              tabId,
+              'setZoomIndex',
+              index,
+            ]);
+          },
+          getZoomIndex: () =>
+            window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
+              tabId,
+              'getZoomIndex',
+            ]) as Promise<number> ?? Promise.resolve(7),
+          getSelectedText: () =>
+            window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
+              tabId,
+              'getSelectedText',
+            ]) as Promise<string> ?? Promise.resolve(''),
+          getState: () =>
+            window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
+              tabId,
+              'getState',
+            ]) as Promise<Record<string, unknown>> ?? Promise.resolve({}),
           getURL: () => currentUrlRef.current,
           getTitle: () => currentTitleRef.current,
           enableElementSelection: () => {
@@ -775,6 +1009,54 @@ export const EdgeWebView = memo(
         ]);
       }, [tabId]);
 
+      // info 错误页后退主按钮（错误页显示期间点「返回上一页」）
+      const handleErrorGoBack = useCallback(() => {
+        void window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
+          tabId,
+          'goBack',
+        ]);
+        setLoadError(null);
+      }, [tabId]);
+
+      // info 错误页「返回」可用性（did-navigate 缓存的 canGoBack）
+      const canGoBackRef = useRef(false);
+
+      // info 信任证书并重载（错误页「继续访问（不安全）」）
+      const handleTrustCertificate = useCallback(() => {
+        const cert = loadError?.certificateError;
+        if (!cert) {
+          return;
+        }
+        onTrustCertificateRef.current?.({
+          trust: true,
+          host: cert.host,
+          fingerprint: cert.fingerprint,
+        });
+        setLoadError(null);
+      }, [loadError]);
+
+      // info 证书错误判定（-200~-220，对齐 VS Code isCertError）
+      const isCertError =
+        loadError !== null &&
+        loadError.errorCode <= -200 &&
+        loadError.errorCode >= -220 &&
+        Boolean(loadError.certificateError);
+
+      // info 证书有效期展示（毫秒 → 日期字符串）
+      const formatCertDate = (ts?: number): string => {
+        if (!ts) {
+          return '-';
+        }
+        try {
+          return new Date(ts).toLocaleString();
+        } catch {
+          return '-';
+        }
+      };
+
+      // info 欢迎页判定（未开始任何导航的空视图显示引导，对齐 VS Code browserWelcomeFeature）
+      const isWelcomePage = !currentUrlRef.current;
+
       return (
         <WebViewWrapper $isActive={isActive} $rightInset={rightInset}>
           <div ref={webviewContainerRef} className="w-full h-full" />
@@ -782,14 +1064,69 @@ export const EdgeWebView = memo(
             $visible={isActive}
             $image={placeholderImage ?? ''}
           />
+          {isWelcomePage && isActive ? (
+            <WelcomeLayer>
+              <WelcomeIcon>🌐</WelcomeIcon>
+              <WelcomeTitle>Edge 浏览器</WelcomeTitle>
+              <WelcomeSubtitle>在上方地址栏输入网址，或搜索关键词开始浏览</WelcomeSubtitle>
+            </WelcomeLayer>
+          ) : null}
           {loadError ? (
             <ErrorOverlay>
               <ErrorIcon>⚠️</ErrorIcon>
-              <ErrorTitle>无法访问此页面</ErrorTitle>
+              <ErrorTitle>
+                {isCertError ? '证书错误' : '无法访问此页面'}
+              </ErrorTitle>
               <ErrorDetail>
-                {loadError.errorDescription}（{loadError.errorCode}）
+                {isCertError
+                  ? '您的连接不是私密连接'
+                  : `${loadError.errorDescription}（${loadError.errorCode}）`}
               </ErrorDetail>
-              <RetryButton onClick={handleRetry}>重新加载</RetryButton>
+              {isCertError && loadError.certificateError ? (
+                <CertDetailsTable>
+                  <tbody>
+                    <tr>
+                      <td>错误</td>
+                      <td>{loadError.certificateError.error || '-'}</td>
+                    </tr>
+                    <tr>
+                      <td>颁发者</td>
+                      <td>{loadError.certificateError.issuerName || '-'}</td>
+                    </tr>
+                    <tr>
+                      <td>使用者</td>
+                      <td>{loadError.certificateError.subjectName || '-'}</td>
+                    </tr>
+                    <tr>
+                      <td>有效期</td>
+                      <td>
+                        {formatCertDate(loadError.certificateError.validStart)}
+                        {' ~ '}
+                        {formatCertDate(loadError.certificateError.validExpiry)}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td>指纹</td>
+                      <td>{loadError.certificateError.fingerprint}</td>
+                    </tr>
+                  </tbody>
+                </CertDetailsTable>
+              ) : null}
+              <ErrorActions>
+                {/* info 证书错误：主按钮「继续访问（不安全）」（信任后主进程自动 reload） */}
+                {isCertError ? (
+                  <RetryButton onClick={handleTrustCertificate}>
+                    继续访问（不安全）
+                  </RetryButton>
+                ) : (
+                  <RetryButton onClick={handleRetry}>重新加载</RetryButton>
+                )}
+                {canGoBackRef.current ? (
+                  <SecondaryButton onClick={handleErrorGoBack}>
+                    返回上一页
+                  </SecondaryButton>
+                ) : null}
+              </ErrorActions>
             </ErrorOverlay>
           ) : null}
         </WebViewWrapper>

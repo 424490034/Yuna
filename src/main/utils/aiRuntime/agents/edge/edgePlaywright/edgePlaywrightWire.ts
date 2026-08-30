@@ -10,7 +10,11 @@ import { aiLogger } from '../../../../logger';
 import { EdgeViewDebugger } from './edgeViewDebugger';
 import { ElectronEdgeDebuggerTransport } from './electronDebuggerTransport';
 import { EdgeViewEmulator, registerEmulatorInterceptors } from './edgeViewEmulator';
-import { configureEdgeSession, EdgeSessionConfig } from './edgeSession';
+import {
+  configureEdgeSession,
+  EdgeSessionConfig,
+  EdgePermissionRequestHook,
+} from './edgeSession';
 import { getEdgePreloadScript } from './edgePreload';
 import { EdgeElementResolverLike, EdgeViewInspector } from './edgeViewInspector';
 import { getEdgeViewRegistry } from './edgeViewRegistry';
@@ -106,6 +110,59 @@ export function getEdgeSessionCertificateError(
   rawUrl: string,
 ): ReturnType<EdgeSessionConfig['getCertificateError']> {
   return sessionConfigs.get(session)?.getCertificateError(rawUrl);
+}
+
+// info 信任指定 session 上某主机的证书（写入信任表，未配置 session 忽略）
+// info @param session 目标 Electron session
+// info @param host 证书主机名
+// info @param fingerprint 证书指纹
+export function trustEdgeSessionCertificate(
+  session: Electron.Session,
+  host: string,
+  fingerprint: string,
+): void {
+  sessionConfigs.get(session)?.trustCertificate(host, fingerprint);
+}
+
+// info 撤销指定 session 上某主机的证书信任（未配置 session 忽略）
+// info @param session 目标 Electron session
+// info @param host 证书主机名
+// info @param fingerprint 证书指纹
+export function untrustEdgeSessionCertificate(
+  session: Electron.Session,
+  host: string,
+  fingerprint: string,
+): void {
+  sessionConfigs.get(session)?.untrustCertificate(host, fingerprint);
+}
+
+// info 设置指定 session 的未决权限请求委托 hook（UI 层接管权限弹窗决策）
+// info @param session 目标 Electron session
+// info @param hook 委托 hook（undefined 恢复查表决策）
+export function setEdgeSessionPermissionHook(
+  session: Electron.Session,
+  hook: EdgePermissionRequestHook | undefined,
+): void {
+  const config = sessionConfigs.get(session);
+  if (config) {
+    config.permissionRequestHook = hook;
+  }
+}
+
+// info 记忆某站点某权限的用户决策（渲染层「记住选择」回传入口）
+// info @param session 目标 Electron session
+// info @param origin 请求方 origin
+// info @param permission 权限类别
+// info @param granted 是否允许
+export function setEdgeSessionOriginPermission(
+  session: Electron.Session,
+  origin: string,
+  permission: string,
+  granted: boolean,
+): void {
+  sessionConfigs
+    .get(session)
+    ?.setOriginPermission(origin, permission, granted ? 'allow' : 'deny');
 }
 
 // info 元素解析器：按 viewId 取对应检查器并定位元素（未绑定 frame 时返回 undefined）

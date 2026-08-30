@@ -396,7 +396,11 @@ export const EdgeElectronPage = () => {
               updateTab={updateTab}
               createTab={handleCreateContentTab}
               homeUrl={settings.homeUrl}
-              omniboxSettings={settings}
+              omniboxSettings={{
+                ...settings,
+                // info DTO 字段名映射：defaultSearchProvider → omnibox searchProvider
+                searchProvider: settings.defaultSearchProvider,
+              }}
               aiPanel={(controls) => {
                 // info F8 同步 webview ref 给 useEdgeAiPanel
                 // info 注：controls.getWebViewRef 是 useMemo 稳定引用（来自 Content 的 elementSelectionControls）

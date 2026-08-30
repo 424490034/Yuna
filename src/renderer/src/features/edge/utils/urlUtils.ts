@@ -50,14 +50,24 @@ export const isLocalAddress = (str: string): boolean => {
   return false;
 };
 
-// info 处理 URL 输入(补全协议或转为搜索链接)
-export const processUrl = (input: string): string => {
+// info 搜索服务商搜索 URL 模板（对齐 VS Code browserSearch buildSearchUrl）
+const SEARCH_URL_BUILDERS: Record<string, (query: string) => string> = {
+  bing: (query) => `https://www.bing.com/search?q=${encodeURIComponent(query)}`,
+  google: (query) =>
+    `https://www.google.com/search?q=${encodeURIComponent(query.replace(/%20/g, '+'))}`,
+};
+
+// info 处理 URL 输入(补全协议或转为搜索链接；provider 决定搜索跳转目标，默认 bing)
+export const processUrl = (
+  input: string,
+  provider: 'bing' | 'google' = 'bing',
+): string => {
   // info 去除首尾空白
   const trimmedInput = input.trim();
 
-  // info 检查是否为本地地址
+  // info 检查是否为本地地址（localhost/私有 IP 走 http，对齐 VS Code localhost 补 http:// 语义）
   if (isLocalAddress(trimmedInput)) {
-    return trimmedInput.startsWith('http') ? trimmedInput : `https://${trimmedInput}`;
+    return trimmedInput.startsWith('http') ? trimmedInput : `http://${trimmedInput}`;
   }
 
   // info 检查是否为有效 URL
@@ -65,8 +75,9 @@ export const processUrl = (input: string): string => {
     return trimmedInput.startsWith('http') ? trimmedInput : `https://${trimmedInput}`;
   }
 
-  // info 否则作为搜索关键词,跳转 Bing 搜索
-  return `https://www.bing.com/search?q=${encodeURIComponent(trimmedInput)}`;
+  // info 否则作为搜索关键词跳转所选搜索引擎
+  const builder = SEARCH_URL_BUILDERS[provider] ?? SEARCH_URL_BUILDERS.bing;
+  return builder(trimmedInput);
 };
 
 // info 从 URL 中提取域名

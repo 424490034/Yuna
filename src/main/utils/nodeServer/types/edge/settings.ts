@@ -8,7 +8,7 @@ export const EDGE_ELECTRON_DEFAULT_HOME_URL = 'https://www.bing.com';
 export const EDGE_ELECTRON_DEFAULT_SUGGESTION_LIMIT = 8;
 
 // info Edge Electron 搜索服务商
-export type EdgeSearchProvider = 'bing';
+export type EdgeSearchProvider = 'bing' | 'google';
 
 // info Edge Electron 设置数据库模型
 export interface EdgeElectronSettingsModel {

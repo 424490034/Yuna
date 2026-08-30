@@ -4,7 +4,11 @@
 // info 好处（相对 <webview> 标签）：主进程直接持有视图（无焦点路由 hack）、原生 Input 域（可删键盘
 // info 翻译层）、capturePage 后台截图、findInPage 等新 API、webviewTag 弃用方向的官方替代。
 
+import * as fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
+  app,
   BrowserWindow,
   clipboard,
   ipcMain,
@@ -15,7 +19,9 @@ import { aiLogger } from '../../../../logger';
 import {
   getEdgePreloadPath,
   getEdgeSessionCertificateError,
+  setEdgeSessionPermissionHook,
 } from '../edgePlaywright/edgePlaywrightWire';
+import type { EdgePermissionRequestHook } from '../edgePlaywright/edgeSession';
 
 // info guest 视图专用持久 session 分区（对齐 VS Code persist:vscode-browser）：
 // info 与宿主应用窗口的默认 session 隔离，浏览网站的 cookie/storage/缓存不污染主应用登录态
@@ -30,11 +36,26 @@ function tryParseHost(rawUrl: string): string {
   }
 }
 
+// info 判定是否为宿主级按键：带修饰键，或功能键（key 长度 >1 如 F5/Esc/Tab）
+function isHostKey(input: {
+  control: boolean;
+  alt: boolean;
+  meta: boolean;
+  key: string;
+}): boolean {
+  if (input.control || input.alt || input.meta) {
+    return true;
+  }
+  return input.key.length > 1;
+}
+
 // info 页面加载/进程崩溃的lastError快照（随 loading 事件与导航事件携带，驱动渲染层错误页）
 interface ViewLastError {
   url: string;
   errorCode: number;
   errorDescription: string;
+  // info 证书类错误详情（-200~-220 时附 issuer/fingerprint/信任态，对齐 VS Code）
+  certificateError?: unknown;
 }
 
 // info guest 键盘命令 payload（preload/before-input-event 双通道转发，回放进宿主快捷键系统）
@@ -68,10 +89,91 @@ interface WebViewHostEntry {
   readonly consoleLogs: string[];
   // info 切 tab 占位截图缓存（隐藏前 capturePage 留档，渲染层铺底防白屏，对齐 VS Code _lastScreenshot）
   lastScreenshot: string | undefined;
+  // info 消费挂起的 file:// 自动刷新（恢复可见时补刷一次；file watcher 块安装）
+  consumePendingFileReload?: () => void;
+  // info 关闭 file watcher（视图销毁/导航切换清理；file watcher 块安装）
+  closeFileWatcher?: () => void;
+  // info 用户主动导航待消费标记（loadURL/goBack/goForward 置位，did-navigate 消费，对齐 VS Code explicit）
+  explicitNavigationPending: boolean;
 }
 
 // info console 缓冲上限（对齐 VS Code MAX_CONSOLE_LOG_ENTRIES）
 const MAX_CONSOLE_LOG_ENTRIES = 1000;
+
+// info 浏览器缩放档位表（对齐 VS Code browserZoomFactors，17 档离散缩放）
+const BROWSER_ZOOM_FACTORS = [
+  0.25,
+  1 / 3,
+  0.5,
+  2 / 3,
+  0.75,
+  0.8,
+  0.9,
+  1,
+  1.1,
+  1.25,
+  1.5,
+  1.75,
+  2,
+  2.5,
+  3,
+  4,
+  5,
+];
+// info 默认档位下标（对齐 VS Code browserZoomDefaultIndex = 7 即 100%）
+const BROWSER_ZOOM_DEFAULT_INDEX = 7;
+// info 按主机持久化的缩放档位（内存层；磁盘层为 userData/edge-zoom.json，应用启动时恢复）
+const zoomByHost = new Map<string, number>();
+// info zoom 持久化存储路径（惰性初始化，依赖 app.getPath）
+let zoomStorePath: string | undefined;
+// info zoom 持久化落盘防抖 timer（批量写入合并，避免快捷键连按频繁 IO）
+let zoomFlushTimer: NodeJS.Timeout | undefined;
+
+// info 惰性获取 zoom 持久化文件路径
+function getZoomStorePath(): string {
+  if (!zoomStorePath) {
+    zoomStorePath = path.join(app.getPath('userData'), 'edge-zoom.json');
+  }
+  return zoomStorePath;
+}
+
+// info 从磁盘恢复 per-host 缩放档位（幂等；文件缺失/损坏时静默跳过）
+function loadZoomStore(): void {
+  try {
+    const raw = fs.readFileSync(getZoomStorePath(), 'utf8');
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      for (const [host, index] of Object.entries(
+        parsed as Record<string, unknown>,
+      )) {
+        if (typeof index === 'number' && Number.isInteger(index)) {
+          zoomByHost.set(host, index);
+        }
+      }
+    }
+  } catch {
+    // info 首次运行或文件损坏：空表启动
+  }
+}
+
+// info 防抖落盘 per-host 缩放档位（100ms 合并；对齐 VS Code zoom per-host 持久化语义）
+function scheduleZoomFlush(): void {
+  if (zoomFlushTimer) {
+    clearTimeout(zoomFlushTimer);
+  }
+  zoomFlushTimer = setTimeout(() => {
+    zoomFlushTimer = undefined;
+    try {
+      const payload = JSON.stringify(Object.fromEntries(zoomByHost));
+      fs.writeFileSync(getZoomStorePath(), payload, 'utf8');
+    } catch (error) {
+      aiLogger.warn(`[EdgeWebViewHost] zoom 持久化失败: ${String(error)}`);
+    }
+  }, 100);
+}
+
+// info 应用启动时恢复持久化 zoom（幂等；供模块接线处调用一次）
+loadZoomStore();
 
 // info 设备候选（设备选择器推送给渲染层 QuickPick 的数据契约，对齐 VS Code IBrowserDeviceCandidate）
 interface BrowserDeviceCandidate {
@@ -89,10 +191,25 @@ interface PendingDeviceRequest {
   devices: BrowserDeviceCandidate[];
 }
 
+// info 权限请求（pending 管理：callback 暂存 + 30 秒超时=拒绝，对齐 VS Code _pendingPermissionRequests）
+interface PendingPermissionRequest {
+  readonly permission: string;
+  readonly requestingOrigin: string;
+  // info Electron 异步决策回调（allow/deny；超时按 deny 决策）
+  readonly resolve: (granted: boolean) => void;
+  // info 超时 timer（决策回传或视图销毁时清理）
+  timer: NodeJS.Timeout | undefined;
+}
+
+// info 未决权限弹窗超时（对齐 VS Code：30 秒无决策按拒绝处理）
+const PERMISSION_REQUEST_TIMEOUT_MS = 30_000;
+
 // info tabId → 宿主条目
 const hostEntries = new Map<string, WebViewHostEntry>();
 // info tabId → 待决策的设备选择请求（selectDevice op 消费；视图销毁时自动取消）
 const pendingDeviceRequests = new Map<string, PendingDeviceRequest>();
+// info tabId → 待决策的权限请求（setPermissionDecision op 消费；新请求覆盖旧请求=旧请求拒绝）
+const pendingPermissionRequests = new Map<string, PendingPermissionRequest>();
 // info session → 设备选择事件已安装标志（session 级事件只装一次；蓝牙为 webContents 级随视图安装）
 const deviceEventsInstalled = new WeakSet<Electron.Session>();
 // info webContentsId → tabId（destroyed 清理反查）
@@ -123,7 +240,9 @@ type GuestEventType =
   | 'devtools-state'
   | 'focus-state'
   | 'device-request'
-  | 'device-list-update';
+  | 'device-list-update'
+  | 'permission-request'
+  | 'zoom-change';
 
 type GuestEventPayload = {
   tabId: string;
@@ -196,6 +315,7 @@ export function createEdgeView(
     lastUserGestureAt: -Infinity,
     consoleLogs: [],
     lastScreenshot: undefined,
+    explicitNavigationPending: false,
   };
   hostEntries.set(tabId, entry);
 
@@ -204,9 +324,11 @@ export function createEdgeView(
 
   // info guest 分区 session 安全接线：证书信任/权限/file 信任根 handler 安装（同 session 幂等复用）
   // info partition 隔离后 guest session 独立于主应用 session，必须显式安装安全配置
+  // info 权限请求委托 hook：未决权限转发渲染层 PermissionDialog（对齐 VS Code onDidRequestPermission）
   void import('../edgePlaywright/edgePlaywrightWire').then(
     ({ ensureEdgeSessionConfigured }) => {
       ensureEdgeSessionConfigured(wc.session);
+      ensurePermissionHookInstalled(wc.session);
     },
   );
 
@@ -231,7 +353,10 @@ export function createEdgeView(
       }
     };
     // info 组装并发送导航事件（url/title/canGoBack/canGoForward/certificateError 一次带全）
+    // info explicit：地址栏/书签等用户主动导航（loadURL op 置位，对齐 VS Code explicit 标记）
     const fireNavigation = (navUrl: string): void => {
+      const explicit = entry.explicitNavigationPending;
+      entry.explicitNavigationPending = false;
       emitGuestEvent(tabId, 'did-navigate', {
         url: navUrl,
         title: wc.getTitle(),
@@ -239,6 +364,7 @@ export function createEdgeView(
         canGoForward: wc.navigationHistory.canGoForward(),
         certificateError: getCertError(navUrl),
         lastError: entry.lastError,
+        explicit,
       });
     };
     const onNavigate = (_e: unknown, navUrl: string): void => {
@@ -246,6 +372,21 @@ export function createEdgeView(
       wc.setVisualZoomLevelLimits(1, 3).catch(() => {});
       // info 主帧导航清空 console 缓冲（per-page 语义，对齐 VS Code did-navigate 清 _consoleLogs）
       entry.consoleLogs.length = 0;
+      // info 重放按主机持久化的缩放档位（Chromium 导航重置 zoomFactor，对齐 VS Code）
+      try {
+        const host = new URL(navUrl).host;
+        const zoomIndex = zoomByHost.get(host);
+        if (zoomIndex !== undefined) {
+          const factor = BROWSER_ZOOM_FACTORS[zoomIndex];
+          if (factor !== undefined && factor !== 1) {
+            wc.setZoomFactor(factor);
+          }
+          // info 同步渲染层缩放指示（重放后档位可能与显示不一致）
+          emitGuestEvent(tabId, 'zoom-change', { zoomIndex });
+        }
+      } catch {
+        // info URL 解析失败时跳过缩放重放
+      }
       fireNavigation(navUrl);
     };
     wc.on('did-navigate', onNavigate);
@@ -268,7 +409,8 @@ export function createEdgeView(
       wc.removeListener('did-navigate-in-page', onNavigateInPage),
     );
 
-    // info 加载失败：-3（ERR_ABORTED，用户点停止）仅结束 loading 不算错误；其余记录 lastError 并附带详情
+    // info 加载失败：-3（ERR_ABORTED，用户点停止）仅结束 loading 不算错误；其余记录 lastError 并附带详情。
+    // info 证书类错误（-200~-220，对齐 VS Code）附查询 guest session 证书错误详情驱动信任提示 UI
     const onFailLoad = (
       _e: unknown,
       errorCode: number,
@@ -284,18 +426,109 @@ export function createEdgeView(
         emitGuestEvent(tabId, 'did-stop-loading', {});
         return;
       }
+      // info 证书类错误补充证书详情（issuer/fingerprint/已信任态，对齐 VS Code certificateError 语义）
+      const isCertError = errorCode <= -200 && errorCode >= -220;
+      const certificateError = isCertError
+        ? getCertError(validatedURL)
+        : undefined;
       // info 记录错误快照（随本次失败事件与后续导航事件携带，驱动渲染层错误页）
-      entry.lastError = { url: validatedURL, errorCode, errorDescription };
+      entry.lastError = {
+        url: validatedURL,
+        errorCode,
+        errorDescription,
+        certificateError,
+      };
       emitGuestEvent(tabId, 'did-fail-load', {
         errorCode,
         errorDescription,
         url: validatedURL,
+        certificateError,
       });
     };
     wc.on('did-fail-load', onFailLoad);
     entry.guestListeners.push(() =>
       wc.removeListener('did-fail-load', onFailLoad),
     );
+  }
+
+  // info file:// 自动刷新（对齐 VS Code browserAutoReloadFeatures）：
+  // info 当前页为本地文件时 watch 该文件，变更后防抖 300ms reload；不可见时挂起（记录待刷标记，
+  // info 恢复可见时补刷一次）；离开 file:// 时关闭 watch
+  {
+    // info 当前 watcher 与防抖 timer（导航切换时重建/清理）
+    let fileWatcher: fs.FSWatcher | undefined;
+    let reloadTimer: NodeJS.Timeout | undefined;
+    // info 不可见期间的变更挂起标记（恢复可见时补刷一次，对齐 VS Code _hasPendingChange）
+    let pendingReload = false;
+    // info 关闭当前 watch（幂等）
+    const closeFileWatcher = (): void => {
+      if (fileWatcher) {
+        fileWatcher.close();
+        fileWatcher = undefined;
+      }
+      if (reloadTimer) {
+        clearTimeout(reloadTimer);
+        reloadTimer = undefined;
+      }
+      pendingReload = false;
+    };
+    // info 执行刷新（防抖终点：视图存活且非加载中才刷）
+    const doReload = (): void => {
+      if (!wc.isDestroyed() && !wc.isLoading()) {
+        wc.reload();
+      }
+    };
+    // info file URL → 本地路径（file:///D:/x/y.html → D:\x\y.html；解析失败返回 undefined）
+    const fileUrlToPath = (rawUrl: string): string | undefined => {
+      try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol !== 'file:') {
+          return undefined;
+        }
+        return fileURLToPath(parsed);
+      } catch {
+        return undefined;
+      }
+    };
+    // info 主帧导航后重建 watcher：仅 file:// 页面 watch；变更防抖 reload
+    const onNavForWatch = (_e: unknown, navUrl: string): void => {
+      closeFileWatcher();
+      const filePath = fileUrlToPath(navUrl);
+      if (!filePath) {
+        return;
+      }
+      try {
+        fileWatcher = fs.watch(filePath, () => {
+          // info 不可见时挂起（VS Code 语义：不可见不刷，恢复可见时补刷）
+          if (!entry.wantsVisible) {
+            pendingReload = true;
+            return;
+          }
+          if (reloadTimer) {
+            clearTimeout(reloadTimer);
+          }
+          reloadTimer = setTimeout(() => {
+            reloadTimer = undefined;
+            doReload();
+          }, 300);
+        });
+      } catch (error) {
+        aiLogger.warn(`[EdgeAutoReload] watch 失败: ${String(error)}`);
+      }
+    };
+    wc.on('did-navigate', onNavForWatch);
+    entry.guestListeners.push(() => {
+      wc.removeListener('did-navigate', onNavForWatch);
+      closeFileWatcher();
+    });
+    // info 挂起变更的补刷入口（挂 entry 上供 setEdgeViewVisible 恢复可见时调用）
+    entry.consumePendingFileReload = () => {
+      if (pendingReload) {
+        pendingReload = false;
+        doReload();
+      }
+    };
+    entry.closeFileWatcher = closeFileWatcher;
   }
 
   // info 页面元数据：标题/加载态/完成事件，回调内直接推送
@@ -342,11 +575,42 @@ export function createEdgeView(
   {
     // info 当前已推送的 favicon（供 host 变化时判定是否需要清空）
     let lastFavicon = '';
+    // info favicon data URL 缓存（对齐 VS Code _faviconRequestCache：同 URL 不重复 fetch）
+    const faviconCache = new Map<string, string>();
+    // info 抓取 favicon 并转 data URL（对齐 VS Code session.fetch force-cache；离线可用免二次请求）
+    const fetchFaviconDataUrl = async (url: string): Promise<string> => {
+      const cached = faviconCache.get(url);
+      if (cached) {
+        return cached;
+      }
+      try {
+        const response = await wc.session.fetch(url, { cache: 'force-cache' });
+        const blob = await response.arrayBuffer();
+        const type = response.headers.get('content-type') ?? 'image/x-icon';
+        const buffer = Buffer.from(blob);
+        if (buffer.length === 0) {
+          return '';
+        }
+        const dataUrl = `data:${type};base64,${buffer.toString('base64')}`;
+        faviconCache.set(url, dataUrl);
+        return dataUrl;
+      } catch {
+        return '';
+      }
+    };
     const onFaviconUpdated = (_e: unknown, favicons: string[]): void => {
       const favicon = favicons.find((item) => typeof item === 'string' && item);
       if (favicon) {
         lastFavicon = favicon;
+        // info 先推原始 URL（渲染层立即显示），data URL 化成功后二次推送替换
         emitGuestEvent(tabId, 'page-favicon-updated', { favicons: [favicon] });
+        void fetchFaviconDataUrl(favicon).then((dataUrl) => {
+          if (dataUrl && lastFavicon === favicon) {
+            emitGuestEvent(tabId, 'page-favicon-updated', {
+              favicons: [dataUrl],
+            });
+          }
+        });
       }
     };
     wc.on('page-favicon-updated', onFaviconUpdated);
@@ -430,18 +694,6 @@ export function createEdgeView(
   // info 键盘兜底转发通道：页面不可用（隐藏/崩溃/DevTools 暂停）时 preload 无法转发，
   // info 主进程在 before-input-event 拦截带修饰键/功能键并转发（对齐 VS Code before-input-event）
   {
-    // info 判定是否为宿主级按键：带修饰键，或功能键（key 长度 >1 如 F5/Esc/Tab）
-    const isHostKey = (input: {
-      control: boolean;
-      alt: boolean;
-      meta: boolean;
-      key: string;
-    }): boolean => {
-      if (input.control || input.alt || input.meta) {
-        return true;
-      }
-      return input.key.length > 1;
-    };
     const onBeforeInput = (
       e: { preventDefault: () => void },
       input: Electron.Input,
@@ -483,19 +735,58 @@ export function createEdgeView(
     );
   }
 
-  // info DevTools 开关状态事件：同步给渲染层（F12 后 UI 状态联动）
+  // info DevTools 开关状态事件：同步给渲染层（F12 后 UI 状态联动）。
+  // info 同时给 DevTools webContents 装按键转发（对齐 VS Code devToolsWebContents keydown 转发：
+  // info DevTools 面板聚焦时宿主快捷键仍生效）。先 off 再 on 防 DevTools 复用同一 wc 导致双注册
   {
+    // info DevTools wc 上的按键转发 handler（开/关时装卸）
+    let devToolsKeyHandler:
+      ((_e: unknown, input: Electron.Input) => void) | undefined;
+    const detachDevToolsKeyForward = (): void => {
+      const devWc = wc.devToolsWebContents;
+      if (devWc && devToolsKeyHandler) {
+        try {
+          devWc.removeListener('before-input-event', devToolsKeyHandler);
+        } catch {
+          // info DevTools wc 已销毁时移除失败可忽略
+        }
+        devToolsKeyHandler = undefined;
+      }
+    };
     const onDevToolsOpened = (): void => {
       emitGuestEvent(tabId, 'devtools-state', { isDevToolsOpen: true });
+      // info 装载 DevTools 按键转发（先卸旧的防重复）
+      detachDevToolsKeyForward();
+      const devWc = wc.devToolsWebContents;
+      if (!devWc) {
+        return;
+      }
+      devToolsKeyHandler = (_e, input: Electron.Input): void => {
+        if (input.type !== 'keyDown' || !isHostKey(input)) {
+          return;
+        }
+        emitGuestEvent(tabId, 'key-command', {
+          key: input.key,
+          code: input.code ?? '',
+          keyCode: '',
+          ctrlKey: input.control,
+          altKey: input.alt,
+          metaKey: input.meta,
+          shiftKey: input.shift,
+        });
+      };
+      devWc.on('before-input-event', devToolsKeyHandler);
     };
     const onDevToolsClosed = (): void => {
       emitGuestEvent(tabId, 'devtools-state', { isDevToolsOpen: false });
+      detachDevToolsKeyForward();
     };
     wc.on('devtools-opened', onDevToolsOpened);
     wc.on('devtools-closed', onDevToolsClosed);
     entry.guestListeners.push(() => {
       wc.removeListener('devtools-opened', onDevToolsOpened);
       wc.removeListener('devtools-closed', onDevToolsClosed);
+      detachDevToolsKeyForward();
     });
   }
   // info console-message — 渲染层元素选择链路依赖即时消息，回调内直接推送。
@@ -538,6 +829,29 @@ export function createEdgeView(
   entry.guestListeners.push(() =>
     wc.removeListener('will-prevent-unload', onPreventUnload),
   );
+
+  // info login：隧道代理自动回填凭据（对齐 VS Code login 事件；本项目暂无代理配置源，
+  // info 保留 127.0.0.1 代理端口判定框架，凭据经环境变量 EDGE_PROXY_AUTH 注入时生效）
+  const onLogin = (
+    event: { preventDefault: () => void },
+    _details: unknown,
+    authInfo: { isProxy?: boolean; host?: string },
+    callback: (username?: string, password?: string) => void,
+  ): void => {
+    const proxyAuth = process.env.EDGE_PROXY_AUTH;
+    if (authInfo.isProxy && authInfo.host === '127.0.0.1' && proxyAuth) {
+      const separatorIndex = proxyAuth.indexOf(':');
+      if (separatorIndex > 0) {
+        event.preventDefault();
+        callback(
+          proxyAuth.slice(0, separatorIndex),
+          proxyAuth.slice(separatorIndex + 1),
+        );
+      }
+    }
+  };
+  wc.on('login', onLogin);
+  entry.guestListeners.push(() => wc.removeListener('login', onLogin));
 
   // info 右键菜单：主进程按 ContextMenuParams 动态构建（对齐 VS Code showContextMenu）：
   // info 链接 → 新标签打开/复制链接；图片 → 新标签打开/复制地址；选区 → 复制；可编辑 → 编辑项；空 → 导航项
@@ -583,12 +897,21 @@ export function createEdgeView(
   );
 
   // info webContents 销毁（tab 关闭/渲染进程崩溃）时同步清理宿主；
-  // info 未决策的设备选择请求自动取消（对齐 VS Code resolveDevice(requestId, null)）
+  // info 未决策的设备选择请求自动取消（对齐 VS Code resolveDevice(requestId, null)）；
+  // info 未决策的权限请求自动拒绝并清理超时 timer
   wc.once('destroyed', () => {
     const pending = pendingDeviceRequests.get(tabId);
     if (pending) {
       pendingDeviceRequests.delete(tabId);
       pending.resolve(pending.deviceType === 'bluetooth' ? '' : null);
+    }
+    const pendingPermission = pendingPermissionRequests.get(tabId);
+    if (pendingPermission) {
+      pendingPermissionRequests.delete(tabId);
+      if (pendingPermission.timer) {
+        clearTimeout(pendingPermission.timer);
+      }
+      pendingPermission.resolve(false);
     }
     releaseEntry(tabId);
   });
@@ -829,6 +1152,14 @@ async function ensureDeviceEventsInstalled(
   });
 }
 
+// info 标记用户主动导航待消费（view-op goBack/goForward/loadURL 调用；did-navigate 时消费）
+function markExplicitNavigation(tabId: string): void {
+  const entry = hostEntries.get(tabId);
+  if (entry) {
+    entry.explicitNavigationPending = true;
+  }
+}
+
 // info 反查 device 请求所属 tab：USB 事件 frame 无直接 webContents 引用时按 session 匹配。
 // info 单 guest 分区下同一 session 可能挂多个视图，优先取首个（当前单窗口近似语义）
 function findTabIdBySession(session: Electron.Session): string | undefined {
@@ -843,6 +1174,61 @@ function findTabIdBySession(session: Electron.Session): string | undefined {
 // info HID 反查兜底：frame.processId 是进程 ID 非 webContents.id，无法直接映射时取首个 host
 function findTabIdByAnyHost(): string | undefined {
   return hostEntries.keys().next().value;
+}
+
+// info 安装 session 级权限请求委托 hook（幂等：同 session 只装一次）。
+// info 未决权限（geolocation/notifications/camera 等非白名单类）转发渲染层 PermissionDialog，
+// info 30 秒无决策按拒绝（对齐 VS Code _pendingPermissionRequests 超时语义）
+const permissionHookInstalled = new WeakSet<Electron.Session>();
+function ensurePermissionHookInstalled(session: Electron.Session): void {
+  if (permissionHookInstalled.has(session)) {
+    return;
+  }
+  permissionHookInstalled.add(session);
+  // info 委托 hook：组装 pending + 推送 permission-request 事件；决策回传 op 消费
+  const hook: EdgePermissionRequestHook = (
+    permission,
+    requestingOrigin,
+    callback,
+  ) => {
+    const tabId = findTabIdBySession(session);
+    if (!tabId) {
+      callback(false);
+      return;
+    }
+    // info 新请求覆盖旧请求：旧请求立即按拒绝决策（对齐 VS Code 单 pending 语义）
+    const existing = pendingPermissionRequests.get(tabId);
+    if (existing) {
+      if (existing.timer) {
+        clearTimeout(existing.timer);
+      }
+      existing.resolve(false);
+    }
+    // info 超时兜底：30 秒无决策按拒绝
+    const pending: PendingPermissionRequest = {
+      permission,
+      requestingOrigin,
+      resolve: callback,
+      timer: undefined,
+    };
+    pending.timer = setTimeout(() => {
+      if (pendingPermissionRequests.get(tabId) === pending) {
+        pendingPermissionRequests.delete(tabId);
+        callback(false);
+        // info 超时通知渲染层关闭弹窗（对齐 VS Code 导航/销毁/超时 settle 语义）
+        emitGuestEvent(tabId, 'permission-request', {
+          permission: '',
+          requestingOrigin: '',
+        });
+      }
+    }, PERMISSION_REQUEST_TIMEOUT_MS);
+    pendingPermissionRequests.set(tabId, pending);
+    emitGuestEvent(tabId, 'permission-request', {
+      permission,
+      requestingOrigin,
+    });
+  };
+  setEdgeSessionPermissionHook(session, hook);
 }
 
 // info 构建 guest 右键菜单：对齐 VS Code showContextMenu 完整结构：
@@ -1180,6 +1566,8 @@ export async function setEdgeViewVisible(
     if (!entry.view.getVisible()) {
       entry.view.setVisible(true);
     }
+    // info 恢复可见时补刷挂起的 file:// 变更（对齐 VS Code 不可见挂起语义）
+    entry.consumePendingFileReload?.();
     return;
   }
   // info 隐藏前留档占位截图（等待截图完成再隐藏，防止合成表面提前释放）
@@ -1325,23 +1713,81 @@ export function ensureWebViewHostHandler(): void {
         throw new Error('视图不存在或已销毁');
       }
       switch (op) {
-        case 'reload':
-          wc.reload();
-          return Promise.resolve(true);
         case 'stop':
           wc.stop();
           return Promise.resolve(true);
         case 'goBack':
           wc.goBack();
+          // info 用户主动导航：置 explicit 标记（随下一次 did-navigate 消费）
+          markExplicitNavigation(tabId);
           return Promise.resolve(true);
         case 'goForward':
           wc.goForward();
+          markExplicitNavigation(tabId);
           return Promise.resolve(true);
         case 'loadURL':
           if (arg) {
+            // info 地址栏等用户主动导航：置 explicit 标记（随下一次 did-navigate 消费）
+            markExplicitNavigation(tabId);
             void wc.loadURL(arg);
           }
           return Promise.resolve(true);
+        case 'reload':
+          // info arg === 'hard' 时绕过缓存硬刷新（对齐 VS Code reload(id, hard)）
+          if (arg === 'hard') {
+            wc.reloadIgnoringCache();
+          } else {
+            wc.reload();
+          }
+          return Promise.resolve(true);
+        case 'setZoomIndex': {
+          // info 离散档位缩放（对齐 VS Code setBrowserZoomIndex）：arg 为档位下标，按 host 持久化
+          const idx = Number(arg);
+          if (
+            !Number.isInteger(idx) ||
+            idx < 0 ||
+            idx >= BROWSER_ZOOM_FACTORS.length
+          ) {
+            throw new Error(`无效缩放档位: ${arg}`);
+          }
+          try {
+            const host = new URL(wc.getURL()).host;
+            if (host) {
+              zoomByHost.set(host, idx);
+              // info 防抖落盘（应用重启后按站点恢复缩放）
+              scheduleZoomFlush();
+            }
+          } catch {
+            // info URL 解析失败时不持久化，仅应用当前视图
+          }
+          wc.setZoomFactor(BROWSER_ZOOM_FACTORS[idx]);
+          // info 同步渲染层缩放指示（快捷键步进立即反馈 pill）
+          emitGuestEvent(tabId, 'zoom-change', { zoomIndex: idx });
+          return Promise.resolve(BROWSER_ZOOM_FACTORS[idx]);
+        }
+        case 'getZoomIndex': {
+          // info 当前缩放档位（按 zoomFactor 反查最近档位；无 host 记录时返回默认档）
+          try {
+            const host = new URL(wc.getURL()).host;
+            const stored = host ? zoomByHost.get(host) : undefined;
+            if (stored !== undefined) {
+              return Promise.resolve(stored);
+            }
+          } catch {
+            // info 解析失败走 zoomFactor 反查
+          }
+          const factor = wc.getZoomFactor();
+          let nearest = BROWSER_ZOOM_DEFAULT_INDEX;
+          let bestDiff = Number.POSITIVE_INFINITY;
+          BROWSER_ZOOM_FACTORS.forEach((f, i) => {
+            const diff = Math.abs(f - factor);
+            if (diff < bestDiff) {
+              bestDiff = diff;
+              nearest = i;
+            }
+          });
+          return Promise.resolve(nearest);
+        }
         case 'openDevTools':
           wc.openDevTools();
           return Promise.resolve(true);
@@ -1350,11 +1796,29 @@ export function ensureWebViewHostHandler(): void {
           wc.toggleDevTools();
           return Promise.resolve(true);
         case 'findInPage': {
-          // info 页内查找：arg 为查找词（返回 requestId 供渲染层关联回调）
+          // info 页内查找：arg 为查找词或 { text, matchCase, forward, recompute }（对齐 VS Code findInPage 参数）
           if (!arg) {
             throw new Error('缺少查找词参数');
           }
-          const requestId = wc.findInPage(arg);
+          if (typeof arg === 'string') {
+            const requestId = wc.findInPage(arg);
+            return Promise.resolve(requestId);
+          }
+          const findArg = arg as {
+            text?: string;
+            matchCase?: boolean;
+            forward?: boolean;
+            recompute?: boolean;
+          };
+          if (!findArg.text) {
+            throw new Error('缺少查找词参数');
+          }
+          const requestId = wc.findInPage(findArg.text, {
+            matchCase: findArg.matchCase,
+            forward: findArg.forward,
+            // info findNext：recompute=false 时继续上次查找（Enter 下一处语义）
+            findNext: findArg.recompute === false,
+          });
           return Promise.resolve(requestId);
         }
         case 'stopFindInPage':
@@ -1378,6 +1842,112 @@ export function ensureWebViewHostHandler(): void {
           pending.resolve(deviceId);
           return Promise.resolve(true);
         }
+        case 'setPermissionDecision': {
+          // info 权限弹窗决策回传：arg 为 { granted, remember, permission, requestingOrigin }
+          // info remember=true 时按 origin 记忆决策（同站点同权限不再弹窗，对齐 VS Code setPermissions）
+          const pending = pendingPermissionRequests.get(tabId);
+          if (!pending) {
+            return Promise.resolve(false);
+          }
+          pendingPermissionRequests.delete(tabId);
+          if (pending.timer) {
+            clearTimeout(pending.timer);
+          }
+          const decisionArg = arg as
+            | {
+                granted?: boolean;
+                remember?: boolean;
+                permission?: string;
+                requestingOrigin?: string;
+              }
+            | undefined;
+          const granted = Boolean(decisionArg?.granted);
+          if (
+            decisionArg?.remember &&
+            decisionArg.permission &&
+            decisionArg.requestingOrigin
+          ) {
+            void import('../edgePlaywright/edgePlaywrightWire').then(
+              ({ setEdgeSessionOriginPermission }) => {
+                setEdgeSessionOriginPermission(
+                  wc.session,
+                  decisionArg.requestingOrigin as string,
+                  decisionArg.permission as string,
+                  granted,
+                );
+              },
+            );
+          }
+          pending.resolve(granted);
+          return Promise.resolve(true);
+        }
+        case 'getSelectedText':
+          // info 获取当前选中文本（对齐 VS Code getSelectedText：加载中返回空串）
+          if (wc.isLoading()) {
+            return Promise.resolve('');
+          }
+          return wc
+            .executeJavaScript('window.getSelection().toString()')
+            .catch(() => '');
+        case 'clearStorage':
+          // info 清空 guest 分区 session 的存储数据（对齐 VS Code clearStorage 视图级语义）
+          return wc.session
+            .clearStorageData()
+            .then(() => wc.session.clearCache())
+            .then(() => true);
+        case 'trustCertificate': {
+          // info 信任自签名证书后自动 reload（对齐 VS Code trustCertificate 视图级语义）
+          const certArg = arg as
+            { host?: string; fingerprint?: string } | undefined;
+          if (!certArg?.host || !certArg.fingerprint) {
+            throw new Error('缺少证书信任参数');
+          }
+          void import('../edgePlaywright/edgePlaywrightWire').then(
+            ({ trustEdgeSessionCertificate }) => {
+              trustEdgeSessionCertificate(
+                wc.session,
+                certArg.host as string,
+                certArg.fingerprint as string,
+              );
+              wc.reload();
+            },
+          );
+          return Promise.resolve(true);
+        }
+        case 'untrustCertificate': {
+          // info 撤销信任（对齐 VS Code untrustCertificate：撤销后断开旧证书连接）
+          const certArg = arg as
+            { host?: string; fingerprint?: string } | undefined;
+          if (!certArg?.host || !certArg.fingerprint) {
+            throw new Error('缺少证书撤销参数');
+          }
+          void import('../edgePlaywright/edgePlaywrightWire').then(
+            ({ untrustEdgeSessionCertificate }) => {
+              untrustEdgeSessionCertificate(
+                wc.session,
+                certArg.host as string,
+                certArg.fingerprint as string,
+              );
+              // info 断开可能仍在用旧证书的连接（对齐 VS Code closeAllConnections）
+              void wc.session.closeAllConnections().catch(() => {});
+            },
+          );
+          return Promise.resolve(true);
+        }
+        case 'getState':
+          // info 状态快照（对齐 VS Code getState：一次带全 url/title/导航态/loading 等）
+          return Promise.resolve({
+            url: wc.getURL(),
+            title: wc.getTitle(),
+            canGoBack: wc.navigationHistory.canGoBack(),
+            canGoForward: wc.navigationHistory.canGoForward(),
+            loading: wc.isLoading(),
+            isDevToolsOpen: wc.isDevToolsOpened(),
+            focused: wc.isFocused(),
+            lastError: entry.lastError,
+            lastScreenshot: entry.lastScreenshot,
+            consoleLogs: entry.consoleLogs.length,
+          });
         case 'enableElementSelection':
           // info 元素选择脚本复用渲染层同源模块（跨层引用同 bundle，无运行时依赖）
           return import('../../../../../../renderer/src/features/edge/components/AiSidebar/utils/elementSelectionScript').then(

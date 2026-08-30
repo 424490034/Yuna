@@ -13,6 +13,8 @@ interface RecordHistoryVisitParams {
   url: string;
   title?: string;
   favicon?: string;
+  // info 用户主动导航标记（地址栏/后退/前进；对齐 VS Code explicit，仅展示层语义）
+  explicit?: boolean;
 }
 
 interface UseEdgeHistoryReturn {

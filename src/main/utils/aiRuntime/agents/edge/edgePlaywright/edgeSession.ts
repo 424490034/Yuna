@@ -5,6 +5,16 @@
 // info 安全权限分类：仅在显式允许时放行，其余一律拒绝
 type EdgePermissionState = 'allow' | 'deny';
 
+// info 权限请求委托 hook（对齐 VS Code onDidRequestPermission：主进程 UI 层接管未决权限决策）
+// info @param permission 权限类别
+// info @param requestingOrigin 请求方 origin
+// info @param callback 异步决策回调（超时/拒绝 false）
+export type EdgePermissionRequestHook = (
+  permission: string,
+  requestingOrigin: string,
+  callback: (granted: boolean) => void,
+) => void;
+
 // info 权限配置项（供会话外部设置）
 export interface EdgeSessionPermissionConfig {
   readonly states: Record<string, EdgePermissionState>;
@@ -23,9 +33,14 @@ const ALWAYS_ALLOWED_PERMISSIONS = new Set<string>([
 export class EdgeSessionConfig {
   private readonly trustedCertificates = new Map<string, Map<string, number>>();
   private readonly permissionStates = new Map<string, EdgePermissionState>();
+  // info 按站点记忆的权限决策（origin → permission → state；对齐 VS Code per-origin grants）
+  private readonly originPermissions = new Map<string, Map<string, EdgePermissionState>>();
   private readonly certErrors = new Map<string, { certificate: Electron.Certificate; error: string }>();
   private readonly trustRoots = new Set<string>();
   private configured = false;
+
+  // info 未决权限请求委托 hook（UI 层接管时设置；未设置时按 permissionStates 查表决策）
+  permissionRequestHook: EdgePermissionRequestHook | undefined;
 
   // info 管理实际 Electron session 上的三个 handler 的安装
   private sessionRef: Electron.Session | undefined;
@@ -53,16 +68,31 @@ export class EdgeSessionConfig {
       return callback(-3); // info 其余走 Chromium 默认处理
     });
 
-    // info ② 权限请求：白名单直接放行；其余仅归类为允许才放行
-    session.setPermissionRequestHandler((_webContents, permission, callback, _details) => {
+    // info ② 权限请求：白名单放行 → 站点记忆决策 → hook 弹窗 → 默认查表 deny
+    // info（对齐 VS Code setPermissionRequestHandler：always-allow → per-origin grants → prompt）
+    session.setPermissionRequestHandler((_webContents, permission, callback, details) => {
       if (ALWAYS_ALLOWED_PERMISSIONS.has(permission)) {
         callback(true);
+        return;
+      }
+      // info 站点已记忆的决策直接放行/拒绝（同站点不再重复弹窗，对齐 VS Code 记忆语义）
+      const remembered = this.getOriginPermission(details?.requestingUrl ?? '', permission);
+      if (remembered) {
+        callback(remembered === 'allow');
+        return;
+      }
+      if (this.permissionRequestHook) {
+        const requestingOrigin = details?.requestingUrl
+          ? new URL(details.requestingUrl).origin
+          : '';
+        this.permissionRequestHook(permission, requestingOrigin, callback);
         return;
       }
       callback(this.permissionStates.get(permission) === 'allow');
     });
 
     // info 权限检查（Blink 前置预检 / permissions.query 同步门）：白名单同样放行
+    // info 注意：未决请求期间按「allow」放行预检，让 web API 实际触发 request handler 走异步决策
     session.setPermissionCheckHandler((_webContents, permission, _requestingOrigin, _details) => {
       if (ALWAYS_ALLOWED_PERMISSIONS.has(permission)) {
         return true;
@@ -139,6 +169,37 @@ export class EdgeSessionConfig {
     }
   }
 
+  // info 记忆某站点某权限的用户决策（origin 为空时忽略；对齐 VS Code setPermissions per-origin）
+  setOriginPermission(origin: string, permission: string, state: EdgePermissionState): void {
+    if (!origin) {
+      return;
+    }
+    let entries = this.originPermissions.get(origin);
+    if (!entries) {
+      entries = new Map();
+      this.originPermissions.set(origin, entries);
+    }
+    entries.set(permission, state);
+  }
+
+  // info 查询某站点某权限的记忆决策（未记忆返回 undefined）
+  // info @param rawUrl 请求方完整 URL（内部提取 origin；解析失败返回 undefined）
+  getOriginPermission(rawUrl: string, permission: string): EdgePermissionState | undefined {
+    if (!rawUrl) {
+      return undefined;
+    }
+    try {
+      return this.originPermissions.get(new URL(rawUrl).origin)?.get(permission);
+    } catch {
+      return undefined;
+    }
+  }
+
+  // info 清空全部站点权限记忆（对齐 VS Code 权限管理「复位」）
+  clearOriginPermissions(): void {
+    this.originPermissions.clear();
+  }
+
   // info 查询某个权限的当前状态（未配置视为拒绝）
   getPermission(permission: string): EdgePermissionState {
     return this.permissionStates.get(permission) ?? 'deny';
@@ -168,7 +229,9 @@ export class EdgeSessionConfig {
     this.trustedCertificates.clear();
     this.certErrors.clear();
     this.permissionStates.clear();
+    this.originPermissions.clear();
     this.trustRoots.clear();
+    this.permissionRequestHook = undefined;
     this.configured = false;
     this.sessionRef = undefined;
   }
