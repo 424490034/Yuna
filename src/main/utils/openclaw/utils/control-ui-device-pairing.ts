@@ -45,7 +45,6 @@ export type GatewayPairingRpcClient = {
 };
 
 const DEFAULT_POLL_INTERVAL_MS = 800;
-const DEFAULT_WATCH_TIMEOUT_MS = 90_000;
 const LIST_RPC_TIMEOUT_MS = 10_000;
 const APPROVE_RPC_TIMEOUT_MS = 15_000;
 const CLI_APPROVE_TIMEOUT_MS = 20_000;
@@ -69,11 +68,6 @@ function parseDevicePairingList(value: unknown): DevicePairingList {
       : [],
     paired: Array.isArray(record.paired) ? record.paired : [],
   };
-}
-
-/** 获取自动审批监听超时 */
-function resolveWatchTimeoutMs(explicit?: number): number {
-  return typeof explicit === 'number' ? explicit : DEFAULT_WATCH_TIMEOUT_MS;
 }
 
 /** 读取本地待配对请求文件 */
@@ -259,13 +253,13 @@ export async function approvePendingControlUiPairingRequests(
 async function watchControlUiPairingApprovals(
   gateway: GatewayPairingRpcClient,
   signal: { cancelled: boolean },
-  timeoutMs: number,
+  timeoutMs: number | null,
   pollIntervalMs: number,
 ): Promise<void> {
   const approvedRequestIds = new Set<string>();
-  const deadline = Date.now() + timeoutMs;
+  const deadline = timeoutMs == null ? null : Date.now() + timeoutMs;
 
-  while (!signal.cancelled && Date.now() < deadline) {
+  while (!signal.cancelled && (deadline == null || Date.now() < deadline)) {
     try {
       await approvePendingControlUiPairingRequests(gateway, { approvedRequestIds });
     } catch (error) {
@@ -277,11 +271,12 @@ async function watchControlUiPairingApprovals(
 }
 
 /** 启动 Control UI 浏览器配对自动审批监听 */
+// info 对齐 ClawX：timeout 传 null 表示轮询直到 cancel 被调用（连接期间持续监听）
 export function scheduleControlUiDeviceAutoApproval(
   gateway: GatewayPairingRpcClient,
   options?: {
-    /** 监听超时 */
-    timeoutMs?: number;
+    /** 不传或传 null 表示轮询直到 cancelControlUiDeviceAutoApproval() 被调用 */
+    timeoutMs?: number | null;
     /** 轮询间隔 */
     pollIntervalMs?: number;
   },
@@ -294,7 +289,9 @@ export function scheduleControlUiDeviceAutoApproval(
   };
   activeWatcher = { cancel };
 
-  const timeoutMs = resolveWatchTimeoutMs(options?.timeoutMs);
+  const timeoutMs = options?.timeoutMs === undefined
+    ? null
+    : options.timeoutMs;
   const pollIntervalMs = options?.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
 
   void watchControlUiPairingApprovals(gateway, signal, timeoutMs, pollIntervalMs)
@@ -306,4 +303,10 @@ export function scheduleControlUiDeviceAutoApproval(
         activeWatcher = null;
       }
     });
+}
+
+/** 取消 Control UI 浏览器配对自动审批监听 */
+export function cancelControlUiDeviceAutoApproval(): void {
+  activeWatcher?.cancel();
+  activeWatcher = null;
 }

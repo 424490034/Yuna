@@ -64,6 +64,10 @@ import { GatewayRestartGovernor } from './restart-governor';
 import { GatewayRecoveryController } from './recovery-controller';
 import { GatewayCompactionActivity } from './compaction-activity';
 import {
+  cancelControlUiDeviceAutoApproval,
+  scheduleControlUiDeviceAutoApproval,
+} from '../utils/control-ui-device-pairing';
+import {
   GATEWAY_CONTROL_PROBE_TIMEOUT_MS,
   GATEWAY_HEARTBEAT_INTERVAL_MS,
   GATEWAY_HEARTBEAT_MAX_MISSES,
@@ -601,6 +605,8 @@ export class GatewayManager extends EventEmitter {
    */
   async stop(): Promise<void> {
     logger.info('Gateway stop requested');
+    // info 停止设备配对自动审批监听
+    cancelControlUiDeviceAutoApproval();
     this.lifecycleController.bump('stop');
     // Disable auto-reconnect
     this.shouldReconnect = false;
@@ -1384,6 +1390,8 @@ export class GatewayManager extends EventEmitter {
         this.scheduleGatewayReadyFallback();
         this.startPortProbe();
         this.startRpcProbe();
+        // info 连接期间持续监听并自动审批 Control UI 浏览器配对请求
+        scheduleControlUiDeviceAutoApproval(this);
         void this.rpc('health', undefined, GatewayManager.RPC_PROBE_TIMEOUT_MS)
           .then((payload) => {
             this.capabilityMonitor.recordCapabilitySuccess(
@@ -1416,6 +1424,8 @@ export class GatewayManager extends EventEmitter {
         // info WS 关闭时同步停止 watchdog，避免 stopped 态探测触发多余重启
         this.stopWatchdog();
         this.cancelDeadlineRecovery();
+        // info 连接断开时停止设备配对自动审批监听
+        cancelControlUiDeviceAutoApproval();
         this.lastSocketCloseAt = Date.now();
         this.lastSocketCloseCode = code;
         this.capabilityMonitor.reset();
@@ -1449,7 +1459,8 @@ export class GatewayManager extends EventEmitter {
    */
   private handleMessage(message: unknown): void {
     this.connectionMonitor.markAlive('message');
-    this.lastAliveAt = Date.now();
+    // info 任意入站 WS 消息（含事件推送）作为控制面存活证据喂给恢复状态机
+    this.recordGatewayAlive();
     // info consecutiveRpcFailures 仅在真实 RPC 成功（recordRpcSuccess）时清零，
     // 任意 WS 消息（含 tick）不应清零，否则 RPC 故障诊断字段失真
 
