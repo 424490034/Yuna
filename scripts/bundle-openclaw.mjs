@@ -95,6 +95,14 @@ function computeBundleCacheKey() {
     }
   }
 
+  // pnpm patch 文件内容（补丁更新时缓存必须失效，否则打包产物携带旧补丁）
+  const patchFile = join(ROOT, 'patches', `openclaw@${openclawVersion || 'unknown'}.patch`);
+  try {
+    hash.update(readFileSync(patchFile, 'utf-8'));
+  } catch {
+    hash.update(`missing:${patchFile}\n`);
+  }
+
   return hash.digest('hex');
 }
 
