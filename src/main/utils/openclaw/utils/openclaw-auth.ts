@@ -413,6 +413,12 @@ const FEISHU_PLUGIN_ID_CANDIDATES = [
 const VALID_COMPACTION_MODES = new Set(['default', 'safeguard']);
 /** Matches OpenClaw's 200k+ context-window recommendation (see backfillCompactionReserveTokensFloor). */
 const DEFAULT_COMPACTION_RESERVE_TOKENS_FLOOR = 50_000;
+// info 压缩安全策略：关闭质量守卫（避免额外 LLM 校验拖慢压缩），
+// 保留策略与标识符规则确保未决事务线索在压缩后不丢失
+const YUNA_COMPACTION_IDENTIFIER_INSTRUCTIONS =
+  'Preserve only identifiers referenced by unresolved asks, active constraints, modified files, or pending next steps.';
+const YUNA_COMPACTION_KEEP_RECENT_TOKENS = 0;
+const YUNA_COMPACTION_RECENT_TURNS_PRESERVE = 0;
 // info OpenClaw 2026.7.1-2 仅内置以下渠道扩展；discord/whatsapp/qqbot
 // 及其余目录渠道均为外部插件，其显式 allowlist 注册必须保留
 const BUILTIN_CHANNEL_IDS = new Set(['telegram', 'imessage']);
@@ -842,7 +848,7 @@ function normalizeAgentsDefaultsCompactionMode(
  * Seed agents.defaults.compaction when ClawX / yuan-platform has not yet
  * written one. Mirrors ClawX PR #1154: safeguard mode + a 50k
  * reserveTokensFloor that matches OpenClaw's 200k+ context-window
- * recommendation.
+ * recommendation, plus the compaction safety policy fields.
  *
  * Returns true when the config was modified.
  */
@@ -863,7 +869,13 @@ function ensureCompactionSafeguardDefault(
 
   defaults.compaction = {
     mode: 'safeguard',
+    qualityGuard: { enabled: false },
+    keepRecentTokens: YUNA_COMPACTION_KEEP_RECENT_TOKENS,
+    recentTurnsPreserve: YUNA_COMPACTION_RECENT_TURNS_PRESERVE,
+    identifierPolicy: 'custom',
+    identifierInstructions: YUNA_COMPACTION_IDENTIFIER_INSTRUCTIONS,
     reserveTokensFloor: DEFAULT_COMPACTION_RESERVE_TOKENS_FLOOR,
+    midTurnPrecheck: { enabled: true },
   };
   agents.defaults = defaults;
   config.agents = agents;
@@ -899,6 +911,82 @@ function backfillCompactionReserveTokensFloor(
   if (!compaction || compaction.reserveTokensFloor !== undefined) return false;
 
   compaction.reserveTokensFloor = DEFAULT_COMPACTION_RESERVE_TOKENS_FLOOR;
+  defaults.compaction = compaction;
+  agents.defaults = defaults;
+  config.agents = agents;
+  return true;
+}
+
+/**
+ * Backfill missing compaction safety policy fields on existing compaction
+ * configs (seeded before the safety fields were introduced). Explicit user
+ * choices for reserveTokensFloor / midTurnPrecheck.enabled are preserved.
+ *
+ * Returns true when the config was modified.
+ */
+function syncCompactionSafetyDefaults(config: Record<string, unknown>): boolean {
+  const agents =
+    config.agents && typeof config.agents === 'object'
+      ? (config.agents as Record<string, unknown>)
+      : null;
+  if (!agents) return false;
+
+  const defaults =
+    agents.defaults && typeof agents.defaults === 'object'
+      ? (agents.defaults as Record<string, unknown>)
+      : null;
+  if (!defaults) return false;
+
+  const compaction =
+    defaults.compaction && typeof defaults.compaction === 'object'
+      ? (defaults.compaction as Record<string, unknown>)
+      : null;
+  if (!compaction) return false;
+
+  let changed = false;
+  // 质量守卫固定关闭：压缩时额外 LLM 校验会显著拖慢长会话压缩
+  if (
+    !isPlainRecord(compaction.qualityGuard)
+    || compaction.qualityGuard.enabled !== false
+    || Object.keys(compaction.qualityGuard).some((key) => key !== 'enabled')
+  ) {
+    compaction.qualityGuard = { enabled: false };
+    changed = true;
+  }
+  if (compaction.recentTurnsPreserve !== YUNA_COMPACTION_RECENT_TURNS_PRESERVE) {
+    compaction.recentTurnsPreserve = YUNA_COMPACTION_RECENT_TURNS_PRESERVE;
+    changed = true;
+  }
+  if (compaction.keepRecentTokens !== YUNA_COMPACTION_KEEP_RECENT_TOKENS) {
+    compaction.keepRecentTokens = YUNA_COMPACTION_KEEP_RECENT_TOKENS;
+    changed = true;
+  }
+  // 标识符保留策略：压缩摘要只保留未决事务相关的标识符，防止任务线索丢失
+  if (compaction.identifierPolicy !== 'custom') {
+    compaction.identifierPolicy = 'custom';
+    changed = true;
+  }
+  if (compaction.identifierInstructions !== YUNA_COMPACTION_IDENTIFIER_INSTRUCTIONS) {
+    compaction.identifierInstructions = YUNA_COMPACTION_IDENTIFIER_INSTRUCTIONS;
+    changed = true;
+  }
+  if (compaction.reserveTokensFloor === undefined) {
+    compaction.reserveTokensFloor = DEFAULT_COMPACTION_RESERVE_TOKENS_FLOOR;
+    changed = true;
+  }
+  // 回合中预检：压缩前主动评估上下文水位，显式用户选择保留
+  if (compaction.midTurnPrecheck === undefined) {
+    compaction.midTurnPrecheck = { enabled: true };
+    changed = true;
+  } else if (
+    isPlainRecord(compaction.midTurnPrecheck)
+    && compaction.midTurnPrecheck.enabled === undefined
+  ) {
+    compaction.midTurnPrecheck.enabled = true;
+    changed = true;
+  }
+
+  if (!changed) return false;
   defaults.compaction = compaction;
   agents.defaults = defaults;
   config.agents = agents;
@@ -2585,10 +2673,13 @@ export async function batchSyncConfigFields(token: string): Promise<void> {
       modified = true;
     }
 
-    // ── Compaction safeguard default + reserveTokensFloor backfill (PR #1154) ──
+    // ── Compaction safeguard default + safety fields ──
     if (ensureCompactionSafeguardDefault(config)) {
       modified = true;
-      compactionLog = `[batch-sync] Seeded agents.defaults.compaction.mode=safeguard reserveTokensFloor=${DEFAULT_COMPACTION_RESERVE_TOKENS_FLOOR}`;
+      compactionLog = `[batch-sync] Seeded agents.defaults.compaction.mode=safeguard qualityGuard.enabled=false keepRecentTokens=${YUNA_COMPACTION_KEEP_RECENT_TOKENS} recentTurnsPreserve=${YUNA_COMPACTION_RECENT_TURNS_PRESERVE} identifierPolicy=custom reserveTokensFloor=${DEFAULT_COMPACTION_RESERVE_TOKENS_FLOOR} midTurnPrecheck.enabled=true`;
+    } else if (syncCompactionSafetyDefaults(config)) {
+      modified = true;
+      compactionLog = '[batch-sync] Synchronized Yuna-managed agents.defaults.compaction settings';
     } else if (backfillCompactionReserveTokensFloor(config)) {
       modified = true;
       compactionLog = `[batch-sync] Backfilled agents.defaults.compaction.reserveTokensFloor=${DEFAULT_COMPACTION_RESERVE_TOKENS_FLOOR}`;
