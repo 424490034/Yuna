@@ -25,6 +25,10 @@ import type {
 import { getOpenClawEmbeddedForkSpecAsync } from '../../utils/openclaw-cli';
 import { type GatewayPairingRpcClient } from '../../utils/control-ui-device-pairing';
 import { logger } from '../../utils/logger';
+import {
+  ACP_ACCEPTED_PROMPT_RECOVERY_GRACE_MS,
+  OPENCLAW_ACP_RECOVERY_GRACE_ENV,
+} from '../../gateway/recovery-budget';
 import { recordAcpTrace } from './acp-trace';
 import {
   AcpSessionAccessRegistry,
@@ -680,7 +684,13 @@ export class AcpChatService {
     const spec = await getOpenClawEmbeddedForkSpecAsync(['acp']);
     const forked = fork(spec.modulePath, spec.args, {
       ...spec.options,
-      env: { ...spec.options.env, OPENCLAW_GATEWAY_TOKEN: gatewayToken },
+      // info 注入与 Gateway liveness 预算对齐的恢复宽限，
+      // Gateway 重启后已受理 prompt 的恢复窗口跟随主进程预算而非上游默认 600s
+      env: {
+        ...spec.options.env,
+        OPENCLAW_GATEWAY_TOKEN: gatewayToken,
+        [OPENCLAW_ACP_RECOVERY_GRACE_ENV]: String(ACP_ACCEPTED_PROMPT_RECOVERY_GRACE_MS),
+      },
     });
     if (!forked.stdin || !forked.stdout || !forked.stderr) {
       forked.kill();

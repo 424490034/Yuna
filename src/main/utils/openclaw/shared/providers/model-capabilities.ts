@@ -158,6 +158,17 @@ function resolveContextWindowCeiling(context: ModelCapabilityContext): number {
   return ceilings.length > 0 ? Math.min(...ceilings) : Number.POSITIVE_INFINITY;
 }
 
+/**
+ * 将显式配置的上下文窗口收敛到本地/订阅模型上限内；
+ * 与 inferCustomModelContextWindow 共用同一套 provider 判定，保证口径统一
+ */
+export function clampModelContextWindow(
+  contextWindow: number,
+  context: ModelCapabilityContext = {},
+): number {
+  return Math.min(Math.floor(contextWindow), resolveContextWindowCeiling(context));
+}
+
 export function inferCustomModelContextWindow(
   modelId: string,
   context: ModelCapabilityContext = {},

@@ -61,6 +61,14 @@ import {
 import { launchGatewayProcess } from './process-launcher';
 import { GatewayRestartController } from './restart-controller';
 import { GatewayRestartGovernor } from './restart-governor';
+import { GatewayRecoveryController } from './recovery-controller';
+import { GatewayCompactionActivity } from './compaction-activity';
+import {
+  GATEWAY_CONTROL_PROBE_TIMEOUT_MS,
+  GATEWAY_HEARTBEAT_INTERVAL_MS,
+  GATEWAY_HEARTBEAT_MAX_MISSES,
+  GATEWAY_HEARTBEAT_TIMEOUT_MS,
+} from './recovery-budget';
 import { getApprovalManager } from '../approval/manager';
 import {
   classifyGatewayStderrMessage,
@@ -189,15 +197,15 @@ export class GatewayManager extends EventEmitter {
   private readonly lifecycleController = new GatewayLifecycleController();
   private readonly restartController = new GatewayRestartController();
   private readonly restartGovernor = new GatewayRestartGovernor();
+  private readonly recoveryController: GatewayRecoveryController;
+  private readonly compactionActivity: GatewayCompactionActivity;
+  private deadlineEscalationTimer: NodeJS.Timeout | null = null;
+  private deadlineEscalationPending = false;
+  private deadlineProbeInFlight = false;
+  private deferredDeadlineProbeLivenessAt: number | undefined;
   private externalShutdownSupported: boolean | null = null;
   private reconnectAttemptsTotal = 0;
   private reconnectSuccessTotal = 0;
-  private static readonly HEARTBEAT_INTERVAL_MS = 30_000;
-  private static readonly HEARTBEAT_TIMEOUT_MS = 12_000;
-  private static readonly HEARTBEAT_MAX_MISSES = 4;
-  private static readonly HEARTBEAT_INTERVAL_MS_WIN = 60_000;
-  private static readonly HEARTBEAT_TIMEOUT_MS_WIN = 25_000;
-  private static readonly HEARTBEAT_MAX_MISSES_WIN = 5;
   public static readonly RESTART_COOLDOWN_MS = 5_000;
   private static readonly PORT_PROBE_INTERVAL_MS = 30_000;
   private static readonly PORT_PROBE_TIMEOUT_MS = 5_000;
@@ -215,8 +223,6 @@ export class GatewayManager extends EventEmitter {
   private watchdogStartupTimer: NodeJS.Timeout | null = null;
   private watchdogConsecutiveFailures = 0;
   private watchdogLastHealthyAt = Date.now();
-  private watchdogRestartPending = false;
-  private watchdogRestartTimer: NodeJS.Timeout | null = null;
   private lastAliveAt: number | null = null;
   private lastRpcSuccessAt: number | null = null;
   private lastRpcFailureAt: number | null = null;
@@ -235,15 +241,21 @@ export class GatewayManager extends EventEmitter {
   private startSpawnedAt = 0;
   // info 最近一条已记录的 stderr 内容，用于相邻重复行去重
   private lastStderrLine = '';
-  // info 系统睡眠唤醒宽限期：唤醒后 Gateway 需要恢复时间，期间暂停探针判死
-  private static readonly RESUME_GRACE_MS = 120_000;
   private powerListenersRegistered = false;
-  private resumeGraceTimer: NodeJS.Timeout | null = null;
-  // info 系统唤醒宽限截止时间戳，期间抑制探针触发的重启
-  private resumeGraceUntil = 0;
 
   constructor(config?: Partial<ReconnectConfig>) {
     super();
+    // info 压缩结束后恢复被推迟的升级重启，避免打断长压缩
+    this.compactionActivity = new GatewayCompactionActivity((active) => {
+      if (!active) this.recoveryController.resumeDeferredEscalation();
+    });
+    this.recoveryController = new GatewayRecoveryController({
+      isExternallyManaged: () => !this.ownsProcess,
+      isCompactionActive: () => this.compactionActivity.isActive(),
+      requestDeadlineProbe: async () => await this.probeRecoveryDeadline(),
+      requestOwnedProcessEscalation: (reason) => this.requestOwnedProcessRecovery(reason),
+      requestExternalTransportReconnect: (reason) => this.requestExternalTransportReconnect(reason),
+    });
     this.stateController = new GatewayStateController({
       emitStatus: (status) => {
         this.status = status;
@@ -298,32 +310,16 @@ export class GatewayManager extends EventEmitter {
   }
 
   // info 实际挂接 powerMonitor suspend/resume 监听
+  // info 探针重启已移交 RecoveryController（其 liveness deadline 天然容忍唤醒恢复），
+  // 此处仅记录日志供诊断
   private attachPowerMonitorListeners(): void {
-    // info 睡眠：重置探针失败计数，避免唤醒后基于睡眠前的累计误判
     powerMonitor.on('suspend', () => {
-      logger.info('[powerMonitor] System suspending, resetting Gateway probe failure counters');
-      this.resumeGraceUntil = Date.now() + GatewayManager.RESUME_GRACE_MS;
+      logger.info('[powerMonitor] System suspending');
     });
 
-    // info 唤醒：进入宽限期，Gateway 恢复期间不触发探针重启
     powerMonitor.on('resume', () => {
-      logger.info(
-        `[powerMonitor] System resumed, granting ${GatewayManager.RESUME_GRACE_MS}ms grace before probe-triggered restarts`,
-      );
-      this.resumeGraceUntil = Date.now() + GatewayManager.RESUME_GRACE_MS;
-      if (this.resumeGraceTimer) {
-        clearTimeout(this.resumeGraceTimer);
-      }
-      this.resumeGraceTimer = setTimeout(() => {
-        this.resumeGraceTimer = null;
-        logger.info('[powerMonitor] Resume grace period ended, probe-triggered restarts re-enabled');
-      }, GatewayManager.RESUME_GRACE_MS);
+      logger.info('[powerMonitor] System resumed');
     });
-  }
-
-  // info 判断当前是否处于唤醒宽限期内（抑制探针触发的重启）
-  private isInResumeGrace(): boolean {
-    return Date.now() < this.resumeGraceUntil;
   }
 
   private async initDeviceIdentity(): Promise<void> {
@@ -612,6 +608,9 @@ export class GatewayManager extends EventEmitter {
     // Clear all timers
     this.clearAllTimers();
 
+    // info 取消恢复状态机升级定时器
+    this.clearDeadlineEscalation();
+
     // If this manager is attached to an external gateway process, ask it to shut down
     // over protocol before closing the socket.
     if (
@@ -679,6 +678,10 @@ export class GatewayManager extends EventEmitter {
     // 停止审批管理器，释放资源
     const approvalManager = getApprovalManager();
     approvalManager.stop();
+
+    // info 停止恢复状态机与压缩跟踪
+    this.cancelDeadlineRecovery();
+    this.compactionActivity.reset();
 
     this.stopWatchdog();
   }
@@ -813,11 +816,6 @@ export class GatewayManager extends EventEmitter {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
-    }
-    // info 清除唤醒宽限定时器（stop 场景无需保留宽限状态）
-    if (this.resumeGraceTimer) {
-      clearTimeout(this.resumeGraceTimer);
-      this.resumeGraceTimer = null;
     }
     this.connectionMonitor.clear();
     this.restartController.clearDebounceTimer();
@@ -1023,11 +1021,6 @@ export class GatewayManager extends EventEmitter {
    * 停止 watchdog 探测定时器
    */
   private stopWatchdog(): void {
-    if (this.watchdogRestartTimer) {
-      clearTimeout(this.watchdogRestartTimer);
-      this.watchdogRestartTimer = null;
-    }
-
     // info 清除启动延迟句柄，防止 stop 后 watchdog 仍被拉起
     if (this.watchdogStartupTimer) {
       clearTimeout(this.watchdogStartupTimer);
@@ -1088,29 +1081,10 @@ export class GatewayManager extends EventEmitter {
     if (
       this.watchdogConsecutiveFailures >= GatewayManager.WATCHDOG_MAX_FAILURES
     ) {
-      // info 系统唤醒宽限期内不触发重启，等待 Gateway 自行恢复
-      if (this.isInResumeGrace()) {
-        logger.warn('[gateway-watchdog] Restart deferred (system resume grace period active)');
-        return;
-      }
+      // info watchdog 仅做诊断记录，不直接重启；重启统一由 RecoveryController 升级
       logger.error(
-        `[gateway-watchdog] Gateway unhealthy after ${this.watchdogConsecutiveFailures} consecutive failures, requesting restart`,
+        `[gateway-watchdog] Gateway unhealthy after ${this.watchdogConsecutiveFailures} consecutive failures (${error})`,
       );
-
-      if (this.watchdogRestartPending) {
-        logger.debug('Watchdog restart already pending, skipping');
-        return;
-      }
-
-      this.watchdogRestartPending = true;
-      void this.restart()
-        .then(() => {
-          this.watchdogRestartPending = false;
-        })
-        .catch((err) => {
-          this.watchdogRestartPending = false;
-          logger.warn('Watchdog-triggered Gateway restart failed:', err);
-        });
     }
   }
 
@@ -1285,6 +1259,8 @@ export class GatewayManager extends EventEmitter {
       getCurrentState: () => this.status.state,
       getShouldReconnect: () => this.shouldReconnect,
       onStderrLine: (line) => {
+        // info 记录压缩生命周期诊断，压缩期间推迟探针升级重启
+        this.compactionActivity.recordStderrLine(line);
         recordGatewayStartupStderrLine(this.recentStartupStderrLines, line);
         const classified = classifyGatewayStderrMessage(line);
         if (classified.level === 'drop') return;
@@ -1304,6 +1280,8 @@ export class GatewayManager extends EventEmitter {
         this.processExitCode = code;
         this.ownsProcess = false;
         this.connectionMonitor.clear();
+        this.compactionActivity.reset();
+        this.cancelDeadlineRecovery();
         this.capabilityMonitor.reset();
         if (this.process === exitedChild) {
           this.process = null;
@@ -1385,7 +1363,9 @@ export class GatewayManager extends EventEmitter {
         this.ws = ws;
         ws.on('pong', () => {
           this.connectionMonitor.markAlive('pong');
+          this.recordGatewayAlive();
         });
+        this.recordGatewayAlive();
         this.lastAliveAt = Date.now();
         this.consecutiveRpcFailures = 0;
         this.setStatus({
@@ -1435,6 +1415,7 @@ export class GatewayManager extends EventEmitter {
         this.connectionMonitor.clear();
         // info WS 关闭时同步停止 watchdog，避免 stopped 态探测触发多余重启
         this.stopWatchdog();
+        this.cancelDeadlineRecovery();
         this.lastSocketCloseAt = Date.now();
         this.lastSocketCloseCode = code;
         this.capabilityMonitor.reset();
@@ -1552,19 +1533,15 @@ export class GatewayManager extends EventEmitter {
 
   /**
    * Start ping interval to keep connection alive
+   * info heartbeat miss 只记录诊断，不直接重启；重启统一由
+   * RecoveryController 在 180s liveness deadline 后经验证探针升级
    */
   private startPing(): void {
-    const isWindows = process.platform === 'win32';
+    this.recoveryController.start();
     this.connectionMonitor.startPing({
-      intervalMs: isWindows
-        ? GatewayManager.HEARTBEAT_INTERVAL_MS_WIN
-        : GatewayManager.HEARTBEAT_INTERVAL_MS,
-      timeoutMs: isWindows
-        ? GatewayManager.HEARTBEAT_TIMEOUT_MS_WIN
-        : GatewayManager.HEARTBEAT_TIMEOUT_MS,
-      maxConsecutiveMisses: isWindows
-        ? GatewayManager.HEARTBEAT_MAX_MISSES_WIN
-        : GatewayManager.HEARTBEAT_MAX_MISSES,
+      intervalMs: GATEWAY_HEARTBEAT_INTERVAL_MS,
+      timeoutMs: GATEWAY_HEARTBEAT_TIMEOUT_MS,
+      maxConsecutiveMisses: GATEWAY_HEARTBEAT_MAX_MISSES,
       sendPing: () => {
         if (this.ws?.readyState === WebSocket.OPEN) {
           this.ws.ping();
@@ -1573,24 +1550,10 @@ export class GatewayManager extends EventEmitter {
       onHeartbeatTimeout: ({ consecutiveMisses, timeoutMs }) => {
         this.lastHeartbeatTimeoutAt = Date.now();
         const pid = this.process?.pid ?? 'unknown';
-        const shouldAttemptRecovery = this.shouldReconnect && this.status.state === 'running';
         logger.warn(
-          `Gateway heartbeat timed out after ${consecutiveMisses} consecutive misses ` +
+          `Gateway heartbeat: ${consecutiveMisses} consecutive pong misses ` +
             `(timeout=${timeoutMs}ms, pid=${pid}, state=${this.status.state}, autoReconnect=${this.shouldReconnect}).`,
         );
-        if (!shouldAttemptRecovery) {
-          logger.warn('Gateway heartbeat recovery skipped (lifecycle is not in auto-recoverable running state)');
-          return;
-        }
-        // info 系统唤醒宽限期内不触发重启，等待 Gateway 自行恢复
-        if (this.isInResumeGrace()) {
-          logger.warn('Gateway heartbeat recovery deferred (system resume grace period active)');
-          return;
-        }
-        logger.warn('Gateway heartbeat recovery: restarting persistently unresponsive gateway process');
-        void this.restart().catch((error) => {
-          logger.warn('Gateway heartbeat recovery failed:', error);
-        });
       },
     });
   }
@@ -1605,16 +1568,8 @@ export class GatewayManager extends EventEmitter {
       onPortFailure: ({ consecutiveFailures, port }) => {
         logger.warn(
           `Gateway port probe: ${consecutiveFailures} consecutive failures on port ${port}. ` +
-            `Gateway may be unresponsive, triggering restart.`,
+            `Gateway may be unresponsive (diagnostic only; recovery owned by deadline controller).`,
         );
-        // info 系统唤醒宽限期内不触发重启，等待 Gateway 自行恢复
-        if (this.isInResumeGrace()) {
-          logger.warn('Port-probe-triggered restart deferred (system resume grace period active)');
-          return;
-        }
-        void this.restart().catch((err) => {
-          logger.warn('Port-probe-triggered Gateway restart failed:', err);
-        });
       },
       onPortRecovered: () => {
         logger.info('Gateway port probe recovered');
@@ -1646,16 +1601,8 @@ export class GatewayManager extends EventEmitter {
       onRpcFailure: ({ consecutiveFailures, error }) => {
         logger.warn(
           `Gateway RPC probe: ${consecutiveFailures} consecutive failures (last: ${error ?? 'unknown'}). ` +
-            `Gateway may be unresponsive, triggering restart.`,
+            `Gateway may be unresponsive (diagnostic only; recovery owned by deadline controller).`,
         );
-        // info 系统唤醒宽限期内不触发重启，等待 Gateway 自行恢复
-        if (this.isInResumeGrace()) {
-          logger.warn('RPC-probe-triggered restart deferred (system resume grace period active)');
-          return;
-        }
-        void this.restart().catch((err) => {
-          logger.warn('RPC-probe-triggered Gateway restart failed:', err);
-        });
       },
       onRpcRecovered: () => {
         logger.info('Gateway RPC probe recovered');
@@ -1821,10 +1768,98 @@ export class GatewayManager extends EventEmitter {
     this.lastAliveAt = Date.now();
     this.lastRpcSuccessAt = this.lastAliveAt;
     this.consecutiveRpcFailures = 0;
+    this.recordGatewayAlive();
     if (request && payload !== undefined) {
       const durationMs = Date.now() - request.startedAt;
       this.recordCapabilitySuccess(request.method, payload, durationMs);
     }
+  }
+
+  // info 存活信号统一喂给 RecoveryController，重置 180s liveness deadline；
+  // deadline 验证探针在途时先暂存，避免 probe 结果覆盖更新鲜的存活证据
+  private recordGatewayAlive(): void {
+    this.lastAliveAt = Date.now();
+    this.clearDeadlineEscalation();
+    if (this.deadlineProbeInFlight) {
+      this.deferredDeadlineProbeLivenessAt = this.lastAliveAt;
+      return;
+    }
+    this.recoveryController.recordAlive();
+  }
+
+  // info deadline 到期后的验证探针：RPC 成功即证明控制面存活，失败则触发升级
+  private async probeRecoveryDeadline(): Promise<void> {
+    this.deadlineProbeInFlight = true;
+    let succeeded = false;
+    try {
+      await this.rpc('system-presence', {}, GATEWAY_CONTROL_PROBE_TIMEOUT_MS);
+      succeeded = true;
+    } finally {
+      this.deadlineProbeInFlight = false;
+      const deferredAliveAt = this.deferredDeadlineProbeLivenessAt;
+      this.deferredDeadlineProbeLivenessAt = undefined;
+      if (!succeeded && deferredAliveAt !== undefined) {
+        this.recoveryController.recordAlive(deferredAliveAt);
+      }
+    }
+  }
+
+  // info 验证探针失败后执行的重启升级：复用 restartGovernor 节流，被抑制时定时重试
+  private requestOwnedProcessRecovery(reason: string): void {
+    if (!this.ownsProcess || !this.shouldReconnect || this.status.state !== 'running' || this.restartInFlight) {
+      return;
+    }
+
+    const decision = this.restartGovernor.decide();
+    if (!decision.allow) {
+      this.deadlineEscalationPending = true;
+      if (!this.deadlineEscalationTimer) {
+        this.deadlineEscalationTimer = setTimeout(() => {
+          this.deadlineEscalationTimer = null;
+          if (!this.deadlineEscalationPending) return;
+          this.requestOwnedProcessRecovery(reason);
+        }, decision.retryAfterMs);
+      }
+      return;
+    }
+
+    this.deadlineEscalationPending = false;
+    logger.warn(`[gateway-recovery] escalating owned process restart (reason=${reason})`);
+    void this.restart().catch((error) => {
+      logger.warn(`[gateway-recovery] deadline recovery failed (${reason}):`, error);
+    });
+  }
+
+  // info 外部托管 Gateway 时只重连传输层，不碰进程
+  private requestExternalTransportReconnect(reason: string): void {
+    if (this.ownsProcess || !this.shouldReconnect || this.status.state !== 'running') {
+      return;
+    }
+
+    logger.warn(`[gateway-recovery] reconnecting external transport (${reason})`);
+    this.connectionMonitor.clear();
+    const socket = this.ws;
+    this.ws = null;
+    if (socket) {
+      try { socket.terminate(); } catch { /* ignore */ }
+    }
+    clearPendingGatewayRequests(this.pendingRequests, new Error('External Gateway unavailable'));
+    this.setStatus({ state: 'stopped', error: 'External Gateway unavailable', gatewayReady: false });
+    this.scheduleReconnect();
+  }
+
+  private clearDeadlineEscalation(): void {
+    this.deadlineEscalationPending = false;
+    if (this.deadlineEscalationTimer) {
+      clearTimeout(this.deadlineEscalationTimer);
+      this.deadlineEscalationTimer = null;
+    }
+  }
+
+  // info 进程退出/连接断开/stop 时取消恢复状态机
+  private cancelDeadlineRecovery(): void {
+    this.clearDeadlineEscalation();
+    this.recoveryController.stop();
   }
 
   /* 记录 RPC 失败结果 */

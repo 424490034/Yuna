@@ -34,6 +34,7 @@ import {
   inferCustomModelContextWindow,
   inferCustomModelInputModalities,
 } from '../shared/providers/model-capabilities';
+import { applyModelAwareCompactionReserveTokensFloor } from './openclaw-compaction';
 import { normalizePiAiModelCost } from '../shared/pi-ai-model-cost';
 import {
   readAuthProfilesFromSqlite,
@@ -787,6 +788,23 @@ async function resolveInstalledFeishuPluginId(): Promise<string | null> {
     }
   }
   return null;
+}
+
+/* 读取 agents.defaults.model 的默认模型引用（字符串或 {primary} 均兼容） */
+function getDefaultModelRef(config: Record<string, unknown>): string | undefined {
+  const agents = config.agents;
+  const defaults = agents && typeof agents === 'object'
+    ? (agents as Record<string, unknown>).defaults
+    : undefined;
+  const model = defaults && typeof defaults === 'object'
+    ? (defaults as Record<string, unknown>).model
+    : undefined;
+  if (typeof model === 'string' && model.trim()) return model.trim();
+  if (model && typeof model === 'object') {
+    const primary = (model as Record<string, unknown>).primary;
+    if (typeof primary === 'string' && primary.trim()) return primary.trim();
+  }
+  return undefined;
 }
 
 function normalizeAgentsDefaultsCompactionMode(
@@ -2574,6 +2592,20 @@ export async function batchSyncConfigFields(token: string): Promise<void> {
     } else if (backfillCompactionReserveTokensFloor(config)) {
       modified = true;
       compactionLog = `[batch-sync] Backfilled agents.defaults.compaction.reserveTokensFloor=${DEFAULT_COMPACTION_RESERVE_TOKENS_FLOOR}`;
+    }
+
+    // ── Model-aware compaction reserve ──
+    // info 按显式 contextWindow 的 25% 动态计算预留；无显式元数据时保持保守 50k，
+    // 大窗口模型不再因固定 50k 预留过小而让 compaction 触发过晚
+    if (applyModelAwareCompactionReserveTokensFloor(config, getDefaultModelRef(config))) {
+      modified = true;
+      if (!compactionLog) {
+        const agents = config.agents as Record<string, unknown> | undefined;
+        const defaults = agents?.defaults as Record<string, unknown> | undefined;
+        const compaction = defaults?.compaction as Record<string, unknown> | undefined;
+        const floor = compaction?.reserveTokensFloor;
+        compactionLog = `[batch-sync] Applied model-aware compaction reserveTokensFloor=${String(floor)}`;
+      }
     }
 
     // ── Memory search default ──

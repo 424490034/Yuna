@@ -69,7 +69,7 @@
     "install:exe": "node scripts/download-bundled-ffmpeg.mjs",
     "install:all": "node scripts/install-all.mjs",
     "preinstall": "node ./.erb/scripts/cache-ripgrep.js",
-    "postinstall": "node scripts/postinstall-better-sqlite3.cjs && node scripts/fix-lobe-icons.mjs && pnpm --filter @yuan-platform/dsh-bridge build",
+    "postinstall": "node scripts/postinstall-better-sqlite3.cjs && node scripts/patch-browser-hint.mjs && node scripts/fix-lobe-icons.mjs && pnpm --filter @yuan-platform/dsh-bridge build",
     "test": "jest",
     "test:e2e:browser": "tsx scripts/e2e-browser/run.ts",
     "test:e2e:browser:l2": "tsx scripts/e2e-browser/run.ts --l2",
