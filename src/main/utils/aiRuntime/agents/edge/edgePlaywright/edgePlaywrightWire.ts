@@ -84,6 +84,19 @@ export function getEdgePreloadPath(): string {
   return p;
 }
 
+// info 确保指定 session 已安装 Edge 安全配置（幂等：同 session 复用同一 EdgeSessionConfig 实例）
+// info @param session 目标 Electron session（guest 分区 session 与宿主 session 各自安装）
+// info @returns 该 session 对应的 EdgeSessionConfig
+export function ensureEdgeSessionConfigured(session: Electron.Session): EdgeSessionConfig {
+  const existing = sessionConfigs.get(session);
+  if (existing) {
+    return existing;
+  }
+  const config = configureEdgeSession(session);
+  sessionConfigs.set(session, config);
+  return config;
+}
+
 // info 元素解析器：按 viewId 取对应检查器并定位元素（未绑定 frame 时返回 undefined）
 export function getEdgeViewElementResolver(): EdgeElementResolverLike {
   return {

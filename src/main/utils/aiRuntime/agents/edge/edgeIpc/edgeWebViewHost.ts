@@ -4,10 +4,28 @@
 // info 好处（相对 <webview> 标签）：主进程直接持有视图（无焦点路由 hack）、原生 Input 域（可删键盘
 // info 翻译层）、capturePage 后台截图、findInPage 等新 API、webviewTag 弃用方向的官方替代。
 
-import { BrowserWindow, WebContentsView } from 'electron';
-import { ipcMain } from 'electron';
+import {
+  BrowserWindow,
+  clipboard,
+  ipcMain,
+  Menu,
+  WebContentsView,
+} from 'electron';
 import { aiLogger } from '../../../../logger';
 import { getEdgePreloadPath } from '../edgePlaywright/edgePlaywrightWire';
+
+// info guest 视图专用持久 session 分区（对齐 VS Code persist:vscode-browser）：
+// info 与宿主应用窗口的默认 session 隔离，浏览网站的 cookie/storage/缓存不污染主应用登录态
+const EDGE_GUEST_PARTITION = 'persist:edge-browser';
+
+// info 解析 URL 的 host（解析失败返回空串；容忍 about:/blob:/空串不抛错）
+function tryParseHost(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).host;
+  } catch {
+    return '';
+  }
+}
 
 // info 单个宿主条目：WebContentsView + 当前挂载窗口 + 生命周期状态
 interface WebViewHostEntry {
@@ -44,6 +62,7 @@ type GuestEventType =
   | 'page-title-updated'
   | 'page-favicon-updated'
   | 'render-process-gone'
+  | 'found-in-page'
   | 'dom-ready'
   | 'new-window'
   | 'console-message';
@@ -88,7 +107,8 @@ export function createEdgeView(
   // info preload 路径未就绪时抛错（调用方 catch 后返回失败，渲染层可重试）
   const preloadPath = getEdgePreloadPath();
 
-  // info webPreferences 对齐 VS Code browserView.ts：无 node 集成 + 沙箱隔离 + 子帧 preload + 导航不抢焦点
+  // info webPreferences 对齐 VS Code browserView.ts：无 node 集成 + 沙箱隔离 + 子帧 preload + 导航不抢焦点；
+  // info session 使用 persist:edge-browser 独立分区（cookie/storage 与主应用隔离，重启保留）
   const view = new WebContentsView({
     webPreferences: {
       preload: preloadPath,
@@ -98,6 +118,7 @@ export function createEdgeView(
       sandbox: true,
       webviewTag: false,
       focusOnNavigation: false,
+      partition: EDGE_GUEST_PARTITION,
     },
   });
 
@@ -119,6 +140,14 @@ export function createEdgeView(
   const wc = view.webContents;
   tabIdByContentsId.set(wc.id, tabId);
 
+  // info guest 分区 session 安全接线：证书信任/权限/file 信任根 handler 安装（同 session 幂等复用）
+  // info partition 隔离后 guest session 独立于主应用 session，必须显式安装安全配置
+  void import('../edgePlaywright/edgePlaywrightWire').then(
+    ({ ensureEdgeSessionConfigured }) => {
+      ensureEdgeSessionConfigured(wc.session);
+    },
+  );
+
   // info guest 事件转发（VS Code 式纯推送，35 组二分实验收敛 + VS Code 架构对齐）：
   // info 崩溃机理（Electron 41/42 Windows，v8_inspector 路径）：guest 事件回调链内「执行过任一
   // info JS handler」之后，主进程后续在独立 timer 中向其他 webContents send 会触发确定性
@@ -131,9 +160,11 @@ export function createEdgeView(
 
   // info 导航事件：回调内直接推送（payload 由事件参数 + webContents 同步属性组装，对齐 VS Code）
   {
+    // info 组装并发送导航事件（url/title/canGoBack/canGoForward 一次带全，渲染层单事件即可恢复状态）
     const fireNavigation = (navUrl: string): void => {
       emitGuestEvent(tabId, 'did-navigate', {
         url: navUrl,
+        title: wc.getTitle(),
         canGoBack: wc.navigationHistory.canGoBack(),
         canGoForward: wc.navigationHistory.canGoForward(),
       });
@@ -161,17 +192,22 @@ export function createEdgeView(
       wc.removeListener('did-navigate-in-page', onNavigateInPage),
     );
 
-    // info 加载失败：只同步 loading 状态，不同步失败 URL（防渲染层地址栏回写死循环）
+    // info 加载失败：-3（ERR_ABORTED，用户点停止）仅结束 loading 不算错误；其余附带错误码/描述供渲染层展示
     const onFailLoad = (
       _e: unknown,
-      _errorCode: number,
-      _errorDescription: string,
+      errorCode: number,
+      errorDescription: string,
       _validatedURL: string,
       isMainFrame: boolean,
     ): void => {
-      if (isMainFrame) {
-        emitGuestEvent(tabId, 'did-fail-load', {});
+      if (!isMainFrame) {
+        return;
       }
+      if (errorCode === -3) {
+        emitGuestEvent(tabId, 'did-stop-loading', {});
+        return;
+      }
+      emitGuestEvent(tabId, 'did-fail-load', { errorCode, errorDescription });
     };
     wc.on('did-fail-load', onFailLoad);
     entry.guestListeners.push(() =>
@@ -189,7 +225,11 @@ export function createEdgeView(
       wc.removeListener('page-title-updated', onTitleUpdated),
     );
 
+    // info 加载开始：仅主帧导航才推 loading=true（过滤 SPA 同文档导航误闪，对齐 VS Code isLoadingMainFrame）
     const onStartLoading = (): void => {
+      if (!wc.isLoadingMainFrame()) {
+        return;
+      }
       emitGuestEvent(tabId, 'did-start-loading', {});
     };
     wc.on('did-start-loading', onStartLoading);
@@ -211,61 +251,72 @@ export function createEdgeView(
     );
   }
 
-  // info 页面内 favicon 查询脚本：取 link[rel~=icon] 第一条 href（相对路径自动解析为绝对 URL）
-  const FAVICON_QUERY_SCRIPT =
-    '(function(){var l=document.querySelector("link[rel~=icon]");return l?l.href:"";})()';
-  // info favicon：加载完成后异步查询页面内 icon（executeJavaScript 在 dom-ready 后的
-  // info Promise 回调中调用，非 guest 事件回调链；对齐 VS Code 用异步 fetch 延迟 fire 的模式）
+  // info favicon：订阅原生 page-favicon-updated 事件（对齐 VS Code browserView.ts L281）。
+  // info Chromium 在 dom-ready 时自动解析页面全部 icon（含 apple-touch-icon/动态插入），
+  // info 相比 dom-ready + executeJavaScript 查询 link 标签覆盖面更全，且不在 guest 事件回调链内执行 JS。
+  // info 跨 host 时上站 favicon 会残留（Chromium 不重置），订阅 will-navigate 在 host 变化时清空。
   {
-    // info 已查询 favicon 的 URL（每 URL 每轮加载仅查询一次）
-    let faviconQueriedUrl = '';
-    const onDomReady = (): void => {
-      const url = wc.getURL();
-      if (!url.startsWith('http://') && !url.startsWith('https://')) {
-        return;
+    // info 当前已推送的 favicon（供 host 变化时判定是否需要清空）
+    let lastFavicon = '';
+    const onFaviconUpdated = (_e: unknown, favicons: string[]): void => {
+      const favicon = favicons.find((item) => typeof item === 'string' && item);
+      if (favicon) {
+        lastFavicon = favicon;
+        emitGuestEvent(tabId, 'page-favicon-updated', { favicons: [favicon] });
       }
-      if (url === faviconQueriedUrl) {
-        return;
-      }
-      faviconQueriedUrl = url;
-      void wc
-        .executeJavaScript(FAVICON_QUERY_SCRIPT)
-        .then((href) => {
-          if (wc.isDestroyed()) {
-            return;
-          }
-          const favicon = typeof href === 'string' ? href : '';
-          if (favicon) {
-            emitGuestEvent(tabId, 'page-favicon-updated', {
-              favicons: [favicon],
-            });
-          }
-        })
-        .catch(() => {
-          // info 页面尚未就绪/跨域受限时查询失败，重置标记允许下次 dom-ready 重试
-          faviconQueriedUrl = '';
-        });
     };
-    wc.on('dom-ready', onDomReady);
-    entry.guestListeners.push(() => wc.removeListener('dom-ready', onDomReady));
+    wc.on('page-favicon-updated', onFaviconUpdated);
+    entry.guestListeners.push(() =>
+      wc.removeListener('page-favicon-updated', onFaviconUpdated),
+    );
+
+    // info 跨 host 导航时清空 favicon（对齐 VS Code will-navigate host 变化清 _lastFavicon）
+    const onWillNavigate = (event: { url: string }): void => {
+      const nextHost = tryParseHost(event.url);
+      const currHost = tryParseHost(wc.getURL());
+      if (nextHost !== currHost && lastFavicon) {
+        lastFavicon = '';
+        emitGuestEvent(tabId, 'page-favicon-updated', { favicons: [] });
+      }
+    };
+    wc.on('will-navigate', onWillNavigate);
+    entry.guestListeners.push(() =>
+      wc.removeListener('will-navigate', onWillNavigate),
+    );
   }
 
   // info 进程与控制台事件（纯推送形态）：
-  // info render-process-gone — 无替代信号源，进程死亡必须即时投递
+  // info render-process-gone — 无替代信号源，进程死亡必须即时投递（exitCode/reason 供渲染层展示崩溃态）
   {
-    const listener = (_e: unknown, details: { reason?: string }) => {
-      emitGuestEvent(tabId, 'render-process-gone', { reason: details?.reason });
+    const listener = (
+      _e: unknown,
+      details: { exitCode?: number; reason?: string },
+    ): void => {
+      emitGuestEvent(tabId, 'render-process-gone', {
+        exitCode: details?.exitCode ?? 0,
+        reason: details?.reason ?? 'unknown',
+      });
     };
     wc.on('render-process-gone', listener);
     entry.guestListeners.push(() =>
       wc.removeListener('render-process-gone', listener),
     );
   }
-  // info console-message — 渲染层元素选择链路依赖即时消息，回调内直接推送
-  // info （对齐 VS Code「低频大体积才缓存-拉取」的分工，元素选择属低频即时场景）
+  // info console-message — 渲染层元素选择链路依赖即时消息，回调内直接推送。
+  // info 采用 Electron 42 新签名（details 对象含 level/message/lineNumber/sourceId），
+  // info 旧位置参数（level, message, line, sourceId）已 @deprecated，未来版本将移除。
+  // info 对齐 VS Code「低频大体积才缓存-拉取」的分工，元素选择属低频即时场景。
   {
-    const listener = (_e: unknown, level: number, message: string) => {
-      emitGuestEvent(tabId, 'console-message', { level, message });
+    // info 新签名：首参为 Event<WebContentsConsoleMessageEventParams>（交叉类型，level/message 直读）
+    const listener = (
+      details: Electron.Event<Electron.WebContentsConsoleMessageEventParams>,
+    ): void => {
+      emitGuestEvent(tabId, 'console-message', {
+        level: details.level,
+        message: details.message,
+        lineNumber: details.lineNumber,
+        sourceId: details.sourceId,
+      });
     };
     wc.on('console-message', listener);
     entry.guestListeners.push(() =>
@@ -273,11 +324,48 @@ export function createEdgeView(
     );
   }
 
+  // info will-prevent-unload：页面 beforeunload 拦截关闭时一律放行关闭（对齐 VS Code，禁原生确认框）
+  const onPreventUnload = (event: { preventDefault: () => void }): void => {
+    event.preventDefault();
+  };
+  wc.on('will-prevent-unload', onPreventUnload);
+  entry.guestListeners.push(() =>
+    wc.removeListener('will-prevent-unload', onPreventUnload),
+  );
+
+  // info 右键菜单：主进程按 ContextMenuParams 动态构建（对齐 VS Code showContextMenu）：
+  // info 链接 → 新标签打开/复制链接；图片 → 新标签打开/复制地址；选区 → 复制；可编辑 → 编辑项；空 → 导航项
+  const onContextMenu = (
+    _e: unknown,
+    params: Electron.ContextMenuParams,
+  ): void => {
+    showGuestContextMenu(tabId, wc, params);
+  };
+  wc.on('context-menu', onContextMenu);
+  entry.guestListeners.push(() =>
+    wc.removeListener('context-menu', onContextMenu),
+  );
+
   // info setWindowOpenHandler 替代 webview new-window：拦截弹窗转交渲染层决策（后台开 tab）
   wc.setWindowOpenHandler(({ url: targetUrl, disposition }) => {
     emitGuestEvent(tabId, 'new-window', { url: targetUrl, disposition });
     return { action: 'deny' };
   });
+
+  // info 页内查找结果事件：转发匹配序号/总数（渲染层查找条 UI 消费）
+  const onFoundInPage = (
+    _e: unknown,
+    result: Electron.FoundInPageResult,
+  ): void => {
+    emitGuestEvent(tabId, 'found-in-page', {
+      activeMatchOrdinal: result.activeMatchOrdinal,
+      matches: result.matches,
+    });
+  };
+  wc.on('found-in-page', onFoundInPage);
+  entry.guestListeners.push(() =>
+    wc.removeListener('found-in-page', onFoundInPage),
+  );
 
   // info webContents 销毁（tab 关闭/渲染进程崩溃）时同步清理宿主
   wc.once('destroyed', () => {
@@ -293,6 +381,138 @@ export function createEdgeView(
     `[EdgeWebViewHost] 原生视图已创建: tabId=${tabId}, url=${url}, webContentsId=${wc.id}`,
   );
   return { webContentsId: wc.id };
+}
+
+// info 构建 guest 右键菜单：按 ContextMenuParams 动态组装（链接/图片/选区/可编辑/导航兜底）
+// info 菜单点击的「新标签打开」复用渲染层 new-window 事件流（emitGuestEvent 转渲染层建 tab）
+function showGuestContextMenu(
+  tabId: string,
+  wc: Electron.WebContents,
+  params: Electron.ContextMenuParams,
+): void {
+  const menuItems: Electron.MenuItemConstructorOptions[] = [];
+
+  // info 链接菜单：新标签打开（走渲染层 onNewTabRequest）+ 复制链接
+  if (params.linkURL) {
+    menuItems.push(
+      {
+        label: '在新标签页中打开链接',
+        click: () => {
+          emitGuestEvent(tabId, 'new-window', {
+            url: params.linkURL,
+            disposition: 'background-tab',
+          });
+        },
+      },
+      {
+        label: '复制链接地址',
+        click: () => {
+          clipboard.writeText(params.linkURL);
+        },
+      },
+      { type: 'separator' },
+    );
+  }
+
+  // info 图片菜单：新标签打开 + 复制图片地址
+  if (params.mediaType === 'image' && params.srcURL) {
+    menuItems.push(
+      {
+        label: '在新标签页中打开图片',
+        click: () => {
+          emitGuestEvent(tabId, 'new-window', {
+            url: params.srcURL.toString(),
+            disposition: 'background-tab',
+          });
+        },
+      },
+      {
+        label: '复制图片地址',
+        click: () => {
+          clipboard.writeText(params.srcURL.toString());
+        },
+      },
+      { type: 'separator' },
+    );
+  }
+
+  // info 选区/可编辑菜单：复制/剪切/粘贴等编辑项（editFlags 判定可用性；只读选区仅复制）
+  if (params.isEditable || params.selectionText) {
+    const { editFlags } = params;
+    if (params.selectionText && !params.isEditable) {
+      menuItems.push(
+        {
+          label: '复制',
+          click: () => {
+            wc.copy();
+          },
+        },
+        { type: 'separator' },
+      );
+    } else {
+      menuItems.push(
+        {
+          label: '剪切',
+          enabled: editFlags.canCut,
+          click: () => {
+            wc.cut();
+          },
+        },
+        {
+          label: '复制',
+          enabled: editFlags.canCopy,
+          click: () => {
+            wc.copy();
+          },
+        },
+        {
+          label: '粘贴',
+          enabled: editFlags.canPaste,
+          click: () => {
+            wc.paste();
+          },
+        },
+        {
+          label: '全选',
+          enabled: editFlags.canSelectAll,
+          click: () => {
+            wc.selectAll();
+          },
+        },
+        { type: 'separator' },
+      );
+    }
+  }
+
+  // info 兜底导航菜单：后退/前进/刷新/另存图片区（始终有菜单可弹，避免右键无响应）
+  menuItems.push(
+    {
+      label: '后退',
+      enabled: wc.navigationHistory.canGoBack(),
+      click: () => {
+        wc.goBack();
+      },
+    },
+    {
+      label: '前进',
+      enabled: wc.navigationHistory.canGoForward(),
+      click: () => {
+        wc.goForward();
+      },
+    },
+    {
+      label: '刷新',
+      click: () => {
+        wc.reload();
+      },
+    },
+    {
+      label: '另存为...',
+      enabled: false,
+    },
+  );
+
+  Menu.buildFromTemplate(menuItems).popup();
 }
 
 // info 销毁指定 tab 的原生视图（closeTab 主动路径；destroyed 事件兜底路径共用 releaseEntry）。
@@ -528,6 +748,22 @@ export function ensureWebViewHostHandler(): void {
           return Promise.resolve(true);
         case 'openDevTools':
           wc.openDevTools();
+          return Promise.resolve(true);
+        case 'toggleDevTools':
+          // info toggle 语义：已开时关闭（对齐 VS Code toggleDevTools，修复 openDevTools 无法关闭的问题）
+          wc.toggleDevTools();
+          return Promise.resolve(true);
+        case 'findInPage': {
+          // info 页内查找：arg 为查找词（返回 requestId 供渲染层关联回调）
+          if (!arg) {
+            throw new Error('缺少查找词参数');
+          }
+          const requestId = wc.findInPage(arg);
+          return Promise.resolve(requestId);
+        }
+        case 'stopFindInPage':
+          // info 关闭查找条时保留选区（对齐 VS Code stopFindInPage(keepSelection=true) 语义）
+          wc.stopFindInPage('keepSelection');
           return Promise.resolve(true);
         case 'enableElementSelection':
           // info 元素选择脚本复用渲染层同源模块（跨层引用同 bundle，无运行时依赖）

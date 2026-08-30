@@ -322,9 +322,8 @@ export const EdgeWebView = memo(
                 const favicons = Array.isArray(data.favicons)
                   ? (data.favicons as string[])
                   : [];
-                if (favicons.length > 0) {
-                  onFaviconChangeRef.current?.(favicons[0]);
-                }
+                // info 空数组 = 跨 host 导航清空信号（主进程 will-navigate 检测 host 变化时推送）
+                onFaviconChangeRef.current?.(favicons[0] ?? '');
                 break;
               }
               // info 加载状态
@@ -450,7 +449,7 @@ export const EdgeWebView = memo(
           openDevTools: () => {
             void window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
               tabId,
-              'openDevTools',
+              'toggleDevTools',
             ]);
           },
           getURL: () => currentUrlRef.current,

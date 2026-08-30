@@ -10,6 +10,15 @@ export interface EdgeSessionPermissionConfig {
   readonly states: Record<string, EdgePermissionState>;
 }
 
+// info 无条件放行的权限白名单（对齐 VS Code browserPermissions.ts）：
+// info 全屏/指针锁定/键盘锁定/剪贴板写入属浏览器基础体验，不弹询问
+const ALWAYS_ALLOWED_PERMISSIONS = new Set<string>([
+  'fullscreen',
+  'pointerLock',
+  'keyboardLock',
+  'clipboard-sanitized-write',
+]);
+
 // info 创建一个受控会话配置对象：持有证书信任表/权限表/信任根
 export class EdgeSessionConfig {
   private readonly trustedCertificates = new Map<string, Map<string, number>>();
@@ -44,13 +53,20 @@ export class EdgeSessionConfig {
       return callback(-3); // info 其余走 Chromium 默认处理
     });
 
-    // info ② 权限请求：仅归类为允许才放行
+    // info ② 权限请求：白名单直接放行；其余仅归类为允许才放行
     session.setPermissionRequestHandler((_webContents, permission, callback, _details) => {
+      if (ALWAYS_ALLOWED_PERMISSIONS.has(permission)) {
+        callback(true);
+        return;
+      }
       callback(this.permissionStates.get(permission) === 'allow');
     });
 
-    // info ③ 权限检查（Blink 前置预检 / permissions.query 同步门）
+    // info 权限检查（Blink 前置预检 / permissions.query 同步门）：白名单同样放行
     session.setPermissionCheckHandler((_webContents, permission, _requestingOrigin, _details) => {
+      if (ALWAYS_ALLOWED_PERMISSIONS.has(permission)) {
+        return true;
+      }
       return this.permissionStates.get(permission) === 'allow';
     });
 
