@@ -3,6 +3,9 @@ import { readdir, readFile, unlink, writeFile, access, rename, rm } from 'node:f
 import { resolveOpenClawStateDir } from '../../../../openclaw/utils/paths';
 import type { LogicFuncProps } from '../../../router';
 
+/** 合法 agentId 段：字母数字开头，仅含字母数字下划线连字符（防路径穿越） */
+const SAFE_SESSION_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+
 /** 清理 trajectory 文件（飞行记录器） */
 async function sweepSessionArtefacts(sessionsDir: string, baseId: string): Promise<void> {
   try {
@@ -53,7 +56,11 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
     if (parts.length < 3) {
       return { success: false, error: `sessionKey 部分不足: ${sessionKey}` };
     }
-    const agentId = parts[1];
+    const agentId = parts[1]!;
+    // info 校验 agentId 段合法性，防止 .. 等路径穿越字符拼进 sessions 目录
+    if (!SAFE_SESSION_SEGMENT.test(agentId)) {
+      return { success: false, error: `非法的 agentId: ${agentId}` };
+    }
     const sessionsDir = join(resolveOpenClawStateDir(), 'agents', agentId, 'sessions');
     const sessionsJsonPath = join(sessionsDir, 'sessions.json');
     const raw = await readFile(sessionsJsonPath, 'utf8');
