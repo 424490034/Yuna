@@ -11,6 +11,7 @@ import type { OpenClawConfig } from './channel-config';
 import { expandPath, getOpenClawConfigDir } from './paths';
 import * as logger from './logger';
 import { toUiChannelType } from './channel-alias';
+import { applyModelAwareCompactionReserveTokensFloor } from './openclaw-compaction';
 
 const MAIN_AGENT_ID = 'main';
 const MAIN_AGENT_NAME = 'Main Agent';
@@ -1280,6 +1281,14 @@ export async function updateAgentConfig(
         }
         nextEntry.model = nextModel;
       }
+    }
+
+    // info 模型切换后即时重算压缩预留（25% 显式窗口），无需等下次启动 batch-sync
+    if (modelRef !== undefined) {
+      applyModelAwareCompactionReserveTokensFloor(
+        config,
+        resolveModelRef(nextEntry.model) ?? resolveModelRef(agentsConfig.defaults?.model),
+      );
     }
 
     /* 更新身份配置（IDENTITY.md 的文件写入延迟到 mutator 之外执行） */
