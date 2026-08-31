@@ -436,14 +436,13 @@ export const Content = memo<ContentProps>(
           return;
         }
 
-        if (activeTab?.url === url) {
-          return;
-        }
-
+        // info 地址栏回车是用户明确的导航意图：同 URL 也重新加载（失败重试/刷新语义）；
+        // info 同 URL 去重仅用于 did-navigate 回写路径（handleWebViewUrlChange 防死循环），
+        // info 此处去重会导致导航失败后重复提交被静默拦截（表现为「回车没跳转」）
         updateTab(activeTabId, { url });
         getActiveWebviewRef()?.loadURL(url);
       },
-      [activeTab?.url, activeTabId, getActiveWebviewRef, updateTab],
+      [activeTabId, getActiveWebviewRef, updateTab],
     );
 
     /**

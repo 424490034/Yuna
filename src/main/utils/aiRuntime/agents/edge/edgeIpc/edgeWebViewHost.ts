@@ -214,6 +214,14 @@ const pendingPermissionRequests = new Map<string, PendingPermissionRequest>();
 const deviceEventsInstalled = new WeakSet<Electron.Session>();
 // info webContentsId → tabId（destroyed 清理反查）
 const tabIdByContentsId = new Map<number, string>();
+// info tabId → 最近已知 URL（视图缺失自动重建时复用；创建/导航/loadURL 时持续刷新）
+const lastUrlByTabId = new Map<string, string>();
+// info tabId → 最近一次渲染层上报的 bounds（视图补建/晚于首报创建时重放，
+// info 渲染层容器未再变化时 ResizeObserver 不会触发，需主进程主动补 layout）
+const lastBoundsByTabId = new Map<
+  string,
+  { x: number; y: number; width: number; height: number; visible: boolean }
+>();
 
 // info 控制通道 handler 注册标志（与 edgeIpcControlHandler 同模式幂等）
 let boundsHandlerRegistered = false;
@@ -368,6 +376,8 @@ export function createEdgeView(
       });
     };
     const onNavigate = (_e: unknown, navUrl: string): void => {
+      // info 记录最近已知 URL（视图缺失自动重建时复用）
+      lastUrlByTabId.set(tabId, navUrl);
       // info 导航后重启用捏合缩放（Chromium 导航会重置视觉缩放限制，对齐 VS Code）
       wc.setVisualZoomLevelLimits(1, 3).catch(() => {});
       // info 主帧导航清空 console 缓冲（per-page 语义，对齐 VS Code did-navigate 清 _consoleLogs）
@@ -401,6 +411,8 @@ export function createEdgeView(
       isMainFrame: boolean,
     ): void => {
       if (isMainFrame) {
+        // info 页内主帧导航同样刷新最近已知 URL（SPA pushState/hash 跳转）
+        lastUrlByTabId.set(tabId, navUrl);
         fireNavigation(navUrl);
       }
     };
@@ -557,9 +569,12 @@ export function createEdgeView(
     const onStopLoading = (): void => {
       emitGuestEvent(tabId, 'did-stop-loading', {});
       // info 加载完成补发 finish-load（渲染层据此记录访问历史，附带最新 url/title）
+      // info 失败后的 stop-loading 也会到达（Chromium 错误页 chrome-error 也算加载完成），
+      // info 此时携带 lastError 让渲染层保持错误态（否则错误页被 finish-load 清成空白）
       emitGuestEvent(tabId, 'did-finish-load', {
         url: wc.getURL(),
         title: wc.getTitle(),
+        loadError: entry.lastError,
       });
     };
     wc.on('did-stop-loading', onStopLoading);
@@ -945,6 +960,14 @@ export function createEdgeView(
   // info 挂载到宿主窗口并加载目标 URL
   hostWindow.contentView.addChildView(view);
   entry.currentWindow = hostWindow;
+  // info 窗口关闭兜底：宿主窗口销毁时同步销毁仍挂载其上的视图（防孤儿视图残留盖屏）
+  hostWindow.once('closed', () => {
+    if (hostEntries.get(tabId)?.currentWindow === hostWindow) {
+      destroyEdgeView(tabId);
+    }
+  });
+  // info 记录最近已知 URL（视图缺失自动重建时复用）
+  lastUrlByTabId.set(tabId, url);
   void wc.loadURL(url);
 
   aiLogger.info(
@@ -1596,6 +1619,12 @@ export function attachEdgeViewToWindow(
   }
   win.contentView.addChildView(entry.view);
   entry.currentWindow = win;
+  // info 窗口关闭兜底：迁移宿主窗口后同样挂窗口销毁监听（仅当前窗口关闭才销毁）
+  win.once('closed', () => {
+    if (hostEntries.get(tabId)?.currentWindow === win) {
+      destroyEdgeView(tabId);
+    }
+  });
   aiLogger.info(
     `[EdgeWebViewHost] 视图迁移窗口: tabId=${tabId}, windowId=${win.id}`,
   );
@@ -1644,6 +1673,16 @@ async function applyBounds(
   }
 }
 
+// info 重放最近一次渲染层 bounds（视图补建后补 layout：渲染层容器未再变化时无新
+// info ResizeObserver 触发，不重放会停留默认 bounds 且因 hasBeenLaidOut=false 保持不可见）
+export function reapplyLastViewBounds(tabId: string): void {
+  const last = lastBoundsByTabId.get(tabId);
+  if (!last) {
+    return;
+  }
+  void applyBounds(tabId, last, last.visible);
+}
+
 // info 注册控制通道：edge:set-view-bounds（渲染层容器 bounds 上报）
 export function ensureWebViewHostHandler(): void {
   if (boundsHandlerRegistered) {
@@ -1667,7 +1706,12 @@ export function ensureWebViewHostHandler(): void {
       },
     ) => {
       const { tabId, x, y, width, height, visible } = params;
-      if (!tabId || !hostEntries.has(tabId)) {
+      if (!tabId) {
+        return;
+      }
+      // info 先记录最近上报的 bounds（视图尚未创建/重建时序早于首报的场景可重放）
+      lastBoundsByTabId.set(tabId, { x, y, width, height, visible });
+      if (!hostEntries.has(tabId)) {
         return;
       }
       void applyBounds(tabId, { x, y, width, height }, visible);
@@ -1688,30 +1732,87 @@ export function ensureWebViewHostHandler(): void {
   // info 注意 preload sendMessage(channel, ...args) 展开约定：主进程签名直接收 (payload) 单参数
   ipcMain.on(
     'edge:ui-create-tab',
-    (_event, params: { tabId: string; url: string; background?: boolean }) => {
+    (event, params: { tabId: string; url: string; background?: boolean }) => {
       if (!params?.tabId || !params.url) {
         return;
       }
+      // info 以 IPC 发送方窗口为宿主（内部 EdgePage 与 Edge 独立窗口并存时，
+      // info resolveHostWindow 启发式会优先命中另一窗口的既有会话，导致视图挂错窗口）
+      const senderWindow =
+        BrowserWindow.fromWebContents(event.sender) ?? undefined;
       void import('./edgeIpcBridge').then(({ getEdgeIpcBridge }) =>
         getEdgeIpcBridge().adoptUiTab(
           params.tabId,
           params.url,
           params.background,
+          senderWindow,
         ),
       );
     },
   );
 
+  // info 渲染层页面卸载兜底：reload/关窗时 React 卸载清理不可靠（cleanup 不执行），
+  // info 渲染层 EdgePage 在 beforeunload 中同步通知，主进程销毁挂载在该窗口上的全部视图
+  // info （防孤儿原生视图白屏盖住页面，历史缺陷：主窗口刷新后 form 视图残留全屏）
+  ipcMain.on('edge:page-unload', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) {
+      return;
+    }
+    for (const [tid, entry] of hostEntries) {
+      if (entry.currentWindow === win) {
+        aiLogger.info(
+          `[EdgeWebViewHost] 页面卸载兜底销毁视图: tabId=${tid}, windowId=${win.id}`,
+        );
+        destroyEdgeView(tid);
+      }
+    }
+  });
+
   // info 视图操作通道：渲染层 EdgeWebViewRef 经此代理到主进程 webContents
   // info preload invokeMessage(channel, ...args) 展开约定：主进程直接收 (tabId, op, arg)
   ipcMain.handle(
     'edge:view-op',
-    (_event, tabId: string, op: string, arg?: string): Promise<unknown> => {
-      const entry = hostEntries.get(tabId);
-      const wc = entry?.view.webContents;
-      if (!entry || !wc || wc.isDestroyed()) {
-        throw new Error('视图不存在或已销毁');
+    async (
+      event,
+      tabId: string,
+      op: string,
+      arg?: string,
+    ): Promise<unknown> => {
+      let entry = hostEntries.get(tabId);
+      // info 残留的已销毁条目先释放（destroyed 事件未触发的兜底），否则 createEdgeView 幂等返回旧 id
+      const liveWc = entry?.view.webContents;
+      if (entry && (!liveWc || liveWc.isDestroyed())) {
+        releaseEntry(tabId);
+        entry = undefined;
       }
+      // info 视图缺失/已销毁时自动重建（渲染层 tab 仍存活的场景：页面卸载兜底/窗口关闭等
+      // info 路径销毁后渲染层重试操作），复用最近已知 URL 走 adoptUiTab 补建（与
+      // info edge:ui-create-tab 同链路），不向渲染层抛错；无 URL 记录时才抛出原错误
+      if (!entry) {
+        const lastUrl = lastUrlByTabId.get(tabId);
+        if (!lastUrl) {
+          throw new Error('视图不存在或已销毁');
+        }
+        aiLogger.info(
+          `[EdgeWebViewHost] 视图缺失自动重建: tabId=${tabId}, url=${lastUrl}, op=${op}`,
+        );
+        // info 以 IPC 发送方窗口为宿主重建（多窗口场景 resolveHostWindow 启发式会挂错窗口）
+        const senderWindow =
+          BrowserWindow.fromWebContents(event.sender) ?? undefined;
+        const { getEdgeIpcBridge } = await import('./edgeIpcBridge');
+        await getEdgeIpcBridge().adoptUiTab(
+          tabId,
+          lastUrl,
+          false,
+          senderWindow,
+        );
+        entry = hostEntries.get(tabId);
+        if (!entry) {
+          throw new Error('视图不存在或已销毁');
+        }
+      }
+      const wc = entry.view.webContents;
       switch (op) {
         case 'stop':
           wc.stop();
@@ -1727,6 +1828,8 @@ export function ensureWebViewHostHandler(): void {
           return Promise.resolve(true);
         case 'loadURL':
           if (arg) {
+            // info 记录最近已知 URL（视图缺失自动重建时复用）
+            lastUrlByTabId.set(tabId, arg);
             // info 地址栏等用户主动导航：置 explicit 标记（随下一次 did-navigate 消费）
             markExplicitNavigation(tabId);
             void wc.loadURL(arg);

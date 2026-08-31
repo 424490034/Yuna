@@ -518,6 +518,9 @@ export const EdgeWebView = memo(
 
       // info 当前加载错误快照（非空时渲染错误页 overlay）
       const [loadError, setLoadError] = useState<GuestLoadError | null>(null);
+      // info 错误态镜像引用（bounds 可见性计算读取最新值，防错误期间 resize/重试误报可见）
+      const loadErrorRef = useRef<GuestLoadError | null>(null);
+      loadErrorRef.current = loadError;
 
       // info 占位截图 dataUrl（挂载时从主进程缓存拉取；null 时无铺底）
       const [placeholderImage, setPlaceholderImage] = useState<string | null>(
@@ -591,13 +594,29 @@ export const EdgeWebView = memo(
         [tabId],
       );
 
+      // info 有效可见态：激活 且 未被浮层遮挡 且 无加载错误
+      // info （错误页是 DOM overlay，原生视图必须隐藏才能露出，否则被 guest 白页盖住）
+      const isViewEffectivelyVisible = useCallback(() => {
+        return (
+          isActive &&
+          !overlayObscuredRef.current &&
+          !loadErrorRef.current
+        );
+      }, [isActive]);
+
       // info 挂载后首报 bounds（配合主进程 hasBeenLaidOut 门控，视图就位后显示）。
       // info UI 建 tab 时主进程视图经 edge:ui-create-tab 异步补建，首报可能早于视图创建被丢弃，
       // info 增加两次延迟兜底重发（幂等：applyBounds 重复调用无害），覆盖视图创建晚于首报的时序
       useEffect(() => {
-        reportViewBounds(isActive);
-        const retry1 = window.setTimeout(() => reportViewBounds(isActive), 400);
-        const retry2 = window.setTimeout(() => reportViewBounds(isActive), 1200);
+        reportViewBounds(isViewEffectivelyVisible());
+        const retry1 = window.setTimeout(
+          () => reportViewBounds(isViewEffectivelyVisible()),
+          400,
+        );
+        const retry2 = window.setTimeout(
+          () => reportViewBounds(isViewEffectivelyVisible()),
+          1200,
+        );
         const container = webviewContainerRef.current;
         if (!container || typeof ResizeObserver === 'undefined') {
           return () => {
@@ -606,8 +625,8 @@ export const EdgeWebView = memo(
           };
         }
         const observer = new ResizeObserver(() => {
-          // info 遮挡期间容器 resize 不上报可见（visible 语义由遮挡 effect 统一管理）
-          reportViewBounds(isActive && !overlayObscuredRef.current);
+          // info 遮挡/错误期间容器 resize 不上报可见（visible 语义由可见性 effect 统一管理）
+          reportViewBounds(isViewEffectivelyVisible());
         });
         observer.observe(container);
         layoutObserverRef.current = observer;
@@ -617,12 +636,12 @@ export const EdgeWebView = memo(
           observer.disconnect();
           layoutObserverRef.current = null;
         };
-      }, [reportViewBounds, isActive]);
+      }, [reportViewBounds, isViewEffectivelyVisible]);
 
       // info 激活态切换时上报可见态（隐藏 tab 上报零尺寸 + visible:false）
       useEffect(() => {
-        reportViewBounds(isActive);
-      }, [reportViewBounds, isActive]);
+        reportViewBounds(isViewEffectivelyVisible());
+      }, [reportViewBounds, isViewEffectivelyVisible]);
 
       // info 浮层遮挡链路（对齐 VS Code _refreshOverlayObscured → screenshot → setVisible(false)）：
       // info 遮挡出现：主进程按 visible:false 隐藏前自动截图留档 → 渲染层拉快照铺底 → 浮层期间的
@@ -676,14 +695,15 @@ export const EdgeWebView = memo(
         };
       }, [isActive, tabId]);
 
-      // info 遮挡出现/消失时同步视图可见态（独立 effect：与 bounds 上报解耦，避免重抖动）
+      // info 浮层遮挡/加载错误变化时同步视图可见态（独立 effect：与 bounds 上报解耦，避免重抖动）
       useEffect(() => {
         if (!isActive) {
           return;
         }
-        // info visible 语义：isActive 且未被浮层遮挡；主进程隐藏路径自动截图留档
-        reportViewBounds(isActive && !overlayObscured);
-      }, [isActive, overlayObscured, reportViewBounds]);
+        // info visible 语义：isActive 且未被浮层遮挡且无加载错误；主进程隐藏路径自动截图留档
+        // info 错误页是 DOM overlay：隐藏原生视图让 ErrorOverlay 露出（否则被 guest 白页盖住）
+        reportViewBounds(isActive && !overlayObscured && !loadError);
+      }, [isActive, overlayObscured, loadError, reportViewBounds]);
 
       // info 卸载时通知主进程销毁原生视图（渲染层关 tab / 页面切换场景）
       useEffect(() => {
@@ -730,7 +750,14 @@ export const EdgeWebView = memo(
                 onLoadingChangeRef.current?.(false);
                 break;
               case 'did-finish-load': {
-                setLoadError(null);
+                // info 失败后的 stop-loading 也会补发 finish-load（Chromium 错误页同样触发完成），
+                // info 携带 loadError 时保持错误态（否则错误页被瞬间清掉只剩空白页面）
+                const finishError = data.loadError as GuestLoadError | undefined;
+                if (finishError) {
+                  setLoadError(finishError);
+                } else {
+                  setLoadError(null);
+                }
                 onLoadingChangeRef.current?.(false);
                 break;
               }

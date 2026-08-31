@@ -9,6 +9,7 @@ import {
   destroyEdgeView,
   setEdgeViewVisible,
   getEdgeViewWebContentsId,
+  reapplyLastViewBounds,
 } from './edgeWebViewHost';
 import { getEdgeBrowserWin } from '../../../../routerWin/edge/win';
 import mainWindowHolder from '../../../../nodeServer/mainWindow';
@@ -165,14 +166,25 @@ export class EdgeIpcBridge {
   /**
    * 收养渲染层 UI 建 tab：视图创建/映射/注册表逻辑与 createTab 一致，
    * 差异点：采用渲染层已生成的 tabId（不重新 reserve），且不回发 TAB_CREATE（渲染层 Redux 已建，防环）
+   * @param preferredWindow 首选宿主窗口（IPC 发送方窗口；内部 EdgePage 与 Edge 独立窗口并存时必须指定，
+   *                        否则 resolveHostWindow 启发式会把视图挂到另一窗口的既有会话窗口上）
    */
-  async adoptUiTab(tabId: string, url: string, background = false): Promise<void> {
+  async adoptUiTab(
+    tabId: string,
+    url: string,
+    background = false,
+    preferredWindow?: BrowserWindow,
+  ): Promise<void> {
     // info 视图已存在（agent 路径已建或重复通知）时幂等返回
     if (getEdgeViewWebContentsId(tabId) !== undefined) {
       return;
     }
 
-    const win = this.resolveHostWindow();
+    // info 首选宿主窗口存活时直接使用，否则回退启发式解析（agent 路径无发送方窗口）
+    const win =
+      preferredWindow && !preferredWindow.isDestroyed()
+        ? preferredWindow
+        : this.resolveHostWindow();
     if (!win) {
       throw new Error('创建 tab 失败：没有存活的 Edge 浏览器窗口');
     }
@@ -198,6 +210,10 @@ export class EdgeIpcBridge {
     aiLogger.info(
       `[EdgeIpcBridge] 收养 UI tab: tabId=${tabId}, url=${url}, background=${background}`,
     );
+
+    // info 补建后重放渲染层最近上报的 bounds（首报可能早于视图创建被丢弃，
+    // info 且渲染层容器未再变化时无新 ResizeObserver 触发，需主进程主动补 layout）
+    reapplyLastViewBounds(tabId);
 
     // info 后台 tab 立即隐藏视图（首次 bounds 上报前不显示，防闪现）
     if (background) {

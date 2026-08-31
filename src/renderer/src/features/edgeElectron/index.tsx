@@ -276,6 +276,18 @@ export const EdgeElectronPage = () => {
     [],
   );
 
+  /**
+   * 顶栏 tab 点击：切回浏览器页并激活对应 tab
+   * （设置页中点击 tab 也应返回浏览器页，否则表现为「点击无反应」）
+   */
+  const handleSwitchTab = useCallback(
+    (tabId: string) => {
+      setPageKey(EdgeElectronPageKey.Browser);
+      switchTab(tabId);
+    },
+    [switchTab],
+  );
+
   /** 修改Edge Electron设置 */
   const handleSettingsChange = useCallback(
     async (data: Partial<EdgeElectronSettingsDTO>) => {
@@ -306,6 +318,19 @@ export const EdgeElectronPage = () => {
       .finally(() => {
         setSettingsReady(true);
       });
+  }, []);
+
+  // info 页面卸载兜底：reload/关窗时 React 卸载清理不可靠（cleanup 不执行），
+  // info beforeunload 中同步通知主进程销毁挂载在当前窗口的全部原生视图
+  // info （防孤儿视图白屏盖住页面；与内部 EdgePage 同步的兜底链路）
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      window.electron?.ipcRenderer.sendMessage('edge:page-unload');
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
   }, []);
 
   useEffect(() => {
@@ -482,7 +507,7 @@ export const EdgeElectronPage = () => {
       <ElectronTitleBar
         isMaximized={isMaximized}
         tabs={tabs}
-        onSwitchTab={switchTab}
+        onSwitchTab={handleSwitchTab}
         onCloseTab={closeTab}
         onCreateTab={handleCreateTab}
         onPageKeyChange={handlePageKeyChange}

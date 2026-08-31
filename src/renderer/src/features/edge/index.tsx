@@ -106,10 +106,11 @@ export const EdgePage = () => {
   });
 
   /**
-   * 创建新标签页
+   * 创建新标签页（设置页中点击「+」时同步切回浏览器页，与 edgeElectron 行为一致）
    */
   const handleCreateTab = useCallback(() => {
     createTab({ url: settings.homeUrl });
+    setPageKey(EdgeElectronPageKey.Browser);
   }, [createTab, settings.homeUrl]);
 
   /**
@@ -125,6 +126,18 @@ export const EdgePage = () => {
   const handleBackToBrowser = useCallback(() => {
     setPageKey(EdgeElectronPageKey.Browser);
   }, []);
+
+  /**
+   * 顶栏 tab 点击：切回浏览器页并激活对应 tab
+   * （设置页中点击 tab 也应返回浏览器页，否则表现为「点击无反应」）
+   */
+  const handleSwitchTab = useCallback(
+    (tabId: string) => {
+      setPageKey(EdgeElectronPageKey.Browser);
+      switchTab(tabId);
+    },
+    [switchTab],
+  );
 
   /**
    * 修改Edge设置
@@ -157,6 +170,19 @@ export const EdgePage = () => {
       .finally(() => {
         setSettingsReady(true);
       });
+  }, []);
+
+  // info 页面卸载兜底：reload/关窗时 React 卸载清理不可靠（cleanup 不执行），
+  // info beforeunload 中同步通知主进程销毁挂载在当前窗口的全部原生视图
+  // info （防孤儿视图白屏盖住页面；SPA 路由离开时本 effect cleanup 移除监听，不影响其他页面）
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      window.electron?.ipcRenderer.sendMessage('edge:page-unload');
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
   }, []);
 
   /**
@@ -316,7 +342,7 @@ export const EdgePage = () => {
                 name="浏览器"
                 invert
                 tabs={tabs}
-                onSwitchTab={switchTab}
+                onSwitchTab={handleSwitchTab}
                 onCloseTab={closeTab}
                 onCreateTab={handleCreateTab}
                 onOpenSettings={handleOpenSettings}
