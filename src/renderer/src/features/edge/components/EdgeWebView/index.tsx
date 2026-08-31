@@ -1148,10 +1148,16 @@ export const EdgeWebView = memo(
           $topInset={topInset}
         >
           <div ref={webviewContainerRef} className="w-full h-full" />
-          {/* info 铺底层：tab 切换占位与浮层遮挡快照共用（遮挡快照优先，原生视图隐藏期间承担页面像素） */}
+          {/* info 铺底层：tab 切换用 placeholderImage，浮层遮挡期专用 obscuredSnapshot。
+              两者不互相 fallback：遮挡初期未拉到新快照前显示纯色（避免过期旧图误导），
+              恢复后 obscuredSnapshot 不再参与渲染（即使清除定时器异常也不会残留旧图） */}
           <PlaceholderLayer
             $visible={isActive}
-            $image={(obscuredSnapshot ?? placeholderImage) ?? ''}
+            $image={
+              overlayObscured
+                ? (obscuredSnapshot ?? '')
+                : (placeholderImage ?? '')
+            }
           />
           {isWelcomePage && isActive ? (
             <WelcomeLayer>
