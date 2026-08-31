@@ -143,6 +143,9 @@ export interface UseAiChatResult {
   ) => void;
   denyApproval: (approvalId: string) => void;
   alwaysAllowApproval: (approvalId: string) => void;
+  // info 会话级自动审批开关（勾选后本次会话后续审批默认自动通过）
+  sessionAutoApprove: boolean;
+  setSessionAutoApprove: (enabled: boolean) => void;
   pendingUserQuestion: string | null;
   pendingUserConversationId: string | null;
 }
@@ -164,6 +167,8 @@ interface AiChatSession {
   lastUserMessage: string | null;
   pendingApprovals: PendingApproval[];
   alwaysAllowedTools: Set<string>;
+  // info 会话级自动审批开关（按会话槽位隔离，新会话默认关闭）
+  sessionAutoApprove: boolean;
   lastToolCallArgs: Record<string, unknown> | null;
   pendingUserQuestion: string | null;
   pendingUserConversationId: string | null;
@@ -230,6 +235,7 @@ function getOrCreateSession(key: string, featureType?: string): AiChatSession {
       lastUserMessage: null,
       pendingApprovals: [],
       alwaysAllowedTools: new Set(),
+      sessionAutoApprove: false,
       lastToolCallArgs: null,
       pendingUserQuestion: null,
       pendingUserConversationId: null,
@@ -484,7 +490,11 @@ export function useAiChat<TParams = Record<string, unknown>>(
                 break;
               }
               case 'tool-approval-request':
-                if (cur.alwaysAllowedTools.has(event.toolName ?? '')) {
+                // info 会话级自动审批开启或工具曾被"始终允许"时，直接自动批准
+                if (
+                  cur.sessionAutoApprove ||
+                  cur.alwaysAllowedTools.has(event.toolName ?? '')
+                ) {
                   ipcRendererInvoke(IpcMainKey.AIToolApprovalRespond, {
                     approvalId: event.approvalId,
                     approved: true,
@@ -836,6 +846,17 @@ export function useAiChat<TParams = Record<string, unknown>>(
     [],
   );
 
+  // info 切换会话级自动审批开关（按当前会话槽位写入并触发重渲染）
+  const setSessionAutoApprove = useCallback(
+    (enabled: boolean) => {
+      const s = sessionStore.get(storeKeyRef.current);
+      if (!s) return;
+      s.sessionAutoApprove = enabled;
+      triggerRerender(storeKeyRef.current);
+    },
+    [],
+  );
+
   // info 首问建会时同步 storeKey（供 useEnsureActiveSessionSend 在 sendMessage 前调用）
   // info 同时更新 sessionKeyRef，确保审批等 IPC 调用使用正确 topicId
   const setActiveSessionKey = useCallback((key: string) => {
@@ -859,6 +880,8 @@ export function useAiChat<TParams = Record<string, unknown>>(
     approveApproval,
     denyApproval,
     alwaysAllowApproval,
+    sessionAutoApprove: session.sessionAutoApprove,
+    setSessionAutoApprove,
     pendingUserQuestion: session.pendingUserQuestion,
     pendingUserConversationId: session.pendingUserConversationId,
   };

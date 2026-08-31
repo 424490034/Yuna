@@ -19,39 +19,71 @@ function matchWildcard(pattern: string, toolName: string): boolean {
   return new RegExp(`^${regexStr}$`).test(toolName);
 }
 
-// info 可读工具名集合（plan 模式下的白名单）
-const READ_ONLY_TOOLS = new Set([
-  'readFile',
-  'listDirectory',
-  'checkPathExists',
-  'getSystemInfo',
-  'getCurrentTime',
-  'getSystemSoftware',
-  'detectFileType',
-  'searchInFiles',
-  'searchInFilesRg',
-  'searchKnowledge',
-  'listKnowledgeItems',
-  'readKnowledgeItem',
-  'webSearch',
-  'webFetch',
-  'queryWallpaperList',
-  'queryProjectList',
-  'ffprobeDuration',
-  'ffprobeMediaInfo',
-  'ffmpegVersion',
-  'pandocVersion',
-  'hostStaticResource',
-  'checkCliInstalled',
-  'readTerminalOutput',
-]);
-
-// info 危险工具名集合（acceptEdits 模式下的黑名单）
-const DANGEROUS_TOOLS = new Set([
-  'deletePath',
+// info 写入/危险工具名集合（黑名单）— 只有这些工具需要审批，其余（含未知工具）自动放行
+// info 覆盖：命令执行/终端/安装、文件写入/删除/移动、编辑补丁、媒体格式转换（产出文件）、
+// info 设置/知识库/记忆变更、图像/语音生成、报告产出等一切存在写入副作用的工具
+const WRITE_TOOLS = new Set([
+  // info 命令执行 / 终端 / 软件安装
   'executeCommand',
   'openCmd',
   'openPowerShell',
+  'openProjectTerminal',
+  'installCli',
+  'pandocEnsureInstalled',
+  'runFfCommand',
+  // info Claude Code SDK 工具名（终端 Agent 路径）
+  'Bash',
+  'Write',
+  'Edit',
+  'MultiEdit',
+  'NotebookEdit',
+  // info 文件写入 / 删除 / 移动 / 下载
+  'writeFile',
+  'appendFile',
+  'createDirectories',
+  'deletePath',
+  'movePath',
+  'copyPath',
+  'downloadFile',
+  // info 编辑 / 补丁
+  'openclawApplyPatch',
+  'openclawEdit',
+  // info 媒体格式转换（产出新文件）
+  'imageFormatTool',
+  'imageCompressTool',
+  'videoToGif',
+  'trimVideo',
+  'transcodeVideo',
+  'replaceVideoAudio',
+  'mergeSubtitleTool',
+  'mergeAudiosWithTimeline',
+  'imagesToVideo',
+  'getVideoCover',
+  'extractAudioFromVideo',
+  'concatVideos',
+  'pandocConvertFile',
+  'pandocMarkdownToPdfChromium',
+  'pandocMarkdownToDocx',
+  'pandocMarkdownToEpub',
+  'pandocEpubToText',
+  'pandocDocxToMarkdown',
+  'pandocUrlToMarkdown',
+  // info 设置 / 知识库 / 记忆变更
+  'switchWallpaper',
+  'batch_add_wallpapers',
+  'edit_wallpaper_setting',
+  'updateKnowledgeFile',
+  'manageKnowledgeItem',
+  'memory__save',
+  'memory__delete',
+  'kb__manage',
+  // info 生成类（产出文件）
+  'openclawImage',
+  'openclawTts',
+  'generate_image',
+  // info 其他写入副作用
+  'browserDownloadCaptured',
+  'generateDailyReport',
 ]);
 
 // info 工具策略快照类
@@ -82,24 +114,12 @@ export class ToolPolicySnapshot {
       }
     }
 
-    // info plan 模式：只读工具自动通过，写操作需审批
-    if (this.permissionMode === 'plan') {
-      if (READ_ONLY_TOOLS.has(toolName)) {
-        return { approval: 'auto' };
-      }
+    // info 写入黑名单判定：仅写入/危险工具需审批，其余（含未知工具）自动放行
+    // info plan / acceptEdits / default 统一采用该策略，模式差异仅保留在 bypassPermissions 与规则匹配
+    if (WRITE_TOOLS.has(toolName)) {
       return { approval: 'prompt' };
     }
-
-    // info acceptEdits 模式：编辑工具自动通过，危险操作需审批
-    if (this.permissionMode === 'acceptEdits') {
-      if (DANGEROUS_TOOLS.has(toolName)) {
-        return { approval: 'prompt' };
-      }
-      return { approval: 'auto' };
-    }
-
-    // info default 模式：未匹配规则则默认需审批
-    return { approval: 'prompt' };
+    return { approval: 'auto' };
   }
 
   // info 动态更新策略规则（运行时修改审批策略，不重建快照）

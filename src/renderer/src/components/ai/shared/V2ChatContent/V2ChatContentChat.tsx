@@ -170,11 +170,30 @@ export function V2ChatContentChat({
     [hasChat, chat, chatWithHistory],
   );
 
+  // info 会话级自动审批开关状态（桥接/独立模式取值）
+  const sessionAutoApprove = hasChat
+    ? (chat?.sessionAutoApprove ?? false)
+    : chatWithHistory.sessionAutoApprove;
+
+  // info 切换会话级自动审批开关（桥接/独立模式分发）
+  const handleToggleSessionAutoApprove = useCallback(
+    (checked: boolean) => {
+      if (hasChat) {
+        chat?.setSessionAutoApprove?.(checked);
+      } else {
+        chatWithHistory.setSessionAutoApprove(checked);
+      }
+    },
+    [hasChat, chat, chatWithHistory],
+  );
+
   // info 生成审批 Composer 覆盖层并注入 composerContext
   const overrides = useToolApprovalComposerOverrides({
     pendingApprovals: chatPendingApprovals,
     approveApproval: handleApproveApproval,
     denyApproval: handleDenyApproval,
+    sessionAutoApprove,
+    onToggleSessionAutoApprove: handleToggleSessionAutoApprove,
   });
 
   const composerContext = useMemo<ComposerContextValue>(

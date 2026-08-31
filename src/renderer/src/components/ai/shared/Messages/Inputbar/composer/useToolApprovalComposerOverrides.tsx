@@ -20,6 +20,10 @@ export interface ToolApprovalComposerOverridesOptions {
   approveApproval: (approvalId: string, updatedInput?: Record<string, unknown>) => void;
   // info 拒绝审批
   denyApproval: (approvalId: string) => void;
+  // info 会话级自动审批开关状态（可选，未接入时复选框不展示切换效果）
+  sessionAutoApprove?: boolean;
+  // info 切换会话级自动审批开关
+  onToggleSessionAutoApprove?: (checked: boolean) => void;
 }
 
 // info 提取 askUserQuestion 工具的全部问题与选项
@@ -51,6 +55,8 @@ export function useToolApprovalComposerOverrides({
   pendingApprovals,
   approveApproval,
   denyApproval,
+  sessionAutoApprove,
+  onToggleSessionAutoApprove,
 }: ToolApprovalComposerOverridesOptions): readonly ComposerOverride[] {
   return useMemo(() => {
     if (!pendingApprovals.length) return [];
@@ -107,6 +113,8 @@ export function useToolApprovalComposerOverrides({
               serverName: resolveServerName(approval.toolName, approval.serverName),
               toolArgs: approval.toolArgs,
             }}
+            sessionAutoApprove={sessionAutoApprove}
+            onSessionAutoApproveChange={onToggleSessionAutoApprove}
             onRespond={async (_toolCallId, action) => {
               if (action === 'approve') {
                 await approveApproval(approval.approvalId);
@@ -120,5 +128,11 @@ export function useToolApprovalComposerOverrides({
     });
 
     return overrides;
-  }, [pendingApprovals, approveApproval, denyApproval]);
+  }, [
+    pendingApprovals,
+    approveApproval,
+    denyApproval,
+    sessionAutoApprove,
+    onToggleSessionAutoApprove,
+  ]);
 }

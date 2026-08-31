@@ -102,6 +102,7 @@ export function getPolicySnapshot(): ToolPolicySnapshot {
       toolName,
       approval: 'auto',
     }));
+    // info 默认 plan 模式：写入黑名单策略，仅写入/危险工具需审批，只读与未知工具自动放行
     policySnapshotInstance = new ToolPolicySnapshot(autoApproveRules, 'plan');
     // info 注入到 toolAdapter 供 needsApproval 回调使用
     setGlobalPolicySnapshot(policySnapshotInstance);

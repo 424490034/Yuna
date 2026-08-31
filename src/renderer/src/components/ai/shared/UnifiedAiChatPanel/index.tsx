@@ -119,6 +119,8 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
     pendingApprovals,
     approveApproval,
     denyApproval,
+    sessionAutoApprove,
+    setSessionAutoApprove,
     deleteMessage,
     regenerateLast,
   } = chat;
@@ -154,6 +156,8 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
     pendingApprovals,
     approveApproval,
     denyApproval,
+    sessionAutoApprove,
+    onToggleSessionAutoApprove: setSessionAutoApprove,
   });
 
   // info Composer 上下文（传递给 V2ChatContent → ConversationComposerSlot）

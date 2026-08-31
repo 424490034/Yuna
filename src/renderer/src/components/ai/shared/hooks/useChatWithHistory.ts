@@ -3,7 +3,7 @@
 // info  的 useChatWithHistory 架构
 // info F73: per-chatId 状态隔离 — 每个标签页/终端独立 Chat 实例，切换不丢消息、后台流不中断
 
-import { useEffect, useMemo, useCallback, useState } from 'react';
+import { useEffect, useMemo, useCallback, useRef, useState } from 'react';
 import { Chat, useChat } from '@ai-sdk/react';
 import { IpcChatTransport } from '../transport/IpcChatTransport';
 import type { UIMessage, DynamicToolUIPart } from 'ai';
@@ -188,6 +188,9 @@ export interface UseChatWithHistoryReturn {
   approveApproval: (approvalId: string, updatedInput?: Record<string, unknown>) => void;
   // info 拒绝审批
   denyApproval: (approvalId: string) => void;
+  // info 会话级自动审批开关（勾选后本次会话后续审批默认自动通过）
+  sessionAutoApprove: boolean;
+  setSessionAutoApprove: (enabled: boolean) => void;
 }
 
 // info 传输实例（单例 — IPC 传输本身无状态，多 Chat 实例共享同一个传输层）
@@ -302,9 +305,28 @@ export function useChatWithHistory(
     ChatPendingApproval[]
   >([]);
 
+  // info 会话级自动审批开关（按 chatId 隔离；ref 供 transport 回调闭包读取避免过期，state 供渲染）
+  const [autoApproveMap, setAutoApproveMap] = useState<Record<string, boolean>>({});
+  const autoApproveMapRef = useRef(autoApproveMap);
+
+  // info 当前会话是否开启自动审批
+  const sessionAutoApprove = autoApproveMap[chatId] ?? false;
+
   // info 注册审批请求回调（chatId 变化时重新绑定）
   useEffect(() => {
     transport.registerApprovalHandler(chatId, (approval) => {
+      // info 会话级自动审批开启：直接静默批准，不进入待审批列表
+      // info 读 ref 镜像避免 useEffect 闭包过期问题
+      if (autoApproveMapRef.current[chatId] ?? false) {
+        void ipcRendererInvoke(IpcMainKey.AIToolApprovalRespond, {
+          approvalId: approval.approvalId,
+          approved: true,
+          topicId: chatId,
+          ...(approval.toolName ? { toolName: approval.toolName } : {}),
+          ...(approval.toolArgs ? { toolArgs: approval.toolArgs } : {}),
+        }).catch(() => {});
+        return;
+      }
       setPendingApprovals((prev) => {
         // info 去重（同一 approvalId 只保留一条）
         if (prev.some((a) => a.approvalId === approval.approvalId)) return prev;
@@ -366,6 +388,18 @@ export function useChatWithHistory(
     [respondApproval],
   );
 
+  // info 切换会话级自动审批开关（同步更新 ref 镜像与渲染态）
+  const setSessionAutoApprove = useCallback(
+    (enabled: boolean) => {
+      autoApproveMapRef.current = {
+        ...autoApproveMapRef.current,
+        [chatId]: enabled,
+      };
+      setAutoApproveMap(autoApproveMapRef.current);
+    },
+    [chatId],
+  );
+
   // info 发送消息包装
   const sendMessage = useCallback(
     (text: string, options?: SendMessageOptions) => {
@@ -412,5 +446,7 @@ export function useChatWithHistory(
     pendingApprovals,
     approveApproval,
     denyApproval,
+    sessionAutoApprove,
+    setSessionAutoApprove,
   };
 }

@@ -46,4 +46,39 @@ describe('PermissionRequestComposer', () => {
     });
     expect(onRespond).toHaveBeenCalledWith('call-1', 'deny');
   });
+
+  it('should render auto approve checkbox unchecked by default', () => {
+    render(
+      <PermissionRequestComposer
+        pendingApproval={{ toolName: 'read', toolCallId: 'call-1', serverName: 'yuna-tools' }}
+        onRespond={jest.fn()}
+      />,
+    );
+    expect(screen.getByRole('checkbox', { name: '自动审批' })).not.toBeChecked();
+  });
+
+  it('should call onSessionAutoApproveChange on checkbox toggle', () => {
+    const onSessionAutoApproveChange = jest.fn();
+    render(
+      <PermissionRequestComposer
+        pendingApproval={{ toolName: 'read', toolCallId: 'call-1', serverName: 'yuna-tools' }}
+        onRespond={jest.fn()}
+        onSessionAutoApproveChange={onSessionAutoApproveChange}
+      />,
+    );
+    fireEvent.click(screen.getByRole('checkbox', { name: '自动审批' }));
+    expect(onSessionAutoApproveChange).toHaveBeenCalledWith(true);
+  });
+
+  it('should disable deny button when session auto approve enabled', () => {
+    render(
+      <PermissionRequestComposer
+        pendingApproval={{ toolName: 'read', toolCallId: 'call-1', serverName: 'yuna-tools' }}
+        onRespond={jest.fn()}
+        sessionAutoApprove
+      />,
+    );
+    expect(screen.getByRole('button', { name: /拒绝执行/ })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: '自动审批' })).toBeChecked();
+  });
 });

@@ -3,7 +3,7 @@
 // info 布局对齐 AskUserQuestionComposer 分步问答卡片：卡片容器 + 头部 + 参数内容 + 右下角操作按钮
 
 import React, { useState } from 'react';
-import { Button, Typography } from 'antd';
+import { Button, Checkbox, Typography } from 'antd';
 import styled from 'styled-components';
 
 // info 根容器卡片（背景使用主题卡片色）
@@ -81,6 +81,13 @@ const FooterRow = styled.div`
   gap: 8px;
 `;
 
+// info 自动审批复选框（字号对齐审批卡片小号文案）
+const AutoApproveCheckbox = styled(Checkbox)`
+  margin-right: 4px;
+  font-size: 12px;
+  color: var(--text-secondary, hsl(220 15% 30%));
+`;
+
 // info 待审批工具信息
 export interface PendingApprovalInfo {
   toolName: string;
@@ -98,6 +105,10 @@ interface PermissionRequestComposerProps {
     toolCallId: string,
     action: 'approve' | 'deny',
   ) => Promise<unknown>;
+  // info 会话级自动审批开关状态（受控，状态存于会话级 Hook）
+  sessionAutoApprove?: boolean;
+  // info 切换会话级自动审批开关
+  onSessionAutoApproveChange?: (checked: boolean) => void;
 }
 
 // info 将参数值格式化为可读文本（对象/数组 JSON 序列化）
@@ -117,7 +128,12 @@ function formatArgValue(value: unknown): string {
 
 export const PermissionRequestComposer: React.FC<
   PermissionRequestComposerProps
-> = ({ pendingApproval, onRespond }) => {
+> = ({
+  pendingApproval,
+  onRespond,
+  sessionAutoApprove = false,
+  onSessionAutoApproveChange,
+}) => {
   // info 审批提交中的 loading 状态（防止重复点击）
   const [responding, setResponding] = useState(false);
 
@@ -152,13 +168,22 @@ export const PermissionRequestComposer: React.FC<
         </ArgsList>
       )}
       <FooterRow>
+        {/* info 自动审批开启后拒绝按钮置灰，与"后续默认自动通过"语义保持一致 */}
         <Button
           size="small"
-          disabled={responding}
+          disabled={responding || sessionAutoApprove}
           onClick={() => handleRespond('deny')}
         >
           拒绝执行 ESC
         </Button>
+        {/* info 自动审批复选框：勾选后本次会话后续审批默认自动通过 */}
+        <AutoApproveCheckbox
+          checked={sessionAutoApprove}
+          disabled={responding}
+          onChange={(e) => onSessionAutoApproveChange?.(e.target.checked)}
+        >
+          自动审批
+        </AutoApproveCheckbox>
         <Button
           type="primary"
           size="small"

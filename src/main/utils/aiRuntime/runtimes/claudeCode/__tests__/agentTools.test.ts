@@ -1037,16 +1037,17 @@ describe('H1: core ToolPolicySnapshot class 热更新方法', () => {
   // info update 同时更新 rules 和 permissionMode
   it('update 同时更新 rules 和 permissionMode', () => {
     const snapshot = new CoreToolPolicySnapshot([], 'default');
-    expect(snapshot.resolve('customTool').approval).toBe('prompt');
+    // info 写入黑名单策略：写入工具 prompt，未知工具 auto
+    expect(snapshot.resolve('executeCommand').approval).toBe('prompt');
 
     // info 热更新：添加规则 + 切换权限模式
     snapshot.update({
-      rules: [{ toolName: 'customTool', approval: 'auto' }],
+      rules: [{ toolName: 'executeCommand', approval: 'auto' }],
       permissionMode: 'plan',
     });
 
     // info 规则优先生效
-    expect(snapshot.resolve('customTool').approval).toBe('auto');
+    expect(snapshot.resolve('executeCommand').approval).toBe('auto');
     expect(snapshot.getPermissionMode()).toBe('plan');
   });
 
@@ -1077,11 +1078,12 @@ describe('H1: core ToolPolicySnapshot class 热更新方法', () => {
   // info updateRules 仍可用（向后兼容）
   it('updateRules 仍可用（向后兼容）', () => {
     const snapshot = new CoreToolPolicySnapshot([], 'plan');
-    expect(snapshot.resolve('newTool').approval).toBe('prompt');
+    // info 写入黑名单策略：写入工具 prompt，规则可将其覆盖为 auto
+    expect(snapshot.resolve('executeCommand').approval).toBe('prompt');
 
-    snapshot.updateRules([{ toolName: 'newTool', approval: 'auto' }]);
+    snapshot.updateRules([{ toolName: 'executeCommand', approval: 'auto' }]);
 
-    expect(snapshot.resolve('newTool').approval).toBe('auto');
+    expect(snapshot.resolve('executeCommand').approval).toBe('auto');
   });
 });
 
