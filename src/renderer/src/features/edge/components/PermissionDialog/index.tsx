@@ -189,7 +189,8 @@ export const PermissionDialog = memo<PermissionDialogProps>(
     }
 
     return (
-      <DialogMask>
+      // info data-edge-overlay：浮层遮挡检测标记（原生视图隐藏让位，见 utils/overlayDetector.ts）
+      <DialogMask data-edge-overlay="permission-dialog">
         <DialogPanel>
           <DialogHeader>
             {originLabel(request.requestingOrigin)} 请求{permissionLabel(request.permission)}权限

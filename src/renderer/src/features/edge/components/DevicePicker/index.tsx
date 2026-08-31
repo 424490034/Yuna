@@ -213,7 +213,8 @@ export const DevicePicker = memo<DevicePickerProps>(
     }
 
     return (
-      <PickerMask>
+      // info data-edge-overlay：浮层遮挡检测标记（原生视图隐藏让位，见 utils/overlayDetector.ts）
+      <PickerMask data-edge-overlay="device-picker">
         <PickerPanel>
           <PickerHeader>
             <span>{headerText}</span>

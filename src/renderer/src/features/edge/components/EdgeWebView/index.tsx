@@ -16,6 +16,7 @@ import React, {
 import styled from 'styled-components';
 import { Color } from '../../../../styles/Color';
 import { NewTabRequestData } from '../../types';
+import { OverlayDetector } from '../../utils/overlayDetector';
 import type { CapturedElement } from '../AiSidebar/types';
 import type { DeviceRequestPayload } from '../DevicePicker';
 
@@ -34,6 +35,9 @@ interface EdgeWebViewProps {
 
   /** 右侧让位宽度（px）：书签/历史等浮层打开时占位区域收窄，原生视图同步让位 */
   rightInset?: number;
+
+  /** 顶部让位高度（px）：查找条等顶部悬浮条打开时占位区域下移，原生视图同步让位 */
+  topInset?: number;
 
   /** 标题变更事件 */
   onTitleChange?: (title: string) => void;
@@ -269,9 +273,14 @@ interface ViewBoundsPayload {
 /**
  * WebView 容器（$rightInset 驱动右侧收窄：原生视图经 bounds 上报同步让位）
  */
-const WebViewWrapper = styled.div<{ $isActive: boolean; $rightInset: number }>`
+const WebViewWrapper = styled.div<{
+  $isActive: boolean;
+  $rightInset: number;
+  $topInset: number;
+}>`
   width: calc(100% - ${(props) => props.$rightInset}px);
-  height: 100%;
+  height: calc(100% - ${(props) => props.$topInset}px);
+  margin-top: ${(props) => props.$topInset}px;
   display: ${(props) => (props.$isActive ? 'block' : 'none')};
   position: relative;
 `;
@@ -434,6 +443,7 @@ export const EdgeWebView = memo(
         tabId,
         isActive,
         rightInset = 0,
+        topInset = 0,
         onTitleChange,
         onFaviconChange,
         onLoadingChange,
@@ -514,6 +524,18 @@ export const EdgeWebView = memo(
         null,
       );
 
+      // info DOM 浮层遮挡检测器（激活 tab 才启用；对齐 VS Code BrowserOverlayManager）
+      const overlayDetectorRef = useRef<OverlayDetector | null>(null);
+
+      // info 浮层遮挡导致的隐藏态（区别于 tab 切换的 isActive=false：恢复时需拉截图铺底）
+      const [overlayObscured, setOverlayObscured] = useState(false);
+      // info 遮挡态镜像引用（ResizeObserver 闭包读取最新值，防止遮挡期间容器 resize 误报可见）
+      const overlayObscuredRef = useRef(false);
+      // info 遮挡铺底截图（遮挡瞬间的页面快照，浮层关闭期间原生视图不可见）
+      const [obscuredSnapshot, setObscuredSnapshot] = useState<string | null>(
+        null,
+      );
+
       // info 挂载时拉取主进程占位截图缓存（切回 tab 立即铺底防白屏，对齐 VS Code lastScreenshot 初始化）
       useEffect(() => {
         let cancelled = false;
@@ -584,7 +606,8 @@ export const EdgeWebView = memo(
           };
         }
         const observer = new ResizeObserver(() => {
-          reportViewBounds(true);
+          // info 遮挡期间容器 resize 不上报可见（visible 语义由遮挡 effect 统一管理）
+          reportViewBounds(isActive && !overlayObscuredRef.current);
         });
         observer.observe(container);
         layoutObserverRef.current = observer;
@@ -600,6 +623,67 @@ export const EdgeWebView = memo(
       useEffect(() => {
         reportViewBounds(isActive);
       }, [reportViewBounds, isActive]);
+
+      // info 浮层遮挡链路（对齐 VS Code _refreshOverlayObscured → screenshot → setVisible(false)）：
+      // info 遮挡出现：主进程按 visible:false 隐藏前自动截图留档 → 渲染层拉快照铺底 → 浮层期间的
+      // info 页面像素由截图承担，DOM 浮层（权限弹窗/书签浮框/地址栏候选）不再被原生视图盖住
+      // info 遮挡消失：上报可见恢复原生视图 → 延迟清快照（保留一帧防闪烁）
+      useEffect(() => {
+        if (!isActive) {
+          // info 非激活 tab 不参与检测（浮层只可能遮挡当前激活视图）
+          return;
+        }
+        const detector = new OverlayDetector();
+        overlayDetectorRef.current = detector;
+        const detach = detector.onDidChange((obscured) => {
+          // info 同步镜像引用（ResizeObserver 闭包读取；先于 setState 保证当次 resize 读到新值）
+          overlayObscuredRef.current = obscured;
+          setOverlayObscured(obscured);
+          if (obscured) {
+            // info 拉取主进程隐藏前留档的快照（applyBounds 隐藏路径已完成截图）
+            const pull = () => {
+              void window.electron?.ipcRenderer
+                .invokeMessage('edge:view-op', [
+                  tabId,
+                  'getPlaceholderScreenshot',
+                ])
+                .then((dataUrl: unknown) => {
+                  if (typeof dataUrl === 'string' && dataUrl) {
+                    setObscuredSnapshot(dataUrl);
+                  }
+                })
+                .catch(() => {
+                  // info 视图未就绪时静默跳过（浮层自身已可见，仅缺铺底）
+                });
+            };
+            // info 主进程隐藏是异步链（bounds IPC → capturePage await → setVisible），
+            // info 立即拉取可能早于截图完成，延迟重试两次确保拿到留档
+            window.setTimeout(pull, 80);
+            window.setTimeout(pull, 300);
+          } else {
+            // info 恢复可见后延迟清快照（等原生视图绘制完成，防闪烁）
+            window.setTimeout(() => setObscuredSnapshot(null), 150);
+          }
+        });
+        const container = webviewContainerRef.current;
+        if (container) {
+          detector.attach(container);
+        }
+        return () => {
+          detach();
+          detector.destroy();
+          overlayDetectorRef.current = null;
+        };
+      }, [isActive, tabId]);
+
+      // info 遮挡出现/消失时同步视图可见态（独立 effect：与 bounds 上报解耦，避免重抖动）
+      useEffect(() => {
+        if (!isActive) {
+          return;
+        }
+        // info visible 语义：isActive 且未被浮层遮挡；主进程隐藏路径自动截图留档
+        reportViewBounds(isActive && !overlayObscured);
+      }, [isActive, overlayObscured, reportViewBounds]);
 
       // info 卸载时通知主进程销毁原生视图（渲染层关 tab / 页面切换场景）
       useEffect(() => {
@@ -1058,11 +1142,16 @@ export const EdgeWebView = memo(
       const isWelcomePage = !currentUrlRef.current;
 
       return (
-        <WebViewWrapper $isActive={isActive} $rightInset={rightInset}>
+        <WebViewWrapper
+          $isActive={isActive}
+          $rightInset={rightInset}
+          $topInset={topInset}
+        >
           <div ref={webviewContainerRef} className="w-full h-full" />
+          {/* info 铺底层：tab 切换占位与浮层遮挡快照共用（遮挡快照优先，原生视图隐藏期间承担页面像素） */}
           <PlaceholderLayer
             $visible={isActive}
-            $image={placeholderImage ?? ''}
+            $image={(obscuredSnapshot ?? placeholderImage) ?? ''}
           />
           {isWelcomePage && isActive ? (
             <WelcomeLayer>

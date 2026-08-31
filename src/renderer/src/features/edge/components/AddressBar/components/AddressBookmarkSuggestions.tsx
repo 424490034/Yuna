@@ -159,7 +159,8 @@ export const AddressBookmarkSuggestions = memo<AddressBookmarkSuggestionsProps>(
     );
 
     return (
-      <SuggestionPanel role="listbox">
+      // info data-edge-overlay：浮层遮挡检测标记（原生视图隐藏让位，见 utils/overlayDetector.ts）
+      <SuggestionPanel role="listbox" data-edge-overlay="address-suggestions">
         {bookmarks.map((bookmark, index) => (
           <SuggestionItem
             $active={activeIndex === index}

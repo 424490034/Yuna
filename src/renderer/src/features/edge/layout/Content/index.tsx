@@ -1118,6 +1118,7 @@ export const Content = memo<ContentProps>(
                   url={tab.url}
                   isActive={tab.id === activeTabId}
                   rightInset={webviewRightInset}
+                  topInset={isFindBarOpen ? 44 : 0}
                   onTitleChange={handleTitleChange(tab.id)}
                   onFaviconChange={handleFaviconChange(tab.id)}
                   onLoadingChange={handleLoadingChange(tab.id)}
@@ -1234,6 +1235,7 @@ export const Content = memo<ContentProps>(
                 url={tab.url}
                 isActive={tab.id === activeTabId}
                 rightInset={webviewRightInset}
+                topInset={isFindBarOpen ? 44 : 0}
                 onTitleChange={handleTitleChange(tab.id)}
                 onFaviconChange={handleFaviconChange(tab.id)}
                 onLoadingChange={handleLoadingChange(tab.id)}

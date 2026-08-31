@@ -143,7 +143,11 @@ export const BookmarkPopover = memo<BookmarkPopoverProps>(
     }
 
     return (
-      <Popover onClick={(event) => event.stopPropagation()}>
+      // info data-edge-overlay：浮层遮挡检测标记（原生视图隐藏让位，见 utils/overlayDetector.ts）
+      <Popover
+        data-edge-overlay="bookmark-popover"
+        onClick={(event) => event.stopPropagation()}
+      >
         <PopoverHeader>
           <PopoverTitle>{bookmarkedNode ? '编辑书签' : '添加书签'}</PopoverTitle>
           <Button onClick={onClose} size="small" type="text">
