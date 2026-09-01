@@ -269,4 +269,21 @@ describe('appendSiblingAssistant', () => {
     expect(active[1].content).toContain('part 1');
     expect(active[1].content).toContain('part 2');
   });
+
+  // info Full 变体：会话历史加载同样只取活跃路径（含 id/parts 完整结构）
+  it('getActiveBranchMessagesFull 过滤停用行', async () => {
+    const { manager, backend, topicId } = await setup();
+    const anchor = await createMessage(backend, topicId, { role: 'user', content: 'q1' });
+    await createMessage(backend, topicId, { role: 'assistant', content: 'old', parentId: anchor.id });
+    const assistantId = await manager.appendSiblingAssistant(topicId, anchor.id, 'pending');
+    await backend.updateMessage(assistantId as string, { content: 'new', status: 'complete' });
+
+    const full = await manager.getActiveBranchMessagesFull(topicId);
+    const contents = full.map((m) => m.content);
+    expect(contents).toContain('q1');
+    expect(contents).toContain('new');
+    expect(contents).not.toContain('old');
+    // info 完整结构：含 id/parts 字段
+    expect(full[0].id).toBeDefined();
+  });
 });

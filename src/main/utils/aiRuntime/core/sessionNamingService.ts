@@ -62,8 +62,8 @@ export async function maybeRenameFromSummary(params: {
     return;
   }
 
-  // info 取最近若干条消息作为命名素材
-  const messages = await sessionManager.getMessages(conversationId);
+  // info 取最近若干条消息作为命名素材（仅活跃分支路径，停用分支回复不参与命名）
+  const messages = await sessionManager.getActiveBranchMessages(conversationId);
   if (messages.length === 0) {
     return;
   }

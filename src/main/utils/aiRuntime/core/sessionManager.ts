@@ -283,16 +283,21 @@ export class SessionManager {
     return assistantId;
   }
 
+  // info 读取活跃分支路径上的原始行（含 id/parts 等完整结构）
+  private async getActiveRows(conversationId: string): Promise<PersistentMessage[]> {
+    if (!this.backend) return [];
+    const messages = await this.backend.listMessages(conversationId);
+    return messages.filter(
+      (m) => m.isActiveBranch === undefined || m.isActiveBranch === 1,
+    );
+  }
+
   // info 读取活跃分支路径上的消息（对齐 cherry-studio activeNode 语义）
   // info isActiveBranch=1（或历史数据缺省 undefined）的行构成 root→当前叶子路径；
   // info 被新分支停用的旧行（0）不进入上下文，避免重新生成的旧回复污染模型输入
   // info 连续 assistant 行合并为一条（审批续轮不再写入合成 user 行，拼接后对所有 provider 兼容）
   async getActiveBranchMessages(conversationId: string): Promise<ModelMessage[]> {
-    if (!this.backend) return [];
-    const messages = await this.backend.listMessages(conversationId);
-    const active = messages.filter(
-      (m) => m.isActiveBranch === undefined || m.isActiveBranch === 1,
-    );
+    const active = await this.getActiveRows(conversationId);
     const merged: ModelMessage[] = [];
     for (const m of active) {
       const last = merged[merged.length - 1];
@@ -303,6 +308,11 @@ export class SessionManager {
       merged.push({ role: m.role, content: m.content } as ModelMessage);
     }
     return merged;
+  }
+
+  // info 活跃分支的完整消息列表（含 id/parts 等结构，供前端历史加载）
+  async getActiveBranchMessagesFull(conversationId: string): Promise<PersistentMessage[]> {
+    return this.getActiveRows(conversationId);
   }
 
   // info 更新消息内容（流式完成后回填完整回复）
@@ -424,7 +434,8 @@ export class SessionManager {
     summarizer: (messages: ModelMessage[]) => Promise<string>,
     keepRecentPairs: number = 2,
   ): Promise<{ compactedCount: number; summaryLength: number } | undefined> {
-    const messages = await this.getMessages(conversationId);
+    // info 基于活跃分支路径压缩（停用分支行不参与，保留段选择不错位）
+    const messages = await this.getActiveBranchMessages(conversationId);
     if (messages.length === 0) return undefined;
 
     const totalMessages = messages.length;

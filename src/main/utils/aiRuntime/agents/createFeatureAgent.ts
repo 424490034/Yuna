@@ -742,8 +742,9 @@ export function createFeatureAgent(
             // info 方案 A：异步触发对话摘要压缩（compact）
             const compactThreshold =
               (sessionConfig?.maxTurns ?? DEFAULT_SESSION_TURNS) * 2;
+            // info 压缩触发计数基于活跃分支路径（停用分支行不参与）
             const currentMessages =
-              await sessionManager.getMessages(conversationId);
+              await sessionManager.getActiveBranchMessages(conversationId);
             if (currentMessages && currentMessages.length >= compactThreshold) {
               aiLogger.info(
                 `[${featureType}] 触发异步 compact: messages=${currentMessages.length}, ` +
@@ -924,10 +925,12 @@ export function createFeatureAgent(
     },
 
     // info 获取完整 PersistentMessage 列表（含 parts/id/metadata），用于前端历史消息加载
+    // info 仅返回活跃分支路径（切会话不加载被重新生成停用的旧分支行）
     async getSessionMessages(
       conversationId: string,
     ): Promise<PersistentMessage[] | null> {
-      const messages = await sessionManager.getMessagesFull(conversationId);
+      const messages =
+        await sessionManager.getActiveBranchMessagesFull(conversationId);
       return messages.length > 0 ? messages : null;
     },
 
