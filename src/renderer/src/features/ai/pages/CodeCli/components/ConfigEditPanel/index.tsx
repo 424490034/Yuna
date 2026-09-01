@@ -12,7 +12,15 @@ import { Modal } from '../../../../../../components/Modal';
 import { RawConfigEditor } from '../RawConfigEditor';
 import { ToolFields } from '../ToolFields';
 import { ClaudeRoleModelFields } from '../ClaudeRoleModelFields';
-import { ConfigEditor, FieldLabel, ForeignAlertWrap, FormSection, LockedFields, ModeHeader, StyledSelect } from './styles';
+import {
+  ConfigEditor,
+  FieldLabel,
+  ForeignAlertWrap,
+  FormSection,
+  LockedFields,
+  ModeHeader,
+  StyledSelect,
+} from './styles';
 import type { ClaudeModelMode, ConfigEditPanelProps } from './types';
 import { parseRawConfig } from './utils';
 
@@ -40,7 +48,8 @@ export function ConfigEditPanel({
   // info 选中的模型 id
   const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
   // info Claude 模型模式（common 主模型 / detailed 角色模型；初始按已有配置是否含角色模型判定）
-  const [claudeModelMode, setClaudeModelMode] = useState<ClaudeModelMode>('common');
+  const [claudeModelMode, setClaudeModelMode] =
+    useState<ClaudeModelMode>('common');
   // info 工具参数配置对象（可视化表单 + raw JSON 视图双向同步的单一数据源）
   const [config, setConfig] = useState<Record<string, unknown>>({});
   // info raw 参数 JSON 文本（可视化表单变更时同步刷新）
@@ -60,7 +69,9 @@ export function ConfigEditPanel({
     if (!open || !provider) return;
     const initial = providerConfig?.config ?? {};
     setSelectedModelId(providerConfig?.modelId ?? null);
-    setClaudeModelMode(isClaudeTool && hasClaudeDetailedModels(initial) ? 'detailed' : 'common');
+    setClaudeModelMode(
+      isClaudeTool && hasClaudeDetailedModels(initial) ? 'detailed' : 'common',
+    );
     setConfig(initial);
     setRawConfig(JSON.stringify(initial, null, 2));
     setConfigError('');
@@ -113,7 +124,9 @@ export function ConfigEditPanel({
     setSubmitting(true);
     try {
       // info common 模式提交剥离角色模型 env 键，保持配置文件主模型语义
-      const nextConfig = isDetailed ? parsed : stripClaudeDetailedModels(parsed);
+      const nextConfig = isDetailed
+        ? parsed
+        : stripClaudeDetailedModels(parsed);
       // info 选中模型的元数据（模型目录透传，供后端写入 modelLabel/contextWindow/reasoning）
       const modelMeta = isDetailed
         ? undefined
@@ -152,7 +165,12 @@ export function ConfigEditPanel({
         <Button key="cancel" onClick={onClose} disabled={submitting}>
           取消
         </Button>,
-        <Button key="save" type="primary" onClick={handleSubmit} loading={submitting}>
+        <Button
+          key="save"
+          type="primary"
+          onClick={handleSubmit}
+          loading={submitting}
+        >
           保存
         </Button>,
       ]}
@@ -214,10 +232,18 @@ export function ConfigEditPanel({
           )}
           {foreignLocked ? (
             <LockedFields aria-disabled="true">
-              <ToolFields cliTool={cliTool} config={config} onChange={handleToolFieldsChange} />
+              <ToolFields
+                cliTool={cliTool}
+                config={config}
+                onChange={handleToolFieldsChange}
+              />
             </LockedFields>
           ) : (
-            <ToolFields cliTool={cliTool} config={config} onChange={handleToolFieldsChange} />
+            <ToolFields
+              cliTool={cliTool}
+              config={config}
+              onChange={handleToolFieldsChange}
+            />
           )}
         </FormSection>
       )}
@@ -233,7 +259,11 @@ export function ConfigEditPanel({
       </FormSection>
       {/* info raw 多文件编辑入口（仅文件配置类工具；DSH 等托管服务无受管配置文件） */}
       {isFileConfiguredCli(cliTool) && (
-        <Button size="small" icon={<FileTextOutlined />} onClick={() => setRawEditorOpen(true)}>
+        <Button
+          size="small"
+          icon={<FileTextOutlined />}
+          onClick={() => setRawEditorOpen(true)}
+        >
           编辑配置文件
         </Button>
       )}

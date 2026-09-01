@@ -64,14 +64,15 @@ export function CodeCliPanel() {
   } = useCliPanel();
 
   // info 连接对账（磁盘配置 vs 面板所选，不一致驱动顶部警示条）
-  const { mismatch: connectionMismatch, refresh: auditRefresh } = useCliConnectionAudit(
-    selectedCliTool,
-    currentProviderId,
-  );
+  const { mismatch: connectionMismatch, refresh: auditRefresh } =
+    useCliConnectionAudit(selectedCliTool, currentProviderId);
 
   // info Claude own-login 登录探测（仅 claude-code 工具且列表含 own-login 条目时启用）
   const hasOwnLoginEntry = useMemo(
-    () => supportedProviders.some((provider) => provider.id === CLI_OWN_LOGIN_PROVIDER_ID),
+    () =>
+      supportedProviders.some(
+        (provider) => provider.id === CLI_OWN_LOGIN_PROVIDER_ID,
+      ),
     [supportedProviders],
   );
   const { loggedIn: claudeLoginStatus } = useCheckClaudeLogin(
@@ -100,7 +101,8 @@ export function CodeCliPanel() {
     () =>
       supportedProviders.filter(
         (provider) =>
-          provider.id !== CLI_OWN_LOGIN_PROVIDER_ID && provider.id !== CLI_API_GATEWAY_PROVIDER_ID,
+          provider.id !== CLI_OWN_LOGIN_PROVIDER_ID &&
+          provider.id !== CLI_API_GATEWAY_PROVIDER_ID,
       ),
     [supportedProviders],
   );
@@ -118,7 +120,13 @@ export function CodeCliPanel() {
       />
       <CodeCliContentPanel
         selectedCliTool={selectedCliTool}
-        activeMeta={activeMeta ?? { id: selectedCliTool, label: selectedCliTool, icon: null }}
+        activeMeta={
+          activeMeta ?? {
+            id: selectedCliTool,
+            label: selectedCliTool,
+            icon: null,
+          }
+        }
         versionStatus={
           statuses[selectedCliTool] ?? {
             installed: false,
@@ -157,13 +165,17 @@ export function CodeCliPanel() {
         toolName={activeMeta?.label ?? selectedCliTool}
         cliTool={selectedCliTool}
         provider={editingProvider}
-        providerConfig={editingProvider ? providerConfigs[editingProvider.id] : undefined}
+        providerConfig={
+          editingProvider ? providerConfigs[editingProvider.id] : undefined
+        }
         models={models}
         modelFilter={makeModelFilter}
         isModelsLoading={modelsLoading}
         onSubmit={handleConfigSaved}
         // info foreign 模式：编辑的是当前供应商且磁盘配置与面板不一致时锁定工具参数
-        foreignLocked={!!connectionMismatch && editingProvider?.id === currentProviderId}
+        foreignLocked={
+          !!connectionMismatch && editingProvider?.id === currentProviderId
+        }
       />
       <GatewayConfigModal
         open={gatewayConfigOpen}

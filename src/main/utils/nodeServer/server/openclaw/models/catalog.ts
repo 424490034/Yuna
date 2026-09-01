@@ -109,19 +109,44 @@ async function buildLocalCatalog(): Promise<ModelCatalogItem[]> {
   }
 }
 
+/* 合并本地账户目录与网关目录（本地优先：provider 与前端账户 id 对齐；网关按 id 补充能力信息与额外模型） */
+function mergeCatalogs(
+  localItems: ModelCatalogItem[],
+  gatewayItems: ModelCatalogItem[],
+): ModelCatalogItem[] {
+  const byId = new Map<string, ModelCatalogItem>();
+  for (const item of localItems) {
+    byId.set(item.id, { ...item });
+  }
+  for (const item of gatewayItems) {
+    const existing = byId.get(item.id);
+    if (!existing) {
+      byId.set(item.id, { ...item });
+    } else {
+      /* 本地项保留 provider（账户对齐），网关项补齐缺失的能力字段 */
+      byId.set(item.id, { ...existing, ...item, id: existing.id, provider: existing.provider });
+    }
+  }
+  return Array.from(byId.values());
+}
+
 /* 获取模型目录 */
 export default async function ({ requestBody }: LogicFuncProps<ModelsCatalogResponse, ModelsCatalogRequest>) {
   const manager = getGatewayManager();
-  /* Gateway 未连接时回退到本地构建模型目录，避免模型下拉为空 */
+
+  /* 本地账户目录始终作为结果基础（provider = 账户 id，与前端账户对齐，保证配置弹框模型下拉可用） */
+  const localItems = await buildLocalCatalog();
+
+  /* Gateway 未连接时直接返回本地目录 */
   if (!manager.isConnected()) {
-    return { result: await buildLocalCatalog() };
+    return { result: localItems };
   }
 
-  /* 优先尝试 models.catalog，不支持时回退到 models.list */
+  /* 网关已连接：优先尝试 models.catalog，不支持时回退到 models.list，再与本地目录合并 */
+  let gatewayItems: ModelCatalogItem[] = [];
   try {
     const result = await manager.rpc('models.catalog', requestBody.body, 8000);
-    const items = Array.isArray(result) ? result : [];
-    return { result: normalizeCatalogItems(items) };
+    gatewayItems = normalizeCatalogItems(Array.isArray(result) ? result : []);
   } catch (err) {
     const errorMsg = String(err);
     /* Gateway 不支持 models.catalog 方法时，回退到 models.list */
@@ -130,14 +155,13 @@ export default async function ({ requestBody }: LogicFuncProps<ModelsCatalogResp
         const fallbackResult = await manager.rpc('models.list', requestBody.body, 8000) as Record<string, unknown>;
         /* models.list 返回 { models: [...] } 格式，需要提取 models 数组 */
         const models = (Array.isArray(fallbackResult?.models) ? fallbackResult.models : fallbackResult) as unknown[];
-        const items = Array.isArray(models) ? models : [];
-        return { result: normalizeCatalogItems(items) };
+        gatewayItems = normalizeCatalogItems(Array.isArray(models) ? models : []);
       } catch {
-        /* 回退也失败则返回空列表 */
-        return { result: [] };
+        /* 回退也失败则仅保留本地目录 */
       }
     }
-    /* 其他错误返回空列表 */
-    return { result: [], error: errorMsg };
+    /* 其他错误仅保留本地目录 */
   }
+
+  return { result: mergeCatalogs(localItems, gatewayItems) };
 }

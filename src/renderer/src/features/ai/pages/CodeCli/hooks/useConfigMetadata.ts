@@ -4,9 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useModelsCatalog } from '../../../../openclaw/apis/model';
 import type { ModelCatalogItem } from '../../../../openclaw/apis/model';
 import type { ProviderAccount } from '../../../../openclaw/lib/providers';
-import type {
-  CliProviderConfig,
-} from '../../../../../../../shared/types/codeCli';
+import type { CliProviderConfig } from '../../../../../../../shared/types/codeCli';
 import { CLI_API_GATEWAY_PROVIDER_ID } from '../../../../../../../shared/types/codeCli';
 import { CLI_TOOL_PROVIDER_MAP } from '../constants/cliTools';
 
@@ -26,7 +24,14 @@ interface CodeCliModelMeta {
 }
 
 // info 非对话模型类型（不作为 CLI 启动模型）
-const NON_CHAT_MODEL_TYPES = new Set(['embedding', 'rerank', 't2i', 'image', 'audio', 'video']);
+const NON_CHAT_MODEL_TYPES = new Set([
+  'embedding',
+  'rerank',
+  't2i',
+  'image',
+  'audio',
+  'video',
+]);
 
 // info OAuth 登录型账户（device/browser 流）：无 API Key 可注入，CLI 场景排除（对齐原版 isLoginBasedProvider，引导 own-login/网关）
 const isOAuthAccount = (p: ProviderAccount): boolean =>
@@ -70,7 +75,10 @@ export function useConfigMetadata(selectedCliTool: string) {
   );
 
   // info 按模型 id 索引，供展示名称解析
-  const modelById = useMemo(() => new Map(models.map((model) => [model.id, model])), [models]);
+  const modelById = useMemo(
+    () => new Map(models.map((model) => [model.id, model])),
+    [models],
+  );
 
   // info 过滤出当前 CLI 工具支持的供应商（协议匹配 + enabled + 排除 OAuth 登录型账户）
   const filterProviders = useCallback(
