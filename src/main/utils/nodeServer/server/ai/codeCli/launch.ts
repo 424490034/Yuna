@@ -76,6 +76,12 @@ export async function launchToolHandler({
   // info 判定来源：系统 PATH 命中时不注入平台隔离 env（对齐原版 availability.source=system 语义）
   // info ensureToolInstalled 已按托管优先判定 source（双装时托管版优先），此处直接复用不重复探测
   const isSystemInstall = installCheck.source === 'system';
+  // info 系统安装：用探测到的绝对路径启动（npm 全局安装产物为 .cmd/.bat shim，裸名启动会因
+  // info cmd 对显式扩展名不做 PATHEXT 回退而报 not recognized）；managed 安装保持裸名走 mise shims
+  const baseInput: LaunchToolInput =
+    isSystemInstall && installCheck.systemPath
+      ? { ...input, executable: installCheck.systemPath }
+      : input;
   // info 登录流模式：CLI 自身登录态流程，不注入 provider/凭据（不透传用户 parameters，防注入）
   if (input.loginFlow) {
     // info 登录参数按工具区分：copilot 的登录是子命令（copilot login），
@@ -84,7 +90,7 @@ export async function launchToolHandler({
       input.toolId === CodeCli.GITHUB_COPILOT_CLI ? 'login' : '/login';
     return {
       data: await launchTool(
-        { ...input, parameters: loginParam, providerId: undefined, modelId: undefined },
+        { ...baseInput, parameters: loginParam, providerId: undefined, modelId: undefined },
         buildLaunchEnv(preset ?? null, null, undefined),
         { isSystemInstall },
       ),
@@ -183,7 +189,7 @@ export async function launchToolHandler({
         gatewayRuntime,
       });
       const launchInput: LaunchToolInput = {
-        ...input,
+        ...baseInput,
         modelId: launchConfig.model,
         geminiDir: launchConfig.geminiDir,
       };
@@ -205,10 +211,10 @@ export async function launchToolHandler({
   // info 网关模式：modelId 以地址格式传入（与配置文件/启动 --model 一致）
   const launchInput: LaunchToolInput =
     input.gateway && launchResolved?.model
-      ? { ...input, modelId: launchResolved.model }
+      ? { ...baseInput, modelId: launchResolved.model }
       : rawModelId
-        ? { ...input, modelId: rawModelId }
-        : input;
+        ? { ...baseInput, modelId: rawModelId }
+        : baseInput;
   return {
     data: await launchTool(
       launchInput,

@@ -310,7 +310,17 @@ describe('resolveProviderHandler', () => {
     mocked.getApiKey.mockResolvedValue('sk-test');
     const result = await resolveProviderHandler(makeRequest({ providerId: 'p1' }));
     // info apiKey 脱敏（保留前 4 后 4 位，短 key 全掩码），完整密钥不随 HTTP 下发
-    expect(result.data).toEqual({ apiKey: '****', baseUrl: 'https://x', model: 'm1', providerName: 'Provider1' });
+    // info 契约含 ResolvedProviderConfig 可选字段：账户未配置 apiProtocol/headers 时透传 undefined，
+    // info fallbackModels 兜底空数组（OpenCode/Pi 多模型展开依据）
+    expect(result.data).toEqual({
+      apiKey: '****',
+      baseUrl: 'https://x',
+      model: 'm1',
+      providerName: 'Provider1',
+      apiProtocol: undefined,
+      headers: undefined,
+      fallbackModels: [],
+    });
   });
 
   it('非法 providerId 返回 null 不抛出', async () => {
@@ -686,6 +696,55 @@ describe('launchToolHandler', () => {
       expect.any(Object),
       { isSystemInstall: true },
     );
+  });
+
+  it('系统安装启动 executable 覆盖为探测绝对路径（npm .cmd shim 兼容）', async () => {
+    mockBinaryPreferenceStore.getToolStates.mockResolvedValue({ 'claude-code': { providers: { p1: {} }, current: 'p1', installStatus: 'installed-system' } });
+    // info 纯系统安装：npm 全局安装产物为 .cmd shim，启动须用探测绝对路径而非裸名强制补 .exe
+    mockedBinary.getInstalledVersion.mockResolvedValue(null);
+    mocked.probeSystemExecutable.mockResolvedValue('C:\\Users\\me\\AppData\\Roaming\\npm\\claude.cmd');
+    mocked.launchTool.mockResolvedValue({ success: true });
+    mockResolvedProvider();
+    const input = { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'CMD' };
+    const result = await launchToolHandler(makeRequest(input));
+    expect(result.data.success).toBe(true);
+    expect(mocked.launchTool).toHaveBeenCalledWith(
+      expect.objectContaining({ executable: 'C:\\Users\\me\\AppData\\Roaming\\npm\\claude.cmd' }),
+      expect.any(Object),
+      { isSystemInstall: true },
+    );
+  });
+
+  it('系统安装 loginFlow 启动 executable 同样覆盖为探测绝对路径', async () => {
+    mockBinaryPreferenceStore.getToolStates.mockResolvedValue({ 'claude-code': { providers: {}, current: null, installStatus: 'installed-system' } });
+    mockedBinary.getInstalledVersion.mockResolvedValue(null);
+    mocked.probeSystemExecutable.mockResolvedValue('C:\\Users\\me\\AppData\\Roaming\\npm\\claude.cmd');
+    mocked.launchTool.mockResolvedValue({ success: true });
+    const input = { toolId: 'claude-code', executable: 'claude', directory: '/work', terminal: 'CMD', loginFlow: true };
+    const result = await launchToolHandler(makeRequest(input));
+    expect(result.data.success).toBe(true);
+    expect(mocked.launchTool).toHaveBeenCalledWith(
+      expect.objectContaining({
+        executable: 'C:\\Users\\me\\AppData\\Roaming\\npm\\claude.cmd',
+        parameters: '/login',
+      }),
+      expect.any(Object),
+      { isSystemInstall: true },
+    );
+  });
+
+  it('系统安装 antigravity 启动 executable 同样覆盖为探测绝对路径', async () => {
+    mockBinaryPreferenceStore.getToolStates.mockResolvedValue({ 'antigravity-cli': { providers: { p1: {} }, current: 'p1', installStatus: 'installed-system' } });
+    mockedBinary.getInstalledVersion.mockResolvedValue(null);
+    mocked.probeSystemExecutable.mockResolvedValue('C:\\Users\\me\\AppData\\Roaming\\npm\\agy.cmd');
+    mocked.launchTool.mockResolvedValue({ success: true });
+    mockResolvedProvider();
+    const input = { toolId: 'antigravity-cli', executable: 'agy', directory: '/work', terminal: 'CMD', providerId: 'p1', modelId: 'gemini-2.5-flash' };
+    const result = await launchToolHandler(makeRequest(input));
+    expect(result.data.success).toBe(true);
+    const [launchInput] = mocked.launchTool.mock.calls[0];
+    expect(launchInput.executable).toBe('C:\\Users\\me\\AppData\\Roaming\\npm\\agy.cmd');
+    expect(launchInput.geminiDir).toBeTruthy();
   });
 
   it('系统 PATH 已有安装时 loginFlow 同样透传 isSystemInstall=true', async () => {

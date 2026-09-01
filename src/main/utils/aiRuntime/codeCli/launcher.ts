@@ -66,17 +66,22 @@ function isShellSafeParameters(value: string): boolean {
   return SAFE_PARAMETERS.test(value);
 }
 
-/** 组装 CLI 基础命令（win32 用 call + %% 转义，POSIX 单引号包裹 + 参数白名单校验） */
+/** 组装 CLI 基础命令（win32 裸名补 .exe + %% 转义，POSIX 单引号包裹 + 参数白名单校验） */
 function buildBaseCommand(
   input: LaunchToolInput,
   platform: NodeJS.Platform,
 ): string {
   const params = (input.parameters ?? '').trim();
   if (platform === 'win32') {
-    // info mise 生成的 shim 为 .exe（claude.exe 等），不再强制 .cmd
-    const executable = input.executable.toLowerCase().endsWith('.exe')
-      ? input.executable
-      : `${input.executable}.exe`;
+    // info 系统安装启动为探测绝对路径（可能是 npm 的 .cmd/.bat shim），路径形态原样使用；
+    // info 仅裸名（托管安装 mise shim 为 .exe）补 .exe：cmd 对带显式扩展名的命令不再按
+    // info PATHEXT 回退尝试其他扩展名，强制补 .exe 会使 .cmd shim 报 not recognized
+    const isPathLike = /[\\/]/.test(input.executable);
+    const lowerExecutable = input.executable.toLowerCase();
+    const executable =
+      !isPathLike && !lowerExecutable.endsWith('.exe')
+        ? `${input.executable}.exe`
+        : input.executable;
     const exeEscaped = executable.replace(/%/g, '%%');
     const paramsEscaped = params ? escapeBatchText(params) : '';
     return `call "${exeEscaped}"${paramsEscaped ? ` ${paramsEscaped}` : ''}`;

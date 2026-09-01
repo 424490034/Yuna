@@ -362,13 +362,20 @@ export async function detectToolSource(
 
 // info 懒安装前置校验：启动前探测磁盘可执行文件，未装则自动安装（磁盘是事实源）
 // info 返回 source 标注命中来源：托管安装（隔离目录/自动安装）为 managed，系统 PATH 命中为 system
-// info 优先级对齐原版 availability.source 语义：托管安装优先于系统 PATH（双装时启动托管版）
+// info 命中 system 时同步返回 systemPath（系统可执行文件绝对路径），供启动侧直接按绝对路径拉起：
+// info npm 全局安装的系统 CLI 产物为 .cmd/.bat shim，按裸名强制补 .exe 会因扩展名不匹配无法解析
+// info 优先级：托管安装优先于系统 PATH（双装时启动托管版）
 // info 严格 null 视为未装触发安装；探测异常（undefined/throw）时按 store 状态兜底，installed 不阻塞、其余触发安装
 // info name 通用化：preset 传 preset.id + preset.executable；自定义工具传 customDef.name（executable fallback = name）
 export async function ensureToolInstalled(
   name: string,
   executable?: string,
-): Promise<{ ok: boolean; message?: string; source: 'managed' | 'system' }> {
+): Promise<{
+  ok: boolean;
+  message?: string;
+  source: 'managed' | 'system';
+  systemPath?: string;
+}> {
   let version: string | null | undefined;
   try {
     // info 版本判断改用 BinaryManager.getInstalledVersion：内部走 mise ls --json 实时事实查询，
@@ -384,11 +391,11 @@ export async function ensureToolInstalled(
     if (states[name]?.installStatus === 'installed')
       return { ok: true, source: 'managed' };
   }
-  // info 未装：系统 PATH 已有安装时放行并回填来源（避免启动前再装一份，对齐原版 External-satisfied no-op）
+  // info 未装：系统 PATH 已有安装时放行并回填来源与绝对路径，避免启动前再装一份（External-satisfied no-op）
   const sysPath = await probeSystemExecutable(executable ?? name);
   if (sysPath) {
     await saveInstallStatus(name, 'installed-system');
-    return { ok: true, source: 'system' };
+    return { ok: true, source: 'system', systemPath: sysPath };
   }
   // info 未装：走既有安装编排（互斥锁 + 状态机），产物为托管安装
   const result = await runPackageInstall(name, 'installing');

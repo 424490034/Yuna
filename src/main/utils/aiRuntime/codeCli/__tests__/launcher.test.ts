@@ -366,6 +366,41 @@ describe('launchTool', () => {
     }
   });
 
+  it('win32 系统安装绝对路径（.cmd shim）原样使用，不强制补 .exe', async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      const cmdPath = 'C:\\Users\\me\\AppData\\Roaming\\npm\\opencode.cmd';
+      await launchTool(
+        { toolId: 'opencode', executable: cmdPath, directory: 'D:\\work', terminal: 'CMD' },
+        { PATH: 'C:\\Windows' },
+        { isSystemInstall: true }
+      );
+      const content = String(mockWriteFileSync.mock.calls[0][1]);
+      // info cmd 对带显式扩展名的命令不做 PATHEXT 回退，路径必须原样保留（npm 全局 shim 为 .cmd）
+      expect(content).toContain(`call "${cmdPath}"`);
+      expect(content).not.toContain('opencode.cmd.exe');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
+  it('win32 裸名仍强制补 .exe（托管 mise shim 形态不回归）', async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      await launchTool(
+        { toolId: 'claude-code', executable: 'claude', directory: 'D:\\work', terminal: 'CMD' },
+        { PATH: 'C:\\Windows' }
+      );
+      const content = String(mockWriteFileSync.mock.calls[0][1]);
+      expect(content).toContain('call "claude.exe"');
+      expect(content).not.toContain('claude.exe.exe');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
   it('POSIX 托管安装终端脚本先 unset ambient MISE_* 再 export 注入值（clearAmbientMise）', async () => {
     const originalPlatform = process.platform;
     Object.defineProperty(process, 'platform', { value: 'linux' });
