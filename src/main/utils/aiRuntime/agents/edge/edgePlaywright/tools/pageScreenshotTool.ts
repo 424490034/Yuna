@@ -49,6 +49,8 @@ export function createPageScreenshotTool(deps: EdgeBrowserToolDeps): AnyAgentToo
       '对当前页面或指定元素截图，返回 JPEG 图片的 Base64 数据。' +
       '传入 ref/selector 时截取该元素区域，否则截取视口。用于确认页面视觉与元素布局。',
     parameters: pageScreenshotSchema,
+    // info 只读观察类工具：explore 模式免审批
+    readOnly: true,
     execute: async (params) => {
       const conversationId = deps.getConversationId();
       const viewId = deps.getActiveViewId();

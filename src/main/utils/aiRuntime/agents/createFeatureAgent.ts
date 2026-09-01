@@ -343,8 +343,23 @@ export function createFeatureAgent(
             // info 使问答模式主流程（App/Terminal/Desktop/Wallpaper）也能获得子智能体委派能力
             const featureKey = params.terminalKey;
             const rawTools = getFeatureTools(featureKey, mode);
+            // info permissionMode 三档免审批透传（refactor-edge-agent-shared-base）
+            // info 仅 auto/explore 生效，ask/未设置传 undefined，行为与迁移前一致
+            const featurePermissionMode = (
+              params as unknown as { permissionMode?: string }
+            ).permissionMode;
+            const effectivePermissionMode =
+              featurePermissionMode === 'auto' ||
+              featurePermissionMode === 'explore'
+                ? featurePermissionMode
+                : undefined;
+
             const tools = createToolAdapter(
               injectSpawnToolIfAbsent(rawTools, subagentAccess),
+              undefined,
+              undefined,
+              conversationId,
+              effectivePermissionMode,
             );
 
             // info 统一从后端 DB 读取历史消息（单一权威源，不再信任前端注入的 history）
@@ -548,7 +563,14 @@ export function createFeatureAgent(
                     : undefined,
                 runtimeConfigOverride: runtimeConfigOverride ?? undefined,
                 hooks: runner,
-                requestContext: { conversationId },
+                // info 会话/视图上下文经 ALS 注入：工具 execute 期经 getRequestContextValue 读取
+                // info tabId 为 Edge 特有字段（权限三档同模式断言读取），其他 Feature 无此键行为不变
+                requestContext: {
+                  conversationId,
+                  ...(((params as unknown as { tabId?: string }).tabId)
+                    ? { tabId: (params as unknown as { tabId?: string }).tabId }
+                    : {}),
+                },
                 prepareStep: edgePrepareStep,
                 customStopWhen: customStopWhenHook?.(),
               });

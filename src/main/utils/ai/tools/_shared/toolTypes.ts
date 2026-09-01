@@ -98,6 +98,8 @@ export type AnyAgentTool<T = Record<string, unknown>> = {
   timeout?: number;
   /** F36: 强制审批标记（true = 始终需要审批，忽略 ToolPolicySnapshot） */
   forceApproval?: boolean;
+  /** 只读观察类工具：permissionMode=explore 时免审批放行（F36 扩展） */
+  readOnly?: boolean;
   /** F37 Edge 重构：按入参条件判定是否需审批（宏工具 agent_step 用，只读 action 放行、危险 action 审批） */
   /** 未设置时按 forceApproval 原逻辑判定；设置时优先调用此回调 */
   needsApprovalInput?: (input: T) => boolean;

@@ -6,9 +6,20 @@ import type { FeatureAgent } from '../../../aiRuntime/agents/shared/featureAgent
 import type { AnyAgentTool } from '../../../ai/tools/_shared/toolTypes';
 import { aiLogger } from '../../../logger';
 import { buildContinueMessageFromDecision } from './continueConversation';
+import { runWithRequestContext } from '../requestContext';
 
 // info 工具主动执行的超时（与 toolAdapter 中 TOOL_EXECUTION_TIMEOUT_MS 对齐）
 const DIRECT_TOOL_EXECUTION_TIMEOUT_MS = 60_000;
+
+// info 纯确认类工具白名单：审批通过后仅返回文本提示（语义为"用户已确认"），无需真实执行
+// info 其余工具（含 page_click_element 等带 forceApproval 的真实动作工具）审批通过后必须主动执行，
+// info 否则模型只收到"用户已响应"而无工具结果，会反复调用同一工具陷入审批循环
+const CONFIRM_ONLY_TOOLS = new Set(['askUserQuestion', 'confirmOperation']);
+
+// info 判断是否为纯确认类工具（审批后不真实执行）
+function isConfirmOnlyTool(toolName: string): boolean {
+  return CONFIRM_ONLY_TOOLS.has(toolName);
+}
 
 // info 主动执行工具并把结果格式化为继续消息
 // info agent: FeatureAgent 实例，通过 findTool 查找工具
@@ -29,10 +40,9 @@ export async function executeToolAndBuildResumeMessage(
     ? agent.findTool(toolName, featureKey, mode)
     : undefined;
 
-  // info F37 Edge 重构：宏工具 agent_step（带 needsApprovalInput）即使 forceApproval=true，
-  // info 审批通过后也需真实执行（内部 dispatch 到动作工具），不走 buildContinueMessageFromDecision
-  // info 仅无 needsApprovalInput 的 forceApproval 工具（askUserQuestion/confirmOperation）走原逻辑
-  if (toolDef?.forceApproval && !toolDef.needsApprovalInput) {
+  // info 纯确认类工具（askUserQuestion/confirmOperation）：审批语义本身就是"用户已确认"，仅回文本
+  // info 真实动作工具（含 forceApproval 的 page_click_element 等）不走此分支，必须主动执行
+  if (isConfirmOnlyTool(toolName)) {
     return buildContinueMessageFromDecision(toolName, toolArgs, updatedInput);
   }
 
@@ -49,7 +59,18 @@ export async function executeToolAndBuildResumeMessage(
     aiLogger.info(
       `[toolExecutor] 主动执行工具: tool=${toolName}, input=${JSON.stringify(finalInput).slice(0, 200)}`,
     );
-    const execPromise = toolDef.execute(finalInput);
+    // info ALS 包裹：审批后主动执行发生在 streamChat 的 requestContext 之外，
+    // info 此处重建 conversationId/tabId 上下文，保证 Feature 工具（如 Edge page_*）读到真实会话/视图
+    const contextConversationId =
+      typeof params.conversationId === 'string' ? params.conversationId : undefined;
+    const contextTabId = typeof params.tabId === 'string' ? params.tabId : undefined;
+    const execPromise = runWithRequestContext(
+      {
+        ...(contextConversationId ? { conversationId: contextConversationId } : {}),
+        ...(contextTabId ? { tabId: contextTabId } : {}),
+      },
+      () => toolDef.execute(finalInput),
+    );
     const timeoutPromise = new Promise<never>((_, reject) => {
       const timer = setTimeout(
         () => reject(new Error(`工具 "${toolName}" 执行超时`)),

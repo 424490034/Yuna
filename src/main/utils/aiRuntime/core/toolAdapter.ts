@@ -87,6 +87,8 @@ export interface NeedsApprovalToolDef {
   name: string;
   needsApprovalInput?: AnyAgentTool['needsApprovalInput'];
   forceApproval?: boolean;
+  // info 只读观察类工具标志：permissionMode=explore 时免审批放行
+  readOnly?: boolean;
 }
 
 // info 创建 needsApproval 回调 — F36 统一审批入口
@@ -94,13 +96,32 @@ export interface NeedsApprovalToolDef {
 // info 审批等待由 handleStreamCompletion + consumeStream + registerApprovalWaiter 协同实现
 // info conversationId 来源：createToolAdapter 调用方通过闭包注入（主路径，避免 streamText 惰性消费时 AsyncLocalStorage 上下文丢失）
 // info 后备：AsyncLocalStorage requestContext（用于未注入 conversationId 的旧调用方）
+// info permissionMode 三档免审批（refactor-edge-agent-shared-base 下沉共享层）：
+// info auto 全放行（forceApproval/needsApprovalInput 除外）/ explore 仅 readOnly 放行 / ask 未设置行为不变
 export function createNeedsApproval(
   toolDef: NeedsApprovalToolDef,
   conversationIdFromAdapter?: string,
+  _contextWindow?: number,
+  permissionMode?: 'auto' | 'explore' | 'ask',
 ) {
   const toolName = toolDef.name;
 
   return async (input: unknown, _context: unknown): Promise<boolean> => {
+    // info permissionMode 三档免审批：auto/explore 分支最前置（优先级最高）
+    // info auto：全放行，但 forceApproval（askUserQuestion 等）与 needsApprovalInput
+    // info（按入参条件判定）不被覆盖，保持强审批语义
+    if (
+      permissionMode === 'auto' &&
+      !toolDef.forceApproval &&
+      !toolDef.needsApprovalInput
+    ) {
+      return false;
+    }
+    // info explore：仅 readOnly 观察类工具放行，写操作维持原判定
+    if (permissionMode === 'explore' && toolDef.readOnly) {
+      return false;
+    }
+
     // info F37 Edge 重构：宏工具等支持按入参条件判定审批（needsApprovalInput）
     // info 优先于 forceApproval，按 action 类型决定（只读放行、危险审批），不走会话缓存
     if (toolDef.needsApprovalInput) {
@@ -170,7 +191,11 @@ export function createNeedsApproval(
 // info F36: 注入 needsApproval 回调，统一委托至 ToolPolicySnapshot
 // info conversationId 通过闭包注入 needsApproval，避免 streamText 惰性消费时 AsyncLocalStorage 上下文丢失
 // info D5: 透传 outputSchema / strict / toModelOutput（可选，不传时行为不变）
-function convertToAiTool(toolDef: AnyAgentTool, conversationId?: string) {
+function convertToAiTool(
+  toolDef: AnyAgentTool,
+  conversationId?: string,
+  permissionMode?: 'auto' | 'explore' | 'ask',
+) {
   // info 统一用 resolveToolInputSchema 处理 parameters → AI SDK Schema 包装对象
   // info 确保所有形态（Zod/AI SDK Schema 包装/纯 JSON Schema）都转为带 schemaSymbol 的包装对象
   // info 避免 AI SDK 内部 asSchema() 在某些上下文下无法识别 Zod 的 ~standard getter，走到 schema() 分支抛 "schema is not a function"
@@ -209,7 +234,13 @@ function convertToAiTool(toolDef: AnyAgentTool, conversationId?: string) {
         }
       : {}),
     // info 统一审批回调 — 委托 ToolPolicySnapshot 判定（auto 放行 / 其余弹审批）
-    needsApproval: createNeedsApproval(toolDef, conversationId),
+    // info permissionMode 三档：透传到 createNeedsApproval 前置分支
+    needsApproval: createNeedsApproval(
+      toolDef,
+      conversationId,
+      undefined,
+      permissionMode,
+    ),
     execute: async (
       input: Record<string, unknown>,
       sdkOptions?: {
@@ -285,18 +316,24 @@ function convertToAiTool(toolDef: AnyAgentTool, conversationId?: string) {
 // info 不再做 provider 级 schema 归一化，直接把 Zod schema 交给 AI SDK
 // info AI SDK 内部会通过 asSchema() 识别 Zod 的 ~standard 属性，并按 provider 做适配
 // info compatContext 参数保留用于兼容现有调用方签名，但不再触发 normalizer
+// info permissionMode 三档免审批（refactor-edge-agent-shared-base）：auto/explore/ask，未设置行为不变
 export function createToolAdapter(
   tools: AnyAgentTool[],
   _compatContext?: AiRuntimeProviderCompatContext,
   _contextWindow?: number,
   conversationId?: string,
+  permissionMode?: 'auto' | 'explore' | 'ask',
 ): ToolSet {
   // info 使用 Record<string, any> 中转，避免 ai SDK Tool<IN,OUT> 泛型不变性导致类型不兼容
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const result: Record<string, any> = {};
 
   for (const toolDef of tools) {
-    result[toolDef.name] = convertToAiTool(toolDef, conversationId);
+    result[toolDef.name] = convertToAiTool(
+      toolDef,
+      conversationId,
+      permissionMode,
+    );
   }
 
   return result as ToolSet;

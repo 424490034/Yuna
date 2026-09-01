@@ -71,6 +71,8 @@ function createReadTerminalOutput(terminalKey?: string): AnyAgentTool {
     description:
       '读取当前终端的输出内容。使用此工具获取终端中当前显示的文本（包括命令执行结果、报错信息、日志等），以便分析当前状态。返回终端缓冲区的完整文本内容。',
     parameters: readTerminalOutputSchema,
+    // info 只读观察类工具：explore 模式免审批（permissionMode 三档下沉共享层）
+    readOnly: true,
     execute: async (): Promise<unknown> => {
       const bridge = getTerminalIpcBridge();
       const resolvedKey = terminalKey || bridge.getActiveTerminalKey();

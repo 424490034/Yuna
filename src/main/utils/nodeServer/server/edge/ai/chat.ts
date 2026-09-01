@@ -2,7 +2,10 @@
 // info Edge 特有差异：elementContext / tabUrl / skillFilter → 构造 chatParams
 
 import type { LogicFuncProps } from '../../../router';
-import { getEdgeAiAgent } from '../../../../aiRuntime/agents/EdgeAiAgent';
+import {
+  getEdgeAiAgent,
+  prepareEdgeChatInfra,
+} from '../../../../aiRuntime/agents/EdgeAiAgent';
 import type { EdgeChatParams } from '../../../../aiRuntime/agents/edge/types';
 import type { TerminalChatParams, TerminalChatSseEvent } from '../../../../aiRuntime/agents/terminal/types';
 import { runFeatureChatStream } from '../../ai/shared/streamChat';
@@ -94,7 +97,9 @@ async function handleStreamChat(
     skillFilter: body.skillFilter,
     tabUrl: body.tabUrl,
     history: body.history,
-    conversationId: body.conversationId,
+    // info 统一使用归一化 conversationId：首问时前端传空串，若原样透传会导致观察钩子以空 ID
+    // info 新建无页面的 audience 会话（Page not found），必须与 prepareEdgeChatInfra 保持同一 ID
+    conversationId,
     tabId: body.tabId,
     modelId: body.modelId,
     temperature: body.temperature,
@@ -104,11 +109,18 @@ async function handleStreamChat(
     knowledgeBaseIds: body.knowledgeBaseIds,
     references: body.references,
     webSearch: body.webSearch,
-    permissionMode: body.permissionMode,
+    // info 三档权限模式：auto 全免审批 / explore 只读放行 / ask 维持原审批（refactor-edge-agent-shared-base）
+    permissionMode:
+      body.permissionMode === 'auto' || body.permissionMode === 'explore'
+        ? body.permissionMode
+        : undefined,
     planModelId: body.planModelId,
     smallModelId: body.smallModelId,
     signal: abortController.signal,
   } as unknown as TerminalChatParams;
+
+  // info Playwright 内核装配 + agent audience 授予（会话隔离：仅授权本会话所属标签页）
+  prepareEdgeChatInfra(conversationId, body.tabId);
 
   // info 委托共享 SSE 处理器执行流式对话 + 审批循环
   await runFeatureChatStream(agent, chatParams, conversationId, res, abortController, 'edge/AI/chat');

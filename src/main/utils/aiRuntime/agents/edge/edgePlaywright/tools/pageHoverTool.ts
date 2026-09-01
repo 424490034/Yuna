@@ -36,6 +36,8 @@ export function createPageHoverTool(deps: EdgeBrowserToolDeps): AnyAgentTool<Pag
     description:
       '把鼠标悬停到页面元素上（通过 ref 或选择器定位），常用于触发展开菜单、悬停提示等。',
     parameters: pageHoverSchema,
+    // info 只读观察类工具：explore 模式免审批
+    readOnly: true,
     execute: async (params) => {
       const conversationId = deps.getConversationId();
       const viewId = deps.getActiveViewId();

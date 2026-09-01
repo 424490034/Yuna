@@ -12,11 +12,14 @@ export interface EdgeElementContextOptions {
   readonly selector?: string;
 }
 
-// info 把 aria-ref 展开为可查询的 CSS 选择器
-// info @param ref aria-ref 值
-// info @returns 形如 [aria-ref="..."] 的选择器
+// info 把 aria-ref 展开为 Playwright 选择器
+// info 说明：ariaSnapshot({ ref: true }) 生成的 ref 由 Playwright 内置 aria-ref 选择器引擎解析，
+// info 必须用引擎语法 aria-ref=<ref>（对齐 VS Code），而非 CSS 属性选择器——页面 DOM 上并无该属性，
+// info 误用 [aria-ref="..."] 会导致 locator 定位不到元素而超时
+// info @param ref aria-ref 值（来自快照，如 e36）
+// info @returns 形如 aria-ref=e36 的选择器
 export function refToSelector(ref: string): string {
-  return `[aria-ref="${ref.replace(/"/g, '\\"')}"]`;
+  return `aria-ref=${ref}`;
 }
 
 // info 由祖先链构建 DOM 路径（对齐 VS Code htmlPath 表达：tag#id.class）

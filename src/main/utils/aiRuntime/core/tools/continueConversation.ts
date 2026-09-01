@@ -10,10 +10,14 @@ import { getStreamManager } from '../stream';
 import { consumeStream } from './streamConsumer';
 import { getToolRegistry } from './index';
 import { markToolApproved } from '../toolAdapter';
+import { runWithRequestContext } from '../requestContext';
 import { aiLogger } from '../../../logger';
 
 // info 工具主动执行的超时（与 toolAdapter 中 TOOL_EXECUTION_TIMEOUT_MS 对齐）
 const DIRECT_TOOL_EXECUTION_TIMEOUT_MS = 60_000;
+
+// info 纯确认类工具白名单（与 toolExecutor 保持一致）：审批通过后仅返回文本提示，无需真实执行
+const CONFIRM_ONLY_TOOLS = new Set(['askUserQuestion', 'confirmOperation']);
 
 // info continue-conversation 参数
 export interface ContinueConversationParams {
@@ -139,15 +143,17 @@ async function runToolAndBuildMessage(
 }
 
 // info 审批通过后主动执行工具并构造继续消息
-// info 纯确认类工具（askUserQuestion/confirmOperation，forceApproval 且无 needsApprovalInput）
-// info 仅返回文本提示（不真实执行）；其余工具（含 MCP）主动执行并把结果回传模型
-// info 解决"恢复对话不执行工具/tool-result 未回传 → 模型重新调用 → MCP 工具二次弹审批"
+// info 纯确认类工具（askUserQuestion/confirmOperation）仅返回文本提示（不真实执行）；
+// info 其余工具（含 forceApproval 的真实动作工具）主动执行并把结果回传模型
+// info 解决"恢复对话不执行工具/tool-result 未回传 → 模型重新调用 → 二次弹审批"
 async function executeApprovedToolAndBuildResumeMessage(
   topicId: string,
   toolName: string,
   toolArgs: Record<string, unknown> | undefined,
   updatedInput: Record<string, unknown> | undefined,
   rawTools: ContinueConversationParams['rawTools'],
+  // info ALS 上下文：conversationId 用 topicId 兜底，保证 Feature 工具读到真实会话
+  requestContext: Record<string, unknown>,
 ): Promise<string> {
   // info 合并用户审批时可能修改的入参
   const finalInput = { ...(toolArgs ?? {}), ...(updatedInput ?? {}) };
@@ -158,17 +164,17 @@ async function executeApprovedToolAndBuildResumeMessage(
   // info 优先从 rawTools 查找 AnyAgentTool 定义（自定义工具）
   const rawDef = rawTools?.find((t) => t.name === toolName);
 
-  // info 纯确认类工具：仅返回文本提示，不真实执行
-  if (rawDef?.forceApproval && !rawDef.needsApprovalInput) {
+  // info 纯确认类工具：仅返回文本提示，不真实执行（与 toolExecutor 白名单一致）
+  if (CONFIRM_ONLY_TOOLS.has(toolName)) {
     return buildContinueMessageFromDecision(toolName, finalInput, undefined);
   }
 
   // info 执行入口：优先 AnyAgentTool.execute，回退 ToolRegistry 中注册的 SDK 工具（MCP/内置）
   if (rawDef) {
-    return runToolAndBuildMessage(
-      toolName,
-      finalInput,
-      rawDef.execute.bind(rawDef),
+    // info ALS 包裹：主动执行发生在 streamChat 的 requestContext 之外，
+    // info 重建 conversationId/tabId 上下文供 Feature 工具（如 Edge page_*）读取
+    return runToolAndBuildMessage(toolName, finalInput, (input) =>
+      runWithRequestContext(requestContext, () => rawDef.execute(input)),
     );
   }
 
@@ -194,6 +200,8 @@ async function buildContinueMessage(
   decisions: ApprovalDecision[],
   topicId: string,
   rawTools: ContinueConversationParams['rawTools'],
+  // info ALS 上下文（conversationId 等），透传给工具主动执行
+  requestContext: Record<string, unknown>,
 ): Promise<string> {
   const approvedDecisions = decisions.filter((d) => d.approved);
   const rejectedDecisions = decisions.filter((d) => !d.approved);
@@ -209,6 +217,7 @@ async function buildContinueMessage(
       decision.toolArgs,
       decision.updatedInput,
       rawTools,
+      requestContext,
     );
     parts.push(message);
   }
@@ -256,10 +265,12 @@ export async function continueConversation(
   // info 使用调度锁防止同一 topicId 并发续接 — 避免孤儿 PENDING 行和消息乱序
   return streamManager.withDispatchLock(topicId, async () => {
     // info 构造本轮继续消息（已审批工具主动执行 + 用户答案）
+    // info ALS 上下文：conversationId 用 topicId，工具主动执行期间可读
     const continueMessage = await buildContinueMessage(
       decisions,
       topicId,
       rawTools,
+      { conversationId: topicId },
     );
 
     // info 校验审批决策：全部拒绝时终止对话恢复，广播 done 收口 awaiting-approval 状态

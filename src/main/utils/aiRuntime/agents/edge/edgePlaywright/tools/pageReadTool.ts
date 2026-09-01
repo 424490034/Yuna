@@ -25,6 +25,8 @@ export function createPageReadTool(deps: EdgeBrowserToolDeps): AnyAgentTool<Page
       '读取当前页面的概要：标题、URL、活动对话框、控制台错误/警告、页面错误与完整可访问性快照。' +
       '在每次需要观察页面最新状态时调用。设置 includeConsoleLogs=true 可额外获取全量控制台日志。',
     parameters: pageReadSchema,
+    // info 只读观察类工具：explore 模式免审批
+    readOnly: true,
     execute: async (params) => {
       const conversationId = deps.getConversationId();
       const viewId = deps.getActiveViewId();

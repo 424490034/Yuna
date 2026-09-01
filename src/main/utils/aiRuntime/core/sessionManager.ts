@@ -208,7 +208,6 @@ export class SessionManager {
   }
 
   // info 更新消息结构化 parts（工具调用/结果/错误等）
-  // info Edge 自循环不走 PersistenceListener，由 wrapEdgeChatWithSession 收集事件后统一回填
   async updateMessageParts(
     messageId: string,
     parts: PersistentMessagePart[],

@@ -5,12 +5,12 @@ import { refToSelector, buildHtmlPath, formatElementContext } from './elementCon
 import type { EdgeElementContext } from './types';
 
 describe('refToSelector', () => {
-  test('把 aria-ref 展开为属性选择器', () => {
-    expect(refToSelector('abc-123')).toBe('[aria-ref="abc-123"]');
+  test('把 aria-ref 展开为 Playwright aria-ref 引擎选择器', () => {
+    expect(refToSelector('abc-123')).toBe('aria-ref=abc-123');
   });
 
-  test('ref 含双引号时转义', () => {
-    expect(refToSelector('a"b')).toBe('[aria-ref="a\\"b"]');
+  test('ref 原样透传（引擎语法不做属性转义）', () => {
+    expect(refToSelector('e36')).toBe('aria-ref=e36');
   });
 });
 

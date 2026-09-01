@@ -9,7 +9,7 @@ import React, {
 import styled from 'styled-components';
 import { DownOutlined, FolderFilled } from '@ant-design/icons';
 import { ReactSortable } from 'react-sortablejs';
-import { Color } from '../../../../styles/Color';
+import { DarkColor, Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { BOOKMARK_BAR_CONFIG } from '../../consts/tabConfig';
 import {
@@ -96,11 +96,6 @@ interface OverflowMenuState {
  * 排序项目
  */
 type SortableBookmarkItem = BookmarkNode;
-
-/**
- * Edge菜单背景色
- */
-const EDGE_MENU_BACKGROUND = '#1f232c';
 
 /**
  * 书签栏容器
@@ -222,13 +217,8 @@ const MenuContent = styled.div`
   overflow-y: auto;
   padding: 6px;
   border-radius: 8px;
-  background: ${EDGE_MENU_BACKGROUND};
-
-  .ant-popover-content,
-  .ant-popover-inner,
-  .ant-popover-inner-content {
-    background: ${EDGE_MENU_BACKGROUND} !important;
-  }
+  /* 桌面窗口未注册主题 CSS 变量，必须用字面量色值 */
+  background: ${DarkColor.EdgeMenuBackground};
 `;
 
 /**
@@ -241,7 +231,7 @@ const MenuButton = styled.button`
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: ${Color.White};
+  color: ${DarkColor.White};
   font-size: ${FontSize.XSmall};
   cursor: pointer;
   text-align: left;
@@ -250,7 +240,7 @@ const MenuButton = styled.button`
   text-overflow: ellipsis;
 
   &:hover {
-    background: ${Color.EdgeWhiteAlpha10};
+    background: ${DarkColor.EdgeWhiteAlpha10};
   }
 `;
 
@@ -677,7 +667,7 @@ export const BookmarkBar = memo<BookmarkBarProps>(
                 styles={{
                   container: {
                     padding: 0,
-                    background: EDGE_MENU_BACKGROUND,
+                    background: DarkColor.EdgeMenuBackground,
                   },
                   root: {
                     maxHeight: 600,
@@ -884,7 +874,7 @@ export const BookmarkBar = memo<BookmarkBarProps>(
                 height: 'auto',
                 maxHeight: 'min(600px, calc(100vh - 96px))',
                 overflow: 'hidden',
-                background: EDGE_MENU_BACKGROUND,
+                background: DarkColor.EdgeMenuBackground,
               },
             }}
             content={overflowMenuContent}
@@ -912,7 +902,7 @@ export const BookmarkBar = memo<BookmarkBarProps>(
               height: 'auto',
               maxHeight: 'min(600px, calc(100vh - 96px))',
               overflow: 'hidden',
-              background: EDGE_MENU_BACKGROUND,
+              background: DarkColor.EdgeMenuBackground,
             },
           }}
           content={folderMenuContent}
@@ -940,7 +930,7 @@ export const BookmarkBar = memo<BookmarkBarProps>(
               height: 'auto',
               maxHeight: 'min(600px, calc(100vh - 96px))',
               overflow: 'hidden',
-              background: EDGE_MENU_BACKGROUND,
+              background: DarkColor.EdgeMenuBackground,
             },
           }}
           content={contextMenuContent}

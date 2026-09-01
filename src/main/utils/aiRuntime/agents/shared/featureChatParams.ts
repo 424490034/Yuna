@@ -22,7 +22,6 @@ export interface FeatureChatParams {
   // info 历史消息
   // info @deprecated 历史来源统一为后端 DB（单一权威源），前端不再注入 history
   // info 各 Agent.chat 内部通过 sessionManager.getMessages(conversationId) 回读 DB
-  // info 此字段仅保留向后兼容（Edge 自循环 wrapEdgeChatWithSession 内部使用），后续版本移除
   history?: FeatureHistoryItem[];
   // info 会话 ID（会话历史键，与运行时上下文解耦）
   conversationId?: string;
