@@ -10,8 +10,6 @@ export const CODEX_REASONING_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhi
 
 export const OPEN_CODE_PERMISSION_MODES = ['ask', 'deny'] as const;
 
-export const GEMINI_APPROVAL_MODES = ['default', 'auto_edit', 'plan'] as const;
-
 export const QWEN_APPROVAL_MODES = ['plan', 'default', 'auto-edit', 'auto', 'yolo'] as const;
 
 export const KIMI_PERMISSION_MODES = ['manual', 'auto', 'yolo'] as const;
@@ -46,10 +44,6 @@ export function isCodexReasoningEffort(value: unknown): value is (typeof CODEX_R
 
 export function isOpenCodePermissionMode(value: unknown): value is (typeof OPEN_CODE_PERMISSION_MODES)[number] {
   return isOneOf(OPEN_CODE_PERMISSION_MODES, value);
-}
-
-export function isGeminiApprovalMode(value: unknown): value is (typeof GEMINI_APPROVAL_MODES)[number] {
-  return isOneOf(GEMINI_APPROVAL_MODES, value);
 }
 
 export function isQwenApprovalMode(value: unknown): value is (typeof QWEN_APPROVAL_MODES)[number] {

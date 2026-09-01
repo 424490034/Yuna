@@ -17,7 +17,7 @@ import {
 import { isShellSafeModelId, posixQuote, escapeBatchText } from './shellQuote';
 import {
   buildEnvPrefix,
-  buildGeminiParams,
+  buildAntigravityParams,
   getWindowsTerminalCommand,
   getMacTerminalCommand,
   getLinuxTerminalCommand,
@@ -89,12 +89,12 @@ function buildBaseCommand(
   return params ? `${quoted} ${params}` : quoted;
 }
 
-/** POSIX 内联脚本中为 gemini-cli 追加 --model（model 已通过 isShellSafeModelId 校验） */
-function appendGeminiModelParam(
+/** POSIX 内联脚本中为 antigravity 追加 --model（model 已通过 isShellSafeModelId 校验） */
+function appendAntigravityModelParam(
   input: LaunchToolInput,
   baseCommand: string,
 ): string {
-  if (input.toolId !== 'gemini-cli' || !input.modelId) return baseCommand;
+  if (input.toolId !== 'antigravity-cli' || !input.modelId) return baseCommand;
   return `${baseCommand} --model ${input.modelId}`;
 }
 
@@ -111,8 +111,11 @@ function writeWindowsBat(
     `code-cli-${input.toolId}-${process.pid}-${Date.now()}-${randomBytes(4).toString('hex')}.bat`,
   );
   const envPrefix = buildEnvPrefix(env, true);
+  // info antigravity 附加参数：--gemini_dir 路径经 escapeBatchText 转义（cmd 元字符/空格），--model 已上游校验
   const extraParams =
-    input.toolId === 'gemini-cli' ? buildGeminiParams(input.modelId) : [];
+    input.toolId === 'antigravity-cli'
+      ? buildAntigravityParams(input.modelId, input.geminiDir)
+      : [];
   const toolCommand = `${baseCommand}${extraParams.length ? ` ${extraParams.join(' ')}` : ''}`;
   // info pushd 目录经 escapeBatchText 转义，防止 cmd 元字符（& | ^ 等）注入
   const content = `@echo off\r\nchcp 65001 > nul\r\ntitle Code CLI\r\n${envPrefix}pushd "${escapeBatchText(input.directory)}"\r\n${toolCommand}\r\nif %errorlevel% neq 0 (\r\n  echo.命令执行失败，请检查配置后重试。\r\n  pause\r\n)\r\n`;
@@ -331,7 +334,7 @@ export async function launchTool(
     }
     const envPrefix = buildEnvPrefix(mergedEnv, false, !isSystemInstall);
     if (process.platform === 'darwin') {
-      const cliCommand = appendGeminiModelParam(input, baseCommand);
+      const cliCommand = appendAntigravityModelParam(input, baseCommand);
       const { command, args } = getMacTerminalCommand(
         input.terminal,
         input.directory,
@@ -340,7 +343,7 @@ export async function launchTool(
       );
       return spawnTerminal(command, args, input.directory, mergedEnv);
     }
-    const cliCommand = appendGeminiModelParam(input, baseCommand);
+    const cliCommand = appendAntigravityModelParam(input, baseCommand);
     const script = `${envPrefix}${cliCommand}`;
     const { command, args } = getLinuxTerminalCommand(
       input.terminal,

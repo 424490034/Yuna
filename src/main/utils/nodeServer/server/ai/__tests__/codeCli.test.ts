@@ -26,6 +26,12 @@ jest.mock('../../../../openclaw/services/providers/provider-service', () => ({
   getProviderService: jest.fn(),
 }));
 
+// info antigravity 隔离目录依赖 electron userData：测试重定向到固定 mock 路径（仅作字符串拼接，不实际写盘）
+const mockUserDataPath = 'C:\\mock-user-data';
+jest.mock('electron', () => ({
+  app: { getPath: jest.fn(() => mockUserDataPath) },
+}));
+
 jest.mock('../../../../openclaw/utils/secure-storage', () => ({
   getApiKey: jest.fn(),
 }));
@@ -47,7 +53,7 @@ jest.mock('../../../../../../shared/data/presets/codeCliTools', () => ({
   CODE_CLI_TOOL_PRESET_MAP: {
     'claude-code': presetFixture('claude-code', { modelProtocol: 'anthropic-messages', packageName: '@anthropic-ai/claude-code', executable: 'claude' }),
     'openai-codex': presetFixture('openai-codex', { modelProtocol: 'openai-responses', packageName: '@openai/codex', executable: 'codex' }),
-    'gemini-cli': presetFixture('gemini-cli', { modelProtocol: 'gemini', packageName: '@google/gemini-cli', executable: 'gemini' }),
+    'antigravity-cli': presetFixture('antigravity-cli', { modelProtocol: 'gemini', packageName: 'google-antigravity/antigravity-cli', executable: 'agy' }),
     'hermes': presetFixture('hermes', { modelProtocol: 'anthropic-messages', packageName: 'hermes-agent', executable: 'hermes' }),
     'qoder-cli': presetFixture('qoder-cli', { loginHint: 'manual-login', executable: 'qoderclicn' }),
   },
@@ -743,8 +749,8 @@ describe('launchToolHandler', () => {
     expect(mocked.launchTool.mock.calls[0][0].modelId).toBe('p1:claude-sonnet-4');
   });
 
-  it('网关模式启动 gemini：env 强制 v1beta，modelId 为地址格式', async () => {
-    mockBinaryPreferenceStore.getToolStates.mockResolvedValue({ 'gemini-cli': { providers: {}, current: 'p1', installStatus: 'installed' } });
+  it('网关模式启动 antigravity：env 注入网关地址/key，modelId 为 gemini-api 地址格式', async () => {
+    mockBinaryPreferenceStore.getToolStates.mockResolvedValue({ 'antigravity-cli': { providers: {}, current: 'p1', installStatus: 'installed' } });
     mocked.getProviderService.mockReturnValue({
       getAccount: jest.fn().mockResolvedValue({ id: 'p1', label: 'P', baseUrl: 'https://real.example', model: 'gemini-2.5-pro' }),
       listAccounts: jest.fn().mockResolvedValue([]),
@@ -752,68 +758,45 @@ describe('launchToolHandler', () => {
     mocked.getApiKey.mockResolvedValue('sk-real');
     mockGatewayRuntime.mockResolvedValue({ baseUrl: 'http://127.0.0.1:9100', apiKey: 'gw-key' });
     mocked.launchTool.mockResolvedValue({ success: true });
-    const input = { toolId: 'gemini-cli', executable: 'gemini', directory: '/work', terminal: 'CMD', providerId: 'p1', gateway: true };
+    const input = { toolId: 'antigravity-cli', executable: 'agy', directory: '/work', terminal: 'CMD', providerId: 'p1', gateway: true };
     const result = await launchToolHandler(makeRequest(input));
     expect(result.data.success).toBe(true);
     const [launchInput, env] = mocked.launchTool.mock.calls[0];
-    expect(launchInput.modelId).toBe('p1:gemini-2.5-pro');
+    // info antigravity 网关地址：gemini-api://<providerId>/models/<model>
+    expect(launchInput.modelId).toBe('gemini-api://p1/models/gemini-2.5-pro');
     expect(env).toEqual(expect.objectContaining({
       GEMINI_API_KEY: 'gw-key',
       GOOGLE_GEMINI_BASE_URL: 'http://127.0.0.1:9100',
-      GOOGLE_GENAI_API_VERSION: 'v1beta',
     }));
     expect(env.GEMINI_API_KEY).not.toBe('sk-real');
   });
 
-  it('网关模式启动 gemini 协议账户：modelId 追加哨兵后缀', async () => {
-    mockBinaryPreferenceStore.getToolStates.mockResolvedValue({ 'gemini-cli': { providers: {}, current: 'p1', installStatus: 'installed' } });
-    mocked.getProviderService.mockReturnValue({
-      getAccount: jest.fn().mockResolvedValue({ id: 'p1', label: 'P', baseUrl: 'https://real.example', model: 'gemini-2.5-flash', apiProtocol: 'google-gemini' }),
-      listAccounts: jest.fn().mockResolvedValue([]),
-    });
-    mocked.getApiKey.mockResolvedValue('sk-real');
-    mockGatewayRuntime.mockResolvedValue({ baseUrl: 'http://127.0.0.1:9100', apiKey: 'gw-key' });
-    mocked.launchTool.mockResolvedValue({ success: true });
-    const input = { toolId: 'gemini-cli', executable: 'gemini', directory: '/work', terminal: 'CMD', providerId: 'p1', gateway: true };
-    const result = await launchToolHandler(makeRequest(input));
-    expect(result.data.success).toBe(true);
-    const [launchInput, env] = mocked.launchTool.mock.calls[0];
-    // info gemini 协议地址追加哨兵，防 flash 归一化；网关解析侧统一剥离
-    expect(launchInput.modelId).toBe('p1:gemini-2.5-flash@yuan');
-    expect(env.GEMINI_MODEL).toBe('p1:gemini-2.5-flash@yuan');
+  it('写入 antigravity（非文件配置工具）被拦截返回失败', async () => {
+    const result = await writeConfigFilesHandler(makeRequest({ toolId: 'antigravity-cli', providerId: 'p1', gateway: true }));
+    // info antigravity 凭据仅 env 注入、不写盘，写配置入口直接拒绝
+    expect(result.data.success).toBe(false);
+    expect(result.data.message).toContain('无需写入配置文件');
+    expect(mocked.buildConfigFiles).not.toHaveBeenCalled();
   });
 
-  it('网关模式写入 gemini 协议账户：写盘 model 追加哨兵后缀', async () => {
-    mockBinaryPreferenceStore.getToolStates.mockResolvedValue({ 'gemini-cli': { providers: { p1: { modelId: 'gemini-2.5-flash' } }, current: 'p1', installStatus: 'installed' } });
-    mocked.getProviderService.mockReturnValue({
-      getAccount: jest.fn().mockResolvedValue({ id: 'p1', label: 'P', baseUrl: 'https://real.example', model: 'gemini-2.5-flash', apiProtocol: 'google-gemini' }),
-      listAccounts: jest.fn().mockResolvedValue([]),
-    });
-    mocked.getApiKey.mockResolvedValue('sk-real');
-    mockGatewayRuntime.mockResolvedValue({ baseUrl: 'http://127.0.0.1:9100', apiKey: 'gw-key' });
-    mocked.buildConfigFiles.mockReturnValue([{ target: 'gemini-env', content: '' }]);
-    mocked.writeConfigFiles.mockResolvedValue({ ok: true });
-    const result = await writeConfigFilesHandler(makeRequest({ toolId: 'gemini-cli', providerId: 'p1', gateway: true }));
-    expect(result.data.success).toBe(true);
-    // info 写盘侧同为 gemini 协议地址，断言 builders 收到带哨兵的 model
-    const ctx = mocked.buildConfigFiles.mock.calls[0][0];
-    expect(ctx.resolved.model).toBe('p1:gemini-2.5-flash@yuan');
-  });
-
-  it('直连模式启动 gemini：modelId 保持原样，不注入 v1beta', async () => {
-    mockBinaryPreferenceStore.getToolStates.mockResolvedValue({ 'gemini-cli': { providers: {}, current: 'p1', installStatus: 'installed' } });
+  it('直连模式启动 antigravity：modelId 保持原样', async () => {
+    mockBinaryPreferenceStore.getToolStates.mockResolvedValue({ 'antigravity-cli': { providers: {}, current: 'p1', installStatus: 'installed' } });
     mocked.getProviderService.mockReturnValue({
       getAccount: jest.fn().mockResolvedValue({ id: 'p1', label: 'P', baseUrl: 'https://api.google.com', model: 'gemini-2.5-pro' }),
       listAccounts: jest.fn().mockResolvedValue([]),
     });
     mocked.getApiKey.mockResolvedValue('sk-real');
     mocked.launchTool.mockResolvedValue({ success: true });
-    const input = { toolId: 'gemini-cli', executable: 'gemini', directory: '/work', terminal: 'CMD', providerId: 'p1', modelId: 'gemini-2.5-flash' };
+    const input = { toolId: 'antigravity-cli', executable: 'agy', directory: '/work', terminal: 'CMD', providerId: 'p1', modelId: 'gemini-2.5-flash' };
     const result = await launchToolHandler(makeRequest(input));
     expect(result.data.success).toBe(true);
     const [launchInput, env] = mocked.launchTool.mock.calls[0];
     expect(launchInput.modelId).toBe('gemini-2.5-flash');
-    expect(env.GOOGLE_GENAI_API_VERSION).toBeUndefined();
+    expect(env).toEqual(expect.objectContaining({
+      GEMINI_API_KEY: 'sk-real',
+      GOOGLE_GEMINI_BASE_URL: 'https://api.google.com',
+    }));
+    expect(launchInput.geminiDir).toBeTruthy();
   });
 
   it('直连启动 modelId 为目录 id（provider/model）时剥离前缀再透传', async () => {
@@ -1132,9 +1115,9 @@ describe('readConfigFilesHandler / clearConfigHandler', () => {
 });
 
 describe('getConnectionHandler 连接对账', () => {
-  it('网关模式：磁盘地址与面板合成地址一致时 matches 为 true', async () => {
+  it('非文件配置工具（antigravity-cli）matches 为 null', async () => {
     mockBinaryPreferenceStore.getToolStates.mockResolvedValue({
-      'gemini-cli': {
+      'antigravity-cli': {
         providers: {
           'yuan:api-gateway': {
             modelId: 'gemini-2.5-flash',
@@ -1145,18 +1128,36 @@ describe('getConnectionHandler 连接对账', () => {
         installStatus: 'installed',
       },
     });
+    const result = await getConnectionHandler(makeRequest({ toolId: 'antigravity-cli' }));
+    expect(result.data.matches).toBeNull();
+  });
+
+  it('网关模式：磁盘地址与面板合成地址一致时 matches 为 true', async () => {
+    mockBinaryPreferenceStore.getToolStates.mockResolvedValue({
+      'claude-code': {
+        providers: {
+          'yuan:api-gateway': {
+            modelId: 'claude-sonnet-4',
+            config: { gatewayProviderId: 'p1' },
+          },
+        },
+        current: 'yuan:api-gateway',
+        installStatus: 'installed',
+      },
+    });
     mocked.getProviderService.mockReturnValue({
-      getAccount: jest.fn().mockResolvedValue({ id: 'p1', label: 'P', baseUrl: 'https://real.example', model: 'gemini-2.5-flash', apiProtocol: 'google-gemini' }),
+      getAccount: jest.fn().mockResolvedValue({ id: 'p1', label: 'P', baseUrl: 'https://real.example', model: 'claude-sonnet-4' }),
       listAccounts: jest.fn().mockResolvedValue([]),
     });
     mocked.getApiKey.mockResolvedValue('sk');
     mocked.readAllConfigFiles.mockResolvedValue({
-      'gemini-env': 'GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:9100',
-      'gemini-settings': JSON.stringify({ model: { name: 'p1:gemini-2.5-flash@yuan' } }),
+      'claude-settings': JSON.stringify({
+        env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9100', ANTHROPIC_MODEL: 'p1:claude-sonnet-4' },
+      }),
     });
-    const result = await getConnectionHandler(makeRequest({ toolId: 'gemini-cli' }));
+    const result = await getConnectionHandler(makeRequest({ toolId: 'claude-code' }));
     expect(result.data.matches).toBe(true);
-    expect(result.data.current?.model).toBe('p1:gemini-2.5-flash@yuan');
+    expect(result.data.current?.model).toBe('p1:claude-sonnet-4');
   });
 
   it('非网关模式：磁盘模型与所选裸模型不一致时 matches 为 false', async () => {

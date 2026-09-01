@@ -62,31 +62,6 @@ export const OPEN_CODE_MANAGED_TOP_LEVEL_KEYS = ['autoCompact', 'maxTurns', 'per
 /** OpenCode 可写顶层 keys（configBlob 中可透传的选项） */
 export const OPEN_CODE_WRITABLE_TOP_LEVEL_KEYS = ['autoCompact', 'permissionMode'] as const;
 
-/** Gemini 受管 env keys（含版本号键：网关模式强制 v1beta，清理时一并移除避免残留） */
-export const GEMINI_MANAGED_ENV_KEYS = [
-  'GEMINI_API_KEY',
-  'GOOGLE_GEMINI_BASE_URL',
-  'GOOGLE_GENAI_API_VERSION',
-] as const;
-
-/** Gemini 可写 settings keys（用户可编辑的受管 section -> keys） */
-export const GEMINI_WRITABLE_SETTINGS_KEYS: Record<string, readonly string[]> = {
-  general: ['vimMode', 'checkpointing', 'defaultApprovalMode'],
-  ui: ['hideBanner'],
-  privacy: ['usageStatisticsEnabled'],
-};
-
-/** Gemini 受管 settings keys（section -> keys） */
-export const GEMINI_MANAGED_SETTINGS_KEYS: Record<string, readonly string[]> = {
-  general: ['vimMode', 'checkpointing', 'defaultApprovalMode', 'preferredEditor'],
-  ui: ['hideBanner'],
-  privacy: ['usageStatisticsEnabled'],
-  model: ['maxSessionTurns', 'compressionThreshold'],
-  context: ['fileName', 'includeDirectories'],
-  tools: ['exclude'],
-  advanced: ['excludedEnvVars'],
-};
-
 /** Qwen 受管 settings keys（section -> keys） */
 export const QWEN_MANAGED_SETTINGS_KEYS: Record<string, readonly string[]> = {
   general: ['vimMode', 'enableAutoUpdate', 'preferredEditor', 'outputLanguage', 'cleanupPeriodDays'],

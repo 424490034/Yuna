@@ -23,10 +23,7 @@ import {
   extractConnectionFromFiles,
   buildConnectionComparison,
 } from './connectionAudit';
-import {
-  formatGatewayModelId,
-  formatGeminiGatewayModelId,
-} from '../../../../../../shared/utils/apiGateway';
+import { formatGatewayModelId } from '../../../../../../shared/utils/apiGateway';
 
 // info 判定网关配置记录里的底层供应商 id（config.gatewayProviderId 为字符串时有效）
 function readGatewayProviderId(
@@ -91,11 +88,7 @@ async function auditWithProvider(
   if (!storedModelId) return { data: { matches: null } };
   const bareModel = stripModelProviderPrefix(storedModelId, providerId);
 
-  const expectedModel = gateway
-    ? resolved.apiProtocol === 'google-gemini'
-      ? formatGeminiGatewayModelId(providerId, bareModel)
-      : formatGatewayModelId(providerId, bareModel)
-    : bareModel;
+  const expectedModel = gateway ? formatGatewayModelId(providerId, bareModel) : bareModel;
 
   // info 读盘提取磁盘连接（非文件配置工具上面已拦截，这里 target 列表非空）
   const targets = getCliConfigTargets(toolId);
@@ -138,9 +131,6 @@ function normalizeExpectedBaseUrl(
   switch (toolId) {
     case 'claude-code':
       // info claude 写盘：withoutTrailingApiVersion 原样（不补 /v1）
-      return withoutTrailingApiVersion(raw);
-    case 'gemini-cli':
-      // info gemini 写盘：.env GOOGLE_GEMINI_BASE_URL 剥离末尾版本段
       return withoutTrailingApiVersion(raw);
     case 'qwen-code':
     case 'kimi-code':

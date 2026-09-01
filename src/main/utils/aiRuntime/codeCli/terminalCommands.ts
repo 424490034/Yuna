@@ -22,9 +22,11 @@ export function buildEnvPrefix(
   return `${[clearBlock, lines.join('\n')].filter(Boolean).join('\n')}\n`;
 }
 
-/** gemini-cli 启动附加参数（model 已通过 isShellSafeModelId 校验） */
-export function buildGeminiParams(modelId?: string): string[] {
-  const params = ['--experimental_use_gemini_cli', '--skip_update_check'];
+/** antigravity 启动附加参数（--gemini_dir 隔离数据目录 + --model，model 已通过 isShellSafeModelId 校验） */
+// info v1.1.22 实测：agy 不支持 --skip_update_check（unknown flag 直接退出），仅 --gemini_dir（隐藏 flag）+ --model
+export function buildAntigravityParams(modelId?: string, geminiDir?: string): string[] {
+  const params: string[] = [];
+  if (geminiDir) params.push(`--gemini_dir=${geminiDir}`);
   if (modelId) params.push('--model', modelId);
   return params;
 }

@@ -1,0 +1,147 @@
+// info Antigravity CLI 启动准备（对齐 cherry-studio prepareAntigravityLaunch 语义）
+// info 凭据仅经 launch env 注入（GEMINI_API_KEY / GOOGLE_GEMINI_BASE_URL），不写 ~/.gemini
+// info 数据目录以 --gemini_dir 隔离到平台 userData，官方登录/设置不受平台托管干扰
+
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+import { app } from 'electron';
+
+import { aiLogger } from '../../logger';
+import {
+  ANTIGRAVITY_MODEL_PATH_SEPARATOR,
+  formatGatewayModelId,
+} from '../../../../shared/utils/apiGateway';
+import { withoutTrailingApiVersion } from './configRender';
+import type { ResolvedProviderConfig } from '../../../../shared/types/codeCli';
+
+// info Antigravity 启动配置（env 注入 + gemini_dir + model 地址）
+export interface AntigravityLaunchConfig {
+  env: Record<string, string>;
+  geminiDir: string;
+  model: string;
+}
+
+// info 隔离数据目录下 CLI 自身解析 settings 的固定子目录（CLI 约定）
+const ANTIGRAVITY_SETTINGS_SUBDIR = 'antigravity-cli';
+
+// info 剥离模型目录 id 的 provider 前缀（"p1/model-x" → "model-x"；无前缀原样返回）
+function stripModelProviderPrefix(modelId: string, providerId: string): string {
+  const prefix = `${providerId}/`;
+  return modelId.startsWith(prefix) ? modelId.slice(prefix.length) : modelId;
+}
+
+// info 平台隔离数据根目录（userData/CodeCli/Antigravity）
+function resolveAntigravityRoot(): string {
+  return path.join(app.getPath('userData'), 'CodeCli', 'Antigravity');
+}
+
+/**
+ * 确保隔离目录 settings.json 存在且 modelProvider 固定为 gemini
+ * （Antigravity 在 gemini 模式下要求该键，写入前校验既有文件合法性）
+ * 返回传给 CLI 的 --gemini_dir 目录
+ */
+function ensureGeminiModeSettings(): string {
+  const geminiDir = resolveAntigravityRoot();
+  const settingsPath = path.join(geminiDir, ANTIGRAVITY_SETTINGS_SUBDIR, 'settings.json');
+
+  let settings: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('settings must be a JSON object');
+    }
+    settings = parsed;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw new Error('Failed to read Antigravity CLI settings', { cause: error });
+    }
+  }
+
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  fs.writeFileSync(
+    settingsPath,
+    `${JSON.stringify({ ...settings, modelProvider: 'gemini' }, null, 2)}\n`,
+    { mode: 0o600 },
+  );
+  return geminiDir;
+}
+
+// info 解析后的模型地址格式化：网关模式转 gemini-api:// 路径格式，直连保持裸模型 id
+function formatAntigravityModel(
+  providerId: string,
+  resolved: ResolvedProviderConfig,
+  gateway: boolean,
+): string {
+  // info 模型目录 id（provider/model）剥离前缀得裸模型名
+  const baseModel = stripModelProviderPrefix(resolved.model ?? '', providerId);
+  if (!gateway) return baseModel;
+  // info 单冒号地址无法回拆含 /models/ 分隔符的 providerId，抛错防止静默路由错位
+  if (providerId.includes(ANTIGRAVITY_MODEL_PATH_SEPARATOR)) {
+    throw new Error(
+      `Provider id "${providerId}" contains "${ANTIGRAVITY_MODEL_PATH_SEPARATOR}" and cannot be addressed by antigravity-cli`,
+    );
+  }
+  // info CLI 自定义模型协议：gemini-api://<providerId>/models/<apiModelId>（网关 geminiSpec 归一化还原）
+  return `gemini-api://${formatGatewayModelId(providerId, baseModel).replace(':', ANTIGRAVITY_MODEL_PATH_SEPARATOR)}`;
+}
+
+/**
+ * 构建 Antigravity 启动配置：
+ * - 网关模式：baseUrl/key 指向本地网关，模型转 gemini-api:// 地址
+ * - 直连模式：baseUrl 由供应商地址剥离版本段（@google/genai 自行追加 /v1beta）
+ * - 均要求 apiKey 可用，model id 经壳安全校验后写入隔离 settings 并随 --model 注入
+ * - modelOverride：面板所选模型（模型目录 id），优先于 provider 默认模型
+ */
+export function prepareAntigravityLaunch(input: {
+  providerId: string;
+  resolved: ResolvedProviderConfig;
+  modelOverride?: string;
+  gateway: boolean;
+  isShellSafeModelId: (model: string) => boolean;
+  gatewayRuntime?: { baseUrl: string; apiKey: string } | null;
+}): AntigravityLaunchConfig {
+  const { providerId, resolved, modelOverride, gateway, isShellSafeModelId } = input;
+  let apiKey: string | null;
+  let baseUrl: string | null;
+
+  if (gateway) {
+    const gatewayRuntime = input.gatewayRuntime;
+    if (!gatewayRuntime) throw new Error('本地 API 网关未就绪，无法以网关模式启动 Antigravity CLI');
+    apiKey = gatewayRuntime.apiKey;
+    baseUrl = gatewayRuntime.baseUrl;
+  } else {
+    apiKey = resolved.apiKey;
+    baseUrl = resolved.baseUrl;
+  }
+
+  if (!apiKey) throw new Error('Antigravity CLI requires an API key');
+
+  // info 面板所选模型优先；模型目录 id（provider/model）剥离前缀得裸模型名
+  const model = formatAntigravityModel(
+    providerId,
+    { ...resolved, model: modelOverride ?? resolved.model },
+    gateway,
+  );
+  // info 拒绝不安全模型 id 先于 settings 写入，避免注定失败的启动污染隔离 settings
+  if (!isShellSafeModelId(model)) {
+    throw new Error(`Unsupported model id for antigravity-cli: ${model}`);
+  }
+
+  return {
+    env: {
+      GEMINI_API_KEY: apiKey,
+      // info 与配置写入一致：@google/genai 自行追加 /v1beta，启动 env 去掉末尾版本段
+      ...(baseUrl ? { GOOGLE_GEMINI_BASE_URL: withoutTrailingApiVersion(baseUrl) } : {}),
+    },
+    geminiDir: ensureGeminiModeSettings(),
+    model,
+  };
+}
+
+// info 启动准备失败统一记录日志（消息已含原因，error 原样透传给调用方展示）
+export function logAntigravityLaunchFailure(error: unknown): void {
+  aiLogger.warn(
+    `[codeCli] Antigravity CLI 启动准备失败: ${error instanceof Error ? error.message : String(error)}`,
+  );
+}

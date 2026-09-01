@@ -8,7 +8,6 @@ import {
   parseYamlOrNull,
   providerKey,
 } from '../../../../aiRuntime/codeCli/configRender';
-import { parseDotenv } from '../../../../aiRuntime/codeCli/dotenv';
 import { isHermesManagedRef } from '../../../../aiRuntime/codeCli/configBuilders/hermes';
 import { stripGeminiGatewayModelSuffix } from '../../../../../../shared/utils/apiGateway';
 
@@ -52,20 +51,6 @@ function extractClaude(files: Partial<Record<CliConfigTarget, string>>): DiskCon
   return {
     baseUrl: env && typeof env.ANTHROPIC_BASE_URL === 'string' ? env.ANTHROPIC_BASE_URL : null,
     model: env && typeof env.ANTHROPIC_MODEL === 'string' ? env.ANTHROPIC_MODEL : null,
-  };
-}
-
-// info 提取 gemini 磁盘连接（.env 基地址 + settings.json 模型名）
-function extractGemini(files: Partial<Record<CliConfigTarget, string>>): DiskConnection {
-  const envText = files['gemini-env'];
-  const baseUrl = envText ? parseDotenv(envText).get('GOOGLE_GEMINI_BASE_URL') ?? null : null;
-  const settings = jsonString(files, 'gemini-settings');
-  const model = settings && typeof settings.model === 'object' && settings.model
-    ? (settings.model as Record<string, unknown>).name
-    : null;
-  return {
-    baseUrl,
-    model: typeof model === 'string' ? model : null,
   };
 }
 
@@ -187,8 +172,6 @@ export function extractConnectionFromFiles(
   switch (toolId as FileConfiguredCli) {
     case 'claude-code':
       return extractClaude(files);
-    case 'gemini-cli':
-      return extractGemini(files);
     case 'openai-codex':
       return extractCodex(files);
     case 'qwen-code':

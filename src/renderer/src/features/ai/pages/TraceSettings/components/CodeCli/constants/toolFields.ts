@@ -6,7 +6,6 @@ export const CLAUDE_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as co
 export const CODEX_PERMISSION_MODES = ['readOnly', 'workspace', 'fullAccess'] as const;
 export const CODEX_REASONING_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh'] as const;
 export const OPEN_CODE_PERMISSION_MODES = ['ask', 'deny'] as const;
-export const GEMINI_APPROVAL_MODES = ['default', 'auto_edit', 'plan'] as const;
 export const QWEN_APPROVAL_MODES = ['plan', 'default', 'auto-edit', 'auto', 'yolo'] as const;
 export const KIMI_PERMISSION_MODES = ['manual', 'auto', 'yolo'] as const;
 
@@ -39,8 +38,6 @@ export const PERMISSION_MODE_OPTIONS: Record<string, string> = {
   // OpenCode
   ask: '询问',
   deny: '拒绝',
-  // Gemini
-  auto_edit: '自动编辑',
   // Qwen
   'auto-edit': '自动编辑',
   yolo: '无确认（高风险）',
@@ -62,7 +59,6 @@ export function hasToolFields(cliTool: string): boolean {
   return new Set([
     'claude-code',
     'openai-codex',
-    'gemini-cli',
     'qwen-code',
     'kimi-code',
     'opencode',

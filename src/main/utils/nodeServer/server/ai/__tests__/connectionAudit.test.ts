@@ -25,17 +25,6 @@ describe('extractConnectionFromFiles - claude', () => {
   });
 });
 
-describe('extractConnectionFromFiles - gemini', () => {
-  it('从 .env 提取 base URL 与 settings.json 提取 model.name', () => {
-    const files = makeFiles({
-      'gemini-env': 'GEMINI_API_KEY=sk\nGOOGLE_GEMINI_BASE_URL=http://127.0.0.1:23333',
-      'gemini-settings': JSON.stringify({ model: { name: 'p1:gemini-2.5-flash@yuan' } }),
-    });
-    const result = extractConnectionFromFiles('gemini-cli', files);
-    expect(result).toEqual({ baseUrl: 'http://127.0.0.1:23333', model: 'p1:gemini-2.5-flash@yuan' });
-  });
-});
-
 describe('extractConnectionFromFiles - codex', () => {
   it('从 config.toml 提取顶层 model 与受管 provider base_url', () => {
     const toml = [

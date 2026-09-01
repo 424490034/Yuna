@@ -55,9 +55,9 @@ describe('registerBinaryChangeBroadcast', () => {
 
   it('BinaryManager 安装事件 → 以 BinaryToolChanged 通道广播（含 toolId/action/version）', async () => {
     const unsubscribe = registerBinaryChangeBroadcast();
-    await runFakeInstall('gemini-cli');
+    await runFakeInstall('antigravity-cli');
     expect(mockBroadcast).toHaveBeenCalledWith(null, IpcMainKey.BinaryToolChanged, {
-      toolId: 'gemini-cli',
+      toolId: 'antigravity-cli',
       action: 'install',
       version: '0.1.0',
     });
@@ -67,7 +67,7 @@ describe('registerBinaryChangeBroadcast', () => {
   it('取消订阅后不再广播', async () => {
     const unsubscribe = registerBinaryChangeBroadcast();
     unsubscribe();
-    await runFakeInstall('gemini-cli');
+    await runFakeInstall('antigravity-cli');
     expect(mockBroadcast).not.toHaveBeenCalled();
   });
 });

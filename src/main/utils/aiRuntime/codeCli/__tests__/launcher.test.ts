@@ -157,27 +157,29 @@ describe('launchTool', () => {
     expect(mockSpawn.mock.calls[1][0]).toBe('cmd.exe');
   });
 
-  it('gemini-cli 附带 --model 参数（安全模型 id）', async () => {
+  it('antigravity 附带 --gemini_dir 与 --model 参数（win32 bat）', async () => {
     await launchTool(
       {
-        toolId: 'gemini-cli',
-        executable: 'gemini',
+        toolId: 'antigravity-cli',
+        executable: 'agy',
         directory: 'D:\\work',
         terminal: 'CMD',
         modelId: 'gemini-2.5-pro',
+        geminiDir: 'C:\\Users\\me\\AppData\\Antigravity',
       },
       { PATH: '' }
     );
     const content = String(mockWriteFileSync.mock.calls[0][1]);
+    expect(content).toContain('--gemini_dir=C:\\Users\\me\\AppData\\Antigravity');
     expect(content).toContain('--model gemini-2.5-pro');
   });
 
-  it('darwin gemini-cli 内联脚本附带 --model 参数', async () => {
+  it('darwin antigravity 内联脚本附带 --model 参数', async () => {
     const originalPlatform = process.platform;
     Object.defineProperty(process, 'platform', { value: 'darwin' });
     try {
       const result = await launchTool(
-        { toolId: 'gemini-cli', executable: 'gemini', directory: '/work', terminal: 'kitty', modelId: 'gemini-2.5-pro' },
+        { toolId: 'antigravity-cli', executable: 'agy', directory: '/work', terminal: 'kitty', modelId: 'gemini-2.5-pro' },
         { PATH: '' }
       );
       expect(result.success).toBe(true);
@@ -189,12 +191,12 @@ describe('launchTool', () => {
     }
   });
 
-  it('linux gemini-cli 内联脚本附带 --model 参数', async () => {
+  it('linux antigravity 内联脚本附带 --model 参数', async () => {
     const originalPlatform = process.platform;
     Object.defineProperty(process, 'platform', { value: 'linux' });
     try {
       const result = await launchTool(
-        { toolId: 'gemini-cli', executable: 'gemini', directory: '/work', terminal: 'gnome-terminal', modelId: 'gemini-2.5-pro' },
+        { toolId: 'antigravity-cli', executable: 'agy', directory: '/work', terminal: 'gnome-terminal', modelId: 'gemini-2.5-pro' },
         { PATH: '' }
       );
       expect(result.success).toBe(true);
@@ -206,7 +208,7 @@ describe('launchTool', () => {
     }
   });
 
-  it('darwin 非 gemini 工具不追加 --model', async () => {
+  it('darwin 非 antigravity 工具不追加 --model', async () => {
     const originalPlatform = process.platform;
     Object.defineProperty(process, 'platform', { value: 'darwin' });
     try {
@@ -224,7 +226,7 @@ describe('launchTool', () => {
 
   it('不安全模型 id 拒绝启动', async () => {
     const result = await launchTool(
-      { toolId: 'gemini-cli', executable: 'gemini', directory: 'D:\\work', terminal: 'CMD', modelId: 'x; rm -rf' },
+      { toolId: 'antigravity-cli', executable: 'agy', directory: 'D:\\work', terminal: 'CMD', modelId: 'x; rm -rf' },
       { PATH: '' }
     );
     expect(result.success).toBe(false);

@@ -6,7 +6,6 @@ import type { BuildConfigContext, ExistingContent } from './context';
 import { buildClaudeFiles } from './claude';
 import { buildCodexFiles } from './codex';
 import { buildOpenCodeFiles } from './opencode';
-import { buildGeminiFiles } from './gemini';
 import { buildQwenFiles } from './qwen';
 import { buildKimiFiles } from './kimi';
 import { buildPiFiles } from './pi';
@@ -31,8 +30,6 @@ export function buildConfigFiles(
       return buildCodexFiles(ctx, existing);
     case CodeCli.OPEN_CODE:
       return buildOpenCodeFiles(ctx, existing);
-    case CodeCli.GEMINI_CLI:
-      return buildGeminiFiles(ctx, existing);
     case CodeCli.QWEN_CODE:
       return buildQwenFiles(ctx, existing);
     case CodeCli.KIMI_CODE:

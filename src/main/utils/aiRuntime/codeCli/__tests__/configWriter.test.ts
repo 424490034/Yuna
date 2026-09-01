@@ -89,12 +89,12 @@ describe('readConfigFile / readAllConfigFiles', () => {
   });
 
   it('readAllConfigFiles 仅收集存在的文件', async () => {
-    const envPath = join(mockHomeDir, '.gemini', '.env');
+    const envPath = join(mockHomeDir, '.qwen', 'settings.json');
     await fs.mkdir(dirname(envPath), { recursive: true });
-    await fs.writeFile(envPath, 'GEMINI_API_KEY=sk-1\n');
-    const result = await readAllConfigFiles(['gemini-env', 'gemini-settings']);
-    expect(result['gemini-env']).toContain('GEMINI_API_KEY');
-    expect(result['gemini-settings']).toBeUndefined();
+    await fs.writeFile(envPath, '{"env":{}}\n');
+    const result = await readAllConfigFiles(['qwen-settings', 'pi-settings']);
+    expect(result['qwen-settings']).toContain('env');
+    expect(result['pi-settings']).toBeUndefined();
   });
 });
 

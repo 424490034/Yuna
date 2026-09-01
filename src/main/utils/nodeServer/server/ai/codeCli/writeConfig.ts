@@ -28,8 +28,6 @@ import {
   resolveGatewayRuntime,
   PROVIDER_NAME_BY_TOOL,
 } from './runtime';
-// info gemini 网关哨兵地址格式化（与启动链路共享）
-import { formatGeminiGatewayModelId } from '../../../../../../shared/utils/apiGateway';
 
 // info 配置写入入参（provider 选择 / 仅 apiKey / 自定义 raw 配置 / 网关模式 / own-login / raw 多文件写回）
 export interface WriteConfigInput {
@@ -217,12 +215,7 @@ export async function writeConfigFilesHandler({
     }
     apiKeyValue = gatewayRuntime.apiKey;
     baseUrlValue = gatewayRuntime.baseUrl;
-    // info gemini 协议地址追加哨兵（防 flash 归一化），与启动链路共享同一格式化函数
-    modelValue = modelValue
-      ? provider.apiProtocol === 'google-gemini'
-        ? formatGeminiGatewayModelId(providerId, modelValue)
-        : `${providerId}:${modelValue}`
-      : '';
+    modelValue = modelValue ? `${providerId}:${modelValue}` : '';
     apiProtocol = provider.apiProtocol;
   } else if (providerId && !directProvider) {
     // info 空 key 路径已缓存 provider 时直接复用，避免重复解析

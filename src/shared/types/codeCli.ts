@@ -7,7 +7,7 @@ export enum CodeCli {
   CLAUDE_CODE = 'claude-code',
   OPENAI_CODEX = 'openai-codex',
   OPEN_CODE = 'opencode',
-  GEMINI_CLI = 'gemini-cli',
+  ANTIGRAVITY_CLI = 'antigravity-cli',
   QWEN_CODE = 'qwen-code',
   KIMI_CODE = 'kimi-code',
   QODER_CLI = 'qoder-cli',
@@ -239,8 +239,6 @@ export const CLI_CONFIG_TARGET_IDS = [
   'codex-config',
   'codex-auth',
   'opencode-config',
-  'gemini-env',
-  'gemini-settings',
   'qwen-settings',
   'kimi-config',
   'pi-models',
@@ -260,12 +258,11 @@ export type CliConfigWriteFile =
   | { target: CliConfigTarget; content: string; delete?: never }
   | { target: 'codex-auth'; delete: true; content?: never };
 
-// info 可通过配置文件配置的 CLI 工具（provider-less 的 qoder/copilot 不在其中）
+// info 可通过配置文件配置的 CLI 工具（provider-less 的 qoder/copilot 与 env 注入型 antigravity 不在其中）
 export const FILE_CONFIGURED_CLI_TOOL_IDS = [
   CodeCli.CLAUDE_CODE,
   CodeCli.OPENAI_CODEX,
   CodeCli.OPEN_CODE,
-  CodeCli.GEMINI_CLI,
   CodeCli.QWEN_CODE,
   CodeCli.KIMI_CODE,
   CodeCli.PI,
@@ -284,8 +281,6 @@ export const CLI_CONFIG_FILE_SPECS: Record<
   'codex-config': { label: 'Codex config.toml', path: '~/.codex/config.toml', language: 'toml' },
   'codex-auth': { label: 'Codex auth.json', path: '~/.codex/auth.json', language: 'json' },
   'opencode-config': { label: 'OpenCode opencode.json', path: '~/.config/opencode/opencode.json', language: 'json' },
-  'gemini-env': { label: 'Gemini .env', path: '~/.gemini/.env', language: 'dotenv' },
-  'gemini-settings': { label: 'Gemini settings.json', path: '~/.gemini/settings.json', language: 'json' },
   'qwen-settings': { label: 'Qwen settings.json', path: '~/.qwen/settings.json', language: 'json' },
   'kimi-config': { label: 'Kimi config.toml', path: '~/.kimi-code/config.toml', language: 'toml' },
   'pi-models': { label: 'Pi models.json', path: '~/.pi/agent/models.json', language: 'json' },
@@ -299,7 +294,6 @@ const CLI_CONFIG_TARGETS: Record<FileConfiguredCli, readonly CliConfigTarget[]> 
   [CodeCli.CLAUDE_CODE]: ['claude-settings'],
   [CodeCli.OPENAI_CODEX]: ['codex-config', 'codex-auth'],
   [CodeCli.OPEN_CODE]: ['opencode-config'],
-  [CodeCli.GEMINI_CLI]: ['gemini-env', 'gemini-settings'],
   [CodeCli.QWEN_CODE]: ['qwen-settings'],
   [CodeCli.KIMI_CODE]: ['kimi-config'],
   [CodeCli.PI]: ['pi-models', 'pi-settings'],
@@ -345,7 +339,7 @@ export function isApiGatewayProviderId(id: string): boolean {
 export const LOGIN_CAPABLE_CLI_TOOLS: ReadonlySet<string> = new Set([
   CodeCli.CLAUDE_CODE,
   CodeCli.OPENAI_CODEX,
-  CodeCli.GEMINI_CLI,
+  CodeCli.ANTIGRAVITY_CLI,
   CodeCli.QWEN_CODE,
   CodeCli.KIMI_CODE,
   CodeCli.PI,
@@ -357,7 +351,7 @@ export const LOGIN_CAPABLE_CLI_TOOLS: ReadonlySet<string> = new Set([
 export const GATEWAY_CAPABLE_CLI_TOOLS: ReadonlySet<string> = new Set([
   CodeCli.CLAUDE_CODE,
   CodeCli.OPENAI_CODEX,
-  CodeCli.GEMINI_CLI,
+  CodeCli.ANTIGRAVITY_CLI,
   CodeCli.OPEN_CODE,
   CodeCli.QWEN_CODE,
   CodeCli.KIMI_CODE,
@@ -410,6 +404,8 @@ export interface LaunchToolInput {
   gateway?: boolean;
   // info 登录流模式：启动命令固定追加 /login（不透传用户 parameters，防注入）
   loginFlow?: boolean;
+  // info antigravity 隔离数据目录：以 --gemini_dir 传给 CLI，隔离用户 ~/.gemini
+  geminiDir?: string;
 }
 
 // info 解析后的 Provider 配置

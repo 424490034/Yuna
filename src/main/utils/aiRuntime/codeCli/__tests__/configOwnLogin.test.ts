@@ -89,29 +89,6 @@ describe('buildOwnLoginFiles - Codex', () => {
   });
 });
 
-describe('buildOwnLoginFiles - Gemini', () => {
-  it('剥离受管 settings 与 model.name，仅保留可写工具参数', () => {
-    const files = buildOwnLoginFiles(
-      {
-        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!,
-        providerName: 'gemini',
-        configBlob: { general: { defaultApprovalMode: 'auto_edit' } },
-      },
-      {
-        'gemini-settings': JSON.stringify({
-          model: { name: 'gemini-2.5-pro', maxSessionTurns: 100 },
-          security: { auth: { selectedType: 'gemini-api-key' } },
-          general: { vimMode: true, preferredEditor: 'code' },
-        }),
-      },
-    );
-    const obj = JSON.parse(contentOf(files, 'gemini-settings'));
-    expect(obj.model).toBeUndefined();
-    expect(obj.security).toBeUndefined();
-    expect(obj.general).toEqual({ defaultApprovalMode: 'auto_edit' });
-  });
-});
-
 describe('buildOwnLoginFiles - Qwen', () => {
   it('剥离 CHERRY_ env/模型与 model 段，保留可写参数', () => {
     const files = buildOwnLoginFiles(

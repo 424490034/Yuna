@@ -197,16 +197,16 @@ describe('installPackage', () => {
     expect(mockSpawn).toHaveBeenCalledTimes(3);
   });
 
-  it('npm 后端（gemini）：mise use -g node@24.19.0 npm:<pkg>@latest + reshim', async () => {
+  it('npm 后端（qwen）：mise use -g node@24.19.0 npm:<pkg>@latest + reshim', async () => {
     fakeChild({ stdout: '' });
     fakeChild({ stdout: '' });
-    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!;
-    const result = await installPackage('@google/gemini-cli', preset);
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.QWEN_CODE]!;
+    const result = await installPackage('@qwen-code/qwen-code', preset);
     expect(result).toEqual({ ok: true });
     expect(mockSpawn).toHaveBeenCalledTimes(2);
     expect(spawnCallArgs(0)).toEqual([
       '/fake/bin/mise.exe',
-      ['use', '-g', 'node@24.19.0', 'npm:@google/gemini-cli@latest'],
+      ['use', '-g', 'node@24.19.0', 'npm:@qwen-code/qwen-code@latest'],
     ]);
     expect(spawnCallArgs(1)).toEqual(['/fake/bin/mise.exe', ['reshim']]);
   });
@@ -287,13 +287,13 @@ describe('getInstalledVersion', () => {
 
   it('npm 后端按 miseTool（npm:<pkg>）查询', async () => {
     fakeChild({
-      stdout: JSON.stringify({ 'npm:@google/gemini-cli': [{ version: '1.2.3', active: true }] }),
+      stdout: JSON.stringify({ 'npm:@qwen-code/qwen-code': [{ version: '1.2.3', active: true }] }),
     });
-    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!;
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.QWEN_CODE]!;
     expect(await getInstalledVersion(preset)).toBe('1.2.3');
     expect(spawnCallArgs(0)).toEqual([
       '/fake/bin/mise.exe',
-      ['ls', '--json', 'npm:@google/gemini-cli'],
+      ['ls', '--json', 'npm:@qwen-code/qwen-code'],
     ]);
   });
 
@@ -321,11 +321,11 @@ describe('getInstalledVersion', () => {
 describe('getLatestVersion', () => {
   it('npm 后端执行 mise latest npm:<pkg> 获取最新版本', async () => {
     fakeChild({ stdout: '2.5.0\n' });
-    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!;
-    expect(await getLatestVersion('@google/gemini-cli', preset)).toBe('2.5.0');
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.QWEN_CODE]!;
+    expect(await getLatestVersion('@qwen-code/qwen-code', preset)).toBe('2.5.0');
     expect(spawnCallArgs(0)).toEqual([
       '/fake/bin/mise.exe',
-      ['latest', 'npm:@google/gemini-cli'],
+      ['latest', 'npm:@qwen-code/qwen-code'],
     ]);
   });
 
@@ -449,11 +449,11 @@ describe('prunePackage', () => {
 
   it('npm 后端执行 mise prune npm:<pkg> 清理废弃版本', async () => {
     fakeChild({ stdout: '' });
-    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!;
-    await prunePackage('@google/gemini-cli', preset);
+    const preset = CODE_CLI_TOOL_PRESET_MAP[CodeCli.QWEN_CODE]!;
+    await prunePackage('@qwen-code/qwen-code', preset);
     expect(spawnCallArgs(0)).toEqual([
       '/fake/bin/mise.exe',
-      ['prune', 'npm:@google/gemini-cli'],
+      ['prune', 'npm:@qwen-code/qwen-code'],
     ]);
   });
 });

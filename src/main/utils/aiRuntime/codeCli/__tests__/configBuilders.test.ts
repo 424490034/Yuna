@@ -100,33 +100,14 @@ describe('buildConfigFiles', () => {
     });
   });
 
-  // info MCP 分方言注入：gemini settings.json mcpServers 数组（按 name 去重，已有优先）
-  it('gemini 合并平台 MCP 数组到 settings.mcpServers（name 去重）', () => {
-    const files = buildConfigFiles(
-      {
-        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!,
-        providerName: 'google',
-        resolved: { apiKey: 'sk', baseUrl: 'https://api.example.com', model: 'gemini-2.5-pro' },
-        platformMcp: {
-          list: [
-            { name: 'platform-svc', url: 'https://mcp.example.com' },
-            { name: 'dup', url: 'https://platform.example.com' },
-          ],
-        },
-      },
-      {
-        'gemini-settings': JSON.stringify({
-          mcpServers: [{ name: 'dup', url: 'https://existing.example.com' }],
-        }),
-      },
-    );
-    const settings = JSON.parse(
-      contentOf(files.find((f) => f.target === 'gemini-settings') as CliConfigWriteFile),
-    );
-    expect(settings.mcpServers).toEqual([
-      { name: 'dup', url: 'https://existing.example.com' },
-      { name: 'platform-svc', url: 'https://mcp.example.com' },
-    ]);
+  // info antigravity 凭据仅 env 注入、不写盘：无 builder 分支，走 default 返回空数组
+  it('antigravity（env 注入型）不产出配置文件', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.ANTIGRAVITY_CLI]!,
+      providerName: 'antigravity',
+      resolved: { apiKey: 'sk-antigravity', baseUrl: 'https://api.example.com', model: 'gemini-2.5-pro' },
+    });
+    expect(files).toEqual([]);
   });
 
   // info MCP 分方言注入：kimi TOML mcp_servers 表
@@ -262,13 +243,14 @@ describe('buildConfigFiles', () => {
     expect(contentOf(files[0] as CliConfigWriteFile)).toContain('base_url = "https://api.example.com/v1"');
   });
 
-  it('gemini baseUrl 带末尾 /v1beta 时去版本段写入（SDK 自行追加）', () => {
+  it('qwen baseUrl 缺失 /v1 时补齐（openai 兼容端点需要完整 /v1）', () => {
     const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!,
-      providerName: 'gemini',
-      resolved: { apiKey: 'sk-gemini', baseUrl: 'https://api.example.com/v1beta', model: 'gemini-2.5-pro' },
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.QWEN_CODE]!,
+      providerName: 'qwen',
+      resolved: { apiKey: 'sk-qwen', baseUrl: 'https://api.example.com', model: 'qwen-max' },
     });
-    expect(contentOf(files[0] as CliConfigWriteFile)).toContain('GOOGLE_GEMINI_BASE_URL=https://api.example.com');
+    const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
+    expect(obj.modelProviders.openai[0].baseUrl).toBe('https://api.example.com/v1');
   });
 
   it('opencode baseUrl 缺失 /v1 时补齐（AI SDK 需要完整 /v1）', () => {
@@ -413,28 +395,6 @@ describe('buildConfigFiles', () => {
     const model = obj.provider['cherry-openai'].models['o3-mini'];
     expect(model.reasoning).toBe(true);
     expect(model.options).toEqual({ reasoningEffort: 'medium' });
-  });
-
-  it('gemini 生成 gemini-env（dotenv）与 gemini-settings（model.name）', () => {
-    const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!,
-      providerName: 'gemini',
-      resolved: { apiKey: 'sk-gemini', baseUrl: 'https://api.example.com/v1beta', model: 'gemini-2.5-pro' },
-    });
-    expect(files.map((f) => f.target)).toEqual(['gemini-env', 'gemini-settings']);
-    expect(contentOf(files[0] as CliConfigWriteFile)).toContain('GEMINI_API_KEY=sk-gemini');
-    const settings = JSON.parse(contentOf(files[1] as CliConfigWriteFile));
-    expect(settings.model.name).toBe('gemini-2.5-pro');
-  });
-
-  it('gemini 网关模式 .env 强制注入 GOOGLE_GENAI_API_VERSION=v1beta', () => {
-    const files = buildConfigFiles({
-      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!,
-      providerName: 'gemini',
-      resolved: { apiKey: '', baseUrl: 'http://127.0.0.1:9100', model: 'p1:gemini-2.5-pro' },
-      gateway: true,
-    });
-    expect(contentOf(files[0] as CliConfigWriteFile)).toContain('GOOGLE_GENAI_API_VERSION=v1beta');
   });
 
   it('qwen 生成 qwen-settings（modelProviders.openai + CHERRY_QWEN_API_KEY）', () => {
@@ -621,25 +581,6 @@ describe('buildConfigFiles', () => {
     expect(models.providers['cherry-pi'].models[0].id).toBe('pi-mini');
   });
 
-  it('gemini 保留用户手动配置的非可写受管键（preferredEditor 等）', () => {
-    const files = buildConfigFiles(
-      {
-        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.GEMINI_CLI]!,
-        providerName: 'gemini',
-        resolved: { apiKey: 'sk-gemini', baseUrl: 'https://api.example.com/v1beta', model: 'gemini-2.5-pro' },
-      },
-      {
-        'gemini-settings': JSON.stringify({
-          general: { preferredEditor: 'vscode', checkpointing: { enabled: true } },
-        }),
-      },
-    );
-    const settings = JSON.parse(contentOf(files[1] as CliConfigWriteFile));
-    expect(settings.general.preferredEditor).toBe('vscode');
-    // checkpointing 为可写键，options 未提供时被清理
-    expect(settings.general.checkpointing).toBeUndefined();
-  });
-
   it('qoder/copilot（provider-less）返回空数组', () => {
     for (const tool of [CodeCli.QODER_CLI, CodeCli.GITHUB_COPILOT_CLI]) {
       const files = buildConfigFiles({
@@ -656,14 +597,13 @@ describe('buildConfigFiles', () => {
       CodeCli.CLAUDE_CODE,
       CodeCli.OPENAI_CODEX,
       CodeCli.OPEN_CODE,
-      CodeCli.GEMINI_CLI,
       CodeCli.QWEN_CODE,
       CodeCli.KIMI_CODE,
       CodeCli.PI,
       CodeCli.HERMES,
     ];
     // info TOML/dotenv/yaml 格式文件不做 JSON 解析
-    const jsonTargets = new Set(['claude-settings', 'codex-auth', 'opencode-config', 'gemini-settings', 'qwen-settings', 'pi-models', 'pi-settings']);
+    const jsonTargets = new Set(['claude-settings', 'codex-auth', 'opencode-config', 'qwen-settings', 'pi-models', 'pi-settings']);
     for (const tool of tools) {
       const files = buildConfigFiles({
         preset: CODE_CLI_TOOL_PRESET_MAP[tool]!,
@@ -770,7 +710,6 @@ describe('validateExistingConfigsParseable', () => {
       validateExistingConfigsParseable({
         'claude-settings': '// 注释\n{ "custom": 1, }',
         'codex-config': 'model = "gpt-5"\n',
-        'gemini-env': 'GOOGLE_API_KEY=x',
       }),
     ).toBeNull();
   });

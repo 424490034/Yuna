@@ -4,8 +4,6 @@ import { CodeCli, type CliConfigWriteFile } from '../../../../shared/types/codeC
 import {
   CHERRY_PROVIDER_PREFIX,
   CODEX_MANAGED_TOP_LEVEL_KEYS,
-  GEMINI_MANAGED_ENV_KEYS,
-  GEMINI_MANAGED_SETTINGS_KEYS,
   QWEN_MANAGED_SETTINGS_KEYS,
 } from './constants';
 import {
@@ -23,11 +21,9 @@ import { codexPermissionModeToConfig, isCodexPermissionMode, isCodexReasoningEff
 import {
   applyWritableTomlSettings,
   sanitizeCodexConfigBlob,
-  sanitizeGeminiConfigBlob,
   sanitizeKimiConfigBlob,
   sanitizeQwenConfigBlob,
 } from './sanitize';
-import { parseDotenv, renderDotenvFile } from './dotenv';
 import { buildConfigFiles, type BuildConfigContext, type ExistingContent } from './configBuilders';
 import { clearCodexApiKeyAuth } from './configClear';
 import { clearHermesFiles } from './configClear/hermesTools';
@@ -84,28 +80,6 @@ function buildCodexOwnLoginFiles(ctx: Omit<BuildConfigContext, 'resolved'>, exis
       if (nextAuth) files.push({ target: 'codex-auth', content: renderJson(nextAuth) });
       else files.push({ target: 'codex-auth', delete: true });
     }
-  }
-  return files;
-}
-
-// info Gemini own-login：剥离受管 settings 与 model.name，仅注入可写工具参数
-// info env 凭证文件同步剥离受管键（GEMINI_API_KEY 等），避免 CLI 优先读 env 覆盖自身登录态
-function buildGeminiOwnLoginFiles(ctx: Omit<BuildConfigContext, 'resolved'>, existing: ExistingContent): CliConfigWriteFile[] {
-  const options = sanitizeGeminiConfigBlob(ctx.configBlob);
-  const settingsBase = parseJson(existing['gemini-settings'] ?? '{}');
-  const settings: Record<string, unknown> = { ...settingsBase };
-  applyManagedJsonSettings(settings, options, GEMINI_MANAGED_SETTINGS_KEYS);
-  if (settings.model && typeof settings.model === 'object') {
-    delete (settings.model as Record<string, unknown>).name;
-    if (Object.keys(settings.model as Record<string, unknown>).length === 0) delete settings.model;
-  }
-  dropSecurityAuthSelectedType(settings);
-  const files: CliConfigWriteFile[] = [{ target: 'gemini-settings', content: renderJson(settings) }];
-  const envText = existing['gemini-env'];
-  if (envText !== undefined) {
-    const envMap = parseDotenv(envText);
-    for (const key of GEMINI_MANAGED_ENV_KEYS) envMap.delete(key);
-    files.push({ target: 'gemini-env', content: renderDotenvFile(envMap, envText) });
   }
   return files;
 }
@@ -182,8 +156,6 @@ export function buildOwnLoginFiles(
       return buildConfigFiles({ ...ctx, resolved: { apiKey: '', baseUrl: '', model: '' } }, existing);
     case CodeCli.OPENAI_CODEX:
       return buildCodexOwnLoginFiles(ctx, existing);
-    case CodeCli.GEMINI_CLI:
-      return buildGeminiOwnLoginFiles(ctx, existing);
     case CodeCli.QWEN_CODE:
       return buildQwenOwnLoginFiles(ctx, existing);
     case CodeCli.KIMI_CODE:

@@ -7,7 +7,6 @@ import type {
 } from '../../../../../shared/types/codeCli';
 import { clearClaudeFiles } from './jsonTools';
 import { clearOpenCodeFiles } from './jsonTools';
-import { clearGeminiFiles } from './jsonTools';
 import { clearQwenFiles } from './jsonTools';
 import { clearPiFiles } from './jsonTools';
 import { clearCodexFiles, clearKimiFiles } from './tomlTools';
@@ -31,8 +30,6 @@ export function clearConfigFiles(
       return clearCodexFiles(existing);
     case CodeCli.OPEN_CODE:
       return clearOpenCodeFiles(existing);
-    case CodeCli.GEMINI_CLI:
-      return clearGeminiFiles(existing);
     case CodeCli.QWEN_CODE:
       return clearQwenFiles(existing);
     case CodeCli.KIMI_CODE:

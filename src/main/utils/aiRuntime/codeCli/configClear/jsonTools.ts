@@ -1,4 +1,4 @@
-// info 配置清理 JSON 类工具（claude/opencode/gemini/qwen/pi）
+// info 配置清理 JSON 类工具（claude/opencode/qwen/pi）
 
 import type { CliConfigWriteFile } from '../../../../../shared/types/codeCli';
 import {
@@ -6,8 +6,6 @@ import {
   CLAUDE_MANAGED_TOP_LEVEL_KEYS,
   CLAUDE_MANAGED_PERMISSION_KEYS,
   OPEN_CODE_MANAGED_TOP_LEVEL_KEYS,
-  GEMINI_MANAGED_ENV_KEYS,
-  GEMINI_WRITABLE_SETTINGS_KEYS,
   QWEN_WRITABLE_SETTINGS_KEYS,
 } from '../constants';
 import {
@@ -16,7 +14,6 @@ import {
   parseJson,
   renderJson,
 } from '../configRender';
-import { parseDotenv, renderDotenvFile } from '../dotenv';
 import type { ExistingContent } from './shared';
 import { stripManagedSection } from './shared';
 
@@ -49,41 +46,6 @@ export function clearOpenCodeFiles(
     );
   }
   return [{ target: 'opencode-config', content: renderJson(next) }];
-}
-
-export function clearGeminiFiles(
-  existing: ExistingContent,
-): CliConfigWriteFile[] {
-  const files: CliConfigWriteFile[] = [];
-  const envText = existing['gemini-env'];
-  if (envText !== undefined) {
-    const envMap = parseDotenv(envText);
-    for (const key of GEMINI_MANAGED_ENV_KEYS) envMap.delete(key);
-    files.push({
-      target: 'gemini-env',
-      content: renderDotenvFile(envMap, envText),
-    });
-  }
-  const settingsText = existing['gemini-settings'];
-  if (settingsText !== undefined) {
-    const next = parseJson(settingsText);
-    // info 仅清理 build 实际写入的可写键（preferredEditor 等用户键不在受管可写集内，保留）
-    for (const [section, keys] of Object.entries(
-      GEMINI_WRITABLE_SETTINGS_KEYS,
-    )) {
-      stripManagedSection(next, section, keys);
-    }
-    const security = asRecord(next.security);
-    const auth = asRecord(security.auth);
-    delete auth.selectedType;
-    if (Object.keys(auth).length === 0) delete security.auth;
-    if (Object.keys(security).length === 0) delete next.security;
-    const model = asRecord(next.model);
-    delete model.name;
-    if (Object.keys(model).length === 0) delete next.model;
-    files.push({ target: 'gemini-settings', content: renderJson(next) });
-  }
-  return files;
 }
 
 export function clearQwenFiles(

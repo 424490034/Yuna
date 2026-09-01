@@ -3,7 +3,7 @@
 import {
   ClaudeCode,
   Codex,
-  GeminiCLI,
+  Antigravity,
   OpenCode,
   Qwen,
   Kimi,
@@ -30,7 +30,7 @@ export const CUSTOM_TOOL_ICON = ToolOutlined;
 export const CLI_TOOL_IDS: readonly string[] = [
   CodeCli.CLAUDE_CODE,
   CodeCli.OPENAI_CODEX,
-  CodeCli.GEMINI_CLI,
+  CodeCli.ANTIGRAVITY_CLI,
   CodeCli.OPEN_CODE,
   CodeCli.QWEN_CODE,
   CodeCli.KIMI_CODE,
@@ -45,7 +45,7 @@ export const CLI_TOOL_IDS: readonly string[] = [
 export const CLI_TOOLS: readonly CliToolOption[] = [
   { value: CodeCli.CLAUDE_CODE, label: 'Claude Code', icon: ClaudeCode },
   { value: CodeCli.OPENAI_CODEX, label: 'OpenAI Codex', icon: Codex },
-  { value: CodeCli.GEMINI_CLI, label: 'Gemini CLI', icon: GeminiCLI },
+  { value: CodeCli.ANTIGRAVITY_CLI, label: 'Antigravity CLI', icon: Antigravity },
   { value: CodeCli.OPEN_CODE, label: 'OpenCode', icon: OpenCode },
   { value: CodeCli.QWEN_CODE, label: 'Qwen Code', icon: Qwen },
   { value: CodeCli.KIMI_CODE, label: 'Kimi Code', icon: Kimi },
@@ -75,7 +75,7 @@ export const CLI_TOOL_PROTOCOL_REQUIREMENT: Record<string, string> = {
     '缺少 Anthropic 兼容协议（anthropic-messages）的模型供应商',
   [CodeCli.OPENAI_CODEX]:
     '缺少 OpenAI Responses 协议（openai-responses）的模型供应商',
-  [CodeCli.GEMINI_CLI]: '缺少 Google Gemini 协议或兼容聚合商的模型供应商',
+  [CodeCli.ANTIGRAVITY_CLI]: '缺少 Google Gemini 协议或兼容聚合商的模型供应商',
   [CodeCli.OPEN_CODE]: '缺少 Anthropic、OpenAI 或 Gemini 兼容协议的模型供应商',
   [CodeCli.QWEN_CODE]:
     '缺少 OpenAI 兼容协议（openai-completions / openai-responses）的模型供应商',
@@ -113,7 +113,7 @@ const hasGemini = (p: ProviderAccount): boolean =>
  * - Claude Code: 注入读取 anthropic-messages 端点
  * - OpenAI Codex: 仅 openai-responses（Codex 二进制已拒绝 chat wire_api）
  * - OpenCode: anthropic 或 openai 兼容端点
- * - Gemini CLI: 仅 google 官方账户（其 baseUrl 由 vendor 元数据推导）
+ * - Antigravity CLI: google 官方或 gemini 协议账户（baseUrl 由 vendor 元数据/端点推导）
  * - Qwen Code / Kimi Code: openai 兼容端点
  * - Pi: anthropic 或 openai 兼容端点
  * - DeepSeek Harness: anthropic 或 openai 兼容端点 + 可注入凭据（api_key/local；OAuth 已由 useConfigMetadata 全局过滤）
@@ -130,7 +130,7 @@ export const CLI_TOOL_PROVIDER_MAP: Record<
     providers.filter(
       (p) => hasAnthropic(p) || hasOpenAILike(p) || hasGemini(p),
     ),
-  [CodeCli.GEMINI_CLI]: (providers) => providers.filter(hasGemini),
+  [CodeCli.ANTIGRAVITY_CLI]: (providers) => providers.filter(hasGemini),
   [CodeCli.QWEN_CODE]: (providers) => providers.filter(hasOpenAILike),
   [CodeCli.KIMI_CODE]: (providers) => providers.filter(hasOpenAILike),
   [CodeCli.QODER_CLI]: () => [],

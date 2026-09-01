@@ -9,6 +9,8 @@ import {
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../shared/data/presets/codeCliTools';
 import { TOOL_NAME_RE } from '../../../../../../shared/data/presets/binaryTools';
 import { launchTool } from '../../../../aiRuntime/codeCli/launcher';
+import { prepareAntigravityLaunch } from '../../../../aiRuntime/codeCli/antigravity';
+import { isShellSafeModelId } from '../../../../aiRuntime/codeCli/shellQuote';
 import {
   stripModelProviderPrefix,
   resolveToolProvider,
@@ -83,13 +85,15 @@ export async function launchToolHandler({
     return {
       data: await launchTool(
         { ...input, parameters: loginParam, providerId: undefined, modelId: undefined },
-        buildLaunchEnv(preset ?? null, null, undefined, false),
+        buildLaunchEnv(preset ?? null, null, undefined),
         { isSystemInstall },
       ),
     };
   }
   const resolved = await resolveToolProvider(input.toolId, input.providerId);
   let launchResolved = resolved;
+  // info 网关运行时（antigravity 分支复用，避免二次启动网关）
+  let gatewayRuntime: { baseUrl: string; apiKey: string } | null = null;
   if (input.gateway) {
     if (!input.providerId) {
       return {
@@ -113,8 +117,8 @@ export async function launchToolHandler({
         },
       };
     }
-    const gatewayRuntime = await resolveGatewayRuntime();
-    if (!gatewayRuntime) {
+    const resolvedGatewayRuntime = await resolveGatewayRuntime();
+    if (!resolvedGatewayRuntime) {
       return {
         data: {
           success: false,
@@ -122,6 +126,7 @@ export async function launchToolHandler({
         },
       };
     }
+    gatewayRuntime = resolvedGatewayRuntime;
     launchResolved = applyGatewayOverride(
       resolved,
       gatewayRuntime,
@@ -165,12 +170,39 @@ export async function launchToolHandler({
       }
     }
   }
+  // info antigravity 专属启动准备：凭据仅 env 注入 + 隔离 gemini_dir + gemini-api 网关地址
+  // info 传原始 resolved + input.modelId（面板所选模型优先），网关地址转换在 antigravity 模块内完成
+  if (input.toolId === CodeCli.ANTIGRAVITY_CLI && resolved) {
+    try {
+      const launchConfig = prepareAntigravityLaunch({
+        providerId: input.providerId ?? '',
+        resolved,
+        modelOverride: input.modelId,
+        gateway: input.gateway === true,
+        isShellSafeModelId,
+        gatewayRuntime,
+      });
+      const launchInput: LaunchToolInput = {
+        ...input,
+        modelId: launchConfig.model,
+        geminiDir: launchConfig.geminiDir,
+      };
+      return {
+        data: await launchTool(launchInput, launchConfig.env, {
+          isSystemInstall,
+        }),
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { data: { success: false, message } };
+    }
+  }
   // info 非网关：modelId 可能为前端目录 id（provider/model），剥离前缀后透传，避免 ANTHROPIC_MODEL 带斜杠
   const rawModelId =
     !input.gateway && input.modelId && input.providerId
       ? stripModelProviderPrefix(input.modelId, input.providerId)
       : input.modelId;
-  // info 网关模式：modelId 以地址格式传入（gemini 启动 --model 与配置文件一致）
+  // info 网关模式：modelId 以地址格式传入（与配置文件/启动 --model 一致）
   const launchInput: LaunchToolInput =
     input.gateway && launchResolved?.model
       ? { ...input, modelId: launchResolved.model }
@@ -180,12 +212,7 @@ export async function launchToolHandler({
   return {
     data: await launchTool(
       launchInput,
-      buildLaunchEnv(
-        preset ?? null,
-        launchResolved,
-        input.gateway ? undefined : rawModelId,
-        input.gateway === true,
-      ),
+      buildLaunchEnv(preset ?? null, launchResolved, input.gateway ? undefined : rawModelId),
       { isSystemInstall },
     ),
   };

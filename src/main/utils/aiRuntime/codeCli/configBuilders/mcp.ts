@@ -155,7 +155,8 @@ export async function buildPlatformMcpForCli(
 ): Promise<PlatformMcpInjection> {
   const entries = await loadActiveMcpServers();
   if (entries.length === 0) return {};
-  if (cli === CodeCli.GEMINI_CLI || cli === CodeCli.QWEN_CODE) {
+  // info antigravity 凭据仅 env 注入、不写盘，无 MCP 注入链路
+  if (cli === CodeCli.QWEN_CODE) {
     const list = entries
       .map(({ key, config }) => projectServerGeminiEntry(key, config))
       .filter((item): item is Record<string, unknown> => item !== null);

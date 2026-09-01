@@ -4,7 +4,6 @@
 import { ClaudeFields } from './ClaudeFields';
 import { CodexFields } from './CodexFields';
 import { DeepSeekHarnessFields } from './DeepSeekHarnessFields';
-import { GeminiFields } from './GeminiFields';
 import { QwenFields } from './QwenFields';
 import { KimiFields } from './KimiFields';
 import { OpenCodeFields } from './OpenCodeFields';
@@ -29,8 +28,6 @@ export function ToolFields({ cliTool, config, onChange }: ToolFieldsProps) {
       return <CodexFields config={config} onChange={onChange} />;
     case 'opencode':
       return <OpenCodeFields config={config} onChange={onChange} />;
-    case 'gemini-cli':
-      return <GeminiFields config={config} onChange={onChange} />;
     case 'qwen-code':
       return <QwenFields config={config} onChange={onChange} />;
     case 'kimi-code':

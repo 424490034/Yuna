@@ -64,7 +64,12 @@ function buildSystemSkillSources(homeDir: string): SystemSkillSource[] {
   const sources: SystemSkillSource[] = [
     { id: 'claude-code', name: 'Claude Code', directoryPath: path.join(homeDir, '.claude', 'skills') },
     { id: 'cursor', name: 'Cursor', directoryPath: path.join(homeDir, '.cursor', 'skills') },
-    { id: 'gemini-cli', name: 'Gemini CLI', directoryPath: path.join(homeDir, '.gemini', 'skills') },
+    // info antigravity 使用 --gemini_dir 隔离数据目录，技能目录为 <隔离目录>/skills（对齐 CLI 实际布局）
+    {
+      id: 'antigravity-cli',
+      name: 'Antigravity CLI',
+      directoryPath: path.join(app.getPath('userData'), 'CodeCli', 'Antigravity', 'skills'),
+    },
     { id: 'codex', name: 'OpenAI Codex', directoryPath: path.join(homeDir, '.codex', 'skills') },
     { id: 'copilot', name: 'GitHub Copilot', directoryPath: path.join(homeDir, '.github', 'copilot', 'skills') },
     { id: 'windsurf', name: 'Windsurf', directoryPath: path.join(homeDir, '.windsurf', 'skills') },

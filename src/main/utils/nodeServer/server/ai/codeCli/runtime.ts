@@ -17,8 +17,6 @@ import { probeSystemExecutable } from '../../../../aiRuntime/codeCli/systemProbe
 import { withoutTrailingApiVersion } from '../../../../aiRuntime/codeCli/configRender';
 import { writeConfigFiles as writeConfigFilesTx } from '../../../../aiRuntime/codeCli/configWriter';
 import { writeHermesConfigFiles } from '../../../../aiRuntime/codeCli/hermesDashboard/service';
-// info gemini 网关哨兵地址格式化（网关解析侧统一剥离）
-import { formatGeminiGatewayModelId } from '../../../../../../shared/utils/apiGateway';
 
 // info 写队列：串行化所有写 store / 写磁盘操作，避免并发覆盖
 let configWriteQueue: Promise<unknown> = Promise.resolve();
@@ -77,7 +75,7 @@ export const PROVIDER_NAME_BY_TOOL: Record<
   [CodeCli.CLAUDE_CODE]: 'claude',
   [CodeCli.OPENAI_CODEX]: 'codex',
   [CodeCli.OPEN_CODE]: 'opencode',
-  [CodeCli.GEMINI_CLI]: 'gemini',
+  [CodeCli.ANTIGRAVITY_CLI]: 'antigravity',
   [CodeCli.QWEN_CODE]: 'qwen',
   [CodeCli.KIMI_CODE]: 'kimi',
   [CodeCli.PI]: 'pi',
@@ -191,7 +189,6 @@ export async function resolveGatewayRuntime(): Promise<{
 
 // info 网关覆盖：真实 key 不落盘，baseUrl/apiKey 指向本地网关，model 转为 providerId:apiModelId 地址格式
 // info modelOverride 可能是前端目录 id（provider/model），先剥离前缀再拼地址，避免双重前缀
-// info gemini 协议地址额外追加哨兵后缀，防止 gemini-cli 归一化改写 flash 尾缀模型
 export function applyGatewayOverride(
   resolved: ResolvedProviderConfig,
   gatewayRuntime: { baseUrl: string; apiKey: string },
@@ -200,13 +197,7 @@ export function applyGatewayOverride(
 ): ResolvedProviderConfig {
   const rawModel = modelOverride ?? resolved.model ?? '';
   const model = stripModelProviderPrefix(rawModel, providerId);
-  // info 依据协议分流：gemini 协议追加哨兵，其余协议保持裸地址
-  const finalModel =
-    model && resolved.apiProtocol === 'google-gemini'
-      ? formatGeminiGatewayModelId(providerId, model)
-      : model
-        ? `${providerId}:${model}`
-        : null;
+  const finalModel = model ? `${providerId}:${model}` : null;
   return {
     apiKey: gatewayRuntime.apiKey,
     baseUrl: gatewayRuntime.baseUrl,
@@ -219,18 +210,15 @@ export function applyGatewayOverride(
 
 // info 构建启动环境变量（平台受管开关 + 已解析凭证按工具语义注入，面板所选模型优先）
 // info key 与 baseUrl 独立判断：网关模式下 key 可能为空，仅注入 baseUrl 亦可用
-// info gateway：gemini 网关模式强制 GOOGLE_GENAI_API_VERSION=v1beta（本地网关仅服务 /v1beta）
 export function buildLaunchEnv(
   preset: CodeCliToolPreset | null,
   resolved: ResolvedProviderConfig | null,
   modelOverride?: string,
-  gateway = false,
 ): Record<string, string> {
   const env: Record<string, string> = {};
   // info 自定义工具无 preset：不注入 provider 凭证/平台开关，返回空 env（null 短路避免 preset.id 崩溃）
   if (!preset) return env;
   if (preset.id === CodeCli.OPEN_CODE) env.OPENCODE_DISABLE_AUTOUPDATE = 'true';
-  if (preset.id === CodeCli.GEMINI_CLI) env.GEMINI_CLI_TRUST_WORKSPACE = 'true';
   // info 禁用 Claude Code 自动更新：版本由本应用 mise 托管统一更新，
   // info 避免用户运行中 exe 被占用时自动更新改名 .old 后中断导致工具不可用
   if (preset.id === CodeCli.CLAUDE_CODE) {
@@ -252,16 +240,13 @@ export function buildLaunchEnv(
     case CodeCli.OPENAI_CODEX:
       if (resolved.apiKey) env.OPENAI_API_KEY = resolved.apiKey;
       break;
-    case CodeCli.GEMINI_CLI:
+    case CodeCli.ANTIGRAVITY_CLI:
       if (resolved.apiKey) env.GEMINI_API_KEY = resolved.apiKey;
       // info 与配置写入一致：@google/genai 自行追加 /v1beta，启动 env 去掉末尾版本段
       if (resolved.baseUrl)
         env.GOOGLE_GEMINI_BASE_URL = withoutTrailingApiVersion(
           resolved.baseUrl,
         );
-      if (gateway) env.GOOGLE_GENAI_API_VERSION = 'v1beta';
-      // info 网关哨兵地址透传给 CLI，解析侧由网关统一剥离
-      if (model) env.GEMINI_MODEL = model;
       break;
     case CodeCli.QWEN_CODE:
       if (resolved.apiKey) env.CHERRY_QWEN_API_KEY = resolved.apiKey;

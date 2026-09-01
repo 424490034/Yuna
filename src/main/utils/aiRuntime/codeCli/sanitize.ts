@@ -8,7 +8,6 @@ import {
 import {
   CLAUDE_MANAGED_ENV_KEYS,
   CLAUDE_MANAGED_TOP_LEVEL_KEYS,
-  GEMINI_WRITABLE_SETTINGS_KEYS,
   KIMI_WRITABLE_SECTION_KEYS,
   KIMI_WRITABLE_TOP_LEVEL_KEYS,
   OPEN_CODE_WRITABLE_TOP_LEVEL_KEYS,
@@ -20,7 +19,6 @@ import {
   isClaudeReasoningEffort,
   isCodexPermissionMode,
   isCodexReasoningEffort,
-  isGeminiApprovalMode,
   isKimiPermissionMode,
   isOpenCodePermissionMode,
   isQwenApprovalMode,
@@ -94,17 +92,6 @@ export function sanitizeOpenCodeConfigBlob(configBlob: Record<string, unknown> |
   return next;
 }
 
-export function sanitizeGeminiConfigBlob(configBlob: Record<string, unknown> | undefined): Record<string, unknown> {
-  const next = pickSectionFields(asRecord(configBlob), GEMINI_WRITABLE_SETTINGS_KEYS);
-  const general = asRecord(next.general);
-  if (general.defaultApprovalMode !== undefined && !isGeminiApprovalMode(general.defaultApprovalMode)) {
-    delete general.defaultApprovalMode;
-    if (Object.keys(general).length > 0) next.general = general;
-    else delete next.general;
-  }
-  return next;
-}
-
 export function sanitizeQwenConfigBlob(configBlob: Record<string, unknown> | undefined): Record<string, unknown> {
   const next = pickSectionFields(asRecord(configBlob), QWEN_WRITABLE_SETTINGS_KEYS);
   const tools = asRecord(next.tools);
@@ -165,8 +152,6 @@ export function sanitizeCliConfigBlob(cliTool: string, configBlob: Record<string
       return sanitizeCodexConfigBlob(configBlob);
     case 'opencode':
       return sanitizeOpenCodeConfigBlob(configBlob);
-    case 'gemini-cli':
-      return sanitizeGeminiConfigBlob(configBlob);
     case 'qwen-code':
       return sanitizeQwenConfigBlob(configBlob);
     case 'kimi-code':
