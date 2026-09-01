@@ -87,11 +87,18 @@ export class MemoryBackend implements PersistenceBackend {
     aiLogger.info(`[MemoryBackend] Topic 已删除: id=${topicId}`);
   }
 
-  // info 创建消息
-  async createMessage(msg: Omit<PersistentMessage, 'id' | 'createdAt'>): Promise<PersistentMessage> {
-    const id = this.generateId();
+  // info 创建消息（msg.id 可选：渲染端透传 clientMessageId 时优先采用，冲突时回退生成 ID）
+  async createMessage(
+    msg: Omit<PersistentMessage, 'id' | 'createdAt'> & { id?: string },
+  ): Promise<PersistentMessage> {
+    let id = msg.id ?? this.generateId();
+    if (msg.id && this.messages.has(msg.id)) {
+      aiLogger.warn(`[MemoryBackend] clientMessageId 冲突，回退生成 ID: ${msg.id}`);
+      id = this.generateId();
+    }
     const now = Date.now();
-    const newMsg: PersistentMessage = { ...msg, id, createdAt: now };
+    // info isActiveBranch 缺省为 1（与 SqliteBackend 对齐：新消息默认在活跃分支上）
+    const newMsg: PersistentMessage = { isActiveBranch: 1, ...msg, id, createdAt: now };
     this.messages.set(id, newMsg);
     return newMsg;
   }

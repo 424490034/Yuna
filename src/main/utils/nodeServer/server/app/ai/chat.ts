@@ -38,6 +38,8 @@ interface AppChatRequest {
   references?: { id: string; promptText: string }[];
   // info 分支消息父锚点 ID（regenerate/resend 时传入，告知后端将新响应关联到此消息为父节点）
   parentAnchorId?: string;
+  // info 渲染端生成的用户消息 ID（按此 ID 持久化，统一渲染端/DB 两套 ID 体系）
+  clientMessageId?: string;
 }
 
 // info 通用助手对话响应（非流式兼容格式）
@@ -80,6 +82,8 @@ function buildAppChatParams(
     references: body.references,
     // info 透传分支父锚点 ID（regenerate/resend 分支关联）
     parentAnchorId: body.parentAnchorId,
+    // info 渲染端用户消息 ID（统一渲染端/DB ID 体系，分支重生成依赖）
+    clientMessageId: body.clientMessageId,
   };
 }
 

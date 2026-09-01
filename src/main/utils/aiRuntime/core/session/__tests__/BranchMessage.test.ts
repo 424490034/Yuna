@@ -173,9 +173,9 @@ describe('setActiveBranch', () => {
     // 切换 topic1 的分支
     await backend.setActiveBranch(topicId, child1.id);
 
-    // topic2 的消息不受影响
+    // topic2 的消息不受影响（isActiveBranch 保持默认 1，未被置 0）
     const topic2Msg = await backend.getMessage(root2.id);
-    expect(topic2Msg?.isActiveBranch).toBeUndefined();
+    expect(topic2Msg?.isActiveBranch).toBe(1);
   });
 
   // 测试用例: 旧路径消息的 isActiveBranch 被设为 0

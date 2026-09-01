@@ -38,6 +38,8 @@ export interface TerminalChatRequest {
   reasoningEffort?: string;
   // info 是否使用 SSE 流式（默认 true）
   stream?: boolean;
+  // info 渲染端生成的用户消息 ID（按此 ID 持久化，统一渲染端/DB 两套 ID 体系）
+  clientMessageId?: string;
   // info 工作模式（resident 常驻 / claude Claude Code / opencode OpenCode）
   mode?: 'resident' | 'claude' | 'opencode';
   // info 最大工具调用步数（默认由 Agent 配置决定）
@@ -132,6 +134,8 @@ async function handleStreamChat(
     maxSteps: body.maxSteps,
     files: body.files,
     permissionMode: body.permissionMode,
+    // info 渲染端用户消息 ID（统一渲染端/DB ID 体系，分支重生成依赖）
+    clientMessageId: body.clientMessageId,
   };
 
   // info 委托共享 SSE 处理器执行流式对话 + 审批循环

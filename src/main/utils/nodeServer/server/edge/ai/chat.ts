@@ -116,6 +116,7 @@ async function handleStreamChat(
         : undefined,
     planModelId: body.planModelId,
     smallModelId: body.smallModelId,
+    clientMessageId: body.clientMessageId,
     signal: abortController.signal,
   } as unknown as TerminalChatParams;
 

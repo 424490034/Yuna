@@ -45,6 +45,8 @@ export interface FeatureChatParams {
   permissionMode?: string;
   // info 分支消息父锚点 ID（regenerate/resend 时传入，告知后端将新响应关联到此消息为父节点）
   parentAnchorId?: string;
+  // info 渲染端生成的用户消息 ID（存在时主进程按此 ID 持久化，统一渲染端/DB 两套 ID 体系，分支重生成依赖此一致性）
+  clientMessageId?: string;
   // info 选中的知识库 ID 列表（用于知识库搜索工具限制范围）
   knowledgeBaseIds?: number[];
   // info 实体引用列表（@ 面板选择的对话引用）

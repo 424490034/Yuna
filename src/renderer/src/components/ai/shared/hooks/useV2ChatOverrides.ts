@@ -46,6 +46,18 @@ interface UseV2ChatOverridesParams {
   localDeleteMessage?: (messageId: string) => void;
   /** 话题 ID（用于分支切换 API） */
   topicId?: string;
+  /**
+   * 重新生成分支策略（默认 'sibling' 保持既有行为）：
+   * - 'sibling'：渲染端先调 createSibling 创建 user 分支再重发（DB 消息列表模式）
+   * - 'anchor'：对齐 cherry-studio regenerate-message 语义，直接以目标 user 消息为锚点重发，
+   *   由主进程在锚点下创建 assistant 兄弟占位（本地消息模式，依赖渲染端 ID == DB ID）
+   */
+  regenerateMode?: 'sibling' | 'anchor';
+  /**
+   * 原位重发回调（anchor 模式优先使用）：由 useAiChat.regenerateFrom 提供，
+   * 修剪本地列表到锚点 user 并原位重发，避免 UI 出现重复 user 气泡；缺省时退化为 onSendMessage + parentAnchorId
+   */
+  onRegenerateFrom?: (anchorMessageId: string) => void;
 }
 
 /** useV2ChatOverrides 的返回值 */
@@ -70,6 +82,8 @@ export function useV2ChatOverrides(
     topicMessagesCache,
     localDeleteMessage,
     topicId,
+    regenerateMode = 'sibling',
+    onRegenerateFrom,
   } = params;
 
   // info 使用 API hooks 替代原始 fetch
@@ -111,6 +125,21 @@ export function useV2ChatOverrides(
 
       if (!target?.content) return;
 
+      // info anchor 模式（对齐 cherry-studio regenerate-message 语义）：不创建 user 分支，
+      // 直接以目标 user 消息为锚点重发，主进程在锚点下创建 assistant 兄弟占位
+      if (regenerateMode === 'anchor') {
+        // info 优先使用 useAiChat 的原位重发（修剪本地列表，UI 无重复气泡）
+        if (onRegenerateFrom) {
+          onRegenerateFrom(target.id);
+        } else {
+          onSendMessage(target.content, undefined, {
+            parentAnchorId: target.id,
+          });
+        }
+        void refresh();
+        return;
+      }
+
       try {
         // info 1. 调用 createSibling API 创建 sibling 分支
         const response = await createSiblingApi({ id: target.id });
@@ -136,7 +165,15 @@ export function useV2ChatOverrides(
         await topicMessagesCache.rollbackBranch();
       }
     },
-    [uiMessages, onSendMessage, topicMessagesCache, refresh, createSiblingApi],
+    [
+      uiMessages,
+      onSendMessage,
+      topicMessagesCache,
+      refresh,
+      createSiblingApi,
+      regenerateMode,
+      onRegenerateFrom,
+    ],
   );
 
   // info 切换活跃分支：调用后端 API 切换话题的活跃分支路径

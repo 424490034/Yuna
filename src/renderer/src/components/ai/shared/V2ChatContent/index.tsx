@@ -169,6 +169,10 @@ export interface V2ChatContentProps {
   onKnowledgeBaseIdsChange?: (ids: number[]) => void;
   // info 是否显示运行时模式切换按钮（默认 true，Edge 等场景传 false 隐藏）
   showPermissionModeToggle?: boolean;
+  // info 重新生成分支策略：'sibling'（默认，渲染端创建 user 分支）| 'anchor'（对齐 cherry regenerate-message，主进程建 assistant 分支）
+  regenerateMode?: 'sibling' | 'anchor';
+  // info 原位重发回调（anchor 模式优先使用，由 useAiChat.regenerateFrom 提供，UI 原位替换无重复气泡）
+  onRegenerateFrom?: (anchorMessageId: string) => void;
   // info Composer 覆盖层上下文（工具审批等场景替换主 Inputbar）
   composerContext?: ComposerContextValue;
   // info 活跃执行列表（用于流式覆盖层）
@@ -299,6 +303,8 @@ export function V2ChatContent(props: V2ChatContentProps): JSX.Element {
     knowledgeBaseOptions,
     onKnowledgeBaseIdsChange,
     showPermissionModeToggle,
+    regenerateMode,
+    onRegenerateFrom,
     composerContext,
     activeExecutions,
     transport,
@@ -336,6 +342,8 @@ export function V2ChatContent(props: V2ChatContentProps): JSX.Element {
             knowledgeBaseOptions={knowledgeBaseOptions}
             onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
             showPermissionModeToggle={showPermissionModeToggle}
+            regenerateMode={regenerateMode}
+            onRegenerateFrom={onRegenerateFrom}
             composerContext={composerContext}
             activeExecutions={activeExecutions}
             transport={transport}
@@ -377,6 +385,10 @@ interface V2ChatContentInnerProps {
   onKnowledgeBaseIdsChange?: (ids: number[]) => void;
   // info 是否显示运行时模式切换按钮
   showPermissionModeToggle?: boolean;
+  // info 重新生成分支策略：'sibling'（默认）| 'anchor'（cherry regenerate-message 语义）
+  regenerateMode?: 'sibling' | 'anchor';
+  // info 原位重发回调（anchor 模式优先使用）
+  onRegenerateFrom?: (anchorMessageId: string) => void;
   // info Composer 覆盖层上下文（工具审批等场景替换主 Inputbar）
   composerContext?: ComposerContextValue;
   // info 活跃执行列表（用于流式覆盖层）
@@ -415,6 +427,8 @@ function V2ChatContentInner({
   knowledgeBaseOptions: _knowledgeBaseOptions,
   onKnowledgeBaseIdsChange,
   showPermissionModeToggle,
+  regenerateMode,
+  onRegenerateFrom,
   composerContext,
   activeExecutions,
   transport,
@@ -598,6 +612,8 @@ function V2ChatContentInner({
     topicMessagesCache,
     localDeleteMessage: onDeleteMessage,
     topicId: topic,
+    regenerateMode,
+    onRegenerateFrom,
   });
 
   // info 分支创建 API（编辑用户消息后 forkAndResend 使用）

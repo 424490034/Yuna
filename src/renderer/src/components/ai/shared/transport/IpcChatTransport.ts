@@ -194,10 +194,12 @@ export class IpcChatTransport implements ChatTransport<YuanUIMessage> {
         };
       } else {
         // info Edge AI 模式：把 conversationId/modelId/edgeParams 合并到 edgeParams
+        // info clientMessageId：最后一条消息 ID 随请求透传，主进程按此持久化用户消息（统一两套 ID 体系）
         requestBody.edgeParams = {
           conversationId: chatId,
           ...edgeParams,
           ...(modelId !== undefined ? { modelId } : {}),
+          ...(lastMessage?.id ? { clientMessageId: lastMessage.id } : {}),
         };
       }
 

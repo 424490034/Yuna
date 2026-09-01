@@ -23,6 +23,8 @@ interface DesktopChatRequest {
   reasoningEffort?: string;
   // info 是否使用 SSE 流式（默认 true）
   stream?: boolean;
+  // info 渲染端生成的用户消息 ID（按此 ID 持久化，统一渲染端/DB 两套 ID 体系）
+  clientMessageId?: string;
 }
 
 // info 桌面管理对话响应（非流式兼容格式）
@@ -52,6 +54,7 @@ function buildDesktopChatParams(
     temperature: body.temperature,
     maxTokens: body.maxTokens,
     reasoningEffort: body.reasoningEffort,
+    clientMessageId: body.clientMessageId,
     signal,
   };
 }

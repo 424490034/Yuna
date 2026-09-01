@@ -312,6 +312,12 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
           }
           onStopGeneration={stopGeneration}
           messagesEndpoint={null}
+          // info 本地消息模式（useAiChat 直连 SSE）：重新生成走 anchor 语义（主进程建 assistant 分支），
+          // 依赖 B1 clientMessageId 保证渲染端 ID == DB ID
+          regenerateMode="anchor"
+          onRegenerateFrom={(anchorMessageId) =>
+            chat.regenerateFrom(anchorMessageId, config.sender.selectedModelId)
+          }
           onDeleteMessage={deleteMessage}
           knowledgeBaseIds={knowledgeBaseIds}
           knowledgeBaseOptions={knowledgeBaseOptions}

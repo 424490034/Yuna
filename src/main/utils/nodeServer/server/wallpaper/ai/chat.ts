@@ -32,6 +32,8 @@ export interface WallpaperChatRequest {
   files?: AttachmentFile[];
   // info 运行时模式：'default' = AI SDK 原生，'plan' = Claude Code Plan 模式
   permissionMode?: 'default' | 'plan';
+  // info 渲染端生成的用户消息 ID（按此 ID 持久化，统一渲染端/DB 两套 ID 体系）
+  clientMessageId?: string;
 }
 
 // info 壁纸对话响应（非流式兼容格式）
@@ -90,6 +92,7 @@ async function handleStreamChat(
     signal: abortController.signal,
     files: body.files,
     permissionMode: body.permissionMode,
+    clientMessageId: body.clientMessageId,
   };
 
   // info 委托共享 SSE 处理器执行流式对话 + 审批循环
@@ -133,6 +136,7 @@ async function handleBatchChat(
     signal: abortController.signal,
     files: body.files,
     permissionMode: body.permissionMode,
+    clientMessageId: body.clientMessageId,
   };
 
   const events: EdgeChatSseEvent[] = [];

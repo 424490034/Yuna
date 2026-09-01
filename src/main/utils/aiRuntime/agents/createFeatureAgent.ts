@@ -364,8 +364,9 @@ export function createFeatureAgent(
 
             // info 统一从后端 DB 读取历史消息（单一权威源，不再信任前端注入的 history）
             // info 多模态附件上下文由 DB 中 user 消息的 parts 字段保留，getMessages 返回纯文本时附件丢失为已知限制
+            // info 按活跃分支路径取数（对齐 cherry-studio activeNode）：被重新生成停用的旧兄弟行不进入上下文
             const contextMessages =
-              await sessionManager.getMessages(conversationId);
+              await sessionManager.getActiveBranchMessages(conversationId);
 
             // info 如果指定了 modelId，按请求解析账户运行时配置
             const runtimeConfigOverride = params.modelId
@@ -580,20 +581,43 @@ export function createFeatureAgent(
             const hasParentAnchor = !!params.parentAnchorId;
             if (!hasParentAnchor) {
               // info 追加用户消息到会话历史
-              await sessionManager.appendMessage(conversationId, {
-                role: 'user',
-                content: userMessage,
-              });
+              // info clientMessageId：渲染端本地消息 ID，按此持久化统一两套 ID 体系（分支重生成依赖）
+              await sessionManager.appendMessage(
+                conversationId,
+                {
+                  role: 'user',
+                  content: userMessage,
+                },
+                undefined,
+                params.clientMessageId
+                  ? { clientMessageId: params.clientMessageId }
+                  : undefined,
+              );
             }
 
             // info 流开始前创建空 assistant 记录（status=pending），确保无论流如何结束 DB 中都有占位
-            // info 分支场景下将 assistant 的 parentId 设为 parentAnchorId 建立父关联
-            streamingAssistantMessageId = await sessionManager.appendMessage(
-              conversationId,
-              { role: 'assistant', content: '' },
-              'pending',
-              hasParentAnchor ? { parentId: params.parentAnchorId } : undefined,
-            );
+            // info 分支场景：在 parentAnchorId（user 锚点）下创建 assistant 兄弟占位（siblings group 继承/分配）
+            if (hasParentAnchor && params.parentAnchorId) {
+              streamingAssistantMessageId = await sessionManager.appendSiblingAssistant(
+                conversationId,
+                params.parentAnchorId,
+                'pending',
+              );
+              // info 锚点非法时回退普通占位（不阻塞对话，保留既有行为）
+              if (!streamingAssistantMessageId) {
+                streamingAssistantMessageId = await sessionManager.appendMessage(
+                  conversationId,
+                  { role: 'assistant', content: '' },
+                  'pending',
+                );
+              }
+            } else {
+              streamingAssistantMessageId = await sessionManager.appendMessage(
+                conversationId,
+                { role: 'assistant', content: '' },
+                'pending',
+              );
+            }
             aiLogger.info(
               `[${featureType}] 创建空 assistant 记录: conversationId=${conversationId}, messageId=${streamingAssistantMessageId ?? 'undefined'}`,
             );

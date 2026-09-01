@@ -332,12 +332,19 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
     aiLogger.info(`[SqliteBackend] Topic 已删除: id=${topicId}`);
   }
 
-  // info 创建消息
+  // info 创建消息（msg.id 可选：渲染端透传 clientMessageId 时优先采用，冲突时回退生成 ID）
   async createMessage(
-    msg: Omit<PersistentMessage, 'id' | 'createdAt'>,
+    msg: Omit<PersistentMessage, 'id' | 'createdAt'> & { id?: string },
   ): Promise<PersistentMessage> {
     await this.ensureTables();
-    const id = this.generateId();
+    let id = msg.id ?? this.generateId();
+    if (msg.id) {
+      const existing = await this.getMessage(msg.id);
+      if (existing) {
+        aiLogger.warn(`[SqliteBackend] clientMessageId 冲突，回退生成 ID: ${msg.id}`);
+        id = this.generateId();
+      }
+    }
     const now = Date.now();
     const row: MessageRow = {
       id,

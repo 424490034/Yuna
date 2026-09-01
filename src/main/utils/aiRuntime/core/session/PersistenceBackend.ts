@@ -34,8 +34,9 @@ export interface PersistenceBackend {
 
   // info 创建消息
   // info 返回完整 PersistentMessage 对象（含生成的 id + createdAt）
+  // info msg.id 可选：渲染端透传 clientMessageId 时优先采用（统一渲染端/DB ID 体系）
   createMessage(
-    msg: Omit<PersistentMessage, 'id' | 'createdAt'>,
+    msg: Omit<PersistentMessage, 'id' | 'createdAt'> & { id?: string },
   ): Promise<PersistentMessage>;
 
   // info 更新消息

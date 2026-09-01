@@ -48,15 +48,20 @@ export class EdgeChatContextProvider implements ChatContextProvider {
     req: UnifiedStreamRequest,
     ctx: DispatchContext,
   ): Promise<PreparedDispatch> {
-    if (req.trigger !== 'submit-message') {
+    if (req.trigger !== 'submit-message' && req.trigger !== 'regenerate-message') {
       throw new Error(
-        `Edge AI only supports 'submit-message' (got '${req.trigger}')`,
+        `Edge AI only supports 'submit-message'/'regenerate-message' (got '${req.trigger}')`,
       );
     }
 
     // info submit-message trigger 必须携带 userMessage
     if (!req.userMessage) {
       throw new Error('userMessage is required for submit-message trigger');
+    }
+
+    // info regenerate-message 必须携带 parentAnchorId（对齐 cherry-studio：锚点为主进程 DB 中的 user 消息行）
+    if (req.trigger === 'regenerate-message' && !req.parentAnchorId) {
+      throw new Error(`'regenerate-message' requires parentAnchorId`);
     }
 
     // info inject 分支 - 当前 topic 已有活跃流时，仅注册 listener 复用现有流
@@ -87,6 +92,8 @@ export class EdgeChatContextProvider implements ChatContextProvider {
     const temperature = edgeParams.temperature as number | undefined;
     const maxTokens = edgeParams.maxTokens as number | undefined;
     const reasoningEffort = req.reasoningEffort ?? (edgeParams.reasoningEffort as string | undefined);
+    // info 渲染端生成的用户消息 ID（统一渲染端/DB 两套 ID 体系，分支重生成依赖）
+    const clientMessageId = edgeParams.clientMessageId as string | undefined;
 
     // info 构造 chatParams
     const chatParams: EdgeChatParams = {
@@ -103,6 +110,7 @@ export class EdgeChatContextProvider implements ChatContextProvider {
       maxTokens,
       reasoningEffort,
       parentAnchorId: req.parentAnchorId,
+      clientMessageId,
     };
 
     // info 构造执行单元 ID

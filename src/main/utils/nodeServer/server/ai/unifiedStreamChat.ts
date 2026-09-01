@@ -20,7 +20,7 @@ export interface UnifiedStreamChatRequest {
   // info 用户消息内容
   userMessage: string;
   // info 触发类型（默认 submit-message）
-  trigger?: 'submit-message';
+  trigger?: 'submit-message' | 'regenerate-message';
   // info Edge AI 扩展参数（elementContext/skillFilter 等）
   edgeParams?: Record<string, unknown>;
   // info Agent Session 扩展参数

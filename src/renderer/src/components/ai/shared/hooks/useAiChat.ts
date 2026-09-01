@@ -126,6 +126,8 @@ export interface UseAiChatResult {
   ) => void;
   stopGeneration: () => void;
   regenerateLast: () => void;
+  // info 从指定锚点 user 消息重新生成（原位替换，不新建 user 行；依赖 B1 clientMessageId 的 ID 一致性）
+  regenerateFrom: (anchorMessageId: string, modelId?: string, capabilities?: Record<string, unknown>) => void;
   clearMessages: () => void;
   replaceMessages: (messages: AiChatMessage[]) => void;
   // info 按指定 sessionKey 加载历史消息到对应内存槽位（供会话切换时预加载）
@@ -355,9 +357,17 @@ export function useAiChat<TParams = Record<string, unknown>>(
     triggerRerender(storeKeyRef.current);
   }, []);
 
-  // info 发送消息
-  const sendMessage = useCallback(
-    async (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>) => {
+  // info 发送消息（内部实现）
+  // info anchorMessageId 存在时为"锚点重发"模式（regenerateFrom 专用）：本地列表修剪到锚点 user 并复用其内容，
+  // info 不新建本地 user 行；主进程按 parentAnchorId 跳过 user 持久化并在锚点下创建 assistant 兄弟占位
+  const sendMessageInternal = useCallback(
+    async (
+      message: string,
+      modelId?: string,
+      files?: FileUIPart[],
+      capabilities?: Record<string, unknown>,
+      anchorMessageId?: string,
+    ) => {
       // info 使用 getOrCreateSession 确保 store 存在（首问时 setActiveSessionKey 切换到新 key，store 尚未创建）
       const s = getOrCreateSession(storeKeyRef.current, featureType);
       if (!s || s.isStreaming || !message.trim()) return;
@@ -372,14 +382,24 @@ export function useAiChat<TParams = Record<string, unknown>>(
 
       s.lastUserMessage = message;
 
-      const userMsg: AiChatMessage = {
-        id: generateMessageId(),
-        role: 'user',
-        content: message,
-        timestamp: Date.now(),
-        // info P0: 保存附件供历史消息重建多模态上下文
-        files,
-      };
+      // info 锚点重发模式：修剪本地列表到锚点 user（移除其后的旧 assistant 等），复用锚点行
+      let userMsg: AiChatMessage;
+      if (anchorMessageId) {
+        const anchorIdx = s.messages.findIndex((m) => m.id === anchorMessageId);
+        const anchor = anchorIdx >= 0 ? s.messages[anchorIdx] : undefined;
+        if (!anchor || anchor.role !== 'user') return;
+        s.messages = s.messages.slice(0, anchorIdx + 1);
+        userMsg = anchor;
+      } else {
+        userMsg = {
+          id: generateMessageId(),
+          role: 'user',
+          content: message,
+          timestamp: Date.now(),
+          // info P0: 保存附件供历史消息重建多模态上下文
+          files,
+        };
+      }
 
       s.assistantIdCounter += 1;
       const assistantId = `assistant-${s.assistantIdCounter}`;
@@ -434,7 +454,11 @@ export function useAiChat<TParams = Record<string, unknown>>(
 
       try {
         // info 构建 API 请求参数，透传 capabilities（含 knowledgeBaseIds 等）
-        const apiParams = buildParams(finalMessage, modelId, files, capabilities);
+        // info clientMessageId：渲染端本地用户消息 ID，主进程按此持久化统一两套 ID 体系（分支重生成依赖）
+        const apiParams = {
+          ...buildParams(finalMessage, modelId, files, capabilities),
+          clientMessageId: userMsg.id,
+        };
 
         await apiCall(
           apiParams,
@@ -639,6 +663,31 @@ export function useAiChat<TParams = Record<string, unknown>>(
       onUnlockInput,
       flushStreamingMessage,
     ],
+  );
+
+  // info 发送消息（公开入口，保持原签名）
+  const sendMessage = useCallback(
+    (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>) =>
+      sendMessageInternal(message, modelId, files, capabilities),
+    [sendMessageInternal],
+  );
+
+  // info 从锚点 user 消息重新生成（anchor 语义，对齐 cherry-studio regenerate-message）
+  // info 本地列表修剪到锚点并原位重发；主进程跳过 user 写入并在锚点下创建 assistant 兄弟占位
+  const regenerateFrom = useCallback(
+    (anchorMessageId: string, modelId?: string, capabilities?: Record<string, unknown>) => {
+      const s = sessionStore.get(storeKeyRef.current);
+      const anchor = s?.messages.find((m) => m.id === anchorMessageId);
+      if (!anchor || anchor.role !== 'user' || !anchor.content.trim()) return;
+      void sendMessageInternal(
+        anchor.content,
+        modelId,
+        anchor.files,
+        { ...capabilities, parentAnchorId: anchor.id },
+        anchorMessageId,
+      );
+    },
+    [sendMessageInternal],
   );
 
   // info 停止生成
@@ -871,6 +920,7 @@ export function useAiChat<TParams = Record<string, unknown>>(
     sendMessage,
     stopGeneration,
     regenerateLast,
+    regenerateFrom,
     clearMessages,
     replaceMessages,
     loadMessagesForSession,

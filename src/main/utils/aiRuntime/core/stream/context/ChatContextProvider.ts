@@ -12,9 +12,10 @@ export interface UnifiedStreamRequest {
   topicId: string;
   // info 触发类型
   // info submit-message: 用户发送新消息
+  // info regenerate-message: 重新生成（不新建 user 行，主进程在 parentAnchorId 锚点下创建 assistant 分支）
   // info continue-conversation: 审批通过后链式继续（携带 approvalDecisions）
   // info steer-continuation: 当前流完成后消费 steer 队列中的消息
-  trigger: 'submit-message' | 'continue-conversation' | 'steer-continuation';
+  trigger: 'submit-message' | 'regenerate-message' | 'continue-conversation' | 'steer-continuation';
   // info 用户消息内容（submit-message 必填，其余 trigger 可选）
   // info Edge AI 为纯文本，Agent Session 为纯文本
   userMessage?: string;
@@ -35,8 +36,9 @@ export interface UnifiedStreamRequest {
   // info 多模型兄弟组 ID（同一轮次多模型并行时共享同一 groupId）
   // info 单模型场景可不填
   siblingsGroupId?: number;
-  // info continue-conversation 专属：父锚点消息 ID（审批挂起时的助手消息行）
-  // info 仅 trigger='continue-conversation' 时有意义
+  // info 父锚点消息 ID
+  // info trigger='continue-conversation'：审批挂起时的助手消息行
+  // info trigger='regenerate-message'：作为分支锚点的 user 消息行（主进程在其下创建 assistant 占位）
   parentAnchorId?: string;
   // info continue-conversation 专属：审批决策列表
   // info 仅 trigger='continue-conversation' 时有意义

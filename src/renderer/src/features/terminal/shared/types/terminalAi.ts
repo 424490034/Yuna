@@ -32,6 +32,8 @@ export interface TerminalChatRequest {
   mode?: 'resident' | 'claude' | 'opencode';
   // info 运行时模式：'default' = AI SDK 原生，'plan' = Claude Code Plan 模式
   permissionMode?: 'default' | 'plan';
+  // info 渲染端生成的用户消息 ID（主进程按此持久化，统一渲染端/DB 两套 ID 体系）
+  clientMessageId?: string;
 }
 
 // info 终端 AI SSE 事件

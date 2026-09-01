@@ -117,11 +117,12 @@ export class SessionManager {
 
   // info 追加消息到会话，直接写入 SQLite，返回消息 ID
   // info options 可选参数用于传递 parentId/siblingsGroupId（分支树/多模型持久化）
+  // info options.clientMessageId：渲染端生成的用户消息 ID，存在时按此 ID 持久化（统一两套 ID 体系）
   async appendMessage(
     conversationId: string,
     message: ModelMessage,
     status?: PersistentMessage['status'],
-    options?: { parentId?: string; siblingsGroupId?: string },
+    options?: { parentId?: string; siblingsGroupId?: string; clientMessageId?: string },
   ): Promise<string | undefined> {
     if (!this.backend) return undefined;
 
@@ -177,7 +178,7 @@ export class SessionManager {
       });
     }
 
-    // info 写入消息（含 parentId/siblingsGroupId 用于分支树/多模型持久化）
+    // info 写入消息（含 parentId/siblingsGroupId 用于分支树/多模型持久化；clientMessageId 统一渲染端/DB ID）
     const created = await this.backend.createMessage({
       topicId: conversationId,
       role: message.role as PersistentMessage['role'],
@@ -185,11 +186,89 @@ export class SessionManager {
       status: status ?? 'complete',
       parentId: options?.parentId,
       siblingsGroupId: options?.siblingsGroupId,
+      ...(options?.clientMessageId ? { id: options.clientMessageId } : {}),
     });
     aiLogger.info(
       `[SessionManager] appendMessage: role=${message.role}, conversationId=${conversationId}, id=${created.id}, status=${status ?? 'complete'}`,
     );
     return created.id;
+  }
+
+  // info 在指定 user 锚点下追加 assistant 兄弟分支占位（regenerate-message 语义，对齐 cherry-studio）
+  // info siblingsGroupId 继承锚点下已有子消息的组 ID；无组时分配新组并回填历史子消息，保证分支切换可用
+  // info 锚点非法（不存在/跨会话/非 user 角色）时返回 undefined，由调用方回退普通占位
+  async appendSiblingAssistant(
+    conversationId: string,
+    parentAnchorId: string,
+    status?: PersistentMessage['status'],
+  ): Promise<string | undefined> {
+    if (!this.backend) return undefined;
+
+    // info 校验锚点：必须是本会话内的 user 消息行
+    const anchor = await this.backend.getMessage(parentAnchorId);
+    if (!anchor || anchor.topicId !== conversationId || anchor.role !== 'user') {
+      aiLogger.error(
+        `[SessionManager] appendSiblingAssistant 锚点非法: conversationId=${conversationId}, parentAnchorId=${parentAnchorId}, ` +
+          `found=${!!anchor}, role=${anchor?.role ?? 'null'}`,
+      );
+      return undefined;
+    }
+
+    // info 查询锚点下现有子消息，继承已有的 siblingsGroupId
+    const children = await this.backend.listMessages(conversationId, {
+      parentId: parentAnchorId,
+    });
+    const existingGroupId = children.find(
+      (m) => m.siblingsGroupId && m.siblingsGroupId !== '0',
+    )?.siblingsGroupId;
+    const siblingsGroupId = existingGroupId ?? Date.now().toString();
+
+    const assistantId = await this.appendMessage(
+      conversationId,
+      { role: 'assistant', content: '' },
+      status,
+      { parentId: parentAnchorId, siblingsGroupId },
+    );
+
+    // info 回填历史子消息的组 ID；新占位成为活跃末端，停用旧兄弟行（isActiveBranch=0）
+    if (assistantId) {
+      for (const child of children) {
+        if (child.id === assistantId) continue;
+        const patch: { siblingsGroupId?: string; isActiveBranch?: number } = {};
+        if (!child.siblingsGroupId || child.siblingsGroupId === '0') {
+          patch.siblingsGroupId = siblingsGroupId;
+        }
+        if (child.isActiveBranch !== 0) {
+          patch.isActiveBranch = 0;
+        }
+        if (Object.keys(patch).length > 0) {
+          await this.backend.updateMessage(child.id, patch);
+        }
+      }
+    }
+
+    aiLogger.info(
+      `[SessionManager] appendSiblingAssistant: conversationId=${conversationId}, parentAnchorId=${parentAnchorId}, ` +
+        `id=${assistantId ?? 'undefined'}, siblingsGroupId=${siblingsGroupId}, inherited=${!!existingGroupId}`,
+    );
+    return assistantId;
+  }
+
+  // info 读取活跃分支路径上的消息（对齐 cherry-studio activeNode 语义）
+  // info isActiveBranch=1（或历史数据缺省 undefined）的行构成 root→当前叶子路径；
+  // info 被新分支停用的旧行（0）不进入上下文，避免重新生成的旧回复污染模型输入
+  async getActiveBranchMessages(conversationId: string): Promise<ModelMessage[]> {
+    if (!this.backend) return [];
+    const messages = await this.backend.listMessages(conversationId);
+    return messages
+      .filter((m) => m.isActiveBranch === undefined || m.isActiveBranch === 1)
+      .map(
+        (m) =>
+          ({
+            role: m.role,
+            content: m.content,
+          }) as ModelMessage,
+      );
   }
 
   // info 更新消息内容（流式完成后回填完整回复）
