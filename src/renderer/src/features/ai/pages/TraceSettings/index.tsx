@@ -1,5 +1,5 @@
 // info 设置页面 - Tab 切换架构
-// info 精灵球配置（AIKK）+ 链路追踪 + 联网搜索 + 编码 CLI + 文档处理 + 定时任务 + 快捷助手
+// info 精灵球配置（AIKK）+ 链路追踪 + 联网搜索 + 文档处理 + 定时任务 + 快捷助手
 import React, { useState, useCallback } from 'react';
 import styled from 'styled-components';
 import { Tabs, Switch, Tooltip, Spin } from 'antd';
@@ -11,7 +11,6 @@ import { useTraceSettings } from './hooks/useTraceSettings';
 import { TraceDebugCard } from './components/TraceDebugCard';
 import { AIKKSettings } from './components/AIKK/AIKKSettings';
 import { WebSearchSettings } from './components/WebSearchSettings';
-import { CodeCliPanel } from './components/CodeCli/CodeCliPanel';
 import { FileProcessingTabContent } from './components/FileProcessingTabContent';
 import { ScheduledTasksSettings } from './components/ScheduledTasksSettings';
 
@@ -199,11 +198,6 @@ const TraceSettingsContent: React.FC = () => {
 /** 设置页面 Tab 配置 */
 const SETTINGS_TABS = [
   {
-    key: 'codecli',
-    label: '编码 CLI',
-    children: <CodeCliPanel />,
-  },
-  {
     key: 'aikk',
     label: '精灵球配置',
     children: <AIKKSettings />,
@@ -233,7 +227,7 @@ const SETTINGS_TABS = [
 /** 设置页面主组件 */
 export const TraceSettingsPage: React.FC = () => {
   /** 当前激活的 Tab */
-  const [activeTab, setActiveTab] = useState<string>('codecli');
+  const [activeTab, setActiveTab] = useState<string>('aikk');
 
   return (
     <Wrapper>
@@ -241,8 +235,7 @@ export const TraceSettingsPage: React.FC = () => {
         <TitleSection>
           <Title>设置</Title>
           <Subtitle>
-            精灵球配置、链路追踪、联网搜索、编码
-            CLI、文档处理、定时任务与快捷助手
+            精灵球配置、链路追踪、联网搜索、文档处理、定时任务与快捷助手
           </Subtitle>
         </TitleSection>
       </Header>

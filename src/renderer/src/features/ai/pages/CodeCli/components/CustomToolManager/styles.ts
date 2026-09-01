@@ -1,0 +1,98 @@
+// info 自定义工具管理区样式
+// info 颜色全部取自 styles/Color（主题感知），禁止硬编码颜色
+import styled from 'styled-components';
+import { Button } from 'antd';
+import { Color } from '../../../../../../styles/Color';
+import { FontSize } from '../../../../../../styles/FontSize';
+import { FontWeight } from '../../../../../../styles/FontWeight';
+
+// info 自定义工具管理区容器
+export const CustomToolSection = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+`;
+
+// info 区标题行（标题 + 添加按钮）
+export const SectionHeader = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+`;
+
+// info 区标题
+export const SectionTitle = styled.h2`
+  margin: 0;
+  font-size: ${FontSize.Medium};
+  font-weight: ${FontWeight.Medium};
+  color: ${Color.TextColor};
+`;
+
+// info 工具列表容器
+export const ToolList = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+`;
+
+// info 工具行
+export const ToolRow = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: ${Color.Background};
+`;
+
+// info 工具行信息区
+export const ToolInfo = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+`;
+
+// info 工具名
+export const ToolName = styled.div`
+  font-size: ${FontSize.Medium};
+  font-weight: ${FontWeight.Medium};
+  color: ${Color.TextColor};
+`;
+
+// info 工具标识（含可选版本）
+export const ToolKey = styled.div`
+  font-size: ${FontSize.XSmall};
+  color: ${Color.TextSecondary};
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+// info 行操作区
+export const RowActions = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+`;
+
+// info 空态提示
+export const EmptyHint = styled.div`
+  padding: 16px 20px;
+  border-radius: 10px;
+  font-size: ${FontSize.Small};
+  color: ${Color.TextSecondary};
+  background: ${Color.Background};
+`;
+
+// info 添加自定义工具按钮（虚线通栏，对齐添加供应商先例）
+export const AddButton = styled(Button)`
+  width: 100%;
+  height: 44px;
+  border-style: dashed;
+  border-radius: 12px;
+  color: ${Color.TextSecondary};
+`;

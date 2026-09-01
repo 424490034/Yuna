@@ -1,5 +1,6 @@
-﻿import { AiKeys } from '../consts/tabs';
+import { AiKeys } from '../consts/tabs';
 import { OperatingFloor } from './OperatingFloor';
+import { CodeCliPage } from './CodeCli';
 import { KnowledgeBase } from './KnowledgeBase';
 import { AIMedia } from '../../../components/ai/AIMedia';
 import { PromptManagerPage } from './PromptManager';
@@ -16,6 +17,7 @@ import { TranslatePage } from './Translate';
 export const AiTabPages = {
   [AiKeys.OperatingFloor]: OperatingFloor,
   [AiKeys.Media]: AIMedia,
+  [AiKeys.CodeCli]: CodeCliPage,
   [AiKeys.KnowledgeBase]: KnowledgeBase,
   [AiKeys.PromptManager]: PromptManagerPage,
   [AiKeys.AgentManager]: AgentManagerPage,

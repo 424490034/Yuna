@@ -26,6 +26,7 @@ import {
   Robot,
   Security,
   Setting,
+  Terminal,
   Translate,
   VoiceOne,
 } from '@icon-park/react';
@@ -97,6 +98,7 @@ const IconMap: Record<
 > = {
   [AiKeys.OperatingFloor]: MessageSearch,
   [AiKeys.Media]: VoiceOne,
+  [AiKeys.CodeCli]: Terminal,
   [AiKeys.KnowledgeBase]: BookOpen,
   [AiKeys.Console]: MessageSearch,
   [AiKeys.ToolsManager]: Api,
