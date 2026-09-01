@@ -2,7 +2,7 @@
 // info 配置 filesystem 允许目录、fetch 超时、memory 图谱路径等参数
 
 import React, { useCallback, useEffect, useMemo } from 'react';
-import { Form, Input, InputNumber, Button, Divider, Tag, message } from 'antd';
+import { Form, Input, InputNumber, Button, Divider, Tag, message, Switch } from 'antd';
 import { Modal } from '../../../../../components/Modal';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
@@ -59,6 +59,8 @@ interface BuiltinSettingsFormValues {
   fetchTimeoutMs: number;
   // info fetch 最大内容长度(KB)
   fetchMaxContentKB: number;
+  // info fetch 是否放行内网/本地地址
+  fetchAllowPrivateNetwork: boolean;
   // info memory 图谱文件路径
   memoryGraphFilePath: string;
   // info Brave Search API Key
@@ -95,7 +97,7 @@ export const BuiltinSettingsModal: React.FC<BuiltinSettingsModalProps> = ({
     const data = settingsResult?.data?.data as
       | {
           filesystem?: { allowedRoots?: string[] };
-          fetch?: { timeoutMs?: number; maxContentLength?: number };
+          fetch?: { timeoutMs?: number; maxContentLength?: number; allowPrivateNetwork?: boolean };
           memory?: { graphFilePath?: string };
           braveSearch?: { apiKey?: string };
           difyKnowledge?: { apiKey?: string; apiHost?: string };
@@ -114,6 +116,7 @@ export const BuiltinSettingsModal: React.FC<BuiltinSettingsModalProps> = ({
         fetchMaxContentKB: Math.floor(
           (settings.fetch?.maxContentLength ?? 5242880) / 1024,
         ),
+        fetchAllowPrivateNetwork: settings.fetch?.allowPrivateNetwork ?? false,
         memoryGraphFilePath: settings.memory?.graphFilePath ?? '',
         braveSearchApiKey: settings.braveSearch?.apiKey ?? '',
         difyKnowledgeApiKey: settings.difyKnowledge?.apiKey ?? '',
@@ -137,6 +140,7 @@ export const BuiltinSettingsModal: React.FC<BuiltinSettingsModalProps> = ({
             fetch: {
               timeoutMs: values.fetchTimeoutMs,
               maxContentLength: values.fetchMaxContentKB * 1024,
+              allowPrivateNetwork: values.fetchAllowPrivateNetwork,
             },
             memory: { graphFilePath: values.memoryGraphFilePath.trim() },
             braveSearch: { apiKey: values.braveSearchApiKey.trim() },
@@ -202,6 +206,14 @@ export const BuiltinSettingsModal: React.FC<BuiltinSettingsModalProps> = ({
                 step={100}
                 style={{ width: '100%' }}
               />
+            </Form.Item>
+            <Form.Item
+              name="fetchAllowPrivateNetwork"
+              label="允许访问内网/本地地址"
+              valuePropName="checked"
+              tooltip="默认关闭。开启后 fetch 工具可访问 127.0.0.1/localhost/192.168.x 等内网地址，用于联调本机服务；存在被诱导访问内网的风险(SSRF)，请谨慎开启"
+            >
+              <Switch />
             </Form.Item>
 
             <Divider />

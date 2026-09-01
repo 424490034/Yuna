@@ -20,6 +20,8 @@ export interface FetchBuiltinSettings {
   timeoutMs: number;
   // info 最大内容长度(字节)
   maxContentLength: number;
+  // info 是否放行内网/本地地址(默认 false;开启后可访问 127.0.0.1 等本机服务,存在 SSRF 风险)
+  allowPrivateNetwork: boolean;
 }
 
 // info memory 内置 server 设置
@@ -74,6 +76,7 @@ export function defaultBuiltinMcpSettings(): BuiltinMcpSettings {
     fetch: {
       timeoutMs: 30000,
       maxContentLength: 1024 * 1024 * 5,
+      allowPrivateNetwork: false,
     },
     memory: {
       graphFilePath: '',
@@ -99,6 +102,8 @@ const builtinSettingsPatchSchema = z
       .object({
         timeoutMs: z.number().int().min(5000).max(120000),
         maxContentLength: z.number().int().min(1024),
+        // info 可选字段:旧持久化数据无此字段,必填会导致整份存档校验失败回退默认值
+        allowPrivateNetwork: z.boolean().optional(),
       })
       .optional(),
     memory: z.object({ graphFilePath: z.string() }).optional(),

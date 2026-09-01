@@ -52,7 +52,7 @@ interface BuiltinConfigFields {
 // info 内置 MCP 设置响应结构
 interface BuiltinSettingsResponse {
   filesystem?: { allowedRoots?: string[] };
-  fetch?: { timeoutMs?: number; maxContentLength?: number };
+  fetch?: { timeoutMs?: number; maxContentLength?: number; allowPrivateNetwork?: boolean };
   memory?: { graphFilePath?: string };
   braveSearch?: { apiKey?: string };
   difyKnowledge?: { apiKey?: string; apiHost?: string };

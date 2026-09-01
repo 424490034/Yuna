@@ -4,6 +4,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import net from 'node:net';
+import type { LookupFunction } from 'node:net';
 import { request, Agent } from 'undici';
 import { aiLogger } from '../../../../logger';
 import { getBuiltinMcpSettings } from '../builtinSettings';
@@ -14,11 +16,8 @@ import { htmlToMarkdown, htmlToText } from './htmlToText';
 const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
-// info 模块级共享 Agent(连接池复用,避免每次请求新建导致资源泄漏)
-const sharedAgent = new Agent({ connect: { timeout: 30_000 } });
-
-// info 安全的请求头白名单(Host 仅在 SSRF 防护中由系统注入,用户不可传入)
-const SAFE_HEADER = /^(x-|content-type|accept|referer|user-agent|host)$/i;
+// info 安全的请求头白名单(允许 x-* 自定义头;Host 由连接层按原始域名自动生成,不接受用户传入)
+const SAFE_HEADER = /^(x-.+|content-type|accept|referer|user-agent)$/i;
 
 // info fetch 工具公共参数 schema
 const fetchSchema = {
@@ -43,56 +42,73 @@ function filterHeaders(headers?: Record<string, string>): Record<string, string>
 }
 
 // info 单次抓取(返回响应文本,含 DNS 校验与响应体大小限制)
+// info 采用 lookup 钉住已校验 IP 的方案:URL 保留原始域名,SNI/证书校验/Host 头自动正确(含 IPv6)
 async function fetchUrl(
   url: string,
   headers?: Record<string, string>,
 ): Promise<string> {
   const settings = getBuiltinMcpSettings().fetch;
-  const parsed = validateUrlLiteral(url);
+  // info SSRF 校验选项(随请求读取设置,开关修改后立即生效)
+  const guardOptions = { allowPrivateNetwork: settings.allowPrivateNetwork };
 
-  // info 解析 DNS 并校验解析结果是否内网(防 DNS rebinding)
-  const originalHostname = parsed.hostname;
-  const resolvedIp = await resolveAndValidateHost(originalHostname);
-  // info 使用解析后的 IP 直连,原始域名放入 Host 头(否则 SSL 证书校验失败)
-  parsed.hostname = resolvedIp;
-  const filtered = filterHeaders(headers);
-  // info 移除用户传入的 Host(防止覆盖强制 Host),再设置正确的 Host
-  delete filtered['Host'];
-  delete filtered['host'];
-  filtered['Host'] = originalHostname;
+  // info 字面量校验(协议/凭据/内网拦截)
+  const parsed = validateUrlLiteral(url, guardOptions);
 
-  const response = await request(parsed.toString(), {
-    method: 'GET',
-    headers: filtered,
-    headersTimeout: settings.timeoutMs,
-    bodyTimeout: settings.timeoutMs,
-    dispatcher: sharedAgent,
+  // info 解析 DNS 并校验全部解析记录(任一内网即拒绝)
+  const resolvedIp = await resolveAndValidateHost(parsed.hostname, guardOptions);
+
+  // info 构造钉住 IP 的 lookup(防 DNS rebinding,连接与证书验证均使用原始域名)
+  const family = net.isIP(resolvedIp) === 6 ? 6 : 4;
+  const pinnedLookup: LookupFunction = (_hostname, lookupOptions, callback) => {
+    if (lookupOptions.all) {
+      callback(null, [{ address: resolvedIp, family }]);
+      return;
+    }
+    callback(null, resolvedIp, family);
+  };
+
+  // info 请求级 dispatcher(lookup 绑定单次解析结果,无法跨请求复用,用后即关)
+  const dispatcher = new Agent({
+    connect: { timeout: 30_000, lookup: pinnedLookup },
   });
 
-  if (response.statusCode < 200 || response.statusCode >= 300) {
-    throw new Error(`HTTP 错误: ${response.statusCode}`);
-  }
+  try {
+    const response = await request(parsed.toString(), {
+      method: 'GET',
+      headers: filterHeaders(headers),
+      headersTimeout: settings.timeoutMs,
+      bodyTimeout: settings.timeoutMs,
+      dispatcher,
+    });
 
-  // info 响应体大小限制(防 OOM)
-  const contentLengthHeader = response.headers['content-length'];
-  if (contentLengthHeader) {
-    const length = Number.parseInt(String(contentLengthHeader), 10);
-    if (!Number.isNaN(length) && length > settings.maxContentLength) {
-      throw new Error(`响应体过大: ${length} > ${settings.maxContentLength}`);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw new Error(`HTTP 错误: ${response.statusCode}`);
     }
-  }
 
-  // info 读取响应体,累计字节防超限(无 content-length 时也生效)
-  const chunks: Buffer[] = [];
-  let totalBytes = 0;
-  for await (const chunk of response.body) {
-    totalBytes += chunk.length;
-    if (totalBytes > settings.maxContentLength) {
-      throw new Error(`响应体超过限制: ${settings.maxContentLength}`);
+    // info 响应体大小限制(防 OOM)
+    const contentLengthHeader = response.headers['content-length'];
+    if (contentLengthHeader) {
+      const length = Number.parseInt(String(contentLengthHeader), 10);
+      if (!Number.isNaN(length) && length > settings.maxContentLength) {
+        throw new Error(`响应体过大: ${length} > ${settings.maxContentLength}`);
+      }
     }
-    chunks.push(Buffer.from(chunk));
+
+    // info 读取响应体,累计字节防超限(无 content-length 时也生效)
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    for await (const chunk of response.body) {
+      totalBytes += chunk.length;
+      if (totalBytes > settings.maxContentLength) {
+        throw new Error(`响应体超过限制: ${settings.maxContentLength}`);
+      }
+      chunks.push(Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks).toString('utf-8');
+  } finally {
+    // info 请求结束关闭 dispatcher,释放连接
+    await dispatcher.close();
   }
-  return Buffer.concat(chunks).toString('utf-8');
 }
 
 // info 创建 Fetch server 实例

@@ -5,6 +5,20 @@ import ipaddr from 'ipaddr.js';
 import { lookup } from 'node:dns/promises';
 import { aiLogger } from '../../../../logger';
 
+// info 内网/本地访问拒绝错误(供上层按类型识别,避免字符串匹配控制流)
+export class PrivateNetworkError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PrivateNetworkError';
+  }
+}
+
+// info SSRF 校验选项
+export interface SsrfGuardOptions {
+  // info 是否放行内网/本地地址(默认 false;用于访问本机开发服务器等场景,存在 SSRF 风险)
+  allowPrivateNetwork?: boolean;
+}
+
 // info 判断解析出的 IP 是否为内网/保留/元数据地址
 function isPrivateIp(ip: string): boolean {
   let parsed: ipaddr.IPv4 | ipaddr.IPv6;
@@ -30,13 +44,19 @@ function isPrivateIp(ip: string): boolean {
   return (parsed as ipaddr.IPv4).range() !== 'unicast';
 }
 
+// info 去除 IPv6 字面量的方括号(WHATWG URL 的 hostname 对 IPv6 含括号)
+function stripBrackets(hostname: string): string {
+  return hostname.replace(/^\[|\]$/g, '');
+}
+
 // info 判断主机名是否为本地域名
 function isLocalHostname(hostname: string): boolean {
   return hostname === 'localhost' || hostname.endsWith('.localhost');
 }
 
 // info 字面量校验:协议、凭据、本地域名、IP 字面量(防 DNS rebinding 前的第一道)
-export function validateUrlLiteral(rawUrl: string): URL {
+export function validateUrlLiteral(rawUrl: string, options?: SsrfGuardOptions): URL {
+  const allowPrivate = options?.allowPrivateNetwork ?? false;
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -54,17 +74,17 @@ export function validateUrlLiteral(rawUrl: string): URL {
     throw new Error('URL 不允许携带凭据信息');
   }
 
-  const hostname = parsed.hostname.replace(/^\[|\]$/g, '');
+  const hostname = stripBrackets(parsed.hostname);
 
-  // info 拦截本地主机名
-  if (isLocalHostname(hostname)) {
-    throw new Error(`禁止访问本地地址: ${hostname}`);
+  // info 拦截本地主机名(放行开关打开时跳过)
+  if (!allowPrivate && isLocalHostname(hostname)) {
+    throw new PrivateNetworkError(`禁止访问本地地址: ${hostname}`);
   }
 
-  // info 若 hostname 是 IP 字面量,立即校验是否内网
-  if (ipaddr.isValid(hostname)) {
+  // info 若 hostname 是 IP 字面量,立即校验是否内网(放行开关打开时跳过)
+  if (!allowPrivate && ipaddr.isValid(hostname)) {
     if (isPrivateIp(hostname)) {
-      throw new Error(`禁止访问内网/保留地址: ${hostname}`);
+      throw new PrivateNetworkError(`禁止访问内网/保留地址: ${hostname}`);
     }
   }
 
@@ -72,39 +92,45 @@ export function validateUrlLiteral(rawUrl: string): URL {
 }
 
 // info 解析 hostname 的实际 IP 并校验(防 DNS rebinding)
-// info 返回解析到的首个非内网 IP,供 fetch 时直连使用
-export async function resolveAndValidateHost(hostname: string): Promise<string> {
-  // info IP 字面量直接校验
-  if (ipaddr.isValid(hostname)) {
-    if (isPrivateIp(hostname)) {
-      throw new Error(`禁止访问内网/保留地址: ${hostname}`);
+// info 返回解析到的首个非内网 IP,供 fetch 时 lookup 钉住使用
+export async function resolveAndValidateHost(
+  hostname: string,
+  options?: SsrfGuardOptions,
+): Promise<string> {
+  const allowPrivate = options?.allowPrivateNetwork ?? false;
+  const host = stripBrackets(hostname);
+
+  // info IP 字面量直接校验(放行开关打开时跳过)
+  if (ipaddr.isValid(host)) {
+    if (!allowPrivate && isPrivateIp(host)) {
+      throw new PrivateNetworkError(`禁止访问内网/保留地址: ${host}`);
     }
-    return hostname;
+    return host;
   }
 
   // info 域名解析 DNS
-  let resolved: { address: string };
   try {
-    const records = await lookup(hostname, { all: true });
+    const records = await lookup(host, { all: true });
     if (records.length === 0) {
-      throw new Error(`域名解析无结果: ${hostname}`);
+      throw new Error(`域名解析无结果: ${host}`);
     }
-    // info 取首个记录校验(任一解析到内网即拒绝)
-    resolved = records[0];
-    for (const record of records) {
-      if (isPrivateIp(record.address)) {
-        throw new Error(`域名 ${hostname} 解析到内网地址: ${record.address}`);
+    // info 校验全部解析记录,任一解析到内网即拒绝(放行开关打开时跳过)
+    if (!allowPrivate) {
+      for (const record of records) {
+        if (isPrivateIp(record.address)) {
+          throw new PrivateNetworkError(`域名 ${host} 解析到内网地址: ${record.address}`);
+        }
       }
     }
+    // info 返回首个解析记录,由调用方 lookup 钉住使用
+    return records[0].address;
   } catch (err) {
-    if (err instanceof Error && err.message.includes('内网')) {
+    // info 内网拒绝按原样抛出(供上层识别),其余包装为解析失败
+    if (err instanceof PrivateNetworkError) {
       throw err;
     }
     const message = err instanceof Error ? err.message : String(err);
-    aiLogger.warn(`[Builtin:Fetch] 域名解析失败 ${hostname}: ${message}`);
+    aiLogger.warn(`[Builtin:Fetch] 域名解析失败 ${host}: ${message}`);
     throw new Error(`域名解析失败: ${message}`);
   }
-
-  return resolved.address;
 }
-
