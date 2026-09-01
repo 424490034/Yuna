@@ -149,6 +149,52 @@ describe('appendSiblingAssistant', () => {
     expect(result).toBeUndefined();
   });
 
+  // info 原位重试：锚点下最新失败 assistant 行被重置复用，不新建行（cherry retryMessageId 语义）
+  it('失败 assistant 行原位重试', async () => {
+    const { manager, backend, topicId } = await setup();
+    const anchor = await createMessage(backend, topicId, { role: 'user', content: 'q' });
+    const failed = await createMessage(backend, topicId, {
+      role: 'assistant',
+      content: '',
+      status: 'error',
+      parentId: anchor.id,
+    });
+
+    const assistantId = await manager.appendSiblingAssistant(
+      topicId,
+      anchor.id,
+      'pending',
+    );
+
+    // info 复用同一行（身份保持），重置为 pending 且重新激活
+    expect(assistantId).toBe(failed.id);
+    const row = await backend.getMessage(failed.id);
+    expect(row?.status).toBe('pending');
+    expect(row?.content).toBe('');
+    expect(row?.isActiveBranch).toBe(1);
+  });
+
+  // info 正常 assistant 行不触发原位重试（新建兄弟分支）
+  it('正常 assistant 行新建兄弟分支', async () => {
+    const { manager, backend, topicId } = await setup();
+    const anchor = await createMessage(backend, topicId, { role: 'user', content: 'q' });
+    const ok = await createMessage(backend, topicId, {
+      role: 'assistant',
+      content: 'ok',
+      status: 'complete',
+      parentId: anchor.id,
+    });
+
+    const assistantId = await manager.appendSiblingAssistant(
+      topicId,
+      anchor.id,
+      'pending',
+    );
+
+    expect(assistantId).not.toBe(ok.id);
+    expect((await backend.getMessage(ok.id))?.isActiveBranch).toBe(0);
+  });
+
   // info G2: 新占位成为活跃末端，旧兄弟行 isActiveBranch 被停用
   it('创建后停用旧兄弟行', async () => {
     const { manager, backend, topicId } = await setup();

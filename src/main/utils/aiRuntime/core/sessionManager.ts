@@ -196,6 +196,7 @@ export class SessionManager {
 
   // info 在指定 user 锚点下追加 assistant 兄弟分支占位（regenerate-message 语义，对齐 cherry-studio）
   // info siblingsGroupId 继承锚点下已有子消息的组 ID；无组时分配新组并回填历史子消息，保证分支切换可用
+  // info 锚点下存在失败 assistant 子行（error/aborted）时原位重试：重置复用同一行，不新建分支
   // info 锚点非法（不存在/跨会话/非 user 角色）时返回 undefined，由调用方回退普通占位
   async appendSiblingAssistant(
     conversationId: string,
@@ -223,12 +224,40 @@ export class SessionManager {
     )?.siblingsGroupId;
     const siblingsGroupId = existingGroupId ?? Date.now().toString();
 
-    const assistantId = await this.appendMessage(
-      conversationId,
-      { role: 'assistant', content: '' },
-      status,
-      { parentId: parentAnchorId, siblingsGroupId },
-    );
+    // info 原位重试（对齐 cherry-studio retryMessageId 语义）：锚点下最新的失败 assistant 子行
+    // info （error=异常 / aborted=用户停止）重置复用同一行，不新建分支（身份保持：sibling 位置/子孙不动）
+    const failedChild = [...children]
+      .reverse()
+      .find(
+        (c) =>
+          c.role === 'assistant' &&
+          (c.status === 'error' || c.status === 'aborted'),
+      );
+
+    let assistantId: string | undefined;
+    if (failedChild) {
+      // info 重置失败行：清空内容/parts、状态置为 pending、重新激活；行缺组时补组
+      await this.backend.updateMessage(failedChild.id, {
+        content: '',
+        parts: [],
+        status: status ?? 'pending',
+        isActiveBranch: 1,
+        ...(failedChild.siblingsGroupId && failedChild.siblingsGroupId !== '0'
+          ? {}
+          : { siblingsGroupId }),
+      });
+      assistantId = failedChild.id;
+      aiLogger.info(
+        `[SessionManager] appendSiblingAssistant 原位重试失败行: id=${failedChild.id}, conversationId=${conversationId}`,
+      );
+    } else {
+      assistantId = await this.appendMessage(
+        conversationId,
+        { role: 'assistant', content: '' },
+        status,
+        { parentId: parentAnchorId, siblingsGroupId },
+      );
+    }
 
     // info 回填历史子消息的组 ID；新占位成为活跃末端，停用旧兄弟行（isActiveBranch=0）
     if (assistantId) {
