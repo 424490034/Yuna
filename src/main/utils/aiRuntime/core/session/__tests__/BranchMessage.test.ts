@@ -437,3 +437,46 @@ describe('createSibling 级联停用子孙行', () => {
     expect((await backend.getMessage(a1.id))?.isActiveBranch).toBe(1);
   });
 });
+
+// ─── deleteMessage 重挂语义（对齐 cherry non-cascade delete）───
+
+describe('deleteMessage 重挂子节点', () => {
+  // 测试用例: 删除中间行时，其子节点重挂到被删行的父节点
+  it('删除中间行时子节点重挂到祖父', async () => {
+    const { backend, topicId } = await setupBackend();
+    const root = await createMessage(backend, topicId, { role: 'user', content: 'root' });
+    const mid = await createMessage(backend, topicId, {
+      parentId: root.id,
+      role: 'assistant',
+      content: 'a1',
+    });
+    const leaf = await createMessage(backend, topicId, {
+      parentId: mid.id,
+      role: 'user',
+      content: 'q2',
+    });
+
+    await backend.deleteMessage(mid.id);
+
+    // info 被删行消失，子节点重挂到祖父（无孤儿）
+    expect(await backend.getMessage(mid.id)).toBeNull();
+    const leafAfter = await backend.getMessage(leaf.id);
+    expect(leafAfter?.parentId).toBe(root.id);
+  });
+
+  // 测试用例: 删除无子节点的叶子行，其余消息不受影响
+  it('删除叶子行不影响其他消息', async () => {
+    const { backend, topicId } = await setupBackend();
+    const root = await createMessage(backend, topicId, { role: 'user' });
+    const leaf = await createMessage(backend, topicId, {
+      parentId: root.id,
+      role: 'assistant',
+    });
+
+    await backend.deleteMessage(leaf.id);
+
+    expect(await backend.getMessage(leaf.id)).toBeNull();
+    // info root 无父节点（undefined/null 均视为无父）
+    expect((await backend.getMessage(root.id))?.parentId).toBeFalsy();
+  });
+});

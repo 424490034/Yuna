@@ -123,7 +123,15 @@ export class MemoryBackend implements PersistenceBackend {
   }
 
   // info 删除消息（物理删除）
+  // info 删除消息（重挂子节点到被删行的父节点，对齐 cherry non-cascade delete 的 linear splice，避免孤儿行）
   async deleteMessage(messageId: string): Promise<void> {
+    const target = this.messages.get(messageId);
+    if (!target) return;
+    for (const m of this.messages.values()) {
+      if (m.parentId === messageId) {
+        m.parentId = target.parentId;
+      }
+    }
     this.messages.delete(messageId);
   }
 

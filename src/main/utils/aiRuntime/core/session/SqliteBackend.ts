@@ -399,10 +399,23 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
     return row ? this.rowToMessage(row) : null;
   }
 
-  // info 删除消息（物理删除）
+  // info 删除消息（重挂子节点到被删行的父节点，对齐 cherry non-cascade delete 的 linear splice，避免孤儿行）
   async deleteMessage(messageId: string): Promise<void> {
     await this.ensureTables();
-    await this.deleteSql({ name: MESSAGE_TABLE, where: ['id', messageId] });
+    const target = await this.getMessage(messageId);
+    if (!target) return;
+    const allRows = await this.listMessages(target.topicId);
+    const childIds = allRows
+      .filter((r) => r.parentId === messageId)
+      .map((r) => r.id);
+    await this.transaction(async (trx) => {
+      for (const childId of childIds) {
+        await trx<MessageRow>(MESSAGE_TABLE)
+          .where({ id: childId })
+          .update({ parentId: target.parentId ?? null });
+      }
+      await trx<MessageRow>(MESSAGE_TABLE).where({ id: messageId }).del();
+    });
   }
 
   // info 列出消息（按 topicId 过滤，可选 parentId/siblingsGroupId 过滤，按 createdAt 升序）
