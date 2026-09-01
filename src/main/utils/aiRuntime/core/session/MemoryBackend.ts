@@ -205,8 +205,23 @@ export class MemoryBackend implements PersistenceBackend {
     };
     this.messages.set(id, newMsg);
 
-    // info 旧消息标记为非活跃
+    // info 级联停用源行及其子孙行（对齐 cherry fork 语义）：保证活跃路径唯一，历史取数不混入旧分支
+    const descendants: string[] = [];
+    const queue = [sourceId];
+    while (queue.length > 0) {
+      const pid = queue.shift() as string;
+      for (const [msgId, m] of this.messages) {
+        if (m.parentId === pid && !descendants.includes(msgId)) {
+          descendants.push(msgId);
+          queue.push(msgId);
+        }
+      }
+    }
     source.isActiveBranch = 0;
+    for (const descendantId of descendants) {
+      const row = this.messages.get(descendantId);
+      if (row) row.isActiveBranch = 0;
+    }
 
     return newMsg;
   }

@@ -402,3 +402,38 @@ describe('handleSetActiveBranch', () => {
     expect(result.data.activeNodeId).toBe('');
   });
 });
+
+// ─── createSibling 级联停用（fork 语义对齐 cherry）───
+
+describe('createSibling 级联停用子孙行', () => {
+  // 测试用例: fork 中间 user 消息时，源行及其整棵旧子树被停用
+  it('级联停用源行及其子孙行', async () => {
+    const { backend, topicId } = await setupBackend();
+    const root = await createMessage(backend, topicId, { role: 'user', content: 'root' });
+    const a1 = await createMessage(backend, topicId, {
+      parentId: root.id,
+      role: 'assistant',
+      content: 'a1',
+    });
+    const midUser = await createMessage(backend, topicId, {
+      parentId: a1.id,
+      role: 'user',
+      content: 'q2',
+    });
+    const a2 = await createMessage(backend, topicId, {
+      parentId: midUser.id,
+      role: 'assistant',
+      content: 'a2',
+    });
+
+    const sibling = await backend.createSibling(midUser.id);
+
+    // info 源行与整棵旧子树停用
+    expect((await backend.getMessage(midUser.id))?.isActiveBranch).toBe(0);
+    expect((await backend.getMessage(a2.id))?.isActiveBranch).toBe(0);
+    // info 新兄弟行活跃，root 路径不受影响
+    expect((await backend.getMessage(sibling.id))?.isActiveBranch).toBe(1);
+    expect((await backend.getMessage(root.id))?.isActiveBranch).toBe(1);
+    expect((await backend.getMessage(a1.id))?.isActiveBranch).toBe(1);
+  });
+});

@@ -215,6 +215,8 @@ export class EdgeChatContextProvider implements ChatContextProvider {
                   message: continueMessage,
                   signal: abortController.signal,
                   streamExecutionId: `default-round-${round}`,
+                  // info 续轮继续消息为合成上下文，不落库（对齐 cherry continue-conversation）
+                  skipUserPersist: true,
                 };
                 // info 继续 while 循环
                 continue;

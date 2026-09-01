@@ -257,18 +257,23 @@ export class SessionManager {
   // info 读取活跃分支路径上的消息（对齐 cherry-studio activeNode 语义）
   // info isActiveBranch=1（或历史数据缺省 undefined）的行构成 root→当前叶子路径；
   // info 被新分支停用的旧行（0）不进入上下文，避免重新生成的旧回复污染模型输入
+  // info 连续 assistant 行合并为一条（审批续轮不再写入合成 user 行，拼接后对所有 provider 兼容）
   async getActiveBranchMessages(conversationId: string): Promise<ModelMessage[]> {
     if (!this.backend) return [];
     const messages = await this.backend.listMessages(conversationId);
-    return messages
-      .filter((m) => m.isActiveBranch === undefined || m.isActiveBranch === 1)
-      .map(
-        (m) =>
-          ({
-            role: m.role,
-            content: m.content,
-          }) as ModelMessage,
-      );
+    const active = messages.filter(
+      (m) => m.isActiveBranch === undefined || m.isActiveBranch === 1,
+    );
+    const merged: ModelMessage[] = [];
+    for (const m of active) {
+      const last = merged[merged.length - 1];
+      if (m.role === 'assistant' && last && last.role === 'assistant') {
+        last.content = [last.content, m.content].filter(Boolean).join('\n\n');
+        continue;
+      }
+      merged.push({ role: m.role, content: m.content } as ModelMessage);
+    }
+    return merged;
   }
 
   // info 更新消息内容（流式完成后回填完整回复）

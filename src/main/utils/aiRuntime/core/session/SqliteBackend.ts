@@ -506,7 +506,29 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
       schemaVersion: null,
     };
 
-    // info 事务：插入新消息 + 回填源消息 siblingsGroupId + 旧消息标记为非活跃
+    // info 事务：插入新消息 + 回填源消息 siblingsGroupId + 源行及其子孙行标记为非活跃
+    // info 级联停用子孙行（对齐 cherry fork 语义）：保证活跃路径唯一，历史取数不混入旧分支
+    const allRows = await this.listMessages(source.topicId);
+    const childrenByParent = new Map<string, string[]>();
+    for (const r of allRows) {
+      if (r.parentId) {
+        const arr = childrenByParent.get(r.parentId) ?? [];
+        arr.push(r.id);
+        childrenByParent.set(r.parentId, arr);
+      }
+    }
+    const descendantIds: string[] = [];
+    const queue = [sourceId];
+    while (queue.length > 0) {
+      const pid = queue.shift() as string;
+      for (const childId of childrenByParent.get(pid) ?? []) {
+        if (!descendantIds.includes(childId)) {
+          descendantIds.push(childId);
+          queue.push(childId);
+        }
+      }
+    }
+
     await this.transaction(async (trx) => {
       await trx<MessageRow>(MESSAGE_TABLE).insert(row);
       if (!source.siblingsGroupId || source.siblingsGroupId === '0') {
@@ -517,6 +539,11 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
       await trx<MessageRow>(MESSAGE_TABLE)
         .where({ id: sourceId })
         .update({ isActiveBranch: 0 });
+      if (descendantIds.length > 0) {
+        await trx<MessageRow>(MESSAGE_TABLE)
+          .whereIn('id', descendantIds)
+          .update({ isActiveBranch: 0 });
+      }
     });
 
     return this.rowToMessage(row);

@@ -47,6 +47,8 @@ export interface FeatureChatParams {
   parentAnchorId?: string;
   // info 渲染端生成的用户消息 ID（存在时主进程按此 ID 持久化，统一渲染端/DB 两套 ID 体系，分支重生成依赖此一致性）
   clientMessageId?: string;
+  // info 跳过用户消息持久化（工具审批续轮专用：续轮的"继续消息"是合成上下文，不落库）
+  skipUserPersist?: boolean;
   // info 选中的知识库 ID 列表（用于知识库搜索工具限制范围）
   knowledgeBaseIds?: number[];
   // info 实体引用列表（@ 面板选择的对话引用）

@@ -578,8 +578,9 @@ export function createFeatureAgent(
 
             // info 分支场景（regenerate/resend）：前端已通过 createSibling 创建用户消息分支
             // info 此处跳过用户消息写入，仅将 assistant 关联到 parentAnchorId（对齐 cherry-studio/Edge 语义）
+            // info 审批续轮（skipUserPersist）：继续消息为合成上下文，不落库（对齐 cherry continue-conversation）
             const hasParentAnchor = !!params.parentAnchorId;
-            if (!hasParentAnchor) {
+            if (!hasParentAnchor && !params.skipUserPersist) {
               // info 追加用户消息到会话历史
               // info clientMessageId：渲染端本地消息 ID，按此持久化统一两套 ID 体系（分支重生成依赖）
               await sessionManager.appendMessage(

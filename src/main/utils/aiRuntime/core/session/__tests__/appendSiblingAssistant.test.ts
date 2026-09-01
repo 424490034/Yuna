@@ -198,4 +198,29 @@ describe('appendSiblingAssistant', () => {
     expect(contents).toContain('new reply');
     expect(contents).not.toContain('old reply');
   });
+
+  // info H3: 连续 assistant 行合并为一条（审批续轮跳过合成 user 行后的规范化）
+  it('合并连续 assistant 行', async () => {
+    const { manager, backend, topicId } = await setup();
+    const anchor = await createMessage(backend, topicId, { role: 'user', content: 'q' });
+    await createMessage(backend, topicId, {
+      role: 'assistant',
+      content: 'part 1',
+      parentId: anchor.id,
+    });
+    await createMessage(backend, topicId, {
+      role: 'assistant',
+      content: 'part 2',
+      parentId: anchor.id,
+    });
+
+    const active = await manager.getActiveBranchMessages(topicId);
+
+    // info 两条连续 assistant 合并为一条，内容按序拼接
+    expect(active).toHaveLength(2);
+    expect(active[0]).toMatchObject({ role: 'user', content: 'q' });
+    expect(active[1].role).toBe('assistant');
+    expect(active[1].content).toContain('part 1');
+    expect(active[1].content).toContain('part 2');
+  });
 });
