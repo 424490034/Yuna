@@ -2,6 +2,12 @@
 import { BinaryManager } from '../BinaryManager';
 import { BinaryPreferenceStore } from '../../nodeServer/store/ai/binaryPreference';
 import { MISE_NODE_VERSION } from '../binaryEnv';
+import { findRunningPids } from '../processLock';
+
+// info 测试隔离：进程占用检测默认 mock 为未运行（避免依赖测试机真实进程）；占用场景用例内定向覆盖
+jest.mock('../processLock', () => ({
+  findRunningPids: jest.fn(async () => [] as number[]),
+}));
 
 // info 测试隔离：node runtime 存在性探测走真实文件系统（开发机可能已装 mise node 致 shell-out 前置分支短路），恒定视为缺失
 jest.mock('node:fs', () => ({ existsSync: () => false }));
@@ -143,6 +149,34 @@ describe('BinaryManager', () => {
     expect(calls.some((args) => args.includes('unuse'))).toBe(true);
   });
 
+  // info Windows 文件锁防护：目标 exe 运行中时升级/卸载的 mise 清理会失败（os error 5），须先拦截
+  it('upgradeTool 目标运行中 → 拒绝并提示 PID，不执行 mise', async () => {
+    (findRunningPids as jest.Mock).mockResolvedValueOnce([14424, 75544]);
+    const runMise = jest.fn(async () => '');
+    const inject = {
+      getInstalled: async () => ({ entries: [{ version: '1.0.0', active: true }], runnable: true }),
+      runMise,
+    };
+    const result = await BinaryManager.upgradeTool('antigravity-cli', { inject });
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/agy 正在运行（PID: 14424, 75544）/);
+    expect(runMise).not.toHaveBeenCalled();
+  });
+
+  it('removeTool 目标运行中 → 拒绝并提示 PID，不执行 mise', async () => {
+    (findRunningPids as jest.Mock).mockResolvedValueOnce([14424]);
+    const runMise = jest.fn(async () => '');
+    const inject = {
+      getInstalled: async () => ({ entries: [{ version: '1.0.0', active: true }], runnable: true }),
+      findDependents: async () => [] as string[],
+      runMise,
+    };
+    const result = await BinaryManager.removeTool('antigravity-cli', { inject });
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/agy 正在运行（PID: 14424）/);
+    expect(runMise).not.toHaveBeenCalled();
+  });
+
   it('getInstalledVersion 返回 active 版本', async () => {
     const inject = {
       getInstalled: async () => ({ entries: [{ version: '1.2.3', active: true }], runnable: true }),
@@ -208,7 +242,7 @@ describe('BinaryManager', () => {
     expect(maxInflight).toBe(1);
   });
 
-  it('installTool npm 后端注入 node runtime（gemini-cli）', async () => {
+  it('installTool npm 后端注入 node runtime（qwen-code）', async () => {
     const miseCalls: string[][] = [];
     let snapshotCount = 0;
     const inject = {
@@ -224,7 +258,7 @@ describe('BinaryManager', () => {
         return '';
       },
     };
-    const result = await BinaryManager.installTool('gemini-cli', { inject });
+    const result = await BinaryManager.installTool('qwen-code', { inject });
     expect(result.ok).toBe(true);
     // info npm 后端 use 命令注入 node@<MISE_NODE_VERSION> runtime 参数（spec 带 npm: 前缀）
     expect(
@@ -303,7 +337,7 @@ describe('BinaryManager', () => {
     expect(result.message).toMatch(/原生二进制补装失败/);
   });
 
-  it('installTool 非 npmNativeBinary preset 不触发补装（gemini-cli）', async () => {
+  it('installTool 非 npmNativeBinary preset 不触发补装（qwen-code）', async () => {
     const patchNativeBinary = jest.fn(async () => undefined);
     let snapshotCount = 0;
     const inject = {
@@ -316,7 +350,7 @@ describe('BinaryManager', () => {
       runMise: async () => '',
       patchNativeBinary,
     };
-    const result = await BinaryManager.installTool('gemini-cli', { inject });
+    const result = await BinaryManager.installTool('qwen-code', { inject });
     expect(result.ok).toBe(true);
     expect(patchNativeBinary).not.toHaveBeenCalled();
   });
@@ -570,7 +604,7 @@ describe('BinaryManager', () => {
           return '';
         },
       };
-      const result = await BinaryManager.installByName('gemini-cli', '2.0.0', { inject });
+      const result = await BinaryManager.installByName('qwen-code', '2.0.0', { inject });
       expect(result.ok).toBe(true);
       expect(miseCalls.some((args) => args[0] === 'use')).toBe(true);
     });

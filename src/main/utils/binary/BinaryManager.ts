@@ -20,7 +20,12 @@ import type { CodeCliToolPreset } from '../../../shared/types/codeCli';
 import { installedRuntimeDependents } from './binaryDeps';
 import { isValidSemver } from './binarySemver';
 import { computeApplicationFact } from './binaryFacts';
-import { MISE_NODE_VERSION, getMiseNodeExecutablePath, getMiseNodeBinDir } from './binaryEnv';
+import { findRunningPids } from './processLock';
+import {
+  MISE_NODE_VERSION,
+  getMiseNodeExecutablePath,
+  getMiseNodeBinDir,
+} from './binaryEnv';
 import { provideManagedPython, buildPipxToolEnv } from './pythonRuntime';
 import { isInChina } from '../aiRuntime/inference/regionUtils';
 
@@ -101,6 +106,11 @@ class BinaryManagerClass {
   // info 操作互斥链：串行化 install/upgrade/remove 等破坏性操作
   private opQueue: Promise<unknown> = Promise.resolve();
 
+  // info 目标可执行文件名（进程占用检测用：preset 取 executable，自定义工具 name 即可执行名）
+  private executableNameOf(def: ToolRecipe): string {
+    return def.preset?.executable ?? def.name;
+  }
+
   // info 变更通知器：install/upgrade/remove 成功后广播（nodeServer 层订阅转发到渲染进程）
   private readonly changeEmitter = new EventEmitter();
   private static readonly CHANGE_EVENT = 'tool-change';
@@ -111,10 +121,16 @@ class BinaryManagerClass {
   // info mise registry 缓存 TTL（10min，对齐 cherry REGISTRY_CACHE_TTL_MS）
   private static readonly REGISTRY_TTL_MS = 10 * 60 * 1000;
 
-  private latestCache = new Map<string, { version: string | null; expiresAt: number }>();
+  private latestCache = new Map<
+    string,
+    { version: string | null; expiresAt: number }
+  >();
 
   // info mise registry 查询结果条目（可执行名 → 首选安装配方）
-  private registryCache: { entries: RegistryEntry[]; expiresAt: number } | null = null;
+  private registryCache: {
+    entries: RegistryEntry[];
+    expiresAt: number;
+  } | null = null;
 
   // info 互斥执行：同一时刻仅一个破坏性操作运行
   runExclusive<T>(fn: () => Promise<T>): Promise<T> {
@@ -182,18 +198,26 @@ class BinaryManagerClass {
   // info 删除自定义工具（按名称）
   async removeCustomTool(name: string): Promise<void> {
     const existing = await BinaryPreferenceStore.getCustomTools();
-    await BinaryPreferenceStore.setCustomTools(existing.filter((t) => t.name !== name));
+    await BinaryPreferenceStore.setCustomTools(
+      existing.filter((t) => t.name !== name),
+    );
   }
 
   // info 默认查询已安装（mise ls --json + 可运行探测）
   private async queryInstalled(tool: string): Promise<InstalledSnapshot> {
     try {
       const stdout = await this.execMise(['ls', '--json', tool]);
-      const parsed = JSON.parse(stdout) as Record<string, Array<{ version?: string; active?: boolean }>>;
-      const entries = Object.values(parsed).flat().filter((e) => e.version).map((e) => ({
-        version: e.version as string,
-        active: e.active,
-      }));
+      const parsed = JSON.parse(stdout) as Record<
+        string,
+        Array<{ version?: string; active?: boolean }>
+      >;
+      const entries = Object.values(parsed)
+        .flat()
+        .filter((e) => e.version)
+        .map((e) => ({
+          version: e.version as string,
+          active: e.active,
+        }));
       return { entries, runnable: entries.length > 0 };
     } catch {
       return { entries: [], runnable: false };
@@ -215,20 +239,31 @@ class BinaryManagerClass {
     const stdout = await runMiseFn(['registry', '--json']);
     const parsed = JSON.parse(stdout) as MiseRegistryRawEntry[];
     const entries = parsed.flatMap((e) =>
-      e.short && e.backends?.length ? [{ name: e.short, tool: e.backends[0] }] : [],
+      e.short && e.backends?.length
+        ? [{ name: e.short, tool: e.backends[0] }]
+        : [],
     );
-    this.registryCache = { entries, expiresAt: Date.now() + BinaryManagerClass.REGISTRY_TTL_MS };
+    this.registryCache = {
+      entries,
+      expiresAt: Date.now() + BinaryManagerClass.REGISTRY_TTL_MS,
+    };
     return entries;
   }
 
   // info 按可执行名搜索 mise registry（空查询返回空数组；首条 backends 作为推荐安装配方）
   async searchRegistry(
     query: string,
-    opts?: { inject?: { runMise?: (args: string[], opts?: MiseRunOptions) => Promise<string> } },
+    opts?: {
+      inject?: {
+        runMise?: (args: string[], opts?: MiseRunOptions) => Promise<string>;
+      };
+    },
   ): Promise<RegistryEntry[]> {
     const trimmed = query.trim();
     if (!trimmed) return [];
-    const runMise = opts?.inject?.runMise ?? ((args: string[], mopts?: MiseRunOptions) => this.execMise(args, mopts));
+    const runMise =
+      opts?.inject?.runMise ??
+      ((args: string[], mopts?: MiseRunOptions) => this.execMise(args, mopts));
     let registry: RegistryEntry[];
     try {
       registry = await this.loadRegistry(runMise);
@@ -238,7 +273,9 @@ class BinaryManagerClass {
       throw error;
     }
     const q = trimmed.toLowerCase();
-    return registry.filter((entry) => entry.name.toLowerCase().includes(q)).slice(0, 50);
+    return registry
+      .filter((entry) => entry.name.toLowerCase().includes(q))
+      .slice(0, 50);
   }
 
   // info 按工具名安装（fail-closed 决策树：未知名/conflict/unknown 状态拒绝；applied 无 target 直接成功；其余委托 installTool）
@@ -254,12 +291,17 @@ class BinaryManagerClass {
   ): Promise<{ ok: boolean; message?: string; version?: string }> {
     const def = (await this.getToolDefinitions()).find((d) => d.name === name);
     if (!def) return { ok: false, message: `未知的工具: ${name}` };
-    const getInstalled = opts?.inject?.getInstalled ?? ((tool: string) => this.queryInstalled(tool));
+    const getInstalled =
+      opts?.inject?.getInstalled ??
+      ((tool: string) => this.queryInstalled(tool));
     const requested = targetVersion ?? def.requestedVersion ?? 'latest';
     try {
       this.assertValidRequested(requested);
     } catch (error) {
-      return { ok: false, message: error instanceof Error ? error.message : String(error) };
+      return {
+        ok: false,
+        message: error instanceof Error ? error.message : String(error),
+      };
     }
     const snapshot = await getInstalled(def.tool);
     const fact = computeApplicationFact({
@@ -277,15 +319,25 @@ class BinaryManagerClass {
     }
     // info 已按 requested 就绪且无定向版本 → 无需重复安装
     if (fact.status === 'applied' && !targetVersion) {
-      return { ok: true, message: '该工具已安装，无需重复安装', version: fact.version };
+      return {
+        ok: true,
+        message: '该工具已安装，无需重复安装',
+        version: fact.version,
+      };
     }
     // info absent/broken 或显式 pin 版本 → 委托 installTool 执行（内部串行锁 + 安装后复验）
     return this.installTool(name, {
       ...(targetVersion ? { targetVersion } : {}),
-      ...(opts?.inject ? { inject: {
-        ...(opts.inject.getInstalled ? { getInstalled: opts.inject.getInstalled } : {}),
-        ...(opts.inject.runMise ? { runMise: opts.inject.runMise } : {}),
-      } } : {}),
+      ...(opts?.inject
+        ? {
+            inject: {
+              ...(opts.inject.getInstalled
+                ? { getInstalled: opts.inject.getInstalled }
+                : {}),
+              ...(opts.inject.runMise ? { runMise: opts.inject.runMise } : {}),
+            },
+          }
+        : {}),
     });
   }
 
@@ -304,7 +356,10 @@ class BinaryManagerClass {
       await runMiseFn(args, {
         timeoutMs: INSTALL_TIMEOUT_MS,
         includePrerelease,
-        extraEnv: { ...buildPipxToolEnv(pythonPath), ...pipIndexEnv(userPipIndex) },
+        extraEnv: {
+          ...buildPipxToolEnv(pythonPath),
+          ...pipIndexEnv(userPipIndex),
+        },
       });
       return;
     }
@@ -327,7 +382,9 @@ class BinaryManagerClass {
         });
         return;
       } catch (error) {
-        failures.push(`${new URL(index).host}: ${error instanceof Error ? error.message : String(error)}`);
+        failures.push(
+          `${new URL(index).host}: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
     }
     throw new Error(`所有 PyPI 镜像均安装失败\n${failures.join('\n')}`);
@@ -340,7 +397,9 @@ class BinaryManagerClass {
   ): Promise<void> {
     // info 用户以自定义工具显式管理 python 时不动其选择（仅自定义工具视为用户所有权，preset 不含 python）
     const customs = await BinaryPreferenceStore.getCustomTools();
-    const userOwned = customs.some((c) => c.tool.split('@')[0].replace(/^core:/, '') === 'python');
+    const userOwned = customs.some(
+      (c) => c.tool.split('@')[0].replace(/^core:/, '') === 'python',
+    );
     if (userOwned) return;
     try {
       await runMiseFn(['unuse', '-g', '--no-prune', 'python'], {});
@@ -376,11 +435,19 @@ class BinaryManagerClass {
     },
   ): Promise<{ ok: boolean; message?: string; version?: string }> {
     return this.runExclusive(async () => {
-      const def = (await this.getToolDefinitions()).find((d) => d.name === name);
+      const def = (await this.getToolDefinitions()).find(
+        (d) => d.name === name,
+      );
       if (!def) return { ok: false, message: `未知的工具: ${name}` };
-      const runMise = opts?.inject?.runMise ?? ((args: string[], mopts?: MiseRunOptions) => this.execMise(args, mopts));
-      const getInstalled = opts?.inject?.getInstalled ?? ((tool: string) => this.queryInstalled(tool));
-      const patchNativeBinary = opts?.inject?.patchNativeBinary ?? patchNpmNativeBinary;
+      const runMise =
+        opts?.inject?.runMise ??
+        ((args: string[], mopts?: MiseRunOptions) =>
+          this.execMise(args, mopts));
+      const getInstalled =
+        opts?.inject?.getInstalled ??
+        ((tool: string) => this.queryInstalled(tool));
+      const patchNativeBinary =
+        opts?.inject?.patchNativeBinary ?? patchNpmNativeBinary;
       // info pipx 后端 Python 解释器供应（默认走 provideManagedPython 公共模块，可注入 mock）
       const providePython = opts?.inject?.providePython ?? provideManagedPython;
       const requested = this.computeRequested(def, opts?.targetVersion);
@@ -388,10 +455,17 @@ class BinaryManagerClass {
       try {
         this.assertValidRequested(requested);
       } catch (error) {
-        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+        return {
+          ok: false,
+          message: error instanceof Error ? error.message : String(error),
+        };
       }
       const snapshot = await getInstalled(def.tool);
-      const fact = computeApplicationFact({ requestedVersion: requested === 'latest' ? undefined : requested, installedEntries: snapshot.entries, runnable: snapshot.runnable });
+      const fact = computeApplicationFact({
+        requestedVersion: requested === 'latest' ? undefined : requested,
+        installedEntries: snapshot.entries,
+        runnable: snapshot.runnable,
+      });
       // info applied 且无定向 target → no-op
       if (fact.status === 'applied' && !opts?.targetVersion) {
         return { ok: true, message: '该工具已安装，无需重复安装' };
@@ -403,12 +477,19 @@ class BinaryManagerClass {
         const shellOutNpm = def.miseNpmShellOut ?? false;
         const isRegistry = def.install === 'registry';
         const isPipx = def.install === 'pipx';
-        const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : [];
+        const releaseAgeArgs = includePrerelease
+          ? ['--minimum-release-age', '0s']
+          : [];
         // info pipx 分支：应用自供 Python（UV_PYTHON 指定解释器），不进 use 命令的 runtime 参数
         if (isPipx) {
           const pythonPath = await providePython(PIPX_PYTHON_RUNTIME);
           const spec = `${def.tool}@${requested}`;
-          await this.installPipxTool(['use', '-g', ...releaseAgeArgs, spec], pythonPath, includePrerelease, runMise);
+          await this.installPipxTool(
+            ['use', '-g', ...releaseAgeArgs, spec],
+            pythonPath,
+            includePrerelease,
+            runMise,
+          );
           // info 安装后释放 mise 全局 python 选择（应用自供，不留 runtime 残留）
           await this.releaseMisePythonSelection(runMise);
           await runMise(['reshim']);
@@ -418,15 +499,24 @@ class BinaryManagerClass {
           if (shellOutNpm) {
             // info 先确保 node runtime 就绪并返回其 bin 目录（prependPath 供 shell-out shim 解析 node/npm）
             if (!existsSync(getMiseNodeExecutablePath())) {
-              await runMise(['use', '-g', '--pin', `node@${MISE_NODE_VERSION}`], { timeoutMs: INSTALL_TIMEOUT_MS });
+              await runMise(
+                ['use', '-g', '--pin', `node@${MISE_NODE_VERSION}`],
+                { timeoutMs: INSTALL_TIMEOUT_MS },
+              );
             }
             runtimeBin = getMiseNodeBinDir();
           }
-          const runtimeArgs = !isRegistry && !shellOutNpm ? [`node@${MISE_NODE_VERSION}`] : [];
+          const runtimeArgs =
+            !isRegistry && !shellOutNpm ? [`node@${MISE_NODE_VERSION}`] : [];
           const spec = `${def.tool}@${requested}`;
           await runMise(
             ['use', '-g', ...releaseAgeArgs, ...runtimeArgs, spec],
-            { timeoutMs: INSTALL_TIMEOUT_MS, includePrerelease, shellOutNpm, prependPath: runtimeBin },
+            {
+              timeoutMs: INSTALL_TIMEOUT_MS,
+              includePrerelease,
+              shellOutNpm,
+              prependPath: runtimeBin,
+            },
           );
           await runMise(['reshim']);
         }
@@ -435,21 +525,38 @@ class BinaryManagerClass {
           try {
             await patchNativeBinary(def.preset);
           } catch (error) {
-            return { ok: false, message: `原生二进制补装失败：${error instanceof Error ? error.message : String(error)}` };
+            return {
+              ok: false,
+              message: `原生二进制补装失败：${error instanceof Error ? error.message : String(error)}`,
+            };
           }
         }
       } catch (error) {
-        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+        return {
+          ok: false,
+          message: error instanceof Error ? error.message : String(error),
+        };
       }
       // info 安装后复验：requested 命中
       const after = await getInstalled(def.tool);
-      const afterFact = computeApplicationFact({ requestedVersion: requested === 'latest' ? undefined : requested, installedEntries: after.entries, runnable: after.runnable });
+      const afterFact = computeApplicationFact({
+        requestedVersion: requested === 'latest' ? undefined : requested,
+        installedEntries: after.entries,
+        runnable: after.runnable,
+      });
       if (afterFact.status !== 'applied') {
-        return { ok: false, message: `安装验证失败：${name} 未按 ${requested} 就绪` };
+        return {
+          ok: false,
+          message: `安装验证失败：${name} 未按 ${requested} 就绪`,
+        };
       }
       // info 安装成功使 own latest 缓存失效（委托后 handler 不再调 packageManager.invalidateLatestVersionCache）
       this.latestCache.delete(def.tool);
-      this.emitChange({ toolId: name, action: 'install', version: after.entries[0]?.version });
+      this.emitChange({
+        toolId: name,
+        action: 'install',
+        version: after.entries[0]?.version,
+      });
       return { ok: true, version: after.entries[0]?.version };
     });
   }
@@ -464,23 +571,45 @@ class BinaryManagerClass {
         getInstalled?: (tool: string) => Promise<InstalledSnapshot>;
         patchNativeBinary?: (preset: CodeCliToolPreset) => Promise<void>;
         providePython?: (version: string) => Promise<string>;
+        findRunningPids?: (executableName: string) => Promise<number[]>;
       };
     },
   ): Promise<{ ok: boolean; message?: string; version?: string }> {
     return this.runExclusive(async () => {
-      const def = (await this.getToolDefinitions()).find((d) => d.name === name);
+      const def = (await this.getToolDefinitions()).find(
+        (d) => d.name === name,
+      );
       if (!def) return { ok: false, message: `未知的工具: ${name}` };
-      const runMise = opts?.inject?.runMise ?? ((args: string[], mopts?: MiseRunOptions) => this.execMise(args, mopts));
-      const getInstalled = opts?.inject?.getInstalled ?? ((tool: string) => this.queryInstalled(tool));
-      const patchNativeBinary = opts?.inject?.patchNativeBinary ?? patchNpmNativeBinary;
+      const runMise =
+        opts?.inject?.runMise ??
+        ((args: string[], mopts?: MiseRunOptions) =>
+          this.execMise(args, mopts));
+      const getInstalled =
+        opts?.inject?.getInstalled ??
+        ((tool: string) => this.queryInstalled(tool));
+      const patchNativeBinary =
+        opts?.inject?.patchNativeBinary ?? patchNpmNativeBinary;
       // info pipx 后端 Python 解释器供应（默认走 provideManagedPython 公共模块，可注入 mock）
       const providePython = opts?.inject?.providePython ?? provideManagedPython;
+      // info 进程占用检测（默认 tasklist 实现，可注入 mock）
+      const findPids = opts?.inject?.findRunningPids ?? findRunningPids;
       const requested = this.computeRequested(def, opts?.targetVersion);
       // info requested 严格 semver 校验（latest 除外）
       try {
         this.assertValidRequested(requested);
       } catch (error) {
-        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+        return {
+          ok: false,
+          message: error instanceof Error ? error.message : String(error),
+        };
+      }
+      // info Windows 文件锁：目标可执行文件运行中时 mise 清理/替换会失败（os error 5），先拦截给出可操作提示
+      const runningPids = await findPids(this.executableNameOf(def));
+      if (runningPids.length > 0) {
+        return {
+          ok: false,
+          message: `${this.executableNameOf(def)} 正在运行（PID: ${runningPids.join(', ')}），请先关闭运行中的 CLI 终端后重试升级`,
+        };
       }
       // info 执行升级：mise use -g <runtime> <tool>@<requested> + 显式 target 时 prune 旧版本 + reshim
       try {
@@ -489,12 +618,19 @@ class BinaryManagerClass {
         const shellOutNpm = def.miseNpmShellOut ?? false;
         const isRegistry = def.install === 'registry';
         const isPipx = def.install === 'pipx';
-        const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : [];
+        const releaseAgeArgs = includePrerelease
+          ? ['--minimum-release-age', '0s']
+          : [];
         // info pipx 分支：应用自供 Python（UV_PYTHON 指定解释器），不进 use 命令的 runtime 参数
         if (isPipx) {
           const pythonPath = await providePython(PIPX_PYTHON_RUNTIME);
           const spec = `${def.tool}@${requested}`;
-          await this.installPipxTool(['use', '-g', ...releaseAgeArgs, spec], pythonPath, includePrerelease, runMise);
+          await this.installPipxTool(
+            ['use', '-g', ...releaseAgeArgs, spec],
+            pythonPath,
+            includePrerelease,
+            runMise,
+          );
           // info 安装后释放 mise 全局 python 选择（应用自供，不留 runtime 残留）
           await this.releaseMisePythonSelection(runMise);
           await runMise(['reshim']);
@@ -504,15 +640,24 @@ class BinaryManagerClass {
           if (shellOutNpm) {
             // info 先确保 node runtime 就绪并返回其 bin 目录（prependPath 供 shell-out shim 解析 node/npm）
             if (!existsSync(getMiseNodeExecutablePath())) {
-              await runMise(['use', '-g', '--pin', `node@${MISE_NODE_VERSION}`], { timeoutMs: INSTALL_TIMEOUT_MS });
+              await runMise(
+                ['use', '-g', '--pin', `node@${MISE_NODE_VERSION}`],
+                { timeoutMs: INSTALL_TIMEOUT_MS },
+              );
             }
             runtimeBin = getMiseNodeBinDir();
           }
-          const runtimeArgs = !isRegistry && !shellOutNpm ? [`node@${MISE_NODE_VERSION}`] : [];
+          const runtimeArgs =
+            !isRegistry && !shellOutNpm ? [`node@${MISE_NODE_VERSION}`] : [];
           const spec = `${def.tool}@${requested}`;
           await runMise(
             ['use', '-g', ...releaseAgeArgs, ...runtimeArgs, spec],
-            { timeoutMs: INSTALL_TIMEOUT_MS, includePrerelease, shellOutNpm, prependPath: runtimeBin },
+            {
+              timeoutMs: INSTALL_TIMEOUT_MS,
+              includePrerelease,
+              shellOutNpm,
+              prependPath: runtimeBin,
+            },
           );
           await runMise(['reshim']);
         }
@@ -524,21 +669,38 @@ class BinaryManagerClass {
           try {
             await patchNativeBinary(def.preset);
           } catch (error) {
-            return { ok: false, message: `原生二进制补装失败：${error instanceof Error ? error.message : String(error)}` };
+            return {
+              ok: false,
+              message: `原生二进制补装失败：${error instanceof Error ? error.message : String(error)}`,
+            };
           }
         }
       } catch (error) {
-        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+        return {
+          ok: false,
+          message: error instanceof Error ? error.message : String(error),
+        };
       }
       // info 升级后复验：requested 命中
       const after = await getInstalled(def.tool);
-      const afterFact = computeApplicationFact({ requestedVersion: requested === 'latest' ? undefined : requested, installedEntries: after.entries, runnable: after.runnable });
+      const afterFact = computeApplicationFact({
+        requestedVersion: requested === 'latest' ? undefined : requested,
+        installedEntries: after.entries,
+        runnable: after.runnable,
+      });
       if (afterFact.status !== 'applied') {
-        return { ok: false, message: `升级验证失败：${name} 未按 ${requested} 就绪` };
+        return {
+          ok: false,
+          message: `升级验证失败：${name} 未按 ${requested} 就绪`,
+        };
       }
       // info 升级成功使 own latest 缓存失效（委托后 handler 不再调 packageManager.invalidateLatestVersionCache）
       this.latestCache.delete(def.tool);
-      this.emitChange({ toolId: name, action: 'upgrade', version: after.entries[0]?.version });
+      this.emitChange({
+        toolId: name,
+        action: 'upgrade',
+        version: after.entries[0]?.version,
+      });
       return { ok: true, version: after.entries[0]?.version };
     });
   }
@@ -551,23 +713,38 @@ class BinaryManagerClass {
         runMise?: (args: string[]) => Promise<string>;
         getInstalled?: (tool: string) => Promise<InstalledSnapshot>;
         findDependents?: (tool: string) => Promise<string[]>;
+        findRunningPids?: (executableName: string) => Promise<number[]>;
       };
     },
   ): Promise<{ ok: boolean; message?: string }> {
     return this.runExclusive(async () => {
-      const def = (await this.getToolDefinitions()).find((d) => d.name === name);
+      const def = (await this.getToolDefinitions()).find(
+        (d) => d.name === name,
+      );
       if (!def) return { ok: false, message: `未知的工具: ${name}` };
-      const runMise = opts?.inject?.runMise ?? ((args: string[]) => this.execMise(args));
-      const getInstalled = opts?.inject?.getInstalled ?? ((tool: string) => this.queryInstalled(tool));
-      const findDependents = opts?.inject?.findDependents ?? installedRuntimeDependents;
+      const runMise =
+        opts?.inject?.runMise ?? ((args: string[]) => this.execMise(args));
+      const getInstalled =
+        opts?.inject?.getInstalled ??
+        ((tool: string) => this.queryInstalled(tool));
+      const findDependents =
+        opts?.inject?.findDependents ?? installedRuntimeDependents;
+      // info 进程占用检测（默认 tasklist 实现，可注入 mock）
+      const findPids = opts?.inject?.findRunningPids ?? findRunningPids;
 
       // info 实时应用事实决策
       const snapshot = await getInstalled(def.tool);
-      const fact = computeApplicationFact({ installedEntries: snapshot.entries, runnable: snapshot.runnable });
+      const fact = computeApplicationFact({
+        installedEntries: snapshot.entries,
+        runnable: snapshot.runnable,
+      });
 
       // info conflict → 拒绝（多版本并存，无法安全确定卸载目标）
       if (fact.status === 'conflict') {
-        return { ok: false, message: '检测到多个版本并存，无法安全卸载，请先手动清理' };
+        return {
+          ok: false,
+          message: '检测到多个版本并存，无法安全卸载，请先手动清理',
+        };
       }
       // info unknown → 拒绝（状态不可确认，fail-closed）
       if (fact.status === 'unknown') {
@@ -583,10 +760,25 @@ class BinaryManagerClass {
       try {
         dependents = await findDependents(def.tool);
       } catch (error) {
-        return { ok: false, message: `无法确认安装状态，已阻止卸载：${error instanceof Error ? error.message : String(error)}` };
+        return {
+          ok: false,
+          message: `无法确认安装状态，已阻止卸载：${error instanceof Error ? error.message : String(error)}`,
+        };
       }
       if (dependents.length > 0) {
-        return { ok: false, message: `存在依赖该工具的已安装工具，无法安全卸载：${dependents.join('、')}` };
+        return {
+          ok: false,
+          message: `存在依赖该工具的已安装工具，无法安全卸载：${dependents.join('、')}`,
+        };
+      }
+
+      // info Windows 文件锁：目标可执行文件运行中时 mise 清理会失败（os error 5），先拦截给出可操作提示
+      const runningPids = await findPids(this.executableNameOf(def));
+      if (runningPids.length > 0) {
+        return {
+          ok: false,
+          message: `${this.executableNameOf(def)} 正在运行（PID: ${runningPids.join(', ')}），请先关闭运行中的 CLI 终端后重试卸载`,
+        };
       }
 
       // info 清理序列：mise unuse -g + mise uninstall --all + mise reshim
@@ -595,13 +787,19 @@ class BinaryManagerClass {
         await runMise(['uninstall', '--all', def.tool]);
         await runMise(['reshim']);
       } catch (error) {
-        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+        return {
+          ok: false,
+          message: error instanceof Error ? error.message : String(error),
+        };
       }
 
       // info 复验 absent：产物仍可探测 → 清理失败
       const after = await getInstalled(def.tool);
       if (after.entries.length > 0 || after.runnable) {
-        return { ok: false, message: '卸载未完全生效，仍检测到残留，请稍后重试' };
+        return {
+          ok: false,
+          message: '卸载未完全生效，仍检测到残留，请稍后重试',
+        };
       }
       this.emitChange({ toolId: name, action: 'remove' });
       return { ok: true };
@@ -611,11 +809,15 @@ class BinaryManagerClass {
   // info 获取已安装版本（mise ls --json 按 requested 匹配；返回 active 或唯一版本）
   async getInstalledVersion(
     name: string,
-    opts?: { inject?: { getInstalled?: (tool: string) => Promise<InstalledSnapshot> } },
+    opts?: {
+      inject?: { getInstalled?: (tool: string) => Promise<InstalledSnapshot> };
+    },
   ): Promise<string | null> {
     const def = (await this.getToolDefinitions()).find((d) => d.name === name);
     if (!def) return null;
-    const getInstalled = opts?.inject?.getInstalled ?? ((tool: string) => this.queryInstalled(tool));
+    const getInstalled =
+      opts?.inject?.getInstalled ??
+      ((tool: string) => this.queryInstalled(tool));
     const snapshot = await getInstalled(def.tool);
     const active = snapshot.entries.find((e) => e.active);
     return active?.version ?? snapshot.entries[0]?.version ?? null;
@@ -624,20 +826,33 @@ class BinaryManagerClass {
   // info 获取最新版本（mise latest，TTL 缓存；失败不缓存 null）
   async getLatestVersion(
     name: string,
-    opts?: { inject?: { runMise?: (args: string[], opts?: MiseRunOptions) => Promise<string> } },
+    opts?: {
+      inject?: {
+        runMise?: (args: string[], opts?: MiseRunOptions) => Promise<string>;
+      };
+    },
   ): Promise<string | null> {
     const def = (await this.getToolDefinitions()).find((d) => d.name === name);
     if (!def) return null;
     const cached = this.latestCache.get(def.tool);
     if (cached && cached.expiresAt > Date.now()) return cached.version;
-    const runMise = opts?.inject?.runMise ?? ((args: string[], mopts?: MiseRunOptions) => this.execMise(args, mopts));
+    const runMise =
+      opts?.inject?.runMise ??
+      ((args: string[], mopts?: MiseRunOptions) => this.execMise(args, mopts));
     try {
       // info prerelease 查询线：latest 加 releaseAge 标志（对齐 packageManager.getLatestVersion）
       const includePrerelease = def.misePrerelease ?? false;
-      const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : [];
-      const stdout = await runMise(['latest', ...releaseAgeArgs, def.tool], { includePrerelease });
+      const releaseAgeArgs = includePrerelease
+        ? ['--minimum-release-age', '0s']
+        : [];
+      const stdout = await runMise(['latest', ...releaseAgeArgs, def.tool], {
+        includePrerelease,
+      });
       const version = stdout.trim() || null;
-      this.latestCache.set(def.tool, { version, expiresAt: Date.now() + BinaryManagerClass.LATEST_TTL_MS });
+      this.latestCache.set(def.tool, {
+        version,
+        expiresAt: Date.now() + BinaryManagerClass.LATEST_TTL_MS,
+      });
       return version;
     } catch {
       return null;
@@ -647,11 +862,14 @@ class BinaryManagerClass {
   // info 查询工具的运行时依赖者（卸载阻断预展示；未知 name 返回空）
   async getDependents(
     name: string,
-    opts?: { inject?: { findDependents?: (tool: string) => Promise<string[]> } },
+    opts?: {
+      inject?: { findDependents?: (tool: string) => Promise<string[]> };
+    },
   ): Promise<string[]> {
     const def = (await this.getToolDefinitions()).find((d) => d.name === name);
     if (!def) return [];
-    const findDependents = opts?.inject?.findDependents ?? installedRuntimeDependents;
+    const findDependents =
+      opts?.inject?.findDependents ?? installedRuntimeDependents;
     return findDependents(def.tool);
   }
 
@@ -661,10 +879,20 @@ class BinaryManagerClass {
       getInstalled?: (tool: string) => Promise<InstalledSnapshot>;
       getLatest?: (tool: string) => Promise<string | null>;
     };
-  }): Promise<Record<string, { fact: BinaryApplication; version?: string; latestVersion?: string }>> {
+  }): Promise<
+    Record<
+      string,
+      { fact: BinaryApplication; version?: string; latestVersion?: string }
+    >
+  > {
     const defs = await this.getToolDefinitions();
-    const result: Record<string, { fact: BinaryApplication; version?: string; latestVersion?: string }> = {};
-    const getInstalled = opts?.inject?.getInstalled ?? ((tool: string) => this.queryInstalled(tool));
+    const result: Record<
+      string,
+      { fact: BinaryApplication; version?: string; latestVersion?: string }
+    > = {};
+    const getInstalled =
+      opts?.inject?.getInstalled ??
+      ((tool: string) => this.queryInstalled(tool));
     for (const def of defs) {
       const snapshot = await getInstalled(def.tool);
       const fact = computeApplicationFact({
