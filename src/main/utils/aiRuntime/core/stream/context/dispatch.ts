@@ -106,6 +106,18 @@ export async function dispatchStreamRequest(
       hasLiveStream,
     });
 
+    // info steer 入队先于 send（对齐 cherry dispatch L129→L194 时序）
+    // info 保证 send 时刻 hasPendingSteer 已生效（链式调度判定可观察）
+    // info 竞态闭环：enqueuePendingSteer 以入队时刻 stream status 判定
+    // info   live → 入队等链式 / done·无流 → 入队并立即调度 / aborted·error → 丢弃
+    if (prepared.pendingSteerUserMessageId) {
+      manager.enqueuePendingSteer(
+        prepared.topicId,
+        prepared.pendingSteerUserMessageId,
+        prepared.pendingSteerReasoningEffort,
+      );
+    }
+
     // info 调用 manager.send 启动执行
     // info 透传 lifecycle 让 StreamManager 使用 Provider 指定的生命周期策略
     const result = manager.send({

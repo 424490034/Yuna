@@ -62,6 +62,7 @@ const getEdgeProvider = () =>
 const createMockManager = (): MockStreamManager =>
   ({
     hasLiveStream: jest.fn(() => false),
+    enqueuePendingSteer: jest.fn(),
     send: jest.fn((): SendResult => ({ mode: 'started', executionIds: ['exec-1'] })),
   }) as unknown as MockStreamManager;
 
