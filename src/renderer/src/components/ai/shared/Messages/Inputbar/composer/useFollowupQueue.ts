@@ -116,6 +116,8 @@ export interface FollowupQueueController {
   removeId: (id: string) => void;
   // info 重新排序
   reorder: (nextItems: FollowupQueueItem[]) => void;
+  // info 立即发送指定队列项（steer 直发：不等流完成，成功返回 true 并出队）
+  steerNow: (id: string) => Promise<boolean>;
   // info 是否暂停排空
   paused: boolean;
   // info 设置暂停状态
@@ -195,6 +197,23 @@ export function useFollowupQueue({
     [persist],
   );
 
+  // info 立即发送指定队列项（steer 直发，对齐 cherry 手动 steer 路径）
+  // info 经 onDrainRef 走 sendMessage 路径；成功出队返回 true，失败触发 onDrainFailed 返回 false
+  const steerNow = useCallback(
+    async (id: string): Promise<boolean> => {
+      const item = itemsRef.current.find((entry) => entry.id === id);
+      if (!item) return false;
+      const sent = await onDrainRef.current(item.payload);
+      if (sent) {
+        removeId(id);
+        return true;
+      }
+      onDrainFailedRef.current?.();
+      return false;
+    },
+    [removeId],
+  );
+
   // info 排空：流式完成后，每次发送一个队首消息
   // info 发送成功后出队，下次流式完成继续排空队首
   useEffect(() => {
@@ -212,5 +231,5 @@ export function useFollowupQueue({
     );
   }, [isFulfilled, paused, markSeen, removeId]);
 
-  return { items, enqueue, removeId, reorder, paused, setPaused };
+  return { items, enqueue, removeId, reorder, steerNow, paused, setPaused };
 }

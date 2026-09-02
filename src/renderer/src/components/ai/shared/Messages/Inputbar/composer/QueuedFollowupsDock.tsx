@@ -4,7 +4,7 @@
 
 import React from 'react';
 import { Button, Tooltip } from 'antd';
-import { Pause, Play, X, ChevronUp, GripVertical, Pencil } from 'lucide-react';
+import { Pause, Play, X, GripVertical, Pencil, Send } from 'lucide-react';
 import type { FollowupQueueItem } from './useFollowupQueue';
 import { ComposerToken } from './tokenView';
 import type { ComposerInputTokenKind } from './types';
@@ -146,14 +146,14 @@ function QueuedFollowupRow({
           opacity: 0,
           transition: 'opacity 150ms',
         }}>
-        <Tooltip placement="top" title="插入消息">
+        <Tooltip placement="top" title="立即发送">
           <Button
             type="text"
             size="small"
             style={{ width: 28, height: 28, padding: 0, boxShadow: 'none' }}
-            aria-label="插入消息"
+            aria-label="立即发送"
             onClick={() => onSteer(item.id)}>
-            <ChevronUp size={16} />
+            <Send size={16} />
           </Button>
         </Tooltip>
         <Tooltip placement="top" title="编辑">

@@ -1982,6 +1982,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
     enqueue: enqueueFollowup,
     removeId: removeFollowup,
     reorder: reorderFollowups,
+    steerNow: steerFollowupNow,
     paused: followupPaused,
     setPaused: setFollowupPaused,
   } = useFollowupQueue({
@@ -2441,15 +2442,7 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
                 items={queuedFollowups}
                 paused={followupPaused}
                 onTogglePause={() => setFollowupPaused(!followupPaused)}
-                onSteer={async (id) => {
-                  const item = queuedFollowups.find((entry) => entry.id === id);
-                  if (!item) return;
-                  const sent = await sendQueuedPayload(
-                    item.payload as unknown as ComposerQueuedMessagePayload,
-                  );
-                  if (sent) removeFollowup(id);
-                  else toast.error('消息发送失败');
-                }}
+                onSteer={steerFollowupNow}
                 onEdit={(id) => {
                   const item = queuedFollowups.find((entry) => entry.id === id);
                   if (!item) return;

@@ -1811,6 +1811,7 @@ const AgentComposerInner = ({
     enqueue: enqueueFollowup,
     removeId: removeFollowup,
     reorder: reorderFollowups,
+    steerNow: steerFollowupNow,
     paused: followupPaused,
     setPaused: setFollowupPaused,
   } = useFollowupQueue({
@@ -2192,16 +2193,7 @@ const AgentComposerInner = ({
                   items={queuedFollowups}
                   paused={followupPaused}
                   onTogglePause={() => setFollowupPaused(!followupPaused)}
-                  onSteer={async (id) => {
-                    const item = queuedFollowups.find(
-                      (entry) => entry.id === id,
-                    );
-                    if (!item) return;
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                    const sent = await sendQueuedPayload(item.payload as any);
-                    if (sent) removeFollowup(id);
-                    else toast.error('消息发送失败');
-                  }}
+                  onSteer={steerFollowupNow}
                   onEdit={(id) => {
                     const item = queuedFollowups.find(
                       (entry) => entry.id === id,
