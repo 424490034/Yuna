@@ -18,6 +18,8 @@ import {
   useAgentSessionPrewarm,
   useAgentSessionResolve,
 } from '../../../../../apis/aiRuntime/agentSession';
+import { NodeIPCServerUrl } from '../../../../../consts/request';
+import { getServePort } from '../../../../../../setupAxios';
 
 // info 主容器
 const Wrapper = styled.div`
@@ -185,6 +187,18 @@ export const AgentChatContent: React.FC<AgentChatContentProps> = ({
     [agentId, agentType, sessionId],
   );
 
+  // info 历史加载端点：agent-session 线性链读取（sessions/get 前缀分流，useTopicMessages 固定 POST topicId）
+  const messagesEndpoint = useMemo<string | null>(() => {
+    if (!sessionId) return null;
+    return `http://localhost:${getServePort()}/api${NodeIPCServerUrl.EdgeAISessionsGet}`;
+  }, [sessionId]);
+
+  // info 历史加载主题：agent-session:<sessionId>（与 IpcChatTransport 写入侧同一前缀约定）
+  const historyTopic = useMemo<string | null>(() => {
+    if (!sessionId) return null;
+    return `agent-session:${sessionId}`;
+  }, [sessionId]);
+
   // info 中心内容区
   const center = (
     <CenterWrapper>
@@ -211,12 +225,14 @@ export const AgentChatContent: React.FC<AgentChatContentProps> = ({
           </Button>
         </ErrorWrapper>
       ) : sessionId ? (
-        // info 会话就绪：V2ChatContentChat 独立模式渲染消息区与输入栏（messagesEndpoint=null 跳过 DB 历史加载）
+        // info 会话就绪：V2ChatContentChat 独立模式渲染消息区与输入栏
+        // info 历史加载：agent-session 线性链经 sessions/get 分流返回（重启后完整回显）
         <V2ChatContentChat
           chatId={sessionId}
           config={chatConfig}
           sendExtraBody={sendExtraBody}
-          messagesEndpoint={null}
+          topicId={historyTopic ?? undefined}
+          messagesEndpoint={messagesEndpoint}
         />
       ) : (
         // info 会话解析中：展示加载态

@@ -5,6 +5,55 @@ import type { SessionMeta } from '../../../../aiRuntime/core/sessionManager';
 import { aiLogger } from '../../../../logger';
 import { getSqliteBackend } from '../../../../aiRuntime/core/session';
 import type { PersistentMessage } from '../../../../aiRuntime/core/session/types';
+import { isAgentSessionTopic, extractAgentSessionId } from '../../../../aiRuntime/agentSession/topic';
+import { getAgentSessionMessageService } from '../../../../aiRuntime/agentSession/persistence/AgentSessionSqliteBackend';
+import type { AgentSessionMessageRecord } from '../../../../aiRuntime/agentSession/persistence/AgentSessionMessageService';
+
+// info agent-session 消息行 → PersistentMessage 兼容结构映射
+// info data.parts 首个 text part → content；tool part 保留在 parts；
+// info stats.usage → tokenUsage（totalTokens 对齐渲染端 PersistentMessageResponse）
+// info 状态映射：agent-session 的 success 映射为 MessageStatus.complete，其余透传
+function agentSessionRecordToPersistentMessage(
+  record: AgentSessionMessageRecord,
+): PersistentMessage {
+  const textParts = record.data.parts.filter(
+    (p): p is { type: string; text: string } =>
+      (p as { type?: string }).type === 'text',
+  );
+  const stats = (record.stats ?? {}) as {
+    usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number };
+  };
+  // info 状态映射：success → complete，error/pending/aborted 直接对应
+  const statusMap: Record<string, PersistentMessage['status']> = {
+    success: 'complete',
+    error: 'error',
+    pending: 'pending',
+    paused: 'aborted',
+  };
+  return {
+    id: record.id,
+    topicId: record.sessionId,
+    role: record.role as PersistentMessage['role'],
+    content: textParts.map((p) => p.text).join(''),
+    // info parts 原样透传（渲染端 normalizeLegacyPart 兼容旧形状）
+    parts: record.data.parts as PersistentMessage['parts'],
+    status: statusMap[record.status] ?? 'complete',
+    modelId: record.modelId ?? undefined,
+    createdAt: record.createdAt,
+    tokenUsage: stats.usage
+      ? {
+          inputTokens: stats.usage.promptTokens ?? 0,
+          outputTokens: stats.usage.completionTokens ?? 0,
+          cachedTokens: 0,
+          reasoningTokens: 0,
+          totalTokens: stats.usage.totalTokens ?? 0,
+        }
+      : undefined,
+    firstTokenAt: undefined,
+    completedAt: undefined,
+    schemaVersion: undefined,
+  };
+}
 
 // info 会话列表请求
 export type EdgeSessionsListRequest = Record<string, never>;
@@ -19,6 +68,8 @@ export interface EdgeSessionsListResponse {
 export interface EdgeSessionRequest {
   // info 会话 ID
   conversationId: string;
+  // info 主题 ID（useTopicMessages 分页加载时使用 topicId 字段）
+  topicId?: string;
 }
 
 // info 后端分支消息类型
@@ -66,10 +117,42 @@ export async function listSessions(_requestData: EdgeSessionsListProps) {
 }
 
 // info 获取指定会话详情（含消息历史，BranchMessage[] 格式）
+// info agent-session 前缀主题分流：从 agent_session_message 线性链读取
+// info （对齐 cherry Sessions 读取路径，无分支结构，全量返回）
 export async function getSession(requestData: EdgeSessionProps) {
   const {
     requestBody: { body },
   } = requestData;
+
+  // info agent-session 分流：兼容 topicId（useTopicMessages 固定发 topicId）与 conversationId
+  const conversationId = body.conversationId ?? (body as { topicId?: string }).topicId ?? '';
+  if (isAgentSessionTopic(conversationId)) {
+    const sessionId = extractAgentSessionId(conversationId);
+    const records =
+      await getAgentSessionMessageService().listSessionMessages(sessionId);
+
+    if (records.length === 0) {
+      return { data: { meta: null, messages: null } };
+    }
+
+    const branchMessages = records.map((record) => ({
+      message: agentSessionRecordToPersistentMessage(record),
+    }));
+
+    return {
+      data: {
+        meta: null,
+        messages: {
+          messages: branchMessages,
+          // info 线性链无分支，末条即活跃节点
+          activeNodeId: records[records.length - 1].id,
+          total: records.length,
+          hasMore: false,
+        },
+      },
+    };
+  }
+
   const agent = getEdgeAiAgent();
 
   const meta = await agent.getSessionMeta(body.conversationId);
