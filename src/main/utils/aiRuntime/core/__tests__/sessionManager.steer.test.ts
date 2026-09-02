@@ -72,4 +72,37 @@ describe('live-stream-steer: sessionManager 消息能力扩展', () => {
     expect(fetched).not.toBeNull();
     expect(fetched?.modelId).toBeUndefined();
   });
+
+  // 测试用例: getActiveBranchMessages 按 id 排除行（D8 steer 续跑轮上下文过滤）
+  it('getActiveBranchMessages 排除指定消息行', async () => {
+    const manager = createManager();
+    const conversationId = 'conv-steer-3';
+
+    // info 构造 user → assistant → steer user 三行历史
+    await manager.appendMessage(conversationId, userMsg('第一问'), 'complete');
+    await manager.appendMessage(
+      conversationId,
+      { role: 'assistant', content: '第一答' },
+      'complete',
+    );
+    const steerId = await manager.appendMessage(
+      conversationId,
+      userMsg('steer 插话'),
+      'complete',
+    );
+
+    // info 不排除：上下文含 steer 行
+    const full = await manager.getActiveBranchMessages(conversationId);
+    expect(full.map((m) => m.content)).toEqual([
+      '第一问',
+      '第一答',
+      'steer 插话',
+    ]);
+
+    // info D8：排除 steer 行（其文本经 userMessage 参数注入，只出现一次）
+    const filtered = await manager.getActiveBranchMessages(conversationId, [
+      steerId!,
+    ]);
+    expect(filtered.map((m) => m.content)).toEqual(['第一问', '第一答']);
+  });
 });

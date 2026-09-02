@@ -48,9 +48,9 @@ export class EdgeChatContextProvider implements ChatContextProvider {
     req: UnifiedStreamRequest,
     ctx: DispatchContext,
   ): Promise<PreparedDispatch> {
-    if (req.trigger !== 'submit-message' && req.trigger !== 'regenerate-message') {
+    if (req.trigger !== 'submit-message' && req.trigger !== 'regenerate-message' && req.trigger !== 'steer-continuation') {
       throw new Error(
-        `Edge AI only supports 'submit-message'/'regenerate-message' (got '${req.trigger}')`,
+        `Edge AI only supports 'submit-message'/'regenerate-message'/'steer-continuation' (got '${req.trigger}')`,
       );
     }
 
@@ -62,6 +62,11 @@ export class EdgeChatContextProvider implements ChatContextProvider {
     // info regenerate-message 必须携带 parentAnchorId（对齐 cherry-studio：锚点为主进程 DB 中的 user 消息行）
     if (req.trigger === 'regenerate-message' && !req.parentAnchorId) {
       throw new Error(`'regenerate-message' requires parentAnchorId`);
+    }
+
+    // info steer-continuation 必须携带 steerUserMessageId（入队即持久化的 user 行 ID）
+    if (req.trigger === 'steer-continuation' && !req.steerUserMessageId) {
+      throw new Error(`'steer-continuation' requires steerUserMessageId`);
     }
 
     // info inject 分支 - 当前 topic 已有活跃流时，steer 语义（对齐 cherry live steer）
@@ -132,6 +137,8 @@ export class EdgeChatContextProvider implements ChatContextProvider {
     const clientMessageId = edgeParams.clientMessageId as string | undefined;
 
     // info 构造 chatParams
+    // info D7：steer 续跑轮不重复持久化 user 行（行已在 inject 分支入队时落库）
+    // info D8：续跑轮上下文过滤标记（contextMessages 排除 steer 行，模型只看到一次 steer 文本）
     const chatParams: EdgeChatParams = {
       message: req.userMessage,
       elementContext,
@@ -147,6 +154,9 @@ export class EdgeChatContextProvider implements ChatContextProvider {
       reasoningEffort,
       parentAnchorId: req.parentAnchorId,
       clientMessageId,
+      skipUserPersist:
+        req.trigger === 'steer-continuation' ? true : undefined,
+      steerExcludeMessageId: req.steerUserMessageId,
     };
 
     // info 构造执行单元 ID

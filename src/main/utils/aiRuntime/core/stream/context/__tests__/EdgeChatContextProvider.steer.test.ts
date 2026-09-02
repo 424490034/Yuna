@@ -172,3 +172,90 @@ describe('EdgeChatContextProvider inject 分支（steer 入队即持久化）', 
     ).rejects.toThrow('db down');
   });
 });
+
+describe('EdgeChatContextProvider steer-continuation 分支（链式续跑消费）', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    // info chat 循环：首事件即 done，start() 干净退出
+    mockAgent.chat.mockImplementation(async function* () {
+      yield { type: 'done', finishReason: 'stop' };
+    });
+  });
+
+  // info steer-continuation 基础请求
+  function makeContinuationReq(
+    overrides: Partial<UnifiedStreamRequest> = {},
+  ): UnifiedStreamRequest {
+    return {
+      topicId: 'edge:chat-9',
+      trigger: 'steer-continuation',
+      userMessage: 'steer 文本',
+      steerUserMessageId: 'msg-9',
+      edgeParams: { conversationId: 'chat-9', modelId: 'model-x' },
+      ...overrides,
+    };
+  }
+
+  // 测试用例: steer-continuation 走正常 model 启动（不触发 inject 分支，即使 hasLiveStream=true 防御）
+  it('启动正常 model 且不触发 inject 分支', async () => {
+    const prepared = await edgeChatContextProvider.prepareDispatch(
+      createSubscriber(),
+      makeContinuationReq(),
+      { hasLiveStream: true },
+    );
+
+    // info 正常 model 启动（enqueue-only 只发生在 submit-message + 活跃流）
+    expect(prepared.models).toHaveLength(1);
+    expect(prepared.models[0].executionId).toBe('default');
+    // info 不产生 steer 入队标记（队列消费方是本轮 dispatch 自身）
+    expect(prepared.pendingSteerUserMessageId).toBeUndefined();
+
+    // info 启动执行后 chat 参数携带 D7/D8 标记
+    await prepared.models[0].start();
+    expect(mockAgent.chat).toHaveBeenCalledTimes(1);
+    const chatParams = mockAgent.chat.mock.calls[0][0];
+    expect(chatParams).toMatchObject({
+      message: 'steer 文本',
+      skipUserPersist: true,
+      steerExcludeMessageId: 'msg-9',
+      modelId: 'model-x',
+      conversationId: 'chat-9',
+    });
+    // info D7：无 parentAnchorId（非分支场景，user 行已存在）
+    expect(chatParams.parentAnchorId).toBeUndefined();
+  });
+
+  // 测试用例: 缺 steerUserMessageId → throw
+  it('缺 steerUserMessageId 抛错', async () => {
+    await expect(
+      edgeChatContextProvider.prepareDispatch(
+        createSubscriber(),
+        makeContinuationReq({ steerUserMessageId: undefined }),
+        { hasLiveStream: false },
+      ),
+    ).rejects.toThrow('steerUserMessageId');
+  });
+
+  // 测试用例: 非 steer-continuation 触发不携带过滤标记（普通轮行为不变）
+  it('普通轮不带 skipUserPersist 与过滤标记', async () => {
+    mockAgent.chat.mockImplementation(async function* () {
+      yield { type: 'done', finishReason: 'stop' };
+    });
+
+    const prepared = await edgeChatContextProvider.prepareDispatch(
+      createSubscriber(),
+      {
+        topicId: 'edge:chat-10',
+        trigger: 'submit-message',
+        userMessage: '普通消息',
+        edgeParams: { conversationId: 'chat-10' },
+      },
+      { hasLiveStream: false },
+    );
+
+    await prepared.models[0].start();
+    const chatParams = mockAgent.chat.mock.calls[0][0];
+    expect(chatParams.skipUserPersist).toBeUndefined();
+    expect(chatParams.steerExcludeMessageId).toBeUndefined();
+  });
+});

@@ -49,6 +49,9 @@ export interface FeatureChatParams {
   clientMessageId?: string;
   // info 跳过用户消息持久化（工具审批续轮专用：续轮的"继续消息"是合成上下文，不落库）
   skipUserPersist?: boolean;
+  // info steer 续跑轮上下文过滤标记（D8）：构建 contextMessages 时排除该消息行，
+  // info steer 文本经 userMessage 参数注入，避免模型看到两次
+  steerExcludeMessageId?: string;
   // info 选中的知识库 ID 列表（用于知识库搜索工具限制范围）
   knowledgeBaseIds?: number[];
   // info 实体引用列表（@ 面板选择的对话引用）

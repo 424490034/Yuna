@@ -311,10 +311,19 @@ export class SessionManager {
   // info isActiveBranch=1（或历史数据缺省 undefined）的行构成 root→当前叶子路径；
   // info 被新分支停用的旧行（0）不进入上下文，避免重新生成的旧回复污染模型输入
   // info 连续 assistant 行合并为一条（审批续轮不再写入合成 user 行，拼接后对所有 provider 兼容）
-  async getActiveBranchMessages(conversationId: string): Promise<ModelMessage[]> {
+  // info excludeMessageIds：按行 ID 排除（steer 续跑轮过滤 steer 行，D8 — 行已由 userMessage 参数注入）
+  async getActiveBranchMessages(
+    conversationId: string,
+    excludeMessageIds?: string[],
+  ): Promise<ModelMessage[]> {
     const active = await this.getActiveRows(conversationId);
+    // info 排除集合（空参数时无排除行为）
+    const excludeSet = new Set(excludeMessageIds);
     const merged: ModelMessage[] = [];
     for (const m of active) {
+      if (excludeSet.has(m.id)) {
+        continue;
+      }
       const last = merged[merged.length - 1];
       if (m.role === 'assistant' && last && last.role === 'assistant') {
         last.content = [last.content, m.content].filter(Boolean).join('\n\n');
