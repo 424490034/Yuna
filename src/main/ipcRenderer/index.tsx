@@ -40,6 +40,17 @@ import {
   type TerminalIntegrationOpenWindowParams,
   type TerminalIntegrationWindowBounds,
 } from '../utils/routerWin/terminalIntegration/win';
+import {
+  closeCurrentIdeWin,
+  getCurrentIdeWinBounds,
+  isCurrentIdeWinMaximized,
+  minimizeCurrentIdeWin,
+  openIdeWin,
+  setCurrentIdeWinBounds,
+  toggleMaximizeCurrentIdeWin,
+  type IdeOpenWindowParams,
+  type IdeWindowBounds,
+} from '../utils/routerWin/ide/win';
 import { terminalSessionManager } from '../utils/terminalSession/manager';
 import type {
   TerminalSessionAttachParams,
@@ -389,6 +400,44 @@ export function registerIpcRendererEvent(mainWindow: BrowserWindow) {
     IpcMainKey.TerminalIntegrationWindowSetBounds,
     async (event, bounds: TerminalIntegrationWindowBounds) => {
       setCurrentTerminalIntegrationWinBounds(event.sender, bounds);
+    },
+  );
+
+  /** 打开新的 IDE 窗口 */
+  ipcMainHandle(IpcMainKey.IdeWindowOpen, async (_, params?: IdeOpenWindowParams) => {
+    openIdeWin(params);
+  });
+
+  /** 最小化当前 IDE 窗口 */
+  ipcMainHandle(IpcMainKey.IdeWindowMinimize, async (event) => {
+    minimizeCurrentIdeWin(event.sender);
+  });
+
+  /** 切换当前 IDE 窗口最大化状态 */
+  ipcMainHandle(IpcMainKey.IdeWindowToggleMaximize, async (event) => {
+    return toggleMaximizeCurrentIdeWin(event.sender);
+  });
+
+  /** 关闭当前 IDE 窗口 */
+  ipcMainHandle(IpcMainKey.IdeWindowClose, async (event) => {
+    closeCurrentIdeWin(event.sender);
+  });
+
+  /** 获取当前 IDE 窗口最大化状态 */
+  ipcMainHandle(IpcMainKey.IdeWindowIsMaximized, async (event) => {
+    return isCurrentIdeWinMaximized(event.sender);
+  });
+
+  /** 获取当前 IDE 窗口边界 */
+  ipcMainHandle(IpcMainKey.IdeWindowGetBounds, async (event) => {
+    return getCurrentIdeWinBounds(event.sender);
+  });
+
+  /** 设置当前 IDE 窗口边界 */
+  ipcMainHandle(
+    IpcMainKey.IdeWindowSetBounds,
+    async (event, bounds: IdeWindowBounds) => {
+      setCurrentIdeWinBounds(event.sender, bounds);
     },
   );
 

@@ -298,6 +298,7 @@ export default defineConfig({
         dlnaRemote: resolve(__dirname, 'src/renderer/dlna-remote.html'),
         fileBrowser: resolve(__dirname, 'src/renderer/file-browser.html'),
         manage: resolve(__dirname, 'src/renderer/manage.html'),
+        ide: resolve(__dirname, 'src/renderer/packages/ide/ide.html'),
       },
       output: {
         entryFileNames: '[name].js',

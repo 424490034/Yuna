@@ -25,6 +25,7 @@ import {
   closeRecorderFullScreenWin,
   openRecorderFullScreenWin,
 } from '../routerWin/recorderFullScreen/win';
+import { openIdeWin } from '../routerWin/ide/win';
 
 let tray: Tray | null = null,
   globalMainWindow: BrowserWindow | null = null;
@@ -133,6 +134,12 @@ export const handleRegisterTray = async ({
     {
       label: ' 窗口 ',
       submenu: [
+        {
+          label: 'IDE',
+          click: () => {
+            openIdeWin();
+          },
+        },
         {
           label: '录屏',
           click: () => {

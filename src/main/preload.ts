@@ -38,6 +38,18 @@ export interface TerminalIntegrationWindowBounds {
   height: number;
 }
 
+export interface IdeWindowBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type IdeOpenWindowParams = {
+  projectPath?: string;
+  filePath?: string;
+};
+
 export type TerminalIntegrationOpenWindowParams = {
   projectId?: number;
   projectName?: string;
@@ -225,6 +237,22 @@ contextBridge.exposeInMainWorld('electron', {
         ipcRenderer.removeListener(IpcMainKey.TerminalSessionExit, subscription);
       };
     },
+  },
+  ide: {
+    openWindow: (params?: IdeOpenWindowParams) =>
+      ipcRenderer.invoke(IpcMainKey.IdeWindowOpen, params),
+    minimizeCurrentWindow: () =>
+      ipcRenderer.invoke(IpcMainKey.IdeWindowMinimize),
+    toggleMaximizeCurrentWindow: () =>
+      ipcRenderer.invoke(IpcMainKey.IdeWindowToggleMaximize),
+    closeCurrentWindow: () =>
+      ipcRenderer.invoke(IpcMainKey.IdeWindowClose),
+    isCurrentWindowMaximized: () =>
+      ipcRenderer.invoke(IpcMainKey.IdeWindowIsMaximized),
+    getCurrentWindowBounds: () =>
+      ipcRenderer.invoke(IpcMainKey.IdeWindowGetBounds),
+    setCurrentWindowBounds: (bounds: IdeWindowBounds) =>
+      ipcRenderer.invoke(IpcMainKey.IdeWindowSetBounds, bounds),
   },
   aiKK: {
     onEvent(channel: string, func: (payload: unknown) => void) {

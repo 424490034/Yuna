@@ -84,6 +84,18 @@ export type TerminalIntegrationWindowBounds = {
   height: number;
 };
 
+export type IdeWindowBounds = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type IdeOpenWindowParams = {
+  projectPath?: string;
+  filePath?: string;
+};
+
 export type TerminalIntegrationOpenWindowParams = {
   projectId?: number;
   projectName?: string;
@@ -159,6 +171,16 @@ export type TerminalIntegrationWindowApi = {
   ) => (() => void) | undefined;
 };
 
+export type IdeWindowApi = {
+  openWindow: (params?: IdeOpenWindowParams) => Promise<void>;
+  minimizeCurrentWindow: () => Promise<void>;
+  toggleMaximizeCurrentWindow: () => Promise<boolean>;
+  closeCurrentWindow: () => Promise<void>;
+  isCurrentWindowMaximized: () => Promise<boolean>;
+  getCurrentWindowBounds: () => Promise<IdeWindowBounds | null>;
+  setCurrentWindowBounds: (bounds: IdeWindowBounds) => Promise<void>;
+};
+
 export type AIKKSafeEventApi = {
   onEvent: (
     channel: AIKKSafeEventChannel,
@@ -204,6 +226,7 @@ declare global {
       aiKK: AIKKSafeEventApi;
       edge: EdgeWindowApi;
       terminalIntegration: TerminalIntegrationWindowApi;
+      ide: IdeWindowApi;
       desktopApp: {
         openRecycleBin: () => void;
         openMyComputer: () => void;

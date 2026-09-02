@@ -24,6 +24,13 @@ export enum IpcMainKey {
   TerminalIntegrationWindowSetBounds = 'terminal-integration-window-set-bounds',
   // info 终端集成窗口新增 Pane
   TerminalIntegrationPaneOpen = 'terminal-integration-pane-open',
+  IdeWindowOpen = 'ide-window-open',
+  IdeWindowMinimize = 'ide-window-minimize',
+  IdeWindowToggleMaximize = 'ide-window-toggle-maximize',
+  IdeWindowClose = 'ide-window-close',
+  IdeWindowIsMaximized = 'ide-window-is-maximized',
+  IdeWindowGetBounds = 'ide-window-get-bounds',
+  IdeWindowSetBounds = 'ide-window-set-bounds',
   NodeSocketMessage = 'node-socket-message',
   OpenFileDialog = 'open-file-dialog',
   OpenSeleteFile = 'open-selete-file',
