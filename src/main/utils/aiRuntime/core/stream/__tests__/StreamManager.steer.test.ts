@@ -104,8 +104,13 @@ describe('P0-B: StreamManager Steer 继续队列', () => {
       manager.enqueuePendingSteer('topic-1', 'msg-1');
       await flushMicrotasks();
 
-      // info done 状态应立即调度 handler
-      expect(handler).toHaveBeenCalledWith('topic-1', 'msg-1', undefined);
+      // info done 状态应立即调度 handler（carriedListeners：done 旧流捕获，无 ipc listener 时空数组）
+      expect(handler).toHaveBeenCalledWith(
+        'topic-1',
+        'msg-1',
+        undefined,
+        expect.any(Array),
+      );
     });
 
     it('无流时入队并立即调度', async () => {
@@ -115,7 +120,13 @@ describe('P0-B: StreamManager Steer 继续队列', () => {
       manager.enqueuePendingSteer('topic-1', 'msg-1');
       await flushMicrotasks();
 
-      expect(handler).toHaveBeenCalledWith('topic-1', 'msg-1', undefined);
+      // info 无流时 carriedListeners 为 undefined（4 参调用）
+      expect(handler).toHaveBeenCalledWith(
+        'topic-1',
+        'msg-1',
+        undefined,
+        undefined,
+      );
     });
 
     it('awaiting-approval 入队但不调度', async () => {
@@ -216,8 +227,13 @@ describe('P0-B: StreamManager Steer 继续队列', () => {
       manager.enqueuePendingSteer('topic-1', 'msg-1');
       await flushMicrotasks();
 
-      // info handler 被调用
-      expect(handler).toHaveBeenCalledWith('topic-1', 'msg-1', undefined);
+      // info handler 被调用（carriedListeners 为空数组：done 旧流无 ipc listener）
+      expect(handler).toHaveBeenCalledWith(
+        'topic-1',
+        'msg-1',
+        undefined,
+        expect.any(Array),
+      );
       // info listener 收到 onError
       expect(listener.onError).toHaveBeenCalled();
       // info 队列被清空
@@ -240,7 +256,12 @@ describe('P0-B: StreamManager Steer 继续队列', () => {
 
       // info 去重保证同一微任务批次内只调度一次，消费队列头 msg-1
       expect(handler).toHaveBeenCalledTimes(1);
-      expect(handler).toHaveBeenCalledWith('topic-1', 'msg-1', undefined);
+      expect(handler).toHaveBeenCalledWith(
+        'topic-1',
+        'msg-1',
+        undefined,
+        expect.any(Array),
+      );
       // info msg-2 仍在队列，等待新一轮 broadcastDone 触发链式调度
       expect(manager.hasPendingSteer('topic-1')).toBe(true);
     });
@@ -265,8 +286,13 @@ describe('P0-B: StreamManager Steer 继续队列', () => {
       await manager.broadcastDone('topic-1', payload);
       await flushMicrotasks();
 
-      // info handler 被调用
-      expect(handler).toHaveBeenCalledWith('topic-1', 'msg-1', undefined);
+      // info handler 被调用（carriedListeners 为空数组：旧流无 ipc listener）
+      expect(handler).toHaveBeenCalledWith(
+        'topic-1',
+        'msg-1',
+        undefined,
+        expect.any(Array),
+      );
     });
 
     it('干净 done 无 pending steer 时不调度', async () => {
@@ -345,6 +371,76 @@ describe('P0-B: StreamManager Steer 继续队列', () => {
       await flushMicrotasks();
 
       expect(mockAbortPendingTurn).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('startNextChatTurn evict 与 carried listeners（D10）', () => {
+    it('done 旧流被 evict 后才调用 handler', async () => {
+      manager.createStream('topic-1');
+      manager.updateStatus('topic-1', 'done');
+      expect(manager.getStream('topic-1')).toBeDefined();
+
+      const handler = jest.fn().mockResolvedValue(undefined);
+      manager.setSteerContinuationHandler(handler);
+
+      manager.enqueuePendingSteer('topic-1', 'msg-1');
+      await flushMicrotasks();
+
+      // info handler 已调用，且旧流已被 evict（createStream 幂等会返回 done 旧流，必须先清）
+      expect(handler).toHaveBeenCalled();
+      expect(manager.getStream('topic-1')).toBeUndefined();
+    });
+
+    it('carriedListeners 仅携带 ipc listener（对齐 cherry isRendererListener）', async () => {
+      manager.createStream('topic-1');
+      manager.updateStatus('topic-1', 'done');
+
+      const ipcListener = createListener('ipc-1', 'ipc');
+      const sseListener = createListener('sse-1', 'sse');
+      const persistListener = createListener('persist-1', 'persistence');
+      manager.addListener('topic-1', ipcListener);
+      manager.addListener('topic-1', sseListener);
+      manager.addListener('topic-1', persistListener);
+
+      let receivedListeners: StreamListener[] | undefined;
+      const handler = jest.fn(
+        async (
+          _topicId: string,
+          _userMessageId: string,
+          _reasoningEffort?: string,
+          carried?: StreamListener[],
+        ) => {
+          receivedListeners = carried;
+        },
+      );
+      manager.setSteerContinuationHandler(handler);
+
+      manager.enqueuePendingSteer('topic-1', 'msg-1');
+      await flushMicrotasks();
+
+      expect(receivedListeners).toBeDefined();
+      expect(receivedListeners).toHaveLength(1);
+      expect(receivedListeners?.[0].id).toBe('ipc-1');
+    });
+
+    it('handler 抛错时 failChatContinuation 仍通知 carried listener（evict 后引用保持）', async () => {
+      manager.createStream('topic-1');
+      manager.createExecution('topic-1', 'exec-1');
+      manager.updateStatus('topic-1', 'done');
+
+      const ipcListener = createListener('ipc-1', 'ipc');
+      manager.addListener('topic-1', ipcListener);
+
+      const handler = jest.fn().mockRejectedValue(new Error('handler failed'));
+      manager.setSteerContinuationHandler(handler);
+
+      manager.enqueuePendingSteer('topic-1', 'msg-1');
+      await flushMicrotasks();
+
+      // info evict 后旧流引用仍被 failChatContinuation 用于通知
+      expect(ipcListener.onError).toHaveBeenCalled();
+      // info 队列清空
+      expect(manager.hasPendingSteer('topic-1')).toBe(false);
     });
   });
 });

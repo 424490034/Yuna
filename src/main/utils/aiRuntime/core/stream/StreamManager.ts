@@ -306,10 +306,13 @@ export interface PendingSteerItem {
 // info StreamManager 只负责队列与调度时机，具体启动逻辑由 handler 实现
 // info 对 Agent Session：handler 委托给 AgentSessionRuntimeService
 // info 对 Edge AI：handler 从 userMessageId 取回消息内容并重新调度
+// info carriedListeners：旧流中的渲染端 listener（D10，对齐 cherry carried listeners），
+// info   续跑轮启动时应将其重新挂载，保证渲染端窗口继续接收流式事件
 export type SteerContinuationHandler = (
   topicId: string,
   userMessageId: string,
   reasoningEffort?: string,
+  carriedListeners?: StreamListener[],
 ) => Promise<void>;
 
 // info P2-B: Agent 运行时 turn 输入参数
@@ -800,11 +803,27 @@ export class StreamManager {
       return;
     }
 
+    // info D10: 捕获渲染端 listener（对齐 cherry carried renderer listeners）
+    // info 仅携带 ipc listener，persistence/sse/channel 由续跑轮 prepareDispatch 重建
+    const carriedListeners = previous
+      ? [...previous.listeners.values()].filter(
+          (listener) => listener.kind === 'ipc',
+        )
+      : undefined;
+
+    // info D10: 旧流已落非 live 终态，先 evict 再启动续跑
+    // info createStream 幂等会返回 done 状态旧流，必须先清（对齐 cherry evictStream）
+    // info evict 不走 lifecycle.onTerminal（对齐 cherry），宽限期定时器一并清理
+    if (previous) {
+      this.evictStreamImmediately(topicId);
+    }
+
     try {
       await this.steerContinuationHandler(
         topicId,
         pending.userMessageId,
         pending.reasoningEffort,
+        carriedListeners,
       );
     } catch (error) {
       // info 延续启动失败（消息被删 / 无默认模型 / 锁冲突等）
