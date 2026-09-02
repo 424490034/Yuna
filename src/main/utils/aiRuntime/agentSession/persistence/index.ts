@@ -17,3 +17,6 @@ export type {
   AgentSessionMessageStore,
   OrphanedMessage,
 } from './AgentSessionMessageService';
+export { AgentSessionStoreMigrator } from './AgentSessionStoreMigrator';
+export type { AgentSessionStoreMigratorDeps } from './AgentSessionStoreMigrator';
+export { readLegacyAgentSessionStores } from './legacyStoreReader';

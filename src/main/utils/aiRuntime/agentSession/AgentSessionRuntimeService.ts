@@ -433,6 +433,27 @@ export class AgentSessionRuntimeService {
       .catch((error) => {
         logger.warn('[AgentSessionRuntimeService] boot reconcile 失败', { error });
       });
+
+    // info JSON→SQLite 幂等迁移（electron-store 旧存储一次性入表，失败不阻塞启动）
+    void this.runLegacyStoreMigration();
+  }
+
+  // info 运行旧 JSON 存储迁移器（懒加载避免测试环境加载 electron-store）
+  private async runLegacyStoreMigration(): Promise<void> {
+    try {
+      const { AgentSessionStoreMigrator } = await import(
+        './persistence/AgentSessionStoreMigrator'
+      );
+      const { readLegacyAgentSessionStores } = await import(
+        './persistence/legacyStoreReader'
+      );
+      const migrator = new AgentSessionStoreMigrator(
+        readLegacyAgentSessionStores(),
+      );
+      await migrator.runMigration();
+    } catch (error) {
+      logger.warn('[AgentSessionRuntimeService] 旧存储迁移触发失败', { error });
+    }
   }
 
   // info 创建 span
