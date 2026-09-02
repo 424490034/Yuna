@@ -38,15 +38,10 @@ import {
   isAgentSessionTopic,
   extractAgentSessionId,
 } from './topic';
-import { AgentSessionSqliteBackend } from './persistence/AgentSessionSqliteBackend';
+import { AgentSessionSqliteBackend, getAgentSessionMessageService } from './persistence/AgentSessionSqliteBackend';
 import type {
   PersistenceBackend,
   AgentSessionMessageEntity,
-} from './persistence/AgentSessionMessageBackend';
-import {
-  saveRuntimeResumeToken,
-  getLastRuntimeResumeToken,
-  clearRuntimeResumeToken,
 } from './persistence/AgentSessionMessageBackend';
 import { PersistenceListener } from './listeners/PersistenceListener';
 import type { McpServerConfig } from '../mcp/types';
@@ -423,6 +418,21 @@ export class AgentSessionRuntimeService {
 
     // info 启动时修复遗留消息状态
     void this.reconcileStalePendingMessages();
+
+    // info boot reconcile：崩溃遗留的 pending assistant 行终态化（error + 清 resumeToken）
+    // info 对齐 cherry AgentSessionRuntimeService 启动期恢复语义，失败不阻塞启动
+    void getAgentSessionMessageService()
+      .reconcileCrashOrphaned()
+      .then((count) => {
+        if (count > 0) {
+          logger.info('[AgentSessionRuntimeService] boot reconcile 完成', {
+            reconciledCount: count,
+          });
+        }
+      })
+      .catch((error) => {
+        logger.warn('[AgentSessionRuntimeService] boot reconcile 失败', { error });
+      });
   }
 
   // info 创建 span
@@ -1666,7 +1676,7 @@ export class AgentSessionRuntimeService {
 
       // info 从持久化存储恢复 resumeToken（冷启动恢复）
       // info 仅在 entry 内存中无 token 时从存储读取
-      this.hydrateResumeToken(entry);
+      await this.hydrateResumeToken(entry);
 
       // info 加载 MCP 服务器配置（内置 + 用户自定义）
       // info 确保 sdkOptions.mcpServers 包含完整 MCP 配置
@@ -1730,17 +1740,30 @@ export class AgentSessionRuntimeService {
   // info 从持久化存储恢复 resumeToken
   // info 仅在 entry 内存中无 token 时从存储读取
   // info 用于冷启动恢复：entry 关闭后重建时，从存储中恢复上一次的 SDK session_id
-  private hydrateResumeToken(entry: AgentSessionRuntimeEntry): void {
+  // info 存储源已切换为 agent_session_message 表列（cherry 同款），失败静默返回
+  private async hydrateResumeToken(
+    entry: AgentSessionRuntimeEntry,
+  ): Promise<void> {
     if (entry.lastResumeToken) {
       return;
     }
 
-    const runtimeResumeToken = getLastRuntimeResumeToken(entry.sessionId);
-    if (runtimeResumeToken) {
-      entry.lastResumeToken = runtimeResumeToken;
-      logger.info('[AgentSessionRuntimeService] 从存储恢复 resumeToken', {
+    try {
+      const runtimeResumeToken = await getAgentSessionMessageService().getLastRuntimeResumeToken(
+        entry.sessionId,
+      );
+      if (runtimeResumeToken) {
+        entry.lastResumeToken = runtimeResumeToken;
+        logger.info('[AgentSessionRuntimeService] 从存储恢复 resumeToken', {
+          sessionId: entry.sessionId,
+          tokenLength: runtimeResumeToken.length,
+        });
+      }
+    } catch (error) {
+      // info 读取失败不阻塞连接流程（视为无历史 token）
+      logger.warn('[AgentSessionRuntimeService] 读取 resumeToken 失败', {
         sessionId: entry.sessionId,
-        tokenLength: runtimeResumeToken.length,
+        error,
       });
     }
   }
@@ -1860,8 +1883,15 @@ export class AgentSessionRuntimeService {
         // info 更新最后恢复 token
         if (event.token) {
           entry.lastResumeToken = event.token;
-          // info 持久化到存储，用于冷启动恢复
-          saveRuntimeResumeToken(entry.sessionId, event.token);
+          // info 持久化到 agent_session_message 表列（cherry 同款：token 存于最新消息行）
+          getAgentSessionMessageService()
+            .updateLatestMessageToken(entry.sessionId, event.token)
+            .catch((error) => {
+              logger.warn('[AgentSessionRuntimeService] 持久化 resumeToken 失败', {
+                sessionId: entry.sessionId,
+                error,
+              });
+            });
         }
         break;
       case 'turn-complete': {
@@ -2744,7 +2774,11 @@ export class AgentSessionRuntimeService {
     // info 关闭所有会话
     for (const sessionId of this.entries.keys()) {
       // info 清除持久化的 resumeToken，防止进程重启后使用过期 token
-      clearRuntimeResumeToken(sessionId);
+      getAgentSessionMessageService()
+        .clearRuntimeResumeToken(sessionId)
+        .catch(() => {
+          // info dispose 期间吞错
+        });
       this.closeSession(sessionId);
     }
 

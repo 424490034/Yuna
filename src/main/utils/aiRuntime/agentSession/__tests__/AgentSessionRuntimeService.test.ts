@@ -107,6 +107,21 @@ jest.mock('../../runtimes/claudeCode/agentSessionWarmup', () => ({
   }),
 }));
 
+// info 模拟 SQLite 持久化后端（阻断 Knex/better-sqlite3 原生模块依赖链）
+// info 内存实现替代，仅覆盖 resumeToken 与 boot reconcile 所需方法
+jest.mock('../persistence/AgentSessionSqliteBackend', () => {
+  const mockService = {
+    getLastRuntimeResumeToken: jest.fn().mockResolvedValue(null),
+    updateLatestMessageToken: jest.fn().mockResolvedValue(undefined),
+    clearRuntimeResumeToken: jest.fn().mockResolvedValue(undefined),
+    reconcileCrashOrphaned: jest.fn().mockResolvedValue(0),
+  };
+  return {
+    AgentSessionSqliteBackend: jest.fn().mockImplementation(() => ({})),
+    getAgentSessionMessageService: jest.fn(() => mockService),
+  };
+});
+
 import {
   AgentSessionRuntimeService,
   reconcileSnapshotModel,

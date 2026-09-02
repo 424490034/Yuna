@@ -203,4 +203,24 @@ describe('boot reconcile', () => {
     expect(list[0].status).toBe('error');
     expect(list[0].runtimeResumeToken).toBeUndefined();
   });
+
+  // 测试用例: reconcileCrashOrphaned 编排：查出 pending assistant → 终态化 + 清 token
+  it('reconcileCrashOrphaned 编排', async () => {
+    await service.saveMessage(
+      makeMessage({ id: 'a1', role: 'assistant', status: 'pending', runtimeResumeToken: 'tok' }),
+    );
+    await service.saveMessage(
+      makeMessage({ id: 'a2', role: 'assistant', status: 'success' }),
+    );
+
+    const count = await service.reconcileCrashOrphaned();
+    expect(count).toBe(1);
+
+    const list = await service.listSessionMessages('sess-1');
+    const orphaned = list.find((m) => m.id === 'a1');
+    expect(orphaned?.status).toBe('error');
+    expect(orphaned?.runtimeResumeToken).toBeUndefined();
+    // info success 行不受影响
+    expect(list.find((m) => m.id === 'a2')?.status).toBe('success');
+  });
 });

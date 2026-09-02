@@ -494,6 +494,19 @@ export class AgentSessionMessageService {
     }
   }
 
+  // info boot reconcile 编排：查出 pending assistant 孤儿 → 置 error + 覆写 data + 清 token
+  // info 对齐 cherry AgentSessionRuntimeService 启动期崩溃恢复语义
+  // info 返回终态化的孤儿行数（0 表示无孤儿）
+  async reconcileCrashOrphaned(): Promise<number> {
+    const orphaned = await this.findCrashOrphanedAssistantMessages();
+    if (orphaned.length === 0) return 0;
+    await this.resolveCrashOrphanedMessages(
+      orphaned.map((m) => ({ id: m.id, data: m.data })),
+      orphaned.map((m) => m.sessionId),
+    );
+    return orphaned.length;
+  }
+
   // info 清空会话消息
   async clearSessionMessages(sessionId: string): Promise<void> {
     await this.store.deleteBySession(sessionId);

@@ -141,3 +141,9 @@ export class AgentSessionSqliteBackend implements PersistenceBackend {
 
 // info 生产 service 单例（模块级，Knex 实现，全后端实例共享）
 const defaultService = new AgentSessionMessageService();
+
+// info 获取生产 AgentSessionMessageService 单例
+// info 供 resumeToken 读写与 boot reconcile 等非后端场景复用同一 service
+export function getAgentSessionMessageService(): AgentSessionMessageService {
+  return defaultService;
+}
