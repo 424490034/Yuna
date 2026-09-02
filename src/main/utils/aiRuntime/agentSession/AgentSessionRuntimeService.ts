@@ -38,7 +38,7 @@ import {
   isAgentSessionTopic,
   extractAgentSessionId,
 } from './topic';
-import { AgentSessionMessageBackend } from './persistence/AgentSessionMessageBackend';
+import { AgentSessionSqliteBackend } from './persistence/AgentSessionSqliteBackend';
 import type {
   PersistenceBackend,
   AgentSessionMessageEntity,
@@ -575,7 +575,7 @@ export class AgentSessionRuntimeService {
         sessionId: input.sessionId,
         topicId: input.topicId,
         turnId,
-        backend: new AgentSessionMessageBackend(),
+        backend: new AgentSessionSqliteBackend(),
         role: 'assistant',
       });
       existing.traceFlushListener = this.createTraceFlushListener();
@@ -644,7 +644,7 @@ export class AgentSessionRuntimeService {
         sessionId: input.sessionId,
         topicId: input.topicId,
         turnId,
-        backend: new AgentSessionMessageBackend(),
+        backend: new AgentSessionSqliteBackend(),
         role: 'assistant',
       }),
       traceFlushListener: this.createTraceFlushListener(),
@@ -2124,10 +2124,10 @@ export class AgentSessionRuntimeService {
   }
 
   // info 创建持久化监听器
-  // info 为当前入口创建一个 AgentSessionMessageBackend 实例
+  // info 为当前入口创建一个 AgentSessionSqliteBackend 实例
   // info 用于在轮次结束时持久化 assistant 消息
   private createPersistenceListener(): PersistenceBackend {
-    return new AgentSessionMessageBackend();
+    return new AgentSessionSqliteBackend();
   }
 
   // info 创建 Trace 刷新监听器
@@ -2253,7 +2253,7 @@ export class AgentSessionRuntimeService {
     };
 
     // info 异步持久化，不阻塞主流程
-    (backend as AgentSessionMessageBackend)
+    (backend as AgentSessionSqliteBackend)
       .saveMessageWithTimings(message, timings)
       .catch((error) => {
         logger.warn('[AgentSessionRuntimeService] 持久化 assistant 消息失败', {

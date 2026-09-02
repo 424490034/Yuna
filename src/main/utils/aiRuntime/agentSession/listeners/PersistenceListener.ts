@@ -8,7 +8,7 @@
 
 import { aiLogger } from '../../../logger';
 import type { AgentSessionMessageEntity } from '../persistence/AgentSessionMessageBackend';
-import type { AgentSessionMessageBackend } from '../persistence/AgentSessionMessageBackend';
+import type { AgentSessionSqliteBackend } from '../persistence/AgentSessionSqliteBackend';
 import type { UIMessageChunk } from 'ai';
 
 const logger = aiLogger;
@@ -38,7 +38,7 @@ export interface PersistenceListenerOptions {
   sessionId: string;
   topicId: string;
   turnId: string;
-  backend: AgentSessionMessageBackend;
+  backend: AgentSessionSqliteBackend;
   role: 'user' | 'assistant' | 'tool';
 }
 
