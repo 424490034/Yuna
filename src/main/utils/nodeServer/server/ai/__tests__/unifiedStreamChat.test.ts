@@ -41,6 +41,13 @@ jest.mock('../../../../aiRuntime/core/stream', () => ({
   getStreamManager: jest.fn(() => mockStreamManager),
 }));
 
+// info mock Edge steer 延续 handler 注册（注册逻辑由 edgeSteerContinuation.test.ts 独立覆盖）
+// info 避免 import 拉入 dispatch → Provider 全依赖链破坏本文件 mock 边界
+const mockRegisterEdgeSteer = jest.fn();
+jest.mock('../../../../aiRuntime/core/stream/context/edgeSteerContinuation', () => ({
+  registerEdgeSteerContinuation: mockRegisterEdgeSteer,
+}));
+
 import { handleUnifiedStreamChat, handleUnifiedAbort } from '../unifiedStreamChat';
 import type { UnifiedStreamResponse } from '../../../../aiRuntime/core/stream/context/dispatch';
 
@@ -260,6 +267,21 @@ describe('unifiedStreamChat', () => {
       const result = await handleUnifiedAbort('test-topic');
 
       expect(result.data).toEqual({ ok: true });
+    });
+  });
+
+  describe('模块加载副作用', () => {
+    // 测试用例: 模块加载时注册 Edge steer 延续 handler（幂等由 edgeSteerContinuation 保证）
+    it('加载时调用 registerEdgeSteerContinuation', () => {
+      // info 模块加载期的调用记录会被外层 beforeEach 清除，此处重新加载模块验证副作用
+      jest.resetModules();
+      jest.mock('../../../../aiRuntime/core/stream/context/edgeSteerContinuation', () => ({
+        registerEdgeSteerContinuation: mockRegisterEdgeSteer,
+      }));
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      require('../unifiedStreamChat');
+
+      expect(mockRegisterEdgeSteer).toHaveBeenCalled();
     });
   });
 });

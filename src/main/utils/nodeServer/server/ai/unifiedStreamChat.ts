@@ -11,7 +11,12 @@ import type {
   UnifiedStreamError,
   UnifiedStreamResponse,
 } from '../../../aiRuntime/core/stream/context/dispatch';
+import { registerEdgeSteerContinuation } from '../../../aiRuntime/core/stream/context/edgeSteerContinuation';
 import { aiLogger } from '../../../logger';
+
+// info 模块加载时注册 Edge steer 延续 handler（幂等）
+// info 统一流入口是 steer 队列唯一的消费来源，随首个会话请求就绪
+registerEdgeSteerContinuation();
 
 // info 统一流式对话请求体
 export interface UnifiedStreamChatRequest {

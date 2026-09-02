@@ -74,10 +74,14 @@ export class EdgeChatContextProvider implements ChatContextProvider {
       const agent = getEdgeAiAgent();
       const clientMessageId = req.edgeParams?.clientMessageId as string | undefined;
       const modelId = req.edgeParams?.modelId as string | undefined;
+      // info 会话归属与正常 chat 循环一致（edgeParams.conversationId ?? 'default'，同 createFeatureAgent 推导规则）
+      // info steer 行必须落入正常历史会话：渲染端历史加载/会话列表/续跑上下文均按 conversationId 查询
+      const conversationId =
+        (req.edgeParams?.conversationId as string | undefined) ?? 'default';
 
       // info 入队即持久化：user 行落活跃路径末端（崩溃安全，abort 后行保留可重发）
       const userMessageId = await agent.appendMessage(
-        req.topicId,
+        conversationId,
         { role: 'user', content: req.userMessage },
         'complete',
         { clientMessageId, modelId },

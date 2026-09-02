@@ -101,15 +101,15 @@ describe('EdgeChatContextProvider inject 分支（steer 入队即持久化）', 
         edgeParams: {
           clientMessageId: 'client-1',
           modelId: 'model-x',
-          conversationId: 'edge-steer-1',
+          conversationId: 'chat-1',
         },
       }),
       { hasLiveStream: true },
     );
 
-    // info user 行即时持久化（clientMessageId/modelId 透传）
+    // info user 行即时持久化（会话归属与正常 chat 循环一致：edgeParams.conversationId）
     expect(mockAgent.appendMessage).toHaveBeenCalledWith(
-      'edge-steer-1',
+      'chat-1',
       { role: 'user', content: '排队消息' },
       'complete',
       { clientMessageId: 'client-1', modelId: 'model-x' },
@@ -139,6 +139,24 @@ describe('EdgeChatContextProvider inject 分支（steer 入队即持久化）', 
 
     expect(prepared.pendingSteerReasoningEffort).toBe('high');
     expect(prepared.pendingSteerUserMessageId).toBe('row-id-2');
+  });
+
+  // 测试用例: 无 conversationId 时回退 'default'（与 createFeatureAgent.chat 推导规则一致）
+  it('无 conversationId 回退 default 会话', async () => {
+    mockAgent.appendMessage.mockResolvedValue('row-id-3');
+
+    await edgeChatContextProvider.prepareDispatch(
+      createSubscriber(),
+      makeInjectReq({ edgeParams: {} }),
+      { hasLiveStream: true },
+    );
+
+    expect(mockAgent.appendMessage).toHaveBeenCalledWith(
+      'default',
+      { role: 'user', content: '排队消息' },
+      'complete',
+      { clientMessageId: undefined, modelId: undefined },
+    );
   });
 
   // 测试用例: 持久化失败抛错（由 dispatcher 捕获返回错误分支）
