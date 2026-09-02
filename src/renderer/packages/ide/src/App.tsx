@@ -1,0 +1,40 @@
+/**
+ * ide - IDE 独立页面根组件
+ * 配置 HashRouter 路由 + 全局 Provider 包裹 + 菜单路由挂载
+ */
+import {
+  HashRouter as Router,
+  Routes,
+  Route,
+  Navigate,
+} from 'react-router-dom';
+import { Main } from './Main';
+import { Menus } from './consts/menu';
+import { getMenuRoutes } from './utils/menu';
+import { UserThemeProvider } from './providers/userThemeConfig';
+import React from 'react';
+import { ConfigProvider, theme } from 'antd';
+import { IdeLayout } from './features/ide';
+
+/** IDE 根组件 */
+export default function App() {
+  return (
+    <Router>
+      <Routes>
+        <Route
+          path="/"
+          element={
+            <ConfigProvider theme={{ algorithm: theme.defaultAlgorithm }}>
+              <UserThemeProvider>
+                <Main />
+              </UserThemeProvider>
+            </ConfigProvider>
+          }
+        >
+          <Route element={<IdeLayout />}>{getMenuRoutes(Menus)}</Route>
+        </Route>
+        <Route path="*" element={<Navigate replace to="/home" />} />
+      </Routes>
+    </Router>
+  );
+}

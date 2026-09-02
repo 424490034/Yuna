@@ -2,6 +2,7 @@
  * ide 独立页面设计令牌 — 颜色
  * 与 src/renderer/src 无关，采用自身语义化色板，统一在此维护
  */
+import { convertString } from '../utils/convertString';
 
 /** 浅色主题色板 */
 export const WhiteColor = {
@@ -59,27 +60,21 @@ export const DarkColor: Record<keyof typeof WhiteColor, string> = {
   Black: '#000000',
 };
 
-/** 主题感知色映射（占位，后续由主题系统注入） */
-export const ThemeColor: Record<keyof typeof WhiteColor, string> = {
-  Primary: 'hsl(var(--primary))',
-  PrimaryLight: 'hsl(var(--primary) / 0.1)',
-  PrimaryAlpha: 'hsl(var(--primary) / 0.7)',
-  TextOnPrimary: '#ffffff',
-  Background: 'hsl(var(--background))',
-  CardBg: 'hsl(var(--card))',
-  TextPrimary: 'hsl(var(--foreground))',
-  TextSecondary: 'hsl(var(--secondary-foreground))',
-  TextDesc: 'hsl(var(--muted-foreground))',
-  BorderColor: 'hsl(var(--border))',
-  Error: 'hsl(var(--destructive))',
-  Success: 'hsl(var(--success))',
-  Warning: '#f9c047',
-  Transparent: 'transparent',
-  White: 'hsl(var(--card))',
-  Black: '#000000',
-};
+/**
+ * 将颜色令牌转为 CSS 变量引用
+ * 由 Main 层 getAllColorRegister 注入主题变量后，组件通过 var() 跟随主题切换
+ */
+export function colorFormat(): Record<keyof typeof WhiteColor, string> {
+  const themeKeys = Object.keys(WhiteColor);
 
-/** 统一导出的颜色入口 */
-export const Color: Record<keyof typeof WhiteColor, string> = {
-  ...WhiteColor,
-};
+  return themeKeys.reduce(
+    (pre, cur) => ({
+      ...pre,
+      [cur]: `var(${convertString(cur, '--')})`,
+    }),
+    {},
+  ) as Record<keyof typeof WhiteColor, string>;
+}
+
+/** 统一导出的颜色入口（CSS 变量引用，随主题切换） */
+export const Color: Record<keyof typeof WhiteColor, string> = colorFormat();

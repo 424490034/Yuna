@@ -1,27 +1,71 @@
 /**
- * ide - IDE 独立页面入口
- *
- * 仅负责组装：包裹 Provider → 渲染 IdeContent。
- * 所有页面逻辑（布局、会话、编辑器状态等）位于 IdeContent。
+ * ide - IDE 布局组件
+ * 提供侧边导航 + 内容区 Outlet，作为 App 嵌套路由的布局层
  */
 import React from 'react';
 import styled from 'styled-components';
-import { ConfigProvider, theme } from 'antd';
-import { IdeContent } from './IdeContent';
+import { Outlet, NavLink } from 'react-router-dom';
+import { Color } from '../../styles/Color';
+import { FontSize } from '../../styles/FontSize';
+import { FontWeight } from '../../styles/FontWeight';
+import { Spacing } from '../../styles/Spacing';
+import { Radius } from '../../styles/Radius';
 
-/** IDE 独立页面 */
-export const IdeFeature = (): React.ReactElement => {
+/** IDE 布局组件 */
+export const IdeLayout = (): React.ReactElement => {
   return (
-    <ConfigProvider theme={{ algorithm: theme.defaultAlgorithm }}>
-      <Wrapper>
-        <IdeContent />
-      </Wrapper>
-    </ConfigProvider>
+    <Container>
+      <Sidebar>
+        <Brand>Yuna IDE</Brand>
+        <NavItem to="/home">首页</NavItem>
+        <NavItem to="/editor">编辑器</NavItem>
+      </Sidebar>
+      <Main>
+        <Outlet />
+      </Main>
+    </Container>
   );
 };
 
-const Wrapper = styled.div`
+const Container = styled.div`
+  display: flex;
   width: 100%;
   height: 100%;
-  overflow: hidden;
+  background: ${Color.Background};
+`;
+
+const Sidebar = styled.aside`
+  display: flex;
+  flex-direction: column;
+  gap: ${Spacing.XS};
+  width: 200px;
+  padding: ${Spacing.MD};
+  border-right: 1px solid ${Color.BorderColor};
+  background: ${Color.CardBg};
+`;
+
+const Brand = styled.div`
+  margin-bottom: ${Spacing.LG};
+  font-size: ${FontSize.Large};
+  font-weight: ${FontWeight.Bold};
+  color: ${Color.Primary};
+`;
+
+const NavItem = styled(NavLink)`
+  padding: ${Spacing.SM} ${Spacing.MD};
+  border-radius: ${Radius.Small};
+  font-size: ${FontSize.Medium};
+  color: ${Color.TextPrimary};
+  text-decoration: none;
+
+  &.active {
+    background: ${Color.PrimaryLight};
+    color: ${Color.Primary};
+  }
+`;
+
+const Main = styled.main`
+  flex: 1;
+  overflow: auto;
+  padding: ${Spacing.LG};
 `;
