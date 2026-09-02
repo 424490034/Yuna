@@ -64,18 +64,50 @@ export class EdgeChatContextProvider implements ChatContextProvider {
       throw new Error(`'regenerate-message' requires parentAnchorId`);
     }
 
-    // info inject 分支 - 当前 topic 已有活跃流时，仅注册 listener 复用现有流
-    // info 不启动新 model（models: []），避免对同一 topic 并发启动多个 Edge AI 循环
-    if (ctx.hasLiveStream) {
+    // info inject 分支 - 当前 topic 已有活跃流时，steer 语义（对齐 cherry live steer）
+    // info 用户消息即时持久化为 user 行（clientMessageId/modelId 透传），入队由 dispatch 消费
+    // info 返回 enqueue-only dispatch（models: []），续跑由 StreamManager 链式调度
+    if (ctx.hasLiveStream && req.trigger === 'submit-message') {
       aiLogger.info(
-        `[EdgeChatContextProvider] 活跃流存在，走 inject 分支: topicId=${req.topicId}`,
+        `[EdgeChatContextProvider] 活跃流存在，steer 入队: topicId=${req.topicId}`,
       );
+      const agent = getEdgeAiAgent();
+      const clientMessageId = req.edgeParams?.clientMessageId as string | undefined;
+      const modelId = req.edgeParams?.modelId as string | undefined;
+
+      // info 入队即持久化：user 行落活跃路径末端（崩溃安全，abort 后行保留可重发）
+      const userMessageId = await agent.appendMessage(
+        req.topicId,
+        { role: 'user', content: req.userMessage },
+        'complete',
+        { clientMessageId, modelId },
+      );
+      if (!userMessageId) {
+        throw new Error(
+          `[EdgeChatContextProvider] steer 消息持久化失败: topicId=${req.topicId}`,
+        );
+      }
+
+      // info 渲染端乐观回显骨架（ack.reservedMessages → 本地列表即时 append）
+      const reservedMessages = [
+        {
+          id: userMessageId,
+          role: 'user',
+          content: req.userMessage,
+          status: 'complete',
+          createdAt: Date.now(),
+        },
+      ];
 
       return {
         topicId: req.topicId,
         models: [],
         listeners: [subscriber],
         isMultiModel: false,
+        userMessageId,
+        pendingSteerUserMessageId: userMessageId,
+        pendingSteerReasoningEffort: req.reasoningEffort,
+        reservedMessages,
       };
     }
 

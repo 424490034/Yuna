@@ -17,6 +17,8 @@ jest.mock('../../../../../logger', () => ({
 // info mock EdgeAiAgent
 const mockAgent = {
   chat: jest.fn(),
+  appendMessage: jest.fn(),
+  getMessage: jest.fn(),
 };
 
 jest.mock('../../../../agents/EdgeAiAgent', () => ({
@@ -129,6 +131,8 @@ describe('EdgeChatContextProvider', () => {
 
     it('hasLiveStream=true 时走 inject 分支返回空 models', async () => {
       const subscriber = createSubscriber();
+      // info steer 语义：inject 分支持久化 user 行
+      mockAgent.appendMessage.mockResolvedValue('row-id-inject');
 
       const prepared = await edgeChatContextProvider.prepareDispatch(
         subscriber,
@@ -136,14 +140,14 @@ describe('EdgeChatContextProvider', () => {
         { hasLiveStream: true },
       );
 
-      // info models 为空（不启动新 model，仅注册 listener 复用现有流）
+      // info models 为空（enqueue-only，不启动新 model）
       expect(prepared.models).toHaveLength(0);
       // info listeners 包含 subscriber
       expect(prepared.listeners).toContain(subscriber);
       // info isMultiModel 为 false
       expect(prepared.isMultiModel).toBe(false);
-      // info 无 pendingSteerUserMessageId
-      expect(prepared.pendingSteerUserMessageId).toBeUndefined();
+      // info steer 语义：返回 pendingSteerUserMessageId（入队即持久化）
+      expect(prepared.pendingSteerUserMessageId).toBe('row-id-inject');
     });
 
     it('hasLiveStream=false 时走正常启动分支', async () => {

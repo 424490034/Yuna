@@ -1,0 +1,156 @@
+/**
+ * @jest-environment node
+ */
+// info EdgeChatContextProvider steer 相关单元测试
+// info 覆盖：inject 分支入队即持久化（enqueue-only dispatch）
+
+// info mock logger
+jest.mock('../../../../../logger', () => ({
+  aiLogger: {
+    info: jest.fn(),
+    warn: jest.fn(),
+    error: jest.fn(),
+    debug: jest.fn(),
+  },
+}));
+
+// info mock EdgeAiAgent（含消息能力）
+const mockAgent = {
+  chat: jest.fn(),
+  appendMessage: jest.fn(),
+  getMessage: jest.fn(),
+};
+
+jest.mock('../../../../agents/EdgeAiAgent', () => ({
+  getEdgeAiAgent: jest.fn(() => mockAgent),
+}));
+
+// info mock approvalWaiter
+jest.mock('../../../tools/approvalWaiter', () => ({
+  registerApprovalWaiter: jest.fn(),
+}));
+
+// info mock toolExecutor
+jest.mock('../../../tools/toolExecutor', () => ({
+  executeToolAndBuildResumeMessage: jest.fn(),
+}));
+
+// info mock toolAdapter
+jest.mock('../../../toolAdapter', () => ({
+  markToolApproved: jest.fn(),
+}));
+
+// info mock topic
+jest.mock('../../../../agentSession/topic', () => ({
+  isAgentSessionTopic: jest.fn(
+    (topicId: string) => topicId.startsWith('agent-session:'),
+  ),
+}));
+
+// info mock stream（getStreamManager）
+jest.mock('../../index', () => ({
+  getStreamManager: jest.fn(() => ({
+    broadcastDone: jest.fn(),
+    broadcastError: jest.fn(),
+    broadcastPaused: jest.fn(),
+  })),
+}));
+
+// info mock chatStreamAdapter（withIdleTimeout 直接透传）
+jest.mock('../../../chatStreamAdapter', () => ({
+  withIdleTimeout: jest.fn((gen: unknown) => gen),
+}));
+
+import { edgeChatContextProvider } from '../EdgeChatContextProvider';
+import type { StreamListener } from '../../types';
+import type { UnifiedStreamRequest } from '../ChatContextProvider';
+
+// info 创建 mock subscriber
+const createSubscriber = (): StreamListener => ({
+  id: 'test-subscriber',
+  kind: 'ipc',
+  onChunk: jest.fn(),
+  onDone: jest.fn(),
+  onPaused: jest.fn(),
+  onError: jest.fn(),
+  isAlive: jest.fn(() => true),
+});
+
+// info inject 分支基础请求（hasLiveStream=true）
+function makeInjectReq(
+  overrides: Partial<UnifiedStreamRequest> = {},
+): UnifiedStreamRequest {
+  return {
+    topicId: 'edge-steer-1',
+    trigger: 'submit-message',
+    userMessage: '排队消息',
+    edgeParams: {},
+    ...overrides,
+  };
+}
+
+describe('EdgeChatContextProvider inject 分支（steer 入队即持久化）', () => {
+  // 测试用例: 入队即持久化 + enqueue-only dispatch（D1）
+  it('inject 分支持久化 user 行并返回 enqueue-only', async () => {
+    mockAgent.appendMessage.mockResolvedValue('row-id-1');
+    const subscriber = createSubscriber();
+
+    const prepared = await edgeChatContextProvider.prepareDispatch(
+      subscriber,
+      makeInjectReq({
+        edgeParams: {
+          clientMessageId: 'client-1',
+          modelId: 'model-x',
+          conversationId: 'edge-steer-1',
+        },
+      }),
+      { hasLiveStream: true },
+    );
+
+    // info user 行即时持久化（clientMessageId/modelId 透传）
+    expect(mockAgent.appendMessage).toHaveBeenCalledWith(
+      'edge-steer-1',
+      { role: 'user', content: '排队消息' },
+      'complete',
+      { clientMessageId: 'client-1', modelId: 'model-x' },
+    );
+    // info enqueue-only：不启动新 model
+    expect(prepared.models).toHaveLength(0);
+    expect(prepared.pendingSteerUserMessageId).toBe('row-id-1');
+    // info 渲染端乐观回显骨架
+    expect(prepared.reservedMessages).toEqual([
+      expect.objectContaining({
+        id: 'row-id-1',
+        role: 'user',
+        content: '排队消息',
+      }),
+    ]);
+  });
+
+  // 测试用例: reasoningEffort 透传 pendingSteerReasoningEffort
+  it('reasoningEffort 透传', async () => {
+    mockAgent.appendMessage.mockResolvedValue('row-id-2');
+
+    const prepared = await edgeChatContextProvider.prepareDispatch(
+      createSubscriber(),
+      makeInjectReq({ reasoningEffort: 'high' }),
+      { hasLiveStream: true },
+    );
+
+    expect(prepared.pendingSteerReasoningEffort).toBe('high');
+    expect(prepared.pendingSteerUserMessageId).toBe('row-id-2');
+  });
+
+  // 测试用例: 持久化失败抛错（由 dispatcher 捕获返回错误分支）
+  it('持久化失败抛错', async () => {
+    mockAgent.appendMessage.mockRejectedValue(new Error('db down'));
+
+    await expect(
+      edgeChatContextProvider.prepareDispatch(
+        createSubscriber(),
+        makeInjectReq(),
+        { hasLiveStream: true },
+      ),
+    ).rejects.toThrow('db down');
+  });
+});
