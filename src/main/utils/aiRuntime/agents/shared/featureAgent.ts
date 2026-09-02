@@ -62,12 +62,21 @@ export interface FeatureAgent {
   getSessionMeta(conversationId: string): Promise<SessionMeta | null>;
   // info 会话管理：追加消息到会话历史，支持 status 参数（pending/complete/error），返回消息 ID
   // info options 可选参数用于传递 parentId/siblingsGroupId（分支树/多模型持久化）
+  // info options.clientMessageId：渲染端生成的用户消息 ID，存在时按此 ID 持久化（统一两套 ID 体系）
+  // info options.modelId：消息行上的模型快照（steer 行记录用户选择，续跑轮读取）
   appendMessage(
     conversationId: string,
     message: ModelMessage,
     status?: string,
-    options?: { parentId?: string; siblingsGroupId?: string },
+    options?: {
+      parentId?: string;
+      siblingsGroupId?: string;
+      clientMessageId?: string;
+      modelId?: string;
+    },
   ): Promise<string | undefined>;
+  // info 会话管理：按消息 ID 查询单条消息（steer 延续轮校验 user 行归属用，可选）
+  getMessage?(messageId: string): Promise<PersistentMessage | null>;
   // info 会话管理：更新消息内容（流式完成后回填完整回复）
   updateMessageContent(
     messageId: string,

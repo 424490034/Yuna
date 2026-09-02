@@ -118,11 +118,24 @@ export class SessionManager {
   // info 追加消息到会话，直接写入 SQLite，返回消息 ID
   // info options 可选参数用于传递 parentId/siblingsGroupId（分支树/多模型持久化）
   // info options.clientMessageId：渲染端生成的用户消息 ID，存在时按此 ID 持久化（统一两套 ID 体系）
+  // info 按消息 ID 查询单条消息（steer 延续轮校验 user 行归属用）
+  // info backend 未初始化或消息不存在时返回 null
+  async getMessage(messageId: string): Promise<PersistentMessage | null> {
+    if (!this.backend) return null;
+    const row = await this.backend.getMessage(messageId);
+    return row ?? null;
+  }
+
   async appendMessage(
     conversationId: string,
     message: ModelMessage,
     status?: PersistentMessage['status'],
-    options?: { parentId?: string; siblingsGroupId?: string; clientMessageId?: string },
+    options?: {
+      parentId?: string;
+      siblingsGroupId?: string;
+      clientMessageId?: string;
+      modelId?: string;
+    },
   ): Promise<string | undefined> {
     if (!this.backend) return undefined;
 
@@ -179,6 +192,7 @@ export class SessionManager {
     }
 
     // info 写入消息（含 parentId/siblingsGroupId 用于分支树/多模型持久化；clientMessageId 统一渲染端/DB ID）
+    // info modelId：消息行上的模型快照（steer 行记录用户选择，续跑轮读取，对齐 cherry）
     const created = await this.backend.createMessage({
       topicId: conversationId,
       role: message.role as PersistentMessage['role'],
@@ -186,6 +200,7 @@ export class SessionManager {
       status: status ?? 'complete',
       parentId: options?.parentId,
       siblingsGroupId: options?.siblingsGroupId,
+      modelId: options?.modelId,
       ...(options?.clientMessageId ? { id: options.clientMessageId } : {}),
     });
     aiLogger.info(

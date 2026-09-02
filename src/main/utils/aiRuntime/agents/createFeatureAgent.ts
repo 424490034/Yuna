@@ -995,7 +995,12 @@ export function createFeatureAgent(
       conversationId: string,
       message: ModelMessage,
       status?: string,
-      options?: { parentId?: string; siblingsGroupId?: string },
+      options?: {
+        parentId?: string;
+        siblingsGroupId?: string;
+        clientMessageId?: string;
+        modelId?: string;
+      },
     ): Promise<string | undefined> {
       return await sessionManager.appendMessage(
         conversationId,
@@ -1003,6 +1008,11 @@ export function createFeatureAgent(
         status as PersistentMessage['status'],
         options,
       );
+    },
+
+    // info 按消息 ID 查询单条消息（steer 延续轮校验 user 行归属用）
+    async getMessage(messageId: string): Promise<PersistentMessage | null> {
+      return await sessionManager.getMessage(messageId);
     },
 
     async updateMessageContent(
