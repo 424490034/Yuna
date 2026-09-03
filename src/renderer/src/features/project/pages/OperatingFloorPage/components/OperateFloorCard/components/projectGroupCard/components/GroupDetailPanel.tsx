@@ -1,70 +1,120 @@
-// info 项目集详情面板（右侧面板详情态：基本信息 + 已绑定项目列表 + 编辑/删除操作）
+// info 项目集详情面板（File-Preview 式：大图标 + 元信息 + 描述 + 绑定项目列表 + 底部三圆钮）
 import React from 'react';
-import { Button, Spin } from 'antd';
+import { Spin } from 'antd';
+import {
+  AppstoreOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  StarFilled,
+  StarOutlined,
+} from '@ant-design/icons';
+import dayjs from 'dayjs';
 import { useProjectGroupDetail } from '../../../../../../../apis/project';
 import { projectGroupRoleLabel } from '../../../../../../../consts/projectGroupRole';
+import { TypeIconBadges } from './TypeIconBadges';
+import { TypeBadge } from '../styles';
 import {
-  MemberMainRow,
-  MemberName,
-  MemberRemark,
-  MemberRow,
-  PanelFooterRow,
-  PlainText,
-  SectionTitle,
-  TypeBadge,
-} from '../styles';
+  DetailDescText,
+  DetailFooterRow,
+  DetailIconBlock,
+  DetailMemberMain,
+  DetailMemberName,
+  DetailMemberRemark,
+  DetailMemberRow,
+  DetailMetaRow,
+  DetailMetaText,
+  DetailName,
+  DetailSection,
+  RoundAction,
+  RoundButton,
+  RoundLabel,
+} from '../detailStyles';
 
 // info 详情面板入参
 interface GroupDetailPanelProps {
   // info 项目集 id（0 表示未选择）
   groupId: number;
-  // info 编辑回调（面板切换到编辑态）
+  // info 置顶请求进行中
+  topLoading: boolean;
+  // info 编辑回调
   onEdit: () => void;
   // info 删除回调
   onDelete: () => void;
+  // info 切换置顶回调（入参为下一态）
+  onToggleTop: (next: 0 | 1) => void;
 }
 
-/** 项目集详情面板 */
+// info 项目集详情面板
 export const GroupDetailPanel = ({
   groupId,
+  topLoading,
   onEdit,
   onDelete,
+  onToggleTop,
 }: GroupDetailPanelProps) => {
-  // info 拉取项目集详情（成员含项目摘要）
+  // info 拉取项目集详情
   const [{ data, loading }] = useProjectGroupDetail(groupId);
+  // info 当前置顶态（详情数据）
+  const isTop = !!data?.isTop;
+  // info 创建时间格式化
+  const createTimeText = data?.createTime
+    ? dayjs(data.createTime).format('YYYY-MM-DD HH:mm')
+    : '--';
 
   return (
     <Spin spinning={loading}>
-      {/* 基本信息 */}
-      <SectionTitle>描述</SectionTitle>
-      <PlainText>{data?.description || '暂无描述'}</PlainText>
-      {/* 已绑定项目列表 */}
-      <SectionTitle>已绑定项目（{data?.members.length ?? 0}）</SectionTitle>
+      {/* 大图标 + 名称 + 元信息 */}
+      <DetailIconBlock>
+        <AppstoreOutlined />
+      </DetailIconBlock>
+      <DetailName>{data?.name || '--'}</DetailName>
+      <DetailMetaRow>
+        <DetailMetaText>{data?.members.length ?? 0} 个项目</DetailMetaText>
+        <DetailMetaText>·</DetailMetaText>
+        <DetailMetaText>创建于 {createTimeText}</DetailMetaText>
+      </DetailMetaRow>
+      {/* 描述 */}
+      <DetailSection>描述</DetailSection>
+      <DetailDescText>{data?.description || '暂无描述'}</DetailDescText>
+      {/* 绑定项目列表 */}
+      <DetailSection>绑定项目（{data?.members.length ?? 0}）</DetailSection>
       {(data?.members.length ?? 0) > 0 ? (
         data?.members.map((member) => (
-          <MemberRow key={member.id}>
-            {/* 项目名 + 角色徽标 */}
-            <MemberMainRow>
-              <MemberName>{member.projectName}</MemberName>
+          <DetailMemberRow key={member.id}>
+            {/* 主行：类型徽标 + 项目名 + 角色徽标 */}
+            <DetailMemberMain>
+              <TypeIconBadges icons={[member.projectType]} />
+              <DetailMemberName title={member.projectName}>
+                {member.projectName}
+              </DetailMemberName>
               <TypeBadge>{projectGroupRoleLabel(member.role)}</TypeBadge>
-            </MemberMainRow>
+            </DetailMemberMain>
             {/* 绑定说明 */}
-            <MemberRemark>{member.remark}</MemberRemark>
-          </MemberRow>
+            <DetailMemberRemark>{member.remark}</DetailMemberRemark>
+          </DetailMemberRow>
         ))
       ) : (
-        // info 空态提示
-        <PlainText>未绑定项目</PlainText>
+        <DetailDescText>未绑定项目</DetailDescText>
       )}
-      {/* 底部操作行：编辑 / 删除 */}
-      <PanelFooterRow>
-        <Button onClick={onDelete} danger>
-          删除
-        </Button>
-        <Button type="primary" onClick={onEdit}>
-          编辑
-        </Button>
-      </PanelFooterRow>
+      {/* 底部三圆钮：编辑 / 删除 / 置顶 */}
+      <DetailFooterRow>
+        <RoundAction>
+          <RoundButton onClick={onEdit} icon={<EditOutlined />} />
+          <RoundLabel>编辑</RoundLabel>
+        </RoundAction>
+        <RoundAction>
+          <RoundButton $danger onClick={onDelete} icon={<DeleteOutlined />} />
+          <RoundLabel>删除</RoundLabel>
+        </RoundAction>
+        <RoundAction>
+          <RoundButton
+            loading={topLoading}
+            onClick={() => onToggleTop(isTop ? 0 : 1)}
+            icon={isTop ? <StarFilled /> : <StarOutlined />}
+          />
+          <RoundLabel>{isTop ? '取消置顶' : '置顶'}</RoundLabel>
+        </RoundAction>
+      </DetailFooterRow>
     </Spin>
   );
 };
