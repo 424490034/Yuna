@@ -234,6 +234,7 @@ export const DarkColor: Record<keyof typeof WhiteColor, string> = {
   TextGray: '#9CA3AF',
   ActionsColor: '#2C68FF',
   BackgroundBlue: '#D9EDFF',
+  // info 项目集页 Dropbox 风格浅蓝页面底色（深色）
   PageBackgroundBlue: 'rgba(44, 104, 255, 0.12)',
   Background: '#F7F8FD',
   BackgroundRed: '#FFCACE',
@@ -420,6 +421,7 @@ export const ThemeColor: Record<keyof typeof WhiteColor, string> = {
   Error: 'hsl(var(--destructive))',
   BackgroundRed: 'hsl(var(--destructive) / 0.1)',
   BackgroundBlue: 'hsl(var(--primary) / 0.08)',
+  // info 项目集页 Dropbox 风格浅蓝页面底色（主题感知）
   PageBackgroundBlue: 'hsl(var(--primary) / 0.08)',
   Warning: '#f9c047',
   Success: '#21c990',
