@@ -166,6 +166,13 @@ import { usePlanWizardActions } from '../hooks/usePlanWizardActions';
 import { useAgentSidebarFilePreview } from '../hooks/useAgentSidebarFilePreview';
 import { useTeamSession } from '../hooks/useTeamSession';
 import { useAgentSession } from '../hooks/useAgentSession';
+import { normalizeLocale } from '../i18n';
+import {
+	readPrefersDark,
+	readStoredColorMode,
+	resolveEffectiveScheme,
+} from '../utils/colorMode';
+import { normalizeAppearanceSettings } from '../utils/appearanceSettings';
 import type { AgentUserInputRequest } from '../types/agentSessionTypes';
 import { buildTeamWorkflowItems } from '../utils/teamWorkflowItems';
 import {
@@ -353,12 +360,88 @@ function readAsyncQueryFlag(key: string): boolean {
 /** 独立终端窗口 surface：复用 chrome slices 初始化，渲染 TerminalWindowSurface */
 function AppTerminalWindowSurface({ startPage }: { startPage: boolean }) {
 	/** 核心 chrome 上下文（shell/t/locale 等，已由 AppShellProviders 初始化） */
-	const { t } = useAppShellChromeCore();
+	const { shell, t, setLocale } = useAppShellChromeCore();
+	/** 主题上下文（独立窗口加载时同步 settings 中的语言/配色） */
+	const { setColorMode, setAppearanceSettings } = useAppShellChromeTheme();
+
+	// info 对齐 Async 原版 AppTerminalWindow：独立窗口加载时从 settings 拉取语言与配色
+	useEffect(() => {
+		if (!shell) {
+			return;
+		}
+		let cancelled = false;
+		void (async () => {
+			try {
+				const settings = (await shell.invoke('settings:get')) as {
+					language?: string;
+					ui?: { colorMode?: string } & Record<string, unknown>;
+				};
+				if (cancelled) {
+					return;
+				}
+				setLocale(normalizeLocale(settings.language));
+				const colorMode =
+					settings.ui?.colorMode === 'light' ||
+					settings.ui?.colorMode === 'dark' ||
+					settings.ui?.colorMode === 'system'
+						? settings.ui.colorMode
+						: readStoredColorMode();
+				setColorMode(colorMode);
+				const scheme = resolveEffectiveScheme(colorMode, readPrefersDark());
+				setAppearanceSettings(normalizeAppearanceSettings(settings.ui, scheme));
+			} catch {
+				/* ignore */
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [shell, setAppearanceSettings, setColorMode, setLocale]);
+
 	return <TerminalWindowSurface t={t} forceStartPage={startPage} />;
 }
 
 /** 独立浏览器窗口 surface：复用 chrome slices 初始化，渲染 AgentBrowserWindowSurface */
 function AppBrowserWindowSurface() {
+	/** 核心 chrome 上下文（shell/setLocale，已由 AppShellProviders 初始化） */
+	const { shell, setLocale } = useAppShellChromeCore();
+	/** 主题上下文（独立窗口加载时同步 settings 中的语言/配色） */
+	const { setColorMode, setAppearanceSettings } = useAppShellChromeTheme();
+
+	// info 对齐 Async 原版 AppBrowserWindow：独立窗口加载时从 settings 拉取语言与配色
+	useEffect(() => {
+		if (!shell) {
+			return;
+		}
+		let cancelled = false;
+		void (async () => {
+			try {
+				const settings = (await shell.invoke('settings:get')) as {
+					language?: string;
+					ui?: { colorMode?: string } & Record<string, unknown>;
+				};
+				if (cancelled) {
+					return;
+				}
+				setLocale(normalizeLocale(settings.language));
+				const colorMode =
+					settings.ui?.colorMode === 'light' ||
+					settings.ui?.colorMode === 'dark' ||
+					settings.ui?.colorMode === 'system'
+						? settings.ui.colorMode
+						: readStoredColorMode();
+				setColorMode(colorMode);
+				const scheme = resolveEffectiveScheme(colorMode, readPrefersDark());
+				setAppearanceSettings(normalizeAppearanceSettings(settings.ui, scheme));
+			} catch {
+				/* ignore */
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [shell, setAppearanceSettings, setColorMode, setLocale]);
+
 	return <AgentBrowserWindowSurface />;
 }
 

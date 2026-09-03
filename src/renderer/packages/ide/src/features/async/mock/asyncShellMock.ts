@@ -3,7 +3,15 @@
  * 覆盖主工作区壳所需的 invoke channel 与订阅函数；
  * mock 数据集中在 ./data/ 下，后续接入真实后端时仅替换此模块
  */
-import { mockSettings, mockWorkspace, mockThreads, mockThreadMessages, mockGit, mockFsFiles } from './data';
+import {
+  mockSettings,
+  mockWorkspace,
+  mockThreads,
+  mockThreadMessages,
+  mockGit,
+  mockFsFiles,
+} from './data';
+import { getBuiltinTerminalProfiles } from '../components/terminalWindow/terminalSettings';
 
 /** 订阅回调类型 */
 type Unsubscribe = () => void;
@@ -53,7 +61,10 @@ let mockTermSessionSeq = 0;
  * @param channel IPC 通道名
  * @param args 参数列表
  */
-const invokeHandler = async (channel: string, ...args: unknown[]): Promise<unknown> => {
+const invokeHandler = async (
+  channel: string,
+  ...args: unknown[]
+): Promise<unknown> => {
   switch (true) {
     // info 基础连通性
     case channel === 'async-shell:ping':
@@ -76,13 +87,17 @@ const invokeHandler = async (channel: string, ...args: unknown[]): Promise<unkno
       return { ok: true };
 
     // info 工作区
+    case channel === 'workspace:get':
+      return { root: mockWorkspace.currentRoot };
     case channel === 'workspace:listRecents':
       return mockWorkspace.recents;
     case channel === 'workspace:listFiles':
       return mockWorkspace.files;
     case channel === 'workspace:searchFiles':
-      return mockWorkspace.files.filter((f) =>
-        String(f).toLowerCase().includes(String(args[1] ?? '').toLowerCase()),
+      return mockWorkspace.files.filter((f: string) =>
+        String(f)
+          .toLowerCase()
+          .includes(String(args[1] ?? '').toLowerCase()),
       );
     case channel === 'workspace:pickFolder':
       return mockWorkspace.currentRoot;
@@ -191,7 +206,7 @@ const invokeHandler = async (channel: string, ...args: unknown[]): Promise<unkno
       }
       return { ok: true };
     case channel === 'term:listBuiltinProfiles':
-      return { ok: true, profiles: [] };
+      return { ok: true, profiles: getBuiltinTerminalProfiles() };
     case channel === 'term:sessionList':
       return { ok: true, sessions: [] };
     case channel === 'term:sessionCreate': {
@@ -199,7 +214,15 @@ const invokeHandler = async (channel: string, ...args: unknown[]): Promise<unkno
       const id = `mock-term-${mockTermSessionSeq}`;
       return {
         ok: true,
-        session: { id, title: `终端 ${mockTermSessionSeq}`, cwd: '/mock', shell: 'mock', cols: 80, rows: 24, alive: true },
+        session: {
+          id,
+          title: `终端 ${mockTermSessionSeq}`,
+          cwd: '/mock',
+          shell: 'mock',
+          cols: 80,
+          rows: 24,
+          alive: true,
+        },
       };
     }
     case channel === 'term:sessionSubscribe':
@@ -235,7 +258,10 @@ const invokeHandler = async (channel: string, ...args: unknown[]): Promise<unkno
       return { ok: true };
     default:
       // info browserCapture:* 与其余 browser:* channel 统一兜底，避免 surface 崩溃
-      if (channel.startsWith('browserCapture:') || channel.startsWith('browser:')) {
+      if (
+        channel.startsWith('browserCapture:') ||
+        channel.startsWith('browser:')
+      ) {
         return { ok: true };
       }
       // eslint-disable-next-line no-console

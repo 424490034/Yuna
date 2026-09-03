@@ -9,7 +9,7 @@ import {
   Navigate,
 } from 'react-router-dom';
 import { Main } from './Main';
-import { Menus } from './consts/menu';
+import { Menus, MenusPath } from './consts/menu';
 import { getMenuRoutes } from './utils/menu';
 import { UserThemeProvider } from './providers/userThemeConfig';
 import React from 'react';
@@ -31,7 +31,11 @@ export default function App() {
             </ConfigProvider>
           }
         >
-          <Route element={<IdeLayout />}>{getMenuRoutes(Menus)}</Route>
+          {/* Async 全屏独立路由：Async 是完整应用 UI，不套 IdeLayout 外壳（保证与原版 1:1） */}
+          {getMenuRoutes(Menus.filter((menu) => menu.path === MenusPath.Async))}
+          <Route element={<IdeLayout />}>
+            {getMenuRoutes(Menus.filter((menu) => menu.path !== MenusPath.Async))}
+          </Route>
         </Route>
         <Route path="*" element={<Navigate replace to="/home" />} />
       </Routes>
