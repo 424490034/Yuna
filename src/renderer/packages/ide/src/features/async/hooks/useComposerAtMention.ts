@@ -96,6 +96,9 @@ export function useComposerAtMention(
 		(opts.layoutMode === 'agent' && opts.gitChangedPaths.length > 0) ||
 		(opts.layoutMode === 'editor' && !!opts.editorPreviewFile);
 
+	/** 主进程索引完成信号（undefined 归一化为 0，供 effect 依赖数组静态比较） */
+	const fileIndexReadyTick = opts.fileIndexReadyTick ?? 0;
+
 	useEffect(() => {
 		if (!atOpen) {
 			setFileItems([]);
@@ -148,7 +151,7 @@ export function useComposerAtMention(
 		return () => {
 			window.clearTimeout(timer);
 		};
-	}, [atOpen, atQuery, hasPinnedForEmptyQuery, opts.fileIndexReadyTick ?? 0]);
+	}, [atOpen, atQuery, hasPinnedForEmptyQuery, fileIndexReadyTick]);
 
 	const filteredStatic = useMemo(
 		() => filterAtMenuItems(staticItems, atQuery),

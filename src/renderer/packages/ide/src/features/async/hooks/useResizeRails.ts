@@ -90,7 +90,7 @@ export function useResizeRails(params: UseResizeRailsParams): UseResizeRailsResu
 			document.addEventListener('mousemove', onMove);
 			document.addEventListener('mouseup', onUp);
 		},
-		[railWidths.left, railWidths.right, shell, sidebarLayoutStorageKey, setRailWidths]
+		[railWidths, shell, sidebarLayoutStorageKey, setRailWidths]
 	);
 
 	const beginResizeRight = useCallback(
@@ -123,7 +123,7 @@ export function useResizeRails(params: UseResizeRailsParams): UseResizeRailsResu
 			document.addEventListener('mousemove', onMove);
 			document.addEventListener('mouseup', onUp);
 		},
-		[railWidths.left, railWidths.right, shell, sidebarLayoutStorageKey, setRailWidths]
+		[railWidths, shell, sidebarLayoutStorageKey, setRailWidths]
 	);
 
 	const beginResizeEditorTerminal = useCallback(

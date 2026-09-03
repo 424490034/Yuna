@@ -484,13 +484,16 @@ function useXtermTerminal(opts: {
 	appSettingsRef: React.MutableRefObject<TerminalAppSettings>;
 }): void {
 	const { containerRef, termRef, fitRef, searchAddonRef, sessionId, shell, theme, appSettingsRef } = opts;
+	// theme 由调用处每次渲染派生新对象，不能直接加入依赖（否则 XTerm 会随渲染反复销毁重建），
+	// 改经 ref 读取建立时最新值，后续主题变化由组件内独立 theme effect 热更新，保持既有运行时语义
+	const themeRef = useLatestRef(theme);
 	useEffect(() => {
 		const el = containerRef.current;
 		if (!el || !shell?.subscribeTerminalSessionData) {
 			return;
 		}
 		const term = new XTerm({ allowProposedApi: true });
-		applyTerminalTheme(term, theme);
+		applyTerminalTheme(term, themeRef.current);
 		applyTerminalOptions(term, appSettingsRef.current);
 		const fit = new FitAddon();
 		const searchAddon = new SearchAddon({ highlightLimit: 500 });
@@ -506,7 +509,7 @@ function useXtermTerminal(opts: {
 			termRef.current = null;
 			fitRef.current = null;
 		};
-	}, [containerRef, fitRef, searchAddonRef, sessionId, shell, termRef]);
+	}, [appSettingsRef, containerRef, fitRef, searchAddonRef, sessionId, shell, termRef, themeRef]);
 }
 
 function useTerminalSessionData(opts: {
@@ -710,7 +713,9 @@ function useTerminalPaste(opts: {
 			hasSelection: () => term.hasSelection(),
 		};
 		controlsRef.current = runtime;
-		registerRuntimeRef.current(sessionId, runtime);
+		// 捕获注册函数供 cleanup 配对注销，避免 cleanup 阶段读取 ref 的最新值
+		const registerRuntime = registerRuntimeRef.current;
+		registerRuntime(sessionId, runtime);
 		const inputDisposer = term.onData((data) => {
 			void shell.invoke('term:sessionWrite', sessionId, applyInputBackspaceMode(data, profileRef.current?.inputBackspace));
 		});
@@ -774,7 +779,7 @@ function useTerminalPaste(opts: {
 			el.removeEventListener('auxclick', onAuxClick);
 			el.removeEventListener('paste', onPasteCapture, true);
 			controlsRef.current = null;
-			registerRuntimeRef.current(sessionId, null);
+			registerRuntime(sessionId, null);
 		};
 	}, [appSettingsRef, containerRef, controlsRef, onRequestContextMenuRef, profileRef, registerRuntimeRef, sessionId, shell, tRef, termRef]);
 }

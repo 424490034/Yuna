@@ -81,6 +81,7 @@ import {
 } from '../utils/agentFileChangesPersist';
 import { normalizeWorkspaceRelPath, workspaceRelPathsEqual } from '../utils/agentFileChangesFromGit';
 import { writeStoredColorMode } from '../utils/colorMode';
+import { debugLog } from '../utils/debugLog';
 import { type ComposerMode } from './menus/ComposerPlusMenu';
 import { pendingPlanQuestionFromMessages } from '../utils/planParser';
 import {
@@ -779,7 +780,7 @@ function AppMainWorkspaceInner() {
 			setAwaitingReply(true);
 			setStreamingThreadId(threadId);
 		},
-		[setStreaming, setStreamingThinking, setLiveAssistantBlocks, setAwaitingReply, setStreamingThreadId]
+		[setStreaming, setStreamingThinking, setLiveAssistantBlocks, setAwaitingReply, setStreamingThreadId, ipcInFlightChatThreadIdRef, offThreadStreamDraftsRef]
 	);
 
 	/** 清空 Plan 澄清问题及其请求 id */
@@ -1059,7 +1060,7 @@ function AppMainWorkspaceInner() {
 				/* ignore */
 			}
 		},
-		[shell, toolApprovalRequest]
+		[shell, toolApprovalRequest, setToolApprovalRequest]
 	);
 
 	/** 回应错误上限恢复请求（继续/停止/提示） */
@@ -1083,17 +1084,18 @@ function AppMainWorkspaceInner() {
 				/* ignore */
 			}
 		},
-		[shell, mistakeLimitRequest]
+		[shell, mistakeLimitRequest, setMistakeLimitRequest]
 	);
 
-	/** 卸载时清理流式工具预览的延迟清除定时器 */
+	/** 卸载时清理流式工具预览的延迟清除定时器（经 effect 内局部别名读取最新 timer 值） */
 	useEffect(() => {
+		const timerRef = streamingToolPreviewClearTimerRef;
 		return () => {
-			if (streamingToolPreviewClearTimerRef.current !== null) {
-				window.clearTimeout(streamingToolPreviewClearTimerRef.current);
+			if (timerRef.current !== null) {
+				window.clearTimeout(timerRef.current);
 			}
 		};
-	}, []);
+	}, [streamingToolPreviewClearTimerRef]);
 
 	// writeComposerMode 已由 useComposer 内的 useEffect 自动处理，直接使用 setComposerMode
 	const setComposerModePersist = setComposerMode;
@@ -1499,6 +1501,7 @@ function AppMainWorkspaceInner() {
 		setLastTurnUsage,
 		resetPlanState,
 		cancelWorkspaceAliasEdit,
+		planBuildPendingMarkerRef,
 	]);
 
 	/** 清空工作区会话状态（临时状态 + 线程状态） */
@@ -1622,6 +1625,7 @@ function AppMainWorkspaceInner() {
 		refreshGit,
 		t,
 		setLocale,
+		setIpcOk,
 		layoutPinnedBySurface,
 		shellLayoutStorageKey,
 		sidebarLayoutStorageKey,
@@ -1649,7 +1653,7 @@ function AppMainWorkspaceInner() {
 				writeStoredColorMode(next);
 			}
 		});
-	}, [shell, setTransitionOrigin, colorMode]);
+	}, [shell, setTransitionOrigin, colorMode, setColorMode]);
 
 	/** 搜索视图激活时聚焦搜索输入框 */
 	useEffect(() => {
@@ -1792,7 +1796,7 @@ function AppMainWorkspaceInner() {
 				}
 			};
 			const t0 = performance.now();
-			console.log(`[perf][renderer] workspace switch START → ${next}`);
+			debugLog(`[perf][renderer] workspace switch START → ${next}`);
 			mark('start');
 			if (workspace && normWorkspaceRootKey(workspace) !== normWorkspaceRootKey(next)) {
 				cacheThreadStateForWorkspace(workspace);
@@ -1804,7 +1808,7 @@ function AppMainWorkspaceInner() {
 			}
 			setWorkspace(next);
 			mark('workspace-set');
-			console.log(
+			debugLog(
 				`[perf][renderer] workspace:openPath+setState done in ${(performance.now() - t0).toFixed(1)}ms` +
 					(restoredFromCache ? ' (cache restored)' : '')
 			);
@@ -1817,7 +1821,7 @@ function AppMainWorkspaceInner() {
 				}
 				mark('threads-done');
 				measure('void-ws:apply-path:threads', 'start', 'threads-done');
-				console.log(`[perf][renderer] refreshThreads IPC round-trip done in ${(performance.now() - t0).toFixed(1)}ms`);
+				debugLog(`[perf][renderer] refreshThreads IPC round-trip done in ${(performance.now() - t0).toFixed(1)}ms`);
 				if (threadId) {
 					await loadMessages(threadId, onMessagesLoaded);
 					if (!isLatestWorkspaceSwitch()) {
@@ -1826,7 +1830,7 @@ function AppMainWorkspaceInner() {
 					restoreInFlightThreadUiIfNeeded(threadId);
 					mark('messages-done');
 					measure('void-ws:apply-path:messages', 'threads-done', 'messages-done');
-					console.log(`[perf][renderer] loadMessages done in ${(performance.now() - t0).toFixed(1)}ms`);
+					debugLog(`[perf][renderer] loadMessages done in ${(performance.now() - t0).toFixed(1)}ms`);
 				}
 			})();
 		},
@@ -1861,7 +1865,7 @@ function AppMainWorkspaceInner() {
 				// 把消息清空（侧栏 threadWorkspaceRoot 与 workspace 字符串略不一致时易误触发）。
 				if (workspace && normWorkspaceRootKey(r.path) === normWorkspaceRootKey(workspace)) {
 					if (import.meta.env.DEV) {
-						console.log('[perf] openWorkspaceByPath: skip apply (resolved path matches current workspace)');
+						debugLog('[perf] openWorkspaceByPath: skip apply (resolved path matches current workspace)');
 					}
 					return true;
 				}
@@ -1910,7 +1914,7 @@ function AppMainWorkspaceInner() {
 			return;
 		}
 		setEditorTerminalVisible((visible) => !visible);
-	}, [layoutMode, workspace]);
+	}, [layoutMode, workspace, setEditorTerminalVisible]);
 
 	/** 打开右侧栏指定视图 */
 	const openAgentRightSidebarView = useCallback((view: AgentRightSidebarView) => {
@@ -2391,7 +2395,7 @@ function AppMainWorkspaceInner() {
 		if (isPlanMdPath(filePath.trim())) {
 			setEditorPlanBuildModelId(defaultModel);
 		}
-	}, [filePath, defaultModel]);
+	}, [filePath, defaultModel, setEditorPlanBuildModelId]);
 
 	/** Plan 模式下自动在编辑器打开对应 plan 文件 */
 	useEffect(() => {
@@ -2428,7 +2432,7 @@ function AppMainWorkspaceInner() {
 		return () => {
 			cancelled = true;
 		};
-	}, [shell, currentId]);
+	}, [shell, currentId, setExecutedPlanKeys]);
 
 	/** 打开工作区技能文件（切到编辑器并打开 tab） */
 	const handleOpenWorkspaceSkillFile = useCallback(
@@ -2461,7 +2465,7 @@ function AppMainWorkspaceInner() {
 		} catch {
 			return false;
 		}
-	}, [shell]);
+	}, [shell, refreshWorkspaceDiskSkills]);
 
 	/** 会话内打开文件：agent 布局走侧栏预览，editor 布局走 tab */
 	const onAgentConversationOpenFile = useCallback(
@@ -2491,7 +2495,7 @@ function AppMainWorkspaceInner() {
 			}
 			await openFileInTab(rel, revealLine, revealEndLine);
 		},
-		[layoutMode, openAgentSidebarFilePreview, openFileInTab]
+		[layoutMode, openAgentSidebarFilePreview, openFileInTab, revertedChangeKeysRef, revertedFilesRef]
 	);
 
 	/** 接受文件预览中的单个 hunk */
@@ -2529,6 +2533,7 @@ function AppMainWorkspaceInner() {
 			dismissAgentChangedFile,
 			flashComposerAttachErr,
 			openAgentSidebarFilePreview,
+			setAgentFilePreviewBusyPatch,
 			shell,
 		]
 	);
@@ -2586,6 +2591,7 @@ function AppMainWorkspaceInner() {
 			markAgentConversationChangeReverted,
 			openAgentSidebarFilePreview,
 			refreshGit,
+			setAgentFilePreviewBusyPatch,
 			shell,
 			t,
 		]
@@ -2636,7 +2642,7 @@ function AppMainWorkspaceInner() {
 		} catch {
 			/* ignore */
 		}
-	}, []);
+	}, [monacoEditorRef]);
 
 	/** 当前会话选中的团队任务 id */
 	const teamSelectedTaskIdForCenter = getTeamSession(currentId)?.selectedTaskId ?? null;
@@ -2694,7 +2700,7 @@ function AppMainWorkspaceInner() {
 			}
 			return changed ? next : prev;
 		});
-	}, [gitChangedPaths, gitStatusOk]);
+	}, [gitChangedPaths, gitStatusOk, setEditorInlineDiffByPath]);
 
 	/** 当前会话的团队会话状态 */
 	const teamSession = useMemo(() => getTeamSession(currentId), [getTeamSession, currentId]);
@@ -2737,7 +2743,7 @@ function AppMainWorkspaceInner() {
 			return;
 		}
 		setEditorPlanBuildModelId((prev) => (prev.trim() ? prev : defaultModel));
-	}, [defaultModel, showEditorPlanDocumentInCenter]);
+	}, [defaultModel, showEditorPlanDocumentInCenter, setEditorPlanBuildModelId]);
 
 	/** 有 plan 侧栏内容时自动展开 plan 视图 */
 	useEffect(() => {
@@ -2776,20 +2782,20 @@ function AppMainWorkspaceInner() {
 		if (agentRightSidebarView === 'file' && !agentFilePreview?.relPath) {
 			setAgentRightSidebarView(hasAgentPlanSidebarContent ? 'plan' : 'git');
 		}
-	}, [agentFilePreview, agentRightSidebarView, hasAgentPlanSidebarContent, workspace]);
+	}, [agentFilePreview, agentRightSidebarView, hasAgentPlanSidebarContent, workspace, setAgentFilePreview]);
 	/** Monaco 单编辑器挂载回调 */
 	const onMonacoMount = useCallback((ed: MonacoEditorNS.IStandaloneCodeEditor) => {
 		monacoDiffChangeDisposableRef.current?.dispose();
 		monacoDiffChangeDisposableRef.current = null;
 		monacoEditorRef.current = ed;
-	}, []);
+	}, [monacoEditorRef]);
 
 	/** Monaco diff 编辑器挂载回调 */
 	const onMonacoDiffMount = useCallback((diffEditor: MonacoEditorNS.IStandaloneDiffEditor) => {
 		monacoDiffChangeDisposableRef.current?.dispose();
 		monacoDiffChangeDisposableRef.current = null;
 		monacoEditorRef.current = diffEditor.getModifiedEditor();
-	}, []);
+	}, [monacoEditorRef]);
 
 	/** 工作区符号搜索（快速打开 "@" 符号模式） */
 	const searchWorkspaceSymbolsFn = useCallback(
@@ -2877,7 +2883,7 @@ function AppMainWorkspaceInner() {
 		setActiveEditorTerminalId((cur) =>
 			cur && editorTerminalSessions.some((s) => s.id === cur) ? cur : editorTerminalSessions[0]!.id
 		);
-	}, [editorTerminalSessions]);
+	}, [editorTerminalSessions, setActiveEditorTerminalId]);
 
 	const {
 		zoomInUi,
@@ -3107,7 +3113,7 @@ function AppMainWorkspaceInner() {
 			});
 		});
 		return () => cancelAnimationFrame(id);
-	}, [editorValue, filePath]);
+	}, [editorValue, filePath, monacoEditorRef, pendingEditorHighlightRangeRef]);
 
 	/** 富输入框三槽位 ref 集合（hero/bottom/inline） */
 	const composerRichSurface = useMemo(
@@ -3123,7 +3129,7 @@ function AppMainWorkspaceInner() {
 	const getComposerSegmentsSetter = useCallback(
 		(slot: AtComposerSlot) =>
 			slot === 'inline' && resendIdxRef.current !== null ? setInlineResendSegments : setComposerSegments,
-		[setInlineResendSegments, setComposerSegments]
+		[setInlineResendSegments, setComposerSegments, resendIdxRef]
 	);
 	/** Plus 菜单技能列表（启用并按名称排序） */
 	const composerPlusSkills = useMemo(
@@ -3157,28 +3163,25 @@ function AppMainWorkspaceInner() {
 		t,
 		userCommands: mergedAgentCustomization.commands,
 	});
+	/** at/skill/slash 三个菜单控制器经本地 ref 供回调读取：hook 返回对象每轮 render 新建，直接入依赖会破坏回调引用稳定 */
+	const composerOverlayCtrlsRef = useRef({ atMention, skillInvoke, slashCommand });
+	composerOverlayCtrlsRef.current = { atMention, skillInvoke, slashCommand };
 	/** 富输入框焦点变化时同步三个弹出菜单（@/skill/slash 互斥） */
 	const syncComposerOverlays = useCallback(
 		(root: HTMLElement, slot: AtComposerSlot) => {
 			const slice = textBeforeCaretForAt(root);
 			const caret = slice.length;
 			if (getAtMentionRange(slice, caret)) {
-				skillInvoke.closeSkillMenu();
-				slashCommand.closeSlashMenu();
-				atMention.syncAtFromRich(root, slot);
+				composerOverlayCtrlsRef.current.skillInvoke.closeSkillMenu();
+				composerOverlayCtrlsRef.current.slashCommand.closeSlashMenu();
+				composerOverlayCtrlsRef.current.atMention.syncAtFromRich(root, slot);
 				return;
 			}
-			atMention.syncAtFromRich(root, slot);
-			skillInvoke.syncSkillFromRich(root, slot);
-			slashCommand.syncSlashFromRich(root, slot);
+			composerOverlayCtrlsRef.current.atMention.syncAtFromRich(root, slot);
+			composerOverlayCtrlsRef.current.skillInvoke.syncSkillFromRich(root, slot);
+			composerOverlayCtrlsRef.current.slashCommand.syncSlashFromRich(root, slot);
 		},
-		[
-			atMention.syncAtFromRich,
-			skillInvoke.closeSkillMenu,
-			skillInvoke.syncSkillFromRich,
-			slashCommand.closeSlashMenu,
-			slashCommand.syncSlashFromRich,
-		]
+		[]
 	);
 	closeAtMenuLatestRef.current = atMention.closeAtMenu;
 
@@ -3199,15 +3202,15 @@ function AppMainWorkspaceInner() {
 				return;
 			}
 			closeAtMenuLatestRef.current();
-			skillInvoke.closeSkillMenu();
-			slashCommand.closeSlashMenu();
+			composerOverlayCtrlsRef.current.skillInvoke.closeSkillMenu();
+			composerOverlayCtrlsRef.current.slashCommand.closeSlashMenu();
 			composerRichInlineRef.current?.blur();
 			setResendFromUserIndex(null);
 			setInlineResendSegments([]);
 		};
 		document.addEventListener('pointerdown', onDocPointerDown, true);
 		return () => document.removeEventListener('pointerdown', onDocPointerDown, true);
-	}, [resendFromUserIndex, skillInvoke.closeSkillMenu, slashCommand.closeSlashMenu]);
+	}, [resendFromUserIndex, setResendFromUserIndex, setInlineResendSegments]);
 
 	/** Git 提交/推送/建 PR 动作 */
 	const onCommit = useCallback(
@@ -3400,6 +3403,9 @@ function AppMainWorkspaceInner() {
 		resendFromUserIndex,
 		awaitingReply,
 		planQuestionRequestId,
+		planQuestionDismissedByThreadRef,
+		setPlanQuestion,
+		setPlanQuestionRequestId,
 	]);
 
 	const {
@@ -3509,13 +3515,16 @@ function AppMainWorkspaceInner() {
 	}, [composerMode, t]);
 
 	/** Plan 输入框 Shift+Tab 快捷新建 plan 会话 */
-	const onPlanNewIdea = (e: React.KeyboardEvent) => {
-		if (e.key === 'Tab' && e.shiftKey) {
-			e.preventDefault();
-			setComposerModePersist('plan');
-			void onNewThread();
-		}
-	};
+	const onPlanNewIdea = useCallback(
+		(e: React.KeyboardEvent) => {
+			if (e.key === 'Tab' && e.shiftKey) {
+				e.preventDefault();
+				setComposerModePersist('plan');
+				void onNewThread();
+			}
+		},
+		[setComposerModePersist, onNewThread]
+	);
 
 	const { onSelectTeamTask, onTeamPlanApprove, onTeamPlanReject } = useTeamSessionActions({
 		shell,
@@ -3568,7 +3577,7 @@ function AppMainWorkspaceInner() {
 			window.removeEventListener('resize', onResize);
 			unsubLayout?.();
 		};
-	}, []);
+	}, [setRailWidths, setEditorTerminalHeightPx]);
 
 	const {
 		beginResizeLeft,
@@ -3736,6 +3745,8 @@ function AppMainWorkspaceInner() {
 			mergedAgentCustomization.commands,
 			setPlanQuestion,
 			setPlanQuestionRequestId,
+			setResendFromUserIndex,
+			setInlineResendSegments,
 		]
 	);
 
@@ -4232,6 +4243,7 @@ function AppMainWorkspaceInner() {
 		layoutMode,
 		t,
 		hasConversation,
+		currentThreadTitle,
 		workspace,
 		workspaceBasename,
 		onPlanNewIdea,
@@ -4358,14 +4370,14 @@ function AppMainWorkspaceInner() {
 		appRenderCountRef.current = 0;
 		lastThreadIdRef.current = currentId;
 		threadSwitchTimeRef.current = Date.now();
-		console.log(`[perf] ===== Thread changed to ${currentId}, starting render counter =====`);
+		debugLog(`[perf] ===== Thread changed to ${currentId}, starting render counter =====`);
 	}
 	if (import.meta.env.DEV) {
 		appRenderStartRef.current = performance.now();
 		appRenderCountRef.current += 1;
 		const elapsed = Date.now() - threadSwitchTimeRef.current;
 		if (appRenderCountRef.current <= 5 || appRenderCountRef.current % 10 === 0) {
-			console.log(
+			debugLog(
 				`[perf] App render #${appRenderCountRef.current} at +${elapsed}ms for currentId=${currentId ?? 'null'} msgsThread=${messagesThreadId ?? 'null'}`
 			);
 		}
@@ -4382,7 +4394,7 @@ function AppMainWorkspaceInner() {
 			if (messagesThreadId) triggers.push(`thread=${messagesThreadId}`);
 			if (messages.length > 0) triggers.push(`msgs=${messages.length}`);
 			if (awaitingReply) triggers.push('awaiting');
-			console.log(
+			debugLog(
 				`[perf] App render completed in ${renderTime.toFixed(1)}ms, count=${appRenderCountRef.current}, triggers: ${triggers.join(', ') || 'none'}`
 			);
 		}
@@ -4446,7 +4458,6 @@ function AppMainWorkspaceInner() {
 			teamSettings,
 			setTeamSettings,
 			botIntegrations,
-			setBotIntegrations,
 			editorSettings,
 			setEditorSettings,
 			onPersistLanguage,
@@ -4462,6 +4473,8 @@ function AppMainWorkspaceInner() {
 			startSkillCreatorFlow,
 			handleOpenWorkspaceSkillFile,
 			handleDeleteWorkspaceSkillDisk,
+			onChangeBotIntegrations,
+			refreshWorkspaceDiskSkills,
 			colorMode,
 			onChangeColorMode,
 			effectiveScheme,

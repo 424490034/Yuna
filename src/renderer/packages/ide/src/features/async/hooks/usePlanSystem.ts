@@ -210,7 +210,7 @@ export function usePlanSystem(
 			}
 		}
 		return null;
-	}, [parsedPlan, streaming]);
+	}, [parsedPlan, streaming, messagesRef]);
 
 	const planToStructuredDraft = useCallback(
 		(plan: ParsedPlan) =>
@@ -266,7 +266,7 @@ export function usePlanSystem(
 				console.error('[plan:draftPersist]', error);
 			}
 		},
-		[shell, planFileRelPath, planFilePath, planToStructuredDraft]
+		[shell, planFileRelPath, planFilePath, planToStructuredDraft, currentIdRef]
 	);
 
 	const updatePlanDraft = useCallback(
@@ -332,7 +332,7 @@ export function usePlanSystem(
 		if (id && last) {
 			planQuestionDismissedByThreadRef.current.set(id, hashAgentAssistantContent(last.content));
 		}
-	}, []);
+	}, [currentIdRef, messagesRef]);
 
 	const planReviewPathKeyMemo = useMemo(
 		() => planExecutedKey(workspace, planFileRelPath, planFilePath),

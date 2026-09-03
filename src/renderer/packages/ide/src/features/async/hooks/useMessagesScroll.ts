@@ -377,6 +377,7 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			applyResolvedBottomScroll,
 			clearScrollToBottomButtonSuppression,
 			startProgrammaticBottomScrollGuard,
+			syncMessagesScrollState,
 		]
 	);
 

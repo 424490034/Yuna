@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef } from 'react';
 import type { AgentChatPanelProps } from '../components/panel/AgentChatPanel';
+import { debugLog } from '../utils/debugLog';
 
 type OpenAgentConversationFile = AgentChatPanelProps['onOpenAgentConversationFile'];
 
@@ -186,12 +187,12 @@ export function useAgentChatPanelProps({
 					if (p.c !== composerGroup) reasons.push('composer');
 					if (p.a !== actionGroup) reasons.push('action');
 					if (p.s !== stableGroup) reasons.push('stable');
-					console.log(
+					debugLog(
 						`[perf] useAgentChatPanelProps memo recomputed: messages=${messageGroup.persistedMessages.length}, thread=${messageGroup.messagesThreadId}` +
 							(reasons.length ? ` (groups: ${reasons.join(', ')})` : '')
 					);
 				} else {
-					console.log(
+					debugLog(
 						`[perf] useAgentChatPanelProps memo recomputed: messages=${messageGroup.persistedMessages.length}, thread=${messageGroup.messagesThreadId}`
 					);
 				}

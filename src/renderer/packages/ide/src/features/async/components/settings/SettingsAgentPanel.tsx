@@ -234,11 +234,15 @@ export function SettingsAgentPanel({
 	onRefreshDiskSkills,
 }: Props) {
 	const { t } = useI18n();
-	const v = { ...defaultAgentCustomization(), ...value };
+
+	// 合并默认值后的 Agent 配置，缓存避免每次渲染生成新对象
+	const v = useMemo(() => ({ ...defaultAgentCustomization(), ...value }), [value]);
 	const rules = v.rules ?? [];
 	const skills = v.skills ?? [];
 	const subagents = v.subagents ?? [];
-	const commands = v.commands ?? [];
+
+	// 缓存命令列表，避免空数组每次渲染重建导致下游 useMemo 依赖变化
+	const commands = useMemo(() => v.commands ?? [], [v]);
 	const autoReplyLanguageRule = useMemo(() => createAutoReplyLanguageRule(locale, locale), [locale]);
 
 	const [libraryFilter, setLibraryFilter] = useState<AgentLibraryFilter>('all');

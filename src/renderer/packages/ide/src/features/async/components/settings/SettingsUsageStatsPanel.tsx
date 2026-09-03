@@ -305,7 +305,8 @@ export function SettingsUsageStatsPanel({ shell, modelEntries, modelProviders }:
 		[shell, settingsUsage.dataDir, loadSettingsUsage, refresh]
 	);
 
-	const agentLineByDay = data?.ok ? data.agentLineByDay : {};
+	// 每日代码行数据，缓存避免失败分支每次渲染新建空对象
+	const agentLineByDay = useMemo(() => (data?.ok ? data.agentLineByDay : {}), [data]);
 
 	const heatCounts = useMemo(() => Object.values(agentLineByDay).map((b) => totalLines(b)), [agentLineByDay]);
 	const thresholds = useMemo(() => buildHeatThresholds(heatCounts), [heatCounts]);
@@ -405,7 +406,8 @@ export function SettingsUsageStatsPanel({ shell, modelEntries, modelProviders }:
 		};
 	}, [agentLineByDay, locale]);
 
-	const tokenEvents = data?.ok ? data.tokenEvents : [];
+	// Token 事件列表，缓存避免失败分支每次渲染新建空数组
+	const tokenEvents = useMemo(() => (data?.ok ? data.tokenEvents : []), [data]);
 	const { rangeStart, rangeEnd } = useMemo(() => {
 		const end = startOfLocalDay(new Date());
 		end.setHours(23, 59, 59, 999);

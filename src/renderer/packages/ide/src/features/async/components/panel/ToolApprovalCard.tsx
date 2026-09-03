@@ -26,7 +26,7 @@ export function ToolApprovalInlineCard({ payload, onAllow, onDeny, title, allowL
 		}
 		rootRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 		queueMicrotask(() => denyBtnRef.current?.focus());
-	}, [payload?.approvalId]);
+	}, [payload]);
 
 	useEffect(() => {
 		if (!payload) {
@@ -40,7 +40,7 @@ export function ToolApprovalInlineCard({ payload, onAllow, onDeny, title, allowL
 		};
 		window.addEventListener('keydown', onKey);
 		return () => window.removeEventListener('keydown', onKey);
-	}, [payload?.approvalId, onDeny]);
+	}, [payload, onDeny]);
 
 	if (!payload) {
 		return null;

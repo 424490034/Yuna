@@ -10,6 +10,7 @@ import {
 	threadListVersions,
 } from '../types/threadTypes';
 import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
+import { debugLog } from '../utils/debugLog';
 
 type Shell = NonNullable<Window['asyncShell']>;
 
@@ -166,7 +167,7 @@ export function useThreads(shell: Shell | undefined) {
 		};
 		if (!shouldApply()) {
 			if (t0 && typeof performance !== 'undefined') {
-				console.log(`[perf] refreshThreads: stale skipped after ${(performance.now() - t0).toFixed(1)}ms`);
+				debugLog(`[perf] refreshThreads: stale skipped after ${(performance.now() - t0).toFixed(1)}ms`);
 			}
 			return r.currentId;
 		}
@@ -179,7 +180,7 @@ export function useThreads(shell: Shell | undefined) {
 			setThreads((prev) => applyThreadRowsPreservingDetails(prev, lightRows))
 		);
 		if (t0 && typeof performance !== 'undefined') {
-			console.log(`[perf] refreshThreads: light ${(performance.now() - t0).toFixed(1)}ms`);
+			debugLog(`[perf] refreshThreads: light ${(performance.now() - t0).toFixed(1)}ms`);
 		}
 		void (async () => {
 			const tDetails = typeof performance !== 'undefined' ? performance.now() : 0;
@@ -193,7 +194,7 @@ export function useThreads(shell: Shell | undefined) {
 				};
 				if (!shouldApply()) {
 					if (tDetails && typeof performance !== 'undefined') {
-						console.log(
+						debugLog(
 							`[perf] refreshThreads: detail stale skipped after ${(performance.now() - tDetails).toFixed(1)}ms`
 						);
 					}
@@ -204,7 +205,7 @@ export function useThreads(shell: Shell | undefined) {
 					setThreads((prev) => mergeThreadDetailRows(prev, detailRows))
 				);
 				if (tDetails && typeof performance !== 'undefined') {
-					console.log(
+					debugLog(
 						`[perf] refreshThreads: details ${(performance.now() - tDetails).toFixed(1)}ms rows=${detailRows.length}`
 					);
 				}
@@ -232,7 +233,7 @@ export function useThreads(shell: Shell | undefined) {
 				workspaces?: Array<{ requestedPath: string; resolvedPath: string | null; threads: ThreadInfo[] }>;
 			};
 			if (t0 && typeof performance !== 'undefined') {
-				console.log(`[perf] refreshAgentSidebarThreads: ${(performance.now() - t0).toFixed(1)}ms`);
+				debugLog(`[perf] refreshAgentSidebarThreads: ${(performance.now() - t0).toFixed(1)}ms`);
 			}
 			if (gen !== sidebarFetchGenRef.current) {
 				return;
@@ -282,12 +283,12 @@ export function useThreads(shell: Shell | undefined) {
 						};
 						const tIpcEnd = dev && typeof performance !== 'undefined' ? performance.now() : 0;
 						if (dev && tIpcStart) {
-							console.log(`[perf] loadMessages: ipc=${(tIpcEnd - tIpcStart).toFixed(1)}ms`);
+							debugLog(`[perf] loadMessages: ipc=${(tIpcEnd - tIpcStart).toFixed(1)}ms`);
 						}
 						if (r.ok && r.messages) {
 							if (currentIdRef.current !== id) {
 								if (dev) {
-									console.log(
+									debugLog(
 										`[perf] loadMessages: stale ignored (wanted ${id}, currentId=${currentIdRef.current})`
 									);
 								}
@@ -300,7 +301,7 @@ export function useThreads(shell: Shell | undefined) {
 										approxContentChars += m.content.length;
 									}
 								}
-								console.log(
+								debugLog(
 									`[perf] loadMessages: payload messages=${r.messages.length}, approxContentChars=${approxContentChars}`
 								);
 							}
@@ -328,13 +329,13 @@ export function useThreads(shell: Shell | undefined) {
 							if (dev && typeof performance !== 'undefined') {
 								const ipcEnd = tIpcEnd;
 								queueMicrotask(() => {
-									console.log(
+									debugLog(
 										`[perf] loadMessages: microtask Δ=${(performance.now() - ipcEnd).toFixed(1)}ms after ipc (before paint)`
 									);
 								});
 								requestAnimationFrame(() => {
 									requestAnimationFrame(() => {
-										console.log(
+										debugLog(
 											`[perf] loadMessages: toPaint Δ=${(performance.now() - ipcEnd).toFixed(1)}ms after ipc (≈after frame)`
 										);
 									});

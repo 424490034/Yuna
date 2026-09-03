@@ -29,8 +29,12 @@ function RequestUserInputForm({ request, onSubmit, compact = false, submitLabel,
 	const [submitting, setSubmitting] = useState(false);
 	const customInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
+	/** 以 ref 捕获最新 request：effect 仅随 requestId 变化重置草稿，避免 request 引用每次刷新重建导致用户草稿被清空 */
+	const requestRef = useRef(request);
+	requestRef.current = request;
+
 	useEffect(() => {
-		setDrafts(buildInitialDrafts(request));
+		setDrafts(buildInitialDrafts(requestRef.current));
 		customInputRefs.current = {};
 	}, [request.requestId]);
 

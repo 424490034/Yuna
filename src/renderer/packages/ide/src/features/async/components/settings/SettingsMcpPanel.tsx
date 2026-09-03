@@ -3,7 +3,7 @@
  * 对标 Cursor 的 MCP 配置界面
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { formatMcpCommandPreview, serializeMcpArgs, serializeMcpKeyValueEntries } from '../../utils/mcpFormUtils';
 import { SettingsMcpJsonEditor } from './SettingsMcpJsonEditor';
@@ -173,7 +173,15 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 	const [envEntries, setEnvEntries] = useState<DraftKeyValueEntry[]>(() => createDraftKeyValueEntries(config.env));
 	const [headerEntries, setHeaderEntries] = useState<DraftKeyValueEntry[]>(() => createDraftKeyValueEntries(config.headers));
 
+	// 记录当前草稿对应的服务器 id，用于判断是否切换了服务器
+	const loadedConfigIdRef = useRef(config.id);
+
 	useEffect(() => {
+		// 仅在切换到不同服务器时重置草稿，避免同一条目字段更新（编辑中）触发重置
+		if (loadedConfigIdRef.current === config.id) {
+			return;
+		}
+		loadedConfigIdRef.current = config.id;
 		setArgEntries(createDraftArgEntries(config.args));
 		const nextEnvEntries = createDraftKeyValueEntries(config.env);
 		const nextHeaderEntries = createDraftKeyValueEntries(config.headers);
@@ -181,7 +189,7 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 		setHeaderEntries(nextHeaderEntries);
 		setShowEnv(nextEnvEntries.length > 0);
 		setShowHeaders(nextHeaderEntries.length > 0);
-	}, [config.id]);
+	}, [config.id, config.args, config.env, config.headers]);
 
 	const commitArgs = useCallback(
 		(nextEntries: DraftArgEntry[]) => {
@@ -950,7 +958,7 @@ export function SettingsMcpPanel({
 	// Auto-refresh statuses on mount
 	useEffect(() => {
 		onRefreshStatuses();
-	}, []);
+	}, [onRefreshStatuses]);
 
 	useEffect(() => {
 		if (!shell) {

@@ -1,4 +1,5 @@
 import { writeLocal } from '../../utils/localStore';
+import { debugLog } from '../../utils/debugLog';
 import type { Dispatch, SetStateAction } from 'react';
 import { hideBootSplash } from '../../utils/bootSplash';
 import { normalizeAppearanceSettings, type AppAppearanceSettings } from '../../utils/appearanceSettings';
@@ -91,7 +92,7 @@ export async function runDesktopShellInit(ctx: DesktopShellInitContext): Promise
 
 	try {
 	const _t0 = performance.now();
-	const _lap = (label: string) => console.log(`[renderer-init] ${label}: +${Math.round(performance.now() - _t0)}ms`);
+	const _lap = (label: string) => debugLog(`[renderer-init] ${label}: +${Math.round(performance.now() - _t0)}ms`);
 
 	const isBlankWindow =
 		typeof window !== 'undefined' &&

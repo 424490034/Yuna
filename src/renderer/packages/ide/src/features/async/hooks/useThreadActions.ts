@@ -9,6 +9,7 @@ import {
 	type SetStateAction,
 } from 'react';
 import { clearPersistedAgentFileChanges } from '../utils/agentFileChangesPersist';
+import { debugLog } from '../utils/debugLog';
 import { voidShellDebugLog } from '../utils/tabCloseDebug';
 import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
 import { snapshotInflightStoreIntoDraft, type OffThreadStreamDraft } from '../utils/streamInflightSnapshot';
@@ -160,7 +161,6 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 		threadNavigation,
 		setThreadNavigation,
 		skipThreadNavigationRecordRef,
-		messagesRef,
 		messagesThreadIdRef,
 		setCurrentId,
 		setMessages,
@@ -306,7 +306,7 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 			const dev = import.meta.env.DEV;
 			const t0 = dev ? performance.now() : 0;
 			if (dev) {
-				console.log(`[perf] onSelectThread called: id=${id}`);
+				debugLog(`[perf] onSelectThread called: id=${id}`);
 			}
 			setEditorThreadHistoryOpen(false);
 			if (!shell) {
@@ -321,7 +321,7 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 			}
 			const tSelectIpcStart = dev ? performance.now() : 0;
 			if (dev) {
-				console.log(`[perf] onSelectThread: pre-select Δ=${(tSelectIpcStart - t0).toFixed(1)}ms`);
+				debugLog(`[perf] onSelectThread: pre-select Δ=${(tSelectIpcStart - t0).toFixed(1)}ms`);
 			}
 			snapshotInflightStoreIntoDraft({
 				leavingThreadId: currentIdRef.current,
@@ -333,14 +333,14 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 			if (!alreadyCurrentThread) {
 				await shell.invoke('threads:select', id);
 			} else if (dev) {
-				console.log(`[perf] onSelectThread: skip threads:select (renderer already currentId=${id})`);
+				debugLog(`[perf] onSelectThread: skip threads:select (renderer already currentId=${id})`);
 			}
 			const tAfterSelectIpc = dev ? performance.now() : 0;
 			if (dev) {
 				if (alreadyCurrentThread) {
-					console.log(`[perf] onSelectThread: threads:select skipped`);
+					debugLog(`[perf] onSelectThread: threads:select skipped`);
 				} else {
-					console.log(
+					debugLog(
 						`[perf] onSelectThread: threads:select ipc=${(tAfterSelectIpc - tSelectIpcStart).toFixed(1)}ms`
 					);
 				}
@@ -354,7 +354,7 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 			);
 
 			if (dev) {
-				console.log(`[perf] onSelectThread: setting states for ${id}`);
+				debugLog(`[perf] onSelectThread: setting states for ${id}`);
 			}
 			setCurrentId(id);
 
@@ -396,18 +396,18 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 			}
 			const tAfterResetStates = dev ? performance.now() : 0;
 			if (dev) {
-				console.log(
+				debugLog(
 					`[perf] onSelectThread: resetStates sync=${(tAfterResetStates - tAfterSelectIpc).toFixed(1)}ms after select-ipc`
 				);
 			}
 
 			if (skipReloadSameThread) {
 				if (dev) {
-					console.log(`[perf] onSelectThread: skip loadMessages (already showing thread ${id})`);
+					debugLog(`[perf] onSelectThread: skip loadMessages (already showing thread ${id})`);
 				}
 			} else {
 				if (dev) {
-					console.log(`[perf] onSelectThread: calling loadMessages for ${id}`);
+					debugLog(`[perf] onSelectThread: calling loadMessages for ${id}`);
 				}
 				await loadMessages(id, onMessagesLoaded);
 			}
@@ -415,13 +415,13 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 
 			if (dev) {
 				const tAfterLoad = performance.now();
-				console.log(
+				debugLog(
 					`[perf] onSelectThread: after loadMessages await Δ=${(tAfterLoad - tAfterResetStates).toFixed(1)}ms (from post-reset)`
 				);
-				console.log(`[perf] onSelectThread: completed for ${id} in ${(tAfterLoad - t0).toFixed(1)}ms total`);
+				debugLog(`[perf] onSelectThread: completed for ${id} in ${(tAfterLoad - t0).toFixed(1)}ms total`);
 				requestAnimationFrame(() => {
 					requestAnimationFrame(() => {
-						console.log(
+						debugLog(
 							`[perf] onSelectThread: toPaint Δ=${(performance.now() - t0).toFixed(1)}ms from handler start (≈after frame)`
 						);
 					});
@@ -441,7 +441,6 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 			currentIdRef,
 			ipcInFlightChatThreadIdRef,
 			offThreadStreamDraftsRef,
-			messagesRef,
 			messagesThreadIdRef,
 			setEditorThreadHistoryOpen,
 			setCurrentId,

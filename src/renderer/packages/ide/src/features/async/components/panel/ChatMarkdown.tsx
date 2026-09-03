@@ -34,6 +34,7 @@ import { useI18n } from '../../i18n';
 import { useTypewriter } from '../../hooks/useTypewriter';
 import type { TurnTokenUsage } from '../../types/ipcTypes';
 import { liveBlocksToAssistantSegments, type LiveAgentBlocksState } from '../../utils/liveAgentBlocks';
+import { debugLog } from '../../utils/debugLog';
 
 type ThinkingSegment = Extract<AssistantSegment, { type: 'thinking' }>;
 type RenderUnit =
@@ -455,8 +456,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 			if (import.meta.env.DEV) {
 				const elapsed = performance.now() - t0;
 				if (elapsed > 8) {
-					// eslint-disable-next-line no-console
-					console.log(
+					debugLog(
 						`[ChatMarkdown] parsedSegments (live blocks): ${elapsed.toFixed(1)}ms, blocks=${liveAgentBlocksState.blocks.length}, segs=${result.length}`
 					);
 				}
@@ -467,14 +467,13 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		if (import.meta.env.DEV) {
 			const elapsed = performance.now() - t0;
 			if (elapsed > 8) {
-				// eslint-disable-next-line no-console
-				console.log(
+				debugLog(
 					`[ChatMarkdown] parsedSegments: ${elapsed.toFixed(1)}ms, contentLen=${content.length}, segs=${result.length}`
 				);
 			}
 		}
 		return result;
-	}, [agentMarkdown, useLiveBlockRender, liveAgentBlocksState, parseInput, t, planUi]);
+	}, [agentMarkdown, useLiveBlockRender, liveAgentBlocksState, parseInput, t, planUi, content.length]);
 
 	const renderSegments = useMemo(() => {
 		if (!agentMarkdown) {

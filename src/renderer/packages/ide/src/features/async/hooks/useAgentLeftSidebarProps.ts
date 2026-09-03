@@ -1,4 +1,4 @@
-﻿import { useCallback, useMemo, type Dispatch, type MutableRefObject, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { useCallback, useMemo, type Dispatch, type MutableRefObject, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import type { SettingsNavId } from '../types/settingsNav';
 import type { TFunction } from '../i18n';
 import type { ThreadInfo } from '../types/threadTypes';
@@ -35,43 +35,43 @@ export function useAgentLeftSidebarProps(p: UseAgentLeftSidebarPropsParams): Age
 			p.setEditingWorkspaceNameDraft(value);
 			p.workspaceNameDraftRef.current = value;
 		},
-		[p.setEditingWorkspaceNameDraft, p.workspaceNameDraftRef]
+		[p]
 	);
 
 	const openWorkspacePicker = useCallback(() => {
 		p.setWorkspacePickerOpen(true);
-	}, [p.setWorkspacePickerOpen]);
+	}, [p]);
 
 	const openPluginSettings = useCallback(() => {
 		p.openSettingsPage('plugins');
-	}, [p.openSettingsPage]);
+	}, [p]);
 
 	const openGeneralSettings = useCallback(() => {
 		p.openSettingsPage('general');
-	}, [p.openSettingsPage]);
+	}, [p]);
 
 	const openSkillsSettings = useCallback(() => {
 		p.openSettingsPage('rules');
-	}, [p.openSettingsPage]);
+	}, [p]);
 
 	const openUniversalTerminal = useCallback(() => {
 		p.openUniversalTerminal();
-	}, [p.openUniversalTerminal]);
+	}, [p]);
 
 	const onNewThread = useCallback(() => {
 		void p.onNewThread();
-	}, [p.onNewThread]);
+	}, [p]);
 
 	const onNewThreadForWorkspace = useCallback(
 		(path: string) => {
 			void p.onNewThreadForWorkspace(path);
 		},
-		[p.onNewThreadForWorkspace]
+		[p]
 	);
 
 	const openQuickOpen = useCallback(() => {
 		p.openQuickOpen();
-	}, [p.openQuickOpen]);
+	}, [p]);
 
 	return useMemo(
 		() => ({

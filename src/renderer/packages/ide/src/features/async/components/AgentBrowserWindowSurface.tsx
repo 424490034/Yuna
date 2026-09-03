@@ -1,4 +1,5 @@
 import { readLocal, writeLocal } from '../utils/localStore';
+import { debugLog } from '../utils/debugLog';
 import { buildBrowserFingerprintStealthScript } from '../utils/browserFingerprintStealth';
 import { getBrowserHookScript } from '../utils/browserHookScript';
 import { fingerprintSettingsToInjectPatch } from '../utils/browserFingerprintNormalize';
@@ -1072,7 +1073,7 @@ const BrowserTabView = memo(
 			node.removeEventListener('page-title-updated', handleTitleUpdated);
 			node.removeEventListener('did-fail-load', handleFailLoad);
 		};
-	}, [partition, onLoading, onNavigate, onTitle, onFailLoad]);
+	}, [partition, onLoading, onNavigate, onTitle, onFailLoad, t]);
 
 	useEffect(() => {
 		if (!hookEnabled) {
@@ -1199,7 +1200,7 @@ const BrowserTabView = memo(
 		style: webviewSize
 			? { width: `${webviewSize.width}px`, height: `${webviewSize.height}px` }
 			: { width: '100%', height: '100%' },
-		onLoad: () => console.log('[BrowserTab] webview onLoad event fired'),
+		onLoad: () => debugLog('[BrowserTab] webview onLoad event fired'),
 		allowpopups: 'true',  // Electron webview 期望字符串而非布尔
 	};
 	return <webview {...webviewProps} />;
@@ -2889,6 +2890,34 @@ const AgentRightSidebarBrowserPanel = memo(function AgentRightSidebarBrowserPane
 		}
 	}, [captureExportBusy, captureRequestTotal, loadBrowserCaptureExportRequests, selectedCaptureRequestIds, shell, t]);
 
+	const refreshBrowserCaptureAnalyses = useCallback(async () => {
+		if (!shell) {
+			return;
+		}
+		try {
+			const payload = (await shell.invoke('browserCapture:analysisList')) as {
+				ok?: boolean;
+				entries?: unknown[];
+			};
+			if (payload?.ok && Array.isArray(payload.entries)) {
+				setCaptureRecentAnalyses(
+					payload.entries
+						.filter((row): row is Record<string, unknown> => Boolean(row && typeof row === 'object'))
+						.map((row): BrowserCaptureAnalysisRecordUi => ({
+							id: String(row.id ?? ''),
+							threadId: String(row.threadId ?? ''),
+							mode: typeof row.mode === 'string' ? row.mode : 'auto',
+							title: typeof row.title === 'string' ? row.title : 'Capture analysis',
+							sourceUrl: typeof row.sourceUrl === 'string' ? row.sourceUrl : '',
+							createdAt: Number(row.createdAt) || 0,
+						}))
+				);
+			}
+		} catch {
+			/* ignore */
+		}
+	}, [shell]);
+
 	const analyzeBrowserCapture = useCallback(
 		async (mode: 'auto' | 'api-reverse' | 'security-audit' | 'performance' | 'crypto-reverse') => {
 			if (!shell || captureAnalyzeBusy) {
@@ -2924,36 +2953,8 @@ const AgentRightSidebarBrowserPanel = memo(function AgentRightSidebarBrowserPane
 				setCaptureAnalyzeBusy(false);
 			}
 		},
-		[captureAnalyzeBusy, selectedCaptureRequestIds, shell, t]
+		[captureAnalyzeBusy, refreshBrowserCaptureAnalyses, selectedCaptureRequestIds, shell, t]
 	);
-
-	const refreshBrowserCaptureAnalyses = useCallback(async () => {
-		if (!shell) {
-			return;
-		}
-		try {
-			const payload = (await shell.invoke('browserCapture:analysisList')) as {
-				ok?: boolean;
-				entries?: unknown[];
-			};
-			if (payload?.ok && Array.isArray(payload.entries)) {
-				setCaptureRecentAnalyses(
-					payload.entries
-						.filter((row): row is Record<string, unknown> => Boolean(row && typeof row === 'object'))
-						.map((row): BrowserCaptureAnalysisRecordUi => ({
-							id: String(row.id ?? ''),
-							threadId: String(row.threadId ?? ''),
-							mode: typeof row.mode === 'string' ? row.mode : 'auto',
-							title: typeof row.title === 'string' ? row.title : 'Capture analysis',
-							sourceUrl: typeof row.sourceUrl === 'string' ? row.sourceUrl : '',
-							createdAt: Number(row.createdAt) || 0,
-						}))
-				);
-			}
-		} catch {
-			/* ignore */
-		}
-	}, [shell]);
 
 	useEffect(() => {
 		void refreshBrowserCaptureAnalyses();
@@ -3651,11 +3652,12 @@ const AgentRightSidebarBrowserPanel = memo(function AgentRightSidebarBrowserPane
 		: t('app.tabBrowser');
 	const headerUrl = activeTab?.currentUrl ?? '';
 	const userAgentProp = browserConfig.userAgent.trim() || undefined;
-	const fingerprintPayloadKey = useMemo(() => JSON.stringify(browserConfig.fingerprint), [browserConfig.fingerprint]);
+	// 指纹配置来自 state（引用仅在设置变更时更新），直接作为依赖；
+	// 脚本为纯字符串构建，重复计算无副作用
 	const fingerprintScript = useMemo(() => {
 		const patch = fingerprintSettingsToInjectPatch(browserConfig.fingerprint);
 		return buildBrowserFingerprintStealthScript(patch);
-	}, [fingerprintPayloadKey]);
+	}, [browserConfig.fingerprint]);
 	const captureRequestCount = captureState?.requestCount ?? 0;
 	const capturePendingCount = captureState?.pendingRequestCount ?? 0;
 	const captureTotalCount = captureRequestCount + capturePendingCount;

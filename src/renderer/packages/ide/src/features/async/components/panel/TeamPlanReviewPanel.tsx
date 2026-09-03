@@ -41,6 +41,9 @@ export function TeamPlanReviewPanel({
 				? t('team.plan.decisionRejected')
 				: '';
 
+	/** 是否存在 preflight 摘要（驱动高度变化回调的依赖项） */
+	const hasPreflightSummary = Boolean(proposal.preflightSummary?.trim());
+
 	useLayoutEffect(() => {
 		onHeightMayChange?.();
 	}, [
@@ -54,7 +57,7 @@ export function TeamPlanReviewPanel({
 		proposal.awaitingApproval,
 		proposal.decision,
 		proposal.tasks.length,
-		Boolean(proposal.preflightSummary?.trim()),
+		hasPreflightSummary,
 	]);
 
 	return (

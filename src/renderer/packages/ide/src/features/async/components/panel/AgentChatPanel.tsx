@@ -67,6 +67,7 @@ import type { TFunction } from '../../i18n';
 import { isChatAssistantErrorLine } from '../../i18n';
 import { type AgentPendingPatch, type TurnTokenUsage } from '../../types/ipcTypes';
 import { extractTodosFromLiveBlocks } from '../../utils/liveAgentBlocks';
+import { debugLog } from '../../utils/debugLog';
 import { IconArrowDown, IconChevron, IconDoc } from '../common/icons';
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
 import { type ChatMessage } from '../../types/threadTypes';
@@ -500,7 +501,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		);
 	}, [agentSession, onSelectAgentSession, resendFromUserIndex, t]);
 	if (import.meta.env.DEV) {
-		console.log(`[perf] AgentChatPanel render: thread=${messagesThreadId}, messages=${displayMessages.length}, hasConv=${hasConversation}`);
+		debugLog(`[perf] AgentChatPanel render: thread=${messagesThreadId}, messages=${displayMessages.length}, hasConv=${hasConversation}`);
 	}
 	const { gitStatusOk } = useAppShellGitMeta();
 	const { gitChangedPaths: _gitChangedPaths, diffPreviews: _diffPreviews } = useAppShellGitFiles();
@@ -895,6 +896,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		conversationRenderKey,
 		getRowHeightForBudget,
 		trackGapPx,
+		messagesViewportRef,
 	]);
 
 	/** 测量行高；若轨道仍低于高度预算则继续往上扩大切片（粘底时用 scrollHeight 差补偿） */
@@ -962,6 +964,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		conversationRenderKey,
 		getRowHeightForBudget,
 		trackGapPx,
+		messagesViewportRef,
+		messagesTrackRef,
 	]);
 
 	useLayoutEffect(() => {
@@ -979,7 +983,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		if (delta !== 0) {
 			viewport.scrollTop += delta;
 		}
-	}, [messageStartIndex, displayMessages.length]);
+	}, [messageStartIndex, displayMessages.length, messagesViewportRef]);
 
 	useLayoutEffect(() => {
 		if (
@@ -1271,6 +1275,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	}, [
 		hasConversation,
 		composerMode,
+		teamSession,
 		conversationRenderKey,
 		teamConversationTimeline?.entries,
 		shouldRenderCurrentTeamLeaderRow,
@@ -1594,7 +1599,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		if (import.meta.env.DEV) {
 			const elapsed = performance.now() - t0;
 			if (elapsed > 12) {
-				console.log(
+				debugLog(
 					`[perf] renderChatMessageList: ${elapsed.toFixed(1)}ms, slice=${rows.length}/${displayMessages.length}, awaiting=${awaitingReply}`
 				);
 			}

@@ -160,10 +160,13 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 		};
 	}, []);
 
-	const builtinExperts = builtinCatalog?.experts ?? [];
+	// 内置专家目录列表，缓存避免空数组每次渲染重建
+	const builtinExperts = useMemo(() => builtinCatalog?.experts ?? [], [builtinCatalog]);
 	const builtinLeader = builtinExperts.find((expert) => expert.roleType === 'team_lead') ?? null;
 	const builtinGlobalModelId = value.builtinGlobalModelId?.trim() ?? '';
-	const builtinExpertModelOverrides = value.builtinExpertModelOverrides ?? {};
+
+	// 内置专家模型覆盖表，缓存避免空对象每次渲染重建
+	const builtinExpertModelOverrides = useMemo(() => value.builtinExpertModelOverrides ?? {}, [value]);
 	const activeRoles = teamSource === 'builtin' ? builtinExperts : customRoleList;
 
 	const modelOptions = useMemo(

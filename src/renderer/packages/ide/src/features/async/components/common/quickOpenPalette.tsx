@@ -431,7 +431,7 @@ export function QuickOpenPalette({
 				onClose();
 			}
 		},
-		[onClose, onOpenSettings, onOpenWorkspaceFolder, onOpenWorkspacePicker, onFocusSearchSidebar, openFileWithParsedLine, parsed]
+		[onClose, onOpenFile, onOpenSettings, onOpenWorkspaceFolder, onOpenWorkspacePicker, onFocusSearchSidebar, openFileWithParsedLine, parsed]
 	);
 
 	const onKeyDown = (e: React.KeyboardEvent) => {

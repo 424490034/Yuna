@@ -26,7 +26,8 @@ function templateToJsonSnippet(template: McpServerTemplate): string {
 
 export function SettingsMcpJsonEditor({ servers, onChangeServers, templates }: SettingsMcpJsonEditorProps) {
 	const { t } = useI18n();
-	const initialJson = useMemo(() => exportMcpServersToJson(servers), []);
+	// 从 servers 导出的初始 JSON 文本
+	const initialJson = useMemo(() => exportMcpServersToJson(servers), [servers]);
 	const [jsonText, setJsonText] = useState(initialJson);
 	const [error, setError] = useState<string | null>(null);
 

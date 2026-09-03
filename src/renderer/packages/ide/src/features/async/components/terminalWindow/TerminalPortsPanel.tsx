@@ -13,7 +13,8 @@ type Props = {
 };
 
 export const TerminalPortsPanel = memo(function TerminalPortsPanel({ t, profile, onClose, onCopy, onOpenSettings }: Props) {
-	const forwards = profile.sshForwardedPorts ?? [];
+	// 逻辑表达式每次渲染都会产生新数组引用，用 useMemo 固定引用，避免下游 effect 反复重跑
+	const forwards = useMemo(() => profile.sshForwardedPorts ?? [], [profile.sshForwardedPorts]);
 	const [statusById, setStatusById] = useState<Record<string, PortCheckStatus>>({});
 
 	useEffect(() => {
