@@ -57,6 +57,25 @@ const appendMockChatMessage = (threadId: string, text: unknown): void => {
 let mockTermSessionSeq = 0;
 
 /**
+ * mock 单窗环境下用整页 search 导航模拟原版 surface 窗口打开
+ * surface 标志为一次性 useState 读取，仅改 hash 不会生效，必须整页重载；URL 形状与原版主进程拼接一致（search 参数）
+ */
+const navigateToSurfaceUrl = (params: Record<string, string>): void => {
+  try {
+    const url = new URL(window.location.href);
+    for (const [key, value] of Object.entries(params)) {
+      url.searchParams.set(key, value);
+    }
+    if (!url.hash) {
+      url.hash = '#/async';
+    }
+    window.location.href = url.href;
+  } catch {
+    /* ignore */
+  }
+};
+
+/**
  * invoke 分发实现
  * @param channel IPC 通道名
  * @param args 参数列表
@@ -197,13 +216,30 @@ const invokeHandler = async (
     // info 终端窗口（独立终端 surface + 编辑器终端共享）
     case channel === 'app:windowGetState':
       return { ok: true, maximized: false };
-    case channel === 'terminalWindow:open':
-      // info 浏览器模式：转 hash 导航到终端窗口 surface
-      try {
-        window.location.hash = '#/async?terminalWindow=1';
-      } catch {
-        /* ignore */
-      }
+    case channel === 'terminalWindow:open': {
+      // info mock 单窗环境：整页导航模拟原版独立终端窗口（透传 startPage，URL 形状与原版一致）
+      const options = args[0] as { startPage?: boolean } | undefined;
+      navigateToSurfaceUrl({
+        blank: '1',
+        surface: 'agent',
+        terminalWindow: '1',
+        ...(options?.startPage ? { startPage: '1' } : {}),
+      });
+      return { ok: true };
+    }
+    case channel === 'app:openOrFocusWindowSurface': {
+      // info mock 单窗环境：整页导航模拟打开/聚焦布局 surface 窗口（原版不带 blank）
+      const surface = args[0] === 'editor' ? 'editor' : 'agent';
+      navigateToSurfaceUrl({ surface });
+      return { ok: true };
+    }
+    case channel === 'app:newWindow':
+      // info mock 单窗环境：整页导航模拟新窗口
+      navigateToSurfaceUrl({ blank: '1', surface: 'agent' });
+      return { ok: true };
+    case channel === 'app:newEditorWindow':
+      // info mock 单窗环境：整页导航模拟新编辑器窗口
+      navigateToSurfaceUrl({ blank: '1', surface: 'editor' });
       return { ok: true };
     case channel === 'term:listBuiltinProfiles':
       return { ok: true, profiles: getBuiltinTerminalProfiles() };
@@ -238,6 +274,14 @@ const invokeHandler = async (
       return { ok: true };
 
     // info 浏览器窗口（独立浏览器 surface）
+    case channel === 'browser:openWindow':
+      // info mock 单窗环境：整页导航模拟原版独立浏览器窗口
+      navigateToSurfaceUrl({
+        blank: '1',
+        surface: 'browser',
+        browserWindow: '1',
+      });
+      return { ok: true };
     case channel === 'browser:getConfig':
       return {
         ok: true,
@@ -247,8 +291,22 @@ const invokeHandler = async (
       };
     case channel === 'browserCapture:getState':
       return { ok: true, state: null };
+    case channel === 'app:windowClose': {
+      // info mock 单窗环境：关闭 surface = 清除 surface 参数整页返回主工作区（原版为关闭子窗口回到宿主）
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('blank');
+        url.searchParams.delete('surface');
+        url.searchParams.delete('terminalWindow');
+        url.searchParams.delete('browserWindow');
+        url.searchParams.delete('startPage');
+        window.location.href = url.href;
+      } catch {
+        /* ignore */
+      }
+      return { ok: true };
+    }
     case channel === 'app:requestOpenSettings':
-    case channel === 'app:windowClose':
     case channel === 'shell:openExternalUrl':
     case channel === 'composer:appendDraft':
     case channel === 'browser:commandResult':
