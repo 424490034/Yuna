@@ -66,8 +66,7 @@ export type UseWorkspaceExplorerActionsParams = {
 /**
  * `WorkspaceExplorer` 的右键 / 双击动作集合（openInBrowser / 复制路径 / rename / delete / addToChat 等）。
  *
- * 行为与原 App.tsx 中 230 行的 `workspaceExplorerActions` useMemo 完全一致；
- * 仅当 shell + workspace 都存在时返回非空对象，否则返回 null（与原版语义相同）。
+ * 仅当 shell + workspace 都存在时返回非空对象，否则返回 null。
  */
 export function useWorkspaceExplorerActions(
 	params: UseWorkspaceExplorerActionsParams

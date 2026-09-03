@@ -31,7 +31,7 @@ export default function App() {
             </ConfigProvider>
           }
         >
-          {/* Async 全屏独立路由：Async 是完整应用 UI，不套 IdeLayout 外壳（保证与原版 1:1） */}
+          {/* Async 全屏独立路由：Async 是完整应用 UI，不套 IdeLayout 外壳 */}
           {getMenuRoutes(Menus.filter((menu) => menu.path === MenusPath.Async))}
           <Route element={<IdeLayout />}>
             {getMenuRoutes(Menus.filter((menu) => menu.path !== MenusPath.Async))}

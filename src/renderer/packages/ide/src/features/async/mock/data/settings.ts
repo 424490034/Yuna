@@ -1,6 +1,6 @@
-/** mock 数据 — 应用设置（形状对齐 Async main-src/settingsStore.ts 的 ShellSettings） */
+/** mock 数据 — 应用设置（形状对齐应用 ShellSettings 结构） */
 
-/** mock 用户模型提供商（models.providers 返回值，对齐演示图的通用模型列表） */
+/** mock 用户模型提供商（models.providers 返回值，通用模型提供商列表） */
 export const mockModelProviders = [
   { id: 'provider-deepseek', displayName: 'DeepSeek', paradigm: 'openai-compatible', baseURL: 'https://api.deepseek.com' },
   { id: 'provider-poe', displayName: 'Poe', paradigm: 'openai-compatible', baseURL: 'https://api.poe.com' },
@@ -13,7 +13,7 @@ export const mockSettings = {
   language: 'zh-CN',
   /** 窗口布局等纯界面状态 */
   ui: {
-    /** 配色模式：对齐 Async 桌面演示图的深色体验 */
+    /** 配色模式：默认深色体验 */
     colorMode: 'dark',
     /** 主题预设：Async 默认 */
     themePresetId: 'async',

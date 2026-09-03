@@ -364,7 +364,7 @@ function AppTerminalWindowSurface({ startPage }: { startPage: boolean }) {
 	/** 主题上下文（独立窗口加载时同步 settings 中的语言/配色） */
 	const { setColorMode, setAppearanceSettings } = useAppShellChromeTheme();
 
-	// info 对齐 Async 原版 AppTerminalWindow：独立窗口加载时从 settings 拉取语言与配色
+	// info 独立窗口加载时从 settings 拉取语言与配色，保持界面主题一致
 	useEffect(() => {
 		if (!shell) {
 			return;
@@ -408,7 +408,7 @@ function AppBrowserWindowSurface() {
 	/** 主题上下文（独立窗口加载时同步 settings 中的语言/配色） */
 	const { setColorMode, setAppearanceSettings } = useAppShellChromeTheme();
 
-	// info 对齐 Async 原版 AppBrowserWindow：独立窗口加载时从 settings 拉取语言与配色
+	// info 独立窗口加载时从 settings 拉取语言与配色，保持界面主题一致
 	useEffect(() => {
 		if (!shell) {
 			return;
