@@ -12,7 +12,9 @@ import {
 
 // info 紧凑卡入参
 interface GroupCompactCardProps {
+  // info 当前项目集数据
   group: ProjectGroupListItem;
+  // info 点击打开详情回调
   onOpen: (group: ProjectGroupListItem) => void;
 }
 

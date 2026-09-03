@@ -122,7 +122,7 @@ export const RoundButton = styled(Button)<{ $danger?: boolean }>`
   height: 44px;
   border-radius: 50%;
   background: ${(props) => (props.$danger ? Color.Error : Color.Primary)} !important;
-  color: #ffffff !important;
+  color: ${Color.White} !important;
   border: none !important;
   box-shadow: none !important;
 `;

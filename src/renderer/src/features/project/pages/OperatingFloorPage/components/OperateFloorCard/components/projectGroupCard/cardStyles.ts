@@ -1,4 +1,4 @@
-// info 项目集 Dropbox 风格视图样式（卡片/列表行/紧凑卡/详情面板/切换器）
+// info 项目集视图样式（卡片/列表行/紧凑卡/徽标/菜单）
 import styled from 'styled-components';
 import { Button } from 'antd';
 import { Color } from '../../../../../../../../styles/Color';
@@ -107,7 +107,7 @@ export const TypeIconChip = styled.span<{ $bg: string }>`
   padding: 0 4px;
   border-radius: 6px;
   background: ${(props) => props.$bg};
-  color: #ffffff;
+  color: ${Color.White};
   font-size: ${FontSize.XSmall};
   font-weight: ${FontWeight.Medium};
   display: inline-flex;
