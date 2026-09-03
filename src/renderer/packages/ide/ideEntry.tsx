@@ -8,6 +8,19 @@ import { createRoot } from 'react-dom/client';
 import App from './src/App';
 import { setupIdeAxios } from './src/config/setupAxios';
 
+// info Async 前端全局样式（与 Async main.tsx 引入清单一致）：字体 + 主题 tokens/深浅/mac-codex + 动效 + 终端窗口 + 组件样式层
+import '@fontsource/inter/400.css';
+import '@fontsource/inter/500.css';
+import '@fontsource/inter/600.css';
+import '@fontsource/inter/700.css';
+import './src/features/async/styles/index.css';
+import './src/features/async/styles/tokens.css';
+import './src/features/async/styles/theme-dark.css';
+import './src/features/async/styles/theme-light.css';
+import './src/features/async/styles/motion.css';
+import './src/features/async/styles/mac-codex.css';
+import './src/features/async/styles/terminal-window.css';
+
 // info 初始化 axios 全局配置（nodeServer /api 基址 + 拦截器）
 setupIdeAxios();
 

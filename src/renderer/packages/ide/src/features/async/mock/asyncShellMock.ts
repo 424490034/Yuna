@@ -45,6 +45,9 @@ const appendMockChatMessage = (threadId: string, text: unknown): void => {
   messageStore.set(threadId, entry);
 };
 
+/** mock 终端会话自增序号 */
+let mockTermSessionSeq = 0;
+
 /**
  * invoke 分发实现
  * @param channel IPC 通道名
@@ -61,8 +64,6 @@ const invokeHandler = async (channel: string, ...args: unknown[]): Promise<unkno
       return { userData: '/mock/user-data', temp: '/mock/temp' };
     case channel === 'app:getVersion':
       return { version: '0.0.0-mock' };
-    case channel === 'app:windowGetState':
-      return 'normal';
 
     // info 设置
     case channel === 'settings:get':
@@ -178,7 +179,40 @@ const invokeHandler = async (channel: string, ...args: unknown[]): Promise<unkno
     case channel === 'theme:applyChrome':
       return { ok: true };
 
-    // info 兜底：未知 channel 静默返回空，避免组件崩溃
+    // info 终端窗口（独立终端 surface + 编辑器终端共享）
+    case channel === 'app:windowGetState':
+      return { ok: true, maximized: false };
+    case channel === 'terminalWindow:open':
+      // info 浏览器模式：转 hash 导航到终端窗口 surface
+      try {
+        window.location.hash = '#/async?terminalWindow=1';
+      } catch {
+        /* ignore */
+      }
+      return { ok: true };
+    case channel === 'term:listBuiltinProfiles':
+      return { ok: true, profiles: [] };
+    case channel === 'term:sessionList':
+      return { ok: true, sessions: [] };
+    case channel === 'term:sessionCreate': {
+      mockTermSessionSeq += 1;
+      const id = `mock-term-${mockTermSessionSeq}`;
+      return {
+        ok: true,
+        session: { id, title: `终端 ${mockTermSessionSeq}`, cwd: '/mock', shell: 'mock', cols: 80, rows: 24, alive: true },
+      };
+    }
+    case channel === 'term:sessionSubscribe':
+      return { ok: false };
+    case channel === 'term:sessionWrite':
+    case channel === 'term:sessionResize':
+    case channel === 'term:sessionKill':
+    case channel === 'term:sessionUnsubscribe':
+      return { ok: true };
+    case channel === 'clipboard:readText':
+      return '';
+    case channel === 'clipboard:writeText':
+      return { ok: true };
     default:
       // eslint-disable-next-line no-console
       console.warn(`[asyncShellMock] 未实现的 channel: ${channel}`);

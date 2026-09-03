@@ -25,6 +25,7 @@ import { AppProvider } from './shell/AppContext';
 import { ComposerActionsProvider } from './shell/ComposerActionsContext';
 import { displayThreadTitle } from './shell/threadRowUi';
 import { runDesktopShellInit } from './shell/desktopShellInit';
+import { TerminalWindowSurface } from './TerminalWindowSurface';
 import {
 	DEFAULT_SHELL_LAYOUT_MODE_KEY,
 	DEFAULT_SIDEBAR_LAYOUT_KEY,
@@ -263,6 +264,11 @@ export function AppMainWorkspace() {
 		readInitialWindowThemeSnapshot(window.location.search)
 	);
 
+	/** 独立终端窗口标志（hash 查询参数 terminalWindow=1，仅初始化一次） */
+	const [terminalWindowFlag] = useState<boolean>(() => readAsyncQueryFlag('terminalWindow'));
+	/** 终端窗口强制开始页标志（hash 查询参数 startPage=1，仅初始化一次） */
+	const [terminalStartPageFlag] = useState<boolean>(() => readAsyncQueryFlag('startPage'));
+
 	/** 终端设置持久化到主进程（供编辑器终端 / 终端窗口共享） */
 	useEffect(() => {
 		if (!shell) {
@@ -309,9 +315,40 @@ export function AppMainWorkspace() {
 			workspace={workspaceSlice}
 			settings={settingsSlice}
 		>
-			<AppMainWorkspaceInner />
+			{terminalWindowFlag ? (
+				<AppTerminalWindowSurface startPage={terminalStartPageFlag} />
+			) : (
+				<AppMainWorkspaceInner />
+			)}
 		</AppShellProviders>
 	);
+}
+
+/**
+ * 从 URL 查询参数读取布尔标志：同时兼容 search 段（Electron 独立窗口）与
+ * hash 段（HashRouter 场景 ide.html#/async?terminalWindow=1）
+ */
+function readAsyncQueryFlag(key: string): boolean {
+	try {
+		if (new URLSearchParams(window.location.search).get(key) === '1') {
+			return true;
+		}
+		const hash = window.location.hash || '';
+		const queryIdx = hash.indexOf('?');
+		if (queryIdx >= 0 && new URLSearchParams(hash.slice(queryIdx + 1)).get(key) === '1') {
+			return true;
+		}
+	} catch {
+		/* ignore */
+	}
+	return false;
+}
+
+/** 独立终端窗口 surface：复用 chrome slices 初始化，渲染 TerminalWindowSurface */
+function AppTerminalWindowSurface({ startPage }: { startPage: boolean }) {
+	/** 核心 chrome 上下文（shell/t/locale 等，已由 AppShellProviders 初始化） */
+	const { t } = useAppShellChromeCore();
+	return <TerminalWindowSurface t={t} forceStartPage={startPage} />;
 }
 
 /** 主工作区内部实现：通过窄 context 订阅 chrome 状态 */
