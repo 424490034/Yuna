@@ -16,6 +16,13 @@ import QueryProjectPackageFunc from '../../server/project/newBasicsInfo/queryPac
 import EditProjectQuickStartConfigFunc from '../../server/project/newBasicsInfo/editQuickStartConfig';
 import ProjectDetailFunc from '../../server/project/newBasicsInfo/detail';
 
+// info 项目集相关接口逻辑
+import ProjectGroupCreateFunc from '../../server/project/projectGroup/create';
+import ProjectGroupQueryFunc from '../../server/project/projectGroup/query';
+import ProjectGroupDetailFunc from '../../server/project/projectGroup/detail';
+import ProjectGroupEditFunc from '../../server/project/projectGroup/edit';
+import ProjectGroupDelFunc from '../../server/project/projectGroup/del';
+
 // info 项目管理相关git接口地址
 import ProjectGitCommitDiff from '../../server/project/newBasicsInfo/git/commitDiffQuery';
 import ProjectGitBasicsQuery from '../../server/project/newBasicsInfo/git/basicsQuery';
@@ -55,6 +62,12 @@ export default {
   [NodeIPCServerUrl.ProjectPackage]: QueryProjectPackageFunc,
   [NodeIPCServerUrl.EditProjectQuickStartConfig]:
     EditProjectQuickStartConfigFunc,
+  // info 项目集相关处理逻辑
+  [NodeIPCServerUrl.ProjectGroupCreate]: ProjectGroupCreateFunc,
+  [NodeIPCServerUrl.ProjectGroupQuery]: ProjectGroupQueryFunc,
+  [NodeIPCServerUrl.ProjectGroupDetail]: ProjectGroupDetailFunc,
+  [NodeIPCServerUrl.ProjectGroupEdit]: ProjectGroupEditFunc,
+  [NodeIPCServerUrl.ProjectGroupDel]: ProjectGroupDelFunc,
   // info 项目管理相关git接口地址
   [NodeIPCServerUrl.ProjectGitCommitDiffQuery]: ProjectGitCommitDiff,
   [NodeIPCServerUrl.ProjectGitBasicsQuery]: ProjectGitBasicsQuery,

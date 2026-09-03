@@ -286,6 +286,12 @@ export enum NodeIPCServerUrl {
   ProjectPackage = '/project/newBasicsInfo/queryPackage',
   EditProjectQuickStartConfig = '/project/newBasicsInfo/editQuickStartConfig',
   ProjectDetail = '/project/newBasicsInfo/detail',
+  // info 项目集相关接口地址
+  ProjectGroupCreate = '/project/group/create',
+  ProjectGroupQuery = '/project/group/query',
+  ProjectGroupDetail = '/project/group/detail',
+  ProjectGroupEdit = '/project/group/edit',
+  ProjectGroupDel = '/project/group/del',
   // info 项目管理相关git接口地址
   ProjectGitCommitDiffQuery = '/project/newBasicsInfo/git/commitDiffQuery',
   ProjectGitBasicsQuery = '/project/newBasicsInfo/git/basicsQuery',

@@ -180,8 +180,9 @@ async function findTargetPoint(call, selector) {
   let expr;
   if (colon !== -1) {
     // 便捷语法：按标签 + 文本（title/aria-label 兜底）匹配可点击元素
+    // 注意：':text ' 前缀长度为 6（含尾随空格），文本从 colon+6 开始
     const tag = selector.slice(0, colon) || 'button';
-    const text = selector.slice(colon + 7);
+    const text = selector.slice(colon + 6);
     expr = `(() => {
       const list = Array.from(document.querySelectorAll(${JSON.stringify(tag)})).filter((el) => {
         if (el.offsetParent === null) return false;

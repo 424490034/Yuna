@@ -5,6 +5,7 @@ import styled from 'styled-components';
 import { useSelector } from 'react-redux';
 import { AllReducers } from '../../../../../../reducers';
 import { ProjectListCard } from './components/projectListCard';
+import { ProjectGroupCard } from './components/projectGroupCard';
 import { ProjectInfo } from './components/projectInfo';
 
 export const OperateFloorCard = () => {
@@ -15,6 +16,7 @@ export const OperateFloorCard = () => {
   const Comp = useMemo(() => {
     return {
       [OperateFloorTabKeys.ProjectList]: <ProjectListCard />,
+      [OperateFloorTabKeys.ProjectGroup]: <ProjectGroupCard />,
       [OperateFloorTabKeys.ProjectInfo]: <ProjectInfo />,
     }[operateFloorTabKey];
   }, [operateFloorTabKey]);

@@ -18,6 +18,15 @@ import {
   LocalProjectInfo,
 } from '../../../../../main/utils/nodeServer/types/project/basicsTypes';
 import { CreateProjectRequest } from '../../../../../main/utils/nodeServer/types/project/createTypes';
+import {
+  CreateProjectGroupRequest,
+  EditProjectGroupRequest,
+  ProjectGroupDetailRequest,
+  ProjectGroupDetailResponse,
+  ProjectGroupDelRequest,
+  QueryProjectGroupRequest,
+  QueryProjectGroupResponse,
+} from '../../../../../main/utils/nodeServer/types/project/groupTypes';
 import { BasicsStatResponse } from '../../../../../main/utils/nodeServer/types/project/statistics';
 import { NodeIPCServerUrl } from '../../../consts/request';
 import { usePageRequest } from '../../../hooks/usePageRequest';
@@ -173,4 +182,62 @@ export const useProjectTop = () =>
     {
       manual: true,
     },
+  );
+
+// ====== 项目集 ======
+
+// info 分页查询项目集列表（含 memberCount/typeIcons 聚合）
+export const useProjectGroupList = (pageSize = 20) =>
+  usePageRequest<QueryProjectGroupResponse, QueryProjectGroupRequest>({
+    url: NodeIPCServerUrl.ProjectGroupQuery,
+    method: 'post',
+    data: {
+      page: 1,
+      pageSize,
+    },
+  });
+
+// info 查询项目集详情（成员含项目摘要）
+export const useProjectGroupDetail = (id: number) =>
+  useRequest<ProjectGroupDetailResponse, ProjectGroupDetailRequest>(
+    {
+      url: NodeIPCServerUrl.ProjectGroupDetail,
+      method: 'post',
+      data: {
+        id,
+      },
+    },
+    {
+      manual: !id,
+    },
+  );
+
+// info 创建项目集
+export const useCreateProjectGroup = () =>
+  useRequest<{ id: number }, CreateProjectGroupRequest>(
+    {
+      url: NodeIPCServerUrl.ProjectGroupCreate,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// info 编辑项目集（members 全量覆盖）
+export const useEditProjectGroup = () =>
+  useRequest<{ ok: boolean }, EditProjectGroupRequest>(
+    {
+      url: NodeIPCServerUrl.ProjectGroupEdit,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// info 删除项目集（仅解除绑定）
+export const useDelProjectGroup = () =>
+  useRequest<{ ok: boolean }, ProjectGroupDelRequest>(
+    {
+      url: NodeIPCServerUrl.ProjectGroupDel,
+      method: 'post',
+    },
+    { manual: true },
   );

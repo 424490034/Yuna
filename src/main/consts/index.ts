@@ -338,6 +338,10 @@ export enum StoreStorageKey {
   ProjectManageQuickStartStore = 'PROJECT_MANAGE_QUICK_START_STORE',
   // info 业务项目数据库 - 子表 => 项目前端项目专属表
   ProjectManageWebStore = 'PROJECT_MANAGE_WEB_STORE',
+  // info 业务项目数据库 - 子表 => 项目集主表
+  ProjectGroupStore = 'PROJECT_GROUP_STORE',
+  // info 业务项目数据库 - 子表 => 项目集成员关联表
+  ProjectGroupMemberStore = 'PROJECT_GROUP_MEMBER_STORE',
 
   // info 剪贴板历史数据库
   ClipboardHistoryStore = 'CLIPBOARD_HISTORY_STORE',
