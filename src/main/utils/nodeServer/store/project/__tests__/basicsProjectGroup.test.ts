@@ -400,3 +400,33 @@ describe('BasicsProjectGroup CRUD', () => {
     expect(groups[0].name).toBe('组A');
   });
 });
+
+// info setTop：置顶/取消置顶编排
+describe('setTop', () => {
+  beforeEach(() => {
+    resetTables();
+    resetProjects();
+  });
+
+  it('组不存在抛错', async () => {
+    await expect(BasicsProjectGroup.setTop(999, 1)).rejects.toThrow(
+      '项目集不存在: id=999',
+    );
+  });
+
+  it('置顶成功并更新 isTop 与 updateTime，可取消', async () => {
+    // info 建组（零成员）
+    const id = (await BasicsProjectGroup.add({
+      name: '置顶组',
+      members: [],
+    })) as number;
+    // info 置顶
+    await BasicsProjectGroup.setTop(id, 1);
+    const topped = groupTable.find((g) => g.id === id);
+    expect(topped?.isTop).toBe(1);
+    expect(topped?.updateTime).toBeTruthy();
+    // info 取消置顶
+    await BasicsProjectGroup.setTop(id, 0);
+    expect(groupTable.find((g) => g.id === id)?.isTop).toBe(0);
+  });
+});

@@ -26,6 +26,7 @@ import {
   ProjectGroupDelRequest,
   QueryProjectGroupRequest,
   QueryProjectGroupResponse,
+  TopProjectGroupRequest,
 } from '../../../../../main/utils/nodeServer/types/project/groupTypes';
 import { BasicsStatResponse } from '../../../../../main/utils/nodeServer/types/project/statistics';
 import { NodeIPCServerUrl } from '../../../consts/request';
@@ -237,6 +238,16 @@ export const useDelProjectGroup = () =>
   useRequest<{ ok: boolean }, ProjectGroupDelRequest>(
     {
       url: NodeIPCServerUrl.ProjectGroupDel,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// info 置顶/取消置顶项目集
+export const useTopProjectGroup = () =>
+  useRequest<{ ok: boolean }, TopProjectGroupRequest>(
+    {
+      url: NodeIPCServerUrl.ProjectGroupTop,
       method: 'post',
     },
     { manual: true },

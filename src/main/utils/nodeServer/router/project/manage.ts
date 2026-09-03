@@ -22,6 +22,7 @@ import ProjectGroupQueryFunc from '../../server/project/projectGroup/query';
 import ProjectGroupDetailFunc from '../../server/project/projectGroup/detail';
 import ProjectGroupEditFunc from '../../server/project/projectGroup/edit';
 import ProjectGroupDelFunc from '../../server/project/projectGroup/del';
+import ProjectGroupTopFunc from '../../server/project/projectGroup/top';
 
 // info 项目管理相关git接口地址
 import ProjectGitCommitDiff from '../../server/project/newBasicsInfo/git/commitDiffQuery';
@@ -68,6 +69,7 @@ export default {
   [NodeIPCServerUrl.ProjectGroupDetail]: ProjectGroupDetailFunc,
   [NodeIPCServerUrl.ProjectGroupEdit]: ProjectGroupEditFunc,
   [NodeIPCServerUrl.ProjectGroupDel]: ProjectGroupDelFunc,
+  [NodeIPCServerUrl.ProjectGroupTop]: ProjectGroupTopFunc,
   // info 项目管理相关git接口地址
   [NodeIPCServerUrl.ProjectGitCommitDiffQuery]: ProjectGitCommitDiff,
   [NodeIPCServerUrl.ProjectGitBasicsQuery]: ProjectGitBasicsQuery,

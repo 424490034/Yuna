@@ -8,6 +8,8 @@ const groupStoreData = {
   lastRemoveId: null as number | null,
   addResult: 1 as number,
   detailThrow: false as boolean,
+  lastTopReq: null as unknown,
+  topThrow: false as boolean,
 };
 
 // info 项目主表内存行（projectId 存在性校验）
@@ -49,6 +51,13 @@ jest.mock('../../../store/project/basicsProjectGroup', () => ({
         name: '组A',
         members: [],
       };
+    }),
+    setTop: jest.fn(async (id: number, isTop: number) => {
+      groupStoreData.lastTopReq = { id, isTop };
+      if (groupStoreData.topThrow) {
+        throw new Error(`项目集不存在: id=${id}`);
+      }
+      return true;
     }),
   },
 }));
@@ -94,6 +103,7 @@ import queryHandler from '../projectGroup/query';
 import detailHandler from '../projectGroup/detail';
 import editHandler from '../projectGroup/edit';
 import delHandler from '../projectGroup/del';
+import ProjectGroupTopFunc from '../projectGroup/top';
 import type {
   EditProjectGroupRequest,
   QueryProjectGroupRequest,
@@ -191,5 +201,40 @@ describe('projectGroup handlers', () => {
     );
     expect(res).toEqual({ ok: true });
     expect(groupStoreData.lastRemoveId).toBe(1);
+  });
+});
+
+// info top handler：置顶切换编排
+describe('top', () => {
+  it('正常透传 id 与 isTop', async () => {
+    const res = await ProjectGroupTopFunc({
+      requestBody: { body: { id: 3, isTop: 1 } },
+    } as never);
+    expect(res).toEqual({ ok: true });
+    expect(groupStoreData.lastTopReq).toEqual({ id: 3, isTop: 1 });
+  });
+
+  it('id 缺失抛错', async () => {
+    await expect(
+      ProjectGroupTopFunc({ requestBody: { body: {} } } as never),
+    ).rejects.toThrow('项目集 id 不能为空');
+  });
+
+  it('isTop 非 0/1 抛错', async () => {
+    await expect(
+      ProjectGroupTopFunc({
+        requestBody: { body: { id: 3, isTop: 2 } },
+      } as never),
+    ).rejects.toThrow('isTop 仅允许 0 或 1');
+  });
+
+  it('组不存在时透传 store 错误', async () => {
+    groupStoreData.topThrow = true;
+    await expect(
+      ProjectGroupTopFunc({
+        requestBody: { body: { id: 9, isTop: 1 } },
+      } as never),
+    ).rejects.toThrow('项目集不存在: id=9');
+    groupStoreData.topThrow = false;
   });
 });

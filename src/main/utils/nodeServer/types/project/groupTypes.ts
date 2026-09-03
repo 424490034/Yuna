@@ -84,3 +84,9 @@ export type ProjectGroupDetailMember = GroupMemberModel & {
 export type ProjectGroupDetailResponse = ProjectGroupModel & {
   members: ProjectGroupDetailMember[];
 };
+
+// info 置顶切换请求（独立接口，避免 edit 全量覆盖误清成员）
+export type TopProjectGroupRequest = {
+  id: number;
+  isTop: 0 | 1;
+};

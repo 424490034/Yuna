@@ -204,6 +204,25 @@ class BasicsProjectGroupClass extends BasicsModel {
     return true;
   }
 
+  // info 置顶/取消置顶（组不存在抛错）
+  async setTop(id: number, isTop: number): Promise<boolean> {
+    // info 组必须存在
+    const exist = await this.getSqlById<ProjectGroupModel>({
+      name: GROUP_TABLE,
+      id,
+    });
+    if (!exist) {
+      throw new Error(`项目集不存在: id=${id}`);
+    }
+    // info 更新置顶标记与编辑时间
+    await this.updateSql({
+      name: GROUP_TABLE,
+      data: { isTop, updateTime: +new Date() },
+      id,
+    });
+    return true;
+  }
+
   // info 分页查询：主表分页 + 批量聚合 memberCount/typeIcons（避免 N+1）
   async query(req: QueryProjectGroupRequest): Promise<QueryProjectGroupResponse> {
     // info 分页参数缺省

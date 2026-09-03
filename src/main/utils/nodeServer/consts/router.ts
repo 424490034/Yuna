@@ -292,6 +292,7 @@ export enum NodeIPCServerUrl {
   ProjectGroupDetail = '/project/group/detail',
   ProjectGroupEdit = '/project/group/edit',
   ProjectGroupDel = '/project/group/del',
+  ProjectGroupTop = '/project/group/top',
   // info 项目管理相关git接口地址
   ProjectGitCommitDiffQuery = '/project/newBasicsInfo/git/commitDiffQuery',
   ProjectGitBasicsQuery = '/project/newBasicsInfo/git/basicsQuery',
