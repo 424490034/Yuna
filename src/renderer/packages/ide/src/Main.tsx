@@ -19,5 +19,8 @@ export const Main = () => {
 };
 
 const Wrapper = styled.div`
+  /* 铺满视口：为内部 height:100% 的布局壳（如 Async ref-shell）提供有效高度参照 */
+  height: 100%;
+
   ${() => getAllColorRegister()}
 `;
