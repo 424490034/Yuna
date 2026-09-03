@@ -304,6 +304,14 @@ export default defineConfig({
         entryFileNames: '[name].js',
         chunkFileNames: 'chunks/[name]-[hash].js',
         assetFileNames: 'assets/[name]-[hash][extname]',
+        // info Async 迁移重依赖分包，避免 ide 入口产物过大
+        manualChunks: {
+          monaco: ['monaco-editor'],
+          xterm: ['@xterm/xterm', '@xterm/addon-fit'],
+          markdown: ['react-markdown', 'remark-gfm'],
+          charts: ['recharts'],
+          shiki: ['shiki'],
+        },
       },
     },
     target: 'esnext',

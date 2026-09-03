@@ -1,0 +1,2 @@
+# Idea 项目级 guard 配置（构建/验证命令）
+build_command: pnpm run build

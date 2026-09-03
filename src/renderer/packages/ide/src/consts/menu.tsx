@@ -2,6 +2,7 @@
 import React, { ReactNode } from 'react';
 import { HomePage } from '../features/ide/pages/Home';
 import { EditorPage } from '../features/ide/pages/Editor';
+import { AsyncWorkspace } from '../features/async/AsyncWorkspace';
 
 /** 菜单项类型 */
 export type Menu = {
@@ -16,6 +17,7 @@ export type Menu = {
 export enum MenusPath {
   Home = '/home',
   Editor = '/editor',
+  Async = '/async',
 }
 
 /** 全局菜单路由 */
@@ -29,5 +31,10 @@ export const Menus: Menu[] = [
     title: '编辑器',
     path: MenusPath.Editor,
     page: <EditorPage />,
+  },
+  {
+    title: 'Async',
+    path: MenusPath.Async,
+    page: <AsyncWorkspace />,
   },
 ];

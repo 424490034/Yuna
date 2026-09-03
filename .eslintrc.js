@@ -76,5 +76,13 @@ module.exports = {
         project: null,
       },
     },
+    {
+      // info Async 前端迁移曾对 rules-of-hooks / no-explicit-any / no-unescaped-entities 做目录级过渡豁免，
+      // info 已于 async-core-shell verify 修复轮全部恢复并修复违规，本段保留说明，无生效规则
+      files: [
+        'src/renderer/packages/ide/src/features/async/**/*.{ts,tsx}',
+      ],
+      rules: {},
+    },
   ],
 }

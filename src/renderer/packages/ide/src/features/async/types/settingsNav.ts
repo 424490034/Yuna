@@ -1,0 +1,94 @@
+/** 设置页导航类型与常量（设置 UI 面板在后续 change 迁移，此处仅保留类型契约） */
+import type { UserModelEntry, UserLlmProvider } from '../utils/modelCatalog';
+import type { ProviderIdentitySettings } from '../utils/providerIdentitySettings';
+import type { AgentCustomization, TeamSettings } from '../types/agentSettingsTypes';
+import type { BotIntegrationConfig } from '../types/botSettingsTypes';
+import type { EditorSettings } from '../components/editor/EditorSettingsPanel';
+import type { AppColorMode, ThemeTransitionOrigin } from '../utils/colorMode';
+import type { McpServerConfig, McpServerStatus } from '../types/mcpTypes';
+import type { AppLocale } from '../i18n';
+import type { AppAppearanceSettings } from '../utils/appearanceSettings';
+
+/** 设置页导航 id */
+export type SettingsNavId =
+  | 'general'
+  | 'appearance'
+  | 'editor'
+  | 'plan'
+  | 'team'
+  | 'bots'
+  | 'agents'
+  | 'models'
+  | 'plugins'
+  | 'rules'
+  | 'tools'
+  | 'indexing'
+  | 'autoUpdate'
+  | 'browser';
+
+/** 与 `app:requestOpenSettings` 白名单及侧栏顺序对齐，供运行时校验导航 id */
+export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
+  'general',
+  'appearance',
+  'editor',
+  'models',
+  'plugins',
+  'agents',
+  'bots',
+  'rules',
+  'indexing',
+  'autoUpdate',
+  'browser',
+  'tools',
+  'plan',
+  'team',
+];
+
+/** 设置页属性（设置 UI 面板迁移前仅作为类型契约使用） */
+export type SettingsPageProps = {
+  onClose: () => void;
+  initialNav: SettingsNavId;
+  defaultModel: string;
+  modelProviders: UserLlmProvider[];
+  modelEntries: UserModelEntry[];
+  providerIdentity: ProviderIdentitySettings;
+  onChangeModelProviders: (providers: UserLlmProvider[]) => void;
+  onChangeModelEntries: (entries: UserModelEntry[]) => void;
+  onChangeProviderIdentity: (next: ProviderIdentitySettings) => void;
+  onPickDefaultModel: (id: string) => void;
+  agentCustomization: AgentCustomization;
+  onChangeAgentCustomization: (v: AgentCustomization) => void;
+  teamSettings: TeamSettings;
+  onChangeTeamSettings: (v: TeamSettings) => void;
+  botIntegrations: BotIntegrationConfig[];
+  onChangeBotIntegrations: (v: BotIntegrationConfig[]) => void;
+  /** 打开 Skill Creator：新建对话并发送引导消息 */
+  onOpenSkillCreator?: () => void | Promise<void>;
+  /** 在编辑器中打开工作区内的 SKILL.md（设置里磁盘技能卡片） */
+  onOpenWorkspaceSkillFile?: (relPath: string) => void | Promise<void>;
+  /** 删除磁盘上的技能目录（SKILL.md 相对路径）；成功返回 true */
+  onDeleteWorkspaceSkillDisk?: (skillMdRelPath: string) => Promise<boolean>;
+  /** 重新扫描磁盘技能（工作区 + 全局） */
+  onRefreshDiskSkills?: () => void;
+  editorSettings: EditorSettings;
+  onChangeEditorSettings: (v: EditorSettings) => void;
+  /** 语言切换后立即持久化（与关闭设置页时的全量保存配合） */
+  onPersistLanguage?: (locale: AppLocale) => void;
+  /** MCP 服务器配置 */
+  mcpServers: McpServerConfig[];
+  onChangeMcpServers: (servers: McpServerConfig[]) => void;
+  mcpStatuses: McpServerStatus[];
+  onRefreshMcpStatuses: () => void;
+  onStartMcpServer: (id: string) => void;
+  onStopMcpServer: (id: string) => void;
+  onRestartMcpServer: (id: string) => void;
+  shell: NonNullable<Window['asyncShell']> | null;
+  workspaceOpen: boolean;
+  colorMode: AppColorMode;
+  onChangeColorMode: (next: AppColorMode, origin?: ThemeTransitionOrigin) => void | Promise<void>;
+  /** 当前有效亮/暗，用于外观「恢复默认」与内置主题对齐 */
+  effectiveColorScheme: 'light' | 'dark';
+  appearanceSettings: AppAppearanceSettings;
+  onChangeAppearanceSettings: (next: AppAppearanceSettings) => void | Promise<void>;
+  showTransientToast?: (ok: boolean, text: string, durationMs?: number) => void;
+};
