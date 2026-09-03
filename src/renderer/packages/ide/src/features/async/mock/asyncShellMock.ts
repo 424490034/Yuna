@@ -57,8 +57,8 @@ const appendMockChatMessage = (threadId: string, text: unknown): void => {
 let mockTermSessionSeq = 0;
 
 /**
- * mock 单窗环境下用整页 search 导航模拟原版 surface 窗口打开
- * surface 标志为一次性 useState 读取，仅改 hash 不会生效，必须整页重载；URL 形状与原版主进程拼接一致（search 参数）
+ * mock 单窗环境下用整页 search 导航模拟 surface 窗口打开
+ * surface 标志为一次性 useState 读取，仅改 hash 不会生效，必须整页重载；URL 使用 search 参数承载
  */
 const navigateToSurfaceUrl = (params: Record<string, string>): void => {
   try {
@@ -217,7 +217,7 @@ const invokeHandler = async (
     case channel === 'app:windowGetState':
       return { ok: true, maximized: false };
     case channel === 'terminalWindow:open': {
-      // info mock 单窗环境：整页导航模拟原版独立终端窗口（透传 startPage，URL 形状与原版一致）
+      // info mock 单窗环境：整页导航模拟独立终端窗口（透传 startPage）
       const options = args[0] as { startPage?: boolean } | undefined;
       navigateToSurfaceUrl({
         blank: '1',
@@ -275,7 +275,7 @@ const invokeHandler = async (
 
     // info 浏览器窗口（独立浏览器 surface）
     case channel === 'browser:openWindow':
-      // info mock 单窗环境：整页导航模拟原版独立浏览器窗口
+      // info mock 单窗环境：整页导航模拟独立浏览器窗口
       navigateToSurfaceUrl({
         blank: '1',
         surface: 'browser',
@@ -292,7 +292,7 @@ const invokeHandler = async (
     case channel === 'browserCapture:getState':
       return { ok: true, state: null };
     case channel === 'app:windowClose': {
-      // info mock 单窗环境：关闭 surface = 清除 surface 参数整页返回主工作区（原版为关闭子窗口回到宿主）
+      // info mock 单窗环境：关闭 surface = 清除 surface 参数整页返回主工作区（对应关闭子窗口回到宿主）
       try {
         const url = new URL(window.location.href);
         url.searchParams.delete('blank');
