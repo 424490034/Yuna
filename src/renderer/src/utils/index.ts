@@ -3,21 +3,6 @@ import { dfApps } from './afApps';
 import { gene_name } from '../consts/apps';
 import { MenuDefState } from '../reducers/menu';
 
-export const strip = function (text: string, replace: string) {
-  let i = 0,
-    j = text.length - 1;
-  while (text[i] === replace) i++;
-  while (text[j] === replace) j--;
-  return text.slice(i, j + 1);
-};
-
-export const count = function (text: string, replace: string) {
-  let result = 0,
-    i = 0;
-  for (i; i < text.length; i++) if (text[i] == replace) result++;
-  return result;
-};
-
 export const dispatchAction = (event: React.SyntheticEvent<HTMLElement>) => {
   const target = event.currentTarget;
   const action = {

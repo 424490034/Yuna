@@ -1,4 +1,5 @@
-import { count, strip } from '.';
+// info 从零依赖模块导入字符串工具，避免经由桶（utils/index.ts）形成循环依赖
+import { count, strip } from './string';
 
 type ItemInfo = {
   icon: string;
