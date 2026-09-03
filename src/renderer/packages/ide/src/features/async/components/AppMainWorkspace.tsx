@@ -26,6 +26,7 @@ import { ComposerActionsProvider } from './shell/ComposerActionsContext';
 import { displayThreadTitle } from './shell/threadRowUi';
 import { runDesktopShellInit } from './shell/desktopShellInit';
 import { TerminalWindowSurface } from './TerminalWindowSurface';
+import { AgentBrowserWindowSurface } from './AgentBrowserWindowSurface';
 import {
 	DEFAULT_SHELL_LAYOUT_MODE_KEY,
 	DEFAULT_SIDEBAR_LAYOUT_KEY,
@@ -268,6 +269,8 @@ export function AppMainWorkspace() {
 	const [terminalWindowFlag] = useState<boolean>(() => readAsyncQueryFlag('terminalWindow'));
 	/** 终端窗口强制开始页标志（hash 查询参数 startPage=1，仅初始化一次） */
 	const [terminalStartPageFlag] = useState<boolean>(() => readAsyncQueryFlag('startPage'));
+	/** 独立浏览器窗口标志（hash 查询参数 browserWindow=1，仅初始化一次） */
+	const [browserWindowFlag] = useState<boolean>(() => readAsyncQueryFlag('browserWindow'));
 
 	/** 终端设置持久化到主进程（供编辑器终端 / 终端窗口共享） */
 	useEffect(() => {
@@ -317,6 +320,8 @@ export function AppMainWorkspace() {
 		>
 			{terminalWindowFlag ? (
 				<AppTerminalWindowSurface startPage={terminalStartPageFlag} />
+			) : browserWindowFlag ? (
+				<AppBrowserWindowSurface />
 			) : (
 				<AppMainWorkspaceInner />
 			)}
@@ -349,6 +354,11 @@ function AppTerminalWindowSurface({ startPage }: { startPage: boolean }) {
 	/** 核心 chrome 上下文（shell/t/locale 等，已由 AppShellProviders 初始化） */
 	const { t } = useAppShellChromeCore();
 	return <TerminalWindowSurface t={t} forceStartPage={startPage} />;
+}
+
+/** 独立浏览器窗口 surface：复用 chrome slices 初始化，渲染 AgentBrowserWindowSurface */
+function AppBrowserWindowSurface() {
+	return <AgentBrowserWindowSurface />;
 }
 
 /** 主工作区内部实现：通过窄 context 订阅 chrome 状态 */

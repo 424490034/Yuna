@@ -213,7 +213,31 @@ const invokeHandler = async (channel: string, ...args: unknown[]): Promise<unkno
       return '';
     case channel === 'clipboard:writeText':
       return { ok: true };
+
+    // info 浏览器窗口（独立浏览器 surface）
+    case channel === 'browser:getConfig':
+      return {
+        ok: true,
+        partition: 'async-agent-browser-mock',
+        config: {},
+        defaultUserAgent: 'Mozilla/5.0 (MockBrowser) AsyncAgentBrowser/0.1',
+      };
+    case channel === 'browserCapture:getState':
+      return { ok: true, state: null };
+    case channel === 'app:requestOpenSettings':
+    case channel === 'app:windowClose':
+    case channel === 'shell:openExternalUrl':
+    case channel === 'composer:appendDraft':
+    case channel === 'browser:commandResult':
+    case channel === 'browser:syncState':
+    case channel === 'browser:windowReady':
+    case channel === 'browser:clearData':
+      return { ok: true };
     default:
+      // info browserCapture:* 与其余 browser:* channel 统一兜底，避免 surface 崩溃
+      if (channel.startsWith('browserCapture:') || channel.startsWith('browser:')) {
+        return { ok: true };
+      }
       // eslint-disable-next-line no-console
       console.warn(`[asyncShellMock] 未实现的 channel: ${channel}`);
       return null;
