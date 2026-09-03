@@ -1,6 +1,6 @@
 /* eslint-disable no-console */
 import { Menu, Tray, BrowserWindow, app } from 'electron';
-import { prod_main } from '../../config/config';
+import { isDevelopment, prod_main } from '../../config/config';
 import { ElectronControlModel } from '../nodeServer/store/electron/control';
 import { ElectronControlKey } from '../nodeServer/types/electron/control';
 import {
@@ -25,7 +25,7 @@ import {
   closeRecorderFullScreenWin,
   openRecorderFullScreenWin,
 } from '../routerWin/recorderFullScreen/win';
-import { openIdeWin } from '../routerWin/ide/win';
+import { openIdeWin, openIdeWinForDebug } from '../routerWin/ide/win';
 
 let tray: Tray | null = null,
   globalMainWindow: BrowserWindow | null = null;
@@ -46,9 +46,10 @@ export const handleRegisterTray = async ({
   }
   globalMainWindow = mainWindow;
   // Windows 使用 ico 格式图标，其他平台使用 png 格式
-  const trayIconPath = process.platform === 'win32'
-    ? `${assetsPath}/icon.ico`
-    : `${assetsPath}/icon.png`;
+  const trayIconPath =
+    process.platform === 'win32'
+      ? `${assetsPath}/icon.ico`
+      : `${assetsPath}/icon.png`;
   tray = new Tray(trayIconPath);
   tray.on('click', () => {
     if (mainWindow.isVisible()) {
@@ -140,6 +141,17 @@ export const handleRegisterTray = async ({
             openIdeWin();
           },
         },
+        // info 开发环境专属：打开 IDE 窗口并自动附上 DevTools，便于调试
+        ...(isDevelopment
+          ? [
+              {
+                label: 'IDE 调试',
+                click: () => {
+                  openIdeWinForDebug();
+                },
+              },
+            ]
+          : []),
         {
           label: '录屏',
           click: () => {

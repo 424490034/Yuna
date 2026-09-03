@@ -117,6 +117,15 @@ function openIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
   return createIdeWin(params);
 }
 
+/** 打开 IDE 调试窗口（复用单例，打开后自动附上独立 DevTools 便于调试） */
+function openIdeWinForDebug(params?: IdeOpenWindowParams): BrowserWindow {
+  const ideWin = openIdeWin(params);
+  if (!ideWin.webContents.isDevToolsOpened()) {
+    ideWin.webContents.openDevTools({ mode: 'detach' });
+  }
+  return ideWin;
+}
+
 /** 获取当前调用方 IDE 窗口 */
 function getCurrentIdeWin(webContents: Electron.WebContents): BrowserWindow | null {
   const targetWindow = BrowserWindow.fromWebContents(webContents);
@@ -215,6 +224,7 @@ export {
   isCurrentIdeWinMaximized,
   minimizeCurrentIdeWin,
   openIdeWin,
+  openIdeWinForDebug,
   setCurrentIdeWinBounds,
   toggleMaximizeCurrentIdeWin,
 };

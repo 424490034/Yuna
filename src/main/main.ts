@@ -94,6 +94,7 @@ import { getFfmpegPath } from './utils/node/ffmpeg';
 import { processErrorListen } from './utils/logger';
 import { Aria2Application } from './utils/aria2/Aria2Application';
 import { initShotScreen } from './utils/routerWin/screenshot/win';
+import { openIdeWinForDebug } from './utils/routerWin/ide/win';
 import { ClipboardManager } from './utils/clipboard/ClipboardManager';
 import {
   flushQuickStartPending,
@@ -444,6 +445,14 @@ const createWindow = async () => {
     startExplorerCrashMonitor();
 
     refreshTrayRegister();
+
+    // info 开发环境自动启动 IDE 调试窗口（附带 DevTools），隐藏启动时除外
+    if (
+      isDevelopment &&
+      (process as unknown as NodeJS.Process).argv.indexOf('--openAsHidden') < 0
+    ) {
+      openIdeWinForDebug();
+    }
 
     if (!isDevelopment) initShotScreen();
 
