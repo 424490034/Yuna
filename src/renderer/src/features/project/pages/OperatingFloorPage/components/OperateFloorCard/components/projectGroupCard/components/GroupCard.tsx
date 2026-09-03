@@ -1,78 +1,102 @@
-﻿// info 项目集卡片组件（名称/描述/成员数/类型徽标 + hover 编辑删除操作）
+﻿// info 项目集网格卡片（Dropbox 风格：居中大图标 + 星标置顶 + ⋮ 菜单 + 底部统计与类型徽标）
 import React from 'react';
-import { EditOutlined, DeleteOutlined, AppstoreOutlined } from '@ant-design/icons';
+import { Dropdown } from 'antd';
 import {
-  CardActions,
-  CardBottomRow,
-  CardTopRow,
-  GroupCardWrapper,
-  GroupDesc,
-  GroupIconBlock,
-  GroupName,
-  MemberCountText,
-  TypeBadge,
-} from '../styles';
+  AppstoreOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  EllipsisOutlined,
+  StarFilled,
+  StarOutlined,
+} from '@ant-design/icons';
 import type { ProjectGroupListItem } from '../../../../../../../../../../../main/utils/nodeServer/types/project/groupTypes';
+import { TypeIconBadges } from './TypeIconBadges';
+import {
+  CardBottomRow,
+  CardDivider,
+  CardIconBlock,
+  CardName,
+  CardTopRow,
+  CardWrapper,
+  CountText,
+  MenuTrigger,
+  StarButton,
+} from '../cardStyles';
 
 // info 卡片入参
 interface GroupCardProps {
   // info 项目集数据
   group: ProjectGroupListItem;
-  // info 编辑回调
-  onEdit: (group: ProjectGroupListItem) => void;
-  // info 删除回调
-  onDelete: (group: ProjectGroupListItem) => void;
-  // info 点击卡片（打开详情）
+  // info 该组置顶请求进行中
+  topLoading: boolean;
+  // info 打开详情
   onOpen: (group: ProjectGroupListItem) => void;
+  // info 编辑
+  onEdit: (group: ProjectGroupListItem) => void;
+  // info 删除
+  onDelete: (group: ProjectGroupListItem) => void;
+  // info 切换置顶
+  onToggleTop: (group: ProjectGroupListItem) => void;
 }
 
-/** 项目集卡片 */
-export const GroupCard = ({ group, onEdit, onDelete, onOpen }: GroupCardProps) => {
-  // info 阻止卡片点击的操作回调包装
-  const stopPropagation = (e: React.MouseEvent) => e.stopPropagation();
+// info 项目集网格卡片
+export const GroupCard = ({
+  group,
+  topLoading,
+  onOpen,
+  onEdit,
+  onDelete,
+  onToggleTop,
+}: GroupCardProps) => {
+  // info 阻止卡片点击冒泡
+  const stop = (e: React.MouseEvent) => e.stopPropagation();
+  // info ⋮ 菜单（编辑/删除）
+  const menu = {
+    items: [
+      { key: 'edit', icon: <EditOutlined />, label: '编辑' },
+      { key: 'delete', icon: <DeleteOutlined />, label: '删除', danger: true },
+    ],
+    onClick: ({ key }: { key: string }) => {
+      if (key === 'edit') onEdit(group);
+      if (key === 'delete') onDelete(group);
+    },
+  };
 
   return (
-    <GroupCardWrapper onClick={() => onOpen(group)}>
-      {/* 顶部：图标 + hover 操作 */}
+    <CardWrapper onClick={() => onOpen(group)}>
+      {/* 顶部：星标 + 菜单 */}
       <CardTopRow>
-        <GroupIconBlock>
-          <AppstoreOutlined />
-        </GroupIconBlock>
-        <CardActions className="group-card-actions">
-          {/* 编辑 */}
-          <span
-            className="action-item"
-            onClick={(e) => {
-              stopPropagation(e);
-              onEdit(group);
-            }}
-          >
-            <EditOutlined />
-          </span>
-          {/* 删除 */}
-          <span
-            className="action-item"
-            onClick={(e) => {
-              stopPropagation(e);
-              onDelete(group);
-            }}
-          >
-            <DeleteOutlined />
-          </span>
-        </CardActions>
+        <StarButton
+          $active={!!group.isTop}
+          title={group.isTop ? '取消置顶' : '置顶'}
+          loading={topLoading}
+          onClick={(e) => {
+            stop(e);
+            onToggleTop(group);
+          }}
+        >
+          {group.isTop ? <StarFilled /> : <StarOutlined />}
+        </StarButton>
+        <Dropdown menu={menu} trigger={['click']}>
+          <MenuTrigger onClick={stop}>
+            <EllipsisOutlined />
+          </MenuTrigger>
+        </Dropdown>
       </CardTopRow>
-      {/* 中部：名称 + 描述 */}
-      <GroupName title={group.name}>{group.name}</GroupName>
-      <GroupDesc>{group.description || '暂无描述'}</GroupDesc>
-      {/* 底部：类型徽标 + 成员数 */}
+      {/* 居中大图标 */}
+      <CardIconBlock>
+        <AppstoreOutlined />
+      </CardIconBlock>
+      {/* 名称 */}
+      <CardName title={group.name}>{group.name}</CardName>
+      <CardDivider />
+      {/* 底部：成员数 + 类型徽标 */}
       <CardBottomRow>
-        <div>
-          {group.typeIcons.map((type) => (
-            <TypeBadge key={type}>{type}</TypeBadge>
-          ))}
-        </div>
-        <MemberCountText>{group.memberCount} 个项目</MemberCountText>
+        <CountText>
+          {group.memberCount > 0 ? `${group.memberCount} 个项目` : '未绑定项目'}
+        </CountText>
+        <TypeIconBadges icons={group.typeIcons} />
       </CardBottomRow>
-    </GroupCardWrapper>
+    </CardWrapper>
   );
 };
