@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import type { TFunction } from '../../i18n';
 import type { TerminalPortForward, TerminalProfile } from './terminalSettings';
 

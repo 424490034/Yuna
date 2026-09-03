@@ -38,6 +38,7 @@ import {
 	IconArrowUpRight,
 } from './common/icons';
 import type { TFunction } from '../i18n';
+import type { AsyncShellWebviewElement } from '../types/asyncShell';
 import { useAppShellChromeCore } from './shell/appShellContexts';
 import { hideBootSplash } from '../utils/bootSplash';
 import {
@@ -1201,7 +1202,7 @@ const BrowserTabView = memo(
 			? { width: `${webviewSize.width}px`, height: `${webviewSize.height}px` }
 			: { width: '100%', height: '100%' },
 		onLoad: () => debugLog('[BrowserTab] webview onLoad event fired'),
-		allowpopups: 'true',  // Electron webview 期望字符串而非布尔
+		allowpopups: true,  // Electron webview 的 allowpopups 属性为布尔
 	};
 	return <webview {...webviewProps} />;
 },

@@ -11,6 +11,9 @@ import type {
   AIKKSafeEventChannel,
   EdgeWindowBounds,
   EdgeWindowApi,
+  IdeWindowApi,
+  IdeWindowBounds,
+  IdeOpenWindowParams,
   TerminalIntegrationWindowApi,
   ElectronStore,
 } from './preload';
@@ -200,6 +203,32 @@ export function injectBrowserMock(): void {
     },
     edge: mockEdge,
     terminalIntegration: mockTerminalIntegration,
+    ide: {
+      openWindow: async (_params?: IdeOpenWindowParams) => {
+        warn('ide.openWindow');
+      },
+      minimizeCurrentWindow: async () => {
+        warn('ide.minimizeCurrentWindow');
+      },
+      toggleMaximizeCurrentWindow: async () => {
+        warn('ide.toggleMaximizeCurrentWindow');
+        return false;
+      },
+      closeCurrentWindow: async () => {
+        warn('ide.closeCurrentWindow');
+      },
+      isCurrentWindowMaximized: async () => {
+        warn('ide.isCurrentWindowMaximized');
+        return false;
+      },
+      getCurrentWindowBounds: async (): Promise<IdeWindowBounds | null> => {
+        warn('ide.getCurrentWindowBounds');
+        return null;
+      },
+      setCurrentWindowBounds: async (_bounds: IdeWindowBounds) => {
+        warn('ide.setCurrentWindowBounds');
+      },
+    } satisfies IdeWindowApi,
     desktopApp: {
       openRecycleBin: () => {
         warn('desktopApp.openRecycleBin');
