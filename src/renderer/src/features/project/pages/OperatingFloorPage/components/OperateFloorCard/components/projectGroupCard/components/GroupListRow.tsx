@@ -10,6 +10,7 @@ import {
   StarOutlined,
 } from '@ant-design/icons';
 import type { ProjectGroupListItem } from '../../../../../../../../../../../main/utils/nodeServer/types/project/groupTypes';
+import { useWindowWrapperConfigContext } from '../../../../../../../../../providers/windowWrapperConfig';
 import { TypeIconBadges } from './TypeIconBadges';
 import {
   ListActions,
@@ -42,6 +43,8 @@ export const GroupListRow = ({
   onDelete,
   onToggleTop,
 }: GroupListRowProps) => {
+  // info 当前窗口容器 id（下拉弹层挂载点，避免被其他窗口遮挡）
+  const { containerId } = useWindowWrapperConfigContext();
   // info 阻止行点击冒泡
   const stop = (e: React.MouseEvent) => e.stopPropagation();
   // info ⋮ 菜单
@@ -88,7 +91,15 @@ export const GroupListRow = ({
         >
           {group.isTop ? <StarFilled /> : <StarOutlined />}
         </StarButton>
-        <Dropdown menu={menu} trigger={['click']}>
+        <Dropdown
+          menu={menu}
+          trigger={['click']}
+          getPopupContainer={() =>
+            containerId
+              ? (document.querySelector(`#${containerId}`) as HTMLElement)
+              : document.body
+          }
+        >
           <MenuTrigger onClick={stop}>
             <EllipsisOutlined />
           </MenuTrigger>

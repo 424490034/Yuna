@@ -11,8 +11,10 @@ interface TypeIconBadgesProps {
 
 // info 类型徽标组组件
 export const TypeIconBadges = ({ icons }: TypeIconBadgesProps) => {
-  // info 防御性去重（typeIcons 可能含重复值，避免 key 撞键）
-  const uniqueIcons = [...new Set(icons)];
+  // info 防御性过滤空值（详情接口 projectType 可能为空）后再去重（typeIcons 可能含重复值，避免 key 撞键）
+  const uniqueIcons = [
+    ...new Set(icons.filter((icon): icon is string => !!icon)),
+  ];
   // info 空集合：本应用默认图标徽标
   if (!uniqueIcons.length) {
     return (

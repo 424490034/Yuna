@@ -1,4 +1,4 @@
-﻿// info 项目集网格卡片（Dropbox 风格：居中大图标 + 星标置顶 + ⋮ 菜单 + 底部统计与类型徽标）
+// info 项目集网格卡片（Dropbox 风格：居中大图标 + 星标置顶 + ⋮ 菜单 + 底部统计与类型徽标）
 import React from 'react';
 import { Dropdown } from 'antd';
 import {
@@ -10,6 +10,7 @@ import {
   StarOutlined,
 } from '@ant-design/icons';
 import type { ProjectGroupListItem } from '../../../../../../../../../../../main/utils/nodeServer/types/project/groupTypes';
+import { useWindowWrapperConfigContext } from '../../../../../../../../../providers/windowWrapperConfig';
 import { TypeIconBadges } from './TypeIconBadges';
 import {
   CardBottomRow,
@@ -48,6 +49,8 @@ export const GroupCard = ({
   onDelete,
   onToggleTop,
 }: GroupCardProps) => {
+  // info 当前窗口容器 id（下拉弹层挂载点，避免被其他窗口遮挡）
+  const { containerId } = useWindowWrapperConfigContext();
   // info 阻止卡片点击冒泡
   const stop = (e: React.MouseEvent) => e.stopPropagation();
   // info ⋮ 菜单（编辑/删除）
@@ -77,7 +80,15 @@ export const GroupCard = ({
         >
           {group.isTop ? <StarFilled /> : <StarOutlined />}
         </StarButton>
-        <Dropdown menu={menu} trigger={['click']}>
+        <Dropdown
+          menu={menu}
+          trigger={['click']}
+          getPopupContainer={() =>
+            containerId
+              ? (document.querySelector(`#${containerId}`) as HTMLElement)
+              : document.body
+          }
+        >
           <MenuTrigger onClick={stop}>
             <EllipsisOutlined />
           </MenuTrigger>

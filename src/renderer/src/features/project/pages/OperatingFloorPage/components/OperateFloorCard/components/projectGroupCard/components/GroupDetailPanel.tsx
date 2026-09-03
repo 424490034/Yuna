@@ -34,6 +34,8 @@ import {
 interface GroupDetailPanelProps {
   // info 项目集 id（0 表示未选择）
   groupId: number;
+  // info 当前置顶态（容器乐观同步的展示源，避免详情接口延迟导致星标回弹）
+  isTop: boolean;
   // info 置顶请求进行中
   topLoading: boolean;
   // info 编辑回调
@@ -47,6 +49,7 @@ interface GroupDetailPanelProps {
 // info 项目集详情面板
 export const GroupDetailPanel = ({
   groupId,
+  isTop,
   topLoading,
   onEdit,
   onDelete,
@@ -54,8 +57,6 @@ export const GroupDetailPanel = ({
 }: GroupDetailPanelProps) => {
   // info 拉取项目集详情
   const [{ data, loading }] = useProjectGroupDetail(groupId);
-  // info 当前置顶态（详情数据）
-  const isTop = !!data?.isTop;
   // info 创建时间格式化
   const createTimeText = data?.createTime
     ? dayjs(data.createTime).format('YYYY-MM-DD HH:mm')

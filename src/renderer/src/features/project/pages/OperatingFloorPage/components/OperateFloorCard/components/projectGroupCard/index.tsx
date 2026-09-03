@@ -18,6 +18,7 @@ import type {
 } from '../../../../../../../../../../main/utils/nodeServer/types/project/groupTypes';
 import { GroupContentView } from './components/GroupContentView';
 import { GroupHeader } from './components/GroupHeader';
+import type { PanelMode } from './components/GroupSidePanel';
 import { GroupSidePanel } from './components/GroupSidePanel';
 import { ProjectGroupViewMode } from './components/ViewSwitcher';
 import { LeftArea, PageLayout } from './listStyles';
@@ -25,13 +26,10 @@ import { LeftArea, PageLayout } from './listStyles';
 // info 编辑弹窗提交入参（与 EditProjectGroupRequest 形状一致）
 type SubmitRequest = EditProjectGroupRequest;
 
-// info 面板模式（hidden=不展示 / detail=详情 / edit=编辑）
-type PanelMode = 'hidden' | 'detail' | 'edit';
-
 /** 项目集视图容器 */
 export const ProjectGroupCard = () => {
   // info 全局消息与确认
-  const { success, confirm } = useMessage();
+  const { success, confirm, error } = useMessage();
 
   // info 项目集分页列表（pagination 由 usePageRequest 附加）
   const [{ data, loading, pagination }, refetch] = useProjectGroupList();
@@ -179,11 +177,14 @@ export const ProjectGroupCard = () => {
           prev && prev.id === id ? { ...prev, isTop: next } : prev,
         );
         refetch();
+      } catch {
+        // info 置顶失败兜底提示（避免静默无反馈）
+        error('置顶操作失败');
       } finally {
         setTopLoadingId(null);
       }
     },
-    [topGroup, success, refetch],
+    [topGroup, success, error, refetch],
   );
 
   // info 卡片/列表行置顶入口（星标点击取反）

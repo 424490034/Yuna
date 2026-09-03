@@ -10,7 +10,7 @@ import { GroupEditPanel } from './GroupEditPanel';
 import { PanelCloseRow, SidePanel } from '../listStyles';
 
 // info 面板模式（hidden=不展示 / detail=详情 / edit=编辑）
-type PanelMode = 'hidden' | 'detail' | 'edit';
+export type PanelMode = 'hidden' | 'detail' | 'edit';
 
 // info 右侧面板入参
 interface GroupSidePanelProps {
@@ -60,6 +60,7 @@ export const GroupSidePanel = ({
           {panelMode === 'detail' && activeGroup ? (
             <GroupDetailPanel
               groupId={activeGroup.id}
+              isTop={!!activeGroup.isTop}
               topLoading={topLoadingId === activeGroup.id}
               onEdit={onEditFromDetail}
               onDelete={onDelete}
