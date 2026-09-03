@@ -19,6 +19,19 @@ type Unsubscribe = () => void;
 /** noop 取消订阅函数 */
 const noopUnsubscribe = (): Unsubscribe => () => {};
 
+/** mock 聊天流订阅回调集合 */
+const chatListeners = new Set<(payload: unknown) => void>();
+
+/**
+ * 向所有聊天流订阅者广播事件（需在对应 invoke 返回前发射，处于在途窗口内）
+ * @param payload 聊天流事件载荷
+ */
+const emitChatEvent = (payload: unknown): void => {
+  for (const listener of chatListeners) {
+    listener(payload);
+  }
+};
+
 /** mock 线程列表 */
 const threadList = [...mockThreads];
 
@@ -147,26 +160,62 @@ const invokeHandler = async (
     }
     case channel === 'threads:select':
       return { ok: true };
-    case channel === 'threads:create':
-      return { id: `thread-${Date.now()}`, title: '新会话' };
+    case channel === 'threads:create': {
+      // info 新建线程写入 mock 列表，refreshThreads 后可在侧栏看到
+      const now = Date.now();
+      threadList.unshift({
+        id: `thread-${now}`,
+        title: '新会话',
+        updatedAt: now,
+        createdAt: now,
+        previewCount: 0,
+        hasUserMessages: false,
+      });
+      return { id: `thread-${now}`, title: '新会话' };
+    }
     case channel === 'threads:markPlanExecuted':
       return { ok: true };
 
     // info 对话
     case channel === 'chat:send': {
-      const [threadId, text] = args as [string, unknown];
-      appendMockChatMessage(threadId, text);
+      // info 载荷为对象形状 { threadId, text, streamNonce }
+      const payload = (args[0] ?? {}) as {
+        threadId?: string;
+        text?: unknown;
+        streamNonce?: number;
+      };
+      const threadId = String(payload.threadId ?? '');
+      const userText =
+        typeof payload.text === 'string'
+          ? payload.text
+          : JSON.stringify(payload.text);
+      appendMockChatMessage(threadId, userText);
+      // info 模拟流式回包：delta 增量后 done 收尾，透传 streamNonce 以通过在途校验
+      const reply = '[Mock] 收到消息：' + userText;
+      emitChatEvent({
+        threadId,
+        type: 'delta',
+        text: reply,
+        streamNonce: payload.streamNonce,
+      });
+      emitChatEvent({
+        threadId,
+        type: 'done',
+        text: reply,
+        streamNonce: payload.streamNonce,
+      });
       return { ok: true };
     }
     case channel === 'chat:editResend': {
-      const [threadId, text] = args as [string, unknown];
-      appendMockChatMessage(threadId, text);
+      // info 载荷为对象形状 { threadId, visibleIndex, text }
+      const payload = (args[0] ?? {}) as { threadId?: string; text?: unknown };
+      appendMockChatMessage(String(payload.threadId ?? ''), payload.text);
       return { ok: true };
     }
     case channel === 'chat:abort':
       return { ok: true };
     case channel === 'agent:getSession':
-      return null;
+      return { ok: true, session: null };
 
     // info Git
     case channel === 'git:status':
@@ -206,6 +255,19 @@ const invokeHandler = async (
     // info MCP / 插件
     case channel === 'mcp:getStatuses':
       return [];
+    case channel === 'auto-update:get-status':
+      // info 自动更新面板初始状态（缺失会使面板读到 null 崩溃）
+      return { state: 'not-available' };
+    case channel === 'plugins:getState':
+      // info 插件面板状态（含 marketplaces，缺失会导致面板渲染崩溃）
+      return {
+        userPluginsRoot: '/mock/user-data/plugins',
+        defaultUserPluginsRoot: '/mock/user-data/plugins',
+        userPluginsRootCustomized: false,
+        projectPluginsRoot: null,
+        installed: [],
+        marketplaces: [],
+      };
     case channel === 'plugins:getRuntimeState':
       return { plugins: [], skills: [], commands: [], mcpServers: [] };
 
@@ -333,7 +395,12 @@ export const createAsyncShellMock = () => ({
   invoke: invokeHandler,
   setUnreadBadgeCount: async () => undefined,
   getPathForFile: (file: File) => file.name,
-  subscribeChat: noopUnsubscribe,
+  subscribeChat: (callback: (payload: unknown) => void) => {
+    chatListeners.add(callback);
+    return () => {
+      chatListeners.delete(callback);
+    };
+  },
   subscribeLayout: noopUnsubscribe,
   subscribeThemeMode: noopUnsubscribe,
   subscribeWorkspaceFsTouched: noopUnsubscribe,

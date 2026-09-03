@@ -7,6 +7,13 @@ export const mockModelProviders = [
   { id: 'provider-anthropic', displayName: 'Anthropic', paradigm: 'anthropic', baseURL: 'https://api.anthropic.com' },
 ] as const;
 
+/** mock 用户模型条目（models.entries 返回值，每个提供商一个示例模型） */
+export const mockModelEntries = [
+  { id: 'model-deepseek-chat', providerId: 'provider-deepseek', displayName: 'DeepSeek Chat', requestName: 'deepseek-chat' },
+  { id: 'model-poe-llama', providerId: 'provider-poe', displayName: 'Poe Llama', requestName: 'llama-3-70b' },
+  { id: 'model-claude-sonnet', providerId: 'provider-anthropic', displayName: 'Claude Sonnet', requestName: 'claude-sonnet-4' },
+] as const;
+
 /** mock 设置快照（settings:get 返回值） */
 export const mockSettings = {
   /** 界面语言（zh-CN 简体中文默认、en 英文） */
@@ -18,10 +25,12 @@ export const mockSettings = {
     /** 主题预设：Async 默认 */
     themePresetId: 'async',
   },
+  /** 默认选中的模型 id（composer 发送按钮可用性依赖此值） */
+  defaultModel: 'model-deepseek-chat',
   /** 模型配置 */
   models: {
     providers: mockModelProviders.map((provider) => ({ ...provider })),
-    entries: [],
+    entries: mockModelEntries.map((entry) => ({ ...entry })),
     enabledIds: mockModelProviders.map((provider) => provider.id),
   },
   /** Rules / Skills / Subagents / Commands（对话注入） */
