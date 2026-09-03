@@ -52,6 +52,8 @@ interface TransportRequestBody {
   reasoningEffort?: string;
   // info 分支消息父锚点 ID（regenerate/resend 时传入）
   parentAnchorId?: string;
+  // info 触发类型（重生成时传 regenerate-message，默认 submit-message）
+  trigger?: 'submit-message' | 'regenerate-message';
   // info 其他透传字段
   [key: string]: unknown;
 }
@@ -63,7 +65,7 @@ interface UnifiedStreamChatRequestBody {
   // info 用户消息内容
   userMessage: string;
   // info 触发类型（默认 submit-message）
-  trigger: 'submit-message';
+  trigger: 'submit-message' | 'regenerate-message';
   // info Edge AI 扩展参数（conversationId/modelId/elementContext 等）
   edgeParams?: Record<string, unknown>;
   // info Agent Session 扩展参数
@@ -171,7 +173,7 @@ export class IpcChatTransport implements ChatTransport<YuanUIMessage> {
 
     // info 解析 body 扩展参数
     const transportBody = (body as TransportRequestBody | undefined) ?? {};
-    const { agentSessionParams, edgeParams, reasoningEffort, modelId, parentAnchorId } =
+    const { agentSessionParams, edgeParams, reasoningEffort, modelId, parentAnchorId, trigger } =
       transportBody;
 
     // info 构造 topicId 并保存映射
@@ -180,11 +182,12 @@ export class IpcChatTransport implements ChatTransport<YuanUIMessage> {
 
     try {
       // info 构造 UnifiedStreamChatRequest 请求体
-      const requestBody: UnifiedStreamChatRequestBody = {
-        topicId,
-        userMessage: messageContent,
-        trigger: 'submit-message',
-      };
+    // info trigger：重生成场景传 regenerate-message（body 透传），默认 submit-message
+    const requestBody: UnifiedStreamChatRequestBody = {
+      topicId,
+      userMessage: messageContent,
+      trigger: trigger ?? 'submit-message',
+    };
 
       // info Agent Session 模式：透传 agentId/agentType 到 agentSessionParams
       if (agentSessionParams) {
@@ -244,6 +247,11 @@ export class IpcChatTransport implements ChatTransport<YuanUIMessage> {
       }
       throw error;
     }
+  }
+
+  // info 查询 chatId 对应的流 topicId（未发送过时 undefined）
+  getTopicId(chatId: string): string | undefined {
+    return this.chatTopicMap.get(chatId);
   }
 
   // info 重连到进行中的流（暂不支持）

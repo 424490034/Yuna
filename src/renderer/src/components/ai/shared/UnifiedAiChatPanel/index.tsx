@@ -5,6 +5,7 @@
 
 import { useCallback, useMemo, type ReactNode, type JSX } from 'react';
 import { V2ChatContent } from '../V2ChatContent';
+import { V2ChatContentChat } from '../V2ChatContent/V2ChatContentChat';
 import { XProviderWrapper } from '../providers/XProviderWrapper';
 import type { AiChatPanelConfig } from '../AiChatPanel/types';
 import type { UseAiChatResult } from '../hooks/useAiChat';
@@ -46,7 +47,8 @@ export interface FeatureSlots {
 export interface UnifiedAiChatPanelProps {
   featureType: FeatureType;
   featureSlots?: FeatureSlots;
-  chat: UseAiChatResult;
+  // info 桥接模式：外部 chat 状态（useAiChat 直连 SSE）；独立模式（chatId）可省略
+  chat?: UseAiChatResult | null;
   title?: string;
   welcomeTitle?: string;
   welcomeDescription?: string;
@@ -81,6 +83,15 @@ export interface UnifiedAiChatPanelProps {
   showPermissionModeToggle?: boolean;
   // info Shell 模式：true 时使用 ChatShellHeader（仅标题+主题+关闭），会话列表由外层 ChatShell 管理
   shellMode?: boolean;
+  // info 独立模式：对话 ID（与 chat 互斥；提供时走 V2ChatContentChat 统一流独立模式，
+  // info 消息/流式/审批/重生成全部由 V2ChatContentChat 内部状态管理）
+  chatId?: string;
+  // info 独立模式：发送时透传的请求体扩展（如 edgeParams，与 IpcChatTransport transportBody 对齐）
+  sendExtraBody?: Record<string, unknown>;
+  // info 独立模式：历史加载主题（如 edge:<conversationId>，useTopicMessages 分页拉取）
+  chatTopicId?: string;
+  // info 独立模式：历史加载端点（sessions/get，POST topicId）
+  chatMessagesEndpoint?: string;
 }
 
 // ─── 组件 ───
@@ -108,8 +119,16 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
     onKnowledgeBaseIdsChange,
     showPermissionModeToggle,
     shellMode,
+    chatId,
+    sendExtraBody,
+    chatTopicId,
+    chatMessagesEndpoint,
   } = props;
 
+  // info 模式判定：chat 注入为桥接模式（useAiChat 直连 SSE）；chatId 注入为独立模式（统一流）
+  const hasChat = !!chat;
+
+  // info 桥接模式解构（独立模式时 chat 为 undefined，消息/流式/审批由 V2ChatContentChat 内部管理）
   const {
     messages,
     isStreaming,
@@ -123,7 +142,7 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
     setSessionAutoApprove,
     deleteMessage,
     regenerateLast,
-  } = chat;
+  } = chat ?? ({} as UseAiChatResult);
 
   // info 思考/工具显隐控制状态（持久化到 localStorage；shellMode 时由 ChatShellHeader 常驻展示，非 shell 由 V2ChatContent 内部悬浮按钮管理）
   const [showThinkingValue, updateShowThinking] = useLatestStorageValue<boolean>(
@@ -295,40 +314,60 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
         {/* info Feature 特有消息上方内容 */}
         {featureSlots?.aboveMessages}
 
-        {/* info 统一聊天组件 */}
-        <V2ChatContent
-          config={config}
-          featureType={featureType}
-          messages={formattedMessages}
-          isStreaming={isStreaming}
-          error={chatError}
-          onSendMessage={(msg, modelId, capabilities) =>
-            handleSend(
-              msg,
-              modelId,
-              capabilities?.files as FileUIPart[] | undefined,
-              capabilities,
-            )
-          }
-          onStopGeneration={stopGeneration}
-          messagesEndpoint={null}
-          // info 本地消息模式（useAiChat 直连 SSE）：重新生成走 anchor 语义（主进程建 assistant 分支），
-          // 依赖 B1 clientMessageId 保证渲染端 ID == DB ID
-          regenerateMode="anchor"
-          onRegenerateFrom={(anchorMessageId) =>
-            chat.regenerateFrom(anchorMessageId, config.sender.selectedModelId)
-          }
-          onDeleteMessage={deleteMessage}
-          knowledgeBaseIds={knowledgeBaseIds}
-          knowledgeBaseOptions={knowledgeBaseOptions}
-          onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
-          showPermissionModeToggle={showPermissionModeToggle}
-          composerContext={composerContext}
-          showThinking={shellMode ? showThinking : undefined}
-          showTools={shellMode ? showTools : undefined}
-          onToggleThinking={shellMode ? handleToggleThinking : undefined}
-          onToggleTools={shellMode ? handleToggleTools : undefined}
-        />
+        {/* info 统一聊天组件：桥接模式走 V2ChatContent（chat 状态外部注入），独立模式走 V2ChatContentChat（统一流内部状态） */}
+        {hasChat ? (
+          <V2ChatContent
+            config={config}
+            featureType={featureType}
+            messages={formattedMessages}
+            isStreaming={isStreaming}
+            error={chatError}
+            onSendMessage={(msg, modelId, capabilities) =>
+              handleSend(
+                msg,
+                modelId,
+                capabilities?.files as FileUIPart[] | undefined,
+                capabilities,
+              )
+            }
+            onStopGeneration={stopGeneration}
+            messagesEndpoint={null}
+            // info 本地消息模式（useAiChat 直连 SSE）：重新生成走 anchor 语义（主进程建 assistant 分支），
+            // 依赖 B1 clientMessageId 保证渲染端 ID == DB ID
+            regenerateMode="anchor"
+            onRegenerateFrom={(anchorMessageId) =>
+              chat.regenerateFrom(anchorMessageId, config.sender.selectedModelId)
+            }
+            onDeleteMessage={deleteMessage}
+            knowledgeBaseIds={knowledgeBaseIds}
+            knowledgeBaseOptions={knowledgeBaseOptions}
+            onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
+            showPermissionModeToggle={showPermissionModeToggle}
+            composerContext={composerContext}
+            showThinking={shellMode ? showThinking : undefined}
+            showTools={shellMode ? showTools : undefined}
+            onToggleThinking={shellMode ? handleToggleThinking : undefined}
+            onToggleTools={shellMode ? handleToggleTools : undefined}
+          />
+        ) : (
+          <V2ChatContentChat
+            chatId={chatId}
+            sendExtraBody={sendExtraBody}
+            topicId={chatTopicId}
+            messagesEndpoint={chatMessagesEndpoint}
+            config={config}
+            featureType={featureType}
+            knowledgeBaseIds={knowledgeBaseIds}
+            knowledgeBaseOptions={knowledgeBaseOptions}
+            onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
+            showPermissionModeToggle={showPermissionModeToggle}
+            // info 独立模式：审批 Composer 覆盖层由 V2ChatContentChat 内部状态生成（不传外部 composerContext）
+            showThinking={shellMode ? showThinking : undefined}
+            showTools={shellMode ? showTools : undefined}
+            onToggleThinking={shellMode ? handleToggleThinking : undefined}
+            onToggleTools={shellMode ? handleToggleTools : undefined}
+          />
+        )}
       </PanelWrapper>
     </XProviderWrapper>
   );

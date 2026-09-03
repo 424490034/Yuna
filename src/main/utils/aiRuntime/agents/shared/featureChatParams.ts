@@ -58,4 +58,12 @@ export interface FeatureChatParams {
   references?: { id: string; promptText: string }[];
   // info 网络搜索开关（前端 composer 工具栏切换，注入 assistant settings 供 provider 消费）
   webSearch?: boolean;
+  // info 快速模式（前端 composer 切换，透传 assistant settings）
+  fastMode?: boolean;
+  // info P1 Plan 模式专用 — 计划模型 ID
+  planModelId?: string;
+  // info P1 Plan 模式专用 — 小模型 ID
+  smallModelId?: string;
+  // info 参考项目路径（$ workspace token，限制运行时执行范围）
+  cwd?: string;
 }

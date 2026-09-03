@@ -157,7 +157,7 @@
       "url": "http://localhost/"
     },
     "transformIgnorePatterns": [
-      "node_modules/(?:\\.pnpm/[^/]+/node_modules/)?(?!(?:@ant-design/icons|@ant-design/icons-svg|refractor|@yuan-platform/dsh-bridge|yaml)/)"
+      "node_modules/(?:\\.pnpm/[^/]+/node_modules/)?(?!(?:@ant-design/icons|@ant-design/icons-svg|refractor|@yuan-platform/dsh-bridge|yaml|p-queue)/)"
     ],
     "testPathIgnorePatterns": [
       "dist",

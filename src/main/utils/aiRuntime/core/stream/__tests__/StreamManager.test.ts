@@ -49,10 +49,10 @@ describe('StreamManager 统一路由架构扩展', () => {
       expect(manager.hasLiveStream('non-existent')).toBe(false);
     });
 
-    it('pending 状态返回 true', () => {
+    it('pending 状态返回 false（listener 注册创建的未启动流不算活跃，避免首轮误入 steer）', () => {
       manager.createStream('test-topic');
       manager.updateStatus('test-topic', 'pending');
-      expect(manager.hasLiveStream('test-topic')).toBe(true);
+      expect(manager.hasLiveStream('test-topic')).toBe(false);
     });
 
     it('streaming 状态返回 true', () => {

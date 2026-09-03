@@ -42,6 +42,8 @@ jest.mock('../../index', () => ({
 
 jest.mock('../../../../agents/EdgeAiAgent', () => ({
   getEdgeAiAgent: jest.fn(),
+  // info 统一流路径的 Playwright 装配/audience 授予（迁移后正常分支挂载）
+  prepareEdgeChatInfra: jest.fn(),
 }));
 
 jest.mock('../../../tools/approvalWaiter', () => ({

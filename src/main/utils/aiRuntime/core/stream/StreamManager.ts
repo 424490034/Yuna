@@ -1218,14 +1218,14 @@ export class StreamManager {
   // info ============ 统一路由架构扩展 ============
 
   // info 检测指定 topic 是否有活跃流
-  // info streaming/pending/awaiting-approval 状态都视为活跃
+  // info streaming/awaiting-approval 状态视为活跃
+  // info pending 不算活跃 — unifiedStreamChat 先 addListener（createStream 产生 pending 流）
+  // info   再 dispatch，若 pending 算活跃则 edge 首轮消息会误入 steer enqueue-only 分支
   hasLiveStream(topicId: string): boolean {
     const stream = this.activeStreams.get(topicId);
     if (!stream) return false;
     return (
-      stream.status === 'streaming' ||
-      stream.status === 'pending' ||
-      stream.status === 'awaiting-approval'
+      stream.status === 'streaming' || stream.status === 'awaiting-approval'
     );
   }
 

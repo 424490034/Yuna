@@ -90,19 +90,29 @@ export function registerAIToolApprovalHandler(): void {
         `[aiToolApproval] 收到审批响应: approvalId=${payload.approvalId}, approved=${payload.approved}, topicId=${payload.topicId ?? '无'}`,
       );
 
-      // info 优先通知 SSE 流等待器（Terminal/Edge SSE handler 的 while 循环）
+      // info 优先通知 SSE 流等待器（Terminal/Edge SSE handler 与统一流 EdgeChatContextProvider 的等待循环）
       // info 此路径下不依赖 ToolApprovalRegistry 注册条目（consumeStream 未走时也能正常 resume）
+      // info topicId 三体系匹配：精确 / edge:<id>（统一流 Edge waiter）/ agent-session:<id>（预留对称）
+      // info 渲染端 respondApproval 传裸 chatId，而统一流 waiter key 为 edge:<chatId>，需前缀变体回退
       if (payload.topicId) {
-        const waiterResolved = notifyApprovalComplete(payload.topicId, {
-          approved: payload.approved,
-          reason: payload.reason,
-          updatedInput: payload.updatedInput,
-        });
-        if (waiterResolved) {
-          aiLogger.info(
-            `[aiToolApproval] 等待器路径: topicId=${payload.topicId} waiter 已 resolve`,
-          );
-          return { ok: true };
+        const waiterCandidates = [
+          payload.topicId,
+          `edge:${payload.topicId}`,
+          `agent-session:${payload.topicId}`,
+        ];
+        let waiterResolved = false;
+        for (const candidate of waiterCandidates) {
+          waiterResolved = notifyApprovalComplete(candidate, {
+            approved: payload.approved,
+            reason: payload.reason,
+            updatedInput: payload.updatedInput,
+          });
+          if (waiterResolved) {
+            aiLogger.info(
+              `[aiToolApproval] 等待器路径: topicId=${candidate} waiter 已 resolve`,
+            );
+            return { ok: true };
+          }
         }
       }
 

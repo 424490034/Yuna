@@ -360,7 +360,9 @@ export class IpcWebContentsListener implements StreamListener {
       this.textState.reasoningStarted = false;
     }
     this.sender.send(STREAM_DONE_CHANNEL, payload);
-    this.alive = false;
+    // info done 后 listener 保持存活 — steer/agent-session 链式续跑（D10 carried listeners）
+    // info 需在 done 后重新挂载并继续接收事件；listener 生命周期与流绑定（宽限期随流释放，
+    // info 窗口销毁由 isDestroyed 兜底），error/paused 终态自杀语义不变
   }
 
   // info 流暂停

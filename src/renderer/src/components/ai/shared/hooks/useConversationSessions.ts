@@ -15,6 +15,8 @@ import {
 import type { UseAiChatResult } from './useAiChat';
 import type { AiChatMessage } from './useAiChat';
 import { removeSessionStore, removeSessionStoresByFeature } from './useAiChat';
+import { useUnifiedStreamSendingStore } from '../stores/unifiedStreamSending';
+import type { UnifiedStreamSendingState } from '../stores/unifiedStreamSending';
 import type { FeatureType } from '../types';
 
 // info 历史消息响应项（来自 sessions.ts getSession，含完整 id/parts/createdAt）
@@ -72,7 +74,7 @@ const SESSION_AUTO_RENAMED_CHANNEL = 'ai:session-auto-renamed';
 
 export function useConversationSessions(
   featureType: FeatureType,
-  chat: UseAiChatResult,
+  chat?: UseAiChatResult | null,
   options?: UseConversationSessionsOptions,
 ): UseConversationSessions {
   // info 通用会话 API（按 featureType 分发到对应 Feature Agent）
@@ -113,8 +115,8 @@ export function useConversationSessions(
   // info 当前活跃会话 ID（空字符串时 useAiChat sessionKey 回退 'default'）
   const [activeSessionId, setActiveSessionId] = useState<string>('');
 
-  // info 用 ref 持有 chat 最新引用，避免 useCallback 因 chat 引用变化而重建
-  const chatRef = useRef(chat);
+  // info 用 ref 持有 chat 最新引用（可选 — 独立模式无 chat 实例，历史由 useTopicMessages 拉取）
+  const chatRef = useRef<UseAiChatResult | undefined>(chat);
   chatRef.current = chat;
 
   // info 追踪是否已完成首次初始化（避免首次加载时重复 effect）
@@ -157,7 +159,10 @@ export function useConversationSessions(
               timestamp: m.createdAt ?? 0,
             }));
             // info 预加载历史到目标会话内存槽位，再切换 activeSessionId
-            chatRef.current.loadMessagesForSession(firstId, aiMessages);
+            // info 独立模式（无 chat）跳过内存预加载 — 历史由 useTopicMessages 按 topicId 拉取
+            if (chatRef.current) {
+              chatRef.current.loadMessagesForSession(firstId, aiMessages);
+            }
             options?.onSessionChange?.(firstId);
             setActiveSessionId(firstId);
           })
@@ -227,9 +232,9 @@ export function useConversationSessions(
     async (id: string) => {
       if (id === activeSessionIdRef.current) return;
 
-      // info 流式进行中则停止
+      // info 流式进行中则停止（独立模式流由统一流体系管理，切走后后台继续，无需中止）
       const c = chatRef.current;
-      if (c.isStreaming) {
+      if (c?.isStreaming) {
         c.stopGeneration();
       }
 
@@ -253,7 +258,10 @@ export function useConversationSessions(
       }));
 
       // info 预加载历史到目标会话内存槽位，再切换 activeSessionId
-      c.loadMessagesForSession(id, aiMessages);
+      // info 独立模式（无 chat）跳过内存预加载 — 历史由 useTopicMessages 按 topicId 拉取
+      if (c) {
+        c.loadMessagesForSession(id, aiMessages);
+      }
       optionsRef.current?.onSessionChange?.(id);
       setActiveSessionId(id);
     },
@@ -268,7 +276,8 @@ export function useConversationSessions(
     if (!session) return;
 
     // info 清空当前会话的消息（sessionKey 未切换前，clearMessages 作用于当前 storeKey）
-    chatRef.current.clearMessages();
+    // info 独立模式（无 chat）跳过 — chatId 切换后新 Chat 实例消息为空，历史由 useTopicMessages 重拉
+    chatRef.current?.clearMessages();
 
     // info 通知父组件同步 sessionKey，使 useAiChat 切换到新会话的 storeKey
     optionsRef.current?.onSessionChange?.(session.id);
@@ -361,20 +370,43 @@ export function useConversationSessions(
     setActiveSessionId('');
   }, [apiClearAllSessions, featureType]);
 
-  // info 流结束后自动刷新会话列表（终端 feature 特有，同步 title/messageCount 变更）
-  const prevStreamingRef = useRef(chat.isStreaming);
+  // info 流结束后自动刷新会话列表（同步 title/messageCount 变更）
+  // info 通知源双轨：桥接模式（chat 注入）用 chat.isStreaming；独立模式用 unifiedStreamSending store
+  // info （topic 形态 = <featureType>:<conversationId>，与 IpcChatTransport buildEdgeTopicId 对齐）
+  const unifiedTopicId = activeSessionId ? `${featureType}:${activeSessionId}` : '';
+  const unifiedSending = useUnifiedStreamSendingStore((s: UnifiedStreamSendingState) =>
+    unifiedTopicId ? (s.sendingByTopic[unifiedTopicId] ?? false) : false,
+  );
+
+  // info 桥接模式通知源：chat.isStreaming 从 true → false 触发刷新
+  const prevStreamingRef = useRef(chat?.isStreaming);
   useEffect(() => {
     if (
       options?.refreshAfterStream &&
       prevStreamingRef.current &&
-      !chat.isStreaming
+      !chat?.isStreaming
     ) {
       fetchSessionsRef.current({ data: { featureType } }).catch(() => {});
     }
-    prevStreamingRef.current = chat.isStreaming;
+    prevStreamingRef.current = chat?.isStreaming;
     // info chat.isStreaming 是通知源，featureType 在 hook 生命周期内固定
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat.isStreaming, options?.refreshAfterStream]);
+  }, [chat?.isStreaming, options?.refreshAfterStream]);
+
+  // info 独立模式通知源：unifiedStreamSending 从 true → false 触发刷新
+  const prevUnifiedRef = useRef(unifiedSending);
+  useEffect(() => {
+    if (
+      options?.refreshAfterStream &&
+      prevUnifiedRef.current &&
+      !unifiedSending
+    ) {
+      fetchSessionsRef.current({ data: { featureType } }).catch(() => {});
+    }
+    prevUnifiedRef.current = unifiedSending;
+    // info unifiedSending 是通知源，featureType 在 hook 生命周期内固定
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unifiedSending, options?.refreshAfterStream]);
 
   // info 当前会话标题
   const activeTitle =

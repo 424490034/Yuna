@@ -2,7 +2,7 @@
 // info 处理非 agent-session 主题的流式对话请求（catch-all）
 // info 封装现有 handleEdgeStreamChat 的核心循环逻辑
 
-import { getEdgeAiAgent } from '../../../agents/EdgeAiAgent';
+import { getEdgeAiAgent, prepareEdgeChatInfra } from '../../../agents/EdgeAiAgent';
 import type {
   EdgeChatParams,
   EdgeElementContext,
@@ -17,7 +17,7 @@ import { markToolApproved } from '../../toolAdapter';
 import { aiLogger } from '../../../../logger';
 import { isAgentSessionTopic } from '../../../agentSession/topic';
 import { getStreamManager } from '../index';
-import type { StreamListener } from '../types';
+import type { ChatChunk, StreamListener } from '../types';
 import { withIdleTimeout } from '../../chatStreamAdapter';
 import type {
   ChatContextProvider,
@@ -125,6 +125,7 @@ export class EdgeChatContextProvider implements ChatContextProvider {
     const elementContext = edgeParams.elementContext as EdgeElementContext | undefined;
     const skillFilter = edgeParams.skillFilter as string[] | undefined;
     const tabUrl = edgeParams.tabUrl as string | undefined;
+    const tabId = edgeParams.tabId as string | undefined;
     const history = edgeParams.history as EdgeChatParams['history'] | undefined;
     const conversationId = edgeParams.conversationId as string | undefined;
     const permissionMode = edgeParams.permissionMode as EdgeChatParams['permissionMode'] | undefined;
@@ -135,6 +136,15 @@ export class EdgeChatContextProvider implements ChatContextProvider {
     const reasoningEffort = req.reasoningEffort ?? (edgeParams.reasoningEffort as string | undefined);
     // info 渲染端生成的用户消息 ID（统一渲染端/DB 两套 ID 体系，分支重生成依赖）
     const clientMessageId = edgeParams.clientMessageId as string | undefined;
+    // info edge 全参数（迁移对齐直连 SSE：附件/知识库/引用/搜索/Plan 模式/工作区路径）
+    const files = edgeParams.files as EdgeChatParams['files'] | undefined;
+    const knowledgeBaseIds = edgeParams.knowledgeBaseIds as number[] | undefined;
+    const references = edgeParams.references as EdgeChatParams['references'] | undefined;
+    const webSearch = edgeParams.webSearch as boolean | undefined;
+    const planModelId = edgeParams.planModelId as string | undefined;
+    const smallModelId = edgeParams.smallModelId as string | undefined;
+    const fastMode = edgeParams.fastMode as boolean | undefined;
+    const cwd = edgeParams.cwd as string | undefined;
 
     // info 构造 chatParams
     // info D7：steer 续跑轮不重复持久化 user 行（行已在 inject 分支入队时落库）
@@ -144,6 +154,7 @@ export class EdgeChatContextProvider implements ChatContextProvider {
       elementContext,
       skillFilter,
       tabUrl,
+      tabId,
       history,
       conversationId,
       permissionMode,
@@ -157,6 +168,14 @@ export class EdgeChatContextProvider implements ChatContextProvider {
       skipUserPersist:
         req.trigger === 'steer-continuation' ? true : undefined,
       steerExcludeMessageId: req.steerUserMessageId,
+      files,
+      knowledgeBaseIds,
+      references,
+      webSearch,
+      planModelId,
+      smallModelId,
+      fastMode,
+      cwd,
     };
 
     // info 构造执行单元 ID
@@ -170,6 +189,10 @@ export class EdgeChatContextProvider implements ChatContextProvider {
     const start = async (): Promise<void> => {
       const agent = getEdgeAiAgent();
 
+      // info 统一流路径的 Playwright 内核装配 + agent audience 授予（对齐直连 SSE chat.ts）
+      // info 会话隔离：仅授权本会话所属标签页，不越权访问其他标签页
+      prepareEdgeChatInfra(conversationId ?? 'default', tabId);
+
       // info 对话轮次计数器
       let round = 0;
       // info 当前轮次的对话参数
@@ -181,6 +204,10 @@ export class EdgeChatContextProvider implements ChatContextProvider {
       // info 当前待审批的工具信息
       let pendingToolName = '';
       let pendingToolArgs: Record<string, unknown> = {};
+
+      // info 最后一个终态事件（done/error）类型与消息 — 终态收口广播用
+      let lastTerminalEvent: 'done' | 'error' | null = null;
+      let lastEventMessage: string | undefined;
 
       // info 终态是否已广播（拒绝/异常/abort 分支广播后置位，避免重复广播）
       let terminalBroadcasted = false;
@@ -203,8 +230,21 @@ export class EdgeChatContextProvider implements ChatContextProvider {
               abortController.signal,
             )) {
               if (abortController.signal.aborted) break;
+              // info 输出桥接：agent 内部广播走 conversationId（直连 SSE 语义），
+              // info 统一流 listener 挂 req.topicId — 非终态事件转发到统一流 topic
+              // info done/error 不转发 — 终态由下方 broadcastDone/broadcastError 收口
+              if (event.type !== 'done' && event.type !== 'error') {
+                await getStreamManager().broadcastChunk(req.topicId, executionId, {
+                  topicId: req.topicId,
+                  executionId,
+                  chunk: event as ChatChunk,
+                });
+              }
               // info generator 持续推进，StreamManager 已广播事件到 IPC 监听器
               if (event.type === 'done' || event.type === 'error') {
+                lastTerminalEvent = event.type;
+                lastEventMessage =
+                  (event as { message?: string }).message ?? undefined;
                 shouldContinue = false;
                 break;
               }
@@ -301,6 +341,27 @@ export class EdgeChatContextProvider implements ChatContextProvider {
           } else {
             // info 无审批请求 -> 对话正常结束
             break;
+          }
+        }
+
+        // info 终态收口（H5 同源）：非 abort 且未广播终态时，按最后事件类型广播
+        // info done → broadcastDone 收口 / error 事件 → broadcastError 收口
+        if (!abortController.signal.aborted && !terminalBroadcasted) {
+          if (lastTerminalEvent === 'error') {
+            await getStreamManager().broadcastError(req.topicId, {
+              topicId: req.topicId,
+              executionId,
+              error: new Error(lastEventMessage ?? '对话异常结束'),
+            });
+          } else {
+            await getStreamManager().broadcastDone(req.topicId, {
+              topicId: req.topicId,
+              executionId,
+              finalMessage: {
+                role: 'assistant',
+                content: lastEventMessage ?? '',
+              },
+            });
           }
         }
       } finally {

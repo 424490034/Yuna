@@ -141,7 +141,12 @@ export async function* withIdleTimeout<T>(
     }
     if (iterator.return) {
       try {
-        await iterator.return();
+        // info 不等待 return 完成：源 generator 挂在外部 Promise（LLM 流挂起/queue 等待）时
+        // info await 会死锁调用方的 abort 收口路径（paused/error 终态无法广播）；
+        // info 中断后源 generator 的清理（collectResult/aborted 回填）在后台自行完成
+        void Promise.resolve(iterator.return()).catch(() => {
+          /* 忽略清理错误 */
+        });
       } catch {
         /* 忽略清理错误 */
       }

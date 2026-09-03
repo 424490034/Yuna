@@ -22,6 +22,7 @@ import { AiSidebar } from '../edge/components/AiSidebar';
 import { AiToggleButton } from '../edge/components/AiSidebar/components/AiToggleButton';
 import { useEdgeAiPanel } from '../edge/components/AiSidebar/hooks/useEdgeAiPanel';
 import { useTabContext } from '../edge/components/AiSidebar/hooks/useTabContext';
+import { useUnifiedStreamSendingStore } from '../../components/ai/shared/stores/unifiedStreamSending';
 import type { EdgeWebViewRef } from '../edge/components/EdgeWebView';
 
 // ─── E2E UI 自检引导（模块级，仅检测到 <body data-yuna-e2e-probe> 标记时启用；生产零影响）───
@@ -210,15 +211,14 @@ export const EdgeElectronPage = () => {
     isPanelOpen,
     openPanel,
     closePanel,
-    chat,
     conversationSessions,
+    sendExtraBody,
     selectionMode,
     selectedElement,
     startElementSelection,
     cancelElementSelection,
     captureElement,
     clearElement,
-    handleSendMessage,
     handleManualScreenshot,
   } = useEdgeAiPanel({
     tabInfo,
@@ -228,20 +228,23 @@ export const EdgeElectronPage = () => {
     },
   });
 
+  // info 统一流发送状态（E2E 诊断源，对齐 useChatWithHistory 的 per-topic 状态同步）
+  const e2eTopicId = conversationSessions.activeSessionId
+    ? `edge:${conversationSessions.activeSessionId}`
+    : '';
+  const e2eUnifiedSending = useUnifiedStreamSendingStore((s) =>
+    e2eTopicId ? (s.sendingByTopic[e2eTopicId] ?? false) : false,
+  );
+
   // info 注册 E2E 引导发送器（模块级 watcher 已启动；每次渲染覆盖为最新引用）
   installE2EGuideSender({
-    // info 发送时读取 body 上的真实模型 id（driver 注入）与权限模式，确保模型真实可用且不卡审批
-    send: (message, capabilities) =>
-      handleSendMessage(
-        message,
-        document.body.getAttribute('data-yuna-e2e-model') ?? undefined,
-        undefined,
-        capabilities,
-      ),
+    // info 独立模式迁移注记：发送通道已收拢到 V2ChatContentChat 内部（无外部调用点），
+    // info E2E 引导发送暂降级为 no-op，driver 侧通过 DOM 驱动输入栏；恢复需在共享层暴露发送注册点
+    send: async () => {},
     getActiveSessionId: () => conversationSessions.activeSessionId ?? '',
     getDiagnostics: () =>
       JSON.stringify({
-        isStreaming: chat.isStreaming,
+        isStreaming: e2eUnifiedSending,
         activeSessionId: conversationSessions.activeSessionId ?? '',
         localListLen: conversationSessions.list?.length ?? -1,
       }),
@@ -434,7 +437,7 @@ export const EdgeElectronPage = () => {
 
                 return (
                   <AiSidebar
-                    chat={chat}
+                    sendExtraBody={sendExtraBody}
                     conversationSessions={conversationSessions}
                     selectedElement={selectedElement}
                     isElementSelectionSupported={
@@ -477,7 +480,6 @@ export const EdgeElectronPage = () => {
     activeTabId,
     cancelElementSelection,
     captureElement,
-    chat,
     clearElement,
     closePanel,
     handleBackToBrowser,
@@ -488,6 +490,7 @@ export const EdgeElectronPage = () => {
     pageKey,
     selectedElement,
     selectionMode,
+    sendExtraBody,
     settings,
     settingsSaving,
     startElementSelection,

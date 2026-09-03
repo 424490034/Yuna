@@ -1,34 +1,12 @@
-// info Edge AI 面板状态管理 Hook — 直接使用共享 useAiChat（SSE 流式 + 审批）
+// info Edge AI 面板状态管理 Hook — 统一流独立模式
+// info 消息/流式/审批由 V2ChatContentChat（useChatWithHistory）内部管理；
+// info 本 hook 保留 Edge 特有：会话管理、元素选择采集、Skills、edgeParams 组装、截图
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { message } from 'antd';
-import type { ChatMessage } from '../../../../../components/ai/shared/types';
 import type { EdgeTabInfo, CapturedElement } from '../types';
-import {
-  useAiChat,
-  type UseAiChatResult,
-} from '../../../../../components/ai/shared/hooks/useAiChat';
-import { useEnsureActiveSessionSend } from '../../../../../components/ai/shared/hooks/useEnsureActiveSessionSend';
-import { fetchEdgeAiStream } from '../../../../../apis/aiRuntime/edge';
+import { useUnifiedStreamSendingStore } from '../../../../../components/ai/shared/stores/unifiedStreamSending';
 import { useEdgeConversationSessions } from './useEdgeConversationSessions';
-import type { FileUIPart } from '../../../../../components/ai/shared/Messages/Inputbar/types';
 import { createHighlightRemoveScript } from '../utils/highlightScript';
-
-// info 将 AiChatMessage 转为 ChatMessage（兼容现有类型）
-function toChatMessage(msg: {
-  id: string;
-  role: string;
-  content: string;
-  thinking?: string;
-  timestamp: number;
-}): ChatMessage {
-  return {
-    id: msg.id,
-    role: msg.role as 'user' | 'assistant',
-    content: msg.content,
-    thinking: msg.thinking,
-    timestamp: msg.timestamp,
-  };
-}
 
 interface UseEdgeAiPanelParams {
   tabInfo: EdgeTabInfo | null;
@@ -42,19 +20,7 @@ interface UseEdgeAiPanelResult {
   openPanel: () => void;
   selectedSkills: string[];
   setSelectedSkills: (slugs: string[]) => void;
-  conversationId: string;
   conversationSessions: import('./useEdgeConversationSessions').EdgeConversationSessions;
-  messages: ChatMessage[];
-  isStreaming: boolean;
-  chat: UseAiChatResult;
-  // info 包装后的发送（首问自动建会），供适配层透传给 UnifiedAiChatPanel
-  handleSendMessage: (
-    message: string,
-    modelId?: string,
-    files?: FileUIPart[],
-    capabilities?: Record<string, unknown>,
-  ) => Promise<void>;
-  chatError: string | null;
   selectionMode: 'idle' | 'selecting' | 'selected';
   selectedElement: CapturedElement | null;
   startElementSelection: () => void;
@@ -62,6 +28,10 @@ interface UseEdgeAiPanelResult {
   captureElement: (data: CapturedElement) => void;
   addElementToConversation: (data: CapturedElement) => void;
   clearElement: () => void;
+  // info Edge 请求扩展参数（静态部分：会话/标签页/元素/技能；动态部分由 capabilities 随发送合并）
+  edgeParams: Record<string, unknown>;
+  // info 发送请求体扩展（V2ChatContentChat 独立模式 sendExtraBody）
+  sendExtraBody: Record<string, unknown>;
   // info 手动截图：用户点击按钮手动触发 WebView 截图
   handleManualScreenshot: () => Promise<void>;
 }
@@ -79,69 +49,31 @@ export function useEdgeAiPanel(
     useState<CapturedElement | null>(null);
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
 
-  // info 会话内存槽位 Key（由会话管理器驱动切换，确保新建/切换会话时 useAiChat 使用独立 storeKey）
-  const [sessionKey, setSessionKey] = useState('default');
+  // info Edge 会话状态管理器（独立模式：无 chat 实例，历史由 useTopicMessages 按 topicId 拉取）
+  const conversationSessions = useEdgeConversationSessions();
 
-  // info 用 ref 持有 activeSessionId，供 buildParams 闭包引用（避免 TDZ 风险）
-  const activeSessionIdRef = useRef<string>('default');
+  // info 首问自动建会 → 会话打开即建会（独立模式发送链在 V2ChatContentChat 内部，
+  // info 无外部拦截点；挂载时懒创建保证 chatId 恒有效，与统一流 per-chatId 隔离对齐）
+  const { activeSessionId, loading: sessionsLoading } = conversationSessions;
+  useEffect(() => {
+    if (isPanelOpen && !sessionsLoading && !activeSessionId) {
+      void conversationSessions.ensureActiveSession();
+    }
+  }, [isPanelOpen, sessionsLoading, activeSessionId, conversationSessions]);
 
-  // info 直接使用共享 useAiChat（SSE 流式 + 审批）
-  // info sessionKey 从状态动态读取，当会话切换或新建时由 onSessionChange 驱动 setSessionKey 切换 storeKey
-  const chat = useAiChat({
-    // info featureType='edge'：按 Agent 隔离共享 hook 的模块级会话内存态，避免与 terminal/app 串台
-    featureType: 'edge',
-    sessionKey,
-    apiCall: fetchEdgeAiStream,
-    buildParams: (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>) => {
-      const body: Record<string, unknown> = {
-        message,
-        conversationId: activeSessionIdRef.current,
-        tabId: tabInfo?.id,
-        modelId,
-        tabUrl: tabInfo?.url,
-        stream: true,
-      };
-      if (files?.length) body.files = files;
-      if (selectedSkills.length) body.skillFilter = selectedSkills;
-      if (selectedElement) body.elementContext = selectedElement;
-      // info 分支消息父锚点 ID（regenerate/resend 时使用，告知后端将新响应关联到新分支）
-      if (capabilities?.parentAnchorId) body.parentAnchorId = capabilities.parentAnchorId;
-      // info 透传知识库 ID 列表和实体引用
-      if (capabilities?.knowledgeBaseIds) body.knowledgeBaseIds = capabilities.knowledgeBaseIds;
-      if (capabilities?.references) body.references = capabilities.references;
-      // info 透传网络搜索开关
-      if (capabilities?.webSearch) body.webSearch = capabilities.webSearch;
-      // info P1: Plan 模式运行时切换与多模型参数
-      if (capabilities?.permissionMode) body.permissionMode = capabilities.permissionMode;
-      if (capabilities?.planModelId) body.planModelId = capabilities.planModelId;
-      if (capabilities?.smallModelId) body.smallModelId = capabilities.smallModelId;
-      return body;
-    },
-  });
+  // info 统一流发送状态（高亮移除监听源，对齐 IpcChatTransport 的 edge:<chatId> 主题形态）
+  const activeTopicId = activeSessionId ? `edge:${activeSessionId}` : '';
+  const unifiedSending = useUnifiedStreamSendingStore((s) =>
+    activeTopicId ? (s.sendingByTopic[activeTopicId] ?? false) : false,
+  );
 
-  // info Edge 会话状态管理器（协调 activeSessionId + 历史切换 + 主进程同步）
-  const conversationSessions = useEdgeConversationSessions(chat, (id) => {
-    setSessionKey(id);
-  });
-
-  // info 同步活跃会话 ID 到 ref（供 buildParams 使用，未就绪时保持 'default' 避免空字符串）
-  activeSessionIdRef.current =
-    conversationSessions.activeSessionId ?? 'default';
-
-  // info 统一首问自动建会 + 发送包装（公共 hook，避免重复实现）
-  const { handleSendMessage } = useEnsureActiveSessionSend({
-    chat,
-    conversationSessions,
-    activeSessionIdRef,
-  });
-
-  // info 跟踪上一次 isStreaming 状态，用于检测"从流式到停止"的过渡
-  const prevStreamingRef = useRef(chat.isStreaming);
+  // info 跟踪上一次发送状态，用于检测"从流式到停止"的过渡
+  const prevSendingRef = useRef(unifiedSending);
 
   // info 模型停止生成时移除页面元素高亮浮标（方案B：渲染进程视角监听）
   useEffect(() => {
-    // info isStreaming 从 true → false：用户主动停止或流正常结束，移除高亮
-    if (prevStreamingRef.current && !chat.isStreaming) {
+    // info unifiedSending 从 true → false：用户主动停止或流正常结束，移除高亮
+    if (prevSendingRef.current && !unifiedSending) {
       const webViewRef = getWebViewRef?.();
       if (webViewRef) {
         webViewRef
@@ -151,13 +83,8 @@ export function useEdgeAiPanel(
           });
       }
     }
-    prevStreamingRef.current = chat.isStreaming;
-  }, [chat.isStreaming, getWebViewRef]);
-
-  const messages = useMemo<ChatMessage[]>(
-    () => chat.messages.map(toChatMessage),
-    [chat.messages],
-  );
+    prevSendingRef.current = unifiedSending;
+  }, [unifiedSending, getWebViewRef]);
 
   const togglePanel = useCallback(() => setIsPanelOpen((p) => !p), []);
 
@@ -195,6 +122,23 @@ export function useEdgeAiPanel(
     setSelectedElement(null);
     setSelectionMode('idle');
   }, []);
+
+  // info Edge 请求扩展参数（静态部分，随 selectedElement/skills/tab 变化重建）
+  // info 动态部分（files/knowledgeBaseIds/references/webSearch/plan 等）由 V2ChatContentChat
+  // info 发送时从 capabilities 合并进 edgeParams（对齐 IpcChatTransport 的 transportBody 结构）
+  const edgeParams = useMemo<Record<string, unknown>>(() => {
+    const params: Record<string, unknown> = {
+      conversationId: conversationSessions.activeSessionId ?? '',
+      tabId: tabInfo?.id,
+      tabUrl: tabInfo?.url,
+    };
+    if (selectedSkills.length) params.skillFilter = selectedSkills;
+    if (selectedElement) params.elementContext = selectedElement;
+    return params;
+  }, [conversationSessions.activeSessionId, tabInfo, selectedSkills, selectedElement]);
+
+  // info 发送请求体扩展（统一流独立模式 sendExtraBody）
+  const sendExtraBody = useMemo(() => ({ edgeParams }), [edgeParams]);
 
   // info 手动截图：用户点击按钮触发 WebView 截图并保存到本地缓存目录
   const isCapturingRef = useRef(false);
@@ -249,13 +193,7 @@ export function useEdgeAiPanel(
     openPanel,
     selectedSkills,
     setSelectedSkills,
-    conversationId: conversationSessions.activeSessionId || 'default',
     conversationSessions,
-    messages,
-    isStreaming: chat.isStreaming,
-    chat,
-    handleSendMessage,
-    chatError: chat.chatError,
     selectionMode,
     selectedElement,
     startElementSelection,
@@ -263,6 +201,8 @@ export function useEdgeAiPanel(
     captureElement,
     addElementToConversation,
     clearElement,
+    edgeParams,
+    sendExtraBody,
     handleManualScreenshot,
   };
 }

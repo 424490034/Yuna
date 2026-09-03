@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useCallback, useRef, useState } from 'react';
 import { Chat, useChat } from '@ai-sdk/react';
 import { IpcChatTransport } from '../transport/IpcChatTransport';
+import { useUnifiedStreamSendingStore } from '../stores/unifiedStreamSending';
 import type { UIMessage, DynamicToolUIPart } from 'ai';
 import { ipcRendererInvoke } from '../../../../utils/ipcRenderer/ipcBasics';
 import { IpcMainKey } from '../../../../consts/ipcRenderer';
@@ -182,6 +183,8 @@ export interface UseChatWithHistoryReturn {
   sendMessage: (text: string, options?: SendMessageOptions) => void;
   stop: () => void;
   setMessages: (messages: ChatHistoryMessage[]) => void;
+  // info 锚点重生成：修剪到锚点 user 行并经统一流 regenerate-message 重发
+  regenerateFrom: (messageId: string) => void;
   // info 待审批工具列表（AI SDK 无法解析自定义审批 chunk，由 hook 维护）
   pendingApprovals: ChatPendingApproval[];
   // info 批准审批
@@ -299,6 +302,15 @@ export function useChatWithHistory(
       }),
     [aiMessages],
   );
+
+  // info 统一流发送状态同步：AI SDK status → unifiedStreamSending store（per topicId）
+  // info 供 ChatComposer canSteer/dock 消费（ACP compat store 之外的体系状态源）
+  useEffect(() => {
+    const topicId = transport.getTopicId(chatId);
+    if (!topicId) return;
+    const sending = aiStatus === 'submitted' || aiStatus === 'streaming';
+    useUnifiedStreamSendingStore.getState().setSending(topicId, sending);
+  }, [transport, chatId, aiStatus]);
 
   // info 待审批工具列表（由 transport 拦截回调填充）
   const [pendingApprovals, setPendingApprovals] = useState<
@@ -429,6 +441,31 @@ export function useChatWithHistory(
     [aiSetMessages],
   );
 
+  // info 锚点重生成：本地消息修剪到锚点 user 行，经统一流 regenerate-message trigger 重发
+  // info 主进程 EdgeChatContextProvider 按 parentAnchorId 建 assistant 兄弟分支（对齐直连 SSE anchor 语义）
+  const regenerateFrom = useCallback(
+    (messageId: string) => {
+      // info 在派生消息列表中定位锚点（须为 user 行）
+      const idx = chatMessages.findIndex((m) => m.id === messageId);
+      if (idx < 0) return;
+      if (chatMessages[idx].role !== 'user') return;
+      const anchorText = chatMessages[idx].content;
+      // info 本地修剪：移除锚点之后的行（assistant 旧回复由主进程分支占位回填）
+      aiSetMessages(aiMessages.slice(0, idx + 1));
+      // info 统一流重生成：锚点文本重发 + parentAnchorId/trigger 进入请求体
+      aiSendMessage(
+        { text: anchorText },
+        {
+          body: {
+            parentAnchorId: messageId,
+            trigger: 'regenerate-message',
+          },
+        } as unknown as Parameters<typeof aiSendMessage>[1],
+      );
+    },
+    [chatMessages, aiMessages, aiSetMessages, aiSendMessage],
+  );
+
   // info 清理：不中止流，仅解绑
   useEffect(() => {
     return () => {
@@ -443,6 +480,7 @@ export function useChatWithHistory(
     sendMessage,
     stop,
     setMessages,
+    regenerateFrom,
     pendingApprovals,
     approveApproval,
     denyApproval,

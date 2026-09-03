@@ -230,6 +230,29 @@ describe('IpcChatTransport', () => {
       expect(requestBody.edgeParams).toBeUndefined();
     });
 
+    // 测试用例: trigger 透传（regenerate-message + parentAnchorId 组合，迁移 D5）
+    it('trigger 与 parentAnchorId 透传到请求体（重生成语义）', async () => {
+      (axios.post as jest.Mock).mockResolvedValue(
+        buildOpenResponse('edge:chat-1'),
+      );
+
+      await transport.sendMessages({
+        chatId: 'chat-1',
+        messages: [buildUserMessage('regen')],
+        body: {
+          parentAnchorId: 'anchor-1',
+          trigger: 'regenerate-message',
+        },
+      } as unknown as Parameters<typeof transport.sendMessages>[0]);
+
+      const requestBody = (axios.post as jest.Mock).mock.calls[0][1] as {
+        trigger: string;
+        parentAnchorId?: string;
+      };
+      expect(requestBody.trigger).toBe('regenerate-message');
+      expect(requestBody.parentAnchorId).toBe('anchor-1');
+    });
+
     it('reasoningEffort 透传到请求体', async () => {
       (axios.post as jest.Mock).mockResolvedValue(
         buildOpenResponse('edge:chat-1'),

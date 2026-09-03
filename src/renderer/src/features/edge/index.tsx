@@ -87,15 +87,14 @@ export const EdgePage = () => {
     isPanelOpen,
     openPanel,
     closePanel,
-    chat,
     conversationSessions,
+    sendExtraBody,
     selectionMode,
     selectedElement,
     startElementSelection,
     cancelElementSelection,
     captureElement,
     clearElement,
-    handleSendMessage,
     handleManualScreenshot,
   } = useEdgeAiPanel({
     tabInfo,
@@ -244,8 +243,7 @@ export const EdgePage = () => {
 
             return (
               <AiSidebar
-                chat={chat}
-                customSendMessage={handleSendMessage}
+                sendExtraBody={sendExtraBody}
                 conversationSessions={conversationSessions}
                 selectedElement={selectedElement}
                 isElementSelectionSupported={
@@ -292,18 +290,17 @@ export const EdgePage = () => {
     activeTabId,
     cancelElementSelection,
     captureElement,
-    chat,
     clearElement,
     closePanel,
     createTab,
     handleBackToBrowser,
     handleManualScreenshot,
-    handleSendMessage,
     handleSettingsChange,
     isPanelOpen,
     pageKey,
     selectedElement,
     selectionMode,
+    sendExtraBody,
     settings,
     settingsSaving,
     startElementSelection,

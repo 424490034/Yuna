@@ -106,18 +106,38 @@ export function V2ChatContentChat({
   }, [hasChat, chat, chatWithHistory.error]);
 
   // info 发送消息
+  // info 独立模式：capabilities（files/knowledgeBaseIds/references/webSearch/plan 等）
+  // info 合并进请求体 — reasoningEffort/parentAnchorId 进顶层，其余并入 edgeParams
+  // info （对齐 IpcChatTransport 的 transportBody 结构：顶层键 + edgeParams 子对象）
   const handleSendMessage = useCallback(
     (
       message: string,
       modelId?: string,
-      _capabilities?: Record<string, unknown>,
+      capabilities?: Record<string, unknown>,
     ) => {
       if (hasChat) {
-        chat?.sendMessage?.(message, modelId, _capabilities as never);
+        chat?.sendMessage?.(message, modelId, capabilities as never);
       } else {
+        const {
+          reasoningEffort,
+          parentAnchorId,
+          ...edgeCapabilities
+        } = capabilities ?? {};
+        const staticEdgeParams = (sendExtraBody?.edgeParams ?? {}) as Record<
+          string,
+          unknown
+        >;
         chatWithHistory.sendMessage(message, {
           modelId,
-          ...(sendExtraBody ? { extraBody: sendExtraBody } : {}),
+          extraBody: {
+            ...(sendExtraBody ?? {}),
+            ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+            ...(parentAnchorId !== undefined ? { parentAnchorId } : {}),
+            edgeParams: {
+              ...staticEdgeParams,
+              ...edgeCapabilities,
+            },
+          },
         });
       }
     },
@@ -201,9 +221,22 @@ export function V2ChatContentChat({
     [overrides],
   );
 
+  // info 独立模式默认重生成通道：映射 chatWithHistory.regenerateFrom（锚点语义，统一流）
+  // info 外部显式传入 onRegenerateFrom/regenerateMode 时（rest 展开）以外部的为准
+  const handleRegenerateFrom = useCallback(
+    (anchorMessageId: string) => {
+      if (hasChat) return;
+      chatWithHistory.regenerateFrom(anchorMessageId);
+    },
+    [hasChat, chatWithHistory],
+  );
+
   return (
     <V2ChatContent
       config={config}
+      // info 独立模式默认重生成（锚点语义）；置于 rest 前保证外部显式值可覆盖
+      regenerateMode="anchor"
+      onRegenerateFrom={handleRegenerateFrom}
       messages={messages}
       isStreaming={isStreaming}
       error={errorMessage}
