@@ -36,8 +36,8 @@ export default function App() {
           <Route element={<IdeLayout />}>
             {getMenuRoutes(Menus.filter((menu) => menu.path !== MenusPath.Async))}
           </Route>
-          {/* 根路径兜底重定向：直接打开 IDE 入口（无 hash）时进入首页，避免渲染空壳 */}
-          <Route index element={<Navigate replace to={MenusPath.Home} />} />
+          {/* 根路径兜底重定向：直接打开 IDE 入口（无 hash）时进入 Async 静态页，避免渲染空壳 */}
+          <Route index element={<Navigate replace to={MenusPath.Async} />} />
         </Route>
         <Route path="*" element={<Navigate replace to="/home" />} />
       </Routes>
