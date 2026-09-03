@@ -11,8 +11,10 @@ interface TypeIconBadgesProps {
 
 // info 类型徽标组组件
 export const TypeIconBadges = ({ icons }: TypeIconBadgesProps) => {
+  // info 防御性去重（typeIcons 可能含重复值，避免 key 撞键）
+  const uniqueIcons = [...new Set(icons)];
   // info 空集合：本应用默认图标徽标
-  if (!icons.length) {
+  if (!uniqueIcons.length) {
     return (
       <BadgeRow>
         <AppBadgeChip title="本应用">
@@ -24,12 +26,14 @@ export const TypeIconBadges = ({ icons }: TypeIconBadgesProps) => {
   // info 最多展示 3 个 + 溢出计数
   return (
     <BadgeRow>
-      {icons.slice(0, 3).map((type) => (
+      {uniqueIcons.slice(0, 3).map((type) => (
         <TypeIconChip key={type} $bg={typeIconColor(type)} title={type}>
           {type.slice(0, 2).toUpperCase()}
         </TypeIconChip>
       ))}
-      {icons.length > 3 && <OverflowChip>+{icons.length - 3}</OverflowChip>}
+      {uniqueIcons.length > 3 && (
+        <OverflowChip>+{uniqueIcons.length - 3}</OverflowChip>
+      )}
     </BadgeRow>
   );
 };
