@@ -70,8 +70,8 @@ export interface CodeCliContentPanelProps {
   ) => { providerName: string; modelName?: string };
   // info 安装回调
   onInstall: () => void;
-  // info 升级回调
-  onUpgrade: () => void;
+  // info 升级回调（携带目标版本；未指定时后端按 latest 升级）
+  onUpgrade: (targetVersion?: string) => void;
   // info 卸载回调
   onRemove?: () => void;
   // info 启动回调

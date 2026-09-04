@@ -48,7 +48,8 @@ interface UseCliLaunchActionsDeps {
   selectFolder: () => Promise<string | null>;
   refreshConfigs: () => Promise<void>;
   install: (toolId: string) => Promise<void>;
-  upgrade: (toolId: string) => Promise<void>;
+  // info 升级工具（targetVersion 可选：携带时定向升级，未携带时后端按 latest 升级）
+  upgrade: (toolId: string, targetVersion?: string) => Promise<void>;
   remove: (toolId: string) => Promise<boolean>;
   launchTool: LaunchToolFn;
 }
@@ -95,16 +96,19 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
     }
   }, [selectedCliTool, install, refreshConfigs]);
 
-  // info 升级工具并刷新配置（无论成败都刷新，与安装保持一致）
-  const handleUpgrade = useCallback(async () => {
-    try {
-      await upgrade(selectedCliTool);
-    } catch {
-      // info 错误已由 installError 内存态 + 版本卡持久错误行展示，不再向上冒泡
-    } finally {
-      void refreshConfigs().catch(() => undefined);
-    }
-  }, [selectedCliTool, upgrade, refreshConfigs]);
+  // info 升级工具并刷新配置（无论成败都刷新，与安装保持一致；携带目标版本定向升级）
+  const handleUpgrade = useCallback(
+    async (targetVersion?: string) => {
+      try {
+        await upgrade(selectedCliTool, targetVersion);
+      } catch {
+        // info 错误已由 installError 内存态 + 版本卡持久错误行展示，不再向上冒泡
+      } finally {
+        void refreshConfigs().catch(() => undefined);
+      }
+    },
+    [selectedCliTool, upgrade, refreshConfigs],
+  );
 
   // info 卸载工具（确认后执行并刷新配置；DSH/Hermes 卸载前先停止托管服务）
   const handleRemove = useCallback(() => {

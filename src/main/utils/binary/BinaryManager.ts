@@ -36,7 +36,7 @@ const CHINA_PIP_INDEXES = [
 ] as const;
 // info 官方源兜底（镜像全部失败或非中国区最终回退目标）
 const OFFICIAL_PIP_INDEX = 'https://pypi.org/simple';
-// info pipx 后端 RUNTIME_DEPS：安装前需由应用自供的 Python 解释器（版本语义对齐 cherry RUNTIME_DEPS.pipx）
+// info pipx 后端 RUNTIME_DEPS：安装前需由应用自供的 Python 解释器（固定 3.12 版本线）
 const PIPX_PYTHON_RUNTIME = '3.12';
 
 // info 工具 recipe：统一抽象（preset 映射 + 自定义工具并集）
@@ -68,7 +68,7 @@ function toPipxRegistryUrl(indexUrl: string): string {
 }
 
 // info 指名镜像仅当各层同步生效：mise 解析版本走 MISE_PIPX_REGISTRY_URL，下载交给 uv 时只认 extra index
-// info （UV_DEFAULT_INDEX 替代 pypi.org，PIP_INDEX_URL 覆盖 pipx fallback），对齐 cherry pipIndexEnv
+// info （UV_DEFAULT_INDEX 替代 pypi.org，PIP_INDEX_URL 覆盖 pipx fallback）
 function pipIndexEnv(index: string): Record<string, string> {
   return {
     PIP_INDEX_URL: index,
@@ -118,7 +118,7 @@ class BinaryManagerClass {
   // info 最新版本缓存 TTL（10min，对齐原版）
   private static readonly LATEST_TTL_MS = 10 * 60 * 1000;
 
-  // info mise registry 缓存 TTL（10min，对齐 cherry REGISTRY_CACHE_TTL_MS）
+  // info mise registry 缓存 TTL（10min）
   private static readonly REGISTRY_TTL_MS = 10 * 60 * 1000;
 
   private latestCache = new Map<
@@ -342,7 +342,7 @@ class BinaryManagerClass {
   }
 
   // info pipx 后端安装执行：mise pipx shell-out 到 uv，解释器由 UV_PYTHON 指定（不向 mise use 传 python runtime）
-  // info 镜像策略对齐 cherry installPipxTool：用户显式配置 pip index 单次直用（重试他源会静默改换下载来源）；
+  // info 镜像策略：用户显式配置 pip index 单次直用（重试他源会静默改换下载来源）；
   // info 中国区无配置时依序尝试镜像链 + 官方兜底；非中国区无配置时直连官方
   private async installPipxTool(
     args: string[],
@@ -412,6 +412,13 @@ class BinaryManagerClass {
   // info 计算 requested：targetVersion ?? definition.requestedVersion ?? 'latest'
   private computeRequested(def: ToolRecipe, targetVersion?: string): string {
     return targetVersion ?? def.requestedVersion ?? 'latest';
+  }
+
+  // info 上报版本：active 优先（多版本并存时 entries[0] 未必是当前生效版本）
+  private pickReportedVersion(
+    entries: { version: string; active?: boolean }[],
+  ): string | undefined {
+    return entries.find((entry) => entry.active)?.version ?? entries[0]?.version;
   }
 
   // info 安装/升级前置：requested 严格 semver 校验（latest 除外），非法版本拒绝（spec 版本感知契约）
@@ -555,13 +562,13 @@ class BinaryManagerClass {
       this.emitChange({
         toolId: name,
         action: 'install',
-        version: after.entries[0]?.version,
+        version: this.pickReportedVersion(after.entries),
       });
-      return { ok: true, version: after.entries[0]?.version };
+      return { ok: true, version: this.pickReportedVersion(after.entries) };
     });
   }
 
-  // info 升级工具（仅显式 targetVersion 时执行 mise prune 清理旧版本；无 target 时按 requested 安装最新或定向版本）
+  // info 升级工具（升级后总是 prune 清理旧版本并容错；无 target 时按 requested 安装最新）
   async upgradeTool(
     name: string,
     opts?: {
@@ -611,7 +618,7 @@ class BinaryManagerClass {
           message: `${this.executableNameOf(def)} 正在运行（PID: ${runningPids.join(', ')}），请先关闭运行中的 CLI 终端后重试升级`,
         };
       }
-      // info 执行升级：mise use -g <runtime> <tool>@<requested> + 显式 target 时 prune 旧版本 + reshim
+      // info 执行升级：mise use -g <runtime> <tool>@<requested> + prune 清理旧版本 + reshim
       try {
         // info preset 安装特性：npm 后端注入 node runtime；shell-out 单独就绪 runtime；prerelease 加 releaseAge 标志
         const includePrerelease = def.misePrerelease ?? false;
@@ -661,8 +668,15 @@ class BinaryManagerClass {
           );
           await runMise(['reshim']);
         }
-        if (opts?.targetVersion && !isPipx) {
-          await runMise(['prune', def.tool]);
+        // info 升级后清理废弃版本：升级语义下旧版本必废弃，
+        // info 不依赖显式 target；prune 尽力而为，失败仅告警不连坐升级（新版本已就绪，残留仅占磁盘）
+        if (!isPipx) {
+          try {
+            await runMise(['prune', def.tool]);
+            await runMise(['reshim']);
+          } catch (error) {
+            console.warn('[BinaryManager] 清理旧版本失败（忽略，不影响升级结果）:', error);
+          }
         }
         // info npm 后端 + npmNativeBinary：升级后同样需补装平台原生二进制（wrapper bin 被 npm 重装覆盖为 stub）
         if (def.install === 'npm' && def.preset?.npmNativeBinary) {
@@ -699,9 +713,9 @@ class BinaryManagerClass {
       this.emitChange({
         toolId: name,
         action: 'upgrade',
-        version: after.entries[0]?.version,
+        version: this.pickReportedVersion(after.entries),
       });
-      return { ok: true, version: after.entries[0]?.version };
+      return { ok: true, version: this.pickReportedVersion(after.entries) };
     });
   }
 
@@ -819,8 +833,7 @@ class BinaryManagerClass {
       opts?.inject?.getInstalled ??
       ((tool: string) => this.queryInstalled(tool));
     const snapshot = await getInstalled(def.tool);
-    const active = snapshot.entries.find((e) => e.active);
-    return active?.version ?? snapshot.entries[0]?.version ?? null;
+    return this.pickReportedVersion(snapshot.entries) ?? null;
   }
 
   // info 获取最新版本（mise latest，TTL 缓存；失败不缓存 null）
@@ -900,10 +913,9 @@ class BinaryManagerClass {
         installedEntries: snapshot.entries,
         runnable: snapshot.runnable,
       });
-      const active = snapshot.entries.find((e) => e.active);
       result[def.name] = {
         fact,
-        version: active?.version ?? snapshot.entries[0]?.version,
+        version: this.pickReportedVersion(snapshot.entries),
       };
     }
     return result;

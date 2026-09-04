@@ -48,8 +48,8 @@ export interface VersionStatusCardProps {
   status: VersionStatus;
   // info 安装回调
   onInstall?: () => void;
-  // info 升级回调
-  onUpgrade?: () => void;
+  // info 升级回调（携带目标版本；未指定时后端按 latest 升级）
+  onUpgrade?: (targetVersion?: string) => void;
   // info 卸载回调
   onRemove?: () => void;
   // info 启动回调
@@ -250,11 +250,11 @@ export function VersionStatusCard({
         </InfoArea>
         <Actions>
           {isInstalled && canUpgrade && (
-            // info 升级按钮（仅已安装且可升级时展示）
+            // info 升级按钮（仅已安装且可升级时展示；携带面板展示的 latest 目标版本，对齐 cherry 升级链路）
             <Button
               size="small"
               icon={<ArrowUpOutlined />}
-              onClick={onUpgrade}
+              onClick={() => onUpgrade?.(status.latest ?? undefined)}
               disabled={busy}
             >
               {isUpgrading ? '升级中' : '升级'}

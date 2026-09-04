@@ -107,17 +107,26 @@ describe('BinaryManager', () => {
     expect(result.ok).toBe(true);
   });
 
-  it('removeTool conflict → 拒绝卸载', async () => {
+  it('removeTool 多版本残留（broken）→ 放行并清理全部版本', async () => {
+    const calls: string[][] = [];
     const inject = {
-      getInstalled: async () => ({
-        entries: [{ version: '1.0.0' }, { version: '2.0.0' }],
-        runnable: true,
-      }),
+      // info 首次返回多版本残留（无 active，broken 语义）；清理后返回 absent（复验）
+      getInstalled: async () => {
+        if (calls.length === 0) {
+          return { entries: [{ version: '1.0.0' }, { version: '2.0.0' }], runnable: true };
+        }
+        return { entries: [], runnable: false };
+      },
       findDependents: async () => [],
+      runMise: async (args: string[]) => {
+        calls.push(args);
+        return '';
+      },
     };
     const result = await BinaryManager.removeTool('claude-code', { inject });
-    expect(result.ok).toBe(false);
-    expect(result.message).toMatch(/无法安全卸载/);
+    expect(result.ok).toBe(true);
+    // info uninstall --all 清理全部版本（含未激活残留）
+    expect(calls.some((args) => args.includes('uninstall') && args.includes('--all'))).toBe(true);
   });
 
   it('removeTool 依赖命中 → dependency_blocked', async () => {
@@ -211,6 +220,48 @@ describe('BinaryManager', () => {
     expect(result.ok).toBe(true);
     // info 升级序列含 prune（清理旧版本）
     expect(calls.some((args) => args.includes('prune'))).toBe(true);
+  });
+
+  it('upgradeTool 无 target（升级到 latest）也执行 prune（清理升级残留）', async () => {
+    const calls: string[][] = [];
+    const inject = {
+      getInstalled: async () =>
+        calls.length === 0
+          ? { entries: [{ version: '1.0.0', active: true }], runnable: true }
+          : { entries: [{ version: '2.0.0', active: true }], runnable: true },
+      runMise: async (args: string[]) => {
+        calls.push(args);
+        return '';
+      },
+      patchNativeBinary: async () => undefined,
+    };
+    const result = await BinaryManager.upgradeTool('claude-code', { inject });
+    expect(result.ok).toBe(true);
+    // info 无显式 target 的升级同样清理旧版本（避免多版本残留）
+    expect(calls.some((args) => args.includes('prune'))).toBe(true);
+  });
+
+  it('upgradeTool prune 失败不连坐升级（容错告警，复验仍通过）', async () => {
+    let pruned = false;
+    const inject = {
+      getInstalled: async () =>
+        pruned
+          ? { entries: [{ version: '1.0.0' }, { version: '2.0.0', active: true }], runnable: true }
+          : { entries: [{ version: '1.0.0', active: true }], runnable: true },
+      runMise: async (args: string[]) => {
+        // info prune 抛错模拟 Windows 文件锁等清理失败；prune 后 reshim 正常
+        if (args.includes('prune')) {
+          pruned = true;
+          throw new Error('os error 5');
+        }
+        return '';
+      },
+      patchNativeBinary: async () => undefined,
+    };
+    const result = await BinaryManager.upgradeTool('claude-code', { targetVersion: '2.0.0', inject });
+    // info 新版本已 active 且事实判定 active 优先 → 升级成功不受 prune 失败影响
+    expect(result.ok).toBe(true);
+    expect(result.version).toBe('2.0.0');
   });
 
   it('并发 install/remove 串行互斥执行', async () => {
@@ -609,19 +660,29 @@ describe('BinaryManager', () => {
       expect(miseCalls.some((args) => args[0] === 'use')).toBe(true);
     });
 
-    it('conflict 状态 → fail-closed 拒绝且不执行 mise', async () => {
-      const runMise = jest.fn(async () => '');
+    it('多版本残留（broken）→ 委托 installTool 重装恢复', async () => {
+      // info 自定义工具无 npmNativeBinary 补装特性（installByName 的 inject 不透传补装钩子）
+      await BinaryPreferenceStore.setCustomTools([{ name: 'my-cli', tool: 'npm:my-cli' }]);
+      const miseCalls: string[][] = [];
+      let snapshotCount = 0;
       const inject = {
-        getInstalled: async () => ({
-          entries: [{ version: '1.0.0' }, { version: '2.0.0' }],
-          runnable: true,
-        }),
-        runMise,
+        getInstalled: async () => {
+          snapshotCount += 1;
+          // info 快照 1/2：installByName 决策与 installTool 预检均为多版本残留（无 active，broken 语义）；
+          // info 快照 3：安装后复验为新版本 active
+          return snapshotCount < 3
+            ? { entries: [{ version: '1.0.0' }, { version: '2.0.0' }], runnable: true }
+            : { entries: [{ version: '2.0.0', active: true }], runnable: true };
+        },
+        runMise: async (args: string[]) => {
+          miseCalls.push(args);
+          return '';
+        },
       };
-      const result = await BinaryManager.installByName('claude-code', undefined, { inject });
-      expect(result.ok).toBe(false);
-      expect(result.message).toMatch(/并存|清理/);
-      expect(runMise).not.toHaveBeenCalled();
+      const result = await BinaryManager.installByName('my-cli', undefined, { inject });
+      expect(result.ok).toBe(true);
+      // info 残留不 fail-closed：mise use 重建 active 条目后即可用
+      expect(miseCalls.some((args) => args[0] === 'use')).toBe(true);
     });
 
     it('unknown 状态 → fail-closed 拒绝', async () => {

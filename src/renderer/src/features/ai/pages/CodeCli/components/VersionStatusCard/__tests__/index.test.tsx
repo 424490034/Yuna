@@ -87,6 +87,20 @@ describe('VersionStatusCard 应用事实徽标与卸载阻断', () => {
     expect(onInstall).toHaveBeenCalled();
   });
 
+  it('可升级时升级按钮携带 latest 目标版本触发 onUpgrade', () => {
+    const onUpgrade = jest.fn();
+    render(
+      <VersionStatusCard
+        toolId={CodeCli.CLAUDE_CODE}
+        toolName="Claude Code"
+        status={{ ...installedStatus, canUpgrade: true, latest: '2.0.0' }}
+        onUpgrade={onUpgrade}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /升级/ }));
+    expect(onUpgrade).toHaveBeenCalledWith('2.0.0');
+  });
+
   it('已安装自定义工具渲染启动/卸载按钮 + toolIcon 兜底', () => {
     const onLaunch = jest.fn();
     const onRemove = jest.fn();

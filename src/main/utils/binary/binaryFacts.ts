@@ -20,10 +20,11 @@ export interface ComputeFactInput {
 }
 
 // info 推导应用事实（复用 binary.ts 的 BinaryApplication 对象契约）
-// info { status: 'applied', version }：有安装且（无 requested 或 requested 命中）且可运行
-// info { status: 'broken' }：有安装但不可运行，或 requested 未命中
-// info { status: 'conflict' }：多个不同版本条目并存
+// info { status: 'applied', version }：有权威安装条目且（无 requested 或 requested 命中）且可运行
+// info { status: 'broken' }：有安装但不可运行 / requested 未命中 / 多版本残留且无 active 条目
 // info { status: 'absent' }：无安装
+// info 权威条目判定：active 条目优先；多版本并存时以 active 为准，
+// info 其余 inactive 条目仅为可容忍的磁盘残留（prune 尽力而为回收），不视为冲突
 // info 入参异常/无法判定 → 由调用方显式传入特殊标记或在此降级
 export function computeApplicationFact(input: ComputeFactInput): BinaryApplication {
   const { requestedVersion, installedEntries, runnable } = input;
@@ -33,11 +34,26 @@ export function computeApplicationFact(input: ComputeFactInput): BinaryApplicati
     return runnable ? { status: 'unknown', reason: 'query_failed' } : { status: 'absent' };
   }
 
-  // info 多版本并存 → conflict（按归一化版本去重，避免 '1.2.3' 与 'v1.2.3' 误报冲突）
-  const versions = new Set(installedEntries.map((e) => normalizeVersion(e.version)));
-  if (versions.size > 1) return { status: 'conflict' };
+  // info 按归一化版本去重（避免 '1.2.3' 与 'v1.2.3' 同版本重复条目干扰判定）
+  const distinct = new Map<string, InstalledEntry>();
+  for (const entry of installedEntries) {
+    const key = normalizeVersion(entry.version);
+    if (key && !distinct.has(key)) distinct.set(key, entry);
+  }
+  const distinctEntries = [...distinct.values()];
 
-  const version = installedEntries[0]?.version;
+  // info 权威条目：active 优先；无 active 时仅唯一版本可作为权威
+  const authoritative =
+    distinctEntries.find((entry) => entry.active) ??
+    (distinctEntries.length === 1 ? distinctEntries[0] : undefined);
+
+  // info 多版本并存且无 active 条目：安装残留（全局 config 未引用任何版本）→ broken，
+  // info 可经重装/卸载（uninstall --all）自助恢复，不再 fail-closed 阻断
+  if (!authoritative) {
+    return { status: 'broken', version: installedEntries[installedEntries.length - 1]?.version };
+  }
+
+  const version = authoritative.version;
 
   // info requested 指定但未命中 → broken
   if (requestedVersion) {
