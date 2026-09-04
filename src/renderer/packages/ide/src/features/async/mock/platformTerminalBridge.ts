@@ -5,7 +5,7 @@
  * 浏览器 mock 模式无 window.electron，本桥不可用（调用方降级为空会话）
  */
 
-/** 平台 Electron IPC 渲染端最小接口（与 preload 暴露的 window.electron.ipcRenderer 对齐） */
+/** 平台 Electron IPC 渲染端最小接口（与 preload 暴露的 window.electron.ipcRenderer 一致） */
 type PlatformIpcLike = {
   invokeMessage(channel: string, args?: unknown[]): Promise<unknown>;
   sendMessage(channel: string, args?: unknown[]): void;
