@@ -84,7 +84,7 @@ function createIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
       nodeIntegrationInWorker: false,
       contextIsolation: true,
       sandbox: false,
-      webviewTag: false,
+      webviewTag: true,
       preload: PreloadPath,
     },
   });

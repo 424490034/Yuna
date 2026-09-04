@@ -964,6 +964,14 @@ const BrowserTabView = memo(
 	const assignWebviewRef = useCallback(
 		(node: AsyncShellWebviewElement | null) => {
 			webviewRef.current = node;
+			if (node) {
+				// info Electron webview 布尔属性以 attribute 存在即生效；经 ref 写入避免 React 非布尔属性告警
+				try {
+					node.setAttribute('allowpopups', '');
+				} catch {
+					/* ignore */
+				}
+			}
 			try {
 				onRegisterWebview(tabIdRef.current, node);
 			} catch (err) {
@@ -1202,7 +1210,6 @@ const BrowserTabView = memo(
 			? { width: `${webviewSize.width}px`, height: `${webviewSize.height}px` }
 			: { width: '100%', height: '100%' },
 		onLoad: () => debugLog('[BrowserTab] webview onLoad event fired'),
-		allowpopups: true,  // Electron webview 的 allowpopups 属性为布尔
 	};
 	return <webview {...webviewProps} />;
 },
