@@ -376,6 +376,179 @@ const invokeHandler = async (
     case channel === 'browser:windowReady':
     case channel === 'browser:clearData':
       return { ok: true };
+
+    // info agent 会话与补丁：返回调用方可安全消费的形状，避免 null 解引用
+    case channel === 'agent:hasSnapshots':
+      return { ok: true, hasAny: false, paths: [] };
+    case channel === 'agent:applyDiffChunk':
+      return { applied: [], failed: [] };
+    case channel === 'agent:applyDiffChunks':
+      return { applied: [], failed: [], succeededIds: [] };
+    case channel === 'agent:keepLastTurn':
+    case channel === 'agent:keepFile':
+    case channel === 'agent:toolApprovalRespond':
+    case channel === 'agent:mistakeLimitRespond':
+    case channel === 'agent:sendInput':
+    case channel === 'agent:resume':
+    case channel === 'agent:close':
+    case channel === 'agent:userInputRespond':
+    case channel === 'agent:seedFileSnapshot':
+    case channel === 'term:profilePasswordCacheSet':
+      return { ok: true };
+    case channel === 'agent:revertLastTurn':
+      return { ok: true, reverted: 0 };
+    case channel === 'agent:revertFile':
+      return { ok: true, reverted: false };
+    case channel === 'agent:acceptFileHunk':
+    case channel === 'agent:revertFileHunk':
+      return { ok: true, cleared: true };
+    case channel === 'agent:getFileSnapshot':
+      return { ok: true, hasSnapshot: false };
+    case channel === 'agent:wait':
+      return { ok: true, timedOut: true, statuses: {} };
+
+    // info 线程与 plan
+    case channel === 'threads:delete':
+    case channel === 'threads:rename':
+    case channel === 'plan:saveStructured':
+    case channel === 'plan:toolQuestionRespond':
+    case channel === 'team:planApprovalRespond':
+      return { ok: true };
+    case channel === 'threads:getExecutedPlanKeys':
+      return { ok: true, keys: [] };
+    case channel === 'threads:getPlan':
+      return { ok: false };
+    case channel === 'threads:listDetails':
+      return { threads: [], currentId: null };
+    case channel === 'plan:save':
+      return { ok: false, error: 'mock 环境不支持保存 plan 文件' };
+
+    // info 文件系统与工作区
+    case channel === 'fs:listDir':
+      return { ok: true, entries: [] };
+    case channel === 'fs:pickOpenFile':
+    case channel === 'fs:pickSaveFile':
+    case channel === 'workspace:pickComposerImages':
+    case channel === 'term:pickSavePath':
+    case channel === 'term:pickPath':
+    case channel === 'plugins:pickUserDirectory':
+    case channel === 'usageStats:pickDirectory':
+      return { ok: false, canceled: true };
+    case channel === 'workspace:openPath':
+      return { ok: false, error: 'mock 环境不支持打开本地目录' };
+    case channel === 'workspace:openInExternalTool':
+      return { ok: false, error: 'mock 环境不支持启动外部工具' };
+    case channel === 'workspace:searchSymbols':
+      return { ok: true, hits: [] };
+    case channel === 'workspace:deleteSkillFromDisk':
+    case channel === 'workspace:removeRecent':
+      return { ok: true };
+    case channel === 'workspace:memory:stats':
+    case channel === 'workspace:memory:rebuild':
+      return { ok: false };
+    case channel === 'workspace:resolveDroppedFilePath':
+      return { ok: false };
+    case channel === 'workspace:saveComposerAttachment':
+      return { ok: false, error: 'mock 环境不支持保存附件' };
+
+    // info 外部打开与系统集成
+    case channel === 'shell:openDefault':
+    case channel === 'shell:openInBrowser':
+    case channel === 'shell:revealInFolder':
+    case channel === 'shell:revealAbsolutePath':
+      return { ok: false, error: 'mock 环境不支持系统调用' };
+    case channel === 'app:quit':
+    case channel === 'app:setUnreadBadgeCount':
+    case channel === 'app:windowMinimize':
+    case channel === 'app:windowToggleMaximize':
+    case channel === 'terminal:execLine':
+    case channel === 'term:settingsSync':
+    case channel === 'term:profilePasswordSet':
+    case channel === 'term:profilePasswordClear':
+    case channel === 'term:sessionClearPrompt':
+    case channel === 'term:sessionRespondToPrompt':
+    case channel === 'term:sftpDisconnect':
+    case channel === 'auto-update:install':
+    case channel === 'auto-update:open-folder':
+      return { ok: true };
+    case channel === 'app:windowSurfaceStatus':
+      return { ok: true, exists: false };
+
+    // info git：提交/推送类返回失败，避免静默假成功
+    case channel === 'git:stageAll':
+      return { ok: true };
+    case channel === 'git:hasStaged':
+      return { ok: true, hasStaged: false };
+    case channel === 'git:commit':
+      return { ok: false, error: 'mock 环境不支持提交' };
+    case channel === 'git:remoteInfo':
+      return { ok: false };
+    case channel === 'git:push':
+    case channel === 'git:pushSetUpstream':
+      return { ok: false, error: 'mock 环境不支持推送' };
+    case channel === 'git:checkoutBranch':
+      return { ok: false, error: 'mock 环境不支持切换分支' };
+    case channel === 'git:createBranch':
+      return { ok: false, error: 'mock 环境不支持新建分支' };
+
+    // info 终端扩展
+    case channel === 'term:portCheck':
+      return { ok: false };
+    case channel === 'term:profilePasswordState':
+      return { ok: true, hasPassword: false };
+    case channel === 'term:sftpConnect':
+      return { ok: false, error: 'mock 环境不支持 SFTP 连接' };
+    case channel === 'term:sftpList':
+    case channel === 'term:sftpRealPath':
+    case channel === 'term:sftpStat':
+    case channel === 'term:sftpMkdir':
+    case channel === 'term:sftpDelete':
+    case channel === 'term:sftpDownloadFile':
+    case channel === 'term:sftpDownloadDirectory':
+    case channel === 'term:sftpUploadFile':
+    case channel === 'term:sftpUploadDirectory':
+    case channel === 'term:sftpEditLocal':
+      return { ok: false, error: 'mock 环境不支持 SFTP' };
+
+    // info 自动更新与模型发现
+    case channel === 'auto-update:check':
+      return { state: 'not-available' };
+    case channel === 'auto-update:download':
+      return { ok: false, error: 'mock 环境不支持下载更新' };
+    case channel === 'browser:setConfig':
+      return { ok: true };
+    case channel === 'mcp:getServers':
+      return { servers: [] };
+    case channel === 'mcp:startServer':
+    case channel === 'mcp:stopServer':
+    case channel === 'mcp:restartServer':
+    case channel === 'mcp:saveServer':
+      return { ok: true };
+    case channel === 'feishu:getCallbackUrls':
+      return { urls: [] };
+    case channel === 'feishu:runOauth':
+      return { ok: false, error: 'mock 环境不支持 OAuth' };
+    case channel === 'feishu:cancelOauth':
+    case channel === 'feishu:disconnect':
+      return { ok: true };
+    case channel === 'settings:runProviderOAuthLogin':
+      return { ok: false, error: 'mock 环境不支持 OAuth 登录' };
+    case channel === 'settings:cancelProviderOAuthLogin':
+      return { ok: true };
+    case channel === 'settings:discoverProviderModels':
+      return { ok: false, error: 'mock 环境不支持发现模型' };
+    case channel === 'settings:importBotSkillFolder':
+      return { ok: false, canceled: true };
+    case channel === 'settings:testBotConnection':
+      return { ok: false, message: 'mock 环境不支持连接测试' };
+    case channel === 'plugins:refreshMarketplace':
+      return { ok: false, error: 'mock 环境不支持刷新市场' };
+    case channel === 'usageStats:get':
+      return { ok: false, reason: 'no-directory' };
+    case channel === 'team:getBuiltinCatalog':
+      return { ok: false, error: 'mock 环境无内置团队目录' };
+    case channel === 'workspaceAgent:resetAsyncDir':
+      return { ok: false, error: 'mock 环境不支持重置数据目录' };
     default:
       // info browserCapture:* 与其余 browser:* channel 统一兜底，避免 surface 崩溃
       if (
