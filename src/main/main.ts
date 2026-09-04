@@ -94,7 +94,6 @@ import { getFfmpegPath } from './utils/node/ffmpeg';
 import { processErrorListen } from './utils/logger';
 import { Aria2Application } from './utils/aria2/Aria2Application';
 import { initShotScreen } from './utils/routerWin/screenshot/win';
-import { openIdeWinForDebug } from './utils/routerWin/ide/win';
 import { ClipboardManager } from './utils/clipboard/ClipboardManager';
 import {
   flushQuickStartPending,
@@ -114,9 +113,7 @@ import { getSqliteBackend } from './utils/aiRuntime/core/session';
 import { getStreamManager } from './utils/aiRuntime/core/stream';
 // info 持久化记忆服务单例（接入 before-quit 关闭 SQLite 连接，对齐 KnexDatabase.close 基线）
 import { MemoryService } from './utils/aiRuntime/core/memory/MemoryService';
-import {
-  deploySkillsAndStartGateway,
-} from './utils/openclaw/utils/startup';
+import { deploySkillsAndStartGateway } from './utils/openclaw/utils/startup';
 // info 知识库启动恢复 — 将中断的索引项标记为失败
 import { KnowledgeStartupRecovery } from './utils/aiRuntime/core/KnowledgeStartupRecovery';
 // info 知识库异步任务队列管理器
@@ -154,11 +151,7 @@ crashReporter.start({
 // 生产环境与开发环境使用不同的 AppUserModelId，避免 Windows 任务栏混叠
 // 生产: org.erb.yuna → 关联安装路径的 yuna.exe
 // 开发: org.erb.yuna.dev → 关联 node_modules 下的 electron.exe
-app.setAppUserModelId(
-  app.isPackaged
-    ? 'org.erb.yuna'
-    : 'org.erb.yuna.dev',
-);
+app.setAppUserModelId(app.isPackaged ? 'org.erb.yuna' : 'org.erb.yuna.dev');
 
 /**
  * 处理证书错误继续访问确认
@@ -249,7 +242,10 @@ export const getAssetPath = (...paths: string[]): string => {
 
 // 调试专用：允许通过环境变量隔离 userData，避免与运行中的实例产生单实例锁冲突
 if (process.env.YUNA_DEBUG_USER_DATA) {
-  app.setPath('userData', path.resolve(process.cwd(), process.env.YUNA_DEBUG_USER_DATA));
+  app.setPath(
+    'userData',
+    path.resolve(process.cwd(), process.env.YUNA_DEBUG_USER_DATA),
+  );
 }
 
 // info 调试专用：启动时清理上次会话残留的就绪标记，退出时同步删除，
@@ -359,9 +355,10 @@ const createWindow = async () => {
   };
 
   // Windows 使用 ico 格式图标，其他平台使用 png 格式
-  const appIconPath = process.platform === 'win32'
-    ? getAssetResourcePath('icon.ico')
-    : getAssetResourcePath('icon.png');
+  const appIconPath =
+    process.platform === 'win32'
+      ? getAssetResourcePath('icon.ico')
+      : getAssetResourcePath('icon.png');
 
   mainWindow = new BrowserWindow({
     show: false,
@@ -447,12 +444,12 @@ const createWindow = async () => {
     refreshTrayRegister();
 
     // info 开发环境自动启动 IDE 调试窗口（附带 DevTools），隐藏启动时除外
-    if (
-      isDevelopment &&
-      (process as unknown as NodeJS.Process).argv.indexOf('--openAsHidden') < 0
-    ) {
-      openIdeWinForDebug();
-    }
+    // if (
+    //   isDevelopment &&
+    //   (process as unknown as NodeJS.Process).argv.indexOf('--openAsHidden') < 0
+    // ) {
+    //   openIdeWinForDebug();
+    // }
 
     if (!isDevelopment) initShotScreen();
 
@@ -464,8 +461,6 @@ const createWindow = async () => {
 
     // info 预安装技能部署 + Gateway 自动启动（技能部署必须在 Gateway 启动前完成）
     deploySkillsAndStartGateway(mainWindow);
-
-
   });
 
   // info 立即加载页面（先显示开机动画，后台再初始化后端服务）
@@ -488,7 +483,10 @@ const createWindow = async () => {
     // info 必须在 getStreamManager 首次调用前注入（getStreamManager 单例仅首次 config 生效）
     getStreamManager({ traceStorageService });
   } catch (err) {
-    log.warn('[main] OTel tracer 初始化失败（非阻断）:', err instanceof Error ? err.message : String(err));
+    log.warn(
+      '[main] OTel tracer 初始化失败（非阻断）:',
+      err instanceof Error ? err.message : String(err),
+    );
   }
 
   // info 注册桌面扫描进度 invoke 通道（渲染侧 BootScreen 拉取状态用）
@@ -666,7 +664,8 @@ app.on('before-quit', async (event) => {
     // info F15: 优雅停止 StreamManager（等待所有活跃流完成）
     try {
       log.info('[shutdown] 停止 StreamManager');
-      const { getStreamManager } = await import('./utils/aiRuntime/core/stream');
+      const { getStreamManager } =
+        await import('./utils/aiRuntime/core/stream');
       await getStreamManager().onStop();
     } catch (streamErr) {
       log.error(`[shutdown] 停止 StreamManager 出错: ${streamErr}`);
@@ -675,9 +674,8 @@ app.on('before-quit', async (event) => {
     // info Edge 内核复位：释放仿真器/检查器等 wire 级资源，避免退出时拦截器残留
     try {
       log.info('[shutdown] 复位 Edge Playwright wire');
-      const { resetEdgePlaywrightWire } = await import(
-        './utils/aiRuntime/agents/edge/edgePlaywright/edgePlaywrightWire'
-      );
+      const { resetEdgePlaywrightWire } =
+        await import('./utils/aiRuntime/agents/edge/edgePlaywright/edgePlaywrightWire');
       resetEdgePlaywrightWire();
     } catch (edgeWireErr) {
       log.error(`[shutdown] 复位 Edge Playwright wire 出错: ${edgeWireErr}`);
@@ -695,9 +693,11 @@ app.on('before-quit', async (event) => {
     // info 关闭 MCP 服务(断开所有连接 + 关闭内置 server)
     try {
       log.info('[shutdown] 关闭 MCP 服务');
-      const { shutdownMcpService } = await import('./utils/aiRuntime/mcp/McpService');
+      const { shutdownMcpService } =
+        await import('./utils/aiRuntime/mcp/McpService');
       await shutdownMcpService();
-      const { BuiltinMcpRegistry } = await import('./utils/aiRuntime/mcp/builtins/registry');
+      const { BuiltinMcpRegistry } =
+        await import('./utils/aiRuntime/mcp/builtins/registry');
       await BuiltinMcpRegistry.shutdown();
     } catch (mcpErr) {
       log.error(`[shutdown] 关闭 MCP 出错: ${mcpErr}`);
@@ -706,9 +706,8 @@ app.on('before-quit', async (event) => {
     // info L7: 释放 tool_exec worker（防止僵尸子进程）
     try {
       log.info('[shutdown] 释放 tool_exec worker');
-      const { disposeToolExecRuntime } = await import(
-        './utils/aiRuntime/core/tools/meta/toolExec'
-      );
+      const { disposeToolExecRuntime } =
+        await import('./utils/aiRuntime/core/tools/meta/toolExec');
       await disposeToolExecRuntime();
     } catch (toolExecErr) {
       log.error(`[shutdown] 释放 tool_exec worker 出错: ${toolExecErr}`);

@@ -1,4 +1,4 @@
-﻿﻿// info 项目集编辑面板（右侧面板编辑态：新建/编辑复用，基本信息表单 + 成员编辑器，成员卡片默认折叠）
+﻿// info 项目集编辑面板（右侧面板编辑态：新建/编辑复用，基本信息表单 + 成员编辑器，成员卡片默认折叠）
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Input, Select, Spin } from 'antd';
 import { DeleteOutlined, DownOutlined, RightOutlined } from '@ant-design/icons';
