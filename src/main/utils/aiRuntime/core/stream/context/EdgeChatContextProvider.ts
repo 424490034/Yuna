@@ -208,6 +208,8 @@ export class EdgeChatContextProvider implements ChatContextProvider {
       // info 最后一个终态事件（done/error）类型与消息 — 终态收口广播用
       let lastTerminalEvent: 'done' | 'error' | null = null;
       let lastEventMessage: string | undefined;
+      // info 最终轮 assistant 全文累积（供 done finalMessage 回填，兑现 attach 终态恢复语义）
+      let assistantText = '';
 
       // info 终态是否已广播（拒绝/异常/abort 分支广播后置位，避免重复广播）
       let terminalBroadcasted = false;
@@ -220,6 +222,9 @@ export class EdgeChatContextProvider implements ChatContextProvider {
           if (abortController.signal.aborted) break;
 
           round++;
+
+          // info 每轮独立累积，done 时 finalMessage 承载最终轮 assistant 全文
+          assistantText = '';
 
           let hasApprovalRequest = false;
 
@@ -241,6 +246,9 @@ export class EdgeChatContextProvider implements ChatContextProvider {
                 });
               }
               // info generator 持续推进，StreamManager 已广播事件到 IPC 监听器
+              if (event.type === 'text-delta') {
+                assistantText += (event as { content: string }).content;
+              }
               if (event.type === 'done' || event.type === 'error') {
                 lastTerminalEvent = event.type;
                 lastEventMessage =
@@ -358,8 +366,9 @@ export class EdgeChatContextProvider implements ChatContextProvider {
               topicId: req.topicId,
               executionId,
               finalMessage: {
+                // info 回填最终轮 assistant 全文（attach 终态恢复用）；空时回退终态说明
                 role: 'assistant',
-                content: lastEventMessage ?? '',
+                content: assistantText || (lastEventMessage ?? ''),
               },
             });
           }

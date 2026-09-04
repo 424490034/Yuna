@@ -98,6 +98,22 @@ async function waitStreamTerminal(topicId) {
   );
 }
 
+// info 等待 topic 空闲（前序流已收口）— inspect 无快照或已终态均视为空闲
+// info 场景间屏障：真实 LLM 收口晚于落库，防止下一场景首轮被 enqueue
+async function waitTopicIdle(topicId) {
+  await waitFor(
+    `topic 空闲 (${topicId})`,
+    async () => {
+      const { data } = await post('/edge/ai/chat/inspect', { topicId });
+      const status = data?.snapshot?.status;
+      return !status ||
+        ['done', 'aborted', 'error'].includes(status)
+        ? true
+        : null;
+    },
+  );
+}
+
 // info Attach 快照：重建事件序列 + 终态 finalMessages
 async function attachSnapshot(topicId) {
   const { data } = await post('/edge/ai/chat/attach', { topicId });
@@ -126,21 +142,48 @@ async function clearSession(conversationId) {
 
 // ─── 场景 ───
 
-// 场景 1: 正常轮 — Open ack → 终态 → Attach 事件序列 → 落库回显
+// 场景 1: 正常轮 — Open ack → 流式中 attach 事件序列 → 终态 → finalMessages → 落库回显
 async function scenarioNormal() {
   console.log('\n[场景 1] 正常轮：Open → 流式 → done → 落库回显');
-  const open = await streamOpen('请用一句话介绍你自己', { conversationId: CONV });
+  // info 长输出 prompt 扩大活跃窗口（flash 模型短回复秒内完成，易错过 attach 时机）
+  const open = await streamOpen('请从 1 数到 30，每个数字单独一行，不要省略任何数字。', { conversationId: CONV });
   step('1.1 Open ack started', open?.success === true && open?.data?.mode === 'started',
     `mode=${open?.data?.mode ?? open?.error ?? 'undefined'}`);
   if (open?.success !== true) return;
+
+  // info 事件序列重建须在流式进行中 attach（活跃态才有 bufferedChunks；终态后仅返回 finalMessages）
+  // info 持续轮询至 text-end 或流终态（think 先于 text 输出；首 token 实测可达 12s+，等待上限与流轮询一致）
+  let types = [];
+  let skipped = false;
+  let lastBufferedTypes = [];
+  const attachDeadline = Date.now() + 60_000;
+  while (Date.now() < attachDeadline) {
+    const live = await attachSnapshot(TOPIC);
+    if (live.status !== 'attached') {
+      // info 流已终态：用最后一次活跃态全量快照断言
+      types = lastBufferedTypes;
+      break;
+    }
+    const buffered = chunkTypes(live);
+    if (buffered.length > 0) lastBufferedTypes = buffered;
+    if (lastBufferedTypes.includes('text-end')) {
+      types = lastBufferedTypes;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  if (types.length === 0 && lastBufferedTypes.length > 0) types = lastBufferedTypes;
+  if (types.length === 0) skipped = true;
+  step('1.3 缓冲快照含内容型 chunk（text-delta/think）',
+    types.includes('text-delta') || types.includes('think'),
+    skipped ? 'SKIPPED（LLM 输出过快，活跃窗口未捕获）' : `types=${[...new Set(types)].join(',')}`);
+  step('1.6 缓冲快照含 text-delta（文本流重建）', types.includes('text-delta'),
+    `types=${[...new Set(types)].join(',')}`);
 
   const snapshot = await waitStreamTerminal(TOPIC);
   step('1.2 流终态 done', snapshot?.status === 'done', `status=${snapshot?.status}`);
 
   const attach = await attachSnapshot(TOPIC);
-  const types = chunkTypes(attach);
-  step('1.3 事件序列含 text 三段', types.includes('text-start') && types.includes('text-delta') && types.includes('text-end'),
-    `types=${[...new Set(types)].join(',')}`);
   step('1.4 finalMessage 有内容', (attach.finalMessages?.[0]?.content ?? '').length > 0,
     `len=${attach.finalMessages?.[0]?.content?.length ?? 0}`);
 
@@ -217,6 +260,8 @@ async function scenarioSteer() {
 // 场景 4: abort — 流式中止 → paused/aborted 收口 → 行保留
 async function scenarioAbort() {
   console.log('\n[场景 4] abort：流式中止 → 收口 → 行保留');
+  // info 场景屏障：等场景 3 续跑流收口，防止本轮 Open 被 enqueue
+  await waitTopicIdle(TOPIC);
   const before = (await getMessages(CONV)) ?? [];
   const open = await streamOpen('请从 1 数到 100，每个数字单独一行。', { conversationId: CONV });
   step('4.1 Open ack started', open?.success === true && open?.data?.mode === 'started',

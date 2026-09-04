@@ -115,8 +115,13 @@ describe('unifiedStream 集成（AIStreamOpen 实际调用链）', () => {
     expect(chunks).toContain('text-end');
 
     // info done 通道收口（含 paused 标记缺省）
+    // info A12 语义：done finalMessage 承载最终 assistant 全文（供 attach 终态恢复）
     const donePayload = payloadsOf(fixture.sentPayloads, IPC_CHANNELS.done)[0];
     expect(donePayload.topicId).toBe('edge:conv-smoke');
+    const doneFinal = (
+      donePayload as unknown as { finalMessage?: { content?: string } }
+    ).finalMessage;
+    expect(doneFinal?.content).toContain('你好');
 
     // info 落库：user 行 + assistant 行（MemoryBackend 经 agent sessionManager 写入）
     const messages = await fixture.agent.getSessionMessages('conv-smoke');

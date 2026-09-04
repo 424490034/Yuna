@@ -25,7 +25,7 @@ let approvalRegistry: {
 } | null = null;
 
 let continueConversationHandler:
-  ((payload: ToolApprovalRespondPayload) => Promise<void>) | null = null;
+  ((payload: ToolApprovalRespondPayload) => Promise<boolean>) | null = null;
 
 // info 注入审批注册表实例（由 tools/index.ts 初始化时调用）
 export function setApprovalRegistry(registry: typeof approvalRegistry): void {
@@ -121,12 +121,15 @@ export async function resolveApprovalRespondPayload(
   }
 
   // info 路径 2: MCP 工具 / Desktop/Wallpaper 批处理模式 — 走 continue-conversation
+  // info handler 返回是否真实命中（会话存在且恢复动作已执行），未命中不得静默成功
   if (continueConversationHandler && payload.topicId) {
     aiLogger.info(
       `[aiToolApproval] 路径2(MCP/Desktop/Wallpaper): topicId=${payload.topicId}, anchorId=${payload.anchorId}`,
     );
-    await continueConversationHandler(payload);
-    return { ok: true, matched: 'conversation' };
+    const handled = await continueConversationHandler(payload);
+    if (handled) {
+      return { ok: true, matched: 'conversation' };
+    }
   }
 
   aiLogger.warn(

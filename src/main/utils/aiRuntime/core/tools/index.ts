@@ -120,7 +120,7 @@ export function getApprovalRegistry(): ToolApprovalRegistry {
     // info 使用懒加载避免循环依赖
     setContinueConversationHandler(
       async (payload: ToolApprovalRespondPayload) => {
-        if (!payload.topicId) return;
+        if (!payload.topicId) return false;
         aiLogger.info(
           `[continueConversationHandler] 恢复对话: topicId=${payload.topicId}, anchorId=${payload.anchorId}`,
         );
@@ -167,16 +167,21 @@ export function getApprovalRegistry(): ToolApprovalRegistry {
           // info B-P1-2: 从 DB 回读审批前的原始会话历史，恢复对话时透传给模型
           // info 修复此前只传"继续消息"导致模型看不到用户原始问题与中间轮次的问题
           // info 过滤空 content 的 pending 占位 assistant 消息（审批前刚创建的空记录）
+          // info 会话不存在（topicId 未知）→ 返回未命中，由决策方返回 ok=false
           let contextMessages: ModelMessage[] | undefined;
           try {
             const sessionHistory = await agent.getSession(payload.topicId);
-            if (sessionHistory && sessionHistory.length > 0) {
-              contextMessages = sessionHistory.filter((m) => {
-                const content = m.content;
-                if (typeof content === 'string') return content.length > 0;
-                return Array.isArray(content) && content.length > 0;
-              });
+            if (!sessionHistory || sessionHistory.length === 0) {
+              aiLogger.warn(
+                `[continueConversationHandler] 会话不存在，判定未命中: topicId=${payload.topicId}`,
+              );
+              return false;
             }
+            contextMessages = sessionHistory.filter((m) => {
+              const content = m.content;
+              if (typeof content === 'string') return content.length > 0;
+              return Array.isArray(content) && content.length > 0;
+            });
           } catch (historyErr) {
             aiLogger.warn(
               `[continueConversationHandler] 回读会话历史失败（不阻塞恢复）: ${historyErr instanceof Error ? historyErr.message : String(historyErr)}`,
@@ -202,10 +207,12 @@ export function getApprovalRegistry(): ToolApprovalRegistry {
             systemPrompt,
             contextMessages,
           });
+          return true;
         } catch (error) {
           aiLogger.error(
             `[continueConversationHandler] 恢复对话失败: ${error instanceof Error ? error.message : String(error)}`,
           );
+          return false;
         }
       },
     );

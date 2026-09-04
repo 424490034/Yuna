@@ -26,7 +26,13 @@ jest.mock('../../../../logger', () => ({
 }));
 
 import { handleUnifiedStreamApproval } from '../unifiedStreamApproval';
-import { setApprovalRegistry } from '../../../../../ipcRenderer/aiToolApproval';
+import {
+  setApprovalRegistry,
+  setContinueConversationHandler,
+} from '../../../../../ipcRenderer/aiToolApproval';
+
+// info continue-conversation handler 可控 mock（运行态恒存在，测试需注入贴近真实）
+const mockContinue = jest.fn<Promise<boolean>, [unknown]>();
 
 // info 构造 LogicFuncProps 请求体
 const buildRequest = (body: {
@@ -46,10 +52,18 @@ const buildRequest = (body: {
 describe('unifiedStreamApproval HTTP 端点（/ai/stream/approval）', () => {
   beforeEach(() => {
     mockNotify.mockReset();
+    mockContinue.mockReset();
     // info 注入空 registry（默认 miss，便于断言回落）
     setApprovalRegistry({
       dispatch: jest.fn(() => false),
     });
+    // info 注入默认"未命中"handler（模拟会话不存在），贴近运行态恒存在的事实
+    mockContinue.mockResolvedValue(false);
+    setContinueConversationHandler(
+      mockContinue as unknown as Parameters<
+        typeof setContinueConversationHandler
+      >[0],
+    );
   });
 
   // 测试用例: 精确命中 → 短路返回 ok + matched=waiter
@@ -124,6 +138,41 @@ describe('unifiedStreamApproval HTTP 端点（/ai/stream/approval）', () => {
 
     expect(response.data.ok).toBe(false);
     expect(response.data.matched).toBe('none');
+  });
+
+  // 测试用例: 路径 2 未命中（会话不存在，handler 返回 false）→ 不得静默成功，返回 none
+  it('continueConversation 未命中时返回 ok=false（未知审批不得被兜底吞掉）', async () => {
+    mockNotify.mockReturnValue(false);
+    mockContinue.mockResolvedValue(false);
+
+    const response = await handleUnifiedStreamApproval(
+      buildRequest({
+        topicId: 'edge:non-existent-topic',
+        approvalId: 'ap-unknown',
+        approved: true,
+      }),
+    );
+
+    expect(response.data.ok).toBe(false);
+    expect(response.data.matched).toBe('none');
+    expect(mockContinue).toHaveBeenCalledTimes(1);
+  });
+
+  // 测试用例: 路径 2 命中（handler 返回 true）→ ok=true + matched=conversation
+  it('continueConversation 命中时返回 matched=conversation', async () => {
+    mockNotify.mockReturnValue(false);
+    mockContinue.mockResolvedValue(true);
+
+    const response = await handleUnifiedStreamApproval(
+      buildRequest({
+        topicId: 'edge:real-topic',
+        approvalId: 'ap-5',
+        approved: true,
+      }),
+    );
+
+    expect(response.data.ok).toBe(true);
+    expect(response.data.matched).toBe('conversation');
   });
 
   // 测试用例: 参数校验 — 缺 approvalId 或 approved 非布尔 → 直接拒绝
