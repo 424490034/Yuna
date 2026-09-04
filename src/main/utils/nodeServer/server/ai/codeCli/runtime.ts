@@ -14,6 +14,7 @@ import type {
 import { getProviderService } from '../../../../openclaw/services/providers/provider-service';
 import { getApiKey } from '../../../../openclaw/utils/secure-storage';
 import { probeSystemExecutable } from '../../../../aiRuntime/codeCli/systemProbe';
+import { QWEN_API_KEY_ENV } from '../../../../aiRuntime/codeCli/constants';
 import { withoutTrailingApiVersion } from '../../../../aiRuntime/codeCli/configRender';
 import { writeConfigFiles as writeConfigFilesTx } from '../../../../aiRuntime/codeCli/configWriter';
 import { writeHermesConfigFiles } from '../../../../aiRuntime/codeCli/hermesDashboard/service';
@@ -249,7 +250,7 @@ export function buildLaunchEnv(
         );
       break;
     case CodeCli.QWEN_CODE:
-      if (resolved.apiKey) env.CHERRY_QWEN_API_KEY = resolved.apiKey;
+      if (resolved.apiKey) env[QWEN_API_KEY_ENV] = resolved.apiKey;
       break;
     default:
       break;

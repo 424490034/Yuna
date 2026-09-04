@@ -1,9 +1,9 @@
 // info OpenCode 配置 builder：provider/models 合并 + 模型 limit/推理 options
 
 import {
-  CHERRY_PROVIDER_PREFIX,
   OPEN_CODE_MANAGED_TOP_LEVEL_KEYS,
   OPENCODE_SCHEMA,
+  YUNA_PROVIDER_PREFIX,
 } from '../constants';
 import {
   asRecord,
@@ -53,7 +53,7 @@ function buildOpenCodeProviderOptions(
   return options;
 }
 
-// info OpenCode 推理模型 options（按供应商协议写对应协议字段，与 cherry 对齐）
+// info OpenCode 推理模型 options（按供应商协议写对应协议字段）
 // info anthropic 写 thinking 预算、google 写 thinkingConfig、openai 兼容写 reasoningEffort
 function buildOpenCodeModelOptions(
   modelConfig: Record<string, unknown>,
@@ -116,7 +116,7 @@ export function buildOpenCodeFiles(
   const base = parseJson(existing['opencode-config'] ?? '{}');
   const preservedProviders = omitKeysByPrefix(
     asRecord(base.provider),
-    CHERRY_PROVIDER_PREFIX,
+    YUNA_PROVIDER_PREFIX,
   );
   const cleaned: Record<string, unknown> = { ...base };
   for (const managedKey of OPEN_CODE_MANAGED_TOP_LEVEL_KEYS)

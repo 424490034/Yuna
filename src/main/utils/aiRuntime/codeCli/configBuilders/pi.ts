@@ -1,6 +1,6 @@
 // info Pi CLI 配置 builder：models/settings 合并 + api 类型归一化
 
-import { CHERRY_PROVIDER_PREFIX } from '../constants';
+import { YUNA_PROVIDER_PREFIX } from '../constants';
 import {
   asRecord,
   omitKeysByPrefix,
@@ -34,7 +34,7 @@ export function buildPiFiles(
     providers: {
       ...omitKeysByPrefix(
         asRecord(modelsBase.providers),
-        CHERRY_PROVIDER_PREFIX,
+        YUNA_PROVIDER_PREFIX,
       ),
       [key]: {
         // info baseUrl 按 Pi api 类型归一化：google 需 /v1beta、openai 需 /v1、anthropic 裸 host

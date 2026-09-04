@@ -2,15 +2,16 @@
 
 import { CodeCli, type CliConfigWriteFile } from '../../../../shared/types/codeCli';
 import {
-  CHERRY_PROVIDER_PREFIX,
   CODEX_MANAGED_TOP_LEVEL_KEYS,
   QWEN_MANAGED_SETTINGS_KEYS,
+  YUNA_ENV_PREFIX,
+  YUNA_PROVIDER_PREFIX,
 } from './constants';
 import {
   applyManagedJsonSettings,
   asRecord,
   dropFeatureGoalsIfEmpty,
-  isCherryManagedModel,
+  isYunaManagedModel,
   omitKeysByPrefix,
   parseJson,
   parseTomlSafe,
@@ -55,7 +56,7 @@ function buildCodexOwnLoginFiles(ctx: Omit<BuildConfigContext, 'resolved'>, exis
   if (next.model_providers && typeof next.model_providers === 'object') {
     next.model_providers = omitKeysByPrefix(
       asRecord(next.model_providers),
-      CHERRY_PROVIDER_PREFIX,
+      YUNA_PROVIDER_PREFIX,
     );
   }
   if (options.disableResponseStorage === true) next.disable_response_storage = true;
@@ -84,19 +85,19 @@ function buildCodexOwnLoginFiles(ctx: Omit<BuildConfigContext, 'resolved'>, exis
   return files;
 }
 
-// info Qwen own-login：剥离 CHERRY_ 凭证/模型与 model 段，仅注入可写工具参数
+// info Qwen own-login：剥离 YUNA_ 凭证/模型与 model 段，仅注入可写工具参数
 function buildQwenOwnLoginFiles(ctx: Omit<BuildConfigContext, 'resolved'>, existing: ExistingContent): CliConfigWriteFile[] {
   const options = sanitizeQwenConfigBlob(ctx.configBlob);
   const base = parseJson(existing['qwen-settings'] ?? '{}');
   const next: Record<string, unknown> = { ...base };
   if (next.env && typeof next.env === 'object') {
-    next.env = omitKeysByPrefix(asRecord(next.env), 'CHERRY_');
+    next.env = omitKeysByPrefix(asRecord(next.env), YUNA_ENV_PREFIX);
   }
   const baseModelProviders = asRecord(next.modelProviders);
   if (Array.isArray(baseModelProviders.openai)) {
     next.modelProviders = {
       ...baseModelProviders,
-      openai: (baseModelProviders.openai as unknown[]).filter((item) => !isCherryManagedModel(item)),
+      openai: (baseModelProviders.openai as unknown[]).filter((item) => !isYunaManagedModel(item)),
     };
   }
   applyManagedJsonSettings(next, options, QWEN_MANAGED_SETTINGS_KEYS);
@@ -105,14 +106,14 @@ function buildQwenOwnLoginFiles(ctx: Omit<BuildConfigContext, 'resolved'>, exist
   return [{ target: 'qwen-settings', content: renderJson(next) }];
 }
 
-// info Kimi own-login：剥离 CHERRY_ providers/models 与 default_model，仅注入可写工具参数
+// info Kimi own-login：剥离 YUNA_ providers/models 与 default_model，仅注入可写工具参数
 function buildKimiOwnLoginFiles(ctx: Omit<BuildConfigContext, 'resolved'>, existing: ExistingContent): CliConfigWriteFile[] {
   const options = sanitizeKimiConfigBlob(ctx.configBlob);
   const base = parseTomlSafe(existing['kimi-config'] ?? '');
   const next: Record<string, unknown> = { ...base };
   for (const table of ['providers', 'models'] as const) {
     if (next[table] && typeof next[table] === 'object') {
-      next[table] = omitKeysByPrefix(asRecord(next[table]), CHERRY_PROVIDER_PREFIX);
+      next[table] = omitKeysByPrefix(asRecord(next[table]), YUNA_PROVIDER_PREFIX);
     }
   }
   applyWritableTomlSettings(next, options);
@@ -120,21 +121,21 @@ function buildKimiOwnLoginFiles(ctx: Omit<BuildConfigContext, 'resolved'>, exist
   return [{ target: 'kimi-config', content: renderToml(next) }];
 }
 
-// info Pi own-login：剥离 cherry- 前缀 providers 与 defaultProvider/defaultModel，恢复 CLI 自身登录
+// info Pi own-login：剥离 yuna- 前缀 providers 与 defaultProvider/defaultModel，恢复 CLI 自身登录
 function buildPiOwnLoginFiles(ctx: Omit<BuildConfigContext, 'resolved'>, existing: ExistingContent): CliConfigWriteFile[] {
   const files: CliConfigWriteFile[] = [];
   const modelsText = existing['pi-models'];
   if (modelsText !== undefined) {
     const next = parseJson(modelsText);
     if (next.providers && typeof next.providers === 'object') {
-      next.providers = omitKeysByPrefix(asRecord(next.providers), CHERRY_PROVIDER_PREFIX);
+      next.providers = omitKeysByPrefix(asRecord(next.providers), YUNA_PROVIDER_PREFIX);
     }
     files.push({ target: 'pi-models', content: renderJson(next) });
   }
   const settingsText = existing['pi-settings'];
   if (settingsText !== undefined) {
     const next = parseJson(settingsText);
-    if (typeof next.defaultProvider === 'string' && next.defaultProvider.startsWith(CHERRY_PROVIDER_PREFIX)) {
+    if (typeof next.defaultProvider === 'string' && next.defaultProvider.startsWith(YUNA_PROVIDER_PREFIX)) {
       delete next.defaultProvider;
       delete next.defaultModel;
     }

@@ -1,11 +1,11 @@
 // info Qwen Code 配置 builder：modelProviders/env 合并 + 可写 settings 键
 
-import { QWEN_WRITABLE_SETTINGS_KEYS } from '../constants';
+import { QWEN_API_KEY_ENV, QWEN_WRITABLE_SETTINGS_KEYS, YUNA_ENV_PREFIX } from '../constants';
 import {
   applyManagedJsonSettings,
   asRecord,
   formatApiHost,
-  isCherryManagedModel,
+  isYunaManagedModel,
   omitKeysByPrefix,
   parseJson,
   renderJson,
@@ -22,13 +22,13 @@ export function buildQwenFiles(
   const { resolved } = ctx;
   const options = sanitizeQwenConfigBlob(ctx.configBlob);
   const base = parseJson(existing['qwen-settings'] ?? '{}');
-  const envKey = 'CHERRY_QWEN_API_KEY';
+  const envKey = QWEN_API_KEY_ENV;
   const baseModelProviders = asRecord(base.modelProviders);
   const existingModels = Array.isArray(baseModelProviders.openai)
     ? [...(baseModelProviders.openai as unknown[])]
     : [];
   const userModels = existingModels.filter(
-    (item) => !isCherryManagedModel(item),
+    (item) => !isYunaManagedModel(item),
   );
   // info Qwen Code 走 OpenAI 兼容协议，baseUrl 需要完整 /v1 端点；展示名优先模型目录 name
   userModels.push({
@@ -38,7 +38,7 @@ export function buildQwenFiles(
     envKey,
   });
 
-  const existingEnv = omitKeysByPrefix(asRecord(base.env), 'CHERRY_');
+  const existingEnv = omitKeysByPrefix(asRecord(base.env), YUNA_ENV_PREFIX);
   existingEnv[envKey] = resolved.apiKey;
 
   const security = asRecord(base.security);

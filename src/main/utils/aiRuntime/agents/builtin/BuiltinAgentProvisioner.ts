@@ -10,7 +10,7 @@ import { aiLogger } from '../../../logger';
 
 // info 内置 Agent 角色到模板目录名的映射
 const ROLE_TO_TEMPLATE: Record<string, string> = {
-  assistant: 'cherry-assistant',
+  assistant: 'yuna-assistant',
   'skill-creator': 'skill-creator',
 };
 

@@ -29,7 +29,7 @@ describe('extractConnectionFromFiles - codex', () => {
   it('从 config.toml 提取顶层 model 与受管 provider base_url', () => {
     const toml = [
       'model = "gpt-5"',
-      '[model_providers.cherry-codex]',
+      '[model_providers.yuna-codex]',
       'base_url = "https://gw.example/v1"',
     ].join('\n');
     const result = extractConnectionFromFiles('openai-codex', { 'codex-config': toml });
@@ -45,7 +45,7 @@ describe('extractConnectionFromFiles - qwen', () => {
         modelProviders: {
           openai: [
             { id: 'user-model', baseUrl: 'https://user.example/v1' },
-            { id: 'qwen3-coder', baseUrl: 'https://gw.example/v1', envKey: 'CHERRY_QWEN_API_KEY' },
+            { id: 'qwen3-coder', baseUrl: 'https://gw.example/v1', envKey: 'YUNA_QWEN_API_KEY' },
           ],
         },
       }),
@@ -56,12 +56,12 @@ describe('extractConnectionFromFiles - qwen', () => {
 });
 
 describe('extractConnectionFromFiles - kimi', () => {
-  it('从 config.toml 提取 models[cherry-kimi].model 与 providers base_url', () => {
+  it('从 config.toml 提取 models[yuna-kimi].model 与 providers base_url', () => {
     const toml = [
-      'default_model = "cherry-kimi"',
-      '[providers.cherry-kimi]',
+      'default_model = "yuna-kimi"',
+      '[providers.yuna-kimi]',
       'base_url = "https://gw.example/v1"',
-      '[models.cherry-kimi]',
+      '[models.yuna-kimi]',
       'model = "kimi-k2"',
     ].join('\n');
     const result = extractConnectionFromFiles('kimi-code', { 'kimi-config': toml });
@@ -74,7 +74,7 @@ describe('extractConnectionFromFiles - pi', () => {
     const files = makeFiles({
       'pi-settings': JSON.stringify({ defaultModel: 'pi-model-x' }),
       'pi-models': JSON.stringify({
-        providers: { 'cherry-pi': { baseUrl: 'https://gw.example', models: [{ id: 'pi-model-x' }] } },
+        providers: { 'yuna-pi': { baseUrl: 'https://gw.example', models: [{ id: 'pi-model-x' }] } },
       }),
     });
     const result = extractConnectionFromFiles('pi', files);
@@ -86,8 +86,8 @@ describe('extractConnectionFromFiles - opencode', () => {
   it('从 opencode.json 提取 key/model 拆分与 provider baseURL', () => {
     const files = makeFiles({
       'opencode-config': JSON.stringify({
-        model: 'cherry-opencode/claude-sonnet-4',
-        provider: { 'cherry-opencode': { options: { baseURL: 'https://gw.example/v1' } } },
+        model: 'yuna-opencode/claude-sonnet-4',
+        provider: { 'yuna-opencode': { options: { baseURL: 'https://gw.example/v1' } } },
       }),
     });
     const result = extractConnectionFromFiles('opencode', files);

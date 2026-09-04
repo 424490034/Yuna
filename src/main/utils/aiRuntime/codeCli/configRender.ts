@@ -3,7 +3,7 @@
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { parse as parseYaml } from 'yaml';
 import { redactSecretsInMessage } from './redact';
-import { CHERRY_PROVIDER_PREFIX } from './constants';
+import { YUNA_ENV_PREFIX, YUNA_PROVIDER_PREFIX } from './constants';
 
 /** 任意值归一为对象 */
 export function asRecord(value: unknown): Record<string, unknown> {
@@ -243,15 +243,15 @@ export function applyManagedJsonSettings(
   }
 }
 
-/** 模型条目是否由平台注入（envKey 以 CHERRY_ 开头） */
-export function isCherryManagedModel(item: unknown): boolean {
+/** 模型条目是否由平台注入（envKey 以 YUNA_ 开头） */
+export function isYunaManagedModel(item: unknown): boolean {
   const record = asRecord(item);
-  return typeof record.envKey === 'string' && record.envKey.startsWith('CHERRY_');
+  return typeof record.envKey === 'string' && record.envKey.startsWith(YUNA_ENV_PREFIX);
 }
 
 /** 工具 provider key（含平台前缀） */
 export function providerKey(providerName: string): string {
-  return `${CHERRY_PROVIDER_PREFIX}${providerName.replace(/\./g, '-')}`;
+  return `${YUNA_PROVIDER_PREFIX}${providerName.replace(/\./g, '-')}`;
 }
 
 /** OpenCode 依赖 npm 包名（按供应商 apiProtocol 推导，缺省 openai-compatible） */

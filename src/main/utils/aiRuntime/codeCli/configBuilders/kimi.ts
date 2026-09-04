@@ -1,6 +1,6 @@
 // info Kimi CLI 配置 builder：TOML providers/models 合并 + 可写 settings
 
-import { CHERRY_PROVIDER_PREFIX } from '../constants';
+import { YUNA_PROVIDER_PREFIX } from '../constants';
 import {
   asRecord,
   formatApiHost,
@@ -25,7 +25,7 @@ export function buildKimiFiles(
   const base = parseTomlSafe(existing['kimi-config'] ?? '');
   const providerTable = omitKeysByPrefix(
     asRecord(base.providers),
-    CHERRY_PROVIDER_PREFIX,
+    YUNA_PROVIDER_PREFIX,
   );
   // info Kimi 走 OpenAI 兼容协议，base_url 需要完整 /v1 端点
   providerTable[key] = {
@@ -35,7 +35,7 @@ export function buildKimiFiles(
   };
   const modelsTable = omitKeysByPrefix(
     asRecord(base.models),
-    CHERRY_PROVIDER_PREFIX,
+    YUNA_PROVIDER_PREFIX,
   );
   // info max_context_size 优先模型目录 contextWindow，缺省 128000
   modelsTable[key] = {

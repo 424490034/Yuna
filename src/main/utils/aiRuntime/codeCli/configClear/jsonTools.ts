@@ -7,6 +7,8 @@ import {
   CLAUDE_MANAGED_PERMISSION_KEYS,
   OPEN_CODE_MANAGED_TOP_LEVEL_KEYS,
   QWEN_WRITABLE_SETTINGS_KEYS,
+  YUNA_ENV_PREFIX,
+  YUNA_PROVIDER_PREFIX,
 } from '../constants';
 import {
   asRecord,
@@ -37,12 +39,12 @@ export function clearOpenCodeFiles(
   const next = parseJson(text);
   for (const key of OPEN_CODE_MANAGED_TOP_LEVEL_KEYS) delete next[key];
   stripManagedSection(next, 'compaction', ['auto']);
-  if (typeof next.model === 'string' && next.model.startsWith('cherry-'))
+  if (typeof next.model === 'string' && next.model.startsWith(YUNA_PROVIDER_PREFIX))
     delete next.model;
   if (next.provider && typeof next.provider === 'object') {
     next.provider = omitKeysByPrefix(
       next.provider as Record<string, unknown>,
-      'cherry-',
+      YUNA_PROVIDER_PREFIX,
     );
   }
   return [{ target: 'opencode-config', content: renderJson(next) }];
@@ -54,16 +56,16 @@ export function clearQwenFiles(
   const text = existing['qwen-settings'];
   if (text === undefined) return [];
   const next = parseJson(text);
-  // info env 段存在时才剥离 CHERRY_ 前缀键（无 env 键时避免产出空 "env": {}）
+  // info env 段存在时才剥离 YUNA_ 前缀键（无 env 键时避免产出空 "env": {}）
   if (next.env && typeof next.env === 'object') {
-    next.env = omitKeysByPrefix(asRecord(next.env), 'CHERRY_');
+    next.env = omitKeysByPrefix(asRecord(next.env), YUNA_ENV_PREFIX);
   }
   const openai = asRecord(next.modelProviders).openai;
   if (Array.isArray(openai)) {
-    // info 仅移除平台注入的 CHERRY_ 前缀模型条目（envKey 非字符串时安全跳过）
+    // info 仅移除平台注入的 YUNA_ 前缀模型条目（envKey 非字符串时安全跳过）
     const filtered = openai.filter((item: unknown) => {
       const envKey = asRecord(item).envKey;
-      return typeof envKey !== 'string' || !envKey.startsWith('CHERRY_');
+      return typeof envKey !== 'string' || !envKey.startsWith(YUNA_ENV_PREFIX);
     });
     next.modelProviders = {
       ...asRecord(next.modelProviders),
@@ -94,7 +96,7 @@ export function clearPiFiles(
     if (next.providers && typeof next.providers === 'object') {
       next.providers = omitKeysByPrefix(
         next.providers as Record<string, unknown>,
-        'cherry-',
+        YUNA_PROVIDER_PREFIX,
       );
     }
     files.push({ target: 'pi-models', content: renderJson(next) });
@@ -104,7 +106,7 @@ export function clearPiFiles(
     const next = parseJson(settingsText);
     if (
       typeof next.defaultProvider === 'string' &&
-      next.defaultProvider.startsWith('cherry-')
+      next.defaultProvider.startsWith(YUNA_PROVIDER_PREFIX)
     ) {
       delete next.defaultProvider;
       delete next.defaultModel;

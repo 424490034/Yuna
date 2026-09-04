@@ -1,8 +1,8 @@
 // info Codex 配置 builder：TOML 合并 + 受管 model_providers/auth 写回
 
 import {
-  CHERRY_PROVIDER_PREFIX,
   CODEX_MANAGED_TOP_LEVEL_KEYS,
+  YUNA_PROVIDER_PREFIX,
 } from '../constants';
 import {
   asRecord,
@@ -27,7 +27,7 @@ function resolveCodexProviderDisplayName(
   remoteCompaction: boolean,
 ): string {
   if (remoteCompaction) return 'OpenAI';
-  return providerName === 'OpenAI' ? 'OpenAI (Cherry)' : providerName;
+  return providerName === 'OpenAI' ? 'OpenAI (Yuna)' : providerName;
 }
 
 // info Codex 权限模式映射表（permissionMode -> approval_policy/sandbox_mode）
@@ -54,7 +54,7 @@ export function buildCodexFiles(
   const existingToml = parseTomlSafe(existing['codex-config'] ?? '');
   const preservedProviders = omitKeysByPrefix(
     asRecord(existingToml.model_providers),
-    CHERRY_PROVIDER_PREFIX,
+    YUNA_PROVIDER_PREFIX,
   );
   const cleaned: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(existingToml)) {

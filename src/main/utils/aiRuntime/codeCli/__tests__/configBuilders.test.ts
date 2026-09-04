@@ -260,7 +260,7 @@ describe('buildConfigFiles', () => {
       resolved: { apiKey: 'sk-open', baseUrl: 'https://api.example.com', model: 'gpt-5' },
     });
     const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
-    expect(obj.provider['cherry-openai'].options.baseURL).toBe('https://api.example.com/v1');
+    expect(obj.provider['yuna-openai'].options.baseURL).toBe('https://api.example.com/v1');
   });
 
   it('opencode 按供应商协议推导 npm 包（anthropic/responses）', () => {
@@ -271,7 +271,7 @@ describe('buildConfigFiles', () => {
       resolved: { apiKey: 'sk-a', baseUrl: 'https://api.example.com/v1', model: 'claude-sonnet-4' },
     });
     const anthropicObj = JSON.parse(contentOf(anthropicFiles[0] as CliConfigWriteFile));
-    expect(anthropicObj.provider['cherry-anthropic'].npm).toBe('@ai-sdk/anthropic');
+    expect(anthropicObj.provider['yuna-anthropic'].npm).toBe('@ai-sdk/anthropic');
 
     const responsesFiles = buildConfigFiles({
       preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
@@ -280,7 +280,7 @@ describe('buildConfigFiles', () => {
       resolved: { apiKey: 'sk-r', baseUrl: 'https://api.example.com/v1', model: 'gpt-5' },
     });
     const responsesObj = JSON.parse(contentOf(responsesFiles[0] as CliConfigWriteFile));
-    expect(responsesObj.provider['cherry-openai'].npm).toBe('@ai-sdk/openai');
+    expect(responsesObj.provider['yuna-openai'].npm).toBe('@ai-sdk/openai');
   });
 
   it('pi 按供应商协议推导 api 类型（anthropic-messages，baseUrl 仅去尾斜杠）', () => {
@@ -291,8 +291,8 @@ describe('buildConfigFiles', () => {
       resolved: { apiKey: 'sk-pi', baseUrl: 'https://api.example.com/v1', model: 'claude-sonnet-4' },
     });
     const models = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
-    expect(models.providers['cherry-anthropic'].api).toBe('anthropic-messages');
-    expect(models.providers['cherry-anthropic'].baseUrl).toBe('https://api.example.com/v1');
+    expect(models.providers['yuna-anthropic'].api).toBe('anthropic-messages');
+    expect(models.providers['yuna-anthropic'].baseUrl).toBe('https://api.example.com/v1');
   });
 
   it('codex 生成 codex-config（TOML wire_api）与 codex-auth（apikey）', () => {
@@ -303,7 +303,7 @@ describe('buildConfigFiles', () => {
     });
     expect(files.map((f) => f.target)).toEqual(['codex-config', 'codex-auth']);
     const configText = contentOf(files[0] as CliConfigWriteFile);
-    expect(configText).toContain('model_provider = "cherry-openai"');
+    expect(configText).toContain('model_provider = "yuna-openai"');
     expect(configText).toContain('wire_api = "responses"');
     const auth = JSON.parse(contentOf(files[1] as CliConfigWriteFile));
     expect(auth.auth_mode).toBe('apikey');
@@ -318,10 +318,10 @@ describe('buildConfigFiles', () => {
     });
     expect(files[0]?.target).toBe('opencode-config');
     const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
-    expect(obj.model).toBe('cherry-openai/gpt-5');
-    expect(obj.provider['cherry-openai'].options.apiKey).toBe('sk-open');
-    expect(obj.provider['cherry-openai'].options.baseURL).toBe('https://api.example.com/v1');
-    expect(obj.provider['cherry-openai'].models['gpt-5'].name).toBe('gpt-5');
+    expect(obj.model).toBe('yuna-openai/gpt-5');
+    expect(obj.provider['yuna-openai'].options.apiKey).toBe('sk-open');
+    expect(obj.provider['yuna-openai'].options.baseURL).toBe('https://api.example.com/v1');
+    expect(obj.provider['yuna-openai'].models['gpt-5'].name).toBe('gpt-5');
   });
 
   it('opencode 写入模型元数据（modelLabel/limit.context/reasoning）', () => {
@@ -339,11 +339,11 @@ describe('buildConfigFiles', () => {
       },
     });
     const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
-    const model = obj.provider['cherry-anthropic'].models['claude-sonnet-4'];
+    const model = obj.provider['yuna-anthropic'].models['claude-sonnet-4'];
     expect(model.name).toBe('Claude Sonnet 4');
     expect(model.limit).toEqual({ context: 200000 });
     expect(model.reasoning).toBe(true);
-    // info anthropic 协议推理模型写 thinking options（与 cherry 对齐）
+    // info anthropic 协议推理模型写 thinking options（与平台推理行为一致）
     expect(model.options).toEqual({ thinking: { budgetTokens: 10000, type: 'enabled' } });
   });
 
@@ -360,14 +360,14 @@ describe('buildConfigFiles', () => {
       },
     });
     const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
-    const models = obj.provider['cherry-openai'].models;
+    const models = obj.provider['yuna-openai'].models;
     expect(Object.keys(models).sort()).toEqual(['gpt-5', 'gpt-5-mini', 'o3-mini']);
     // info 主模型携带展示名，备用模型 name 回退裸 id 避免同名无法区分
     expect(models['gpt-5'].name).toBe('GPT-5');
     expect(models['gpt-5-mini'].name).toBe('gpt-5-mini');
     expect(models['o3-mini'].name).toBe('o3-mini');
     // info 顶层 model 仍指向主模型，默认启动行为不变
-    expect(obj.model).toBe('cherry-openai/gpt-5');
+    expect(obj.model).toBe('yuna-openai/gpt-5');
   });
 
   it('opencode 未配置 fallbackModels 时仅写主模型（行为不回归）', () => {
@@ -377,7 +377,7 @@ describe('buildConfigFiles', () => {
       resolved: { apiKey: 'sk-open', baseUrl: 'https://api.example.com/v1', model: 'gpt-5' },
     });
     const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
-    expect(Object.keys(obj.provider['cherry-openai'].models)).toEqual(['gpt-5']);
+    expect(Object.keys(obj.provider['yuna-openai'].models)).toEqual(['gpt-5']);
   });
 
   it('opencode 推理模型按 openai 协议写 reasoningEffort options', () => {
@@ -392,12 +392,12 @@ describe('buildConfigFiles', () => {
       },
     });
     const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
-    const model = obj.provider['cherry-openai'].models['o3-mini'];
+    const model = obj.provider['yuna-openai'].models['o3-mini'];
     expect(model.reasoning).toBe(true);
     expect(model.options).toEqual({ reasoningEffort: 'medium' });
   });
 
-  it('qwen 生成 qwen-settings（modelProviders.openai + CHERRY_QWEN_API_KEY）', () => {
+  it('qwen 生成 qwen-settings（modelProviders.openai + YUNA_QWEN_API_KEY）', () => {
     const files = buildConfigFiles({
       preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.QWEN_CODE]!,
       providerName: 'qwen',
@@ -406,8 +406,8 @@ describe('buildConfigFiles', () => {
     expect(files[0]?.target).toBe('qwen-settings');
     const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
     expect(obj.modelProviders.openai[0].id).toBe('qwen-max');
-    expect(obj.modelProviders.openai[0].envKey).toBe('CHERRY_QWEN_API_KEY');
-    expect(obj.env.CHERRY_QWEN_API_KEY).toBe('sk-qwen');
+    expect(obj.modelProviders.openai[0].envKey).toBe('YUNA_QWEN_API_KEY');
+    expect(obj.env.YUNA_QWEN_API_KEY).toBe('sk-qwen');
   });
 
   it('qwen 模型展示名写入 modelLabel（缺省回退 id）', () => {
@@ -433,10 +433,10 @@ describe('buildConfigFiles', () => {
     });
     expect(files[0]?.target).toBe('kimi-config');
     const configText = contentOf(files[0] as CliConfigWriteFile);
-    expect(configText).toContain('default_model = "cherry-kimi"');
-    expect(configText).toContain('[providers.cherry-kimi]');
+    expect(configText).toContain('default_model = "yuna-kimi"');
+    expect(configText).toContain('[providers.yuna-kimi]');
     expect(configText).toContain('api_key = "sk-kimi"');
-    expect(configText).toContain('[models.cherry-kimi]');
+    expect(configText).toContain('[models.yuna-kimi]');
   });
 
   it('hermes 生成 hermes-config（yaml model 段）与 hermes-env（真实密钥）', () => {
@@ -520,11 +520,11 @@ describe('buildConfigFiles', () => {
     });
     expect(files.map((f) => f.target)).toEqual(['pi-models', 'pi-settings']);
     const models = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
-    expect(models.providers['cherry-pi'].apiKey).toBe('sk-pi');
-    expect(models.providers['cherry-pi'].api).toBe('openai-completions');
-    expect(models.providers['cherry-pi'].models[0].id).toBe('pi-mini');
+    expect(models.providers['yuna-pi'].apiKey).toBe('sk-pi');
+    expect(models.providers['yuna-pi'].api).toBe('openai-completions');
+    expect(models.providers['yuna-pi'].models[0].id).toBe('pi-mini');
     const settings = JSON.parse(contentOf(files[1] as CliConfigWriteFile));
-    expect(settings.defaultProvider).toBe('cherry-pi');
+    expect(settings.defaultProvider).toBe('yuna-pi');
     expect(settings.defaultModel).toBe('pi-mini');
   });
 
@@ -543,11 +543,11 @@ describe('buildConfigFiles', () => {
       },
     });
     const models = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
-    const model = models.providers['cherry-gemini'].models[0];
+    const model = models.providers['yuna-gemini'].models[0];
     expect(model.name).toBe('Gemini 2.5 Pro');
     expect(model.contextWindow).toBe(1048576);
     expect(model.reasoning).toBe(true);
-    expect(models.providers['cherry-gemini'].api).toBe('google-generative-ai');
+    expect(models.providers['yuna-gemini'].api).toBe('google-generative-ai');
   });
 
   it('pi 多模型展开：models 数组主模型置首 + 全部备用模型，defaultModel 仍为主模型', () => {
@@ -562,7 +562,7 @@ describe('buildConfigFiles', () => {
       },
     });
     const models = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
-    const modelIds = models.providers['cherry-pi'].models.map(
+    const modelIds = models.providers['yuna-pi'].models.map(
       (model: { id: string }) => model.id,
     );
     expect(modelIds).toEqual(['pi-mini', 'pi-flash', 'pi-pro']);
@@ -577,8 +577,8 @@ describe('buildConfigFiles', () => {
       resolved: { apiKey: 'sk-pi', baseUrl: 'https://api.example.com/v1', model: 'pi-mini' },
     });
     const models = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
-    expect(models.providers['cherry-pi'].models).toHaveLength(1);
-    expect(models.providers['cherry-pi'].models[0].id).toBe('pi-mini');
+    expect(models.providers['yuna-pi'].models).toHaveLength(1);
+    expect(models.providers['yuna-pi'].models[0].id).toBe('pi-mini');
   });
 
   it('qoder/copilot（provider-less）返回空数组', () => {
@@ -680,13 +680,13 @@ describe('clearConfigFiles', () => {
     expect(untouched.find((f) => f.target === 'hermes-config')).toBeUndefined();
   });
 
-  it('pi 清理 cherry- 前缀 provider', () => {
+  it('pi 清理 yuna- 前缀 provider', () => {
     const files = clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[CodeCli.PI]!, {
-      'pi-models': JSON.stringify({ providers: { 'cherry-pi': { apiKey: 'x' }, user: { apiKey: 'y' } } }),
-      'pi-settings': JSON.stringify({ defaultProvider: 'cherry-pi', defaultModel: 'm' }),
+      'pi-models': JSON.stringify({ providers: { 'yuna-pi': { apiKey: 'x' }, user: { apiKey: 'y' } } }),
+      'pi-settings': JSON.stringify({ defaultProvider: 'yuna-pi', defaultModel: 'm' }),
     });
     const models = JSON.parse(contentOf(files.find((f) => f.target === 'pi-models') as CliConfigWriteFile));
-    expect(models.providers['cherry-pi']).toBeUndefined();
+    expect(models.providers['yuna-pi']).toBeUndefined();
     expect(models.providers.user.apiKey).toBe('y');
     const settings = JSON.parse(contentOf(files.find((f) => f.target === 'pi-settings') as CliConfigWriteFile));
     expect(settings.defaultProvider).toBeUndefined();

@@ -76,7 +76,7 @@ describe('BuiltinAgentProvisioner - provisionBuiltinAgent', () => {
   it('有效模板时拷贝 .claude 目录并返回 agent.json 配置', async () => {
     // info 准备临时模板目录
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'bap-test-'));
-    const templateDir = path.join(tmpRoot, 'feature.agents.builtin', 'cherry-assistant');
+    const templateDir = path.join(tmpRoot, 'feature.agents.builtin', 'yuna-assistant');
     const claudeDir = path.join(templateDir, '.claude', 'skills', 'sample');
     fs.mkdirSync(claudeDir, { recursive: true });
     fs.writeFileSync(

@@ -39,7 +39,7 @@ describe('buildOwnLoginFiles - Claude', () => {
 });
 
 describe('buildOwnLoginFiles - Codex', () => {
-  it('剥离受管顶层键与 cherry provider，注入工具参数', () => {
+  it('剥离受管顶层键与 yuna provider，注入工具参数', () => {
     const files = buildOwnLoginFiles(
       {
         preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPENAI_CODEX]!,
@@ -47,13 +47,13 @@ describe('buildOwnLoginFiles - Codex', () => {
         configBlob: { permissionMode: 'fullAccess', reasoningEffort: 'high', goalMode: true, disableResponseStorage: true },
       },
       {
-        'codex-config': 'model = "gpt-5"\nmodel_provider = "cherry-openai"\nmodel_providers = { "cherry-openai" = { name = "x" }, "custom" = { name = "y" } }\ncustom_key = 1\n',
+        'codex-config': 'model = "gpt-5"\nmodel_provider = "yuna-openai"\nmodel_providers = { "yuna-openai" = { name = "x" }, "custom" = { name = "y" } }\ncustom_key = 1\n',
       },
     );
     const text = contentOf(files, 'codex-config');
-    expect(text).not.toContain('model_provider = "cherry-openai"');
+    expect(text).not.toContain('model_provider = "yuna-openai"');
     expect(text).not.toContain('model = "gpt-5"');
-    expect(text).not.toContain('cherry-openai');
+    expect(text).not.toContain('yuna-openai');
     expect(text).toContain('custom_key = 1');
     expect(text).toContain('approval_policy');
     expect(text).toContain('danger-full-access');
@@ -70,7 +70,7 @@ describe('buildOwnLoginFiles - Codex', () => {
         configBlob: { permissionMode: 'fullAccess' },
       },
       {
-        'codex-config': 'model_provider = "cherry-openai"\n',
+        'codex-config': 'model_provider = "yuna-openai"\n',
         'codex-auth': JSON.stringify({
           auth_mode: 'apikey',
           OPENAI_API_KEY: 'sk-old',
@@ -90,7 +90,7 @@ describe('buildOwnLoginFiles - Codex', () => {
 });
 
 describe('buildOwnLoginFiles - Qwen', () => {
-  it('剥离 CHERRY_ env/模型与 model 段，保留可写参数', () => {
+  it('剥离 YUNA_ env/模型与 model 段，保留可写参数', () => {
     const files = buildOwnLoginFiles(
       {
         preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.QWEN_CODE]!,
@@ -99,10 +99,10 @@ describe('buildOwnLoginFiles - Qwen', () => {
       },
       {
         'qwen-settings': JSON.stringify({
-          env: { CHERRY_QWEN_API_KEY: 'sk', USER_ENV: 'keep' },
+          env: { YUNA_QWEN_API_KEY: 'sk', USER_ENV: 'keep' },
           modelProviders: {
             openai: [
-              { id: 'cherry-qwen-max', name: 'x', envKey: 'CHERRY_QWEN_MODEL' },
+              { id: 'yuna-qwen-max', name: 'x', envKey: 'YUNA_QWEN_MODEL' },
               { id: 'qwen-max', name: 'user' },
             ],
           },
@@ -120,7 +120,7 @@ describe('buildOwnLoginFiles - Qwen', () => {
 });
 
 describe('buildOwnLoginFiles - Kimi', () => {
-  it('剥离 CHERRY_ providers/models 与 default_model，保留可写参数', () => {
+  it('剥离 YUNA_ providers/models 与 default_model，保留可写参数', () => {
     const files = buildOwnLoginFiles(
       {
         preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.KIMI_CODE]!,
@@ -128,11 +128,11 @@ describe('buildOwnLoginFiles - Kimi', () => {
         configBlob: { default_permission_mode: 'auto' },
       },
       {
-        'kimi-config': 'default_model = "cherry-kimi"\n[providers.cherry-kimi]\ntype = "openai"\n[models.cherry-kimi]\nmodel = "kimi-k2"\n[providers.user]\ntype = "openai"\n',
+        'kimi-config': 'default_model = "yuna-kimi"\n[providers.yuna-kimi]\ntype = "openai"\n[models.yuna-kimi]\nmodel = "kimi-k2"\n[providers.user]\ntype = "openai"\n',
       },
     );
     const text = contentOf(files, 'kimi-config');
-    expect(text).not.toContain('cherry-kimi');
+    expect(text).not.toContain('yuna-kimi');
     expect(text).toContain('default_permission_mode = "auto"');
     expect(text).not.toContain('default_model');
     expect(text).toContain('[providers.user]');

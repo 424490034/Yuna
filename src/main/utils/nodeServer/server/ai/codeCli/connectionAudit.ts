@@ -2,6 +2,7 @@
 // info 提取规则与写配置侧 builder 一一对应，只读不写，解析失败字段降级为 null
 
 import type { CliConfigTarget, FileConfiguredCli } from '../../../../../../shared/types/codeCli';
+import { YUNA_ENV_PREFIX } from '../../../../aiRuntime/codeCli/constants';
 import {
   parseJsonOrNull,
   parseTomlOrNull,
@@ -78,14 +79,14 @@ function extractQwen(files: Partial<Record<CliConfigTarget, string>>): DiskConne
   const providers = settings && typeof settings.modelProviders === 'object' && settings.modelProviders
     ? (settings.modelProviders as Record<string, unknown>).openai
     : null;
-  // info 受管条目识别：envKey 以 CHERRY_ 开头（与写盘侧一致），用户自配条目不参与对账
+  // info 受管条目识别：envKey 以 YUNA_ 开头（与写盘侧一致），用户自配条目不参与对账
   const managed = Array.isArray(providers)
     ? (providers.find(
         (item) =>
           item &&
           typeof item === 'object' &&
           typeof (item as Record<string, unknown>).envKey === 'string' &&
-          ((item as Record<string, unknown>).envKey as string).startsWith('CHERRY_'),
+          ((item as Record<string, unknown>).envKey as string).startsWith(YUNA_ENV_PREFIX),
       ) as Record<string, unknown> | undefined)
     : null;
   return {

@@ -1,5 +1,4 @@
-// info DeepSeek Harness（DSH）配置写盘/回滚/凭据迁移单元测试
-// info 同步自 cherry-studio 的 config.test.ts，按 yuan 的简化模型投影与 YUAN 前缀适配
+// info DeepSeek Harness（DSH）配置写盘/回滚/凭据迁移单元测试（按简化模型投影与前缀适配）
 
 import crypto from 'node:crypto';
 import { mkdtemp, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';

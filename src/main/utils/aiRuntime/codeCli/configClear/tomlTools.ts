@@ -5,6 +5,7 @@ import {
   CODEX_MANAGED_TOP_LEVEL_KEYS,
   KIMI_MANAGED_TOP_LEVEL_KEYS,
   KIMI_WRITABLE_SECTION_KEYS,
+  YUNA_PROVIDER_PREFIX,
 } from '../constants';
 import {
   dropFeatureGoalsIfEmpty,
@@ -40,7 +41,7 @@ export function clearCodexFiles(
     if (next.model_providers && typeof next.model_providers === 'object') {
       next.model_providers = omitKeysByPrefix(
         next.model_providers as Record<string, unknown>,
-        'cherry-',
+        YUNA_PROVIDER_PREFIX,
       );
     }
     dropFeatureGoalsIfEmpty(next);
@@ -64,7 +65,7 @@ export function clearKimiFiles(
     if (next[section] && typeof next[section] === 'object') {
       next[section] = omitKeysByPrefix(
         next[section] as Record<string, unknown>,
-        'cherry-',
+        YUNA_PROVIDER_PREFIX,
       );
     }
   }

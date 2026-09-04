@@ -1,7 +1,13 @@
 // info 配置生成常量（受管键定义，用于清理时移除平台注入的键）
 
 /** CLI 配置中由平台注入的 provider 前缀 */
-export const CHERRY_PROVIDER_PREFIX = 'cherry-';
+export const YUNA_PROVIDER_PREFIX = 'yuna-';
+
+/** 平台注入的环境变量前缀 */
+export const YUNA_ENV_PREFIX = 'YUNA_';
+
+// info Qwen api_key 走 settings.json env 引用，写盘侧与进程注入侧共用此键名
+export const QWEN_API_KEY_ENV = 'YUNA_QWEN_API_KEY';
 
 /** OpenCode 配置文件 $schema 地址 */
 export const OPENCODE_SCHEMA = 'https://opencode.ai/config.json';

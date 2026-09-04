@@ -46,7 +46,7 @@ const QUERY_TIMEOUT_MS = 120_000;
 // info 与内置绑定 node 同版本（binaryEnv.MISE_NODE_VERSION），平台内版本统一
 const NODE_RUNTIME = `node@${MISE_NODE_VERSION}`;
 
-// info mise 子进程白名单透传（对齐 cherry MISE_PASSTHROUGH_ENV）
+// info mise 子进程白名单透传（MISE_PASSTHROUGH_ENV）
 // info 故意排除认证 token（GITHUB_TOKEN/GH_TOKEN/NPM_TOKEN 等）：
 // info 安装失败时 mise 错误输出会进入渲染可见日志与磁盘日志，透传 token 会造成泄漏
 const MISE_PASSTHROUGH_ENV = [
@@ -84,7 +84,7 @@ function buildPassthroughEnv(): Record<string, string> {
   return env;
 }
 
-// info 归一化下载源 URL：trim → 校验 http/https → 去尾斜杠（对齐 cherry parseInstallUrl）
+// info 归一化下载源 URL：trim → 校验 http/https → 去尾斜杠
 // info 非法/空值返回空串（回退默认：镜像留空走自动选择，避免畸形 URL 破坏安装）
 function normalizeInstallUrl(value: string): string {
   const trimmed = value.trim();
@@ -183,7 +183,7 @@ function runChild(
     let stdout = '';
     let stderr = '';
     let settled = false;
-    // info 超时兜底：超时后杀整个进程树并拒绝（提示配置镜像，对齐 cherry 超时引导）
+    // info 超时兜底：超时后杀整个进程树并拒绝（提示配置镜像）
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
@@ -361,7 +361,7 @@ function toMiseToolSpec(pkgSpec: string, preset?: CodeCliToolPreset): string {
 
 /**
  * 解析 mise ls --json 输出，返回 active 版本（无 active 时唯一 entry；空/异常返回 null）
- * 输出为 { backend: [{version, active?}] } 形式的映射，按 cherry 相同展平逻辑
+ * 输出为 { backend: [{version, active?}] } 形式的映射，按相同展平逻辑
  */
 function parseInstalledVersion(stdout: string): string | null {
   try {
@@ -841,7 +841,7 @@ function parseInstalledToolSpecs(stdout: string): string[] {
 
 /**
  * 卸载预检：扫描 mise 全量已安装工具，返回移除 packageName 后会被牵连的其他工具
- * 语义对齐 cherry-studio installedRuntimeDependents 的 fail-closed：
+ * 卸载预检 fail-closed 语义：
  * 1) 扫描即预检 —— mise 后端不可读（命令失败/输出异常）时抛错，调用方必须拒绝继续破坏性卸载，
  *    避免在状态不可确认时盲目执行 mise unuse/uninstall 留下半途残留；
  * 2) 依赖命中 —— 依据 RUNTIME_DEPENDENCIES 模型判定牵连工具（当前模型为空，恒返回空数组）

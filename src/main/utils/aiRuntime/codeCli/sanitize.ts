@@ -57,7 +57,7 @@ export function sanitizeClaudeConfigBlob(configBlob: Record<string, unknown> | u
   if (!isClaudeReasoningEffort(next.effortLevel)) delete next.effortLevel;
   // 角色模型 env 键白名单（值须为非空字符串，含 1M marker 处理）
   const detailedEnv = collectClaudeDetailedModels(blob);
-  // 白名单 env 开关（键白名单 + 合法值域校验：布尔或 cherry 同款字符串 'true'/'1'/'0'）
+  // 白名单 env 开关（键白名单 + 合法值域校验：布尔或字符串 'true'/'1'/'0'）
   const sourceEnv = asRecord(blob.env);
   const toggleEnv: Record<string, unknown> = {};
   for (const key of CLAUDE_MANAGED_ENV_KEYS) {

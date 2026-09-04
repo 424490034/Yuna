@@ -40,7 +40,7 @@ describe('sanitizeClaudeConfigBlob', () => {
     expect(result.env).toEqual({ CLAUDE_CODE_DISABLE_1M_CONTEXT: true });
   });
 
-  it('保留 cherry 同款字符串开关值（true/1/0），剔除非法字符串', () => {
+  it('保留字符串开关值（true/1/0），剔除非法字符串', () => {
     const result = sanitizeClaudeConfigBlob({
       env: {
         ENABLE_TOOL_SEARCH: 'true',

@@ -1,4 +1,4 @@
-// info Antigravity CLI 启动准备（对齐 cherry-studio prepareAntigravityLaunch 语义）
+// info Antigravity CLI 启动准备
 // info 凭据仅经 launch env 注入（GEMINI_API_KEY / GOOGLE_GEMINI_BASE_URL），不写 ~/.gemini
 // info 数据目录以 --gemini_dir 隔离到平台 userData，官方登录/设置不受平台托管干扰
 
