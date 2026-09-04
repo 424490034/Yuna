@@ -1153,6 +1153,7 @@ export enum NodeIPCServerUrl {
 
   // info 统一流式对话入口（根据 topicId 分流到 Agent Session 或 Edge AI）
   AIStreamOpen = '/ai/stream/open',
+  AIStreamApproval = '/ai/stream/approval',
   // info 统一流式对话中止
   AIStreamAbort = '/ai/stream/abort',
 

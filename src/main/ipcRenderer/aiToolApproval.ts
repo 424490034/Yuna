@@ -70,6 +70,71 @@ function validatePayload(raw: unknown): ToolApprovalRespondPayload | null {
   };
 }
 
+// info 审批响应统一决策 — IPC handler（ai:tool-approval:respond）与 HTTP 审批端点
+// info（/ai/stream/approval）共用的单一决策实现，保证两通道语义一致
+// info 返回匹配通道：waiter（SSE 等待器前缀兼容）/ registry（agent-session 审批注册表）/
+// info conversation（MCP continue-conversation）/ none（全 miss）
+export async function resolveApprovalRespondPayload(
+  payload: ToolApprovalRespondPayload,
+): Promise<{
+  ok: boolean;
+  matched: 'waiter' | 'registry' | 'conversation' | 'none';
+}> {
+  // info 路径 0（最优先）：topicId 存在时唤醒 SSE 等待器
+  // info topicId 兼容三种体系：精确 / edge:<id>（统一流 Edge waiter）/ agent-session:<id>（预留对称）
+  // info 渲染端 respondApproval 传裸 chatId，而统一流 waiter key 为 edge:<chatId>，需前缀变体回退
+  if (payload.topicId) {
+    const waiterCandidates = [
+      payload.topicId,
+      `edge:${payload.topicId}`,
+      `agent-session:${payload.topicId}`,
+    ];
+    for (const candidate of waiterCandidates) {
+      const waiterResolved = notifyApprovalComplete(candidate, {
+        approved: payload.approved,
+        reason: payload.reason,
+        updatedInput: payload.updatedInput,
+      });
+      if (waiterResolved) {
+        aiLogger.info(
+          `[aiToolApproval] 等待器路径: topicId=${candidate} waiter 已 resolve`,
+        );
+        return { ok: true, matched: 'waiter' };
+      }
+    }
+  }
+
+  // info 路径 1: Agent 工具 — 尝试 ToolApprovalRegistry.dispatch()（consumeStream 注册的条目）
+  if (approvalRegistry) {
+    const dispatched = approvalRegistry.dispatch(payload.approvalId, {
+      approved: payload.approved,
+      reason: payload.reason,
+      updatedInput: payload.updatedInput,
+    });
+
+    if (dispatched) {
+      aiLogger.info(
+        `[aiToolApproval] 路径1(Agent): approvalId=${payload.approvalId} dispatch 成功`,
+      );
+      return { ok: true, matched: 'registry' };
+    }
+  }
+
+  // info 路径 2: MCP 工具 / Desktop/Wallpaper 批处理模式 — 走 continue-conversation
+  if (continueConversationHandler && payload.topicId) {
+    aiLogger.info(
+      `[aiToolApproval] 路径2(MCP/Desktop/Wallpaper): topicId=${payload.topicId}, anchorId=${payload.anchorId}`,
+    );
+    await continueConversationHandler(payload);
+    return { ok: true, matched: 'conversation' };
+  }
+
+  aiLogger.warn(
+    `[aiToolApproval] 无法处理审批响应: approvalId=${payload.approvalId}, 没有匹配的等待器/注册表条目且 continueConversationHandler 未就绪`,
+  );
+  return { ok: false, matched: 'none' };
+}
+
 // info 注册审批 IPC 处理器
 export function registerAIToolApprovalHandler(): void {
   // info 检查是否已注册（幂等）
@@ -90,61 +155,9 @@ export function registerAIToolApprovalHandler(): void {
         `[aiToolApproval] 收到审批响应: approvalId=${payload.approvalId}, approved=${payload.approved}, topicId=${payload.topicId ?? '无'}`,
       );
 
-      // info 优先通知 SSE 流等待器（Terminal/Edge SSE handler 与统一流 EdgeChatContextProvider 的等待循环）
-      // info 此路径下不依赖 ToolApprovalRegistry 注册条目（consumeStream 未走时也能正常 resume）
-      // info topicId 三体系匹配：精确 / edge:<id>（统一流 Edge waiter）/ agent-session:<id>（预留对称）
-      // info 渲染端 respondApproval 传裸 chatId，而统一流 waiter key 为 edge:<chatId>，需前缀变体回退
-      if (payload.topicId) {
-        const waiterCandidates = [
-          payload.topicId,
-          `edge:${payload.topicId}`,
-          `agent-session:${payload.topicId}`,
-        ];
-        let waiterResolved = false;
-        for (const candidate of waiterCandidates) {
-          waiterResolved = notifyApprovalComplete(candidate, {
-            approved: payload.approved,
-            reason: payload.reason,
-            updatedInput: payload.updatedInput,
-          });
-          if (waiterResolved) {
-            aiLogger.info(
-              `[aiToolApproval] 等待器路径: topicId=${candidate} waiter 已 resolve`,
-            );
-            return { ok: true };
-          }
-        }
-      }
-
-      // info 路径1: Agent 工具 — 尝试 ToolApprovalRegistry.dispatch()（consumeStream 注册的条目）
-      if (approvalRegistry) {
-        const dispatched = approvalRegistry.dispatch(payload.approvalId, {
-          approved: payload.approved,
-          reason: payload.reason,
-          updatedInput: payload.updatedInput,
-        });
-
-        if (dispatched) {
-          aiLogger.info(
-            `[aiToolApproval] 路径1(Agent): approvalId=${payload.approvalId} dispatch 成功`,
-          );
-          return { ok: true };
-        }
-      }
-
-      // info 路径2: MCP 工具 / Desktop/Wallpaper 批处理模式 — 走 continue-conversation
-      if (continueConversationHandler && payload.topicId) {
-        aiLogger.info(
-          `[aiToolApproval] 路径2(MCP/Desktop/Wallpaper): topicId=${payload.topicId}, anchorId=${payload.anchorId}`,
-        );
-        await continueConversationHandler(payload);
-        return { ok: true };
-      }
-
-      aiLogger.warn(
-        `[aiToolApproval] 无法处理审批响应: approvalId=${payload.approvalId}, 没有匹配的等待器/注册表条目且 continueConversationHandler 未就绪`,
-      );
-      return { ok: false, error: '未找到匹配的审批条目' };
+      // info 双通道共用决策函数（IPC 与 HTTP /ai/stream/approval 语义一致）
+      const result = await resolveApprovalRespondPayload(payload);
+      return result.ok ? { ok: true } : { ok: false, error: '未找到匹配的审批条目' };
     },
   );
 

@@ -10,6 +10,7 @@ import {
   type UnifiedStreamChatRequest,
   type UnifiedStreamChatResult,
 } from '../../server/ai/unifiedStreamChat';
+import { handleUnifiedStreamApproval } from '../../server/ai/unifiedStreamApproval';
 
 // info 统一流式对话适配器 - LogicFuncProps -> handleUnifiedStreamChat
 async function unifiedStreamChatAdapter({
@@ -31,8 +32,19 @@ async function unifiedAbortAdapter({
   return handleUnifiedAbort(params.topicId);
 }
 
+// info 统一审批回传适配器 — LogicFuncProps -> handleUnifiedStreamApproval
+// info 审批 handler 消费 requestBody.body（topicId/approvalId/approved/...）
+async function unifiedApprovalAdapter(
+  requestData: LogicFuncProps<unknown, unknown>,
+): Promise<unknown> {
+  return handleUnifiedStreamApproval(
+    requestData as Parameters<typeof handleUnifiedStreamApproval>[0],
+  );
+}
+
 // info 路由映射
 export default {
   [NodeIPCServerUrl.AIStreamOpen]: unifiedStreamChatAdapter,
   [NodeIPCServerUrl.AIStreamAbort]: unifiedAbortAdapter,
+  [NodeIPCServerUrl.AIStreamApproval]: unifiedApprovalAdapter,
 };
