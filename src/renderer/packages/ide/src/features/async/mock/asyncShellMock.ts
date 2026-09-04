@@ -12,6 +12,13 @@ import {
   mockFsFiles,
 } from './data';
 import { getBuiltinTerminalProfiles } from '../components/terminalWindow/terminalSettings';
+import {
+  closePlatformTerminal,
+  createPlatformTerminal,
+  getPlatformIpc,
+  resizePlatformTerminal,
+  writePlatformTerminal,
+} from './platformTerminalBridge';
 
 /** 订阅回调类型 */
 type Unsubscribe = () => void;
@@ -68,6 +75,32 @@ const appendMockChatMessage = (threadId: string, text: unknown): void => {
 
 /** mock 终端会话自增序号 */
 let mockTermSessionSeq = 0;
+
+/** 平台 PTY 终端会话状态（Electron 内核接入；浏览器 mock 模式 pid 为 null） */
+type MockTermSession = {
+  id: string;
+  pid: number | null;
+  title: string;
+  shell: string;
+  cwd?: string;
+  cols: number;
+  rows: number;
+  alive: boolean;
+  seq: number;
+  /** 卸载平台 accept/exit 监听 */
+  disposeBinding?: () => void;
+};
+
+/** 平台 PTY 会话表（id → 会话状态） */
+const mockTermSessions = new Map<string, MockTermSession>();
+
+/** 终端会话数据订阅回调集合 */
+const terminalDataListeners = new Set<
+  (id: string, data: string, seq: number) => void
+>();
+
+/** 终端会话退出订阅回调集合 */
+const terminalExitListeners = new Set<(id: string, code: unknown) => void>();
 
 /**
  * mock 单窗环境下用整页 search 导航模拟 surface 窗口打开
@@ -305,29 +338,130 @@ const invokeHandler = async (
       return { ok: true };
     case channel === 'term:listBuiltinProfiles':
       return { ok: true, profiles: getBuiltinTerminalProfiles() };
-    case channel === 'term:sessionList':
-      return { ok: true, sessions: [] };
+    case channel === 'term:sessionList': {
+      // info 返回存活会话（含平台 PTY 会话），供 surface 恢复 tabs
+      const sessions = [...mockTermSessions.values()]
+        .filter((session) => session.alive)
+        .map((session) => ({
+          id: session.id,
+          title: session.title,
+          cwd: session.cwd ?? '/mock',
+          shell: session.shell,
+          cols: session.cols,
+          rows: session.rows,
+          alive: session.alive,
+        }));
+      return { ok: true, sessions };
+    }
     case channel === 'term:sessionCreate': {
+      // info 载荷 { title?, cwd?, shell?, cols?, rows? }
+      const payload = (args[0] ?? {}) as {
+        title?: string;
+        cwd?: string;
+        shell?: string;
+        cols?: number;
+        rows?: number;
+      };
       mockTermSessionSeq += 1;
       const id = `mock-term-${mockTermSessionSeq}`;
+      const session: MockTermSession = {
+        id,
+        pid: null,
+        title: payload.title ?? `终端 ${mockTermSessionSeq}`,
+        shell: payload.shell ?? 'mock',
+        cwd: payload.cwd,
+        cols: payload.cols ?? 80,
+        rows: payload.rows ?? 24,
+        alive: true,
+        seq: 0,
+      };
+      // info Electron IDE 窗口内委托平台 PTY 内核；浏览器 mock 模式维持空会话
+      if (getPlatformIpc()) {
+        try {
+          const binding = await createPlatformTerminal(
+            payload.cwd,
+            (data) => {
+              const live = mockTermSessions.get(id);
+              if (!live) {
+                return;
+              }
+              live.seq += 1;
+              for (const cb of terminalDataListeners) {
+                cb(id, data, live.seq);
+              }
+            },
+            (code) => {
+              const live = mockTermSessions.get(id);
+              if (live) {
+                live.alive = false;
+                live.disposeBinding?.();
+              }
+              for (const cb of terminalExitListeners) {
+                cb(id, code);
+              }
+            },
+          );
+          if (binding) {
+            session.pid = binding.pid;
+            session.disposeBinding = binding.dispose;
+          }
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          };
+        }
+      }
+      mockTermSessions.set(id, session);
       return {
         ok: true,
         session: {
           id,
-          title: `终端 ${mockTermSessionSeq}`,
-          cwd: '/mock',
-          shell: 'mock',
-          cols: 80,
-          rows: 24,
+          title: session.title,
+          cwd: session.cwd ?? '/mock',
+          shell: session.shell,
+          cols: session.cols,
+          rows: session.rows,
           alive: true,
         },
       };
     }
     case channel === 'term:sessionSubscribe':
-      return { ok: false };
-    case channel === 'term:sessionWrite':
-    case channel === 'term:sessionResize':
-    case channel === 'term:sessionKill':
+      // info 数据经 subscribeTerminalSessionData 推送，订阅本身恒成功
+      return { ok: true };
+    case channel === 'term:sessionWrite': {
+      const [id, data] = args as [string, string];
+      const session = mockTermSessions.get(String(id ?? ''));
+      if (session?.pid != null) {
+        writePlatformTerminal(session.pid, String(data ?? ''));
+      }
+      return { ok: true };
+    }
+    case channel === 'term:sessionResize': {
+      const [id, cols, rows] = args as [string, number, number];
+      const session = mockTermSessions.get(String(id ?? ''));
+      if (session) {
+        session.cols = Number(cols) || session.cols;
+        session.rows = Number(rows) || session.rows;
+        if (session.pid != null) {
+          resizePlatformTerminal(session.pid, session.cols, session.rows);
+        }
+      }
+      return { ok: true };
+    }
+    case channel === 'term:sessionKill': {
+      const id = String(args[0] ?? '');
+      const session = mockTermSessions.get(id);
+      if (session) {
+        if (session.pid != null) {
+          closePlatformTerminal(session.pid);
+        }
+        session.alive = false;
+        session.disposeBinding?.();
+        mockTermSessions.delete(id);
+      }
+      return { ok: true };
+    }
     case channel === 'term:sessionUnsubscribe':
       return { ok: true };
     case channel === 'clipboard:readText':
@@ -582,9 +716,23 @@ export const createAsyncShellMock = () => ({
   subscribeBrowserNewWindow: noopUnsubscribe,
   subscribeGoogleLoginExternal: noopUnsubscribe,
   subscribeBrowserControl: noopUnsubscribe,
-  subscribeTerminalSessionData: noopUnsubscribe,
+  subscribeTerminalSessionData: (
+    callback: (id: string, data: string, seq: number) => void,
+  ) => {
+    terminalDataListeners.add(callback);
+    return () => {
+      terminalDataListeners.delete(callback);
+    };
+  },
   subscribeTerminalSessionAuthPrompt: noopUnsubscribe,
-  subscribeTerminalSessionExit: noopUnsubscribe,
+  subscribeTerminalSessionExit: (
+    callback: (id: string, code: unknown) => void,
+  ) => {
+    terminalExitListeners.add(callback);
+    return () => {
+      terminalExitListeners.delete(callback);
+    };
+  },
   subscribeTerminalSessionListChanged: noopUnsubscribe,
   subscribeOpenSettingsNav: noopUnsubscribe,
   subscribeComposerAppendDraft: noopUnsubscribe,
