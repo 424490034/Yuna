@@ -331,6 +331,8 @@ export function useConversationSessions(
       // info 清理被删除会话的内存槽位，防止内存泄漏
       const deletedStoreKey = `${featureType}:${id}`;
       removeSessionStore(deletedStoreKey);
+      // info 同步回收统一流发送状态键（防键无限累积）
+      useUnifiedStreamSendingStore.getState().clearTopic(deletedStoreKey);
 
       if (id === activeSessionIdRef.current) {
         const remaining = localListRef.current.filter((s) => s.id !== id);
@@ -364,6 +366,8 @@ export function useConversationSessions(
 
     // info 清空前端当前 featureType 所有内存槽位（触发对应 slot 的 UI 重渲染）
     removeSessionStoresByFeature(featureType);
+    // info 同步回收统一流发送状态键（防键无限累积）
+    useUnifiedStreamSendingStore.getState().clearByPrefix(`${featureType}:`);
 
     // info 重置本地状态
     setLocalList([]);

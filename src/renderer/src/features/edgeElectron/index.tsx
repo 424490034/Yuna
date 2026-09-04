@@ -23,6 +23,10 @@ import { AiToggleButton } from '../edge/components/AiSidebar/components/AiToggle
 import { useEdgeAiPanel } from '../edge/components/AiSidebar/hooks/useEdgeAiPanel';
 import { useTabContext } from '../edge/components/AiSidebar/hooks/useTabContext';
 import { useUnifiedStreamSendingStore } from '../../components/ai/shared/stores/unifiedStreamSending';
+import {
+  hasUnifiedStreamSender,
+  sendViaUnifiedStream,
+} from '../../components/ai/shared/transport/unifiedStreamSender';
 import type { EdgeWebViewRef } from '../edge/components/EdgeWebView';
 
 // ─── E2E UI 自检引导（模块级，仅检测到 <body data-yuna-e2e-probe> 标记时启用；生产零影响）───
@@ -238,15 +242,23 @@ export const EdgeElectronPage = () => {
 
   // info 注册 E2E 引导发送器（模块级 watcher 已启动；每次渲染覆盖为最新引用）
   installE2EGuideSender({
-    // info 独立模式迁移注记：发送通道已收拢到 V2ChatContentChat 内部（无外部调用点），
-    // info E2E 引导发送暂降级为 no-op，driver 侧通过 DOM 驱动输入栏；恢复需在共享层暴露发送注册点
-    send: async () => {},
+    // info 发送经共享层注册点（unifiedStreamSender）：V2ChatContentChat 独立模式挂载时注册，
+    // info capabilities（permissionMode 等）与组件内发送走同一合并语义；会话未就绪时静默忽略
+    send: (message, capabilities?) =>
+      Promise.resolve(
+        sendViaUnifiedStream(
+          message,
+          document.body.getAttribute('data-yuna-e2e-model') ?? undefined,
+          capabilities,
+        ),
+      ),
     getActiveSessionId: () => conversationSessions.activeSessionId ?? '',
     getDiagnostics: () =>
       JSON.stringify({
         isStreaming: e2eUnifiedSending,
         activeSessionId: conversationSessions.activeSessionId ?? '',
         localListLen: conversationSessions.list?.length ?? -1,
+        senderReady: hasUnifiedStreamSender(),
       }),
   });
 

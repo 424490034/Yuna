@@ -4,7 +4,7 @@
 // info   2. 桥接模式（chat）：接收外部 UseAiChatResult，映射为 V2ChatContent 的 props
 // info 适合需要独立 chat 状态管理的场景，或已有 useAiChat 结果但希望使用 V2ChatContent 渲染的场景
 
-import { useMemo, useCallback, type JSX } from 'react';
+import { useMemo, useCallback, useEffect, type JSX } from 'react';
 import { V2ChatContent } from './index';
 import { useChatWithHistory } from '../hooks/useChatWithHistory';
 import type { V2ChatContentProps } from './index';
@@ -12,6 +12,10 @@ import type { ChatHistoryMessage } from '../hooks/useChatWithHistory';
 import type { AiChatMessage, UseAiChatResult, PendingApproval } from '../hooks/useAiChat';
 import { useToolApprovalComposerOverrides } from '../Messages/Inputbar/composer/useToolApprovalComposerOverrides';
 import type { ComposerContextValue } from '../Messages/Inputbar/composer/ComposerContext';
+import {
+  registerUnifiedStreamSender,
+  unregisterUnifiedStreamSender,
+} from '../transport/unifiedStreamSender';
 
 // info V2ChatContentChat Props
 export interface V2ChatContentChatProps extends Omit<
@@ -118,6 +122,9 @@ export function V2ChatContentChat({
       if (hasChat) {
         chat?.sendMessage?.(message, modelId, capabilities as never);
       } else {
+        // info 空 chatId 守卫：独立模式下会话未就绪（如 mount-ensure 竞态首帧）时拒绝发送，
+        // info 避免消息进入无效 topic（主进程对空 conversationId 会回退 'default' 造成错挂）
+        if (!chatId) return;
         const {
           reasoningEffort,
           parentAnchorId,
@@ -141,7 +148,7 @@ export function V2ChatContentChat({
         });
       }
     },
-    [hasChat, chat, chatWithHistory, sendExtraBody],
+    [hasChat, chat, chatId, chatWithHistory, sendExtraBody],
   );
 
   // info 停止生成
@@ -152,6 +159,19 @@ export function V2ChatContentChat({
       chatWithHistory.stop();
     }
   }, [hasChat, chat, chatWithHistory]);
+
+  // info 独立模式：向共享层注册当前会话的发送能力（E2E 引导发送器等外部调用方经此通道发送）
+  // info 每次渲染覆盖为最新闭包（capabilities → edgeParams 合并语义与组件内发送完全一致）
+  useEffect(() => {
+    if (hasChat) return;
+    const sender = (
+      text: string,
+      modelId?: string,
+      capabilities?: Record<string, unknown>,
+    ) => handleSendMessage(text, modelId, capabilities);
+    registerUnifiedStreamSender(sender);
+    return () => unregisterUnifiedStreamSender(sender);
+  }, [hasChat, handleSendMessage]);
 
   // info 待审批工具列表（桥接/独立模式统一转换为 PendingApproval[]）
   const chatPendingApprovals = useMemo<PendingApproval[]>(() => {
@@ -231,6 +251,15 @@ export function V2ChatContentChat({
     [hasChat, chatWithHistory],
   );
 
+  // info 独立模式默认删除通道：映射 chatWithHistory.deleteMessage（DB 单行删除 + 本地同步）
+  const handleDeleteMessage = useCallback(
+    (messageId: string) => {
+      if (hasChat) return;
+      void chatWithHistory.deleteMessage(messageId);
+    },
+    [hasChat, chatWithHistory],
+  );
+
   return (
     <V2ChatContent
       config={config}
@@ -242,6 +271,8 @@ export function V2ChatContentChat({
       error={errorMessage}
       onSendMessage={handleSendMessage}
       onStopGeneration={handleStopGeneration}
+      // info 独立模式默认删除通道；外部显式 onDeleteMessage（rest 展开）可覆盖
+      onDeleteMessage={handleDeleteMessage}
       composerContext={composerContext}
       {...rest}
     />

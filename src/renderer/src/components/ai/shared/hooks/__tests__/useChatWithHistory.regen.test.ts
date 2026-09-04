@@ -1,10 +1,10 @@
 /**
  * @jest-environment jsdom
  */
-// info useChatWithHistory regenerateFrom 测试（edge → 统一流迁移 D5）
-// info 覆盖：锚点定位与本地修剪 / parentAnchorId + regenerate-message 触发体
+// info useChatWithHistory 测试 — regenerateFrom（D5）+ deleteMessage（review R2 能力对齐）
+// info 覆盖：锚点定位与本地修剪 / parentAnchorId + regenerate-message 触发体 / DB 删除 + 本地同步
 
-// info mock axios（transport 底层 POST）
+// info mock axios（transport 底层 POST + deleteMessage 端点）
 jest.mock('axios', () => ({
   __esModule: true,
   default: { post: jest.fn() },
@@ -60,6 +60,7 @@ jest.mock('../../../../../utils/ipcRenderer/ipcBasics', () => ({
 }));
 
 import { renderHook, act } from '@testing-library/react';
+import axios from 'axios';
 import { useChatWithHistory } from '../useChatWithHistory';
 
 // info mock ipcRenderer（IpcChatTransport 构造期订阅）
@@ -113,5 +114,59 @@ describe('useChatWithHistory regenerateFrom（统一流重生成 D5）', () => {
 
     expect(mockAiSetMessages).not.toHaveBeenCalled();
     expect(mockAiSendMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('useChatWithHistory deleteMessage（能力对齐 review R2）', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (axios.post as jest.Mock).mockResolvedValue({
+      data: { data: { success: true } },
+    });
+  });
+
+  // 测试用例: 删除成功 — 主进程端点调用 + 本地列表移除该行
+  it('调用删除端点并同步移除本地行', async () => {
+    const { result } = renderHook(() => useChatWithHistory('chat-del'));
+
+    await act(async () => {
+      await result.current.deleteMessage('a1');
+    });
+
+    // info 主进程单行删除端点（子节点由后端重挂父）
+    expect(axios.post).toHaveBeenCalledWith(
+      'http://localhost:13114/edge/ai/messages/delete',
+      { messageId: 'a1' },
+    );
+    // info 本地列表同步移除该行（其余保留）
+    expect(mockAiSetMessages).toHaveBeenCalledWith([
+      expect.objectContaining({ id: 'u1' }),
+      expect.objectContaining({ id: 'u2' }),
+      expect.objectContaining({ id: 'a2' }),
+    ]);
+  });
+
+  // 测试用例: 端点失败 — 本地不同步（DB 真相未变）
+  it('端点失败时本地不同步', async () => {
+    (axios.post as jest.Mock).mockRejectedValue(new Error('network'));
+    const { result } = renderHook(() => useChatWithHistory('chat-del'));
+
+    await act(async () => {
+      await result.current.deleteMessage('a1');
+    });
+
+    expect(axios.post).toHaveBeenCalled();
+    expect(mockAiSetMessages).not.toHaveBeenCalled();
+  });
+
+  // 测试用例: 消息不存在 — 不发请求
+  it('消息不存在时不发请求', async () => {
+    const { result } = renderHook(() => useChatWithHistory('chat-del'));
+
+    await act(async () => {
+      await result.current.deleteMessage('not-exist');
+    });
+
+    expect(axios.post).not.toHaveBeenCalled();
   });
 });

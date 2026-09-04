@@ -5,11 +5,14 @@
 
 import { useEffect, useMemo, useCallback, useRef, useState } from 'react';
 import { Chat, useChat } from '@ai-sdk/react';
+import axios from 'axios';
 import { IpcChatTransport } from '../transport/IpcChatTransport';
 import { useUnifiedStreamSendingStore } from '../stores/unifiedStreamSending';
 import type { UIMessage, DynamicToolUIPart } from 'ai';
 import { ipcRendererInvoke } from '../../../../utils/ipcRenderer/ipcBasics';
 import { IpcMainKey } from '../../../../consts/ipcRenderer';
+import { NodeIPCServerUrl } from '../../../../consts/request';
+import { getServePort } from '../../../../../setupAxios';
 import type { YuanMessagePart } from '../types/parts';
 
 // info 消息类型（与 AiChatMessage 对齐）
@@ -185,6 +188,8 @@ export interface UseChatWithHistoryReturn {
   setMessages: (messages: ChatHistoryMessage[]) => void;
   // info 锚点重生成：修剪到锚点 user 行并经统一流 regenerate-message 重发
   regenerateFrom: (messageId: string) => void;
+  // info 删除消息：主进程单行硬删除 + 本地列表同步移除
+  deleteMessage: (messageId: string) => Promise<void>;
   // info 待审批工具列表（AI SDK 无法解析自定义审批 chunk，由 hook 维护）
   pendingApprovals: ChatPendingApproval[];
   // info 批准审批
@@ -466,6 +471,26 @@ export function useChatWithHistory(
     [chatMessages, aiMessages, aiSetMessages, aiSendMessage],
   );
 
+  // info 删除消息：主进程单行硬删除（子节点重挂父）+ 本地列表同步移除
+  // info 能力对齐桥接模式 onDeleteMessage（独立模式交付面，review R2）
+  const deleteMessage = useCallback(
+    async (messageId: string) => {
+      const idx = chatMessages.findIndex((m) => m.id === messageId);
+      if (idx < 0) return;
+      try {
+        await axios.post(
+          `http://localhost:${getServePort()}${NodeIPCServerUrl.EdgeAIMessagesDelete}`,
+          { messageId },
+        );
+      } catch {
+        // info 删除失败时不同步本地（DB 真相未变，下次拉取仍完整）
+        return;
+      }
+      aiSetMessages(aiMessages.filter((m) => m.id !== messageId));
+    },
+    [chatMessages, aiMessages, aiSetMessages],
+  );
+
   // info 清理：不中止流，仅解绑
   useEffect(() => {
     return () => {
@@ -481,6 +506,7 @@ export function useChatWithHistory(
     stop,
     setMessages,
     regenerateFrom,
+    deleteMessage,
     pendingApprovals,
     approveApproval,
     denyApproval,
