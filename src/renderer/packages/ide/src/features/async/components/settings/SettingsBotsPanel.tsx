@@ -268,6 +268,44 @@ function FeishuAuthSection({ t, draft, onChangeDraft, shell }: FeishuAuthSection
 		return () => clearInterval(interval);
 	}, []);
 
+	// info 凭证静默续签：临期/过期且有 refresh token 时自动续签一次（结果回写 draft）
+	const autoRefreshKeyRef = useRef('');
+	const feishu = draft.feishu;
+	const autoRefreshToken = feishu?.userRefreshToken?.trim() ?? '';
+	const autoExpiresAt = feishu?.userAccessTokenExpiresAt ?? 0;
+	useEffect(() => {
+		if (!autoRefreshToken || autoExpiresAt <= 0) {
+			return;
+		}
+		// info 60s 边距：临期或已过期均触发（与主进程续签边距语义一致）
+		if (autoExpiresAt - Date.now() > 60_000) {
+			return;
+		}
+		const key = `${draft.id}:${autoExpiresAt}`;
+		if (autoRefreshKeyRef.current === key) {
+			return;
+		}
+		autoRefreshKeyRef.current = key;
+		void (async () => {
+			try {
+				const r = (await shell.invoke('feishu:ensureFreshUserToken', {
+					integrationId: draft.id,
+				})) as { ok?: boolean; refreshed?: boolean } | undefined;
+				if (r?.ok && r?.refreshed) {
+					const fresh = (await shell.invoke('settings:get')) as {
+						bots?: { integrations?: BotIntegrationConfig[] };
+					} | undefined;
+					const updated = (fresh?.bots?.integrations ?? []).find((i) => i.id === draft.id);
+					if (updated) {
+						onChangeDraft({ ...draft, feishu: { ...(updated.feishu ?? {}) } });
+					}
+				}
+			} catch {
+				/* 续签失败静默保留旧凭证（面板继续显示过期态） */
+			}
+		})();
+	}, [draft, shell, onChangeDraft, autoRefreshToken, autoExpiresAt]);
+
 	const expiresAt = draft.feishu?.userAccessTokenExpiresAt ?? 0;
 	const hasToken = Boolean(draft.feishu?.userAccessToken);
 	const now = Date.now();

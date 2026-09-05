@@ -12,11 +12,13 @@ import type { LogicFuncProps } from '../../router';
 import { StoreStorageKey } from '../../../../consts';
 import { settingsStore } from './settingsRpc';
 import {
+  FEISHU_USER_TOKEN_REFRESH_MARGIN_MS,
   FEISHU_OAUTH_PATH,
   buildFeishuAuthorizeUrl,
   createFeishuState,
   exchangeFeishuCode,
   fetchFeishuUserInfo,
+  refreshFeishuUserToken,
   startFeishuLocalServer,
   type FeishuLocalServer,
 } from './feishuOauthCore';
@@ -62,6 +64,9 @@ interface ActiveOAuthSession {
 
 /** 当前进行中的授权（单例） */
 let activeSession: ActiveOAuthSession | null = null;
+
+/** in-flight 静默续签去重（integrationId → 进行中 Promise） */
+const inflightRefresh = new Map<string, Promise<{ ok: true; refreshed: boolean; error?: string }>>();
 
 /** 读取设置快照（settings store 单点） */
 function readSettings(): Record<string, unknown> {
@@ -191,6 +196,60 @@ export default async function (props: Props): Promise<IdeFeishuRpcResp> {
     case 'feishu:cancelOauth': {
       abortActiveSession();
       return { ok: true };
+    }
+
+    // info 静默续签：临期/过期且有 refresh token 时刷新（60s 边距；并发去重）
+    case 'feishu:ensureFreshUserToken': {
+      if (!integrationId) {
+        return { ok: false, error: 'missing-integration-id' };
+      }
+      const integration = readIntegrations(readSettings()).find((i) => i.id === integrationId);
+      if (!integration || integration.platform !== 'feishu') {
+        return { ok: false, error: 'integration-not-found' };
+      }
+      const feishu = integration.feishu ?? {};
+      const refreshToken = String(feishu.userRefreshToken ?? '').trim();
+      const appId = String(feishu.appId ?? '').trim();
+      const appSecret = String(feishu.appSecret ?? '').trim();
+      const expiresAt = typeof feishu.userAccessTokenExpiresAt === 'number' ? feishu.userAccessTokenExpiresAt : 0;
+      // info 无续签条件 → no-op（非错误，调用方按 refreshed=false 处理）
+      if (!refreshToken || !appId || !appSecret) {
+        return { ok: true, refreshed: false };
+      }
+      if (expiresAt <= 0 || expiresAt - Date.now() > FEISHU_USER_TOKEN_REFRESH_MARGIN_MS) {
+        return { ok: true, refreshed: false };
+      }
+      // info in-flight 去重：并发调用共享同一次续签
+      const existing = inflightRefresh.get(integrationId);
+      if (existing) {
+        return existing;
+      }
+      const task = (async (): Promise<{ ok: true; refreshed: boolean; error?: string }> => {
+        try {
+          const token = await refreshFeishuUserToken({ appId, appSecret, refreshToken });
+          const updated = updateFeishuFields(integrationId, (f) => ({
+            ...f,
+            userAccessToken: token.userAccessToken,
+            userRefreshToken: token.userRefreshToken,
+            userAccessTokenExpiresAt: token.expiresAtMs,
+          }));
+          if (!updated) {
+            return { ok: true, refreshed: false };
+          }
+          return { ok: true, refreshed: true };
+        } catch (err) {
+          // info 续签失败保持旧凭证，由调用方决定是否走重新授权
+          return {
+            ok: true,
+            refreshed: false,
+            error: err instanceof Error ? err.message : String(err),
+          };
+        } finally {
+          inflightRefresh.delete(integrationId);
+        }
+      })();
+      inflightRefresh.set(integrationId, task);
+      return task;
     }
 
     // info 断开授权：清空 integration 的用户 token 字段

@@ -419,12 +419,13 @@ const invokeIdeSettingsActionsRpc = async (
 /** IDE 飞书授权 RPC 路由 */
 const IDE_FEISHU_RPC_URL = '/ide/feishu/rpc';
 
-/** 平台环境下走真实飞书授权 RPC 的通道集合（回调地址/授权/取消/断开） */
+/** 平台环境下走真实飞书授权 RPC 的通道集合（回调地址/授权/取消/断开/静默续签） */
 const IDE_FEISHU_RPC_CHANNELS = new Set<string>([
   'feishu:getCallbackUrls',
   'feishu:runOauth',
   'feishu:cancelOauth',
   'feishu:disconnect',
+  'feishu:ensureFreshUserToken',
 ]);
 
 /** IDE 飞书授权 RPC（单 payload 对象语义：integrationId） */

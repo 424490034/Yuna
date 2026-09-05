@@ -9,6 +9,7 @@ import {
   createFeishuState,
   exchangeFeishuCode,
   fetchFeishuUserInfo,
+  refreshFeishuUserToken,
   startFeishuLocalServer,
 } from '../feishuOauthCore';
 
@@ -99,5 +100,42 @@ describe('feishuOauthCore', () => {
     global.fetch = jest.fn().mockRejectedValue(new Error('network')) as unknown as typeof fetch;
     const info = await fetchFeishuUserInfo('tok');
     expect(info).toEqual({});
+  });
+
+  it('refreshFeishuUserToken 成功续签（JSON 请求携带 grant_type=refresh_token）', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        code: 0,
+        access_token: 'uat2',
+        refresh_token: 'urt2',
+        expires_in: 7200,
+      }),
+    }) as unknown as jest.Mock;
+    const result = await refreshFeishuUserToken({
+      appId: 'cli_a',
+      appSecret: 'sec',
+      refreshToken: 'urt1',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain('/authen/v2/oauth/token');
+    const body = JSON.parse(String(init.body)) as Record<string, string>;
+    expect(body.grant_type).toBe('refresh_token');
+    expect(body.client_id).toBe('cli_a');
+    expect(body.refresh_token).toBe('urt1');
+    expect(result.userAccessToken).toBe('uat2');
+    expect(result.userRefreshToken).toBe('urt2');
+    expect(result.expiresAtMs).toBeGreaterThan(Date.now());
+  });
+
+  it('refreshFeishuUserToken 字段缺失时抛错', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ code: 1, msg: 'bad refresh token' }),
+    }) as unknown as typeof fetch;
+    await expect(
+      refreshFeishuUserToken({ appId: 'a', appSecret: 's', refreshToken: 'r', fetchImpl: fetchMock }),
+    ).rejects.toThrow('字段缺失');
   });
 });

@@ -185,3 +185,39 @@ export async function fetchFeishuUserInfo(
     return {};
   }
 }
+
+/** user_access_token 静默续签边距（到期前 60 秒；与渲染层类型注释语义一致） */
+export const FEISHU_USER_TOKEN_REFRESH_MARGIN_MS = 60_000;
+
+/** 静默续签 user_access_token（v2 端点；grant_type=refresh_token，refresh_token 轮换） */
+export async function refreshFeishuUserToken(input: {
+  appId: string;
+  appSecret: string;
+  refreshToken: string;
+  fetchImpl?: typeof fetch;
+}): Promise<{ userAccessToken: string; userRefreshToken: string; expiresAtMs: number }> {
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const response = await fetchImpl(TOKEN_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      grant_type: 'refresh_token',
+      client_id: input.appId,
+      client_secret: input.appSecret,
+      refresh_token: input.refreshToken,
+    }),
+  });
+  if (!response.ok) {
+    const text = await response.text().catch(() => '');
+    throw new Error(`飞书 token 续签失败 (${response.status}): ${text}`);
+  }
+  const json = (await response.json()) as FeishuTokenResponse;
+  if (!json.access_token || !json.refresh_token || typeof json.expires_in !== 'number') {
+    throw new Error(`飞书 token 续签响应字段缺失: ${json.msg ?? 'unknown'}`);
+  }
+  return {
+    userAccessToken: json.access_token,
+    userRefreshToken: json.refresh_token,
+    expiresAtMs: Date.now() + json.expires_in * 1000,
+  };
+}
