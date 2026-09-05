@@ -2871,6 +2871,8 @@ function AppMainWorkspaceInner() {
 		monacoDiffChangeDisposableRef.current?.dispose();
 		monacoDiffChangeDisposableRef.current = null;
 		monacoEditorRef.current = ed;
+		// info 编辑器就绪后开启 TS/JS 语言智能（诊断/hover/跳转；幂等）
+		void import('../utils/monacoSetup').then((m) => m.ensureTsLanguageDefaults());
 	}, [monacoEditorRef]);
 
 	/** Monaco diff 编辑器挂载回调 */

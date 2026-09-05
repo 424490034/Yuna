@@ -4,6 +4,53 @@ import * as monaco from 'monaco-editor';
 
 loader.config({ monaco });
 
+/** 导出 monaco 实例（调试探针与跨模块复用；与 loader.config 同一实例） */
+export { monaco };
+
+/** TS/JS 语言智能是否已初始化（延迟到编辑器挂载前执行，避免模块加载期启动 worker） */
+let tsDefaultsInitialized = false;
+
+/**
+ * 初始化 TypeScript/JavaScript 语言智能（诊断全开 + 编译选项对齐前端工程惯例）
+ * 幂等：编辑器挂载前调用一次即可
+ */
+export function ensureTsLanguageDefaults(): void {
+	if (tsDefaultsInitialized) {
+		return;
+	}
+	tsDefaultsInitialized = true;
+	monaco.languages.typescript.typescriptDefaults.setCompilerOptions({
+		target: monaco.languages.typescript.ScriptTarget.ESNext,
+		module: monaco.languages.typescript.ModuleKind.ESNext,
+		moduleResolution: monaco.languages.typescript.ModuleResolutionKind.NodeJs,
+		allowNonTsExtensions: true,
+		jsx: monaco.languages.typescript.JsxEmit.ReactJSX,
+		strict: false,
+		allowJs: true,
+		esModuleInterop: true,
+		skipLibCheck: true,
+	});
+	monaco.languages.typescript.typescriptDefaults.setDiagnosticsOptions({
+		noSemanticValidation: false,
+		noSyntaxValidation: false,
+	});
+	monaco.languages.typescript.javascriptDefaults.setCompilerOptions({
+		target: monaco.languages.typescript.ScriptTarget.ESNext,
+		module: monaco.languages.typescript.ModuleKind.ESNext,
+		moduleResolution: monaco.languages.typescript.ModuleResolutionKind.NodeJs,
+		allowNonTsExtensions: true,
+		jsx: monaco.languages.typescript.JsxEmit.ReactJSX,
+		strict: false,
+		allowJs: true,
+		esModuleInterop: true,
+		skipLibCheck: true,
+	});
+	monaco.languages.typescript.javascriptDefaults.setDiagnosticsOptions({
+		noSemanticValidation: false,
+		noSyntaxValidation: false,
+	});
+}
+
 /** Monaco themes aligned with the app chrome in both dark and light modes. */
 monaco.editor.defineTheme('void-dark', {
 	base: 'vs-dark',
