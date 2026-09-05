@@ -8,6 +8,8 @@ import ideGitRpc from '../../server/ideAsync/gitRpc'
 import idePluginRpc from '../../server/ideAsync/pluginRpc'
 import ideUpdateRpc from '../../server/ideAsync/updateRpc'
 import ideSettingsActionsRpc from '../../server/ideAsync/settingsActionsRpc'
+import ideFeishuRpc from '../../server/ideAsync/feishuRpc'
+import ideProviderOauthRpc from '../../server/ideAsync/providerOauthRpc'
 
 export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeTerminalRpc]: ideTerminalRpc,
@@ -19,4 +21,6 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdePluginRpc]: idePluginRpc,
   [NodeIPCServerUrl.IdeUpdateRpc]: ideUpdateRpc,
   [NodeIPCServerUrl.IdeSettingsActionsRpc]: ideSettingsActionsRpc,
+  [NodeIPCServerUrl.IdeFeishuRpc]: ideFeishuRpc,
+  [NodeIPCServerUrl.IdeProviderOauthRpc]: ideProviderOauthRpc,
 }

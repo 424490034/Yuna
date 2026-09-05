@@ -76,6 +76,10 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'chat:editResend',
   'agent:getSession',
   'agent:hasSnapshots',
+  'agent:sendInput',
+  'agent:wait',
+  'agent:resume',
+  'agent:close',
   'agent:applyDiffChunk',
   'agent:applyDiffChunks',
   'agent:keepLastTurn',
@@ -406,6 +410,56 @@ const invokeIdeSettingsActionsRpc = async (
     return null;
   }
   return postNodeServer(IDE_SETTINGS_ACTIONS_RPC_URL, {
+    action: channel,
+    payload: (rpcArgs[0] ?? {}) as Record<string, unknown>,
+    asyncWinId: readAsyncWinId(),
+  });
+};
+
+/** IDE 飞书授权 RPC 路由 */
+const IDE_FEISHU_RPC_URL = '/ide/feishu/rpc';
+
+/** 平台环境下走真实飞书授权 RPC 的通道集合（回调地址/授权/取消/断开） */
+const IDE_FEISHU_RPC_CHANNELS = new Set<string>([
+  'feishu:getCallbackUrls',
+  'feishu:runOauth',
+  'feishu:cancelOauth',
+  'feishu:disconnect',
+]);
+
+/** IDE 飞书授权 RPC（单 payload 对象语义：integrationId） */
+const invokeIdeFeishuRpc = async (
+  channel: string,
+  rpcArgs: unknown[],
+): Promise<Record<string, unknown> | null> => {
+  if (!getPlatformElectron()) {
+    return null;
+  }
+  return postNodeServer(IDE_FEISHU_RPC_URL, {
+    action: channel,
+    ...((rpcArgs[0] ?? {}) as Record<string, unknown>),
+    asyncWinId: readAsyncWinId(),
+  });
+};
+
+/** IDE Provider OAuth 登录 RPC 路由 */
+const IDE_PROVIDER_OAUTH_RPC_URL = '/ide/provider-oauth/rpc';
+
+/** 平台环境下走真实 Provider OAuth RPC 的通道集合（登录/取消） */
+const IDE_PROVIDER_OAUTH_RPC_CHANNELS = new Set<string>([
+  'settings:runProviderOAuthLogin',
+  'settings:cancelProviderOAuthLogin',
+]);
+
+/** IDE Provider OAuth RPC（单 payload 对象语义：provider/providers/entries 等） */
+const invokeIdeProviderOauthRpc = async (
+  channel: string,
+  rpcArgs: unknown[],
+): Promise<Record<string, unknown> | null> => {
+  if (!getPlatformElectron()) {
+    return null;
+  }
+  return postNodeServer(IDE_PROVIDER_OAUTH_RPC_URL, {
     action: channel,
     payload: (rpcArgs[0] ?? {}) as Record<string, unknown>,
     asyncWinId: readAsyncWinId(),
@@ -766,6 +820,26 @@ const invokeHandler = async (
         return actionsResult;
       }
       return { ok: false, error: 'ide-settings-actions-service-unreachable' };
+    }
+  }
+  // info IDE 飞书授权：平台环境授权通道走真实 feishu RPC
+  if (IDE_FEISHU_RPC_CHANNELS.has(channel)) {
+    if (getPlatformElectron()) {
+      const feishuResult = await invokeIdeFeishuRpc(channel, args);
+      if (feishuResult) {
+        return feishuResult;
+      }
+      return { ok: false, error: 'ide-feishu-service-unreachable' };
+    }
+  }
+  // info IDE Provider OAuth：平台环境登录/取消通道走真实 provider-oauth RPC
+  if (IDE_PROVIDER_OAUTH_RPC_CHANNELS.has(channel)) {
+    if (getPlatformElectron()) {
+      const oauthResult = await invokeIdeProviderOauthRpc(channel, args);
+      if (oauthResult) {
+        return oauthResult;
+      }
+      return { ok: false, error: 'ide-provider-oauth-service-unreachable' };
     }
   }
   // info IDE 内置 agent：平台环境线程/对话通道走真实 agent RPC

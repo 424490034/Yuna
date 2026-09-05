@@ -1399,6 +1399,10 @@ export enum NodeIPCServerUrl {
   IdeUpdateRpc = '/ide/update/rpc',
   // info IDE 设置域扩展 RPC（模型发现/bot 工具/项目 agent 配置）
   IdeSettingsActionsRpc = '/ide/settings-actions/rpc',
+  // info IDE 飞书 bot 用户授权 RPC（回调地址/授权/取消/断开）
+  IdeFeishuRpc = '/ide/feishu/rpc',
+  // info IDE Provider OAuth 登录 RPC（codex 等 CLI 对齐登录）
+  IdeProviderOauthRpc = '/ide/provider-oauth/rpc',
 }
 
 export enum RequestRequestEnum {

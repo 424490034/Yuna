@@ -27,6 +27,12 @@ import {
   type IdeAgentSessionEntry,
 } from '../../../aiRuntime/ide/chat/agentSessionCore';
 import {
+  deriveLifecycle,
+  deriveSendInput,
+  deriveWaitStatuses,
+  type AgentSendInputParams,
+} from '../../../aiRuntime/ide/chat/agentActionsCore';
+import {
   startTeamTurn,
   respondTeamPlanApproval,
   abortTeamSessionIfRunning,
@@ -859,6 +865,125 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         ok: true,
         session: buildAgentSessionSnapshot(threadId, entry),
       };
+    }
+    // info 子 agent 输入注入：线程运行中时排队（interrupt 语义标记）；未运行提示走正常发送
+    case 'agent:sendInput': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const params: AgentSendInputParams = {
+        threadId: asString(payload.threadId),
+        agentId: asString(payload.agentId) || asString(payload.threadId),
+        message: asString(payload.message),
+        interrupt: payload.interrupt === true,
+      };
+      if (!params.threadId || !params.message) {
+        return { ok: false, error: 'invalid-send-input-payload' };
+      }
+      const running = isIdeChatRunning(params.threadId);
+      const derived = deriveSendInput(running, params);
+      if (!derived.ok) {
+        return { ok: false, error: derived.error };
+      }
+      // info 输入排队：追加为用户消息落库（下次轮次携带上下文）
+      if (derived.queued) {
+        const snapshot = readSnapshot();
+        const list = snapshot.messages[params.threadId] ?? [];
+        list.push({
+          id: createIdeChatMessageId('user'),
+          role: 'user',
+          content: params.message,
+        });
+        snapshot.messages[params.threadId] = list;
+        writeSnapshot(snapshot);
+      }
+      return { ok: true, queued: derived.queued, interrupted: derived.interrupted };
+    }
+    // info 子 agent 等待：轮询运行态直至完成或超时
+    case 'agent:wait': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const agentIds = Array.isArray(payload.agentIds) ? payload.agentIds.map(asString) : [];
+      const timeoutMs = typeof payload.timeoutMs === 'number' ? payload.timeoutMs : 30_000;
+      if (!threadId) {
+        return { ok: false, error: 'invalid-wait-payload' };
+      }
+      // info 单次快照判定：已非运行态直接返回；运行中做有限轮询（异步不阻塞事件循环）
+      const pollOnce = (): boolean => isIdeChatRunning(threadId);
+      if (!pollOnce()) {
+        const snapshot = readSnapshot();
+        return {
+          ok: true,
+          timedOut: false,
+          statuses: deriveWaitStatuses(agentIds, threadId, snapshot.agentSessions[threadId], false),
+        };
+      }
+      const deadline = Date.now() + timeoutMs;
+      // info 200ms 步进轮询；await 让出事件循环，不阻塞其他 RPC
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 200));
+        if (!isIdeChatRunning(threadId)) {
+          const snapshot = readSnapshot();
+          const statuses = deriveWaitStatuses(agentIds, threadId, snapshot.agentSessions[threadId], false);
+          return { ok: true, timedOut: false, statuses };
+        }
+        if (Date.now() >= deadline) {
+          const snapshot = readSnapshot();
+          const statuses = deriveWaitStatuses(agentIds, threadId, snapshot.agentSessions[threadId], true);
+          return { ok: true, timedOut: true, statuses };
+        }
+      }
+    }
+    // info 子 agent 恢复：终态条目重置为 running（会话面板重新激活；续跑由用户重发消息）
+    case 'agent:resume': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      if (!threadId) {
+        return { ok: false, error: 'invalid-resume-payload' };
+      }
+      const snapshot = readSnapshot();
+      const entry = snapshot.agentSessions[threadId];
+      const derived = deriveLifecycle('resume', entry);
+      if (!derived) {
+        return { ok: false, error: 'not-found' };
+      }
+      if (derived.changed) {
+        snapshot.agentSessions[threadId] = {
+          ...entry,
+          status: 'running',
+          closedAt: null,
+          lastError: null,
+          updatedAt: Date.now(),
+        };
+        writeSnapshot(snapshot);
+        scheduleAgentSessionSync(asyncWinId, threadId);
+      }
+      return { ok: true, changed: derived.changed };
+    }
+    // info 子 agent 关闭：中止运行轮 + 落库 closed 终态
+    case 'agent:close': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      if (!threadId) {
+        return { ok: false, error: 'invalid-close-payload' };
+      }
+      const snapshot = readSnapshot();
+      const entry = snapshot.agentSessions[threadId];
+      const derived = deriveLifecycle('close', entry);
+      if (!derived) {
+        return { ok: false, error: 'not-found' };
+      }
+      // info 幂等：已终态直接成功
+      if (derived.changed) {
+        abortIdeChat(threadId);
+        snapshot.agentSessions[threadId] = {
+          ...entry,
+          status: 'closed',
+          closedAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        writeSnapshot(snapshot);
+        scheduleAgentSessionSync(asyncWinId, threadId);
+      }
+      return { ok: true, changed: derived.changed };
     }
     // info 选中线程（按窗口记录焦点线程，互不串扰）
     case 'threads:select': {
