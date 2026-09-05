@@ -149,13 +149,17 @@ export const userMessage = (event: Electron.IpcMainEvent, arg: unknown) => {
  * @param targetWebContents - 目标 webContents
  * @param path - 工作目录
  * @param extraEnv - 注入的进程环境变量（编码 CLI 启动时注入 MISE 隔离目录与凭据，避免长命令回显）
+ * @param spawnOpts - 可选 spawn 覆盖（终端 profile 的 shell 与启动参数；未传时保持默认 shell 行为）
  */
 export const terminalCreate = (
   targetWebContents: Electron.WebContents,
   path?: string,
   extraEnv?: Record<string, string>,
+  spawnOpts?: { shell?: string; args?: string[] },
 ) => {
-  const shell = os.platform() === 'win32' ? 'powershell.exe' : 'bash';
+  const defaultShell = os.platform() === 'win32' ? 'powershell.exe' : 'bash';
+  const shell = spawnOpts?.shell && spawnOpts.shell.trim() ? spawnOpts.shell.trim() : defaultShell;
+  const spawnArgs = Array.isArray(spawnOpts?.args) ? spawnOpts.args : [];
 
   // info 合并注入 env 到终端进程（未传时仅继承主进程 env，兼容普通终端）
   const env = {
@@ -163,7 +167,7 @@ export const terminalCreate = (
     ...(extraEnv ?? {}),
   };
 
-  const term = pty.spawn(shell, [], {
+  const term = pty.spawn(shell, spawnArgs, {
     name: 'xterm-color',
     cwd: path || (process as unknown as NodeJS.Process).env.PWD,
     env,
@@ -442,8 +446,8 @@ export function registerIpcRendererEvent(mainWindow: BrowserWindow) {
   );
 
   // 注册终端命令创建管道
-  ipcMainHandle(IpcMainKey.TerminalCreate, async (event, arg, extraEnv) => {
-    return terminalCreate(event.sender, arg, extraEnv);
+  ipcMainHandle(IpcMainKey.TerminalCreate, async (event, arg, extraEnv, spawnOpts) => {
+    return terminalCreate(event.sender, arg, extraEnv, spawnOpts);
   });
 
   // 创建共享终端会话

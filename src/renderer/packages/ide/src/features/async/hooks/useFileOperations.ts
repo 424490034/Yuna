@@ -274,7 +274,16 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		if (!shell || !filePath.trim()) {
 			return;
 		}
-		await shell.invoke('fs:writeFile', filePath.trim(), editorValue);
+		const r = (await shell.invoke('fs:writeFile', filePath.trim(), editorValue)) as {
+			ok?: boolean;
+			error?: string;
+		};
+		// info 写盘失败保持 dirty 状态，不弹保存成功提示，避免假成功误导
+		if (r?.ok === false) {
+			// eslint-disable-next-line no-console
+			console.error('[ide] 文件写入失败:', r.error ?? 'unknown');
+			return;
+		}
 		setOpenTabs((prev) => prev.map((tab) => (tab.filePath === filePath.trim() ? { ...tab, dirty: false } : tab)));
 		setSaveToastKey((k) => k + 1);
 		setSaveToastVisible(true);

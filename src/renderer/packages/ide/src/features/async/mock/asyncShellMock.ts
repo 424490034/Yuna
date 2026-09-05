@@ -12,13 +12,531 @@ import {
   mockFsFiles,
 } from './data';
 import { getBuiltinTerminalProfiles } from '../components/terminalWindow/terminalSettings';
+import { axiosInstance } from '../../../config/setupAxios';
+
+/** 平台 Electron IPC 渲染端最小接口（与 preload 暴露的 window.electron.ipcRenderer 一致） */
+type PlatformIpcLike = {
+  invokeMessage(channel: string, args?: unknown[]): Promise<unknown>;
+  sendMessage(channel: string, args?: unknown[]): void;
+  on(channel: string, listener: (...args: unknown[]) => void): unknown;
+  off(channel: string, listener: (...args: unknown[]) => void): void;
+};
+
+/** 读取平台 Electron IPC（浏览器 mock 模式返回 null；原 platformTerminalBridge 内联版） */
+const getPlatformIpc = (): PlatformIpcLike | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  return (
+    (window as unknown as { electron?: { ipcRenderer?: PlatformIpcLike } })
+      .electron?.ipcRenderer ?? null
+  );
+};
+import { StoreStorageKey } from '../../../consts/storage';
 import {
-  closePlatformTerminal,
-  createPlatformTerminal,
-  getPlatformIpc,
-  resizePlatformTerminal,
-  writePlatformTerminal,
-} from './platformTerminalBridge';
+  ASYNC_BROWSER_PARTITION,
+  BROWSER_SIDEBAR_CONFIG_SYNC_EVENT,
+  type BrowserSidebarSettingsConfig,
+} from '../utils/browserSidebarConfig';
+
+/** IDE 终端后端 RPC 路由 */
+const IDE_TERMINAL_RPC_URL = '/ide/terminal/rpc';
+/** IDE 浏览器跨窗口联动 RPC 路由 */
+const IDE_BROWSER_RPC_URL = '/ide/browser/rpc';
+/** IDE 内置 agent 对话 RPC 路由 */
+const IDE_CHAT_RPC_URL = '/ide/chat/rpc';
+/** IDE 工作区 RPC 路由 */
+const IDE_WORKSPACE_RPC_URL = '/ide/workspace/rpc';
+/** IDE Git RPC 路由 */
+const IDE_GIT_RPC_URL = '/ide/git/rpc';
+/** IDE 内置 agent 流式事件推送通道（主进程 webContents.send） */
+const IDE_CHAT_EVENT_CHANNEL = 'ide-chat:event';
+
+/** 平台环境下走真实内置 agent 的线程/对话通道集合 */
+const IDE_CHAT_RPC_CHANNELS = new Set<string>([
+  'threads:listLight',
+  'threads:listDetails',
+  'threads:listAgentSidebar',
+  'threads:create',
+  'threads:rename',
+  'threads:delete',
+  'threads:select',
+  'threads:messages',
+  'threads:getPlan',
+  'threads:getExecutedPlanKeys',
+  'threads:markPlanExecuted',
+  'chat:send',
+  'chat:abort',
+  'chat:editResend',
+  'plan:save',
+  'plan:saveStructured',
+]);
+
+/** 平台 Electron preload 最小接口（clipboard/openExternal/store） */
+type PlatformElectronApi = {
+  ipcRenderer?: {
+    invokeMessage?: (channel: string, args?: unknown[]) => Promise<unknown>;
+  };
+  store?: {
+    get?: (key: unknown) => unknown;
+    set?: (key: unknown, value: unknown) => void;
+  };
+  clipboard?: { readText?: () => string; writeText?: (text: string) => void };
+  openExternal?: (url: string) => unknown;
+};
+
+/** 读取平台 Electron 注入对象（浏览器 mock 模式返回 null） */
+const getPlatformElectron = (): PlatformElectronApi | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  return (
+    (window as unknown as { electron?: PlatformElectronApi }).electron ?? null
+  );
+};
+
+/** 浏览器配置 localStorage 兜底键 */
+const BROWSER_CONFIG_LOCAL_KEY = 'async-browser-config';
+
+/** 读取浏览器配置（Electron 走 electron-store 持久化，浏览器模式回落 localStorage） */
+const readBrowserConfig = (): Partial<BrowserSidebarSettingsConfig> => {
+  const readLocal = (): Partial<BrowserSidebarSettingsConfig> => {
+    try {
+      const raw = window.localStorage.getItem(BROWSER_CONFIG_LOCAL_KEY);
+      return raw
+        ? (JSON.parse(raw) as Partial<BrowserSidebarSettingsConfig>)
+        : {};
+    } catch {
+      return {};
+    }
+  };
+  const electron = getPlatformElectron();
+  if (electron?.store?.get) {
+    try {
+      const value = electron.store.get(
+        StoreStorageKey.AsyncBrowserConfigStore,
+      ) as unknown;
+      if (value && typeof value === 'object') {
+        return value as Partial<BrowserSidebarSettingsConfig>;
+      }
+      return {};
+    } catch {
+      return readLocal();
+    }
+  }
+  return readLocal();
+};
+
+/** 写入浏览器配置（Electron 走 electron-store，浏览器模式回落 localStorage） */
+const writeBrowserConfig = (
+  config: Partial<BrowserSidebarSettingsConfig>,
+): void => {
+  const electron = getPlatformElectron();
+  if (electron?.store?.set) {
+    try {
+      electron.store.set(StoreStorageKey.AsyncBrowserConfigStore, config);
+      return;
+    } catch {
+      /* fallthrough 到 localStorage */
+    }
+  }
+  try {
+    window.localStorage.setItem(
+      BROWSER_CONFIG_LOCAL_KEY,
+      JSON.stringify(config),
+    );
+  } catch {
+    /* ignore */
+  }
+};
+
+/** 读取本窗口身份（主进程创建窗口时写入 URL query 的 asyncWinId） */
+const readAsyncWinId = (): string => {
+  try {
+    return new URLSearchParams(window.location.search).get('asyncWinId') ?? '';
+  } catch {
+    return '';
+  }
+};
+
+/** nodeServer POST 便捷封装（失败返回 null，由调用方决定降级行为） */
+const postNodeServer = async (
+  url: string,
+  body: Record<string, unknown>,
+): Promise<Record<string, unknown> | null> => {
+  try {
+    const resp = await axiosInstance.post(url, body);
+    return (resp.data ?? null) as Record<string, unknown> | null;
+  } catch {
+    return null;
+  }
+};
+
+/** 将 browserCapture:* / browser:syncState 类 channel 转发到抓包核心服务 */
+const invokeBrowserCapture = async (
+  channel: string,
+  args: unknown[],
+): Promise<unknown> => {
+  const prefix = channel.startsWith('browserCapture:')
+    ? 'browserCapture:'
+    : 'browser:';
+  const action = channel.slice(prefix.length);
+  const payload = (args[0] ?? {}) as Record<string, unknown>;
+  const result = await postNodeServer('/async/browser/capture', {
+    action,
+    asyncWinId: readAsyncWinId(),
+    ...payload,
+  });
+  // info 服务不可达时明确失败（避免 start/stop/getState 假成功误导 UI 状态）
+  return result ?? { ok: false, error: 'capture-service-unreachable' };
+};
+
+/** 终端后端 RPC 调用（平台环境；失败/浏览器环境返回 null 由调用方降级） */
+const invokeTerminalRpc = async (
+  action: string,
+  rpcArgs: unknown[],
+): Promise<Record<string, unknown> | null> => {
+  if (!getPlatformElectron()) {
+    return null;
+  }
+  return postNodeServer(IDE_TERMINAL_RPC_URL, {
+    action,
+    args: rpcArgs,
+    asyncWinId: readAsyncWinId(),
+  });
+};
+
+/** IDE 浏览器跨窗口联动 RPC（requestOpenSettings/commandResult；平台环境） */
+const invokeBrowserRpc = async (
+  action: string,
+  rpcArgs: unknown[],
+): Promise<Record<string, unknown> | null> => {
+  if (!getPlatformElectron()) {
+    return null;
+  }
+  return postNodeServer(IDE_BROWSER_RPC_URL, {
+    action,
+    args: rpcArgs,
+    asyncWinId: readAsyncWinId(),
+  });
+};
+
+/** IDE 内置 agent 对话 RPC（线程管理 + 流式对话派发；平台环境） */
+const invokeIdeChatRpc = async (
+  channel: string,
+  rpcArgs: unknown[],
+): Promise<Record<string, unknown> | null> => {
+  if (!getPlatformElectron()) {
+    return null;
+  }
+  return postNodeServer(IDE_CHAT_RPC_URL, {
+    action: channel,
+    args: rpcArgs,
+    asyncWinId: readAsyncWinId(),
+  });
+};
+
+/** 平台环境下走真实工作区 RPC 的通道集合（目录挂载/文件树/磁盘读写） */
+const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
+  'workspace:get',
+  'workspace:pickFolder',
+  'workspace:openPath',
+  'workspace:closeFolder',
+  'workspace:listRecents',
+  'workspace:removeRecent',
+  'workspace:listFiles',
+  'workspace:searchFiles',
+  'workspaceFileIndex:status',
+  'workspace:pickComposerImages',
+  'workspace:listDiskSkills',
+  'workspace:deleteSkillFromDisk',
+  'workspace:openInExternalTool',
+  'workspace:memory:stats',
+  'workspace:memory:rebuild',
+  'workspace:searchSymbols',
+  'app:getPaths',
+  'app:getVersion',
+  'usageStats:get',
+  'usageStats:pickDirectory',
+  'fs:listDir',
+  'fs:readFile',
+  'fs:readTextPreview',
+  'fs:writeFile',
+  'fs:renameEntry',
+  'fs:removeEntry',
+  'fs:pickOpenFile',
+  'fs:pickSaveFile',
+]);
+
+/** IDE 工作区 RPC（目录挂载/文件树/磁盘读写；平台环境） */
+const invokeIdeWorkspaceRpc = async (
+  channel: string,
+  rpcArgs: unknown[],
+): Promise<Record<string, unknown> | null> => {
+  if (!getPlatformElectron()) {
+    return null;
+  }
+  return postNodeServer(IDE_WORKSPACE_RPC_URL, {
+    action: channel,
+    args: rpcArgs,
+    asyncWinId: readAsyncWinId(),
+  });
+};
+
+/** 平台环境下走真实 Git RPC 的通道集合（状态/diff/分支/提交/推送） */
+const IDE_GIT_RPC_CHANNELS = new Set<string>([
+  'git:status',
+  'git:listBranches',
+  'git:diffPreviews',
+  'git:diffPreview',
+  'git:stageAll',
+  'git:hasStaged',
+  'git:commit',
+  'git:remoteInfo',
+  'git:push',
+  'git:pushSetUpstream',
+  'git:checkoutBranch',
+  'git:createBranch',
+]);
+
+/** IDE Git RPC（状态/diff/分支/提交/推送；平台环境） */
+const invokeIdeGitRpc = async (
+  channel: string,
+  rpcArgs: unknown[],
+): Promise<Record<string, unknown> | null> => {
+  if (!getPlatformElectron()) {
+    return null;
+  }
+  return postNodeServer(IDE_GIT_RPC_URL, {
+    action: channel,
+    args: rpcArgs,
+    asyncWinId: readAsyncWinId(),
+  });
+};
+
+/** 平台环境下映射转发宿主 /mcp/* 端点的通道集合 */
+const IDE_MCP_INVOKE_CHANNELS = new Set<string>([
+  'mcp:getServers',
+  'mcp:getStatuses',
+  'mcp:saveServer',
+  'mcp:startServer',
+  'mcp:stopServer',
+  'mcp:restartServer',
+]);
+
+/** 宿主 MCP 配置/运行时的宽松读取形状 */
+type HostMcpRecord = Record<string, unknown>;
+
+/** 宿主传输类型 → IDE 传输类型（streamableHttp 归一为 http） */
+const hostTransportToIde = (raw: unknown): string => {
+  const t = String(raw ?? '');
+  return t === 'streamableHttp' ? 'http' : t;
+};
+
+/** IDE 传输类型 → 宿主传输类型 */
+const ideTransportToHost = (raw: unknown): string => {
+  const t = String(raw ?? '');
+  return t === 'http' ? 'streamableHttp' : t;
+};
+
+/** 宿主运行时状态 → IDE 状态（reconnecting 归一 connecting；pending-trust 归一 error 并带提示） */
+const mapHostRuntimeStatus = (
+  runtime: HostMcpRecord | undefined,
+): { status: string; error?: string } => {
+  const raw = String(runtime?.status ?? 'not_started');
+  if (raw === 'reconnecting') return { status: 'connecting' };
+  if (raw === 'crashed' || raw === 'pending-trust') {
+    return {
+      status: 'error',
+      error:
+        raw === 'pending-trust'
+          ? '该 server 需先在宿主应用设置中信任'
+          : String(runtime?.error ?? 'server crashed'),
+    };
+  }
+  if (raw === 'not_started') return { status: 'stopped' };
+  return {
+    status: raw,
+    error: runtime?.error ? String(runtime.error) : undefined,
+  };
+};
+
+/** 宿主 server 配置 → IDE McpServerConfig（字段名/枚举差异归一） */
+const mapHostServerToIde = (s: HostMcpRecord): HostMcpRecord => ({
+  id: String(s.id ?? ''),
+  name: String(s.name ?? ''),
+  enabled: s.isActive !== false,
+  transport: hostTransportToIde(s.transport),
+  command: s.command,
+  args: s.args,
+  env: s.env,
+  url: s.baseUrl,
+  headers: s.headers,
+  autoStart: s.autoStart !== false,
+  timeout: s.timeout,
+});
+
+/** 宿主运行时信息 → IDE McpServerStatus（tools 透传，resources/prompts 宿主未提供） */
+const mapHostRuntimeToIdeStatus = (
+  id: string,
+  runtime: HostMcpRecord | undefined,
+  config: HostMcpRecord | undefined,
+): HostMcpRecord => {
+  if (config && config.isActive === false) {
+    return { id, status: 'disabled', tools: [], resources: [], prompts: [] };
+  }
+  const { status, error } = mapHostRuntimeStatus(runtime);
+  const tools = Array.isArray(runtime?.tools) ? runtime.tools : [];
+  return {
+    id,
+    status,
+    error,
+    tools,
+    resources: [],
+    prompts: [],
+  };
+};
+
+/**
+ * MCP 管理通道分发（映射宿主 /mcp/* 端点；服务不可达返回 null 由调用方兜底）
+ */
+const invokeIdeMcp = async (
+  channel: string,
+  rpcArgs: unknown[],
+): Promise<Record<string, unknown> | null> => {
+  // info 读取宿主列表并映射为 IDE 形状
+  const loadHostList = async (): Promise<{
+    servers: HostMcpRecord[];
+    runtimes: Record<string, HostMcpRecord>;
+  } | null> => {
+    const resp = await postNodeServer('/mcp/list-servers', {});
+    if (!resp || resp.ok === false) {
+      return null;
+    }
+    const data = (resp.data ?? {}) as HostMcpRecord;
+    return {
+      servers: Array.isArray(data.servers)
+        ? (data.servers as HostMcpRecord[])
+        : [],
+      runtimes: (data.runtimes ?? {}) as Record<string, HostMcpRecord>,
+    };
+  };
+
+  if (channel === 'mcp:getServers') {
+    const list = await loadHostList();
+    if (!list) return null;
+    return { ok: true, servers: list.servers.map(mapHostServerToIde) };
+  }
+  if (channel === 'mcp:getStatuses') {
+    const list = await loadHostList();
+    if (!list) return null;
+    return {
+      ok: true,
+      statuses: list.servers.map((s) =>
+        mapHostRuntimeToIdeStatus(
+          String(s.id ?? ''),
+          list.runtimes[String(s.id ?? '')],
+          s,
+        ),
+      ),
+    };
+  }
+  // info 保存：无 id 新增（add 后自动连接），有 id 更新（enabled/isActive 语义映射）
+  if (channel === 'mcp:saveServer') {
+    const payload = (rpcArgs[0] ?? {}) as HostMcpRecord;
+    const hostConfig: HostMcpRecord = {
+      name: String(payload.name ?? ''),
+      transport: ideTransportToHost(payload.transport),
+      command: payload.command,
+      args: payload.args,
+      env: payload.env,
+      baseUrl: payload.url,
+      headers: payload.headers,
+      autoStart: payload.autoStart !== false,
+      autoApproveTools: [],
+      disabledTools: [],
+      disabledAutoApproveTools: [],
+      isTrusted: false,
+      sortOrder: 0,
+      isActive: payload.enabled !== false,
+      shareWithOpenclaw: false,
+      timeout: payload.timeout,
+    };
+    const id = String(payload.id ?? '');
+    if (id) {
+      const resp = await postNodeServer('/mcp/update-server', {
+        body: { serverId: id, patch: hostConfig },
+      });
+      return resp ?? null;
+    }
+    const resp = await postNodeServer('/mcp/add-server', { body: hostConfig });
+    if (!resp) {
+      return null;
+    }
+    // info 新增后自动连接，减少一次手动启动
+    const serverId = String(
+      (resp.data as HostMcpRecord | undefined)?.serverId ?? '',
+    );
+    if (serverId) {
+      await postNodeServer('/mcp/connect', { body: { serverId } });
+    }
+    return resp;
+  }
+  // info 启动/停止/重启：载荷 {id} 映射宿主 {serverId}
+  if (
+    channel === 'mcp:startServer' ||
+    channel === 'mcp:stopServer' ||
+    channel === 'mcp:restartServer'
+  ) {
+    const payload = (rpcArgs[0] ?? {}) as HostMcpRecord;
+    const serverId = String(payload.id ?? '');
+    if (!serverId) {
+      return { ok: false, error: 'invalid-server-id' };
+    }
+    const url =
+      channel === 'mcp:startServer'
+        ? '/mcp/connect'
+        : channel === 'mcp:stopServer'
+          ? '/mcp/disconnect'
+          : '/mcp/restart';
+    const resp = await postNodeServer(url, { body: { serverId } });
+    if (!resp) {
+      return null;
+    }
+    // info stop 无运行时回包，直接成功；start/restart 以连接状态判定
+    if (channel === 'mcp:stopServer') {
+      return { ok: true };
+    }
+    const info = (resp.data ?? {}) as HostMcpRecord;
+    const { status, error } = mapHostRuntimeStatus(info);
+    return {
+      ok: status === 'connected',
+      error:
+        status === 'connected'
+          ? undefined
+          : (error ?? `server 状态为 ${status}`),
+    };
+  }
+  return null;
+};
+
+/** 平台 IPC 推送订阅（多参推送展开转发给回调；浏览器模式返回 noop） */
+const subscribePlatformChannel = (
+  channel: string,
+  listener: (...args: unknown[]) => void,
+): Unsubscribe => {
+  const ipc = getPlatformIpc();
+  if (!ipc) {
+    return noopUnsubscribe;
+  }
+  const wrapped = (...args: unknown[]): void => {
+    listener(...args);
+  };
+  ipc.on(channel, wrapped);
+  return () => {
+    ipc.off(channel, wrapped);
+  };
+};
 
 /** 订阅回调类型 */
 type Unsubscribe = () => void;
@@ -94,14 +612,6 @@ type MockTermSession = {
 /** 平台 PTY 会话表（id → 会话状态） */
 const mockTermSessions = new Map<string, MockTermSession>();
 
-/** 终端会话数据订阅回调集合 */
-const terminalDataListeners = new Set<
-  (id: string, data: string, seq: number) => void
->();
-
-/** 终端会话退出订阅回调集合 */
-const terminalExitListeners = new Set<(id: string, code: unknown) => void>();
-
 /**
  * mock 单窗环境下用整页 search 导航模拟 surface 窗口打开
  * surface 标志为一次性 useState 读取，仅改 hash 不会生效，必须整页重载；URL 使用 search 参数承载
@@ -130,6 +640,123 @@ const invokeHandler = async (
   channel: string,
   ...args: unknown[]
 ): Promise<unknown> => {
+  // info IDE 内置 agent：平台环境线程/对话通道走真实 agent RPC
+  // info 平台环境服务不可达时显式失败（避免静默回落 mock 假成功误导用户）；
+  // info 浏览器环境继续走 mock 单窗模拟
+  if (IDE_CHAT_RPC_CHANNELS.has(channel)) {
+    if (getPlatformElectron()) {
+      const chatResult = await invokeIdeChatRpc(channel, args);
+      if (chatResult) {
+        return chatResult;
+      }
+      // info 宽松兜底形状：各消费端均按字段读取并带缺省兜底
+      return {
+        ok: false,
+        error: 'ide-chat-service-unreachable',
+        threads: [],
+        currentId: null,
+        messages: [],
+        keys: [],
+        plan: null,
+      };
+    }
+  }
+  // info plan 虚拟路径（.async/plans/）的文件写入转发 chatRpc 持久化，其余 fs 通道保持 mock
+  if (
+    channel === 'fs:writeFile' &&
+    typeof args[0] === 'string' &&
+    args[0].startsWith('.async/plans/')
+  ) {
+    const planWrite = await invokeIdeChatRpc('plan:writeFileRel', [
+      args[0],
+      args[1],
+    ]);
+    if (planWrite) {
+      return planWrite;
+    }
+    // info 平台环境 chatRpc 不可达时显式失败，避免穿透到 workspace RPC 造成存储漂移
+    if (getPlatformElectron()) {
+      return { ok: false, error: 'ide-chat-service-unreachable' };
+    }
+  }
+  // info plan 虚拟路径的文件读取转发 chatRpc（编辑器打开 plan 文档；浏览器环境落回 mock）
+  if (
+    (channel === 'fs:readFile' || channel === 'fs:readTextPreview') &&
+    typeof args[0] === 'string' &&
+    args[0].startsWith('.async/plans/')
+  ) {
+    const planRead = await invokeIdeChatRpc('plan:readFile', [args[0]]);
+    if (planRead && planRead.ok) {
+      // info fs:readFile 消费端期望 {ok, content}；fs:readTextPreview 期望 SafeTextPreviewReadResult 形状
+      return channel === 'fs:readFile'
+        ? { ok: true, content: String(planRead.content ?? '') }
+        : {
+            ok: true,
+            canReadText: true,
+            content: String(planRead.content ?? ''),
+            previewKind: 'text',
+          };
+    }
+    // info 平台环境 chatRpc 不可达时显式失败，避免穿透到 workspace RPC
+    if (getPlatformElectron()) {
+      return { ok: false, error: 'ide-chat-service-unreachable' };
+    }
+  }
+  // info 平台环境：composer 附件落盘走 chatRpc（粘贴/选择上传与拖拽引用）
+  if (
+    getPlatformElectron() &&
+    (channel === 'workspace:saveComposerAttachment' ||
+      channel === 'workspace:resolveDroppedFilePath')
+  ) {
+    const attachAction =
+      channel === 'workspace:saveComposerAttachment'
+        ? 'workspace:saveAttachment'
+        : 'workspace:resolveDroppedFile';
+    const attachResult = await invokeIdeChatRpc(attachAction, [args[0] ?? {}]);
+    if (attachResult) {
+      return attachResult;
+    }
+    // info 服务不可达显式失败，渲染层附件流程会提示保存失败
+    return { ok: false, error: 'ide-chat-service-unreachable' };
+  }
+  // info 平台环境：工作区/磁盘通道走真实 workspace RPC（plan 虚拟路径已在上方截获）
+  if (IDE_WORKSPACE_RPC_CHANNELS.has(channel)) {
+    if (getPlatformElectron()) {
+      const wsResult = await invokeIdeWorkspaceRpc(channel, args);
+      if (wsResult) {
+        return wsResult;
+      }
+      // info 宽松兜底形状：各消费端均按字段读取并带缺省兜底
+      return {
+        ok: false,
+        error: 'ide-workspace-service-unreachable',
+        root: null,
+        paths: [],
+        items: [],
+        entries: [],
+        content: '',
+        truncated: false,
+      };
+    }
+  }
+  // info 平台环境：Git 通道走真实 git RPC（无仓库时返回 ok:false，渲染层显示不可用）
+  if (IDE_GIT_RPC_CHANNELS.has(channel)) {
+    if (getPlatformElectron()) {
+      const gitResult = await invokeIdeGitRpc(channel, args);
+      if (gitResult) {
+        return gitResult;
+      }
+      return { ok: false, error: 'ide-git-service-unreachable' };
+    }
+  }
+  // info 平台环境：MCP 管理通道映射转发宿主 /mcp/* 端点（共享宿主配置库与运行时）
+  if (getPlatformElectron() && IDE_MCP_INVOKE_CHANNELS.has(channel)) {
+    const mcpResult = await invokeIdeMcp(channel, args);
+    if (mcpResult) {
+      return mcpResult;
+    }
+    return { ok: false, error: 'ide-mcp-service-unreachable' };
+  }
   switch (true) {
     // info 基础连通性
     case channel === 'async-shell:ping':
@@ -142,10 +769,31 @@ const invokeHandler = async (
       return { version: '0.0.0-mock' };
 
     // info 设置
-    case channel === 'settings:get':
+    case channel === 'settings:get': {
+      // info 平台环境：读主进程持久化设置并与默认值合并（独立窗口语言/配色随用户真实设置）
+      if (getPlatformElectron()) {
+        const result = await postNodeServer('/ide/settings/rpc', {
+          action: 'get',
+        });
+        const saved = (result?.settings ?? null) as Record<
+          string,
+          unknown
+        > | null;
+        return { ...mockSettings, ...(saved ?? {}) };
+      }
       return { ...mockSettings };
-    case channel === 'settings:set':
+    }
+    case channel === 'settings:set': {
+      // info 平台环境：全量持久化设置快照（独立窗口与宿主共享）
+      if (getPlatformElectron()) {
+        const result = await postNodeServer('/ide/settings/rpc', {
+          action: 'set',
+          settings: (args[0] ?? {}) as Record<string, unknown>,
+        });
+        return result ?? { ok: false };
+      }
       return { ok: true };
+    }
     case channel === 'workspaceAgent:get':
       return null;
     case channel === 'workspaceAgent:set':
@@ -269,7 +917,13 @@ const invokeHandler = async (
     }
     case channel === 'fs:readTextPreview': {
       const path = String(args[0] ?? '');
-      return { content: fileStore.get(path) ?? '', truncated: false };
+      // info 对齐渲染端 SafeTextPreviewReadResult 契约（mock 数据恒为文本）
+      return {
+        ok: true,
+        canReadText: true,
+        content: fileStore.get(path) ?? '',
+        previewKind: 'text',
+      };
     }
     case channel === 'fs:writeFile': {
       const [path, content] = args as [string, string];
@@ -336,10 +990,20 @@ const invokeHandler = async (
       // info mock 单窗环境：整页导航模拟新编辑器窗口
       navigateToSurfaceUrl({ blank: '1', surface: 'editor' });
       return { ok: true };
-    case channel === 'term:listBuiltinProfiles':
+    case channel === 'term:listBuiltinProfiles': {
+      // info 平台后端系统探测已装 shell；浏览器模式回落渲染层静态表
+      const result = await invokeTerminalRpc('listBuiltinProfiles', []);
+      if (result?.ok) {
+        return { ok: true, profiles: result.profiles };
+      }
       return { ok: true, profiles: getBuiltinTerminalProfiles() };
+    }
     case channel === 'term:sessionList': {
-      // info 返回存活会话（含平台 PTY 会话），供 surface 恢复 tabs
+      // info 平台后端会话注册表（跨窗口真实会话）；浏览器模式回落内存表
+      const result = await invokeTerminalRpc('sessionList', []);
+      if (result?.ok) {
+        return { ok: true, sessions: result.sessions };
+      }
       const sessions = [...mockTermSessions.values()]
         .filter((session) => session.alive)
         .map((session) => ({
@@ -354,7 +1018,32 @@ const invokeHandler = async (
       return { ok: true, sessions };
     }
     case channel === 'term:sessionCreate': {
-      // info 载荷 { title?, cwd?, shell?, cols?, rows? }
+      // info 载荷 { title?, cwd?, shell?, args?, env?, cols?, rows?, profileId?, sshAuthMode? }
+      // info 平台环境：委托终端后端真实 PTY（含回放/订阅/密码自动填充）
+      const rpc = await invokeTerminalRpc('sessionCreate', [args[0] ?? {}]);
+      if (rpc) {
+        if (rpc.ok) {
+          const session = rpc.session as
+            | { id: string; title?: string; cwd?: string; shell?: string }
+            | undefined;
+          if (session) {
+            mockTermSessionSeq += 1;
+            mockTermSessions.set(session.id, {
+              id: session.id,
+              pid: null,
+              title: session.title ?? `终端 ${mockTermSessionSeq}`,
+              shell: session.shell ?? 'local',
+              cwd: session.cwd,
+              cols: 80,
+              rows: 24,
+              alive: true,
+              seq: 0,
+            });
+          }
+        }
+        return rpc;
+      }
+      // info 浏览器 mock 模式：空会话（无 PTY）
       const payload = (args[0] ?? {}) as {
         title?: string;
         cwd?: string;
@@ -375,43 +1064,6 @@ const invokeHandler = async (
         alive: true,
         seq: 0,
       };
-      // info Electron IDE 窗口内委托平台 PTY 内核；浏览器 mock 模式维持空会话
-      if (getPlatformIpc()) {
-        try {
-          const binding = await createPlatformTerminal(
-            payload.cwd,
-            (data) => {
-              const live = mockTermSessions.get(id);
-              if (!live) {
-                return;
-              }
-              live.seq += 1;
-              for (const cb of terminalDataListeners) {
-                cb(id, data, live.seq);
-              }
-            },
-            (code) => {
-              const live = mockTermSessions.get(id);
-              if (live) {
-                live.alive = false;
-                live.disposeBinding?.();
-              }
-              for (const cb of terminalExitListeners) {
-                cb(id, code);
-              }
-            },
-          );
-          if (binding) {
-            session.pid = binding.pid;
-            session.disposeBinding = binding.dispose;
-          }
-        } catch (err) {
-          return {
-            ok: false,
-            error: err instanceof Error ? err.message : String(err),
-          };
-        }
-      }
       mockTermSessions.set(id, session);
       return {
         ok: true,
@@ -426,48 +1078,85 @@ const invokeHandler = async (
         },
       };
     }
-    case channel === 'term:sessionSubscribe':
-      // info 数据经 subscribeTerminalSessionData 推送，订阅本身恒成功
-      return { ok: true };
-    case channel === 'term:sessionWrite': {
-      const [id, data] = args as [string, string];
-      const session = mockTermSessions.get(String(id ?? ''));
-      if (session?.pid != null) {
-        writePlatformTerminal(session.pid, String(data ?? ''));
+    case channel === 'term:sessionSubscribe': {
+      // info 平台后端返回回放 slice（content+seq+authPrompt），渲染层 seenSeq 去重
+      const rpc = await invokeTerminalRpc('sessionSubscribe', [args[0] ?? '']);
+      if (rpc?.ok) {
+        return { ok: true, slice: rpc.slice };
       }
+      if (rpc) {
+        return { ok: false };
+      }
+      // info 数据经 subscribeTerminalSessionData 推送，浏览器模式订阅恒成功
+      return { ok: true };
+    }
+    case channel === 'term:sessionWrite': {
+      const rpc = await invokeTerminalRpc('sessionWrite', [
+        args[0] ?? '',
+        args[1] ?? '',
+      ]);
+      if (rpc) {
+        return rpc;
+      }
+      // info 浏览器模式：空会话无 PTY，写入静默成功
       return { ok: true };
     }
     case channel === 'term:sessionResize': {
-      const [id, cols, rows] = args as [string, number, number];
-      const session = mockTermSessions.get(String(id ?? ''));
-      if (session) {
-        session.cols = Number(cols) || session.cols;
-        session.rows = Number(rows) || session.rows;
-        if (session.pid != null) {
-          resizePlatformTerminal(session.pid, session.cols, session.rows);
-        }
+      const rpc = await invokeTerminalRpc('sessionResize', [
+        args[0] ?? '',
+        args[1] ?? 80,
+        args[2] ?? 24,
+      ]);
+      if (rpc) {
+        return rpc;
       }
       return { ok: true };
     }
     case channel === 'term:sessionKill': {
+      const rpc = await invokeTerminalRpc('sessionKill', [args[0] ?? '']);
+      if (rpc) {
+        mockTermSessions.delete(String(args[0] ?? ''));
+        return rpc;
+      }
       const id = String(args[0] ?? '');
       const session = mockTermSessions.get(id);
       if (session) {
-        if (session.pid != null) {
-          closePlatformTerminal(session.pid);
-        }
         session.alive = false;
         session.disposeBinding?.();
         mockTermSessions.delete(id);
       }
       return { ok: true };
     }
-    case channel === 'term:sessionUnsubscribe':
+    case channel === 'term:sessionUnsubscribe': {
+      await invokeTerminalRpc('sessionUnsubscribe', [args[0] ?? '']);
       return { ok: true };
-    case channel === 'clipboard:readText':
-      return '';
-    case channel === 'clipboard:writeText':
+    }
+    case channel === 'clipboard:readText': {
+      // info 平台桥接系统剪贴板；浏览器模式回落 navigator.clipboard
+      const electron = getPlatformElectron();
+      if (electron?.clipboard?.readText) {
+        return electron.clipboard.readText();
+      }
+      try {
+        return (await navigator.clipboard.readText()) ?? '';
+      } catch {
+        return '';
+      }
+    }
+    case channel === 'clipboard:writeText': {
+      const text = typeof args[0] === 'string' ? args[0] : '';
+      const electron = getPlatformElectron();
+      if (electron?.clipboard?.writeText) {
+        electron.clipboard.writeText(text);
+        return { ok: true };
+      }
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        /* ignore */
+      }
       return { ok: true };
+    }
 
     // info 浏览器窗口（独立浏览器 surface）
     case channel === 'browser:openWindow':
@@ -479,14 +1168,21 @@ const invokeHandler = async (
       });
       return { ok: true };
     case channel === 'browser:getConfig':
+      // info 平台环境返回持久化配置与持久会话分区；浏览器模式维持 mock 形状
+      if (getPlatformElectron()) {
+        return {
+          ok: true,
+          partition: ASYNC_BROWSER_PARTITION,
+          config: readBrowserConfig(),
+          defaultUserAgent: window.navigator.userAgent,
+        };
+      }
       return {
         ok: true,
         partition: 'async-agent-browser-mock',
         config: {},
         defaultUserAgent: 'Mozilla/5.0 (MockBrowser) AsyncAgentBrowser/0.1',
       };
-    case channel === 'browserCapture:getState':
-      return { ok: true, state: null };
     case channel === 'app:windowClose': {
       // info mock 单窗环境：关闭 surface = 清除 surface 参数整页返回主工作区（对应关闭子窗口回到宿主）
       try {
@@ -502,14 +1198,33 @@ const invokeHandler = async (
       }
       return { ok: true };
     }
-    case channel === 'app:requestOpenSettings':
-    case channel === 'shell:openExternalUrl':
+    case channel === 'app:requestOpenSettings': {
+      // info 平台环境：跨窗口通知宿主打开设置页
+      const rpc = await invokeBrowserRpc('requestOpenSettings', [
+        args[0] ?? 'general',
+      ]);
+      return rpc ?? { ok: true };
+    }
     case channel === 'composer:appendDraft':
-    case channel === 'browser:commandResult':
-    case channel === 'browser:syncState':
     case channel === 'browser:windowReady':
-    case channel === 'browser:clearData':
       return { ok: true };
+    case channel === 'shell:openExternalUrl': {
+      // info 平台桥接系统浏览器打开外链；浏览器模式保持假成功
+      const url = typeof args[0] === 'string' ? args[0] : '';
+      const electron = getPlatformElectron();
+      if (electron?.openExternal && url) {
+        electron.openExternal(url);
+      }
+      return { ok: true };
+    }
+    case channel === 'browser:clearData': {
+      // info 平台环境清理会话分区存储/缓存；浏览器模式维持假成功
+      if (getPlatformElectron()) {
+        const result = await postNodeServer('/async/browser/clear', {});
+        return result ?? { ok: false, error: 'clear-failed' };
+      }
+      return { ok: true };
+    }
 
     // info agent 会话与补丁：返回调用方可安全消费的形状，避免 null 解引用
     case channel === 'agent:hasSnapshots':
@@ -527,7 +1242,6 @@ const invokeHandler = async (
     case channel === 'agent:close':
     case channel === 'agent:userInputRespond':
     case channel === 'agent:seedFileSnapshot':
-    case channel === 'term:profilePasswordCacheSet':
       return { ok: true };
     case channel === 'agent:revertLastTurn':
       return { ok: true, reverted: 0 };
@@ -563,8 +1277,43 @@ const invokeHandler = async (
     case channel === 'fs:pickOpenFile':
     case channel === 'fs:pickSaveFile':
     case channel === 'workspace:pickComposerImages':
-    case channel === 'term:pickSavePath':
-    case channel === 'term:pickPath':
+    case channel === 'term:pickPath': {
+      // info 平台桥接原生对话框（文件/目录/多选）；浏览器模式保持取消
+      const options = (args[0] ?? {}) as {
+        kind?: string;
+        multi?: boolean;
+        title?: string;
+      };
+      if (getPlatformElectron()) {
+        const result = await postNodeServer('/async/window/pick', {
+          mode: 'open',
+          kind: options.kind === 'directory' ? 'directory' : 'file',
+          multi: options.multi === true,
+          title: options.title,
+        });
+        if (result) {
+          return result;
+        }
+      }
+      return { ok: false, canceled: true };
+    }
+    case channel === 'term:pickSavePath': {
+      const options = (args[0] ?? {}) as {
+        title?: string;
+        defaultPath?: string;
+      };
+      if (getPlatformElectron()) {
+        const result = await postNodeServer('/async/window/pick', {
+          mode: 'save',
+          title: options.title,
+          defaultPath: options.defaultPath,
+        });
+        if (result) {
+          return result;
+        }
+      }
+      return { ok: false, canceled: true };
+    }
     case channel === 'plugins:pickUserDirectory':
     case channel === 'usageStats:pickDirectory':
       return { ok: false, canceled: true };
@@ -596,12 +1345,8 @@ const invokeHandler = async (
     case channel === 'app:windowMinimize':
     case channel === 'app:windowToggleMaximize':
     case channel === 'terminal:execLine':
-    case channel === 'term:settingsSync':
-    case channel === 'term:profilePasswordSet':
-    case channel === 'term:profilePasswordClear':
     case channel === 'term:sessionClearPrompt':
     case channel === 'term:sessionRespondToPrompt':
-    case channel === 'term:sftpDisconnect':
     case channel === 'auto-update:install':
     case channel === 'auto-update:open-folder':
       return { ok: true };
@@ -625,32 +1370,162 @@ const invokeHandler = async (
     case channel === 'git:createBranch':
       return { ok: false, error: 'mock 环境不支持新建分支' };
 
-    // info 终端扩展
-    case channel === 'term:portCheck':
+    // info 终端扩展：平台后端真实实现，浏览器模式维持 mock 行为
+    case channel === 'term:portCheck': {
+      const rpc = await invokeTerminalRpc('portCheck', [args[0] ?? {}]);
+      if (rpc) {
+        return rpc;
+      }
       return { ok: false };
-    case channel === 'term:profilePasswordState':
+    }
+    case channel === 'term:profilePasswordState': {
+      const rpc = await invokeTerminalRpc('profilePasswordState', [
+        args[0] ?? '',
+      ]);
+      if (rpc) {
+        return rpc;
+      }
       return { ok: true, hasPassword: false };
-    case channel === 'term:sftpConnect':
-      return { ok: false, error: 'mock 环境不支持 SFTP 连接' };
-    case channel === 'term:sftpList':
-    case channel === 'term:sftpRealPath':
-    case channel === 'term:sftpStat':
-    case channel === 'term:sftpMkdir':
-    case channel === 'term:sftpDelete':
-    case channel === 'term:sftpDownloadFile':
-    case channel === 'term:sftpDownloadDirectory':
-    case channel === 'term:sftpUploadFile':
-    case channel === 'term:sftpUploadDirectory':
-    case channel === 'term:sftpEditLocal':
-      return { ok: false, error: 'mock 环境不支持 SFTP' };
+    }
+    case channel === 'term:profilePasswordSet': {
+      const rpc = await invokeTerminalRpc('profilePasswordSet', [
+        args[0] ?? '',
+        args[1] ?? '',
+      ]);
+      return rpc ?? { ok: true };
+    }
+    case channel === 'term:profilePasswordClear': {
+      const rpc = await invokeTerminalRpc('profilePasswordClear', [
+        args[0] ?? '',
+      ]);
+      return rpc ?? { ok: true };
+    }
+    case channel === 'term:profilePasswordCacheSet': {
+      const rpc = await invokeTerminalRpc('profilePasswordCacheSet', [
+        args[0] ?? '',
+        args[1] ?? '',
+      ]);
+      return rpc ?? { ok: true };
+    }
+    case channel === 'term:settingsSync': {
+      const rpc = await invokeTerminalRpc('settingsSync', [args[0] ?? null]);
+      return rpc ?? { ok: true };
+    }
+    case channel === 'term:sftpConnect': {
+      const rpc = await invokeTerminalRpc('sftpConnect', [
+        args[0] ?? null,
+        args[1] ?? null,
+      ]);
+      return rpc ?? { ok: false, error: 'mock 环境不支持 SFTP 连接' };
+    }
+    case channel === 'term:sftpDisconnect': {
+      const rpc = await invokeTerminalRpc('sftpDisconnect', [args[0] ?? '']);
+      return rpc ?? { ok: true };
+    }
+    case channel === 'term:sftpList': {
+      const rpc = await invokeTerminalRpc('sftpList', [
+        args[0] ?? '',
+        args[1] ?? '/',
+      ]);
+      return rpc ?? { ok: false, error: 'mock 环境不支持 SFTP' };
+    }
+    case channel === 'term:sftpRealPath': {
+      const rpc = await invokeTerminalRpc('sftpRealPath', [
+        args[0] ?? '',
+        args[1] ?? '/',
+      ]);
+      return rpc ?? { ok: false, error: 'mock 环境不支持 SFTP' };
+    }
+    case channel === 'term:sftpStat': {
+      const rpc = await invokeTerminalRpc('sftpStat', [
+        args[0] ?? '',
+        args[1] ?? '/',
+      ]);
+      return rpc ?? { ok: false, error: 'mock 环境不支持 SFTP' };
+    }
+    case channel === 'term:sftpMkdir': {
+      const rpc = await invokeTerminalRpc('sftpMkdir', [
+        args[0] ?? '',
+        args[1] ?? '',
+      ]);
+      return rpc ?? { ok: false, error: 'mock 环境不支持 SFTP' };
+    }
+    case channel === 'term:sftpDelete': {
+      const rpc = await invokeTerminalRpc('sftpDelete', [
+        args[0] ?? '',
+        args[1] ?? '',
+        args[2] === true,
+      ]);
+      return rpc ?? { ok: false, error: 'mock 环境不支持 SFTP' };
+    }
+    case channel === 'term:sftpDownloadFile': {
+      const rpc = await invokeTerminalRpc('sftpDownloadFile', [
+        args[0] ?? '',
+        args[1] ?? '',
+        args[2] ?? '',
+      ]);
+      return rpc ?? { ok: false, error: 'mock 环境不支持 SFTP' };
+    }
+    case channel === 'term:sftpDownloadDirectory': {
+      const rpc = await invokeTerminalRpc('sftpDownloadDirectory', [
+        args[0] ?? '',
+        args[1] ?? '',
+        args[2] ?? '',
+      ]);
+      return rpc ?? { ok: false, error: 'mock 环境不支持 SFTP' };
+    }
+    case channel === 'term:sftpUploadFile': {
+      const rpc = await invokeTerminalRpc('sftpUploadFile', [
+        args[0] ?? '',
+        args[1] ?? '',
+        args[2] ?? '',
+      ]);
+      return rpc ?? { ok: false, error: 'mock 环境不支持 SFTP' };
+    }
+    case channel === 'term:sftpUploadDirectory': {
+      const rpc = await invokeTerminalRpc('sftpUploadDirectory', [
+        args[0] ?? '',
+        args[1] ?? '',
+        args[2] ?? '',
+      ]);
+      return rpc ?? { ok: false, error: 'mock 环境不支持 SFTP' };
+    }
+    case channel === 'term:sftpEditLocal': {
+      const rpc = await invokeTerminalRpc('sftpEditLocal', [
+        args[0] ?? '',
+        args[1] ?? '',
+        args[2] ?? {},
+      ]);
+      return rpc ?? { ok: false, error: 'mock 环境不支持 SFTP' };
+    }
 
     // info 自动更新与模型发现
     case channel === 'auto-update:check':
       return { state: 'not-available' };
     case channel === 'auto-update:download':
       return { ok: false, error: 'mock 环境不支持下载更新' };
-    case channel === 'browser:setConfig':
+    case channel === 'browser:setConfig': {
+      // info 平台环境：持久化 + 会话级应用（UA/代理/请求头/追踪拦截）；同窗事件同步保持不变
+      const config = (args[0] ?? {}) as Partial<BrowserSidebarSettingsConfig>;
+      if (getPlatformElectron()) {
+        writeBrowserConfig(config);
+        void postNodeServer('/async/browser/session', {
+          action: 'apply',
+          config,
+          asyncWinId: readAsyncWinId(),
+        });
+      }
+      try {
+        window.dispatchEvent(
+          new CustomEvent(BROWSER_SIDEBAR_CONFIG_SYNC_EVENT, {
+            detail: { config },
+          }),
+        );
+      } catch {
+        /* ignore */
+      }
       return { ok: true };
+    }
     case channel === 'mcp:getServers':
       return { servers: [] };
     case channel === 'mcp:startServer':
@@ -683,6 +1558,19 @@ const invokeHandler = async (
       return { ok: false, error: 'mock 环境无内置团队目录' };
     case channel === 'workspaceAgent:resetAsyncDir':
       return { ok: false, error: 'mock 环境不支持重置数据目录' };
+
+    // info 抓包核心/窗口状态上报：平台环境转发 nodeServer 抓包服务；浏览器模式兜底
+    case channel.startsWith('browserCapture:'):
+    case channel === 'browser:syncState':
+    case channel === 'browser:commandResult':
+      if (getPlatformElectron()) {
+        return invokeBrowserCapture(channel, args);
+      }
+      if (channel === 'browserCapture:getState') {
+        return { ok: true, state: null };
+      }
+      return { ok: true };
+
     default:
       // info browserCapture:* 与其余 browser:* channel 统一兜底，避免 surface 崩溃
       if (
@@ -704,8 +1592,14 @@ export const createAsyncShellMock = () => ({
   getPathForFile: (file: File) => file.name,
   subscribeChat: (callback: (payload: unknown) => void) => {
     chatListeners.add(callback);
+    // info 平台环境合并主进程 ide-chat:event 推送（IDE 内置 agent 流式回包）
+    const unsubPlatform = subscribePlatformChannel(
+      IDE_CHAT_EVENT_CHANNEL,
+      (payload) => callback(payload),
+    );
     return () => {
       chatListeners.delete(callback);
+      unsubPlatform();
     };
   },
   subscribeLayout: noopUnsubscribe,
@@ -713,30 +1607,79 @@ export const createAsyncShellMock = () => ({
   subscribeWorkspaceFsTouched: noopUnsubscribe,
   subscribeWorkspaceFileIndexReady: noopUnsubscribe,
   subscribePluginsChanged: noopUnsubscribe,
-  subscribeBrowserNewWindow: noopUnsubscribe,
-  subscribeGoogleLoginExternal: noopUnsubscribe,
-  subscribeBrowserControl: noopUnsubscribe,
+  subscribeBrowserNewWindow: (
+    callback: (payload: { url: string; disposition?: string }) => void,
+  ) =>
+    subscribePlatformChannel('async-shell:browserNewWindow', (payload) =>
+      callback((payload ?? {}) as { url: string; disposition?: string }),
+    ),
+  subscribeGoogleLoginExternal: (
+    callback: (payload: { url: string; error?: string | null }) => void,
+  ) =>
+    subscribePlatformChannel('async-shell:googleLoginExternal', (payload) =>
+      callback((payload ?? {}) as { url: string; error?: string | null }),
+    ),
+  subscribeBrowserControl: (callback: (payload: unknown) => void) =>
+    subscribePlatformChannel('async-shell:browserControl', (payload) =>
+      callback(payload),
+    ),
   subscribeTerminalSessionData: (
     callback: (id: string, data: string, seq: number) => void,
-  ) => {
-    terminalDataListeners.add(callback);
-    return () => {
-      terminalDataListeners.delete(callback);
-    };
-  },
-  subscribeTerminalSessionAuthPrompt: noopUnsubscribe,
+  ) =>
+    subscribePlatformChannel('term:data', (id, data, seq) =>
+      callback(String(id), String(data), Number(seq) || 0),
+    ),
+  subscribeTerminalSessionAuthPrompt: (
+    callback: (
+      id: string,
+      prompt: {
+        prompt: string;
+        kind: 'password' | 'passphrase';
+        seq: number;
+      } | null,
+    ) => void,
+  ) =>
+    subscribePlatformChannel('term:authPrompt', (id, prompt) =>
+      callback(
+        String(id),
+        (prompt ?? null) as {
+          prompt: string;
+          kind: 'password' | 'passphrase';
+          seq: number;
+        } | null,
+      ),
+    ),
   subscribeTerminalSessionExit: (
     callback: (id: string, code: unknown) => void,
-  ) => {
-    terminalExitListeners.add(callback);
-    return () => {
-      terminalExitListeners.delete(callback);
-    };
-  },
-  subscribeTerminalSessionListChanged: noopUnsubscribe,
-  subscribeOpenSettingsNav: noopUnsubscribe,
+  ) =>
+    subscribePlatformChannel('term:exit', (id, code) =>
+      callback(String(id), code),
+    ),
+  subscribeTerminalSessionListChanged: (callback: () => void) =>
+    subscribePlatformChannel('term:listChanged', () => callback()),
+  subscribeOpenSettingsNav: (callback: (nav: string) => void) =>
+    subscribePlatformChannel('async-shell:openSettingsNav', (nav) =>
+      callback(String(nav)),
+    ),
   subscribeComposerAppendDraft: noopUnsubscribe,
-  subscribeCaptureAnalysisDispatch: noopUnsubscribe,
+  subscribeCaptureAnalysisDispatch: (
+    callback: (payload: {
+      prompt?: string;
+      mode?: string;
+      sourceUrl?: string;
+      scope?: string;
+    }) => void,
+  ) =>
+    subscribePlatformChannel('async-shell:captureAnalysisDispatch', (payload) =>
+      callback(
+        (payload ?? {}) as {
+          prompt?: string;
+          mode?: string;
+          sourceUrl?: string;
+          scope?: string;
+        },
+      ),
+    ),
   subscribeTrayCommand: noopUnsubscribe,
   subscribeAutoUpdateStatus: noopUnsubscribe,
 });

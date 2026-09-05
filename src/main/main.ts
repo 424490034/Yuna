@@ -255,6 +255,30 @@ if (isDebugMode()) {
   app.on('will-quit', () => clearDebugReadyFile());
 }
 
+// info IDE 异步浏览器系统代理崩溃恢复：启动时若存在残留代理状态则还原用户设置（对齐 Async 设计）
+void (async () => {
+  try {
+    const { SystemProxy } = await import('./utils/aiRuntime/ide/browser/browserSystemProxy');
+    if (SystemProxy.hasSavedState()) {
+      await SystemProxy.disable();
+    }
+  } catch {
+    /* 恢复失败不影响启动 */
+  }
+})();
+app.on('will-quit', () => {
+  void (async () => {
+    try {
+      const { SystemProxy } = await import('./utils/aiRuntime/ide/browser/browserSystemProxy');
+      if (SystemProxy.hasSavedState()) {
+        await SystemProxy.disable();
+      }
+    } catch {
+      /* 退出清理失败忽略 */
+    }
+  })();
+});
+
 // 请求单实例锁
 const gotTheLock = app.requestSingleInstanceLock();
 
