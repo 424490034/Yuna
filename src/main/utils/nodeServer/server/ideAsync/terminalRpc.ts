@@ -1,0 +1,181 @@
+import net from 'node:net';
+import type { LogicFuncProps } from '../../router';
+
+export type IdeTerminalRpcReq = {
+  /** 终端动作（sessionCreate/sessionWrite/.../sftp* 等） */
+  action?: string;
+  /** 动作参数（与渲染层 shell.invoke 的实参列表一致，按序展开） */
+  args?: unknown[];
+  /** 调用方窗口身份（URL query asyncWinId），订阅类动作凭此定位 webContents */
+  asyncWinId?: string;
+};
+
+export type IdeTerminalRpcResp = Record<string, unknown>;
+
+type Props = LogicFuncProps<IdeTerminalRpcReq, IdeTerminalRpcResp>;
+
+/** 终端设置主进程侧缓存（settingsSync 落点，供后续 IDE 内置 agent 解析用户 profile） */
+let cachedTerminalSettings: unknown = null;
+
+/** 本地端口连通性检测（800ms 超时，对齐 Async checkLocalPort 语义） */
+const checkLocalPort = (host: string, port: number): Promise<{ listening: boolean; error?: string }> =>
+  new Promise((resolve) => {
+    const socket = new net.Socket();
+    const timer = setTimeout(() => {
+      socket.destroy();
+      resolve({ listening: false, error: 'timeout' });
+    }, 800);
+    socket.once('connect', () => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve({ listening: true });
+    });
+    socket.once('error', (err: Error) => {
+      clearTimeout(timer);
+      resolve({ listening: false, error: err.message });
+    });
+    socket.connect(port, host);
+  });
+
+/** /ide/terminal/rpc 入口：终端会话/SFTP/密码/内置 profile 统一动作分发 */
+export default async function (props: Props): Promise<IdeTerminalRpcResp> {
+  const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
+  const action = typeof body.action === 'string' ? body.action : '';
+  const callerWinId = typeof body.asyncWinId === 'string' ? body.asyncWinId : '';
+  const args = Array.isArray(body.args) ? body.args : [];
+  if (!action || !callerWinId) {
+    return { ok: false, error: 'invalid-params' };
+  }
+
+  // info 延迟加载服务与窗口工厂，规避 main ↔ nodeServer 静态循环依赖
+  const [sessionService, sftpService, secrets, builtinProfiles, factory] = await Promise.all([
+    import('../../../aiRuntime/ide/terminal/terminalSessionService'),
+    import('../../../aiRuntime/ide/terminal/terminalSftpService'),
+    import('../../../aiRuntime/ide/terminal/terminalProfileSecrets'),
+    import('../../../aiRuntime/ide/terminal/terminalBuiltinProfiles'),
+    import('../../../routerWin/ide/asyncAppWindow'),
+  ]);
+
+  const arg = (index: number): unknown => args[index];
+  const str = (index: number): string => (typeof args[index] === 'string' ? (args[index] as string) : '');
+
+  switch (action) {
+    case 'sessionCreate': {
+      // info SSH profile 密码自动填充：按 profileId 解析密钥库（对齐 Async IPC 层行为）
+      const payload = { ...(arg(0) as Record<string, unknown>) } as Record<string, unknown>;
+      const profileId = typeof payload.profileId === 'string' ? payload.profileId : '';
+      const authMode = typeof payload.sshAuthMode === 'string' ? payload.sshAuthMode : 'auto';
+      if (profileId && (!payload.sshAuthMode || authMode === 'auto' || authMode === 'password')) {
+        const password = secrets.getTerminalProfilePassword(profileId);
+        if (password) {
+          payload.passwordAutofill = password;
+        }
+      }
+      const session = sessionService.createTerminalSession(
+        payload as Parameters<typeof sessionService.createTerminalSession>[0],
+      );
+      return { ok: true, session };
+    }
+    case 'sessionWrite':
+      return { ok: sessionService.writeTerminalSession(str(0), str(1)) };
+    case 'sessionResize':
+      return {
+        ok: sessionService.resizeTerminalSession(str(0), Number(arg(1)) || 80, Number(arg(2)) || 24),
+      };
+    case 'sessionKill':
+      return { ok: sessionService.killTerminalSession(str(0)) };
+    case 'sessionList':
+      return { ok: true, sessions: sessionService.listTerminalSessions() };
+    case 'sessionSubscribe': {
+      const win = factory.getAsyncWindowById(callerWinId);
+      if (!win) {
+        return { ok: false, error: 'window-not-found' };
+      }
+      const slice = sessionService.subscribeToSession(str(0), win.webContents);
+      if (!slice) {
+        return { ok: false, error: 'session-not-found' };
+      }
+      return { ok: true, slice };
+    }
+    case 'sessionUnsubscribe': {
+      const win = factory.getAsyncWindowById(callerWinId);
+      if (win) {
+        sessionService.unsubscribeFromSession(str(0), win.webContents);
+      }
+      return { ok: true };
+    }
+    case 'sessionRename':
+      return { ok: sessionService.renameTerminalSession(str(0), str(1)) };
+    case 'getBuffer':
+      return { ok: true, slice: sessionService.getTerminalBuffer(str(0)) };
+    case 'listBuiltinProfiles':
+      return { ok: true, profiles: await builtinProfiles.listBuiltinTerminalProfiles() };
+    case 'profilePasswordState':
+      return { ok: true, hasPassword: secrets.hasTerminalProfilePassword(str(0)) };
+    case 'profilePasswordSet':
+      return { ok: secrets.setTerminalProfilePassword(str(0), str(1)) };
+    case 'profilePasswordClear':
+      return { ok: secrets.clearTerminalProfilePassword(str(0)) };
+    case 'profilePasswordCacheSet':
+      return { ok: secrets.setTerminalProfileRuntimePassword(str(0), str(1)) };
+    case 'settingsSync':
+      cachedTerminalSettings = arg(0) ?? null;
+      return { ok: true };
+    case 'getTerminalSettings':
+      return { ok: true, settings: cachedTerminalSettings };
+    case 'portCheck': {
+      const options = (arg(0) ?? {}) as { type?: string; host?: string; port?: number };
+      if (options.type === 'remote') {
+        return { ok: true, listening: false, error: 'remote-unchecked' };
+      }
+      const host = typeof options.host === 'string' && options.host ? options.host : '127.0.0.1';
+      const port = Number(options.port) || 0;
+      if (!port) {
+        return { ok: false, error: 'invalid-port' };
+      }
+      return { ok: true, ...(await checkLocalPort(host, port)) };
+    }
+    case 'sftpConnect':
+      return (await sftpService.openTerminalSftpConnection(
+        arg(0) as Parameters<typeof sftpService.openTerminalSftpConnection>[0],
+        arg(1) as { passwordOverride?: string | null },
+      )) as IdeTerminalRpcResp;
+    case 'sftpDisconnect':
+      return { ok: await sftpService.closeTerminalSftpConnection(str(0)) };
+    case 'sftpList':
+      return { ok: true, entries: await sftpService.listTerminalSftpDirectory(str(0), str(1)) };
+    case 'sftpStat':
+      return { ok: true, stat: await sftpService.statTerminalSftpPath(str(0), str(1)) };
+    case 'sftpRealPath':
+      return { ok: true, path: await sftpService.resolveTerminalSftpRealPath(str(0), str(1)) };
+    case 'sftpMkdir':
+      await sftpService.createTerminalSftpDirectory(str(0), str(1));
+      return { ok: true };
+    case 'sftpDelete':
+      await sftpService.deleteTerminalSftpPath(str(0), str(1), arg(2) === true);
+      return { ok: true };
+    case 'sftpRename':
+      await sftpService.renameTerminalSftpPath(str(0), str(1), str(2));
+      return { ok: true };
+    case 'sftpUploadFile':
+      await sftpService.uploadTerminalSftpFile(str(0), str(1), str(2));
+      return { ok: true };
+    case 'sftpUploadDirectory':
+      await sftpService.uploadTerminalSftpDirectory(str(0), str(1), str(2));
+      return { ok: true };
+    case 'sftpDownloadFile':
+      await sftpService.downloadTerminalSftpFile(str(0), str(1), str(2));
+      return { ok: true };
+    case 'sftpDownloadDirectory':
+      await sftpService.downloadTerminalSftpDirectory(str(0), str(1), str(2));
+      return { ok: true };
+    case 'sftpEditLocal':
+      return (await sftpService.startTerminalSftpEditSession(
+        str(0),
+        str(1),
+        typeof arg(2) === 'number' ? (arg(2) as number) : null,
+      )) as IdeTerminalRpcResp;
+    default:
+      return { ok: false, error: `unknown-terminal-action: ${action}` };
+  }
+}

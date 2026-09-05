@@ -1,0 +1,67 @@
+import type { LogicFuncProps } from '../../router';
+
+export type IdeBrowserRpcReq = {
+  /** 浏览器联动动作（requestOpenSettings/commandResult） */
+  action?: string;
+  /** 动作参数 */
+  args?: unknown[];
+  /** 调用方窗口身份（URL query asyncWinId） */
+  asyncWinId?: string;
+};
+
+export type IdeBrowserRpcResp = Record<string, unknown>;
+
+type Props = LogicFuncProps<IdeBrowserRpcReq, IdeBrowserRpcResp>;
+
+/** 打开设置页导航白名单（对齐 Async 校验语义） */
+const SETTINGS_NAV_WHITELIST = new Set([
+  'general',
+  'appearance',
+  'browser',
+  'terminal',
+  'mcp',
+  'plugins',
+  'about',
+]);
+
+/** /ide/browser/rpc 入口：独立浏览器窗口 → 宿主窗口的跨窗口联动 */
+export default async function (props: Props): Promise<IdeBrowserRpcResp> {
+  const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
+  const action = typeof body.action === 'string' ? body.action : '';
+  const callerWinId = typeof body.asyncWinId === 'string' ? body.asyncWinId : '';
+  const args = Array.isArray(body.args) ? body.args : [];
+  if (!action || !callerWinId) {
+    return { ok: false, error: 'invalid-params' };
+  }
+
+  // info 延迟加载控制中枢与窗口工厂，规避 main ↔ nodeServer 静态循环依赖
+  const [control, factory] = await Promise.all([
+    import('../../../aiRuntime/ide/browser/browserControl'),
+    import('../../../routerWin/ide/asyncAppWindow'),
+  ]);
+  const hostKey = factory.resolveAsyncWindowHostId(callerWinId) ?? callerWinId;
+
+  switch (action) {
+    case 'requestOpenSettings': {
+      // info 通知宿主窗口打开设置页（渲染层 subscribeOpenSettingsNav 消费）并前置宿主
+      const nav = typeof args[0] === 'string' ? args[0] : 'general';
+      if (!SETTINGS_NAV_WHITELIST.has(nav)) {
+        return { ok: false, error: 'invalid-nav' };
+      }
+      const sent = control.sendToHostWindow(hostKey, 'async-shell:openSettingsNav', nav);
+      const win = factory.getAsyncWindowById(hostKey);
+      if (win && !win.isDestroyed()) {
+        if (win.isMinimized()) {
+          win.restore();
+        }
+        win.show();
+        win.focus();
+      }
+      return { ok: sent };
+    }
+    case 'commandResult':
+      return { ok: control.resolveBrowserCommandResult(args[0] as Record<string, unknown>) };
+    default:
+      return { ok: false, error: `unknown-browser-action: ${action}` };
+  }
+}
