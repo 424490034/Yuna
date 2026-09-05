@@ -343,6 +343,15 @@ export const resolveAsyncWindowHostId = (asyncWinId: string): string | null => {
   return entry.hostAsyncWinId;
 };
 
+/** 广播消息到全部存活的 async 窗口（插件变更等跨窗口刷新） */
+export const broadcastToAsyncWindows = (channel: string, payload?: unknown): void => {
+  for (const entry of entriesByAsyncId.values()) {
+    if (!entry.win.isDestroyed()) {
+      entry.win.webContents.send(channel, payload);
+    }
+  }
+};
+
 /** 按宿主 + 种子查找存活的子窗口实例（供控制命令推送等跨窗口联动） */
 export const getAsyncChildWindow = (
   hostAsyncWinId: string,

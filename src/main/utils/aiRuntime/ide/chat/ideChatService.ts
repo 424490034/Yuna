@@ -42,6 +42,7 @@ import {
   readMemoryTopicFile,
 } from '../memory/memdir';
 import { lspService } from '../lsp/LspService';
+import { buildPluginRuntimeState } from '../plugins/PluginManagerService';
 import {
   getAsyncWindowById,
   resolveAsyncWindowHostId,
@@ -285,6 +286,39 @@ async function buildIdeSystemPrompt(
           index,
       );
     }
+  }
+  // info 插件贡献注入：启用插件的 skills 索引 + commands 清单（无启用插件时不注入）
+  try {
+    const runtime = await buildPluginRuntimeState();
+    const skillLines = runtime.skills
+      .map(
+        (s) =>
+          `- ${String(s.slug)}（来自插件 ${String(s.pluginSourceName)}）：` +
+          `${String(s.pluginSourceRelPath)}`,
+      );
+    const commandLines = runtime.commands
+      .map(
+        (c) =>
+          `- ${String(c.slash)}：${String(c.description || c.name)}`,
+      );
+    if (skillLines.length > 0) {
+      sections.push(
+        '【已启用插件的技能索引】\n' +
+          '技能正文位于插件根目录对应相对路径，需要时可读取该文件获取完整说明：\n' +
+          skillLines.join('\n'),
+      );
+    }
+    if (commandLines.length > 0) {
+      sections.push(
+        '【已启用插件的命令】\n' +
+          '用户消息以这些 slash 开头时，视为触发对应插件命令，请按命令语义执行：\n' +
+          commandLines.join('\n'),
+      );
+    }
+  } catch (err) {
+    aiLogger.warn(
+      `[ide-agent] 插件贡献注入失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
   return sections.join('\n\n');
 }

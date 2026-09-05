@@ -49,6 +49,8 @@ const IDE_CHAT_RPC_URL = '/ide/chat/rpc';
 const IDE_WORKSPACE_RPC_URL = '/ide/workspace/rpc';
 /** IDE Git RPC 路由 */
 const IDE_GIT_RPC_URL = '/ide/git/rpc';
+/** IDE 插件容器 RPC 路由 */
+const IDE_PLUGIN_RPC_URL = '/ide/plugin/rpc';
 /** IDE 内置 agent 流式事件推送通道（主进程 webContents.send） */
 const IDE_CHAT_EVENT_CHANNEL = 'ide-chat:event';
 
@@ -311,6 +313,35 @@ const invokeIdeGitRpc = async (
   return postNodeServer(IDE_GIT_RPC_URL, {
     action: channel,
     args: rpcArgs,
+    asyncWinId: readAsyncWinId(),
+  });
+};
+
+/** 平台环境下走真实插件 RPC 的通道集合（安装/启停/市场/运行态） */
+const IDE_PLUGIN_RPC_CHANNELS = new Set<string>([
+  'plugins:getState',
+  'plugins:getRuntimeState',
+  'plugins:addMarketplace',
+  'plugins:refreshMarketplace',
+  'plugins:removeMarketplace',
+  'plugins:install',
+  'plugins:setEnabled',
+  'plugins:uninstall',
+  'plugins:pickUserDirectory',
+  'plugins:setUserDirectory',
+]);
+
+/** IDE 插件 RPC（单 payload 对象语义：invoke(channel, payload) → body.payload） */
+const invokeIdePluginRpc = async (
+  channel: string,
+  rpcArgs: unknown[],
+): Promise<Record<string, unknown> | null> => {
+  if (!getPlatformElectron()) {
+    return null;
+  }
+  return postNodeServer(IDE_PLUGIN_RPC_URL, {
+    action: channel,
+    payload: (rpcArgs[0] ?? {}) as Record<string, unknown>,
     asyncWinId: readAsyncWinId(),
   });
 };
@@ -641,6 +672,16 @@ const invokeHandler = async (
   channel: string,
   ...args: unknown[]
 ): Promise<unknown> => {
+  // info IDE 插件容器：平台环境插件通道走真实 plugin RPC（单 payload 对象语义）
+  if (IDE_PLUGIN_RPC_CHANNELS.has(channel)) {
+    if (getPlatformElectron()) {
+      const pluginResult = await invokeIdePluginRpc(channel, args);
+      if (pluginResult) {
+        return pluginResult;
+      }
+      return { ok: false, error: 'ide-plugin-service-unreachable' };
+    }
+  }
   // info IDE 内置 agent：平台环境线程/对话通道走真实 agent RPC
   // info 平台环境服务不可达时显式失败（避免静默回落 mock 假成功误导用户）；
   // info 浏览器环境继续走 mock 单窗模拟

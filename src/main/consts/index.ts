@@ -294,6 +294,8 @@ export enum StoreStorageKey {
   IdeAsyncWorkspaceStore = 'IDE_ASYNC_WORKSPACE_STORE',
   // info IDE Async Token 用量事件（用量统计面板数据源）
   IdeAsyncUsageStore = 'IDE_ASYNC_USAGE_STORE',
+  // info IDE Async 插件容器（已安装/市场/自定义根目录）
+  IdeAsyncPluginStore = 'IDE_ASYNC_PLUGIN_STORE',
   // info Async 浏览器抓包 AI 分析记录（最近分析列表持久化）
   AsyncBrowserAnalysisStore = 'ASYNC_BROWSER_ANALYSIS_STORE',
   // info 软件基础配置
