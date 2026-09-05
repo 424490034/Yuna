@@ -1395,6 +1395,10 @@ export enum NodeIPCServerUrl {
   IdeGitRpc = '/ide/git/rpc',
   // info IDE 插件容器 RPC（安装/启停/市场/运行态）
   IdePluginRpc = '/ide/plugin/rpc',
+  // info IDE 自动更新 RPC（检查/下载/安装/状态）
+  IdeUpdateRpc = '/ide/update/rpc',
+  // info IDE 设置域扩展 RPC（模型发现/bot 工具/项目 agent 配置）
+  IdeSettingsActionsRpc = '/ide/settings-actions/rpc',
 }
 
 export enum RequestRequestEnum {

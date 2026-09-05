@@ -1,0 +1,243 @@
+/**
+ * settingsActionsRpc — IDE 设置域扩展 action（/ide/settings-actions/rpc）
+ *
+ * 承载非 get/set 的设置类通道：
+ * - discoverProviderModels：调用宿主 listModels 拉取 provider 模型列表
+ * - importBotSkillFolder：选目录并解析 SKILL.md
+ * - workspaceAgent get/set：项目级 agent 配置切片持久化（.async/agent.json）
+ * - resetAsyncDir：重置 IDE 数据目录（备份后清空）
+ */
+import { dialog } from 'electron';
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import type { LogicFuncProps } from '../../router';
+import { listModels } from '../../../aiHelper/ai/provider/listModels';
+import { readIdeWorkspaceRoot } from './workspaceRpc';
+
+export type IdeSettingsActionsReq = {
+  action?: string;
+  payload?: Record<string, unknown>;
+};
+
+export type IdeSettingsActionsResp = {
+  ok: boolean;
+  error?: string;
+  [key: string]: unknown;
+};
+
+type Props = LogicFuncProps<IdeSettingsActionsReq, IdeSettingsActionsResp>;
+
+/** 渲染层 UserLlmProvider 的宽松读取形状 */
+type ProviderPayload = {
+  id?: unknown;
+  displayName?: unknown;
+  paradigm?: unknown;
+  apiKey?: unknown;
+  baseURL?: unknown;
+};
+
+/** IDE paradigm → listModels ApiProtocol 映射 */
+function toApiProtocol(paradigm: unknown): 'openai-completions' | 'anthropic-messages' | 'google-gemini' {
+  const value = String(paradigm ?? '');
+  if (value === 'anthropic') {
+    return 'anthropic-messages';
+  }
+  if (value === 'gemini') {
+    return 'google-gemini';
+  }
+  return 'openai-completions';
+}
+
+/** 从目录解析 SKILL.md（name/description/slug/content） */
+async function parseSkillFromDir(
+  dirAbs: string,
+): Promise<{ ok: boolean; error?: string; skill?: Record<string, string> }> {
+  const skillMdPath = path.join(dirAbs, 'SKILL.md');
+  let raw: string;
+  try {
+    raw = await fs.readFile(skillMdPath, 'utf-8');
+  } catch {
+    return { ok: false, error: 'missing-skill-md' };
+  }
+  // info frontmatter 提取 name/description（--- 包围 key: value）
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
+  let name = '';
+  let description = '';
+  if (match) {
+    for (const line of match[1].split(/\r?\n/)) {
+      const idx = line.indexOf(':');
+      if (idx <= 0) continue;
+      const key = line.slice(0, idx).trim();
+      const value = line.slice(idx + 1).trim();
+      if (key === 'name' && !name) {
+        name = value;
+      } else if (key === 'description' && !description) {
+        description = value;
+      }
+    }
+  }
+  if (!name) {
+    return { ok: false, error: 'invalid-skill' };
+  }
+  const slug = path.basename(dirAbs).toLowerCase().replace(/[^a-z0-9-]/g, '-');
+  // info 正文剥离 frontmatter
+  const content = match ? raw.slice(raw.indexOf('---', 3) + 3).trim() : raw.trim();
+  return {
+    ok: true,
+    skill: {
+      name,
+      description,
+      slug: slug || name.toLowerCase(),
+      content: content || raw.trim(),
+    },
+  };
+}
+
+/** /ide/settings-actions/rpc 入口 */
+export default async function (props: Props): Promise<IdeSettingsActionsResp> {
+  const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
+  const action = typeof body.action === 'string' ? body.action : '';
+  const payload = (body.payload ?? {}) as Record<string, unknown>;
+
+  switch (action) {
+    // info 模型发现：调 provider /models 接口（无 baseURL 时用协议默认端点）
+    case 'settings:discoverProviderModels': {
+      const provider = (payload.provider ?? {}) as ProviderPayload;
+      const apiKey = typeof provider.apiKey === 'string' ? provider.apiKey.trim() : '';
+      const baseURL = typeof provider.baseURL === 'string' ? provider.baseURL.trim() : '';
+      try {
+        const items = await listModels({
+          apiProtocol: toApiProtocol(provider.paradigm),
+          ...(baseURL ? { baseUrl: baseURL } : {}),
+          ...(apiKey ? { apiKey } : {}),
+          vendorId: typeof provider.id === 'string' ? provider.id : 'ide-custom',
+        });
+        const models = items
+          .filter((m) => typeof m.id === 'string' && m.id.length > 0)
+          .map((m) => ({
+            id: m.id,
+            displayName: m.name ?? m.id,
+          }));
+        return { ok: true, models };
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
+    // info bot 连接测试：一期回显配置完整性校验（真实连通性依赖渠道运行时）
+    case 'settings:testBotConnection': {
+      const bot = (payload.bot ?? {}) as Record<string, unknown>;
+      const name = String(bot.name ?? '').trim();
+      if (!name) {
+        return { ok: false, message: 'bot 名称不能为空' };
+      }
+      const platform = String(bot.platform ?? '');
+      const feishu = (bot.feishu ?? {}) as Record<string, unknown>;
+      if (platform === 'feishu') {
+        const appId = String(feishu.appId ?? '').trim();
+        const appSecret = String(feishu.appSecret ?? '').trim();
+        if (!appId || !appSecret) {
+          return { ok: false, message: '飞书 appId/appSecret 未配置' };
+        }
+      }
+      return { ok: true, message: '配置校验通过（运行时连通性由渠道健康检查确认）' };
+    }
+
+    // info bot 技能导入：选择目录并解析 SKILL.md
+    case 'settings:importBotSkillFolder': {
+      const result = await dialog.showOpenDialog({
+        properties: ['openDirectory'],
+      });
+      if (result.canceled || result.filePaths.length === 0) {
+        return { ok: false, canceled: true };
+      }
+      const parsed = await parseSkillFromDir(result.filePaths[0]);
+      if (!parsed.ok) {
+        return { ok: false, error: parsed.error };
+      }
+      return { ok: true, skill: parsed.skill };
+    }
+
+    // info 项目级 agent 配置读取（.async/agent.json）
+    case 'workspaceAgent:get': {
+      const root = readIdeWorkspaceRoot();
+      if (!root) {
+        return { ok: true, slice: {} };
+      }
+      try {
+        const raw = await fs.readFile(path.join(root, '.async', 'agent.json'), 'utf-8');
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        return {
+          ok: true,
+          slice: {
+            rules: Array.isArray(parsed.rules) ? parsed.rules : [],
+            skills: Array.isArray(parsed.skills) ? parsed.skills : [],
+            subagents: Array.isArray(parsed.subagents) ? parsed.subagents : [],
+          },
+        };
+      } catch {
+        return { ok: true, slice: {} };
+      }
+    }
+
+    // info 项目级 agent 配置写入
+    case 'workspaceAgent:set': {
+      const root = readIdeWorkspaceRoot();
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const slice = (payload.slice ?? {}) as Record<string, unknown>;
+      const normalized = {
+        rules: Array.isArray(slice.rules) ? slice.rules : [],
+        skills: Array.isArray(slice.skills) ? slice.skills : [],
+        subagents: Array.isArray(slice.subagents) ? slice.subagents : [],
+      };
+      try {
+        const dir = path.join(root, '.async');
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(path.join(dir, 'agent.json'), JSON.stringify(normalized, null, 2), 'utf-8');
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
+    // info 重置 IDE 数据目录（备份 electron-store JSON 后清空键值；browser 分区提示用户手动清理）
+    case 'workspaceAgent:resetAsyncDir': {
+      const root = readIdeWorkspaceRoot();
+      const dataDir = root ? path.join(root, '.async') : null;
+      let backupPath: string | null = null;
+      try {
+        if (dataDir) {
+          const exists = await fs
+            .stat(dataDir)
+            .then(() => true)
+            .catch(() => false);
+          if (exists) {
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+            backupPath = `${dataDir}.backup-${stamp}`;
+            await fs.cp(dataDir, backupPath, { recursive: true });
+            await fs.rm(dataDir, { recursive: true, force: true });
+          }
+        }
+        // info electron-store 键值清空（IDE 域各 store 重置）
+        const { settingsStore } = await import('./settingsRpc');
+        const { StoreStorageKey } = await import('../../../../consts');
+        for (const key of Object.values(StoreStorageKey)) {
+          if (typeof key === 'string' && key.startsWith('IDE_ASYNC')) {
+            settingsStore.delete(key);
+          }
+        }
+        return { ok: true, backupPath };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
+    default:
+      return { ok: false, error: 'invalid-action' };
+  }
+}

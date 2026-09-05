@@ -329,6 +329,17 @@ function buildOpenAiResponse(caseId: string, step: MockStep, idx: number): Recor
   };
 }
 
+// info Mock LLM /models 模型发现（OpenAI 兼容 GET 端点；name 对齐宿主解析字段）
+function handleListModels(res: http.ServerResponse): void {
+  sendJson(res, 200, {
+    object: 'list',
+    data: [
+      { id: 'e2e-mock', name: 'E2E Mock Model', owned_by: 'e2e' },
+      { id: 'e2e-mock-mini', name: 'E2E Mock Mini', owned_by: 'e2e' },
+    ],
+  });
+}
+
 // info 处理 Mock LLM 请求（任意以 chat/completions 结尾的 POST 路径）
 async function handleChatCompletions(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   const raw = await readBody(req);
@@ -560,6 +571,12 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
     (pathOnly.endsWith('/chat/completions') || pathOnly.endsWith('/responses'))
   ) {
     await handleChatCompletions(req, res);
+    return;
+  }
+
+  // info Mock LLM：OpenAI 兼容模型发现端点
+  if (req.method === 'GET' && pathOnly.endsWith('/models')) {
+    handleListModels(res);
     return;
   }
 

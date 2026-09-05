@@ -1,0 +1,182 @@
+/**
+ * updateRpc — IDE 自动更新 RPC（/ide/update/rpc）
+ *
+ * 复用宿主 AppUpdater（electron-updater），把宿主状态形状 { status, info?, progress?, error? }
+ * 映射为 IDE 渲染层 AutoUpdateStatus 契约（ipcTypes.ts：{ state: ... }）。
+ * 状态变化经 broadcastToAsyncWindows 推送到全部 IDE 窗口（subscribeAutoUpdateStatus 消费）。
+ */
+import { app } from 'electron';
+import * as path from 'node:path';
+import type { LogicFuncProps } from '../../router';
+import { broadcastToAsyncWindows } from '../../../routerWin/ide/asyncAppWindow';
+import { getAppUpdater, type AppUpdater } from '../../../openclaw/updater';
+
+/** 渲染层 AutoUpdateStatus 契约（ipcTypes.ts 同构） */
+export type IdeAutoUpdateStatus =
+  | { state: 'idle' }
+  | { state: 'checking' }
+  | { state: 'available'; info: { version: string; releaseDate?: string; releaseNotes?: string } }
+  | { state: 'not-available' }
+  | { state: 'downloading'; progress: { percent: number; bytesPerSecond: number; total: number; transferred: number } }
+  | { state: 'downloaded'; platform: string; isSigned: boolean; downloadPath?: string }
+  | { state: 'error'; message: string };
+
+/** 宿主更新状态形状（AppUpdater.getStatus 宽松读取） */
+type HostUpdaterStatus = {
+  status?: string;
+  info?: Record<string, unknown>;
+  progress?: Record<string, unknown>;
+  error?: string;
+};
+
+/** 最近一次映射状态（去重推送） */
+let lastPushedState = '';
+
+/** 更新器实例（首个请求时创建；updater 依赖 app ready） */
+let updater: AppUpdater | null = null;
+
+/** 获取或创建更新器实例（未打包环境返回 null） */
+function ensureUpdater(): AppUpdater | null {
+  if (updater) {
+    return updater;
+  }
+  try {
+    updater = getAppUpdater() ?? null;
+  } catch {
+    updater = null;
+  }
+  return updater;
+}
+
+/** 宿主状态 → IDE 契约映射 */
+function mapStatus(host: HostUpdaterStatus): IdeAutoUpdateStatus {
+  const status = String(host.status ?? 'idle');
+  const info = (host.info ?? {}) as Record<string, unknown>;
+  const progress = (host.progress ?? {}) as Record<string, unknown>;
+  switch (status) {
+    case 'checking':
+      return { state: 'checking' };
+    case 'available':
+      return {
+        state: 'available',
+        info: {
+          version: String(info.version ?? ''),
+          ...(typeof info.releaseDate === 'string' ? { releaseDate: info.releaseDate } : {}),
+          ...(typeof info.releaseNotes === 'string' ? { releaseNotes: info.releaseNotes } : {}),
+        },
+      };
+    case 'downloading':
+      return {
+        state: 'downloading',
+        progress: {
+          percent: Number(progress.percent ?? 0),
+          bytesPerSecond: Number(progress.bytesPerSecond ?? 0),
+          total: Number(progress.total ?? 0),
+          transferred: Number(progress.transferred ?? 0),
+        },
+      };
+    case 'downloaded':
+      return {
+        state: 'downloaded',
+        platform: process.platform,
+        isSigned: true,
+        ...(typeof info.downloadPath === 'string' ? { downloadPath: info.downloadPath } : {}),
+      };
+    case 'error':
+      return { state: 'error', message: String(host.error ?? '更新失败') };
+    case 'not-available':
+      return { state: 'not-available' };
+    default:
+      return { state: 'idle' };
+  }
+}
+
+/** 读取当前映射状态（无更新器时返回 not-available） */
+function currentStatus(): IdeAutoUpdateStatus {
+  const instance = ensureUpdater();
+  if (!instance) {
+    return { state: 'not-available' };
+  }
+  return mapStatus(instance.getStatus() as HostUpdaterStatus);
+}
+
+/** 状态变化推送到全部 IDE 窗口（去重） */
+function pushStatusIfChanged(): void {
+  const status = currentStatus();
+  const key = JSON.stringify(status);
+  if (key === lastPushedState) {
+    return;
+  }
+  lastPushedState = key;
+  broadcastToAsyncWindows('async-shell:autoUpdateStatusChanged', status);
+}
+
+/** /ide/update/rpc 入口 */
+export default async function (
+  props: LogicFuncProps<{ action?: string }, IdeAutoUpdateStatus & { ok: boolean; error?: string }>,
+): Promise<{ ok: boolean; error?: string } & Record<string, unknown>> {
+  const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
+  const action = typeof body.action === 'string' ? body.action : '';
+  const instance = ensureUpdater();
+
+  switch (action) {
+    // info 面板初始状态查询
+    case 'auto-update:get-status': {
+      const status = currentStatus();
+      return { ok: true, ...status } as { ok: true } & IdeAutoUpdateStatus;
+    }
+    // info 检查更新（dev 模式 AppUpdater 会报 skipped，映射为 error 态）
+    case 'auto-update:check': {
+      if (!instance) {
+        return { ok: true, state: 'not-available' } as { ok: true; state: 'not-available' };
+      }
+      try {
+        await instance.checkForUpdates();
+      } catch {
+        /* 状态已由 AppUpdater 事件侧更新，此处静默 */
+      }
+      pushStatusIfChanged();
+      const status = currentStatus();
+      return { ok: true, ...status } as { ok: true } & IdeAutoUpdateStatus;
+    }
+    // info 下载更新
+    case 'auto-update:download': {
+      if (!instance) {
+        return { ok: false, error: 'updater-unavailable' };
+      }
+      try {
+        await instance.downloadUpdate();
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+    // info 退出并安装
+    case 'auto-update:install': {
+      if (!instance) {
+        return { ok: false, error: 'updater-unavailable' };
+      }
+      instance.quitAndInstall();
+      return { ok: true };
+    }
+    // info 打开下载目录（downloaded 状态附带 downloadPath；缺省回落 userData）
+    case 'auto-update:open-folder': {
+      const status = currentStatus();
+      const downloadPath =
+        status.state === 'downloaded' && status.downloadPath
+          ? status.downloadPath
+          : app.getPath('userData');
+      // info 动态 import 避免顶层依赖 shell 模块
+      const { shell } = await import('electron');
+      const err = await shell.openPath(path.dirname(downloadPath));
+      return err ? { ok: false, error: err } : { ok: true };
+    }
+    default:
+      return { ok: false, error: 'invalid-action' };
+  }
+}
+
+/** 轮询宿主状态差异（订阅式推送的兜底；由 router 注册侧按需调用） */
+export function pollAutoUpdateStatusChange(): void {
+  pushStatusIfChanged();
+}

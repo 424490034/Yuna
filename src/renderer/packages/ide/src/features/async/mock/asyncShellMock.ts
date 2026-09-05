@@ -51,6 +51,10 @@ const IDE_WORKSPACE_RPC_URL = '/ide/workspace/rpc';
 const IDE_GIT_RPC_URL = '/ide/git/rpc';
 /** IDE 插件容器 RPC 路由 */
 const IDE_PLUGIN_RPC_URL = '/ide/plugin/rpc';
+/** IDE 自动更新 RPC 路由 */
+const IDE_UPDATE_RPC_URL = '/ide/update/rpc';
+/** IDE 设置域扩展 RPC 路由 */
+const IDE_SETTINGS_ACTIONS_RPC_URL = '/ide/settings-actions/rpc';
 /** IDE 内置 agent 流式事件推送通道（主进程 webContents.send） */
 const IDE_CHAT_EVENT_CHANNEL = 'ide-chat:event';
 
@@ -355,6 +359,53 @@ const invokeIdePluginRpc = async (
     return null;
   }
   return postNodeServer(IDE_PLUGIN_RPC_URL, {
+    action: channel,
+    payload: (rpcArgs[0] ?? {}) as Record<string, unknown>,
+    asyncWinId: readAsyncWinId(),
+  });
+};
+
+/** 平台环境下走真实更新 RPC 的通道集合（检查/下载/安装/状态） */
+const IDE_UPDATE_RPC_CHANNELS = new Set<string>([
+  'auto-update:check',
+  'auto-update:get-status',
+  'auto-update:download',
+  'auto-update:install',
+  'auto-update:open-folder',
+]);
+
+/** IDE 更新 RPC（无参语义：invoke(channel) → body.action） */
+const invokeIdeUpdateRpc = async (
+  channel: string,
+): Promise<Record<string, unknown> | null> => {
+  if (!getPlatformElectron()) {
+    return null;
+  }
+  return postNodeServer(IDE_UPDATE_RPC_URL, {
+    action: channel,
+    asyncWinId: readAsyncWinId(),
+  });
+};
+
+/** 平台环境下走真实设置域扩展 RPC 的通道集合（模型发现/bot 工具/项目 agent 配置） */
+const IDE_SETTINGS_ACTIONS_RPC_CHANNELS = new Set<string>([
+  'settings:discoverProviderModels',
+  'settings:testBotConnection',
+  'settings:importBotSkillFolder',
+  'workspaceAgent:get',
+  'workspaceAgent:set',
+  'workspaceAgent:resetAsyncDir',
+]);
+
+/** IDE 设置域扩展 RPC（单 payload 对象语义） */
+const invokeIdeSettingsActionsRpc = async (
+  channel: string,
+  rpcArgs: unknown[],
+): Promise<Record<string, unknown> | null> => {
+  if (!getPlatformElectron()) {
+    return null;
+  }
+  return postNodeServer(IDE_SETTINGS_ACTIONS_RPC_URL, {
     action: channel,
     payload: (rpcArgs[0] ?? {}) as Record<string, unknown>,
     asyncWinId: readAsyncWinId(),
@@ -695,6 +746,26 @@ const invokeHandler = async (
         return pluginResult;
       }
       return { ok: false, error: 'ide-plugin-service-unreachable' };
+    }
+  }
+  // info IDE 自动更新：平台环境更新通道走真实 update RPC
+  if (IDE_UPDATE_RPC_CHANNELS.has(channel)) {
+    if (getPlatformElectron()) {
+      const updateResult = await invokeIdeUpdateRpc(channel);
+      if (updateResult) {
+        return updateResult;
+      }
+      return { ok: false, error: 'ide-update-service-unreachable' };
+    }
+  }
+  // info IDE 设置域扩展：模型发现/bot 工具/项目 agent 配置走真实 RPC
+  if (IDE_SETTINGS_ACTIONS_RPC_CHANNELS.has(channel)) {
+    if (getPlatformElectron()) {
+      const actionsResult = await invokeIdeSettingsActionsRpc(channel, args);
+      if (actionsResult) {
+        return actionsResult;
+      }
+      return { ok: false, error: 'ide-settings-actions-service-unreachable' };
     }
   }
   // info IDE 内置 agent：平台环境线程/对话通道走真实 agent RPC
@@ -1738,7 +1809,10 @@ export const createAsyncShellMock = () => ({
       ),
     ),
   subscribeTrayCommand: noopUnsubscribe,
-  subscribeAutoUpdateStatus: noopUnsubscribe,
+  subscribeAutoUpdateStatus: (callback: (status: unknown) => void) =>
+    subscribePlatformChannel('async-shell:autoUpdateStatusChanged', (status) =>
+      callback(status),
+    ),
 });
 
 /** 安装 mock：仅当 window.asyncShell 不存在时注入（Electron preload 优先） */
