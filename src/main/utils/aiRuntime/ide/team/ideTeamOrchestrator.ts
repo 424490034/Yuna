@@ -20,6 +20,7 @@ import {
   pushIdeChatEvent,
   buildIdeToolSet,
 } from '../chat/ideChatService';
+import { ensureFreshIdeProviderToken } from '../chat/providerTokenRefreshService';
 import {
   canTransitionPhase,
   computeReadyTasks,
@@ -299,6 +300,8 @@ async function runExpertCompletion(
   system: string,
   prompt: string,
 ): Promise<string | null> {
+  // info OAuth 凭证临期时先刷新（失败不阻断，沿用旧 token）
+  await ensureFreshIdeProviderToken(resolveExpertModelId(ctx, expert));
   const resolution = resolveIdeModelRuntimeConfig(resolveExpertModelId(ctx, expert));
   if (!resolution.ok) {
     aiLogger.warn(`[ide-team] 专家「${expert.name}」模型解析失败: ${resolution.error}`);
@@ -346,6 +349,8 @@ async function runExpertTask(
   task.status = 'in_progress';
   persistRecord(ctx.record);
 
+  // info OAuth 凭证临期时先刷新（失败不阻断，沿用旧 token）
+  await ensureFreshIdeProviderToken(resolveExpertModelId(ctx, expert));
   const resolution = resolveIdeModelRuntimeConfig(resolveExpertModelId(ctx, expert));
   if (!resolution.ok) {
     task.status = 'failed';

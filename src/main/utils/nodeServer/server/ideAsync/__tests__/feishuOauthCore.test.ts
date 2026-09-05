@@ -12,11 +12,11 @@ import {
   startFeishuLocalServer,
 } from '../feishuOauthCore';
 
-/** 本地 GET 便捷封装（测试回调 server 用） */
+/** 本地 GET 便捷封装（测试回调 server 用；agent:false 防 keep-alive 阻塞 worker 退出） */
 function httpGet(url: string): Promise<{ status: number }> {
   return new Promise((resolve, reject) => {
     http
-      .get(url, (res) => {
+      .get(url, { agent: false }, (res) => {
         res.resume();
         resolve({ status: res.statusCode ?? 0 });
       })

@@ -122,6 +122,7 @@ function buildCodexAuth(credentials: {
     idToken: '',
     accessToken: credentials.access,
     refreshToken: credentials.refresh,
+    expiresAt: credentials.expires,
     lastRefreshAt: Date.now(),
     accountId: credentials.accountId || info.accountId,
     planType: info.planType,

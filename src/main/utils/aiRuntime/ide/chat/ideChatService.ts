@@ -47,6 +47,7 @@ import {
   buildPendingPatchesForThread,
   registerSnapshotBeforeWrite,
 } from './agentSnapshotService';
+import { ensureFreshIdeProviderToken } from './providerTokenRefreshService';
 import {
   getAsyncWindowById,
   resolveAsyncWindowHostId,
@@ -708,6 +709,9 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
   const { asyncWinId, threadId, modelId, streamNonce, history, onFinish, onSettled } =
     options;
   const workspaceRoot = options.workspaceRoot;
+
+  // info OAuth 凭证临期时先刷新（失败不阻断轮次，沿用旧 token）
+  await ensureFreshIdeProviderToken(modelId);
 
   // info 模型解析失败直接回错误事件（渲染层展示错误行；轮次未开始，不触发会话快照）
   const resolution = resolveIdeModelRuntimeConfig(modelId);

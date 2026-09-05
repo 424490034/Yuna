@@ -36,6 +36,8 @@ export type CodexAuthRecord = {
 	apiKey?: string;
 	/** Epoch ms of the last successful refresh. */
 	lastRefreshAt: number;
+	/** Epoch ms of accessToken expiry; refresh kicks in 5 min before this. */
+	expiresAt?: number;
 	/** chatgpt_account_id claim from the id_token, if present. */
 	accountId?: string;
 	/** chatgpt_plan_type claim from the id_token, if present. */
