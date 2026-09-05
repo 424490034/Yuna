@@ -52,14 +52,12 @@ export function useEditCommands(params: UseEditCommandsParams): UseEditCommandsR
 
 	const readClipboardText = useCallback(async () => {
 		if (shell) {
-			const r = (await shell.invoke('clipboard:readText')) as { ok?: boolean; error?: string; text?: string };
-			if (!r?.ok) {
-				throw new Error(r?.error ?? t('explorer.errClipboard'));
-			}
-			return String(r.text ?? '');
+			// info shell 契约返回纯文本字符串（空串表示读取失败/剪贴板为空）
+			const text = (await shell.invoke('clipboard:readText')) as unknown;
+			return typeof text === 'string' ? text : '';
 		}
 		return navigator.clipboard.readText();
-	}, [shell, t]);
+	}, [shell]);
 
 	const runMonacoEditCommand = useCallback(
 		async (kind: EditActionKind) => {

@@ -121,8 +121,8 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
     }
     case 'sessionRename':
       return { ok: sessionService.renameTerminalSession(str(0), str(1)) };
-    case 'getBuffer':
-      return { ok: true, slice: sessionService.getTerminalBuffer(str(0)) };
+    case 'sessionClearPrompt':
+      return { ok: sessionService.clearTerminalAuthPrompt(str(0)) };
     case 'listBuiltinProfiles':
       return { ok: true, profiles: await builtinProfiles.listBuiltinTerminalProfiles() };
     case 'profilePasswordState':

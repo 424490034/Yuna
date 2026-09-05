@@ -107,11 +107,11 @@ export type AgentRightSidebarProps = {
 	agentSession: AgentSessionState | null;
 	currentThreadId: string | null;
 	onSelectAgentSession: (agentId: string | null) => void;
-	onSendAgentInput: (agentId: string, message: string, interrupt: boolean) => Promise<void>;
+	onSendAgentInput: (agentId: string, message: string, interrupt: boolean) => Promise<boolean>;
 	onSubmitAgentUserInput: (requestId: string, answers: Record<string, string>) => Promise<void>;
-	onWaitAgent: (agentId: string) => Promise<void>;
-	onResumeAgent: (agentId: string) => Promise<void>;
-	onCloseAgent: (agentId: string) => Promise<void>;
+	onWaitAgent: (agentId: string) => Promise<boolean>;
+	onResumeAgent: (agentId: string) => Promise<boolean>;
+	onCloseAgent: (agentId: string) => Promise<boolean>;
 	onOpenAgentTranscript: (absPath: string) => void;
 };
 
@@ -1255,6 +1255,11 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 	revertedChangeKeys,
 	agentSession,
 	currentThreadId,
+	onSendAgentInput,
+	onWaitAgent,
+	onResumeAgent,
+	onCloseAgent,
+	onOpenAgentTranscript,
 }: AgentRightSidebarProps) {
 	const { t } = useAppShellChromeCore();
 
@@ -1323,6 +1328,11 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 				onOpenAgentFile={onOpenTeamAgentFile}
 				revertedPaths={revertedPaths}
 				revertedChangeKeys={revertedChangeKeys}
+				onSendAgentInput={onSendAgentInput}
+				onWaitAgent={onWaitAgent}
+				onResumeAgent={onResumeAgent}
+				onCloseAgent={onCloseAgent}
+				onOpenAgentTranscript={onOpenAgentTranscript}
 			/>
 		);
 	} else if (view === 'team') {

@@ -34,14 +34,14 @@ export type UseAgentSessionActionsParams = {
 
 export type UseAgentSessionActionsResult = {
 	onSelectAgentSession: (agentId: string | null) => void;
-	onSendAgentInput: (agentId: string, message: string, interrupt: boolean) => Promise<void>;
+	onSendAgentInput: (agentId: string, message: string, interrupt: boolean) => Promise<boolean>;
 	onSubmitAgentUserInput: (
 		requestId: string,
 		answers: Record<string, string>
 	) => Promise<void>;
-	onWaitAgent: (agentId: string) => Promise<void>;
-	onResumeAgent: (agentId: string) => Promise<void>;
-	onCloseAgent: (agentId: string) => Promise<void>;
+	onWaitAgent: (agentId: string) => Promise<boolean>;
+	onResumeAgent: (agentId: string) => Promise<boolean>;
+	onCloseAgent: (agentId: string) => Promise<boolean>;
 	onOpenAgentTranscript: (absPath: string) => void;
 	onSubAgentToastClick: (threadId: string, agentId: string) => Promise<void>;
 };
@@ -114,7 +114,7 @@ export function useAgentSessionActions(
 	const onSendAgentInput = useCallback(
 		async (agentId: string, message: string, interrupt: boolean) => {
 			if (!currentId || !shell) {
-				return;
+				return false;
 			}
 			const result = (await shell.invoke('agent:sendInput', {
 				threadId: currentId,
@@ -124,10 +124,11 @@ export function useAgentSessionActions(
 			})) as { ok?: boolean; error?: string };
 			if (!result?.ok) {
 				showTransientToast(false, result?.error || t('app.chatSendFailed'));
-				return;
+				return false;
 			}
 			setSelectedAgent(currentId, agentId);
 			showTransientToast(true, t('agent.session.sentToast'));
+			return true;
 		},
 		[currentId, shell, showTransientToast, t, setSelectedAgent]
 	);
@@ -153,7 +154,7 @@ export function useAgentSessionActions(
 	const onWaitAgent = useCallback(
 		async (agentId: string) => {
 			if (!currentId || !shell) {
-				return;
+				return false;
 			}
 			const result = (await shell.invoke('agent:wait', {
 				threadId: currentId,
@@ -166,7 +167,7 @@ export function useAgentSessionActions(
 			};
 			if (!result?.ok) {
 				showTransientToast(false, t('agent.session.waitFailed'));
-				return;
+				return false;
 			}
 			const status = result.statuses?.[agentId]?.status ?? 'running';
 			showTransientToast(
@@ -175,6 +176,7 @@ export function useAgentSessionActions(
 					? t('agent.session.waitTimedOut')
 					: t('agent.session.waitDone', { status })
 			);
+			return true;
 		},
 		[currentId, shell, showTransientToast, t]
 	);
@@ -182,7 +184,7 @@ export function useAgentSessionActions(
 	const onResumeAgent = useCallback(
 		async (agentId: string) => {
 			if (!currentId || !shell) {
-				return;
+				return false;
 			}
 			const result = (await shell.invoke('agent:resume', {
 				threadId: currentId,
@@ -190,9 +192,10 @@ export function useAgentSessionActions(
 			})) as { ok?: boolean; error?: string };
 			if (!result?.ok) {
 				showTransientToast(false, result?.error || t('agent.session.resumeFailed'));
-				return;
+				return false;
 			}
 			showTransientToast(true, t('agent.session.resumeDone'));
+			return true;
 		},
 		[currentId, shell, showTransientToast, t]
 	);
@@ -200,7 +203,7 @@ export function useAgentSessionActions(
 	const onCloseAgent = useCallback(
 		async (agentId: string) => {
 			if (!currentId || !shell) {
-				return;
+				return false;
 			}
 			const result = (await shell.invoke('agent:close', {
 				threadId: currentId,
@@ -208,9 +211,10 @@ export function useAgentSessionActions(
 			})) as { ok?: boolean; error?: string };
 			if (!result?.ok) {
 				showTransientToast(false, result?.error || t('agent.session.closeFailed'));
-				return;
+				return false;
 			}
 			showTransientToast(true, t('agent.session.closeDone'));
+			return true;
 		},
 		[currentId, shell, showTransientToast, t]
 	);

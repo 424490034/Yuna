@@ -1,4 +1,4 @@
-﻿/* structure tokens (independent of light/dark mode) */
+/* structure tokens (independent of light/dark mode) */
 :root {
 	--void-ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
 	--void-ease-spring: cubic-bezier(0.34, 1.2, 0.64, 1);
@@ -25718,6 +25718,97 @@ select.ref-settings-native-select:focus {
 	min-width: 0;
 	overflow: auto;
 	overflow-x: hidden;
+}
+
+/* 会话头动作行（等待/恢复/关闭/transcript） */
+.ref-agent-session-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+	margin-top: 10px;
+}
+
+.ref-agent-session-action-btn {
+	padding: 4px 10px;
+	border: 1px solid color-mix(in srgb, var(--void-border) 82%, transparent);
+	border-radius: 6px;
+	background: color-mix(in srgb, var(--void-bg-2) 82%, transparent);
+	color: var(--void-fg-1);
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.ref-agent-session-action-btn:hover:not(:disabled) {
+	color: var(--void-fg-0);
+	border-color: color-mix(in srgb, var(--void-fg-2) 60%, transparent);
+}
+
+.ref-agent-session-action-btn:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+
+/* 会话底部后续消息输入行 */
+.ref-agent-session-input-row {
+	display: grid;
+	gap: 6px;
+	padding: 10px 16px 14px;
+	border-top: 1px solid color-mix(in srgb, var(--void-border) 82%, transparent);
+	background: color-mix(in srgb, var(--void-bg-2) 88%, transparent);
+}
+
+.ref-agent-session-input-textarea {
+	width: 100%;
+	resize: vertical;
+	min-height: 44px;
+	padding: 8px 10px;
+	border: 1px solid color-mix(in srgb, var(--void-border) 82%, transparent);
+	border-radius: 8px;
+	background: color-mix(in srgb, var(--void-bg-1) 92%, transparent);
+	color: var(--void-fg-0);
+	font-size: 12.5px;
+	line-height: 1.5;
+}
+
+.ref-agent-session-input-textarea:focus {
+	outline: none;
+	border-color: color-mix(in srgb, var(--void-fg-2) 55%, transparent);
+}
+
+.ref-agent-session-input-tools {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+}
+
+.ref-agent-session-input-interrupt {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 12px;
+	color: var(--void-fg-2);
+	cursor: pointer;
+}
+
+.ref-agent-session-send-btn {
+	padding: 5px 14px;
+	border: 1px solid transparent;
+	border-radius: 6px;
+	background: color-mix(in srgb, var(--void-fg-0) 14%, transparent);
+	color: var(--void-fg-0);
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.ref-agent-session-send-btn:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--void-fg-0) 20%, transparent);
+}
+
+.ref-agent-session-send-btn:disabled {
+	opacity: 0.45;
+	cursor: default;
 }
 
 .ref-agent-session-reply-stream {

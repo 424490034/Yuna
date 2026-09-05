@@ -3139,21 +3139,6 @@ const AgentRightSidebarBrowserPanel = memo(function AgentRightSidebarBrowserPane
 		);
 	}, []);
 
-	const showGoogleLoginExternalNotice = useCallback(
-		(payload: { url?: string; error?: string | null }) => {
-			const error = String(payload.error ?? '').trim();
-			if (error) {
-				setGoogleLoginNotice({ kind: 'error', message: error });
-				return;
-			}
-			const url = String(payload.url ?? '').trim();
-			if (url) {
-				setGoogleLoginNotice({ kind: 'info', url });
-			}
-		},
-		[]
-	);
-
 	const redirectGoogleLoginToSystemBrowser = useCallback(
 		async (rawUrl: string): Promise<boolean> => {
 			const url = normalizeBrowserTarget(String(rawUrl ?? '').trim());
@@ -3269,22 +3254,6 @@ const AgentRightSidebarBrowserPanel = memo(function AgentRightSidebarBrowserPane
 			unsubscribe?.();
 		};
 	}, [shell, openInNewTab]);
-
-	useEffect(() => {
-		const subscribe = shell?.subscribeGoogleLoginExternal;
-		if (!subscribe) {
-			return;
-		}
-		const unsubscribe = subscribe((payload) => {
-			showGoogleLoginExternalNotice({
-				url: String(payload?.url ?? ''),
-				error: payload?.error ?? null,
-			});
-		});
-		return () => {
-			unsubscribe?.();
-		};
-	}, [shell, showGoogleLoginExternalNotice]);
 
 	const addNewTab = useCallback(() => {
 		const tab = createBrowserTab();

@@ -8,7 +8,8 @@ export type AsyncWindowManageAction =
   | 'minimize'
   | 'toggleMaximize'
   | 'getState'
-  | 'surfaceStatus';
+  | 'surfaceStatus'
+  | 'quit';
 
 export type AsyncWindowManageReq = {
   /** 管理动作 */
@@ -41,6 +42,12 @@ export default async function (props: Props): Promise<AsyncWindowManageResp> {
   const callerWinId = typeof body.asyncWinId === 'string' ? body.asyncWinId : '';
   if (!action || !callerWinId) {
     return { ok: false, error: 'invalid-params' };
+  }
+  // info 退出宿主应用不依赖调用方窗口注册，先行处理
+  if (action === 'quit') {
+    const { app } = await import('electron');
+    app.quit();
+    return { ok: true };
   }
   // info 延迟加载窗口工厂，规避与 main.ts 的静态循环依赖
   const factory = await import('../../../routerWin/ide/asyncAppWindow');

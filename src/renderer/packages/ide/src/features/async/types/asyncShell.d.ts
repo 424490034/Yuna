@@ -34,14 +34,11 @@ export interface AsyncShellAPI {
   /** 布局窗口尺寸 / 折叠状态变更通知（fixed 元素场景） */
   subscribeLayout?(callback: () => void): () => void;
   subscribeThemeMode?(callback: (payload: unknown) => void): () => void;
-  /** 工作区文件树变更通知（用于刷新文件列表） */
-  subscribeWorkspaceFsTouched?(callback: () => void): () => void;
   /** 工作区文件索引就绪通知（带规范化 workspace root） */
   subscribeWorkspaceFileIndexReady?(callback: (workspaceRootNorm: string) => void): () => void;
   /** 插件运行时状态变更通知 */
   subscribePluginsChanged?(callback: () => void): () => void;
   subscribeBrowserNewWindow?(callback: (payload: { url: string; disposition?: string }) => void): () => void;
-  subscribeGoogleLoginExternal?(callback: (payload: { url: string; error?: string | null }) => void): () => void;
   /** 浏览器控制事件推送 */
   subscribeBrowserControl?(callback: (payload: unknown) => void): () => void;
   /** 终端会话数据推送 */

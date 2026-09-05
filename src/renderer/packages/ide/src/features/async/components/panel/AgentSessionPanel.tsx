@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentLifecycleStatus, AgentSessionSnapshotAgent } from '../../types/agentSessionTypes';
 import type { TFunction } from '../../i18n';
 import { ChatMarkdown } from './ChatMarkdown';
@@ -22,6 +22,16 @@ type Props = {
 	) => void;
 	revertedPaths?: ReadonlySet<string>;
 	revertedChangeKeys?: ReadonlySet<string>;
+	/** 发送后续消息（运行中排队；返回是否成功，失败时保留输入） */
+	onSendAgentInput?: (agentId: string, message: string, interrupt: boolean) => Promise<boolean>;
+	/** 等待运行结束（超时/完成由 toast 反馈） */
+	onWaitAgent?: (agentId: string) => Promise<boolean>;
+	/** 恢复终态会话 */
+	onResumeAgent?: (agentId: string) => Promise<boolean>;
+	/** 关闭运行中会话 */
+	onCloseAgent?: (agentId: string) => Promise<boolean>;
+	/** 打开 transcript 文件（仅 transcriptPath 存在时渲染入口） */
+	onOpenAgentTranscript?: (absPath: string) => void;
 };
 
 function statusLabel(t: TFunction, status: AgentLifecycleStatus): string {
@@ -131,6 +141,11 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 	onOpenAgentFile,
 	revertedPaths,
 	revertedChangeKeys,
+	onSendAgentInput,
+	onWaitAgent,
+	onResumeAgent,
+	onCloseAgent,
+	onOpenAgentTranscript,
 }: Props) {
 	const selectedAgent = latestAgent(session);
 	const assistantMessages = useMemo(() => {
@@ -214,6 +229,72 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 		shouldStickToBottomRef.current = distanceFromBottom <= 24;
 	};
 
+	// info 会话交互动作的进行中标记（同一时刻仅允许一个动作）
+	const [busyAction, setBusyAction] = useState<'' | 'send' | 'wait' | 'resume' | 'close'>('');
+	const [draftText, setDraftText] = useState('');
+	const [interrupt, setInterrupt] = useState(false);
+	const canInteract = Boolean(selectedAgent && threadId);
+
+	/** 发送后续消息（成功后清空输入；失败由 hook toast 反馈并保留文本） */
+	const handleSend = async (): Promise<void> => {
+		if (!onSendAgentInput || !selectedAgent || busyAction) {
+			return;
+		}
+		const text = draftText.trim();
+		if (!text) {
+			return;
+		}
+		setBusyAction('send');
+		try {
+			const ok = await onSendAgentInput(selectedAgent.id, text, interrupt);
+			if (ok) {
+				setDraftText('');
+				setInterrupt(false);
+			}
+		} finally {
+			setBusyAction('');
+		}
+	};
+
+	/** 等待运行结束 */
+	const handleWait = async (): Promise<void> => {
+		if (!onWaitAgent || !selectedAgent || busyAction) {
+			return;
+		}
+		setBusyAction('wait');
+		try {
+			await onWaitAgent(selectedAgent.id);
+		} finally {
+			setBusyAction('');
+		}
+	};
+
+	/** 恢复终态会话 */
+	const handleResume = async (): Promise<void> => {
+		if (!onResumeAgent || !selectedAgent || busyAction) {
+			return;
+		}
+		setBusyAction('resume');
+		try {
+			await onResumeAgent(selectedAgent.id);
+		} finally {
+			setBusyAction('');
+		}
+	};
+
+	/** 关闭运行中会话 */
+	const handleCloseAgent = async (): Promise<void> => {
+		if (!onCloseAgent || !selectedAgent || busyAction) {
+			return;
+		}
+		setBusyAction('close');
+		try {
+			await onCloseAgent(selectedAgent.id);
+		} finally {
+			setBusyAction('');
+		}
+	};
+
 	return (
 		<div className="ref-agent-session-shell ref-agent-session-shell--single">
 			<button
@@ -242,6 +323,49 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 								{statusLabel(t, selectedAgent.status)}
 							</span>
 						</div>
+						{canInteract ? (
+							<div className="ref-agent-session-actions">
+								{onOpenAgentTranscript && selectedAgent.transcriptPath ? (
+									<button
+										type="button"
+										className="ref-agent-session-action-btn"
+										onClick={() => onOpenAgentTranscript(String(selectedAgent.transcriptPath))}
+									>
+										{t('agent.session.openTranscript')}
+									</button>
+								) : null}
+								{onWaitAgent && isWorking ? (
+									<button
+										type="button"
+										className="ref-agent-session-action-btn"
+										disabled={busyAction !== ''}
+										onClick={() => void handleWait()}
+									>
+										{t('agent.session.wait')}
+									</button>
+								) : null}
+								{onResumeAgent && !isWorking ? (
+									<button
+										type="button"
+										className="ref-agent-session-action-btn"
+										disabled={busyAction !== ''}
+										onClick={() => void handleResume()}
+									>
+										{t('agent.session.resume')}
+									</button>
+								) : null}
+								{onCloseAgent && isWorking ? (
+									<button
+										type="button"
+										className="ref-agent-session-action-btn"
+										disabled={busyAction !== ''}
+										onClick={() => void handleCloseAgent()}
+									>
+										{t('agent.session.close')}
+									</button>
+								) : null}
+							</div>
+						) : null}
 					</header>
 					<div
 						className="ref-agent-session-single-body"
@@ -291,6 +415,41 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 							) : null}
 						</div>
 					</div>
+					{onSendAgentInput && canInteract ? (
+						<div className="ref-agent-session-input-row">
+							<textarea
+								className="ref-agent-session-input-textarea"
+								value={draftText}
+								placeholder={t('agent.session.messagePlaceholder')}
+								rows={2}
+								onChange={(e) => setDraftText(e.target.value)}
+								onKeyDown={(e) => {
+									if (e.key === 'Enter' && !e.shiftKey) {
+										e.preventDefault();
+										void handleSend();
+									}
+								}}
+							/>
+							<div className="ref-agent-session-input-tools">
+								<label className="ref-agent-session-input-interrupt">
+									<input
+										type="checkbox"
+										checked={interrupt}
+										onChange={(e) => setInterrupt(e.target.checked)}
+									/>
+									<span>{t('agent.session.interrupt')}</span>
+								</label>
+								<button
+									type="button"
+									className="ref-agent-session-send-btn"
+									disabled={!draftText.trim() || busyAction !== ''}
+									onClick={() => void handleSend()}
+								>
+									{t('common.send')}
+								</button>
+							</div>
+						</div>
+					) : null}
 				</section>
 			)}
 		</div>

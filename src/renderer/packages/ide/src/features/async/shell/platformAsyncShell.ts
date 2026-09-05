@@ -142,7 +142,22 @@ export const createPlatformAsyncShell = (): AsyncShellAPI => {
     }
   };
 
-  return { ...mockShell, invoke };
+  return {
+    ...mockShell,
+    invoke,
+    // info 桥接 preload webUtils.getPathForFile 真实路径能力（拖拽附件直引快路径）；失败回落 null 走 base64
+    getPathForFile: (file: File): string | null => {
+      const electron = getPlatformElectron() as unknown as {
+        utils?: { onQueryFilePath?: (f: File) => string };
+      } | null;
+      try {
+        const path = electron?.utils?.onQueryFilePath?.(file);
+        return typeof path === 'string' && path.length > 0 ? path : null;
+      } catch {
+        return null;
+      }
+    },
+  } as unknown as AsyncShellAPI;
 };
 
 /** 安装平台真壳：Electron 环境注入真壳桥，纯浏览器环境回落 mock */

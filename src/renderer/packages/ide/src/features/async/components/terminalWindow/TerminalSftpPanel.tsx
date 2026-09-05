@@ -451,6 +451,41 @@ export const TerminalSftpPanel = memo(function TerminalSftpPanel({
 		[connectionId, currentPath, loadDirectory, shell]
 	);
 
+	/** 重命名远端条目（同名拒绝由远端/错误提示兜底） */
+	const renameEntry = useCallback(
+		async (entry: SftpEntry) => {
+			if (!connectionId) {
+				return;
+			}
+			const nextName = window.prompt(
+				t('app.universalTerminalSftpRenamePrompt', { fullPath: entry.fullPath }),
+				entry.name
+			)?.trim();
+			if (!nextName || nextName === entry.name) {
+				return;
+			}
+			const parent = entry.fullPath.replace(/[/\\][^/\\]+$/, '') || '/';
+			setBusyMessage(entry.fullPath);
+			try {
+				const result = (await shell.invoke(
+					'term:sftpRename',
+					connectionId,
+					entry.fullPath,
+					`${parent === '/' ? '' : parent}/${nextName}`
+				)) as { ok?: boolean; error?: string };
+				if (!result?.ok) {
+					throw new Error(result?.error || 'rename failed');
+				}
+				await loadDirectory(currentPath, connectionId);
+			} catch (error) {
+				setErrorText(error instanceof Error ? error.message : String(error));
+			} finally {
+				setBusyMessage('');
+			}
+		},
+		[connectionId, currentPath, loadDirectory, shell, t]
+	);
+
 	const copyFullPath = useCallback(
 		async (entry: SftpEntry) => {
 			await shell.invoke('clipboard:writeText', entry.fullPath).catch(() => {
@@ -708,6 +743,16 @@ export const TerminalSftpPanel = memo(function TerminalSftpPanel({
 						{contextMenu.entry.type === 'd'
 							? t('app.universalTerminalSftpDownloadDirectory')
 							: t('app.universalTerminalSftpDownload')}
+					</button>
+					<button
+						type="button"
+						className="ref-uterm-dropdown-item"
+						onClick={() => {
+							setContextMenu(null);
+							void renameEntry(contextMenu.entry);
+						}}
+					>
+						{t('app.universalTerminalSftpRename')}
 					</button>
 					<button
 						type="button"

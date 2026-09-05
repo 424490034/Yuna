@@ -1981,6 +1981,25 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 					>
 						{t('app.universalTerminalTabHeader.duplicateTerminal')}
 					</button>
+					<button
+						type="button"
+						role="menuitem"
+						className="ref-uterm-dropdown-item"
+						onClick={() => {
+							const id = tabHeaderContextMenu.sessionId;
+							const currentTitle = sessions.find((s) => s.id === id)?.title ?? '';
+							const nextTitle = window
+								.prompt(t('app.universalTerminalTabHeader.renamePrompt'), currentTitle)
+								?.trim();
+							closeTabHeaderContextMenu();
+							if (!nextTitle) {
+								return;
+							}
+							void shell.invoke('term:sessionRename', id, nextTitle);
+						}}
+					>
+						{t('app.universalTerminalTabHeader.renameTerminal')}
+					</button>
 					<div className="ref-uterm-dropdown-sep" role="separator" />
 					<button
 						type="button"

@@ -1019,8 +1019,11 @@ export const handleCaptureAction = async (
       return { ok: true };
     }
 
-    case 'commandResult':
-      return { ok: true };
+    case 'commandResult': {
+      // info 浏览器控制命令回执：转交 browserControl 唤醒挂起等待方（未匹配时静默忽略）
+      const { resolveBrowserCommandResult } = await import('../../../aiRuntime/ide/browser/browserControl');
+      return { ok: resolveBrowserCommandResult(payload) };
+    }
 
     default:
       return { ok: false, error: `unknown-capture-action: ${action}` };

@@ -456,6 +456,16 @@ export function renameTerminalSession(id: string, title: string): boolean {
 	return true;
 }
 
+// 用户取消认证弹窗时清理挂起提示（重置检测状态，后续提示可再次触发）
+export function clearTerminalAuthPrompt(id: string): boolean {
+	const s = sessions.get(id);
+	if (!s) {
+		return false;
+	}
+	resetSessionAuthPromptState(s);
+	return true;
+}
+
 /**
  * 启动一个短命会话、提交命令后即返回，等待其退出（或超时后强杀）由调用方决定。
  * 适合 agent 的一次性命令执行动作：不需要持续交互时无副作用地执行命令。

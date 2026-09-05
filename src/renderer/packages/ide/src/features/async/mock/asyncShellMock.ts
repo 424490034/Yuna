@@ -106,7 +106,10 @@ type PlatformElectronApi = {
     get?: (key: unknown) => unknown;
     set?: (key: unknown, value: unknown) => void;
   };
-  clipboard?: { readText?: () => string; writeText?: (text: string) => void };
+  clipboard?: {
+    getLatestText?: () => string;
+    writeText?: (text: string) => void;
+  };
   openExternal?: (url: string) => unknown;
 };
 
@@ -687,7 +690,15 @@ const subscribePlatformChannel = (
   const wrapped = (...args: unknown[]): void => {
     listener(...args);
   };
-  ipc.on(channel, wrapped);
+  // info preload on() 返回针对其内部包装器的精准取消函数；优先采用，
+  // 否则回退 off(wrapped)（对 preload 包装语义无效，仅兜底直连 ipcRenderer 场景）
+  const unsub = (ipc.on as (ch: string, fn: unknown) => unknown)(
+    channel,
+    wrapped,
+  );
+  if (typeof unsub === 'function') {
+    return unsub as Unsubscribe;
+  }
   return () => {
     ipc.off(channel, wrapped);
   };
@@ -1112,8 +1123,6 @@ const invokeHandler = async (
       return {};
     case channel === 'git:diffPreview':
       return null;
-    case channel === 'git:availability':
-      return { available: false };
 
     // info 文件
     case channel === 'fs:readFile': {
@@ -1337,10 +1346,10 @@ const invokeHandler = async (
       return { ok: true };
     }
     case channel === 'clipboard:readText': {
-      // info 平台桥接系统剪贴板；浏览器模式回落 navigator.clipboard
+      // info 平台桥接系统剪贴板（preload 暴露 getLatestText）；浏览器模式回落 navigator.clipboard
       const electron = getPlatformElectron();
-      if (electron?.clipboard?.readText) {
-        return electron.clipboard.readText();
+      if (electron?.clipboard?.getLatestText) {
+        return String(electron.clipboard.getLatestText() ?? '');
       }
       try {
         return (await navigator.clipboard.readText()) ?? '';
@@ -1556,14 +1565,30 @@ const invokeHandler = async (
     case channel === 'shell:revealInFolder':
     case channel === 'shell:revealAbsolutePath':
       return { ok: false, error: 'mock 环境不支持系统调用' };
-    case channel === 'app:quit':
+    case channel === 'app:quit': {
+      // info 平台环境：经窗口管理路由退出宿主应用；浏览器模式假成功无害
+      if (getPlatformElectron()) {
+        const result = await postNodeServer('/async/window/manage', {
+          action: 'quit',
+          asyncWinId: readAsyncWinId(),
+        });
+        return result ?? { ok: false, error: 'window-rpc-unreachable' };
+      }
+      return { ok: true };
+    }
     case channel === 'app:setUnreadBadgeCount':
     case channel === 'app:windowMinimize':
     case channel === 'app:windowToggleMaximize':
-    case channel === 'term:sessionClearPrompt':
     case channel === 'auto-update:install':
     case channel === 'auto-update:open-folder':
       return { ok: true };
+    case channel === 'term:sessionClearPrompt': {
+      // info 平台环境：清理 PTY 挂起认证提示状态（认证弹窗取消时调用）
+      const rpc = await invokeTerminalRpc('sessionClearPrompt', [
+        args[0] ?? '',
+      ]);
+      return rpc ?? { ok: false, error: 'terminal-rpc-unreachable' };
+    }
     case channel === 'terminal:execLine': {
       // info 平台环境：命令写入最近活跃终端会话执行（无会话时诚实失败）
       const rpc = await invokeTerminalRpc('sessionExecLine', [args[0] ?? '']);
@@ -1831,7 +1856,6 @@ export const createAsyncShellMock = () => ({
   },
   subscribeLayout: noopUnsubscribe,
   subscribeThemeMode: noopUnsubscribe,
-  subscribeWorkspaceFsTouched: noopUnsubscribe,
   subscribeWorkspaceFileIndexReady: noopUnsubscribe,
   // info 主进程 pluginRpc 变更广播（跨窗口插件/技能刷新）
   subscribePluginsChanged: (callback: () => void) =>
@@ -1841,12 +1865,6 @@ export const createAsyncShellMock = () => ({
   ) =>
     subscribePlatformChannel('async-shell:browserNewWindow', (payload) =>
       callback((payload ?? {}) as { url: string; disposition?: string }),
-    ),
-  subscribeGoogleLoginExternal: (
-    callback: (payload: { url: string; error?: string | null }) => void,
-  ) =>
-    subscribePlatformChannel('async-shell:googleLoginExternal', (payload) =>
-      callback((payload ?? {}) as { url: string; error?: string | null }),
     ),
   subscribeBrowserControl: (callback: (payload: unknown) => void) =>
     subscribePlatformChannel('async-shell:browserControl', (payload) =>
