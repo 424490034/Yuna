@@ -17,6 +17,7 @@ import {
   scanMemoryTopicFiles,
 } from '../../../aiRuntime/ide/memory/memdir';
 import { getAsyncWindowById } from '../../../routerWin/ide/asyncAppWindow';
+import { lspService } from '../../../aiRuntime/ide/lsp/LspService';
 import { resolveInRoot } from './workspacePath';
 
 /** 递归列文件上限（防止超大仓库拖垮主进程） */
@@ -592,6 +593,10 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       try {
         await fs.mkdir(path.dirname(abs), { recursive: true });
         await fs.writeFile(abs, content, 'utf-8');
+        // info 写盘后同步 LSP 文档快照（fire-and-forget；worker 未启动时懒启动）
+        void lspService
+          .syncDocument(root, rel, content)
+          .catch((err) => console.warn('[ide-workspace] LSP 文档同步失败:', err instanceof Error ? err.message : err));
         return { ok: true };
       } catch (err) {
         return {
@@ -830,8 +835,73 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (!root || !query) {
         return { ok: true, hits: [] };
       }
-      const hits = await searchSymbolsInWorkspace(root, query, MAX_SYMBOL_HITS);
+      // info 一期策略：LSP 符号（项目级 TS 分析）优先，不足回落正则行扫描（覆盖其余语言）
+      let hits: Array<{ name: string; path: string; line: number; kind: string }> = [];
+      try {
+        const lspItems = await lspService.symbols(root, query, MAX_SYMBOL_HITS);
+        hits = lspItems.map((it) => ({ name: it.name, path: it.path, line: it.line, kind: it.kind }));
+      } catch (err) {
+        console.warn('[ide-workspace] LSP 符号查询失败，回落正则扫描:', err instanceof Error ? err.message : err);
+      }
+      if (hits.length < MAX_SYMBOL_HITS) {
+        const regexHits = await searchSymbolsInWorkspace(root, query, MAX_SYMBOL_HITS);
+        const seen = new Set(hits.map((h) => `${h.path}:${h.name}`));
+        for (const hit of regexHits) {
+          if (hits.length >= MAX_SYMBOL_HITS) break;
+          const key = `${hit.path}:${hit.name}`;
+          if (!seen.has(key)) {
+            hits.push(hit);
+            seen.add(key);
+          }
+        }
+      }
       return { ok: true, hits };
+    }
+
+    // info LSP 诊断查询（agent 工具与问题面板数据源）
+    case 'workspace:lsp:diagnostics': {
+      const relPath = asString(argAt(args, 0));
+      if (!root || !relPath) {
+        return { ok: false, error: 'invalid-lsp-payload' };
+      }
+      try {
+        const diagnostics = await lspService.diagnostics(root, relPath);
+        return { ok: true, diagnostics };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
+    // info LSP 跳转定义
+    case 'workspace:lsp:definition': {
+      const relPath = asString(argAt(args, 0));
+      const line = Number(argAt(args, 1)) || 1;
+      const character = Number(argAt(args, 2)) || 1;
+      if (!root || !relPath) {
+        return { ok: false, error: 'invalid-lsp-payload' };
+      }
+      try {
+        const locations = await lspService.definition(root, relPath, line, character);
+        return { ok: true, locations };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
+    // info LSP 悬停提示
+    case 'workspace:lsp:hover': {
+      const relPath = asString(argAt(args, 0));
+      const line = Number(argAt(args, 1)) || 1;
+      const character = Number(argAt(args, 2)) || 1;
+      if (!root || !relPath) {
+        return { ok: false, error: 'invalid-lsp-payload' };
+      }
+      try {
+        const hover = await lspService.hover(root, relPath, line, character);
+        return { ok: true, hover };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
     }
 
     // info 会话记忆统计（memdir：主题文件数 + 入口索引行数）

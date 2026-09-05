@@ -1,0 +1,235 @@
+/**
+ * LspService — 主进程 TypeScript Language Service worker 管理器
+ *
+ * 仿 InferenceServiceBase 模式：懒启动 worker、请求-响应 id 协议、
+ * p-queue 并发 1、空闲回收（LS 热身慢，回收阈值放宽至 10 分钟）。
+ * 提供 open/change/close 文档同步与 diagnostics/definition/hover/symbols 查询。
+ */
+import { Worker } from 'node:worker_threads';
+import { createRequire } from 'node:module';
+import { app } from 'electron';
+import PQueue from 'p-queue';
+import { aiLogger } from '../../../logger';
+import { lspWorkerSource } from './lspWorkerSource';
+/** 空闲回收阈值（毫秒；LS 冷启动代价高，10 分钟） */
+const LSP_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** 预解析 typescript 包入口绝对路径（主进程解析一次，规避 worker 内 pnpm 符号链接解析差异） */
+function resolveTsMainPath(): string {
+  // info 以当前模块为基准 createRequire（构建产物为 cjs，路径即 dist-electron 内真实文件）
+  const requireFromHere = createRequire(__filename);
+  return requireFromHere.resolve('typescript');
+}
+
+/** 单条诊断（形状对齐 workspaceRpc 对渲染层/agent 的输出契约） */
+export interface LspDiagnostic {
+  /** 1 起始行号 */
+  line: number;
+  /** 1 起始列号 */
+  character: number;
+  /** 诊断消息 */
+  message: string;
+  /** 严重级别 */
+  severity: 'error' | 'warning' | 'information';
+  /** TS 诊断码 */
+  code?: number;
+}
+
+/** 定义跳转位置 */
+export interface LspLocation {
+  /** 工作区相对路径 */
+  path: string;
+  /** 1 起始行号 */
+  line: number;
+  /** 1 起始列号 */
+  character: number;
+}
+
+/** 悬停提示 */
+export interface LspHover {
+  /** 类型/符号展示文本 */
+  display: string;
+  /** 文档注释 */
+  documentation: string;
+}
+
+/** 符号命中 */
+export interface LspSymbolItem {
+  /** 符号名 */
+  name: string;
+  /** 工作区相对路径 */
+  path: string;
+  /** 1 起始行号 */
+  line: number;
+  /** 符号种类（function/class/interface/...） */
+  kind: string;
+}
+
+/** worker 响应统一形状 */
+interface LspWorkerResponse {
+  type: 'result' | 'error';
+  id: string;
+  diagnostics?: LspDiagnostic[];
+  locations?: LspLocation[];
+  hover?: LspHover | null;
+  items?: LspSymbolItem[];
+  ok?: boolean;
+  message?: string;
+}
+
+/** 待处理请求 */
+interface Pending {
+  resolve: (value: LspWorkerResponse) => void;
+  reject: (err: Error) => void;
+}
+
+/**
+ * TypeScript Language Service worker 管理器（单例）
+ */
+class LspService {
+  private worker: Worker | null = null;
+  private readonly pending = new Map<string, Pending>();
+  private readonly queue = new PQueue({ concurrency: 1 });
+  private idSeq = 0;
+  private idleTimer: NodeJS.Timeout | null = null;
+  private readonly logger = aiLogger;
+
+  /** 确保 worker 已启动（懒启动；init 握手注入 appPath 供 createRequire 定位 typescript） */
+  private ensureWorker(): Worker {
+    if (this.worker) {
+      return this.worker;
+    }
+    const worker = new Worker(lspWorkerSource, {
+      eval: true,
+      workerData: { appPath: app.getAppPath(), tsMainPath: resolveTsMainPath() },
+    });
+    worker.unref();
+    worker.on('message', (msg: LspWorkerResponse) => {
+      const pending = this.pending.get(msg.id);
+      if (!pending) {
+        return;
+      }
+      this.pending.delete(msg.id);
+      if (msg.type === 'error') {
+        pending.reject(new Error(msg.message || 'lsp worker error'));
+      } else {
+        pending.resolve(msg);
+      }
+    });
+    worker.on('error', (err) => {
+      if (this.worker !== worker) return;
+      this.worker = null;
+      this.failAll(err);
+    });
+    worker.on('exit', (code) => {
+      if (this.worker !== worker) return;
+      this.worker = null;
+      if (code !== 0) {
+        this.logger.error(`[ide-lsp] worker 异常退出: code=${code}`);
+      }
+      this.failAll(new Error(`lsp worker exited (code ${code})`));
+    });
+    this.worker = worker;
+    this.logger.info('[ide-lsp] worker 已启动');
+    return worker;
+  }
+
+  /** 全部挂起请求失败（worker 崩溃/退出时） */
+  private failAll(err: Error): void {
+    for (const [, pending] of this.pending) {
+      pending.reject(err);
+    }
+    this.pending.clear();
+  }
+
+  /** 发送请求（队列串行 + 空闲回收调度） */
+  private async request(op: string, params: Record<string, unknown>): Promise<LspWorkerResponse> {
+    this.clearIdleTimer();
+    try {
+      const result = await this.queue.add(() => this.requestNow(op, params));
+      if (!result) {
+        throw new Error('lsp request queue did not return a result');
+      }
+      return result;
+    } finally {
+      this.scheduleIdleRelease();
+    }
+  }
+
+  /** 立即发送（懒启动 worker + id 关联） */
+  private requestNow(op: string, params: Record<string, unknown>): Promise<LspWorkerResponse> {
+    const worker = this.ensureWorker();
+    const id = String(++this.idSeq);
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      worker.postMessage({ type: 'req', id, op, ...params });
+    });
+  }
+
+  /** 空闲回收调度（无挂起任务时定时终止 worker） */
+  private scheduleIdleRelease(): void {
+    if (!this.worker || this.queue.pending > 0 || this.queue.size > 0) {
+      return;
+    }
+    this.clearIdleTimer();
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      void this.terminate().catch(() => undefined);
+    }, LSP_IDLE_TIMEOUT_MS);
+    this.idleTimer.unref();
+  }
+
+  private clearIdleTimer(): void {
+    if (!this.idleTimer) return;
+    clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+  }
+
+  /** 同步文档（open/change：内容缺失时 worker 从磁盘读） */
+  async syncDocument(root: string, relPath: string, content?: string): Promise<void> {
+    await this.request('change', { root, relPath, content });
+  }
+
+  /** 关闭文档（释放快照） */
+  async closeDocument(root: string, relPath: string): Promise<void> {
+    await this.request('close', { root, relPath });
+  }
+
+  /** 查询诊断（语法 + 语义） */
+  async diagnostics(root: string, relPath: string): Promise<LspDiagnostic[]> {
+    const r = await this.request('diagnostics', { root, relPath });
+    return r.diagnostics ?? [];
+  }
+
+  /** 查询跳转定义 */
+  async definition(root: string, relPath: string, line: number, character: number): Promise<LspLocation[]> {
+    const r = await this.request('definition', { root, relPath, line, character });
+    return r.locations ?? [];
+  }
+
+  /** 查询悬停提示 */
+  async hover(root: string, relPath: string, line: number, character: number): Promise<LspHover | null> {
+    const r = await this.request('hover', { root, relPath, line, character });
+    return r.hover ?? null;
+  }
+
+  /** 查询项目符号 */
+  async symbols(root: string, query: string, limit = 60): Promise<LspSymbolItem[]> {
+    const r = await this.request('symbols', { root, query, limit });
+    return r.items ?? [];
+  }
+
+  /** 终止 worker（空闲回收 / 关停） */
+  async terminate(): Promise<void> {
+    this.clearIdleTimer();
+    if (!this.worker) return;
+    const worker = this.worker;
+    this.worker = null;
+    this.failAll(new Error('lsp service terminated'));
+    await worker.terminate();
+    this.logger.info('[ide-lsp] worker 已回收');
+  }
+}
+
+/** 全局单例（进程内共享同一 LanguageService） */
+export const lspService = new LspService();

@@ -41,6 +41,7 @@ import {
   readMemoryEntrypoint,
   readMemoryTopicFile,
 } from '../memory/memdir';
+import { lspService } from '../lsp/LspService';
 import {
   getAsyncWindowById,
   resolveAsyncWindowHostId,
@@ -179,6 +180,34 @@ async function buildIdeToolSet(workspaceRoot?: string): Promise<ToolSet> {
       execute: async (input: { filename: string }): Promise<string> => {
         const content = await readMemoryTopicFile(workspaceRoot, input.filename);
         return content ?? `(memory note not found: ${input.filename})`;
+      },
+    });
+    // info LSP 诊断工具：agent 写码后自查 TypeScript 编译错误（语法 + 语义）
+    set['lsp_diagnostics'] = aiTool({
+      description:
+        'Get TypeScript/JavaScript diagnostics (syntax + semantic errors) for a workspace file. ' +
+        'Use it after editing code to verify there are no compile errors.',
+      inputSchema: z.object({
+        relPath: z
+          .string()
+          .min(1)
+          .describe('Workspace-relative file path to check, e.g. "src/utils/index.ts"'),
+      }),
+      execute: async (input: { relPath: string }): Promise<string> => {
+        try {
+          const diagnostics = await lspService.diagnostics(workspaceRoot, input.relPath);
+          if (diagnostics.length === 0) {
+            return 'No diagnostics. The file passes TypeScript syntax and semantic checks.';
+          }
+          return diagnostics
+            .map(
+              (d) =>
+                `${input.relPath}:${d.line}:${d.character} - ${d.severity} TS${d.code ?? ''}: ${d.message}`,
+            )
+            .join('\n');
+        } catch (err) {
+          return `lsp diagnostics unavailable: ${err instanceof Error ? err.message : String(err)}`;
+        }
       },
     });
   }

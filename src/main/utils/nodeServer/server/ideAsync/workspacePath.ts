@@ -15,11 +15,17 @@ export function resolveInRoot(root: string, rel: string): string | null {
   if (path.isAbsolute(rel)) {
     return null;
   }
+  // info 统一根路径分隔符（openPath 可存正斜杠形式，Windows 下与 target 反斜杠不一致会误判越界）
+  const normalizedRoot = path.normalize(root);
   const normalized = path.normalize(rel).replace(/^(\.\.[/\\])+/, '');
   if (normalized === '' || normalized === '.') {
-    return root;
+    return normalizedRoot;
   }
-  const target = path.resolve(root, normalized);
-  const rootWithSep = root.endsWith(path.sep) ? root : root + path.sep;
-  return target === root || target.startsWith(rootWithSep) ? target : null;
+  const target = path.resolve(normalizedRoot, normalized);
+  const rootWithSep = normalizedRoot.endsWith(path.sep)
+    ? normalizedRoot
+    : normalizedRoot + path.sep;
+  return target === normalizedRoot || target.startsWith(rootWithSep)
+    ? target
+    : null;
 }

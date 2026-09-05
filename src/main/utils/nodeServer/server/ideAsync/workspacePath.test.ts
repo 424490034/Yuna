@@ -36,4 +36,10 @@ describe('resolveInRoot', () => {
   it('UNC 风格绝对路径拒绝', () => {
     expect(resolveInRoot('D:\\ws', '\\\\server\\share\\f.txt')).toBeNull();
   });
+
+  it('根路径为正斜杠形式时仍正确解析（openPath 存储值未经 normalize 的场景）', () => {
+    expect(resolveInRoot('D:/code/ws', 'a.txt')).toBe('D:\\code\\ws\\a.txt');
+    expect(resolveInRoot('D:/code/ws', '')).toBe('D:\\code\\ws');
+    expect(resolveInRoot('D:/code/ws', '..\\x.txt')).toBe('D:\\code\\ws\\x.txt');
+  });
 });
