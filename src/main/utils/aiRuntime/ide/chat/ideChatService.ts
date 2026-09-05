@@ -424,6 +424,8 @@ export interface IdeChatTurnOptions {
   history: IdeChatHistoryItem[];
   /** 本轮结束后回调（用于自动命名等存储层收尾） */
   onFinish?: (finalText: string) => void;
+  /** 本轮终态回调（completed=正常完成 failed=错误 aborted=中止；会话快照收尾用） */
+  onSettled?: (outcome: 'completed' | 'failed' | 'aborted', finalText: string) => void;
 }
 
 /** 会话记忆抽取开关与节奏设置（渲染端 settings.agent.memoryExtraction） */
@@ -526,11 +528,19 @@ async function extractMemoriesAfterTurn(
   }
 }
 
-/** 运行中对话的中止控制器表（threadId → controller） */
-const runningTurns = new Map<string, AbortController>();
+/** 运行中对话轮条目（控制器 + 启动时间，供会话快照派生） */
+export interface IdeRunningTurnEntry {
+  /** 中止控制器 */
+  controller: AbortController;
+  /** 启动时间戳 */
+  startedAt: number;
+}
 
-/** 推送事件到宿主 IDE 窗口（子窗口身份解析到宿主；窗口不存在时静默丢弃） */
-function pushIdeChatEvent(asyncWinId: string, payload: unknown): void {
+/** 运行中对话轮注册表（threadId → 条目） */
+const runningTurns = new Map<string, IdeRunningTurnEntry>();
+
+/** 推送事件到宿主 IDE 窗口（子窗口身份解析到宿主；窗口不存在时静默丢弃；供 chatRpc 复用） */
+export function pushIdeChatEvent(asyncWinId: string, payload: unknown): void {
   const hostKey = resolveAsyncWindowHostId(asyncWinId) ?? asyncWinId;
   const win = getAsyncWindowById(hostKey);
   if (win && !win.isDestroyed()) {
@@ -543,11 +553,22 @@ export function isIdeChatRunning(threadId: string): boolean {
   return runningTurns.has(threadId);
 }
 
+/** 获取全部运行中对话轮摘要（供会话快照合并运行态） */
+export function getIdeRunningTurnSummaries(): Array<{
+  threadId: string;
+  startedAt: number;
+}> {
+  return [...runningTurns.entries()].map(([threadId, entry]) => ({
+    threadId,
+    startedAt: entry.startedAt,
+  }));
+}
+
 /** 中止指定线程的运行中对话轮（无运行轮时为幂等 no-op） */
 export function abortIdeChat(threadId: string): void {
-  const controller = runningTurns.get(threadId);
-  if (controller) {
-    controller.abort();
+  const entry = runningTurns.get(threadId);
+  if (entry) {
+    entry.controller.abort();
     aiLogger.info(`[ide-agent] 对话轮已中止: threadId=${threadId}`);
   }
 }
@@ -572,11 +593,11 @@ function buildToolResultMarker(
  * 事件实时推送渲染层，结束后回调 onFinish 落库
  */
 export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void> {
-  const { asyncWinId, threadId, modelId, streamNonce, history, onFinish } =
+  const { asyncWinId, threadId, modelId, streamNonce, history, onFinish, onSettled } =
     options;
   const workspaceRoot = options.workspaceRoot;
 
-  // info 模型解析失败直接回错误事件（渲染层展示错误行）
+  // info 模型解析失败直接回错误事件（渲染层展示错误行；轮次未开始，不触发会话快照）
   const resolution = resolveIdeModelRuntimeConfig(modelId);
   if (!resolution.ok) {
     pushIdeChatEvent(asyncWinId, {
@@ -585,6 +606,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
       message: resolution.error,
       streamNonce,
     });
+    onSettled?.('failed', '');
     return;
   }
 
@@ -600,7 +622,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
   }
 
   const controller = new AbortController();
-  runningTurns.set(threadId, controller);
+  runningTurns.set(threadId, { controller, startedAt: Date.now() });
 
   // info 流式正文累加（含工具标记，落库内容与渲染层流式视图一致）
   const textAcc: TextAccumulator = { text: '' };
@@ -710,6 +732,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
             ...(hasNonce ? { streamNonce } : {}),
           });
           onFinish?.(textAcc.text);
+          onSettled?.('failed', textAcc.text);
           return;
         default:
           break;
@@ -761,6 +784,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
       ...(hasNonce ? { streamNonce } : {}),
     });
     onFinish?.(textAcc.text);
+    onSettled?.('completed', textAcc.text);
 
     // info 会话记忆抽取（fire-and-forget；不阻塞事件收尾与窗口关闭；节奏由存储层判定）
     if (workspaceRoot && options.extractMemory === true && readMemoryExtractionEnabled()) {
@@ -779,6 +803,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
     // info 中止异常（AbortError）：静默收尾，保留部分输出由渲染层刷新读取
     if (controller.signal.aborted) {
       onFinish?.(textAcc.text);
+      onSettled?.('aborted', textAcc.text);
       return;
     }
     const message = err instanceof Error ? err.message : String(err);
@@ -789,6 +814,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
       message,
       ...(hasNonce ? { streamNonce } : {}),
     });
+    onSettled?.('failed', textAcc.text);
   } finally {
     runningTurns.delete(threadId);
   }

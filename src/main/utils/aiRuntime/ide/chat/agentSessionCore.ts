@@ -1,0 +1,200 @@
+/**
+ * agentSessionCore — IDE 内置 agent 会话快照纯逻辑（派生 / reconcile / 防抖推送）
+ *
+ * 独立纯模块（无 Electron 依赖），供 chatRpc 落库与单测使用。
+ * 快照形状对齐渲染层 AgentSessionSnapshot（agentSessionTypes.ts），
+ * 单 agent 场景：threadId 即 agent id。
+ */
+
+/** 子 agent 会话条目（主进程侧持久化形状，刻意为渲染层超集的最小子集） */
+export interface IdeAgentSessionEntry {
+  /** agent 实例 id（单 agent 场景等于 threadId） */
+  id: string;
+  /** 归属线程 id */
+  threadId: string;
+  /** 运行状态 */
+  status: 'running' | 'waiting_input' | 'completed' | 'failed' | 'closed';
+  /** 最近输入摘要 */
+  lastInputSummary: string;
+  /** 最近输出摘要 */
+  lastOutputSummary: string;
+  /** 最近结果摘要 */
+  lastResultSummary: string;
+  /** 最近错误 */
+  lastError: string | null;
+  /** 启动时间戳 */
+  startedAt: number;
+  /** 更新时间戳 */
+  updatedAt: number;
+  /** 关闭时间戳 */
+  closedAt: number | null;
+}
+
+/** 运行轮内存摘要（ideChatService 运行态对外暴露形状） */
+export interface IdeRunningTurnSummary {
+  /** 归属线程 id */
+  threadId: string;
+  /** 启动时间戳 */
+  startedAt: number;
+}
+
+/** 摘要截取上限（快照展示友好，避免整段回复进快照） */
+const SUMMARY_MAX_CHARS = 200;
+
+/** 快照派生时携带的消息样本（派生 lastInput/Output 摘要用） */
+export interface SessionSampleMessages {
+  /** 最近用户消息文本 */
+  lastUserText: string;
+  /** 最近助手消息文本（无则空串） */
+  lastAssistantText: string;
+}
+
+/** 文本摘要化（压缩空白 + 截断） */
+function summarize(text: string): string {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= SUMMARY_MAX_CHARS) {
+    return normalized;
+  }
+  return `${normalized.slice(0, SUMMARY_MAX_CHARS)}…`;
+}
+
+/**
+ * 轮次开始时派生会话条目（status: running）
+ * @param threadId 线程 id
+ * @param sample 消息样本（最近用户/助手文本）
+ * @param now 当前时间戳（注入便于测试）
+ */
+export function deriveStartedEntry(
+  threadId: string,
+  sample: SessionSampleMessages,
+  now: number,
+): IdeAgentSessionEntry {
+  return {
+    id: threadId,
+    threadId,
+    status: 'running',
+    lastInputSummary: summarize(sample.lastUserText),
+    lastOutputSummary: '',
+    lastResultSummary: '',
+    lastError: null,
+    startedAt: now,
+    updatedAt: now,
+    closedAt: null,
+  };
+}
+
+/**
+ * 轮次结束时派生更新后条目
+ * @param prev 既有条目（不存在时以 finish 参数引导新条目）
+ * @param params.threadId 线程 id（prev 缺失时引导用）
+ * @param params.outcome 轮次结果（completed 输出 / failed 错误 / aborted 中止）
+ * @param params.error 失败原因（outcome=failed 时有意义）
+ * @param params.sample 消息样本
+ * @param params.now 当前时间戳
+ */
+export function deriveFinishedEntry(
+  prev: IdeAgentSessionEntry | undefined,
+  params: {
+    threadId: string;
+    outcome: 'completed' | 'failed' | 'aborted';
+    error?: string | null;
+    sample: SessionSampleMessages;
+    now: number;
+  },
+): IdeAgentSessionEntry {
+  // info 既有条目缺失时以 running 条目引导，保证 id/threadId/startedAt 完整
+  const seeded: IdeAgentSessionEntry = prev ?? {
+    id: params.threadId,
+    threadId: params.threadId,
+    status: 'running',
+    lastInputSummary: '',
+    lastOutputSummary: '',
+    lastResultSummary: '',
+    lastError: null,
+    startedAt: params.now,
+    updatedAt: params.now,
+    closedAt: null,
+  };
+  const status = params.outcome === 'completed' ? 'completed' : 'failed';
+  const defaultResult =
+    params.outcome === 'completed'
+      ? summarize(params.sample.lastAssistantText)
+      : params.outcome === 'failed'
+        ? summarize(params.error ?? '轮次失败')
+        : '已中止';
+  return {
+    ...seeded,
+    status,
+    lastInputSummary: summarize(params.sample.lastUserText) || seeded.lastInputSummary,
+    lastOutputSummary:
+      summarize(params.sample.lastAssistantText) || seeded.lastOutputSummary,
+    lastResultSummary: defaultResult,
+    lastError:
+      params.outcome === 'failed'
+        ? params.error ?? seeded.lastError
+        : seeded.lastError,
+    updatedAt: params.now,
+    closedAt: params.now,
+  };
+}
+
+/**
+ * boot 期孤儿条目 reconcile（应用重启后 running → failed）
+ * @returns 需要更新的条目列表（无变更返回空数组）
+ */
+export function reconcileOrphanEntries(
+  entries: Record<string, IdeAgentSessionEntry>,
+  now: number,
+): Array<{ key: string; entry: IdeAgentSessionEntry }> {
+  const updates: Array<{ key: string; entry: IdeAgentSessionEntry }> = [];
+  for (const [key, entry] of Object.entries(entries)) {
+    if (entry.status !== 'running' && entry.status !== 'waiting_input') {
+      continue;
+    }
+    updates.push({
+      key,
+      entry: {
+        ...entry,
+        status: 'failed',
+        lastError: '应用重启导致会话中断',
+        updatedAt: now,
+        closedAt: now,
+      },
+    });
+  }
+  return updates;
+}
+
+/** 防抖推送器：同 key 连续触发仅在静默期后推送一次（携带最新值） */
+export function createDebouncedSync<T>(
+  delayMs: number,
+  push: (key: string, value: T) => void,
+  timerApi: {
+    setTimeout: (fn: () => void, ms: number) => unknown;
+    clearTimeout: (handle: unknown) => void;
+  } = {
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  },
+): (key: string, value: T) => void {
+  const timers = new Map<string, unknown>();
+  const latest = new Map<string, T>();
+  return (key: string, value: T) => {
+    latest.set(key, value);
+    const existing = timers.get(key);
+    if (existing !== undefined) {
+      timerApi.clearTimeout(existing);
+    }
+    timers.set(
+      key,
+      timerApi.setTimeout(() => {
+        timers.delete(key);
+        const payload = latest.get(key);
+        latest.delete(key);
+        if (payload !== undefined) {
+          push(key, payload);
+        }
+      }, delayMs),
+    );
+  };
+}

@@ -10,13 +10,22 @@ import {
   ATTACHMENT_RELPATH_PREFIX,
   createIdeChatMessageId,
   getAttachmentDir,
+  getIdeRunningTurnSummaries,
   isIdeChatRunning,
+  pushIdeChatEvent,
   readIdeMemoryExtractionThresholds,
   readIdeUsageEvents,
   readIdeUsageStatsSetting,
   runIdeChatTurn,
   type IdePlanExecutePayload,
 } from '../../../aiRuntime/ide/chat/ideChatService';
+import {
+  createDebouncedSync,
+  deriveFinishedEntry,
+  deriveStartedEntry,
+  reconcileOrphanEntries,
+  type IdeAgentSessionEntry,
+} from '../../../aiRuntime/ide/chat/agentSessionCore';
 import { readIdeWorkspaceRoot } from './workspaceRpc';
 
 /** 线程摘要（形状对齐渲染层 ThreadInfo 契约） */
@@ -67,6 +76,8 @@ interface IdeChatSnapshot {
   executedPlanKeys: Record<string, string[]>;
   /** 每线程记忆抽取进度（hasExtracted + 抽取时消息数） */
   memoryState: Record<string, { hasExtracted: boolean; extractedAt: number }>;
+  /** 每线程子 agent 会话快照（threadId → 条目；单 agent 场景 id=threadId） */
+  agentSessions: Record<string, IdeAgentSessionEntry>;
 }
 
 /** 空快照工厂（每次返回全新引用，避免模块常量被调用方变异） */
@@ -78,6 +89,7 @@ const EMPTY_SNAPSHOT: () => IdeChatSnapshot = () => ({
   plans: {},
   executedPlanKeys: {},
   memoryState: {},
+  agentSessions: {},
 });
 
 /** 默认新建线程标题（渲染层「新会话」语义一致） */
@@ -104,6 +116,7 @@ function readSnapshot(): IdeChatSnapshot {
     plans: raw?.plans ?? EMPTY_SNAPSHOT().plans,
     executedPlanKeys: raw?.executedPlanKeys ?? EMPTY_SNAPSHOT().executedPlanKeys,
     memoryState: raw?.memoryState ?? EMPTY_SNAPSHOT().memoryState,
+    agentSessions: raw?.agentSessions ?? EMPTY_SNAPSHOT().agentSessions,
   };
 }
 
@@ -111,6 +124,168 @@ function readSnapshot(): IdeChatSnapshot {
 function writeSnapshot(snapshot: IdeChatSnapshot): void {
   chatStore.set(StoreStorageKey.IdeAsyncChatStore, snapshot);
 }
+
+/** agent_session_sync 推送防抖（毫秒；同线程连续变化仅推一次） */
+const AGENT_SESSION_SYNC_DEBOUNCE_MS = 250;
+
+/** 会话快照变更推送到宿主窗口（载荷形状对齐渲染层 agent_session_sync 消费契约） */
+function pushAgentSessionSync(asyncWinId: string, threadId: string): void {
+  const snapshot = readSnapshot();
+  const entry = snapshot.agentSessions[threadId];
+  const session = entry ? buildAgentSessionSnapshot(threadId, entry) : null;
+  pushIdeChatEvent(asyncWinId, {
+    type: 'agent_session_sync',
+    threadId,
+    session,
+  });
+}
+
+/** 按窗口防抖的会话推送表（asyncWinId → 防抖函数） */
+const sessionSyncByWin = new Map<string, (threadId: string) => void>();
+
+/** 触发某窗口的会话快照防抖推送（无窗口身份时立即推送一次） */
+function scheduleAgentSessionSync(asyncWinId: string, threadId: string): void {
+  if (!asyncWinId) {
+    pushAgentSessionSync(asyncWinId, threadId);
+    return;
+  }
+  const existing = sessionSyncByWin.get(asyncWinId);
+  if (existing) {
+    existing(threadId);
+    return;
+  }
+  // info createDebouncedSync 的 push 回调注入窗口 id，防抖函数对外仅暴露 threadId 入参
+  const debounced = createDebouncedSync<string>(
+    AGENT_SESSION_SYNC_DEBOUNCE_MS,
+    (winId, thread) => pushAgentSessionSync(winId, thread),
+  );
+  const wrapped = (thread: string) => debounced(asyncWinId, thread);
+  sessionSyncByWin.set(asyncWinId, wrapped);
+  wrapped(threadId);
+}
+
+/**
+ * 同步线程会话条目（轮次开始时登记 running 并落库推送）
+ * @param asyncWinId 触发窗口（推送路由用）
+ * @param threadId 线程 id
+ * @param lastUserText 最近用户消息文本（输入摘要）
+ */
+function beginAgentSessionEntry(
+  asyncWinId: string,
+  threadId: string,
+  lastUserText: string,
+): void {
+  try {
+    const snapshot = readSnapshot();
+    snapshot.agentSessions[threadId] = deriveStartedEntry(
+      threadId,
+      { lastUserText, lastAssistantText: '' },
+      Date.now(),
+    );
+    writeSnapshot(snapshot);
+    scheduleAgentSessionSync(asyncWinId, threadId);
+  } catch (err) {
+    // info 快照登记失败不阻塞对话轮
+    console.error('[ide-chat] 会话条目登记失败:', err);
+  }
+}
+
+/**
+ * 同步线程会话条目（轮次结束时更新状态并落库推送）
+ * @param params.outcome completed=正常完成 failed=错误 aborted=用户中止
+ */
+function finishAgentSessionEntry(
+  asyncWinId: string,
+  threadId: string,
+  params: {
+    outcome: 'completed' | 'failed' | 'aborted';
+    error?: string | null;
+    lastUserText: string;
+    lastAssistantText: string;
+  },
+): void {
+  try {
+    const snapshot = readSnapshot();
+    snapshot.agentSessions[threadId] = deriveFinishedEntry(
+      snapshot.agentSessions[threadId],
+      {
+        threadId,
+        outcome: params.outcome,
+        error: params.error ?? null,
+        sample: {
+          lastUserText: params.lastUserText,
+          lastAssistantText: params.lastAssistantText,
+        },
+        now: Date.now(),
+      },
+    );
+    writeSnapshot(snapshot);
+    scheduleAgentSessionSync(asyncWinId, threadId);
+  } catch (err) {
+    // info 快照落库失败不阻塞对话轮收尾
+    console.error('[ide-chat] 会话条目收尾失败:', err);
+  }
+}
+
+/**
+ * 组装渲染层 AgentSessionSnapshot 形状（单 agent 场景）
+ * @returns 无条目时返回 null（与渲染层空态语义一致）
+ */
+function buildAgentSessionSnapshot(
+  threadId: string,
+  entry: IdeAgentSessionEntry,
+): Record<string, unknown> {
+  return {
+    agents: {
+      [entry.id]: {
+        id: entry.id,
+        parentAgentId: null,
+        parentToolCallId: '',
+        title: 'IDE Agent',
+        runProfile: 'full',
+        background: false,
+        status: entry.status,
+        lastOutputSummary: entry.lastOutputSummary,
+        lastInputSummary: entry.lastInputSummary,
+        lastResultSummary: entry.lastResultSummary,
+        transcriptPath: null,
+        startedAt: entry.startedAt,
+        updatedAt: entry.updatedAt,
+        closedAt: entry.closedAt,
+        contextMode: 'none',
+        contextTurns: null,
+        childAgentIds: [],
+        lastError: entry.lastError,
+        messages: [],
+      },
+    },
+    pendingUserInput: null,
+  };
+}
+
+/** boot 期孤儿会话 reconcile（running/waiting_input → failed；失败不阻塞启动） */
+function reconcileAgentSessionsOnBoot(): void {
+  try {
+    const snapshot = readSnapshot();
+    const updates = reconcileOrphanEntries(snapshot.agentSessions, Date.now());
+    if (updates.length === 0) {
+      return;
+    }
+    for (const { key, entry } of updates) {
+      snapshot.agentSessions[key] = entry;
+    }
+    writeSnapshot(snapshot);
+    console.log(
+      `[ide-chat] 会话孤儿条目已 reconcile: count=${updates.length}`,
+    );
+  } catch (err) {
+    // info reconcile 失败不阻塞启动
+    console.error('[ide-chat] 会话孤儿 reconcile 失败:', err);
+  }
+}
+
+// info 模块加载即执行 boot reconcile（幂等：无孤儿时零写入）
+reconcileAgentSessionsOnBoot();
 
 /** RPC 请求动作 → 参数元组 */
 export type IdeChatRpcReq = {
@@ -192,6 +367,9 @@ function dispatchTurn(
     ...(m.parts ? { parts: m.parts } : {}),
   }));
 
+  // info 轮次开始：登记会话快照 running 条目（agent:getSession 数据源）
+  beginAgentSessionEntry(asyncWinId, threadId, text);
+
   void runIdeChatTurn({
     asyncWinId,
     threadId,
@@ -230,6 +408,15 @@ function dispatchTurn(
         }
         writeSnapshot(next);
       }
+    },
+    onSettled: (outcome, finalText) => {
+      // info 轮次终态：更新会话快照条目（completed/failed/aborted）并防抖推送
+      finishAgentSessionEntry(asyncWinId, threadId, {
+        outcome,
+        error: outcome === 'failed' ? finalText || '轮次失败' : null,
+        lastUserText: text,
+        lastAssistantText: finalText,
+      });
     },
   });
 
@@ -405,9 +592,57 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
     case 'threads:messages': {
       const threadId = asString(argAt(args, 0));
       const snapshot = readSnapshot();
+      // info 附带会话快照（渲染层 AppMainWorkspace 的 extra.agentSession 恢复钩子消费）
+      const sessionEntry = snapshot.agentSessions[threadId];
       return {
         ok: true,
         messages: snapshot.messages[threadId] ?? [],
+        agentSession: sessionEntry
+          ? buildAgentSessionSnapshot(threadId, sessionEntry)
+          : null,
+      };
+    }
+    // info 子 agent 会话快照查询（运行态优先，持久化兜底）
+    case 'agent:getSession': {
+      const threadId = asString(argAt(args, 0));
+      if (!threadId) {
+        return { ok: false, error: 'invalid-get-session-payload' };
+      }
+      // info 内存运行态优先（runningTurns 含派发中的轮次，快照可能滞后）
+      const running = getIdeRunningTurnSummaries().find(
+        (item) => item.threadId === threadId,
+      );
+      const snapshot = readSnapshot();
+      const entry = snapshot.agentSessions[threadId];
+      if (!running && !entry) {
+        return { ok: true, session: null };
+      }
+      if (running && !entry) {
+        // info 运行中但快照未及落库：派生临时 running 条目
+        return {
+          ok: true,
+          session: buildAgentSessionSnapshot(
+            threadId,
+            deriveStartedEntry(threadId, { lastUserText: '', lastAssistantText: '' }, running.startedAt),
+          ),
+        };
+      }
+      if (running && entry && entry.status !== 'running') {
+        // info 快照滞后（持久化为终态但实际又在运行）：以运行态覆盖
+        return {
+          ok: true,
+          session: buildAgentSessionSnapshot(
+            threadId,
+            deriveStartedEntry(threadId, {
+              lastUserText: entry.lastInputSummary,
+              lastAssistantText: '',
+            }, running.startedAt),
+          ),
+        };
+      }
+      return {
+        ok: true,
+        session: buildAgentSessionSnapshot(threadId, entry),
       };
     }
     // info 选中线程（按窗口记录焦点线程，互不串扰）
