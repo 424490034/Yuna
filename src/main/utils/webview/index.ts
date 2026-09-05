@@ -22,6 +22,16 @@ export function initializeWebViewListener(): void {
     // 统一设置窗口打开处理器
     // 在回调触发时（页面已导航）再判断 UA 类型，确保自定义 UserAgent 已生效
     contents.setWindowOpenHandler(({ url, disposition }) => {
+      // info async 独立浏览器窗口内的 webview：外链新窗口转发给浏览器 surface 自行开标签
+      const hostWebContents = contents.hostWebContents;
+      if (hostWebContents && !hostWebContents.isDestroyed()) {
+        void import('../routerWin/ide/asyncAppWindow').then(({ isAsyncBrowserEmbedder }) => {
+          if (isAsyncBrowserEmbedder(hostWebContents.id)) {
+            hostWebContents.send('async-shell:browserNewWindow', { url, disposition });
+          }
+        });
+      }
+
       const userAgent = contents.getUserAgent();
       const webViewType = parseWebViewType(userAgent);
 
