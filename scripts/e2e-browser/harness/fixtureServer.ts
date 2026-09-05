@@ -187,6 +187,82 @@ function extractUserText(body: Record<string, unknown>): string {
   return '';
 }
 
+// info 从请求中提取 system 文本（messages 数组的 role=system 或顶层 system 字段）
+function extractSystemText(body: Record<string, unknown>): string {
+  const messages = body.messages as Array<{ role?: string; content?: unknown }> | undefined;
+  if (Array.isArray(messages)) {
+    const sys = messages.find((m) => m.role === 'system');
+    if (sys) {
+      if (typeof sys.content === 'string') return sys.content;
+      if (Array.isArray(sys.content)) {
+        return (sys.content as Array<{ type?: string; text?: string }>)
+          .filter((p) => p.type === 'text' && p.text)
+          .map((p) => p.text as string)
+          .join('\n');
+      }
+    }
+    return '';
+  }
+  const sys = body.system;
+  if (typeof sys === 'string') return sys;
+  if (Array.isArray(sys)) {
+    return (sys as Array<{ type?: string; text?: string }>)
+      .filter((p) => p.type === 'text' && p.text)
+      .map((p) => p.text as string)
+      .join('\n');
+  }
+  return '';
+}
+
+// info 请求轮次计数（IDE 团队默认脚本：按调用序推进 拆解→专家→汇总）
+let ideTeamRound = 0;
+
+/**
+ * IDE 团队默认脚本（无 E2E 标记时命中）：
+ * system 含「Team Lead + 拆解」→ 返回 JSON 计划；含「专家」→ 任务完成文本；
+ * 含「汇总」→ 最终交付说明；其余工具轮 → 通用完成文本
+ */
+function buildIdeTeamDefaultStep(body: Record<string, unknown>): MockStep {
+  const systemText = extractSystemText(body);
+  const userText = extractUserText(body);
+  const allText = `${systemText}\n${userText}`;
+  console.log(`[mock-llm] IDE-TEAM allText=${allText.slice(0, 120).replace(/\n/g, ' | ')}`);
+  if (allText.includes('Team Lead') && allText.includes('JSON')) {
+    ideTeamRound += 1;
+    return {
+      kind: 'final',
+      content:
+        '{"summary":"团队执行计划已生成（mock）","tasks":[' +
+        '{"expertId":"fe-1","expertName":"前端专家","roleType":"frontend",' +
+        '"task":"实现 hello world HTML 页面","dependencies":[],"acceptanceCriteria":["包含 h1 标题"]}' +
+        ']}',
+    };
+  }
+  if (allText.includes('【团队任务】')) {
+    return { kind: 'final', content: '任务已完成（mock）：页面已按验收标准实现。' };
+  }
+  if (allText.includes('请评审团队交付')) {
+    return { kind: 'final', content: 'verdict: approved\n评审通过（mock）。' };
+  }
+  if (allText.includes('请评估需求清晰度')) {
+    return { kind: 'final', content: 'verdict: ok\n预检通过（mock）。' };
+  }
+  if (allText.includes('请汇总团队工作成果')) {
+    return { kind: 'final', content: '团队交付完成（mock）：hello world 页面已由前端专家实现。' };
+  }
+  if (allText.includes('修订后的 JSON 计划')) {
+    return {
+      kind: 'final',
+      content:
+        '{"summary":"修订计划（mock）","tasks":[' +
+        '{"expertId":"fe-1","expertName":"前端专家","roleType":"frontend",' +
+        '"task":"实现 hello world HTML 页面","dependencies":[]}' +
+        ']}',
+    };
+  }
+  return { kind: 'final', content: `[IDE-TEAM-MOCK] 第${ideTeamRound}轮通用应答` };
+}
+
 // info 组装 OpenAI Chat Completions 响应
 function buildOpenAiResponse(caseId: string, step: MockStep, idx: number): Record<string, unknown> {
   const created = Math.floor(Date.now() / 1000);
@@ -242,7 +318,20 @@ async function handleChatCompletions(req: http.IncomingMessage, res: http.Server
     const userText = extractUserText(body);
     const match = /\[E2E:(C\d+|R\d+)\]/.exec(userText);
 
+    const caseId = match ? match[1] : 'IDE-TEAM';
+    const mock = mockScripts.get(caseId);
+    // info 仅带 tools 的请求（agent 自循环轮次）消费脚本；
+    // info 自动命名/摘要等旁路 generateText 调用无 tools 字段，直接回固定应答，防止偷步
+    const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
     if (!match) {
+      if (hasTools) {
+        // info IDE 团队场景默认脚本：请求不含 E2E 标记但携带工具（编排器 generateText/streamText 轮次）
+        console.log(`[mock-llm] IDE-TEAM 默认脚本 流式=${wantsStream} systemTail=${extractSystemText(body).slice(-400).replace(/\n/g, ' | ')}`);
+        respondCompletion(res, wantsStream, buildOpenAiResponse('IDE-TEAM', buildIdeTeamDefaultStep(body), 0));
+        return;
+      }
+      // info 无标记且无工具（旁路 generateText：自动命名/摘要）→ 固定应答
+      console.log(`[mock-llm] NO-MARKER system=${extractSystemText(body).slice(-500).replace(/\n/g, ' | ')}`);
       respondCompletion(res, wantsStream, buildOpenAiResponse(
         'UNKNOWN',
         { kind: 'final', content: '[E2E:NO-MARKER]' },
@@ -250,12 +339,6 @@ async function handleChatCompletions(req: http.IncomingMessage, res: http.Server
       ));
       return;
     }
-
-    const caseId = match[1];
-    const mock = mockScripts.get(caseId);
-    // info 仅带 tools 的请求（agent 自循环轮次）消费脚本；
-    // info 自动命名/摘要等旁路 generateText 调用无 tools 字段，直接回固定应答，防止偷步
-    const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
     if (!mock || !hasTools) {
       console.log(`[mock-llm] ${caseId} 流式=${wantsStream} 非工具轮次（tools=${hasTools}）跳过脚本`);
       respondCompletion(res, wantsStream, buildOpenAiResponse(
