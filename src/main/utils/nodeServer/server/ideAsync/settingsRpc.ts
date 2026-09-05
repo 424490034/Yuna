@@ -19,7 +19,7 @@ export type IdeSettingsRpcResp = {
 type Props = LogicFuncProps<IdeSettingsRpcReq, IdeSettingsRpcResp>;
 
 /** IDE Async 设置持久化（独立终端/浏览器窗口与宿主共享同一份） */
-const settingsStore = new Store<Record<string, unknown>>({
+export const settingsStore = new Store<Record<string, unknown>>({
   name: 'ide-async-settings',
 });
 

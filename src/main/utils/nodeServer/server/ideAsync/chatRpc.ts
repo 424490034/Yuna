@@ -26,6 +26,15 @@ import {
   reconcileOrphanEntries,
   type IdeAgentSessionEntry,
 } from '../../../aiRuntime/ide/chat/agentSessionCore';
+import {
+  startTeamTurn,
+  respondTeamPlanApproval,
+  abortTeamSessionIfRunning,
+  isTeamSessionRunning,
+  type IdeTeamSettings,
+} from '../../../aiRuntime/ide/team/ideTeamOrchestrator';
+import { getBuiltinCatalogPayload } from '../../../aiRuntime/ide/team/builtinTeamCatalog';
+import { settingsStore } from './settingsRpc';
 import { readIdeWorkspaceRoot } from './workspaceRpc';
 
 /** 线程摘要（形状对齐渲染层 ThreadInfo 契约） */
@@ -326,6 +335,184 @@ function deriveAutoTitle(text: string): string {
   return normalized.length > AUTO_TITLE_MAX_CHARS
     ? `${normalized.slice(0, AUTO_TITLE_MAX_CHARS)}…`
     : normalized;
+}
+
+/** IDE 设置快照中团队字段形状（渲染层 TeamSettings 的宽松读取） */
+type IdeTeamSettingsSnapshot = Record<string, unknown>;
+
+/** 从设置存储读取团队配置（未配置时返回空对象；复用 settingsRpc 同一 store 实例保证路径一致） */
+function readTeamSettings(): IdeTeamSettingsSnapshot {
+  const snapshot = settingsStore.get(StoreStorageKey.IdeAsyncSettingsStore) as
+    | Record<string, unknown>
+    | undefined;
+  const team = snapshot?.team;
+  return team && typeof team === 'object' ? (team as IdeTeamSettingsSnapshot) : {};
+}
+
+/** 设置字段宽松取值（unknown → string | undefined） */
+function teamStringField(team: IdeTeamSettingsSnapshot, key: string): string | undefined {
+  const value = team[key];
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+/** 设置字段宽松取布尔 */
+function teamBoolField(team: IdeTeamSettingsSnapshot, key: string): boolean | undefined {
+  const value = team[key];
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+/** 专家 roleType 宽松解析 */
+function teamRoleTypeField(
+  raw: unknown,
+): 'team_lead' | 'frontend' | 'backend' | 'qa' | 'reviewer' | 'custom' {
+  const value = String(raw ?? '').trim();
+  const valid = ['team_lead', 'frontend', 'backend', 'qa', 'reviewer', 'custom'];
+  return (valid as string[]).includes(value)
+    ? (value as 'team_lead' | 'frontend' | 'backend' | 'qa' | 'reviewer' | 'custom')
+    : 'custom';
+}
+
+/** 专家条目宽松读取（渲染层 TeamExpertConfig → IdeTeamExpert；id/name 缺失返回 null） */
+function toIdeTeamExpert(raw: unknown): {
+  id: string;
+  name: string;
+  roleType: 'team_lead' | 'frontend' | 'backend' | 'qa' | 'reviewer' | 'custom';
+  assignmentKey?: string;
+  systemPrompt: string;
+  preferredModelId?: string;
+  enabled?: boolean;
+} | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const rec = raw as Record<string, unknown>;
+  const id = typeof rec.id === 'string' ? rec.id : '';
+  const name = typeof rec.name === 'string' ? rec.name : '';
+  if (!id || !name) {
+    return null;
+  }
+  return {
+    id,
+    name,
+    roleType: teamRoleTypeField(rec.roleType),
+    ...(typeof rec.assignmentKey === 'string' ? { assignmentKey: rec.assignmentKey } : {}),
+    systemPrompt: typeof rec.systemPrompt === 'string' ? rec.systemPrompt : '',
+    ...(typeof rec.preferredModelId === 'string' && rec.preferredModelId.trim()
+      ? { preferredModelId: rec.preferredModelId.trim() }
+      : {}),
+    ...(rec.enabled === false ? { enabled: false } : {}),
+  };
+}
+
+/** 组装编排器消费的团队设置（从设置存储宽松归一） */
+function buildIdeTeamSettings(): IdeTeamSettings {
+  const team = readTeamSettings();
+  const experts = Array.isArray(team.experts)
+    ? team.experts
+        .map(toIdeTeamExpert)
+        .filter((e): e is NonNullable<ReturnType<typeof toIdeTeamExpert>> => e !== null)
+    : [];
+  return {
+    ...(experts.length > 0 ? { experts } : {}),
+    ...(teamStringField(team, 'builtinGlobalModelId')
+      ? { builtinGlobalModelId: teamStringField(team, 'builtinGlobalModelId') }
+      : {}),
+    ...(teamBoolField(team, 'requirePlanApproval') !== undefined
+      ? { requirePlanApproval: teamBoolField(team, 'requirePlanApproval') }
+      : {}),
+    ...(teamBoolField(team, 'enablePreflightReview') !== undefined
+      ? { enablePreflightReview: teamBoolField(team, 'enablePreflightReview') }
+      : {}),
+    ...(team.planReviewer !== undefined
+      ? { planReviewer: team.planReviewer === null ? null : toIdeTeamExpert(team.planReviewer) }
+      : {}),
+    ...(team.deliveryReviewer !== undefined
+      ? {
+          deliveryReviewer:
+            team.deliveryReviewer === null ? null : toIdeTeamExpert(team.deliveryReviewer),
+        }
+      : {}),
+  };
+}
+
+/**
+ * 团队轮次派发（chat:send mode:'team' 分流；用户消息已由 startChatSend 落库）
+ */
+function dispatchTeamTurn(
+  asyncWinId: string,
+  threadId: string,
+  text: string,
+  payload: Record<string, unknown>,
+): IdeChatRpcResp {
+  const workspaceRoot = readIdeWorkspaceRoot() ?? undefined;
+  return startTeamTurn({
+    asyncWinId,
+    threadId,
+    text,
+    settings: buildIdeTeamSettings(),
+    sessionModelId:
+      typeof payload.modelId === 'string' && payload.modelId.trim()
+        ? payload.modelId.trim()
+        : undefined,
+    workspaceRoot,
+    streamNonce: typeof payload.streamNonce === 'number' ? payload.streamNonce : undefined,
+    // info 收尾回调复用单 agent 语义：assistant 消息落库 + 线程自动命名
+    onFinish: (finalText) => {
+      const next = readSnapshot();
+      const target = next.threads.find((t) => t.id === threadId);
+      if (target && finalText.length > 0) {
+        const assistantMessages = next.messages[threadId] ?? [];
+        assistantMessages.push({
+          id: createIdeChatMessageId('assistant'),
+          role: 'assistant',
+          content: finalText,
+        });
+        next.messages[threadId] = assistantMessages;
+        target.updatedAt = Date.now();
+        target.previewCount = assistantMessages.length;
+        target.hasUserMessages = true;
+        if (target.title === DEFAULT_THREAD_TITLE) {
+          target.title = deriveAutoTitle(text);
+        }
+        writeSnapshot(next);
+      }
+    },
+  });
+}
+
+/**
+ * 团队轮次发送入口（chat:send mode:'team'）：用户消息落库后分流编排器
+ * 与 startChatSend 同构，仅派发目标不同
+ */
+function startChatSendForTeam(
+  asyncWinId: string,
+  payload: Record<string, unknown>,
+): IdeChatRpcResp {
+  const threadId = asString(payload.threadId);
+  const text = asString(payload.text);
+  if (!threadId || !text.trim()) {
+    return { ok: false, error: 'invalid-chat-send-payload' };
+  }
+  if (isTeamSessionRunning(threadId) || isIdeChatRunning(threadId)) {
+    return { ok: false, error: 'chat-in-flight' };
+  }
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  // info 用户消息先行落库（与单 agent 同款语义）
+  const history = snapshot.messages[threadId] ?? [];
+  history.push({
+    id: createIdeChatMessageId('user'),
+    role: 'user',
+    content: text,
+    ...(asParts(payload.parts) ? { parts: asParts(payload.parts) } : {}),
+  });
+  snapshot.messages[threadId] = history;
+  thread.updatedAt = Date.now();
+  writeSnapshot(snapshot);
+  return dispatchTeamTurn(asyncWinId, threadId, text, payload);
 }
 
 /**
@@ -656,13 +843,38 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
     // info 发送消息（异步流式，事件经 ide-chat:event 推送）
     case 'chat:send': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      // info mode:'team' 分流到团队编排器（用户消息落库逻辑共用）
+      if (asString(payload.mode) === 'team') {
+        return startChatSendForTeam(asyncWinId, payload);
+      }
       return startChatSend(asyncWinId, payload);
     }
     // info 中止当前对话轮
     case 'chat:abort': {
       const threadId = asString(argAt(args, 0));
       abortIdeChat(threadId);
+      // info 团队会话联动取消（无团队会话时 no-op）
+      abortTeamSessionIfRunning(threadId);
       return { ok: true };
+    }
+    // info 团队计划审批响应（resolve 编排器挂起）
+    case 'team:planApprovalRespond': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const proposalId = asString(payload.proposalId);
+      if (!proposalId) {
+        return { ok: false, error: 'invalid-proposal-id' };
+      }
+      const resolved = respondTeamPlanApproval(
+        proposalId,
+        payload.approved === true,
+        typeof payload.feedbackText === 'string' ? payload.feedbackText : undefined,
+      );
+      return { ok: resolved, ...(resolved ? {} : { error: 'proposal-not-pending' }) };
+    }
+    // info 内置团队专家目录
+    case 'team:getBuiltinCatalog': {
+      const catalog = await getBuiltinCatalogPayload();
+      return catalog;
     }
     // info 从指定用户消息重发（截断后续消息后重新派发）
     case 'chat:editResend': {

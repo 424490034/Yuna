@@ -71,6 +71,8 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'chat:abort',
   'chat:editResend',
   'agent:getSession',
+  'team:planApprovalRespond',
+  'team:getBuiltinCatalog',
   'plan:save',
   'plan:saveStructured',
 ]);

@@ -164,7 +164,7 @@ function recordUsageEvent(event: IdeUsageEvent): void {
 }
 
 /** 构建当前工作区的 agent 工具集（web 搜索/抓取 + 工作区记忆读取 + MCP 授权工具） */
-async function buildIdeToolSet(workspaceRoot?: string): Promise<ToolSet> {
+export async function buildIdeToolSet(workspaceRoot?: string): Promise<ToolSet> {
   const set: Record<string, unknown> = {
     [createWebSearchToolEntry().name]: createWebSearchToolEntry().tool,
     [createWebFetchToolEntry().name]: createWebFetchToolEntry().tool,
