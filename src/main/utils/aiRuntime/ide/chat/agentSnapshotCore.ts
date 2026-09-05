@@ -1,0 +1,324 @@
+/**
+ * agentSnapshotCore — IDE agent 文件快照纯逻辑（会话登记 + unified diff 生成/应用）
+ *
+ * 无 fs/Electron 依赖，供 agentSnapshotService 落地与单测使用。
+ * 语义约定（对齐渲染层 AgentPendingPatch 消费契约）：
+ * - 快照登记：agent 写文件前记录原内容（首写为准），回合结束生成 pendingAgentPatches
+ * - apply：条目出 pending 列表（变更生效）
+ * - keep：条目出 pending 列表（变更保留，快照清除）
+ * - revert：条目出 pending 列表（恢复原内容，快照清除，由 service 执行磁盘写回）
+ */
+
+/** 快照条目（agent 写文件前的原始内容） */
+export interface SnapshotEntry {
+  /** 工作区相对路径（正斜杠） */
+  relPath: string;
+  /** 文件绝对路径 */
+  absPath: string;
+  /** 写入前的文件内容（新文件为 null） */
+  previousContent: string | null;
+  /** 写入前文件是否存在 */
+  previousExists: boolean;
+  /** 快照创建时间 */
+  createdAt: number;
+}
+
+/** 会话快照登记表（threadId 维度由 service 管理，此处单会话内） */
+export interface SnapshotSession {
+  /** pending 条目（按登记顺序） */
+  entries: SnapshotEntry[];
+}
+
+/** 创建空会话登记表 */
+export function createSnapshotSession(): SnapshotSession {
+  return { entries: [] };
+}
+
+/**
+ * 登记快照（同 relPath 首写为准：重复登记不覆盖——回滚语义=回到本轮首次写之前）
+ * @param session 会话登记表（原地修改）
+ * @returns 登记后的全量条目
+ */
+export function registerSnapshot(
+  session: SnapshotSession,
+  relPath: string,
+  absPath: string,
+  previousContent: string | null,
+  previousExists: boolean,
+): SnapshotEntry[] {
+  const normalized = relPath.replace(/\\/g, '/');
+  if (session.entries.some((e) => e.relPath === normalized)) {
+    return session.entries;
+  }
+  session.entries.push({
+    relPath: normalized,
+    absPath,
+    previousContent,
+    previousExists,
+    createdAt: Date.now(),
+  });
+  return session.entries;
+}
+
+/**
+ * apply：条目移出 pending（变更已被用户确认应用）
+ * @returns apply 后的 pending 条目
+ */
+export function applySnapshot(session: SnapshotSession, relPath: string): SnapshotEntry[] {
+  const normalized = relPath.replace(/\\/g, '/');
+  session.entries = session.entries.filter((e) => e.relPath !== normalized);
+  return session.entries;
+}
+
+/**
+ * keep：条目移出 pending（变更保留、快照清除）
+ * @returns keep 后的 pending 条目
+ */
+export function keepSnapshot(session: SnapshotSession, relPath: string): SnapshotEntry[] {
+  return applySnapshot(session, relPath);
+}
+
+/** 生成 pending 补丁条目 id（patch-<随机>） */
+function makePatchId(): string {
+  return `patch-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** unified diff 行前缀常量 */
+const HUNK_HEADER_RE = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/;
+
+/**
+ * 生成 unified diff（简单 LCS 行级 diff + 上下文 2 行 hunk）
+ * @param relPath 相对路径
+ * @param previous 原内容（null = 新文件）
+ * @param current 新内容
+ */
+export function buildUnifiedDiff(
+  relPath: string,
+  previous: string | null,
+  current: string,
+): string {
+  const oldLines = previous === null ? [] : previous.split('\n');
+  const newLines = current.split('\n');
+  const isNewFile = previous === null;
+
+  // info LCS 动态规划表（行数上限保护：超长文件退化为全量替换 hunk）
+  const MAX_LCS_ROWS = 2000;
+  const ops: Array<{ type: 'same' | 'del' | 'add'; line: string }> = [];
+  if (oldLines.length > MAX_LCS_ROWS || newLines.length > MAX_LCS_ROWS) {
+    for (const line of oldLines) ops.push({ type: 'del', line });
+    for (const line of newLines) ops.push({ type: 'add', line });
+  } else {
+    const rows = oldLines.length;
+    const cols = newLines.length;
+    const dp: number[][] = Array.from({ length: rows + 1 }, () =>
+      new Array<number>(cols + 1).fill(0),
+    );
+    for (let i = rows - 1; i >= 0; i -= 1) {
+      for (let j = cols - 1; j >= 0; j -= 1) {
+        dp[i][j] =
+          oldLines[i] === newLines[j]
+            ? dp[i + 1][j + 1] + 1
+            : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < rows && j < cols) {
+      if (oldLines[i] === newLines[j]) {
+        ops.push({ type: 'same', line: oldLines[i] });
+        i += 1;
+        j += 1;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        ops.push({ type: 'del', line: oldLines[i] });
+        i += 1;
+      } else {
+        ops.push({ type: 'add', line: newLines[j] });
+        j += 1;
+      }
+    }
+    while (i < rows) {
+      ops.push({ type: 'del', line: oldLines[i] });
+      i += 1;
+    }
+    while (j < cols) {
+      ops.push({ type: 'add', line: newLines[j] });
+      j += 1;
+    }
+  }
+
+  // info 全 same（无变更）返回空 diff
+  if (ops.every((op) => op.type === 'same')) {
+    return '';
+  }
+
+  // info 聚合为 hunk（上下文 2 行）
+  const CONTEXT = 2;
+  const header = [`--- ${isNewFile ? '/dev/null' : `a/${relPath}`}`, `+++ b/${relPath}`];
+  const changedIdx: number[] = [];
+  for (let k = 0; k < ops.length; k += 1) {
+    if (ops[k].type !== 'same') {
+      changedIdx.push(k);
+    }
+  }
+  // info 分组：相邻变更（间隔 ≤ 2*CONTEXT）合并为一个 hunk
+  const groups: number[][] = [];
+  let currentGroup: number[] = [];
+  let prevIdx = -10;
+  for (const idx of changedIdx) {
+    if (idx - prevIdx > CONTEXT * 2 + 1) {
+      if (currentGroup.length > 0) {
+        groups.push(currentGroup);
+      }
+      currentGroup = [];
+    }
+    currentGroup.push(idx);
+    prevIdx = idx;
+  }
+  if (currentGroup.length > 0) {
+    groups.push(currentGroup);
+  }
+
+  const hunks: string[] = [];
+  for (const group of groups) {
+    const start = Math.max(0, group[0] - CONTEXT);
+    const end = Math.min(ops.length - 1, group[group.length - 1] + CONTEXT);
+    // info 计算 hunk 头行号（old/new 各自的实际行计数）
+    let oldStart = 0;
+    let newStart = 0;
+    let oldCount = 0;
+    let newCount = 0;
+    for (let k = start; k <= end; k += 1) {
+      const op = ops[k];
+      if (op.type === 'same' || op.type === 'del') {
+        if (oldCount === 0) oldStart = k + 1;
+        oldCount += 1;
+      }
+      if (op.type === 'same' || op.type === 'add') {
+        if (newCount === 0) newStart = k + 1;
+        newCount += 1;
+      }
+    }
+    const hunkLines = [
+      `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`,
+      ...ops.slice(start, end + 1).map((op) =>
+        op.type === 'same' ? ` ${op.line}` : op.type === 'del' ? `-${op.line}` : `+${op.line}`,
+      ),
+    ];
+    hunks.push(...hunkLines);
+  }
+  return [...header, ...hunks].join('\n');
+}
+
+/** 解析后的 hunk 结构 */
+export interface ParsedHunk {
+  oldStart: number;
+  lines: string[];
+}
+
+/**
+ * 应用 unified diff 到文本内容（上下文行校验 + 顺序应用）
+ * @param previous 原内容（null 视为空文件）
+ * @param diff unified diff 文本
+ * @returns 应用结果（失败时 ok=false 防错位应用）
+ */
+export function applyUnifiedDiff(
+  previous: string | null,
+  diff: string,
+): { ok: boolean; content?: string; error?: string } {
+  const lines = diff.split('\n');
+  // info 新文件（previous=null）从空行集开始；已有文件 split 出行集
+  const fileLines = previous === null ? [] : previous.split('\n');
+  const result: string[] = [];
+  let fileIndex = 0;
+
+  for (const line of lines) {
+    const hunkMatch = HUNK_HEADER_RE.exec(line);
+    if (hunkMatch) {
+      // info hunk 头：跳过文件行到 hunk 声明的 oldStart（1-based）
+      const oldStart = parseInt(hunkMatch[1], 10);
+      const target = Math.max(0, oldStart - 1);
+      if (target < fileIndex) {
+        return { ok: false, error: 'hunk-overlap' };
+      }
+      while (fileIndex < target) {
+        result.push(fileLines[fileIndex]);
+        fileIndex += 1;
+      }
+      continue;
+    }
+    if (
+      line.startsWith('diff ') ||
+      line.startsWith('index ') ||
+      line.startsWith('--- ') ||
+      line.startsWith('+++ ')
+    ) {
+      continue;
+    }
+    if (line.startsWith(' ')) {
+      // info 上下文行校验（内容不一致视为应用失败）
+      if (fileLines[fileIndex] !== line.slice(1)) {
+        return { ok: false, error: `context-mismatch at line ${fileIndex + 1}` };
+      }
+      result.push(fileLines[fileIndex]);
+      fileIndex += 1;
+      continue;
+    }
+    if (line.startsWith('+')) {
+      result.push(line.slice(1));
+      continue;
+    }
+    if (line.startsWith('-')) {
+      // info 删除行校验
+      if (fileLines[fileIndex] !== line.slice(1)) {
+        return { ok: false, error: `delete-mismatch at line ${fileIndex + 1}` };
+      }
+      fileIndex += 1;
+      continue;
+    }
+    // info 空行（上下文为空行的简写形式）
+    if (line === '') {
+      if (fileLines[fileIndex] !== '') {
+        return { ok: false, error: `context-mismatch at line ${fileIndex + 1}` };
+      }
+      result.push('');
+      fileIndex += 1;
+    }
+  }
+  // info 追加剩余文件行
+  while (fileIndex < fileLines.length) {
+    result.push(fileLines[fileIndex]);
+    fileIndex += 1;
+  }
+  return { ok: true, content: result.join('\n') };
+}
+
+/** 渲染层 AgentPendingPatch 契约同构 */
+export interface PendingPatchView {
+  id: string;
+  chunk: string;
+  relPath: string | null;
+}
+
+/**
+ * 从快照条目生成 pendingAgentPatches（done 事件载荷）
+ * @param entries 快照条目
+ * @param currentContentOf 按条目取当前内容（service 注入异步 fs 读取；null=文件已消失，跳过）
+ */
+export async function buildPendingPatches(
+  entries: SnapshotEntry[],
+  currentContentOf: (entry: SnapshotEntry) => Promise<string | null>,
+): Promise<PendingPatchView[]> {
+  const patches: PendingPatchView[] = [];
+  for (const entry of entries) {
+    const current = await currentContentOf(entry);
+    if (current === null) {
+      continue;
+    }
+    const chunk = buildUnifiedDiff(entry.relPath, entry.previousContent, current);
+    if (!chunk) {
+      continue;
+    }
+    patches.push({ id: makePatchId(), chunk, relPath: entry.relPath });
+  }
+  return patches;
+}

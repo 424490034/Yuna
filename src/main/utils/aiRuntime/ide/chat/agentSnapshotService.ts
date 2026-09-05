@@ -1,0 +1,295 @@
+/**
+ * agentSnapshotService — IDE agent 文件快照服务（fs 层）
+ *
+ * 职责：
+ * - agent 写文件前的快照登记（原内容持久化到 userData/async-snapshots/<threadId>.json）
+ * - 回合结束生成 pendingAgentPatches（done 事件附加）
+ * - apply/keep/revert 的磁盘语义（revert 写回原内容或删除新文件）
+ *
+ * 快照以 threadId 为键全量持久化（简单可靠；单会话文件数有限无需分片）。
+ */
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import Store from 'electron-store';
+import { StoreStorageKey } from '../../../../consts';
+import { aiLogger } from '../../../logger';
+import {
+  applySnapshot,
+  applyUnifiedDiff,
+  buildPendingPatches,
+  buildUnifiedDiff,
+  keepSnapshot,
+  registerSnapshot,
+  type PendingPatchView,
+  type SnapshotEntry,
+  type SnapshotSession,
+} from './agentSnapshotCore';
+import { readIdeWorkspaceRoot } from '../../../nodeServer/server/ideAsync/workspaceRpc';
+
+/** 持久化快照形状（threadId → 会话条目） */
+interface SnapshotStoreShape {
+  sessions: Record<string, SnapshotEntry[]>;
+}
+
+/** 快照持久化（electron-store 单键；条目内容随 store 落盘） */
+const snapshotStore = new Store<Record<string, unknown>>({
+  name: 'ide-async-agent-snapshots',
+});
+
+/** 读取全量快照（缺省兜底） */
+function readStore(): SnapshotStoreShape {
+  const raw = snapshotStore.get(StoreStorageKey.IdeAsyncAgentSnapshots) as
+    | Partial<SnapshotStoreShape>
+    | undefined;
+  return { sessions: raw?.sessions ?? {} };
+}
+
+/** 写入全量快照 */
+function writeStore(store: SnapshotStoreShape): void {
+  snapshotStore.set(
+    StoreStorageKey.IdeAsyncAgentSnapshots,
+    store as unknown as Record<string, unknown>,
+  );
+}
+
+/** 会话登记表内存缓存（threadId → session；运行期免反复读 store） */
+const sessionCache = new Map<string, SnapshotSession>();
+
+/** 读取线程会话登记表（内存缓存 + store 兜底） */
+function getSession(threadId: string): SnapshotSession {
+  const cached = sessionCache.get(threadId);
+  if (cached) {
+    return cached;
+  }
+  const store = readStore();
+  const session = { entries: store.sessions[threadId] ?? [] };
+  sessionCache.set(threadId, session);
+  return session;
+}
+
+/** 持久化线程登记表 */
+function persistSession(threadId: string, session: SnapshotSession): void {
+  const store = readStore();
+  if (session.entries.length > 0) {
+    store.sessions[threadId] = session.entries;
+  } else {
+    delete store.sessions[threadId];
+  }
+  writeStore(store);
+}
+
+/** 解析 relPath 为工作区内绝对路径（越界返回 null） */
+function resolveWorkspaceAbs(relPath: string): { root: string; absPath: string } | null {
+  const root = readIdeWorkspaceRoot();
+  if (!root) {
+    return null;
+  }
+  const normalized = relPath.replace(/\\/g, '/');
+  const abs = path.resolve(root, normalized);
+  const rootAbs = path.resolve(root);
+  if (abs !== rootAbs && !abs.startsWith(rootAbs + path.sep)) {
+    return null;
+  }
+  return { root: rootAbs, absPath: abs };
+}
+
+/** 读取文件文本（不存在返回 null） */
+async function readFileOrNull(absPath: string): Promise<string | null> {
+  try {
+    return await fs.readFile(absPath, 'utf-8');
+  } catch {
+    return null;
+  }
+}
+
+/** 快照登记结果 */
+export interface SnapshotRegisterResult {
+  ok: boolean;
+  error?: string;
+}
+
+/**
+ * 写文件前登记快照（首写为准）
+ * @param threadId 线程 id
+ * @param relPath 工作区相对路径
+ * @returns 登记结果（无工作区/越界失败）
+ */
+export async function registerSnapshotBeforeWrite(
+  threadId: string,
+  relPath: string,
+): Promise<SnapshotRegisterResult> {
+  const resolved = resolveWorkspaceAbs(relPath);
+  if (!resolved) {
+    return { ok: false, error: 'no-workspace-or-outside' };
+  }
+  const previous = await readFileOrNull(resolved.absPath);
+  const session = getSession(threadId);
+  registerSnapshot(session, relPath, resolved.absPath, previous, previous !== null);
+  persistSession(threadId, session);
+  return { ok: true };
+}
+
+/**
+ * agent 轮次收尾：从快照生成 pendingAgentPatches
+ * @param threadId 线程 id
+ */
+export async function buildPendingPatchesForThread(threadId: string): Promise<PendingPatchView[]> {
+  const session = getSession(threadId);
+  return buildPendingPatches(session.entries, async (entry) =>
+    readFileOrNull(entry.absPath),
+  );
+}
+
+/**
+ * 应用 diff chunk 到文件（渲染层 agent:applyDiffChunk）
+ * 语义：以快照原内容为基准应用 chunk → 写入目标文件 → 条目出 pending
+ * @param threadId 线程 id
+ * @param relPath 相对路径
+ * @param chunk unified diff 文本
+ */
+export async function applyChunkToWorkspace(
+  threadId: string,
+  relPath: string,
+  chunk: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const session = getSession(threadId);
+  const entry = session.entries.find(
+    (e) => e.relPath === relPath.replace(/\\/g, '/'),
+  );
+  if (!entry) {
+    return { ok: false, error: 'snapshot-not-found' };
+  }
+  const applied = applyUnifiedDiff(entry.previousContent, chunk);
+  if (!applied.ok || applied.content === undefined) {
+    return { ok: false, error: applied.error ?? 'apply-failed' };
+  }
+  try {
+    await fs.mkdir(path.dirname(entry.absPath), { recursive: true });
+    await fs.writeFile(entry.absPath, applied.content, 'utf-8');
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  applySnapshot(session, entry.relPath);
+  persistSession(threadId, session);
+  return { ok: true };
+}
+
+/**
+ * 回滚文件到快照原内容（渲染层 agent:revertFile / agent:revertLastTurn 单文件步骤）
+ * @returns 是否实际回滚（无快照返回 reverted=false）
+ */
+export async function revertFileToSnapshot(
+  threadId: string,
+  relPath: string,
+): Promise<{ ok: boolean; reverted: boolean; error?: string }> {
+  const session = getSession(threadId);
+  const normalized = relPath.replace(/\\/g, '/');
+  const entry = session.entries.find((e) => e.relPath === normalized);
+  if (!entry) {
+    return { ok: true, reverted: false };
+  }
+  try {
+    if (entry.previousExists && entry.previousContent !== null) {
+      await fs.mkdir(path.dirname(entry.absPath), { recursive: true });
+      await fs.writeFile(entry.absPath, entry.previousContent, 'utf-8');
+    } else {
+      // info 本轮新建的文件：回滚=删除
+      await fs.rm(entry.absPath, { force: true });
+    }
+  } catch (err) {
+    return { ok: false, reverted: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  applySnapshot(session, normalized);
+  persistSession(threadId, session);
+  return { ok: true, reverted: true };
+}
+
+/**
+ * 回滚整轮：全部条目依次写回原内容
+ * @returns 实际回滚的文件数
+ */
+export async function revertAllToSnapshot(threadId: string): Promise<{
+  ok: boolean;
+  reverted: number;
+  error?: string;
+}> {
+  const session = getSession(threadId);
+  let reverted = 0;
+  for (const entry of [...session.entries]) {
+    const r = await revertFileToSnapshot(threadId, entry.relPath);
+    if (r.ok && r.reverted) {
+      reverted += 1;
+    } else if (!r.ok) {
+      return { ok: false, reverted, error: r.error };
+    }
+  }
+  return { ok: true, reverted };
+}
+
+/**
+ * keep 语义：变更保留、快照清除（单文件或全部）
+ */
+export async function keepSnapshots(
+  threadId: string,
+  relPath?: string,
+): Promise<void> {
+  const session = getSession(threadId);
+  if (relPath) {
+    keepSnapshot(session, relPath);
+  } else {
+    session.entries = [];
+  }
+  persistSession(threadId, session);
+}
+
+/**
+ * 查询线程是否有可回滚快照（渲染层 agent:hasSnapshots）
+ */
+export function listSnapshotPaths(threadId: string): string[] {
+  return getSession(threadId).entries.map((e) => e.relPath);
+}
+
+/**
+ * 读取快照原内容（渲染层 agent:getFileSnapshot）
+ */
+export function getSnapshotPreviousContent(
+  threadId: string,
+  relPath: string,
+): { hasSnapshot: boolean; previousContent: string | null } {
+  const normalized = relPath.replace(/\\/g, '/');
+  const entry = getSession(threadId).entries.find((e) => e.relPath === normalized);
+  if (!entry) {
+    return { hasSnapshot: false, previousContent: null };
+  }
+  return { hasSnapshot: true, previousContent: entry.previousContent };
+}
+
+/**
+ * 种子快照（渲染层 agent:seedFileSnapshot：手动登记一份已知原内容）
+ */
+export async function seedSnapshot(
+  threadId: string,
+  relPath: string,
+  content: string | null,
+): Promise<{ ok: boolean; seeded?: boolean; error?: string }> {
+  const resolved = resolveWorkspaceAbs(relPath);
+  if (!resolved) {
+    return { ok: false, error: 'no-workspace-or-outside' };
+  }
+  const session = getSession(threadId);
+  registerSnapshot(session, relPath, resolved.absPath, content, content !== null);
+  persistSession(threadId, session);
+  return { ok: true, seeded: true };
+}
+
+/** 导出 diff 生成（ideChatService 的 patch_file 工具用） */
+export { buildUnifiedDiff };
+
+/** 清空线程快照（threads:delete 联动清理） */
+export function clearThreadSnapshots(threadId: string): void {
+  sessionCache.delete(threadId);
+  const store = readStore();
+  delete store.sessions[threadId];
+  writeStore(store);
+  aiLogger.info(`[ide-agent] 线程快照已清理: threadId=${threadId}`);
+}

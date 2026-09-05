@@ -34,8 +34,34 @@ import {
   type IdeTeamSettings,
 } from '../../../aiRuntime/ide/team/ideTeamOrchestrator';
 import { getBuiltinCatalogPayload } from '../../../aiRuntime/ide/team/builtinTeamCatalog';
+import {
+  applyChunkToWorkspace,
+  clearThreadSnapshots,
+  getSnapshotPreviousContent,
+  keepSnapshots,
+  listSnapshotPaths,
+  revertAllToSnapshot,
+  revertFileToSnapshot,
+  seedSnapshot,
+} from '../../../aiRuntime/ide/chat/agentSnapshotService';
 import { settingsStore } from './settingsRpc';
 import { readIdeWorkspaceRoot } from './workspaceRpc';
+
+/** 从 unified diff 文本解析目标相对路径（+++ b/<path> 行；/dev/null 返回 null） */
+function extractDiffRelPath(chunk: string): string | null {
+  for (const line of chunk.split('\n')) {
+    if (line.startsWith('+++ ')) {
+      const raw = line.slice(4).trim();
+      if (!raw || raw === '/dev/null') {
+        return null;
+      }
+      // info 剥离 a/ 前缀与时间戳后缀
+      const stripped = raw.replace(/^b\//, '').replace(/\t.*$/, '').trim();
+      return stripped || null;
+    }
+  }
+  return null;
+}
 
 /** 线程摘要（形状对齐渲染层 ThreadInfo 契约） */
 interface IdeChatThread {
@@ -758,6 +784,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         return { ok: false, error: 'invalid-delete-payload' };
       }
       abortIdeChat(threadId);
+      // info 联动清理线程快照（磁盘快照残留会导致误回滚）
+      clearThreadSnapshots(threadId);
       const snapshot = readSnapshot();
       snapshot.threads = snapshot.threads.filter((t) => t.id !== threadId);
       delete snapshot.messages[threadId];
@@ -875,6 +903,127 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
     case 'team:getBuiltinCatalog': {
       const catalog = await getBuiltinCatalogPayload();
       return catalog;
+    }
+    // info 线程可回滚快照列表（渲染层补丁面板回滚入口判定）
+    case 'agent:hasSnapshots': {
+      const tid = asString(argAt(args, 0));
+      const paths = tid ? listSnapshotPaths(tid) : [];
+      return { ok: true, hasAny: paths.length > 0, paths };
+    }
+    // info 应用单个 diff chunk（从 chunk 头解析 relPath，以快照原内容为基准应用）
+    case 'agent:applyDiffChunk': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const tid = asString(payload.threadId);
+      const chunk = asString(payload.chunk);
+      if (!tid || !chunk) {
+        return { ok: false, error: 'invalid-apply-payload', applied: [], failed: [] };
+      }
+      const relPath = extractDiffRelPath(chunk);
+      if (!relPath) {
+        return {
+          ok: false,
+          error: 'relpath-not-found-in-diff',
+          applied: [],
+          failed: [{ path: '', reason: 'relpath-not-found-in-diff' }],
+        };
+      }
+      const r = await applyChunkToWorkspace(tid, relPath, chunk);
+      return r.ok
+        ? { ok: true, applied: [relPath], failed: [] }
+        : { ok: false, applied: [], failed: [{ path: relPath, reason: r.error ?? 'apply-failed' }] };
+    }
+    // info 批量应用 diff chunks（逐条应用，互不影响）
+    case 'agent:applyDiffChunks': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const tid = asString(payload.threadId);
+      const items = Array.isArray(payload.items) ? payload.items : [];
+      if (!tid || items.length === 0) {
+        return { ok: false, error: 'invalid-apply-payload', applied: [], failed: [], succeededIds: [] };
+      }
+      const applied: string[] = [];
+      const failed: Array<{ path: string; reason: string }> = [];
+      const succeededIds: string[] = [];
+      for (const item of items) {
+        const rec = (item ?? {}) as Record<string, unknown>;
+        const chunk = asString(rec.chunk);
+        const relPath = extractDiffRelPath(chunk);
+        if (!relPath) {
+          failed.push({ path: asString(rec.id), reason: 'relpath-not-found-in-diff' });
+          continue;
+        }
+        const r = await applyChunkToWorkspace(tid, relPath, chunk);
+        if (r.ok) {
+          applied.push(relPath);
+          if (typeof rec.id === 'string') {
+            succeededIds.push(rec.id);
+          }
+        } else {
+          failed.push({ path: relPath, reason: r.error ?? 'apply-failed' });
+        }
+      }
+      return { ok: failed.length === 0, applied, failed, succeededIds };
+    }
+    // info 保留整轮变更（快照清除、不回滚）
+    case 'agent:keepLastTurn': {
+      const tid = asString(argAt(args, 0));
+      if (!tid) {
+        return { ok: false, error: 'invalid-thread-id' };
+      }
+      await keepSnapshots(tid);
+      return { ok: true };
+    }
+    // info 保留单文件变更
+    case 'agent:keepFile': {
+      const tid = asString(argAt(args, 0));
+      const relPath = asString(argAt(args, 1));
+      if (!tid || !relPath) {
+        return { ok: false, error: 'invalid-payload' };
+      }
+      await keepSnapshots(tid, relPath);
+      return { ok: true };
+    }
+    // info 回滚整轮（全部条目写回原内容）
+    case 'agent:revertLastTurn': {
+      const tid = asString(argAt(args, 0));
+      if (!tid) {
+        return { ok: false, error: 'invalid-thread-id' };
+      }
+      const r = await revertAllToSnapshot(tid);
+      return r.ok
+        ? { ok: true, reverted: r.reverted }
+        : { ok: false, reverted: r.reverted, error: r.error };
+    }
+    // info 回滚单文件
+    case 'agent:revertFile': {
+      const tid = asString(argAt(args, 0));
+      const relPath = asString(argAt(args, 1));
+      if (!tid || !relPath) {
+        return { ok: false, error: 'invalid-payload' };
+      }
+      const r = await revertFileToSnapshot(tid, relPath);
+      return { ok: r.ok, reverted: r.reverted, ...(r.error ? { error: r.error } : {}) };
+    }
+    // info 读取文件快照原内容（侧栏快照 diff 预览）
+    case 'agent:getFileSnapshot': {
+      const tid = asString(argAt(args, 0));
+      const relPath = asString(argAt(args, 1));
+      if (!tid || !relPath) {
+        return { ok: false, error: 'invalid-payload' };
+      }
+      const snap = getSnapshotPreviousContent(tid, relPath);
+      return { ok: true, ...snap };
+    }
+    // info 种子快照（渲染层手动登记已知原内容）
+    case 'agent:seedFileSnapshot': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const tid = asString(payload.threadId);
+      const relPath = asString(payload.relPath);
+      if (!tid || !relPath) {
+        return { ok: false, error: 'invalid-payload' };
+      }
+      const content =
+        typeof payload.content === 'string' ? payload.content : null;
+      return seedSnapshot(tid, relPath, content);
     }
     // info 从指定用户消息重发（截断后续消息后重新派发）
     case 'chat:editResend': {

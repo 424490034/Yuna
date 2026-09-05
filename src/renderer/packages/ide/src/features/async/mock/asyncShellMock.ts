@@ -71,6 +71,15 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'chat:abort',
   'chat:editResend',
   'agent:getSession',
+  'agent:hasSnapshots',
+  'agent:applyDiffChunk',
+  'agent:applyDiffChunks',
+  'agent:keepLastTurn',
+  'agent:keepFile',
+  'agent:revertLastTurn',
+  'agent:revertFile',
+  'agent:getFileSnapshot',
+  'agent:seedFileSnapshot',
   'team:planApprovalRespond',
   'team:getBuiltinCatalog',
   'plan:save',
@@ -271,6 +280,10 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'fs:removeEntry',
   'fs:pickOpenFile',
   'fs:pickSaveFile',
+  'shell:openDefault',
+  'shell:openInBrowser',
+  'shell:revealInFolder',
+  'shell:revealAbsolutePath',
 ]);
 
 /** IDE 工作区 RPC（目录挂载/文件树/磁盘读写；平台环境） */

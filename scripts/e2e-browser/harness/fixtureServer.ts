@@ -217,6 +217,9 @@ function extractSystemText(body: Record<string, unknown>): string {
 // info 请求轮次计数（IDE 团队默认脚本：按调用序推进 拆解→专家→汇总）
 let ideTeamRound = 0;
 
+// info IDE 单 agent 写文件脚本标记（首轮 write_file 工具调用，末轮 final）
+let ideWriteFileCalled = false;
+
 /**
  * IDE 团队默认脚本（无 E2E 标记时命中）：
  * system 含「Team Lead + 拆解」→ 返回 JSON 计划；含「专家」→ 任务完成文本；
@@ -227,6 +230,26 @@ function buildIdeTeamDefaultStep(body: Record<string, unknown>): MockStep {
   const userText = extractUserText(body);
   const allText = `${systemText}\n${userText}`;
   console.log(`[mock-llm] IDE-TEAM allText=${allText.slice(0, 120).replace(/\n/g, ' | ')}`);
+  // info IDE 单 agent 写文件脚本：用户消息含「写文件」→ 首轮返回 write_file 工具调用，末轮 final 收口
+  if (allText.includes('智能助手') && userText.includes('写文件')) {
+    if (!ideWriteFileCalled) {
+      ideWriteFileCalled = true;
+      return {
+        kind: 'tools',
+        calls: [
+          {
+            name: 'write_file',
+            args: {
+              relPath: 'm6-agent-demo/hello.html',
+              content:
+                '<!DOCTYPE html>\n<html>\n<head><title>Hello</title></head>\n<body>\n  <h1>Hello World</h1>\n</body>\n</html>\n',
+            },
+          },
+        ],
+      };
+    }
+    return { kind: 'final', content: '已创建 m6-agent-demo/hello.html（mock 脚本），等待用户在审阅卡确认。' };
+  }
   if (allText.includes('Team Lead') && allText.includes('JSON')) {
     ideTeamRound += 1;
     return {

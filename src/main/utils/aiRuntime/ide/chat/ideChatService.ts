@@ -44,6 +44,10 @@ import {
 import { lspService } from '../lsp/LspService';
 import { buildPluginRuntimeState } from '../plugins/PluginManagerService';
 import {
+  buildPendingPatchesForThread,
+  registerSnapshotBeforeWrite,
+} from './agentSnapshotService';
+import {
   getAsyncWindowById,
   resolveAsyncWindowHostId,
 } from '../../../routerWin/ide/asyncAppWindow';
@@ -163,8 +167,11 @@ function recordUsageEvent(event: IdeUsageEvent): void {
   });
 }
 
-/** 构建当前工作区的 agent 工具集（web 搜索/抓取 + 工作区记忆读取 + MCP 授权工具） */
-export async function buildIdeToolSet(workspaceRoot?: string): Promise<ToolSet> {
+/** 构建当前工作区的 agent 工具集（web 搜索/抓取 + 工作区记忆读取 + 文件写入 + MCP 授权工具） */
+export async function buildIdeToolSet(
+  workspaceRoot?: string,
+  threadId?: string,
+): Promise<ToolSet> {
   const set: Record<string, unknown> = {
     [createWebSearchToolEntry().name]: createWebSearchToolEntry().tool,
     [createWebFetchToolEntry().name]: createWebFetchToolEntry().tool,
@@ -211,6 +218,48 @@ export async function buildIdeToolSet(workspaceRoot?: string): Promise<ToolSet> 
         }
       },
     });
+    // info 文件写入工具：写入前登记快照（供渲染层审阅卡应用/回滚）；仅工作区内路径
+    if (threadId) {
+      set['write_file'] = aiTool({
+        description:
+          'Create or overwrite a file in the workspace with the given content. ' +
+          'The change is staged for user review and can be reverted afterwards. ' +
+          'Use workspace-relative paths (e.g. "src/utils/index.ts").',
+        inputSchema: z.object({
+          relPath: z
+            .string()
+            .min(1)
+            .describe('Workspace-relative file path to write, e.g. "src/utils/index.ts"'),
+          content: z.string().describe('Full file content to write (UTF-8 text)'),
+        }),
+        execute: async (input: { relPath: string; content: string }): Promise<string> => {
+          const normalized = input.relPath.replace(/\\/g, '/');
+          const abs = path.resolve(workspaceRoot, normalized);
+          const rootAbs = path.resolve(workspaceRoot);
+          if (abs !== rootAbs && !abs.startsWith(rootAbs + path.sep)) {
+            return `error: path is outside the workspace (${normalized})`;
+          }
+          // info 写入前快照登记（首写为准；失败不阻塞写入但记录告警）
+          const reg = await registerSnapshotBeforeWrite(threadId, normalized);
+          if (!reg.ok) {
+            aiLogger.warn(`[ide-agent] 快照登记失败: ${normalized}, ${reg.error}`);
+          }
+          try {
+            await fs.mkdir(path.dirname(abs), { recursive: true });
+            await fs.writeFile(abs, input.content, 'utf-8');
+          } catch (err) {
+            return `error: ${err instanceof Error ? err.message : String(err)}`;
+          }
+          // info 写入后同步 LSP 内存文档（诊断即时可用）
+          try {
+            await lspService.syncDocument(rootAbs, normalized, input.content);
+          } catch {
+            /* LSP 未就绪时静默 */
+          }
+          return `ok: wrote ${normalized} (${input.content.length} chars)`;
+        },
+      });
+    }
   }
   // info MCP 工具注入：接入宿主已配置且活跃的 server 工具（auto 模式）
   // info IDE 对话循环无审批 UI，仅注入宿主 autoApproveTools 显式授权的工具以保留安全语义
@@ -699,9 +748,9 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
     for (const item of trimmedHistory) {
       messages.push(await buildModelMessage(item));
     }
-    // info 系统提示词动态注入计划执行上下文与工作区记忆索引；工具集按工作区注册
+    // info 系统提示词动态注入计划执行上下文与工作区记忆索引；工具集按工作区注册（含线程快照写文件工具）
     const system = await buildIdeSystemPrompt(workspaceRoot, options.planExecute);
-    const tools = await buildIdeToolSet(workspaceRoot);
+    const tools = await buildIdeToolSet(workspaceRoot, threadId);
 
     const streamResult: StreamTextResult<ToolSet, never> = streamText({
       model: createLanguageModel(resolution.config),
@@ -839,10 +888,23 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
       });
     }
 
+    // info 本轮有文件写入时生成待审阅补丁（渲染层审阅卡数据源）
+    let pendingAgentPatches: Awaited<ReturnType<typeof buildPendingPatchesForThread>> = [];
+    if (workspaceRoot) {
+      try {
+        pendingAgentPatches = await buildPendingPatchesForThread(threadId);
+      } catch (err) {
+        aiLogger.warn(
+          `[ide-agent] 补丁生成失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
     pushIdeChatEvent(asyncWinId, {
       type: 'done',
       threadId,
       text: textAcc.text,
+      ...(pendingAgentPatches.length > 0 ? { pendingAgentPatches } : {}),
       ...(usage ? { usage } : {}),
       ...(hasNonce ? { streamNonce } : {}),
     });

@@ -829,6 +829,64 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
     }
 
+    // info 系统调用：默认程序打开（rel → 沙箱解析绝对路径后 shell.openPath）
+    case 'shell:openDefault': {
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const rel = asString(argAt(args, 0)).replace(/\\/g, '/');
+      const abs = resolveInRoot(root, rel);
+      if (!abs) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      const err = await shell.openPath(abs);
+      return err ? { ok: false, error: err } : { ok: true };
+    }
+
+    // info 系统调用：系统浏览器打开（shell.openExternal；仅 http/https 外链）
+    case 'shell:openInBrowser': {
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const rel = asString(argAt(args, 0)).replace(/\\/g, '/');
+      const abs = resolveInRoot(root, rel);
+      if (!abs) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      // info 文件路径转 file:// URL 交给系统默认浏览器
+      await shell.openExternal(`file:///${abs.replace(/\\/g, '/')}`);
+      return { ok: true };
+    }
+
+    // info 系统调用：文件管理器中显示（shell.showItemInFolder）
+    case 'shell:revealInFolder': {
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const rel = asString(argAt(args, 0)).replace(/\\/g, '/');
+      const abs = resolveInRoot(root, rel);
+      if (!abs) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      shell.showItemInFolder(abs);
+      return { ok: true };
+    }
+
+    // info 系统调用：绝对路径在文件管理器中显示（调用方传绝对路径，校验存在性）
+    case 'shell:revealAbsolutePath': {
+      const abs = asString(argAt(args, 0));
+      if (!abs) {
+        return { ok: false, error: 'invalid-path' };
+      }
+      try {
+        await fs.access(abs);
+      } catch {
+        return { ok: false, error: 'path-not-found' };
+      }
+      shell.showItemInFolder(abs);
+      return { ok: true };
+    }
+
     // info 工作区符号搜索（快速打开 @ 符号模式；轻量文本扫描，无 LSP 依赖）
     case 'workspace:searchSymbols': {
       const query = asString(argAt(args, 0)).trim();
