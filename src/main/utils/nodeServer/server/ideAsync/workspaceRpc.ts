@@ -1,0 +1,916 @@
+import Store from 'electron-store';
+import { app, dialog, shell } from 'electron';
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { StoreStorageKey } from '../../../../consts';
+import type { LogicFuncProps } from '../../router';
+import {
+  ATTACHMENT_RELPATH_PREFIX,
+  getAttachmentDir,
+} from '../../../aiRuntime/ide/chat/ideChatService';
+import {
+  buildMemoryEntrypoint,
+  MEMORY_DIR,
+  MEMORY_ENTRYPOINT_NAME,
+  scanMemoryTopicFiles,
+} from '../../../aiRuntime/ide/memory/memdir';
+import { getAsyncWindowById } from '../../../routerWin/ide/asyncAppWindow';
+import { resolveInRoot } from './workspacePath';
+
+/** 递归列文件上限（防止超大仓库拖垮主进程） */
+const MAX_LIST_FILES = 5000;
+/** 文本预览默认字节上限（消费端可通过 args.maxBytes 覆盖） */
+const MAX_PREVIEW_BYTES = 1_500_000;
+/** 最近工作区列表上限 */
+const MAX_RECENTS = 20;
+/** 文件树扫描忽略的目录名（构建产物/依赖/隐私目录） */
+const IGNORED_DIR_NAMES = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  'out',
+  'build',
+  'coverage',
+  '.next',
+  '.cache',
+  '.async',
+]);
+
+/** 工作区磁盘技能固定目录（相对工作区根） */
+const DISK_SKILLS_DIR = '.async/skills';
+
+/** 工作区持久化快照（当前目录 + 最近列表） */
+interface IdeWorkspaceSnapshot {
+  root: string | null;
+  recents: string[];
+}
+
+/** 空快照工厂（避免模块常量被调用方变异） */
+const EMPTY_SNAPSHOT: () => IdeWorkspaceSnapshot = () => ({
+  root: null,
+  recents: [],
+});
+
+/** 工作区状态 electron-store（独立窗口共享） */
+const workspaceStore = new Store<Record<string, unknown>>({
+  name: 'ide-async-workspace',
+});
+
+/** 读取快照（缺省字段兜底，防历史脏数据缺键） */
+function readSnapshot(): IdeWorkspaceSnapshot {
+  const raw = workspaceStore.get(StoreStorageKey.IdeAsyncWorkspaceStore) as
+    | Partial<IdeWorkspaceSnapshot>
+    | undefined;
+  return {
+    root: typeof raw?.root === 'string' && raw.root ? raw.root : null,
+    recents: Array.isArray(raw?.recents)
+      ? raw.recents
+      : EMPTY_SNAPSHOT().recents,
+  };
+}
+
+/** 写入快照 */
+function writeSnapshot(snapshot: IdeWorkspaceSnapshot): void {
+  workspaceStore.set(StoreStorageKey.IdeAsyncWorkspaceStore, snapshot);
+}
+
+/** 读取当前工作区根（供 gitRpc 等兄弟服务复用同一存储实例，避免双实例写覆盖） */
+export const readIdeWorkspaceRoot = (): string | null => readSnapshot().root;
+
+/** RPC 请求动作 → 参数元组 */
+export type IdeWorkspaceRpcReq = {
+  action?: string;
+  args?: unknown[];
+};
+
+/** RPC 响应（各 action 自有形状；readTextPreview 等历史契约无 ok 字段故可选） */
+export type IdeWorkspaceRpcResp = {
+  ok?: boolean;
+  canceled?: boolean;
+  error?: string;
+  [key: string]: unknown;
+};
+
+type Props = LogicFuncProps<IdeWorkspaceRpcReq, IdeWorkspaceRpcResp>;
+
+/** 读取动作入参（args 元组按位解构） */
+function argAt(args: unknown[] | undefined, index: number): unknown {
+  return Array.isArray(args) ? args[index] : undefined;
+}
+
+/** 将未知值收窄为字符串（非法回退空串） */
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+/** 将未知值收窄为对象（非法回退空对象） */
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+/** 登记工作区根目录并写入最近列表（去重置顶） */
+function updateRoot(root: string): void {
+  const snapshot = readSnapshot();
+  snapshot.root = root;
+  snapshot.recents = [root, ...snapshot.recents.filter((p) => p !== root)].slice(
+    0,
+    MAX_RECENTS,
+  );
+  writeSnapshot(snapshot);
+}
+
+/** 递归收集工作区内相对路径（忽略重目录，超上限即止；目录路径带尾斜杠） */
+const FILE_LIST_CACHE_TTL_MS = 5000;
+let fileListCache: { root: string; paths: string[]; expires: number } | null = null;
+
+/** 收集文件列表（带短 TTL 缓存：searchFiles 随 keystroke 高频触发，避免每次全量重扫） */
+async function collectFiles(root: string): Promise<string[]> {
+  const now = Date.now();
+  if (fileListCache && fileListCache.root === root && now < fileListCache.expires) {
+    return fileListCache.paths;
+  }
+  const out: string[] = [];
+  const walk = async (relDir: string): Promise<void> => {
+    if (out.length >= MAX_LIST_FILES) {
+      return;
+    }
+    const absDir = relDir ? path.join(root, relDir) : root;
+    let dirents;
+    try {
+      dirents = await fs.readdir(absDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of dirents) {
+      if (out.length >= MAX_LIST_FILES) {
+        return;
+      }
+      const rel = relDir ? `${relDir}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) {
+        if (IGNORED_DIR_NAMES.has(ent.name)) {
+          continue;
+        }
+        out.push(`${rel}/`);
+        await walk(rel);
+      } else if (ent.isFile()) {
+        out.push(rel);
+      }
+    }
+  };
+  await walk('');
+  fileListCache = { root, paths: out, expires: now + FILE_LIST_CACHE_TTL_MS };
+  return out;
+}
+
+/** 原生目录选择对话框（宿主窗口存在时挂为父窗口） */
+async function pickDirectory(
+  asyncWinId: string,
+): Promise<{ ok: boolean; canceled?: boolean; path?: string }> {
+  const parent = getAsyncWindowById(asyncWinId) ?? undefined;
+  const options = {
+    properties: ['openDirectory'] as Array<'openDirectory'>,
+    title: '选择工作区文件夹',
+  };
+  const result = parent
+    ? await dialog.showOpenDialog(parent, options)
+    : await dialog.showOpenDialog(options);
+  if (result.canceled || result.filePaths.length === 0) {
+    return { ok: false, canceled: true };
+  }
+  return { ok: true, path: result.filePaths[0] };
+}
+
+/** 拷贝本地图片到附件目录并返回虚拟 relPath（选图入会话用） */
+async function copyIntoAttachments(absPath: string): Promise<string | null> {
+  try {
+    await fs.mkdir(getAttachmentDir(), { recursive: true });
+    const safeName = path
+      .basename(absPath)
+      .replace(/[^\w.\u4e00-\u9fa5-]+/g, '_');
+    const relPath = `${ATTACHMENT_RELPATH_PREFIX}${Date.now()}-${randomUUID().slice(0, 6)}-${safeName}`;
+    await fs.copyFile(absPath, path.join(getAttachmentDir(), path.basename(relPath)));
+    return relPath;
+  } catch {
+    return null;
+  }
+}
+
+/** 外部编辑器工具 → CLI 命令候选（取首个 PATH 内可用的命令） */
+const EDITOR_CLI_CANDIDATES: Record<string, string[]> = {
+  vscode: ['code'],
+  cursor: ['cursor'],
+  antigravity: ['antigravity'],
+};
+
+/** 检测命令在 PATH 内是否可用（Windows 用 where，POSIX 用 which） */
+function commandExists(command: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const checker = process.platform === 'win32' ? 'where' : 'which';
+    const child = spawn(checker, [command], {
+      windowsHide: true,
+      shell: process.platform === 'win32',
+    });
+    child.on('close', (code) => resolve(code === 0));
+    child.on('error', () => resolve(false));
+  });
+}
+
+/** 以分离进程启动外部命令（Windows 下 .cmd 需经 shell 启动；含空格参数加引号） */
+function spawnDetached(command: string, args: string[], cwd: string): void {
+  const useShell = process.platform === 'win32';
+  const safeArgs = useShell
+    ? args.map((a) => (/[\s"]/.test(a) ? `"${a.replace(/"/g, '')}"` : a))
+    : args;
+  const child = spawn(command, safeArgs, {
+    cwd,
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+    shell: useShell,
+  });
+  child.unref();
+}
+
+/** 在外部终端打开工作区目录（Windows: wt→PowerShell 回退；macOS/Linux 按平台候选） */
+async function launchExternalTerminal(root: string): Promise<boolean> {
+  if (process.platform === 'win32') {
+    if (await commandExists('wt')) {
+      spawnDetached('wt', ['-d', root], root);
+      return true;
+    }
+    spawnDetached(
+      'powershell.exe',
+      ['-NoExit', '-Command', `Set-Location -LiteralPath '${root.replace(/'/g, "''")}'`],
+      root,
+    );
+    return true;
+  }
+  if (process.platform === 'darwin') {
+    spawnDetached('open', ['-a', 'Terminal', root], root);
+    return true;
+  }
+  const candidates: Array<{ command: string; args: string[] }> = [
+    { command: 'x-terminal-emulator', args: ['--working-directory', root] },
+    { command: 'gnome-terminal', args: [`--working-directory=${root}`] },
+    { command: 'konsole', args: ['--workdir', root] },
+    { command: 'xfce4-terminal', args: ['--working-directory', root] },
+  ];
+  for (const candidate of candidates) {
+    if (await commandExists(candidate.command)) {
+      spawnDetached(candidate.command, candidate.args, root);
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 解析 SKILL.md frontmatter 中的 name/description 简单键值 */
+function parseSkillFrontmatter(content: string): { name?: string; description?: string } {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
+  if (!match) {
+    return {};
+  }
+  const out: { name?: string; description?: string } = {};
+  for (const line of match[1].split(/\r?\n/)) {
+    const m = /^(name|description):\s*(.*)$/.exec(line.trim());
+    if (m) {
+      out[m[1] as 'name' | 'description'] = m[2].trim().replace(/^["']|["']$/g, '');
+    }
+  }
+  return out;
+}
+
+/** 扫描工作区磁盘技能（.async/skills/<slug>/SKILL.md） */
+async function listDiskSkills(root: string): Promise<unknown[]> {
+  const skillsDir = path.join(root, DISK_SKILLS_DIR);
+  const skills: unknown[] = [];
+  let slugs: string[] = [];
+  try {
+    slugs = (await fs.readdir(skillsDir, { withFileTypes: true }))
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name);
+  } catch {
+    return skills;
+  }
+  for (const slug of slugs) {
+    const skillMdRel = `${DISK_SKILLS_DIR}/${slug}/SKILL.md`;
+    try {
+      const content = await fs.readFile(path.join(root, skillMdRel), 'utf-8');
+      const meta = parseSkillFrontmatter(content);
+      skills.push({
+        id: `disk-${slug}`,
+        slug,
+        name: meta.name ?? slug,
+        description: meta.description ?? '',
+        content,
+        enabled: true,
+        origin: 'project',
+        skillSourceRelPath: skillMdRel,
+        skillBaseDirAbs: path.join(skillsDir, slug),
+      });
+    } catch {
+      continue;
+    }
+  }
+  return skills;
+}
+
+/** 符号扫描参与的语言扩展（源码文本文件） */
+const SYMBOL_FILE_EXTENSIONS = new Set([
+  '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.go', '.rs',
+  '.java', '.kt', '.swift', '.c', '.h', '.cpp', '.hpp', '.cs', '.php', '.rb',
+]);
+/** 符号扫描文件数上限 */
+const MAX_SYMBOL_FILES = 400;
+/** 符号命中上限（渲染端 quickOpen 展示条数） */
+const MAX_SYMBOL_HITS = 60;
+
+/** 行级定义模式（跨语言常见声明；kind 为展示标签） */
+const SYMBOL_PATTERNS: Array<{ re: RegExp; kind: string }> = [
+  { re: /\b(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/, kind: 'function' },
+  { re: /\b(?:export\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)/, kind: 'class' },
+  { re: /\bexport\s+interface\s+([A-Za-z_$][\w$]*)/, kind: 'interface' },
+  { re: /\bexport\s+type\s+([A-Za-z_$][\w$]*)/, kind: 'type' },
+  { re: /\b(?:export\s+)?(?:const\s+)?enum\s+([A-Za-z_$][\w$]*)/, kind: 'enum' },
+  { re: /\bexport\s+const\s+([A-Za-z_$][\w$]*)\s*[:=]/, kind: 'const' },
+  { re: /^\s*def\s+([A-Za-z_][\w]*)\s*\(/, kind: 'function' },
+  { re: /^\s*class\s+([A-Za-z_][\w]*)\s*[:(:]/, kind: 'class' },
+];
+
+/**
+ * 轻量文本符号扫描：对源码文件做行级定义模式匹配（无 LSP 依赖）。
+ * 返回按「名称前缀命中优先 + 文件路径」排序的 top-K 命中。
+ */
+async function searchSymbolsInWorkspace(
+  root: string,
+  query: string,
+  limit: number,
+): Promise<Array<{ name: string; path: string; line: number; kind: string }>> {
+  const all = await collectFiles(root);
+  const files = all
+    .filter((p) => {
+      if (p.endsWith('/')) return false;
+      const ext = path.extname(p).toLowerCase();
+      return SYMBOL_FILE_EXTENSIONS.has(ext);
+    })
+    .slice(0, MAX_SYMBOL_FILES);
+  const lowerQuery = query.toLowerCase();
+  const hits: Array<{ name: string; path: string; line: number; kind: string }> = [];
+  for (const rel of files) {
+    if (hits.length >= limit * 4) {
+      break;
+    }
+    let content: string;
+    try {
+      content = await fs.readFile(path.join(root, rel), 'utf-8');
+    } catch {
+      continue;
+    }
+    const lines = content.split(/\r?\n/).slice(0, 5000);
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      for (const pattern of SYMBOL_PATTERNS) {
+        const m = pattern.re.exec(line);
+        if (m?.[1] && m[1].toLowerCase().includes(lowerQuery)) {
+          hits.push({ name: m[1], path: rel, line: i + 1, kind: pattern.kind });
+          break;
+        }
+      }
+    }
+  }
+  return hits
+    .sort((a, b) => {
+      const aPrefix = a.name.toLowerCase().startsWith(lowerQuery) ? 0 : 1;
+      const bPrefix = b.name.toLowerCase().startsWith(lowerQuery) ? 0 : 1;
+      return aPrefix - bPrefix || a.name.localeCompare(b.name) || a.path.localeCompare(b.path);
+    })
+    .slice(0, limit);
+}
+
+/** /ide/workspace/rpc 入口：IDE 工作区目录挂载、文件树与磁盘读写 */
+export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
+  const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
+  const action = asString(body.action);
+  const asyncWinId = asString(body.asyncWinId);
+  const args = Array.isArray(body.args) ? body.args : [];
+  const { root } = readSnapshot();
+
+  switch (action) {
+    // info 当前工作区根（无挂载时 root 为 null，渲染层展示欢迎引导）
+    case 'workspace:get':
+      return { ok: true, root };
+
+    // info 原生目录选择并挂载
+    case 'workspace:pickFolder': {
+      const picked = await pickDirectory(asyncWinId);
+      if (!picked.ok || !picked.path) {
+        return { ok: false, canceled: picked.canceled === true };
+      }
+      updateRoot(picked.path);
+      return { ok: true, path: picked.path };
+    }
+
+    // info 打开指定目录为工作区（最近列表项复选）
+    case 'workspace:openPath': {
+      const target = asString(argAt(args, 0));
+      if (!target) {
+        return { ok: false, error: 'invalid-open-path' };
+      }
+      try {
+        const stat = await fs.stat(target);
+        if (!stat.isDirectory()) {
+          return { ok: false, error: 'not-a-directory' };
+        }
+      } catch {
+        return { ok: false, error: 'path-not-found' };
+      }
+      updateRoot(target);
+      return { ok: true, path: target };
+    }
+
+    // info 关闭工作区（保留最近列表）
+    case 'workspace:closeFolder': {
+      const snapshot = readSnapshot();
+      snapshot.root = null;
+      writeSnapshot(snapshot);
+      return { ok: true };
+    }
+
+    // info 最近工作区列表
+    case 'workspace:listRecents': {
+      const snapshot = readSnapshot();
+      return { ok: true, paths: snapshot.recents };
+    }
+
+    // info 移除最近列表项
+    case 'workspace:removeRecent': {
+      const target = asString(argAt(args, 0));
+      const snapshot = readSnapshot();
+      snapshot.recents = snapshot.recents.filter((p) => p !== target);
+      writeSnapshot(snapshot);
+      return { ok: true };
+    }
+
+    // info 全量相对路径列表（按需拉取；仅文件，目录项由文件树按需加载）
+    case 'workspace:listFiles': {
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const all = await collectFiles(root);
+      const paths = all.filter((p) => !p.endsWith('/'));
+      return { ok: true, paths };
+    }
+
+    // info 文件名子串搜索（top-K；仅文件；工作区未挂载返回空）
+    case 'workspace:searchFiles': {
+      const payload = asRecord(argAt(args, 0));
+      const query = asString(payload.query).trim().toLowerCase();
+      const limit = typeof payload.limit === 'number' ? payload.limit : 60;
+      if (!root || !query) {
+        return { ok: true, items: [] };
+      }
+      const all = await collectFiles(root);
+      const items = all
+        .filter((p) => !p.endsWith('/') && p.toLowerCase().includes(query))
+        .slice(0, limit)
+        .map((p) => ({
+          path: p,
+          label: p.split('/').pop() ?? p,
+          description: p,
+        }));
+      return { ok: true, items };
+    }
+
+    // info 文件索引状态（v1 无索引进程，ready 即工作区已挂载）
+    case 'workspaceFileIndex:status':
+      return { ok: true, ready: !!root, root };
+
+    // info 目录条目（文件树按需加载；目录优先按名排序）
+    case 'fs:listDir': {
+      const rel = asString(argAt(args, 0));
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const abs = resolveInRoot(root, rel);
+      if (!abs) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      try {
+        const dirents = await fs.readdir(abs, { withFileTypes: true });
+        const entries = dirents
+          .map((ent) => ({
+            name: ent.name,
+            isDirectory: ent.isDirectory(),
+            rel: rel ? `${rel}/${ent.name}` : ent.name,
+          }))
+          .sort((a, b) =>
+            a.isDirectory === b.isDirectory
+              ? a.name.localeCompare(b.name)
+              : a.isDirectory
+                ? -1
+                : 1,
+          );
+        return { ok: true, entries };
+      } catch {
+        return { ok: false, error: 'readdir-failed' };
+      }
+    }
+
+    // info 读取文本文件（编辑器主路径，越界拒绝）
+    case 'fs:readFile': {
+      const rel = asString(argAt(args, 0));
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const abs = resolveInRoot(root, rel);
+      if (!abs) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      try {
+        return { ok: true, content: await fs.readFile(abs, 'utf-8') };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
+    // info 文本预览（侧栏预览面板；对齐渲染端 SafeTextPreviewReadResult 契约，按 maxBytes 字节截断）
+    case 'fs:readTextPreview': {
+      const rel = asString(argAt(args, 0));
+      const options = asRecord(argAt(args, 1));
+      const maxBytes =
+        typeof options.maxBytes === 'number' && options.maxBytes > 0
+          ? options.maxBytes
+          : MAX_PREVIEW_BYTES;
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const abs = resolveInRoot(root, rel);
+      if (!abs) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      try {
+        const buf = await fs.readFile(abs);
+        const fileSize = buf.byteLength;
+        // info 二进制粗检：起始 8KB 含 NUL 字节判定为不可预览文本
+        if (buf.subarray(0, 8000).includes(0)) {
+          return { ok: true, canReadText: false, fileSize, previewKind: 'binary' };
+        }
+        const truncated = fileSize > maxBytes;
+        return {
+          ok: true,
+          canReadText: true,
+          content: (truncated ? buf.subarray(0, maxBytes) : buf).toString('utf-8'),
+          fileSize,
+          previewKind: truncated ? 'large' : 'text',
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
+    // info 写文件（新建/覆盖；父目录自动创建）
+    case 'fs:writeFile': {
+      const rel = asString(argAt(args, 0));
+      const content = asString(argAt(args, 1));
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const abs = resolveInRoot(root, rel);
+      if (!abs) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      try {
+        await fs.mkdir(path.dirname(abs), { recursive: true });
+        await fs.writeFile(abs, content, 'utf-8');
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
+    // info 重命名（同目录内；返回新相对路径供渲染层更新标签页）
+    case 'fs:renameEntry': {
+      const rel = asString(argAt(args, 0));
+      const nextName = asString(argAt(args, 1)).trim();
+      // info 新名必须是纯文件名：禁分隔符与相对目录段，防止改名移动位置
+      if (
+        !root ||
+        !nextName ||
+        nextName.includes('/') ||
+        nextName.includes('\\') ||
+        nextName === '.' ||
+        nextName === '..'
+      ) {
+        return { ok: false, error: 'invalid-rename-payload' };
+      }
+      const abs = resolveInRoot(root, rel);
+      if (!abs) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      const parentDir = path.dirname(abs);
+      const nextAbs = path.join(parentDir, nextName);
+      if (!resolveInRoot(root, path.relative(root, nextAbs))) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      try {
+        await fs.rename(abs, nextAbs);
+        const parentRel = path.dirname(rel);
+        const newRel =
+          parentRel === '.' ? nextName : `${parentRel}/${nextName}`;
+        return { ok: true, newRel: newRel.replace(/\\/g, '/') };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
+    // info 删除（文件/目录递归；越界拒绝）
+    case 'fs:removeEntry': {
+      const rel = asString(argAt(args, 0));
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const abs = resolveInRoot(root, rel);
+      if (!abs) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      try {
+        await fs.rm(abs, { recursive: true, force: true });
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
+    // info 原生选文件（工作区内返回相对路径）
+    case 'fs:pickOpenFile': {
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const parent = getAsyncWindowById(asyncWinId) ?? undefined;
+      const options = { properties: ['openFile'] as Array<'openFile'> };
+      const result = parent
+        ? await dialog.showOpenDialog(parent, options)
+        : await dialog.showOpenDialog(options);
+      if (result.canceled || result.filePaths.length === 0) {
+        return { ok: false, canceled: true };
+      }
+      const picked = result.filePaths[0];
+      const rel = path.relative(root, picked).replace(/\\/g, '/');
+      // info 跨盘符时 path.relative 产生绝对路径，需一并拒绝
+      if (rel.startsWith('..') || path.isAbsolute(rel)) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      return { ok: true, relPath: rel };
+    }
+
+    // info 原生另存为（默认落工作区根，返回相对路径）
+    case 'fs:pickSaveFile': {
+      const payload = asRecord(argAt(args, 0));
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const defaultName = asString(payload.defaultName) || 'Untitled.txt';
+      const parent = getAsyncWindowById(asyncWinId) ?? undefined;
+      const options = { defaultPath: path.join(root, defaultName) };
+      const result = parent
+        ? await dialog.showSaveDialog(parent, options)
+        : await dialog.showSaveDialog(options);
+      if (result.canceled || !result.filePath) {
+        return { ok: false, canceled: true };
+      }
+      const rel = path.relative(root, result.filePath).replace(/\\/g, '/');
+      // info 跨盘符时 path.relative 产生绝对路径，需一并拒绝
+      if (rel.startsWith('..') || path.isAbsolute(rel)) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      return { ok: true, relPath: rel };
+    }
+
+    // info 选择本地图片入会话（多选；拷贝进附件目录返回虚拟 relPath）
+    case 'workspace:pickComposerImages': {
+      const parent = getAsyncWindowById(asyncWinId) ?? undefined;
+      const options = {
+        properties: ['openFile', 'multiSelections'] as Array<
+          'openFile' | 'multiSelections'
+        >,
+        filters: [
+          { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] },
+        ],
+      };
+      const result = parent
+        ? await dialog.showOpenDialog(parent, options)
+        : await dialog.showOpenDialog(options);
+      if (result.canceled || result.filePaths.length === 0) {
+        return { ok: false, canceled: true };
+      }
+      const attachments: Array<{ relPath: string }> = [];
+      for (const absPath of result.filePaths) {
+        const relPath = await copyIntoAttachments(absPath);
+        if (relPath) {
+          attachments.push({ relPath });
+        }
+      }
+      if (attachments.length === 0) {
+        return { ok: false, error: 'copy-attachment-failed' };
+      }
+      return { ok: true, attachments };
+    }
+
+    // info 工作区磁盘技能列表（.async/skills/<slug>/SKILL.md）
+    case 'workspace:listDiskSkills': {
+      if (!root) {
+        return { ok: true, skills: [] };
+      }
+      return { ok: true, skills: await listDiskSkills(root) };
+    }
+
+    // info 删除磁盘技能（按 SKILL.md 相对路径定位其目录整删，防越界）
+    case 'workspace:deleteSkillFromDisk': {
+      const skillMdRel = asString(argAt(args, 0)).replace(/\\/g, '/');
+      if (!root || !skillMdRel.startsWith(`${DISK_SKILLS_DIR}/`)) {
+        return { ok: false, error: 'invalid-skill-path' };
+      }
+      const abs = resolveInRoot(root, skillMdRel);
+      if (!abs) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      try {
+        await fs.rm(path.dirname(abs), { recursive: true, force: true });
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
+    // info 外部工具打开工作区（编辑器 CLI/资源管理器/外部终端）
+    case 'workspace:openInExternalTool': {
+      const payload = asRecord(argAt(args, 0));
+      const tool = asString(payload.tool);
+      if (!root) {
+        return { ok: false, code: 'no-workspace' };
+      }
+      const relPath = asString(payload.relPath).trim();
+      let targetPath: string | undefined;
+      if (relPath) {
+        const abs = resolveInRoot(root, relPath.replace(/\\/g, '/'));
+        if (!abs) {
+          return { ok: false, code: 'outside-workspace', error: 'path is outside workspace' };
+        }
+        targetPath = abs;
+      }
+      const revealLine =
+        typeof payload.revealLine === 'number' ? payload.revealLine : undefined;
+      try {
+        if (tool === 'explorer') {
+          const err = await shell.openPath(targetPath ?? root);
+          return err
+            ? { ok: false, code: 'launch-failed', error: err }
+            : { ok: true };
+        }
+        if (tool === 'terminal') {
+          return (await launchExternalTerminal(root))
+            ? { ok: true }
+            : { ok: false, code: 'tool-unavailable' };
+        }
+        const candidates = EDITOR_CLI_CANDIDATES[tool];
+        if (!candidates) {
+          return { ok: false, code: 'unsupported-tool', error: 'unsupported tool' };
+        }
+        let command: string | null = null;
+        for (const candidate of candidates) {
+          if (await commandExists(candidate)) {
+            command = candidate;
+            break;
+          }
+        }
+        if (!command) {
+          return { ok: false, code: 'tool-unavailable' };
+        }
+        const target = targetPath ?? root;
+        const targetArg =
+          targetPath && typeof revealLine === 'number' && revealLine > 0
+            ? `${target}:${Math.floor(revealLine)}`
+            : target;
+        spawnDetached(command, ['-n', targetArg], root);
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          code: 'launch-failed',
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
+    // info 工作区符号搜索（快速打开 @ 符号模式；轻量文本扫描，无 LSP 依赖）
+    case 'workspace:searchSymbols': {
+      const query = asString(argAt(args, 0)).trim();
+      if (!root || !query) {
+        return { ok: true, hits: [] };
+      }
+      const hits = await searchSymbolsInWorkspace(root, query, MAX_SYMBOL_HITS);
+      return { ok: true, hits };
+    }
+
+    // info 会话记忆统计（memdir：主题文件数 + 入口索引行数）
+    case 'workspace:memory:stats': {
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const memoryDir = path.join(root, MEMORY_DIR);
+      const entrypointPath = path.join(memoryDir, MEMORY_ENTRYPOINT_NAME);
+      let entrypointExists = false;
+      let entryCount = 0;
+      try {
+        const stat = await fs.stat(entrypointPath);
+        if (stat.isFile()) {
+          entrypointExists = true;
+          const raw = await fs.readFile(entrypointPath, 'utf-8');
+          entryCount = raw
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean).length;
+        }
+      } catch {
+        entrypointExists = false;
+      }
+      const topicFiles = (await scanMemoryTopicFiles(memoryDir)).length;
+      return {
+        ok: true,
+        workspaceRoot: root,
+        memoryDir,
+        entrypointPath,
+        entrypointExists,
+        topicFiles,
+        entryCount,
+      };
+    }
+
+    // info 重建记忆入口索引（重扫主题文件并覆写 MEMORY.md）
+    case 'workspace:memory:rebuild': {
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const memoryDir = path.join(root, MEMORY_DIR);
+      const entrypointPath = path.join(memoryDir, MEMORY_ENTRYPOINT_NAME);
+      try {
+        await fs.mkdir(memoryDir, { recursive: true });
+        const headers = await scanMemoryTopicFiles(memoryDir);
+        await fs.writeFile(entrypointPath, buildMemoryEntrypoint(headers), 'utf-8');
+        return { ok: true, memoryDir, entrypointPath, topicFiles: headers.length };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
+    // info 应用路径（home/userData/temp，供渲染端初始化与默认目录）
+    case 'app:getPaths':
+      return {
+        ok: true,
+        home: app.getPath('home'),
+        userData: app.getPath('userData'),
+        temp: app.getPath('temp'),
+      };
+
+    // info 应用版本（关于面板与自动更新面板）
+    case 'app:getVersion':
+      return { ok: true, version: app.getVersion() };
+
+    // info 用量统计数据目录选择（原生目录对话框；路径由渲染端经 settings:set 持久化）
+    case 'usageStats:pickDirectory': {
+      const picked = await pickDirectory(asyncWinId);
+      if (!picked.ok || !picked.path) {
+        return { ok: false, canceled: picked.canceled === true };
+      }
+      return { ok: true, path: picked.path };
+    }
+
+    default:
+      return { ok: false, error: `unknown-ide-workspace-action: ${action}` };
+  }
+}

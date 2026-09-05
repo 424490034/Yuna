@@ -82,6 +82,12 @@ import TerminalAIRouter from './terminal/ai';
 import TerminalAISessionsRouter from './terminal/sessions';
 // info 终端会话管理 REST 路由（外部 API 调用测试）
 import TerminalSessionManageRouter from './terminal/sessionManage';
+// info Async 独立窗口 - 子路由
+import { asyncWindowRouter } from './asyncWindow';
+// info Async 独立浏览器会话/清理/抓包 - 子路由
+import { asyncBrowserRouter } from './asyncBrowser';
+// info IDE 终端/浏览器后端 RPC - 子路由
+import { ideAsyncRouter } from './ideAsync';
 import AppAIRouter from './app/ai';
 
 // info Composer 同步端点 - 子路由
@@ -553,6 +559,12 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...TerminalAISessionsRouter,
   // info 终端会话管理 REST 路由（外部 API 调用测试）
   ...TerminalSessionManageRouter,
+  // info Async 独立窗口 - 子路由
+  ...asyncWindowRouter,
+  // info Async 独立浏览器会话/清理/抓包 - 子路由
+  ...asyncBrowserRouter,
+  // info IDE 终端/浏览器后端 RPC - 子路由
+  ...ideAsyncRouter,
   ...ComposerRouter,
   ...SkillManagerRouter,
   ...PromptRouter,

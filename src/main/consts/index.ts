@@ -284,6 +284,18 @@ export enum StoreStorageKey {
   LocalCacheStore = 'LOCAL_CACHE_STORE',
   // info 本地服务端口
   LocalServePort = 'LOCAL_SERVE_PORT',
+  // info Async 独立浏览器窗口配置（UA/代理/指纹等）
+  AsyncBrowserConfigStore = 'ASYNC_BROWSER_CONFIG_STORE',
+  // info IDE Async 应用设置（语言/配色/编辑器等，独立窗口共享）
+  IdeAsyncSettingsStore = 'IDE_ASYNC_SETTINGS_STORE',
+  // info IDE Async 内置 agent 会话（线程/消息持久化）
+  IdeAsyncChatStore = 'IDE_ASYNC_CHAT_STORE',
+  // info IDE Async 工作区状态（当前目录/最近列表持久化）
+  IdeAsyncWorkspaceStore = 'IDE_ASYNC_WORKSPACE_STORE',
+  // info IDE Async Token 用量事件（用量统计面板数据源）
+  IdeAsyncUsageStore = 'IDE_ASYNC_USAGE_STORE',
+  // info Async 浏览器抓包 AI 分析记录（最近分析列表持久化）
+  AsyncBrowserAnalysisStore = 'ASYNC_BROWSER_ANALYSIS_STORE',
   // info 软件基础配置
   ElectronControlStore = 'ELECTRONCONTROLSTORE',
   // info 项目基础配置

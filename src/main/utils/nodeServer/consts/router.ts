@@ -1363,6 +1363,36 @@ export enum NodeIPCServerUrl {
   TerminalSessionDestroy = '/terminal/session/destroy',
   // info 终端内启动编码 CLI 命令构建
   TerminalCodeCliBuildOrder = '/terminal/code-cli/build-order',
+
+  // info Async 独立窗口模块（agent/editor 布局窗口、独立浏览器窗口、独立终端窗口）
+  // info 窗口创建/聚焦：newWindow / newEditorWindow / openOrFocusAgent / openOrFocusEditor / openBrowser / openTerminal
+  AsyncWindowOpen = '/async/window/open',
+  // info 自窗口管理：close / minimize / toggleMaximize / getState / surfaceStatus
+  AsyncWindowManage = '/async/window/manage',
+  // info 子窗口信号上报：browserReady
+  AsyncWindowSignal = '/async/window/signal',
+  // info 原生对话框：open（file/directory/multi）/ save
+  AsyncWindowPick = '/async/window/pick',
+
+  // info Async 独立浏览器会话级配置应用（UA/Accept-Language/代理/请求头/追踪拦截）
+  AsyncBrowserSession = '/async/browser/session',
+  // info Async 独立浏览器环境清理（cookie/存储/缓存）
+  AsyncBrowserClear = '/async/browser/clear',
+  // info Async 抓包核心（CDP 捕获/列表/详情/导出/Hook/Storage/会话 + 代理 MITM/CA + AI 分析派发）
+  AsyncBrowserCapture = '/async/browser/capture',
+
+  // info IDE 终端后端 RPC（会话/回放/SFTP/密码/内置 profile/端口检测）
+  IdeTerminalRpc = '/ide/terminal/rpc',
+  // info IDE 浏览器跨窗口联动（打开设置/命令回执）
+  IdeBrowserRpc = '/ide/browser/rpc',
+  // info IDE 应用设置读写（语言/配色/编辑器等，独立窗口共享）
+  IdeSettingsRpc = '/ide/settings/rpc',
+  // info IDE 内置 agent 对话 RPC（线程管理 + 流式对话派发）
+  IdeChatRpc = '/ide/chat/rpc',
+  // info IDE 工作区 RPC（目录挂载/文件树/磁盘读写/选图入附件）
+  IdeWorkspaceRpc = '/ide/workspace/rpc',
+  // info IDE Git RPC（状态/diff/分支/提交/推送）
+  IdeGitRpc = '/ide/git/rpc',
 }
 
 export enum RequestRequestEnum {

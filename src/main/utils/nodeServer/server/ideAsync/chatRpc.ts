@@ -1,0 +1,627 @@
+import Store from 'electron-store';
+import { app } from 'electron';
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { StoreStorageKey } from '../../../../consts';
+import type { LogicFuncProps } from '../../router';
+import {
+  abortIdeChat,
+  ATTACHMENT_RELPATH_PREFIX,
+  createIdeChatMessageId,
+  getAttachmentDir,
+  isIdeChatRunning,
+  readIdeMemoryExtractionThresholds,
+  readIdeUsageEvents,
+  readIdeUsageStatsSetting,
+  runIdeChatTurn,
+  type IdePlanExecutePayload,
+} from '../../../aiRuntime/ide/chat/ideChatService';
+import { readIdeWorkspaceRoot } from './workspaceRpc';
+
+/** 线程摘要（形状对齐渲染层 ThreadInfo 契约） */
+interface IdeChatThread {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  previewCount: number;
+  hasUserMessages: boolean;
+}
+
+/** 消息记录（形状对齐渲染层 ChatMessage 契约；parts 承载图片/文件引用元数据） */
+interface IdeChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  parts?: unknown[];
+}
+
+/** 线程结构化 plan（宽松承载渲染层 ThreadPlanDraft；sourcePath 供编辑器定位） */
+interface IdeThreadPlan {
+  title?: string;
+  steps?: Array<{
+    id: string;
+    title?: string;
+    description?: string;
+    status?: string;
+    targetFiles?: string[];
+  }>;
+  updatedAt?: number;
+  sourcePath?: string;
+  sourceRelPath?: string;
+  [key: string]: unknown;
+}
+
+/** 持久化快照（electron-store 单键承载） */
+interface IdeChatSnapshot {
+  threads: IdeChatThread[];
+  messages: Record<string, IdeChatMessage[]>;
+  /** 全局 currentId（无窗口身份调用回退用） */
+  currentId: string | null;
+  /** 每窗口独立的焦点线程（多窗口互不串扰） */
+  currentIdByWin: Record<string, string | null>;
+  /** 每线程最新结构化 plan */
+  plans: Record<string, IdeThreadPlan>;
+  /** 每线程已执行 plan 的 pathKey 列表 */
+  executedPlanKeys: Record<string, string[]>;
+  /** 每线程记忆抽取进度（hasExtracted + 抽取时消息数） */
+  memoryState: Record<string, { hasExtracted: boolean; extractedAt: number }>;
+}
+
+/** 空快照工厂（每次返回全新引用，避免模块常量被调用方变异） */
+const EMPTY_SNAPSHOT: () => IdeChatSnapshot = () => ({
+  threads: [],
+  messages: {},
+  currentId: null,
+  currentIdByWin: {},
+  plans: {},
+  executedPlanKeys: {},
+  memoryState: {},
+});
+
+/** 默认新建线程标题（渲染层「新会话」语义一致） */
+const DEFAULT_THREAD_TITLE = '新会话';
+
+/** 线程标题自动命名截取长度 */
+const AUTO_TITLE_MAX_CHARS = 24;
+
+/** IDE 内置 agent 会话存储（线程/消息持久化，独立窗口共享） */
+const chatStore = new Store<Record<string, unknown>>({
+  name: 'ide-async-chat',
+});
+
+/** 读取快照（缺省字段兜底，防历史脏数据缺键） */
+function readSnapshot(): IdeChatSnapshot {
+  const raw = chatStore.get(StoreStorageKey.IdeAsyncChatStore) as
+    | Partial<IdeChatSnapshot>
+    | undefined;
+  return {
+    threads: Array.isArray(raw?.threads) ? raw.threads : EMPTY_SNAPSHOT().threads,
+    messages: raw?.messages ?? EMPTY_SNAPSHOT().messages,
+    currentId: raw?.currentId ?? null,
+    currentIdByWin: raw?.currentIdByWin ?? EMPTY_SNAPSHOT().currentIdByWin,
+    plans: raw?.plans ?? EMPTY_SNAPSHOT().plans,
+    executedPlanKeys: raw?.executedPlanKeys ?? EMPTY_SNAPSHOT().executedPlanKeys,
+    memoryState: raw?.memoryState ?? EMPTY_SNAPSHOT().memoryState,
+  };
+}
+
+/** 写入快照 */
+function writeSnapshot(snapshot: IdeChatSnapshot): void {
+  chatStore.set(StoreStorageKey.IdeAsyncChatStore, snapshot);
+}
+
+/** RPC 请求动作 → 参数元组 */
+export type IdeChatRpcReq = {
+  action?: string;
+  args?: unknown[];
+};
+
+/** RPC 响应（各 action 自有形状，统一 ok 标记） */
+export type IdeChatRpcResp = {
+  ok: boolean;
+  error?: string;
+  [key: string]: unknown;
+};
+
+type Props = LogicFuncProps<IdeChatRpcReq, IdeChatRpcResp>;
+
+/** 读取动作入参（args 元组按位解构） */
+function argAt(args: unknown[] | undefined, index: number): unknown {
+  return Array.isArray(args) ? args[index] : undefined;
+}
+
+/** 将未知值收窄为字符串（非法回退空串） */
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+/** 将未知值收窄为 parts 数组（非数组返回 undefined） */
+function asParts(value: unknown): unknown[] | undefined {
+  return Array.isArray(value) && value.length > 0 ? value : undefined;
+}
+
+/** 从用户消息派生自动命名标题（超长截断） */
+function deriveAutoTitle(text: string): string {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized) {
+    return DEFAULT_THREAD_TITLE;
+  }
+  return normalized.length > AUTO_TITLE_MAX_CHARS
+    ? `${normalized.slice(0, AUTO_TITLE_MAX_CHARS)}…`
+    : normalized;
+}
+
+/**
+ * 运行一轮对话派发（不追加用户消息，由调用方先行落库）
+ */
+function dispatchTurn(
+  asyncWinId: string,
+  threadId: string,
+  text: string,
+  payload: Record<string, unknown>,
+): IdeChatRpcResp {
+  const snapshot = readSnapshot();
+  const history = snapshot.messages[threadId] ?? [];
+
+  // info 记忆抽取节奏判定：首抽与两次抽取间分别满足阈值才派发抽取
+  const workspaceRoot = readIdeWorkspaceRoot() ?? undefined;
+  const memoryState = snapshot.memoryState[threadId] ?? {
+    hasExtracted: false,
+    extractedAt: 0,
+  };
+  const messageCount = history.length;
+  const thresholds = readIdeMemoryExtractionThresholds();
+  const shouldExtract =
+    !!workspaceRoot &&
+    (memoryState.hasExtracted
+      ? messageCount - memoryState.extractedAt >= thresholds.between
+      : messageCount >= thresholds.beforeFirst);
+
+  // info 计划执行载荷透传（存在时计划全文注入 system 上下文）
+  const planExecute =
+    payload.planExecute && typeof payload.planExecute === 'object'
+      ? (payload.planExecute as IdePlanExecutePayload)
+      : undefined;
+
+  // info 历史转对话条目（assistant 工具标记文本直接作为上下文回放；parts 透传供多模态构建）
+  const historyItems = history.map((m) => ({
+    role: m.role,
+    content: m.content,
+    ...(m.parts ? { parts: m.parts } : {}),
+  }));
+
+  void runIdeChatTurn({
+    asyncWinId,
+    threadId,
+    modelId: asString(payload.modelId) || undefined,
+    streamNonce:
+      typeof payload.streamNonce === 'number' ? payload.streamNonce : undefined,
+    workspaceRoot,
+    extractMemory: shouldExtract,
+    planExecute,
+    history: historyItems,
+    onFinish: (finalText) => {
+      // info 助手消息落库；线程摘要与自动命名同步收尾
+      const next = readSnapshot();
+      const target = next.threads.find((t) => t.id === threadId);
+      if (target && finalText.length > 0) {
+        const assistantMessages = next.messages[threadId] ?? [];
+        assistantMessages.push({
+          id: createIdeChatMessageId('assistant'),
+          role: 'assistant',
+          content: finalText,
+        });
+        next.messages[threadId] = assistantMessages;
+        target.updatedAt = Date.now();
+        target.previewCount = assistantMessages.length;
+        target.hasUserMessages = true;
+        // info 默认标题自动命名（手动重命名过的线程跳过）
+        if (target.title === DEFAULT_THREAD_TITLE) {
+          target.title = deriveAutoTitle(text);
+        }
+        // info 记录抽取进度（抽取后重置节奏计数）
+        if (shouldExtract) {
+          next.memoryState[threadId] = {
+            hasExtracted: true,
+            extractedAt: assistantMessages.length,
+          };
+        }
+        writeSnapshot(next);
+      }
+    },
+  });
+
+  return { ok: true };
+}
+
+/**
+ * 派发一轮对话：追加用户消息 → 异步运行 agent
+ * 立即返回 ok，流式事件经 ide-chat:event 推送
+ */
+function startChatSend(
+  asyncWinId: string,
+  payload: Record<string, unknown>,
+): IdeChatRpcResp {
+  const threadId = asString(payload.threadId);
+  const text = asString(payload.text);
+  if (!threadId || !text.trim()) {
+    return { ok: false, error: 'invalid-chat-send-payload' };
+  }
+  if (isIdeChatRunning(threadId)) {
+    return { ok: false, error: 'chat-in-flight' };
+  }
+
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+
+  // info 用户消息先行落库（渲染层已乐观展示，此处保证存储权威；parts 随行持久化）
+  const history = snapshot.messages[threadId] ?? [];
+  history.push({
+    id: createIdeChatMessageId('user'),
+    role: 'user',
+    content: text,
+    ...(asParts(payload.parts) ? { parts: asParts(payload.parts) } : {}),
+  });
+  snapshot.messages[threadId] = history;
+  thread.updatedAt = Date.now();
+  writeSnapshot(snapshot);
+
+  return dispatchTurn(asyncWinId, threadId, text, payload);
+}
+
+/** plan markdown 文件存储目录（userData/async-plans） */
+const getPlanDir = (): string => path.join(app.getPath('userData'), 'async-plans');
+
+/** plan 虚拟路径前缀（渲染层 relPath 约定，与真实文件目录映射） */
+const PLAN_RELPATH_PREFIX = '.async/plans/';
+
+/** 读取焦点线程（按窗口隔离；无窗口身份或该窗口未选择时回退全局） */
+function readCurrentId(snapshot: IdeChatSnapshot, asyncWinId: string): string | null {
+  if (asyncWinId && asyncWinId in snapshot.currentIdByWin) {
+    return snapshot.currentIdByWin[asyncWinId] ?? null;
+  }
+  return snapshot.currentId;
+}
+
+/** 写入焦点线程（按窗口隔离；无窗口身份时写全局） */
+function writeCurrentId(
+  snapshot: IdeChatSnapshot,
+  asyncWinId: string,
+  threadId: string | null,
+): void {
+  if (asyncWinId) {
+    snapshot.currentIdByWin[asyncWinId] = threadId;
+    return;
+  }
+  snapshot.currentId = threadId;
+}
+
+/** /ide/chat/rpc 入口：IDE 内置 agent 线程管理与流式对话派发 */
+export default async function (props: Props): Promise<IdeChatRpcResp> {
+  const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
+  const action = asString(body.action);
+  const asyncWinId = asString(body.asyncWinId);
+  const args = Array.isArray(body.args) ? body.args : [];
+
+  switch (action) {
+    // info 线程列表（轻量；焦点线程按窗口隔离）
+    case 'threads:listLight': {
+      const snapshot = readSnapshot();
+      return {
+        ok: true,
+        threads: snapshot.threads,
+        currentId:
+          readCurrentId(snapshot, asyncWinId) ?? snapshot.threads[0]?.id ?? null,
+      };
+    }
+    // info 线程详情（单存储形态与 listLight 同源，消费端按行合并详情）
+    case 'threads:listDetails': {
+      const snapshot = readSnapshot();
+      return {
+        ok: true,
+        threads: snapshot.threads,
+        currentId:
+          readCurrentId(snapshot, asyncWinId) ?? snapshot.threads[0]?.id ?? null,
+      };
+    }
+    // info agent 侧栏线程列表（按请求工作区 path 逐一回显，单存储形态）
+    case 'threads:listAgentSidebar': {
+      const snapshot = readSnapshot();
+      const paths = Array.isArray(argAt(args, 0))
+        ? (argAt(args, 0) as unknown[]).map((p) => asString(p)).filter((p) => p.length > 0)
+        : [];
+      const workspaces = paths.map((p) => ({
+        requestedPath: p,
+        resolvedPath: p,
+        threads: snapshot.threads,
+      }));
+      return { ok: true, workspaces };
+    }
+    // info 新建线程
+    case 'threads:create': {
+      const snapshot = readSnapshot();
+      const now = Date.now();
+      const thread: IdeChatThread = {
+        // info id 附加随机后缀，避免同毫秒并发创建产生重复 id
+        id: `thread-${now}-${randomUUID().slice(0, 6)}`,
+        title: DEFAULT_THREAD_TITLE,
+        createdAt: now,
+        updatedAt: now,
+        previewCount: 0,
+        hasUserMessages: false,
+      };
+      snapshot.threads.unshift(thread);
+      writeCurrentId(snapshot, asyncWinId, thread.id);
+      writeSnapshot(snapshot);
+      return { ok: true, id: thread.id, title: thread.title };
+    }
+    // info 重命名线程（手动命名锁定自动命名）
+    case 'threads:rename': {
+      const threadId = asString(argAt(args, 0));
+      const title = asString(argAt(args, 1)).trim();
+      if (!threadId || !title) {
+        return { ok: false, error: 'invalid-rename-payload' };
+      }
+      const snapshot = readSnapshot();
+      const thread = snapshot.threads.find((t) => t.id === threadId);
+      if (!thread) {
+        return { ok: false, error: 'thread-not-found' };
+      }
+      thread.title = title;
+      thread.updatedAt = Date.now();
+      writeSnapshot(snapshot);
+      return { ok: true };
+    }
+    // info 删除线程（含消息清理与运行轮中止）
+    case 'threads:delete': {
+      const threadId = asString(argAt(args, 0));
+      if (!threadId) {
+        return { ok: false, error: 'invalid-delete-payload' };
+      }
+      abortIdeChat(threadId);
+      const snapshot = readSnapshot();
+      snapshot.threads = snapshot.threads.filter((t) => t.id !== threadId);
+      delete snapshot.messages[threadId];
+      delete snapshot.plans[threadId];
+      delete snapshot.executedPlanKeys[threadId];
+      // info 清理各窗口指向被删线程的焦点（回退到列表首个）
+      for (const [winId, cur] of Object.entries(snapshot.currentIdByWin)) {
+        if (cur === threadId) {
+          snapshot.currentIdByWin[winId] = snapshot.threads[0]?.id ?? null;
+        }
+      }
+      if (snapshot.currentId === threadId) {
+        snapshot.currentId = snapshot.threads[0]?.id ?? null;
+      }
+      writeSnapshot(snapshot);
+      return { ok: true };
+    }
+    // info 读取线程消息
+    case 'threads:messages': {
+      const threadId = asString(argAt(args, 0));
+      const snapshot = readSnapshot();
+      return {
+        ok: true,
+        messages: snapshot.messages[threadId] ?? [],
+      };
+    }
+    // info 选中线程（按窗口记录焦点线程，互不串扰）
+    case 'threads:select': {
+      const threadId = asString(argAt(args, 0));
+      const snapshot = readSnapshot();
+      writeCurrentId(snapshot, asyncWinId, threadId || null);
+      writeSnapshot(snapshot);
+      return { ok: true };
+    }
+    // info 发送消息（异步流式，事件经 ide-chat:event 推送）
+    case 'chat:send': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      return startChatSend(asyncWinId, payload);
+    }
+    // info 中止当前对话轮
+    case 'chat:abort': {
+      const threadId = asString(argAt(args, 0));
+      abortIdeChat(threadId);
+      return { ok: true };
+    }
+    // info 从指定用户消息重发（截断后续消息后重新派发）
+    case 'chat:editResend': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const visibleIndex = Number(payload.visibleIndex);
+      const text = asString(payload.text);
+      if (!threadId || !Number.isInteger(visibleIndex) || visibleIndex < 0) {
+        return { ok: false, error: 'invalid-resend-payload' };
+      }
+      // info 与 chat:send 同款运行中守卫：进行中重发会截断历史造成孤儿消息/乱序
+      if (isIdeChatRunning(threadId)) {
+        return { ok: false, error: 'chat-in-flight' };
+      }
+      const snapshot = readSnapshot();
+      const history = snapshot.messages[threadId];
+      if (!history || visibleIndex >= history.length) {
+        return { ok: false, error: 'thread-not-found' };
+      }
+      // info 截断到重发用户消息之前，再写入新的用户消息（dispatchTurn 不重复追加）
+      const nextHistory = history.slice(0, visibleIndex);
+      nextHistory.push({
+        id: createIdeChatMessageId('user'),
+        role: 'user',
+        content: text,
+        ...(asParts(payload.parts) ? { parts: asParts(payload.parts) } : {}),
+      });
+      snapshot.messages[threadId] = nextHistory;
+      writeSnapshot(snapshot);
+      return dispatchTurn(asyncWinId, threadId, text, payload);
+    }
+    // info 保存 plan markdown 文件（userData/async-plans；文件名剥离路径段防穿越）
+    case 'plan:save': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const filename =
+        path.basename(asString(payload.filename)).trim() || `plan-${Date.now()}.md`;
+      const content = asString(payload.content);
+      if (!content) {
+        return { ok: false, error: 'invalid-plan-save-payload' };
+      }
+      try {
+        await fs.mkdir(getPlanDir(), { recursive: true });
+        const target = path.join(getPlanDir(), filename);
+        await fs.writeFile(target, content, 'utf-8');
+        return { ok: true, path: target, relPath: `${PLAN_RELPATH_PREFIX}${filename}` };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+    // info plan 虚拟路径写入（persistPlanDraft 编辑已有 plan 的回写路径）
+    case 'plan:writeFileRel': {
+      const relPath = asString(argAt(args, 0));
+      const content = asString(argAt(args, 1));
+      if (!relPath.startsWith(PLAN_RELPATH_PREFIX) || !content) {
+        return { ok: false, error: 'invalid-plan-write-payload' };
+      }
+      try {
+        await fs.mkdir(getPlanDir(), { recursive: true });
+        const target = path.join(getPlanDir(), path.basename(relPath));
+        await fs.writeFile(target, content, 'utf-8');
+        return { ok: true, path: target, relPath };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+    // info plan 文件读取（仅限虚拟路径映射到 plan 目录内，越界拒绝）
+    case 'plan:readFile': {
+      const relPath = asString(argAt(args, 0));
+      if (!relPath.startsWith(PLAN_RELPATH_PREFIX)) {
+        return { ok: false, error: 'invalid-plan-read-payload' };
+      }
+      try {
+        const target = path.join(getPlanDir(), path.basename(relPath));
+        const content = await fs.readFile(target, 'utf-8');
+        return { ok: true, content };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+    // info 保存 composer 附件（粘贴/选择上传；写附件目录返回虚拟 relPath）
+    case 'workspace:saveAttachment': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const base64 = asString(payload.base64);
+      const fileName = path.basename(asString(payload.fileName)).trim() || 'attachment';
+      if (!base64) {
+        return { ok: false, error: 'invalid-attachment-payload' };
+      }
+      try {
+        await fs.mkdir(getAttachmentDir(), { recursive: true });
+        // info 文件名保留中英文数字与常用符号，附加时间戳与随机段防碰撞
+        const safeName = fileName.replace(/[^\w.\u4e00-\u9fa5-]+/g, '_');
+        const relPath = `${ATTACHMENT_RELPATH_PREFIX}${Date.now()}-${randomUUID().slice(0, 6)}-${safeName}`;
+        await fs.writeFile(
+          path.join(getAttachmentDir(), path.basename(relPath)),
+          Buffer.from(base64, 'base64'),
+        );
+        return { ok: true, relPath };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+    // info 拖拽外部文件引用（拷贝进附件目录，避免 agent 直接依赖原始路径）
+    case 'workspace:resolveDroppedFile': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const fullPath = asString(payload.fullPath);
+      if (!fullPath) {
+        return { ok: false, error: 'invalid-dropped-file-payload' };
+      }
+      try {
+        await fs.mkdir(getAttachmentDir(), { recursive: true });
+        const safeName = path
+          .basename(fullPath)
+          .replace(/[^\w.\u4e00-\u9fa5-]+/g, '_');
+        const relPath = `${ATTACHMENT_RELPATH_PREFIX}${Date.now()}-${randomUUID().slice(0, 6)}-${safeName}`;
+        await fs.copyFile(fullPath, path.join(getAttachmentDir(), path.basename(relPath)));
+        return { ok: true, relPath };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+    // info 结构化 plan 落库（每线程保留最新一份，宽松承载渲染层结构）
+    case 'plan:saveStructured': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const plan = payload.plan;
+      if (!threadId || !plan || typeof plan !== 'object') {
+        return { ok: false, error: 'invalid-plan-structured-payload' };
+      }
+      const snapshot = readSnapshot();
+      snapshot.plans[threadId] = plan as IdeThreadPlan;
+      writeSnapshot(snapshot);
+      return { ok: true };
+    }
+    // info 读取线程 plan（含 sourcePath/sourceRelPath 供编辑器定位与执行标记）
+    case 'threads:getPlan': {
+      const threadId = asString(argAt(args, 0));
+      const snapshot = readSnapshot();
+      return { ok: true, plan: snapshot.plans[threadId] ?? null };
+    }
+    // info 已执行 plan 的 pathKey 列表
+    case 'threads:getExecutedPlanKeys': {
+      const threadId = asString(argAt(args, 0));
+      const snapshot = readSnapshot();
+      return { ok: true, keys: snapshot.executedPlanKeys[threadId] ?? [] };
+    }
+    // info 标记 plan 已执行（pathKey 去重入库）
+    case 'threads:markPlanExecuted': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const pathKey = asString(payload.pathKey);
+      if (!threadId || !pathKey) {
+        return { ok: false, error: 'invalid-plan-executed-payload' };
+      }
+      const snapshot = readSnapshot();
+      const keys = snapshot.executedPlanKeys[threadId] ?? [];
+      if (!keys.includes(pathKey)) {
+        snapshot.executedPlanKeys[threadId] = [...keys, pathKey];
+        writeSnapshot(snapshot);
+      }
+      return { ok: true };
+    }
+    // info Token 用量统计（面板数据源；按渲染层统计开关与数据目录设置返回）
+    case 'usageStats:get': {
+      const setting = readIdeUsageStatsSetting();
+      if (!setting.enabled) {
+        return { ok: false, reason: 'disabled' };
+      }
+      const dataDir = setting.dataDir.trim();
+      if (!dataDir) {
+        return { ok: false, reason: 'no-directory' };
+      }
+      return {
+        ok: true,
+        dataDir,
+        agentLineByDay: {},
+        tokenEvents: readIdeUsageEvents(),
+      };
+    }
+    default:
+      return { ok: false, error: `unknown-ide-chat-action: ${action}` };
+  }
+}
