@@ -209,6 +209,40 @@ export function buildUnifiedDiff(
   return [...header, ...hunks].join('\n');
 }
 
+/** hunk 头解析（@@ -o,oc +n,nc @@） */
+const HUNK_META_RE = /^@@ -(\d+),(\d+) \+(\d+),(\d+) @@/;
+
+/**
+ * 构造逆 unified diff（单 hunk 撤销用）：交换 +/- 行，hunk 头 old/new 行号互换
+ * 文件头（---/+++）与 no-newline 标记保持原样
+ * @param chunk unified diff 文本（可含多个 hunk）
+ */
+export function buildInverseUnifiedDiff(chunk: string): string {
+  return chunk
+    .split('\n')
+    .map((line) => {
+      if (line.startsWith('@@')) {
+        const m = HUNK_META_RE.exec(line);
+        if (!m) {
+          return line;
+        }
+        // info 逆补丁的 old 侧是原补丁的 new 侧（行号/计数互换）
+        return `@@ -${m[3]},${m[4]} +${m[1]},${m[2]} @@`;
+      }
+      if (line.startsWith('---') || line.startsWith('+++') || line.startsWith('\\')) {
+        return line;
+      }
+      if (line.startsWith('+')) {
+        return `-${line.slice(1)}`;
+      }
+      if (line.startsWith('-')) {
+        return `+${line.slice(1)}`;
+      }
+      return line;
+    })
+    .join('\n');
+}
+
 /** 解析后的 hunk 结构 */
 export interface ParsedHunk {
   oldStart: number;

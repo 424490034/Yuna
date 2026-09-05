@@ -61,6 +61,16 @@ export default async function (props: Props): Promise<IdeBrowserRpcResp> {
     }
     case 'commandResult':
       return { ok: control.resolveBrowserCommandResult(args[0] as Record<string, unknown>) };
+    case 'composerAppendDraft': {
+      // info 浏览器窗口草稿注入宿主窗口输入框（渲染层 subscribeComposerAppendDraft 消费）
+      const payload = (args[0] ?? {}) as Record<string, unknown>;
+      const text = typeof payload.text === 'string' ? payload.text.trim() : '';
+      if (!text) {
+        return { ok: false, error: 'empty-draft' };
+      }
+      const sent = control.sendToHostWindow(hostKey, 'async-shell:composerAppendDraft', { text });
+      return { ok: sent };
+    }
     default:
       return { ok: false, error: `unknown-browser-action: ${action}` };
   }

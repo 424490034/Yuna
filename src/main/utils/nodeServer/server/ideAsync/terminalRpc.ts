@@ -78,6 +78,21 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
     }
     case 'sessionWrite':
       return { ok: sessionService.writeTerminalSession(str(0), str(1)) };
+    case 'sessionExecLine': {
+      // info 命令写入最近创建的存活会话执行（无存活会话时诚实失败，避免假成功）
+      const cmd = str(0);
+      if (!cmd) {
+        return { ok: false, error: 'empty-command' };
+      }
+      const target = sessionService
+        .listTerminalSessions()
+        .filter((s) => s.alive)
+        .sort((a, b) => b.createdAt - a.createdAt)[0];
+      if (!target) {
+        return { ok: false, error: 'no-active-session' };
+      }
+      return { ok: sessionService.writeTerminalSession(target.id, `${cmd}\r`), sessionId: target.id };
+    }
     case 'sessionResize':
       return {
         ok: sessionService.resizeTerminalSession(str(0), Number(arg(1)) || 80, Number(arg(2)) || 24),

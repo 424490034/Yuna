@@ -26,6 +26,7 @@ import {
   reconcileOrphanEntries,
   type IdeAgentSessionEntry,
 } from '../../../aiRuntime/ide/chat/agentSessionCore';
+import { buildInverseUnifiedDiff } from '../../../aiRuntime/ide/chat/agentSnapshotCore';
 import {
   deriveLifecycle,
   deriveSendInput,
@@ -1036,7 +1037,9 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       return { ok: true, hasAny: paths.length > 0, paths };
     }
     // info 应用单个 diff chunk（从 chunk 头解析 relPath，以快照原内容为基准应用）
-    case 'agent:applyDiffChunk': {
+    // info agent:acceptFileHunk 为渲染层单 hunk 接受的别名（载荷多带 relPath 字段，忽略）
+    case 'agent:applyDiffChunk':
+    case 'agent:acceptFileHunk': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const tid = asString(payload.threadId);
       const chunk = asString(payload.chunk);
@@ -1054,8 +1057,26 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       }
       const r = await applyChunkToWorkspace(tid, relPath, chunk);
       return r.ok
-        ? { ok: true, applied: [relPath], failed: [] }
+        ? { ok: true, applied: [relPath], failed: [], cleared: r.ok }
         : { ok: false, applied: [], failed: [{ path: relPath, reason: r.error ?? 'apply-failed' }] };
+    }
+    // info 单 hunk 撤销：构造逆补丁后按同一基线应用（未应用过该 hunk 时上下文校验失败，诚实报错）
+    case 'agent:revertFileHunk': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const tid = asString(payload.threadId);
+      const chunk = asString(payload.chunk);
+      if (!tid || !chunk) {
+        return { ok: false, error: 'invalid-revert-payload' };
+      }
+      const relPath = extractDiffRelPath(chunk);
+      if (!relPath) {
+        return { ok: false, error: 'relpath-not-found-in-diff' };
+      }
+      const inverse = buildInverseUnifiedDiff(chunk);
+      const r = await applyChunkToWorkspace(tid, relPath, inverse);
+      return r.ok
+        ? { ok: true, cleared: true }
+        : { ok: false, error: r.error ?? 'revert-failed' };
     }
     // info 批量应用 diff chunks（逐条应用，互不影响）
     case 'agent:applyDiffChunks': {

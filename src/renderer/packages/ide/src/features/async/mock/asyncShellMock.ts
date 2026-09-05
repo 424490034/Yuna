@@ -82,6 +82,8 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'agent:close',
   'agent:applyDiffChunk',
   'agent:applyDiffChunks',
+  'agent:acceptFileHunk',
+  'agent:revertFileHunk',
   'agent:keepLastTurn',
   'agent:keepFile',
   'agent:revertLastTurn',
@@ -92,6 +94,7 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'team:getBuiltinCatalog',
   'plan:save',
   'plan:saveStructured',
+  'usageStats:get',
 ]);
 
 /** 平台 Electron preload 最小接口（clipboard/openExternal/store） */
@@ -278,7 +281,6 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'workspace:searchSymbols',
   'app:getPaths',
   'app:getVersion',
-  'usageStats:get',
   'usageStats:pickDirectory',
   'fs:listDir',
   'fs:readFile',
@@ -1408,7 +1410,13 @@ const invokeHandler = async (
       ]);
       return rpc ?? { ok: true };
     }
-    case channel === 'composer:appendDraft':
+    case channel === 'composer:appendDraft': {
+      // info 平台环境：浏览器窗口草稿经主进程广播到 async 窗口（subscribeComposerAppendDraft 消费）
+      const rpc = await invokeBrowserRpc('composerAppendDraft', [
+        args[0] ?? {},
+      ]);
+      return rpc ?? { ok: false, error: 'browser-rpc-unreachable' };
+    }
     case channel === 'browser:windowReady':
       return { ok: true };
     case channel === 'shell:openExternalUrl': {
@@ -1436,14 +1444,20 @@ const invokeHandler = async (
       return { applied: [], failed: [] };
     case channel === 'agent:applyDiffChunks':
       return { applied: [], failed: [], succeededIds: [] };
-    case channel === 'agent:keepLastTurn':
-    case channel === 'agent:keepFile':
+    // info 交互式审批 affordance：平台模式主进程无事件源（对话框不可达），显式失败避免假成功；浏览器 E2E 保持 mock
     case channel === 'agent:toolApprovalRespond':
     case channel === 'agent:mistakeLimitRespond':
+    case channel === 'agent:userInputRespond':
+    case channel === 'plan:toolQuestionRespond':
+      if (getPlatformElectron()) {
+        return { ok: false, error: 'interactive-approval-not-supported' };
+      }
+      return { ok: true };
+    case channel === 'agent:keepLastTurn':
+    case channel === 'agent:keepFile':
     case channel === 'agent:sendInput':
     case channel === 'agent:resume':
     case channel === 'agent:close':
-    case channel === 'agent:userInputRespond':
     case channel === 'agent:seedFileSnapshot':
       return { ok: true };
     case channel === 'agent:revertLastTurn':
@@ -1462,7 +1476,6 @@ const invokeHandler = async (
     case channel === 'threads:delete':
     case channel === 'threads:rename':
     case channel === 'plan:saveStructured':
-    case channel === 'plan:toolQuestionRespond':
     case channel === 'team:planApprovalRespond':
       return { ok: true };
     case channel === 'threads:getExecutedPlanKeys':
@@ -1547,12 +1560,23 @@ const invokeHandler = async (
     case channel === 'app:setUnreadBadgeCount':
     case channel === 'app:windowMinimize':
     case channel === 'app:windowToggleMaximize':
-    case channel === 'terminal:execLine':
     case channel === 'term:sessionClearPrompt':
-    case channel === 'term:sessionRespondToPrompt':
     case channel === 'auto-update:install':
     case channel === 'auto-update:open-folder':
       return { ok: true };
+    case channel === 'terminal:execLine': {
+      // info 平台环境：命令写入最近活跃终端会话执行（无会话时诚实失败）
+      const rpc = await invokeTerminalRpc('sessionExecLine', [args[0] ?? '']);
+      return rpc ?? { ok: false, error: 'terminal-rpc-unreachable' };
+    }
+    case channel === 'term:sessionRespondToPrompt': {
+      // info 平台环境：认证密码写入 PTY（等价 sessionWrite；浏览器模式假成功）
+      const rpc = await invokeTerminalRpc('sessionWrite', [
+        args[0] ?? '',
+        args[1] ?? '',
+      ]);
+      return rpc ?? { ok: false, error: 'terminal-rpc-unreachable' };
+    }
     case channel === 'app:windowSurfaceStatus':
       return { ok: true, exists: false };
 
@@ -1809,7 +1833,9 @@ export const createAsyncShellMock = () => ({
   subscribeThemeMode: noopUnsubscribe,
   subscribeWorkspaceFsTouched: noopUnsubscribe,
   subscribeWorkspaceFileIndexReady: noopUnsubscribe,
-  subscribePluginsChanged: noopUnsubscribe,
+  // info 主进程 pluginRpc 变更广播（跨窗口插件/技能刷新）
+  subscribePluginsChanged: (callback: () => void) =>
+    subscribePlatformChannel('async-shell:pluginsChanged', () => callback()),
   subscribeBrowserNewWindow: (
     callback: (payload: { url: string; disposition?: string }) => void,
   ) =>
@@ -1864,7 +1890,13 @@ export const createAsyncShellMock = () => ({
     subscribePlatformChannel('async-shell:openSettingsNav', (nav) =>
       callback(String(nav)),
     ),
-  subscribeComposerAppendDraft: noopUnsubscribe,
+  // info 主进程 browserRpc 草稿注入广播（浏览器窗口「发送到 Agent」）
+  subscribeComposerAppendDraft: (
+    callback: (payload: { text?: string } | string) => void,
+  ) =>
+    subscribePlatformChannel('async-shell:composerAppendDraft', (payload) =>
+      callback((payload ?? {}) as { text?: string }),
+    ),
   subscribeCaptureAnalysisDispatch: (
     callback: (payload: {
       prompt?: string;

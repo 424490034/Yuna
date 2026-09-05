@@ -14,6 +14,7 @@ import {
   buildUnifiedDiff,
   applyUnifiedDiff,
   buildPendingPatches,
+  buildInverseUnifiedDiff,
 } from './agentSnapshotCore';
 
 describe('快照会话登记表', () => {
@@ -110,5 +111,36 @@ describe('buildPendingPatches', () => {
     registerSnapshot(session, 'new.ts', 'C:/ws/new.ts', null, false);
     const patches = await buildPendingPatches(session.entries, async () => 'hello');
     expect(patches[0].chunk).toContain('+hello');
+  });
+});
+
+describe('buildInverseUnifiedDiff', () => {
+  it('交换 +/- 行并保留文件头与上下文', () => {
+    const chunk = ['--- a/a.ts', '+++ b/a.ts', '@@ -1,3 +1,3 @@', ' ctx', '-old', '+new', ' ctx2'].join('\n');
+    const inv = buildInverseUnifiedDiff(chunk);
+    const lines = inv.split('\n');
+    expect(lines[0]).toBe('--- a/a.ts');
+    expect(lines[1]).toBe('+++ b/a.ts');
+    expect(lines[3]).toBe(' ctx');
+    expect(lines[4]).toBe('+old');
+    expect(lines[5]).toBe('-new');
+  });
+
+  it('hunk 头 old/new 行号互换', () => {
+    const chunk = ['--- a/a.ts', '+++ b/a.ts', '@@ -10,3 +12,4 @@', '-x', '+y'].join('\n');
+    const inv = buildInverseUnifiedDiff(chunk);
+    expect(inv.split('\n')[2]).toBe('@@ -12,4 +10,3 @@');
+  });
+
+  it('往返还原：应用补丁后应用逆补丁恢复原内容', () => {
+    const original = ['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7'].join('\n');
+    const modified = ['l1', 'l2', 'X3', 'X4', 'l5', 'added', 'l6', 'l7'].join('\n');
+    const diff = buildUnifiedDiff('a.ts', original, modified);
+    const applied = applyUnifiedDiff(original, diff);
+    expect(applied.ok).toBe(true);
+    const inv = buildInverseUnifiedDiff(diff);
+    const restored = applyUnifiedDiff(applied.content ?? '', inv);
+    expect(restored.ok).toBe(true);
+    expect(restored.content).toBe(original);
   });
 });
