@@ -400,14 +400,14 @@ function deriveAutoTitle(text: string): string {
  * @param threadId 线程 id
  * @param userText 首条用户消息
  * @param assistantPreview 助手首答开头
- * @param modelId 渲染层模型条目 id
+ * @param modelId 渲染层选择的模型条目 id（缺省回落默认模型）
  */
 async function upgradeThreadTitleByModel(
   asyncWinId: string,
   threadId: string,
   userText: string,
   assistantPreview: string,
-  modelId: string,
+  modelId?: string,
 ): Promise<void> {
   try {
     const generated = await generateIdeThreadTitle(modelId, userText, assistantPreview);
@@ -584,7 +584,14 @@ function dispatchTeamTurn(
         if (target.title === DEFAULT_THREAD_TITLE) {
           target.title = deriveAutoTitle(text);
           writeSnapshot(next);
-          void upgradeThreadTitleByModel(asyncWinId, threadId, text, finalText, target.id);
+          // info 标题升级使用渲染层所选模型条目 id（勿传线程 id，缺失回落默认模型）
+          void upgradeThreadTitleByModel(
+            asyncWinId,
+            threadId,
+            text,
+            finalText,
+            asString(payload.modelId) || undefined,
+          );
         }
         writeSnapshot(next);
       }
