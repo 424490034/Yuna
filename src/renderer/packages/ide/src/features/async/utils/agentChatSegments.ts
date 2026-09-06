@@ -1204,6 +1204,26 @@ function summarizeToolActivity(mk: ParsedMarker, t: TFunction): ActivitySegment 
 				mk
 			);
 		}
+		// info 子任务族工具：优先使用既有 i18n 文案，缺失时回退原始工具名
+		case 'TaskCreate':
+		case 'TaskList':
+		case 'TaskGet':
+		case 'TaskOutput':
+		case 'TaskStop': {
+			// info 按实测键名前缀拼接文案键（agent.tool.<工具名>）
+			const key = `agent.tool.${mk.name}`;
+			// info 翻译文案（t() 缺失 key 时返回键名本身，据此回退）
+			const label = t(key);
+			return withNestActivity(
+				{
+					type: 'activity',
+					text: inProgress ? t('agent.toolPending', { name: label }) : label === key ? mk.name : label,
+					status: inProgress ? 'pending' : failed ? 'error' : 'success',
+					detail,
+				},
+				mk
+			);
+		}
 		default:
 			return withNestActivity(
 				{

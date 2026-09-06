@@ -2101,6 +2101,8 @@ export const messagesZhCN: Record<string, string> = {
 	'errors.modelNameEmpty': '模型请求名称为空。请在「模型」中编辑该条目的「请求名称」。',
 	'errors.proxyInvalid': '代理地址无效。',
 	'errors.noMessages': '没有可发送的对话消息。',
+	'errors.chatInFlight': '当前会话已有进行中的对话，请先等待完成或中止。',
+	'errors.threadNotFound': '会话不存在或已被删除，请刷新列表。',
 
 	// settings nav
 	'settings.nav.editor': '编辑器',

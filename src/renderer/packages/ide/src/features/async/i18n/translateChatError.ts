@@ -8,23 +8,30 @@ export function isChatAssistantErrorLine(content: string, t: TFunction): boolean
 
 /** 主进程 / Agent 循环发出的固定中文错误 → 词典 key */
 const CHAT_ERROR_TO_KEY: Record<string, string> = {
-	'未配置 OpenAI 兼容 API Key。请在设置 → Models → API Keys 中填写。': 'errors.noOpenAIKey',
-	'未配置 Anthropic API Key。请在设置 → Models → API Keys 中填写。': 'errors.noAnthropicKey',
-	'模型请求名称为空。请在 Models 中编辑该模型的「请求名称」。': 'errors.modelNameEmpty',
-	'模型请求名称为空。': 'errors.modelNameEmpty',
-	'代理地址无效。': 'errors.proxyInvalid',
-	'没有可发送的对话消息。': 'errors.noMessages',
-	'无法解析当前模型：请在 Models 中至少添加并启用一条模型，填写「请求名称」并选择请求范式；若选 Auto，请确保已启用列表中有可用项。':
-		'errors.modelResolve',
-	'未选择模型。请在输入区选择模型，或在设置 → 模型中添加提供商与模型并选择默认模型。': 'errors.modelNotChosen',
-	'无法解析当前模型：该模型不存在、未在启用列表中或「请求名称」为空。请在设置 → 模型中检查。': 'errors.modelResolve',
-	'无法解析当前模型：该模型未关联到有效提供商。请在设置 → 模型中为模型指定提供商，或重新添加提供商。': 'errors.modelNoProvider',
+	// info 当前主进程实际错误串映射（原文与标点以 grep 实测为准）
+	'当前会话已有进行中的对话，请先等待完成或中止': 'errors.chatInFlight',
+	'IDE 设置中尚未配置任何模型': 'errors.modelResolve',
 };
 
+/** 动态插值错误串的稳定尾部片段 → 词典 key（模型 / Provider 名称可变，无法精确匹配） */
+const CHAT_ERROR_TAIL_TO_KEY: ReadonlyArray<readonly [suffix: string, key: string]> = [
+	// info 模型级错误串尾部片段，实测自 resolveIdeModelRuntimeConfig
+	['」缺少 Provider 配置', 'errors.modelNoProvider'],
+	['」未配置 API Key', 'errors.noOpenAIKey'],
+	['」未配置请求名称', 'errors.modelNameEmpty'],
+];
+
 export function translateChatError(raw: string, t: TFunction): string {
-	const key = CHAT_ERROR_TO_KEY[raw.trim()];
+	// info 去除首尾空白后先做固定错误串精确匹配
+	const trimmed = raw.trim();
+	const key = CHAT_ERROR_TO_KEY[trimmed];
 	if (key) {
 		return t(key);
+	}
+	// info 动态插值错误串按稳定尾部片段匹配
+	const tail = CHAT_ERROR_TAIL_TO_KEY.find(([suffix]) => trimmed.endsWith(suffix));
+	if (tail) {
+		return t(tail[1]);
 	}
 	return raw;
 }

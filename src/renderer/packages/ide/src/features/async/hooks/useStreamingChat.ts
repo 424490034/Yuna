@@ -461,7 +461,12 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 					void rt.loadMessages(targetThreadId);
 					return;
 				}
-				if (sendResult?.error === 'no-model') {
+				// info 会话占用 / 会话不存在错误码：展示专属错误提示
+				if (sendResult?.error === 'chat-in-flight') {
+					rt.flashComposerAttachErr(rt.t('errors.chatInFlight'));
+				} else if (sendResult?.error === 'thread-not-found') {
+					rt.flashComposerAttachErr(rt.t('errors.threadNotFound'));
+				} else if (sendResult?.error === 'no-model') {
 					rt.flashComposerAttachErr(rt.t('app.noModelSelected'));
 				} else {
 					const reason =

@@ -2130,6 +2130,9 @@ export const messagesEn: Record<string, string> = {
 	'errors.modelNameEmpty': 'Model request name is empty. Edit the entry in Models.',
 	'errors.proxyInvalid': 'Invalid proxy URL.',
 	'errors.noMessages': 'No messages to send.',
+	'errors.chatInFlight':
+		'A conversation is already running in this thread. Wait for it to finish or stop it first.',
+	'errors.threadNotFound': 'Thread not found or deleted. Refresh the list.',
 
 	// settings nav
 	'settings.nav.editor': 'Editor',
