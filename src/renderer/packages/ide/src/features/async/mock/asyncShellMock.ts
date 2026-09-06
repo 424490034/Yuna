@@ -1169,10 +1169,6 @@ const invokeHandler = async (
     case channel === 'fs:removeEntry':
       return { ok: true };
 
-    // info LSP
-    case channel === 'lsp:ts:stop':
-      return { ok: true };
-
     // info MCP / 插件
     case channel === 'mcp:getStatuses':
       return [];

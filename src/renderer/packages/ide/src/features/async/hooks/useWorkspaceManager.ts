@@ -156,14 +156,6 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 		};
 	}, [shell, workspace]);
 
-	// ── TS LSP ────────────────────────────────────────────────────────────────
-	// 不在渲染进程自动启动 LSP。关闭工作区时通知主进程释放 WorkspaceLspManager。
-
-	useEffect(() => {
-		if (!shell || workspace) return;
-		void shell.invoke('lsp:ts:stop').catch(() => {});
-	}, [shell, workspace]);
-
 	return {
 		workspace,
 		setWorkspace,
