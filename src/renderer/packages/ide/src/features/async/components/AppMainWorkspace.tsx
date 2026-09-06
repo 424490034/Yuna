@@ -1254,7 +1254,51 @@ function AppMainWorkspaceInner() {
 	/** 有用户消息的会话列表 */
 	const visibleThreads = useMemo(() => threads.filter((thread) => thread.hasUserMessages), [threads]);
 
-	/** 按搜索关键字拆分的今日会话与归档会话 */
+	/** 历史全文搜索命中（后端 threads:searchHistory 返回，按 threadId 关联线程条目） */
+	const [historyHits, setHistoryHits] = useState<Array<{ threadId: string; snippet: string }>>([]);
+
+	/** 搜索词变化后 300ms 防抖查询后端全文索引（<2 字符或无壳 API 时清空不查询） */
+	useEffect(() => {
+		const q = threadSearch.trim();
+		if (q.length < 2 || !shell) {
+			setHistoryHits([]);
+			return;
+		}
+		/** 本轮 effect 失效标记（清理时置位，丢弃在途旧响应防止竞态覆盖） */
+		let cancelled = false;
+		/** 300ms 防抖定时器（重触发/卸载时清理，避免请求风暴） */
+		const timer = setTimeout(() => {
+			void (async () => {
+				try {
+					/** 响应形状：{ ok: true, hits: Array<{ threadId, threadTitle, messageId, role, snippet, at }> } */
+					const r = (await shell.invoke('threads:searchHistory', q)) as {
+						ok?: boolean;
+						hits?: Array<{ threadId?: unknown; snippet?: unknown }>;
+					};
+					if (cancelled) {
+						return;
+					}
+					/** 仅保留 threadId 合法的命中并归一化 snippet（不允许 any 进下游） */
+					const hits = (r.hits ?? []).flatMap((h) =>
+						typeof h.threadId === 'string'
+							? [{ threadId: h.threadId, snippet: typeof h.snippet === 'string' ? h.snippet : '' }]
+							: []
+					);
+					setHistoryHits(hits);
+				} catch {
+					if (!cancelled) {
+						setHistoryHits([]);
+					}
+				}
+			})();
+		}, 300);
+		return () => {
+			cancelled = true;
+			clearTimeout(timer);
+		};
+	}, [threadSearch, shell]);
+
+	/** 按搜索关键字拆分的今日会话与归档会话（本地标题过滤在前，后端正文命中补充在后） */
 	const { todayThreads, archivedThreads } = useMemo(() => {
 		const q = threadSearch.trim().toLowerCase();
 		const list = q
@@ -1264,9 +1308,29 @@ function AppMainWorkspaceInner() {
 						(t.subtitleFallback ?? '').toLowerCase().includes(q)
 				)
 			: visibleThreads;
+		/** 后端正文命中补充列表（仅本地过滤未覆盖的线程，去重后按列表顺序追加） */
+		const extras: ThreadInfo[] = [];
+		if (q && historyHits.length > 0) {
+			/** 本地已命中的线程 id 集合（后端命中不再重复并入） */
+			const localIds = new Set(list.map((t) => t.id));
+			/** threadId → 首个命中片段（多消息命中同线程时取最新一条） */
+			const snippetById = new Map<string, string>();
+			for (const hit of historyHits) {
+				if (!localIds.has(hit.threadId) && !snippetById.has(hit.threadId)) {
+					snippetById.set(hit.threadId, hit.snippet);
+				}
+			}
+			// info 命中片段挂到派生条目的 subtitleFallback 展示（不污染全局 threads 状态）
+			for (const t of visibleThreads) {
+				const snippet = snippetById.get(t.id);
+				if (snippet !== undefined) {
+					extras.push({ ...t, subtitleFallback: snippet || t.subtitleFallback });
+				}
+			}
+		}
 		const today: ThreadInfo[] = [];
 		const archived: ThreadInfo[] = [];
-		for (const t of list) {
+		for (const t of [...list, ...extras]) {
 			if (t.isToday) {
 				today.push(t);
 			} else {
@@ -1274,7 +1338,7 @@ function AppMainWorkspaceInner() {
 			}
 		}
 		return { todayThreads: today, archivedThreads: archived };
-	}, [visibleThreads, threadSearch]);
+	}, [visibleThreads, threadSearch, historyHits]);
 
 	/** 会话按更新时间倒序（用于前后切换导航） */
 	const threadsChrono = useMemo(
