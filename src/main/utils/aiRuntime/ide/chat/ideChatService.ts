@@ -1274,17 +1274,20 @@ export async function buildIdeToolSet(
                 result: res.text.trim() || '（子 agent 无输出）',
               });
             } catch (err) {
-              subAgentRegistry.finish(
+              // info 仅当本次真正转为失败态时发射（已被 TaskStop 标记停止的场景由停止侧负责通知，避免双重 toast）
+              const finished = subAgentRegistry.finish(
                 task.id,
                 'failed',
                 err instanceof Error ? err.message : String(err),
               );
-              // info 通知宿主窗口：后台子任务失败（渲染层 toast + 线程刷新）
-              onBackgroundTaskDone?.({
-                agentId: task.id,
-                success: false,
-                result: err instanceof Error ? err.message : String(err),
-              });
+              if (finished) {
+                // info 通知宿主窗口：后台子任务失败（渲染层 toast + 线程刷新）
+                onBackgroundTaskDone?.({
+                  agentId: task.id,
+                  success: false,
+                  result: err instanceof Error ? err.message : String(err),
+                });
+              }
             }
           })();
           return `ok: 子任务已派发（taskId=${task.id}），完成后可用 TaskOutput 读取结果`;

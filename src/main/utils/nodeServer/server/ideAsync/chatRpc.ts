@@ -749,7 +749,7 @@ function dispatchTurn(
         if (target.title === DEFAULT_THREAD_TITLE) {
           target.title = deriveAutoTitle(text);
           writeSnapshot(next);
-          void upgradeThreadTitleByModel(asyncWinId, threadId, text, flattenedText, target.id);
+          void upgradeThreadTitleByModel(asyncWinId, threadId, text, flattenedText, asString(payload.modelId) || undefined);
         }
         // info 记录抽取进度（抽取后重置节奏计数；工具计数兼容结构化）
         if (shouldExtract) {
