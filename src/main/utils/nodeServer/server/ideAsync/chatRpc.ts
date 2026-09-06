@@ -42,6 +42,13 @@ import {
 } from '../../../aiRuntime/ide/team/ideTeamOrchestrator';
 import { getBuiltinCatalogPayload } from '../../../aiRuntime/ide/team/builtinTeamCatalog';
 import {
+  abortInteractionWaitersForThread,
+  resolveMistakeLimit,
+  resolvePlanQuestion,
+  resolveToolApproval,
+  resolveUserInput,
+} from '../../../aiRuntime/ide/chat/agentInteractionCore';
+import {
   applyChunkToWorkspace,
   clearThreadSnapshots,
   getSnapshotPreviousContent,
@@ -53,6 +60,11 @@ import {
 } from '../../../aiRuntime/ide/chat/agentSnapshotService';
 import { settingsStore } from './settingsRpc';
 import { readIdeWorkspaceRoot } from './workspaceRpc';
+import { searchSessionHistory } from '../../../aiRuntime/ide/chat/sessionSearchCore';
+import { readAgentLineByDay } from '../../../aiRuntime/ide/chat/usageStatsService';
+import { generateIdeThreadTitle } from '../../../aiRuntime/ide/chat/ideChatService';
+// info 结构化助手消息解析（工具计数与空判定）
+import { parseAgentAssistantPayload } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
 
 /** 从 unified diff 文本解析目标相对路径（+++ b/<path> 行；/dev/null 返回 null） */
 function extractDiffRelPath(chunk: string): string | null {
@@ -116,8 +128,11 @@ interface IdeChatSnapshot {
   plans: Record<string, IdeThreadPlan>;
   /** 每线程已执行 plan 的 pathKey 列表 */
   executedPlanKeys: Record<string, string[]>;
-  /** 每线程记忆抽取进度（hasExtracted + 抽取时消息数） */
-  memoryState: Record<string, { hasExtracted: boolean; extractedAt: number }>;
+  /** 每线程记忆抽取进度（hasExtracted + 抽取时消息总数 + 抽取时工具调用累计数） */
+  memoryState: Record<
+    string,
+    { hasExtracted: boolean; extractedAt: number; toolCallsSince?: number }
+  >;
   /** 每线程子 agent 会话快照（threadId → 条目；单 agent 场景 id=threadId） */
   agentSessions: Record<string, IdeAgentSessionEntry>;
 }
@@ -165,6 +180,15 @@ function readSnapshot(): IdeChatSnapshot {
 /** 写入快照 */
 function writeSnapshot(snapshot: IdeChatSnapshot): void {
   chatStore.set(StoreStorageKey.IdeAsyncChatStore, snapshot);
+}
+
+/** 清空会话存储（重置 IDE 数据目录用：中止运行轮/交互门后删除持久化键） */
+export function clearIdeChatStore(): void {
+  for (const t of readSnapshot().threads) {
+    abortIdeChat(t.id);
+    abortInteractionWaitersForThread(t.id);
+  }
+  chatStore.delete(StoreStorageKey.IdeAsyncChatStore);
 }
 
 /** agent_session_sync 推送防抖（毫秒；同线程连续变化仅推一次） */
@@ -370,6 +394,40 @@ function deriveAutoTitle(text: string): string {
     : normalized;
 }
 
+/**
+ * 模型生成标题异步升级（fire-and-forget；手动重命名竞态守卫 + 静默失败回落截断标题）
+ * @param asyncWinId 宿主窗口（标题变更后推送 threads 刷新事件）
+ * @param threadId 线程 id
+ * @param userText 首条用户消息
+ * @param assistantPreview 助手首答开头
+ * @param modelId 渲染层模型条目 id
+ */
+async function upgradeThreadTitleByModel(
+  asyncWinId: string,
+  threadId: string,
+  userText: string,
+  assistantPreview: string,
+  modelId: string,
+): Promise<void> {
+  try {
+    const generated = await generateIdeThreadTitle(modelId, userText, assistantPreview);
+    if (!generated) {
+      return;
+    }
+    const snapshot = readSnapshot();
+    const target = snapshot.threads.find((t) => t.id === threadId);
+    // info 竞态守卫：期间被手动重命名（title 不再等于截断兜底值）则不覆盖
+    if (!target || target.title !== deriveAutoTitle(userText)) {
+      return;
+    }
+    target.title = generated;
+    writeSnapshot(snapshot);
+    pushIdeChatEvent(asyncWinId, { type: 'threads-updated', threadId });
+  } catch {
+    // info 静默失败：截断兜底标题继续生效
+  }
+}
+
 /** IDE 设置快照中团队字段形状（渲染层 TeamSettings 的宽松读取） */
 type IdeTeamSettingsSnapshot = Record<string, unknown>;
 
@@ -414,6 +472,7 @@ function toIdeTeamExpert(raw: unknown): {
   systemPrompt: string;
   preferredModelId?: string;
   enabled?: boolean;
+  allowedTools?: string[];
 } | null {
   if (!raw || typeof raw !== 'object') {
     return null;
@@ -424,6 +483,12 @@ function toIdeTeamExpert(raw: unknown): {
   if (!id || !name) {
     return null;
   }
+  // info 工具白名单（字符串数组，trim 去空）
+  const allowedTools = Array.isArray(rec.allowedTools)
+    ? rec.allowedTools
+        .map((t) => (typeof t === 'string' ? t.trim() : ''))
+        .filter((t) => t.length > 0)
+    : undefined;
   return {
     id,
     name,
@@ -434,6 +499,7 @@ function toIdeTeamExpert(raw: unknown): {
       ? { preferredModelId: rec.preferredModelId.trim() }
       : {}),
     ...(rec.enabled === false ? { enabled: false } : {}),
+    ...(allowedTools && allowedTools.length > 0 ? { allowedTools } : {}),
   };
 }
 
@@ -455,6 +521,17 @@ function buildIdeTeamSettings(): IdeTeamSettings {
       : {}),
     ...(teamBoolField(team, 'enablePreflightReview') !== undefined
       ? { enablePreflightReview: teamBoolField(team, 'enablePreflightReview') }
+      : {}),
+    ...(teamBoolField(team, 'enableSimpleGoalShortCircuit') !== undefined
+      ? { enableSimpleGoalShortCircuit: teamBoolField(team, 'enableSimpleGoalShortCircuit') }
+      : {}),
+    ...(typeof team.taskSchedulingStrategy === 'string' &&
+    ['fifo', 'round-robin', 'least-busy', 'dependency-first', 'capability-match'].includes(
+      team.taskSchedulingStrategy,
+    )
+      ? {
+          taskSchedulingStrategy: team.taskSchedulingStrategy as IdeTeamSettings['taskSchedulingStrategy'],
+        }
       : {}),
     ...(team.planReviewer !== undefined
       ? { planReviewer: team.planReviewer === null ? null : toIdeTeamExpert(team.planReviewer) }
@@ -506,6 +583,8 @@ function dispatchTeamTurn(
         target.hasUserMessages = true;
         if (target.title === DEFAULT_THREAD_TITLE) {
           target.title = deriveAutoTitle(text);
+          writeSnapshot(next);
+          void upgradeThreadTitleByModel(asyncWinId, threadId, text, finalText, target.id);
         }
         writeSnapshot(next);
       }
@@ -549,6 +628,23 @@ function startChatSendForTeam(
 }
 
 /**
+ * 从 chat:send 载荷解析 creator 向导内置角色：
+ * skillCreator/ruleCreator/subagentCreator 任一存在时返回对应角色标识
+ */
+function resolveCreatorBuiltinRole(payload: Record<string, unknown>): string | undefined {
+  if (payload.skillCreator && typeof payload.skillCreator === 'object') {
+    return 'skill-creator';
+  }
+  if (payload.ruleCreator && typeof payload.ruleCreator === 'object') {
+    return 'rule-creator';
+  }
+  if (payload.subagentCreator && typeof payload.subagentCreator === 'object') {
+    return 'subagent-creator';
+  }
+  return undefined;
+}
+
+/**
  * 运行一轮对话派发（不追加用户消息，由调用方先行落库）
  */
 function dispatchTurn(
@@ -560,25 +656,39 @@ function dispatchTurn(
   const snapshot = readSnapshot();
   const history = snapshot.messages[threadId] ?? [];
 
-  // info 记忆抽取节奏判定：首抽与两次抽取间分别满足阈值才派发抽取
+  // info 记忆抽取节奏判定：首抽与两次抽取间分别满足消息阈值与工具调用阈值才派发抽取
   const workspaceRoot = readIdeWorkspaceRoot() ?? undefined;
   const memoryState = snapshot.memoryState[threadId] ?? {
     hasExtracted: false,
     extractedAt: 0,
+    toolCallsSince: 0,
   };
   const messageCount = history.length;
+  // info 工具调用计数与判定同源：直接统计历史 assistant 消息中的 tool_call 标记
+  const countToolCallMarkers = (messages: IdeChatMessage[]): number =>
+    messages.reduce(
+      (acc, m) =>
+        m.role === 'assistant' ? acc + (m.content.match(/<tool_call /g)?.length ?? 0) : acc,
+      0,
+    );
+  const toolCallsTotal = countToolCallMarkers(history);
   const thresholds = readIdeMemoryExtractionThresholds();
-  const shouldExtract =
-    !!workspaceRoot &&
-    (memoryState.hasExtracted
-      ? messageCount - memoryState.extractedAt >= thresholds.between
-      : messageCount >= thresholds.beforeFirst);
+  const messageQuotaMet = memoryState.hasExtracted
+    ? messageCount - memoryState.extractedAt >= thresholds.between
+    : messageCount >= thresholds.beforeFirst;
+  const toolQuotaMet =
+    thresholds.toolCallsBetween <= 0 ||
+    toolCallsTotal - (memoryState.toolCallsSince ?? 0) >= thresholds.toolCallsBetween;
+  const shouldExtract = !!workspaceRoot && messageQuotaMet && toolQuotaMet;
 
   // info 计划执行载荷透传（存在时计划全文注入 system 上下文）
   const planExecute =
     payload.planExecute && typeof payload.planExecute === 'object'
       ? (payload.planExecute as IdePlanExecutePayload)
       : undefined;
+
+  // info creator 向导载荷映射内置角色（skill/rule/subagent 创建向导由渲染层 sending 前收集）
+  const builtinRole = resolveCreatorBuiltinRole(payload);
 
   // info 历史转对话条目（assistant 工具标记文本直接作为上下文回放；parts 透传供多模态构建）
   const historyItems = history.map((m) => ({
@@ -590,52 +700,81 @@ function dispatchTurn(
   // info 轮次开始：登记会话快照 running 条目（agent:getSession 数据源）
   beginAgentSessionEntry(asyncWinId, threadId, text);
 
+  // info 落库门：结构化 parts 非空即入库（纯工具轮无文本也保留轨迹）
+  const hasPayload = (raw: string): boolean => {
+    const parsed = parseAgentAssistantPayload(raw);
+    return !!parsed && parsed.parts.length > 0;
+  };
+
   void runIdeChatTurn({
     asyncWinId,
     threadId,
     modelId: asString(payload.modelId) || undefined,
+    mode: asString(payload.mode) === 'plan' ? 'plan' : undefined,
     streamNonce:
       typeof payload.streamNonce === 'number' ? payload.streamNonce : undefined,
     workspaceRoot,
     extractMemory: shouldExtract,
     planExecute,
+    builtinRole,
     history: historyItems,
-    onFinish: (finalText) => {
-      // info 助手消息落库；线程摘要与自动命名同步收尾
+    onFinish: (structuredContent, flattenedText) => {
+      // info 助手消息结构化落库；线程摘要与自动命名同步收尾
       const next = readSnapshot();
       const target = next.threads.find((t) => t.id === threadId);
-      if (target && finalText.length > 0) {
+      if (target && hasPayload(structuredContent)) {
         const assistantMessages = next.messages[threadId] ?? [];
         assistantMessages.push({
           id: createIdeChatMessageId('assistant'),
           role: 'assistant',
-          content: finalText,
+          content: structuredContent,
         });
         next.messages[threadId] = assistantMessages;
         target.updatedAt = Date.now();
         target.previewCount = assistantMessages.length;
         target.hasUserMessages = true;
-        // info 默认标题自动命名（手动重命名过的线程跳过）
+        // info 默认标题自动命名（手动重命名过的线程跳过）：摘要文本送模型升级标题
         if (target.title === DEFAULT_THREAD_TITLE) {
           target.title = deriveAutoTitle(text);
+          writeSnapshot(next);
+          void upgradeThreadTitleByModel(asyncWinId, threadId, text, flattenedText, target.id);
         }
-        // info 记录抽取进度（抽取后重置节奏计数）
+        // info 记录抽取进度（抽取后重置节奏计数；工具计数兼容结构化）
         if (shouldExtract) {
           next.memoryState[threadId] = {
             hasExtracted: true,
             extractedAt: assistantMessages.length,
+            toolCallsSince: countToolCallMarkers(assistantMessages),
           };
         }
         writeSnapshot(next);
       }
     },
-    onSettled: (outcome, finalText) => {
+    onPersistPartial: (structuredContent) => {
+      // info 中断/失败轮部分落盘：保留已产生轨迹；不触发自动命名与记忆节奏更新
+      const next = readSnapshot();
+      const target = next.threads.find((t) => t.id === threadId);
+      if (target && hasPayload(structuredContent)) {
+        const assistantMessages = next.messages[threadId] ?? [];
+        assistantMessages.push({
+          id: createIdeChatMessageId('assistant'),
+          role: 'assistant',
+          content: structuredContent,
+        });
+        next.messages[threadId] = assistantMessages;
+        target.updatedAt = Date.now();
+        target.previewCount = assistantMessages.length;
+        target.hasUserMessages = true;
+        writeSnapshot(next);
+      }
+    },
+    onSettled: (outcome, flattenedText) => {
       // info 轮次终态：更新会话快照条目（completed/failed/aborted）并防抖推送
       finishAgentSessionEntry(asyncWinId, threadId, {
         outcome,
-        error: outcome === 'failed' ? finalText || '轮次失败' : null,
+        error: outcome === 'failed' ? flattenedText || '轮次失败' : null,
         lastUserText: text,
-        lastAssistantText: finalText,
+        lastAssistantText: flattenedText,
       });
     },
   });
@@ -784,13 +923,17 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       writeSnapshot(snapshot);
       return { ok: true };
     }
-    // info 删除线程（含消息清理与运行轮中止）
+    // info 删除线程（含消息清理与运行轮中止；团队会话联动取消）
     case 'threads:delete': {
       const threadId = asString(argAt(args, 0));
       if (!threadId) {
         return { ok: false, error: 'invalid-delete-payload' };
       }
       abortIdeChat(threadId);
+      // info 团队会话联动取消（与 chat:abort 同款语义；无团队会话时 no-op）
+      abortTeamSessionIfRunning(threadId);
+      // info 联动解锁挂起交互门（abortIdeChat 已触发 abort 信号，此处兜底清理注册表）
+      abortInteractionWaitersForThread(threadId);
       // info 联动清理线程快照（磁盘快照残留会导致误回滚）
       clearThreadSnapshots(threadId);
       const snapshot = readSnapshot();
@@ -823,6 +966,19 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
           ? buildAgentSessionSnapshot(threadId, sessionEntry)
           : null,
       };
+    }
+    // info 会话历史全文搜索（内存扫描 electron-store 快照，最新线程优先）
+    case 'threads:searchHistory': {
+      const query = asString(argAt(args, 0));
+      const limit = typeof argAt(args, 1) === 'number' ? (argAt(args, 1) as number) : 20;
+      const snapshot = readSnapshot();
+      const hits = searchSessionHistory(
+        snapshot.threads.map((t) => ({ id: t.id, title: t.title, updatedAt: t.updatedAt })),
+        snapshot.messages,
+        query,
+        limit,
+      );
+      return { ok: true, hits };
     }
     // info 子 agent 会话快照查询（运行态优先，持久化兜底）
     case 'agent:getSession': {
@@ -1025,6 +1181,55 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       );
       return { ok: resolved, ...(resolved ? {} : { error: 'proposal-not-pending' }) };
     }
+    // info 工具审批响应（解锁 agentInteractionCore 挂起的审批等待）
+    case 'agent:toolApprovalRespond': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const approvalId = asString(payload.approvalId);
+      if (!approvalId) {
+        return { ok: false, error: 'invalid-approval-id' };
+      }
+      const resolved = resolveToolApproval(approvalId, payload.approved === true);
+      return { ok: resolved, ...(resolved ? {} : { error: 'approval-not-pending' }) };
+    }
+    // info 用户输入响应（解锁 request_user_input 工具挂起）
+    case 'agent:userInputRespond': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const requestId = asString(payload.requestId);
+      if (!requestId) {
+        return { ok: false, error: 'invalid-request-id' };
+      }
+      const resolved = resolveUserInput(requestId, payload.answers);
+      return { ok: resolved, ...(resolved ? {} : { error: 'request-not-pending' }) };
+    }
+    // info 计划提问响应（解锁计划模式提问等待）
+    case 'plan:toolQuestionRespond': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const requestId = asString(payload.requestId);
+      if (!requestId) {
+        return { ok: false, error: 'invalid-request-id' };
+      }
+      const resolved = resolvePlanQuestion(
+        requestId,
+        asString(payload.answerText),
+        payload.skipped === true,
+      );
+      return { ok: resolved, ...(resolved ? {} : { error: 'request-not-pending' }) };
+    }
+    // info 错误上限恢复响应（解锁连续失败门等待）
+    case 'agent:mistakeLimitRespond': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const recoveryId = asString(payload.recoveryId);
+      const action = asString(payload.action);
+      if (!recoveryId || !['continue', 'stop', 'hint'].includes(action)) {
+        return { ok: false, error: 'invalid-recovery-payload' };
+      }
+      const resolved = resolveMistakeLimit(
+        recoveryId,
+        action as 'continue' | 'stop' | 'hint',
+        asString(payload.hint),
+      );
+      return { ok: resolved, ...(resolved ? {} : { error: 'recovery-not-pending' }) };
+    }
     // info 内置团队专家目录
     case 'team:getBuiltinCatalog': {
       const catalog = await getBuiltinCatalogPayload();
@@ -1180,8 +1385,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       if (!threadId || !Number.isInteger(visibleIndex) || visibleIndex < 0) {
         return { ok: false, error: 'invalid-resend-payload' };
       }
-      // info 与 chat:send 同款运行中守卫：进行中重发会截断历史造成孤儿消息/乱序
-      if (isIdeChatRunning(threadId)) {
+      // info 与 chat:send 同款运行中守卫：进行中重发会截断历史造成孤儿消息/乱序（含团队会话）
+      if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
         return { ok: false, error: 'chat-in-flight' };
       }
       const snapshot = readSnapshot();
@@ -1199,6 +1404,10 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       });
       snapshot.messages[threadId] = nextHistory;
       writeSnapshot(snapshot);
+      // info 与 chat:send 同款 mode 分流：团队会话重发走团队编排器
+      if (asString(payload.mode) === 'team') {
+        return dispatchTeamTurn(asyncWinId, threadId, text, payload);
+      }
       return dispatchTurn(asyncWinId, threadId, text, payload);
     }
     // info 保存 plan markdown 文件（userData/async-plans；文件名剥离路径段防穿越）
@@ -1359,7 +1568,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       return {
         ok: true,
         dataDir,
-        agentLineByDay: {},
+        agentLineByDay: readAgentLineByDay(),
         tokenEvents: readIdeUsageEvents(),
       };
     }
