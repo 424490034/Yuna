@@ -44,12 +44,6 @@
 
 ## 4. 第三方内嵌脚本
 
-### page-controller-iife.js (AI Motion 模块)
-- 来源: https://github.com/gaomeng1900/ai-motion
-- 作者: Simon <gaomeng1900@gmail.com>
-- 协议: MIT
-- 位置: resources/page-controller-iife.js
-
 ---
 
 ## 5. 其他开源依赖
