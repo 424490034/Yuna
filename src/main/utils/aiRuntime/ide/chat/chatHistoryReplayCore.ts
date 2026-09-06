@@ -3,8 +3,10 @@
  * 历史消息回放内核：把结构化助手消息展开为 AI SDK v6 原生 tool 序列，
  * 并在中断/畸形/重复场景做配对修复，保证发 API 的消息序列合法。
  */
+// info tool-result output 遵循 AI SDK ToolResultOutput 标准形状（text/error-text），避免 provider 转换层静默丢弃。
 
 import type { ModelMessage } from 'ai';
+import type { ToolResultOutput } from '@ai-sdk/provider-utils';
 import {
   isStructuredAssistantMessage,
   parseAgentAssistantPayload,
@@ -15,12 +17,12 @@ import {
 /** 中断工具调用的合成结果文案 */
 export const INTERRUPTED_TOOL_RESULT = '工具调用被中断，未获得执行结果';
 
-/** 工具块 → tool-result 输出值（中断合成 error，其余回放原文） */
-function toolResultOutput(part: AgentAssistantToolPart): unknown {
+/** 工具块 → 标准ToolResultOutput（中断合成 error-text，其余回放文本值） */
+function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
   if (part.result === '') {
-    return { isError: true, message: INTERRUPTED_TOOL_RESULT };
+    return { type: 'error-text', value: INTERRUPTED_TOOL_RESULT };
   }
-  return part.result;
+  return { type: 'text', value: part.result };
 }
 
 /** 结构化（或纯文本）助手内容 → ModelMessage 数组 */
@@ -59,7 +61,7 @@ export function buildAssistantModelMessages(content: string): ModelMessage[] {
       output: toolResultOutput(part),
     });
   }
-  // info 当前 ai 版本 ToolResultPart 的 output 为联合类型，回放原始文本/错误对象需按项目既有先例桥接类型
+  // info ToolResultPart 不含观察性 input 字段，且 output 为标准联合类型，桥接保留类型安全的最小 cast
   const messages: ModelMessage[] = [{ role: 'assistant', content: assistantContent as unknown } as ModelMessage];
   if (toolResults.length > 0) {
     messages.push({ role: 'tool', content: toolResults as unknown } as ModelMessage);

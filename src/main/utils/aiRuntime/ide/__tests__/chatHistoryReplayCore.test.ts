@@ -20,7 +20,7 @@ describe('chatHistoryReplayCore', () => {
     expect(content[1]).toMatchObject({ type: 'tool-call', toolCallId: 'c1', toolName: 'read_file', input: { relPath: 'a.ts' } });
     expect(msgs[1].role).toBe('tool');
     const results = msgs[1].content as Array<Record<string, unknown>>;
-    expect(results[0]).toMatchObject({ type: 'tool-result', toolCallId: 'c1', toolName: 'read_file', output: '内容' });
+    expect(results[0]).toMatchObject({ type: 'tool-result', toolCallId: 'c1', toolName: 'read_file', output: { type: 'text', value: '内容' } });
   });
 
   it('中断轮（result 空串）合成 error 结果，不产生孤儿 tool-call', () => {
@@ -31,7 +31,7 @@ describe('chatHistoryReplayCore', () => {
     });
     const msgs = buildAssistantModelMessages(raw);
     const results = msgs[1].content as Array<Record<string, unknown>>;
-    expect(results[0].output).toMatchObject({ isError: true, message: INTERRUPTED_TOOL_RESULT });
+    expect(results[0].output).toMatchObject({ type: 'error-text', value: INTERRUPTED_TOOL_RESULT });
   });
 
   it('失败工具（success false 但有 result）原样回放结果文本', () => {
@@ -42,7 +42,7 @@ describe('chatHistoryReplayCore', () => {
     });
     const msgs = buildAssistantModelMessages(raw);
     const results = msgs[1].content as Array<Record<string, unknown>>;
-    expect(results[0].output).toBe('permission denied');
+    expect(results[0].output).toEqual({ type: 'text', value: 'permission denied' });
   });
 
   it('纯文本/畸形 JSON 回退为单条纯文本 assistant 消息', () => {
