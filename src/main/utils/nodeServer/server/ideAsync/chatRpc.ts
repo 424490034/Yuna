@@ -664,13 +664,18 @@ function dispatchTurn(
     toolCallsSince: 0,
   };
   const messageCount = history.length;
-  // info 工具调用计数与判定同源：直接统计历史 assistant 消息中的 tool_call 标记
+  // info 工具调用计数（记忆抽取节奏数据源）：结构化消息按 tool parts 统计，旧文本消息回退 XML 标记正则
   const countToolCallMarkers = (messages: IdeChatMessage[]): number =>
-    messages.reduce(
-      (acc, m) =>
-        m.role === 'assistant' ? acc + (m.content.match(/<tool_call /g)?.length ?? 0) : acc,
-      0,
-    );
+    messages.reduce((acc, m) => {
+      if (m.role !== 'assistant') {
+        return acc;
+      }
+      const parsed = parseAgentAssistantPayload(m.content);
+      if (parsed) {
+        return acc + parsed.parts.filter((p) => p.type === 'tool').length;
+      }
+      return acc + (m.content.match(/<tool_call /g)?.length ?? 0);
+    }, 0);
   const toolCallsTotal = countToolCallMarkers(history);
   const thresholds = readIdeMemoryExtractionThresholds();
   const messageQuotaMet = memoryState.hasExtracted
