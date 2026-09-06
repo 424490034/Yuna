@@ -19,6 +19,12 @@ import {
 import { getAsyncWindowById } from '../../../routerWin/ide/asyncAppWindow';
 import { lspService } from '../../../aiRuntime/ide/lsp/LspService';
 import { resolveInRoot } from './workspacePath';
+import {
+  createSymbolIndexStore,
+  extractSymbolsFromContent,
+  matchSymbolHits,
+  type SymbolEntry,
+} from '../../../aiRuntime/ide/chat/symbolIndexCore';
 
 /** 递归列文件上限（防止超大仓库拖垮主进程） */
 const MAX_LIST_FILES = 5000;
@@ -79,6 +85,12 @@ function writeSnapshot(snapshot: IdeWorkspaceSnapshot): void {
 
 /** 读取当前工作区根（供 gitRpc 等兄弟服务复用同一存储实例，避免双实例写覆盖） */
 export const readIdeWorkspaceRoot = (): string | null => readSnapshot().root;
+
+/** 清空工作区存储（重置 IDE 数据目录用；符号索引缓存联动失效） */
+export function clearIdeWorkspaceStore(): void {
+  symbolIndexStore.clearAll();
+  workspaceStore.delete(StoreStorageKey.IdeAsyncWorkspaceStore);
+}
 
 /** RPC 请求动作 → 参数元组 */
 export type IdeWorkspaceRpcReq = {
@@ -330,22 +342,12 @@ const MAX_SYMBOL_FILES = 400;
 /** 符号命中上限（渲染端 quickOpen 展示条数） */
 const MAX_SYMBOL_HITS = 60;
 
-/** 行级定义模式（跨语言常见声明；kind 为展示标签） */
-const SYMBOL_PATTERNS: Array<{ re: RegExp; kind: string }> = [
-  { re: /\b(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/, kind: 'function' },
-  { re: /\b(?:export\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)/, kind: 'class' },
-  { re: /\bexport\s+interface\s+([A-Za-z_$][\w$]*)/, kind: 'interface' },
-  { re: /\bexport\s+type\s+([A-Za-z_$][\w$]*)/, kind: 'type' },
-  { re: /\b(?:export\s+)?(?:const\s+)?enum\s+([A-Za-z_$][\w$]*)/, kind: 'enum' },
-  { re: /\bexport\s+const\s+([A-Za-z_$][\w$]*)\s*[:=]/, kind: 'const' },
-  { re: /^\s*def\s+([A-Za-z_][\w]*)\s*\(/, kind: 'function' },
-  { re: /^\s*class\s+([A-Za-z_][\w]*)\s*[:(:]/, kind: 'class' },
-];
-
 /**
- * 轻量文本符号扫描：对源码文件做行级定义模式匹配（无 LSP 依赖）。
+ * 轻量文本符号搜索：持久索引 + mtime 失效增量重扫（无 LSP 依赖）。
+ * 文件 mtime 未变的直接复用缓存符号；变化或缺失的文件才读盘重提。
  * 返回按「名称前缀命中优先 + 文件路径」排序的 top-K 命中。
  */
+const symbolIndexStore = createSymbolIndexStore();
 async function searchSymbolsInWorkspace(
   root: string,
   query: string,
@@ -359,37 +361,42 @@ async function searchSymbolsInWorkspace(
       return SYMBOL_FILE_EXTENSIONS.has(ext);
     })
     .slice(0, MAX_SYMBOL_FILES);
-  const lowerQuery = query.toLowerCase();
-  const hits: Array<{ name: string; path: string; line: number; kind: string }> = [];
+  // info 切根时清空旧索引，防跨工作区符号串扰
+  const cached = symbolIndexStore.get(root);
+  if (!cached) {
+    symbolIndexStore.clear(root);
+  }
   for (const rel of files) {
-    if (hits.length >= limit * 4) {
-      break;
-    }
-    let content: string;
+    const cachedEntry = cached?.get(rel);
+    let absPath: string;
     try {
-      content = await fs.readFile(path.join(root, rel), 'utf-8');
+      absPath = path.join(root, rel);
+      const stat = await fs.stat(absPath);
+      // info mtime 未变则命中缓存，跳过读盘
+      if (cachedEntry && cachedEntry.mtimeMs === stat.mtimeMs) {
+        continue;
+      }
+      const content = await fs.readFile(absPath, 'utf-8');
+      symbolIndexStore.set(root, rel, {
+        mtimeMs: stat.mtimeMs,
+        symbols: extractSymbolsFromContent(rel, content),
+      });
     } catch {
       continue;
     }
-    const lines = content.split(/\r?\n/).slice(0, 5000);
-    for (let i = 0; i < lines.length; i += 1) {
-      const line = lines[i];
-      for (const pattern of SYMBOL_PATTERNS) {
-        const m = pattern.re.exec(line);
-        if (m?.[1] && m[1].toLowerCase().includes(lowerQuery)) {
-          hits.push({ name: m[1], path: rel, line: i + 1, kind: pattern.kind });
-          break;
-        }
+  }
+  // info 汇总索引内全部符号做内存匹配（文件被删除的条目自然不参与）
+  const allSymbols: SymbolEntry[] = [];
+  const fileMap = symbolIndexStore.get(root);
+  if (fileMap) {
+    const validFiles = new Set(files);
+    for (const [rel, entry] of fileMap) {
+      if (validFiles.has(rel)) {
+        allSymbols.push(...entry.symbols);
       }
     }
   }
-  return hits
-    .sort((a, b) => {
-      const aPrefix = a.name.toLowerCase().startsWith(lowerQuery) ? 0 : 1;
-      const bPrefix = b.name.toLowerCase().startsWith(lowerQuery) ? 0 : 1;
-      return aPrefix - bPrefix || a.name.localeCompare(b.name) || a.path.localeCompare(b.path);
-    })
-    .slice(0, limit);
+  return matchSymbolHits(allSymbols, query, limit);
 }
 
 /** /ide/workspace/rpc 入口：IDE 工作区目录挂载、文件树与磁盘读写 */
@@ -1028,6 +1035,31 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
     // info 应用版本（关于面板与自动更新面板）
     case 'app:getVersion':
       return { ok: true, version: app.getVersion() };
+
+    // info 原生标题栏着色（Windows titleBarOverlay；其余平台诚实降级）
+    case 'theme:applyChrome': {
+      const payload = (argAt(args, 0) ?? {}) as {
+        backgroundColor?: string;
+        symbolColor?: string;
+      };
+      const win = getAsyncWindowById(asyncWinId);
+      if (!win) {
+        return { ok: false, error: 'window-not-found' };
+      }
+      try {
+        win.setTitleBarOverlay({
+          color: payload.backgroundColor,
+          symbolColor: payload.symbolColor,
+        });
+        return { ok: true, applied: true };
+      } catch (err) {
+        // info 非 Windows 或窗口未启用 overlay 时抛错：如实返回，不假成功
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
 
     // info 用量统计数据目录选择（原生目录对话框；路径由渲染端经 settings:set 持久化）
     case 'usageStats:pickDirectory': {

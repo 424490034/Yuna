@@ -302,6 +302,7 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'shell:openInBrowser',
   'shell:revealInFolder',
   'shell:revealAbsolutePath',
+  'theme:applyChrome',
 ]);
 
 /** IDE 工作区 RPC（目录挂载/文件树/磁盘读写；平台环境） */
