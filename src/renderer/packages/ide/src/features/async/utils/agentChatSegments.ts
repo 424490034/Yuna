@@ -1919,6 +1919,29 @@ function groupActivities(segs: AssistantSegment[]): AssistantSegment[] {
 // ─── Utility exports ────────────────────────────────────────────────────
 
 /**
+ * 归一化 TodoWrite args 为消费方 todos 形状（字段缺失/非法状态回落，空列表返回 null）。
+ * 结构化 JSON 的 part.args 与旧 XML 标记的 JSON.parse 结果共用此归一化。
+ */
+function normalizeExtractedTodoArgs(
+	args: unknown
+): Array<{ id: string; content: string; status: 'pending' | 'in_progress' | 'completed'; activeForm?: string }> | null {
+	if (!args || typeof args !== 'object') return null;
+	const todosRaw = (args as Record<string, unknown>).todos;
+	if (!Array.isArray(todosRaw) || todosRaw.length === 0) return null;
+	return todosRaw.map((t, idx) => {
+		const rec = (t ?? {}) as Record<string, unknown>;
+		return {
+			id: `ext-todo-${idx}`,
+			content: String(rec.content ?? ''),
+			status: (['pending', 'in_progress', 'completed'].includes(String(rec.status))
+				? String(rec.status)
+				: 'pending') as 'pending' | 'in_progress' | 'completed',
+			activeForm: typeof rec.activeForm === 'string' ? rec.activeForm : undefined,
+		};
+	});
+}
+
+/**
  * Extract the last TodoWrite todos from raw assistant message content.
  *
  * Legacy TodoWrite-only — Task* (TaskCreate / TaskList / TaskGet / TaskOutput /
@@ -1928,6 +1951,18 @@ function groupActivities(segs: AssistantSegment[]): AssistantSegment[] {
 export function extractLastTodosFromContent(
 	content: string
 ): Array<{ id: string; content: string; status: 'pending' | 'in_progress' | 'completed'; activeForm?: string }> | null {
+	// info 结构化 JSON 消息（新协议落盘）优先：倒序找最后一个 TodoWrite 工具块，从其 args 提取
+	const payload = parseAgentAssistantPayload(content);
+	if (payload) {
+		for (let i = payload.parts.length - 1; i >= 0; i--) {
+			const part = payload.parts[i];
+			if (part && part.type === 'tool' && part.name === 'TodoWrite') {
+				return normalizeExtractedTodoArgs(part.args);
+			}
+		}
+		return null;
+	}
+	// info 旧协议回退：XML tool_call 标记正则，取最后一个 TodoWrite 块
 	const pattern = /<tool_call\s+tool="TodoWrite"[^>]*>([\s\S]*?)<\/tool_call>/g;
 	let lastMatch: string | null = null;
 	let m: RegExpExecArray | null;
@@ -1936,17 +1971,7 @@ export function extractLastTodosFromContent(
 	}
 	if (!lastMatch) return null;
 	try {
-		const args = JSON.parse(lastMatch);
-		const todosRaw = Array.isArray(args.todos) ? args.todos : [];
-		if (todosRaw.length === 0) return null;
-		return todosRaw.map((t: Record<string, unknown>, idx: number) => ({
-			id: `ext-todo-${idx}`,
-			content: String(t.content ?? ''),
-			status: (['pending', 'in_progress', 'completed'].includes(String(t.status))
-				? String(t.status)
-				: 'pending') as 'pending' | 'in_progress' | 'completed',
-			activeForm: typeof t.activeForm === 'string' ? t.activeForm : undefined,
-		}));
+		return normalizeExtractedTodoArgs(JSON.parse(lastMatch) as unknown);
 	} catch {
 		return null;
 	}
