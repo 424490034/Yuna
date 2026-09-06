@@ -452,6 +452,12 @@ export async function buildIdeToolSet(
   workspaceRoot?: string,
   threadId?: string,
   interaction?: IdeInteractionContext,
+  /** 后台子任务结束事件发射器（主循环传入；子 agent 嵌套调用不传则不发射） */
+  onBackgroundTaskDone?: (payload: {
+    agentId: string;
+    success: boolean;
+    result: string;
+  }) => void,
 ): Promise<ToolSet> {
   const set: Record<string, unknown> = {
     [createWebSearchToolEntry().name]: createWebSearchToolEntry().tool,
@@ -1241,6 +1247,8 @@ export async function buildIdeToolSet(
               const resolution = resolveIdeModelRuntimeConfig();
               if (!resolution.ok) {
                 subAgentRegistry.finish(task.id, 'failed', `模型解析失败: ${resolution.error}`);
+                // info 通知宿主窗口：后台子任务失败（渲染层 toast + 线程刷新）
+                onBackgroundTaskDone?.({ agentId: task.id, success: false, result: `模型解析失败: ${resolution.error}` });
                 return;
               }
               const subTools = await buildIdeToolSet(workspaceRoot, threadId);
@@ -1259,12 +1267,24 @@ export async function buildIdeToolSet(
                 abortSignal: controller.signal,
               });
               subAgentRegistry.finish(task.id, 'completed', res.text.trim() || '（子 agent 无输出）');
+              // info 通知宿主窗口：后台子任务完成（渲染层 toast + 线程刷新）
+              onBackgroundTaskDone?.({
+                agentId: task.id,
+                success: true,
+                result: res.text.trim() || '（子 agent 无输出）',
+              });
             } catch (err) {
               subAgentRegistry.finish(
                 task.id,
                 'failed',
                 err instanceof Error ? err.message : String(err),
               );
+              // info 通知宿主窗口：后台子任务失败（渲染层 toast + 线程刷新）
+              onBackgroundTaskDone?.({
+                agentId: task.id,
+                success: false,
+                result: err instanceof Error ? err.message : String(err),
+              });
             }
           })();
           return `ok: 子任务已派发（taskId=${task.id}），完成后可用 TaskOutput 读取结果`;
@@ -1320,6 +1340,8 @@ export async function buildIdeToolSet(
           const runtime = task.runtime as { controller?: AbortController } | undefined;
           runtime?.controller?.abort();
           const stopped = subAgentRegistry.finish(task.id, 'stopped', '已被主 agent 停止');
+          // info 通知宿主窗口：后台子任务被停止（渲染层 toast + 线程刷新）
+          onBackgroundTaskDone?.({ agentId: task.id, success: false, result: '已被主 agent 停止' });
           return stopped ? `ok: ${input.taskId} 已停止` : `error: ${input.taskId} 已非运行态`;
         },
       });
@@ -2019,7 +2041,23 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
       textAcc.text += t;
       turnBuilder.appendText(t);
     });
-    const tools = await buildIdeToolSet(workspaceRoot, threadId, interaction);
+    // info 后台子任务结束事件发射器：仅主循环传入（嵌套调用不传，避免事件风暴）
+    const tools = await buildIdeToolSet(
+      workspaceRoot,
+      threadId,
+      interaction,
+      (payload) =>
+        pushIdeChatEvent(asyncWinId, {
+          type: 'sub_agent_background_done',
+          threadId,
+          // info 工具执行层拿不到 toolCallId，parentToolCallId 以空串占位满足类型
+          parentToolCallId: '',
+          agentId: payload.agentId,
+          result: payload.result.slice(0, 500),
+          success: payload.success,
+          ...(hasNonce ? { streamNonce } : {}),
+        }),
+    );
     // info Plan 模式只读硬约束：剥离全部写类工具（写文件/编辑/清单/命令），与 modePrompts 语义一致
     if (options.mode === 'plan') {
       const planToolSet = tools as Record<string, unknown>;

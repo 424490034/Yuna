@@ -548,9 +548,16 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				return;
 			}
 			if (payload.type === 'sub_agent_background_done') {
-				if (payload.threadId === rt.currentIdRef.current) {
-					void rt.refreshThreads();
-				}
+				// info 后台子 agent 完成：刷新线程 + 弹出可点击跳转 toast（threadId/agentId 齐备激活点击分支）
+				void rt.refreshThreads();
+				const label =
+					payload.success
+						? rt.t('agent.backgroundTaskDone', { taskId: payload.agentId })
+						: rt.t('agent.backgroundTaskFailed', { taskId: payload.agentId });
+				rt.showTransientToast(payload.success, label, undefined, {
+					threadId: payload.threadId,
+					agentId: payload.agentId,
+				});
 				return;
 			}
 			const inFlight = rt.ipcInFlightChatThreadIdRef.current;
