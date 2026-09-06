@@ -94,6 +94,29 @@ export function dedupeToolUseIds(payload: AgentAssistantPayload): AgentAssistant
   return { ...payload, parts };
 }
 
+/** 按预算裁剪全部超限 tool 块 result（与渲染层 budgetStructuredAssistantToolResults 语义对齐，未变化返回原引用） */
+export function budgetToolResults(
+  payload: AgentAssistantPayload,
+  maxChars: number,
+): AgentAssistantPayload {
+  // info 标记是否有块被裁剪，无变化时直接返回原引用避免多余序列化
+  let changed = false;
+  const parts = payload.parts.map((part) => {
+    if (part.type !== 'tool' || part.result.length <= maxChars) {
+      return part;
+    }
+    changed = true;
+    return {
+      ...part,
+      result: part.result.slice(0, maxChars) + '\n... (truncated for context budget)',
+    };
+  });
+  if (!changed) {
+    return payload;
+  }
+  return { ...payload, parts };
+}
+
 /** 单轮对话的结构化构建器：流式事件累积为 parts */
 export interface StructuredTurnBuilder {
   /** 追加文本增量（相邻文本合并进同一文本块） */

@@ -5,6 +5,7 @@ import {
   stringifyAgentAssistantPayload,
   dedupeToolUseIds,
   createStructuredTurnBuilder,
+  budgetToolResults,
 } from '../chat/structuredAssistantCore';
 
 /** 序列化→解析往返一致性 */
@@ -71,5 +72,50 @@ describe('structuredAssistantCore', () => {
 
   it('isEmpty 空构建器返回 true', () => {
     expect(createStructuredTurnBuilder().isEmpty()).toBe(true);
+  });
+
+  it('budgetToolResults: 超限 tool result 裁剪并带 truncated 标记', () => {
+    const raw = stringifyAgentAssistantPayload({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [
+        { type: 'text', text: '轮1' },
+        { type: 'tool', toolUseId: 'c1', name: 'read_file', args: {}, result: 'x'.repeat(50), success: true },
+      ],
+    });
+    const p = parseAgentAssistantPayload(raw)!;
+    // info 预算 20：50 字符结果超限 → 裁剪为 20 字符 + truncated 标记
+    const out = budgetToolResults(p, 20);
+    expect((out.parts[1] as { type: 'tool'; result: string }).result).toBe(
+      'x'.repeat(20) + '\n... (truncated for context budget)',
+    );
+    // info 文本块不受预算影响
+    expect(out.parts[0]).toMatchObject({ type: 'text', text: '轮1' });
+  });
+
+  it('budgetToolResults: 未超限返回原 payload 引用', () => {
+    const p = parseAgentAssistantPayload(
+      stringifyAgentAssistantPayload({
+        _asyncAssistant: 1,
+        v: 1,
+        parts: [{ type: 'tool', toolUseId: 'c', name: 'a', args: {}, result: 'short', success: true }],
+      }),
+    )!;
+    expect(budgetToolResults(p, 40000)).toBe(p);
+  });
+
+  it('budgetToolResults: 仅裁剪超限工具块，未超限块原样', () => {
+    const raw = stringifyAgentAssistantPayload({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [
+        { type: 'tool', toolUseId: 'a', name: 'glob', args: {}, result: 'short', success: true },
+        { type: 'tool', toolUseId: 'b', name: 'grep', args: {}, result: 'z'.repeat(80), success: false },
+      ],
+    });
+    const p = parseAgentAssistantPayload(raw)!;
+    const out = budgetToolResults(p, 30);
+    expect((out.parts[0] as { type: 'tool'; result: string }).result).toBe('short');
+    expect((out.parts[1] as { type: 'tool'; result: string }).result).toContain('truncated');
   });
 });
