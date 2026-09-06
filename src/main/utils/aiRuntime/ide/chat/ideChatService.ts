@@ -1340,8 +1340,10 @@ export async function buildIdeToolSet(
           const runtime = task.runtime as { controller?: AbortController } | undefined;
           runtime?.controller?.abort();
           const stopped = subAgentRegistry.finish(task.id, 'stopped', '已被主 agent 停止');
-          // info 通知宿主窗口：后台子任务被停止（渲染层 toast + 线程刷新）
-          onBackgroundTaskDone?.({ agentId: task.id, success: false, result: '已被主 agent 停止' });
+          // info 仅本次真正转 stopped 才通知宿主窗口；已非运行态的重复停止不再误报"已停止"
+          if (stopped) {
+            onBackgroundTaskDone?.({ agentId: task.id, success: false, result: '已被主 agent 停止' });
+          }
           return stopped ? `ok: ${input.taskId} 已停止` : `error: ${input.taskId} 已非运行态`;
         },
       });
