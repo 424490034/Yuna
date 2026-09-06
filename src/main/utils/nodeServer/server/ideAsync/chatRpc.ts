@@ -65,6 +65,8 @@ import { readAgentLineByDay } from '../../../aiRuntime/ide/chat/usageStatsServic
 import { generateIdeThreadTitle } from '../../../aiRuntime/ide/chat/ideChatService';
 // info 结构化助手消息解析（工具计数与空判定）
 import { parseAgentAssistantPayload } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
+// info 跨窗口广播（标题升级后通知全部 async 窗口刷新）
+import { broadcastToAsyncWindows } from '../../../routerWin/ide/asyncAppWindow';
 
 /** 从 unified diff 文本解析目标相对路径（+++ b/<path> 行；/dev/null 返回 null） */
 function extractDiffRelPath(chunk: string): string | null {
@@ -423,6 +425,12 @@ async function upgradeThreadTitleByModel(
     target.title = generated;
     writeSnapshot(snapshot);
     pushIdeChatEvent(asyncWinId, { type: 'threads-updated', threadId });
+    // info 标题升级完成：广播到全部 async 窗口（渲染层 thread_title_updated 消费刷新列表）
+    broadcastToAsyncWindows('ide-chat:event', {
+      type: 'thread_title_updated',
+      threadId,
+      title: generated,
+    });
   } catch {
     // info 静默失败：截断兜底标题继续生效
   }
