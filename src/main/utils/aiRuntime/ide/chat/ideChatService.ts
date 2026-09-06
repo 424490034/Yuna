@@ -23,6 +23,7 @@ import { collectStreamResult } from '../../core/streamCollector';
 import { extractStepUsage } from '../../core/usageObserver';
 import {
   adaptChatStream,
+  withIdleTimeout,
   type TextAccumulator,
 } from '../../core/chatStreamAdapter';
 import {
@@ -135,11 +136,29 @@ import { buildAssistantModelMessages } from './chatHistoryReplayCore';
 /** 子 agent 任务注册表（模块级单例；按线程隔离，进程内生命周期） */
 const subAgentRegistry = createSubAgentRegistry();
 
+/**
+ * 子 agent 实时输出接收器（chatRpc 模块加载时注册注入）
+ * 职责：liveOutput 内存累积 + agent_session_sync 防抖推送（快照属主在 chatRpc，反向注入规避循环依赖）
+ */
+let subAgentLiveTextSink:
+  | ((asyncWinId: string, threadId: string, agentId: string, delta: string) => void)
+  | undefined;
+
+/** 注册子 agent 实时输出接收器（由 chatRpc 在模块加载时调用一次） */
+export function registerSubAgentLiveTextSink(
+  fn: (asyncWinId: string, threadId: string, agentId: string, delta: string) => void,
+): void {
+  subAgentLiveTextSink = fn;
+}
+
 /** IDE 渲染层聊天事件推送通道（webContents.send） */
 export const IDE_CHAT_EVENT_CHANNEL = 'ide-chat:event';
 
 /** 工具循环最大步数（防止无限工具循环） */
 const IDE_AGENT_MAX_STEPS = 10;
+
+/** 子 agent 流空闲超时（与主循环 chatStreamAdapter 默认 120s 对齐，防 Provider 僵死导致任务永久 running） */
+const SUB_STREAM_IDLE_TIMEOUT_MS = 120_000;
 
 /** 历史上下文字符预算（约 30k token，从最新往回保留） */
 const HISTORY_CHAR_BUDGET = 120_000;
@@ -1234,14 +1253,22 @@ export async function buildIdeToolSet(
           prompt: z.string().min(1).describe('Self-contained task instruction for the sub-agent'),
           context: z.string().optional().describe('Extra shared context appended to the prompt'),
         }),
-        execute: async (input: { prompt: string; context?: string }): Promise<string> => {
+        execute: async (
+          input: { prompt: string; context?: string },
+          // info AI SDK 工具执行第二参：携带本次调用的 toolCallId（嵌套事件 parentToolCallId 数据源）
+          options: { toolCallId: string },
+        ): Promise<string> => {
+          // info 嵌套事件推送窗口（interaction 未挂载时事件推送静默丢弃，仅保留快照累积）
+          const nestedWinId = interaction?.asyncWinId ?? '';
           const controller = new AbortController();
           const task: SubAgentTask = subAgentRegistry.create(
             threadId,
             input.context ? `${input.prompt}\n\n【共享上下文】\n${input.context}` : input.prompt,
             { controller },
           );
-          // info 后台执行：非流式 generateText + 工作区工具；嵌套禁止（子 agent 工具集剥离 Task 族与命令执行）
+          // info 嵌套事件父 id：优先真实 toolCallId（渲染层按其分流嵌套事件），异常缺失时按任务 id 合成兜底
+          const nestedParentId = options.toolCallId || `sub-${task.id}`;
+          // info 后台执行：streamText 流式循环 + 工作区工具；嵌套禁止（子 agent 工具集剥离 Task 族与命令执行）
           void (async () => {
             try {
               const resolution = resolveIdeModelRuntimeConfig();
@@ -1251,12 +1278,13 @@ export async function buildIdeToolSet(
                 onBackgroundTaskDone?.({ agentId: task.id, success: false, result: `模型解析失败: ${resolution.error}` });
                 return;
               }
-              const subTools = await buildIdeToolSet(workspaceRoot, threadId);
+              // info 嵌套传 interaction：子 agent 写类工具受审批门约束（后台阻塞语义：挂起仅阻塞后台 Promise）
+              const subTools = await buildIdeToolSet(workspaceRoot, threadId, interaction);
               const subToolSet = subTools as Record<string, unknown>;
               for (const nested of ['TaskCreate', 'TaskList', 'TaskGet', 'TaskOutput', 'TaskStop', 'run_command']) {
                 delete subToolSet[nested];
               }
-              const res = await generateText({
+              const subStream = streamText({
                 model: createLanguageModel(resolution.config),
                 system:
                   '你是工作区内执行的子 agent，独立完成分配的任务。' +
@@ -1266,12 +1294,47 @@ export async function buildIdeToolSet(
                 stopWhen: stepCountIs(8),
                 abortSignal: controller.signal,
               });
-              subAgentRegistry.finish(task.id, 'completed', res.text.trim() || '（子 agent 无输出）');
+              // info 子 agent 流式输出：文本增量累积会话快照 liveOutput + 嵌套 delta 事件透传（渲染层凭 parentToolCallId 分流不污染主消息流）
+              for await (const part of withIdleTimeout(
+                subStream.fullStream,
+                SUB_STREAM_IDLE_TIMEOUT_MS,
+                controller.signal,
+              )) {
+                if (part.type !== 'text-delta') {
+                  // info 范围控制：thinking/tool 事件暂不透传（仅文本增量）
+                  continue;
+                }
+                // info AI SDK 字段兼容：text-delta 增量优先读 delta，兼容 provider 差异回退 text
+                const delta =
+                  (part as unknown as { delta?: string }).delta ??
+                  (part as unknown as { text?: string }).text ??
+                  '';
+                if (!delta) {
+                  continue;
+                }
+                // info 快照实时增量（agent_session_sync 防抖推送数据源；空窗或未注册时静默跳过）
+                subAgentLiveTextSink?.(nestedWinId, threadId, task.id, delta);
+                // info 嵌套 delta 事件：不带 streamNonce（后台流不属于主轮序号，迟到由渲染层 inFlight 门控兜底）
+                pushIdeChatEvent(nestedWinId, {
+                  type: 'delta',
+                  threadId,
+                  text: delta,
+                  parentToolCallId: nestedParentId,
+                  agentId: task.id,
+                });
+              }
+              // info final 文本为 PromiseLike：await 拿稳定全文（流已耗尽，立即 resolve）
+              const subResult = await subStream;
+              const finalText = await subResult.text;
+              const resultText = finalText.trim() || '（子 agent 无输出）';
+              subAgentRegistry.finish(task.id, 'completed', resultText);
+              // info 清空该子 agent 实时输出段（终态快照不再携带流式文本，随防抖 sync 收敛）
+              subAgentLiveTextSink?.(nestedWinId, threadId, task.id, '');
               // info 通知宿主窗口：后台子任务完成（渲染层 toast + 线程刷新）
               onBackgroundTaskDone?.({
                 agentId: task.id,
                 success: true,
-                result: res.text.trim() || '（子 agent 无输出）',
+                result: resultText,
               });
             } catch (err) {
               // info 仅当本次真正转为失败态时发射（已被 TaskStop 标记停止的场景由停止侧负责通知，避免双重 toast）
@@ -1281,6 +1344,8 @@ export async function buildIdeToolSet(
                 err instanceof Error ? err.message : String(err),
               );
               if (finished) {
+                // info 清空该子 agent 实时输出段（失败终态清理）
+                subAgentLiveTextSink?.(nestedWinId, threadId, task.id, '');
                 // info 通知宿主窗口：后台子任务失败（渲染层 toast + 线程刷新）
                 onBackgroundTaskDone?.({
                   agentId: task.id,

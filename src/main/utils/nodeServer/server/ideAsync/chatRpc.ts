@@ -16,6 +16,7 @@ import {
   readIdeMemoryExtractionThresholds,
   readIdeUsageEvents,
   readIdeUsageStatsSetting,
+  registerSubAgentLiveTextSink,
   runIdeChatTurn,
   type IdePlanExecutePayload,
 } from '../../../aiRuntime/ide/chat/ideChatService';
@@ -24,6 +25,8 @@ import {
   deriveFinishedEntry,
   deriveStartedEntry,
   reconcileOrphanEntries,
+  appendSubAgentLiveText,
+  joinSubAgentLiveOutput,
   type IdeAgentSessionEntry,
 } from '../../../aiRuntime/ide/chat/agentSessionCore';
 import { buildInverseUnifiedDiff } from '../../../aiRuntime/ide/chat/agentSnapshotCore';
@@ -196,11 +199,31 @@ export function clearIdeChatStore(): void {
 /** agent_session_sync 推送防抖（毫秒；同线程连续变化仅推一次） */
 const AGENT_SESSION_SYNC_DEBOUNCE_MS = 250;
 
+/** 子 agent 实时输出累积表（内存态不落库；线程 → agentId → 流式文本） */
+const subAgentLiveTexts = new Map<string, Record<string, string>>();
+
+/** 注册 liveOutput 累积与防抖推送（TaskCreate 流式执行时回调；服务模块加载即接线） */
+registerSubAgentLiveTextSink((asyncWinId, threadId, agentId, delta) => {
+  const byAgent = subAgentLiveTexts.get(threadId) ?? {};
+  const next = appendSubAgentLiveText(byAgent, agentId, delta);
+  subAgentLiveTexts.set(threadId, next);
+  scheduleAgentSessionSync(asyncWinId, threadId);
+});
+
 /** 会话快照变更推送到宿主窗口（载荷形状对齐渲染层 agent_session_sync 消费契约） */
 function pushAgentSessionSync(asyncWinId: string, threadId: string): void {
   const snapshot = readSnapshot();
   const entry = snapshot.agentSessions[threadId];
   const session = entry ? buildAgentSessionSnapshot(threadId, entry) : null;
+  // info 运行线程注入子 agent 实时输出（快照条目无此内存态，仅推送时拼装）
+  if (session && entry?.status === 'running') {
+    const liveOutput = joinSubAgentLiveOutput(subAgentLiveTexts.get(threadId) ?? {});
+    // info agents 字典键即 threadId（单 agent 场景 id=threadId）；快照为宽松形状，局部收窄注入 liveOutput
+    const agents = session.agents as Record<string, { liveOutput?: string }> | undefined;
+    if (liveOutput && agents?.[threadId]) {
+      agents[threadId].liveOutput = liveOutput;
+    }
+  }
   pushIdeChatEvent(asyncWinId, {
     type: 'agent_session_sync',
     threadId,

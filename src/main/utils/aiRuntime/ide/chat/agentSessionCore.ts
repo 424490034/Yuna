@@ -41,6 +41,52 @@ export interface IdeRunningTurnSummary {
 /** 摘要截取上限（快照展示友好，避免整段回复进快照） */
 const SUMMARY_MAX_CHARS = 200;
 
+/** 子 agent 实时输出单段累积上限（超出后保留尾部，防超长输出撑爆快照与面板） */
+const SUB_AGENT_LIVE_TEXT_MAX_CHARS = 8_000;
+
+/** 子 agent 实时输出累积表（agentId → 流式文本；纯内存态，随 agent_session_sync 防抖推送） */
+export type SubAgentLiveTextMap = Record<string, string>;
+
+/**
+ * 追加子 agent 实时输出增量（纯函数：返回新映射，不改动入参）
+ * @param map 既有累积表
+ * @param agentId 子 agent 任务 id（ta-N）
+ * @param delta 文本增量；空串表示清空该 agent 段（终态清理）
+ */
+export function appendSubAgentLiveText(
+  map: SubAgentLiveTextMap,
+  agentId: string,
+  delta: string,
+): SubAgentLiveTextMap {
+  // info 空增量视为清段信号（任务完成/失败时调用，快照不再携带已结束任务的流式文本）
+  if (delta === '') {
+    if (!(agentId in map)) {
+      return map;
+    }
+    const next: SubAgentLiveTextMap = { ...map };
+    delete next[agentId];
+    return next;
+  }
+  const merged = `${map[agentId] ?? ''}${delta}`;
+  // info 尾部截断：保留最近输出（live 展示只关心进行中的活动流）
+  const capped =
+    merged.length > SUB_AGENT_LIVE_TEXT_MAX_CHARS
+      ? merged.slice(merged.length - SUB_AGENT_LIVE_TEXT_MAX_CHARS)
+      : merged;
+  return { ...map, [agentId]: capped };
+}
+
+/**
+ * 拼接子 agent 实时输出为快照 liveOutput 文本（无累积时返回空串）
+ * @param map 累积表（插入顺序即展示顺序；多任务并发按段前缀区分）
+ */
+export function joinSubAgentLiveOutput(map: SubAgentLiveTextMap): string {
+  return Object.entries(map)
+    .filter(([, text]) => text.length > 0)
+    .map(([agentId, text]) => `【${agentId}】${text}`)
+    .join('\n\n');
+}
+
 /** 快照派生时携带的消息样本（派生 lastInput/Output 摘要用） */
 export interface SessionSampleMessages {
   /** 最近用户消息文本 */
