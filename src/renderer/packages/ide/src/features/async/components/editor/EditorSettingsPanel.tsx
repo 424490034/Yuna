@@ -33,10 +33,10 @@ export const defaultEditorSettings = (): EditorSettings => ({
 	autoSave: 'off',
 });
 
-/** 将 EditorSettings 映射为 Monaco IEditorOptions（主编辑区为只读预览器） */
-export function editorSettingsToMonacoOptions(s: EditorSettings): Record<string, unknown> {
+/** 将 EditorSettings 映射为 Monaco IEditorOptions（readOnly 由调用方按场景传入：预览窗格只读，工作区文件可编辑） */
+export function editorSettingsToMonacoOptions(s: EditorSettings, readOnly: boolean): Record<string, unknown> {
 	return {
-		readOnly: true,
+		readOnly,
 		tabSize: s.tabSize,
 		insertSpaces: s.insertSpaces,
 		wordWrap: s.wordWrap,

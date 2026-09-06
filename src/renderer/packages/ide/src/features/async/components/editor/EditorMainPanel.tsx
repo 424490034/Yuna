@@ -1,4 +1,4 @@
-﻿import '../../utils/monacoSetup';
+import '../../utils/monacoSetup';
 import '../../styles/editor-layout.css';
 import Editor, { DiffEditor } from '@monaco-editor/react';
 import type { editor as MonacoEditorNS } from 'monaco-editor';
@@ -15,7 +15,9 @@ import {
 	editorSettingsToMonacoOptions,
 	type EditorSettings,
 } from './EditorSettingsPanel';
+import { saveShortcutLabel } from '../common/quickOpenPalette';
 import { languageFromFilePath } from '../common/fileTypeIcons';
+import { isMarkdownEditorPath } from '../../utils/editorMarkdownView';
 import { EDITOR_TERMINAL_H_MAX_RATIO, EDITOR_TERMINAL_H_MIN, type EditorInlineDiffState, type EditorPtySession } from '../../hooks/useEditorTabs';
 import { IconCloseSmall, IconPlus, IconRefresh } from '../common/icons';
 import type { TFunction } from '../../i18n';
@@ -147,6 +149,11 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 	revertedPaths,
 	revertedChangeKeys,
 }: EditorMainPanelProps) {
+	// 当前文件是否为 markdown（markdownPaneMode 仅对 .md/.mdx 文件非空）
+	const isMarkdownFile = isMarkdownEditorPath(filePath);
+	// info 预览窗格保持只读；源码模式与普通文件可编辑
+	const editorReadOnly = isMarkdownFile && markdownPaneMode === 'preview';
+
 	return (
 		<main
 			className="ref-center ref-center--editor-workspace ref-center--editor-shell"
@@ -277,8 +284,8 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 										<button
 											type="button"
 											className="ref-editor-save"
-											disabled
-											title={t('app.editorReadOnlySaveHint')}
+											disabled={editorReadOnly}
+											title={editorReadOnly ? t('app.editorReadOnlySaveHint') : saveShortcutLabel()}
 											onClick={onSaveFile}
 										>
 											{t('common.save')}
@@ -348,7 +355,7 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 													language={languageFromFilePath(filePath)}
 													onMount={onMonacoDiffMount}
 													options={{
-														...editorSettingsToMonacoOptions(editorSettings),
+														...editorSettingsToMonacoOptions(editorSettings, true),
 														renderSideBySide: false,
 														originalEditable: false,
 														enableSplitViewResizing: false,
@@ -370,7 +377,7 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 													onChange={(value) => onEditorValueChange(value ?? '')}
 													onMount={onMonacoMount}
 													options={{
-														...editorSettingsToMonacoOptions(editorSettings),
+														...editorSettingsToMonacoOptions(editorSettings, editorReadOnly),
 														scrollbar: {
 															verticalScrollbarSize: 8,
 															horizontalScrollbarSize: 8,

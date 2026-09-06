@@ -3068,7 +3068,7 @@ function AppMainWorkspaceInner() {
 			}
 			const key = e.key.toLowerCase();
 			const typing = isEditableDomTarget(e.target);
-			if (typing && !['b', 'j', 'f', '[', ']', '-', '=', '+', '0'].includes(key)) {
+			if (typing && !['b', 'j', 'f', '[', ']', '-', '=', '+', '0', 's'].includes(key)) {
 				return;
 			}
 			if (!e.shiftKey && !e.altKey && key === 'b') {
@@ -3093,6 +3093,14 @@ function AppMainWorkspaceInner() {
 			if (!e.shiftKey && !e.altKey && key === 'f') {
 				e.preventDefault();
 				openQuickOpen('');
+				return;
+			}
+			if (!e.shiftKey && !e.altKey && key === 's') {
+				// info Ctrl/Cmd+S 保存当前编辑文件（与编辑器保存按钮同链路）
+				e.preventDefault();
+				if (activeTabId) {
+					void onSaveFile();
+				}
 				return;
 			}
 			if (e.shiftKey && !e.altKey && e.key === '[') {
@@ -3146,6 +3154,8 @@ function AppMainWorkspaceInner() {
 		zoomInUi,
 		zoomOutUi,
 		resetUiZoom,
+		activeTabId,
+		onSaveFile,
 	]);
 
 	/** 打开文件后按高亮区间滚动并短暂标注行 */
