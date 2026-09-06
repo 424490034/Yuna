@@ -59,8 +59,10 @@ import {
   waitMistakeLimit,
 } from './agentInteractionCore';
 import {
-  applyTurnToolResultBudget,
-  computeHistoryCompaction,
+  compactHistoryForSend,
+  estimateHistoryTokens,
+  formatMessageForSummary,
+  type CompactHistoryItem,
 } from './chatContextCore';
 import {
   createStreamTimeoutManager,
@@ -160,37 +162,94 @@ const IDE_AGENT_MAX_STEPS = 10;
 /** 子 agent 流空闲超时（与主循环 chatStreamAdapter 默认 120s 对齐，防 Provider 僵死导致任务永久 running） */
 const SUB_STREAM_IDLE_TIMEOUT_MS = 120_000;
 
-/** 历史上下文字符预算（约 30k token，从最新往回保留） */
-const HISTORY_CHAR_BUDGET = 120_000;
+/** 发往模型历史的默认 token 上限（模型未配置 contextWindowTokens 时按 80% 预算折算） */
+const DEFAULT_CONTEXT_WINDOW_TOKENS = 100_000;
 
-/** 历史截断时最少保留的最近消息条数 */
-const HISTORY_MIN_KEEP = 10;
+/** 发往模型历史 token 上限占上下文窗口比例 */
+const CONTEXT_BUDGET_RATIO = 0.8;
+
+/** L2 摘要生成失败重试次数上限 */
+const HISTORY_SUMMARY_MAX_RETRIES = 3;
+
+/** L2 摘要生成单消息字符上限（摘要输入渲染用） */
+const HISTORY_SUMMARY_MESSAGE_MAX_CHARS = 4000;
+
+/**
+ * 用当前会话模型对压缩区间的历史生成摘要（L2）：
+ * 失败重试至多 HISTORY_SUMMARY_MAX_RETRIES 次，全失败返回 null（由纯函数降级 L3 丢最旧）
+ */
+async function generateHistorySummary(
+  config: AIAssistantRuntimeConfig,
+  history: CompactHistoryItem[],
+): Promise<string | null> {
+  // info 历史渲染为语义行（结构化工具标记折叠），避免原始传输格式污染摘要输入
+  const rendered = history
+    .map((h) => formatMessageForSummary(h.role, h.content, { maxChars: HISTORY_SUMMARY_MESSAGE_MAX_CHARS }))
+    .join('\n\n');
+  for (let attempt = 0; attempt < HISTORY_SUMMARY_MAX_RETRIES; attempt += 1) {
+    try {
+      const res = await generateText({
+        model: createLanguageModel(config),
+        system:
+          '你是对话历史摘要器。将提供的对话历史压缩为一份简洁的上下文摘要，' +
+          '保留：用户的任务目标与约束、关键决策与结论、已完成的操作与结果、未完成的事项与待办。\n' +
+          '使用中文要点列表输出，不要逐条复述原文，不要添加原文没有的信息。',
+        prompt: rendered,
+        maxOutputTokens: 1024,
+      });
+      const text = res.text.trim();
+      if (text) {
+        return text;
+      }
+    } catch {
+      // info 单次失败静默重试
+    }
+  }
+  return null;
+}
+
+/**
+ * 三级压缩历史组装（只作用于发往模型副本，落库原文不变）：
+ * 估算超限 → L1 预算裁剪 → 仍超限且允许摘要时 LLM 生成摘要替换（L2）→ 兜底丢最旧（L3）
+ * @returns 发往模型的历史 + 实际压缩级别 + summary 基线索引
+ */
+async function compactHistoryForModelSend(
+  history: IdeChatHistoryItem[],
+  config: AIAssistantRuntimeConfig,
+  contextWindowTokens: number,
+): Promise<{
+  items: IdeChatHistoryItem[];
+  level: 'none' | 'budget' | 'summary' | 'fallback';
+  summarizedUpTo?: number;
+}> {
+  // info token 上限 = 上下文窗口 80%（模型未配置窗口时用 100k 缺省折算）
+  const tokenLimit = Math.floor(contextWindowTokens * CONTEXT_BUDGET_RATIO);
+  const recentKeep = 4;
+  // info 未超限：仅走常规单轮工具结果预算（P1 行为），无需压缩
+  if (estimateHistoryTokens(history) <= tokenLimit) {
+    const result = compactHistoryForSend(history, { tokenLimit, recentKeep, summaryText: null });
+    return { items: result.items, level: result.level };
+  }
+  // info L1 探测：预算裁剪后是否达标（达标则无需摘要）
+  const afterBudget = compactHistoryForSend(history, { tokenLimit, recentKeep, summaryText: null });
+  if (afterBudget.level === 'budget') {
+    return { items: afterBudget.items, level: afterBudget.level };
+  }
+  // info L2：当前会话模型生成摘要（失败重试 ≤3 次后降级 L3——由 summaryText=null 表达）
+  const summaryText = await generateHistorySummary(
+    config,
+    history.slice(0, history.length - recentKeep),
+  );
+  // info 最终压缩：summaryText 非空走摘要替换，null 降级丢最旧
+  const result = compactHistoryForSend(history, { tokenLimit, recentKeep, summaryText });
+  return {
+    items: result.items,
+    level: result.level,
+    ...(result.summarizedUpTo !== undefined ? { summarizedUpTo: result.summarizedUpTo } : {}),
+  };
+}
 
 /** 按字符预算压缩历史：超限时丢弃最旧消息（保留最近 N 条），并注入压缩摘要标记 */
-function trimHistoryByBudget(history: IdeChatHistoryItem[]): IdeChatHistoryItem[] {
-  const charCounts = history.map((h) => h.content.length);
-  const { compactCount } = computeHistoryCompaction(charCounts, HISTORY_CHAR_BUDGET, HISTORY_MIN_KEEP);
-  if (compactCount <= 0) {
-    // info 预算内但 assistant 消息可能携带超长工具结果：按预算裁剪早期结果正文
-    return history.map((h) =>
-      h.role === 'assistant'
-        ? { ...h, content: applyTurnToolResultBudget(h.content) }
-        : h,
-    );
-  }
-  const dropped = history.slice(0, compactCount);
-  const droppedChars = dropped.reduce((acc, h) => acc + h.content.length, 0);
-  const marker: IdeChatHistoryItem = {
-    role: 'user',
-    content:
-      `[CONTEXT COMPACTION] 更早的 ${compactCount} 条历史消息（约 ${droppedChars} 字符）已按上下文预算压缩省略；` +
-      '关键结论已在后续对话中体现，如需引用请向用户确认。',
-  };
-  const rest = history.slice(compactCount).map((h) =>
-    h.role === 'assistant' ? { ...h, content: applyTurnToolResultBudget(h.content) } : h,
-  );
-  return [marker, ...rest];
-}
 
 /** IDE 设置快照中 LLM Provider 形状（与渲染层 UserLlmProvider 对齐） */
 interface IdeLlmProviderSnapshot {
@@ -208,6 +267,8 @@ interface IdeModelEntrySnapshot {
   displayName?: string;
   requestName?: string;
   maxOutputTokens?: number;
+  /** 上下文窗口（输入 token；三级压缩预算折算数据源） */
+  contextWindowTokens?: number;
 }
 
 /** IDE 设置快照中模型配置段形状 */
@@ -1764,7 +1825,13 @@ async function buildModelMessage(item: IdeChatHistoryItem): Promise<ModelMessage
 
 /** 模型运行时配置解析结果 */
 type IdeModelResolution =
-  | { ok: true; config: AIAssistantRuntimeConfig; maxOutputTokens?: number }
+  | {
+      ok: true;
+      config: AIAssistantRuntimeConfig;
+      maxOutputTokens?: number;
+      /** 上下文窗口（输入 token；未配置时 undefined，压缩侧用 100k 缺省） */
+      contextWindowTokens?: number;
+    }
   | { ok: false; error: string };
 
 /** 从 IDE 设置解析指定模型（未指定时回退默认模型）的运行时配置 */
@@ -1822,6 +1889,11 @@ export function resolveIdeModelRuntimeConfig(
       typeof entry.maxOutputTokens === 'number' && entry.maxOutputTokens > 0
         ? entry.maxOutputTokens
         : undefined,
+    // info 上下文窗口透传（三级压缩预算折算数据源；未配置时由消费侧缺省）
+    contextWindowTokens:
+      typeof entry.contextWindowTokens === 'number' && entry.contextWindowTokens > 0
+        ? entry.contextWindowTokens
+        : undefined,
   };
 }
 
@@ -1860,6 +1932,8 @@ export interface IdeChatTurnOptions {
   onPersistPartial?: (structuredContent: string, flattenedText: string) => void;
   /** 本轮终态回调（completed=正常完成 failed=错误 aborted=中止；会话快照收尾用） */
   onSettled?: (outcome: 'completed' | 'failed' | 'aborted', finalText: string) => void;
+  /** 压缩状态基线回调（summary 级别触发时，供调用方持久化跨轮防重复摘要） */
+  onCompactState?: (state: { summarizedUpTo: number }) => void;
 }
 
 /** 会话记忆抽取开关与节奏设置（渲染端 settings.agent.memoryExtraction） */
@@ -2082,8 +2156,22 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
   );
 
   try {
-    // info 长对话保护：按字符预算压缩历史（超限丢弃最旧 + 注入摘要标记）
-    const compactedHistory = trimHistoryByBudget(history);
+    // info 三级压缩：估算超限 → 预算裁剪 → 仍超限且允许摘要时 LLM 生成摘要替换 → 兜底丢最旧
+    // info 只作用于发往模型副本，落库原文不变（纯函数不修改输入数组）
+    const contextWindowTokens =
+      typeof resolution.contextWindowTokens === 'number' && resolution.contextWindowTokens > 0
+        ? resolution.contextWindowTokens
+        : DEFAULT_CONTEXT_WINDOW_TOKENS;
+    const compacted = await compactHistoryForModelSend(history, resolution.config, contextWindowTokens);
+    const compactedHistory = compacted.items;
+    if (compacted.level !== 'none') {
+      aiLogger.info(
+        `[ide-agent] 历史压缩: threadId=${threadId}, level=${compacted.level}, estimate=${estimateHistoryTokens(compacted.items)}/${Math.floor(contextWindowTokens * CONTEXT_BUDGET_RATIO)} tokens`,
+      );
+    }
+    if (compacted.summarizedUpTo !== undefined && options.onCompactState) {
+      options.onCompactState({ summarizedUpTo: compacted.summarizedUpTo });
+    }
     // info 轮次预处理：技能 ./slug 触发 / 斜杠命令模板展开 / 规则全文（基于末条用户文本）
     const lastUserText = [...compactedHistory].reverse().find((h) => h.role === 'user')?.content ?? '';
     const prep = workspaceRoot

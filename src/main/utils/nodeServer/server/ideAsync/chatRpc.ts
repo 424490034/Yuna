@@ -140,6 +140,8 @@ interface IdeChatSnapshot {
   >;
   /** 每线程子 agent 会话快照（threadId → 条目；单 agent 场景 id=threadId） */
   agentSessions: Record<string, IdeAgentSessionEntry>;
+  /** 每线程上下文压缩基线（summary 级别触发时记录，供跨轮观测；不触发快照推送） */
+  compactState: Record<string, { summarizedUpTo: number }>;
 }
 
 /** 空快照工厂（每次返回全新引用，避免模块常量被调用方变异） */
@@ -152,6 +154,7 @@ const EMPTY_SNAPSHOT: () => IdeChatSnapshot = () => ({
   executedPlanKeys: {},
   memoryState: {},
   agentSessions: {},
+  compactState: {},
 });
 
 /** 默认新建线程标题（渲染层「新会话」语义一致） */
@@ -179,6 +182,7 @@ function readSnapshot(): IdeChatSnapshot {
     executedPlanKeys: raw?.executedPlanKeys ?? EMPTY_SNAPSHOT().executedPlanKeys,
     memoryState: raw?.memoryState ?? EMPTY_SNAPSHOT().memoryState,
     agentSessions: raw?.agentSessions ?? EMPTY_SNAPSHOT().agentSessions,
+    compactState: raw?.compactState ?? EMPTY_SNAPSHOT().compactState,
   };
 }
 
@@ -819,6 +823,12 @@ function dispatchTurn(
         lastUserText: text,
         lastAssistantText: flattenedText,
       });
+    },
+    onCompactState: (state) => {
+      // info 压缩基线持久化（跨轮防重复摘要观测；仅更新压缩状态，不触发快照推送）
+      const next = readSnapshot();
+      next.compactState[threadId] = state;
+      writeSnapshot(next);
     },
   });
 

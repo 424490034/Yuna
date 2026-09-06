@@ -1,5 +1,10 @@
 // src/main/utils/aiRuntime/ide/__tests__/chatContextCore.test.ts
-import { applyTurnToolResultBudget } from '../chat/chatContextCore';
+import {
+  applyTurnToolResultBudget,
+  estimateHistoryTokens,
+  compactHistoryForSend,
+  type CompactHistoryItem,
+} from '../chat/chatContextCore';
 import {
   parseAgentAssistantPayload,
   stringifyAgentAssistantPayload,
@@ -58,5 +63,145 @@ describe('chatContextCore applyTurnToolResultBudget', () => {
   it('畸形 JSON 结构化判定失败时回退 XML 路径且不误伤', () => {
     const raw = '不是 JSON 也不是 XML';
     expect(applyTurnToolResultBudget(raw, 10)).toBe(raw);
+  });
+});
+
+/** 构建普通历史条目 */
+function hist(role: 'user' | 'assistant', content: string): CompactHistoryItem {
+  return { role, content };
+}
+
+/** 三级上下文压缩（estimateHistoryTokens + compactHistoryForSend） */
+describe('chatContextCore 三级压缩', () => {
+  it('用例1：未超限返回 level none 且原样', () => {
+    const history = [hist('user', 'a'.repeat(100)), hist('assistant', 'b'.repeat(100))];
+    const result = compactHistoryForSend(history, { tokenLimit: 1000, recentKeep: 4 });
+    expect(result.level).toBe('none');
+    expect(result.items).toHaveLength(2);
+    // info 原样返回（同引用，未重建数组）
+    expect(result.items).toBe(history);
+    expect(result.summarizedUpTo).toBeUndefined();
+  });
+
+  it('用例2：超限但预算裁剪工具结果后达标返回 budget（结构化消息）', () => {
+    // info 结构化 assistant：文本 10 字符 + 超长 tool result（6000 字符 ≈ 1500 token）
+    const big = structuredContent(6000, '早期轮次');
+    const history: CompactHistoryItem[] = [
+      { role: 'assistant', content: big },
+      hist('user', 'u2'),
+      hist('assistant', 'a2'),
+      hist('user', 'u3'),
+      hist('assistant', 'a3'),
+      hist('user', 'u4'),
+    ];
+    // info tokenLimit=300：原始约 1510 token 超限；裁剪后 tool result 100 字符 → 总 610 字符 ≈ 153 token 达标
+    const result = compactHistoryForSend(history, { tokenLimit: 300, recentKeep: 4 });
+    expect(result.level).toBe('budget');
+    expect(result.summarizedUpTo).toBeUndefined();
+    const p = parseAgentAssistantPayload(result.items[0].content)!;
+    // info 超长结果被裁到预算内
+    expect((p.parts[1] as { result: string }).result).toContain('truncated');
+    // info 最近 4 条保持原文
+    expect(result.items[1].content).toBe('u2');
+    expect(result.items[5].content).toBe('u4');
+  });
+
+  it('用例3：summaryText 提供且裁剪不够返回 summary，前段替换为摘要消息', () => {
+    const history: CompactHistoryItem[] = [
+      hist('user', '旧1'),
+      hist('assistant', '旧2'),
+      hist('user', '旧3'),
+      hist('assistant', '旧4'),
+      hist('user', '近5'),
+      hist('assistant', '近6'),
+    ];
+    // info 每条 3 字符 ≈ 1 token；tokenLimit=2：预算裁剪无工具结果可裁，
+    // info 设计优先级：summaryText 非空即走 L2 摘要替换（压缩区间 0..3 换为摘要消息），不再降级丢最旧
+    const result = compactHistoryForSend(history, {
+      tokenLimit: 2,
+      recentKeep: 2,
+      summaryText: '这是历史摘要',
+    });
+    expect(result.level).toBe('summary');
+    // info 前段（索引 0..3）替换为单条 user 摘要消息
+    expect(result.items).toHaveLength(3);
+    expect(result.items[0].role).toBe('user');
+    expect(result.items[0].content).toBe('[历史摘要]\n这是历史摘要');
+    // info 最近 recentKeep 条保留原文
+    expect(result.items[1].content).toBe('近5');
+    expect(result.items[2].content).toBe('近6');
+    // info summarizedUpTo 指向原始 history 压缩区间终点
+    expect(result.summarizedUpTo).toBe(3);
+    // info 输入数组未被修改（落库原文不变硬性验收）
+    expect(history).toHaveLength(6);
+    expect(history[0].content).toBe('旧1');
+    expect(history[3].content).toBe('旧4');
+  });
+
+  it('用例4：summaryText 为 null 时降级 fallback 丢最旧达标', () => {
+    const history: CompactHistoryItem[] = [
+      hist('user', 'a'.repeat(400)),
+      hist('assistant', 'a'.repeat(400)),
+      hist('user', 'a'.repeat(400)),
+      hist('assistant', 'a'.repeat(400)),
+      hist('user', 'newest'),
+    ];
+    // info 总约 402 token；recentKeep=2：丢最旧 3 条后剩 [标记, 400字符, newest] ≈ 105 token 达标
+    const result = compactHistoryForSend(history, { tokenLimit: 200, recentKeep: 2 });
+    expect(result.level).toBe('fallback');
+    // info 现语义保留：丢最旧后注入压缩标记消息
+    expect(result.items).toHaveLength(3);
+    expect(result.items[0].role).toBe('user');
+    expect(result.items[0].content).toContain('[CONTEXT COMPACTION]');
+    expect(result.items[1].content).toBe('a'.repeat(400));
+    expect(result.items[2].content).toBe('newest');
+    // info 输入数组未被修改（落库原文不变硬性验收）
+    expect(history).toHaveLength(5);
+    expect(history[0].content).toBe('a'.repeat(400));
+  });
+
+  it('用例5：recentKeep 大于总数时不压缩原样返回', () => {
+    const history = [hist('user', 'a'.repeat(500)), hist('assistant', 'b'.repeat(500))];
+    const result = compactHistoryForSend(history, { tokenLimit: 10, recentKeep: 8 });
+    expect(result.level).toBe('none');
+    expect(result.items).toBe(history);
+  });
+
+  it('用例6：空历史返回 none', () => {
+    const result = compactHistoryForSend([], { tokenLimit: 100, recentKeep: 4 });
+    expect(result.level).toBe('none');
+    expect(result.items).toEqual([]);
+  });
+
+  it('estimateHistoryTokens 按 chars/4 启发式向上取整', () => {
+    expect(estimateHistoryTokens([])).toBe(0);
+    expect(estimateHistoryTokens([hist('user', 'abcd')])).toBe(1);
+    // info 5 字符向上取整为 2
+    expect(estimateHistoryTokens([hist('user', 'abcde')])).toBe(2);
+    // info 多条累加：4 + 8 = 12 字符 → ceil(12/4) = 3
+    expect(
+      estimateHistoryTokens([hist('user', 'abcd'), hist('assistant', 'abcdefgh')]),
+    ).toBe(3);
+  });
+
+  it('用例3变体：预算裁剪可达标时即使提供 summaryText 也不触发摘要', () => {
+    const big = structuredContent(6000, '早期轮次');
+    const history: CompactHistoryItem[] = [
+      { role: 'assistant', content: big },
+      hist('user', 'u2'),
+      hist('assistant', 'a2'),
+      hist('user', 'u3'),
+      hist('assistant', 'a3'),
+      hist('user', 'u4'),
+    ];
+    const result = compactHistoryForSend(history, {
+      tokenLimit: 300,
+      recentKeep: 4,
+      summaryText: '不应使用的摘要',
+    });
+    // info L1 裁剪已达标：不消耗摘要，历史条数不变
+    expect(result.level).toBe('budget');
+    expect(result.items).toHaveLength(6);
+    expect(result.summarizedUpTo).toBeUndefined();
   });
 });
