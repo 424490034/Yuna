@@ -1880,8 +1880,14 @@ export const createAsyncShellMock = () => ({
       unsubPlatform();
     };
   },
-  subscribeLayout: noopUnsubscribe,
-  subscribeThemeMode: noopUnsubscribe,
+  // info 主进程窗口 resize/move 广播（浮层重定位消费方）
+  subscribeLayout: (callback: () => void) =>
+    subscribePlatformChannel('async-shell:layout', () => callback()),
+  // info 主进程主题切换广播（多窗口主题跟随消费方）
+  subscribeThemeMode: (callback: (payload: unknown) => void) =>
+    subscribePlatformChannel('async-shell:themeMode', (payload) =>
+      callback(payload),
+    ),
   subscribeWorkspaceFileIndexReady: noopUnsubscribe,
   // info 主进程 pluginRpc 变更广播（跨窗口插件/技能刷新）
   subscribePluginsChanged: (callback: () => void) =>
