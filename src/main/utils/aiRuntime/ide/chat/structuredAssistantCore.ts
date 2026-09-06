@@ -1,0 +1,161 @@
+// src/main/utils/aiRuntime/ide/chat/structuredAssistantCore.ts
+/**
+ * Agent 助手消息的结构化持久化协议（主进程侧）：
+ * 磁盘存 JSON（{_asyncAssistant:1, v:1, parts}），发 API 时由 chatHistoryReplayCore 展开为原生 tool 序列。
+ */
+
+/** 文本块 */
+export type AgentAssistantTextPart = { type: 'text'; text: string };
+
+/** 工具块：一次工具调用与其结果（result 为空串且 success 为 false 表示中断未完成） */
+export type AgentAssistantToolPart = {
+  type: 'tool';
+  toolUseId: string;
+  name: string;
+  args: Record<string, unknown>;
+  result: string;
+  success: boolean;
+};
+
+/** 协议块联合 */
+export type AgentAssistantPart = AgentAssistantTextPart | AgentAssistantToolPart;
+
+/** 结构化助手消息载荷 */
+export type AgentAssistantPayload = {
+  _asyncAssistant: 1;
+  v: 1;
+  parts: AgentAssistantPart[];
+};
+
+/** 快速判定：字符串是否为结构化助手消息 */
+export function isStructuredAssistantMessage(raw: string): boolean {
+  const s = raw.trimStart();
+  return s.startsWith('{') && s.includes('"_asyncAssistant":1');
+}
+
+/** 解析并校验结构化载荷（畸形返回 null） */
+export function parseAgentAssistantPayload(raw: string): AgentAssistantPayload | null {
+  try {
+    const d = JSON.parse(raw) as unknown;
+    if (!d || typeof d !== 'object' || Array.isArray(d)) {
+      return null;
+    }
+    const o = d as Record<string, unknown>;
+    if (o._asyncAssistant !== 1 || o.v !== 1 || !Array.isArray(o.parts)) {
+      return null;
+    }
+    for (const p of o.parts as unknown[]) {
+      if (!p || typeof p !== 'object' || Array.isArray(p)) {
+        return null;
+      }
+      const pt = p as Record<string, unknown>;
+      if (pt.type === 'text') {
+        if (typeof pt.text !== 'string') {
+          return null;
+        }
+      } else if (pt.type === 'tool') {
+        if (typeof pt.toolUseId !== 'string' || typeof pt.name !== 'string') {
+          return null;
+        }
+        if (!pt.args || typeof pt.args !== 'object' || Array.isArray(pt.args)) {
+          return null;
+        }
+        if (typeof pt.result !== 'string' || typeof pt.success !== 'boolean') {
+          return null;
+        }
+      } else {
+        return null;
+      }
+    }
+    return d as AgentAssistantPayload;
+  } catch {
+    return null;
+  }
+}
+
+/** 序列化结构化载荷 */
+export function stringifyAgentAssistantPayload(payload: AgentAssistantPayload): string {
+  return JSON.stringify(payload);
+}
+
+/** 去除重复 toolUseId 的工具块（保留首次出现），避免回放时 tool_use id 冲突 */
+export function dedupeToolUseIds(payload: AgentAssistantPayload): AgentAssistantPayload {
+  const seen = new Set<string>();
+  const parts = payload.parts.filter((part) => {
+    if (part.type !== 'tool') {
+      return true;
+    }
+    if (seen.has(part.toolUseId)) {
+      return false;
+    }
+    seen.add(part.toolUseId);
+    return true;
+  });
+  return { ...payload, parts };
+}
+
+/** 单轮对话的结构化构建器：流式事件累积为 parts */
+export interface StructuredTurnBuilder {
+  /** 追加文本增量（相邻文本合并进同一文本块） */
+  appendText(text: string): void;
+  /** 登记一次工具调用（参数为已解析对象） */
+  pushTool(toolUseId: string, name: string, args: Record<string, unknown>): void;
+  /** 回填工具结果（result 空串约定为中断未完成） */
+  fillResult(toolUseId: string, result: string, success: boolean): void;
+  /** 是否无任何内容 */
+  isEmpty(): boolean;
+  /** 序列化为落库字符串 */
+  serialize(): string;
+  /** 拼接全部文本块（预览/命名用，忽略工具块） */
+  flattenText(): string;
+  /** 工具调用总数 */
+  countToolCalls(): number;
+}
+
+/** 创建构建器实例 */
+export function createStructuredTurnBuilder(): StructuredTurnBuilder {
+  /** 内部累积的块序列 */
+  const parts: AgentAssistantPart[] = [];
+
+  return {
+    appendText(text: string): void {
+      if (!text) {
+        return;
+      }
+      const last = parts[parts.length - 1];
+      if (last?.type === 'text') {
+        last.text += text;
+        return;
+      }
+      parts.push({ type: 'text', text });
+    },
+    pushTool(toolUseId: string, name: string, args: Record<string, unknown>): void {
+      parts.push({ type: 'tool', toolUseId, name, args, result: '', success: false });
+    },
+    fillResult(toolUseId: string, result: string, success: boolean): void {
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const p = parts[i];
+        if (p.type === 'tool' && p.toolUseId === toolUseId) {
+          p.result = result;
+          p.success = success;
+          return;
+        }
+      }
+    },
+    isEmpty(): boolean {
+      return parts.length === 0;
+    },
+    serialize(): string {
+      return stringifyAgentAssistantPayload({ _asyncAssistant: 1, v: 1, parts });
+    },
+    flattenText(): string {
+      return parts
+        .filter((p): p is AgentAssistantTextPart => p.type === 'text')
+        .map((p) => p.text)
+        .join('');
+    },
+    countToolCalls(): number {
+      return parts.filter((p) => p.type === 'tool').length;
+    },
+  };
+}
