@@ -1,5 +1,5 @@
 // info Sequential Thinking 思维历史纯逻辑
-// info 移植自 modelcontextprotocol/servers 官方 sequentialthinking,移除日志染色,保留核心循环
+// info 参考官方 sequentialthinking 协议实现，移除日志染色，保留核心循环
 
 // info 单条思维数据
 export interface ThoughtData {

@@ -29,7 +29,7 @@ export type AsyncWindowOpenResp = {
 
 type Props = LogicFuncProps<AsyncWindowOpenReq, AsyncWindowOpenResp>;
 
-/** 校验布局 surface 合法值（对齐 Async parseAppWindowSurface，仅 agent/editor） */
+/** 校验布局 surface 合法值（仅 agent/editor） */
 const parseLayoutSurface = (
   action: AsyncWindowOpenAction,
 ): AsyncWindowSurface | null => {

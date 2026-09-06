@@ -13,7 +13,7 @@ export type IdeBrowserRpcResp = Record<string, unknown>;
 
 type Props = LogicFuncProps<IdeBrowserRpcReq, IdeBrowserRpcResp>;
 
-/** 打开设置页导航白名单（对齐 Async 校验语义） */
+/** 打开设置页导航白名单校验 */
 const SETTINGS_NAV_WHITELIST = new Set([
   'general',
   'appearance',

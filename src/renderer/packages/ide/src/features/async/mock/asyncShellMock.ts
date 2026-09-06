@@ -1466,21 +1466,19 @@ const invokeHandler = async (
       return { ok: true };
     }
 
-    // info agent 会话与补丁：返回调用方可安全消费的形状，避免 null 解引用
+    // info 浏览器 mock 模式的 agent 会话/补丁/交互审批兜底形状（平台环境在上方 IDE_CHAT_RPC_CHANNELS
+    // info 转发分支已走真实 /ide/chat/rpc，不会进入此处）；返回可安全消费的形状避免 null 解引用
     case channel === 'agent:hasSnapshots':
       return { ok: true, hasAny: false, paths: [] };
     case channel === 'agent:applyDiffChunk':
       return { applied: [], failed: [] };
     case channel === 'agent:applyDiffChunks':
       return { applied: [], failed: [], succeededIds: [] };
-    // info 交互式审批 affordance：平台模式主进程无事件源（对话框不可达），显式失败避免假成功；浏览器 E2E 保持 mock
     case channel === 'agent:toolApprovalRespond':
     case channel === 'agent:mistakeLimitRespond':
     case channel === 'agent:userInputRespond':
     case channel === 'plan:toolQuestionRespond':
-      if (getPlatformElectron()) {
-        return { ok: false, error: 'interactive-approval-not-supported' };
-      }
+      // info 平台环境不会到达（转发集合优先）；浏览器 E2E 保持 mock 成功
       return { ok: true };
     case channel === 'agent:keepLastTurn':
     case channel === 'agent:keepFile':

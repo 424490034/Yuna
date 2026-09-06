@@ -17,7 +17,7 @@ type Props = LogicFuncProps<IdeTerminalRpcReq, IdeTerminalRpcResp>;
 /** 终端设置主进程侧缓存（settingsSync 落点，供后续 IDE 内置 agent 解析用户 profile） */
 let cachedTerminalSettings: unknown = null;
 
-/** 本地端口连通性检测（800ms 超时，对齐 Async checkLocalPort 语义） */
+/** 本地端口连通性检测（800ms 超时） */
 const checkLocalPort = (host: string, port: number): Promise<{ listening: boolean; error?: string }> =>
   new Promise((resolve) => {
     const socket = new net.Socket();
@@ -61,7 +61,7 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
 
   switch (action) {
     case 'sessionCreate': {
-      // info SSH profile 密码自动填充：按 profileId 解析密钥库（对齐 Async IPC 层行为）
+      // info SSH profile 密码自动填充：按 profileId 解析密钥库
       const payload = { ...(arg(0) as Record<string, unknown>) } as Record<string, unknown>;
       const profileId = typeof payload.profileId === 'string' ? payload.profileId : '';
       const authMode = typeof payload.sshAuthMode === 'string' ? payload.sshAuthMode : 'auto';

@@ -253,7 +253,7 @@ export async function generateIdeThreadTitle(
   }
 }
 
-/** 轮次上下文块总大小上限（技能正文 80k 对齐 Async；规则合计 20k） */
+/** 轮次上下文块总大小上限（技能正文 80k；规则合计 20k） */
 const SKILL_BODY_MAX_CHARS = 80_000;
 const RULES_TOTAL_MAX_CHARS = 20_000;
 
@@ -345,7 +345,7 @@ function loadUserCommands(): AgentPrepCommand[] {
 }
 
 /**
- * 组装本轮 system 追加块（技能 ./slug 触发 / 斜杠命令模板展开 / 规则全文；对齐 Async agentMessagePrep）
+ * 组装本轮 system 追加块（技能 ./slug 触发 / 斜杠命令模板展开 / 规则全文）
  * @returns systemAppend 追加块 + 处理后的用户文本（template 命令整段替换后）
  */
 async function buildTurnSystemAppend(
@@ -514,7 +514,7 @@ export async function buildIdeToolSet(
         }
       },
     });
-    // info 图片查看工具：工作区图片读为 file-data 多模态回注（对齐 Async view_image；只读工具）
+    // info 图片查看工具：工作区图片读为 file-data 多模态回注（只读工具）
     set['view_image'] = aiTool({
       description:
         'View a workspace image file (png/jpg/jpeg/gif/webp) by loading it into your visual context. ' +
@@ -715,7 +715,7 @@ export async function buildIdeToolSet(
         }
       },
     });
-    // info 命令执行工具（Bash 等价）：副作用守卫 + 审批门常开 + 超时钳制 + 输出封顶（对齐 Async Bash 规格）
+    // info 命令执行工具（Bash 等价）：副作用守卫 + 审批门常开 + 超时钳制 + 输出封顶
     set['run_command'] = aiTool({
       description:
         'Execute a shell command in the workspace (read/build/test operations like git status, npm test, tsc). ' +
@@ -803,7 +803,7 @@ export async function buildIdeToolSet(
         });
       },
     });
-    // info 浏览器控制工具：驱动内置独立浏览器（导航/读页/截图/点击/填表；对齐 Async Browser 工具核心子集）
+    // info 浏览器控制工具：驱动内置独立浏览器（导航/读页/截图/点击/填表）
     // info 命令经 browserControl 中枢派发到独立浏览器窗口渲染层执行（窗口未开时诚实报错）
     set['browser_control'] = aiTool({
       description:
@@ -1217,7 +1217,7 @@ export async function buildIdeToolSet(
         },
       });
     }
-    // info 子 agent 任务族：后台派发/查询/停止（对齐 Async TaskCreate/TaskList/TaskGet/TaskOutput/TaskStop）
+    // info 子 agent 任务族：后台派发/查询/停止（创建/列表/查询/输出/停止）
     if (threadId && workspaceRoot) {
       set['TaskCreate'] = aiTool({
         description:
@@ -1494,7 +1494,7 @@ async function buildIdeSystemPrompt(
   mode?: 'plan',
 ): Promise<string> {
   const sections: string[] = [IDE_AGENT_SYSTEM_PROMPT];
-  // info Plan 模式工作流注入（对齐 Async modePrompts 规格语义）
+  // info Plan 模式工作流注入（规划提问与草稿提交的规格化提示）
   if (mode === 'plan') {
     sections.push(
       '【Plan 模式工作流】\n' +
@@ -1525,7 +1525,7 @@ async function buildIdeSystemPrompt(
     );
   }
   if (workspaceRoot) {
-    // info 工作区树摘要注入（模型开局即知项目结构；对齐 Async buildWorkspaceTreeSummary）
+    // info 工作区树摘要注入（模型开局即知项目结构）
     try {
       const files = listWorkspaceRelativeFiles(workspaceRoot);
       if (files.length > 0) {

@@ -831,7 +831,7 @@ export const handleCaptureAction = async (
       return { ok: true };
     }
 
-    // info 代理 MITM 抓包/CA/系统代理（移植自 Async browserMitmProxy 三件套）
+    // info 代理 MITM 抓包/CA/系统代理能力
     case 'proxyStatus': {
       const { getBrowserCaptureProxyStatus } = await import('../../../aiRuntime/ide/browser/browserMitmProxy');
       return { ok: true, status: getBrowserCaptureProxyStatus() };

@@ -255,7 +255,7 @@ if (isDebugMode()) {
   app.on('will-quit', () => clearDebugReadyFile());
 }
 
-// info IDE 异步浏览器系统代理崩溃恢复：启动时若存在残留代理状态则还原用户设置（对齐 Async 设计）
+// info IDE 异步浏览器系统代理崩溃恢复：启动时若存在残留代理状态则还原用户设置
 void (async () => {
   try {
     const { SystemProxy } = await import('./utils/aiRuntime/ide/browser/browserSystemProxy');

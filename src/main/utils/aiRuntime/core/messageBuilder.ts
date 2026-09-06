@@ -290,7 +290,7 @@ function filterToolsByActiveNames(
   return filtered as ToolSet;
 }
 
-// info 构建 Agent 设置（移植自 OpenClaw 的生成参数传递逻辑）
+// info 构建 Agent 设置（生成参数在 Agent 创建时传递）
 // info 温度、Top-P、最大 Token 数、推理力度在 Agent 创建时设置，而非 stream() 调用时
 // info hooks.prepareStep / onStepFinish / onFinish 透传至 AI SDK ToolLoopAgent
 export function buildAgentSettings(

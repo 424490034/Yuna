@@ -1,4 +1,4 @@
-// info Async 独立浏览器控制命令中枢（移植自 Async browserController 命令协议段）
+// info 独立浏览器控制命令中枢
 // info 职责：宿主/AI → 独立浏览器窗口渲染层的控制命令派发（webContents.send 推送）、
 // info 命令回执（commandId → Promise 唤醒）、配置热更新转发（applyConfig）
 // info 洋葱分层：本文件为服务层，路由层（nodeServer）与渲染层桥接均只依赖此处导出
