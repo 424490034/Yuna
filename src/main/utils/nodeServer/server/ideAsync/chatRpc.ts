@@ -142,6 +142,8 @@ interface IdeChatSnapshot {
   agentSessions: Record<string, IdeAgentSessionEntry>;
   /** 每线程上下文压缩基线（summary 级别触发时记录，供跨轮观测；不触发快照推送） */
   compactState: Record<string, { summarizedUpTo: number }>;
+  /** 每线程 ToolSearch 已发现的 MCP 工具全名名单（跨轮免重复发现；下轮延迟装配保留集） */
+  discoveredTools: Record<string, string[]>;
 }
 
 /** 空快照工厂（每次返回全新引用，避免模块常量被调用方变异） */
@@ -155,6 +157,7 @@ const EMPTY_SNAPSHOT: () => IdeChatSnapshot = () => ({
   memoryState: {},
   agentSessions: {},
   compactState: {},
+  discoveredTools: {},
 });
 
 /** 默认新建线程标题（渲染层「新会话」语义一致） */
@@ -183,6 +186,7 @@ function readSnapshot(): IdeChatSnapshot {
     memoryState: raw?.memoryState ?? EMPTY_SNAPSHOT().memoryState,
     agentSessions: raw?.agentSessions ?? EMPTY_SNAPSHOT().agentSessions,
     compactState: raw?.compactState ?? EMPTY_SNAPSHOT().compactState,
+    discoveredTools: raw?.discoveredTools ?? EMPTY_SNAPSHOT().discoveredTools,
   };
 }
 
@@ -828,6 +832,14 @@ function dispatchTurn(
       // info 压缩基线持久化（跨轮防重复摘要观测；仅更新压缩状态，不触发快照推送）
       const next = readSnapshot();
       next.compactState[threadId] = state;
+      writeSnapshot(next);
+    },
+    discoveredTools: snapshot.discoveredTools[threadId] ?? [],
+    onDiscoverTools: (names) => {
+      // info ToolSearch 发现持久化（跨轮免重复发现；下轮延迟装配时保留在初始集直接可用）
+      const next = readSnapshot();
+      const existing = next.discoveredTools[threadId] ?? [];
+      next.discoveredTools[threadId] = [...new Set([...existing, ...names])];
       writeSnapshot(next);
     },
   });

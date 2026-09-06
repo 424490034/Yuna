@@ -60,6 +60,7 @@ import {
 } from './agentInteractionCore';
 import {
   compactHistoryForSend,
+  deferredMcpTools,
   estimateHistoryTokens,
   formatMessageForSummary,
   type CompactHistoryItem,
@@ -538,8 +539,13 @@ export async function buildIdeToolSet(
     success: boolean;
     result: string;
   }) => void,
+  /** 跨轮已发现的 MCP 工具全名名单（tool_search 去重与延迟装配保留集） */
+  discoveredTools?: string[],
+  /** ToolSearch 发现回调（发现新 MCP 工具时发射，供调用方持久化跨轮名单） */
+  onDiscoverTools?: (names: string[]) => void,
 ): Promise<ToolSet> {
-  const set: Record<string, unknown> = {
+  // info let：MCP 工具超阈值延迟装配时整体替换为剥离后的瘦身副本
+  let set: Record<string, unknown> = {
     [createWebSearchToolEntry().name]: createWebSearchToolEntry().tool,
     [createWebFetchToolEntry().name]: createWebFetchToolEntry().tool,
   };
@@ -1545,6 +1551,13 @@ export async function buildIdeToolSet(
   }
   // info MCP 工具注入：接入宿主已配置且活跃的 server 工具（auto 模式）
   // info IDE 对话循环无审批 UI，仅注入宿主 autoApproveTools 显式授权的工具以保留安全语义
+  // info registeredMcpMeta：本次实际注册成功的授权工具元数据（tool_search 的搜索数据源——
+  // info 运行时缓存含未授权工具，直接搜会暴露"搜到却调不了"的工具，故以注册结果为准）
+  const registeredMcpMeta: Array<{
+    name: string;
+    description: string;
+    paramsSummary: string;
+  }> = [];
   try {
     const { servers, tools } = await resolveAssistantMcpTools({
       mcpServerIds: [],
@@ -1555,7 +1568,17 @@ export async function buildIdeToolSet(
       const server = serverById.get(mcpTool.serverId);
       if (!server) continue;
       if (!(server.autoApproveTools ?? []).includes(mcpTool.name)) continue;
-      set[buildToolName(server.name, mcpTool.name)] = aiTool({
+      // info 参数概要：inputSchema.properties 的键名列表（发现清单里给模型示意，不展开完整 schema）
+      const props = mcpTool.inputSchema?.properties;
+      const paramsSummary =
+        props && typeof props === 'object' ? Object.keys(props).join(', ') : '（无参数）';
+      const fullName = buildToolName(server.name, mcpTool.name);
+      registeredMcpMeta.push({
+        name: fullName,
+        description: mcpTool.description || mcpTool.name,
+        paramsSummary,
+      });
+      set[fullName] = aiTool({
         description: mcpTool.description || mcpTool.name,
         inputSchema: jsonSchema(mcpTool.inputSchema),
         execute: async (input) => {
@@ -1573,6 +1596,36 @@ export async function buildIdeToolSet(
             );
           }
           return mcpResultToTextSummary(result);
+        },
+      });
+    }
+    // info MCP 工具超阈值时转延迟发现：初始集瘦身防 schema 爆炸（阈值 10）
+    const discovered = discoveredTools ?? [];
+    const mcpDeferred = deferredMcpTools(set, { threshold: 10, discovered });
+    if (mcpDeferred.deferred) {
+      set = mcpDeferred.tools as typeof set;
+      set['tool_search'] = aiTool({
+        description:
+          '按关键词搜索可用的 MCP 工具（名称/描述匹配），返回工具清单及其参数概要。' +
+          '在需要 MCP 能力而工具未列出时使用；发现的工具下一轮对话可直接调用。',
+        inputSchema: z.object({
+          query: z.string().min(1).describe('搜索关键词，如"数据库"、"飞书"、"浏览器"'),
+        }),
+        execute: async (input: { query: string }): Promise<string> => {
+          // info 模糊匹配已注册授权工具（名称/描述含关键词，大小写不敏感，前 8 条）
+          const q = input.query.trim().toLowerCase();
+          const hits = registeredMcpMeta
+            .filter((m) => m.name.toLowerCase().includes(q) || m.description.toLowerCase().includes(q))
+            .slice(0, 8);
+          // info 登记发现（跨轮直接可用）：去重后回调持久化并更新本轮名单
+          const newNames = hits.map((h) => h.name).filter((n) => !discovered.includes(n));
+          if (newNames.length > 0) {
+            onDiscoverTools?.(newNames);
+            discovered.push(...newNames);
+          }
+          return hits.length > 0
+            ? hits.map((h) => `- ${h.name}: ${h.description}（参数：${h.paramsSummary}）`).join('\n')
+            : `未找到匹配 "${input.query}" 的 MCP 工具`;
         },
       });
     }
@@ -1934,6 +1987,10 @@ export interface IdeChatTurnOptions {
   onSettled?: (outcome: 'completed' | 'failed' | 'aborted', finalText: string) => void;
   /** 压缩状态基线回调（summary 级别触发时，供调用方持久化跨轮防重复摘要） */
   onCompactState?: (state: { summarizedUpTo: number }) => void;
+  /** 跨轮已发现的 MCP 工具全名名单（由存储层从快照读取传入，延迟装配保留集与 tool_search 去重源） */
+  discoveredTools?: string[];
+  /** ToolSearch 发现回调（发现新 MCP 工具时发射，供调用方持久化跨轮名单） */
+  onDiscoverTools?: (names: string[]) => void;
 }
 
 /** 会话记忆抽取开关与节奏设置（渲染端 settings.agent.memoryExtraction） */
@@ -2233,6 +2290,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
       turnBuilder.appendText(t);
     });
     // info 后台子任务结束事件发射器：仅主循环传入（嵌套调用不传，避免事件风暴）
+    // info ToolSearch 跨轮名单与发现回调：runIdeChatTurn 侧透传（存储层快照读写，子 agent 嵌套调用不传）
     const tools = await buildIdeToolSet(
       workspaceRoot,
       threadId,
@@ -2248,6 +2306,8 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
           success: payload.success,
           ...(hasNonce ? { streamNonce } : {}),
         }),
+      options.discoveredTools,
+      options.onDiscoverTools,
     );
     // info Plan 模式只读硬约束：剥离全部写类工具（写文件/编辑/清单/命令），与 modePrompts 语义一致
     if (options.mode === 'plan') {

@@ -1,6 +1,7 @@
 // src/main/utils/aiRuntime/ide/__tests__/chatContextCore.test.ts
 import {
   applyTurnToolResultBudget,
+  deferredMcpTools,
   estimateHistoryTokens,
   compactHistoryForSend,
   type CompactHistoryItem,
@@ -203,5 +204,85 @@ describe('chatContextCore 三级压缩', () => {
     expect(result.level).toBe('budget');
     expect(result.items).toHaveLength(6);
     expect(result.summarizedUpTo).toBeUndefined();
+  });
+});
+
+/** 构建假工具定义（形状仅要求可判等，纯函数不解析内容） */
+function fakeTool(desc: string): Record<string, unknown> {
+  return { description: desc };
+}
+
+/** 构建 MCP 工具集：n 个 mcp__ 前缀工具 + 固定内置工具 */
+function mcpToolSet(count: number): Record<string, unknown> {
+  const set: Record<string, unknown> = {
+    web__search: fakeTool('内置搜索'),
+    read_file: fakeTool('内置读取'),
+  };
+  for (let i = 0; i < count; i += 1) {
+    set[`mcp__srv-${i}__tool`] = fakeTool(`MCP 工具 ${i}`);
+  }
+  return set;
+}
+
+/** deferredMcpTools：MCP 工具延迟装配纯函数 */
+describe('chatContextCore deferredMcpTools', () => {
+  it('用例1：无 MCP 工具原样返回且不注入 tool_search', () => {
+    const set = mcpToolSet(0);
+    const out = deferredMcpTools(set, { threshold: 10 });
+    expect(out.deferred).toBe(false);
+    // info 原样返回（同引用）
+    expect(out.tools).toBe(set);
+  });
+
+  it('用例2：MCP 工具数等于阈值原样返回', () => {
+    const set = mcpToolSet(10);
+    const out = deferredMcpTools(set, { threshold: 10 });
+    expect(out.deferred).toBe(false);
+    expect(out.tools).toBe(set);
+  });
+
+  it('用例3：超阈值剥离 MCP 工具并注入 tool_search', () => {
+    const set = mcpToolSet(12);
+    const out = deferredMcpTools(set, { threshold: 10 });
+    expect(out.deferred).toBe(true);
+    // info 全部 mcp__ 工具被剥离
+    const remainMcp = Object.keys(out.tools).filter((k) => k.startsWith('mcp__'));
+    expect(remainMcp).toHaveLength(0);
+    // info 注入 tool_search 发现工具
+    expect(Object.keys(out.tools)).toContain('tool_search');
+    // info 内置工具保留
+    expect(Object.keys(out.tools)).toContain('web__search');
+    expect(Object.keys(out.tools)).toContain('read_file');
+  });
+
+  it('用例4：超阈值时 discovered 名单内的 MCP 工具保留', () => {
+    const set = mcpToolSet(11);
+    const keep = 'mcp__srv-0__tool';
+    const out = deferredMcpTools(set, { threshold: 10, discovered: [keep] });
+    expect(out.deferred).toBe(true);
+    // info 仅 discovered 名单内的 MCP 工具保留，其余剥离
+    const remainMcp = Object.keys(out.tools).filter((k) => k.startsWith('mcp__'));
+    expect(remainMcp).toEqual([keep]);
+    expect(Object.keys(out.tools)).toContain('tool_search');
+  });
+
+  it('用例5：内置工具（非 mcp__ 前缀）永不被剥离', () => {
+    const set: Record<string, unknown> = {
+      web__search: fakeTool('搜索'),
+      web__fetch: fakeTool('抓取'),
+      memory_read: fakeTool('记忆'),
+      read_file: fakeTool('读取'),
+      write_file: fakeTool('写入'),
+      mcp__x__a: fakeTool('a'),
+      mcp__x__b: fakeTool('b'),
+    };
+    const out = deferredMcpTools(set, { threshold: 1 });
+    expect(out.deferred).toBe(true);
+    // info 所有非 mcp__ 前缀工具全部保留
+    for (const builtin of ['web__search', 'web__fetch', 'memory_read', 'read_file', 'write_file']) {
+      expect(out.tools[builtin]).toBeDefined();
+    }
+    expect(out.tools['mcp__x__a']).toBeUndefined();
+    expect(out.tools['mcp__x__b']).toBeUndefined();
   });
 });

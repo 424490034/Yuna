@@ -3,6 +3,7 @@
  * 参考 Async toolResultBudget/conversationCompress：
  * 1. 单轮工具结果字符预算（超限的历史结果替换为占位摘要）
  * 2. 历史消息 token 估算与压缩（从最旧开始替换为系统摘要标记）
+ * 3. MCP 工具延迟装配（超阈值剥离 MCP 工具 + tool_search 发现工具骨架）
  */
 
 import {
@@ -308,4 +309,57 @@ export function formatMessageForSummary(
     return `${head}:\n${inner}`.slice(0, maxChars);
   }
   return `${head}: ${content}`.slice(0, maxChars);
+}
+
+/** MCP 工具名前缀（buildToolName 命名规则：mcp__<serverName>__<toolName>） */
+const MCP_TOOL_NAME_PREFIX = 'mcp__';
+
+/** tool_search 发现工具名（延迟装配时注入工具集的固定键） */
+const TOOL_SEARCH_NAME = 'tool_search';
+
+/** tool_search 发现工具定义骨架（纯函数零依赖产出；服务层以 aiTool 构造覆盖并注入 execute） */
+const TOOL_SEARCH_STUB: Record<string, unknown> = {
+  description: '按关键词搜索可用的 MCP 工具（名称/描述匹配），返回工具清单及其参数概要。',
+  inputSchema: {
+    type: 'object',
+    properties: { query: { type: 'string', description: '搜索关键词' } },
+    required: ['query'],
+  },
+};
+
+/** MCP 工具延迟装配结果 */
+export interface DeferredMcpToolsResult {
+  /** 延迟装配后的工具集（deferred=false 时与输入同引用） */
+  tools: Record<string, unknown>;
+  /** 是否触发延迟装配（true 时已剥离 MCP 工具并注入 tool_search） */
+  deferred: boolean;
+}
+
+/**
+ * MCP 工具延迟装配（纯函数；不修改输入对象）：
+ * mcp__ 前缀工具数超阈值时剥离全部 MCP 工具并注入 tool_search 发现工具骨架，
+ * 防多 server 场景每轮请求 schema 爆炸；discovered 名单内的 MCP 工具跨轮保留在初始集直接可用
+ */
+export function deferredMcpTools(
+  tools: Record<string, unknown>,
+  options: { threshold: number; discovered?: string[] },
+): DeferredMcpToolsResult {
+  // info 统计 mcp__ 前缀工具数（仅统计动态 MCP 工具，内置工具不参与计数）
+  const mcpNames = Object.keys(tools).filter((k) => k.startsWith(MCP_TOOL_NAME_PREFIX));
+  // info 未超阈值：原样返回（deferred=false）
+  if (mcpNames.length <= options.threshold) {
+    return { tools, deferred: false };
+  }
+  // info 超阈值：构建剥离副本（discovered 名单内的 MCP 工具保留，其余 MCP 工具与全部内置工具不动）
+  const discovered = new Set(options.discovered ?? []);
+  const next: Record<string, unknown> = {};
+  for (const [name, def] of Object.entries(tools)) {
+    if (name.startsWith(MCP_TOOL_NAME_PREFIX) && !discovered.has(name)) {
+      continue;
+    }
+    next[name] = def;
+  }
+  // info 注入 tool_search 发现工具骨架（execute 由服务层以 aiTool 构造覆盖）
+  next[TOOL_SEARCH_NAME] = { ...TOOL_SEARCH_STUB };
+  return { tools: next, deferred: true };
 }
