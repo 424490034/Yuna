@@ -71,6 +71,10 @@ export type EdgeChatSseEvent =
     }
   | { type: 'ask_user'; question: string; conversationId: string }
   | { type: 'done'; finishReason: string }
+  // info 工具参数流式开始（供调用侧节流判定与进度展示；id 对应 AI SDK toolCallId）
+  | { type: 'tool-input-start'; toolName: string; toolCallId: string }
+  // info 工具参数流式增量（截断防护由调用侧字符上限控制）
+  | { type: 'tool-input-delta'; toolName: string; toolCallId: string; delta: string }
   | {
       type: 'error';
       message: string;

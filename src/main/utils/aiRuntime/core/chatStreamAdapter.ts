@@ -198,6 +198,31 @@ export async function* adaptChatStream(
         continue;
       }
 
+      // info 工具参数流式开始（供调用侧节流判定与进度展示；AI SDK 字段 id 即 toolCallId）
+      if (part.type === 'tool-input-start') {
+        yield {
+          type: 'tool-input-start',
+          toolName: part.toolName,
+          toolCallId: part.id,
+        };
+        continue;
+      }
+
+      // info 工具参数流式增量（截断防护由调用侧字符上限控制）
+      if (part.type === 'tool-input-delta') {
+        // info delta 字段按 AI SDK 实测读取（text 兜底走既有助手，兼容 provider 差异）
+        const delta = readDeltaText(part);
+        if (delta) {
+          yield {
+            type: 'tool-input-delta',
+            toolName: (part as unknown as { toolName?: string }).toolName ?? '',
+            toolCallId: part.id,
+            delta,
+          };
+        }
+        continue;
+      }
+
       if (part.type === 'tool-call') {
         const args = readToolArgs(part.input);
         // info P0-D: 累加器记录 tool-call（含 toolCallId 供后续 tool-result 关联）

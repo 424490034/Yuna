@@ -1912,6 +1912,26 @@ export function isIdeChatRunning(threadId: string): boolean {
   return runningTurns.has(threadId);
 }
 
+// info 只读工具集合：跳过参数增量发射（照搬上游节流策略，防 IPC 风暴；与团队专家只读子集对齐）
+const READ_ONLY_IDE_TOOLS = new Set<string>([
+  'read_file',
+  'glob',
+  'grep',
+  'list_mcp_resources',
+  'read_mcp_resource',
+  'web__search',
+  'web__fetch',
+  'memory_read',
+  'lsp_diagnostics',
+  'wiki_list',
+  'wiki_read',
+  'wiki_search',
+  'view_image',
+]);
+
+/** 单次轮次参数增量字符上限（超限静默停止发射，UI 保留已收到的部分） */
+const MAX_STREAMING_TOOL_ARG_CHARS = 20000;
+
 /** 获取全部运行中对话轮摘要（供会话快照合并运行态） */
 export function getIdeRunningTurnSummaries(): Array<{
   threadId: string;
@@ -2099,6 +2119,12 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
 
     // info 交互统计：连续工具失败计数（成功清零；达阈值触发错误上限门暂停等用户决策）
     let consecutiveToolFailures = 0;
+    // info 当前参数流式中的工具调用 id（空串表示无活跃增量；仅写类工具登记）
+    let activeStreamingToolCallId = '';
+    // info 已发射的参数增量字符计数（超上限后静默停止）
+    let streamedArgChars = 0;
+    // info 当前流式参数块序号（渲染层 tool_input_delta 按 index 归并同一工具调用的增量）
+    let streamingArgIndex = 0;
     timeoutManager.start();
     const events = adaptChatStream(
       streamResult,
@@ -2126,6 +2152,42 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
             ...(hasNonce ? { streamNonce } : {}),
           });
           break;
+        case 'tool-input-start': {
+          // info 只读工具不发参数增量（防 IPC 风暴）；写类工具登记活跃 id 并发进度事件
+          if (evt.toolCallId && !READ_ONLY_IDE_TOOLS.has(evt.toolName)) {
+            activeStreamingToolCallId = evt.toolCallId;
+            streamedArgChars = 0;
+            // info 新参数流分配新块序号（同轮多工具调用互不串块）
+            streamingArgIndex += 1;
+            pushIdeChatEvent(asyncWinId, {
+              type: 'tool_progress',
+              threadId,
+              name: evt.toolName,
+              phase: 'streaming_args',
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+          }
+          break;
+        }
+        case 'tool-input-delta': {
+          // info 参数增量：仅活跃写类工具 + 未超上限（超限静默停止，UI 显示已收到的部分）
+          if (
+            evt.toolCallId &&
+            evt.toolCallId === activeStreamingToolCallId &&
+            streamedArgChars < MAX_STREAMING_TOOL_ARG_CHARS
+          ) {
+            streamedArgChars += evt.delta.length;
+            pushIdeChatEvent(asyncWinId, {
+              type: 'tool_input_delta',
+              threadId,
+              name: evt.toolName,
+              partialJson: evt.delta,
+              index: streamingArgIndex,
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+          }
+          break;
+        }
         case 'tool-call': {
           const argsJson = JSON.stringify(evt.args ?? {});
           // info 工具调用登记进结构化构建器（toolCallId 缺省时生成兜底 id 保证配对）
@@ -2140,6 +2202,16 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
             name: evt.toolName,
             args: argsJson,
             ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
+            ...(hasNonce ? { streamNonce } : {}),
+          });
+          // info 参数流结束：清除活跃增量 id（防 tool-input-end 缺失时增量续灌已完结调用）
+          activeStreamingToolCallId = '';
+          // info 工具开始执行：进度事件（渲染层活动行状态机）
+          pushIdeChatEvent(asyncWinId, {
+            type: 'tool_progress',
+            threadId,
+            name: evt.toolName,
+            phase: 'executing',
             ...(hasNonce ? { streamNonce } : {}),
           });
           break;
