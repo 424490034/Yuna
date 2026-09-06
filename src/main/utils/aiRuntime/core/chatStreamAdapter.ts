@@ -170,6 +170,9 @@ export async function* adaptChatStream(
       ? withIdleTimeout(streamResult.fullStream, idleTimeoutMs, options.signal)
       : streamResult.fullStream;
 
+  // info 当前参数流式中的工具名（tool-input-start 登记，tool-call 结束清空；供 delta 事件回填）
+  let activeStreamingToolName = '';
+
   try {
     for await (const part of source) {
       if (options.signal?.aborted) {
@@ -200,6 +203,8 @@ export async function* adaptChatStream(
 
       // info 工具参数流式开始（供调用侧节流判定与进度展示；AI SDK 字段 id 即 toolCallId）
       if (part.type === 'tool-input-start') {
+        // info 同步登记活跃工具名（tool-input-delta 事件的 toolName 回填数据源）
+        activeStreamingToolName = part.toolName;
         yield {
           type: 'tool-input-start',
           toolName: part.toolName,
@@ -215,7 +220,10 @@ export async function* adaptChatStream(
         if (delta) {
           yield {
             type: 'tool-input-delta',
-            toolName: (part as unknown as { toolName?: string }).toolName ?? '',
+            // info AI SDK 部分事件不携带 toolName：以活跃槽回填（无活跃槽时空串兜底）
+            toolName:
+              (part as unknown as { toolName?: string }).toolName ??
+              activeStreamingToolName,
             toolCallId: part.id,
             delta,
           };
@@ -225,6 +233,8 @@ export async function* adaptChatStream(
 
       if (part.type === 'tool-call') {
         const args = readToolArgs(part.input);
+        // info 参数流结束：清空活跃工具名槽（与调用侧 activeStreamingToolCallId 重置语义对齐）
+        activeStreamingToolName = '';
         // info P0-D: 累加器记录 tool-call（含 toolCallId 供后续 tool-result 关联）
         const toolCallId = (part as unknown as { toolCallId?: string }).toolCallId;
         accumulator?.addToolCall({
