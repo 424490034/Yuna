@@ -183,8 +183,3 @@ export default async function (
       return { ok: false, error: 'invalid-action' };
   }
 }
-
-/** 轮询宿主状态差异（订阅式推送的兜底；由 router 注册侧按需调用） */
-export function pollAutoUpdateStatusChange(): void {
-  pushStatusIfChanged();
-}
