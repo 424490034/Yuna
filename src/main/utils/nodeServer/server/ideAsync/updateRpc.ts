@@ -35,6 +35,9 @@ let lastPushedState = '';
 /** 更新器实例（首个请求时创建；updater 依赖 app ready） */
 let updater: AppUpdater | null = null;
 
+/** 是否已挂接宿主更新状态监听（幂等） */
+let statusHooked = false;
+
 /** 获取或创建更新器实例（未打包环境返回 null） */
 function ensureUpdater(): AppUpdater | null {
   if (updater) {
@@ -44,6 +47,11 @@ function ensureUpdater(): AppUpdater | null {
     updater = getAppUpdater() ?? null;
   } catch {
     updater = null;
+  }
+  // info 一次性挂接宿主状态变化监听：下载进度/完成/错误实时推送到 async 窗口
+  if (updater && !statusHooked) {
+    statusHooked = true;
+    updater.onStatusChanged(() => pushStatusIfChanged());
   }
   return updater;
 }

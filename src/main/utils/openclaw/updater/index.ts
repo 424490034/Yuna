@@ -25,6 +25,9 @@ export class AppUpdater {
   /** 当前更新状态 */
   private _status: UpdaterStatusInfo = { status: 'idle' };
 
+  /** 状态变化监听器集合（async 窗口推送等外部消费方注册） */
+  private _statusListeners = new Set<(status: UpdaterStatusInfo) => void>();
+
   /** 自动安装倒计时定时器 */
   private _autoInstallTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -53,6 +56,14 @@ export class AppUpdater {
   /** 获取当前更新状态 */
   getStatus(): UpdaterStatusInfo {
     return this._status;
+  }
+
+  /** 注册状态变化监听，返回取消订阅函数 */
+  onStatusChanged(listener: (status: UpdaterStatusInfo) => void): () => void {
+    this._statusListeners.add(listener);
+    return () => {
+      this._statusListeners.delete(listener);
+    };
   }
 
   /** 获取当前应用版本号 */
@@ -107,6 +118,14 @@ export class AppUpdater {
       error: newStatus.error,
     };
     this._sendToRenderer('update:status-changed', this._status);
+    // info 广播给全部外部监听方（async 窗口状态推送）
+    for (const listener of [...this._statusListeners]) {
+      try {
+        listener(this._status);
+      } catch {
+        /* 单个监听方异常不影响其余广播 */
+      }
+    }
   }
 
   /** 向渲染进程发送事件 */
