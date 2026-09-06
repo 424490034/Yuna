@@ -2,7 +2,7 @@ import '../../utils/monacoSetup';
 import '../../styles/editor-layout.css';
 import Editor, { DiffEditor } from '@monaco-editor/react';
 import type { editor as MonacoEditorNS } from 'monaco-editor';
-import { memo, type MouseEventHandler } from 'react';
+import { memo, useCallback, useEffect, useRef, type MouseEventHandler } from 'react';
 import { BrandLogo } from '../common/BrandLogo';
 import { ChatMarkdown } from '../panel/ChatMarkdown';
 import { EditorFileBreadcrumb } from './EditorFileBreadcrumb';
@@ -25,6 +25,11 @@ import type { ModelPickerItem } from '../menus/ModelPickerDropdown';
 import { PtyTerminalView } from './PtyTerminalView';
 import { TeamRoleWorkflowPanel } from '../panel/TeamRoleWorkflowPanel';
 import { VoidSelect } from '../common/VoidSelect';
+import {
+	disposeLspBridge,
+	refreshDiagnostics,
+	registerLspBridge,
+} from './lspBridge';
 import type { TeamSessionState } from '../../hooks/useTeamSession';
 
 export type EditorMainPanelProps = {
@@ -153,6 +158,58 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 	const isMarkdownFile = isMarkdownEditorPath(filePath);
 	// info 预览窗格保持只读；源码模式与普通文件可编辑
 	const editorReadOnly = isMarkdownFile && markdownPaneMode === 'preview';
+	// Monaco 编辑器实例引用（LSP 桥与诊断刷新共用）
+	const lspEditorRef = useRef<MonacoEditorNS.IStandaloneCodeEditor | null>(null);
+	// Monaco 命名空间引用（挂载回调第二参数，与 loader 同一实例）
+	const lspMonacoRef = useRef<typeof import('monaco-editor') | null>(null);
+
+	// 包装编辑器挂载回调：登记编辑器/Monaco 引用并注册主进程 LSP 桥（桥内部幂等，重复注册先清理旧注册）
+	const handleMonacoMount = useCallback(
+		(
+			ed: MonacoEditorNS.IStandaloneCodeEditor,
+			monacoNs: typeof import('monaco-editor')
+		) => {
+			lspEditorRef.current = ed;
+			lspMonacoRef.current = monacoNs;
+			const shellApi = window.asyncShell;
+			if (shellApi) {
+				registerLspBridge({
+					shell: shellApi,
+					monaco: monacoNs,
+					getEditor: () => lspEditorRef.current,
+					getWorkspaceRoot: () => workspaceRoot ?? '',
+				});
+			}
+			onMonacoMount(ed, monacoNs);
+		},
+		[onMonacoMount, workspaceRoot]
+	);
+
+	// 组件卸载时清理 LSP 桥注册（hover/definition provider 一次性释放）
+	useEffect(
+		() => () => {
+			disposeLspBridge();
+			lspEditorRef.current = null;
+			lspMonacoRef.current = null;
+		},
+		[]
+	);
+
+	// 文件路径或内容变更后防抖刷新主进程 LSP 诊断（覆盖加载/保存/编辑；RPC 失败静默降级保留内置诊断）
+	useEffect(() => {
+		const fp = filePath.trim();
+		const shellApi = window.asyncShell;
+		const monacoNs = lspMonacoRef.current;
+		if (!fp || !shellApi || !monacoNs) {
+			return undefined;
+		}
+		const timer = window.setTimeout(() => {
+			void refreshDiagnostics(shellApi, monacoNs, lspEditorRef.current, fp);
+		}, 600);
+		return () => {
+			window.clearTimeout(timer);
+		};
+	}, [filePath, editorValue, workspaceRoot]);
 
 	return (
 		<main
@@ -375,7 +432,7 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 													language={languageFromFilePath(filePath)}
 													value={editorValue}
 													onChange={(value) => onEditorValueChange(value ?? '')}
-													onMount={onMonacoMount}
+													onMount={handleMonacoMount}
 													options={{
 														...editorSettingsToMonacoOptions(editorSettings, editorReadOnly),
 														scrollbar: {

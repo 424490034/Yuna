@@ -287,6 +287,10 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'workspace:memory:stats',
   'workspace:memory:rebuild',
   'workspace:searchSymbols',
+  // info 编辑器 LSP 桥接通道（悬浮/跳转/诊断；与 workspace:searchSymbols 共用真实 workspace RPC）
+  'workspace:lsp:hover',
+  'workspace:lsp:definition',
+  'workspace:lsp:diagnostics',
   'app:getPaths',
   'app:getVersion',
   'usageStats:pickDirectory',
