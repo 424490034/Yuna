@@ -68,6 +68,7 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'threads:delete',
   'threads:select',
   'threads:messages',
+  'threads:searchHistory',
   'threads:getPlan',
   'threads:getExecutedPlanKeys',
   'threads:markPlanExecuted',
@@ -94,6 +95,10 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'team:getBuiltinCatalog',
   'plan:save',
   'plan:saveStructured',
+  'plan:toolQuestionRespond',
+  'agent:toolApprovalRespond',
+  'agent:userInputRespond',
+  'agent:mistakeLimitRespond',
   'usageStats:get',
 ]);
 
@@ -622,8 +627,23 @@ const invokeIdeMcp = async (
     };
     const id = String(payload.id ?? '');
     if (id) {
+      // info 更新分支：先取宿主现值，保留 autoApproveTools/disabledTools/isTrusted/sortOrder，
+      // info 避免 IDE 侧保存覆盖宿主已配置的工具白名单与信任状态
+      const list = await loadHostList();
+      const existing = list?.servers.find((s) => String(s.id ?? '') === id);
+      const patch: HostMcpRecord = {
+        ...hostConfig,
+        ...(existing
+          ? {
+              autoApproveTools: existing.autoApproveTools ?? [],
+              disabledTools: existing.disabledTools ?? [],
+              isTrusted: existing.isTrusted ?? false,
+              sortOrder: existing.sortOrder ?? 0,
+            }
+          : {}),
+      };
       const resp = await postNodeServer('/mcp/update-server', {
-        body: { serverId: id, patch: hostConfig },
+        body: { serverId: id, patch },
       });
       return resp ?? null;
     }
