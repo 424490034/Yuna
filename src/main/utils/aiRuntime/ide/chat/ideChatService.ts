@@ -1281,7 +1281,20 @@ export async function buildIdeToolSet(
               // info 嵌套传 interaction：子 agent 写类工具受审批门约束（后台阻塞语义：挂起仅阻塞后台 Promise）
               const subTools = await buildIdeToolSet(workspaceRoot, threadId, interaction);
               const subToolSet = subTools as Record<string, unknown>;
-              for (const nested of ['TaskCreate', 'TaskList', 'TaskGet', 'TaskOutput', 'TaskStop', 'run_command']) {
+              // info 嵌套剥离：任务族/命令执行/交互门工具（审批/用户输入/计划提问/清单/草稿）——
+              // info 交互工具经 interaction 透传会对子 agent 开放，引发清单覆盖与跨轮挂起风险
+              for (const nested of [
+                'TaskCreate',
+                'TaskList',
+                'TaskGet',
+                'TaskOutput',
+                'TaskStop',
+                'run_command',
+                'TodoWrite',
+                'request_user_input',
+                'ask_plan_question',
+                'plan_submit_draft',
+              ]) {
                 delete subToolSet[nested];
               }
               const subStream = streamText({
