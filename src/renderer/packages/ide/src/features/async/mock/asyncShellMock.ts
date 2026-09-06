@@ -1591,7 +1591,18 @@ const invokeHandler = async (
       }
       return { ok: true };
     }
-    case channel === 'app:setUnreadBadgeCount':
+    case channel === 'app:setUnreadBadgeCount': {
+      // info 平台环境走 manage RPC 设置系统徽标；浏览器模式 noop
+      if (getPlatformElectron()) {
+        const result = await postNodeServer('/async/window/manage', {
+          action: 'setUnreadBadge',
+          asyncWinId: readAsyncWinId(),
+          count: typeof args[0] === 'number' ? args[0] : 0,
+        });
+        return result ?? { ok: false, error: 'manage-service-unreachable' };
+      }
+      return { ok: true };
+    }
     case channel === 'app:windowMinimize':
     case channel === 'app:windowToggleMaximize':
     case channel === 'auto-update:install':

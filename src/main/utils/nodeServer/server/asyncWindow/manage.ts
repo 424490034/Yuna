@@ -9,7 +9,8 @@ export type AsyncWindowManageAction =
   | 'toggleMaximize'
   | 'getState'
   | 'surfaceStatus'
-  | 'quit';
+  | 'quit'
+  | 'setUnreadBadge';
 
 export type AsyncWindowManageReq = {
   /** 管理动作 */
@@ -18,6 +19,8 @@ export type AsyncWindowManageReq = {
   asyncWinId?: string;
   /** surfaceStatus 查询的布局 surface（仅 agent/editor） */
   surface?: string;
+  /** setUnreadBadge 目标未读数（应用级徽标） */
+  count?: number;
 };
 
 export type AsyncWindowManageResp = {
@@ -47,6 +50,13 @@ export default async function (props: Props): Promise<AsyncWindowManageResp> {
   if (action === 'quit') {
     const { app } = await import('electron');
     app.quit();
+    return { ok: true };
+  }
+  // info 应用级未读徽标（macOS dock；Windows 无原生徽标时 setBadgeCount 无副作用），不依赖调用方窗口注册，先行处理
+  if (action === 'setUnreadBadge') {
+    const { app } = await import('electron');
+    const count = Number(body.count ?? 0);
+    app.setBadgeCount(Number.isFinite(count) ? count : 0);
     return { ok: true };
   }
   // info 延迟加载窗口工厂，规避与 main.ts 的静态循环依赖
