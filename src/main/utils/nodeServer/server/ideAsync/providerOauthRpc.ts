@@ -6,10 +6,19 @@
  *   → 写入 providers 数组（codexAuth + apiKey=access token）→ 返回新 providers/entries
  * - claude/antigravity：PKCE + 本地回调服务器，全流程与 codex 同构（见 claudeOauth/antigravityOauth）
  * 登录成功后渲染层整体覆盖模型配置（onChangeModelProviders/onChangeModelEntries）。
+ * 模型发现：登录收尾按 provider 种类发现模型列表（codex 按 plan 静态表/claude 静态表/
+ * antigravity fetchAvailableModels 动态发现 + loadCodeAssist 用量摘要），见 providerOAuthDiscovery.ts。
  */
 import { shell } from 'electron';
 import type { LogicFuncProps } from '../../router';
 import { loginOpenAICodexOAuth } from '../../../openclaw/utils/openai-codex-oauth';
+import {
+  CLAUDE_OAUTH_MODELS,
+  codexOAuthModelsForPlan,
+  discoverModelsForOAuthKind,
+  fetchUsageSummaryForOAuthKind,
+  type ProviderOAuthDiscoveredModel,
+} from '../../../aiRuntime/ide/chat/providerOAuthDiscovery';
 import {
   buildClaudeAuthorizeFlow,
   exchangeClaudeCode,
@@ -156,20 +165,30 @@ function upsertCodexProvider(
   ];
 }
 
-/** 确保 codex provider 至少有一个模型条目（缺省 gpt-5.1-codex；已有则不重复创建） */
-function ensureCodexModelEntry(entries: ModelEntryLike[], codexProviderId: string): ModelEntryLike[] {
+/** 确保 codex provider 至少有一个模型条目（按 plan 全表写入；已有则不重复创建） */
+function ensureCodexModelEntry(
+  entries: ModelEntryLike[],
+  codexProviderId: string,
+  planType?: string,
+): ModelEntryLike[] {
   const exists = entries.some((e) => e.providerId === codexProviderId);
   if (exists) {
     return entries;
   }
+  const discovered = codexOAuthModelsForPlan(planType);
+  // plan 表意外为空时回落原硬编码模型
+  const models = discovered.length
+    ? discovered
+    : [{ id: 'gpt-5.1-codex', displayName: 'gpt-5.1-codex' }];
+  const baseId = Date.now();
   return [
     ...entries,
-    {
-      id: `codex-model-${Date.now()}`,
+    ...models.map((model, i) => ({
+      id: `codex-model-${baseId}-${i}`,
       providerId: codexProviderId,
-      displayName: 'gpt-5.1-codex',
-      requestName: 'gpt-5.1-codex',
-    },
+      displayName: model.displayName,
+      requestName: model.id,
+    })),
   ];
 }
 
@@ -228,12 +247,25 @@ async function runCodexLogin(payload: Record<string, unknown>): Promise<IdeProvi
     const codexProviderId = String(
       nextProviders.find((p) => p.codexAuth)?.id ?? '',
     );
-    const nextEntries = ensureCodexModelEntry(entries, codexProviderId);
+    // codexAuth 为宽松 Record，取值时收窄类型
+    const planType = typeof codexAuth.planType === 'string' ? codexAuth.planType : undefined;
+    const accountId = typeof codexAuth.accountId === 'string' ? codexAuth.accountId : undefined;
+    const nextEntries = ensureCodexModelEntry(entries, codexProviderId, planType);
+    // 渲染层 SettingsPage oauthAuth 分支所需（与 claude/antigravity 同构）
+    const oauthAuth = {
+      provider: 'codex' as const,
+      accessToken: codexAuth.accessToken,
+      expiresAt: codexAuth.expiresAt,
+      ...(accountId ? { accountId } : {}),
+      ...(planType ? { planType } : {}),
+      ...(email ? { email } : {}),
+    };
 
     return {
       ok: true,
       providers: nextProviders,
       entries: nextEntries,
+      oauthAuth,
       accountId: codexAuth.accountId,
       planType: codexAuth.planType,
       email,
@@ -326,8 +358,8 @@ async function runAntigravityLogin(payload: Record<string, unknown>): Promise<Id
   }
 }
 
-/** 统一收尾：oauthAuth provider upsert + 模型条目预置 + 响应组装 */
-function finishOauthLogin(
+/** 统一收尾：oauthAuth provider upsert + 模型发现全表写入 + 响应组装 */
+async function finishOauthLogin(
   providers: ProviderLike[],
   entries: ModelEntryLike[],
   kind: 'claude' | 'antigravity',
@@ -338,8 +370,8 @@ function finishOauthLogin(
     email?: string;
     projectId?: string;
   },
-): IdeProviderOauthRpcResp {
-  const oauthAuth = {
+): Promise<IdeProviderOauthRpcResp> {
+  const oauthAuth: Record<string, unknown> = {
     provider: kind,
     accessToken: credentials.accessToken,
     refreshToken: credentials.refreshToken,
@@ -366,22 +398,47 @@ function finishOauthLogin(
           },
         ];
   const providerId = String(nextProviders.find((p) => p.oauthAuth?.provider === kind)?.id ?? '');
-  const defaultModel = kind === 'claude' ? 'claude-sonnet-4-5' : 'gemini-3-pro';
+
+  // 模型发现：claude 用静态全表，antigravity 走 API（失败回落 gemini-3-pro 单项）
+  let discoveredModels: ProviderOAuthDiscoveredModel[];
+  if (kind === 'claude') {
+    discoveredModels = CLAUDE_OAUTH_MODELS;
+  } else {
+    try {
+      discoveredModels = await discoverModelsForOAuthKind('antigravity', {
+        accessToken: credentials.accessToken,
+        projectId: credentials.projectId,
+      });
+    } catch {
+      discoveredModels = [{ id: 'gemini-3-pro', displayName: 'gemini-3-pro' }];
+    }
+    // 用量摘要查询失败不影响登录主流程
+    try {
+      const usage = await fetchUsageSummaryForOAuthKind('antigravity', credentials.accessToken);
+      if (usage) {
+        oauthAuth.usage = usage;
+      }
+    } catch {
+      // 忽略用量查询失败
+    }
+  }
+  const baseId = Date.now();
   const nextEntries = entries.some((e) => e.providerId === providerId)
     ? entries
     : [
         ...entries,
-        {
-          id: `${kind}-model-${Date.now()}`,
+        ...discoveredModels.map((model, i) => ({
+          id: `${kind}-model-${baseId}-${i}`,
           providerId,
-          displayName: defaultModel,
-          requestName: defaultModel,
-        },
+          displayName: model.displayName,
+          requestName: model.id,
+        })),
       ];
   return {
     ok: true,
     providers: nextProviders,
     entries: nextEntries,
+    oauthAuth,
     email: credentials.email ?? '',
     projectId: credentials.projectId ?? '',
     modelCount: nextEntries.filter((e) => e.providerId === providerId).length,

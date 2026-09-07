@@ -297,8 +297,14 @@ export async function buildPluginRuntimeState(): Promise<{
   return { plugins, skills: allSkills, commands: allCommands, mcpServers: allMcpServers };
 }
 
-/** 本地目录安装（复制目录到用户插件根 + 记录） */
-export async function installPluginFromDirectory(sourceDir: string): Promise<{ ok: boolean; error?: string }> {
+/**
+ * 本地目录安装（复制目录到指定域插件根）
+ * scope=user（默认）落用户根；scope=project 落工作区 .yuna/plugins，无工作区报 project-scope-requires-workspace
+ */
+export async function installPluginFromDirectory(
+  sourceDir: string,
+  scope: 'user' | 'project' = 'user',
+): Promise<{ ok: boolean; error?: string }> {
   const manifestPath = path.join(sourceDir, 'async.plugin.json');
   let raw: string;
   try {
@@ -310,7 +316,12 @@ export async function installPluginFromDirectory(sourceDir: string): Promise<{ o
   if (!parsed.ok) {
     return { ok: false, error: parsed.error ?? 'invalid-manifest' };
   }
-  const targetDir = path.join(getUserPluginsRoot(), path.basename(sourceDir));
+  // info 解析目标根：project 域取工作区插件根（可能为 null），user 域取用户插件根
+  const targetRoot = scope === 'project' ? await getProjectPluginsRoot() : getUserPluginsRoot();
+  if (!targetRoot) {
+    return { ok: false, error: 'project-scope-requires-workspace' };
+  }
+  const targetDir = path.join(targetRoot, path.basename(sourceDir));
   try {
     await fs.mkdir(path.dirname(targetDir), { recursive: true });
     await fs.cp(sourceDir, targetDir, { recursive: true });

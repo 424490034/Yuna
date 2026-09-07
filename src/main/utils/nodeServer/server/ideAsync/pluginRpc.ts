@@ -14,6 +14,7 @@ import {
   addLocalMarketplace,
   buildPluginRuntimeState,
   getPluginPanelState,
+  getProjectPluginsRoot,
   getUserPluginsRoot,
   installPluginFromDirectory,
   removeMarketplace,
@@ -150,10 +151,8 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       } catch {
         return { ok: false, error: 'plugin-source-not-found' };
       }
-      if (scope === 'project') {
-        return { ok: false, error: 'project-scope-not-supported' };
-      }
-      const r = await installPluginFromDirectory(sourceDir);
+      // info project 域直接透传（服务层无工作区时报 project-scope-requires-workspace）
+      const r = await installPluginFromDirectory(sourceDir, scope === 'project' ? 'project' : 'user');
       if (!r.ok) {
         return { ok: false, error: r.error };
       }
@@ -179,10 +178,13 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       if (!installDir) {
         return { ok: false, error: 'invalid-install-dir' };
       }
-      // info 安全校验：仅允许卸载用户/项目插件根内的目录
+      // info 安全校验：仅允许卸载用户/项目插件根内的目录（project 域安装的插件也要能卸载）
       const userRoot = path.resolve(getUserPluginsRoot());
+      const projectRoot = await getProjectPluginsRoot();
       const resolved = path.resolve(installDir);
-      if (!resolved.startsWith(userRoot)) {
+      const insideUserRoot = resolved.startsWith(userRoot);
+      const insideProjectRoot = projectRoot ? resolved.startsWith(path.resolve(projectRoot)) : false;
+      if (!insideUserRoot && !insideProjectRoot) {
         return { ok: false, error: 'install-dir-outside-plugins-root' };
       }
       const r = await uninstallPlugin(resolved);

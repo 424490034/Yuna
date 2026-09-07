@@ -23,12 +23,17 @@ async function runGit(
   network = false,
 ): Promise<{ ok: true; stdout: string } | { ok: false; stderr: string }> {
   try {
-    const { stdout } = await execFileAsync('git', args, {
-      cwd: root,
-      timeout: network ? GIT_NETWORK_TIMEOUT_MS : GIT_TIMEOUT_MS,
-      maxBuffer: 16 * 1024 * 1024,
-      windowsHide: true,
-    });
+    // 关闭 core.quotepath：中文等非 ASCII 路径按 UTF-8 原文输出，避免八进制转义破坏显示与路径匹配
+    const { stdout } = await execFileAsync(
+      'git',
+      ['-c', 'core.quotepath=false', ...args],
+      {
+        cwd: root,
+        timeout: network ? GIT_NETWORK_TIMEOUT_MS : GIT_TIMEOUT_MS,
+        maxBuffer: 16 * 1024 * 1024,
+        windowsHide: true,
+      },
+    );
     return { ok: true, stdout };
   } catch (err) {
     const e = err as { stderr?: string; message?: string; code?: string };
