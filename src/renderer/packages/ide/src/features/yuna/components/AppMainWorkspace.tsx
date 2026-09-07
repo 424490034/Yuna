@@ -1,0 +1,4900 @@
+/**
+ * Yuna 主工作区壳
+ * 组装 chrome 状态切片（useAppShellSlices）→ 注入 AppShellProviders → 渲染主工作区。
+ * 窗口 surface（'agent' | 'editor'）通过 URL 查询参数读取，未指定时使用内嵌布局。
+ */
+import {
+	Suspense,
+	lazy,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+	useTransition,
+	type RefObject,
+} from 'react';
+import type { editor as MonacoEditorNS } from 'monaco-editor';
+
+import { ChatMarkdown } from './panel/ChatMarkdown';
+import { type ComposerAnchorSlot } from './panel/ChatComposer';
+import { AppWorkspaceWelcome } from './shell/AppWorkspaceWelcome';
+import { AgentAgentCenterColumn } from './shell/AgentAgentCenterColumn';
+import { AppProvider } from './shell/AppContext';
+import { ComposerActionsProvider } from './shell/ComposerActionsContext';
+import { displayThreadTitle } from './shell/threadRowUi';
+import { runDesktopShellInit } from './shell/desktopShellInit';
+import { TerminalWindowSurface } from './TerminalWindowSurface';
+import { AgentBrowserWindowSurface } from './AgentBrowserWindowSurface';
+import {
+	DEFAULT_SHELL_LAYOUT_MODE_KEY,
+	DEFAULT_SIDEBAR_LAYOUT_KEY,
+	clampSidebarLayout,
+	readSidebarLayout,
+	type ShellLayoutMode,
+} from './shell/shellLayoutStorage';
+import {
+	AppShellProviders,
+	useAppShellChromeCore,
+	useAppShellChromeLayout,
+	useAppShellChromeTheme,
+	useAppShellWorkspace,
+	useAppShellGitActions,
+	useAppShellGitMeta,
+	useAppShellGitFiles,
+	useAppShellSettings,
+} from './shell/appShellContexts';
+import { AppShellMenubar } from './shell/AppShellMenubar';
+import { AppShellOverlays } from './shell/AppShellOverlays';
+import { CloseDirtyConfirmDialog } from './editor/CloseDirtyConfirmDialog';
+import type { ShellLeftRailGroupProps, ShellCenterRightGroupProps } from './shell/ShellWorkspaceColumns';
+import { ShellWorkspaceGrid } from './shell/ShellWorkspaceGrid';
+import { ThreadItem } from './shell/ThreadItem';
+import { AgentSidebarThreadItem } from './shell/AgentSidebarThreadItem';
+import {
+	isAgentWorkspaceCollapsed,
+	selectAgentSidebarThreadPaths,
+} from './shell/agentSidebarWorkspaceList';
+import {
+	readStoredWorkspaceLauncher,
+	type WorkspaceLauncherTool,
+	workspaceLauncherLabel,
+} from './shell/workspaceLaunchers';
+import { DevProfiler } from './common/devProfiler';
+import { MessagesScrollSync, UpdateReadyToast } from './AppMainWorkspace.parts';
+
+const EditorMainPanel = lazy(() => import('./editor/EditorMainPanel').then((m) => ({ default: m.EditorMainPanel })));
+
+// chrome 级类型与工具
+import {
+	type AgentPendingPatch,
+	type AutoUpdateStatus,
+	type ChatPlanExecutePayload,
+	type TurnTokenUsage,
+} from '../types/ipcTypes';
+import { ALL_SETTINGS_NAV_IDS, type SettingsNavId, type SettingsPageProps } from '../types/settingsNav';
+import { agentChangeKeyFromDiff } from '../utils/agentChatSegments';
+import {
+	clearPersistedAgentFileChanges,
+	hashAgentAssistantContent,
+	readPersistedAgentFileChanges,
+} from '../utils/agentFileChangesPersist';
+import { normalizeWorkspaceRelPath, workspaceRelPathsEqual } from '../utils/agentFileChangesFromGit';
+import { writeStoredColorMode } from '../utils/colorMode';
+import { debugLog } from '../utils/debugLog';
+import { type ComposerMode } from './menus/ComposerPlusMenu';
+import { pendingPlanQuestionFromMessages } from '../utils/planParser';
+import {
+	getLeadingWizardCommand,
+	newSegmentId,
+	segmentsToWireText,
+	segmentsTrimmedEmpty,
+	userMessageToSegments,
+} from '../utils/composerSegments';
+import { partsToSegments, type UserMessagePart } from '../utils/messageParts';
+import {
+	computeComposerContextUsedEstimate,
+	DEFAULT_CONTEXT_WINDOW_TOKENS_UI,
+} from '../utils/contextMeterFormat';
+import { getAtMentionRange } from '../utils/composerAtMention';
+import { textBeforeCaretForAt } from '../utils/composerRichDom';
+import { useComposerAtMention, type AtComposerSlot } from '../hooks/useComposerAtMention';
+import { useComposerSkillInvoke } from '../hooks/useComposerSkillInvoke';
+import { useComposerSlashCommand } from '../hooks/useComposerSlashCommand';
+
+const EMPTY_AGENT_PENDING_PATCHES: AgentPendingPatch[] = [];
+const EMPTY_SNAPSHOT_PATHS: ReadonlySet<string> = new Set<string>();
+
+/** 截屏分析预设模式与展示标签映射 */
+const CAPTURE_ANALYSIS_MODE_LABELS: Record<string, string> = {
+	auto: 'Auto-detect',
+	'api-reverse': 'API reverse',
+	'security-audit': 'Security audit',
+	performance: 'Performance',
+	'crypto-reverse': 'Crypto reverse',
+};
+
+/** 从 URL 安全解析 host，非法地址返回空串 */
+function safeHostFromUrl(url: string): string {
+	try {
+		return new URL(url).hostname;
+	} catch {
+		return '';
+	}
+}
+import { isPlanMdPath } from '../utils/planExecutedKey';
+import { useSettings } from '../hooks/useSettings';
+import { usePlanSystem } from '../hooks/usePlanSystem';
+import {
+	useStreamingChat,
+	useStreamingChatControls,
+	useStreamingChatSubscription,
+} from '../hooks/useStreamingChat';
+import { useMenubarMenuReducer } from '../hooks/useMenubarMenuReducer';
+import { useWizardPending } from '../hooks/useWizardPending';
+import { useFileOperations, type AgentConversationFileOpenOptions } from '../hooks/useFileOperations';
+import { useWorkspaceActions } from '../hooks/useWorkspaceActions';
+import { useAgentChatPanelProps } from '../hooks/useAgentChatPanelProps';
+import { useAgentRightSidebarProps } from '../hooks/useAgentRightSidebarProps';
+import { useAgentLeftSidebarProps } from '../hooks/useAgentLeftSidebarProps';
+import { useEditorMainPanelProps } from '../hooks/useEditorMainPanelProps';
+import { useWorkspaceManager } from '../hooks/useWorkspaceManager';
+import { useThreads } from '../hooks/useThreads';
+import { type ChatMessage, type ThreadInfo } from '../types/threadTypes';
+import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
+import { useAgentFileReview } from '../hooks/useAgentFileReview';
+import { useComposer } from '../hooks/useComposer';
+import { streamingStore } from '../utils/streamingStore';
+import { ensureDraftHasLiveBlocks } from '../utils/streamInflightSnapshot';
+import { useEditorTabs, type EditorInlineDiffState, clampEditorTerminalHeight } from '../hooks/useEditorTabs';
+import { useResizeRails } from '../hooks/useResizeRails';
+import { useUiZoom } from '../hooks/useUiZoom';
+import { useEditCommands } from '../hooks/useEditCommands';
+import { useLayoutWindows } from '../hooks/useLayoutWindows';
+import { useWizardSends } from '../hooks/useWizardSends';
+import { useMessagesScroll } from '../hooks/useMessagesScroll';
+import { useAgentPatchActions } from '../hooks/useAgentPatchActions';
+import { useThreadActions } from '../hooks/useThreadActions';
+import { useComposerAttachments } from '../hooks/useComposerAttachments';
+import { useSettingsPersistence } from '../hooks/useSettingsPersistence';
+import { useWorkspaceExplorerActions } from '../hooks/useWorkspaceExplorerActions';
+import { useAppShellSlices } from '../hooks/useAppShellSlices';
+import { useTeamSessionActions } from '../hooks/useTeamSessionActions';
+import { useAgentSessionActions } from '../hooks/useAgentSessionActions';
+import { useEditorCenterDerived } from '../hooks/useEditorCenterDerived';
+import { usePlanWizardActions } from '../hooks/usePlanWizardActions';
+import { useAgentSidebarFilePreview } from '../hooks/useAgentSidebarFilePreview';
+import { useTeamSession } from '../hooks/useTeamSession';
+import { useAgentSession } from '../hooks/useAgentSession';
+import { normalizeLocale } from '../i18n';
+import {
+	readPrefersDark,
+	readStoredColorMode,
+	resolveEffectiveScheme,
+} from '../utils/colorMode';
+import { normalizeAppearanceSettings } from '../utils/appearanceSettings';
+import type { AgentUserInputRequest } from '../types/agentSessionTypes';
+import { buildTeamWorkflowItems } from '../utils/teamWorkflowItems';
+import {
+	loadTerminalSettings,
+	subscribeTerminalSettings,
+	syncTerminalSettingsToMain,
+} from './editor/terminalShared/terminalSettings';
+import {
+	readInitialWindowThemeSnapshot,
+	type InitialWindowThemeSnapshot,
+} from '../utils/initialWindowTheme';
+import { useI18n } from '../i18n';
+import { hideBootSplash } from '../utils/bootSplash';
+import { diffCreatesNewFile, sameStringArray } from '../utils/appDiffUtils';
+import '../styles/editor-layout.css';
+
+/** 布局模式（agent / editor）别名 */
+type LayoutMode = ShellLayoutMode;
+/** 右侧栏视图类型 */
+type AgentRightSidebarView = 'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents';
+/** 编辑器左侧栏视图类型 */
+type EditorLeftSidebarView = 'explorer' | 'search' | 'git';
+
+/** 工作区路径展示名（取最后一段） */
+function workspacePathDisplayName(full: string): string {
+	const norm = full.replace(/\\/g, '/');
+	const parts = norm.split('/').filter(Boolean);
+	return parts[parts.length - 1] ?? full;
+}
+
+/** 工作区路径父目录 */
+function workspacePathParent(full: string): string {
+	const norm = full.replace(/\\/g, '/');
+	const i = norm.lastIndexOf('/');
+	if (i <= 0) {
+		return '';
+	}
+	return norm.slice(0, i);
+}
+
+/** 无提交信息时按变更路径自动生成提交信息 */
+function buildAutogeneratedCommitMessage(changedPaths: readonly string[]): string {
+	const paths = changedPaths.map((path) => path.trim()).filter(Boolean);
+	if (paths.length === 0) {
+		return 'chore: update workspace changes';
+	}
+	const first = paths[0]!.split(/[\\/]/).filter(Boolean).pop() ?? paths[0]!;
+	if (paths.length === 1) {
+		return `chore: update ${first}`.slice(0, 72);
+	}
+	return `chore: update ${first} and ${paths.length - 1} more`.slice(0, 72);
+}
+
+/** 读取注入的桌面壳 API */
+function useYunaShell() {
+	return window.yunaShell;
+}
+
+/** 判断 DOM 目标是否为可编辑元素（输入框/文本域/可编辑区） */
+function isEditableDomTarget(target: EventTarget | null): boolean {
+	if (!(target instanceof HTMLElement)) return false;
+	const tag = target.tagName.toLowerCase();
+	return tag === 'input' || tag === 'textarea' || target.isContentEditable;
+}
+
+/** 发送消息附加选项 */
+type OnSendOptions = {
+	threadId?: string;
+	modeOverride?: ComposerMode;
+	modelIdOverride?: string;
+	planExecute?: ChatPlanExecutePayload;
+	/** 非空时在本轮 stream 成功 done 后标记该计划文件已执行 Build */
+	planBuildPathKey?: string;
+};
+
+/**
+ * Yuna 主工作区入口壳：
+ * 读取 surface 参数 → 组装 chrome slices → 注入 AppShellProviders → 渲染工作区内部。
+ */
+export function AppMainWorkspace() {
+	/** 桌面壳 API */
+	const shell = useYunaShell();
+	/** 窗口 surface 参数（'agent' | 'editor'），未指定时使用内嵌布局 */
+	const [appSurface] = useState<ShellLayoutMode | undefined>(() => {
+		const raw = new URLSearchParams(window.location.search).get('surface');
+		return raw === 'agent' || raw === 'editor' ? raw : undefined;
+	});
+	/** surface 指定时布局被固定，不允许切换 */
+	const layoutPinnedBySurface = appSurface !== undefined;
+	/** surface 专属存储前缀（editor 窗口隔离布局存储） */
+	const shellLsPrefix = appSurface === 'editor' ? 'void-shell:editor:' : '';
+	/** 布局模式存储 key */
+	const shellLayoutStorageKey = `${shellLsPrefix}${DEFAULT_SHELL_LAYOUT_MODE_KEY}`;
+	/** 侧栏宽度存储 key */
+	const sidebarLayoutStorageKey = `${shellLsPrefix}${DEFAULT_SIDEBAR_LAYOUT_KEY}`;
+	/** 初始窗口主题快照（查询参数或 localStorage 恢复，仅初始化一次） */
+	const [initialThemeSnapshot] = useState<InitialWindowThemeSnapshot | null>(() =>
+		readInitialWindowThemeSnapshot(window.location.search)
+	);
+
+	/** 独立终端窗口标志（hash 查询参数 terminalWindow=1，仅初始化一次） */
+	const [terminalWindowFlag] = useState<boolean>(() => readYunaQueryFlag('terminalWindow'));
+	/** 终端窗口强制开始页标志（hash 查询参数 startPage=1，仅初始化一次） */
+	const [terminalStartPageFlag] = useState<boolean>(() => readYunaQueryFlag('startPage'));
+	/** 独立浏览器窗口标志（hash 查询参数 browserWindow=1，仅初始化一次） */
+	const [browserWindowFlag] = useState<boolean>(() => readYunaQueryFlag('browserWindow'));
+
+	/** 终端设置持久化到主进程（供编辑器终端 / 终端窗口共享） */
+	useEffect(() => {
+		if (!shell) {
+			return;
+		}
+		syncTerminalSettingsToMain(loadTerminalSettings());
+		return subscribeTerminalSettings(() => {
+			syncTerminalSettingsToMain(loadTerminalSettings());
+		});
+	}, [shell]);
+
+	/** 多语言状态 */
+	const { t, setLocale, locale } = useI18n();
+	/** 工作区管理（路径、文件索引、最近列表） */
+	const workspaceManager = useWorkspaceManager(shell);
+	/** 设置中心状态 */
+	const settings = useSettings(shell, workspaceManager.workspace, t);
+
+	const {
+		chromeCoreSlice,
+		chromeLayoutSlice,
+		chromeThemeSlice,
+		workspaceSlice,
+		settingsSlice,
+	} = useAppShellSlices({
+		shell,
+		t,
+		setLocale,
+		locale,
+		initialThemeSnapshot,
+		layoutPinnedBySurface,
+		appSurface,
+		shellLayoutStorageKey,
+		sidebarLayoutStorageKey,
+		workspaceManager,
+		settings,
+	});
+
+	return (
+		<AppShellProviders
+			chromeCore={chromeCoreSlice}
+			chromeLayout={chromeLayoutSlice}
+			chromeTheme={chromeThemeSlice}
+			workspace={workspaceSlice}
+			settings={settingsSlice}
+		>
+			{terminalWindowFlag ? (
+				<AppTerminalWindowSurface startPage={terminalStartPageFlag} />
+			) : browserWindowFlag ? (
+				<AppBrowserWindowSurface />
+			) : (
+				<AppMainWorkspaceInner />
+			)}
+		</AppShellProviders>
+	);
+}
+
+/**
+ * 从 URL 查询参数读取布尔标志：同时兼容 search 段（Electron 独立窗口）与
+ * hash 段（HashRouter 场景 ide.html#/yuna?terminalWindow=1）
+ */
+function readYunaQueryFlag(key: string): boolean {
+	try {
+		if (new URLSearchParams(window.location.search).get(key) === '1') {
+			return true;
+		}
+		const hash = window.location.hash || '';
+		const queryIdx = hash.indexOf('?');
+		if (queryIdx >= 0 && new URLSearchParams(hash.slice(queryIdx + 1)).get(key) === '1') {
+			return true;
+		}
+	} catch {
+		/* ignore */
+	}
+	return false;
+}
+
+/** 独立终端窗口 surface：复用 chrome slices 初始化，渲染 TerminalWindowSurface */
+function AppTerminalWindowSurface({ startPage }: { startPage: boolean }) {
+	/** 核心 chrome 上下文（shell/t/locale 等，已由 AppShellProviders 初始化） */
+	const { shell, t, setLocale } = useAppShellChromeCore();
+	/** 主题上下文（独立窗口加载时同步 settings 中的语言/配色） */
+	const { setColorMode, setAppearanceSettings } = useAppShellChromeTheme();
+
+	// info 独立窗口加载时从 settings 拉取语言与配色，保持界面主题一致
+	useEffect(() => {
+		if (!shell) {
+			return;
+		}
+		let cancelled = false;
+		void (async () => {
+			try {
+				const settings = (await shell.invoke('settings:get')) as {
+					language?: string;
+					ui?: { colorMode?: string } & Record<string, unknown>;
+				};
+				if (cancelled) {
+					return;
+				}
+				setLocale(normalizeLocale(settings.language));
+				const colorMode =
+					settings.ui?.colorMode === 'light' ||
+					settings.ui?.colorMode === 'dark' ||
+					settings.ui?.colorMode === 'system'
+						? settings.ui.colorMode
+						: readStoredColorMode();
+				setColorMode(colorMode);
+				const scheme = resolveEffectiveScheme(colorMode, readPrefersDark());
+				setAppearanceSettings(normalizeAppearanceSettings(settings.ui, scheme));
+			} catch {
+				/* ignore */
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [shell, setAppearanceSettings, setColorMode, setLocale]);
+
+	return <TerminalWindowSurface t={t} forceStartPage={startPage} />;
+}
+
+/** 独立浏览器窗口 surface：复用 chrome slices 初始化，渲染 AgentBrowserWindowSurface */
+function AppBrowserWindowSurface() {
+	/** 核心 chrome 上下文（shell/setLocale，已由 AppShellProviders 初始化） */
+	const { shell, setLocale } = useAppShellChromeCore();
+	/** 主题上下文（独立窗口加载时同步 settings 中的语言/配色） */
+	const { setColorMode, setAppearanceSettings } = useAppShellChromeTheme();
+
+	// info 独立窗口加载时从 settings 拉取语言与配色，保持界面主题一致
+	useEffect(() => {
+		if (!shell) {
+			return;
+		}
+		let cancelled = false;
+		void (async () => {
+			try {
+				const settings = (await shell.invoke('settings:get')) as {
+					language?: string;
+					ui?: { colorMode?: string } & Record<string, unknown>;
+				};
+				if (cancelled) {
+					return;
+				}
+				setLocale(normalizeLocale(settings.language));
+				const colorMode =
+					settings.ui?.colorMode === 'light' ||
+					settings.ui?.colorMode === 'dark' ||
+					settings.ui?.colorMode === 'system'
+						? settings.ui.colorMode
+						: readStoredColorMode();
+				setColorMode(colorMode);
+				const scheme = resolveEffectiveScheme(colorMode, readPrefersDark());
+				setAppearanceSettings(normalizeAppearanceSettings(settings.ui, scheme));
+			} catch {
+				/* ignore */
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [shell, setAppearanceSettings, setColorMode, setLocale]);
+
+	return <AgentBrowserWindowSurface />;
+}
+
+/** 主工作区内部实现：通过窄 context 订阅 chrome 状态 */
+function AppMainWorkspaceInner() {
+	const { shell, t, setLocale, locale } = useAppShellChromeCore();
+	const {
+		ipcOk,
+		setIpcOk,
+		layoutPinnedBySurface,
+		appSurface,
+		shellLayoutStorageKey,
+		sidebarLayoutStorageKey,
+	} = useAppShellChromeLayout();
+	const {
+		colorMode,
+		setColorMode,
+		appearanceSettings,
+		setAppearanceSettings,
+		effectiveScheme,
+		setTransitionOrigin,
+		monacoChromeTheme,
+	} = useAppShellChromeTheme();
+
+	const {
+		workspace,
+		setWorkspace,
+		workspaceFileListRef,
+		ensureWorkspaceFileListLoaded,
+		searchFiles,
+		homeRecents,
+		setHomeRecents,
+		folderRecents,
+		setFolderRecents,
+		workspaceAliases,
+		setWorkspaceAliases,
+		hiddenAgentWorkspacePaths,
+		setHiddenAgentWorkspacePaths,
+		collapsedAgentWorkspacePaths,
+		setCollapsedAgentWorkspacePaths,
+	} = useAppShellWorkspace();
+
+	/** @ 文件索引就绪信号（工作区文件索引重建完成后递增） */
+	const [atFileIndexReadyTick, setAtFileIndexReadyTick] = useState(0);
+	/** 订阅工作区文件索引就绪事件，匹配当前工作区时递增 tick */
+	useEffect(() => {
+		const sub = shell?.subscribeWorkspaceFileIndexReady;
+		if (!sub || !workspace) {
+			return;
+		}
+		return sub((rootNorm) => {
+			const a = workspace.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+			const b = String(rootNorm).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+			if (a === b) {
+				setAtFileIndexReadyTick((k) => k + 1);
+			}
+		});
+	}, [shell, workspace]);
+
+	const { refreshGit, setGitActionError, setGitBranchPickerOpen } = useAppShellGitActions();
+	const { gitStatusOk } = useAppShellGitMeta();
+	const { gitChangedPaths, diffPreviews } = useAppShellGitFiles();
+
+	/** Git 大对象经 ref 供长生命周期回调读取，避免 fullStatus 引用抖动连带 chat/composer props 失效 */
+	const agentGitPackRef = useRef({ gitStatusOk, gitChangedPaths, diffPreviews });
+	agentGitPackRef.current = { gitStatusOk, gitChangedPaths, diffPreviews };
+
+	const {
+		modelProviders,
+		defaultModel,
+		modelEntries,
+		enabledModelIds,
+		thinkingByModelId,
+		setThinkingByModelId,
+		providerIdentity,
+		setProviderIdentity,
+		hasSelectedModel,
+		modelPickerItems,
+		modelPillLabel,
+		agentCustomization,
+		refreshWorkspaceDiskSkills,
+		mergedAgentCustomization,
+		onChangeMergedAgentCustomization,
+		editorSettings,
+		setEditorSettings,
+		mcpServers,
+		setMcpServers,
+		mcpStatuses,
+		setMcpStatuses,
+		settingsPageOpen,
+		setSettingsPageOpen,
+		settingsInitialNav,
+		settingsOpenPending,
+		openSettingsPageBase,
+		onPickDefaultModel,
+		onChangeModelEntries,
+		onChangeModelProviders,
+		onRefreshMcpStatuses,
+		onStartMcpServer,
+		onStopMcpServer,
+		onRestartMcpServer,
+		applyLoadedSettings,
+		teamSettings,
+		setTeamSettings,
+		botIntegrations,
+		setBotIntegrations,
+	} = useAppShellSettings();
+
+	const {
+		threads,
+		threadSearch,
+		setThreadSearch,
+		currentId,
+		setCurrentId,
+		currentIdRef,
+		editingThreadId,
+		setEditingThreadId,
+		editingThreadTitleDraft,
+		setEditingThreadTitleDraft,
+		threadTitleDraftRef,
+		threadTitleInputRef,
+		confirmDeleteId,
+		setConfirmDeleteId,
+		confirmDeleteTimerRef,
+		messages,
+		setMessages,
+		messagesRef,
+		messagesThreadId,
+		setMessagesThreadId,
+		resendFromUserIndex,
+		setResendFromUserIndex,
+		resendIdxRef,
+		threadNavigation,
+		setThreadNavigation,
+		skipThreadNavigationRecordRef,
+		refreshThreads,
+		refreshAgentSidebarThreads,
+		sidebarThreadsByPathKey,
+		loadMessages,
+		cacheThreadStateForWorkspace,
+		restoreThreadStateForWorkspace,
+		getCachedThreadsForWorkspace,
+		resetThreadState,
+	} = useThreads(shell);
+
+	/** onSelectThread 内读取最新值：工作区打开路径已 loadMessages 后避免同线程重复 IPC */
+	const messagesThreadIdRef = useRef(messagesThreadId);
+	messagesThreadIdRef.current = messagesThreadId;
+	/** 后台线程有新回复的未读集合 */
+	const [unreadAgentThreadIds, setUnreadAgentThreadIds] = useState<Set<string>>(() => new Set());
+	/** 标记线程未读 */
+	const markAgentThreadUnread = useCallback((threadId: string) => {
+		setUnreadAgentThreadIds((prev) => {
+			if (prev.has(threadId)) {
+				return prev;
+			}
+			const next = new Set(prev);
+			next.add(threadId);
+			return next;
+		});
+	}, []);
+	/** 清除线程未读 */
+	const clearAgentThreadUnread = useCallback((threadId: string) => {
+		setUnreadAgentThreadIds((prev) => {
+			if (!prev.has(threadId)) {
+				return prev;
+			}
+			const next = new Set(prev);
+			next.delete(threadId);
+			return next;
+		});
+	}, []);
+	/** 未读线程数同步到系统托盘/任务栏角标 */
+	useEffect(() => {
+		const shellApi = window.yunaShell;
+		if (!shellApi) {
+			return;
+		}
+		const count = unreadAgentThreadIds.size;
+		void (shellApi.setUnreadBadgeCount?.(count) ?? shellApi.invoke('app:setUnreadBadgeCount', count)).catch(() => {});
+	}, [unreadAgentThreadIds]);
+
+	// 开发环境：记录阻塞主线程 ≥50ms 的任务（与窗口拖动卡顿强相关）
+	useEffect(() => {
+		if (!import.meta.env.DEV || typeof PerformanceObserver === 'undefined') {
+			return;
+		}
+		try {
+			const obs = new PerformanceObserver((list) => {
+				for (const entry of list.getEntries()) {
+					if (entry.duration < 50) {
+						continue;
+					}
+					const lt = entry as PerformanceEntry & {
+						attribution?: ReadonlyArray<{ name?: string; containerType?: string }>;
+					};
+					const attr = lt.attribution?.[0];
+					console.warn(
+						`[perf] longtask ${entry.duration.toFixed(0)}ms name=${entry.name}` +
+							(attr?.name ? ` src=${attr.name}` : '')
+					);
+				}
+			});
+			obs.observe({ type: 'longtask', buffered: true } as PerformanceObserverInit);
+			return () => obs.disconnect();
+		} catch {
+			/* Long Task API 不可用 */
+		}
+	}, []);
+
+	/** 正在重命名标题的线程所属工作区路径 */
+	const [editingThreadWorkspacePath, setEditingThreadWorkspacePath] = useState<string | null>(null);
+	// ─────────────────────────────────────────────────────────────────────────
+
+	const {
+		awaitingReply,
+		streamingThreadId,
+		setStreamingThreadId,
+		thoughtSecondsByThread,
+		subAgentBgToast,
+		showTransientToast,
+		beginStream,
+		markFirstToken,
+		recordThoughtSeconds,
+		resetStreamingSession,
+		clearInFlightIpcRouting,
+		streamThreadRef,
+		ipcInFlightChatThreadIdRef,
+		ipcStreamNonceRef,
+		offThreadStreamDraftsRef,
+		streamStartedAtRef,
+		firstTokenAtRef,
+		setStreaming,
+		setAwaitingReply,
+	} = useStreamingChat();
+	const {
+		applyTeamPayload,
+		getTeamSession,
+		setSelectedTask,
+		clearTeamSession,
+		clearPendingQuestion: clearTeamPendingQuestion,
+		clearPendingUserInput: clearTeamPendingUserInput,
+		abortTeamSession,
+		startTeamSession,
+		restoreTeamSession,
+		markTeamPlanProposalDecided,
+	} = useTeamSession();
+	const {
+		restoreAgentSession,
+		clearAgentSession,
+		setSelectedAgent,
+		getAgentSession,
+	} = useAgentSession();
+	const {
+		agentReviewPendingByThread,
+		setAgentReviewPendingByThread,
+		agentReviewBusy,
+		setAgentReviewBusy,
+		fileChangesDismissed,
+		setFileChangesDismissed,
+		fileChangesDismissedRef,
+		dismissedFiles,
+		setDismissedFiles,
+		dismissedFilesRef,
+		revertedFiles,
+		setRevertedFiles,
+		revertedFilesRef,
+		revertedChangeKeys,
+		setRevertedChangeKeys,
+		revertedChangeKeysRef,
+		revertableSnapshotPaths,
+		setRevertableSnapshotPaths,
+		revertableSnapshotPathsRef,
+		revertNotice,
+		setRevertNotice,
+		agentFilePreview,
+		setAgentFilePreview,
+		agentFilePreviewBusyPatch,
+		setAgentFilePreviewBusyPatch,
+		agentFilePreviewRequestRef,
+		clearAgentReviewForThread,
+		resetAgentReviewState,
+	} = useAgentFileReview();
+
+	/** 每线程待应用的 Agent 补丁（ref 供长生命周期回调读取） */
+	const agentReviewPendingByThreadRef = useRef(agentReviewPendingByThread);
+	agentReviewPendingByThreadRef.current = agentReviewPendingByThread;
+
+	const {
+		setParsedPlan,
+		planFilePath, setPlanFilePath,
+		planFileRelPath, setPlanFileRelPath,
+		executedPlanKeys, setExecutedPlanKeys,
+		planQuestion, setPlanQuestion,
+		planQuestionRequestId, setPlanQuestionRequestId,
+		planQuestionDismissedByThreadRef,
+		agentPlanBuildModelId, setAgentPlanBuildModelId,
+		editorPlanBuildModelId, setEditorPlanBuildModelId,
+		editorPlanReviewDismissed, setEditorPlanReviewDismissed,
+		planTodoDraftOpen,
+		planTodoDraftText, setPlanTodoDraftText,
+		planTodoDraftInputRef,
+		planBuildPendingMarkerRef,
+		agentPlanPreviewMarkdown,
+		agentPlanEffectivePlan,
+		agentPlanPreviewTitle,
+		agentPlanDocumentMarkdown,
+		agentPlanGoalMarkdown,
+		agentPlanTodos,
+		agentPlanTodoDoneCount,
+		agentPlanGoalSummary,
+		hasAgentPlanSidebarContent,
+		planReviewIsBuilt,
+		getLatestAgentPlan,
+		onPlanTodoToggle,
+		onPlanAddTodo,
+		onPlanAddTodoCancel,
+		onPlanAddTodoSubmit,
+		onPlanQuestionSkip: recordPlanQuestionDismissed,
+		resetPlanState,
+	} = usePlanSystem(shell, currentId, currentIdRef, messages, messagesThreadId, messagesRef, workspace, defaultModel);
+
+	/** 每线程待用户输入请求（agent:userInputRequest 驱动） */
+	const [rootUserInputRequestsByThread, setRootUserInputRequestsByThread] = useState<
+		Record<string, AgentUserInputRequest>
+	>({});
+	/** 向导待确认状态 */
+	const { wizardPending, setWizardPending } = useWizardPending();
+	/** 右侧栏展开状态 */
+	const [agentRightSidebarOpen, setAgentRightSidebarOpen] = useState(false);
+	/** 右侧栏当前视图 */
+	const [agentRightSidebarView, setAgentRightSidebarView] = useState<AgentRightSidebarView>('git');
+	/** Git 提交信息草稿 */
+	const [commitMsg, setCommitMsg] = useState('');
+	/** 上一轮 token 用量统计 */
+	const [lastTurnUsage, setLastTurnUsage] = useState<TurnTokenUsage | null>(null);
+	/** 布局切换 transition 进行中标记 */
+	const [layoutSwitchPending] = useTransition();
+	/** 布局切换目标模式（transition 期间显示提示） */
+	const [layoutSwitchTarget, setLayoutSwitchTarget] = useState<LayoutMode | null>(null);
+	/** 模型选择下拉是否展开 */
+	const [modelPickerOpen, setModelPickerOpen] = useState(false);
+	/** Plus 附加菜单是否展开 */
+	const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+	/** 自动更新状态 */
+	const [updateStatus, setUpdateStatus] = useState<AutoUpdateStatus | null>(null);
+	/** 打开加号/模型菜单时收起分支选择下拉，避免三层弹层叠置 */
+	useEffect(() => {
+		if (plusMenuOpen || modelPickerOpen) {
+			setGitBranchPickerOpen(false);
+		}
+	}, [plusMenuOpen, modelPickerOpen, setGitBranchPickerOpen]);
+	/** 订阅自动更新状态，下载完成后提示 */
+	useEffect(() => {
+		const unsubscribe = shell?.subscribeAutoUpdateStatus?.((status) => {
+			if (status?.state === 'downloaded') {
+				setUpdateStatus(status as AutoUpdateStatus);
+			}
+		});
+		return () => {
+			unsubscribe?.();
+		};
+	}, [shell]);
+	/** 安装已下载的更新 */
+	const onInstallUpdate = useCallback(() => {
+		shell?.invoke('auto-update:install').catch(() => {
+			/* ignore */
+		});
+	}, [shell]);
+	/** 打开更新下载目录 */
+	const onOpenUpdateFolder = useCallback(() => {
+		shell?.invoke('auto-update:open-folder').catch(() => {
+			/* ignore */
+		});
+	}, [shell]);
+	const {
+		composerSegments,
+		setComposerSegments,
+		inlineResendSegments,
+		setInlineResendSegments,
+		composerMode,
+		setComposerMode,
+		composerAttachErr,
+		setStreamingThinking,
+		setStreamingToolPreview,
+		streamingToolPreviewClearTimerRef,
+		setLiveAssistantBlocks,
+		toolApprovalRequest,
+		setToolApprovalRequest,
+		mistakeLimitRequest,
+		setMistakeLimitRequest,
+		clearStreamingToolPreviewNow,
+		resetLiveAgentBlocks,
+		flashComposerAttachErr,
+		resetComposerState,
+	} = useComposer();
+	/** 团队模式下收起模型选择下拉 */
+	useEffect(() => {
+		if (composerMode === 'team') {
+			setModelPickerOpen(false);
+		}
+	}, [composerMode]);
+
+	/** 切回仍在后台运行的线程时，恢复暂停态；若有离屏累积草稿则一并铺回 UI */
+	const restoreInFlightThreadUiIfNeeded = useCallback(
+		(threadId: string) => {
+			if (ipcInFlightChatThreadIdRef.current !== threadId) {
+				return;
+			}
+			const draft = offThreadStreamDraftsRef.current[threadId];
+			if (draft) {
+				streamingStore.flush();
+				setStreaming(draft.streaming);
+				setStreamingThinking(draft.streamingThinking);
+				const normalized = ensureDraftHasLiveBlocks(draft);
+				setLiveAssistantBlocks(() => structuredClone(normalized.liveAssistantBlocks));
+				delete offThreadStreamDraftsRef.current[threadId];
+			}
+			setAwaitingReply(true);
+			setStreamingThreadId(threadId);
+		},
+		[setStreaming, setStreamingThinking, setLiveAssistantBlocks, setAwaitingReply, setStreamingThreadId, ipcInFlightChatThreadIdRef, offThreadStreamDraftsRef]
+	);
+
+	/** 清空 Plan 澄清问题及其请求 id */
+	const clearPlanQuestion = useCallback(() => {
+		setPlanQuestion(null);
+		setPlanQuestionRequestId(null);
+	}, [setPlanQuestion, setPlanQuestionRequestId]);
+
+	/** 设置某线程的用户输入请求 */
+	const setRootUserInputRequest = useCallback((threadId: string, request: AgentUserInputRequest | null) => {
+		if (!threadId) {
+			return;
+		}
+		setRootUserInputRequestsByThread((prev) => {
+			if (!request) {
+				if (!prev[threadId]) {
+					return prev;
+				}
+				const next = { ...prev };
+				delete next[threadId];
+				return next;
+			}
+			return {
+				...prev,
+				[threadId]: request,
+			};
+		});
+	}, []);
+
+	/** 清除指定（或全部）线程的用户输入请求 */
+	const clearRootUserInputRequest = useCallback((threadId?: string | null) => {
+		if (!threadId) {
+			setRootUserInputRequestsByThread({});
+			return;
+		}
+		setRootUserInputRequest(threadId, null);
+	}, [setRootUserInputRequest]);
+
+	const { sendMessage, abortActiveStream } = useStreamingChatControls({
+		shell,
+		currentId,
+		setCurrentId,
+		loadMessages,
+		refreshThreads,
+		restoreAgentSession,
+		defaultModel,
+		composerMode,
+		teamSettings,
+		modelEntries,
+		resendFromUserIndex,
+		setResendFromUserIndex,
+		setInlineResendSegments,
+		setComposerSegments,
+		setMessages,
+		setStreamingThinking,
+		clearStreamingToolPreviewNow,
+		resetLiveAgentBlocks,
+		beginStream,
+		resetStreamingSession,
+		clearInFlightIpcRouting,
+		ipcInFlightChatThreadIdRef,
+		offThreadStreamDraftsRef,
+		flashComposerAttachErr,
+		t,
+		clearAgentReviewForThread,
+		clearRootUserInputRequest,
+		startTeamSession,
+		clearPlanQuestion,
+		clearMistakeLimitRequest: () => setMistakeLimitRequest(null),
+		planBuildPendingMarkerRef,
+		setAwaitingReply,
+		setStreamingThreadId,
+		streamStartedAtRef,
+	});
+
+	useStreamingChatSubscription({
+		shell,
+		composerMode,
+		streamThreadRef,
+		ipcInFlightChatThreadIdRef,
+		ipcStreamNonceRef,
+		offThreadStreamDraftsRef,
+		streamingToolPreviewClearTimerRef,
+		setStreamingToolPreview,
+		setLiveAssistantBlocks,
+		markFirstToken,
+		setStreaming,
+		setStreamingThinking,
+		setToolApprovalRequest,
+		setRootUserInputRequest,
+		setPlanQuestion,
+		setPlanQuestionRequestId,
+		setMistakeLimitRequest,
+		t,
+		showTransientToast,
+		recordThoughtSeconds,
+		setLastTurnUsage,
+		resetStreamingSession,
+		clearStreamingToolPreviewNow,
+		resetLiveAgentBlocks,
+		setFileChangesDismissed,
+		setDismissedFiles,
+		planBuildPendingMarkerRef,
+		currentIdRef,
+		setExecutedPlanKeys,
+		setAgentReviewPendingByThread,
+		setMessages,
+		clearRootUserInputRequest,
+		setParsedPlan,
+		setPlanFilePath,
+		setPlanFileRelPath,
+		loadMessages,
+		refreshThreads,
+		restoreAgentSession,
+		applyTeamPayload,
+		markThreadUnread: markAgentThreadUnread,
+	});
+
+	/** 当前布局模式（agent / editor） */
+	const [layoutMode, setLayoutMode] = useState<LayoutMode>(() =>
+		layoutPinnedBySurface && appSurface ? appSurface : 'agent'
+	);
+	/** 双窗口布局可用性（agent/editor 布局窗口是否存在） */
+	const [layoutWindowAvailability, setLayoutWindowAvailability] = useState<Record<LayoutMode, boolean>>({
+		agent: false,
+		editor: false,
+	});
+	/** 编辑器左侧栏当前视图 */
+	const [editorLeftSidebarView, setEditorLeftSidebarView] = useState<EditorLeftSidebarView>('explorer');
+	/** 资源管理器折叠状态 */
+	const [editorExplorerCollapsed, setEditorExplorerCollapsed] = useState(false);
+	/** 编辑器侧栏文件搜索关键字 */
+	const [editorSidebarSearchQuery, setEditorSidebarSearchQuery] = useState('');
+	const editorSidebarSearchInputRef = useRef<HTMLInputElement>(null);
+	const editorExplorerScrollRef = useRef<HTMLDivElement>(null);
+	/** 滚动资源管理器列表到顶部 */
+	const scrollEditorExplorerToTop = useCallback(() => {
+		const node = editorExplorerScrollRef.current;
+		if (!node) {
+			return;
+		}
+		node.scrollTop = 0;
+	}, []);
+	/** 切换资源管理器折叠并回到顶部 */
+	const toggleEditorExplorerCollapsed = useCallback(() => {
+		scrollEditorExplorerToTop();
+		setEditorExplorerCollapsed((prev) => !prev);
+		window.requestAnimationFrame(scrollEditorExplorerToTop);
+	}, [scrollEditorExplorerToTop]);
+	/** Agent 侧栏工作区排序 */
+	const [agentWorkspaceOrder, setAgentWorkspaceOrder] = useState<string[]>([]);
+	/** UI 缩放倍率 */
+	const [uiZoom, setUiZoom] = useState(1);
+	const {
+		openTabs,
+		setOpenTabs,
+		activeTabId,
+		setActiveTabId,
+		filePath,
+		setFilePath,
+		editorValue,
+		setEditorValue,
+		editorInlineDiffByPath,
+		setEditorInlineDiffByPath,
+		saveToastKey,
+		setSaveToastKey,
+		saveToastVisible,
+		setSaveToastVisible,
+		editorTerminalVisible,
+		setEditorTerminalVisible,
+		editorTerminalHeightPx,
+		setEditorTerminalHeightPx,
+		editorTerminalSessions,
+		setEditorTerminalSessions,
+		activeEditorTerminalId,
+		setActiveEditorTerminalId,
+		monacoEditorRef,
+		editorLoadRequestRef,
+		pendingEditorHighlightRangeRef,
+		editorTerminalHeightLsKey,
+	} = useEditorTabs({ isolatedEditorSurface: appSurface === 'editor' });
+	/** Monaco diff 编辑器变更监听句柄 */
+	const monacoDiffChangeDisposableRef = useRef<{ dispose(): void } | null>(null);
+	/** 卸载时释放 diff 监听句柄 */
+	useEffect(() => () => monacoDiffChangeDisposableRef.current?.dispose(), []);
+
+	/** 是否存在未保存标签（dirty 或持有 draft），驱动 beforeunload 拦截 */
+	const hasDirtyEditorTabs = useMemo(
+		() => openTabs.some((tab) => tab.dirty || typeof tab.draft === 'string'),
+		[openTabs]
+	);
+	// info 任一标签未保存时拦截窗口关闭：渲染层 beforeunload 触发 Electron will-prevent-unload，阻止页面卸载（窗口不关闭）
+	useEffect(() => {
+		if (!hasDirtyEditorTabs) {
+			return;
+		}
+		const handler = (e: BeforeUnloadEvent) => {
+			e.preventDefault();
+			// info Chromium 要求 returnValue 赋值才稳定触发卸载拦截（含 web 预览环境）
+			e.returnValue = '';
+		};
+		window.addEventListener('beforeunload', handler);
+		return () => window.removeEventListener('beforeunload', handler);
+	}, [hasDirtyEditorTabs]);
+
+	/** 工作区工具菜单展开状态 */
+	const [workspaceToolsOpen, setWorkspaceToolsOpen] = useState(false);
+	/** 工作区选择器展开状态 */
+	const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
+	/** 快速打开面板展开状态 */
+	const [quickOpenOpen, setQuickOpenOpen] = useState(false);
+	/** 快速打开初始关键字 */
+	const [quickOpenSeed, setQuickOpenSeed] = useState('');
+
+	/** 快速打开面板打开时确保文件索引已加载 */
+	useEffect(() => {
+		if (!quickOpenOpen || !workspace) {
+			return;
+		}
+		void ensureWorkspaceFileListLoaded();
+	}, [quickOpenOpen, workspace, ensureWorkspaceFileListLoaded]);
+	const [, setSidebarSearchDraft] = useState('');
+	/** 终端创建防重入锁 */
+	const editorTerminalCreateLockRef = useRef(false);
+	const terminalMenuRef = useRef<HTMLDivElement>(null);
+	const fileMenuRef = useRef<HTMLDivElement>(null);
+	const editMenuRef = useRef<HTMLDivElement>(null);
+	const viewMenuRef = useRef<HTMLDivElement>(null);
+	const windowMenuRef = useRef<HTMLDivElement>(null);
+	const helpMenuRef = useRef<HTMLDivElement>(null);
+	const {
+		fileMenuOpen,
+		editMenuOpen,
+		viewMenuOpen,
+		windowMenuOpen,
+		terminalMenuOpen,
+		helpMenuOpen,
+		menus: menubarMenus,
+		toggleMenubarMenu,
+		setMenubarMenu,
+		setTerminalMenuOpen,
+	} = useMenubarMenuReducer();
+	/** 窗口最大化状态 */
+	const [windowMaximized, setWindowMaximized] = useState(false);
+	/** 编辑器内聊天历史菜单展开状态 */
+	const [editorThreadHistoryOpen, setEditorThreadHistoryOpen] = useState(false);
+	/** 编辑器内"更多"菜单展开状态 */
+	const [editorChatMoreOpen, setEditorChatMoreOpen] = useState(false);
+	const editorHistoryMenuRef = useRef<HTMLDivElement>(null);
+	const editorMoreMenuRef = useRef<HTMLDivElement>(null);
+	/** 用户主目录路径 */
+	const [homePath, setHomePath] = useState('');
+	/** 左右侧栏宽度 */
+	const [railWidths, setRailWidths] = useState(() => {
+		const s = readSidebarLayout(sidebarLayoutStorageKey);
+		return clampSidebarLayout(s.left, s.right);
+	});
+	/** 左侧栏展开状态 */
+	const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
+	/** 新建线程回调 ref（供托盘命令等旁路触发） */
+	const onNewThreadRef = useRef<() => Promise<void>>(async () => {});
+	const composerRichHeroRef = useRef<HTMLDivElement>(null);
+	const composerRichBottomRef = useRef<HTMLDivElement>(null);
+	const composerRichInlineRef = useRef<HTMLDivElement>(null);
+	/** 底部 composer 测高延后到 rAF，避免与虚拟列表等同步读布局挤在同一任务里触发 forced reflow */
+	const composerRichAutoHeightRafRef = useRef<number | null>(null);
+	const inlineResendRootRef = useRef<HTMLDivElement | null>(null);
+	/** 关闭 @ 菜单最新回调（供外点关闭使用） */
+	const closeAtMenuLatestRef = useRef<() => void>(() => {});
+	const plusAnchorHeroRef = useRef<HTMLDivElement>(null);
+	const plusAnchorBottomRef = useRef<HTMLDivElement>(null);
+	const plusAnchorInlineRef = useRef<HTMLDivElement>(null);
+	const modelPillHeroRef = useRef<HTMLDivElement>(null);
+	const modelPillBottomRef = useRef<HTMLDivElement>(null);
+	const modelPillInlineRef = useRef<HTMLDivElement>(null);
+	const composerGitBranchAnchorRef = useRef<HTMLButtonElement>(null);
+	/** Plus 菜单锚点槽位 */
+	const [plusMenuAnchorSlot, setPlusMenuAnchorSlot] = useState<ComposerAnchorSlot>('bottom');
+	/** 模型选择菜单锚点槽位 */
+	const [modelPickerAnchorSlot, setModelPickerAnchorSlot] = useState<ComposerAnchorSlot>('bottom');
+
+	/** 回应工具审批请求（同意/拒绝） */
+	const respondToolApproval = useCallback(
+		async (approved: boolean) => {
+			if (!shell) {
+				return;
+			}
+			const req = toolApprovalRequest;
+			if (!req) {
+				return;
+			}
+			setToolApprovalRequest(null);
+			try {
+				await shell.invoke('agent:toolApprovalRespond', { approvalId: req.approvalId, approved });
+			} catch {
+				/* ignore */
+			}
+		},
+		[shell, toolApprovalRequest, setToolApprovalRequest]
+	);
+
+	/** 回应错误上限恢复请求（继续/停止/提示） */
+	const respondMistakeLimit = useCallback(
+		async (action: 'continue' | 'stop' | 'hint', hint?: string) => {
+			if (!shell) {
+				return;
+			}
+			const req = mistakeLimitRequest;
+			if (!req) {
+				return;
+			}
+			setMistakeLimitRequest(null);
+			try {
+				await shell.invoke('agent:mistakeLimitRespond', {
+					recoveryId: req.recoveryId,
+					action,
+					hint: hint ?? '',
+				});
+			} catch {
+				/* ignore */
+			}
+		},
+		[shell, mistakeLimitRequest, setMistakeLimitRequest]
+	);
+
+	/** 卸载时清理流式工具预览的延迟清除定时器（经 effect 内局部别名读取最新 timer 值） */
+	useEffect(() => {
+		const timerRef = streamingToolPreviewClearTimerRef;
+		return () => {
+			if (timerRef.current !== null) {
+				window.clearTimeout(timerRef.current);
+			}
+		};
+	}, [streamingToolPreviewClearTimerRef]);
+
+	// writeComposerMode 已由 useComposer 内的 useEffect 自动处理，直接使用 setComposerMode
+	const setComposerModePersist = setComposerMode;
+
+	/** 打开设置页并收起弹出菜单 */
+	const openSettingsPage = useCallback((nav: SettingsNavId) => {
+		setModelPickerOpen(false);
+		setPlusMenuOpen(false);
+		openSettingsPageBase(nav);
+	}, [openSettingsPageBase]);
+
+	/** 合法设置导航 id 集合（校验外部跳转请求） */
+	const settingsNavIdSet = useMemo(() => new Set<string>(ALL_SETTINGS_NAV_IDS), []);
+
+	/** 订阅外部（托盘/主进程）打开设置页指定导航的请求 */
+	useEffect(() => {
+		const unsub = window.yunaShell?.subscribeOpenSettingsNav?.((nav) => {
+			if (typeof nav === 'string' && settingsNavIdSet.has(nav)) {
+				openSettingsPage(nav as SettingsNavId);
+			}
+		});
+		return () => {
+			unsub?.();
+		};
+	}, [openSettingsPage, settingsNavIdSet]);
+
+	/** 订阅托盘命令（新建会话 / 打开设置） */
+	useEffect(() => {
+		const unsub = window.yunaShell?.subscribeTrayCommand?.((payload) => {
+			const command = payload?.command;
+			if (command === 'newThread') {
+				void onNewThreadRef.current();
+				return;
+			}
+			if (command === 'openSettings') {
+				openSettingsPage('general');
+			}
+		});
+		return () => {
+			unsub?.();
+		};
+	}, [openSettingsPage]);
+
+	/** 打开浏览器设置页 */
+	const openBrowserSettingsPage = useCallback(() => {
+		openSettingsPage('browser');
+	}, [openSettingsPage]);
+
+	/** 当前工作区展示名（无工作区时显示未打开提示） */
+	const workspaceBasename = useMemo(() => {
+		if (!workspace) {
+			return t('app.noWorkspace');
+		}
+		const norm = workspace.replace(/\\/g, '/');
+		const parts = norm.split('/').filter(Boolean);
+		return parts[parts.length - 1] ?? workspace;
+	}, [workspace, t]);
+
+	/** 快速打开最近文件列表（按打开时间倒序去重） */
+	const quickOpenRecentFiles = useMemo(() => {
+		const seen = new Set<string>();
+		const out: string[] = [];
+		for (let i = openTabs.length - 1; i >= 0; i--) {
+			const p = openTabs[i]?.filePath;
+			if (p && !seen.has(p)) {
+				seen.add(p);
+				out.push(p);
+			}
+		}
+		return out;
+	}, [openTabs]);
+
+	/** 有用户消息的会话列表 */
+	const visibleThreads = useMemo(() => threads.filter((thread) => thread.hasUserMessages), [threads]);
+
+	/** 历史全文搜索命中（后端 threads:searchHistory 返回，按 threadId 关联线程条目） */
+	const [historyHits, setHistoryHits] = useState<Array<{ threadId: string; snippet: string }>>([]);
+
+	/** 搜索词变化后 300ms 防抖查询后端全文索引（<2 字符或无壳 API 时清空不查询） */
+	useEffect(() => {
+		const q = threadSearch.trim();
+		if (q.length < 2 || !shell) {
+			setHistoryHits([]);
+			return;
+		}
+		/** 本轮 effect 失效标记（清理时置位，丢弃在途旧响应防止竞态覆盖） */
+		let cancelled = false;
+		/** 300ms 防抖定时器（重触发/卸载时清理，避免请求风暴） */
+		const timer = setTimeout(() => {
+			void (async () => {
+				try {
+					/** 响应形状：{ ok: true, hits: Array<{ threadId, threadTitle, messageId, role, snippet, at }> } */
+					const r = (await shell.invoke('threads:searchHistory', q)) as {
+						ok?: boolean;
+						hits?: Array<{ threadId?: unknown; snippet?: unknown }>;
+					};
+					if (cancelled) {
+						return;
+					}
+					/** 仅保留 threadId 合法的命中并归一化 snippet（不允许 any 进下游） */
+					const hits = (r.hits ?? []).flatMap((h) =>
+						typeof h.threadId === 'string'
+							? [{ threadId: h.threadId, snippet: typeof h.snippet === 'string' ? h.snippet : '' }]
+							: []
+					);
+					setHistoryHits(hits);
+				} catch {
+					if (!cancelled) {
+						setHistoryHits([]);
+					}
+				}
+			})();
+		}, 300);
+		return () => {
+			cancelled = true;
+			clearTimeout(timer);
+		};
+	}, [threadSearch, shell]);
+
+	/** 按搜索关键字拆分的今日会话与归档会话（本地标题过滤在前，后端正文命中补充在后） */
+	const { todayThreads, archivedThreads } = useMemo(() => {
+		const q = threadSearch.trim().toLowerCase();
+		const list = q
+			? visibleThreads.filter(
+					(t) =>
+						t.title.toLowerCase().includes(q) ||
+						(t.subtitleFallback ?? '').toLowerCase().includes(q)
+				)
+			: visibleThreads;
+		/** 后端正文命中补充列表（仅本地过滤未覆盖的线程，去重后按列表顺序追加） */
+		const extras: ThreadInfo[] = [];
+		if (q && historyHits.length > 0) {
+			/** 本地已命中的线程 id 集合（后端命中不再重复并入） */
+			const localIds = new Set(list.map((t) => t.id));
+			/** threadId → 首个命中片段（多消息命中同线程时取最新一条） */
+			const snippetById = new Map<string, string>();
+			for (const hit of historyHits) {
+				if (!localIds.has(hit.threadId) && !snippetById.has(hit.threadId)) {
+					snippetById.set(hit.threadId, hit.snippet);
+				}
+			}
+			// info 命中片段挂到派生条目的 subtitleFallback 展示（不污染全局 threads 状态）
+			for (const t of visibleThreads) {
+				const snippet = snippetById.get(t.id);
+				if (snippet !== undefined) {
+					extras.push({ ...t, subtitleFallback: snippet || t.subtitleFallback });
+				}
+			}
+		}
+		const today: ThreadInfo[] = [];
+		const archived: ThreadInfo[] = [];
+		for (const t of [...list, ...extras]) {
+			if (t.isToday) {
+				today.push(t);
+			} else {
+				archived.push(t);
+			}
+		}
+		return { todayThreads: today, archivedThreads: archived };
+	}, [visibleThreads, threadSearch, historyHits]);
+
+	/** 会话按更新时间倒序（用于前后切换导航） */
+	const threadsChrono = useMemo(
+		() =>
+			[...visibleThreads].sort(
+				(a, b) => b.updatedAt - a.updatedAt || (b.createdAt ?? 0) - (a.createdAt ?? 0) || a.title.localeCompare(b.title)
+			),
+		[visibleThreads]
+	);
+
+	/** Agent 侧栏工作区候选列表（最近目录 + 当前工作区去重） */
+	const agentSidebarWorkspaceCandidates = useMemo(() => {
+		const seen = new Set<string>();
+		const ordered: string[] = [];
+		for (const path of folderRecents) {
+			if (!path || seen.has(path)) {
+				continue;
+			}
+			seen.add(path);
+			ordered.push(path);
+		}
+		if (workspace && !seen.has(workspace)) {
+			ordered.push(workspace);
+		}
+		return ordered;
+	}, [folderRecents, workspace]);
+
+	// useLayoutEffect：commit 后同步执行，避免 useEffect 异步触发导致在两个 paint 帧间
+	// 出现额外的 agentSidebarWorkspaces 无效渲染。
+	useLayoutEffect(() => {
+		setAgentWorkspaceOrder((prev) => {
+			const candidateSet = new Set(agentSidebarWorkspaceCandidates);
+			const next = prev.filter((path) => candidateSet.has(path));
+			for (const path of agentSidebarWorkspaceCandidates) {
+				if (!next.includes(path)) {
+					next.push(path);
+				}
+			}
+			return sameStringArray(prev, next) ? prev : next;
+		});
+	}, [agentSidebarWorkspaceCandidates]);
+
+	/** Agent 侧栏展示的工作区路径列表 */
+	const agentSidebarThreadPaths = useMemo(
+		() =>
+			selectAgentSidebarThreadPaths({
+				orderedPaths: agentWorkspaceOrder,
+				hiddenPaths: hiddenAgentWorkspacePaths,
+				currentWorkspace: workspace,
+			}),
+		[agentWorkspaceOrder, hiddenAgentWorkspacePaths, workspace]
+	);
+
+	/** Agent 侧栏线程拉取路径列表 */
+	const agentSidebarThreadFetchPaths = agentSidebarThreadPaths;
+
+	/** 布局或路径变化时刷新侧栏各工作区的会话列表 */
+	useEffect(() => {
+		if (!shell) {
+			return;
+		}
+		if (layoutMode !== 'agent') {
+			void refreshAgentSidebarThreads([]);
+			return;
+		}
+		void refreshAgentSidebarThreads(agentSidebarThreadFetchPaths);
+	}, [shell, layoutMode, agentSidebarThreadFetchPaths, refreshAgentSidebarThreads]);
+
+	/** Agent 侧栏工作区分组数据（名称/折叠/今日与归档会话） */
+	const agentSidebarWorkspaces = useMemo(() => {
+		const q = threadSearch.trim().toLowerCase();
+		return agentSidebarThreadPaths.map((path) => {
+			const pathKey = normWorkspaceRootKey(path);
+			const sidebarRows = sidebarThreadsByPathKey[pathKey] ?? getCachedThreadsForWorkspace(path) ?? [];
+			const currentRows =
+				workspace && pathKey === normWorkspaceRootKey(workspace)
+					? threads
+					: null;
+			const rowsSource =
+				currentRows && currentRows.some((thread) => thread.hasUserMessages)
+					? currentRows
+					: sidebarRows;
+			const visible = rowsSource.filter((thread) => thread.hasUserMessages);
+			const list = q
+				? visible.filter(
+						(t) =>
+							t.title.toLowerCase().includes(q) ||
+							(t.subtitleFallback ?? '').toLowerCase().includes(q)
+					)
+				: visible;
+			const today: ThreadInfo[] = [];
+			const archived: ThreadInfo[] = [];
+			for (const t of list) {
+				if (t.isToday) {
+					today.push(t);
+				} else {
+					archived.push(t);
+				}
+			}
+			return {
+				path,
+				name: workspaceAliases[path]?.trim() || workspacePathDisplayName(path),
+				parent: workspacePathParent(path),
+				isCurrent: !!workspace && normWorkspaceRootKey(path) === normWorkspaceRootKey(workspace),
+				isCollapsed: isAgentWorkspaceCollapsed(path, collapsedAgentWorkspacePaths),
+				threadCount: list.length,
+				todayThreads: today,
+				archivedThreads: archived,
+			};
+		});
+	}, [
+		agentSidebarThreadPaths,
+		workspace,
+		threads,
+		sidebarThreadsByPathKey,
+		getCachedThreadsForWorkspace,
+		threadSearch,
+		workspaceAliases,
+		collapsedAgentWorkspacePaths,
+	]);
+
+	/** 是否已有会话内容（消息或等待回复） */
+	const hasConversation = messages.length > 0 || awaitingReply;
+	/** 编辑器侧栏搜索关键字小写化 */
+	const normalizedEditorSidebarSearchQuery = editorSidebarSearchQuery.trim().toLowerCase();
+	/** 编辑器侧栏搜索结果 */
+	const [editorSidebarSearchResults, setEditorSidebarSearchResults] = useState<
+		{ rel: string; fileName: string; dir: string; fileIndex: number; pathIndex: number }[]
+	>([]);
+	/** 侧栏搜索防抖查询（120ms） */
+	useEffect(() => {
+		if (!normalizedEditorSidebarSearchQuery) {
+			setEditorSidebarSearchResults([]);
+			return;
+		}
+		let cancelled = false;
+		const timer = window.setTimeout(() => {
+			void (async () => {
+				const items = await searchFiles(normalizedEditorSidebarSearchQuery, [], 120);
+				if (cancelled) return;
+				setEditorSidebarSearchResults(
+					items.map((it) => ({
+						rel: it.path,
+						fileName: it.label,
+						dir: it.description,
+						fileIndex: 0,
+						pathIndex: 0,
+					}))
+				);
+			})();
+		}, 120);
+		return () => {
+			cancelled = true;
+			window.clearTimeout(timer);
+		};
+	}, [normalizedEditorSidebarSearchQuery, searchFiles]);
+	/** 编辑器侧栏当前选中文件相对路径 */
+	const editorSidebarSelectedRel = filePath.trim().replace(/\\/g, '/');
+	/** 编辑器侧栏工作区标签 */
+	const editorSidebarWorkspaceLabel = workspace ? workspaceBasename.toLocaleUpperCase() : t('app.noWorkspace');
+
+	/** 主输入框可发送（已选模型且内容非空） */
+	const canSendComposer = useMemo(
+		() => hasSelectedModel && !segmentsTrimmedEmpty(composerSegments),
+		[hasSelectedModel, composerSegments]
+	);
+	/** 内联重发可发送 */
+	const canSendInlineResend = useMemo(
+		() => hasSelectedModel && !segmentsTrimmedEmpty(inlineResendSegments),
+		[hasSelectedModel, inlineResendSegments]
+	);
+
+	/** 订阅外部追加草稿请求（托盘/快捷入口注入文本到输入框） */
+	useEffect(() => {
+		const unsub = window.yunaShell?.subscribeComposerAppendDraft?.((payload) => {
+			const rawText =
+				typeof payload === 'string'
+					? payload
+					: payload && typeof payload === 'object' && typeof payload.text === 'string'
+						? payload.text
+						: '';
+			const text = rawText.replace(/\r/g, '').trim();
+			if (!text) {
+				return;
+			}
+			setComposerModePersist('agent');
+			setComposerSegments((prev) => {
+				const needsSeparator = segmentsToWireText(prev).trim().length > 0;
+				return [
+					...prev,
+					{
+						id: newSegmentId(),
+						kind: 'text',
+						text: `${needsSeparator ? '\n\n' : ''}${text}`,
+					},
+				];
+			});
+			window.requestAnimationFrame(() => {
+				(hasConversation ? composerRichBottomRef.current : composerRichHeroRef.current)?.focus();
+			});
+		});
+		return () => {
+			unsub?.();
+		};
+	}, [hasConversation, setComposerModePersist, setComposerSegments]);
+
+	/** 当前会话标题（未命名回退工作区名） */
+	const currentThreadTitle = useMemo(() => {
+		const thread = threads.find((x) => x.id === currentId);
+		return thread ? displayThreadTitle(thread.title, t('app.threadUntitled')) : workspaceBasename;
+	}, [threads, currentId, workspaceBasename, t]);
+
+	/** 当前会话待应用的 Agent 补丁列表 */
+	const pendingAgentPatches = useMemo(() => {
+		if (!currentId) {
+			return EMPTY_AGENT_PENDING_PATCHES;
+		}
+		return agentReviewPendingByThread[currentId] ?? EMPTY_AGENT_PENDING_PATCHES;
+	}, [currentId, agentReviewPendingByThread]);
+	/** 是否允许切换终端面板（editor 布局且有工作区） */
+	const canToggleTerminal = layoutMode === 'editor' && !!workspace;
+	/** 是否允许切换 diff 面板（agent 布局） */
+	const canToggleDiffPanel = layoutMode === 'agent';
+	/** 当前会话在时间序中的下标 */
+	const currentThreadIndex = currentId ? threadsChrono.findIndex((thread) => thread.id === currentId) : -1;
+	/** 是否可切换到上一个会话 */
+	const canGoPrevThread = currentThreadIndex >= 0 && currentThreadIndex < threadsChrono.length - 1;
+	/** 是否可切换到下一个会话 */
+	const canGoNextThread = currentThreadIndex > 0;
+	/** 是否可回退会话历史 */
+	const canGoBackThread = threadNavigation.index > 0;
+	/** 是否可前进会话历史 */
+	const canGoForwardThread =
+		threadNavigation.index >= 0 && threadNavigation.index < threadNavigation.history.length - 1;
+	/** 当前焦点 DOM 是否可编辑 */
+	const activeDomEditable =
+		typeof document !== 'undefined' && isEditableDomTarget(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+	/** Monaco 是否持有焦点 */
+	const monacoTextFocused = Boolean(monacoEditorRef.current?.hasTextFocus?.() || monacoEditorRef.current?.hasWidgetFocus?.());
+	/** 页面选中文本 */
+	const pageSelectionText =
+		typeof window !== 'undefined' ? window.getSelection?.()?.toString().trim() ?? '' : '';
+	/** 编辑菜单可用性 */
+	const canEditUndoRedo = monacoTextFocused || !!activeDomEditable;
+	const canEditCut = monacoTextFocused || !!activeDomEditable;
+	const canEditCopy = monacoTextFocused || !!activeDomEditable || pageSelectionText.length > 0;
+	const canEditPaste = monacoTextFocused || !!activeDomEditable;
+	const canEditSelectAll = monacoTextFocused || !!activeDomEditable || pageSelectionText.length > 0;
+
+	/** UI 缩放应用到 body（卸载时复位） */
+	useEffect(() => {
+		document.body.style.zoom = String(uiZoom);
+		return () => {
+			document.body.style.zoom = '1';
+		};
+	}, [uiZoom]);
+
+	const {
+		workspaceMenuPath,
+		workspaceMenuPosition,
+		workspaceMenuRef,
+		editingWorkspacePath,
+		editingWorkspaceNameDraft,
+		setEditingWorkspaceNameDraft,
+		workspaceNameDraftRef,
+		workspaceNameInputRef,
+		closeWorkspaceMenu,
+		openWorkspaceMenu,
+		revealWorkspaceInOs,
+		removeWorkspaceFromSidebar,
+		beginWorkspaceAliasEdit,
+		cancelWorkspaceAliasEdit,
+		commitWorkspaceAliasEdit,
+		handleWorkspacePrimaryAction,
+	} = useWorkspaceActions({
+		shell,
+		t,
+		flashComposerAttachErr,
+		showTransientToast,
+		workspaceAliases,
+		setWorkspaceAliases,
+		setCollapsedAgentWorkspacePaths,
+		setHiddenAgentWorkspacePaths,
+		setFolderRecents,
+		setHomeRecents,
+	});
+
+	/** 工作区右键菜单对应的条目 */
+	const activeWorkspaceMenuItem = useMemo(
+		() => agentSidebarWorkspaces.find((item) => item.path === workspaceMenuPath) ?? null,
+		[agentSidebarWorkspaces, workspaceMenuPath]
+	);
+
+	/** 切换工作区时重置会话与流式等临时状态 */
+	const resetWorkspaceEphemeralState = useCallback(() => {
+		resetStreamingSession({ clearThread: true });
+		planBuildPendingMarkerRef.current = null;
+		resetAgentReviewState();
+		resetComposerState();
+		setLastTurnUsage(null);
+		resetPlanState();
+		cancelWorkspaceAliasEdit();
+	}, [
+		resetStreamingSession,
+		resetAgentReviewState,
+		resetComposerState,
+		setLastTurnUsage,
+		resetPlanState,
+		cancelWorkspaceAliasEdit,
+		planBuildPendingMarkerRef,
+	]);
+
+	/** 清空工作区会话状态（临时状态 + 线程状态） */
+	const clearWorkspaceConversationState = useCallback(() => {
+		resetWorkspaceEphemeralState();
+		resetThreadState();
+	}, [resetWorkspaceEphemeralState, resetThreadState]);
+
+	const {
+		executeSkillCreatorSend,
+		executeRuleWizardSend,
+		executeSubagentWizardSend,
+	} = useWizardSends({
+		shell,
+		currentId,
+		defaultModel,
+		t,
+		setComposerModePersist,
+		setCurrentId,
+		loadMessages,
+		clearAgentReviewForThread,
+		setComposerSegments,
+		setStreamingThinking,
+		clearStreamingToolPreviewNow,
+		resetLiveAgentBlocks,
+		beginStream,
+		setMessages,
+		refreshThreads,
+		resetStreamingSession,
+		flashComposerAttachErr,
+	});
+
+	const {
+		persistComposerAttachments,
+		onChatPanelDropFiles,
+		pickComposerImagesFromDialog,
+		insertComposerSkillInvocation,
+		toggleComposerMcpServerEnabled,
+	} = useComposerAttachments({
+		shell,
+		workspace,
+		t,
+		flashComposerAttachErr,
+		composerRichBottomRef,
+		composerRichHeroRef,
+		setComposerSegments,
+		mcpServers,
+		setMcpServers,
+		setMcpStatuses,
+		plusMenuOpen,
+	});
+
+	const {
+		onApplyAgentPatchOne,
+		onApplyAgentPatchesAll,
+		onDiscardAgentReview,
+		dismissAgentChangedFile,
+		markAgentConversationChangeReverted,
+		onKeepAllEdits,
+		onRevertAllEdits,
+		onKeepFileEdit,
+		onRevertFileEdit,
+		refreshRevertableSnapshots,
+	} = useAgentPatchActions({
+		shell,
+		currentId,
+		currentIdRef,
+		composerMode,
+		t,
+		messagesRef,
+		agentReviewPendingByThreadRef,
+		agentGitPackRef,
+		setAgentReviewBusy,
+		setAgentReviewPendingByThread,
+		setDismissedFiles,
+		setRevertedFiles,
+		setRevertedChangeKeys,
+		setFileChangesDismissed,
+		setRevertableSnapshotPaths,
+		setRevertNotice,
+		dismissedFilesRef,
+		revertedFilesRef,
+		revertedChangeKeysRef,
+		revertableSnapshotPathsRef,
+		fileChangesDismissedRef,
+		clearAgentReviewForThread,
+		loadMessages,
+		refreshGit,
+	});
+
+	/** 桌面壳首启初始化（无壳时仅隐藏启动屏） */
+	useEffect(() => {
+		if (!shell) {
+			setIpcOk(t('app.ipcBrowserOnly'));
+			hideBootSplash();
+			return;
+		}
+		void runDesktopShellInit({
+			shell,
+			t,
+			layoutPinnedBySurface,
+			shellLayoutStorageKey,
+			sidebarLayoutStorageKey,
+			refreshThreads,
+			refreshGit,
+			setLocale,
+			setIpcOk,
+			setWorkspace,
+			setHomePath,
+			setRailWidths,
+			setLayoutMode,
+			applyLoadedSettings,
+			setColorMode,
+			setAppearanceSettings,
+			setMcpServers,
+			setMcpStatuses,
+		});
+	}, [
+		shell,
+		refreshThreads,
+		refreshGit,
+		t,
+		setLocale,
+		setIpcOk,
+		layoutPinnedBySurface,
+		shellLayoutStorageKey,
+		sidebarLayoutStorageKey,
+		setWorkspace,
+		setHomePath,
+		setRailWidths,
+		setLayoutMode,
+		applyLoadedSettings,
+		setColorMode,
+		setAppearanceSettings,
+		setMcpServers,
+		setMcpStatuses,
+	]);
+
+	/** 订阅主进程主题变更通知（跟随系统/托盘切换） */
+	useEffect(() => {
+		if (!shell?.subscribeThemeMode) {
+			return;
+		}
+		return shell.subscribeThemeMode((payload) => {
+			const next = (payload as { colorMode?: unknown } | null)?.colorMode;
+			if ((next === 'light' || next === 'dark' || next === 'system') && next !== colorMode) {
+				setTransitionOrigin(undefined);
+				setColorMode(next);
+				writeStoredColorMode(next);
+			}
+		});
+	}, [shell, setTransitionOrigin, colorMode, setColorMode]);
+
+	/** 搜索视图激活时聚焦搜索输入框 */
+	useEffect(() => {
+		if (layoutMode !== 'editor' || editorLeftSidebarView !== 'search') {
+			return;
+		}
+		const id = window.setTimeout(() => editorSidebarSearchInputRef.current?.focus(), 0);
+		return () => window.clearTimeout(id);
+	}, [layoutMode, editorLeftSidebarView]);
+
+	// useLayoutEffect：与上方 agentWorkspaceOrder 同理，避免额外 paint 帧。
+	useLayoutEffect(() => {
+		setEditorExplorerCollapsed(false);
+	}, [workspace]);
+
+	/** 资源管理器展开或工作区变化时回到列表顶部 */
+	useEffect(() => {
+		if (layoutMode !== 'editor' || editorLeftSidebarView !== 'explorer' || editorExplorerCollapsed) {
+			return;
+		}
+		const id = window.requestAnimationFrame(scrollEditorExplorerToTop);
+		return () => window.cancelAnimationFrame(id);
+	}, [layoutMode, editorLeftSidebarView, editorExplorerCollapsed, workspace, scrollEditorExplorerToTop]);
+
+	/**
+	 * fileChanges 状态恢复：从 localStorage 读取已保留/撤销记录并同批写入 state。
+	 * 使用 ref 追踪上次计算的 {threadId, hash}，避免 streaming 期间重复计算。
+	 * 被 onMessagesLoaded（loadMessages 的 onLoad 回调）和后续 useEffect 共用。
+	 */
+	const fileChangesLastHashRef = useRef<{ threadId: string | null; hash: string }>({ threadId: null, hash: '' });
+	/** 按线程最后一条助手正文 hash 恢复已保留/已撤销记录 */
+	const restoreFileChangesState = useCallback(
+		(threadId: string | null, msgs: ChatMessage[], loadedThreadId: string | null) => {
+			if (!threadId || loadedThreadId !== threadId) {
+				if (fileChangesLastHashRef.current.threadId === null && fileChangesLastHashRef.current.hash === '') return;
+				fileChangesLastHashRef.current = { threadId: null, hash: '' };
+				setFileChangesDismissed(false);
+				setDismissedFiles(new Set());
+				setRevertedFiles(new Set());
+				setRevertedChangeKeys(new Set());
+				return;
+			}
+			const last = [...msgs].reverse().find((m) => m.role === 'assistant');
+			const content = last?.content ?? '';
+			if (!content.trim()) {
+				if (fileChangesLastHashRef.current.threadId === threadId && fileChangesLastHashRef.current.hash === '') return;
+				fileChangesLastHashRef.current = { threadId, hash: '' };
+				setFileChangesDismissed(false);
+				setDismissedFiles(new Set());
+				setRevertedFiles(new Set());
+				setRevertedChangeKeys(new Set());
+				return;
+			}
+			const hash = hashAgentAssistantContent(content);
+			if (fileChangesLastHashRef.current.threadId === threadId && fileChangesLastHashRef.current.hash === hash) {
+				return; // 相同 hash，跳过重复计算
+			}
+			fileChangesLastHashRef.current = { threadId, hash };
+			const stored = readPersistedAgentFileChanges(threadId);
+			if (!stored || stored.contentHash !== hash) {
+				if (stored) clearPersistedAgentFileChanges(threadId);
+				setFileChangesDismissed(false);
+				setDismissedFiles(new Set());
+				setRevertedFiles(new Set());
+				setRevertedChangeKeys(new Set());
+				return;
+			}
+			setFileChangesDismissed(stored.fileChangesDismissed);
+			setDismissedFiles(new Set(stored.dismissedPaths));
+			setRevertedFiles(new Set(stored.revertedPaths));
+			setRevertedChangeKeys(new Set(stored.revertedChangeKeys));
+		},
+		[setFileChangesDismissed, setDismissedFiles, setRevertedFiles, setRevertedChangeKeys]
+	);
+
+	/**
+	 * loadMessages 的 onLoad 回调：在 startTransition 内与 setMessages 同批执行，
+	 * 避免 messages 变化后 useEffect 级联触发额外 render 轮次。
+	 */
+	// 上一轮 awaitingReply 状态：用来在 turn 结束（true → false）时同步一次真实快照集合。
+	const prevAwaitingReplyRef = useRef(false);
+	/** 回合结束后刷新可撤销快照集合 */
+	useEffect(() => {
+		const was = prevAwaitingReplyRef.current;
+		prevAwaitingReplyRef.current = awaitingReply;
+		if (was && !awaitingReply && currentId) {
+			void refreshRevertableSnapshots(currentId);
+		}
+	}, [awaitingReply, currentId, refreshRevertableSnapshots]);
+
+	/** 消息加载完成回调：恢复 fileChanges、撤销快照、Team/Agent 会话快照 */
+	const onMessagesLoaded = useCallback(
+		(msgs: ChatMessage[], threadId: string, extra?: { teamSession?: unknown; agentSession?: unknown }) => {
+			restoreFileChangesState(threadId, msgs, threadId);
+			// 切换 thread / 启动加载消息后，同步一次"还能撤销"的真实集合，
+			// 让 AgentFileChangesPanel 的撤销按钮按真实快照状态置灰。
+			void refreshRevertableSnapshots(threadId);
+			setRevertNotice(null);
+			if (extra?.teamSession && typeof extra.teamSession === 'object') {
+				restoreTeamSession(threadId, extra.teamSession as import('../hooks/useTeamSession').TeamSessionSnapshot);
+			}
+			if (extra?.agentSession && typeof extra.agentSession === 'object') {
+				restoreAgentSession(threadId, extra.agentSession as import('../types/agentSessionTypes').AgentSessionSnapshot);
+				if (shell) {
+					void shell.invoke('agent:getSession', threadId);
+				}
+			}
+		},
+		[restoreFileChangesState, restoreTeamSession, restoreAgentSession, refreshRevertableSnapshots, setRevertNotice, shell]
+	);
+
+	/** 会话切换后加载对应消息（与 onSelectThread 的手动调用去重） */
+	useEffect(() => {
+		if (!shell || !currentId) {
+			return;
+		}
+		// 避免与 onSelectThread 中的手动调用重复
+		if (messagesThreadId === currentId) return;
+		void loadMessages(currentId, onMessagesLoaded);
+	}, [shell, currentId, loadMessages, messagesThreadId, onMessagesLoaded]);
+
+	/** 工作区切换序号（丢弃过期切换的后续处理） */
+	const workspaceSwitchSeqRef = useRef(0);
+	/** 应用工作区路径：缓存/恢复线程状态并后台补齐消息 */
+	const applyWorkspacePath = useCallback(
+		async (next: string) => {
+			const seq = ++workspaceSwitchSeqRef.current;
+			const mark = (suffix: string) => {
+				try {
+					performance.mark(`void-ws-${seq}-${suffix}`);
+				} catch {
+					/* ignore */
+				}
+			};
+			const measure = (name: string, startSuffix: string, endSuffix: string) => {
+				try {
+					performance.measure(name, `void-ws-${seq}-${startSuffix}`, `void-ws-${seq}-${endSuffix}`);
+				} catch {
+					/* ignore */
+				}
+			};
+			const t0 = performance.now();
+			debugLog(`[perf][renderer] workspace switch START → ${next}`);
+			mark('start');
+			if (workspace && normWorkspaceRootKey(workspace) !== normWorkspaceRootKey(next)) {
+				cacheThreadStateForWorkspace(workspace);
+			}
+			resetWorkspaceEphemeralState();
+			const restoredFromCache = restoreThreadStateForWorkspace(next);
+			if (!restoredFromCache) {
+				resetThreadState({ keepSidebarThreads: true });
+			}
+			setWorkspace(next);
+			mark('workspace-set');
+			debugLog(
+				`[perf][renderer] workspace:openPath+setState done in ${(performance.now() - t0).toFixed(1)}ms` +
+					(restoredFromCache ? ' (cache restored)' : '')
+			);
+			// 后台补齐线程/消息：打开工作区的交互先完成，慢 IPC 不再卡住 workspace 切换。
+			void (async () => {
+				const isLatestWorkspaceSwitch = () => workspaceSwitchSeqRef.current === seq;
+				const threadId = await refreshThreads({ shouldApply: isLatestWorkspaceSwitch });
+				if (!isLatestWorkspaceSwitch()) {
+					return;
+				}
+				mark('threads-done');
+				measure('void-ws:apply-path:threads', 'start', 'threads-done');
+				debugLog(`[perf][renderer] refreshThreads IPC round-trip done in ${(performance.now() - t0).toFixed(1)}ms`);
+				if (threadId) {
+					await loadMessages(threadId, onMessagesLoaded);
+					if (!isLatestWorkspaceSwitch()) {
+						return;
+					}
+					restoreInFlightThreadUiIfNeeded(threadId);
+					mark('messages-done');
+					measure('void-ws:apply-path:messages', 'threads-done', 'messages-done');
+					debugLog(`[perf][renderer] loadMessages done in ${(performance.now() - t0).toFixed(1)}ms`);
+				}
+			})();
+		},
+		[
+			workspace,
+			cacheThreadStateForWorkspace,
+			resetWorkspaceEphemeralState,
+			restoreThreadStateForWorkspace,
+			resetThreadState,
+			setWorkspace,
+			refreshThreads,
+			loadMessages,
+			onMessagesLoaded,
+			restoreInFlightThreadUiIfNeeded,
+		]
+	);
+
+	/** 按绝对路径打开工作区（无壳时降级打开选择器） */
+	const openWorkspaceByPath = useCallback(
+		async (path: string): Promise<boolean> => {
+			if (!shell) {
+				setWorkspacePickerOpen(true);
+				return false;
+			}
+			const r = (await shell.invoke('workspace:openPath', path)) as {
+				ok: boolean;
+				path?: string;
+				error?: string;
+			};
+			if (r.ok && r.path) {
+				// 主进程解析后的根路径与当前 workspace 相同时勿再 applyWorkspacePath，否则会 clearWorkspaceConversationState
+				// 把消息清空（侧栏 threadWorkspaceRoot 与 workspace 字符串略不一致时易误触发）。
+				if (workspace && normWorkspaceRootKey(r.path) === normWorkspaceRootKey(workspace)) {
+					if (import.meta.env.DEV) {
+						debugLog('[perf] openWorkspaceByPath: skip apply (resolved path matches current workspace)');
+					}
+					return true;
+				}
+				await applyWorkspacePath(r.path);
+				return true;
+			}
+			setWorkspacePickerOpen(true);
+			return false;
+		},
+		[shell, applyWorkspacePath, workspace]
+	);
+
+	const { executeEditAction } = useEditCommands({
+		shell,
+		t,
+		monacoEditorRef,
+		flashComposerAttachErr,
+	});
+
+	// 优化的回调函数,避免 JSX 中创建内联函数
+	const handleCloseWorkspacePicker = useCallback(() => setWorkspacePickerOpen(false), []);
+	const handleCloseQuickOpen = useCallback(() => {
+		setQuickOpenOpen(false);
+		setQuickOpenSeed('');
+	}, []);
+	const handleCloseWorkspaceTools = useCallback(() => setWorkspaceToolsOpen(false), []);
+	const handleCloseModelPicker = useCallback(() => setModelPickerOpen(false), []);
+	const handleClosePlusMenu = useCallback(() => setPlusMenuOpen(false), []);
+	const handleToggleFileMenu = useCallback(() => toggleMenubarMenu('file'), [toggleMenubarMenu]);
+	const handleToggleEditMenu = useCallback(() => toggleMenubarMenu('edit'), [toggleMenubarMenu]);
+	const handleCloseEditorChatMore = useCallback(() => setEditorChatMoreOpen(false), []);
+	const handleOpenSettingsGeneral = useCallback(() => openSettingsPage('general'), [openSettingsPage]);
+	const handleOpenSettingsModels = useCallback(() => openSettingsPage('models'), [openSettingsPage]);
+	const handleOpenSettingsRules = useCallback(() => openSettingsPage('rules'), [openSettingsPage]);
+	const handleOpenSettingsTools = useCallback(() => openSettingsPage('tools'), [openSettingsPage]);
+	const handleOpenAutoUpdate = useCallback(() => openSettingsPage('autoUpdate'), [openSettingsPage]);
+
+	/** 切换左侧栏显隐 */
+	const toggleSidebarVisibility = useCallback(() => {
+		setLeftSidebarOpen((open) => !open);
+	}, []);
+
+	/** 切换终端面板显隐（仅 editor 布局） */
+	const toggleTerminalVisibility = useCallback(() => {
+		if (layoutMode !== 'editor' || !workspace) {
+			return;
+		}
+		setEditorTerminalVisible((visible) => !visible);
+	}, [layoutMode, workspace, setEditorTerminalVisible]);
+
+	/** 打开右侧栏指定视图 */
+	const openAgentRightSidebarView = useCallback((view: AgentRightSidebarView) => {
+		setAgentRightSidebarView(view);
+		setAgentRightSidebarOpen(true);
+	}, []);
+
+	/** 切换右侧栏视图（同视图再点则收起） */
+	const toggleAgentRightSidebarView = useCallback(
+		(view: AgentRightSidebarView) => {
+			if (agentRightSidebarOpen && agentRightSidebarView === view) {
+				setAgentRightSidebarOpen(false);
+				return;
+			}
+			setAgentRightSidebarView(view);
+			setAgentRightSidebarOpen(true);
+		},
+		[agentRightSidebarOpen, agentRightSidebarView]
+	);
+
+	/** 切换 diff 面板（agent 布局的右侧栏 git 视图） */
+	const toggleDiffPanelVisibility = useCallback(() => {
+		if (layoutMode !== 'agent') {
+			return;
+		}
+		toggleAgentRightSidebarView('git');
+	}, [layoutMode, toggleAgentRightSidebarView]);
+
+	/** 用外部工具（VS Code 等）打开工作区/文件 */
+	const launchWorkspaceWithTool = useCallback(
+		async (
+			tool: WorkspaceLauncherTool,
+			options?: { relPath?: string; revealLine?: number; revealEndLine?: number }
+		) => {
+			if (!shell || !workspace) {
+				flashComposerAttachErr(t('app.noWorkspace'));
+				return;
+			}
+			try {
+				const r = (await shell.invoke('workspace:openInExternalTool', {
+					tool,
+					relPath: options?.relPath,
+					revealLine: options?.revealLine,
+					revealEndLine: options?.revealEndLine,
+				})) as {
+					ok?: boolean;
+					code?: string;
+					error?: string;
+				};
+				if (!r?.ok) {
+					if (r?.code === 'tool-unavailable') {
+						flashComposerAttachErr(
+							t('app.workspaceLauncher.toolUnavailable', { app: workspaceLauncherLabel(t, tool) })
+						);
+						return;
+					}
+					if (r?.code === 'no-workspace') {
+						flashComposerAttachErr(t('app.noWorkspace'));
+						return;
+					}
+					flashComposerAttachErr(
+						r?.error ?? t('app.workspaceLauncher.openFailed', { app: workspaceLauncherLabel(t, tool) })
+					);
+				}
+			} catch (e) {
+				flashComposerAttachErr(e instanceof Error ? e.message : String(e));
+			}
+		},
+		[shell, workspace, flashComposerAttachErr, t]
+	);
+
+	/** 在外部工具中打开会话文件预览对应文件 */
+	const openAgentFilePreviewInWorkspaceLauncher = useCallback(
+		(relPath: string, revealLine?: number, revealEndLine?: number) => {
+			void launchWorkspaceWithTool(readStoredWorkspaceLauncher(), { relPath, revealLine, revealEndLine });
+		},
+		[launchWorkspaceWithTool]
+	);
+
+	const {
+		onNewThread,
+		composerInvokeNewThread,
+		onNewThreadForWorkspace,
+		onSelectThread,
+		goToPreviousThread,
+		goToNextThread,
+		goThreadBack,
+		goThreadForward,
+		commitThreadTitleEdit,
+		cancelThreadTitleEdit,
+		beginThreadTitleEdit,
+		onDeleteThread,
+	} = useThreadActions({
+		shell,
+		workspace,
+		currentId,
+		currentIdRef,
+		awaitingReply,
+		threads,
+		threadsChrono,
+		sidebarThreadsByPathKey,
+		threadNavigation,
+		setThreadNavigation,
+		skipThreadNavigationRecordRef,
+		messagesRef,
+		messagesThreadIdRef,
+		setCurrentId,
+		setMessages,
+		setMessagesThreadId,
+		loadMessages,
+		refreshThreads,
+		onMessagesLoaded,
+		restoreInFlightThreadUiIfNeeded,
+		openWorkspaceByPath,
+		closeWorkspaceMenu,
+		setHiddenAgentWorkspacePaths,
+		setLastTurnUsage,
+		setAwaitingReply,
+		setStreamingThreadId,
+		setStreaming,
+		setStreamingThinking,
+		clearStreamingToolPreviewNow,
+		resetLiveAgentBlocks,
+		streamStartedAtRef,
+		firstTokenAtRef,
+		setComposerSegments,
+		setInlineResendSegments,
+		setResendFromUserIndex,
+		composerRichBottomRef,
+		composerRichHeroRef,
+		setParsedPlan,
+		setPlanFilePath,
+		setPlanFileRelPath,
+		planQuestionDismissedByThreadRef,
+		setAgentFilePreview,
+		editingThreadId,
+		setEditingThreadId,
+		editingThreadWorkspacePath,
+		setEditingThreadWorkspacePath,
+		setEditingThreadTitleDraft,
+		threadTitleDraftRef,
+		threadTitleInputRef,
+		confirmDeleteId,
+		setConfirmDeleteId,
+		confirmDeleteTimerRef,
+		clearTeamSession,
+		clearAgentSession,
+		ipcInFlightChatThreadIdRef,
+		offThreadStreamDraftsRef,
+		setEditorThreadHistoryOpen,
+		onNewThreadRef,
+	});
+
+	/** 发送回调 ref（避免依赖抖动） */
+	const onSendRef = useRef<(textOverride?: string, opts?: OnSendOptions) => Promise<void>>(async () => {});
+
+	onSendRef.current = async (textOverride?: string, opts?: OnSendOptions) => {
+		const resendIdx = resendFromUserIndex;
+		const segments = resendIdx !== null ? inlineResendSegments : composerSegments;
+		const fromSegments = segmentsToWireText(segments).trim();
+		const text =
+			resendIdx === null && typeof textOverride === 'string' && textOverride.trim().length > 0
+				? textOverride.trim()
+				: fromSegments;
+		const targetThreadId = opts?.threadId ?? currentId;
+		if (!shell || !targetThreadId) {
+			return;
+		}
+
+		const wizardSlug =
+			resendIdx === null &&
+			(typeof textOverride !== 'string' || textOverride.trim().length === 0)
+				? getLeadingWizardCommand(composerSegments)
+				: null;
+		if (wizardSlug) {
+			if (segmentsTrimmedEmpty(composerSegments)) {
+				return;
+			}
+			/* 关闭 portaled 菜单（slash 等 z-index ~20001），否则会盖在内嵌向导上导致选项无法点击 */
+			slashCommand.closeSlashMenu();
+			atMention.closeAtMenu();
+			setPlusMenuOpen(false);
+			setModelPickerOpen(false);
+			setWizardPending({
+				kind: wizardSlug,
+				targetThreadId,
+				tailSegments: composerSegments.slice(1),
+			});
+			return;
+		}
+
+		if (!text) {
+			return;
+		}
+		const effectiveModelId = (opts?.modelIdOverride ?? defaultModel).trim();
+		if (!effectiveModelId) {
+			flashComposerAttachErr(t('app.noModelSelected'));
+			return;
+		}
+		await sendMessage(text, { ...opts, segments });
+	};
+
+	/** 发送当前输入（支持文本覆盖与发送选项） */
+	const onSend = useCallback(async (textOverride?: string, opts?: OnSendOptions) => {
+		return onSendRef.current(textOverride, opts);
+	}, []);
+
+	/** 供快捷键上下文使用的发送动作 */
+	const composerInvokeSend = useCallback(() => {
+		void onSend();
+	}, [onSend]);
+
+	/** 订阅聚焦指定会话事件（托盘/其他窗口发起） */
+	useEffect(() => {
+		const handler = (event: Event) => {
+			const detail = (event as CustomEvent<{ threadId?: string }>).detail;
+			const threadId = typeof detail?.threadId === 'string' ? detail.threadId : '';
+			if (!threadId) return;
+			void (async () => {
+				try {
+					await refreshThreads();
+					setCurrentId(threadId);
+					await loadMessages(threadId);
+				} catch (err) {
+					console.error('[focus-thread]', err);
+				}
+			})();
+		};
+		window.addEventListener('yuna-shell:focusThread', handler);
+		return () => {
+			window.removeEventListener('yuna-shell:focusThread', handler);
+		};
+	}, [refreshThreads, setCurrentId, loadMessages]);
+
+	/** 订阅截屏分析派发：创建会话并自动发送分析提示词 */
+	useEffect(() => {
+		const unsub = window.yunaShell?.subscribeCaptureAnalysisDispatch?.((payload) => {
+			const prompt = typeof payload?.prompt === 'string' ? payload.prompt.trim() : '';
+			if (!prompt || !shell) {
+				return;
+			}
+			const mode = typeof payload?.mode === 'string' ? payload.mode : 'auto';
+			const sourceUrl = typeof payload?.sourceUrl === 'string' ? payload.sourceUrl : '';
+			const host = sourceUrl ? safeHostFromUrl(sourceUrl) : '';
+			const modeLabel = CAPTURE_ANALYSIS_MODE_LABELS[mode] ?? mode;
+			const title = host ? `Capture · ${modeLabel} · ${host}` : `Capture · ${modeLabel}`;
+			void (async () => {
+				try {
+					const created = (await shell.invoke('threads:create')) as { id: string };
+					if (!created?.id) return;
+					await shell.invoke('threads:rename', created.id, title).catch(() => {});
+					setComposerModePersist('agent');
+					setComposerSegments([]);
+					setInlineResendSegments([]);
+					setResendFromUserIndex(null);
+					await refreshThreads();
+					setCurrentId(created.id);
+					await loadMessages(created.id);
+					await shell
+						.invoke('browserCapture:analysisRecord', {
+							threadId: created.id,
+							mode,
+							title,
+							sourceUrl,
+						})
+						.catch(() => {});
+					window.requestAnimationFrame(() => {
+						void onSend(prompt);
+					});
+				} catch (err) {
+					console.error('[capture-analysis-dispatch]', err);
+				}
+			})();
+		});
+		return () => {
+			unsub?.();
+		};
+	}, [
+		shell,
+		refreshThreads,
+		setCurrentId,
+		loadMessages,
+		setComposerModePersist,
+		setComposerSegments,
+		setInlineResendSegments,
+		setResendFromUserIndex,
+		onSend,
+	]);
+
+	/** 中止回调 ref（避免依赖抖动） */
+	const onAbortRef = useRef<() => Promise<void>>(async () => {});
+
+	onAbortRef.current = abortActiveStream;
+
+	/** 中止当前流（团队会话一并中止） */
+	const onAbort = useCallback(async () => {
+		if (currentId) {
+			abortTeamSession(currentId);
+		}
+		return onAbortRef.current();
+	}, [currentId, abortTeamSession]);
+
+	// usePlanWizardActions 实际调用挪到下方 closeSettingsPage 解构之后
+
+	/** 布局切换 transition 结束后清除目标提示 */
+	useEffect(() => {
+		if (!layoutSwitchPending) {
+			setLayoutSwitchTarget(null);
+		}
+	}, [layoutSwitchPending]);
+
+	const {
+		onPersistLanguage,
+		onChangeColorMode,
+		refreshLayoutWindowAvailability,
+		onChangeBotIntegrations,
+		closeSettingsPage,
+	} = useSettingsPersistence({
+		shell,
+		setTransitionOrigin,
+		setColorMode,
+		setLayoutWindowAvailability,
+		workspace,
+		setSettingsPageOpen,
+		locale,
+		providerIdentity,
+		defaultModel,
+		modelProviders,
+		modelEntries,
+		enabledModelIds,
+		thinkingByModelId,
+		agentCustomization,
+		editorSettings,
+		teamSettings,
+		botIntegrations,
+		setBotIntegrations,
+		mcpServers,
+		colorMode,
+		appearanceSettings,
+		layoutMode,
+		layoutPinnedBySurface,
+	});
+
+	const {
+		onPlanQuestionSubmit,
+		onPlanQuestionSkip,
+		onUserInputSubmit,
+		onPlanBuild,
+		onExecutePlanFromEditor,
+		onPlanReviewClose,
+		startSkillCreatorFlow,
+	} = usePlanWizardActions({
+		shell,
+		t,
+		workspace,
+		currentIdRef,
+		composerMode,
+		awaitingReply,
+		hasConversation,
+		layoutMode,
+		agentRightSidebarView,
+		planQuestion,
+		planQuestionRequestId,
+		setPlanQuestion,
+		setPlanQuestionRequestId,
+		recordPlanQuestionDismissed,
+		planFilePath,
+		planFileRelPath,
+		executedPlanKeys,
+		setParsedPlan,
+		setPlanFilePath,
+		setPlanFileRelPath,
+		setEditorPlanReviewDismissed,
+		getLatestAgentPlan,
+		filePath,
+		editorValue,
+		getTeamSession,
+		clearTeamPendingQuestion,
+		clearTeamPendingUserInput,
+		rootUserInputRequestsByThread,
+		clearRootUserInputRequest,
+		setAgentRightSidebarView,
+		setAgentRightSidebarOpen,
+		setComposerModePersist,
+		setComposerSegments,
+		setInlineResendSegments,
+		setResendFromUserIndex,
+		closeSettingsPage,
+		refreshThreads,
+		loadMessages,
+		setCurrentId,
+		setLastTurnUsage,
+		setAwaitingReply,
+		setStreamingThreadId,
+		setStreaming,
+		setStreamingThinking,
+		clearStreamingToolPreviewNow,
+		streamStartedAtRef,
+		firstTokenAtRef,
+		composerRichBottomRef,
+		composerRichHeroRef,
+		showTransientToast,
+		onSend,
+	});
+
+
+	const {
+		onLoadFile,
+		onSaveFile,
+		openFileInTab,
+		onCloseTab,
+		onSelectTab,
+		closeDirtyConfirmOpen,
+		closeDirtyFileName,
+		cancelCloseDirty,
+		discardAndCloseDirty,
+		saveAndCloseDirty,
+		appendEditorTerminal,
+		closeEditorTerminalPanel,
+		closeWorkspaceFolder,
+		fileMenuNewFile,
+		fileMenuOpenFile,
+		fileMenuOpenFolder,
+		fileMenuSaveAs,
+		fileMenuRevertFile,
+		fileMenuCloseEditor,
+		fileMenuNewWindow,
+		fileMenuNewEditorWindow,
+		fileMenuQuit,
+		closeEditorTerminalSession,
+		spawnEditorTerminal,
+	} = useFileOperations({
+		shell,
+		t,
+		workspace,
+		layoutMode,
+		setLayoutMode,
+		currentId,
+		gitChangedPaths,
+		gitStatusOk,
+		refreshGit,
+		refreshThreads,
+		clearWorkspaceConversationState,
+		setWorkspace,
+		setWorkspacePickerOpen,
+		applyWorkspacePath,
+		openTabs,
+		setOpenTabs,
+		activeTabId,
+		setActiveTabId,
+		filePath,
+		setFilePath,
+		editorValue,
+		setEditorValue,
+		setEditorInlineDiffByPath,
+		setSaveToastKey,
+		setSaveToastVisible,
+		editorLoadRequestRef,
+		pendingEditorHighlightRangeRef,
+		editorTerminalCreateLockRef,
+		setEditorTerminalSessions,
+		setActiveEditorTerminalId,
+		setEditorTerminalVisible,
+		setTerminalMenuOpen,
+	});
+
+	/** Agent 侧栏文件预览开启器 */
+	const openAgentSidebarFilePreview = useAgentSidebarFilePreview({
+		shell,
+		layoutMode,
+		currentId,
+		openFileInTab,
+		agentGitPackRef,
+		setAgentRightSidebarView,
+		setAgentRightSidebarOpen,
+		setAgentFilePreview,
+		agentFilePreviewRequestRef,
+	});
+
+
+	/** 当前文件为 plan 文档时同步 Build 模型选择 */
+	useEffect(() => {
+		if (isPlanMdPath(filePath.trim())) {
+			setEditorPlanBuildModelId(defaultModel);
+		}
+	}, [filePath, defaultModel, setEditorPlanBuildModelId]);
+
+	/** Plan 模式下自动在编辑器打开对应 plan 文件 */
+	useEffect(() => {
+		if (
+			layoutMode !== 'editor' ||
+			composerMode !== 'plan' ||
+			awaitingReply ||
+			!planFileRelPath
+		) {
+			return;
+		}
+		const current = filePath.trim().replace(/\\/g, '/');
+		const target = planFileRelPath.replace(/\\/g, '/');
+		if (current === target) {
+			return;
+		}
+		void openFileInTab(target);
+	}, [layoutMode, composerMode, awaitingReply, planFileRelPath, filePath, openFileInTab]);
+
+	/** 加载当前会话已执行过的 plan Build 记录 */
+	useEffect(() => {
+		if (!shell || !currentId) {
+			setExecutedPlanKeys([]);
+			return;
+		}
+		let cancelled = false;
+		void shell.invoke('threads:getExecutedPlanKeys', currentId).then((r) => {
+			if (cancelled) {
+				return;
+			}
+			const rec = r as { ok?: boolean; keys?: string[] };
+			setExecutedPlanKeys(rec.ok && Array.isArray(rec.keys) ? rec.keys : []);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [shell, currentId, setExecutedPlanKeys]);
+
+	/** 打开工作区技能文件（切到编辑器并打开 tab） */
+	const handleOpenWorkspaceSkillFile = useCallback(
+		(rel: string) => {
+			setLayoutMode('editor');
+			void openFileInTab(rel);
+		},
+		[openFileInTab]
+	);
+
+	const {
+		handleOpenAgentLayoutWindow,
+		handleOpenEditorLayoutWindow,
+	} = useLayoutWindows({
+		shell,
+		shellLayoutStorageKey,
+		setLayoutMode,
+		composerRichBottomRef,
+		composerRichHeroRef,
+		refreshLayoutWindowAvailability,
+	});
+
+	/** 从磁盘删除技能（项目级删工作区目录，user 级删用户主目录）并刷新列表 */
+	const handleDeleteWorkspaceSkillDisk = useCallback(async (skillMdRel: string, origin: 'user' | 'project' = 'project'): Promise<boolean> => {
+		if (!shell) return false;
+		try {
+			const r = (await shell.invoke('workspace:deleteSkillFromDisk', { skillSourceRelPath: skillMdRel, origin })) as { ok?: boolean };
+			if (r?.ok) refreshWorkspaceDiskSkills();
+			return !!r?.ok;
+		} catch {
+			return false;
+		}
+	}, [shell, refreshWorkspaceDiskSkills]);
+
+	/** 会话内打开文件：agent 布局走侧栏预览，editor 布局走 tab */
+	const onAgentConversationOpenFile = useCallback(
+		async (
+			rel: string,
+			revealLine?: number,
+			revealEndLine?: number,
+			options?: AgentConversationFileOpenOptions
+		) => {
+			const normalizedRel = normalizeWorkspaceRelPath(rel);
+			const pathReverted = normalizedRel
+				? [...revertedFilesRef.current].some((path) => workspaceRelPathsEqual(path, normalizedRel))
+				: false;
+			if (pathReverted) {
+				return;
+			}
+			const changeKey =
+				typeof options?.diff === 'string' && options.diff.trim()
+					? agentChangeKeyFromDiff(options.diff)
+					: '';
+			if (changeKey && revertedChangeKeysRef.current.has(changeKey)) {
+				return;
+			}
+			if (layoutMode === 'agent') {
+				await openAgentSidebarFilePreview(rel, revealLine, revealEndLine, options);
+				return;
+			}
+			await openFileInTab(rel, revealLine, revealEndLine);
+		},
+		[layoutMode, openAgentSidebarFilePreview, openFileInTab, revertedChangeKeysRef, revertedFilesRef]
+	);
+
+	/** 接受文件预览中的单个 hunk */
+	const onAcceptAgentFilePreviewHunk = useCallback(
+		async (patch: string) => {
+			if (!shell || !currentId || !agentFilePreview || !patch.trim()) {
+				return;
+			}
+			setAgentFilePreviewBusyPatch(patch);
+			try {
+				const result = (await shell.invoke('agent:acceptFileHunk', {
+					threadId: currentId,
+					relPath: agentFilePreview.relPath,
+					chunk: patch,
+				})) as { ok?: boolean; cleared?: boolean; error?: string };
+				if (!result?.ok) {
+					flashComposerAttachErr(result?.error ?? 'Unable to accept this change.');
+					return;
+				}
+				if (result.cleared) {
+					dismissAgentChangedFile(agentFilePreview.relPath);
+				}
+				await openAgentSidebarFilePreview(
+					agentFilePreview.relPath,
+					agentFilePreview.revealLine,
+					agentFilePreview.revealEndLine
+				);
+			} finally {
+				setAgentFilePreviewBusyPatch(null);
+			}
+		},
+		[
+			agentFilePreview,
+			currentId,
+			dismissAgentChangedFile,
+			flashComposerAttachErr,
+			openAgentSidebarFilePreview,
+			setAgentFilePreviewBusyPatch,
+			shell,
+		]
+	);
+
+	/** 撤销文件预览中的单个 hunk */
+	const onRevertAgentFilePreviewHunk = useCallback(
+		async (patch: string) => {
+			if (!shell || !currentId || !agentFilePreview || !patch.trim()) {
+				return;
+			}
+			if (diffCreatesNewFile(agentFilePreview.diff)) {
+				const ok = window.confirm(
+					t('app.filePreviewRevertNewFileConfirm', { path: agentFilePreview.relPath })
+				);
+				if (!ok) {
+					return;
+				}
+			}
+			setAgentFilePreviewBusyPatch(patch);
+			try {
+				const result = (await shell.invoke('agent:revertFileHunk', {
+					threadId: currentId,
+					relPath: agentFilePreview.relPath,
+					chunk: patch,
+				})) as { ok?: boolean; cleared?: boolean; error?: string };
+				if (!result?.ok) {
+					flashComposerAttachErr(result?.error ?? 'Unable to revert this change.');
+					return;
+				}
+				const revertedPatchKey = agentChangeKeyFromDiff(patch);
+				const previewDiffKey = agentChangeKeyFromDiff(agentFilePreview.diff);
+				const revertedRelPath = result.cleared ? agentFilePreview.relPath : undefined;
+				markAgentConversationChangeReverted(revertedPatchKey, revertedRelPath);
+				if (previewDiffKey && previewDiffKey !== revertedPatchKey) {
+					markAgentConversationChangeReverted(previewDiffKey, revertedRelPath);
+				}
+				if (result.cleared) {
+					dismissAgentChangedFile(agentFilePreview.relPath);
+				}
+				await refreshGit();
+				await openAgentSidebarFilePreview(
+					agentFilePreview.relPath,
+					agentFilePreview.revealLine,
+					agentFilePreview.revealEndLine
+				);
+			} finally {
+				setAgentFilePreviewBusyPatch(null);
+			}
+		},
+		[
+			agentFilePreview,
+			currentId,
+			dismissAgentChangedFile,
+			flashComposerAttachErr,
+			markAgentConversationChangeReverted,
+			openAgentSidebarFilePreview,
+			refreshGit,
+			setAgentFilePreviewBusyPatch,
+			shell,
+			t,
+		]
+	);
+
+	/** 资源管理器/快捷面板打开文件（按布局分流） */
+	const onExplorerOpenFile = useCallback(
+		async (
+			rel: string,
+			revealLine?: number,
+			revealEndLine?: number,
+			options?: AgentConversationFileOpenOptions
+		) => {
+			if (layoutMode === 'agent') {
+				await openAgentSidebarFilePreview(rel, revealLine, revealEndLine, options);
+				return;
+			}
+			await openFileInTab(rel, revealLine, revealEndLine, options);
+		},
+		[layoutMode, openAgentSidebarFilePreview, openFileInTab]
+	);
+
+	/** 勿内联箭头传入 useComposerAtMention，否则每轮 render 新引用会拖垮 handleAtKeyDown → sharedComposerProps */
+	const onAtMentionFileChipPreview = useCallback(
+		(relPath: string) => {
+			void onExplorerOpenFile(relPath);
+		},
+		[onExplorerOpenFile]
+	);
+
+	/** composer @ 菜单打开文件回调 */
+	const composerExplorerOpenRel = useCallback((rel: string) => {
+		void onExplorerOpenFile(rel);
+	}, [onExplorerOpenFile]);
+
+	/** 跳转到编辑器指定行 */
+	const goToLineInEditor = useCallback((line: number) => {
+		const ed = monacoEditorRef.current;
+		if (!ed || !Number.isFinite(line) || line < 1) {
+			return;
+		}
+		try {
+			const model = ed.getModel();
+			const lc = model?.getLineCount() ?? line;
+			const ln = Math.max(1, Math.min(Math.floor(line), lc));
+			ed.setPosition({ lineNumber: ln, column: 1 });
+			ed.revealLineInCenter(ln);
+		} catch {
+			/* ignore */
+		}
+	}, [monacoEditorRef]);
+
+	/** 当前会话选中的团队任务 id */
+	const teamSelectedTaskIdForCenter = getTeamSession(currentId)?.selectedTaskId ?? null;
+	const {
+		monacoDocumentPath,
+		activeEditorInlineDiff,
+		markdownPaneMode,
+		setMarkdownPaneMode,
+		markdownPreviewContent,
+		monacoOriginalDocumentPath,
+		editorPlanFileIsBuilt,
+		showPlanFileEditorChrome,
+		editorCenterPlanMarkdown,
+		showEditorPlanDocumentInCenter,
+		showEditorTeamWorkflowInCenter,
+		editorCenterPlanCanBuild,
+	} = useEditorCenterDerived({
+		filePath,
+		workspace,
+		openTabs,
+		setOpenTabs,
+		editorInlineDiffByPath,
+		editorValue,
+		executedPlanKeys,
+		hasConversation,
+		currentId,
+		awaitingReply,
+		t,
+		composerMode,
+		layoutMode,
+		agentPlanPreviewMarkdown,
+		agentPlanEffectivePlan,
+		editorPlanBuildModelId,
+		modelPickerItems,
+		teamSelectedTaskId: teamSelectedTaskIdForCenter,
+	});
+
+	/** Git 状态变化后清理失效的只读 review 态行内 diff */
+	useEffect(() => {
+		if (!gitStatusOk) {
+			return;
+		}
+		setEditorInlineDiffByPath((prev) => {
+			let changed = false;
+			const next: Record<string, EditorInlineDiffState> = {};
+			for (const [path, state] of Object.entries(prev)) {
+				if (
+					state.reviewMode === 'readonly' &&
+					!gitChangedPaths.some((changedPath) => workspaceRelPathsEqual(changedPath, path))
+				) {
+					changed = true;
+					continue;
+				}
+				next[path] = state;
+			}
+			return changed ? next : prev;
+		});
+	}, [gitChangedPaths, gitStatusOk, setEditorInlineDiffByPath]);
+
+	/** 当前会话的团队会话状态 */
+	const teamSession = useMemo(() => getTeamSession(currentId), [getTeamSession, currentId]);
+	/** 当前会话的 Agent 会话状态 */
+	const agentSession = useMemo(() => getAgentSession(currentId), [getAgentSession, currentId]);
+	/** 当前生效的 Plan 澄清问题（团队模式优先团队 pending） */
+	const activePlanQuestion = useMemo(
+		() =>
+			resendFromUserIndex !== null
+				? null
+				: composerMode === 'team'
+					? teamSession?.pendingQuestion ?? planQuestion
+					: planQuestion,
+		[composerMode, teamSession, planQuestion, resendFromUserIndex]
+	);
+	/** 当前生效的用户输入请求 */
+	const activeUserInputRequest = useMemo(
+		() =>
+			resendFromUserIndex !== null
+				? null
+				: composerMode === 'team'
+					? teamSession?.pendingUserInput ?? null
+					: currentId
+						? rootUserInputRequestsByThread[currentId] ?? null
+						: null,
+		[composerMode, currentId, resendFromUserIndex, rootUserInputRequestsByThread, teamSession]
+	);
+	/** 团队工作流侧栏是否有内容 */
+	const hasActiveTeamSidebarContent = useMemo(
+		() => composerMode === 'team' && buildTeamWorkflowItems(teamSession).length > 0,
+		[composerMode, teamSession]
+	);
+
+	/** Plan 侧栏自动展开标记（避免反复触发） */
+	const agentPlanSidebarAutopenRef = useRef(false);
+
+	/** 编辑器中心展示 plan 文档时补默认 Build 模型 */
+	useEffect(() => {
+		if (!defaultModel.trim() || !showEditorPlanDocumentInCenter) {
+			return;
+		}
+		setEditorPlanBuildModelId((prev) => (prev.trim() ? prev : defaultModel));
+	}, [defaultModel, showEditorPlanDocumentInCenter, setEditorPlanBuildModelId]);
+
+	/** 有 plan 侧栏内容时自动展开 plan 视图 */
+	useEffect(() => {
+		if (!hasAgentPlanSidebarContent) {
+			agentPlanSidebarAutopenRef.current = false;
+			return;
+		}
+		if (!agentPlanSidebarAutopenRef.current) {
+			setAgentRightSidebarView('plan');
+			setAgentRightSidebarOpen(true);
+		}
+		agentPlanSidebarAutopenRef.current = true;
+	}, [hasAgentPlanSidebarContent]);
+
+	/** plan 视图内容清空后回退 git 视图 */
+	useEffect(() => {
+		if (agentRightSidebarView === 'plan' && !hasAgentPlanSidebarContent) {
+			setAgentRightSidebarOpen(false);
+			setAgentRightSidebarView('git');
+		}
+	}, [agentRightSidebarView, hasAgentPlanSidebarContent]);
+
+	/** team 视图内容清空后回退 plan/git 视图 */
+	useEffect(() => {
+		if (agentRightSidebarView === 'team' && !hasActiveTeamSidebarContent) {
+			setAgentRightSidebarOpen(false);
+			setAgentRightSidebarView(hasAgentPlanSidebarContent ? 'plan' : 'git');
+		}
+	}, [agentRightSidebarView, hasActiveTeamSidebarContent, hasAgentPlanSidebarContent]);
+
+	/** file 视图失去预览对象后回退，工作区关闭时清空预览 */
+	useEffect(() => {
+		if (!workspace && agentFilePreview) {
+			setAgentFilePreview(null);
+		}
+		if (agentRightSidebarView === 'file' && !agentFilePreview?.relPath) {
+			setAgentRightSidebarView(hasAgentPlanSidebarContent ? 'plan' : 'git');
+		}
+	}, [agentFilePreview, agentRightSidebarView, hasAgentPlanSidebarContent, workspace, setAgentFilePreview]);
+	/** Monaco 单编辑器挂载回调 */
+	const onMonacoMount = useCallback((ed: MonacoEditorNS.IStandaloneCodeEditor) => {
+		monacoDiffChangeDisposableRef.current?.dispose();
+		monacoDiffChangeDisposableRef.current = null;
+		monacoEditorRef.current = ed;
+		// info 编辑器就绪后开启 TS/JS 语言智能（诊断/hover/跳转；幂等）
+		void import('../utils/monacoSetup').then((m) => m.ensureTsLanguageDefaults());
+	}, [monacoEditorRef]);
+
+	/** Monaco diff 编辑器挂载回调 */
+	const onMonacoDiffMount = useCallback((diffEditor: MonacoEditorNS.IStandaloneDiffEditor) => {
+		monacoDiffChangeDisposableRef.current?.dispose();
+		monacoDiffChangeDisposableRef.current = null;
+		monacoEditorRef.current = diffEditor.getModifiedEditor();
+	}, [monacoEditorRef]);
+
+	/** 工作区符号搜索（快速打开 "@" 符号模式） */
+	const searchWorkspaceSymbolsFn = useCallback(
+		async (query: string) => {
+			if (!shell) {
+				return [];
+			}
+			const r = (await shell.invoke('workspace:searchSymbols', query)) as {
+				ok?: boolean;
+				hits?: { name: string; path: string; line: number; kind: string }[];
+			};
+			return r.ok && Array.isArray(r.hits) ? r.hits : [];
+		},
+		[shell]
+	);
+
+	/** 打开快速打开面板 */
+	const openQuickOpen = useCallback((seed = '') => {
+		setQuickOpenSeed(seed);
+		setQuickOpenOpen(true);
+	}, []);
+
+	/** 从快速打开跳转侧栏搜索 */
+	const focusSearchSidebarFromQuickOpen = useCallback((q: string) => {
+		setSidebarSearchDraft(q);
+		setQuickOpenSeed(`%${q}`);
+		setQuickOpenOpen(true);
+	}, []);
+
+	const workspaceExplorerActions = useWorkspaceExplorerActions({
+		shell,
+		workspace,
+		t,
+		flashComposerAttachErr,
+		openFileInTab,
+		setOpenTabs,
+		activeTabId,
+		setActiveTabId,
+		filePath,
+		setFilePath,
+		setEditorValue,
+		appendEditorTerminal,
+		setEditorTerminalVisible,
+		setLayoutMode,
+		setComposerSegments,
+		composerRichBottomRef,
+		composerRichHeroRef,
+		refreshThreads,
+		loadMessages,
+		setCurrentId,
+		setLastTurnUsage,
+		setAwaitingReply,
+		setStreamingThreadId,
+		setStreaming,
+		setStreamingThinking,
+		clearStreamingToolPreviewNow,
+		resetLiveAgentBlocks,
+		streamStartedAtRef,
+		firstTokenAtRef,
+		setParsedPlan,
+		setPlanFilePath,
+		setPlanFileRelPath,
+		setInlineResendSegments,
+		setResendFromUserIndex,
+		refreshGit,
+	});
+
+	/** 终端面板可见时确保至少一个终端会话 */
+	useEffect(() => {
+		if (!editorTerminalVisible || !workspace || layoutMode !== 'editor') {
+			return;
+		}
+		if (editorTerminalSessions.length > 0) {
+			return;
+		}
+		void appendEditorTerminal();
+	}, [editorTerminalVisible, workspace, layoutMode, editorTerminalSessions.length, appendEditorTerminal]);
+
+	/** 终端会话变化时校正活动会话 id */
+	useEffect(() => {
+		if (editorTerminalSessions.length === 0) {
+			setActiveEditorTerminalId(null);
+			return;
+		}
+		setActiveEditorTerminalId((cur) =>
+			cur && editorTerminalSessions.some((s) => s.id === cur) ? cur : editorTerminalSessions[0]!.id
+		);
+	}, [editorTerminalSessions, setActiveEditorTerminalId]);
+
+	const {
+		zoomInUi,
+		zoomOutUi,
+		resetUiZoom,
+		toggleFullscreen,
+		windowMenuMinimize,
+		windowMenuToggleMaximize,
+		windowMenuCloseWindow,
+	} = useUiZoom({ shell, setUiZoom, setWindowMaximized });
+
+	/** 终端会话退出：移除会话并在清空后隐藏终端面板 */
+	const onEditorTerminalSessionExit = useCallback((id: string) => {
+		setEditorTerminalSessions((prev) => {
+			const next = prev.filter((s) => s.id !== id);
+			if (next.length === 0) {
+				setEditorTerminalVisible(false);
+			}
+			return next;
+		});
+	}, [setEditorTerminalSessions, setEditorTerminalVisible]);
+
+	/** 菜单栏打开时点击外部收起菜单 */
+	useEffect(() => {
+		const entries: {
+			id: 'file' | 'edit' | 'view' | 'window' | 'terminal' | 'help';
+			ref: RefObject<HTMLDivElement | null>;
+		}[] = [
+			{ id: 'file', ref: fileMenuRef },
+			{ id: 'edit', ref: editMenuRef },
+			{ id: 'view', ref: viewMenuRef },
+			{ id: 'window', ref: windowMenuRef },
+			{ id: 'terminal', ref: terminalMenuRef },
+			{ id: 'help', ref: helpMenuRef },
+		];
+		const open = entries.find((e) => menubarMenus[e.id]);
+		if (!open) {
+			return;
+		}
+		const onDoc = (e: MouseEvent) => {
+			if (open.ref.current?.contains(e.target as Node)) {
+				return;
+			}
+			setMenubarMenu(open.id, false);
+		};
+		document.addEventListener('mousedown', onDoc);
+		return () => document.removeEventListener('mousedown', onDoc);
+	}, [menubarMenus, setMenubarMenu]);
+
+	/** 打开窗口菜单时同步最大化状态 */
+	useEffect(() => {
+		if (!windowMenuOpen || !shell) {
+			return;
+		}
+		let cancelled = false;
+		void shell.invoke('app:windowGetState').then((r) => {
+			if (cancelled) {
+				return;
+			}
+			const o = r as { ok?: boolean; maximized?: boolean };
+			if (o?.ok && typeof o.maximized === 'boolean') {
+				setWindowMaximized(o.maximized);
+			}
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [windowMenuOpen, shell]);
+
+	// Ctrl/Cmd+P quick open, Ctrl/Cmd+Shift+P command mode (VS Code-style)
+	useEffect(() => {
+		const handler = (e: KeyboardEvent) => {
+			if (quickOpenOpen) {
+				return;
+			}
+			const mod = e.ctrlKey || e.metaKey;
+			if (!mod || e.key.toLowerCase() !== 'p' || e.altKey) {
+				return;
+			}
+			e.preventDefault();
+			if (e.shiftKey) {
+				openQuickOpen('>');
+			} else {
+				openQuickOpen('');
+			}
+		};
+		window.addEventListener('keydown', handler);
+		return () => window.removeEventListener('keydown', handler);
+	}, [quickOpenOpen, openQuickOpen]);
+
+	/** 全局快捷键（侧栏/终端/diff/快速打开/会话导航/缩放） */
+	useEffect(() => {
+		const handler = (e: KeyboardEvent) => {
+			const mod = e.ctrlKey || e.metaKey;
+			if (!mod) {
+				return;
+			}
+			const key = e.key.toLowerCase();
+			const typing = isEditableDomTarget(e.target);
+			if (typing && !['b', 'j', 'f', '[', ']', '-', '=', '+', '0', 's'].includes(key)) {
+				return;
+			}
+			if (!e.shiftKey && !e.altKey && key === 'b') {
+				e.preventDefault();
+				toggleSidebarVisibility();
+				return;
+			}
+			if (!e.shiftKey && !e.altKey && key === 'j') {
+				if (layoutMode === 'editor' && workspace) {
+					e.preventDefault();
+					toggleTerminalVisibility();
+				}
+				return;
+			}
+			if (!e.shiftKey && e.altKey && key === 'b') {
+				if (layoutMode === 'agent') {
+					e.preventDefault();
+					toggleDiffPanelVisibility();
+				}
+				return;
+			}
+			if (!e.shiftKey && !e.altKey && key === 'f') {
+				e.preventDefault();
+				openQuickOpen('');
+				return;
+			}
+			if (!e.shiftKey && !e.altKey && key === 's') {
+				// info Ctrl/Cmd+S 保存当前编辑文件（与编辑器保存按钮同链路）
+				e.preventDefault();
+				if (activeTabId) {
+					void onSaveFile();
+				}
+				return;
+			}
+			if (e.shiftKey && !e.altKey && e.key === '[') {
+				e.preventDefault();
+				void goToPreviousThread();
+				return;
+			}
+			if (e.shiftKey && !e.altKey && e.key === ']') {
+				e.preventDefault();
+				void goToNextThread();
+				return;
+			}
+			if (!e.shiftKey && !e.altKey && e.key === '[') {
+				e.preventDefault();
+				void goThreadBack();
+				return;
+			}
+			if (!e.shiftKey && !e.altKey && e.key === ']') {
+				e.preventDefault();
+				void goThreadForward();
+				return;
+			}
+			if (!e.shiftKey && !e.altKey && (e.key === '=' || e.key === '+')) {
+				e.preventDefault();
+				zoomInUi();
+				return;
+			}
+			if (!e.shiftKey && !e.altKey && e.key === '-') {
+				e.preventDefault();
+				zoomOutUi();
+				return;
+			}
+			if (!e.shiftKey && !e.altKey && e.key === '0') {
+				e.preventDefault();
+				resetUiZoom();
+			}
+		};
+		window.addEventListener('keydown', handler);
+		return () => window.removeEventListener('keydown', handler);
+	}, [
+		layoutMode,
+		workspace,
+		openQuickOpen,
+		toggleSidebarVisibility,
+		toggleTerminalVisibility,
+		toggleDiffPanelVisibility,
+		goToPreviousThread,
+		goToNextThread,
+		goThreadBack,
+		goThreadForward,
+		zoomInUi,
+		zoomOutUi,
+		resetUiZoom,
+		activeTabId,
+		onSaveFile,
+	]);
+
+	/** 打开文件后按高亮区间滚动并短暂标注行 */
+	useEffect(() => {
+		const ed = monacoEditorRef.current;
+		const range = pendingEditorHighlightRangeRef.current;
+		if (!ed || !filePath.trim() || !range) {
+			return;
+		}
+		const id = requestAnimationFrame(() => {
+			requestAnimationFrame(() => {
+				try {
+					const model = ed.getModel();
+					if (!model) {
+						return;
+					}
+					const lc = model.getLineCount();
+					const start = Math.max(1, Math.min(range.start, lc));
+					const end = Math.max(start, Math.min(range.end, lc));
+					/* 以读取区间的第一行为锚点（勿用区间中点），避免看起来像跳到末行 */
+					ed.setPosition({ lineNumber: start, column: 1 });
+					ed.revealLineInCenter(start);
+					const endCol = model.getLineMaxColumn(end);
+					const decorations = ed.deltaDecorations([], [
+						{
+							range: {
+								startLineNumber: start,
+								startColumn: 1,
+								endLineNumber: end,
+								endColumn: endCol,
+							},
+							options: {
+								isWholeLine: true,
+								className: 'ref-editor-highlight-line',
+								overviewRuler: { color: 'rgba(212,175,55,0.6)', position: 1 },
+							},
+						},
+					]);
+					window.setTimeout(() => {
+						try {
+							ed.deltaDecorations(decorations, []);
+						} catch {
+							/* ignore */
+						}
+					}, 6500);
+					pendingEditorHighlightRangeRef.current = null;
+				} catch {
+					/* 模型尚未就绪时忽略 */
+				}
+			});
+		});
+		return () => cancelAnimationFrame(id);
+	}, [editorValue, filePath, monacoEditorRef, pendingEditorHighlightRangeRef]);
+
+	/** 富输入框三槽位 ref 集合（hero/bottom/inline） */
+	const composerRichSurface = useMemo(
+		() => ({
+			hero: composerRichHeroRef,
+			bottom: composerRichBottomRef,
+			inline: composerRichInlineRef,
+		}),
+		[]
+	);
+
+	/** 勿每轮 render 新建箭头传入 slash/at hooks，否则 applySlashSelection/handle*KeyDown 全链抖动 → sharedComposerProps 永久失效 */
+	const getComposerSegmentsSetter = useCallback(
+		(slot: AtComposerSlot) =>
+			slot === 'inline' && resendIdxRef.current !== null ? setInlineResendSegments : setComposerSegments,
+		[setInlineResendSegments, setComposerSegments, resendIdxRef]
+	);
+	/** Plus 菜单技能列表（启用并按名称排序） */
+	const composerPlusSkills = useMemo(
+		() =>
+			(mergedAgentCustomization.skills ?? [])
+				.filter((skill) => skill.enabled !== false && skill.slug.trim().length > 0)
+				.map((skill) => ({
+					id: skill.id,
+					name: skill.name,
+					slug: skill.slug.trim(),
+					description: skill.description.trim() || skill.content.trim().slice(0, 140),
+				}))
+				.sort((a, b) => a.name.localeCompare(b.name)),
+		[mergedAgentCustomization.skills]
+	);
+
+	const atMention = useComposerAtMention(getComposerSegmentsSetter, composerRichSurface, {
+		gitChangedPaths,
+		currentThreadTitle,
+		workspaceOpen: !!workspace,
+		searchFiles,
+		onFileChipPreview: onAtMentionFileChipPreview,
+		fileIndexReadyTick: atFileIndexReadyTick,
+		layoutMode,
+		editorPreviewFile: editorSidebarSelectedRel,
+	});
+	const skillInvoke = useComposerSkillInvoke(getComposerSegmentsSetter, composerRichSurface, {
+		skills: composerPlusSkills,
+	});
+	const slashCommand = useComposerSlashCommand(getComposerSegmentsSetter, composerRichSurface, {
+		t,
+		userCommands: mergedAgentCustomization.commands,
+	});
+	/** at/skill/slash 三个菜单控制器经本地 ref 供回调读取：hook 返回对象每轮 render 新建，直接入依赖会破坏回调引用稳定 */
+	const composerOverlayCtrlsRef = useRef({ atMention, skillInvoke, slashCommand });
+	composerOverlayCtrlsRef.current = { atMention, skillInvoke, slashCommand };
+	/** 富输入框焦点变化时同步三个弹出菜单（@/skill/slash 互斥） */
+	const syncComposerOverlays = useCallback(
+		(root: HTMLElement, slot: AtComposerSlot) => {
+			const slice = textBeforeCaretForAt(root);
+			const caret = slice.length;
+			if (getAtMentionRange(slice, caret)) {
+				composerOverlayCtrlsRef.current.skillInvoke.closeSkillMenu();
+				composerOverlayCtrlsRef.current.slashCommand.closeSlashMenu();
+				composerOverlayCtrlsRef.current.atMention.syncAtFromRich(root, slot);
+				return;
+			}
+			composerOverlayCtrlsRef.current.atMention.syncAtFromRich(root, slot);
+			composerOverlayCtrlsRef.current.skillInvoke.syncSkillFromRich(root, slot);
+			composerOverlayCtrlsRef.current.slashCommand.syncSlashFromRich(root, slot);
+		},
+		[]
+	);
+	closeAtMenuLatestRef.current = atMention.closeAtMenu;
+
+	/** 内联重发激活时点击外部（且不在弹出菜单内）取消重发态 */
+	useEffect(() => {
+		if (resendFromUserIndex === null) {
+			return;
+		}
+		const onDocPointerDown = (ev: PointerEvent) => {
+			const t = ev.target;
+			if (!(t instanceof Node)) {
+				return;
+			}
+			if (inlineResendRootRef.current?.contains(t)) {
+				return;
+			}
+			if (t instanceof Element && t.closest('.ref-at-menu, .ref-slash-menu, .ref-skill-menu, .ref-model-dd, .ref-plus-menu, .ref-plus-submenu')) {
+				return;
+			}
+			closeAtMenuLatestRef.current();
+			composerOverlayCtrlsRef.current.skillInvoke.closeSkillMenu();
+			composerOverlayCtrlsRef.current.slashCommand.closeSlashMenu();
+			composerRichInlineRef.current?.blur();
+			setResendFromUserIndex(null);
+			setInlineResendSegments([]);
+		};
+		document.addEventListener('pointerdown', onDocPointerDown, true);
+		return () => document.removeEventListener('pointerdown', onDocPointerDown, true);
+	}, [resendFromUserIndex, setResendFromUserIndex, setInlineResendSegments]);
+
+	/** Git 提交/推送/建 PR 动作 */
+	const onCommit = useCallback(
+		async (
+			action: 'commit' | 'commit-push' | 'commit-pr',
+			options: { includeUnstaged: boolean; isDraft: boolean; message: string }
+		): Promise<{ ok: boolean; error?: string; prUrl?: string }> => {
+			if (!shell) {
+				return { ok: false, error: 'Shell unavailable' };
+			}
+			const message =
+				options.message.trim() || buildAutogeneratedCommitMessage(agentGitPackRef.current.gitChangedPaths);
+			setGitActionError(null);
+			try {
+				if (options.includeUnstaged) {
+					const stage = (await shell.invoke('git:stageAll')) as { ok?: boolean; error?: string } | undefined;
+					if (stage && stage.ok === false) {
+						const err = stage.error ?? 'git add failed';
+						setGitActionError(err);
+						return { ok: false, error: err };
+					}
+				} else {
+					const probe = (await shell.invoke('git:hasStaged')) as
+						| { ok?: boolean; hasStaged?: boolean; error?: string }
+						| undefined;
+					if (probe?.ok === false) {
+						const err = probe.error ?? 'git diff --cached failed';
+						setGitActionError(err);
+						return { ok: false, error: err };
+					}
+					if (!probe?.hasStaged) {
+						const err = t('app.commitNothingStaged');
+						setGitActionError(err);
+						return { ok: false, error: err };
+					}
+				}
+				const commit = (await shell.invoke('git:commit', message)) as
+					| { ok?: boolean; error?: string }
+					| undefined;
+				if (commit && commit.ok === false) {
+					const err = commit.error ?? 'git commit failed';
+					setGitActionError(err);
+					return { ok: false, error: err };
+				}
+				setCommitMsg('');
+
+				if (action === 'commit') {
+					await refreshGit();
+					return { ok: true };
+				}
+
+				const remote = (await shell.invoke('git:remoteInfo')) as
+					| {
+							ok?: boolean;
+							branch?: string;
+							hasUpstream?: boolean;
+							remoteUrl?: string;
+							defaultBranch?: string;
+							error?: string;
+					  }
+					| undefined;
+
+				const branch = remote?.branch ?? '';
+				let pushResult: { ok?: boolean; error?: string } | undefined;
+				if (remote?.ok && remote.hasUpstream) {
+					pushResult = (await shell.invoke('git:push')) as { ok?: boolean; error?: string } | undefined;
+				} else if (branch) {
+					pushResult = (await shell.invoke('git:pushSetUpstream', { branch })) as
+						| { ok?: boolean; error?: string }
+						| undefined;
+				} else {
+					pushResult = (await shell.invoke('git:push')) as { ok?: boolean; error?: string } | undefined;
+				}
+				if (pushResult && pushResult.ok === false) {
+					const err = pushResult.error ?? t('app.pushFailed');
+					setGitActionError(err);
+					await refreshGit();
+					return { ok: false, error: err };
+				}
+
+				if (action === 'commit-pr') {
+					const { buildCompareUrl } = await import('../utils/gitRemoteUrl');
+					const compareUrl = buildCompareUrl(
+						remote?.remoteUrl ?? '',
+						branch,
+						remote?.defaultBranch || ''
+					);
+					if (!compareUrl) {
+						const err = t('app.commitPrNoRemote');
+						setGitActionError(err);
+						await refreshGit();
+						return { ok: false, error: err };
+					}
+					const finalUrl = options.isDraft && /github\.com/i.test(compareUrl)
+						? `${compareUrl}${compareUrl.includes('?') ? '&' : '?'}draft=1`
+						: compareUrl;
+					const open = (await shell.invoke('shell:openExternalUrl', finalUrl)) as
+						| { ok?: boolean; error?: string }
+						| undefined;
+					if (open && open.ok === false) {
+						const err = open.error ?? 'Could not open PR link';
+						setGitActionError(err);
+						await refreshGit();
+						return { ok: false, error: err, prUrl: finalUrl };
+					}
+					await refreshGit();
+					return { ok: true, prUrl: finalUrl };
+				}
+
+				await refreshGit();
+				return { ok: true };
+			} catch (e) {
+				const err = String(e);
+				setGitActionError(err);
+				return { ok: false, error: err };
+			}
+		},
+		[shell, t, setGitActionError, setCommitMsg, refreshGit]
+	);
+
+	/**
+	 * 从 localStorage 恢复「已保留/已撤销全部」或逐文件忽略，绑定当前线程最后一条助手正文。
+	 * 降级为 useEffect（不涉及 DOM 测量）：主路径已由 onMessagesLoaded 在 startTransition
+	 * 内同批设置，此处仅作为 streaming 期间和 currentId 变化的兜底。
+	 * hash 相同时 restoreFileChangesState 内部短路，不触发额外 setState。
+	 */
+	useEffect(() => {
+		restoreFileChangesState(currentId, messages, messagesThreadId);
+	}, [currentId, messages, messagesThreadId, restoreFileChangesState]);
+
+	/**
+	 * Plan：切回线程或 loadMessages 完成后，若最后一条仍是带 QUESTIONS 的助手消息则恢复弹窗。
+	 * 降级为 useEffect（不涉及 DOM 测量/同步布局），消除 messages 变化引起的额外同步 render 轮次。
+	 */
+	useEffect(() => {
+		if (!currentId || messagesThreadId !== currentId) {
+			setPlanQuestion(null);
+			setPlanQuestionRequestId(null);
+			return;
+		}
+		/* Team 模式：澄清题由 IPC plan_question_request 驱动，勿按 Plan 逻辑清空 */
+		if (composerMode === 'team') {
+			if (resendFromUserIndex !== null) {
+				setPlanQuestion(null);
+				setPlanQuestionRequestId(null);
+			}
+			return;
+		}
+		if (composerMode !== 'plan') {
+			if (resendFromUserIndex !== null || !planQuestionRequestId) {
+				setPlanQuestion(null);
+				setPlanQuestionRequestId(null);
+			}
+			return;
+		}
+		if (resendFromUserIndex !== null) {
+			setPlanQuestion(null);
+			setPlanQuestionRequestId(null);
+			return;
+		}
+		if (awaitingReply) {
+			/* ask_plan_question 阻塞主进程时仍需保留弹窗与 requestId */
+			if (!planQuestionRequestId) {
+				setPlanQuestion(null);
+				setPlanQuestionRequestId(null);
+			}
+			return;
+		}
+		const pending = pendingPlanQuestionFromMessages(messages);
+		const lastAsst = [...messages].reverse().find((m) => m.role === 'assistant');
+		const hash = lastAsst ? hashAgentAssistantContent(lastAsst.content) : '';
+		const dismissedHash = planQuestionDismissedByThreadRef.current.get(currentId);
+		if (pending && dismissedHash === hash) {
+			setPlanQuestion(null);
+			setPlanQuestionRequestId(null);
+			return;
+		}
+		if (pending) {
+			setPlanQuestion(pending);
+			setPlanQuestionRequestId(null);
+		} else {
+			setPlanQuestion(null);
+			setPlanQuestionRequestId(null);
+		}
+	}, [
+		currentId,
+		messagesThreadId,
+		messages,
+		composerMode,
+		resendFromUserIndex,
+		awaitingReply,
+		planQuestionRequestId,
+		planQuestionDismissedByThreadRef,
+		setPlanQuestion,
+		setPlanQuestionRequestId,
+	]);
+
+	const {
+		messagesViewportRef,
+		messagesTrackRef,
+		pinMessagesToBottomRef,
+		showScrollToBottomButton,
+		onMessagesScroll,
+		scrollMessagesToBottom,
+		scheduleMessagesScrollToBottom,
+		syncMessagesScrollIndicators,
+	} = useMessagesScroll({
+		hasConversation,
+		currentId,
+		currentIdRef,
+		messages,
+		messagesThreadId,
+		messagesThreadIdRef,
+		awaitingReply,
+	});
+
+	/** 底部/内联输入框自适应高度（rAF 合帧测量） */
+	useEffect(() => {
+		if (composerRichAutoHeightRafRef.current !== null) {
+			cancelAnimationFrame(composerRichAutoHeightRafRef.current);
+			composerRichAutoHeightRafRef.current = null;
+		}
+		const applyFollowupHeight = (el: HTMLDivElement | null) => {
+			if (!el) {
+				return;
+			}
+			el.style.height = '0px';
+			const next = Math.min(140, Math.max(38, el.scrollHeight));
+			el.style.height = `${next}px`;
+		};
+		const applyInlineEditHeight = (el: HTMLDivElement | null) => {
+			if (!el) {
+				return;
+			}
+			el.style.height = '0px';
+			const next = Math.min(200, Math.max(72, el.scrollHeight));
+			el.style.height = `${next}px`;
+		};
+		const run = () => {
+			composerRichAutoHeightRafRef.current = null;
+			if (!hasConversation) {
+				const h = composerRichHeroRef.current;
+				if (h) {
+					h.style.height = '';
+				}
+			}
+			applyFollowupHeight(composerRichBottomRef.current);
+			applyInlineEditHeight(composerRichInlineRef.current);
+		};
+		composerRichAutoHeightRafRef.current = requestAnimationFrame(run);
+		return () => {
+			if (composerRichAutoHeightRafRef.current !== null) {
+				cancelAnimationFrame(composerRichAutoHeightRafRef.current);
+				composerRichAutoHeightRafRef.current = null;
+			}
+		};
+	}, [hasConversation, composerSegments, inlineResendSegments, resendFromUserIndex]);
+
+	/** 内联重发激活时聚焦内联输入框 */
+	useEffect(() => {
+		if (resendFromUserIndex === null) {
+			return;
+		}
+		const id = requestAnimationFrame(() => {
+			composerRichInlineRef.current?.focus();
+		});
+		return () => cancelAnimationFrame(id);
+	}, [resendFromUserIndex]);
+
+	/** 主输入框占位文案（按模式） */
+	const composerPlaceholder = useMemo(() => {
+		switch (composerMode) {
+			case 'ask':
+				return t('composer.placeholder.ask');
+			case 'plan':
+				return t('composer.placeholder.plan');
+			case 'team':
+				return t('composer.placeholder.team');
+			case 'debug':
+				return t('composer.placeholder.debug');
+			case 'agent':
+			default:
+				return t('composer.placeholder.agent');
+		}
+	}, [composerMode, t]);
+
+	/** 有会话时底部胶囊：Cursor 式短占位 */
+	const followUpComposerPlaceholder = useMemo(() => {
+		switch (composerMode) {
+			case 'ask':
+				return t('composer.followup.ask');
+			case 'plan':
+				return t('composer.followup.plan');
+			case 'team':
+				return t('composer.followup.team');
+			case 'debug':
+				return t('composer.followup.debug');
+			case 'agent':
+			default:
+				return t('composer.followup.default');
+		}
+	}, [composerMode, t]);
+
+	/** Plan 输入框 Shift+Tab 快捷新建 plan 会话 */
+	const onPlanNewIdea = useCallback(
+		(e: React.KeyboardEvent) => {
+			if (e.key === 'Tab' && e.shiftKey) {
+				e.preventDefault();
+				setComposerModePersist('plan');
+				void onNewThread();
+			}
+		},
+		[setComposerModePersist, onNewThread]
+	);
+
+	const { onSelectTeamTask, onTeamPlanApprove, onTeamPlanReject } = useTeamSessionActions({
+		shell,
+		currentId,
+		layoutMode,
+		setSelectedTask,
+		markTeamPlanProposalDecided,
+		setAgentRightSidebarView,
+		setAgentRightSidebarOpen,
+	});
+
+	const {
+		onSelectAgentSession,
+		onSendAgentInput,
+		onSubmitAgentUserInput,
+		onWaitAgent,
+		onResumeAgent,
+		onCloseAgent,
+		onOpenAgentTranscript,
+		onSubAgentToastClick,
+	} = useAgentSessionActions({
+		shell,
+		currentId,
+		currentIdRef,
+		t,
+		agentRightSidebarOpen,
+		agentRightSidebarView,
+		setSelectedAgent,
+		getAgentSession,
+		setAgentRightSidebarView,
+		setAgentRightSidebarOpen,
+		setCurrentId,
+		loadMessages,
+		onMessagesLoaded,
+		showTransientToast,
+	});
+
+	/** 窗口尺寸变化时钳制侧栏与终端高度 */
+	useEffect(() => {
+		const onResize = () => {
+			setRailWidths((prev) => {
+				const next = clampSidebarLayout(prev.left, prev.right);
+				return next.left === prev.left && next.right === prev.right ? prev : next;
+			});
+			setEditorTerminalHeightPx((h) => clampEditorTerminalHeight(h));
+		};
+		window.addEventListener('resize', onResize);
+		const unsubLayout = window.yunaShell?.subscribeLayout?.(onResize);
+		return () => {
+			window.removeEventListener('resize', onResize);
+			unsubLayout?.();
+		};
+	}, [setRailWidths, setEditorTerminalHeightPx]);
+
+	const {
+		beginResizeLeft,
+		beginResizeRight,
+		beginResizeEditorTerminal,
+		resetRailWidths,
+	} = useResizeRails({
+		shell,
+		sidebarLayoutStorageKey,
+		railWidths,
+		setRailWidths,
+		editorTerminalHeightPx,
+		setEditorTerminalHeightPx,
+		editorTerminalHeightLsKey,
+	});
+
+	/** 编辑器内历史/更多菜单外点关闭 */
+	useEffect(() => {
+		if (!editorThreadHistoryOpen && !editorChatMoreOpen) {
+			return;
+		}
+		const onDoc = (e: MouseEvent) => {
+			const node = e.target as Node;
+			if (editorHistoryMenuRef.current?.contains(node)) {
+				return;
+			}
+			if (editorMoreMenuRef.current?.contains(node)) {
+				return;
+			}
+			setEditorThreadHistoryOpen(false);
+			setEditorChatMoreOpen(false);
+		};
+		document.addEventListener('mousedown', onDoc);
+		return () => document.removeEventListener('mousedown', onDoc);
+	}, [editorThreadHistoryOpen, editorChatMoreOpen]);
+
+	/** 打开分支选择前先收起加号/模型菜单 */
+	const onBeforeToggleGitBranchPicker = useCallback(() => {
+		setPlusMenuOpen(false);
+		setModelPickerOpen(false);
+	}, []);
+
+	/** 上下文用量估算（上下文计量条数据） */
+	const composerContextMeter = useMemo(() => {
+		if (!hasSelectedModel || !defaultModel.trim()) {
+			return null;
+		}
+		const entry = modelEntries.find((e) => e.id === defaultModel);
+		const raw = entry?.contextWindowTokens;
+		const isDefaultMax = raw == null || !Number.isFinite(raw) || raw <= 0;
+		const maxTokens = isDefaultMax ? DEFAULT_CONTEXT_WINDOW_TOKENS_UI : Math.floor(raw);
+		const usedEstimate = computeComposerContextUsedEstimate({
+			messages,
+			composerSegments,
+		});
+		return { maxTokens, usedEstimate, isDefaultMax };
+	}, [
+		hasSelectedModel,
+		defaultModel,
+		modelEntries,
+		messages,
+		composerSegments,
+	]);
+
+	// 共享给 ChatComposer（send/abort/newThread/openFile 由 ComposerActionsContext 注入，避免对象整体因箭头函数重建）
+	const sharedComposerProps = useMemo(
+		() => ({
+			composerRichHeroRef,
+			composerRichBottomRef,
+			composerRichInlineRef,
+			plusAnchorHeroRef,
+			plusAnchorBottomRef,
+			plusAnchorInlineRef,
+			modelPillHeroRef,
+			modelPillBottomRef,
+			modelPillInlineRef,
+			composerMode,
+			hasConversation,
+			composerPlaceholder,
+			followUpComposerPlaceholder,
+			plusMenuOpen,
+			modelPickerOpen,
+			modelPillLabel,
+			awaitingReply,
+			resendFromUserIndex,
+			composerGitBranchAnchorRef,
+			onBeforeToggleGitBranchPicker,
+			composerContextMeter,
+			setPlusMenuAnchorSlot,
+			setModelPickerOpen,
+			setPlusMenuOpen,
+			setModelPickerAnchorSlot,
+			persistComposerAttachments,
+			syncComposerOverlays,
+			setResendFromUserIndex,
+			setInlineResendSegments,
+			skillInvokeKeyDown: skillInvoke.handleSkillKeyDown,
+			slashCommandKeyDown: slashCommand.handleSlashKeyDown,
+			atMentionKeyDown: atMention.handleAtKeyDown,
+		}),
+		[
+			composerRichHeroRef,
+			composerRichBottomRef,
+			composerRichInlineRef,
+			plusAnchorHeroRef,
+			plusAnchorBottomRef,
+			plusAnchorInlineRef,
+			modelPillHeroRef,
+			modelPillBottomRef,
+			modelPillInlineRef,
+			composerMode,
+			hasConversation,
+			composerPlaceholder,
+			followUpComposerPlaceholder,
+			plusMenuOpen,
+			modelPickerOpen,
+			modelPillLabel,
+			awaitingReply,
+			resendFromUserIndex,
+			composerGitBranchAnchorRef,
+			onBeforeToggleGitBranchPicker,
+			composerContextMeter,
+			setPlusMenuAnchorSlot,
+			setModelPickerOpen,
+			setPlusMenuOpen,
+			setModelPickerAnchorSlot,
+			persistComposerAttachments,
+			syncComposerOverlays,
+			setResendFromUserIndex,
+			setInlineResendSegments,
+			skillInvoke.handleSkillKeyDown,
+			slashCommand.handleSlashKeyDown,
+			atMention.handleAtKeyDown,
+		]
+	);
+
+	/** 内联编辑历史用户消息：v2 消息直接还原 parts；旧消息启发式解析 @ 引用（不拉全量路径列表） */
+	const onStartInlineResend = useCallback(
+		(userMessageIndex: number, content: string, parts?: UserMessagePart[]) => {
+			setPlanQuestion(null);
+			setPlanQuestionRequestId(null);
+			if (currentId) {
+				clearAgentSession(currentId);
+			}
+			if (agentRightSidebarView === 'agents') {
+				setAgentRightSidebarOpen(false);
+			}
+			setResendFromUserIndex(userMessageIndex);
+			if (parts && parts.length > 0) {
+				setInlineResendSegments(partsToSegments(parts));
+				return;
+			}
+			setInlineResendSegments(
+				userMessageToSegments(
+					content,
+					undefined,
+					(mergedAgentCustomization.commands ?? []).map((command) => command.slash)
+				)
+			);
+		},
+		[
+			agentRightSidebarView,
+			clearAgentSession,
+			currentId,
+			mergedAgentCustomization.commands,
+			setPlanQuestion,
+			setPlanQuestionRequestId,
+			setResendFromUserIndex,
+			setInlineResendSegments,
+		]
+	);
+
+	/** Plus 菜单锚点 ref（按槽位选择） */
+	const plusMenuAnchorRefForDropdown =
+		plusMenuAnchorSlot === 'hero'
+			? plusAnchorHeroRef
+			: plusMenuAnchorSlot === 'bottom'
+				? plusAnchorBottomRef
+				: plusAnchorInlineRef;
+	/** 模型菜单锚点 ref（按槽位选择） */
+	const modelPickerAnchorRefForDropdown =
+		modelPickerAnchorSlot === 'hero'
+			? modelPillHeroRef
+			: modelPickerAnchorSlot === 'bottom'
+				? modelPillBottomRef
+				: modelPillInlineRef;
+
+	/** 会话列表行渲染器 */
+	const renderThreadItem = useCallback(
+		(th: ThreadInfo, threadListWorkspace?: string | null) => (
+			<ThreadItem
+				key={th.id}
+				th={th}
+				threadListWorkspace={threadListWorkspace}
+				workspace={workspace}
+				currentId={currentId}
+				editingThreadId={editingThreadId}
+				editingThreadTitleDraft={editingThreadTitleDraft}
+				setEditingThreadTitleDraft={setEditingThreadTitleDraft}
+				threadTitleDraftRef={threadTitleDraftRef}
+				threadTitleInputRef={threadTitleInputRef}
+				commitThreadTitleEdit={commitThreadTitleEdit}
+				cancelThreadTitleEdit={cancelThreadTitleEdit}
+				beginThreadTitleEdit={beginThreadTitleEdit}
+				onSelectThread={onSelectThread}
+				confirmDeleteId={confirmDeleteId}
+				onDeleteThread={onDeleteThread}
+				t={t}
+			/>
+		),
+		[
+			currentId,
+			editingThreadId,
+			editingThreadTitleDraft,
+			t,
+			setEditingThreadTitleDraft,
+			threadTitleDraftRef,
+			threadTitleInputRef,
+			commitThreadTitleEdit,
+			cancelThreadTitleEdit,
+			beginThreadTitleEdit,
+			onSelectThread,
+			confirmDeleteId,
+			onDeleteThread,
+			workspace,
+		]
+	);
+
+	/** Agent 侧栏会话行渲染器（含未读/流式标记） */
+	const renderAgentSidebarThreadItem = useCallback(
+		(th: ThreadInfo, threadListWorkspace?: string | null) => (
+			<AgentSidebarThreadItem
+				key={th.id}
+				th={th}
+				threadListWorkspace={threadListWorkspace}
+				workspace={workspace}
+				currentId={currentId}
+				hasUnreadAgentReply={unreadAgentThreadIds.has(th.id)}
+				streamingThreadId={awaitingReply ? streamingThreadId : null}
+				awaitingReply={awaitingReply}
+				editingThreadId={editingThreadId}
+				editingThreadTitleDraft={editingThreadTitleDraft}
+				setEditingThreadTitleDraft={setEditingThreadTitleDraft}
+				threadTitleDraftRef={threadTitleDraftRef}
+				threadTitleInputRef={threadTitleInputRef}
+				commitThreadTitleEdit={commitThreadTitleEdit}
+				cancelThreadTitleEdit={cancelThreadTitleEdit}
+				beginThreadTitleEdit={beginThreadTitleEdit}
+				onSelectThread={async (id, root) => {
+					clearAgentThreadUnread(id);
+					await onSelectThread(id, root);
+				}}
+				confirmDeleteId={confirmDeleteId}
+				onDeleteThread={onDeleteThread}
+				t={t}
+			/>
+		),
+		[
+			currentId,
+			unreadAgentThreadIds,
+			awaitingReply,
+			streamingThreadId,
+			editingThreadId,
+			editingThreadTitleDraft,
+			t,
+			setEditingThreadTitleDraft,
+			threadTitleDraftRef,
+			threadTitleInputRef,
+			commitThreadTitleEdit,
+			cancelThreadTitleEdit,
+			beginThreadTitleEdit,
+			clearAgentThreadUnread,
+			onSelectThread,
+			confirmDeleteId,
+			onDeleteThread,
+			workspace,
+		]
+	);
+
+	const agentLeftSidebarProps = useAgentLeftSidebarProps({
+		t,
+		agentSidebarWorkspaces,
+		renderThreadItem: renderAgentSidebarThreadItem,
+		editingWorkspacePath,
+		editingWorkspaceNameDraft,
+		setEditingWorkspaceNameDraft,
+		workspaceNameDraftRef,
+		workspaceNameInputRef,
+		commitWorkspaceAliasEdit,
+		cancelWorkspaceAliasEdit,
+		handleWorkspacePrimaryAction,
+		workspaceMenuPath,
+		closeWorkspaceMenu,
+		openWorkspaceMenu,
+		onNewThread: composerInvokeNewThread,
+		onNewThreadForWorkspace,
+		setWorkspacePickerOpen,
+		openQuickOpen,
+		openSettingsPage,
+		openUniversalTerminal: () => {
+			void shell?.invoke('terminalWindow:open', { startPage: true });
+		},
+	});
+
+	/** 未打开工作区时：Agent / Editor 均显示同一套欢迎页（打开项目、最近项目等） */
+	const isEditorHomeMode = !workspace;
+	/** Plan 摘要卡（plan 模式且非流式中显示） */
+	const agentPlanSummaryCard = useMemo(
+		() =>
+			!awaitingReply && agentPlanEffectivePlan && composerMode === 'plan' ? (
+				<section className="ref-plan-brief-card" aria-label={t('plan.review.label')}>
+					<div className="ref-plan-brief-head">
+						<div className="ref-plan-brief-title-stack">
+							<span className="ref-plan-brief-kicker">{t('plan.review.label')}</span>
+							<strong className="ref-plan-brief-title">{agentPlanEffectivePlan.name}</strong>
+						</div>
+						<div className="ref-plan-brief-actions">
+							<button
+								type="button"
+								className="ref-plan-brief-review-btn"
+								onClick={() => openAgentRightSidebarView('plan')}
+							>
+								{t('plan.review.reviewButton')}
+							</button>
+							<button
+								type="button"
+								className="ref-agent-plan-build-btn ref-agent-plan-build-btn--summary"
+								disabled={
+									awaitingReply ||
+									!agentPlanEffectivePlan ||
+									!agentPlanBuildModelId.trim() ||
+									modelPickerItems.length === 0
+								}
+								onClick={() => onPlanBuild(agentPlanBuildModelId)}
+							>
+								{t('plan.review.build')}
+							</button>
+						</div>
+					</div>
+					<div className="ref-plan-brief-goal">
+						<span className="ref-plan-brief-item-label">{t('plan.review.goal')}</span>
+						<div className="ref-plan-brief-goal-markdown">
+							<ChatMarkdown
+								content={
+									agentPlanGoalMarkdown ||
+									agentPlanGoalSummary ||
+									agentPlanEffectivePlan.overview ||
+									t('plan.review.summaryEmpty')
+								}
+							/>
+						</div>
+					</div>
+				</section>
+			) : null,
+		[
+			awaitingReply,
+			agentPlanEffectivePlan,
+			composerMode,
+			t,
+			openAgentRightSidebarView,
+			agentPlanBuildModelId,
+			modelPickerItems,
+			onPlanBuild,
+			agentPlanGoalMarkdown,
+			agentPlanGoalSummary,
+		]
+	);
+
+	const agentChatPanelProps = useAgentChatPanelProps({
+		t,
+		hasConversation,
+		persistedMessages: messages,
+		messagesThreadId,
+		currentId,
+		messagesViewportRef,
+		messagesTrackRef,
+		inlineResendRootRef,
+		onMessagesScroll,
+		awaitingReply,
+		streamStartedAtRef,
+		firstTokenAtRef,
+		thoughtSecondsByThread,
+		lastTurnUsage,
+		composerMode,
+		workspace,
+		workspaceBasename,
+		knownSlashCommands: (mergedAgentCustomization.commands ?? []).map((command) => command.slash),
+		revertedFiles,
+		revertedChangeKeys,
+		resendFromUserIndex,
+		inlineResendSegments,
+		setInlineResendSegments,
+		composerSegments,
+		setComposerSegments,
+		canSendComposer,
+		canSendInlineResend,
+		sharedComposerProps,
+		onChatPanelDropFiles,
+		onStartInlineResend,
+		shell,
+		onExplorerOpenFile,
+		onAgentConversationOpenFile,
+		pendingAgentPatches,
+		agentReviewBusy,
+		onApplyAgentPatchOne,
+		onApplyAgentPatchesAll,
+		onDiscardAgentReview,
+		planQuestion: activePlanQuestion,
+		onPlanQuestionSubmit,
+		onPlanQuestionSkip,
+		userInputRequest: activeUserInputRequest,
+		onUserInputSubmit,
+		wizardPending,
+		setWizardPending,
+		executeSkillCreatorSend,
+		executeRuleWizardSend,
+		executeSubagentWizardSend,
+		mistakeLimitRequest,
+		respondMistakeLimit,
+		agentPlanEffectivePlan,
+		editorPlanReviewDismissed,
+		planFileRelPath,
+		planFilePath,
+		defaultModel,
+		modelPickerItems,
+		planReviewIsBuilt,
+		onPlanBuild,
+		onPlanReviewClose,
+		onPlanTodoToggle,
+		toolApprovalRequest,
+		respondToolApproval,
+		snapshotPaths: EMPTY_SNAPSHOT_PATHS,
+		revertableSnapshotPaths,
+		revertNotice,
+		onDismissRevertNotice: () => setRevertNotice(null),
+		dismissedFiles,
+		fileChangesDismissed,
+		onKeepAllEdits,
+		onRevertAllEdits,
+		onKeepFileEdit,
+		onRevertFileEdit,
+		showScrollToBottomButton,
+		scrollMessagesToBottom,
+		scheduleMessagesScrollToBottom,
+		agentPlanSummaryCard,
+		teamSession,
+		agentSession,
+		onSelectAgentSession,
+		onSelectTeamExpert: onSelectTeamTask,
+		onTeamPlanApprove,
+		onTeamPlanReject,
+	});
+
+
+	const agentRightSidebarProps = useAgentRightSidebarProps({
+		open: agentRightSidebarOpen,
+		view: agentRightSidebarView,
+		hasAgentPlanSidebarContent,
+		setAgentRightSidebarOpen,
+		openAgentRightSidebarView,
+		onOpenBrowserSettings: openBrowserSettingsPage,
+		onExplorerOpenFile,
+		planPreviewTitle: agentPlanPreviewTitle ?? '',
+		planPreviewMarkdown: agentPlanPreviewMarkdown,
+		planDocumentMarkdown: agentPlanDocumentMarkdown,
+		planFileRelPath,
+		planFilePath,
+		agentPlanBuildModelId,
+		setAgentPlanBuildModelId,
+		awaitingReply,
+		agentPlanEffectivePlan,
+		onPlanBuild,
+		planReviewIsBuilt,
+		agentPlanTodoDoneCount,
+		agentPlanTodos,
+		onPlanAddTodo,
+		planTodoDraftOpen,
+		planTodoDraftInputRef,
+		planTodoDraftText,
+		setPlanTodoDraftText,
+		onPlanAddTodoSubmit,
+		onPlanAddTodoCancel,
+		onPlanTodoToggle,
+		agentFilePreview,
+		openFileInTab: openAgentFilePreviewInWorkspaceLauncher,
+		onAcceptAgentFilePreviewHunk,
+		onRevertAgentFilePreviewHunk,
+		agentFilePreviewBusyPatch,
+		commitMsg,
+		setCommitMsg,
+		onCommit,
+		teamSession,
+		onSelectTeamExpert: onSelectTeamTask,
+		workspaceRoot: workspace,
+		onOpenTeamAgentFile: onAgentConversationOpenFile,
+		revertedPaths: revertedFiles,
+		revertedChangeKeys,
+		agentSession,
+		currentThreadId: currentId,
+		onSelectAgentSession,
+		onSendAgentInput,
+		onSubmitAgentUserInput,
+		onWaitAgent,
+		onResumeAgent,
+		onCloseAgent,
+		onOpenAgentTranscript,
+	});
+
+	const editorMainPanelProps = useEditorMainPanelProps({
+		t,
+		openTabs,
+		activeTabId,
+		onCloseTab,
+		showEditorPlanDocumentInCenter,
+		showEditorTeamWorkflowInCenter,
+		planFileRelPath,
+		planFilePath,
+		editorPlanBuildModelId,
+		setEditorPlanBuildModelId,
+		modelPickerItems,
+		planReviewIsBuilt,
+		awaitingReply,
+		editorCenterPlanCanBuild,
+		onPlanBuild,
+		editorCenterPlanMarkdown,
+		filePath: filePath.trim(),
+		markdownPaneMode,
+		setMarkdownPaneMode,
+		showPlanFileEditorChrome,
+		editorPlanFileIsBuilt,
+		onExecutePlanFromEditor,
+		markdownPreviewContent,
+		activeEditorInlineDiff,
+		monacoChromeTheme,
+		monacoOriginalDocumentPath,
+		monacoDocumentPath,
+		editorValue,
+		onMonacoMount,
+		onMonacoDiffMount,
+		editorSettings,
+		editorTerminalVisible,
+		beginResizeEditorTerminal,
+		editorTerminalHeightPx,
+		editorTerminalSessions,
+		activeEditorTerminalId,
+		setActiveEditorTerminalId,
+		closeEditorTerminalSession,
+		closeEditorTerminalPanel,
+		onEditorTerminalSessionExit,
+		setWorkspacePickerOpen,
+		onLoadFile,
+		onSaveFile,
+		appendEditorTerminal,
+		setEditorValue,
+		setOpenTabs,
+		onSelectTab,
+		teamSession,
+		selectedTeamTaskId: teamSession?.selectedTaskId ?? null,
+		onSelectTeamTask,
+		workspaceRoot: workspace,
+		onOpenTeamAgentFile: onAgentConversationOpenFile,
+		revertedPaths: revertedFiles,
+		revertedChangeKeys,
+	});
+
+	const editorLeftSidebarProps = useMemo(
+		() => ({
+			shell,
+			workspace,
+			workspaceBasename,
+			ipcOk,
+			editorLeftSidebarView,
+			setEditorLeftSidebarView,
+			editorExplorerCollapsed,
+			toggleEditorExplorerCollapsed,
+			editorSidebarWorkspaceLabel,
+			editorSidebarSelectedRel,
+			editorExplorerScrollRef,
+			workspaceExplorerActions,
+			editorSidebarSearchQuery,
+			setEditorSidebarSearchQuery,
+			normalizedEditorSidebarSearchQuery,
+			editorSidebarSearchResults,
+			editorSidebarSearchInputRef,
+			fileMenuNewFile,
+			revealWorkspaceInOs,
+			onExplorerOpenFile,
+			setWorkspacePickerOpen,
+			openSettingsPage,
+		}),
+		[
+			shell,
+			workspace,
+			workspaceBasename,
+			ipcOk,
+			editorLeftSidebarView,
+			setEditorLeftSidebarView,
+			editorExplorerCollapsed,
+			toggleEditorExplorerCollapsed,
+			editorSidebarWorkspaceLabel,
+			editorSidebarSelectedRel,
+			editorExplorerScrollRef,
+			workspaceExplorerActions,
+			editorSidebarSearchQuery,
+			setEditorSidebarSearchQuery,
+			normalizedEditorSidebarSearchQuery,
+			editorSidebarSearchResults,
+			editorSidebarSearchInputRef,
+			fileMenuNewFile,
+			revealWorkspaceInOs,
+			onExplorerOpenFile,
+			setWorkspacePickerOpen,
+			openSettingsPage,
+		]
+	);
+
+	/** 中心主区（agent 会话列 or 编辑器面板） */
+	const shellWorkspaceCenterMain = useMemo(() => {
+		if (layoutMode === 'agent') {
+			return (
+				<AgentAgentCenterColumn
+					t={t}
+					hasConversation={hasConversation}
+					workspace={workspace}
+					workspaceBasename={workspaceBasename}
+					currentThreadTitle={currentThreadTitle}
+					onPlanNewIdea={onPlanNewIdea}
+					hasAgentPlanSidebarContent={hasAgentPlanSidebarContent}
+					agentRightSidebarOpen={agentRightSidebarOpen}
+					agentRightSidebarView={agentRightSidebarView}
+					toggleAgentRightSidebarView={toggleAgentRightSidebarView}
+					onOpenWorkspaceFolder={revealWorkspaceInOs}
+					onOpenBrowserWindow={() => {
+						void shell?.invoke('browser:openWindow').catch(() => {
+							/* ignore */
+						});
+					}}
+					onLaunchWorkspaceWithTool={(tool) => {
+						void launchWorkspaceWithTool(tool);
+					}}
+					chatPanelProps={agentChatPanelProps}
+				/>
+			);
+		}
+		return (
+			<Suspense
+				fallback={
+					<main
+						className="ref-center ref-center--editor-workspace ref-center--editor-shell"
+						aria-label={t('app.editorWorkspaceMainAria')}
+						aria-busy="true"
+					>
+						<div className="ref-editor-center-split" />
+					</main>
+				}
+			>
+				<DevProfiler id="EditorMainPanel">
+					<EditorMainPanel {...editorMainPanelProps} />
+				</DevProfiler>
+			</Suspense>
+		);
+	}, [
+		layoutMode,
+		t,
+		hasConversation,
+		currentThreadTitle,
+		workspace,
+		workspaceBasename,
+		onPlanNewIdea,
+		revealWorkspaceInOs,
+		hasAgentPlanSidebarContent,
+		agentRightSidebarOpen,
+		agentRightSidebarView,
+		toggleAgentRightSidebarView,
+		shell,
+		launchWorkspaceWithTool,
+		agentChatPanelProps,
+		editorMainPanelProps,
+	]);
+
+	/** 左栏组 props（agent 左侧栏 or 编辑器侧栏） */
+	const shellLeftRailGroupProps = useMemo(
+		(): ShellLeftRailGroupProps => ({
+			layoutMode,
+			leftSidebarOpen,
+			t,
+			beginResizeLeft,
+			resetRailWidths,
+			agentLeftSidebarProps,
+			editorLeftSidebarProps,
+		}),
+		[
+			layoutMode,
+			leftSidebarOpen,
+			t,
+			beginResizeLeft,
+			resetRailWidths,
+			agentLeftSidebarProps,
+			editorLeftSidebarProps,
+		]
+	);
+
+	/** 中右组 props（中心主区 + 右侧栏 + 历史抽屉） */
+	const shellCenterRightGroupProps = useMemo(
+		(): ShellCenterRightGroupProps => ({
+			layoutMode,
+			agentRightSidebarOpen,
+			t,
+			centerMain: shellWorkspaceCenterMain,
+			hasConversation,
+			onPlanNewIdea,
+			agentChatPanelProps,
+			agentRightSidebarProps,
+			beginResizeRight,
+			resetRailWidths,
+			threadsChrono,
+			currentId,
+			onSelectThread,
+			confirmDeleteId,
+			onDeleteThread,
+			editorThreadHistoryOpen,
+			setEditorThreadHistoryOpen,
+			editorChatMoreOpen,
+			setEditorChatMoreOpen,
+			editorHistoryMenuRef,
+			editorMoreMenuRef,
+			threadSearch,
+			setThreadSearch,
+			todayThreads,
+			archivedThreads,
+			renderThreadItem,
+			setComposerModePersist,
+			onNewThread,
+			setWorkspaceToolsOpen,
+			handleCloseEditorChatMore,
+			handleOpenSettingsGeneral,
+		}),
+		[
+			layoutMode,
+			agentRightSidebarOpen,
+			t,
+			shellWorkspaceCenterMain,
+			hasConversation,
+			onPlanNewIdea,
+			agentChatPanelProps,
+			agentRightSidebarProps,
+			beginResizeRight,
+			resetRailWidths,
+			threadsChrono,
+			currentId,
+			onSelectThread,
+			confirmDeleteId,
+			onDeleteThread,
+			editorThreadHistoryOpen,
+			setEditorThreadHistoryOpen,
+			editorChatMoreOpen,
+			setEditorChatMoreOpen,
+			editorHistoryMenuRef,
+			editorMoreMenuRef,
+			threadSearch,
+			setThreadSearch,
+			todayThreads,
+			archivedThreads,
+			renderThreadItem,
+			setComposerModePersist,
+			onNewThread,
+			setWorkspaceToolsOpen,
+			handleCloseEditorChatMore,
+			handleOpenSettingsGeneral,
+		]
+	);
+
+	/** Composer 动作集合（发送/中止/新建/打开文件） */
+	const composerActions = useMemo(
+		() => ({
+			onSend: composerInvokeSend,
+			onAbort,
+			onNewThread: composerInvokeNewThread,
+			onExplorerOpenFile: composerExplorerOpenRel,
+		}),
+		[composerInvokeSend, onAbort, composerInvokeNewThread, composerExplorerOpenRel]
+	);
+
+	// 开发环境下追踪切换后的渲染情况
+	const appRenderCountRef = useRef(0);
+	const lastThreadIdRef = useRef<string | null>(null);
+	const threadSwitchTimeRef = useRef<number>(0);
+	const appRenderStartRef = useRef<number>(0);
+	if (import.meta.env.DEV && currentId !== lastThreadIdRef.current) {
+		appRenderCountRef.current = 0;
+		lastThreadIdRef.current = currentId;
+		threadSwitchTimeRef.current = Date.now();
+		debugLog(`[perf] ===== Thread changed to ${currentId}, starting render counter =====`);
+	}
+	if (import.meta.env.DEV) {
+		appRenderStartRef.current = performance.now();
+		appRenderCountRef.current += 1;
+		const elapsed = Date.now() - threadSwitchTimeRef.current;
+		if (appRenderCountRef.current <= 5 || appRenderCountRef.current % 10 === 0) {
+			debugLog(
+				`[perf] App render #${appRenderCountRef.current} at +${elapsed}ms for currentId=${currentId ?? 'null'} msgsThread=${messagesThreadId ?? 'null'}`
+			);
+		}
+	}
+
+	// 渲染完成后记录耗时并追踪触发源（必须无条件调用 hook，仅在 DEV 内记录）
+	useEffect(() => {
+		if (!import.meta.env.DEV) {
+			return;
+		}
+		const renderTime = performance.now() - appRenderStartRef.current;
+		if (renderTime > 10) {
+			const triggers = [];
+			if (messagesThreadId) triggers.push(`thread=${messagesThreadId}`);
+			if (messages.length > 0) triggers.push(`msgs=${messages.length}`);
+			if (awaitingReply) triggers.push('awaiting');
+			debugLog(
+				`[perf] App render completed in ${renderTime.toFixed(1)}ms, count=${appRenderCountRef.current}, triggers: ${triggers.join(', ') || 'none'}`
+			);
+		}
+	});
+
+	/** 设置页 props 集合 */
+	const shellSettingsPageProps = useMemo(
+		(): SettingsPageProps => ({
+			initialNav: settingsInitialNav,
+			onClose: () => void closeSettingsPage(),
+			defaultModel,
+			modelProviders,
+			modelEntries,
+			providerIdentity,
+			onChangeModelProviders,
+			onChangeModelEntries,
+			onChangeProviderIdentity: setProviderIdentity,
+			onPickDefaultModel: (id) => void onPickDefaultModel(id),
+			agentCustomization: mergedAgentCustomization,
+			onChangeAgentCustomization: onChangeMergedAgentCustomization,
+			teamSettings,
+			onChangeTeamSettings: setTeamSettings,
+			botIntegrations,
+			onChangeBotIntegrations,
+			editorSettings,
+			onChangeEditorSettings: setEditorSettings,
+			onPersistLanguage: (loc) => void onPersistLanguage(loc),
+			mcpServers,
+			onChangeMcpServers: setMcpServers,
+			mcpStatuses,
+			onRefreshMcpStatuses: onRefreshMcpStatuses,
+			onStartMcpServer,
+			onStopMcpServer,
+			onRestartMcpServer,
+			shell: shell ?? null,
+			workspaceOpen: !!workspace,
+			onOpenSkillCreator: startSkillCreatorFlow,
+			onOpenWorkspaceSkillFile: handleOpenWorkspaceSkillFile,
+			onDeleteWorkspaceSkillDisk: handleDeleteWorkspaceSkillDisk,
+			onRefreshDiskSkills: refreshWorkspaceDiskSkills,
+			colorMode,
+			onChangeColorMode: (m, origin) => void onChangeColorMode(m, origin),
+			effectiveColorScheme: effectiveScheme,
+			appearanceSettings,
+			onChangeAppearanceSettings: setAppearanceSettings,
+			showTransientToast,
+		}),
+		[
+			settingsInitialNav,
+			closeSettingsPage,
+			defaultModel,
+			modelProviders,
+			modelEntries,
+			providerIdentity,
+			onChangeModelProviders,
+			onChangeModelEntries,
+			setProviderIdentity,
+			onPickDefaultModel,
+			mergedAgentCustomization,
+			onChangeMergedAgentCustomization,
+			teamSettings,
+			setTeamSettings,
+			botIntegrations,
+			editorSettings,
+			setEditorSettings,
+			onPersistLanguage,
+			mcpServers,
+			setMcpServers,
+			mcpStatuses,
+			onRefreshMcpStatuses,
+			onStartMcpServer,
+			onStopMcpServer,
+			onRestartMcpServer,
+			shell,
+			workspace,
+			startSkillCreatorFlow,
+			handleOpenWorkspaceSkillFile,
+			handleDeleteWorkspaceSkillDisk,
+			onChangeBotIntegrations,
+			refreshWorkspaceDiskSkills,
+			colorMode,
+			onChangeColorMode,
+			effectiveScheme,
+			appearanceSettings,
+			setAppearanceSettings,
+			showTransientToast,
+		]
+	);
+
+	/** Plus 菜单 MCP 服务器列表（带运行状态） */
+	const composerPlusMcpServers = useMemo(() => {
+		const statusById = new Map(mcpStatuses.map((status) => [status.id, status]));
+		return mcpServers.map((server) => {
+			const status = statusById.get(server.id);
+			return {
+				id: server.id,
+				name: server.name,
+				enabled: server.enabled,
+				transport: server.transport,
+				status: status?.status ?? (server.enabled ? 'not_started' : 'disabled'),
+				error: status?.error,
+				toolsCount: status?.tools.length ?? 0,
+			};
+		});
+	}, [mcpServers, mcpStatuses]);
+
+	return (
+		<AppProvider shell={shell} workspace={workspace} t={t}>
+		<ComposerActionsProvider value={composerActions}>
+		<div className={`ref-shell ${layoutMode === 'agent' ? 'ref-shell--agent-layout' : ''}`}>
+			<MessagesScrollSync
+				hasConversation={hasConversation}
+				pinMessagesToBottomRef={pinMessagesToBottomRef}
+				scheduleMessagesScrollToBottom={scheduleMessagesScrollToBottom}
+				syncMessagesScrollIndicators={syncMessagesScrollIndicators}
+			/>
+			<AppShellMenubar
+				layoutMode={layoutMode}
+				hasAgentLayout={layoutWindowAvailability.agent}
+				hasEditorLayout={layoutWindowAvailability.editor}
+				t={t}
+				shell={shell}
+				workspace={workspace}
+				folderRecents={folderRecents}
+				activeTabId={activeTabId}
+				windowMaximized={windowMaximized}
+				fileMenuRef={fileMenuRef}
+				editMenuRef={editMenuRef}
+				viewMenuRef={viewMenuRef}
+				windowMenuRef={windowMenuRef}
+				terminalMenuRef={terminalMenuRef}
+				helpMenuRef={helpMenuRef}
+				fileMenuOpen={fileMenuOpen}
+				editMenuOpen={editMenuOpen}
+				viewMenuOpen={viewMenuOpen}
+				windowMenuOpen={windowMenuOpen}
+				terminalMenuOpen={terminalMenuOpen}
+				helpMenuOpen={helpMenuOpen}
+				handleToggleFileMenu={handleToggleFileMenu}
+				handleToggleEditMenu={handleToggleEditMenu}
+				setMenubarMenu={setMenubarMenu}
+				toggleMenubarMenu={toggleMenubarMenu}
+				fileMenuNewFile={fileMenuNewFile}
+				fileMenuNewWindow={fileMenuNewWindow}
+				fileMenuNewEditorWindow={fileMenuNewEditorWindow}
+				fileMenuOpenFile={fileMenuOpenFile}
+				fileMenuOpenFolder={fileMenuOpenFolder}
+				openWorkspaceByPath={openWorkspaceByPath}
+				onSaveFile={onSaveFile}
+				fileMenuSaveAs={fileMenuSaveAs}
+				fileMenuRevertFile={fileMenuRevertFile}
+				fileMenuCloseEditor={fileMenuCloseEditor}
+				closeWorkspaceFolder={closeWorkspaceFolder}
+				fileMenuQuit={fileMenuQuit}
+				canEditUndoRedo={canEditUndoRedo}
+				canEditCut={canEditCut}
+				canEditCopy={canEditCopy}
+				canEditPaste={canEditPaste}
+				canEditSelectAll={canEditSelectAll}
+				executeEditAction={executeEditAction}
+				toggleSidebarVisibility={toggleSidebarVisibility}
+				canToggleTerminal={canToggleTerminal}
+				toggleTerminalVisibility={toggleTerminalVisibility}
+				canToggleDiffPanel={canToggleDiffPanel}
+				toggleDiffPanelVisibility={toggleDiffPanelVisibility}
+				openQuickOpen={openQuickOpen}
+				canGoPrevThread={canGoPrevThread}
+				goToPreviousThread={goToPreviousThread}
+				canGoNextThread={canGoNextThread}
+				goToNextThread={goToNextThread}
+				canGoBackThread={canGoBackThread}
+				goThreadBack={goThreadBack}
+				canGoForwardThread={canGoForwardThread}
+				goThreadForward={goThreadForward}
+				zoomInUi={zoomInUi}
+				zoomOutUi={zoomOutUi}
+				resetUiZoom={resetUiZoom}
+				toggleFullscreen={toggleFullscreen}
+				windowMenuMinimize={windowMenuMinimize}
+				windowMenuToggleMaximize={windowMenuToggleMaximize}
+				windowMenuCloseWindow={windowMenuCloseWindow}
+				spawnEditorTerminal={spawnEditorTerminal}
+				onReturnToAgentLayout={() => void handleOpenAgentLayoutWindow()}
+				onEnterEditorLayout={() => void handleOpenEditorLayoutWindow()}
+				handleOpenSettingsGeneral={handleOpenSettingsGeneral}
+				handleOpenAutoUpdate={handleOpenAutoUpdate}
+			/>
+
+			{isEditorHomeMode ? (
+				<AppWorkspaceWelcome
+					t={t}
+					homeRecents={homeRecents}
+					onOpenWorkspacePicker={() => setWorkspacePickerOpen(true)}
+					onOpenWorkspacePath={(p) => void openWorkspaceByPath(p)}
+				/>
+			) : (
+				<ShellWorkspaceGrid
+					layoutMode={layoutMode}
+					leftSidebarOpen={leftSidebarOpen}
+					agentRightSidebarOpen={agentRightSidebarOpen}
+					railWidths={railWidths}
+					leftRail={shellLeftRailGroupProps}
+					centerRight={shellCenterRightGroupProps}
+				/>
+			)}
+
+			{/* 关闭未保存标签确认弹窗：内联渲染在当前窗口容器内，避免跨窗口遮挡 */}
+			<CloseDirtyConfirmDialog
+				open={closeDirtyConfirmOpen}
+				fileName={closeDirtyFileName}
+				t={t}
+				onSaveAndClose={saveAndCloseDirty}
+				onDiscard={discardAndCloseDirty}
+				onCancel={cancelCloseDirty}
+			/>
+
+			<AppShellOverlays
+				t={t}
+				shell={shell}
+				workspace={workspace}
+				homePath={homePath}
+				workspaceFileList={workspaceFileListRef.current}
+				homeRecents={homeRecents}
+				filePath={filePath}
+				searchWorkspaceSymbolsFn={searchWorkspaceSymbolsFn}
+				applyWorkspacePath={applyWorkspacePath}
+				openWorkspaceByPath={openWorkspaceByPath}
+				workspaceMenuRef={workspaceMenuRef}
+				activeWorkspaceMenuItem={activeWorkspaceMenuItem}
+				workspaceMenuPosition={workspaceMenuPosition}
+				revealWorkspaceInOs={revealWorkspaceInOs}
+				beginWorkspaceAliasEdit={beginWorkspaceAliasEdit}
+				removeWorkspaceFromSidebar={removeWorkspaceFromSidebar}
+				workspaceToolsOpen={workspaceToolsOpen}
+				handleCloseWorkspaceTools={handleCloseWorkspaceTools}
+				workspacePickerOpen={workspacePickerOpen}
+				handleCloseWorkspacePicker={handleCloseWorkspacePicker}
+				setWorkspacePickerOpen={setWorkspacePickerOpen}
+				quickOpenOpen={quickOpenOpen}
+				handleCloseQuickOpen={handleCloseQuickOpen}
+				quickOpenRecentFiles={quickOpenRecentFiles}
+				quickOpenSeed={quickOpenSeed}
+				onExplorerOpenFile={onExplorerOpenFile}
+				handleOpenSettingsGeneral={handleOpenSettingsGeneral}
+				focusSearchSidebarFromQuickOpen={focusSearchSidebarFromQuickOpen}
+				goToLineInEditor={goToLineInEditor}
+				settingsPageOpen={settingsPageOpen}
+				settingsOpenPending={settingsOpenPending}
+				closeSettingsPage={closeSettingsPage}
+				settingsPageProps={shellSettingsPageProps}
+				layoutSwitchPending={layoutSwitchPending}
+				layoutSwitchTarget={layoutSwitchTarget}
+				plusMenuOpen={plusMenuOpen}
+				handleClosePlusMenu={handleClosePlusMenu}
+				plusMenuAnchorRefForDropdown={plusMenuAnchorRefForDropdown}
+				composerMode={composerMode}
+				setComposerModePersist={setComposerModePersist}
+				onComposerPickImages={pickComposerImagesFromDialog}
+				composerPlusSkills={composerPlusSkills}
+				onComposerInsertSkill={insertComposerSkillInvocation}
+				handleOpenSettingsRules={handleOpenSettingsRules}
+				composerPlusMcpServers={composerPlusMcpServers}
+				onComposerToggleMcpServer={toggleComposerMcpServerEnabled}
+				handleOpenSettingsTools={handleOpenSettingsTools}
+				composerGitBranchAnchorRef={composerGitBranchAnchorRef}
+				showTransientToast={showTransientToast}
+				modelPickerOpen={modelPickerOpen}
+				handleCloseModelPicker={handleCloseModelPicker}
+				modelPickerAnchorRefForDropdown={modelPickerAnchorRefForDropdown}
+				modelPickerItems={modelPickerItems}
+				defaultModel={defaultModel}
+				onPickDefaultModel={onPickDefaultModel}
+				handleOpenSettingsModels={handleOpenSettingsModels}
+				thinkingByModelId={thinkingByModelId}
+				setThinkingByModelId={setThinkingByModelId}
+				atMenuOpen={atMention.atMenuOpen}
+				atMenuItems={atMention.atMenuItems}
+				atMenuFileSearchLoading={atMention.atMenuFileSearchLoading}
+				atMenuHighlight={atMention.atMenuHighlight}
+				atCaretRect={atMention.atCaretRect}
+				setAtMenuHighlight={atMention.setAtMenuHighlight}
+				applyAtSelection={atMention.applyAtSelection}
+				closeAtMenu={atMention.closeAtMenu}
+				skillMenuOpen={skillInvoke.skillMenuOpen}
+				skillQuery={skillInvoke.skillQuery}
+				skillMenuItems={skillInvoke.skillMenuItems}
+				skillMenuHighlight={skillInvoke.skillMenuHighlight}
+				skillCaretRect={skillInvoke.skillCaretRect}
+				setSkillMenuHighlight={skillInvoke.setSkillMenuHighlight}
+				applySkillSelection={skillInvoke.applySkillSelection}
+				closeSkillMenu={skillInvoke.closeSkillMenu}
+				slashMenuOpen={slashCommand.slashMenuOpen}
+				slashQuery={slashCommand.slashQuery}
+				slashMenuItems={slashCommand.slashMenuItems}
+				slashMenuHighlight={slashCommand.slashMenuHighlight}
+				slashCaretRect={slashCommand.slashCaretRect}
+				setSlashMenuHighlight={slashCommand.setSlashMenuHighlight}
+				applySlashSelection={slashCommand.applySlashSelection}
+				closeSlashMenu={slashCommand.closeSlashMenu}
+				saveToastVisible={saveToastVisible}
+				saveToastKey={saveToastKey}
+				subAgentBgToast={subAgentBgToast}
+				composerAttachErr={composerAttachErr}
+				onSubAgentToastClick={onSubAgentToastClick}
+			/>
+
+			{updateStatus?.state === 'downloaded' ? (
+				<UpdateReadyToast
+					updateStatus={updateStatus}
+					onInstallUpdate={onInstallUpdate}
+					onOpenUpdateFolder={onOpenUpdateFolder}
+					t={t}
+				/>
+			) : null}
+		</div>
+		</ComposerActionsProvider>
+		</AppProvider>
+	);
+}

@@ -1,0 +1,810 @@
+import { useCallback, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { tabIdFromPath, type EditorTab } from '../components/editor/EditorTabBar';
+import { initialMarkdownViewForTab } from '../utils/editorMarkdownView';
+import { deriveOriginalContentFromUnifiedDiff } from '../utils/editorInlineDiff';
+import { normalizeWorkspaceRelPath, workspaceRelPathsEqual } from '../utils/agentFileChangesFromGit';
+import { voidShellDebugLog } from '../utils/tabCloseDebug';
+import type { TFunction } from '../i18n';
+import {
+	type EditorInlineDiffState,
+	type EditorPtySession,
+} from '../hooks/useEditorTabs';
+import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
+
+export type AgentConversationFileOpenOptions = {
+	diff?: string | null;
+	allowReviewActions?: boolean;
+};
+
+/** 关闭 dirty 标签确认弹窗状态（pendingCloseTabId 定位目标，closeDirtyConfirmOpen 控制显隐） */
+export type CloseDirtyConfirmState = {
+	/** 待确认关闭的 tab id */
+	pendingCloseTabId: string | null;
+	/** 确认弹窗是否可见 */
+	closeDirtyConfirmOpen: boolean;
+	/** 目标文件展示名（弹窗文案用） */
+	closeDirtyFileName: string;
+	/** 确认后是否先保存再关闭 */
+	closeDirtySaveFirst: boolean;
+};
+
+type DiffPreview = { diff: string; isBinary: boolean; additions: number; deletions: number };
+
+export type UseFileOperationsParams = {
+	shell: NonNullable<Window['yunaShell']> | undefined;
+	t: TFunction;
+	workspace: string | null;
+	layoutMode: ShellLayoutMode;
+	setLayoutMode: (mode: ShellLayoutMode) => void;
+	currentId: string | null;
+	gitChangedPaths: string[];
+	gitStatusOk: boolean;
+	refreshGit: () => void | Promise<unknown>;
+	refreshThreads: () => void | Promise<unknown>;
+	clearWorkspaceConversationState: () => void;
+	setWorkspace: Dispatch<SetStateAction<string | null>>;
+	setWorkspacePickerOpen: (open: boolean) => void;
+	applyWorkspacePath: (path: string) => Promise<void>;
+
+	openTabs: EditorTab[];
+	setOpenTabs: Dispatch<SetStateAction<EditorTab[]>>;
+	activeTabId: string | null;
+	setActiveTabId: (id: string | null) => void;
+	filePath: string;
+	setFilePath: (path: string) => void;
+	editorValue: string;
+	setEditorValue: Dispatch<SetStateAction<string>>;
+	setEditorInlineDiffByPath: Dispatch<SetStateAction<Record<string, EditorInlineDiffState>>>;
+	setSaveToastKey: Dispatch<SetStateAction<number>>;
+	setSaveToastVisible: (visible: boolean) => void;
+	editorLoadRequestRef: MutableRefObject<number>;
+	pendingEditorHighlightRangeRef: MutableRefObject<{ start: number; end: number } | null>;
+	editorTerminalCreateLockRef: MutableRefObject<boolean>;
+	setEditorTerminalSessions: Dispatch<SetStateAction<EditorPtySession[]>>;
+	setActiveEditorTerminalId: (id: string | null) => void;
+	setEditorTerminalVisible: (visible: boolean) => void;
+	/** 与桌面「终端」菜单联动：新建终端时关闭下拉 */
+	setTerminalMenuOpen: (open: boolean) => void;
+};
+
+export function useFileOperations(p: UseFileOperationsParams) {
+	const {
+		shell,
+		t,
+		workspace,
+		layoutMode,
+		setLayoutMode,
+		currentId,
+		gitChangedPaths,
+		gitStatusOk,
+		refreshGit,
+		refreshThreads,
+		clearWorkspaceConversationState,
+		setWorkspace,
+		setWorkspacePickerOpen,
+		applyWorkspacePath,
+		openTabs,
+		setOpenTabs,
+		activeTabId,
+		setActiveTabId,
+		filePath,
+		setFilePath,
+		editorValue,
+		setEditorValue,
+		setEditorInlineDiffByPath,
+		setSaveToastKey,
+		setSaveToastVisible,
+		editorLoadRequestRef,
+		pendingEditorHighlightRangeRef,
+		editorTerminalCreateLockRef,
+		setEditorTerminalSessions,
+		setActiveEditorTerminalId,
+		setEditorTerminalVisible,
+		setTerminalMenuOpen,
+	} = p;
+
+	const setEditorInlineDiffState = useCallback(
+		(relPath: string, state: EditorInlineDiffState | null) => {
+			const normalizedRel = normalizeWorkspaceRelPath(relPath);
+			setEditorInlineDiffByPath((prev) => {
+				if (!state) {
+					if (!(normalizedRel in prev)) {
+						return prev;
+					}
+					const next = { ...prev };
+					delete next[normalizedRel];
+					return next;
+				}
+				return {
+					...prev,
+					[normalizedRel]: {
+						...state,
+						filePath: normalizedRel,
+					},
+				};
+			});
+		},
+		[setEditorInlineDiffByPath]
+	);
+
+	/** 关闭确认弹窗状态：无 pending 即隐藏 */
+	const [closeDirtyConfirm, setCloseDirtyConfirm] = useState<{
+		pendingCloseTabId: string | null;
+		closeDirtyFileName: string;
+	}>({ pendingCloseTabId: null, closeDirtyFileName: '' });
+	/** 确认保存中标志：保存并关闭的异步落盘期间禁止重复触发 */
+	const closeDirtySavingRef = useRef(false);
+	/** 执行真正关闭的回调（由 onCloseTab 主体注入，避免相互依赖） */
+	const performCloseTabRef = useRef<((tabId: string) => void) | null>(null);
+
+	const resolveEditorInlineDiff = useCallback(
+		async (
+			relPath: string,
+			content: string,
+			revealLine?: number,
+			revealEndLine?: number,
+			options?: AgentConversationFileOpenOptions
+		): Promise<EditorInlineDiffState | null> => {
+			if (!shell) {
+				return null;
+			}
+			const normalizedRel = normalizeWorkspaceRelPath(relPath);
+			const safeRevealLine =
+				typeof revealLine === 'number' && Number.isFinite(revealLine) && revealLine > 0
+					? Math.floor(revealLine)
+					: undefined;
+			const safeRevealEndLine =
+				typeof revealEndLine === 'number' && Number.isFinite(revealEndLine) && revealEndLine > 0
+					? Math.floor(revealEndLine)
+					: undefined;
+			const sourceDiff = typeof options?.diff === 'string' ? options.diff.trim() : '';
+			const sourceAllowsReviewActions = options?.allowReviewActions === true;
+			const isGitChanged = gitChangedPaths.some((path) => workspaceRelPathsEqual(path, normalizedRel));
+
+			let previewDiff = sourceDiff;
+			let originalContent = previewDiff ? await deriveOriginalContentFromUnifiedDiff(content, previewDiff) : null;
+			let reviewMode: EditorInlineDiffState['reviewMode'] = 'readonly';
+
+			if (currentId && sourceAllowsReviewActions) {
+				try {
+					const snapshotResult = (await shell.invoke('agent:getFileSnapshot', currentId, normalizedRel)) as
+						| { ok: true; hasSnapshot: false }
+						| { ok: true; hasSnapshot: true; previousContent: string | null }
+						| { ok?: false };
+					if (snapshotResult?.ok && snapshotResult.hasSnapshot) {
+						originalContent = snapshotResult.previousContent ?? '';
+						const { createTwoFilesPatch } = await import('diff');
+						previewDiff = createTwoFilesPatch(
+							snapshotResult.previousContent === null ? '/dev/null' : `a/${normalizedRel}`,
+							`b/${normalizedRel}`,
+							originalContent,
+							content,
+							'',
+							'',
+							{ context: 3 }
+						).trim();
+						reviewMode = 'snapshot';
+					}
+				} catch {
+					/* ignore */
+				}
+			}
+
+			if ((!previewDiff || !originalContent) && gitStatusOk && isGitChanged) {
+				try {
+					const fullDiffResult = (await shell.invoke('git:diffPreview', {
+						relPath: normalizedRel,
+						full: true,
+					})) as
+						| { ok: true; preview: DiffPreview }
+						| { ok: false; error?: string };
+					if (fullDiffResult.ok && fullDiffResult.preview && !fullDiffResult.preview.isBinary) {
+						const gitPreviewDiff = String(fullDiffResult.preview.diff ?? '').trim();
+						if (gitPreviewDiff) {
+							const gitOriginal = await deriveOriginalContentFromUnifiedDiff(content, gitPreviewDiff);
+							if (gitOriginal !== null) {
+								previewDiff = gitPreviewDiff;
+								originalContent = gitOriginal;
+								reviewMode = 'readonly';
+							}
+						}
+					}
+				} catch {
+					/* ignore */
+				}
+			}
+
+			if (!previewDiff || originalContent === null) {
+				return null;
+			}
+
+			return {
+				filePath: normalizedRel,
+				originalContent,
+				diff: previewDiff,
+				revealLine: safeRevealLine,
+				revealEndLine: safeRevealEndLine,
+				reviewMode,
+			};
+		},
+		[currentId, gitChangedPaths, gitStatusOk, shell]
+	);
+
+	const loadFileIntoEditor = useCallback(
+		async (
+			relPath: string,
+			revealLine?: number,
+			revealEndLine?: number,
+			options?: AgentConversationFileOpenOptions
+		) => {
+			if (!shell) {
+				return;
+			}
+			const requestId = ++editorLoadRequestRef.current;
+			const normalizedRel = normalizeWorkspaceRelPath(relPath);
+			try {
+				const r = (await shell.invoke('fs:readFile', normalizedRel)) as { ok: boolean; content?: string };
+				if (requestId !== editorLoadRequestRef.current) {
+					return;
+				}
+				if (r.ok && r.content !== undefined) {
+					setEditorValue(r.content);
+					const inlineDiff = await resolveEditorInlineDiff(
+						normalizedRel,
+						r.content,
+						revealLine,
+						revealEndLine,
+						options
+					);
+					if (requestId !== editorLoadRequestRef.current) {
+						return;
+					}
+					setEditorInlineDiffState(normalizedRel, inlineDiff);
+				} else {
+					setEditorValue('');
+					setEditorInlineDiffState(normalizedRel, null);
+				}
+			} catch (err) {
+				if (requestId !== editorLoadRequestRef.current) {
+					return;
+				}
+				setEditorValue(t('app.readFileFailed', { detail: String(err) }));
+				setEditorInlineDiffState(normalizedRel, null);
+			}
+		},
+		[resolveEditorInlineDiff, setEditorInlineDiffState, shell, t, editorLoadRequestRef, setEditorValue]
+	);
+
+	const onLoadFile = useCallback(async () => {
+		if (!shell || !filePath.trim()) {
+			return;
+		}
+		try {
+			const r = (await shell.invoke('fs:readFile', filePath.trim())) as { ok: boolean; content?: string };
+			if (r.ok && r.content !== undefined) {
+				setEditorValue(r.content);
+				const inlineDiff = await resolveEditorInlineDiff(filePath.trim(), r.content);
+				setEditorInlineDiffState(filePath.trim(), inlineDiff);
+			}
+		} catch (e) {
+			setEditorValue(t('app.readFileFailed', { detail: String(e) }));
+			setEditorInlineDiffState(filePath.trim(), null);
+		}
+	}, [shell, filePath, resolveEditorInlineDiff, setEditorInlineDiffState, setEditorValue, t]);
+
+	const onSaveFile = useCallback(async () => {
+		if (!shell || !filePath.trim()) {
+			return;
+		}
+		const r = (await shell.invoke('fs:writeFile', filePath.trim(), editorValue)) as {
+			ok?: boolean;
+			error?: string;
+		};
+		// info 写盘失败保持 dirty 状态，不弹保存成功提示，避免假成功误导
+		if (r?.ok === false) {
+			// eslint-disable-next-line no-console
+			console.error('[ide] 文件写入失败:', r.error ?? 'unknown');
+			return;
+		}
+		// info 写盘成功：清 dirty 与 draft（内容已落盘，切页无需再恢复缓冲）
+		setOpenTabs((prev) =>
+			prev.map((tab) => (tab.filePath === filePath.trim() ? { ...tab, dirty: false, draft: undefined } : tab))
+		);
+		setSaveToastKey((k) => k + 1);
+		setSaveToastVisible(true);
+		setTimeout(() => setSaveToastVisible(false), 1900);
+		await refreshGit();
+		const inlineDiff = await resolveEditorInlineDiff(filePath.trim(), editorValue);
+		setEditorInlineDiffState(filePath.trim(), inlineDiff);
+	}, [
+		shell,
+		filePath,
+		editorValue,
+		setOpenTabs,
+		setSaveToastKey,
+		setSaveToastVisible,
+		refreshGit,
+		resolveEditorInlineDiff,
+		setEditorInlineDiffState,
+	]);
+
+	const openFileInTab = useCallback(
+		async (
+			rel: string,
+			revealLine?: number,
+			revealEndLine?: number,
+			opts?: { background?: boolean } & AgentConversationFileOpenOptions
+		) => {
+			if (!shell) return;
+			const tid = tabIdFromPath(rel);
+			const background = opts?.background === true;
+			setOpenTabs((prev) => {
+				if (prev.some((t2) => t2.id === tid)) {
+					return prev;
+				}
+				const mdView = initialMarkdownViewForTab(rel);
+				return [
+					...prev,
+					{
+						id: tid,
+						filePath: rel,
+						dirty: false,
+						...(mdView != null ? { markdownView: mdView } : {}),
+					},
+				];
+			});
+			if (background) {
+				return;
+			}
+			setActiveTabId(tid);
+			setFilePath(rel);
+			if (layoutMode === 'agent') {
+				setLayoutMode('editor');
+			}
+			const s =
+				typeof revealLine === 'number' && Number.isFinite(revealLine) && revealLine > 0
+					? Math.floor(revealLine)
+					: null;
+			const e =
+				typeof revealEndLine === 'number' && Number.isFinite(revealEndLine) && revealEndLine > 0
+					? Math.floor(revealEndLine)
+					: null;
+			if (s != null) {
+				const hi = e != null && e > 0 ? e : s;
+				pendingEditorHighlightRangeRef.current = {
+					start: Math.min(s, hi),
+					end: Math.max(s, hi),
+				};
+			} else {
+				pendingEditorHighlightRangeRef.current = null;
+			}
+			try {
+				await loadFileIntoEditor(rel, revealLine, revealEndLine, opts);
+			} catch (err) {
+				setEditorValue(t('app.readFileFailed', { detail: String(err) }));
+				setEditorInlineDiffState(rel, null);
+			}
+		},
+		[
+			layoutMode,
+			loadFileIntoEditor,
+			setEditorInlineDiffState,
+			shell,
+			t,
+			setOpenTabs,
+			setActiveTabId,
+			setFilePath,
+			setLayoutMode,
+			pendingEditorHighlightRangeRef,
+			setEditorValue,
+		]
+	);
+
+	/** 执行真正关闭：过滤 tab、清 diff、必要时切换激活页（dirty 确认通过后才走此路径） */
+	const performCloseTab = useCallback(
+		(tabId: string) => {
+			voidShellDebugLog('editor-file-tab-close', {
+				tabId,
+				activeTabId,
+				openTabIds: openTabs.map((t2) => t2.id),
+			});
+			const idx = openTabs.findIndex((t2) => t2.id === tabId);
+			if (idx < 0) {
+				voidShellDebugLog('editor-file-tab-close-miss', { tabId, activeTabId });
+				return;
+			}
+			const nextTabs = openTabs.filter((t2) => t2.id !== tabId);
+			setOpenTabs(nextTabs);
+			setEditorInlineDiffState(tabId.replace(/^tab:/, ''), null);
+
+			if (tabId !== activeTabId) {
+				return;
+			}
+			const newActive = nextTabs[Math.min(idx, nextTabs.length - 1)] ?? null;
+			setActiveTabId(newActive?.id ?? null);
+			if (newActive) {
+				setFilePath(newActive.filePath);
+				void loadFileIntoEditor(newActive.filePath);
+			} else {
+				setFilePath('');
+				setEditorValue('');
+			}
+		},
+		[openTabs, activeTabId, loadFileIntoEditor, setEditorInlineDiffState, setOpenTabs, setActiveTabId, setFilePath, setEditorValue]
+	);
+
+	// info 每次渲染同步最新关闭实现到 ref，供确认回调安全调用而不依赖其闭包时序
+	performCloseTabRef.current = performCloseTab;
+
+	/** 关闭 tab 入口：dirty 或有 draft 时先弹确认，干净 tab 直接关闭 */
+	const onCloseTab = useCallback(
+		(tabId: string) => {
+			const tab = openTabs.find((t2) => t2.id === tabId);
+			if (tab && (tab.dirty || typeof tab.draft === 'string')) {
+				const basename = tab.filePath.split(/[\\/]/).pop() ?? tab.filePath;
+				// info 记录待确认目标并打开确认弹窗，等待用户选择保存/丢弃/取消
+				setCloseDirtyConfirm({ pendingCloseTabId: tabId, closeDirtyFileName: basename });
+				return;
+			}
+			performCloseTab(tabId);
+		},
+		[openTabs, performCloseTab]
+	);
+
+	/** 确认弹窗取消：仅关闭弹窗，tab 保持打开 */
+	const cancelCloseDirty = useCallback(() => {
+		setCloseDirtyConfirm({ pendingCloseTabId: null, closeDirtyFileName: '' });
+	}, []);
+
+	/** 确认弹窗-直接关闭：丢弃未保存内容并关闭 tab */
+	const discardAndCloseDirty = useCallback(() => {
+		const tabId = closeDirtyConfirm.pendingCloseTabId;
+		setCloseDirtyConfirm({ pendingCloseTabId: null, closeDirtyFileName: '' });
+		if (tabId) {
+			performCloseTabRef.current?.(tabId);
+		}
+	}, [closeDirtyConfirm.pendingCloseTabId]);
+
+	/** 确认弹窗-保存并关闭：先落盘当前编辑内容，成功后关闭 tab（失败保持打开等待重试） */
+	const saveAndCloseDirty = useCallback(async () => {
+		const tabId = closeDirtyConfirm.pendingCloseTabId;
+		if (!tabId || closeDirtySavingRef.current) {
+			return;
+		}
+		const tab = openTabs.find((t2) => t2.id === tabId);
+		const targetPath = tab?.filePath.trim();
+		if (!shell || !tab || !targetPath) {
+			return;
+		}
+		closeDirtySavingRef.current = true;
+		try {
+			// info 优先用 draft（最新编辑态），无 draft 时用当前编辑器内容兜底
+			const contentToSave = typeof tab.draft === 'string' ? tab.draft : editorValue;
+			const r = (await shell.invoke('fs:writeFile', targetPath, contentToSave)) as {
+				ok?: boolean;
+				error?: string;
+			};
+			if (r?.ok === false) {
+				// eslint-disable-next-line no-console
+				console.error('[ide] 保存并关闭写盘失败:', r.error ?? 'unknown');
+				return;
+			}
+			// info 落盘成功后清 dirty 与 draft，与 onSaveFile 语义一致
+			setOpenTabs((prev) =>
+				prev.map((t2) => (t2.id === tabId ? { ...t2, dirty: false, draft: undefined } : t2))
+			);
+			// info 关闭的是当前激活页时，同步编辑器内容到落盘值，避免关闭后下一页加载前闪现旧内容
+			if (tabId === activeTabId) {
+				setEditorValue(contentToSave);
+			}
+			setCloseDirtyConfirm({ pendingCloseTabId: null, closeDirtyFileName: '' });
+			setSaveToastKey((k) => k + 1);
+			setSaveToastVisible(true);
+			setTimeout(() => setSaveToastVisible(false), 1900);
+			await refreshGit();
+			performCloseTabRef.current?.(tabId);
+		} finally {
+			closeDirtySavingRef.current = false;
+		}
+	}, [
+		closeDirtyConfirm.pendingCloseTabId,
+		openTabs,
+		shell,
+		editorValue,
+		activeTabId,
+		setOpenTabs,
+		setEditorValue,
+		setSaveToastKey,
+		setSaveToastVisible,
+		refreshGit,
+	]);
+
+	const onSelectTab = useCallback(
+		async (tabId: string) => {
+			setActiveTabId(tabId);
+			const tab = openTabs.find((t2) => t2.id === tabId);
+			if (tab) {
+				setFilePath(tab.filePath);
+				pendingEditorHighlightRangeRef.current = null;
+				// info 目标 tab 有未保存 draft 时直接恢复缓冲内容，跳过磁盘重读，避免未保存修改被覆盖
+				if (typeof tab.draft === 'string') {
+					setEditorValue(tab.draft);
+					// info inline diff 基于磁盘原文与打开时内容派生，draft 属编辑态内容，恢复时保持 diff 现状不重算
+					return;
+				}
+				void loadFileIntoEditor(tab.filePath);
+			}
+		},
+		[openTabs, loadFileIntoEditor, setActiveTabId, setFilePath, pendingEditorHighlightRangeRef, setEditorValue]
+	);
+
+	const appendEditorTerminal = useCallback(
+		async (opts?: { cwdRel?: string }) => {
+			if (editorTerminalCreateLockRef.current || !shell) {
+				return;
+			}
+			editorTerminalCreateLockRef.current = true;
+			try {
+				const r = (await shell.invoke(
+					'term:sessionCreate',
+					opts?.cwdRel != null && opts.cwdRel !== '' ? { cwd: opts.cwdRel } : undefined
+				)) as {
+					ok: boolean;
+					session?: { id: string };
+					error?: string;
+				};
+				if (!r.ok || !r.session?.id) {
+					return;
+				}
+				setEditorTerminalSessions((prev) => {
+					const n = prev.length + 1;
+					return [...prev, { id: r.session!.id, title: t('app.terminalTabN', { n: String(n) }) }];
+				});
+				setActiveEditorTerminalId(r.session.id);
+			} finally {
+				editorTerminalCreateLockRef.current = false;
+			}
+		},
+		[shell, t, editorTerminalCreateLockRef, setEditorTerminalSessions, setActiveEditorTerminalId]
+	);
+
+	const closeEditorTerminalPanel = useCallback(() => {
+		setEditorTerminalSessions((prev) => {
+			for (const s of prev) {
+				void shell?.invoke('term:sessionKill', s.id);
+			}
+			return [];
+		});
+		setActiveEditorTerminalId(null);
+		setEditorTerminalVisible(false);
+	}, [shell, setEditorTerminalSessions, setActiveEditorTerminalId, setEditorTerminalVisible]);
+
+	const closeWorkspaceFolder = useCallback(async () => {
+		if (!shell) {
+			setWorkspacePickerOpen(true);
+			return;
+		}
+		await shell.invoke('workspace:closeFolder');
+		clearWorkspaceConversationState();
+		closeEditorTerminalPanel();
+		setWorkspace(null);
+		setOpenTabs([]);
+		setActiveTabId(null);
+		setFilePath('');
+		setEditorValue('');
+		pendingEditorHighlightRangeRef.current = null;
+		await refreshThreads();
+		await refreshGit();
+	}, [
+		shell,
+		clearWorkspaceConversationState,
+		closeEditorTerminalPanel,
+		refreshThreads,
+		refreshGit,
+		setWorkspace,
+		setWorkspacePickerOpen,
+		setOpenTabs,
+		setActiveTabId,
+		setFilePath,
+		setEditorValue,
+		pendingEditorHighlightRangeRef,
+	]);
+
+	const fileMenuNewFile = useCallback(async () => {
+		if (!shell || !workspace) {
+			return;
+		}
+		const r = (await shell.invoke('fs:pickSaveFile', {
+			defaultName: 'Untitled.txt',
+			title: t('app.fileMenu.newFileSaveTitle'),
+		})) as { ok?: boolean; relPath?: string };
+		if (!r?.ok || !r.relPath) {
+			return;
+		}
+		await shell.invoke('fs:writeFile', r.relPath, '');
+		await openFileInTab(r.relPath);
+	}, [shell, workspace, t, openFileInTab]);
+
+	const fileMenuOpenFile = useCallback(async () => {
+		if (!shell || !workspace) {
+			return;
+		}
+		const r = (await shell.invoke('fs:pickOpenFile')) as { ok?: boolean; relPath?: string };
+		if (r?.ok && r.relPath) {
+			await openFileInTab(r.relPath);
+		}
+	}, [shell, workspace, openFileInTab]);
+
+	const fileMenuOpenFolder = useCallback(async () => {
+		if (!shell) {
+			setWorkspacePickerOpen(true);
+			return;
+		}
+		const r = (await shell.invoke('workspace:pickFolder')) as { ok?: boolean; path?: string };
+		if (r?.ok && r.path) {
+			await applyWorkspacePath(r.path);
+		}
+	}, [shell, applyWorkspacePath, setWorkspacePickerOpen]);
+
+	const fileMenuSaveAs = useCallback(async () => {
+		if (!shell || !workspace) {
+			return;
+		}
+		const defaultName = filePath.trim()
+			? (filePath.trim().split(/[/\\]/).pop() ?? 'Untitled.txt')
+			: 'Untitled.txt';
+		const r = (await shell.invoke('fs:pickSaveFile', {
+			defaultName,
+			title: t('app.fileMenu.saveAsDialogTitle'),
+		})) as { ok?: boolean; relPath?: string };
+		if (!r?.ok || !r.relPath) {
+			return;
+		}
+		const savedRel = r.relPath;
+		await shell.invoke('fs:writeFile', savedRel, editorValue);
+		const newTid = tabIdFromPath(savedRel);
+		const mdViewSaveAs = initialMarkdownViewForTab(savedRel);
+		setOpenTabs((prev) => {
+			const idx = activeTabId
+				? prev.findIndex((t2) => t2.id === activeTabId)
+				: filePath.trim()
+					? prev.findIndex((t2) => t2.filePath === filePath.trim())
+					: -1;
+			if (idx >= 0) {
+				const next = [...prev];
+				next[idx] = {
+					id: newTid,
+					filePath: savedRel,
+					dirty: false,
+					...(mdViewSaveAs != null ? { markdownView: mdViewSaveAs } : {}),
+				};
+				return next;
+			}
+			return [
+				...prev,
+				{
+					id: newTid,
+					filePath: savedRel,
+					dirty: false,
+					...(mdViewSaveAs != null ? { markdownView: mdViewSaveAs } : {}),
+				},
+			];
+		});
+		setActiveTabId(newTid);
+		setFilePath(savedRel);
+		setSaveToastKey((k) => k + 1);
+		setSaveToastVisible(true);
+		setTimeout(() => setSaveToastVisible(false), 1900);
+		await refreshGit();
+	}, [
+		shell,
+		workspace,
+		filePath,
+		editorValue,
+		activeTabId,
+		t,
+		refreshGit,
+		setOpenTabs,
+		setActiveTabId,
+		setFilePath,
+		setSaveToastKey,
+		setSaveToastVisible,
+	]);
+
+	const fileMenuRevertFile = useCallback(async () => {
+		if (!shell || !filePath.trim()) {
+			return;
+		}
+		try {
+			const r = (await shell.invoke('fs:readFile', filePath.trim())) as { ok?: boolean; content?: string };
+			if (r?.ok && r.content !== undefined) {
+				setEditorValue(r.content);
+				const p = filePath.trim();
+				// info 还原为磁盘内容：同步清 dirty 与 draft，保持「非 dirty 即无 draft」不变式
+				setOpenTabs((prev) =>
+					prev.map((tab) => (tab.filePath === p ? { ...tab, dirty: false, draft: undefined } : tab))
+				);
+			}
+		} catch {
+			/* ignore */
+		}
+	}, [shell, filePath, setEditorValue, setOpenTabs]);
+
+	const fileMenuCloseEditor = useCallback(() => {
+		if (activeTabId) {
+			onCloseTab(activeTabId);
+		}
+	}, [activeTabId, onCloseTab]);
+
+	const fileMenuNewWindow = useCallback(async () => {
+		if (!shell) {
+			return;
+		}
+		await shell.invoke('app:newWindow');
+	}, [shell]);
+
+	const fileMenuNewEditorWindow = useCallback(async () => {
+		if (!shell) {
+			return;
+		}
+		await shell.invoke('app:newEditorWindow');
+	}, [shell]);
+
+	const fileMenuQuit = useCallback(async () => {
+		if (shell) {
+			await shell.invoke('app:quit');
+		} else {
+			window.close();
+		}
+	}, [shell]);
+
+	const closeEditorTerminalSession = useCallback(
+		(id: string) => {
+			void shell?.invoke('term:sessionKill', id);
+			setEditorTerminalSessions((prev) => {
+				const next = prev.filter((s) => s.id !== id);
+				if (next.length === 0) {
+					setEditorTerminalVisible(false);
+				}
+				return next;
+			});
+		},
+		[shell, setEditorTerminalSessions, setEditorTerminalVisible]
+	);
+
+	const spawnEditorTerminal = useCallback(() => {
+		setEditorTerminalVisible(true);
+		setTerminalMenuOpen(false);
+		void appendEditorTerminal();
+	}, [appendEditorTerminal, setEditorTerminalVisible, setTerminalMenuOpen]);
+
+	return {
+		setEditorInlineDiffState,
+		resolveEditorInlineDiff,
+		loadFileIntoEditor,
+		onLoadFile,
+		onSaveFile,
+		openFileInTab,
+		onCloseTab,
+		onSelectTab,
+		closeDirtyConfirmOpen: closeDirtyConfirm.pendingCloseTabId !== null,
+		closeDirtyFileName: closeDirtyConfirm.closeDirtyFileName,
+		cancelCloseDirty,
+		discardAndCloseDirty,
+		saveAndCloseDirty,
+		appendEditorTerminal,
+		closeEditorTerminalPanel,
+		closeWorkspaceFolder,
+		fileMenuNewFile,
+		fileMenuOpenFile,
+		fileMenuOpenFolder,
+		fileMenuSaveAs,
+		fileMenuRevertFile,
+		fileMenuCloseEditor,
+		fileMenuNewWindow,
+		fileMenuNewEditorWindow,
+		fileMenuQuit,
+		closeEditorTerminalSession,
+		spawnEditorTerminal,
+	};
+}

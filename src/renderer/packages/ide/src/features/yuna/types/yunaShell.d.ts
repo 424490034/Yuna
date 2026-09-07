@@ -1,0 +1,88 @@
+/// <reference types="vite/client" />
+import type * as React from 'react';
+import type { AutoUpdateStatus } from './ipcTypes';
+
+/** yunaShell 独立窗口 webview 元素扩展 */
+export interface YunaShellWebviewElement extends HTMLElement {
+  canGoBack(): boolean;
+  canGoForward(): boolean;
+  capturePage(): Promise<{
+    toDataURL(): string;
+    getSize(): { width: number; height: number };
+  }>;
+  executeJavaScript<T = unknown>(code: string, userGesture?: boolean): Promise<T>;
+  getWebContentsId(): number;
+  goBack(): void;
+  goForward(): void;
+  getUserAgent(): string;
+  reload(): void;
+  setUserAgent(userAgent: string): void;
+  stop(): void;
+  getURL(): string;
+  loadURL(url: string, options?: Record<string, unknown>): Promise<void>;
+}
+
+/**
+ * yunaShell 渲染进程 API
+ * Electron 模式由 preload 注入；浏览器模式由 features/yuna/mock 注入同接口实现
+ */
+export interface YunaShellAPI {
+  invoke(channel: string, ...args: unknown[]): Promise<unknown>;
+  setUnreadBadgeCount?(count: number): Promise<unknown>;
+  getPathForFile?(file: File): string | null;
+  subscribeChat(callback: (payload: unknown) => void): () => void;
+  /** 布局窗口尺寸 / 折叠状态变更通知（fixed 元素场景） */
+  subscribeLayout?(callback: () => void): () => void;
+  subscribeThemeMode?(callback: (payload: unknown) => void): () => void;
+  /** 工作区文件索引就绪通知（带规范化 workspace root） */
+  subscribeWorkspaceFileIndexReady?(callback: (workspaceRootNorm: string) => void): () => void;
+  /** 插件运行时状态变更通知 */
+  subscribePluginsChanged?(callback: () => void): () => void;
+  subscribeBrowserNewWindow?(callback: (payload: { url: string; disposition?: string }) => void): () => void;
+  /** 浏览器控制事件推送 */
+  subscribeBrowserControl?(callback: (payload: unknown) => void): () => void;
+  /** 终端会话数据推送 */
+  subscribeTerminalSessionData?(callback: (id: string, data: string, seq: number) => void): () => void;
+  /** 终端会话认证提示（password/passphrase） */
+  subscribeTerminalSessionAuthPrompt?(
+    callback: (
+      id: string,
+      prompt: { prompt: string; kind: 'password' | 'passphrase'; seq: number } | null,
+    ) => void,
+  ): () => void;
+  subscribeTerminalSessionExit?(callback: (id: string, code: unknown) => void): () => void;
+  subscribeTerminalSessionListChanged?(callback: () => void): () => void;
+  /** 打开设置页导航请求（Shell / 快捷键） */
+  subscribeOpenSettingsNav?(callback: (nav: string) => void): () => void;
+  subscribeComposerAppendDraft?(callback: (payload: { text?: string } | string) => void): () => void;
+  subscribeCaptureAnalysisDispatch?(
+    callback: (payload: {
+      prompt?: string;
+      mode?: string;
+      sourceUrl?: string;
+      scope?: string;
+    }) => void,
+  ): () => void;
+  subscribeTrayCommand?(callback: (payload: { command?: string }) => void): () => void;
+  /** 自动更新状态推送（AutoUpdateStatus 联合类型，见 ipcTypes） */
+  subscribeAutoUpdateStatus?(callback: (payload: AutoUpdateStatus) => void): () => void;
+}
+
+declare global {
+  interface Window {
+    yunaShell?: YunaShellAPI;
+    /** 独立 tab 关闭调试日志 */
+    __voidShellTabCloseLog?: Array<{ iso: string; tag: string; detail: Record<string, unknown> }>;
+  }
+}
+
+/** JSX webview 声明（浏览器 mock 模式下不渲染真实 webview） */
+declare global {
+  namespace JSX {
+    interface IntrinsicElements {
+      webview: React.DetailedHTMLProps<React.WebViewHTMLAttributes<YunaShellWebviewElement>, YunaShellWebviewElement>;
+    }
+  }
+}
+
+export {};

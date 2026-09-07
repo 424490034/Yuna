@@ -1,0 +1,408 @@
+// info IDE 异步独立窗口统一工厂
+// info 所有 async 独立窗口（agent/editor 布局窗口、独立浏览器窗口、独立终端窗口）均经此创建
+// info 窗口身份通过 URL query 参数 yunaWinId 传递给渲染层，nodeServer 调用凭此定位窗口
+// info 每 host 维度复用：同 host 同 kind(+surface) 已有存活窗口时聚焦，否则新建
+
+import { BrowserWindow, screen, type Rectangle } from 'electron';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { PreloadPath } from '../../../main';
+import { appPath, isDevelopment } from '../../../config/config';
+
+/** async 独立窗口 surface 类型（URL 参数取值） */
+export type YunaWindowSurface = 'agent' | 'editor' | 'browser';
+
+/** async 独立窗口种类 */
+export type YunaWindowKind = 'host' | 'layout' | 'browser' | 'terminal';
+
+/** async 窗口注册表条目 */
+interface YunaWindowEntry {
+  /** 窗口实例 */
+  win: BrowserWindow;
+  /** 窗口唯一 id（与 URL query yunaWinId 一致） */
+  yunaWinId: string;
+  /** 窗口种类 */
+  kind: YunaWindowKind;
+  /** 布局 surface（仅 layout/browser 窗口有值） */
+  surface: YunaWindowSurface | null;
+  /** 宿主窗口 yunaWinId（host 窗口为自身 id） */
+  hostYunaWinId: string;
+}
+
+/** async 窗口最小尺寸 */
+const YUNA_WIN_MIN_WIDTH = 900;
+const YUNA_WIN_MIN_HEIGHT = 600;
+
+/** 窗口注册表（yunaWinId → 条目） */
+const entriesByYunaId = new Map<string, YunaWindowEntry>();
+
+/** 每 host 子窗口索引（hostYunaWinId → 子窗口 key → yunaWinId） */
+const childIdsByHost = new Map<string, Map<string, string>>();
+
+/** 子窗口复用 key：layout 按 surface 区分，其余按 kind 区分 */
+const resolveChildKey = (
+  kind: YunaWindowKind,
+  surface: YunaWindowSurface | null,
+): string => (kind === 'layout' ? `layout:${surface ?? ''}` : kind);
+
+/** ide 页面基地址（与 createIdeUrl 保持一致） */
+const createIdeBaseUrl = (): string =>
+  isDevelopment
+    ? `http://127.0.0.1:${process.env.PORT || 3000}/packages/ide/ide.html`
+    : `file://${path.resolve(
+        appPath,
+        'dist-electron/renderer/packages/ide',
+        'ide.html',
+      )}`;
+
+/** 窗口标题按种类与 surface 区分 */
+const resolveWindowTitle = (
+  kind: YunaWindowKind,
+  surface: YunaWindowSurface | null,
+): string => {
+  if (kind === 'browser') return 'Yuna 浏览器';
+  if (kind === 'terminal') return 'Yuna 终端';
+  if (surface === 'editor') return 'Yuna Editor';
+  return 'Yuna Agent';
+};
+
+/**
+ * 构建 async 窗口加载地址：query 承载 surface/标志/窗口身份，hash 固定路由到 /async
+ */
+const createYunaWindowUrl = (opts: {
+  yunaWinId: string;
+  surface?: YunaWindowSurface;
+  blank?: boolean;
+  extraParams?: Record<string, string>;
+}): string => {
+  const url = new URL(createIdeBaseUrl());
+  if (opts.blank) {
+    url.searchParams.set('blank', '1');
+  }
+  if (opts.surface) {
+    url.searchParams.set('surface', opts.surface);
+  }
+  url.searchParams.set('yunaWinId', opts.yunaWinId);
+  for (const [key, value] of Object.entries(opts.extraParams ?? {})) {
+    url.searchParams.set(key, value);
+  }
+  url.hash = '#/yuna';
+  return url.toString();
+};
+
+/** 在主显示器工作区内居中计算窗口尺寸与位置 */
+const resolveCenteredBounds = (): Rectangle => {
+  const { workArea } = screen.getPrimaryDisplay();
+  const width = Math.min(1600, workArea.width);
+  const height = Math.min(1000, workArea.height);
+  return {
+    width,
+    height,
+    x: workArea.x + Math.floor((workArea.width - width) / 2),
+    y: workArea.y + Math.floor((workArea.height - height) / 2),
+  };
+};
+
+/** 判断注册表条目窗口是否存活 */
+const isEntryAlive = (entry: YunaWindowEntry | undefined): boolean =>
+  !!entry && !entry.win.isDestroyed();
+
+/** 按 host + 子窗口 key 查找存活子窗口条目 */
+const findChildEntry = (
+  hostYunaWinId: string,
+  childKey: string,
+): YunaWindowEntry | undefined => {
+  const childId = childIdsByHost.get(hostYunaWinId)?.get(childKey);
+  if (!childId) {
+    return undefined;
+  }
+  const entry = entriesByYunaId.get(childId);
+  return isEntryAlive(entry) ? entry : undefined;
+};
+
+/** 登记子窗口到 host 索引 */
+const bindChildToHost = (
+  hostYunaWinId: string,
+  childKey: string,
+  yunaWinId: string,
+): void => {
+  let children = childIdsByHost.get(hostYunaWinId);
+  if (!children) {
+    children = new Map<string, string>();
+    childIdsByHost.set(hostYunaWinId, children);
+  }
+  children.set(childKey, yunaWinId);
+};
+
+/** 窗口关闭时清理注册表与 host 索引 */
+const cleanupEntry = (entry: YunaWindowEntry): void => {
+  entriesByYunaId.delete(entry.yunaWinId);
+  const childKey = resolveChildKey(entry.kind, entry.surface);
+  const children = childIdsByHost.get(entry.hostYunaWinId);
+  if (children?.get(childKey) === entry.yunaWinId) {
+    children.delete(childKey);
+    if (children.size === 0) {
+      childIdsByHost.delete(entry.hostYunaWinId);
+    }
+  }
+};
+
+/** 注册宿主 ide 窗口（宿主自身身份，供 nodeServer 按窗口定位） */
+export const registerYunaHostWindow = (win: BrowserWindow): string => {
+  const yunaWinId = randomUUID();
+  entriesByYunaId.set(yunaWinId, {
+    win,
+    yunaWinId,
+    kind: 'host',
+    surface: null,
+    hostYunaWinId: yunaWinId,
+  });
+  win.once('closed', () => {
+    entriesByYunaId.delete(yunaWinId);
+    childIdsByHost.delete(yunaWinId);
+  });
+  return yunaWinId;
+};
+
+/** 创建 async 独立窗口（统一窗口工厂） */
+const createYunaWindow = (opts: {
+  kind: YunaWindowKind;
+  surface: YunaWindowSurface | null;
+  hostYunaWinId: string;
+  blank?: boolean;
+  extraParams?: Record<string, string>;
+}): YunaWindowEntry => {
+  const yunaWinId = randomUUID();
+  const win = new BrowserWindow({
+    title: resolveWindowTitle(opts.kind, opts.surface),
+    show: false,
+    ...resolveCenteredBounds(),
+    minWidth: YUNA_WIN_MIN_WIDTH,
+    minHeight: YUNA_WIN_MIN_HEIGHT,
+    frame: false,
+    resizable: true,
+    movable: true,
+    backgroundColor: '#1e1f22',
+    webPreferences: {
+      webSecurity: true,
+      devTools: true,
+      nodeIntegration: false,
+      nodeIntegrationInWorker: false,
+      contextIsolation: true,
+      sandbox: false,
+      webviewTag: true,
+      preload: PreloadPath,
+    },
+  });
+
+  const entry: YunaWindowEntry = {
+    win,
+    yunaWinId,
+    kind: opts.kind,
+    surface: opts.surface,
+    hostYunaWinId: opts.hostYunaWinId,
+  };
+  entriesByYunaId.set(yunaWinId, entry);
+  win.once('closed', () => cleanupEntry(entry));
+
+  win.loadURL(
+    createYunaWindowUrl({
+      yunaWinId,
+      surface: opts.surface ?? undefined,
+      blank: opts.blank,
+      extraParams: opts.extraParams,
+    }),
+  );
+  win.once('ready-to-show', () => {
+    win.show();
+    win.focus();
+  });
+  // info 布局变更推送（渲染层 subscribeLayout 消费；resize/move 高频防抖 150ms）
+  let layoutNotifyTimer: NodeJS.Timeout | null = null;
+  const notifyLayout = (): void => {
+    if (layoutNotifyTimer) {
+      return;
+    }
+    layoutNotifyTimer = setTimeout(() => {
+      layoutNotifyTimer = null;
+      if (!win.isDestroyed()) {
+        win.webContents.send(YUNA_SHELL_LAYOUT_CHANNEL);
+      }
+    }, 150);
+  };
+  win.on('resize', notifyLayout);
+  win.on('move', notifyLayout);
+  return entry;
+};
+
+/** 已存活窗口置前聚焦（最小化先还原） */
+const focusEntry = (entry: YunaWindowEntry): void => {
+  if (entry.win.isMinimized()) {
+    entry.win.restore();
+  }
+  entry.win.show();
+  entry.win.focus();
+};
+
+/**
+ * 打开或聚焦指定子窗口 key 的独立窗口：已有存活窗口则聚焦，否则新建并登记
+ */
+const openOrFocusWindow = (opts: {
+  kind: YunaWindowKind;
+  surface: YunaWindowSurface | null;
+  hostYunaWinId: string;
+  blank?: boolean;
+  extraParams?: Record<string, string>;
+}): 'focused' | 'created' => {
+  const childKey = resolveChildKey(opts.kind, opts.surface);
+  const existing = findChildEntry(opts.hostYunaWinId, childKey);
+  if (existing) {
+    focusEntry(existing);
+    return 'focused';
+  }
+  const created = createYunaWindow({
+    kind: opts.kind,
+    surface: opts.surface,
+    hostYunaWinId: opts.hostYunaWinId,
+    blank: opts.blank,
+    extraParams: opts.extraParams,
+  });
+  bindChildToHost(opts.hostYunaWinId, childKey, created.yunaWinId);
+  return 'created';
+};
+
+/** 新建空白 agent 布局窗口（对应 app:newWindow） */
+export const newAsyncAgentWindow = (hostYunaWinId: string): 'focused' | 'created' =>
+  openOrFocusWindow({ kind: 'layout', surface: 'agent', hostYunaWinId, blank: true });
+
+/** 新建空白 editor 布局窗口（对应 app:newEditorWindow） */
+export const newAsyncEditorWindow = (hostYunaWinId: string): 'focused' | 'created' =>
+  openOrFocusWindow({ kind: 'layout', surface: 'editor', hostYunaWinId, blank: true });
+
+/** 打开或聚焦布局 surface 窗口（对应 app:openOrFocusWindowSurface，排除调用方自身） */
+export const openOrFocusAsyncSurfaceWindow = (
+  surface: YunaWindowSurface,
+  hostYunaWinId: string,
+  excludeYunaWinId?: string,
+): 'focused' | 'created' => {
+  const childKey = `layout:${surface}`;
+  const existing = findChildEntry(hostYunaWinId, childKey);
+  if (existing && existing.yunaWinId !== excludeYunaWinId) {
+    focusEntry(existing);
+    return 'focused';
+  }
+  if (existing) {
+    // info 命中的是调用方自身（exclude-self 语义）：跳过聚焦，新建同 surface 窗口
+    const created = createYunaWindow({ kind: 'layout', surface, hostYunaWinId });
+    bindChildToHost(hostYunaWinId, childKey, created.yunaWinId);
+    return 'created';
+  }
+  return openOrFocusWindow({ kind: 'layout', surface, hostYunaWinId });
+};
+
+/** 查询同 host 同 surface 布局窗口是否存在（排除调用方自身） */
+export const hasAsyncSurfaceWindow = (
+  surface: YunaWindowSurface,
+  hostYunaWinId: string,
+  excludeYunaWinId?: string,
+): boolean => {
+  const existing = findChildEntry(hostYunaWinId, `layout:${surface}`);
+  return (
+    !!existing &&
+    existing.surface === surface &&
+    existing.yunaWinId !== excludeYunaWinId
+  );
+};
+
+/** 打开独立浏览器窗口（对应 browser:openWindow，surface=browser + browserWindow=1） */
+export const openYunaBrowserWindow = (hostYunaWinId: string): 'focused' | 'created' =>
+  openOrFocusWindow({
+    kind: 'browser',
+    surface: 'browser',
+    hostYunaWinId,
+    blank: true,
+    extraParams: { browserWindow: '1' },
+  });
+
+/** 打开独立终端窗口（对应 terminalWindow:open，surface=agent + terminalWindow=1） */
+export const openAsyncTerminalWindow = (
+  hostYunaWinId: string,
+  startPage?: boolean,
+): 'focused' | 'created' =>
+  openOrFocusWindow({
+    kind: 'terminal',
+    surface: 'agent',
+    hostYunaWinId,
+    blank: true,
+    extraParams: {
+      terminalWindow: '1',
+      ...(startPage ? { startPage: '1' } : {}),
+    },
+  });
+
+/** 按 yunaWinId 获取存活窗口实例 */
+export const getYunaWindowById = (yunaWinId: string): BrowserWindow | null => {
+  const entry = entriesByYunaId.get(yunaWinId);
+  if (!entry || entry.win.isDestroyed()) {
+    return null;
+  }
+  return entry.win;
+};
+
+/** 按 yunaWinId 解析其宿主窗口 id（host 窗口返回自身 id，未知返回 null） */
+export const resolveYunaWindowHostId = (yunaWinId: string): string | null => {
+  const entry = entriesByYunaId.get(yunaWinId);
+  if (!entry || entry.win.isDestroyed()) {
+    return null;
+  }
+  return entry.hostYunaWinId;
+};
+
+/** 广播消息到全部存活的 async 窗口（插件变更等跨窗口刷新） */
+export const broadcastToYunaWindows = (channel: string, payload?: unknown): void => {
+  for (const entry of entriesByYunaId.values()) {
+    if (!entry.win.isDestroyed()) {
+      entry.win.webContents.send(channel, payload);
+    }
+  }
+};
+
+/** async 壳层事件通道：窗口布局变更（resize/move；渲染层 fixed 元素重算） */
+export const YUNA_SHELL_LAYOUT_CHANNEL = 'yuna-shell:layout';
+/** async 壳层事件通道：主题模式变更（渲染层多窗口主题跟随） */
+export const YUNA_SHELL_THEME_CHANNEL = 'yuna-shell:themeMode';
+
+/**
+ * 主题模式变更广播（settingsRpc set 写入 colorMode 后调用）
+ * @param colorMode 目标主题（light/dark/system）
+ */
+export const broadcastYunaThemeMode = (colorMode: string): void => {
+  broadcastToYunaWindows(YUNA_SHELL_THEME_CHANNEL, { colorMode });
+};
+
+/** 按宿主 + 种子查找存活的子窗口实例（供控制命令推送等跨窗口联动） */
+export const getYunaChildWindow = (
+  hostYunaWinId: string,
+  kind: YunaWindowKind,
+): BrowserWindow | null => {
+  const childKey = kind === 'layout' ? '' : kind;
+  if (!childKey) {
+    return null;
+  }
+  const entry = findChildEntry(hostYunaWinId, childKey);
+  return isEntryAlive(entry) ? (entry as YunaWindowEntry).win : null;
+};
+
+/** 判定给定 webContents id 是否为 async 独立浏览器窗口的宿主页面（webview 嵌入层） */
+export const isYunaBrowserEmbedder = (webContentsId: number): boolean => {
+  for (const entry of entriesByYunaId.values()) {
+    if (
+      entry.kind === 'browser' &&
+      !entry.win.isDestroyed() &&
+      entry.win.webContents.id === webContentsId
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
