@@ -32,6 +32,11 @@ import {
   matchSymbolHits,
   type SymbolEntry,
 } from '../../../aiRuntime/ide/chat/symbolIndexCore';
+import {
+  isImagePath,
+  probeImageMetaFromPath,
+  type ComposerImageMetaDto,
+} from './imageMetaUtil';
 
 /** 递归列文件上限（防止超大仓库拖垮主进程） */
 const MAX_LIST_FILES = 5000;
@@ -504,7 +509,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       return { ok: true, paths };
     }
 
-    // info 文件名子串搜索（top-K；仅文件；工作区未挂载返回空）
+    // info 文件名子串搜索（top-K；仅文件；工作区未挂载返回空；git 变更文件提权置顶）
     case 'workspace:searchFiles': {
       const payload = asRecord(argAt(args, 0));
       const query = asString(payload.query).trim().toLowerCase();
@@ -512,15 +517,26 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (!root || !query) {
         return { ok: true, items: [] };
       }
+      // info 读取渲染层透传的 git 变更路径（正斜杠相对路径），归一化为 Set 加速命中判断
+      const gitSet = new Set(
+        Array.isArray(payload.gitChangedPaths)
+          ? payload.gitChangedPaths.filter((p): p is string => typeof p === 'string')
+          : []
+      );
       const all = await collectFiles(root);
-      const items = all
-        .filter((p) => !p.endsWith('/') && p.toLowerCase().includes(query))
-        .slice(0, limit)
-        .map((p) => ({
-          path: p,
-          label: p.split('/').pop() ?? p,
-          description: p,
-        }));
+      const matched = all.filter((p) => !p.endsWith('/') && p.toLowerCase().includes(query));
+      // info 提权必须在截断前执行：git 命中文件按原相对顺序置前，其余文件跟后
+      const promoted = gitSet.size
+        ? [
+            ...matched.filter((p) => gitSet.has(p)),
+            ...matched.filter((p) => !gitSet.has(p)),
+          ]
+        : matched;
+      const items = promoted.slice(0, limit).map((p) => ({
+        path: p,
+        label: p.split('/').pop() ?? p,
+        description: p,
+      }));
       return { ok: true, items };
     }
 
@@ -779,12 +795,17 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (result.canceled || result.filePaths.length === 0) {
         return { ok: false, canceled: true };
       }
-      const attachments: Array<{ relPath: string }> = [];
+      const attachments: Array<{ relPath: string; imageMeta?: ComposerImageMetaDto }> = [];
       for (const absPath of result.filePaths) {
         const relPath = await copyIntoAttachments(absPath);
-        if (relPath) {
-          attachments.push({ relPath });
+        if (!relPath) {
+          continue;
         }
+        // info 选图入会话：图片文件探测元数据附在返回项（非图片/解析失败不带该字段）
+        const imageMeta = isImagePath(absPath)
+          ? await probeImageMetaFromPath(absPath, relPath)
+          : null;
+        attachments.push(imageMeta ? { relPath, imageMeta } : { relPath });
       }
       if (attachments.length === 0) {
         return { ok: false, error: 'copy-attachment-failed' };

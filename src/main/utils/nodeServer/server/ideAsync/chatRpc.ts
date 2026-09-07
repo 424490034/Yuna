@@ -22,6 +22,11 @@ import {
   type IdePlanExecutePayload,
 } from '../../../aiRuntime/ide/chat/ideChatService';
 import {
+  isImagePath,
+  probeImageMeta,
+  probeImageMetaFromPath,
+} from './imageMetaUtil';
+import {
   createDebouncedSync,
   deriveFinishedEntry,
   deriveStartedEntry,
@@ -1583,11 +1588,11 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         // info 文件名保留中英文数字与常用符号，附加时间戳与随机段防碰撞
         const safeName = fileName.replace(/[^\w.\u4e00-\u9fa5-]+/g, '_');
         const relPath = `${ATTACHMENT_RELPATH_PREFIX}${Date.now()}-${randomUUID().slice(0, 6)}-${safeName}`;
-        await fs.writeFile(
-          path.join(getAttachmentDir(), path.basename(relPath)),
-          Buffer.from(base64, 'base64'),
-        );
-        return { ok: true, relPath };
+        const buf = Buffer.from(base64, 'base64');
+        await fs.writeFile(path.join(getAttachmentDir(), path.basename(relPath)), buf);
+        // info 图片附件探测元数据附在响应（非图片/解析失败不带该字段）
+        const imageMeta = await probeImageMeta(buf, relPath);
+        return imageMeta ? { ok: true, relPath, imageMeta } : { ok: true, relPath };
       } catch (err) {
         return {
           ok: false,
@@ -1609,7 +1614,11 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
           .replace(/[^\w.\u4e00-\u9fa5-]+/g, '_');
         const relPath = `${ATTACHMENT_RELPATH_PREFIX}${Date.now()}-${randomUUID().slice(0, 6)}-${safeName}`;
         await fs.copyFile(fullPath, path.join(getAttachmentDir(), path.basename(relPath)));
-        return { ok: true, relPath };
+        // info 拖拽图片文件探测元数据附在响应（非图片/解析失败不带该字段）
+        const imageMeta = isImagePath(fullPath)
+          ? await probeImageMetaFromPath(fullPath, relPath)
+          : null;
+        return imageMeta ? { ok: true, relPath, imageMeta } : { ok: true, relPath };
       } catch (err) {
         return {
           ok: false,
