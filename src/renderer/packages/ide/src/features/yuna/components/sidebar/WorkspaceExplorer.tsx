@@ -14,6 +14,9 @@ export type GitPathStatusMap = Record<string, { xy: string; label: string }>;
 
 type DirEntry = { name: string; isDirectory: boolean; rel: string };
 
+/** 单目录列表数据（entries + 主进程 listDir 截断标记） */
+type DirListData = { entries: DirEntry[]; truncated: boolean; total: number };
+
 type YunaShell = NonNullable<Window['yunaShell']>;
 
 /** 资源管理器右键菜单对应的主进程 / 应用层能力（由 App 注入） */
@@ -139,7 +142,7 @@ export function WorkspaceExplorer({
 }: Props) {
 	const { t } = useI18n();
 	const [expanded, setExpanded] = useState<Set<string>>(() => new Set(['']));
-	const [cache, setCache] = useState<Record<string, DirEntry[]>>({});
+	const [cache, setCache] = useState<Record<string, DirListData>>({});
 	const [loading, setLoading] = useState<Set<string>>(() => new Set());
 	const [menu, setMenu] = useState<CtxMenuState | null>(null);
 	const menuRef = useRef<HTMLDivElement>(null);
@@ -153,12 +156,16 @@ export function WorkspaceExplorer({
 			setLoading((s) => new Set(s).add(rel));
 			try {
 				const r = (await shell.invoke('fs:listDir', rel)) as
-					| { ok: true; entries: DirEntry[] }
+					| { ok: true; entries: DirEntry[]; truncated?: boolean; total?: number }
 					| { ok: false; error?: string };
 				if (r.ok) {
-					setCache((c) => ({ ...c, [rel]: r.entries }));
+					// info 透传主进程截断标记（旧主进程/开发 mock 无该字段时视为未截断）
+					setCache((c) => ({
+						...c,
+						[rel]: { entries: r.entries, truncated: r.truncated === true, total: r.total ?? r.entries.length },
+					}));
 				} else {
-					setCache((c) => ({ ...c, [rel]: [] }));
+					setCache((c) => ({ ...c, [rel]: { entries: [], truncated: false, total: 0 } }));
 				}
 			} finally {
 				setLoading((s) => {
@@ -229,7 +236,8 @@ export function WorkspaceExplorer({
 	}, []);
 
 	const renderDir = (parentRel: string, depth: number): ReactNode => {
-		const entries = cache[parentRel];
+		const data = cache[parentRel];
+		const entries = data?.entries;
 		if (entries === undefined) {
 			return loading.has(parentRel) ? (
 				<div className="ref-explorer-loading" style={{ paddingLeft: 12 + depth * 14 }}>
@@ -240,7 +248,7 @@ export function WorkspaceExplorer({
 		if (entries.length === 0 && parentRel === '' && !loading.has('')) {
 			return <div className="ref-explorer-empty">{t('explorer.empty')}</div>;
 		}
-		return entries.map((ent) => {
+		const rows = entries.map((ent) => {
 			const st = pathStatus[ent.rel];
 			const label = st?.label;
 			const isOpen = expanded.has(ent.rel);
@@ -317,6 +325,20 @@ export function WorkspaceExplorer({
 				</Fragment>
 			);
 		});
+		// info 目录条目超限截断提示（引导用搜索定位）
+		return (
+			<>
+				{rows}
+				{data?.truncated ? (
+					<div
+						className="ref-explorer-truncated-hint"
+						style={{ paddingLeft: indentBase + depth * indentStep }}
+					>
+						{t('explorer.dirTruncated', { total: String(data.total) })}
+					</div>
+				) : null}
+			</>
+		);
 	};
 
 	const menuEnt = menu?.ent;

@@ -243,7 +243,11 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			const requestId = ++editorLoadRequestRef.current;
 			const normalizedRel = normalizeWorkspaceRelPath(relPath);
 			try {
-				const r = (await shell.invoke('fs:readFile', normalizedRel)) as { ok: boolean; content?: string };
+				const r = (await shell.invoke('fs:readFile', normalizedRel)) as {
+					ok: boolean;
+					content?: string;
+					error?: string;
+				};
 				if (requestId !== editorLoadRequestRef.current) {
 					return;
 				}
@@ -260,6 +264,14 @@ export function useFileOperations(p: UseFileOperationsParams) {
 						return;
 					}
 					setEditorInlineDiffState(normalizedRel, inlineDiff);
+				} else if (r.ok === false && r.error === 'file-too-large') {
+					// info 文件超过 2MB 上限：编辑器显示不可打开提示而非空白
+					setEditorValue(t('editor.fileTooLarge'));
+					setEditorInlineDiffState(normalizedRel, null);
+				} else if (r.ok === false && r.error === 'binary-file') {
+					// info 二进制文件：编辑器显示不支持查看提示而非乱码
+					setEditorValue(t('editor.binaryFile'));
+					setEditorInlineDiffState(normalizedRel, null);
 				} else {
 					setEditorValue('');
 					setEditorInlineDiffState(normalizedRel, null);
@@ -280,11 +292,23 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			return;
 		}
 		try {
-			const r = (await shell.invoke('fs:readFile', filePath.trim())) as { ok: boolean; content?: string };
+			const r = (await shell.invoke('fs:readFile', filePath.trim())) as {
+				ok: boolean;
+				content?: string;
+				error?: string;
+			};
 			if (r.ok && r.content !== undefined) {
 				setEditorValue(r.content);
 				const inlineDiff = await resolveEditorInlineDiff(filePath.trim(), r.content);
 				setEditorInlineDiffState(filePath.trim(), inlineDiff);
+			} else if (r.ok === false && r.error === 'file-too-large') {
+				// info 文件超过 2MB 上限：编辑器显示不可打开提示
+				setEditorValue(t('editor.fileTooLarge'));
+				setEditorInlineDiffState(filePath.trim(), null);
+			} else if (r.ok === false && r.error === 'binary-file') {
+				// info 二进制文件：编辑器显示不支持查看提示
+				setEditorValue(t('editor.binaryFile'));
+				setEditorInlineDiffState(filePath.trim(), null);
 			}
 		} catch (e) {
 			setEditorValue(t('app.readFileFailed', { detail: String(e) }));

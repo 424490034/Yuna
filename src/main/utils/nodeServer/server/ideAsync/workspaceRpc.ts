@@ -20,6 +20,12 @@ import { getAsyncWindowById } from '../../../routerWin/ide/asyncAppWindow';
 import { lspService } from '../../../aiRuntime/ide/lsp/LspService';
 import { resolveInRoot } from './workspacePath';
 import {
+  DIR_LIST_MAX_ENTRIES,
+  EDITOR_READ_MAX_BYTES,
+  isLikelyBinaryBuffer,
+  truncateWithTotal,
+} from './workspaceGuardCore';
+import {
   createSymbolIndexStore,
   extractSymbolsFromContent,
   matchSymbolHits,
@@ -509,7 +515,9 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
       try {
         const dirents = await fs.readdir(abs, { withFileTypes: true });
-        const entries = dirents
+        // info 忽略 node_modules/.git 等重目录名，防文件树全量渲染卡顿
+        const filtered = dirents.filter((ent) => !IGNORED_DIR_NAMES.has(ent.name));
+        const entries = filtered
           .map((ent) => ({
             name: ent.name,
             isDirectory: ent.isDirectory(),
@@ -522,7 +530,9 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
                 ? -1
                 : 1,
           );
-        return { ok: true, entries };
+        // info 单目录条目超限截断（先排序后截取；返回 truncated/total 供前端显示占位行，向后兼容）
+        const cut = truncateWithTotal(entries, DIR_LIST_MAX_ENTRIES);
+        return { ok: true, entries: cut.items, truncated: cut.truncated, total: cut.total };
       } catch {
         return { ok: false, error: 'readdir-failed' };
       }
@@ -539,7 +549,17 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         return { ok: false, error: 'path-outside-workspace' };
       }
       try {
-        return { ok: true, content: await fs.readFile(abs, 'utf-8') };
+        // info 大小上限（2MB）：编辑器场景拒绝全量读取，防超大文件拖垮渲染层
+        const stat = await fs.stat(abs);
+        if (stat.size > EDITOR_READ_MAX_BYTES) {
+          return { ok: false, error: 'file-too-large' };
+        }
+        // info 二进制粗检（头部 8KB NUL 字节）：拒绝二进制文件进编辑器
+        const buf = await fs.readFile(abs);
+        if (isLikelyBinaryBuffer(buf)) {
+          return { ok: false, error: 'binary-file' };
+        }
+        return { ok: true, content: buf.toString('utf-8') };
       } catch (err) {
         return {
           ok: false,

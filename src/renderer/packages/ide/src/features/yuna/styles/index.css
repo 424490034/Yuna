@@ -14239,7 +14239,8 @@ body.is-resizing-browser-capture-dock {
 }
 
 .ref-explorer-loading,
-.ref-explorer-empty {
+.ref-explorer-empty,
+.ref-explorer-truncated-hint {
 	font-size: 11px;
 	color: var(--void-fg-3);
 	padding: 8px 14px;

@@ -894,6 +894,7 @@ export const messagesZhCN: Record<string, string> = {
 	'explorer.errClipboard': '无法写入剪贴板。',
 	'explorer.errRename': '重命名失败。',
 	'explorer.errDelete': '删除失败。',
+	'explorer.dirTruncated': '目录条目过多已截断（共 {{total}} 项），可使用搜索定位',
 	'app.filePreview': '文件预览',
 	'app.filePreviewChangeLabel': 'AI 改动',
 	'app.filePreviewAcceptChange': '保留',
@@ -1005,6 +1006,8 @@ export const messagesZhCN: Record<string, string> = {
 	'editor.closeDirtyContent': '「{{file}}」有未保存的修改，关闭前要保存吗？',
 	'editor.closeAndSave': '保存并关闭',
 	'editor.closeDirtyDiscard': '直接关闭',
+	'editor.fileTooLarge': '文件超过 2MB，编辑器暂不支持打开',
+	'editor.binaryFile': '二进制文件不支持在编辑器中查看',
 
 	// token usage
 	'usage.tokens': '↑{{input}} ↓{{output}} tokens',

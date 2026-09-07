@@ -909,6 +909,7 @@ export const messagesEn: Record<string, string> = {
 	'explorer.errClipboard': 'Could not copy to clipboard.',
 	'explorer.errRename': 'Could not rename.',
 	'explorer.errDelete': 'Could not delete.',
+	'explorer.dirTruncated': 'Too many entries, list truncated ({{total}} total). Try search to locate files',
 	'app.filePreview': 'File preview',
 	'app.filePreviewChangeLabel': 'AI change',
 	'app.filePreviewAcceptChange': 'Keep',
@@ -1030,6 +1031,8 @@ export const messagesEn: Record<string, string> = {
 		'“{{file}}” has unsaved changes. Save before closing?',
 	'editor.closeAndSave': 'Save and close',
 	'editor.closeDirtyDiscard': 'Close without saving',
+	'editor.fileTooLarge': 'File exceeds 2 MB and cannot be opened in the editor',
+	'editor.binaryFile': 'Binary files are not supported in the editor',
 
 	// token usage
 	'usage.tokens': '↑{{input}} ↓{{output}} tokens',
