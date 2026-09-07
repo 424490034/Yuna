@@ -490,6 +490,7 @@ const IDE_MCP_INVOKE_CHANNELS = new Set<string>([
   'mcp:startServer',
   'mcp:stopServer',
   'mcp:restartServer',
+  'mcp:deleteServer',
 ]);
 
 /** 宿主 MCP 配置/运行时的宽松读取形状 */
@@ -699,6 +700,21 @@ const invokeIdeMcp = async (
           ? undefined
           : (error ?? `server 状态为 ${status}`),
     };
+  }
+  // info 删除：载荷 {id} 映射宿主 {serverId}，宿主无运行时回包直接成功
+  if (channel === 'mcp:deleteServer') {
+    const payload = (rpcArgs[0] ?? {}) as HostMcpRecord;
+    const serverId = String(payload.id ?? '');
+    if (!serverId) {
+      return { ok: false, error: 'invalid-server-id' };
+    }
+    const resp = await postNodeServer('/mcp/remove-server', {
+      body: { serverId },
+    });
+    if (!resp) {
+      return null;
+    }
+    return { ok: true };
   }
   return null;
 };
@@ -1814,6 +1830,7 @@ const invokeHandler = async (
     case channel === 'mcp:stopServer':
     case channel === 'mcp:restartServer':
     case channel === 'mcp:saveServer':
+    case channel === 'mcp:deleteServer':
       return { ok: true };
     case channel === 'feishu:getCallbackUrls':
       return { urls: [] };
@@ -1982,3 +1999,9 @@ export const installYunaShellMock = (): void => {
   if (window.yunaShell) return;
   window.yunaShell = createYunaShellMock() as unknown as Window['yunaShell'];
 };
+
+/**
+ * 判定当前是否平台 Electron 环境（存在 window.electron 注入）
+ * 供组件层区分真实数据源与浏览器 mock 行为
+ */
+export const hasPlatformElectron = (): boolean => getPlatformElectron() !== null;

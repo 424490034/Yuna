@@ -927,17 +927,27 @@ export const handleCaptureAction = async (
       return { ok: true };
     }
     case 'proxyCopySnippet': {
-      // info 生成带代理的请求片段（curl/wget/python/node/env 五种）
+      // info 生成带代理与 CA 信任参数的请求片段（curl/wget/python/node/env 五种）
       const mitm = await import('../../../aiRuntime/ide/browser/browserMitmProxy');
       const format = typeof payload.format === 'string' ? payload.format : 'curl';
       const status = mitm.getBrowserCaptureProxyStatus();
       const proxyUrl = `http://${status.primaryAddress}:${status.port}`;
+      // 抓包代理 CA 证书路径（HTTPS 拦截需外部工具显式信任）
+      const caCertPath = status.caCertPath;
       const snippets: Record<string, string> = {
-        curl: `curl -x ${proxyUrl} <url>`,
-        wget: `wget -e use_proxy=yes -e http_proxy=${proxyUrl} <url>`,
-        python: `proxies = {"http": "${proxyUrl}", "https": "${proxyUrl}"}`,
-        node: `new HttpsProxyAgent("${proxyUrl}")`,
-        env: `export http_proxy=${proxyUrl}\nexport https_proxy=${proxyUrl}`,
+        curl: `curl -x ${proxyUrl} --cacert "${caCertPath}" <url>`,
+        wget: `wget -e use_proxy=yes -e http_proxy=${proxyUrl} --ca-certificate="${caCertPath}" <url>`,
+        python: [
+          '# 信任抓包代理 CA 以通过 HTTPS 拦截的证书校验',
+          `# 也可设置环境变量：export REQUESTS_CA_BUNDLE="${caCertPath}"`,
+          `proxies = {"http": "${proxyUrl}", "https": "${proxyUrl}"}`,
+          `requests.get("<url>", proxies=proxies, verify="${caCertPath}")`,
+        ].join('\n'),
+        node: `process.env.NODE_EXTRA_CA_CERTS = '${caCertPath}';\nnew HttpsProxyAgent("${proxyUrl}")`,
+        env:
+          process.platform === 'win32'
+            ? `setx http_proxy "${proxyUrl}"\nsetx https_proxy "${proxyUrl}"\nsetx NODE_EXTRA_CA_CERTS "${caCertPath}"`
+            : `export http_proxy=${proxyUrl}\nexport https_proxy=${proxyUrl}\nexport NODE_EXTRA_CA_CERTS="${caCertPath}"`,
       };
       return { ok: true, snippet: snippets[format] ?? '' };
     }

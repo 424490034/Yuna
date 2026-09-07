@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
+import { hasPlatformElectron } from '../../mock/yunaShellMock';
 import { formatMcpCommandPreview, serializeMcpArgs, serializeMcpKeyValueEntries } from '../../utils/mcpFormUtils';
 import { SettingsMcpJsonEditor } from './SettingsMcpJsonEditor';
 import { VoidSelect } from '../common/VoidSelect';
@@ -137,6 +138,10 @@ type McpServerEditFormProps = {
 	onCancel: () => void;
 	onDelete?: () => void;
 	isNew: boolean;
+	/** 保存请求进行中（禁用表单动作按钮防止重复提交） */
+	isSaving?: boolean;
+	/** 删除请求进行中（禁用删除按钮防止重复提交） */
+	isDeleting?: boolean;
 };
 
 type DraftArgEntry = {
@@ -164,7 +169,7 @@ function createDraftKeyValueEntries(entries: Record<string, string> | undefined)
 	return Object.entries(entries ?? {}).map(([key, value]) => ({ id: newId(), key, value }));
 }
 
-function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew }: McpServerEditFormProps) {
+function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew, isSaving = false, isDeleting = false }: McpServerEditFormProps) {
 	const { t } = useI18n();
 	
 	const [showEnv, setShowEnv] = useState(false);
@@ -548,14 +553,14 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 			</div>
 			
 			<div className="ref-mcp-edit-actions">
-				<button type="button" className="ref-mcp-edit-save" onClick={onSave}>
+				<button type="button" className="ref-mcp-edit-save" onClick={onSave} disabled={isSaving}>
 					{t('common.save')}
 				</button>
-				<button type="button" className="ref-mcp-edit-cancel" onClick={onCancel}>
+				<button type="button" className="ref-mcp-edit-cancel" onClick={onCancel} disabled={isSaving}>
 					{t('common.cancel')}
 				</button>
 				{!isNew && onDelete ? (
-					<button type="button" className="ref-mcp-edit-delete" onClick={onDelete}>
+					<button type="button" className="ref-mcp-edit-delete" onClick={onDelete} disabled={isSaving || isDeleting}>
 						<IconTrash />
 						<span>{t('common.delete')}</span>
 					</button>
@@ -578,6 +583,8 @@ type McpServerRowProps = {
 	readOnly?: boolean;
 	pendingAction?: 'start' | 'stop' | 'restart';
 	actionError?: string | null;
+	/** 删除请求进行中（禁用行删除按钮防重复提交） */
+	deleteBusy?: boolean;
 };
 
 function deriveDisplayMcpStatus(
@@ -624,6 +631,7 @@ function McpServerRow({
 	readOnly = false,
 	pendingAction,
 	actionError,
+	deleteBusy = false,
 }: McpServerRowProps) {
 	const { t } = useI18n();
 	const [expanded, setExpanded] = useState(false);
@@ -687,6 +695,7 @@ function McpServerRow({
 							type="button"
 							className="ref-mcp-server-action ref-mcp-server-action--delete"
 							onClick={onDelete}
+							disabled={deleteBusy}
 							title={t('common.delete')}
 						>
 							<IconTrash />
@@ -779,6 +788,10 @@ export function SettingsMcpPanel({
 	const [pendingPluginToggleIds, setPendingPluginToggleIds] = useState<string[]>([]);
 	const [pendingActions, setPendingActions] = useState<Record<string, 'start' | 'stop' | 'restart'>>({});
 	const [actionErrors, setActionErrors] = useState<Record<string, string>>({});
+	/** 保存请求进行中（平台环境禁用表单动作按钮） */
+	const [isSaving, setIsSaving] = useState(false);
+	/** 删除请求进行中的 server id（平台环境禁用删除按钮） */
+	const [deletingId, setDeletingId] = useState<string | null>(null);
 	
 	const statusMap = useMemo(() => {
 		const map = new Map<string, McpServerStatus>();
@@ -814,21 +827,54 @@ export function SettingsMcpPanel({
 		setEditingConfig(null);
 	}, []);
 	
-	const saveEdit = useCallback(() => {
-		if (!editingConfig) return;
-		const existing = servers.findIndex(s => s.id === editingConfig.id);
-		if (existing >= 0) {
-			onChangeServers(servers.map((s, i) => i === existing ? editingConfig : s));
-		} else {
-			onChangeServers([...servers, editingConfig]);
+	const saveEdit = useCallback(async () => {
+		if (!editingConfig || isSaving) return;
+		// info 浏览器 mock 环境：保持纯本地快照行为
+		if (!shell || !hasPlatformElectron()) {
+			const existing = servers.findIndex(s => s.id === editingConfig.id);
+			if (existing >= 0) {
+				onChangeServers(servers.map((s, i) => i === existing ? editingConfig : s));
+			} else {
+				onChangeServers([...servers, editingConfig]);
+			}
+			setEditingId(null);
+			setEditingConfig(null);
+			return;
 		}
-		setEditingId(null);
-		setEditingConfig(null);
-	}, [editingConfig, servers, onChangeServers]);
-	
-	const deleteServer = useCallback((id: string) => {
-		onChangeServers(servers.filter(s => s.id !== id));
-	}, [servers, onChangeServers]);
+		// info 平台环境：CRUD 走宿主 SQLite 真源（settings 快照为死存储，主进程不读取）
+		const isNewServer = !servers.some(s => s.id === editingConfig.id);
+		// info 乐观更新先行；新增场景剥掉本地 id 让桥接走宿主 add 分支生成真实 id
+		const optimisticServers = isNewServer
+			? [...servers, editingConfig]
+			: servers.map((s) => (s.id === editingConfig.id ? editingConfig : s));
+		const payloadConfig: Record<string, unknown> = isNewServer
+			? { ...editingConfig, id: undefined }
+			: { ...editingConfig };
+		onChangeServers(optimisticServers);
+		setIsSaving(true);
+		try {
+			const result = (await shell.invoke('mcp:saveServer', payloadConfig)) as { ok?: boolean; error?: string } | undefined;
+			if (result?.ok === false) {
+				// info 保存失败：回滚乐观更新并保留编辑态显示错误
+				onChangeServers(servers);
+				setActionErrors((prev) => ({ ...prev, [editingConfig.id]: result.error ?? 'save failed' }));
+				return;
+			}
+			// info 保存成功：以宿主真源回写列表（拿到真实 host id），再退出编辑态
+			const refreshed = (await shell.invoke('mcp:getServers')) as { servers?: McpServerConfig[] } | undefined;
+			if (Array.isArray(refreshed?.servers)) {
+				onChangeServers(refreshed.servers ?? []);
+			}
+			setEditingId(null);
+			setEditingConfig(null);
+		} catch {
+			// info invoke 异常：回滚乐观更新并保留编辑态显示错误
+			onChangeServers(servers);
+			setActionErrors((prev) => ({ ...prev, [editingConfig.id]: 'ide-mcp-service-unreachable' }));
+		} finally {
+			setIsSaving(false);
+		}
+	}, [editingConfig, isSaving, shell, servers, onChangeServers]);
 
 	const clearActionError = useCallback((id: string) => {
 		setActionErrors((prev) => {
@@ -837,6 +883,34 @@ export function SettingsMcpPanel({
 			return next;
 		});
 	}, []);
+
+	const deleteServer = useCallback(async (id: string) => {
+		if (deletingId) return;
+		// info 浏览器 mock 环境：保持纯本地快照行为
+		if (!shell || !hasPlatformElectron()) {
+			onChangeServers(servers.filter(s => s.id !== id));
+			return;
+		}
+		// info 平台环境：先删除宿主真源，成功后再过滤本地列表
+		setDeletingId(id);
+		clearActionError(id);
+		try {
+			const result = (await shell.invoke('mcp:deleteServer', { id })) as { ok?: boolean; error?: string } | undefined;
+			if (result?.ok === false) {
+				setActionErrors((prev) => ({ ...prev, [id]: result.error ?? 'delete failed' }));
+				return;
+			}
+			onChangeServers(servers.filter((s) => s.id !== id));
+			// info 删除的是当前编辑中的 server 时同步退出编辑态
+			if (id === editingId) {
+				cancelEdit();
+			}
+		} catch {
+			setActionErrors((prev) => ({ ...prev, [id]: 'ide-mcp-service-unreachable' }));
+		} finally {
+			setDeletingId(null);
+		}
+	}, [deletingId, shell, servers, onChangeServers, clearActionError, editingId, cancelEdit]);
 
 	const handleStartServer = useCallback(
 		async (id: string) => {
@@ -960,6 +1034,28 @@ export function SettingsMcpPanel({
 		onRefreshStatuses();
 	}, [onRefreshStatuses]);
 
+	// info 平台环境挂载时以宿主真源覆盖死快照水合（浏览器 mock 无 mcp:getServers 数据，跳过）
+	useEffect(() => {
+		if (!shell || !hasPlatformElectron()) {
+			return;
+		}
+		let cancelled = false;
+		const refreshServers = async () => {
+			try {
+				const result = (await shell.invoke('mcp:getServers')) as { servers?: McpServerConfig[] } | undefined;
+				if (!cancelled && Array.isArray(result?.servers)) {
+					onChangeServers(result.servers ?? []);
+				}
+			} catch {
+				// info 真源不可达时保留快照水合结果，避免面板空白
+			}
+		};
+		void refreshServers();
+		return () => {
+			cancelled = true;
+		};
+	}, [shell, onChangeServers]);
+
 	useEffect(() => {
 		if (!shell) {
 			setPluginServers([]);
@@ -1050,16 +1146,23 @@ export function SettingsMcpPanel({
 					<h3 className="ref-settings-mcp-edit-title">
 						{servers.some(s => s.id === editingId) ? t('mcp.editServer') : t('mcp.newServer')}
 					</h3>
+					{actionErrors[editingId] ? (
+						<div className="ref-mcp-server-error">
+							<IconAlert />
+							<span>{actionErrors[editingId]}</span>
+						</div>
+					) : null}
 					<McpServerEditForm
 						config={editingConfig}
 						onChange={setEditingConfig}
 						onSave={saveEdit}
 						onCancel={cancelEdit}
 						onDelete={() => {
-							deleteServer(editingId);
-							cancelEdit();
+							void deleteServer(editingId);
 						}}
 						isNew={!servers.some(s => s.id === editingId)}
+						isSaving={isSaving}
+						isDeleting={deletingId === editingId}
 					/>
 				</div>
 			) : null}
@@ -1080,9 +1183,10 @@ export function SettingsMcpPanel({
 										onStart={() => handleStartServer(config.id)}
 										onStop={() => handleStopServer(config.id)}
 										onRestart={() => handleRestartServer(config.id)}
-										onDelete={() => deleteServer(config.id)}
+										onDelete={() => void deleteServer(config.id)}
 										pendingAction={pendingActions[config.id]}
 										actionError={actionErrors[config.id] ?? null}
+										deleteBusy={deletingId === config.id}
 									/>
 								</li>
 							))}
