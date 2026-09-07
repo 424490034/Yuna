@@ -2,7 +2,10 @@ import { BrowserWindow } from 'electron';
 import path from 'node:path';
 import { PreloadPath } from '../../../main';
 import { appPath, isDevelopment } from '../../../config/config';
-import { registerYunaHostWindow } from './yunaAppWindow';
+import {
+  attachPreventUnloadConfirm,
+  registerYunaHostWindow,
+} from './yunaAppWindow';
 
 /** IDE 窗口边界 */
 export interface IdeWindowBounds {
@@ -93,6 +96,8 @@ function createIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
   ideWins.add(ideWin);
   // info 注册 async 宿主窗口身份，async 独立窗口通道凭 yunaWinId 定位窗口
   const yunaWinId = registerYunaHostWindow(ideWin);
+  // info 挂载未保存修改关闭确认（渲染层 beforeunload 拦截时弹窗兜底）
+  attachPreventUnloadConfirm(ideWin);
   const url = new URL(createIdeUrl(params));
   url.searchParams.set('yunaWinId', yunaWinId);
   ideWin.loadURL(url.toString());

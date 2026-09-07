@@ -3,7 +3,7 @@
 // info 窗口身份通过 URL query 参数 yunaWinId 传递给渲染层，nodeServer 调用凭此定位窗口
 // info 每 host 维度复用：同 host 同 kind(+surface) 已有存活窗口时聚焦，否则新建
 
-import { BrowserWindow, screen, type Rectangle } from 'electron';
+import { BrowserWindow, dialog, screen, type Rectangle } from 'electron';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { PreloadPath } from '../../../main';
@@ -101,6 +101,30 @@ const resolveCenteredBounds = (): Rectangle => {
     x: workArea.x + Math.floor((workArea.width - width) / 2),
     y: workArea.y + Math.floor((workArea.height - height) / 2),
   };
+};
+
+/**
+ * 挂载未保存修改关闭确认：渲染层 beforeunload 拦截（存在未保存编辑内容）时弹确认框
+ * 确认 → 解除拦截并强制关闭；取消 → 维持现状（数据不丢）
+ */
+export const attachPreventUnloadConfirm = (win: BrowserWindow): void => {
+  win.webContents.on('will-prevent-unload', (event) => {
+    const options: Electron.MessageBoxOptions = {
+      type: 'warning',
+      buttons: ['放弃更改并关闭', '取消'],
+      defaultId: 1,
+      cancelId: 1,
+      title: '未保存的修改',
+      message: '编辑器存在未保存的修改，关闭后将丢失。确定要关闭吗？',
+    };
+    void dialog.showMessageBox(win, options).then(({ response }) => {
+      if (response === 0) {
+        // info 用户确认放弃：解除 beforeunload 拦截并重新执行关闭
+        event.preventDefault();
+        win.destroy();
+      }
+    });
+  });
 };
 
 /** 判断注册表条目窗口是否存活 */
@@ -204,6 +228,8 @@ const createYunaWindow = (opts: {
   };
   entriesByYunaId.set(yunaWinId, entry);
   win.once('closed', () => cleanupEntry(entry));
+  // info 挂载未保存修改关闭确认（渲染层 beforeunload 拦截时弹窗兜底）
+  attachPreventUnloadConfirm(win);
 
   win.loadURL(
     createYunaWindowUrl({
