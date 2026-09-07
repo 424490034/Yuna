@@ -424,7 +424,12 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			setActiveTabId(newActive?.id ?? null);
 			if (newActive) {
 				setFilePath(newActive.filePath);
-				void loadFileIntoEditor(newActive.filePath);
+				// info 相邻激活页优先恢复未保存缓冲（与切页路径一致，防关闭引发重读丢修改）
+				if (typeof newActive.draft === 'string') {
+					setEditorValue(newActive.draft);
+				} else {
+					void loadFileIntoEditor(newActive.filePath);
+				}
 			} else {
 				setFilePath('');
 				setEditorValue('');
