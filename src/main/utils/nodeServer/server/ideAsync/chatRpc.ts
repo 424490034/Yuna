@@ -140,8 +140,8 @@ interface IdeChatSnapshot {
   >;
   /** 每线程子 agent 会话快照（threadId → 条目；单 agent 场景 id=threadId） */
   agentSessions: Record<string, IdeAgentSessionEntry>;
-  /** 每线程上下文压缩基线（summary 级别触发时记录，供跨轮观测；不触发快照推送） */
-  compactState: Record<string, { summarizedUpTo: number }>;
+  /** 每线程上下文压缩基线（summary 级别触发时记录；lastSummary 供跨轮复用摘要跳过 LLM） */
+  compactState: Record<string, { summarizedUpTo: number; lastSummary?: string; lastSummaryAt?: number }>;
   /** 每线程 ToolSearch 已发现的 MCP 工具全名名单（跨轮免重复发现；下轮延迟装配保留集） */
   discoveredTools: Record<string, string[]>;
 }
@@ -774,6 +774,8 @@ function dispatchTurn(
     planExecute,
     builtinRole,
     history: historyItems,
+    // info 跨轮摘要缓存读取透传（复用命中时服务层跳过 LLM 摘要；旧数据无 lastSummary 自动走生成分支）
+    compactState: snapshot.compactState[threadId],
     onFinish: (structuredContent, flattenedText) => {
       // info 助手消息结构化落库；线程摘要与自动命名同步收尾
       const next = readSnapshot();
@@ -834,9 +836,13 @@ function dispatchTurn(
       });
     },
     onCompactState: (state) => {
-      // info 压缩基线持久化（跨轮防重复摘要观测；仅更新压缩状态，不触发快照推送）
+      // info 压缩基线与生效摘要文本持久化（跨轮复用缓存；仅更新压缩状态，不触发快照推送）
       const next = readSnapshot();
-      next.compactState[threadId] = state;
+      next.compactState[threadId] = {
+        summarizedUpTo: state.summarizedUpTo,
+        ...(state.lastSummary ? { lastSummary: state.lastSummary } : {}),
+        ...(state.lastSummary ? { lastSummaryAt: Date.now() } : {}),
+      };
       writeSnapshot(next);
     },
     discoveredTools: snapshot.discoveredTools[threadId] ?? [],

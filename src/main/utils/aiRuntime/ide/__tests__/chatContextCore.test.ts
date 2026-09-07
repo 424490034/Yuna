@@ -4,7 +4,9 @@ import {
   deferredMcpTools,
   estimateHistoryTokens,
   compactHistoryForSend,
+  shouldRegenerateSummary,
   type CompactHistoryItem,
+  type SummaryCache,
 } from '../chat/chatContextCore';
 import {
   parseAgentAssistantPayload,
@@ -284,5 +286,51 @@ describe('chatContextCore deferredMcpTools', () => {
     }
     expect(out.tools['mcp__x__a']).toBeUndefined();
     expect(out.tools['mcp__x__b']).toBeUndefined();
+  });
+});
+
+/** shouldRegenerateSummary：跨轮摘要缓存复用判定纯函数 */
+describe('chatContextCore shouldRegenerateSummary', () => {
+  it('用例1：无缓存时需要重新生成摘要', () => {
+    const history = [hist('user', 'a'.repeat(100)), hist('assistant', 'b'.repeat(100))];
+    expect(shouldRegenerateSummary(undefined, history, 1000)).toBe(true);
+  });
+
+  it('用例2：缓存存在且新增内容不过量时复用缓存（false）', () => {
+    // info 历史共 6 条，前 2 条已被摘要覆盖（基线 summarizedUpTo=2）
+    const history: Array<{ role: 'user' | 'assistant'; content: string }> = [
+      hist('user', '旧1'),
+      hist('assistant', '旧2'),
+      hist('user', '近3'),
+      hist('assistant', '近4'),
+      hist('user', '近5'),
+      hist('assistant', '近6'),
+    ];
+    // info 缓存摘要 40 字符 ≈ 10 token；新增区间（索引 2..5）共 8 字符 ≈ 2 token
+    const cache: SummaryCache = {
+      summarizedUpTo: 2,
+      lastSummary: '摘'.repeat(40),
+      lastSummaryAt: Date.now(),
+    };
+    // info 新增 2 + 缓存摘要 10 = 12 token ≤ tokenLimit 20：复用缓存
+    expect(shouldRegenerateSummary(cache, history, 20)).toBe(false);
+  });
+
+  it('用例3：新增内容巨量导致"缓存摘要+新增"超限时需要重新生成（true）', () => {
+    // info 前 2 条为已摘要旧区间，其后新增巨量内容
+    const history: Array<{ role: 'user' | 'assistant'; content: string }> = [
+      hist('user', '旧1'),
+      hist('assistant', '旧2'),
+      hist('user', 'x'.repeat(800)),
+      hist('assistant', 'x'.repeat(800)),
+    ];
+    // info 缓存摘要 40 字符 ≈ 10 token；新增区间（索引 2..3）1600 字符 ≈ 400 token
+    const cache: SummaryCache = {
+      summarizedUpTo: 2,
+      lastSummary: '摘'.repeat(40),
+      lastSummaryAt: Date.now(),
+    };
+    // info 新增 400 + 缓存摘要 10 = 410 token > tokenLimit 300：需要重新生成
+    expect(shouldRegenerateSummary(cache, history, 300)).toBe(true);
   });
 });

@@ -63,7 +63,9 @@ import {
   deferredMcpTools,
   estimateHistoryTokens,
   formatMessageForSummary,
+  shouldRegenerateSummary,
   type CompactHistoryItem,
+  type SummaryCache,
 } from './chatContextCore';
 import {
   createStreamTimeoutManager,
@@ -214,17 +216,20 @@ async function generateHistorySummary(
 
 /**
  * 三级压缩历史组装（只作用于发往模型副本，落库原文不变）：
- * 估算超限 → L1 预算裁剪 → 仍超限且允许摘要时 LLM 生成摘要替换（L2）→ 兜底丢最旧（L3）
- * @returns 发往模型的历史 + 实际压缩级别 + summary 基线索引
+ * 估算超限 → L1 预算裁剪 → 仍超限时优先复用跨轮缓存摘要（跳过 LLM）→ 否则 L2 LLM 生成摘要替换 → 兜底丢最旧（L3）
+ * @returns 发往模型的历史 + 实际压缩级别 + summary 基线索引 + 生效摘要文本（供调用方持久化跨轮缓存）
  */
 async function compactHistoryForModelSend(
   history: IdeChatHistoryItem[],
   config: AIAssistantRuntimeConfig,
   contextWindowTokens: number,
+  /** 跨轮摘要缓存（compactState 持久化透传；无则退化为每轮生成） */
+  cachedSummary?: SummaryCache,
 ): Promise<{
   items: IdeChatHistoryItem[];
   level: 'none' | 'budget' | 'summary' | 'fallback';
   summarizedUpTo?: number;
+  lastSummary?: string;
 }> {
   // info token 上限 = 上下文窗口 80%（模型未配置窗口时用 100k 缺省折算）
   const tokenLimit = Math.floor(contextWindowTokens * CONTEXT_BUDGET_RATIO);
@@ -239,17 +244,26 @@ async function compactHistoryForModelSend(
   if (afterBudget.level === 'budget') {
     return { items: afterBudget.items, level: afterBudget.level };
   }
-  // info L2：当前会话模型生成摘要（失败重试 ≤3 次后降级 L3——由 summaryText=null 表达）
-  const summaryText = await generateHistorySummary(
-    config,
-    history.slice(0, history.length - recentKeep),
-  );
+  // info 复用判定：缓存存在且"缓存摘要 + 新增内容"未超限时跳过 LLM 调用（旧数据无 lastSummary 走 regenerate 分支）
+  const needRegen = shouldRegenerateSummary(cachedSummary, history, tokenLimit);
+  // info L2：缓存复用或当前会话模型生成摘要（生成失败重试 ≤3 次后降级 L3——由 summaryText=null 表达）
+  let summaryText: string | null = null;
+  if (!needRegen && cachedSummary?.lastSummary) {
+    // info 复用缓存摘要（省一次 LLM 调用；摘要文本替换全区间，粒度粗化可接受）
+    summaryText = cachedSummary.lastSummary;
+  } else {
+    summaryText = await generateHistorySummary(
+      config,
+      history.slice(0, history.length - recentKeep),
+    );
+  }
   // info 最终压缩：summaryText 非空走摘要替换，null 降级丢最旧
   const result = compactHistoryForSend(history, { tokenLimit, recentKeep, summaryText });
   return {
     items: result.items,
     level: result.level,
     ...(result.summarizedUpTo !== undefined ? { summarizedUpTo: result.summarizedUpTo } : {}),
+    ...(summaryText ? { lastSummary: summaryText } : {}),
   };
 }
 
@@ -2046,14 +2060,16 @@ export interface IdeChatTurnOptions {
   builtinRole?: string;
   /** 历史消息（含本轮用户消息与可选结构化 parts，由存储层提供） */
   history: IdeChatHistoryItem[];
+  /** 跨轮摘要缓存（存储层从 compactState 快照读取传入；复用命中时跳过 LLM 摘要） */
+  compactState?: SummaryCache;
   /** 本轮结束后回调（结构化落库内容 + 纯文本摘要；用于存储层收尾与自动命名） */
   onFinish?: (structuredContent: string, flattenedText: string) => void;
   /** 非完成终态（aborted/failed）部分落盘回调：已有结构化内容非空时由实现侧调用 */
   onPersistPartial?: (structuredContent: string, flattenedText: string) => void;
   /** 本轮终态回调（completed=正常完成 failed=错误 aborted=中止；会话快照收尾用） */
   onSettled?: (outcome: 'completed' | 'failed' | 'aborted', finalText: string) => void;
-  /** 压缩状态基线回调（summary 级别触发时，供调用方持久化跨轮防重复摘要） */
-  onCompactState?: (state: { summarizedUpTo: number }) => void;
+  /** 压缩状态基线回调（summary 级别触发时携带生效摘要文本，供调用方持久化跨轮复用缓存） */
+  onCompactState?: (state: { summarizedUpTo: number; lastSummary?: string }) => void;
   /** 跨轮已发现的 MCP 工具全名名单（由存储层从快照读取传入，延迟装配保留集与 tool_search 去重源） */
   discoveredTools?: string[];
   /** ToolSearch 发现回调（发现新 MCP 工具时发射，供调用方持久化跨轮名单） */
@@ -2286,7 +2302,12 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
       typeof resolution.contextWindowTokens === 'number' && resolution.contextWindowTokens > 0
         ? resolution.contextWindowTokens
         : DEFAULT_CONTEXT_WINDOW_TOKENS;
-    const compacted = await compactHistoryForModelSend(history, resolution.config, contextWindowTokens);
+    const compacted = await compactHistoryForModelSend(
+      history,
+      resolution.config,
+      contextWindowTokens,
+      options.compactState,
+    );
     const compactedHistory = compacted.items;
     if (compacted.level !== 'none') {
       aiLogger.info(
@@ -2294,7 +2315,10 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
       );
     }
     if (compacted.summarizedUpTo !== undefined && options.onCompactState) {
-      options.onCompactState({ summarizedUpTo: compacted.summarizedUpTo });
+      options.onCompactState({
+        summarizedUpTo: compacted.summarizedUpTo,
+        ...(compacted.lastSummary ? { lastSummary: compacted.lastSummary } : {}),
+      });
     }
     // info 轮次预处理：技能 ./slug 触发 / 斜杠命令模板展开 / 规则全文（基于末条用户文本）
     const lastUserText = [...compactedHistory].reverse().find((h) => h.role === 'user')?.content ?? '';

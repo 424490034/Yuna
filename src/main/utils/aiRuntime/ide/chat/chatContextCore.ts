@@ -363,3 +363,34 @@ export function deferredMcpTools(
   next[TOOL_SEARCH_NAME] = { ...TOOL_SEARCH_STUB };
   return { tools: next, deferred: true };
 }
+
+/** 跨轮摘要缓存（compactState 持久化形状；lastSummary 缺失按无缓存处理自然迁移） */
+export interface SummaryCache {
+  /** 摘要覆盖的消息数基线 */
+  summarizedUpTo: number;
+  /** 缓存的摘要文本 */
+  lastSummary?: string;
+  /** 摘要生成时间戳 */
+  lastSummaryAt?: number;
+}
+
+/**
+ * 判定是否需要重新生成摘要：缓存不存在 → 需要；
+ * 缓存之后新增内容的 token 估算 + 缓存摘要本身 ≤ tokenLimit → 复用（false）；
+ * 新增内容过多导致"缓存摘要+新增"已超限 → 需要重新生成（true，摘要区间扩到全量）
+ */
+export function shouldRegenerateSummary(
+  cache: SummaryCache | undefined,
+  history: Array<{ role: 'user' | 'assistant'; content: string }>,
+  tokenLimit: number,
+): boolean {
+  // info 无缓存或缓存缺摘要文本（旧数据无 lastSummary）：必须生成摘要
+  if (!cache || !cache.lastSummary) {
+    return true;
+  }
+  // info 缓存摘要自身 token 估算（chars/4 启发式，与 estimateHistoryTokens 同口径）
+  const summaryTokens = Math.ceil(cache.lastSummary.length / 4);
+  // info 缓存基线之后的新增内容 token 估算
+  const newTokens = estimateHistoryTokens(history.slice(cache.summarizedUpTo));
+  return summaryTokens + newTokens > tokenLimit;
+}
