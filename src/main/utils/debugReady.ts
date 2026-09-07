@@ -10,14 +10,24 @@ import path from 'path';
 // info 修改路径需同步三处
 const DEBUG_READY_DIR = path.resolve(process.cwd(), 'node_modules/.cache/yuna-debug');
 
-// info 就绪标记文件完整路径
-const DEBUG_READY_FILE = path.join(DEBUG_READY_DIR, 'ready.json');
-
 // info 默认主进程 Inspector 端口（与 start:debug 脚本保持一致）
 const DEFAULT_INSPECT_PORT = 9229;
 
 // info 是否处于调试模式（由 start:debug 脚本注入的环境变量判定）
 export const isDebugMode = (): boolean => Boolean(process.env.YUNA_DEBUG_CDP_PORT);
+
+// info 是否为 IDE 专属调试会话（YUNA_DEBUG_STARTUP=ide，配合 pnpm start:debug:ide 使用）：
+// info 跳过主窗口、仅启动 IDE 窗口，与主窗口调试会话（start:debug）可并行运行
+export const isIdeOnlyDebugMode = (): boolean =>
+  isDebugMode() && process.env.YUNA_DEBUG_STARTUP === 'ide';
+
+// info 就绪标记文件名按会话模式区分：主窗口会话写 ready.json，IDE 专属会话写 ready-ide.json，
+// info 两类会话并行运行时互不覆盖；路径约定同时存在于 vite.config.ts（启动清理/退出兜底）与 SOP 文档，
+// info 修改需同步三处
+const DEBUG_READY_FILE_NAME = isIdeOnlyDebugMode() ? 'ready-ide.json' : 'ready.json';
+
+// info 就绪标记文件完整路径
+const DEBUG_READY_FILE = path.join(DEBUG_READY_DIR, DEBUG_READY_FILE_NAME);
 
 // info 清理就绪标记文件（启动早期清除上次会话残留，退出时同步删除）
 export const clearDebugReadyFile = (): void => {
@@ -37,6 +47,7 @@ export const writeDebugReadyFile = (servePort: number): void => {
 
     const payload = {
       pid: process.pid,
+      mode: isIdeOnlyDebugMode() ? 'ide' : 'main',
       cdpPort: Number(process.env.YUNA_DEBUG_CDP_PORT),
       inspectPort: Number(process.env.YUNA_DEBUG_INSPECT_PORT || DEFAULT_INSPECT_PORT),
       servePort,

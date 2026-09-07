@@ -112,8 +112,13 @@ function restartElectronMon() {
     });
 }
 
-// 调试就绪标记文件路径（与 src/main/utils/debugReady.ts 中的约定路径保持一致）
-const DEBUG_READY_FILE = resolve(__dirname, 'node_modules/.cache/yuna-debug/ready.json');
+// 调试就绪标记文件路径（与 src/main/utils/debugReady.ts 中的约定路径保持一致）：
+// IDE 专属调试会话（YUNA_DEBUG_STARTUP=ide）写 ready-ide.json，与主窗口会话的 ready.json 并行不冲突
+const isIdeOnlyDebugSession = process.env.YUNA_DEBUG_STARTUP === 'ide';
+const DEBUG_READY_FILE = resolve(
+  __dirname,
+  `node_modules/.cache/yuna-debug/${isIdeOnlyDebugSession ? 'ready-ide.json' : 'ready.json'}`,
+);
 
 // 是否处于调试模式（与 start:debug 脚本注入的环境变量对应）
 const isDebugSession = Boolean(process.env.YUNA_DEBUG_CDP_PORT);

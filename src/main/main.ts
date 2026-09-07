@@ -42,7 +42,11 @@ import {
   MERGE_CONFIG_TOOL_FFPROBE_PATH,
 } from './config/config';
 import { openServe } from './utils/nodeServer';
-import { clearDebugReadyFile, isDebugMode } from './utils/debugReady';
+import {
+  clearDebugReadyFile,
+  isDebugMode,
+  isIdeOnlyDebugMode,
+} from './utils/debugReady';
 import { registerIpcRendererEvent } from './ipcRenderer';
 import { ipcMainHandle } from './ipcRenderer/ipcMain';
 import { IpcMainKey } from './consts';
@@ -94,6 +98,7 @@ import { getFfmpegPath } from './utils/node/ffmpeg';
 import { processErrorListen } from './utils/logger';
 import { Aria2Application } from './utils/aria2/Aria2Application';
 import { initShotScreen } from './utils/routerWin/screenshot/win';
+import { openIdeWin } from './utils/routerWin/ide/win';
 import { ClipboardManager } from './utils/clipboard/ClipboardManager';
 import {
   flushQuickStartPending,
@@ -302,7 +307,13 @@ if (!gotTheLock) {
     // info 提前初始化 Edge 视图注册表：web-contents-created 钩子必须先于任何 webview 创建，
     // info 否则首个 agent 会话前创建的 webview 销毁时无法自动注销（视图丢失 → 组内目标失效）
     getEdgeViewRegistry().initialize();
-    createWindow();
+    if (isIdeOnlyDebugMode()) {
+      // info IDE 专属调试会话：跳过主窗口与主窗口链路初始化，仅拉起 IDE 窗口，
+      // info 降低自动化测试启动开销（配合 pnpm start:debug:ide 使用）
+      createIdeDebugSession();
+    } else {
+      createWindow();
+    }
   });
 }
 
@@ -629,6 +640,95 @@ const createWindow = async () => {
   Store.initRenderer();
 
   // remote.enable(mainWindow.webContents);
+};
+
+// info IDE 专属调试会话（YUNA_DEBUG_STARTUP=ide，配合 pnpm start:debug:ide 使用）：
+// info 不创建主窗口，跳过托盘/全局快捷键/菜单/更新器/知识库恢复等主窗口链路，
+// info 仅保留 IDE 窗口运行所需的最小后端链路（程序目录 + DB + nodeServer + trace + Gateway），
+// info 降低自动化测试的启动开销；就绪标记写 ready-ide.json，可与 start:debug 主窗口会话并行
+const createIdeDebugSession = async () => {
+  // 与主窗口会话一致：开发调试态加载 React DevTools 扩展（失败不阻断）
+  if (isDebug) {
+    try {
+      const reactDevtoolsPath = (process as unknown as NodeJS.Process).env
+        .REACT_DEVTOOLS_PATH as string | undefined;
+      if (reactDevtoolsPath) {
+        await session.defaultSession.extensions.loadExtension(reactDevtoolsPath);
+      }
+    } catch (e) {
+      console.log(e);
+    }
+  }
+
+  // 创建 IDE 窗口（渲染层立即开始加载，与主窗口会话的 loadURL 时序保持一致）
+  const ideWin = openIdeWin();
+
+  // 注册全部 IPC 处理器（handler 均在调用时才执行，不依赖后端初始化；
+  // 对话框类 handler 复用 IDE 窗口作为父窗口）
+  registerIpcRendererEvent(ideWin);
+
+  // 后台初始化：创建程序目录（DB 与 nodeServer 依赖）
+  await createProgramFolder();
+
+  // P0-OTel: 初始化 OTel tracer（IDE 内 AI 功能的 trace 依赖，保持与主窗口会话一致）
+  try {
+    const traceRootDir = path.join(LOG_PATH, 'aiTrace');
+    const traceStorageService = new TraceStorageService(traceRootDir);
+    const localTraceWindowSink = new LocalTraceWindowSink(traceStorageService);
+    observabilitySinks.register(localTraceWindowSink);
+    const nodeTraceService = getNodeTraceService(traceStorageService);
+    await nodeTraceService.init();
+    // info 注入 TraceStorageService 到 StreamManager - 启用每流自动 TraceFlushListener
+    // info 必须在 getStreamManager 首次调用前注入（getStreamManager 单例仅首次 config 生效）
+    getStreamManager({ traceStorageService });
+  } catch (err) {
+    log.warn(
+      '[main] OTel tracer 初始化失败（非阻断）:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+
+  // DB + nodeServer/Express（IDE 渲染层 useRequest 依赖 nodeServer；
+  // 窗口引用传 IDE 窗口，会话中它是唯一窗口，广播/对话框父窗口语义均成立；
+  // 监听成功后 debugReady 写入 ready-ide.json 供外部 agent 轮询）
+  await KnexDatabase.connect();
+  const closeExpress = await openServe(ideWin);
+
+  // F17+A10+TD1: 启动时崩溃恢复 — 清理 zombie pending 消息（DB 就绪后时序安全）
+  try {
+    await getStreamManager().reconcileStalePendingMessages(getSqliteBackend());
+  } catch (err) {
+    log.warn(
+      '[CrashRecovery] 崩溃恢复跳过:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+
+  // 二进制文件管理服务初始化（IDE 内 AI 工具依赖，非阻塞）
+  try {
+    await initBinaryManager();
+  } catch (err) {
+    log.warn(
+      '[BinaryManager] 初始化跳过:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+
+  // 启动 Gateway（IDE 专属会话保留 AI 能力）
+  await deploySkillsAndStartGateway(null);
+
+  // 标记后端就绪并通知 IDE 窗口（IDE 渲染层未监听该事件时无副作用）
+  isBackendReady = true;
+  if (!ideWin.isDestroyed()) {
+    ideWin.webContents.send(IpcMainKey.BackendReady);
+  }
+
+  Store.initRenderer();
+
+  // IDE 窗口关闭时释放 Express 端口（随后 window-all-closed 触发 app.quit 退出应用）
+  ideWin.on('closed', () => {
+    if (closeExpress) closeExpress();
+  });
 };
 
 // 监听应用退出前

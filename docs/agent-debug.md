@@ -21,6 +21,40 @@ pnpm start:debug
 
 调试实例可与开发者正在运行的 `pnpm dev` 实例并行：userData 隔离、单实例锁独立、nodeServer 端口被占时自动 +1 漂移。
 
+### IDE 专属调试会话（pnpm start:debug:ide）
+
+```bash
+pnpm start:debug:ide
+```
+
+面向 IDE 窗口（`packages/ide`）的自动化测试场景：**不启动主窗口**，仅拉起 IDE 窗口并做最小化后端初始化，降低启动开销。与 `pnpm start:debug` 完全隔离，**可同时并行运行**。
+
+| 环境变量 | 默认值 | 作用 |
+| -------- | ------ | ---- |
+| `YUNA_DEBUG_CDP_PORT` | 9223 | IDE 窗口 CDP 远程调试端口 |
+| `YUNA_DEBUG_INSPECT_PORT` | 9230 | 主进程 Node Inspector 端口 |
+| `YUNA_DEBUG_USER_DATA` | `node_modules/.cache/yuna-debug-userdata-ide` | 独立 userData（单实例锁隔离，保证两套会话可并行） |
+| `YUNA_DEBUG_STARTUP` | `ide` | 启动模式：仅启动 IDE 窗口 |
+
+与主窗口会话的差异：
+
+| 项目 | start:debug | start:debug:ide |
+| ---- | ----------- | --------------- |
+| 主窗口 | 启动 | **不启动** |
+| 就绪标记文件 | `ready.json` | `ready-ide.json`（`mode` 字段为 `ide`） |
+| stdout 日志 | `output-debug.txt` | `output-debug-ide.txt` |
+| 保留的后端链路 | 全量 | 程序目录 + DB + nodeServer(Express) + OTel trace + BinaryManager + Gateway |
+| 跳过的主窗口链路 | — | 托盘、全局快捷键、菜单、自动更新器、Aria2、知识库恢复、桌面壁纸/GameMode |
+
+会话生命周期：关闭 IDE 窗口即退出应用（释放 nodeServer 端口）；主进程改动仍由 vite 构建完成回调触发 electronmon 优雅重启，语义与主窗口会话一致。
+
+CDP 驱动脚本需显式指定端口：
+
+```bash
+node scripts/cdp-driver.mjs list --port 9223
+node scripts/cdp-driver.mjs analyze --port 9223
+```
+
 ## 二、就绪探测（ready.json）
 
 启动后轮询以下文件：
@@ -34,10 +68,13 @@ node_modules/.cache/yuna-debug/ready.json
 | 字段 | 含义 |
 | ---- | ---- |
 | `pid` | Electron 主进程 PID，可用于存活校验 |
+| `mode` | 会话模式：`main`（主窗口会话） / `ide`（IDE 专属会话） |
 | `cdpPort` | 渲染进程 CDP 端口 |
 | `inspectPort` | 主进程 Inspector 端口 |
 | `servePort` | nodeServer 实际监听端口（可能因端口占用而漂移，以此为准） |
 | `startedAt` | 就绪时间（ISO 格式） |
+
+> IDE 专属调试会话（`pnpm start:debug:ide`）的就绪标记写为同目录的 `ready-ide.json`，字段结构相同，两类会话并行时各自独立。
 
 判定规则：
 
