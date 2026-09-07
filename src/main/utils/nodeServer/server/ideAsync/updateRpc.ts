@@ -3,12 +3,12 @@
  *
  * 复用宿主 AppUpdater（electron-updater），把宿主状态形状 { status, info?, progress?, error? }
  * 映射为 IDE 渲染层 AutoUpdateStatus 契约（ipcTypes.ts：{ state: ... }）。
- * 状态变化经 broadcastToAsyncWindows 推送到全部 IDE 窗口（subscribeAutoUpdateStatus 消费）。
+ * 状态变化经 broadcastToYunaWindows 推送到全部 IDE 窗口（subscribeAutoUpdateStatus 消费）。
  */
 import { app } from 'electron';
 import * as path from 'node:path';
 import type { LogicFuncProps } from '../../router';
-import { broadcastToAsyncWindows } from '../../../routerWin/ide/asyncAppWindow';
+import { broadcastToYunaWindows } from '../../../routerWin/ide/yunaAppWindow';
 import { getAppUpdater, type AppUpdater } from '../../../openclaw/updater';
 
 /** 渲染层 AutoUpdateStatus 契约（ipcTypes.ts 同构） */
@@ -116,7 +116,7 @@ function pushStatusIfChanged(): void {
     return;
   }
   lastPushedState = key;
-  broadcastToAsyncWindows('async-shell:autoUpdateStatusChanged', status);
+  broadcastToYunaWindows('yuna-shell:autoUpdateStatusChanged', status);
 }
 
 /** /ide/update/rpc 入口 */

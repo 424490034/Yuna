@@ -32,12 +32,12 @@ interface CaptureAnalysisRecord {
 
 /** AI 分析记录 electron-store（渲染层「最近分析」列表持久化） */
 const analysisStore = new Store<Record<string, unknown>>({
-  name: 'async-browser-analysis',
+  name: 'yuna-browser-analysis',
 });
 
 /** 读取分析记录列表（降序） */
 function readAnalysisRecords(): CaptureAnalysisRecord[] {
-  const raw = analysisStore.get(StoreStorageKey.AsyncBrowserAnalysisStore) as
+  const raw = analysisStore.get(StoreStorageKey.YunaBrowserAnalysisStore) as
     | CaptureAnalysisRecord[]
     | undefined;
   const list = Array.isArray(raw) ? raw : [];
@@ -49,7 +49,7 @@ function readAnalysisRecords(): CaptureAnalysisRecord[] {
 /** 写入分析记录列表 */
 function writeAnalysisRecords(records: CaptureAnalysisRecord[]): void {
   analysisStore.set(
-    StoreStorageKey.AsyncBrowserAnalysisStore,
+    StoreStorageKey.YunaBrowserAnalysisStore,
     records.slice(0, MAX_ANALYSIS_RECORDS),
   );
 }
@@ -451,7 +451,7 @@ const fetchResponseBody = async (
 
 /** 抓包会话快照存储目录 */
 const sessionsDir = (): string => {
-  const dir = path.join(app.getPath('userData'), 'async-browser-capture-sessions');
+  const dir = path.join(app.getPath('userData'), 'yuna-browser-capture-sessions');
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
@@ -973,11 +973,11 @@ export const handleCaptureAction = async (
       };
       const delivered = control.sendToHostWindow(
         hostKey,
-        'async-shell:captureAnalysisDispatch',
+        'yuna-shell:captureAnalysisDispatch',
         dispatchPayload,
       );
       if (delivered) {
-        const win = (await import('../../../routerWin/ide/asyncAppWindow')).getAsyncWindowById(hostKey);
+        const win = (await import('../../../routerWin/ide/yunaAppWindow')).getYunaWindowById(hostKey);
         if (win && !win.isDestroyed()) {
           if (win.isMinimized()) {
             win.restore();

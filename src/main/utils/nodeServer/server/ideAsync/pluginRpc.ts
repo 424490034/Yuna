@@ -9,7 +9,7 @@ import { dialog } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import type { LogicFuncProps } from '../../router';
-import { broadcastToAsyncWindows, getAsyncWindowById } from '../../../routerWin/ide/asyncAppWindow';
+import { broadcastToYunaWindows, getYunaWindowById } from '../../../routerWin/ide/yunaAppWindow';
 import {
   addLocalMarketplace,
   buildPluginRuntimeState,
@@ -24,7 +24,7 @@ import {
 
 export type IdePluginRpcReq = {
   action?: string;
-  asyncWinId?: string;
+  yunaWinId?: string;
   payload?: Record<string, unknown>;
 };
 
@@ -42,10 +42,10 @@ function payloadField(payload: Record<string, unknown>, key: string): unknown {
 }
 
 /** 广播插件变更到全部存活 IDE 窗口（渲染层 subscribePluginsChanged 刷新） */
-const PLUGINS_CHANGED_CHANNEL = 'async-shell:pluginsChanged';
+const PLUGINS_CHANGED_CHANNEL = 'yuna-shell:pluginsChanged';
 
 function broadcastPluginsChanged(): void {
-  broadcastToAsyncWindows(PLUGINS_CHANGED_CHANNEL);
+  broadcastToYunaWindows(PLUGINS_CHANGED_CHANNEL);
 }
 
 /** /ide/plugin/rpc 入口 */
@@ -56,19 +56,19 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
 
   switch (action) {
     // info 面板状态（installed + marketplaces + 目录配置）
-    case 'getState': {
+    case 'plugins:getState': {
       const state = await getPluginPanelState();
       return { ok: true, ...state };
     }
 
     // info 运行态（启用插件的技能/命令聚合）
-    case 'getRuntimeState': {
+    case 'plugins:getRuntimeState': {
       const runtime = await buildPluginRuntimeState();
       return { ok: true, ...runtime };
     }
 
     // info 添加本地目录市场
-    case 'addMarketplace': {
+    case 'plugins:addMarketplace': {
       const input = String(payloadField(payload, 'input') ?? '').trim();
       if (!input) {
         return { ok: false, error: 'invalid-input' };
@@ -91,17 +91,29 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       return { ok: true, name: r.name };
     }
 
-    // info 刷新市场（本地市场 = 重读清单；始终成功）
-    case 'refreshMarketplace': {
+    // info 刷新市场（校验存在 → 重读清单（listMarketplaces 每次读盘）→ 广播面板刷新）
+    case 'plugins:refreshMarketplace': {
       const name = String(payloadField(payload, 'name') ?? '');
       if (!name) {
         return { ok: false, error: 'invalid-name' };
       }
-      return { ok: true };
+      const { getPluginPanelState, refreshMarketplaces } = await import(
+        '../../../aiRuntime/ide/plugins/PluginManagerService'
+      );
+      const count = await refreshMarketplaces();
+      const state = await getPluginPanelState();
+      const target = state.marketplaces.find((m) => m.name === name);
+      if (!target) {
+        return { ok: false, error: 'marketplace-not-found' };
+      }
+      broadcastPluginsChanged();
+      // info 市场清单读失败时 error 视图带错误码（成功读取为 null）
+      const viewError = typeof target.error === 'string' ? target.error : undefined;
+      return { ok: true, pluginCount: count, error: viewError };
     }
 
     // info 移除市场
-    case 'removeMarketplace': {
+    case 'plugins:removeMarketplace': {
       const name = String(payloadField(payload, 'name') ?? '');
       const removed = await removeMarketplace(name);
       if (!removed) {
@@ -112,7 +124,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
     }
 
     // info 安装插件（一期：市场清单项 source 指向本地目录，或直装目录）
-    case 'install': {
+    case 'plugins:install': {
       const marketplaceName = String(payloadField(payload, 'marketplaceName') ?? '');
       const pluginName = String(payloadField(payload, 'pluginName') ?? '');
       const scope = String(payloadField(payload, 'scope') ?? 'user');
@@ -150,7 +162,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
     }
 
     // info 启停插件
-    case 'setEnabled': {
+    case 'plugins:setEnabled': {
       const installDir = String(payloadField(payload, 'installDir') ?? '');
       const enabled = payloadField(payload, 'enabled') === true;
       if (!installDir) {
@@ -162,7 +174,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
     }
 
     // info 卸载插件（删目录 + 清记录）
-    case 'uninstall': {
+    case 'plugins:uninstall': {
       const installDir = String(payloadField(payload, 'installDir') ?? '');
       if (!installDir) {
         return { ok: false, error: 'invalid-install-dir' };
@@ -182,9 +194,9 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
     }
 
     // info 原生目录选择（用户插件根 / 安装来源）
-    case 'pickUserDirectory': {
-      const asyncWinId = typeof body.asyncWinId === 'string' ? body.asyncWinId : '';
-      const win = asyncWinId ? getAsyncWindowById(asyncWinId) : null;
+    case 'plugins:pickUserDirectory': {
+      const yunaWinId = typeof body.yunaWinId === 'string' ? body.yunaWinId : '';
+      const win = yunaWinId ? getYunaWindowById(yunaWinId) : null;
       if (!win) {
         return { ok: false, error: 'window-not-found' };
       }
@@ -198,7 +210,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
     }
 
     // info 设置用户插件根（reset=true 回落默认）
-    case 'setUserDirectory': {
+    case 'plugins:setUserDirectory': {
       if (payloadField(payload, 'reset') === true) {
         setUserPluginsRoot(null);
         broadcastPluginsChanged();

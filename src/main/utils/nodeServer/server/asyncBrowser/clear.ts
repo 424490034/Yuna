@@ -1,17 +1,17 @@
 import { session } from 'electron';
-import { ASYNC_BROWSER_PARTITION } from './session';
+import { YUNA_BROWSER_PARTITION } from './session';
 
-export type AsyncBrowserClearReq = Record<string, never>;
+export type YunaBrowserClearReq = Record<string, never>;
 
-export type AsyncBrowserClearResp = {
+export type YunaBrowserClearResp = {
   ok: boolean;
   error?: string;
 };
 
-/** /async/browser/clear 入口：清理浏览器会话分区的存储与缓存 */
-export default async function (): Promise<AsyncBrowserClearResp> {
+/** /yuna/browser/clear 入口：清理浏览器会话分区的存储与缓存 */
+export default async function (): Promise<YunaBrowserClearResp> {
   try {
-    const ses = session.fromPartition(ASYNC_BROWSER_PARTITION);
+    const ses = session.fromPartition(YUNA_BROWSER_PARTITION);
     await ses.clearStorageData({});
     await ses.clearCache();
     return { ok: true };

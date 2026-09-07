@@ -380,6 +380,9 @@ importers:
       turndown:
         specifier: ^7.2.4
         version: 7.2.4
+      typescript:
+        specifier: ^5.2.2
+        version: 5.9.3
       undici:
         specifier: ^7.22.0
         version: 7.28.0
@@ -1143,9 +1146,6 @@ importers:
       ts-node:
         specifier: ^10.9.1
         version: 10.9.2(@types/node@22.20.0)(typescript@5.9.3)
-      typescript:
-        specifier: ^5.2.2
-        version: 5.9.3
       use-debounce:
         specifier: ^9.0.4
         version: 9.0.4(react@19.2.8)

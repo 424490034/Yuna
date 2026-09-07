@@ -5,8 +5,8 @@ export type IdeBrowserRpcReq = {
   action?: string;
   /** 动作参数 */
   args?: unknown[];
-  /** 调用方窗口身份（URL query asyncWinId） */
-  asyncWinId?: string;
+  /** 调用方窗口身份（URL query yunaWinId） */
+  yunaWinId?: string;
 };
 
 export type IdeBrowserRpcResp = Record<string, unknown>;
@@ -28,7 +28,7 @@ const SETTINGS_NAV_WHITELIST = new Set([
 export default async function (props: Props): Promise<IdeBrowserRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
   const action = typeof body.action === 'string' ? body.action : '';
-  const callerWinId = typeof body.asyncWinId === 'string' ? body.asyncWinId : '';
+  const callerWinId = typeof body.yunaWinId === 'string' ? body.yunaWinId : '';
   const args = Array.isArray(body.args) ? body.args : [];
   if (!action || !callerWinId) {
     return { ok: false, error: 'invalid-params' };
@@ -37,9 +37,9 @@ export default async function (props: Props): Promise<IdeBrowserRpcResp> {
   // info 延迟加载控制中枢与窗口工厂，规避 main ↔ nodeServer 静态循环依赖
   const [control, factory] = await Promise.all([
     import('../../../aiRuntime/ide/browser/browserControl'),
-    import('../../../routerWin/ide/asyncAppWindow'),
+    import('../../../routerWin/ide/yunaAppWindow'),
   ]);
-  const hostKey = factory.resolveAsyncWindowHostId(callerWinId) ?? callerWinId;
+  const hostKey = factory.resolveYunaWindowHostId(callerWinId) ?? callerWinId;
 
   switch (action) {
     case 'requestOpenSettings': {
@@ -48,8 +48,8 @@ export default async function (props: Props): Promise<IdeBrowserRpcResp> {
       if (!SETTINGS_NAV_WHITELIST.has(nav)) {
         return { ok: false, error: 'invalid-nav' };
       }
-      const sent = control.sendToHostWindow(hostKey, 'async-shell:openSettingsNav', nav);
-      const win = factory.getAsyncWindowById(hostKey);
+      const sent = control.sendToHostWindow(hostKey, 'yuna-shell:openSettingsNav', nav);
+      const win = factory.getYunaWindowById(hostKey);
       if (win && !win.isDestroyed()) {
         if (win.isMinimized()) {
           win.restore();
@@ -68,7 +68,7 @@ export default async function (props: Props): Promise<IdeBrowserRpcResp> {
       if (!text) {
         return { ok: false, error: 'empty-draft' };
       }
-      const sent = control.sendToHostWindow(hostKey, 'async-shell:composerAppendDraft', { text });
+      const sent = control.sendToHostWindow(hostKey, 'yuna-shell:composerAppendDraft', { text });
       return { ok: sent };
     }
     default:

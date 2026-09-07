@@ -4,7 +4,7 @@ import asyncBrowserClear from '../../server/asyncBrowser/clear'
 import asyncBrowserCapture from '../../server/asyncBrowser/capture'
 
 export const asyncBrowserRouter = {
-  [NodeIPCServerUrl.AsyncBrowserSession]: asyncBrowserSession,
-  [NodeIPCServerUrl.AsyncBrowserClear]: asyncBrowserClear,
-  [NodeIPCServerUrl.AsyncBrowserCapture]: asyncBrowserCapture,
+  [NodeIPCServerUrl.YunaBrowserSession]: asyncBrowserSession,
+  [NodeIPCServerUrl.YunaBrowserClear]: asyncBrowserClear,
+  [NodeIPCServerUrl.YunaBrowserCapture]: asyncBrowserCapture,
 }

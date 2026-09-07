@@ -2,6 +2,7 @@ import Store from 'electron-store';
 import { app, dialog, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import os from 'node:os';
 import fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { StoreStorageKey } from '../../../../consts';
@@ -16,7 +17,7 @@ import {
   MEMORY_ENTRYPOINT_NAME,
   scanMemoryTopicFiles,
 } from '../../../aiRuntime/ide/memory/memdir';
-import { getAsyncWindowById } from '../../../routerWin/ide/asyncAppWindow';
+import { getYunaWindowById } from '../../../routerWin/ide/yunaAppWindow';
 import { lspService } from '../../../aiRuntime/ide/lsp/LspService';
 import { resolveInRoot } from './workspacePath';
 import {
@@ -48,11 +49,14 @@ const IGNORED_DIR_NAMES = new Set([
   'coverage',
   '.next',
   '.cache',
-  '.async',
+  '.yuna',
 ]);
 
 /** 工作区磁盘技能固定目录（相对工作区根） */
-const DISK_SKILLS_DIR = '.async/skills';
+const DISK_SKILLS_DIR = '.yuna/skills';
+
+/** 用户级磁盘技能固定目录（相对用户主目录；与 agent 落盘引导路径一致） */
+const USER_DISK_SKILLS_DIR = '.yuna/skills';
 
 /** 工作区持久化快照（当前目录 + 最近列表） */
 interface IdeWorkspaceSnapshot {
@@ -68,12 +72,12 @@ const EMPTY_SNAPSHOT: () => IdeWorkspaceSnapshot = () => ({
 
 /** 工作区状态 electron-store（独立窗口共享） */
 const workspaceStore = new Store<Record<string, unknown>>({
-  name: 'ide-async-workspace',
+  name: 'ide-yuna-workspace',
 });
 
 /** 读取快照（缺省字段兜底，防历史脏数据缺键） */
 function readSnapshot(): IdeWorkspaceSnapshot {
-  const raw = workspaceStore.get(StoreStorageKey.IdeAsyncWorkspaceStore) as
+  const raw = workspaceStore.get(StoreStorageKey.IdeYunaWorkspaceStore) as
     | Partial<IdeWorkspaceSnapshot>
     | undefined;
   return {
@@ -86,7 +90,7 @@ function readSnapshot(): IdeWorkspaceSnapshot {
 
 /** 写入快照 */
 function writeSnapshot(snapshot: IdeWorkspaceSnapshot): void {
-  workspaceStore.set(StoreStorageKey.IdeAsyncWorkspaceStore, snapshot);
+  workspaceStore.set(StoreStorageKey.IdeYunaWorkspaceStore, snapshot);
 }
 
 /** 读取当前工作区根（供 gitRpc 等兄弟服务复用同一存储实例，避免双实例写覆盖） */
@@ -95,7 +99,7 @@ export const readIdeWorkspaceRoot = (): string | null => readSnapshot().root;
 /** 清空工作区存储（重置 IDE 数据目录用；符号索引缓存联动失效） */
 export function clearIdeWorkspaceStore(): void {
   symbolIndexStore.clearAll();
-  workspaceStore.delete(StoreStorageKey.IdeAsyncWorkspaceStore);
+  workspaceStore.delete(StoreStorageKey.IdeYunaWorkspaceStore);
 }
 
 /** RPC 请求动作 → 参数元组 */
@@ -187,9 +191,9 @@ async function collectFiles(root: string): Promise<string[]> {
 
 /** 原生目录选择对话框（宿主窗口存在时挂为父窗口） */
 async function pickDirectory(
-  asyncWinId: string,
+  yunaWinId: string,
 ): Promise<{ ok: boolean; canceled?: boolean; path?: string }> {
-  const parent = getAsyncWindowById(asyncWinId) ?? undefined;
+  const parent = getYunaWindowById(yunaWinId) ?? undefined;
   const options = {
     properties: ['openDirectory'] as Array<'openDirectory'>,
     title: '选择工作区文件夹',
@@ -303,39 +307,60 @@ function parseSkillFrontmatter(content: string): { name?: string; description?: 
   return out;
 }
 
-/** 扫描工作区磁盘技能（.async/skills/<slug>/SKILL.md） */
-async function listDiskSkills(root: string): Promise<unknown[]> {
-  const skillsDir = path.join(root, DISK_SKILLS_DIR);
+/** 扫描单个技能根目录（baseDirAbs = 技能根绝对路径；origin = 归属标记） */
+async function scanSkillRoot(
+  baseDirAbs: string,
+  origin: 'project' | 'user',
+): Promise<unknown[]> {
   const skills: unknown[] = [];
   let slugs: string[] = [];
   try {
-    slugs = (await fs.readdir(skillsDir, { withFileTypes: true }))
+    slugs = (await fs.readdir(baseDirAbs, { withFileTypes: true }))
       .filter((e) => e.isDirectory())
       .map((e) => e.name);
   } catch {
     return skills;
   }
+  const relPrefix = origin === 'user' ? `${USER_DISK_SKILLS_DIR}` : DISK_SKILLS_DIR;
   for (const slug of slugs) {
-    const skillMdRel = `${DISK_SKILLS_DIR}/${slug}/SKILL.md`;
+    const skillMdRel = `${relPrefix}/${slug}/SKILL.md`;
     try {
-      const content = await fs.readFile(path.join(root, skillMdRel), 'utf-8');
+      const content = await fs.readFile(path.join(baseDirAbs, slug, 'SKILL.md'), 'utf-8');
       const meta = parseSkillFrontmatter(content);
       skills.push({
-        id: `disk-${slug}`,
+        // info id 前缀与渲染层约定对齐：ws-skill-*（项目级）/ global-skill-*（用户级）
+        id: `${origin === 'user' ? 'global-skill' : 'ws-skill'}-${slug}`,
         slug,
         name: meta.name ?? slug,
         description: meta.description ?? '',
         content,
         enabled: true,
-        origin: 'project',
+        origin,
         skillSourceRelPath: skillMdRel,
-        skillBaseDirAbs: path.join(skillsDir, slug),
+        skillBaseDirAbs: path.join(baseDirAbs, slug),
       });
     } catch {
       continue;
     }
   }
   return skills;
+}
+
+/** 扫描工作区与用户级磁盘技能（.yuna/skills/<slug>/SKILL.md；用户级同 slug 时项目级优先） */
+async function listDiskSkills(root: string): Promise<unknown[]> {
+  const [projectSkills, userSkills] = await Promise.all([
+    scanSkillRoot(path.join(root, DISK_SKILLS_DIR), 'project'),
+    scanSkillRoot(path.join(os.homedir(), USER_DISK_SKILLS_DIR), 'user'),
+  ]);
+  // info 项目级优先：同 slug 去重（渲染层展示与 agent 注入均取项目实现）
+  const seen = new Set(
+    projectSkills.map((s) => (s as { slug: string }).slug),
+  );
+  const merged = [
+    ...projectSkills,
+    ...userSkills.filter((s) => !seen.has((s as { slug: string }).slug)),
+  ];
+  return merged;
 }
 
 /** 符号扫描参与的语言扩展（源码文本文件） */
@@ -409,7 +434,7 @@ async function searchSymbolsInWorkspace(
 export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
   const action = asString(body.action);
-  const asyncWinId = asString(body.asyncWinId);
+  const yunaWinId = asString(body.yunaWinId);
   const args = Array.isArray(body.args) ? body.args : [];
   const { root } = readSnapshot();
 
@@ -420,7 +445,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
 
     // info 原生目录选择并挂载
     case 'workspace:pickFolder': {
-      const picked = await pickDirectory(asyncWinId);
+      const picked = await pickDirectory(yunaWinId);
       if (!picked.ok || !picked.path) {
         return { ok: false, canceled: picked.canceled === true };
       }
@@ -586,8 +611,8 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       try {
         const buf = await fs.readFile(abs);
         const fileSize = buf.byteLength;
-        // info 二进制粗检：起始 8KB 含 NUL 字节判定为不可预览文本
-        if (buf.subarray(0, 8000).includes(0)) {
+        // info 二进制粗检：头部 8KB 含 NUL 字节判定为不可预览文本（复用公共检测函数）
+        if (isLikelyBinaryBuffer(buf)) {
           return { ok: true, canReadText: false, fileSize, previewKind: 'binary' };
         }
         const truncated = fileSize > maxBytes;
@@ -697,7 +722,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (!root) {
         return { ok: false, error: 'no-workspace' };
       }
-      const parent = getAsyncWindowById(asyncWinId) ?? undefined;
+      const parent = getYunaWindowById(yunaWinId) ?? undefined;
       const options = { properties: ['openFile'] as Array<'openFile'> };
       const result = parent
         ? await dialog.showOpenDialog(parent, options)
@@ -721,7 +746,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         return { ok: false, error: 'no-workspace' };
       }
       const defaultName = asString(payload.defaultName) || 'Untitled.txt';
-      const parent = getAsyncWindowById(asyncWinId) ?? undefined;
+      const parent = getYunaWindowById(yunaWinId) ?? undefined;
       const options = { defaultPath: path.join(root, defaultName) };
       const result = parent
         ? await dialog.showSaveDialog(parent, options)
@@ -739,7 +764,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
 
     // info 选择本地图片入会话（多选；拷贝进附件目录返回虚拟 relPath）
     case 'workspace:pickComposerImages': {
-      const parent = getAsyncWindowById(asyncWinId) ?? undefined;
+      const parent = getYunaWindowById(yunaWinId) ?? undefined;
       const options = {
         properties: ['openFile', 'multiSelections'] as Array<
           'openFile' | 'multiSelections'
@@ -767,7 +792,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       return { ok: true, attachments };
     }
 
-    // info 工作区磁盘技能列表（.async/skills/<slug>/SKILL.md）
+    // info 工作区与用户级磁盘技能列表（.yuna/skills/<slug>/SKILL.md；origin 区分归属）
     case 'workspace:listDiskSkills': {
       if (!root) {
         return { ok: true, skills: [] };
@@ -775,18 +800,37 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       return { ok: true, skills: await listDiskSkills(root) };
     }
 
-    // info 删除磁盘技能（按 SKILL.md 相对路径定位其目录整删，防越界）
+    // info 删除磁盘技能（按 origin 分流：project 删工作区目录，user 删用户主目录；目录白名单防越界）
     case 'workspace:deleteSkillFromDisk': {
-      const skillMdRel = asString(argAt(args, 0)).replace(/\\/g, '/');
-      if (!root || !skillMdRel.startsWith(`${DISK_SKILLS_DIR}/`)) {
+      const payload = asRecord(argAt(args, 0));
+      // info 兼容旧调用：仅传 relPath 字符串视为项目级技能
+      const legacyRel = argAt(args, 0);
+      const origin =
+        typeof payload.origin === 'string' && payload.origin === 'user' ? 'user' : 'project';
+      const skillMdRel = asString(
+        typeof payload.skillSourceRelPath === 'string' ? payload.skillSourceRelPath : legacyRel,
+      ).replace(/\\/g, '/');
+      const skillsRootAbs =
+        origin === 'user'
+          ? path.join(os.homedir(), USER_DISK_SKILLS_DIR)
+          : root
+            ? path.join(root, DISK_SKILLS_DIR)
+            : null;
+      if (
+        !skillsRootAbs ||
+        !skillMdRel.startsWith(
+          `${origin === 'user' ? USER_DISK_SKILLS_DIR : DISK_SKILLS_DIR}/`,
+        )
+      ) {
         return { ok: false, error: 'invalid-skill-path' };
       }
-      const abs = resolveInRoot(root, skillMdRel);
-      if (!abs) {
-        return { ok: false, error: 'path-outside-workspace' };
+      // info 二次防越界：解析后必须仍在技能根内
+      const abs = path.resolve(skillsRootAbs, path.basename(path.dirname(skillMdRel)));
+      if (!abs.startsWith(path.resolve(skillsRootAbs) + path.sep)) {
+        return { ok: false, error: 'path-outside-skills-root' };
       }
       try {
-        await fs.rm(path.dirname(abs), { recursive: true, force: true });
+        await fs.rm(abs, { recursive: true, force: true });
         return { ok: true };
       } catch (err) {
         return {
@@ -1062,7 +1106,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         backgroundColor?: string;
         symbolColor?: string;
       };
-      const win = getAsyncWindowById(asyncWinId);
+      const win = getYunaWindowById(yunaWinId);
       if (!win) {
         return { ok: false, error: 'window-not-found' };
       }
@@ -1083,7 +1127,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
 
     // info 用量统计数据目录选择（原生目录对话框；路径由渲染端经 settings:set 持久化）
     case 'usageStats:pickDirectory': {
-      const picked = await pickDirectory(asyncWinId);
+      const picked = await pickDirectory(yunaWinId);
       if (!picked.ok || !picked.path) {
         return { ok: false, canceled: picked.canceled === true };
       }

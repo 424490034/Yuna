@@ -2,7 +2,7 @@ import { BrowserWindow } from 'electron';
 import path from 'node:path';
 import { PreloadPath } from '../../../main';
 import { appPath, isDevelopment } from '../../../config/config';
-import { registerAsyncHostWindow } from './asyncAppWindow';
+import { registerYunaHostWindow } from './yunaAppWindow';
 
 /** IDE 窗口边界 */
 export interface IdeWindowBounds {
@@ -91,10 +91,10 @@ function createIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
   });
 
   ideWins.add(ideWin);
-  // info 注册 async 宿主窗口身份，async 独立窗口通道凭 asyncWinId 定位窗口
-  const asyncWinId = registerAsyncHostWindow(ideWin);
+  // info 注册 async 宿主窗口身份，async 独立窗口通道凭 yunaWinId 定位窗口
+  const yunaWinId = registerYunaHostWindow(ideWin);
   const url = new URL(createIdeUrl(params));
-  url.searchParams.set('asyncWinId', asyncWinId);
+  url.searchParams.set('yunaWinId', yunaWinId);
   ideWin.loadURL(url.toString());
   ideWin.once('ready-to-show', () => {
     ideWin.show();

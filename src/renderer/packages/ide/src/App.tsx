@@ -31,13 +31,13 @@ export default function App() {
             </ConfigProvider>
           }
         >
-          {/* Async 全屏独立路由：Async 是完整应用 UI，不套 IdeLayout 外壳 */}
-          {getMenuRoutes(Menus.filter((menu) => menu.path === MenusPath.Async))}
+          {/* Yuna 全屏独立路由：Yuna 是完整应用 UI，不套 IdeLayout 外壳 */}
+          {getMenuRoutes(Menus.filter((menu) => menu.path === MenusPath.Yuna))}
           <Route element={<IdeLayout />}>
-            {getMenuRoutes(Menus.filter((menu) => menu.path !== MenusPath.Async))}
+            {getMenuRoutes(Menus.filter((menu) => menu.path !== MenusPath.Yuna))}
           </Route>
-          {/* 根路径兜底重定向：直接打开 IDE 入口（无 hash）时进入 Async 静态页，避免渲染空壳 */}
-          <Route index element={<Navigate replace to={MenusPath.Async} />} />
+          {/* 根路径兜底重定向：直接打开 IDE 入口（无 hash）时进入 Yuna 静态页，避免渲染空壳 */}
+          <Route index element={<Navigate replace to={MenusPath.Yuna} />} />
         </Route>
         <Route path="*" element={<Navigate replace to="/home" />} />
       </Routes>

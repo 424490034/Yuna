@@ -25,9 +25,9 @@ export function initializeWebViewListener(): void {
       // info async 独立浏览器窗口内的 webview：外链新窗口转发给浏览器 surface 自行开标签
       const hostWebContents = contents.hostWebContents;
       if (hostWebContents && !hostWebContents.isDestroyed()) {
-        void import('../routerWin/ide/asyncAppWindow').then(({ isAsyncBrowserEmbedder }) => {
-          if (isAsyncBrowserEmbedder(hostWebContents.id)) {
-            hostWebContents.send('async-shell:browserNewWindow', { url, disposition });
+        void import('../routerWin/ide/yunaAppWindow').then(({ isYunaBrowserEmbedder }) => {
+          if (isYunaBrowserEmbedder(hostWebContents.id)) {
+            hostWebContents.send('yuna-shell:browserNewWindow', { url, disposition });
           }
         });
       }

@@ -1,9 +1,9 @@
 import { LogicFuncProps } from '../../router';
 // info 类型仅编译期引入（会被擦除），实现体在 handler 内动态引入，避免 main ↔ nodeServer 模块循环
-import type { AsyncWindowSurface } from '../../../routerWin/ide/asyncAppWindow';
+import type { YunaWindowSurface } from '../../../routerWin/ide/yunaAppWindow';
 
 /** async 自窗口管理动作 */
-export type AsyncWindowManageAction =
+export type YunaWindowManageAction =
   | 'close'
   | 'minimize'
   | 'toggleMaximize'
@@ -12,18 +12,18 @@ export type AsyncWindowManageAction =
   | 'quit'
   | 'setUnreadBadge';
 
-export type AsyncWindowManageReq = {
+export type YunaWindowManageReq = {
   /** 管理动作 */
-  action?: AsyncWindowManageAction;
-  /** 调用方窗口身份（URL query asyncWinId） */
-  asyncWinId?: string;
+  action?: YunaWindowManageAction;
+  /** 调用方窗口身份（URL query yunaWinId） */
+  yunaWinId?: string;
   /** surfaceStatus 查询的布局 surface（仅 agent/editor） */
   surface?: string;
   /** setUnreadBadge 目标未读数（应用级徽标） */
   count?: number;
 };
 
-export type AsyncWindowManageResp = {
+export type YunaWindowManageResp = {
   ok: boolean;
   /** toggleMaximize/getState 返回当前是否最大化 */
   maximized?: boolean;
@@ -32,17 +32,17 @@ export type AsyncWindowManageResp = {
   error?: string;
 };
 
-type Props = LogicFuncProps<AsyncWindowManageReq, AsyncWindowManageResp>;
+type Props = LogicFuncProps<YunaWindowManageReq, YunaWindowManageResp>;
 
 /** 校验 surface 查询参数合法值（仅 agent/editor） */
-const parseLayoutSurface = (surface: unknown): AsyncWindowSurface | null =>
+const parseLayoutSurface = (surface: unknown): YunaWindowSurface | null =>
   surface === 'agent' || surface === 'editor' ? surface : null;
 
 /** async 自窗口管理入口（关闭/最小化/最大化切换/状态查询/surface 存在性查询） */
-export default async function (props: Props): Promise<AsyncWindowManageResp> {
+export default async function (props: Props): Promise<YunaWindowManageResp> {
   const body = props?.requestBody?.body ?? {};
   const action = body.action;
-  const callerWinId = typeof body.asyncWinId === 'string' ? body.asyncWinId : '';
+  const callerWinId = typeof body.yunaWinId === 'string' ? body.yunaWinId : '';
   if (!action || !callerWinId) {
     return { ok: false, error: 'invalid-params' };
   }
@@ -60,8 +60,8 @@ export default async function (props: Props): Promise<AsyncWindowManageResp> {
     return { ok: true };
   }
   // info 延迟加载窗口工厂，规避与 main.ts 的静态循环依赖
-  const factory = await import('../../../routerWin/ide/asyncAppWindow');
-  const win = factory.getAsyncWindowById(callerWinId);
+  const factory = await import('../../../routerWin/ide/yunaAppWindow');
+  const win = factory.getYunaWindowById(callerWinId);
   if (!win) {
     return { ok: false, error: 'window-not-found' };
   }
@@ -90,7 +90,7 @@ export default async function (props: Props): Promise<AsyncWindowManageResp> {
         return { ok: false, error: 'invalid-surface' };
       }
       // info 查询同宿主下其他同 surface 布局窗口（排除调用方自身）
-      const hostWinId = factory.resolveAsyncWindowHostId(callerWinId) ?? callerWinId;
+      const hostWinId = factory.resolveYunaWindowHostId(callerWinId) ?? callerWinId;
       return { ok: true, exists: factory.hasAsyncSurfaceWindow(surface, hostWinId, callerWinId) };
     }
     default:

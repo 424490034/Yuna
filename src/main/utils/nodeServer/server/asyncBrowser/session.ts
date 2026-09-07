@@ -1,12 +1,12 @@
-// info Async 独立浏览器会话级配置应用
-// info 目标 session 分区 persist:async-ide-browser（与渲染层 webview partition 一致）：
+// info Yuna 独立浏览器会话级配置应用
+// info 目标 session 分区 persist:yuna-ide-browser（与渲染层 webview partition 一致）：
 // info UA/Accept-Language 经 setUserAgent，代理经 setProxy，附加请求头与追踪拦截经 webRequest
 
 import { session } from 'electron';
 import type { LogicFuncProps } from '../../router';
 
 /** 与渲染层 browser:getConfig 返回的 partition 保持一致 */
-export const ASYNC_BROWSER_PARTITION = 'persist:async-ide-browser';
+export const YUNA_BROWSER_PARTITION = 'persist:yuna-ide-browser';
 
 /** 追踪器域名黑名单（blockTrackers 开启时拦截） */
 const TRACKER_HOSTS = [
@@ -38,7 +38,7 @@ const TRACKER_HOSTS = [
 ];
 
 /** 浏览器配置（与渲染层 BrowserSidebarSettingsConfig 对齐的可消费子集） */
-export interface AsyncBrowserSessionConfig {
+export interface YunaBrowserSessionConfig {
   userAgent?: unknown;
   acceptLanguage?: unknown;
   extraHeadersText?: unknown;
@@ -82,8 +82,8 @@ const isTrackerHost = (url: string): boolean => {
 let defaultUaCache: string | null = null;
 
 /** 应用配置到浏览器会话分区 */
-export const applyBrowserSessionConfig = async (config: AsyncBrowserSessionConfig): Promise<void> => {
-  const ses = session.fromPartition(ASYNC_BROWSER_PARTITION);
+export const applyBrowserSessionConfig = async (config: YunaBrowserSessionConfig): Promise<void> => {
+  const ses = session.fromPartition(YUNA_BROWSER_PARTITION);
 
   // info UA / Accept-Language：默认 UA 取自首次访问时的缓存，保证清空自定义 UA 后可还原
   if (defaultUaCache === null) {
@@ -145,26 +145,26 @@ export const applyBrowserSessionConfig = async (config: AsyncBrowserSessionConfi
   }
 };
 
-export type AsyncBrowserSessionReq = {
+export type YunaBrowserSessionReq = {
   action?: 'apply';
-  config?: AsyncBrowserSessionConfig;
+  config?: YunaBrowserSessionConfig;
 };
 
-export type AsyncBrowserSessionResp = {
+export type YunaBrowserSessionResp = {
   ok: boolean;
   error?: string;
 };
 
-type Props = LogicFuncProps<AsyncBrowserSessionReq, AsyncBrowserSessionResp>;
+type Props = LogicFuncProps<YunaBrowserSessionReq, YunaBrowserSessionResp>;
 
-/** /async/browser/session 入口 */
-export default async function (props: Props): Promise<AsyncBrowserSessionResp> {
+/** /yuna/browser/session 入口 */
+export default async function (props: Props): Promise<YunaBrowserSessionResp> {
   const body = props?.requestBody?.body ?? {};
   if (body.action !== 'apply') {
     return { ok: false, error: 'invalid-action' };
   }
   try {
-    const callerWinId = typeof body.asyncWinId === 'string' ? body.asyncWinId : '';
+    const callerWinId = typeof body.yunaWinId === 'string' ? body.yunaWinId : '';
     if (!callerWinId) {
       return { ok: false, error: 'invalid-params' };
     }
@@ -172,8 +172,8 @@ export default async function (props: Props): Promise<AsyncBrowserSessionResp> {
     // info 配置热更新：向已打开的独立浏览器窗口推送 applyConfig（跨窗口同步，electron-store 写入不触发 storage 事件）
     const control = await import('../../../aiRuntime/ide/browser/browserControl');
     const hostKey = (
-      await import('../../../routerWin/ide/asyncAppWindow')
-    ).resolveAsyncWindowHostId(callerWinId);
+      await import('../../../routerWin/ide/yunaAppWindow')
+    ).resolveYunaWindowHostId(callerWinId);
     if (hostKey) {
       control.sendApplyConfigToBrowserWindow(
         hostKey,

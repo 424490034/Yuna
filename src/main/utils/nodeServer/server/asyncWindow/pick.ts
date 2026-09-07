@@ -2,7 +2,7 @@ import { dialog } from 'electron';
 import type { LogicFuncProps } from '../../router';
 
 /** async 原生对话框请求 */
-export type AsyncWindowPickReq = {
+export type YunaWindowPickReq = {
   /** open=打开选择 / save=保存路径 */
   mode?: 'open' | 'save';
   /** open 模式下选择类型 */
@@ -18,7 +18,7 @@ export type AsyncWindowPickReq = {
 };
 
 /** 与 term:pickPath / term:pickSavePath 渲染层期望形状对齐 */
-export type AsyncWindowPickResp = {
+export type YunaWindowPickResp = {
   ok: boolean;
   path?: string;
   paths?: string[];
@@ -26,10 +26,10 @@ export type AsyncWindowPickResp = {
   error?: string;
 };
 
-type Props = LogicFuncProps<AsyncWindowPickReq, AsyncWindowPickResp>;
+type Props = LogicFuncProps<YunaWindowPickReq, YunaWindowPickResp>;
 
 /** async 原生对话框入口（终端 profile 目录/文件浏览、SFTP 上传下载路径选择） */
-export default async function (props: Props): Promise<AsyncWindowPickResp> {
+export default async function (props: Props): Promise<YunaWindowPickResp> {
   const body = props?.requestBody?.body ?? {};
   const mode = body.mode === 'save' ? 'save' : 'open';
 

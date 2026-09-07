@@ -1,27 +1,27 @@
 import { LogicFuncProps } from '../../router';
 
 /** async 子窗口信号类型 */
-export type AsyncWindowSignalType = 'browserReady';
+export type YunaWindowSignalType = 'browserReady';
 
-export type AsyncWindowSignalReq = {
+export type YunaWindowSignalReq = {
   /** 信号类型 */
-  type?: AsyncWindowSignalType;
-  /** 调用方窗口身份（URL query asyncWinId） */
-  asyncWinId?: string;
+  type?: YunaWindowSignalType;
+  /** 调用方窗口身份（URL query yunaWinId） */
+  yunaWinId?: string;
 };
 
-export type AsyncWindowSignalResp = {
+export type YunaWindowSignalResp = {
   ok: boolean;
   error?: string;
 };
 
-type Props = LogicFuncProps<AsyncWindowSignalReq, AsyncWindowSignalResp>;
+type Props = LogicFuncProps<YunaWindowSignalReq, YunaWindowSignalResp>;
 
 /** async 子窗口信号上报入口（独立浏览器窗口就绪握手等） */
-export default async function (props: Props): Promise<AsyncWindowSignalResp> {
+export default async function (props: Props): Promise<YunaWindowSignalResp> {
   const body = props?.requestBody?.body ?? {};
   const type = body.type;
-  const callerWinId = typeof body.asyncWinId === 'string' ? body.asyncWinId : '';
+  const callerWinId = typeof body.yunaWinId === 'string' ? body.yunaWinId : '';
   if (type !== 'browserReady' || !callerWinId) {
     return { ok: false, error: 'invalid-params' };
   }

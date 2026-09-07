@@ -6,8 +6,8 @@ export type IdeTerminalRpcReq = {
   action?: string;
   /** 动作参数（与渲染层 shell.invoke 的实参列表一致，按序展开） */
   args?: unknown[];
-  /** 调用方窗口身份（URL query asyncWinId），订阅类动作凭此定位 webContents */
-  asyncWinId?: string;
+  /** 调用方窗口身份（URL query yunaWinId），订阅类动作凭此定位 webContents */
+  yunaWinId?: string;
 };
 
 export type IdeTerminalRpcResp = Record<string, unknown>;
@@ -41,7 +41,7 @@ const checkLocalPort = (host: string, port: number): Promise<{ listening: boolea
 export default async function (props: Props): Promise<IdeTerminalRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
   const action = typeof body.action === 'string' ? body.action : '';
-  const callerWinId = typeof body.asyncWinId === 'string' ? body.asyncWinId : '';
+  const callerWinId = typeof body.yunaWinId === 'string' ? body.yunaWinId : '';
   const args = Array.isArray(body.args) ? body.args : [];
   if (!action || !callerWinId) {
     return { ok: false, error: 'invalid-params' };
@@ -53,7 +53,7 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
     import('../../../aiRuntime/ide/terminal/terminalSftpService'),
     import('../../../aiRuntime/ide/terminal/terminalProfileSecrets'),
     import('../../../aiRuntime/ide/terminal/terminalBuiltinProfiles'),
-    import('../../../routerWin/ide/asyncAppWindow'),
+    import('../../../routerWin/ide/yunaAppWindow'),
   ]);
 
   const arg = (index: number): unknown => args[index];
@@ -102,7 +102,7 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
     case 'sessionList':
       return { ok: true, sessions: sessionService.listTerminalSessions() };
     case 'sessionSubscribe': {
-      const win = factory.getAsyncWindowById(callerWinId);
+      const win = factory.getYunaWindowById(callerWinId);
       if (!win) {
         return { ok: false, error: 'window-not-found' };
       }
@@ -113,7 +113,7 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
       return { ok: true, slice };
     }
     case 'sessionUnsubscribe': {
-      const win = factory.getAsyncWindowById(callerWinId);
+      const win = factory.getYunaWindowById(callerWinId);
       if (win) {
         sessionService.unsubscribeFromSession(str(0), win.webContents);
       }

@@ -15,6 +15,12 @@ jest.mock('electron-store', () => ({
   },
 }));
 
+// info 隔离窗口广播模块：yunaAppWindow 依赖 electron 运行时与全量 main.ts，
+// info 单测仅验证 feishu 续签逻辑，主题广播副作用直接置空
+jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
+  broadcastYunaThemeMode: jest.fn(),
+}));
+
 jest.mock('electron', () => ({
   shell: { openExternal: jest.fn().mockResolvedValue(undefined) },
   dialog: { showOpenDialog: jest.fn() },
@@ -23,7 +29,7 @@ jest.mock('electron', () => ({
 
 import feishuRpcHandler from '../feishuRpc';
 
-const SETTINGS_KEY = 'IDE_ASYNC_SETTINGS_STORE';
+const SETTINGS_KEY = 'IDE_YUNA_SETTINGS_STORE';
 
 /** 构造 RPC 入参（LogicFuncProps 最小形状） */
 function makeProps(body: Record<string, unknown>): Parameters<typeof feishuRpcHandler>[0] {

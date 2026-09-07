@@ -340,7 +340,7 @@ export const openclawImageTool: AnyAgentTool<ImageToolParams> = {
             }),
             originalSize: { width: info.width, height: info.height },
             targetSize: { width: targetWidth, height: targetHeight },
-            message: '尺寸调整成功（注意：实际调整需要使用专业图片处理库）',
+            message: '尺寸调完成功（注意：实际调整需要使用专业图片处理库）',
           };
         }
 

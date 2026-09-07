@@ -70,7 +70,7 @@ const inflightRefresh = new Map<string, Promise<{ ok: true; refreshed: boolean; 
 
 /** 读取设置快照（settings store 单点） */
 function readSettings(): Record<string, unknown> {
-  return (settingsStore.get(StoreStorageKey.IdeAsyncSettingsStore) as Record<string, unknown> | undefined) ?? {};
+  return (settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as Record<string, unknown> | undefined) ?? {};
 }
 
 /** 从设置快照中读 integrations 数组 */
@@ -93,7 +93,7 @@ function updateFeishuFields(
   }
   const current = (integrations[idx].feishu ?? {}) as Record<string, unknown>;
   integrations[idx] = { ...integrations[idx], feishu: updater({ ...current }) };
-  settingsStore.set(StoreStorageKey.IdeAsyncSettingsStore, {
+  settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
     ...settings,
     bots: { ...bots, integrations },
   });

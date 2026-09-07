@@ -4,8 +4,8 @@
  * 承载非 get/set 的设置类通道：
  * - discoverProviderModels：调用宿主 listModels 拉取 provider 模型列表
  * - importBotSkillFolder：选目录并解析 SKILL.md
- * - workspaceAgent get/set：项目级 agent 配置切片持久化（.async/agent.json）
- * - resetAsyncDir：重置 IDE 数据目录（备份后清空）
+ * - workspaceAgent get/set：项目级 agent 配置切片持久化（.yuna/agent.json）
+ * - resetYunaDir：重置 IDE 数据目录（备份后清空）
  */
 import { dialog } from 'electron';
 import path from 'node:path';
@@ -127,23 +127,14 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       }
     }
 
-    // info bot 连接测试：一期回显配置完整性校验（真实连通性依赖渠道运行时）
+    // info bot 连接测试：配置预检 + 真实凭据验证（飞书换 app_access_token；对齐渲染层传参为集成对象本体）
     case 'settings:testBotConnection': {
-      const bot = (payload.bot ?? {}) as Record<string, unknown>;
-      const name = String(bot.name ?? '').trim();
-      if (!name) {
-        return { ok: false, message: 'bot 名称不能为空' };
-      }
-      const platform = String(bot.platform ?? '');
-      const feishu = (bot.feishu ?? {}) as Record<string, unknown>;
-      if (platform === 'feishu') {
-        const appId = String(feishu.appId ?? '').trim();
-        const appSecret = String(feishu.appSecret ?? '').trim();
-        if (!appId || !appSecret) {
-          return { ok: false, message: '飞书 appId/appSecret 未配置' };
-        }
-      }
-      return { ok: true, message: '配置校验通过（运行时连通性由渠道健康检查确认）' };
+      const { testBotIntegrationConnection } = await import(
+        '../../../aiRuntime/ide/chat/botConnectivityCore'
+      );
+      // info 渲染层直接传 BotIntegrationConfig 对象（无 {bot:...} 包装，对齐参考库 rawIntegration）
+      const result = await testBotIntegrationConnection(payload);
+      return { ok: result.ok, message: result.message };
     }
 
     // info bot 技能导入：选择目录并解析 SKILL.md
@@ -161,14 +152,14 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       return { ok: true, skill: parsed.skill };
     }
 
-    // info 项目级 agent 配置读取（.async/agent.json）
+    // info 项目级 agent 配置读取（.yuna/agent.json）
     case 'workspaceAgent:get': {
       const root = readIdeWorkspaceRoot();
       if (!root) {
         return { ok: true, slice: {} };
       }
       try {
-        const raw = await fs.readFile(path.join(root, '.async', 'agent.json'), 'utf-8');
+        const raw = await fs.readFile(path.join(root, '.yuna', 'agent.json'), 'utf-8');
         const parsed = JSON.parse(raw) as Record<string, unknown>;
         return {
           ok: true,
@@ -196,7 +187,7 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
         subagents: Array.isArray(slice.subagents) ? slice.subagents : [],
       };
       try {
-        const dir = path.join(root, '.async');
+        const dir = path.join(root, '.yuna');
         await fs.mkdir(dir, { recursive: true });
         await fs.writeFile(path.join(dir, 'agent.json'), JSON.stringify(normalized, null, 2), 'utf-8');
         return { ok: true };
@@ -205,10 +196,10 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       }
     }
 
-    // info 重置 IDE 数据目录（备份 electron-store JSON 后清空键值；browser 分区提示用户手动清理）
-    case 'workspaceAgent:resetAsyncDir': {
+    // info 重置 IDE 数据目录（备份 .yuna 后清空：目录 + 全部 IDE_YUNA store + 运行态联动中止）
+    case 'workspaceAgent:resetYunaDir': {
       const root = readIdeWorkspaceRoot();
-      const dataDir = root ? path.join(root, '.async') : null;
+      const dataDir = root ? path.join(root, '.yuna') : null;
       let backupPath: string | null = null;
       try {
         if (dataDir) {
@@ -223,14 +214,29 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
             await fs.rm(dataDir, { recursive: true, force: true });
           }
         }
-        // info electron-store 键值清空（IDE 域各 store 重置）
+        // info 清空 settings store 中全部 IDE_YUNA 键（模型/用量开关等配置）
         const { settingsStore } = await import('./settingsRpc');
         const { StoreStorageKey } = await import('../../../../consts');
         for (const key of Object.values(StoreStorageKey)) {
-          if (typeof key === 'string' && key.startsWith('IDE_ASYNC')) {
+          if (typeof key === 'string' && key.startsWith('IDE_YUNA')) {
             settingsStore.delete(key);
           }
         }
+        // info 跨 store 清理（各独立存储文件 + 运行态中止：会话/工作区/快照/用量/插件/团队）
+        const { clearIdeChatStore } = await import('./chatRpc');
+        const { clearIdeWorkspaceStore } = await import('./workspaceRpc');
+        const { clearIdeAgentSnapshotStore } = await import(
+          '../../../aiRuntime/ide/chat/agentSnapshotService'
+        );
+        const { clearIdeUsageStore } = await import('../../../aiRuntime/ide/chat/ideChatService');
+        const { clearIdePluginStore } = await import('../../../aiRuntime/ide/plugins/PluginManagerService');
+        const { clearIdeTeamStore } = await import('../../../aiRuntime/ide/team/ideTeamOrchestrator');
+        clearIdeChatStore();
+        clearIdeWorkspaceStore();
+        clearIdeAgentSnapshotStore();
+        clearIdeUsageStore();
+        clearIdePluginStore();
+        clearIdeTeamStore();
         return { ok: true, backupPath };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };

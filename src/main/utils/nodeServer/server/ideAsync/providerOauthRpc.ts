@@ -4,7 +4,7 @@
  * 承载 settings:runProviderOAuthLogin / settings:cancelProviderOAuthLogin 两通道：
  * - codex：复用宿主 loginOpenAICodexOAuth（PKCE + 本地 1455 回调）→ 组装 CodexAuthRecord
  *   → 写入 providers 数组（codexAuth + apiKey=access token）→ 返回新 providers/entries
- * - claude/antigravity：一期未实现，显式 not-implemented
+ * - claude/antigravity：PKCE + 本地回调服务器，全流程与 codex 同构（见 claudeOauth/antigravityOauth）
  * 登录成功后渲染层整体覆盖模型配置（onChangeModelProviders/onChangeModelEntries）。
  */
 import { shell } from 'electron';

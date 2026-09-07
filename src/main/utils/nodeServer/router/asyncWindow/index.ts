@@ -5,8 +5,8 @@ import asyncWindowSignal from '../../server/asyncWindow/signal'
 import asyncWindowPick from '../../server/asyncWindow/pick'
 
 export const asyncWindowRouter = {
-  [NodeIPCServerUrl.AsyncWindowOpen]: asyncWindowOpen,
-  [NodeIPCServerUrl.AsyncWindowManage]: asyncWindowManage,
-  [NodeIPCServerUrl.AsyncWindowSignal]: asyncWindowSignal,
-  [NodeIPCServerUrl.AsyncWindowPick]: asyncWindowPick,
+  [NodeIPCServerUrl.YunaWindowOpen]: asyncWindowOpen,
+  [NodeIPCServerUrl.YunaWindowManage]: asyncWindowManage,
+  [NodeIPCServerUrl.YunaWindowSignal]: asyncWindowSignal,
+  [NodeIPCServerUrl.YunaWindowPick]: asyncWindowPick,
 }

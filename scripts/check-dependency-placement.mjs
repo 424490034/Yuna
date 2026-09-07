@@ -55,15 +55,31 @@ for (const filePath of walkFiles(mainDir)) {
   });
 
   const importRegex = /(?:from|require|projectRequire(?:\.resolve)?|import)\s*\(?\s*['"]([^'"]+)['"]/g;
+  // createRequire(...).resolve('x') 形式（如 LspService 预解析 typescript 入口）
+  const resolveRegex = /\.resolve\(\s*['"]([^'"]+)['"]\s*\)/g;
+  // 从 specifier 提取包名（深路径如 ssh2/lib/protocol/constants → ssh2；scope 包取两段）
+  const extractPkgName = (specifier) => {
+    const parts = specifier.split('/');
+    return specifier.startsWith('@') ? `${parts[0]}/${parts[1]}` : parts[0];
+  };
   let match;
   while ((match = importRegex.exec(content)) !== null) {
     const specifier = match[1];
     if (specifier.startsWith('.') || specifier.startsWith('/')) continue;
-    if (!isValidNpmPackage(specifier)) continue;
-
-    const parts = specifier.split('/');
-    const pkgName = specifier.startsWith('@') ? `${parts[0]}/${parts[1]}` : parts[0];
-    if (pkgName) mainImports.add(pkgName);
+    const pkgName = extractPkgName(specifier);
+    if (!pkgName || !isValidNpmPackage(pkgName)) continue;
+    mainImports.add(pkgName);
+  }
+  // resolve 形式仅当包名在 dependencies 中才计入：
+  // 目标是给 dependencies 里被 .resolve() 引用的包认定"已引用"，
+  // 同时避免 path.resolve('assets/config.json') 之类的文件路径误匹配
+  while ((match = resolveRegex.exec(content)) !== null) {
+    const specifier = match[1];
+    if (specifier.startsWith('.') || specifier.startsWith('/')) continue;
+    const pkgName = extractPkgName(specifier);
+    if (!pkgName || !isValidNpmPackage(pkgName)) continue;
+    if (!dependencies.includes(pkgName)) continue;
+    mainImports.add(pkgName);
   }
 }
 

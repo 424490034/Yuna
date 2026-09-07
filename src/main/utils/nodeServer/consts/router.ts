@@ -1366,20 +1366,20 @@ export enum NodeIPCServerUrl {
 
   // info Async 独立窗口模块（agent/editor 布局窗口、独立浏览器窗口、独立终端窗口）
   // info 窗口创建/聚焦：newWindow / newEditorWindow / openOrFocusAgent / openOrFocusEditor / openBrowser / openTerminal
-  AsyncWindowOpen = '/async/window/open',
+  YunaWindowOpen = '/yuna/window/open',
   // info 自窗口管理：close / minimize / toggleMaximize / getState / surfaceStatus
-  AsyncWindowManage = '/async/window/manage',
+  YunaWindowManage = '/yuna/window/manage',
   // info 子窗口信号上报：browserReady
-  AsyncWindowSignal = '/async/window/signal',
+  YunaWindowSignal = '/yuna/window/signal',
   // info 原生对话框：open（file/directory/multi）/ save
-  AsyncWindowPick = '/async/window/pick',
+  YunaWindowPick = '/yuna/window/pick',
 
   // info Async 独立浏览器会话级配置应用（UA/Accept-Language/代理/请求头/追踪拦截）
-  AsyncBrowserSession = '/async/browser/session',
+  YunaBrowserSession = '/yuna/browser/session',
   // info Async 独立浏览器环境清理（cookie/存储/缓存）
-  AsyncBrowserClear = '/async/browser/clear',
+  YunaBrowserClear = '/yuna/browser/clear',
   // info Async 抓包核心（CDP 捕获/列表/详情/导出/Hook/Storage/会话 + 代理 MITM/CA + AI 分析派发）
-  AsyncBrowserCapture = '/async/browser/capture',
+  YunaBrowserCapture = '/yuna/browser/capture',
 
   // info IDE 终端后端 RPC（会话/回放/SFTP/密码/内置 profile/端口检测）
   IdeTerminalRpc = '/ide/terminal/rpc',

@@ -69,7 +69,7 @@ import { generateIdeThreadTitle } from '../../../aiRuntime/ide/chat/ideChatServi
 // info 结构化助手消息解析（工具计数与空判定）
 import { parseAgentAssistantPayload } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
 // info 跨窗口广播（标题升级后通知全部 async 窗口刷新）
-import { broadcastToAsyncWindows } from '../../../routerWin/ide/asyncAppWindow';
+import { broadcastToYunaWindows } from '../../../routerWin/ide/yunaAppWindow';
 
 /** 从 unified diff 文本解析目标相对路径（+++ b/<path> 行；/dev/null 返回 null） */
 function extractDiffRelPath(chunk: string): string | null {
@@ -168,12 +168,12 @@ const AUTO_TITLE_MAX_CHARS = 24;
 
 /** IDE 内置 agent 会话存储（线程/消息持久化，独立窗口共享） */
 const chatStore = new Store<Record<string, unknown>>({
-  name: 'ide-async-chat',
+  name: 'ide-yuna-chat',
 });
 
 /** 读取快照（缺省字段兜底，防历史脏数据缺键） */
 function readSnapshot(): IdeChatSnapshot {
-  const raw = chatStore.get(StoreStorageKey.IdeAsyncChatStore) as
+  const raw = chatStore.get(StoreStorageKey.IdeYunaChatStore) as
     | Partial<IdeChatSnapshot>
     | undefined;
   return {
@@ -192,7 +192,7 @@ function readSnapshot(): IdeChatSnapshot {
 
 /** 写入快照 */
 function writeSnapshot(snapshot: IdeChatSnapshot): void {
-  chatStore.set(StoreStorageKey.IdeAsyncChatStore, snapshot);
+  chatStore.set(StoreStorageKey.IdeYunaChatStore, snapshot);
 }
 
 /** 清空会话存储（重置 IDE 数据目录用：中止运行轮/交互门后删除持久化键） */
@@ -201,7 +201,7 @@ export function clearIdeChatStore(): void {
     abortIdeChat(t.id);
     abortInteractionWaitersForThread(t.id);
   }
-  chatStore.delete(StoreStorageKey.IdeAsyncChatStore);
+  chatStore.delete(StoreStorageKey.IdeYunaChatStore);
 }
 
 /** agent_session_sync 推送防抖（毫秒；同线程连续变化仅推一次） */
@@ -216,15 +216,15 @@ function clearSubAgentLiveTexts(threadId: string): void {
 }
 
 /** 注册 liveOutput 累积与防抖推送（TaskCreate 流式执行时回调；服务模块加载即接线） */
-registerSubAgentLiveTextSink((asyncWinId, threadId, agentId, delta) => {
+registerSubAgentLiveTextSink((yunaWinId, threadId, agentId, delta) => {
   const byAgent = subAgentLiveTexts.get(threadId) ?? {};
   const next = appendSubAgentLiveText(byAgent, agentId, delta);
   subAgentLiveTexts.set(threadId, next);
-  scheduleAgentSessionSync(asyncWinId, threadId);
+  scheduleAgentSessionSync(yunaWinId, threadId);
 });
 
 /** 会话快照变更推送到宿主窗口（载荷形状对齐渲染层 agent_session_sync 消费契约） */
-function pushAgentSessionSync(asyncWinId: string, threadId: string): void {
+function pushAgentSessionSync(yunaWinId: string, threadId: string): void {
   const snapshot = readSnapshot();
   const entry = snapshot.agentSessions[threadId];
   const session = entry ? buildAgentSessionSnapshot(threadId, entry) : null;
@@ -237,23 +237,23 @@ function pushAgentSessionSync(asyncWinId: string, threadId: string): void {
       agents[threadId].liveOutput = liveOutput;
     }
   }
-  pushIdeChatEvent(asyncWinId, {
+  pushIdeChatEvent(yunaWinId, {
     type: 'agent_session_sync',
     threadId,
     session,
   });
 }
 
-/** 按窗口防抖的会话推送表（asyncWinId → 防抖函数） */
+/** 按窗口防抖的会话推送表（yunaWinId → 防抖函数） */
 const sessionSyncByWin = new Map<string, (threadId: string) => void>();
 
 /** 触发某窗口的会话快照防抖推送（无窗口身份时立即推送一次） */
-function scheduleAgentSessionSync(asyncWinId: string, threadId: string): void {
-  if (!asyncWinId) {
-    pushAgentSessionSync(asyncWinId, threadId);
+function scheduleAgentSessionSync(yunaWinId: string, threadId: string): void {
+  if (!yunaWinId) {
+    pushAgentSessionSync(yunaWinId, threadId);
     return;
   }
-  const existing = sessionSyncByWin.get(asyncWinId);
+  const existing = sessionSyncByWin.get(yunaWinId);
   if (existing) {
     existing(threadId);
     return;
@@ -263,19 +263,19 @@ function scheduleAgentSessionSync(asyncWinId: string, threadId: string): void {
     AGENT_SESSION_SYNC_DEBOUNCE_MS,
     (winId, thread) => pushAgentSessionSync(winId, thread),
   );
-  const wrapped = (thread: string) => debounced(asyncWinId, thread);
-  sessionSyncByWin.set(asyncWinId, wrapped);
+  const wrapped = (thread: string) => debounced(yunaWinId, thread);
+  sessionSyncByWin.set(yunaWinId, wrapped);
   wrapped(threadId);
 }
 
 /**
  * 同步线程会话条目（轮次开始时登记 running 并落库推送）
- * @param asyncWinId 触发窗口（推送路由用）
+ * @param yunaWinId 触发窗口（推送路由用）
  * @param threadId 线程 id
  * @param lastUserText 最近用户消息文本（输入摘要）
  */
 function beginAgentSessionEntry(
-  asyncWinId: string,
+  yunaWinId: string,
   threadId: string,
   lastUserText: string,
 ): void {
@@ -287,7 +287,7 @@ function beginAgentSessionEntry(
       Date.now(),
     );
     writeSnapshot(snapshot);
-    scheduleAgentSessionSync(asyncWinId, threadId);
+    scheduleAgentSessionSync(yunaWinId, threadId);
   } catch (err) {
     // info 快照登记失败不阻塞对话轮
     console.error('[ide-chat] 会话条目登记失败:', err);
@@ -299,7 +299,7 @@ function beginAgentSessionEntry(
  * @param params.outcome completed=正常完成 failed=错误 aborted=用户中止
  */
 function finishAgentSessionEntry(
-  asyncWinId: string,
+  yunaWinId: string,
   threadId: string,
   params: {
     outcome: 'completed' | 'failed' | 'aborted';
@@ -324,7 +324,7 @@ function finishAgentSessionEntry(
       },
     );
     writeSnapshot(snapshot);
-    scheduleAgentSessionSync(asyncWinId, threadId);
+    scheduleAgentSessionSync(yunaWinId, threadId);
   } catch (err) {
     // info 快照落库失败不阻塞对话轮收尾
     console.error('[ide-chat] 会话条目收尾失败:', err);
@@ -434,14 +434,14 @@ function deriveAutoTitle(text: string): string {
 
 /**
  * 模型生成标题异步升级（fire-and-forget；手动重命名竞态守卫 + 静默失败回落截断标题）
- * @param asyncWinId 宿主窗口（标题变更后推送 threads 刷新事件）
+ * @param yunaWinId 宿主窗口（标题变更后推送 threads 刷新事件）
  * @param threadId 线程 id
  * @param userText 首条用户消息
  * @param assistantPreview 助手首答开头
  * @param modelId 渲染层选择的模型条目 id（缺省回落默认模型）
  */
 async function upgradeThreadTitleByModel(
-  asyncWinId: string,
+  yunaWinId: string,
   threadId: string,
   userText: string,
   assistantPreview: string,
@@ -460,9 +460,9 @@ async function upgradeThreadTitleByModel(
     }
     target.title = generated;
     writeSnapshot(snapshot);
-    pushIdeChatEvent(asyncWinId, { type: 'threads-updated', threadId });
+    pushIdeChatEvent(yunaWinId, { type: 'threads-updated', threadId });
     // info 标题升级完成：广播到全部 async 窗口（渲染层 thread_title_updated 消费刷新列表）
-    broadcastToAsyncWindows('ide-chat:event', {
+    broadcastToYunaWindows('ide-chat:event', {
       type: 'thread_title_updated',
       threadId,
       title: generated,
@@ -477,7 +477,7 @@ type IdeTeamSettingsSnapshot = Record<string, unknown>;
 
 /** 从设置存储读取团队配置（未配置时返回空对象；复用 settingsRpc 同一 store 实例保证路径一致） */
 function readTeamSettings(): IdeTeamSettingsSnapshot {
-  const snapshot = settingsStore.get(StoreStorageKey.IdeAsyncSettingsStore) as
+  const snapshot = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
     | Record<string, unknown>
     | undefined;
   const team = snapshot?.team;
@@ -593,14 +593,14 @@ function buildIdeTeamSettings(): IdeTeamSettings {
  * 团队轮次派发（chat:send mode:'team' 分流；用户消息已由 startChatSend 落库）
  */
 function dispatchTeamTurn(
-  asyncWinId: string,
+  yunaWinId: string,
   threadId: string,
   text: string,
   payload: Record<string, unknown>,
 ): IdeChatRpcResp {
   const workspaceRoot = readIdeWorkspaceRoot() ?? undefined;
   return startTeamTurn({
-    asyncWinId,
+    yunaWinId,
     threadId,
     text,
     settings: buildIdeTeamSettings(),
@@ -630,7 +630,7 @@ function dispatchTeamTurn(
           writeSnapshot(next);
           // info 标题升级使用渲染层所选模型条目 id（勿传线程 id，缺失回落默认模型）
           void upgradeThreadTitleByModel(
-            asyncWinId,
+            yunaWinId,
             threadId,
             text,
             finalText,
@@ -648,7 +648,7 @@ function dispatchTeamTurn(
  * 与 startChatSend 同构，仅派发目标不同
  */
 function startChatSendForTeam(
-  asyncWinId: string,
+  yunaWinId: string,
   payload: Record<string, unknown>,
 ): IdeChatRpcResp {
   const threadId = asString(payload.threadId);
@@ -675,7 +675,7 @@ function startChatSendForTeam(
   snapshot.messages[threadId] = history;
   thread.updatedAt = Date.now();
   writeSnapshot(snapshot);
-  return dispatchTeamTurn(asyncWinId, threadId, text, payload);
+  return dispatchTeamTurn(yunaWinId, threadId, text, payload);
 }
 
 /**
@@ -699,7 +699,7 @@ function resolveCreatorBuiltinRole(payload: Record<string, unknown>): string | u
  * 运行一轮对话派发（不追加用户消息，由调用方先行落库）
  */
 function dispatchTurn(
-  asyncWinId: string,
+  yunaWinId: string,
   threadId: string,
   text: string,
   payload: Record<string, unknown>,
@@ -754,7 +754,7 @@ function dispatchTurn(
   }));
 
   // info 轮次开始：登记会话快照 running 条目（agent:getSession 数据源）
-  beginAgentSessionEntry(asyncWinId, threadId, text);
+  beginAgentSessionEntry(yunaWinId, threadId, text);
 
   // info 落库门：结构化 parts 非空即入库（纯工具轮无文本也保留轨迹）
   const hasPayload = (raw: string): boolean => {
@@ -763,7 +763,7 @@ function dispatchTurn(
   };
 
   void runIdeChatTurn({
-    asyncWinId,
+    yunaWinId,
     threadId,
     modelId: asString(payload.modelId) || undefined,
     mode: asString(payload.mode) === 'plan' ? 'plan' : undefined,
@@ -795,7 +795,7 @@ function dispatchTurn(
         if (target.title === DEFAULT_THREAD_TITLE) {
           target.title = deriveAutoTitle(text);
           writeSnapshot(next);
-          void upgradeThreadTitleByModel(asyncWinId, threadId, text, flattenedText, asString(payload.modelId) || undefined);
+          void upgradeThreadTitleByModel(yunaWinId, threadId, text, flattenedText, asString(payload.modelId) || undefined);
         }
         // info 记录抽取进度（抽取后重置节奏计数；工具计数兼容结构化）
         if (shouldExtract) {
@@ -828,7 +828,7 @@ function dispatchTurn(
     },
     onSettled: (outcome, flattenedText) => {
       // info 轮次终态：更新会话快照条目（completed/failed/aborted）并防抖推送
-      finishAgentSessionEntry(asyncWinId, threadId, {
+      finishAgentSessionEntry(yunaWinId, threadId, {
         outcome,
         error: outcome === 'failed' ? flattenedText || '轮次失败' : null,
         lastUserText: text,
@@ -863,7 +863,7 @@ function dispatchTurn(
  * 立即返回 ok，流式事件经 ide-chat:event 推送
  */
 function startChatSend(
-  asyncWinId: string,
+  yunaWinId: string,
   payload: Record<string, unknown>,
 ): IdeChatRpcResp {
   const threadId = asString(payload.threadId);
@@ -893,19 +893,19 @@ function startChatSend(
   thread.updatedAt = Date.now();
   writeSnapshot(snapshot);
 
-  return dispatchTurn(asyncWinId, threadId, text, payload);
+  return dispatchTurn(yunaWinId, threadId, text, payload);
 }
 
 /** plan markdown 文件存储目录（userData/async-plans） */
-const getPlanDir = (): string => path.join(app.getPath('userData'), 'async-plans');
+const getPlanDir = (): string => path.join(app.getPath('userData'), 'yuna-plans');
 
 /** plan 虚拟路径前缀（渲染层 relPath 约定，与真实文件目录映射） */
-const PLAN_RELPATH_PREFIX = '.async/plans/';
+const PLAN_RELPATH_PREFIX = '.yuna/plans/';
 
 /** 读取焦点线程（按窗口隔离；无窗口身份或该窗口未选择时回退全局） */
-function readCurrentId(snapshot: IdeChatSnapshot, asyncWinId: string): string | null {
-  if (asyncWinId && asyncWinId in snapshot.currentIdByWin) {
-    return snapshot.currentIdByWin[asyncWinId] ?? null;
+function readCurrentId(snapshot: IdeChatSnapshot, yunaWinId: string): string | null {
+  if (yunaWinId && yunaWinId in snapshot.currentIdByWin) {
+    return snapshot.currentIdByWin[yunaWinId] ?? null;
   }
   return snapshot.currentId;
 }
@@ -913,11 +913,11 @@ function readCurrentId(snapshot: IdeChatSnapshot, asyncWinId: string): string | 
 /** 写入焦点线程（按窗口隔离；无窗口身份时写全局） */
 function writeCurrentId(
   snapshot: IdeChatSnapshot,
-  asyncWinId: string,
+  yunaWinId: string,
   threadId: string | null,
 ): void {
-  if (asyncWinId) {
-    snapshot.currentIdByWin[asyncWinId] = threadId;
+  if (yunaWinId) {
+    snapshot.currentIdByWin[yunaWinId] = threadId;
     return;
   }
   snapshot.currentId = threadId;
@@ -927,7 +927,7 @@ function writeCurrentId(
 export default async function (props: Props): Promise<IdeChatRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
   const action = asString(body.action);
-  const asyncWinId = asString(body.asyncWinId);
+  const yunaWinId = asString(body.yunaWinId);
   const args = Array.isArray(body.args) ? body.args : [];
 
   switch (action) {
@@ -938,7 +938,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         ok: true,
         threads: snapshot.threads,
         currentId:
-          readCurrentId(snapshot, asyncWinId) ?? snapshot.threads[0]?.id ?? null,
+          readCurrentId(snapshot, yunaWinId) ?? snapshot.threads[0]?.id ?? null,
       };
     }
     // info 线程详情（单存储形态与 listLight 同源，消费端按行合并详情）
@@ -948,7 +948,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         ok: true,
         threads: snapshot.threads,
         currentId:
-          readCurrentId(snapshot, asyncWinId) ?? snapshot.threads[0]?.id ?? null,
+          readCurrentId(snapshot, yunaWinId) ?? snapshot.threads[0]?.id ?? null,
       };
     }
     // info agent 侧栏线程列表（按请求工作区 path 逐一回显，单存储形态）
@@ -978,7 +978,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         hasUserMessages: false,
       };
       snapshot.threads.unshift(thread);
-      writeCurrentId(snapshot, asyncWinId, thread.id);
+      writeCurrentId(snapshot, yunaWinId, thread.id);
       writeSnapshot(snapshot);
       return { ok: true, id: thread.id, title: thread.title };
     }
@@ -1192,7 +1192,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
           updatedAt: Date.now(),
         };
         writeSnapshot(snapshot);
-        scheduleAgentSessionSync(asyncWinId, threadId);
+        scheduleAgentSessionSync(yunaWinId, threadId);
       }
       return { ok: true, changed: derived.changed };
     }
@@ -1219,7 +1219,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
           updatedAt: Date.now(),
         };
         writeSnapshot(snapshot);
-        scheduleAgentSessionSync(asyncWinId, threadId);
+        scheduleAgentSessionSync(yunaWinId, threadId);
       }
       return { ok: true, changed: derived.changed };
     }
@@ -1227,7 +1227,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
     case 'threads:select': {
       const threadId = asString(argAt(args, 0));
       const snapshot = readSnapshot();
-      writeCurrentId(snapshot, asyncWinId, threadId || null);
+      writeCurrentId(snapshot, yunaWinId, threadId || null);
       writeSnapshot(snapshot);
       return { ok: true };
     }
@@ -1236,9 +1236,9 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       // info mode:'team' 分流到团队编排器（用户消息落库逻辑共用）
       if (asString(payload.mode) === 'team') {
-        return startChatSendForTeam(asyncWinId, payload);
+        return startChatSendForTeam(yunaWinId, payload);
       }
-      return startChatSend(asyncWinId, payload);
+      return startChatSend(yunaWinId, payload);
     }
     // info 中止当前对话轮
     case 'chat:abort': {
@@ -1487,9 +1487,9 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       writeSnapshot(snapshot);
       // info 与 chat:send 同款 mode 分流：团队会话重发走团队编排器
       if (asString(payload.mode) === 'team') {
-        return dispatchTeamTurn(asyncWinId, threadId, text, payload);
+        return dispatchTeamTurn(yunaWinId, threadId, text, payload);
       }
-      return dispatchTurn(asyncWinId, threadId, text, payload);
+      return dispatchTurn(yunaWinId, threadId, text, payload);
     }
     // info 保存 plan markdown 文件（userData/async-plans；文件名剥离路径段防穿越）
     case 'plan:save': {
