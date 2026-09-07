@@ -39,7 +39,8 @@ export default function App() {
           {/* 根路径兜底重定向：直接打开 IDE 入口（无 hash）时进入 Yuna 静态页，避免渲染空壳 */}
           <Route index element={<Navigate replace to={MenusPath.Yuna} />} />
         </Route>
-        <Route path="*" element={<Navigate replace to="/home" />} />
+        {/* 未知路径兜底：统一回 Yuna 主工作区（含历史 /async 等失效链） */}
+        <Route path="*" element={<Navigate replace to={MenusPath.Yuna} />} />
       </Routes>
     </Router>
   );
