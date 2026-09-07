@@ -99,6 +99,8 @@ type ChatStreamPayloadCore =
 			toolName: string;
 			command?: string;
 			path?: string;
+			/** 子任务审批标识（存在时渲染层标注「来自子任务」，主轮审批不下发） */
+			agentId?: string;
 	  }
 	| {
 			threadId: string;
@@ -127,6 +129,12 @@ type ChatStreamPayloadCore =
 			agentId: string;
 			result: string;
 			success: boolean;
+	  }
+	| {
+			threadId: string;
+			type: 'approval_timeout';
+			/** 超时自动拒绝所归属的子任务 id */
+			agentId: string;
 	  }
 	| {
 			threadId: string;
@@ -171,6 +179,8 @@ type ChatStreamPayloadCore =
 			expertId: string;
 			message?: string;
 			delta?: string;
+			/** 专家流式作用域（存在时渲染层按角色工作流消费增量） */
+			teamRoleScope?: TeamRoleScope;
 	  }
 	| {
 			threadId: string;

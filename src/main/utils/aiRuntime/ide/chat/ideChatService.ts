@@ -163,6 +163,9 @@ const IDE_AGENT_MAX_STEPS = 10;
 /** 子 agent 流空闲超时（与主循环 chatStreamAdapter 默认 120s 对齐，防 Provider 僵死导致任务永久 running） */
 const SUB_STREAM_IDLE_TIMEOUT_MS = 120_000;
 
+/** 子任务审批等待超时兜底（跨轮无人响应时自动拒绝，防止后台 Promise 永久挂起） */
+const SUB_AGENT_APPROVAL_TIMEOUT_MS = 120_000;
+
 /** 发往模型历史的默认 token 上限（模型未配置 contextWindowTokens 时按 80% 预算折算） */
 const DEFAULT_CONTEXT_WINDOW_TOKENS = 100_000;
 
@@ -478,6 +481,8 @@ export interface IdeInteractionContext {
   mistakeThreshold: number;
   /** 流式正文追加器（plan_submit_draft 等工具向落库正文注入 tool_call 标记用） */
   appendStreamText?: (text: string) => void;
+  /** 子任务 id（嵌套子 agent 审批标识；主轮不传，存在时审批事件携带并启用超时兜底） */
+  agentId?: string;
 }
 
 /** IDE 设置快照中交互相关字段形状（宽松读取） */
@@ -831,10 +836,27 @@ export async function buildIdeToolSet(
               pushIdeChatEvent(interaction.asyncWinId, {
                 type: 'tool_approval_request',
                 threadId: interaction.threadId,
+                // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
+                ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
                 ...req,
               }),
             toolName: 'run_command',
             command: input.command,
+            // info 嵌套子任务审批启用超时兜底：防止主轮结束后无人响应导致后台 Promise 永久挂起
+            ...(interaction.agentId
+              ? {
+                  options: {
+                    timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
+                    // info 超时自动拒绝：专用事件通知渲染层 toast 提示（防用户无感知挂起）
+                    onTimeout: () =>
+                      pushIdeChatEvent(interaction.asyncWinId, {
+                        type: 'approval_timeout',
+                        threadId: interaction.threadId,
+                        agentId: interaction.agentId,
+                      }),
+                  },
+                }
+              : {}),
           });
           if (!approved) {
             return 'error: 用户未批准此次命令执行。';
@@ -984,10 +1006,27 @@ export async function buildIdeToolSet(
                 pushIdeChatEvent(interaction.asyncWinId, {
                   type: 'tool_approval_request',
                   threadId: interaction.threadId,
+                  // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
+                  ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
                   ...req,
                 }),
               toolName: 'write_file',
               path: normalized,
+              // info 嵌套子任务审批启用超时兜底：防止主轮结束后无人响应导致后台 Promise 永久挂起
+              ...(interaction.agentId
+                ? {
+                    options: {
+                      timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
+                      // info 超时自动拒绝：专用事件通知渲染层 toast 提示（防用户无感知挂起）
+                      onTimeout: () =>
+                        pushIdeChatEvent(interaction.asyncWinId, {
+                          type: 'approval_timeout',
+                          threadId: interaction.threadId,
+                          agentId: interaction.agentId,
+                        }),
+                    },
+                  }
+                : {}),
             });
             if (!approved) {
               return 'error: 用户未批准此次文件写入。';
@@ -1078,10 +1117,27 @@ export async function buildIdeToolSet(
                 pushIdeChatEvent(interaction.asyncWinId, {
                   type: 'tool_approval_request',
                   threadId: interaction.threadId,
+                  // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
+                  ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
                   ...req,
                 }),
               toolName: 'edit_file',
               path: normalized,
+              // info 嵌套子任务审批启用超时兜底：防止主轮结束后无人响应导致后台 Promise 永久挂起
+              ...(interaction.agentId
+                ? {
+                    options: {
+                      timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
+                      // info 超时自动拒绝：专用事件通知渲染层 toast 提示（防用户无感知挂起）
+                      onTimeout: () =>
+                        pushIdeChatEvent(interaction.asyncWinId, {
+                          type: 'approval_timeout',
+                          threadId: interaction.threadId,
+                          agentId: interaction.agentId,
+                        }),
+                    },
+                  }
+                : {}),
             });
             if (!approved) {
               return 'error: 用户未批准此次文件编辑。';
@@ -1346,7 +1402,14 @@ export async function buildIdeToolSet(
                 return;
               }
               // info 嵌套传 interaction：子 agent 写类工具受审批门约束（后台阻塞语义：挂起仅阻塞后台 Promise）
-              const subTools = await buildIdeToolSet(workspaceRoot, threadId, interaction);
+              // info 嵌套副本携带 agentId：审批事件自动标识「来自子任务」并启用超时兜底（主轮 interaction 不受影响）
+              const subTools = await buildIdeToolSet(
+                workspaceRoot,
+                threadId,
+                interaction
+                  ? { ...interaction, agentId: task.id }
+                  : interaction,
+              );
               const subToolSet = subTools as Record<string, unknown>;
               // info 嵌套剥离：任务族/命令执行/交互门工具（审批/用户输入/计划提问/清单/草稿）——
               // info 交互工具经 interaction 透传会对子 agent 开放，引发清单覆盖与跨轮挂起风险

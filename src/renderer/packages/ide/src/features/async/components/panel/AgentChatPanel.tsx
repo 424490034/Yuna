@@ -2203,6 +2203,12 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							? t('agent.toolApproval.titleShell')
 							: t('agent.toolApproval.titleWrite')
 					}
+					// info 子任务审批在标题下标注来源（含任务 id），与主轮审批区分
+					subtitle={
+						toolApprovalRequest.agentId
+							? `${t('agent.approvalFromSubTask')}（${toolApprovalRequest.agentId}）`
+							: undefined
+					}
 					allowLabel={t('agent.toolApproval.allow')}
 					denyLabel={t('agent.toolApproval.deny')}
 				/>

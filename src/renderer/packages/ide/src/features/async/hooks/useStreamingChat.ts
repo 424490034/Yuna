@@ -114,7 +114,14 @@ type StreamingSubscriptionRuntime = {
 	setStreaming: Dispatch<SetStateAction<string>>;
 	setStreamingThinking: Dispatch<SetStateAction<string>>;
 	setToolApprovalRequest: Dispatch<
-		SetStateAction<{ approvalId: string; toolName: string; command?: string; path?: string } | null>
+		SetStateAction<{
+			approvalId: string;
+			toolName: string;
+			command?: string;
+			path?: string;
+			/** 子任务审批标识（存在时弹窗标注「来自子任务」） */
+			agentId?: string;
+		} | null>
 	>;
 	setRootUserInputRequest: (threadId: string, request: AgentUserInputRequest | null) => void;
 	clearRootUserInputRequest: (threadId?: string | null) => void;
@@ -565,6 +572,28 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				});
 				return;
 			}
+			if (payload.type === 'approval_timeout') {
+				// info 子任务审批超时自动拒绝：前置区处理（跨轮可达，toast 提示防用户无感知挂起）
+				rt.showTransientToast(false, rt.t('agent.approvalTimeout'), undefined, {
+					threadId: payload.threadId,
+					agentId: payload.agentId,
+				});
+				return;
+			}
+			if (payload.type === 'tool_approval_request') {
+				// info 审批前置区处理（旁路 inFlight 门控）：主轮审批天然处于 inFlight 期间行为不变；
+				// info 嵌套子任务审批（payload.agentId 存在）在主轮 done 后跨轮可达，不被门控丢弃
+				if (payload.threadId === rt.currentIdRef.current) {
+					rt.setToolApprovalRequest({
+						approvalId: payload.approvalId,
+						toolName: payload.toolName,
+						command: payload.command,
+						path: payload.path,
+						...(payload.agentId ? { agentId: payload.agentId } : {}),
+					});
+				}
+				return;
+			}
 			const inFlight = rt.ipcInFlightChatThreadIdRef.current;
 			if (!inFlight || payload.threadId !== inFlight) {
 				return;
@@ -784,15 +813,6 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						name: payload.name,
 						phase: payload.phase,
 						detail: payload.detail,
-					});
-				}
-			} else if (payload.type === 'tool_approval_request') {
-				if (visible) {
-					rt.setToolApprovalRequest({
-						approvalId: payload.approvalId,
-						toolName: payload.toolName,
-						command: payload.command,
-						path: payload.path,
 					});
 				}
 			} else if (payload.type === 'agent_mistake_limit') {

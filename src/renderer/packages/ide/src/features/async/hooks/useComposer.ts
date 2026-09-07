@@ -67,6 +67,8 @@ export function useComposer() {
 		toolName: string;
 		command?: string;
 		path?: string;
+		/** 子任务审批标识（存在时弹窗标注「来自子任务」） */
+		agentId?: string;
 	} | null>(null);
 
 	const [mistakeLimitRequest, setMistakeLimitRequest] = useState<{

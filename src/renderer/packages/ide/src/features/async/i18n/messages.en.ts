@@ -1816,6 +1816,8 @@ export const messagesEn: Record<string, string> = {
 	'agent.toolApproval.titleWrite': 'Allow this file write...',
 	'agent.toolApproval.allow': 'Allow',
 	'agent.toolApproval.deny': 'Deny',
+	'agent.approvalFromSubTask': 'Approval requested by sub-task',
+	'agent.approvalTimeout': 'Sub-task approval timed out; auto-denied',
 	'agent.commandPermission.aria': 'Command execution permission',
 	'agent.commandPermission.always': 'Always run',
 	'agent.commandPermission.rules': 'Allow within rules',

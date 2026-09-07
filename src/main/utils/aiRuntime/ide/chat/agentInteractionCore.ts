@@ -1,0 +1,414 @@
+/**
+ * agentInteractionCore — IDE 内置 agent 交互门纯核心
+ * 参考洋葱圈分层：纯逻辑 + 等待器注册表，不含任何 IO/IPC 依赖（Service 层组装，Rpc 层解析）
+ * 四类门：工具审批（Bash/Write）/ 用户输入 / 计划提问 / 连续失败上限
+ */
+
+/** 工具审批请求载荷（与渲染层 ChatStreamPayload.tool_approval_request 对齐） */
+export type InteractionApprovalRequest = {
+	approvalId: string;
+	toolName: string;
+	command?: string;
+	path?: string;
+};
+
+/** 用户输入问题（与渲染层 AgentUserInputQuestion 对齐） */
+export type InteractionUserQuestion = {
+	id: string;
+	header: string;
+	question: string;
+	options: { label: string; description: string }[];
+};
+
+/** 用户输入请求（与渲染层 AgentUserInputRequest 对齐） */
+export type InteractionUserInputRequest = {
+	requestId: string;
+	agentId: string;
+	agentTitle: string;
+	questions: InteractionUserQuestion[];
+	createdAt: number;
+};
+
+/** 计划提问载荷（与渲染层 ChatStreamPayload.plan_question_request 对齐） */
+export type InteractionPlanQuestion = {
+	requestId: string;
+	question: { text: string; options: { id: string; label: string }[]; freeform?: boolean };
+};
+
+/** 错误上限决策 */
+export type MistakeLimitDecision =
+	| { action: 'continue' }
+	| { action: 'stop'; message?: string }
+	| { action: 'hint'; userText: string };
+
+/** 工具审批等待器 */
+type ApprovalWaiter = (approved: boolean) => void;
+/** 用户输入等待器 */
+type UserInputWaiter = (payload: { answers: Record<string, string> }) => void;
+/** 计划提问等待器 */
+type PlanQuestionWaiter = (payload: { answerText: string; skipped?: boolean }) => void;
+/** 错误上限等待器 */
+type MistakeLimitWaiter = (decision: MistakeLimitDecision) => void;
+
+/** 四类等待器注册表（模块级单例，chatRpc respond 通道经 resolve 系列函数解锁） */
+const approvalWaiters = new Map<string, ApprovalWaiter>();
+const userInputWaiters = new Map<string, UserInputWaiter>();
+const planQuestionWaiters = new Map<string, PlanQuestionWaiter>();
+const mistakeLimitWaiters = new Map<string, MistakeLimitWaiter>();
+
+/** 生成线程前缀 key（多线程隔离） */
+const key = (threadId: string, tag: string, seq: number): string =>
+	`${tag}:${threadId}:${Date.now()}:${seq}`;
+
+/** 中止指定线程的全部等待器（轮次中止/线程删除时调用，防止 Promise 泄漏） */
+export function abortInteractionWaitersForThread(threadId: string): void {
+	for (const [id, fn] of [...approvalWaiters]) {
+		if (id.includes(`:${threadId}:`)) {
+			approvalWaiters.delete(id);
+			fn(false);
+		}
+	}
+	for (const [id, fn] of [...userInputWaiters]) {
+		if (id.includes(`:${threadId}:`)) {
+			userInputWaiters.delete(id);
+			fn({ answers: { _status: 'aborted' } });
+		}
+	}
+	for (const [id, fn] of [...planQuestionWaiters]) {
+		if (id.includes(`:${threadId}:`)) {
+			planQuestionWaiters.delete(id);
+			fn({ answerText: '', skipped: true });
+		}
+	}
+	for (const [id, fn] of [...mistakeLimitWaiters]) {
+		if (id.includes(`:${threadId}:`)) {
+			mistakeLimitWaiters.delete(id);
+			fn({ action: 'stop', message: '已中止生成。' });
+		}
+	}
+}
+
+// ── 工具审批门 ──
+
+/**
+ * 发起工具审批等待（返回 Promise；用户响应/中止后 resolve）
+ * @param params.options.timeoutMs 超时兜底毫秒数（超时未决按拒绝解锁，防止后台任务永久挂起）
+ * @returns approved 是否放行
+ */
+export function waitToolApproval(params: {
+	threadId: string;
+	signal: AbortSignal;
+	emit: (req: InteractionApprovalRequest) => void;
+	toolName: string;
+	command?: string;
+	path?: string;
+	/** 超时兜底配置（主轮不传则保持原行为：无限等待直至用户响应/中止） */
+	options?: {
+		/** 超时兜底毫秒数（超时未决按拒绝解锁，防止后台任务永久挂起） */
+		timeoutMs?: number;
+		/** 超时自动拒绝后的回调（调用侧用于推送渲染层 toast 通知；仅当超时确实解锁了等待器时触发） */
+		onTimeout?: () => void;
+	};
+}): Promise<boolean> {
+	const id = key(params.threadId, 'ta', waitToolApprovalSeq++);
+	params.emit({
+		approvalId: id,
+		toolName: params.toolName,
+		...(params.command ? { command: params.command } : {}),
+		...(params.path ? { path: params.path } : {}),
+	});
+	return new Promise<boolean>((resolve) => {
+		if (params.signal.aborted) {
+			resolve(false);
+			return;
+		}
+		// info 超时兜底定时器：到时若 waiter 仍在 Map 中则按拒绝解锁（防后台 Promise 永久挂起）
+		let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+		const onAbort = () => {
+			// info 中止时清理超时定时器（防定时器泄漏）
+			if (timeoutTimer !== null) {
+				clearTimeout(timeoutTimer);
+				timeoutTimer = null;
+			}
+			approvalWaiters.delete(id);
+			resolve(false);
+		};
+		params.signal.addEventListener('abort', onAbort, { once: true });
+		approvalWaiters.set(id, (approved) => {
+			if (timeoutTimer !== null) {
+				clearTimeout(timeoutTimer);
+				timeoutTimer = null;
+			}
+			params.signal.removeEventListener('abort', onAbort);
+			approvalWaiters.delete(id);
+			resolve(approved);
+		});
+		// info timeoutMs 存在时注册超时：复用 resolveToolApproval 既有语义（拒绝解锁 + 清 Map）
+		const timeoutMs = params.options?.timeoutMs;
+		if (typeof timeoutMs === 'number' && timeoutMs > 0) {
+			timeoutTimer = setTimeout(() => {
+				if (resolveToolApproval(id, false)) {
+					params.options?.onTimeout?.();
+				}
+			}, timeoutMs);
+		}
+	});
+}
+let waitToolApprovalSeq = 0;
+
+/** 由 RPC 通道解析工具审批（无对应等待器时返回 false） */
+export function resolveToolApproval(approvalId: string, approved: boolean): boolean {
+	const fn = approvalWaiters.get(approvalId);
+	if (!fn) {
+		return false;
+	}
+	approvalWaiters.delete(approvalId);
+	fn(approved);
+	return true;
+}
+
+// ── 用户输入门 ──
+
+/** 归一化用户输入问题选项（字符串/对象混合数组 → 统一形状，最多 3 选项 3 问题） */
+export function normalizeInteractionQuestions(raw: unknown): {
+	ok: boolean;
+	questions: InteractionUserQuestion[];
+	error?: string;
+} {
+	const rawQuestions = Array.isArray(raw) ? raw : [];
+	if (rawQuestions.length === 0) {
+		return { ok: false, questions: [], error: 'request_user_input requires 1-3 questions.' };
+	}
+	const defaultHeader = (question: string, index: number): string =>
+		/[\u4e00-\u9fff]/.test(question) ? `问题 ${index + 1}` : `Question ${index + 1}`;
+	const questions = rawQuestions
+		.slice(0, 3)
+		.map((item, index): InteractionUserQuestion | null => {
+			if (!item || typeof item !== 'object' || Array.isArray(item)) {
+				return null;
+			}
+			const row = item as Record<string, unknown>;
+			const question = String(row.question ?? '').trim();
+			if (!question) {
+				return null;
+			}
+			const rawOptions = Array.isArray(row.options) ? row.options : [];
+			const options = rawOptions
+				.map((opt): { label: string; description: string } | null => {
+					if (typeof opt === 'string') {
+						const label = opt.trim();
+						return label ? { label, description: '' } : null;
+					}
+					if (!opt || typeof opt !== 'object' || Array.isArray(opt)) {
+						return null;
+					}
+					const label = String((opt as Record<string, unknown>).label ?? '').trim();
+					const description = String((opt as Record<string, unknown>).description ?? '').trim();
+					return label ? { label, description } : null;
+				})
+				.filter((o): o is { label: string; description: string } => o !== null)
+				.slice(0, 3);
+			if (options.length < 2) {
+				return null;
+			}
+			return {
+				id: String(row.id ?? '').trim() || `question_${index + 1}`,
+				header: String(row.header ?? '').trim() || defaultHeader(question, index),
+				question,
+				options,
+			};
+		})
+		.filter((q): q is InteractionUserQuestion => q !== null);
+	if (questions.length === 0) {
+		return {
+			ok: false,
+			questions: [],
+			error: 'request_user_input requires at least one valid question with 2-3 options.',
+		};
+	}
+	return { ok: true, questions };
+}
+
+/**
+ * 发起用户输入等待（工具 execute 内调用，阻塞到用户提交）
+ * @returns JSON 字符串 { answers }（与 Async 参考实现的工具结果格式一致）
+ */
+export function waitUserInput(params: {
+	threadId: string;
+	signal: AbortSignal;
+	emit: (req: InteractionUserInputRequest) => void;
+	questions: InteractionUserQuestion[];
+	agentId?: string;
+	agentTitle?: string;
+}): Promise<string> {
+	const requestId = key(params.threadId, 'ui', waitUserInputSeq++);
+	const request: InteractionUserInputRequest = {
+		requestId,
+		agentId: params.agentId ?? 'ide-agent',
+		agentTitle: params.agentTitle ?? 'IDE Agent',
+		questions: params.questions,
+		createdAt: Date.now(),
+	};
+	params.emit(request);
+	return new Promise<string>((resolve) => {
+		const finish = (payload: { answers: Record<string, string> }): void => {
+			resolve(JSON.stringify({ answers: payload.answers }, null, 2));
+		};
+		if (params.signal.aborted) {
+			finish({ answers: { _status: 'aborted' } });
+			return;
+		}
+		const onAbort = () => {
+			userInputWaiters.delete(requestId);
+			finish({ answers: { _status: 'aborted' } });
+		};
+		params.signal.addEventListener('abort', onAbort, { once: true });
+		userInputWaiters.set(requestId, (payload) => {
+			params.signal.removeEventListener('abort', onAbort);
+			userInputWaiters.delete(requestId);
+			finish(payload);
+		});
+	});
+}
+let waitUserInputSeq = 0;
+
+/** 归一化答案映射（非法键值过滤） */
+function normalizeAnswersMap(raw: unknown): Record<string, string> {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+		return {};
+	}
+	const out: Record<string, string> = {};
+	for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+		const id = String(k ?? '').trim();
+		const answer = String(v ?? '').trim();
+		if (id && answer) {
+			out[id] = answer;
+		}
+	}
+	return out;
+}
+
+/** 由 RPC 通道解析用户输入（无对应等待器时返回 false） */
+export function resolveUserInput(
+	requestId: string,
+	answers: unknown
+): boolean {
+	const fn = userInputWaiters.get(requestId);
+	if (!fn) {
+		return false;
+	}
+	userInputWaiters.delete(requestId);
+	fn({ answers: normalizeAnswersMap(answers) });
+	return true;
+}
+
+// ── 计划提问门 ──
+
+/**
+ * 发起计划提问等待（计划模式下向用户提问，阻塞到回复/跳过）
+ * @returns answerText 用户回复文本；skipped 为 true 时表示用户跳过
+ */
+export function waitPlanQuestion(params: {
+	threadId: string;
+	signal: AbortSignal;
+	emit: (q: InteractionPlanQuestion) => void;
+	question: InteractionPlanQuestion['question'];
+}): Promise<{ answerText: string; skipped: boolean }> {
+	const requestId = key(params.threadId, 'pq', waitPlanQuestionSeq++);
+	const payload: InteractionPlanQuestion = { requestId, question: params.question };
+	params.emit(payload);
+	return new Promise((resolve) => {
+		if (params.signal.aborted) {
+			resolve({ answerText: '', skipped: true });
+			return;
+		}
+		const onAbort = () => {
+			planQuestionWaiters.delete(requestId);
+			resolve({ answerText: '', skipped: true });
+		};
+		params.signal.addEventListener('abort', onAbort, { once: true });
+		planQuestionWaiters.set(requestId, (p) => {
+			params.signal.removeEventListener('abort', onAbort);
+			planQuestionWaiters.delete(requestId);
+			resolve({ answerText: p.answerText, skipped: p.skipped === true });
+		});
+	});
+}
+let waitPlanQuestionSeq = 0;
+
+/** 由 RPC 通道解析计划提问（无对应等待器时返回 false） */
+export function resolvePlanQuestion(
+	requestId: string,
+	answerText: string,
+	skipped?: boolean
+): boolean {
+	const fn = planQuestionWaiters.get(requestId);
+	if (!fn) {
+		return false;
+	}
+	planQuestionWaiters.delete(requestId);
+	fn({ answerText, skipped });
+	return true;
+}
+
+// ── 连续失败上限门 ──
+
+/**
+ * 发起错误上限恢复等待（达到阈值时暂停，用户可选继续/停止/补充说明）
+ */
+export function waitMistakeLimit(params: {
+	threadId: string;
+	signal: AbortSignal;
+	emit: (payload: {
+		recoveryId: string;
+		consecutiveFailures: number;
+		threshold: number;
+	}) => void;
+	consecutiveFailures: number;
+	threshold: number;
+}): Promise<MistakeLimitDecision> {
+	const recoveryId = key(params.threadId, 'ml', waitMistakeLimitSeq++);
+	params.emit({
+		recoveryId,
+		consecutiveFailures: params.consecutiveFailures,
+		threshold: params.threshold,
+	});
+	return new Promise((resolve) => {
+		if (params.signal.aborted) {
+			resolve({ action: 'stop', message: '已中止生成。' });
+			return;
+		}
+		const onAbort = () => {
+			mistakeLimitWaiters.delete(recoveryId);
+			resolve({ action: 'stop', message: '已中止生成。' });
+		};
+		params.signal.addEventListener('abort', onAbort, { once: true });
+		mistakeLimitWaiters.set(recoveryId, (d) => {
+			params.signal.removeEventListener('abort', onAbort);
+			mistakeLimitWaiters.delete(recoveryId);
+			resolve(d);
+		});
+	});
+}
+let waitMistakeLimitSeq = 0;
+
+/** 由 RPC 通道解析错误上限恢复（无对应等待器时返回 false） */
+export function resolveMistakeLimit(
+	recoveryId: string,
+	action: 'continue' | 'stop' | 'hint',
+	hint: string
+): boolean {
+	const fn = mistakeLimitWaiters.get(recoveryId);
+	if (!fn) {
+		return false;
+	}
+	mistakeLimitWaiters.delete(recoveryId);
+	fn(
+		action === 'continue'
+			? { action: 'continue' }
+			: action === 'hint'
+				? { action: 'hint', userText: hint }
+				: { action: 'stop' }
+	);
+	return true;
+}

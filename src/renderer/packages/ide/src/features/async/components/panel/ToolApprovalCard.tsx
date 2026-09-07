@@ -5,6 +5,8 @@ export type ToolApprovalPayload = {
 	toolName: string;
 	command?: string;
 	path?: string;
+	/** 子任务审批标识（存在时标题下方展示「来自子任务」副标题） */
+	agentId?: string;
 };
 
 type Props = {
@@ -12,11 +14,13 @@ type Props = {
 	onAllow: () => void;
 	onDeny: () => void;
 	title: string;
+	/** 子任务来源副标题（payload.agentId 存在时传入） */
+	subtitle?: string;
 	allowLabel: string;
 	denyLabel: string;
 };
 
-export function ToolApprovalInlineCard({ payload, onAllow, onDeny, title, allowLabel, denyLabel }: Props) {
+export function ToolApprovalInlineCard({ payload, onAllow, onDeny, title, subtitle, allowLabel, denyLabel }: Props) {
 	const rootRef = useRef<HTMLDivElement>(null);
 	const denyBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -64,6 +68,9 @@ export function ToolApprovalInlineCard({ payload, onAllow, onDeny, title, allowL
 				<h2 id="ref-tool-approval-inline-title" className="ref-tool-approval-inline-title">
 					{title}
 				</h2>
+				{subtitle ? (
+					<p className="ref-tool-approval-inline-subtitle">{subtitle}</p>
+				) : null}
 				<pre className="ref-tool-approval-inline-body">{body}</pre>
 				<div className="ref-tool-approval-inline-actions">
 					<button ref={denyBtnRef} type="button" className="ref-tool-approval-btn ref-tool-approval-btn--deny" onClick={onDeny}>
