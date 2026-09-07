@@ -146,8 +146,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		pendingCloseTabId: string | null;
 		closeDirtyFileName: string;
 	}>({ pendingCloseTabId: null, closeDirtyFileName: '' });
-	/** 确认保存中标志：保存并关闭的异步落盘期间禁止重复触发 */
-	const closeDirtySavingRef = useRef(false);
+	// 保存请求进行中标志：Ctrl+S / 保存按钮 / 保存并关闭共用，防止并发写盘重入
+	const saveInProgressRef = useRef(false);
+	// 保存请求进行中状态：UI 感知用，驱动保存按钮 loading
+	const [saveInProgress, setSaveInProgress] = useState(false);
 	/** 编辑器加载失败标记：加载失败时的占位提示内容禁止通过保存链路落盘 */
 	const editorLoadErrorRef = useRef(false);
 	/** 执行真正关闭的回调（由 onCloseTab 主体注入，避免相互依赖） */
@@ -363,26 +365,37 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		if (editorLoadErrorRef.current) {
 			return;
 		}
-		const r = (await shell.invoke('fs:writeFile', filePath.trim(), editorValue)) as {
-			ok?: boolean;
-			error?: string;
-		};
-		// info 写盘失败保持 dirty 状态，不弹保存成功提示，避免假成功误导
-		if (r?.ok === false) {
-			// eslint-disable-next-line no-console
-			console.error('[ide] 文件写入失败:', r.error ?? 'unknown');
+		// info 写盘请求进行中直接忽略，防止重复触发导致并发写盘
+		if (saveInProgressRef.current) {
 			return;
 		}
-		// info 写盘成功：清 dirty 与 draft（内容已落盘，切页无需再恢复缓冲）
-		setOpenTabs((prev) =>
-			prev.map((tab) => (tab.filePath === filePath.trim() ? { ...tab, dirty: false, draft: undefined } : tab))
-		);
-		setSaveToastKey((k) => k + 1);
-		setSaveToastVisible(true);
-		setTimeout(() => setSaveToastVisible(false), 1900);
-		await refreshGit();
-		const inlineDiff = await resolveEditorInlineDiff(filePath.trim(), editorValue);
-		setEditorInlineDiffState(filePath.trim(), inlineDiff);
+		saveInProgressRef.current = true;
+		setSaveInProgress(true);
+		try {
+			const r = (await shell.invoke('fs:writeFile', filePath.trim(), editorValue)) as {
+				ok?: boolean;
+				error?: string;
+			};
+			// info 写盘失败保持 dirty 状态，不弹保存成功提示，避免假成功误导
+			if (r?.ok === false) {
+				// eslint-disable-next-line no-console
+				console.error('[ide] 文件写入失败:', r.error ?? 'unknown');
+				return;
+			}
+			// info 写盘成功：清 dirty 与 draft（内容已落盘，切页无需再恢复缓冲）
+			setOpenTabs((prev) =>
+				prev.map((tab) => (tab.filePath === filePath.trim() ? { ...tab, dirty: false, draft: undefined } : tab))
+			);
+			setSaveToastKey((k) => k + 1);
+			setSaveToastVisible(true);
+			setTimeout(() => setSaveToastVisible(false), 1900);
+			await refreshGit();
+			const inlineDiff = await resolveEditorInlineDiff(filePath.trim(), editorValue);
+			setEditorInlineDiffState(filePath.trim(), inlineDiff);
+		} finally {
+			saveInProgressRef.current = false;
+			setSaveInProgress(false);
+		}
 	}, [
 		shell,
 		filePath,
@@ -544,7 +557,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 	/** 确认弹窗-保存并关闭：先落盘当前编辑内容，成功后关闭 tab（失败保持打开等待重试） */
 	const saveAndCloseDirty = useCallback(async () => {
 		const tabId = closeDirtyConfirm.pendingCloseTabId;
-		if (!tabId || closeDirtySavingRef.current) {
+		// info 与 Ctrl+S / 保存按钮共用防重入标志，任一保存请求进行中直接忽略
+		if (!tabId || saveInProgressRef.current) {
 			return;
 		}
 		const tab = openTabs.find((t2) => t2.id === tabId);
@@ -556,7 +570,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		if (editorLoadErrorRef.current || tab.loadError === true) {
 			return;
 		}
-		closeDirtySavingRef.current = true;
+		saveInProgressRef.current = true;
+		setSaveInProgress(true);
 		try {
 			// info dirty 必有 draft（onEditorValueChange 同步写入的不变式），直接落盘 draft，防跨文件污染
 			const contentToSave = tab.draft ?? '';
@@ -584,7 +599,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			await refreshGit();
 			performCloseTabRef.current?.(tabId);
 		} finally {
-			closeDirtySavingRef.current = false;
+			saveInProgressRef.current = false;
+			setSaveInProgress(false);
 		}
 	}, [
 		closeDirtyConfirm.pendingCloseTabId,
@@ -867,6 +883,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		loadFileIntoEditor,
 		onLoadFile,
 		onSaveFile,
+		saveInProgress,
 		openFileInTab,
 		onCloseTab,
 		onSelectTab,

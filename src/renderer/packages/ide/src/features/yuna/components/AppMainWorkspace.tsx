@@ -2503,6 +2503,7 @@ function AppMainWorkspaceInner() {
 	const {
 		onLoadFile,
 		onSaveFile,
+		saveInProgress,
 		openFileInTab,
 		onCloseTab,
 		onSelectTab,
@@ -4332,6 +4333,7 @@ function AppMainWorkspaceInner() {
 		setWorkspacePickerOpen,
 		onLoadFile,
 		onSaveFile,
+		saveInProgress,
 		appendEditorTerminal,
 		setEditorValue,
 		setOpenTabs,

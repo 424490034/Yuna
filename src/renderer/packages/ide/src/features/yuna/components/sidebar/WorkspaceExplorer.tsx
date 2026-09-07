@@ -7,6 +7,8 @@ import {
 	useState,
 	type ReactNode,
 } from 'react';
+import { Input, Modal } from 'antd';
+import type { InputRef } from 'antd';
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { useI18n } from '../../i18n';
 
@@ -32,9 +34,17 @@ export type WorkspaceExplorerActions = {
 	copyFileName: (rel: string) => void;
 	addToChat: (rel: string) => void;
 	addToNewChat: (rel: string) => void;
-	rename: (rel: string, isDirectory: boolean) => void;
-	delete: (rel: string, isDirectory: boolean) => void;
+	/** 重命名条目：nextName 为已 trim 的新名称，成功返回 true（失败经错误提示反馈后保留弹窗可重试） */
+	rename: (rel: string, isDirectory: boolean, nextName: string) => Promise<boolean>;
+	/** 删除条目：成功返回 true（失败经错误提示反馈后保留弹窗可重试） */
+	delete: (rel: string, isDirectory: boolean) => Promise<boolean>;
 };
+
+/** 重命名弹窗目标（rel + 目录标记 + 初始名称） */
+type RenameModalTarget = { rel: string; isDir: boolean; initial: string };
+
+/** 删除确认弹窗目标（rel + 目录标记） */
+type DeleteModalTarget = { rel: string; isDir: boolean };
 
 type CtxMenuState = { x: number; y: number; ent: DirEntry };
 
@@ -146,6 +156,18 @@ export function WorkspaceExplorer({
 	const [loading, setLoading] = useState<Set<string>>(() => new Set());
 	const [menu, setMenu] = useState<CtxMenuState | null>(null);
 	const menuRef = useRef<HTMLDivElement>(null);
+	// 重命名弹窗目标：null 表示弹窗隐藏
+	const [renameTarget, setRenameTarget] = useState<RenameModalTarget | null>(null);
+	// 重命名输入值（受控）
+	const [renameValue, setRenameValue] = useState('');
+	// 重命名请求进行中：确定按钮 loading 且防重复提交
+	const [renameBusy, setRenameBusy] = useState(false);
+	// 删除确认弹窗目标：null 表示弹窗隐藏
+	const [deleteTarget, setDeleteTarget] = useState<DeleteModalTarget | null>(null);
+	// 删除请求进行中：确定按钮 loading 且防重复提交
+	const [deleteBusy, setDeleteBusy] = useState(false);
+	// 重命名输入框引用：弹窗打开后聚焦并全选预填名称
+	const renameInputRef = useRef<InputRef>(null);
 	const expandedRef = useRef(expanded);
 	expandedRef.current = expanded;
 
@@ -234,6 +256,74 @@ export function WorkspaceExplorer({
 		setMenu(null);
 		fn();
 	}, []);
+
+	// 打开重命名弹窗：预填当前名称
+	const openRenameModal = useCallback((rel: string, isDir: boolean, initial: string) => {
+		setRenameValue(initial);
+		setRenameTarget({ rel, isDir, initial });
+	}, []);
+
+	// 关闭重命名弹窗并复位 loading
+	const closeRenameModal = useCallback(() => {
+		setRenameTarget(null);
+		setRenameBusy(false);
+	}, []);
+
+	// 确认重命名：空值或未变化直接关闭；请求期间确定按钮保持 loading，失败时保留弹窗等待重试
+	const confirmRename = useCallback(async () => {
+		const target = renameTarget;
+		if (!target || renameBusy || !actions) {
+			return;
+		}
+		const next = renameValue.trim();
+		if (next === '' || next === target.initial) {
+			closeRenameModal();
+			return;
+		}
+		setRenameBusy(true);
+		try {
+			const ok = await actions.rename(target.rel, target.isDir, next);
+			if (ok) {
+				closeRenameModal();
+			}
+		} finally {
+			setRenameBusy(false);
+		}
+	}, [actions, renameTarget, renameBusy, renameValue, closeRenameModal]);
+
+	// 关闭删除确认弹窗并复位 loading
+	const closeDeleteModal = useCallback(() => {
+		setDeleteTarget(null);
+		setDeleteBusy(false);
+	}, []);
+
+	// 确认删除：请求期间确定按钮保持 loading，失败时保留弹窗等待重试
+	const confirmDelete = useCallback(async () => {
+		const target = deleteTarget;
+		if (!target || deleteBusy || !actions) {
+			return;
+		}
+		setDeleteBusy(true);
+		try {
+			const ok = await actions.delete(target.rel, target.isDir);
+			if (ok) {
+				closeDeleteModal();
+			}
+		} finally {
+			setDeleteBusy(false);
+		}
+	}, [actions, deleteTarget, deleteBusy, closeDeleteModal]);
+
+	// 重命名弹窗打开后聚焦输入框并全选预填名称（等价旧原生 prompt 的全选体验）
+	useEffect(() => {
+		if (!renameTarget) {
+			return undefined;
+		}
+		const timer = window.setTimeout(() => {
+			renameInputRef.current?.focus({ cursor: 'all' });
+		}, 0);
+		return () => window.clearTimeout(timer);
+	}, [renameTarget]);
 
 	const renderDir = (parentRel: string, depth: number): ReactNode => {
 		const data = cache[parentRel];
@@ -485,7 +575,7 @@ export function WorkspaceExplorer({
 						type="button"
 						role="menuitem"
 						className="ref-explorer-ctx-item"
-						onClick={() => runMenu(() => actions.rename(menuEnt.rel, menuEnt.isDirectory))}
+						onClick={() => runMenu(() => openRenameModal(menuEnt.rel, menuEnt.isDirectory, menuEnt.name))}
 					>
 						{t('explorer.ctx.rename')}
 					</button>
@@ -493,12 +583,48 @@ export function WorkspaceExplorer({
 						type="button"
 						role="menuitem"
 						className="ref-explorer-ctx-item ref-explorer-ctx-item--danger"
-						onClick={() => runMenu(() => actions.delete(menuEnt.rel, menuEnt.isDirectory))}
+						onClick={() => runMenu(() => setDeleteTarget({ rel: menuEnt.rel, isDir: menuEnt.isDirectory }))}
 					>
 						{t('explorer.ctx.delete')}
 					</button>
 				</div>
 			) : null}
+			{/* 重命名弹窗：getContainer=false 内联渲染在当前窗口组件树内，等价挂载到当前窗口容器 */}
+			<Modal
+				open={renameTarget != null}
+				title={t('explorer.renameModalTitle')}
+				okText={t('common.rename')}
+				cancelText={t('common.cancel')}
+				confirmLoading={renameBusy}
+				getContainer={false}
+				zIndex={12000}
+				destroyOnHidden
+				onOk={() => void confirmRename()}
+				onCancel={closeRenameModal}
+			>
+				<Input
+					ref={renameInputRef}
+					value={renameValue}
+					placeholder={t('explorer.renamePlaceholder')}
+					onChange={(e) => setRenameValue(e.target.value)}
+					onPressEnter={() => void confirmRename()}
+				/>
+			</Modal>
+			{/* 删除确认弹窗：getContainer=false 内联渲染在当前窗口组件树内，确定按钮危险样式 */}
+			<Modal
+				open={deleteTarget != null}
+				title={t('explorer.deleteModalTitle')}
+				okText={t('common.delete')}
+				cancelText={t('common.cancel')}
+				okButtonProps={{ danger: true }}
+				confirmLoading={deleteBusy}
+				getContainer={false}
+				zIndex={12000}
+				onOk={() => void confirmDelete()}
+				onCancel={closeDeleteModal}
+			>
+				<p>{deleteTarget ? t(deleteTarget.isDir ? 'explorer.deleteConfirmDir' : 'explorer.deleteConfirmFile') : ''}</p>
+			</Modal>
 		</div>
 	);
 }

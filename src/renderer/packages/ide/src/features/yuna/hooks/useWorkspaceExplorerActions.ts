@@ -224,21 +224,20 @@ export function useWorkspaceExplorerActions(
 					}
 				});
 			},
-			rename: async (rel, isDir) => {
-				const parts = normPath(rel).split('/').filter(Boolean);
-				const base = parts[parts.length - 1] ?? rel;
-				const next = window.prompt(t('explorer.renamePrompt'), base);
-				if (next == null || next.trim() === '' || next.trim() === base) {
-					return;
+			rename: async (rel, isDir, nextName) => {
+				// 新名称为空时忽略（未变化场景由弹窗层拦截）
+				const next = nextName.trim();
+				if (next === '') {
+					return false;
 				}
-				const r = (await shell.invoke('fs:renameEntry', rel, next.trim())) as {
+				const r = (await shell.invoke('fs:renameEntry', rel, next)) as {
 					ok?: boolean;
 					newRel?: string;
 					error?: string;
 				};
 				if (!r?.ok) {
 					flashComposerAttachErr(r?.error ?? t('explorer.errRename'));
-					return;
+					return false;
 				}
 				const nr = r.newRel ?? rel;
 				// 归一化路径并按路径段构造旧目录前缀（含结尾分隔符），防止同前缀目录误伤
@@ -292,21 +291,16 @@ export function useWorkspaceExplorerActions(
 					return changed ? nextMap : prev;
 				});
 				await refreshGit();
+				return true;
 			},
 			delete: async (rel, isDir) => {
-				const ok = isDir
-					? window.confirm(t('explorer.deleteConfirmDir'))
-					: window.confirm(t('explorer.deleteConfirmFile'));
-				if (!ok) {
-					return;
-				}
 				const r = (await shell.invoke('fs:removeEntry', rel, isDir)) as {
 					ok?: boolean;
 					error?: string;
 				};
 				if (!r?.ok) {
 					flashComposerAttachErr(r?.error ?? t('explorer.errDelete'));
-					return;
+					return false;
 				}
 				const norm = normPath(rel);
 				const curActive = activeTabId;
@@ -349,6 +343,7 @@ export function useWorkspaceExplorerActions(
 					return next;
 				});
 				await refreshGit();
+				return true;
 			},
 		};
 	}, [

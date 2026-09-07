@@ -13937,6 +13937,33 @@ body.is-resizing-browser-capture-dock {
 	cursor: not-allowed;
 }
 
+/* 保存请求进行中：保持按钮可读度并与普通禁用态区分 */
+.ref-editor-save.is-saving {
+	opacity: 1;
+	cursor: progress;
+}
+
+/* 保存请求进行中：按钮左侧旋转指示环 */
+.ref-editor-save.is-saving::before {
+	content: '';
+	display: inline-block;
+	width: 10px;
+	height: 10px;
+	margin-right: 6px;
+	border: 2px solid currentColor;
+	border-top-color: transparent;
+	border-radius: 50%;
+	vertical-align: -1px;
+	animation: ref-editor-save-spin 0.8s linear infinite;
+}
+
+/* 保存按钮旋转指示环动画 */
+@keyframes ref-editor-save-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
 .ref-editor-pane {
 	flex: 1;
 	min-height: 0;

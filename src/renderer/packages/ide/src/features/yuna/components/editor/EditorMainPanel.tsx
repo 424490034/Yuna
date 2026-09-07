@@ -55,6 +55,8 @@ export type EditorMainPanelProps = {
 	setMarkdownPaneMode: (mode: MarkdownTabView) => void;
 	onLoadFile: () => void;
 	onSaveFile: () => void;
+	/** 保存请求进行中：保存按钮置灰并显示旋转指示，防重复提交 */
+	saveInProgress: boolean;
 	showPlanFileEditorChrome: boolean;
 	editorPlanFileIsBuilt: boolean;
 	onExecutePlanFromEditor: (modelId: string) => void;
@@ -122,6 +124,7 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 	setMarkdownPaneMode,
 		onLoadFile,
 		onSaveFile,
+		saveInProgress,
 	showPlanFileEditorChrome,
 	editorPlanFileIsBuilt,
 	onExecutePlanFromEditor,
@@ -339,14 +342,15 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 											<IconRefresh />
 										</button>
 										<button
-											type="button"
-											className="ref-editor-save"
-											disabled={editorReadOnly}
-											title={editorReadOnly ? t('app.editorReadOnlySaveHint') : saveShortcutLabel()}
-											onClick={onSaveFile}
-										>
-											{t('common.save')}
-										</button>
+										type="button"
+										className={`ref-editor-save${saveInProgress ? ' is-saving' : ''}`}
+										disabled={editorReadOnly || saveInProgress}
+										aria-busy={saveInProgress}
+										title={editorReadOnly ? t('app.editorReadOnlySaveHint') : saveShortcutLabel()}
+										onClick={onSaveFile}
+									>
+										{t('common.save')}
+									</button>
 										{showPlanFileEditorChrome ? (
 											<div className="ref-editor-plan-chrome">
 												<VoidSelect
