@@ -1,6 +1,8 @@
 import { useMemo, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { newSegmentId, type ComposerSegment } from '../utils/composerSegments';
 import { tabIdFromPath, type EditorTab } from '../components/editor/EditorTabBar';
+import { normalizeWorkspaceRelPath } from '../utils/agentFileChangesFromGit';
+import type { EditorInlineDiffState } from './useEditorTabs';
 import type { TFunction } from '../i18n';
 import type { TurnTokenUsage } from '../types/ipcTypes';
 import type { ParsedPlan } from '../utils/planParser';
@@ -27,6 +29,8 @@ export type UseWorkspaceExplorerActionsParams = {
 	filePath: string;
 	setFilePath: (path: string) => void;
 	setEditorValue: Dispatch<SetStateAction<string>>;
+	// 内联 diff 按路径键控的状态更新（目录重命名时同步其下子文件条目）
+	setEditorInlineDiffByPath: Dispatch<SetStateAction<Record<string, EditorInlineDiffState>>>;
 
 	// terminal
 	appendEditorTerminal: (init?: { cwdRel?: string }) => Promise<void> | void;
@@ -83,6 +87,7 @@ export function useWorkspaceExplorerActions(
 		filePath,
 		setFilePath,
 		setEditorValue,
+		setEditorInlineDiffByPath,
 		appendEditorTerminal,
 		setEditorTerminalVisible,
 		setLayoutMode,
@@ -219,7 +224,7 @@ export function useWorkspaceExplorerActions(
 					}
 				});
 			},
-			rename: async (rel) => {
+			rename: async (rel, isDir) => {
 				const parts = normPath(rel).split('/').filter(Boolean);
 				const base = parts[parts.length - 1] ?? rel;
 				const next = window.prompt(t('explorer.renamePrompt'), base);
@@ -236,21 +241,56 @@ export function useWorkspaceExplorerActions(
 					return;
 				}
 				const nr = r.newRel ?? rel;
-				const oldTid = tabIdFromPath(rel);
-				const newTid = tabIdFromPath(nr);
+				// 归一化路径并按路径段构造旧目录前缀（含结尾分隔符），防止同前缀目录误伤
+				const oldDir = normPath(rel).replace(/\/+$/, '');
+				const oldDirPrefix = `${oldDir}/`;
+				const newDir = normPath(nr).replace(/\/+$/, '');
+				// 将被重命名条目相关路径映射到新路径：条目本身精确匹配；目录重命名时其下子路径按前缀映射
+				const remapUnderRenamed = (p: string): string | null => {
+					const np = normPath(p);
+					if (np === oldDir) {
+						return newDir;
+					}
+					if (isDir && np.startsWith(oldDirPrefix)) {
+						return `${newDir}/${np.slice(oldDirPrefix.length)}`;
+					}
+					return null;
+				};
+				// 已打开标签：目录/文件本身及其下子文件一并更新为新路径，dirty/draft 等字段经 spread 保留
 				setOpenTabs((prev) =>
-					prev.map((tab) =>
-						normPath(tab.filePath) === normPath(rel)
-							? { ...tab, filePath: nr, id: newTid, dirty: tab.dirty }
-							: tab
-					)
+					prev.map((tab) => {
+						const remapped = remapUnderRenamed(tab.filePath);
+						return remapped != null ? { ...tab, filePath: remapped, id: tabIdFromPath(remapped) } : tab;
+					})
 				);
-				if (activeTabId === oldTid) {
-					setActiveTabId(newTid);
+				// 活动标签 id 由路径派生，路径更新后同步重算
+				const activePathPart =
+					activeTabId != null && activeTabId.startsWith('tab:') ? activeTabId.slice('tab:'.length) : null;
+				const remappedActive = activePathPart != null ? remapUnderRenamed(activePathPart) : null;
+				if (remappedActive != null) {
+					setActiveTabId(tabIdFromPath(remappedActive));
 				}
-				if (normPath(filePath.trim()) === normPath(rel)) {
-					setFilePath(nr);
+				// 当前编辑器路径同步（保存落盘依赖该状态）
+				const remappedEditorPath = remapUnderRenamed(filePath.trim());
+				if (remappedEditorPath != null) {
+					setFilePath(remappedEditorPath);
 				}
+				// 内联 diff 状态按路径键控：目录重命名后同步重映射键与条目内 filePath
+				setEditorInlineDiffByPath((prev) => {
+					let changed = false;
+					const nextMap: Record<string, EditorInlineDiffState> = {};
+					for (const [key, state] of Object.entries(prev)) {
+						const remapped = remapUnderRenamed(key);
+						if (remapped == null) {
+							nextMap[key] = state;
+							continue;
+						}
+						changed = true;
+						const newKey = normalizeWorkspaceRelPath(remapped);
+						nextMap[newKey] = { ...state, filePath: newKey };
+					}
+					return changed ? nextMap : prev;
+				});
 				await refreshGit();
 			},
 			delete: async (rel, isDir) => {
@@ -341,6 +381,7 @@ export function useWorkspaceExplorerActions(
 		setActiveTabId,
 		setFilePath,
 		setEditorValue,
+		setEditorInlineDiffByPath,
 		refreshGit,
 		filePath,
 		composerRichBottomRef,

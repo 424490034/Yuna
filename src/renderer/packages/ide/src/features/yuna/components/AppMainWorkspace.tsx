@@ -3024,6 +3024,7 @@ function AppMainWorkspaceInner() {
 		filePath,
 		setFilePath,
 		setEditorValue,
+		setEditorInlineDiffByPath,
 		appendEditorTerminal,
 		setEditorTerminalVisible,
 		setLayoutMode,
