@@ -187,6 +187,18 @@ describe('chatContextCore 三级压缩', () => {
     ).toBe(3);
   });
 
+  it('estimateHistoryTokens 对 image_ref 按图片 low 档固定计入', () => {
+    // info 含 2 个 image_ref + 1 个非图片 part：文本 0 token + 2 × 256 = 512
+    const withImages: CompactHistoryItem = {
+      role: 'user',
+      content: '',
+      parts: [{ kind: 'image_ref' }, { kind: 'text', text: 'hi' }, { kind: 'image_ref' }],
+    };
+    expect(estimateHistoryTokens([withImages])).toBe(512);
+    // info parts 缺失或非图片 part 不产生图片增量（仅 chars/4）
+    expect(estimateHistoryTokens([hist('user', 'abcd')])).toBe(1);
+  });
+
   it('用例3变体：预算裁剪可达标时即使提供 summaryText 也不触发摘要', () => {
     const big = structuredContent(6000, '早期轮次');
     const history: CompactHistoryItem[] = [
