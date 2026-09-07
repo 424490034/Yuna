@@ -141,6 +141,10 @@ export type AppShellOverlaysProps = {
 	handleCloseModelPicker: () => void;
 	modelPickerAnchorRefForDropdown: RefObject<HTMLElement | null>;
 	modelPickerItems: ModelPickerItem[];
+	/** OpenClaw 目录分组条目（已过滤已添加项；空数组时不展示目录分组） */
+	modelPickerCatalogItems: ModelPickerItem[];
+	/** 点击 OpenClaw 目录条目：落地 settings entry+provider 后切换默认模型 */
+	onPickCatalogModel: (item: ModelPickerItem) => void;
 	defaultModel: string;
 	onPickDefaultModel: (id: string) => void;
 	handleOpenSettingsModels: () => void;
@@ -236,6 +240,8 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	handleCloseModelPicker,
 	modelPickerAnchorRefForDropdown,
 	modelPickerItems,
+	modelPickerCatalogItems,
+	onPickCatalogModel,
 	defaultModel,
 	onPickDefaultModel,
 	handleOpenSettingsModels,
@@ -425,8 +431,10 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				onClose={handleCloseModelPicker}
 				anchorRef={modelPickerAnchorRefForDropdown}
 				items={modelPickerItems}
+				catalogItems={modelPickerCatalogItems}
 				selectedId={defaultModel}
 				onSelectModel={(id) => void onPickDefaultModel(id)}
+				onSelectCatalogModel={(item) => onPickCatalogModel(item)}
 				onNavigateToSettings={handleOpenSettingsModels}
 				onAddModels={handleOpenSettingsModels}
 				getThinkingLevel={(id) => thinkingByModelId[id] ?? 'medium'}

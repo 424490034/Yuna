@@ -1060,6 +1060,9 @@ export const messagesZhCN: Record<string, string> = {
 	'modelPicker.speed.fast': '快',
 	'modelPicker.speed.medium': '中',
 	'modelPicker.speed.high': '高',
+	'modelPicker.groupSettings': '我的模型',
+	'modelPicker.groupCatalog': 'OpenClaw 目录',
+	'modelPicker.catalogSubtitle': '需在主应用配置凭据',
 
 	// thinking（模型选择器右栏，参考 Cursor）
 	'thinking.panelAria': '模型与思考选项',

@@ -188,6 +188,12 @@ import {
 import { useI18n } from '../i18n';
 import { hideBootSplash } from '../utils/bootSplash';
 import { diffCreatesNewFile, sameStringArray } from '../utils/appDiffUtils';
+import { useOpenClawCatalogBridge } from '../hooks/useOpenClawCatalogBridge';
+import {
+	applyOpenClawCatalogSelection,
+	filterAddedCatalogItems,
+} from '../utils/openClawCatalog';
+import type { ModelPickerItem } from './menus/ModelPickerDropdown';
 import '../styles/editor-layout.css';
 
 /** 布局模式（agent / editor）别名 */
@@ -550,6 +556,63 @@ function AppMainWorkspaceInner() {
 		botIntegrations,
 		setBotIntegrations,
 	} = useAppShellSettings();
+
+	/** OpenClaw 模型目录桥：拉取主应用目录并映射为选择器条目（含 alreadyAdded 标记） */
+	const { catalogItems: openClawCatalogItems } = useOpenClawCatalogBridge(modelEntries);
+	/** OpenClaw 目录分组（过滤已添加项，选择器内仅展示可添加项） */
+	const modelPickerCatalogItems = useMemo(
+		() => filterAddedCatalogItems(openClawCatalogItems),
+		[openClawCatalogItems]
+	);
+
+	/**
+	 * 选择 OpenClaw 目录模型：幂等落地 settings 快照 entry+provider（apiKey 留空，
+	 * 后端未配置时会报「未配置 API Key」引导去主应用/设置页补全），随后切换默认模型并持久化
+	 */
+	const onPickCatalogModel = useCallback(
+		(item: ModelPickerItem) => {
+			const catalogItem = openClawCatalogItems.find((i) => i.id === item.id);
+			if (!catalogItem) {
+				return;
+			}
+			const next = applyOpenClawCatalogSelection({
+				providers: modelProviders,
+				entries: modelEntries,
+				enabledIds: enabledModelIds,
+				catalog: {
+					id: catalogItem.catalogId,
+					name: catalogItem.label,
+					provider: catalogItem.provider,
+					...(catalogItem.baseUrl ? { baseUrl: catalogItem.baseUrl } : {}),
+				},
+			});
+			if (!next.entryId || !shell) {
+				return;
+			}
+			// 直接 settings:set 持久化 models 域（provider+entry+enabledIds，浅合并不触碰其他设置域）
+			void shell.invoke('settings:set', {
+				models: {
+					providers: next.providers,
+					entries: next.entries,
+					enabledIds: next.enabledIds,
+				},
+			});
+			// 同步本地状态（onChangeModelEntries 内部已合并 enabledIds）后走既有默认模型切换
+			onChangeModelProviders(next.providers);
+			onChangeModelEntries(next.entries);
+			void onPickDefaultModel(next.entryId);
+		},
+		[
+			shell,
+			openClawCatalogItems,
+			modelProviders,
+			modelEntries,
+			enabledModelIds,
+			onChangeModelProviders,
+			onChangeModelEntries,
+			onPickDefaultModel,
+		]
+	);
 
 	const {
 		threads,
@@ -4869,6 +4932,8 @@ function AppMainWorkspaceInner() {
 				handleCloseModelPicker={handleCloseModelPicker}
 				modelPickerAnchorRefForDropdown={modelPickerAnchorRefForDropdown}
 				modelPickerItems={modelPickerItems}
+				modelPickerCatalogItems={modelPickerCatalogItems}
+				onPickCatalogModel={onPickCatalogModel}
 				defaultModel={defaultModel}
 				onPickDefaultModel={onPickDefaultModel}
 				handleOpenSettingsModels={handleOpenSettingsModels}

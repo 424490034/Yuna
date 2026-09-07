@@ -1087,6 +1087,9 @@ export const messagesEn: Record<string, string> = {
 	'modelPicker.speed.fast': 'Fast',
 	'modelPicker.speed.medium': 'Medium',
 	'modelPicker.speed.high': 'High',
+	'modelPicker.groupSettings': 'My models',
+	'modelPicker.groupCatalog': 'OpenClaw catalog',
+	'modelPicker.catalogSubtitle': 'Configure credentials in the main app',
 
 	'thinking.panelAria': 'Model and thinking options',
 	'thinking.collapsePanel': 'Back to model list',

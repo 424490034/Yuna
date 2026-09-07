@@ -16093,6 +16093,42 @@ body.is-resizing-browser-capture-dock {
 	background: rgba(255, 255, 255, 0.04);
 }
 
+/* 下拉内分组 header（如 OpenClaw 目录分组）：弱化小标题 + 副标题 */
+.ref-model-dd-group-head {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	padding: 10px 12px 4px;
+	min-width: 0;
+}
+
+.ref-model-dd-group-title {
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--void-fg-3);
+	flex-shrink: 0;
+}
+
+.ref-model-dd-group-sub {
+	font-size: 10px;
+	color: var(--void-fg-3);
+	opacity: 0.75;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+:root[data-color-scheme='light'] .ref-model-dd-group-title {
+	color: #475569;
+}
+
+:root[data-color-scheme='light'] .ref-model-dd-group-sub {
+	color: #64748b;
+}
+
 .ref-model-dd-globe {
 	display: flex;
 	color: var(--void-fg-3);
