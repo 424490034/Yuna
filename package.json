@@ -165,6 +165,7 @@
       "dist",
       "dist-electron",
       "nodeServer/server/.+/test\\.ts$",
+      "__tests__/helpers/",
       "ci/superpowers/",
       "build/",
       "release/"
