@@ -116,7 +116,7 @@ import { getGatewayManager } from './utils/nodeServer/server/openclaw/instance';
 // info 原 F17 用 MemoryBackend 是失效代码（内存实例重启后为空），改用 SqliteBackend 真正持久化层
 import { getSqliteBackend } from './utils/aiRuntime/core/session';
 import { getStreamManager } from './utils/aiRuntime/core/stream';
-// info 持久化记忆服务单例（接入 before-quit 关闭 SQLite 连接，对齐 KnexDatabase.close 基线）
+// info 持久化记忆服务单例（接入 before-quit 关闭 SQLite 连接）
 import { MemoryService } from './utils/aiRuntime/core/memory/MemoryService';
 import { deploySkillsAndStartGateway } from './utils/openclaw/utils/startup';
 // info 知识库启动恢复 — 将中断的索引项标记为失败

@@ -46,7 +46,7 @@ function queryWindowsVersion(): WindowsVersionInfo {
 /**
  * 基于 Windows 版本计算不可见字段
  * Win10（isWindows10OrLower=true）下隐藏 cornerPreference、windowTransparency
- * （因 Win10 上 setCornerPreference / setWindowLayered 有 bug，对齐前端 computeVisibility 规则）
+ * （因 Win10 上 setCornerPreference / setWindowLayered 有 bug，与前端 computeVisibility 规则一致）
  */
 function computeHiddenFields(windowsVersion: WindowsVersionInfo): string[] {
   if (windowsVersion.isWindows10OrLower) {

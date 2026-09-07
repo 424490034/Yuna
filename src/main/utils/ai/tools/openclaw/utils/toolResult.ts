@@ -17,7 +17,7 @@ export type OpenClawToolResult = {
 };
 
 /**
- * 将任意 payload 以 JSON 文本形式返回（对齐 openclaw jsonResult）
+ * 将任意 payload 以 JSON 文本形式返回（openclaw jsonResult 兼容格式）
  */
 export function jsonResult(payload: unknown): OpenClawToolResult {
   return {

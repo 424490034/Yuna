@@ -52,7 +52,7 @@ export const canvasSchema = z.object({
     .describe('操作类型'),
   canvasId: z.string().describe('present 返回的 canvasId').optional(),
   url: z.string().describe('要渲染的 URL（http/https）').optional(),
-  target: z.string().describe('对齐字段：present/navigate 的 URL 别名').optional(),
+  target: z.string().describe('兼容字段：present/navigate 的 URL 别名').optional(),
   html: z.string().describe('直接渲染 HTML（与 url 二选一，优先 html）').optional(),
   markdown: z.string().describe('直接渲染 Markdown（与 url 二选一，优先 markdown）').optional(),
   x: z.number().describe('present 位置 x').optional(),

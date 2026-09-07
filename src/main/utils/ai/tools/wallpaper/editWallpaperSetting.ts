@@ -29,7 +29,7 @@ type EditWallpaperSettingResult = {
 
 /**
  * 可修改字段（zod schema）
- * 对齐 WallpaperAttachConfigType 的用户可写字段，均 optional
+ * 覆盖 WallpaperAttachConfigType 的用户可写字段，均 optional
  */
 const writableFieldsSchema = z
   .object({
@@ -68,7 +68,7 @@ const parameters = z.object({
 
 /**
  * 触发壁纸窗口重建
- * 对齐 rebuildWindow 端点逻辑：detach → 2s 延迟 → re-attach
+ * 与 rebuildWindow 端点逻辑一致：detach → 2s 延迟 → re-attach
  * 仅在壁纸窗口已打开时执行
  */
 async function rebuildWallpaperWindow(): Promise<boolean> {

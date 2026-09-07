@@ -173,26 +173,26 @@ export const browserToolSchema = z.object({
     .describe('操作类型（与 OpenClaw 工具协议一致）'),
   target: z
     .enum(['sandbox', 'host', 'node'])
-    .describe('对齐字段（本地实现仅支持 host）')
+    .describe('兼容字段（本地实现仅支持 host）')
     .optional(),
-  node: z.string().describe('对齐字段（本地实现不支持）').optional(),
+  node: z.string().describe('兼容字段（本地实现不支持）').optional(),
   profile: z
     .string()
-    .describe('对齐字段（支持 openclaw；chrome 不支持）')
+    .describe('兼容字段（支持 openclaw；chrome 不支持）')
     .optional(),
-  targetUrl: z.string().describe('对齐字段：要访问的 URL').optional(),
-  targetId: z.string().describe('对齐字段：tab/session id').optional(),
+  targetUrl: z.string().describe('兼容字段：要访问的 URL').optional(),
+  targetId: z.string().describe('兼容字段：tab/session id').optional(),
   limit: z.number().describe('返回条数限制').optional(),
   maxChars: z.number().default(12000).describe('最大返回字符数'),
-  mode: z.string().describe('对齐字段（当前忽略）').optional(),
+  mode: z.string().describe('兼容字段（当前忽略）').optional(),
   snapshotFormat: z.enum(['aria', 'ai']).describe('快照格式').optional(),
   refs: z.enum(['role', 'aria']).describe('ref 类型（aria/role）').optional(),
-  interactive: z.boolean().describe('对齐字段（当前忽略）').optional(),
-  compact: z.boolean().describe('对齐字段（当前忽略）').optional(),
-  depth: z.number().describe('对齐字段（当前忽略）').optional(),
+  interactive: z.boolean().describe('兼容字段（当前忽略）').optional(),
+  compact: z.boolean().describe('兼容字段（当前忽略）').optional(),
+  depth: z.number().describe('兼容字段（当前忽略）').optional(),
   selector: z.string().describe('选择器（用于 act/snapshot）').optional(),
-  frame: z.string().describe('对齐字段（当前忽略）').optional(),
-  labels: z.boolean().describe('对齐字段（当前忽略）').optional(),
+  frame: z.string().describe('兼容字段（当前忽略）').optional(),
+  labels: z.boolean().describe('兼容字段（当前忽略）').optional(),
   fullPage: z
     .boolean()
     .describe('截图是否全页（本地实现不支持）')
@@ -210,7 +210,7 @@ export const browserToolSchema = z.object({
     .boolean()
     .describe('对话框是否接受（本地实现不支持）')
     .optional(),
-  promptText: z.string().describe('对齐字段（当前忽略）').optional(),
+  promptText: z.string().describe('兼容字段（当前忽略）').optional(),
   request: z
     .object({
       kind: z

@@ -59,7 +59,7 @@ export type ToolExecutionContext = {
   metadata?: Record<string, unknown>;
 };
 
-// info D5: 工具输出转模型可见内容的返回类型（对齐 AI SDK ToolResultOutput 子集）
+// info D5: 工具输出转模型可见内容的返回类型（AI SDK ToolResultOutput 子集形状）
 // info type: 'text' — 模型看到纯文本；type: 'json' — 模型看到 JSON 值
 export type ToolModelOutput =
   { type: 'text'; value: string } | { type: 'json'; value: unknown };

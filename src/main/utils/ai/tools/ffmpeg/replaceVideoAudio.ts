@@ -28,12 +28,12 @@ const parameters = z.object({
 
 /**
  * 替换视频中的音轨
- * 根据音频时长自动对齐输出，outputPath 不传则默认系统下载目录
+ * 输出视频时长自动匹配音频时长，outputPath 不传则默认系统下载目录
  */
 export const replaceVideoAudio: AnyAgentTool<ReplaceVideoAudioParams> = {
   name: 'replaceVideoAudio',
   description:
-    '替换视频中的音轨，并根据音频时长自动对齐输出。outputPath 不传则默认系统下载目录。',
+    '替换视频中的音轨，输出视频时长自动匹配音频时长。outputPath 不传则默认系统下载目录。',
   parameters,
   execute: async (params: ReplaceVideoAudioParams) => {
     const { videoPath, audioPath, outputPath } = params;
