@@ -3193,6 +3193,10 @@ function AppMainWorkspaceInner() {
 				return;
 			}
 			if (!e.shiftKey && !e.altKey && key === 'f') {
+				// info 编辑器等可编辑目标聚焦时放行（Monaco inputarea 命中 isEditableDomTarget，交由 Monaco 内置查找处理）；非聚焦保持 quickOpen
+				if (isEditableDomTarget(e.target)) {
+					return;
+				}
 				e.preventDefault();
 				openQuickOpen('');
 				return;
