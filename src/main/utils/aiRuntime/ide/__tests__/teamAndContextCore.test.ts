@@ -4,7 +4,6 @@ import {
 import { rankReadyTasks } from '../team/teamSchedulerCore';
 import {
   applyTurnToolResultBudget,
-  computeHistoryCompaction,
 } from '../chat/chatContextCore';
 import {
   normalizeInteractionQuestions,
@@ -82,13 +81,6 @@ describe('chatContextCore 上下文治理', () => {
     const out = applyTurnToolResultBudget(content, 100);
     expect(out).toContain('budget-trimmed');
     expect(out).toContain('>keep<');
-  });
-
-  it('历史压缩计数不越过 keepRecent', () => {
-    const counts = [10, 10, 10, 10, 10];
-    const { compactCount } = computeHistoryCompaction(counts, 30, 2);
-    expect(compactCount).toBeLessThanOrEqual(3);
-    expect(compactCount).toBeGreaterThan(0);
   });
 });
 

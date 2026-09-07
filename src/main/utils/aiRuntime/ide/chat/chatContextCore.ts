@@ -77,33 +77,6 @@ export function applyTurnToolResultBudget(
   return out;
 }
 
-/**
- * 历史压缩判定：估算字符数超过预算时返回需压缩的最旧消息条数
- * （保留最近 keepRecent 条；压缩即从历史中丢弃，由调用方注入摘要行）
- */
-export function computeHistoryCompaction(
-  charCounts: number[],
-  budgetChars: number,
-  keepRecent: number,
-): { compactCount: number; estimatedChars: number } {
-  const estimatedChars = charCounts.reduce((a, b) => a + b, 0);
-  if (estimatedChars <= budgetChars || charCounts.length <= keepRecent) {
-    return { compactCount: 0, estimatedChars };
-  }
-  // info 从最旧开始累计，保留最近 keepRecent 条不被压缩
-  let acc = 0;
-  let compactCount = 0;
-  for (let i = 0; i < charCounts.length - keepRecent; i += 1) {
-    acc += charCounts[i];
-    compactCount += 1;
-    // info 移除到预算内即停
-    if (estimatedChars - acc <= budgetChars) {
-      break;
-    }
-  }
-  return { compactCount, estimatedChars };
-}
-
 /** 压缩处理的历史条目最小形状（与 IdeChatHistoryItem 结构对齐） */
 export interface CompactHistoryItem {
   role: 'user' | 'assistant';
