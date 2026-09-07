@@ -3,7 +3,7 @@
  *
  * 模型经 IDE 设置（ide-async-settings）解析后由 aiRuntime core 的
  * createLanguageModel 创建；流式循环复用共享 adaptChatStream，
- * 汇总经 collectStreamResult 收集工具调用记录；事件按 asyncWinId
+ * 汇总经 collectStreamResult 收集工具调用记录；事件按 yunaWinId
  * 推送到宿主 IDE 窗口渲染层（ide-chat:event 通道）。
  */
 
@@ -126,13 +126,24 @@ import {
   type AgentPrepRule,
   type AgentPrepSkill,
 } from './agentMessagePrepCore';
+// info thinking 按请求接入（P3.3）：档位收窄 + providerOptions 映射纯函数
 import {
-  getAsyncWindowById,
-  resolveAsyncWindowHostId,
-} from '../../../routerWin/ide/asyncAppWindow';
+  buildIdeThinkingProviderOptions,
+  coerceIdeThinkingLevel,
+  type IdeThinkingLevel,
+} from './thinkingProviderOptionsCore';
+// info max_tokens 截断续写（P3.1）：续写消息构造与轮数上限
+import {
+  buildContinuationMessages,
+  IDE_CHAT_CONTINUATION_MAX,
+} from './chatContinuationCore';
+import {
+  getYunaWindowById,
+  resolveYunaWindowHostId,
+} from '../../../routerWin/ide/yunaAppWindow';
 import {
   awaitBrowserCommandResult,
-  type AsyncBrowserControlCommand,
+  type YunaBrowserControlCommand,
 } from '../../ide/browser/browserControl';
 // info 结构化轮次构建器与历史回放内核
 import { createStructuredTurnBuilder } from './structuredAssistantCore';
@@ -146,12 +157,12 @@ const subAgentRegistry = createSubAgentRegistry();
  * 职责：liveOutput 内存累积 + agent_session_sync 防抖推送（快照属主在 chatRpc，反向注入规避循环依赖）
  */
 let subAgentLiveTextSink:
-  | ((asyncWinId: string, threadId: string, agentId: string, delta: string) => void)
+  | ((yunaWinId: string, threadId: string, agentId: string, delta: string) => void)
   | undefined;
 
 /** 注册子 agent 实时输出接收器（由 chatRpc 在模块加载时调用一次） */
 export function registerSubAgentLiveTextSink(
-  fn: (asyncWinId: string, threadId: string, agentId: string, delta: string) => void,
+  fn: (yunaWinId: string, threadId: string, agentId: string, delta: string) => void,
 ): void {
   subAgentLiveTextSink = fn;
 }
@@ -295,6 +306,8 @@ interface IdeModelSettingsSnapshot {
   models?: {
     providers?: IdeLlmProviderSnapshot[];
     entries?: IdeModelEntrySnapshot[];
+    /** 模型条目思考档位（渲染层模型选择器写入；key=entry.id，值 'off'|'low'|'medium'|'high'|'max'） */
+    thinkingByModelId?: Record<string, unknown>;
   };
 }
 
@@ -314,7 +327,7 @@ export function readIdeUsageStatsSetting(): {
   dataDir: string;
 } {
   const snapshot = ideSettingsStore.get(
-    StoreStorageKey.IdeAsyncSettingsStore,
+    StoreStorageKey.IdeYunaSettingsStore,
   ) as { usageStats?: { enabled?: unknown; dataDir?: unknown } } | undefined;
   const usage = snapshot?.usageStats;
   return {
@@ -355,12 +368,12 @@ export async function generateIdeThreadTitle(
 const SKILL_BODY_MAX_CHARS = 80_000;
 const RULES_TOTAL_MAX_CHARS = 20_000;
 
-/** 扫描工作区磁盘技能（.async/skills/<slug>/SKILL.md；frontmatter 剥离） */
+/** 扫描工作区磁盘技能（.yuna/skills/<slug>/SKILL.md；frontmatter 剥离） */
 async function loadWorkspaceDiskSkills(root: string): Promise<AgentPrepSkill[]> {
   const out: AgentPrepSkill[] = [];
   let slugs: string[] = [];
   try {
-    slugs = (await fs.readdir(path.join(root, '.async', 'skills'), { withFileTypes: true }))
+    slugs = (await fs.readdir(path.join(root, '.yuna', 'skills'), { withFileTypes: true }))
       .filter((e) => e.isDirectory())
       .map((e) => e.name);
   } catch {
@@ -369,7 +382,7 @@ async function loadWorkspaceDiskSkills(root: string): Promise<AgentPrepSkill[]> 
   for (const slug of slugs) {
     try {
       const content = await fs.readFile(
-        path.join(root, '.async', 'skills', slug, 'SKILL.md'),
+        path.join(root, '.yuna', 'skills', slug, 'SKILL.md'),
         'utf-8',
       );
       out.push({ slug, content: stripFrontmatter(content).slice(0, SKILL_BODY_MAX_CHARS) });
@@ -380,7 +393,7 @@ async function loadWorkspaceDiskSkills(root: string): Promise<AgentPrepSkill[]> 
   return out;
 }
 
-/** 扫描工作区规则（.async/rules/*.md + 根 CLAUDE.md；frontmatter 剥离，合计封顶） */
+/** 扫描工作区规则（.yuna/rules/*.md + 根 CLAUDE.md；frontmatter 剥离，合计封顶） */
 async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
   const out: AgentPrepRule[] = [];
   let total = 0;
@@ -400,7 +413,7 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
   }
   let ruleFiles: string[] = [];
   try {
-    ruleFiles = (await fs.readdir(path.join(root, '.async', 'rules'), { withFileTypes: true }))
+    ruleFiles = (await fs.readdir(path.join(root, '.yuna', 'rules'), { withFileTypes: true }))
       .filter((e) => e.isFile() && /\.(md|mdc)$/i.test(e.name))
       .map((e) => e.name);
   } catch {
@@ -408,7 +421,7 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
   }
   for (const name of ruleFiles) {
     try {
-      push(`.async/rules/${name}`, await fs.readFile(path.join(root, '.async', 'rules', name), 'utf-8'));
+      push(`.yuna/rules/${name}`, await fs.readFile(path.join(root, '.yuna', 'rules', name), 'utf-8'));
     } catch {
       continue;
     }
@@ -418,7 +431,7 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
 
 /** 从设置存储读取用户/插件自定义命令（AgentCommand 宽松归一） */
 function loadUserCommands(): AgentPrepCommand[] {
-  const snapshot = ideSettingsStore.get(StoreStorageKey.IdeAsyncSettingsStore) as
+  const snapshot = ideSettingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
     | { agentCustomization?: { commands?: unknown } }
     | undefined;
   const raw = snapshot?.agentCustomization?.commands;
@@ -483,7 +496,7 @@ async function buildTurnSystemAppend(
 /** IDE 内置 agent 交互上下文（审批门与用户输入门挂载所需） */
 export interface IdeInteractionContext {
   /** 宿主窗口 id（事件推送经 pushIdeChatEvent） */
-  asyncWinId: string;
+  yunaWinId: string;
   /** 线程 id（等待器 key 前缀与事件 threadId） */
   threadId: string;
   /** 轮次中止信号（中止时所有挂起门立即失败返回） */
@@ -515,7 +528,7 @@ function readIdeInteractionSettings(): {
   mistakeThreshold: number;
 } {
   const snapshot = ideSettingsStore.get(
-    StoreStorageKey.IdeAsyncSettingsStore,
+    StoreStorageKey.IdeYunaSettingsStore,
   ) as IdeInteractionSettingsSnapshot | undefined;
   const agent = snapshot?.agentCustomization ?? {};
   return {
@@ -530,14 +543,14 @@ function readIdeInteractionSettings(): {
 
 /** 构建交互门上下文（runIdeChatTurn 每轮构建，signal 随轮次生命周期） */
 function buildIdeInteractionContext(
-  asyncWinId: string,
+  yunaWinId: string,
   threadId: string,
   signal: AbortSignal,
   appendStreamText?: (text: string) => void,
 ): IdeInteractionContext {
   const s = readIdeInteractionSettings();
   return {
-    asyncWinId,
+    yunaWinId,
     threadId,
     signal,
     confirmWrites: s.confirmWrites,
@@ -847,7 +860,7 @@ export async function buildIdeToolSet(
             threadId: interaction.threadId,
             signal: interaction.signal,
             emit: (req) =>
-              pushIdeChatEvent(interaction.asyncWinId, {
+              pushIdeChatEvent(interaction.yunaWinId, {
                 type: 'tool_approval_request',
                 threadId: interaction.threadId,
                 // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
@@ -863,7 +876,7 @@ export async function buildIdeToolSet(
                     timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
                     // info 超时自动拒绝：专用事件通知渲染层 toast 提示（防用户无感知挂起）
                     onTimeout: () =>
-                      pushIdeChatEvent(interaction.asyncWinId, {
+                      pushIdeChatEvent(interaction.yunaWinId, {
                         type: 'approval_timeout',
                         threadId: interaction.threadId,
                         agentId: interaction.agentId,
@@ -959,17 +972,17 @@ export async function buildIdeToolSet(
         timeoutMs: z.number().optional().describe('Per-command timeout (default 20000)'),
       }),
       execute: async (input: {
-        action: AsyncBrowserControlCommand['type'];
+        action: YunaBrowserControlCommand['type'];
         url?: string;
         selector?: string;
         text?: string;
         timeoutMs?: number;
       }): Promise<string> => {
-        // info 宿主窗口即浏览器窗口的宿主（asyncWinId 经 hostId 解析；无交互上下文时无事件通道，诚实失败）
+        // info 宿主窗口即浏览器窗口的宿主（yunaWinId 经 hostId 解析；无交互上下文时无事件通道，诚实失败）
         if (!interaction) {
           return 'error: browser control requires an interactive session';
         }
-        const hostKey = resolveAsyncWindowHostId(interaction.asyncWinId) ?? interaction.asyncWinId;
+        const hostKey = resolveYunaWindowHostId(interaction.yunaWinId) ?? interaction.yunaWinId;
         const result = await awaitBrowserCommandResult(
           hostKey,
           {
@@ -1017,7 +1030,7 @@ export async function buildIdeToolSet(
               threadId: interaction.threadId,
               signal: interaction.signal,
               emit: (req) =>
-                pushIdeChatEvent(interaction.asyncWinId, {
+                pushIdeChatEvent(interaction.yunaWinId, {
                   type: 'tool_approval_request',
                   threadId: interaction.threadId,
                   // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
@@ -1033,7 +1046,7 @@ export async function buildIdeToolSet(
                       timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
                       // info 超时自动拒绝：专用事件通知渲染层 toast 提示（防用户无感知挂起）
                       onTimeout: () =>
-                        pushIdeChatEvent(interaction.asyncWinId, {
+                        pushIdeChatEvent(interaction.yunaWinId, {
                           type: 'approval_timeout',
                           threadId: interaction.threadId,
                           agentId: interaction.agentId,
@@ -1128,7 +1141,7 @@ export async function buildIdeToolSet(
               threadId: interaction.threadId,
               signal: interaction.signal,
               emit: (req) =>
-                pushIdeChatEvent(interaction.asyncWinId, {
+                pushIdeChatEvent(interaction.yunaWinId, {
                   type: 'tool_approval_request',
                   threadId: interaction.threadId,
                   // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
@@ -1144,7 +1157,7 @@ export async function buildIdeToolSet(
                       timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
                       // info 超时自动拒绝：专用事件通知渲染层 toast 提示（防用户无感知挂起）
                       onTimeout: () =>
-                        pushIdeChatEvent(interaction.asyncWinId, {
+                        pushIdeChatEvent(interaction.yunaWinId, {
                           type: 'approval_timeout',
                           threadId: interaction.threadId,
                           agentId: interaction.agentId,
@@ -1229,7 +1242,7 @@ export async function buildIdeToolSet(
             threadId: interaction.threadId,
             signal: interaction.signal,
             emit: (req) =>
-              pushIdeChatEvent(interaction.asyncWinId, {
+              pushIdeChatEvent(interaction.yunaWinId, {
                 type: 'user_input_request',
                 threadId: interaction.threadId,
                 request: {
@@ -1277,7 +1290,7 @@ export async function buildIdeToolSet(
             threadId: interaction.threadId,
             signal: interaction.signal,
             emit: (q) =>
-              pushIdeChatEvent(interaction.asyncWinId, {
+              pushIdeChatEvent(interaction.yunaWinId, {
                 type: 'plan_question_request',
                 threadId: interaction.threadId,
                 requestId: q.requestId,
@@ -1396,7 +1409,7 @@ export async function buildIdeToolSet(
           options: { toolCallId: string },
         ): Promise<string> => {
           // info 嵌套事件推送窗口（interaction 未挂载时事件推送静默丢弃，仅保留快照累积）
-          const nestedWinId = interaction?.asyncWinId ?? '';
+          const nestedWinId = interaction?.yunaWinId ?? '';
           const controller = new AbortController();
           const task: SubAgentTask = subAgentRegistry.create(
             threadId,
@@ -1570,7 +1583,7 @@ export async function buildIdeToolSet(
           // info 仅本次真正转 stopped 才通知宿主窗口；已非运行态的重复停止不再误报"已停止"
           if (stopped) {
             // info 停止的子任务清空实时输出段（与 completed/failed 终态对齐）
-            subAgentLiveTextSink?.(interaction?.asyncWinId ?? '', threadId, task.id, '');
+            subAgentLiveTextSink?.(interaction?.yunaWinId ?? '', threadId, task.id, '');
             onBackgroundTaskDone?.({ agentId: task.id, success: false, result: '已被主 agent 停止' });
           }
           return stopped ? `ok: ${input.taskId} 已停止` : `error: ${input.taskId} 已非运行态`;
@@ -1746,7 +1759,7 @@ const IDE_CREATOR_ROLE_DEFINITIONS: Record<string, string> = {
 1. 明确用户需求，确定技能边界与触发条件
 2. 选择合适的 allowed-tools，最小化权限范围
 3. 编写指令正文，确保步骤清晰可执行
-4. 按用户指定的适用范围落盘：user 级写入用户主目录 \`.async/skills/<skill-name>/SKILL.md\`，project 级写入工作区 \`.async/skills/<skill-name>/SKILL.md\`
+4. 按用户指定的适用范围落盘：user 级写入用户主目录 \`.yuna/skills/<skill-name>/SKILL.md\`，project 级写入工作区 \`.yuna/skills/<skill-name>/SKILL.md\`
 5. 完成后汇报技能文件绝对路径与触发方式`,
   'rule-creator': `你是一个规则创建专家，专注于为用户编写高质量的项目规则文件。
 
@@ -1759,7 +1772,7 @@ const IDE_CREATOR_ROLE_DEFINITIONS: Record<string, string> = {
 ## 创建流程
 
 1. 明确用户要固化的约定或偏好
-2. 按适用范围落盘：always/glob/manual 均写入用户主目录 \`.async/rules/\` 或工作区 \`.async/rules/\`（scope 为 glob 时文件名需带 glob 后缀约定，正文标注匹配模式）
+2. 按适用范围落盘：always/glob/manual 均写入用户主目录 \`.yuna/rules/\` 或工作区 \`.yuna/rules/\`（scope 为 glob 时文件名需带 glob 后缀约定，正文标注匹配模式）
 3. glob 规则正文首行标注 \`glob: <pattern>\`
 4. 完成后汇报规则文件绝对路径与生效范围`,
   'subagent-creator': `你是一个子代理创建专家，专注于为用户编写高质量的自定义子代理定义。
@@ -1772,7 +1785,7 @@ frontmatter 必须包含：name（唯一标识）、description（何时调用�
 
 1. 明确子代理的职责边界与调用场景
 2. 编写系统指令：角色定位、工作方法、输出要求
-3. 按用户指定的适用范围落盘：user 级写入用户主目录 \`.async/agents/<name>.md\`，project 级写入工作区 \`.async/agents/<name>.md\`
+3. 按用户指定的适用范围落盘：user 级写入用户主目录 \`.yuna/agents/<name>.md\`，project 级写入工作区 \`.yuna/agents/<name>.md\`
 4. 完成后汇报定义文件绝对路径与调用方式`,
 };
 
@@ -1888,7 +1901,7 @@ export const getAttachmentDir = (): string =>
   path.join(app.getPath('userData'), 'async-attachments');
 
 /** 附件虚拟路径前缀（渲染层 relPath 约定，与 plan 虚拟路径同款模式） */
-export const ATTACHMENT_RELPATH_PREFIX = '.async/attachments/';
+export const ATTACHMENT_RELPATH_PREFIX = '.yuna/attachments/';
 
 /** 对话历史条目（content 为可见文本；parts 可选承载渲染层结构化消息） */
 export interface IdeChatHistoryItem {
@@ -1965,6 +1978,8 @@ type IdeModelResolution =
       maxOutputTokens?: number;
       /** 上下文窗口（输入 token；未配置时 undefined，压缩侧用 100k 缺省） */
       contextWindowTokens?: number;
+      /** thinking 档位（models.thinkingByModelId[modelId]；缺省 medium 与渲染层展示对齐） */
+      thinkingLevel: IdeThinkingLevel;
     }
   | { ok: false; error: string };
 
@@ -1973,7 +1988,7 @@ export function resolveIdeModelRuntimeConfig(
   modelId?: string,
 ): IdeModelResolution {
   const snapshot = ideSettingsStore.get(
-    StoreStorageKey.IdeAsyncSettingsStore,
+    StoreStorageKey.IdeYunaSettingsStore,
   ) as IdeModelSettingsSnapshot | undefined;
   const entries = snapshot?.models?.entries ?? [];
   const providers = snapshot?.models?.providers ?? [];
@@ -2007,6 +2022,9 @@ export function resolveIdeModelRuntimeConfig(
         ? ('google-gemini' as const)
         : ('openai-completions' as const);
 
+  // info thinking 档位：读 models.thinkingByModelId[entry.id]（渲染层模型选择器写入；缺省 medium）
+  const rawThinkingLevel = snapshot?.models?.thinkingByModelId?.[entry.id];
+
   return {
     ok: true,
     config: {
@@ -2028,6 +2046,8 @@ export function resolveIdeModelRuntimeConfig(
       typeof entry.contextWindowTokens === 'number' && entry.contextWindowTokens > 0
         ? entry.contextWindowTokens
         : undefined,
+    // info 档位收窄（非法/未配置回退 medium，与渲染层 UI 展示语义一致）
+    thinkingLevel: coerceIdeThinkingLevel(rawThinkingLevel),
   };
 }
 
@@ -2041,7 +2061,7 @@ export interface IdePlanExecutePayload {
 /** 单轮对话运行入参 */
 export interface IdeChatTurnOptions {
   /** 宿主 IDE 窗口 id（事件推送目标） */
-  asyncWinId: string;
+  yunaWinId: string;
   /** 会话线程 id */
   threadId: string;
   /** 渲染层选择的模型条目 id（可选，缺省回退默认模型） */
@@ -2084,7 +2104,7 @@ interface IdeMemoryExtractionSetting {
 /** 读取记忆抽取开关（未配置时默认开启） */
 function readMemoryExtractionEnabled(): boolean {
   const snapshot = ideSettingsStore.get(
-    StoreStorageKey.IdeAsyncSettingsStore,
+    StoreStorageKey.IdeYunaSettingsStore,
   ) as { agentCustomization?: { memoryExtraction?: IdeMemoryExtractionSetting } } | undefined;
   const enabled = snapshot?.agentCustomization?.memoryExtraction?.enabled;
   return enabled !== false;
@@ -2101,7 +2121,7 @@ export interface IdeMemoryExtractionThresholds {
 /** 读取记忆抽取节奏阈值（渲染端设置；未配置时回退默认值，与设置页默认一致） */
 export function readIdeMemoryExtractionThresholds(): IdeMemoryExtractionThresholds {
   const snapshot = ideSettingsStore.get(
-    StoreStorageKey.IdeAsyncSettingsStore,
+    StoreStorageKey.IdeYunaSettingsStore,
   ) as {
     agentCustomization?: { memoryExtraction?: Record<string, unknown> };
   } | undefined;
@@ -2191,9 +2211,9 @@ export interface IdeRunningTurnEntry {
 const runningTurns = new Map<string, IdeRunningTurnEntry>();
 
 /** 推送事件到宿主 IDE 窗口（子窗口身份解析到宿主；窗口不存在时静默丢弃；供 chatRpc 复用） */
-export function pushIdeChatEvent(asyncWinId: string, payload: unknown): void {
-  const hostKey = resolveAsyncWindowHostId(asyncWinId) ?? asyncWinId;
-  const win = getAsyncWindowById(hostKey);
+export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
+  const hostKey = resolveYunaWindowHostId(yunaWinId) ?? yunaWinId;
+  const win = getYunaWindowById(hostKey);
   if (win && !win.isDestroyed()) {
     win.webContents.send(IDE_CHAT_EVENT_CHANNEL, payload);
   }
@@ -2251,7 +2271,7 @@ export function abortIdeChat(threadId: string): void {
  * 事件实时推送渲染层，结束后回调 onFinish 落库
  */
 export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void> {
-  const { asyncWinId, threadId, modelId, streamNonce, history, onFinish, onPersistPartial, onSettled } =
+  const { yunaWinId, threadId, modelId, streamNonce, history, onFinish, onPersistPartial, onSettled } =
     options;
   const workspaceRoot = options.workspaceRoot;
 
@@ -2261,7 +2281,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
   // info 模型解析失败直接回错误事件（渲染层展示错误行；轮次未开始，不触发会话快照）
   const resolution = resolveIdeModelRuntimeConfig(modelId);
   if (!resolution.ok) {
-    pushIdeChatEvent(asyncWinId, {
+    pushIdeChatEvent(yunaWinId, {
       type: 'error',
       threadId,
       message: resolution.error,
@@ -2273,7 +2293,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
 
   // info 同线程重复发送拒绝（渲染层按钮 loading 已防重，此为兜底）
   if (runningTurns.has(threadId)) {
-    pushIdeChatEvent(asyncWinId, {
+    pushIdeChatEvent(yunaWinId, {
       type: 'error',
       threadId,
       message: '当前会话已有进行中的对话，请先等待完成或中止',
@@ -2376,7 +2396,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
       : messages;
     // info 交互上下文：审批门/用户输入门/错误上限门挂载所需（设置读取失败时按默认关闭）
     // info appendStreamText 双写 textAcc 与结构化构建器（plan_submit_draft 注入文本进持久化数据源）
-    const interaction = buildIdeInteractionContext(asyncWinId, threadId, controller.signal, (t) => {
+    const interaction = buildIdeInteractionContext(yunaWinId, threadId, controller.signal, (t) => {
       textAcc.text += t;
       turnBuilder.appendText(t);
     });
@@ -2387,7 +2407,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
       threadId,
       interaction,
       (payload) =>
-        pushIdeChatEvent(asyncWinId, {
+        pushIdeChatEvent(yunaWinId, {
           type: 'sub_agent_background_done',
           threadId,
           // info 工具执行层拿不到 toolCallId，parentToolCallId 以空串占位满足类型
@@ -2418,21 +2438,39 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
       }
     }
 
-    const streamResult: StreamTextResult<ToolSet, never> = await withLlmTransportRetry(
+    // info thinking 按请求接入（P3.3）：模型条目思考档位 → 请求级 providerOptions（off 返回 undefined 不注入）
+    const thinkingProviderOptions = buildIdeThinkingProviderOptions(
+      resolution.thinkingLevel,
+      resolution.config.apiProtocol,
+      resolution.config.modelId,
+      resolution.maxOutputTokens,
+    );
+    // info streamText 公共入参（首次与续写轮复用；providerOptions 为 thinking 注入点）
+    const streamBaseParams = {
+      model: createLanguageModel(resolution.config),
+      system: cacheSystem,
+      tools,
+      stopWhen: stepCountIs(IDE_AGENT_MAX_STEPS),
+      abortSignal: controller.signal,
+      ...(thinkingProviderOptions ? { providerOptions: thinkingProviderOptions } : {}),
+      ...(resolution.maxOutputTokens
+        ? { maxOutputTokens: resolution.maxOutputTokens }
+        : {}),
+    };
+    // info 首轮流消息（续写轮在其后追加 assistant 产出与继续指令，故提升为 let）
+    let turnMessages = cacheMessages;
+
+    // info 首轮流（续写轮判定 finishReason=length 后重建替换）
+    let streamResult: StreamTextResult<ToolSet, never> = await withLlmTransportRetry(
       async () =>
         streamText({
-          model: createLanguageModel(resolution.config),
-          system: cacheSystem,
-          messages: cacheMessages,
-          tools,
-          stopWhen: stepCountIs(IDE_AGENT_MAX_STEPS),
-          abortSignal: controller.signal,
-          ...(resolution.maxOutputTokens
-            ? { maxOutputTokens: resolution.maxOutputTokens }
-            : {}),
+          ...streamBaseParams,
+          messages: turnMessages,
         }),
       { signal: controller.signal },
     );
+    // info 各轮流结果收集（续写时末轮 collectStreamResult 只含末轮，正文/工具记录需跨轮合并）
+    const allStreamResults: StreamTextResult<ToolSet, never>[] = [streamResult];
 
     // info 交互统计：连续工具失败计数（成功清零；达阈值触发错误上限门暂停等用户决策）
     let consecutiveToolFailures = 0;
@@ -2453,7 +2491,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
       timeoutManager.onChunk();
       switch (evt.type) {
         case 'text-delta':
-          pushIdeChatEvent(asyncWinId, {
+          pushIdeChatEvent(yunaWinId, {
             type: 'delta',
             threadId,
             text: evt.content,
@@ -2462,7 +2500,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
           turnBuilder.appendText(evt.content);
           break;
         case 'think':
-          pushIdeChatEvent(asyncWinId, {
+          pushIdeChatEvent(yunaWinId, {
             type: 'thinking_delta',
             threadId,
             text: evt.content,
@@ -2476,7 +2514,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
             streamedArgChars = 0;
             // info 新参数流分配新块序号（同轮多工具调用互不串块）
             streamingArgIndex += 1;
-            pushIdeChatEvent(asyncWinId, {
+            pushIdeChatEvent(yunaWinId, {
               type: 'tool_progress',
               threadId,
               name: evt.toolName,
@@ -2494,7 +2532,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
             streamedArgChars < MAX_STREAMING_TOOL_ARG_CHARS
           ) {
             streamedArgChars += evt.delta.length;
-            pushIdeChatEvent(asyncWinId, {
+            pushIdeChatEvent(yunaWinId, {
               type: 'tool_input_delta',
               threadId,
               name: evt.toolName,
@@ -2513,7 +2551,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
             evt.toolName,
             (evt.args ?? {}) as Record<string, unknown>,
           );
-          pushIdeChatEvent(asyncWinId, {
+          pushIdeChatEvent(yunaWinId, {
             type: 'tool_call',
             threadId,
             name: evt.toolName,
@@ -2524,7 +2562,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
           // info 参数流结束：清除活跃增量 id（防 tool-input-end 缺失时增量续灌已完结调用）
           activeStreamingToolCallId = '';
           // info 工具开始执行：进度事件（渲染层活动行状态机）
-          pushIdeChatEvent(asyncWinId, {
+          pushIdeChatEvent(yunaWinId, {
             type: 'tool_progress',
             threadId,
             name: evt.toolName,
@@ -2541,7 +2579,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
             true,
           );
           consecutiveToolFailures = 0;
-          pushIdeChatEvent(asyncWinId, {
+          pushIdeChatEvent(yunaWinId, {
             type: 'tool_result',
             threadId,
             name: evt.toolName,
@@ -2558,7 +2596,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
           // info 失败结果同样回填（中断判定依赖 success=false 且 result 非空）
           turnBuilder.fillResult(evt.toolCallId ?? '', String(evt.error), false);
           consecutiveToolFailures += 1;
-          pushIdeChatEvent(asyncWinId, {
+          pushIdeChatEvent(yunaWinId, {
             type: 'tool_result',
             threadId,
             name: evt.toolName,
@@ -2576,7 +2614,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
               threadId,
               signal: controller.signal,
               emit: (payload) =>
-                pushIdeChatEvent(asyncWinId, {
+                pushIdeChatEvent(yunaWinId, {
                   type: 'agent_mistake_limit',
                   threadId,
                   ...payload,
@@ -2599,7 +2637,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
           if (evt.code === 'ABORTED') {
             break;
           }
-          pushIdeChatEvent(asyncWinId, {
+          pushIdeChatEvent(yunaWinId, {
             type: 'error',
             threadId,
             message: evt.message,
@@ -2615,25 +2653,111 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
           break;
       }
     }
+
+    // info max_tokens 截断自动续写（P3.1）：finishReason=length 且未中止时，
+    // info 以「历史 + 已产出文本(assistant) + 继续指令(user)」重建流续写（最多 3 轮）
+    // info 范围裁剪：续写轮仅处理 text-delta/think/error 事件——截断续写以补文本为主，
+    // info 工具循环中途截断续写属罕见组合（续写轮丢弃 tool-input/tool-call 事件，重建审批门/错误上限门），
+    // info 该取舍记录于 task-4-report.md；usage/summary 仅收末轮（collectStreamResult 语义不变）
+    let continuationCount = 0;
+    while (
+      continuationCount < IDE_CHAT_CONTINUATION_MAX &&
+      !controller.signal.aborted &&
+      (await streamResult.finishReason) === 'length'
+    ) {
+      continuationCount += 1;
+      aiLogger.info(
+        `[ide-agent] max_tokens 截断续写: threadId=${threadId}, round=${continuationCount}`,
+      );
+      // info 续写消息：turnMessages 提升为当前轮消息数组（含此前轮追加的产出与指令）
+      turnMessages = buildContinuationMessages(turnMessages, textAcc.text);
+      streamResult = await withLlmTransportRetry(
+        async () =>
+          streamText({
+            ...streamBaseParams,
+            messages: turnMessages,
+          }),
+        { signal: controller.signal },
+      );
+      // info 登记续写轮流结果（summary/usage 跨轮合并数据源）
+      allStreamResults.push(streamResult);
+      const contEvents = adaptChatStream(
+        streamResult,
+        { signal: controller.signal },
+        textAcc,
+      );
+      for await (const evt of contEvents) {
+        timeoutManager.onChunk();
+        // info 续写轮精简事件处理：仅文本/思考透传（结构与主循环一致，但不涉工具/审批门）
+        if (evt.type === 'text-delta') {
+          pushIdeChatEvent(yunaWinId, {
+            type: 'delta',
+            threadId,
+            text: evt.content,
+            ...(hasNonce ? { streamNonce } : {}),
+          });
+          turnBuilder.appendText(evt.content);
+          continue;
+        }
+        if (evt.type === 'think') {
+          pushIdeChatEvent(yunaWinId, {
+            type: 'thinking_delta',
+            threadId,
+            text: evt.content,
+            ...(hasNonce ? { streamNonce } : {}),
+          });
+          continue;
+        }
+        if (evt.type === 'error') {
+          // info 用户主动中止：与主循环同语义静默跳过
+          if (evt.code === 'ABORTED') {
+            break;
+          }
+          pushIdeChatEvent(yunaWinId, {
+            type: 'error',
+            threadId,
+            message: evt.message,
+            ...(hasNonce ? { streamNonce } : {}),
+          });
+          // info 失败轮：部分内容落库（结构化非空时）+ 快照收尾
+          if (!turnBuilder.isEmpty()) {
+            onPersistPartial?.(turnBuilder.serialize(), turnBuilder.flattenText());
+          }
+          onSettled?.('failed', turnBuilder.flattenText());
+          return;
+        }
+      }
+    }
     timeoutManager.stop();
 
     // info 汇总工具调用记录（日志观测，工具标记已随流式正文渲染）
-    const summary = await collectStreamResult(streamResult);
+    // info 截断续写场景跨轮合并：逐轮收集 toolCalls，text 取末轮（textAcc 已含全部增量正文）
+    const allSummaries = await Promise.all(
+      allStreamResults.map((r) => collectStreamResult(r)),
+    );
+    const summary = {
+      text: allSummaries[allSummaries.length - 1].text,
+      finishReason: allSummaries[allSummaries.length - 1].finishReason,
+      toolCalls: allSummaries.flatMap((s) => s.toolCalls),
+    };
     aiLogger.info(
       `[ide-agent] 对话轮完成: threadId=${threadId}, finishReason=${summary.finishReason ?? 'unknown'}, toolCalls=${summary.toolCalls.length}, chars=${summary.text.length}`,
     );
 
     // info 按 step 累加 token 用量（totalUsage 部分 Provider 不可靠，对齐 usageObserver 策略）
+    // info 截断续写场景逐轮流累加（各轮 steps 独立，跨轮求和还原真实消耗）
     let inputTokens = 0;
     let outputTokens = 0;
     let cacheReadTokens = 0;
     try {
-      for (const step of (await streamResult.steps) ?? []) {
-        const u = extractStepUsage(step as Parameters<typeof extractStepUsage>[0]);
-        if (!u) continue;
-        inputTokens += u.inputTokens;
-        outputTokens += u.outputTokens;
-        cacheReadTokens += u.cachedTokens;
+      for (const roundResult of allStreamResults) {
+        for (const step of (await roundResult.steps) ?? []) {
+          const u = extractStepUsage(step as Parameters<typeof extractStepUsage>[0]);
+          if (!u) continue;
+          inputTokens += u.inputTokens;
+          outputTokens += u.outputTokens;
+          cacheReadTokens += u.cachedTokens;
+        }
       }
     } catch {
       // info 中止等场景无用量可取，静默跳过
@@ -2666,7 +2790,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
       }
     }
 
-    pushIdeChatEvent(asyncWinId, {
+    pushIdeChatEvent(yunaWinId, {
       type: 'done',
       threadId,
       text: textAcc.text,
@@ -2718,7 +2842,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
     }
     const message = err instanceof Error ? err.message : String(err);
     aiLogger.error(`[ide-agent] 对话轮失败: threadId=${threadId}, error=${message}`);
-    pushIdeChatEvent(asyncWinId, {
+    pushIdeChatEvent(yunaWinId, {
       type: 'error',
       threadId,
       message,

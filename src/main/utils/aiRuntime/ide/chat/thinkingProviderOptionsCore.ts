@@ -1,0 +1,127 @@
+/**
+ * thinkingProviderOptionsCore — IDE 对话 thinking 档位 → 请求级 providerOptions 纯函数。
+ *
+ * 渲染层模型选择器为每个模型条目维护思考档位（models.thinkingByModelId：
+ * 'off' | 'low' | 'medium' | 'high' | 'max'），本模块将其映射为 AI SDK
+ * streamText 的请求级 providerOptions：
+ *  - anthropic-messages → providerOptions.anthropic.thinking（type / budgetTokens）
+ *  - google-gemini      → providerOptions.google.thinkingConfig（thinkingBudget / includeThoughts）
+ *  - openai-completions / openai-responses → providerOptions.openai.reasoningEffort
+ *    （native 模型在 doGenerate/doStream 读取请求级 reasoningEffort，兜底 config 配置）
+ * 预算计算复用 core 层 getThinkingBudget（EFFORT_RATIO 档位比例 + findTokenLimit 模型预算表）。
+ */
+
+import type { ProviderOptions } from '@ai-sdk/provider-utils';
+import {
+  isClaude46SeriesModel,
+  isClaude47SeriesModel,
+} from '../../core/modelPredicates';
+import { getThinkingBudget } from '../../core/reasoningBudget';
+import { EFFORT_RATIO } from '../../core/reasoningConstants';
+
+/** IDE 渲染层思考档位（与渲染层 ThinkingLevel 对齐） */
+export type IdeThinkingLevel = 'off' | 'low' | 'medium' | 'high' | 'max';
+
+/** 全部合法档位（读取设置时收窄用） */
+const IDE_THINKING_LEVELS: IdeThinkingLevel[] = [
+  'off',
+  'low',
+  'medium',
+  'high',
+  'max',
+];
+
+/** 思考档位缺省值（渲染层选择器未持久化时 UI 按 medium 展示，主进程对齐） */
+export const IDE_THINKING_DEFAULT_LEVEL: IdeThinkingLevel = 'medium';
+
+/** 档位 → 核心推理力度词表（budget 比例计算用；max 对齐 EFFORT_RATIO.xhigh=0.9 最高档） */
+const LEVEL_TO_EFFORT: Record<Exclude<IdeThinkingLevel, 'off'>, string> = {
+  low: 'low',
+  medium: 'medium',
+  high: 'high',
+  max: 'xhigh',
+};
+
+/** 档位 → OpenAI reasoning_effort 词表（o-series 不支持 xhigh，max 保守映射 high） */
+const LEVEL_TO_OPENAI_EFFORT: Record<Exclude<IdeThinkingLevel, 'off'>, string> =
+  {
+    low: 'low',
+    medium: 'medium',
+    high: 'high',
+    max: 'high',
+  };
+
+/** 收窄未知值为合法档位（未配置/非法值回退缺省 medium，与渲染层展示语义一致） */
+export function coerceIdeThinkingLevel(value: unknown): IdeThinkingLevel {
+  return IDE_THINKING_LEVELS.includes(value as IdeThinkingLevel)
+    ? (value as IdeThinkingLevel)
+    : IDE_THINKING_DEFAULT_LEVEL;
+}
+
+/**
+ * 构造请求级 thinking providerOptions
+ * @param level 思考档位（off 返回 undefined = 不注入，保持既有默认行为）
+ * @param apiProtocol API 协议（决定 provider 键与参数形态）
+ * @param modelId 模型请求名（预算表命中与 Claude 4.6+ 判定用）
+ * @param maxOutputTokens 输出上限（budget 计算上限；undefined 时仅按档位比例）
+ */
+export function buildIdeThinkingProviderOptions(
+  level: IdeThinkingLevel,
+  apiProtocol:
+    | 'openai-completions'
+    | 'openai-responses'
+    | 'anthropic-messages'
+    | 'google-gemini',
+  modelId: string,
+  maxOutputTokens: number | undefined,
+): ProviderOptions | undefined {
+  // info 关闭档不注入 thinking（Anthropic/Gemini API 默认不开启，行为与历史一致）
+  if (level === 'off') {
+    return undefined;
+  }
+  if (apiProtocol === 'anthropic-messages') {
+    // info Claude 4.6/4.7 adaptive thinking 拒绝 budgetTokens：仅显式启用
+    if (
+      isClaude46SeriesModel({ id: modelId }) ||
+      isClaude47SeriesModel({ id: modelId })
+    ) {
+      return { anthropic: { thinking: { type: 'enabled' } } };
+    }
+    // info 其余 Claude：按档位比例计算 budgetTokens（未知模型走 FALLBACK_TOKEN_LIMIT 兜底）
+    const budget = getThinkingBudget(
+      maxOutputTokens,
+      LEVEL_TO_EFFORT[level],
+      modelId,
+      EFFORT_RATIO,
+      { fallbackOnUnknown: true },
+    );
+    return {
+      anthropic: {
+        thinking: {
+          type: 'enabled',
+          ...(budget !== undefined ? { budgetTokens: budget } : {}),
+        },
+      },
+    };
+  }
+  if (apiProtocol === 'google-gemini') {
+    const budget = getThinkingBudget(
+      maxOutputTokens,
+      LEVEL_TO_EFFORT[level],
+      modelId,
+      EFFORT_RATIO,
+      { fallbackOnUnknown: true },
+    );
+    return {
+      google: {
+        // info includeThoughts 让思考增量以 reasoning-delta 流出（适配器已映射 think 事件）
+        thinkingConfig: {
+          ...(budget !== undefined ? { thinkingBudget: budget } : {}),
+          includeThoughts: true,
+        },
+      },
+    };
+  }
+  // info OpenAI 兼容/Responses：native 模型从 providerOptions.openai.reasoningEffort 读取请求级力度
+  return { openai: { reasoningEffort: LEVEL_TO_OPENAI_EFFORT[level] } };
+}
