@@ -129,7 +129,7 @@ const getPlatformElectron = (): PlatformElectronApi | null => {
 };
 
 /** 浏览器配置 localStorage 兜底键 */
-const BROWSER_CONFIG_LOCAL_KEY = 'async-browser-config';
+const BROWSER_CONFIG_LOCAL_KEY = 'yuna-browser-config';
 
 /** 读取浏览器配置（Electron 走 electron-store 持久化，浏览器模式回落 localStorage） */
 const readBrowserConfig = (): Partial<BrowserSidebarSettingsConfig> => {
@@ -1414,7 +1414,7 @@ const invokeHandler = async (
       }
       return {
         ok: true,
-        partition: 'async-agent-browser-mock',
+        partition: 'yuna-agent-browser-mock',
         config: {},
         defaultUserAgent: 'Mozilla/5.0 (MockBrowser) YunaAgentBrowser/0.1',
       };

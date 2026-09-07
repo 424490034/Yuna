@@ -2488,7 +2488,7 @@ const AgentRightSidebarBrowserPanel = memo(function AgentRightSidebarBrowserPane
 	useEffect(() => {
 		let cancelled = false;
 		if (!shell) {
-			setBrowserPartition('async-agent-browser-fallback');
+			setBrowserPartition('yuna-agent-browser-fallback');
 			setBrowserConfigReady(true);
 			return () => {
 				cancelled = true;
@@ -2512,7 +2512,7 @@ const AgentRightSidebarBrowserPanel = memo(function AgentRightSidebarBrowserPane
 					setBrowserConfig(nextConfig);
 					defaultUserAgentRef.current = String(response.defaultUserAgent ?? '').trim();
 				} else {
-					setBrowserPartition('async-agent-browser-fallback');
+					setBrowserPartition('yuna-agent-browser-fallback');
 				}
 				setBrowserConfigReady(true);
 			})
@@ -2520,7 +2520,7 @@ const AgentRightSidebarBrowserPanel = memo(function AgentRightSidebarBrowserPane
 				if (cancelled) {
 					return;
 				}
-				setBrowserPartition('async-agent-browser-fallback');
+				setBrowserPartition('yuna-agent-browser-fallback');
 				setBrowserConfigReady(true);
 			});
 		return () => {

@@ -111,7 +111,7 @@ const StyledSearch = styled(Input.Search)`
   max-width: 360px;
 `;
 
-// info 过滤栏内置容器
+// info 过滤栏内内容器
 const FilterGroup = styled.div`
   display: flex;
   align-items: center;

@@ -211,7 +211,7 @@ type Props = {
 	/** 点击磁盘技能卡片时在编辑器中打开 SKILL.md */
 	onOpenWorkspaceSkillFile?: (relPath: string) => void | Promise<void>;
 	/** 删除磁盘技能目录（整夹）；返回是否成功 */
-	onDeleteWorkspaceSkillDisk?: (skillMdRelPath: string) => Promise<boolean>;
+	onDeleteWorkspaceSkillDisk?: (skillMdRelPath: string, origin: AgentItemOrigin) => Promise<boolean>;
 	/** 重新扫描磁盘技能 */
 	onRefreshDiskSkills?: () => void;
 };
@@ -378,7 +378,9 @@ export function SettingsAgentPanel({
 		if (!window.confirm(t('agentSettings.skillDiskDeleteConfirm', { path: rel }))) return;
 		setDiskSkillDeletingId(s.id);
 		try {
-			const ok = await onDeleteWorkspaceSkillDisk(rel);
+			// info user 级技能（~/.yuna/skills）与项目级分别传 origin，主进程按归属目录删除
+			const origin: AgentItemOrigin = s.id.startsWith('global-skill-') ? 'user' : 'project';
+			const ok = await onDeleteWorkspaceSkillDisk(rel, origin);
 			if (!ok) window.alert(t('agentSettings.skillDiskDeleteFailed'));
 		} finally {
 			setDiskSkillDeletingId(null);
@@ -872,18 +874,16 @@ export function SettingsAgentPanel({
 																	>
 																		<span className="ref-settings-toggle-knob" />
 																	</button>
-																	{!isGlobalDiskImportedSkill(s) && (
-																		<button
-																			type="button"
-																			className="ref-settings-agent-skill-disk-trash"
-																			disabled={busy || !onDeleteWorkspaceSkillDisk}
-																			title={t('agentSettings.skillDiskDeleteTitle')}
-																			aria-label={t('agentSettings.skillDiskDeleteTitle')}
-																			onClick={() => void deleteDiskSkill(s)}
-																		>
-																			<IconTrash />
-																		</button>
-																	)}
+																	<button
+																		type="button"
+																		className="ref-settings-agent-skill-disk-trash"
+																		disabled={busy || !onDeleteWorkspaceSkillDisk}
+																		title={t('agentSettings.skillDiskDeleteTitle')}
+																		aria-label={t('agentSettings.skillDiskDeleteTitle')}
+																		onClick={() => void deleteDiskSkill(s)}
+																	>
+																		<IconTrash />
+																	</button>
 																</div>
 															</li>
 											);

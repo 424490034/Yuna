@@ -16,7 +16,7 @@ import type { AgentUserInputRequest } from '../types/agentSessionTypes';
 import type { TeamSessionState } from '../hooks/useTeamSession';
 import type { AgentRightSidebarView } from '../hooks/useTeamSessionActions';
 
-/** 与 App.tsx 内 onSendRef 的局部 OnSendOptions 等价（保持搬运后行为一致） */
+/** 与 App.tsx 内 onSendRef 的局部 OnSendOptions 等价（保持既有行为一致） */
 type OnSendOptions = {
 	threadId?: string;
 	modeOverride?: ComposerMode;

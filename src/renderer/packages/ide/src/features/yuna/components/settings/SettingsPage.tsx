@@ -533,7 +533,7 @@ type Props = {
 	/** 在编辑器中打开工作区内的 SKILL.md（设置里磁盘技能卡片） */
 	onOpenWorkspaceSkillFile?: (relPath: string) => void | Promise<void>;
 	/** 删除磁盘上的技能目录（SKILL.md 相对路径）；成功返回 true */
-	onDeleteWorkspaceSkillDisk?: (skillMdRelPath: string) => Promise<boolean>;
+	onDeleteWorkspaceSkillDisk?: (skillMdRelPath: string, origin: 'user' | 'project') => Promise<boolean>;
 	/** 重新扫描磁盘技能（工作区 + 全局） */
 	onRefreshDiskSkills?: () => void;
 	editorSettings: EditorSettings;

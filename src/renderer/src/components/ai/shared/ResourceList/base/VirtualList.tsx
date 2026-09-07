@@ -295,7 +295,7 @@ const DynamicVirtualListInner = forwardRef(
           const maxScrollTop = Math.max(0, layout.total - viewport);
           const clamped = Math.max(0, Math.min(targetScrollTop, maxScrollTop));
 
-          // info 设置容器滚动位置
+          // info 设内容器滚动位置
           node.scrollTop = clamped;
           setScrollTop(clamped);
         },

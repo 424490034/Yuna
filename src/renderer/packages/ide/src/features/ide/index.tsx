@@ -19,7 +19,7 @@ export const IdeLayout = (): React.ReactElement => {
         <Brand>Yuna IDE</Brand>
         <NavItem to="/home">首页</NavItem>
         <NavItem to="/editor">编辑器</NavItem>
-        <NavItem to="/async">Async</NavItem>
+        <NavItem to="/yuna">Yuna</NavItem>
       </Sidebar>
       <Main>
         <Outlet />
