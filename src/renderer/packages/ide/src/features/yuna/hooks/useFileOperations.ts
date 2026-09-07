@@ -478,8 +478,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		}
 		closeDirtySavingRef.current = true;
 		try {
-			// info 优先用 draft（最新编辑态），无 draft 时用当前编辑器内容兜底
-			const contentToSave = typeof tab.draft === 'string' ? tab.draft : editorValue;
+			// info dirty 必有 draft（onEditorValueChange 同步写入的不变式），直接落盘 draft，防跨文件污染
+			const contentToSave = tab.draft ?? '';
 			const r = (await shell.invoke('fs:writeFile', targetPath, contentToSave)) as {
 				ok?: boolean;
 				error?: string;
@@ -510,7 +510,6 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		closeDirtyConfirm.pendingCloseTabId,
 		openTabs,
 		shell,
-		editorValue,
 		activeTabId,
 		setOpenTabs,
 		setEditorValue,
