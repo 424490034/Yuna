@@ -1086,7 +1086,8 @@ function AppMainWorkspaceInner() {
 		}
 		void ensureWorkspaceFileListLoaded();
 	}, [quickOpenOpen, workspace, ensureWorkspaceFileListLoaded]);
-	const [, setSidebarSearchDraft] = useState('');
+	/** quickOpen % 模式注入的一次性侧栏搜索词（search 视图激活时消费并清空） */
+	const [sidebarSearchDraft, setSidebarSearchDraft] = useState('');
 	/** 终端创建防重入锁 */
 	const editorTerminalCreateLockRef = useRef(false);
 	const terminalMenuRef = useRef<HTMLDivElement>(null);
@@ -1830,6 +1831,17 @@ function AppMainWorkspaceInner() {
 		const id = window.setTimeout(() => editorSidebarSearchInputRef.current?.focus(), 0);
 		return () => window.clearTimeout(id);
 	}, [layoutMode, editorLeftSidebarView]);
+
+	/** quickOpen % 模式一次性 seed：search 视图激活时注入关键字、聚焦输入框并清空 seed，此后由用户输入接管 */
+	useEffect(() => {
+		if (layoutMode !== 'editor' || editorLeftSidebarView !== 'search' || !sidebarSearchDraft.trim()) {
+			return;
+		}
+		setEditorSidebarSearchQuery(sidebarSearchDraft);
+		setSidebarSearchDraft('');
+		const id = window.setTimeout(() => editorSidebarSearchInputRef.current?.focus(), 0);
+		return () => window.clearTimeout(id);
+	}, [layoutMode, editorLeftSidebarView, sidebarSearchDraft]);
 
 	// useLayoutEffect：与上方 agentWorkspaceOrder 同理，避免额外 paint 帧。
 	useLayoutEffect(() => {
@@ -2992,11 +3004,12 @@ function AppMainWorkspaceInner() {
 		setQuickOpenOpen(true);
 	}, []);
 
-	/** 从快速打开跳转侧栏搜索 */
+	/** 从快速打开 % 模式跳转侧栏搜索：记录一次性 seed，切编辑器布局、展开左栏并进入 search 视图 */
 	const focusSearchSidebarFromQuickOpen = useCallback((q: string) => {
 		setSidebarSearchDraft(q);
-		setQuickOpenSeed(`%${q}`);
-		setQuickOpenOpen(true);
+		setLayoutMode('editor');
+		setLeftSidebarOpen(true);
+		setEditorLeftSidebarView('search');
 	}, []);
 
 	const workspaceExplorerActions = useWorkspaceExplorerActions({
