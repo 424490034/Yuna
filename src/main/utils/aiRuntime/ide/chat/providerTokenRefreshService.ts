@@ -60,7 +60,7 @@ interface ModelEntryRecord {
 
 /** IDE 设置存储（与 ideChatService/settingsRpc 同一文件；conf 文件监视保持跨实例可见） */
 const store = new Store<Record<string, unknown>>({
-  name: 'ide-async-settings',
+  name: 'ide-yuna-settings',
 });
 
 /** in-flight 刷新去重（providerId → 进行中 Promise；并发轮次共享同一次刷新） */
@@ -68,7 +68,7 @@ const inflight = new Map<string, Promise<void>>();
 
 /** 读取设置快照 */
 function readSnapshot(): SettingsSnapshot {
-  return (store.get(StoreStorageKey.IdeAsyncSettingsStore) as SettingsSnapshot | undefined) ?? {};
+  return (store.get(StoreStorageKey.IdeYunaSettingsStore) as SettingsSnapshot | undefined) ?? {};
 }
 
 /** 从快照定位目标 provider（与 resolveIdeModelRuntimeConfig 同一选择逻辑） */
@@ -171,7 +171,7 @@ async function refreshAndPersist(providerId: string, kind: 'codex' | 'claude' | 
       lastRefreshAt: now,
     };
   }
-  store.set(StoreStorageKey.IdeAsyncSettingsStore, snapshot as unknown as Record<string, unknown>);
+  store.set(StoreStorageKey.IdeYunaSettingsStore, snapshot as unknown as Record<string, unknown>);
   aiLogger.info(`[ide-token] provider 凭证已刷新: providerId=${providerId} kind=${kind}`);
 }
 

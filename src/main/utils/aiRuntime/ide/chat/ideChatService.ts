@@ -10,10 +10,19 @@
 import Store from 'electron-store';
 import { app } from 'electron';
 import path from 'node:path';
+import os from 'node:os';
 import fs from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { generateText, jsonSchema, streamText, stepCountIs, type ModelMessage, type ToolSet, type UserContent } from 'ai';
+import {
+  generateText,
+  jsonSchema,
+  streamText,
+  stepCountIs,
+  type ModelMessage,
+  type ToolSet,
+  type UserContent,
+} from 'ai';
 import { z } from 'zod';
 import type { StreamTextResult } from 'ai';
 import { StoreStorageKey } from '../../../../consts';
@@ -72,7 +81,11 @@ import {
   resolveStreamTimeoutConfig,
   withLlmTransportRetry,
 } from './llmTransportCore';
-import { cloneMessagesWithExpandedLastUser, listWorkspaceRelativeFiles, buildWorkspaceTreeSummary } from './workspaceContextCore';
+import {
+  cloneMessagesWithExpandedLastUser,
+  listWorkspaceRelativeFiles,
+  buildWorkspaceTreeSummary,
+} from './workspaceContextCore';
 import {
   filterGlobMatches,
   formatGrepHits,
@@ -90,8 +103,6 @@ import {
 import { applyAnthropicCacheBreakpoints } from './anthropicCacheCore';
 import { computeLineDelta } from './usageStatsCore';
 import { recordAgentLineDelta } from './usageStatsService';
-import { listWikiPages, readWikiPage, searchWiki } from './wikiService';
-import { splitWikiSections } from './wikiCore';
 import {
   normalizePlanDraft,
   normalizePlanQuestionArgs,
@@ -145,24 +156,34 @@ import {
   awaitBrowserCommandResult,
   type YunaBrowserControlCommand,
 } from '../../ide/browser/browserControl';
-// info 结构化轮次构建器与历史回放内核
+// info 结构化轮次构建器与历史回放置核
 import { createStructuredTurnBuilder } from './structuredAssistantCore';
 import { buildAssistantModelMessages } from './chatHistoryReplayCore';
 
-/** 子 agent 任务注册表（模块级单例；按线程隔离，进程内生命周期） */
+/** 子 agent 任务注册表（模块级单例；按线程隔离，进程置生命周期） */
 const subAgentRegistry = createSubAgentRegistry();
 
 /**
  * 子 agent 实时输出接收器（chatRpc 模块加载时注册注入）
- * 职责：liveOutput 内存累积 + agent_session_sync 防抖推送（快照属主在 chatRpc，反向注入规避循环依赖）
+ * 职责：liveOutput 置存累积 + agent_session_sync 防抖推送（快照属主在 chatRpc，反向注入规避循环依赖）
  */
 let subAgentLiveTextSink:
-  | ((yunaWinId: string, threadId: string, agentId: string, delta: string) => void)
+  | ((
+      yunaWinId: string,
+      threadId: string,
+      agentId: string,
+      delta: string,
+    ) => void)
   | undefined;
 
 /** 注册子 agent 实时输出接收器（由 chatRpc 在模块加载时调用一次） */
 export function registerSubAgentLiveTextSink(
-  fn: (yunaWinId: string, threadId: string, agentId: string, delta: string) => void,
+  fn: (
+    yunaWinId: string,
+    threadId: string,
+    agentId: string,
+    delta: string,
+  ) => void,
 ): void {
   subAgentLiveTextSink = fn;
 }
@@ -201,7 +222,11 @@ async function generateHistorySummary(
 ): Promise<string | null> {
   // info 历史渲染为语义行（结构化工具标记折叠），避免原始传输格式污染摘要输入
   const rendered = history
-    .map((h) => formatMessageForSummary(h.role, h.content, { maxChars: HISTORY_SUMMARY_MESSAGE_MAX_CHARS }))
+    .map((h) =>
+      formatMessageForSummary(h.role, h.content, {
+        maxChars: HISTORY_SUMMARY_MESSAGE_MAX_CHARS,
+      }),
+    )
     .join('\n\n');
   for (let attempt = 0; attempt < HISTORY_SUMMARY_MAX_RETRIES; attempt += 1) {
     try {
@@ -247,11 +272,19 @@ async function compactHistoryForModelSend(
   const recentKeep = 4;
   // info 未超限：仅走常规单轮工具结果预算（P1 行为），无需压缩
   if (estimateHistoryTokens(history) <= tokenLimit) {
-    const result = compactHistoryForSend(history, { tokenLimit, recentKeep, summaryText: null });
+    const result = compactHistoryForSend(history, {
+      tokenLimit,
+      recentKeep,
+      summaryText: null,
+    });
     return { items: result.items, level: result.level };
   }
   // info L1 探测：预算裁剪后是否达标（达标则无需摘要）
-  const afterBudget = compactHistoryForSend(history, { tokenLimit, recentKeep, summaryText: null });
+  const afterBudget = compactHistoryForSend(history, {
+    tokenLimit,
+    recentKeep,
+    summaryText: null,
+  });
   if (afterBudget.level === 'budget') {
     return { items: afterBudget.items, level: afterBudget.level };
   }
@@ -269,11 +302,17 @@ async function compactHistoryForModelSend(
     );
   }
   // info 最终压缩：summaryText 非空走摘要替换，null 降级丢最旧
-  const result = compactHistoryForSend(history, { tokenLimit, recentKeep, summaryText });
+  const result = compactHistoryForSend(history, {
+    tokenLimit,
+    recentKeep,
+    summaryText,
+  });
   return {
     items: result.items,
     level: result.level,
-    ...(result.summarizedUpTo !== undefined ? { summarizedUpTo: result.summarizedUpTo } : {}),
+    ...(result.summarizedUpTo !== undefined
+      ? { summarizedUpTo: result.summarizedUpTo }
+      : {}),
     ...(summaryText ? { lastSummary: summaryText } : {}),
   };
 }
@@ -313,12 +352,16 @@ interface IdeModelSettingsSnapshot {
 
 /** IDE 设置 electron-store（与 settingsRpc 同一存储文件） */
 const ideSettingsStore = new Store<Record<string, unknown>>({
-  name: 'ide-async-settings',
+  name: 'ide-yuna-settings',
 });
 
 /** Token 用量事件存储（usageStatsService 统一承载 ide-async-usage；此处仅转发消费） */
 import { recordUsageEvent } from './usageStatsService';
-export { readIdeUsageEvents, recordUsageEvent, clearIdeUsageStore } from './usageStatsService';
+export {
+  readIdeUsageEvents,
+  recordUsageEvent,
+  clearIdeUsageStore,
+} from './usageStatsService';
 export type { IdeUsageEvent } from './usageStatsService';
 
 /** 读取用量统计开关设置（settings.usageStats） */
@@ -368,12 +411,17 @@ export async function generateIdeThreadTitle(
 const SKILL_BODY_MAX_CHARS = 80_000;
 const RULES_TOTAL_MAX_CHARS = 20_000;
 
-/** 扫描工作区磁盘技能（.yuna/skills/<slug>/SKILL.md；frontmatter 剥离） */
-async function loadWorkspaceDiskSkills(root: string): Promise<AgentPrepSkill[]> {
+/** 用户级技能根目录（相对用户主目录；与 creator 提示词的 user 级落盘引导一致） */
+const USER_SKILLS_DIR = '.yuna/skills';
+
+/** 扫描单个技能根的 SKILL.md 内容（目录缺失/读失败静默跳过） */
+async function scanSkillsFromRoot(
+  skillsRoot: string,
+): Promise<AgentPrepSkill[]> {
   const out: AgentPrepSkill[] = [];
   let slugs: string[] = [];
   try {
-    slugs = (await fs.readdir(path.join(root, '.yuna', 'skills'), { withFileTypes: true }))
+    slugs = (await fs.readdir(skillsRoot, { withFileTypes: true }))
       .filter((e) => e.isDirectory())
       .map((e) => e.name);
   } catch {
@@ -382,15 +430,31 @@ async function loadWorkspaceDiskSkills(root: string): Promise<AgentPrepSkill[]> 
   for (const slug of slugs) {
     try {
       const content = await fs.readFile(
-        path.join(root, '.yuna', 'skills', slug, 'SKILL.md'),
+        path.join(skillsRoot, slug, 'SKILL.md'),
         'utf-8',
       );
-      out.push({ slug, content: stripFrontmatter(content).slice(0, SKILL_BODY_MAX_CHARS) });
+      out.push({
+        slug,
+        content: stripFrontmatter(content).slice(0, SKILL_BODY_MAX_CHARS),
+      });
     } catch {
       continue;
     }
   }
   return out;
+}
+
+/** 扫描工作区 + 用户级磁盘技能（项目级同 slug 优先，user 级补位） */
+async function loadWorkspaceDiskSkills(
+  root: string,
+): Promise<AgentPrepSkill[]> {
+  const [projectSkills, userSkills] = await Promise.all([
+    scanSkillsFromRoot(path.join(root, '.yuna', 'skills')),
+    scanSkillsFromRoot(path.join(os.homedir(), USER_SKILLS_DIR)),
+  ]);
+  // info 项目级优先：同 slug 时用户级实现被项目级覆盖
+  const seen = new Set(projectSkills.map((s) => s.slug));
+  return [...projectSkills, ...userSkills.filter((s) => !seen.has(s.slug))];
 }
 
 /** 扫描工作区规则（.yuna/rules/*.md + 根 CLAUDE.md；frontmatter 剥离，合计封顶） */
@@ -401,7 +465,10 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
     if (total >= RULES_TOTAL_MAX_CHARS) {
       return;
     }
-    const body = stripFrontmatter(content).slice(0, RULES_TOTAL_MAX_CHARS - total);
+    const body = stripFrontmatter(content).slice(
+      0,
+      RULES_TOTAL_MAX_CHARS - total,
+    );
     total += body.length;
     out.push({ relPath, content: body });
   };
@@ -413,7 +480,11 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
   }
   let ruleFiles: string[] = [];
   try {
-    ruleFiles = (await fs.readdir(path.join(root, '.yuna', 'rules'), { withFileTypes: true }))
+    ruleFiles = (
+      await fs.readdir(path.join(root, '.yuna', 'rules'), {
+        withFileTypes: true,
+      })
+    )
       .filter((e) => e.isFile() && /\.(md|mdc)$/i.test(e.name))
       .map((e) => e.name);
   } catch {
@@ -421,7 +492,10 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
   }
   for (const name of ruleFiles) {
     try {
-      push(`.yuna/rules/${name}`, await fs.readFile(path.join(root, '.yuna', 'rules', name), 'utf-8'));
+      push(
+        `.yuna/rules/${name}`,
+        await fs.readFile(path.join(root, '.yuna', 'rules', name), 'utf-8'),
+      );
     } catch {
       continue;
     }
@@ -431,9 +505,9 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
 
 /** 从设置存储读取用户/插件自定义命令（AgentCommand 宽松归一） */
 function loadUserCommands(): AgentPrepCommand[] {
-  const snapshot = ideSettingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
-    | { agentCustomization?: { commands?: unknown } }
-    | undefined;
+  const snapshot = ideSettingsStore.get(
+    StoreStorageKey.IdeYunaSettingsStore,
+  ) as { agentCustomization?: { commands?: unknown } } | undefined;
   const raw = snapshot?.agentCustomization?.commands;
   if (!Array.isArray(raw)) {
     return [];
@@ -442,15 +516,25 @@ function loadUserCommands(): AgentPrepCommand[] {
     .map((c): AgentPrepCommand | null => {
       const rec = c as Record<string, unknown>;
       const name = typeof rec.name === 'string' ? rec.name : '';
-      const slash = typeof rec.slash === 'string' ? rec.slash.replace(/^\//, '').trim() : '';
+      const slash =
+        typeof rec.slash === 'string'
+          ? rec.slash.replace(/^\//, '').trim()
+          : '';
       const body = typeof rec.body === 'string' ? rec.body : '';
       if (!slash || !body) {
         return null;
       }
       const invocation: 'prompt' | 'template' =
         rec.invocation === 'prompt' ? 'prompt' : 'template';
-      const description = typeof rec.description === 'string' ? rec.description : undefined;
-      return { name, slash, body, invocation, ...(description ? { description } : {}) };
+      const description =
+        typeof rec.description === 'string' ? rec.description : undefined;
+      return {
+        name,
+        slash,
+        body,
+        invocation,
+        ...(description ? { description } : {}),
+      };
     })
     .filter((c): c is AgentPrepCommand => c !== null);
 }
@@ -535,7 +619,8 @@ function readIdeInteractionSettings(): {
     confirmWrites: agent.confirmWritesBeforeExecute === true,
     mistakeLimitEnabled: agent.mistakeLimitEnabled !== false,
     mistakeThreshold:
-      typeof agent.maxConsecutiveMistakes === 'number' && agent.maxConsecutiveMistakes >= 1
+      typeof agent.maxConsecutiveMistakes === 'number' &&
+      agent.maxConsecutiveMistakes >= 1
         ? agent.maxConsecutiveMistakes
         : 5,
   };
@@ -588,10 +673,16 @@ export async function buildIdeToolSet(
         'Read the full content of a workspace memory note by its filename ' +
         '(as listed in the memory index). Use it to recall previously stored project knowledge.',
       inputSchema: z.object({
-        filename: z.string().min(1).describe('Memory note filename from the memory index'),
+        filename: z
+          .string()
+          .min(1)
+          .describe('Memory note filename from the memory index'),
       }),
       execute: async (input: { filename: string }): Promise<string> => {
-        const content = await readMemoryTopicFile(workspaceRoot, input.filename);
+        const content = await readMemoryTopicFile(
+          workspaceRoot,
+          input.filename,
+        );
         return content ?? `(memory note not found: ${input.filename})`;
       },
     });
@@ -601,14 +692,24 @@ export async function buildIdeToolSet(
         'Read a workspace file with line numbers (paged). Use it to inspect source code, ' +
         'configs, and docs before making changes. Use workspace-relative paths.',
       inputSchema: z.object({
-        relPath: z.string().min(1).describe('Workspace-relative file path, e.g. "src/index.ts"'),
-        offset: z.number().optional().describe('1-based start line (default 1)'),
+        relPath: z
+          .string()
+          .min(1)
+          .describe('Workspace-relative file path, e.g. "src/index.ts"'),
+        offset: z
+          .number()
+          .optional()
+          .describe('1-based start line (default 1)'),
         limit: z
           .number()
           .optional()
           .describe(`Max lines to return (default ${READ_DEFAULT_LIMIT})`),
       }),
-      execute: async (input: { relPath: string; offset?: number; limit?: number }) => {
+      execute: async (input: {
+        relPath: string;
+        offset?: number;
+        limit?: number;
+      }) => {
         const normalized = input.relPath.replace(/\\/g, '/');
         const abs = path.resolve(workspaceRoot, normalized);
         const rootAbs = path.resolve(workspaceRoot);
@@ -644,7 +745,10 @@ export async function buildIdeToolSet(
         'View a workspace image file (png/jpg/jpeg/gif/webp) by loading it into your visual context. ' +
         'Use it to inspect UI screenshots, mockups, and diagrams referenced in the workspace.',
       inputSchema: z.object({
-        relPath: z.string().min(1).describe('Workspace-relative image path, e.g. "docs/flow.png"'),
+        relPath: z
+          .string()
+          .min(1)
+          .describe('Workspace-relative image path, e.g. "docs/flow.png"'),
       }),
       execute: async (input: { relPath: string }) => {
         const normalized = input.relPath.replace(/\\/g, '/');
@@ -662,7 +766,10 @@ export async function buildIdeToolSet(
             return `error: 图片过大（${stat.size} 字节 > ${VIEW_IMAGE_MAX_BYTES}）`;
           }
           const buf = await fs.readFile(abs);
-          return buildImageToolResultContent(normalized, buf.toString('base64'));
+          return buildImageToolResultContent(
+            normalized,
+            buf.toString('base64'),
+          );
         } catch (err) {
           return `error: ${err instanceof Error ? err.message : String(err)}`;
         }
@@ -674,7 +781,10 @@ export async function buildIdeToolSet(
         'Find workspace files by glob pattern (e.g. "src/**/*.ts", "**/*.json"). ' +
         'Returns up to 100 workspace-relative paths.',
       inputSchema: z.object({
-        pattern: z.string().min(1).describe('Glob pattern relative to workspace root'),
+        pattern: z
+          .string()
+          .min(1)
+          .describe('Glob pattern relative to workspace root'),
       }),
       execute: async (input: { pattern: string }): Promise<string> => {
         const files = listWorkspaceRelativeFiles(workspaceRoot);
@@ -689,7 +799,10 @@ export async function buildIdeToolSet(
         'Returns "path:line: text" hits (ripgrep style). Use it to find symbols, usages, and definitions.',
       inputSchema: z.object({
         pattern: z.string().min(1).describe('JavaScript regular expression'),
-        caseInsensitive: z.boolean().optional().describe('Case-insensitive search (default false)'),
+        caseInsensitive: z
+          .boolean()
+          .optional()
+          .describe('Case-insensitive search (default false)'),
         filesWithMatches: z
           .boolean()
           .optional()
@@ -700,7 +813,10 @@ export async function buildIdeToolSet(
         caseInsensitive?: boolean;
         filesWithMatches?: boolean;
       }): Promise<string> => {
-        const re = compileGrepRegExp(input.pattern, input.caseInsensitive === true);
+        const re = compileGrepRegExp(
+          input.pattern,
+          input.caseInsensitive === true,
+        );
         if (!re) {
           return `error: invalid regular expression (${input.pattern})`;
         }
@@ -732,85 +848,6 @@ export async function buildIdeToolSet(
         return formatGrepHits(allHits.slice(0, GREP_MAX_HITS));
       },
     });
-    // info 内置 LLM Wiki 工具组：架构知识库检索（完整搬运 Async llm-wiki 功能，agent 与人共用知识层）
-    set['wiki_list'] = aiTool({
-      description:
-        'List all built-in LLM wiki pages (architecture docs: agent-system, tool-executor, ' +
-        'workspace-intelligence, thread-store, team-orchestrator, etc.). ' +
-        'Use wiki_read on a page to answer "how does this project work" questions.',
-      inputSchema: z.object({}),
-      execute: async (): Promise<string> => {
-        const pages = listWikiPages(workspaceRoot);
-        if (pages.length === 0) {
-          return 'wiki-not-found: 内置 wiki 未安装';
-        }
-        // info 按顶层分段归组输出（root/architecture/modules/meta/operations）
-        const bySection = new Map<string, string[]>();
-        for (const p of pages) {
-          const list = bySection.get(p.section) ?? [];
-          list.push(p.relPath);
-          bySection.set(p.section, list);
-        }
-        return [...bySection.entries()]
-          .map(([section, list]) => `## ${section}\n${list.map((r) => `- ${r}`).join('\n')}`)
-          .join('\n\n');
-      },
-    });
-    set['wiki_read'] = aiTool({
-      description:
-        'Read a built-in wiki page (by relPath from wiki_list). Returns the page with H2 ' +
-        'section headings, or a single section when section is given (use section to keep context small).',
-      inputSchema: z.object({
-        relPath: z
-          .string()
-          .min(1)
-          .describe('Wiki page path, e.g. "architecture/agent-system.md"'),
-        section: z
-          .string()
-          .optional()
-          .describe('H2 section heading to return only that section (e.g. "关键事实")'),
-      }),
-      execute: async (input: { relPath: string; section?: string }): Promise<string> => {
-        const page = readWikiPage(input.relPath, workspaceRoot);
-        if (!page.ok) {
-          return `error: ${page.error} (${input.relPath})`;
-        }
-        const sections = splitWikiSections(page.content);
-        if (!input.section) {
-          return page.content;
-        }
-        const target = sections.find((s) => s.heading === input.section);
-        if (!target) {
-          return `error: section not found (${input.section}); available: ${sections
-            .map((s) => s.heading)
-            .join(', ')}`;
-        }
-        return `## ${target.heading}\n${target.body}`;
-      },
-    });
-    set['wiki_search'] = aiTool({
-      description:
-        'Full-text search across the built-in wiki. Title matches rank first. ' +
-        'Use it to locate pages about a topic (e.g. "审批", "IPC", "thread", "memory").',
-      inputSchema: z.object({
-        query: z.string().min(1).describe('Search keyword'),
-        limit: z.number().optional().describe('Max hits (default 20)'),
-      }),
-      execute: async (input: { query: string; limit?: number }): Promise<string> => {
-        const hits = searchWiki(input.query, workspaceRoot, input.limit ?? 20);
-        if (hits.length === 0) {
-          return 'No matches in wiki.';
-        }
-        return hits
-          .map(
-            (h) =>
-              h.line > 0
-                ? `${h.relPath}:${h.line} [${h.title}] ${h.snippet}`
-                : `${h.relPath} [${h.title}] (标题命中)`,
-          )
-          .join('\n');
-      },
-    });
     // info LSP 诊断工具：agent 写码后自查 TypeScript 编译错误（语法 + 语义）
     set['lsp_diagnostics'] = aiTool({
       description:
@@ -820,11 +857,16 @@ export async function buildIdeToolSet(
         relPath: z
           .string()
           .min(1)
-          .describe('Workspace-relative file path to check, e.g. "src/utils/index.ts"'),
+          .describe(
+            'Workspace-relative file path to check, e.g. "src/utils/index.ts"',
+          ),
       }),
       execute: async (input: { relPath: string }): Promise<string> => {
         try {
-          const diagnostics = await lspService.diagnostics(workspaceRoot, input.relPath);
+          const diagnostics = await lspService.diagnostics(
+            workspaceRoot,
+            input.relPath,
+          );
           if (diagnostics.length === 0) {
             return 'No diagnostics. The file passes TypeScript syntax and semantic checks.';
           }
@@ -847,9 +889,15 @@ export async function buildIdeToolSet(
         'Requires user approval before each execution.',
       inputSchema: z.object({
         command: z.string().min(1).describe('Shell command to execute'),
-        timeoutMs: z.number().optional().describe(`Timeout in ms (default 120000, max 600000)`),
+        timeoutMs: z
+          .number()
+          .optional()
+          .describe(`Timeout in ms (default 120000, max 600000)`),
       }),
-      execute: async (input: { command: string; timeoutMs?: number }): Promise<string> => {
+      execute: async (input: {
+        command: string;
+        timeoutMs?: number;
+      }): Promise<string> => {
         const guard = checkCommandSideEffects(input.command);
         if (guard) {
           return `error: ${guard}`;
@@ -864,7 +912,9 @@ export async function buildIdeToolSet(
                 type: 'tool_approval_request',
                 threadId: interaction.threadId,
                 // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
-                ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                ...(interaction.agentId
+                  ? { agentId: interaction.agentId }
+                  : {}),
                 ...req,
               }),
             toolName: 'run_command',
@@ -893,7 +943,9 @@ export async function buildIdeToolSet(
         return new Promise<string>((resolve) => {
           const child = spawn(
             process.platform === 'win32' ? 'cmd' : 'bash',
-            process.platform === 'win32' ? ['/d', '/s', '/c', input.command] : ['-c', input.command],
+            process.platform === 'win32'
+              ? ['/d', '/s', '/c', input.command]
+              : ['-c', input.command],
             {
               cwd: workspaceRoot,
               env: process.env,
@@ -922,7 +974,9 @@ export async function buildIdeToolSet(
             } catch {
               /* 进程已退出时静默 */
             }
-            finish(`${stdout}\n${stderr}\nerror: 命令执行超时（${timeoutMs}ms）`.trim());
+            finish(
+              `${stdout}\n${stderr}\nerror: 命令执行超时（${timeoutMs}ms）`.trim(),
+            );
           }, timeoutMs);
           child.stdout.on('data', (chunk: Buffer) => {
             stdout += chunk.toString('utf-8');
@@ -967,9 +1021,15 @@ export async function buildIdeToolSet(
           ])
           .describe('Browser command'),
         url: z.string().optional().describe('Target URL for navigate'),
-        selector: z.string().optional().describe('CSS selector for clickElement/inputText/waitForSelector'),
+        selector: z
+          .string()
+          .optional()
+          .describe('CSS selector for clickElement/inputText/waitForSelector'),
         text: z.string().optional().describe('Text to type for inputText'),
-        timeoutMs: z.number().optional().describe('Per-command timeout (default 20000)'),
+        timeoutMs: z
+          .number()
+          .optional()
+          .describe('Per-command timeout (default 20000)'),
       }),
       execute: async (input: {
         action: YunaBrowserControlCommand['type'];
@@ -982,7 +1042,9 @@ export async function buildIdeToolSet(
         if (!interaction) {
           return 'error: browser control requires an interactive session';
         }
-        const hostKey = resolveYunaWindowHostId(interaction.yunaWinId) ?? interaction.yunaWinId;
+        const hostKey =
+          resolveYunaWindowHostId(interaction.yunaWinId) ??
+          interaction.yunaWinId;
         const result = await awaitBrowserCommandResult(
           hostKey,
           {
@@ -1014,10 +1076,17 @@ export async function buildIdeToolSet(
           relPath: z
             .string()
             .min(1)
-            .describe('Workspace-relative file path to write, e.g. "src/utils/index.ts"'),
-          content: z.string().describe('Full file content to write (UTF-8 text)'),
+            .describe(
+              'Workspace-relative file path to write, e.g. "src/utils/index.ts"',
+            ),
+          content: z
+            .string()
+            .describe('Full file content to write (UTF-8 text)'),
         }),
-        execute: async (input: { relPath: string; content: string }): Promise<string> => {
+        execute: async (input: {
+          relPath: string;
+          content: string;
+        }): Promise<string> => {
           const normalized = input.relPath.replace(/\\/g, '/');
           const abs = path.resolve(workspaceRoot, normalized);
           const rootAbs = path.resolve(workspaceRoot);
@@ -1034,7 +1103,9 @@ export async function buildIdeToolSet(
                   type: 'tool_approval_request',
                   threadId: interaction.threadId,
                   // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
-                  ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                  ...(interaction.agentId
+                    ? { agentId: interaction.agentId }
+                    : {}),
                   ...req,
                 }),
               toolName: 'write_file',
@@ -1062,7 +1133,9 @@ export async function buildIdeToolSet(
           // info 写入前快照登记（首写为准；失败不阻塞写入但记录告警）
           const reg = await registerSnapshotBeforeWrite(threadId, normalized);
           if (!reg.ok) {
-            aiLogger.warn(`[ide-agent] 快照登记失败: ${normalized}, ${reg.error}`);
+            aiLogger.warn(
+              `[ide-agent] 快照登记失败: ${normalized}, ${reg.error}`,
+            );
           }
           // info 写入前读旧内容（用量统计 add/del 基线；读失败按空串=新建文件）
           const previousContent = await fs
@@ -1081,7 +1154,7 @@ export async function buildIdeToolSet(
               recordAgentLineDelta(Date.now(), delta.add, delta.del);
             }
           }
-          // info 写入后同步 LSP 内存文档（诊断即时可用）
+          // info 写入后同步 LSP 置存文档（诊断即时可用）
           try {
             await lspService.syncDocument(rootAbs, normalized, input.content);
           } catch {
@@ -1100,13 +1173,20 @@ export async function buildIdeToolSet(
           relPath: z
             .string()
             .min(1)
-            .describe('Workspace-relative file path to edit, e.g. "src/utils/index.ts"'),
-          old_string: z.string().min(1).describe('Exact existing text to replace'),
+            .describe(
+              'Workspace-relative file path to edit, e.g. "src/utils/index.ts"',
+            ),
+          old_string: z
+            .string()
+            .min(1)
+            .describe('Exact existing text to replace'),
           new_string: z.string().describe('Replacement text'),
           replace_all: z
             .boolean()
             .optional()
-            .describe('Replace every occurrence (default false; single unique match otherwise)'),
+            .describe(
+              'Replace every occurrence (default false; single unique match otherwise)',
+            ),
         }),
         execute: async (input: {
           relPath: string;
@@ -1145,7 +1225,9 @@ export async function buildIdeToolSet(
                   type: 'tool_approval_request',
                   threadId: interaction.threadId,
                   // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
-                  ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                  ...(interaction.agentId
+                    ? { agentId: interaction.agentId }
+                    : {}),
                   ...req,
                 }),
               toolName: 'edit_file',
@@ -1173,7 +1255,9 @@ export async function buildIdeToolSet(
           // info 编辑前快照登记（首写为准；失败不阻塞但记录告警）
           const reg = await registerSnapshotBeforeWrite(threadId, normalized);
           if (!reg.ok) {
-            aiLogger.warn(`[ide-agent] 快照登记失败: ${normalized}, ${reg.error}`);
+            aiLogger.warn(
+              `[ide-agent] 快照登记失败: ${normalized}, ${reg.error}`,
+            );
           }
           try {
             await fs.writeFile(abs, nextContent, 'utf-8');
@@ -1187,7 +1271,7 @@ export async function buildIdeToolSet(
               recordAgentLineDelta(Date.now(), delta.add, delta.del);
             }
           }
-          // info 编辑后同步 LSP 内存文档（诊断即时可用）
+          // info 编辑后同步 LSP 置存文档（诊断即时可用）
           try {
             await lspService.syncDocument(rootAbs, normalized, nextContent);
           } catch {
@@ -1208,13 +1292,19 @@ export async function buildIdeToolSet(
             .array(
               z.object({
                 id: z.string().optional().describe('Stable question id'),
-                header: z.string().optional().describe('Short section header shown above the question'),
+                header: z
+                  .string()
+                  .optional()
+                  .describe('Short section header shown above the question'),
                 question: z.string().min(1).describe('The question text'),
                 options: z
                   .array(
                     z.object({
                       label: z.string().min(1).describe('Option label'),
-                      description: z.string().optional().describe('Optional option description'),
+                      description: z
+                        .string()
+                        .optional()
+                        .describe('Optional option description'),
                     }),
                   )
                   .min(2)
@@ -1275,7 +1365,9 @@ export async function buildIdeToolSet(
           freeform: z
             .boolean()
             .optional()
-            .describe('true = only show the custom freeform input (no 3 options)'),
+            .describe(
+              'true = only show the custom freeform input (no 3 options)',
+            ),
         }),
         execute: async (input: {
           question: string;
@@ -1326,25 +1418,45 @@ export async function buildIdeToolSet(
               z.object({
                 id: z.string().optional().describe('Stable todo id'),
                 content: z.string().min(1).describe('Todo item content'),
-                status: z.enum(['pending', 'completed']).optional().describe('Initial status'),
+                status: z
+                  .enum(['pending', 'completed'])
+                  .optional()
+                  .describe('Initial status'),
               }),
             )
             .min(1)
             .describe('Trackable todo items'),
-          scopeContext: z.array(z.string()).optional().describe('Background context bullets'),
-          executionOverview: z.array(z.string()).optional().describe('Execution overview bullets'),
+          scopeContext: z
+            .array(z.string())
+            .optional()
+            .describe('Background context bullets'),
+          executionOverview: z
+            .array(z.string())
+            .optional()
+            .describe('Execution overview bullets'),
           filesToChange: z
             .array(
               z.object({
-                path: z.string().min(1).describe('Workspace-relative file path'),
-                action: z.enum(['Edit', 'New', 'Delete']).describe('Change kind'),
+                path: z
+                  .string()
+                  .min(1)
+                  .describe('Workspace-relative file path'),
+                action: z
+                  .enum(['Edit', 'New', 'Delete'])
+                  .describe('Change kind'),
                 description: z.string().optional().describe('What changes'),
               }),
             )
             .optional()
             .describe('Files this plan will touch'),
-          risksAndEdgeCases: z.array(z.string()).optional().describe('Risks and edge cases'),
-          openQuestions: z.array(z.string()).optional().describe('Open questions for the user'),
+          risksAndEdgeCases: z
+            .array(z.string())
+            .optional()
+            .describe('Risks and edge cases'),
+          openQuestions: z
+            .array(z.string())
+            .optional()
+            .describe('Open questions for the user'),
         }),
         execute: async (input: Record<string, unknown>): Promise<string> => {
           const draft = normalizePlanDraft(input);
@@ -1369,7 +1481,10 @@ export async function buildIdeToolSet(
           todos: z
             .array(
               z.object({
-                content: z.string().min(1).describe('Task description (imperative form)'),
+                content: z
+                  .string()
+                  .min(1)
+                  .describe('Task description (imperative form)'),
                 status: z
                   .enum(['pending', 'in_progress', 'completed'])
                   .describe('Task status'),
@@ -1382,9 +1497,16 @@ export async function buildIdeToolSet(
             .describe('Full todo list (replaces the previous list)'),
         }),
         execute: async (input: {
-          todos: Array<{ content: string; status: string; activeForm?: string }>;
+          todos: Array<{
+            content: string;
+            status: string;
+            activeForm?: string;
+          }>;
         }): Promise<string> => {
-          const { oldTodos, newTodos } = setTodos(interaction.threadId, input.todos);
+          const { oldTodos, newTodos } = setTodos(
+            interaction.threadId,
+            input.todos,
+          );
           if (newTodos.length === 0) {
             return 'ok: todo list cleared';
           }
@@ -1400,8 +1522,14 @@ export async function buildIdeToolSet(
           'immediately. The sub-agent runs with workspace tools (no nested dispatch) and its result ' +
           'can be read later via TaskOutput/TaskGet. Use it for parallelizable independent work.',
         inputSchema: z.object({
-          prompt: z.string().min(1).describe('Self-contained task instruction for the sub-agent'),
-          context: z.string().optional().describe('Extra shared context appended to the prompt'),
+          prompt: z
+            .string()
+            .min(1)
+            .describe('Self-contained task instruction for the sub-agent'),
+          context: z
+            .string()
+            .optional()
+            .describe('Extra shared context appended to the prompt'),
         }),
         execute: async (
           input: { prompt: string; context?: string },
@@ -1413,7 +1541,9 @@ export async function buildIdeToolSet(
           const controller = new AbortController();
           const task: SubAgentTask = subAgentRegistry.create(
             threadId,
-            input.context ? `${input.prompt}\n\n【共享上下文】\n${input.context}` : input.prompt,
+            input.context
+              ? `${input.prompt}\n\n【共享上下文】\n${input.context}`
+              : input.prompt,
             { controller },
           );
           // info 嵌套事件父 id：优先真实 toolCallId（渲染层按其分流嵌套事件），异常缺失时按任务 id 合成兜底
@@ -1423,9 +1553,17 @@ export async function buildIdeToolSet(
             try {
               const resolution = resolveIdeModelRuntimeConfig();
               if (!resolution.ok) {
-                subAgentRegistry.finish(task.id, 'failed', `模型解析失败: ${resolution.error}`);
+                subAgentRegistry.finish(
+                  task.id,
+                  'failed',
+                  `模型解析失败: ${resolution.error}`,
+                );
                 // info 通知宿主窗口：后台子任务失败（渲染层 toast + 线程刷新）
-                onBackgroundTaskDone?.({ agentId: task.id, success: false, result: `模型解析失败: ${resolution.error}` });
+                onBackgroundTaskDone?.({
+                  agentId: task.id,
+                  success: false,
+                  result: `模型解析失败: ${resolution.error}`,
+                });
                 return;
               }
               // info 嵌套传 interaction：子 agent 写类工具受审批门约束（后台阻塞语义：挂起仅阻塞后台 Promise）
@@ -1531,7 +1669,8 @@ export async function buildIdeToolSet(
         },
       });
       set['TaskList'] = aiTool({
-        description: 'List sub-agent tasks dispatched in this thread with their statuses.',
+        description:
+          'List sub-agent tasks dispatched in this thread with their statuses.',
         inputSchema: z.object({}),
         execute: async (): Promise<string> => {
           const tasks = subAgentRegistry.list(threadId);
@@ -1544,7 +1683,8 @@ export async function buildIdeToolSet(
         },
       });
       set['TaskGet'] = aiTool({
-        description: 'Read sub-agent task metadata (status/prompt/result) by taskId.',
+        description:
+          'Read sub-agent task metadata (status/prompt/result) by taskId.',
         inputSchema: z.object({ taskId: z.string().min(1) }),
         execute: async (input: { taskId: string }): Promise<string> => {
           const task = subAgentRegistry.get(input.taskId);
@@ -1577,16 +1717,32 @@ export async function buildIdeToolSet(
           if (!task) {
             return `error: task not found (${input.taskId})`;
           }
-          const runtime = task.runtime as { controller?: AbortController } | undefined;
+          const runtime = task.runtime as
+            { controller?: AbortController } | undefined;
           runtime?.controller?.abort();
-          const stopped = subAgentRegistry.finish(task.id, 'stopped', '已被主 agent 停止');
+          const stopped = subAgentRegistry.finish(
+            task.id,
+            'stopped',
+            '已被主 agent 停止',
+          );
           // info 仅本次真正转 stopped 才通知宿主窗口；已非运行态的重复停止不再误报"已停止"
           if (stopped) {
             // info 停止的子任务清空实时输出段（与 completed/failed 终态对齐）
-            subAgentLiveTextSink?.(interaction?.yunaWinId ?? '', threadId, task.id, '');
-            onBackgroundTaskDone?.({ agentId: task.id, success: false, result: '已被主 agent 停止' });
+            subAgentLiveTextSink?.(
+              interaction?.yunaWinId ?? '',
+              threadId,
+              task.id,
+              '',
+            );
+            onBackgroundTaskDone?.({
+              agentId: task.id,
+              success: false,
+              result: '已被主 agent 停止',
+            });
           }
-          return stopped ? `ok: ${input.taskId} 已停止` : `error: ${input.taskId} 已非运行态`;
+          return stopped
+            ? `ok: ${input.taskId} 已停止`
+            : `error: ${input.taskId} 已非运行态`;
         },
       });
     }
@@ -1603,15 +1759,21 @@ export async function buildIdeToolSet(
           'List resources exposed by connected MCP servers (uri/name/mimeType). ' +
           'Omit server to list all; use read_mcp_resource to fetch the content.',
         inputSchema: z.object({
-          server: z.string().optional().describe('MCP server id (omit for all)'),
+          server: z
+            .string()
+            .optional()
+            .describe('MCP server id (omit for all)'),
         }),
         execute: async (input: { server?: string }): Promise<string> => {
           const targets = input.server ? [input.server] : connectedServerIds;
           const lines: string[] = [];
           for (const serverId of targets) {
-            const resources = await McpClientRuntime.listDiscoveredResources(serverId);
+            const resources =
+              await McpClientRuntime.listDiscoveredResources(serverId);
             for (const r of resources) {
-              lines.push(`${serverId} | ${r.uri} | ${r.name}${r.mimeType ? ` | ${r.mimeType}` : ''}`);
+              lines.push(
+                `${serverId} | ${r.uri} | ${r.name}${r.mimeType ? ` | ${r.mimeType}` : ''}`,
+              );
             }
           }
           return lines.length > 0 ? lines.join('\n') : '[]';
@@ -1624,9 +1786,15 @@ export async function buildIdeToolSet(
           server: z.string().min(1).describe('MCP server id'),
           uri: z.string().min(1).describe('Resource URI'),
         }),
-        execute: async (input: { server: string; uri: string }): Promise<string> => {
+        execute: async (input: {
+          server: string;
+          uri: string;
+        }): Promise<string> => {
           try {
-            const content = await McpClientRuntime.readResource(input.server, input.uri);
+            const content = await McpClientRuntime.readResource(
+              input.server,
+              input.uri,
+            );
             if (typeof content.text === 'string') {
               return content.text;
             }
@@ -1665,7 +1833,9 @@ export async function buildIdeToolSet(
       // info 参数概要：inputSchema.properties 的键名列表（发现清单里给模型示意，不展开完整 schema）
       const props = mcpTool.inputSchema?.properties;
       const paramsSummary =
-        props && typeof props === 'object' ? Object.keys(props).join(', ') : '（无参数）';
+        props && typeof props === 'object'
+          ? Object.keys(props).join(', ')
+          : '（无参数）';
       const fullName = buildToolName(server.name, mcpTool.name);
       registeredMcpMeta.push({
         name: fullName,
@@ -1703,22 +1873,36 @@ export async function buildIdeToolSet(
           '按关键词搜索可用的 MCP 工具（名称/描述匹配），返回工具清单及其参数概要。' +
           '在需要 MCP 能力而工具未列出时使用；发现的工具下一轮对话可直接调用。',
         inputSchema: z.object({
-          query: z.string().min(1).describe('搜索关键词，如"数据库"、"飞书"、"浏览器"'),
+          query: z
+            .string()
+            .min(1)
+            .describe('搜索关键词，如"数据库"、"飞书"、"浏览器"'),
         }),
         execute: async (input: { query: string }): Promise<string> => {
           // info 模糊匹配已注册授权工具（名称/描述含关键词，大小写不敏感，前 8 条）
           const q = input.query.trim().toLowerCase();
           const hits = registeredMcpMeta
-            .filter((m) => m.name.toLowerCase().includes(q) || m.description.toLowerCase().includes(q))
+            .filter(
+              (m) =>
+                m.name.toLowerCase().includes(q) ||
+                m.description.toLowerCase().includes(q),
+            )
             .slice(0, 8);
           // info 登记发现（跨轮直接可用）：去重后回调持久化并更新本轮名单
-          const newNames = hits.map((h) => h.name).filter((n) => !discovered.includes(n));
+          const newNames = hits
+            .map((h) => h.name)
+            .filter((n) => !discovered.includes(n));
           if (newNames.length > 0) {
             onDiscoverTools?.(newNames);
             discovered.push(...newNames);
           }
           return hits.length > 0
-            ? hits.map((h) => `- ${h.name}: ${h.description}（参数：${h.paramsSummary}）`).join('\n')
+            ? hits
+                .map(
+                  (h) =>
+                    `- ${h.name}: ${h.description}（参数：${h.paramsSummary}）`,
+                )
+                .join('\n')
             : `未找到匹配 "${input.query}" 的 MCP 工具`;
         },
       });
@@ -1811,7 +1995,7 @@ async function buildIdeSystemPrompt(
   if (mode === 'plan') {
     sections.push(
       '【Plan 模式工作流】\n' +
-        '当前处于计划模式：你只能使用只读工具（read_file/glob/grep/wiki_search/wiki_read/' +
+        '当前处于计划模式：你只能使用只读工具（read_file/glob/grep/' +
         'list_mcp_resources/read_mcp_resource/web__search/web__fetch/lsp_diagnostics/memory_read）。\n' +
         '严禁创建或修改任何文件（write_file/edit_file 不可用）。\n' +
         '工作流程：\n' +
@@ -1863,17 +2047,14 @@ async function buildIdeSystemPrompt(
   // info 插件贡献注入：启用插件的 skills 索引 + commands 清单（无启用插件时不注入）
   try {
     const runtime = await buildPluginRuntimeState();
-    const skillLines = runtime.skills
-      .map(
-        (s) =>
-          `- ${String(s.slug)}（来自插件 ${String(s.pluginSourceName)}）：` +
-          `${String(s.pluginSourceRelPath)}`,
-      );
-    const commandLines = runtime.commands
-      .map(
-        (c) =>
-          `- ${String(c.slash)}：${String(c.description || c.name)}`,
-      );
+    const skillLines = runtime.skills.map(
+      (s) =>
+        `- ${String(s.slug)}（来自插件 ${String(s.pluginSourceName)}）：` +
+        `${String(s.pluginSourceRelPath)}`,
+    );
+    const commandLines = runtime.commands.map(
+      (c) => `- ${String(c.slash)}：${String(c.description || c.name)}`,
+    );
     if (skillLines.length > 0) {
       sections.push(
         '【已启用插件的技能索引】\n' +
@@ -1898,7 +2079,7 @@ async function buildIdeSystemPrompt(
 
 /** 附件存储目录（userData/async-attachments，供 composer 附件落盘与 agent 读图共用） */
 export const getAttachmentDir = (): string =>
-  path.join(app.getPath('userData'), 'async-attachments');
+  path.join(app.getPath('userData'), 'yuna-attachments');
 
 /** 附件虚拟路径前缀（渲染层 relPath 约定，与 plan 虚拟路径同款模式） */
 export const ATTACHMENT_RELPATH_PREFIX = '.yuna/attachments/';
@@ -1938,8 +2119,14 @@ async function readAttachmentDataUrl(relPath: string): Promise<string | null> {
 }
 
 /** 历史条目转 ModelMessage：user 消息含图片引用时构建多模态 content，其余纯文本 */
-async function buildModelMessage(item: IdeChatHistoryItem): Promise<ModelMessage> {
-  if (item.role !== 'user' || !Array.isArray(item.parts) || item.parts.length === 0) {
+async function buildModelMessage(
+  item: IdeChatHistoryItem,
+): Promise<ModelMessage> {
+  if (
+    item.role !== 'user' ||
+    !Array.isArray(item.parts) ||
+    item.parts.length === 0
+  ) {
     return { role: item.role, content: item.content };
   }
   const imageRefs: string[] = [];
@@ -2003,15 +2190,25 @@ export function resolveIdeModelRuntimeConfig(
   }
   const provider = providers.find((p) => p.id === entry.providerId);
   if (!provider) {
-    return { ok: false, error: `模型「${entry.displayName || entry.id}」缺少 Provider 配置` };
+    return {
+      ok: false,
+      error: `模型「${entry.displayName || entry.id}」缺少 Provider 配置`,
+    };
   }
-  const apiKey = typeof provider.apiKey === 'string' ? provider.apiKey.trim() : '';
+  const apiKey =
+    typeof provider.apiKey === 'string' ? provider.apiKey.trim() : '';
   if (!apiKey) {
-    return { ok: false, error: `Provider「${provider.displayName || provider.id}」未配置 API Key` };
+    return {
+      ok: false,
+      error: `Provider「${provider.displayName || provider.id}」未配置 API Key`,
+    };
   }
   const requestName = (entry.requestName ?? '').trim();
   if (!requestName) {
-    return { ok: false, error: `模型「${entry.displayName || entry.id}」未配置请求名称` };
+    return {
+      ok: false,
+      error: `模型「${entry.displayName || entry.id}」未配置请求名称`,
+    };
   }
 
   // info 渲染层范式 → aiRuntime API 协议映射
@@ -2043,7 +2240,8 @@ export function resolveIdeModelRuntimeConfig(
         : undefined,
     // info 上下文窗口透传（三级压缩预算折算数据源；未配置时由消费侧缺省）
     contextWindowTokens:
-      typeof entry.contextWindowTokens === 'number' && entry.contextWindowTokens > 0
+      typeof entry.contextWindowTokens === 'number' &&
+      entry.contextWindowTokens > 0
         ? entry.contextWindowTokens
         : undefined,
     // info 档位收窄（非法/未配置回退 medium，与渲染层 UI 展示语义一致）
@@ -2087,9 +2285,15 @@ export interface IdeChatTurnOptions {
   /** 非完成终态（aborted/failed）部分落盘回调：已有结构化内容非空时由实现侧调用 */
   onPersistPartial?: (structuredContent: string, flattenedText: string) => void;
   /** 本轮终态回调（completed=正常完成 failed=错误 aborted=中止；会话快照收尾用） */
-  onSettled?: (outcome: 'completed' | 'failed' | 'aborted', finalText: string) => void;
+  onSettled?: (
+    outcome: 'completed' | 'failed' | 'aborted',
+    finalText: string,
+  ) => void;
   /** 压缩状态基线回调（summary 级别触发时携带生效摘要文本，供调用方持久化跨轮复用缓存） */
-  onCompactState?: (state: { summarizedUpTo: number; lastSummary?: string }) => void;
+  onCompactState?: (state: {
+    summarizedUpTo: number;
+    lastSummary?: string;
+  }) => void;
   /** 跨轮已发现的 MCP 工具全名名单（由存储层从快照读取传入，延迟装配保留集与 tool_search 去重源） */
   discoveredTools?: string[];
   /** ToolSearch 发现回调（发现新 MCP 工具时发射，供调用方持久化跨轮名单） */
@@ -2105,7 +2309,9 @@ interface IdeMemoryExtractionSetting {
 function readMemoryExtractionEnabled(): boolean {
   const snapshot = ideSettingsStore.get(
     StoreStorageKey.IdeYunaSettingsStore,
-  ) as { agentCustomization?: { memoryExtraction?: IdeMemoryExtractionSetting } } | undefined;
+  ) as
+    | { agentCustomization?: { memoryExtraction?: IdeMemoryExtractionSetting } }
+    | undefined;
   const enabled = snapshot?.agentCustomization?.memoryExtraction?.enabled;
   return enabled !== false;
 }
@@ -2122,9 +2328,11 @@ export interface IdeMemoryExtractionThresholds {
 export function readIdeMemoryExtractionThresholds(): IdeMemoryExtractionThresholds {
   const snapshot = ideSettingsStore.get(
     StoreStorageKey.IdeYunaSettingsStore,
-  ) as {
-    agentCustomization?: { memoryExtraction?: Record<string, unknown> };
-  } | undefined;
+  ) as
+    | {
+        agentCustomization?: { memoryExtraction?: Record<string, unknown> };
+      }
+    | undefined;
   const memory = snapshot?.agentCustomization?.memoryExtraction ?? {};
   const toCount = (value: unknown, fallback: number): number =>
     typeof value === 'number' && value >= 0 ? value : fallback;
@@ -2147,8 +2355,7 @@ async function extractMemoriesAfterTurn(
 ): Promise<void> {
   try {
     const maxOutputTokens = 2048;
-    const prompt =
-      `【用户消息】\n${userText.slice(0, 6000)}\n\n【助手回复】\n${assistantText.slice(0, 8000)}`;
+    const prompt = `【用户消息】\n${userText.slice(0, 6000)}\n\n【助手回复】\n${assistantText.slice(0, 8000)}`;
     const result = await generateText({
       model: createLanguageModel(config),
       system:
@@ -2170,7 +2377,14 @@ async function extractMemoriesAfterTurn(
     }
     const notes = parsed
       .filter(
-        (item): item is { title: string; description: string; type?: string; content: string } =>
+        (
+          item,
+        ): item is {
+          title: string;
+          description: string;
+          type?: string;
+          content: string;
+        } =>
           Boolean(item) &&
           typeof (item as { title?: unknown }).title === 'string' &&
           typeof (item as { content?: unknown }).content === 'string' &&
@@ -2178,7 +2392,9 @@ async function extractMemoriesAfterTurn(
       )
       .map((item) => ({
         title: item.title.trim().slice(0, 60),
-        description: String(item.description ?? '').trim().slice(0, 120),
+        description: String(item.description ?? '')
+          .trim()
+          .slice(0, 120),
         type: typeof item.type === 'string' ? item.type.trim() : undefined,
         content: item.content.trim().slice(0, 4000),
       }))
@@ -2188,9 +2404,7 @@ async function extractMemoriesAfterTurn(
       return;
     }
     const written = await appendMemoryNotes(root, notes);
-    aiLogger.info(
-      `[ide-agent] 记忆抽取完成: files=${written.join(', ')}`,
-    );
+    aiLogger.info(`[ide-agent] 记忆抽取完成: files=${written.join(', ')}`);
   } catch (err) {
     // info 抽取失败静默（记忆非关键路径）
     aiLogger.warn(
@@ -2235,9 +2449,6 @@ const READ_ONLY_IDE_TOOLS = new Set<string>([
   'web__fetch',
   'memory_read',
   'lsp_diagnostics',
-  'wiki_list',
-  'wiki_read',
-  'wiki_search',
   'view_image',
 ]);
 
@@ -2270,9 +2481,19 @@ export function abortIdeChat(threadId: string): void {
  * 运行一轮 IDE 内置 agent 对话（含工具循环）
  * 事件实时推送渲染层，结束后回调 onFinish 落库
  */
-export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void> {
-  const { yunaWinId, threadId, modelId, streamNonce, history, onFinish, onPersistPartial, onSettled } =
-    options;
+export async function runIdeChatTurn(
+  options: IdeChatTurnOptions,
+): Promise<void> {
+  const {
+    yunaWinId,
+    threadId,
+    modelId,
+    streamNonce,
+    history,
+    onFinish,
+    onPersistPartial,
+    onSettled,
+  } = options;
   const workspaceRoot = options.workspaceRoot;
 
   // info OAuth 凭证临期时先刷新（失败不阻断轮次，沿用旧 token）
@@ -2305,21 +2526,23 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
   const controller = new AbortController();
   runningTurns.set(threadId, { controller, startedAt: Date.now() });
 
-  // info 流式文本累加器（适配器内部维护，done 事件 text 字段沿用）
+  // info 流式文本累加器（适配器置部维护，done 事件 text 字段沿用）
   const textAcc: TextAccumulator = { text: '' };
   // info 结构化轮次构建器（持久化数据源：text/tool parts）
   const turnBuilder = createStructuredTurnBuilder();
   const hasNonce = streamNonce !== undefined;
   // info 流超时 watchdog（作用域提升：异常路径也需 stop 清理计时器）
-  const timeoutManager = createStreamTimeoutManager(resolveStreamTimeoutConfig(), () =>
-    controller.abort(),
+  const timeoutManager = createStreamTimeoutManager(
+    resolveStreamTimeoutConfig(),
+    () => controller.abort(),
   );
 
   try {
     // info 三级压缩：估算超限 → 预算裁剪 → 仍超限且允许摘要时 LLM 生成摘要替换 → 兜底丢最旧
     // info 只作用于发往模型副本，落库原文不变（纯函数不修改输入数组）
     const contextWindowTokens =
-      typeof resolution.contextWindowTokens === 'number' && resolution.contextWindowTokens > 0
+      typeof resolution.contextWindowTokens === 'number' &&
+      resolution.contextWindowTokens > 0
         ? resolution.contextWindowTokens
         : DEFAULT_CONTEXT_WINDOW_TOKENS;
     const compacted = await compactHistoryForModelSend(
@@ -2337,11 +2560,15 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
     if (compacted.summarizedUpTo !== undefined && options.onCompactState) {
       options.onCompactState({
         summarizedUpTo: compacted.summarizedUpTo,
-        ...(compacted.lastSummary ? { lastSummary: compacted.lastSummary } : {}),
+        ...(compacted.lastSummary
+          ? { lastSummary: compacted.lastSummary }
+          : {}),
       });
     }
     // info 轮次预处理：技能 ./slug 触发 / 斜杠命令模板展开 / 规则全文（基于末条用户文本）
-    const lastUserText = [...compactedHistory].reverse().find((h) => h.role === 'user')?.content ?? '';
+    const lastUserText =
+      [...compactedHistory].reverse().find((h) => h.role === 'user')?.content ??
+      '';
     const prep = workspaceRoot
       ? await buildTurnSystemAppend(workspaceRoot, lastUserText)
       : { systemAppend: null, preparedUserText: lastUserText };
@@ -2359,7 +2586,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
               : h,
           )
         : expandedHistory;
-    // info 历史转 ModelMessage：user 多模态走既有构建，assistant 结构化走回放内核（原生 tool 序列 + 配对修复）
+    // info 历史转 ModelMessage：user 多模态走既有构建，assistant 结构化走回放置核（原生 tool 序列 + 配对修复）
     const messages: ModelMessage[] = [];
     for (const item of modelHistory) {
       if (item.role === 'assistant') {
@@ -2379,7 +2606,8 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
       ? `${baseSystem}\n\n${prep.systemAppend}`
       : baseSystem;
     // info Anthropic 协议挂 prompt cache：system 块断点 + 尾部消息断点（共 2 个，≤4 由 provider 校验兜底）
-    const isAnthropicProtocol = resolution.config.apiProtocol === 'anthropic-messages';
+    const isAnthropicProtocol =
+      resolution.config.apiProtocol === 'anthropic-messages';
     const cacheSystem = isAnthropicProtocol
       ? [
           {
@@ -2396,10 +2624,15 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
       : messages;
     // info 交互上下文：审批门/用户输入门/错误上限门挂载所需（设置读取失败时按默认关闭）
     // info appendStreamText 双写 textAcc 与结构化构建器（plan_submit_draft 注入文本进持久化数据源）
-    const interaction = buildIdeInteractionContext(yunaWinId, threadId, controller.signal, (t) => {
-      textAcc.text += t;
-      turnBuilder.appendText(t);
-    });
+    const interaction = buildIdeInteractionContext(
+      yunaWinId,
+      threadId,
+      controller.signal,
+      (t) => {
+        textAcc.text += t;
+        turnBuilder.appendText(t);
+      },
+    );
     // info 后台子任务结束事件发射器：仅主循环传入（嵌套调用不传，避免事件风暴）
     // info ToolSearch 跨轮名单与发现回调：runIdeChatTurn 侧透传（存储层快照读写，子 agent 嵌套调用不传）
     const tools = await buildIdeToolSet(
@@ -2452,7 +2685,9 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
       tools,
       stopWhen: stepCountIs(IDE_AGENT_MAX_STEPS),
       abortSignal: controller.signal,
-      ...(thinkingProviderOptions ? { providerOptions: thinkingProviderOptions } : {}),
+      ...(thinkingProviderOptions
+        ? { providerOptions: thinkingProviderOptions }
+        : {}),
       ...(resolution.maxOutputTokens
         ? { maxOutputTokens: resolution.maxOutputTokens }
         : {}),
@@ -2461,14 +2696,15 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
     let turnMessages = cacheMessages;
 
     // info 首轮流（续写轮判定 finishReason=length 后重建替换）
-    let streamResult: StreamTextResult<ToolSet, never> = await withLlmTransportRetry(
-      async () =>
-        streamText({
-          ...streamBaseParams,
-          messages: turnMessages,
-        }),
-      { signal: controller.signal },
-    );
+    let streamResult: StreamTextResult<ToolSet, never> =
+      await withLlmTransportRetry(
+        async () =>
+          streamText({
+            ...streamBaseParams,
+            messages: turnMessages,
+          }),
+        { signal: controller.signal },
+      );
     // info 各轮流结果收集（续写时末轮 collectStreamResult 只含末轮，正文/工具记录需跨轮合并）
     const allStreamResults: StreamTextResult<ToolSet, never>[] = [streamResult];
 
@@ -2559,7 +2795,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
             ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
-          // info 参数流结束：清除活跃增量 id（防 tool-input-end 缺失时增量续灌已完结调用）
+          // info 参数流结束：清除活跃增量 id（防 tool-input-end 缺失时增量续灌已整结调用）
           activeStreamingToolCallId = '';
           // info 工具开始执行：进度事件（渲染层活动行状态机）
           pushIdeChatEvent(yunaWinId, {
@@ -2575,7 +2811,9 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
           // info 结果回填构建器（非字符串结果序列化存储）
           turnBuilder.fillResult(
             evt.toolCallId ?? '',
-            typeof evt.result === 'string' ? evt.result : JSON.stringify(evt.result) ?? '',
+            typeof evt.result === 'string'
+              ? evt.result
+              : (JSON.stringify(evt.result) ?? ''),
             true,
           );
           consecutiveToolFailures = 0;
@@ -2586,7 +2824,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
             result:
               typeof evt.result === 'string'
                 ? evt.result
-                : JSON.stringify(evt.result) ?? '',
+                : (JSON.stringify(evt.result) ?? ''),
             success: true,
             ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
             ...(hasNonce ? { streamNonce } : {}),
@@ -2594,7 +2832,11 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
           break;
         case 'tool-error': {
           // info 失败结果同样回填（中断判定依赖 success=false 且 result 非空）
-          turnBuilder.fillResult(evt.toolCallId ?? '', String(evt.error), false);
+          turnBuilder.fillResult(
+            evt.toolCallId ?? '',
+            String(evt.error),
+            false,
+          );
           consecutiveToolFailures += 1;
           pushIdeChatEvent(yunaWinId, {
             type: 'tool_result',
@@ -2626,7 +2868,9 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
               throw new Error(decision.message ?? '用户已选择停止生成。');
             }
             if (decision.action === 'hint' && decision.userText.trim()) {
-              turnBuilder.appendText(`\n[用户补充说明] ${decision.userText.trim()}\n`);
+              turnBuilder.appendText(
+                `\n[用户补充说明] ${decision.userText.trim()}\n`,
+              );
             }
             consecutiveToolFailures = 0;
           }
@@ -2645,7 +2889,10 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
           });
           // info 失败轮：部分内容落库（结构化非空时）+ 快照收尾
           if (!turnBuilder.isEmpty()) {
-            onPersistPartial?.(turnBuilder.serialize(), turnBuilder.flattenText());
+            onPersistPartial?.(
+              turnBuilder.serialize(),
+              turnBuilder.flattenText(),
+            );
           }
           onSettled?.('failed', turnBuilder.flattenText());
           return;
@@ -2721,7 +2968,10 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
           });
           // info 失败轮：部分内容落库（结构化非空时）+ 快照收尾
           if (!turnBuilder.isEmpty()) {
-            onPersistPartial?.(turnBuilder.serialize(), turnBuilder.flattenText());
+            onPersistPartial?.(
+              turnBuilder.serialize(),
+              turnBuilder.flattenText(),
+            );
           }
           onSettled?.('failed', turnBuilder.flattenText());
           return;
@@ -2752,7 +3002,9 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
     try {
       for (const roundResult of allStreamResults) {
         for (const step of (await roundResult.steps) ?? []) {
-          const u = extractStepUsage(step as Parameters<typeof extractStepUsage>[0]);
+          const u = extractStepUsage(
+            step as Parameters<typeof extractStepUsage>[0],
+          );
           if (!u) continue;
           inputTokens += u.inputTokens;
           outputTokens += u.outputTokens;
@@ -2779,7 +3031,9 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
     }
 
     // info 本轮有文件写入时生成待审阅补丁（渲染层审阅卡数据源）
-    let pendingAgentPatches: Awaited<ReturnType<typeof buildPendingPatchesForThread>> = [];
+    let pendingAgentPatches: Awaited<
+      ReturnType<typeof buildPendingPatchesForThread>
+    > = [];
     if (workspaceRoot) {
       try {
         pendingAgentPatches = await buildPendingPatchesForThread(threadId);
@@ -2802,7 +3056,11 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
     onSettled?.('completed', turnBuilder.flattenText());
 
     // info 会话记忆抽取（fire-and-forget；不阻塞事件收尾与窗口关闭；节奏由存储层判定）
-    if (workspaceRoot && options.extractMemory === true && readMemoryExtractionEnabled()) {
+    if (
+      workspaceRoot &&
+      options.extractMemory === true &&
+      readMemoryExtractionEnabled()
+    ) {
       const lastUser =
         [...history].reverse().find((h) => h.role === 'user')?.content ?? '';
       void extractMemoriesAfterTurn(
@@ -2811,7 +3069,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
         lastUser,
         summary.text,
       ).finally(() => {
-        /* 抽取异常已在内部兜底 */
+        /* 抽取异常已在置部兜底 */
       });
     }
 
@@ -2826,7 +3084,7 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
         conversationText,
         toolCallsSinceBaseline: summary.toolCalls.length,
       }).finally(() => {
-        /* 抽取异常已在内部兜底 */
+        /* 抽取异常已在置部兜底 */
       });
     }
   } catch (err) {
@@ -2841,7 +3099,9 @@ export async function runIdeChatTurn(options: IdeChatTurnOptions): Promise<void>
       return;
     }
     const message = err instanceof Error ? err.message : String(err);
-    aiLogger.error(`[ide-agent] 对话轮失败: threadId=${threadId}, error=${message}`);
+    aiLogger.error(
+      `[ide-agent] 对话轮失败: threadId=${threadId}, error=${message}`,
+    );
     pushIdeChatEvent(yunaWinId, {
       type: 'error',
       threadId,

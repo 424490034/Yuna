@@ -1,7 +1,7 @@
 /**
  * memdir — IDE 会话记忆目录存储（memdir 约定）。
  *
- * 目录约定：`<工作区根>/.async/memory/`，入口索引为 MEMORY.md，
+ * 目录约定：`<工作区根>/.yuna/memory/`，入口索引为 MEMORY.md，
  * 主题文件为带 frontmatter 的 markdown（name/title/description/type）。
  * 供 workspaceRpc（统计/重建）与 ideChatService（抽取/读取工具）共用。
  */
@@ -10,7 +10,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 
 /** 会话记忆固定目录（相对工作区根） */
-export const MEMORY_DIR = '.async/memory';
+export const MEMORY_DIR = '.yuna/memory';
 
 /** 记忆入口索引文件名 */
 export const MEMORY_ENTRYPOINT_NAME = 'MEMORY.md';

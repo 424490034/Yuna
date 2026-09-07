@@ -1,6 +1,6 @@
 /**
  * chatContextCore — IDE 内置 agent 上下文治理纯核心（洋葱圈 Core 层）
- * 参考 Async toolResultBudget/conversationCompress：
+ * 参考 Yuna toolResultBudget/conversationCompress：
  * 1. 单轮工具结果字符预算（超限的历史结果替换为占位摘要）
  * 2. 历史消息 token 估算与压缩（从最旧开始替换为系统摘要标记）
  * 3. MCP 工具延迟装配（超阈值剥离 MCP 工具 + tool_search 发现工具骨架）

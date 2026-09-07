@@ -10,7 +10,7 @@
  */
 
 /** 插件清单（宽松解析，缺字段兜底） */
-export interface AsyncPluginManifest {
+export interface YunaPluginManifest {
   /** 插件 id（缺省取目录名） */
   id?: string;
   /** 插件名（必填，缺失视为非法清单） */
@@ -62,9 +62,9 @@ function toSlash(name: string): string {
  * @param raw JSON 文本
  */
 export function parsePluginManifest(dirName: string, raw: string): ParsedPluginManifest {
-  let manifest: AsyncPluginManifest;
+  let manifest: YunaPluginManifest;
   try {
-    manifest = JSON.parse(raw) as AsyncPluginManifest;
+    manifest = JSON.parse(raw) as YunaPluginManifest;
   } catch (err) {
     return {
       ok: false,

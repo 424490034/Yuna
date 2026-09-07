@@ -29,6 +29,8 @@ export interface TeamCoreTask {
   acceptanceCriteria?: string[];
   /** 执行结果（完成/失败时回填） */
   result?: string;
+  /** 任务类型（discuss=纯讨论强制只读工具；deliver=交付类；缺省 deliver） */
+  kind?: 'discuss' | 'deliver';
 }
 
 /** 团队阶段（渲染层 TeamSessionPhase 同构） */
@@ -151,6 +153,8 @@ export interface RevisionCandidateTask {
   dependencies?: string[];
   /** 验收标准 */
   acceptanceCriteria?: string[];
+  /** 任务类型（discuss 保留只读语义） */
+  kind?: 'discuss' | 'deliver';
 }
 
 /** 修订 diff 结果 */

@@ -26,7 +26,7 @@ const CA_KEY_FILE = 'ide-capture-ca-key.pem';
 // CA 证书文件名
 const CA_CERT_FILE = 'ide-capture-ca.pem';
 // CA 证书下载路径
-const CA_DOWNLOAD_PATH = '/__ide_capture/ca.pem';
+const CA_DOWNLOAD_PATH = '/__yuna_capture/ca.pem';
 // 单个请求/响应体捕获上限
 const MAX_CAPTURE_BODY_BYTES = 2 * 1024 * 1024;
 // 叶子证书安全上下文缓存上限

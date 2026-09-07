@@ -1,0 +1,185 @@
+/**
+ * llmTransportCore — LLM 传输可靠性纯核心（洋葱圈 Core 层）
+ * 参考 Yuna llmTransportRetry/streamTimeouts：
+ * 1. 传输层可重试错误判定 + 指数退避重试（仅建连阶段；流开始后不重试）
+ * 2. 流式空闲 watchdog + 单轮硬超时管理器
+ */
+
+/** 与 OpenAI/Anthropic SDK 默认「最多 3 次尝试」同量级；环境变量可覆盖（≤8） */
+export function parseTransportMaxAttempts(): number {
+  const n = parseInt(process.env.YUNA_LLM_TRANSPORT_MAX_ATTEMPTS || '', 10);
+  if (Number.isFinite(n) && n >= 1) {
+    return Math.min(8, n);
+  }
+  return 3;
+}
+
+/**
+ * 判定是否传输层可重试错误（连接/超时/5xx/429）
+ * 用户主动中止（AbortError）不可重试
+ */
+export function isRetryableTransportError(e: unknown): boolean {
+  if (e instanceof Error && e.name === 'AbortError') {
+    return false;
+  }
+  const msg = e instanceof Error ? e.message : String(e);
+  return (
+    /ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|fetch failed|NetworkError|socket|premature close/i.test(
+      msg,
+    ) ||
+    (e instanceof Error &&
+      'status' in e &&
+      typeof (e as { status?: unknown }).status === 'number' &&
+      [408, 409, 429].includes((e as { status: number }).status)) ||
+    (e instanceof Error &&
+      'status' in e &&
+      typeof (e as { status?: unknown }).status === 'number' &&
+      (e as { status: number }).status >= 500 &&
+      (e as { status: number }).status <= 599)
+  );
+}
+
+/** 可中止的 sleep（abort 时抛 AbortError） */
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const onResolve = (): void => {
+      clearTimeout(id);
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    };
+    const onAbort = (): void => {
+      clearTimeout(id);
+      signal?.removeEventListener('abort', onAbort);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    const id = setTimeout(onResolve, ms);
+  });
+}
+
+/**
+ * 传输层重试包装（指数退避 + 随机抖动；上限 8 次）
+ * 仅在「建立连接/拿到流」阶段调用；流已开始读取后勿再包装（避免重复生成）
+ */
+export async function withLlmTransportRetry<T>(
+  op: () => Promise<T>,
+  opts: { signal?: AbortSignal; maxAttempts?: number } = {},
+): Promise<T> {
+  const maxAttempts = opts.maxAttempts ?? parseTransportMaxAttempts();
+  let last: unknown;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (opts.signal?.aborted) {
+      throw opts.signal.reason instanceof Error
+        ? opts.signal.reason
+        : new DOMException('Aborted', 'AbortError');
+    }
+    try {
+      return await op();
+    } catch (e) {
+      last = e;
+      if (opts.signal?.aborted) {
+        throw e;
+      }
+      if (!isRetryableTransportError(e) || attempt === maxAttempts - 1) {
+        throw e;
+      }
+      const delay = Math.min(8000, 400 * 2 ** attempt) + Math.floor(Math.random() * 250);
+      try {
+        await sleep(delay, opts.signal);
+      } catch {
+        throw e;
+      }
+    }
+  }
+  throw last;
+}
+
+/** 流超时配置（毫秒） */
+export type StreamTimeoutConfig = {
+  /** 无新 chunk 空闲超时（默认 15 分钟；大工具 JSON 可能长时间无 SSE） */
+  idleMs: number;
+  /** 是否启用空闲 watchdog */
+  idleWatchdogEnabled: boolean;
+  /** 单轮硬超时（默认 30 分钟） */
+  hardMs: number;
+};
+
+/** 默认流超时配置（环境变量可覆盖：YUNA_AGENT_STREAM_IDLE_MS / YUNA_AGENT_ROUND_HARD_MS） */
+export function resolveStreamTimeoutConfig(): StreamTimeoutConfig {
+  const idleEnv = parseInt(process.env.YUNA_AGENT_STREAM_IDLE_MS || '', 10);
+  const hardEnv = parseInt(process.env.YUNA_AGENT_ROUND_HARD_MS || '', 10);
+  const idleMs =
+    Number.isFinite(idleEnv) && idleEnv > 0 ? idleEnv : 900_000;
+  const hardRaw = Number.isFinite(hardEnv) && hardEnv > 0 ? hardEnv : 1_800_000;
+  return {
+    idleMs,
+    idleWatchdogEnabled: process.env.YUNA_AGENT_STREAM_WATCHDOG !== '0',
+    hardMs: Math.max(hardRaw, idleMs),
+  };
+}
+
+/**
+ * 创建流超时管理器：空闲 watchdog（超时触发 onAbort）+ 单轮硬超时
+ * 用法：start() → 每个 chunk 到达时 onChunk() → 结束时 stop()
+ */
+export function createStreamTimeoutManager(
+  config: StreamTimeoutConfig,
+  onAbort: () => void,
+  log?: { warn: (msg: string) => void },
+) {
+  const logger = log ?? { warn: (msg: string) => console.warn(`[StreamTimeout] ${msg}`) };
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let hardTimer: ReturnType<typeof setTimeout> | null = null;
+  let aborted = false;
+
+  const clearIdle = (): void => {
+    if (idleTimer !== null) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  };
+
+  const resetIdle = (): void => {
+    clearIdle();
+    if (!config.idleWatchdogEnabled || aborted) {
+      return;
+    }
+    idleTimer = setTimeout(() => {
+      if (aborted) return;
+      aborted = true;
+      logger.warn(`流空闲超时：${(config.idleMs / 1000).toFixed(0)}s 无新数据，中止流`);
+      onAbort();
+    }, config.idleMs);
+  };
+
+  return {
+    /** 启动（重置全部计时器） */
+    start(): void {
+      aborted = false;
+      resetIdle();
+      hardTimer = setTimeout(() => {
+        if (aborted) return;
+        aborted = true;
+        logger.warn(`单轮硬超时：${(config.hardMs / 1000).toFixed(0)}s，中止流`);
+        onAbort();
+      }, config.hardMs);
+    },
+    /** 每个 chunk 到达时调用（重置空闲计时） */
+    onChunk(): void {
+      resetIdle();
+    },
+    /** 结束清理（返回是否因超时中止） */
+    stop(): boolean {
+      clearIdle();
+      if (hardTimer !== null) {
+        clearTimeout(hardTimer);
+        hardTimer = null;
+      }
+      return aborted;
+    },
+    isAborted: (): boolean => aborted,
+  };
+}

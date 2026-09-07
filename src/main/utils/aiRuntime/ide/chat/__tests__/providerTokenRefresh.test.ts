@@ -27,7 +27,7 @@ import {
 } from '../providerTokenRefreshCore';
 import { ensureFreshIdeProviderToken } from '../providerTokenRefreshService';
 
-const SETTINGS_KEY = 'IDE_ASYNC_SETTINGS_STORE';
+const SETTINGS_KEY = 'IDE_YUNA_SETTINGS_STORE';
 
 /** 构造 fetch mock（返回 token 响应） */
 function mockFetchResponse(payload: Record<string, unknown>, ok = true, status = 200): jest.Mock {

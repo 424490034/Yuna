@@ -4,7 +4,7 @@
  * 四类门：工具审批（Bash/Write）/ 用户输入 / 计划提问 / 连续失败上限
  */
 
-/** 工具审批请求载荷（与渲染层 ChatStreamPayload.tool_approval_request 对齐） */
+/** 工具审批请求载荷（ 渲染层 ChatStreamPayload.tool_approval_request 对齐） */
 export type InteractionApprovalRequest = {
 	approvalId: string;
 	toolName: string;
@@ -12,7 +12,7 @@ export type InteractionApprovalRequest = {
 	path?: string;
 };
 
-/** 用户输入问题（与渲染层 AgentUserInputQuestion 对齐） */
+/** 用户输入问题（ 渲染层 AgentUserInputQuestion 对齐） */
 export type InteractionUserQuestion = {
 	id: string;
 	header: string;
@@ -20,7 +20,7 @@ export type InteractionUserQuestion = {
 	options: { label: string; description: string }[];
 };
 
-/** 用户输入请求（与渲染层 AgentUserInputRequest 对齐） */
+/** 用户输入请求（ 渲染层 AgentUserInputRequest 对齐） */
 export type InteractionUserInputRequest = {
 	requestId: string;
 	agentId: string;
@@ -29,7 +29,7 @@ export type InteractionUserInputRequest = {
 	createdAt: number;
 };
 
-/** 计划提问载荷（与渲染层 ChatStreamPayload.plan_question_request 对齐） */
+/** 计划提问载荷（ 渲染层 ChatStreamPayload.plan_question_request 对齐） */
 export type InteractionPlanQuestion = {
 	requestId: string;
 	question: { text: string; options: { id: string; label: string }[]; freeform?: boolean };
@@ -231,7 +231,7 @@ export function normalizeInteractionQuestions(raw: unknown): {
 
 /**
  * 发起用户输入等待（工具 execute 内调用，阻塞到用户提交）
- * @returns JSON 字符串 { answers }（与 Async 参考实现的工具结果格式一致）
+ * @returns JSON 字符串 { answers }（与 Yuna 参考实现的工具结果格式一致）
  */
 export function waitUserInput(params: {
 	threadId: string;

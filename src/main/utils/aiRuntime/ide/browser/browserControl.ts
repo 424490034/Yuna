@@ -4,13 +4,13 @@
 // info 洋葱分层：本文件为服务层，路由层（nodeServer）与渲染层桥接均只依赖此处导出
 
 import { randomUUID } from 'node:crypto';
-import { getAsyncChildWindow, getAsyncWindowById } from '../../../routerWin/ide/asyncAppWindow';
+import { getYunaChildWindow, getYunaWindowById } from '../../../routerWin/ide/yunaAppWindow';
 
 /** 控制命令推送通道（渲染层 subscribeBrowserControl 监听） */
-export const ASYNC_BROWSER_CONTROL_CHANNEL = 'async-shell:browserControl';
+export const YUNA_BROWSER_CONTROL_CHANNEL = 'yuna-shell:browserControl';
 
 /** 浏览器配置形状（与渲染层 BrowserSidebarSettingsConfig 结构对齐的服务端子集） */
-export type AsyncBrowserConfigLike = {
+export type YunaBrowserConfigLike = {
   userAgent?: string;
   acceptLanguage?: string;
   extraHeadersText?: string;
@@ -22,7 +22,7 @@ export type AsyncBrowserConfigLike = {
 };
 
 /** 控制命令类型（与 AgentBrowserWindowSurface 的 BrowserControlPayload 对齐） */
-export type AsyncBrowserControlCommand = {
+export type YunaBrowserControlCommand = {
   commandId: string;
   type:
     | 'navigate'
@@ -55,7 +55,7 @@ const COMMAND_TIMEOUT_MS = 20_000;
 
 /** 按宿主解析存活的独立浏览器窗口 webContents（不存在返回 null） */
 const resolveBrowserWindowWebContents = (hostKey: string) => {
-  const win = getAsyncChildWindow(hostKey, 'browser');
+  const win = getYunaChildWindow(hostKey, 'browser');
   if (!win || win.isDestroyed()) {
     return null;
   }
@@ -68,14 +68,14 @@ const resolveBrowserWindowWebContents = (hostKey: string) => {
  */
 export const dispatchBrowserControl = (
   hostKey: string,
-  command: Omit<AsyncBrowserControlCommand, 'commandId'>,
+  command: Omit<YunaBrowserControlCommand, 'commandId'>,
 ): boolean => {
   const wc = resolveBrowserWindowWebContents(hostKey);
   if (!wc) {
     return false;
   }
-  const payload = { ...command, commandId: randomUUID() } as AsyncBrowserControlCommand;
-  wc.send(ASYNC_BROWSER_CONTROL_CHANNEL, payload);
+  const payload = { ...command, commandId: randomUUID() } as YunaBrowserControlCommand;
+  wc.send(YUNA_BROWSER_CONTROL_CHANNEL, payload);
   return true;
 };
 
@@ -84,7 +84,7 @@ export const dispatchBrowserControl = (
  */
 export const awaitBrowserCommandResult = (
   hostKey: string,
-  command: Omit<AsyncBrowserControlCommand, 'commandId'>,
+  command: Omit<YunaBrowserControlCommand, 'commandId'>,
   timeoutMs = COMMAND_TIMEOUT_MS,
 ): Promise<{ ok: boolean; result?: unknown; error?: string }> =>
   new Promise((resolve) => {
@@ -99,7 +99,7 @@ export const awaitBrowserCommandResult = (
       resolve({ ok: false, error: 'command-timeout' });
     }, timeoutMs);
     pendingCommands.set(commandId, { resolve, timer });
-    wc.send(ASYNC_BROWSER_CONTROL_CHANNEL, { ...command, commandId });
+    wc.send(YUNA_BROWSER_CONTROL_CHANNEL, { ...command, commandId });
   });
 
 /**
@@ -132,12 +132,12 @@ export const resolveBrowserCommandResult = (payload: {
 /** 配置热更新：独立浏览器窗口已开时推送 applyConfig 命令（不自动开窗） */
 export const sendApplyConfigToBrowserWindow = (
   hostKey: string,
-  config: Partial<AsyncBrowserConfigLike>,
+  config: Partial<YunaBrowserConfigLike>,
 ): boolean => dispatchBrowserControl(hostKey, { type: 'applyConfig', config });
 
-/** 按宿主推送消息到宿主窗口渲染层（宿主存活时；宿主即 asyncWinId 对应窗口） */
+/** 按宿主推送消息到宿主窗口渲染层（宿主存活时；宿主即 yunaWinId 对应窗口） */
 export const sendToHostWindow = (hostKey: string, channel: string, payload: unknown): boolean => {
-  const win = getAsyncWindowById(hostKey);
+  const win = getYunaWindowById(hostKey);
   if (!win) {
     return false;
   }
@@ -146,4 +146,4 @@ export const sendToHostWindow = (hostKey: string, channel: string, payload: unkn
 };
 
 /** 判定宿主窗口是否存活 */
-export const isHostWindowAlive = (hostKey: string): boolean => !!getAsyncWindowById(hostKey);
+export const isHostWindowAlive = (hostKey: string): boolean => !!getYunaWindowById(hostKey);

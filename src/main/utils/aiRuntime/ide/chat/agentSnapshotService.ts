@@ -33,12 +33,12 @@ interface SnapshotStoreShape {
 
 /** 快照持久化（electron-store 单键；条目内容随 store 落盘） */
 const snapshotStore = new Store<Record<string, unknown>>({
-  name: 'ide-async-agent-snapshots',
+  name: 'ide-yuna-agent-snapshots',
 });
 
 /** 读取全量快照（缺省兜底） */
 function readStore(): SnapshotStoreShape {
-  const raw = snapshotStore.get(StoreStorageKey.IdeAsyncAgentSnapshots) as
+  const raw = snapshotStore.get(StoreStorageKey.IdeYunaAgentSnapshots) as
     | Partial<SnapshotStoreShape>
     | undefined;
   return { sessions: raw?.sessions ?? {} };
@@ -47,9 +47,15 @@ function readStore(): SnapshotStoreShape {
 /** 写入全量快照 */
 function writeStore(store: SnapshotStoreShape): void {
   snapshotStore.set(
-    StoreStorageKey.IdeAsyncAgentSnapshots,
+    StoreStorageKey.IdeYunaAgentSnapshots,
     store as unknown as Record<string, unknown>,
   );
+}
+
+/** 清空快照存储与内存缓存（IDE 数据目录重置用） */
+export function clearIdeAgentSnapshotStore(): void {
+  sessionCache.clear();
+  snapshotStore.delete(StoreStorageKey.IdeYunaAgentSnapshots);
 }
 
 /** 会话登记表内存缓存（threadId → session；运行期免反复读 store） */

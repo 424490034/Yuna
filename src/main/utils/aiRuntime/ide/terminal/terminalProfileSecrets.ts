@@ -19,7 +19,7 @@ const runtimePasswords = new Map<string, string>();
 
 // 获取密码存储文件路径（userData/ide-async/terminal-profile-secrets.json）
 function getSecretsFilePath(): string {
-	return path.join(app.getPath('userData'), 'ide-async', 'terminal-profile-secrets.json');
+	return path.join(app.getPath('userData'), 'ide-yuna', 'terminal-profile-secrets.json');
 }
 
 // 读取密码存储文件；不存在或解析失败时返回空对象

@@ -74,19 +74,19 @@ interface PluginStoreSnapshot {
 
 /** 默认用户插件根（userData/async-plugins） */
 const getDefaultUserPluginsRoot = (): string =>
-  path.join(app.getPath('userData'), 'async-plugins');
+  path.join(app.getPath('userData'), 'yuna-plugins');
 
 /** 市场清单文件名约定 */
 const MARKETPLACE_MANIFEST_NAME = 'marketplace.json';
 
 /** 插件存储（electron-store 单键） */
 const pluginStore = new Store<Record<string, unknown>>({
-  name: 'ide-async-plugins',
+  name: 'ide-yuna-plugins',
 });
 
 /** 读取快照（缺省兜底） */
 function readSnapshot(): PluginStoreSnapshot {
-  const raw = pluginStore.get(StoreStorageKey.IdeAsyncPluginStore) as
+  const raw = pluginStore.get(StoreStorageKey.IdeYunaPluginStore) as
     | Partial<PluginStoreSnapshot>
     | undefined;
   return {
@@ -98,7 +98,7 @@ function readSnapshot(): PluginStoreSnapshot {
 
 /** 写入快照 */
 function writeSnapshot(snapshot: PluginStoreSnapshot): void {
-  pluginStore.set(StoreStorageKey.IdeAsyncPluginStore, snapshot as unknown as Record<string, unknown>);
+  pluginStore.set(StoreStorageKey.IdeYunaPluginStore, snapshot as unknown as Record<string, unknown>);
 }
 
 /** 用户插件根（自定义优先，回落默认） */
@@ -112,7 +112,7 @@ export function isUserPluginsRootCustomized(): boolean {
   return readSnapshot().userPluginsRoot !== '';
 }
 
-/** 读取项目插件根（工作区 .async/plugins；无工作区返回 null） */
+/** 读取项目插件根（工作区 .yuna/plugins；无工作区返回 null） */
 export async function getProjectPluginsRoot(): Promise<string | null> {
   // info 动态 import 规避循环依赖（workspaceRpc → ideChatService ↔ plugin 域无环，此处动态取工作区）
   try {
@@ -122,7 +122,7 @@ export async function getProjectPluginsRoot(): Promise<string | null> {
       readIdeWorkspaceRoot: () => string | null;
     };
     const root = readIdeWorkspaceRoot();
-    return root ? path.join(root, '.async', 'plugins') : null;
+    return root ? path.join(root, '.yuna', 'plugins') : null;
   } catch {
     return null;
   }
@@ -448,6 +448,17 @@ export function setUserPluginsRoot(dir: string | null): void {
   const snapshot = readSnapshot();
   snapshot.userPluginsRoot = dir ?? '';
   writeSnapshot(snapshot);
+}
+
+/** 清空插件存储（IDE 数据目录重置用：已安装/市场/自定义根一并复位） */
+export function clearIdePluginStore(): void {
+  pluginStore.delete(StoreStorageKey.IdeYunaPluginStore);
+}
+
+/** 重新扫描本地市场清单（重读 manifest；返回市场数，清单读失败记为错误视图不抛异常） */
+export async function refreshMarketplaces(): Promise<number> {
+  const views = await listMarketplaces();
+  return views.length;
 }
 
 /** 面板状态组装（getState 数据源） */
