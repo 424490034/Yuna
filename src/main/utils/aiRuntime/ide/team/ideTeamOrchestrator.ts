@@ -1429,6 +1429,93 @@ export function isTeamSessionRunning(threadId: string): boolean {
 }
 
 /**
+ * 渲染层团队任务快照（形状对齐 useTeamSession.ts 的 TeamSessionSnapshot）
+ */
+interface TeamSnapshotTaskView {
+  /** 任务 id */
+  id: string;
+  /** 承接专家 id */
+  expertId: string;
+  /** 分派键（记录中有才输出） */
+  expertAssignmentKey?: string;
+  /** 专家展示名 */
+  expertName: string;
+  /** 角色类型 */
+  roleType: string;
+  /** 任务描述 */
+  description: string;
+  /** 任务状态 */
+  status: string;
+  /** 依赖任务 id 列表 */
+  dependencies: string[];
+  /** 验收标准 */
+  acceptanceCriteria: string[];
+  /** 执行结果（完成/失败时才有） */
+  result?: string;
+}
+
+/**
+ * 渲染层团队会话快照（形状对齐 useTeamSession.ts 的 TeamSessionSnapshot）
+ */
+interface TeamSnapshotView {
+  /** 当前阶段 */
+  phase: TeamPhase;
+  /** 任务列表 */
+  tasks: TeamSnapshotTaskView[];
+  /** 计划摘要 */
+  planSummary: string;
+  /** lead 叙事消息（持久化记录无此字段，恒为空串） */
+  leaderMessage: string;
+  /** 评审摘要（持久化记录无此字段，恒为空串） */
+  reviewSummary: string;
+  /** 评审结论（持久化记录无此字段，恒为 null） */
+  reviewVerdict: 'approved' | 'revision_needed' | null;
+}
+
+/**
+ * 单任务 → 渲染层快照任务映射（记录有什么映射什么，无的字段不造数据）
+ */
+function toSnapshotTaskView(task: TeamCoreTask): TeamSnapshotTaskView {
+  return {
+    id: task.id,
+    expertId: task.expertId,
+    ...(task.expertAssignmentKey ? { expertAssignmentKey: task.expertAssignmentKey } : {}),
+    expertName: task.expertName,
+    roleType: task.roleType,
+    description: task.description,
+    status: task.status,
+    dependencies: task.dependencies,
+    acceptanceCriteria: task.acceptanceCriteria ?? [],
+    ...(task.result !== undefined ? { result: task.result } : {}),
+  };
+}
+
+/**
+ * 读取线程的团队会话快照（threads:messages 恢复链路用）
+ * @param threadId 关联聊天线程 id
+ * @returns 无持久化记录返回 null；有则映射为渲染层 TeamSessionSnapshot 形状
+ * （运行中会话照常返回，渲染层有 in-flight 守卫）
+ */
+export function getIdeTeamSessionSnapshot(threadId: string): Record<string, unknown> | null {
+  if (!threadId) {
+    return null;
+  }
+  const record = readTeamSnapshot().sessions[threadId];
+  if (!record) {
+    return null;
+  }
+  const view: TeamSnapshotView = {
+    phase: record.phase,
+    tasks: (Array.isArray(record.tasks) ? record.tasks : []).map(toSnapshotTaskView),
+    planSummary: record.planSummary,
+    leaderMessage: '',
+    reviewSummary: '',
+    reviewVerdict: null,
+  };
+  return view as unknown as Record<string, unknown>;
+}
+
+/**
  * boot 期 reconcile：持久化中非 cancelled 的团队会话标记为 cancelled
  * （主进程重启后运行态已丢失，渲染层面板不得悬挂）
  */

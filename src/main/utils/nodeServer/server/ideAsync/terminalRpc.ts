@@ -101,6 +101,15 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
       return { ok: sessionService.killTerminalSession(str(0)) };
     case 'sessionList':
       return { ok: true, sessions: sessionService.listTerminalSessions() };
+    case 'sessionRespondToPrompt':
+      // info 认证提示专用写入：仅当会话存在 pendingAuthPrompt 守卫时写入（非裸 sessionWrite）
+      return { ok: sessionService.respondToTerminalSessionAuthPrompt(str(0), str(1)) };
+    case 'sessionBuffer':
+      // info 会话输出缓冲切片（默认末尾 16KB，maxBytes 可调上限；无会话时 slice 为 null）
+      return { ok: true, slice: sessionService.getTerminalBuffer(str(0), typeof arg(1) === 'number' ? (arg(1) as number) : undefined) };
+    case 'sessionInfo':
+      // info 按 id 读取会话信息（无会话时 session 为 null）
+      return { ok: true, session: sessionService.getTerminalSession(str(0)) };
     case 'sessionSubscribe': {
       const win = factory.getYunaWindowById(callerWinId);
       if (!win) {

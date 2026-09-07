@@ -1,0 +1,114 @@
+/**
+ * terminalRpc 测试 — 终端三动作分发（sessionRespondToPrompt / sessionBuffer / sessionInfo）
+ */
+
+// info mock 终端会话服务：单测仅验证 RPC 分发与载荷透传，PTY 守卫细节由 service 层自身覆盖
+jest.mock('../../../../aiRuntime/ide/terminal/terminalSessionService', () => ({
+  respondToTerminalSessionAuthPrompt: jest.fn(),
+  getTerminalBuffer: jest.fn(),
+  getTerminalSession: jest.fn(),
+}));
+
+// info 隔离其余延迟加载依赖：避免拉入 electron / ssh2 / 窗口工厂等运行时
+jest.mock('../../../../aiRuntime/ide/terminal/terminalSftpService', () => ({}));
+jest.mock('../../../../aiRuntime/ide/terminal/terminalProfileSecrets', () => ({}));
+jest.mock('../../../../aiRuntime/ide/terminal/terminalBuiltinProfiles', () => ({}));
+jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
+  getYunaWindowById: jest.fn(),
+}));
+
+import terminalRpcHandler from '../terminalRpc';
+import {
+  respondToTerminalSessionAuthPrompt,
+  getTerminalBuffer,
+  getTerminalSession,
+} from '../../../../aiRuntime/ide/terminal/terminalSessionService';
+
+/** 认证提示写入 mock（按具体函数类型收窄，规避宽泛 Mock 类型） */
+const mockRespondToPrompt = respondToTerminalSessionAuthPrompt as jest.MockedFunction<
+  typeof respondToTerminalSessionAuthPrompt
+>;
+
+/** 缓冲切片读取 mock */
+const mockGetBuffer = getTerminalBuffer as jest.MockedFunction<typeof getTerminalBuffer>;
+
+/** 会话信息读取 mock */
+const mockGetSession = getTerminalSession as jest.MockedFunction<typeof getTerminalSession>;
+
+/** 构造 RPC 入参（LogicFuncProps 最小形状） */
+function makeProps(body: Record<string, unknown>): Parameters<typeof terminalRpcHandler>[0] {
+  return { requestBody: { body } } as unknown as Parameters<typeof terminalRpcHandler>[0];
+}
+
+/** 构造带动作的请求体（固定调用方窗口身份） */
+function makeBody(action: string, args: unknown[]): Record<string, unknown> {
+  return { action, args, yunaWinId: 'win-1' };
+}
+
+beforeEach(() => {
+  mockRespondToPrompt.mockReset();
+  mockGetBuffer.mockReset();
+  mockGetSession.mockReset();
+});
+
+describe('terminalRpc 终端三动作', () => {
+  it('sessionRespondToPrompt：透传 id/text 并回传服务层结果', async () => {
+    mockRespondToPrompt.mockReturnValue(true);
+    const resp = await terminalRpcHandler(makeProps(makeBody('sessionRespondToPrompt', ['t1', 'pw\r'])));
+    expect(mockRespondToPrompt).toHaveBeenCalledWith('t1', 'pw\r');
+    expect(resp).toEqual({ ok: true });
+  });
+
+  it('sessionRespondToPrompt：无挂起提示时诚实失败', async () => {
+    mockRespondToPrompt.mockReturnValue(false);
+    const resp = await terminalRpcHandler(makeProps(makeBody('sessionRespondToPrompt', ['t1', 'pw\r'])));
+    expect(resp).toEqual({ ok: false });
+  });
+
+  it('sessionBuffer：透传 id/maxBytes 并回传缓冲切片', async () => {
+    const slice = {
+      id: 't1',
+      content: 'out',
+      seq: 3,
+      alive: true,
+      exitCode: null,
+      bufferBytes: 3,
+      authPrompt: null,
+    };
+    mockGetBuffer.mockReturnValue(slice);
+    const resp = await terminalRpcHandler(makeProps(makeBody('sessionBuffer', ['t1', 4096])));
+    expect(mockGetBuffer).toHaveBeenCalledWith('t1', 4096);
+    expect(resp).toEqual({ ok: true, slice });
+  });
+
+  it('sessionBuffer：缺省 maxBytes 传 undefined，会话不存在时 slice 为 null', async () => {
+    mockGetBuffer.mockReturnValue(null);
+    const resp = await terminalRpcHandler(makeProps(makeBody('sessionBuffer', ['ghost'])));
+    expect(mockGetBuffer).toHaveBeenCalledWith('ghost', undefined);
+    expect(resp).toEqual({ ok: true, slice: null });
+  });
+
+  it('sessionInfo：按 id 返回会话信息', async () => {
+    const session = {
+      id: 't1',
+      title: '终端 1',
+      cwd: '/mock',
+      shell: 'local',
+      cols: 80,
+      rows: 24,
+      alive: true,
+      bufferBytes: 0,
+      createdAt: 1,
+    };
+    mockGetSession.mockReturnValue(session);
+    const resp = await terminalRpcHandler(makeProps(makeBody('sessionInfo', ['t1'])));
+    expect(mockGetSession).toHaveBeenCalledWith('t1');
+    expect(resp).toEqual({ ok: true, session });
+  });
+
+  it('sessionInfo：会话不存在时 session 为 null', async () => {
+    mockGetSession.mockReturnValue(null);
+    const resp = await terminalRpcHandler(makeProps(makeBody('sessionInfo', ['ghost'])));
+    expect(resp).toEqual({ ok: true, session: null });
+  });
+});

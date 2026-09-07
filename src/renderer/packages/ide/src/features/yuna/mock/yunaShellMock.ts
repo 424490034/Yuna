@@ -1641,11 +1641,24 @@ const invokeHandler = async (
       return rpc ?? { ok: false, error: 'terminal-rpc-unreachable' };
     }
     case channel === 'term:sessionRespondToPrompt': {
-      // info 平台环境：认证密码写入 PTY（等价 sessionWrite；浏览器模式假成功）
-      const rpc = await invokeTerminalRpc('sessionWrite', [
+      // info 平台环境：认证密码写入走专用守卫 action（仅在会话挂起认证提示时写入）；浏览器模式诚实失败
+      const rpc = await invokeTerminalRpc('sessionRespondToPrompt', [
         args[0] ?? '',
         args[1] ?? '',
       ]);
+      return rpc ?? { ok: false, error: 'terminal-rpc-unreachable' };
+    }
+    case channel === 'term:sessionBuffer': {
+      // info 平台环境：读取会话输出缓冲切片（默认末尾 16KB，args[1] 可传 maxBytes）
+      const rpc = await invokeTerminalRpc('sessionBuffer', [
+        args[0] ?? '',
+        typeof args[1] === 'number' ? args[1] : undefined,
+      ]);
+      return rpc ?? { ok: false, error: 'terminal-rpc-unreachable' };
+    }
+    case channel === 'term:sessionInfo': {
+      // info 平台环境：按 id 读取会话信息（无会话时 session 为 null）
+      const rpc = await invokeTerminalRpc('sessionInfo', [args[0] ?? '']);
       return rpc ?? { ok: false, error: 'terminal-rpc-unreachable' };
     }
     case channel === 'app:windowSurfaceStatus':

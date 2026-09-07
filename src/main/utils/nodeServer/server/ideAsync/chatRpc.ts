@@ -2,6 +2,7 @@ import Store from 'electron-store';
 import { app } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { existsSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
@@ -37,6 +38,7 @@ import {
   type AgentSendInputParams,
 } from '../../../aiRuntime/ide/chat/agentActionsCore';
 import {
+  getIdeTeamSessionSnapshot,
   startTeamTurn,
   respondTeamPlanApproval,
   abortTeamSessionIfRunning,
@@ -923,6 +925,15 @@ function writeCurrentId(
   snapshot.currentId = threadId;
 }
 
+/** 校验工作区 path 是否为真实存在的目录（对齐上游语义：不存在或非目录均判无效） */
+function isValidWorkspaceDir(p: string): boolean {
+  try {
+    return existsSync(p) && statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /** /ide/chat/rpc 入口：IDE 内置 agent 线程管理与流式对话派发 */
 export default async function (props: Props): Promise<IdeChatRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
@@ -957,10 +968,15 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       const paths = Array.isArray(argAt(args, 0))
         ? (argAt(args, 0) as unknown[]).map((p) => asString(p)).filter((p) => p.length > 0)
         : [];
+      // info 当前焦点线程（与 listLight 同源：按窗口隔离，未选择时回退首个线程）
+      const currentId =
+        readCurrentId(snapshot, yunaWinId) ?? snapshot.threads[0]?.id ?? null;
       const workspaces = paths.map((p) => ({
         requestedPath: p,
-        resolvedPath: p,
+        // info 无效 path 回 null（渲染层按 requestedPath 兜底作键，语义标记无效）
+        resolvedPath: isValidWorkspaceDir(p) ? p : null,
         threads: snapshot.threads,
+        currentId,
       }));
       return { ok: true, workspaces };
     }
@@ -1042,12 +1058,16 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       const snapshot = readSnapshot();
       // info 附带会话快照（渲染层 AppMainWorkspace 的 extra.agentSession 恢复钩子消费）
       const sessionEntry = snapshot.agentSessions[threadId];
+      // info 附带团队会话快照（渲染层 extra.teamSession 恢复钩子消费；无记录时字段缺省）
+      // info 直接复用顶部对 ideTeamOrchestrator 的静态导入（该模块已被本文件静态依赖，不会引入新环）
+      const teamSession = threadId ? getIdeTeamSessionSnapshot(threadId) : null;
       return {
         ok: true,
         messages: snapshot.messages[threadId] ?? [],
         agentSession: sessionEntry
           ? buildAgentSessionSnapshot(threadId, sessionEntry)
           : null,
+        ...(teamSession ? { teamSession } : {}),
       };
     }
     // info 会话历史全文搜索（内存扫描 electron-store 快照，最新线程优先）
