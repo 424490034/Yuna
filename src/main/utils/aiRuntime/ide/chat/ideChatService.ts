@@ -212,9 +212,12 @@ const HISTORY_SUMMARY_MAX_RETRIES = 3;
 /** L2 摘要生成单消息字符上限（摘要输入渲染用） */
 const HISTORY_SUMMARY_MESSAGE_MAX_CHARS = 4000;
 
+/** L2 摘要生成输入总量字符上限（超限保留头部截断尾部，防摘要请求自身超窗） */
+const HISTORY_SUMMARY_INPUT_MAX_CHARS = 60_000;
+
 /**
  * 用当前会话模型对压缩区间的历史生成摘要（L2）：
- * 失败重试至多 HISTORY_SUMMARY_MAX_RETRIES 次，全失败返回 null（由纯函数降级 L3 丢最旧）
+ * 输入渲染后按总量预算截断；失败重试至多 HISTORY_SUMMARY_MAX_RETRIES 次，全失败返回 null（由纯函数降级 L3 丢最旧）
  */
 async function generateHistorySummary(
   config: AIAssistantRuntimeConfig,
@@ -228,6 +231,11 @@ async function generateHistorySummary(
       }),
     )
     .join('\n\n');
+  // info 摘要输入总量预算：超限保留头部（旧消息优先）截断尾部并附提示行
+  const budgeted =
+    rendered.length > HISTORY_SUMMARY_INPUT_MAX_CHARS
+      ? `${rendered.slice(0, HISTORY_SUMMARY_INPUT_MAX_CHARS)}\n\n…（超长部分已省略）`
+      : rendered;
   for (let attempt = 0; attempt < HISTORY_SUMMARY_MAX_RETRIES; attempt += 1) {
     try {
       const res = await generateText({
@@ -236,7 +244,7 @@ async function generateHistorySummary(
           '你是对话历史摘要器。将提供的对话历史压缩为一份简洁的上下文摘要，' +
           '保留：用户的任务目标与约束、关键决策与结论、已完成的操作与结果、未完成的事项与待办。\n' +
           '使用中文要点列表输出，不要逐条复述原文，不要添加原文没有的信息。',
-        prompt: rendered,
+        prompt: budgeted,
         maxOutputTokens: 1024,
       });
       const text = res.text.trim();
@@ -247,6 +255,10 @@ async function generateHistorySummary(
       // info 单次失败静默重试
     }
   }
+  // info 摘要生成三连败：降级 L3 前留痕（排障区分"未触发"与"失败降级"）
+  aiLogger.warn(
+    `[ide-agent] 历史摘要生成失败（重试耗尽），降级丢最旧压缩: chars=${rendered.length}`,
+  );
   return null;
 }
 
