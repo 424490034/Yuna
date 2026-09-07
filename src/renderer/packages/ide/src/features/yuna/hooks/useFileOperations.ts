@@ -127,6 +127,20 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		[setEditorInlineDiffByPath]
 	);
 
+	/** 同步 tab 加载失败标记：加载失败的占位内容禁止经「保存并关闭」落盘 */
+	const markTabLoadError = useCallback(
+		(relPath: string, hasError: boolean) => {
+			const tid = tabIdFromPath(relPath);
+			setOpenTabs((prev) => {
+				if (!prev.some((tab) => tab.id === tid)) {
+					return prev;
+				}
+				return prev.map((tab) => (tab.id === tid ? { ...tab, loadError: hasError || undefined } : tab));
+			});
+		},
+		[setOpenTabs]
+	);
+
 	/** 关闭确认弹窗状态：无 pending 即隐藏 */
 	const [closeDirtyConfirm, setCloseDirtyConfirm] = useState<{
 		pendingCloseTabId: string | null;
@@ -134,6 +148,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 	}>({ pendingCloseTabId: null, closeDirtyFileName: '' });
 	/** 确认保存中标志：保存并关闭的异步落盘期间禁止重复触发 */
 	const closeDirtySavingRef = useRef(false);
+	/** 编辑器加载失败标记：加载失败时的占位提示内容禁止通过保存链路落盘 */
+	const editorLoadErrorRef = useRef(false);
 	/** 执行真正关闭的回调（由 onCloseTab 主体注入，避免相互依赖） */
 	const performCloseTabRef = useRef<((tabId: string) => void) | null>(null);
 
@@ -252,6 +268,9 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					return;
 				}
 				if (r.ok && r.content !== undefined) {
+					// info 加载成功清除失败标记，恢复保存链路
+					editorLoadErrorRef.current = false;
+					markTabLoadError(normalizedRel, false);
 					setEditorValue(r.content);
 					const inlineDiff = await resolveEditorInlineDiff(
 						normalizedRel,
@@ -265,14 +284,21 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					}
 					setEditorInlineDiffState(normalizedRel, inlineDiff);
 				} else if (r.ok === false && r.error === 'file-too-large') {
-					// info 文件超过 2MB 上限：编辑器显示不可打开提示而非空白
+					// info 文件超过 2MB 上限：编辑器显示不可打开提示而非空白，同时阻断保存链路
+					editorLoadErrorRef.current = true;
+					markTabLoadError(normalizedRel, true);
 					setEditorValue(t('editor.fileTooLarge'));
 					setEditorInlineDiffState(normalizedRel, null);
 				} else if (r.ok === false && r.error === 'binary-file') {
-					// info 二进制文件：编辑器显示不支持查看提示而非乱码
+					// info 二进制文件：编辑器显示不支持查看提示而非乱码，同时阻断保存链路
+					editorLoadErrorRef.current = true;
+					markTabLoadError(normalizedRel, true);
 					setEditorValue(t('editor.binaryFile'));
 					setEditorInlineDiffState(normalizedRel, null);
 				} else {
+					// info 读取失败：阻断保存链路，防止残留内容覆盖真实文件
+					editorLoadErrorRef.current = true;
+					markTabLoadError(normalizedRel, true);
 					setEditorValue('');
 					setEditorInlineDiffState(normalizedRel, null);
 				}
@@ -280,11 +306,14 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				if (requestId !== editorLoadRequestRef.current) {
 					return;
 				}
+				// info 读取异常同样阻断保存链路，防止失败提示文案落盘
+				editorLoadErrorRef.current = true;
+				markTabLoadError(normalizedRel, true);
 				setEditorValue(t('app.readFileFailed', { detail: String(err) }));
 				setEditorInlineDiffState(normalizedRel, null);
 			}
 		},
-		[resolveEditorInlineDiff, setEditorInlineDiffState, shell, t, editorLoadRequestRef, setEditorValue]
+		[resolveEditorInlineDiff, setEditorInlineDiffState, shell, t, editorLoadRequestRef, setEditorValue, markTabLoadError]
 	);
 
 	const onLoadFile = useCallback(async () => {
@@ -298,26 +327,40 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				error?: string;
 			};
 			if (r.ok && r.content !== undefined) {
+				// info 加载成功清除失败标记，恢复保存链路
+				editorLoadErrorRef.current = false;
+				markTabLoadError(filePath.trim(), false);
 				setEditorValue(r.content);
 				const inlineDiff = await resolveEditorInlineDiff(filePath.trim(), r.content);
 				setEditorInlineDiffState(filePath.trim(), inlineDiff);
 			} else if (r.ok === false && r.error === 'file-too-large') {
-				// info 文件超过 2MB 上限：编辑器显示不可打开提示
+				// info 文件超过 2MB 上限：编辑器显示不可打开提示，同时阻断保存链路
+				editorLoadErrorRef.current = true;
+				markTabLoadError(filePath.trim(), true);
 				setEditorValue(t('editor.fileTooLarge'));
 				setEditorInlineDiffState(filePath.trim(), null);
 			} else if (r.ok === false && r.error === 'binary-file') {
-				// info 二进制文件：编辑器显示不支持查看提示
+				// info 二进制文件：编辑器显示不支持查看提示，同时阻断保存链路
+				editorLoadErrorRef.current = true;
+				markTabLoadError(filePath.trim(), true);
 				setEditorValue(t('editor.binaryFile'));
 				setEditorInlineDiffState(filePath.trim(), null);
 			}
 		} catch (e) {
+			// info 读取异常同样阻断保存链路，防止失败提示文案落盘
+			editorLoadErrorRef.current = true;
+			markTabLoadError(filePath.trim(), true);
 			setEditorValue(t('app.readFileFailed', { detail: String(e) }));
 			setEditorInlineDiffState(filePath.trim(), null);
 		}
-	}, [shell, filePath, resolveEditorInlineDiff, setEditorInlineDiffState, setEditorValue, t]);
+	}, [shell, filePath, resolveEditorInlineDiff, setEditorInlineDiffState, setEditorValue, t, markTabLoadError]);
 
 	const onSaveFile = useCallback(async () => {
 		if (!shell || !filePath.trim()) {
+			return;
+		}
+		// info 加载失败的占位内容禁止落盘（防大文件/二进制提示文案覆盖真实文件）
+		if (editorLoadErrorRef.current) {
 			return;
 		}
 		const r = (await shell.invoke('fs:writeFile', filePath.trim(), editorValue)) as {
@@ -450,6 +493,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				setFilePath(newActive.filePath);
 				// info 相邻激活页优先恢复未保存缓冲（与切页路径一致，防关闭引发重读丢修改）
 				if (typeof newActive.draft === 'string') {
+					// info 恢复缓冲时按目标 tab 同步加载失败标记，占位缓冲保持保存拦截
+					editorLoadErrorRef.current = newActive.loadError === true;
 					setEditorValue(newActive.draft);
 				} else {
 					void loadFileIntoEditor(newActive.filePath);
@@ -457,6 +502,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			} else {
 				setFilePath('');
 				setEditorValue('');
+				// info 无激活页时清除加载失败标记，避免误拦后续打开文件的保存
+				editorLoadErrorRef.current = false;
 			}
 		},
 		[openTabs, activeTabId, loadFileIntoEditor, setEditorInlineDiffState, setOpenTabs, setActiveTabId, setFilePath, setEditorValue]
@@ -503,6 +550,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		const tab = openTabs.find((t2) => t2.id === tabId);
 		const targetPath = tab?.filePath.trim();
 		if (!shell || !tab || !targetPath) {
+			return;
+		}
+		// info 加载失败的占位内容禁止落盘（防大文件/二进制提示文案覆盖真实文件）
+		if (editorLoadErrorRef.current || tab.loadError === true) {
 			return;
 		}
 		closeDirtySavingRef.current = true;
@@ -556,6 +607,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				pendingEditorHighlightRangeRef.current = null;
 				// info 目标 tab 有未保存 draft 时直接恢复缓冲内容，跳过磁盘重读，避免未保存修改被覆盖
 				if (typeof tab.draft === 'string') {
+					// info 恢复缓冲时按目标 tab 同步加载失败标记，占位缓冲保持保存拦截
+					editorLoadErrorRef.current = tab.loadError === true;
 					setEditorValue(tab.draft);
 					// info inline diff 基于磁盘原文与打开时内容派生，draft 属编辑态内容，恢复时保持 diff 现状不重算
 					return;
@@ -620,6 +673,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		setActiveTabId(null);
 		setFilePath('');
 		setEditorValue('');
+		// info 关闭工作区时重置加载失败标记，避免影响后续会话
+		editorLoadErrorRef.current = false;
 		pendingEditorHighlightRangeRef.current = null;
 		await refreshThreads();
 		await refreshGit();

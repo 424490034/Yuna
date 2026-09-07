@@ -9,6 +9,8 @@ export type EditorTab = {
 	dirty: boolean;
 	/** 未保存内容缓冲，切页恢复用（保存成功或还原后清空） */
 	draft?: string;
+	/** 编辑器内容加载失败标记（大文件/二进制等占位提示禁止落盘） */
+	loadError?: boolean;
 	/** 仅 `.md` / `.mdx`：当前为源码编辑或 Markdown 预览 */
 	markdownView?: MarkdownTabView;
 };

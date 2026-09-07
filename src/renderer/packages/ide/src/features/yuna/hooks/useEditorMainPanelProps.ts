@@ -53,6 +53,10 @@ export function useEditorMainPanelProps({
 
 	const onEditorValueChange = useCallback(
 		(value: string) => {
+			// info 值未变化时跳过（readOnly 回显等场景），防止假 dirty 引发占位内容落盘
+			if (value === er.editorValue) {
+				return;
+			}
 			setEditorValue(value);
 			const fp = er.filePath.trim();
 			// info 置 dirty 同时把最新内容写入该 tab 的 draft，切页回来可恢复，避免全局单值覆盖丢失
@@ -60,7 +64,7 @@ export function useEditorMainPanelProps({
 				prev.map((tab) => (tab.filePath === fp ? { ...tab, dirty: true, draft: value } : tab))
 			);
 		},
-		[setEditorValue, setOpenTabs, er.filePath]
+		[setEditorValue, setOpenTabs, er.filePath, er.editorValue]
 	);
 
 	return useMemo(
