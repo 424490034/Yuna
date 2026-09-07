@@ -1021,6 +1021,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       delete snapshot.compactState[threadId];
       delete snapshot.discoveredTools[threadId];
       delete snapshot.agentSessions[threadId];
+      // info 联动清理记忆抽取节奏基线
+      delete snapshot.memoryState[threadId];
       clearSubAgentLiveTexts(threadId);
       // info 清理各窗口指向被删线程的焦点（回退到列表首个）
       for (const [winId, cur] of Object.entries(snapshot.currentIdByWin)) {
