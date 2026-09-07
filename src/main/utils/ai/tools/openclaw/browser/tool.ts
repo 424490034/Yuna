@@ -170,7 +170,7 @@ export const browserToolSchema = z.object({
       'waitDownload',
       'responseBody',
     ])
-    .describe('操作类型（尽量对齐 OpenClaw 原版）'),
+    .describe('操作类型（与 OpenClaw 工具协议一致）'),
   target: z
     .enum(['sandbox', 'host', 'node'])
     .describe('对齐字段（本地实现仅支持 host）')
