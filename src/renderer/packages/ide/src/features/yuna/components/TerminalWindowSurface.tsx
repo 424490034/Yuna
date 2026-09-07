@@ -3,6 +3,8 @@ import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
 import type * as React from 'react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TFunction } from '../i18n';
+import { Input, Modal } from 'antd';
+import type { InputRef } from 'antd';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
@@ -134,6 +136,9 @@ type TabHeaderContextMenuState = {
 	x: number;
 	y: number;
 };
+
+/** 标签重命名弹窗目标（sessionId + 初始标题） */
+type TerminalTabRenameTarget = { sessionId: string; initial: string };
 
 type TerminalSplitOrientation = 'horizontal' | 'vertical';
 
@@ -892,6 +897,14 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [contextMenu, setContextMenu] = useState<TerminalContextMenuState | null>(null);
 	const [tabHeaderContextMenu, setTabHeaderContextMenu] = useState<TabHeaderContextMenuState | null>(null);
+	// 标签重命名弹窗目标：null 表示弹窗隐藏
+	const [tabRenameTarget, setTabRenameTarget] = useState<TerminalTabRenameTarget | null>(null);
+	// 标签重命名输入值（受控）
+	const [tabRenameValue, setTabRenameValue] = useState('');
+	// 重命名请求进行中：确定按钮 loading 且防重复提交
+	const [tabRenameBusy, setTabRenameBusy] = useState(false);
+	// 重命名输入框引用：弹窗打开后聚焦并全选预填名称
+	const tabRenameInputRef = useRef<InputRef>(null);
 	const [windowMaximized, setWindowMaximized] = useState(false);
 	const [authPromptModal, setAuthPromptModal] = useState<ActiveTerminalAuthPrompt | null>(null);
 	const [settingsOpenProfileRequest, setSettingsOpenProfileRequest] =
@@ -963,6 +976,49 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 	const closeTabHeaderContextMenu = useCallback(() => {
 		setTabHeaderContextMenu(null);
 	}, []);
+
+	// 打开标签重命名弹窗：预填当前标题
+	const openTabRenameModal = useCallback((sessionId: string, initial: string) => {
+		setTabRenameValue(initial);
+		setTabRenameTarget({ sessionId, initial });
+	}, []);
+
+	// 关闭标签重命名弹窗并复位 loading
+	const closeTabRenameModal = useCallback(() => {
+		setTabRenameTarget(null);
+		setTabRenameBusy(false);
+	}, []);
+
+	// 确认重命名：空值或未变化直接关闭；请求期间确定按钮保持 loading，失败时保留弹窗等待重试
+	const confirmTabRename = useCallback(async () => {
+		const target = tabRenameTarget;
+		if (!target || tabRenameBusy || !shell) {
+			return;
+		}
+		const next = tabRenameValue.trim();
+		if (!next || next === target.initial) {
+			closeTabRenameModal();
+			return;
+		}
+		setTabRenameBusy(true);
+		try {
+			await shell.invoke('term:sessionRename', target.sessionId, next);
+			closeTabRenameModal();
+		} finally {
+			setTabRenameBusy(false);
+		}
+	}, [shell, tabRenameTarget, tabRenameBusy, tabRenameValue, closeTabRenameModal]);
+
+	// 重命名弹窗打开后聚焦输入框并全选预填名称（等价旧原生 prompt 的全选体验）
+	useEffect(() => {
+		if (!tabRenameTarget) {
+			return undefined;
+		}
+		const timer = window.setTimeout(() => {
+			tabRenameInputRef.current?.focus({ cursor: 'all' });
+		}, 0);
+		return () => window.clearTimeout(timer);
+	}, [tabRenameTarget]);
 
 	const registerRuntime = useCallback((sessionId: string, runtime: TerminalRuntimeControls | null) => {
 		if (runtime) {
@@ -1988,14 +2044,8 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 						onClick={() => {
 							const id = tabHeaderContextMenu.sessionId;
 							const currentTitle = sessions.find((s) => s.id === id)?.title ?? '';
-							const nextTitle = window
-								.prompt(t('app.universalTerminalTabHeader.renamePrompt'), currentTitle)
-								?.trim();
 							closeTabHeaderContextMenu();
-							if (!nextTitle) {
-								return;
-							}
-							void shell.invoke('term:sessionRename', id, nextTitle);
+							openTabRenameModal(id, currentTitle);
 						}}
 					>
 						{t('app.universalTerminalTabHeader.renameTerminal')}
@@ -2222,6 +2272,27 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 					onSubmit={(value, remember) => void submitAuthPrompt(value, remember)}
 				/>
 			) : null}
+			{/* 标签重命名弹窗：getContainer=false 内联渲染在当前窗口组件树内，等价挂载到当前窗口容器 */}
+			<Modal
+				open={tabRenameTarget != null}
+				title={t('app.universalTerminalTabHeader.renameTerminal')}
+				okText={t('common.rename')}
+				cancelText={t('common.cancel')}
+				confirmLoading={tabRenameBusy}
+				getContainer={false}
+				zIndex={12000}
+				destroyOnHidden
+				onOk={() => void confirmTabRename()}
+				onCancel={closeTabRenameModal}
+			>
+				<Input
+					ref={tabRenameInputRef}
+					value={tabRenameValue}
+					placeholder={t('app.universalTerminalTabHeader.renamePrompt')}
+					onChange={(e) => setTabRenameValue(e.target.value)}
+					onPressEnter={() => void confirmTabRename()}
+				/>
+			</Modal>
 		</div>
 	);
 });
