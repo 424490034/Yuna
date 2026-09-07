@@ -1411,8 +1411,9 @@ export async function buildIdeToolSet(
                   : interaction,
               );
               const subToolSet = subTools as Record<string, unknown>;
-              // info 嵌套剥离：任务族/命令执行/交互门工具（审批/用户输入/计划提问/清单/草稿）——
+              // info 嵌套剥离：任务族/命令执行/交互门/工具发现工具（审批/用户输入/计划提问/清单/草稿/检索发现）——
               // info 交互工具经 interaction 透传会对子 agent 开放，引发清单覆盖与跨轮挂起风险
+              // info tool_search 亦剥离：子 agent 单轮任务 prompt 自足，工具发现为多轮主循环设计（搜到不能调、发现不持久化）
               for (const nested of [
                 'TaskCreate',
                 'TaskList',
@@ -1424,6 +1425,7 @@ export async function buildIdeToolSet(
                 'request_user_input',
                 'ask_plan_question',
                 'plan_submit_draft',
+                'tool_search',
               ]) {
                 delete subToolSet[nested];
               }
@@ -1553,6 +1555,8 @@ export async function buildIdeToolSet(
           const stopped = subAgentRegistry.finish(task.id, 'stopped', '已被主 agent 停止');
           // info 仅本次真正转 stopped 才通知宿主窗口；已非运行态的重复停止不再误报"已停止"
           if (stopped) {
+            // info 停止的子任务清空实时输出段（与 completed/failed 终态对齐）
+            subAgentLiveTextSink?.(interaction?.asyncWinId ?? '', threadId, task.id, '');
             onBackgroundTaskDone?.({ agentId: task.id, success: false, result: '已被主 agent 停止' });
           }
           return stopped ? `ok: ${input.taskId} 已停止` : `error: ${input.taskId} 已非运行态`;

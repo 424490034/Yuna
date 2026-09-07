@@ -210,6 +210,11 @@ const AGENT_SESSION_SYNC_DEBOUNCE_MS = 250;
 /** 子 agent 实时输出累积表（内存态不落库；线程 → agentId → 流式文本） */
 const subAgentLiveTexts = new Map<string, Record<string, string>>();
 
+/** 清空指定线程的子任务实时输出缓冲（线程删除联动） */
+function clearSubAgentLiveTexts(threadId: string): void {
+  subAgentLiveTexts.delete(threadId);
+}
+
 /** 注册 liveOutput 累积与防抖推送（TaskCreate 流式执行时回调；服务模块加载即接线） */
 registerSubAgentLiveTextSink((asyncWinId, threadId, agentId, delta) => {
   const byAgent = subAgentLiveTexts.get(threadId) ?? {};
@@ -1006,6 +1011,11 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       delete snapshot.messages[threadId];
       delete snapshot.plans[threadId];
       delete snapshot.executedPlanKeys[threadId];
+      // info 联动清理轮次扩展状态（压缩基线/已发现工具/会话快照/实时输出缓冲）
+      delete snapshot.compactState[threadId];
+      delete snapshot.discoveredTools[threadId];
+      delete snapshot.agentSessions[threadId];
+      clearSubAgentLiveTexts(threadId);
       // info 清理各窗口指向被删线程的焦点（回退到列表首个）
       for (const [winId, cur] of Object.entries(snapshot.currentIdByWin)) {
         if (cur === threadId) {
