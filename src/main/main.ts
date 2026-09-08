@@ -55,6 +55,10 @@ import {
   handleRegisterTray,
   refreshTrayRegister,
 } from './utils/tray';
+import {
+  disposeYunaAppTray,
+  initYunaAppTray,
+} from './utils/routerWin/ide/yunaAppTray';
 import { FormatControlModel } from './utils/nodeServer/store/video/format/formatControl';
 import { ElectronControlModel } from './utils/nodeServer/store/electron/control';
 import isAbsolute from 'is-absolute';
@@ -612,6 +616,14 @@ const createWindow = async () => {
     isBasics: true,
   });
 
+  // info IDE 专属托盘：托盘命令经 yuna-shell:trayCommand 广播到 yuna 主窗口（新建对话/打开设置）
+  initYunaAppTray(
+    process.platform === 'win32'
+      ? `${RESOURCES_PATH}/icon.ico`
+      : `${RESOURCES_PATH}/icon.png`,
+    () => app.quit(),
+  );
+
   mainWindow.on('closed', () => {
     // info 清除指定缓存数据
     FormatControlModel.clearFormatControl();
@@ -866,6 +878,7 @@ app.on('window-all-closed', () => {
   // after all windows have been closed
   if ((process as unknown as NodeJS.Process).platform !== 'darwin') {
     destroyTray();
+    disposeYunaAppTray();
     VideoInfoCacheModel.clearAllTimeoutData();
     app.quit();
   }

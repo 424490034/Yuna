@@ -95,9 +95,14 @@ export const createPlatformYunaShell = (): YunaShellAPI => {
     if (!PLATFORM_WINDOW_CHANNELS.has(channel)) {
       return mockShell.invoke(channel, ...args);
     }
-    // info 无窗口身份时退回 mock 单窗模拟（宿主窗口未携带 yunaWinId 的场景）
-    if (!readYunaWinId()) {
+    // info 纯浏览器环境（无 electron 注入）退回 mock 单窗模拟
+    if (!getPlatformElectron()) {
       return mockShell.invoke(channel, ...args);
+    }
+    // info 平台环境下无窗口身份（yunaWinId 缺失）显式失败：
+    // info 假成功会让用户点击最小化/最大化无任何反应，消费方均按 result.ok 安全分支处理
+    if (!readYunaWinId()) {
+      return { ok: false, error: 'yuna-window-unavailable' };
     }
     try {
       switch (channel) {
@@ -137,8 +142,8 @@ export const createPlatformYunaShell = (): YunaShellAPI => {
           return mockShell.invoke(channel, ...args);
       }
     } catch {
-      // info nodeServer 传输失败降级 mock 单窗模拟，保证操作不中断
-      return mockShell.invoke(channel, ...args);
+      // info nodeServer 传输失败显式失败（假成功掩盖窗口操作无效的事实）
+      return { ok: false, error: 'yuna-window-service-unreachable' };
     }
   };
 

@@ -1032,6 +1032,10 @@ const invokeHandler = async (
         const result = await postNodeServer('/ide/settings/rpc', {
           action: 'get',
         });
+        // info 服务不可达时显式失败（假数据兜底会导致用户看到假模型并可能持久化假配置）
+        if (!result) {
+          return { ok: false, error: 'settings-service-unreachable' };
+        }
         const saved = (result?.settings ?? null) as Record<
           string,
           unknown
@@ -1349,8 +1353,10 @@ const invokeHandler = async (
       if (rpc) {
         return rpc;
       }
-      // info 浏览器模式：空会话无 PTY，写入静默成功
-      return { ok: true };
+      // info 平台环境服务不可达时显式失败（假成功会让用户输入石沉大海）；浏览器模式空会话无 PTY 静默成功
+      return getPlatformElectron()
+        ? { ok: false, error: 'terminal-rpc-unreachable' }
+        : { ok: true };
     }
     case channel === 'term:sessionResize': {
       const rpc = await invokeTerminalRpc('sessionResize', [
@@ -1361,7 +1367,10 @@ const invokeHandler = async (
       if (rpc) {
         return rpc;
       }
-      return { ok: true };
+      // info 平台环境不可达显式失败；浏览器模式无 PTY 尺寸同步无意义，静默成功
+      return getPlatformElectron()
+        ? { ok: false, error: 'terminal-rpc-unreachable' }
+        : { ok: true };
     }
     case channel === 'term:sessionKill': {
       const rpc = await invokeTerminalRpc('sessionKill', [args[0] ?? '']);
@@ -1376,7 +1385,10 @@ const invokeHandler = async (
         session.disposeBinding?.();
         mockTermSessions.delete(id);
       }
-      return { ok: true };
+      // info 平台环境不可达显式失败（假成功会让 PTY 存活却显示已关闭）；浏览器模式 mock 会话清理即成功
+      return getPlatformElectron()
+        ? { ok: false, error: 'terminal-rpc-unreachable' }
+        : { ok: true };
     }
     case channel === 'term:sessionUnsubscribe': {
       await invokeTerminalRpc('sessionUnsubscribe', [args[0] ?? '']);
@@ -1704,31 +1716,36 @@ const invokeHandler = async (
       if (rpc) {
         return rpc;
       }
-      return { ok: true, hasPassword: false };
+      // info 平台环境不可达显式失败（假报"无密码"会误导用户）；浏览器模式无密码存储回落
+      return getPlatformElectron()
+        ? { ok: false, error: 'terminal-rpc-unreachable' }
+        : { ok: true, hasPassword: false };
     }
     case channel === 'term:profilePasswordSet': {
       const rpc = await invokeTerminalRpc('profilePasswordSet', [
         args[0] ?? '',
         args[1] ?? '',
       ]);
-      return rpc ?? { ok: true };
+      // info 假成功会让密码"保存成功"实际未存，平台环境不可达必须显式失败
+      return rpc ?? { ok: false, error: 'terminal-rpc-unreachable' };
     }
     case channel === 'term:profilePasswordClear': {
       const rpc = await invokeTerminalRpc('profilePasswordClear', [
         args[0] ?? '',
       ]);
-      return rpc ?? { ok: true };
+      return rpc ?? { ok: false, error: 'terminal-rpc-unreachable' };
     }
     case channel === 'term:profilePasswordCacheSet': {
       const rpc = await invokeTerminalRpc('profilePasswordCacheSet', [
         args[0] ?? '',
         args[1] ?? '',
       ]);
-      return rpc ?? { ok: true };
+      return rpc ?? { ok: false, error: 'terminal-rpc-unreachable' };
     }
     case channel === 'term:settingsSync': {
       const rpc = await invokeTerminalRpc('settingsSync', [args[0] ?? null]);
-      return rpc ?? { ok: true };
+      // info 设置同步失败静默会导致配置漂移，平台环境显式失败；浏览器模式无同步目标
+      return rpc ?? { ok: false, error: 'terminal-rpc-unreachable' };
     }
     case channel === 'term:sftpConnect': {
       const rpc = await invokeTerminalRpc('sftpConnect', [
@@ -1739,7 +1756,8 @@ const invokeHandler = async (
     }
     case channel === 'term:sftpDisconnect': {
       const rpc = await invokeTerminalRpc('sftpDisconnect', [args[0] ?? '']);
-      return rpc ?? { ok: true };
+      // info 断开失败静默会让会话显示已断开实际仍连接；浏览器模式无 SFTP 连接
+      return rpc ?? { ok: false, error: 'terminal-rpc-unreachable' };
     }
     case channel === 'term:sftpList': {
       const rpc = await invokeTerminalRpc('sftpList', [
@@ -1908,7 +1926,8 @@ const invokeHandler = async (
 /** 创建 yunaShell mock 实例 */
 export const createYunaShellMock = () => ({
   invoke: invokeHandler,
-  setUnreadBadgeCount: async () => undefined,
+  // info 未读徽标：不定义直接方法，强制调用方走 invoke('app:setUnreadBadgeCount') 真实通道
+  // info（直接方法存在会遮蔽已接通 /yuna/window/manage 的 invoke 分支，导致徽标永久失效）
   getPathForFile: (file: File) => file.name,
   subscribeChat: (callback: (payload: unknown) => void) => {
     chatListeners.add(callback);
@@ -2007,7 +2026,11 @@ export const createYunaShellMock = () => ({
         },
       ),
     ),
-  subscribeTrayCommand: noopUnsubscribe,
+  // info 主进程托盘命令广播（新建对话/打开设置；主进程 yunaAppTray 发送）
+  subscribeTrayCommand: (callback: (payload: { command?: string }) => void) =>
+    subscribePlatformChannel('yuna-shell:trayCommand', (payload) =>
+      callback((payload ?? {}) as { command?: string }),
+    ),
   subscribeAutoUpdateStatus: (callback: (status: unknown) => void) =>
     subscribePlatformChannel('yuna-shell:autoUpdateStatusChanged', (status) =>
       callback(status),
