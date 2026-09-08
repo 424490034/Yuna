@@ -1408,7 +1408,7 @@ export const messagesZhCN: Record<string, string> = {
 	'settings.bots.action.remove': '删除',
 	'settings.bots.switch.on': '已启用',
 	'settings.bots.switch.off': '已暂停',
-	'settings.bots.switch.hint': '控制这个机器人是否启动监听',
+	'settings.bots.switch.hint': '当前仅保存配置，监听运行时将在后续版本提供',
 	'settings.bots.test.running': '正在测试连通性',
 	'settings.bots.test.runningHint': '正在验证凭据、网络和平台入口…',
 	'settings.bots.test.success': '连接正常',

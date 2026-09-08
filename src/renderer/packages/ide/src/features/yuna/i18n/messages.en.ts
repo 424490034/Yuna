@@ -1435,7 +1435,7 @@ export const messagesEn: Record<string, string> = {
 	'settings.bots.action.remove': 'Remove',
 	'settings.bots.switch.on': 'Enabled',
 	'settings.bots.switch.off': 'Paused',
-	'settings.bots.switch.hint': 'Control whether this bot listener is running',
+	'settings.bots.switch.hint': 'Saves configuration only; the listener runtime is coming in a later release',
 	'settings.bots.test.running': 'Testing connectivity',
 	'settings.bots.test.runningHint': 'Checking credentials, network, and platform entrypoints…',
 	'settings.bots.test.success': 'Connection OK',
