@@ -24,6 +24,8 @@ export default function App() {
 
   // 监听 data-color-scheme 属性变化，驱动 antd 算法切换
   useEffect(() => {
+    // info 挂载后先同步一次：窗口挂载早于主题应用时，初始快照可能读到过期值
+    setAntdScheme(readDomColorScheme());
     const observer = new MutationObserver(() => {
       setAntdScheme(readDomColorScheme());
     });
