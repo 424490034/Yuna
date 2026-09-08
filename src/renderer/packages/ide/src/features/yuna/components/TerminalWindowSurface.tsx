@@ -903,6 +903,8 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 	const [tabRenameValue, setTabRenameValue] = useState('');
 	// 重命名请求进行中：确定按钮 loading 且防重复提交
 	const [tabRenameBusy, setTabRenameBusy] = useState(false);
+	// 关闭运行中标签确认弹窗目标：null 表示弹窗隐藏（替代阻塞式 window.confirm）
+	const [closeConfirmTarget, setCloseConfirmTarget] = useState<{ id: string; title: string } | null>(null);
 	// 重命名输入框引用：弹窗打开后聚焦并全选预填名称
 	const tabRenameInputRef = useRef<InputRef>(null);
 	const [windowMaximized, setWindowMaximized] = useState(false);
@@ -1167,17 +1169,11 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 
 	createSessionRef.current = createSession;
 
-	const closeSession = useCallback(
-		async (id: string, options?: { force?: boolean }) => {
+	// 执行关闭会话：kill + 状态清理（closeSession 确认后调用）
+	const performCloseSession = useCallback(
+		async (id: string) => {
 			if (!shell) {
 				return;
-			}
-			const session = sessions.find((item) => item.id === id);
-			if (!options?.force && session?.alive) {
-				const confirmed = window.confirm(`Close terminal "${session.title}"? Running processes will be terminated.`);
-				if (!confirmed) {
-					return;
-				}
 			}
 			await shell.invoke('term:sessionKill', id).catch(() => {
 				/* ignore */
@@ -1208,8 +1204,33 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 				return next;
 			});
 		},
-		[sessions, shell]
+		[shell]
 	);
+
+	const closeSession = useCallback(
+		async (id: string, options?: { force?: boolean }) => {
+			if (!shell) {
+				return;
+			}
+			const session = sessions.find((item) => item.id === id);
+			// 运行中标签需用户确认：改用 antd Modal（阻塞式 window.confirm 会冻结 renderer 且无法自动化）
+			if (!options?.force && session?.alive) {
+				setCloseConfirmTarget({ id, title: session.title });
+				return;
+			}
+			await performCloseSession(id);
+		},
+		[sessions, shell, performCloseSession]
+	);
+
+	// 确认关闭运行中标签（弹窗"关闭"按钮）
+	const confirmCloseSession = useCallback(() => {
+		const target = closeConfirmTarget;
+		setCloseConfirmTarget(null);
+		if (target) {
+			void performCloseSession(target.id);
+		}
+	}, [closeConfirmTarget, performCloseSession]);
 
 	const duplicateSession = useCallback(
 		async (id: string, options?: { activate?: boolean }) => {
@@ -2292,6 +2313,23 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 					onChange={(e) => setTabRenameValue(e.target.value)}
 					onPressEnter={() => void confirmTabRename()}
 				/>
+			</Modal>
+			{/* 关闭运行中标签确认弹窗：替代阻塞式 window.confirm */}
+			<Modal
+				open={closeConfirmTarget != null}
+				title={t('app.universalTerminalTabHeader.closeConfirmTitle')}
+				okText={t('app.universalTerminalTabHeader.closeConfirmOk')}
+				cancelText={t('common.cancel')}
+				okButtonProps={{ danger: true }}
+				getContainer={false}
+				zIndex={12000}
+				destroyOnHidden
+				onOk={confirmCloseSession}
+				onCancel={() => setCloseConfirmTarget(null)}
+			>
+				{closeConfirmTarget
+					? t('app.universalTerminalTabHeader.closeConfirmBody', { title: closeConfirmTarget.title })
+					: null}
 			</Modal>
 		</div>
 	);

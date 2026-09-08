@@ -2436,8 +2436,15 @@ export interface IdeRunningTurnEntry {
 /** 运行中对话轮注册表（threadId → 条目） */
 const runningTurns = new Map<string, IdeRunningTurnEntry>();
 
-/** 推送事件到宿主 IDE 窗口（子窗口身份解析到宿主；窗口不存在时静默丢弃；供 chatRpc 复用） */
+/** 推送事件到发起 IDE 窗口（子窗口事件留在子窗口；窗口不存在时回退宿主，仍无则静默丢弃） */
 export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
+  // info 优先发给发起窗口自身：editor/终端等子窗口发起的会话，审批卡与流式事件必须回到发起窗口
+  const direct = getYunaWindowById(yunaWinId);
+  if (direct && !direct.isDestroyed()) {
+    direct.webContents.send(IDE_CHAT_EVENT_CHANNEL, payload);
+    return;
+  }
+  // info 发起窗口已关闭时回退宿主窗口（会话事件不因窗口关闭而丢失）
   const hostKey = resolveYunaWindowHostId(yunaWinId) ?? yunaWinId;
   const win = getYunaWindowById(hostKey);
   if (win && !win.isDestroyed()) {

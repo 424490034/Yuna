@@ -3,6 +3,7 @@ import type { PluginInstallScope, PluginPanelState } from '../../types/pluginMar
 import type { PluginRuntimeState } from '../../types/pluginRuntimeTypes';
 import { useI18n } from '../../i18n';
 import { VoidSelect } from '../common/VoidSelect';
+import { Modal } from 'antd';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
@@ -88,6 +89,9 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 	const [toast, setToast] = useState<ToastState>(null);
 	const [expandedByMarketplace, setExpandedByMarketplace] = useState<Record<string, boolean>>({});
 	const [installScope, setInstallScope] = useState<PluginInstallScope>('user');
+	// 危险操作确认弹窗（替代阻塞式 window.confirm）：onConfirm 为用户确认后执行的动作
+	const [pendingConfirm, setPendingConfirm] = useState<{ title: string; content: string; onConfirm: () => boolean | Promise<boolean> | void | Promise<void> } | null>(null);
+	const [confirmBusy, setConfirmBusy] = useState(false);
 	const toastTimerRef = useRef<number | null>(null);
 	const toastExitTimerRef = useRef<number | null>(null);
 
@@ -354,15 +358,18 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 
 	const handleRemoveMarketplace = useCallback(
 		async (name: string) => {
-			if (!window.confirm(t('settings.plugins.confirmRemoveMarketplace', { name }))) {
-				return;
-			}
-			await invokePluginAction(
-				`remove:${name}`,
-				'plugins:removeMarketplace',
-				{ name },
-				t('settings.plugins.marketplaceRemoved')
-			);
+			// 确认弹窗改 antd Modal（阻塞式 window.confirm 会冻结 renderer）
+			setPendingConfirm({
+				title: t('settings.plugins.removeMarketplaceTitle'),
+				content: t('settings.plugins.confirmRemoveMarketplace', { name }),
+				onConfirm: () =>
+					invokePluginAction(
+						`remove:${name}`,
+						'plugins:removeMarketplace',
+						{ name },
+						t('settings.plugins.marketplaceRemoved')
+					),
+			});
 		},
 		[invokePluginAction, t]
 	);
@@ -393,15 +400,18 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 
 	const handleUninstall = useCallback(
 		async (installDir: string, pluginName: string) => {
-			if (!window.confirm(t('settings.plugins.confirmUninstallPlugin', { name: pluginName }))) {
-				return;
-			}
-			await invokePluginAction(
-				`uninstall:${installDir}`,
-				'plugins:uninstall',
-				{ installDir },
-				t('settings.plugins.pluginUninstalled')
-			);
+			// 确认弹窗改 antd Modal（阻塞式 window.confirm 会冻结 renderer）
+			setPendingConfirm({
+				title: t('settings.plugins.uninstallPluginTitle'),
+				content: t('settings.plugins.confirmUninstallPlugin', { name: pluginName }),
+				onConfirm: () =>
+					invokePluginAction(
+						`uninstall:${installDir}`,
+						'plugins:uninstall',
+						{ installDir },
+						t('settings.plugins.pluginUninstalled')
+					),
+			});
 		},
 		[invokePluginAction, t]
 	);
@@ -861,6 +871,33 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 					{toast.text}
 				</div>
 			) : null}
+
+			{/* 危险操作确认弹窗：替代阻塞式 window.confirm */}
+			<Modal
+				open={pendingConfirm != null}
+				title={pendingConfirm?.title ?? null}
+				cancelText={t('common.cancel')}
+				confirmLoading={confirmBusy}
+				okButtonProps={{ danger: true }}
+				getContainer={false}
+				zIndex={12000}
+				destroyOnHidden
+				onOk={async () => {
+					if (!pendingConfirm) {
+						return;
+					}
+					setConfirmBusy(true);
+					try {
+						await pendingConfirm.onConfirm();
+					} finally {
+						setConfirmBusy(false);
+						setPendingConfirm(null);
+					}
+				}}
+				onCancel={() => setPendingConfirm(null)}
+			>
+				{pendingConfirm?.content ?? null}
+			</Modal>
 		</div>
 	);
 }

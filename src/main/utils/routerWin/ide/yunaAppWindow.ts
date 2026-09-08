@@ -215,6 +215,9 @@ const createYunaWindow = (opts: {
       contextIsolation: true,
       sandbox: false,
       webviewTag: true,
+      // info 禁用后台节流：独立终端窗被遮挡时 renderer 会被冻结（CDP 无响应、beforeunload
+      // confirm 被抑制导致关闭挂死、且冻结窗会阻塞 openOrFocus 新建窗口），终端场景不可接受
+      backgroundThrottling: false,
       preload: PreloadPath,
     },
   });

@@ -1648,6 +1648,14 @@ const invokeHandler = async (
       ]);
       return rpc ?? { ok: false, error: 'terminal-rpc-unreachable' };
     }
+    case channel === 'term:sessionRename': {
+      // info 平台环境：重命名终端会话标题（主进程注册表 + listChanged 广播）；浏览器模式诚实失败
+      const rpc = await invokeTerminalRpc('sessionRename', [
+        args[0] ?? '',
+        args[1] ?? '',
+      ]);
+      return rpc ?? { ok: false, error: 'terminal-rpc-unreachable' };
+    }
     case channel === 'term:sessionBuffer': {
       // info 平台环境：读取会话输出缓冲切片（默认末尾 16KB，args[1] 可传 maxBytes）
       const rpc = await invokeTerminalRpc('sessionBuffer', [

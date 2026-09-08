@@ -12,19 +12,34 @@ import { Main } from './Main';
 import { Menus, MenusPath } from './consts/menu';
 import { getMenuRoutes } from './utils/menu';
 import { UserThemeProvider } from './providers/userThemeConfig';
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { ConfigProvider, theme } from 'antd';
 import { IdeLayout } from './features/ide';
+import { readDomColorScheme } from './features/yuna/utils/colorMode';
 
 /** IDE 根组件 */
 export default function App() {
+  // antd 主题算法跟随 DOM data-color-scheme（Yuna 主题切换只改该属性，初始渲染后同步一次）
+  const [antdScheme, setAntdScheme] = useState<'light' | 'dark'>(() => readDomColorScheme());
+
+  // 监听 data-color-scheme 属性变化，驱动 antd 算法切换
+  useEffect(() => {
+    const observer = new MutationObserver(() => {
+      setAntdScheme(readDomColorScheme());
+    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-color-scheme'] });
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <Router>
       <Routes>
         <Route
           path="/"
           element={
-            <ConfigProvider theme={{ algorithm: theme.defaultAlgorithm }}>
+            <ConfigProvider
+              theme={{ algorithm: antdScheme === 'dark' ? theme.darkAlgorithm : theme.defaultAlgorithm }}
+            >
               <UserThemeProvider>
                 <Main />
               </UserThemeProvider>

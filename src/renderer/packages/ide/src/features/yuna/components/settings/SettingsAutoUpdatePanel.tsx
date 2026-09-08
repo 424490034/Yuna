@@ -180,18 +180,18 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 							Yuna IDE v{currentVersion}
 						</div>
 						<p className="ref-settings-agent-card-desc">
-							{updateStatus.state === 'not-available' 
-								? '当前已是最新版本' 
-								: updateStatus.state === 'available' 
+							{updateStatus.state === 'not-available'
+								? t('settings.autoUpdate.notAvailable')
+								: updateStatus.state === 'available'
 									? `新版本 v${updateStatus.info.version} 可用`
-									: '检查更新以获取最新版本'}
+									: t('settings.autoUpdate.checkForUpdates')}
 						</p>
 					</div>
 					<button
 						type="button"
 						className="ref-settings-add-model"
 						onClick={handleCheckForUpdates}
-						disabled={checking || !autoUpdateEnabled}
+						disabled={checking || !autoUpdateEnabled || updateStatus.state === 'not-available'}
 					>
 						{checking ? '检查中...' : '检查更新'}
 					</button>
