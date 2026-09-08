@@ -7,6 +7,7 @@ import {
 } from '../../../../components/ai/shared/UnifiedAiChatPanel';
 import type { PromptGroupConfig } from '../../../../components/ai/shared/AiChatPanel/types';
 import { ResizableAiDrawer } from '../../../../components/ai/shared/ResizableAiDrawer';
+import { AiSharedThemeProvider } from '../../../../components/ai/shared/providers/AiSharedThemeProvider';
 import { useModelSelection } from '../../../openclaw/hooks/useModelSelection';
 import { WALLPAPER_QUICK_ACTIONS } from './consts';
 import type { UseAiChatResult } from '../../../../components/ai/shared/hooks/useAiChat';
@@ -56,27 +57,30 @@ export function WallpaperAiDrawer(props: WallpaperAiDrawerProps): JSX.Element {
       visible={visible}
       featureLabel="WallpaperAiDrawer"
     >
-      <UnifiedAiChatPanel
-        featureType="wallpaper"
-        featureSlots={featureSlots}
-        chat={chat}
-        conversationSessions={conversationSessions}
-        customSendMessage={customSendMessage}
-        title="壁纸 AI 助手"
-        welcomeTitle="壁纸 AI 助手"
-        welcomeDescription="我可以帮你批量添加壁纸、切换壁纸、调整壁纸设置，直接输入需求开始对话"
-        promptGroups={[
-          {
-            items: WALLPAPER_PROMPT_ITEMS as unknown as PromptGroupConfig['items'],
-            className: 'wallpaper-ai-prompt',
-          },
-        ]}
-        modelMenuItems={modelMenuItems}
-        selectedModelId={selectedModelId}
-        isVisionModel={isVisionModel}
-        onModelChange={handleModelChange}
-        onClose={onClose}
-      />
+      {/* info 局部主题 Provider：注入 CSS 变量集并提供可用的 updateTheme（缺失时主题按钮为 no-op） */}
+      <AiSharedThemeProvider>
+        <UnifiedAiChatPanel
+          featureType="wallpaper"
+          featureSlots={featureSlots}
+          chat={chat}
+          conversationSessions={conversationSessions}
+          customSendMessage={customSendMessage}
+          title="壁纸 AI 助手"
+          welcomeTitle="壁纸 AI 助手"
+          welcomeDescription="我可以帮你批量添加壁纸、切换壁纸、调整壁纸设置，直接输入需求开始对话"
+          promptGroups={[
+            {
+              items: WALLPAPER_PROMPT_ITEMS as unknown as PromptGroupConfig['items'],
+              className: 'wallpaper-ai-prompt',
+            },
+          ]}
+          modelMenuItems={modelMenuItems}
+          selectedModelId={selectedModelId}
+          isVisionModel={isVisionModel}
+          onModelChange={handleModelChange}
+          onClose={onClose}
+        />
+      </AiSharedThemeProvider>
     </ResizableAiDrawer>
   );
 }
