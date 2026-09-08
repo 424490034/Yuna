@@ -80,7 +80,7 @@ function modelDisplayText(
 		return normalizedModelId;
 	}
 	const providerName = providerDisplayLabel(model.providerId, modelProviders);
-	const modelName = model.displayName.trim() || model.requestName || model.id;
+	const modelName = (model.displayName ?? '').trim() || model.requestName || model.id;
 	return providerName ? `${modelName} (${providerName})` : modelName;
 }
 
@@ -173,7 +173,7 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 		() =>
 			modelEntries.map((model) => ({
 				id: model.id,
-				label: model.displayName.trim() || model.requestName || model.id,
+				label: (model.displayName ?? '').trim() || model.requestName || model.id,
 			})),
 		[modelEntries]
 	);

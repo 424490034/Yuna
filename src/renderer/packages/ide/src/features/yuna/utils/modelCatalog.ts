@@ -195,7 +195,7 @@ function normalizeRequestName(name: string): string {
 }
 
 function isBlankProviderEntry(entry: UserModelEntry): boolean {
-	return entry.displayName.trim().length === 0 && entry.requestName.trim().length === 0;
+	return (entry.displayName ?? '').trim().length === 0 && (entry.requestName ?? '').trim().length === 0;
 }
 
 function normalizePositiveInt(value: number | undefined): number | undefined {
@@ -206,9 +206,9 @@ function normalizePositiveInt(value: number | undefined): number | undefined {
 }
 
 function applyDiscoveredFields(entry: UserModelEntry, model: DiscoveredProviderModel): UserModelEntry {
-	const isUnconfiguredEntry = entry.requestName.trim().length === 0;
-	const requestName = entry.requestName.trim() || model.requestName.trim();
-	const displayName = entry.displayName.trim() || model.displayName?.trim() || requestName;
+	const isUnconfiguredEntry = (entry.requestName ?? '').trim().length === 0;
+	const requestName = (entry.requestName ?? '').trim() || (model.requestName ?? '').trim();
+	const displayName = (entry.displayName ?? '').trim() || model.displayName?.trim() || requestName;
 	const contextWindowTokens = entry.contextWindowTokens ?? normalizePositiveInt(model.contextWindowTokens);
 	const discoveredMaxOutputTokens = normalizePositiveInt(model.maxOutputTokens);
 	const maxOutputTokens =
@@ -250,7 +250,7 @@ export function mergeDiscoveredProviderModels(
 	let addedCount = 0;
 
 	for (const model of discovered) {
-		const requestName = model.requestName.trim();
+		const requestName = (model.requestName ?? '').trim();
 		if (!requestName) {
 			continue;
 		}

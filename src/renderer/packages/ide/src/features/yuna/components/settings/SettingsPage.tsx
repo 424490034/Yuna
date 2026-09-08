@@ -915,7 +915,7 @@ export function SettingsPage({
 				}));
 				setProviderDiscoverModal({
 					providerId: provider.id,
-					providerName: provider.displayName.trim() || t('settings.providerUntitled'),
+					providerName: (provider.displayName ?? '').trim() || t('settings.providerUntitled'),
 					mergedEntries: merged.entries,
 					addedCount: merged.addedCount,
 					totalDiscovered: merged.totalDiscovered,
@@ -1459,7 +1459,7 @@ export function SettingsPage({
 													>
 														<span className="ref-settings-provider-summary-chev" aria-hidden />
 														<span className="ref-settings-provider-summary-text">
-															{prov.displayName.trim() || t('settings.providerUntitled')}
+															{(prov.displayName ?? '').trim() || t('settings.providerUntitled')}
 														</span>
 														<span className="ref-settings-provider-summary-tag">{t(`settings.paradigm.${prov.paradigm}`)}</span>
 													</button>

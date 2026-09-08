@@ -195,18 +195,18 @@ export function useSettings(
 	const modelPickerItems = useMemo((): ModelPickerItem[] => {
 		const enabledSet = new Set(enabledModelIds);
 		return modelEntries
-			.filter((e) => enabledSet.has(e.id) && (e.displayName.trim() || e.requestName.trim()))
-			.map((e) => {
-				const paradigm = paradigmForModelEntry(e, modelProviders);
-				const paradigmLabel = paradigm ? t(`settings.paradigm.${paradigm}`) : '—';
-				const provLabel = modelProviders.find((p) => p.id === e.providerId)?.displayName?.trim() ?? '';
-				return {
-					id: e.id,
-					label: e.displayName.trim() || e.requestName,
-					description: `${paradigmLabel} · ${e.requestName || t('modelPicker.requestNameMissing')}`,
-					providerLabel: provLabel,
-				};
-			});
+		.filter((e) => enabledSet.has(e.id) && ((e.displayName ?? '').trim() || (e.requestName ?? '').trim()))
+		.map((e) => {
+			const paradigm = paradigmForModelEntry(e, modelProviders);
+			const paradigmLabel = paradigm ? t(`settings.paradigm.${paradigm}`) : '—';
+			const provLabel = modelProviders.find((p) => p.id === e.providerId)?.displayName?.trim() ?? '';
+			return {
+				id: e.id,
+				label: (e.displayName ?? '').trim() || e.requestName,
+				description: `${paradigmLabel} · ${e.requestName || t('modelPicker.requestNameMissing')}`,
+				providerLabel: provLabel,
+			};
+		});
 	}, [enabledModelIds, modelEntries, modelProviders, t]);
 
 	const modelPillLabel = useMemo(() => {
@@ -214,7 +214,7 @@ export function useSettings(
 			return t('modelPicker.selectModel');
 		}
 		const e = modelEntries.find((x) => x.id === defaultModel);
-		return e ? e.displayName.trim() || e.requestName || defaultModel : defaultModel;
+		return e ? (e.displayName ?? '').trim() || e.requestName || defaultModel : defaultModel;
 	}, [defaultModel, modelEntries, t]);
 
 	// ── Callbacks ──

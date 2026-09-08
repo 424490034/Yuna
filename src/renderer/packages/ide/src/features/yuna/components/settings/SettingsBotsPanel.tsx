@@ -236,7 +236,7 @@ function modelLabel(modelId: string | undefined, modelEntries: UserModelEntry[],
 		return t('settings.bots.option.notSet');
 	}
 	const entry = modelEntries.find((item) => item.id === modelId);
-	return entry?.displayName.trim() || entry?.requestName || modelId;
+	return (entry?.displayName ?? '').trim() || entry?.requestName || modelId;
 }
 
 function botCardSummary(item: BotIntegrationConfig, t: TFunction): { chats: string; users: string; prompt: string; skills: string } {
@@ -501,7 +501,7 @@ function BotEditorModal(props: BotEditorModalProps) {
 			[{ value: '', label: t('settings.bots.option.notSet') }].concat(
 				modelEntries.map((item) => ({
 					value: item.id,
-					label: item.displayName.trim() || item.requestName || item.id,
+					label: (item.displayName ?? '').trim() || item.requestName || item.id,
 				}))
 			),
 		[modelEntries, t]
