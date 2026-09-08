@@ -20,6 +20,19 @@ export const markBackendReady = (): void => {
 /** 查询后端是否已就绪 */
 export const isBackendReady = (): boolean => backendReady;
 
+// info 接入主进程就绪信号：订阅 backend:ready 推送 + 主动查询 backend:is-ready（防推送早于监听注册丢失）
+if (typeof window !== 'undefined' && window.electron?.ipcRenderer) {
+  window.electron.ipcRenderer.once('backend:ready', () => markBackendReady());
+  window.electron.ipcRenderer
+    .invokeMessage('backend:is-ready')
+    .then((ready: unknown) => {
+      if (ready === true) markBackendReady();
+    })
+    .catch(() => {
+      /* 查询失败留给推送或超时兜底 */
+    });
+}
+
 /** 等待后端就绪；已就绪立即返回，未就绪则等待标记或超时兜底 */
 export const waitBackendReady = (timeoutMs = 15000): Promise<void> => {
   if (backendReady) return Promise.resolve();
