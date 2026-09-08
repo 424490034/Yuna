@@ -100,7 +100,7 @@ export interface ComposerSurfaceActions {
   removeToken: (tokenId: string) => void;
   // info 插入 Token
   insertToken: (token: ComposerDraftToken) => void;
-  // info 在光标处插入纯文本（FileSupportTags 等智能标签使用）
+  // info 在光标处插入纯文本（快捷短语、斜杠命令等使用）
   insertText: (text: string) => void;
   // info 获取当前草稿
   getDraft: () => ComposerSerializedDraft;

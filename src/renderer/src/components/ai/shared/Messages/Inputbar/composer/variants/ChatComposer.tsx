@@ -111,7 +111,6 @@ import { type FollowupQueueItem, useFollowupQueue } from '../useFollowupQueue';
 import { useInputHistory } from '../useInputHistory';
 import type { InputHistoryDirection } from '../inputHistoryNavigation';
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock';
-import { FileSupportTags } from '../../FileSupportTags';
 
 // info Adapter 模块（yuan-platform 适配层）
 import { logger } from '../adapter';
@@ -2488,22 +2487,6 @@ const ChatComposerInner: React.FC<ChatComposerInnerProps> = ({
           onQuickPanelOpen={handleQuickPanelOpen}
           {...controlSlots}
         />
-        {/* info 智能文件操作标签（按附件类型生成可点击操作提示，点击插入范本到输入框） */}
-        {files.length > 0 && (
-          <FileSupportTags
-            files={files as unknown as import('../../FileSupportTags').FileSupportTagsProps['files']}
-            onInsertText={(text) => {
-              actionsRef.current.insertText(text);
-            }}
-            onRemoveFile={(uid) => {
-              setFiles((prev) =>
-                (prev as ComposerAttachment[]).filter(
-                  (file) => String(file.uid) !== uid,
-                ),
-              );
-            }}
-          />
-        )}
       </ComposerPinnedToolsProvider>
     </ComposerToolDerivedStateProvider>
   );
