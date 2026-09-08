@@ -467,7 +467,6 @@ async function upgradeThreadTitleByModel(
     }
     target.title = generated;
     writeSnapshot(snapshot);
-    pushIdeChatEvent(yunaWinId, { type: 'threads-updated', threadId });
     // info 标题升级完成：广播到全部 async 窗口（渲染层 thread_title_updated 消费刷新列表）
     broadcastToYunaWindows('ide-chat:event', {
       type: 'thread_title_updated',
