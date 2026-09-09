@@ -99,7 +99,7 @@ export const DockInitMenuLogo = {
   [DockInitMenuNames.CommonFiles]: 'win/folder',
   [DockInitMenuNames.WallpaperApp]: 'desktops',
   [DockInitMenuNames.EdgeBrowser]: 'browser',
-  [DockInitMenuNames.IdeApp]: 'win/desk',
+  [DockInitMenuNames.IdeApp]: 'win/yuna-code',
   [DockInitMenuNames.ImagePrewApp]: 'imageAndVideo',
 };
 
