@@ -158,4 +158,78 @@ describe('getIdeTeamSessionSnapshot', () => {
     expect(snapshot).not.toBeNull();
     expect(snapshot?.tasks).toEqual([]);
   });
+
+  it('记录含叙事/评审/transcript 字段时完整透传（恢复链路详情不空白）', () => {
+    seedRecord('thread-3', {
+      threadId: 'thread-3',
+      phase: 'delivering',
+      tasks: [
+        {
+          id: 'rev1-t1',
+          expertId: 'frontend-1',
+          expertName: '前端专家',
+          roleType: 'frontend',
+          description: '实现登录页',
+          status: 'completed',
+          dependencies: [],
+          result: '已完成登录页',
+          transcript: ['已完成登录页：实现了表单校验与跳转逻辑'],
+        },
+        {
+          id: 'rev1-t2',
+          expertId: 'reviewer-1',
+          expertName: '评审专家',
+          roleType: 'reviewer',
+          description: '交付评审',
+          status: 'completed',
+          dependencies: ['rev1-t1'],
+          result: '评审通过',
+        },
+      ],
+      originalUserRequest: '做一个登录页',
+      planSummary: '两人分工执行',
+      leaderMessage: '团队已按计划完成登录页交付',
+      reviewSummary: '代码质量达标，评审通过',
+      reviewVerdict: 'approved',
+      finalSummary: '【最终交付】登录页已完成',
+      pendingProposalId: null,
+      revisions: 0,
+      startedAt: 1,
+      updatedAt: 2,
+    });
+
+    const snapshot = getIdeTeamSessionSnapshot('thread-3');
+    expect(snapshot).not.toBeNull();
+    expect(snapshot?.leaderMessage).toBe('团队已按计划完成登录页交付');
+    expect(snapshot?.reviewSummary).toBe('代码质量达标，评审通过');
+    expect(snapshot?.reviewVerdict).toBe('approved');
+    expect(snapshot?.finalSummary).toBe('【最终交付】登录页已完成');
+
+    const tasks = snapshot?.tasks as Array<Record<string, unknown>>;
+    // info transcript 有值时透传（详情面板重建 workflow 数据源）
+    expect(tasks[0].transcript).toEqual(['已完成登录页：实现了表单校验与跳转逻辑']);
+    // info transcript 缺省时字段省略，不造数据
+    expect('transcript' in tasks[1]).toBe(false);
+  });
+
+  it('脏数据叙事字段非字符串时兜底空串', () => {
+    seedRecord('thread-4', {
+      threadId: 'thread-4',
+      phase: 'executing',
+      tasks: [],
+      originalUserRequest: '',
+      planSummary: '',
+      leaderMessage: 123,
+      reviewSummary: null,
+      reviewVerdict: 'bogus',
+      pendingProposalId: null,
+      revisions: 0,
+      startedAt: 1,
+      updatedAt: 2,
+    });
+    const snapshot = getIdeTeamSessionSnapshot('thread-4');
+    expect(snapshot).not.toBeNull();
+    expect(snapshot?.leaderMessage).toBe('');
+    expect(snapshot?.reviewSummary).toBe('');
+  });
 });

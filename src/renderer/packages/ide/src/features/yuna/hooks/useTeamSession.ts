@@ -95,6 +95,8 @@ export type TeamSessionSnapshot = {
 		dependencies: string[];
 		acceptanceCriteria: string[];
 		result?: string;
+		/** 专家完整输出归档（记录中有才下发；恢复后详情面板重建用） */
+		transcript?: string[];
 	}>;
 	planSummary: string;
 	leaderMessage: string;
@@ -1014,6 +1016,39 @@ export function useTeamSession() {
 			if (sessionsRef.current[threadId]) {
 				return;
 			}
+			// info 用归档 transcript 重建各专家 workflow（恢复后详情面板完整可见，不再空白）
+			const roleWorkflowByTaskId: Record<string, TeamRoleWorkflowState> = {};
+			let reviewerTaskId: string | null = null;
+			for (const t of snapshot.tasks) {
+				if (!Array.isArray(t.transcript) || t.transcript.length === 0) {
+					continue;
+				}
+				const transcriptText = t.transcript
+					.map((line) => normalizeTeamSummary(line))
+					.filter(Boolean)
+					.join('\n\n');
+				const roleType = (t.roleType as TeamRoleType) || 'custom';
+				const roleKind: 'specialist' | 'reviewer' =
+					roleType === 'reviewer' ? 'reviewer' : 'specialist';
+				roleWorkflowByTaskId[t.id] = {
+					taskId: t.id,
+					expertId: t.expertId,
+					expertName: t.expertName,
+					roleType,
+					roleKind,
+					streaming: '',
+					streamingThinking: '',
+					liveBlocks: createEmptyLiveAgentBlocks(),
+					messages: transcriptText ? [{ role: 'assistant', content: transcriptText }] : [],
+					lastTurnUsage: null,
+					awaitingReply: false,
+					lastUpdatedAt: Date.now(),
+				};
+				// info 评审角色回填 reviewerTaskId（评审摘要与 workflow 正确关联）
+				if (roleKind === 'reviewer' && reviewerTaskId === null) {
+					reviewerTaskId = t.id;
+				}
+			}
 			const session: TeamSessionState = {
 				phase: snapshot.phase,
 				tasks: snapshot.tasks.map((t) => {
@@ -1047,8 +1082,8 @@ export function useTeamSession() {
 				pendingQuestionRequestId: null,
 				pendingUserInput: null,
 				selectedTaskId: snapshot.tasks[0]?.id ?? null,
-				reviewerTaskId: null,
-				roleWorkflowByTaskId: {},
+				reviewerTaskId,
+				roleWorkflowByTaskId,
 				timelineEntries:
 					snapshot.timelineEntries?.map((entry) => ({ ...entry })) ??
 					[

@@ -83,6 +83,8 @@ interface CaptureRequestRecord {
   durationMs: number | null;
   finished: boolean;
   errorText: string | null;
+  /** 记录来源：browser=内置浏览器 CDP；proxy=MITM 代理外部请求 */
+  source: 'browser' | 'proxy';
 }
 
 /** 页面 Hook 事件记录 */
@@ -240,6 +242,7 @@ const handleDebuggerMessage = (
       durationMs: null,
       finished: false,
       errorText: null,
+      source: 'browser',
     };
     state.requests.set(recordId, record);
     state.requestOrder.push(recordId);
@@ -359,7 +362,7 @@ const toSummary = (record: CaptureRequestRecord) => ({
   id: record.id,
   seq: record.seq,
   tabId: record.tabId,
-  source: 'browser' as const,
+  source: record.source,
   method: record.method,
   url: record.url,
   status: record.status,
@@ -392,7 +395,11 @@ const matchFilters = (
   if (filters.query && !record.url.toLowerCase().includes(filters.query.toLowerCase())) {
     return false;
   }
-  if (filters.source && filters.source !== 'browser') {
+  // info 来源过滤：browser=仅浏览器 CDP 记录；proxy=仅 MITM 代理外部请求；缺省=全部
+  if (filters.source === 'browser' && record.source !== 'browser') {
+    return false;
+  }
+  if (filters.source === 'proxy' && record.source !== 'proxy') {
     return false;
   }
   if (filters.method && record.method.toUpperCase() !== filters.method.toUpperCase()) {
@@ -509,6 +516,7 @@ export const addExternalProxyRequest = (
     durationMs: typeof record.durationMs === 'number' ? record.durationMs : null,
     finished: true,
     errorText: typeof record.errorText === 'string' ? record.errorText : null,
+    source: 'proxy',
   };
   state.requests.set(id, stored);
   state.requestOrder.push(id);
@@ -881,14 +889,17 @@ export const handleCaptureAction = async (
       return { ok: enabled.ok, status: mitm.getBrowserCaptureProxyStatus(), systemProxyError: enabled.ok ? undefined : enabled.error };
     }
     case 'proxyCaRefresh': {
-      const [mitm, { CaInstaller }] = await Promise.all([
+      const [mitm, { CaInstaller }, { SystemProxy }] = await Promise.all([
         import('../../../aiRuntime/ide/browser/browserMitmProxy'),
         import('../../../aiRuntime/ide/browser/browserCaInstaller'),
+        import('../../../aiRuntime/ide/browser/browserSystemProxy'),
       ]);
       const status = mitm.getBrowserCaptureProxyStatus();
       const installed = await CaInstaller.isInstalled(status.caCertPath || undefined);
       mitm.setBrowserCaptureProxyCaInstalled(installed);
-      return { ok: true };
+      // info 同步探测系统代理启用态（仅查询不修改），避免状态卡长期陈旧
+      const systemProxyEnabled = await SystemProxy.isEnabled(status.primaryAddress, status.port);
+      return { ok: true, systemProxyEnabled };
     }
     case 'proxyCaInstall': {
       const [mitm, { CaInstaller }] = await Promise.all([
@@ -896,7 +907,9 @@ export const handleCaptureAction = async (
         import('../../../aiRuntime/ide/browser/browserCaInstaller'),
       ]);
       const status = mitm.getBrowserCaptureProxyStatus();
-      const result = await CaInstaller.install(status.caCertPath);
+      // info 安装范围：user=当前用户信任库；machine=整机（需管理员权限），渲染层 UI 传 scope
+      const scope = payload.scope === 'machine' ? 'machine' : 'user';
+      const result = await CaInstaller.install(status.caCertPath, scope);
       if (result.ok) {
         mitm.setBrowserCaptureProxyCaInstalled(true);
       }
@@ -908,7 +921,8 @@ export const handleCaptureAction = async (
         import('../../../aiRuntime/ide/browser/browserCaInstaller'),
       ]);
       const status = mitm.getBrowserCaptureProxyStatus();
-      const result = await CaInstaller.uninstall(status.caCertPath);
+      const scope = payload.scope === 'machine' ? 'machine' : 'user';
+      const result = await CaInstaller.uninstall(status.caCertPath, scope);
       if (result.ok) {
         mitm.setBrowserCaptureProxyCaInstalled(false);
       }
@@ -917,7 +931,8 @@ export const handleCaptureAction = async (
     case 'proxyExportCa': {
       const mitm = await import('../../../aiRuntime/ide/browser/browserMitmProxy');
       const ca = mitm.exportBrowserCaptureProxyCa();
-      return { ok: true, ca: ca.pem, fileName: ca.fileName, mimeType: ca.mimeType, path: ca.path };
+      // info 嵌套对象契约（渲染层按 payload.ca.pem 读取，对齐 Async browserHandlers）
+      return { ok: true, ca: { pem: ca.pem, fileName: ca.fileName, mimeType: ca.mimeType, path: ca.path } };
     }
     case 'proxyOpenCaPath': {
       const mitm = await import('../../../aiRuntime/ide/browser/browserMitmProxy');
@@ -929,7 +944,9 @@ export const handleCaptureAction = async (
     case 'proxyCopySnippet': {
       // info 生成带代理与 CA 信任参数的请求片段（curl/wget/python/node/env 五种）
       const mitm = await import('../../../aiRuntime/ide/browser/browserMitmProxy');
-      const format = typeof payload.format === 'string' ? payload.format : 'curl';
+      // info 渲染层传 kind（与 Async 契约一致），兼容旧 format 字段
+      const format =
+        typeof payload.kind === 'string' ? payload.kind : typeof payload.format === 'string' ? payload.format : 'curl';
       const status = mitm.getBrowserCaptureProxyStatus();
       const proxyUrl = `http://${status.primaryAddress}:${status.port}`;
       // 抓包代理 CA 证书路径（HTTPS 拦截需外部工具显式信任）

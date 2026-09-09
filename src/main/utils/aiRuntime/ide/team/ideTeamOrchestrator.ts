@@ -101,6 +101,14 @@ export interface IdeTeamSessionRecord {
   originalUserRequest: string;
   /** 计划摘要 */
   planSummary: string;
+  /** lead 叙事消息（plan/done 时更新；恢复链路重建详情用） */
+  leaderMessage: string;
+  /** 交付评审摘要 */
+  reviewSummary: string;
+  /** 交付评审结论 */
+  reviewVerdict: 'approved' | 'revision_needed' | null;
+  /** lead 最终综合总结 */
+  finalSummary: string;
   /** 审批提案 id（挂起时有值） */
   pendingProposalId: string | null;
   /** 已用修订轮次 */
@@ -774,6 +782,8 @@ async function runExpertTask(
     const result = textAcc.text.trim() || '（无输出）';
     task.status = 'completed';
     task.result = result;
+    // info 专家完整输出归档（恢复链路详情面板重建 workflow 用）
+    task.transcript = [result];
     persistRecord(ctx.record);
     pushTeamEvent(ctx, {
       type: 'team_expert_done',
@@ -794,6 +804,8 @@ async function runExpertTask(
     if (!aborted) {
       task.status = 'failed';
       task.result = message;
+      // info 失败原因归档（恢复链路详情可见）
+      task.transcript = [message];
     }
     persistRecord(ctx.record);
     pushTeamEvent(ctx, {
@@ -984,6 +996,7 @@ async function runLeadRevision(
   }
   ctx.record.tasks = [...keptTasks, ...addedTasks];
   ctx.record.planSummary = String(planJson.summary ?? '').trim() || ctx.record.planSummary;
+  ctx.record.leaderMessage = ctx.record.planSummary;
   persistRecord(ctx.record);
   pushTeamEvent(ctx, {
     type: 'team_plan_revised',
@@ -1077,6 +1090,9 @@ async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
         '请评审团队交付，输出两行：第一行 "verdict: approved" 或 "verdict: revision_needed"，第二行为评审摘要。',
     );
     const needsRevision = /revision_needed/i.test(review ?? '');
+    // info 评审结果落库（恢复链路快照下发）
+    ctx.record.reviewVerdict = needsRevision ? 'revision_needed' : 'approved';
+    ctx.record.reviewSummary = review?.trim() || '评审通过';
     pushTeamEvent(ctx, {
       type: 'team_review',
       verdict: needsRevision ? 'revision_needed' : 'approved',
@@ -1113,6 +1129,9 @@ async function runLeadSynthesis(
       '请汇总团队工作成果，输出面向用户的最终交付说明（包含成果摘要、失败任务说明与后续建议）。',
   );
   const finalText = synthesis?.trim() || '团队任务已完成。';
+  // info 最终总结落库（恢复链路快照下发）
+  ctx.record.finalSummary = finalText;
+  persistRecord(ctx.record);
   pushTeamEvent(ctx, { type: 'team_lead_final', summary: finalText });
   return finalText;
 }
@@ -1249,6 +1268,7 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
   transitionPhase(ctx, 'planning');
   ctx.record.tasks = buildTasksFromPlan(planJson, ctx.record.revisions + 1);
   ctx.record.planSummary = String(planJson.summary ?? '').trim() || '团队执行计划已生成';
+  ctx.record.leaderMessage = ctx.record.planSummary;
   persistRecord(ctx.record);
   pushTaskCreatedEvents(ctx);
   pushTeamEvent(ctx, { type: 'team_plan_summary', summary: ctx.record.planSummary });
@@ -1337,6 +1357,10 @@ export function startTeamTurn(input: {
     tasks: [],
     originalUserRequest: input.text,
     planSummary: '',
+    leaderMessage: '',
+    reviewSummary: '',
+    reviewVerdict: null,
+    finalSummary: '',
     pendingProposalId: null,
     revisions: 0,
     startedAt: Date.now(),
@@ -1452,6 +1476,8 @@ interface TeamSnapshotTaskView {
   acceptanceCriteria: string[];
   /** 执行结果（完成/失败时才有） */
   result?: string;
+  /** 专家完整输出归档（记录中有才输出；恢复后详情面板重建用） */
+  transcript?: string[];
 }
 
 /**
@@ -1464,12 +1490,14 @@ interface TeamSnapshotView {
   tasks: TeamSnapshotTaskView[];
   /** 计划摘要 */
   planSummary: string;
-  /** lead 叙事消息（持久化记录无此字段，恒为空串） */
+  /** lead 叙事消息（记录有值才下发） */
   leaderMessage: string;
-  /** 评审摘要（持久化记录无此字段，恒为空串） */
+  /** 评审摘要 */
   reviewSummary: string;
-  /** 评审结论（持久化记录无此字段，恒为 null） */
+  /** 评审结论 */
   reviewVerdict: 'approved' | 'revision_needed' | null;
+  /** lead 最终综合总结（记录有值才下发） */
+  finalSummary?: string;
 }
 
 /**
@@ -1487,6 +1515,9 @@ function toSnapshotTaskView(task: TeamCoreTask): TeamSnapshotTaskView {
     dependencies: task.dependencies,
     acceptanceCriteria: task.acceptanceCriteria ?? [],
     ...(task.result !== undefined ? { result: task.result } : {}),
+    ...(Array.isArray(task.transcript) && task.transcript.length > 0
+      ? { transcript: task.transcript }
+      : {}),
   };
 }
 
@@ -1508,9 +1539,15 @@ export function getIdeTeamSessionSnapshot(threadId: string): Record<string, unkn
     phase: record.phase,
     tasks: (Array.isArray(record.tasks) ? record.tasks : []).map(toSnapshotTaskView),
     planSummary: record.planSummary,
-    leaderMessage: '',
-    reviewSummary: '',
-    reviewVerdict: null,
+    leaderMessage: typeof record.leaderMessage === 'string' ? record.leaderMessage : '',
+    reviewSummary: typeof record.reviewSummary === 'string' ? record.reviewSummary : '',
+    reviewVerdict:
+      record.reviewVerdict === 'approved' || record.reviewVerdict === 'revision_needed'
+        ? record.reviewVerdict
+        : null,
+    ...(typeof record.finalSummary === 'string' && record.finalSummary
+      ? { finalSummary: record.finalSummary }
+      : {}),
   };
   return view as unknown as Record<string, unknown>;
 }

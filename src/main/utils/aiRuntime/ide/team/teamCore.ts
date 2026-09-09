@@ -31,6 +31,8 @@ export interface TeamCoreTask {
   result?: string;
   /** 任务类型（discuss=纯讨论强制只读工具；deliver=交付类；缺省 deliver） */
   kind?: 'discuss' | 'deliver';
+  /** 专家完整输出归档（done 时回填；恢复后详情面板重建 workflow 用） */
+  transcript?: string[];
 }
 
 /** 团队阶段（渲染层 TeamSessionPhase 同构） */

@@ -149,15 +149,20 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
       return { ok: true, settings: cachedTerminalSettings };
     case 'portCheck': {
       const options = (arg(0) ?? {}) as { type?: string; host?: string; port?: number };
+      // info remote/dynamic 均免本机探测（对齐 Async terminalSessionIpc status 契约）
       if (options.type === 'remote') {
-        return { ok: true, listening: false, error: 'remote-unchecked' };
+        return { ok: true, status: 'remote-unchecked' };
+      }
+      if (options.type === 'dynamic') {
+        return { ok: true, status: 'remote-unchecked' };
       }
       const host = typeof options.host === 'string' && options.host ? options.host : '127.0.0.1';
       const port = Number(options.port) || 0;
       if (!port) {
         return { ok: false, error: 'invalid-port' };
       }
-      return { ok: true, ...(await checkLocalPort(host, port)) };
+      const probe = await checkLocalPort(host, port);
+      return { ok: true, status: probe.listening ? 'listening' : 'closed' };
     }
     case 'sftpConnect':
       return (await sftpService.openTerminalSftpConnection(

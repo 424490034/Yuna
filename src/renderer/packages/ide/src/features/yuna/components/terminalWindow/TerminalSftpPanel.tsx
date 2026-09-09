@@ -451,16 +451,26 @@ export const TerminalSftpPanel = memo(function TerminalSftpPanel({
 		[connectionId, currentPath, loadDirectory, shell]
 	);
 
-	/** 重命名远端条目（同名拒绝由远端/错误提示兜底） */
+	/** 重命名弹窗目标：null 表示隐藏（Electron 下 window.prompt 不可用，改用应用内弹窗） */
+	const [renameTarget, setRenameTarget] = useState<SftpEntry | null>(null);
+	/** 重命名弹窗输入的新名称 */
+	const [renameNextName, setRenameNextName] = useState('');
+
+	/** 打开重命名弹窗（预填当前名称） */
+	const openRenameDialog = useCallback((entry: SftpEntry) => {
+		setRenameTarget(entry);
+		setRenameNextName(entry.name);
+	}, []);
+
+	/** 确认重命名远端条目（同名拒绝由远端/错误提示兜底） */
 	const renameEntry = useCallback(
-		async (entry: SftpEntry) => {
-			if (!connectionId) {
+		async (nextNameRaw: string) => {
+			const entry = renameTarget;
+			setRenameTarget(null);
+			if (!connectionId || !entry) {
 				return;
 			}
-			const nextName = window.prompt(
-				t('app.universalTerminalSftpRenamePrompt', { fullPath: entry.fullPath }),
-				entry.name
-			)?.trim();
+			const nextName = nextNameRaw.trim();
 			if (!nextName || nextName === entry.name) {
 				return;
 			}
@@ -483,7 +493,7 @@ export const TerminalSftpPanel = memo(function TerminalSftpPanel({
 				setBusyMessage('');
 			}
 		},
-		[connectionId, currentPath, loadDirectory, shell, t]
+		[connectionId, currentPath, loadDirectory, renameTarget, shell]
 	);
 
 	const copyFullPath = useCallback(
@@ -749,7 +759,7 @@ export const TerminalSftpPanel = memo(function TerminalSftpPanel({
 						className="ref-uterm-dropdown-item"
 						onClick={() => {
 							setContextMenu(null);
-							void renameEntry(contextMenu.entry);
+							openRenameDialog(contextMenu.entry);
 						}}
 					>
 						{t('app.universalTerminalSftpRename')}
@@ -817,6 +827,40 @@ export const TerminalSftpPanel = memo(function TerminalSftpPanel({
 							</button>
 							<button type="button" className="ref-uterm-settings-primary-btn" onClick={() => void createDirectory()}>
 								{t('app.universalTerminalSftpCreateAction')}
+							</button>
+						</div>
+					</div>
+				</div>
+			) : null}
+
+			{renameTarget ? (
+				<div className="modal-backdrop" onClick={() => setRenameTarget(null)}>
+					<div className="modal ref-uterm-sftp-modal" onClick={(event) => event.stopPropagation()}>
+						<h2>{t('app.universalTerminalSftpRenamePrompt', { fullPath: renameTarget.fullPath })}</h2>
+						<label className="field">
+							<span>{t('app.universalTerminalSftpRename')}</span>
+							<input
+								type="text"
+								value={renameNextName}
+								autoFocus
+								onChange={(event) => setRenameNextName(event.target.value)}
+								onKeyDown={(event) => {
+									if (event.key === 'Enter' && renameNextName.trim()) {
+										void renameEntry(renameNextName);
+									}
+								}}
+							/>
+						</label>
+						<div className="modal-actions">
+							<button type="button" className="ref-uterm-settings-secondary-btn" onClick={() => setRenameTarget(null)}>
+								{t('common.cancel')}
+							</button>
+							<button
+								type="button"
+								className="ref-uterm-settings-primary-btn"
+								onClick={() => void renameEntry(renameNextName)}
+							>
+								{t('app.universalTerminalSftpRename')}
 							</button>
 						</div>
 					</div>
