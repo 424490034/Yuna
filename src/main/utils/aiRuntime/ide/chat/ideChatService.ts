@@ -1,4 +1,4 @@
-/**
+﻿/**
  * ideChatService — IDE 内置 agent 对话服务。
  *
  * 模型经 IDE 设置（ide-async-settings）解析后由 aiRuntime core 的
@@ -47,13 +47,19 @@ import { tool as aiTool } from 'ai';
 import type { AIAssistantRuntimeConfig } from '../../core/types';
 import {
   appendMemoryNotes,
-  MEMORY_ENTRYPOINT_NAME,
+  forgetMemoryFiles,
+  rebuildUserProfile,
   MEMORY_DIR,
+  MEMORY_ENTRYPOINT_NAME,
+  MEMORY_USAGE_GUIDE,
   readMemoryEntrypoint,
   readMemoryTopicFile,
+  truncateEntrypointContent,
 } from '../memory/memdir';
+import { parseMemoryType } from '../memory/memoryTypesCore';
+import { buildRelevantMemoryContext } from '../memory/findRelevantMemories';
 import { lspService } from '../lsp/LspService';
-import { buildPluginRuntimeState } from '../plugins/PluginManagerService';
+import { mergeAgentWithPluginRuntime } from '../plugins/pluginRuntimeService';
 import {
   buildPendingPatchesForThread,
   registerSnapshotBeforeWrite,
@@ -101,6 +107,15 @@ import {
   type GrepOptions,
 } from './workspaceToolsCore';
 import { applyAnthropicCacheBreakpoints } from './anthropicCacheCore';
+import {
+  IDE_ASK_MODE_PROMPT,
+  IDE_DEBUG_MODE_PROMPT,
+  isModeWithoutMcpTools,
+  parseIdeComposerMode,
+  shouldStripMcpToolName,
+  temperatureForIdeComposerMode,
+  type IdeComposerMode,
+} from './chatModeCore';
 import { computeLineDelta } from './usageStatsCore';
 import { recordAgentLineDelta } from './usageStatsService';
 import {
@@ -114,7 +129,16 @@ import {
   truncateCommandOutput,
 } from './shellCommandCore';
 import { formatTodoDiff, setTodos } from './todoCore';
-import { extractSkillAfterTurn } from './extractSkillsCore';
+import {
+  extractSkillAfterTurn,
+  migrateLegacyAutoSkillDirs,
+  resolveSkillExtractionSettings,
+  shouldRunSkillExtraction,
+} from './extractSkillsCore';
+import {
+  buildRuleCreatorPrompt,
+  buildSkillCreatorPrompt,
+} from './creatorPrompts';
 import {
   createSubAgentRegistry,
   toSubAgentTaskView,
@@ -131,12 +155,32 @@ import {
   parseGeneratedThreadTitle,
 } from './threadTitleCore';
 import {
+  matchSkillPrefix,
   prepareAgentUserTurn,
   stripFrontmatter,
   type AgentPrepCommand,
   type AgentPrepRule,
   type AgentPrepSkill,
 } from './agentMessagePrepCore';
+import { recordSkillUsage } from './skillSelfImproveCore';
+import { listDiskSkillsCompat } from './diskSkillsCompatCore';
+import {
+  buildSubagentsSystemAppend,
+  matchSubagentByType,
+  mergeDefinitionSources,
+  normalizeSubagent,
+  type RuntimeSubagentDefinition,
+} from '../subagents/subagentProfileCore';
+import {
+  buildSubagentSystemPrompt,
+  EXPLORE_TOOL_NAMES,
+} from '../subagents/delegationCore';
+import { loadDiskSubagents } from '../subagents/diskScan';
+import {
+  appendAgentMemoryEntry,
+  ensureAgentMemoryReady,
+  resolveAgentMemoryDir,
+} from '../subagents/agentMemoryCore';
 // info thinking 按请求接入（P3.3）：档位收窄 + providerOptions 映射纯函数
 import {
   buildIdeThinkingProviderOptions,
@@ -154,12 +198,25 @@ import {
 } from '../../../routerWin/ide/yunaAppWindow';
 import {
   awaitBrowserCommandResult,
+  dispatchBrowserControl,
   type YunaBrowserControlCommand,
 } from '../../ide/browser/browserControl';
+// info 浏览器 AI 工具支撑：抓包服务 / Playwright over CDP 工具入口 / 浏览器配置读写核心
+import { handleCaptureAction } from '../../../nodeServer/server/asyncBrowser/captureService';
+import { executePlaywrightTool } from '../../ide/browser/playwrightTool';
+import {
+  applyYunaBrowserConfigPatch,
+  readYunaBrowserConfigPayload,
+  resetYunaBrowserConfigForHost,
+} from '../../ide/browser/browserConfigCore';
 // info 结构化轮次构建器与历史回放置核
 import { createStructuredTurnBuilder } from './structuredAssistantCore';
 import { buildAssistantModelMessages } from './chatHistoryReplayCore';
 import { getGitContextBlock } from './gitContextBlock';
+import {
+  buildProviderIdentityHeaders,
+  prependProviderIdentitySystemPrompt,
+} from './providerIdentityRuntime';
 import {
   resolveToolPermissionFromRules,
   shouldGateShellCommand,
@@ -464,17 +521,49 @@ async function scanSkillsFromRoot(
   return out;
 }
 
-/** 扫描工作区 + 用户级磁盘技能（项目级同 slug 优先，user 级补位） */
+/** 扫描工作区 + 用户级磁盘技能（项目级同 slug 优先，user 级补位；可写根先做 auto 存量迁移） */
 async function loadWorkspaceDiskSkills(
   root: string,
 ): Promise<AgentPrepSkill[]> {
+  const projectSkillsRoot = path.join(root, '.yuna', 'skills');
+  const userSkillsRoot = path.join(os.homedir(), USER_SKILLS_DIR);
+  // info 旧版 .yuna/skills/auto/<slug> 存量惰性迁移到单层（幂等，失败静默）
+  await migrateLegacyAutoSkillDirs(projectSkillsRoot);
+  await migrateLegacyAutoSkillDirs(userSkillsRoot);
   const [projectSkills, userSkills] = await Promise.all([
-    scanSkillsFromRoot(path.join(root, '.yuna', 'skills')),
-    scanSkillsFromRoot(path.join(os.homedir(), USER_SKILLS_DIR)),
+    scanSkillsFromRoot(projectSkillsRoot),
+    scanSkillsFromRoot(userSkillsRoot),
   ]);
   // info 项目级优先：同 slug 时用户级实现被项目级覆盖
   const seen = new Set(projectSkills.map((s) => s.slug));
-  return [...projectSkills, ...userSkills.filter((s) => !seen.has(s.slug))];
+  const merged: AgentPrepSkill[] = [
+    ...projectSkills,
+    ...userSkills.filter((s) => !seen.has(s.slug)),
+  ];
+  // info .claude/.cursor 生态技能只读兼容注入（同 slug .yuna 优先）
+  try {
+    const [projectCompat, userCompat] = await Promise.all([
+      listDiskSkillsCompat(root, 'project'),
+      listDiskSkillsCompat(os.homedir(), 'user'),
+    ]);
+    const ownedSlugs = new Set(merged.map((s) => s.slug));
+    for (const compat of [...projectCompat, ...userCompat]) {
+      if (ownedSlugs.has(compat.slug)) {
+        continue;
+      }
+      ownedSlugs.add(compat.slug);
+      merged.push({
+        slug: compat.slug,
+        content: stripFrontmatter(compat.content).slice(
+          0,
+          SKILL_BODY_MAX_CHARS,
+        ),
+      });
+    }
+  } catch {
+    /* 兼容扫描失败静默，不影响 .yuna 技能注入 */
+  }
+  return merged;
 }
 
 /** 扫描工作区规则（.yuna/rules/*.md + 根 CLAUDE.md；frontmatter 剥离，合计封顶） */
@@ -543,6 +632,80 @@ function readAgentSettingsSnapshot(): Record<string, unknown> {
   return {};
 }
 
+/**
+ * 读取设置域子代理定义（user/project 双轨合并）：
+ * user 级来自 settings store 的 agent.subagents；project 级来自工作区 .yuna/agent.json
+ */
+async function loadConfiguredSubagents(
+  workspaceRoot: string,
+): Promise<RuntimeSubagentDefinition[]> {
+  const userDefs: RuntimeSubagentDefinition[] = [];
+  const rawUser = readAgentSettingsSnapshot().subagents;
+  if (Array.isArray(rawUser)) {
+    for (const item of rawUser) {
+      const def = normalizeSubagent(item, 'user');
+      if (def) {
+        userDefs.push(def);
+      }
+    }
+  }
+  const projectDefs: RuntimeSubagentDefinition[] = [];
+  try {
+    const raw = await fs.readFile(
+      path.join(workspaceRoot, '.yuna', 'agent.json'),
+      'utf-8',
+    );
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (Array.isArray(parsed.subagents)) {
+      for (const item of parsed.subagents) {
+        const def = normalizeSubagent(item, 'project');
+        if (def) {
+          projectDefs.push(def);
+        }
+      }
+    }
+  } catch {
+    /* 无 agent.json 或解析失败：项目级切片视为空 */
+  }
+  return mergeDefinitionSources([...userDefs, ...projectDefs], []);
+}
+
+/**
+ * 匹配委派目标子代理（subagentType → 定义池）并读取其 memoryScope 记忆：
+ * 未命中返回 null（回退固定提示）；命中返回定义 + 记忆块（scope=none 时为空串）
+ */
+async function matchConfiguredSubagent(
+  workspaceRoot: string,
+  subagentType: string,
+): Promise<{ def: RuntimeSubagentDefinition; memoryBlock: string } | null> {
+  const pool = mergeDefinitionSources(
+    await loadConfiguredSubagents(workspaceRoot),
+    await loadDiskSubagents(workspaceRoot),
+  );
+  const def = matchSubagentByType(pool, subagentType);
+  if (!def) {
+    return null;
+  }
+  // info memoryScope 记忆注入：scope≠none 时建目录并读 per-agent MEMORY.md（失败静默空块）
+  let memoryBlock = '';
+  if (def.memoryScope !== 'none') {
+    try {
+      const dir = resolveAgentMemoryDir({
+        scope: def.memoryScope,
+        workspaceRoot,
+        homeDir: os.homedir(),
+        agentName: def.name,
+      });
+      if (dir) {
+        memoryBlock = await ensureAgentMemoryReady(dir);
+      }
+    } catch {
+      /* 记忆读取失败不阻塞委派 */
+    }
+  }
+  return { def, memoryBlock };
+}
+
 /** 从设置存储读取用户/插件自定义命令（AgentCommand 宽松归一） */
 function loadUserCommands(): AgentPrepCommand[] {
   const raw = readAgentSettingsSnapshot().commands;
@@ -585,17 +748,48 @@ async function buildTurnSystemAppend(
   userText: string,
 ): Promise<{ systemAppend: string | null; preparedUserText: string }> {
   try {
-    const [skills, rules, gitBlock] = await Promise.all([
+    const [diskSkills, rules, gitBlock, subagentPool] = await Promise.all([
       loadWorkspaceDiskSkills(workspaceRoot),
       loadWorkspaceRules(workspaceRoot),
       getGitContextBlock(workspaceRoot),
+      // info 子代理定义池（设置双轨 + 磁盘扫描合并；失败静默返回设置域空池降级）
+      loadConfiguredSubagents(workspaceRoot)
+        .then((configured) =>
+          loadDiskSubagents(workspaceRoot).then((disk) =>
+            mergeDefinitionSources(configured, disk),
+          ),
+        )
+        .catch(() => [] as RuntimeSubagentDefinition[]),
     ]);
+    // info 插件贡献结构化合并（skills 同 slug 用户优先、commands 追加在用户命令之后）；失败降级为仅用户贡献
+    let skills = diskSkills;
+    let commands = loadUserCommands();
+    try {
+      const merged = await mergeAgentWithPluginRuntime(
+        { skills: diskSkills, commands },
+        workspaceRoot,
+      );
+      skills = merged.skills;
+      commands = merged.commands;
+    } catch (err) {
+      aiLogger.warn(
+        `[ide-agent] 插件贡献合并失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
     const prep = prepareAgentUserTurn({
       userText,
-      commands: loadUserCommands(),
+      commands,
       skills,
       rules,
     });
+    // info 显式 ./slug 技能触发：fire-and-forget 更新使用统计（uses_count/last_used，失败静默）
+    const skillHitForStats = matchSkillPrefix(userText, skills);
+    if (skillHitForStats) {
+      void recordSkillUsage(
+        path.join(workspaceRoot, '.yuna', 'skills'),
+        skillHitForStats.skill.slug,
+      );
+    }
     const blocks: string[] = [];
     if (prep.rulesSystemBlock) {
       blocks.push(prep.rulesSystemBlock);
@@ -609,6 +803,31 @@ async function buildTurnSystemAppend(
     // info git 快照块（分支/未提交改动/最近提交；非仓库或 git 不可用时为空不注入）
     if (gitBlock) {
       blocks.push(gitBlock);
+    }
+    // info 子代理清单区块（enabled 项；空池不注入）——模型据此可用 TaskCreate(subagentType) 委派
+    const subagentsBlock = buildSubagentsSystemAppend(subagentPool);
+    if (subagentsBlock) {
+      blocks.push(subagentsBlock);
+    }
+    // info 相关性记忆精选注入（LLM 精选 + 启发式兜底；失败静默不影响主对话）
+    try {
+      const queryText = userText.trim().slice(0, 2000);
+      if (queryText) {
+        const resolution = resolveIdeModelRuntimeConfig();
+        const relevantBlock =
+          resolution.ok && 'config' in resolution
+            ? await buildRelevantMemoryContext({
+                workspaceRoot,
+                query: queryText,
+                config: resolution.config,
+              })
+            : null;
+        if (relevantBlock) {
+          blocks.push(relevantBlock);
+        }
+      }
+    } catch {
+      /* 相关性检索失败静默 */
     }
     return {
       systemAppend: blocks.length > 0 ? blocks.join('\n\n') : null,
@@ -1540,12 +1759,15 @@ export async function buildIdeToolSet(
         }
       },
     });
-    // info 浏览器控制工具：驱动内置独立浏览器（导航/读页/截图/点击/填表）
-    // info 命令经 browserControl 中枢派发到独立浏览器窗口渲染层执行（窗口未开时诚实报错）
+    // info 浏览器控制工具：驱动内置独立浏览器（导航/读页/截图/点击/填表/配置/状态/窗口管理）
+    // info 命令型 action 经 browserControl 中枢派发到独立浏览器窗口渲染层执行（窗口未开时诚实报错）；
+    // info 配置型 action（getConfig/setConfig/resetConfig）在主进程侧持久化并应用会话分区
     set['browser_control'] = aiTool({
       description:
         'Control the built-in browser window: navigate, reload, go back/forward, read page text, ' +
-        'take a screenshot, click an element by CSS selector, or type text into an input. ' +
+        'take a screenshot, click an element by CSS selector, type text into an input, wait for a selector, ' +
+        'inspect or change browser config (UA/accept-language/extra headers/proxy/fingerprint via setConfig), ' +
+        'read the active tab state, or close the active tab / the browser window. ' +
         'Fails honestly when the browser window is not open (open it from the IDE shell first).',
       inputSchema: z.object({
         action: z
@@ -1560,6 +1782,12 @@ export async function buildIdeToolSet(
             'clickElement',
             'inputText',
             'waitForSelector',
+            'getConfig',
+            'getState',
+            'setConfig',
+            'resetConfig',
+            'closeSidebar',
+            'closeTab',
           ])
           .describe('Browser command'),
         url: z.string().optional().describe('Target URL for navigate'),
@@ -1572,13 +1800,71 @@ export async function buildIdeToolSet(
           .number()
           .optional()
           .describe('Per-command timeout (default 20000)'),
+        userAgent: z
+          .string()
+          .optional()
+          .describe(
+            'For setConfig: custom User-Agent (empty resets to default)',
+          ),
+        acceptLanguage: z
+          .string()
+          .optional()
+          .describe(
+            'For setConfig: Accept-Language header value, e.g. "zh-CN, zh, en"',
+          ),
+        extraHeadersText: z
+          .string()
+          .optional()
+          .describe(
+            'For setConfig: extra request headers, one "Name: Value" per line',
+          ),
+        blockTrackers: z
+          .boolean()
+          .optional()
+          .describe('For setConfig: block known tracker domains. Default true'),
+        proxyMode: z
+          .enum(['system', 'direct', 'custom'])
+          .optional()
+          .describe('For setConfig: proxy mode. custom requires proxyRules'),
+        proxyRules: z
+          .string()
+          .optional()
+          .describe(
+            'For setConfig: proxy rules, e.g. "http=127.0.0.1:7890;https=127.0.0.1:7890"',
+          ),
+        proxyBypassRules: z
+          .string()
+          .optional()
+          .describe('For setConfig: proxy bypass rules'),
+        fingerprint: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe(
+            'For setConfig: page fingerprint overrides (platform, languages, hardwareConcurrency, deviceMemory, ' +
+              'screenWidth, screenHeight, devicePixelRatio, colorDepth, timezone, timezoneOffsetMinutes, webglVendor, ' +
+              'webglRenderer, canvasNoiseSeed, audioNoiseSeed, webrtcPolicy, maskWebdriver). ' +
+              'Pass {} to clear all overrides; fields merge with the current config.',
+          ),
       }),
       execute: async (input: {
-        action: YunaBrowserControlCommand['type'];
+        action:
+          | YunaBrowserControlCommand['type']
+          | 'getConfig'
+          | 'getState'
+          | 'setConfig'
+          | 'resetConfig';
         url?: string;
         selector?: string;
         text?: string;
         timeoutMs?: number;
+        userAgent?: string;
+        acceptLanguage?: string;
+        extraHeadersText?: string;
+        blockTrackers?: boolean;
+        proxyMode?: 'system' | 'direct' | 'custom';
+        proxyRules?: string;
+        proxyBypassRules?: string;
+        fingerprint?: Record<string, unknown>;
       }): Promise<string> => {
         // info 宿主窗口即浏览器窗口的宿主（yunaWinId 经 hostId 解析；无交互上下文时无事件通道，诚实失败）
         if (!interaction) {
@@ -1587,24 +1873,318 @@ export async function buildIdeToolSet(
         const hostKey =
           resolveYunaWindowHostId(interaction.yunaWinId) ??
           interaction.yunaWinId;
-        const result = await awaitBrowserCommandResult(
-          hostKey,
-          {
-            type: input.action,
-            ...(input.url ? { url: input.url } : {}),
-            ...(input.selector ? { selector: input.selector } : {}),
-            ...(input.text ? { text: input.text } : {}),
-          },
-          clampCommandTimeout(input.timeoutMs ?? 20_000),
+        try {
+          switch (input.action) {
+            // info 读取当前浏览器配置（分区/UA/代理/指纹等全量视图）
+            case 'getConfig': {
+              const payload = await readYunaBrowserConfigPayload(hostKey);
+              return JSON.stringify(payload, null, 2);
+            }
+            // info 读取浏览器运行态（当前活动标签页 url/title；渲染层经回执通道返回）
+            case 'getState': {
+              const state = await awaitBrowserCommandResult(
+                hostKey,
+                { type: 'getActiveTab' },
+                clampCommandTimeout(input.timeoutMs ?? 20_000),
+              );
+              if (!state.ok) {
+                return `error: ${state.error ?? 'browser state unavailable'}`;
+              }
+              return JSON.stringify(
+                { activeTab: state.result ?? null },
+                null,
+                2,
+              );
+            }
+            // info 增量更新浏览器配置并持久化（UA/语言/请求头/代理/指纹；非法行/缺代理规则时诚实失败）
+            case 'setConfig': {
+              const result = await applyYunaBrowserConfigPatch(hostKey, {
+                ...(input.userAgent !== undefined
+                  ? { userAgent: input.userAgent }
+                  : {}),
+                ...(input.acceptLanguage !== undefined
+                  ? { acceptLanguage: input.acceptLanguage }
+                  : {}),
+                ...(input.extraHeadersText !== undefined
+                  ? { extraHeadersText: input.extraHeadersText }
+                  : {}),
+                ...(input.blockTrackers !== undefined
+                  ? { blockTrackers: input.blockTrackers }
+                  : {}),
+                ...(input.proxyMode !== undefined
+                  ? { proxyMode: input.proxyMode }
+                  : {}),
+                ...(input.proxyRules !== undefined
+                  ? { proxyRules: input.proxyRules }
+                  : {}),
+                ...(input.proxyBypassRules !== undefined
+                  ? { proxyBypassRules: input.proxyBypassRules }
+                  : {}),
+                ...(input.fingerprint !== undefined
+                  ? { fingerprint: input.fingerprint }
+                  : {}),
+              });
+              if (!result.ok) {
+                return result.error === 'invalid-header-line'
+                  ? 'error: invalid extra header format (each line must be "Name: Value")'
+                  : result.error === 'proxy-rules-required'
+                    ? 'error: proxyRules are required when proxyMode is custom'
+                    : `error: ${result.error}`;
+              }
+              return `Browser config updated:\n${JSON.stringify(result.config, null, 2)}`;
+            }
+            // info 恢复默认浏览器配置（清空 UA/代理/请求头/指纹等全部自定义项）
+            case 'resetConfig': {
+              const result = await resetYunaBrowserConfigForHost(hostKey);
+              if (!result.ok) {
+                return `error: ${result.error}`;
+              }
+              return 'Browser config reset to defaults.';
+            }
+            // info 关闭浏览器窗口（fire-and-forget 派发；窗口未开时附交付失败说明）
+            case 'closeSidebar': {
+              const sent = dispatchBrowserControl(hostKey, {
+                type: 'closeSidebar',
+              });
+              return (
+                'Browser command "closeSidebar" dispatched.' +
+                (sent
+                  ? ''
+                  : ' The browser window was not open, so the command could not be delivered.')
+              );
+            }
+            // info 关闭当前活动标签页（渲染层无该命令回执，按派发结果诚实返回）
+            case 'closeTab': {
+              const sent = dispatchBrowserControl(hostKey, {
+                type: 'closeTab',
+              });
+              return (
+                'Browser command "closeTab" dispatched.' +
+                (sent
+                  ? ''
+                  : ' The browser window was not open, so the command could not be delivered.')
+              );
+            }
+            default: {
+              // info 命令型 action：派发到浏览器窗口渲染层并等待回执
+              const result = await awaitBrowserCommandResult(
+                hostKey,
+                {
+                  type: input.action,
+                  ...(input.url ? { url: input.url } : {}),
+                  ...(input.selector ? { selector: input.selector } : {}),
+                  ...(input.text ? { text: input.text } : {}),
+                },
+                clampCommandTimeout(input.timeoutMs ?? 20_000),
+              );
+              if (!result.ok) {
+                return `error: ${result.error ?? 'browser command failed'}`;
+              }
+              const payload = result.result;
+              if (typeof payload === 'string') {
+                return payload;
+              }
+              return JSON.stringify(payload) ?? 'ok';
+            }
+          }
+        } catch (err) {
+          return `error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      },
+    });
+    // info 浏览器抓包工具：武装/停止抓包、读取状态、列表与请求详情（内部直连抓包核心服务）
+    set['browserCapture'] = aiTool({
+      description:
+        'Capture HTTP traffic from the built-in browser window for the current app session. ' +
+        'Typical flow: start capture, use browser_control to navigate and interact, ' +
+        'then listRequests to page through captured requests and getRequest to inspect one in detail. ' +
+        'Fails honestly when no interactive session is available.',
+      inputSchema: z.object({
+        action: z
+          .enum(['getState', 'start', 'stop', 'listRequests', 'getRequest'])
+          .describe('Browser capture action'),
+        clearExisting: z
+          .boolean()
+          .optional()
+          .describe(
+            'For start: clear previously captured requests before arming capture. Default true.',
+          ),
+        requestId: z
+          .string()
+          .optional()
+          .describe(
+            'For getRequest: stable captured request id as returned by listRequests (takes precedence over seq).',
+          ),
+        seq: z
+          .number()
+          .optional()
+          .describe(
+            'For getRequest: captured request sequence number (fallback when requestId omitted).',
+          ),
+        query: z
+          .string()
+          .optional()
+          .describe(
+            'For listRequests: case-insensitive substring filter applied to the URL.',
+          ),
+        statusGroup: z
+          .string()
+          .optional()
+          .describe(
+            'For listRequests: status filter group (2xx/3xx/4xx/5xx/pending/failed).',
+          ),
+        offset: z
+          .number()
+          .optional()
+          .describe(
+            'For listRequests: number of matching items to skip before returning results. Default 0.',
+          ),
+        limit: z
+          .number()
+          .optional()
+          .describe(
+            'For listRequests: maximum number of items to return. Default 50.',
+          ),
+      }),
+      execute: async (input: {
+        action: 'getState' | 'start' | 'stop' | 'listRequests' | 'getRequest';
+        clearExisting?: boolean;
+        requestId?: string;
+        seq?: number;
+        query?: string;
+        statusGroup?: string;
+        offset?: number;
+        limit?: number;
+      }): Promise<string> => {
+        if (!interaction) {
+          return 'error: browser capture requires an interactive session';
+        }
+        const hostKey =
+          resolveYunaWindowHostId(interaction.yunaWinId) ??
+          interaction.yunaWinId;
+        try {
+          if (input.action === 'getRequest') {
+            // info 定位优先级：requestId 精确匹配；缺省时用 seq 经列表反查再取详情
+            let requestId = input.requestId;
+            if (!requestId && typeof input.seq === 'number') {
+              const listed = (await handleCaptureAction(
+                hostKey,
+                'listRequests',
+                {
+                  offset: 0,
+                  limit: 500,
+                },
+              )) as {
+                ok?: boolean;
+                result?: { items?: Array<{ id?: string; seq?: number }> };
+              };
+              const items = listed?.result?.items ?? [];
+              const matched = items.find((item) => item.seq === input.seq);
+              if (!matched?.id) {
+                return 'error: capture request not found. Provide a valid requestId or seq from listRequests.';
+              }
+              requestId = matched.id;
+            }
+            if (!requestId) {
+              return 'error: requestId or seq is required for getRequest';
+            }
+            const detail = (await handleCaptureAction(hostKey, 'getRequest', {
+              requestId,
+            })) as {
+              ok?: boolean;
+              request?: unknown;
+            };
+            if (detail.ok !== true || !detail.request) {
+              return 'error: capture request not found. Provide a valid requestId or seq from listRequests.';
+            }
+            return JSON.stringify(detail.request, null, 2);
+          }
+          // info action 名与抓包核心服务契约一致（start/stop/getState/listRequests），直接透传
+          const payload: Record<string, unknown> =
+            input.action === 'start'
+              ? { clear: input.clearExisting !== false }
+              : input.action === 'listRequests'
+                ? {
+                    ...(input.query ? { query: input.query } : {}),
+                    ...(input.statusGroup
+                      ? { statusGroup: input.statusGroup }
+                      : {}),
+                    offset: input.offset ?? 0,
+                    limit: input.limit ?? 50,
+                  }
+                : {};
+          const result = (await handleCaptureAction(
+            hostKey,
+            input.action,
+            payload,
+          )) as {
+            ok?: boolean;
+            state?: unknown;
+            result?: unknown;
+            error?: string;
+          };
+          if (result.ok !== true) {
+            return `error: ${result.error ?? 'browser capture command failed'}`;
+          }
+          if (input.action === 'listRequests') {
+            return JSON.stringify(result.result ?? {}, null, 2);
+          }
+          return JSON.stringify(result.state ?? result, null, 2);
+        } catch (err) {
+          return `error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      },
+    });
+    // info Playwright 自动化工具：经 CDP 桥接驱动独立浏览器 webview（拟人化动作 + 可视化执行）
+    set['playwright'] = aiTool({
+      description:
+        'AI-driven browser automation against the built-in browser window via Playwright over CDP. ' +
+        'Use this for **frontend automation testing**: navigating, interacting with elements, asserting outcomes, and capturing evidence. ' +
+        'Each interaction is animated with a humanized cursor overlay (eased motion, hover delays, click ripples) so the user can see what the AI is doing. ' +
+        '**When to use:** the user explicitly asks to test/verify a frontend feature in the browser, validate a UI flow, or reproduce a bug visually. ' +
+        'Do NOT use for plain code reading, refactoring, or unit-testing tasks. ' +
+        '**Locating elements (preferred order):** `role`+`role_name` (most robust) -> `test_id` -> `label` -> `placeholder` -> `text` -> `selector` (CSS, last resort). ' +
+        'Pass exactly one. Use `nth` to pick among matches. ' +
+        '**Typical test flow:** `navigate` -> `wait_for` (page ready) -> `snapshot` (read accessibility tree) -> `click`/`fill`/`press_key` -> `assert` (verify outcome) -> `screenshot` (evidence). ' +
+        'Extra arguments are passed through: url, wait_until, role, role_name, role_exact, text, text_exact, label, placeholder, test_id, selector, nth, ' +
+        'label_text, key, delta_y, step_px, step_delay_ms, state, timeout_ms, expression, max_chars, full_page, file_path, expect, expected_text, expected_count, clear_first, min_per_char_ms, max_per_char_ms, tab_id.',
+      inputSchema: z
+        .object({
+          action: z
+            .enum([
+              'status',
+              'navigate',
+              'click',
+              'hover',
+              'fill',
+              'press_key',
+              'scroll',
+              'wait_for',
+              'evaluate',
+              'snapshot',
+              'screenshot',
+              'assert',
+            ])
+            .describe('Playwright action to perform'),
+        })
+        .catchall(z.unknown()),
+      execute: async (
+        input: { action: string } & Record<string, unknown>,
+      ): Promise<string> => {
+        if (!interaction) {
+          return 'error: playwright automation requires an interactive session';
+        }
+        const hostKey =
+          resolveYunaWindowHostId(interaction.yunaWinId) ??
+          interaction.yunaWinId;
+        const result = await executePlaywrightTool(
+          { id: 'playwright', name: 'playwright', arguments: input },
+          { hostKey, workspaceRoot: workspaceRoot ?? null },
         );
-        if (!result.ok) {
-          return `error: ${result.error ?? 'browser command failed'}`;
-        }
-        const payload = result.result;
-        if (typeof payload === 'string') {
-          return payload;
-        }
-        return JSON.stringify(payload) ?? 'ok';
+        // info 错误结果统一 error: 前缀（去除工具层 Error: 前缀避免重复）
+        return result.isError
+          ? `error: ${result.content.replace(/^Error:\s*/, '')}`
+          : result.content;
       },
     });
     // info 文件写入工具：写入前登记快照（供渲染层审阅卡应用/回滚）；仅工作区内路径
@@ -2078,7 +2658,8 @@ export async function buildIdeToolSet(
         description:
           'Dispatch a sub-agent to complete an independent sub-task in the background and return its taskId ' +
           'immediately. The sub-agent runs with workspace tools (no nested dispatch) and its result ' +
-          'can be read later via TaskOutput/TaskGet. Use it for parallelizable independent work.',
+          'can be read later via TaskOutput/TaskGet. Use it for parallelizable independent work. ' +
+          'When a configured subagent matches (see Subagents section), pass subagentType with its name.',
         inputSchema: z.object({
           prompt: z
             .string()
@@ -2088,12 +2669,24 @@ export async function buildIdeToolSet(
             .string()
             .optional()
             .describe('Extra shared context appended to the prompt'),
+          subagentType: z
+            .string()
+            .optional()
+            .describe(
+              'Name of a configured subagent (from the Subagents section)',
+            ),
         }),
         execute: async (
-          input: { prompt: string; context?: string },
+          input: { prompt: string; context?: string; subagentType?: string },
           // info AI SDK 工具执行第二参：携带本次调用的 toolCallId（嵌套事件 parentToolCallId 数据源）
           options: { toolCallId: string },
         ): Promise<string> => {
+          // info subagentType 委派：匹配定义池（设置双轨 + 磁盘）；命中时注入定义提示/profile/记忆
+          const matched = input.subagentType
+            ? await matchConfiguredSubagent(workspaceRoot, input.subagentType)
+            : null;
+          const matchedDef = matched?.def ?? null;
+          const matchedMemoryBlock = matched?.memoryBlock ?? '';
           // info 嵌套事件推送窗口（interaction 未挂载时事件推送静默丢弃，仅保留快照累积）
           const nestedWinId = interaction?.yunaWinId ?? '';
           const controller = new AbortController();
@@ -2152,11 +2745,22 @@ export async function buildIdeToolSet(
               ]) {
                 delete subToolSet[nested];
               }
+              // info 子代理 profile：定义 name 为 explore 时按只读白名单二次收敛（其余定义维持剥离后全量）
+              if (matchedDef && matchedDef.name === 'explore') {
+                for (const key of Object.keys(subToolSet)) {
+                  if (!EXPLORE_TOOL_NAMES.includes(key)) {
+                    delete subToolSet[key];
+                  }
+                }
+              }
               const subStream = streamText({
                 model: createLanguageModel(resolution.config),
                 system:
+                  (matchedDef
+                    ? buildSubagentSystemPrompt(matchedDef, matchedMemoryBlock)
+                    : null) ??
                   '你是工作区内执行的子 agent，独立完成分配的任务。' +
-                  '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。',
+                    '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。',
                 prompt: task.prompt,
                 tools: subToolSet as ToolSet,
                 stopWhen: stepCountIs(8),
@@ -2198,6 +2802,25 @@ export async function buildIdeToolSet(
               subAgentRegistry.finish(task.id, 'completed', resultText);
               // info 清空该子 agent 实时输出段（终态快照不再携带流式文本，随防抖 sync 收敛）
               subAgentLiveTextSink?.(nestedWinId, threadId, task.id, '');
+              // info memoryScope 记忆沉淀（fire-and-forget）：scope≠none 时按任务结果追写 per-agent MEMORY.md
+              if (matchedDef && matchedDef.memoryScope !== 'none') {
+                try {
+                  const memDir = resolveAgentMemoryDir({
+                    scope: matchedDef.memoryScope,
+                    workspaceRoot,
+                    homeDir: os.homedir(),
+                    agentName: matchedDef.name,
+                  });
+                  if (memDir) {
+                    void appendAgentMemoryEntry(
+                      memDir,
+                      `${new Date().toISOString().slice(0, 10)} ${resultText.slice(0, 300)}`,
+                    );
+                  }
+                } catch {
+                  /* 记忆沉淀失败静默 */
+                }
+              }
               // info 通知宿主窗口：后台子任务完成（渲染层 toast + 线程刷新）
               onBackgroundTaskDone?.({
                 agentId: task.id,
@@ -2483,62 +3106,79 @@ const IDE_AGENT_SYSTEM_PROMPT = [
 ].join('\n');
 
 /**
- * IDE creator 向导角色定义表：creator 载荷到角色指令的映射
- * skill-creator 复用 claudeCode runtime 的内置定义；rule/subagent 为 IDE 场景专属定义
+ * IDE creator 向导角色定义：creator 载荷到角色指令的映射
+ * skill/rule 向导经 creatorPrompts 构建参数化完整提示（scope/glob/工作区感知）；
+ * subagent 向导为 IDE 场景专属静态定义（协议：写 .yuna/agent.json 的 subagents 数组）
  */
-const IDE_CREATOR_ROLE_DEFINITIONS: Record<string, string> = {
-  'skill-creator': `你是一个技能创建专家，专注于为用户编写高质量的 SKILL.md 技能文件。
+function buildIdeCreatorRoleDefinition(
+  builtinRole: string,
+  workspaceRoot: string | undefined,
+  creatorDetail?: { scope?: 'user' | 'project'; globPattern?: string },
+): string | null {
+  switch (builtinRole) {
+    case 'skill-creator':
+      return buildSkillCreatorPrompt({
+        scope: creatorDetail?.scope ?? 'project',
+        workspaceRoot: workspaceRoot ?? null,
+      });
+    case 'rule-creator':
+      return buildRuleCreatorPrompt({
+        ruleScope: 'glob',
+        globPattern: creatorDetail?.globPattern,
+        workspaceRoot: workspaceRoot ?? null,
+      });
+    case 'subagent-creator':
+      return IDE_SUBAGENT_CREATOR_DEFINITION;
+    default:
+      return null;
+  }
+}
 
-## 技能创建规则
+/** subagent 创建向导静态定义（原版协议：规格写入 .yuna/agent.json 的 subagents 数组） */
+const IDE_SUBAGENT_CREATOR_DEFINITION = `你是子代理创建向导。请根据用户描述，把子代理规格写入工作区配置文件。
 
-1. **遵循规范结构**：每个技能必须包含 frontmatter（name、description、allowed-tools）和正文指令
-2. **单一职责**：一个技能只解决一类问题，避免功能耦合
-3. **可验证性**：技能指令应可通过实际工具调用验证其有效性
-4. **幂等安全**：技能多次执行应产生一致结果，避免副作用累积
+## 写入协议（必须遵守）
+
+目标文件：\`.yuna/agent.json\`（工作区根目录下）。读取现有 JSON 后，把子代理规格合并进顶层 \`subagents\` 数组：同 \`name\` 已存在时更新该项，否则追加新项。保持文件中其他字段不变。
+
+## 子代理规格字段（数组元素）
+
+\`\`\`json
+{
+  "id": "subagent-<简短随机后缀>",
+  "name": "英文 kebab-case 唯一标识（委派时作为 subagentType）",
+  "description": "一句话说明何时调用该子代理",
+  "instructions": "子代理的系统指令：角色定位、工作方法、输出要求",
+  "memoryScope": "none | user | project | local",
+  "enabled": true
+}
+\`\`\`
+
+- \`memoryScope\` 取值：none（无记忆）/ user（跨项目用户级记忆）/ project（当前项目记忆）/ local（项目本地不入库）。
+- \`name\` 必须唯一且为 kebab-case；\`description\` 用于模型判断何时委派，要写清触发场景。
 
 ## 创建流程
 
-1. 明确用户需求，确定技能边界与触发条件
-2. 选择合适的 allowed-tools，最小化权限范围
-3. 编写指令正文，确保步骤清晰可执行
-4. 按用户指定的适用范围落盘：user 级写入用户主目录 \`.yuna/skills/<skill-name>/SKILL.md\`，project 级写入工作区 \`.yuna/skills/<skill-name>/SKILL.md\`
-5. 完成后汇报技能文件绝对路径与触发方式`,
-  'rule-creator': `你是一个规则创建专家，专注于为用户编写高质量的项目规则文件。
-
-## 规则创建规则
-
-1. **明确适用范围**：always（始终生效）/ glob（路径匹配生效）/ manual（手动引用）三选一，与用户确认
-2. **原子化**：一条规则只表达一个约束，避免多条规则混杂
-3. **可执行性**：规则表述必须是模型可遵守的具体指令，而非泛泛建议
-
-## 创建流程
-
-1. 明确用户要固化的约定或偏好
-2. 按适用范围落盘：always/glob/manual 均写入用户主目录 \`.yuna/rules/\` 或工作区 \`.yuna/rules/\`（scope 为 glob 时文件名需带 glob 后缀约定，正文标注匹配模式）
-3. glob 规则正文首行标注 \`glob: <pattern>\`
-4. 完成后汇报规则文件绝对路径与生效范围`,
-  'subagent-creator': `你是一个子代理创建专家，专注于为用户编写高质量的自定义子代理定义。
-
-## 子代理定义规范
-
-frontmatter 必须包含：name（唯一标识）、description（何时调用，一句话）、tools（允许的工具清单，可选）。正文为子代理的系统指令。
-
-## 创建流程
-
-1. 明确子代理的职责边界与调用场景
-2. 编写系统指令：角色定位、工作方法、输出要求
-3. 按用户指定的适用范围落盘：user 级写入用户主目录 \`.yuna/agents/<name>.md\`，project 级写入工作区 \`.yuna/agents/<name>.md\`
-4. 完成后汇报定义文件绝对路径与调用方式`,
-};
+1. 明确子代理的职责边界与调用场景（信息不足时先追问一次）
+2. 用 write_file 写入 \`.yuna/agent.json\`（JSON 合并语义，禁止覆盖无关字段）
+3. 完成后汇报：子代理 name、职责一句话、memoryScope，以及它已可在设置页查看并可被 Task 工具委派`;
 
 /**
  * 加载 IDE creator 角色定义（未匹配时返回 null，由调用方跳过注入）
  */
-function loadIdeCreatorRoleDefinition(builtinRole?: string): string | null {
+function loadIdeCreatorRoleDefinition(
+  builtinRole?: string,
+  workspaceRoot?: string,
+  creatorDetail?: { scope?: 'user' | 'project'; globPattern?: string },
+): string | null {
   if (!builtinRole) {
     return null;
   }
-  return IDE_CREATOR_ROLE_DEFINITIONS[builtinRole] ?? null;
+  return buildIdeCreatorRoleDefinition(
+    builtinRole,
+    workspaceRoot,
+    creatorDetail,
+  );
 }
 
 /** 构建含工作区记忆索引与计划执行上下文的系统提示词 */
@@ -2546,7 +3186,8 @@ async function buildIdeSystemPrompt(
   workspaceRoot?: string,
   planExecute?: IdePlanExecutePayload,
   builtinRole?: string,
-  mode?: 'plan',
+  mode?: IdeComposerMode,
+  creatorDetail?: { scope?: 'user' | 'project'; globPattern?: string },
 ): Promise<string> {
   const sections: string[] = [IDE_AGENT_SYSTEM_PROMPT];
   // info Plan 模式工作流注入（规划提问与草稿提交的规格化提示）
@@ -2565,8 +3206,20 @@ async function buildIdeSystemPrompt(
         '4. 提交后等待用户审阅，本轮结束。',
     );
   }
+  // info Ask 模式注入（无工作区工具/依赖粘贴/解释优先/不主动改仓库）
+  if (mode === 'ask') {
+    sections.push(IDE_ASK_MODE_PROMPT);
+  }
+  // info Debug 模式注入（根因/最小复现/最小修复/验证）
+  if (mode === 'debug') {
+    sections.push(IDE_DEBUG_MODE_PROMPT);
+  }
   // info creator 向导模式：注入对应内置角色指令（技能/规则/子代理创建）
-  const roleDefinition = loadIdeCreatorRoleDefinition(builtinRole);
+  const roleDefinition = loadIdeCreatorRoleDefinition(
+    builtinRole,
+    workspaceRoot,
+    creatorDetail,
+  );
   if (roleDefinition) {
     sections.push(roleDefinition);
   }
@@ -2595,43 +3248,18 @@ async function buildIdeSystemPrompt(
     }
     const index = await readMemoryEntrypoint(workspaceRoot);
     if (index && index.trim().length > 0) {
+      // info 索引截断保护（200 行 / 25KB，对齐原版 memdir 语义）
+      const safeIndex = truncateEntrypointContent(index);
       sections.push(
-        `以下是本工作区的历史记忆索引（${MEMORY_DIR}/${MEMORY_ENTRYPOINT_NAME}），` +
-          '需要细节时可用 memory_read 工具按文件名读取正文：\n' +
-          index,
+        `以下是本工作区的记忆使用说明与历史索引（${MEMORY_DIR}/${MEMORY_ENTRYPOINT_NAME}）：\n` +
+          MEMORY_USAGE_GUIDE +
+          '\n历史记忆索引（需要细节时可用 memory_read 工具按文件名读取正文；' +
+          '也可用 write_file 直接保存新记忆文件并更新索引）：\n' +
+          safeIndex,
       );
     }
   }
-  // info 插件贡献注入：启用插件的 skills 索引 + commands 清单（无启用插件时不注入）
-  try {
-    const runtime = await buildPluginRuntimeState();
-    const skillLines = runtime.skills.map(
-      (s) =>
-        `- ${String(s.slug)}（来自插件 ${String(s.pluginSourceName)}）：` +
-        `${String(s.pluginSourceRelPath)}`,
-    );
-    const commandLines = runtime.commands.map(
-      (c) => `- ${String(c.slash)}：${String(c.description || c.name)}`,
-    );
-    if (skillLines.length > 0) {
-      sections.push(
-        '【已启用插件的技能索引】\n' +
-          '技能正文位于插件根目录对应相对路径，需要时可读取该文件获取完整说明：\n' +
-          skillLines.join('\n'),
-      );
-    }
-    if (commandLines.length > 0) {
-      sections.push(
-        '【已启用插件的命令】\n' +
-          '用户消息以这些 slash 开头时，视为触发对应插件命令，请按命令语义执行：\n' +
-          commandLines.join('\n'),
-      );
-    }
-  } catch (err) {
-    aiLogger.warn(
-      `[ide-agent] 插件贡献注入失败: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
+  // info 插件贡献已改为轮次预处理的结构化合并（skills ./slug 触发 + slash 命令模板展开），不再注入文本索引
   return sections.join('\n\n');
 }
 
@@ -2822,8 +3450,8 @@ export interface IdeChatTurnOptions {
   threadId: string;
   /** 渲染层选择的模型条目 id（可选，缺省回退默认模型） */
   modelId?: string;
-  /** 对话模式（plan=计划模式：只读工具 + 澄清/草稿工作流；缺省 agent） */
-  mode?: 'plan';
+  /** 对话模式（plan=计划模式：只读工具 + 澄清/草稿工作流；ask=问答模式；debug=调试模式；缺省 agent） */
+  mode?: IdeComposerMode;
   /** 渲染层流序号（事件透传，迟到事件由渲染层丢弃） */
   streamNonce?: number;
   /** 当前工作区根（记忆注入/读取与抽取依赖；无工作区时相关能力关闭） */
@@ -2834,6 +3462,11 @@ export interface IdeChatTurnOptions {
   planExecute?: IdePlanExecutePayload;
   /** 内置 creator 角色标识（skill-creator/rule-creator/subagent-creator；存在时注入对应角色指令） */
   builtinRole?: string;
+  /** creator 向导细节（作用域 / 预设 glob；用于生成参数化角色提示） */
+  creatorDetail?: {
+    scope?: 'user' | 'project';
+    globPattern?: string;
+  };
   /** 历史消息（含本轮用户消息与可选结构化 parts，由存储层提供） */
   history: IdeChatHistoryItem[];
   /** 跨轮摘要缓存（存储层从 compactState 快照读取传入；复用命中时跳过 LLM 摘要） */
@@ -2899,71 +3532,206 @@ export function readIdeMemoryExtractionThresholds(): IdeMemoryExtractionThreshol
 /**
  * 会话结束后异步抽取记忆（fire-and-forget）：
  * 非流式调用模型产出 JSON 记忆条目，写入 memdir 并重建入口索引。
+ * 容量语义（对齐原版）：抽取源由调用方传入自基线起的非系统消息（≤12 条 / 16000 字符）；
+ * 单次产出 ≤5 条；支持子目录文件名；响应支持 forget 遗忘列表；inFlight/rerun 去重。
  */
-async function extractMemoriesAfterTurn(
-  root: string,
-  config: AIAssistantRuntimeConfig,
-  userText: string,
-  assistantText: string,
-): Promise<void> {
-  try {
-    const maxOutputTokens = 2048;
-    const prompt = `【用户消息】\n${userText.slice(0, 6000)}\n\n【助手回复】\n${assistantText.slice(0, 8000)}`;
-    const result = await generateText({
-      model: createLanguageModel(config),
-      system:
-        '你是会话记忆抽取器。从对话中提取值得长期记住的信息（用户偏好、项目事实、技术决策、经验教训）。\n' +
-        '只输出一个 JSON 数组，每项形如 {"title": string, "description": string, "type": "preference"|"fact"|"decision"|"lesson", "content": string}；' +
-        'content 为完整记忆正文（中文，条理清晰）。没有值得记忆的内容时输出 []。禁止输出任何其他文本。',
-      prompt,
-      maxOutputTokens,
-    });
-    const raw = result.text.trim();
-    const start = raw.indexOf('[');
-    const end = raw.lastIndexOf(']');
-    if (start < 0 || end <= start) {
-      return;
-    }
-    const parsed = JSON.parse(raw.slice(start, end + 1)) as unknown;
-    if (!Array.isArray(parsed)) {
-      return;
-    }
-    const notes = parsed
-      .filter(
-        (
-          item,
-        ): item is {
-          title: string;
-          description: string;
-          type?: string;
-          content: string;
-        } =>
-          Boolean(item) &&
-          typeof (item as { title?: unknown }).title === 'string' &&
-          typeof (item as { content?: unknown }).content === 'string' &&
-          String((item as { title: unknown }).title).trim().length > 0,
-      )
-      .map((item) => ({
-        title: item.title.trim().slice(0, 60),
-        description: String(item.description ?? '')
-          .trim()
-          .slice(0, 120),
-        type: typeof item.type === 'string' ? item.type.trim() : undefined,
-        content: item.content.trim().slice(0, 4000),
-      }))
-      .filter((n) => n.content.length > 0)
-      .slice(0, 3);
-    if (notes.length === 0) {
-      return;
-    }
-    const written = await appendMemoryNotes(root, notes);
-    aiLogger.info(`[ide-agent] 记忆抽取完成: files=${written.join(', ')}`);
-  } catch (err) {
-    // info 抽取失败静默（记忆非关键路径）
-    aiLogger.warn(
-      `[ide-agent] 记忆抽取失败: ${err instanceof Error ? err.message : String(err)}`,
-    );
+/** 模块级抽取去重队列（threadKey → inFlight/rerunRequested） */
+const memoryExtractionQueues = new Map<
+  string,
+  { inFlight: boolean; rerunRequested: boolean }
+>();
+
+/** 排队执行抽取（同 key 并发去重：进行中合并为 rerun，结束后补跑一次） */
+function enqueueMemoryExtraction(
+  threadKey: string,
+  fn: () => Promise<void>,
+): void {
+  const state = memoryExtractionQueues.get(threadKey) ?? {
+    inFlight: false,
+    rerunRequested: false,
+  };
+  if (state.inFlight) {
+    state.rerunRequested = true;
+    memoryExtractionQueues.set(threadKey, state);
+    return;
   }
+  state.inFlight = true;
+  memoryExtractionQueues.set(threadKey, state);
+  void fn()
+    .catch(() => {
+      /* 抽取异常已在内部兜底 */
+    })
+    .finally(async () => {
+      const cur = memoryExtractionQueues.get(threadKey);
+      if (cur?.rerunRequested) {
+        cur.rerunRequested = false;
+        cur.inFlight = false;
+        memoryExtractionQueues.set(threadKey, cur);
+        enqueueMemoryExtraction(threadKey, fn);
+        return;
+      }
+      memoryExtractionQueues.delete(threadKey);
+    });
+}
+
+/** 抽取源消息（自基线起的非系统消息，调用方裁剪） */
+export type MemorySourceMessage = {
+  role: 'user' | 'assistant';
+  content: string;
+};
+
+/** 抽取源容量常量（对齐原版：≤12 条 / 16000 字符） */
+const MEMORY_SOURCE_MAX_MESSAGES = 12;
+const MEMORY_SOURCE_MAX_CHARS = 16_000;
+
+/** 抽取源裁剪纯函数（保留最近消息，总量截断） */
+export function collectBaselineMessages(
+  messages: MemorySourceMessage[],
+): MemorySourceMessage[] {
+  const recent = messages.slice(-MEMORY_SOURCE_MAX_MESSAGES);
+  const picked: MemorySourceMessage[] = [];
+  let total = 0;
+  for (let i = recent.length - 1; i >= 0; i -= 1) {
+    const msg = recent[i];
+    if (!msg) {
+      continue;
+    }
+    total += msg.content.length;
+    if (total > MEMORY_SOURCE_MAX_CHARS) {
+      break;
+    }
+    picked.unshift(msg);
+  }
+  return picked;
+}
+
+/** 抽取响应条目形状 */
+type ExtractedMemoryNote = {
+  title: string;
+  description: string;
+  type: string;
+  content: string;
+};
+
+/** 抽取响应解析（严格 JSON 数组 + 宽松字段清洗 + 类型校验） */
+function parseMemoryExtractionResponse(raw: string): {
+  notes: ExtractedMemoryNote[];
+  forget: string[];
+} {
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  const arrayStart = raw.indexOf('[');
+  const arrayEnd = raw.lastIndexOf(']');
+  let parsed: unknown = null;
+  try {
+    if (start >= 0 && end > start && (arrayStart < 0 || start < arrayStart)) {
+      parsed = JSON.parse(raw.slice(start, end + 1));
+    } else if (arrayStart >= 0 && arrayEnd > arrayStart) {
+      parsed = JSON.parse(raw.slice(arrayStart, arrayEnd + 1));
+    }
+  } catch {
+    return { notes: [], forget: [] };
+  }
+  // info 兼容两种响应形状：裸数组（无 forget）与对象 { memories, forget }
+  const items: unknown[] = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray((parsed as { memories?: unknown })?.memories)
+      ? (parsed as { memories: unknown[] }).memories
+      : [];
+  const forgetRaw = Array.isArray((parsed as { forget?: unknown })?.forget)
+    ? (parsed as { forget: unknown[] }).forget
+    : [];
+  const notes = items
+    .filter(
+      (
+        item,
+      ): item is {
+        title: unknown;
+        content: unknown;
+        type?: unknown;
+        description?: unknown;
+      } => Boolean(item) && typeof item === 'object',
+    )
+    .map((item) => {
+      const rec = item as Record<string, unknown>;
+      return {
+        title:
+          typeof rec.title === 'string' ? rec.title.trim().slice(0, 60) : '',
+        description:
+          typeof rec.description === 'string'
+            ? rec.description.trim().slice(0, 120)
+            : '',
+        type: parseMemoryType(rec.type),
+        content:
+          typeof rec.content === 'string'
+            ? rec.content.trim().slice(0, 4000)
+            : '',
+      };
+    })
+    .filter((n) => n.title.length > 0 && n.content.length > 0)
+    .slice(0, 5);
+  const forget = forgetRaw
+    .filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+    .map((f) => f.trim())
+    .slice(0, 20);
+  return { notes, forget };
+}
+
+async function extractMemoriesAfterTurn(params: {
+  root: string;
+  config: AIAssistantRuntimeConfig;
+  /** 自抽取基线起的非系统消息（调用方经 collectBaselineMessages 裁剪） */
+  sourceMessages: MemorySourceMessage[];
+  threadKey: string;
+}): Promise<void> {
+  enqueueMemoryExtraction(params.threadKey, async () => {
+    try {
+      if (params.sourceMessages.length === 0) {
+        return;
+      }
+      const sourceText = params.sourceMessages
+        .map((m) => `### ${m.role}\n${m.content}`)
+        .join('\n\n')
+        .slice(0, MEMORY_SOURCE_MAX_CHARS);
+      const maxOutputTokens = 2048;
+      const result = await generateText({
+        model: createLanguageModel(params.config),
+        system:
+          '你是会话记忆抽取器。从对话中提取值得长期记住的信息。\n' +
+          '记忆类型五类：user（用户偏好与画像）/ feedback（对助手的反馈纠正）/ project（项目事实与决策）/ reference（参考资料线索）/ session（本次会话结论）。\n' +
+          '只输出一个 JSON 对象：{"memories": [{"title": string, "description": string, "type": "user"|"feedback"|"project"|"reference"|"session", "content": string, "category": string}], "forget": [string]}；' +
+          'memories 单次最多 5 条；category 为可选子目录名（如 project / feedback），无则留空；' +
+          'forget 为应删除的既有记忆文件名列表（记忆过时或错误时给出）；content 为完整记忆正文（中文，条理清晰）。' +
+          '没有值得记忆且无需遗忘时输出 {"memories": [], "forget": []}。禁止输出任何其他文本。',
+        prompt: `【自上次抽取以来的对话】\n${sourceText}`,
+        maxOutputTokens,
+      });
+      const { notes, forget } = parseMemoryExtractionResponse(result.text);
+      const memoryDir = path.join(params.root, MEMORY_DIR);
+      // info 先执行遗忘（删除过时记忆并让 appendMemoryNotes 重建索引）
+      if (forget.length > 0) {
+        await forgetMemoryFiles(memoryDir, forget);
+      }
+      // info 子目录文件名（category 合法性由 appendMemoryNotes 防穿越保障）
+      const notesWithCategory = notes.map((n) => ({
+        ...n,
+        category: (n as { category?: string }).category,
+      }));
+      const written = await appendMemoryNotes(params.root, notesWithCategory);
+      // info 用户画像重建（聚合 type=user 记忆）
+      await rebuildUserProfile(params.root);
+      if (written.length > 0 || forget.length > 0) {
+        aiLogger.info(
+          `[ide-agent] 记忆抽取完成: written=${written.length}, forget=${forget.length}`,
+        );
+      }
+    } catch (err) {
+      // info 抽取失败静默（记忆非关键路径）
+      aiLogger.warn(
+        `[ide-agent] 记忆抽取失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  });
 }
 
 /** 运行中对话轮条目（控制器 + 启动时间，供会话快照派生） */
@@ -3071,6 +3839,16 @@ export async function runIdeChatTurn(
     onSettled?.('failed', '');
     return;
   }
+  // info 身份预设请求头注入：通用设置的「身份预设」域（User-Agent/x-app/会话头等）
+  // info 账户自定义头优先（identity 头在底层，账户头覆盖同键）
+  resolution.config.headers = {
+    ...buildProviderIdentityHeaders(
+      readAgentSettingsSnapshot().providerIdentity as
+        Parameters<typeof buildProviderIdentityHeaders>[0] | undefined,
+      app.getVersion(),
+    ),
+    ...(resolution.config.headers ?? {}),
+  };
 
   // info 同线程重复发送拒绝（渲染层按钮 loading 已防重，此为兜底）
   if (runningTurns.has(threadId)) {
@@ -3156,11 +3934,17 @@ export async function runIdeChatTurn(
       messages.push(await buildModelMessage(item));
     }
     // info 系统提示词动态注入计划执行上下文与工作区记忆索引；工具集按工作区注册（含线程快照写文件工具）
-    const baseSystem = await buildIdeSystemPrompt(
-      workspaceRoot,
-      options.planExecute,
-      options.builtinRole,
-      options.mode,
+    // info 身份预设 systemPromptPrefix 前置（通用设置的「身份预设」域；重复前缀幂等跳过）
+    const baseSystem = prependProviderIdentitySystemPrompt(
+      readAgentSettingsSnapshot().providerIdentity as
+        Parameters<typeof prependProviderIdentitySystemPrompt>[0] | undefined,
+      await buildIdeSystemPrompt(
+        workspaceRoot,
+        options.planExecute,
+        options.builtinRole,
+        options.mode,
+        options.creatorDetail,
+      ),
     );
     const system = prep.systemAppend
       ? `${baseSystem}\n\n${prep.systemAppend}`
@@ -3230,6 +4014,15 @@ export async function runIdeChatTurn(
         delete planToolSet[writeTool];
       }
     }
+    // info Ask/Debug 模式工具门控（仅 agent/team 挂载 MCP 动态工具；内置工具保持全量）
+    if (isModeWithoutMcpTools(options.mode)) {
+      const mcpGatedToolSet = tools as Record<string, unknown>;
+      for (const toolName of Object.keys(mcpGatedToolSet)) {
+        if (shouldStripMcpToolName(toolName)) {
+          delete mcpGatedToolSet[toolName];
+        }
+      }
+    }
 
     // info thinking 按请求接入（P3.3）：模型条目思考档位 → 请求级 providerOptions（off 返回 undefined 不注入）
     const thinkingProviderOptions = buildIdeThinkingProviderOptions(
@@ -3238,13 +4031,16 @@ export async function runIdeChatTurn(
       resolution.config.modelId,
       resolution.maxOutputTokens,
     );
-    // info streamText 公共入参（首次与续写轮复用；providerOptions 为 thinking 注入点）
+    // info streamText 公共入参（首次与续写轮复用；providerOptions 为 thinking 注入点；temperature 为模式采样温度）
     const streamBaseParams = {
       model: createLanguageModel(resolution.config),
       system: cacheSystem,
       tools,
       stopWhen: stepCountIs(IDE_AGENT_MAX_STEPS),
       abortSignal: controller.signal,
+      temperature: temperatureForIdeComposerMode(
+        parseIdeComposerMode(options.mode),
+      ),
       ...(thinkingProviderOptions
         ? { providerOptions: thinkingProviderOptions }
         : {}),
@@ -3270,7 +4066,7 @@ export async function runIdeChatTurn(
 
     // info 交互统计：连续工具失败计数（成功清零；用户拒绝同样计数；达阈值触发错误上限门暂停等用户决策）
     let consecutiveToolFailures = 0;
-    /** 用户拒绝审批时递增连续失败计数（对齐原版：拒绝计入错误上限） */
+    /** 用户拒绝审批时递增连续失败计数（拒绝计入错误上限） */
     interaction.notifyUserRejection = () => {
       consecutiveToolFailures += 1;
     };
@@ -3563,6 +4359,7 @@ export async function runIdeChatTurn(
     let inputTokens = 0;
     let outputTokens = 0;
     let cacheReadTokens = 0;
+    let cacheWriteTokens = 0;
     try {
       for (const roundResult of allStreamResults) {
         for (const step of (await roundResult.steps) ?? []) {
@@ -3573,6 +4370,7 @@ export async function runIdeChatTurn(
           inputTokens += u.inputTokens;
           outputTokens += u.outputTokens;
           cacheReadTokens += u.cachedTokens;
+          cacheWriteTokens += u.cachedWriteTokens;
         }
       }
     } catch {
@@ -3580,10 +4378,11 @@ export async function runIdeChatTurn(
     }
     const usage =
       inputTokens > 0 || outputTokens > 0
-        ? { inputTokens, outputTokens, cacheReadTokens }
+        ? { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }
         : undefined;
 
     // info 用量事件落盘（面板数据源；统计开关由渲染层设置控制读取侧）
+    // info mode 取当前会话模式（缺省 agent），渲染端 Mode 列与 CSV 展示用
     if (usage) {
       recordUsageEvent({
         at: Date.now(),
@@ -3591,6 +4390,8 @@ export async function runIdeChatTurn(
         input: usage.inputTokens,
         output: usage.outputTokens,
         cacheRead: usage.cacheReadTokens,
+        cacheWrite: usage.cacheWriteTokens,
+        mode: options.mode ?? 'agent',
       });
     }
 
@@ -3625,20 +4426,37 @@ export async function runIdeChatTurn(
       options.extractMemory === true &&
       readMemoryExtractionEnabled()
     ) {
-      const lastUser =
-        [...history].reverse().find((h) => h.role === 'user')?.content ?? '';
-      void extractMemoriesAfterTurn(
-        workspaceRoot,
-        resolution.config,
-        lastUser,
-        summary.text,
-      ).finally(() => {
-        /* 抽取异常已在置部兜底 */
+      // info 抽取源：自基线起的非系统消息（≤12 条 / 16000 字符，collectBaselineMessages 裁剪）
+      const sourceMessages = collectBaselineMessages(
+        history
+          .filter(
+            (h): h is IdeChatHistoryItem & { role: 'user' | 'assistant' } =>
+              h.role === 'user' || h.role === 'assistant',
+          )
+          .map((h) => ({ role: h.role, content: h.content })),
+      );
+      void extractMemoriesAfterTurn({
+        root: workspaceRoot,
+        config: resolution.config,
+        sourceMessages,
+        threadKey: threadId,
+      }).finally(() => {
+        /* 抽取异常已在内部兜底 */
       });
     }
 
-    // info 技能自提取（fire-and-forget；本轮工具调用 ≥3 时才送模型判定，阈值见 extractSkillsCore）
-    if (workspaceRoot && summary.toolCalls.length >= 3) {
+    // info 技能自提取（fire-and-forget；配置开关 + 工具调用阈值判定，配置见 agent.skillExtraction）
+    const skillExtractionSettings = resolveSkillExtractionSettings(
+      readAgentSettingsSnapshot().skillExtraction,
+    );
+    if (
+      workspaceRoot &&
+      skillExtractionSettings.enabled &&
+      shouldRunSkillExtraction({
+        toolCallsSinceBaseline: summary.toolCalls.length,
+        minToolCalls: skillExtractionSettings.minToolCallsForSkill,
+      })
+    ) {
       const conversationText = history
         .map((h) => `### ${h.role}\n${h.content}`)
         .join('\n\n');
@@ -3647,8 +4465,9 @@ export async function runIdeChatTurn(
         config: resolution.config,
         conversationText,
         toolCallsSinceBaseline: summary.toolCalls.length,
+        skillExtraction: skillExtractionSettings,
       }).finally(() => {
-        /* 抽取异常已在置部兜底 */
+        /* 抽取异常已在内部兜底 */
       });
     }
   } catch (err) {

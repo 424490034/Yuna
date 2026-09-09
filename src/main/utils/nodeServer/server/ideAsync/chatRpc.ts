@@ -21,6 +21,7 @@ import {
   runIdeChatTurn,
   type IdePlanExecutePayload,
 } from '../../../aiRuntime/ide/chat/ideChatService';
+import { parseIdeComposerMode } from '../../../aiRuntime/ide/chat/chatModeCore';
 import {
   isImagePath,
   probeImageMeta,
@@ -49,8 +50,15 @@ import {
   abortTeamSessionIfRunning,
   isTeamSessionRunning,
   type IdeTeamSettings,
+  type IdeTeamExpert,
 } from '../../../aiRuntime/ide/team/ideTeamOrchestrator';
-import { getBuiltinCatalogPayload } from '../../../aiRuntime/ide/team/builtinTeamCatalog';
+import {
+  getBuiltinCatalogPayload,
+  scanBuiltinTeamCatalogSync,
+  type BuiltinTeamExpertDef,
+} from '../../../aiRuntime/ide/team/builtinTeamCatalog';
+// info 结构化日志（内置专家目录缺失等异常留痕）
+import { aiLogger } from '../../../logger';
 import {
   abortInteractionWaitersForThread,
   resolveMistakeLimit,
@@ -553,19 +561,127 @@ function toIdeTeamExpert(raw: unknown): {
   };
 }
 
-/** 组装编排器消费的团队设置（从设置存储宽松归一） */
+/** 团队来源推断（对齐渲染层 inferTeamSource：builtin 为缺省） */
+function inferIdeTeamSource(team: IdeTeamSettingsSnapshot): 'builtin' | 'custom' {
+  if (team.source === 'builtin' || team.source === 'custom') {
+    return team.source;
+  }
+  if (team.useDefaults === false) {
+    return 'custom';
+  }
+  if (Array.isArray(team.experts)) {
+    return 'custom';
+  }
+  if (team.presetId || team.presetExpertSnapshots) {
+    return 'custom';
+  }
+  return 'builtin';
+}
+
+/** 内置角色级模型覆盖解析：override → 全局模型 → 专家自带首选模型（与渲染层保存语义对齐） */
+function resolveBuiltinPreferredModelId(
+  team: IdeTeamSettingsSnapshot,
+  expertId: string,
+  fallbackModelId?: string,
+): string | undefined {
+  const overrides = team.builtinExpertModelOverrides;
+  const rawOverride =
+    overrides && typeof overrides === 'object' && !Array.isArray(overrides)
+      ? (overrides as Record<string, unknown>)[expertId]
+      : undefined;
+  if (typeof rawOverride === 'string' && rawOverride.trim()) {
+    return rawOverride.trim();
+  }
+  const globalModelId = teamStringField(team, 'builtinGlobalModelId');
+  if (globalModelId) {
+    return globalModelId;
+  }
+  return fallbackModelId?.trim() || undefined;
+}
+
+/**
+ * builtin 来源专家装配：内置目录全量专家为基座，按 id 合并用户保存列表（用户字段优先），
+ * 目录外保存项（用户新增自定义角色）追加，最后应用角色级模型覆盖并过滤禁用/空 prompt 项
+ */
+function buildBuiltinExperts(
+  team: IdeTeamSettingsSnapshot,
+  savedExperts: IdeTeamExpert[],
+): IdeTeamExpert[] {
+  const catalog = scanBuiltinTeamCatalogSync();
+  if (catalog.experts.length === 0) {
+    // info 内置目录不可用时退化为用户保存列表（仍走覆盖链），留告警便于排查
+    aiLogger.warn(`[ide-team] 内置专家目录缺失，团队 roster 回退保存列表: ${catalog.error ?? 'unknown'}`);
+  }
+  const savedById = new Map(savedExperts.map((expert) => [expert.id, expert]));
+  // info 以内置目录为基座合并：保存项覆盖同 id 内置项（空字段回退内置默认）
+  const merged: IdeTeamExpert[] = catalog.experts.map((item: BuiltinTeamExpertDef): IdeTeamExpert => {
+    const base: IdeTeamExpert = {
+      id: item.id,
+      name: item.name,
+      roleType: item.roleType,
+      assignmentKey: item.assignmentKey,
+      systemPrompt: item.systemPrompt,
+    };
+    const saved = savedById.get(item.id);
+    if (!saved) {
+      return base;
+    }
+    return {
+      ...base,
+      ...saved,
+      name: saved.name.trim() || base.name,
+      systemPrompt: saved.systemPrompt.trim() || base.systemPrompt,
+      ...(String(saved.assignmentKey ?? '').trim() ? {} : { assignmentKey: base.assignmentKey }),
+    };
+  });
+  // info 目录外的保存项追加到队尾（保持"内置在前、自定义在后"的编排顺序）
+  const builtinIds = new Set(catalog.experts.map((expert) => expert.id));
+  for (const saved of savedExperts) {
+    if (!builtinIds.has(saved.id)) {
+      merged.push(saved);
+    }
+  }
+  // info 应用角色级模型覆盖链并过滤禁用/空 prompt 项
+  return merged
+    .map((expert) => ({
+      ...expert,
+      preferredModelId: resolveBuiltinPreferredModelId(team, expert.id, expert.preferredModelId),
+    }))
+    .filter((expert) => expert.enabled !== false && expert.systemPrompt.trim().length > 0);
+}
+
+/** 命名评审专家归一（builtin 来源时缺 preferredModelId 回退全局模型；禁用专家返回 null） */
+function toNamedReviewer(
+  raw: unknown,
+  source: 'builtin' | 'custom',
+  globalModelId: string | undefined,
+): IdeTeamExpert | null {
+  if (raw === null) {
+    return null;
+  }
+  const expert = toIdeTeamExpert(raw);
+  if (!expert || expert.enabled === false) {
+    return null;
+  }
+  if (source === 'builtin' && !expert.preferredModelId && globalModelId) {
+    return { ...expert, preferredModelId: globalModelId };
+  }
+  return expert;
+}
+
+/** 组装编排器消费的团队设置（从设置存储宽松归一；builtin 来源由主进程装配全量 roster） */
 function buildIdeTeamSettings(): IdeTeamSettings {
   const team = readTeamSettings();
-  const experts = Array.isArray(team.experts)
-    ? team.experts
-        .map(toIdeTeamExpert)
-        .filter((e): e is NonNullable<ReturnType<typeof toIdeTeamExpert>> => e !== null)
+  const savedExperts = Array.isArray(team.experts)
+    ? team.experts.map(toIdeTeamExpert).filter((e): e is IdeTeamExpert => e !== null)
     : [];
+  const source = inferIdeTeamSource(team);
+  // info builtin 来源装配内置目录全量专家（含模型覆盖链）；custom 来源沿用保存列表
+  const experts = source === 'builtin' ? buildBuiltinExperts(team, savedExperts) : savedExperts;
+  const globalModelId = teamStringField(team, 'builtinGlobalModelId');
   return {
     ...(experts.length > 0 ? { experts } : {}),
-    ...(teamStringField(team, 'builtinGlobalModelId')
-      ? { builtinGlobalModelId: teamStringField(team, 'builtinGlobalModelId') }
-      : {}),
+    ...(globalModelId ? { builtinGlobalModelId: globalModelId } : {}),
     ...(teamBoolField(team, 'requirePlanApproval') !== undefined
       ? { requirePlanApproval: teamBoolField(team, 'requirePlanApproval') }
       : {}),
@@ -584,13 +700,10 @@ function buildIdeTeamSettings(): IdeTeamSettings {
         }
       : {}),
     ...(team.planReviewer !== undefined
-      ? { planReviewer: team.planReviewer === null ? null : toIdeTeamExpert(team.planReviewer) }
+      ? { planReviewer: toNamedReviewer(team.planReviewer, source, globalModelId) }
       : {}),
     ...(team.deliveryReviewer !== undefined
-      ? {
-          deliveryReviewer:
-            team.deliveryReviewer === null ? null : toIdeTeamExpert(team.deliveryReviewer),
-        }
+      ? { deliveryReviewer: toNamedReviewer(team.deliveryReviewer, source, globalModelId) }
       : {}),
   };
 }
@@ -716,6 +829,29 @@ function readCreatorUserNote(payload: Record<string, unknown>): string {
 }
 
 /**
+ * 读取 creator 向导载荷细节（作用域 / 预设 glob），透传服务层生成参数化角色提示
+ */
+function readCreatorDetail(payload: Record<string, unknown>): {
+  scope?: 'user' | 'project';
+  globPattern?: string;
+} {
+  const detail: { scope?: 'user' | 'project'; globPattern?: string } = {};
+  for (const key of ['skillCreator', 'ruleCreator', 'subagentCreator'] as const) {
+    const entry = payload[key];
+    if (entry && typeof entry === 'object') {
+      const obj = entry as Record<string, unknown>;
+      if (obj.scope === 'user' || obj.scope === 'project') {
+        detail.scope = obj.scope;
+      }
+      if (typeof obj.globPattern === 'string' && obj.globPattern.trim()) {
+        detail.globPattern = obj.globPattern.trim();
+      }
+    }
+  }
+  return detail;
+}
+
+/**
  * 运行一轮对话派发（不追加用户消息，由调用方先行落库）
  */
 function dispatchTurn(
@@ -786,13 +922,16 @@ function dispatchTurn(
     yunaWinId,
     threadId,
     modelId: asString(payload.modelId) || undefined,
-    mode: asString(payload.mode) === 'plan' ? 'plan' : undefined,
+    // info 模式透传（plan/ask/debug 生效；team 已在入口分流到团队编排器；非法值回退 agent）
+    mode: parseIdeComposerMode(payload.mode),
     streamNonce:
       typeof payload.streamNonce === 'number' ? payload.streamNonce : undefined,
     workspaceRoot,
     extractMemory: shouldExtract,
     planExecute,
     builtinRole,
+    // info creator 向导细节透传（scope/glob 驱动参数化角色提示）
+    creatorDetail: builtinRole ? readCreatorDetail(payload) : undefined,
     history: historyItems,
     // info 跨轮摘要缓存读取透传（复用命中时服务层跳过 LLM 摘要；旧数据无 lastSummary 自动走生成分支）
     compactState: snapshot.compactState[threadId],

@@ -1,0 +1,96 @@
+/**
+ * diskScan — 磁盘子代理定义扫描（IO 层）
+ * 语义：原版 agentMessagePrep.loadClaudeWorkspaceSubagents 还原
+ * 扫描 `<root>/agents/*.md` frontmatter 定义；损坏/缺 name 文件静默跳过
+ */
+
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+import { normalizeSubagent, type RuntimeSubagentDefinition } from './subagentProfileCore';
+
+/** 磁盘子代理来源目录（工作区下；.yuna 为写域，.claude/.cursor 只读兼容） */
+const DISK_AGENT_DIR_NAMES = ['.yuna', '.claude', '.cursor'] as const;
+
+/** 解析 markdown frontmatter（key: value 简单键值；正文为 instructions） */
+function parseAgentMarkdown(
+  raw: string,
+): { frontmatter: Record<string, string>; body: string } {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
+  const frontmatter: Record<string, string> = {};
+  let body = raw.trim();
+  if (match) {
+    for (const line of match[1].split(/\r?\n/)) {
+      const idx = line.indexOf(':');
+      if (idx <= 0) continue;
+      frontmatter[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
+    }
+    body = raw.slice(raw.indexOf('---', 3) + 3).trim();
+  }
+  return { frontmatter, body };
+}
+
+/**
+ * 扫描单根下 agents 目录（`<baseRoot>/<dirName>/agents/*.md`）
+ * @param origin 来源标记：.yuna → disk（写域产物），.claude/.cursor → disk（只读兼容）
+ */
+async function scanAgentDir(
+  baseRoot: string,
+  dirName: string,
+): Promise<RuntimeSubagentDefinition[]> {
+  const agentsRoot = path.join(baseRoot, dirName, 'agents');
+  let files: string[];
+  try {
+    files = (await fs.readdir(agentsRoot, { withFileTypes: true }))
+      .filter((e) => e.isFile() && /\.md$/i.test(e.name))
+      .map((e) => e.name);
+  } catch {
+    return [];
+  }
+  const out: RuntimeSubagentDefinition[] = [];
+  for (const fileName of files) {
+    try {
+      const raw = await fs.readFile(path.join(agentsRoot, fileName), 'utf8');
+      const { frontmatter, body } = parseAgentMarkdown(raw);
+      // info name 缺省回退文件名（去扩展名）；frontmatter instructions 优先于正文
+      const name = frontmatter.name || fileName.replace(/\.md$/i, '');
+      const def = normalizeSubagent(
+        {
+          id: `${dirName}-agent-${name}`,
+          name,
+          description: frontmatter.description ?? '',
+          instructions: frontmatter.instructions || body,
+          memoryScope: frontmatter.memoryScope,
+          enabled: frontmatter.enabled !== 'false',
+        },
+        'disk',
+      );
+      if (def) {
+        out.push(def);
+      }
+    } catch {
+      continue;
+    }
+  }
+  return out;
+}
+
+/**
+ * 扫描工作区全部磁盘子代理（.yuna > .claude > .cursor；同 name 首胜去重）
+ */
+export async function loadDiskSubagents(
+  workspaceRoot: string,
+): Promise<RuntimeSubagentDefinition[]> {
+  const out: RuntimeSubagentDefinition[] = [];
+  const seen = new Set<string>();
+  for (const dirName of DISK_AGENT_DIR_NAMES) {
+    for (const def of await scanAgentDir(workspaceRoot, dirName)) {
+      if (seen.has(def.name)) {
+        continue;
+      }
+      seen.add(def.name);
+      out.push(def);
+    }
+  }
+  return out;
+}

@@ -1,0 +1,127 @@
+/**
+ * subagentProfileCore.test — 子代理定义池核心纯函数测试
+ * 基准：原版 subagentProfile（normalize/match/profile）+ agentMessagePrep（注入区块）
+ */
+
+import {
+  normalizeSubagent,
+  mergeDefinitionSources,
+  filterEnabledDefinitions,
+  buildSubagentsSystemAppend,
+  matchSubagentByType,
+  type RuntimeSubagentDefinition,
+} from './subagentProfileCore';
+
+/** 构造合法定义 */
+function makeDef(overrides: Partial<RuntimeSubagentDefinition>): RuntimeSubagentDefinition {
+  return {
+    id: 'subagent-test',
+    name: 'tester',
+    description: '测试用子代理',
+    instructions: '按测试规范执行',
+    memoryScope: 'none',
+    enabled: true,
+    origin: 'user',
+    ...overrides,
+  };
+}
+
+describe('normalizeSubagent', () => {
+  it('合法输入完整归一', () => {
+    const def = normalizeSubagent(
+      {
+        id: 'subagent-1',
+        name: 'reviewer',
+        description: '代码审查',
+        instructions: '审查代码',
+        memoryScope: 'project',
+        enabled: false,
+      },
+      'user',
+    );
+    expect(def).toEqual({
+      id: 'subagent-1',
+      name: 'reviewer',
+      description: '代码审查',
+      instructions: '审查代码',
+      memoryScope: 'project',
+      enabled: false,
+      origin: 'user',
+    });
+  });
+
+  it('缺 id/name 时返回 null', () => {
+    expect(normalizeSubagent({ name: 'x' }, 'user')).toBeNull();
+    expect(normalizeSubagent({ id: 'a' }, 'user')).toBeNull();
+    expect(normalizeSubagent(null, 'user')).toBeNull();
+  });
+
+  it('memoryScope 非法回退 none；缺省字段补默认', () => {
+    const def = normalizeSubagent(
+      { id: 'a', name: 'b', memoryScope: 'galaxy', description: 42 },
+      'project',
+    );
+    expect(def?.memoryScope).toBe('none');
+    expect(def?.description).toBe('');
+    expect(def?.enabled).toBe(true);
+    expect(def?.instructions).toBe('');
+  });
+});
+
+describe('mergeDefinitionSources', () => {
+  it('settings 同名覆盖 disk', () => {
+    const settings = [makeDef({ name: 'shared', description: '来自设置', origin: 'user' })];
+    const disk = [makeDef({ name: 'shared', description: '来自磁盘', origin: 'disk' })];
+    const merged = mergeDefinitionSources(settings, disk);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.description).toBe('来自设置');
+    expect(merged[0]?.origin).toBe('user');
+  });
+
+  it('互不重名时合并保序（settings 在前）', () => {
+    const settings = [makeDef({ name: 'a' })];
+    const disk = [makeDef({ name: 'b', origin: 'disk' })];
+    const merged = mergeDefinitionSources(settings, disk);
+    expect(merged.map((d) => d.name)).toEqual(['a', 'b']);
+  });
+});
+
+describe('filterEnabledDefinitions', () => {
+  it('过滤 enabled=false 项', () => {
+    const pool = [makeDef({ name: 'on' }), makeDef({ name: 'off', enabled: false })];
+    expect(filterEnabledDefinitions(pool).map((d) => d.name)).toEqual(['on']);
+  });
+});
+
+describe('buildSubagentsSystemAppend', () => {
+  it('空池返回空串', () => {
+    expect(buildSubagentsSystemAppend([])).toBe('');
+  });
+
+  it('仅渲染 enabled 项且包含 memoryScope 行', () => {
+    const pool = [
+      makeDef({ name: 'explorer', description: '只读探索', memoryScope: 'project' }),
+      makeDef({ name: 'disabled-one', enabled: false }),
+    ];
+    const block = buildSubagentsSystemAppend(pool);
+    expect(block).toContain('#### Subagents');
+    expect(block).toContain('explorer');
+    expect(block).toContain('只读探索');
+    expect(block).toContain('project');
+    expect(block).toContain('TaskCreate');
+    expect(block).not.toContain('disabled-one');
+  });
+});
+
+describe('matchSubagentByType', () => {
+  it('name 精确匹配', () => {
+    const pool = [makeDef({ name: 'explorer' }), makeDef({ name: 'writer' })];
+    expect(matchSubagentByType(pool, 'writer')?.name).toBe('writer');
+  });
+
+  it('禁用项不命中；未命中返回 null', () => {
+    const pool = [makeDef({ name: 'off', enabled: false })];
+    expect(matchSubagentByType(pool, 'off')).toBeNull();
+    expect(matchSubagentByType(pool, 'missing')).toBeNull();
+  });
+});

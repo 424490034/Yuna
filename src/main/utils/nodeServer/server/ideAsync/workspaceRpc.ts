@@ -18,6 +18,8 @@ import {
   MEMORY_ENTRYPOINT_NAME,
   scanMemoryTopicFiles,
 } from '../../../aiRuntime/ide/memory/memdir';
+import { migrateLegacyAutoSkillDirs } from '../../../aiRuntime/ide/chat/extractSkillsCore';
+import { listDiskSkillsCompat } from '../../../aiRuntime/ide/chat/diskSkillsCompatCore';
 import { getYunaWindowById } from '../../../routerWin/ide/yunaAppWindow';
 import { lspService } from '../../../aiRuntime/ide/lsp/LspService';
 import { resolveInRoot } from './workspacePath';
@@ -354,11 +356,16 @@ async function scanSkillRoot(
   return skills;
 }
 
-/** 扫描工作区与用户级磁盘技能（.yuna/skills/<slug>/SKILL.md；用户级同 slug 时项目级优先） */
+/** 扫描工作区与用户级磁盘技能（.yuna/skills/<slug>/SKILL.md；可写根先做 auto 存量迁移；用户级同 slug 时项目级优先） */
 async function listDiskSkills(root: string): Promise<unknown[]> {
+  const projectSkillsRoot = path.join(root, DISK_SKILLS_DIR);
+  const userSkillsRoot = path.join(os.homedir(), USER_DISK_SKILLS_DIR);
+  // info 旧版 .yuna/skills/auto/<slug> 存量惰性迁移到单层（幂等，失败静默）
+  await migrateLegacyAutoSkillDirs(projectSkillsRoot);
+  await migrateLegacyAutoSkillDirs(userSkillsRoot);
   const [projectSkills, userSkills] = await Promise.all([
-    scanSkillRoot(path.join(root, DISK_SKILLS_DIR), 'project'),
-    scanSkillRoot(path.join(os.homedir(), USER_DISK_SKILLS_DIR), 'user'),
+    scanSkillRoot(projectSkillsRoot, 'project'),
+    scanSkillRoot(userSkillsRoot, 'user'),
   ]);
   // info 项目级优先：同 slug 去重（渲染层展示与 agent 注入均取项目实现）
   const seen = new Set(
@@ -368,6 +375,34 @@ async function listDiskSkills(root: string): Promise<unknown[]> {
     ...projectSkills,
     ...userSkills.filter((s) => !seen.has((s as { slug: string }).slug)),
   ];
+  // info .claude/.cursor 生态技能只读兼容（同 slug .yuna 优先；user 级 compat 同 slug 让位于全部 .yuna 实现）
+  const ownedSlugs = new Set(merged.map((s) => (s as { slug: string }).slug));
+  const [projectCompat, userCompat] = await Promise.all([
+    listDiskSkillsCompat(root, 'project'),
+    listDiskSkillsCompat(os.homedir(), 'user'),
+  ]);
+  for (const compat of [...projectCompat, ...userCompat]) {
+    if (ownedSlugs.has(compat.slug)) {
+      continue;
+    }
+    ownedSlugs.add(compat.slug);
+    merged.push({
+      id: `${compat.origin === 'user' ? 'global-skill' : 'ws-skill'}-${compat.slug}`,
+      slug: compat.slug,
+      name: compat.name,
+      description: compat.description,
+      content: compat.content,
+      enabled: true,
+      origin: compat.origin,
+      skillSourceRelPath: `${compat.sourceDir}/skills/${compat.slug}/SKILL.md`,
+      skillBaseDirAbs: path.join(
+        compat.origin === 'user' ? os.homedir() : root,
+        compat.sourceDir,
+        'skills',
+        compat.slug,
+      ),
+    });
+  }
   return merged;
 }
 

@@ -174,17 +174,25 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       }
     }
 
-    // info 项目级 agent 配置写入
+    // info 项目级 agent 配置写入（subagents 元素经核心归一：非法剔除 / memoryScope 回退 / enabled 默认）
     case 'workspaceAgent:set': {
       const root = readIdeWorkspaceRoot();
       if (!root) {
         return { ok: false, error: 'no-workspace' };
       }
       const slice = (payload.slice ?? {}) as Record<string, unknown>;
+      const { normalizeSubagent } = await import(
+        '../../../aiRuntime/ide/subagents/subagentProfileCore'
+      );
+      const subagents = Array.isArray(slice.subagents)
+        ? slice.subagents
+            .map((s) => normalizeSubagent(s, 'project'))
+            .filter((s): s is NonNullable<typeof s> => s !== null)
+        : [];
       const normalized = {
         rules: Array.isArray(slice.rules) ? slice.rules : [],
         skills: Array.isArray(slice.skills) ? slice.skills : [],
-        subagents: Array.isArray(slice.subagents) ? slice.subagents : [],
+        subagents,
       };
       try {
         const dir = path.join(root, '.yuna');

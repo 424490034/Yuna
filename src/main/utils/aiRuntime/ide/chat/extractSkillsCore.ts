@@ -1,7 +1,7 @@
 /**
  * extractSkillsCore — 会话后技能自提取服务（洋葱圈 Core 层）
  * 参考 Yuna extractSkills：任务完成后用 LLM 分析会话，将可复用工作流蒸馏为
- * `.yuna/skills/auto/<slug>/SKILL.md`（auto_created 标记；上限 50 个自动技能）
+ * `.yuna/skills/<slug>/SKILL.md`（与手动技能同层单层目录；auto_created 标记；上限可配置）
  * 模型调用复用 aiRuntime createLanguageModel + generateText（与 ide chat 同栈）
  */
 
@@ -11,9 +11,17 @@ import { generateText, stepCountIs } from 'ai';
 import { aiLogger } from '../../../logger';
 import { createLanguageModel } from '../../core/modelFactory';
 import type { AIAssistantRuntimeConfig } from '../../core/types';
+import {
+  mergeSkillUsageStats,
+  parseSkillUsageStats,
+  type SkillUsageStats,
+} from './skillSelfImproveCore';
 
-/** 技能文件存储目录（工作区 .yuna/skills/auto/） */
-export const AUTO_SKILLS_DIR = path.join('.yuna', 'skills', 'auto');
+/** 技能文件存储目录（工作区 .yuna/skills/，自动技能与手动技能同层） */
+export const AUTO_SKILLS_DIR = path.join('.yuna', 'skills');
+
+/** 旧版自动技能子目录名（存量 `.yuna/skills/auto/<slug>` 惰性迁移来源） */
+export const LEGACY_AUTO_DIR_NAME = 'auto';
 
 /** 触发技能抽取的最少工具调用数 */
 const DEFAULT_MIN_TOOL_CALLS_FOR_SKILL = 5;
@@ -36,6 +44,49 @@ export type ExtractedSkillDraft = {
   verification: string[];
 };
 
+/** 技能提炼配置（与原版 AgentSkillExtractionSettings 对齐；无渲染层 UI） */
+export type AgentSkillExtractionSettings = {
+  enabled?: boolean;
+  minToolCallsForSkill?: number;
+  maxAutoSkills?: number;
+};
+
+/** 提炼配置生效值 */
+export type ResolvedSkillExtractionSettings = {
+  enabled: boolean;
+  minToolCallsForSkill: number;
+  maxAutoSkills: number;
+};
+
+/** 技能提炼默认配置 */
+export const DEFAULT_SKILL_EXTRACTION_SETTINGS: ResolvedSkillExtractionSettings = {
+  enabled: true,
+  minToolCallsForSkill: DEFAULT_MIN_TOOL_CALLS_FOR_SKILL,
+  maxAutoSkills: MAX_AUTO_SKILLS,
+};
+
+/**
+ * 解析提炼配置生效值（非法/缺失字段回退默认；负数与非有限数值视为非法）
+ */
+export function resolveSkillExtractionSettings(
+  raw: AgentSkillExtractionSettings | unknown | undefined,
+): ResolvedSkillExtractionSettings {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_SKILL_EXTRACTION_SETTINGS };
+  }
+  const obj = raw as Record<string, unknown>;
+  const readPositiveInt = (v: unknown, fallback: number): number =>
+    typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : fallback;
+  return {
+    enabled: obj.enabled === false ? false : true,
+    minToolCallsForSkill: readPositiveInt(
+      obj.minToolCallsForSkill,
+      DEFAULT_MIN_TOOL_CALLS_FOR_SKILL,
+    ),
+    maxAutoSkills: readPositiveInt(obj.maxAutoSkills, MAX_AUTO_SKILLS),
+  };
+}
+
 /** 技能抽取判定（工具调用计数由调用方维护并传入） */
 export function shouldRunSkillExtraction(params: {
   toolCallsSinceBaseline: number;
@@ -46,6 +97,56 @@ export function shouldRunSkillExtraction(params: {
     return false;
   }
   return params.toolCallsSinceBaseline >= (params.minToolCalls ?? DEFAULT_MIN_TOOL_CALLS_FOR_SKILL);
+}
+
+/**
+ * 存量 auto 技能目录惰性迁移：把 `<skillsRoot>/auto/<slug>` 搬到 `<skillsRoot>/<slug>`
+ * 幂等：目标已存在跳过；auto 清空后删除空壳目录；任何失败静默不阻塞扫描
+ */
+export async function migrateLegacyAutoSkillDirs(skillsRoot: string): Promise<void> {
+  const autoRoot = path.join(skillsRoot, LEGACY_AUTO_DIR_NAME);
+  type DirentEntry = Awaited<ReturnType<typeof fs.readdir>>;
+  let entries: DirentEntry;
+  try {
+    entries = (await fs.readdir(autoRoot, {
+      withFileTypes: true,
+    })) as unknown as DirentEntry;
+  } catch {
+    return;
+  }
+  let remaining = 0;
+  for (const ent of entries) {
+    if (typeof ent.isDirectory === 'function' && !ent.isDirectory()) {
+      continue;
+    }
+    const entName = String(ent.name);
+    const srcDir = path.join(autoRoot, entName);
+    const destDir = path.join(skillsRoot, entName);
+    try {
+      await fs.access(destDir);
+      remaining += 1;
+      continue;
+    } catch {
+      /* 目标不存在，执行搬移 */
+    }
+    try {
+      await fs.rename(srcDir, destDir);
+    } catch {
+      remaining += 1;
+    }
+  }
+  // info 有残留（冲突或搬移失败）时保留 auto 目录，避免丢数据
+  if (remaining > 0) {
+    return;
+  }
+  try {
+    const rest = await fs.readdir(autoRoot);
+    if (rest.length === 0) {
+      await fs.rmdir(autoRoot);
+    }
+  } catch {
+    /* 清理空壳失败忽略 */
+  }
 }
 
 /** slug 归一化（小写 kebab-case，≤40 字符；非法返回空串） */
@@ -217,10 +318,13 @@ async function listExistingAutoSkills(
   }
 }
 
-/** 自动技能数量上限控制（按目录 mtime 淘汰最旧） */
-async function enforceMaxAutoSkills(workspaceRoot: string): Promise<void> {
+/** 自动技能数量上限控制（按目录 mtime 淘汰最旧；上限由配置传入） */
+async function enforceMaxAutoSkills(
+  workspaceRoot: string,
+  maxAutoSkills: number,
+): Promise<void> {
   const existing = await listExistingAutoSkills(workspaceRoot);
-  if (existing.length < MAX_AUTO_SKILLS) {
+  if (existing.length < maxAutoSkills) {
     return;
   }
   const withMtime: Array<{ slug: string; dir: string; mtime: number }> = [];
@@ -233,7 +337,7 @@ async function enforceMaxAutoSkills(workspaceRoot: string): Promise<void> {
     }
   }
   withMtime.sort((a, b) => a.mtime - b.mtime);
-  const excess = withMtime.length - MAX_AUTO_SKILLS + 1;
+  const excess = withMtime.length - maxAutoSkills + 1;
   for (const item of withMtime.slice(0, Math.max(0, excess))) {
     try {
       await fs.rm(item.dir, { recursive: true, force: true });
@@ -243,20 +347,49 @@ async function enforceMaxAutoSkills(workspaceRoot: string): Promise<void> {
   }
 }
 
+/** 统计现存 auto_created 技能数（配置消费与测试辅助） */
+export async function countExistingAutoSkills(skillsRoot: string): Promise<number> {
+  let entries: string[] = [];
+  try {
+    entries = (await fs.readdir(skillsRoot, { withFileTypes: true }))
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name);
+  } catch {
+    return 0;
+  }
+  let count = 0;
+  for (const slug of entries) {
+    try {
+      const raw = await fs.readFile(path.join(skillsRoot, slug, 'SKILL.md'), 'utf8');
+      if (/auto_created:\s*true/.test(raw.split('---')[1] ?? '')) {
+        count += 1;
+      }
+    } catch {
+      continue;
+    }
+  }
+  return count;
+}
+
 /**
  * 执行一次技能抽取（fire-and-forget 调用；失败静默记日志）
  * @param workspaceRoot 工作区根（技能落盘目标）
  * @param config 已解析的模型运行配置（与 ide chat 同栈）
  * @param conversationText 会话文本（用户消息 + 工具调用摘要）
  * @param toolCallsSinceBaseline 自上次抽取以来的工具调用数
+ * @param skillExtraction 提炼配置（生效值；缺省走默认阈值与上限）
  */
 export async function extractSkillAfterTurn(params: {
   workspaceRoot: string;
   config: AIAssistantRuntimeConfig;
   conversationText: string;
   toolCallsSinceBaseline: number;
+  skillExtraction?: ResolvedSkillExtractionSettings;
 }): Promise<void> {
   try {
+    // info 提炼配置生效值（未传时走默认：enabled/5/50）
+    const settings =
+      params.skillExtraction ?? resolveSkillExtractionSettings(undefined);
     const clipped =
       params.conversationText.length > MAX_SOURCE_CHARS
         ? `${params.conversationText.slice(0, MAX_SOURCE_CHARS)}\n...(truncated)`
@@ -271,15 +404,32 @@ export async function extractSkillAfterTurn(params: {
     if (!parsed.should_create || !parsed.skill) {
       return;
     }
-    await enforceMaxAutoSkills(params.workspaceRoot);
-    // info 同 slug 已存在则覆盖更新（auto_created 技能可被后续会话迭代）
-    const skillDir = path.join(getAutoSkillsRoot(params.workspaceRoot), parsed.skill.slug);
+    await enforceMaxAutoSkills(params.workspaceRoot, settings.maxAutoSkills);
+    // info 同 slug 已存在则覆盖更新（auto_created 技能可被后续会话迭代）；合并保留既有使用统计
+    const skillsRoot = getAutoSkillsRoot(params.workspaceRoot);
+    const skillDir = path.join(skillsRoot, parsed.skill.slug);
     await fs.mkdir(skillDir, { recursive: true });
-    await fs.writeFile(
-      path.join(skillDir, 'SKILL.md'),
-      renderSkillFile(parsed.skill, params.toolCallsSinceBaseline),
-      'utf8',
-    );
+    let existingStats: Partial<SkillUsageStats> | undefined;
+    try {
+      const existingRaw = await fs.readFile(path.join(skillDir, 'SKILL.md'), 'utf8');
+      existingStats = parseSkillUsageStats(existingRaw);
+    } catch {
+      /* 无既有文件或读失败，统计从零开始 */
+    }
+    const mergedStats = mergeSkillUsageStats(existingStats, {
+      uses_count: 0,
+      last_used: null,
+      success_rate: 1,
+    });
+    const rendered = renderSkillFile(parsed.skill, params.toolCallsSinceBaseline);
+    const withStats = rendered
+      .replace(/uses_count:\s*\d+/, `uses_count: ${mergedStats.uses_count}`)
+      .replace(
+        /last_used:\s*.*/,
+        `last_used: ${mergedStats.last_used ?? 'null'}`,
+      )
+      .replace(/success_rate:\s*[\d.]+/, `success_rate: ${mergedStats.success_rate}`);
+    await fs.writeFile(path.join(skillDir, 'SKILL.md'), withStats, 'utf8');
     aiLogger.info(`[ide-agent] 技能自提取完成: ${parsed.skill.slug}`);
   } catch (err) {
     aiLogger.warn(

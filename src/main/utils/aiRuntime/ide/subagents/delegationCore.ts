@@ -1,0 +1,55 @@
+/**
+ * delegationCore — TaskCreate 委派扩展核心（洋葱圈纯函数）
+ * 语义：原版 subagentProfile（explore 只读 / full 完整工具）+ managedSubagents 定义提示拼装
+ */
+
+import type { RuntimeSubagentDefinition, SubagentProfileKind } from './subagentProfileCore';
+
+/** explore profile 只读工具名单（∩ 现有工具集后生效；禁写/禁执行/禁二次派发） */
+export const EXPLORE_TOOL_NAMES: readonly string[] = [
+  'read_file',
+  'glob',
+  'grep',
+  'view_image',
+  'lsp_diagnostics',
+  'web_search',
+  'web_fetch',
+  'memory_read',
+  'list_mcp_resources',
+  'read_mcp_resource',
+];
+
+/**
+ * 按执行 profile 过滤子代理工具名单
+ * @param toolNames 现有工具集键名（buildIdeToolSet 产物）
+ * @param profile explore=只读白名单交集；full=全量（维持执行体现有嵌套剥离）
+ */
+export function filterToolsForProfile(
+  toolNames: string[],
+  profile: SubagentProfileKind,
+): string[] {
+  if (profile === 'full') {
+    return [...toolNames];
+  }
+  const allow = new Set(EXPLORE_TOOL_NAMES);
+  return toolNames.filter((name) => allow.has(name));
+}
+
+/**
+ * 构建子代理运行系统提示（定义提示 + 可选长期记忆块）
+ * @param def 命中的子代理定义
+ * @param memoryBlock 该代理记忆作用域下的 MEMORY.md 内容（空串省略段落）
+ */
+export function buildSubagentSystemPrompt(
+  def: RuntimeSubagentDefinition,
+  memoryBlock: string,
+): string {
+  const sections: string[] = [
+    `你是工作区内执行的子代理【${def.name}】，独立完成分配的任务。`,
+    def.description ? `职责：${def.description}` : '',
+    `工作指令：\n${def.instructions || '按任务目标自主执行。'}`,
+    memoryBlock.trim() ? `【长期记忆】\n${memoryBlock.trim()}` : '',
+    '完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。',
+  ].filter((s) => s.length > 0);
+  return sections.join('\n\n');
+}

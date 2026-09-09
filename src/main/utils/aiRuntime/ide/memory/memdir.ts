@@ -30,12 +30,13 @@ export interface MemoryHeader {
   type: string | null;
 }
 
-/** 待写入的记忆条目（由抽取管线产出） */
+/** 待写入的记忆条目（由抽取管线产出；category 为可选子目录） */
 export interface MemoryNoteInput {
   title: string;
   description: string;
   type?: string;
   content: string;
+  category?: string;
 }
 
 /** 解析 markdown frontmatter 简单键值（name/title/description/type） */
@@ -138,6 +139,7 @@ function slugify(title: string): string {
 
 /**
  * 写入记忆条目并重建入口索引。
+ * 支持可选 category 子目录（单层、清洗后合法名，防穿越）；单次上限 5 条（对齐原版）。
  * 返回本次新写入的相对文件名列表；失败抛出由调用方兜底。
  */
 export async function appendMemoryNotes(
@@ -148,8 +150,17 @@ export async function appendMemoryNotes(
   await fs.mkdir(memoryDir, { recursive: true });
   const written: string[] = [];
   const day = new Date().toISOString().slice(0, 10);
-  for (const note of notes.slice(0, 3)) {
-    const filename = `${day}-${randomSlug()}-${slugify(note.title)}.md`;
+  for (const note of notes.slice(0, 5)) {
+    // info 子目录清洗：仅保留单词字符与连字符，拒绝空段与穿越
+    const category = (note.category ?? '').trim().replace(/[^\w-]+/g, '-');
+    const targetDir = category && category !== '-' ? path.join(memoryDir, category) : memoryDir;
+    if (!targetDir.startsWith(memoryDir)) {
+      continue;
+    }
+    await fs.mkdir(targetDir, { recursive: true });
+    const filename = category
+      ? `${category}/${day}-${randomSlug()}-${slugify(note.title)}.md`
+      : `${day}-${randomSlug()}-${slugify(note.title)}.md`;
     const frontmatter =
       `---\n` +
       `name: ${note.title.replace(/\r?\n/g, ' ').trim()}\n` +
@@ -172,6 +183,63 @@ export async function appendMemoryNotes(
     );
   }
   return written;
+}
+
+/** 删除指定记忆文件（防穿越校验；仅限记忆目录内），返回实际删除数 */
+export async function forgetMemoryFiles(
+  memoryDir: string,
+  names: string[],
+): Promise<number> {
+  let deleted = 0;
+  for (const name of names) {
+    const normalized = name.replace(/\\/g, '/');
+    if (normalized.includes('..')) {
+      continue;
+    }
+    const target = path.resolve(memoryDir, normalized);
+    const dirWithSep = memoryDir.endsWith(path.sep) ? memoryDir : memoryDir + path.sep;
+    if (target !== memoryDir && !target.startsWith(dirWithSep)) {
+      continue;
+    }
+    try {
+      await fs.rm(target, { force: true });
+      deleted += 1;
+    } catch {
+      continue;
+    }
+  }
+  if (deleted > 0) {
+    const headers = await scanMemoryTopicFiles(memoryDir);
+    await fs.writeFile(
+      path.join(memoryDir, MEMORY_ENTRYPOINT_NAME),
+      buildMemoryEntrypoint(headers),
+      'utf-8',
+    );
+  }
+  return deleted;
+}
+
+/** 聚合 type=user 记忆重建 USER.md 用户画像（无 user 记忆时写空态说明） */
+export async function rebuildUserProfile(root: string): Promise<void> {
+  const memoryDir = path.join(root, MEMORY_DIR);
+  const headers = await scanMemoryTopicFiles(memoryDir);
+  const userMems = headers.filter((h) => h.type === 'user');
+  const lines: string[] = [];
+  if (userMems.length === 0) {
+    lines.push('# 用户画像', '', '（暂无用户级记忆；随对话自动积累。）', '');
+  } else {
+    lines.push('# 用户画像', '', '由用户级记忆自动聚合生成，请勿手工编辑。', '');
+    for (const mem of userMems) {
+      const title = mem.title?.trim() || mem.filename;
+      lines.push(`- [${title}](${mem.filename.replace(/\\/g, '/')}) - ${mem.description?.trim() || ''}`);
+    }
+    lines.push('');
+  }
+  await fs.writeFile(
+    path.join(memoryDir, 'USER.md'),
+    lines.join('\n'),
+    'utf-8',
+  );
 }
 
 /** 读取记忆入口索引全文（不存在返回 null） */
@@ -212,3 +280,40 @@ export async function readMemoryTopicFile(
 function randomSlug(): string {
   return Math.random().toString(36).slice(2, 8);
 }
+
+/** 索引注入行数上限 */
+const ENTRYPOINT_MAX_LINES = 200;
+
+/** 索引注入字节上限 */
+const ENTRYPOINT_MAX_BYTES = 25 * 1024;
+
+/**
+ * 索引注入截断保护（200 行 / 25KB；截断附警告行，对齐原版 memdir 语义）
+ */
+export function truncateEntrypointContent(
+  content: string,
+  input?: { maxLines?: number; maxBytes?: number },
+): string {
+  const maxLines = input?.maxLines ?? ENTRYPOINT_MAX_LINES;
+  const maxBytes = input?.maxBytes ?? ENTRYPOINT_MAX_BYTES;
+  const lines = content.split('\n');
+  let out = lines.slice(0, maxLines).join('\n');
+  if (lines.length > maxLines) {
+    out += `\n…（索引超过 ${maxLines} 行已截断，仅展示最近条目）`;
+  }
+  if (Buffer.byteLength(out, 'utf8') > maxBytes) {
+    const buf = Buffer.from(out, 'utf8');
+    out = `${buf.subarray(0, maxBytes).toString('utf8')}\n…（索引超过 ${Math.round(maxBytes / 1024)}KB 已截断）`;
+  }
+  return out;
+}
+
+/**
+ * 记忆使用教学（注入系统提示；模型经 write_file 自助保存记忆并更新索引）
+ */
+export const MEMORY_USAGE_GUIDE =
+  '【记忆保存方法】\n' +
+  '1. 需要记住重要信息（用户偏好、项目事实、反馈纠正等）时，用 write_file 在 .yuna/memory/ 下保存 markdown 文件：\n' +
+  '   frontmatter 至少包含 name、description、type（user/feedback/project/reference/session 五选一）。\n' +
+  '2. 保存后把该文件以 `- [标题](文件名) - 一句话说明` 追加到下方索引末尾。\n' +
+  '3. 禁止保存：会话临时细节、可从代码直接读出的信息、敏感凭据。优先保存难以重新发现的结论与偏好。';
