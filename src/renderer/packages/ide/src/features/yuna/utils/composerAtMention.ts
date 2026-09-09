@@ -53,7 +53,7 @@ export function buildStaticAtMenuItems(opts: {
 		{
 			id: 'browser',
 			label: 'Browser',
-			subtitle: '启用浏览器工具（即将推出）',
+			subtitle: '引用内置浏览器当前页面',
 			insertText: '@Browser',
 			icon: 'browser',
 		},
@@ -67,7 +67,7 @@ export function buildStaticAtMenuItems(opts: {
 		{
 			id: 'past-chats',
 			label: 'Past Chats',
-			subtitle: '在提示中引用历史会话（占位）',
+			subtitle: '引用最近会话标题作为上下文',
 			insertText: '@PastChats',
 			icon: 'chat',
 		},

@@ -43,6 +43,8 @@ type Props = {
 	onHighlight: (index: number) => void;
 	onSelect: (item: SlashMenuRowItem) => void;
 	onClose: () => void;
+	/** 打开「全部斜杠命令」帮助弹层（空态与列表尾部入口） */
+	onOpenHelp?: (anchorRect: DOMRect) => void;
 };
 
 export function ComposerSlashMenu({
@@ -54,6 +56,7 @@ export function ComposerSlashMenu({
 	onHighlight,
 	onSelect,
 	onClose,
+	onOpenHelp,
 }: Props) {
 	const { t } = useI18n();
 	const menuRef = useRef<HTMLDivElement>(null);
@@ -129,6 +132,15 @@ export function ComposerSlashMenu({
 				role="status"
 			>
 				<div className="ref-slash-menu-empty">{t('slashCmd.noMatch')}</div>
+				{onOpenHelp ? (
+					<button
+						type="button"
+						className="ref-slash-menu-help-entry"
+						onClick={(e) => onOpenHelp(e.currentTarget.getBoundingClientRect())}
+					>
+						{t('slashCmd.helpViewAll')}
+					</button>
+				) : null}
 			</div>,
 			document.body
 		);
@@ -167,6 +179,15 @@ export function ComposerSlashMenu({
 					<div className="ref-slash-menu-desc">{it.description}</div>
 				</button>
 			))}
+			{onOpenHelp ? (
+				<button
+					type="button"
+					className="ref-slash-menu-help-entry"
+					onClick={(e) => onOpenHelp(e.currentTarget.getBoundingClientRect())}
+				>
+					{t('slashCmd.helpViewAll')}
+				</button>
+			) : null}
 		</div>,
 		document.body
 	);

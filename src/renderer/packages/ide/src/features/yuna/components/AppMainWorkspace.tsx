@@ -102,6 +102,7 @@ import { textBeforeCaretForAt } from '../utils/composerRichDom';
 import { useComposerAtMention, type AtComposerSlot } from '../hooks/useComposerAtMention';
 import { useComposerSkillInvoke } from '../hooks/useComposerSkillInvoke';
 import { useComposerSlashCommand } from '../hooks/useComposerSlashCommand';
+import { buildSlashCommandListRows } from '../utils/composerSlashCommands';
 
 const EMPTY_AGENT_PENDING_PATCHES: AgentPendingPatch[] = [];
 const EMPTY_SNAPSHOT_PATHS: ReadonlySet<string> = new Set<string>();
@@ -3429,6 +3430,25 @@ function AppMainWorkspaceInner() {
 		t,
 		userCommands: mergedAgentCustomization.commands,
 	});
+	/** 斜杠命令帮助弹层：开启状态与锚点（由 slash 菜单尾部「查看全部」入口触发） */
+	const [slashHelpOpen, setSlashHelpOpen] = useState(false);
+	const [slashHelpAnchorRect, setSlashHelpAnchorRect] = useState<DOMRect | null>(null);
+	/** 帮助弹层数据源：全部内置+用户自定义命令行列表 */
+	const slashHelpRows = useMemo(
+		() => buildSlashCommandListRows(mergedAgentCustomization.commands, t),
+		[mergedAgentCustomization.commands, t]
+	);
+	/** 打开帮助弹层并关闭 slash 菜单 */
+	const openSlashHelp = useCallback(
+		(anchorRect: DOMRect) => {
+			composerOverlayCtrlsRef.current.slashCommand.closeSlashMenu();
+			setSlashHelpAnchorRect(anchorRect);
+			setSlashHelpOpen(true);
+		},
+		[]
+	);
+	/** 关闭帮助弹层 */
+	const closeSlashHelp = useCallback(() => setSlashHelpOpen(false), []);
 	/** at/skill/slash 三个菜单控制器经本地 ref 供回调读取：hook 返回对象每轮 render 新建，直接入依赖会破坏回调引用稳定 */
 	const composerOverlayCtrlsRef = useRef({ atMention, skillInvoke, slashCommand });
 	composerOverlayCtrlsRef.current = { atMention, skillInvoke, slashCommand };
@@ -4963,6 +4983,11 @@ function AppMainWorkspaceInner() {
 				setSlashMenuHighlight={slashCommand.setSlashMenuHighlight}
 				applySlashSelection={slashCommand.applySlashSelection}
 				closeSlashMenu={slashCommand.closeSlashMenu}
+				slashHelpOpen={slashHelpOpen}
+				slashHelpAnchorRect={slashHelpAnchorRect}
+				slashHelpRows={slashHelpRows}
+				onOpenSlashHelp={openSlashHelp}
+				onCloseSlashHelp={closeSlashHelp}
 				saveToastVisible={saveToastVisible}
 				saveToastKey={saveToastKey}
 				subAgentBgToast={subAgentBgToast}

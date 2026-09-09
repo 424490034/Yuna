@@ -8201,6 +8201,25 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 	text-align: center;
 }
 
+/* slash 菜单尾部「查看全部命令」入口 */
+.ref-slash-menu-help-entry {
+	margin: 4px 2px 0;
+	padding: 8px 10px;
+	border: none;
+	border-top: 1px solid var(--void-border-2, rgba(128, 128, 128, 0.25));
+	border-radius: 0;
+	background: transparent;
+	color: var(--void-fg-2);
+	font-size: 12px;
+	text-align: center;
+	cursor: pointer;
+}
+
+.ref-slash-menu-help-entry:hover {
+	color: var(--void-fg-0);
+	background: var(--void-bg-hover, rgba(128, 128, 128, 0.12));
+}
+
 .ref-slash-menu-row {
 	display: flex;
 	flex-direction: column;

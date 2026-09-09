@@ -345,6 +345,57 @@ export function useComposerAtMention(
 				closeAtMenu();
 				return;
 			}
+			if (item.id === 'browser') {
+				// info @Browser：查询独立浏览器窗活动标签页，注入页面 url/title 上下文
+				closeAtMenu();
+				void (async () => {
+					let insert: string;
+					try {
+						const resp = (await window.yunaShell?.invoke('browser:getActiveTabInfo')) as
+							| { ok: true; tab?: { url?: string; title?: string } }
+							| { ok: false }
+							| undefined;
+						const tab = resp?.ok ? resp.tab : undefined;
+						const url = (tab?.url ?? '').trim();
+						const title = (tab?.title ?? '').trim();
+						insert = url
+							? `@Browser ${title ? `「${title}」` : ''}${url} `
+							: '@Browser（内置浏览器未打开页面，请先在浏览器布局中打开一个网页） ';
+					} catch {
+						insert = '@Browser（无法获取浏览器状态） ';
+					}
+					applyStaticMentionInsert(root, insert, h);
+				})();
+				return;
+			}
+			if (item.id === 'past-chats') {
+				// info @PastChats：拉取最近会话标题，注入为可引用上下文清单
+				closeAtMenu();
+				void (async () => {
+					let insert: string;
+					try {
+						const resp = (await window.yunaShell?.invoke('threads:listLight')) as
+							| { ok?: boolean; threads?: Array<{ id?: string; title?: string; updatedAt?: number }> }
+							| undefined;
+						const threads = (resp?.threads ?? [])
+							.filter((x): x is { id: string; title?: string; updatedAt?: number } => typeof x?.id === 'string')
+							.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+							.slice(0, 5);
+						if (threads.length) {
+							const lines = threads
+								.map((x, i) => `${i + 1}. ${(x.title ?? '').trim() || '（无标题会话）'}`)
+								.join('\n');
+							insert = `@PastChats 最近会话：\n${lines}\n `;
+						} else {
+							insert = '@PastChats（暂无历史会话） ';
+						}
+					} catch {
+						insert = '@PastChats（无法获取会话列表） ';
+					}
+					applyStaticMentionInsert(root, insert, h);
+				})();
+				return;
+			}
 			const insert = item.insertText.endsWith(' ') ? item.insertText : `${item.insertText} `;
 			applyStaticMentionInsert(root, insert, h);
 			closeAtMenu();

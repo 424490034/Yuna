@@ -23,9 +23,11 @@ import { GitBranchPickerDropdown } from '../menus/GitBranchPickerDropdown';
 import { ModelPickerDropdown, type ModelPickerItem } from '../menus/ModelPickerDropdown';
 import { OpenWorkspaceModal } from '../sidebar/OpenWorkspaceModal';
 import { QuickOpenPalette } from '../common/quickOpenPalette';
+import { SlashCommandsHelpPop } from '../panel/SlashCommandsHelpPop';
 import type { SettingsPageProps } from '../settings/SettingsPage';
 import type { CaretRectSnapshot } from '../../utils/caretRectSnapshot';
 import type { AtMenuItem } from '../../utils/composerAtMention';
+import type { SlashCommandListRow } from '../../utils/composerSlashCommands';
 import type { TFunction } from '../../i18n';
 import type { ThinkingLevel } from '../../types/ipcTypes';
 import type { StreamingToast } from '../../hooks/useStreamingChat';
@@ -174,6 +176,12 @@ export type AppShellOverlaysProps = {
 	setSlashMenuHighlight: (i: number) => void;
 	applySlashSelection: ComponentProps<typeof ComposerSlashMenu>['onSelect'];
 	closeSlashMenu: () => void;
+	/** 斜杠命令帮助弹层（由 slash 菜单「查看全部」入口触发） */
+	slashHelpOpen: boolean;
+	slashHelpAnchorRect: DOMRect | null;
+	slashHelpRows: SlashCommandListRow[];
+	onOpenSlashHelp: (anchorRect: DOMRect) => void;
+	onCloseSlashHelp: () => void;
 	/** Toast */
 	saveToastVisible: boolean;
 	saveToastKey: number;
@@ -271,6 +279,11 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	setSlashMenuHighlight,
 	applySlashSelection,
 	closeSlashMenu,
+	slashHelpOpen,
+	slashHelpAnchorRect,
+	slashHelpRows,
+	onOpenSlashHelp,
+	onCloseSlashHelp,
 	saveToastVisible,
 	saveToastKey,
 	subAgentBgToast,
@@ -466,6 +479,14 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				onHighlight={setSlashMenuHighlight}
 				onSelect={applySlashSelection}
 				onClose={closeSlashMenu}
+				onOpenHelp={onOpenSlashHelp}
+			/>
+
+			<SlashCommandsHelpPop
+				open={slashHelpOpen}
+				anchorRect={slashHelpAnchorRect}
+				rows={slashHelpRows}
+				onClose={onCloseSlashHelp}
 			/>
 
 			<ComposerSkillMenu

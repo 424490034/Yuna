@@ -609,7 +609,7 @@ export const AppShellMenubar = memo(function AppShellMenubar({
 	);
 });
 
-// info 外部文档/仓库地址暂未开放，置空以禁用帮助菜单跳转，正式仓库上线后补充
+// info 外部文档/仓库地址暂未开放；菜单项诚实禁用（disabled + 提示），正式仓库上线后补充
 const HELP_DOC_URL = '';
 const HELP_ISSUES_URL = '';
 const HELP_RELEASES_URL = '';
@@ -623,7 +623,7 @@ type HelpMenuDropdownProps = {
 };
 
 function HelpMenuDropdown({ t, shell, onClose, onOpenAutoUpdate, onOpenAbout }: HelpMenuDropdownProps) {
-	// info 打开外部链接：地址为空时直接忽略（跳转已临时禁用）
+	// info 打开外部链接：地址为空时忽略（跳转已临时禁用）
 	const openExternal = (url: string) => {
 		if (!url) return;
 		if (shell) {
@@ -639,6 +639,8 @@ function HelpMenuDropdown({ t, shell, onClose, onOpenAutoUpdate, onOpenAbout }: 
 				type="button"
 				role="menuitem"
 				className="ref-menu-dropdown-item"
+				disabled={!HELP_DOC_URL}
+				title={!HELP_DOC_URL ? t('app.help.comingSoon') : undefined}
 				onClick={() => { openExternal(HELP_DOC_URL); onClose(); }}
 			>
 				{t('app.help.documentation')}
@@ -647,6 +649,8 @@ function HelpMenuDropdown({ t, shell, onClose, onOpenAutoUpdate, onOpenAbout }: 
 				type="button"
 				role="menuitem"
 				className="ref-menu-dropdown-item"
+				disabled={!HELP_RELEASES_URL}
+				title={!HELP_RELEASES_URL ? t('app.help.comingSoon') : undefined}
 				onClick={() => { openExternal(HELP_RELEASES_URL); onClose(); }}
 			>
 				{t('app.help.releases')}
@@ -655,6 +659,8 @@ function HelpMenuDropdown({ t, shell, onClose, onOpenAutoUpdate, onOpenAbout }: 
 				type="button"
 				role="menuitem"
 				className="ref-menu-dropdown-item"
+				disabled={!HELP_ISSUES_URL}
+				title={!HELP_ISSUES_URL ? t('app.help.comingSoon') : undefined}
 				onClick={() => { openExternal(HELP_ISSUES_URL); onClose(); }}
 			>
 				{t('app.help.reportIssue')}

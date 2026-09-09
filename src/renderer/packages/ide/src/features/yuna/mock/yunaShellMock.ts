@@ -1795,6 +1795,14 @@ const invokeHandler = async (
       ]);
       return rpc ?? { ok: false, error: 'mock 环境不支持 SFTP' };
     }
+    case channel === 'term:sftpRename': {
+      const rpc = await invokeTerminalRpc('sftpRename', [
+        args[0] ?? '',
+        args[1] ?? '',
+        args[2] ?? '',
+      ]);
+      return rpc ?? { ok: false, error: 'mock 环境不支持 SFTP' };
+    }
     case channel === 'term:sftpDownloadFile': {
       const rpc = await invokeTerminalRpc('sftpDownloadFile', [
         args[0] ?? '',
@@ -1908,6 +1916,14 @@ const invokeHandler = async (
         return { ok: true, state: null };
       }
       return { ok: true };
+    case channel === 'browser:getActiveTabInfo': {
+      // info @Browser 引用：平台环境查询独立浏览器窗活动标签页；浏览器模式诚实失败
+      const rpc = await invokeBrowserRpc('getActiveTabInfo', []);
+      if (rpc) {
+        return rpc;
+      }
+      return { ok: false, error: 'browser-unavailable' };
+    }
 
     default:
       // info browserCapture:* 与其余 browser:* channel 统一兜底，避免 surface 崩溃

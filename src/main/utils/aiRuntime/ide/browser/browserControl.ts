@@ -37,7 +37,8 @@ export type YunaBrowserControlCommand = {
     | 'clickElement'
     | 'inputText'
     | 'waitForSelector'
-    | 'applyConfig';
+    | 'applyConfig'
+    | 'getActiveTab';
   [key: string]: unknown;
 };
 

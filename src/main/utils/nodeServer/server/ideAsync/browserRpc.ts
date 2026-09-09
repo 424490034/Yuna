@@ -61,6 +61,14 @@ export default async function (props: Props): Promise<IdeBrowserRpcResp> {
     }
     case 'commandResult':
       return { ok: control.resolveBrowserCommandResult(args[0] as Record<string, unknown>) };
+    case 'getActiveTabInfo': {
+      // info @Browser 引用：向独立浏览器窗口查询活动标签页信息（复用控制命令回执通道）
+      const result = await control.awaitBrowserCommandResult(hostKey, { type: 'getActiveTab' }, 5000);
+      if (!result.ok) {
+        return { ok: false, error: result.error ?? 'browser-unavailable' };
+      }
+      return { ok: true, tab: result.result };
+    }
     case 'composerAppendDraft': {
       // info 浏览器窗口草稿注入宿主窗口输入框（渲染层 subscribeComposerAppendDraft 消费）
       const payload = (args[0] ?? {}) as Record<string, unknown>;

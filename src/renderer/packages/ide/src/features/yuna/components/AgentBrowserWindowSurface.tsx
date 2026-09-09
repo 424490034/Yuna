@@ -225,6 +225,10 @@ type BrowserControlPayload =
 			type: 'applyConfig';
 			config: Partial<BrowserSidebarSettingsConfig>;
 			defaultUserAgent?: string;
+	  }
+	| {
+			commandId: string;
+			type: 'getActiveTab';
 	  };
 
 type BrowserCommandResultPayload =
@@ -357,6 +361,8 @@ function isBrowserControlPayload(raw: unknown): raw is BrowserControlPayload {
 			);
 		case 'applyConfig':
 			return Boolean(obj.config && typeof obj.config === 'object');
+		case 'getActiveTab':
+			return true;
 		default:
 			return false;
 	}
@@ -3474,6 +3480,27 @@ const AgentRightSidebarBrowserPanel = memo(function AgentRightSidebarBrowserPane
 		}
 		if (command.type === 'applyConfig') {
 			applyBrowserConfigLocally(command.config, command.defaultUserAgent);
+			finish();
+			return;
+		}
+		if (command.type === 'getActiveTab') {
+			// info @Browser 引用：返回活动标签页 url/title（无活动 tab 时诚实失败）
+			const activeId = activeTabIdRef.current;
+			const active = activeId ? tabsRef.current.find((tab) => tab.id === activeId) : null;
+			void notifyBrowserCommandResult(
+				shell,
+				active
+					? {
+							commandId: command.commandId,
+							ok: true,
+							result: { url: active.currentUrl || active.requestedUrl || '', title: active.pageTitle || '' },
+						}
+					: {
+							commandId: command.commandId,
+							ok: false,
+							error: 'No active browser tab is available.',
+						}
+			);
 			finish();
 			return;
 		}
