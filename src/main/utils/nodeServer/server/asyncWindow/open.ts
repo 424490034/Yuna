@@ -69,7 +69,10 @@ export default async function (props: Props): Promise<YunaWindowOpenResp> {
         const config = store.get(
           StoreStorageKey.YunaBrowserConfigStore,
         ) as Record<string, unknown> | undefined;
-        await session.applyBrowserSessionConfig(config ?? {});
+        await session.applyBrowserSessionConfig(
+          config ?? {},
+          session.buildBrowserPartition(hostWinId),
+        );
       } catch (error) {
         // info 重放失败不阻断窗口打开（无配置/存储异常时使用分区默认行为）
         void error;

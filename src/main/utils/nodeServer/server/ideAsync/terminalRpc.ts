@@ -14,12 +14,6 @@ export type IdeTerminalRpcResp = Record<string, unknown>;
 
 type Props = LogicFuncProps<IdeTerminalRpcReq, IdeTerminalRpcResp>;
 
-/** 终端设置主进程侧缓存（settingsSync 落点） */
-let cachedTerminalSettings: unknown = null;
-
-/** 读取缓存的终端设置快照（IDE 内置 agent 后续按用户 profile 解析命令的入口） */
-export const getCachedTerminalSettingsSnapshot = (): unknown => cachedTerminalSettings;
-
 /** 本地端口连通性检测（800ms 超时） */
 const checkLocalPort = (host: string, port: number): Promise<{ listening: boolean; error?: string }> =>
   new Promise((resolve) => {
@@ -146,9 +140,9 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
     case 'profilePasswordCacheSet':
       return { ok: secrets.setTerminalProfileRuntimePassword(str(0), str(1)) };
     case 'settingsSync':
-      // info 终端设置主进程侧缓存：供 IDE 内置 agent 后续按用户 profile 解析（当前 UI 消费方）
-      cachedTerminalSettings = arg(0) ?? null;
-      return { ok: true };
+      // info 终端设置同步：落至 terminalProfileStore（IDE 内置 agent 的 terminal 工具数据源）
+      return (await import('../../../aiRuntime/ide/terminal/terminalProfileStore'))
+        .syncTerminalSettings(arg(0) ?? null) as IdeTerminalRpcResp;
     case 'portCheck': {
       const options = (arg(0) ?? {}) as { type?: string; host?: string; port?: number };
       // info remote/dynamic 均免本机探测（对齐 Async terminalSessionIpc status 契约）

@@ -701,6 +701,20 @@ function resolveCreatorBuiltinRole(payload: Record<string, unknown>): string | u
   return undefined;
 }
 
+/** 读取 creator 向导载荷中的用户附注（对齐上游：userNote 为模型真实轮次输入） */
+function readCreatorUserNote(payload: Record<string, unknown>): string {
+  for (const key of ['skillCreator', 'ruleCreator', 'subagentCreator'] as const) {
+    const entry = payload[key];
+    if (entry && typeof entry === 'object') {
+      const note = (entry as Record<string, unknown>).userNote;
+      if (typeof note === 'string') {
+        return note;
+      }
+    }
+  }
+  return '';
+}
+
 /**
  * 运行一轮对话派发（不追加用户消息，由调用方先行落库）
  */
@@ -874,7 +888,11 @@ function startChatSend(
 ): IdeChatRpcResp {
   const threadId = asString(payload.threadId);
   const text = asString(payload.text);
-  if (!threadId || !text.trim()) {
+  // info creator 向导轮（对齐上游）：text 允许为空，userNote 为模型真实轮次输入；
+  // info 气泡文案经 bubbleText 透传供落库（渲染层乐观气泡同源，不进入模型用户轮）
+  const creatorRole = resolveCreatorBuiltinRole(payload);
+  const creatorUserNote = creatorRole ? readCreatorUserNote(payload) : '';
+  if (!threadId || (!text.trim() && !(creatorRole && creatorUserNote.trim()))) {
     return { ok: false, error: 'invalid-chat-send-payload' };
   }
   if (isIdeChatRunning(threadId)) {
@@ -889,17 +907,26 @@ function startChatSend(
 
   // info 用户消息先行落库（渲染层已乐观展示，此处保证存储权威；parts 随行持久化）
   const history = snapshot.messages[threadId] ?? [];
+  const userVisible =
+    creatorRole && !text.trim()
+      ? asString(payload.bubbleText).trim() || creatorUserNote
+      : text;
   history.push({
     id: createIdeChatMessageId('user'),
     role: 'user',
-    content: text,
+    content: userVisible,
     ...(asParts(payload.parts) ? { parts: asParts(payload.parts) } : {}),
   });
   snapshot.messages[threadId] = history;
   thread.updatedAt = Date.now();
   writeSnapshot(snapshot);
 
-  return dispatchTurn(yunaWinId, threadId, text, payload);
+  return dispatchTurn(
+    yunaWinId,
+    threadId,
+    creatorRole && !text.trim() ? creatorUserNote : text,
+    payload,
+  );
 }
 
 /** plan markdown 文件存储目录（userData/async-plans） */

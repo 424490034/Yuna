@@ -38,9 +38,6 @@ export type BrowserSidebarSettingsConfig = {
 
 export const BROWSER_SIDEBAR_CONFIG_SYNC_EVENT = 'yuna-shell:browser-sidebar-config-sync';
 
-/** 独立浏览器持久会话分区（与主进程 session.fromPartition 目标保持一致） */
-export const ASYNC_BROWSER_PARTITION = 'persist:yuna-ide-browser';
-
 export type BrowserSidebarConfigSyncDetail = {
 	config: Partial<BrowserSidebarSettingsConfig>;
 	defaultUserAgent?: string;

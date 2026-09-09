@@ -159,6 +159,7 @@ import {
 // info 结构化轮次构建器与历史回放置核
 import { createStructuredTurnBuilder } from './structuredAssistantCore';
 import { buildAssistantModelMessages } from './chatHistoryReplayCore';
+import { getGitContextBlock } from './gitContextBlock';
 
 /** 子 agent 任务注册表（模块级单例；按线程隔离，进程置生命周期） */
 const subAgentRegistry = createSubAgentRegistry();
@@ -560,9 +561,10 @@ async function buildTurnSystemAppend(
   userText: string,
 ): Promise<{ systemAppend: string | null; preparedUserText: string }> {
   try {
-    const [skills, rules] = await Promise.all([
+    const [skills, rules, gitBlock] = await Promise.all([
       loadWorkspaceDiskSkills(workspaceRoot),
       loadWorkspaceRules(workspaceRoot),
+      getGitContextBlock(workspaceRoot),
     ]);
     const prep = prepareAgentUserTurn({
       userText,
@@ -579,6 +581,10 @@ async function buildTurnSystemAppend(
     }
     if (prep.slashSystemBlock) {
       blocks.push(prep.slashSystemBlock);
+    }
+    // info git 快照块（分支/未提交改动/最近提交；非仓库或 git 不可用时为空不注入）
+    if (gitBlock) {
+      blocks.push(gitBlock);
     }
     return {
       systemAppend: blocks.length > 0 ? blocks.join('\n\n') : null,
@@ -1008,6 +1014,436 @@ export async function buildIdeToolSet(
             );
           });
         });
+      },
+    });
+    // info 终端工具：驱动共享 Universal Terminal 会话（对齐 Async Terminal 工具九动作契约）。
+    // info profile 经 terminalProfileStore 解析用户/内置终端配置（SSH 参数构建 + 密码自动填充）
+    set['terminal'] = aiTool({
+      description:
+        "Interact with the app's shared Universal Terminal sessions. Sessions are persistent pty processes " +
+        "(the user's real shell) that survive even when no terminal window is open. Use this when you need an " +
+        'interactive session, want to drive a long-running or REPL-style command, or need to keep terminal state ' +
+        '(cwd, env, background processes) across calls. For one-shot commands, prefer Bash (run_command) unless you ' +
+        'specifically need a saved Universal Terminal profile. You can also enumerate saved Universal Terminal ' +
+        'profiles, then open one in the background by profile id or name. This is the supported way to reuse saved ' +
+        'SSH profiles without opening the terminal window.\n\nActions: **open** (spawn a new session, optionally ' +
+        'from a saved profile, returns id), **write** (send keystrokes/data; include \\r or \\n to submit a line), ' +
+        '**read** (return the tail of the output buffer), **list** (enumerate active sessions), **list_profiles** ' +
+        '(enumerate saved terminal profiles, including SSH), **resize** (change cols/rows), **close** (kill session), ' +
+        '**run** (one-shot convenience for local/non-interactive shells), **exec** (execute a one-shot command ' +
+        'through a saved SSH profile with no visible terminal window). For **run**/**exec**, set ' +
+        '**run_in_background** to return immediately with a session id; if a foreground wait times out, the session ' +
+        'is kept so you can continue with **read**/**close**.',
+      inputSchema: z.object({
+        action: z
+          .enum([
+            'open',
+            'write',
+            'read',
+            'list',
+            'list_profiles',
+            'resize',
+            'close',
+            'run',
+            'exec',
+          ])
+          .describe('Which terminal operation to perform.'),
+        session_id: z
+          .string()
+          .optional()
+          .describe(
+            'Session id returned by open/list. Required for write/read/resize/close.',
+          ),
+        data: z
+          .string()
+          .optional()
+          .describe(
+            'For write: raw bytes to send to the pty. Include \\r or \\n to submit a command.',
+          ),
+        command: z
+          .string()
+          .optional()
+          .describe(
+            'For run/exec: the command line to execute in a one-shot session.',
+          ),
+        profile_id: z
+          .string()
+          .optional()
+          .describe(
+            'For open: optional saved terminal profile id or exact profile name. For exec: required saved SSH profile id or exact profile name.',
+          ),
+        cwd: z
+          .string()
+          .optional()
+          .describe(
+            'For open/run without profile_id: working directory (defaults to workspace root).',
+          ),
+        shell: z
+          .string()
+          .optional()
+          .describe('For open/run without profile_id: shell executable path.'),
+        title: z
+          .string()
+          .optional()
+          .describe(
+            'For open: human-readable title shown in the terminal window tab.',
+          ),
+        cols: z
+          .number()
+          .optional()
+          .describe('For open/run/exec: terminal columns.'),
+        rows: z
+          .number()
+          .optional()
+          .describe('For open/run/exec: terminal rows.'),
+        max_bytes: z
+          .number()
+          .optional()
+          .describe('For read: max bytes of output buffer tail to return.'),
+        timeout_ms: z
+          .number()
+          .optional()
+          .describe(
+            'For run/exec foreground wait timeout (default 120000, max 600000).',
+          ),
+        run_in_background: z
+          .boolean()
+          .optional()
+          .describe(
+            'For run/exec: return immediately with a session id and keep running in background.',
+          ),
+      }),
+      execute: async (input: {
+        action:
+          | 'open'
+          | 'write'
+          | 'read'
+          | 'list'
+          | 'list_profiles'
+          | 'resize'
+          | 'close'
+          | 'run'
+          | 'exec';
+        session_id?: string;
+        data?: string;
+        command?: string;
+        profile_id?: string;
+        cwd?: string;
+        shell?: string;
+        title?: string;
+        cols?: number;
+        rows?: number;
+        max_bytes?: number;
+        timeout_ms?: number;
+        run_in_background?: boolean;
+      }): Promise<string> => {
+        // info 延迟加载终端服务与 profile 注册表（规避工具集构建期重量级依赖）
+        const svc = await import('../terminal/terminalSessionService');
+        const store = await import('../terminal/terminalProfileStore');
+        const timeoutMs = clampCommandTimeout(input.timeout_ms);
+        // 工作区 cwd 解析：相对路径基于工作区根，越界拒绝
+        const resolveCwd = (raw?: string): string | undefined => {
+          const trimmed = (raw ?? '').trim();
+          if (!trimmed) {
+            return workspaceRoot;
+          }
+          if (path.isAbsolute(trimmed)) {
+            const abs = path.resolve(trimmed);
+            if (workspaceRoot && !abs.startsWith(path.resolve(workspaceRoot))) {
+              throw new Error(`cwd escapes workspace boundary: ${trimmed}`);
+            }
+            return abs;
+          }
+          if (!workspaceRoot) {
+            throw new Error('cwd is relative but no workspace is open.');
+          }
+          return path.resolve(workspaceRoot, trimmed);
+        };
+        try {
+          switch (input.action) {
+            case 'list_profiles': {
+              const profiles = await store.listTerminalToolProfiles();
+              return JSON.stringify(profiles, null, 2);
+            }
+            case 'open': {
+              // info 会话创建可交互执行命令，挂审批门（无交互上下文时诚实失败）
+              if (!interaction) {
+                return 'error: terminal open requires an interactive session';
+              }
+              const approved = await waitToolApproval({
+                threadId: interaction.threadId,
+                signal: interaction.signal,
+                emit: (req) =>
+                  pushIdeChatEvent(interaction.yunaWinId, {
+                    type: 'tool_approval_request',
+                    threadId: interaction.threadId,
+                    ...(interaction.agentId
+                      ? { agentId: interaction.agentId }
+                      : {}),
+                    ...req,
+                  }),
+                toolName: 'terminal',
+                command: `terminal open${input.profile_id ? ` (profile: ${input.profile_id})` : ''}`,
+              });
+              if (!approved) {
+                return 'error: 用户未批准此次终端会话创建。';
+              }
+              let createOpts: Parameters<typeof svc.createTerminalSession>[0];
+              let profileMeta: unknown = null;
+              if (input.profile_id?.trim()) {
+                const resolved = await store.resolveTerminalToolCreateOpts(
+                  input.profile_id.trim(),
+                );
+                if (!resolved) {
+                  return `error: terminal profile not found: ${input.profile_id}`;
+                }
+                createOpts = {
+                  ...resolved.createOpts,
+                  cwd: input.cwd
+                    ? resolveCwd(input.cwd)
+                    : resolved.createOpts.cwd,
+                  cols:
+                    typeof input.cols === 'number'
+                      ? input.cols
+                      : resolved.createOpts.cols,
+                  rows:
+                    typeof input.rows === 'number'
+                      ? input.rows
+                      : resolved.createOpts.rows,
+                  title: input.title?.trim()
+                    ? input.title
+                    : resolved.createOpts.title,
+                };
+                profileMeta = resolved.profile;
+              } else {
+                createOpts = {
+                  cwd: resolveCwd(input.cwd),
+                  shell: input.shell?.trim() ? input.shell.trim() : undefined,
+                  cols: typeof input.cols === 'number' ? input.cols : undefined,
+                  rows: typeof input.rows === 'number' ? input.rows : undefined,
+                  title: input.title,
+                };
+              }
+              const info = svc.createTerminalSession(createOpts);
+              return JSON.stringify(
+                profileMeta ? { session: info, profile: profileMeta } : info,
+                null,
+                2,
+              );
+            }
+            case 'write': {
+              const id = (input.session_id ?? '').trim();
+              const data = input.data ?? '';
+              if (!id) {
+                return 'error: session_id is required';
+              }
+              if (!data) {
+                return 'error: data is required (include \\r or \\n to submit)';
+              }
+              // info 写入即向 pty 提交按键（可能执行命令），挂审批门
+              if (!interaction) {
+                return 'error: terminal write requires an interactive session';
+              }
+              const approved = await waitToolApproval({
+                threadId: interaction.threadId,
+                signal: interaction.signal,
+                emit: (req) =>
+                  pushIdeChatEvent(interaction.yunaWinId, {
+                    type: 'tool_approval_request',
+                    threadId: interaction.threadId,
+                    ...(interaction.agentId
+                      ? { agentId: interaction.agentId }
+                      : {}),
+                    ...req,
+                  }),
+                toolName: 'terminal',
+                command: `terminal write → ${id}: ${data.slice(0, 200)}`,
+              });
+              if (!approved) {
+                return 'error: 用户未批准此次终端写入。';
+              }
+              return svc.writeTerminalSession(id, data)
+                ? 'ok'
+                : 'write failed (session missing or exited)';
+            }
+            case 'read': {
+              const id = (input.session_id ?? '').trim();
+              if (!id) {
+                return 'error: session_id is required';
+              }
+              const slice = svc.getTerminalBuffer(id, input.max_bytes);
+              if (!slice) {
+                return 'error: session not found';
+              }
+              return (
+                `# session ${slice.id}\nalive=${slice.alive} exit_code=${slice.exitCode ?? 'null'} ` +
+                `buffer_bytes=${slice.bufferBytes} seq=${slice.seq}\n---\n${slice.content}`
+              );
+            }
+            case 'list':
+              return JSON.stringify(svc.listTerminalSessions(), null, 2);
+            case 'resize': {
+              const id = (input.session_id ?? '').trim();
+              const cols = typeof input.cols === 'number' ? input.cols : 0;
+              const rows = typeof input.rows === 'number' ? input.rows : 0;
+              if (!id || !cols || !rows) {
+                return 'error: session_id, cols, rows are required';
+              }
+              return svc.resizeTerminalSession(id, cols, rows)
+                ? 'ok'
+                : 'resize failed';
+            }
+            case 'close': {
+              const id = (input.session_id ?? '').trim();
+              if (!id) {
+                return 'error: session_id is required';
+              }
+              return svc.killTerminalSession(id) ? 'ok' : 'close failed';
+            }
+            case 'run': {
+              const command = (input.command ?? '').trim();
+              if (!command) {
+                return 'error: command is required for run';
+              }
+              if (input.profile_id?.trim()) {
+                return (
+                  'error: run does not support profile_id. Use exec for one-shot SSH profile commands, ' +
+                  'or use list_profiles + open + write/read for a persistent interactive session.'
+                );
+              }
+              if (!interaction) {
+                return 'error: terminal run requires an interactive session';
+              }
+              const approved = await waitToolApproval({
+                threadId: interaction.threadId,
+                signal: interaction.signal,
+                emit: (req) =>
+                  pushIdeChatEvent(interaction.yunaWinId, {
+                    type: 'tool_approval_request',
+                    threadId: interaction.threadId,
+                    ...(interaction.agentId
+                      ? { agentId: interaction.agentId }
+                      : {}),
+                    ...req,
+                  }),
+                toolName: 'terminal',
+                command: `terminal run: ${command}`,
+              });
+              if (!approved) {
+                return 'error: 用户未批准此次命令执行。';
+              }
+              if (input.run_in_background) {
+                const info = svc.startOneShotCommandSession({
+                  command,
+                  cwd: resolveCwd(input.cwd),
+                  shell: input.shell?.trim() ? input.shell.trim() : undefined,
+                  cols: typeof input.cols === 'number' ? input.cols : undefined,
+                  rows: typeof input.rows === 'number' ? input.rows : undefined,
+                });
+                return `session_id=${info.id}\n(command running in background; use terminal read with this id)`;
+              }
+              const res = await svc.runOneShotCommand({
+                command,
+                cwd: resolveCwd(input.cwd),
+                shell: input.shell?.trim() ? input.shell.trim() : undefined,
+                timeoutMs,
+                preserveOnTimeout: true,
+              });
+              const header = `session_id=${res.id} exit_code=${res.exitCode ?? 'null'} timed_out=${res.timedOut}\n---\n`;
+              return header + truncateCommandOutput(res.output);
+            }
+            case 'exec': {
+              const profileNeedle = (input.profile_id ?? '').trim();
+              if (!profileNeedle) {
+                return 'error: profile_id is required for exec';
+              }
+              const command = (input.command ?? '').trim();
+              if (!command) {
+                return 'error: command is required for exec';
+              }
+              const resolved = await store.resolveTerminalToolExecCreateOpts(
+                profileNeedle,
+                command,
+              );
+              if (!resolved) {
+                return `error: terminal profile not found: ${profileNeedle}`;
+              }
+              if ('error' in resolved) {
+                return `error: ${resolved.error}`;
+              }
+              if (!interaction) {
+                return 'error: terminal exec requires an interactive session';
+              }
+              const approved = await waitToolApproval({
+                threadId: interaction.threadId,
+                signal: interaction.signal,
+                emit: (req) =>
+                  pushIdeChatEvent(interaction.yunaWinId, {
+                    type: 'tool_approval_request',
+                    threadId: interaction.threadId,
+                    ...(interaction.agentId
+                      ? { agentId: interaction.agentId }
+                      : {}),
+                    ...req,
+                  }),
+                toolName: 'terminal',
+                command: `terminal exec [${resolved.profile.name}]: ${command}`,
+              });
+              if (!approved) {
+                return 'error: 用户未批准此次命令执行。';
+              }
+              if (input.run_in_background) {
+                const info = svc.createTerminalSession({
+                  ...resolved.createOpts,
+                  cwd: input.cwd
+                    ? resolveCwd(input.cwd)
+                    : resolved.createOpts.cwd,
+                  cols:
+                    typeof input.cols === 'number'
+                      ? input.cols
+                      : resolved.createOpts.cols,
+                  rows:
+                    typeof input.rows === 'number'
+                      ? input.rows
+                      : resolved.createOpts.rows,
+                  title: input.title?.trim()
+                    ? input.title
+                    : resolved.createOpts.title,
+                });
+                return `session_id=${info.id}\n(command running in background; use terminal read with this id)`;
+              }
+              const res = await svc.runTerminalSessionToExit({
+                createOpts: {
+                  ...resolved.createOpts,
+                  cwd: input.cwd
+                    ? resolveCwd(input.cwd)
+                    : resolved.createOpts.cwd,
+                  cols:
+                    typeof input.cols === 'number'
+                      ? input.cols
+                      : resolved.createOpts.cols,
+                  rows:
+                    typeof input.rows === 'number'
+                      ? input.rows
+                      : resolved.createOpts.rows,
+                  title: input.title?.trim()
+                    ? input.title
+                    : resolved.createOpts.title,
+                },
+                timeoutMs,
+                preserveOnTimeout: true,
+              });
+              const header =
+                `session_id=${res.id} profile=${resolved.profile.name} exit_code=${res.exitCode ?? 'null'} ` +
+                `timed_out=${res.timedOut}\n---\n`;
+              return header + truncateCommandOutput(res.output);
+            }
+            default:
+              return `error: unknown action "${input.action}"`;
+          }
+        } catch (err) {
+          return `error: ${err instanceof Error ? err.message : String(err)}`;
+        }
       },
     });
     // info 浏览器控制工具：驱动内置独立浏览器（导航/读页/截图/点击/填表）

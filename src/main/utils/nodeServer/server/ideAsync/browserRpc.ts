@@ -69,6 +69,11 @@ export default async function (props: Props): Promise<IdeBrowserRpcResp> {
       }
       return { ok: true, tab: result.result };
     }
+    case 'getPartition': {
+      // info 分区按宿主隔离：渲染层 webview 创建前经此获取宿主专属分区名
+      const { buildBrowserPartition } = await import('../asyncBrowser/session');
+      return { ok: true, partition: buildBrowserPartition(hostKey) };
+    }
     case 'composerAppendDraft': {
       // info 浏览器窗口草稿注入宿主窗口输入框（渲染层 subscribeComposerAppendDraft 消费）
       const payload = (args[0] ?? {}) as Record<string, unknown>;

@@ -34,7 +34,6 @@ const getPlatformIpc = (): PlatformIpcLike | null => {
 };
 import { StoreStorageKey } from '../../../consts/storage';
 import {
-  ASYNC_BROWSER_PARTITION,
   BROWSER_SIDEBAR_CONFIG_SYNC_EVENT,
   type BrowserSidebarSettingsConfig,
 } from '../utils/browserSidebarConfig';
@@ -1430,12 +1429,19 @@ const invokeHandler = async (
         browserWindow: '1',
       });
       return { ok: true };
-    case channel === 'browser:getConfig':
-      // info 平台环境返回持久化配置与持久会话分区；浏览器模式维持 mock 形状
+    case channel === 'browser:getConfig': {
+      // info 平台环境返回持久化配置与按宿主隔离的持久会话分区；浏览器模式维持 mock 形状。
+      // info 分区经 nodeServer 解析宿主身份（browserRpc getPartition）；不可达时显式失败
       if (getPlatformElectron()) {
+        const partitionRpc = await invokeBrowserRpc('getPartition', []).catch(() => null);
+        const partition =
+          typeof partitionRpc?.partition === 'string' ? partitionRpc.partition : '';
+        if (!partition) {
+          return { ok: false, error: 'browser-partition-unavailable' };
+        }
         return {
           ok: true,
-          partition: ASYNC_BROWSER_PARTITION,
+          partition,
           config: readBrowserConfig(),
           defaultUserAgent: window.navigator.userAgent,
         };
@@ -1446,6 +1452,7 @@ const invokeHandler = async (
         config: {},
         defaultUserAgent: 'Mozilla/5.0 (MockBrowser) YunaAgentBrowser/0.1',
       };
+    }
     case channel === 'app:windowClose': {
       // info mock 单窗环境：关闭 surface = 清除 surface 参数整页返回主工作区（对应关闭子窗口回到宿主）
       try {
@@ -1490,12 +1497,14 @@ const invokeHandler = async (
       return { ok: true };
     }
     case channel === 'browser:clearData': {
-      // info 平台环境清理会话分区存储/缓存；浏览器模式维持假成功
+      // info 平台环境清理当前宿主的会话分区存储/缓存；浏览器模式显式失败
       if (getPlatformElectron()) {
-        const result = await postNodeServer('/yuna/browser/clear', {});
+        const result = await postNodeServer('/yuna/browser/clear', {
+          yunaWinId: readYunaWinId(),
+        });
         return result ?? { ok: false, error: 'clear-failed' };
       }
-      return { ok: true };
+      return { ok: false, error: 'mock 环境不支持清理浏览器数据' };
     }
 
     // info 浏览器 mock 模式的 agent 会话/补丁/交互审批兜底形状（平台环境在上方 IDE_CHAT_RPC_CHANNELS
