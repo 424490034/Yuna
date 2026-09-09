@@ -57,6 +57,7 @@ docs/*.png
 # 调试与运行时输出
 output.txt
 output-debug.txt
+output-debug-*.txt
 scripts/aihelper/*.txt
 
 # 构建缓存
