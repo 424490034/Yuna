@@ -46,6 +46,7 @@ export enum DockInitMenuNames {
   CommonFiles = 'COMMON-FILES',
   WallpaperApp = 'WALLPAPER-APP',
   EdgeBrowser = 'EDGE-BROWSER',
+  IdeApp = 'IDE-APP',
   ImagePrewApp = 'IMAGE-PREW-APP',
 }
 
@@ -81,6 +82,7 @@ export const DockInitMenuNameDict = {
   [DockInitMenuNames.CommonFiles]: '常用文件',
   [DockInitMenuNames.WallpaperApp]: '乐享壁纸',
   [DockInitMenuNames.EdgeBrowser]: '浏览器',
+  [DockInitMenuNames.IdeApp]: 'Yuna IDE',
   [DockInitMenuNames.ScreenSetting]: '屏幕设置',
   [DockInitMenuNames.ImagePrewApp]: '乐享美图',
 };
@@ -97,6 +99,7 @@ export const DockInitMenuLogo = {
   [DockInitMenuNames.CommonFiles]: 'win/folder',
   [DockInitMenuNames.WallpaperApp]: 'desktops',
   [DockInitMenuNames.EdgeBrowser]: 'browser',
+  [DockInitMenuNames.IdeApp]: 'win/desk',
   [DockInitMenuNames.ImagePrewApp]: 'imageAndVideo',
 };
 
@@ -117,6 +120,15 @@ export const DockInitMenuOptions = [
     isRunning: false,
     isMinimized: false,
     windowPosition: { x: 640, y: 360 },
+    type: SystemDockType.YuanApp,
+  },
+  {
+    id: DockInitMenuNames.IdeApp,
+    name: DockInitMenuNameDict[DockInitMenuNames.IdeApp],
+    icon: DockInitMenuLogo[DockInitMenuNames.IdeApp],
+    isRunning: false,
+    isMinimized: false,
+    windowPosition: { x: 680, y: 370 },
     type: SystemDockType.YuanApp,
   },
   {

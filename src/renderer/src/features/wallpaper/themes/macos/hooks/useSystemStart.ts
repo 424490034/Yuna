@@ -31,6 +31,11 @@ export const useSystemStart = () => {
     void window.electron?.edge.openWindow();
   }, []);
 
+  /** 打开 Yuna IDE 独立窗口（主进程单例复用，已开窗口时置前聚焦） */
+  const openIdeApp = useCallback(() => {
+    void window.electron?.ide.openWindow();
+  }, []);
+
   const handleDockInitAppStart = useCallback(
     (appid: DockInitMenuNames | string) => {
       return {
@@ -42,6 +47,7 @@ export const useSystemStart = () => {
         [DockInitMenuNames.Settings]: openSystem,
         [DockInitMenuNames.Downloads]: openDownloads,
         [DockInitMenuNames.EdgeBrowser]: openEdgeBrowser,
+        [DockInitMenuNames.IdeApp]: openIdeApp,
         [DockInitMenuNames.ScreenSetting]: () =>
           openSystem({
             data: {
@@ -59,6 +65,7 @@ export const useSystemStart = () => {
       openSystem,
       openDownloads,
       openEdgeBrowser,
+      openIdeApp,
     ],
   );
   return [

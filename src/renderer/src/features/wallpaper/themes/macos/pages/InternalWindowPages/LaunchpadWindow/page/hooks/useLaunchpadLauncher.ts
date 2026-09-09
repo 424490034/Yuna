@@ -21,6 +21,15 @@ export const useLaunchpadLauncher = (): {
 
       // 兼容旧版本 source 标识 'yuan'
       if (app.source === 'yuna' || app.source === 'yuan') {
+        // info 优先匹配系统启动映射（Edge浏览器/IDE 等独立窗口应用），未命中再走内嵌窗口
+        const openHandler = onDockInitAppStart(app.launchValue);
+
+        if (openHandler) {
+          openHandler();
+          closeInternalApp();
+          return;
+        }
+
         const dockItem = app.dockItem ?? dockItemsRef.current.find((item) => item.id === app.id);
 
         if (dockItem) {

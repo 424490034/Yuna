@@ -587,8 +587,11 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                       item={item}
                       enableFileDrop={false}
                       onOpen={(_filePath, rect) => {
-                        // info Edge浏览器使用独立Electron窗口打开
-                        if (item.id === DockInitMenuNames.EdgeBrowser) {
+                        // info Edge浏览器/Yuna IDE使用独立Electron窗口打开
+                        if (
+                          item.id === DockInitMenuNames.EdgeBrowser ||
+                          item.id === DockInitMenuNames.IdeApp
+                        ) {
                           launchApp(item.id);
                           return;
                         }
