@@ -25,6 +25,7 @@ import {
   crashReporter,
 } from 'electron';
 import { initializeWebViewListener } from './utils/webview';
+import { installGoogleLoginWebviewPolicy } from './utils/routerWin/ide/googleLoginPolicy';
 // info 启动时即初始化 EdgeIpcBridge 单例，注册 edge:register-session 等控制通道 handler
 // info 否则渲染进程在 AI 工具执行前 invoke('edge:register-session') 会因 handler 未注册而失败
 import { getEdgeIpcBridge } from './utils/aiRuntime/agents/edge/edgeIpcBridge';
@@ -147,6 +148,8 @@ import { mainGlobalShortcut } from './utils/mainGlobalShortcut';
 // info 主进程/渲染进程/工具进程 native crash 本地转储（不上传）；
 // info 用于排查 Edge WebContentsView 场景 exit 4294930435 崩溃，产出 %APPDATA%/Yuna/crashDumps 下的 .dmp
 app.commandLine.appendSwitch('force-color-profile', 'srgb');
+// info 反指纹基线：抑制 Chromium AutomationControlled/webdriver 信号（内置浏览器反检测，须在 app ready 前设置）
+app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 // info 诊断开关 YUNA_DISABLE_GPU=1：禁用硬件加速（二分定位 WebContentsView 合成崩溃是否 GPU 相关）
 if (process.env.YUNA_DISABLE_GPU === '1') {
   app.disableHardwareAcceleration();
@@ -249,13 +252,8 @@ export const getAssetPath = (...paths: string[]): string => {
   return path.join(RESOURCES_PATH, ...paths);
 };
 
-// 调试专用：允许通过环境变量隔离 userData，避免与运行中的实例产生单实例锁冲突
-if (process.env.YUNA_DEBUG_USER_DATA) {
-  app.setPath(
-    'userData',
-    path.resolve(process.cwd(), process.env.YUNA_DEBUG_USER_DATA),
-  );
-}
+// info 调试专用：userData 重定向已通过 vite banner 注入到产物最顶部（见 vite.config.ts），
+// info 必须先于所有业务模块求值，因为 electron-store 在模块顶层构造时即绑定 userData 路径。
 
 // info 调试专用：启动时清理上次会话残留的就绪标记，退出时同步删除，
 // info 保证 ready.json 存在即代表当前存在存活调试会话（配合 pnpm start:debug 使用）
@@ -305,6 +303,8 @@ if (!gotTheLock) {
     void warmupNetworkOptimization();
     // info 初始化 WebView 监听器，必须在 app ready 之后调用，避免 session.defaultSession 不可用
     initializeWebViewListener();
+    // info Google 登录强拦截：内嵌 webview 访问 Google 账号页改走系统浏览器（嵌入式登录被 Google 拒绝）
+    installGoogleLoginWebviewPolicy();
     // info 预初始化 EdgeIpcBridge 单例，触发控制通道 handler 注册（register/unregister/navigation/destroy）
     // info 确保渲染进程 invoke('edge:register-session') 时 handler 已就绪
     getEdgeIpcBridge();

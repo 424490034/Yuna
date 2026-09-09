@@ -1462,11 +1462,11 @@ const invokeHandler = async (
       return { ok: true };
     }
     case channel === 'app:requestOpenSettings': {
-      // info 平台环境：跨窗口通知宿主打开设置页
+      // info 平台环境：跨窗口通知宿主打开设置页；服务不可达时显式失败（假成功会让点击无反应）
       const rpc = await invokeBrowserRpc('requestOpenSettings', [
         args[0] ?? 'general',
       ]);
-      return rpc ?? { ok: true };
+      return rpc ?? { ok: false, error: 'browser-rpc-unreachable' };
     }
     case channel === 'composer:appendDraft': {
       // info 平台环境：浏览器窗口草稿经主进程广播到 async 窗口（subscribeComposerAppendDraft 消费）
@@ -1478,10 +1478,13 @@ const invokeHandler = async (
     case channel === 'browser:windowReady':
       return { ok: true };
     case channel === 'shell:openExternalUrl': {
-      // info 平台桥接系统浏览器打开外链；浏览器模式保持假成功
+      // info 平台桥接系统浏览器打开外链；空 URL 显式失败（假成功无意义）
       const url = typeof args[0] === 'string' ? args[0] : '';
+      if (!url) {
+        return { ok: false, error: 'invalid-url' };
+      }
       const electron = getPlatformElectron();
-      if (electron?.openExternal && url) {
+      if (electron?.openExternal) {
         electron.openExternal(url);
       }
       return { ok: true };
@@ -1850,15 +1853,22 @@ const invokeHandler = async (
     case channel === 'auto-update:download':
       return { ok: false, error: 'mock 环境不支持下载更新' };
     case channel === 'browser:setConfig': {
-      // info 平台环境：持久化 + 会话级应用（UA/代理/请求头/追踪拦截）；同窗事件同步保持不变
+      // info 平台环境：持久化 + 会话级应用（UA/代理/请求头/追踪拦截）；同窗事件同步保持不变。
+      // info 等待 nodeServer 应用结果再返回：apply 失败（如代理规则非法）时 UI 不再假成功
       const config = (args[0] ?? {}) as Partial<BrowserSidebarSettingsConfig>;
       if (getPlatformElectron()) {
         writeBrowserConfig(config);
-        void postNodeServer('/yuna/browser/session', {
+        const applied = await postNodeServer('/yuna/browser/session', {
           action: 'apply',
           config,
           yunaWinId: readYunaWinId(),
-        });
+        }).catch(() => null);
+        if (!applied?.ok) {
+          return {
+            ok: false,
+            error: (applied?.error as string | undefined) ?? 'browser-apply-failed',
+          };
+        }
       }
       try {
         window.dispatchEvent(
@@ -1926,12 +1936,13 @@ const invokeHandler = async (
     }
 
     default:
-      // info browserCapture:* 与其余 browser:* channel 统一兜底，避免 surface 崩溃
+      // info browserCapture:* 与其余 browser:* channel 统一兜底：显式失败（假成功会掩盖
+      // info 通道未接线的真实状态），调用方均按 result.ok 安全分支处理，不会崩溃
       if (
         channel.startsWith('browserCapture:') ||
         channel.startsWith('browser:')
       ) {
-        return { ok: true };
+        return { ok: false, error: 'channel-not-implemented' };
       }
       // eslint-disable-next-line no-console
       console.warn(`[yunaShellMock] 未实现的 channel: ${channel}`);
@@ -1974,6 +1985,13 @@ export const createYunaShellMock = () => ({
   ) =>
     subscribePlatformChannel('yuna-shell:browserNewWindow', (payload) =>
       callback((payload ?? {}) as { url: string; disposition?: string }),
+    ),
+  // info 主进程 Google 登录强拦截通知（外开成功/失败，渲染层展示 notice）
+  subscribeGoogleLoginExternal: (
+    callback: (payload: { url?: string; error?: string | null }) => void,
+  ) =>
+    subscribePlatformChannel('yuna-shell:googleLoginExternal', (payload) =>
+      callback((payload ?? {}) as { url?: string; error?: string | null }),
     ),
   subscribeBrowserControl: (callback: (payload: unknown) => void) =>
     subscribePlatformChannel('yuna-shell:browserControl', (payload) =>

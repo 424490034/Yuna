@@ -1605,18 +1605,21 @@ function ProfilesSettingsStage({
 															/>
 														</FieldStack>
 													) : (
-														<FieldStack label={t('app.universalTerminalSettings.profiles.sshProxyCommand')}>
-															<input
-																type="text"
-																className="ref-uterm-settings-input"
-																value={editorDraft.sshProxyCommand}
-																placeholder={t('app.universalTerminalSettings.profiles.sshProxyCommandPlaceholder')}
-																onChange={(event) =>
-																	patchEditorDraft({ sshProxyCommand: event.target.value })
-																}
-															/>
-														</FieldStack>
-													)}
+													<FieldStack
+														label={t('app.universalTerminalSettings.profiles.sshProxyCommand')}
+														hint={t('app.universalTerminalSettings.profiles.sshProxyCommandSftpHint')}
+													>
+														<input
+															type="text"
+															className="ref-uterm-settings-input"
+															value={editorDraft.sshProxyCommand}
+															placeholder={t('app.universalTerminalSettings.profiles.sshProxyCommandPlaceholder')}
+															onChange={(event) =>
+																patchEditorDraft({ sshProxyCommand: event.target.value })
+															}
+														/>
+													</FieldStack>
+												)}
 
 													<FieldStack label={t('app.universalTerminalSettings.profiles.sshPort')}>
 														<input
@@ -1638,16 +1641,19 @@ function ProfilesSettingsStage({
 												</div>
 
 												{editorSshConnectionMode === 'jumpHost' ? (
-													<FieldStack label={t('app.universalTerminalSettings.profiles.sshJumpHost')}>
-														<input
-															type="text"
-															className="ref-uterm-settings-input"
-															value={editorDraft.sshJumpHost}
-															placeholder={t('app.universalTerminalSettings.profiles.sshJumpHostPlaceholder')}
-															onChange={(event) => patchEditorDraft({ sshJumpHost: event.target.value })}
-														/>
-													</FieldStack>
-												) : null}
+												<FieldStack
+													label={t('app.universalTerminalSettings.profiles.sshJumpHost')}
+													hint={t('app.universalTerminalSettings.profiles.sshJumpHostSftpHint')}
+												>
+													<input
+														type="text"
+														className="ref-uterm-settings-input"
+														value={editorDraft.sshJumpHost}
+														placeholder={t('app.universalTerminalSettings.profiles.sshJumpHostPlaceholder')}
+														onChange={(event) => patchEditorDraft({ sshJumpHost: event.target.value })}
+													/>
+												</FieldStack>
+											) : null}
 
 												<FieldStack label={t('app.universalTerminalSettings.profiles.sshUser')}>
 													<input

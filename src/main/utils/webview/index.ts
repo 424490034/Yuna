@@ -25,9 +25,16 @@ export function initializeWebViewListener(): void {
       // info async 独立浏览器窗口内的 webview：外链新窗口转发给浏览器 surface 自行开标签
       const hostWebContents = contents.hostWebContents;
       if (hostWebContents && !hostWebContents.isDestroyed()) {
+        // info Google 登录 URL 优先强拦截：经系统浏览器打开（嵌入式登录被 Google 拒绝），
+        // info 不再转发 surface 开内嵌标签；渲染层经 googleLoginExternal 通道收到 notice
         void import('../routerWin/ide/yunaAppWindow').then(({ isYunaBrowserEmbedder }) => {
           if (isYunaBrowserEmbedder(hostWebContents.id)) {
-            hostWebContents.send('yuna-shell:browserNewWindow', { url, disposition });
+            void import('../routerWin/ide/googleLoginPolicy').then(({ handleGoogleLoginWindowOpen }) => {
+              if (handleGoogleLoginWindowOpen(contents, url).handled) {
+                return;
+              }
+              hostWebContents.send('yuna-shell:browserNewWindow', { url, disposition });
+            });
           }
         });
       }

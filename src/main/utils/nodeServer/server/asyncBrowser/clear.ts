@@ -12,8 +12,23 @@ export type YunaBrowserClearResp = {
 export default async function (): Promise<YunaBrowserClearResp> {
   try {
     const ses = session.fromPartition(YUNA_BROWSER_PARTITION);
-    await ses.clearStorageData({});
+    // info 对齐上游清理范围：全部站点存储 + 缓存 + 认证缓存 + DNS 解析缓存 + 存活连接
+    await ses.clearStorageData({
+      storages: [
+        'cachestorage',
+        'cookies',
+        'filesystem',
+        'indexdb',
+        'localstorage',
+        'shadercache',
+        'websql',
+        'serviceworkers',
+      ],
+    });
     await ses.clearCache();
+    await ses.clearAuthCache();
+    await ses.clearHostResolverCache();
+    await ses.closeAllConnections();
     return { ok: true };
   } catch (error) {
     return { ok: false, error: `clear-failed: ${(error as Error).message}` };

@@ -48,22 +48,26 @@ export interface YunaBrowserSessionConfig {
   proxyBypassRules?: unknown;
 }
 
-/** 解析多行文本形式的附加请求头（每行 Key: Value） */
-const parseExtraHeaders = (text: unknown): Array<[string, string]> => {
+/** 解析多行文本形式的附加请求头（每行 Key: Value；返回 null 表示存在非法行） */
+const parseExtraHeaders = (text: unknown): Array<[string, string]> | null => {
   if (typeof text !== 'string' || !text.trim()) {
     return [];
   }
   const out: Array<[string, string]> = [];
   for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) {
+      continue;
+    }
     const idx = line.indexOf(':');
     if (idx <= 0) {
-      continue;
+      return null;
     }
     const key = line.slice(0, idx).trim();
     const value = line.slice(idx + 1).trim();
-    if (key && value) {
-      out.push([key, value]);
+    if (!key || !value) {
+      return null;
     }
+    out.push([key, value]);
   }
   return out;
 };
@@ -83,6 +87,18 @@ let defaultUaCache: string | null = null;
 
 /** 应用配置到浏览器会话分区 */
 export const applyBrowserSessionConfig = async (config: YunaBrowserSessionConfig): Promise<void> => {
+  // info 权威校验：附加请求头非法行与自定义代理缺规则直接抛错（调用方回传 UI，不静默降级）
+  const validatedHeaders = parseExtraHeaders(config.extraHeadersText);
+  if (validatedHeaders === null) {
+    throw new Error('invalid-header-line');
+  }
+  if (
+    config.proxyMode === 'custom' &&
+    !(typeof config.proxyRules === 'string' && config.proxyRules.trim())
+  ) {
+    throw new Error('proxy-rules-required');
+  }
+
   const ses = session.fromPartition(YUNA_BROWSER_PARTITION);
 
   // info UA / Accept-Language：默认 UA 取自首次访问时的缓存，保证清空自定义 UA 后可还原
@@ -119,7 +135,7 @@ export const applyBrowserSessionConfig = async (config: YunaBrowserSessionConfig
   const urlFilter = { urls: ['*://*/*'] };
 
   // info 附加请求头 + Accept-Language 实际注入
-  const extraHeaders = parseExtraHeaders(config.extraHeadersText);
+  const extraHeaders = validatedHeaders;
   ses.webRequest.onBeforeSendHeaders(null);
   ses.webRequest.onBeforeSendHeaders(urlFilter, (details, callback) => {
     const requestHeaders = { ...details.requestHeaders };

@@ -245,11 +245,12 @@ type BrowserCommandResultPayload =
 
 type BrowserCaptureUiState = {
 	capturing: boolean;
+	startedAt?: number;
 	requestCount: number;
 	pendingRequestCount: number;
 	hookEventCount: number;
 	storageHostCount: number;
-	tabs: Array<{ attached: boolean; lastError: string | null }>;
+	tabs: Array<{ tabId?: string; attached: boolean; lastError: string | null }>;
 	note?: string;
 };
 
@@ -437,14 +438,19 @@ function normalizeBrowserCaptureUiState(raw: unknown): BrowserCaptureUiState {
 					}
 					const t = tab as Record<string, unknown>;
 					return {
+						tabId: typeof t.tabId === 'string' && t.tabId ? t.tabId : undefined,
 						attached: t.attached === true,
 						lastError: typeof t.lastError === 'string' && t.lastError ? t.lastError : null,
 					};
 				})
-				.filter((tab): tab is { attached: boolean; lastError: string | null } => Boolean(tab))
+				.filter(
+					(tab): tab is { tabId: string | undefined; attached: boolean; lastError: string | null } =>
+						Boolean(tab)
+				)
 		: [];
 	return {
 		capturing: obj.capturing === true,
+		startedAt: typeof obj.startedAt === 'number' ? obj.startedAt : undefined,
 		requestCount: Math.max(0, Math.floor(Number(obj.requestCount) || 0)),
 		pendingRequestCount: Math.max(0, Math.floor(Number(obj.pendingRequestCount) || 0)),
 		hookEventCount: Math.max(0, Math.floor(Number(obj.hookEventCount) || 0)),
@@ -3260,6 +3266,25 @@ const AgentRightSidebarBrowserPanel = memo(function AgentRightSidebarBrowserPane
 			unsubscribe?.();
 		};
 	}, [shell, openInNewTab]);
+
+	// info 主进程 Google 登录强拦截通知（外开成功 info / 失败 error）
+	useEffect(() => {
+		const subscribe = shell?.subscribeGoogleLoginExternal;
+		if (!subscribe) {
+			return;
+		}
+		const unsubscribe = subscribe((payload) => {
+			// info 判别联合按 kind 分支构造，避免 message/url 字段混型
+			if (payload?.error) {
+				setGoogleLoginNotice({ kind: 'error', message: String(payload.error) });
+				return;
+			}
+			setGoogleLoginNotice({ kind: 'info', url: String(payload?.url ?? '') });
+		});
+		return () => {
+			unsubscribe?.();
+		};
+	}, [shell]);
 
 	const addNewTab = useCallback(() => {
 		const tab = createBrowserTab();

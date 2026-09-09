@@ -57,6 +57,13 @@ export function EditorTabBar({ tabs, activeTabId, onSelect, onClose }: Props) {
 									onSelect(tab.id);
 								}
 							}}
+							// info 中键直接关闭标签（VS Code 惯例）
+							onAuxClick={(e) => {
+								if (e.button !== 1) return;
+								e.preventDefault();
+								e.stopPropagation();
+								onClose(tab.id);
+							}}
 						>
 							<span className="ref-tab-icon">
 								<FileTypeIcon fileName={basename} isDirectory={false} />

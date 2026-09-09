@@ -123,6 +123,8 @@ interface DebuggerBinding {
 /** 单宿主抓包状态 */
 interface HostCaptureState {
   active: boolean;
+  /** 最近一次 start 的时间戳（状态摘要 startedAt 下发） */
+  startedAt: number | null;
   seq: number;
   hookSeq: number;
   requests: Map<string, CaptureRequestRecord>;
@@ -168,6 +170,7 @@ const ensureState = (hostKey: string): HostCaptureState => {
   if (!state) {
     state = {
       active: false,
+      startedAt: null,
       seq: 0,
       hookSeq: 0,
       requests: new Map(),
@@ -338,22 +341,31 @@ const buildUiState = (state: HostCaptureState) => {
       storageHosts.add(snapshot.host);
     }
   }
-  const tabs: Array<{ attached: boolean; lastError: string | null }> = [];
-  for (const [, wcId] of state.guestBindings.entries()) {
+  const tabs: Array<{ tabId: string; attached: boolean; lastError: string | null }> = [];
+  for (const [tabId, wcId] of state.guestBindings.entries()) {
     const binding = state.debuggers.get(wcId);
     tabs.push({
+      tabId,
       attached: !!binding,
       lastError: binding?.lastError ?? state.detachErrors.get(wcId) ?? null,
     });
   }
+  // info 动态状态说明（对齐上游两条规则：已武装无标签 / 已停止请求仍在）
+  let note: string | undefined;
+  if (state.active && tabs.length === 0) {
+    note = 'Capture is armed, but no live built-in browser tabs are registered yet.';
+  } else if (!state.active && state.requests.size > 0) {
+    note = 'Capture is stopped. Stored requests remain available until cleared.';
+  }
   return {
     capturing: state.active,
+    startedAt: state.startedAt ?? undefined,
     requestCount: state.requests.size,
     pendingRequestCount: pending,
     hookEventCount: state.hooks.length,
     storageHostCount: storageHosts.size,
     tabs,
-    note: undefined,
+    note,
   };
 };
 
@@ -579,6 +591,8 @@ export const handleCaptureAction = async (
         state.storages.clear();
       }
       state.active = true;
+      // info 记录本轮抓包开始时间（状态摘要下发）
+      state.startedAt = Date.now();
       for (const [tabId, wcId] of state.guestBindings.entries()) {
         if (!state.debuggers.has(wcId)) {
           attachDebugger(state, { tabId, wcId, lastError: null });
@@ -989,8 +1003,15 @@ export const handleCaptureAction = async (
           hookEvents: state.hooks,
           storageSnapshots: Array.from(state.storages.values()),
         },
-        { mode, requestIds: Array.isArray(payload.requestIds) ? (payload.requestIds as string[]) : undefined },
+        {
+          mode,
+          requestIds: Array.isArray(payload.requestIds) ? (payload.requestIds as string[]) : undefined,
+          // info 透传自定义附注与请求截取上限（prompt 工厂原生支持，此前调用层丢弃）
+          customNote: typeof payload.note === 'string' ? payload.note : undefined,
+          maxRequests: typeof payload.maxRequests === 'number' ? payload.maxRequests : undefined,
+        },
       );
+      const deliver = payload.deliver !== false;
       const dispatchPayload = {
         prompt: built.prompt,
         mode,
@@ -998,11 +1019,14 @@ export const handleCaptureAction = async (
         sourceUrl: typeof payload.sourceUrl === 'string' ? payload.sourceUrl : undefined,
         scope: payload.scope,
       };
-      const delivered = control.sendToHostWindow(
-        hostKey,
-        'yuna-shell:captureAnalysisDispatch',
-        dispatchPayload,
-      );
+      // info deliver=false 仅构建不派发（预览 prompt 场景，对齐上游契约）
+      const delivered =
+        deliver &&
+        control.sendToHostWindow(
+          hostKey,
+          'yuna-shell:captureAnalysisDispatch',
+          dispatchPayload,
+        );
       if (delivered) {
         const win = (await import('../../../routerWin/ide/yunaAppWindow')).getYunaWindowById(hostKey);
         if (win && !win.isDestroyed()) {

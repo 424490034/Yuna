@@ -39,6 +39,10 @@ export interface YunaShellAPI {
   /** 插件运行时状态变更通知 */
   subscribePluginsChanged?(callback: () => void): () => void;
   subscribeBrowserNewWindow?(callback: (payload: { url: string; disposition?: string }) => void): () => void;
+  /** 主进程 Google 登录强拦截通知（外开成功/失败） */
+  subscribeGoogleLoginExternal?(
+    callback: (payload: { url?: string; error?: string | null }) => void,
+  ): () => void;
   /** 浏览器控制事件推送 */
   subscribeBrowserControl?(callback: (payload: unknown) => void): () => void;
   /** 终端会话数据推送 */
