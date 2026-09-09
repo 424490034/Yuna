@@ -1188,10 +1188,47 @@ const invokeHandler = async (
       fileStore.set(path, content);
       return { ok: true };
     }
-    case channel === 'fs:renameEntry':
+    case channel === 'fs:renameEntry': {
+      // info 浏览器 mock：在内存 fileStore 内真实搬移（精确键 + 目录前缀子项）；缺失时显式失败
+      const [oldPath, newPath] = args as [string, string];
+      const oldPathNorm = String(oldPath ?? '').replace(/\\/g, '/');
+      const newPathNorm = String(newPath ?? '').replace(/\\/g, '/');
+      if (!oldPathNorm || !newPathNorm) {
+        return { ok: false, error: 'invalid-path' };
+      }
+      const exact = fileStore.get(oldPathNorm);
+      const isDir = exact === undefined;
+      const hits = isDir
+        ? [...fileStore.keys()].filter((key) => key === oldPathNorm || key.startsWith(`${oldPathNorm}/`))
+        : [oldPathNorm];
+      if (hits.length === 0) {
+        return { ok: false, error: 'not-found' };
+      }
+      for (const key of hits) {
+        fileStore.set(`${newPathNorm}${key.slice(oldPathNorm.length)}`, fileStore.get(key) ?? '');
+        fileStore.delete(key);
+      }
       return { ok: true };
-    case channel === 'fs:removeEntry':
+    }
+    case channel === 'fs:removeEntry': {
+      // info 浏览器 mock：真实删除（精确键 + 目录前缀子项）；缺失时显式失败
+      const targetPath = String(args[0] ?? '').replace(/\\/g, '/');
+      if (!targetPath) {
+        return { ok: false, error: 'invalid-path' };
+      }
+      const exact = fileStore.get(targetPath);
+      const hits =
+        exact === undefined
+          ? [...fileStore.keys()].filter((key) => key === targetPath || key.startsWith(`${targetPath}/`))
+          : [targetPath];
+      if (hits.length === 0) {
+        return { ok: false, error: 'not-found' };
+      }
+      for (const key of hits) {
+        fileStore.delete(key);
+      }
       return { ok: true };
+    }
 
     // info MCP / 插件
     case channel === 'mcp:getStatuses':

@@ -208,7 +208,7 @@ describe('terminalProfileStore', () => {
     });
     const resolved = await resolveTerminalToolExecCreateOpts('ssh-1', 'uname -a');
     expect(resolved).not.toBeNull();
-    if (!('error' in resolved!)) {
+    if (resolved && !('error' in resolved)) {
       expect(resolved.createOpts.shell).toBe(process.platform === 'win32' ? 'ssh.exe' : 'ssh');
       // info 末参为 sh -lc 包装的远端命令（POSIX 单引号转义）
       expect(resolved.createOpts.args).toEqual([

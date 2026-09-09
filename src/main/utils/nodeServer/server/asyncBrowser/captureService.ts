@@ -767,14 +767,42 @@ export const handleCaptureAction = async (
       return { ok: true, snapshots: Array.from(state.storages.values()) };
 
     case 'sessionsSave': {
-      const name = typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim() : 'Capture';
+      // info id 提供时更新既有会话文件（对齐上游 sessionsSave 契约）；缺省新建
+      const existingId = typeof payload.id === 'string' && payload.id.trim() ? payload.id.trim() : '';
+      if (existingId) {
+        const existingPath = path.join(sessionsDir(), `${existingId}.json`);
+        if (!fs.existsSync(existingPath)) {
+          return { ok: false, error: 'not-found' };
+        }
+        try {
+          const raw = JSON.parse(fs.readFileSync(existingPath, 'utf8')) as Record<string, unknown>;
+          const updated = {
+            ...raw,
+            name:
+              typeof payload.name === 'string' && payload.name.trim()
+                ? payload.name.trim()
+                : String(raw.name ?? 'Capture'),
+            note: typeof payload.note === 'string' ? payload.note : raw.note ?? null,
+            updatedAt: Date.now(),
+            requests: Array.from(state.requests.values()).map(toDetail),
+            hooks: state.hooks,
+            storages: Array.from(state.storages.values()),
+          };
+          await fs.promises.writeFile(existingPath, JSON.stringify(updated), 'utf8');
+          return { ok: true, session: { id: existingId, name: updated.name } };
+        } catch (error) {
+          return { ok: false, error: `save-failed: ${(error as Error).message}` };
+        }
+      }
+      const name =
+        typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim() : 'Capture';
       const createdAt = Date.now();
       const snapshot = {
         id: String(createdAt),
         name,
         createdAt,
         updatedAt: createdAt,
-        note: null,
+        note: typeof payload.note === 'string' ? payload.note : null,
         requests: Array.from(state.requests.values()).map(toDetail),
         hooks: state.hooks,
         storages: Array.from(state.storages.values()),
@@ -784,7 +812,30 @@ export const handleCaptureAction = async (
         JSON.stringify(snapshot),
         'utf8',
       );
-      return { ok: true };
+      return { ok: true, session: { id: snapshot.id, name: snapshot.name } };
+    }
+
+    case 'sessionsRename': {
+      // info 对齐上游 sessionsRename：更新既有会话文件名与备注
+      const renameId = typeof payload.id === 'string' ? payload.id.trim() : '';
+      const renameName = typeof payload.name === 'string' ? payload.name.trim() : '';
+      if (!renameId || !renameName) {
+        return { ok: false, error: 'invalid-args' };
+      }
+      const renamePath = path.join(sessionsDir(), `${renameId}.json`);
+      if (!fs.existsSync(renamePath)) {
+        return { ok: false, error: 'not-found' };
+      }
+      try {
+        const raw = JSON.parse(fs.readFileSync(renamePath, 'utf8')) as Record<string, unknown>;
+        raw.name = renameName;
+        raw.note = typeof payload.note === 'string' ? payload.note : raw.note ?? null;
+        raw.updatedAt = Date.now();
+        await fs.promises.writeFile(renamePath, JSON.stringify(raw), 'utf8');
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: `rename-failed: ${(error as Error).message}` };
+      }
     }
 
     case 'sessionsList': {
@@ -869,7 +920,21 @@ export const handleCaptureAction = async (
           }
         },
       });
-      return { ok: true, status };
+      // info 对齐上游 proxyStart 契约：systemProxy=true 启动即开启系统代理（失败不阻断，返回 systemProxyError）
+      let systemProxyError: string | undefined;
+      if (payload.systemProxy === true && status.running) {
+        const { SystemProxy } = await import('../../../aiRuntime/ide/browser/browserSystemProxy');
+        const result = await SystemProxy.enable('127.0.0.1', status.port);
+        if (result.ok) {
+          mitm.setBrowserCaptureProxySystemProxyEnabled(true);
+        } else {
+          systemProxyError = result.error;
+        }
+      }
+      const refreshed = mitm.getBrowserCaptureProxyStatus();
+      return systemProxyError
+        ? { ok: true, status: refreshed, systemProxyError }
+        : { ok: true, status: refreshed };
     }
     case 'proxyStop': {
       const [mitm, { SystemProxy }] = await Promise.all([
@@ -974,7 +1039,7 @@ export const handleCaptureAction = async (
           `proxies = {"http": "${proxyUrl}", "https": "${proxyUrl}"}`,
           `requests.get("<url>", proxies=proxies, verify="${caCertPath}")`,
         ].join('\n'),
-        node: `process.env.NODE_EXTRA_CA_CERTS = '${caCertPath}';\nnew HttpsProxyAgent("${proxyUrl}")`,
+        node: `// npm i undici\nimport { ProxyAgent, fetch } from 'undici';\nconst dispatcher = new ProxyAgent("${proxyUrl}");\nconst res = await fetch("<url>", { dispatcher });\nconsole.log(res.status);`,
         env:
           process.platform === 'win32'
             ? `setx http_proxy "${proxyUrl}"\nsetx https_proxy "${proxyUrl}"\nsetx NODE_EXTRA_CA_CERTS "${caCertPath}"`
