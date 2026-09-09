@@ -647,12 +647,14 @@ const invokeIdeMcp = async (
             }
           : {}),
       };
+      // info 宿主 handler 读 requestBody.body.<字段>（express req.body），载荷平铺
       const resp = await postNodeServer('/mcp/update-server', {
-        body: { serverId: id, patch },
+        serverId: id,
+        patch,
       });
       return resp ?? null;
     }
-    const resp = await postNodeServer('/mcp/add-server', { body: hostConfig });
+    const resp = await postNodeServer('/mcp/add-server', hostConfig);
     if (!resp) {
       return null;
     }
@@ -661,17 +663,22 @@ const invokeIdeMcp = async (
       (resp.data as HostMcpRecord | undefined)?.serverId ?? '',
     );
     if (serverId) {
-      await postNodeServer('/mcp/connect', { body: { serverId } });
+      await postNodeServer('/mcp/connect', { serverId });
     }
     return resp;
   }
   // info 启动/停止/重启：载荷 {id} 映射宿主 {serverId}
+  // info 兼容裸字符串 id（SettingsMcpPanel/useSettings 传 shell.invoke('mcp:startServer', id)）
   if (
     channel === 'mcp:startServer' ||
     channel === 'mcp:stopServer' ||
     channel === 'mcp:restartServer'
   ) {
-    const payload = (rpcArgs[0] ?? {}) as HostMcpRecord;
+    const rawArg = rpcArgs[0];
+    const payload =
+      typeof rawArg === 'string'
+        ? { id: rawArg }
+        : ((rawArg ?? {}) as HostMcpRecord);
     const serverId = String(payload.id ?? '');
     if (!serverId) {
       return { ok: false, error: 'invalid-server-id' };
@@ -682,7 +689,8 @@ const invokeIdeMcp = async (
         : channel === 'mcp:stopServer'
           ? '/mcp/disconnect'
           : '/mcp/restart';
-    const resp = await postNodeServer(url, { body: { serverId } });
+    // info 宿主 handler 读 requestBody.body.<字段>（express req.body），载荷平铺
+    const resp = await postNodeServer(url, { serverId });
     if (!resp) {
       return null;
     }
@@ -702,14 +710,18 @@ const invokeIdeMcp = async (
   }
   // info 删除：载荷 {id} 映射宿主 {serverId}，宿主无运行时回包直接成功
   if (channel === 'mcp:deleteServer') {
-    const payload = (rpcArgs[0] ?? {}) as HostMcpRecord;
+    // info 兼容裸字符串 id（与 start/stop/restart 一致的容错）
+    const rawArg = rpcArgs[0];
+    const payload =
+      typeof rawArg === 'string'
+        ? { id: rawArg }
+        : ((rawArg ?? {}) as HostMcpRecord);
     const serverId = String(payload.id ?? '');
     if (!serverId) {
       return { ok: false, error: 'invalid-server-id' };
     }
-    const resp = await postNodeServer('/mcp/remove-server', {
-      body: { serverId },
-    });
+    // info 宿主 handler 读 requestBody.body.<字段>（express req.body），载荷平铺
+    const resp = await postNodeServer('/mcp/remove-server', { serverId });
     if (!resp) {
       return null;
     }
@@ -1932,9 +1944,12 @@ const invokeHandler = async (
     case channel === 'mcp:startServer':
     case channel === 'mcp:stopServer':
     case channel === 'mcp:restartServer':
-    case channel === 'mcp:saveServer':
     case channel === 'mcp:deleteServer':
-      return { ok: true };
+      // info 浏览器 mock：无宿主 MCP 运行时，操作显式失败（假成功会掩盖功能不可用）
+      return { ok: false, error: 'mock 环境不支持 MCP 运行时操作' };
+    case channel === 'mcp:saveServer':
+      // info 浏览器 mock：保存仅更新本地状态（getServers 恒空，保存无宿主真源），诚实失败
+      return { ok: false, error: 'mock 环境不支持保存 MCP 配置' };
     case channel === 'feishu:getCallbackUrls':
       return { urls: [] };
     case channel === 'feishu:runOauth':
