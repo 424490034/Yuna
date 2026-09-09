@@ -11,6 +11,7 @@ import {
   ATTACHMENT_RELPATH_PREFIX,
   getAttachmentDir,
 } from '../../../aiRuntime/ide/chat/ideChatService';
+import { clearGitContextCacheForRoot } from '../../../aiRuntime/ide/chat/gitContextBlock';
 import {
   buildMemoryEntrypoint,
   MEMORY_DIR,
@@ -140,8 +141,9 @@ function asRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
-/** 登记工作区根目录并写入最近列表（去重置顶） */
-function updateRoot(root: string): void {
+/** 登记工作区根目录并写入最近列表（去重置顶；resolve 规范化防脏路径落库），返回规范化后的根 */
+function updateRoot(rootRaw: string): string {
+  const root = path.resolve(rootRaw);
   const snapshot = readSnapshot();
   snapshot.root = root;
   snapshot.recents = [root, ...snapshot.recents.filter((p) => p !== root)].slice(
@@ -149,6 +151,7 @@ function updateRoot(root: string): void {
     MAX_RECENTS,
   );
   writeSnapshot(snapshot);
+  return root;
 }
 
 /** 递归收集工作区内相对路径（忽略重目录，超上限即止；目录路径带尾斜杠） */
@@ -454,8 +457,8 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (!picked.ok || !picked.path) {
         return { ok: false, canceled: picked.canceled === true };
       }
-      updateRoot(picked.path);
-      return { ok: true, path: picked.path };
+      const root = updateRoot(picked.path);
+      return { ok: true, path: root };
     }
 
     // info 打开指定目录为工作区（最近列表项复选）
@@ -472,13 +475,16 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       } catch {
         return { ok: false, error: 'path-not-found' };
       }
-      updateRoot(target);
-      return { ok: true, path: target };
+      const root = updateRoot(target);
+      return { ok: true, path: root };
     }
 
-    // info 关闭工作区（保留最近列表）
+    // info 关闭工作区（保留最近列表；联动清理该根的 git 上下文快照缓存）
     case 'workspace:closeFolder': {
       const snapshot = readSnapshot();
+      if (snapshot.root) {
+        clearGitContextCacheForRoot(snapshot.root);
+      }
       snapshot.root = null;
       writeSnapshot(snapshot);
       return { ok: true };

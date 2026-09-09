@@ -2198,8 +2198,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					payload={toolApprovalRequest}
 					onAllow={() => void respondToolApproval(true)}
 					onDeny={() => void respondToolApproval(false)}
+					// info shell 类工具（run_command/terminal/旧 Bash）展示命令审批标题；其余为写入审批
 					title={
-						toolApprovalRequest.toolName === 'Bash'
+						['Bash', 'run_command', 'terminal'].includes(toolApprovalRequest.toolName)
 							? t('agent.toolApproval.titleShell')
 							: t('agent.toolApproval.titleWrite')
 					}

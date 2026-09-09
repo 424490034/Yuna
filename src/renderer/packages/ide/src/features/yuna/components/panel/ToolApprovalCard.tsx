@@ -50,12 +50,16 @@ export function ToolApprovalInlineCard({ payload, onAllow, onDeny, title, subtit
 		return null;
 	}
 
-	const body =
-		payload.toolName === 'Bash'
-			? (payload.command ?? '')
-			: payload.path
-				? `${payload.toolName}: ${payload.path}`
-				: payload.toolName;
+	// info shell 类工具（run_command/terminal/旧 Bash）展示命令正文；其余展示路径或工具名
+	const isShellTool =
+		payload.toolName === 'Bash' ||
+		payload.toolName === 'run_command' ||
+		payload.toolName === 'terminal';
+	const body = isShellTool
+		? (payload.command ?? payload.toolName)
+		: payload.path
+			? `${payload.toolName}: ${payload.path}`
+			: payload.toolName;
 
 	return (
 		<div

@@ -1,0 +1,155 @@
+import {
+  isSafeShellCommandForAutoApprove,
+  resolveToolPermissionFromRules,
+  shouldGateShellCommand,
+  shouldGateWriteTool,
+  resolveApprovalUiKind,
+} from '../agentApprovalCore';
+
+/** resolveToolPermissionFromRules：deny > ask > allow 优先级与匹配语义 */
+describe('resolveToolPermissionFromRules', () => {
+  const rules = [
+    { behavior: 'deny', toolName: 'run_command', ruleContent: 'rm *' },
+    { behavior: 'ask', toolName: 'run_command', ruleContent: 'git push*' },
+    { behavior: 'allow', toolName: 'run_command', ruleContent: 'git status' },
+    { behavior: 'allow', toolName: 'write_*', ruleContent: 'docs/*' },
+  ] as never[];
+
+  it('deny wins over ask and allow', () => {
+    const call = { name: 'run_command', arguments: { command: 'rm -rf /tmp/x' } };
+    expect(resolveToolPermissionFromRules(call, rules)).toBe('deny');
+  });
+
+  it('ask wins over allow (delegates to default gate instead of auto-allow)', () => {
+    const call = { name: 'run_command', arguments: { command: 'git push origin main' } };
+    expect(resolveToolPermissionFromRules(call, rules)).toBe('delegate');
+  });
+
+  it('allow passes when no deny/ask matches', () => {
+    const call = { name: 'run_command', arguments: { command: 'git status' } };
+    expect(resolveToolPermissionFromRules(call, rules)).toBe('allow');
+  });
+
+  it('returns delegate when no rule matches', () => {
+    const call = { name: 'run_command', arguments: { command: 'node build.js' } };
+    expect(resolveToolPermissionFromRules(call, rules)).toBe('delegate');
+  });
+
+  it('empty or missing rules always delegate', () => {
+    const call = { name: 'run_command', arguments: { command: 'anything' } };
+    expect(resolveToolPermissionFromRules(call, [])).toBe('delegate');
+    expect(resolveToolPermissionFromRules(call, undefined)).toBe('delegate');
+  });
+
+  it('ask degrades to deny with avoidPermissionPrompts', () => {
+    const call = { name: 'run_command', arguments: { command: 'git push origin main' } };
+    expect(
+      resolveToolPermissionFromRules(call, rules, { avoidPermissionPrompts: true }),
+    ).toBe('deny');
+  });
+
+  it('wildcard tool name matches prefix', () => {
+    const call = { name: 'write_file', arguments: { path: 'docs/a.md' } };
+    expect(resolveToolPermissionFromRules(call, rules)).toBe('allow');
+  });
+
+  it('glob rule content matches via minimatch semantics', () => {
+    const call = { name: 'run_command', arguments: { command: 'git commit -m x' } };
+    // 'git push*' 不匹配；'rm *' 不匹配 → delegate
+    const permit = [
+      { behavior: 'allow', toolName: 'run_command', ruleContent: 'git commit*' },
+    ] as never[];
+    expect(resolveToolPermissionFromRules(call, permit)).toBe('allow');
+  });
+});
+
+/** isSafeShellCommandForAutoApprove：低风险命令白名单 */
+describe('isSafeShellCommandForAutoApprove', () => {
+  it('allows read-only git and package-manager test/lint/build commands', () => {
+    expect(isSafeShellCommandForAutoApprove('git status')).toBe(true);
+    expect(isSafeShellCommandForAutoApprove('git diff HEAD')).toBe(true);
+    expect(isSafeShellCommandForAutoApprove('git log --oneline -5')).toBe(true);
+    expect(isSafeShellCommandForAutoApprove('pnpm run test')).toBe(true);
+    expect(isSafeShellCommandForAutoApprove('npm test')).toBe(true);
+    expect(isSafeShellCommandForAutoApprove('npx eslint src')).toBe(true);
+  });
+
+  it('rejects mutating or unknown commands', () => {
+    expect(isSafeShellCommandForAutoApprove('git push origin main')).toBe(false);
+    expect(isSafeShellCommandForAutoApprove('rm -rf /')).toBe(false);
+    expect(isSafeShellCommandForAutoApprove('npm publish')).toBe(false);
+    expect(isSafeShellCommandForAutoApprove('')).toBe(false);
+  });
+});
+
+/** shouldGateShellCommand：Bash 三档策略判定（规则 delegate 之后） */
+describe('shouldGateShellCommand', () => {
+  const base = {
+    confirmWrites: false,
+    mistakeLimitEnabled: true,
+    mistakeThreshold: 5,
+    shellPermissionMode: 'rules' as const,
+    skipSafeShellCommandsConfirm: true,
+    shouldAvoidPermissionPrompts: false,
+    toolPermissionRules: [],
+  };
+
+  it('rules mode skips confirmation for safe commands by default', () => {
+    expect(
+      shouldGateShellCommand(base, 'git status'),
+    ).toBe(false);
+  });
+
+  it('rules mode gates unsafe commands', () => {
+    expect(shouldGateShellCommand(base, 'rm -rf /tmp/x')).toBe(true);
+  });
+
+  it('rules mode with skipSafe=false gates everything', () => {
+    expect(
+      shouldGateShellCommand(
+        { ...base, skipSafeShellCommandsConfirm: false },
+        'git status',
+      ),
+    ).toBe(true);
+  });
+
+  it('always mode never gates', () => {
+    expect(
+      shouldGateShellCommand({ ...base, shellPermissionMode: 'always' }, 'rm -rf /'),
+    ).toBe(false);
+  });
+
+  it('ask_every_time always gates', () => {
+    expect(
+      shouldGateShellCommand(
+        { ...base, shellPermissionMode: 'ask_every_time' },
+        'git status',
+      ),
+    ).toBe(true);
+  });
+});
+
+/** shouldGateWriteTool：写文件确认开关 */
+describe('shouldGateWriteTool', () => {
+  it('gates only when confirmWritesBeforeExecute is true', () => {
+    expect(shouldGateWriteTool(true)).toBe(true);
+    expect(shouldGateWriteTool(false)).toBe(false);
+  });
+});
+
+/** resolveApprovalUiKind：审批卡片标题/正文映射（主进程工具名 → 渲染层展示语义） */
+describe('resolveApprovalUiKind', () => {
+  it('maps run_command and terminal to shell kind', () => {
+    expect(resolveApprovalUiKind('run_command')).toBe('shell');
+    expect(resolveApprovalUiKind('terminal')).toBe('shell');
+  });
+
+  it('maps write_file and edit_file to write kind', () => {
+    expect(resolveApprovalUiKind('write_file')).toBe('write');
+    expect(resolveApprovalUiKind('edit_file')).toBe('write');
+  });
+
+  it('unknown tools fall back to write kind (path-based card)', () => {
+    expect(resolveApprovalUiKind('mcp_x')).toBe('write');
+  });
+});

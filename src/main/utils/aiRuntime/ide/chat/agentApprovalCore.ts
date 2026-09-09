@@ -1,0 +1,210 @@
+/**
+ * IDE agent 工具审批决策纯核心：权限规则引擎（deny > ask > allow）、
+ * Bash 三档策略、低风险命令白名单与审批卡片语义映射。
+ * 无 IO / 无事件，便于单测；调用方（ideChatService）负责交互门与事件推送。
+ */
+
+/** 工具权限规则（渲染层 settings.agent.toolPermissionRules 元素） */
+export interface AgentToolPermissionRule {
+  id?: string;
+  behavior: 'allow' | 'deny' | 'ask';
+  toolName: string;
+  ruleContent?: string;
+}
+
+/** 审批决策用的工具调用形状（宽松） */
+export interface ApprovalToolCall {
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+/** 规则解析结果：allow 直接放行 / deny 拒绝 / delegate 交给默认闸门 */
+export type ResolvedToolPermission = 'allow' | 'deny' | 'delegate';
+
+/** Bash 三档策略（settings.agent.shellPermissionMode） */
+export type ShellPermissionMode = 'always' | 'rules' | 'ask_every_time';
+
+/** 交互与安全设置快照（readIdeInteractionSettings 归一结果） */
+export interface InteractionSafetySettings {
+  confirmWrites: boolean;
+  mistakeLimitEnabled: boolean;
+  mistakeThreshold: number;
+  shellPermissionMode: ShellPermissionMode;
+  skipSafeShellCommandsConfirm: boolean;
+  shouldAvoidPermissionPrompts: boolean;
+  toolPermissionRules: AgentToolPermissionRule[];
+}
+
+/** 规则工具名匹配：空或 * 通配任意；尾部 * 前缀匹配 */
+function toolNameMatches(callName: string, ruleToolName: string): boolean {
+  const r = ruleToolName.trim();
+  if (!r || r === '*') return true;
+  if (callName === r) return true;
+  if (r.endsWith('*')) {
+    return callName.startsWith(r.slice(0, -1));
+  }
+  return false;
+}
+
+/**
+ * 轻量 glob 匹配（支持 * ? [seq] [!seq]，忽略大小写）。
+ * 规则匹配场景（单段路径/命令）够用且零依赖；'*' 匹配任意字符含路径分隔符，
+ * 与原版 minimatch nocase+dot 语义对齐。
+ */
+function globMatch(pattern: string, value: string): boolean {
+  let re = '';
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i] ?? '';
+    if (ch === '*') {
+      re += '.*';
+    } else if (ch === '?') {
+      re += '.';
+    } else if (ch === '[') {
+      const close = pattern.indexOf(']', i + 1);
+      if (close === -1) {
+        re += '\\[';
+      } else {
+        let seq = pattern.slice(i + 1, close);
+        const negated = seq.startsWith('!');
+        if (negated) seq = seq.slice(1);
+        re += `[${negated ? '^' : ''}${seq.replace(/[\\\]]/g, '\\$&')}]`;
+        i = close;
+      }
+    } else {
+      re += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  return new RegExp(`^${re}$`, 'i').test(value);
+}
+
+/** 规则内容匹配：Bash 匹配命令、写工具匹配路径、其余 JSON 子串 */
+function ruleContentMatches(
+  call: ApprovalToolCall,
+  ruleContent: string | undefined,
+): boolean {
+  if (ruleContent == null || ruleContent === '') return true;
+  const rc = ruleContent.trim();
+
+  if (call.name === 'run_command' || call.name === 'Bash') {
+    const cmd = String(call.arguments.command ?? '').trim();
+    if (!cmd) return false;
+    if (rc.includes('*') || rc.includes('?') || rc.includes('[')) {
+      return globMatch(rc, cmd);
+    }
+    return cmd === rc || cmd.startsWith(`${rc} `);
+  }
+
+  if (
+    call.name === 'write_file' ||
+    call.name === 'edit_file' ||
+    call.name === 'Write' ||
+    call.name === 'Edit'
+  ) {
+    const rel = String(
+      call.arguments.file_path ?? call.arguments.path ?? '',
+    ).replace(/\\/g, '/');
+    if (!rel) return false;
+    if (rc.includes('*') || rc.includes('?') || rc.includes('[')) {
+      return globMatch(rc, rel);
+    }
+    return rel === rc || rel.endsWith(`/${rc}`) || rel.endsWith(rc);
+  }
+
+  try {
+    return JSON.stringify(call.arguments).includes(rc);
+  } catch {
+    return false;
+  }
+}
+
+/** 收集与调用匹配的全部规则 */
+function collectMatchingRules(
+  call: ApprovalToolCall,
+  rules: AgentToolPermissionRule[] | undefined,
+): AgentToolPermissionRule[] {
+  if (!rules?.length) return [];
+  return rules.filter(
+    (r) =>
+      toolNameMatches(call.name, r.toolName) &&
+      ruleContentMatches(call, r.ruleContent),
+  );
+}
+
+/**
+ * 按 toolPermissionRules 解析权限：deny 优先，其次 ask，最后 allow；
+ * 无匹配规则返回 delegate（交给三档/写确认等默认闸门）。
+ * avoidPrompt 时 ask 视为 deny（无 UI 后台场景）。
+ */
+export function resolveToolPermissionFromRules(
+  call: ApprovalToolCall,
+  rules: AgentToolPermissionRule[] | undefined,
+  opts?: { avoidPermissionPrompts?: boolean },
+): ResolvedToolPermission {
+  const matching = collectMatchingRules(call, rules);
+  if (matching.length === 0) return 'delegate';
+
+  let hasDeny = false;
+  let hasAsk = false;
+  let hasAllow = false;
+  for (const r of matching) {
+    if (r.behavior === 'deny') hasDeny = true;
+    else if (r.behavior === 'ask') hasAsk = true;
+    else hasAllow = true;
+  }
+
+  if (hasDeny) return 'deny';
+  if (hasAsk) {
+    return opts?.avoidPermissionPrompts ? 'deny' : 'delegate';
+  }
+  if (hasAllow) return 'allow';
+  return 'delegate';
+}
+
+/** 低风险 shell 白名单：设置允许时跳过确认（对齐 Async 原版清单） */
+export function isSafeShellCommandForAutoApprove(cmd: string): boolean {
+  const c = cmd.trim();
+  if (!c) return false;
+  if (/^git\s+(status|diff|log|branch|show|remote\s+-v)\b/i.test(c)) return true;
+  if (/^(npm|pnpm|yarn|bun)\s+(test|run\s+test|run\s+lint|run\s+build|version)\b/i.test(c))
+    return true;
+  if (/^(npx|pnpm\s+dlx)\s+eslint\b/i.test(c)) return true;
+  return false;
+}
+
+/**
+ * Bash 命令是否需要审批门（规则 delegate 之后调用）：
+ * always 恒放行；rules 档下安全命令按设置跳过；ask_every_time 恒拦截。
+ */
+export function shouldGateShellCommand(
+  settings: InteractionSafetySettings,
+  command: string,
+): boolean {
+  if (settings.shellPermissionMode === 'always') {
+    return false;
+  }
+  if (settings.shellPermissionMode === 'rules') {
+    if (settings.skipSafeShellCommandsConfirm && isSafeShellCommandForAutoApprove(command)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** 写类工具是否需要审批门（confirmWritesBeforeExecute 开关） */
+export function shouldGateWriteTool(confirmWrites: boolean): boolean {
+  return confirmWrites;
+}
+
+/** 审批卡片展示语义：shell 显示命令正文，write 显示路径正文 */
+export type ApprovalUiKind = 'shell' | 'write';
+
+/**
+ * 主进程工具名 → 审批卡片语义映射。
+ * 历史上渲染层以旧工具名 Bash 判断导致命令正文不展示，此处统一归一。
+ */
+export function resolveApprovalUiKind(toolName: string): ApprovalUiKind {
+  if (toolName === 'run_command' || toolName === 'Bash' || toolName === 'terminal') {
+    return 'shell';
+  }
+  return 'write';
+}

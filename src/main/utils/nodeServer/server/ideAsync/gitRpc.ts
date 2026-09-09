@@ -4,6 +4,19 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import type { LogicFuncProps } from '../../router';
 import { readIdeWorkspaceRoot } from './workspaceRpc';
+import {
+  assertSafeBranchSegment,
+  countDiffLineStats,
+  isBinaryDiffChunk,
+  normalizeGitFailureMessage,
+  parseBranchList,
+  parsePorcelainPath,
+  repoRelToWsRel,
+  splitUnifiedDiff,
+  statusLabelFromXy,
+  wsRelToRepoRel,
+} from './gitCore';
+import { getMinGitCmdDirIfExists } from '../../../binary/binaryEnv';
 import { aiLogger } from '../../../logger';
 
 /** execFile 包装为 Promise */
@@ -15,6 +28,28 @@ const GIT_TIMEOUT_MS = 30_000;
 const GIT_NETWORK_TIMEOUT_MS = 120_000;
 /** 单文件 diff 文本上限（超出截断） */
 const MAX_DIFF_CHARS = 200_000;
+/** 仓库探测缓存 TTL（ms）：避免每次面板刷新都起 rev-parse 子进程 */
+const PROBE_CACHE_TTL_MS = 5000;
+
+/**
+ * 构造 git 命令运行环境：在系统 PATH 尾部追加 MinGit cmd 目录（仅 Windows 且已解包）。
+ * 与 CLI launcher 同语义：系统/mise/PATH 已有 git 优先，MinGit 仅兜底，
+ * 让 IDE 源代码管理在无系统 git 的机器上仍可用。
+ */
+function buildGitEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  const minGitCmdDir = getMinGitCmdDirIfExists();
+  if (minGitCmdDir) {
+    const delimiter = path.delimiter;
+    env.PATH = [
+      ...(env.PATH ?? '').split(delimiter),
+      minGitCmdDir,
+    ]
+      .filter(Boolean)
+      .join(delimiter);
+  }
+  return env;
+}
 
 /** 在指定 cwd 执行 git 命令（无仓库/执行失败均返回结构化错误） */
 async function runGit(
@@ -32,6 +67,7 @@ async function runGit(
         timeout: network ? GIT_NETWORK_TIMEOUT_MS : GIT_TIMEOUT_MS,
         maxBuffer: 16 * 1024 * 1024,
         windowsHide: true,
+        env: buildGitEnv(),
       },
     );
     return { ok: true, stdout };
@@ -59,29 +95,45 @@ interface GitDiffPreview {
   deletions: number;
 }
 
-/** 统计 diff 文本增删行（排除文件头与 hunk 头行） */
-function countDiffLineStats(diff: string): {
-  additions: number;
-  deletions: number;
-} {
-  let additions = 0;
-  let deletions = 0;
-  for (const line of diff.split('\n')) {
-    if (
-      line.startsWith('+++') ||
-      line.startsWith('---') ||
-      line.startsWith('@@') ||
-      line.startsWith('diff ')
-    ) {
-      continue;
-    }
-    if (line.startsWith('+')) {
-      additions += 1;
-    } else if (line.startsWith('-')) {
-      deletions += 1;
-    }
+/** 探测结果：成功返回仓库根，失败返回归类后文案 */
+type GitProbeResult =
+  | { ok: true; topLevel: string }
+  | { ok: false; message: string };
+
+/** 仓库探测缓存（含失败结果，避免 git 未安装时每次面板刷新都重试 spawn） */
+const gitProbeCache = new Map<
+  string,
+  { expiresAt: number; result: GitProbeResult }
+>();
+
+/**
+ * 探测仓库根（非 git 仓库/未安装 git 返回失败与归类文案）
+ * 失败时区分 missing/not_repo/unknown，供渲染层展示「未安装 Git」等专属引导
+ */
+async function probeGitContext(root: string): Promise<GitProbeResult> {
+  const key = path.resolve(root).toLowerCase();
+  const now = Date.now();
+  const cached = gitProbeCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return cached.result;
   }
-  return { additions, deletions };
+  const probe = await runGit(root, ['rev-parse', '--show-toplevel']);
+  let result: GitProbeResult;
+  if (probe.ok && probe.stdout.trim()) {
+    result = { ok: true, topLevel: probe.stdout.trim().replace(/\\/g, '/') };
+  } else {
+    const errorText = probe.ok
+      ? new Error('git rev-parse --show-toplevel produced no output')
+      : new Error(probe.stderr);
+    result = { ok: false, message: normalizeGitFailureMessage(errorText) };
+  }
+  gitProbeCache.set(key, { expiresAt: now + PROBE_CACHE_TTL_MS, result });
+  return result;
+}
+
+/** 探测失败 → 统一 RPC 失败响应 */
+function probeFailedResp(ctx: GitProbeResult): IdeGitRpcResp {
+  return { ok: false, error: ctx.ok ? undefined : ctx.message };
 }
 
 /** 单文件 diff 预览构造（untracked 新文件手工构造全量新增 diff，跨平台可靠） */
@@ -90,7 +142,14 @@ async function buildDiffPreviewForPath(
   repoRel: string,
   wsRel: string,
 ): Promise<GitDiffPreview> {
-  const tracked = await runGit(root, ['diff', 'HEAD', '--', repoRel]);
+  const tracked = await runGit(root, [
+    'diff',
+    'HEAD',
+    '--no-ext-diff',
+    '--unified=3',
+    '--',
+    repoRel,
+  ]);
   if (!tracked.ok) {
     return { diff: '', isBinary: false, additions: 0, deletions: 0 };
   }
@@ -156,96 +215,6 @@ const noRootResp = (): IdeGitRpcResp => ({
   error: 'no-workspace',
 });
 
-/** 探测仓库根与当前分支（非 git 仓库返回 null） */
-async function probeGitContext(
-  root: string,
-): Promise<{ topLevel: string } | null> {
-  const probe = await runGit(root, ['rev-parse', '--show-toplevel']);
-  if (!probe.ok) {
-    return null;
-  }
-  return { topLevel: probe.stdout.trim().replace(/\\/g, '/') };
-}
-
-/**
- * 仓库相对路径 → 工作区相对路径
- * 工作区为仓库子目录时，porcelain 输出为仓库根相对路径，需映射回工作区视角
- * 仓库外路径（如工作区上方文件变更）返回 null 由调用方跳过
- */
-function repoRelToWsRel(
-  repoRel: string,
-  root: string,
-  topLevel: string,
-): string | null {
-  if (root === topLevel) {
-    return repoRel;
-  }
-  const abs = path.resolve(topLevel, repoRel);
-  const rel = path.relative(root, abs).replace(/\\/g, '/');
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-    return null;
-  }
-  return rel;
-}
-
-/**
- * 工作区相对路径 → 仓库相对路径
- * 工作区为仓库子目录时，diff/checkout 等命令需以仓库根视角指定路径
- */
-function wsRelToRepoRel(
-  wsRel: string,
-  root: string,
-  topLevel: string,
-): string {
-  if (root === topLevel) {
-    return wsRel;
-  }
-  const abs = path.resolve(root, wsRel);
-  const rel = path.relative(topLevel, abs).replace(/\\/g, '/');
-  return rel.startsWith('..') ? wsRel : rel;
-}
-
-/** 解析 porcelain v1 行的路径（处理重命名箭头与引号包裹） */
-function parsePorcelainPath(rawPath: string): string {
-  let filePath = rawPath.trim();
-  if (filePath.includes(' -> ')) {
-    filePath = filePath.split(' -> ').pop() ?? filePath;
-  }
-  return filePath.replace(/^"|"$/g, '');
-}
-
-/** 将一次全量 diff 文本按文件头切分为 repo 相对路径 → diff 块映射 */
-function splitUnifiedDiff(raw: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  const text = raw.replace(/^\uFEFF/, '');
-  if (!text.trim()) {
-    return out;
-  }
-  const lines = text.split(/\r?\n/);
-  let buf: string[] = [];
-  const flush = (): void => {
-    if (buf.length === 0) {
-      return;
-    }
-    const chunk = buf.join('\n');
-    const head = buf[0] ?? '';
-    const m = /^diff --git a\/(.+?) b\/(.+)$/.exec(head);
-    if (m) {
-      const key = m[2].replace(/\\/g, '/').replace(/^\.\/+/, '');
-      out[key] = chunk;
-    }
-    buf = [];
-  };
-  for (const line of lines) {
-    if (line.startsWith('diff --git ') && buf.length > 0) {
-      flush();
-    }
-    buf.push(line);
-  }
-  flush();
-  return out;
-}
-
 /** /ide/git/rpc 入口：IDE 工作区 Git 状态、diff 预览与分支/提交/推送操作 */
 export default async function (props: Props): Promise<IdeGitRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
@@ -261,8 +230,8 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
     // info 轻量状态：分支 + 变更路径 + 每文件 XY 状态（文件树/变更列表主数据源）
     case 'git:status': {
       const ctx = await probeGitContext(root);
-      if (!ctx) {
-        return { ok: false, error: 'not-a-git-repository' };
+      if (!ctx.ok) {
+        return probeFailedResp(ctx);
       }
       const branch = await runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD']);
       const status = await runGit(ctx.topLevel, ['status', '--porcelain=v1']);
@@ -280,7 +249,7 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
           changedPaths.push(wsRel);
           pathStatus[wsRel] = {
             xy,
-            label: (xy.trim() || xy).slice(-1),
+            label: statusLabelFromXy(xy),
           };
           lines.push(`${xy} ${wsRel}`);
         }
@@ -294,33 +263,37 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       };
     }
 
-    // info 本地分支列表 + 当前分支
+    // info 本地分支列表 + 当前分支（按最近提交排序，与原版对齐）
     case 'git:listBranches': {
       const ctx = await probeGitContext(root);
-      if (!ctx) {
-        return { ok: false, error: 'not-a-git-repository' };
+      if (!ctx.ok) {
+        return probeFailedResp(ctx);
       }
       const list = await runGit(ctx.topLevel, [
+        '-c',
+        'color.ui=false',
         'branch',
-        '--format=%(refname:short)',
+        '--list',
+        '--sort=-committerdate',
       ]);
       if (!list.ok) {
         return { ok: false, error: readableError(list.stderr) };
       }
-      const current = await runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD']);
-      const branches = list.stdout
-        .split('\n')
-        .map((b) => b.trim())
-        .filter((b) => b.length > 0);
-      return { ok: true, branches, current: current.ok ? current.stdout.trim() : '' };
+      const parsed = parseBranchList(list.stdout);
+      let current = parsed.current;
+      if (!current) {
+        const cur = await runGit(root, ['branch', '--show-current']);
+        current = cur.ok ? cur.stdout.trim() : '';
+      }
+      return { ok: true, branches: parsed.branches, current };
     }
 
-    // info 批量 diff 预览：一次全量 diff 内存切分（避免逐文件起 git 进程），
-    // info 全量 diff 中无对应块的路径（untracked 新文件）回退单文件构造
+    // info 批量 diff 预览：一次全量 diff 内存切分（避免逐文件起 git 进程）；
+    // info 全量 diff 中无对应块的路径（untracked 等）返回空预览（与原版一致，避免 N 次回退子进程阻塞大仓库）
     case 'git:diffPreviews': {
       const ctx = await probeGitContext(root);
-      if (!ctx) {
-        return { ok: false, error: 'not-a-git-repository' };
+      if (!ctx.ok) {
+        return probeFailedResp(ctx);
       }
       const paths = Array.isArray(argAt(args, 0))
         ? (argAt(args, 0) as unknown[]).map((p) => asString(p)).filter((p) => p.length > 0)
@@ -329,17 +302,17 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       if (paths.length === 0) {
         return { ok: true, previews };
       }
-      const fullDiff = await runGit(ctx.topLevel, ['diff', 'HEAD']);
+      const fullDiff = await runGit(ctx.topLevel, [
+        'diff',
+        'HEAD',
+        '--no-ext-diff',
+        '--unified=3',
+      ]);
       const split = fullDiff.ok ? splitUnifiedDiff(fullDiff.stdout) : {};
-      const fallbacks: string[] = [];
       for (const wsRel of paths) {
         const repoRel = wsRelToRepoRel(wsRel, root, ctx.topLevel);
-        const chunk = split[repoRel];
-        if (!chunk || chunk.trim().length === 0) {
-          fallbacks.push(wsRel);
-          continue;
-        }
-        if (/Binary files .* differ/i.test(chunk) || /GIT binary patch/i.test(chunk)) {
+        const chunk = repoRel ? split[repoRel] : undefined;
+        if (chunk && isBinaryDiffChunk(chunk)) {
           previews[wsRel] = {
             diff: 'Binary file not shown.',
             isBinary: true,
@@ -348,25 +321,22 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
           };
           continue;
         }
-        const isBinary = chunk.slice(0, 8000).includes('\0');
-        const { additions, deletions } = countDiffLineStats(chunk);
-        previews[wsRel] = {
-          diff:
-            chunk.length > MAX_DIFF_CHARS
-              ? `${chunk.slice(0, MAX_DIFF_CHARS)}\n... (truncated)`
-              : chunk,
-          isBinary,
-          additions,
-          deletions,
-        };
-      }
-      // info untracked 等无 hunk 路径回退单文件构造（保留原兜底语义）
-      for (const wsRel of fallbacks) {
-        previews[wsRel] = await buildDiffPreviewForPath(
-          root,
-          wsRelToRepoRel(wsRel, root, ctx.topLevel),
-          wsRel,
-        );
+        if (chunk && chunk.trim().length > 0) {
+          const isBinary = chunk.slice(0, 8000).includes('\0');
+          const { additions, deletions } = countDiffLineStats(chunk);
+          previews[wsRel] = {
+            diff:
+              chunk.length > MAX_DIFF_CHARS
+                ? `${chunk.slice(0, MAX_DIFF_CHARS)}\n... (truncated)`
+                : chunk,
+            isBinary,
+            additions,
+            deletions,
+          };
+          continue;
+        }
+        // info 无对应 hunk 的路径（untracked/类型变更等）统一空预览
+        previews[wsRel] = { diff: '', isBinary: false, additions: 0, deletions: 0 };
       }
       return { ok: true, previews };
     }
@@ -379,8 +349,8 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
         return { ok: false, error: 'invalid-diff-payload' };
       }
       const ctx = await probeGitContext(root);
-      if (!ctx) {
-        return { ok: false, error: 'not-a-git-repository' };
+      if (!ctx.ok) {
+        return probeFailedResp(ctx);
       }
       return {
         ok: true,
@@ -395,8 +365,8 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
     // info 暂存全部变更（含 untracked；在仓库根执行保证子目录工作区全量覆盖）
     case 'git:stageAll': {
       const ctx = await probeGitContext(root);
-      if (!ctx) {
-        return { ok: false, error: 'not-a-git-repository' };
+      if (!ctx.ok) {
+        return probeFailedResp(ctx);
       }
       const r = await runGit(ctx.topLevel, ['add', '-A']);
       return r.ok ? { ok: true } : { ok: false, error: readableError(r.stderr) };
@@ -405,8 +375,8 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
     // info 探测暂存区是否有内容（提交前校验）
     case 'git:hasStaged': {
       const ctx = await probeGitContext(root);
-      if (!ctx) {
-        return { ok: false, error: 'not-a-git-repository' };
+      if (!ctx.ok) {
+        return probeFailedResp(ctx);
       }
       const r = await runGit(ctx.topLevel, ['diff', '--cached', '--name-only']);
       if (!r.ok) {
@@ -419,16 +389,22 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
     case 'git:commit': {
       const message = asString(argAt(args, 0)).trim();
       if (!message) {
-        return { ok: false, error: 'empty-commit-message' };
+        return { ok: false, error: 'Empty commit message' };
       }
       const ctx = await probeGitContext(root);
-      if (!ctx) {
-        return { ok: false, error: 'not-a-git-repository' };
+      if (!ctx.ok) {
+        return probeFailedResp(ctx);
       }
       const r = await runGit(ctx.topLevel, ['commit', '-m', message]);
       if (!r.ok) {
         aiLogger.warn(`[ide-git] commit 失败: ${readableError(r.stderr)}`);
-        return { ok: false, error: readableError(r.stderr) };
+        return {
+          ok: false,
+          error: normalizeGitFailureMessage(
+            Object.assign(new Error(r.stderr), { stderr: r.stderr }),
+            readableError(r.stderr),
+          ),
+        };
       }
       return { ok: true };
     }
@@ -436,8 +412,8 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
     // info 远端信息（分支/上游/remote url/默认分支；供 commit-push 流程决策）
     case 'git:remoteInfo': {
       const ctx = await probeGitContext(root);
-      if (!ctx) {
-        return { ok: false, error: 'not-a-git-repository' };
+      if (!ctx.ok) {
+        return probeFailedResp(ctx);
       }
       const branchR = await runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD']);
       const branch = branchR.ok ? branchR.stdout.trim() : '';
@@ -471,57 +447,69 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
     // info 推送（沿用已配置的上游）
     case 'git:push': {
       const ctx = await probeGitContext(root);
-      if (!ctx) {
-        return { ok: false, error: 'not-a-git-repository' };
+      if (!ctx.ok) {
+        return probeFailedResp(ctx);
       }
       const r = await runGit(ctx.topLevel, ['push'], true);
       return r.ok ? { ok: true } : { ok: false, error: readableError(r.stderr) };
     }
 
-    // info 首次推送并建立上游
+    // info 首次推送并建立上游（分支名经安全校验，防选项注入）
     case 'git:pushSetUpstream': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const branch = asString(payload.branch);
-      if (!branch) {
+      const remote = asString(payload.remote) || 'origin';
+      let safeBranch: string;
+      let safeRemote: string;
+      try {
+        safeBranch = assertSafeBranchSegment(branch);
+        safeRemote = assertSafeBranchSegment(remote);
+      } catch {
         return { ok: false, error: 'invalid-branch' };
       }
       const ctx = await probeGitContext(root);
-      if (!ctx) {
-        return { ok: false, error: 'not-a-git-repository' };
+      if (!ctx.ok) {
+        return probeFailedResp(ctx);
       }
       const r = await runGit(
         ctx.topLevel,
-        ['push', '--set-upstream', 'origin', branch],
+        ['push', '--set-upstream', safeRemote, safeBranch],
         true,
       );
       return r.ok ? { ok: true } : { ok: false, error: readableError(r.stderr) };
     }
 
-    // info 切换分支
+    // info 切换分支（switch -- 分隔 + 安全校验，防分支名注入）
     case 'git:checkoutBranch': {
-      const name = asString(argAt(args, 0)).trim();
-      if (!name) {
+      const name = asString(argAt(args, 0));
+      let safeName: string;
+      try {
+        safeName = assertSafeBranchSegment(name);
+      } catch {
         return { ok: false, error: 'invalid-branch' };
       }
       const ctx = await probeGitContext(root);
-      if (!ctx) {
-        return { ok: false, error: 'not-a-git-repository' };
+      if (!ctx.ok) {
+        return probeFailedResp(ctx);
       }
-      const r = await runGit(ctx.topLevel, ['checkout', name]);
+      const r = await runGit(ctx.topLevel, ['switch', '--', safeName]);
       return r.ok ? { ok: true } : { ok: false, error: readableError(r.stderr) };
     }
 
-    // info 新建并切换分支
+    // info 新建并切换分支（switch -c -- 分隔 + 安全校验）
     case 'git:createBranch': {
-      const name = asString(argAt(args, 0)).trim();
-      if (!name) {
+      const name = asString(argAt(args, 0));
+      let safeName: string;
+      try {
+        safeName = assertSafeBranchSegment(name);
+      } catch {
         return { ok: false, error: 'invalid-branch' };
       }
       const ctx = await probeGitContext(root);
-      if (!ctx) {
-        return { ok: false, error: 'not-a-git-repository' };
+      if (!ctx.ok) {
+        return probeFailedResp(ctx);
       }
-      const r = await runGit(ctx.topLevel, ['checkout', '-b', name]);
+      const r = await runGit(ctx.topLevel, ['switch', '-c', '--', safeName]);
       return r.ok ? { ok: true } : { ok: false, error: readableError(r.stderr) };
     }
 

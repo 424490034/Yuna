@@ -160,6 +160,13 @@ import {
 import { createStructuredTurnBuilder } from './structuredAssistantCore';
 import { buildAssistantModelMessages } from './chatHistoryReplayCore';
 import { getGitContextBlock } from './gitContextBlock';
+import {
+  resolveToolPermissionFromRules,
+  shouldGateShellCommand,
+  shouldGateWriteTool,
+  type InteractionSafetySettings,
+  type AgentToolPermissionRule,
+} from './agentApprovalCore';
 
 /** 子 agent 任务注册表（模块级单例；按线程隔离，进程置生命周期） */
 const subAgentRegistry = createSubAgentRegistry();
@@ -516,12 +523,29 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
   return out;
 }
 
-/** 从设置存储读取用户/插件自定义命令（AgentCommand 宽松归一） */
-function loadUserCommands(): AgentPrepCommand[] {
+/** 读取 agent 域设置快照（agent 键；兼容历史 agentCustomization 键回退） */
+function readAgentSettingsSnapshot(): Record<string, unknown> {
   const snapshot = ideSettingsStore.get(
     StoreStorageKey.IdeYunaSettingsStore,
-  ) as { agentCustomization?: { commands?: unknown } } | undefined;
-  const raw = snapshot?.agentCustomization?.commands;
+  ) as Record<string, unknown> | undefined;
+  if (!snapshot || typeof snapshot !== 'object') {
+    return {};
+  }
+  const agent = snapshot.agent;
+  if (agent && typeof agent === 'object' && !Array.isArray(agent)) {
+    return agent as Record<string, unknown>;
+  }
+  // info 历史兼容：早期版本误用 agentCustomization 键存储，非空时回退读取
+  const legacy = snapshot.agentCustomization;
+  if (legacy && typeof legacy === 'object' && !Array.isArray(legacy)) {
+    return legacy as Record<string, unknown>;
+  }
+  return {};
+}
+
+/** 从设置存储读取用户/插件自定义命令（AgentCommand 宽松归一） */
+function loadUserCommands(): AgentPrepCommand[] {
+  const raw = readAgentSettingsSnapshot().commands;
   if (!Array.isArray(raw)) {
     return [];
   }
@@ -605,34 +629,37 @@ export interface IdeInteractionContext {
   signal: AbortSignal;
   /** 是否写文件前需要确认（设置 confirmWritesBeforeExecute） */
   confirmWrites: boolean;
-  /** shell 命令执行策略（ide 内置 agent 不执行 shell，预留） */
+  /** 连续失败上限开关与阈值（含用户拒绝） */
   mistakeLimitEnabled: boolean;
   mistakeThreshold: number;
+  /** 交互与安全设置快照（规则引擎 + Bash 三档判定入参） */
+  safety: InteractionSafetySettings;
   /** 流式正文追加器（plan_submit_draft 等工具向落库正文注入 tool_call 标记用） */
   appendStreamText?: (text: string) => void;
   /** 子任务 id（嵌套子 agent 审批标识；主轮不传，存在时审批事件携带并启用超时兜底） */
   agentId?: string;
+  /**
+   * 用户拒绝审批回调（轮次启动时由事件循环注入，拒绝计入错误上限计数）。
+   * 工具 execute 作用域无法直接访问事件循环的计数闭包，经此回调桥接。
+   */
+  notifyUserRejection?: () => void;
 }
 
-/** IDE 设置快照中交互相关字段形状（宽松读取） */
-interface IdeInteractionSettingsSnapshot {
-  agentCustomization?: {
-    confirmWritesBeforeExecute?: unknown;
-    mistakeLimitEnabled?: unknown;
-    maxConsecutiveMistakes?: unknown;
-  };
-}
-
-/** 读取交互设置（写确认/错误上限开关与阈值） */
+/** 读取交互与安全设置（写确认/错误上限 + Bash 三档策略/规则引擎入参，宽松归一） */
 function readIdeInteractionSettings(): {
   confirmWrites: boolean;
   mistakeLimitEnabled: boolean;
   mistakeThreshold: number;
+  shellPermissionMode: 'always' | 'rules' | 'ask_every_time';
+  skipSafeShellCommandsConfirm: boolean;
+  shouldAvoidPermissionPrompts: boolean;
+  toolPermissionRules: AgentToolPermissionRule[];
 } {
-  const snapshot = ideSettingsStore.get(
-    StoreStorageKey.IdeYunaSettingsStore,
-  ) as IdeInteractionSettingsSnapshot | undefined;
-  const agent = snapshot?.agentCustomization ?? {};
+  const agent = readAgentSettingsSnapshot();
+  const rawMode = agent.shellPermissionMode;
+  const shellPermissionMode: 'always' | 'rules' | 'ask_every_time' =
+    rawMode === 'always' || rawMode === 'ask_every_time' ? rawMode : 'rules';
+  const rawRules = agent.toolPermissionRules;
   return {
     confirmWrites: agent.confirmWritesBeforeExecute === true,
     mistakeLimitEnabled: agent.mistakeLimitEnabled !== false,
@@ -641,6 +668,12 @@ function readIdeInteractionSettings(): {
       agent.maxConsecutiveMistakes >= 1
         ? agent.maxConsecutiveMistakes
         : 5,
+    shellPermissionMode,
+    skipSafeShellCommandsConfirm: agent.skipSafeShellCommandsConfirm !== false,
+    shouldAvoidPermissionPrompts: agent.shouldAvoidPermissionPrompts === true,
+    toolPermissionRules: Array.isArray(rawRules)
+      ? (rawRules as AgentToolPermissionRule[])
+      : [],
   };
 }
 
@@ -659,8 +692,61 @@ function buildIdeInteractionContext(
     confirmWrites: s.confirmWrites,
     mistakeLimitEnabled: s.mistakeLimitEnabled,
     mistakeThreshold: s.mistakeThreshold,
+    safety: s,
     ...(appendStreamText ? { appendStreamText } : {}),
   };
+}
+
+/** 工具门决策结果：pass 放行 / ask 走交互审批 / reject 直接拒绝（规则 deny） */
+interface ToolGateDecision {
+  action: 'pass' | 'ask' | 'reject';
+  /** reject/ask 时的提示文案 */
+  reason?: string;
+}
+
+/**
+ * 工具执行前统一审批决策（规则引擎 → 默认闸门两级判定）。
+ * shell 写法兼容旧 Bash 工具名；写类工具 path 取 file_path/path 宽松字段。
+ */
+function resolveToolGateDecision(
+  interaction: IdeInteractionContext,
+  toolName: string,
+  args: { command?: string; path?: string; file_path?: string },
+): ToolGateDecision {
+  const safety = interaction.safety;
+  const call = {
+    name: toolName,
+    arguments: {
+      ...(args.command !== undefined ? { command: args.command } : {}),
+      ...(args.path !== undefined || args.file_path !== undefined
+        ? { path: args.file_path ?? args.path }
+        : {}),
+    },
+  };
+  // info 一级：细粒度权限规则（deny 优先；ask 无 UI 降级 deny）
+  const perm = resolveToolPermissionFromRules(
+    call,
+    safety.toolPermissionRules,
+    { avoidPermissionPrompts: safety.shouldAvoidPermissionPrompts },
+  );
+  if (perm === 'deny') {
+    return { action: 'reject', reason: '工具调用被权限规则拒绝。' };
+  }
+  if (perm === 'allow') {
+    return { action: 'pass' };
+  }
+  // info 二级：默认闸门（run_command 三档策略 / 写类工具确认开关）
+  if (toolName === 'run_command' && args.command !== undefined) {
+    return shouldGateShellCommand(safety, args.command)
+      ? { action: 'ask', reason: '用户未批准此次命令执行。' }
+      : { action: 'pass' };
+  }
+  if (toolName === 'write_file' || toolName === 'edit_file') {
+    return shouldGateWriteTool(interaction.confirmWrites)
+      ? { action: 'ask', reason: '用户未批准此次文件写入。' }
+      : { action: 'pass' };
+  }
+  return { action: 'pass' };
 }
 
 /** 构建当前工作区的 agent 工具集（web 搜索/抓取 + 工作区记忆读取 + 文件写入 + MCP 授权工具） */
@@ -920,41 +1006,49 @@ export async function buildIdeToolSet(
         if (guard) {
           return `error: ${guard}`;
         }
-        // info 审批门常开：每条命令执行前挂起等待用户确认（中止即拒绝）
+        // info 审批门两级判定：权限规则 → 三档策略（always 放行 / rules 安全白名单跳过 / ask 恒拦截）
         if (interaction) {
-          const approved = await waitToolApproval({
-            threadId: interaction.threadId,
-            signal: interaction.signal,
-            emit: (req) =>
-              pushIdeChatEvent(interaction.yunaWinId, {
-                type: 'tool_approval_request',
-                threadId: interaction.threadId,
-                // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
-                ...(interaction.agentId
-                  ? { agentId: interaction.agentId }
-                  : {}),
-                ...req,
-              }),
-            toolName: 'run_command',
+          const gate = resolveToolGateDecision(interaction, 'run_command', {
             command: input.command,
-            // info 嵌套子任务审批启用超时兜底：防止主轮结束后无人响应导致后台 Promise 永久挂起
-            ...(interaction.agentId
-              ? {
-                  options: {
-                    timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
-                    // info 超时自动拒绝：专用事件通知渲染层 toast 提示（防用户无感知挂起）
-                    onTimeout: () =>
-                      pushIdeChatEvent(interaction.yunaWinId, {
-                        type: 'approval_timeout',
-                        threadId: interaction.threadId,
-                        agentId: interaction.agentId,
-                      }),
-                  },
-                }
-              : {}),
           });
+          const approved =
+            gate.action !== 'ask'
+              ? gate.action === 'pass'
+              : await waitToolApproval({
+                  threadId: interaction.threadId,
+                  signal: interaction.signal,
+                  emit: (req) =>
+                    pushIdeChatEvent(interaction.yunaWinId, {
+                      type: 'tool_approval_request',
+                      threadId: interaction.threadId,
+                      // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
+                      ...(interaction.agentId
+                        ? { agentId: interaction.agentId }
+                        : {}),
+                      ...req,
+                    }),
+                  toolName: 'run_command',
+                  command: input.command,
+                  // info 嵌套子任务审批启用超时兜底：防止主轮结束后无人响应导致后台 Promise 永久挂起
+                  ...(interaction.agentId
+                    ? {
+                        options: {
+                          timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
+                          // info 超时自动拒绝：专用事件通知渲染层 toast 提示（防用户无感知挂起）
+                          onTimeout: () =>
+                            pushIdeChatEvent(interaction.yunaWinId, {
+                              type: 'approval_timeout',
+                              threadId: interaction.threadId,
+                              agentId: interaction.agentId,
+                            }),
+                        },
+                      }
+                    : {}),
+                });
           if (!approved) {
-            return 'error: 用户未批准此次命令执行。';
+            // info 用户拒绝计入连续失败（错误上限门数据源）
+            interaction.notifyUserRejection?.();
+            return `error: ${gate.reason ?? '用户未批准此次命令执行。'}`;
           }
         }
         const timeoutMs = clampCommandTimeout(input.timeoutMs);
@@ -1541,41 +1635,49 @@ export async function buildIdeToolSet(
           if (abs !== rootAbs && !abs.startsWith(rootAbs + path.sep)) {
             return `error: path is outside the workspace (${normalized})`;
           }
-          // info 写入审批门：设置开启时挂起等待用户确认（中止即拒绝）
-          if (interaction?.confirmWrites) {
-            const approved = await waitToolApproval({
-              threadId: interaction.threadId,
-              signal: interaction.signal,
-              emit: (req) =>
-                pushIdeChatEvent(interaction.yunaWinId, {
-                  type: 'tool_approval_request',
-                  threadId: interaction.threadId,
-                  // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
-                  ...(interaction.agentId
-                    ? { agentId: interaction.agentId }
-                    : {}),
-                  ...req,
-                }),
-              toolName: 'write_file',
+          // info 写入审批门：权限规则（deny/ask/allow）→ confirmWrites 开关两级判定
+          if (interaction) {
+            const gate = resolveToolGateDecision(interaction, 'write_file', {
               path: normalized,
-              // info 嵌套子任务审批启用超时兜底：防止主轮结束后无人响应导致后台 Promise 永久挂起
-              ...(interaction.agentId
-                ? {
-                    options: {
-                      timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
-                      // info 超时自动拒绝：专用事件通知渲染层 toast 提示（防用户无感知挂起）
-                      onTimeout: () =>
-                        pushIdeChatEvent(interaction.yunaWinId, {
-                          type: 'approval_timeout',
-                          threadId: interaction.threadId,
-                          agentId: interaction.agentId,
-                        }),
-                    },
-                  }
-                : {}),
             });
+            const approved =
+              gate.action !== 'ask'
+                ? gate.action === 'pass'
+                : await waitToolApproval({
+                    threadId: interaction.threadId,
+                    signal: interaction.signal,
+                    emit: (req) =>
+                      pushIdeChatEvent(interaction.yunaWinId, {
+                        type: 'tool_approval_request',
+                        threadId: interaction.threadId,
+                        // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
+                        ...(interaction.agentId
+                          ? { agentId: interaction.agentId }
+                          : {}),
+                        ...req,
+                      }),
+                    toolName: 'write_file',
+                    path: normalized,
+                    // info 嵌套子任务审批启用超时兜底：防止主轮结束后无人响应导致后台 Promise 永久挂起
+                    ...(interaction.agentId
+                      ? {
+                          options: {
+                            timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
+                            // info 超时自动拒绝：专用事件通知渲染层 toast 提示（防用户无感知挂起）
+                            onTimeout: () =>
+                              pushIdeChatEvent(interaction.yunaWinId, {
+                                type: 'approval_timeout',
+                                threadId: interaction.threadId,
+                                agentId: interaction.agentId,
+                              }),
+                          },
+                        }
+                      : {}),
+                  });
             if (!approved) {
-              return 'error: 用户未批准此次文件写入。';
+              // info 用户拒绝计入连续失败（错误上限门数据源）
+              interaction.notifyUserRejection?.();
+              return `error: ${gate.reason ?? '用户未批准此次文件写入。'}`;
             }
           }
           // info 写入前快照登记（首写为准；失败不阻塞写入但记录告警）
@@ -1664,40 +1766,48 @@ export async function buildIdeToolSet(
           const nextContent = input.replace_all
             ? current.split(input.old_string).join(input.new_string)
             : current.replace(input.old_string, input.new_string);
-          if (interaction?.confirmWrites) {
-            const approved = await waitToolApproval({
-              threadId: interaction.threadId,
-              signal: interaction.signal,
-              emit: (req) =>
-                pushIdeChatEvent(interaction.yunaWinId, {
-                  type: 'tool_approval_request',
-                  threadId: interaction.threadId,
-                  // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
-                  ...(interaction.agentId
-                    ? { agentId: interaction.agentId }
-                    : {}),
-                  ...req,
-                }),
-              toolName: 'edit_file',
+          if (interaction) {
+            const gate = resolveToolGateDecision(interaction, 'edit_file', {
               path: normalized,
-              // info 嵌套子任务审批启用超时兜底：防止主轮结束后无人响应导致后台 Promise 永久挂起
-              ...(interaction.agentId
-                ? {
-                    options: {
-                      timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
-                      // info 超时自动拒绝：专用事件通知渲染层 toast 提示（防用户无感知挂起）
-                      onTimeout: () =>
-                        pushIdeChatEvent(interaction.yunaWinId, {
-                          type: 'approval_timeout',
-                          threadId: interaction.threadId,
-                          agentId: interaction.agentId,
-                        }),
-                    },
-                  }
-                : {}),
             });
+            const approved =
+              gate.action !== 'ask'
+                ? gate.action === 'pass'
+                : await waitToolApproval({
+                    threadId: interaction.threadId,
+                    signal: interaction.signal,
+                    emit: (req) =>
+                      pushIdeChatEvent(interaction.yunaWinId, {
+                        type: 'tool_approval_request',
+                        threadId: interaction.threadId,
+                        // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
+                        ...(interaction.agentId
+                          ? { agentId: interaction.agentId }
+                          : {}),
+                        ...req,
+                      }),
+                    toolName: 'edit_file',
+                    path: normalized,
+                    // info 嵌套子任务审批启用超时兜底：防止主轮结束后无人响应导致后台 Promise 永久挂起
+                    ...(interaction.agentId
+                      ? {
+                          options: {
+                            timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
+                            // info 超时自动拒绝：专用事件通知渲染层 toast 提示（防用户无感知挂起）
+                            onTimeout: () =>
+                              pushIdeChatEvent(interaction.yunaWinId, {
+                                type: 'approval_timeout',
+                                threadId: interaction.threadId,
+                                agentId: interaction.agentId,
+                              }),
+                          },
+                        }
+                      : {}),
+                  });
             if (!approved) {
-              return 'error: 用户未批准此次文件编辑。';
+              // info 用户拒绝计入连续失败（错误上限门数据源）
+              interaction.notifyUserRejection?.();
+              return `error: ${gate.reason ?? '用户未批准此次文件编辑。'}`;
             }
           }
           // info 编辑前快照登记（首写为准；失败不阻塞但记录告警）
@@ -2755,13 +2865,11 @@ interface IdeMemoryExtractionSetting {
 
 /** 读取记忆抽取开关（未配置时默认开启） */
 function readMemoryExtractionEnabled(): boolean {
-  const snapshot = ideSettingsStore.get(
-    StoreStorageKey.IdeYunaSettingsStore,
-  ) as
-    | { agentCustomization?: { memoryExtraction?: IdeMemoryExtractionSetting } }
-    | undefined;
-  const enabled = snapshot?.agentCustomization?.memoryExtraction?.enabled;
-  return enabled !== false;
+  const enabled = readAgentSettingsSnapshot().memoryExtraction;
+  if (enabled && typeof enabled === 'object' && !Array.isArray(enabled)) {
+    return (enabled as IdeMemoryExtractionSetting).enabled !== false;
+  }
+  return true;
 }
 
 /** 记忆抽取节奏阈值（非系统消息计数） */
@@ -2774,14 +2882,11 @@ export interface IdeMemoryExtractionThresholds {
 
 /** 读取记忆抽取节奏阈值（渲染端设置；未配置时回退默认值，与设置页默认一致） */
 export function readIdeMemoryExtractionThresholds(): IdeMemoryExtractionThresholds {
-  const snapshot = ideSettingsStore.get(
-    StoreStorageKey.IdeYunaSettingsStore,
-  ) as
-    | {
-        agentCustomization?: { memoryExtraction?: Record<string, unknown> };
-      }
-    | undefined;
-  const memory = snapshot?.agentCustomization?.memoryExtraction ?? {};
+  const memoryRaw = readAgentSettingsSnapshot().memoryExtraction;
+  const memory =
+    memoryRaw && typeof memoryRaw === 'object' && !Array.isArray(memoryRaw)
+      ? (memoryRaw as Record<string, unknown>)
+      : {};
   const toCount = (value: unknown, fallback: number): number =>
     typeof value === 'number' && value >= 0 ? value : fallback;
   return {
@@ -3163,8 +3268,12 @@ export async function runIdeChatTurn(
     // info 各轮流结果收集（续写时末轮 collectStreamResult 只含末轮，正文/工具记录需跨轮合并）
     const allStreamResults: StreamTextResult<ToolSet, never>[] = [streamResult];
 
-    // info 交互统计：连续工具失败计数（成功清零；达阈值触发错误上限门暂停等用户决策）
+    // info 交互统计：连续工具失败计数（成功清零；用户拒绝同样计数；达阈值触发错误上限门暂停等用户决策）
     let consecutiveToolFailures = 0;
+    /** 用户拒绝审批时递增连续失败计数（对齐原版：拒绝计入错误上限） */
+    interaction.notifyUserRejection = () => {
+      consecutiveToolFailures += 1;
+    };
     // info 当前参数流式中的工具调用 id（空串表示无活跃增量；仅写类工具登记）
     let activeStreamingToolCallId = '';
     // info 已发射的参数增量字符计数（超上限后静默停止）
