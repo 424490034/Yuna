@@ -1,4 +1,4 @@
-import { startTransition, useCallback, useEffect, useMemo, useState, useTransition } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import type { SettingsNavId } from '../types/settingsNav';
 import type { EditorSettings } from '../components/editor/EditorSettingsPanel';
 import { defaultEditorSettings } from '../components/editor/EditorSettingsPanel';
@@ -163,6 +163,49 @@ export function useSettings(
 		};
 	}, [agentCustomization, projectAgentSlice, workspaceDiskSkills, pluginRuntimeState]);
 
+	// ── 设置域即时持久化基础设施 ──
+	// info 各设置域即时持久化的 debounce 计时器表（按域 key 分桶，合并高频变更避免请求风暴）
+	const domainPersistTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+	// info 各设置域 debounce 期间待写入的最新 payload（后续变更覆盖旧值）
+	const domainPersistPendingRef = useRef(new Map<string, Record<string, unknown>>());
+
+	// info 设置域延迟批量落盘：静止 500ms 后把该域最新 payload 写入 settings:set，
+	// 让各设置域变更不再依赖"关闭设置页"时机（对齐外观域的即时持久化模式）
+	const persistDomainDebounced = useCallback(
+		(domain: string, payload: Record<string, unknown>) => {
+			if (!shell) {
+				return;
+			}
+			domainPersistPendingRef.current.set(domain, payload);
+			const prevTimer = domainPersistTimersRef.current.get(domain);
+			if (prevTimer) {
+				clearTimeout(prevTimer);
+			}
+			const timer = setTimeout(() => {
+				domainPersistTimersRef.current.delete(domain);
+				const pending = domainPersistPendingRef.current.get(domain);
+				domainPersistPendingRef.current.delete(domain);
+				if (!pending) {
+					return;
+				}
+				void shell.invoke('settings:set', pending);
+			}, 500);
+			domainPersistTimersRef.current.set(domain, timer);
+		},
+		[shell]
+	);
+
+	// info 卸载时清掉未落盘的 debounce 计时器（避免泄漏）
+	useEffect(() => {
+		const timers = domainPersistTimersRef.current;
+		return () => {
+			for (const timer of timers.values()) {
+				clearTimeout(timer);
+			}
+			timers.clear();
+		};
+	}, []);
+
 	const onChangeMergedAgentCustomization = useCallback(
 		(next: AgentCustomization) => {
 			const ur = next.rules?.filter((r) => (r.origin ?? 'user') !== 'project') ?? [];
@@ -188,8 +231,28 @@ export function useSettings(
 			if (shell) {
 				void shell.invoke('workspaceAgent:set', proj);
 			}
+			// info 用户级切片（规则/技能/子代理/命令/权限等）即时落盘，不再依赖关闭设置页时机
+			persistDomainDebounced('agent', {
+				agent: {
+					importThirdPartyConfigs: true,
+					rules: ur,
+					skills: us,
+					subagents: ua,
+					commands: commandsPersist,
+					shellPermissionMode: next.shellPermissionMode,
+					confirmShellCommands: next.confirmShellCommands,
+					skipSafeShellCommandsConfirm: next.skipSafeShellCommandsConfirm,
+					confirmWritesBeforeExecute: next.confirmWritesBeforeExecute,
+					maxConsecutiveMistakes: next.maxConsecutiveMistakes,
+					mistakeLimitEnabled: next.mistakeLimitEnabled,
+					backgroundForkAgent: next.backgroundForkAgent,
+					toolPermissionRules: next.toolPermissionRules ?? [],
+					shouldAvoidPermissionPrompts: next.shouldAvoidPermissionPrompts,
+					memoryExtraction: next.memoryExtraction,
+				},
+			});
 		},
-		[shell]
+		[shell, persistDomainDebounced]
 	);
 
 	const modelPickerItems = useMemo((): ModelPickerItem[] => {
@@ -240,9 +303,65 @@ export function useSettings(
 		setEnabledModelIds((prev) => mergeEnabledIdsWithAllModels(entries, prev));
 	}, []);
 
-	const onChangeModelProviders = useCallback((providers: UserLlmProvider[]) => {
-		setModelProviders(providers);
-	}, []);
+	const onChangeModelProviders = useCallback(
+		(providers: UserLlmProvider[]) => {
+			setModelProviders(providers);
+			// info 模型提供方（含 apiKey/baseURL）变更即时落盘，避免不关设置页退出丢失
+			persistDomainDebounced('models:providers', { models: { providers } });
+		},
+		[persistDomainDebounced]
+	);
+
+	// info enabledModelIds 跟随持久化（首帧跳过）：entries/thinking 联动与面板开关均汇入此 state，统一兜底落盘
+	const enabledIdsPersistSigRef = useRef<string | null>(null);
+	useEffect(() => {
+		const sig = JSON.stringify(enabledModelIds);
+		const prevSig = enabledIdsPersistSigRef.current;
+		enabledIdsPersistSigRef.current = sig;
+		if (prevSig === null || prevSig === sig) {
+			return;
+		}
+		persistDomainDebounced('models:enabledIds', { models: { enabledIds: enabledModelIds } });
+	}, [enabledModelIds, persistDomainDebounced]);
+
+	// info modelEntries 变更即时落盘（enabledIds 由上方跟随 effect 兜底）
+	const modelEntriesPersistSigRef = useRef<string | null>(null);
+	useEffect(() => {
+		const sig = JSON.stringify(modelEntries);
+		const prevSig = modelEntriesPersistSigRef.current;
+		modelEntriesPersistSigRef.current = sig;
+		if (prevSig === null || prevSig === sig) {
+			return;
+		}
+		persistDomainDebounced('models:entries', { models: { entries: modelEntries } });
+	}, [modelEntries, persistDomainDebounced]);
+
+	// info providerIdentity 变更即时落盘（对外提供包装回调替代裸 setState 接线）
+	const onChangeProviderIdentity = useCallback(
+		(next: ProviderIdentitySettings) => {
+			setProviderIdentity(next);
+			persistDomainDebounced('providerIdentity', { providerIdentity: next });
+		},
+		[persistDomainDebounced]
+	);
+
+	// info editorSettings 变更即时落盘
+	const onChangeEditorSettings = useCallback(
+		(next: EditorSettings) => {
+			setEditorSettings(next);
+			persistDomainDebounced('editor', { editor: next });
+		},
+		[persistDomainDebounced]
+	);
+
+	// info teamSettings 变更即时落盘
+	const onChangeTeamSettings = useCallback(
+		(next: TeamSettings) => {
+			setTeamSettings(next);
+			persistDomainDebounced('team', { team: next });
+		},
+		[persistDomainDebounced]
+	);
 
 	const onRefreshMcpStatuses = useCallback(async () => {
 		if (!shell) return;
@@ -466,6 +585,9 @@ export function useSettings(
 		onPickDefaultModel,
 		onChangeModelEntries,
 		onChangeModelProviders,
+		onChangeProviderIdentity,
+		onChangeEditorSettings,
+		onChangeTeamSettings,
 		onRefreshMcpStatuses,
 		onStartMcpServer,
 		onStopMcpServer,
