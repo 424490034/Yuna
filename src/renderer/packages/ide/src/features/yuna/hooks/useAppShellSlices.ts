@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateActio
 import {
 	applyThemePresetToAppearance,
 	applyAppearanceSettingsToDom,
+	appearanceToUiPatch,
 	defaultAppearanceSettings,
 	nativeWindowChromeFromAppearance,
 	replaceBuiltinChromeColorsForScheme,
@@ -147,6 +148,33 @@ export function useAppShellSlices(params: UseAppShellSlicesParams): UseAppShellS
 			});
 		}
 	}, [effectiveScheme]);
+
+	// info 外观变更即时持久化到主进程 electron-store（上次持久化签名 ref，null 表示首帧未写）
+	const appearancePersistSigRef = useRef<string | null>(null);
+
+	useEffect(() => {
+		// info 外观签名（colorMode + 全量外观字段），与 persistSettings 的 ui 外观域字段一致
+		const sig = JSON.stringify([colorMode, appearanceSettings]);
+		const prevSig = appearancePersistSigRef.current;
+		appearancePersistSigRef.current = sig;
+		// info 首帧只记录签名不写盘：初值来自快照/默认值，直接写盘会把默认值覆盖进存储（快照自愈逻辑依赖存储为空判定）
+		if (prevSig === null || prevSig === sig) {
+			return;
+		}
+		// info debounce 合并高频变更（颜色拖拽/字号调节），静止 500ms 后落盘
+		const timer = setTimeout(() => {
+			const s = shellRef.current;
+			if (!s) {
+				return;
+			}
+			void s.invoke('settings:set', {
+				ui: appearanceToUiPatch(appearanceSettings, colorMode),
+			});
+		}, 500);
+		return () => {
+			clearTimeout(timer);
+		};
+	}, [colorMode, appearanceSettings]);
 
 	// 合并 appearanceSettings 相关的 DOM 更新，减少级联渲染
 	useEffect(() => {

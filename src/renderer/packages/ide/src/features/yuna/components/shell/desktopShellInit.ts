@@ -2,7 +2,8 @@ import { writeLocal } from '../../utils/localStore';
 import { debugLog } from '../../utils/debugLog';
 import type { Dispatch, SetStateAction } from 'react';
 import { hideBootSplash } from '../../utils/bootSplash';
-import { normalizeAppearanceSettings, type AppAppearanceSettings } from '../../utils/appearanceSettings';
+import { normalizeAppearanceSettings, appearanceToUiPatch, type AppAppearanceSettings } from '../../utils/appearanceSettings';
+import { readInitialWindowThemeSnapshot } from '../../utils/initialWindowTheme';
 import {
 	readPrefersDark,
 	readStoredColorMode,
@@ -143,7 +144,21 @@ export async function runDesktopShellInit(ctx: DesktopShellInitContext): Promise
 	setColorMode(nextColorMode);
 	writeStoredColorMode(nextColorMode);
 	const appearanceScheme = resolveEffectiveScheme(nextColorMode, readPrefersDark());
-	setAppearanceSettings(normalizeAppearanceSettings(st.ui, appearanceScheme));
+	// info electron-store 外观域缺失时（历史数据丢失），用第一帧本地快照兜底，
+	// 避免 settings:get 返回的空外观被 normalize 成默认值覆盖用户已配置的主题
+	const snapshotAppearance =
+		st.ui?.themePresetId == null
+			? readInitialWindowThemeSnapshot(window.location.search)?.appearanceSettings
+			: null;
+	if (snapshotAppearance) {
+		setAppearanceSettings(snapshotAppearance);
+		// info 自愈回写 electron-store，后续启动直接命中存储不再走兜底分支
+		void shell.invoke('settings:set', {
+			ui: appearanceToUiPatch(snapshotAppearance, nextColorMode),
+		});
+	} else {
+		setAppearanceSettings(normalizeAppearanceSettings(st.ui, appearanceScheme));
+	}
 	_lap('settings state applied');
 
 	void refreshThreads().catch((err) => {

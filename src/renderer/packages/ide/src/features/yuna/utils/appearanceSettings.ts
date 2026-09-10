@@ -497,6 +497,32 @@ export function normalizeAppearanceSettings(
 	};
 }
 
+/**
+ * 外观设置转 `settings:set` 的 ui 域补丁。
+ * 字段与 useSettingsPersistence.persistSettings 的 ui 外观域保持一致，
+ * 供外观即时持久化与快照自愈回写两处共用，避免字段漂移。
+ */
+export function appearanceToUiPatch(
+	appearance: AppAppearanceSettings,
+	colorMode: 'light' | 'dark' | 'system'
+): Record<string, unknown> {
+	return {
+		colorMode,
+		fontPreset: appearance.uiFontPreset,
+		uiFontPreset: appearance.uiFontPreset,
+		codeFontPreset: appearance.codeFontPreset,
+		themePresetId: appearance.themePresetId,
+		accentColor: appearance.accentColor,
+		backgroundColor: appearance.backgroundColor,
+		foregroundColor: appearance.foregroundColor,
+		translucentSidebar: appearance.translucentSidebar,
+		contrast: appearance.contrast,
+		usePointerCursors: appearance.usePointerCursors,
+		uiFontSize: appearance.uiFontSize,
+		codeFontSize: appearance.codeFontSize,
+	};
+}
+
 export function appearanceMatchesThemePreset(
 	appearance: AppAppearanceSettings,
 	presetId: ThemePresetId,
