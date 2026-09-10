@@ -2,6 +2,7 @@ import { getProviderService } from '../../../../openclaw/services/providers/prov
 import { syncSavedProviderToRuntime, syncUpdatedProviderToRuntime } from '../../../../openclaw/services/providers/provider-runtime-sync';
 import { providerAccountToConfig } from '../../../../openclaw/services/providers/provider-store';
 import { getGatewayManager } from '../instance';
+import { refreshOpenClawAccountCache } from '../../../../aiRuntime/ide/chat/openclawAccountCache';
 import type { LogicFuncProps } from '../../../router';
 import type { ProviderAccount } from '../../../../openclaw/shared/providers/types';
 import type { ProviderConfig } from '../../../../openclaw/utils/secure-storage';
@@ -21,11 +22,15 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
     if (body.account) {
       const account = await providerService.createAccount(body.account, body.apiKey);
       await syncSavedProviderToRuntime(providerAccountToConfig(account), body.apiKey, manager);
+      // info 平台账户变更后刷新 IDE 侧账户缓存（同步解析路径依赖）
+      void refreshOpenClawAccountCache();
       return { success: true, account };
     }
     if (body.providerId && body.updates) {
       const nextAccount = await providerService.updateAccount(body.providerId, body.updates, body.apiKey);
       await syncUpdatedProviderToRuntime(providerAccountToConfig(nextAccount), body.apiKey, manager);
+      // info 平台账户变更后刷新 IDE 侧账户缓存（同步解析路径依赖）
+      void refreshOpenClawAccountCache();
       return { success: true, account: nextAccount };
     }
     if (body.config) {

@@ -1,7 +1,6 @@
 import { readLocal, writeLocal } from '../../utils/localStore';
 import { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import {
-	createEmptyUserLlmProvider,
 	createEmptyUserModel,
 	DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
 	mergeDiscoveredProviderModels,
@@ -30,6 +29,12 @@ import {
 	fetchOpenClawModelBridge,
 	type OpenClawModelBridgeData,
 } from './openclawModelBridge';
+import {
+	OpenClawProviderForm,
+	type OpenClawFormSubmit,
+} from './OpenClawProviderForm';
+import { useOpenClawAccounts } from '../../hooks/useOpenClawAccounts';
+import { getProviderIconUrl } from '../../utils/providerIcons';
 
 const SettingsAgentPanel = lazy(() => import('./SettingsAgentPanel').then((m) => ({ default: m.SettingsAgentPanel })));
 const SettingsAgentBehaviorPanel = lazy(() =>
@@ -627,6 +632,27 @@ export function SettingsPage({
 	const [navPending, startNavTransition] = useTransition();
 	// info 平台（openclaw）已配置提供商/模型目录：只读展示分组，不参与本地持久化
 	const [openclawBridge, setOpenclawBridge] = useState<OpenClawModelBridgeData | null>(null);
+	// info 平台账户管理 hook（新增/编辑/删除/设默认，写入 openclaw.json 同一数据源）
+	const {
+		accounts: openclawAccountsList,
+		vendors: openclawVendors,
+		defaultAccountId: openclawDefaultAccountId,
+		createAccount: openclawCreateAccount,
+		updateAccount: openclawUpdateAccount,
+		deleteAccount: openclawDeleteAccount,
+		validateKey: openclawValidateKey,
+		setDefaultAccount: openclawSetDefaultAccount,
+	} = useOpenClawAccounts();
+	// info 平台表单开关与编辑目标（accountKey 为账户 id，非 ocp- 前缀 id）
+	const [openclawFormOpen, setOpenclawFormOpen] = useState(false);
+	const [editingOpenclawAccountId, setEditingOpenclawAccountId] = useState<string | null>(null);
+	const editingOpenclawAccount = useMemo(
+		() =>
+			editingOpenclawAccountId
+				? openclawAccountsList.find((account) => account.id === editingOpenclawAccountId) ?? null
+				: null,
+		[editingOpenclawAccountId, openclawAccountsList],
+	);
 	useEffect(() => {
 		let cancelled = false;
 		void fetchOpenClawModelBridge().then((data) => {
@@ -814,10 +840,86 @@ export function SettingsPage({
 		]
 	);
 
-	const addProvider = useCallback(() => {
-		const p = createEmptyUserLlmProvider();
-		onChangeModelProviders([...modelProviders, p]);
-	}, [modelProviders, onChangeModelProviders]);
+	// info 刷新平台只读分组（账户增删改后同步目录视图）
+	const refreshOpenclawBridge = useCallback(() => {
+		return fetchOpenClawModelBridge().then((data) => {
+			if (data) {
+				setOpenclawBridge(data);
+			}
+		});
+	}, []);
+
+	// info 打开平台提供商表单（新增模式；本地手动添加由存量迁移接管）
+	const openPlatformProviderForm = useCallback(() => {
+		setEditingOpenclawAccountId(null);
+		setOpenclawFormOpen(true);
+	}, []);
+
+	// info 平台表单提交：创建/更新 openclaw 账户并刷新只读分组
+	const handleOpenclawFormSubmit = useCallback(
+		async (payload: OpenClawFormSubmit) => {
+			if (payload.mode === 'create') {
+				const result = await openclawCreateAccount(payload.account, payload.apiKey);
+				if (!result.ok) {
+					throw new Error(result.error || '创建失败');
+				}
+				// info 首个账户自动设为平台默认（与主应用模型页一致）
+				if (!openclawDefaultAccountId && result.accountId) {
+					await openclawSetDefaultAccount(result.accountId);
+				}
+			} else {
+				const result = await openclawUpdateAccount(
+					payload.providerId,
+					payload.updates,
+					payload.apiKey,
+				);
+				if (!result.ok) {
+					throw new Error(result.error || '更新失败');
+				}
+			}
+			setOpenclawFormOpen(false);
+			setEditingOpenclawAccountId(null);
+			void refreshOpenclawBridge();
+		},
+		[
+			openclawCreateAccount,
+			openclawDefaultAccountId,
+			openclawSetDefaultAccount,
+			openclawUpdateAccount,
+			refreshOpenclawBridge,
+		],
+	);
+
+	// info 平台表单取消
+	const closeOpenclawForm = useCallback(() => {
+		setOpenclawFormOpen(false);
+		setEditingOpenclawAccountId(null);
+	}, []);
+
+	// info 编辑平台提供商（按账户 id 定位）
+	const handleEditPlatformProvider = useCallback((accountKey: string) => {
+		setEditingOpenclawAccountId(accountKey);
+		setOpenclawFormOpen(true);
+	}, []);
+
+	// info 删除平台提供商（确认后执行并刷新分组）
+	const handleDeletePlatformProvider = useCallback(
+		(accountKey: string) => {
+			if (!window.confirm(t('settings.openclawDeleteConfirm'))) {
+				return;
+			}
+			void openclawDeleteAccount(accountKey).then(() => refreshOpenclawBridge());
+		},
+		[openclawDeleteAccount, refreshOpenclawBridge, t],
+	);
+
+	// info 设为平台默认账户
+	const handleSetPlatformDefault = useCallback(
+		(accountKey: string) => {
+			void openclawSetDefaultAccount(accountKey);
+		},
+		[openclawSetDefaultAccount],
+	);
 
 	const addModelToProvider = useCallback(
 		(providerId: string) => {
@@ -1427,8 +1529,8 @@ export function SettingsPage({
 												onChange={(e) => setSearch(e.target.value)}
 											/>
 										</div>
-										<button type="button" className="ref-settings-add-model ref-settings-model-action-btn" onClick={addProvider}>
-											{t('settings.addProvider')}
+										<button type="button" className="ref-settings-add-model ref-settings-model-action-btn" onClick={openPlatformProviderForm}>
+											{t('settings.openclawFormAddProvider')}
 										</button>
 									</div>
 									<div className="ref-settings-models-actions">
@@ -1458,17 +1560,27 @@ export function SettingsPage({
 									</div>
 								</div>
 								{oauthLoginState.status === 'done' && oauthLoginState.message ? (
-									<p
-										className="ref-settings-field-hint ref-settings-oauth-login-message"
-										style={{
-											color: oauthLoginState.ok === false ? 'var(--void-danger, #ef4444)' : undefined,
-										}}
-									>
-										{oauthLoginState.message}
-									</p>
-								) : null}
+								<p
+									className="ref-settings-field-hint ref-settings-oauth-login-message"
+									style={{
+										color: oauthLoginState.ok === false ? 'var(--void-danger, #ef4444)' : undefined,
+									}}
+								>
+									{oauthLoginState.message}
+								</p>
+							) : null}
 
-								<div className="ref-settings-provider-groups" aria-label={t('settings.modelCatalog')}>
+							{openclawFormOpen ? (
+								<OpenClawProviderForm
+									vendors={openclawVendors}
+									editing={editingOpenclawAccount}
+									onSubmit={handleOpenclawFormSubmit}
+									onValidate={openclawValidateKey}
+									onCancel={closeOpenclawForm}
+								/>
+							) : null}
+
+							<div className="ref-settings-provider-groups" aria-label={t('settings.modelCatalog')}>
 									{groupedProviders.map((group) => (
 										<section key={group.id} className="ref-settings-provider-group">
 											<div className="ref-settings-provider-group-head">
@@ -1504,9 +1616,23 @@ export function SettingsPage({
 														onClick={() => toggleProviderExpanded(prov.id)}
 													>
 														<span className="ref-settings-provider-summary-chev" aria-hidden />
+														{isPlatformManaged && prov.id.startsWith(OPENCLAW_PROVIDER_ID_PREFIX) ? (
+															<img
+																className="ref-settings-ocp-icon"
+																src={getProviderIconUrl(
+																	openclawAccountsList.find(
+																		(account) => account.id === prov.id.slice(OPENCLAW_PROVIDER_ID_PREFIX.length),
+																	)?.type ?? prov.id.slice(OPENCLAW_PROVIDER_ID_PREFIX.length),
+																)}
+																alt=""
+															/>
+														) : null}
 														<span className="ref-settings-provider-summary-text">
 															{(prov.displayName ?? '').trim() || t('settings.providerUntitled')}
 														</span>
+														{prov.migratedToAccountId ? (
+															<span className="ref-settings-default-pill">{t('settings.migratedBadge')}</span>
+														) : null}
 														<span className="ref-settings-provider-summary-tag">{t(`settings.paradigm.${prov.paradigm}`)}</span>
 													</button>
 
@@ -1517,7 +1643,36 @@ export function SettingsPage({
 													>
 														<div className="ref-settings-provider-collapse-inner">
 															<div className="ref-settings-provider-body">
-																<div className="ref-settings-provider-creds">
+														{isPlatformManaged && prov.id.startsWith(OPENCLAW_PROVIDER_ID_PREFIX) ? (
+															<div className="ref-settings-ocp-actions ref-settings-ocp-row-manage">
+																{openclawDefaultAccountId === prov.id.slice(OPENCLAW_PROVIDER_ID_PREFIX.length) ? (
+																	<span className="ref-settings-default-pill">{t('settings.openclawDefaultBadge')}</span>
+																) : (
+																	<button
+																		type="button"
+																		className="ref-settings-add-model ref-settings-add-model--small"
+																		onClick={() => handleSetPlatformDefault(prov.id.slice(OPENCLAW_PROVIDER_ID_PREFIX.length))}
+																	>
+																		{t('settings.openclawDefaultBtn')}
+																	</button>
+																)}
+																<button
+																	type="button"
+																	className="ref-settings-add-model ref-settings-add-model--small"
+																	onClick={() => handleEditPlatformProvider(prov.id.slice(OPENCLAW_PROVIDER_ID_PREFIX.length))}
+																>
+																	{t('settings.openclawEditBtn')}
+																</button>
+																<button
+																	type="button"
+																	className="ref-settings-remove-model"
+																	onClick={() => handleDeletePlatformProvider(prov.id.slice(OPENCLAW_PROVIDER_ID_PREFIX.length))}
+																>
+																	{t('settings.removeProvider')}
+																</button>
+															</div>
+														) : null}
+														<div className="ref-settings-provider-creds">
 															<label className="ref-settings-field ref-settings-field--compact">
 																<span>{t('settings.providerName')}</span>
 																<input
@@ -1674,7 +1829,8 @@ export function SettingsPage({
 														<div className="ref-settings-provider-models-head">
 															<h3 className="ref-settings-provider-models-title">{t('settings.modelsInProvider')}</h3>
 															<div className="ref-settings-provider-models-actions">
-																{prov.paradigm === 'openai-compatible' || prov.oauthAuth?.provider === 'claude' || prov.oauthAuth?.provider === 'antigravity' ? (
+																{/* info 平台（openclaw）提供商模型由平台目录承载，不提供本地发现入口 */}
+																{!isPlatformManaged && (prov.paradigm === 'openai-compatible' || prov.oauthAuth?.provider === 'claude' || prov.oauthAuth?.provider === 'antigravity') ? (
 																	<button
 																		type="button"
 																		className="ref-settings-add-model ref-settings-add-model--small ref-settings-provider-search-btn"

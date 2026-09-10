@@ -2,6 +2,7 @@ import { getProviderService } from '../../../../openclaw/services/providers/prov
 import { syncSavedProviderToRuntime } from '../../../../openclaw/services/providers/provider-runtime-sync';
 import { providerAccountToConfig } from '../../../../openclaw/services/providers/provider-store';
 import { getGatewayManager } from '../instance';
+import { refreshOpenClawAccountCache } from '../../../../aiRuntime/ide/chat/openclawAccountCache';
 import type { LogicFuncProps } from '../../../router';
 import type { ProviderAccount } from '../../../../openclaw/shared/providers/types';
 
@@ -19,6 +20,8 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
       }
       const account = await providerService.createAccount(body.account, body.apiKey);
       await syncSavedProviderToRuntime(providerAccountToConfig(account), body.apiKey, manager);
+      // info 平台账户变更后刷新 IDE 侧账户缓存（同步解析路径依赖）
+      void refreshOpenClawAccountCache();
       return { success: true, account };
     }
 

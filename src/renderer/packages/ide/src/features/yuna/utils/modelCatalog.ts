@@ -13,6 +13,8 @@ export type UserLlmProvider = {
 	apiKey?: string;
 	baseURL?: string;
 	proxyUrl?: string;
+	/** 存量迁移标记：已迁移到的平台（OpenClaw）账户 id（主进程迁移写入，只读展示） */
+	migratedToAccountId?: string;
 	/**
 	 * Per-provider override of the global "model provider identity" preset.
 	 * `undefined` (or `{ preset: 'inherit' }`) means: follow the global setting.

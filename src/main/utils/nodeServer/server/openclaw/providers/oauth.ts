@@ -1,6 +1,7 @@
 import { deviceOAuthManager } from '../../../../openclaw/utils/device-oauth';
 import { browserOAuthManager } from '../../../../openclaw/utils/browser-oauth';
 import type { BrowserOAuthProviderType } from '../../../../openclaw/utils/browser-oauth';
+import { refreshOpenClawAccountCache } from '../../../../aiRuntime/ide/chat/openclawAccountCache';
 import type { LogicFuncProps } from '../../../router';
 
 /** Device OAuth 支持的 Provider 类型 */
@@ -54,6 +55,8 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
         return { success: false, error: '缺少 code 参数' };
       }
       const result = browserOAuthManager.submitManualCode(code);
+      // info OAuth 凭证变更后刷新 IDE 侧账户缓存（同步解析路径依赖）
+      void refreshOpenClawAccountCache();
       return { success: true, result };
     }
 

@@ -328,6 +328,8 @@ export async function openServe(mainWindow: BrowserWindow) {
     syncBundledSkills,
     initChannelAdapter,
     initApiGateway,
+    warmOpenClawAccountCache,
+    runYunaProviderMigration,
   } = await import('./utils/backgroundInit');
 
   Promise.allSettled([
@@ -336,6 +338,8 @@ export async function openServe(mainWindow: BrowserWindow) {
     safeRun(syncBundledSkills, '[SkillInit]'),
     safeRun(initChannelAdapter, '[ChannelInit]'),
     safeRun(initApiGateway, '[GatewayInit]'),
+    safeRun(warmOpenClawAccountCache, '[OpenClawCacheWarm]'),
+    safeRun(runYunaProviderMigration, '[YunaMigration]'),
   ]);
 
   return () => {

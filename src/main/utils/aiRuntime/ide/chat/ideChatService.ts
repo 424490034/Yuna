@@ -196,6 +196,15 @@ import {
   buildContinuationMessages,
   IDE_CHAT_CONTINUATION_MAX,
 } from './chatContinuationCore';
+// info 平台（OpenClaw）账户解析：账户缓存 + 纯函数解析（桥接/已迁移/无本地凭证条目）
+import {
+  ensureOpenClawAccountCacheFresh,
+  getCachedOpenClawAccounts,
+} from './openclawAccountCache';
+import {
+  resolveIdeModelFromPlatformAccounts,
+  type IdePlatformResolveResult,
+} from './idePlatformModelResolver';
 import {
   getYunaWindowById,
   resolveYunaWindowHostId,
@@ -536,6 +545,8 @@ interface IdeLlmProviderSnapshot {
   paradigm?: string;
   apiKey?: string;
   baseURL?: string;
+  /** 存量迁移标记：迁移目标平台账户 id（由 yunaProviderMigration 写入） */
+  migratedToAccountId?: string;
 }
 
 /** IDE 设置快照中模型条目形状（与渲染层 UserModelEntry 对齐） */
@@ -3656,6 +3667,43 @@ type IdeModelResolution =
     }
   | { ok: false; error: string };
 
+/** 平台账户解析产出 → IdeModelResolution（参数叠加层沿用条目本地配置） */
+function buildIdePlatformResolution(
+  snapshot: IdeModelSettingsSnapshot | undefined,
+  entry: IdeModelEntrySnapshot,
+  platform: IdePlatformResolveResult,
+): IdeModelResolution {
+  const rawThinkingLevel = snapshot?.models?.thinkingByModelId?.[entry.id];
+  return {
+    ok: true,
+    config: {
+      providerKey: platform.providerKey,
+      accountId: platform.accountId,
+      vendorId: platform.vendorId,
+      modelId: platform.modelId,
+      modelRef: platform.modelRef,
+      baseUrl: platform.baseUrl,
+      apiKey: platform.apiKey,
+      apiProtocol:
+        platform.apiProtocol as AIAssistantRuntimeConfig['apiProtocol'],
+      // info 账户自定义请求头透传（与主路径 resolveAIAssistantRuntimeConfig 同语义）
+      ...(platform.headers ? { headers: platform.headers } : {}),
+    },
+    maxOutputTokens:
+      typeof entry.maxOutputTokens === 'number' && entry.maxOutputTokens > 0
+        ? entry.maxOutputTokens
+        : undefined,
+    // info 上下文窗口透传（三级压缩预算折算数据源；未配置时由消费侧缺省）
+    contextWindowTokens:
+      typeof entry.contextWindowTokens === 'number' &&
+      entry.contextWindowTokens > 0
+        ? entry.contextWindowTokens
+        : undefined,
+    // info 档位收窄（非法/未配置回退 medium，与渲染层 UI 展示语义一致）
+    thinkingLevel: coerceIdeThinkingLevel(rawThinkingLevel),
+  };
+}
+
 /** 从 IDE 设置解析指定模型（未指定时回退默认模型）的运行时配置 */
 export function resolveIdeModelRuntimeConfig(
   modelId?: string,
@@ -3675,6 +3723,27 @@ export function resolveIdeModelRuntimeConfig(
     return { ok: false, error: 'IDE 设置中尚未配置任何模型' };
   }
   const provider = providers.find((p) => p.id === entry.providerId);
+
+  // info 平台（OpenClaw）账户解析：桥接/已迁移/无本地凭证条目优先走平台账户，
+  // info 未命中时回退本地 provider 解析（保持存量行为不变）
+  ensureOpenClawAccountCacheFresh();
+  const platformConfig = resolveIdeModelFromPlatformAccounts(
+    {
+      entry,
+      provider: provider
+        ? {
+            providerId: provider.id,
+            apiKey: provider.apiKey,
+            migratedToAccountId: provider.migratedToAccountId,
+          }
+        : null,
+    },
+    getCachedOpenClawAccounts(),
+  );
+  if (platformConfig) {
+    return buildIdePlatformResolution(snapshot, entry, platformConfig);
+  }
+
   if (!provider) {
     return {
       ok: false,

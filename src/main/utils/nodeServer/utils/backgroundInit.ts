@@ -57,3 +57,19 @@ export async function initApiGateway(): Promise<void> {
   modelAliasResolver.init();
   console.log('[GatewayInit] ModelAliasResolver 初始化完成');
 }
+
+// info OpenClaw 平台账户缓存预热（IDE 同步解析路径依赖，避免首启 miss）
+export async function warmOpenClawAccountCache(): Promise<void> {
+  const { refreshOpenClawAccountCache } = await import(
+    '../../aiRuntime/ide/chat/openclawAccountCache'
+  );
+  await refreshOpenClawAccountCache();
+}
+
+// info Yuna IDE 存量本地模型配置迁移（幂等；settingsRpc get/set 亦会触发，此处启动前置兜底）
+export async function runYunaProviderMigration(): Promise<void> {
+  const { runYunaProviderMigrationOnce } = await import(
+    '../../aiRuntime/ide/chat/yunaProviderMigration'
+  );
+  await runYunaProviderMigrationOnce();
+}

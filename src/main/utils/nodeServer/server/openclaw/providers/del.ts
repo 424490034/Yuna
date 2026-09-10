@@ -6,6 +6,7 @@ import {
 } from '../../../../openclaw/services/providers/provider-runtime-sync';
 import { providerAccountToConfig } from '../../../../openclaw/services/providers/provider-store';
 import { getGatewayManager } from '../instance';
+import { refreshOpenClawAccountCache } from '../../../../aiRuntime/ide/chat/openclawAccountCache';
 import type { LogicFuncProps } from '../../../router';
 import type { ProviderAccount } from '../../../../openclaw/shared/providers/types';
 
@@ -58,6 +59,8 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
         targetId,
         undefined,
       );
+      // info 平台账户变更后刷新 IDE 侧账户缓存（同步解析路径依赖）
+      void refreshOpenClawAccountCache();
       return { success: true };
     }
 
@@ -81,6 +84,8 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
       manager,
       undefined,
     );
+    // info 平台账户变更后刷新 IDE 侧账户缓存（同步解析路径依赖）
+    void refreshOpenClawAccountCache();
     return {
       success: true,
       replacementDefaultAccountId: replacementDefault?.id ?? null,

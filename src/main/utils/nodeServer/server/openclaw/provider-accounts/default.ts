@@ -1,6 +1,7 @@
 import { getProviderService } from '../../../../openclaw/services/providers/provider-service';
 import { syncDefaultProviderToRuntime } from '../../../../openclaw/services/providers/provider-runtime-sync';
 import { getGatewayManager } from '../instance';
+import { refreshOpenClawAccountCache } from '../../../../aiRuntime/ide/chat/openclawAccountCache';
 import type { LogicFuncProps } from '../../../router';
 
 /** 获取/设置默认 Provider（本地 providerService 读写，与 YuanX 一致） */
@@ -21,6 +22,8 @@ async function getDefaultProvider({ requestBody }: LogicFuncProps<Record<string,
       }
       await providerService.setDefaultAccount(body.accountId);
       await syncDefaultProviderToRuntime(body.accountId, manager);
+      // info 平台账户变更后刷新 IDE 侧账户缓存（同步解析路径依赖）
+      void refreshOpenClawAccountCache();
       return { success: true };
     }
 

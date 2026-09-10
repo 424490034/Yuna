@@ -148,6 +148,8 @@ export interface ProviderAccount {
     customModels?: string[];
     hideOAuth?: boolean;
     enableVision?: boolean;
+    /** IDE 存量迁移标记：来源本地 provider id（yunaProviderMigration 写入） */
+    migratedFromProviderId?: string;
   };
   createdAt: string;
   updatedAt: string;

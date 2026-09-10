@@ -22,7 +22,12 @@ export function applyAiBrowserStartupSwitches(): boolean {
   if (!isAiBrowserEnabledForThisLaunch()) {
     return false;
   }
-  app.commandLine.appendSwitch("remote-debugging-port", "0");
+  // info 模型自主调试会话（start:debug / start:debug:ide）经命令行注入固定 CDP 端口，
+  // info 此处不得覆盖为随机端口，否则自主调试 SOP 的 CDP 驱动无法连接渲染进程
+  const isDebugSession = Boolean(process.env.YUNA_DEBUG_CDP_PORT);
+  if (!isDebugSession) {
+    app.commandLine.appendSwitch("remote-debugging-port", "0");
+  }
   app.commandLine.appendSwitch("remote-allow-origins", "http://127.0.0.1,http://localhost");
   return true;
 }

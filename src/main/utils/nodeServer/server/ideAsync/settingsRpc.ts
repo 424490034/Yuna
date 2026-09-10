@@ -2,6 +2,7 @@ import Store from 'electron-store';
 import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
 import { broadcastYunaThemeMode } from '../../../routerWin/ide/yunaAppWindow';
+import { runYunaProviderMigrationOnce } from '../../../aiRuntime/ide/chat/yunaProviderMigration';
 
 export type IdeSettingsRpcReq = {
   /** get=读取设置快照 / set=写入设置快照 */
@@ -59,6 +60,8 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
   const action = typeof body.action === 'string' ? body.action : '';
   if (action === 'get') {
+    // info 触发存量本地模型配置迁移（幂等，fire-and-forget；本次返回迁移前快照）
+    void runYunaProviderMigrationOnce();
     const stored = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
       | Record<string, unknown>
       | undefined;
@@ -76,6 +79,10 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       body.settings as Record<string, unknown>,
     );
     settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, next);
+    // info 写入包含 models 域时触发存量迁移（幂等，fire-and-forget）
+    if ((body.settings as { models?: unknown }).models) {
+      void runYunaProviderMigrationOnce();
+    }
     // info 主题模式变更广播（多窗口主题跟随；与 Yuna settings:set 广播语义一致）
     const colorMode = (body.settings as { ui?: { colorMode?: unknown } }).ui?.colorMode;
     if (colorMode === 'light' || colorMode === 'dark' || colorMode === 'system') {

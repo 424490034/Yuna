@@ -2,6 +2,10 @@
 jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
   broadcastYunaThemeMode: jest.fn(),
 }));
+// info 隔离存量迁移重依赖链（迁移行为由 yunaProviderMigration.test.ts 覆盖）
+jest.mock('../../../../aiRuntime/ide/chat/yunaProviderMigration', () => ({
+  runYunaProviderMigrationOnce: jest.fn(),
+}));
 
 import ideSettingsRpc from '../settingsRpc';
 import { StoreStorageKey } from '../../../../../consts';

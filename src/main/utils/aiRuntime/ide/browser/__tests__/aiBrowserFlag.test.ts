@@ -48,10 +48,25 @@ describe("aiBrowserFlag", () => {
   });
 
   describe("applyAiBrowserStartupSwitches", () => {
+    afterEach(() => {
+      delete process.env.YUNA_DEBUG_CDP_PORT;
+    });
+
     it("默认注入调试端口与反指纹开关并返回 true", () => {
       expect(applyAiBrowserStartupSwitches()).toBe(true);
       expect(appendSwitch).toHaveBeenCalledWith("disable-blink-features", "AutomationControlled");
       expect(appendSwitch).toHaveBeenCalledWith("remote-debugging-port", "0");
+      expect(appendSwitch).toHaveBeenCalledWith(
+        "remote-allow-origins",
+        "http://127.0.0.1,http://localhost",
+      );
+    });
+
+    it("调试会话（YUNA_DEBUG_CDP_PORT）不覆盖命令行注入的固定 CDP 端口", () => {
+      process.env.YUNA_DEBUG_CDP_PORT = "9223";
+      expect(applyAiBrowserStartupSwitches()).toBe(true);
+      expect(appendSwitch).toHaveBeenCalledWith("disable-blink-features", "AutomationControlled");
+      expect(appendSwitch).not.toHaveBeenCalledWith("remote-debugging-port", "0");
       expect(appendSwitch).toHaveBeenCalledWith(
         "remote-allow-origins",
         "http://127.0.0.1,http://localhost",

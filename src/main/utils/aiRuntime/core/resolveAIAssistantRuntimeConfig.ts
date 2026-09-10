@@ -15,7 +15,7 @@ import { resolveModelCapabilities, prewarmModelCache } from './modelCapabilities
 
 // info 读取账户有效 API Key：electron-store（账户 id）优先，miss 时回退 openclaw auth-profiles（runtime key）
 // info 与 listAccountsWithKeyInfo 的 hasKey 判定保持一致，避免 UI 显示已配置但运行时读不到
-async function resolveAccountApiKey(accountId: string, vendorId: string): Promise<string> {
+export async function resolveAccountApiKey(accountId: string, vendorId: string): Promise<string> {
   const secret = await getProviderSecret(accountId);
   if (secret?.type === 'api_key' && secret.apiKey) {
     return secret.apiKey;
