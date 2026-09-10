@@ -102,7 +102,6 @@ export function tagProjectOrigin<T extends { origin?: 'user' | 'project' }>(item
 
 export function useSettings(
 	shell: NonNullable<Window['yunaShell']> | undefined,
-	workspace: string | null,
 	t: TFunction,
 ) {
 	// ── Model state ──
@@ -185,11 +184,12 @@ export function useSettings(
 			});
 			const proj: ProjectAgentSliceState = { rules: pr, skills: ps, subagents: pa };
 			setProjectAgentSlice(proj);
-			if (shell && workspace) {
+			// info 主进程按全局工作区存储自判归属（无工作区返回 no-workspace），渲染层不重复以本地状态拦截
+			if (shell) {
 				void shell.invoke('workspaceAgent:set', proj);
 			}
 		},
-		[shell, workspace]
+		[shell]
 	);
 
 	const modelPickerItems = useMemo((): ModelPickerItem[] => {
@@ -335,7 +335,8 @@ export function useSettings(
 	}, []);
 
 	useEffect(() => {
-		if (!shell || !workspace) {
+		// info 主进程按全局工作区存储返回项目切片（无工作区返回空切片），渲染层仅以 shell 判定
+		if (!shell) {
 			setProjectAgentSlice(EMPTY_PROJECT_AGENT);
 			return;
 		}
@@ -361,10 +362,11 @@ export function useSettings(
 			cancelled = true;
 			cancelIdle();
 		};
-	}, [shell, workspace]);
+	}, [shell]);
 
 	useEffect(() => {
-		if (!shell || !workspace) {
+		// info 主进程按全局工作区存储返回磁盘技能（无工作区返回空数组），渲染层仅以 shell 判定
+		if (!shell) {
 			setWorkspaceDiskSkills([]);
 			return;
 		}
@@ -388,7 +390,7 @@ export function useSettings(
 			cancelled = true;
 			cancelIdle();
 		};
-	}, [shell, workspace, diskSkillsRefreshTicker]);
+	}, [shell, diskSkillsRefreshTicker]);
 
 	useEffect(() => {
 		if (!shell) {
@@ -417,7 +419,7 @@ export function useSettings(
 			cancelled = true;
 			cancelIdle();
 		};
-	}, [shell, workspace, pluginRuntimeRefreshTicker]);
+	}, [shell, pluginRuntimeRefreshTicker]);
 
 	useEffect(() => {
 		if (!shell?.subscribePluginsChanged) {

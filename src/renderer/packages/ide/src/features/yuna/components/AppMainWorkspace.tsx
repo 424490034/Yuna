@@ -304,7 +304,7 @@ export function AppMainWorkspace() {
 	/** 工作区管理（路径、文件索引、最近列表） */
 	const workspaceManager = useWorkspaceManager(shell);
 	/** 设置中心状态 */
-	const settings = useSettings(shell, workspaceManager.workspace, t);
+	const settings = useSettings(shell, t);
 
 	const {
 		chromeCoreSlice,
