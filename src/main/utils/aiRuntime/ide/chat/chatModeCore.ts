@@ -1,4 +1,4 @@
-﻿﻿/**
+/**
  * yuna 会话模式纯核心：模式解析、模式提示词块、模式采样温度。
  * 与渲染层 ComposerPlusMenu.ComposerMode（agent/plan/team/debug/ask）对齐；
  * team 轮次由团队编排器独立派发，本核心仅提供其采样温度。

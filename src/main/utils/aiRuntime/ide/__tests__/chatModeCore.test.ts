@@ -1,4 +1,4 @@
-﻿﻿import {
+import {
   IDE_ASK_MODE_PROMPT,
   IDE_DEBUG_MODE_PROMPT,
   isModeWithoutMcpTools,
