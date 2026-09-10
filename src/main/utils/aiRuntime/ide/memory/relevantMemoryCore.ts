@@ -54,6 +54,22 @@ export function scoreMemoryCandidate(input: MemoryScoreInput): number {
 }
 
 /**
+ * UTF-8 字节安全截断：按字节上限截取并回退到最近完整字符边界（避免多字节序列中间切断产生 U+FFFD）
+ */
+export function truncateUtf8Safe(content: string, maxBytes: number): string {
+  if (Buffer.byteLength(content, 'utf8') <= maxBytes) {
+    return content;
+  }
+  const buf = Buffer.from(content, 'utf8');
+  let end = maxBytes;
+  // info 最多回退 3 字节：跳过落在多字节序列中间的尾字节（UTF-8 首字节特征 0b11xxxxxx / 0b0xxxxxxx）
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) {
+    end -= 1;
+  }
+  return buf.subarray(0, end).toString('utf8');
+}
+
+/**
  * 记忆正文截断（120 行 / 12KB；截断附警告行）
  */
 export function truncateMemoryBody(content: string): string {
@@ -63,8 +79,7 @@ export function truncateMemoryBody(content: string): string {
     out += `\n…（正文超 ${MEMORY_BODY_MAX_LINES} 行已截断）`;
   }
   if (Buffer.byteLength(out, 'utf8') > MEMORY_BODY_MAX_BYTES) {
-    const buf = Buffer.from(out, 'utf8');
-    out = `${buf.subarray(0, MEMORY_BODY_MAX_BYTES).toString('utf8')}\n…（正文超 12KB 已截断）`;
+    out = `${truncateUtf8Safe(out, MEMORY_BODY_MAX_BYTES)}\n…（正文超 12KB 已截断）`;
   }
   return out;
 }

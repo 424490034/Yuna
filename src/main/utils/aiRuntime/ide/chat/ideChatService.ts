@@ -173,7 +173,7 @@ import {
 } from '../subagents/subagentProfileCore';
 import {
   buildSubagentSystemPrompt,
-  EXPLORE_TOOL_NAMES,
+  filterToolsForProfile,
 } from '../subagents/delegationCore';
 import { loadDiskSubagents } from '../subagents/diskScan';
 import {
@@ -2747,8 +2747,11 @@ export async function buildIdeToolSet(
               }
               // info 子代理 profile：定义 name 为 explore 时按只读白名单二次收敛（其余定义维持剥离后全量）
               if (matchedDef && matchedDef.name === 'explore') {
+                const allowed = new Set(
+                  filterToolsForProfile(Object.keys(subToolSet), 'explore'),
+                );
                 for (const key of Object.keys(subToolSet)) {
-                  if (!EXPLORE_TOOL_NAMES.includes(key)) {
+                  if (!allowed.has(key)) {
                     delete subToolSet[key];
                   }
                 }

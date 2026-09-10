@@ -13,6 +13,7 @@ import fs from 'node:fs/promises';
 import type { LogicFuncProps } from '../../router';
 import { listModels } from '../../../aiHelper/ai/provider/listModels';
 import { readIdeWorkspaceRoot } from './workspaceRpc';
+import { normalizeSubagent } from '../../../aiRuntime/ide/subagents/subagentProfileCore';
 
 export type IdeSettingsActionsReq = {
   action?: string;
@@ -181,9 +182,6 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
         return { ok: false, error: 'no-workspace' };
       }
       const slice = (payload.slice ?? {}) as Record<string, unknown>;
-      const { normalizeSubagent } = await import(
-        '../../../aiRuntime/ide/subagents/subagentProfileCore'
-      );
       const subagents = Array.isArray(slice.subagents)
         ? slice.subagents
             .map((s) => normalizeSubagent(s, 'project'))

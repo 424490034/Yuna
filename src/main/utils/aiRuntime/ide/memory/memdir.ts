@@ -78,7 +78,9 @@ export async function scanMemoryTopicFiles(
       } else if (
         ent.isFile() &&
         ent.name.toLowerCase().endsWith('.md') &&
-        ent.name !== MEMORY_ENTRYPOINT_NAME
+        ent.name !== MEMORY_ENTRYPOINT_NAME &&
+        // info USER.md 为聚合画像（无 frontmatter），排除出主题清单与索引避免噪音
+        ent.name.toUpperCase() !== 'USER.MD'
       ) {
         out.push(rel.split(path.sep).join('/'));
       }
@@ -215,13 +217,14 @@ export async function forgetMemoryFiles(
       buildMemoryEntrypoint(headers),
       'utf-8',
     );
+    // info 删除可能移除了 type=user 记忆，同步重建用户画像避免残留陈旧内容
+    await rebuildUserProfileFromDir(memoryDir);
   }
   return deleted;
 }
 
-/** 聚合 type=user 记忆重建 USER.md 用户画像（无 user 记忆时写空态说明） */
-export async function rebuildUserProfile(root: string): Promise<void> {
-  const memoryDir = path.join(root, MEMORY_DIR);
+/** 按 memoryDir 聚合 type=user 记忆写 USER.md（供 root 级入口与 forget 复用） */
+async function rebuildUserProfileFromDir(memoryDir: string): Promise<void> {
   const headers = await scanMemoryTopicFiles(memoryDir);
   const userMems = headers.filter((h) => h.type === 'user');
   const lines: string[] = [];
@@ -240,6 +243,11 @@ export async function rebuildUserProfile(root: string): Promise<void> {
     lines.join('\n'),
     'utf-8',
   );
+}
+
+/** 聚合 type=user 记忆重建 USER.md 用户画像（无 user 记忆时写空态说明） */
+export async function rebuildUserProfile(root: string): Promise<void> {
+  await rebuildUserProfileFromDir(path.join(root, MEMORY_DIR));
 }
 
 /** 读取记忆入口索引全文（不存在返回 null） */
@@ -288,7 +296,7 @@ const ENTRYPOINT_MAX_LINES = 200;
 const ENTRYPOINT_MAX_BYTES = 25 * 1024;
 
 /**
- * 索引注入截断保护（200 行 / 25KB；截断附警告行，对齐原版 memdir 语义）
+ * 索引注入截断保护（200 行 / 25KB；截断附警告行，UTF-8 边界安全，对齐原版 memdir 语义）
  */
 export function truncateEntrypointContent(
   content: string,
@@ -303,7 +311,12 @@ export function truncateEntrypointContent(
   }
   if (Buffer.byteLength(out, 'utf8') > maxBytes) {
     const buf = Buffer.from(out, 'utf8');
-    out = `${buf.subarray(0, maxBytes).toString('utf8')}\n…（索引超过 ${Math.round(maxBytes / 1024)}KB 已截断）`;
+    let end = maxBytes;
+    // info 回退到最近完整 UTF-8 字符边界（跳过多字节序列中间的尾字节）
+    while (end > 0 && (buf[end] & 0xc0) === 0x80) {
+      end -= 1;
+    }
+    out = `${buf.subarray(0, end).toString('utf8')}\n…（索引超过 ${Math.round(maxBytes / 1024)}KB 已截断）`;
   }
   return out;
 }

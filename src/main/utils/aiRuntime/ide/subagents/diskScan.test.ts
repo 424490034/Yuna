@@ -59,6 +59,21 @@ describe('loadDiskSubagents', () => {
     expect(defs[0]?.enabled).toBe(false);
   });
 
+  it('frontmatter 值内含 --- 时不误截正文', async () => {
+    const ws = await makeTmpWorkspace();
+    await writeAgentMd(
+      ws,
+      '.yuna',
+      'tagged.md',
+      '---\nname: tagged\ndescription: perf---hotfix 专家\n---\n正文指令保持完整',
+    );
+
+    const defs = await loadDiskSubagents(ws);
+
+    expect(defs[0]?.description).toBe('perf---hotfix 专家');
+    expect(defs[0]?.instructions).toBe('正文指令保持完整');
+  });
+
   it('非法内容（空文件）跳过不抛错', async () => {
     const ws = await makeTmpWorkspace();
     await writeAgentMd(ws, '.yuna', 'empty.md', '');

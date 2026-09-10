@@ -12,11 +12,11 @@ import { normalizeSubagent, type RuntimeSubagentDefinition } from './subagentPro
 /** 磁盘子代理来源目录（工作区下；.yuna 为写域，.claude/.cursor 只读兼容） */
 const DISK_AGENT_DIR_NAMES = ['.yuna', '.claude', '.cursor'] as const;
 
-/** 解析 markdown frontmatter（key: value 简单键值；正文为 instructions） */
+/** 解析 markdown frontmatter（key: value 简单键值；正文为 instructions；行首锚定切分防值内 --- 干扰） */
 function parseAgentMarkdown(
   raw: string,
 ): { frontmatter: Record<string, string>; body: string } {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n([\s\S]*))?$/.exec(raw);
   const frontmatter: Record<string, string> = {};
   let body = raw.trim();
   if (match) {
@@ -25,7 +25,7 @@ function parseAgentMarkdown(
       if (idx <= 0) continue;
       frontmatter[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
     }
-    body = raw.slice(raw.indexOf('---', 3) + 3).trim();
+    body = (match[2] ?? '').trim();
   }
   return { frontmatter, body };
 }

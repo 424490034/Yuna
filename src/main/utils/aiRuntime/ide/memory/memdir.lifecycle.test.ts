@@ -35,6 +35,12 @@ describe('truncateEntrypointContent', () => {
     const big = 'x'.repeat(26 * 1024);
     expect(truncateEntrypointContent(big)).toContain('已截断');
   });
+
+  it('超限截断且切点为 UTF-8 多字节字符时不产生乱码', () => {
+    const big = '汉'.repeat(8600); // 约 25.8KB，切点大概率落在 3 字节序列中间
+    const cut = truncateEntrypointContent(big);
+    expect(cut).not.toContain('\uFFFD');
+  });
 });
 
 describe('forgetMemoryFiles', () => {

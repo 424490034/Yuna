@@ -81,7 +81,7 @@ export async function findRelevantMemoriesInDir(
     if (headers.length === 0) {
       return [];
     }
-    // info 索引内容并入候选正文候选（MEMORY.md 自身不重复入选）
+    // info 索引存在性门卫（无 MEMORY.md 说明记忆域未初始化；内容本身不参与打分）
     const entrypoint = await readMemoryTopicFile(input.workspaceRoot, MEMORY_ENTRYPOINT_NAME);
     if (!entrypoint) {
       return [];
@@ -102,6 +102,11 @@ export async function findRelevantMemoriesInDir(
     if (selected.length === 0) {
       const ageDays = (mtime: number): number =>
         Math.max(0, (Date.now() - mtime) / 86_400_000);
+      // info query 分词（供描述关键词重合计数；与打分函数内分词口径一致）
+      const queryTokens = input.query
+        .toLowerCase()
+        .split(/[^\w\u4e00-\u9fa5]+/)
+        .filter((t) => t.length > 1);
       selected = candidates
         .map((c) => ({
           filename: c.filename,
@@ -110,7 +115,9 @@ export async function findRelevantMemoriesInDir(
             name: c.filename,
             type: c.type,
             ageDays: ageDays(c.mtimeMs),
-            keywordHits: 0,
+            keywordHits: queryTokens.filter((t) =>
+              c.description.toLowerCase().includes(t),
+            ).length,
           }),
         }))
         .sort((a, b) => b.score - a.score)

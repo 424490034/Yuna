@@ -83,6 +83,14 @@ describe('truncateMemoryBody', () => {
     expect(cut.length).toBeLessThan(13 * 1024);
     expect(cut).toContain('截断');
   });
+
+  it('超 12KB 截断且切点为 UTF-8 多字节字符时不产生乱码', () => {
+    // info 中文每字 3 字节：4096 个汉字恰好 12KB，再补 1 字节 ASCII 使边界落在字符中间
+    const long = '汉'.repeat(4096) + 'a'.repeat(500);
+    const cut = truncateMemoryBody(long);
+    expect(cut).not.toContain('\uFFFD');
+    expect(cut).toContain('截断');
+  });
 });
 
 describe('buildRelevantMemoryBlock', () => {
