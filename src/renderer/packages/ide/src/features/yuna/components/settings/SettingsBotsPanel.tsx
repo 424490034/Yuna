@@ -9,6 +9,7 @@ import type { AgentSkill } from '../../types/agentSettingsTypes';
 import type { UserModelEntry } from '../../utils/modelCatalog';
 import { useI18n, type TFunction } from '../../i18n';
 import { VoidSelect } from '../common/VoidSelect';
+import { useBotChannelStatus, type BotChannelState } from '../../hooks/useBotChannelStatus';
 
 type Props = {
 	value: BotIntegrationConfig[];
@@ -154,6 +155,20 @@ function platformAddHint(platform: BotPlatform, t: TFunction): string {
 
 function platformTip(platform: BotPlatform, t: TFunction): string {
 	return t(`settings.bots.platform.${platform}.tip`);
+}
+
+/** 运行状态 → 文案键后缀（label/color 类名共用） */
+function runtimeStateKeySuffix(state: BotChannelState): string {
+	switch (state) {
+		case 'running':
+			return 'running';
+		case 'error':
+			return 'error';
+		case 'unbound':
+			return 'unbound';
+		default:
+			return 'stopped';
+	}
 }
 
 
@@ -1035,6 +1050,21 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 	const [editorMode, setEditorMode] = useState<EditorMode | null>(null);
 	const [draft, setDraft] = useState<BotIntegrationConfig | null>(null);
 	const [connectionStateById, setConnectionStateById] = useState<Record<string, BotConnectionUiState>>({});
+	// info 运行状态数据源（Channels 运行时；面板打开与同步完成后各拉一次）
+	const { statuses: runtimeStatuses, refresh: refreshRuntimeStatus } = useBotChannelStatus(
+		shell ?? undefined,
+		useMemo(
+			() => value.map((item) => ({ id: item.id, platform: item.platform })),
+			[value],
+		),
+	);
+
+	// info 保存/开关/删除触发 sync 完成后广播事件；监听该事件即时刷新运行状态（无固定延迟）
+	useEffect(() => {
+		const handler = () => refreshRuntimeStatus();
+		window.addEventListener('bots-channels-synced', handler);
+		return () => window.removeEventListener('bots-channels-synced', handler);
+	}, [refreshRuntimeStatus]);
 
 	const activeCount = value.filter((item) => item.enabled !== false).length;
 	const restrictedCount = value.filter((item) => countAllowedChats(item) > 0).length;
@@ -1272,6 +1302,21 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 										<span className="ref-settings-bot-badge">{summary.chats}</span>
 										<span className="ref-settings-bot-badge">{summary.users}</span>
 										<span className="ref-settings-bot-badge">{summary.skills}</span>
+										{(() => {
+											// info 运行状态徽标（Channels 运行时真实状态；unknown 为拉取失败灰态兜底）
+											const runtime = runtimeStatuses[current.id];
+											const state = runtime?.state ?? 'unknown';
+											const suffix = runtimeStateKeySuffix(state);
+											return (
+												<span
+													className={`ref-settings-bot-badge ref-settings-bot-runtime is-${suffix}`}
+													title={runtime?.errorSummary ?? ''}
+												>
+													<span className="ref-settings-bot-runtime-dot" aria-hidden />
+													{t(`settings.bots.runtime.${suffix}`)}
+												</span>
+											);
+										})()}
 									</div>
 
 									{connectionState ? (

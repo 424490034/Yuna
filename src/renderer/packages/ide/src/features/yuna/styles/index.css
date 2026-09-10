@@ -25268,6 +25268,43 @@ select.ref-settings-native-select:focus {
 	line-height: 1.2;
 }
 
+/* info 运行状态徽标（Channels 运行时真实状态；点色/文字色走主题语义变量，深浅色自适应） */
+.ref-settings-bot-runtime {
+	gap: 6px;
+	font-weight: 600;
+}
+
+.ref-settings-bot-runtime-dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 999px;
+	background: var(--void-fg-3);
+}
+
+.ref-settings-bot-runtime.is-running .ref-settings-bot-runtime-dot {
+	background: var(--void-status-success, #22c55e);
+}
+
+.ref-settings-bot-runtime.is-error .ref-settings-bot-runtime-dot {
+	background: var(--void-status-danger, #ef4444);
+}
+
+.ref-settings-bot-runtime.is-unbound .ref-settings-bot-runtime-dot {
+	background: var(--void-status-warning, #eab308);
+}
+
+.ref-settings-bot-runtime.is-running {
+	color: var(--void-status-success, #16a34a);
+}
+
+.ref-settings-bot-runtime.is-error {
+	color: var(--void-status-danger, #dc2626);
+}
+
+.ref-settings-bot-runtime.is-unbound {
+	color: var(--void-status-warning, #a16207);
+}
+
 .ref-settings-bot-chip-btn {
 	cursor: pointer;
 	font-family: inherit;

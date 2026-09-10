@@ -258,9 +258,23 @@ export function useSettingsPersistence(
 			if (!shell) {
 				return;
 			}
-			void shell.invoke('settings:set', {
-				bots: { integrations: next },
-			});
+			void (async () => {
+				try {
+					await shell.invoke('settings:set', {
+						bots: { integrations: next },
+					});
+				} finally {
+					// info 后台尽力而为同步到 Channels 运行时（失败静默，状态徽标兜底可见）
+					try {
+						await shell.invoke('settings:syncBotChannels', { integrations: next });
+					} catch {
+						/* 状态徽标兜底展示 */
+					} finally {
+						// info 同步结束（成功或失败）后广播事件，面板即时刷新运行状态徽标
+						window.dispatchEvent(new Event('bots-channels-synced'));
+					}
+				}
+			})();
 		},
 		[shell, setBotIntegrations]
 	);

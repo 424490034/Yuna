@@ -153,6 +153,18 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       return { ok: true, skill: parsed.skill };
     }
 
+    // info Bots 面板 → Channels 运行时桥接（实现在 botChannelsBridgeRpc.ts）
+    case 'settings:syncBotChannels': {
+      const { syncBotChannels } = await import('./botChannelsBridgeRpc');
+      return syncBotChannels(payload);
+    }
+
+    // info Bots 面板状态查询（实现在 botChannelsBridgeRpc.ts）
+    case 'settings:botChannelStatus': {
+      const { botChannelStatus } = await import('./botChannelsBridgeRpc');
+      return botChannelStatus(payload);
+    }
+
     // info 项目级 agent 配置读取（.yuna/agent.json）
     case 'workspaceAgent:get': {
       const root = readIdeWorkspaceRoot();

@@ -405,11 +405,13 @@ const invokeIdeUpdateRpc = async (
   });
 };
 
-/** 平台环境下走真实设置域扩展 RPC 的通道集合（模型发现/bot 工具/项目 agent 配置） */
+/** 平台环境下走真实设置域扩展 RPC 的通道集合（模型发现/bot 工具/项目 agent 配置/渠道桥接） */
 const IDE_SETTINGS_ACTIONS_RPC_CHANNELS = new Set<string>([
   'settings:discoverProviderModels',
   'settings:testBotConnection',
   'settings:importBotSkillFolder',
+  'settings:syncBotChannels',
+  'settings:botChannelStatus',
   'workspaceAgent:get',
   'workspaceAgent:set',
   'workspaceAgent:resetYunaDir',
@@ -1070,6 +1072,11 @@ const invokeHandler = async (
       return null;
     case channel === 'workspaceAgent:set':
       return { ok: true };
+    // info 渠道桥接 mock：浏览器环境无真实运行时，sync 记账 ok、状态一律 stopped
+    case channel === 'settings:syncBotChannels':
+      return { ok: true, results: [], skipped: 0 };
+    case channel === 'settings:botChannelStatus':
+      return { ok: true, statuses: [] };
 
     // info 工作区
     case channel === 'workspace:get':
