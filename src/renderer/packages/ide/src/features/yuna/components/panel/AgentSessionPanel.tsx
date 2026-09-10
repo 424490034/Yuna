@@ -32,6 +32,8 @@ type Props = {
 	onCloseAgent?: (agentId: string) => Promise<boolean>;
 	/** 打开 transcript 文件（仅 transcriptPath 存在时渲染入口） */
 	onOpenAgentTranscript?: (absPath: string) => void;
+	/** 主动拉取当前线程会话快照（挂载/线程切换时刷新，兜住被动推送错过的后台收尾） */
+	onRefreshAgentSession?: (threadId: string) => Promise<void> | void;
 };
 
 function statusLabel(t: TFunction, status: AgentLifecycleStatus): string {
@@ -146,7 +148,16 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 	onResumeAgent,
 	onCloseAgent,
 	onOpenAgentTranscript,
+	onRefreshAgentSession,
 }: Props) {
+	// info 挂载与线程切换时主动拉取会话快照：后台子任务常在主轮 completed 后才收尾，
+	// info 被动的 agent_session_sync 推送可能已错过，重开抽屉时必须补一次拉取
+	useEffect(() => {
+		if (!threadId || !onRefreshAgentSession) {
+			return;
+		}
+		void onRefreshAgentSession(threadId);
+	}, [threadId, onRefreshAgentSession]);
 	const selectedAgent = latestAgent(session);
 	const assistantMessages = useMemo(() => {
 		if (!selectedAgent) {
@@ -181,10 +192,14 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 		? lastAssistantFullContent
 		: latestAssistantProtocolContent;
 	const livePreflightContent = liveAssistantContent || liveOutput;
-	const preflightContent = isWorking ? livePreflightContent : historicalPreflightContent;
+	// info 后台子任务流可能在主轮 completed 后仍持续输出（TaskCreate 异步收尾），
+	// info 此时按 live 透传窗口渲染 liveOutput，不受主 agent 终态限制
+	const hasLiveSubAgentStream = Boolean(liveOutput);
+	const preflightContent =
+		isWorking || hasLiveSubAgentStream ? livePreflightContent : historicalPreflightContent;
 	const shouldRenderPreflight =
 		Boolean(liveThinking) ||
-		(isWorking && Boolean(preflightContent)) ||
+		((isWorking || hasLiveSubAgentStream) && Boolean(preflightContent)) ||
 		hasHistoricalPreflightContent(preflightContent);
 	const fallbackOutcomeContent =
 		!isWorking && assistantMessages.length === 0 && lastAssistantFullContent
@@ -384,7 +399,9 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 										lastUsage: null,
 										typewriter: isWorking,
 										renderMode: 'preflight',
-										preserveLivePreflight: isWorking,
+										// info 后台子任务流存活时保持 live 透传切分，避免主轮结束后
+										// info liveOutput 被切分函数清出 preflight 导致抽屉内容消失
+										preserveLivePreflight: isWorking || hasLiveSubAgentStream,
 									})
 								: null}
 							{assistantMessages.map((message, index) =>

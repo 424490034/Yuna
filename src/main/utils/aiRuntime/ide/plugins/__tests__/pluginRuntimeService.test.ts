@@ -1,0 +1,348 @@
+/**
+ * @jest-environment node
+ */
+// info pluginRuntimeService / pluginContribution / pluginMarkdown 单元测试
+// info 覆盖：frontmatter 解析、120KB 截断、skills/commands/MCP 收集、overrides 门控、mergeAgentWithPluginRuntime
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  applyPluginMcpOverrides,
+  getEffectiveMcpServerConfigs,
+  getPluginRuntimeState,
+  mergeAgentWithPluginRuntime,
+  pluginMcpOverridesCacheKey,
+} from '../pluginRuntimeService';
+import { collectAgentItemsFromPaths, collectCommandItems, collectMcpServers, collectSkillItemsFromDir, mergeSkillsBySlug } from '../pluginContribution';
+import { firstMarkdownHeading, readTextFileSafe, resolvePathWithinRoot, stripSimpleFrontmatter } from '../pluginMarkdown';
+import { writeJsonAtomic } from '../pluginFs';
+
+// info mock electron logger 链（app.getPath 由 electron mock 提供）
+jest.mock('electron', () => ({
+  app: {
+    getPath: () => os.tmpdir(),
+    getAppPath: () => process.cwd(),
+  },
+}));
+
+// info 临时目录（每用例独立，规避运行态缓存键冲突）
+let tmpRoot: string;
+let pluginRoot: string;
+let userPluginsRoot: string;
+
+beforeEach(() => {
+  tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-runtime-'));
+  userPluginsRoot = path.join(tmpRoot, 'plugins');
+  pluginRoot = path.join(userPluginsRoot, 'demo');
+  fs.mkdirSync(pluginRoot, { recursive: true });
+});
+
+afterEach(() => {
+  fs.rmSync(tmpRoot, { recursive: true, force: true });
+});
+
+/** 写插件内文件（自动建目录） */
+function writeFile(rel: string, content: string): void {
+  const abs = path.join(pluginRoot, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, content, 'utf8');
+}
+
+describe('frontmatter 解析与文本工具', () => {
+  test('解析 name/description 并剥离引号', () => {
+    const md = '---\nname: "My Skill"\ndescription: A test\n---\n\n# Body\n';
+    const { body, meta } = stripSimpleFrontmatter(md);
+    expect(meta.name).toBe('My Skill');
+    expect(meta.description).toBe('A test');
+    expect(body).toContain('# Body');
+  });
+
+  test('无 frontmatter 原样返回', () => {
+    const { body, meta } = stripSimpleFrontmatter('# only body');
+    expect(body).toBe('# only body');
+    expect(meta).toEqual({});
+  });
+
+  test('首个一级标题提取', () => {
+    expect(firstMarkdownHeading('\n\n# Hello\nworld')).toBe('Hello');
+    expect(firstMarkdownHeading('no heading')).toBeNull();
+  });
+
+  test('120KB 截断保护', () => {
+    const big = path.join(tmpRoot, 'big.md');
+    fs.writeFileSync(big, 'x'.repeat(130_000), 'utf8');
+    const content = readTextFileSafe(big);
+    expect(content.length).toBeLessThan(130_000);
+    expect(content).toContain('(truncated)');
+  });
+
+  test('resolvePathWithinRoot 防路径穿越', () => {
+    expect(resolvePathWithinRoot(pluginRoot, 'skills')).toBe(path.join(pluginRoot, 'skills'));
+    expect(resolvePathWithinRoot(pluginRoot, '../outside')).toBeNull();
+  });
+});
+
+describe('collectSkillItemsFromDir（skills 贡献 + frontmatter 元数据）', () => {
+  test('一级子目录扫描 + name/description 来自 frontmatter', () => {
+    writeFile('skills/alpha/SKILL.md', '---\nname: Alpha Skill\ndescription: First\n---\nbody-a');
+    writeFile('skills/beta/SKILL.md', 'plain body');
+    const skills = collectSkillItemsFromDir({
+      dirPath: path.join(pluginRoot, 'skills'),
+      pluginRoot,
+      scope: 'user',
+      pluginName: 'demo',
+      contributionKey: `user:${pluginRoot}`,
+    });
+    const alpha = skills.find((s) => s.slug === 'alpha');
+    const beta = skills.find((s) => s.slug === 'beta');
+    expect(alpha).toMatchObject({ name: 'Alpha Skill', description: 'First', pluginSourceName: 'demo', pluginSourceKind: 'skill' });
+    expect(alpha?.id).toBe(`plugin-skill:user:${pluginRoot}:alpha`);
+    expect(beta?.name).toBe('beta');
+    expect(beta?.description).toContain('Plugin skill from');
+  });
+
+  test('空目录返回空数组', () => {
+    const skills = collectSkillItemsFromDir({
+      dirPath: path.join(pluginRoot, 'nope'),
+      pluginRoot,
+      scope: 'user',
+      pluginName: 'demo',
+      contributionKey: 'k',
+    });
+    expect(skills).toEqual([]);
+  });
+});
+
+describe('collectAgentItemsFromPaths（agents 贡献）', () => {
+  test('声明路径生成 agent 贡献项（frontmatter name 优先）', () => {
+    writeFile('agents/reviewer.md', '---\nname: Reviewer\n---\nReview code carefully');
+    const agents = collectAgentItemsFromPaths({
+      declaredPaths: ['agents/reviewer.md'],
+      pluginRoot,
+      scope: 'user',
+      pluginName: 'demo',
+      contributionKey: 'k',
+    });
+    expect(agents).toHaveLength(1);
+    expect(agents[0]).toMatchObject({ slug: 'reviewer', name: 'Reviewer', pluginSourceKind: 'agent' });
+    expect(agents[0].id).toContain(':agent:reviewer');
+  });
+
+  test('越界声明路径被拒绝', () => {
+    const agents = collectAgentItemsFromPaths({
+      declaredPaths: ['../evil.md'],
+      pluginRoot,
+      scope: 'user',
+      pluginName: 'demo',
+      contributionKey: 'k',
+    });
+    expect(agents).toEqual([]);
+  });
+});
+
+describe('collectCommandItems（commands 目录扫描 + 递归 .md/.mdc）', () => {
+  test('清单声明目录递归收集 + frontmatter/标题兜底 + slash 去重', () => {
+    writeFile('commands/deploy.md', '---\nname: Deploy\ndescription: Deploy app\n---\ndo deploy');
+    writeFile('commands/sub/nested.mdc', '# Nested\ncontent');
+    writeFile('commands/ignored.txt', 'skip');
+    const commands = collectCommandItems({
+      declaredPaths: ['commands'],
+      pluginRoot,
+      scope: 'project',
+      pluginName: 'demo',
+      contributionKey: 'k',
+    });
+    const slashes = commands.map((c) => c.slash);
+    expect(slashes).toContain('deploy');
+    expect(slashes).toContain('nested');
+    expect(slashes).not.toContain('ignored');
+    const deploy = commands.find((c) => c.slash === 'deploy')!;
+    expect(deploy.name).toBe('Deploy');
+    expect(deploy.description).toBe('Deploy app');
+    expect(deploy.invocation).toBe('prompt');
+    expect(deploy.origin).toBe('project');
+  });
+
+  test('声明单个文件路径', () => {
+    writeFile('commands/single.md', 'body');
+    const commands = collectCommandItems({
+      declaredPaths: ['commands/single.md'],
+      pluginRoot,
+      scope: 'user',
+      pluginName: 'demo',
+      contributionKey: 'k',
+    });
+    expect(commands.map((c) => c.slash)).toEqual(['single']);
+  });
+
+  test('同名 slash 去重（先到先得）', () => {
+    writeFile('commands/dupe.md', 'first');
+    writeFile('other/dupe.md', 'second');
+    const commands = collectCommandItems({
+      declaredPaths: ['commands', 'other'],
+      pluginRoot,
+      scope: 'user',
+      pluginName: 'demo',
+      contributionKey: 'k',
+    });
+    expect(commands.filter((c) => c.slash === 'dupe')).toHaveLength(1);
+  });
+});
+
+describe('collectMcpServers（插件 MCP server 贡献）', () => {
+  test('解析 mcpServers JSON（顶层与包裹形态）', () => {
+    writeFile('mcp.json', JSON.stringify({
+      mcpServers: {
+        fs: { command: 'npx', args: ['-y', 'server-fs'], env: { A: '1' }, autoStart: false },
+        web: { type: 'http', url: 'https://mcp.example.com' },
+      },
+    }));
+    const servers = collectMcpServers({
+      declaredPath: 'mcp.json',
+      pluginRoot,
+      scope: 'user',
+      pluginName: 'demo',
+      contributionKey: 'k',
+    });
+    expect(servers.map((s) => s.name).sort()).toEqual(['fs', 'web']);
+    const fsServer = servers.find((s) => s.name === 'fs')!;
+    expect(fsServer).toMatchObject({ transport: 'stdio', command: 'npx', autoStart: false, pluginManaged: true });
+    const web = servers.find((s) => s.name === 'web')!;
+    expect(web).toMatchObject({ transport: 'http', url: 'https://mcp.example.com' });
+  });
+
+  test('stdio 缺 command / http 缺 url 的条目被丢弃', () => {
+    writeFile('bad.json', JSON.stringify({ bad1: { args: [] }, bad2: { type: 'sse' } }));
+    const servers = collectMcpServers({
+      declaredPath: 'bad.json',
+      pluginRoot,
+      scope: 'user',
+      pluginName: 'demo',
+      contributionKey: 'k',
+    });
+    expect(servers).toEqual([]);
+  });
+});
+
+describe('overrides 门控与缓存键', () => {
+  test('applyPluginMcpOverrides 覆盖 enabled/autoStart', () => {
+    const servers = [
+      { id: 'plugin-mcp:k:a', name: 'a', enabled: true, transport: 'stdio' as const, autoStart: true },
+    ];
+    const applied = applyPluginMcpOverrides(servers, { 'plugin-mcp:k:a': { enabled: false, autoStart: false } });
+    expect(applied[0]).toMatchObject({ enabled: false, autoStart: false });
+  });
+
+  test('overrides 缓存键对字段变化敏感', () => {
+    const base = pluginMcpOverridesCacheKey({ a: { enabled: true } });
+    expect(pluginMcpOverridesCacheKey({ a: { enabled: true } })).toBe(base);
+    expect(pluginMcpOverridesCacheKey({ a: { enabled: false } })).not.toBe(base);
+    expect(pluginMcpOverridesCacheKey({})).toBe('');
+  });
+});
+
+describe('getPluginRuntimeState / mergeAgentWithPluginRuntime（缺口 8）', () => {
+  test('claude/codex 清单插件贡献聚合（skills+commands+agents）', async () => {
+    fs.mkdirSync(path.join(pluginRoot, '.claude-plugin'), { recursive: true });
+    writeJsonAtomic(path.join(pluginRoot, '.claude-plugin', 'plugin.json'), {
+      name: 'demo',
+      skills: ['skills'],
+      commands: ['commands'],
+      agents: ['agents/helper.md'],
+    });
+    writeFile('skills/alpha/SKILL.md', '---\nname: Alpha\n---\nbody');
+    writeFile('commands/deploy.md', 'Deploy it');
+    writeFile('agents/helper.md', '---\nname: Helper\n---\nhelp');
+
+    const runtime = await getPluginRuntimeState(tmpRoot, { userPluginsRoot, overrides: {} });
+    expect(runtime.plugins).toHaveLength(1);
+    expect(runtime.plugins[0]).toMatchObject({ pluginName: 'demo', scope: 'user' });
+    expect(runtime.skills.map((s) => s.slug)).toContain('alpha');
+    expect(runtime.commands.map((c) => c.slash)).toContain('deploy');
+    // info agents 混入 skills 数组（pluginSourceKind: agent）
+    expect(runtime.skills.some((s) => s.pluginSourceKind === 'agent' && s.slug === 'helper')).toBe(true);
+  });
+
+  test('停用插件（meta.disabled）不产生贡献', async () => {
+    writeJsonAtomic(path.join(pluginRoot, 'plugin.json'), { name: 'demo' });
+    writeJsonAtomic(path.join(pluginRoot, '.yuna-plugin.json'), { pluginName: 'demo', disabled: true });
+    writeFile('skills/alpha/SKILL.md', 'body');
+    const runtime = await getPluginRuntimeState(tmpRoot, { userPluginsRoot, overrides: {} });
+    expect(runtime.plugins).toHaveLength(0);
+    expect(runtime.skills).toHaveLength(0);
+  });
+
+  test('自有 async.plugin.json 格式兼容（skillsDir + 内联命令 + 目录命令）', async () => {
+    const legacyRoot = path.join(userPluginsRoot, 'legacy');
+    fs.mkdirSync(legacyRoot, { recursive: true });
+    writeJsonAtomic(path.join(legacyRoot, 'async.plugin.json'), {
+      name: 'legacy',
+      contribution: { skillsDir: 'my-skills', commands: [{ name: 'inline', slash: 'inline', body: 'run inline' }] },
+    });
+    fs.mkdirSync(path.join(legacyRoot, 'my-skills', 's1'), { recursive: true });
+    fs.writeFileSync(path.join(legacyRoot, 'my-skills', 's1', 'SKILL.md'), 'skill content', 'utf8');
+    fs.mkdirSync(path.join(legacyRoot, 'commands'), { recursive: true });
+    fs.writeFileSync(path.join(legacyRoot, 'commands', 'dircmd.md'), 'dir command', 'utf8');
+
+    const runtime = await getPluginRuntimeState(tmpRoot, { userPluginsRoot, overrides: {} });
+    const legacy = runtime.plugins.find((p) => p.pluginName === 'legacy');
+    expect(legacy).toBeDefined();
+    expect(runtime.skills.some((s) => s.slug === 's1' && s.pluginSourceName === 'legacy')).toBe(true);
+    expect(runtime.commands.map((c) => c.slash).sort()).toEqual(['dircmd', 'inline']);
+  });
+
+  test('运行态三键缓存：同键不重扫（安装后 bump 使缓存失效）', async () => {
+    writeJsonAtomic(path.join(pluginRoot, 'plugin.json'), { name: 'demo' });
+    const first = await getPluginRuntimeState(tmpRoot, { userPluginsRoot, overrides: {} });
+    // info 写入新插件但不 bump：缓存命中，结果不变
+    const secondRoot = path.join(userPluginsRoot, 'second');
+    fs.mkdirSync(secondRoot, { recursive: true });
+    writeJsonAtomic(path.join(secondRoot, 'plugin.json'), { name: 'second' });
+    const second = await getPluginRuntimeState(tmpRoot, { userPluginsRoot, overrides: {} });
+    expect(second.plugins).toHaveLength(first.plugins.length);
+  });
+
+  test('mergeAgentWithPluginRuntime：skills 按 slug 合并（用户同名覆盖插件）、commands 追加', async () => {
+    writeJsonAtomic(path.join(pluginRoot, 'plugin.json'), { name: 'demo', skills: ['skills'], commands: ['commands'] });
+    writeFile('skills/alpha/SKILL.md', '---\nname: Alpha From Plugin\n---\nplugin body');
+    writeFile('skills/beta/SKILL.md', '---\nname: Beta From Plugin\n---\nplugin beta');
+    writeFile('commands/deploy.md', 'plugin deploy');
+
+    const base = {
+      skills: [{ id: 'user-skill', name: 'Alpha From User', description: '', slug: 'alpha', content: 'user body', enabled: true, origin: 'user' as const }],
+      commands: [{ id: 'user-cmd', name: 'User Cmd', slash: 'usercmd', body: 'x', origin: 'user' as const }],
+    };
+    const merged = await mergeAgentWithPluginRuntime(base, tmpRoot, { userPluginsRoot, overrides: {} });
+    // info 用户自定义同名 skill 覆盖插件贡献（base 后插入覆盖语义）
+    const alpha = merged.skills.find((s) => s.slug === 'alpha');
+    expect(alpha?.name).toBe('Alpha From User');
+    // info 插件独有 skill 保留
+    const beta = merged.skills.find((s) => s.slug === 'beta');
+    expect(beta?.name).toBe('Beta From Plugin');
+    expect(merged.skills).toHaveLength(2);
+    expect(merged.commands.map((c) => c.slash).sort()).toEqual(['deploy', 'usercmd']);
+  });
+
+  test('getEffectiveMcpServerConfigs：用户配置在前 + 插件贡献在后', async () => {
+    writeJsonAtomic(path.join(pluginRoot, '.claude-plugin', 'plugin.json'), { name: 'demo' });
+    writeJsonAtomic(path.join(pluginRoot, '.codex-plugin', 'plugin.json'), { name: 'demo', mcpServers: 'mcp.json' });
+    writeFile('mcp.json', JSON.stringify({ fs: { command: 'npx' } }));
+
+    const effective = await getEffectiveMcpServerConfigs([{ id: 'user-1', name: 'user', enabled: true, transport: 'stdio' }], tmpRoot, {
+      userPluginsRoot,
+      overrides: {},
+    });
+    expect(effective[0]?.id).toBe('user-1');
+    const pluginServer = effective.find((s) => s.pluginManaged === true);
+    expect(pluginServer).toMatchObject({ name: 'fs', command: 'npx' });
+  });
+
+  test('mergeSkillsBySlug 后者覆盖前者', () => {
+    const merged = mergeSkillsBySlug(
+      [{ id: '1', name: 'a', description: '', slug: 'x', content: '', enabled: true, origin: 'user' }],
+      [{ id: '2', name: 'b', description: '', slug: 'x', content: '', enabled: true, origin: 'user' }],
+    );
+    expect(merged).toHaveLength(1);
+    expect(merged[0].id).toBe('2');
+  });
+});

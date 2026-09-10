@@ -21,6 +21,11 @@ import {
   buildIdeToolSet,
 } from '../chat/ideChatService';
 import { ensureFreshIdeProviderToken } from '../chat/providerTokenRefreshService';
+import { temperatureForIdeComposerMode } from '../chat/chatModeCore';
+import {
+  buildIdeThinkingProviderOptions,
+  type IdeThinkingLevel,
+} from '../chat/thinkingProviderOptionsCore';
 import {
   canTransitionPhase,
   computeReadyTasks,
@@ -336,6 +341,24 @@ function resolveExpertModelId(
 }
 
 /**
+ * 构造团队模型调用的 thinking providerOptions（与主对话 ideChatService 同语义）：
+ * 档位 off 返回 undefined 不注入；其余按 apiProtocol 映射 anthropic/gemini/openai 参数
+ */
+function thinkingOptionsForResolution(resolution: {
+  ok: true;
+  config: { apiProtocol: 'openai-completions' | 'openai-responses' | 'anthropic-messages' | 'google-gemini'; modelId: string };
+  maxOutputTokens?: number;
+  thinkingLevel: IdeThinkingLevel;
+}) {
+  return buildIdeThinkingProviderOptions(
+    resolution.thinkingLevel,
+    resolution.config.apiProtocol,
+    resolution.config.modelId,
+    resolution.maxOutputTokens,
+  );
+}
+
+/**
  * lead 规划期用户澄清回路（规划阶段澄清语义）：
  * lead 带只读工具 + ask_plan_question 规划；提问经 plan_question_request 挂起等渲染层 respond，
  * 回答注入消息流进入下一轮；最多 2 问，跳过/超限后按现有信息直接产出计划。
@@ -402,6 +425,8 @@ async function runLeadPlanningWithClarification(
       });
     }
     try {
+      // info 思考档位按请求注入（与主对话同语义；off 不注入）
+      const thinkingOptions = thinkingOptionsForResolution(resolution);
       const res = await generateText({
         model: createLanguageModel(resolution.config),
         system: planSystem,
@@ -409,6 +434,9 @@ async function runLeadPlanningWithClarification(
         tools: planToolSet as ToolSet,
         stopWhen: stepCountIs(6),
         abortSignal: ctx.controller.signal,
+        // info 团队模式采样温度（team=0.4）
+        temperature: temperatureForIdeComposerMode('team'),
+        ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
         ...(resolution.maxOutputTokens ? { maxOutputTokens: resolution.maxOutputTokens } : {}),
       });
       const assistantText = res.text ?? '';
@@ -462,6 +490,8 @@ async function runExpertCompletion(
   }
   try {
     const tools: ToolSet = await buildIdeToolSet(ctx.workspaceRoot);
+    // info 思考档位按请求注入（与主对话同语义；off 不注入）
+    const thinkingOptions = thinkingOptionsForResolution(resolution);
     const result = await generateText({
       model: createLanguageModel(resolution.config),
       system,
@@ -469,6 +499,9 @@ async function runExpertCompletion(
       tools,
       stopWhen: stepCountIs(3),
       abortSignal: ctx.controller.signal,
+      // info 团队模式采样温度（team=0.4）
+      temperature: temperatureForIdeComposerMode('team'),
+      ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
       ...(resolution.maxOutputTokens
         ? { maxOutputTokens: resolution.maxOutputTokens }
         : {}),
@@ -654,6 +687,8 @@ async function runExpertTask(
       task.id,
     );
     // info 传输可靠性：建连阶段指数退避重试（专家执行与单 agent 同栈韧性）
+    // info 思考档位按请求注入（与主对话同语义；off 不注入）
+    const thinkingOptions = thinkingOptionsForResolution(resolution);
     const streamResult = await withLlmTransportRetry(
       async () =>
         streamText({
@@ -670,6 +705,9 @@ async function runExpertTask(
           tools,
           stopWhen: stepCountIs(EXPERT_MAX_STEPS),
           abortSignal: ctx.controller.signal,
+          // info 团队模式采样温度（team=0.4）
+          temperature: temperatureForIdeComposerMode('team'),
+          ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
           ...(resolution.maxOutputTokens
             ? { maxOutputTokens: resolution.maxOutputTokens }
             : {}),
@@ -759,12 +797,14 @@ async function runExpertTask(
       let inputTokens = 0;
       let outputTokens = 0;
       let cacheReadTokens = 0;
+      let cacheWriteTokens = 0;
       for (const step of (await streamResult.steps) ?? []) {
         const u = extractStepUsage(step as Parameters<typeof extractStepUsage>[0]);
         if (!u) continue;
         inputTokens += u.inputTokens;
         outputTokens += u.outputTokens;
         cacheReadTokens += u.cachedTokens;
+        cacheWriteTokens += u.cachedWriteTokens;
       }
       if (inputTokens > 0 || outputTokens > 0) {
         recordUsageEvent({
@@ -773,6 +813,8 @@ async function runExpertTask(
           input: inputTokens,
           output: outputTokens,
           cacheRead: cacheReadTokens,
+          cacheWrite: cacheWriteTokens,
+          mode: 'team',
         });
       }
     } catch {
@@ -1033,7 +1075,11 @@ async function executeDag(ctx: TeamRuntimeContext): Promise<void> {
           loads[t.expertId] = (loads[t.expertId] ?? 0) + 1;
         }
       }
-      const { ranked, nextCursor } = rankReadyTasks(ready, strategy, loads, {}, roundCursor);
+      // info 增强上下文：全量任务图（BFS 间接下游）+ 专家画像（关键词亲和度）
+      const { ranked, nextCursor } = rankReadyTasks(ready, strategy, loads, {}, roundCursor, {
+        allTasks: ctx.record.tasks,
+        specialists: experts,
+      });
       roundCursor = nextCursor;
       ready.length = 0;
       ready.push(...ranked);

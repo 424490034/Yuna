@@ -24,11 +24,35 @@ export const settingsStore = new Store<Record<string, unknown>>({
   name: 'ide-yuna-settings',
 });
 
-/** 浅合并写入（渲染层 settings:set 传部分补丁；历史语义为全量覆盖，这里兼容两者） */
+/**
+ * 二级合并写入：
+ * - 对象域（ui/agent/models/…）逐子键合并，未携带的子键保留旧值，
+ *   避免渲染层单键补丁（如 {ui:{colorMode}}）覆盖其他外观设置；
+ * - 标量与数组直接替换（数组整体语义，不做逐项合并）。
+ */
 const mergeSettings = (
   prev: Record<string, unknown> | undefined,
   patch: Record<string, unknown>,
-): Record<string, unknown> => ({ ...(prev ?? {}), ...patch });
+): Record<string, unknown> => {
+  const base = prev ?? {};
+  const next: Record<string, unknown> = { ...base };
+  for (const [key, value] of Object.entries(patch)) {
+    const oldValue = base[key];
+    if (
+      value !== null &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      oldValue !== null &&
+      typeof oldValue === 'object' &&
+      !Array.isArray(oldValue)
+    ) {
+      next[key] = { ...(oldValue as Record<string, unknown>), ...(value as Record<string, unknown>) };
+    } else {
+      next[key] = value;
+    }
+  }
+  return next;
+};
 
 /** /ide/settings/rpc 入口：IDE Yuna 应用设置读取/写入 */
 export default async function (props: Props): Promise<IdeSettingsRpcResp> {

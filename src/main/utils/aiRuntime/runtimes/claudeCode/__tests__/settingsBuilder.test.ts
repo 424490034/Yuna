@@ -942,8 +942,24 @@ describe('warmAgentMcpToolCaches MCP 工具缓存预热', () => {
     // info srv-b 失败后进入 pending 列表，触发后台 reconcile
     expect(lastWarmupResult.pendingServerIds).toContain('srv-b');
 
-    // info 等待后台 reconcile 执行一轮
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // info 轮询等待后台 reconcile 执行一轮（固定 sleep 在全量并行时 worker 负载高会超时，改条件等待）
+    await new Promise<void>((resolve) => {
+      const started = Date.now();
+      const poll = () => {
+        // info srv-b 失败后的 reconcile 至少再触发一次预热（初始 1 次 + reconcile ≥1 次）
+        if (mockWarmCacheForServer.mock.calls.length >= 2) {
+          resolve();
+          return;
+        }
+        // info deadline 3s：超时也放行，由上方已完成的核心断言兜底（此等待仅为让后台轮跑起来）
+        if (Date.now() - started > 3000) {
+          resolve();
+          return;
+        }
+        setTimeout(poll, 10);
+      };
+      poll();
+    });
   });
 });
 

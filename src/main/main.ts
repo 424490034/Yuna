@@ -26,6 +26,8 @@ import {
 } from 'electron';
 import { initializeWebViewListener } from './utils/webview';
 import { installGoogleLoginWebviewPolicy } from './utils/routerWin/ide/googleLoginPolicy';
+// info AI 浏览器（Playwright over CDP）启动开关：注入 DevTools 调试端口（app ready 前设置才生效）
+import { applyAiBrowserStartupSwitches } from './utils/aiRuntime/ide/browser/aiBrowserFlag';
 // info 启动时即初始化 EdgeIpcBridge 单例，注册 edge:register-session 等控制通道 handler
 // info 否则渲染进程在 AI 工具执行前 invoke('edge:register-session') 会因 handler 未注册而失败
 import { getEdgeIpcBridge } from './utils/aiRuntime/agents/edge/edgeIpcBridge';
@@ -150,6 +152,9 @@ import { mainGlobalShortcut } from './utils/mainGlobalShortcut';
 app.commandLine.appendSwitch('force-color-profile', 'srgb');
 // info 反指纹基线：抑制 Chromium AutomationControlled/webdriver 信号（内置浏览器反检测，须在 app ready 前设置）
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
+// info AI 浏览器自动化（Playwright over CDP）：注入 remote-debugging-port=0（OS 随机分配），
+// info 启动后由 playwrightBridge 从 <userData>/DevToolsActivePort 读取实际端口（仅监听 127.0.0.1）
+applyAiBrowserStartupSwitches();
 // info 诊断开关 YUNA_DISABLE_GPU=1：禁用硬件加速（二分定位 WebContentsView 合成崩溃是否 GPU 相关）
 if (process.env.YUNA_DISABLE_GPU === '1') {
   app.disableHardwareAcceleration();

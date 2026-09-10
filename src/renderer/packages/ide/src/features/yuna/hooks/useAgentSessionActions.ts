@@ -3,6 +3,7 @@ import type { TFunction } from '../i18n';
 import type { ChatMessage } from '../types/threadTypes';
 import type { AgentRightSidebarView } from '../hooks/useTeamSessionActions';
 import type { AgentSessionState } from '../hooks/useAgentSession';
+import type { AgentSessionSnapshot } from '../types/agentSessionTypes';
 
 export type UseAgentSessionActionsParams = {
 	shell: NonNullable<Window['yunaShell']> | undefined;
@@ -13,6 +14,10 @@ export type UseAgentSessionActionsParams = {
 	agentRightSidebarView: AgentRightSidebarView;
 	setSelectedAgent: (threadId: string, agentId: string | null) => void;
 	getAgentSession: (threadId: string | null) => AgentSessionState | null;
+	restoreAgentSession: (
+		threadId: string,
+		snapshot: AgentSessionSnapshot | null | undefined
+	) => void;
 	setAgentRightSidebarView: Dispatch<SetStateAction<AgentRightSidebarView>>;
 	setAgentRightSidebarOpen: Dispatch<SetStateAction<boolean>>;
 	setCurrentId: Dispatch<SetStateAction<string | null>>;
@@ -43,6 +48,8 @@ export type UseAgentSessionActionsResult = {
 	onResumeAgent: (agentId: string) => Promise<boolean>;
 	onCloseAgent: (agentId: string) => Promise<boolean>;
 	onOpenAgentTranscript: (absPath: string) => void;
+	/** 主动拉取指定线程的子 agent 会话快照（抽屉打开时刷新，覆盖后台收尾晚于主轮的场景） */
+	onRefreshAgentSession: (threadId: string) => Promise<void>;
 	onSubAgentToastClick: (threadId: string, agentId: string) => Promise<void>;
 };
 
@@ -66,6 +73,7 @@ export function useAgentSessionActions(
 		agentRightSidebarView,
 		setSelectedAgent,
 		getAgentSession,
+		restoreAgentSession,
 		setAgentRightSidebarView,
 		setAgentRightSidebarOpen,
 		setCurrentId,
@@ -229,6 +237,22 @@ export function useAgentSessionActions(
 		[shell]
 	);
 
+	// info 主动拉取会话快照并 restore（抽屉打开时刷新，覆盖后台收尾晚于主轮推送的场景）
+	const onRefreshAgentSession = useCallback(
+		async (threadId: string) => {
+			if (!shell || !threadId || !restoreAgentSession) {
+				return;
+			}
+			const result = (await shell.invoke('agent:getSession', threadId)) as
+				| { ok: true; session?: AgentSessionSnapshot | null }
+				| { ok: false };
+			if (result.ok) {
+				restoreAgentSession(threadId, result.session ?? null);
+			}
+		},
+		[shell, restoreAgentSession]
+	);
+
 	const onSubAgentToastClick = useCallback(
 		async (threadId: string, agentId: string) => {
 			if (!shell) {
@@ -263,6 +287,7 @@ export function useAgentSessionActions(
 		onResumeAgent,
 		onCloseAgent,
 		onOpenAgentTranscript,
+		onRefreshAgentSession,
 		onSubAgentToastClick,
 	};
 }

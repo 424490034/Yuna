@@ -1,6 +1,6 @@
 /**
  * MCP (Model Context Protocol) 前端类型定义
- * 与 main-src/mcp/mcpTypes.ts 保持一致
+ * 与主进程 aiRuntime/mcp 的配置契约保持一致
  */
 
 /** MCP Server 配置 */

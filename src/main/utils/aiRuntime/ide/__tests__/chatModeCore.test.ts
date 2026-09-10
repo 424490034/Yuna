@@ -1,0 +1,64 @@
+﻿﻿import {
+  IDE_ASK_MODE_PROMPT,
+  IDE_DEBUG_MODE_PROMPT,
+  isModeWithoutMcpTools,
+  parseIdeComposerMode,
+  shouldStripMcpToolName,
+  temperatureForIdeComposerMode,
+} from '../chat/chatModeCore';
+
+describe('chatModeCore 会话模式纯核心', () => {
+  it('parseIdeComposerMode 合法模式透传', () => {
+    expect(parseIdeComposerMode('agent')).toBe('agent');
+    expect(parseIdeComposerMode('plan')).toBe('plan');
+    expect(parseIdeComposerMode('team')).toBe('team');
+    expect(parseIdeComposerMode('debug')).toBe('debug');
+    expect(parseIdeComposerMode('ask')).toBe('ask');
+  });
+
+  it('parseIdeComposerMode 非法值回退 agent', () => {
+    expect(parseIdeComposerMode(undefined)).toBe('agent');
+    expect(parseIdeComposerMode(null)).toBe('agent');
+    expect(parseIdeComposerMode('')).toBe('agent');
+    expect(parseIdeComposerMode('PLAN')).toBe('agent');
+    expect(parseIdeComposerMode(123)).toBe('agent');
+    expect(parseIdeComposerMode({ mode: 'plan' })).toBe('agent');
+  });
+
+  it('temperatureForIdeComposerMode 输出固定温度映射', () => {
+    expect(temperatureForIdeComposerMode('plan')).toBe(0.3);
+    expect(temperatureForIdeComposerMode('team')).toBe(0.4);
+    expect(temperatureForIdeComposerMode('debug')).toBe(0.25);
+    expect(temperatureForIdeComposerMode('ask')).toBe(0.65);
+    expect(temperatureForIdeComposerMode('agent')).toBe(0.75);
+  });
+
+  it('isModeWithoutMcpTools 仅 ask/debug 剥离 MCP', () => {
+    expect(isModeWithoutMcpTools('ask')).toBe(true);
+    expect(isModeWithoutMcpTools('debug')).toBe(true);
+    expect(isModeWithoutMcpTools('agent')).toBe(false);
+    expect(isModeWithoutMcpTools('plan')).toBe(false);
+    expect(isModeWithoutMcpTools('team')).toBe(false);
+    expect(isModeWithoutMcpTools(undefined)).toBe(false);
+  });
+
+  it('shouldStripMcpToolName 命中 mcp__ 前缀与 tool_search 入口', () => {
+    expect(shouldStripMcpToolName('mcp__feishu__send_message')).toBe(true);
+    expect(shouldStripMcpToolName('mcp__x')).toBe(true);
+    expect(shouldStripMcpToolName('tool_search')).toBe(true);
+    expect(shouldStripMcpToolName('read_file')).toBe(false);
+    expect(shouldStripMcpToolName('list_mcp_resources')).toBe(false);
+    expect(shouldStripMcpToolName('web__search')).toBe(false);
+  });
+
+  it('ask/debug 提示词块包含模式关键语义', () => {
+    // info Ask：无工作区工具 / 依赖粘贴 / 解释优先 / 不主动改仓库
+    expect(IDE_ASK_MODE_PROMPT).toContain('问答模式');
+    expect(IDE_ASK_MODE_PROMPT).toContain('没有工作区工具');
+    expect(IDE_ASK_MODE_PROMPT).toContain('不要假设用户想改动仓库');
+    // info Debug：根因 / 最小复现 / 最小修复 / 验证
+    expect(IDE_DEBUG_MODE_PROMPT).toContain('调试模式');
+    expect(IDE_DEBUG_MODE_PROMPT).toContain('根因');
+    expect(IDE_DEBUG_MODE_PROMPT).toContain('最小修复');
+  });
+});

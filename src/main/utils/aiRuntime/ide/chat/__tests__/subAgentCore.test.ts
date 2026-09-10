@@ -1,0 +1,108 @@
+import { createSubAgentRegistry } from '../subAgentCore';
+
+describe('subAgentCore — snapshot/restore 持久化', () => {
+  it('snapshot 剥离 runtime 与流式 thinking/output，保留轨迹存档与业务字段', () => {
+    const registry = createSubAgentRegistry();
+    const task = registry.create('t1', '探索代码', { abort: new AbortController() });
+    registry.appendLive(task.id, {
+      thinking: '思考片段',
+      output: '正文片段',
+      assistant: '\n<tool_call tool="read_file">{"p":"a.ts"}</tool_call>\n',
+    });
+    registry.finish(task.id, 'completed', '完成');
+
+    const snap = registry.snapshot();
+    const restoredList = snap.t1;
+    expect(restoredList).toHaveLength(1);
+    const entry = restoredList[0];
+    expect(entry.id).toBe(task.id);
+    expect(entry.prompt).toBe('探索代码');
+    expect(entry.status).toBe('completed');
+    expect(entry.result).toBe('完成');
+    // info runtime 与流式 thinking/output 不落盘
+    expect('runtime' in entry).toBe(false);
+    expect('liveThinking' in entry).toBe(false);
+    expect('liveOutput' in entry).toBe(false);
+    // info liveAssistantContent 为轨迹存档（legacy 工具标记），持久化供重启后回放
+    expect(entry.liveAssistantContent).toContain('<tool_call tool="read_file">');
+    // info messages 骨架保留
+    expect(entry.messages?.[0]).toEqual({ role: 'user', content: '探索代码' });
+  });
+
+  it('restore 收敛 running 为 failed、续接 seq，且轨迹存档随快照往返保留', () => {
+    const src = createSubAgentRegistry();
+    const task = src.create('t1', '重启前的任务');
+    registry_appendLive(src, task.id, '工具轨迹片段');
+    registry_appendLive(src, task.id, '<tool_call tool="glob">{}</tool_call>');
+    src.finish(task.id, 'completed', '完成');
+    const snap = src.snapshot();
+
+    const target = createSubAgentRegistry();
+    target.restore(snap);
+    const restored = target.get(task.id);
+    expect(restored?.status).toBe('completed');
+    expect(restored?.result).toBe('完成');
+    // info 流式 thinking/output 清空，轨迹存档恢复（抽屉重启后回放数据源）
+    expect(restored?.liveThinking).toBe('');
+    expect(restored?.liveOutput).toBe('');
+    expect(restored?.liveAssistantContent).toContain('<tool_call tool="glob">');
+
+    // info seq 续号：新任务 id 不与恢复任务冲突
+    const fresh = target.create('t1', '重启后的新任务');
+    expect(fresh.id).not.toBe(task.id);
+    expect(Number(fresh.id.replace(/^ta-/, ''))).toBeGreaterThan(
+      Number(task.id.replace(/^ta-/, '')),
+    );
+  });
+
+  it('restore 将 running 任务收敛为中断失败', () => {
+    const src = createSubAgentRegistry();
+    const task = src.create('t1', '重启时仍在运行');
+    const snap = src.snapshot();
+
+    const target = createSubAgentRegistry();
+    target.restore(snap);
+    const restored = target.get(task.id);
+    expect(restored?.status).toBe('failed');
+    expect(restored?.result).toBe('应用重启导致任务中断');
+  });
+
+  it('restore 终态任务原样恢复，seq 取历史最大值', () => {
+    const snap = {
+      t1: [
+        {
+          id: 'ta-7',
+          prompt: '历史终态任务',
+          status: 'completed' as const,
+          result: '已完成',
+          createdAt: 1,
+          finishedAt: 2,
+        },
+      ],
+    };
+    const registry = createSubAgentRegistry();
+    registry.restore(snap);
+    const restored = registry.get('ta-7');
+    expect(restored?.status).toBe('completed');
+    expect(restored?.result).toBe('已完成');
+    const fresh = registry.create('t1', '新任务');
+    expect(fresh.id).toBe('ta-8');
+  });
+
+  it('restore 容忍脏数据（空对象/非数组/空列表）', () => {
+    const registry = createSubAgentRegistry();
+    expect(() =>
+      registry.restore({ t1: [], t2: 'bad' as unknown as never, t3: undefined as never }),
+    ).not.toThrow();
+    expect(registry.list('t1')).toHaveLength(0);
+  });
+});
+
+/** 辅助：向指定 registry 任务累积轨迹（缩短用例篇幅） */
+function registry_appendLive(
+  registry: ReturnType<typeof createSubAgentRegistry>,
+  taskId: string,
+  assistant: string,
+): void {
+  registry.appendLive(taskId, { assistant });
+}

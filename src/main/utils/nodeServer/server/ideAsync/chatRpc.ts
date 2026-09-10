@@ -2,7 +2,7 @@ import Store from 'electron-store';
 import { app } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, statSync, mkdirSync, appendFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
@@ -19,9 +19,17 @@ import {
   readIdeUsageStatsSetting,
   registerSubAgentLiveTextSink,
   runIdeChatTurn,
+  listSubAgentSnapshotViews,
+  snapshotSubAgentRegistry,
+  restoreSubAgentRegistry,
   type IdePlanExecutePayload,
 } from '../../../aiRuntime/ide/chat/ideChatService';
 import { parseIdeComposerMode } from '../../../aiRuntime/ide/chat/chatModeCore';
+// info 子 agent transcript 落盘 core（路径推导 + 注入式 appender）
+import {
+  createTranscriptAppender,
+  getAgentTranscriptPath,
+} from '../../../aiRuntime/ide/chat/subAgentTranscriptCore';
 import {
   isImagePath,
   probeImageMeta,
@@ -32,8 +40,6 @@ import {
   deriveFinishedEntry,
   deriveStartedEntry,
   reconcileOrphanEntries,
-  appendSubAgentLiveText,
-  joinSubAgentLiveOutput,
   type IdeAgentSessionEntry,
 } from '../../../aiRuntime/ide/chat/agentSessionCore';
 import { buildInverseUnifiedDiff } from '../../../aiRuntime/ide/chat/agentSnapshotCore';
@@ -159,6 +165,8 @@ interface IdeChatSnapshot {
   compactState: Record<string, { summarizedUpTo: number; lastSummary?: string; lastSummaryAt?: number }>;
   /** 每线程 ToolSearch 已发现的 MCP 工具全名名单（跨轮免重复发现；下轮延迟装配保留集） */
   discoveredTools: Record<string, string[]>;
+  /** 子 agent 任务表持久化（threadId → 任务列表；registry 快照，重启恢复回放用） */
+  subAgentTasks: Record<string, unknown>;
 }
 
 /** 空快照工厂（每次返回全新引用，避免模块常量被调用方变异） */
@@ -173,6 +181,7 @@ const EMPTY_SNAPSHOT: () => IdeChatSnapshot = () => ({
   agentSessions: {},
   compactState: {},
   discoveredTools: {},
+  subAgentTasks: {},
 });
 
 /** 默认新建线程标题（渲染层「新会话」语义一致） */
@@ -202,6 +211,10 @@ function readSnapshot(): IdeChatSnapshot {
     agentSessions: raw?.agentSessions ?? EMPTY_SNAPSHOT().agentSessions,
     compactState: raw?.compactState ?? EMPTY_SNAPSHOT().compactState,
     discoveredTools: raw?.discoveredTools ?? EMPTY_SNAPSHOT().discoveredTools,
+    subAgentTasks:
+      raw?.subAgentTasks && typeof raw.subAgentTasks === 'object'
+        ? raw.subAgentTasks
+        : EMPTY_SNAPSHOT().subAgentTasks,
   };
 }
 
@@ -222,41 +235,186 @@ export function clearIdeChatStore(): void {
 /** agent_session_sync 推送防抖（毫秒；同线程连续变化仅推一次） */
 const AGENT_SESSION_SYNC_DEBOUNCE_MS = 250;
 
-/** 子 agent 实时输出累积表（内存态不落库；线程 → agentId → 流式文本） */
-const subAgentLiveTexts = new Map<string, Record<string, string>>();
+/** 子 agent live 三字段累积表（内存态不落库；threadId → agentId → live 累积） */
+const subAgentLiveStreams = new Map<
+  string,
+  Record<string, { thinking: string; output: string; assistant: string }>
+>();
 
-/** 清空指定线程的子任务实时输出缓冲（线程删除联动） */
+/** 清空指定线程的子任务 live 累积（线程删除联动） */
 function clearSubAgentLiveTexts(threadId: string): void {
-  subAgentLiveTexts.delete(threadId);
+  subAgentLiveStreams.delete(threadId);
 }
 
-/** 注册 liveOutput 累积与防抖推送（TaskCreate 流式执行时回调；服务模块加载即接线） */
-registerSubAgentLiveTextSink((yunaWinId, threadId, agentId, delta) => {
-  const byAgent = subAgentLiveTexts.get(threadId) ?? {};
-  const next = appendSubAgentLiveText(byAgent, agentId, delta);
-  subAgentLiveTexts.set(threadId, next);
+/** transcript 存储根目录（userData/transcripts；app 未就绪返回 null 静默跳过） */
+function subAgentTranscriptRoot(): string | null {
+  try {
+    return path.join(app.getPath('userData'), 'transcripts');
+  } catch {
+    return null;
+  }
+}
+
+/** transcript 落盘 appender（对齐原版 appendAgentTranscript） */
+const subAgentTranscriptAppender = createTranscriptAppender(subAgentTranscriptRoot(), (file, chunk) => {
+  mkdirSync(path.dirname(file), { recursive: true });
+  appendFileSync(file, chunk, 'utf8');
+});
+
+/** 注册轨迹 sink 累积与防抖推送（TaskCreate 流式执行时回调；服务模块加载即接线） */
+registerSubAgentLiveTextSink((yunaWinId, threadId, agentId, patch) => {
+  // info 清段信号：live 三字段同时为空串 = 终态清空该 agent 段
+  // info（竞态防护：清段前先同步推送一次清段前的累积内容，再清段补推空态收敛）
+  const isClear =
+    patch.thinking === '' &&
+    patch.output === '' &&
+    patch.assistant === '';
+  if (isClear) {
+    const before = subAgentLiveStreams.get(threadId);
+    if (before && agentId in before) {
+      pushAgentSessionSync(yunaWinId, threadId);
+    }
+  }
+  const byAgent = subAgentLiveStreams.get(threadId) ?? {};
+  const current = byAgent[agentId] ?? { thinking: '', output: '', assistant: '' };
+  const next = {
+    thinking: isClear ? '' : current.thinking + (patch.thinking ?? ''),
+    output: isClear ? '' : current.output + (patch.output ?? ''),
+    assistant: isClear ? '' : current.assistant + (patch.assistant ?? ''),
+  };
+  subAgentLiveStreams.set(threadId, { ...byAgent, [agentId]: next });
+  if (patch.transcript) {
+    subAgentTranscriptAppender(threadId, agentId, patch.transcript);
+  }
   scheduleAgentSessionSync(yunaWinId, threadId);
 });
+
+/**
+ * 为会话快照注入子 agent 轨迹（推送与拉取路径共用；对齐原版 snapshotFromRuntime）
+ * 本项目快照为单 agent（id=threadId），而 registry 子任务 id 为 ta-N（一对多）：
+ * 因此把该线程全部子任务的 live 三字段/messages 聚合注入线程级 agent 条目，
+ * liveAssistantContent 以【ta-N】段前缀区分多任务（多 agent 字典语义的单 agent 适配）。
+ */
+function attachSubAgentLiveOutput(session: Record<string, unknown>): void {
+  const agents = session.agents as Record<string, Record<string, unknown>> | undefined;
+  const agentId = agents && Object.keys(agents)[0];
+  if (!agentId) {
+    return;
+  }
+  const views = listSubAgentSnapshotViews(agentId);
+  if (views.length === 0) {
+    return;
+  }
+  const agent = agents[agentId]!;
+  // info live 三字段聚合：仅收集运行中任务的 live（对齐 exposeLiveTail），段前缀区分多任务
+  let liveAssistantContent = '';
+  let liveOutput = '';
+  let liveThinking = '';
+  // info 终态任务轨迹存档聚合（legacy 工具标记；对齐原版 lastAssistantFullContent 回放数据源）
+  let archivedAssistantContent = '';
+  for (const view of views) {
+    const prefix = views.length > 1 ? `【${view.id}】` : '';
+    const hasLive =
+      view.liveThinking || view.liveOutput || view.liveAssistantContent;
+    if (hasLive) {
+      liveAssistantContent += `${prefix}${view.liveAssistantContent}`;
+      liveOutput += `${prefix}${view.liveOutput}`;
+      liveThinking += `${prefix}${view.liveThinking}`;
+    }
+    if (view.archivedAssistantContent) {
+      archivedAssistantContent += `${prefix}${view.archivedAssistantContent}`;
+    }
+  }
+  if (liveAssistantContent) {
+    agent.liveAssistantContent = liveAssistantContent;
+  }
+  if (liveOutput) {
+    agent.liveOutput = liveOutput;
+  }
+  if (liveThinking) {
+    agent.liveThinking = liveThinking;
+  }
+  // info messages 聚合：终态任务缺 assistant 骨架消息时以结果/失败原因补齐（避免抽屉空态）
+  const aggregated = views.flatMap((view) => {
+    const msgs = view.messages.map((m) => ({ ...m }));
+    const hasAssistant = msgs.some((m) => m.role === 'assistant');
+    if (!hasAssistant && view.status !== 'running' && view.lastResultSummary) {
+      msgs.push({ role: 'assistant', content: view.lastResultSummary });
+    }
+    return msgs;
+  });
+  if (aggregated.length > 0) {
+    agent.messages = aggregated;
+  }
+  // info lastAssistantFullContent：轨迹存档优先（含工具标记，前端识别后回放过程区），
+  // info 无存档时退化为最后一条 assistant 文本（对齐原版 lastAssistantFullContent 语义）
+  if (archivedAssistantContent) {
+    agent.lastAssistantFullContent = archivedAssistantContent;
+  } else {
+    agent.lastAssistantFullContent =
+      [...aggregated].reverse().find((m) => m.role === 'assistant')?.content ?? '';
+  }
+  // info transcriptPath：指向最新子任务的落盘 .md（抽屉「打开轨迹」入口）
+  const latest = views[views.length - 1];
+  agent.transcriptPath = getAgentTranscriptPath(
+    subAgentTranscriptRoot(),
+    agentId,
+    latest.id,
+  );
+  // info updatedAt 取最新子任务的活动时间（后台收尾晚于主轮时保证抽屉排序正确）
+  agent.updatedAt = Math.max(latest.updatedAt, Number(agent.updatedAt ?? 0));
+}
 
 /** 会话快照变更推送到宿主窗口（载荷形状对齐渲染层 agent_session_sync 消费契约） */
 function pushAgentSessionSync(yunaWinId: string, threadId: string): void {
   const snapshot = readSnapshot();
   const entry = snapshot.agentSessions[threadId];
   const session = entry ? buildAgentSessionSnapshot(threadId, entry) : null;
-  // info 运行线程注入子 agent 实时输出（快照条目无此内存态，仅推送时拼装）
-  if (session && entry?.status === 'running') {
-    const liveOutput = joinSubAgentLiveOutput(subAgentLiveTexts.get(threadId) ?? {});
-    // info agents 字典键即 threadId（单 agent 场景 id=threadId）；快照为宽松形状，局部收窄注入 liveOutput
-    const agents = session.agents as Record<string, { liveOutput?: string }> | undefined;
-    if (liveOutput && agents?.[threadId]) {
-      agents[threadId].liveOutput = liveOutput;
-    }
+  // info 运行线程或有活跃子任务流时注入子 agent 实时输出：
+  // info TaskCreate 后台子任务常存活于主轮 completed 之后（异步收尾），
+  // info 此时快照 entry 已 completed，但子任务流式输出仍需实时透传到抽屉，
+  // info 因此只要存在未清段的子任务累积文本，一律按 live 注入。
+  if (session) {
+    attachSubAgentLiveOutput(session);
   }
+  // info 子 agent 任务表持久化：推送即状态变化信号，防抖天然限频，失败不阻塞推送
+  persistSubAgentTasks(snapshot);
   pushIdeChatEvent(yunaWinId, {
     type: 'agent_session_sync',
     threadId,
     session,
   });
+}
+
+/** 子 agent 任务表落盘（electron-store 独立键；失败仅告警） */
+function persistSubAgentTasks(snapshot: IdeChatSnapshot): void {
+  try {
+    snapshot.subAgentTasks = snapshotSubAgentRegistry();
+    writeSnapshot(snapshot);
+  } catch (err) {
+    console.warn(
+      '[ide-chat] 子 agent 任务表落盘失败:',
+      err instanceof Error ? err.message : err,
+    );
+  }
+}
+
+/** 启动恢复子 agent 任务表（模块加载即执行；running 任务收敛为中断失败） */
+function restoreSubAgentTasksOnBoot(): void {
+  try {
+    const stored = readSnapshot().subAgentTasks;
+    if (stored && Object.keys(stored).length > 0) {
+      restoreSubAgentRegistry(stored);
+      console.log(
+        '[ide-chat] 子 agent 任务表已恢复: threads=' + Object.keys(stored).length,
+      );
+    }
+  } catch (err) {
+    console.warn(
+      '[ide-chat] 子 agent 任务表恢复失败:',
+      err instanceof Error ? err.message : err,
+    );
+  }
 }
 
 /** 按窗口防抖的会话推送表（yunaWinId → 防抖函数） */
@@ -405,6 +563,8 @@ function reconcileAgentSessionsOnBoot(): void {
 
 // info 模块加载即执行 boot reconcile（幂等：无孤儿时零写入）
 reconcileAgentSessionsOnBoot();
+// info 模块加载即恢复子 agent 任务表（重启后抽屉回放数据源）
+restoreSubAgentTasksOnBoot();
 
 /** RPC 请求动作 → 参数元组 */
 export type IdeChatRpcReq = {
@@ -1270,31 +1430,29 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       }
       if (running && !entry) {
         // info 运行中但快照未及落库：派生临时 running 条目
-        return {
-          ok: true,
-          session: buildAgentSessionSnapshot(
-            threadId,
-            deriveStartedEntry(threadId, { lastUserText: '', lastAssistantText: '' }, running.startedAt),
-          ),
-        };
+        const session = buildAgentSessionSnapshot(
+          threadId,
+          deriveStartedEntry(threadId, { lastUserText: '', lastAssistantText: '' }, running.startedAt),
+        );
+        attachSubAgentLiveOutput(session);
+        return { ok: true, session };
       }
       if (running && entry && entry.status !== 'running') {
         // info 快照滞后（持久化为终态但实际又在运行）：以运行态覆盖
-        return {
-          ok: true,
-          session: buildAgentSessionSnapshot(
-            threadId,
-            deriveStartedEntry(threadId, {
-              lastUserText: entry.lastInputSummary,
-              lastAssistantText: '',
-            }, running.startedAt),
-          ),
-        };
+        const session = buildAgentSessionSnapshot(
+          threadId,
+          deriveStartedEntry(threadId, {
+            lastUserText: entry.lastInputSummary,
+            lastAssistantText: '',
+          }, running.startedAt),
+        );
+        attachSubAgentLiveOutput(session);
+        return { ok: true, session };
       }
-      return {
-        ok: true,
-        session: buildAgentSessionSnapshot(threadId, entry),
-      };
+      // info 终态条目也可能有存活的后台子任务流（TaskCreate 异步收尾），同样注入
+      const session = buildAgentSessionSnapshot(threadId, entry);
+      attachSubAgentLiveOutput(session);
+      return { ok: true, session };
     }
     // info 子 agent 输入注入：线程运行中时排队（interrupt 语义标记）；未运行提示走正常发送
     case 'agent:sendInput': {

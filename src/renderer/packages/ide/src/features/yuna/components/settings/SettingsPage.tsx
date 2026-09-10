@@ -26,6 +26,10 @@ import type { AppColorMode, ThemeTransitionOrigin } from '../../utils/colorMode'
 import type { McpServerConfig, McpServerStatus } from '../../types/mcpTypes';
 import { useI18n, type AppLocale, type TFunction } from '../../i18n';
 import { VoidSelect } from '../common/VoidSelect';
+import {
+	fetchOpenClawModelBridge,
+	type OpenClawModelBridgeData,
+} from './openclawModelBridge';
 
 const SettingsAgentPanel = lazy(() => import('./SettingsAgentPanel').then((m) => ({ default: m.SettingsAgentPanel })));
 const SettingsAgentBehaviorPanel = lazy(() =>
@@ -95,7 +99,7 @@ type ProviderOAuthLoginState = {
 
 const PROVIDER_OAUTH_LOGIN_UI_TIMEOUT_MS = 5 * 60_000;
 const OAUTH_LOGIN_PROVIDERS: OAuthProviderKind[] = ['codex', 'claude', 'antigravity'];
-type ProviderGroupId = 'manual' | OAuthProviderKind;
+type ProviderGroupId = 'manual' | OAuthProviderKind | 'openclaw';
 
 const PROVIDER_GROUPS: {
 	id: ProviderGroupId;
@@ -106,9 +110,16 @@ const PROVIDER_GROUPS: {
 	{ id: 'codex', labelKey: 'settings.providerGroup.codex', oauthProvider: 'codex' },
 	{ id: 'claude', labelKey: 'settings.providerGroup.claude', oauthProvider: 'claude' },
 	{ id: 'antigravity', labelKey: 'settings.providerGroup.antigravity', oauthProvider: 'antigravity' },
+	{ id: 'openclaw', labelKey: 'settings.providerGroup.openclaw' },
 ];
 
+/** 平台已配置提供商的稳定 id 前缀（由 openclawModelBridge 写入） */
+const OPENCLAW_PROVIDER_ID_PREFIX = 'ocp-';
+
 function providerGroupId(provider: UserLlmProvider): ProviderGroupId {
+	if (provider.id.startsWith(OPENCLAW_PROVIDER_ID_PREFIX)) {
+		return 'openclaw';
+	}
 	const oauthProvider = provider.oauthAuth?.provider;
 	if (oauthProvider === 'codex' || oauthProvider === 'claude' || oauthProvider === 'antigravity') {
 		return oauthProvider;
@@ -614,6 +625,19 @@ export function SettingsPage({
 	const oauthLoginTimeoutRef = useRef<number | undefined>(undefined);
 	const [sidebarWidth, setSidebarWidth] = useState(() => readSettingsSidebarWidth());
 	const [navPending, startNavTransition] = useTransition();
+	// info 平台（openclaw）已配置提供商/模型目录：只读展示分组，不参与本地持久化
+	const [openclawBridge, setOpenclawBridge] = useState<OpenClawModelBridgeData | null>(null);
+	useEffect(() => {
+		let cancelled = false;
+		void fetchOpenClawModelBridge().then((data) => {
+			if (!cancelled) {
+				setOpenclawBridge(data);
+			}
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, []);
 	const resolvedProviderIdentity = useMemo(
 		() => resolveProviderIdentitySettings(providerIdentity),
 		[providerIdentity]
@@ -696,25 +720,38 @@ export function SettingsPage({
 		};
 	}, [shell]);
 
+	// info 全量提供商视图 = 本地可编辑提供商 + 平台（openclaw）已配置提供商（只读）
+	const allProviders = useMemo(() => {
+		const local = modelProviders;
+		const remote = openclawBridge?.providers ?? [];
+		const known = new Set(local.map((p) => p.id));
+		return [...local, ...remote.filter((p) => !known.has(p.id))];
+	}, [modelProviders, openclawBridge]);
+
+	const allModelEntries = useMemo(
+		() => [...modelEntries, ...(openclawBridge?.entries ?? [])],
+		[modelEntries, openclawBridge]
+	);
+
 	const filteredProviders = useMemo(() => {
 		const q = deferredSearch.trim().toLowerCase();
 		if (!q) {
-			return modelProviders;
+			return allProviders;
 		}
-		return modelProviders.filter((p) => {
+		return allProviders.filter((p) => {
 			const pn = p.displayName.toLowerCase();
 			const pl = t(`settings.paradigm.${p.paradigm}`).toLowerCase();
 			if (pn.includes(q) || pl.includes(q)) {
 				return true;
 			}
-			const sub = modelEntries.filter((m) => m.providerId === p.id);
+			const sub = allModelEntries.filter((m) => m.providerId === p.id);
 			return sub.some((m) => {
 				const dn = m.displayName.toLowerCase();
 				const rn = m.requestName.toLowerCase();
 				return dn.includes(q) || rn.includes(q);
 			});
 		});
-	}, [deferredSearch, modelEntries, modelProviders, t]);
+	}, [deferredSearch, allModelEntries, allProviders, t]);
 
 	const groupedProviders = useMemo(
 		() =>
@@ -727,7 +764,7 @@ export function SettingsPage({
 
 	const modelsVisibleUnderProvider = useCallback(
 		(provider: UserLlmProvider) => {
-			const all = modelEntries.filter((m) => m.providerId === provider.id);
+			const all = allModelEntries.filter((m) => m.providerId === provider.id);
 			const q = deferredSearch.trim().toLowerCase();
 			if (!q) {
 				return all;
@@ -744,11 +781,15 @@ export function SettingsPage({
 				return dn.includes(q) || rn.includes(q);
 			});
 		},
-		[deferredSearch, modelEntries, t]
+		[allModelEntries, deferredSearch, t]
 	);
 
 	const patchProvider = useCallback(
 		(id: string, patch: Partial<UserLlmProvider>) => {
+			// info 平台（openclaw）提供商只读，不做本地补丁
+			if (id.startsWith(OPENCLAW_PROVIDER_ID_PREFIX)) {
+				return;
+			}
 			onChangeModelProviders(modelProviders.map((p) => (p.id === id ? { ...p, ...patch } : p)));
 		},
 		[modelProviders, onChangeModelProviders]
@@ -787,6 +828,10 @@ export function SettingsPage({
 
 	const patchEntry = useCallback(
 		(id: string, patch: Partial<UserModelEntry>) => {
+			// info 平台（openclaw）模型条目只读，不做本地补丁
+			if (id.startsWith('ocm-')) {
+				return;
+			}
 			onChangeModelEntries(modelEntries.map((e) => (e.id === id ? { ...e, ...patch } : e)));
 		},
 		[modelEntries, onChangeModelEntries]
@@ -1440,6 +1485,7 @@ export function SettingsPage({
 										const subModels = modelsVisibleUnderProvider(prov);
 										const discoverState = providerDiscoverStateById[prov.id];
 										const providerExpanded = expandedProviderIds[prov.id] === true;
+										const isPlatformManaged = prov.id.startsWith(OPENCLAW_PROVIDER_ID_PREFIX);
 										const providerBodyId = `settings-provider-body-${prov.id.replace(/[^A-Za-z0-9_-]/g, '-')}`;
 										const identityPreset = providerIdentityOverridePreset(prov);
 										const providerIdentityResolved =
@@ -1479,6 +1525,7 @@ export function SettingsPage({
 																	onChange={(e) => patchProvider(prov.id, { displayName: e.target.value })}
 																	placeholder={t('settings.providerNamePh')}
 																	autoComplete="off"
+																	disabled={isPlatformManaged}
 																/>
 															</label>
 															<label className="ref-settings-field ref-settings-field--compact">
@@ -1491,6 +1538,7 @@ export function SettingsPage({
 																		value: o.id,
 																		label: t(`settings.paradigm.${o.id}`),
 																	}))}
+																	disabled={isPlatformManaged}
 																/>
 															</label>
 															<label className="ref-settings-field ref-settings-field--compact">
@@ -1501,6 +1549,7 @@ export function SettingsPage({
 																	type="password"
 																	autoComplete="off"
 																	placeholder={t('settings.providerApiKeyPh')}
+																	disabled={isPlatformManaged}
 																/>
 															</label>
 															{prov.paradigm !== 'gemini' ? (
@@ -1515,6 +1564,7 @@ export function SettingsPage({
 																				: t('settings.placeholder.openaiBase')
 																		}
 																		autoComplete="off"
+																		disabled={isPlatformManaged}
 																	/>
 																</label>
 															) : null}
@@ -1636,9 +1686,12 @@ export function SettingsPage({
 																			: t('settings.searchProviderModels')}
 																	</button>
 																) : null}
+																{!isPlatformManaged ? (
 																<button type="button" className="ref-settings-add-model ref-settings-add-model--small" onClick={() => addModelToProvider(prov.id)}>
 																	{t('settings.addModelToProvider')}
 																</button>
+															) : null}
+															{!isPlatformManaged ? (
 																<button
 																	type="button"
 																	className="ref-settings-remove-model"
@@ -1647,6 +1700,7 @@ export function SettingsPage({
 																>
 																	{t('settings.removeProvider')}
 																</button>
+															) : null}
 															</div>
 														</div>
 														{discoverState?.status === 'done' && discoverState.message ? (
@@ -1668,6 +1722,8 @@ export function SettingsPage({
 															{subModels.map((m) => {
 																const maxOut = m.maxOutputTokens ?? DEFAULT_MODEL_MAX_OUTPUT_TOKENS;
 																const temperatureMode = m.temperatureMode === 'custom' ? 'custom' : 'auto';
+																// info 平台（openclaw）模型条目：只读展示，仅允许"设为默认"
+																const isPlatformModel = isPlatformManaged;
 																return (
 																	<li key={m.id} className="ref-settings-user-model-card ref-settings-user-model-card--v2 ref-settings-user-model-card--nested">
 																		<div className="ref-settings-model-v2-head">
@@ -1677,24 +1733,29 @@ export function SettingsPage({
 																					value={m.displayName}
 																					onChange={(e) => patchEntry(m.id, { displayName: e.target.value })}
 																					placeholder={t('settings.displayNamePh')}
+																					disabled={isPlatformModel}
 																				/>
 																			</label>
 																			<div className="ref-settings-model-v2-actions">
-																				{defaultModel === m.id ? (
+																				{isPlatformModel ? (
+																					<span className="ref-settings-default-pill">{t('settings.platformModelBadge')}</span>
+																				) : defaultModel === m.id ? (
 																					<span className="ref-settings-default-pill">{t('settings.defaultChat')}</span>
 																				) : (
 																					<button type="button" className="ref-settings-set-default" onClick={() => onPickDefaultModel(m.id)}>
 																						{t('settings.setDefault')}
 																					</button>
 																				)}
-																				<button
-																					type="button"
-																					className="ref-settings-remove-model"
-																					onClick={() => removeEntry(m.id)}
-																					title={t('settings.removeModel')}
-																				>
-																					{t('settings.removeModel')}
-																				</button>
+																				{!isPlatformModel ? (
+																					<button
+																						type="button"
+																						className="ref-settings-remove-model"
+																						onClick={() => removeEntry(m.id)}
+																						title={t('settings.removeModel')}
+																					>
+																						{t('settings.removeModel')}
+																					</button>
+																				) : null}
 																			</div>
 																		</div>
 																		<div className="ref-settings-model-v2-grid ref-settings-model-v2-grid--single">
@@ -1704,6 +1765,7 @@ export function SettingsPage({
 																					value={m.requestName}
 																					onChange={(e) => patchEntry(m.id, { requestName: e.target.value })}
 																					placeholder={t('settings.requestNamePh')}
+																					disabled={isPlatformModel}
 																				/>
 																			</label>
 																		</div>

@@ -962,15 +962,27 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
     }
 
-    // info 系统调用：默认程序打开（rel → 沙箱解析绝对路径后 shell.openPath）
+    // info 系统调用：默认程序打开（相对路径 → 沙箱解析；绝对路径直接使用，
+    // info 支持 transcript 等应用自身数据文件（位于 workspace 之外；对齐原版 shellHandlers 语义））
     case 'shell:openDefault': {
-      if (!root) {
-        return { ok: false, error: 'no-workspace' };
-      }
       const rel = asString(argAt(args, 0)).replace(/\\/g, '/');
-      const abs = resolveInRoot(root, rel);
-      if (!abs) {
-        return { ok: false, error: 'path-outside-workspace' };
+      if (!rel) {
+        return { ok: false, error: 'empty-path' };
+      }
+      let abs = rel;
+      if (!path.isAbsolute(abs)) {
+        if (!root) {
+          return { ok: false, error: 'no-workspace' };
+        }
+        const resolved = resolveInRoot(root, rel);
+        if (!resolved) {
+          return { ok: false, error: 'path-outside-workspace' };
+        }
+        abs = resolved;
+      }
+      const st = await fs.stat(abs).catch(() => null);
+      if (!st || !st.isFile()) {
+        return { ok: false, error: 'not-a-file' };
       }
       const err = await shell.openPath(abs);
       return err ? { ok: false, error: err } : { ok: true };

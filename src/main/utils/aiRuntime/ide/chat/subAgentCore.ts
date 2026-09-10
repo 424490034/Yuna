@@ -20,8 +20,18 @@ export interface SubAgentTask {
   result?: string;
   /** 创建时间 */
   createdAt: number;
+  /** 最近活动时间（live 增量/终态回填时刷新；对齐原版 runtime.updatedAt） */
+  updatedAt?: number;
   /** 终态时间 */
   finishedAt?: number;
+  /** 子 agent 自身对话骨架（初始 user 任务 + 各轮 assistant 纯文本输出；对齐原版 runtime.messages） */
+  messages?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  /** 实时 thinking 流（快照 live 透传；尾部截断由快照层负责） */
+  liveThinking?: string;
+  /** 实时正文流（纯文本 delta 累积） */
+  liveOutput?: string;
+  /** 过程轨迹（文本 + <tool_call>/<tool_result> legacy 标记；运行中供抽屉活动块流式渲染，终态后为回放存档并随持久化恢复） */
+  liveAssistantContent?: string;
   /** 执行上下文（Service 层持有：AbortController 等，Core 不解读） */
   runtime?: unknown;
 }
@@ -33,6 +43,12 @@ export function createSubAgentTask(seq: number, prompt: string, runtime?: unknow
     prompt,
     status: 'running',
     createdAt: Date.now(),
+    messages: [
+      { role: 'user', content: prompt },
+    ],
+    liveThinking: '',
+    liveOutput: '',
+    liveAssistantContent: '',
     runtime,
   };
 }
@@ -47,6 +63,19 @@ export type SubAgentRegistry = {
   get(taskId: string): SubAgentTask | undefined;
   /** 终态回填（仅 running 可迁移；返回是否迁移成功） */
   finish(taskId: string, status: 'completed' | 'failed' | 'stopped', result?: string): boolean;
+  /** 轨迹追加：live 三字段增量累积（thinking/text/tool 标记），供快照 live 透传 */
+  appendLive(
+    taskId: string,
+    patch: { thinking?: string; output?: string; assistant?: string },
+  ): void;
+  /** 轨迹回填：本轮 assistant 纯文本输出追加进子 agent 自身 messages 骨架 */
+  appendAssistantMessage(taskId: string, content: string): void;
+  /** live 段清空（终态收敛：快照不再携带流式文本） */
+  clearLive(taskId: string): void;
+  /** 导出全部任务（持久化用；剥离 runtime 执行上下文） */
+  snapshot(): Record<string, SubAgentTask[]>;
+  /** 从持久化数据恢复任务表（重启恢复；seq 续号避免新任务 id 冲突） */
+  restore(data: Record<string, SubAgentTask[]>): void;
 };
 
 /** 创建注册表（模块级单例由 Service 层持有） */
@@ -83,7 +112,83 @@ export function createSubAgentRegistry(): SubAgentRegistry {
       task.status = status;
       task.result = result;
       task.finishedAt = Date.now();
+      task.updatedAt = task.finishedAt;
       return true;
+    },
+    appendLive(taskId, patch) {
+      const task = registry.get(taskId);
+      if (!task) {
+        return;
+      }
+      // info 活动即刷新时间戳（对齐原版 runtime.updatedAt = Date.now()；快照/抽屉排序依据）
+      task.updatedAt = Date.now();
+      if (patch.thinking) {
+        task.liveThinking = (task.liveThinking ?? '') + patch.thinking;
+      }
+      if (patch.output) {
+        task.liveOutput = (task.liveOutput ?? '') + patch.output;
+      }
+      if (patch.assistant) {
+        task.liveAssistantContent = (task.liveAssistantContent ?? '') + patch.assistant;
+      }
+    },
+    appendAssistantMessage(taskId, content) {
+      const task = registry.get(taskId);
+      if (!task || !content) {
+        return;
+      }
+      task.messages = task.messages ?? [];
+      task.messages.push({ role: 'assistant', content });
+    },
+    clearLive(taskId) {
+      const task = registry.get(taskId);
+      if (!task) {
+        return;
+      }
+      task.liveThinking = '';
+      task.liveOutput = '';
+      task.liveAssistantContent = '';
+    },
+    snapshot() {
+      const out: Record<string, SubAgentTask[]> = {};
+      for (const [threadId, list] of byThread) {
+        // info 剥离 runtime 执行上下文（AbortController 不可序列化）与流式 thinking/output；
+        // info liveAssistantContent 为终态轨迹存档（legacy 工具标记），持久化供重启后回放
+        out[threadId] = list.map((task) => {
+          const { runtime: _runtime, liveThinking: _lt, liveOutput: _lo, ...rest } = task;
+          void _runtime;
+          void _lt;
+          void _lo;
+          return { ...rest };
+        });
+      }
+      return out;
+    },
+    restore(data) {
+      if (!data || typeof data !== 'object') {
+        return;
+      }
+      for (const [threadId, list] of Object.entries(data)) {
+        if (!Array.isArray(list) || list.length === 0) {
+          continue;
+        }
+        // info 重启恢复的任务统一收敛为终态（进程已不在，不可能仍在运行）；
+        // info liveAssistantContent 为轨迹存档，随持久化数据恢复供抽屉回放
+        const restored = list.map((t) => ({
+          ...t,
+          status: t.status === 'running' ? ('failed' as const) : t.status,
+          ...(t.status === 'running'
+            ? { result: '应用重启导致任务中断' }
+            : {}),
+          liveThinking: '',
+          liveOutput: '',
+        }));
+        byThread.set(threadId, restored);
+        const maxSeq = restored.reduce((m, t) => Math.max(m, Number(t.id.replace(/^ta-/, '')) || 0), 0);
+        if (maxSeq > seq) {
+          seq = maxSeq;
+        }
+      }
     },
   };
   return registry;

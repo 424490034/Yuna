@@ -118,4 +118,70 @@ describe('structuredAssistantCore', () => {
     expect((out.parts[0] as { type: 'tool'; result: string }).result).toBe('short');
     expect((out.parts[1] as { type: 'tool'; result: string }).result).toContain('truncated');
   });
+
+  // info 协议扩展字段（resultStructured/subParent/subDepth）：与渲染层 agentStructuredMessage 及统一数据源互通
+  it('pushTool/fillResult 支持多模态 resultStructured 并随 serialize 往返保留', () => {
+    const b = createStructuredTurnBuilder();
+    const structured = [
+      { type: 'text' as const, text: '识别结果：登录页' },
+      { type: 'image' as const, source: { type: 'base64', media_type: 'image/png', data: 'iVBOR' } },
+    ];
+    b.pushTool('call-s1', 'view_image', { relPath: 'a.png' }, structured);
+    b.fillResult('call-s1', '图片已读取', true, structured);
+    const p = parseAgentAssistantPayload(b.serialize())!;
+    const tool = p.parts[0] as (typeof p.parts)[number] & {
+      type: 'tool';
+      result: string;
+      resultStructured?: unknown;
+    };
+    expect(tool.resultStructured).toEqual(structured);
+    expect(tool.result).toBe('图片已读取');
+  });
+
+  it('fillResult 未传 resultStructured 时不覆盖已存值，未传 pushTool 时字段不落盘', () => {
+    const b = createStructuredTurnBuilder();
+    b.pushTool('call-s2', 'glob', {});
+    const raw = b.serialize();
+    expect(raw).not.toContain('resultStructured');
+    expect(raw).not.toContain('subParent');
+    expect(parseAgentAssistantPayload(raw)).not.toBeNull();
+  });
+
+  it('parse 容忍合法 resultStructured/subParent/subDepth（外部统一数据源数据可读）', () => {
+    const raw = stringifyAgentAssistantPayload({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [
+        {
+          type: 'tool',
+          toolUseId: 'call-n1',
+          name: 'TaskCreate',
+          args: {},
+          result: 'ok',
+          success: true,
+          resultStructured: [{ type: 'tool_reference', tool_name: 'glob' }],
+          subParent: 'call-parent',
+          subDepth: 1,
+        },
+      ],
+    });
+    const p = parseAgentAssistantPayload(raw)!;
+    expect(p.parts[0]).toMatchObject({
+      subParent: 'call-parent',
+      subDepth: 1,
+    });
+  });
+
+  it('parse 拒绝畸形 resultStructured/subParent/subDepth', () => {
+    const base = { type: 'tool', toolUseId: 'c', name: 'a', args: {}, result: 'r', success: true };
+    const buildPayload = (extra: Record<string, unknown>): string =>
+      stringifyAgentAssistantPayload({
+        _asyncAssistant: 1,
+        v: 1,
+        parts: [{ ...base, ...extra } as unknown as (typeof base) & { type: 'tool' }],
+      });
+    expect(parseAgentAssistantPayload(buildPayload({ resultStructured: [{ type: 'unknown-block' }] }))).toBeNull();
+    expect(parseAgentAssistantPayload(buildPayload({ subParent: 123 }))).toBeNull();
+    expect(parseAgentAssistantPayload(buildPayload({ subDepth: 'one' }))).toBeNull();
+  });
 });

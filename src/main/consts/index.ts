@@ -296,6 +296,10 @@ export enum StoreStorageKey {
   IdeYunaUsageStore = 'IDE_YUNA_USAGE_STORE',
   // info IDE Yuna 插件容器（已安装/市场/自定义根目录）
   IdeYunaPluginStore = 'IDE_YUNA_PLUGIN_STORE',
+  // info IDE Yuna 已知市场记录（多源市场缓存元数据）
+  IdeYunaMarketplaceStore = 'IDE_YUNA_MARKETPLACE_STORE',
+  // info IDE Yuna 插件 MCP overrides（server id → 启停/自启覆盖）
+  IdeYunaPluginMcpOverrides = 'IDE_YUNA_PLUGIN_MCP_OVERRIDES',
   IdeYunaTeamStore = 'IDE_YUNA_TEAM_STORE',
   IdeYunaAgentSnapshots = 'IDE_YUNA_AGENT_SNAPSHOTS',
   // info Yuna 浏览器抓包 AI 分析记录（最近分析列表持久化）

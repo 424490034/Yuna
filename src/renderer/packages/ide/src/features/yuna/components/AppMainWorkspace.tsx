@@ -3830,6 +3830,7 @@ function AppMainWorkspaceInner() {
 		onResumeAgent,
 		onCloseAgent,
 		onOpenAgentTranscript,
+		onRefreshAgentSession,
 		onSubAgentToastClick,
 	} = useAgentSessionActions({
 		shell,
@@ -3840,6 +3841,7 @@ function AppMainWorkspaceInner() {
 		agentRightSidebarView,
 		setSelectedAgent,
 		getAgentSession,
+		restoreAgentSession,
 		setAgentRightSidebarView,
 		setAgentRightSidebarOpen,
 		setCurrentId,
@@ -4370,6 +4372,7 @@ function AppMainWorkspaceInner() {
 		onResumeAgent,
 		onCloseAgent,
 		onOpenAgentTranscript,
+		onRefreshAgentSession,
 	});
 
 	const editorMainPanelProps = useEditorMainPanelProps({

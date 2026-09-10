@@ -18,10 +18,14 @@ export interface IdeUsageEvent {
   input?: number;
   output?: number;
   cacheRead?: number;
+  /** 缓存写入 token 数（Anthropic cache_creation_input_tokens 经 AI SDK inputTokenDetails 映射） */
+  cacheWrite?: number;
+  /** 对话模式（agent/plan/team 等，渲染端 Mode 列展示用） */
+  mode?: string;
 }
 
 /** 用量事件保留上限（超出淘汰最旧） */
-const MAX_USAGE_EVENTS = 500;
+export const MAX_USAGE_EVENTS = 500;
 
 /** 用量统计 electron-store（与 ideChatService 拆分实例，避免交叉写覆盖） */
 const usageStore = new Store<Record<string, unknown>>({

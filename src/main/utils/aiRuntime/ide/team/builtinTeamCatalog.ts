@@ -4,7 +4,7 @@
  * 文件格式：frontmatter（id/name/roleType/summary/category/assignmentKey）+ 正文（systemPrompt）。
  * 目录扫描位置与 skills 同款双候选：process.resourcesPath/resources 与 app.getAppPath()/resources。
  */
-import { readdir, readFile } from 'node:fs/promises';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { app } from 'electron';
 import { aiLogger } from '../../../logger';
@@ -98,44 +98,53 @@ function resolveCatalogRoots(): string[] {
 }
 
 /**
- * 扫描内置团队专家目录
+ * 扫描单个候选目录下的内置团队专家定义（目录不可读返回 null，继续尝试下一候选）
+ * @param root 目录绝对路径
+ */
+function readCatalogFromRoot(root: string): BuiltinTeamCatalog | null {
+  let files: string[];
+  try {
+    files = readdirSync(root).filter((f) => f.toLowerCase().endsWith('.md')).sort();
+  } catch {
+    return null;
+  }
+  const experts: BuiltinTeamExpertDef[] = [];
+  for (const file of files) {
+    try {
+      const raw = readFileSync(join(root, file), 'utf-8');
+      const { meta, body } = parseFrontmatter(raw);
+      const id = meta.id || file.replace(/\.md$/i, '');
+      const name = meta.name || id;
+      experts.push({
+        id,
+        name,
+        roleType: toRoleType(meta.roleType),
+        assignmentKey: meta.assignmentKey || id,
+        ...(meta.summary ? { summary: meta.summary } : {}),
+        category: meta.category || 'builtin',
+        sourceRelPath: `${TEAM_EXPERTS_DIR}/${file}`,
+        systemPrompt: body,
+      });
+    } catch (err) {
+      aiLogger.warn(
+        `[ide-team] 内置专家文件读取失败: ${file}, error=${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  return { repoPath: root, experts, error: null };
+}
+
+/**
+ * 同步扫描内置团队专家目录（运行时编排消费；目录小，与设置面板异步版结果一致）
  * @returns 目录扫描结果（目录缺失时 experts 为空、error 说明）
  */
-export async function scanBuiltinTeamCatalog(): Promise<BuiltinTeamCatalog> {
+export function scanBuiltinTeamCatalogSync(): BuiltinTeamCatalog {
   const roots = resolveCatalogRoots();
   const fallbackRoot = roots[roots.length - 1] ?? TEAM_EXPERTS_DIR;
   for (const root of roots) {
-    let files: string[];
-    try {
-      files = (await readdir(root)).filter((f) => f.toLowerCase().endsWith('.md')).sort();
-    } catch {
-      continue;
-    }
-    const experts: BuiltinTeamExpertDef[] = [];
-    for (const file of files) {
-      try {
-        const raw = await readFile(join(root, file), 'utf-8');
-        const { meta, body } = parseFrontmatter(raw);
-        const id = meta.id || file.replace(/\.md$/i, '');
-        const name = meta.name || id;
-        experts.push({
-          id,
-          name,
-          roleType: toRoleType(meta.roleType),
-          assignmentKey: meta.assignmentKey || id,
-          ...(meta.summary ? { summary: meta.summary } : {}),
-          category: meta.category || 'builtin',
-          sourceRelPath: `${TEAM_EXPERTS_DIR}/${file}`,
-          systemPrompt: body,
-        });
-      } catch (err) {
-        aiLogger.warn(
-          `[ide-team] 内置专家文件读取失败: ${file}, error=${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    }
-    if (files.length > 0 || experts.length > 0) {
-      return { repoPath: root, experts, error: null };
+    const result = readCatalogFromRoot(root);
+    if (result) {
+      return result;
     }
   }
   return {
@@ -143,6 +152,14 @@ export async function scanBuiltinTeamCatalog(): Promise<BuiltinTeamCatalog> {
     experts: [],
     error: `内置团队专家目录不存在或为空: ${fallbackRoot}`,
   };
+}
+
+/**
+ * 扫描内置团队专家目录（设置面板 RPC 消费；内部复用同步扫描）
+ * @returns 目录扫描结果（目录缺失时 experts 为空、error 说明）
+ */
+export async function scanBuiltinTeamCatalog(): Promise<BuiltinTeamCatalog> {
+  return scanBuiltinTeamCatalogSync();
 }
 
 /** 渲染层 team:getBuiltinCatalog 响应载荷 */

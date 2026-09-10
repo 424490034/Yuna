@@ -12,6 +12,10 @@ import { app } from 'electron';
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs/promises';
+import {
+  mkdirSync as nodeFsMkdirSync,
+  appendFileSync as nodeFsAppendFileSync,
+} from 'node:fs';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
@@ -210,7 +214,18 @@ import {
   resetYunaBrowserConfigForHost,
 } from '../../ide/browser/browserConfigCore';
 // info 结构化轮次构建器与历史回放置核
-import { createStructuredTurnBuilder } from './structuredAssistantCore';
+import {
+  createStructuredTurnBuilder,
+  type AgentToolResultContent,
+  type AgentToolResultContentBlock,
+} from './structuredAssistantCore';
+// info 子 agent 轨迹三通道：legacy 工具标记（抽屉活动块渲染数据源）+ transcript 落盘 appender
+import {
+  toolCallMarkerLegacy,
+  toolResultMarkerLegacy,
+  createTranscriptAppender,
+  type TranscriptAppender,
+} from './subAgentTranscriptCore';
 import { buildAssistantModelMessages } from './chatHistoryReplayCore';
 import { getGitContextBlock } from './gitContextBlock';
 import {
@@ -229,28 +244,146 @@ import {
 const subAgentRegistry = createSubAgentRegistry();
 
 /**
- * 子 agent 实时输出接收器（chatRpc 模块加载时注册注入）
- * 职责：liveOutput 置存累积 + agent_session_sync 防抖推送（快照属主在 chatRpc，反向注入规避循环依赖）
+ * 子 agent 轨迹接收器（chatRpc 模块加载时注册注入）
+ * 职责：子 agent live 三字段累积 + transcript 落盘 + agent_session_sync 防抖推送
+ * （快照属主在 chatRpc，反向注入规避循环依赖）
  */
 let subAgentLiveTextSink:
   | ((
       yunaWinId: string,
       threadId: string,
       agentId: string,
-      delta: string,
+      patch: {
+        thinking?: string;
+        output?: string;
+        assistant?: string;
+        transcript?: string;
+      },
     ) => void)
   | undefined;
 
-/** 注册子 agent 实时输出接收器（由 chatRpc 在模块加载时调用一次） */
+/** 注册子 agent 轨迹接收器（由 chatRpc 在模块加载时调用一次） */
 export function registerSubAgentLiveTextSink(
   fn: (
     yunaWinId: string,
     threadId: string,
     agentId: string,
-    delta: string,
+    patch: {
+      thinking?: string;
+      output?: string;
+      assistant?: string;
+      transcript?: string;
+    },
   ) => void,
 ): void {
   subAgentLiveTextSink = fn;
+}
+
+/** 子 agent 快照视图（对齐原版 snapshotFromRuntime 的 live/messages 语义） */
+export type SubAgentSnapshotView = {
+  id: string;
+  status: 'running' | 'completed' | 'failed' | 'stopped';
+  title: string;
+  lastResultSummary: string;
+  lastError: string | null;
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  liveThinking: string;
+  liveOutput: string;
+  liveAssistantContent: string;
+  /** 终态任务轨迹存档（legacy 工具标记累积；对齐原版 lastAssistantFullContent = structured.serialize() 的回放数据源） */
+  archivedAssistantContent: string;
+  /** 最近活动时间（startedAt/updatedAt 派生；抽屉排序与「刚刚」文案依据） */
+  updatedAt: number;
+};
+
+/** live 尾部截断（对齐原版 MAX_LIVE_AGENT_SIDEBAR_CHARS = 20_000） */
+function tailLiveText(raw: string, max = 20_000): string {
+  return raw.length > max ? raw.slice(-max) : raw;
+}
+
+/** 读取指定子 agent 的快照视图（不存在返回 null） */
+export function getSubAgentSnapshotView(
+  taskId: string,
+): SubAgentSnapshotView | null {
+  const task = subAgentRegistry.get(taskId);
+  if (!task) {
+    return null;
+  }
+  const running = task.status === 'running';
+  return {
+    id: task.id,
+    status: task.status,
+    title: task.prompt,
+    lastResultSummary: task.result ?? '',
+    lastError: task.status === 'failed' ? (task.result ?? null) : null,
+    messages: (task.messages ?? []).map((m) => ({ ...m })),
+    // info live 字段仅运行中透传（对齐原版 exposeLiveTail = Boolean(runtime.runPromise)）
+    liveThinking: running ? tailLiveText(task.liveThinking ?? '') : '',
+    liveOutput: running ? tailLiveText(task.liveOutput ?? '') : '',
+    liveAssistantContent: running
+      ? tailLiveText(task.liveAssistantContent ?? '')
+      : '',
+    // info 终态任务的 legacy 工具轨迹转为存档透传（回放数据源；运行中为空避免双路注入）
+    archivedAssistantContent: running
+      ? ''
+      : tailLiveText(task.liveAssistantContent ?? ''),
+    updatedAt: task.updatedAt ?? task.finishedAt ?? task.createdAt,
+  };
+}
+
+/** 列出指定线程全部子 agent 快照视图 */
+export function listSubAgentSnapshotViews(
+  threadId: string,
+): SubAgentSnapshotView[] {
+  return subAgentRegistry
+    .list(threadId)
+    .map((t) => getSubAgentSnapshotView(t.id))
+    .filter((v): v is SubAgentSnapshotView => v !== null);
+}
+
+/** 导出子 agent 任务表（持久化落盘用；剥离 runtime 与 live 流式态） */
+export function snapshotSubAgentRegistry(): Record<string, unknown> {
+  return subAgentRegistry.snapshot();
+}
+
+/** 从持久化数据恢复子 agent 任务表（启动时调用；running 任务收敛为中断失败） */
+export function restoreSubAgentRegistry(data: unknown): void {
+  subAgentRegistry.restore(
+    data as Parameters<typeof subAgentRegistry.restore>[0],
+  );
+}
+
+/** 子 agent 终态清段（live 三字段收敛 + 快照推送；transcript 落盘文件保留） */
+function clearSubAgentLiveSink(
+  yunaWinId: string,
+  threadId: string,
+  agentId: string,
+): void {
+  subAgentLiveTextSink?.(yunaWinId, threadId, agentId, {
+    thinking: '',
+    output: '',
+    assistant: '',
+  });
+}
+
+/**
+ * 子 agent transcript 根目录（惰性求值：app ready 前 userData 未就绪）
+ * 位置：<userData>/subagent_transcripts/，与 IDE 对话快照存储同级（对齐原版 store 同目录语义）
+ */
+let subAgentTranscriptStoreDirCache: string | null | undefined;
+function resolveSubAgentTranscriptStoreDir(): string | null {
+  if (subAgentTranscriptStoreDirCache !== undefined) {
+    return subAgentTranscriptStoreDirCache;
+  }
+  try {
+    subAgentTranscriptStoreDirCache = path.join(
+      app.getPath('userData'),
+      'subagent_transcripts',
+    );
+  } catch {
+    subAgentTranscriptStoreDirCache = null;
+  }
+  return subAgentTranscriptStoreDirCache;
 }
 
 /** IDE 渲染层聊天事件推送通道（webContents.send） */
@@ -2652,6 +2785,19 @@ export async function buildIdeToolSet(
         },
       });
     }
+    // info 过程/结果阶段边界标记工具：模型在结束探索、开始输出最终答案前调用一次，
+    // info 渲染层把它解析为 outcome_marker，其后的内容（总结 markdown/编辑/命令）移出 preflight 壳
+    set['begin_outcome'] = aiTool({
+      description:
+        'Mark the boundary between the preflight phase (thinking, exploration, tool calls) and the outcome phase ' +
+        '(your final answer / summary / file edits / commands). Call this tool exactly once, immediately before you ' +
+        'start producing the final answer for the user. After calling this tool you may proceed to write the summary ' +
+        'markdown, perform edits, or output command fences — all of those will be rendered outside the preflight shell. ' +
+        'Do NOT call this tool while you are still exploring or thinking; the very first call wins and cannot be ' +
+        'reversed in the same turn. Skip this tool entirely if your reply has no exploration phase.',
+      inputSchema: z.object({}),
+      execute: async (): Promise<string> => 'outcome phase started',
+    });
     // info 子 agent 任务族：后台派发/查询/停止（创建/列表/查询/输出/停止）
     if (threadId && workspaceRoot) {
       set['TaskCreate'] = aiTool({
@@ -2769,42 +2915,183 @@ export async function buildIdeToolSet(
                 stopWhen: stepCountIs(8),
                 abortSignal: controller.signal,
               });
-              // info 子 agent 流式输出：文本增量累积会话快照 liveOutput + 嵌套 delta 事件透传（渲染层凭 parentToolCallId 分流不污染主消息流）
+              // info 子 agent 轨迹三通道（对齐原版 managedSubagents）：
+              // info ①live 三字段（liveThinking/liveOutput/liveAssistantContent 含 legacy 工具标记）→ 抽屉实时渲染
+              // info ②transcript .md 落盘（正文/thinking 全文 + [tool]/[result] 摘要）
+              // info ③registry messages（子 agent 自身对话骨架，TaskOutput 与快照回放数据源）
+              const appendTranscript: TranscriptAppender =
+                createTranscriptAppender(
+                  resolveSubAgentTranscriptStoreDir(),
+                  (file, chunk) => {
+                    nodeFsMkdirSync(path.dirname(file), { recursive: true });
+                    nodeFsAppendFileSync(file, chunk, 'utf8');
+                  },
+                );
+              // info 子 agent 流式输出：全事件集处理（文本/思考/工具调用/工具结果），渲染层凭 parentToolCallId 分流不污染主消息流
               for await (const part of withIdleTimeout(
                 subStream.fullStream,
                 SUB_STREAM_IDLE_TIMEOUT_MS,
                 controller.signal,
               )) {
-                if (part.type !== 'text-delta') {
-                  // info 范围控制：thinking/tool 事件暂不透传（仅文本增量）
-                  continue;
+                switch (part.type) {
+                  case 'text-delta': {
+                    // info AI SDK 字段兼容：text-delta 增量优先读 delta，兼容 provider 差异回退 text
+                    const delta =
+                      (part as unknown as { delta?: string }).delta ??
+                      (part as unknown as { text?: string }).text ??
+                      '';
+                    if (!delta) {
+                      continue;
+                    }
+                    subAgentRegistry.appendLive(task.id, {
+                      output: delta,
+                      assistant: delta,
+                    });
+                    appendTranscript(threadId, task.id, delta);
+                    // info 轨迹接收器：live 累积 + transcript 落盘 + 快照防抖推送
+                    subAgentLiveTextSink?.(nestedWinId, threadId, task.id, {
+                      output: delta,
+                      assistant: delta,
+                      transcript: delta,
+                    });
+                    // info 嵌套 delta 事件：不带 streamNonce（后台流不属于主轮序号，迟到由渲染层 inFlight 门控兜底）
+                    pushIdeChatEvent(nestedWinId, {
+                      type: 'delta',
+                      threadId,
+                      text: delta,
+                      parentToolCallId: nestedParentId,
+                      agentId: task.id,
+                    });
+                    break;
+                  }
+                  case 'reasoning-delta': {
+                    // info 思考增量：liveThinking 累积 + transcript 记录（与原版 onThinkingDelta 对齐）
+                    const think =
+                      (part as unknown as { delta?: string }).delta ?? '';
+                    if (!think) {
+                      continue;
+                    }
+                    subAgentRegistry.appendLive(task.id, { thinking: think });
+                    appendTranscript(threadId, task.id, think);
+                    subAgentLiveTextSink?.(nestedWinId, threadId, task.id, {
+                      thinking: think,
+                      transcript: think,
+                    });
+                    pushIdeChatEvent(nestedWinId, {
+                      type: 'thinking_delta',
+                      threadId,
+                      text: think,
+                      parentToolCallId: nestedParentId,
+                      agentId: task.id,
+                    });
+                    break;
+                  }
+                  case 'tool-call': {
+                    // info 工具调用：liveAssistantContent 追加 legacy 标记（抽屉活动块）+ transcript 摘要
+                    // info AI SDK 6 字段为 input（旧版 args），双字段兼容读取
+                    const args =
+                      (part as unknown as { input?: unknown }).input ??
+                      (part as unknown as { args?: unknown }).args ??
+                      {};
+                    const name =
+                      (part as unknown as { toolName?: string }).toolName ?? '';
+                    const argsJson = JSON.stringify(args);
+                    subAgentRegistry.appendLive(task.id, {
+                      assistant: toolCallMarkerLegacy(
+                        name,
+                        args as Record<string, unknown>,
+                      ),
+                    });
+                    appendTranscript(
+                      threadId,
+                      task.id,
+                      `\n[tool] ${name} ${argsJson.slice(0, 200)}\n`,
+                    );
+                    subAgentLiveTextSink?.(nestedWinId, threadId, task.id, {
+                      assistant: toolCallMarkerLegacy(
+                        name,
+                        args as Record<string, unknown>,
+                      ),
+                      transcript: `\n[tool] ${name} ${argsJson.slice(0, 200)}\n`,
+                    });
+                    // info 嵌套 tool_call 事件透传（对齐原版 nestedEmit；渲染层凭 parentToolCallId 分流）
+                    pushIdeChatEvent(nestedWinId, {
+                      type: 'tool_call',
+                      threadId,
+                      name,
+                      args: argsJson,
+                      toolCallId:
+                        (part as unknown as { toolCallId?: string })
+                          .toolCallId ?? `${task.id}-tc-${Date.now()}`,
+                      parentToolCallId: nestedParentId,
+                      agentId: task.id,
+                    });
+                    break;
+                  }
+                  case 'tool-result':
+                  case 'tool-error': {
+                    // info 工具结果（含失败）：liveAssistantContent 追加 legacy 结果标记 + transcript 摘要
+                    // info AI SDK 6 成功字段为 output（旧版 result），双字段兼容读取
+                    const success = part.type === 'tool-result';
+                    const rawResult = success
+                      ? ((part as unknown as { output?: unknown }).output ??
+                        (part as unknown as { result?: unknown }).result)
+                      : (part as unknown as { error?: unknown }).error;
+                    const resultText =
+                      typeof rawResult === 'string'
+                        ? rawResult
+                        : (JSON.stringify(rawResult) ?? '');
+                    const name =
+                      (part as unknown as { toolName?: string }).toolName ?? '';
+                    subAgentRegistry.appendLive(task.id, {
+                      assistant: toolResultMarkerLegacy(
+                        name,
+                        resultText,
+                        success,
+                      ),
+                    });
+                    appendTranscript(
+                      threadId,
+                      task.id,
+                      `\n[result] ${name} success=${success}\n`,
+                    );
+                    subAgentLiveTextSink?.(nestedWinId, threadId, task.id, {
+                      assistant: toolResultMarkerLegacy(
+                        name,
+                        resultText,
+                        success,
+                      ),
+                      transcript: `\n[result] ${name} success=${success}\n`,
+                    });
+                    // info 嵌套 tool_result 事件透传（对齐原版 nestedEmit；渲染层凭 parentToolCallId 分流）
+                    pushIdeChatEvent(nestedWinId, {
+                      type: 'tool_result',
+                      threadId,
+                      name,
+                      result: resultText,
+                      success,
+                      toolCallId:
+                        (part as unknown as { toolCallId?: string })
+                          .toolCallId ?? `${task.id}-tc-${Date.now()}`,
+                      parentToolCallId: nestedParentId,
+                      agentId: task.id,
+                    });
+                    break;
+                  }
+                  default:
+                    // info 其余事件（tool-input-start/delta 等）：暂不透传（对齐原版 nestedEmit 消费端丢弃语义）
+                    break;
                 }
-                // info AI SDK 字段兼容：text-delta 增量优先读 delta，兼容 provider 差异回退 text
-                const delta =
-                  (part as unknown as { delta?: string }).delta ??
-                  (part as unknown as { text?: string }).text ??
-                  '';
-                if (!delta) {
-                  continue;
-                }
-                // info 快照实时增量（agent_session_sync 防抖推送数据源；空窗或未注册时静默跳过）
-                subAgentLiveTextSink?.(nestedWinId, threadId, task.id, delta);
-                // info 嵌套 delta 事件：不带 streamNonce（后台流不属于主轮序号，迟到由渲染层 inFlight 门控兜底）
-                pushIdeChatEvent(nestedWinId, {
-                  type: 'delta',
-                  threadId,
-                  text: delta,
-                  parentToolCallId: nestedParentId,
-                  agentId: task.id,
-                });
               }
               // info final 文本为 PromiseLike：await 拿稳定全文（流已耗尽，立即 resolve）
               const subResult = await subStream;
               const finalText = await subResult.text;
               const resultText = finalText.trim() || '（子 agent 无输出）';
+              // info 子 agent 自身对话骨架回填（快照 messages 渲染 + TaskOutput 读取数据源）
+              subAgentRegistry.appendAssistantMessage(task.id, resultText);
               subAgentRegistry.finish(task.id, 'completed', resultText);
-              // info 清空该子 agent 实时输出段（终态快照不再携带流式文本，随防抖 sync 收敛）
-              subAgentLiveTextSink?.(nestedWinId, threadId, task.id, '');
+              // info 终态收敛：live 三字段清空（快照不再携带流式文本；transcript 文件保留）
+              clearSubAgentLiveSink(nestedWinId, threadId, task.id);
               // info memoryScope 记忆沉淀（fire-and-forget）：scope≠none 时按任务结果追写 per-agent MEMORY.md
               if (matchedDef && matchedDef.memoryScope !== 'none') {
                 try {
@@ -2838,8 +3125,8 @@ export async function buildIdeToolSet(
                 err instanceof Error ? err.message : String(err),
               );
               if (finished) {
-                // info 清空该子 agent 实时输出段（失败终态清理）
-                subAgentLiveTextSink?.(nestedWinId, threadId, task.id, '');
+                // info 失败终态清理：live 三字段收敛（transcript 文件保留）
+                clearSubAgentLiveSink(nestedWinId, threadId, task.id);
                 // info 通知宿主窗口：后台子任务失败（渲染层 toast + 线程刷新）
                 onBackgroundTaskDone?.({
                   agentId: task.id,
@@ -2880,7 +3167,7 @@ export async function buildIdeToolSet(
       });
       set['TaskOutput'] = aiTool({
         description:
-          'Read the latest output of a sub-agent task (non-blocking; returns running state if not finished).',
+          'Read the conversation messages produced so far by a sub-agent task (non-blocking; returns running state if not finished).',
         inputSchema: z.object({ taskId: z.string().min(1) }),
         execute: async (input: { taskId: string }): Promise<string> => {
           const task = subAgentRegistry.get(input.taskId);
@@ -2889,6 +3176,13 @@ export async function buildIdeToolSet(
           }
           if (task.status === 'running') {
             return `running: ${task.id} 尚未完成（可用 TaskStop 停止）`;
+          }
+          // info 对齐原版：优先拼接子 agent 自身对话骨架的 assistant 输出（多轮任务可读全过程）
+          const assistantOutputs = (task.messages ?? [])
+            .filter((m) => m.role === 'assistant')
+            .map((m) => m.content);
+          if (assistantOutputs.length > 0) {
+            return assistantOutputs.join('\n\n');
           }
           return task.result ?? '（无输出）';
         },
@@ -2911,12 +3205,11 @@ export async function buildIdeToolSet(
           );
           // info 仅本次真正转 stopped 才通知宿主窗口；已非运行态的重复停止不再误报"已停止"
           if (stopped) {
-            // info 停止的子任务清空实时输出段（与 completed/failed 终态对齐）
-            subAgentLiveTextSink?.(
+            // info 停止的子任务清空 live 三字段（与 completed/failed 终态对齐）
+            clearSubAgentLiveSink(
               interaction?.yunaWinId ?? '',
               threadId,
               task.id,
-              '',
             );
             onBackgroundTaskDone?.({
               agentId: task.id,
@@ -3106,6 +3399,10 @@ const IDE_AGENT_SYSTEM_PROMPT = [
   '需要实时信息时优先调用 web__search，再按需用 web__fetch 阅读具体页面；',
   '工具结果仅作参考，最终回答需自行归纳，不要原样粘贴大段工具输出。',
   '无法确定的信息要明确说明，禁止编造。',
+  '阶段边界标记（begin_outcome）：当任务包含探索阶段（思考/读文件/检索/子任务调用）时，',
+  '在探索结束、准备输出最终答案（总结 markdown/编辑/命令）之前，恰好调用一次 begin_outcome 工具。',
+  '界面据此把之后的内容移出「过程」折叠壳，直接展示在回复正文区。',
+  '纯一问一答、没有任何工具调用的回复无需调用该工具。',
 ].join('\n');
 
 /**
@@ -3783,6 +4080,52 @@ const READ_ONLY_IDE_TOOLS = new Set<string>([
   'view_image',
 ]);
 
+/**
+ * 从适配器 tool-result 载荷提取（降级文本, 结构化结果）。
+ * 兼容两种形状：适配器直出的纯文本值；AI SDK ToolResultOutput 的 {type:'content'|'text', value} 形状。
+ * content 形状的多模态块（text/media）提取为 resultStructured 持久化（对齐原版 structuredContent 语义）。
+ */
+function extractToolResultPayload(raw: unknown): {
+  resultText: string;
+  resultStructured?: AgentToolResultContent;
+} {
+  if (typeof raw === 'string') {
+    return { resultText: raw };
+  }
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const rec = raw as Record<string, unknown>;
+    // info AI SDK content 形状：{type:'content', value:[{type:'text',text}|{type:'media',mediaType,data}]}
+    if (rec.type === 'content' && Array.isArray(rec.value)) {
+      const blocks: AgentToolResultContentBlock[] = rec.value.map((item) => {
+        const b = (item ?? {}) as Record<string, unknown>;
+        if (b.type === 'text' && typeof b.text === 'string') {
+          return { type: 'text', text: b.text };
+        }
+        if (b.type === 'media') {
+          return {
+            type: 'image',
+            source: {
+              type: 'base64',
+              media_type: b.mediaType,
+              data: b.data,
+            },
+          };
+        }
+        return { type: 'text', text: '[不支持的结构化结果块]' };
+      });
+      const flatText = blocks
+        .map((b) => (b.type === 'text' ? b.text : '[图片]'))
+        .join('\n');
+      return { resultText: flatText, resultStructured: blocks };
+    }
+    // info AI SDK text 形状：{type:'text', value:string}
+    if (rec.type === 'text' && typeof rec.value === 'string') {
+      return { resultText: rec.value };
+    }
+  }
+  return { resultText: JSON.stringify(raw) ?? '' };
+}
+
 /** 单次轮次参数增量字符上限（超限静默停止发射，UI 保留已收到的部分） */
 const MAX_STREAMING_TOOL_ARG_CHARS = 20000;
 
@@ -4170,29 +4513,27 @@ export async function runIdeChatTurn(
           });
           break;
         }
-        case 'tool-result':
-          // info 结果回填构建器（非字符串结果序列化存储）
+        case 'tool-result': {
+          // info 结果回填构建器：兼容纯文本与 AI SDK content 多模态形状，结构化结果一并持久化
+          const extracted = extractToolResultPayload(evt.result);
           turnBuilder.fillResult(
             evt.toolCallId ?? '',
-            typeof evt.result === 'string'
-              ? evt.result
-              : (JSON.stringify(evt.result) ?? ''),
+            extracted.resultText,
             true,
+            extracted.resultStructured,
           );
           consecutiveToolFailures = 0;
           pushIdeChatEvent(yunaWinId, {
             type: 'tool_result',
             threadId,
             name: evt.toolName,
-            result:
-              typeof evt.result === 'string'
-                ? evt.result
-                : (JSON.stringify(evt.result) ?? ''),
+            result: extracted.resultText,
             success: true,
             ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
           break;
+        }
         case 'tool-error': {
           // info 失败结果同样回填（中断判定依赖 success=false 且 result 非空）
           turnBuilder.fillResult(

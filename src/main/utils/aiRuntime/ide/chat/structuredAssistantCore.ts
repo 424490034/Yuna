@@ -2,7 +2,28 @@
 /**
  * Agent 助手消息的结构化持久化协议（主进程侧）：
  * 磁盘存 JSON（{_asyncAssistant:1, v:1, parts}），发 API 时由 chatHistoryReplayCore 展开为原生 tool 序列。
+ * 协议字段与渲染层 agentStructuredMessage（及外部统一数据源）互通：
+ * tool 块支持 resultStructured（多模态结构化结果：text/image/tool_reference）与
+ * subParent/subDepth（嵌套子 agent 工具轨迹标记）。
  */
+
+/** 结构化结果文本块 */
+export type AgentToolResultTextBlock = { type: 'text'; text: string };
+
+/** 结构化结果图片块（source 为 base64/url 来源描述） */
+export type AgentToolResultImageBlock = { type: 'image'; source: Record<string, unknown> };
+
+/** 结构化结果工具引用块 */
+export type AgentToolResultReferenceBlock = { type: 'tool_reference'; tool_name: string };
+
+/** 结构化工具结果内容块联合 */
+export type AgentToolResultContentBlock =
+  | AgentToolResultTextBlock
+  | AgentToolResultImageBlock
+  | AgentToolResultReferenceBlock;
+
+/** 结构化工具结果内容（纯文本或块数组） */
+export type AgentToolResultContent = string | AgentToolResultContentBlock[];
 
 /** 文本块 */
 export type AgentAssistantTextPart = { type: 'text'; text: string };
@@ -14,7 +35,13 @@ export type AgentAssistantToolPart = {
   name: string;
   args: Record<string, unknown>;
   result: string;
+  /** 多模态结构化结果（与文本 result 并存；Anthropic structuredContent / AI SDK content 输出的持久化形态） */
+  resultStructured?: AgentToolResultContent;
   success: boolean;
+  /** 嵌套子 agent 工具轨迹标记：所属主工具调用 id */
+  subParent?: string;
+  /** 嵌套子 agent 深度（从 1 起） */
+  subDepth?: number;
 };
 
 /** 协议块联合 */
@@ -31,6 +58,36 @@ export type AgentAssistantPayload = {
 export function isStructuredAssistantMessage(raw: string): boolean {
   const s = raw.trimStart();
   return s.startsWith('{') && s.includes('"_asyncAssistant":1');
+}
+
+/** 结构化结果内容校验（与渲染层 agentStructuredMessage 同款规则；畸形返回 false） */
+export function isValidStructuredToolResultContent(value: unknown): value is AgentToolResultContent {
+  if (typeof value === 'string') {
+    return true;
+  }
+  if (!Array.isArray(value)) {
+    return false;
+  }
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return false;
+    }
+    const block = item as Record<string, unknown>;
+    if (block.type === 'text') {
+      if (typeof block.text !== 'string') return false;
+      continue;
+    }
+    if (block.type === 'tool_reference') {
+      if (typeof block.tool_name !== 'string') return false;
+      continue;
+    }
+    if (block.type === 'image') {
+      if (!block.source || typeof block.source !== 'object') return false;
+      continue;
+    }
+    return false;
+  }
+  return true;
 }
 
 /** 解析并校验结构化载荷（畸形返回 null） */
@@ -61,6 +118,18 @@ export function parseAgentAssistantPayload(raw: string): AgentAssistantPayload |
           return null;
         }
         if (typeof pt.result !== 'string' || typeof pt.success !== 'boolean') {
+          return null;
+        }
+        if (
+          pt.resultStructured !== undefined &&
+          !isValidStructuredToolResultContent(pt.resultStructured)
+        ) {
+          return null;
+        }
+        if (pt.subParent !== undefined && typeof pt.subParent !== 'string') {
+          return null;
+        }
+        if (pt.subDepth !== undefined && typeof pt.subDepth !== 'number') {
           return null;
         }
       } else {
@@ -122,9 +191,19 @@ export interface StructuredTurnBuilder {
   /** 追加文本增量（相邻文本合并进同一文本块） */
   appendText(text: string): void;
   /** 登记一次工具调用（参数为已解析对象） */
-  pushTool(toolUseId: string, name: string, args: Record<string, unknown>): void;
-  /** 回填工具结果（result 空串约定为中断未完成） */
-  fillResult(toolUseId: string, result: string, success: boolean): void;
+  pushTool(
+    toolUseId: string,
+    name: string,
+    args: Record<string, unknown>,
+    resultStructured?: AgentToolResultContent,
+  ): void;
+  /** 回填工具结果（result 空串约定为中断未完成；resultStructured 可选多模态结构化结果） */
+  fillResult(
+    toolUseId: string,
+    result: string,
+    success: boolean,
+    resultStructured?: AgentToolResultContent,
+  ): void;
   /** 是否无任何内容 */
   isEmpty(): boolean;
   /** 序列化为落库字符串 */
@@ -152,15 +231,36 @@ export function createStructuredTurnBuilder(): StructuredTurnBuilder {
       }
       parts.push({ type: 'text', text });
     },
-    pushTool(toolUseId: string, name: string, args: Record<string, unknown>): void {
-      parts.push({ type: 'tool', toolUseId, name, args, result: '', success: false });
+    pushTool(
+      toolUseId: string,
+      name: string,
+      args: Record<string, unknown>,
+      resultStructured?: AgentToolResultContent,
+    ): void {
+      parts.push({
+        type: 'tool',
+        toolUseId,
+        name,
+        args,
+        result: '',
+        ...(resultStructured !== undefined ? { resultStructured } : {}),
+        success: false,
+      });
     },
-    fillResult(toolUseId: string, result: string, success: boolean): void {
+    fillResult(
+      toolUseId: string,
+      result: string,
+      success: boolean,
+      resultStructured?: AgentToolResultContent,
+    ): void {
       for (let i = parts.length - 1; i >= 0; i--) {
         const p = parts[i];
         if (p.type === 'tool' && p.toolUseId === toolUseId) {
           p.result = result;
           p.success = success;
+          if (resultStructured !== undefined) {
+            p.resultStructured = resultStructured;
+          }
           return;
         }
       }

@@ -15,6 +15,8 @@ export interface AccumulatedUsage {
   totalTokens: number;
   // info 缓存读取 token 数（部分 Provider 提供）
   cachedTokens: number;
+  // info 缓存写入 token 数（Anthropic cache_creation_input_tokens 等，部分 Provider 提供）
+  cachedWriteTokens: number;
   // info 推理 token 数（reasoning 模型提供）
   reasoningTokens: number;
 }
@@ -25,6 +27,7 @@ const ZERO_USAGE: AccumulatedUsage = {
   outputTokens: 0,
   totalTokens: 0,
   cachedTokens: 0,
+  cachedWriteTokens: 0,
   reasoningTokens: 0,
 };
 
@@ -38,6 +41,7 @@ export function mergeUsage(
     outputTokens: a.outputTokens + b.outputTokens,
     totalTokens: a.totalTokens + b.totalTokens,
     cachedTokens: a.cachedTokens + b.cachedTokens,
+    cachedWriteTokens: a.cachedWriteTokens + b.cachedWriteTokens,
     reasoningTokens: a.reasoningTokens + b.reasoningTokens,
   };
 }
@@ -69,6 +73,12 @@ export function extractStepUsage(step: {
         0,
     ) || 0;
 
+  // info 缓存写入 token（Anthropic cache_creation_input_tokens → inputTokenDetails.cacheWriteTokens）
+  const cachedWriteTokens =
+    Number(
+      inputDetails?.cacheWriteTokens ?? usage.cacheWriteInputTokens ?? 0,
+    ) || 0;
+
   // info 推理 token（OpenAI o-series reasoning_tokens）
   const outputDetails =
     usage.outputTokenDetails ?? usage.completionTokensDetails;
@@ -80,6 +90,7 @@ export function extractStepUsage(step: {
     outputTokens,
     totalTokens,
     cachedTokens,
+    cachedWriteTokens,
     reasoningTokens,
   };
 }

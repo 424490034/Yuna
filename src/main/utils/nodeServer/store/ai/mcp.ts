@@ -16,6 +16,18 @@ import type {
   McpTransportType,
   CreateMcpServerParams,
 } from '../../../aiRuntime/mcp/types';
+// info 插件 MCP 贡献合并（getAll/getById 读取层追加插件托管 server，所有消费方自然生效）
+// info import PluginManagerService 同时触发运行态 Provider 注册（roots/overrides）
+import {
+  collectPluginMcpServerConfigs,
+  type PluginStoreMcpServerConfig,
+} from '../../../aiRuntime/ide/plugins/pluginRuntimeService';
+import { getUserPluginsRoot } from '../../../aiRuntime/ide/plugins/PluginManagerService';
+
+/** 判断 server id 是否为插件托管贡献（plugin-mcp: 前缀约定） */
+function isPluginManagedServerId(serverId: string): boolean {
+  return serverId.startsWith('plugin-mcp:');
+}
 
 // info MCP Server 配置记录（持久化行）
 interface McpServerRow {
@@ -212,7 +224,7 @@ class McpServerStoreClass extends ListModel {
     };
   }
 
-  // info 获取所有 server 配置
+  // info 获取所有 server 配置（SQLite 持久行 + 插件贡献只读 server 追加）
   async getAll(): Promise<McpServerConfig[]> {
     const result = await this.querySql<McpServerRow>({
       name: this.modelKey,
@@ -220,10 +232,22 @@ class McpServerStoreClass extends ListModel {
       page: 1,
       pageSize: 10000,
     });
-    return result.list.map((row) => this.rowToConfig(row));
+    const pluginServers = await this.getPluginContributedConfigs();
+    return [...result.list.map((row) => this.rowToConfig(row)), ...pluginServers];
   }
 
-  // info 获取单个 server 配置
+  // info 读取插件贡献的 MCP server（已应用 override 门控与缓存；失败降级为空列表）
+  private async getPluginContributedConfigs(): Promise<PluginStoreMcpServerConfig[]> {
+    try {
+      // info 触发用户根/overrides Provider（幂等）
+      void getUserPluginsRoot();
+      return await collectPluginMcpServerConfigs(null);
+    } catch {
+      return [];
+    }
+  }
+
+  // info 获取单个 server 配置（SQLite 未命中时回落插件贡献）
   async getById(serverId: string): Promise<McpServerConfig | null> {
     const result = await this.querySql<McpServerRow>({
       name: this.modelKey,
@@ -231,8 +255,14 @@ class McpServerStoreClass extends ListModel {
       page: 1,
       pageSize: 1,
     });
-    if (result.list.length === 0) return null;
-    return this.rowToConfig(result.list[0]);
+    if (result.list.length > 0) {
+      return this.rowToConfig(result.list[0]);
+    }
+    if (isPluginManagedServerId(serverId)) {
+      const pluginServers = await this.getPluginContributedConfigs();
+      return pluginServers.find((s) => s.id === serverId) ?? null;
+    }
+    return null;
   }
 
   // info 创建 server 配置
@@ -280,9 +310,10 @@ class McpServerStoreClass extends ListModel {
   // info 更新 server 配置
   async updateConfig(serverId: string, patch: Partial<CreateMcpServerParams>): Promise<void> {
     // info 内置 server 纵深防御：禁止修改核心字段
+    // info 插件托管 server 纵深防御：配置由插件清单只读提供，启停走 pluginMcpOverrides
     const existing = await this.getById(serverId);
-    if (existing?.isBuiltin) {
-      throw new Error('内置 server 不可修改');
+    if (existing?.isBuiltin || isPluginManagedServerId(serverId)) {
+      throw new Error(existing?.isBuiltin ? '内置 server 不可修改' : '插件托管 server 不可修改');
     }
 
     const now = +new Date();
@@ -316,9 +347,10 @@ class McpServerStoreClass extends ListModel {
   // info 删除 server 配置
   async deleteConfig(serverId: string): Promise<void> {
     // info 内置 server 纵深防御：禁止删除
+    // info 插件托管 server 纵深防御：随插件卸载自动消失，不在此删除
     const existing = await this.getById(serverId);
-    if (existing?.isBuiltin) {
-      throw new Error('内置 server 不可删除');
+    if (existing?.isBuiltin || isPluginManagedServerId(serverId)) {
+      throw new Error(existing?.isBuiltin ? '内置 server 不可删除' : '插件托管 server 不可删除');
     }
 
     await this.deleteSql({

@@ -53,7 +53,7 @@ docs/*.png
 *.p12
 *.cer
 *.cert
-
+.yuna/*
 # 调试与运行时输出
 output.txt
 output-debug.txt

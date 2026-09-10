@@ -1,9 +1,10 @@
 /**
  * pluginRpc — /ide/plugin/rpc 入口：IDE 插件容器管理
  *
- * 9 通道对齐渲染层 SettingsPluginsPanel 消费契约：
+ * 通道对齐渲染层 SettingsPluginsPanel 消费契约：
  * getState/getRuntimeState/addMarketplace/refreshMarketplace/removeMarketplace/
  * install/setEnabled/uninstall/pickUserDirectory/setUserDirectory
+ * 扩展通道：getLspServers（插件 LSP 汇总）/ setMcpOverride（插件 MCP 启停门控）
  */
 import { dialog } from 'electron';
 import path from 'node:path';
@@ -16,12 +17,18 @@ import {
   getPluginPanelState,
   getProjectPluginsRoot,
   getUserPluginsRoot,
+  installFromMarketplace,
   installPluginFromDirectory,
+  readPluginMcpOverrides,
+  refreshMarketplaces,
   removeMarketplace,
   setPluginEnabled,
+  setPluginMcpOverride,
   setUserPluginsRoot,
   uninstallPlugin,
 } from '../../../aiRuntime/ide/plugins/PluginManagerService';
+import { addMarketplaceFromInput } from '../../../aiRuntime/ide/plugins/marketplaceStore';
+import { getEffectiveLspServers } from '../../../aiRuntime/ide/plugins/getAllLspServers';
 
 export type IdePluginRpcReq = {
   action?: string;
@@ -49,6 +56,30 @@ function broadcastPluginsChanged(): void {
   broadcastToYunaWindows(PLUGINS_CHANGED_CHANNEL);
 }
 
+/** 添加市场（五种源统一入口：directory/file/url/github/git） */
+async function addMarketplaceByInput(input: string): Promise<{ ok: boolean; error?: string; name?: string; replaced?: boolean }> {
+  // info 本地目录沿用旧错误码语义（面板兼容）；其余源走 addMarketplaceFromInput
+  const isLocalPath = !/^https?:\/\//i.test(input) && !input.includes('@') && (path.isAbsolute(input) || input.startsWith('./') || input.startsWith('../') || input.startsWith('~'));
+  if (isLocalPath) {
+    try {
+      const abs = path.resolve(input.replace(/^~(?=\/|\\|$)/, ''));
+      const stat = await fs.stat(abs);
+      if (stat.isDirectory()) {
+        const r = await addLocalMarketplace(abs);
+        return r.ok ? { ok: true, name: r.name, replaced: true } : { ok: false, error: r.error };
+      }
+    } catch {
+      // info 本地路径不存在则继续走统一入口（给出解析器错误）
+    }
+  }
+  try {
+    const r = await addMarketplaceFromInput(input);
+    return { ok: true, name: r.name, replaced: r.replaced };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 /** /ide/plugin/rpc 入口 */
 export default async function (props: Props): Promise<IdePluginRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
@@ -62,58 +93,45 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       return { ok: true, ...state };
     }
 
-    // info 运行态（启用插件的技能/命令聚合）
+    // info 运行态（启用插件的技能/命令/MCP 贡献聚合）
     case 'plugins:getRuntimeState': {
       const runtime = await buildPluginRuntimeState();
       return { ok: true, ...runtime };
     }
 
-    // info 添加本地目录市场
+    // info 添加市场（github/git/url/file/directory 五种源）
     case 'plugins:addMarketplace': {
       const input = String(payloadField(payload, 'input') ?? '').trim();
       if (!input) {
         return { ok: false, error: 'invalid-input' };
       }
-      // info 仅接受本地目录（存在性校验）；github/git/url 源列二期
-      const abs = path.resolve(input);
-      try {
-        const stat = await fs.stat(abs);
-        if (!stat.isDirectory()) {
-          return { ok: false, error: 'not-a-directory' };
-        }
-      } catch {
-        return { ok: false, error: 'path-not-found' };
-      }
-      const r = await addLocalMarketplace(abs);
+      const r = await addMarketplaceByInput(input);
       if (!r.ok) {
         return { ok: false, error: r.error };
       }
       broadcastPluginsChanged();
-      return { ok: true, name: r.name };
+      return { ok: true, name: r.name, replaced: r.replaced === true };
     }
 
-    // info 刷新市场（校验存在 → 重读清单（listMarketplaces 每次读盘）→ 广播面板刷新）
+    // info 刷新市场（按名刷新：本地重定位清单；远程重新物化；名称变更自动迁移记录）
     case 'plugins:refreshMarketplace': {
       const name = String(payloadField(payload, 'name') ?? '');
       if (!name) {
         return { ok: false, error: 'invalid-name' };
       }
-      const { getPluginPanelState, refreshMarketplaces } = await import(
-        '../../../aiRuntime/ide/plugins/PluginManagerService'
-      );
       const count = await refreshMarketplaces();
+      broadcastPluginsChanged();
+      // info 刷新后重取面板态，error 视图反映最新清单读取结果（成功读取为 null）
       const state = await getPluginPanelState();
       const target = state.marketplaces.find((m) => m.name === name);
       if (!target) {
         return { ok: false, error: 'marketplace-not-found' };
       }
-      broadcastPluginsChanged();
-      // info 市场清单读失败时 error 视图带错误码（成功读取为 null）
       const viewError = typeof target.error === 'string' ? target.error : undefined;
       return { ok: true, pluginCount: count, error: viewError };
     }
 
-    // info 移除市场
+    // info 移除市场（远程源同步清理托管缓存路径）
     case 'plugins:removeMarketplace': {
       const name = String(payloadField(payload, 'name') ?? '');
       const removed = await removeMarketplace(name);
@@ -124,35 +142,43 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       return { ok: true };
     }
 
-    // info 安装插件（一期：市场清单项 source 指向本地目录，或直装目录）
+    // info 安装插件（市场清单 source 驱动：relative/github/git/git-subdir；或本地目录直装）
     case 'plugins:install': {
       const marketplaceName = String(payloadField(payload, 'marketplaceName') ?? '');
       const pluginName = String(payloadField(payload, 'pluginName') ?? '');
-      const scope = String(payloadField(payload, 'scope') ?? 'user');
+      const scope = String(payloadField(payload, 'scope') ?? 'user') === 'project' ? 'project' : 'user';
       if (!pluginName) {
         return { ok: false, error: 'invalid-install-payload' };
       }
-      // info 市场安装：在市场根目录下找 <pluginName> 子目录（含 async.plugin.json）
-      let sourceDir: string | null = null;
-      if (marketplaceName) {
-        const state = await getPluginPanelState();
-        const market = state.marketplaces.find((m) => m.name === marketplaceName);
-        if (market && typeof market.installLocation === 'string') {
-          sourceDir = path.join(market.installLocation, pluginName);
+      // info project 域需要工作区（服务层无工作区时报 project-scope-requires-workspace）
+      if (scope === 'project') {
+        const projectRoot = await getProjectPluginsRoot();
+        if (!projectRoot) {
+          return { ok: false, error: 'project-scope-requires-workspace' };
         }
-      } else {
-        sourceDir = pluginName;
       }
-      if (!sourceDir) {
-        return { ok: false, error: 'marketplace-not-found' };
+      // info 市场安装：清单条目 source 决定物化方式（相对目录/克隆仓库/元数据合成）
+      if (marketplaceName) {
+        const r = await installFromMarketplace({
+          marketplaceName,
+          pluginName,
+          scope,
+          workspaceRoot: null,
+        });
+        if (!r.ok) {
+          return { ok: false, error: r.error };
+        }
+        broadcastPluginsChanged();
+        return { ok: true };
       }
+      // info 直装：pluginName 即本地目录
+      const sourceDir = pluginName;
       try {
         await fs.access(sourceDir);
       } catch {
         return { ok: false, error: 'plugin-source-not-found' };
       }
-      // info project 域直接透传（服务层无工作区时报 project-scope-requires-workspace）
-      const r = await installPluginFromDirectory(sourceDir, scope === 'project' ? 'project' : 'user');
+      const r = await installPluginFromDirectory(sourceDir, scope);
       if (!r.ok) {
         return { ok: false, error: r.error };
       }
@@ -160,7 +186,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       return { ok: true };
     }
 
-    // info 启停插件
+    // info 启停插件（存储偏好 + 安装元数据双写，运行态缓存失效）
     case 'plugins:setEnabled': {
       const installDir = String(payloadField(payload, 'installDir') ?? '');
       const enabled = payloadField(payload, 'enabled') === true;
@@ -233,6 +259,32 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       setUserPluginsRoot(path.resolve(dir));
       broadcastPluginsChanged();
       return { ok: true };
+    }
+
+    // info 插件 LSP 汇总（builtin + 用户插件 + 工作区插件四层合并）
+    case 'plugins:getLspServers': {
+      const workspaceRoot = String(payloadField(payload, 'workspaceRoot') ?? '') || null;
+      const servers = await getEffectiveLspServers(workspaceRoot);
+      return { ok: true, servers };
+    }
+
+    // info 插件 MCP overrides（server 粒度启停/自启门控）
+    case 'plugins:setMcpOverride': {
+      const serverId = String(payloadField(payload, 'serverId') ?? '');
+      if (!serverId) {
+        return { ok: false, error: 'invalid-server-id' };
+      }
+      const rawOverride = payloadField(payload, 'override');
+      if (!rawOverride || typeof rawOverride !== 'object') {
+        setPluginMcpOverride(serverId, null);
+      } else {
+        const obj = rawOverride as Record<string, unknown>;
+        const enabled = typeof obj.enabled === 'boolean' ? obj.enabled : undefined;
+        const autoStart = typeof obj.autoStart === 'boolean' ? obj.autoStart : undefined;
+        setPluginMcpOverride(serverId, { ...(enabled !== undefined ? { enabled } : {}), ...(autoStart !== undefined ? { autoStart } : {}) });
+      }
+      broadcastPluginsChanged();
+      return { ok: true, overrides: readPluginMcpOverrides() };
     }
 
     default:

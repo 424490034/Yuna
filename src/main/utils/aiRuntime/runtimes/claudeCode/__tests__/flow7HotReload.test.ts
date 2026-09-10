@@ -57,6 +57,21 @@ jest.mock('../settingsBuilder', () => ({
   warmAgentMcpToolCaches: jest.fn().mockResolvedValue(undefined),
 }));
 
+// info 模拟 SQLite 持久化后端（阻断 Knex/better-sqlite3 原生模块依赖链）
+// info 原生模块按 Electron ABI 编译，jest（系统 Node）无法加载；本测试只验证 reconcile 热更新逻辑，内存 mock 足够
+jest.mock('../../../agentSession/persistence/AgentSessionSqliteBackend', () => {
+  const mockService = {
+    getLastRuntimeResumeToken: jest.fn().mockResolvedValue(null),
+    updateLatestMessageToken: jest.fn().mockResolvedValue(undefined),
+    clearRuntimeResumeToken: jest.fn().mockResolvedValue(undefined),
+    reconcileCrashOrphaned: jest.fn().mockResolvedValue(0),
+  };
+  return {
+    AgentSessionSqliteBackend: jest.fn().mockImplementation(() => ({})),
+    getAgentSessionMessageService: jest.fn(() => mockService),
+  };
+});
+
 import {
   ClaudeCodeRuntimeConnection,
   ClaudeCodeRuntimeDriver,

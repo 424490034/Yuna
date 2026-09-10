@@ -915,6 +915,9 @@ export class AiRuntimeCore {
                     ) || 0,
                   cachedTokens:
                     Number(usage.inputTokenDetails?.cacheReadTokens ?? 0) || 0,
+                  cachedWriteTokens:
+                    Number(usage.inputTokenDetails?.cacheWriteTokens ?? 0) ||
+                    0,
                   reasoningTokens:
                     Number(usage.outputTokenDetails?.reasoningTokens ?? 0) ||
                     0,

@@ -1,0 +1,87 @@
+// info 隔离窗口模块重依赖链（仅消费 broadcastYunaThemeMode，测试中无需真实广播）
+jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
+  broadcastYunaThemeMode: jest.fn(),
+}));
+
+import ideSettingsRpc from '../settingsRpc';
+import { StoreStorageKey } from '../../../../../consts';
+import { settingsStore } from '../settingsRpc';
+
+type Props = Parameters<typeof ideSettingsRpc>[0];
+
+/** 构造 RPC 入参 */
+function makeProps(body: Record<string, unknown>): Props {
+  return { requestBody: { body } } as unknown as Props;
+}
+
+beforeEach(() => {
+  settingsStore.delete(StoreStorageKey.IdeYunaSettingsStore);
+});
+
+/** 二级合并：ui 子键部分补丁不得互相清场 */
+describe('ideSettingsRpc mergeSettings', () => {
+  it('preserves other ui sub-keys across partial ui patches', async () => {
+    await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { ui: { colorMode: 'dark', accentColor: '#ff0000' } } }),
+    );
+    await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { ui: { sidebarLayout: { left: 200, right: 300 } } } }),
+    );
+    const r = await ideSettingsRpc(makeProps({ action: 'get' }));
+    const ui = (r.settings?.ui ?? {}) as Record<string, unknown>;
+    expect(ui.colorMode).toBe('dark');
+    expect(ui.accentColor).toBe('#ff0000');
+    expect(ui.sidebarLayout).toEqual({ left: 200, right: 300 });
+  });
+
+  it('preserves unrelated domains when patching a single domain', async () => {
+    await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { editor: { fontSize: 16, minimap: true } } }),
+    );
+    await ideSettingsRpc(makeProps({ action: 'set', settings: { language: 'en' } }));
+    const r = await ideSettingsRpc(makeProps({ action: 'get' }));
+    expect((r.settings?.editor as Record<string, unknown>).fontSize).toBe(16);
+    expect(r.settings?.language).toBe('en');
+  });
+
+  it('merges agent domain sub-fields and keeps unspecified ones', async () => {
+    await ideSettingsRpc(
+      makeProps({
+        action: 'set',
+        settings: { agent: { confirmWritesBeforeExecute: true, maxConsecutiveMistakes: 9 } },
+      }),
+    );
+    await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { agent: { mistakeLimitEnabled: false } } }),
+    );
+    const r = await ideSettingsRpc(makeProps({ action: 'get' }));
+    const agent = (r.settings?.agent ?? {}) as Record<string, unknown>;
+    expect(agent.confirmWritesBeforeExecute).toBe(true);
+    expect(agent.maxConsecutiveMistakes).toBe(9);
+    expect(agent.mistakeLimitEnabled).toBe(false);
+  });
+
+  it('replaces arrays and scalars instead of merging', async () => {
+    await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { agent: { toolPermissionRules: [{ behavior: 'allow' }] } } }),
+    );
+    await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { agent: { toolPermissionRules: [] } } }),
+    );
+    const r = await ideSettingsRpc(makeProps({ action: 'get' }));
+    expect((r.settings?.agent as Record<string, unknown>).toolPermissionRules).toEqual([]);
+  });
+
+  it('returns stored snapshot via get and null before first write', async () => {
+    const empty = await ideSettingsRpc(makeProps({ action: 'get' }));
+    expect(empty.settings).toBeNull();
+    await ideSettingsRpc(makeProps({ action: 'set', settings: { language: 'zh-CN' } }));
+    const filled = await ideSettingsRpc(makeProps({ action: 'get' }));
+    expect(filled.settings?.language).toBe('zh-CN');
+  });
+
+  it('rejects invalid payloads', async () => {
+    expect((await ideSettingsRpc(makeProps({ action: 'set' }))).ok).toBe(false);
+    expect((await ideSettingsRpc(makeProps({ action: 'unknown' }))).ok).toBe(false);
+  });
+});

@@ -452,10 +452,14 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				onAddModels={handleOpenSettingsModels}
 				getThinkingLevel={(id) => thinkingByModelId[id] ?? 'medium'}
 				onThinkingLevelChange={(modelId, v) => {
-					setThinkingByModelId((prev) => ({ ...prev, [modelId]: v }));
-					if (shell) {
-						void shell.invoke('settings:set', { models: { thinkingByModelId: { [modelId]: v } } });
-					}
+					// info settingsRpc 的 merge 为一级合并，thinkingByModelId 必须整表写入（增量单条会覆盖其余模型档位）
+					setThinkingByModelId((prev) => {
+						const next = { ...prev, [modelId]: v };
+						if (shell) {
+							void shell.invoke('settings:set', { models: { thinkingByModelId: next } });
+						}
+						return next;
+					});
 				}}
 			/>
 

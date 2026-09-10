@@ -113,6 +113,7 @@ export type AgentRightSidebarProps = {
 	onResumeAgent: (agentId: string) => Promise<boolean>;
 	onCloseAgent: (agentId: string) => Promise<boolean>;
 	onOpenAgentTranscript: (absPath: string) => void;
+	onRefreshAgentSession: (threadId: string) => Promise<void>;
 };
 
 const COMMIT_MODAL_EXIT_MS = 180;
@@ -1260,6 +1261,7 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 	onResumeAgent,
 	onCloseAgent,
 	onOpenAgentTranscript,
+	onRefreshAgentSession,
 }: AgentRightSidebarProps) {
 	const { t } = useAppShellChromeCore();
 
@@ -1333,6 +1335,7 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 				onResumeAgent={onResumeAgent}
 				onCloseAgent={onCloseAgent}
 				onOpenAgentTranscript={onOpenAgentTranscript}
+				onRefreshAgentSession={onRefreshAgentSession}
 			/>
 		);
 	} else if (view === 'team') {

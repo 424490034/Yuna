@@ -12,15 +12,45 @@ import {
   parseAgentAssistantPayload,
   dedupeToolUseIds,
   type AgentAssistantToolPart,
+  type AgentToolResultContentBlock,
 } from './structuredAssistantCore';
 
 /** 中断工具调用的合成结果文案 */
 export const INTERRUPTED_TOOL_RESULT = '工具调用被中断，未获得执行结果';
 
-/** 工具块 → 标准ToolResultOutput（中断合成 error-text，其余回放文本值） */
+/** AI SDK content 输出块（本场景使用的最小子集） */
+type AiSdkContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'media'; data: string; mediaType: string };
+
+/** 结构化结果块 → AI SDK content 输出块（text 直转；image → media；tool_reference 降级文本占位） */
+function contentBlockFromStructured(block: AgentToolResultContentBlock): AiSdkContentBlock {
+  if (block.type === 'text') {
+    return { type: 'text', text: block.text };
+  }
+  if (block.type === 'image') {
+    // info Anthropic base64 source → AI SDK media 块（多模态结果发回 provider）
+    const src = (block.source ?? {}) as Record<string, unknown>;
+    return {
+      type: 'media',
+      data: typeof src.data === 'string' ? src.data : '',
+      mediaType: typeof src.media_type === 'string' ? src.media_type : 'application/octet-stream',
+    };
+  }
+  return { type: 'text', text: `[工具引用: ${block.tool_name}]` };
+}
+
+/** 工具块 → 标准ToolResultOutput（中断合成 error-text；结构化多模态走 content；其余回放文本值） */
 function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
   if (part.result === '') {
     return { type: 'error-text', value: INTERRUPTED_TOOL_RESULT };
+  }
+  // info 多模态结构化结果：展开为 AI SDK content 输出（对齐原版 Anthropic 循环 structuredContent 优先发回语义）
+  if (Array.isArray(part.resultStructured) && part.resultStructured.length > 0) {
+    return {
+      type: 'content',
+      value: part.resultStructured.map(contentBlockFromStructured),
+    };
   }
   return { type: 'text', value: part.result };
 }

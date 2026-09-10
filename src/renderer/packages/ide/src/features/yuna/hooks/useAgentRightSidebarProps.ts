@@ -79,6 +79,7 @@ export function useAgentRightSidebarProps(p: UseAgentRightSidebarPropsParams): A
 			onResumeAgent: rest.onResumeAgent,
 			onCloseAgent: rest.onCloseAgent,
 			onOpenAgentTranscript: rest.onOpenAgentTranscript,
+			onRefreshAgentSession: rest.onRefreshAgentSession,
 			openView: openAgentRightSidebarView,
 			closeSidebar,
 			onOpenGitDiff,
@@ -135,6 +136,7 @@ export function useAgentRightSidebarProps(p: UseAgentRightSidebarPropsParams): A
 			rest.onResumeAgent,
 			rest.onCloseAgent,
 			rest.onOpenAgentTranscript,
+			rest.onRefreshAgentSession,
 		]
 	);
 }
