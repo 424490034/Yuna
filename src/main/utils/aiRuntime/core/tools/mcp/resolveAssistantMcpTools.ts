@@ -26,6 +26,14 @@ export interface AgentMcpConfig {
   readonly mcpMode?: McpMode;
 }
 
+// info 解析可选项:洋葱圈集成的注入与排除入口(向后兼容,全部可选)
+export interface ResolveMcpToolsOptions {
+  // info 额外注入的 server(如 IDE 专属临时 server),auto/manual 模式均合并
+  readonly extraServers?: readonly McpServerConfig[];
+  // info 需排除的 server ID(auto 模式下生效,如 IDE 级禁用的继承 server)
+  readonly excludedServerIds?: ReadonlySet<string>;
+}
+
 // info 推断 agent 的有效 MCP 选择模式
 // info 显式设置时优先使用;否则若声明了 server 列表则视为 manual,否则 disabled
 // info @param config agent MCP 配置
@@ -71,9 +79,11 @@ export interface ResolvedMcpTools {
 // info 从 agent 配置解析可用的 MCP 工具集
 // info 当请求未显式携带 mcpToolIds 时,用于推断默认 MCP 工具列表
 // info @param config agent MCP 配置
+// info @param options 可选项:额外注入 server / 排除 server(洋葱圈集成)
 // info @returns 解析结果(包含 server 列表和工具列表);agent 未声明或 MCP 禁用时返回空
 export async function resolveAssistantMcpTools(
   config: AgentMcpConfig,
+  options?: ResolveMcpToolsOptions,
 ): Promise<ResolvedMcpTools> {
   const mode = getEffectiveMcpMode(config);
   if (mode === 'disabled') {
@@ -82,10 +92,23 @@ export async function resolveAssistantMcpTools(
 
   // info 拉取所有活跃 server
   const allServers = await McpServerStore.getAll();
-  const activeServers = allServers.filter((s) => s.isActive);
+  let activeServers = allServers.filter((s) => s.isActive);
+
+  // info auto 模式应用排除名单(如 IDE 级禁用的继承 server)
+  if (mode === 'auto' && options?.excludedServerIds?.size) {
+    const excluded = options.excludedServerIds;
+    activeServers = activeServers.filter((s) => !excluded.has(s.id));
+  }
 
   // info 按模式过滤出 agent 可见的 server
-  const servers = resolveServersForAgent(activeServers, config);
+  let servers = resolveServersForAgent(activeServers, config);
+
+  // info 合并额外注入的 server(去重,以注入配置为准)
+  if (options?.extraServers?.length) {
+    const known = new Set(servers.map((s) => s.id));
+    servers = [...servers, ...options.extraServers.filter((s) => !known.has(s.id))];
+  }
+
   if (servers.length === 0) {
     return { servers: [], tools: [] };
   }

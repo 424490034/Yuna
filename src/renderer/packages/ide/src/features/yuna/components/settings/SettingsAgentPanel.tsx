@@ -16,6 +16,7 @@ import {
 	defaultAgentCustomization,
 	isAnyDiskImportedSkill,
 	isGlobalDiskImportedSkill,
+	isPlatformInheritedSkill,
 	isPluginImportedCommand,
 	isPluginImportedSkill,
 	isWorkspaceDiskImportedSkill,
@@ -210,8 +211,8 @@ type Props = {
 	onOpenSkillCreator?: () => void | Promise<void>;
 	/** 点击磁盘技能卡片时在编辑器中打开 SKILL.md */
 	onOpenWorkspaceSkillFile?: (relPath: string) => void | Promise<void>;
-	/** 删除磁盘技能目录（整夹）；返回是否成功 */
-	onDeleteWorkspaceSkillDisk?: (skillMdRelPath: string, origin: AgentItemOrigin) => Promise<boolean>;
+	/** 删除磁盘技能目录（整夹）；返回是否成功（磁盘技能仅 user/project 两种来源） */
+	onDeleteWorkspaceSkillDisk?: (skillMdRelPath: string, origin: 'user' | 'project') => Promise<boolean>;
 	/** 重新扫描磁盘技能 */
 	onRefreshDiskSkills?: () => void;
 };
@@ -306,21 +307,22 @@ export function SettingsAgentPanel({
 	// ─── Skills ───────────────────────────────────────────
 	const updateSkill = (id: string, p: Partial<AgentSkill>) => {
 		const cur = skills.find((x) => x.id === id);
-		if (cur && (isWorkspaceDiskImportedSkill(cur) || isPluginImportedSkill(cur))) return;
+		if (cur && (isWorkspaceDiskImportedSkill(cur) || isPluginImportedSkill(cur) || isPlatformInheritedSkill(cur))) return;
 		const nextEditable = editableSkills.map((x) => (x.id === id ? { ...x, ...p } : x));
-		patch({ skills: [...pluginSkills, ...diskSkillsAll, ...nextEditable] });
+		patch({ skills: [...inheritedSkillsAll, ...pluginSkills, ...diskSkillsAll, ...nextEditable] });
 	};
 	const removeSkill = (id: string) => {
 		const cur = skills.find((x) => x.id === id);
-		if (cur && (isWorkspaceDiskImportedSkill(cur) || isPluginImportedSkill(cur))) return;
-		patch({ skills: [...pluginSkills, ...diskSkillsAll, ...editableSkills.filter((x) => x.id !== id)] });
+		if (cur && (isWorkspaceDiskImportedSkill(cur) || isPluginImportedSkill(cur) || isPlatformInheritedSkill(cur))) return;
+		patch({ skills: [...inheritedSkillsAll, ...pluginSkills, ...diskSkillsAll, ...editableSkills.filter((x) => x.id !== id)] });
 	};
 
 	const pluginSkills = skills.filter((s) => isPluginImportedSkill(s));
 	const diskSkillsAll = skills.filter((s) => isAnyDiskImportedSkill(s));
-	const editableSkills = skills.filter((s) => !isAnyDiskImportedSkill(s) && !isPluginImportedSkill(s));
+	const inheritedSkillsAll = skills.filter((s) => isPlatformInheritedSkill(s));
+	const editableSkills = skills.filter((s) => !isAnyDiskImportedSkill(s) && !isPluginImportedSkill(s) && !isPlatformInheritedSkill(s));
 	const skillsDrag = useDragReorder(editableSkills, (nextEditable) =>
-		patch({ skills: [...pluginSkills, ...diskSkillsAll, ...nextEditable] })
+		patch({ skills: [...inheritedSkillsAll, ...pluginSkills, ...diskSkillsAll, ...nextEditable] })
 	);
 
 	const toggleDiskSkill = (s: AgentSkill) => {
@@ -329,6 +331,15 @@ export function SettingsAgentPanel({
 		const current = s.enabled !== false;
 		overrides[slug] = !current;
 		patch({ diskSkillEnabledOverrides: overrides });
+	};
+
+	// info 继承 skill 的 IDE 级启停覆盖（只读引用，正文与配置在宿主平台管理）
+	const toggleInheritedSkill = (s: AgentSkill) => {
+		const overrides = { ...(v.inheritedSkillOverrides ?? {}) };
+		const slug = s.slug.trim().toLowerCase();
+		const current = s.enabled !== false;
+		overrides[slug] = !current;
+		patch({ inheritedSkillOverrides: overrides });
 	};
 
 	const addSkillFromTemplate = (template: SkillTemplate) => {
@@ -797,10 +808,52 @@ export function SettingsAgentPanel({
 				{(() => {
 					const pluginFiltered = pluginSkills.filter((s) => itemMatchesLibraryFilter(s, libraryFilter));
 					const diskFiltered = diskSkillsAll.filter((s) => itemMatchesLibraryFilter(s, libraryFilter));
+					const inheritedFiltered = inheritedSkillsAll.filter((s) => itemMatchesLibraryFilter(s, libraryFilter));
 					const editableFiltered = editableSkills.filter((s) => itemMatchesLibraryFilter(s, libraryFilter));
-					const visibleSkillCount = pluginFiltered.length + diskFiltered.length + editableFiltered.length;
+					const visibleSkillCount = inheritedFiltered.length + pluginFiltered.length + diskFiltered.length + editableFiltered.length;
 					return (
 						<>
+							{inheritedFiltered.length > 0 ? (
+								<details className="ref-settings-provider-details" style={{ marginBottom: 14 }}>
+									<summary className="ref-settings-provider-summary">
+										<span className="ref-settings-provider-summary-chev" aria-hidden />
+										<span className="ref-settings-provider-summary-text">{t('agentSettings.inheritedSkillsTitle')}</span>
+										<span className="ref-settings-provider-summary-tag">{String(inheritedFiltered.length)}</span>
+									</summary>
+									<ul className="ref-settings-agent-skill-disk-list" style={{ marginTop: 14 }}>
+										{inheritedFiltered.map((s) => {
+											const enabled = s.enabled !== false;
+											return (
+												<li key={s.id} className="ref-settings-agent-skill-disk-card">
+													<div className="ref-settings-agent-skill-disk-main">
+														<div className="ref-settings-plugins-badge-row">
+															<BadgeLike text={t('agentSettings.inheritedSkillsBadge')} />
+															<BadgeLike text={`./${s.slug}`} />
+														</div>
+														<div className="ref-settings-agent-skill-disk-title">{s.name}</div>
+														<div className="ref-settings-agent-skill-disk-desc">{s.description}</div>
+														<div className="ref-settings-agent-skill-disk-path">
+															{t('agentSettings.inheritedSkillsPathHint')}
+														</div>
+													</div>
+													<div className="ref-settings-agent-skill-disk-actions">
+														<button
+															type="button"
+															className={`ref-settings-toggle ref-settings-toggle--sm ${enabled ? 'is-on' : ''}`}
+															role="switch"
+															aria-checked={enabled}
+															title={enabled ? t('settings.enabled') : t('settings.disabled')}
+															onClick={() => toggleInheritedSkill(s)}
+														>
+															<span className="ref-settings-toggle-knob" />
+														</button>
+													</div>
+												</li>
+											);
+										})}
+									</ul>
+								</details>
+							) : null}
 							{pluginFiltered.length > 0 ? (
 								<details className="ref-settings-provider-details" style={{ marginBottom: 14 }}>
 									<summary className="ref-settings-provider-summary">

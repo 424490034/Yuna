@@ -50,7 +50,10 @@ export type UseSettingsPersistenceParams = {
 	teamSettings: TeamSettings;
 	botIntegrations: BotIntegrationConfig[];
 	setBotIntegrations: Dispatch<SetStateAction<BotIntegrationConfig[]>>;
-	mcpServers: McpServerConfig[];
+	/** IDE 专属 MCP（洋葱圈外圈）；全量落盘时随 mcp 域写入，替代旧版 mcp.servers 遗留双写 */
+	ideMcpServers: McpServerConfig[];
+	/** 继承 server 的 IDE 级启停覆盖（洋葱圈覆盖层） */
+	mcpOverrides: Record<string, boolean>;
 	colorMode: AppColorMode;
 	appearanceSettings: AppAppearanceSettings;
 	layoutMode: ShellLayoutMode;
@@ -97,7 +100,8 @@ export function useSettingsPersistence(
 		teamSettings,
 		botIntegrations,
 		setBotIntegrations,
-		mcpServers,
+		ideMcpServers,
+		mcpOverrides,
 		colorMode,
 		appearanceSettings,
 		layoutMode,
@@ -210,11 +214,14 @@ export function useSettingsPersistence(
 				toolPermissionRules: agentCustomization.toolPermissionRules ?? [],
 				shouldAvoidPermissionPrompts: agentCustomization.shouldAvoidPermissionPrompts,
 				memoryExtraction: agentCustomization.memoryExtraction,
+				diskSkillEnabledOverrides: agentCustomization.diskSkillEnabledOverrides,
+				inheritedSkillOverrides: agentCustomization.inheritedSkillOverrides,
 			},
 			editor: editorSettings,
 			team: teamSettings,
 			bots: { integrations: botIntegrations },
-			mcp: { servers: mcpServers },
+			// info 洋葱圈 mcp 域：仅写 IDE 专属与覆盖层数据，不再回写宿主全局 server 列表
+			mcp: { ideServers: ideMcpServers, overrides: mcpOverrides },
 			ui: {
 				colorMode,
 				fontPreset: appearanceSettings.uiFontPreset,
@@ -243,7 +250,8 @@ export function useSettingsPersistence(
 		agentCustomization,
 		editorSettings,
 		locale,
-		mcpServers,
+		ideMcpServers,
+		mcpOverrides,
 		teamSettings,
 		botIntegrations,
 		colorMode,

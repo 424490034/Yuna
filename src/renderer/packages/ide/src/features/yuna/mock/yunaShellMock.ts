@@ -494,6 +494,14 @@ const IDE_MCP_INVOKE_CHANNELS = new Set<string>([
   'mcp:deleteServer',
 ]);
 
+/** IDE 专属 MCP 通道集合（转发宿主 /ide/mcp/rpc，仅操作 ide. 前缀临时 server） */
+const IDE_MCP_IDE_RPC_CHANNELS = new Set<string>([
+  'mcp:ideConnect',
+  'mcp:ideDisconnect',
+  'mcp:ideRemove',
+  'mcp:ideStatuses',
+]);
+
 /** 宿主 MCP 配置/运行时的宽松读取形状 */
 type HostMcpRecord = Record<string, unknown>;
 
@@ -730,6 +738,83 @@ const invokeIdeMcp = async (
     return { ok: true };
   }
   return null;
+};
+
+/**
+ * IDE 专属 MCP 通道分发（转发宿主 /ide/mcp/rpc；IDE 形状配置由宿主归一）
+ */
+const invokeIdeMcpIdeRpc = async (
+  channel: string,
+  rpcArgs: unknown[],
+): Promise<Record<string, unknown> | null> => {
+  // info 通道名 → 宿主动作（mcp:ideConnect → connect）
+  const action = channel.replace(/^mcp:ide/, '').toLowerCase();
+  const first = rpcArgs[0];
+  const args =
+    channel === 'mcp:ideStatuses'
+      ? [Array.isArray(first) ? first : []]
+      : typeof first === 'string'
+        ? [first, rpcArgs[1] ?? {}]
+        : [(first as HostMcpRecord | undefined)?.id ?? '', first ?? {}];
+  const resp = await postNodeServer('/ide/mcp/rpc', { action, args });
+  if (!resp) {
+    return null;
+  }
+  // info statuses：宿主运行时状态归一为 IDE 状态枚举
+  if (channel === 'mcp:ideStatuses') {
+    const raw = (resp.data ?? resp) as HostMcpRecord;
+    const statuses = Array.isArray(raw.statuses) ? (raw.statuses as HostMcpRecord[]) : [];
+    return {
+      ok: true,
+      statuses: statuses.map((s) => {
+        const { status, error } = mapHostRuntimeStatus(s);
+        return { ...s, status, error };
+      }),
+    };
+  }
+  // info connect：归一运行时回包状态
+  if (channel === 'mcp:ideConnect') {
+    // info 响应体无 data 包装（handler 直接返回 {ok, runtime}），兼容两种取值
+    const data = (resp.data ?? resp) as HostMcpRecord;
+    if (resp.ok === false) {
+      return { ok: false, error: String(resp.error ?? 'connect-failed') };
+    }
+    const runtime = (data.runtime ?? {}) as HostMcpRecord;
+    const { status, error } = mapHostRuntimeStatus(runtime);
+    return { ok: status === 'connected', error: status === 'connected' ? undefined : error };
+  }
+  return { ok: resp.ok !== false, error: resp.ok === false ? String(resp.error ?? '') : undefined };
+};
+
+/**
+ * 读取宿主平台全局启用的 Skills（洋葱圈内圈只读引用）
+ */
+const invokeIdeSkillsGlobal = async (): Promise<Record<string, unknown> | null> => {
+  const resp = await postNodeServer('/skill-manager/list', {});
+  if (!resp || resp.ok === false) {
+    return null;
+  }
+  const data = (resp.data ?? {}) as HostMcpRecord;
+  const groups = [
+    ...(Array.isArray(data.bundledSkills) ? (data.bundledSkills as HostMcpRecord[]) : []),
+    ...(Array.isArray(data.customSkills) ? (data.customSkills as HostMcpRecord[]) : []),
+  ];
+  return {
+    ok: true,
+    inheritOpenclaw: data.inheritOpenclaw !== false,
+    skills: groups.map((s) => ({
+      id: `inherited-skill:${String(s.slug ?? '')}`,
+      name: String(s.name ?? s.slug ?? ''),
+      description: String(s.description ?? ''),
+      slug: String(s.slug ?? ''),
+      // info 正文只读引用宿主安装目录，IDE 侧不落地；模型注入走主进程 systemPromptFragment
+      content: '',
+      enabled: s.enabled !== false,
+      origin: 'global' as const,
+      source: String(s.source ?? ''),
+      isBundled: s.isBundled === true,
+    })),
+  };
 };
 
 /** 平台 IPC 推送订阅（多参推送展开转发给回调；浏览器模式返回 noop） */
@@ -1026,6 +1111,22 @@ const invokeHandler = async (
       return mcpResult;
     }
     return { ok: false, error: 'ide-mcp-service-unreachable' };
+  }
+  // info 平台环境：IDE 专属 MCP 通道转发宿主 /ide/mcp/rpc（洋葱圈外圈，仅 ide. 前缀）
+  if (getPlatformElectron() && IDE_MCP_IDE_RPC_CHANNELS.has(channel)) {
+    const mcpResult = await invokeIdeMcpIdeRpc(channel, args);
+    if (mcpResult) {
+      return mcpResult;
+    }
+    return { ok: false, error: 'ide-mcp-service-unreachable' };
+  }
+  // info 平台环境：读取宿主平台全局启用的 Skills（洋葱圈内圈只读引用）
+  if (getPlatformElectron() && channel === 'skills:getGlobal') {
+    const skillsResult = await invokeIdeSkillsGlobal();
+    if (skillsResult) {
+      return skillsResult;
+    }
+    return { ok: false, error: 'skills-service-unreachable', skills: [] };
   }
   switch (true) {
     // info 基础连通性

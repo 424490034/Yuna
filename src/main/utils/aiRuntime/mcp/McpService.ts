@@ -19,10 +19,15 @@ import type {
 import { aiLogger } from '../../logger';
 
 // info 获取所有 server（配置 + 运行时状态）
+// info 单向可见:过滤 IDE 专属临时 server(ide. 前缀),平台管理页零感知
 export async function getMcpList(): Promise<McpListResponse> {
   const servers = await McpServerStore.getAll();
   const runtimes = McpClientRuntime.getAllRuntimeInfos();
-  return { servers, runtimes };
+  const visibleRuntimes: Record<string, McpServerRuntimeInfo> = {};
+  for (const [serverId, info] of Object.entries(runtimes)) {
+    if (!serverId.startsWith('ide.')) visibleRuntimes[serverId] = info;
+  }
+  return { servers, runtimes: visibleRuntimes };
 }
 
 // info 添加 server

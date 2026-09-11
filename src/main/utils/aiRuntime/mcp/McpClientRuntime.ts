@@ -77,6 +77,8 @@ class McpClientRuntimeClass {
   private servers = new Map<string, ManagedServer>();
   // info 防止并发重复连接
   private pendingConnects = new Map<string, Promise<McpServerRuntimeInfo>>();
+  // info IDE 专属临时 server 配置（内存注册，不写 SQLite，id 强制 ide. 前缀）
+  private ephemeralConfigs = new Map<string, McpServerConfig>();
   // info 活跃的工具调用 (callId → AbortController)
   private activeToolCalls = new Map<string, AbortController>();
 
@@ -294,6 +296,32 @@ class McpClientRuntimeClass {
     return result;
   }
 
+  // info 注册 IDE 专属临时 server（内存注册不落库；id 强制 ide. 前缀；保存即视为已信任）
+  registerEphemeralServer(config: McpServerConfig): void {
+    if (!config.id.startsWith('ide.')) {
+      throw new Error('IDE 专属 server id 必须以 "ide." 前缀开头');
+    }
+    this.ephemeralConfigs.set(config.id, { ...config, isTrusted: true, isBuiltin: false });
+  }
+
+  // info 注销 IDE 专属临时 server（断开连接并清理托管实例与工具缓存）
+  async removeEphemeralServer(serverId: string): Promise<void> {
+    if (!this.ephemeralConfigs.has(serverId)) return;
+    this.ephemeralConfigs.delete(serverId);
+    await this.disconnect(serverId);
+    this.servers.delete(serverId);
+  }
+
+  // info 查询临时 server 配置是否存在
+  hasEphemeralServer(serverId: string): boolean {
+    return this.ephemeralConfigs.has(serverId);
+  }
+
+  // info 读取临时 server 配置（McpToolAdapter 注册/注销工具时解析配置用）
+  getEphemeralConfig(serverId: string): McpServerConfig | undefined {
+    return this.ephemeralConfigs.get(serverId);
+  }
+
   async connect(serverId: string): Promise<McpServerRuntimeInfo> {
     // info 并发去重
     const pending = this.pendingConnects.get(serverId);
@@ -327,7 +355,8 @@ class McpClientRuntimeClass {
     serverId: string,
     skipHealthCheck: boolean,
   ): Promise<McpServerRuntimeInfo> {
-    const config = await McpServerStore.getById(serverId);
+    // info 配置解析:IDE 临时 server 优先(内存),其余回落 SQLite store
+    const config = this.ephemeralConfigs.get(serverId) ?? (await McpServerStore.getById(serverId));
     if (!config) return { serverId, status: 'error', error: '配置不存在' };
 
     let managed = this.servers.get(serverId);

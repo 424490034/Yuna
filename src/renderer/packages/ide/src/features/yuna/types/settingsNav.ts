@@ -74,7 +74,7 @@ export type SettingsPageProps = {
   onChangeEditorSettings: (v: EditorSettings) => void;
   /** 语言切换后立即持久化（与关闭设置页时的全量保存配合） */
   onPersistLanguage?: (locale: AppLocale) => void;
-  /** MCP 服务器配置 */
+  /** MCP 服务器配置（IDE 专属，洋葱圈外圈可编辑） */
   mcpServers: McpServerConfig[];
   onChangeMcpServers: (servers: McpServerConfig[]) => void;
   mcpStatuses: McpServerStatus[];
@@ -82,6 +82,12 @@ export type SettingsPageProps = {
   onStartMcpServer: (id: string) => void;
   onStopMcpServer: (id: string) => void;
   onRestartMcpServer: (id: string) => void;
+  /** 继承自宿主平台的 server（洋葱圈内圈只读引用 + IDE 级启停） */
+  inheritedMcpServers: McpServerConfig[];
+  inheritedMcpStatuses: McpServerStatus[];
+  inheritedMcpOverrides: Record<string, boolean>;
+  onToggleInheritedMcpServer: (id: string, enabled: boolean) => void;
+  onRefreshInheritedMcpStatuses: () => void;
   shell: NonNullable<Window['yunaShell']> | null;
   workspaceOpen: boolean;
   colorMode: AppColorMode;

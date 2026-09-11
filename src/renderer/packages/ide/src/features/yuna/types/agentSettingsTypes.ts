@@ -1,6 +1,7 @@
 /** 与主进程 `settingsStore` 中 `agent` 字段结构一致（供设置 UI 使用） */
 
-export type AgentItemOrigin = 'user' | 'project';
+/** global = 只读继承自宿主平台（乐享ai 全局 MCP/Skills 洋葱圈内圈） */
+export type AgentItemOrigin = 'user' | 'project' | 'global';
 export type AgentMemoryScope = 'user' | 'project' | 'local';
 
 export type AgentRuleScope = 'always' | 'glob' | 'manual';
@@ -172,6 +173,8 @@ export type AgentCustomization = {
 	memoryExtraction?: AgentMemoryExtractionSettings;
 	/** 磁盘扫描 skill（工作区 + 全局）的启用/禁用覆盖（key 为 slug） */
 	diskSkillEnabledOverrides?: Record<string, boolean>;
+	/** 只读继承自宿主平台的 skills 的 IDE 级启用/禁用覆盖（key 为 slug；未设置时跟随平台全局状态） */
+	inheritedSkillOverrides?: Record<string, boolean>;
 };
 
 export const defaultAgentCustomization = (): AgentCustomization => ({
@@ -204,6 +207,11 @@ export function isAnyDiskImportedSkill(s: { id: string }): boolean {
 
 export function isPluginImportedSkill(s: { id: string } | null | undefined): boolean {
 	return String(s?.id ?? '').startsWith('plugin-skill:');
+}
+
+/** 从宿主平台继承的 skill，id 形如 `inherited-skill:<slug>`；只读引用，不应写入 settings 或 `.yuna/agent.json`。 */
+export function isPlatformInheritedSkill(s: { id: string } | null | undefined): boolean {
+	return String(s?.id ?? '').startsWith('inherited-skill:');
 }
 
 export function isPluginImportedSubagent(s: { id: string } | null | undefined): boolean {

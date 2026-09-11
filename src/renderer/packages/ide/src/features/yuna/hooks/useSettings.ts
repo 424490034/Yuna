@@ -18,11 +18,13 @@ import {
 import {
 	defaultAgentCustomization,
 	isAnyDiskImportedSkill,
+	isPlatformInheritedSkill,
 	isPluginImportedCommand,
 	isPluginImportedSkill,
 	mergeSkillsBySlug,
 	type TeamSettings,
 	type AgentCustomization,
+	type AgentItemOrigin,
 	type AgentRule,
 	type AgentSkill,
 	type AgentSubagent,
@@ -89,12 +91,17 @@ export type LoadedSettingsSnapshot = {
 	agent?: AgentCustomization;
 	editor?: Partial<EditorSettings>;
 	team?: TeamSettings;
+	/** IDE 专属 MCP（洋葱圈外圈）：ideServers 仅存 IDE 专属项；overrides 为继承 server 的 IDE 级启停覆盖 */
+	mcp?: {
+		ideServers?: McpServerConfig[];
+		overrides?: Record<string, boolean>;
+	};
 	bots?: {
 		integrations?: BotIntegrationConfig[];
 	};
 };
 
-export function tagProjectOrigin<T extends { origin?: 'user' | 'project' }>(items: T[] | undefined): T[] {
+export function tagProjectOrigin<T extends { origin?: AgentItemOrigin }>(items: T[] | undefined): T[] {
 	return (items ?? []).map((x) => ({ ...x, origin: 'project' as const }));
 }
 
@@ -124,6 +131,16 @@ export function useSettings(
 	const [editorSettings, setEditorSettings] = useState<EditorSettings>(() => defaultEditorSettings());
 	const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
 	const [mcpStatuses, setMcpStatuses] = useState<McpServerStatus[]>([]);
+	// info IDE 专属 MCP（洋葱圈外圈）：仅存 IDE 专属项，运行时经 /ide/mcp/rpc 管理
+	const [ideMcpServers, setIdeMcpServers] = useState<McpServerConfig[]>([]);
+	const [ideMcpStatuses, setIdeMcpStatuses] = useState<McpServerStatus[]>([]);
+	// info 继承 server 的 IDE 级启停覆盖（洋葱圈覆盖层，key 为 server id）
+	const [mcpOverrides, setMcpOverrides] = useState<Record<string, boolean>>({});
+	// info 继承自宿主平台的 Skills（洋葱圈内圈只读引用）
+	const [globalSkills, setGlobalSkills] = useState<AgentSkill[]>([]);
+	const [globalSkillsRefreshTicker, setGlobalSkillsRefreshTicker] = useState(0);
+	// info IDE 专属 server 启动自动连接标记（首次加载到持久化配置后仅执行一次）
+	const ideAutoConnectDoneRef = useRef(false);
 	const [teamSettings, setTeamSettings] = useState<TeamSettings>({
 		...normalizeTeamSettings(undefined),
 	});
@@ -139,14 +156,25 @@ export function useSettings(
 
 	const mergedAgentCustomization = useMemo((): AgentCustomization => {
 		const persistedSkills = [...(agentCustomization.skills ?? []), ...projectAgentSlice.skills];
-		const pluginThenPersistedSkills = mergeSkillsBySlug(pluginRuntimeState.skills, persistedSkills);
+		// info 洋葱圈合并顺序：global（内圈继承）→ plugin → persisted → disk（后位覆盖前位）
+		const inheritedThenPluginSkills = mergeSkillsBySlug(globalSkills, pluginRuntimeState.skills);
+		const pluginThenPersistedSkills = mergeSkillsBySlug(inheritedThenPluginSkills, persistedSkills);
 		const diskSkills =
 			workspaceDiskSkills.length > 0
 				? mergeSkillsBySlug(pluginThenPersistedSkills, workspaceDiskSkills)
 				: pluginThenPersistedSkills;
 		// 应用磁盘 skill 的启用/禁用覆盖
 		const overrides = agentCustomization.diskSkillEnabledOverrides ?? {};
+		// 应用继承 skill 的 IDE 级启用/禁用覆盖（未设置时跟随平台全局状态）
+		const inheritedOverrides = agentCustomization.inheritedSkillOverrides ?? {};
 		const skills = diskSkills.map((s) => {
+			if (isPlatformInheritedSkill(s)) {
+				const slug = s.slug.trim().toLowerCase();
+				if (slug in inheritedOverrides) {
+					return { ...s, enabled: inheritedOverrides[slug] };
+				}
+				return s;
+			}
 			if (!isAnyDiskImportedSkill(s)) return s;
 			const slug = s.slug.trim().toLowerCase();
 			if (slug in overrides) {
@@ -161,7 +189,7 @@ export function useSettings(
 			subagents: [...(agentCustomization.subagents ?? []), ...projectAgentSlice.subagents],
 			commands: [...(agentCustomization.commands ?? []), ...pluginRuntimeState.commands],
 		};
-	}, [agentCustomization, projectAgentSlice, workspaceDiskSkills, pluginRuntimeState]);
+	}, [agentCustomization, projectAgentSlice, workspaceDiskSkills, pluginRuntimeState, globalSkills]);
 
 	// ── 设置域即时持久化基础设施 ──
 	// info 各设置域即时持久化的 debounce 计时器表（按域 key 分桶，合并高频变更避免请求风暴）
@@ -211,7 +239,7 @@ export function useSettings(
 			const ur = next.rules?.filter((r) => (r.origin ?? 'user') !== 'project') ?? [];
 			const pr = next.rules?.filter((r) => r.origin === 'project') ?? [];
 			const skillsPersist = (next.skills ?? []).filter(
-				(s) => !isAnyDiskImportedSkill(s) && !isPluginImportedSkill(s)
+				(s) => !isAnyDiskImportedSkill(s) && !isPluginImportedSkill(s) && !isPlatformInheritedSkill(s)
 			);
 			const us = skillsPersist.filter((s) => (s.origin ?? 'user') !== 'project');
 			const ps = skillsPersist.filter((s) => s.origin === 'project');
@@ -249,6 +277,8 @@ export function useSettings(
 					toolPermissionRules: next.toolPermissionRules ?? [],
 					shouldAvoidPermissionPrompts: next.shouldAvoidPermissionPrompts,
 					memoryExtraction: next.memoryExtraction,
+					diskSkillEnabledOverrides: next.diskSkillEnabledOverrides,
+					inheritedSkillOverrides: next.inheritedSkillOverrides,
 				},
 			});
 		},
@@ -387,8 +417,86 @@ export function useSettings(
 		await onRefreshMcpStatuses();
 	}, [shell, onRefreshMcpStatuses]);
 
+	// ── 洋葱圈：IDE 专属 MCP 回调 ──
+
+	// info 刷新 IDE 专属 server 运行时状态（走 /ide/mcp/rpc，仅 ide. 前缀）
+	const onRefreshIdeMcpStatuses = useCallback(async () => {
+		if (!shell) return;
+		const ids = ideMcpServers.map((s) => s.id);
+		if (ids.length === 0) {
+			setIdeMcpStatuses([]);
+			return;
+		}
+		const r = (await shell.invoke('mcp:ideStatuses', ids)) as { statuses?: McpServerStatus[] } | undefined;
+		setIdeMcpStatuses(r?.statuses ?? []);
+	}, [shell, ideMcpServers]);
+
+	// info 连接 IDE 专属 server（携带配置：宿主内存 ephemeral 配置重启即失，需渲染侧随连随传）
+	const onStartIdeMcpServer = useCallback(async (id: string, config?: McpServerConfig) => {
+		if (!shell) return;
+		await shell.invoke('mcp:ideConnect', id, config ?? {});
+		await onRefreshIdeMcpStatuses();
+	}, [shell, onRefreshIdeMcpStatuses]);
+
+	// info 断开 IDE 专属 server
+	const onStopIdeMcpServer = useCallback(async (id: string) => {
+		if (!shell) return;
+		await shell.invoke('mcp:ideDisconnect', id);
+		await onRefreshIdeMcpStatuses();
+	}, [shell, onRefreshIdeMcpStatuses]);
+
+	// info 保存 IDE 专属 server：状态更新 + mcp 域即时落盘；启用中自动连接（保存即信任）
+	const onSaveIdeMcpServer = useCallback((config: McpServerConfig) => {
+		// info 显式保存已触发连接时跳过启动自动连接，避免重复重连
+		ideAutoConnectDoneRef.current = true;
+		setIdeMcpServers((prev) => {
+			const exists = prev.some((s) => s.id === config.id);
+			return exists ? prev.map((s) => (s.id === config.id ? config : s)) : [...prev, config];
+		});
+		persistDomainDebounced('mcp', {
+			mcp: { ideServers: ideMcpServers, overrides: mcpOverrides },
+		});
+		if (config.enabled && shell) {
+			void shell.invoke('mcp:ideConnect', config.id, config);
+		}
+	}, [shell, persistDomainDebounced, ideMcpServers, mcpOverrides]);
+
+	// info 以最新列表持久化 IDE 专属 MCP 域（面板乐观更新/JSON 编辑后调用）
+	const onChangeIdeMcpServers = useCallback((next: McpServerConfig[]) => {
+		setIdeMcpServers(next);
+		persistDomainDebounced('mcp', {
+			mcp: { ideServers: next, overrides: mcpOverrides },
+		});
+	}, [persistDomainDebounced, mcpOverrides]);
+
+	// info 删除 IDE 专属 server：移除运行时 + 状态 + mcp 域即时落盘
+	const onDeleteIdeMcpServer = useCallback((id: string) => {
+		setIdeMcpServers((prev) => prev.filter((s) => s.id !== id));
+		setIdeMcpStatuses((prev) => prev.filter((s) => s.id !== id));
+		if (shell) {
+			void shell.invoke('mcp:ideRemove', id);
+		}
+		persistDomainDebounced('mcp', {
+			mcp: { ideServers: ideMcpServers.filter((s) => s.id !== id), overrides: mcpOverrides },
+		});
+	}, [shell, persistDomainDebounced, ideMcpServers, mcpOverrides]);
+
+	// info 切换继承 server 的 IDE 级启停（覆盖层持久化，不触碰宿主运行时）
+	const onToggleInheritedMcp = useCallback((id: string, enabled: boolean) => {
+		const next = { ...mcpOverrides, [id]: enabled };
+		setMcpOverrides(next);
+		persistDomainDebounced('mcp', {
+			mcp: { ideServers: ideMcpServers, overrides: next },
+		});
+	}, [persistDomainDebounced, mcpOverrides, ideMcpServers]);
+
 	const refreshWorkspaceDiskSkills = useCallback(() => {
 		setDiskSkillsRefreshTicker((ticker) => ticker + 1);
+	}, []);
+
+	// info 刷新继承 Skills（洋葱圈内圈只读引用，来自宿主平台全局启用列表）
+	const refreshGlobalSkills = useCallback(() => {
+		setGlobalSkillsRefreshTicker((ticker) => ticker + 1);
 	}, []);
 
 	const refreshPluginRuntime = useCallback(() => {
@@ -443,6 +551,9 @@ export function useSettings(
 		}
 		setTeamSettings(normalizeTeamSettings(st?.team));
 		setBotIntegrations(Array.isArray(st?.bots?.integrations) ? st!.bots!.integrations : []);
+		// info 洋葱圈：读取 IDE 专属 MCP 域（ideServers + overrides；旧版 mcp.servers 数据不读取，避免误读为 IDE 专属）
+		setIdeMcpServers(Array.isArray(st?.mcp?.ideServers) ? st.mcp.ideServers : []);
+		setMcpOverrides(st?.mcp?.overrides && typeof st.mcp.overrides === 'object' ? st.mcp.overrides : {});
 	}, []);
 
 	useEffect(() => {
@@ -549,6 +660,47 @@ export function useSettings(
 		});
 	}, [shell, refreshPluginRuntime]);
 
+	useEffect(() => {
+		// info 空闲期拉取宿主平台全局启用的 Skills（洋葱圈内圈只读引用，失败静默保持空态）
+		if (!shell) {
+			setGlobalSkills([]);
+			return;
+		}
+		let cancelled = false;
+		const cancelIdle = scheduleIdleWorkspaceLoad(() => {
+			void (async () => {
+				try {
+					const r = (await shell.invoke('skills:getGlobal')) as { ok?: boolean; skills?: AgentSkill[] };
+					if (cancelled) return;
+					startTransition(() => {
+						setGlobalSkills(Array.isArray(r?.skills) ? r.skills : []);
+					});
+				} catch {
+					if (!cancelled) {
+						setGlobalSkills([]);
+					}
+				}
+			})();
+		});
+		return () => {
+			cancelled = true;
+			cancelIdle();
+		};
+	}, [shell, globalSkillsRefreshTicker]);
+
+	// info IDE 专属 server 启动自动连接（enabled+autoStart 才连，携带配置以重建宿主内存注册）
+	useEffect(() => {
+		if (!shell || ideAutoConnectDoneRef.current || ideMcpServers.length === 0) {
+			return;
+		}
+		ideAutoConnectDoneRef.current = true;
+		for (const server of ideMcpServers) {
+			if (server.enabled !== false && server.autoStart !== false) {
+				void shell.invoke('mcp:ideConnect', server.id, server);
+			}
+		}
+	}, [shell, ideMcpServers]);
+
 	return {
 		// Model
 		modelProviders, setModelProviders,
@@ -574,6 +726,11 @@ export function useSettings(
 		editorSettings, setEditorSettings,
 		mcpServers, setMcpServers,
 		mcpStatuses, setMcpStatuses,
+		ideMcpServers, setIdeMcpServers,
+		ideMcpStatuses, setIdeMcpStatuses,
+		mcpOverrides, setMcpOverrides,
+		globalSkills, setGlobalSkills,
+		refreshGlobalSkills,
 		teamSettings, setTeamSettings,
 		botIntegrations, setBotIntegrations,
 		// Settings page
@@ -592,6 +749,13 @@ export function useSettings(
 		onStartMcpServer,
 		onStopMcpServer,
 		onRestartMcpServer,
+		onRefreshIdeMcpStatuses,
+		onStartIdeMcpServer,
+		onStopIdeMcpServer,
+		onSaveIdeMcpServer,
+		onDeleteIdeMcpServer,
+		onToggleInheritedMcp,
+		onChangeIdeMcpServers,
 		applyLoadedSettings,
 	};
 }

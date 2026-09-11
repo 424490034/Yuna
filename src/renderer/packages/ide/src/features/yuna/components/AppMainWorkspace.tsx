@@ -537,6 +537,9 @@ function AppMainWorkspaceInner() {
 		setMcpServers,
 		mcpStatuses,
 		setMcpStatuses,
+		ideMcpServers,
+		ideMcpStatuses,
+		mcpOverrides,
 		settingsPageOpen,
 		setSettingsPageOpen,
 		settingsInitialNav,
@@ -552,6 +555,9 @@ function AppMainWorkspaceInner() {
 		onStartMcpServer,
 		onStopMcpServer,
 		onRestartMcpServer,
+		onRefreshIdeMcpStatuses,
+		onToggleInheritedMcp,
+		onChangeIdeMcpServers,
 		applyLoadedSettings,
 		teamSettings,
 		botIntegrations,
@@ -2494,7 +2500,8 @@ function AppMainWorkspaceInner() {
 		teamSettings,
 		botIntegrations,
 		setBotIntegrations,
-		mcpServers,
+		ideMcpServers,
+		mcpOverrides,
 		colorMode,
 		appearanceSettings,
 		layoutMode,
@@ -4713,13 +4720,19 @@ function AppMainWorkspaceInner() {
 			editorSettings,
 			onChangeEditorSettings,
 			onPersistLanguage: (loc) => void onPersistLanguage(loc),
-			mcpServers,
-			onChangeMcpServers: setMcpServers,
-			mcpStatuses,
-			onRefreshMcpStatuses: onRefreshMcpStatuses,
+			// info 洋葱圈分组：面板可编辑组 = IDE 专属列表；继承组 = 宿主全局列表
+			mcpServers: ideMcpServers,
+			onChangeMcpServers: onChangeIdeMcpServers,
+			mcpStatuses: ideMcpStatuses,
+			onRefreshMcpStatuses: onRefreshIdeMcpStatuses,
 			onStartMcpServer,
 			onStopMcpServer,
 			onRestartMcpServer,
+			inheritedMcpServers: mcpServers,
+			inheritedMcpStatuses: mcpStatuses,
+			inheritedMcpOverrides: mcpOverrides,
+			onToggleInheritedMcpServer: onToggleInheritedMcp,
+			onRefreshInheritedMcpStatuses: onRefreshMcpStatuses,
 			shell: shell ?? null,
 			workspaceOpen: !!workspace,
 			onOpenSkillCreator: startSkillCreatorFlow,
@@ -4752,13 +4765,18 @@ function AppMainWorkspaceInner() {
 			editorSettings,
 			onChangeEditorSettings,
 			onPersistLanguage,
-			mcpServers,
-			setMcpServers,
-			mcpStatuses,
-			onRefreshMcpStatuses,
+			ideMcpServers,
+			onChangeIdeMcpServers,
+			ideMcpStatuses,
+			onRefreshIdeMcpStatuses,
 			onStartMcpServer,
 			onStopMcpServer,
 			onRestartMcpServer,
+			mcpServers,
+			mcpStatuses,
+			mcpOverrides,
+			onToggleInheritedMcp,
+			onRefreshMcpStatuses,
 			shell,
 			workspace,
 			startSkillCreatorFlow,
@@ -4775,22 +4793,31 @@ function AppMainWorkspaceInner() {
 		]
 	);
 
-	/** Plus 菜单 MCP 服务器列表（带运行状态） */
+	/** Plus 菜单 MCP 服务器列表（洋葱圈合并：IDE 专属 + 继承带覆盖，均带运行状态） */
 	const composerPlusMcpServers = useMemo(() => {
-		const statusById = new Map(mcpStatuses.map((status) => [status.id, status]));
-		return mcpServers.map((server) => {
+		const statusById = new Map([...mcpStatuses, ...ideMcpStatuses].map((status) => [status.id, status]));
+		const toItem = (server: { id: string; name: string; enabled?: boolean; transport: 'stdio' | 'sse' | 'http' }) => {
 			const status = statusById.get(server.id);
+			const enabled = server.enabled !== false;
 			return {
 				id: server.id,
 				name: server.name,
-				enabled: server.enabled,
+				enabled,
 				transport: server.transport,
-				status: status?.status ?? (server.enabled ? 'not_started' : 'disabled'),
+				status: status?.status ?? (enabled ? 'not_started' : 'disabled'),
 				error: status?.error,
 				toolsCount: status?.tools.length ?? 0,
 			};
+		};
+		// info IDE 专属 server 直接映射
+		const ideOwned = ideMcpServers.map((server) => toItem(server));
+		// info 继承 server 应用 IDE 级覆盖：覆盖关闭时视为禁用
+		const inherited = mcpServers.map((server) => {
+			const enabled = server.id in mcpOverrides ? mcpOverrides[server.id] : server.enabled !== false;
+			return toItem({ ...server, enabled });
 		});
-	}, [mcpServers, mcpStatuses]);
+		return [...ideOwned, ...inherited];
+	}, [mcpServers, mcpStatuses, mcpOverrides, ideMcpServers, ideMcpStatuses]);
 
 	return (
 		<AppProvider shell={shell} workspace={workspace} t={t}>

@@ -46,6 +46,8 @@ import {
 import { buildToolName } from '../../core/tools/mcp/mcpTools';
 import { resolveAssistantMcpTools } from '../../core/tools/mcp/resolveAssistantMcpTools';
 import { McpClientRuntime } from '../../mcp/McpClientRuntime';
+import type { McpServerConfig } from '../../mcp/types';
+import { getInheritedSkillsForConsumer } from '../../skills/SkillManagerService';
 import { mcpResultToTextSummary } from '../../core/tools/mcp/utils';
 import { tool as aiTool } from 'ai';
 import type { AIAssistantRuntimeConfig } from '../../core/types';
@@ -600,6 +602,155 @@ export function readIdeUsageStatsSetting(): {
   };
 }
 
+/** IDE 设置中 MCP 域（洋葱圈）的渲染层 IDE 形状配置快照 */
+interface IdeMcpServerSnapshot {
+  id?: unknown;
+  name?: unknown;
+  enabled?: unknown;
+  transport?: unknown;
+  command?: unknown;
+  args?: unknown;
+  env?: unknown;
+  url?: unknown;
+  headers?: unknown;
+  timeout?: unknown;
+}
+
+/** 字段归一为字符串字典 */
+function toStrRecord(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value === 'string') out[key] = value;
+  }
+  return out;
+}
+
+/** 渲染层 IDE 形状 → 宿主 McpServerConfig（保存即信任；autoApprove 留空由注入侧按 ide. 前缀放行） */
+function ideServerToHostConfig(raw: IdeMcpServerSnapshot): McpServerConfig {
+  const now = Date.now();
+  const transport = String(raw.transport ?? 'stdio');
+  return {
+    id: String(raw.id ?? ''),
+    name: String(raw.name ?? ''),
+    transport:
+      transport === 'http'
+        ? 'streamableHttp'
+        : (transport as McpServerConfig['transport']),
+    command: typeof raw.command === 'string' ? raw.command : undefined,
+    args: Array.isArray(raw.args) ? raw.args.map(String) : undefined,
+    env: toStrRecord(raw.env),
+    baseUrl: typeof raw.url === 'string' ? raw.url : undefined,
+    headers: toStrRecord(raw.headers),
+    autoStart: false,
+    autoApproveTools: [],
+    disabledTools: [],
+    disabledAutoApproveTools: [],
+    isTrusted: true,
+    sortOrder: 0,
+    isActive: raw.enabled !== false,
+    shareWithOpenclaw: false,
+    timeout: typeof raw.timeout === 'number' ? raw.timeout : undefined,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/** 读取 IDE 设置的洋葱圈 MCP 域（extraServers = 启用中的 IDE 专属 server；excluded = IDE 级禁用的继承 server） */
+function readIdeMcpOnionSnapshot(): {
+  extraServers: McpServerConfig[];
+  excludedServerIds: Set<string>;
+} {
+  const out = {
+    extraServers: [] as McpServerConfig[],
+    excludedServerIds: new Set<string>(),
+  };
+  try {
+    const snapshot = ideSettingsStore.get(
+      StoreStorageKey.IdeYunaSettingsStore,
+    ) as { mcp?: { ideServers?: unknown; overrides?: unknown } } | undefined;
+    const servers = snapshot?.mcp?.ideServers;
+    if (Array.isArray(servers)) {
+      for (const raw of servers) {
+        if (!raw || typeof raw !== 'object') continue;
+        const config = ideServerToHostConfig(raw as IdeMcpServerSnapshot);
+        if (config.id.startsWith('ide.') && config.isActive) {
+          out.extraServers.push(config);
+        }
+      }
+    }
+    const overrides = snapshot?.mcp?.overrides;
+    if (overrides && typeof overrides === 'object') {
+      for (const [id, enabled] of Object.entries(
+        overrides as Record<string, unknown>,
+      )) {
+        if (enabled === false) out.excludedServerIds.add(id);
+      }
+    }
+  } catch (err) {
+    aiLogger.warn(
+      `[ide-agent] 洋葱圈 MCP 域读取失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  return out;
+}
+
+/** 读取 IDE 设置中继承 skills 的启停覆盖（agent.inheritedSkillOverrides，key 为 slug） */
+function readIdeInheritedSkillOverrides(): Record<string, boolean> {
+  try {
+    const snapshot = ideSettingsStore.get(
+      StoreStorageKey.IdeYunaSettingsStore,
+    ) as { agent?: { inheritedSkillOverrides?: unknown } } | undefined;
+    const raw = snapshot?.agent?.inheritedSkillOverrides;
+    return raw && typeof raw === 'object'
+      ? (raw as Record<string, boolean>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+// info 继承 skills 缓存（60s）：宿主 skills 文件扫描较重，每轮对话不重复扫描；IDE 级覆盖每次调用实时应用
+const INHERITED_SKILLS_CACHE_TTL_MS = 60_000;
+let inheritedSkillsCache: {
+  at: number;
+  skills: Array<{ slug: string; fragment: string }>;
+} | null = null;
+
+/** 读取宿主平台继承 skills（L1 内圈基线 60s 缓存 + IDE 级覆盖），返回 slug+正文片段 */
+async function getInheritedSkillsCached(): Promise<AgentPrepSkill[]> {
+  const now = Date.now();
+  if (
+    !inheritedSkillsCache ||
+    now - inheritedSkillsCache.at >= INHERITED_SKILLS_CACHE_TTL_MS
+  ) {
+    let fetched: Array<{ slug: string; fragment: string }> = [];
+    try {
+      const enabled = await getInheritedSkillsForConsumer();
+      fetched = enabled
+        .filter((s) => s.systemPromptFragment.length > 0)
+        .map((s) => ({
+          slug: s.slug,
+          fragment: s.systemPromptFragment.slice(0, SKILL_BODY_MAX_CHARS),
+        }));
+    } catch (err) {
+      aiLogger.warn(
+        `[ide-agent] 继承 skills 获取失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    inheritedSkillsCache = { at: now, skills: fetched };
+  }
+  const overrides = readIdeInheritedSkillOverrides();
+  return inheritedSkillsCache.skills
+    .map((s) => {
+      const key = s.slug.trim().toLowerCase();
+      const ideEnabled = key in overrides ? overrides[key] === true : true;
+      return { ...s, ideEnabled };
+    })
+    .filter((s) => s.ideEnabled)
+    .map((s) => ({ slug: s.slug, content: s.fragment }));
+}
+
 /**
  * 模型生成线程标题（fire-and-forget 收尾用；失败返回 null 由调用方回落截断兜底）
  * @param modelId 渲染层模型条目 id（可选）
@@ -918,6 +1069,22 @@ async function buildTurnSystemAppend(
     } catch (err) {
       aiLogger.warn(
         `[ide-agent] 插件贡献合并失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    // info 洋葱圈内圈：合并宿主平台全局启用 skills（60s 缓存 + IDE 级覆盖）
+    // info 同 slug 时 IDE 侧实现（磁盘/插件/设置域）优先，继承项仅补位（L1 优先级最低）
+    try {
+      const inherited = await getInheritedSkillsCached();
+      if (inherited.length > 0) {
+        const owned = new Set(skills.map((s) => s.slug.trim().toLowerCase()));
+        skills = [
+          ...skills,
+          ...inherited.filter((s) => !owned.has(s.slug.trim().toLowerCase())),
+        ];
+      }
+    } catch (err) {
+      aiLogger.warn(
+        `[ide-agent] 继承 skills 合并失败: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
     const prep = prepareAgentUserTurn({
@@ -3309,15 +3476,27 @@ export async function buildIdeToolSet(
     paramsSummary: string;
   }> = [];
   try {
-    const { servers, tools } = await resolveAssistantMcpTools({
-      mcpServerIds: [],
-      mcpMode: 'auto',
-    });
+    // info 洋葱圈合并：auto 模式注入继承 server（应用 IDE 级禁用覆盖）+ IDE 专属 server（extraServers）
+    const onion = readIdeMcpOnionSnapshot();
+    const { servers, tools } = await resolveAssistantMcpTools(
+      {
+        mcpServerIds: [],
+        mcpMode: 'auto',
+      },
+      {
+        extraServers: onion.extraServers,
+        excludedServerIds: onion.excludedServerIds,
+      },
+    );
     const serverById = new Map(servers.map((s) => [s.id, s]));
     for (const mcpTool of tools) {
       const server = serverById.get(mcpTool.serverId);
       if (!server) continue;
-      if (!(server.autoApproveTools ?? []).includes(mcpTool.name)) continue;
+      // info IDE 专属 server 保存即信任（渲染侧显式添加），工具全量自动批准；继承 server 沿用宿主白名单
+      const autoApproved =
+        server.id.startsWith('ide.') ||
+        (server.autoApproveTools ?? []).includes(mcpTool.name);
+      if (!autoApproved) continue;
       // info 参数概要：inputSchema.properties 的键名列表（发现清单里给模型示意，不展开完整 schema）
       const props = mcpTool.inputSchema?.properties;
       const paramsSummary =

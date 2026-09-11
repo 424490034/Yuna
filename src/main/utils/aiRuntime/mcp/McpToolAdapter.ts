@@ -173,7 +173,8 @@ function buildMcpToolEntry(
 // info 注册 MCP 工具到 ToolRegistry
 export async function registerMcpTools(serverId: string): Promise<string[]> {
   const tools = McpClientRuntime.getTools(serverId);
-  const config = await McpServerStore.getById(serverId);
+  // info 配置解析:IDE 临时 server 优先(内存),其余回落 SQLite store
+  const config = McpClientRuntime.getEphemeralConfig(serverId) ?? (await McpServerStore.getById(serverId));
   if (!config) return [];
 
   const registry = getToolRegistry();
@@ -203,7 +204,8 @@ export async function registerMcpTools(serverId: string): Promise<string[]> {
 
 // info 注销 MCP 工具
 export async function unregisterMcpTools(serverId: string): Promise<void> {
-  const config = await McpServerStore.getById(serverId);
+  // info 配置解析:IDE 临时 server 优先(内存),其余回落 SQLite store
+  const config = McpClientRuntime.getEphemeralConfig(serverId) ?? (await McpServerStore.getById(serverId));
   if (!config) return;
 
   const tools = McpClientRuntime.getTools(serverId);

@@ -573,9 +573,10 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 type McpServerRowProps = {
 	config: McpServerConfig;
 	status: McpServerStatus | null;
-	onStart: () => void;
-	onStop: () => void;
-	onRestart: () => void;
+	/** 启停按钮：不提供时隐藏（继承 server 运行时由宿主管理，不暴露启停） */
+	onStart?: () => void;
+	onStop?: () => void;
+	onRestart?: () => void;
 	onToggleEnabled?: (next: boolean) => void;
 	toggleBusy?: boolean;
 	onEdit?: () => void;
@@ -665,7 +666,7 @@ function McpServerRow({
 							<span>{t('mcp.form.enabled')}</span>
 						</label>
 					) : null}
-					{config.enabled && !pendingAction
+					{config.enabled && !pendingAction && onStart && onStop && onRestart
 						? currentStatus === 'connected' ? (
 								<>
 									<button type="button" className="ref-mcp-server-action" onClick={onStop} title={t('mcp.action.stop')}>
@@ -758,14 +759,26 @@ function IconTemplate({ className }: { className?: string }) {
 }
 
 export type SettingsMcpPanelProps = {
+	/** IDE 专属 server（洋葱圈外圈，可编辑，真源在 IDE 设置域） */
 	servers: McpServerConfig[];
+	/** IDE 专属 server 运行时状态 */
 	statuses: McpServerStatus[];
 	onChangeServers: (servers: McpServerConfig[]) => void;
+	/** 刷新 IDE 专属 server 状态 */
 	onRefreshStatuses: () => void;
 	onStartServer: (id: string) => void;
 	onStopServer: (id: string) => void;
 	onRestartServer: (id: string) => void;
 	shell: NonNullable<Window['yunaShell']> | null;
+	/** 继承自宿主平台的 server（洋葱圈内圈只读引用，IDE 级启停走覆盖层） */
+	inheritedServers: McpServerConfig[];
+	/** 继承/插件 server 的宿主运行时状态 */
+	inheritedStatuses: McpServerStatus[];
+	/** 继承 server 的 IDE 级启停覆盖（key 为 server id） */
+	inheritedOverrides: Record<string, boolean>;
+	onToggleInheritedServer: (id: string, enabled: boolean) => void;
+	/** 刷新继承/插件 server 的宿主运行时状态 */
+	onRefreshInheritedStatuses: () => void;
 };
 
 export function SettingsMcpPanel({
@@ -777,6 +790,11 @@ export function SettingsMcpPanel({
 	onStopServer: _onStopServer,
 	onRestartServer: _onRestartServer,
 	shell,
+	inheritedServers,
+	inheritedStatuses,
+	inheritedOverrides,
+	onToggleInheritedServer,
+	onRefreshInheritedStatuses,
 }: SettingsMcpPanelProps) {
 	const { t } = useI18n();
 	
@@ -800,15 +818,28 @@ export function SettingsMcpPanel({
 		}
 		return map;
 	}, [statuses]);
-	
+
+	// info 继承/插件 server 的宿主运行时状态映射
+	const inheritedStatusMap = useMemo(() => {
+		const map = new Map<string, McpServerStatus>();
+		for (const s of inheritedStatuses) {
+			map.set(s.id, s);
+		}
+		return map;
+	}, [inheritedStatuses]);
+
+	// info 继承 server 切换的 pending 状态（禁用开关防重复点击）
+	const [pendingInheritedToggleIds, setPendingInheritedToggleIds] = useState<string[]>([]);
+
 	const startEdit = useCallback((config: McpServerConfig) => {
 		setEditingId(config.id);
 		setEditingConfig(config);
 	}, []);
-	
+
 	const startNew = useCallback(() => {
 		const newConfig: McpServerConfig = {
-			id: newId(),
+			// info IDE 专属 server 强制 ide. 前缀（宿主端以此识别内存临时注册）
+			id: `ide.${newId()}`,
 			name: '',
 			enabled: true,
 			transport: 'stdio',
@@ -829,52 +860,35 @@ export function SettingsMcpPanel({
 	
 	const saveEdit = useCallback(async () => {
 		if (!editingConfig || isSaving) return;
-		// info 浏览器 mock 环境：保持纯本地快照行为
-		if (!shell || !hasPlatformElectron()) {
-			const existing = servers.findIndex(s => s.id === editingConfig.id);
-			if (existing >= 0) {
-				onChangeServers(servers.map((s, i) => i === existing ? editingConfig : s));
-			} else {
-				onChangeServers([...servers, editingConfig]);
-			}
+		// info 洋葱圈外圈：IDE 专属 server 真源在 IDE 设置域，本地乐观更新 + mcp 域即时落盘
+		const existing = servers.findIndex(s => s.id === editingConfig.id);
+		const nextServers = existing >= 0
+			? servers.map((s, i) => i === existing ? editingConfig : s)
+			: [...servers, editingConfig];
+		onChangeServers(nextServers);
+		// info 未启用时无需连接，直接退出编辑态
+		if (!shell || !hasPlatformElectron() || editingConfig.enabled === false) {
 			setEditingId(null);
 			setEditingConfig(null);
 			return;
 		}
-		// info 平台环境：CRUD 走宿主 SQLite 真源（settings 快照为死存储，主进程不读取）
-		const isNewServer = !servers.some(s => s.id === editingConfig.id);
-		// info 乐观更新先行；新增场景剥掉本地 id 让桥接走宿主 add 分支生成真实 id
-		const optimisticServers = isNewServer
-			? [...servers, editingConfig]
-			: servers.map((s) => (s.id === editingConfig.id ? editingConfig : s));
-		const payloadConfig: Record<string, unknown> = isNewServer
-			? { ...editingConfig, id: undefined }
-			: { ...editingConfig };
-		onChangeServers(optimisticServers);
 		setIsSaving(true);
 		try {
-			const result = (await shell.invoke('mcp:saveServer', payloadConfig)) as { ok?: boolean; error?: string } | undefined;
+			// info 连接需携带完整配置：宿主内存 ephemeral 注册随进程消失，渲染侧随连随传
+			const result = (await shell.invoke('mcp:ideConnect', editingConfig.id, editingConfig)) as { ok?: boolean; error?: string } | undefined;
 			if (result?.ok === false) {
-				// info 保存失败：回滚乐观更新并保留编辑态显示错误
-				onChangeServers(servers);
-				setActionErrors((prev) => ({ ...prev, [editingConfig.id]: result.error ?? 'save failed' }));
+				setActionErrors((prev) => ({ ...prev, [editingConfig.id]: result.error ?? 'connect failed' }));
 				return;
-			}
-			// info 保存成功：以宿主真源回写列表（拿到真实 host id），再退出编辑态
-			const refreshed = (await shell.invoke('mcp:getServers')) as { servers?: McpServerConfig[] } | undefined;
-			if (Array.isArray(refreshed?.servers)) {
-				onChangeServers(refreshed.servers ?? []);
 			}
 			setEditingId(null);
 			setEditingConfig(null);
 		} catch {
-			// info invoke 异常：回滚乐观更新并保留编辑态显示错误
-			onChangeServers(servers);
 			setActionErrors((prev) => ({ ...prev, [editingConfig.id]: 'ide-mcp-service-unreachable' }));
 		} finally {
 			setIsSaving(false);
+			await onRefreshStatuses();
 		}
-	}, [editingConfig, isSaving, shell, servers, onChangeServers]);
+	}, [editingConfig, isSaving, shell, servers, onChangeServers, onRefreshStatuses]);
 
 	const clearActionError = useCallback((id: string) => {
 		setActionErrors((prev) => {
@@ -886,29 +900,27 @@ export function SettingsMcpPanel({
 
 	const deleteServer = useCallback(async (id: string) => {
 		if (deletingId) return;
-		// info 浏览器 mock 环境：保持纯本地快照行为
-		if (!shell || !hasPlatformElectron()) {
-			onChangeServers(servers.filter(s => s.id !== id));
-			return;
-		}
-		// info 平台环境：先删除宿主真源，成功后再过滤本地列表
 		setDeletingId(id);
 		clearActionError(id);
-		try {
-			const result = (await shell.invoke('mcp:deleteServer', { id })) as { ok?: boolean; error?: string } | undefined;
-			if (result?.ok === false) {
-				setActionErrors((prev) => ({ ...prev, [id]: result.error ?? 'delete failed' }));
+		// info 平台环境：先移除宿主内存运行时与工具注册，再清理本地真源
+		if (shell && hasPlatformElectron()) {
+			try {
+				const result = (await shell.invoke('mcp:ideRemove', id)) as { ok?: boolean; error?: string } | undefined;
+				if (result?.ok === false) {
+					setActionErrors((prev) => ({ ...prev, [id]: result.error ?? 'delete failed' }));
+					return;
+				}
+			} catch {
+				setActionErrors((prev) => ({ ...prev, [id]: 'ide-mcp-service-unreachable' }));
 				return;
+			} finally {
+				setDeletingId(null);
 			}
-			onChangeServers(servers.filter((s) => s.id !== id));
-			// info 删除的是当前编辑中的 server 时同步退出编辑态
-			if (id === editingId) {
-				cancelEdit();
-			}
-		} catch {
-			setActionErrors((prev) => ({ ...prev, [id]: 'ide-mcp-service-unreachable' }));
-		} finally {
-			setDeletingId(null);
+		}
+		onChangeServers(servers.filter(s => s.id !== id));
+		// info 删除的是当前编辑中的 server 时同步退出编辑态
+		if (id === editingId) {
+			cancelEdit();
 		}
 	}, [deletingId, shell, servers, onChangeServers, clearActionError, editingId, cancelEdit]);
 
@@ -917,7 +929,10 @@ export function SettingsMcpPanel({
 			clearActionError(id);
 			setPendingActions((prev) => ({ ...prev, [id]: 'start' }));
 			try {
-				const result = (await shell?.invoke('mcp:startServer', id)) as { ok?: boolean; error?: string } | undefined;
+				// info IDE 专属 server 走 /ide/mcp/rpc 且携带配置；继承/插件 server 走宿主运行时
+				const result = id.startsWith('ide.')
+					? (await shell?.invoke('mcp:ideConnect', id, servers.find((s) => s.id === id) ?? {})) as { ok?: boolean; error?: string } | undefined
+					: (await shell?.invoke('mcp:startServer', id)) as { ok?: boolean; error?: string } | undefined;
 				if (result?.ok === false && result.error) {
 					setActionErrors((prev) => ({ ...prev, [id]: result.error! }));
 				}
@@ -927,10 +942,11 @@ export function SettingsMcpPanel({
 					delete next[id];
 					return next;
 				});
-				await onRefreshStatuses();
+				// info 双状态源分别刷新：IDE 专属与宿主运行时
+				await Promise.all([onRefreshStatuses(), onRefreshInheritedStatuses()]);
 			}
 		},
-		[shell, onRefreshStatuses, clearActionError]
+		[shell, onRefreshStatuses, onRefreshInheritedStatuses, clearActionError, servers]
 	);
 
 	const handleStopServer = useCallback(
@@ -938,7 +954,9 @@ export function SettingsMcpPanel({
 			clearActionError(id);
 			setPendingActions((prev) => ({ ...prev, [id]: 'stop' }));
 			try {
-				const result = (await shell?.invoke('mcp:stopServer', id)) as { ok?: boolean; error?: string } | undefined;
+				const result = id.startsWith('ide.')
+					? (await shell?.invoke('mcp:ideDisconnect', id)) as { ok?: boolean; error?: string } | undefined
+					: (await shell?.invoke('mcp:stopServer', id)) as { ok?: boolean; error?: string } | undefined;
 				if (result?.ok === false && result.error) {
 					setActionErrors((prev) => ({ ...prev, [id]: result.error! }));
 				}
@@ -948,10 +966,10 @@ export function SettingsMcpPanel({
 					delete next[id];
 					return next;
 				});
-				await onRefreshStatuses();
+				await Promise.all([onRefreshStatuses(), onRefreshInheritedStatuses()]);
 			}
 		},
-		[shell, onRefreshStatuses, clearActionError]
+		[shell, onRefreshStatuses, onRefreshInheritedStatuses, clearActionError]
 	);
 
 	const handleRestartServer = useCallback(
@@ -959,9 +977,18 @@ export function SettingsMcpPanel({
 			clearActionError(id);
 			setPendingActions((prev) => ({ ...prev, [id]: 'restart' }));
 			try {
-				const result = (await shell?.invoke('mcp:restartServer', id)) as { ok?: boolean; error?: string } | undefined;
-				if (result?.ok === false && result.error) {
-					setActionErrors((prev) => ({ ...prev, [id]: result.error! }));
+				if (id.startsWith('ide.')) {
+					// info IDE 专属 server 无宿主 restart 动作：断开后携带配置重连
+					await shell?.invoke('mcp:ideDisconnect', id);
+					const result = (await shell?.invoke('mcp:ideConnect', id, servers.find((s) => s.id === id) ?? {})) as { ok?: boolean; error?: string } | undefined;
+					if (result?.ok === false && result.error) {
+						setActionErrors((prev) => ({ ...prev, [id]: result.error! }));
+					}
+				} else {
+					const result = (await shell?.invoke('mcp:restartServer', id)) as { ok?: boolean; error?: string } | undefined;
+					if (result?.ok === false && result.error) {
+						setActionErrors((prev) => ({ ...prev, [id]: result.error! }));
+					}
 				}
 			} finally {
 				setPendingActions((prev) => {
@@ -969,15 +996,16 @@ export function SettingsMcpPanel({
 					delete next[id];
 					return next;
 				});
-				await onRefreshStatuses();
+				await Promise.all([onRefreshStatuses(), onRefreshInheritedStatuses()]);
 			}
 		},
-		[shell, onRefreshStatuses, clearActionError]
+		[shell, onRefreshStatuses, onRefreshInheritedStatuses, clearActionError, servers]
 	);
 	
 	const applyTemplate = useCallback((template: McpServerTemplate) => {
 		const newConfig: McpServerConfig = {
-			id: newId(),
+			// info IDE 专属 server 强制 ide. 前缀（宿主端以此识别内存临时注册）
+			id: `ide.${newId()}`,
 			name: template.name,
 			enabled: true,
 			transport: template.transport,
@@ -1029,32 +1057,11 @@ export function SettingsMcpPanel({
 		}
 	}, [listPluginServers, onRefreshStatuses, handleStopServer, shell]);
 	
-	// Auto-refresh statuses on mount
+	// Auto-refresh statuses on mount（IDE 专属 + 宿主运行时双状态源）
 	useEffect(() => {
 		onRefreshStatuses();
-	}, [onRefreshStatuses]);
-
-	// info 平台环境挂载时以宿主真源覆盖死快照水合（浏览器 mock 无 mcp:getServers 数据，跳过）
-	useEffect(() => {
-		if (!shell || !hasPlatformElectron()) {
-			return;
-		}
-		let cancelled = false;
-		const refreshServers = async () => {
-			try {
-				const result = (await shell.invoke('mcp:getServers')) as { servers?: McpServerConfig[] } | undefined;
-				if (!cancelled && Array.isArray(result?.servers)) {
-					onChangeServers(result.servers ?? []);
-				}
-			} catch {
-				// info 真源不可达时保留快照水合结果，避免面板空白
-			}
-		};
-		void refreshServers();
-		return () => {
-			cancelled = true;
-		};
-	}, [shell, onChangeServers]);
+		onRefreshInheritedStatuses();
+	}, [onRefreshStatuses, onRefreshInheritedStatuses]);
 
 	useEffect(() => {
 		if (!shell) {
@@ -1092,7 +1099,7 @@ export function SettingsMcpPanel({
 					<span>{t('mcp.templates')}</span>
 					{showTemplates ? <IconChevronDown /> : <IconChevronRight />}
 				</button>
-				<button type="button" className="ref-settings-mcp-refresh" onClick={onRefreshStatuses} title={t('common.refresh')}>
+				<button type="button" className="ref-settings-mcp-refresh" onClick={() => { onRefreshStatuses(); onRefreshInheritedStatuses(); }} title={t('common.refresh')}>
 					<IconRefresh />
 				</button>
 				<div className="ref-settings-mcp-mode-switch">
@@ -1195,6 +1202,43 @@ export function SettingsMcpPanel({
 				</section>
 			) : null}
 
+			{inheritedServers.length > 0 ? (
+				<section className="ref-settings-mcp-servers">
+					<h2 className="ref-settings-mcp-servers-title">{t('mcp.inheritedServersTitle')}</h2>
+					<p className="ref-settings-agent-section-desc">{t('mcp.inheritedServersDesc')}</p>
+					<ul className="ref-settings-mcp-servers-list">
+						{inheritedServers.map((config) => {
+							// info IDE 级启停覆盖：未设置时跟随宿主全局状态；覆盖关闭时状态归一为 disabled
+							const ideEnabled = config.id in inheritedOverrides
+								? inheritedOverrides[config.id]
+								: config.enabled !== false;
+							const runtimeStatus = inheritedStatusMap.get(config.id) ?? null;
+							const displayStatus: McpServerStatus | null = runtimeStatus
+								? (ideEnabled ? runtimeStatus : { ...runtimeStatus, status: 'disabled', tools: [] })
+								: null;
+							return (
+								<li key={config.id}>
+									<McpServerRow
+										config={{ ...config, enabled: ideEnabled }}
+										status={displayStatus}
+										onToggleEnabled={(next) => {
+											setPendingInheritedToggleIds((prev) => (prev.includes(config.id) ? prev : [...prev, config.id]));
+											try {
+												onToggleInheritedServer(config.id, next);
+											} finally {
+												setPendingInheritedToggleIds((prev) => prev.filter((id) => id !== config.id));
+											}
+										}}
+										toggleBusy={pendingInheritedToggleIds.includes(config.id)}
+										readOnly
+									/>
+								</li>
+							);
+						})}
+					</ul>
+				</section>
+			) : null}
+
 			{pluginServers.length > 0 ? (
 				<section className="ref-settings-mcp-servers">
 					<h2 className="ref-settings-mcp-servers-title">{t('mcp.pluginServersTitle')}</h2>
@@ -1204,7 +1248,7 @@ export function SettingsMcpPanel({
 							<li key={config.id}>
 								<McpServerRow
 									config={config}
-									status={statusMap.get(config.id) ?? null}
+									status={inheritedStatusMap.get(config.id) ?? null}
 									onStart={() => handleStartServer(config.id)}
 									onStop={() => handleStopServer(config.id)}
 									onRestart={() => handleRestartServer(config.id)}

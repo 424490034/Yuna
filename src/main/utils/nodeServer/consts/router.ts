@@ -1383,6 +1383,8 @@ export enum NodeIPCServerUrl {
 
   // info IDE 终端后端 RPC（会话/回放/SFTP/密码/内置 profile/端口检测）
   IdeTerminalRpc = '/ide/terminal/rpc',
+  // info IDE 专属 MCP RPC（临时 server 连接/断开/删除/状态查询）
+  IdeMcpRpc = '/ide/mcp/rpc',
   // info IDE 浏览器跨窗口联动（打开设置/命令回执）
   IdeBrowserRpc = '/ide/browser/rpc',
   // info IDE 应用设置读写（语言/配色/编辑器等，独立窗口共享）

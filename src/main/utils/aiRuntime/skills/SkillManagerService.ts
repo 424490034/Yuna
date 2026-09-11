@@ -2,12 +2,13 @@
 // info 只读访问 OpenClaw skills（纯文件系统，不依赖 Gateway）
 // info 通过 SQLite（SkillManagerStore）存储本地 UI 偏好
 
-import { loadOpenClawSkills } from '../core/skillLoader';
+import { loadOpenClawSkills, getEnabledSkills } from '../core/skillLoader';
 import { SkillManagerStore } from '../../nodeServer/store/ai/skillManager';
 import { SkillService } from './SkillService';
 import { ClawHubService } from '../../openclaw/gateway/clawhub';
 import { aiLogger } from '../../logger';
 import type { SkillManagerSkill, SkillManagerListResponse } from './types';
+import type { OpenClawSkill } from '../core/types';
 
 // info 获取 Skills 管理器列表（分区 + 偏好叠加）
 // info 以 ClawHub CLI 为全量来源（80+），文件系统负载详情
@@ -113,4 +114,15 @@ export async function getSkillLocalEnabled(
 ): Promise<boolean | undefined> {
   const pref = await SkillManagerStore.getPreference(slug);
   return pref?.enabled;
+}
+
+// info 面向消费者（如 IDE）的继承 Skills 基线：返回平台全局启用的 skills（含 systemPromptFragment）
+// info IDE 级启停覆盖由消费方应用（其持有 IDE 设置域），此处仅提供全局基线，保证单向可见
+export async function getInheritedSkillsForConsumer(): Promise<OpenClawSkill[]> {
+  try {
+    return await getEnabledSkills();
+  } catch (err) {
+    aiLogger.warn(`[SkillManager] 继承 Skills 基线获取失败: ${String(err)}`);
+    return [];
+  }
 }
