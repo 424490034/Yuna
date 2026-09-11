@@ -3098,7 +3098,8 @@ export async function buildIdeToolSet(
                     '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。',
                 prompt: task.prompt,
                 tools: subToolSet as ToolSet,
-                stopWhen: stepCountIs(8),
+                // info 轮次与主对话共用设置域 maxToolRounds（对齐 Async 子代理与主设置同源，默认 10）
+                stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
                 abortSignal: controller.signal,
               });
               // info 子 agent 轨迹三通道（对齐原版 managedSubagents）：
