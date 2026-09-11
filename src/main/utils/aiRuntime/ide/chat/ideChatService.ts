@@ -401,8 +401,18 @@ function resolveSubAgentTranscriptStoreDir(): string | null {
 /** IDE 渲染层聊天事件推送通道（webContents.send） */
 export const IDE_CHAT_EVENT_CHANNEL = 'ide-chat:event';
 
-/** 工具循环最大步数（防止无限工具循环） */
+/** 工具循环最大步数默认值（防止无限工具循环；设置域 maxToolRounds 可覆盖） */
 const IDE_AGENT_MAX_STEPS = 10;
+
+/**
+ * 解析主对话工具步数上限：设置域 maxToolRounds > 默认 10
+ * （渲染层「Agent 最大工具轮次」设置此前未接入主进程，属死配置；对齐 Async resolveAgentMaxRounds 读设置域语义）
+ */
+function resolveIdeAgentMaxSteps(): number {
+  const raw = readAgentSettingsSnapshot().maxToolRounds;
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : IDE_AGENT_MAX_STEPS;
+}
 
 /** 子任务审批等待超时兜底（跨轮无人响应时自动拒绝，防止后台 Promise 永久挂起） */
 const SUB_AGENT_APPROVAL_TIMEOUT_MS = 120_000;
@@ -4631,7 +4641,7 @@ export async function runIdeChatTurn(
       model: createLanguageModel(resolution.config),
       system: cacheSystem,
       tools,
-      stopWhen: stepCountIs(IDE_AGENT_MAX_STEPS),
+      stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
       abortSignal: controller.signal,
       temperature: temperatureForIdeComposerMode(
         parseIdeComposerMode(options.mode),

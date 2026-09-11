@@ -255,6 +255,70 @@ function resolveExpertMaxSteps(): number {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : EXPERT_MAX_STEPS;
 }
 
+// info 任务包单段文本截断上限（对齐 Async TEAM_PACKET_TEXT_LIMIT）
+const TEAM_PACKET_TEXT_LIMIT = 4000;
+// info 依赖 handoff / 任务输出截断上限（对齐 Async TEAM_HANDOFF_TEXT_LIMIT）
+const TEAM_HANDOFF_TEXT_LIMIT = 2200;
+
+/** 任务包文本截断（空回退占位、超长尾部标注；对齐 Async clampTeamPacketText） */
+function clampTeamPacketText(
+  text: string | undefined,
+  maxChars = TEAM_PACKET_TEXT_LIMIT,
+): string {
+  const normalized = String(text ?? '').trim();
+  if (!normalized) {
+    return '(none)';
+  }
+  if (normalized.length <= maxChars) {
+    return normalized;
+  }
+  return `${normalized.slice(0, Math.max(0, maxChars - 32)).trimEnd()}\n\n[truncated for team context]`;
+}
+
+/** 依赖 handoff 段：上游任务输出作为权威输入（对齐 Async buildDependencyHandoffSection） */
+function buildDependencyHandoffSection(
+  task: TeamCoreTask,
+  tasksById: Map<string, TeamCoreTask>,
+): string {
+  const items = task.dependencies
+    .map((depId) => tasksById.get(depId))
+    .filter((depTask): depTask is TeamCoreTask => Boolean(depTask))
+    .map((depTask) =>
+      [
+        `### ${depTask.expertName} (${depTask.roleType})`,
+        `Status: ${depTask.status}`,
+        `Task: ${depTask.description}`,
+        'Output:',
+        clampTeamPacketText(depTask.result, TEAM_HANDOFF_TEXT_LIMIT),
+      ].join('\n'),
+    );
+  return items.length > 0 ? items.join('\n\n') : 'None.';
+}
+
+/** 全计划分解段（当前任务标注 ←YOU，依赖关系展开；对齐 Async buildFullPlanBreakdown） */
+function buildFullPlanBreakdown(
+  task: TeamCoreTask,
+  allTasks: TeamCoreTask[],
+): string {
+  if (allTasks.length === 0) {
+    return '(no other specialists assigned)';
+  }
+  return allTasks
+    .map((other, index) => {
+      const marker = other.id === task.id ? ' ← YOU' : '';
+      const deps = other.dependencies?.length
+        ? ` (depends on: ${other.dependencies
+            .map(
+              (depId) =>
+                allTasks.find((c) => c.id === depId)?.expertName ?? depId,
+            )
+            .join(', ')})`
+        : '';
+      return `${index + 1}. ${other.expertName} (${other.roleType})${marker}${deps}\n   ${other.description}`;
+    })
+    .join('\n');
+}
+
 /** lead 计划解析结果（宽松形状） */
 interface LeadPlanJson {
   summary?: string;
@@ -726,6 +790,8 @@ async function runExpertTask(
     );
     // info 步数预算：设置域 maxToolRounds > 默认 25（对齐 Async 宽预算语义）
     const maxSteps = resolveExpertMaxSteps();
+    // info 任务包依赖解析表（handoffs 权威输入）
+    const tasksById = new Map(ctx.record.tasks.map((t) => [t.id, t]));
     // info 传输可靠性：建连阶段指数退避重试（专家执行与单 agent 同栈韧性）
     // info 思考档位按请求注入（与主对话同语义；off 不注入）
     const thinkingOptions = thinkingOptionsForResolution(resolution);
@@ -734,15 +800,33 @@ async function runExpertTask(
         streamText({
           model: createLanguageModel(resolution.config),
           system: buildExpertSystemPrompt(expert),
+          // info 完整任务包（对齐 Async buildSpecialistTaskPacket）：用户请求/计划摘要/全计划分解/任务/验收/依赖 handoffs
           prompt:
-            `【团队任务】${task.description}\n\n` +
-            (task.acceptanceCriteria?.length
-              ? `【验收标准】\n${task.acceptanceCriteria.map((c) => `- ${c}`).join('\n')}\n\n`
-              : '') +
-            `【工具步数预算】你有最多 ${maxSteps} 步工具调用；请规划好探查节奏，无论探查是否完备，最终必须输出完整结论文本。\n\n` +
-            (task.kind === 'discuss'
-              ? '这是一次纯讨论任务：只做分析与方案探讨，不要修改任何文件。'
-              : '请完成任务并给出结果摘要；如执行了文件修改，列出变更文件（修改前请先用 read_file/grep 了解现状；变更可在会话中审阅与回滚）。'),
+            [
+              task.kind === 'discuss'
+                ? '这是一次纯讨论任务（kind: discuss）：只做分析与方案探讨，不要修改任何文件、不要给出 diff 或实现代码；可用只读工具核实观点，但产出是纯文本的结构化结论（可选方案/权衡/风险/建议）。'
+                : '你是在 Team Lead 下的执行专家：以上游依赖产出为权威输入，在分工范围内产出具体交付物；如修改文件，列出变更清单（修改前先用 read_file/grep 了解现状；变更可在会话中审阅与回滚）。',
+              '',
+              '## 原始用户请求',
+              clampTeamPacketText(ctx.record.originalUserRequest),
+              '',
+              '## Team Lead 计划摘要',
+              clampTeamPacketText(ctx.record.planSummary),
+              '',
+              '## 全计划分解',
+              buildFullPlanBreakdown(task, ctx.record.tasks),
+              '',
+              '## 你的任务',
+              task.description,
+              '',
+              ...(task.acceptanceCriteria?.length
+                ? ['## 验收标准', ...task.acceptanceCriteria.map((c) => `- ${c}`), '']
+                : []),
+              '## 上游依赖产出（handoffs）',
+              buildDependencyHandoffSection(task, tasksById),
+              '',
+              `【工具步数预算】你有最多 ${maxSteps} 步工具调用；请规划好探查节奏，无论探查是否完备，最终必须输出完整结论文本。`,
+            ].join('\n'),
           tools,
           stopWhen: stepCountIs(maxSteps),
           abortSignal: ctx.controller.signal,
@@ -974,7 +1058,9 @@ function buildLeadPlanSystem(experts: IdeTeamExpert[]): string {
       : []),
     '只输出一个 JSON 对象（禁止 markdown 代码块包裹），形状：',
     '{"summary": string, "tasks": [{"expertId": string, "expertName": string, "roleType": "frontend"|"backend"|"qa"|"reviewer"|"custom", "kind": "discuss"|"deliver", "task": string, "dependencies": string[], "acceptanceCriteria": string[]}]}',
-    'kind：discuss=纯讨论/调研/方案分析类任务（专家只读分析不改文件）；deliver=需要产出或修改交付物。缺省 deliver。',
+    'kind：discuss=纯讨论/调研/方案分析类任务（专家只读分析不改文件，产出观点/权衡/风险/建议）；deliver=需要产出或修改交付物（代码/配置/脚本/文档）。缺省 deliver。',
+    'kind 判定对齐用户意图：用户在要思路/想法/方案对比/头脑风暴（"给我一点思路""有什么想法""你觉得""方向""options"）时，所有任务必须为 discuss，禁止直接派 deliver 写码；用户明确要求实现/修复/交付（"帮我实现""写一下""修一下""build""fix"）或已确认此前的讨论方案时，才用 deliver。',
+    '绝不要为了推进流程而硬凑前后端分工；按真实需求决定是否需要多专家。',
     roster
       ? 'expertId 必须使用上方清单中的 expertId 原文；'
       : 'expertId 使用稳定英文标识（如 frontend-1）；',
@@ -1197,13 +1283,41 @@ function findExpertForTask(
 
 /**
  * executing 阶段 DAG 调度（就绪集并发，并发度 ≤ 3）
- * 单专家失败不中断 DAG；依赖失败的任务由 lead 汇总阶段说明
+ * 单专家失败不中断 DAG：依赖失败级联取消下游 + 连续全失败批次熔断（对齐 Async 降级三层）
  */
 async function executeDag(ctx: TeamRuntimeContext): Promise<void> {
   const experts = ctx.settings.experts ?? [];
   // info round-robin 轮转游标（跨批次持久）
   let roundCursor = 0;
+  // info 连续"整批全失败"计数（≥2 触发熔断，跳过剩余任务；对齐 Async maxConsecutiveFailedBatches）
+  let consecutiveFailedBatches = 0;
+  const MAX_CONSECUTIVE_FAILED_BATCHES = 2;
   while (!ctx.controller.signal.aborted) {
+    // info 依赖失败级联：前置任务 failed 的 pending 任务直接级联取消（对齐 Async cascadeFailure）
+    const failedIds = new Set(
+      ctx.record.tasks.filter((t) => t.status === 'failed').map((t) => t.id),
+    );
+    if (failedIds.size > 0) {
+      for (const task of ctx.record.tasks) {
+        if (
+          task.status === 'pending' &&
+          task.dependencies.some((d) => failedIds.has(d))
+        ) {
+          task.status = 'failed';
+          task.result = `前置任务失败，级联取消（依赖：${task.dependencies
+            .filter((d) => failedIds.has(d))
+            .join(', ')}）`;
+          pushTeamEvent(ctx, {
+            type: 'team_expert_done',
+            taskId: task.id,
+            expertId: task.expertId,
+            success: false,
+            result: task.result,
+          });
+        }
+      }
+      persistRecord(ctx.record);
+    }
     const ready = computeReadyTasks(ctx.record.tasks);
     if (ready.length === 0) {
       break;
@@ -1231,6 +1345,8 @@ async function executeDag(ctx: TeamRuntimeContext): Promise<void> {
       ready.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
     }
     const batch = ready.slice(0, 3);
+    // info 整批全失败计数（找不到专家/执行异常均计入；对齐 Async consecutiveFailedBatches）
+    let batchFailedCount = 0;
     await Promise.all(
       batch.map(async (task) => {
         // info 多级回退匹配：Lead 自创 expertId 时按分派键/角色/名称兜底
@@ -1250,11 +1366,38 @@ async function executeDag(ctx: TeamRuntimeContext): Promise<void> {
             success: false,
             result: task.result,
           });
+          batchFailedCount += 1;
           return;
         }
-        await runExpertTask(ctx, task, expert);
+        const ok = await runExpertTask(ctx, task, expert);
+        if (ok === null && task.status === 'failed') {
+          batchFailedCount += 1;
+        }
       }),
     );
+    // info 熔断：连续整批全失败 → 跳过剩余 pending（对齐 Async 熔断器）
+    consecutiveFailedBatches =
+      batchFailedCount === batch.length ? consecutiveFailedBatches + 1 : 0;
+    if (consecutiveFailedBatches >= MAX_CONSECUTIVE_FAILED_BATCHES) {
+      const fallback =
+        'Skipped due to repeated specialist failures (team circuit breaker triggered).';
+      for (const task of ctx.record.tasks) {
+        if (task.status === 'pending') {
+          task.status = 'failed';
+          task.result = fallback;
+          pushTeamEvent(ctx, {
+            type: 'team_expert_done',
+            taskId: task.id,
+            expertId: task.expertId,
+            success: false,
+            result: fallback,
+          });
+        }
+      }
+      persistRecord(ctx.record);
+      aiLogger.warn('[ide-team] 连续整批失败触发熔断，剩余任务已跳过');
+      break;
+    }
   }
 }
 
@@ -1264,12 +1407,18 @@ async function executeDag(ctx: TeamRuntimeContext): Promise<void> {
  */
 async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
   const summaries: string[] = [];
-  const reviewers = [ctx.settings.planReviewer, ctx.settings.deliveryReviewer];
+  const tasks = ctx.record.tasks;
+  // info 纯讨论计划跳过 delivery 评审（对齐 Async reviewingPureDiscuss）
+  const isPureDiscuss =
+    tasks.length > 0 && tasks.every((t) => t.kind === 'discuss');
+  const reviewers = isPureDiscuss
+    ? [ctx.settings.planReviewer]
+    : [ctx.settings.planReviewer, ctx.settings.deliveryReviewer];
   for (const reviewer of reviewers) {
     if (!reviewer || ctx.controller.signal.aborted) {
       continue;
     }
-    const taskResults = ctx.record.tasks
+    const taskResults = tasks
       .map(
         (t) =>
           `- [${t.status}] ${t.expertName}: ${t.description}${t.result ? ` → ${t.result.slice(0, 400)}` : ''}`,
@@ -1282,17 +1431,24 @@ async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
       `【用户需求】\n${ctx.record.originalUserRequest}\n\n【任务执行结果】\n${taskResults}\n\n` +
         '请评审团队交付，输出两行：第一行 "verdict: approved" 或 "verdict: revision_needed"，第二行为评审摘要。',
     );
-    const needsRevision = /revision_needed/i.test(review ?? '');
+    // info failed 任务自动 revision_needed（对齐 Async hasFailedTasks 兜底，不依赖模型措辞）
+    const failedCount = tasks.filter((t) => t.status === 'failed').length;
+    const needsRevision =
+      /revision_needed/i.test(review ?? '') || failedCount > 0;
     // info 评审结果落库（恢复链路快照下发）
     ctx.record.reviewVerdict = needsRevision ? 'revision_needed' : 'approved';
-    ctx.record.reviewSummary = review?.trim() || '评审通过';
+    ctx.record.reviewSummary =
+      review?.trim() ||
+      (failedCount > 0
+        ? `Review: ${failedCount} task(s) failed.`
+        : '评审通过');
     pushTeamEvent(ctx, {
       type: 'team_review',
       verdict: needsRevision ? 'revision_needed' : 'approved',
-      summary: review?.trim() || '评审通过',
+      summary: ctx.record.reviewSummary,
     });
-    if (review?.trim()) {
-      summaries.push(review.trim());
+    if (ctx.record.reviewSummary) {
+      summaries.push(ctx.record.reviewSummary);
     }
   }
   return summaries;
@@ -1307,19 +1463,51 @@ async function runLeadSynthesis(
   lead: IdeTeamExpert,
   reviewResults: string[],
 ): Promise<string> {
-  const taskResults = ctx.record.tasks
+  // info 全部任务结果入包（每任务 TEAM_HANDOFF_TEXT_LIMIT 截断，对齐 Async buildLeadFinalSynthesisPacket）
+  const taskBlocks = ctx.record.tasks
     .map(
       (t) =>
-        `- [${t.status}] ${t.expertName}: ${t.description}${t.result ? ` → ${t.result.slice(0, 600)}` : ''}`,
+        `### ${t.expertName} (${t.roleType}) — ${t.status}\n` +
+        `Task: ${t.description}\n` +
+        `Output:\n${clampTeamPacketText(t.result, TEAM_HANDOFF_TEXT_LIMIT)}`,
     )
-    .join('\n');
+    .join('\n\n');
+  // info 纯讨论计划：汇总不得声称修改了文件（对齐 Async isPureDiscuss guidance）
+  const isPureDiscuss =
+    ctx.record.tasks.length > 0 &&
+    ctx.record.tasks.every((t) => t.kind === 'discuss');
   const synthesis = await runExpertCompletion(
     ctx,
     lead,
     buildExpertSystemPrompt(lead),
-    `【用户需求】\n${ctx.record.originalUserRequest}\n\n【任务执行结果】\n${taskResults}\n\n` +
-      (reviewResults.length > 0 ? `【评审意见】\n${reviewResults.join('\n---\n')}\n\n` : '') +
+    [
+      `你是 ${lead.name}，本次协作的 Team Lead。所有专家已完成各自的任务。`,
+      '请基于用户的原始诉求和每位专家的输出，给用户写一段收尾陈述。',
+      '要求：',
+      '- 直接面向用户说话，不要复述任务分派过程。',
+      '- 将各专家的核心观点/产出整合成连贯的整体回答，不是简单的逐条罗列。',
+      '- 指出关键权衡、可选路径，以及你作为 Lead 的倾向性建议（如果有）。',
+      '- 给出下一步用户可采取的动作。',
+      isPureDiscuss
+        ? '- 这是一次讨论（非交付），不要写任何代码或建议"我们已经修改了文件"之类的话术。'
+        : '- 如果有失败或需要返工的任务，诚实指出并说明影响。',
+      '- 不要以 "## " 或 "# " 标题开头，直接写正文即可；必要时可使用简短的小标题或项目符号。',
+      '- 控制篇幅，紧凑表达，避免冗长。',
+      '',
+      '## 原始用户请求',
+      clampTeamPacketText(ctx.record.originalUserRequest),
+      '',
+      '## Team Lead 计划摘要',
+      clampTeamPacketText(ctx.record.planSummary),
+      '',
+      '## 专家产出',
+      taskBlocks || '(无)',
+      '',
+      ...(reviewResults.length > 0
+        ? ['## 评审意见', reviewResults.join('\n---\n'), '']
+        : []),
       '请汇总团队工作成果，输出面向用户的最终交付说明（包含成果摘要、失败任务说明与后续建议）。',
+    ].join('\n'),
   );
   const finalText = synthesis?.trim() || '团队任务已完成。';
   // info 最终总结落库（恢复链路快照下发）
@@ -1368,9 +1556,13 @@ async function runTailPhases(
   transitionPhase(ctx, 'reviewing');
   const reviewResults = await runReviews(ctx);
   if (ctx.controller.signal.aborted) return;
-  // info 评审回流：delivery 评审判 revision_needed 且修订预算未耗尽时重规划并重跑尾段
+  // info 评审回流：delivery 评审判 revision_needed（或存在 failed 任务）且修订预算未耗尽时重规划并重跑尾段
   const lastReview = reviewResults[reviewResults.length - 1] ?? '';
-  if (/revision_needed/i.test(lastReview) && ctx.record.revisions < MAX_REVISION_ROUNDS) {
+  const hasFailedTasks = ctx.record.tasks.some((t) => t.status === 'failed');
+  if (
+    (/revision_needed/i.test(lastReview) || hasFailedTasks) &&
+    ctx.record.revisions < MAX_REVISION_ROUNDS
+  ) {
     transitionPhase(ctx, 'planning');
     ctx.record.revisions += 1;
     const revised = await runLeadRevision(ctx, lead, extractRevisionFeedback(lastReview));
