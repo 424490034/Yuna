@@ -91,6 +91,7 @@ import {
 import {
   createStreamTimeoutManager,
   resolveStreamTimeoutConfig,
+  resolveSubStreamIdleTimeoutMs,
   withLlmTransportRetry,
 } from './llmTransportCore';
 import {
@@ -402,9 +403,6 @@ export const IDE_CHAT_EVENT_CHANNEL = 'ide-chat:event';
 
 /** 工具循环最大步数（防止无限工具循环） */
 const IDE_AGENT_MAX_STEPS = 10;
-
-/** 子 agent 流空闲超时（与主循环 chatStreamAdapter 默认 120s 对齐，防 Provider 僵死导致任务永久 running） */
-const SUB_STREAM_IDLE_TIMEOUT_MS = 120_000;
 
 /** 子任务审批等待超时兜底（跨轮无人响应时自动拒绝，防止后台 Promise 永久挂起） */
 const SUB_AGENT_APPROVAL_TIMEOUT_MS = 120_000;
@@ -3106,9 +3104,10 @@ export async function buildIdeToolSet(
                   },
                 );
               // info 子 agent 流式输出：全事件集处理（文本/思考/工具调用/工具结果），渲染层凭 parentToolCallId 分流不污染主消息流
+              // info 空闲超时动态解析（env > 设置域 streamIdleTimeoutMs > 默认 300s），慢链路下避免误杀
               for await (const part of withIdleTimeout(
                 subStream.fullStream,
-                SUB_STREAM_IDLE_TIMEOUT_MS,
+                resolveSubStreamIdleTimeoutMs(readAgentSettingsSnapshot()),
                 controller.signal,
               )) {
                 switch (part.type) {
@@ -3538,7 +3537,8 @@ export async function buildIdeToolSet(
       set['tool_search'] = aiTool({
         description:
           '按关键词搜索可用的 MCP 工具（名称/描述匹配），返回工具清单及其参数概要。' +
-          '在需要 MCP 能力而工具未列出时使用；发现的工具下一轮对话可直接调用。',
+          '重要：未在工具列表中列出的 mcp__ 工具不可直接调用——凭记忆猜测工具名必然失败；' +
+          '需要 MCP 能力时必须先用本工具搜索，发现后下一轮对话即可直接调用。',
         inputSchema: z.object({
           query: z
             .string()
@@ -4464,8 +4464,9 @@ export async function runIdeChatTurn(
   const turnBuilder = createStructuredTurnBuilder();
   const hasNonce = streamNonce !== undefined;
   // info 流超时 watchdog（作用域提升：异常路径也需 stop 清理计时器）
+  // info 超时配置三级来源：env（部署级覆盖）> 设置域 streamIdleTimeoutMs/roundHardTimeoutMs > 默认值
   const timeoutManager = createStreamTimeoutManager(
-    resolveStreamTimeoutConfig(),
+    resolveStreamTimeoutConfig(readAgentSettingsSnapshot()),
     () => controller.abort(),
   );
 

@@ -378,7 +378,7 @@ async function runLeadPlanningWithClarification(
   const messages: Array<{ role: 'user' | 'assistant'; content: string }> = [
     { role: 'user', content: basePrompt },
   ];
-  const planSystem = buildLeadPlanSystem();
+  const planSystem = buildLeadPlanSystem(ctx.settings.experts ?? []);
   const maxQuestions = 2;
   for (let round = 0; round <= maxQuestions; round += 1) {
     const isFinalRound = round === maxQuestions;
@@ -861,14 +861,31 @@ async function runExpertTask(
   }
 }
 
-/** lead 计划生成 system prompt */
-function buildLeadPlanSystem(): string {
+/** lead 计划生成 system prompt（注入实际专家清单，从源头避免 Lead 自创 expertId） */
+function buildLeadPlanSystem(experts: IdeTeamExpert[]): string {
+  const enabled = experts.filter((e) => e.enabled !== false);
+  const roster = enabled
+    .map(
+      (e) =>
+        `- expertId: ${e.id} | 名称: ${e.name} | 角色类型: ${e.roleType}` +
+        `${e.assignmentKey ? ` | 分派键: ${e.assignmentKey}` : ''}`,
+    )
+    .join('\n');
   return [
     '你是 IDE 团队的 Team Lead。分析用户需求并拆解为专家分工执行的任务计划。',
+    ...(roster
+      ? [
+          '【可用专家清单】expertId 必须从以下清单中原样选择，禁止自创：',
+          roster,
+        ]
+      : []),
     '只输出一个 JSON 对象（禁止 markdown 代码块包裹），形状：',
     '{"summary": string, "tasks": [{"expertId": string, "expertName": string, "roleType": "frontend"|"backend"|"qa"|"reviewer"|"custom", "kind": "discuss"|"deliver", "task": string, "dependencies": string[], "acceptanceCriteria": string[]}]}',
     'kind：discuss=纯讨论/调研/方案分析类任务（专家只读分析不改文件）；deliver=需要产出或修改交付物。缺省 deliver。',
-    'expertId 使用稳定英文标识（如 frontend-1）；dependencies 引用其他任务在数组中的下标（如 "0"、"1"）；',
+    roster
+      ? 'expertId 必须使用上方清单中的 expertId 原文；'
+      : 'expertId 使用稳定英文标识（如 frontend-1）；',
+    'dependencies 引用其他任务在数组中的下标（如 "0"、"1"）；',
     '简单需求拆 1-2 个任务，复杂需求不超过 5 个；每个任务描述具体可执行。',
   ].join('\n');
 }
@@ -996,7 +1013,7 @@ async function runLeadRevision(
   const raw = await runExpertCompletion(
     ctx,
     lead,
-    buildLeadPlanSystem(),
+    buildLeadPlanSystem(ctx.settings.experts ?? []),
     `【原计划】\n${ctx.record.planSummary}\n\n【当前任务】\n${currentTasks}\n\n` +
       `【用户驳回反馈】\n${feedbackText?.trim() || '用户未给出具体理由，请优化计划。'}\n\n` +
       '请输出修订后的 JSON 计划（形状同原计划；不需要修改的任务保持 task 描述原文）。',
@@ -1054,6 +1071,37 @@ async function runLeadRevision(
 }
 
 /**
+ * 为任务匹配承接专家（多级回退）：id 精确 → assignmentKey（大小写不敏感）→ roleType → 名称精确/包含
+ * Lead 自创 id（如 frontend-1）时按分派键/角色/名称兜底命中，全落空才判失败
+ * @param experts 团队专家列表（含禁用项，内部过滤）
+ * @param task 待派发任务
+ */
+function findExpertForTask(
+  experts: IdeTeamExpert[],
+  task: Pick<TeamCoreTask, 'expertId' | 'expertName' | 'roleType'>,
+): IdeTeamExpert | undefined {
+  const enabled = experts.filter((e) => e.enabled !== false);
+  const id = task.expertId.trim().toLowerCase();
+  const name = task.expertName.trim().toLowerCase();
+  // info roleType 匹配排除 team_lead（Lead 不承接执行任务）
+  const role =
+    task.roleType !== 'team_lead' ? task.roleType.toLowerCase() : '';
+  return (
+    enabled.find((e) => e.id.toLowerCase() === id) ??
+    enabled.find((e) => (e.assignmentKey ?? '').toLowerCase() === id) ??
+    enabled.find((e) => e.roleType.toLowerCase() === role) ??
+    enabled.find((e) => e.name.toLowerCase() === name) ??
+    (name
+      ? enabled.find(
+          (e) =>
+            e.name.toLowerCase().includes(name) ||
+            name.includes(e.name.toLowerCase()),
+        )
+      : undefined)
+  );
+}
+
+/**
  * executing 阶段 DAG 调度（就绪集并发，并发度 ≤ 3）
  * 单专家失败不中断 DAG；依赖失败的任务由 lead 汇总阶段说明
  */
@@ -1091,10 +1139,15 @@ async function executeDag(ctx: TeamRuntimeContext): Promise<void> {
     const batch = ready.slice(0, 3);
     await Promise.all(
       batch.map(async (task) => {
-        const expert = experts.find((e) => e.id === task.expertId && e.enabled !== false);
+        // info 多级回退匹配：Lead 自创 expertId 时按分派键/角色/名称兜底
+        const expert = findExpertForTask(experts, task);
         if (!expert) {
+          const available = experts
+            .filter((e) => e.enabled !== false)
+            .map((e) => e.id)
+            .join(', ');
           task.status = 'failed';
-          task.result = `找不到承接专家 ${task.expertId}`;
+          task.result = `找不到承接专家 ${task.expertId}（可用专家：${available || '无'}）`;
           persistRecord(ctx.record);
           pushTeamEvent(ctx, {
             type: 'team_expert_done',

@@ -107,18 +107,55 @@ export type StreamTimeoutConfig = {
   hardMs: number;
 };
 
-/** 默认流超时配置（环境变量可覆盖：YUNA_AGENT_STREAM_IDLE_MS / YUNA_AGENT_ROUND_HARD_MS） */
-export function resolveStreamTimeoutConfig(): StreamTimeoutConfig {
+/** 未知值解析为正毫秒数（非有限正数返回 undefined） */
+export function toPositiveMs(raw: unknown): number | undefined {
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+/**
+ * 解析流超时配置：env（部署级覆盖，最高）> 设置域（渲染层「执行与安全」页）> 默认值
+ * @param settings agent 设置域快照（streamIdleTimeoutMs/roundHardTimeoutMs/streamIdleWatchdogEnabled）
+ */
+export function resolveStreamTimeoutConfig(
+  settings?: Record<string, unknown>,
+): StreamTimeoutConfig {
   const idleEnv = parseInt(process.env.YUNA_AGENT_STREAM_IDLE_MS || '', 10);
   const hardEnv = parseInt(process.env.YUNA_AGENT_ROUND_HARD_MS || '', 10);
+  const idleSetting = toPositiveMs(settings?.streamIdleTimeoutMs);
+  const hardSetting = toPositiveMs(settings?.roundHardTimeoutMs);
   const idleMs =
-    Number.isFinite(idleEnv) && idleEnv > 0 ? idleEnv : 900_000;
-  const hardRaw = Number.isFinite(hardEnv) && hardEnv > 0 ? hardEnv : 1_800_000;
+    (Number.isFinite(idleEnv) && idleEnv > 0 ? idleEnv : undefined) ??
+    idleSetting ??
+    900_000;
+  const hardRaw =
+    (Number.isFinite(hardEnv) && hardEnv > 0 ? hardEnv : undefined) ??
+    hardSetting ??
+    1_800_000;
+  // info watchdog 开关：env '0' 或设置域显式 false 时关闭
+  const idleWatchdogEnabled =
+    process.env.YUNA_AGENT_STREAM_WATCHDOG !== '0' &&
+    settings?.streamIdleWatchdogEnabled !== false;
   return {
     idleMs,
-    idleWatchdogEnabled: process.env.YUNA_AGENT_STREAM_WATCHDOG !== '0',
+    idleWatchdogEnabled,
     hardMs: Math.max(hardRaw, idleMs),
   };
+}
+
+/**
+ * 解析子代理流空闲超时：env（YUNA_SUB_AGENT_STREAM_IDLE_MS，最高）> 设置域 streamIdleTimeoutMs > 默认 300s
+ * 子代理提示词较短但中转站首包可能偏慢，120s 偏紧导致慢链路下规划/调研被误杀
+ * @param settings agent 设置域快照
+ */
+export function resolveSubStreamIdleTimeoutMs(
+  settings?: Record<string, unknown>,
+): number {
+  const env = parseInt(process.env.YUNA_SUB_AGENT_STREAM_IDLE_MS || '', 10);
+  if (Number.isFinite(env) && env > 0) {
+    return env;
+  }
+  return toPositiveMs(settings?.streamIdleTimeoutMs) ?? 300_000;
 }
 
 /**
