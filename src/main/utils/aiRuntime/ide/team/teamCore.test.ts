@@ -133,8 +133,16 @@ describe('状态机转移', () => {
     expect(canTransitionPhase('cancelled', 'cancelled')).toBe(false);
   });
 
-  it('禁止回退（executing → planning 非法）', () => {
-    expect(canTransitionPhase('executing', 'planning')).toBe(false);
+  it('重规划回流：executing/reviewing 可回 planning（escalation/评审 replan，预算控制次数）', () => {
+    expect(canTransitionPhase('executing', 'planning')).toBe(true);
+    expect(canTransitionPhase('reviewing', 'planning')).toBe(true);
+  });
+
+  it('其余回退仍禁止', () => {
+    expect(canTransitionPhase('synthesizing', 'planning')).toBe(false);
+    expect(canTransitionPhase('executing', 'researching')).toBe(false);
+    expect(canTransitionPhase('delivering', 'reviewing')).toBe(false);
+    expect(canTransitionPhase('proposing', 'preflight')).toBe(false);
   });
 
   it('同阶段幂等转移（初始阶段推送场景）', () => {

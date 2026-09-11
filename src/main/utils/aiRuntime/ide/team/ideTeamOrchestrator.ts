@@ -639,6 +639,27 @@ async function runExpertCompletion(
         ? { maxOutputTokens: resolution.maxOutputTokens }
         : {}),
     });
+    // info 预算内停在 tool-calls 且无文本：追加无工具收尾调用，强制产出结论文本（与专家任务收尾同语义）
+    if (result.finishReason === 'tool-calls' && !result.text.trim() && !ctx.controller.signal.aborted) {
+      const wrapUp = await generateText({
+        model: createLanguageModel(resolution.config),
+        system,
+        prompt:
+          '你的工具调用步数已用完，且尚未输出任何文本结论。请基于以上已完成的工作，立即输出最终结论文本。\n' +
+          '要求：不要再调用任何工具；不要再提及"需要进一步探查"；直接给出可用的结论。\n\n' +
+          `【原始问题回顾】${prompt.slice(0, 1500)}`,
+        abortSignal: ctx.controller.signal,
+        temperature: temperatureForIdeComposerMode('team'),
+        ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
+        ...(resolution.maxOutputTokens
+          ? { maxOutputTokens: resolution.maxOutputTokens }
+          : {}),
+      });
+      const wrapUpText = wrapUp.text.trim();
+      if (wrapUpText) {
+        return wrapUpText;
+      }
+    }
     return result.text;
   } catch (err) {
     if (ctx.controller.signal.aborted) {

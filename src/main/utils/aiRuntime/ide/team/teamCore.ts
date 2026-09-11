@@ -81,6 +81,10 @@ export function canTransitionPhase(from: TeamPhase, to: TeamPhase): boolean {
   if (from === to) {
     return true;
   }
+  // info 重规划回流：escalation/评审驱动的 replan 允许从执行/评审阶段回到 planning（独立预算控制次数）
+  if (to === 'planning' && (from === 'executing' || from === 'reviewing')) {
+    return true;
+  }
   // info 线性前进；禁止回退与乱序
   return PHASE_ORDER[to] > PHASE_ORDER[from];
 }
