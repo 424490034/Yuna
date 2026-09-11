@@ -40,8 +40,12 @@ import { rankReadyTasks } from './teamSchedulerCore';
 import { extractRevisionFeedback } from './teamReviewCore';
 import { buildSpecialistToolNames } from './teamToolPoolCore';
 import { extractStepUsage } from '../../core/usageObserver';
+import { withIdleTimeout } from '../../core/chatStreamAdapter';
 import { recordUsageEvent } from '../chat/usageStatsService';
-import { withLlmTransportRetry } from '../chat/llmTransportCore';
+import {
+  resolveSubStreamIdleTimeoutMs,
+  withLlmTransportRetry,
+} from '../chat/llmTransportCore';
 import { waitPlanQuestion } from '../chat/agentInteractionCore';
 import { normalizePlanQuestionArgs } from '../chat/planDraftCore';
 import {
@@ -214,8 +218,42 @@ const pendingApprovals = new Map<string, PendingApproval>();
 /** 修订轮次上限 */
 const MAX_REVISION_ROUNDS = 3;
 
-/** 专家执行最大工具步数 */
-const EXPERT_MAX_STEPS = 8;
+/** 专家执行最大工具步数（默认值；设置域 maxToolRounds 可覆盖） */
+const EXPERT_MAX_STEPS = 25;
+
+// info agent 设置域快照存储（专家步数预算读取源；与渲染层设置同文件）
+const agentSettingsStore = new Store<Record<string, unknown>>({
+  name: 'ide-yuna-settings',
+});
+
+/** 读取 agent 设置域快照（历史键回退与 ideChatService 同语义） */
+function readAgentSettingsSnapshot(): Record<string, unknown> {
+  const snapshot = agentSettingsStore.get(
+    StoreStorageKey.IdeYunaSettingsStore,
+  ) as Record<string, unknown> | undefined;
+  if (!snapshot || typeof snapshot !== 'object') {
+    return {};
+  }
+  const agent = snapshot.agent;
+  if (agent && typeof agent === 'object' && !Array.isArray(agent)) {
+    return agent as Record<string, unknown>;
+  }
+  const legacy = snapshot.agentCustomization;
+  if (legacy && typeof legacy === 'object' && !Array.isArray(legacy)) {
+    return legacy as Record<string, unknown>;
+  }
+  return {};
+}
+
+/**
+ * 解析专家工具步数预算：设置域 maxToolRounds > 默认 25
+ * 对齐 Async「宽预算 + 自然收束」语义（Async 默认不限轮次）；预算内未完成由收尾调用兜底
+ */
+function resolveExpertMaxSteps(): number {
+  const raw = readAgentSettingsSnapshot().maxToolRounds;
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : EXPERT_MAX_STEPS;
+}
 
 /** lead 计划解析结果（宽松形状） */
 interface LeadPlanJson {
@@ -686,6 +724,8 @@ async function runExpertTask(
       expert,
       task.id,
     );
+    // info 步数预算：设置域 maxToolRounds > 默认 25（对齐 Async 宽预算语义）
+    const maxSteps = resolveExpertMaxSteps();
     // info 传输可靠性：建连阶段指数退避重试（专家执行与单 agent 同栈韧性）
     // info 思考档位按请求注入（与主对话同语义；off 不注入）
     const thinkingOptions = thinkingOptionsForResolution(resolution);
@@ -699,11 +739,12 @@ async function runExpertTask(
             (task.acceptanceCriteria?.length
               ? `【验收标准】\n${task.acceptanceCriteria.map((c) => `- ${c}`).join('\n')}\n\n`
               : '') +
+            `【工具步数预算】你有最多 ${maxSteps} 步工具调用；请规划好探查节奏，无论探查是否完备，最终必须输出完整结论文本。\n\n` +
             (task.kind === 'discuss'
               ? '这是一次纯讨论任务：只做分析与方案探讨，不要修改任何文件。'
               : '请完成任务并给出结果摘要；如执行了文件修改，列出变更文件（修改前请先用 read_file/grep 了解现状；变更可在会话中审阅与回滚）。'),
           tools,
-          stopWhen: stepCountIs(EXPERT_MAX_STEPS),
+          stopWhen: stepCountIs(maxSteps),
           abortSignal: ctx.controller.signal,
           // info 团队模式采样温度（team=0.4）
           temperature: temperatureForIdeComposerMode('team'),
@@ -720,7 +761,12 @@ async function runExpertTask(
     const textAcc = { text: '' };
     const { adaptChatStream } = await import('../../core/chatStreamAdapter');
     const events = adaptChatStream(streamResult, { signal: ctx.controller.signal }, textAcc);
-    for await (const evt of events) {
+    // info 空闲 watchdog：防 Provider 僵死导致任务永久 running（与 ideChatService 子代理同语义）
+    for await (const evt of withIdleTimeout(
+      events,
+      resolveSubStreamIdleTimeoutMs(readAgentSettingsSnapshot()),
+      ctx.controller.signal,
+    )) {
       if (evt.type === 'text-delta') {
         pushIdeChatEvent(ctx.yunaWinId, {
           type: 'delta',
@@ -821,7 +867,51 @@ async function runExpertTask(
       // info 中止等场景无用量可取，静默跳过
     }
 
-    const result = textAcc.text.trim() || '（无输出）';
+    // info 步数耗尽收尾（对齐 Async lead 综合的无工具纯文本产出）：
+    // info finishReason 停在 tool-calls 说明预算用尽且模型仍想继续调工具，最终结论从未生成；
+    // info 追加一轮无工具收尾调用，基于已完成的探查强制产出结论文本
+    let result = textAcc.text.trim();
+    try {
+      if ((await streamResult.finishReason) === 'tool-calls' && !ctx.controller.signal.aborted) {
+        pushTeamEvent(ctx, {
+          type: 'team_expert_progress',
+          taskId: task.id,
+          expertId: expert.id,
+          message: '工具步数已达上限，正在生成最终结论…',
+          teamRoleScope: scope,
+        });
+        const wrapUp = await generateText({
+          model: createLanguageModel(resolution.config),
+          system: buildExpertSystemPrompt(expert),
+          prompt:
+            `你的工具调用步数已用完。请基于以上已完成的工作，立即输出本次任务的最终结论/交付文本。\n` +
+            `要求：不要再提及"需要进一步探查"；未完成的部分明确说明现状与阻塞；直接给出可用的结论。\n\n` +
+            `【任务回顾】${task.description}`,
+          abortSignal: ctx.controller.signal,
+          temperature: temperatureForIdeComposerMode('team'),
+          ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
+          ...(resolution.maxOutputTokens
+            ? { maxOutputTokens: resolution.maxOutputTokens }
+            : {}),
+        });
+        const wrapUpText = wrapUp.text.trim();
+        if (wrapUpText) {
+          // info 过程旁白与收尾结论都保留（对齐 Async 全量文本 result 语义），结论在后
+          result = result
+            ? `${result}\n\n---\n\n【最终结论】\n${wrapUpText}`
+            : wrapUpText;
+        }
+      }
+    } catch (err) {
+      // info 收尾失败不吞掉已有过程文本；中止场景直接落原文本
+      if (!ctx.controller.signal.aborted) {
+        aiLogger.warn(
+          `[ide-team] 专家「${expert.name}」收尾生成失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    result = result || '（无输出）';
     task.status = 'completed';
     task.result = result;
     // info 专家完整输出归档（恢复链路详情面板重建 workflow 用）
@@ -863,7 +953,10 @@ async function runExpertTask(
 
 /** lead 计划生成 system prompt（注入实际专家清单，从源头避免 Lead 自创 expertId） */
 function buildLeadPlanSystem(experts: IdeTeamExpert[]): string {
-  const enabled = experts.filter((e) => e.enabled !== false);
+  // info 结构性排除 Lead（对齐 Async specialists 清单不含 lead）：Lead 编排不承接执行任务
+  const enabled = experts.filter(
+    (e) => e.enabled !== false && e.roleType !== 'team_lead',
+  );
   const roster = enabled
     .map(
       (e) =>
@@ -1080,12 +1173,13 @@ function findExpertForTask(
   experts: IdeTeamExpert[],
   task: Pick<TeamCoreTask, 'expertId' | 'expertName' | 'roleType'>,
 ): IdeTeamExpert | undefined {
-  const enabled = experts.filter((e) => e.enabled !== false);
+  // info 结构性排除 Lead（对齐 Async）：Lead 编排不承接执行任务，匹配池不含 team_lead
+  const enabled = experts.filter(
+    (e) => e.enabled !== false && e.roleType !== 'team_lead',
+  );
   const id = task.expertId.trim().toLowerCase();
   const name = task.expertName.trim().toLowerCase();
-  // info roleType 匹配排除 team_lead（Lead 不承接执行任务）
-  const role =
-    task.roleType !== 'team_lead' ? task.roleType.toLowerCase() : '';
+  const role = task.roleType.toLowerCase();
   return (
     enabled.find((e) => e.id.toLowerCase() === id) ??
     enabled.find((e) => (e.assignmentKey ?? '').toLowerCase() === id) ??
