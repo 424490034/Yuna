@@ -2,7 +2,7 @@ import '../../utils/monacoSetup';
 import '../../styles/editor-layout.css';
 import Editor, { DiffEditor } from '@monaco-editor/react';
 import type { editor as MonacoEditorNS } from 'monaco-editor';
-import { memo, useCallback, useEffect, useRef, type MouseEventHandler } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type MouseEventHandler } from 'react';
 import { BrandLogo } from '../common/BrandLogo';
 import { ChatMarkdown } from '../panel/ChatMarkdown';
 import { EditorFileBreadcrumb } from './EditorFileBreadcrumb';
@@ -23,6 +23,7 @@ import { IconCloseSmall, IconPlus, IconRefresh } from '../common/icons';
 import type { TFunction } from '../../i18n';
 import type { ModelPickerItem } from '../menus/ModelPickerDropdown';
 import { PtyTerminalView } from './PtyTerminalView';
+import { NewTerminalMenu } from '../menus/NewTerminalMenu';
 import { TeamRoleWorkflowPanel } from '../panel/TeamRoleWorkflowPanel';
 import { VoidSelect } from '../common/VoidSelect';
 import {
@@ -85,6 +86,8 @@ export type EditorMainPanelProps = {
 	setActiveEditorTerminalId: (id: string) => void;
 	closeEditorTerminalSession: (id: string) => void;
 	appendEditorTerminal: () => void;
+	/** 新建 mise 终端（注入 CodeCli 工具环境） */
+	onNewMiseTerminal: () => void;
 	closeEditorTerminalPanel: () => void;
 	onEditorTerminalSessionExit: (id: string) => void;
 	teamSession: TeamSessionState | null;
@@ -147,6 +150,7 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 	setActiveEditorTerminalId,
 	closeEditorTerminalSession,
 	appendEditorTerminal,
+	onNewMiseTerminal,
 	closeEditorTerminalPanel,
 	onEditorTerminalSessionExit,
 	teamSession,
@@ -165,6 +169,33 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 	const lspEditorRef = useRef<MonacoEditorNS.IStandaloneCodeEditor | null>(null);
 	// Monaco 命名空间引用（挂载回调第二参数，与 loader 同一实例）
 	const lspMonacoRef = useRef<typeof import('monaco-editor') | null>(null);
+	// 新建终端下拉菜单开关状态
+	const [terminalMenuOpen, setTerminalMenuOpen] = useState(false);
+	// 「+」按钮外层包裹引用（弹出菜单定位锚点 + 点击外部关闭判定）
+	const terminalMenuWrapRef = useRef<HTMLDivElement | null>(null);
+
+	// 点击菜单外部或 Escape 时关闭新建终端菜单
+	useEffect(() => {
+		if (!terminalMenuOpen) {
+			return;
+		}
+		const handlePointerDown = (event: MouseEvent) => {
+			if (terminalMenuWrapRef.current && !terminalMenuWrapRef.current.contains(event.target as Node)) {
+				setTerminalMenuOpen(false);
+			}
+		};
+		const handleKeyDown = (event: KeyboardEvent) => {
+			if (event.key === 'Escape') {
+				setTerminalMenuOpen(false);
+			}
+		};
+		document.addEventListener('mousedown', handlePointerDown);
+		document.addEventListener('keydown', handleKeyDown);
+		return () => {
+			document.removeEventListener('mousedown', handlePointerDown);
+			document.removeEventListener('keydown', handleKeyDown);
+		};
+	}, [terminalMenuOpen]);
 
 	// 包装编辑器挂载回调：登记编辑器/Monaco 引用并注册主进程 LSP 桥（桥内部幂等，重复注册先清理旧注册）
 	const handleMonacoMount = useCallback(
@@ -524,15 +555,27 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 									})}
 								</div>
 								<span className="ref-editor-panel-tab-spacer" aria-hidden />
+							{/* 新建终端下拉菜单（常规 / mise），复刻顶部菜单栏交互 */}
+							<div className="ref-menu-dropdown-wrap" ref={terminalMenuWrapRef}>
 								<button
 									type="button"
-									className="ref-editor-terminal-icon-btn"
+									className={`ref-editor-terminal-icon-btn ${terminalMenuOpen ? 'is-active' : ''}`}
 									title={t('app.newTerminalTitle')}
 									aria-label={t('app.menuNewTerminal')}
-									onClick={appendEditorTerminal}
+									aria-haspopup="menu"
+									aria-expanded={terminalMenuOpen}
+									onClick={() => setTerminalMenuOpen((prev) => !prev)}
 								>
 									<IconPlus />
 								</button>
+								{terminalMenuOpen ? (
+									<NewTerminalMenu
+										onClose={() => setTerminalMenuOpen(false)}
+										onNewTerminal={appendEditorTerminal}
+										onNewMiseTerminal={onNewMiseTerminal}
+									/>
+								) : null}
+							</div>
 								<button
 									type="button"
 									className="ref-editor-terminal-icon-btn"

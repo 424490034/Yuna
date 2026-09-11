@@ -4421,6 +4421,7 @@ function AppMainWorkspaceInner() {
 		onSaveFile,
 		saveInProgress,
 		appendEditorTerminal,
+		onNewMiseTerminal: () => appendEditorTerminal({ mise: true }),
 		setEditorValue,
 		setOpenTabs,
 		onSelectTab,

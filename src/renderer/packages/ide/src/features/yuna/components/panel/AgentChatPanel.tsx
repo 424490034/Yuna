@@ -1349,8 +1349,12 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				m.content.trim() === '' &&
 				awaitingReply &&
 				isLast &&
-				streamingToolPreview == null &&
-				!(agentOrPlanStreaming && (liveAssistantBlocks.blocks.length > 0 || liveThoughtMeta != null));
+				streamingToolPreview == null;
+			// agent/plan 模式下 outcome 气泡为空但工具块在运行时，显示「执行中」等待指示（修复裸空槽）
+			const agentWorkingEmptyAssistant =
+				pendingEmptyAssistant &&
+				agentOrPlanStreaming &&
+				(liveAssistantBlocks.blocks.length > 0 || liveThoughtMeta != null);
 			const userMessageIndex = i < persistedMessageCount && m.role === 'user' ? i : -1;
 			const isEditingThisUser = userMessageIndex >= 0 && resendFromUserIndex === userMessageIndex;
 
@@ -1411,7 +1415,15 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			return (
 				<div key={`a-${convoKey}-${i}`} className="ref-msg-slot ref-msg-slot--assistant">
 					<div className="ref-msg-assistant-body">
-						{pendingEmptyAssistant ? (
+						{agentWorkingEmptyAssistant ? (
+							// agent/plan 工具执行期间的等待指示：脉冲点 + 执行中文案（避免工具链运行时 outcome 气泡空白）
+							<span className="ref-bubble-working" aria-live="polite">
+								<span className="ref-bubble-pending-dot" />
+								<span className="ref-bubble-pending-dot" />
+								<span className="ref-bubble-pending-dot" />
+								<span className="ref-bubble-working-text">{t('app.assistantWorking')}</span>
+							</span>
+						) : pendingEmptyAssistant ? (
 							<>
 								<span className="ref-bubble-pending" aria-hidden>
 									<span className="ref-bubble-pending-dot" />
@@ -2099,15 +2111,15 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				/>
 			) : null}
 
-			{hasConversation && planQuestion && (composerMode === 'plan' || composerMode === 'team') ? (
+			{/* 提问卡单 slot 互斥（对齐 Async）：多题结构化输入优先；工具审批待处理时暂缓提问卡，避免底部多卡堆叠挤压 */}
+			{hasConversation && userInputRequest && !toolApprovalRequest ? (
+				<UserInputRequestDialog request={userInputRequest} onSubmit={onUserInputSubmit} />
+			) : hasConversation && planQuestion && !toolApprovalRequest && (composerMode === 'plan' || composerMode === 'team') ? (
 				<PlanQuestionDialog
 					question={planQuestion}
 					onSubmit={onPlanQuestionSubmit}
 					onSkip={onPlanQuestionSkip}
 				/>
-			) : null}
-			{hasConversation && userInputRequest ? (
-				<UserInputRequestDialog request={userInputRequest} onSubmit={onUserInputSubmit} />
 			) : null}
 
 			{wizardPending?.kind === 'create-skill' ? (

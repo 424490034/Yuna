@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import type { TFunction } from '../../i18n';
 
 type Props = {
@@ -127,5 +126,8 @@ export function TerminalAuthPromptModal({
 		</div>
 	);
 
-	return typeof document !== 'undefined' ? createPortal(modal, document.body) : null;
+	// info 内联渲染在当前窗口组件树内（等价 antd Modal getContainer={false}）：
+	// info backdrop 为 position:fixed 不依赖挂载点定位；禁止 portal 到 document.body，
+	// info 避免多窗口场景被其他窗口遮挡（项目 Modal 挂载规范）
+	return modal;
 }

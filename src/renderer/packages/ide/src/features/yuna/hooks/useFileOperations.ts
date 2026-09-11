@@ -636,15 +636,24 @@ export function useFileOperations(p: UseFileOperationsParams) {
 	);
 
 	const appendEditorTerminal = useCallback(
-		async (opts?: { cwdRel?: string }) => {
+		async (opts?: { cwdRel?: string; mise?: boolean }) => {
 			if (editorTerminalCreateLockRef.current || !shell) {
 				return;
 			}
 			editorTerminalCreateLockRef.current = true;
 			try {
+				// mise 终端：传标记由主进程注入 mise 环境；标题区分显示
+				const payload: Record<string, unknown> = {};
+				if (opts?.cwdRel) {
+					payload.cwd = opts.cwdRel;
+				}
+				if (opts?.mise) {
+					payload.mise = true;
+					payload.title = t('app.miseTerminalTitle');
+				}
 				const r = (await shell.invoke(
 					'term:sessionCreate',
-					opts?.cwdRel != null && opts.cwdRel !== '' ? { cwd: opts.cwdRel } : undefined
+					Object.keys(payload).length > 0 ? payload : undefined
 				)) as {
 					ok: boolean;
 					session?: { id: string };
@@ -655,7 +664,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				}
 				setEditorTerminalSessions((prev) => {
 					const n = prev.length + 1;
-					return [...prev, { id: r.session!.id, title: t('app.terminalTabN', { n: String(n) }) }];
+					return [...prev, { id: r.session!.id, title: opts?.mise ? t('app.miseTerminalTitle') : t('app.terminalTabN', { n: String(n) }) }];
 				});
 				setActiveEditorTerminalId(r.session.id);
 			} finally {

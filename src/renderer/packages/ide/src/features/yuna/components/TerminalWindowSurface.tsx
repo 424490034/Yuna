@@ -21,6 +21,7 @@ import {
 	IconTerminal,
 } from './common/icons';
 import { TerminalAuthPromptModal } from './terminalWindow/TerminalAuthPromptModal';
+import { NewTerminalMenu } from './menus/NewTerminalMenu';
 import { TerminalProfileSelectorModal } from './terminalWindow/TerminalProfileSelectorModal';
 import { rememberTerminalProfileLaunch } from './terminalWindow/terminalProfileSelectorRecents';
 import {
@@ -210,6 +211,22 @@ function TerminalTabView({
 	const onAuthPromptRef = useLatestRef(onAuthPrompt);
 	const onRequestContextMenuRef = useLatestRef(onRequestContextMenu);
 	const registerRuntimeRef = useLatestRef(registerRuntime);
+	// 多行粘贴驻留确认卡状态（替代阻塞式 window.confirm）：预览文本 + Promise resolver 桥接
+	const [pasteConfirmPreview, setPasteConfirmPreview] = useState<string | null>(null);
+	const pasteConfirmResolveRef = useRef<((ok: boolean) => void) | null>(null);
+	// 确认回调引用（LatestRef 桥接 xterm 事件闭包 → 驻留确认卡；初始占位在首帧前不会被调用）
+	const confirmMultilinePasteRef = useRef((_preview: string) => Promise.resolve(false));
+	confirmMultilinePasteRef.current = (preview: string) =>
+		new Promise<boolean>((resolve) => {
+			pasteConfirmResolveRef.current = resolve;
+			setPasteConfirmPreview(preview);
+		});
+	// 用户决策回传：resolve 挂起的粘贴 Promise 并关闭卡片
+	const resolvePasteConfirm = useCallback((ok: boolean) => {
+		setPasteConfirmPreview(null);
+		pasteConfirmResolveRef.current?.(ok);
+		pasteConfirmResolveRef.current = null;
+	}, []);
 
 	useXtermTerminal({
 		containerRef,
@@ -232,6 +249,7 @@ function TerminalTabView({
 		tRef,
 		onRequestContextMenuRef,
 		registerRuntimeRef,
+		confirmMultilinePasteRef,
 	});
 	useTerminalSessionData({
 		termRef,
@@ -438,6 +456,29 @@ function TerminalTabView({
 				</div>
 			) : null}
 			<div ref={containerRef} className="ref-uterm-viewport" aria-hidden={!active} />
+			{/* 多行粘贴驻留确认卡（对齐提问卡形态）：替代阻塞式 window.confirm */}
+			{pasteConfirmPreview != null ? (
+				<div className="ref-uterm-paste-confirm" role="alertdialog" aria-modal="false" aria-label={t('app.universalTerminalPasteMultipleLines')}>
+					<div className="ref-uterm-paste-confirm-head">{t('app.universalTerminalPasteMultipleLines')}</div>
+					<pre className="ref-uterm-paste-confirm-preview">{pasteConfirmPreview}</pre>
+					<div className="ref-uterm-paste-confirm-foot">
+						<button
+							type="button"
+							className="ref-uterm-paste-confirm-btn is-ghost"
+							onClick={() => resolvePasteConfirm(false)}
+						>
+							{t('common.cancel')}
+						</button>
+						<button
+							type="button"
+							className="ref-uterm-paste-confirm-btn is-primary"
+							onClick={() => resolvePasteConfirm(true)}
+						>
+							{t('common.continue')}
+						</button>
+					</div>
+				</div>
+			) : null}
 		</div>
 	);
 }
@@ -654,6 +695,8 @@ function useTerminalPaste(opts: {
 	tRef: LatestRef<TFunction>;
 	onRequestContextMenuRef: LatestRef<(payload: TerminalContextMenuState) => void>;
 	registerRuntimeRef: LatestRef<(sessionId: string, runtime: TerminalRuntimeControls | null) => void>;
+	/** 多行粘贴确认回调引用（LatestRef 桥接组件驻留确认卡，替代阻塞式 window.confirm） */
+	confirmMultilinePasteRef: LatestRef<(preview: string) => Promise<boolean>>;
 }): void {
 	const {
 		containerRef,
@@ -666,6 +709,7 @@ function useTerminalPaste(opts: {
 		tRef,
 		onRequestContextMenuRef,
 		registerRuntimeRef,
+		confirmMultilinePasteRef,
 	} = opts;
 	useEffect(() => {
 		const el = containerRef.current;
@@ -673,8 +717,8 @@ function useTerminalPaste(opts: {
 		if (!el || !term) {
 			return;
 		}
-		const confirmMultilinePaste = async (preview: string) =>
-			window.confirm(`${tRef.current('app.universalTerminalPasteMultipleLines')}\n\n${preview.slice(0, 1000)}`);
+		// 多行粘贴确认：经 LatestRef 调用组件侧驻留确认卡（替代阻塞式 window.confirm，避免冻结 renderer）
+		const confirmMultilinePaste = (preview: string) => confirmMultilinePasteRef.current(preview.slice(0, 1000));
 		const pasteText = async (text: string): Promise<boolean> => {
 			const next = await prepareTerminalPasteText(
 				text,
@@ -786,7 +830,7 @@ function useTerminalPaste(opts: {
 			controlsRef.current = null;
 			registerRuntime(sessionId, null);
 		};
-	}, [appSettingsRef, containerRef, controlsRef, onRequestContextMenuRef, profileRef, registerRuntimeRef, sessionId, shell, tRef, termRef]);
+	}, [appSettingsRef, containerRef, confirmMultilinePasteRef, controlsRef, onRequestContextMenuRef, profileRef, registerRuntimeRef, sessionId, shell, tRef, termRef]);
 }
 
 function useTerminalHotkeys(opts: {
@@ -895,6 +939,33 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [profileSelectorOpen, setProfileSelectorOpen] = useState(false);
 	const [menuOpen, setMenuOpen] = useState(false);
+	// 新建终端下拉菜单开关（+ 按钮触发：常规 / mise）
+	const [newTerminalMenuOpen, setNewTerminalMenuOpen] = useState(false);
+	// 菜单锚点引用：定位 + 点击外部关闭判定
+	const newTerminalMenuWrapRef = useRef<HTMLDivElement | null>(null);
+
+	// 点击菜单外部或 Escape 时关闭新建终端菜单
+	useEffect(() => {
+		if (!newTerminalMenuOpen) {
+			return;
+		}
+		const handlePointerDown = (event: MouseEvent) => {
+			if (newTerminalMenuWrapRef.current && !newTerminalMenuWrapRef.current.contains(event.target as Node)) {
+				setNewTerminalMenuOpen(false);
+			}
+		};
+		const handleKeyDown = (event: KeyboardEvent) => {
+			if (event.key === 'Escape') {
+				setNewTerminalMenuOpen(false);
+			}
+		};
+		document.addEventListener('mousedown', handlePointerDown);
+		document.addEventListener('keydown', handleKeyDown);
+		return () => {
+			document.removeEventListener('mousedown', handlePointerDown);
+			document.removeEventListener('keydown', handleKeyDown);
+		};
+	}, [newTerminalMenuOpen]);
 	const [contextMenu, setContextMenu] = useState<TerminalContextMenuState | null>(null);
 	const [tabHeaderContextMenu, setTabHeaderContextMenu] = useState<TabHeaderContextMenuState | null>(null);
 	// 标签重命名弹窗目标：null 表示弹窗隐藏
@@ -1128,7 +1199,7 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 	}, [forceStartPage, reloadBuiltinProfiles, restoreSavedTabs, shell, terminalSettings.autoOpen, terminalSettings.restoreTabs]);
 
 	const createSession = useCallback(
-		async (profileId?: string, options?: { activate?: boolean }): Promise<string | null> => {
+		async (profileId?: string, options?: { activate?: boolean; mise?: boolean }): Promise<string | null> => {
 			if (!shell || creatingRef.current) {
 				return null;
 			}
@@ -1141,6 +1212,11 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 				);
 				const profile = resolvedProfile ? withTerminalWindowProfileLabel(resolvedProfile, t) : null;
 				const payload = profile ? buildTermSessionCreatePayload(profile) : {};
+				// mise 终端：注入标记由主进程追加 mise 隔离环境（CodeCli 工具可直接调用）
+				if (options?.mise) {
+					payload.mise = true;
+					payload.title = t('app.miseTerminalTitle');
+				}
 				const result = (await shell.invoke('term:sessionCreate', payload)) as
 					| { ok: true; session: SessionInfo }
 					| { ok: false; error?: string };
@@ -1871,15 +1947,27 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 						/>
 					))}
 					<div className="ref-uterm-tabstrip-tail">
-						<button
-							type="button"
-							className="ref-uterm-tab-add"
-							onClick={() => void createSession()}
-							title={t('app.universalTerminalNewTab')}
-							aria-label={t('app.universalTerminalNewTab')}
-						>
-							<IconPlus className="ref-uterm-tab-add-icon" />
-						</button>
+						{/* 新建终端下拉菜单（常规 / mise），与编辑器终端面板同款交互 */}
+						<div className="ref-menu-dropdown-wrap" ref={newTerminalMenuWrapRef}>
+							<button
+								type="button"
+								className={`ref-uterm-tab-add ${newTerminalMenuOpen ? 'is-active' : ''}`}
+								onClick={() => setNewTerminalMenuOpen((prev) => !prev)}
+								title={t('app.universalTerminalNewTab')}
+								aria-label={t('app.universalTerminalNewTab')}
+								aria-haspopup="menu"
+								aria-expanded={newTerminalMenuOpen}
+							>
+								<IconPlus className="ref-uterm-tab-add-icon" />
+							</button>
+							{newTerminalMenuOpen ? (
+								<NewTerminalMenu
+									onClose={() => setNewTerminalMenuOpen(false)}
+									onNewTerminal={() => void createSession()}
+									onNewMiseTerminal={() => void createSession(undefined, { mise: true })}
+								/>
+							) : null}
+						</div>
 						<button
 							type="button"
 							className={`ref-uterm-tab-profile ${profileSelectorOpen ? 'is-active' : ''}`}

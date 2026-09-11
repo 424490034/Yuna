@@ -13,6 +13,8 @@ import { existsSync } from 'node:fs';
 import * as os from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as pty from '@lydell/node-pty';
+import { readdirSync } from 'node:fs';
+import { getBinaryEnv, getMiseShimsDir } from '../../../binary/binaryEnv';
 import { appendTerminalAuthPromptTail, detectTerminalAuthPrompt, type TerminalSessionAuthPromptKind } from './terminalAuthPrompt';
 
 // 是否为 Windows 平台（进程启动后不会变化，模块加载时求值一次）
@@ -35,6 +37,8 @@ export type TerminalSessionCreateOpts = {
 	rows?: number;
 	title?: string;
 	passwordAutofill?: string;
+	/** mise 终端标记：注入 mise shims PATH 与 MISE_* 隔离环境，支持直接调用 CodeCli 安装的编码工具 */
+	mise?: boolean;
 };
 
 // 终端会话对外信息
@@ -204,6 +208,45 @@ function execFileSyncPowerShellProbe(command: string): boolean {
 	}
 }
 
+// 扫描 mise shims 目录，返回已安装的编码工具名列表（去重排序，最多 12 个）
+function listMiseInstalledTools(): string[] {
+	try {
+		const dir = getMiseShimsDir();
+		if (!existsSync(dir)) {
+			return [];
+		}
+		const known = new Set(['node', 'npm', 'npx', 'mise', 'node-gyp', 'corepack', 'nodevars', 'install_tools']);
+		const tools = readdirSync(dir)
+			.map((f) => (IS_WINDOWS ? f.replace(/\.(exe|cmd|ps1)$/i, '') : f))
+			.filter((f) => f && !f.startsWith('.') && !known.has(f));
+		return Array.from(new Set(tools)).sort().slice(0, 12);
+	} catch {
+		return [];
+	}
+}
+
+// 向 mise 终端写入欢迎横幅：延迟等 shell 就绪后输出已安装工具提示（兼容 cmd/PowerShell/bash）
+function writeMiseBanner(proc: pty.IPty, shell: string): void {
+	const isPs = isPowerShellShell(shell);
+	const tools = listMiseInstalledTools();
+	const toolHint = tools.length ? tools.join('  ') : '(none - install via CodeCli panel)';
+	const lines = [
+		'[mise terminal] PATH += ~/.yuan-platform/bin/mise/shims',
+		`[mise terminal] tools: ${toolHint}`,
+	];
+	for (const [i, line] of lines.entries()) {
+		// cmd/PowerShell 均可执行 echo；引号仅在 PowerShell 下保留，cmd 下去除不影响内容
+		const cmd = isPs ? `Write-Host "${line}"` : `echo ${line}`;
+		setTimeout(() => {
+			try {
+				proc.write(`${cmd}\r`);
+			} catch {
+				// 会话已退出时忽略写入失败
+			}
+		}, 600 + i * 200);
+	}
+}
+
 // 创建终端会话并注册输出/退出处理
 export function createTerminalSession(opts: TerminalSessionCreateOpts = {}): TerminalSessionInfo {
 	const cwd = opts.cwd && existsSync(opts.cwd) ? opts.cwd : process.cwd();
@@ -211,9 +254,23 @@ export function createTerminalSession(opts: TerminalSessionCreateOpts = {}): Ter
 	const cols = Math.max(2, Math.floor(opts.cols ?? 120));
 	const rows = Math.max(1, Math.floor(opts.rows ?? 30));
 	const id = randomUUID();
-	const mergedEnv = opts.env
-		? ({ ...(process.env as Record<string, string>), ...opts.env } as { [key: string]: string })
-		: (process.env as { [key: string]: string });
+	// mise 终端：在用户传入 env 基础上再合并 mise 隔离环境（shims PATH 前置 + MISE_* 变量）
+	const baseEnv = opts.mise ? getBinaryEnv() : undefined;
+	let mergedEnv = process.env as { [key: string]: string };
+	if (opts.env || baseEnv) {
+		mergedEnv = {
+			...(process.env as Record<string, string>),
+			...(baseEnv ?? {}),
+			...(opts.env ?? {}),
+		} as { [key: string]: string };
+		// info Windows 下 process.env 的键为 Path，node-pty 按原键名传给子进程；
+		// info 覆盖 PATH 值时必须同步改写原键名，否则出现双键且 Path 优先生效导致注入失效
+		const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH');
+		if (pathKey && pathKey !== 'PATH' && mergedEnv.PATH != null) {
+			mergedEnv[pathKey] = mergedEnv.PATH;
+			delete mergedEnv.PATH;
+		}
+	}
 	const proc = pty.spawn(shell, opts.args ?? args, {
 		name: 'xterm-256color',
 		cwd,
@@ -221,6 +278,10 @@ export function createTerminalSession(opts: TerminalSessionCreateOpts = {}): Ter
 		cols,
 		rows,
 	});
+	// mise 终端欢迎横幅：延迟写入 echo 命令（等 shell 就绪），展示已安装的编码工具
+	if (opts.mise) {
+		writeMiseBanner(proc, shell);
+	}
 	const session: Session = {
 		id,
 		pty: proc,

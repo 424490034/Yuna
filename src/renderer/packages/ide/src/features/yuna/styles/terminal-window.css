@@ -1543,6 +1543,82 @@
 	cursor: default;
 }
 
+/* 多行粘贴驻留确认卡（对齐提问卡视觉语言：边框卡 + ghost/primary 按钮 + 内容内滚） */
+.ref-uterm-paste-confirm {
+	position: absolute;
+	left: 12px;
+	right: 12px;
+	bottom: 12px;
+	z-index: 70;
+	display: grid;
+	gap: 10px;
+	max-width: min(100%, 720px);
+	margin: 0 auto;
+	padding: 12px 16px;
+	border: 1px solid var(--void-border);
+	border-radius: 10px;
+	background: var(--void-bg-3);
+	box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3);
+	animation: ref-modal-sheet-in 0.18s ease-out;
+}
+
+.ref-uterm-paste-confirm-head {
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--void-fg-2);
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+
+.ref-uterm-paste-confirm-preview {
+	margin: 0;
+	max-height: min(24vh, 200px);
+	overflow: auto;
+	font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--void-fg-1);
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.ref-uterm-paste-confirm-foot {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	padding-top: 4px;
+	border-top: 1px solid color-mix(in srgb, var(--void-border) 60%, transparent);
+}
+
+.ref-uterm-paste-confirm-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 88px;
+	padding: 8px 14px;
+	border: 1px solid color-mix(in srgb, var(--void-border) 72%, transparent);
+	border-radius: 8px;
+	font: inherit;
+	font-size: 12px;
+	font-weight: 700;
+	cursor: pointer;
+}
+
+.ref-uterm-paste-confirm-btn.is-ghost {
+	background: transparent;
+	color: var(--void-fg-1);
+}
+
+.ref-uterm-paste-confirm-btn.is-primary {
+	border-color: color-mix(in srgb, var(--void-accent-cool) 48%, transparent);
+	background: color-mix(in srgb, var(--void-accent-cool) 18%, transparent);
+	color: var(--void-fg-0);
+}
+
+.ref-uterm-paste-confirm-btn:hover {
+	filter: brightness(1.05);
+}
+
 /* Tabby-style profile selector (ng-bootstrap modal + selector list) */
 .ref-uterm-profile-selector-backdrop {
 	position: fixed;

@@ -9,12 +9,15 @@ export type UseEditorMainPanelPropsParams = Omit<
 	| 'onLoadFile'
 	| 'onSaveFile'
 	| 'appendEditorTerminal'
+	| 'onNewMiseTerminal'
 	| 'onSelectTab'
 > & {
 	setWorkspacePickerOpen: Dispatch<SetStateAction<boolean>>;
 	onLoadFile: () => void | Promise<void>;
 	onSaveFile: () => void | Promise<void>;
 	appendEditorTerminal: (opts?: { cwdRel?: string }) => void | Promise<void>;
+	/** 新建 mise 终端（注入 CodeCli 工具环境） */
+	onNewMiseTerminal: () => void | Promise<void>;
 	onSelectTab: (id: string) => void | Promise<void>;
 	setEditorValue: Dispatch<SetStateAction<string>>;
 	setOpenTabs: Dispatch<SetStateAction<EditorTab[]>>;
@@ -25,6 +28,7 @@ export function useEditorMainPanelProps({
 	onLoadFile: onLoadFileIn,
 	onSaveFile: onSaveFileIn,
 	appendEditorTerminal: appendEditorTerminalIn,
+	onNewMiseTerminal: onNewMiseTerminalIn,
 	setEditorValue,
 	setOpenTabs,
 	onSelectTab: onSelectTabIn,
@@ -43,6 +47,11 @@ export function useEditorMainPanelProps({
 	const appendEditorTerminal = useCallback(() => {
 		void appendEditorTerminalIn();
 	}, [appendEditorTerminalIn]);
+
+	// 新建 mise 终端回调（注入 CodeCli 工具环境）
+	const onNewMiseTerminal = useCallback(() => {
+		void onNewMiseTerminalIn();
+	}, [onNewMiseTerminalIn]);
 
 	const onSelectTab = useCallback(
 		(id: string) => {
@@ -121,11 +130,13 @@ export function useEditorMainPanelProps({
 			onSaveFile,
 			saveInProgress: er.saveInProgress,
 			appendEditorTerminal,
+			onNewMiseTerminal,
 			onSelectTab,
 			onEditorValueChange,
 		}),
 		[
 			appendEditorTerminal,
+			onNewMiseTerminal,
 			onEditorValueChange,
 			onLoadFile,
 			onSaveFile,
