@@ -84,7 +84,7 @@ export interface IdeTeamSettings {
   experts?: IdeTeamExpert[];
   /** 团队全局模型（builtinGlobalModelId；缺省回退会话模型） */
   builtinGlobalModelId?: string;
-  /** 计划审批门控（缺省/true = 需审批；显式 false 才免审批，对齐 Async 默认） */
+  /** 计划审批门控（缺省/true = 需审批；显式 false 才免审批） */
   requirePlanApproval?: boolean;
   /** 执行前预检 */
   enablePreflightReview?: boolean;
@@ -94,7 +94,7 @@ export interface IdeTeamSettings {
   deliveryReviewer?: IdeTeamExpert | null;
   /** 简单目标短路（明显单轮请求由 lead 直答，跳过拆分审批全流程） */
   enableSimpleGoalShortCircuit?: boolean;
-  /** 执行阶段任务调度策略（缺省 dependency-first，对齐 Async 默认依赖优先） */
+  /** 执行阶段任务调度策略（缺省 dependency-first 依赖优先） */
   taskSchedulingStrategy?: 'fifo' | 'round-robin' | 'least-busy' | 'dependency-first' | 'capability-match';
   /** 执行阶段单批并发专家数上限（缺省 3） */
   maxParallelExperts?: number;
@@ -143,7 +143,7 @@ interface ApprovalDecision {
   feedbackText?: string;
 }
 
-/** 专家升级载荷（对齐 Async 三字段结构） */
+/** 专家升级载荷（reason/proposedChange/blockingEvidence 三字段） */
 interface TeamEscalation {
   /** 升级原因（当前任务为何无法安全继续） */
   reason: string;
@@ -185,9 +185,9 @@ interface TeamRuntimeContext {
   onFinish: (finalText: string) => void;
   /** 专家升级记录（escalate_to_lead 触发；评审前驱动重规划闭环） */
   escalations: TeamEscalationRecord[];
-  /** escalation 重规划剩余预算（独立预算，对齐 Async replanBudget） */
+  /** escalation 重规划剩余预算（独立预算，不与审批修订轮次共享） */
   escalationReplanBudget: number;
-  /** 评审重规划剩余预算（独立预算，对齐 Async reviewReplanBudget） */
+  /** 评审重规划剩余预算（独立预算，不与审批修订轮次共享） */
   reviewReplanBudget: number;
 }
 
@@ -246,7 +246,7 @@ const pendingApprovals = new Map<string, PendingApproval>();
 /** 修订轮次上限 */
 const MAX_REVISION_ROUNDS = 3;
 
-/** 独立重规划预算（escalation/评审各 2 次，对齐 Async replanBudget 与 reviewReplanBudget） */
+/** 独立重规划预算（escalation/评审各 2 次） */
 const TEAM_REPLAN_BUDGET = 2;
 
 /** 专家执行最大工具步数（默认值；设置域 maxToolRounds 可覆盖） */
@@ -278,7 +278,7 @@ function readAgentSettingsSnapshot(): Record<string, unknown> {
 
 /**
  * 解析专家工具步数预算：设置域 maxToolRounds > 默认 25
- * 对齐 Async「宽预算 + 自然收束」语义（Async 默认不限轮次）；预算内未完成由收尾调用兜底
+ * 采用「宽预算 + 自然收束」语义（默认不限轮次）；预算内未完成由收尾调用兜底
  */
 function resolveExpertMaxSteps(): number {
   const raw = readAgentSettingsSnapshot().maxToolRounds;
@@ -286,12 +286,12 @@ function resolveExpertMaxSteps(): number {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : EXPERT_MAX_STEPS;
 }
 
-// info 任务包单段文本截断上限（对齐 Async TEAM_PACKET_TEXT_LIMIT）
+// info 任务包单段文本截断上限
 const TEAM_PACKET_TEXT_LIMIT = 4000;
-// info 依赖 handoff / 任务输出截断上限（对齐 Async TEAM_HANDOFF_TEXT_LIMIT）
+// info 依赖 handoff / 任务输出截断上限
 const TEAM_HANDOFF_TEXT_LIMIT = 2200;
 
-/** 任务包文本截断（空回退占位、超长尾部标注；对齐 Async clampTeamPacketText） */
+/** 任务包文本截断（空回退占位、超长尾部标注） */
 function clampTeamPacketText(
   text: string | undefined,
   maxChars = TEAM_PACKET_TEXT_LIMIT,
@@ -306,7 +306,7 @@ function clampTeamPacketText(
   return `${normalized.slice(0, Math.max(0, maxChars - 32)).trimEnd()}\n\n[truncated for team context]`;
 }
 
-/** 依赖 handoff 段：上游任务输出作为权威输入（对齐 Async buildDependencyHandoffSection） */
+/** 依赖 handoff 段：上游任务输出作为权威输入 */
 function buildDependencyHandoffSection(
   task: TeamCoreTask,
   tasksById: Map<string, TeamCoreTask>,
@@ -326,7 +326,7 @@ function buildDependencyHandoffSection(
   return items.length > 0 ? items.join('\n\n') : 'None.';
 }
 
-/** 全计划分解段（当前任务标注 ←YOU，依赖关系展开；对齐 Async buildFullPlanBreakdown） */
+/** 全计划分解段（当前任务标注 ←YOU，依赖关系展开） */
 function buildFullPlanBreakdown(
   task: TeamCoreTask,
   allTasks: TeamCoreTask[],
@@ -656,7 +656,7 @@ async function runExpertCompletion(
  * @param tools 专家执行工具集（原地追加）
  * @param ctx 编排器运行上下文
  * @param expert 当前执行专家
- * @param taskId 当前任务 id（日志观测）
+ * @param taskId 当前任务 id（升级记录定位 + 日志观测）
  */
 async function registerPeerCommunicationTools(
   tools: Record<string, unknown>,
@@ -697,7 +697,7 @@ async function registerPeerCommunicationTools(
       aiLogger.info(
         `[ide-team] peer 咨询: ${expert.name} → ${target.name} (${normalized.question.slice(0, 60)})`,
       );
-      // info 目标专家自身任务上下文注入（对齐 Async buildPeerMailboxMessages：结合自身任务作答）
+      // info 目标专家自身任务上下文注入（结合自身任务作答）
       const targetTask =
         ctx.record.tasks.find((t) => t.expertId === target.id && t.status === 'in_progress') ??
         ctx.record.tasks.find((t) => t.expertId === target.id && t.status === 'pending') ??
@@ -742,7 +742,7 @@ async function registerPeerCommunicationTools(
         if (!reason || !proposedChange) {
           return 'error: escalate_to_lead requires both reason and proposedChange.';
         }
-        // info 阻塞证据归一（对齐 Async normalizeTeamEscalationArgs）
+        // info 阻塞证据归一（宽松字段读取与去空）
         const evidence = Array.isArray(input.blockingEvidence)
           ? input.blockingEvidence.map((v) => String(v ?? '').trim()).filter(Boolean)
           : [];
@@ -838,7 +838,7 @@ async function runExpertTask(
       expert,
       task.id,
     );
-    // info 步数预算：设置域 maxToolRounds > 默认 25（对齐 Async 宽预算语义）
+    // info 步数预算：设置域 maxToolRounds > 默认 25（宽预算语义）
     const maxSteps = resolveExpertMaxSteps();
     // info 任务包依赖解析表（handoffs 权威输入）
     const tasksById = new Map(ctx.record.tasks.map((t) => [t.id, t]));
@@ -850,7 +850,7 @@ async function runExpertTask(
         streamText({
           model: createLanguageModel(resolution.config),
           system: buildExpertSystemPrompt(expert),
-          // info 完整任务包（对齐 Async buildSpecialistTaskPacket）：用户请求/计划摘要/全计划分解/任务/验收/依赖 handoffs
+          // info 完整任务包：用户请求/计划摘要/全计划分解/任务/验收/依赖 handoffs
           prompt:
             [
               task.kind === 'discuss'
@@ -1001,7 +1001,7 @@ async function runExpertTask(
       // info 中止等场景无用量可取，静默跳过
     }
 
-    // info 步数耗尽收尾（对齐 Async lead 综合的无工具纯文本产出）：
+    // info 步数耗尽收尾（无工具纯文本产出）：
     // info finishReason 停在 tool-calls 说明预算用尽且模型仍想继续调工具，最终结论从未生成；
     // info 追加一轮无工具收尾调用，基于已完成的探查强制产出结论文本
     let result = textAcc.text.trim();
@@ -1030,7 +1030,7 @@ async function runExpertTask(
         });
         const wrapUpText = wrapUp.text.trim();
         if (wrapUpText) {
-          // info 过程旁白与收尾结论都保留（对齐 Async 全量文本 result 语义），结论在后
+          // info 过程旁白与收尾结论都保留（全量文本 result 语义），结论在后
           result = result
             ? `${result}\n\n---\n\n【最终结论】\n${wrapUpText}`
             : wrapUpText;
@@ -1087,7 +1087,7 @@ async function runExpertTask(
 
 /** lead 计划生成 system prompt（注入实际专家清单，从源头避免 Lead 自创 expertId） */
 function buildLeadPlanSystem(experts: IdeTeamExpert[]): string {
-  // info 结构性排除 Lead（对齐 Async specialists 清单不含 lead）：Lead 编排不承接执行任务
+  // info 结构性排除 Lead：Lead 编排不承接执行任务
   const enabled = experts.filter(
     (e) => e.enabled !== false && e.roleType !== 'team_lead',
   );
@@ -1204,7 +1204,7 @@ async function proposeAndWaitApproval(ctx: TeamRuntimeContext): Promise<Approval
   });
 
   if (ctx.settings.requirePlanApproval === false) {
-    // info 免审批：显式关闭审批门控才自动批准（缺省/true 均需审批，对齐 Async 默认要求审批）
+    // info 免审批：显式关闭审批门控才自动批准（缺省/true 均需审批）
     pushTeamEvent(ctx, { type: 'team_plan_decision', proposalId, approved: true });
     return { approved: true };
   }
@@ -1240,7 +1240,7 @@ async function proposeAndWaitApproval(ctx: TeamRuntimeContext): Promise<Approval
 }
 
 /**
- * 验收标准格式化（对齐 Async formatAcceptanceCriteria；空列表占位）
+ * 验收标准格式化（空列表占位）
  * @param criteria 验收标准列表
  */
 function formatAcceptanceCriteria(criteria?: string[]): string {
@@ -1249,7 +1249,7 @@ function formatAcceptanceCriteria(criteria?: string[]): string {
 }
 
 /**
- * 已完成任务产出上下文（对齐 Async buildCompletedTaskContext：任务块 + 产出 2200 截断）
+ * 已完成任务产出上下文（任务块 + 产出 2200 截断）
  * @param tasks 任务列表（仅取 completed）
  */
 function buildCompletedTaskContext(tasks: TeamCoreTask[]): string {
@@ -1321,7 +1321,7 @@ async function runLeadRevision(
     ...(t.kind === 'discuss' ? { kind: 'discuss' as const } : {}),
     ...(t.acceptanceCriteria ? { acceptanceCriteria: t.acceptanceCriteria } : {}),
   }));
-  // info 修订依赖保留（对齐 Async）：候选下标 → 任务 id 映射，kept 复用旧 id、added 分配新 id
+  // info 修订依赖保留：候选下标 → 任务 id 映射，kept 复用旧 id、added 分配新 id
   const keptIdByKey = new Map(
     keptTasks.map((t) => [`${t.expertId}::${t.description.trim()}`, t.id] as const),
   );
@@ -1380,7 +1380,7 @@ function findExpertForTask(
   experts: IdeTeamExpert[],
   task: Pick<TeamCoreTask, 'expertId' | 'expertName' | 'roleType'>,
 ): IdeTeamExpert | undefined {
-  // info 结构性排除 Lead（对齐 Async）：Lead 编排不承接执行任务，匹配池不含 team_lead
+  // info 结构性排除 Lead：Lead 编排不承接执行任务，匹配池不含 team_lead
   const enabled = experts.filter(
     (e) => e.enabled !== false && e.roleType !== 'team_lead',
   );
@@ -1404,17 +1404,17 @@ function findExpertForTask(
 
 /**
  * executing 阶段 DAG 调度（就绪集并发，单批并发度接设置域 maxParallelExperts，缺省 3）
- * 单专家失败不中断 DAG：依赖失败级联取消下游 + 连续全失败批次熔断（对齐 Async 降级三层）
+ * 单专家失败不中断 DAG：依赖失败级联取消下游 + 连续全失败批次熔断（三层降级）
  */
 async function executeDag(ctx: TeamRuntimeContext): Promise<void> {
   const experts = ctx.settings.experts ?? [];
   // info round-robin 轮转游标（跨批次持久）
   let roundCursor = 0;
-  // info 连续"整批全失败"计数（≥2 触发熔断，跳过剩余任务；对齐 Async maxConsecutiveFailedBatches）
+  // info 连续"整批全失败"计数（≥2 触发熔断，跳过剩余任务）
   let consecutiveFailedBatches = 0;
   const MAX_CONSECUTIVE_FAILED_BATCHES = 2;
   while (!ctx.controller.signal.aborted) {
-    // info 依赖失败级联：前置任务 failed 的 pending 任务直接级联取消（对齐 Async cascadeFailure）
+    // info 依赖失败级联：前置任务 failed 的 pending 任务直接级联取消
     const failedIds = new Set(
       ctx.record.tasks.filter((t) => t.status === 'failed').map((t) => t.id),
     );
@@ -1441,7 +1441,7 @@ async function executeDag(ctx: TeamRuntimeContext): Promise<void> {
     }
     const ready = computeReadyTasks(ctx.record.tasks);
     if (ready.length === 0) {
-      // info 死锁兜底（对齐 Async）：仍有 pending 但无就绪（依赖无法满足/成环/悬空）→ 显式失败，避免静默悬挂
+      // info 死锁兜底：仍有 pending 但无就绪（依赖无法满足/成环/悬空）→ 显式失败，避免静默悬挂
       const stuck = ctx.record.tasks.filter((t) => t.status === 'pending');
       for (const task of stuck) {
         task.status = 'failed';
@@ -1460,7 +1460,7 @@ async function executeDag(ctx: TeamRuntimeContext): Promise<void> {
       }
       break;
     }
-    // info 策略调度：缺省 dependency-first（对齐 Async 默认依赖优先），仅显式 fifo 走拓扑序
+    // info 策略调度：缺省 dependency-first（依赖优先），仅显式 fifo 走拓扑序
     const strategy = ctx.settings.taskSchedulingStrategy ?? 'dependency-first';
     if (strategy !== 'fifo') {
       const loads: Record<string, number> = {};
@@ -1485,7 +1485,7 @@ async function executeDag(ctx: TeamRuntimeContext): Promise<void> {
     // info 单批并发度接设置域（maxParallelExperts，缺省 3）
     const maxParallel = Math.max(1, Math.floor(ctx.settings.maxParallelExperts ?? 3));
     const batch = ready.slice(0, maxParallel);
-    // info 整批全失败计数（找不到专家/执行异常均计入；对齐 Async consecutiveFailedBatches）
+    // info 整批全失败计数（找不到专家/执行异常均计入）
     let batchFailedCount = 0;
     await Promise.all(
       batch.map(async (task) => {
@@ -1515,7 +1515,7 @@ async function executeDag(ctx: TeamRuntimeContext): Promise<void> {
         }
       }),
     );
-    // info 熔断：连续整批全失败 → 跳过剩余 pending（对齐 Async 熔断器）
+    // info 熔断：连续整批全失败 → 跳过剩余 pending
     consecutiveFailedBatches =
       batchFailedCount === batch.length ? consecutiveFailedBatches + 1 : 0;
     if (consecutiveFailedBatches >= MAX_CONSECUTIVE_FAILED_BATCHES) {
@@ -1548,7 +1548,7 @@ async function executeDag(ctx: TeamRuntimeContext): Promise<void> {
 async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
   const summaries: string[] = [];
   const tasks = ctx.record.tasks;
-  // info 纯讨论计划跳过 delivery 评审（对齐 Async reviewingPureDiscuss）
+  // info 纯讨论计划跳过 delivery 评审
   const isPureDiscuss =
     tasks.length > 0 && tasks.every((t) => t.kind === 'discuss');
   const reviewers = isPureDiscuss
@@ -1558,7 +1558,7 @@ async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
     if (!reviewer || ctx.controller.signal.aborted) {
       continue;
     }
-    // info 评审任务包（对齐 Async buildReviewerTaskPacket：验收标准 + 产出 2200 截断）
+    // info 评审任务包（验收标准 + 产出 2200 截断）
     const taskSummary = tasks
       .map((t) =>
         [
@@ -1580,7 +1580,7 @@ async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
         `【专家产出】\n${taskSummary || '（无专家产出）'}\n\n` +
         '评审结论行必须以 "### Verdict: APPROVED" 或 "### Verdict: NEEDS_REVISION" 开头，随后给出评审摘要。',
     );
-    // info verdict 锚定解析（### Verdict: 行首匹配，避免摘要正文误触发）+ failed 任务兜底（对齐 Async）
+    // info verdict 锚定解析（### Verdict: 行首匹配，避免摘要正文误触发）+ failed 任务兜底
     const failedCount = tasks.filter((t) => t.status === 'failed').length;
     const needsRevision =
       parseReviewVerdict(review ?? '') === 'revision_needed' || failedCount > 0;
@@ -1612,7 +1612,7 @@ async function runLeadSynthesis(
   lead: IdeTeamExpert,
   reviewResults: string[],
 ): Promise<string> {
-  // info 全部任务结果入包（每任务 TEAM_HANDOFF_TEXT_LIMIT 截断，对齐 Async buildLeadFinalSynthesisPacket）
+  // info 全部任务结果入包（每任务 TEAM_HANDOFF_TEXT_LIMIT 截断）
   const taskBlocks = ctx.record.tasks
     .map(
       (t) =>
@@ -1621,7 +1621,7 @@ async function runLeadSynthesis(
         `Output:\n${clampTeamPacketText(t.result, TEAM_HANDOFF_TEXT_LIMIT)}`,
     )
     .join('\n\n');
-  // info 纯讨论计划：汇总不得声称修改了文件（对齐 Async isPureDiscuss guidance）
+  // info 纯讨论计划：汇总不得声称修改了文件
   const isPureDiscuss =
     ctx.record.tasks.length > 0 &&
     ctx.record.tasks.every((t) => t.kind === 'discuss');
@@ -1669,7 +1669,7 @@ async function runLeadSynthesis(
 /**
  * executing → reviewing → (revision loop) → synthesizing → delivering 尾段推进
  * 首跑与修订后共用；交付评审 revision_needed 时回流重规划（评审 verdict 驱动 replan，
- * 预算与审批修订共享 MAX_REVISION_ROUNDS）
+ * 使用独立评审重规划预算 reviewReplanBudget）
  */
 async function runTailPhases(
   ctx: TeamRuntimeContext,
@@ -1679,7 +1679,7 @@ async function runTailPhases(
   await executeDag(ctx);
   if (ctx.controller.signal.aborted) return;
 
-  // info escalation 闭环：本轮执行发生过专家升级且独立重规划预算未耗尽时，先重规划再评审（对齐 Async 七节注入）
+  // info escalation 闭环：本轮执行发生过专家升级且独立重规划预算未耗尽时，先重规划再评审（七节注入）
   if (ctx.escalations.length > 0 && ctx.escalationReplanBudget > 0) {
     transitionPhase(ctx, 'planning');
     ctx.escalationReplanBudget -= 1;
@@ -1779,7 +1779,7 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
       runtimeSessions.delete(ctx.record.threadId);
       return;
     }
-    // info 短路失败兜底（对齐 Async）：lead 直答为空时回落完整团队流程，不伪造交付
+    // info 短路失败兜底：lead 直答为空时回落完整团队流程，不伪造交付
   }
 
   // ── Phase 1: researching（lead 分析需求；关键决策不清时经 ask_plan_question 向用户澄清 ≤2 轮，再产出 JSON 计划） ──
@@ -1794,7 +1794,7 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
     '否则直接输出 JSON 计划。';
   let rawPlan = await runLeadPlanningWithClarification(ctx, lead, planPromptBase);
   let planJson = rawPlan ? parseLeadPlan(rawPlan) : null;
-  // info 计划解析重试（≤2 次，对齐 Async 规划兜底）：解析失败时附加纠正反馈重新规划
+  // info 计划解析重试（≤2 次）：解析失败时附加纠正反馈重新规划
   let planRetry = 0;
   while (
     !ctx.controller.signal.aborted &&
@@ -1872,7 +1872,7 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
   for (;;) {
     const decision = await proposeAndWaitApproval(ctx);
     if (ctx.controller.signal.aborted) return;
-    // info 审批反馈并入原始请求（对齐 Async）：批准附言/驳回理由均下沉到任务包与汇总
+    // info 审批反馈并入原始请求：批准附言/驳回理由均下沉到任务包与汇总
     const approvalFeedback = decision.feedbackText?.trim();
     if (approvalFeedback) {
       ctx.record.originalUserRequest =

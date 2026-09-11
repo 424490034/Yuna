@@ -160,7 +160,7 @@ export function resolveToolPermissionFromRules(
   return 'delegate';
 }
 
-/** 低风险 shell 白名单：设置允许时跳过确认（对齐 Async 原版清单） */
+/** 低风险 shell 白名单：设置允许时跳过确认 */
 export function isSafeShellCommandForAutoApprove(cmd: string): boolean {
   const c = cmd.trim();
   if (!c) return false;

@@ -1,6 +1,6 @@
 /**
  * creatorPrompts — Skill / Rule 创建向导完整系统提示（洋葱圈纯函数）
- * 移植自工作流向导提示语义：执行纪律 + scopeBlock + 禁止假写盘 + Cursor 风格问卷 + 路径锁
+ * 工作流向导提示语义：执行纪律 + scopeBlock + 禁止假写盘 + Cursor 风格问卷 + 路径锁
  * 落盘目录约定：技能 `.yuna/skills/<slug>/SKILL.md`；规则 `.yuna/rules/<name>.mdc`
  */
 

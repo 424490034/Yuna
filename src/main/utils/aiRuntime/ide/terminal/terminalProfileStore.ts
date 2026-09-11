@@ -1,5 +1,5 @@
 /**
- * 终端 Profile 主进程侧注册表（对齐 Async terminalProfileStore）。
+ * 终端 Profile 主进程侧注册表。
  *
  * 数据源：渲染层经 term:settingsSync 同步的用户终端设置（syncTerminalSettings 落点）。
  * 消费方：IDE 内置 agent 的 terminal 工具（list_profiles/open/exec 按名称或 id 解析

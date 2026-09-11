@@ -53,7 +53,7 @@ export function normalizePeerRequestArgs(raw: Record<string, unknown>): Normaliz
 
 /**
  * 构造 peer 请求的目标专家 prompt（带角色边界：只回答问题不做文件改动）
- * ownTask 注入目标专家自身任务上下文（对齐 Async buildPeerMailboxMessages 的 While you continue 语义）
+ * ownTask 注入目标专家自身任务上下文（结合自身任务作答）
  */
 export function buildPeerAnswerPrompt(params: {
   fromExpertName: string;

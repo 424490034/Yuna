@@ -406,7 +406,7 @@ const IDE_AGENT_MAX_STEPS = 10;
 
 /**
  * 解析主对话工具步数上限：设置域 maxToolRounds > 默认 10
- * （渲染层「Agent 最大工具轮次」设置此前未接入主进程，属死配置；对齐 Async resolveAgentMaxRounds 读设置域语义）
+ * （渲染层「Agent 最大工具轮次」设置此前未接入主进程，属死配置；主进程读取同一设置域生效）
  */
 function resolveIdeAgentMaxSteps(): number {
   const raw = readAgentSettingsSnapshot().maxToolRounds;
@@ -1648,7 +1648,7 @@ export async function buildIdeToolSet(
         });
       },
     });
-    // info 终端工具：驱动共享 Universal Terminal 会话（对齐 Async Terminal 工具九动作契约）。
+    // info 终端工具：驱动共享 Universal Terminal 会话（九动作契约）。
     // info profile 经 terminalProfileStore 解析用户/内置终端配置（SSH 参数构建 + 密码自动填充）
     set['terminal'] = aiTool({
       description:
@@ -3098,7 +3098,7 @@ export async function buildIdeToolSet(
                     '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。',
                 prompt: task.prompt,
                 tools: subToolSet as ToolSet,
-                // info 轮次与主对话共用设置域 maxToolRounds（对齐 Async 子代理与主设置同源，默认 10）
+                // info 轮次与主对话共用设置域 maxToolRounds（同源设置，默认 10）
                 stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
                 abortSignal: controller.signal,
               });
